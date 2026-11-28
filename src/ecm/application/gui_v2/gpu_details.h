@@ -5,6 +5,9 @@
 #include <thread>
 
 namespace ecmgui_v2 {
+enum class WorkerDevice {cpu,cuda,opencl};
+std::string worker_device_model(WorkerDevice backend,int ordinal);
+
 struct GpuDetails {
     std::string driver,uuid;
     int cuda_version=0,major=-1,minor=-1,sm_count=0;

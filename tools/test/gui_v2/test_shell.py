@@ -30,7 +30,7 @@ def main():
     env=os.environ.copy(); env['VK_LAYER_PATH']=str(args.layers.resolve())
     queue=out/'worktodo.txt'; queue.write_text('[Worker #1]\nECMSTAGE1=1,2,127,-1,100,1\n[Worker #2]\nECMSTAGE1=1,2,131,-1,100,1\n')
     config=out/'ecm.toml'
-    config.write_text(f'config_version=4\n[shared]\nworker_count=2\nworktodo_file={json.dumps(str(queue))}\n[gui]\nstage1_exe={json.dumps(str(worker))}\nexit_confirm="ask"\ngraceful_stop_ms=1200\n[worker.1]\nautostart=false\nextra_args="--scenario v2-checkpoint-stop"\n[worker.2]\nautostart=false\nextra_args="--scenario v2-checkpoint-stop"\n',encoding='utf-8')
+    config.write_text(f'config_version=4\n[shared]\nworker_count=2\nworktodo_file={json.dumps(str(queue))}\n[gui]\nstage1_exe={json.dumps(str(worker))}\nexit_confirm="ask"\ngraceful_stop_ms=1200\n[worker.1]\nname="Worker #1"\nautostart=false\nextra_args="--scenario v2-checkpoint-stop"\n[worker.2]\nname="Worker #2"\nautostart=false\nextra_args="--scenario v2-checkpoint-stop"\n',encoding='utf-8')
     before=tomllib.loads(config.read_text(encoding='utf-8'))
     def saved():
         after=tomllib.loads(config.read_text(encoding='utf-8'))

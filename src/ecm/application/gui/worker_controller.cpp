@@ -20,6 +20,14 @@
 #include <stdexcept>
 #include <string_view>
 namespace ecmgui {
+static std::string worker_name(const TomlFile& config,int index) {
+    const auto name=config.get("workers."+std::to_string(index),"name");
+    if(!ecm_config::trim(name).empty())return name;
+    std::string fallback=ecm_config::defaults::worker_name;
+    const auto token=fallback.find("{N}");
+    if(token!=fallback.npos)fallback.replace(token,3,std::to_string(index));
+    return fallback;
+}
 static void update_local_handoff(WorkerView& worker, Stage1HandoffStatus status = {}) {
     auto& plan = worker.stage1_handoff;
     if (plan.local_worker_rules.empty()) return;
@@ -210,6 +218,9 @@ void WorkerController::configure(const WorkerSettings &settings) {
     for(int i=1;i<=num_workers_;++i)workers_.push_back(make_worker(i));
     refresh_device_warnings();
 }
+void WorkerController::refresh_names() {
+    for(auto& worker:workers_)worker.name=worker_name(ini_,worker.index);
+}
 void WorkerController::cancel_close(){exit_phase_=ExitPhase::Idle;}
 void WorkerController::force_close(){
     stop_all_quietly();for(auto &w:workers_)w.stop_requested=false;
@@ -274,16 +285,12 @@ WorkerView WorkerController::make_worker(int index) const {
     const auto worker=ecm_config::read_worker(gui_entries);
     WorkerView w;
     w.index=index;
-    w.name=worker.name;
-    if(!ini_.has(section,"name")) {
-        const auto token=w.name.find("{N}");
-        if(token!=w.name.npos)w.name.replace(token,3,std::to_string(index));
-    }
+    w.name=worker_name(ini_,index);
     const auto entries=ecm_config::preview_entries(ini_.lines(),index,true);
     const auto stage1=ecmgui::preview_stage1(entries);
     w.device=stage1.device;w.stage1_device=stage1.device;
     w.curve_model=stage1.curve_model.empty()?"ed":stage1.curve_model;
-    w.execution_target=stage1.execution_target;
+    w.execution_target=stage1.execution_target;w.gpu_backend=stage1.gpu_backend;
     w.stage1_target=stage1.execution_target;w.gpu_param=stage1.gpu_param;
     w.gpucurves=worker.gpucurves;
     w.worktodo=path_resolve(path_dir(ini_path_),stage1.worktodo);
@@ -309,6 +316,7 @@ WorkerView WorkerController::make_worker(int index) const {
         const auto image=std::filesystem::u8path(w.exe);
         w.execution_target=stage2.execution_device=="cpu" || ecm_gpu::cpu_stage2_worker(image) ? "cpu"
             : ecm_gpu::combined_stage2_worker(image) ? stage2.execution_device : "gpu";
+        w.gpu_backend=stage2.gpu_backend;
         if(w.execution_target!="cpu" && stage2.device>=0)w.device=stage2.device;
         if(!shared_log)
             w.log_file=stage2.has_log?path_resolve(path_dir(ini_path_),stage2.log):
@@ -454,11 +462,18 @@ void WorkerController::tick() {
         WorkerProc::DrainedOutput d;
         w.proc->drain(d);
         if(w.stage2) for(const auto& line:d.raw) {
-            int device=0;
-            if(std::sscanf(line.c_str(),"stage2_algorithm: bits=%*u selected=%*s device=%d",&device)==1) {
+            int device=0;char selected[32]{};
+            if(std::sscanf(line.c_str(),"stage2_algorithm: bits=%*u selected=%31s device=%d",selected,&device)==2) {
                 w.execution_target=device<0?"cpu":"gpu";
-                if(device>=0)w.device=device;
+                if(device>=0){w.device=device;w.gpu_backend=selected;}
                 refresh_device_warnings();
+            } else if(w.execution_target=="auto" && line.rfind("stage2_plan:",0)==0) {
+                const auto at=line.find(" device=");
+                if(at!=line.npos && std::sscanf(line.c_str()+at," device=%d",&device)==1) {
+                    w.execution_target=device<0?"cpu":"gpu";
+                    if(device>=0)w.device=device;
+                    refresh_device_warnings();
+                }
             }
         }
         if(!d.application_version.empty())w.application_version=d.application_version;

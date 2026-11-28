@@ -538,6 +538,22 @@ static void stage1_ntt_progress(const fs::path& root,const fs::path& fixture) {
 }
 static void stage1_details(const fs::path& root) {
     {
+        const auto dir=root/fs::u8path(u8"自动名称");fs::create_directories(dir);
+        const auto cfg=dir/"ecm.toml";
+        write(cfg,"# keep this comment\nconfig_version=4\n[shared]\nworker_count=3\n"
+                  "[stage1]\ntarget=\"cpu\"\n[worker.2]\nname=\"Custom name\"\n[worker.3]\nname=\"\"\n");
+        const auto cpu=ecmgui_v2::worker_device_model(ecmgui_v2::WorkerDevice::cpu,0);
+        ecmgui_v2::UiState state;ecmgui_v2::App app(state,stdout);
+        assert(!cpu.empty() && app.load_config(cfg.u8string()));
+        ecmgui::TomlFile persisted;std::string error;
+        assert(persisted.load(cfg.u8string(),error));
+        assert(persisted.get("workers.1","name")==cpu && persisted.get("workers.2","name")=="Custom name" &&
+               persisted.get("workers.3","name")==cpu);
+        assert(app.controller.workers()[0].name==cpu && app.controller.workers()[2].name==cpu);
+        const auto saved=read(cfg);
+        assert(saved.find("# keep this comment")!=saved.npos && app.load_config(cfg.u8string()) && read(cfg)==saved);
+    }
+    {
         const auto dir=root/"worker-device-labels";fs::create_directories(dir);
         const auto cfg=dir/"ecm.toml";
         write(dir/"worktodo.txt","[Worker #1]\nECMSTAGE2=1,2,127,-1,\"e_m127_100.save\",0,0,1\n"

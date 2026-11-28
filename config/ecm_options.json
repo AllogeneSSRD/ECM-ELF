@@ -3227,6 +3227,8 @@
     {
       "owner": "worker",
       "key": "name",
+      "template_level": "core",
+      "template_value": "",
       "field": "name",
       "type": "string",
       "default": "Worker #{N}",
@@ -3237,8 +3239,8 @@
         "N:worker_index"
       ],
       "description": [
-        "Worker display name in the GUI. Unset shows Worker #N, where N is the worker index. Changes only the name, not device or task assignment.",
-        "设置此 worker 在 GUI 中显示的名称。未配置时显示 Worker #N，其中 N 为 worker 编号；只改变显示名称，不改变设备或任务分配。"
+        "Worker display name in the GUI. When absent or empty, GUI v2 saves the detected CPU or GPU model when opening the workflow. Worker #N is the display fallback when the device cannot be identified.",
+        "设置此 worker 在 GUI 中显示的名称。未填写或内容为空时，GUI v2 打开工作流时把识别到的 CPU 或 GPU 型号写入本项。无法识别设备时显示 Worker #N。"
       ]
     },
     {

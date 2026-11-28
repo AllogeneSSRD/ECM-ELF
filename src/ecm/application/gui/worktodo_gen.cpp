@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -830,12 +831,17 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
 
 bool stamp_file(const std::string &path, FileStamp &out) {
     out = FileStamp();
-    struct stat st;
-    if (stat(path.c_str(), &st) != 0) return false;
-    out.exists = true;
-    out.size = static_cast<long long>(st.st_size);
-    out.mtime = static_cast<long long>(st.st_mtime);
-    std::ifstream in(path, std::ios::binary);
+    const auto native=std::filesystem::u8path(path);
+    std::error_code error;
+    out.exists=std::filesystem::exists(native,error);
+    if(!out.exists||error)return false;
+    const auto bytes=std::filesystem::file_size(native,error);
+    if(error)return false;
+    const auto modified=std::filesystem::last_write_time(native,error);
+    if(error)return false;
+    out.size=static_cast<long long>(bytes);
+    out.mtime=static_cast<long long>(modified.time_since_epoch().count());
+    std::ifstream in(native, std::ios::binary);
     if (!in) return false;
     std::uint64_t hash = 14695981039346656037ull;
     long long size = 0;
@@ -845,7 +851,7 @@ bool stamp_file(const std::string &path, FileStamp &out) {
         size += count;
         hash = hash_bytes(hash, buffer, static_cast<std::size_t>(count));
     }
-    if (in.bad() || size != static_cast<long long>(st.st_size)) return false;
+    if (in.bad() || size != out.size) return false;
     out.hash = hash;
     return true;
 }

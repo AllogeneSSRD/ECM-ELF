@@ -227,7 +227,13 @@ target = "gpu"  # string: [cpu|gpu]
 
 [gui]
 [worker.1]
-# autostart = false  # bool: [false|true]
+# name = ""  # string: <text>
+# Worker display name in the GUI. When absent or empty, GUI v2 saves the detected CPU or GPU model
+# when opening the workflow. Worker #N is the display fallback when the device cannot be identified.
+# 设置此 worker 在 GUI 中显示的名称。未填写或内容为空时，GUI v2 打开工作流时把识别到的 CPU 或 GPU 型
+# 号写入本项。无法识别设备时显示 Worker #N。
+
+autostart = false  # bool: [false|true]
 # Start this worker when the GUI opens. The setting applies to GUI startup.
 # 设为 true 时，GUI 打开工作流后自动启动此 worker。
 

@@ -9,7 +9,7 @@ def main():
     parser=argparse.ArgumentParser();parser.add_argument('--renderer',choices=['dx11','vulkan'],default='dx11')
     for name in ['exe','out','layers']:parser.add_argument('--'+name,type=Path,required=True)
     args=parser.parse_args();out=args.out.resolve();out.mkdir();exe=args.exe.resolve()
-    cfg=out/'ecm.toml';cfg.write_text('config_version=4\n[shared]\nworker_count=1\nworktodo_file="worktodo.txt"\n[stage1]\ntarget="cpu"\n[stage2]\nb2_ratio=0\n[worker.1]\nautostart=false\n',encoding='utf-8')
+    cfg=out/'ecm.toml';cfg.write_text('config_version=4\n[shared]\nworker_count=1\nworktodo_file="worktodo.txt"\n[stage1]\ntarget="cpu"\n[stage2]\nb2_ratio=0\n[worker.1]\nname="Worker #1"\nautostart=false\n',encoding='utf-8')
     before=tomllib.loads(cfg.read_text(encoding='utf-8'))
     env=os.environ.copy();env['VK_LAYER_PATH']=str(args.layers.resolve())
     user.SetThreadDpiAwarenessContext.argtypes=[c.c_void_p];user.SetThreadDpiAwarenessContext.restype=c.c_void_p

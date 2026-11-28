@@ -7,7 +7,7 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--renderer',choices=['dx11','vulkan'],default='dx11');p.add_argument('--exe',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--layers',type=Path,required=True);a=p.parse_args()
     out=a.out.resolve();out.mkdir();exe=a.exe.resolve();env=os.environ.copy();env['VK_LAYER_PATH']=str(a.layers.resolve())
     user.SetThreadDpiAwarenessContext.argtypes=[c.c_void_p];user.SetThreadDpiAwarenessContext.restype=c.c_void_p;assert user.SetThreadDpiAwarenessContext(c.c_void_p(-4))
-    workflow='config_version=4\n[shared]\nworker_count=2\n[worker.1]\nautostart=false\n[worker.2]\nautostart=false\n'
+    workflow='config_version=4\n[shared]\nworker_count=2\n[worker.1]\nname="Worker #1"\nautostart=false\n[worker.2]\nname="Worker #2"\nautostart=false\n'
     before=tomllib.loads(workflow)
     row={'status':'F','exponent':127,'worktype':'ECM','b1':100,'stage':1,'factors':['233'],'Edwards':{},'curves':1,'program':{'name':'ECM-ELF','version':'fixture'},'timestamp':'2026-10-21 00:00:00','checksum':{'version':1,'checksum':'1234ABCD'}}
     (out/'results.json.txt').write_text(json.dumps(row)+'\n');screens=[]

@@ -544,6 +544,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show) {
             return args.size()==3?ecmgui_v2::run_group_order_request(args[1],args[2]):2;
         if(!args.empty() && args.front()==L"--pari-host")
             return args.size()==2?ecm_diagnostics::run_pari_request(args[1]):2;
+        if(!args.empty() && args.front()==L"--opencl-device-name") {
+            if(args.size()!=2)return 2;
+            size_t used=0;
+            const int ordinal=std::stoi(args[1],&used);
+            if(used!=args[1].size() || ordinal<0)return 2;
+            const auto name=ecmgui_v2::worker_device_model(ecmgui_v2::WorkerDevice::opencl,ordinal);
+            if(name.empty())return 1;
+            console(name+"\n");
+            return 0;
+        }
         for (size_t i = 0; i < args.size(); ++i) {
             const auto argument = args[i];
             if (argument == L"--version") { console(std::string("ECM-ELF GUI v2 ") + ecmgui_v2::version + " (DX11 default; Vulkan optional)\n"); return 0; }

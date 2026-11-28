@@ -357,7 +357,7 @@ def toml_template(schema, example):
         for option in (o for o in originals if toml_key(o) and toml_table(o) == table and
                        (example or o.get("template_level") == "core")):
             # Direct Stage1 uses different defaults when tmp_dir or verbose is absent.
-            active = option["key"] in ("worktodo", "curve", "target", "tmp_dir", "verbose")
+            active = option["key"] in ("worktodo", "curve", "target", "tmp_dir", "verbose", "autostart")
             assignment = ("" if active else "# ") + f"{toml_key(option)} = {toml_literal(option, example=True)}"
             out.extend(toml_option_lines(option, assignment))
             out.append("")

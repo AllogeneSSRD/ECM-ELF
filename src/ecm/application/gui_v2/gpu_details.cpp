@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
+#include "io/config_format.h"
 
 namespace ecmgui_v2 {
 namespace {
@@ -15,6 +16,52 @@ struct NvmlSession {
     int (*shutdown)();
     ~NvmlSession(){if(shutdown)shutdown();}
 };
+std::string cpu_model(){
+    wchar_t name[256]{};
+    DWORD bytes=sizeof(name);
+    if(RegGetValueW(HKEY_LOCAL_MACHINE,L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                   L"ProcessorNameString",RRF_RT_REG_SZ,nullptr,name,&bytes)!=ERROR_SUCCESS)return {};
+    char utf8[1024]{};
+    if(!WideCharToMultiByte(CP_UTF8,0,name,-1,utf8,sizeof(utf8),nullptr,nullptr))return {};
+    return ecm_config::trim(utf8);
+}
+std::string cuda_model(int ordinal){
+    Module cuda{LoadLibraryExW(L"nvcuda.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32)};
+    if(!cuda.handle)return {};
+    const auto init=cuda.function<int(WINAPI*)(unsigned)>("cuInit");
+    const auto get=cuda.function<int(WINAPI*)(int*,int)>("cuDeviceGet");
+    const auto name=cuda.function<int(WINAPI*)(char*,int,int)>("cuDeviceGetName");
+    int device=0;char value[256]{};
+    if(!init||!get||!name||init(0)!=0||get(&device,ordinal)!=0||name(value,sizeof(value),device)!=0)return {};
+    return ecm_config::trim(value);
+}
+std::string opencl_model(unsigned ordinal){
+    Module opencl{LoadLibraryExW(L"OpenCL.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32)};
+    if(!opencl.handle)return {};
+    // The OpenCL ICD API uses opaque handles and a 64-bit cl_device_type.
+    const auto platforms=opencl.function<int(WINAPI*)(unsigned,void**,unsigned*)>("clGetPlatformIDs");
+    const auto devices=opencl.function<int(WINAPI*)(void*,uint64_t,unsigned,void**,unsigned*)>("clGetDeviceIDs");
+    const auto info=opencl.function<int(WINAPI*)(void*,unsigned,size_t,void*,size_t*)>("clGetDeviceInfo");
+    constexpr uint64_t all_types=0xffffffff; // CL_DEVICE_TYPE_ALL
+    constexpr unsigned name_key=0x102b;     // CL_DEVICE_NAME
+    unsigned count=0;
+    if(!platforms||!devices||!info||platforms(0,nullptr,&count)!=0||!count)return {};
+    std::vector<void*> choices(count);
+    if(platforms(count,choices.data(),nullptr)!=0)return {};
+    for(const auto platform:choices){
+        unsigned available=0;
+        const auto result=devices(platform,all_types,0,nullptr,&available);
+        if(result==-1)continue; // CL_DEVICE_NOT_FOUND
+        if(result!=0)return {};
+        if(ordinal>=available){ordinal-=available;continue;}
+        std::vector<void*> handles(available);
+        if(devices(platform,all_types,available,handles.data(),nullptr)!=0)return {};
+        char value[256]{};
+        if(info(handles[ordinal],name_key,sizeof(value),value,nullptr)!=0)return {};
+        return ecm_config::trim(value);
+    }
+    return {};
+}
 // NVML GPU UUID and CUDA's 16-byte physical UUID identify the same adapter;
 // never pair NVML and CUDA enumeration indices on a multi-GPU system.
 std::string uuid_text(const std::array<unsigned char,16>& bytes){
@@ -65,6 +112,11 @@ std::map<int,GpuDetails> query(const std::string& source,const std::vector<ecmgu
     }
     return result;
 }
+}
+std::string worker_device_model(WorkerDevice backend,int ordinal){
+    if(backend==WorkerDevice::cpu)return cpu_model();
+    if(ordinal<0)return {};
+    return backend==WorkerDevice::cuda?cuda_model(ordinal):opencl_model(static_cast<unsigned>(ordinal));
 }
 void GpuDetailsCache::start(const std::string& source,const std::vector<ecmgui::GpuInfo>& devices){
     if(thread_.joinable())return;

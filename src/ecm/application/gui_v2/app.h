@@ -240,6 +240,8 @@ public:
     int pet_test_mood = -1;
     float probe_dpi = 0, probe_font = 0, probe_padding = 0;
 private:
+    void save_missing_worker_names();
+    std::set<int> worker_names_waiting_;
     FILE* log_;
     std::map<int,std::unique_ptr<ecm_queue::OwnerLease>> leases_;
     bool task_watch_enabled_=false;

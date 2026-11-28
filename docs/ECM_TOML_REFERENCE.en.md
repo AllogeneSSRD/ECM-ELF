@@ -2565,9 +2565,9 @@ Legacy GUI curve-count display field, inheriting the global value if present. St
 name = "Worker #{N}"
 ```
 
-Type `string` · Range `<text>` · Worker override `not supported` · Level `advanced`.
+Type `string` · Range `<text>` · Worker override `not supported` · Level `core`.
 
-Worker display name in the GUI. Unset shows Worker #N, where N is the worker index. Changes only the name, not device or task assignment.
+Worker display name in the GUI. When absent or empty, GUI v2 saves the detected CPU or GPU model when opening the workflow. Worker #N is the display fallback when the device cannot be identified.
 
 ### stage1_extra_args
 

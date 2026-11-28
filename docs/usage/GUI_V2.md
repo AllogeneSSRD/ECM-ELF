@@ -16,6 +16,8 @@ GUI v2 独立 BAT、`internal/build_gui_v2.ps1` 包装和测试构建共用 `too
 
 GUI 默认打开与 `ecm_gui_v2.exe` 同目录的 `ecm.toml`。没有文件时提示选择工作流。传入 `--config` 后，GUI 直接打开指定文件，失败时显示该文件的诊断。所选文件的 `[gui]` 保存界面偏好、布局和程序路径，`[worker.N]` 中的 `autostart` 控制自动启动。
 
+默认配置包含 `[worker.1]`，默认关闭自动启动。GUI 打开工作流时，会为缺少名称的 Worker 识别 CPU 或 GPU 型号，并写入对应的 `name`。Stage2 使用自动选型时，等 worker 报告实际选中的设备后补写。已填写的名称会保留，无法识别设备时显示 `Worker #N`。
+
 GUI 预览计算设置，实际取值和任务条件由对应 worker 校验。共享路径、GUI 及 worker 启动设置须合法。完整边界见 [配置读取职责](../architecture/CONFIGURATION.md#按程序职责读取)。
 
 加载失败时，Workers 页显示文件、行号、键和值。切换工作流失败会保留此前成功加载的 worker。各 worker 可在 `[worker.N]` 下用 `tune_file` 为 CUDA 两阶段一并覆盖全局调优文件。见 [Stage2 使用说明](STAGE2.md#cuda-入口)。

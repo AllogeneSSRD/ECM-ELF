@@ -84,6 +84,8 @@ bool App::load_config(const std::string& input, bool load_preferences) {
     std::snprintf(config_input,sizeof(config_input),"%s",input.c_str());
     try {
         const auto path = std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::u8path(input))).u8string();
+        ecmgui::FileStamp loaded_stamp;
+        ecmgui::stamp_file(path, loaded_stamp);
         std::string error; ecmgui::TomlFile candidate;
         if (!candidate.load(path, error)) throw std::runtime_error(error);
         const int worker_count = ecm_config::configured_workflow_worker_count(candidate.lines(), path);
@@ -108,6 +110,7 @@ bool App::load_config(const std::string& input, bool load_preferences) {
             }
         }
         config = std::move(candidate); config_path = path; workflow_worker_count = worker_count;
+        config_stamp = loaded_stamp;
         leases_.clear();log_views_.clear();log_last_worker_=-1;
         saved_clock_profiles.clear();saved_clock_automatic.clear();clock_drafts.clear();
         clock_profiles_valid=parse_clock_profiles(config.get("gui","gpu_clock_ranges"),saved_clock_profiles,&saved_clock_automatic);
@@ -122,7 +125,7 @@ bool App::load_config(const std::string& input, bool load_preferences) {
         if(!clock_profiles_valid)trace("Invalid gui.gpu_clock_ranges; clock profile saving disabled until corrected and reloaded.");
         std::snprintf(config_input, sizeof(config_input), "%s", path.c_str());
         configure_workers(); ready = true; gen_valid = false; selected_results.clear(); result_filter=ecmgui::ResultFilter{};result_view_dirty=true;
-        ecmgui::stamp_file(config_path, config_stamp); autostart_pending = true;
+        autostart_pending = true;
         results.set_paths(ecmgui::result_paths(config.lines(), config_path, static_cast<int>(controller.workers().size())));
         result_copies.load(std::filesystem::u8path(config_path),{},config.get("gui","results_last_copy_utc"));
         workflow_load_error.clear();status = "Workflow opened."; trace("config=" + path);
@@ -151,7 +154,10 @@ void App::configure_workers() {
     workers.stage2_exe = settings.stage2_exe.empty() ? ecmgui::adjacent_stage2_exe(base) : executable_path(settings.stage2_exe, base);
     workers.priority = settings.priority; workers.exit_confirm = settings.exit_confirm;
     workers.graceful_stop_ms = static_cast<unsigned long long>(settings.graceful_stop_ms);
-    controller.configure(workers); controller.suppress_autostart();
+    controller.configure(workers);
+    worker_names_waiting_.clear();
+    save_missing_worker_names();
+    controller.suppress_autostart();
     task_watch_next_scan_=0;
     pause_schedule_.reset_selection();
     last_pause_minute_=-1;
@@ -426,6 +432,10 @@ void App::tick(const SYSTEMTIME& local_time) {
         }
     }
     controller.tick();
+    if(!worker_names_waiting_.empty() && !config.dirty() &&
+       std::any_of(controller.workers().begin(),controller.workers().end(),[&](const auto& worker){
+           return worker_names_waiting_.count(worker.index) && worker.execution_target!="auto";
+       }))save_missing_worker_names();
     for (const auto& worker : controller.workers())
         if (!worker.running() && worker.state() != ecmgui::WorkerRunState::Restarting && worker.state() != ecmgui::WorkerRunState::Starting) leases_.erase(worker.index);
     resume_scheduled_workers();

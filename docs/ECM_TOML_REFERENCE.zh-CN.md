@@ -2566,9 +2566,9 @@ gpucurves = 0
 name = "Worker #{N}"
 ```
 
-类型 `string` · 范围 `<text>` · Worker 覆盖 `不支持` · 级别 `高级`。
+类型 `string` · 范围 `<text>` · Worker 覆盖 `不支持` · 级别 `常用`。
 
-设置此 worker 在 GUI 中显示的名称。未配置时显示 Worker #N，其中 N 为 worker 编号；只改变显示名称，不改变设备或任务分配。
+设置此 worker 在 GUI 中显示的名称。未填写或内容为空时，GUI v2 打开工作流时把识别到的 CPU 或 GPU 型号写入本项。无法识别设备时显示 Worker #N。
 
 ### stage1_extra_args
 

@@ -631,6 +631,65 @@ bool App::save_business() {
     std::string error;if(!config.save(error)){status=error;return false;}
     const auto path=config_path;return load_config(path,false);
 }
+void App::save_missing_worker_names() {
+    auto draft=config;
+    std::map<std::pair<WorkerDevice,int>,std::string> models;
+    const auto model=[&](WorkerDevice backend,int ordinal)->const std::string& {
+        auto [it,added]=models.try_emplace({backend,ordinal});
+        if(added && backend==WorkerDevice::opencl) {
+            // The GUI's DX11 adapter can change OpenCL ICD enumeration order.
+            const auto exe=ecmgui::path_join(ecmgui::exe_dir(),"ecm_gui_v2.exe");
+            std::string output;int code=0;
+            if(ecmgui::run_capture('"'+exe+"\" --opencl-device-name "+std::to_string(ordinal),output,code,3000) && !code)
+                it->second=ecm_config::trim(std::move(output));
+        } else if(added)it->second=worker_device_model(backend,ordinal);
+        return it->second;
+    };
+    for(const auto& worker:controller.workers()) {
+        const auto section="workers."+std::to_string(worker.index);
+        worker_names_waiting_.erase(worker.index);
+        if(!ecm_config::trim(config.get(section,"name")).empty())continue;
+        if(worker.execution_target=="auto") {
+            worker_names_waiting_.insert(worker.index);
+            continue;
+        }
+        std::string name;
+        if(worker.execution_target=="cpu") {
+            name=model(WorkerDevice::cpu,0);
+        } else {
+            const auto& backend=worker.gpu_backend;
+            if(backend=="cuda")name=model(WorkerDevice::cuda,worker.device);
+            else if(backend=="opencl")name=model(WorkerDevice::opencl,worker.device);
+            else {
+                const auto executable=std::filesystem::u8path(worker.exe);
+                const auto filename=ecm_config::lower(executable.filename().u8string());
+                const char* opencl=worker.stage2?"ecm_opencl_stage2.exe":"ecm.exe";
+                const char* cuda=worker.stage2?"ecm_stage2.exe":"ecm_cuda.exe";
+                const auto has_peer=[&](const char* peer){
+                    std::error_code error;
+                    return std::filesystem::is_regular_file(executable.parent_path()/peer,error);
+                };
+                const bool runs_opencl=filename==opencl;
+                if(!runs_opencl || has_peer(cuda) || (worker.stage2 && has_peer("ecm_cuda_stage2.exe")))
+                    name=model(WorkerDevice::cuda,worker.device);
+                if(name.empty() && (runs_opencl || has_peer(opencl)))
+                    name=model(WorkerDevice::opencl,worker.device);
+            }
+        }
+        if(!name.empty())draft.set(section,"name",name);
+    }
+    if(!draft.dirty())return;
+    ecmgui::FileStamp current;
+    if(!ecmgui::stamp_file(config_path,current) || !same_stamp(current,config_stamp)) {
+        trace("Worker names were not saved because the workflow changed during startup.");
+        return;
+    }
+    std::string error;
+    if(!draft.save(error)){trace("Cannot save worker names: "+error);return;}
+    config=std::move(draft);
+    ecmgui::stamp_file(config_path,config_stamp);
+    controller.refresh_names();
+}
 bool App::persist_preferences() {
     try {
         if(!ready || config_path.empty())throw std::runtime_error("Open a workflow TOML before saving GUI preferences.");

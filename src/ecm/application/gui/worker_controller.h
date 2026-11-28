@@ -32,6 +32,7 @@ struct WorkerView {
     int stage1_device = 0;
     std::string curve_model = ecm_config::defaults::stage1_curve;
     std::string execution_target = ecm_config::defaults::stage1_target;
+    std::string gpu_backend = "auto";
     std::string stage1_target = ecm_config::defaults::stage1_target;
     int gpu_param = ecm_config::defaults::stage1_gpu_param;
     int gpucurves = 0;
@@ -118,6 +119,7 @@ public:
     void set_sinks(std::function<void(const std::string &)> trace,std::function<void(const WorkerNotice &)> notice);
     // Reject active/restarting workers before changing any settings or ownership.
     void configure(const WorkerSettings &settings);
+    void refresh_names();
     bool busy() const;
     bool start(int index,bool detailed_trace=false,WorkerStart origin=WorkerStart::Manual);
     void start_all();void stop_all();void stop_all_quietly();void tick();
