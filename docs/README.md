@@ -91,7 +91,9 @@ CUDA 目录与模块重构的冻结实施记录和验证证据见 [CUDA 结构�
 
 ## 数据位置
 
-原始运行日志、保存点、剖析和冻结证据在 `data/experiments/` 或工具指定的 `data/` 子目录；统计结果在 `data/benchmarks/`，图表在 `data/figures/`。这些目录不提交 Git，链接到本机证据的页面不能代替原始证据分发。复用脚本保留在 `tools/`，可按其说明重新生成结果。
+原始运行日志、保存点、剖析和冻结证据在 `data/experiments/` 或工具指定的 `data/` 子目录。Stage1 NTT 全位宽矩阵的完整原始数据长期归档在 `data/stage1/`，应从定期实验数据清理中排除。统计结果在 `data/benchmarks/`，图表在 `data/figures/`。这些目录不提交 Git，链接到本机证据的页面不能代替原始证据分发。复用脚本保留在 `tools/`，可按其说明重新生成结果。
+
+Stage1 矩阵按项目、设备和版本命名，对比图入口集中在 `tools/bench/stage1/`。 [命名规则与数据来源](performance/STAGE1.md#主图对照系列的数据来源)
 
 原论文、译述与论文分析保留在 `docs/paper/`；外部源码与上游工程资料在 `.refactor/`。项目的文档维护规则见根目录 [AGENTS.md](../AGENTS.md)。
 

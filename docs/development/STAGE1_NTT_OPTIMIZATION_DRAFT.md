@@ -77,7 +77,7 @@ GPU1 上分别用线性和加权后端对比 0.59.3，沿用 B1=256 的六位宽
 
 Edwards 沿用 Atkin–Morain 构造、原 sigma 规则和 `48·lcm(1…B1)`。GPU 执行前将基点映射到 Montgomery x 坐标，共用 PARAM0 的 NTT 阶梯、线性和加权卷积及 tune。Stage1 save 已采用这个 x 坐标。Edwards NTT 的 checkpoint 身份带 `ntt-v1`，与 CGBN Edwards 各自恢复。完整梅森模数、1–32 条活跃曲线和现有 NTT 内存约束保持适用。
 
-GPU1 RTX 4060 Laptop 上，M4423 的 32 条曲线在 linear、weighted、auto 和 CGBN 下均与独立整数阶梯末点一致。M65 在 B1=8、sigma=9 发布因子 31，M35 在 B1=128、sigma=16 完成恒等点且无 Stage2 点。M9689 的 16 条 Edwards 在 bit 128/5930 停止，由 linear 切换至 weighted 后恢复，存档与不中断版本一致，队列转为 Stage2。Montgomery 原生产回归全部通过。原始记录位于 `data/experiments/stage1_unified_4060_0600/production_check/`。验收入口为 [NTT 生产回归](../../tools/test/test_stage1_ntt_production.py)，比较口径和图表维护在 [Stage1 性能](../performance/STAGE1.md#stage1-ntt-与-cgbn-和-prime95-对比)。
+GPU1 RTX 4060 Laptop 上，M4423 的 32 条曲线在 linear、weighted、auto 和 CGBN 下均与独立整数阶梯末点一致。M65 在 B1=8、sigma=9 发布因子 31，M35 在 B1=128、sigma=16 完成恒等点且无 Stage2 点。M9689 的 16 条 Edwards 在 bit 128/5930 停止，由 linear 切换至 weighted 后恢复，存档与不中断版本一致，队列转为 Stage2。Montgomery 原生产回归全部通过。原始记录位于 `data/stage1/ntt_rtx4060laptop_0.60.0/production_check/`。验收入口为 [NTT 生产回归](../../tools/test/test_stage1_ntt_production.py)，比较口径和图表维护在 [Stage1 性能](../performance/STAGE1.md#stage1-ntt-与-cgbn-和-prime95-对比)。
 
 ## 0.60.1 加权 radix-5
 

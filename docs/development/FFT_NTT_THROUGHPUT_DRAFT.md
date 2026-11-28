@@ -20,4 +20,4 @@
 2. **Stage2 按实测收益筛选双目标。** 扩充不同位宽、D/P、实际点块与显存余量的配对，按阶段互相争用和实测收益确定准入与掩码。每个 worker 单独保留日志、检查点、结果与预算，同时限制单任务尾延迟。已有时间线可识别空档，设备性能计数器可用后再测活跃 SM、warp 和内存带宽，确定同一 CUDA context 方案的空间。进入该方案前先清点 `cudaDeviceSynchronize()` 等全设备同步和跨任务共享资源。[GPUowl 的 Windows 显存分页探测](https://github.com/gwoltman/gpuowl/commit/c48a4304)
 3. **Stage2：减少固定多项式的重复变换。** 同一模数和卷积形状内，测量缓存 F 与逆多项式频谱的命中率、显存开销和每条曲线节省的前向变换数。按完整 shape 隔离缓存，在预算不足时回退。用固定 D/P、下降叶值、GCD 和完整曲线耗时确认收益，并检验是否挤占双目标的显存余量。
 
-原始证据位于 `data/experiments/fft_ntt_20261111/`、`data/experiments/fft_ntt_20261112/`、`data/experiments/fft_ntt_20261112_tile/`、`data/experiments/stage1_forward_tile_0622/`、`data/experiments/stage1_gather_outer_0623/`、`data/experiments/stage2_phase_gate_20261112/` 和 `data/experiments/stage2_parallel_0620/`。
+原始证据位于 `data/experiments/fft_ntt_20261111/`、`data/experiments/fft_ntt_20261112/`、`data/experiments/fft_ntt_20261112_tile/`、`data/stage1/ntt_rtx4060laptop_0.62.2/`、`data/experiments/stage1_gather_outer_0623/`、`data/experiments/stage2_phase_gate_20261112/` 和 `data/experiments/stage2_parallel_0620/`。

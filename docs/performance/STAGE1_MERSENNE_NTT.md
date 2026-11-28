@@ -332,7 +332,7 @@ RTX 4070 Ti，已知因子的 M3608153 余因子，B1=10000、NAF8、加权长�
 
 在同一张 GPU、同一组 M4423 参数和 0.64.1 开发构建上，请求 131 条并打开 `ntt_pad_batch`，调优表选用 128 条，实际完成两个整批共 256 条。`.save`、NF 汇总、`finished` 和 Stage2 交接均记录 256 条。另一轮在补齐后的尾批第 262 列停止，将开关改为 0 后恢复，仍得到相同的 256 条保存记录。CUDA Stage2 实际处理了最后一条新增曲线（sigma 20261177）。各场景运行一次，原始记录位于 `data/experiments/stage1_ntt_task_batches/real_tail_0641/`。
 
-0.62.4 在 RTX 4060 Laptop 上用独立整数阶梯核对了 M4423 的 128 条 Edwards 和 PARAM0。Edwards 覆盖 CGBN、linear、weighted、radix-5 和 `auto`，PARAM0 覆盖 linear 和 weighted。生产验收还对照了 65／128 条中断与不中断的保存点，在 bit 128 切换卷积后续算，并检查 Stage2 队列交接。65 条的短逆变换覆盖尾块仅一条有效曲线的情况。M251 的 Edwards 批次有 126／128 条进入阶梯，跨字的非连续曲线位图也通过恢复对照。调优表可记录并重新加载 128 条的结果，超过 128 条的运行被拒绝。记录位于 `data/experiments/stage1_ntt_128_0624/{verify_production,verify_sparse_mask,verify_tune_r2}/`。见 [RTX 4070 Ti 全位宽吞吐](STAGE1.md#rtx-4070-ti-全位宽矩阵)。
+0.62.4 在 RTX 4060 Laptop 上用独立整数阶梯核对了 M4423 的 128 条 Edwards 和 PARAM0。Edwards 覆盖 CGBN、linear、weighted、radix-5 和 `auto`，PARAM0 覆盖 linear 和 weighted。生产验收还对照了 65／128 条中断与不中断的保存点，在 bit 128 切换卷积后续算，并检查 Stage2 队列交接。65 条的短逆变换覆盖尾块仅一条有效曲线的情况。M251 的 Edwards 批次有 126／128 条进入阶梯，跨字的非连续曲线位图也通过恢复对照。调优表可记录并重新加载 128 条的结果，超过 128 条的运行被拒绝。记录位于 `data/stage1/ntt_rtx4070ti_0.62.4/{verify_production,verify_sparse_mask,verify_tune_r2}/`。见 [RTX 4070 Ti 全位宽吞吐](STAGE1.md#rtx-4070-ti-全位宽矩阵)。
 
 历史 0.59.6 本机构建使用 CUDA 13.3 / sm89，计时采用当时的调优流程。GPU1 为 8 GiB RTX 4060 Laptop，驱动 610.88。完整自适应扫描覆盖 61–262139 位的 13 个代表指数。三组对照用相同的点、候选参数和计时口径，分别执行一次自适应搜索和 1–32 穷举。调优中 GPU 利用率至少 50% 的遥测样本为 1500 MHz、3.40–41.62 W、45–60 °C。表中数字依次为自适应／穷举，批量栏为峰值 → 95% 推荐。
 
@@ -372,7 +372,7 @@ M4423、B1=32 的 16／32 条 PARAM0 保存点在两个后端均通过独立 Pyt
 
 156 个批次逐组复核 sigma、保存点或因子及校验值，三次结果一致。日志中的因子均整除对应的完整梅森数。两种曲线各有 777 个与 0.61.3 重合的保存点或因子，均逐条一致。调优表复核了各后端的 1–32 条记录和获选计划。
 
-原始调优表、三轮日志、save、遥测和汇总保存在 `data/experiments/stage1_forward_tile_0622/{mont,ed}/`，逐条复核见同级 `verification.json`。0.61.3 对照在 `data/experiments/stage1_ntt_segments/{mont,ed}/`。复测可运行 `python tools/bench/bench_stage1_ntt_best.py --exe <ecm_cuda.exe> --device 1 --exhaustive-batches --output <新实验目录>`。Edwards 传入 `--curve ed --reuse-tune <同一设备的 NTT 汇总>` 复用计划并独立测量。见 [矩阵采集脚本](../../tools/bench/bench_stage1_ntt_best.py)、[绘图脚本](../../tools/bench/plot_stage1_ntt_best.py) 和 [三后端比较图](STAGE1.md#stage1-ntt-与-cgbn-和-prime95-对比)。
+原始调优表、三轮日志、save、遥测和汇总保存在 `data/stage1/ntt_rtx4060laptop_0.62.2/{mont,ed}/`，逐条复核见同级 `verification.json`。0.61.3 对照在 `data/stage1/ntt_rtx4060laptop_0.61.3/{mont,ed}/`。复测可运行 `python tools/bench/bench_stage1_ntt_best.py --exe <ecm_cuda.exe> --device 1 --exhaustive-batches --output <新实验目录>`。Edwards 传入 `--curve ed --reuse-tune <同一设备的 NTT 汇总>` 复用计划并独立测量。见 [矩阵采集脚本](../../tools/bench/bench_stage1_ntt_best.py)、[绘图脚本](../../tools/bench/stage1/plot_ntt_cgbn_prime95.py) 和 [三后端比较图](STAGE1.md#stage1-ntt-与-cgbn-和-prime95-对比)。
 
 RTX 4070 Ti 的全位宽矩阵、两张卡的批量吞吐和按长度统计见 [Stage1 性能](STAGE1.md#探寻最佳曲线并行数量)。
 
@@ -852,7 +852,7 @@ Nsight Systems 2026.1.3 逐节点追踪只累计计时区间的 kernel。模加�
 | 262139 | 1 | 68.04 → 6.68 | 18.01 → 17.87 | 106.93 → 18.29 | 10.92 → 14.42 |
 | 262139 | 24 | 10.26 → 4.96 | 10.13 → 10.12 | 16.68 → 8.45 | 5.73 → 5.70 |
 
-216 个计时样本的端点逐词与控制一致。另有 45 组独立 GMP 用例，覆盖单段、跨段边界、混合长度、262144 位上限、Graph／直接提交和双向续跑。原始样本与脚本位于 `data/experiments/stage1_ntt_segments/`，分项表与消融在 `data/benchmarks/stage1_ntt_segments/`。前一轮短变换、坐标直写和进位缓存的结果见 [0.61.2 开发记录](../development/STAGE1_NTT_OPTIMIZATION_DRAFT.md#0612-归约写回与打包热点)。
+216 个计时样本的端点逐词与控制一致。另有 45 组独立 GMP 用例，覆盖单段、跨段边界、混合长度、262144 位上限、Graph／直接提交和双向续跑。原始样本与脚本位于 `data/stage1/ntt_rtx4060laptop_0.61.3/`，分项表与消融在 `data/benchmarks/stage1_ntt_segments/`。前一轮短变换、坐标直写和进位缓存的结果见 [0.61.2 开发记录](../development/STAGE1_NTT_OPTIMIZATION_DRAFT.md#0612-归约写回与打包热点)。
 
 ### 混合 radix-5 吞吐与寄存器
 
@@ -1008,7 +1008,7 @@ RTX 4070 Ti 上以 Edwards w6、B1=128、64 条曲线、tile10、outer 上限 4�
 
 0.62.4 的完整 2–32 点逆变换在 warp 子组中融合逐点乘加和全部 DIT 层。128 条批量时每块处理两个曲线输出。原路径每个曲线输出占一个 512 线程块，新路径按长度使用 2–32 个线程且无需共享内存。见 [短逆变换内核与调度](../architecture/NTT.md#stage1-逐点乘加与逆变换-tile)。
 
-RTX 4070 Ti 以同一 0.62.4 探针对 6 个线性和加权形状测试 1、16、32、65、128 条。每格保持相同点、变换参数和 Graph16，先预热 100 步，再以 CUDA event 计 384 步，两条路径交错各测三次。两轮各 30 格，末点均完全一致。32 条批量在两轮中的整段耗时减少 1.23%–7.08%，128 条减少 **10.34%–19.89%**，两轮中位降幅分别为 **14.16%** 和 **15.36%**。单曲线的 16 点加权和 32 点线性对照在两轮之间由慢转快，默认采用共享内存 tile。复测中 GPU 利用率至少 50% 的 11 个遥测样本均为 2610 MHz，板功耗 14.44–46.35 W，功率上限读数 285 W。原始数据和复测遥测位于 `data/experiments/stage1_ntt_128_0624/short_inverse_ab*.csv`。
+RTX 4070 Ti 以同一 0.62.4 探针对 6 个线性和加权形状测试 1、16、32、65、128 条。每格保持相同点、变换参数和 Graph16，先预热 100 步，再以 CUDA event 计 384 步，两条路径交错各测三次。两轮各 30 格，末点均完全一致。32 条批量在两轮中的整段耗时减少 1.23%–7.08%，128 条减少 **10.34%–19.89%**，两轮中位降幅分别为 **14.16%** 和 **15.36%**。单曲线的 16 点加权和 32 点线性对照在两轮之间由慢转快，默认采用共享内存 tile。复测中 GPU 利用率至少 50% 的 11 个遥测样本均为 2610 MHz，板功耗 14.44–46.35 W，功率上限读数 285 W。原始数据和复测遥测位于 `data/stage1/ntt_rtx4070ti_0.62.4/short_inverse_ab*.csv`。
 
 ### 前向 tile 与进位
 
@@ -1030,7 +1030,7 @@ Nsight Systems 2026.1.3 独立采集 8 条轨迹，每条统计计时区间内 1
 
 0.62.2 的五个 2560／5120 点单曲线边界样本在同一前向路径上提前分段进位并让 pack 消费摘要，每步耗时减少 1.8%–16.1%。106497 位、5120 点的轨迹中，carry 从 25.59 降至 15.41 µs／步，模加减从 14.15 降至 5.19 µs／步，pack 与五点变换合计增加 1.65 µs／步。去权与 limb 汇集单独耗时 12.62 µs／步。当前启用范围见下节。
 
-40 项独立 GMP 对拍覆盖线性、二次幂加权和混合变换，并核对 Graph、直接提交和跨路径续跑。64 点和 2560 点的 `memcheck`、`synccheck` 均为零错误。生产入口另校验两类曲线的因子、末点、校验和及 16／32 曲线恢复。原始样本、验证日志与轨迹位于 `data/experiments/stage1_forward_tile_0622/`。默认路径见 [前向 tile 架构](../architecture/NTT.md#stage1-前向-tile)。
+40 项独立 GMP 对拍覆盖线性、二次幂加权和混合变换，并核对 Graph、直接提交和跨路径续跑。64 点和 2560 点的 `memcheck`、`synccheck` 均为零错误。生产入口另校验两类曲线的因子、末点、校验和及 16／32 曲线恢复。原始样本、验证日志与轨迹位于 `data/stage1/ntt_rtx4060laptop_0.62.2/`。默认路径见 [前向 tile 架构](../architecture/NTT.md#stage1-前向-tile)。
 
 ## 8192 点 Edwards 批量归约
 

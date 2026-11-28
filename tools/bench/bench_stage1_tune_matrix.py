@@ -15,7 +15,7 @@ import tomllib
 
 from bench_stage1_ntt_best import stepped_b1
 from bench_stage1_ntt_production import GPU_FIELDS
-from plot_stage1_tune import candidate_lengths, size_limits
+from stage1.plot_ntt_tune import candidate_lengths, size_limits
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 from test_stage1_ntt_production import saved_points

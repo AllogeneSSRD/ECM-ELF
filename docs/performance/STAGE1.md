@@ -8,19 +8,21 @@ CUDA Montgomery 运行时默认 ladder、TPB128、按容器选择 TPI，使用�
 
 完整曲线 wall、GPU kernel 时间、批量摊销 s/curve 和短时投影分别报告。生产 B1=10e6…260e6 的短时采样按完整/窗口工作比投影，排除冷准备、最终归一化/save；checkpoint 不算已完成曲线。
 
-重复实验保留完整矩阵、失败样本和原始日志。CGBN 主矩阵通常每个条件测一批，PARAM0 三档复测各三批。RTX 4070 Ti 的 Edwards NTT 复测每档测两批，0.63.17 NTT 系列每档测五批。管理员 NCU 会重放，采集时间不计作吞吐。Nsight Systems 的自身事件间隙不等于整卡空闲比例。
+重复实验保留完整矩阵、失败样本和原始日志。CGBN 主矩阵通常每个条件测一批，PARAM0 三档复测各三批。Edwards NTT 生产复测每档测两批，0.63.17 NTT 系列每档测五批。管理员 NCU 会重放，采集时间不计作吞吐。Nsight Systems 的自身事件间隙不等于整卡空闲比例。
 
 ## Stage1 NTT 与 CGBN 和 Prime95 对比
 
-主图图例按 RTX 4070 Ti、RTX 4060 Laptop、Prime95 排列。4070 Ti 的 NTT 用绿色，ECM-ELF CGBN 用蓝色。4060 Laptop 的 NTT 实线用红色，历史 NTT 用渐浅的紫色虚线，ECM-ELF CGBN 用橙色。Prime95 为黑色。Edwards 图的 4070 Ti 绿色实线为 0.73.13 实测，覆盖到 5,242,877 位。4060 Laptop 和 Montgomery 图的 NTT 实线为 0.63.17。两组主图共用同一组 GMP-ECM CGBN PARAM3 参考，以空心三角和点线表示。横轴为实际算术位宽，纵轴为折算到 B1=1,000,000 的秒／曲线。每张图左侧放大 16500 位以内的范围，右侧覆盖该图全部采样位宽。
+主图图例按 RTX 4070 Ti、RTX 4060 Laptop、Prime95 排列。4070 Ti 的 NTT 用绿色，ECM-ELF CGBN 用蓝色。4060 Laptop 的 NTT 实线用红色，历史 NTT 用渐浅的紫色虚线，ECM-ELF CGBN 用橙色。Prime95 为黑色。Edwards 图的两条 NTT 实线均为 0.76.9 生产实测，从 107 位覆盖到 5,242,877 位。Montgomery 图的 NTT 实线取自 0.63.17。两组主图共用同一组 GMP-ECM CGBN PARAM3 参考，以空心三角和点线表示。横轴为实际算术位宽，纵轴为折算到 B1=1,000,000 的秒／曲线。每张图左侧放大 16500 位以内的范围，右侧覆盖该图全部采样位宽。
 
 ### Edwards
+
+Edwards 主图的 NTT 图例按版本从新到旧排列。4060 Laptop 的历史系列显示到 0.62.2。
 
 ![Edwards Stage1 的 NTT、ECM-ELF CGBN、GMP-ECM PARAM3 和 Prime95 秒每曲线对比，对数坐标](attachments/stage1-ed-4070ti-measured-log.png)
 
 ![Edwards Stage1 的相同数据，线性坐标](attachments/stage1-ed-4070ti-measured-linear.png)
 
-各位宽的 NAF 列吞吐和活跃曲线数见 [RTX 4070 Ti 全位宽实测矩阵](#rtx-4070-ti-edwards-ntt-throughput-matrix)。
+两张 Edwards 主图共用一份绘图 CSV。0.76.9 的两条实线分别读取 4070 Ti 的 `gpu0/final-summary.json` 和 4060 Laptop 的 `gpu1/summary.json`。4070 Ti 的 0.73.13 虚线读取全位宽生产复测的 `full-matrix/summary.json`。其余系列从旧版 Edwards 对比 CSV 读入。 [0.76.9 4070 Ti](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/gpu0/final-summary.json) · [0.76.9 4060 Laptop](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/gpu1/summary.json) · [0.73.13 4070 Ti](../../data/stage1/ntt_rtx4070ti_0.73.13/full-matrix/summary.json) · [旧版对比 CSV](../../data/figures/stage1_prime95_mont_wide_20261117/ed/comparison.csv) · [当前绘图 CSV](../../data/figures/stage1_dual_production_20261128/comparison.csv) · [双卡 Edwards 绘图入口](../../tools/bench/stage1/plot_ntt_cgbn_prime95_edwards.py)
 
 在 0.63.17 基准中，M16319 的完整模数使用 1024 点加权 NTT 和原生 2XY NAF w12。RTX 4070 Ti 以 120 条曲线测得 **1.20 秒／曲线**，RTX 4060 Laptop 以 128 条测得 **3.78 秒／曲线**。同指数的 16272 位余因子用 0.63.7 CGBN NAF w12 分别为 1.37 和 5.77 秒／曲线，Prime95 单核参考为 11.65 秒／曲线。
 
@@ -42,7 +44,7 @@ M5242877 的折算投影为 **441.39 秒／曲线**，完整 Stage1 的主循环
 
 补测后的快照包含 2,116 条可用于 Edwards 图的记录。补测使用 B1=128，两组正式样本。历史行的版本、B1 和计时参数保留在快照中。吞吐取正式组的曲线列数总和除以 CUDA event 总时间，排除曲线和字典准备、Graph 构建、预热及末点回读。tune 记录不含频率和功耗。
 
-[补测后的 tune 快照](../../data/experiments/stage1_4070ti_full_5m_07313/extended-tune.toml) · [逐点投影与完整实测](../../data/figures/stage1_4070ti_full_5m_07313/stage1-ed-4070ti-tune.csv) · [绘图脚本](../../tools/bench/plot_stage1_tune.py) · [调优计时口径](../usage/TUNE.md#采样与吞吐)
+星标选中的 tune 记录来自 0.72.13、0.73.12 和 0.73.13，逐点版本见绘图 CSV 的 `program_version`。实测线读取 0.73.13 的 `full-matrix/summary.json`，对照系列读取旧版 Edwards 对比 CSV。 [补测后的 tune 快照](../../data/stage1/ntt_rtx4070ti_0.73.13/extended-tune.toml) · [0.73.13 实测摘要](../../data/stage1/ntt_rtx4070ti_0.73.13/full-matrix/summary.json) · [旧版对比 CSV](../../data/figures/stage1_prime95_mont_wide_20261117/ed/comparison.csv) · [逐点投影与完整实测](../../data/figures/stage1_4070ti_full_5m_07313/stage1-ed-4070ti-tune.csv) · [绘图脚本](../../tools/bench/stage1/plot_ntt_tune.py) · [调优计时口径](../usage/TUNE.md#采样与吞吐)
 
 ### Montgomery PARAM0
 
@@ -50,12 +52,31 @@ M5242877 的折算投影为 **441.39 秒／曲线**，完整 Stage1 的主循环
 
 ![相同数据的线性坐标图](attachments/stage1-ntt-best-cgbn-prime95-linear.png)
 
+两张 Montgomery 主图通过 PowerShell 入口合并各版本的输入，由共用绘图脚本生成图片和 CSV。 [绘图 CSV](../../data/figures/stage1_prime95_mont_wide_20261117/mont0/comparison.csv) · [重绘入口](../../tools/bench/stage1/plot_ntt_cgbn_prime95.ps1) · [共用绘图脚本](../../tools/bench/stage1/plot_ntt_cgbn_prime95.py)
+
 M16319 的完整模数使用 1024 点加权 NTT 和 ladder。RTX 4070 Ti 以 120 条曲线测得 **1.44 秒／曲线**，RTX 4060 Laptop 以 128 条测得 **5.18 秒／曲线**。同指数的 16272 位余因子用 0.63.7 CGBN PRAC 50 分别为 1.57 和 6.74 秒／曲线，Prime95 单核参考为 12.95 秒／曲线。
 
 M262139 的 16384 点加权 ladder 在 4070 Ti 上用 45 条，在 4060 Laptop 上用 30 条，分别为 **27.86** 和 **106.88 秒／曲线**。
 
+### 主图对照系列的数据来源
+
+Stage1 NTT 全位宽矩阵的原始日志、运行配置、调优快照、存档和验证记录集中归档到 `data/stage1/`。归档保留历史版本、未入图的样本、首轮试跑和补测。 [本机矩阵归档](../../data/stage1/)
+
+归档目录采用 `<项目>_<设备>_<版本>[_<说明>]`。项目名用小写 `ntt`、`cgbn` 或 `prime95`，设备名用 `rtx4070ti`、`rtx4060laptop` 等固定写法。多卡以连字符连接，版本按主矩阵报告保留点号，例如 `ntt_rtx4070ti-rtx4060laptop_0.76.9`。`ntt_rtx4060laptop_0.60.0` 中的 `mont_ntt_0599.json` 是该目录随附的 0.59.9 Montgomery 摘要。报告未记录版本时使用 `unknown`。
+
+主图和版本图的绘图入口集中在 `tools/bench/stage1/`，文件名采用 `plot_<项目>[_<图表>].py` 或 `.ps1`。跨项目对照使用 `ntt_cgbn_prime95`，设备和版本从输入路径指定。 [绘图目录](../../tools/bench/stage1/)
+
+- **NTT 0.63.17** 为 Edwards 两卡的历史虚线和 Montgomery 两卡的实线。0.63.17 矩阵按 `gpu0`（4070 Ti）、`gpu1`（4060 Laptop）分目录。 [4070 Ti Edwards](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.63.17/gpu0/ed/summary.json) · [4060 Laptop Edwards](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.63.17/gpu1/ed/summary.json) · [4070 Ti Montgomery](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.63.17/gpu0/mont/summary.json) · [4060 Laptop Montgomery](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.63.17/gpu1/mont/summary.json)
+- **NTT 0.62.4 和 0.62.2** 分别是 4070 Ti 和 4060 Laptop 的历史虚线，两种曲线各用自己的摘要。 [0.62.4 Edwards](../../data/stage1/ntt_rtx4070ti_0.62.4/ed128/summary.json) · [0.62.4 Montgomery](../../data/stage1/ntt_rtx4070ti_0.62.4/mont128/summary.json) · [0.62.2 Edwards](../../data/stage1/ntt_rtx4060laptop_0.62.2/ed/summary.json) · [0.62.2 Montgomery](../../data/stage1/ntt_rtx4060laptop_0.62.2/mont/summary.json)
+- **NTT 0.61.3 和 0.59.9** 是 Montgomery 图中 4060 Laptop 的两条较早虚线。 [0.61.3 Montgomery](../../data/stage1/ntt_rtx4060laptop_0.61.3/mont/summary.json) · [0.59.9 Montgomery](../../data/stage1/ntt_rtx4060laptop_0.60.0/mont_ntt_0599.json)
+- **ECM-ELF CGBN 0.63.7** 的实线按卡读取 `gpu0`、`gpu1` 下的 `ed.json` 和 `mont0.json`。Montgomery 实线还用配对复测中两卡 `comparison.json` 的 PRAC 样本更新三个点。合并时也读取 0.62.3 的 `gpu0_ed_summary.json`、`gpu1_ed_summary.json`、`gpu0_mont0_summary.json` 和 `gpu1_mont0_summary.json`，其中包含早期 GPU 数据和 Prime95 参考。 [0.63.7 摘要目录](../../data/experiments/stage1_slice_baseline_0637/) · [0.62.3 摘要目录](../../data/benchmarks/stage1_cgbn_curve_cost_0623/) · [4070 Ti PRAC 复测](../../data/experiments/stage1_prac_production_0640/paired/gpu0/comparison.json) · [4060 Laptop PRAC 复测](../../data/experiments/stage1_prac_production_0640/paired/gpu1/comparison.json)
+- **GMP-ECM CGBN 7.0.6 PARAM3** 的两卡点线共用一份双卡报告。**Prime95 单核**黑线的历史 13 档取自上述 0.62.3 CGBN 汇总里的 `cpu_*` 字段，再并入各曲线的补测日志。 [GMP-ECM 摘要](../../data/experiments/stage1_gmp_ecm_cgbn_wsl/local_706/summary.json) · [Prime95 历史原始日志说明](#prime95-单核基准与-b1-外推) · [补测工作行](../../tools/benchmarks/prime95/worktodo_ecm_stage1_wide.txt) · [Edwards 补测日志](../../tools/benchmarks/prime95/screen_ed_matrix.log) · [Montgomery 补测日志](../../tools/benchmarks/prime95/screen_mont_matrix.log)
+
+绘图 CSV 保留 0.62.3 的 NTT、CGBN 系列和 Montgomery 的配对 ladder 点。主图渲染时隐藏这些系列，版本吞吐图会读取这部分数据。 [版本吞吐图](#按版本比较-gpu-stage1-吞吐)
+
 ### 样本与计时
 
+- **Edwards NTT 0.76.9** 于 2026-11-28 用 4070 Ti 和 4060 Laptop 各自的生产 tune 快照固定运行计划。两张卡并行测量相同的 41 个完整梅森模数，每档测两个独立进程。两份 tune 快照的 Stage1 测量均为 Edwards。[本轮口径](#0769-双卡生产复测)
 - **RTX 4070 Ti Edwards NTT 0.73.13** 使用补测后的生产 tune 快照选出每档的运行计划，固定配置后用真实 Stage1 进程测两批。采样、设备遥测和复现方式见 [0.73.13 生产复测](#07313-生产复测)。
 - **NTT 0.63.17** 2026-11-16 两卡并行采集。每卡分别测试 Edwards 和 Montgomery PARAM0，输入为相同的 29 个完整梅森模数（61–262139 位），只运行 Stage1。固定 0.63.16 对应条件的实测计划。PARAM0 在 0.63.16 缺测的档位使用 0.63.15 的计划。按固定计划的短测时间选择约 5 秒主循环的阶梯 B1，首批偏离 4.25–5.75 秒时允许按档位校准一次。每档最终保留五批同 B1 的正式样本，共 116 个条件、580 批。构建使用 CUDA 13.3.73／sm89、MSVC 14.51.36231、驱动 610.88。见 [阶梯 B1 的主循环计时](STAGE1_MERSENNE_NTT.md#阶梯-b1-的主循环计时)。
 - **RTX 4070 Ti 历史 NTT** 在 2610 MHz 上使用相同的 29 个指数。主图的 0.62.4 在 1–128 条范围自适应搜索，使用获选计划实测每种曲线三次。0.62.3 的 1–32 条穷举样本用于版本吞吐对照。各版本使用相同 B1 和阶梯 CUDA event 区间。见 [RTX 4070 Ti 全位宽矩阵](#rtx-4070-ti-全位宽矩阵)。
@@ -73,11 +94,21 @@ PARAM0 的 M61 是 B1 标定的例外。初始 sigma 20260945 的点阶整除两
 
 正式运行区间内，整卡利用率至少 50% 的遥测样本中，4070 Ti 为 2610 MHz、15.02–258.89 W（4230 点，功耗上限 285 W），4060 Laptop 为 1500 MHz、3.77–47.15 W（4379 点）。
 
-0.63.17 的四份 `summary.json`、逐批日志和存档在 `data/experiments/stage1_main_matrix_06317/gpu{0,1}/{ed,mont}/`。合并后的绘图 CSV 在 `data/figures/stage1_prime95_mont_wide_20261117/{ed,mont0}/comparison.csv`。历史主图和版本图的重绘命令见 [GMP-ECM CGBN 参考](#gmp-ecm-cgbn-参考)。
+0.63.17 的四份 `summary.json`、逐批日志和存档在 `data/stage1/ntt_rtx4070ti-rtx4060laptop_0.63.17/gpu{0,1}/{ed,mont}/`。合并后的绘图 CSV 在 `data/figures/stage1_prime95_mont_wide_20261117/{ed,mont0}/comparison.csv`。历史主图和版本图的重绘命令见 [GMP-ECM CGBN 参考](#gmp-ecm-cgbn-参考)。
 
 按 sigma 核对五批中的 69,000 条曲线结果，校验存档及真因子的整除性。PARAM0 的 M61 两卡 128 条曲线的规范末点逐条一致。CPU 整数参考另对拍 5 个 M61 结果，含一个 Edwards 恒等点。Edwards 的 M251 在主循环前剔除了已得因子的曲线，按实发批量折算。正式样本中 x-only 重放次数为零。详情见实验目录的 `audit.json`。
 
 固定形状对照分别测量短逆变换、前向读入融合、块宽和进位的收益。0.62.3 另有 2560／5120 点归约与 16384 点单曲线调优的专项复测。见 [短逆变换](STAGE1_MERSENNE_NTT.md#短逆变换)、[前向 tile 与进位](STAGE1_MERSENNE_NTT.md#前向-tile-与进位)、[0.62.3 专项复测](STAGE1_MERSENNE_NTT.md#加权归约与-16384-点单曲线调优) 和 [同卡模平方对照](STAGE1_MERSENNE_NTT.md#同卡完整模平方与-prpll)。
+
+#### 0.76.9 双卡生产复测
+
+复用 0.73.13 的 41 个完整梅森模数，从 M107 到 M5242877。两卡共用生产目录中的 Windows CUDA 二进制，驱动为 610.88，二进制的 SHA-256 前缀为 `a92b69e3981f`。4070 Ti 和 4060 Laptop 各自的只读 tune 快照 SHA-256 前缀为 `be7a40b1dc44` 和 `3a6762640373`。在匹配 GPU、覆盖当前指数且满足显存要求的记录中按 `iter_per_s` 降序选择，逐批核对实际长度、NAF、批量、tile、Graph 和 PFA 布局。两卡配置上限为 8000 MiB，分配还受设备实时空闲显存限制。
+
+以 sigma 20260922 起跑，用短跑选择目标约 5 秒主循环的阶梯 B1。各档以同一 B1 测两个独立进程，主图取中位数并标出样本范围。活跃曲线数从主循环计划读取。折算秒／曲线为 `device_ms × 1000 / (活跃曲线数 × B1)`。164 批入图样本含 42,710 条曲线结果，同一设置的两批规范末点、因子和恒等点状态一致。4070 Ti 的 M107 首轮两批耗时差超过 30%，用同一计划复测。M58631、M65521 和 M2399993 使用 tune 文件中吞吐更高的生产观测计划实跑入图。[4070 Ti 计划与逐批计时](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/gpu0/final-summary.json) · [4060 Laptop 计划与逐批计时](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/gpu1/summary.json) · [补测摘要](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/gpu0-runtime/summary.json)
+
+各档设备主循环的中位数为 4070 Ti 的 4.49–5.38 秒、4060 Laptop 的 4.48–5.68 秒。按两卡顺序，M16319 使用 768 点和 512／256 条活跃曲线，折算为 0.67／2.64 秒每条。M262139 使用 12288 点和 52／42 条曲线，折算为 18.44／64.75 秒每条。M5242877 使用 262144 点和 4／2 条曲线，折算为 446.22／1576.88 秒每条。按相同指数比较，4070 Ti 相对 0.73.13 的 41 档折算耗时降幅中位数为 1.1%，4060 Laptop 相对 0.63.17 的 16 个共同采样档为 20.8%。[4070 Ti 逐档数据](../../data/figures/stage1_dual_production_20261128/4070ti-matrix.csv) · [4060 Laptop 逐档数据](../../data/figures/stage1_dual_production_20261128/4060lp-matrix.csv)
+
+全程约每 500 ms 采样，GPU 利用率至少 50% 的样本中，4070 Ti 的 1,028 点为 2610 MHz、12.15–261.68 W，功率上限为 285 W。4060 Laptop 的 1,126 点为 210、825 或 1500 MHz、1.75–45.42 W，驱动未报告功率上限。按逐批高分辨率日志，入图的两卡主循环重叠 120.5 秒。[核对日志](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/audit.log) · [绘图 CSV](../../data/figures/stage1_dual_production_20261128/comparison.csv) · [绘图入口](../../tools/bench/stage1/plot_ntt_cgbn_prime95_edwards.py)
 
 ### 0.63.7 优化前基线
 
@@ -120,7 +151,7 @@ python tools/bench/bench_stage1_cgbn_baseline.py --exe $worker --version 0.63.7 
 python tools/bench/bench_stage1_cgbn_baseline.py --exe $worker --version 0.63.7 --device 1 --output "$out/retest-gpu1"
 ```
 
-0.63.7 当时的对比图使用 `data/experiments/stage1_forward_tile_0622/`、`stage1_ntt_segments/`、`stage1_unified_4060_0600/`、`stage1_ntt_128_0624/` 和 `stage1_4070ti_0623/` 中的 NTT 历史数据，以及 `data/benchmarks/stage1_cgbn_curve_cost_0623/` 和本轮的 CUDA CGBN 报告。合并后的绘图 CSV 位于 `data/figures/stage1_slice_baseline_0637/{ed,mont0}/comparison.csv`。
+0.63.7 对比图的 NTT 数据来自 4060 Laptop 的 0.62.2、0.61.3、0.60.0 归档和 4070 Ti 的 0.62.4、0.62.3 归档。CGBN 数据来自 `data/benchmarks/stage1_cgbn_curve_cost_0623/` 和本轮的 CUDA CGBN 报告。合并后的绘图 CSV 位于 `data/figures/stage1_slice_baseline_0637/{ed,mont0}/comparison.csv`。 [矩阵归档](../../data/stage1/)
 
 ### PARAM0 PRAC 50 与 ladder 的配对复测
 
@@ -172,11 +203,11 @@ python3 tools/bench/bench_stage1_gmp_ecm_cgbn.py \
   --devices 0 1 --curves 1024 --repeats 3
 ```
 
-在 Windows PowerShell 中，用该报告生成历史 Edwards 和 Montgomery 的线性、对数主图，以及两组版本图。当前 Edwards 主图使用这些历史系列和 4070 Ti 生产复测数据。 [历史绘图入口](../../tools/bench/replot_stage1_main.ps1) · [当前 Edwards 主图重绘](#07313-生产复测)
+在 Windows PowerShell 中，用该报告生成历史 Edwards 和 Montgomery 的线性、对数主图，以及两组版本图。当前 Edwards 主图将这些历史系列与两个 GPU 的生产复测合并。 [历史绘图入口](../../tools/bench/stage1/plot_ntt_cgbn_prime95.ps1) · [当前 Edwards 主图重绘](#0769-双卡生产复测)
 
 ```powershell
 $report = 'data/experiments/stage1_gmp_ecm_cgbn_wsl/local_706/summary.json'
-.\tools\bench\replot_stage1_main.ps1 -GmpEcmCgbn $report -Publish
+.\tools\bench\stage1\plot_ntt_cgbn_prime95.ps1 -GmpEcmCgbn $report -Publish
 ```
 
 #### 绘图数据格式
@@ -199,7 +230,7 @@ $report = 'data/experiments/stage1_gmp_ecm_cgbn_wsl/local_706/summary.json'
 }
 ```
 
-第二张卡使用另一个设备对象，名称为 `NVIDIA GeForce RTX 4060 Laptop GPU`。主图脚本把这个报告与 ECM-ELF NTT 汇总、CGBN 报告和 Prime95 工作行／日志合并，将中位数及最小／最大值折算到 B1=100 万并输出完整的 `comparison.csv`。四张主图从中选取显示系列。版本图读取该 CSV、当前 NTT 矩阵和 Git 中的历史表，选择四个指数上各版本的最快已测配置，把折算秒／曲线取倒数，再输出数据明细 `selected.csv`。两组主图和版本图共用同一份 GMP-ECM 输入。[主图脚本](../../tools/bench/plot_stage1_ntt_best.py) · [版本图脚本](../../tools/bench/plot_stage1_version_throughput.py)
+第二张卡使用另一个设备对象，名称为 `NVIDIA GeForce RTX 4060 Laptop GPU`。主图脚本把这个报告与 ECM-ELF NTT 汇总、CGBN 报告和 Prime95 工作行／日志合并，将中位数及最小／最大值折算到 B1=100 万并输出 `comparison.csv`。当前 Edwards 主图在旧版合并数据的基础上加入生产复测结果。版本图读取旧版合并 CSV、0.63.17 NTT 矩阵和 Git 中的历史表，选择四个指数上各版本的最快已测配置，把折算秒／曲线取倒数，再输出数据明细 `selected.csv`。两组主图和版本图共用同一份 GMP-ECM 输入。[主图脚本](../../tools/bench/stage1/plot_ntt_cgbn_prime95.py) · [版本图脚本](../../tools/bench/stage1/plot_gpu_version_throughput.py)
 
 ## 按版本比较 GPU Stage1 吞吐
 
@@ -213,7 +244,7 @@ GPU 实心柱使用设备主循环计时，斜线柱使用含设备准备的全�
 
 跨版本使用各轮实测配置。0.63.17 的 16 根 NTT 柱来自本轮两卡矩阵，每档取五批正式样本的中位数，按实测 B1 和进入主循环的曲线数折算。0.62.4 的 RTX 4070 Ti NTT 允许搜索最多 128 条，0.62.3 的上限为 32 条。0.63.7 的 PARAM0 在 M2003 上选取同批复测的获胜路径，4070 Ti 为 ladder，4060 Laptop 为 PRAC 50。更早的折叠测试使用不同原模数或批量。见 [样本与计时](#样本与计时)和[PRAC 配对复测](#param0-prac-50-与-ladder-的配对复测)。
 
-早期 CGBN 数据来自 Git 快照 `2d091243:docs/performance/STAGE1.md` 和 `fed434ef:docs/performance/CGBN_SQUARE.md`。0.57.16 取历史构建的启动版本，三档均选原 CGBN。其余来源为 0.63.17 的四份矩阵 `summary.json`、主图的 `comparison.csv` 及 0.60.2 PARAM0 自动选型复测。逐柱的版本、计时区间和来源记录在 `data/benchmarks/stage1_version_throughput/selected.csv`。0.63.17 样本还记录 NTT 长度、点乘路径、活跃批量和 B1。[版本吞吐绘图脚本](../../tools/bench/plot_stage1_version_throughput.py) · [早期 4070 Ti 工况](#输入与工况) · [CGBN 历史 A/B](CGBN_SQUARE.md#平方装配与redc融合的完整stage1资格) · [0.60.2 全位宽复测](STAGE1_MERSENNE_NTT.md#0602-全位宽复测与精确边界)
+早期 CGBN 数据来自 Git 快照 `2d091243:docs/performance/STAGE1.md` 和 `fed434ef:docs/performance/CGBN_SQUARE.md`。0.57.16 取历史构建的启动版本，三档均选原 CGBN。其余来源为 0.63.17 的四份矩阵 `summary.json`、主图的 `comparison.csv` 及 0.60.2 PARAM0 自动选型复测。逐柱的版本、计时区间和来源记录在 `data/benchmarks/stage1_version_throughput/selected.csv`。0.63.17 样本还记录 NTT 长度、点乘路径、活跃批量和 B1。[版本吞吐绘图脚本](../../tools/bench/stage1/plot_gpu_version_throughput.py) · [早期 4070 Ti 工况](#输入与工况) · [CGBN 历史 A/B](CGBN_SQUARE.md#平方装配与redc融合的完整stage1资格) · [0.60.2 全位宽复测](STAGE1_MERSENNE_NTT.md#0602-全位宽复测与精确边界)
 
 ## OpenCL 小位宽对照
 
@@ -361,7 +392,7 @@ CUDA 吞吐提升按 $T_{\mathrm{OpenCL}}/T_{\mathrm{CUDA}}-1$ 计算。127、19
 
 2026-11-12，两卡用同一份 ECM-ELF 0.62.3 测量版（CUDA 13.3.73、sm89、MSVC 14.51.36231、驱动 610.88），各测 13 个 318–16272 位余因子。每张卡先短跑预热两种曲线，再按指数交替安排 Edwards 和 PARAM0，正式测量每种曲线、每个输入一批。两卡均为 TPB128、每 SM 发射两个 block。同一张卡的两种曲线使用相同的 TPI、B1、批量和初始 sigma。按 TPI 4／8／16／32，B1 依次为 1,000,000／200,000／50,000／10,000。4070 Ti 批量为 3840／1920／960／480，4060 Laptop 为 1536／768／384／192。
 
-Edwards 取原有 `loop_gpu_ms`，Montgomery 在测量版中另记每次主循环发射前后的 CUDA event 并求和。两者都排除初始化、Edwards 字典、回读、GCD 和发布。早期 4060 的全局 `gputime` 仍可从 `data/experiments/stage1_unified_4060_0600/cgbn/` 复算。见 [Edwards 计时](../../src/ecm/stage1/edwards/cuda/edwards_runtime.inl#L119) 与 [Montgomery 发射位置](../../src/ecm/stage1/montgomery/cuda/runtime.cu#L645)。
+Edwards 取原有 `loop_gpu_ms`，Montgomery 在测量版中另记每次主循环发射前后的 CUDA event 并求和。两者都排除初始化、Edwards 字典、回读、GCD 和发布。早期 4060 的全局 `gputime` 仍可从 `data/stage1/ntt_rtx4060laptop_0.60.0/cgbn/` 复算。见 [Edwards 计时](../../src/ecm/stage1/edwards/cuda/edwards_runtime.inl#L119) 与 [Montgomery 发射位置](../../src/ecm/stage1/montgomery/cuda/runtime.cu#L645)。
 
 CGBN 的 Edwards 用 NAF w6 和 HWCD，每列倍点，只在非零列读取预计算字典并做加点。以 B1=1,000,000 为例，1,442,106 列中有 205,953 次加点。PARAM0 运行 Montgomery x-only ladder。M1009 的 Edwards／PARAM0 容器为 384／512 位，M12511 为 12288／13312 位。图中的空心点标记这两个容器不同的输入，耗时差也包含容器宽度的影响。见 [Edwards NAF 主循环](../../src/ecm/stage1/edwards/cuda/naf.cuh#L73) 与 [Suyama 阶梯](../../src/ecm/stage1/montgomery/cuda/arithmetic.cuh#L1007)。
 
@@ -409,7 +440,7 @@ Edwards 仍用 Atkin–Morain 构造曲线与初始点，主机用 `u = (1+y)/(1
 
 2026-11-25 用 RTX 4070 Ti 12 GiB（sm89，驱动 610.88，板卡功率上限 285 W）测 41 个完整梅森模数，从 M107 到 M5242877。中段覆盖常用长度切换，宽端单独采样约 3.6M、5,000,000 和 5 Mi 位。Stage1 显存预算为 8000 MiB。Windows CUDA 13.3 生产二进制自报 0.73.13，SHA-256 前缀 `ee95c31bb9b1`。
 
-4K–16K 区间补测 M4003、M5003、M6011、M8191、M9239、M10267、M12511、M14401 和 M16001。八个指数取自 0.63.17 矩阵，M9239 填补 M8191 与 M10267 之间的空档。加密后的最大相邻间隔为 1,890 位，出现在 M12511 与 M14401 之间。新增档的主循环中位数为 9.13–10.81 秒。[补测数据](../../data/experiments/stage1_4070ti_full_5m_07313/full-matrix/supplement-4k-16k/summary.json)
+4K–16K 区间补测 M4003、M5003、M6011、M8191、M9239、M10267、M12511、M14401 和 M16001。八个指数取自 0.63.17 矩阵，M9239 填补 M8191 与 M10267 之间的空档。加密后的最大相邻间隔为 1,890 位，出现在 M12511 与 M14401 之间。新增档的主循环中位数为 9.13–10.81 秒。[补测数据](../../data/stage1/ntt_rtx4070ti_0.73.13/full-matrix/supplement-4k-16k/summary.json)
 
 从生产 tune 文件复制出冻结快照，原始与补测后快照的 SHA-256 前缀分别为 `a044c6eed3cc` 和 `8518ffb1e54c`。先为七个 radix-5 长度补测。2560 点在使用的 tile 9 计划下只有 radix-5 outer。5120、10240、20480、40960、81920 和 163840 点在各自指定的 tile、NAF 和批量范围内均由 `pfa-coalesced+outer` 领先。补测用 B1=128、两组 25 ms 目标时间。最宽一档还补测了 262144 点加权与 524288 点线性候选，每组目标 50 ms，同样为两组。生产复测从合并后的结果选计划，最终布局以实际 `dataflow` 为准。[PFA 布局和复用条件](../usage/TUNE.md#生产选型)
 
@@ -439,13 +470,13 @@ Edwards 仍用 Atkin–Morain 构造曲线与初始点，主机用 `u = (1+y)/(1
 
 82 个正式样本核对了 22,454 条曲线结果。同位宽、B1 和 sigma 的两批样本中，正常末点、因子和恒等点状态逐条一致，所有报告因子均通过整除校验。正式主循环内以约 500 ms 间隔采样，剔除秒级日志边界后，GPU 利用率至少 50% 的 1,272 点均为 2610 MHz，板功耗为 36.66–255.47 W，中位数 228.14 W。
 
-短端采用 M107 和 M127。M113 试跑触发多次 x-only 重放，原始试跑另存。M3391 的首轮计时与遗留采集进程重叠，已单独复测。M65521、M1800017、M3107453 的首轮两批主循环差异超过 30%，采用同计划复测样本。根据逐批微秒级日志核对，当前矩阵的正式主循环与其他已记录的 GPU 初始化或主循环均无重叠。[首轮摘要](../../data/experiments/stage1_4070ti_full_5m_07313/full-matrix/first-pass-summary.json) · [复测记录](../../data/experiments/stage1_4070ti_full_5m_07313/full-matrix/repair-orphan/summary.json)
+短端采用 M107 和 M127。M113 试跑触发多次 x-only 重放，原始试跑另存。M3391 的首轮计时与遗留采集进程重叠，已单独复测。M65521、M1800017、M3107453 的首轮两批主循环差异超过 30%，采用同计划复测样本。根据逐批微秒级日志核对，当前矩阵的正式主循环与其他已记录的 GPU 初始化或主循环均无重叠。[首轮摘要](../../data/stage1/ntt_rtx4070ti_0.73.13/full-matrix/first-pass-summary.json) · [复测记录](../../data/stage1/ntt_rtx4070ti_0.73.13/full-matrix/repair-orphan/summary.json)
 
-每档的计划、设备计时和对应的逐批日志见 `full-matrix/summary.json`。PFA 与宽端补测日志和原始生产快照保存在同一实验目录。 [生产复测摘要](../../data/experiments/stage1_4070ti_full_5m_07313/full-matrix/summary.json) · [采集脚本](../../tools/bench/bench_stage1_tune_matrix.py) · [补测后的 tune](../../data/experiments/stage1_4070ti_full_5m_07313/extended-tune.toml)
+每档的计划、设备计时和对应的逐批日志见 `full-matrix/summary.json`。PFA 与宽端补测日志和原始生产快照保存在同一实验目录。 [生产复测摘要](../../data/stage1/ntt_rtx4070ti_0.73.13/full-matrix/summary.json) · [采集脚本](../../tools/bench/bench_stage1_tune_matrix.py) · [补测后的 tune](../../data/stage1/ntt_rtx4070ti_0.73.13/extended-tune.toml)
 
 ```powershell
-$run = 'data/experiments/stage1_4070ti_full_5m_07313'
-python tools/bench/plot_stage1_tune.py --tune "$run/extended-tune.toml" `
+$run = 'data/stage1/ntt_rtx4070ti_0.73.13'
+python tools/bench/stage1/plot_ntt_tune.py --tune "$run/extended-tune.toml" `
     --measured "$run/full-matrix/summary.json" --output data/figures/stage1_4070ti_full_5m_07313
 ```
 
@@ -477,7 +508,7 @@ ECM-ELF 0.62.4 在 RTX 4070 Ti 12 GiB 上重测 29 个 61–262139 位完整梅�
 
 短变换可用更多曲线补足同批独立工作。大变换中单条曲线已有多个 tile 和较多归约工作，继续加曲线的边际收益下降。M106501 的 60 条已达峰值的 95.58%，调优窗口的整批时间比 120 条少 47.7%。M262139 的 30 条已接近饱和，扩大批量范围后，Edwards 的实测摊销耗时仅比 0.62.3 少约 0.1%。
 
-0.62.4 的逐指数和逐批量数据在 `data/benchmarks/stage1_ntt_128_0624/`，原始调优表、生产日志、端点及遥测在 `data/experiments/stage1_ntt_128_0624/`。0.62.3 的 1–32 条历史矩阵和固定布局复测仍可从 `data/benchmarks/stage1_4070ti_0623/` 复算。见 [0.62.3 批量图](attachments/stage1-ntt-4070ti-0623-batches.png)、[矩阵采集脚本](../../tools/bench/bench_stage1_ntt_best.py) 和 [设备矩阵分析脚本](../../tools/bench/analyze_stage1_ntt_device_matrix.py)。
+0.62.4 的逐指数和逐批量数据在 `data/benchmarks/stage1_ntt_128_0624/`，原始调优表、生产日志、端点及遥测在 `data/stage1/ntt_rtx4070ti_0.62.4/`。0.62.3 的 1–32 条历史矩阵和固定布局复测仍可从 `data/benchmarks/stage1_4070ti_0623/` 复算。见 [0.62.3 批量图](attachments/stage1-ntt-4070ti-0623-batches.png)、[矩阵采集脚本](../../tools/bench/bench_stage1_ntt_best.py) 和 [设备矩阵分析脚本](../../tools/bench/analyze_stage1_ntt_device_matrix.py)。
 
 #### 代表位宽穷举
 
@@ -489,7 +520,7 @@ ECM-ELF 0.62.4 在 RTX 4070 Ti 12 GiB 上重测 29 个 61–262139 位完整梅�
 | 16319 | 120 | 120／114 | 992,589 | 99.30% |
 | 262139 | 30 | 45／26 | 51,678 | 98.62% |
 
-前两档峰值批量相同，生产摊销耗时相差不到 0.12%。M262139 的穷举调优耗时 1532 秒，自适应用 114 秒。45 条的三次真实 Edwards 设备计时折算后为 28.05–28.10 秒／曲线，30 条为 28.46–28.50 秒／曲线。两个获选批量在调优窗口中的显存峰值分别为 102 和 68 MiB。主矩阵和热图采用同一轮自适应结果，三个穷举结果单独保存在 `data/experiments/stage1_ntt_128_0624/exhaustive_ed/`。
+前两档峰值批量相同，生产摊销耗时相差不到 0.12%。M262139 的穷举调优耗时 1532 秒，自适应用 114 秒。45 条的三次真实 Edwards 设备计时折算后为 28.05–28.10 秒／曲线，30 条为 28.46–28.50 秒／曲线。两个获选批量在调优窗口中的显存峰值分别为 102 和 68 MiB。主矩阵和热图采用同一轮自适应结果，三个穷举结果单独保存在 `data/stage1/ntt_rtx4070ti_0.62.4/exhaustive_ed/`。
 
 ### RTX 4060 Laptop 固定长度批量扫描
 
@@ -524,7 +555,7 @@ RTX 4060 Laptop GPU1、版本 0.58.11，对每个 `L` 独立扫描 1–8 条曲�
 
 长度 512 时为 **4.09 µs/iter/曲线**，整批 32 条为 **130.76 µs/iter**。长度 16384 时为 **101.60 µs/iter/曲线**，整批 24 条为 **2.44 ms/iter**。长度 4096 起批量从 32 降至 24，左图的摊销耗时同时反映变换成本和批量变化。
 
-统计表在 `data/benchmarks/stage1_ntt_radix5_0601/by-length.csv`。复现用 `--input` 读取 `data/experiments/stage1_unified_4060_0600/ed_ntt/summary.json`，用 `--figure`、`--steps-figure` 和 `--csv` 指定输出。见 [按长度统计和绘图脚本](../../tools/bench/plot_stage1_ntt_iter_cost.py)。
+统计表在 `data/benchmarks/stage1_ntt_radix5_0601/by-length.csv`。复现用 `--input` 读取 `data/stage1/ntt_rtx4060laptop_0.60.0/ed_ntt/summary.json`，用 `--figure`、`--steps-figure` 和 `--csv` 指定输出。见 [按长度统计和绘图脚本](../../tools/bench/plot_stage1_ntt_iter_cost.py)。
 
 ## RTX4070 Ti 全范围 Stage1 对比
 
