@@ -685,6 +685,31 @@ bool App::save_pause_schedule(const std::vector<std::string>& rows) {
     status=ui::text("settings.pause_saved",zh);
     return true;
 }
+bool App::save_worker_web_token(std::string& token,std::string& error){
+    ecmgui::FileStamp current;
+    if(!ready||!ecmgui::stamp_file(config_path,current)||!same_stamp(current,config_stamp)){
+        error=ui::text("web.token_config_changed",state.ui_language=="zh");return false;
+    }
+    try {
+        ecmgui::TomlFile disk;
+        if(!disk.load(config_path,error))return false;
+        const auto generated=WorkerWeb::generate_token();
+        disk.set("gui","web_token",generated);
+        auto draft=config;
+        if(draft.dirty())draft.set("gui","web_token",generated);
+        if(!disk.save(error))return false;
+        config=config.dirty()?std::move(draft):std::move(disk);
+        ecmgui::stamp_file(config_path,config_stamp);
+        token=generated;error.clear();return true;
+    }catch(const std::exception& failure){error=failure.what();return false;}
+}
+bool App::regenerate_worker_web_token(){
+    std::string token,error;
+    if(!save_worker_web_token(token,error)){toast(error,true);return false;}
+    configure_worker_web();
+    toast(ui::text("web.token_saved",state.ui_language=="zh"));
+    return true;
+}
 void App::draw_settings(bool zh) {
     if(settings_category==0){
     ImGui::SeparatorText(ui::text("settings_theme",zh));
@@ -785,6 +810,19 @@ void App::draw_settings(bool zh) {
     if(ImGui::Button(ecmgui_v2::ui::text("browse_workflow",zh))){std::string path=config_input;const char filter[]="TOML\0*.toml\0All\0*.*\0\0";if(ecmgui::browse_for_file(path,ecmgui_v2::ui::text("open_workflow",zh),std::string(filter,sizeof(filter))))std::snprintf(config_input,sizeof(config_input),"%s",path.c_str());}
     ImGui::SameLine();if(ImGui::Button(ecmgui_v2::ui::text("open_reload",zh))&&!load_config(config_input))toast(status,true);
     if(ready){
+        ImGui::SeparatorText(ui::text("web.title",zh));
+        if(worker_web_.running()){
+            ImGui::TextLinkOpenURL(worker_web_url_.c_str());
+            if(ImGui::Button(ui::text("web.copy_token",zh))){
+                ImGui::SetClipboardText(worker_web_token().c_str());
+                toast(ui::text("web.token_copied",zh));
+            }
+        }else if(!worker_web_error_.empty())ImGui::TextWrapped("%s",worker_web_error_.c_str());
+        else ImGui::TextWrapped("%s",ui::text("web.disabled",zh));
+        if(worker_web_.running()||!worker_web_error_.empty()){
+            if(worker_web_.running())ImGui::SameLine();
+            if(ImGui::Button(ui::text("web.regenerate_token",zh)))regenerate_worker_web_token();
+        }
         ImGui::SeparatorText(ui::text("settings.pause_schedule",zh));
         std::vector<char> buffer(std::max<std::size_t>(8192,pause_schedule_draft_.size()+1024));
         std::copy(pause_schedule_draft_.begin(),pause_schedule_draft_.end(),buffer.begin());

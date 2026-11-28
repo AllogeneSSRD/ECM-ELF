@@ -2378,6 +2378,46 @@ toasts = true
 
 显示不抢焦点的操作轻提示；错误提示仍显示。
 
+### web_autostart
+
+```toml
+web_autostart = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+载入工作流后自动启动 Worker 网页服务，访问时需要令牌。
+
+### web_bind
+
+```toml
+web_bind = "0.0.0.0"
+```
+
+类型 `string` · 范围 `<numeric IPv4 or IPv6>` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+Worker 网页服务监听的 IP。0.0.0.0 监听所有 IPv4 接口；127.0.0.1 仅允许本机连接。
+
+### web_port
+
+```toml
+web_port = 32500
+```
+
+类型 `int` · 范围 `<x:Z,1..65535>` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+Worker 网页服务的 TCP 端口。
+
+### web_token
+
+```toml
+web_token = ""
+```
+
+类型 `string` · 范围 `<32..128 ASCII letters, digits, hyphens or underscores>` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+Worker 网页访问令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来替换。
+
 ### window
 
 ```toml

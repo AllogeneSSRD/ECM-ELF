@@ -111,6 +111,8 @@ inline constexpr int64_t stage2_stage2_tune_runtime_samples_maximum=1000;
 inline constexpr int64_t stage2_stage1_batch_minimum=1;
 inline constexpr int64_t stage2_stage1_batch_maximum=1048576;
 inline constexpr int64_t stage2_stage1_seconds_per_curve_minimum=0;
+inline constexpr int64_t gui_web_port_minimum=1;
+inline constexpr int64_t gui_web_port_maximum=65535;
 inline constexpr int64_t gui_NumWorkers_minimum=1;
 inline constexpr int64_t gui_NumWorkers_maximum=64;
 inline constexpr int64_t gui_font_size_minimum=6;
@@ -537,6 +539,10 @@ inline Stage2Values read_stage2(const Entries &entries){Stage2Values c;apply(c,e
 struct GuiValues {
     std::string gpu_clock_ranges="";
     std::string pause_schedule="[]";
+    bool web_autostart=false;
+    std::string web_bind="0.0.0.0";
+    int web_port=32500;
+    std::string web_token="";
     std::string results_last_copy_utc="";
     int NumWorkers=1;
     std::string exe="";
@@ -560,6 +566,10 @@ struct GuiValues {
 inline const Binding<GuiValues> gui_bindings[]={
     {"gpu_clock_ranges",[](GuiValues&c,const std::string&v){c.gpu_clock_ranges=v;},[](GuiValues&c,const GuiValues&v){c.gpu_clock_ranges=v.gpu_clock_ranges;}},
     {"pause_schedule",[](GuiValues&c,const std::string&v){c.pause_schedule=v;},[](GuiValues&c,const GuiValues&v){c.pause_schedule=v.pause_schedule;}},
+    {"web_autostart",[](GuiValues&c,const std::string&v){c.web_autostart=boolean(v,"web_autostart");},[](GuiValues&c,const GuiValues&v){c.web_autostart=v.web_autostart;}},
+    {"web_bind",[](GuiValues&c,const std::string&v){c.web_bind=v;},[](GuiValues&c,const GuiValues&v){c.web_bind=v.web_bind;}},
+    {"web_port",[](GuiValues&c,const std::string&v){c.web_port=static_cast<int>(bounded_integer(v,"web_port",1,65535));},[](GuiValues&c,const GuiValues&v){c.web_port=v.web_port;}},
+    {"web_token",[](GuiValues&c,const std::string&v){c.web_token=v;},[](GuiValues&c,const GuiValues&v){c.web_token=v.web_token;}},
     {"results_last_copy_utc",[](GuiValues&c,const std::string&v){c.results_last_copy_utc=v;},[](GuiValues&c,const GuiValues&v){c.results_last_copy_utc=v.results_last_copy_utc;}},
     {"NumWorkers",[](GuiValues&c,const std::string&v){c.NumWorkers=gui_integer(v,1,1,64);},[](GuiValues&c,const GuiValues&v){c.NumWorkers=v.NumWorkers;}},
     {"exe",[](GuiValues&c,const std::string&v){c.exe=v;},[](GuiValues&c,const GuiValues&v){c.exe=v.exe;}},

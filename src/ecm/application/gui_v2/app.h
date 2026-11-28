@@ -5,6 +5,7 @@
 #include "gpu_clocks.h"
 #include "gpu_clock_automation.h"
 #include "pause_schedule.h"
+#include "worker_web.h"
 #include "ui/widgets.h"
 #include "ui/chart.h"
 #include "ui/compact_form.h"
@@ -37,6 +38,8 @@ public:
     void start_all();
     void stop_all();
     void stop_worker(int worker);
+    std::string worker_web_token() const { return worker_web_.token(); }
+    bool regenerate_worker_web_token();
     void set_task_watch(bool enabled);
     bool task_watch_enabled() const { return task_watch_enabled_; }
     void poll_task_watch(unsigned long long now);
@@ -300,6 +303,13 @@ private:
     void draw_probability(bool zh);
     void draw_gpu(bool zh);
     void draw_settings(bool zh);
+    void configure_worker_web();
+    bool save_worker_web_token(std::string& token,std::string& error);
+    void tick_worker_web(unsigned long long now);
+    WorkerWeb worker_web_;
+    std::string worker_web_url_,worker_web_error_,worker_web_bind_;
+    int worker_web_port_=0;
+    unsigned long long worker_web_next_snapshot_=0;
     void draw_settings_window(const ui::Settings& active,const ui::Fonts& fonts);
     void draw_log_windows(const ui::Settings& active,const ui::Fonts& fonts);
     void draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* worker);

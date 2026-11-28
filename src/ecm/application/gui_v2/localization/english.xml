@@ -83,6 +83,14 @@
       <Item id="worker.pause_started" name="Scheduled pause started. Affected workers will stop safely." />
       <Item id="worker.pause_ended" name="A scheduled pause ended." />
       <Item id="settings.pause_schedule" name="Scheduled pause" />
+      <Item id="web.title" name="Worker web service" />
+      <Item id="web.copy_token" name="Copy access token" />
+      <Item id="web.regenerate_token" name="Generate new token" />
+      <Item id="web.token_saved" name="New web access token saved" />
+      <Item id="web.token_config_changed" name="Reload the workflow before saving a new web token." />
+      <Item id="web.invalid_token" name="The web token must contain 32–128 ASCII letters, digits, hyphens or underscores." />
+      <Item id="web.token_copied" name="Web access token copied" />
+      <Item id="web.disabled" name="Disabled. Set web_autostart in [gui] and reload the workflow to enable." />
       <Item id="settings.pause_hint" name="One rule per line: application, Worker, weekday, time. Example: foobar, [1,3-5], 1-5, 08:30-17:30. Use * for any application state. Leave the editor blank to disable." />
       <Item id="settings.pause_save" name="Save pause schedule" />
       <Item id="settings.pause_saved" name="Pause schedule saved to workflow." />

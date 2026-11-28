@@ -1,3 +1,4 @@
+#include <winsock2.h>
 #include "../../../src/ecm/application/gui_v2/app.h"
 #include <cassert>
 #include <cmath>
@@ -16,6 +17,122 @@
 namespace fs=std::filesystem;
 static void write(const fs::path& p,const std::string& text){std::ofstream f(p,std::ios::binary);f<<text;assert(f.good());}
 static std::string read(const fs::path& p){std::ifstream f(p,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
+static void worker_web_contract(const fs::path& root,const fs::path& fixture){
+    using ecmgui_v2::WorkerWeb;
+    WSADATA data{};
+    assert(WSAStartup(MAKEWORD(2,2),&data)==0);
+    const auto reserve_address=[]{
+        sockaddr_in address{};
+        address.sin_family=AF_INET;
+        address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        const SOCKET probe=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
+        assert(probe!=INVALID_SOCKET&&bind(probe,reinterpret_cast<const sockaddr*>(&address),sizeof(address))==0);
+        int length=sizeof(address);
+        assert(getsockname(probe,reinterpret_cast<sockaddr*>(&address),&length)==0);
+        closesocket(probe);
+        return address;
+    };
+    auto address=reserve_address();
+
+    WorkerWeb web;
+    std::string error;
+    assert(web.start("127.0.0.1",ntohs(address.sin_port),WorkerWeb::generate_token(),error));
+    const auto token=web.token();
+    assert(token.size()==64);
+    const auto request=[&](const std::string& method,const std::string& path,const std::string& headers){
+        const SOCKET connection=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
+        assert(connection!=INVALID_SOCKET);
+        DWORD timeout=3000;
+        assert(setsockopt(connection,SOL_SOCKET,SO_RCVTIMEO,reinterpret_cast<const char*>(&timeout),sizeof(timeout))==0);
+        assert(connect(connection,reinterpret_cast<const sockaddr*>(&address),sizeof(address))==0);
+        const auto payload=method+" "+path+" HTTP/1.1\r\nHost: localhost\r\n"+headers+"\r\n";
+        assert(send(connection,payload.data(),static_cast<int>(payload.size()),0)==static_cast<int>(payload.size()));
+        std::string response;
+        char buffer[2048];
+        int count;
+        while((count=recv(connection,buffer,sizeof(buffer),0))>0)response.append(buffer,count);
+        assert(count==0);
+        closesocket(connection);
+        return response;
+    };
+    const std::string authorization="Authorization: Bearer "+token+"\r\n";
+    assert(request("GET","/","").find("200 OK")!=std::string::npos);
+    assert(request("GET","/api/workers","").find("401 Unauthorized")!=std::string::npos);
+    assert(request("POST","/api/stop/all","").find("401 Unauthorized")!=std::string::npos);
+    assert(request("POST","/api/watch/on","").find("401 Unauthorized")!=std::string::npos);
+    assert(web.take_commands().empty());
+    web.publish(R"({"workers":[{"id":1,"fraction":0.5}]})");
+    assert(request("GET","/api/workers",authorization).find(R"("fraction":0.5)")!=std::string::npos);
+    assert(request("GET","/api/start/1",authorization).find("405 Method Not Allowed")!=std::string::npos);
+    assert(request("POST","/api/stop/all",authorization+"Content-Length: 1\r\n").find("400 Bad Request")!=std::string::npos);
+    assert(request("POST","/api/start/1",authorization).find("202 Accepted")!=std::string::npos);
+    assert(request("POST","/api/stop/all",authorization).find("202 Accepted")!=std::string::npos);
+    const auto commands=web.take_commands();
+    assert(commands.size()==2&&commands[0].action==WorkerWeb::Action::Start&&commands[0].worker==1);
+    assert(commands[1].action==WorkerWeb::Action::StopAll);
+    web.reset_session(WorkerWeb::generate_token());
+    assert(web.token()!=token);
+    assert(request("GET","/api/workers",authorization).find("401 Unauthorized")!=std::string::npos);
+    web.stop();
+    assert(!web.running()&&web.token().empty());
+    address=reserve_address();
+    const auto folder=root/"worker-web";
+    fs::create_directories(folder);
+    const auto config=folder/"ecm.toml";
+    write(config,"config_version=4\n[shared]\nworktodo_file=\"worktodo.txt\"\nworker_count=1\n"
+        "[stage1]\ntarget=\"cpu\"\n[gui]\nstage1_exe=\""+fixture.generic_u8string()+"\"\n"
+        "web_autostart=true\nweb_bind=\"127.0.0.1\"\nweb_port="+std::to_string(ntohs(address.sin_port))+
+        "\n[worker.1]\nautostart=false\nextra_args='--scenario v2-checkpoint-stop'\n");
+    write(folder/"worktodo.txt","[Worker #1]\nECMSTAGE1=1,2,127,-1,100,1\n");
+    ecmgui_v2::UiState state;
+    ecmgui_v2::App app(state,stdout);
+    app.initialize(config.u8string(),true);
+    assert(app.ready&&app.worker_web_token().size()==64);
+    const auto saved_token=app.worker_web_token();
+    assert(read(config).find("web_token = \""+saved_token+"\"")!=std::string::npos);
+    const auto auth=[](const std::string& token){return "Authorization: Bearer "+token+"\r\n";};
+    const std::string app_auth=auth(saved_token);
+    app.tick();
+    assert(request("GET","/api/workers",app_auth).find(R"("can_start":true)")!=std::string::npos);
+    assert(request("POST","/api/start/1",app_auth).find("202 Accepted")!=std::string::npos);
+    const auto wait=[&](const auto& ready){
+        const auto deadline=GetTickCount64()+12000;
+        while(!ready()&&GetTickCount64()<deadline){app.tick();Sleep(10);}
+        assert(ready());
+    };
+    wait([&]{const auto& worker=app.controller.workers().front();
+        return worker.running()&&std::any_of(worker.raw.begin(),worker.raw.end(),[](const auto& line){return line.find("queue_owner: acquired")!=line.npos;});
+    });
+    assert(request("GET","/api/workers",app_auth).find(R"("can_stop":true)")!=std::string::npos);
+    assert(request("POST","/api/watch/on",app_auth).find("202 Accepted")!=std::string::npos);
+    app.tick();
+    assert(app.task_watch_enabled()&&request("GET","/api/workers",app_auth).find(R"("task_watch":true)")!=std::string::npos);
+    app.set_task_watch(false);
+    app.tick();
+    assert(request("GET","/api/workers",app_auth).find(R"("task_watch":false)")!=std::string::npos);
+    app.set_task_watch(true);
+    assert(request("POST","/api/watch/off",app_auth).find("202 Accepted")!=std::string::npos);
+    app.tick();
+    assert(!app.task_watch_enabled()&&request("GET","/api/workers",app_auth).find(R"("task_watch":false)")!=std::string::npos);
+    assert(request("POST","/api/stop/1",app_auth).find("202 Accepted")!=std::string::npos);
+    wait([&]{return !app.controller.busy();});
+    const auto& logs=app.controller.workers().front().raw;
+    assert(std::any_of(logs.begin(),logs.end(),[](const auto& line){return line.find("Checkpoint saved: v2 GUI stop event")!=line.npos;}));
+    assert(app.load_config(config.u8string()));
+    assert(app.worker_web_token()==saved_token&&request("GET","/api/workers",app_auth).find("200 OK")!=std::string::npos);
+    assert(app.regenerate_worker_web_token());
+    assert(request("GET","/api/workers",app_auth).find("401 Unauthorized")!=std::string::npos);
+    const auto regenerated=app.worker_web_token();
+    const std::string manual="my_custom-WorkerToken0123456789_ABC";
+    auto edited=read(config);
+    const auto position=edited.find(regenerated);
+    assert(position!=edited.npos);edited.replace(position,regenerated.size(),manual);
+    write(config,edited);
+    assert(app.load_config(config.u8string())&&app.worker_web_token()==manual);
+    assert(request("GET","/api/workers",auth(regenerated)).find("401 Unauthorized")!=std::string::npos);
+    assert(request("GET","/api/workers",auth(manual)).find("200 OK")!=std::string::npos);
+    WSACleanup();
+}
 static void generator_while_running(const fs::path& root,const fs::path& fixture){
     const auto dir=root/"generator-running";fs::create_directories(dir);
     const auto cfg=dir/"ecm.toml",queue=dir/"worktodo.txt";
@@ -884,7 +1001,12 @@ int main(int argc,char** argv){
     assert(argc==2||argc==3);const auto root=fs::absolute(argv[1]);assert(!fs::exists(root));fs::create_directories(root);
     workflow_errors(root);
     stage1_details(root);
-    if(argc>2){generator_while_running(root,fs::absolute(fs::u8path(argv[2])));stage1_ntt_progress(root,fs::absolute(fs::u8path(argv[2])));}
+    if(argc>2){
+        const auto fixture=fs::absolute(fs::u8path(argv[2]));
+        worker_web_contract(root,fixture);
+        generator_while_running(root,fixture);
+        stage1_ntt_progress(root,fixture);
+    }
     {using namespace ecmgui_v2::ui;
      auto previous=no_phase_seconds(),tuned=no_phase_seconds();previous[5]=20;tuned[5]=80;tuned[2]=10;
      auto timing=stage2_timing(previous,tuned,0);assert(timing.seconds[5]==20&&timing.sources[5]==1&&timing.seconds[2]==10&&timing.sources[2]==2);

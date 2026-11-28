@@ -49,7 +49,7 @@ App::App(UiState& value, FILE* log) : state(value), controller(config), log_(log
         if (!notice.text.empty()) {status = notice.text;toast(notice.text,notice.kind==ecmgui::WorkerNotice::Kind::Error);}
     });
 }
-App::~App() { shutdown_workers(); }
+App::~App() { worker_web_.stop();shutdown_workers(); }
 void App::toast(const std::string& text,bool error,bool repeat) {
     if(text.empty())return;
     if(!repeat&&!toasts.empty()&&toasts.back().text==text){toasts.back().until=GetTickCount64()+4000;toasts.back().error|=error;return;}
@@ -130,6 +130,7 @@ bool App::load_config(const std::string& input, bool load_preferences) {
         SYSTEMTIME local_time{};
         GetLocalTime(&local_time);
         update_pause_schedule(local_time);
+        configure_worker_web();
         return true;
     } catch (const std::exception& error) { workflow_load_error=status=error.what();trace(status);return false; }
 }
@@ -201,8 +202,111 @@ void App::stop_worker(int index) {
     scheduled_resume_.erase(index);
     controller.request_stop(index);
 }
+void App::configure_worker_web(){
+    worker_web_url_.clear();worker_web_error_.clear();worker_web_next_snapshot_=0;
+    const auto settings=ecm_config::read_gui(ecm_config::section_entries(config.lines(),"gui"));
+    if(!settings.web_autostart){worker_web_.stop();return;}
+    const auto& bind=settings.web_bind;
+    std::string token=settings.web_token;
+    if(token.empty())save_worker_web_token(token,worker_web_error_);
+    if(worker_web_error_.empty()&&!WorkerWeb::valid_token(token))
+        worker_web_error_=ui::text("web.invalid_token",state.ui_language=="zh");
+    if(worker_web_error_.empty()){
+        const bool reuse=worker_web_.running()&&bind==worker_web_bind_&&settings.web_port==worker_web_port_;
+        if(reuse)worker_web_.reset_session(token);
+        else worker_web_.start(bind,settings.web_port,token,worker_web_error_);
+    }
+    if(!worker_web_error_.empty()){
+        worker_web_.stop();
+        trace(worker_web_error_);toast(worker_web_error_,true);return;
+    }
+    worker_web_bind_=bind;worker_web_port_=settings.web_port;
+    const std::string host=bind=="0.0.0.0"?"127.0.0.1":bind=="::"?"[::1]":
+        bind.find(':')!=bind.npos?"["+bind+"]":bind;
+    worker_web_url_="http://"+host+":"+std::to_string(settings.web_port)+"/";
+    trace("Worker web listening on "+bind+" port "+std::to_string(settings.web_port));
+}
+
+void App::tick_worker_web(unsigned long long now){
+    if(!worker_web_.running())return;
+    const auto commands=worker_web_.take_commands();
+    const bool active=ready&&controller.exit_phase()==ecmgui::WorkerController::ExitPhase::Idle;
+    if(active)for(const auto& command:commands){
+        using Action=WorkerWeb::Action;
+        switch(command.action){
+        case Action::Start: if(!start(command.worker))toast(status,true);break;
+        case Action::Stop: stop_worker(command.worker);break;
+        case Action::StartAll: start_all();break;
+        case Action::StopAll: stop_all();break;
+        case Action::WatchOn: if(!task_watch_enabled())set_task_watch(true);break;
+        case Action::WatchOff: if(task_watch_enabled())set_task_watch(false);break;
+        }
+    }
+    if(commands.empty()&&now<worker_web_next_snapshot_)return;
+    worker_web_next_snapshot_=now+500;
+    using Value=ecm_results::json::Value;
+    Value snapshot; snapshot.type='o';
+    Value workers; workers.type='a';
+    const auto flag=[](bool enabled){Value value;value.type='b';value.scalar=enabled?"true":"false";return value;};
+    const bool zh=state.ui_language=="zh";
+    for(const auto& worker:controller.workers()){
+        Value row;row.type='o';
+        const auto progress=ui::worker_progress(worker,zh);
+        const auto run_state=worker.state();
+        const bool pm1=ecmgui::task_display(worker.task).pm1;
+        const bool busy=worker.running()||run_state==ecmgui::WorkerRunState::Restarting||run_state==ecmgui::WorkerRunState::Starting;
+        row.set("id",Value::number(std::to_string(worker.index)));
+        row.set("device",Value::string(ui::worker_device_name(worker)));
+        row.set("state",Value::string(worker.stop_requested?ui::text("status.stopping",zh):ui::message(ecmgui::state_name(run_state),zh)));
+        row.set("task",Value::string(worker_summary(worker,zh)));
+        row.set("progress",Value::string(progress.label));
+        row.set("fraction",Value::number(std::to_string(progress.fraction)));
+        row.set("speed",Value::string(progress.speed));
+        row.set("rate",Value::string(pm1?progress.iterations:progress.speed));
+        row.set("rate_unit",Value::string(pm1?"iter/s":"s/curve"));
+        row.set("stage",Value::string(worker.stage2?"stage2":"stage1"));
+        row.set("state_mark",Value::string(run_state==ecmgui::WorkerRunState::Error?"error":
+            worker.stop_requested||run_state==ecmgui::WorkerRunState::Restarting?"pending":worker.running()?"active":"idle"));
+        row.set("eta",Value::string(progress.eta));
+        row.set("done",Value::number(std::to_string(worker.tasks_done)));
+        row.set("hits",Value::number(std::to_string(worker.hits)));
+        row.set("can_start",flag(active&&!busy&&!worker.stop_requested&&!config.dirty()&&
+            pause_schedule_error_.group==PauseScheduleError::None&&!scheduled_paused_.count(worker.index)));
+        row.set("can_stop",flag(active&&busy&&!worker.stop_requested));
+        Value batches;batches.type='a';
+        const auto add_batch=[&](std::string label,float fraction){
+            Value item;item.type='o';
+            item.set("label",Value::string(std::move(label)));
+            item.set("fraction",Value::number(std::to_string(fraction)));
+            batches.items.push_back(std::move(item));
+        };
+        if(worker.stage2&&worker.running()){
+            for(const auto* curve:worker.stage2_status.visible_curves())
+                add_batch("#"+std::to_string(curve->current),stage2_visual(worker,*curve).high_water);
+        }else if(!worker.stage2){
+            const auto batch=ui::worker_stage1_batch(worker);
+            if(batch.visible)add_batch(batch.label,batch.fraction);
+        }
+        row.set("batches",std::move(batches));
+        const auto& samples=pm1?worker.pm1_iter_history:worker.hist_s_per_curve;
+        Value history;history.type='a';
+        constexpr size_t max_web_samples=180;
+        const auto first=samples.size()-std::min(samples.size(),max_web_samples);
+        for(size_t i=first;i<samples.size();++i){
+            const float sample=samples[i];
+            history.items.push_back(std::isfinite(sample)&&sample>0?Value::number(std::to_string(sample)):Value{});
+        }
+        row.set("history",std::move(history));
+        workers.items.push_back(std::move(row));
+    }
+    snapshot.set("workers",std::move(workers));
+    snapshot.set("control",flag(active));
+    snapshot.set("task_watch",flag(task_watch_enabled()));
+    worker_web_.publish(snapshot.dump());
+}
 void App::set_task_watch(bool enabled) {
     task_watch_enabled_=enabled;
+    worker_web_next_snapshot_=0;
     task_watch_next_poll_=task_watch_next_scan_=0;
     task_watch_files_.clear();
     task_watch_paused_workers_.clear();
@@ -368,6 +472,7 @@ void App::tick(const SYSTEMTIME& local_time) {
             for (auto it = selected_results.begin(); it != selected_results.end();) if (!present.count(*it)) it = selected_results.erase(it); else ++it;
         }
     }
+    tick_worker_web(now);
 }
 int App::running_count() const { int count = 0; for (const auto& worker : controller.workers()) count += worker.running(); return count; }
 const ecmgui::WorkerView* App::selected() const {
@@ -379,6 +484,7 @@ bool App::request_close() {
     return controller.request_close();
 }
 void App::begin_exit() {
+    worker_web_.stop();
     if(controller.exit_phase()!=ecmgui::WorkerController::ExitPhase::Stopping)controller.begin_graceful_exit();
 }
 void App::shutdown_workers() noexcept {

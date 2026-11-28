@@ -1,15 +1,15 @@
 {
   "schema_version": 2,
   "sha256": {
-    "src/ecm/application/configuration/generated/ecm_config_generated.h": "8de8b29fbc93dd2b862edf12420678ed85133aaa311e23b20453958851826b2b",
-    "src/ecm/platform/generated/configuration_defaults.h": "fbdaa21270b05e10c6f644d0b7c8217fcf50c49d82e3174532b38b47154bd3e2",
-    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "7d1a83f14e168a9a4c2d58af94becb7839972b8e2159434575b029515c943061",
+    "src/ecm/application/configuration/generated/ecm_config_generated.h": "a71c461272dbe1751b99971618672666ab3d871a7d089168c6abf095c1c5bc0a",
+    "src/ecm/platform/generated/configuration_defaults.h": "2f39230c2f9bc7583f7927253a4ca17b983986636399c9dfa66ff15b8e66e64a",
+    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "77915c8d9acabd3eb1641300cb23234d800d6e347aafad658e26f7199d1864d8",
     "src/ecm/application/configuration/generated/ecm_toml_template.h": "ad9224ba7edac4cd87b3a3815a4f403f8b5ea53f066563216bfe7798591b55bd",
     "config/ecm.toml.default": "f6d2e0dd8ccefea82afad02d19ca93bbdb7eed14938fe727b0694f4433c092c7",
-    "config/ecm.toml.example": "60e0336905c76313f52f2a7b19b496a6b23d6cc297bb2f852327648d18bec5bb",
-    "docs/ECM_TOML_REFERENCE.en.md": "a506470bbabf9da997f153c7c3c378352083e3febb352a30a525a5f05b4d0bd2",
-    "docs/ECM_TOML_REFERENCE.zh-CN.md": "b804eb95fd8e965b6c19919cb703640f343cbb81162f095bc5480c2764dc831e",
-    "config/ecm_options.json": "b95db5fbc83ec3a0cbb00db028d8a397117878ee7186c1f69acc9b81398c69eb",
+    "config/ecm.toml.example": "5f38017ecbad0a064d64a57436f3b9d5d60037e35008772097a8da63f78481b5",
+    "docs/ECM_TOML_REFERENCE.en.md": "2f784a86f2b7e5bc07de5cf378926d398d1f0666c6916bd27d456319143de039",
+    "docs/ECM_TOML_REFERENCE.zh-CN.md": "52a2d5189291d79679a3d12769501a5cf0e99290c0009c8842d1a84c0c6d3db9",
+    "config/ecm_options.json": "37a8019127c94c7220163ef1830e5b73370c2e11022c57bca8094a56985ecc0c",
     "tools/gen/generate_ecm_config.py": "dc958b3dca0b3de26b544c9f86bce0bd4ebba11c4ce483938393f99bf03c32e5"
   }
 }

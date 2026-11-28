@@ -2856,6 +2856,64 @@
     },
     {
       "owner": "gui",
+      "key": "web_autostart",
+      "field": "web_autostart",
+      "type": "bool",
+      "default": false,
+      "domain": "[false|true|0|1]",
+      "fx": "GUI_v2_worker_web",
+      "parser": "strict",
+      "description": [
+        "Automatically start the Worker web service after loading the workflow. The service requires an access token.",
+        "载入工作流后自动启动 Worker 网页服务，访问时需要令牌。"
+      ]
+    },
+    {
+      "owner": "gui",
+      "key": "web_bind",
+      "field": "web_bind",
+      "type": "string",
+      "default": "0.0.0.0",
+      "domain": "<numeric IPv4 or IPv6>",
+      "fx": "GUI_v2_worker_web",
+      "parser": "gui",
+      "description": [
+        "Worker web listen address. 0.0.0.0 listens on all IPv4 interfaces. Use 127.0.0.1 to restrict access to this computer.",
+        "Worker 网页服务监听的 IP。0.0.0.0 监听所有 IPv4 接口；127.0.0.1 仅允许本机连接。"
+      ]
+    },
+    {
+      "owner": "gui",
+      "key": "web_port",
+      "field": "web_port",
+      "type": "int",
+      "default": 32500,
+      "domain": "<x:Z,1..65535>",
+      "minimum": 1,
+      "maximum": 65535,
+      "fx": "GUI_v2_worker_web",
+      "parser": "strict",
+      "description": [
+        "TCP port of the Worker web service.",
+        "Worker 网页服务的 TCP 端口。"
+      ]
+    },
+    {
+      "owner": "gui",
+      "key": "web_token",
+      "field": "web_token",
+      "type": "string",
+      "default": "",
+      "domain": "<32..128 ASCII letters, digits, hyphens or underscores>",
+      "fx": "GUI_v2_worker_web",
+      "parser": "gui",
+      "description": [
+        "Worker web access token. When enabled with an empty token, the GUI generates and saves one in this file. Edit it and reload the workflow to replace it.",
+        "Worker 网页访问令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来替换。"
+      ]
+    },
+    {
+      "owner": "gui",
       "key": "results_last_copy_utc",
       "field": "results_last_copy_utc",
       "type": "string",

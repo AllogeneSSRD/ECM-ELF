@@ -1,0 +1,262 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <bcrypt.h>
+#include "worker_web.h"
+#include "worker_web_page.h"
+#include <atomic>
+#include <charconv>
+#include <chrono>
+#include <mutex>
+#include <stdexcept>
+#include <string_view>
+#include <thread>
+
+namespace ecmgui_v2 {
+namespace {
+using Clock=std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+struct Socket {
+    SOCKET value=INVALID_SOCKET;
+    ~Socket(){if(value!=INVALID_SOCKET)closesocket(value);}
+};
+
+bool wait_socket(SOCKET socket,bool writing){
+    fd_set sockets;
+    FD_ZERO(&sockets);FD_SET(socket,&sockets);
+    timeval timeout{0,50000};
+    return select(0,writing?nullptr:&sockets,writing?&sockets:nullptr,nullptr,&timeout)>0;
+}
+
+}
+
+std::string WorkerWeb::generate_token(){
+    unsigned char random[32];
+    if(BCryptGenRandom(nullptr,random,sizeof(random),BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0)
+        throw std::runtime_error("Cannot generate the Worker web access token.");
+    std::string result;
+    constexpr char hex[]="0123456789abcdef";
+    for(auto byte:random){result+=hex[byte>>4];result+=hex[byte&15];}
+    return result;
+}
+bool WorkerWeb::valid_token(const std::string& token){
+    return token.size()>=32&&token.size()<=128&&
+        token.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==token.npos;
+}
+
+namespace {
+bool equal_token(std::string_view provided,std::string_view expected){
+    if(provided.size()!=expected.size())return false;
+    unsigned difference=0;
+    for(size_t i=0;i<expected.size();++i)difference|=provided[i]^expected[i];
+    return difference==0;
+}
+
+struct Reply {
+    const char* status;
+    const char* type="text/plain; charset=utf-8";
+    std::string body;
+};
+
+struct Request {
+    std::string_view method,path,authorization;
+    bool parse(std::string_view input){
+        const auto line_end=input.find("\r\n");
+        if(line_end==input.npos)return false;
+        const auto line=input.substr(0,line_end);
+        const auto first=line.find(' '),last=line.rfind(' ');
+        if(first==line.npos||first==last||line.substr(last+1)!="HTTP/1.1")return false;
+        method=line.substr(0,first);path=line.substr(first+1,last-first-1);
+        input.remove_prefix(line_end+2);
+        bool content_length_seen=false,authorization_seen=false;
+        while(!input.empty()){
+            if(input=="\r\n")return true;
+            const auto end=input.find("\r\n");
+            if(end==input.npos)return false;
+            const auto header=input.substr(0,end);
+            const auto colon=header.find(':');
+            if(colon==header.npos||colon==0)return false;
+            std::string key;
+            for(const char c:header.substr(0,colon)){
+                if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'))return false;
+                key+=c>='A'&&c<='Z'?char(c-'A'+'a'):c;
+            }
+            auto value=header.substr(colon+1);
+            const auto start=value.find_first_not_of(" \t");
+            value=start==value.npos?std::string_view{}:value.substr(start,value.find_last_not_of(" \t")-start+1);
+            if(key=="transfer-encoding")return false;
+            if(key=="authorization"){
+                if(authorization_seen)return false;
+                authorization_seen=true;authorization=value;
+            }
+            if(key=="content-length"){
+                if(content_length_seen||value!="0")return false;
+                content_length_seen=true;
+            }
+            input.remove_prefix(end+2);
+        }
+        return false;
+    }
+};
+}
+
+struct WorkerWeb::Service {
+    Service(const std::string& address,int port,const std::string& access_token):token(access_token),authorization("Bearer "+token){
+        if(!valid_token(token))throw std::runtime_error("Invalid Worker web access token.");
+        if(port<1||port>65535)throw std::runtime_error("Worker web port must be 1–65535.");
+        WSADATA data{};
+        const int error=WSAStartup(MAKEWORD(2,2),&data);
+        if(error)throw std::runtime_error("Worker web Winsock startup failed ("+std::to_string(error)+").");
+        try {
+            addrinfo hints{};
+            hints.ai_family=AF_UNSPEC;hints.ai_socktype=SOCK_STREAM;hints.ai_protocol=IPPROTO_TCP;
+            hints.ai_flags=AI_NUMERICHOST|AI_NUMERICSERV;
+            addrinfo* addresses=nullptr;
+            if(getaddrinfo(address.c_str(),std::to_string(port).c_str(),&hints,&addresses)!=0)
+                throw std::runtime_error("Worker web bind address must be a numeric IPv4 or IPv6 address.");
+            const std::unique_ptr<addrinfo,decltype(&freeaddrinfo)> resolved(addresses,freeaddrinfo);
+            listener.value=socket(resolved->ai_family,SOCK_STREAM,IPPROTO_TCP);
+            const int enabled=1;
+            unsigned long nonblocking=1;
+            if(listener.value==INVALID_SOCKET||
+               setsockopt(listener.value,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,reinterpret_cast<const char*>(&enabled),sizeof(enabled))!=0||
+               ioctlsocket(listener.value,FIONBIO,&nonblocking)!=0||
+               bind(listener.value,resolved->ai_addr,static_cast<int>(resolved->ai_addrlen))!=0||
+               listen(listener.value,SOMAXCONN)!=0)
+                throw std::runtime_error("Worker web listen failed ("+std::to_string(WSAGetLastError())+").");
+            thread=std::thread([this]{run();});
+        } catch(...) {
+            if(listener.value!=INVALID_SOCKET){closesocket(listener.value);listener.value=INVALID_SOCKET;}
+            WSACleanup();
+            throw;
+        }
+    }
+
+    ~Service(){
+        stopping=true;
+        thread.join();
+        closesocket(listener.value);listener.value=INVALID_SOCKET;
+        WSACleanup();
+    }
+
+    Reply route(const Request& request) {
+        const auto path=request.path;
+        if(request.method=="GET"){
+            if(path=="/")return {"200 OK","text/html; charset=utf-8",worker_web_page};
+            if(path=="/worker.css")return {"200 OK","text/css; charset=utf-8",worker_web_css};
+            if(path=="/worker.js")return {"200 OK","text/javascript; charset=utf-8",worker_web_js};
+        }
+        if(path.substr(0,5)!="/api/")return {"404 Not Found"};
+        const std::lock_guard lock(mutex);
+        if(!equal_token(request.authorization,authorization))return {"401 Unauthorized"};
+        if(request.method=="GET"&&path=="/api/workers")
+            return {"200 OK","application/json; charset=utf-8",snapshot};
+        if(request.method!="POST")return {"405 Method Not Allowed"};
+        Command command{};
+        if(path=="/api/watch/on")command.action=Action::WatchOn;
+        else if(path=="/api/watch/off")command.action=Action::WatchOff;
+        else {
+            const bool start=path.substr(0,11)=="/api/start/";
+            const bool stop=path.substr(0,10)=="/api/stop/";
+            if(!start&&!stop)return {"404 Not Found"};
+            const auto target=path.substr(start?11:10);
+            command.action=start?Action::Start:Action::Stop;
+            if(target=="all")command.action=start?Action::StartAll:Action::StopAll;
+            else {
+                const auto parsed=std::from_chars(target.data(),target.data()+target.size(),command.worker);
+                if(parsed.ec!=std::errc{}||parsed.ptr!=target.data()+target.size()||command.worker<1||command.worker>64)
+                    return {"404 Not Found"};
+            }
+        }
+        if(commands.size()>=64)return {"503 Service Unavailable"};
+        commands.push_back(command);
+        return {"202 Accepted"};
+    }
+
+    void serve(SOCKET socket){
+        const auto read_deadline=Clock::now()+1500ms;
+        std::string input;
+        char buffer[2048];
+        size_t header_end=std::string::npos;
+        while(!stopping&&Clock::now()<read_deadline&&input.size()<8192){
+            if(!wait_socket(socket,false))continue;
+            const int received=recv(socket,buffer,sizeof(buffer),0);
+            if(received<=0)return;
+            input.append(buffer,received);
+            header_end=input.find("\r\n\r\n");
+            if(header_end!=input.npos)break;
+        }
+        if(stopping||header_end==input.npos)return;
+        Request request;
+        const auto reply=input.size()<=8192&&header_end+4==input.size()&&request.parse(input)
+            ?route(request):Reply{"400 Bad Request"};
+        const std::string response=std::string("HTTP/1.1 ")+reply.status+"\r\nConnection: close\r\nContent-Type: "+reply.type+
+            "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer"
+            "\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+            "\r\nContent-Length: "+std::to_string(reply.body.size())+"\r\n\r\n"+reply.body;
+        const auto write_deadline=Clock::now()+1500ms;
+        size_t offset=0;
+        while(!stopping&&offset<response.size()&&Clock::now()<write_deadline){
+            if(!wait_socket(socket,true))continue;
+            const int sent=send(socket,response.data()+offset,static_cast<int>(response.size()-offset),0);
+            if(sent<=0)return;
+            offset+=sent;
+        }
+    }
+
+    void run(){
+        while(!stopping){
+            if(!wait_socket(listener.value,false))continue;
+            Socket client{accept(listener.value,nullptr,nullptr)};
+            if(client.value==INVALID_SOCKET)continue;
+            unsigned long nonblocking=1;
+            if(ioctlsocket(client.value,FIONBIO,&nonblocking)!=0)continue;
+            serve(client.value);
+        }
+    }
+
+    Socket listener;
+    std::string token,authorization;
+    std::atomic<bool> stopping=false;
+    std::thread thread;
+    std::mutex mutex;
+    std::string snapshot=R"({"workers":[]})";
+    std::vector<Command> commands;
+};
+
+WorkerWeb::WorkerWeb()=default;
+WorkerWeb::~WorkerWeb()=default;
+
+bool WorkerWeb::start(const std::string& address,int port,const std::string& token,std::string& error){
+    stop();
+    try {service_=std::make_unique<Service>(address,port,token);error.clear();return true;}
+    catch(const std::exception& failure){error=failure.what();return false;}
+}
+void WorkerWeb::stop(){service_.reset();}
+void WorkerWeb::reset_session(const std::string& token){
+    if(!service_)return;
+    const std::lock_guard lock(service_->mutex);
+    service_->token=token;
+    service_->authorization="Bearer "+token;
+    service_->snapshot=R"({"workers":[]})";
+    service_->commands.clear();
+}
+std::string WorkerWeb::token()const{
+    if(!service_)return {};
+    const std::lock_guard lock(service_->mutex);
+    return service_->token;
+}
+void WorkerWeb::publish(std::string snapshot){
+    if(!service_)return;
+    const std::lock_guard lock(service_->mutex);
+    service_->snapshot=std::move(snapshot);
+}
+std::vector<WorkerWeb::Command> WorkerWeb::take_commands(){
+    std::vector<Command> pending;
+    if(service_){
+        const std::lock_guard lock(service_->mutex);
+        pending.swap(service_->commands);
+    }
+    return pending;
+}
+}

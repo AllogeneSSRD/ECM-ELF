@@ -2377,6 +2377,46 @@ Type `bool` · Range `[false|true]` · Worker override `not supported` · Level 
 
 Show non-activating action notifications; errors always remain visible.
 
+### web_autostart
+
+```toml
+web_autostart = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `not supported` · Level `advanced`.
+
+Automatically start the Worker web service after loading the workflow. The service requires an access token.
+
+### web_bind
+
+```toml
+web_bind = "0.0.0.0"
+```
+
+Type `string` · Range `<numeric IPv4 or IPv6>` · Worker override `not supported` · Level `advanced`.
+
+Worker web listen address. 0.0.0.0 listens on all IPv4 interfaces. Use 127.0.0.1 to restrict access to this computer.
+
+### web_port
+
+```toml
+web_port = 32500
+```
+
+Type `int` · Range `<x:Z,1..65535>` · Worker override `not supported` · Level `advanced`.
+
+TCP port of the Worker web service.
+
+### web_token
+
+```toml
+web_token = ""
+```
+
+Type `string` · Range `<32..128 ASCII letters, digits, hyphens or underscores>` · Worker override `not supported` · Level `advanced`.
+
+Worker web access token. When enabled with an empty token, the GUI generates and saves one in this file. Edit it and reload the workflow to replace it.
+
 ### window
 
 ```toml
