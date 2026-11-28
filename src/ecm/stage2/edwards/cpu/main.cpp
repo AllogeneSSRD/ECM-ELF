@@ -569,9 +569,10 @@ int run_tasks(const Options &cpu,const std::vector<ecm_config::TomlLine> &lines)
             const auto &record=queue.plan[position];
             // Bind the validated snapshot to the on-disk record before constructing A24.
             (void)s2prod::saved_record_line(save, record.offset, record.index, record.hash);
-            const auto ordinal=std::to_string(position+1)+"/"+std::to_string(queue.plan.size());
+            const auto ordinal=std::to_string(queue.ordinal(position))+"/"+std::to_string(queue.task_total);
             const auto identity=" record="+std::to_string(record.index)+" sigma="+std::to_string(record.sigma);
-            if(events)queue.report("curve_start: "+ordinal+identity+" B1="+std::to_string(record.b1)+" curve_model=ed",false);
+            if(events)queue.report("curve_start: "+ordinal+identity+" B1="+std::to_string(record.b1)+
+                " curve_model=ed completed="+std::to_string(queue.restored+state.done),false);
             Integer n;
             mpz_set_str(n.v,record.n.c_str(),16);
             SavedCurve row{record.n,record.x,record.sigma,record.b1,record.index,record.factor};
@@ -592,7 +593,7 @@ int run_tasks(const Options &cpu,const std::vector<ecm_config::TomlLine> &lines)
                 <<" status="<<(report.stage?"F":"NF")<<" seconds="<<elapsed<<std::endl;
             if(events)queue.report("stage2_result:"+identity+" B1="+std::to_string(record.b1)+" curve_model=ed seconds="+
                 std::to_string(elapsed)+" "+json,false);
-            if(events)queue.report("curve_done: "+ordinal+identity+" completed="+std::to_string(state.done)+
+            if(events)queue.report("curve_done: "+ordinal+identity+" completed="+std::to_string(queue.restored+state.done)+
                 " wall="+std::to_string(elapsed)+" active="+std::to_string(elapsed),false);
         }
         return true;

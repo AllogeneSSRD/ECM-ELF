@@ -902,6 +902,18 @@ int main(int argc,char** argv){
      assert(status.progress(false).s_per_curve==0&&ecmgui_v2::ui::worker_progress(worker,false).speed=="--");
      apply("stage2_plan: save=next.save requested=5 available=5 completed=0 B2=1000 D=210");
      assert(status.progress(false).s_per_curve==0&&status.measured_curves==0);}
+    {ecmgui::WorkerView worker;worker.stage2=true;auto& status=worker.stage2_status;
+     const auto apply=[&](const char* line){status.apply(ecmgui::parse_line(line).stage2);};
+     apply("stage2_plan: save=f.save requested=3 available=3 completed=1 remaining=2 B2=40000 D=210");
+     assert(ecmgui_v2::ui::worker_progress(worker,false).label=="1 / 3  (33.3%)");
+     apply("curve_start: 1/3 record=2 sigma=18 B1=1000 curve_model=ed completed=1");
+     assert(status.current==1 && status.done==1 && status.total==3);
+     apply("curve_done: 1/3 record=2 completed=2 wall=4 active=4");
+     assert(status.done==2 && status.progress(false).eta_s==4);
+     apply("curve_start: 3/3 record=4 sigma=18 B1=1000 curve_model=ed completed=2");
+     assert(ecmgui_v2::ui::worker_progress(worker,false).label=="2 / 3  (66.7%)");
+     apply("curve_done: 3/3 record=4 completed=3 wall=6 active=6");
+     assert(ecmgui_v2::ui::worker_progress(worker,false).label=="3 / 3  (100.0%)");}
     {ecmgui::WorkerView worker;worker.resume_pct=23.8;
      auto display=ecmgui_v2::ui::worker_progress(worker,false);assert(display.label=="23.8% (resumed)"&&display.eta=="--"&&display.fraction>.237f&&display.fraction<.239f);
      worker.progress.valid=true;worker.progress.pct=50;worker.progress.curves_done=5;worker.progress.curves_total=10;worker.progress.s_per_curve=2;worker.progress.eta_s=65;

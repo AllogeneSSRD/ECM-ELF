@@ -94,7 +94,7 @@ struct Stage2Event {
     enum class Kind {None,Plan,Queue,CurvePrepare,CurveStart,GpuFree,CurveFailed,Modulus,Shape,Phase,Batch,FullWall,Result,CurveDone,TaskDone,Complete};
     Kind kind=Kind::None;
     unsigned long long total=0,done=0,record=0,sigma=0,b1=0,b2=0,d=0,p=0,bits=0,batch=0,batches=0,carrier_exponent=0;
-    bool carrier_known=false;
+    bool carrier_known=false,has_completed=false;
     unsigned long long curve=0,completed=0;
     unsigned workers=1;
     double seconds=0,elapsed=0,left=0,eta=-1;

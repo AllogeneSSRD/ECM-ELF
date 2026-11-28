@@ -518,12 +518,12 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
     };
     const auto report_mode=[&] {
         if(events)queue.report("stage2_queue: workers="+std::to_string(workers)+
-            " completed="+std::to_string(completed_count()),false);
+            " completed="+std::to_string(queue.restored+completed_count()),false);
     };
     const auto report_start=[&](Active &slot,const char *event) {
         const auto &r=queue.plan[slot.position];
         if(events)
-            queue.report(std::string(event)+": "+std::to_string(slot.position+1)+"/"+std::to_string(queue.plan.size())+
+            queue.report(std::string(event)+": "+std::to_string(queue.ordinal(slot.position))+"/"+std::to_string(queue.task_total)+
                 " record="+std::to_string(r.index)+" sigma="+std::to_string(r.sigma)+" B1="+std::to_string(r.b1)+
                 " checksum="+(r.checksum?"verified":"absent")+" curve_model="+(r.edwards?"ed":"mont param=0"),false);
     };
@@ -565,7 +565,7 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
                     std::ostringstream message;
                     message<<"stage2_queue_gpu_free: record="<<queue.plan[slot.position].index<<" wall="
                            <<std::chrono::duration<double>(QueueClock::now()-slot.started).count()
-                           <<" feedback="<<int(latest_observation!="null")<<" curve="<<slot.position+1;
+                           <<" feedback="<<int(latest_observation!="null")<<" curve="<<queue.ordinal(slot.position);
                     queue.report(message.str(),false);
                 }
             }
@@ -573,7 +573,7 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
             if(slot.admitted && !slot.released)--running;
             if(prepared==&slot)prepared=nullptr;
             if((*code && !slot.committed) || !slot.admitted) {
-                if(events)queue.report("stage2_curve_failed: curve="+std::to_string(slot.position+1),true);
+                if(events)queue.report("stage2_curve_failed: curve="+std::to_string(queue.ordinal(slot.position)),true);
                 failed=true;slot.process.reset();continue;
             }
             const auto position=slot.position;
@@ -619,8 +619,8 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
                 }
                 const auto &r=queue.plan[position];
                 std::ostringstream message;
-                message<<"curve_done: "<<position+1<<'/'<<queue.plan.size()<<" record="<<r.index<<" sigma="<<r.sigma
-                       <<" completed="<<done;
+                message<<"curve_done: "<<queue.ordinal(position)<<'/'<<queue.task_total<<" record="<<r.index<<" sigma="<<r.sigma
+                       <<" completed="<<queue.restored+done;
                 if(eta>=0 && std::isfinite(eta))message<<" eta="<<std::fixed<<std::setprecision(1)<<eta<<std::defaultfloat<<std::setprecision(6);
                 message<<" wall="<<wall<<" s active="<<std::fixed<<std::setprecision(6)<<active_seconds
                        <<std::defaultfloat;
@@ -661,7 +661,7 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
                 slot->committed=true;
             };
             request.queue_pipeline=pipeline;
-            if(tagged)request.queue_curve=slot->position+1;
+            if(tagged)request.queue_curve=queue.ordinal(slot->position);
             if((workers==2 || pipeline) && request.debug_log)
                 request.debug_file+=".slot"+std::to_string(slot-active.begin()+1);
             ++next;

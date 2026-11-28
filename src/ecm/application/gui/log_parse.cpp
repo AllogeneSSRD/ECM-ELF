@@ -266,7 +266,10 @@ bool parse_p95_notice(const std::string &p, P95Notice &out) {
 bool parse_stage2(const std::string &line,Stage2Event &e) {
     using Kind=Stage2Event::Kind;
     auto integer=[&](const char *key,unsigned long long &value) {
-        long long v=0;if(read_kv_int(line,key,v) && v>=0)value=static_cast<unsigned long long>(v);
+        long long v=0;
+        if(!read_kv_int(line,key,v) || v<0)return false;
+        value=static_cast<unsigned long long>(v);
+        return true;
     };
     if(starts_with(line,"stage2_short_calibration:")) {
         e.kind=Kind::Phase;e.phase="calibration";
@@ -285,6 +288,7 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
         if(std::sscanf(line.c_str()+(prepare?14:12)," %llu/%llu record=%llu sigma=%llu B1=%llu",
             &e.done,&e.total,&e.record,&e.sigma,&e.b1)<2)return false;
         e.kind=prepare?Kind::CurvePrepare:Kind::CurveStart;
+        e.has_completed=integer("completed",e.completed);
     } else if(starts_with(line,"stage2_queue_gpu_free:") || starts_with(line,"stage2_curve_failed:")) {
         integer("curve",e.curve);if(!e.curve)return false;
         e.kind=starts_with(line,"stage2_queue_gpu_free:")?Kind::GpuFree:Kind::CurveFailed;
@@ -328,7 +332,7 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
     } else if(starts_with(line,"curve_done:")) {
         if(std::sscanf(line.c_str(),"curve_done: %llu/%llu record=%llu",&e.done,&e.total,&e.record)<2)return false;
         e.kind=Kind::CurveDone;read_after(line,"wall=",e.seconds);
-        integer("completed",e.completed);read_after(line,"eta=",e.eta);
+        e.has_completed=integer("completed",e.completed);read_after(line,"eta=",e.eta);
         read_after(line," active=",e.active_seconds);
     } else if(starts_with(line,"task_done:") || starts_with(line,"stage2_part_done:")) {
         e.kind=Kind::TaskDone;integer("completed",e.done);
@@ -466,7 +470,7 @@ void Stage2Status::apply(const Stage2Event &e) {
             if(inserted){curve.b2=planned_b2;curve.d=planned_d;curve.save=save;curve.apply(e);}
             if(e.kind==Kind::CurveStart){curve.admitted=true;curve.workers=workers;}
         }else{
-            Stage2Curve::apply(e);done=current?current-1:0;
+            Stage2Curve::apply(e);done=e.has_completed?std::min(e.completed,total):current?current-1:0;
         }
     }else if(e.kind==Kind::CurveDone){
         const auto it=curves.find(e.done);
@@ -475,7 +479,7 @@ void Stage2Status::apply(const Stage2Event &e) {
         finished.current=e.done;finished.record=e.record;finished.batch=finished.batches=0;
         finished.batch_left=0;finished.phase="curve_done";finished.workers=workers;
         static_cast<Stage2Curve&>(*this)=std::move(finished);
-        total=e.total;done=std::min(queue_events?e.completed:e.done,total);queue_eta=e.eta;
+        total=e.total;done=std::min(e.has_completed?e.completed:e.done,total);queue_eta=e.eta;
         // Older parallel workers only report wall times that can include locks.
         const auto seconds=e.active_seconds>=0 ? e.active_seconds :
             workers>1 ? 0 : engine_seconds>0 ? engine_seconds : e.seconds;

@@ -336,6 +336,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
     QueueStopHandler control_guard;
     bool began=false;
     uint64_t completed=0,failed_tasks=0;
+    std::string last_planned_task;
     std::set<std::string> waiting_handoffs;
     for (;;) {
         poll_inherited_stop();
@@ -492,14 +493,30 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
             report("WARNING: requested="+std::to_string(count)+" available="+std::to_string(selected_records)+
                    " after skip="+std::to_string(skip)+"; running available curves only.",true);
         if(plan.empty())report("WARNING: no available curves after skip; task will finish with zero curves.",true);
+        const auto task_total=plan.size();
+        const auto curve_results = queue && persist && !explicit_results ? fs::path{} : results;
+        const auto report_plan = [&](uint64_t done) {
+            if(!stage2_log::enabled(stage2_log::curve) && !o.gui_events && !o.dry)return;
+            if(o.gui_events && !task_line.empty())std::cout<<"START: "<<task_line<<std::endl;
+            std::ostringstream message;
+            message << "stage2_plan: save=" << save.string() << " requested=" << (count?std::to_string(count):"all")
+                    << " available=" << task_total << " completed=" << done << " remaining=" << (task_total>done?task_total-done:0)
+                    << " B2=" << b2 << " D=" << d << " device=" << device << " worker=" << o.worker
+                    << " B2_source=" << b2_source << " log=" << log.string() << " results=" << curve_results.string();
+            if(o.b2_min)message<<" B2min="<<o.b2_min;
+            if(persist)message<<" checkpoint="<<progress.string();
+            report(message.str());
+            last_planned_task=task_line;
+        };
         QueueFileLock progress_lock;
         std::unique_ptr<CurveClaims> claims;
+        uint64_t finished_curves=0;
+        std::vector<uint64_t> task_ordinals;
         if(persist && queue) {
             const auto row_key=ecm_stage2::sha256_text(ecm_io::file_identity(save)+"|"+expected_n+"|"+
                 fields.task.aid+"|"+std::to_string(skip)+"|"+std::to_string(selected_records)+"|"+
                 fields.task.handoff_group);
             bool active=false;
-            uint64_t finished_curves=0;
             std::vector<Record> pending;
             {
                 // A nonblocking record claim never waits while we hold the ledger writer lock.
@@ -507,7 +524,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 auto ledger=ecm_handoff::Ledger::read(progress);
                 publish_shared(ledger,progress);
                 std::set<uint64_t> factors_verified;
-                for(auto& record:plan) {
+                for(size_t i=0;i<plan.size();++i) {
+                    auto& record=plan[i];
                     const auto& previous=ledger.curves[record.n];
                     const auto ready=previous.find(record.index);
                     if(ready!=previous.end()) {
@@ -542,6 +560,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                             record.index>producer.saved_start && record.index-producer.saved_start<=producer.saved_count;
                     });
                     pending.push_back(std::move(record));
+                    task_ordinals.push_back(i+1);
                 }
                 if(pending.empty() && !active && !fields.task.partial && !close_only) {
                     const auto id="NF|"+row_key;
@@ -565,9 +584,11 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 }
                 waiting_handoffs.erase(task_line);
                 finish_row(row_key);
+                if(last_planned_task!=task_line)report_plan(finished_curves);
+                last_planned_task.clear();
                 report(std::string(fields.task.partial?"stage2_part_done: ":"task_done: ")+
                        "requested="+(count?std::to_string(count):"all")+" available="+
-                       std::to_string(plan.size())+" completed="+std::to_string(finished_curves));
+                       std::to_string(task_total)+" completed="+std::to_string(finished_curves));
                 if(startup.dispatch_row)return DispatchAdvanced;
                 if(o.once || stop_requests)break;
                 continue;
@@ -619,18 +640,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
             began=true;
         }
         if(engine.prepare && state.done<plan.size())engine.prepare(o,plan[state.done]);
-        const auto curve_results = queue && persist && !explicit_results ? fs::path{} : results;
-        if(stage2_log::enabled(stage2_log::curve)||o.gui_events||o.dry) {
-            if(o.gui_events && !task_line.empty())std::cout<<"START: "<<task_line<<std::endl;
-            std::ostringstream message;
-            message << "stage2_plan: save=" << save.string() << " requested=" << (count?std::to_string(count):"all")
-                    << " available=" << plan.size() << " completed=" << state.done << " remaining=" << (state.done<plan.size()?plan.size()-state.done:0)
-                    << " B2=" << b2 << " D=" << d << " device=" << device << " worker=" << o.worker
-                    << " B2_source=" << b2_source << " log=" << log.string() << " results=" << curve_results.string();
-            if(o.b2_min)message<<" B2min="<<o.b2_min;
-            if(persist)message<<" checkpoint="<<progress.string();
-            report(message.str());
-        }
+        report_plan(finished_curves+state.done);
         bool task_completed=true;
         std::function<bool()> cancelled;
         if(may_cancel)cancelled=[&] {
@@ -648,7 +658,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                     store_shared_curve(progress,submission,record,outcome);
                 };
             }
-            const CurveQueue curve_queue{plan,save,curve_results,log,progress,defaults,state,completed,
+            const CurveQueue curve_queue{plan,task_ordinals,task_total,finished_curves,
+                                         save,curve_results,log,progress,defaults,state,completed,
                                          queue_report,cancelled,commit_shared};
             task_completed=engine.run(curve_queue,o,b2,d);
         } else for(size_t i=static_cast<size_t>(state.done);i<plan.size();++i) {

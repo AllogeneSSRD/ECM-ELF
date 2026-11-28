@@ -16,6 +16,8 @@ struct QueuePolicy {
 using QueueReport=std::function<void(const std::string &,bool)>;
 struct CurveQueue {
     const std::vector<Record> &plan;
+    const std::vector<uint64_t> &task_ordinals;
+    uint64_t task_total, restored;
     const fs::path &save,&results,&log,&progress;
     const TaskDefaults &defaults;
     stage2_queue::State &state;
@@ -23,6 +25,9 @@ struct CurveQueue {
     const QueueReport &report;
     std::function<bool()> cancelled;
     std::function<void(const Record&, const std::string&)> commit_shared;
+    uint64_t ordinal(size_t position) const {
+        return task_ordinals.empty() ? position+1 : task_ordinals.at(position);
+    }
     void commit(uint64_t position,const std::string &outcome) const;
 };
 
