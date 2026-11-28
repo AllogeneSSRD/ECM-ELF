@@ -2413,7 +2413,7 @@ TCP port of the Worker web service.
 web_token = ""
 ```
 
-Type `string` · Range `<32..128 ASCII letters, digits, hyphens or underscores>` · Worker override `not supported` · Level `advanced`.
+Type `string` · Range `<6..128 ASCII letters, digits, hyphens or underscores>` · Worker override `not supported` · Level `advanced`.
 
 Worker web access token. When enabled with an empty token, the GUI generates and saves one in this file. Edit it and reload the workflow to replace it.
 

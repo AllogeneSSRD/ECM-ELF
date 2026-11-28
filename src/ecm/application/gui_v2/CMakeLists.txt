@@ -66,7 +66,7 @@ target_include_directories(ecm_gui_v2_models PUBLIC "${ECM_GUI_V2_ROOT}/include"
 target_compile_features(ecm_gui_v2_models PUBLIC cxx_std_17)
 target_compile_definitions(ecm_gui_v2_models PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(ecm_gui_v2_models PRIVATE /W3 /utf-8 /EHsc)
-target_link_libraries(ecm_gui_v2_models PUBLIC user32 gdi32 comdlg32 shell32 ws2_32 bcrypt)
+target_link_libraries(ecm_gui_v2_models PUBLIC user32 gdi32 comdlg32 shell32 ws2_32 bcrypt iphlpapi)
 target_link_libraries(ecm_gui_v2 PRIVATE ecm_gui_v2_backend ecm_gui_v2_models user32 gdi32 shell32 dwmapi ole32 gdiplus comctl32 d3d11 dxgi d3dcompiler)
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/assets/pet_ely.png"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/assets"

@@ -2904,7 +2904,7 @@
       "field": "web_token",
       "type": "string",
       "default": "",
-      "domain": "<32..128 ASCII letters, digits, hyphens or underscores>",
+      "domain": "<6..128 ASCII letters, digits, hyphens or underscores>",
       "fx": "GUI_v2_worker_web",
       "parser": "gui",
       "description": [

@@ -2414,7 +2414,7 @@ Worker 网页服务的 TCP 端口。
 web_token = ""
 ```
 
-类型 `string` · 范围 `<32..128 ASCII letters, digits, hyphens or underscores>` · Worker 覆盖 `不支持` · 级别 `高级`。
+类型 `string` · 范围 `<6..128 ASCII letters, digits, hyphens or underscores>` · Worker 覆盖 `不支持` · 级别 `高级`。
 
 Worker 网页访问令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来替换。
 

@@ -1191,7 +1191,7 @@ target = "gpu"  # string: [cpu|gpu]
 # TCP port of the Worker web service.
 # Worker 网页服务的 TCP 端口。
 
-# web_token = ""  # string: <32..128 ASCII letters, digits, hyphens or underscores>
+# web_token = ""  # string: <6..128 ASCII letters, digits, hyphens or underscores>
 # Worker web access token. When enabled with an empty token, the GUI generates and saves one in this
 # file. Edit it and reload the workflow to replace it.
 # Worker 网页访问令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来

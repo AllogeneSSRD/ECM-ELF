@@ -309,6 +309,8 @@ private:
     WorkerWeb worker_web_;
     std::string worker_web_url_,worker_web_error_,worker_web_bind_;
     int worker_web_port_=0;
+    std::vector<WorkerWeb::LanAddress> worker_web_lan_;
+    unsigned long long worker_web_next_lan_scan_=0;
     unsigned long long worker_web_next_snapshot_=0;
     void draw_settings_window(const ui::Settings& active,const ui::Fonts& fonts);
     void draw_log_windows(const ui::Settings& active,const ui::Fonts& fonts);

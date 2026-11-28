@@ -156,7 +156,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"gui","web_autostart","bool","[false|true|0|1]","gui","web_autostart","",false},
     {"gui","web_bind","string","<numeric IPv4 or IPv6>","gui","web_bind","",false},
     {"gui","web_port","int","<x:Z,1..65535>","gui","web_port","",false},
-    {"gui","web_token","string","<32..128 ASCII letters, digits, hyphens or underscores>","gui","web_token","",false},
+    {"gui","web_token","string","<6..128 ASCII letters, digits, hyphens or underscores>","gui","web_token","",false},
     {"gui","results_last_copy_utc","string","<YYYY-MM-DD HH:MM:SS UTC>","gui","results_last_copy_utc","",false},
     {"gui","exe","string","<exe>","gui","stage1_exe","",false},
     {"gui","stage2_exe","string","<exe>","gui","stage2_exe","",false},

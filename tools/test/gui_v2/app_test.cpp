@@ -1,4 +1,5 @@
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include "../../../src/ecm/application/gui_v2/app.h"
 #include <cassert>
 #include <cmath>
@@ -19,6 +20,7 @@ static void write(const fs::path& p,const std::string& text){std::ofstream f(p,s
 static std::string read(const fs::path& p){std::ifstream f(p,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
 static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     using ecmgui_v2::WorkerWeb;
+    assert(!WorkerWeb::valid_token("Ab-12")&&WorkerWeb::valid_token("Ab-_12"));
     WSADATA data{};
     assert(WSAStartup(MAKEWORD(2,2),&data)==0);
     const auto reserve_address=[]{
@@ -36,7 +38,7 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
 
     WorkerWeb web;
     std::string error;
-    assert(web.start("127.0.0.1",ntohs(address.sin_port),WorkerWeb::generate_token(),error));
+    assert(web.start("0.0.0.0",ntohs(address.sin_port),WorkerWeb::generate_token(),error));
     const auto token=web.token();
     assert(token.size()==64);
     const auto request=[&](const std::string& method,const std::string& path,const std::string& headers){
@@ -57,6 +59,14 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     };
     const std::string authorization="Authorization: Bearer "+token+"\r\n";
     assert(request("GET","/","").find("200 OK")!=std::string::npos);
+    const auto lan_addresses=WorkerWeb::lan_ipv4_addresses();
+    if(!lan_addresses.empty()){
+        const auto loopback=address.sin_addr;
+        assert(InetPtonA(AF_INET,lan_addresses.front().address.c_str(),&address.sin_addr)==1);
+        assert(address.sin_addr.s_addr!=htonl(INADDR_ANY)&&address.sin_addr.s_addr!=loopback.s_addr);
+        assert(request("GET","/","").find("200 OK")!=std::string::npos);
+        address.sin_addr=loopback;
+    }
     assert(request("GET","/api/workers","").find("401 Unauthorized")!=std::string::npos);
     assert(request("POST","/api/stop/all","").find("401 Unauthorized")!=std::string::npos);
     assert(request("POST","/api/watch/on","").find("401 Unauthorized")!=std::string::npos);
@@ -123,7 +133,7 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     assert(app.regenerate_worker_web_token());
     assert(request("GET","/api/workers",app_auth).find("401 Unauthorized")!=std::string::npos);
     const auto regenerated=app.worker_web_token();
-    const std::string manual="my_custom-WorkerToken0123456789_ABC";
+    const std::string manual="T3st-_";
     auto edited=read(config);
     const auto position=edited.find(regenerated);
     assert(position!=edited.npos);edited.replace(position,regenerated.size(),manual);

@@ -812,7 +812,32 @@ void App::draw_settings(bool zh) {
     if(ready){
         ImGui::SeparatorText(ui::text("web.title",zh));
         if(worker_web_.running()){
+            if(worker_web_bind_=="0.0.0.0"){
+                ImGui::TextUnformatted(ui::text("web.local_address",zh));ImGui::SameLine();
+            }
             ImGui::TextLinkOpenURL(worker_web_url_.c_str());
+            if(worker_web_bind_=="0.0.0.0"){
+                const auto now=GetTickCount64();
+                if(now>=worker_web_next_lan_scan_){
+                    worker_web_lan_=WorkerWeb::lan_ipv4_addresses();
+                    worker_web_next_lan_scan_=now+10000;
+                }
+                ImGui::TextWrapped("%s",ui::text(worker_web_lan_.empty()?"web.lan_unavailable":"web.lan_hint",zh));
+                for(const auto& endpoint:worker_web_lan_){
+                    const auto url="http://"+endpoint.address+":"+std::to_string(worker_web_port_)+"/";
+                    ImGui::PushID(endpoint.address.c_str());
+                    ImGui::TextLinkOpenURL(url.c_str());ImGui::SameLine();
+                    if(ImGui::SmallButton(ui::text("web.copy_address",zh))){
+                        ImGui::SetClipboardText(url.c_str());
+                        toast(ui::text("web.address_copied",zh));
+                    }
+                    if(!endpoint.interface_name.empty()){
+                        ImGui::SameLine();
+                        ui::secondary_text(endpoint.interface_name.c_str());
+                    }
+                    ImGui::PopID();
+                }
+            }
             if(ImGui::Button(ui::text("web.copy_token",zh))){
                 ImGui::SetClipboardText(worker_web_token().c_str());
                 toast(ui::text("web.token_copied",zh));

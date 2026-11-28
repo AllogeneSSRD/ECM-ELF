@@ -204,6 +204,7 @@ void App::stop_worker(int index) {
 }
 void App::configure_worker_web(){
     worker_web_url_.clear();worker_web_error_.clear();worker_web_next_snapshot_=0;
+    worker_web_lan_.clear();worker_web_next_lan_scan_=0;
     const auto settings=ecm_config::read_gui(ecm_config::section_entries(config.lines(),"gui"));
     if(!settings.web_autostart){worker_web_.stop();return;}
     const auto& bind=settings.web_bind;

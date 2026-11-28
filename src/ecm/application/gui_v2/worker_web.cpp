@@ -1,9 +1,11 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 #include <bcrypt.h>
 #include "worker_web.h"
 #include "worker_web_page.h"
 #include <atomic>
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <mutex>
@@ -40,7 +42,7 @@ std::string WorkerWeb::generate_token(){
     return result;
 }
 bool WorkerWeb::valid_token(const std::string& token){
-    return token.size()>=32&&token.size()<=128&&
+    return token.size()>=6&&token.size()<=128&&
         token.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==token.npos;
 }
 
@@ -245,6 +247,51 @@ std::string WorkerWeb::token()const{
     if(!service_)return {};
     const std::lock_guard lock(service_->mutex);
     return service_->token;
+}
+std::vector<WorkerWeb::LanAddress> WorkerWeb::lan_ipv4_addresses(){
+    ULONG size=15000;
+    std::vector<unsigned char> buffer;
+    DWORD result=ERROR_BUFFER_OVERFLOW;
+    PIP_ADAPTER_ADDRESSES first=nullptr;
+    for(int attempt=0;attempt<3&&result==ERROR_BUFFER_OVERFLOW;++attempt){
+        buffer.resize(size);
+        first=reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data());
+        result=GetAdaptersAddresses(AF_INET,GAA_FLAG_INCLUDE_GATEWAYS|GAA_FLAG_SKIP_ANYCAST|
+            GAA_FLAG_SKIP_MULTICAST|GAA_FLAG_SKIP_DNS_SERVER,nullptr,first,&size);
+    }
+    if(result!=NO_ERROR)return {};
+    std::vector<PIP_ADAPTER_ADDRESSES> interfaces;
+    for(auto* adapter=first;adapter;adapter=adapter->Next)
+        if(adapter->OperStatus==IfOperStatusUp&&adapter->IfType!=IF_TYPE_SOFTWARE_LOOPBACK)
+            interfaces.push_back(adapter);
+    std::stable_sort(interfaces.begin(),interfaces.end(),[](const auto* a,const auto* b){
+        if(bool(a->FirstGatewayAddress)!=bool(b->FirstGatewayAddress))return a->FirstGatewayAddress!=nullptr;
+        return a->Ipv4Metric<b->Ipv4Metric;
+    });
+    std::vector<LanAddress> addresses;
+    for(const auto* adapter:interfaces){
+        std::string name;
+        if(const auto* wide=adapter->FriendlyName){
+            const int length=WideCharToMultiByte(CP_UTF8,0,wide,-1,nullptr,0,nullptr,nullptr);
+            if(length>1){
+                name.resize(length);
+                WideCharToMultiByte(CP_UTF8,0,wide,-1,name.data(),length,nullptr,nullptr);
+                name.pop_back();
+            }
+        }
+        for(const auto* entry=adapter->FirstUnicastAddress;entry;entry=entry->Next){
+            if(!entry->Address.lpSockaddr||entry->Address.lpSockaddr->sa_family!=AF_INET||
+               entry->Address.iSockaddrLength<sizeof(sockaddr_in)||entry->DadState!=IpDadStatePreferred)continue;
+            const auto* socket=reinterpret_cast<const sockaddr_in*>(entry->Address.lpSockaddr);
+            const auto ipv4=ntohl(socket->sin_addr.s_addr);
+            if(ipv4==0||(ipv4>>24)==127)continue;
+            char host[INET_ADDRSTRLEN];
+            if(InetNtopA(AF_INET,&socket->sin_addr,host,sizeof(host))&&
+               std::none_of(addresses.begin(),addresses.end(),[host](const LanAddress& a){return a.address==host;}))
+                addresses.push_back({name,host});
+        }
+    }
+    return addresses;
 }
 void WorkerWeb::publish(std::string snapshot){
     if(!service_)return;

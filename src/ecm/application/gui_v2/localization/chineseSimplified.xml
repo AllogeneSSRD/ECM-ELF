@@ -84,11 +84,16 @@
       <Item id="worker.pause_ended" name="一个暂停时段已结束。" />
       <Item id="settings.pause_schedule" name="定时暂停" />
       <Item id="web.title" name="Worker 网页服务" />
+      <Item id="web.local_address" name="本机" />
+      <Item id="web.lan_hint" name="从其他设备访问时，请打开双方所在网络对应的地址。0.0.0.0 是监听设置。" />
+      <Item id="web.lan_unavailable" name="未检测到活动的 IPv4 网络地址。" />
+      <Item id="web.copy_address" name="复制地址" />
+      <Item id="web.address_copied" name="网页地址已复制" />
       <Item id="web.copy_token" name="复制访问口令" />
       <Item id="web.regenerate_token" name="生成新令牌" />
       <Item id="web.token_saved" name="新网页访问令牌已保存" />
       <Item id="web.token_config_changed" name="请重新载入工作流再保存新令牌。" />
-      <Item id="web.invalid_token" name="网页令牌须由 32–128 个英文字母、数字、连字符或下划线组成。" />
+      <Item id="web.invalid_token" name="网页令牌须由 6–128 个英文字母、数字、连字符或下划线组成。" />
       <Item id="web.token_copied" name="网页访问口令已复制" />
       <Item id="web.disabled" name="已关闭。在 [gui] 中设置 web_autostart 后重新载入工作流即可启用。" />
       <Item id="settings.pause_hint" name="每行一项，依次填写应用、Worker、星期、时间。例如 foobar, [1,3-5], 1-5, 08:30-17:30。应用组用 * 时不受进程状态限制。清空后保存即可关闭。" />
