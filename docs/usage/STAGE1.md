@@ -12,11 +12,11 @@ Pminus1=1,2,400381,-1,500,1000
 
 完整语法为 `Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"factors"]`。p 取 32 至 5,242,880 范围内的素数，B1 取 2 至 5,000,000,000。CUDA 加权 NTT 在完整 M=2ᵖ−1 上计算 3 的 2p·lcm(1,…,B1) 次幂。CPU GMP 对 x−1 和剥离原有已知因子后的余因子求 GCD。完成记录位于 worker 的 finished 文件，包括本轮找到的真因子或 `gcd=target`。
 
-连续的 `Pminus1` 可按相同 NTT 长度并发执行。用 `ecm_cuda -tune "pm1,exp=400381,batch=1-4"` 测量本机的批量和执行形状。批次选择、计时口径和矩阵字段见 [P−1 Stage1 调优](TUNE.md#pm1-stage1-tune)。
+连续的 `Pminus1` 可按相同 NTT 长度并发执行，任务独立交接后从队列补位。用 `ecm_cuda -tune "pm1,exp=400381,batch=1-4"` 测量本机的批量和执行形状。批量选择、补位规则、计时口径和矩阵字段见 [P−1 Stage1 调优](TUNE.md#pm1-stage1-tune)。
 
 批内每条任务完成后即可写入 `finished` 并尝试交接。同批其他任务仍在计算或因安全停止留下断点时，已完成的任务仍会提交。交接受阻的任务各自保留回执，重启后重试。
 
-运行中，`pm1_stage1_progress` 报告整批已验证的 iter、总 iter、百分比、本次运行的 iter/s 和 ETA。每条任务的开始、断点、结果及交接另有日志。续算和多任务 ETA 的口径见 [P−1 进度显示](GUI_V2.md#pm1-progress)。
+运行中，`pm1_stage1_progress` 汇总当前在流水线内任务的已验证 iter、总 iter、百分比、iter/s 和 ETA。任务进出时，汇总的 iter 和 ETA 随之变化。每条任务的开始、断点、结果及交接另有日志。续算和多任务 ETA 的口径见 [P−1 进度显示](GUI_V2.md#pm1-progress)。
 
 **存档。** 每个完成的任务都在 ecm.toml 同目录下的 `pm1/M<p>-B1-<B1>/` 留存一份原生 Prime95 `m…` 端点，新写文件使用 v8。若配置了不同的接收目录，接收端与本地存档逐字节一致。运行中 `p1-<p>/` 存放 GpuOwl 断点，可与参考版 PRPLL（`6dd6dd5`）在相同 p、B1 下双向续算。定期保存和停止时使用通过 Gerbicz 校验的块末余数。完成端点写入后，会清理 `p1-<p>/`、`extension.pm1` 和 `extension.progress`，工作进程的锁文件可留存。若扩展先算完旧 B1，旧端点也归档到对应本地目录，供后续使用。
 

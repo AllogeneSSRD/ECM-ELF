@@ -579,11 +579,22 @@ ParsedLine parse_line(const std::string &line) {
     out.text = strip_ansi(line);
     split_timestamp(out.text, out.timestamp, out.plain);
     const std::string &p = out.plain;
-    if (starts_with(p,"pm1_stage1_batch:")) {
-        long long length=0,batch=0;
-        if (read_kv_int(p,"length",length) && length>0 && read_kv_int(p,"batch",batch) && batch>0) {
+    const bool pm1_pool=starts_with(p,"pm1_stage1_pool:");
+    if (pm1_pool || starts_with(p,"pm1_stage1_batch:")) {
+        long long length=0,batch=0,active=0;
+        if (read_kv_int(p,"batch",batch) && batch>0 &&
+            (pm1_pool ? read_kv_int(p,"active",active) && active>=0 && active<=batch
+                      : read_kv_int(p,"length",length) && length>0)) {
             out.stage1.backend="ntt";
-            out.stage1.details={{"method","pm1"},{"length",std::to_string(length)},{"batch",std::to_string(batch)}};
+            out.stage1.details["batch"]=std::to_string(batch);
+            if (pm1_pool) {
+                out.stage1.details["active"]=std::to_string(active);
+                const auto pos=p.find(" task=");
+                if (pos!=p.npos) out.pm1_focus=p.substr(pos+6);
+            } else {
+                out.stage1.details["method"]="pm1";
+                out.stage1.details["length"]=std::to_string(length);
+            }
             const auto pos=p.find(" B2=");
             if (pos!=p.npos) {
                 const auto start=pos+4, end=p.find_first_not_of("0123456789",start);

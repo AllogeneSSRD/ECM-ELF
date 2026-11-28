@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ecm/stage1/task.h"
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,7 @@ struct Pm1BatchPlan {
     unsigned batch = 1;
     unsigned available = 1;
     ecm_stage1::Stage1NttOptions ntt;
+    std::function<bool(unsigned)> accepts;
 };
 Pm1BatchPlan select_pm1_batch(int device, const std::vector<unsigned>& exponents,
                               const ecm_stage1::Stage1NttOptions&);

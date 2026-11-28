@@ -14,13 +14,14 @@ from test_pm1_stage1_queue import saved_residue
 from test_stage1_ntt_task_batches import pausable_process
 
 
-def check(exe, root):
+def check(exe, root, device):
     root.mkdir(parents=True)
     profile = root / "tune.toml"
     queue = root / "worktodo.txt"
     cfg = root / "ecm.toml"
     cfg.write_text(f'config_version=4\n[shared]\nlog_file=""\ntune_file={json.dumps(profile.as_posix())}\n'
-                   'finished_file="finished.txt"\n[stage1]\nntt_max_batch=2\nntt_batch_target_percent=95\n'
+                   f'finished_file="finished.txt"\n[stage1]\nstage1_gpu_device={device}\n'
+                   'ntt_max_batch=2\nntt_batch_target_percent=95\n'
                    'handoff_mode_pm1="off"\n[stage2]\ntune_runtime_enabled=false\n', encoding="utf-8")
 
     def run(name, *args, success=True):
@@ -96,23 +97,22 @@ def check(exe, root):
     (checkpoint / f"{p}-{k:09d}.p1").write_bytes(
         f"OWL P1 2 N=1*2^{p}-1 B1={b1} B2=0 k={k} bits={exponent.bit_length()} err=0 time=0\n".encode()
         + struct.pack("<I", zlib.crc32(limbs)) + limbs)
-    tasks = [(37,17), (41,31), (43,19), (67,13), (47,11)]
+    tasks = [(37,17), (41,31), (67,13), (43,19), (47,11)]
     lines = [f"Pminus1=1,2,{p},-1,{b1},0" for p,b1 in tasks]
     queue.write_text("\n".join(lines) + "\nECMSTAGE2=1,2,127,-1,unread.save,200\nPminus1=1,2,53,-1,7,0\n")
     set_rates(70,100)
     log = run("mixed")
     assert re.findall(r"pm1_stage1_batch: length=(\d+) batch=(\d+) available=(\d+)",log) == [
-        ("2","2","2"), ("2","1","1"), ("4","1","1"), ("2","1","1")], log
+        ("2","2","2"), ("4","1","1"), ("2","2","2")], log
     assert f"k={k}/{exponent.bit_length()}" in log
     mixed_batch = log.split("pm1_stage1_batch:", 2)[1]
     counts = [(int(done), int(total)) for done, total in re.findall(
         r"pm1_stage1_progress: iter=(\d+)/(\d+)", mixed_batch)]
     total = sum((2*p*math.lcm(*range(1, b1+1))).bit_length()-1 for p,b1 in tasks[:2])
-    assert counts and counts == sorted(counts) and counts[-1] == (total, total)
-    assert counts[0][0] >= k-1 and all(limit == total for _,limit in counts)
     first = (2*tasks[0][0]*math.lcm(*range(1, tasks[0][1]+1))).bit_length()-1
-    assert {int(value) for value in re.findall(r" first_iter=(\d+)", mixed_batch)} == {first}
-    assert re.search(rf"iter={total}/{total} 100.00% iter_per_s=[\d.]+ elapsed=[\d.]+s ETA=0.0s", mixed_batch)
+    assert counts and max(limit for _, limit in counts) == total
+    assert first in {int(value) for value in re.findall(r" first_iter=(\d+)", mixed_batch)}
+    assert re.search(r"iter=(\d+)/\1 100.00% iter_per_s=[\d.]+ elapsed=[\d.]+s ETA=0.0s", mixed_batch)
     assert re.findall(r"stage1_task_done: processed=(\d+)", log) == ["1","2","3","4","5"]
     assert "unread.save" in queue.read_text() and "1,2,53,-1" in queue.read_text()
     finished = (root / "finished.txt").read_text().splitlines()
@@ -145,7 +145,8 @@ def check(exe, root):
         queue.write_text("Pminus1=1,2,37,-1,17,0\nPminus1=1,2,41,-1,31,0\n")
         return run(name)
     set_rates(70,100)
-    check_batch_completion(exe, root / "batch_completion", profile)
+    check_batch_completion(exe, root / "batch_completion", profile, device)
+    check_pipeline(exe, root / "pipeline", profile, device)
     limits(2,0,"ntt_max_batch_pm1=1")
     run("lowered_tune", *tune_two, success=False)
     assert "batch=2" not in run_two("lowered_queue")
@@ -202,17 +203,20 @@ def check(exe, root):
     print("P-1 tune matrix, independent resume, queue boundaries and batch threshold passed")
 
 
-def check_batch_completion(exe, directory, profile):
+def pm1_config(profile, receiver, device):
+    return ('config_version=4\n[shared]\nlog_file=""\nfinished_file="finished.txt"\n'
+            f'tune_file={json.dumps(profile.as_posix())}\n[stage1]\nstage1_gpu_device={device}\nntt_max_batch=2\n'
+            f'prime95_worktodo_file={json.dumps((receiver / "worktodo.txt").as_posix())}\n'
+            '[stage2]\nstage2_after_factored=1\n')
+
+
+def check_batch_completion(exe, directory, profile, device):
     directory.mkdir()
     config = directory / "ecm.toml"
     queue = directory / "worktodo.txt"
     finished = directory / "finished.txt"
     receiver = directory / "receiver"
-    cfg = ('config_version=4\n[shared]\nlog_file=""\nfinished_file="finished.txt"\n'
-           f'tune_file={json.dumps(profile.as_posix())}\n[stage1]\nntt_max_batch=2\n'
-           f'prime95_worktodo_file={json.dumps((receiver / "worktodo.txt").as_posix())}\n'
-           '[stage2]\nstage2_after_factored=1\n')
-    config.write_text(cfg)
+    config.write_text(pm1_config(profile, receiver, device))
     slow, fast = "Pminus1=1,2,37,-1,100000,100001", "Pminus1=1,2,41,-1,3,1000"
     queue.write_text(slow + "\n" + fast + "\n")
     log = directory / "stop.log"
@@ -259,9 +263,62 @@ def check_batch_completion(exe, directory, profile):
     assert not (receiver / "worktodo.add.txt").exists() and not list(receiver.glob("*.ready"))
 
 
+def check_pipeline(exe, directory, profile, device):
+    slow = "Pminus1=1,2,37,-1,1000000,1000001"
+    fast = "Pminus1=1,2,41,-1,3,1000"
+    next_fast = "Pminus1=1,2,43,-1,2,1000"
+    tail = "Pminus1=1,2,47,-1,2,1000"
+    barriers = {
+        "length": "Pminus1=1,2,67,-1,2,1000",
+        "modulus": "Pminus1=1,2,37,-1,1000001,1000002",
+        "section": "[Worker #2]",
+        "other_task": "ECMSTAGE2=1,2,127,-1,unread.save,200",
+    }
+    for case, barrier in barriers.items():
+        work = directory / case
+        work.mkdir(parents=True)
+        config, queue, log = (work / name for name in ("ecm.toml", "worktodo.txt", "stop.log"))
+        receiver = work / "receiver"
+        config.write_text(pm1_config(profile, receiver, device))
+        initial = [fast, slow] if case != "modulus" else [slow]
+        if case == "length":
+            initial.extend((next_fast, barrier, tail))
+        queue.write_text("\n".join(initial) + "\n")
+        with pausable_process([exe, "--config", config], work, None, log) as (proc, stop):
+            def wait_for(marker):
+                until = time.monotonic() + 30
+                while marker not in log.read_bytes():
+                    assert time.monotonic() < until and proc.poll() is None, log.read_bytes()
+                    time.sleep(.01)
+
+            if case != "length":
+                if fast in initial:
+                    wait_for(b"P-1 Stage1 handoff M41 ")
+                wait_for(b"pm1_stage1_pool: active=1 batch=2")
+                if case == "section":
+                    time.sleep(1.25)  # Append after the immediate vacancy scan has run.
+                with queue.open("a") as f:
+                    f.write(f"# appended while M37 is running\n{next_fast}\n{barrier}\n{tail}\n")
+            wait_for(b"P-1 Stage1 handoff M43 ")
+            stop()
+            assert proc.wait(timeout=90) != 0
+        content = log.read_bytes()
+        assert content.count(b"START:") == 1
+        assert b"P-1 Stage1 refill M43 B1=2 lane=" in content and b"active=2/2" in content
+        assert b"P-1 Stage1 complete M37 " not in content and b"P-1 Stage1 M47 " not in content
+        assert b"P-1 Stage1 M67 " not in content and b"P-1 Stage1 M37 B1=1000001 " not in content
+        assert b"pm1_stage1_pool: active=1 batch=2 B2=1000001 task=" + slow.encode() in content
+        handed_off = [fast, next_fast] if fast in initial else [next_fast]
+        assert (receiver / "worktodo.add").read_text().splitlines() == handed_off
+        assert [line.split(" #")[0] for line in (work / "finished.txt").read_text().splitlines()] == handed_off
+        assert [line for line in queue.read_text().splitlines() if not line.startswith("#")] == [slow, barrier, tail]
+        assert saved_residue(work/"pm1"/"M43-B1-2", 43, 2) == pow(3, 4*43, 2**43-1)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--device", type=int, default=0)
     args = parser.parse_args()
-    check(args.exe.resolve(strict=True), args.output.resolve())
+    check(args.exe.resolve(strict=True), args.output.resolve(), args.device)

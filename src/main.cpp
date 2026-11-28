@@ -1044,19 +1044,23 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             std::vector<unsigned> exponents;
             for (const auto& lane : tasks) exponents.push_back(lane.p);
             auto plan = ecm_mersenne_ntt::select_pm1_batch(opt.execution.device_index, exponents, options.execution.ntt);
+            const auto initial = std::min(plan.batch, plan.available);
             tasks.resize(plan.batch);
             options.execution.ntt = plan.ntt;
             options.execution.ntt.max_batch = plan.batch;
-            const bool needs_ratio = std::any_of(tasks.begin(),tasks.end(),[](const auto& lane){return !lane.b2;});
-            const auto ratio = needs_ratio ? ecm_config::read_stage2(ecm_config::selected_entries(
-                parsed_config.lines, worker, {"b2_ratio"}, ini)).b2_ratio : 0;
+            std::optional<uint64_t> ratio;
+            const auto effective_b2 = [&](const Pm1Task& lane) {
+                if (!lane.b2 && !ratio)
+                    ratio=ecm_config::read_stage2(ecm_config::selected_entries(
+                        parsed_config.lines, worker, {"b2_ratio"}, ini)).b2_ratio;
+                return pm1_effective_b2(lane,ratio.value_or(0));
+            };
             ecm_ts_fprintf(stdout,"pm1_stage1_batch: length=%u batch=%u available=%u target=%u%% B2=%llu\n",
                            plan.ntt.length,plan.batch,plan.available,plan.ntt.batch_target_percent,
-                           (unsigned long long)pm1_effective_b2(tasks.front(),ratio));
+                           (unsigned long long)effective_b2(tasks.front()));
             ecm_pm1::BatchProgress progress(tasks.size());
-            const auto compute = [&](size_t lane) -> std::optional<CompletedWorktodo> {
+            const auto compute = [&](size_t lane, uint64_t b2) -> std::optional<CompletedWorktodo> {
                 const auto& task=tasks[lane];
-                const auto b2 = pm1_effective_b2(task, ratio);
                 const auto root = fs::u8path(ini_dir) / "pm1" /
                     ("M" + std::to_string(task.p) + "-B1-" + std::to_string(task.b1));
                 const auto receiver = fs::u8path(resolve_rel_local(exe_dir, cfg.p95_worktodo_path));
@@ -1094,12 +1098,35 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                 }
                 return done;
             };
-            std::vector<std::future<std::optional<CompletedWorktodo>>> pending;
-            for (size_t lane=0;lane<tasks.size();++lane)
-                pending.push_back(std::async(tasks.size()==1 ? std::launch::deferred : std::launch::async,
-                                             compute,lane));
+            std::vector<std::future<std::optional<CompletedWorktodo>>> pending(tasks.size());
+            std::vector<size_t> admitted(tasks.size());
+            std::vector<uint64_t> bounds(tasks.size());
+            size_t running=0, serial=0, focused=0;
+            const auto prepare_lane = [&](size_t lane) {
+                bounds[lane]=effective_b2(tasks[lane]);
+                progress.admit(lane);
+                admitted[lane]=++serial;
+                ++running;
+            };
+            const auto announce_pool = [&] {
+                size_t head=0, first=0;
+                for (size_t lane=0;lane<admitted.size();++lane)
+                    if (admitted[lane] && (!first || admitted[lane]<first)) {
+                        first=admitted[lane];
+                        head=lane;
+                    }
+                progress.pool(running,head,first && first!=focused ? &tasks[head] : nullptr,bounds[head]);
+                focused=first;
+            };
+            const auto start_lane = [&](size_t lane) {
+                pending[lane]=std::async(tasks.size()==1 ? std::launch::deferred : std::launch::async,
+                                         compute,lane,bounds[lane]);
+            };
+            for (size_t lane=0;lane<initial;++lane) prepare_lane(lane);
+            announce_pool();
+            for (size_t lane=0;lane<initial;++lane) start_lane(lane);
             const auto base = completion_receipt(paths);
-            bool failed = false, queue_uncertain = false;
+            bool failed = false, queue_uncertain = false, refill_blocked = false;
             const auto complete_lane = [&](size_t lane) {
                 auto done = pending[lane].get();
                 if (!done) {
@@ -1115,27 +1142,88 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                     failed = true;
                     return;
                 }
-                if (superseded || queue_uncertain) return;
+                if (superseded || queue_uncertain) {
+                    refill_blocked = true;
+                    return;
+                }
                 ecm_ts_fprintf(stdout,"P-1 Stage1 handoff M%u B1=%llu %s\n",tasks[lane].p,
                                (unsigned long long)tasks[lane].b1,done->pm1_line.empty() ? "save only" : "published to Prime95");
                 ecm_ts_fprintf(stdout,"stage1_task_done: processed=%d\n",++processed);
             };
-            for (size_t remaining = pending.size(); remaining;) {
-                const auto before = remaining;
+            using Clock = std::chrono::steady_clock;
+            using FileStamp = std::pair<fs::file_time_type,uintmax_t>;
+            const auto queue_file=fs::u8path(worktodo_path);
+            auto inspect_at=Clock::now();
+            auto scan_at=inspect_at;
+            std::optional<FileStamp> last_stamp;
+            const auto should_refill = [&](bool completed) {
+                const auto now=Clock::now();
+                if (!completed && now<inspect_at) return false;
+                inspect_at=now+std::chrono::seconds(1);
+                const bool periodic=now>=scan_at;
+                if (periodic) scan_at=now+std::chrono::minutes(5);
+                std::optional<FileStamp> stamp;
+                std::error_code error;
+                const auto modified=fs::last_write_time(queue_file,error);
+                if (!error) {
+                    const auto size=fs::file_size(queue_file,error);
+                    if (!error) stamp=std::make_pair(modified,size);
+                }
+                if (!completed && !periodic && stamp==last_stamp) return false;
+                last_stamp=stamp;
+                return true;
+            };
+            while (running) {
+                bool changed=false;
                 for (size_t lane = 0; lane < pending.size(); ++lane) {
                     auto& future = pending[lane];
                     if (!future.valid() || future.wait_for(std::chrono::seconds(0)) == std::future_status::timeout)
                         continue;
-                    --remaining;
                     try {
                         complete_lane(lane);
                     } catch (const std::exception& e) {
                         failed = true;
                         ecm_ts_fprintf(stderr, "FATAL: P-1 M%u: %s\n", tasks[lane].p, e.what());
                     }
+                    admitted[lane]=0;
+                    progress.retire(lane);
+                    --running;
+                    changed=true;
                 }
-                if (remaining == before)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                if (changed) announce_pool();
+                if (running && running<tasks.size() && !failed && !refill_blocked && !queue_uncertain &&
+                    !ecm_stage1_stop_requested() && should_refill(changed)) {
+                    std::vector<const Pm1Task*> active;
+                    for (size_t lane=0;lane<tasks.size();++lane)
+                        if (admitted[lane]) active.push_back(&tasks[lane]);
+                    try {
+                        auto refill=ecm_pm1::refill_prefix(worktodo_path,worker,
+                            {cfg.worktodo_priority,cfg.worktodo_skip},active,tasks.size()-running,plan.accepts);
+                        size_t lane=0;
+                        for (auto& next:refill) {
+                            if (ecm_stage1_stop_requested()) break;
+                            while (admitted[lane]) ++lane;
+                            tasks[lane]=std::move(next);
+                            prepare_lane(lane);
+                            try { start_lane(lane); }
+                            catch (...) {
+                                admitted[lane]=0;
+                                progress.retire(lane);
+                                --running;
+                                throw;
+                            }
+                            changed=true;
+                            ecm_ts_fprintf(stdout,"P-1 Stage1 refill M%u B1=%llu lane=%zu active=%zu/%u\n",
+                                           tasks[lane].p,(unsigned long long)tasks[lane].b1,lane+1,running,plan.batch);
+                        }
+                        if (!refill.empty()) announce_pool();
+                    } catch (const std::exception& e) {
+                        failed=true;
+                        ecm_ts_fprintf(stderr,"FATAL: P-1 refill: %s\n",e.what());
+                        announce_pool();
+                    }
+                }
+                if (running && !changed) std::this_thread::sleep_for(std::chrono::milliseconds(20));
             }
             return failed ? QueueReadStatus::Error : QueueReadStatus::Completed;
 #else

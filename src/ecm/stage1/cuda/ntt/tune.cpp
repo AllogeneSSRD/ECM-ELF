@@ -1646,8 +1646,8 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     if (weighted.window>0) weighted.window=std::min(weighted.window,int(pm1_max_graph_bits));
     if (weighted.window<0 && weighted.profile) weighted.window=pm1_max_graph_bits;
     if (weighted.length) weighted.automatic=false;
-    Pm1BatchPlan selected{1,1,weighted};
-    const auto fallback=[&](unsigned p) {
+    Pm1BatchPlan selected{1,1,weighted,{}};
+    const auto fallback=[weighted](unsigned p) {
         return resolve_packing(p,weighted,true,WeightedBound::UnsignedProducts).length;
     };
     selected.ntt.length=fallback(exponents.at(0));
@@ -1659,77 +1659,85 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     }
     if (db.pm1_stage1.empty()) return selected;
     const auto device=device_info(index,base.memory_mib);
-    std::vector<const Fields*> rows;
-    for (const auto& row:db.pm1_stage1) {
+    std::vector<Fields> rows;
+    for (auto& row:db.pm1_stage1) {
         const auto& condition=db.conditions.at(uint(row,"condition"));
         if (pt::tested_fine(row) && uint(row,"batch")<=base.max_batch &&
             uint(row,"peak_bytes")<=device.budget && condition.count("uuid_hex") &&
-            pt::text(condition,"uuid_hex")==device.uuid) rows.push_back(&row);
+            pt::text(condition,"uuid_hex")==device.uuid) rows.push_back(std::move(row));
     }
     if (rows.empty()) return selected;
     std::map<unsigned,BatchRate> rates;
-    std::map<unsigned,Stage1NttOptions> plans;
-    std::map<unsigned,unsigned> lengths;
+    struct BatchShape { Stage1NttOptions ntt; unsigned max_exp; };
+    std::map<unsigned,BatchShape> plans;
+    const auto length_for = [weighted, device, fallback](unsigned p, const std::vector<Fields>& candidates) {
+        const auto shapes=tune_shapes(p,weighted,true);
+        unsigned length=0;
+        double best=0;
+        for (const auto& row:candidates) {
+            if (uint(row,"max_exp")<p) continue;
+            const auto n=unsigned(uint(row,"length")), batch=unsigned(uint(row,"batch"));
+            const auto& shape=shapes[candidate_mode(true,n)];
+            if (!shape || !decode(row,shape->shape,device,p,batch,weighted,true)) continue;
+            const auto rate=real(row,"iter_per_s");
+            if (rate>best) { best=rate; length=n; }
+        }
+        return length ? length : fallback(p);
+    };
     // Resolve each task against its own coefficient and packing bounds before
     // grouping. Two moduli sharing a transform can use different digit widths.
     unsigned common=0;
     double peak=0;
     for (unsigned i=0;i<exponents.size();++i) {
-        const unsigned p=exponents[i];
-        auto at=lengths.find(p);
-        if (at==lengths.end()) {
-            auto shapes=tune_shapes(p,weighted,true);
-            unsigned length=0;
-            double best=0;
-            for (const auto* row:rows) {
-                if (uint(*row,"max_exp")<p) continue;
-                const auto n=unsigned(uint(*row,"length")), batch=unsigned(uint(*row,"batch"));
-                const auto& shape=shapes[candidate_mode(true,n)];
-                if (!shape || !decode(*row,shape->shape,device,p,batch,weighted,true)) continue;
-                const auto rate=real(*row,"iter_per_s");
-                if (rate>best) { best=rate; length=n; }
-            }
-            if (!length) {
-                try { length=fallback(p); }
-                catch (const std::invalid_argument&) { if (i) break; throw; }
-            }
-            at=lengths.emplace(p,length).first;
-        }
-        if (!i) common=at->second;
-        if (at->second!=common) break;
+        unsigned length;
+        try { length=length_for(exponents[i],rows); }
+        catch (const std::invalid_argument&) { if (i) break; throw; }
+        if (!i) common=length;
+        if (length!=common) break;
         selected.available=i+1;
     }
     selected.ntt.length=common;
-    for (const auto* row:rows) {
-        const unsigned batch=unsigned(uint(*row,"batch"));
-        if (uint(*row,"length")!=common) continue;
+    for (const auto& row:rows) {
+        const unsigned batch=unsigned(uint(row,"batch"));
+        if (uint(row,"length")!=common) continue;
         const auto count=std::min(batch,selected.available);
         const auto largest=*std::max_element(exponents.begin(),exponents.begin()+count);
-        if (largest>uint(*row,"max_exp")) continue;
+        if (largest>uint(row,"max_exp")) continue;
         const auto shape=resolve_packing(largest,selected.ntt,true,WeightedBound::UnsignedProducts);
-        const auto cached=decode(*row,shape,device,largest,batch,selected.ntt,true);
+        const auto cached=decode(row,shape,device,largest,batch,selected.ntt,true);
         if (!cached) continue;
         peak=std::max(peak,cached->rate);
-        if (batch>selected.available || cached->rate<=rates[batch].rate) continue;
-        rates[batch]={cached->rate,unsigned(uint(*row,"repeats"))};
-        plans[batch]=cached->options;
-        plans[batch].bpw=base.bpw;
+        if (cached->rate<=rates[batch].rate) continue;
+        rates[batch]={cached->rate,unsigned(uint(row,"repeats"))};
+        auto& plan=plans.insert_or_assign(batch,BatchShape{cached->options,unsigned(uint(row,"max_exp"))}).first->second;
+        plan.ntt.bpw=base.bpw;
         // Legacy single-bit rows still provide the launch shape and batch.
         // Use the grouped default until this shape has been measured on the
         // scaled-carry path, unless the user explicitly fixed the window.
         if (weighted.window<0 && cached->options.window==1 &&
             common>=pm1_grouped_graph_min_length && largest/common>=16 &&
-            !(uint(*row,"dataflow") & Pm1WindowScale))
-            plans[batch].window=pm1_max_graph_bits;
+            !(uint(row,"dataflow") & Pm1WindowScale))
+            plan.ntt.window=pm1_max_graph_bits;
     }
     unsigned batch=0;
     const auto full=rates.find(selected.available);
     if (full!=rates.end() && selected.available>1) {
         if (full->second.rate>=peak*base.batch_target_percent/100.) batch=selected.available;
-        else rates.erase(full);
     }
     if (!batch) batch=recommended_batch(rates,base.batch_target_percent);
-    if (batch) { selected.batch=batch; selected.ntt=plans.at(batch); }
+    if (batch) {
+        selected.batch=batch;
+        selected.ntt=plans.at(batch).ntt;
+    }
+    if (selected.batch>1) {
+        selected.accepts=[length_for, common, plan=plans.at(batch), rows=std::move(rows)](unsigned p) {
+            if (p>plan.max_exp) return false;
+            try {
+                return length_for(p,rows)==common &&
+                       resolve_packing(p,plan.ntt,true,WeightedBound::UnsignedProducts).length==common;
+            } catch (const std::invalid_argument&) { return false; }
+        };
+    }
     return selected;
 }
 

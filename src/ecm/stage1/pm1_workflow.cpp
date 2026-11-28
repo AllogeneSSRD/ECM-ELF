@@ -46,13 +46,98 @@ std::vector<Pm1Task> batch_prefix(const std::string& path, size_t source_line, P
     return tasks;
 }
 
+std::vector<Pm1Task> refill_prefix(const std::string& path, int worker, WorktodoSelection selection,
+                                  const std::vector<const Pm1Task*>& active, size_t vacancies,
+                                  const std::function<bool(unsigned)>& accepts) {
+    std::ifstream in(path);
+    if (!in) return {}; // A queue writer may be replacing the file.
+    std::string raw;
+    size_t source=0;
+    const auto selected=ecm_queue::read_next_task(in,worker,selection,WorktodoStage::Stage1,raw,&source);
+    if (selected==WorktodoReadResult::Error) throw std::runtime_error("cannot read Pminus1 queue: "+path);
+    if (selected!=WorktodoReadResult::Task) return {};
+    std::set<std::string> tickets;
+    std::set<unsigned> moduli;
+    for (const auto* task:active) {
+        tickets.insert(task->raw_line);
+        moduli.insert(task->p);
+    }
+    const auto head=raw;
+    if (!tickets.erase(head)) return {};
+    in.clear();
+    in.seekg(0);
+    for (size_t n=1;n<source;++n)
+        if (!std::getline(in,raw)) return {};
+    if (!std::getline(in,raw) || ecm_queue::task_text(raw)!=head) return {};
+    std::vector<Pm1Task> next;
+    while (next.size()<vacancies && std::getline(in,raw)) {
+        const auto kind=ecm_queue::classify_line(raw,nullptr,nullptr);
+        if (kind==ecm_queue::LineKind::Comment) continue;
+        if (kind!=ecm_queue::LineKind::Task) break;
+        const auto text=ecm_queue::task_text(raw);
+        if (tickets.erase(text)) continue;
+        // Validate the whole admitted prefix again before acting on live queue edits.
+        if (!tickets.empty()) break;
+        Pm1Task task;
+        std::string error;
+        if (!ecm_is_pm1_line(text) || !ecm_parse_pm1_line(text,task,error) ||
+            !moduli.insert(task.p).second || !accepts(task.p)) break;
+        next.push_back(std::move(task));
+    }
+    if (in.bad()) throw std::runtime_error("cannot read Pminus1 queue prefix: "+path);
+    return next;
+}
+
+void BatchProgress::admit(size_t index) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& lane=lanes_.at(index);
+    lane={};
+    lane.active=true;
+}
+
+void BatchProgress::retire(size_t index) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& lane=lanes_.at(index);
+    if (lane.total>lane.start_cursor)
+        retired_equivalents_+=double(lane.cursor-lane.start_cursor)/double(lane.total-lane.start_cursor);
+    lane.active=false;
+}
+
+void BatchProgress::pool(size_t active, size_t head, const Pm1Task* focus, uint64_t b2) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (focus)
+        ecm_ts_fprintf(stdout,"pm1_stage1_pool: active=%zu batch=%zu B2=%llu task=%s\n",
+                       active,lanes_.size(),(unsigned long long)b2,focus->raw_line.c_str());
+    else
+        ecm_ts_fprintf(stdout,"pm1_stage1_pool: active=%zu batch=%zu\n",active,lanes_.size());
+    if (!active) return;
+    const auto& lane=lanes_.at(head);
+    if (head_!=head && !lane.ntt.empty()) ecm_ts_fprintf(stdout,"%s\n",lane.ntt.c_str());
+    head_=head;
+    if (std::any_of(lanes_.begin(),lanes_.end(),[](const auto& slot) {
+        return slot.active && slot.cursor<slot.total;
+    })) report(true);
+}
+
+void BatchProgress::ready(size_t index, std::string ntt) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& lane=lanes_.at(index);
+    lane.ntt=std::move(ntt);
+    if (index==head_) ecm_ts_fprintf(stdout,"%s\n",lane.ntt.c_str());
+}
+
 void BatchProgress::start(size_t index, uint64_t done, uint64_t total, uint64_t old_b1,
                           uint64_t target_b1, const char* phase) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (begin_==Clock::time_point{}) begin_=Clock::now();
     auto& lane = lanes_.at(index);
-    const auto start_cursor = lane.phase ? lane.start_cursor : done;
-    lane={done,total,old_b1,target_b1,start_cursor,phase,ecm_stage1_gpu_progress::SpeedWindow{}};
+    if (!lane.phase) lane.start_cursor=done;
+    lane.cursor=done;
+    lane.total=total;
+    lane.old_b1=old_b1;
+    lane.target_b1=target_b1;
+    lane.phase=phase;
+    lane.speed=ecm_stage1_gpu_progress::SpeedWindow{};
     report(true);
 }
 
@@ -68,10 +153,13 @@ void BatchProgress::report(bool force) {
     const auto now=Clock::now();
     if (!force && now-last_<std::chrono::milliseconds(250)) return;
     uint64_t done=0, total=0;
-    double eta=0, rate=0, task_equivalents=0;
+    const auto& first=lanes_[head_];
+    if (!first.active || !first.phase) return;
+    double eta=0, rate=0, task_equivalents=retired_equivalents_;
     bool known=true, finishing_old=false;
     for (const auto& lane:lanes_) {
-        if (!lane.phase) return;
+        if (!lane.active) continue;
+        if (!lane.phase) { known=false; continue; }
         done+=lane.cursor;
         total+=lane.total;
         if (lane.total > lane.start_cursor)
@@ -84,12 +172,11 @@ void BatchProgress::report(bool force) {
         }
     }
     // If K is 1, the old phase reaches the final cursor before the phase change.
-    if (done==total && finishing_old) return;
+    if (done==total && (finishing_old || !known)) return;
     const double elapsed=std::chrono::duration<double>(now-begin_).count();
     const double seconds_per_task = task_equivalents > 0 ? elapsed / task_equivalents : 0;
     char remaining[64]="--";
     if (known) std::snprintf(remaining,sizeof(remaining),"%.1fs",eta);
-    const auto& first=lanes_.front();
     ecm_ts_fprintf(stdout,"pm1_stage1_progress: iter=%llu/%llu %.2f%% iter_per_s=%.3f elapsed=%.1fs ETA=%s"
                    " first_iter=%llu old_B1=%llu target_B1=%llu phase=%s s_per_curve=%.3f\n",
                    (unsigned long long)done,(unsigned long long)total,total ? 100.*done/total : 100.,
@@ -201,10 +288,9 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
     const auto begin = Clock::now();
     auto last_save = begin, block_start = begin;
     const auto ready = [&](const ecm_mersenne_ntt::Plan& plan) {
-        if (lane == 0)
-            ecm_ts_fprintf(stdout, "pm1_stage1_ntt: length=%u bpw=%u shape=%s graph=%u cached_powers=%u\n",
-                           plan.length, plan.bpw, ecm_mersenne_ntt::tune_shape_descriptor(plan).c_str(),
-                           plan.window, plan.pm1_cached_powers);
+        progress.ready(lane,"pm1_stage1_ntt: length="+std::to_string(plan.length)+" bpw="+
+                       std::to_string(plan.bpw)+" shape="+ecm_mersenne_ntt::tune_shape_descriptor(plan)+
+                       " graph="+std::to_string(plan.window)+" cached_powers="+std::to_string(plan.pm1_cached_powers));
         block_start = Clock::now();
     };
     const auto verified = [&](const Pm1Progress& block) {

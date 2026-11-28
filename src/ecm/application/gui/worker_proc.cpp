@@ -347,7 +347,7 @@ void WorkerProc::drain(DrainedOutput &out) {
                 stage1_ntt_status_.start(task_display(pl.start_line).curves);
                 stage1_ntt_received=true;out.stage1_task_started=true;out.last_progress={};
             }
-            if (pl.plain.rfind("pm1_stage1_ntt:",0)==0) {
+            if (pl.plain.rfind("pm1_stage1_ntt:",0)==0 || pl.stage1.details.count("active")) {
                 for (const auto& [key,value]:pl.stage1.details)
                     out.stage1.details[key]=value;
                 out.stage1.backend=pl.stage1.backend;
@@ -387,6 +387,7 @@ void WorkerProc::drain(DrainedOutput &out) {
                 out.events.push_back(pl.text);       // timestamped, ANSI-free
                 if (pl.queue_done) saw_queue_done_ = true;
                 if (!pl.start_line.empty()) out.last_start_line = pl.start_line;
+                if (!spawn_.stage2 && !pl.pm1_focus.empty()) out.last_start_line = pl.pm1_focus;
                 if (!pl.hit.factor.empty() && (pl.hit.curve_model=="P-1"
                         ? pm1_hits_.insert(pl.hit.task_key + ' ' + pl.hit.factor).second
                         : task_factors_.insert(pl.hit.factor).second))

@@ -49,10 +49,13 @@ inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker) {
     const auto& progress=worker.progress;
     if (!progress.pm1) return out;
     const auto count=worker.stage1_execution.details.find("batch");
+    const auto active=worker.stage1_execution.details.find("active");
     out.visible=true;
     out.fraction=static_cast<float>(std::clamp(progress.pct/100.,0.,1.));
     out.label="Pminus1 1";
-    if (count!=worker.stage1_execution.details.end() && count->second!="1")
+    if (active!=worker.stage1_execution.details.end() && count!=worker.stage1_execution.details.end() && count->second!="1")
+        out.label="Pminus1 "+active->second+" / "+count->second;
+    else if (count!=worker.stage1_execution.details.end() && count->second!="1")
         out.label+="–"+count->second;
     out.label+="  "+std::to_string(progress.pm1_done)+" / "+std::to_string(progress.pm1_total)+" iter";
     return out;

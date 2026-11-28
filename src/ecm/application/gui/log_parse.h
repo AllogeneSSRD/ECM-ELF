@@ -168,6 +168,7 @@ struct ParsedLine {
     std::string application_version; // actual child banner, e.g. ECM-ELF 0.39.0
     ProgressInfo progress;
     Stage1Execution stage1;
+    std::string pm1_focus;
     Stage1HandoffStatus handoff;
     Stage1NttEvent stage1_ntt;
     Stage2Event stage2;

@@ -22,6 +22,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--extend", action="store_true")
     parser.add_argument("--hit", action="store_true")
+    parser.add_argument("--device", type=int, default=0)
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True)
@@ -45,7 +46,7 @@ def main():
     quote = lambda path: json.dumps(str(path))
     cfg.write_text(f'config_version=4\n[shared]\nworktodo_file={quote(queue)}\nlog_file={quote(screen)}\n'
                    f'finished_file={quote(out / "finished.txt")}\ntune_file={quote(out / "tune.toml")}\n[stage2]\nb2_ratio=10\n'
-                   '[stage1]\ntarget="gpu"\nhandoff_mode_pm1="off"\nprogress_log_seconds=0\n'
+                   f'[stage1]\ntarget="gpu"\nstage1_gpu_device={args.device}\nhandoff_mode_pm1="off"\nprogress_log_seconds=0\n'
                    f'[gui]\nstage1_exe={quote(args.worker.resolve())}\npage=0\nlogs=true\n'
                    'display_language="en"\nexit_confirm="stop"\n[worker.1]\nautostart=true\n')
     startup = subprocess.STARTUPINFO()
