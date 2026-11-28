@@ -84,6 +84,12 @@ flowchart LR
 
 原生 Edwards 的加权长度达到 2560 时，可按计划的整数系数上界缩短 limb 汇集的扫描范围。设 $K=\operatorname{bit\_length}(U)$，启用 2XY 频域组合时统一取 $K=\operatorname{bit\_length}(4U)$。起点为 $b$ 的系数只可能覆盖到 $b+K-1$，因此对于起点为 $lo$ 的 limb，每个回卷区间的起始索引从第一个 $b\ge\max(0,lo-63)$ 改为第一个 $b\ge\max(0,lo-K+1)$。主机生成的索引表同时供共享缓存和普通归约使用。计算不出足够紧的界时沿用 64 位覆盖范围。日志 `stage1_ntt_plan.dataflow` 的 `0x20000` 位表示使用了缩短范围。[索引表](../../src/ecm/stage1/cuda/ntt/weighted.cuh) · [双卡实测](../performance/STAGE1_MERSENNE_NTT.md#宽档去权系数的扫描范围)
 
+### 加权归约索引表
+
+Stage1 加权计划和 CUDA Stage2 双轴乘积共用索引表。每个 32 位 limb 在全局内存中保存普通区间 `[first, end)`，共 8 字节。digit 起始位都小于 $p$，每个系数至多覆盖 64 位，因此只有最低两个 limb 可能收到模 $2^p-1$ 折叠回来的片段。两次回卷的区间都以 NTT 长度 $L$ 为终点。四个起始索引共 16 字节，随内核参数传入。合作去权时，第一块缓存两次回卷共用的后缀。加权和去权都使用完整的 64 位 Goldilocks 元素。
+
+主机按 digit 起始位 $b_j=\lceil pj/L\rceil$ 直接计算区间边界。对于 $0<b<p$，第一个满足 $b_j\ge b$ 的索引是 $\lfloor (b-1)L/p\rfloor+1$。$b=0$ 时用 0，$b\ge p$ 时用 $L$。该布局每个计划节省 $16\lceil p/32\rceil$ 字节的全局表空间，所有曲线共用这张表。 [建表与合作去权](../../src/ecm/stage1/cuda/ntt/weighted.cuh) · [融合归约](../../kernels/cuda/stage1_ntt_segments.cuh) · [固定形状实测](../performance/STAGE1_MERSENNE_NTT.md#加权归约索引表压缩)
+
 ## Stage1 加权卷积的无符号系数界
 
 原生 Edwards 2XY 按规范残数乘积的系数界选择长度，NAF 字典构建使用同一界。对于 $p$ 位操作数、长度 $L$，第 $i$ 个 digit 的位宽为 $\lceil p(i+1)/L\rceil-\lceil pi/L\rceil$。平均 bpw 是 $p/L$，计划日志和配置上限按最大位宽 $\lceil p/L\rceil$ 检查。共有 $p\bmod L$ 个长 digit，其余为短 digit。M65521／2560 平均为 25.5941 bpw，由 1039 个 25 位和 1521 个 26 位 digit 组成。

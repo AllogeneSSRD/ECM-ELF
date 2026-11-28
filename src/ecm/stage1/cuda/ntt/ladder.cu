@@ -588,7 +588,7 @@ void weighted_block_reduce(uint32_t* state, WeightedLimbSource source, Shape s, 
     }
     __syncthreads();
     for (unsigned i = threadIdx.x; i < s.words; i += threads)
-        sums[i] = gather_carry_limb<Length>(source,s.p,i,
+        sums[i] = gather_carry_limb<Length>(source,s,i,
             [coefficients](unsigned j) { return coefficients[j]; });
     __syncthreads();
     const unsigned tail_bits = s.p - 32 * (s.words - 1);
@@ -1163,7 +1163,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         radix5_inv = radix5_constants(gl_pow_host(inv, width));
     }
     const unsigned limb_smem = fused_weighted || warp_reduce || block_reduce || radix5_limb_sums
-        ? 0 : weighted_limb_smem(weights.limbs);
+        ? 0 : weighted_limb_smem(weights);
     Buffer<WeightedDigit> digit_table(weights.digits.size());
     Buffer<U> inverse_weights(weights.inverse.size());
     Buffer<WeightedLimb> limb_table(weights.limbs.size());
@@ -1438,7 +1438,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         constexpr std::true_type yes{};
         constexpr std::false_type no{};
         if (options.weighted) {
-            const WeightedLimbSource source{inverse,inverse_weights.data,digit_table.data,limb_table.data};
+            const WeightedLimbSource source{inverse,inverse_weights.data,digit_table.data,limb_table.data,weights.wraps};
             if (warp_reduce) {
                 const dim3 groups((curves + weighted_carry_warps - 1) / weighted_carry_warps, outputs);
                 const auto kernel = route_output ? weighted_warp_reduce<true> : weighted_warp_reduce<false>;
@@ -1476,7 +1476,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                     const dim3 limb_grid((s.words + weighted_limb_threads - 1) / weighted_limb_threads, batch);
                     const auto kernel = cubic_wide ? weighted_limb_sums<true> : weighted_limb_sums<false>;
                     kernel<<<limb_grid,weighted_limb_threads,limb_smem,q>>>(
-                        freq,inverse,inverse_weights.data,digit_table.data,limb_table.data,p,s.words,s.length);
+                        freq,inverse,inverse_weights.data,digit_table.data,limb_table.data,weights.wraps,p,s.words,s.length);
                 }
                 if (output_scale != 1)
                     summarize(std::integral_constant<SegmentInput,SegmentInput::ScaledLimbSums>{});

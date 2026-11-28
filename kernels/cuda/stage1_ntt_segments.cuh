@@ -203,29 +203,32 @@ struct WeightedLimbSource {
     const WeightedWord *coefficients, *inverse_weights;
     const WeightedDigit* digits;
     const WeightedLimb* spans;
+    WeightedWraps wraps;
 };
 
 template<unsigned FixedLength = 0, class Coefficient>
 __device__ __forceinline__ WeightedWord gather_carry_limb(const WeightedLimbSource& source,
-                                                        unsigned p, unsigned word, Coefficient coefficient) {
+                                                        Shape s, unsigned word, Coefficient coefficient) {
     const unsigned bit = 32 * word;
-    const auto mask = (WeightedWord(1) << min(32u, p - bit)) - 1;
+    const auto mask = (WeightedWord(1) << min(32u, s.p - bit)) - 1;
     const auto span = source.spans[word];
-    // A coefficient starts below p and spans at most 64 bits. Only the
-    // first two limbs can receive fragments after wrapping by p.
-    const unsigned wraps = word >= 2 ? 1 : p < 64 ? 3 : 2;
     WeightedWord sum = 0;
-    for (unsigned wrap = 0; wrap < wraps; ++wrap) {
-        const unsigned lo = bit + wrap * p;
-        for (unsigned j = span.first[wrap]; j < span.end[wrap]; ++j) {
+    const auto gather = [&](unsigned first, unsigned end, unsigned lo) {
+        for (unsigned j = first; j < end; ++j) {
             unsigned start;
             if constexpr (FixedLength) {
                 // p <= 31 * length. The numerator fits even at the last digit.
                 static_assert(31ull * FixedLength * FixedLength <= UINT32_MAX);
-                start = (p * j + FixedLength - 1) / FixedLength;
+                start = (s.p * j + FixedLength - 1) / FixedLength;
             } else start = source.digits[j].bit;
             sum += weighted_limb_fragment(coefficient(j), start, lo, mask);
         }
+    };
+    gather(span.first, span.end, bit);
+    // Only the first two limbs can receive fragments after wrapping by p.
+    if (word < 2) {
+        gather(source.wraps.once(word), s.length, bit + s.p);
+        if (s.p < 64) gather(source.wraps.twice(word), s.length, bit + 2 * s.p);
     }
     return sum;
 }
@@ -277,7 +280,7 @@ void radix5_inverse_limb_sums(WeightedWord* sums, WeightedLimbSource source, Sha
     const unsigned first_word = source.digits[first_digit].bit / 32;
     const unsigned end_word = end_digit == s.length ? s.words : source.digits[end_digit].bit / 32;
     for (unsigned word = first_word + lane % 32; word < end_word; word += 32)
-        output[word] = gather_carry_limb(source, s.p, word, coefficient);
+        output[word] = gather_carry_limb(source, s, word, coefficient);
 }
 
 // One warp owns a complete short residue, including the carry back from bit p.
@@ -297,7 +300,7 @@ __global__ void weighted_warp_reduce(uint32_t* state, WeightedLimbSource source,
 
     __shared__ WeightedWord sums[weighted_carry_warps][32];
     if (lane < s.words)
-        sums[warp][lane] = gather_carry_limb(source, s.p, lane, [&](unsigned j) { return coefficients[j]; });
+        sums[warp][lane] = gather_carry_limb(source, s, lane, [&](unsigned j) { return coefficients[j]; });
     __syncwarp();
     const auto mask = lane < s.words ? limb_mask(s, lane) : 0u;
     const auto raw = lane < s.words
@@ -318,7 +321,7 @@ inline unsigned weighted_segment_cache_bytes(const std::vector<WeightedLimb>& sp
     for (size_t start = 0; start < spans.size(); start += stage1_carry_segment) {
         const auto& first = spans[start ? start - 1 : 0]; // Include the incoming carry's limb.
         const auto& last = spans[std::min(spans.size(), start + stage1_carry_segment) - 1];
-        capacity = std::max(capacity, last.end[0] - first.first[0]);
+        capacity = std::max(capacity, last.end - first.first);
     }
     return capacity * sizeof(WeightedWord);
 }
@@ -327,16 +330,16 @@ template<bool Routed, bool Cached = false, unsigned FixedLength = 0>
 __global__ __launch_bounds__(stage1_carry_segment, 2)
 void weighted_segment_limb_sums(uint32_t* state, WeightedLimbSource source, unsigned* headers,
                                 Shape s, Indices out, Cursor cursor) {
-    source.coefficients += size_t(blockIdx.y) * s.length;
+    const auto* input = source.coefficients + size_t(blockIdx.y) * s.length;
     const unsigned start = blockIdx.x * stage1_carry_segment;
     const unsigned i = start + threadIdx.x;
     const unsigned lane = threadIdx.x % 32;
-    const auto load = [&](unsigned digit) { return gl_mul(source.coefficients[digit], source.inverse_weights[digit]); };
+    const auto load = [&](unsigned digit) { return gl_mul(input[digit], source.inverse_weights[digit]); };
     extern __shared__ WeightedWord coefficients[];
     unsigned first = 0;
     if constexpr (Cached) {
-        first = source.spans[start ? start - 1 : 0].first[0];
-        const unsigned end = source.spans[min(start + stage1_carry_segment, s.words) - 1].end[0];
+        first = source.spans[start ? start - 1 : 0].first;
+        const unsigned end = source.spans[min(start + stage1_carry_segment, s.words) - 1].end;
         for (unsigned j = first + threadIdx.x; j < end; j += blockDim.x)
             coefficients[j - first] = load(j);
         __syncthreads();
@@ -344,9 +347,9 @@ void weighted_segment_limb_sums(uint32_t* state, WeightedLimbSource source, unsi
     const auto gather = [&](unsigned word) {
         if constexpr (Cached) {
             if (word >= 2)
-                return gather_carry_limb<FixedLength>(source, s.p, word, [&](unsigned digit) { return coefficients[digit - first]; });
+                return gather_carry_limb<FixedLength>(source, s, word, [&](unsigned digit) { return coefficients[digit - first]; });
         }
-        return gather_carry_limb(source, s.p, word, load);
+        return gather_carry_limb(source, s, word, load);
     };
     const auto sum = i < s.words ? gather(i) : 0;
     auto previous = __shfl_up_sync(0xffffffffu, uint32_t(sum >> 32), 1);
@@ -358,9 +361,9 @@ void weighted_segment_limb_sums(uint32_t* state, WeightedLimbSource source, unsi
             // This is the only limb that needs the opposite end of the residue.
             const unsigned tail_bits = s.p - 32 * last;
             const auto tail_mask = (WeightedWord(1) << tail_bits) - 1;
-            const auto last_sum = last ? gather_carry_limb(source,s.p,last,load) : sum;
+            const auto last_sum = last ? gather_carry_limb(source,s,last,load) : sum;
             const auto tail = (last_sum & tail_mask) + (last ?
-                gather_carry_limb(source,s.p,last - 1,load) >> 32 : last_sum >> tail_bits);
+                gather_carry_limb(source,s,last - 1,load) >> 32 : last_sum >> tail_bits);
             value = (last ? (sum & mask) + (last_sum >> tail_bits) : tail & tail_mask) + (tail >> tail_bits);
         } else {
             if (lane == 0) previous = uint32_t(gather(i - 1) >> 32);

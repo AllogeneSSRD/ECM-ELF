@@ -529,7 +529,7 @@ int main(int argc, char** argv) {
         CK(cudaGetLastError());
     };
     const unsigned limb_blocks = (output_words + mersenne::weighted_limb_threads - 1) / mersenne::weighted_limb_threads;
-    const unsigned limb_shared = mersenne::weighted_limb_smem(weights.limbs);
+    const unsigned limb_shared = mersenne::weighted_limb_smem(weights);
     const unsigned normalize_chunk = unsigned(std::min<size_t>(65535, matrix / output_words));
     if (gpu && !normalize_chunk) return 2;
     auto* coefficient_rows = striped ? scratch.data : b.data;
@@ -612,7 +612,8 @@ int main(int argc, char** argv) {
                 const unsigned rows = std::min(output_count - i, normalize_chunk);
                 mersenne::weighted_limb_sums<<<dim3(limb_blocks, rows), mersenne::weighted_limb_threads, limb_shared>>>(
                     a.data, coefficient_rows + size_t(i) * ly, inverse_weights.data,
-                    device_digits, reinterpret_cast<const mersenne::WeightedLimb*>(spans.data), p, output_words, ly);
+                    device_digits, reinterpret_cast<const mersenne::WeightedLimb*>(spans.data), weights.wraps,
+                    p, output_words, ly);
                 CK(cudaGetLastError());
                 two_axis::normalize<false><<<rows, two_axis::carry_threads>>>(
                     reinterpret_cast<uint32_t*>(coefficient_rows) + size_t(i) * output_words, a.data, output_words, p, 0, nullptr);

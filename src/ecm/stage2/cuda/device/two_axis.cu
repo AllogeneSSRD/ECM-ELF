@@ -17,6 +17,7 @@ struct FoldWorkspace {
     Word *twiddle = nullptr, *inverse_weights = nullptr;
     const mersenne::WeightedDigit* digits = nullptr;
     const mersenne::WeightedLimb* spans = nullptr;
+    mersenne::WeightedWraps wraps{};
     unsigned p = 0, words = 0, limbs = 0, ly = 0, k = 0, lx = 0;
     unsigned limb_shared = 0, batch = 1;
     size_t allocated = 0;
@@ -134,7 +135,8 @@ static FoldWorkspace* create_shape(unsigned p, unsigned ma, unsigned mb, unsigne
     s.digits = reinterpret_cast<const mersenne::WeightedDigit*>(digit_data);
     s.spans = reinterpret_cast<const mersenne::WeightedLimb*>(span_data);
     const auto weights = mersenne::weighted_tables(p, s.ly, inv(s.ly * (radix3 ? 3ull : 1ull)));
-    s.limb_shared = mersenne::weighted_limb_smem(weights.limbs);
+    s.limb_shared = mersenne::weighted_limb_smem(weights);
+    s.wraps = weights.wraps;
     CK(cudaMemcpy(s.inverse_weights, weights.inverse.data(), s.ly * sizeof(Word), cudaMemcpyHostToDevice));
     CK(cudaMemcpy(digit_data, weights.digits.data(), digit_words * sizeof(Word), cudaMemcpyHostToDevice));
     CK(cudaMemcpy(span_data, weights.limbs.data(), span_words * sizeof(Word), cudaMemcpyHostToDevice));
@@ -259,7 +261,7 @@ static void finish_window(FoldWorkspace& s, Word* polynomial, Word* coefficients
     inverse_rows<<<rows, FUSE_TILE_THREADS, shared>>>(coefficients, s.ly, s.y.k, s.y.tblI);
     const unsigned limb_blocks = (s.limbs + mersenne::weighted_limb_threads - 1) / mersenne::weighted_limb_threads;
     mersenne::weighted_limb_sums<<<dim3(limb_blocks, rows), mersenne::weighted_limb_threads, s.limb_shared>>>(
-        polynomial, coefficients, s.inverse_weights, s.digits, s.spans, s.p, s.limbs, s.ly);
+        polynomial, coefficients, s.inverse_weights, s.digits, s.spans, s.wraps, s.p, s.limbs, s.ly);
     normalize<Batched><<<dim3(count, batch), carry_threads>>>(reinterpret_cast<uint32_t*>(out), polynomial,
                                                              s.limbs, s.p, 2 * s.words, offsets);
     CK(cudaGetLastError());

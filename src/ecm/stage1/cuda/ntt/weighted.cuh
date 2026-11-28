@@ -17,12 +17,22 @@ struct WeightedDigit {
     unsigned bit, width;
 };
 struct WeightedLimb {
-    unsigned first[3], end[3];
+    unsigned first, end;
+};
+static_assert(sizeof(WeightedLimb) == sizeof(WeightedWord));
+struct WeightedWraps {
+    // Each suffix ends at length. Scalar fields keep the launch parameters
+    // directly addressable when the limb is selected by a device lane.
+    unsigned once_first, once_second, twice_first, twice_second;
+
+    __device__ unsigned once(unsigned limb) const { return limb == 0 ? once_first : once_second; }
+    __device__ unsigned twice(unsigned limb) const { return limb == 0 ? twice_first : twice_second; }
 };
 struct WeightedTables {
     std::vector<WeightedDigit> digits;
     std::vector<WeightedWord> inverse;
     std::vector<WeightedLimb> limbs;
+    WeightedWraps wraps{};
 };
 
 // For canonical p-bit inputs, digit widths are floor(p/L) or one bit larger.
@@ -56,6 +66,8 @@ inline std::optional<WeightedWord> weighted_unsigned_bound(unsigned p, unsigned 
 inline WeightedTables weighted_tables(unsigned p, unsigned length, WeightedWord inverse_scale,
                                       unsigned coefficient_bits = 64) {
     using U = WeightedWord;
+    if (!length || p < length || !coefficient_bits || coefficient_bits > 64)
+        throw std::logic_error("invalid weighted carry table geometry");
     // 2 has order 192 in Goldilocks. The generator of that subgroup is
     // 7^h, where h is divisible by every supported 2^k and 5*2^k length.
     constexpr U h = (GL_P - 1) / 192;
@@ -99,22 +111,19 @@ inline WeightedTables weighted_tables(unsigned p, unsigned length, WeightedWord 
     }
 
     const auto lower = [&](unsigned bit) {
-        return unsigned(std::lower_bound(out.digits.begin(), out.digits.end(), bit,
-            [](const WeightedDigit& digit, unsigned bound) { return digit.bit < bound; })
-            - out.digits.begin());
+        if (bit == 0) return 0u;
+        if (bit >= p) return length;
+        // ceil(p*j/length) >= bit iff p*j > (bit-1)*length.
+        return unsigned(U(bit - 1) * length / p) + 1;
     };
     const unsigned reach = coefficient_bits - 1;
+    const auto start = [&](unsigned lo) { return lower(lo < reach ? 0 : lo - reach); };
     out.limbs.resize((p + 31) / 32);
     for (unsigned i = 0; i < out.limbs.size(); ++i) {
         const unsigned bit = i * 32, width = std::min(32u, p - bit);
-        for (unsigned wrap = 0; wrap < 3; ++wrap) {
-            const unsigned lo = bit + wrap * p;
-            // Include each coefficient whose proved bit range overlaps this
-            // word, including wrap at p and at 2*p.
-            out.limbs[i].first[wrap] = lower(lo < reach ? 0 : lo - reach);
-            out.limbs[i].end[wrap] = lower(lo + width);
-        }
+        out.limbs[i] = {start(bit), lower(bit + width)};
     }
+    out.wraps = {start(p), start(p + 32), start(2 * p), start(2 * p + 32)};
     return out;
 }
 
@@ -125,14 +134,14 @@ __device__ __forceinline__ WeightedWord weighted_limb_fragment(WeightedWord coef
     return (start <= bit ? coefficient >> (bit - start) : coefficient << (start - bit)) & mask;
 }
 
-inline unsigned weighted_limb_smem(const std::vector<WeightedLimb>& limbs) {
+inline unsigned weighted_limb_smem(const WeightedTables& tables) {
+    const auto& limbs = tables.limbs;
     unsigned capacity = 0;
     for (unsigned begin = 0; begin < limbs.size(); begin += weighted_limb_threads) {
         const auto& first = limbs[begin];
         const auto& last = limbs[std::min<size_t>(limbs.size(), begin + weighted_limb_threads) - 1];
-        unsigned count = 0;
-        for (unsigned wrap = 0; wrap < 3; ++wrap)
-            count += last.end[wrap] - first.first[wrap];
+        const unsigned wrapped = begin == 0 ? unsigned(tables.digits.size()) - tables.wraps.once_first : 0;
+        const unsigned count = last.end - first.first + wrapped;
         capacity = std::max(capacity, count);
     }
     return capacity * sizeof(WeightedWord);
@@ -142,23 +151,25 @@ template<bool CubicLayout = false>
 static __global__ __launch_bounds__(weighted_limb_threads)
 void weighted_limb_sums(WeightedWord* out, const WeightedWord* coefficients,
     const WeightedWord* inverse_weights, const WeightedDigit* digits, const WeightedLimb* spans,
-    unsigned p, unsigned words, unsigned length) {
+    WeightedWraps wraps, unsigned p, unsigned words, unsigned length) {
     const unsigned begin = blockIdx.x * weighted_limb_threads;
     const unsigned end = min(words, begin + weighted_limb_threads);
     const auto first = spans[begin];
     const auto last = spans[end - 1];
     const auto* input = coefficients + size_t(blockIdx.y) * length;
     extern __shared__ WeightedWord local[];
-    unsigned offset = 0;
-    for (unsigned wrap = 0; wrap < 3; ++wrap) {
-        const unsigned lo = first.first[wrap], hi = last.end[wrap];
-        for (unsigned j = lo + threadIdx.x; j < hi; j += weighted_limb_threads) {
-            const unsigned width = length / 3;
-            const unsigned index = CubicLayout ? (j % 3) * width + (j & (width - 1)) : j;
-            local[offset + j - lo] = gl_mul(input[index], inverse_weights[j]);
-        }
-        offset += hi - lo;
-    }
+    const auto load = [&](unsigned j) {
+        const unsigned width = length / 3;
+        const unsigned index = CubicLayout ? (j % 3) * width + (j & (width - 1)) : j;
+        return gl_mul(input[index], inverse_weights[j]);
+    };
+    for (unsigned j = first.first + threadIdx.x; j < last.end; j += weighted_limb_threads)
+        local[j - first.first] = load(j);
+    const unsigned wrap_start = wraps.once_first;
+    const unsigned wrap_offset = last.end - first.first;
+    if (begin == 0)
+        for (unsigned j = wrap_start + threadIdx.x; j < length; j += weighted_limb_threads)
+            local[wrap_offset + j - wrap_start] = load(j);
     __syncthreads();
 
     const unsigned i = begin + threadIdx.x;
@@ -167,15 +178,13 @@ void weighted_limb_sums(WeightedWord* out, const WeightedWord* coefficients,
     const auto mask = (WeightedWord(1) << width) - 1;
     const auto span = spans[i];
     WeightedWord sum = 0;
-    offset = 0;
-    for (unsigned wrap = 0; wrap < 3; ++wrap) {
-        const unsigned lo = bit + wrap * p;
-        for (unsigned j = span.first[wrap]; j < span.end[wrap]; ++j) {
-            const unsigned start = digits[j].bit;
-            const auto c = local[offset + j - first.first[wrap]];
-            sum += weighted_limb_fragment(c,start,lo,mask);
-        }
-        offset += last.end[wrap] - first.first[wrap];
+    for (unsigned j = span.first; j < span.end; ++j)
+        sum += weighted_limb_fragment(local[j - first.first], digits[j].bit, bit, mask);
+    if (i < 2) {
+        for (unsigned j = wraps.once(i); j < length; ++j)
+            sum += weighted_limb_fragment(local[wrap_offset + j - wrap_start], digits[j].bit, bit + p, mask);
+        for (unsigned j = wraps.twice(i); j < length; ++j)
+            sum += weighted_limb_fragment(local[wrap_offset + j - wrap_start], digits[j].bit, bit + 2 * p, mask);
     }
     out[size_t(blockIdx.y) * words + i] = sum;
 }
