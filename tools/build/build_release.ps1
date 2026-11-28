@@ -67,8 +67,9 @@ if($Component -eq 'all'){
     if($LASTEXITCODE){throw 'Release OpenCL worker build/verification failed'}
 }
 if(-not $SkipBuild -and $Component -eq 'all') {
+    $guiOpenSslRoot=if($OpenSslRoot){$OpenSslRoot}else{$dependency.Root}
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test/build_gui_v2.ps1') `
-        -BuildDir $gui -GmpRoot $dependency.Root -BasePetOnly
+        -BuildDir $gui -GmpRoot $dependency.Root -OpenSslRoot $guiOpenSslRoot -BasePetOnly
     if($LASTEXITCODE){throw 'Release GUI v2 build failed'}
 }
 foreach($name in $names) {

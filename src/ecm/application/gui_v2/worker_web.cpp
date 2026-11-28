@@ -4,6 +4,8 @@
 #include <bcrypt.h>
 #include "worker_web.h"
 #include "worker_web_page.h"
+#include "worker_web_session.h"
+#include "worker_web_transport.h"
 #include <atomic>
 #include <algorithm>
 #include <charconv>
@@ -15,20 +17,13 @@
 
 namespace ecmgui_v2 {
 namespace {
-using Clock=std::chrono::steady_clock;
+using worker_web_transport::Clock;
 using namespace std::chrono_literals;
 
 struct Socket {
     SOCKET value=INVALID_SOCKET;
     ~Socket(){if(value!=INVALID_SOCKET)closesocket(value);}
 };
-
-bool wait_socket(SOCKET socket,bool writing){
-    fd_set sockets;
-    FD_ZERO(&sockets);FD_SET(socket,&sockets);
-    timeval timeout{0,50000};
-    return select(0,writing?nullptr:&sockets,writing?&sockets:nullptr,nullptr,&timeout)>0;
-}
 
 }
 
@@ -58,10 +53,11 @@ struct Reply {
     const char* status;
     const char* type="text/plain; charset=utf-8";
     std::string body;
+    std::string cookie;
 };
 
 struct Request {
-    std::string_view method,path,authorization;
+    std::string_view method,path,authorization,cookie,host,origin,action;
     bool parse(std::string_view input){
         const auto line_end=input.find("\r\n");
         if(line_end==input.npos)return false;
@@ -70,9 +66,9 @@ struct Request {
         if(first==line.npos||first==last||line.substr(last+1)!="HTTP/1.1")return false;
         method=line.substr(0,first);path=line.substr(first+1,last-first-1);
         input.remove_prefix(line_end+2);
-        bool content_length_seen=false,authorization_seen=false;
+        bool content_length_seen=false;
         while(!input.empty()){
-            if(input=="\r\n")return true;
+            if(input=="\r\n")return !host.empty();
             const auto end=input.find("\r\n");
             if(end==input.npos)return false;
             const auto header=input.substr(0,end);
@@ -87,24 +83,30 @@ struct Request {
             const auto start=value.find_first_not_of(" \t");
             value=start==value.npos?std::string_view{}:value.substr(start,value.find_last_not_of(" \t")-start+1);
             if(key=="transfer-encoding")return false;
-            if(key=="authorization"){
-                if(authorization_seen)return false;
-                authorization_seen=true;authorization=value;
-            }
             if(key=="content-length"){
                 if(content_length_seen||value!="0")return false;
                 content_length_seen=true;
+            }
+            std::string_view* target=key=="authorization"?&authorization:key=="cookie"?&cookie:key=="host"?&host:
+                key=="origin"?&origin:key=="x-ecm-action"?&action:nullptr;
+            if(target){
+                if(!target->empty()||value.empty())return false;
+                *target=value;
             }
             input.remove_prefix(end+2);
         }
         return false;
     }
+    bool same_origin_action(bool encrypted) const {
+        const std::string_view scheme=encrypted?"https://":"http://";
+        return action=="1"&&origin.substr(0,scheme.size())==scheme&&origin.substr(scheme.size())==host;
+    }
 };
 }
 
 struct WorkerWeb::Service {
-    Service(const std::string& address,int port,const std::string& access_token):token(access_token),authorization("Bearer "+token){
-        if(!valid_token(token))throw std::runtime_error("Invalid Worker web access token.");
+    Service(const std::string& address,int port,const std::string& access_token,worker_web_transport::Context context):
+        bind_address(address),bind_port(port),token(access_token),tls(std::move(context)){
         if(port<1||port>65535)throw std::runtime_error("Worker web port must be 1–65535.");
         WSADATA data{};
         const int error=WSAStartup(MAKEWORD(2,2),&data);
@@ -141,7 +143,7 @@ struct WorkerWeb::Service {
         WSACleanup();
     }
 
-    Reply route(const Request& request) {
+    Reply route(const Request& request,std::string_view peer,unsigned accepted_generation,bool encrypted) {
         const auto path=request.path;
         if(request.method=="GET"){
             if(path=="/")return {"200 OK","text/html; charset=utf-8",worker_web_page};
@@ -150,10 +152,31 @@ struct WorkerWeb::Service {
         }
         if(path.substr(0,5)!="/api/")return {"404 Not Found"};
         const std::lock_guard lock(mutex);
-        if(!equal_token(request.authorization,authorization))return {"401 Unauthorized"};
+        if(generation!=accepted_generation)return {"503 Service Unavailable"};
         if(request.method=="GET"&&path=="/api/workers")
             return {"200 OK","application/json; charset=utf-8",snapshot};
+        const auto id=WorkerWebSessions::cookie_id(request.cookie,encrypted);
+        const auto now=Clock::now();
+        if(request.method=="GET"&&path=="/api/session")
+            return {sessions.authorized(id,now,false)?"204 No Content":"401 Unauthorized"};
         if(request.method!="POST")return {"405 Method Not Allowed"};
+        if(!request.same_origin_action(encrypted))return {"403 Forbidden"};
+        if(path=="/api/session"){
+            if(sessions.login_limited(peer,now))return {"429 Too Many Requests"};
+            if(request.authorization.substr(0,7)!="Bearer "||!equal_token(request.authorization.substr(7),token)){
+                sessions.bad_login(peer,now);
+                return {"401 Unauthorized"};
+            }
+            auto new_id=generate_token();
+            auto cookie=WorkerWebSessions::cookie(new_id,encrypted);
+            sessions.create(std::move(new_id),id,now);
+            return {"204 No Content","text/plain",{},std::move(cookie)};
+        }
+        if(path=="/api/logout"){
+            sessions.revoke(id);
+            return {"204 No Content","text/plain",{},WorkerWebSessions::cookie({},encrypted)};
+        }
+        if(!sessions.authorized(id,now))return {"401 Unauthorized"};
         Command command{};
         if(path=="/api/watch/on")command.action=Action::WatchOn;
         else if(path=="/api/watch/off")command.action=Action::WatchOff;
@@ -175,14 +198,21 @@ struct WorkerWeb::Service {
         return {"202 Accepted"};
     }
 
-    void serve(SOCKET socket){
-        const auto read_deadline=Clock::now()+1500ms;
+    void serve(SOCKET socket,std::string_view peer){
+        worker_web_transport::Context context;
+        unsigned accepted_generation;
+        {
+            const std::lock_guard lock(mutex);
+            context=tls;accepted_generation=generation;
+        }
+        worker_web_transport::Connection connection(socket,context,stopping);
+        const auto read_deadline=Clock::now()+2500ms;
+        if(!connection.handshake(read_deadline))return;
         std::string input;
         char buffer[2048];
         size_t header_end=std::string::npos;
         while(!stopping&&Clock::now()<read_deadline&&input.size()<8192){
-            if(!wait_socket(socket,false))continue;
-            const int received=recv(socket,buffer,sizeof(buffer),0);
+            const int received=connection.read(buffer,sizeof(buffer),read_deadline);
             if(received<=0)return;
             input.append(buffer,received);
             header_end=input.find("\r\n\r\n");
@@ -191,34 +221,38 @@ struct WorkerWeb::Service {
         if(stopping||header_end==input.npos)return;
         Request request;
         const auto reply=input.size()<=8192&&header_end+4==input.size()&&request.parse(input)
-            ?route(request):Reply{"400 Bad Request"};
+            ?route(request,peer,accepted_generation,bool(context)):Reply{"400 Bad Request"};
         const std::string response=std::string("HTTP/1.1 ")+reply.status+"\r\nConnection: close\r\nContent-Type: "+reply.type+
             "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer"
             "\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
-            "\r\nContent-Length: "+std::to_string(reply.body.size())+"\r\n\r\n"+reply.body;
-        const auto write_deadline=Clock::now()+1500ms;
-        size_t offset=0;
-        while(!stopping&&offset<response.size()&&Clock::now()<write_deadline){
-            if(!wait_socket(socket,true))continue;
-            const int sent=send(socket,response.data()+offset,static_cast<int>(response.size()-offset),0);
-            if(sent<=0)return;
-            offset+=sent;
-        }
+            +(reply.cookie.empty()?std::string{}:"\r\nSet-Cookie: "+reply.cookie)+
+            (std::string_view(reply.status)=="204 No Content"?std::string{}:"\r\nContent-Length: "+std::to_string(reply.body.size()))+
+            "\r\n\r\n"+reply.body;
+        if(connection.write(response,Clock::now()+1500ms))connection.close();
     }
 
     void run(){
         while(!stopping){
-            if(!wait_socket(listener.value,false))continue;
-            Socket client{accept(listener.value,nullptr,nullptr)};
+            if(!worker_web_transport::wait_socket(listener.value,false))continue;
+            sockaddr_storage peer{};
+            int peer_size=sizeof(peer);
+            Socket client{accept(listener.value,reinterpret_cast<sockaddr*>(&peer),&peer_size)};
             if(client.value==INVALID_SOCKET)continue;
             unsigned long nonblocking=1;
             if(ioctlsocket(client.value,FIONBIO,&nonblocking)!=0)continue;
-            serve(client.value);
+            char host[NI_MAXHOST]{};
+            getnameinfo(reinterpret_cast<sockaddr*>(&peer),peer_size,host,sizeof(host),nullptr,0,NI_NUMERICHOST);
+            try {serve(client.value,host);} catch(const std::exception&) { /* Drop this connection. */ }
         }
     }
 
     Socket listener;
-    std::string token,authorization;
+    const std::string bind_address;
+    const int bind_port;
+    std::string token;
+    worker_web_transport::Context tls;
+    unsigned generation=0;
+    WorkerWebSessions sessions;
     std::atomic<bool> stopping=false;
     std::thread thread;
     std::mutex mutex;
@@ -229,20 +263,27 @@ struct WorkerWeb::Service {
 WorkerWeb::WorkerWeb()=default;
 WorkerWeb::~WorkerWeb()=default;
 
-bool WorkerWeb::start(const std::string& address,int port,const std::string& token,std::string& error){
-    stop();
-    try {service_=std::make_unique<Service>(address,port,token);error.clear();return true;}
-    catch(const std::exception& failure){error=failure.what();return false;}
+bool WorkerWeb::configure(const std::string& address,int port,const std::string& token,const std::optional<TlsFiles>& files,std::string& error){
+    try {
+        if(!valid_token(token))throw std::runtime_error("Invalid Worker web access token.");
+        worker_web_transport::Context tls;
+        if(files)tls=worker_web_transport::load(files->certificate,files->key);
+        if(service_&&service_->bind_address==address&&service_->bind_port==port){
+            const std::lock_guard lock(service_->mutex);
+            service_->token=token;
+            service_->tls=std::move(tls);
+            ++service_->generation;
+            service_->snapshot=R"({"workers":[]})";
+            service_->commands.clear();
+            service_->sessions.clear();
+        }else{
+            stop();
+            service_=std::make_unique<Service>(address,port,token,std::move(tls));
+        }
+        error.clear();return true;
+    } catch(const std::exception& failure){stop();error=failure.what();return false;}
 }
 void WorkerWeb::stop(){service_.reset();}
-void WorkerWeb::reset_session(const std::string& token){
-    if(!service_)return;
-    const std::lock_guard lock(service_->mutex);
-    service_->token=token;
-    service_->authorization="Bearer "+token;
-    service_->snapshot=R"({"workers":[]})";
-    service_->commands.clear();
-}
 std::string WorkerWeb::token()const{
     if(!service_)return {};
     const std::lock_guard lock(service_->mutex);

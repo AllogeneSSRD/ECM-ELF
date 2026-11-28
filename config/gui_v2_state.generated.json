@@ -4,7 +4,7 @@
     "src/ecm/application/gui_v2/generated/business_options.h": "276f7d92ad9b4f2bac234013e1e60d08f9ede067bea864c69dae0250c6aba2d8",
     "src/ecm/application/gui_v2/localization/options.english.xml": "c4343d26bb5359c9d90a3f3c237bfcf049147d21fd589faf3ee2657c6b67457e",
     "src/ecm/application/gui_v2/localization/options.chineseSimplified.xml": "10e0445d7a2ba2981e8a0a833ab2b2e3d802954afd8a2f338ee17686a376ebb1",
-    "config/ecm_options.json": "79f5223a7d33f609e00153ece5cfc853133eaa44d9fd41172ee719f2ddd7fd6a",
+    "config/ecm_options.json": "f9da2e360ce8b3e9feefa0762f021f8c19499e5733aefa5bbd97b1f5b0657a35",
     "tools/gen/generate_gui_v2_state.py": "7e2864b6153f92128c8079e0b22e0185eec5d98244903ae12b9a20eff483982d"
   }
 }

@@ -6,22 +6,27 @@ inline constexpr char worker_web_page[]=R"html(<!doctype html>
 <title>ECM-ELF Workers</title><link rel="stylesheet" href="/worker.css"><script src="/worker.js" defer></script></head>
 <body><main>
 <header><h1>ECM-ELF <span data-text="Workers"></span></h1><button id="theme" type="button"></button></header>
-<form id="login"><label for="token" data-text="Access token"></label>
-<input id="token" type="password" autocomplete="off" maxlength="128" required>
-<button data-text="Connect"></button></form>
 <p id="message" role="status"></p>
-<section id="dashboard" hidden>
-<nav><button id="start-all" class="primary" data-action="start" data-text="Start all"></button>
-<button id="stop-all" data-action="stop" data-text="Safe stop all"></button>
+<section id="dashboard">
+<nav><button id="start-all" class="primary" data-action="start" data-text="Start all" disabled></button>
+<button id="stop-all" data-action="stop" data-text="Safe stop all" disabled></button>
 <button id="watch" aria-pressed="false" disabled></button>
-<button id="disconnect" data-text="Disconnect"></button></nav>
+<button id="disconnect" data-text="Sign out" hidden></button></nav>
 <div class="table"><table><thead><tr>
 <th scope="col">#</th><th scope="col" data-text="Worker"></th><th scope="col" data-text="State"></th>
 <th scope="col" data-text="Progress"></th>
 <th scope="col" data-text="Rate"></th><th scope="col">ETA</th><th scope="col" data-text="Completed / hits"></th>
 <th scope="col" data-text="Actions"></th>
 </tr></thead><tbody id="rows"></tbody></table></div>
-</section></main></body></html>)html";
+</section>
+<dialog id="authorization" aria-labelledby="authorization-title">
+<h2 id="authorization-title" data-text="Authorize Worker control"></h2>
+<form id="login"><label for="token" data-text="Access token"></label>
+<input id="token" type="password" autocomplete="off" maxlength="128" required autofocus>
+<p id="login-message" role="status"></p>
+<div class="dialog-actions"><button id="cancel-login" type="button" data-text="Cancel"></button>
+<button id="submit-login" class="primary" data-text="Authorize"></button></div>
+</form></dialog></main></body></html>)html";
 
 inline constexpr char worker_web_css[]=R"css(
 :root{color-scheme:dark;font:15px system-ui,sans-serif;--bg:#171923;--panel:#1d2230;--raised:#252c3e;--detail:#202637;--fg:#eef1f8;--muted:#b5bfd4;--line:#384359;--hover:#35425b;--accent:#a7c6ff;--accent-ink:#17243f;--stage2:#c8b0ff;--ok:#8de2b6;--pending:#f3d487;--error:#ffaea9}
@@ -37,6 +42,10 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 button.primary:not(:disabled),button[aria-pressed="true"]:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 button.primary:enabled:hover,button[aria-pressed="true"]:enabled:hover{filter:brightness(1.12)}
 input{width:min(24rem,100%)}.table{border:1px solid var(--line);border-radius:.85rem;overflow:hidden;background:var(--panel)}
+dialog{width:min(26rem,calc(100% - 2rem));padding:1.25rem;border:1px solid var(--line);border-radius:.85rem;background:var(--panel);color:var(--fg)}
+dialog::backdrop{background:#0a142080}dialog h2{margin:0;font-size:1.15rem}dialog form{display:grid;margin:1rem 0 0}
+dialog input{width:100%}#login-message{margin:0;color:var(--error)}#login-message:empty{display:none}
+.dialog-actions{display:flex;justify-content:flex-end;gap:.6rem;margin-top:.4rem}
 table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
 th,td{padding:.65rem .8rem}th{background:var(--raised);font-size:.85rem;white-space:nowrap}
 .worker td{border-top:1px solid var(--line)}.worker td:nth-child(2){font-weight:650;overflow-wrap:anywhere}
@@ -67,7 +76,8 @@ inline constexpr char worker_web_js[]=R"js(
 'use strict';
 const chinese = navigator.language.startsWith('zh');
 const translations = {
-  'Workers':'任务管理','Access token':'访问口令','Connect':'连接','Disconnect':'断开',
+  'Workers':'任务管理','Access token':'访问令牌','Sign out':'退出授权','Cancel':'取消',
+  'Authorize':'授权','Authorize Worker control':'授权 Worker 操作','Try again in a minute':'请稍等一分钟再试',
   'Start all':'全部开始','Safe stop all':'全部安全停止','Worker':'Worker','State':'状态','Task':'任务',
   'Progress':'进度','Completed / hits':'完成 / 命中','Actions':'操作','Start':'开始','Safe stop':'安全停止',
   'Rate':'速度','Task watch on':'任务监听已开启','Task watch off':'任务监听已关闭',
@@ -80,7 +90,7 @@ const tr = s => (chinese && translations[s]) || s;
 const get = id => document.getElementById(id);
 document.documentElement.lang = chinese ? 'zh' : 'en';
 document.querySelectorAll('[data-text]').forEach(e => e.textContent = tr(e.dataset.text));
-const login = get('login'), dashboard = get('dashboard'), message = get('message'), rows = get('rows');
+const login=get('login'), dialog=get('authorization'), dashboard=get('dashboard'), message=get('message'), rows=get('rows');
 const themeButton=get('theme'), watch=get('watch');
 const workerRows=new Map();
 let theme=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';
@@ -94,14 +104,13 @@ themeButton.addEventListener('click',()=>{
   setTheme(theme==='dark'?'light':'dark');
   try { localStorage.setItem('worker-theme',theme); } catch {}
 });
-let token = '', epoch = 0, timer, sending = false, actionMessage = '';
+let sending=false, pendingAction=null, noticeUntil=0, actionMessage='';
 function note(text) { message.textContent = tr(text); }
-function disconnect() {
-  ++epoch; clearTimeout(timer); token = ''; login.hidden = false; dashboard.hidden = true;
-  workerRows.clear(); rows.replaceChildren();
-}
-function request(path, method='GET') {
-  return fetch(path, {method, headers:{Authorization:'Bearer '+token}, cache:'no-store', signal:AbortSignal.timeout(4000)});
+function request(path, method='GET', token='') {
+  const headers={};
+  if(method==='POST')headers['X-ECM-Action']='1';
+  if(token)headers.Authorization='Bearer '+token;
+  return fetch(path, {method, headers, credentials:'same-origin', cache:'no-store', signal:AbortSignal.timeout(5000)});
 }
 function element(parent, tag, className) {
   const node=document.createElement(tag);
@@ -201,42 +210,71 @@ function render(data) {
   watch.setAttribute('aria-pressed',String(Boolean(data.task_watch)));
   watch.textContent=tr(data.task_watch?'Task watch on':'Task watch off');
 }
-async function poll(generation) {
+async function poll() {
   try {
     const response = await request('/api/workers');
-    if (generation !== epoch) return;
-    if (response.status===401) { disconnect(); note('Invalid token'); return; }
     if (!response.ok) throw new Error();
     const data=await response.json();
-    if (generation !== epoch) return;
-    render(data); login.hidden=true; dashboard.hidden=false;
-    note(actionMessage || (data.workers.length ? '' : 'No workers'));
+    render(data);
+    note(Date.now()<noticeUntil?actionMessage:data.workers.length?'':'No workers');
   } catch {
-    if (generation !== epoch) return;
     note('Connection failed');
   }
-  timer=setTimeout(()=>poll(generation),1000);
+  setTimeout(poll,1000);
 }
-login.addEventListener('submit',event=>{
-  event.preventDefault(); clearTimeout(timer); token=get('token').value.trim(); get('token').value='';
-  actionMessage=''; poll(++epoch);
-});
-get('disconnect').addEventListener('click',()=>{disconnect(); note('');});
-dashboard.addEventListener('click',async event=>{
-  const button=event.target.closest('button[data-action],#watch');
-  if (!button || sending || button.disabled) return;
-  const generation=epoch;
+function report(message){actionMessage=message;noticeUntil=Date.now()+3500;note(message);}
+async function sendAction(path){
+  if(sending)return;
   sending=true;
   try {
-    const path=button===watch?'/api/watch/'+(watch.getAttribute('aria-pressed')==='true'?'off':'on'):
-      '/api/'+button.dataset.action+'/'+(button.dataset.worker||'all');
     const response=await request(path,'POST');
-    if (generation!==epoch) return;
-    if (response.status===401) {disconnect(); note('Invalid token'); return;}
-    actionMessage=response.status===202 ? 'Command queued' : 'Command unavailable';
-  } catch { if (generation===epoch) actionMessage='Connection failed'; }
-  finally { sending=false; }
-  if (generation===epoch) note(actionMessage);
+    if(response.status===401){
+      get('disconnect').hidden=true;
+      pendingAction={path};
+      get('login-message').textContent='';
+      dialog.showModal();
+      return;
+    }
+    report(response.status===202?'Command queued':'Command unavailable');
+  } catch {report('Connection failed');}
+  finally {sending=false;}
+}
+login.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const submit=get('submit-login');
+  if(submit.disabled)return;
+  const action=pendingAction;
+  submit.disabled=true;
+  try {
+    const response=await request('/api/session','POST',get('token').value.trim());
+    if(response.ok){
+      get('disconnect').hidden=false;
+      if(dialog.open&&action===pendingAction){
+        dialog.close();
+        if(action)await sendAction(action.path);
+      }
+    } else get('login-message').textContent=tr(response.status===429?'Try again in a minute':
+      response.status===401?'Invalid token':'Command unavailable');
+  } catch {get('login-message').textContent=tr('Connection failed');}
+  finally {get('token').value='';submit.disabled=false;}
 });
+dialog.addEventListener('close',()=>{if(!dialog.open){pendingAction=null;get('token').value='';}});
+get('cancel-login').addEventListener('click',()=>dialog.close());
+get('disconnect').addEventListener('click',async()=>{
+  try {
+    const response=await request('/api/logout','POST');
+    if(response.ok){get('disconnect').hidden=true;report('');}
+    else report('Command unavailable');
+  }catch {report('Connection failed');}
+});
+dashboard.addEventListener('click',event=>{
+  const button=event.target.closest('button[data-action],#watch');
+  if (!button || sending || button.disabled) return;
+  const path=button===watch?'/api/watch/'+(watch.getAttribute('aria-pressed')==='true'?'off':'on'):
+    '/api/'+button.dataset.action+'/'+(button.dataset.worker||'all');
+  sendAction(path);
+});
+request('/api/session').then(response=>{if(response.ok)get('disconnect').hidden=false;}).catch(()=>{});
+poll();
 )js";
 }

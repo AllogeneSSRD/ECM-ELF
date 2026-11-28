@@ -45,7 +45,7 @@ set(_old "${ECM_GUI_V2_ROOT}/src/ecm/application/gui")
 add_library(ecm_gui_v2_models STATIC "${_old}/worker_controller.cpp" "${_old}/worker_proc.cpp"
     "${_old}/toml_file.cpp" "${_old}/log_parse.cpp" "${_old}/platform_win32.cpp"
     "${_old}/results.cpp" "${_old}/worktodo_gen.cpp" "${_old}/probability_model.cpp" "${_old}/gpu_monitor.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/ui/localization_xml.cpp")
-target_sources(ecm_gui_v2_models PRIVATE pause_schedule.cpp worker_web.cpp "${ECM_GUI_V2_ROOT}/src/io/files.cpp")
+target_sources(ecm_gui_v2_models PRIVATE pause_schedule.cpp worker_web.cpp worker_web_transport.cpp "${ECM_GUI_V2_ROOT}/src/io/files.cpp")
 # Keep generated configuration visible to incremental builds even in old caches
 # whose localized MSVC include scan did not record header dependencies.
 get_target_property(_gui_config_sources ecm_gui_v2 SOURCES)
@@ -66,7 +66,23 @@ target_include_directories(ecm_gui_v2_models PUBLIC "${ECM_GUI_V2_ROOT}/include"
 target_compile_features(ecm_gui_v2_models PUBLIC cxx_std_17)
 target_compile_definitions(ecm_gui_v2_models PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(ecm_gui_v2_models PRIVATE /W3 /utf-8 /EHsc)
-target_link_libraries(ecm_gui_v2_models PUBLIC user32 gdi32 comdlg32 shell32 ws2_32 bcrypt iphlpapi)
+if(NOT OPENSSL_ROOT_DIR)
+    set(OPENSSL_ROOT_DIR "D:/code/vcpkg/installed/x64-windows" CACHE PATH "OpenSSL 3 x64-windows installation")
+endif()
+find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
+foreach(_tls_file bin/libssl-3-x64.dll bin/libcrypto-3-x64.dll share/openssl/copyright)
+    if(NOT EXISTS "${OPENSSL_ROOT_DIR}/${_tls_file}")
+        message(FATAL_ERROR "Missing Worker HTTPS runtime file: ${OPENSSL_ROOT_DIR}/${_tls_file}")
+    endif()
+endforeach()
+add_custom_target(ecm_gui_v2_tls_runtime
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${OPENSSL_ROOT_DIR}/bin/libssl-3-x64.dll" "${OPENSSL_ROOT_DIR}/bin/libcrypto-3-x64.dll" "${CMAKE_BINARY_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/licenses"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${OPENSSL_ROOT_DIR}/share/openssl/copyright" "${CMAKE_BINARY_DIR}/licenses/OpenSSL.txt"
+    VERBATIM)
+add_dependencies(ecm_gui_v2 ecm_gui_v2_tls_runtime)
+target_link_libraries(ecm_gui_v2_models PUBLIC user32 gdi32 comdlg32 shell32 ws2_32 bcrypt iphlpapi OpenSSL::SSL OpenSSL::Crypto)
 target_link_libraries(ecm_gui_v2 PRIVATE ecm_gui_v2_backend ecm_gui_v2_models user32 gdi32 shell32 dwmapi ole32 gdiplus comctl32 d3d11 dxgi d3dcompiler)
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/assets/pet_ely.png"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/assets"
@@ -120,6 +136,7 @@ add_executable(ecm_gui_v2_app_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/tools/te
     app.cpp views/pages.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp group_order_job.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp gpu_details.cpp gpu_clocks.cpp)
 add_dependencies(ecm_gui_v2_app_test ecm_gui_v2_localization)
 target_link_libraries(ecm_gui_v2_app_test PRIVATE ecm_gui_v2_models ecm_gui_v2_backend dwmapi)
+add_dependencies(ecm_gui_v2_app_test ecm_gui_v2_tls_runtime)
 target_compile_options(ecm_gui_v2_app_test PRIVATE /utf-8 /EHsc /UNDEBUG)
 target_link_options(ecm_gui_v2_app_test PRIVATE /MANIFEST:EMBED "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/app.manifest")
 set_property(TARGET ecm_gui_v2_app_test APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/app.manifest")
@@ -131,6 +148,7 @@ add_executable(ecm_gui_v2_gpu_clock_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/to
     app.cpp views/pages.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp group_order_job.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp gpu_details.cpp gpu_clocks.cpp)
 add_dependencies(ecm_gui_v2_gpu_clock_test ecm_gui_v2_localization ecm_gui_v2_fake_nvml ecm_gui_v2_fake_nvml_readonly ecm_gui_v2_fake_clock_query)
 target_link_libraries(ecm_gui_v2_gpu_clock_test PRIVATE ecm_gui_v2_models ecm_gui_v2_backend dwmapi)
+add_dependencies(ecm_gui_v2_gpu_clock_test ecm_gui_v2_tls_runtime)
 target_compile_options(ecm_gui_v2_gpu_clock_test PRIVATE /utf-8 /EHsc /UNDEBUG)
 
 # Analysis runs in cancellable child instances of the GUI executable.

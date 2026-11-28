@@ -37,6 +37,10 @@ def main():
                 assert hashlib.sha256((package/'pari-data'/key[5:]).read_bytes()).hexdigest()==digest,key
     shutil.copytree(exe.parent/'localization/v2',package/'localization/v2')
     licenses=package/'licenses';licenses.mkdir()
+    for name in ('libssl-3-x64.dll','libcrypto-3-x64.dll','licenses/OpenSSL.txt'):
+        dependency=exe.parent/name
+        assert hashlib.sha256(dependency.read_bytes()).hexdigest()==identity['worker_tls_files_sha256'][name],f'Build manifest does not match {name}'
+        shutil.copy2(dependency,package/name)
     sources={
         'ECM-ELF-LICENSE.txt':'LICENSE',
         'ImGui-MIT.txt':'third_party/imgui/LICENSE.txt','Volk-MIT.txt':'third_party/gui_v2_vulkan/volk/LICENSE.md',
@@ -84,7 +88,7 @@ def main():
             if path.is_file() and (path.suffix in ['.h','.cpp'] or path.name=='LICENSE.txt'):
                 selected.add(path.relative_to(ROOT).as_posix())
     selected.update(['src/ecm/application/gui_v2/app.manifest','tools/packaging/package_gui_v2.py','tools/test/diagnostics_probe.cpp',
-                     'tools/build/package_gui_v2.ps1','tools/packaging/diagnostics_runtime.py','tools/build/test/build_diagnostics.ps1','tools/test/gui_v2/test_package.py','tools/test/gui_v2/test_failure_shutdown.py'])
+                     'tools/build/package_gui_v2.ps1','tools/packaging/diagnostics_runtime.py','tools/build/test/build_diagnostics.ps1','tools/test/gui_v2/test_package.py','tools/test/gui_v2/portable_runtime.py','tools/test/gui_v2/test_failure_shutdown.py'])
     selected.update(['tools/test/gui_v2/group_order_test.cpp','tools/test/gui_v2/test_group_order.py','tools/test/gui_v2/test_workspace_policy.py',
                      'tools/test/gui_v2/test_native_order.py','tools/test/gui_v2/test_embedded_order.py','tools/build/test/prepare_gui_v2_pari.py',
                      'tools/test/gui_v2/native_order_timeout_fixture.cpp',
@@ -111,6 +115,10 @@ Run ecm_gui_v2.exe and choose a workflow in Settings, or:
 Requirements: Windows 10/11 x64, Direct3D 11 driver (system WARP fallback),
 Microsoft Visual C++ x64 runtime matching the MSVC build. No development SDK,
 validation layer, Electron or browser runtime is required.
+
+OpenSSL libraries and their license are included for optional Worker HTTPS.
+An enabled Worker web service defaults to HTTP. See docs/GUI_V2.md for browser
+access and HTTPS certificate configuration.
 
 This GUI-only package contains no compute worker and never replaces ecm_gui.exe.
 Group Order Factor defaults to the shared PARI DLL engine, with external GP

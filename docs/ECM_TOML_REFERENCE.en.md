@@ -2385,7 +2385,7 @@ web_autostart = false
 
 Type `bool` · Range `[false|true|0|1]` · Worker override `not supported` · Level `advanced`.
 
-Automatically start the Worker web service after loading the workflow. The service requires an access token.
+Automatically start the Worker web service after loading the workflow. Viewing is public to clients that can reach the service. Controls require a token.
 
 ### web_bind
 
@@ -2397,6 +2397,16 @@ Type `string` · Range `<numeric IPv4 or IPv6>` · Worker override `not supporte
 
 Worker web listen address. 0.0.0.0 listens on all IPv4 interfaces. Use 127.0.0.1 to restrict access to this computer.
 
+### web_https
+
+```toml
+web_https = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `not supported` · Level `advanced`.
+
+Use HTTPS for the Worker web service with the configured certificate and key. The default HTTP mode sends controls and sessions in plaintext for trusted networks.
+
 ### web_port
 
 ```toml
@@ -2407,6 +2417,26 @@ Type `int` · Range `<x:Z,1..65535>` · Worker override `not supported` · Level
 
 TCP port of the Worker web service.
 
+### web_tls_cert
+
+```toml
+web_tls_cert = "worker-web.crt"
+```
+
+Type `string` · Range `<PEM file>` · Worker override `not supported` · Level `advanced`.
+
+PEM certificate chain for Worker HTTPS, relative to the workflow TOML when not absolute. It must cover the browser address.
+
+### web_tls_key
+
+```toml
+web_tls_key = "worker-web.key"
+```
+
+Type `string` · Range `<PEM file>` · Worker override `not supported` · Level `advanced`.
+
+Matching unencrypted PEM private key for Worker HTTPS. Relative paths resolve beside the workflow TOML.
+
 ### web_token
 
 ```toml
@@ -2415,7 +2445,7 @@ web_token = ""
 
 Type `string` · Range `<6..128 ASCII letters, digits, hyphens or underscores>` · Worker override `not supported` · Level `advanced`.
 
-Worker web access token. When enabled with an empty token, the GUI generates and saves one in this file. Edit it and reload the workflow to replace it.
+Worker web control token. When enabled with an empty token, the GUI generates and saves one in this file. Edit it and reload the workflow to replace it.
 
 ### window
 

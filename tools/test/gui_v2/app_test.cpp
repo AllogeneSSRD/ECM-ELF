@@ -1,6 +1,10 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 #include "../../../src/ecm/application/gui_v2/app.h"
+#include "../../../src/ecm/application/gui_v2/worker_web_session.h"
 #include <cassert>
 #include <cmath>
 #include <fstream>
@@ -18,6 +22,49 @@
 namespace fs=std::filesystem;
 static void write(const fs::path& p,const std::string& text){std::ofstream f(p,std::ios::binary);f<<text;assert(f.good());}
 static std::string read(const fs::path& p){std::ifstream f(p,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
+static void worker_web_test_certificate(const fs::path& certificate,const fs::path& key_path){
+    const std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(
+        EVP_PKEY_Q_keygen(nullptr,nullptr,"EC","prime256v1"),EVP_PKEY_free);
+    const std::unique_ptr<X509,decltype(&X509_free)> cert(X509_new(),X509_free);
+    assert(key&&cert&&X509_set_version(cert.get(),2)==1);
+    assert(ASN1_INTEGER_set(X509_get_serialNumber(cert.get()),1)==1);
+    assert(X509_gmtime_adj(X509_getm_notBefore(cert.get()),-60)&&X509_gmtime_adj(X509_getm_notAfter(cert.get()),600));
+    assert(X509_set_pubkey(cert.get(),key.get())==1);
+    auto* subject=X509_get_subject_name(cert.get());
+    assert(X509_NAME_add_entry_by_txt(subject,"CN",MBSTRING_ASC,
+        reinterpret_cast<const unsigned char*>("localhost"),-1,-1,0)==1);
+    assert(X509_set_issuer_name(cert.get(),subject)==1);
+    const std::unique_ptr<X509_EXTENSION,decltype(&X509_EXTENSION_free)> san(
+        X509V3_EXT_conf_nid(nullptr,nullptr,NID_subject_alt_name,"DNS:localhost,IP:127.0.0.1"),X509_EXTENSION_free);
+    assert(san&&X509_add_ext(cert.get(),san.get(),-1)==1&&X509_sign(cert.get(),key.get(),EVP_sha256())>0);
+    const std::unique_ptr<BIO,decltype(&BIO_free)> cert_file(BIO_new_file(certificate.u8string().c_str(),"wb"),BIO_free);
+    const std::unique_ptr<BIO,decltype(&BIO_free)> key_file(BIO_new_file(key_path.u8string().c_str(),"wb"),BIO_free);
+    assert(cert_file&&key_file&&PEM_write_bio_X509(cert_file.get(),cert.get())==1&&
+        PEM_write_bio_PrivateKey(key_file.get(),key.get(),nullptr,nullptr,0,nullptr,nullptr)==1);
+}
+static void worker_web_session_contract(){
+    using ecmgui_v2::WorkerWebSessions;
+    using namespace std::chrono_literals;
+    WorkerWebSessions sessions;
+    const WorkerWebSessions::Time now{};
+    const std::string id(64,'a'), replacement(64,'b');
+    const auto pair=std::string(WorkerWebSessions::cookie_name(true))+"="+id;
+    assert(WorkerWebSessions::cookie_id("other=1; "+pair,true)==id);
+    assert(WorkerWebSessions::cookie_id(pair+"; "+pair,true).empty());
+    assert(WorkerWebSessions::cookie_id(pair,false).empty());
+    sessions.create(id,{},now);
+    assert(sessions.authorized(id,now+29min,false));
+    assert(!sessions.authorized(id,now+30min));
+    sessions.create(id,{},now);
+    for(int step=1;step<24;++step)assert(sessions.authorized(id,now+20min*step));
+    assert(!sessions.authorized(id,now+8h));
+    sessions.create(id,{},now);
+    sessions.create(replacement,id,now);
+    assert(!sessions.authorized(id,now)&&sessions.authorized(replacement,now));
+    for(int i=0;i<5;++i)sessions.bad_login("first",now);
+    assert(sessions.login_limited("first",now)&&!sessions.login_limited("second",now));
+    assert(!sessions.login_limited("first",now+1min));
+}
 static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     using ecmgui_v2::WorkerWeb;
     assert(!WorkerWeb::valid_token("Ab-12")&&WorkerWeb::valid_token("Ab-_12"));
@@ -35,29 +82,79 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
         return address;
     };
     auto address=reserve_address();
+    worker_web_session_contract();
+    const auto folder=root/"worker-web";
+    const auto tls_folder=root/"worker-web-tls";
+    fs::create_directories(folder);
+    fs::create_directories(tls_folder);
+    const auto certificate=tls_folder/"worker-web.crt",key=tls_folder/"worker-web.key";
+    worker_web_test_certificate(certificate,key);
+    const WorkerWeb::TlsFiles files{certificate.u8string(),key.u8string()};
 
     WorkerWeb web;
     std::string error;
-    assert(web.start("0.0.0.0",ntohs(address.sin_port),WorkerWeb::generate_token(),error));
-    const auto token=web.token();
-    assert(token.size()==64);
-    const auto request=[&](const std::string& method,const std::string& path,const std::string& headers){
+    const auto token=WorkerWeb::generate_token();
+    assert(!web.configure("0.0.0.0",ntohs(address.sin_port),token,WorkerWeb::TlsFiles{files.certificate,files.key+".missing"},error));
+    assert(!web.running()&&!error.empty());
+    assert(web.configure("0.0.0.0",ntohs(address.sin_port),token,files,error));
+    assert(token.size()==64&&web.token()==token);
+    const std::unique_ptr<SSL_CTX,decltype(&SSL_CTX_free)> client(SSL_CTX_new(TLS_client_method()),SSL_CTX_free);
+    assert(client&&SSL_CTX_load_verify_locations(client.get(),files.certificate.c_str(),nullptr)==1);
+    SSL_CTX_set_verify(client.get(),SSL_VERIFY_PEER,nullptr);
+    const auto connect_to_web=[&]{
         const SOCKET connection=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
         assert(connection!=INVALID_SOCKET);
-        DWORD timeout=3000;
+        DWORD timeout=5000;
         assert(setsockopt(connection,SOL_SOCKET,SO_RCVTIMEO,reinterpret_cast<const char*>(&timeout),sizeof(timeout))==0);
         assert(connect(connection,reinterpret_cast<const sockaddr*>(&address),sizeof(address))==0);
+        return connection;
+    };
+    {
+        const auto connection=connect_to_web();
+        constexpr std::string_view plaintext="GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        assert(send(connection,plaintext.data(),static_cast<int>(plaintext.size()),0)==plaintext.size());
+        char buffer[128];
+        const int count=recv(connection,buffer,sizeof(buffer),0);
+        assert(count<=0||std::string_view(buffer,count).find("HTTP/")==std::string_view::npos);
+        closesocket(connection);
+    }
+    bool encrypted=true;
+    const auto request=[&](const std::string& method,const std::string& path,const std::string& headers){
+        const auto connection=connect_to_web();
+        const std::unique_ptr<SSL,decltype(&SSL_free)> tls(encrypted?SSL_new(client.get()):nullptr,SSL_free);
+        if(encrypted){
+            assert(tls&&SSL_set1_host(tls.get(),"localhost")==1&&SSL_set_fd(tls.get(),static_cast<int>(connection))==1);
+            assert(SSL_connect(tls.get())==1&&SSL_get_verify_result(tls.get())==X509_V_OK);
+        }
         const auto payload=method+" "+path+" HTTP/1.1\r\nHost: localhost\r\n"+headers+"\r\n";
-        assert(send(connection,payload.data(),static_cast<int>(payload.size()),0)==static_cast<int>(payload.size()));
+        const auto length=static_cast<int>(payload.size());
+        assert((tls?SSL_write(tls.get(),payload.data(),length):send(connection,payload.data(),length,0))==length);
         std::string response;
         char buffer[2048];
         int count;
-        while((count=recv(connection,buffer,sizeof(buffer),0))>0)response.append(buffer,count);
-        assert(count==0);
+        while((count=tls?SSL_read(tls.get(),buffer,sizeof(buffer)):recv(connection,buffer,sizeof(buffer),0))>0)
+            response.append(buffer,count);
+        if(tls){
+            assert(SSL_get_error(tls.get(),count)==SSL_ERROR_ZERO_RETURN);
+            SSL_shutdown(tls.get());
+        }else assert(count==0);
         closesocket(connection);
         return response;
     };
-    const std::string authorization="Authorization: Bearer "+token+"\r\n";
+    std::string action="Origin: https://localhost\r\nX-ECM-Action: 1\r\n";
+    const auto auth=[&](const std::string& value){return action+"Authorization: Bearer "+value+"\r\n";};
+    const auto login=[&](const std::string& value){
+        const auto response=request("POST","/api/session",auth(value));
+        assert(response.find("204 No Content")!=response.npos);
+        const auto prefix="Set-Cookie: "+std::string(ecmgui_v2::WorkerWebSessions::cookie_name(encrypted))+"=";
+        const auto start=response.find(prefix);
+        assert(start!=response.npos&&response.find(value)==response.npos);
+        const auto end=response.find(';',start);
+        const auto attributes=encrypted?"; Path=/; Secure; HttpOnly; SameSite=Strict":"; Path=/api; HttpOnly; SameSite=Strict";
+        assert(end==start+prefix.size()+64&&response.find(attributes,end)==end);
+        assert((response.find("; Secure",end)!=response.npos)==encrypted);
+        return "Cookie: "+response.substr(start+12,end-start-12)+"\r\n";
+    };
     assert(request("GET","/","").find("200 OK")!=std::string::npos);
     const auto lan_addresses=WorkerWeb::lan_ipv4_addresses();
     if(!lan_addresses.empty()){
@@ -67,27 +164,40 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
         assert(request("GET","/","").find("200 OK")!=std::string::npos);
         address.sin_addr=loopback;
     }
-    assert(request("GET","/api/workers","").find("401 Unauthorized")!=std::string::npos);
-    assert(request("POST","/api/stop/all","").find("401 Unauthorized")!=std::string::npos);
-    assert(request("POST","/api/watch/on","").find("401 Unauthorized")!=std::string::npos);
+    assert(request("GET","/api/workers","").find("200 OK")!=std::string::npos);
+    assert(request("POST","/api/stop/all",auth(token)).find("401 Unauthorized")!=std::string::npos);
+    assert(request("POST","/api/watch/on",action).find("401 Unauthorized")!=std::string::npos);
     assert(web.take_commands().empty());
     web.publish(R"({"workers":[{"id":1,"fraction":0.5}]})");
-    assert(request("GET","/api/workers",authorization).find(R"("fraction":0.5)")!=std::string::npos);
-    assert(request("GET","/api/start/1",authorization).find("405 Method Not Allowed")!=std::string::npos);
-    assert(request("POST","/api/stop/all",authorization+"Content-Length: 1\r\n").find("400 Bad Request")!=std::string::npos);
-    assert(request("POST","/api/start/1",authorization).find("202 Accepted")!=std::string::npos);
-    assert(request("POST","/api/stop/all",authorization).find("202 Accepted")!=std::string::npos);
+    assert(request("GET","/api/workers","").find(R"("fraction":0.5)")!=std::string::npos);
+    assert(request("GET","/api/start/1","").find("405 Method Not Allowed")!=std::string::npos);
+    const auto cookie=login(token);
+    assert(request("GET","/api/session",cookie).find("204 No Content")!=std::string::npos);
+    assert(request("POST","/api/stop/all",cookie+"Origin: https://example.org\r\nX-ECM-Action: 1\r\n").find("403 Forbidden")!=std::string::npos);
+    assert(request("POST","/api/stop/all",cookie+action+"Content-Length: 1\r\n").find("400 Bad Request")!=std::string::npos);
+    assert(request("POST","/api/start/1",cookie+action).find("202 Accepted")!=std::string::npos);
+    assert(request("POST","/api/stop/all",cookie+action).find("202 Accepted")!=std::string::npos);
     const auto commands=web.take_commands();
     assert(commands.size()==2&&commands[0].action==WorkerWeb::Action::Start&&commands[0].worker==1);
     assert(commands[1].action==WorkerWeb::Action::StopAll);
-    web.reset_session(WorkerWeb::generate_token());
-    assert(web.token()!=token);
-    assert(request("GET","/api/workers",authorization).find("401 Unauthorized")!=std::string::npos);
+    assert(request("POST","/api/logout",cookie+action).find("Max-Age=0")!=std::string::npos);
+    assert(request("POST","/api/start/1",cookie+action).find("401 Unauthorized")!=std::string::npos);
+    for(int attempt=0;attempt<5;++attempt)
+        assert(request("POST","/api/session",auth("invalid")).find("401 Unauthorized")!=std::string::npos);
+    assert(request("POST","/api/session",auth(token)).find("429 Too Many Requests")!=std::string::npos);
+    assert(web.configure("0.0.0.0",ntohs(address.sin_port),token,std::nullopt,error));
+    encrypted=false;
+    action="Origin: http://localhost\r\nX-ECM-Action: 1\r\n";
+    assert(request("GET","/api/workers","").find("200 OK")!=std::string::npos);
+    assert(request("GET","/api/session",cookie).find("401 Unauthorized")!=std::string::npos);
+    const auto plain_cookie=login(token);
+    assert(request("POST","/api/start/1",plain_cookie+"Origin: https://localhost\r\nX-ECM-Action: 1\r\n").find("403 Forbidden")!=std::string::npos);
+    assert(request("POST","/api/start/1",plain_cookie+action).find("202 Accepted")!=std::string::npos);
+    assert(request("POST","/api/logout",plain_cookie+action).find("Max-Age=0")!=std::string::npos);
+    assert(request("POST","/api/start/1",plain_cookie+action).find("401 Unauthorized")!=std::string::npos);
     web.stop();
     assert(!web.running()&&web.token().empty());
     address=reserve_address();
-    const auto folder=root/"worker-web";
-    fs::create_directories(folder);
     const auto config=folder/"ecm.toml";
     write(config,"config_version=4\n[shared]\nworktodo_file=\"worktodo.txt\"\nworker_count=1\n"
         "[stage1]\ntarget=\"cpu\"\n[gui]\nstage1_exe=\""+fixture.generic_u8string()+"\"\n"
@@ -100,8 +210,7 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     assert(app.ready&&app.worker_web_token().size()==64);
     const auto saved_token=app.worker_web_token();
     assert(read(config).find("web_token = \""+saved_token+"\"")!=std::string::npos);
-    const auto auth=[](const std::string& token){return "Authorization: Bearer "+token+"\r\n";};
-    const std::string app_auth=auth(saved_token);
+    const std::string app_cookie=login(saved_token), app_auth=app_cookie+action;
     app.tick();
     assert(request("GET","/api/workers",app_auth).find(R"("can_start":true)")!=std::string::npos);
     assert(request("POST","/api/start/1",app_auth).find("202 Accepted")!=std::string::npos);
@@ -129,9 +238,11 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     const auto& logs=app.controller.workers().front().raw;
     assert(std::any_of(logs.begin(),logs.end(),[](const auto& line){return line.find("Checkpoint saved: v2 GUI stop event")!=line.npos;}));
     assert(app.load_config(config.u8string()));
-    assert(app.worker_web_token()==saved_token&&request("GET","/api/workers",app_auth).find("200 OK")!=std::string::npos);
+    assert(app.worker_web_token()==saved_token&&request("GET","/api/session",app_cookie).find("401 Unauthorized")!=std::string::npos);
+    const auto reloaded_cookie=login(saved_token);
     assert(app.regenerate_worker_web_token());
-    assert(request("GET","/api/workers",app_auth).find("401 Unauthorized")!=std::string::npos);
+    assert(request("GET","/api/session",reloaded_cookie).find("401 Unauthorized")!=std::string::npos);
+    assert(request("POST","/api/session",auth(saved_token)).find("401 Unauthorized")!=std::string::npos);
     const auto regenerated=app.worker_web_token();
     const std::string manual="T3st-_";
     auto edited=read(config);
@@ -139,8 +250,22 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     assert(position!=edited.npos);edited.replace(position,regenerated.size(),manual);
     write(config,edited);
     assert(app.load_config(config.u8string())&&app.worker_web_token()==manual);
-    assert(request("GET","/api/workers",auth(regenerated)).find("401 Unauthorized")!=std::string::npos);
-    assert(request("GET","/api/workers",auth(manual)).find("200 OK")!=std::string::npos);
+    assert(request("POST","/api/session",auth(regenerated)).find("401 Unauthorized")!=std::string::npos);
+    const auto last_http_cookie=login(manual);
+    assert(request("GET","/api/session",last_http_cookie).find("204 No Content")!=std::string::npos);
+    edited=read(config);
+    const auto gui_section=edited.find("[gui]");
+    const auto tls_settings=edited.find('\n',gui_section);
+    assert(tls_settings!=std::string::npos);
+    edited.insert(tls_settings+1,"web_https=true\nweb_tls_cert=\"../worker-web-tls/worker-web.crt\"\n"
+        "web_tls_key=\"../worker-web-tls/worker-web.key\"\n");
+    write(config,edited);
+    assert(app.load_config(config.u8string()));
+    encrypted=true;
+    action="Origin: https://localhost\r\nX-ECM-Action: 1\r\n";
+    assert(request("GET","/api/session",last_http_cookie).find("401 Unauthorized")!=std::string::npos);
+    assert(request("GET","/api/session",login(manual)).find("204 No Content")!=std::string::npos);
+    std::cout<<"Worker web HTTP and HTTPS session contracts passed\n";
     WSACleanup();
 }
 static void generator_while_running(const fs::path& root,const fs::path& fixture){

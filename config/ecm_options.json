@@ -2864,8 +2864,8 @@
       "fx": "GUI_v2_worker_web",
       "parser": "strict",
       "description": [
-        "Automatically start the Worker web service after loading the workflow. The service requires an access token.",
-        "载入工作流后自动启动 Worker 网页服务，访问时需要令牌。"
+        "Automatically start the Worker web service after loading the workflow. Viewing is public to clients that can reach the service. Controls require a token.",
+        "载入工作流后自动启动 Worker 网页服务。能够连接的设备均可查看进度，操作需要令牌。"
       ]
     },
     {
@@ -2908,8 +2908,50 @@
       "fx": "GUI_v2_worker_web",
       "parser": "gui",
       "description": [
-        "Worker web access token. When enabled with an empty token, the GUI generates and saves one in this file. Edit it and reload the workflow to replace it.",
-        "Worker 网页访问令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来替换。"
+        "Worker web control token. When enabled with an empty token, the GUI generates and saves one in this file. Edit it and reload the workflow to replace it.",
+        "Worker 网页操作令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来替换。"
+      ]
+    },
+    {
+      "owner": "gui",
+      "key": "web_https",
+      "field": "web_https",
+      "type": "bool",
+      "default": false,
+      "domain": "[false|true|0|1]",
+      "fx": "GUI_v2_worker_web",
+      "parser": "strict",
+      "description": [
+        "Use HTTPS for the Worker web service with the configured certificate and key. The default HTTP mode sends controls and sessions in plaintext for trusted networks.",
+        "使用配置的证书和私钥启用 Worker HTTPS。默认 HTTP 模式明文传输控制请求和会话，适用于可信网络。"
+      ]
+    },
+    {
+      "owner": "gui",
+      "key": "web_tls_cert",
+      "field": "web_tls_cert",
+      "type": "string",
+      "default": "worker-web.crt",
+      "domain": "<PEM file>",
+      "fx": "GUI_v2_worker_web",
+      "parser": "gui",
+      "description": [
+        "PEM certificate chain for Worker HTTPS, relative to the workflow TOML when not absolute. It must cover the browser address.",
+        "Worker HTTPS 的 PEM 证书链。相对路径按工作流 TOML 所在目录解析，证书须匹配浏览器访问的地址。"
+      ]
+    },
+    {
+      "owner": "gui",
+      "key": "web_tls_key",
+      "field": "web_tls_key",
+      "type": "string",
+      "default": "worker-web.key",
+      "domain": "<PEM file>",
+      "fx": "GUI_v2_worker_web",
+      "parser": "gui",
+      "description": [
+        "Matching unencrypted PEM private key for Worker HTTPS. Relative paths resolve beside the workflow TOML.",
+        "Worker HTTPS 对应的未加密 PEM 私钥。相对路径按工作流 TOML 所在目录解析。"
       ]
     },
     {

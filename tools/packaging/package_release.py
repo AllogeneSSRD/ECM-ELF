@@ -16,6 +16,7 @@ from opencl_release_payload import verify as verify_opencl
 ROOT=Path(__file__).resolve().parents[2]
 TARGETS={'cu11.8':('50','60'),'cu13.3':('75','80')}
 CONFIG_REFERENCES=('ECM_TOML_REFERENCE.en.md','ECM_TOML_REFERENCE.zh-CN.md')
+GUI_TLS_FILES=('libssl-3-x64.dll','libcrypto-3-x64.dll','licenses/OpenSSL.txt')
 
 
 def read(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
@@ -273,6 +274,8 @@ def gui_identity(gui,gmp):
     for name,key in [('ecm_gui_v2.exe','exe_sha256'),
                      ('ecm_diagnostics_host.exe','diagnostics_host_sha256'),('gmp-10.dll','group_order_runtime_sha256')]:
         if sha(gui/name)!=identity[key]:raise ValueError(f'GUI component changed: {name}')
+    for name in GUI_TLS_FILES:
+        if sha(gui/name)!=identity['worker_tls_files_sha256'][name]:raise ValueError(f'GUI TLS payload changed: {name}')
     if sha(gui/'gmp-10.dll')!=sha(gmp/'bin/gmp-10.dll'):raise ValueError('GUI runtime DLL differs from vcpkg')
     cache=(gui/'CMakeCache.txt').read_text(encoding='utf-8-sig')
     for key,path in [('ECM_GROUP_ORDER_GMP_INCLUDE',gmp/'include'),('ECM_GROUP_ORDER_GMP_LIBRARY',gmp/'lib/gmp.lib')]:
@@ -285,9 +288,12 @@ def main(plan):
     build=Path(plan['build_root']).resolve();out=Path(plan['out']).resolve();gui=Path(plan['gui']).resolve();gmp=Path(plan['gmp']).resolve()
     print('== Package preflight: Stage2 entry catalogue ==',flush=True)
     catalog=stage2_catalog()
-    gui_identity(gui,gmp)
+    gui_build=gui_identity(gui,gmp)
     opencl=Path(plan.get('opencl',build/'opencl-release')).resolve()
     opencl_identity=verify_opencl(opencl,gmp)
+    for name in GUI_TLS_FILES:
+        if gui_build['worker_tls_files_sha256'][name]!=opencl_identity['files_sha256'].get(name):
+            raise ValueError(f'GUI and OpenCL require the same OpenSSL payload: {name}')
     gmp_sources,gmp_licenses=distribution(gmp)
     version=re.search(r'version\[\]\s*=\s*"([0-9.]+)"',(ROOT/'include/ecm/platform/program_version.h').read_text())[1]
     for name in ('ecm.exe','ecm_opencl_stage2.exe'):

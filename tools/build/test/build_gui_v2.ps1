@@ -5,6 +5,7 @@ param(
     [string]$VulkanRoot = '',
     [string]$BackendRoot = '',
     [string]$GmpRoot = '',
+    [string]$OpenSslRoot = '',
     [switch]$BasePetOnly,
     [switch]$TestHelpers,
     [switch]$WithoutLocalPari
@@ -20,6 +21,17 @@ foreach ($generator in @('generate_ecm_config.py','generate_gui_v2_state.py','ge
 if (-not [IO.Path]::IsPathRooted($BuildDir)) { $BuildDir = Join-Path $repo $BuildDir }
 $BuildDir = [IO.Path]::GetFullPath($BuildDir)
 if ($GmpRoot) { $GmpRoot = [IO.Path]::GetFullPath($GmpRoot) }
+if (-not $OpenSslRoot) { $OpenSslRoot = 'D:/code/vcpkg/installed/x64-windows' }
+$OpenSslRoot = [IO.Path]::GetFullPath($OpenSslRoot)
+$tlsFiles = [ordered]@{
+    'libssl-3-x64.dll' = 'bin/libssl-3-x64.dll'
+    'libcrypto-3-x64.dll' = 'bin/libcrypto-3-x64.dll'
+    'licenses/OpenSSL.txt' = 'share/openssl/copyright'
+}
+$tlsHashes = [ordered]@{}
+foreach ($name in $tlsFiles.Keys) {
+    $tlsHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $OpenSslRoot $tlsFiles[$name])).Hash.ToLowerInvariant()
+}
 $gmpIdentity = $null
 if ($GmpRoot) {
     . (Join-Path $PSScriptRoot '../internal/gmp_dependency.ps1')
@@ -46,6 +58,7 @@ if (-not $VcVars) {
 New-Item -ItemType Directory -Path $BuildDir -Force | Out-Null
 [IO.File]::WriteAllText((Join-Path $BuildDir '.gitignore'), "*`n")
 $defs = @('-DCMAKE_BUILD_TYPE=Release','-DCMAKE_TRY_COMPILE_CONFIGURATION=Release')
+$defs += "-DOPENSSL_ROOT_DIR=`"$OpenSslRoot`""
 if ($GmpRoot) { $defs += "-DECM_GROUP_ORDER_GMP_ROOT=`"$GmpRoot`"" }
 if ($BasePetOnly) { $defs += '-DECM_GUI_V2_BASE_PET_ONLY=ON' } else { $defs += '-DECM_GUI_V2_BASE_PET_ONLY=OFF' }
 if ($WithoutLocalPari) { $defs += '-DECM_GUI_V2_LOCAL_PARI=OFF' } else { $defs += '-DECM_GUI_V2_LOCAL_PARI=ON' }
@@ -97,6 +110,13 @@ if ($LASTEXITCODE -ne 0 -or $versionBanner -notmatch ('^ECM-ELF GUI v2 ' + [rege
     throw "GUI v2 version mismatch: expected $programVersion; actual $versionBanner"
 }
 Write-Host "GUI v2 version: $programVersion"
+foreach ($name in $tlsFiles.Keys) {
+    $inputHash = (Get-FileHash -LiteralPath (Join-Path $OpenSslRoot $tlsFiles[$name])).Hash
+    $outputHash = (Get-FileHash -LiteralPath (Join-Path $BuildDir $name)).Hash
+    if ($inputHash -ine $tlsHashes[$name] -or $outputHash -ine $tlsHashes[$name]) {
+        throw "GUI OpenSSL payload mismatch: $name"
+    }
+}
 if ($gmpIdentity) {
     foreach ($name in $gmpIdentity.Hashes.Keys) {
         if ((Get-FileHash -LiteralPath (Join-Path $GmpRoot $name)).Hash -ne $gmpIdentity.Hashes[$name]) { throw "GUI GMP dependency changed during build: $name" }
@@ -110,6 +130,7 @@ elseif (Test-Path -LiteralPath (Join-Path $repo 'SOURCE_IDENTITY.json')) {
 [ordered]@{schema=1;program_version=$programVersion;version_banner=$versionBanner;exe_sha256=(Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant();
     diagnostics_host_sha256=(Get-FileHash -LiteralPath (Join-Path $BuildDir 'ecm_diagnostics_host.exe')).Hash.ToLowerInvariant();
     group_order_embedded=$true;
+    worker_tls_files_sha256=$tlsHashes;
     group_order_runtime_sha256=(Get-FileHash -LiteralPath (Join-Path $BuildDir 'gmp-10.dll')).Hash.ToLowerInvariant();
     native_pari_enabled=(-not $WithoutLocalPari);
     gmp_root=$GmpRoot;gmp_hashes=$(if($gmpIdentity){$gmpIdentity.Hashes}else{$null});base_pet_only=[bool]$BasePetOnly;

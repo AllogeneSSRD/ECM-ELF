@@ -1178,9 +1178,9 @@ target = "gpu"  # string: [cpu|gpu]
 # 08:30-17:30"]。应用按运行程序路径的子串匹配，忽略大小写。仅按时间暂停时使用 *。空数组关闭计划。
 
 # web_autostart = false  # bool: [false|true|0|1]
-# Automatically start the Worker web service after loading the workflow. The service requires an
-# access token.
-# 载入工作流后自动启动 Worker 网页服务，访问时需要令牌。
+# Automatically start the Worker web service after loading the workflow. Viewing is public to
+# clients that can reach the service. Controls require a token.
+# 载入工作流后自动启动 Worker 网页服务。能够连接的设备均可查看进度，操作需要令牌。
 
 # web_bind = "0.0.0.0"  # string: <numeric IPv4 or IPv6>
 # Worker web listen address. 0.0.0.0 listens on all IPv4 interfaces. Use 127.0.0.1 to restrict
@@ -1192,10 +1192,25 @@ target = "gpu"  # string: [cpu|gpu]
 # Worker 网页服务的 TCP 端口。
 
 # web_token = ""  # string: <6..128 ASCII letters, digits, hyphens or underscores>
-# Worker web access token. When enabled with an empty token, the GUI generates and saves one in this
-# file. Edit it and reload the workflow to replace it.
-# Worker 网页访问令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来
+# Worker web control token. When enabled with an empty token, the GUI generates and saves one in
+# this file. Edit it and reload the workflow to replace it.
+# Worker 网页操作令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来
 # 替换。
+
+# web_https = false  # bool: [false|true|0|1]
+# Use HTTPS for the Worker web service with the configured certificate and key. The default HTTP
+# mode sends controls and sessions in plaintext for trusted networks.
+# 使用配置的证书和私钥启用 Worker HTTPS。默认 HTTP 模式明文传输控制请求和会话，适用于可信网络。
+
+# web_tls_cert = "worker-web.crt"  # string: <PEM file>
+# PEM certificate chain for Worker HTTPS, relative to the workflow TOML when not absolute. It must
+# cover the browser address.
+# Worker HTTPS 的 PEM 证书链。相对路径按工作流 TOML 所在目录解析，证书须匹配浏览器访问的地址。
+
+# web_tls_key = "worker-web.key"  # string: <PEM file>
+# Matching unencrypted PEM private key for Worker HTTPS. Relative paths resolve beside the workflow
+# TOML.
+# Worker HTTPS 对应的未加密 PEM 私钥。相对路径按工作流 TOML 所在目录解析。
 
 # results_last_copy_utc = ""  # string: <YYYY-MM-DD HH:MM:SS UTC>
 # Last successful JSON result copy in GUI v2, recorded in UTC. Empty means no copy time has been

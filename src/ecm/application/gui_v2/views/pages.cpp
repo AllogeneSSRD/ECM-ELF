@@ -883,7 +883,7 @@ void App::draw_settings(bool zh) {
                 }
                 ImGui::TextWrapped("%s",ui::text(worker_web_lan_.empty()?"web.lan_unavailable":"web.lan_hint",zh));
                 for(const auto& endpoint:worker_web_lan_){
-                    const auto url="http://"+endpoint.address+":"+std::to_string(worker_web_port_)+"/";
+                    const auto url=worker_web_scheme_+endpoint.address+":"+std::to_string(worker_web_port_)+"/";
                     ImGui::PushID(endpoint.address.c_str());
                     ImGui::TextLinkOpenURL(url.c_str());ImGui::SameLine();
                     if(ImGui::SmallButton(ui::text("web.copy_address",zh))){

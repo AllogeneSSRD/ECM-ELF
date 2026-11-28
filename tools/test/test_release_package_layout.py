@@ -65,6 +65,9 @@ class ReleaseLayout(unittest.TestCase):
         self.put(self.opencl/'build_manifest.json','{}')
         for name in ['ecm_gui_v2.exe','gmp-10.dll','ecm_diagnostics_host.exe','localization/v2/en.xml']:
             self.put(self.gui/name)
+        for name in packaging.GUI_TLS_FILES:
+            self.put(self.gui/name)
+        self.gui_tls={name:packaging.sha(self.gui/name) for name in packaging.GUI_TLS_FILES}
         self.put(self.gui/'diagnostics_build_manifest.json',json.dumps(dict(sources_sha256={},files_sha256={'ecm_diagnostics_host.exe':packaging.sha(self.gui/'ecm_diagnostics_host.exe')})))
         for profile,(ptx,sass) in packaging.TARGETS.items():
             for stage,exe in [('stage1','ecm_cuda.exe'),('stage2','ecm_stage2.exe')]:
@@ -100,7 +103,7 @@ class ReleaseLayout(unittest.TestCase):
 
     def assemble(self,profiles,reinspect=False):
         plan=dict(build_root=str(self.build),out=str(self.out),gui=str(self.gui),gmp=str(self.gmp),profiles=profiles,stage2_kernel_layout=self.layout,reinspect_cuda=reinspect)
-        with patch.object(packaging,'ROOT',self.repo),patch.object(packaging,'gui_identity'),\
+        with patch.object(packaging,'ROOT',self.repo),patch.object(packaging,'gui_identity',return_value=dict(worker_tls_files_sha256=self.gui_tls)),\
              patch.object(packaging,'verify_opencl',return_value=dict(files_sha256=self.opencl_files)),\
              patch.object(packaging,'distribution',return_value=([],[])),\
              patch.object(packaging,'libecm_sources',side_effect=lambda root: sorted(root.iterdir())),\
@@ -143,6 +146,12 @@ class ReleaseLayout(unittest.TestCase):
         self.fixture();self.assemble(['cu11.8'])
         first=packaging.release_paths(self.out,'0.52.1','cu11.8')[1];digest=packaging.sha(first)
         self.assemble(['cu13.3']);self.assertEqual(packaging.sha(first),digest)
+
+    def test_gui_and_opencl_cannot_mix_openssl_runtimes(self):
+        self.fixture()
+        self.gui_tls['libssl-3-x64.dll']='different-runtime'
+        with self.assertRaisesRegex(ValueError,'same OpenSSL payload'):
+            self.assemble(['cu11.8'])
 
     def test_isolated_stage2_remains_available(self):
         self.fixture('isolated');self.assemble(['cu11.8','cu13.3'])

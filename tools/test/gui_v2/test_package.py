@@ -1,6 +1,7 @@
 """Relocated package smoke, without SDK/layers/build output on PATH."""
 import argparse,ctypes,hashlib,json,os,shutil,struct,subprocess,time,tomllib
 from pathlib import Path
+from portable_runtime import copy_tls_runtime
 from win32_probe import window,close,user
 from renderer_probe import renderer_clean
 def imports(path):
@@ -22,6 +23,8 @@ def main():
     manifest=json.loads((package/'manifest.json').read_text());assert not manifest['contains_compute_workers']
     for name,digest in manifest['files_sha256'].items():assert hashlib.sha256((package/name).read_bytes()).hexdigest()==digest,name
     modules=imports(exe);assert 'd3d11.dll' in [name.lower() for name in modules]
+    assert 'libssl-3-x64.dll' in [name.lower() for name in modules]
+    assert (package/'licenses/OpenSSL.txt').is_file()
     assert not any(name.lower() in ['vulkan-1.dll','opencl.dll','webview2loader.dll'] for name in modules)
     assert not list(package.rglob('vulkan-1.dll')) and not list(package.rglob('*validation*.dll'))
     windows=ctypes.create_unicode_buffer(32768);assert ctypes.WinDLL('kernel32').GetWindowsDirectoryW(windows,len(windows))
@@ -43,7 +46,9 @@ def main():
         assert 'libpari.dll' not in [name.lower() for name in modules],'Math library must stay outside the GUI process'
     startup=subprocess.STARTUPINFO();startup.dwFlags=subprocess.STARTF_USESHOWWINDOW;startup.wShowWindow=0
     cases={};cfg=out/'workflow.toml'
-    cfg.write_text('config_version=4\n[shared]\nworker_count=1\n[worker.1]\nautostart=false\n')
+    # These fixtures check preferences persistence without triggering generated Worker names.
+    worker_fixture='[worker.1]\nname="Package test"\nautostart=false\n'
+    cfg.write_text('config_version=4\n[shared]\nworker_count=1\n'+worker_fixture)
     original=tomllib.loads(cfg.read_text())
     def run(name,flags,expected=0,show=False,binary=exe):
         log=out/(name+'.log');cmd=[str(binary),'--config',str(cfg),'--diagnostics',str(log),'--frames','12',*flags]
@@ -64,11 +69,12 @@ def main():
     for skin in manifest.get('pet_skins',[])[1:]:
         assert f'pet_skin: id={skin} ' in run('pet-'+skin,['--pet','--pet-skin',skin],show=True)
     no_pet=out/'without-pet';no_pet.mkdir();shutil.copy2(exe,no_pet/exe.name)
+    copy_tls_runtime(exe.parent, no_pet)
     assert 'pet_error: Pet atlas missing' in run('missing-pet',['--pet'],show=True,binary=no_pet/exe.name)
-    corrupt=out/'corrupt.toml';corrupt.write_text('config_version=4\n[gui]\nnav_order="0123"\n');before=corrupt.read_bytes()
+    corrupt=out/'corrupt.toml';corrupt.write_text('config_version=4\n[gui]\nnav_order="0123"\n'+worker_fixture);before=corrupt.read_bytes()
     log=out/'invalid-state.log';result=subprocess.run([str(exe),'--config',str(corrupt),'--diagnostics',str(log),'--frames','8','--no-nvml'],cwd=out,env=env,startupinfo=startup,timeout=30)
     assert result.returncode==0 and corrupt.read_bytes()==before and 'GUI preferences could not be loaded' in log.read_text(encoding='utf-8');cases['invalid-state-retained']=True
-    corrupt.write_text('config_version=4\n[gui]\nworkspace_layout="0"\n');before=corrupt.read_bytes()
+    corrupt.write_text('config_version=4\n[gui]\nworkspace_layout="0"\n'+worker_fixture);before=corrupt.read_bytes()
     result=subprocess.run([str(exe),'--config',str(corrupt),'--diagnostics',str(out/'invalid-layout.log'),'--frames','8','--no-nvml'],cwd=out,env=env,startupinfo=startup,timeout=30)
     assert result.returncode==0 and corrupt.read_bytes()==before;cases['invalid-layout-retained']=True
     # A persisted file is actually parsed again, not merely left on disk.

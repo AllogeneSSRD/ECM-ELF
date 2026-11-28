@@ -1,6 +1,7 @@
 """Actual skin-selector clicks, all seven moods, hot cache reload and persistence."""
 import argparse,ctypes as c,hashlib,json,os,re,shutil,subprocess,time,tomllib
 from pathlib import Path
+from portable_runtime import copy_tls_runtime
 from win32_probe import window,close,user,capture,process_sample
 from renderer_probe import renderer_clean
 
@@ -84,6 +85,7 @@ def main():
     assert saved.pop('gui')['pet_skin']=='hi_love_elf' and saved==business
     # A missing optional skin reports the exact asset and disables only the pet.
     missing=out/'missing-skin';missing.mkdir();shutil.copy2(exe,missing/exe.name);missing_log=out/'missing-skin.log'
+    copy_tls_runtime(exe.parent, missing)
     missing_cfg=out/'missing.toml';missing_cfg.write_text('config_version=4\n',encoding='utf-8')
     proc=subprocess.Popen([str(missing/exe.name),'--config',str(missing_cfg),'--diagnostics',str(missing_log),'--pet','--pet-skin','miss_pink_elf','--frames','12','--no-nvml'],cwd=out,startupinfo=startup)
     hwnd=window(proc.pid,'ecm_gui_v2');user.ShowWindow(hwnd,4)

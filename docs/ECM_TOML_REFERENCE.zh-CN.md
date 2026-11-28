@@ -2386,7 +2386,7 @@ web_autostart = false
 
 类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `不支持` · 级别 `高级`。
 
-载入工作流后自动启动 Worker 网页服务，访问时需要令牌。
+载入工作流后自动启动 Worker 网页服务。能够连接的设备均可查看进度，操作需要令牌。
 
 ### web_bind
 
@@ -2398,6 +2398,16 @@ web_bind = "0.0.0.0"
 
 Worker 网页服务监听的 IP。0.0.0.0 监听所有 IPv4 接口；127.0.0.1 仅允许本机连接。
 
+### web_https
+
+```toml
+web_https = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+使用配置的证书和私钥启用 Worker HTTPS。默认 HTTP 模式明文传输控制请求和会话，适用于可信网络。
+
 ### web_port
 
 ```toml
@@ -2408,6 +2418,26 @@ web_port = 32500
 
 Worker 网页服务的 TCP 端口。
 
+### web_tls_cert
+
+```toml
+web_tls_cert = "worker-web.crt"
+```
+
+类型 `string` · 范围 `<PEM file>` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+Worker HTTPS 的 PEM 证书链。相对路径按工作流 TOML 所在目录解析，证书须匹配浏览器访问的地址。
+
+### web_tls_key
+
+```toml
+web_tls_key = "worker-web.key"
+```
+
+类型 `string` · 范围 `<PEM file>` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+Worker HTTPS 对应的未加密 PEM 私钥。相对路径按工作流 TOML 所在目录解析。
+
 ### web_token
 
 ```toml
@@ -2416,7 +2446,7 @@ web_token = ""
 
 类型 `string` · 范围 `<6..128 ASCII letters, digits, hyphens or underscores>` · Worker 覆盖 `不支持` · 级别 `高级`。
 
-Worker 网页访问令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来替换。
+Worker 网页操作令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来替换。
 
 ### window
 

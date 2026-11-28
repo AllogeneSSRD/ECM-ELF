@@ -4,6 +4,7 @@ Uses the audit pointer transport, real DX11 frames and isolated workflow files.
 """
 import argparse,ctypes as c,hashlib,json,re,subprocess,time,tomllib,os,shutil
 from pathlib import Path
+from portable_runtime import copy_tls_runtime
 from win32_probe import window,close,capture,user
 from renderer_probe import renderer_clean
 
@@ -32,6 +33,7 @@ def main():
     a=p.parse_args();exe=a.exe.resolve();gp=a.gp.resolve();out=a.out.resolve();out.mkdir();cases=[]
     if a.gp_only:
         portable=out/'bin';portable.mkdir();shutil.copy2(exe,portable/exe.name);shutil.copytree(exe.parent/'localization/v2',portable/'localization/v2');exe=portable/exe.name
+        copy_tls_runtime(a.exe.resolve().parent, portable)
         assert not (portable/'ecm_group_order_ui.exe').exists() and not (portable/'gmp-10.dll').exists()
     user.SetThreadDpiAwarenessContext.argtypes=[c.c_void_p];user.SetThreadDpiAwarenessContext.restype=c.c_void_p;user.SetThreadDpiAwarenessContext(c.c_void_p(-4))
     for language,font in [('en',15),('zh',15),('zh',24)]:

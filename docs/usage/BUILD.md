@@ -90,6 +90,8 @@ bash tools/build/build_release_linux.sh --skip-build --skip-package
 
 GUI v2 使用独立入口`tools/build/build_gui_v2.bat`，默认生成`build_gui_v2_local`。常规目标包含群阶分析助手及匹配的GMP DLL，无需CUDA；本机候选继续使用本地Zen3/BMI2依赖，未声明通用x64发布资格。`tools/build/package_gui_v2.ps1`是独立GUI候选打包入口，会附带对应GMP源码/许可；与下文计算worker的release策略分开，详见[GUI v2](GUI_V2.md#构建与启动)。
 
+Worker HTTPS 服务链接 vcpkg 的 x64-windows OpenSSL 3。通过 `-OpenSslRoot` 指定安装前缀，本机构建默认使用 `D:/code/vcpkg/installed/x64-windows`。输出和独立 GUI 包带有两个 OpenSSL DLL 及许可。完整发布包的 GUI 和 OpenCL 组件共用同一套 OpenSSL 运行库，打包时核对摘要。各工作流的证书和私钥由部署者配置。 [Worker 网页服务](GUI_V2.md#worker-网页服务)
+
 Stage1 本机、开发与发布构建使用完整位宽和曲线族、通用 Montgomery、TPB128 及分档寄存器策略，并默认编译 PARAM0 PRAC 和 resident ladder。直接调用 CMake 时 `ECM_CUDA_ENABLE_PRAC` 也默认为 ON。本机及开发可通过 `-EnablePrac:$false` 省去两者，`-Tiers` 可限制容器档位。运行时默认使用 ladder，可在 TOML 中为 PARAM0 启用 PRAC。见 [Stage1 设置](STAGE1.md#cuda-cgbn-montgomery-param0)。
 
 PRAC 的标准实例按受支持的 PARAM0 容器位宽与 TPI 生成，每档编译域导入、域导出、resident ladder 和 PRAC 等模式。搜索级别只改变主机生成的链计划，切片深度只改变这些内核的提交方式。Stage1 默认 local 在固定目录内切换 PRAC。普通 PARAM0/2/3 和 Edwards 的编译命令与依赖保持一致，经正常预检可直接复用。开启时编译缺失或失效的 PRAC 模块并链接，关闭时链接提示实现。实验变体的裁剪方案见 [PRAC 构建拆分计划](../development/GPU_STAGE1_PRAC_BUILD_DRAFT.md)。

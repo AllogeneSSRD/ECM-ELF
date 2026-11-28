@@ -1,12 +1,14 @@
 """Portable workflow discovery and worker dispatch without capability probes; no ECM work."""
 import argparse,json,os,shutil,subprocess,time
 from pathlib import Path
+from portable_runtime import copy_tls_runtime
 
 def main():
     p=argparse.ArgumentParser()
     for name in ['exe','worker','out']:p.add_argument('--'+name,type=Path,required=True)
     a=p.parse_args();out=a.out.resolve();out.mkdir();worker=a.worker.resolve()
     portable=out/'portable-中文';portable.mkdir();exe=portable/'ecm_gui_v2.exe';shutil.copy2(a.exe.resolve(),exe)
+    copy_tls_runtime(a.exe.resolve().parent, portable)
     cwd=out/'unrelated-cwd';cwd.mkdir();(cwd/'ecm.toml').write_text('config_version=4\n[shared]\nworker_count=7\n[worker.1]\nautostart=false\n')
     missing=out/'missing-worker.exe'
     probe=out/'unexpected-probe.txt';os.environ['ECM_TEST_PROTOCOL_PROBE']=str(probe)

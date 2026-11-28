@@ -15,3 +15,19 @@ Edge 验证了详情分行、曲线图、监听开关、主题偏好和窄屏布
 ## 局域网访问诊断
 
 隔离 DX11 测试显示，监听 `0.0.0.0` 时回环和 WLAN 地址均返回 HTTP 200，直接连接通配地址在 Windows 报 10049。生产目录未监听 32500，启动日志显示 `web.invalid_token`。现有令牌符合字符集，长度低于旧下限。手动令牌下限调整为 6，空令牌仍生成 64 字符随机值。设置页按活动网卡显示可点击、可复制的 IPv4 地址，并把带网关的接口排在前面。
+
+### HTTPS 与操作会话
+
+监听层用 OpenSSL 提供 TLS，证书未就绪时关闭服务。HTTP 路由层公开 Worker 快照，固定令牌只用于登录。会话层在服务端维护随机 ID、空闲与最长有效期以及登录失败限流。浏览器使用 `Secure`、`HttpOnly`、`SameSite=Strict` 的 Cookie，控制请求需要匹配当前 HTTPS 来源并带操作请求头。主线程继续通过有界队列复用桌面 Worker 控制器。接口和会话互相独立，公开轮询不会延长会话。
+
+独立包附 OpenSSL DLL 和许可。完整发布包核对 GUI 与 OpenCL 使用相同文件，再复用同一份运行库。证书、私钥和工作流令牌由使用者管理。 [GUI v2 使用说明](../usage/GUI_V2.md#worker-网页服务)
+
+原生回归使用临时证书验证握手、拒绝明文、匿名快照、跨站操作拒绝、授权后的启停与检查点保存，以及退出、会话超时、重新载入和令牌轮换。独立 Edge 配置验证了点按控制后登录、刷新保留授权和退出后重新提示。发布布局测试覆盖 GUI 与 OpenCL 的 OpenSSL 负载不一致。原生测试记录在 `data/experiments/gui_worker_web_https_app/`。
+
+### 家庭局域网 HTTP 控制
+
+网页服务启用后默认使用 HTTP。`web_https` 选择同一端口的监听协议。明文 TCP 和 TLS 共用 HTTP 路由、会话生命周期及 Worker 命令队列。两种协议使用独立 Cookie 名，HTTP Cookie 的路径限定为 API，HTTPS Cookie 使用 `Secure` 和 `__Host-`。两种 Cookie 均使用 `HttpOnly` 和 `SameSite=Strict`。重新载入工作流时清除旧会话。HTTPS 证书失败时停止监听。
+
+隔离 Edge 分别通过 WLAN 地址的 HTTP 和回环地址的 HTTPS 验证了匿名进度、点按后登录、刷新后继续操作及退出。HTTP 测试通过浏览器的 Cookie 检查确认了路径、`HttpOnly` 和 `SameSite`。
+
+原生用例验证了默认 HTTP 在没有证书的工作流中启动、拒绝错误来源、执行安全停止并保留检查点，以及在同一端口切换协议后旧会话失效。记录位于 `data/experiments/gui_worker_web_http_app_verified/`。

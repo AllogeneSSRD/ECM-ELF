@@ -309,7 +309,7 @@ private:
     bool save_worker_web_token(std::string& token,std::string& error);
     void tick_worker_web(unsigned long long now);
     WorkerWeb worker_web_;
-    std::string worker_web_url_,worker_web_error_,worker_web_bind_;
+    std::string worker_web_url_,worker_web_error_,worker_web_bind_,worker_web_scheme_;
     int worker_web_port_=0;
     std::vector<WorkerWeb::LanAddress> worker_web_lan_;
     unsigned long long worker_web_next_lan_scan_=0;

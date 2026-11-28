@@ -543,6 +543,9 @@ struct GuiValues {
     std::string web_bind="0.0.0.0";
     int web_port=32500;
     std::string web_token="";
+    bool web_https=false;
+    std::string web_tls_cert="worker-web.crt";
+    std::string web_tls_key="worker-web.key";
     std::string results_last_copy_utc="";
     int NumWorkers=1;
     std::string exe="";
@@ -570,6 +573,9 @@ inline const Binding<GuiValues> gui_bindings[]={
     {"web_bind",[](GuiValues&c,const std::string&v){c.web_bind=v;},[](GuiValues&c,const GuiValues&v){c.web_bind=v.web_bind;}},
     {"web_port",[](GuiValues&c,const std::string&v){c.web_port=static_cast<int>(bounded_integer(v,"web_port",1,65535));},[](GuiValues&c,const GuiValues&v){c.web_port=v.web_port;}},
     {"web_token",[](GuiValues&c,const std::string&v){c.web_token=v;},[](GuiValues&c,const GuiValues&v){c.web_token=v.web_token;}},
+    {"web_https",[](GuiValues&c,const std::string&v){c.web_https=boolean(v,"web_https");},[](GuiValues&c,const GuiValues&v){c.web_https=v.web_https;}},
+    {"web_tls_cert",[](GuiValues&c,const std::string&v){c.web_tls_cert=v;},[](GuiValues&c,const GuiValues&v){c.web_tls_cert=v.web_tls_cert;}},
+    {"web_tls_key",[](GuiValues&c,const std::string&v){c.web_tls_key=v;},[](GuiValues&c,const GuiValues&v){c.web_tls_key=v.web_tls_key;}},
     {"results_last_copy_utc",[](GuiValues&c,const std::string&v){c.results_last_copy_utc=v;},[](GuiValues&c,const GuiValues&v){c.results_last_copy_utc=v.results_last_copy_utc;}},
     {"NumWorkers",[](GuiValues&c,const std::string&v){c.NumWorkers=gui_integer(v,1,1,64);},[](GuiValues&c,const GuiValues&v){c.NumWorkers=v.NumWorkers;}},
     {"exe",[](GuiValues&c,const std::string&v){c.exe=v;},[](GuiValues&c,const GuiValues&v){c.exe=v.exe;}},

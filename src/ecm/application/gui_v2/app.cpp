@@ -219,9 +219,13 @@ void App::configure_worker_web(){
     if(worker_web_error_.empty()&&!WorkerWeb::valid_token(token))
         worker_web_error_=ui::text("web.invalid_token",state.ui_language=="zh");
     if(worker_web_error_.empty()){
-        const bool reuse=worker_web_.running()&&bind==worker_web_bind_&&settings.web_port==worker_web_port_;
-        if(reuse)worker_web_.reset_session(token);
-        else worker_web_.start(bind,settings.web_port,token,worker_web_error_);
+        std::optional<WorkerWeb::TlsFiles> tls;
+        if(settings.web_https){
+            const auto directory=std::filesystem::u8path(config_path).parent_path();
+            tls=WorkerWeb::TlsFiles{(directory/std::filesystem::u8path(settings.web_tls_cert)).u8string(),
+                (directory/std::filesystem::u8path(settings.web_tls_key)).u8string()};
+        }
+        worker_web_.configure(bind,settings.web_port,token,tls,worker_web_error_);
     }
     if(!worker_web_error_.empty()){
         worker_web_.stop();
@@ -230,8 +234,9 @@ void App::configure_worker_web(){
     worker_web_bind_=bind;worker_web_port_=settings.web_port;
     const std::string host=bind=="0.0.0.0"?"127.0.0.1":bind=="::"?"[::1]":
         bind.find(':')!=bind.npos?"["+bind+"]":bind;
-    worker_web_url_="http://"+host+":"+std::to_string(settings.web_port)+"/";
-    trace("Worker web listening on "+bind+" port "+std::to_string(settings.web_port));
+    worker_web_scheme_=settings.web_https?"https://":"http://";
+    worker_web_url_=worker_web_scheme_+host+":"+std::to_string(settings.web_port)+"/";
+    trace("Worker web listening on "+bind+" port "+std::to_string(settings.web_port)+" ("+worker_web_url_+")");
 }
 
 void App::tick_worker_web(unsigned long long now){

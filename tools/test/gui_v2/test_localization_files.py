@@ -1,6 +1,7 @@
 """Discover, select, validate and persist actual external XML filenames."""
 import argparse,ctypes as c,hashlib,json,re,shutil,subprocess,time,tomllib
 from pathlib import Path
+from portable_runtime import copy_tls_runtime
 from win32_probe import window,close,capture,user
 from language_probe import select_language
 from renderer_probe import renderer_clean
@@ -10,6 +11,7 @@ def main():
     for name in ['exe','out']:p.add_argument('--'+name,type=Path,required=True)
     a=p.parse_args();source=a.exe.resolve();out=a.out.resolve();out.mkdir()
     runtime=out/'runtime-中文';runtime.mkdir();exe=runtime/source.name;shutil.copy2(source,exe)
+    copy_tls_runtime(source.parent, runtime)
     shutil.copytree(source.parent/'localization',runtime/'localization');loc=runtime/'localization/v2'
     cfg=out/'ecm.toml';cfg.write_text('[gui]\nNumWorkers=1\n[workers.1]\nautostart=0\n');before=cfg.read_bytes()
     state=out/'ui.toml';state.write_text('[ui]\nlanguage="en"\nscale=1\npage=0\nlogs=false\ninspector=false\n')

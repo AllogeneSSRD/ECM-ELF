@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from portable_runtime import copy_tls_runtime
 
 
 def main():
@@ -19,6 +20,7 @@ def main():
     portable.mkdir()
     exe = portable / 'ecm_gui_v2.exe'
     shutil.copy2(source, exe)
+    copy_tls_runtime(source.parent, portable)
     for name in ('gmp-10.dll', 'libpari.dll'):
         shutil.copy2(source.parent / name, portable / name)
     shutil.copytree(source.parent / 'pari-data', portable / 'pari-data')
@@ -29,6 +31,7 @@ def main():
     gp_only = out / 'gp-only'
     gp_only.mkdir()
     shutil.copy2(source, gp_only / exe.name)
+    copy_tls_runtime(source.parent, gp_only)
     version = subprocess.run([gp_only / exe.name, '--version'], env=env, capture_output=True, timeout=10)
     assert version.returncode == 0 and b'ECM-ELF GUI v2' in version.stdout, version.stderr
     cases = [('small', '1009', '26', '996', '249'),
