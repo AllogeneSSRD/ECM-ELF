@@ -15,6 +15,12 @@ RTX 4070 Ti，驱动 610.88，PRPLL `7b41a4f`（SHA-256 前缀 `9b54e8e9e877`）
 
 B1=8192 的端到端验证每 576 位检查并写一份约 2.5 MB 的存档，其墙钟吞吐适合衡量该短任务的交接流程。长任务的稳态基准使用本节数据。[第 1 轮](../../data/experiments/pm1_crt_followup/prpll-4070ti-long-r1/measure.json) · [第 2 轮](../../data/experiments/pm1_crt_followup/prpll-4070ti-long-r2/measure.json)
 
+### 纯整数与混合路线对照
+
+同一 RTX 4070 Ti、M20000003、B1=3,000,000 和单 worker，按稳态脚本检查后安全停止。0.78.1 的 Goldilocks 与类型 12 分别为 5,320 和 4,483 iter/s，两者在 k=262145 的断点余数相同。PRPLL `7b41a4f` 的纯整数 `1:256:4:256:202`（512K）为 14,535 iter/s，混合 `4:256:3:256:202`（384K）为 15,112 iter/s。两条 PRPLL 路线在 k=216226 和 k=432451 的断点余数均逐字节一致。0.78.1 二进制 SHA-256 前缀 `96349589dcf1`。四个进程的活跃功耗分别约为 168.8、155.9、197.6 和 178.5 W，以 500 ms 采样并筛选利用率至少 80% 的数据。[计划、样本与断点](../../data/experiments/pm1_paths_0781/comparison.json)
+
+393,216 点类型 12 的独立 Graph4 探针以同一个二进制交替测量五轮。对 Goldilocks 频谱、M61 输入、M61 输出和 digit 表分别设置持久 L2 窗口，各组中位数为 220.6–221.1 µs/iter。关闭窗口为 220.6 µs/iter，余数均相同。PRPLL `3161` 的长进位仅作诊断，两个检查点间约 3,138 iter/s，达到设定时限后安全停止。该开关改变部分变换状态与 Graph 路径。[L2 对照](../../data/experiments/pm1_paths_0781/l2/measure/measure.json) · [长进位诊断](../../data/experiments/pm1_paths_0781/pure-3161-long-carry/prpll-gpu0-zbd9g87o/diagnostic.json)
+
 ### 稳态测试入口
 
 `tools/bench/bench_pm1_steady.py` 默认从头运行 M20000003、B1=3,000,000 的单 worker。它按进度日志到达的单调时钟计算各区间吞吐。默认等待首个非零进度后 10 秒，取至少三个连续区间，按需增加区间数，直到总时长达到 15 秒，区间吞吐极差不超过中位数的 8%。稳定后，ECM 使用 worker 停止句柄，PRPLL 使用其原生 `stop` 文件。脚本等待正常保存，核对停止点位于采样窗口之后并通过保存点 CRC，输出 `measure.json`、日志及 GPU 遥测。该口径计入采样期间正常发生的校验和保存，采样窗口在停机请求前结束。

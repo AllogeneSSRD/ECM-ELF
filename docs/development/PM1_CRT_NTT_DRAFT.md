@@ -34,3 +34,12 @@ python tools/test/test_pm1_crt_square.py --exe data/experiments/pm1_crt_probe/pm
 ## 类型 12 接入
 
 类型 12 已进入 CUDA P−1 Stage1。原平方探针和生产共用两路变换、CRT 与进位。生产路径加入通用模乘并复用 Gerbicz、检查点和 Prime95 交接。20M 位测试同时修正了 1000 万位以上的 Prime95 文件名。当前布局和双卡实测已纳入正式文档。[架构](../architecture/NTT.md#p1-的-goldilocks--m61-crt) · [结果](../performance/STAGE1_MERSENNE_NTT.md#20m-位-p1-类型-12-端到端对照)
+
+## 20M 位精确整数候选
+
+同机稳态下，PRPLL 的纯整数 M31+M61 已达到 14,535 iter/s，适合作为融合架构的基准。继续验证两种保守系数界成立的形状。
+
+- 589,824 点以 PFA9 组合 9 和 65,536。M20000003 的最大 digit 34 位，系数上界约 88.17 bit，M31·M61 约为 92 bit。沿用该保守界的指数上限为 20,643,840。已验证两个域的根、权值和小样本整数结果。
+- 524,288 点的最大 digit 为 39 位，系数上界接近 98 bit。M19 补足 M31·M61 的范围，三个模数的乘积约为 111 bit。已验证 M19 二次扩域的根及 base-field 权值。
+
+候选的 GPU 首轮验收为同一卡上的规范余数、平方乘 3 和连续闭环耗时。先比较完整算子，再决定生产运行和调优入口的接入方式。[模数、根与 CPU 对拍](../../data/experiments/pm1_paths_0781/field-candidates.json)
