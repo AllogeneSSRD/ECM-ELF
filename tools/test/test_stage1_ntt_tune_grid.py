@@ -56,7 +56,7 @@ def main():
                 assert re.fullmatch(prefix + r"=+", lines[i+1]), name
             if "stage1_ntt_round:" in line or "stage1_ntt_pfa_scan:" in line or "stage1_ntt_graph_scan:" in line or "stage1_ntt_find:" in line:
                 first_measurement = True
-            header = prefix + "length max_exp ntt_shape batch iter/s graph_steps dataflow actual/target steps/group steps/block"
+            header = prefix + "length max_exp ntt_shape batch iter/s graph_steps pipeline actual/target steps/group steps/block"
             layers = r"(?:[r\d+]+|3x\([\d+]+\))"
             measurement = prefix + rf"\d+ \d+ [01]:\d+:{layers}:{layers}:[0-3] \d+c "
             if re.fullmatch(header, line):
@@ -306,11 +306,10 @@ def main():
         assert set(re.findall(r" 2560 \d+ 1:\S+:([0-3]) \d+c ", before)) == {"2"}
         scan = log[offsets[2]:offsets[3]]
         batch = re.search(r"batch=(\d+)", scan)[1]
-        measured = re.findall(r" 2560 \d+ 1:\S+:([0-3]) (\d+)c \d+ iter/s \d+ (\d+) ", scan)
+        measured = re.findall(r" 2560 \d+ 1:\S+:([0-3]) (\d+)c \d+ iter/s \d+ (\S+) ", scan)
         assert {layout for layout, _, _ in measured} >= {"0", "1"}
         assert {b for _, b, _ in measured} == {batch}
-        inverse_fusion = 1 << 24
-        assert sum(bool(int(flow) & inverse_fusion) for _, _, flow in measured) == 1, scan
+        assert sum("inverse+deweight" in pipeline.split(",") for _, _, pipeline in measured) == 1, scan
         assert f"batch={batch} " in log[offsets[3]:offsets[4]]
         assert re.search(r"measured=[1-9]\d* reused=0 ", log)
 
@@ -454,7 +453,8 @@ def main():
     assert "stage1_ntt_graph_scan:" not in cold
     compact = rows()
     def aligned_report(log):
-        pattern = r"(Single|Max|Best|95%) +(\d+) +(\d+) +(\S+) +(\d+)c +(\d+) iter/s graph_steps=\d+ dataflow=\d+"
+        assert "dataflow=" not in log
+        pattern = r"(Single|Max|Best|95%) +(\d+) +(\d+) +(\S+) +(\d+)c +(\d+) iter/s graph_steps=\d+ pipeline=\S+"
         matches = list(re.finditer(pattern, log))
         assert [m[1] for m in matches] == ["Single", "Max", "Best", "95%"]
         columns = {(m.end(2)-m.start(), m.end(3)-m.start(), m.start(4)-m.start(),
@@ -680,7 +680,7 @@ def main():
         log = run(f"short_blocks_{curve}", ["--param", curve, "-tune",
             "ntt,length=4096,batch=32,time=0.01" + spec, "128"],
             settings="ntt_profile = 1\nntt_window_bits = 64")
-        samples = re.findall(r" iter/s 64 (\d+) (\d+\.\d{3})/1 ms (\d+) (\d+)$", log, re.M)
+        samples = re.findall(r" iter/s 64 (\S+) (\d+\.\d{3})/1 ms (\d+) (\d+)$", log, re.M)
         assert len(samples) == 2
         for _, actual, steps, block in samples:
             assert float(actual) > 0 and 0 < int(block) < 64 and int(steps) % int(block) == 0
@@ -711,7 +711,7 @@ def main():
                        log, re.S)
     assert len(scans) == len(winners) and {int(w) for w, _, _ in scans} == winners
     for _, batch, section in scans:
-        measured_graphs = re.findall(r" (\d+)c \d+ iter/s (\d+) \d+ ", section)
+        measured_graphs = re.findall(r" (\d+)c \d+ iter/s (\d+) \S+ ", section)
         assert set(measured_graphs) == {(batch, graph) for graph in ("4", "8", "32", "64")}
     for w, cap in caps.items():
         candidate = [r for r in samples if r["naf_window"] == w]

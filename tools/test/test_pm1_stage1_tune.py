@@ -36,6 +36,7 @@ def check(exe, root, device):
     spec = "pm1,ntt,length=2,batch=1-2,time=0.02,repeat=1:2,find=95"
     cold = run("cold", "-tune", spec)
     assert "\x1b[" not in cold
+    assert "graph_steps pipeline actual/target" in cold and "dataflow" not in cold
     assert "phase=coarse" in cold and "phase=fine" in cold
     assert cold.index("phase=graph") < cold.index("pm1_stage1_graph:") < cold.index("phase=fine")
     assert cold.count("phase=graph") == 1
@@ -59,15 +60,18 @@ def check(exe, root, device):
     for r in records:
         expected = 1000 * r["batch"] * r["timed_steps"] / r["median_ms"]
         assert math.isclose(r["iter_per_s"], expected, rel_tol=1e-9)
-    hot = run("hot", "-tune", spec)
+    hot = run("hot", "--ntt-diagnostics", "-tune", spec)
     assert hot.count("pm1_stage1_round:") == 1 and "phase=recheck" in hot
+    assert re.search(r"steps/block dataflow\r?\n", hot)
+    assert re.search(r"\bBest\b[^\r\n]+pipeline=\S+ dataflow=\d+", hot)
     assert f"pm1_stage1_recheck: length=2 batch={best_batch} " in hot
     assert re.search(r"pm1_stage1_tune: .*measured=1 reused=[1-9]", hot)
     assert decisions(tomllib.loads(profile.read_text())["pm1"]["stage1"]["matrix"]) == decisions(original)
     forced = run("force", "-tune", spec + ",force")
     assert "phase=graph" in forced and "phase=fine" in forced
     pm1 = tomllib.loads(profile.read_text())["pm1"]
-    run("ecm", "-tune", "ntt,length=8,naf=2,batch=1,time=0.01,repeat=1:1", "--param", "e")
+    ecm = run("ecm", "--ntt-diagnostics", "-tune", "ntt,length=8,naf=2,batch=1,time=0.01,repeat=1:1", "--param", "e")
+    assert re.search(r"\bBest\b[^\r\n]+pipeline=\S+ dataflow=\d+", ecm)
     db = tomllib.loads(profile.read_text())
     assert "ntt" in db and db["pm1"] == pm1
     run("pm1_again", "-tune", "pm1,exp=37,batch=1,time=0.01,repeat=1:1,force")
@@ -102,6 +106,7 @@ def check(exe, root, device):
     queue.write_text("\n".join(lines) + "\nECMSTAGE2=1,2,127,-1,unread.save,200\nPminus1=1,2,53,-1,7,0\n")
     set_rates(70,100)
     log = run("mixed")
+    assert re.search(r"pm1_stage1_ntt:[^\r\n]+pipeline=\S+", log) and "dataflow=" not in log
     assert re.findall(r"pm1_stage1_batch: length=(\d+) batch=(\d+) available=(\d+)",log) == [
         ("2","2","2"), ("4","1","1"), ("2","2","2")], log
     assert f"k={k}/{exponent.bit_length()}" in log
@@ -132,8 +137,9 @@ def check(exe, root, device):
     run("radix3_tune", "-tune", "pm1,length=6144,batch=2,time=0.01,repeat=1:1")
     wide = [(148021,17), (154621,13)]
     queue.write_text("".join(f"Pminus1=1,2,{p},-1,{b1},0\n" for p,b1 in wide))
-    log = run("radix3_queue")
+    log = run("radix3_queue", "--ntt-diagnostics")
     assert "length=6144 batch=2 available=2" in log and "3x(" in log
+    assert re.search(r"pm1_stage1_ntt:[^\r\n]+pipeline=\S+ dataflow=\d+", log)
     for p,b1 in wide:
         assert saved_residue(root/"pm1"/f"M{p}-B1-{b1}",p,b1) == pow(3, 2*p*math.lcm(*range(1,b1+1)), 2**p-1)
     initial_config = cfg.read_text()

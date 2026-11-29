@@ -111,7 +111,7 @@ def main():
                           f'stage1_save_dir = "{work.as_posix()}"\n'
                           'exponent_cache_dir = "off"\ncheckpoint_interval_seconds = 0.01\n'
                           + handoff + extra, encoding="utf-8")
-        return work, [str(exe), "--config", str(config)]
+        return work, [str(exe), "--config", str(config), "--ntt-diagnostics"]
 
     def run(work, cmd, label="run", text=None, ok=True, env_override=None):
         process = subprocess.run(cmd, input=text, text=True, encoding="utf-8", errors="replace",
@@ -557,9 +557,11 @@ def main():
     print("PASS mixed-case algorithm, explicit plan, Graph, log mirror and 64-bit sigma", flush=True)
 
     work, cmd = fixture("direct", "1", "ntt_window_bits = 0\nntt_bits_per_word = 27\nntt_length = 1024\n")
+    cmd.remove("--ntt-diagnostics")
     call, data = direct(work, cmd, 4003, 32, 26, 2, "--gpu-algorithm", "2")
     log = run(work, call, text=data)
     assert "length=1024 bpw=27" in log and "graph_bits=0" in log
+    assert re.search(r"stage1_ntt_plan:[^\r\n]+pipeline=\S+", log) and "dataflow=" not in log
     expected = {s: stage1(s, 32, n)["x"] for s in (26, 27)}
     assert saved_points(work / "out.save", 4003, 32) == expected
     cgbn, cgbn_cmd = fixture("cgbn", '"CgBn"')

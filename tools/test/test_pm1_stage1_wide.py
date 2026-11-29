@@ -70,6 +70,8 @@ def check_resume(exe, root, device, p, length, tile):
     log = result.stdout.decode(errors="replace")
     assert result.returncode == 0 and f"k={k}/{bits}" in log, log
     assert f"pm1_stage1_ntt: length={length} " in log and f"shape=1:{tile}:" in log, log
+    if length == 1048576:
+        assert "pipeline=pack+outer,square+tiles,mul3+carry" in log and "dataflow=" not in log, log
     # The checkpoint is -2. Advance its suffix by independent integer arithmetic.
     suffix = exponent & ((1 << remaining) - 1)
     assert saved_residue(archive, p, 512) == (pow(3, suffix) << (1 << remaining)) % modulus

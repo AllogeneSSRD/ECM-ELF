@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stage1 NTT 配置评审</title>
+  <style>
+    :root { color-scheme: light; --paper: #f5f6f0; --ink: #203028; --accent: #245740;
+            --muted: #485b50; --edge: #c6d2c7; --panel: #fff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--paper);
+           font: 1rem/1.7 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+    main { max-width: 69rem; margin: 0 auto; padding: 3rem 1.5rem; }
+    header { max-width: 53rem; }
+    h1 { margin: 0 0 .6rem; font-size: clamp(2rem, 6vw, 3.3rem); line-height: 1.2; }
+    h2 { margin: 0 0 .7rem; line-height: 1.4; font-size: 1.45rem; }
+    p { margin: .55rem 0; }
+    section { margin-top: 2.1rem; }
+    header p, .details { color: var(--muted); }
+    a { color: var(--accent); text-underline-offset: .19em; }
+    code { font-family: Consolas, "SFMono-Regular", monospace; font-size: .94em; }
+    p code, li code { overflow-wrap: anywhere; }
+    pre { padding: .85rem 1rem; margin: .85rem 0; overflow: auto; color: #e7f2e9;
+          background: #20362b; border-radius: .42rem; font-size: .91rem; }
+    .flow { display: grid; margin: 1rem 0 0; padding: 0; list-style: none; gap: .68rem;
+            grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .flow li { padding: .75rem .88rem; background: var(--panel); border: 1px solid var(--edge);
+               border-top: .2rem solid var(--accent); border-radius: .42rem; }
+    .flow strong { color: var(--accent); }
+    .flow p { margin: .35rem 0 0; }
+    .options { display: grid; margin: 0; grid-template-columns: max-content 1fr; }
+    .options dt, .options dd { padding: .6rem .75rem; border-bottom: 1px solid var(--edge); margin: 0; }
+    .options dt { font-weight: 600; }
+    .steps { padding-left: 1.35rem; }
+    .steps li + li { margin-top: .55rem; }
+    @media (max-width: 50rem) { .flow { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 31rem) {
+      main { padding: 2rem 1rem; }
+      .flow, .options { grid-template-columns: 1fr; }
+      .options dt { border-bottom: 0; padding-bottom: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Stage1 NTT 配置评审</h1>
+      <p>将用户请求、候选筛选、实测缓存和执行计划分开。ECM 与 P−1 使用相同的字段名和单位，各自定义支持范围与调优目标。</p>
+    </header>
+
+    <section>
+      <h2>从配置到执行</h2>
+      <ol class="flow">
+        <li><strong>配置覆盖</strong><p>程序默认值 → Stage1 设置 → worker 覆盖 → 对应的命令行参数。保留最终值以及设置来源。</p></li>
+        <li><strong>约束候选</strong><p>按任务检查卷积、系数界、长度和设备能力，再应用显式布局与预算。固定 profile 补齐未显式指定的布局字段。</p></li>
+        <li><strong>调优选择</strong><p>按设备、任务和采样协议复用有效记录。在允许的候选中比较吞吐与批量目标。缺测时走相应的补测或回退路径。</p></li>
+        <li><strong>最终计划</strong><p>将有效布局、批量、Graph 和算术分派一起交给运行时。调优结果、日志和 GUI 从同一计划取值。</p></li>
+      </ol>
+      <p class="details">建议把这一顺序固化到公共选型入口。记录来源时区分计划怎么选、批量怎么选和内核参数从哪里来。</p>
+    </section>
+
+    <section>
+      <h2>哪些参数需要手动设置</h2>
+      <dl class="options">
+        <dt>资源预算</dt>
+        <dd>用 <code>ntt_memory_mib</code>、<code>ntt_max_batch</code> 和 <code>ntt_batch_target_percent</code>
+            表达显存与吞吐目标。<code>ntt_max_batch_pm1</code> 继承或覆盖当前 worker 的批量上限。</dd>
+        <dt>实验约束</dt>
+        <dd>用卷积、<code>ntt_length</code>、<code>ntt_bits_per_word</code> 固定比较范围。
+            点数、digit 位宽和 radix-2 融合层数分别计量。P−1 始终用加权卷积。</dd>
+        <dt>布局选择</dt>
+        <dd>默认自动。为 <code>ntt_profile</code> 的三个现有值增加可读别名，建议为
+            <code>auto</code>、<code>full-tile</code>、<code>split-tile</code>。
+            tile、outer、Graph、warp tail 属于高级覆盖。记录当前任务允许的有效值。</dd>
+        <dt>内核诊断</dt>
+        <dd>原始掩码留在调优记录和诊断输出。调试单个内核时由探针指定掩码。
+            默认报告用路径名展示主要融合，生产和调优共用同一套名称。</dd>
+      </dl>
+    </section>
+
+    <section>
+      <h2>日志和调优表</h2>
+      <p>0.77.3 先统一常规报告。<code>pipeline</code> 给出计划启用的主要融合路径，<code>--ntt-diagnostics</code> 展开数值掩码。以下为输出字段示意。</p>
+      <pre><code>pipeline=pack+outer,square+tiles,mul3+carry
+pipeline=pack+outer,square+tiles,mul3+carry dataflow=&lt;十进制掩码&gt;</code></pre>
+      <p>调优缓存继续区分工作负载、决策字段和测量结果。后续以实际长度、布局与内核方案、Graph、warp tail 和批量构成可比计划，并按任务、设备和适用范围索引。吞吐、显存和采样覆盖随测量保存。相同计划按现有规则择优合并，保留在速度或显存上有独立优势的候选。</p>
+      <p>下一步让常规调优每个长度集中发布 <code>Single</code>、<code>Max</code>、<code>Best</code> 和达标最小批量，并附已测、复用与跳过计数。候选逐条结果、缓存匹配失败原因和内核分派细节进入诊断层。</p>
+    </section>
+
+    <section>
+      <h2>迁移顺序</h2>
+      <ol class="steps">
+        <li>先核对现有配置的覆盖来源与实际值。用同一候选约束连接生产和调优，同时保留 ECM 与 P−1 各自的选批行为。</li>
+        <li>再增加 profile 别名和分层的调优报告。验证旧配置与等价的新写法在同设备上选出相同长度、布局、Graph 和批量。</li>
+        <li>最后评估文件中能显式命名的布局与内核方案。只有旧记录可还原出相同执行计划时才复用测量。先验证格式 18/19、旧 P−1 Graph 回退、混合 radix 和恢复时的选型，再决定新格式。</li>
+      </ol>
+      <p><a href="../usage/TUNE.md">调优用法与输出</a> ·
+         <a href="../../config/ecm_options.json">配置定义</a> ·
+         <a href="../../src/ecm/stage1/cuda/ntt/tune.cpp">选型与缓存</a> ·
+         <a href="../../src/ecm/stage1/cuda/ntt/ladder.cu">最终内核分派</a></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -2,6 +2,8 @@
 
 CUDA Stage1 和 Stage2 共用 Goldilocks 域算术、根表与正逆变换调度。Stage1 在完整梅森模数上计算单个点坐标的乘积，Stage2 使用 Kronecker 槽计算多项式乘积并逐系数归约。
 
+Stage1 的计划日志用 `pipeline` 标出主要融合路径。需要核对下文的分派位时，加上 `--ntt-diagnostics` 输出 `stage1_ntt_plan` 和 `pm1_stage1_ntt` 的实际 `dataflow`。 [调优与计划输出](../usage/TUNE.md#ntt-形状编码)
+
 ## CUDA 共用变换与调用边界
 
 两阶段的基础 NTT 库位于 `src/ecm/cuda/ntt/`。`FuseCtx` 及其执行器负责根表、二次幂 tile、外层 radix 和 DIF／DIT 调度。Stage1 阶梯的融合乘加与 Stage2 的频域乘积可以各自装入数据，再进入同一个 tile。4,096 点逆向 tile 的前六层在 warp 内完成，末三组 radix-4 由共用例程执行，最后一组直接写入全局输出。Stage1 的字典乘积和固定宽逆变换，以及 Stage2 的通用逆变换和双轴逆向行都调用该例程。Stage2 普通逆向 tile 在装入共享内存前完成点乘和归一化，减少一次块同步。[运行时](../../src/ecm/cuda/ntt/runtime.cpp) · [共享 tile](../../src/ecm/cuda/ntt/device/tile_pass.cuh) · [Stage1 融合乘积](../../src/ecm/stage1/cuda/ntt/ladder.cu) · [Stage2 双轴变换](../../src/ecm/stage2/cuda/device/two_axis.cu)

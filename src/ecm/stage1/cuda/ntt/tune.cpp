@@ -112,12 +112,13 @@ ecm_stage1::NttPfaCode pfa_code(const Plan& plan) {
     return plan.dataflow & PfaRadix5 ? Code::Direct : Code::None;
 }
 
-void print_measurement(const Measurement& m, unsigned target, const char* batch_unit="c") {
+void print_measurement(const Measurement& m, unsigned target, bool diagnostics, const char* batch_unit="c") {
     const auto& p = m.plan;
     const auto shape = tune_shape_descriptor(p);
-    ecm_ts_fprintf(stdout, "%u %u %s %u%s %.0f iter/s %u %u %.3f/%u ms %u %u\n",
-        p.length, p.max_exp, shape.c_str(), m.batch, batch_unit, m.throughput()*m.steps, p.window, p.dataflow,
-        m.group_ms(), target, m.steps, m.steps / m.blocks);
+    ecm_ts_fprintf(stdout, "%u %u %s %u%s %.0f iter/s %u %s %.3f/%u ms %u %u%s\n",
+        p.length, p.max_exp, shape.c_str(), m.batch, batch_unit, m.throughput()*m.steps, p.window,
+        ntt_pipeline(p).c_str(), m.group_ms(), target, m.steps, m.steps / m.blocks,
+        ntt_dataflow_suffix(p,diagnostics).c_str());
 }
 
 Stage1NttOptions fixed_plan(Stage1NttOptions o, const Plan& plan) {
@@ -774,8 +775,9 @@ struct Score {
 
 enum BatchRole : unsigned { Single = 1, Capacity = 2, Fastest = 4, Economical = 8 };
 
-void table_header() {
-    ecm_ts_fprintf(stdout,"length max_exp ntt_shape batch iter/s graph_steps dataflow actual/target steps/group steps/block\n");
+void table_header(bool diagnostics) {
+    ecm_ts_fprintf(stdout,"length max_exp ntt_shape batch iter/s graph_steps pipeline actual/target steps/group steps/block%s\n",
+                   diagnostics ? " dataflow" : "");
 }
 
 void round_header(unsigned p, unsigned window, const char* phase) {
@@ -790,8 +792,9 @@ std::string throughput_change(double current, double previous) {
     return change;
 }
 
-void report_batch_rows(const std::map<BatchRole,Score>& scores, unsigned percent, const char* batch_unit) {
-    std::vector<std::array<std::string,8>> rows;
+void report_batch_rows(const std::map<BatchRole,Score>& scores, unsigned percent, const char* batch_unit,
+                       bool diagnostics) {
+    std::vector<std::array<std::string,9>> rows;
     std::array<int,6> widths{};
     const auto target_label = std::to_string(percent) + "%";
     for (const auto& [role,label] : {std::pair{Single,"Single"}, {Capacity,"Max"},
@@ -803,17 +806,19 @@ void report_batch_rows(const std::map<BatchRole,Score>& scores, unsigned percent
         rate << std::fixed << std::setprecision(0) << s.rate;
         rows.push_back({label,std::to_string(s.plan.length),std::to_string(s.plan.max_exp),
                         tune_shape_descriptor(s.plan),std::to_string(s.batch)+batch_unit,rate.str(),
-                        std::to_string(s.plan.window),std::to_string(s.plan.dataflow)});
+                        std::to_string(s.plan.window),ntt_pipeline(s.plan),ntt_dataflow_suffix(s.plan,diagnostics)});
         for (size_t i=0; i<widths.size(); ++i)
             widths[i] = std::max(widths[i],int(rows.back()[i].size()));
     }
     for (const auto& row : rows)
-        ecm_log_accent(EcmLogAccent::BatchResult,"%-*s %*s %*s %-*s %*s %*s iter/s graph_steps=%s dataflow=%s\n",
+        ecm_log_accent(EcmLogAccent::BatchResult,"%-*s %*s %*s %-*s %*s %*s iter/s graph_steps=%s pipeline=%s%s\n",
             widths[0],row[0].c_str(),widths[1],row[1].c_str(),widths[2],row[2].c_str(),
-            widths[3],row[3].c_str(),widths[4],row[4].c_str(),widths[5],row[5].c_str(),row[6].c_str(),row[7].c_str());
+            widths[3],row[3].c_str(),widths[4],row[4].c_str(),widths[5],row[5].c_str(),
+            row[6].c_str(),row[7].c_str(),row[8].c_str());
 }
 
-void report_batches(const std::map<BatchRole,Score>& scores, const Score& old95, const Score& measured95, unsigned p, unsigned w, unsigned percent = 95) {
+void report_batches(const std::map<BatchRole,Score>& scores, const Score& old95, const Score& measured95,
+                    unsigned p, unsigned w, bool diagnostics, unsigned percent = 95) {
     if (old95.rate > 0 && measured95.rate > 0) {
         const auto& published = scores.at(Economical);
         const bool changed = published.batch != old95.batch || published.rate != old95.rate;
@@ -824,7 +829,7 @@ void report_batches(const std::map<BatchRole,Score>& scores, const Score& old95,
                        measured95.batch,measured95.rate,old95.batch,old95.rate,
                        throughput_change(measured95.rate,old95.rate).c_str(),changed ? "updated" : "kept");
     }
-    report_batch_rows(scores,percent,"c");
+    report_batch_rows(scores,percent,"c",diagnostics);
 }
 
 enum class SamplePhase : unsigned { Coarse = 1, Fine = 2 };
@@ -1184,8 +1189,9 @@ public:
                 }
                 if (previous && best.rate && hits_.insert(selected).second)
                     ecm_ts_fprintf(stdout,"stage1_ntt_reuse: length=%u batch=%u ntt_shape=%s "
-                        "graph_steps=%u dataflow=%u target_ms=%u iter_per_s=%.0f\n",plan.length,batch,
-                        tune_shape_descriptor(plan).c_str(),plan.window,plan.dataflow,target,best.rate);
+                        "graph_steps=%u pipeline=%s target_ms=%u iter_per_s=%.0f%s\n",plan.length,batch,
+                        tune_shape_descriptor(plan).c_str(),plan.window,ntt_pipeline(plan).c_str(),target,best.rate,
+                        ntt_dataflow_suffix(plan,request_.options.execution.ntt_diagnostics).c_str());
                 return best;
             };
             if (!remeasurement && !fresh) {
@@ -1225,11 +1231,12 @@ public:
             if (remeasurement) *remeasurement = std::move(row);
             else pending_.push_back(std::move(row));
             ++measured;
+            const bool diagnostics = request_.options.execution.ntt_diagnostics;
             if (header_pending) {
-                table_header();
+                table_header(diagnostics);
                 header_pending = false;
             }
-            print_measurement(m, target);
+            print_measurement(m, target, diagnostics);
             Score score{batch,m.plan,m.throughput()*m.steps,pt::deviation(m.ms)/m.group_ms()};
             if (phase == SamplePhase::Fine && score.rate > measured_fine_[batch].rate)
                 measured_fine_[batch] = score;
@@ -1299,7 +1306,7 @@ struct WindowSearch {
     std::vector<Family> families;
     std::ostringstream scope, search;
     Score capacity, old95;
-    const bool scan_graph;
+    const bool scan_graph, diagnostics;
     double single = 0, peak = 0;
     bool reached_caps = true, cached_fine = false, persisted = false;
     double seconds = 0;
@@ -1310,7 +1317,8 @@ struct WindowSearch {
                  const Candidates& shapes, const ecm_stage1::NttTuneGrid& grid, TuneNafSamples& naf_samples,
                  const pt::Profile& db, bool exhaustive, double deadline)
         : w(w), p(p), grid(grid), matrix(device,request,p,w,db,naf_samples,grid,deadline),
-          scan_graph(!request.options.execution.ntt.profile && request.options.execution.ntt.window < 0) {
+          scan_graph(!request.options.execution.ntt.profile && request.options.execution.ntt.window < 0),
+          diagnostics(request.options.execution.ntt_diagnostics) {
         using Layout = Stage1NttOptions::MixedLayout;
         const auto& options = request.options.execution.ntt;
         const auto caps = production_capacity(request,device,p,w,shapes);
@@ -1540,7 +1548,7 @@ struct WindowSearch {
 
     void report(bool repeat) {
         if (!found.empty()) {
-            report_batches(found,{},{},p,w,grid.find_percent);
+            report_batches(found,{},{},p,w,diagnostics,grid.find_percent);
             return;
         }
         if (cached_fine) {
@@ -1551,7 +1559,7 @@ struct WindowSearch {
                 if (best.rate != previous)
                     matrix.restore_batches(scope.str(),search.str(),cached,capacity);
             }
-            report_batches(cached,old95,matrix.measured95(),p,w);
+            report_batches(cached,old95,matrix.measured95(),p,w,diagnostics);
             return;
         }
         const auto best = std::max_element(finals.begin(),finals.end(),[](const auto& a,const auto& b){
@@ -1564,7 +1572,7 @@ struct WindowSearch {
         std::map<BatchRole,Score> scores{{Capacity,finals.count(capacity.batch) ? finals.at(capacity.batch) : capacity},
                                         {Fastest,best->second},{Economical,economical->second}};
         if (finals.count(1)) scores[Single] = finals.at(1);
-        report_batches(scores,old95,matrix.measured95(),p,w);
+        report_batches(scores,old95,matrix.measured95(),p,w,diagnostics);
     }
 
     void save(bool complete, bool refined) {
@@ -1637,6 +1645,28 @@ bool tune_windows(const Device& device, const ecm_stage1::Stage1Request& request
 std::string tune_shape_descriptor(const Plan& plan) {
     return ecm_stage1::ntt_shape_text(plan.weighted, std::to_string(plan.tile),
                                      plan.forward, plan.inverse, pfa_code(plan));
+}
+
+std::string ntt_pipeline(const Plan& plan) {
+    std::string pipeline;
+    const auto add = [&](unsigned mask, const char* name) {
+        if (!(plan.dataflow & mask)) return;
+        if (!pipeline.empty()) pipeline += ',';
+        pipeline += name;
+    };
+    add(PackedWeightedOuter, "pack+outer");
+    add(PackedForward, "pack+forward");
+    add(Pm1SquareTile, "square+tiles");
+    add(DictionaryProductTile, "dictionary+tiles");
+    add(Edwards2XYInverseInput, "2xy+inverse");
+    add(Radix5InverseLimbSums, "inverse+deweight");
+    add(FusedWeightedCarry, "deweight+carry");
+    add(Pm1WindowScale, "mul3+carry");
+    return pipeline.empty() ? "-" : pipeline;
+}
+
+std::string ntt_dataflow_suffix(const Plan& plan, bool diagnostics) {
+    return diagnostics ? " dataflow=" + std::to_string(plan.dataflow) : std::string{};
 }
 
 Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents, const Stage1NttOptions& base) {
@@ -1864,13 +1894,13 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
                                   round==Round::Fine ? "fine" : "recheck";
                 ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_round: length=%u batch=%u phase=%s\n",
                                plan.length,batch,label);
-                table_header();
+                table_header(task.execution.ntt_diagnostics);
                 last_batch=batch;
                 last_round=round;
             }
             auto m=measure_pm1(device,p,candidate,batch,repeats,grid.group_ms,bits);
             ++measured_count;
-            print_measurement(m,grid.group_ms,"");
+            print_measurement(m,grid.group_ms,task.execution.ntt_diagnostics,"");
             const double rate=m.throughput()*m.steps;
             auto row=encode(m,m.steps);
             row.erase("naf_memory_bytes");
@@ -1997,7 +2027,7 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
         std::map<BatchRole,Score> roles{{Capacity,fine_scores.rbegin()->second},{Fastest,best->second},
                                        {Economical,fine_scores.at(selected)}};
         if (fine_scores.count(1)) roles.emplace(Single,fine_scores.at(1));
-        report_batch_rows(roles,percent,"");
+        report_batch_rows(roles,percent,"",task.execution.ntt_diagnostics);
         ecm_log_accent(EcmLogAccent::Report,"pm1_stage1_tune: length=%u target=%u%% batch=%u measured=%u reused=%u\n",
                        plan.length,percent,selected,measured_count,reused_count);
         ecm_ts_fprintf(stdout,"============================================================\n");

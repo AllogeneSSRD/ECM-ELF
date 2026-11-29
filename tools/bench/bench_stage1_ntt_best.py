@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tune full Mersenne Stage1 shapes, freeze winners, then time real GPU batches."""
 import argparse
+from functools import cache
 import json
 import math
 from pathlib import Path
@@ -17,6 +18,13 @@ B1_STEPS = tuple(sorted({m * (1 << k) // 4 for m in (4, 5, 6, 7) for k in range(
 
 class IncompleteBatch(RuntimeError):
     pass
+
+
+@cache
+def ntt_diagnostic_args(exe):
+    # Earlier binaries include dataflow in every production plan.
+    help_text = subprocess.check_output([str(exe), "--help"], text=True, errors="replace", timeout=30)
+    return ("--ntt-diagnostics",) if "--ntt-diagnostics" in help_text else ()
 
 
 def stepped_b1(pilot_b1, device_ms, target_seconds):
@@ -68,7 +76,8 @@ def measure(exe, work, config, p, b1, sigma, winner, allow_inactive=False, expec
         options["bpw"] = "bpw"
     fixed += "".join(f"ntt_{key} = {winner[field]}\n" for key, field in options.items())
     save_path = work.absolute() / "point.save"
-    flags = ["-sigma", str(sigma), "-gpucurves", str(batch), "-save", str(save_path), str(b1), str(b1)]
+    flags = [*ntt_diagnostic_args(exe), "-sigma", str(sigma), "-gpucurves", str(batch),
+             "-save", str(save_path), str(b1), str(b1)]
     log = run(exe, work, fixed, flags, f"2^{p}-1\n")
     plan_line = re.search(r"stage1_ntt_plan: ([^\r\n]+)", log)
     plan = dict(re.findall(r"(\w+)=([^ ]+)", plan_line[1])) if plan_line else {}

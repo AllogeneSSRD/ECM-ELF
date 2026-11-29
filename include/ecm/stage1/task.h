@@ -54,6 +54,7 @@ struct Stage1ExecutionPreferences {
     unsigned cuda_thread_block_size = 128;
     bool cuda_low_cpu = false;
     int verbose=0;
+    bool ntt_diagnostics = false;
     int device_index;
     std::string gpu_mul_path,gpu_sqr_path,gpu_add_path,gpu_sub_path,gpu_special_mult_path;
 };

@@ -1,5 +1,14 @@
 # CUDA Stage1 NTT 调优
 
+## 配置入口
+
+- 日常运行设定资源预算。用 `ntt_max_batch` 限制并行量，P−1 可用 `ntt_max_batch_pm1` 单独覆盖。`ntt_batch_target_percent` 定义达标吞吐比例，`ntt_memory_mib` 限制显存。多 GPU 可在 `[worker.N]` 分别设置。
+- 复现实验时固定约束。ECM 可用 `ntt_convolution` 限定卷积，P−1 使用加权卷积。`ntt_length` 以点计，`ntt_bits_per_word` 在线性卷积中指定 digit 位宽，在加权卷积中限制最大 digit 位宽。长度和位宽均须通过当前指数的精确性检查。
+- 比较内核布局时，`ntt_profile=0` 允许自动选型。`1` 和 `2` 分别采用至多 12 层和 10 层的 tile 默认值。显式 `ntt_tile`、`ntt_outer_radix_limit`、`ntt_window_bits` 和 `ntt_warp_tail` 可固定对应维度。tile 和 outer 按 radix-2 层数计，窗口按每次 Graph 的迭代位数计。
+- `[shared] tune_file` 指向实测缓存。通过 `-tune` 生成结果，生产按设备、任务、约束和预算复用。选择结果从日志核对，完整分派值可用 `--ntt-diagnostics` 查看。
+
+配置整理的后续设计见 [Stage1 NTT 配置评审](../web/stage1-ntt-config-review.html)。
+
 <a id="pm1-stage1-tune"></a>
 
 ## P−1 Stage1
@@ -81,7 +90,7 @@ Edwards 调优从射影中性点 `(0:u:u)` 开始。u 由固定种子生成，�
 
 调优 `iter/s` 统计整批曲线。原生 Edwards 每步对应一列 NAF，单位是曲线·列/s。x-only 每步对应一个标量位，单位是曲线·bit/s。原生 Edwards 按正式组的总列数与总设备时间计算 `iter_per_s = 1000 × batch × timed_steps × repeats / total_device_ms`。x-only 按每组步数与组时间的中位数计算 `1000 × batch × timed_steps / median_ms`。 [进度与吞吐单位](../architecture/STAGE1.md#迭代口径与算术计数) · [GPU 回放和计时](../../src/ecm/stage1/cuda/ntt/ladder.cu)
 
-`sample_pool_steps` 是采样池步数。`block_steps` 是一个回放块的步数，`timed_steps` 是每曲线每个正式组的步数，`repeats` 是正式组数。原生 Edwards 还保存完整标量列数 `naf_columns`、每块的非零列数 `sample_nonzero` 和正式组 CUDA event 总时间 `total_device_ms`。用 `sample_nonzero / block_steps` 可按本次计时的非零列比例换算逻辑算术吞吐。`median_ms` 和标准差可用来观察波动。控制台实测行在吞吐之后依次列出 `graph_steps`、十进制 dataflow、每组实际/目标设备时间（ms）、`steps/group` 和 `steps/block`。后两列相除得到每组回放块数。 [非零列比例换算](../architecture/NAF.md#点字典与执行成本) · [候选和采样](../../src/ecm/stage1/cuda/ntt/tune.cpp)
+`sample_pool_steps` 是采样池步数。`block_steps` 是一个回放块的步数，`timed_steps` 是每曲线每个正式组的步数，`repeats` 是正式组数。原生 Edwards 还保存完整标量列数 `naf_columns`、每块的非零列数 `sample_nonzero` 和正式组 CUDA event 总时间 `total_device_ms`。用 `sample_nonzero / block_steps` 可按本次计时的非零列比例换算逻辑算术吞吐。`median_ms` 和标准差可用来观察波动。控制台实测行在吞吐之后依次列出 `graph_steps`、`pipeline`、每组实际/目标设备时间（ms）、`steps/group` 和 `steps/block`。后两列相除得到每组回放块数。 [非零列比例换算](../architecture/NAF.md#点字典与执行成本) · [候选和采样](../../src/ecm/stage1/cuda/ntt/tune.cpp)
 
 ### NTT 形状编码
 
@@ -90,7 +99,13 @@ Edwards 调优从射影中性点 `(0:u:u)` 开始。u 由固定种子生成，�
 - 卷积 `0` 为线性，`1` 为加权。
 - PFA `0` 表示无 PFA，包含纯二次幂和 radix-5 twiddle。`1` 为 PFA direct，`2` 为 PFA coalesced，`3` 为 PFA coalesced 并融合前向 outer。GUI 对缺少布局信息的旧 radix-5 日志用 `?` 标记。
 
-调优的 `graph_steps` 单独显示 Graph 步数上限，`0` 表示直接提交。逆向融合可从 `dataflow` 位 24 识别。调优表的 `ntt_type` 保存卷积类型，实际分解、outer 上限、warp 尾处理及 Graph 参数各自保存。
+调优的 `graph_steps` 显示 Graph 步数上限，`0` 表示直接提交。`pipeline` 显示计划启用的主要融合路径。例子包括 `pack+outer`（打包与首趟 outer）、`square+tiles`（P−1 正逆 tile 与平方）、`inverse+deweight`（五点逆变换与去权汇集）和 `mul3+carry`（P−1 窗口乘数与进位）。`-` 表示没有此列列出的融合。具体迭代仍可能走对应的回退内核。
+
+ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径名。加上 `--ntt-diagnostics` 可以在同一次运行中查看十进制 `dataflow`。普通详细日志 `-v` 仍使用路径名。
+
+```powershell
+.\ecm_cuda.exe --ntt-diagnostics -tune "pm1,length=262144,batch=1"
+```
 
 ## Tune 文件
 
@@ -100,9 +115,10 @@ Edwards 调优从射影中性点 `(0:u:u)` 开始。u 由固定种子生成，�
 
 各列仅在表中有值时输出，`log2_length` 由点数推导。旧文件加载时按长度表补齐上限并合并重复决策条件。显式调优在文件锁内原子写回转换结果，生产只读查表在内存中转换。Stage2 卷积与 CPU、并行等独立表保留各自的测量语义。旧版程序需要使用旧文件副本。
 
-### Stage1 CUDA NTT 的 `dataflow` 默认值与启用条件
+<details>
+<summary>Stage1 CUDA NTT 掩码诊断参考</summary>
 
-`[ntt].matrix` 的 `dataflow` 记录执行计划最终选用的标志，整列参与决策键比较。控制台的 `22112` 表示十进制掩码 22112，用 `(dataflow & 掩码) != 0` 判断某一位。常规 `-tune` 比较完整计划，混合长度还显式比较 radix-5 布局与逆向融合。其他各位随长度、批量和 tile 等条件选择。单独开关某一位的性能差异需要另行对照测量。[标志定义](../../src/ecm/stage1/cuda/ntt/ladder.h) · [调优与布局选择](../../src/ecm/stage1/cuda/ntt/tune.cpp) · [决策键](../../src/ecm/stage2/planning/tune_rows.def)
+调优矩阵的 `dataflow` 记录执行计划最终选用的标志，整列参与决策键比较。开启诊断后，`dataflow=22112` 表示十进制掩码 22112，用 `(dataflow & 掩码) != 0` 判断某一位。常规 `-tune` 比较完整计划，混合长度还显式比较 radix-5 布局与逆向融合。其他各位随长度、批量和 tile 等条件选择。单独开关某一位的性能差异需要另行对照测量。[标志定义](../../src/ecm/stage1/cuda/ntt/ladder.h) · [调优与布局选择](../../src/ecm/stage1/cuda/ntt/tune.cpp) · [决策键](../../src/ecm/stage2/planning/tune_rows.def)
 
 以下默认值对应常规生产和调优计划。`p` 是算术指数，`N` 是 NTT 点数，`batch` 是物理曲线数，tile 大小均以点计。“默认请求”表示先将该位加入候选掩码，最终置位还须满足本条的条件。内部实验掩码可替换默认请求；显式 radix-5 布局随后覆盖位 7、8，原生 Edwards NAF 随后清除位 0–2。底层调用未传控制对象时，初始请求掩码为 0。[默认请求与最终分派](../../src/ecm/stage1/cuda/ntt/ladder.cu)
 
@@ -150,6 +166,13 @@ Edwards 调优从射影中性点 `(0:u:u)` 开始。u 由固定种子生成，�
 - **位 23 · `DictionaryProductTile`（8388608）**　batch ≥ 8 时默认请求。原生 Edwards NAF 在位 9、21 均开启、tile 为 4096 点且 N 为 32768 或 262144 时，可融合正向 tile、字典频谱点乘和逆向 tile。仅对没有待处理段进位的字典乘法执行该内核。
 
 **解读 radix-5 布局。** 对混合长度取 `dataflow & 384`，即只看位 7 和位 8。结果 0、128、384 分别对应 PFA 编码 `0`、`1`、`2`。前向融合的位 25 置位时显示 `3`。例如 22112、22240、22496 三条记录的其余位相同，分别对应 `0`、`1`、`2`。[编码与生产解码](../../src/ecm/stage1/cuda/ntt/tune.cpp)
+
+#### P−1 宽位融合
+
+- **位 27 · `Pm1WindowScale`（134217728）**　底数 3 的加权分段路径可将窗口乘数并入进位处理，对应 `mul3+carry`。
+- **位 28 · `Pm1SquareTile`（268435456）**　至少 262,144 点的二次幂 P−1 路径使用 4096 点 warp tile 时，可融合普通平方的正逆 tile 与频域点乘，对应 `square+tiles`。
+
+</details>
 
 ## 生产选型
 

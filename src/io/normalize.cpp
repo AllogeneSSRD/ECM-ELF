@@ -501,6 +501,7 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
         }
         out.options = normalize_options(cfg, paths.exe, paths.config_directory, paths.cwd,
                                         input.worker_index);
+        out.options.execution.ntt_diagnostics = input.ntt_diagnostics;
         if (input.has("--tmp-dir"))
             out.options.persistence.tmp_dir =
                 resolve_rel_local(direct ? paths.cwd : paths.exe,

@@ -245,6 +245,7 @@ OpenCL operators and diagnostics:
                             OpenCL Montgomery results checked on CPU.
 
 Logging and group-order diagnostics:
+  --ntt-diagnostics         Show raw Stage1 NTT dispatch masks in plans and tuning output.
   -v                        Verbose output.
   --no-log-timestamp         Disable console timestamps.
   --go                      Diagnose group orders after a factor is found.
@@ -300,6 +301,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                                                    "--no-kernel-cache",
                                                    "--kernel-cache-verbose",
                                                    "--compile-verbose",
+                                                   "--ntt-diagnostics",
                                                    "--no-log-timestamp",
                                                    "--gpu-dump",
                                                    "--profile-ops",
@@ -417,6 +419,8 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 input.version = true;
             else if (key == "-v")
                 input.verbose = true;
+            else if (key == "--ntt-diagnostics")
+                input.ntt_diagnostics = true;
             else if (key == "--go")
                 input.print_group_order = true;
             else if (key == "--showkernel")

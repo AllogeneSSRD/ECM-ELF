@@ -13,7 +13,7 @@ import sys
 import time
 import tomllib
 
-from bench_stage1_ntt_best import stepped_b1
+from bench_stage1_ntt_best import ntt_diagnostic_args, stepped_b1
 from bench_stage1_ntt_production import GPU_FIELDS
 from stage1.plot_ntt_tune import candidate_lengths, size_limits
 
@@ -73,7 +73,7 @@ def measure(args, folder, database, p, b1, sigma, row):
     lines += ["[stage2]", "tune_runtime_enabled = false"]
     cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
     batch = row["batch"]
-    command = [str(args.exe), "--config", str(cfg), "--ckpt", "0", "-sigma", str(sigma),
+    command = [str(args.exe), "--config", str(cfg), *ntt_diagnostic_args(args.exe), "--ckpt", "0", "-sigma", str(sigma),
                "-gpucurves", str(batch), "-save", str(save), str(b1), str(b1)]
     path = folder / "driver.log"
     start = time.perf_counter()

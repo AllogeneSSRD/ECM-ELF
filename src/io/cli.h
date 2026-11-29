@@ -11,6 +11,7 @@ struct ParsedCli {
     // Value storage is meaningful only with explicit_options presence until
     // normalization. Worker/mode are the minimal bootstrap policy.
     bool verbose = false;
+    bool ntt_diagnostics = false;
     ecm_stage1::Selection selection{};
     /* Both CPU curve models share the implementation choice and thread count. */
     uint32_t stage1_threads = 0;         // 0 = auto
