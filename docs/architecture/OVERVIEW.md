@@ -92,7 +92,7 @@ main → parse_cli → read_config（一次启动快照）→ normalize_settings
 
 `src/io/files.cpp` 的 `FileLock` 为合作写入者提供短 gate，覆盖完整读取、合并、替换或 append。worktodo 编辑使用 `<资源>.edit.lock`；save、结果、outbox、P95 pending/ledger 和 worktodo.add 发布使用 `<资源>.publish.lock`。Stage1 与 CPU/CUDA Stage2 的真实结果入口共用这一协议；显式共用 internal JSONL 时保留另一阶段的完整记录，仍严格验证校验和及阶段标记。Stage1 仅对本批按 sigma 排序，Stage2 继续逐条 append。
 
-资源身份解析绝对路径和已有父目录别名，再处理剩余路径；Windows 多资源使用大小写无关的固定顺序。最终文件是符号链接或具有多个硬链接时拒绝写入并提示使用实际路径，避免原子替换使别名与 gate 分离。internal/submission 等不同用途不得解析为同一资源。结果双文件按稳定身份排序取锁；P95 源 save 释放后再取得目标 save；outbox 在内部取得 queue edit，计算期间不持有这些短 gate。
+资源身份解析绝对路径和已有父目录别名，再处理剩余路径。Windows 多资源使用大小写无关的固定顺序。最终文件是符号链接或具有多个硬链接时拒绝写入并提示使用实际路径，避免原子替换使别名与 gate 分离。internal/submission 等不同用途不得解析为同一资源。结果双文件按稳定身份排序取锁。P95 取得源 save 的已提交快照后，仅对目标 save 的发布取锁。本地交接在 queue edit 锁内将目标队列刷盘并原子发布，再确认 outbox 投递。Stage1、Stage2 的 finished 记录共用 queue edit 锁。计算期间不持有这些短 gate。
 
 取得锁使用单调时钟：默认最多等待 5 秒；worktodo.add 发布最多 3 秒，GUI 编辑和低层 P95 pending gate 立即失败。多个资源的等待预算分别计算，不代表一次任务总上限。Windows 的共享冲突、锁定冲突和访问拒绝按预算重试：零访问权限的属性观察句柄可能使已关闭的载体暂时处于待删除状态，此时也返回访问拒绝。真正的权限错误仍有界失败并保留原错误码；其他不可重试的 I/O 错误立即返回。诊断包含资源、等待时间和系统错误码。Windows 短 gate 使用内核独占句柄并在关闭时删除载体；POSIX 使用 flock 并保留稳定载体，禁止 unlink 后重新创建竞争 inode。不能根据 mtime 或年龄抢占仍由活跃进程持有的锁。
 

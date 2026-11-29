@@ -59,7 +59,7 @@ def main():
         cpu_flags = ['--b2-round-chain', '1', '--d', '210'] if args.round_cpu else []
         stop_after_first_start(first, case, cpu_flags if src == 'cpu' else [])
         assert task in queue.read_text() and not (case/'finished.txt').exists()
-        checkpoint, = case.rglob('.ecm_ckpt_stage2_*.dat')
+        checkpoint = case / 'points.save.stage2.ckpt'
         shutil.copyfile(checkpoint, case/'stopped.snapshot')
         assert records(case)[0]['Edwards']['sigma'] == 17
         config = case / 'ecm.toml'
@@ -67,7 +67,7 @@ def main():
         resume_flags = cpu_flags if dest == 'cpu' else []
         log = run(second, case, ['--gui-events','--log-level','batches', *resume_flags], label='resume')
         assert 'completed=1 remaining=1' in log and f'curve_start: 2/2 record=2 sigma={second_sigma}' in log
-        assert not checkpoint.exists() and task not in queue.read_text()
+        assert checkpoint.is_file() and task not in queue.read_text()
         assert (case/'finished.txt').read_text().count(task)==1
         rows = records(case)
         assert [row['Edwards']['sigma'] for row in rows] == [17,second_sigma]

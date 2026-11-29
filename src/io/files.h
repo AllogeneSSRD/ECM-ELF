@@ -47,6 +47,9 @@ void write_atomic(const std::filesystem::path& path, const std::string& bytes,
                   const std::string& temporary_suffix = ".publish.tmp");
 // The caller serializes appenders and owns any recovery of a partial write.
 void append_durable(const std::filesystem::path& path, std::string_view bytes);
+// Add exactly one terminating newline and separate an unterminated old line.
+// The caller holds the target's writer lock.
+void append_durable_line(const std::filesystem::path& path, std::string_view text);
 uint64_t fingerprint(const std::string& bytes);
 // Make a completed same-directory rename durable before acknowledging it.
 void sync_publication_directory(const std::filesystem::path& published);

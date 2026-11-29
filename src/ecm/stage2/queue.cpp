@@ -154,7 +154,7 @@ void append_finished(const fs::path &path,const std::string &marker,
     if(path.has_parent_path())fs::create_directories(path.parent_path());
     ecm_io::FileLock lock(path.u8string(),ecm_io::FileLockDomain::QueueEdit);
     if(run.empty() || !stage2_queue::finished_written(path,run,task))
-        append(path,marker+'\n'+task);
+        ecm_io::append_durable_line(path,marker+'\n'+task);
 }
 }
 

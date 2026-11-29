@@ -1,5 +1,6 @@
 #include "sync/backup.h"
 #include "io/files.h"
+#include "ecm/io/save.h"
 #include "ecm/platform/logging.h"
 #include <chrono>
 
@@ -19,7 +20,7 @@ void backup_saves(const std::string& dir, const std::string& first, const std::s
                 std::chrono::system_clock::now());
             if (!full && std::chrono::system_clock::to_time_t(modified) < since)
                 continue;
-            const auto bytes = ecm_io::read_file(entry.path());
+            const auto bytes = ecm_save::read_snapshot(entry.path());
             for (const auto& destination : {first, second}) {
                 if (destination.empty())
                     continue;
@@ -27,8 +28,8 @@ void backup_saves(const std::string& dir, const std::string& first, const std::s
                 try {
                     const auto target =
                         std::filesystem::u8path(destination) / entry.path().filename();
-                    if (std::filesystem::absolute(target).lexically_normal() ==
-                        std::filesystem::absolute(entry.path()).lexically_normal())
+                    if (std::filesystem::exists(target) &&
+                        std::filesystem::equivalent(target, entry.path()))
                         continue;
 
                     std::filesystem::create_directories(target.parent_path());

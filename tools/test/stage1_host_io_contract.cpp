@@ -183,6 +183,30 @@ int main(int argc,char **argv)try {
     check(ecm_save::record_count(interrupted.string())==1,"interrupted batch became visible");
     const auto old=ecm_save::inspect_range(interrupted.string(),0,1);
     check(ecm_save::verified_snapshot(old)==prefix,"snapshot included interrupted append bytes");
+    const auto committed_backup=root/"committed_backup";
+    ecm_sync::backup_saves(root.u8string(),committed_backup.u8string(),"",true,0);
+    check(get(committed_backup/interrupted.filename())==prefix,"backup copied an uncommitted save tail");
+    P95TransferConfig committed;
+    committed.worktodo_path=(root/"committed_p95/worktodo.txt").u8string();
+    committed.sync_dir=(root/"committed_p95/saves").u8string();
+    committed.pending_path=(root/"committed_p95.pending").u8string();
+    committed.sent_ledger_path=(root/"committed_p95.sent").u8string();
+    committed.recover_lost=false;
+    const auto prefix_task="ECMSTAGE2=1,2,7,-1,\""+interrupted.u8string()+"\",10000,0,1";
+    check(ecm_sync::park_p95(committed,prefix_task,old,error) && ecm_sync::flush_p95(committed,error),
+          "deliver committed save prefix to P95");
+    check(get(fs::u8path(committed.sync_dir)/interrupted.filename())==prefix,
+          "P95 copied an uncommitted save tail");
+    const auto other_task="ECMSTAGE2=1,2,7,-1,\""+save.u8string()+"\",10000,0,1";
+    check(!ecm_sync::park_p95(committed,other_task,old,error),"P95 accepted a range from another save");
+    const auto wrong_skip="ECMSTAGE2=1,2,7,-1,\""+save.u8string()+"\",10000,1,3";
+    check(!ecm_sync::park_p95(committed,wrong_skip,original_range,error),"P95 accepted a different saved range");
+    {
+        ecm_io::FileLock writer(interrupted.u8string());
+        check(ecm_save::verified_snapshot(old)==prefix &&
+              ecm_save::inspect_range(interrupted.u8string(),0,1).records==old.records,
+              "committed snapshot reader waited for a writer gate");
+    }
     put(interrupted,prefix+partial+"conflict");
     check(!ecm_save::publish(interrupted.string(),point(20)+point(21),true) &&
           get(interrupted)==prefix+partial+"conflict" && get(intent)==journal,
@@ -195,6 +219,22 @@ int main(int argc,char **argv)try {
     check(ecm_save::publish(interrupted.string(),point(20)+point(21),true) &&
           !fs::exists(intent) && get(interrupted)==prefix+suffix,"fully written append recovery duplicated bytes");
     check(ecm_save::record_count((root/"absent.save").string())==0,"missing save count");
+    const auto unicode=root/fs::u8path(u8"投递队列");
+    fs::create_directories(unicode);
+    const auto unicode_queue=unicode/fs::u8path(u8"待办.txt");
+    const auto unicode_finished=unicode/fs::u8path(u8"完成.txt");
+    put(unicode_queue,"[Worker #2]\n# existing\n");
+    put(unicode_finished,other_task+"\n");
+    check(ecm_worktodo_append_unique(unicode_queue.u8string(),unicode_finished.u8string(),2,other_task,error) &&
+          get(unicode_queue)=="[Worker #2]\n# existing\n","Unicode finished receipt was not deduplicated");
+    check(ecm_worktodo_append_unique(unicode_queue.u8string(),unicode_finished.u8string(),2,prefix_task,error) &&
+          get(unicode_queue)=="[Worker #2]\n# existing\n"+prefix_task+"\n","Unicode queue update failed");
+    std::vector<uint32_t> unicode_workers;
+    std::string received;
+    check(ecm_worktodo_list_workers(unicode_queue.u8string(),unicode_workers,error) &&
+          unicode_workers==std::vector<uint32_t>{2} &&
+          ecm_worktodo_read_first_line(unicode_queue.u8string(),2,received,error)==WorktodoReadResult::Task &&
+          received==prefix_task,"Unicode queue was written but could not be consumed");
     put(root/"opaque.jsonl","{\"sigma\":9}\n");
     ecm_results::append_text_record(root/"opaque.jsonl","{\"sigma\":3}");
     ecm_results::append_text_record(root/"opaque.jsonl","{\"sigma\":3}");

@@ -22,8 +22,7 @@ std::string format_name(const std::string& pattern, mpz_srcptr, double b1,
 // Preserve the original source and any history already present at the destination.
 void copy_history(const std::string& source, const std::string& destination, int param);
 
-// METHOD records, not physical lines. Records are captured under the save lock;
-// recovery/deduplication may refer to an already published contiguous range.
+// A contiguous range of METHOD records in committed save history.
 struct Range {
     std::string path;
     uint64_t skip = 0;
@@ -89,6 +88,12 @@ namespace ecm_save {
 uint64_t record_count(const std::string& path);
 // Capture the readable prefix of an open binary save and rewind the stream.
 uint64_t committed_end(std::istream& input, const std::filesystem::path& path);
+std::string read_snapshot(const std::filesystem::path& path);
+struct RangeSnapshot {
+    Range range;
+    std::string bytes;
+};
+RangeSnapshot read_range_snapshot(const std::string& path, uint64_t skip, uint32_t count);
 std::string verified_snapshot(const Range& range, uint64_t* record_count = nullptr);
 Range inspect_range(const std::string& path, uint64_t skip, uint32_t count);
 Range publish_batch(const std::string& path, const std::string& lines, bool append);

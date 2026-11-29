@@ -212,7 +212,8 @@ void write_atomic(const std::filesystem::path& path, const std::string& bytes,
 #endif
 }
 
-void append_durable(const std::filesystem::path& path, std::string_view bytes) {
+static void append_file(const std::filesystem::path& path, std::string_view bytes,
+                        [[maybe_unused]] unsigned mode) {
 #ifdef _WIN32
     HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -232,7 +233,7 @@ void append_durable(const std::filesystem::path& path, std::string_view bytes) {
     const auto error = ok ? 0 : GetLastError();
     CloseHandle(handle);
 #else
-    const int fd = ::open(path.c_str(), O_CREAT | O_WRONLY | O_APPEND, 0600);
+    const int fd = ::open(path.c_str(), O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, mode);
     if (fd < 0)
         throw std::runtime_error("cannot open save for append: " + path.string() +
                                  "; system_error=" + std::to_string(errno));
@@ -249,7 +250,27 @@ void append_durable(const std::filesystem::path& path, std::string_view bytes) {
 #endif
     if (!ok) throw std::runtime_error("cannot append/flush save: " + path.u8string() +
                                       "; system_error=" + std::to_string(error));
+}
+
+void append_durable(const std::filesystem::path& path, std::string_view bytes) {
+    append_file(path, bytes, 0600);
     sync_publication_directory(path);
+}
+
+void append_durable_line(const std::filesystem::path& path, std::string_view text) {
+    std::string bytes;
+    const bool exists = std::filesystem::exists(path);
+    if (exists && std::filesystem::file_size(path)) {
+        std::ifstream tail(path, std::ios::binary);
+        tail.seekg(-1, std::ios::end);
+        char last;
+        if (!tail.get(last)) throw std::runtime_error("cannot inspect append tail: " + path.u8string());
+        if (last != '\n') bytes += '\n';
+    }
+    bytes.append(text);
+    bytes += '\n';
+    append_file(path, bytes, 0666);
+    if (!exists) sync_publication_directory(path);
 }
 
 void sync_publication_directory(const std::filesystem::path& path) {

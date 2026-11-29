@@ -186,8 +186,14 @@ static void outbox_failures(const std::filesystem::path& root) {
     std::filesystem::remove(blocked);
     require(ecm_stage2_transfer_park(cfg, line, error), "park retry failed");
     const auto original = ecm_io::read_file(cfg.pending);
-    std::filesystem::create_directory(blocked);
+    const auto blocked_queue = cfg.worktodo + ".transfer.tmp";
+    std::filesystem::create_directory(blocked_queue);
     size_t remaining = 0;
+    require(!ecm_stage2_transfer_flush(cfg.pending, remaining, error) && remaining == 1 &&
+            ecm_io::read_file(cfg.pending) == original && !std::filesystem::exists(cfg.worktodo),
+            "queue publication failure lost responsibility or exposed an incomplete queue");
+    std::filesystem::remove(blocked_queue);
+    std::filesystem::create_directory(blocked);
     require(!ecm_stage2_transfer_flush(cfg.pending, remaining, error),
             "failed acknowledgement reported success");
     require(remaining == 1 && ecm_io::read_file(cfg.pending) == original,

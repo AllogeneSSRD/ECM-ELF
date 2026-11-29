@@ -161,14 +161,6 @@ long long filetime_to_epoch(const FILETIME& ft) {
 }
 #endif
 
-bool replace_file(const std::string& tmp, const std::string& dst) {
-#ifdef _WIN32
-    return MoveFileExA(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-    return std::rename(tmp.c_str(), dst.c_str()) == 0;
-#endif
-}
-
 } // namespace
 
 static size_t save_column(const std::vector<std::string>& cols, const std::vector<bool>& quotes,
@@ -865,7 +857,7 @@ WorktodoReadResult ecm_worktodo_read_next_line(const std::string& path, int work
                                                size_t* source_line) {
     line.clear();
     err.clear();
-    std::ifstream in(path);
+    std::ifstream in(std::filesystem::u8path(path));
     if (!in.is_open()) {
         err = "cannot read worktodo: " + path;
         return WorktodoReadResult::Error;
@@ -883,7 +875,7 @@ WorktodoReadResult ecm_worktodo_read_first_line(const std::string& path, int wor
 
 bool ecm_worktodo_stage1_lines(const std::string& path, int worker, std::vector<std::string>& lines,
                                std::string& err) {
-    std::ifstream in(path);
+    std::ifstream in(std::filesystem::u8path(path));
     if (!in) {
         err = "cannot read worktodo: " + path;
         return false;
@@ -1015,7 +1007,7 @@ bool ecm_worktodo_list_workers(const std::string& path, std::vector<uint32_t>& w
                                std::string& err) {
     err.clear();
     workers.clear();
-    std::ifstream in(path);
+    std::ifstream in(std::filesystem::u8path(path));
     if (!in.is_open()) {
         err = "cannot open " + path;
         return false;
@@ -1032,6 +1024,10 @@ bool ecm_worktodo_list_workers(const std::string& path, std::vector<uint32_t>& w
         if (std::find(seen.begin(), seen.end(), w) == seen.end()) {
             seen.push_back(w);
         }
+    }
+    if (in.bad()) {
+        err = "worktodo read failed: " + path;
+        return false;
     }
     std::sort(seen.begin(), seen.end());
     workers = seen;
@@ -1070,7 +1066,7 @@ bool ecm_worktodo_worker_loads(const std::string& path, std::map<int, size_t>& l
 }
 
 bool ecm_append_text_line(const std::string& path, const std::string& line) {
-    std::ofstream out(path, std::ios::out | std::ios::app);
+    std::ofstream out(std::filesystem::u8path(path), std::ios::out | std::ios::app);
     if (!out.is_open()) {
         return false;
     }
@@ -1087,7 +1083,8 @@ bool ecm_worktodo_append_unique(const std::string& path, const std::string& fini
         return false;
     }
     std::error_code ec;
-    const auto parent = std::filesystem::path(path).parent_path();
+    const auto file = std::filesystem::u8path(path);
+    const auto parent = file.parent_path();
     if (!parent.empty())
         std::filesystem::create_directories(parent, ec);
     if (ec) {
@@ -1100,7 +1097,7 @@ bool ecm_worktodo_append_unique(const std::string& path, const std::string& fini
         return false;
     }
 
-    auto read_lines = [&](const std::string& name, std::vector<std::string>& lines) -> bool {
+    auto read_lines = [&](const std::filesystem::path& name, std::vector<std::string>& lines) -> bool {
         ec.clear();
         const bool exists = std::filesystem::exists(name, ec);
         if (ec)
@@ -1116,21 +1113,21 @@ bool ecm_worktodo_append_unique(const std::string& path, const std::string& fini
         return !in.bad();
     };
     std::vector<std::string> lines, done;
-    if (!read_lines(path, lines)) {
+    if (!read_lines(file, lines)) {
         err = "cannot read Stage2 queue";
         return false;
     }
     try {
         if (!finished.empty()) {
             const auto finished_path = std::filesystem::u8path(finished);
-            if (ecm_io::same_file_resource(std::filesystem::u8path(path), finished_path)) {
+            if (ecm_io::same_file_resource(file, finished_path)) {
                 err = "Stage2 queue and finished record must use distinct paths";
                 return false;
             }
             if (finished_path.has_parent_path())
                 std::filesystem::create_directories(finished_path.parent_path());
             const ecm_io::FileLock finished_lock(finished, ecm_io::FileLockDomain::QueueEdit);
-            if (!read_lines(finished, done)) {
+            if (!read_lines(finished_path, done)) {
                 err = "cannot read Stage2 finished record";
                 return false;
             }
@@ -1179,17 +1176,13 @@ bool ecm_worktodo_append_unique(const std::string& path, const std::string& fini
     lines = std::move(compact);
 
     append_to_worker(lines, worker, line);
-    const std::string tmp = path + ".transfer.tmp";
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) {
-        err = "cannot write Stage2 queue temp file";
-        return false;
-    }
+    std::string bytes;
     for (const auto& raw : lines)
-        out << raw << '\n';
-    out.close();
-    if (!out || !replace_file(tmp, path)) {
-        err = "cannot publish Stage2 queue";
+        bytes += raw + '\n';
+    try {
+        ecm_io::write_atomic(file, bytes, ".transfer.tmp");
+    } catch (const std::exception& failure) {
+        err = failure.what();
         return false;
     }
     return true;

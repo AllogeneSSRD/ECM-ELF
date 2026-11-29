@@ -415,7 +415,7 @@ uint64_t committed_end(std::istream& input, const std::filesystem::path& path) {
     throw std::runtime_error("save grew while opening committed snapshot: " + path.u8string());
 }
 
-static std::string committed_bytes(const std::filesystem::path& path) {
+std::string read_snapshot(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("cannot read save: " + path.u8string());
     const auto size = committed_end(input, path);
@@ -501,7 +501,7 @@ uint64_t record_count(const std::string& path) {
     const bool exists = std::filesystem::exists(std::filesystem::u8path(path), error);
     if (error)
         throw std::runtime_error("cannot inspect save: " + path);
-    return exists ? visit_records(committed_bytes(std::filesystem::u8path(path)),
+    return exists ? visit_records(read_snapshot(std::filesystem::u8path(path)),
                                   [](uint64_t, std::string_view) {})
                   : 0;
 }
@@ -509,8 +509,7 @@ uint64_t record_count(const std::string& path) {
 std::string verified_snapshot(const Range& range, uint64_t* count) {
     if (!range.valid)
         throw std::runtime_error("Stage1 save range was not established by publication");
-    ecm_io::FileLock lock(range.path);
-    auto bytes = committed_bytes(std::filesystem::u8path(range.path));
+    auto bytes = read_snapshot(std::filesystem::u8path(range.path));
     const auto total = visit_records(bytes, [&](uint64_t index, std::string_view record) {
         if (index >= range.skip && index - range.skip < range.records.size() &&
             record != std::string_view(range.records[size_t(index - range.skip)]))
@@ -523,21 +522,25 @@ std::string verified_snapshot(const Range& range, uint64_t* count) {
     return bytes;
 }
 
-Range inspect_range(const std::string& path, uint64_t skip, uint32_t count) {
-    ecm_io::FileLock lock(path);
-    Range range;
-    range.path =
-        std::filesystem::absolute(std::filesystem::u8path(path)).lexically_normal().u8string();
+RangeSnapshot read_range_snapshot(const std::string& path, uint64_t skip, uint32_t count) {
+    const auto file = std::filesystem::absolute(std::filesystem::u8path(path)).lexically_normal();
+    RangeSnapshot snapshot;
+    auto& range = snapshot.range;
+    range.path = file.u8string();
     range.skip = skip;
-    const auto total = visit_records(committed_bytes(std::filesystem::u8path(path)),
-                                     [&](uint64_t index, std::string_view record) {
-                                         if (index >= skip && index - skip < count)
-                                             range.records.emplace_back(record);
-                                     });
+    snapshot.bytes = read_snapshot(file);
+    const auto total = visit_records(snapshot.bytes, [&](uint64_t index, std::string_view record) {
+        if (index >= skip && index - skip < count)
+            range.records.emplace_back(record);
+    });
     if (!count || skip > total || count > total - skip)
         throw std::runtime_error("save does not contain the requested curve range: " + path);
     range.valid = true;
-    return range;
+    return snapshot;
+}
+
+Range inspect_range(const std::string& path, uint64_t skip, uint32_t count) {
+    return read_range_snapshot(path, skip, count).range;
 }
 
 Range publish_batch(const std::string& path, const std::string& lines, bool append) {
@@ -814,7 +817,7 @@ void copy_history(const std::string &legacy_source, const std::string &destinati
         return;
     // Validate and publish the same owned snapshot even if a retained source
     // changes while this task is preparing its new, prefixed destination.
-    const auto bytes = committed_bytes(std::filesystem::u8path(source));
+    const auto bytes = read_snapshot(std::filesystem::u8path(source));
     std::istringstream input(bytes);
     std::string line;
     uint64_t records = 0;

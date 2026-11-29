@@ -698,7 +698,7 @@ bool contains_line(const std::string& file, const std::string& line,
     return false;
 }
 
-void validate_ready(const std::string& line) {
+EcmStage2Task saved_assignment(const std::string& line) {
     EcmStage2Task task;
     std::string error;
     if (!ecm_parse_stage2_line(line, task, error))
@@ -707,12 +707,11 @@ void validate_ready(const std::string& line) {
         throw std::runtime_error("Prime95 handoff requires ECMSTAGE2 with k,b,n,c and an explicit curve count");
     if (!std::filesystem::u8path(task.save_name).is_absolute())
         throw std::runtime_error("pending P95 save must use an absolute path: " + task.save_name);
-    const auto count = ecm_save::record_count(task.save_name);
-    if (task.skip_curves > count || task.curves_to_run > count - task.skip_curves)
-        throw std::runtime_error("pending P95 save does not contain its referenced curve range: " +
-                                 task.save_name);
-    const auto range =
-        ecm_save::inspect_range(task.save_name, task.skip_curves, task.curves_to_run);
+    return task;
+}
+
+void validate_assignment(const EcmStage2Task& task, const ecm_save::Range& range) {
+    std::string error;
     mpz_t modulus;
     mpz_init(modulus);
     try {
@@ -725,19 +724,34 @@ void validate_ready(const std::string& line) {
     }
     mpz_clear(modulus);
 }
+
+void validate_ready(const std::string& line) {
+    const auto task = saved_assignment(line);
+    validate_assignment(task, ecm_save::inspect_range(task.save_name, task.skip_curves, task.curves_to_run));
+}
 } // namespace
 
-bool park_p95(const P95TransferConfig& cfg, const std::string& line, const ecm_save::Range& range,
-              std::string& error) {
+static bool park_saved_assignment(const P95TransferConfig& cfg, const std::string& line,
+                                  const ecm_save::Range* published, std::string& error) {
     if (cfg.worktodo_path.empty())
         return true;
     try {
         if (cfg.sync_dir.empty())
             throw std::runtime_error("p95_sync_dir must name the save destination");
-        const auto bytes = ecm_save::verified_snapshot(range);
-        // Validate the local saved-point assignment before taking durable
-        // delivery responsibility or exposing any external work line.
-        validate_ready(line);
+        const auto task = saved_assignment(line);
+        ecm_save::RangeSnapshot snapshot;
+        if (published) {
+            if (task.skip_curves != published->skip || task.curves_to_run != published->records.size() ||
+                !ecm_io::same_file_resource(std::filesystem::u8path(task.save_name),
+                                            std::filesystem::u8path(published->path)))
+                throw std::runtime_error("P95 assignment differs from its published save range");
+            snapshot.bytes = ecm_save::verified_snapshot(*published);
+        } else {
+            snapshot = ecm_save::read_range_snapshot(task.save_name, task.skip_curves, task.curves_to_run);
+        }
+        const auto& range = published ? *published : snapshot.range;
+        validate_assignment(task, range);
+        const auto& bytes = snapshot.bytes;
 
         Intent intent;
         intent.source = range.path;
@@ -790,6 +804,11 @@ bool park_p95(const P95TransferConfig& cfg, const std::string& line, const ecm_s
     }
 }
 
+bool park_p95(const P95TransferConfig& cfg, const std::string& line, const ecm_save::Range& range,
+              std::string& error) {
+    return park_saved_assignment(cfg, line, &range, error);
+}
+
 bool flush_p95(const P95TransferConfig& cfg, std::string& error) {
     if (cfg.pending_path.empty())
         return true;
@@ -805,13 +824,7 @@ bool flush_p95(const P95TransferConfig& cfg, std::string& error) {
                 if (line.empty())
                     continue;
 
-                validate_ready(line);
-                EcmStage2Task task;
-                std::string ignored;
-                (void)ecm_parse_stage2_line(line, task, ignored);
-                const auto range =
-                    ecm_save::inspect_range(task.save_name, task.skip_curves, task.curves_to_run);
-                if (!park_p95(cfg, line, range, error))
+                if (!park_saved_assignment(cfg, line, nullptr, error))
                     throw std::runtime_error(error);
             }
             if (!legacy.empty())
@@ -839,13 +852,9 @@ bool flush_p95(const P95TransferConfig& cfg, std::string& error) {
             const auto intent = decode(encoded);
             const auto source = std::filesystem::u8path(intent.source),
                        target = std::filesystem::u8path(intent.target);
-            std::string bytes;
-            {
-                ecm_io::FileLock lock(intent.source);
-                bytes = ecm_io::read_file(source);
-            }
+            const auto bytes = ecm_save::read_snapshot(source);
             // A source may grow after Stage1 completes; its recorded prefix must
-            // remain unchanged. Release its lock before locking the destination.
+            // remain unchanged. Publication uses the owned committed snapshot.
             if (bytes.size() < intent.size || checksum(bytes, size_t(intent.size)) != intent.sum)
                 throw std::runtime_error("P95 source save changed before delivery: " +
                                          intent.source);
