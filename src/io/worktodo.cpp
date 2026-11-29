@@ -777,7 +777,7 @@ bool ecm_parse_pm1_line(const std::string& line, Pm1Task& task, std::string& err
         if (fields[start+2].find_first_not_of("0123456789") != std::string::npos)
             throw std::runtime_error("expected a decimal Pminus1 exponent");
         task.p = static_cast<uint32_t>(ecm_config::bounded_integer(fields[start+2], "Pminus1 exponent",
-            ecm_stage1::stage1_ntt_min_exponent, ecm_stage1::stage1_ntt_max_exponent));
+            ecm_stage1::stage1_ntt_min_exponent, ecm_stage1::pm1_ntt_max_exponent));
         for (uint32_t d = 2; d <= task.p / d; ++d)
             if (task.p % d == 0)
                 throw std::runtime_error("Pminus1 requires a prime Mersenne exponent");
@@ -1282,7 +1282,7 @@ static void publish_pm1_completion(const CompletedWorktodo& c, const std::string
         ecm_io::FileLock save_writer(c.pm1_save_path);
         const auto save = std::filesystem::u8path(c.pm1_save_path);
         // A native DONE endpoint may carry Prime95's optional JSON trailer.
-        constexpr uint64_t max_bytes = (ecm_stage1::stage1_ntt_max_exponent + 7) / 8 + (1u << 20) + 128;
+        constexpr uint64_t max_bytes = (ecm_stage1::pm1_ntt_max_exponent + 7) / 8 + (1u << 20) + 128;
         if (!std::filesystem::is_regular_file(save) || std::filesystem::file_size(save) > max_bytes ||
             ecm_io::fingerprint(ecm_io::read_file(save)) != c.pm1_save_hash)
             throw std::runtime_error("Pminus1 Stage1 save missing or changed before delivery: " +

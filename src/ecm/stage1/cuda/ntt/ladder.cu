@@ -619,27 +619,33 @@ size_t memory_budget(size_t free_bytes, unsigned limit_mib) {
 
 Packing resolve_packing(unsigned p, const ecm_stage1::Stage1NttOptions& options, bool prefer_radix5,
                         WeightedBound weighted_bound) {
-    if (p < ecm_stage1::stage1_ntt_min_exponent || p > ecm_stage1::stage1_ntt_max_exponent)
+    const bool pm1 = weighted_bound == WeightedBound::Pm1;
+    const unsigned max_p = pm1 ? ecm_stage1::pm1_ntt_max_exponent : ecm_stage1::stage1_ntt_max_exponent;
+    if (p < ecm_stage1::stage1_ntt_min_exponent || p > max_p || (pm1 && !options.weighted))
         throw std::invalid_argument("invalid Stage1 NTT exponent");
     Packing s;
     if (options.weighted) {
-        const bool allow_unsigned_bound = weighted_bound == WeightedBound::UnsignedProducts &&
+        const bool allow_unsigned_bound = weighted_bound != WeightedBound::Conservative &&
                                           options.tight_weighted_bound;
-        const auto usable = [p, &options, allow_unsigned_bound](unsigned length) {
+        const auto usable = [p, &options, allow_unsigned_bound, pm1](unsigned length) {
             const unsigned bpw = (p + length - 1) / length;
-            return length <= p && p <= ecm_stage1::ntt_max_exp(length,true,allow_unsigned_bound) && bpw <= 31 &&
+            return length <= p && p <= ecm_stage1::ntt_max_exp(length,true,allow_unsigned_bound,pm1) && bpw <= 31 &&
                 (!options.bpw || bpw <= options.bpw) &&
                 options.tile <= ecm_stage1::stage1_ntt_length_log(ecm_stage1::stage1_ntt_radix2_length(length)) &&
                 (exact_ok_terms(2ull * length, bpw) ||
                  (allow_unsigned_bound && weighted_unsigned_bound(p, length).has_value()));
         };
         s.length = options.length;
-        for (unsigned binary = 2; !s.length && binary <= ecm_stage1::stage1_ntt_max_length; binary *= 2) {
-            // The supported mixed length between binary/2 and binary, if any,
-            // must pass its own bound before trying the next power of two.
-            const unsigned mixed = (binary / 8) * 5;
-            if (prefer_radix5 && ecm_stage1::stage1_ntt_supported_radix5(mixed) && usable(mixed))
-                s.length = mixed;
+        const unsigned max_length = pm1 ? ecm_stage1::pm1_ntt_max_length : ecm_stage1::stage1_ntt_max_length;
+        for (unsigned binary = 2; !s.length && binary <= max_length; binary *= 2) {
+            // In the P-1 wide range the three-plane length avoids doubling
+            // the transform when the previous power of two is too small.
+            const unsigned radix3 = (binary / 4) * 3, radix5 = (binary / 8) * 5;
+            if (pm1 && p > ecm_stage1::stage1_ntt_max_exponent &&
+                ecm_stage1::stage1_ntt_radix3(radix3) && usable(radix3))
+                s.length = radix3;
+            else if (prefer_radix5 && ecm_stage1::stage1_ntt_supported_radix5(radix5) && usable(radix5))
+                s.length = radix5;
             else if (usable(binary))
                 s.length = binary;
         }
@@ -715,7 +721,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                       const std::vector<uint64_t>* auxiliary_sigmas = nullptr,
                       const Pm1Request* pm1 = nullptr) {
     const auto prep = now_s();
-    if (p < ecm_stage1::stage1_ntt_min_exponent || p > ecm_stage1::stage1_ntt_max_exponent ||
+    const unsigned max_p = pm1 ? ecm_stage1::pm1_ntt_max_exponent : ecm_stage1::stage1_ntt_max_exponent;
+    if (p < ecm_stage1::stage1_ntt_min_exponent || p > max_p ||
         !curves || curves > ecm_stage1::stage1_ntt_max_curves || options.window < -1 || options.window > 64 ||
         !samples || samples > ecm_stage1::ntt_max_repeats || count > UINT32_MAX - 64 ||
         (!naf && !(control && control->describe_only) && scalar_words.size() < (size_t(count) + 31) / 32) ||
@@ -754,7 +761,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         check_residues(naf->dictionary);
     }
     const bool square_probe = control && control->modular_square_probe;
-    const auto bound = (naf || square_probe || auxiliary_sigmas || pm1) ? WeightedBound::UnsignedProducts : WeightedBound::Conservative;
+    const auto bound = pm1 ? WeightedBound::Pm1 :
+        (naf || square_probe || auxiliary_sigmas) ? WeightedBound::UnsignedProducts : WeightedBound::Conservative;
     const auto packing = resolve_packing(p, options, true, bound);
     s.length=packing.length; s.bpw=packing.bpw; s.digits=packing.digits;
     const bool mixed = ecm_stage1::stage1_ntt_radix5(s.length);
@@ -920,7 +928,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool fixed_wide_inverse = naf && options.weighted && inverse_warp_input &&
         ctx.t == 12 && s.length >= 8192 && curves >= 24 && (requested & FixedWideInverse);
     if (fixed_wide_inverse) result.dataflow |= FixedWideInverse;
-    const auto unsigned_bound = options.weighted && bound == WeightedBound::UnsignedProducts &&
+    const auto unsigned_bound = options.weighted && bound != WeightedBound::Conservative &&
                                 options.tight_weighted_bound ? weighted_unsigned_bound(p, s.length) : std::nullopt;
     const bool frequency_double = naf && inverse_warp_input && (requested & Edwards2XYFrequency) &&
         unsigned_bound && *unsigned_bound <= (GL_P - 1) / 4 &&
@@ -1048,7 +1056,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                   ctx.nms ? FUSE_OUTER_THREADS : 0u,
                   unsigned(ctx.passes_fwd) + unsigned(mixed),
                   warp_tile || short_inverse, profile.source, options.weighted, {}, {}, result.dataflow};
-        plan.max_exp = ecm_stage1::ntt_max_exp(s.length,options.weighted,unsigned_bound.has_value());
+        plan.max_exp = ecm_stage1::ntt_max_exp(s.length,options.weighted,unsigned_bound.has_value(),pm1 != nullptr);
         plan.field_modulus = GL_P;
         plan.carry_bits = coefficient_bits;
         if (unsigned_bound)
@@ -1308,10 +1316,15 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                                     bool route, unsigned pending) {
         if (segment_count > inline_carry_segments) {
             const unsigned scan_threads = ((segment_count + 31) / 32) * 32;
-            if (route)
+            if (scan_threads > max_carry_scan_threads) {
+                // P-1 is the only caller above this threshold and has fixed output slots.
+                resolve_segment_headers<false, pm1_carry_scan_passes>
+                    <<<count*curves,max_carry_scan_threads,0,q>>>(carry_headers.data,s,out,cursor);
+            } else if (route) {
                 resolve_segment_headers<true><<<count*curves,scan_threads,0,q>>>(carry_headers.data,s,out,cursor);
-            else
+            } else {
                 resolve_segment_headers<false><<<count*curves,scan_threads,0,q>>>(carry_headers.data,s,out,cursor);
+            }
             CK(cudaGetLastError());
         }
         if (pending == (1u << count) - 1) return;
@@ -2110,7 +2123,7 @@ Pm1Progress pm1_stage1(int device, unsigned p, const std::vector<uint32_t>& expo
                        const std::vector<uint32_t>* extension_base,
                        const std::function<void(const Plan&)>& ready) {
     const uint64_t bits = pm1_detail::exponent_bits(exponent);
-    if (p < ecm_stage1::stage1_ntt_min_exponent || p > ecm_stage1::stage1_ntt_max_exponent ||
+    if (p < ecm_stage1::stage1_ntt_min_exponent || p > ecm_stage1::pm1_ntt_max_exponent ||
         !start.k || start.k > bits || start.residue.size() != (p + 31) / 32 ||
         (extension_base && extension_base->size()!=start.residue.size()) ||
         std::none_of(start.residue.begin(),start.residue.end(),[](uint32_t word){ return word != 0; }))

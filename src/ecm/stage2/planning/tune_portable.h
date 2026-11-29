@@ -209,7 +209,8 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     const auto tile=uint(s,"tile"), bpw=uint(s,"bpw"), radix=uint(s,"max_radix_bits");
     const bool mixed=n<=ecm_stage1::stage1_ntt_mixed_limit && ecm_stage1::stage1_ntt_radix5(unsigned(n));
     const bool weighted_only=mixed || ecm_stage1::stage1_ntt_radix3(unsigned(n));
-    if(!is_stage1_ntt(s) || log<1 || n>ecm_stage1::stage1_ntt_max_length ||
+    const Word max_length=pm1 ? ecm_stage1::pm1_ntt_max_length : ecm_stage1::stage1_ntt_max_length;
+    if(!is_stage1_ntt(s) || log<1 || n>max_length ||
        optional_uint(s,"log2_length",log)!=log ||
        (weighted_only ? text(s,"ntt_type")!=weighted_ntt_type : n!=(Word(1)<<log)))
         throw std::runtime_error("invalid Stage1 NTT length");
@@ -244,6 +245,7 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
         if(!steps || !uint(s,"sample_target_ms") || !(ms>0) || phase<1 || phase>2 ||
            uint(s,"b1")<2 || uint(s,"b1")>5000000000ull ||
            bits<ecm_stage1::stage1_ntt_min_exponent || bits>uint(s,"max_exp") ||
+           uint(s,"max_exp")>ecm_stage1::ntt_max_exp(unsigned(n),true,true,true) ||
            uint(s,"dataflow")>UINT32_MAX || uint(s,"repeats")>ecm_stage1::ntt_max_repeats ||
            std::abs(real(s,"iter_per_s")*ms/(1000.*batch*steps)-1)>1e-9)
             throw std::runtime_error("invalid P-1 iteration timing");

@@ -22,7 +22,7 @@ struct Plan {
 
 struct BudgetError : std::runtime_error { using std::runtime_error::runtime_error; };
 size_t memory_budget(size_t free_bytes, unsigned limit_mib);
-enum class WeightedBound { Conservative, UnsignedProducts };
+enum class WeightedBound { Conservative, UnsignedProducts, Pm1 };
 struct Packing {
     unsigned length = 0, bpw = 0, digits = 0;
     bool needs_unsigned_bound = false;

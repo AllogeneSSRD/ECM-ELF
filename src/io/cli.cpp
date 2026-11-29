@@ -51,8 +51,9 @@ void parse_tune(std::string spec, ecm_stage1::NttTuneGrid& grid) {
         else if (value.empty()) {
             if (key != "exp" && key != "length" && key != "naf" && key != "batch" && key != "time" && key != "repeat")
                 throw std::invalid_argument("unknown tune field: " + key);
-        } else if (key == "exp") grid.exp = range(stage1_ntt_min_exponent, stage1_ntt_max_exponent);
-        else if (key == "length") grid.length = range(2, stage1_ntt_max_length);
+        } else if (key == "exp") grid.exp = range(stage1_ntt_min_exponent,
+                                                 grid.pm1 ? pm1_ntt_max_exponent : stage1_ntt_max_exponent);
+        else if (key == "length") grid.length = range(2, grid.pm1 ? pm1_ntt_max_length : stage1_ntt_max_length);
         else if (key == "naf") grid.naf = value == "0" ? TuneRange{} : range(2, 12);
         else if (key == "batch") {
             grid.batch = range(1, stage1_ntt_max_curves);
@@ -130,6 +131,8 @@ Queue input and Stage2 handoff:
     ECMSTAGE1=[AID,]k,b,n,c,filename,B2-or-zero,skip_curves,num_curves[,"known-factors"]
     Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"known-factors"]
   Pminus1 uses the CUDA worker, saves a native Prime95 m file, and can resume a GpuOwl .p1.
+  Supported Mersenne exponents are primes from )" << ecm_stage1::stage1_ntt_min_exponent
+              << " to " << ecm_stage1::pm1_ntt_max_exponent << R"(.
   A zero B2 uses B1 times b2_ratio, including zero. stage2_after_factored enables handoff on a hit.
   ECM|ECM2 means either prefix. AID is optional: omit it, use N/A, or an empty field.
   A nonempty AID has 32 hexadecimal characters. ECM/ECM2 may also specify a numeric

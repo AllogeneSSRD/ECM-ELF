@@ -8,11 +8,13 @@ inline constexpr unsigned naf_tune_span = 64, naf_tune_strata = 8;
 inline constexpr unsigned stage1_ntt_min_exponent = 32;
 inline constexpr unsigned stage1_ntt_max_exponent = 5242880;
 inline constexpr unsigned stage1_ntt_max_length = 524288;
+inline constexpr unsigned pm1_ntt_max_exponent = 20971520;
+inline constexpr unsigned pm1_ntt_max_length = 1048576;
 inline constexpr unsigned stage1_ntt_mixed_limit = 163840;
 inline constexpr unsigned stage1_ntt_mixed_min = 2560;
 inline constexpr unsigned stage1_ntt_cubic_min = 768;
 inline constexpr unsigned stage1_ntt_cubic_block_limit = 3072;
-inline constexpr unsigned stage1_ntt_cubic_max = 393216;
+inline constexpr unsigned stage1_ntt_cubic_max = 786432;
 
 struct TuneRange {
     unsigned first = 0, last = 0;

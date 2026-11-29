@@ -608,7 +608,8 @@ std::vector<TuneSize> plan_tune_lengths(const Stage1NttOptions& options,
         if (!grid.length.contains(size.length) || (options.length && options.length != size.length)) continue;
         for (const bool weighted : {false,true}) {
             if (!options.automatic && options.weighted != weighted) continue;
-            const unsigned capacity = weighted ? (tight ? size.edwards : size.weighted) : size.linear;
+            const unsigned capacity = grid.pm1 ? ntt_max_exp(size.length,true,tight,true) :
+                weighted ? (tight ? size.edwards : size.weighted) : size.linear;
             if (!capacity) continue;
             unsigned limit = capacity;
             if (options.bpw)
@@ -619,7 +620,7 @@ std::vector<TuneSize> plan_tune_lengths(const Stage1NttOptions& options,
             fixed.length = size.length;
             fixed.weighted = weighted;
             const auto mode = candidate_mode(weighted, size.length);
-            auto shape = candidate(limit,fixed,mode==Mixed,
+            auto shape = candidate(limit,fixed,mode==Mixed,grid.pm1 ? WeightedBound::Pm1 :
                 tight ? WeightedBound::UnsignedProducts : WeightedBound::Conservative);
             if (!shape) continue;
             TuneSize entry{capacity,limit,{}};
@@ -1648,7 +1649,7 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     if (weighted.length) weighted.automatic=false;
     Pm1BatchPlan selected{1,1,weighted,{}};
     const auto fallback=[weighted](unsigned p) {
-        return resolve_packing(p,weighted,true,WeightedBound::UnsignedProducts).length;
+        return resolve_packing(p,weighted,true,WeightedBound::Pm1).length;
     };
     selected.ntt.length=fallback(exponents.at(0));
     pt::Profile db;
@@ -1671,13 +1672,20 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     struct BatchShape { Stage1NttOptions ntt; unsigned max_exp; };
     std::map<unsigned,BatchShape> plans;
     const auto length_for = [weighted, device, fallback](unsigned p, const std::vector<Fields>& candidates) {
-        const auto shapes=tune_shapes(p,weighted,true);
         unsigned length=0;
         double best=0;
+        auto options=weighted;
+        std::map<unsigned,std::optional<Candidate>> shapes;
         for (const auto& row:candidates) {
             if (uint(row,"max_exp")<p) continue;
             const auto n=unsigned(uint(row,"length")), batch=unsigned(uint(row,"batch"));
-            const auto& shape=shapes[candidate_mode(true,n)];
+            if (weighted.length && n!=weighted.length) continue;
+            auto [it,inserted]=shapes.try_emplace(n);
+            if (inserted) {
+                options.length=n;
+                it->second=candidate(p,options,true,WeightedBound::Pm1);
+            }
+            const auto& shape=it->second;
             if (!shape || !decode(row,shape->shape,device,p,batch,weighted,true)) continue;
             const auto rate=real(row,"iter_per_s");
             if (rate>best) { best=rate; length=n; }
@@ -1703,7 +1711,7 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
         const auto count=std::min(batch,selected.available);
         const auto largest=*std::max_element(exponents.begin(),exponents.begin()+count);
         if (largest>uint(row,"max_exp")) continue;
-        const auto shape=resolve_packing(largest,selected.ntt,true,WeightedBound::UnsignedProducts);
+        const auto shape=resolve_packing(largest,selected.ntt,true,WeightedBound::Pm1);
         const auto cached=decode(row,shape,device,largest,batch,selected.ntt,true);
         if (!cached) continue;
         peak=std::max(peak,cached->rate);
@@ -1734,7 +1742,7 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
             if (p>plan.max_exp) return false;
             try {
                 return length_for(p,rows)==common &&
-                       resolve_packing(p,plan.ntt,true,WeightedBound::UnsignedProducts).length==common;
+                       resolve_packing(p,plan.ntt,true,WeightedBound::Pm1).length==common;
             } catch (const std::invalid_argument&) { return false; }
         };
     }

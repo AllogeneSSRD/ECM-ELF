@@ -305,11 +305,13 @@ int main(int argc,char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--check-size-table")) {
         using namespace ecm_mersenne_ntt;
         for (const auto& size : ecm_stage1::ntt_sizes) {
-            for (const auto bound : {WeightedBound::Conservative, WeightedBound::UnsignedProducts}) {
+            for (const auto bound : {WeightedBound::Conservative, WeightedBound::UnsignedProducts,
+                                     WeightedBound::Pm1}) {
                 ecm_stage1::Stage1NttOptions options;
                 options.weighted = true;
                 options.length = size.length;
-                const auto cap = bound == WeightedBound::UnsignedProducts ? size.edwards : size.weighted;
+                const auto cap = bound == WeightedBound::Pm1 ? size.pm1 :
+                                 bound == WeightedBound::UnsignedProducts ? size.edwards : size.weighted;
                 if (!cap) continue;
                 if (resolve_packing(cap, options, true, bound).length != size.length) return 1;
                 if (cap == ecm_stage1::stage1_ntt_max_exponent) continue;

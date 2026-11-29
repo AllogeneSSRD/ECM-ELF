@@ -47,10 +47,11 @@ def size_limits():
     # Use the same continuous capacities as the production packing selector.
     source = SIZE_TABLE.read_text(encoding="utf-8")
     table = source.split("ntt_sizes[] = {", 1)[1].split("};", 1)[0]
-    entries = re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\}", table)
+    entries = re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)"
+                         r"(?:\s*,\s*[^}]+)?\s*\}", table)
     if not entries:
         raise ValueError(f"Missing transform size matrix in {SIZE_TABLE}")
-    return [tuple(map(int, entry)) for entry in entries]
+    return [tuple(map(int, entry)) for entry in entries if any(map(int, entry[1:]))]
 
 
 def candidate_lengths(p, native, limits):

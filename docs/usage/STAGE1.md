@@ -10,7 +10,7 @@
 Pminus1=1,2,400381,-1,500,1000
 ```
 
-完整语法为 `Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"factors"]`。p 取 32 至 5,242,880 范围内的素数，B1 取 2 至 5,000,000,000。CUDA 加权 NTT 在完整 M=2ᵖ−1 上计算 3 的 2p·lcm(1,…,B1) 次幂。CPU GMP 对 x−1 和剥离原有已知因子后的余因子求 GCD。完成记录位于 worker 的 finished 文件，包括本轮找到的真因子或 `gcd=target`。
+完整语法为 `Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"factors"]`。p 取 32 至 20,971,520 范围内的素数，B1 取 2 至 5,000,000,000。CUDA 加权 NTT 在完整 M=2ᵖ−1 上计算 3 的 2p·lcm(1,…,B1) 次幂。CPU GMP 对 x−1 和剥离原有已知因子后的余因子求 GCD。完成记录位于 worker 的 finished 文件，包括本轮找到的真因子或 `gcd=target`。[调优和选长](TUNE.md#pm1-stage1-tune)
 
 连续的 `Pminus1` 可按相同 NTT 长度并发执行，任务独立交接后从队列补位。用 `ecm_cuda -tune "pm1,exp=400381,batch=1-4"` 测量本机的批量和执行形状。批量选择、补位规则、计时口径和矩阵字段见 [P−1 Stage1 调优](TUNE.md#pm1-stage1-tune)。
 

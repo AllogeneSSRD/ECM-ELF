@@ -4,11 +4,12 @@
 namespace ecm_stage1 {
 
 struct NttSize {
-    unsigned length, linear, weighted, edwards;
+    unsigned length, linear, weighted, edwards, pm1 = 0;
 };
 
 // End of the continuous production range for each transform family.
-// Zero denotes a family absent from the automatic transform-size table.
+// Zero omits an ECM family from the automatic table. The optional P-1
+// column overrides the weighted capacity for the wide transforms.
 inline constexpr NttSize ntt_sizes[] = {
     {2, 0, 62, 62}, {4, 0, 120, 122}, {8, 93, 240, 240},
     {16, 210, 464, 472}, {32, 450, 928, 928}, {64, 899, 1792, 1824},
@@ -27,13 +28,18 @@ inline constexpr NttSize ntt_sizes[] = {
     {98304, 0, 2260992, 2277376},
     {131072, 1572840, 3014656, 3014656}, {163840, 0, 3604480, 3735552},
     {196608, 0, 4325376, 4456449},
-    {262144, 3014633, 5242880, 5242880}, {393216, 0, 5242880, 5242880}, {524288, 5242880, 0, 0}
+    {262144, 3014633, 5242880, 5242880, 5767168},
+    {393216, 0, 5242880, 5242880, 8650752},
+    {524288, 5242880, 0, 0, 11534336},
+    {786432, 0, 0, 0, 16515072},
+    {1048576, 0, 0, 0, pm1_ntt_max_exponent}
 };
 
-constexpr unsigned ntt_max_exp(unsigned length, bool weighted, bool native) {
+constexpr unsigned ntt_max_exp(unsigned length, bool weighted, bool native, bool pm1 = false) {
     for (const auto& size : ntt_sizes)
         if (size.length == length)
-            return weighted && length==stage1_ntt_max_length ? stage1_ntt_max_exponent :
+            return weighted && pm1 && size.pm1 ? size.pm1 :
+                   weighted && length==stage1_ntt_max_length ? stage1_ntt_max_exponent :
                    weighted ? (native ? size.edwards : size.weighted) : size.linear;
     // Retired small radix-5 sizes can still occur in archived tune files.
     if (weighted && stage1_ntt_radix5(length)) {

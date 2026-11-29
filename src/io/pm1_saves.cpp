@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 namespace binary = ecm_stage1_binary;
 namespace {
 void check_p(unsigned p) {
-    if (p < ecm_stage1::stage1_ntt_min_exponent || p > ecm_stage1::stage1_ntt_max_exponent)
+    if (p < ecm_stage1::stage1_ntt_min_exponent || p > ecm_stage1::pm1_ntt_max_exponent)
         throw std::invalid_argument("unsupported P-1 save exponent");
 }
 

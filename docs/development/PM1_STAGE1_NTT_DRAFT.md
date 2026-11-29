@@ -43,6 +43,7 @@ Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"factors"]
 ## 实现与实测
 
 - 0.76.8 将 radix-3 从 3072 点扩到 393216 点。七个新增长度均通过 GMP 完整余数对拍，覆盖原生系数上限附近、直接提交、Graph2/4、不同逆向 tile、窄尾 limb 和任意底数扩展。6144 点经调优选中后可批量处理 P−1 队列。单路复测覆盖四组二次幂和三平面长度。[调优用法](../usage/TUNE.md#ntt-and-transform-sizes) · [P−1 单路数据](../performance/STAGE1_MERSENNE_NTT.md#p1-宽-radix-3-单路对照) · [余数核对](../../data/experiments/radix3_wide_0768/oracle.py)
+- P−1 的加权 NTT 选长表扩至 1,048,576 点，正式任务指数可达 20,971,520。超过 1024 段时，CUDA 进位扫描按步长把多组摘要分给每个 warp，保留一次环形回卷和原位更新。M20000003 在 GpuOwl `6dd6dd5` 的第 13/44 位断点续算，最终 Prime95 存档的完整余数与 GMP 一致。M20971507 的 B1 扩展通过完整余数、本地存档和 Prime95 交接检查。[长度表](../../include/ecm/stage1/ntt_sizes.h) · [宽位回归](../../tools/test/test_pm1_stage1_wide.py) · [性能对照](../performance/STAGE1_MERSENNE_NTT.md#p1-20m-位与-gpuowl-单路对照)
 
 - 0.76.7 完成时在任务目录归档 Prime95 端点，配置外部交接目录时两端写入同样的字节。完成档写入后清理当前 B1 的计算断点。扩展完成旧 B1 时先归档旧端点并保存增量起点，再清理已经用完的旧断点。队列回归覆盖独立目录、阻塞交接后的续发和命中。原生 GUI 回归核对秒/曲线、ETA 和完成/命中计数，M37、B1=3 的完成值为 `1 / 1`。[使用说明](../usage/STAGE1.md#pm1-stage1) · [队列回归](../../tools/test/test_pm1_stage1_queue.py) · [GUI 回归](../../tools/test/gui_v2/test_pm1_progress.py)
 

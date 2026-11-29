@@ -54,32 +54,43 @@ __device__ __forceinline__ uint32_t stage1_summarize_segment(
     return (uint32_t(raw) + unsigned(prefix == 2)) & mask;
 }
 
-// Each wide group scans its segment transfers in parallel. The first
-// non-propagating predecessor in cyclic order determines its carry-in.
+// Each warp scans 32 segments at a time. The P-1 wide path assigns
+// multiple groups to each warp when a row exceeds one thread per segment.
+template<unsigned Passes = 1>
 __device__ __forceinline__ void stage1_segment_corrections(
     unsigned* limits, const unsigned* headers, unsigned segments)
 {
     if (segments > 64) {
-        constexpr unsigned max_groups = (stage1_segment_count(ecm_stage1::stage1_ntt_max_exponent / 32) + 31) / 32;
-        static_assert(max_groups <= 32, "one thread per segment must fit in one block");
+        constexpr unsigned max_groups = Passes * 32;
         __shared__ unsigned transfers[max_groups];
-        const unsigned group = threadIdx.x / 32, lane = threadIdx.x % 32;
+        const unsigned lane = threadIdx.x % 32;
         const unsigned groups = (segments + 31) / 32;
-        const unsigned header = threadIdx.x < segments ? headers[threadIdx.x] : 1;
-        const unsigned tag = header & 3;
-        const unsigned stop = __ballot_sync(0xffffffffu, tag != 1);
-        const unsigned gen = __ballot_sync(0xffffffffu, tag == 2);
-        if (!lane && group < groups) transfers[group] = stage1_last_carry(stop, gen);
+        unsigned saved[Passes], prefixes[Passes];
+#pragma unroll
+        for (unsigned pass = 0; pass < Passes; ++pass) {
+            const unsigned index = threadIdx.x + pass * blockDim.x;
+            const unsigned group = index / 32;
+            const unsigned header = index < segments ? headers[index] : 1;
+            const unsigned tag = header & 3;
+            const unsigned stop = __ballot_sync(0xffffffffu, tag != 1);
+            const unsigned gen = __ballot_sync(0xffffffffu, tag == 2);
+            if (!lane && group < groups) transfers[group] = stage1_last_carry(stop, gen);
+            saved[pass] = header;
+            prefixes[pass] = stage1_last_carry(stop & ((1u << lane) - 1), gen);
+        }
         __syncthreads();
-        if (threadIdx.x < segments) {
-            unsigned prefix = stage1_last_carry(stop & ((1u << lane) - 1), gen);
-            unsigned previous = group;
-            for (unsigned i = 0; prefix == 1 && i < groups; ++i) {
-                previous = previous ? previous - 1 : groups - 1;
-                prefix = transfers[previous];
+#pragma unroll
+        for (unsigned pass = 0; pass < Passes; ++pass) {
+            const unsigned index = threadIdx.x + pass * blockDim.x;
+            if (index < segments) {
+                unsigned prefix = prefixes[pass], previous = index / 32;
+                for (unsigned i = 0; prefix == 1 && i < groups; ++i) {
+                    previous = previous ? previous - 1 : groups - 1;
+                    prefix = transfers[previous];
+                }
+                // An all-propagate ring encodes M, canonicalized to zero.
+                limits[index] = prefix != 0 ? saved[pass] >> 2 : 0;
             }
-            // An all-propagate ring encodes M, canonicalized to zero.
-            limits[threadIdx.x] = prefix != 0 ? header >> 2 : 0;
         }
         __syncthreads();
         return;
@@ -170,13 +181,18 @@ __global__ void segment_limb_sums(uint32_t* state, const unsigned long long* pro
 // Wide residues reuse the same correction in many packing and finish blocks.
 // Resolve the ring once per output row. The scan reads every header before
 // its first block barrier, so it can replace the headers in place.
-template<bool Routed>
+constexpr unsigned max_carry_scan_threads = 1024;
+constexpr unsigned pm1_carry_scan_passes =
+    (stage1_segment_count((ecm_stage1::pm1_ntt_max_exponent + 31) / 32) +
+     max_carry_scan_threads - 1) / max_carry_scan_threads;
+
+template<bool Routed, unsigned Passes = 1>
 __global__ void resolve_segment_headers(unsigned* headers, Shape s, Indices out, Cursor cursor) {
     const unsigned slot = output_slot<Routed>(out.x[blockIdx.x / s.curves], cursor);
     const size_t row = size_t(slot) * s.curves + blockIdx.x % s.curves;
     const unsigned segments = stage1_segment_count(s.words);
     auto* limits = headers + row * segments;
-    stage1_segment_corrections(limits, limits, segments);
+    stage1_segment_corrections<Passes>(limits, limits, segments);
 }
 
 template<bool Routed>
