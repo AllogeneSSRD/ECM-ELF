@@ -36,8 +36,10 @@ void verify_residue(const std::vector<uint32_t>& input,const std::vector<uint32_
 int main(int argc,char** argv) try {
     const bool graph4 = argc > 7 && std::string_view(argv[argc-1])=="--graph4";
     if (graph4) --argc;
+    const bool verify_input = argc == 9 && std::string_view(argv[argc-1])=="--verify-input";
+    if (verify_input) --argc;
     if (argc < 7 || argc > 8)
-        throw std::invalid_argument("usage: probe DEVICE P LENGTH STEPS SCALE RESIDUE_FILE [INPUT_FILE|--verify|--verify-near] [--graph4]");
+        throw std::invalid_argument("usage: probe DEVICE P LENGTH STEPS SCALE RESIDUE_FILE [INPUT_FILE [--verify-input]|--verify|--verify-near] [--graph4]");
     const unsigned p = decimal(argv[2]), length = decimal(argv[3]);
     const unsigned steps = decimal(argv[4]), scale = decimal(argv[5]);
     const auto device = decimal(argv[1]);
@@ -51,7 +53,7 @@ int main(int argc,char** argv) try {
     const unsigned bytes = (p+7)/8;
     const uint32_t tail_mask = UINT32_MAX >> ((32-p%32)%32);
     const std::string_view input = argc==8 ? argv[7] : "";
-    const bool verify = input=="--verify" || input=="--verify-near";
+    const bool verify = verify_input || input=="--verify" || input=="--verify-near";
     if (input=="--verify") {
         uint32_t rng = 0x8ec8c5b3;
         for (auto& word : initial) {

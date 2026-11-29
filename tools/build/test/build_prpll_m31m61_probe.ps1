@@ -1,0 +1,78 @@
+param(
+    [string]$Build = 'data/experiments/prpll_m31m61_probe/build',
+    [string]$Source = '.refactor/gpuowl',
+    [string]$Revision = 'HEAD',
+    [string]$VisualStudio = 'C:/Program Files/Microsoft Visual Studio/18/Community',
+    [string]$Toolkit = 'C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.3',
+    [string]$Toolset = 'v145'
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+Set-Location $repo
+. (Join-Path $PSScriptRoot '../internal/build_directory.ps1')
+$Build = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Build)
+$Source = (Resolve-Path -LiteralPath $Source).Path
+$separator = [IO.Path]::DirectorySeparatorChar
+$buildPrefix = $Build.TrimEnd('\', '/') + $separator
+$sourcePrefix = $Source.TrimEnd('\', '/') + $separator
+if ($buildPrefix.StartsWith($sourcePrefix, [StringComparison]::OrdinalIgnoreCase) -or
+    $sourcePrefix.StartsWith($buildPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'The probe build and upstream checkout must be separate directories'
+}
+$commit = git -C $Source rev-parse --verify "$Revision^{commit}"
+if ($LASTEXITCODE -ne 0) { throw "Unknown PRPLL revision $Revision" }
+$short = $commit.Substring(0, 12)
+Initialize-EcmBuildDirectory $Build
+$snapshot = Join-Path $Build $short
+[void][IO.Directory]::CreateDirectory($snapshot)
+$archive = Join-Path $Build "$short.tar"
+git -C $Source archive --format=tar "--output=$archive" $commit src PRPLL.vcxproj genbundle.sh LICENSE
+if ($LASTEXITCODE -ne 0) { throw 'Could not export the PRPLL source' }
+tar.exe -xf $archive -C $snapshot
+if ($LASTEXITCODE -ne 0) { throw 'Could not unpack the PRPLL source' }
+
+function Insert-ProbeHook([string]$file, [string]$anchor, [string]$addition) {
+    $content = [IO.File]::ReadAllText($file)
+    $index = $content.IndexOf($anchor, [StringComparison]::Ordinal)
+    if ($index -lt 0 -or $index -ne $content.LastIndexOf($anchor, [StringComparison]::Ordinal)) {
+        throw "Probe hook requires exactly one matching anchor in $file"
+    }
+    [IO.File]::WriteAllText($file, $content.Insert($index + $anchor.Length, $addition))
+}
+
+$src = Join-Path $snapshot 'src'
+$probe = Join-Path $repo 'tools/experiments/cuda/prpll_m31m61_probe.inc'
+Copy-Item -LiteralPath $probe -Destination $src
+Insert-ProbeHook (Join-Path $src 'Gpu.h') '  double timePRP(int quick = 7);' "`n  static void runEcmProbe(GpuCommon shared);"
+Insert-ProbeHook (Join-Path $src 'main.cpp') '    shared.background = &background;' `
+    "`n    if (std::getenv(`"ECM_PRPLL_PROBE_INPUT`")) { Gpu::runEcmProbe(shared); return 0; }"
+[IO.File]::AppendAllText((Join-Path $src 'Gpu.cpp'), "`n#include `"prpll_m31m61_probe.inc`"`n")
+
+$msbuild = Join-Path $VisualStudio 'MSBuild/Current/Bin/amd64/MSBuild.exe'
+$gitCore = git --exec-path
+if ($LASTEXITCODE -ne 0) { throw 'Could not locate Git for Windows' }
+$bash = Join-Path ([IO.Path]::GetFullPath((Join-Path $gitCore '../../..'))) 'bin/bash.exe'
+$project = Join-Path $snapshot 'PRPLL.vcxproj'
+$bin = Join-Path $snapshot 'build-msvc/CUDA/Release'
+Initialize-EcmBuildDirectory (Join-Path $snapshot 'build-msvc')
+$log = Join-Path $Build 'build.log'
+& $msbuild $project /nologo /m /nodeReuse:false /v:minimal /p:Configuration=CUDA-Release /p:Platform=x64 `
+    "/p:PlatformToolset=$Toolset" "/p:CUDA_PATH=$Toolkit" "/p:Bash=$bash" /p:StaticCUDA=false `
+    "/p:PrpllVersion=$short-ecm-probe" *> $log
+if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath $log -Tail 30; throw 'PRPLL CUDA probe build failed' }
+$exe = Join-Path $bin 'prpll.exe'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing probe $exe" }
+$nvrtc = @(Get-ChildItem (Join-Path $Toolkit 'bin') -Recurse -File -Filter 'nvrtc*.dll' |
+    Where-Object { $_.Name -match '^nvrtc(?:-builtins)?64_' })
+if ($nvrtc.Count -lt 2) { throw "Missing NVRTC runtime under $Toolkit" }
+foreach ($dll in $nvrtc) { Copy-Item -LiteralPath $dll.FullName -Destination $bin -Force }
+[ordered]@{
+    revision = $commit
+    binary = $exe
+    sha256 = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
+    probe_source_sha256 = (Get-FileHash -LiteralPath $probe).Hash.ToLowerInvariant()
+    toolkit = $Toolkit
+    toolset = $Toolset
+    nvrtc = @($nvrtc | ForEach-Object { [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() } })
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Build 'manifest.json') -Encoding UTF8
+Write-Output $exe

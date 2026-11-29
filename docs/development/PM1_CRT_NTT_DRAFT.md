@@ -6,7 +6,8 @@
 
 两路使用相同的加权 digit 边界。Goldilocks 调用现有变换和权表，M61 使用 (i^2=-1) 的二次扩域，打包一对相邻 digit。扩域的 2 次幂根取自范数为 1 的子群，可由正负频率配对分离偶、奇变换。393,216 点时，两路都将 digit 排成三平面。Goldilocks 使用现有三次扭转，M61 在基域执行三点 DFT 和其逆变换。去权后两路恢复同一整数系数的同余值。
 
-设 (G=2^{64}-2^{32}+1)，(M=2^{61}-1)。给定去权后的 (c_G,c_M)，先算 (t=(c_M-c_G)G^{-1}mod M)，再以 128 位整数重构 (c=c_G+Gt)。探针在运行前检查保守上界 (2L(2^{lceil p/Lceil}-1)^2<GM)，所以每个无符号系数可唯一恢复。CRT 及 limb 分片汇集共用线程块的短共享窗口。窗口边缘和模数回卷按各自的字偏移取片段，跨段进位沿用 Stage1 的传递摘要。
+设 (G=2^{64}-2^{32}+1)，(M=2^{61}-1)。给定去权后的 (c_G,c_M)，先算 (t=(c_M-c_G)G^{-1}mod M)，再以 128 位整数重构 (c=c_G+Gt)。探针在运行前检查保守上界 (2L(2^{lceil p/L
+ceil}-1)^2<GM)，所以每个无符号系数可唯一恢复。CRT 及 limb 分片汇集共用线程块的短共享窗口。窗口边缘和模数回卷按各自的字偏移取片段，跨段进位沿用 Stage1 的传递摘要。
 
 ## 构建和验证
 
@@ -43,3 +44,95 @@ python tools/test/test_pm1_crt_square.py --exe data/experiments/pm1_crt_probe/pm
 - 524,288 点的最大 digit 为 39 位，系数上界接近 98 bit。M19 补足 M31·M61 的范围，三个模数的乘积约为 111 bit。已验证 M19 二次扩域的根及 base-field 权值。
 
 候选的 GPU 首轮验收为同一卡上的规范余数、平方乘 3 和连续闭环耗时。先比较完整算子，再决定生产运行和调优入口的接入方式。[模数、根与 CPU 对拍](../../data/experiments/pm1_paths_0781/field-candidates.json)
+
+## PFA9 和 512K 精确整数 CUDA 探针
+
+两个形状共用梅森域蝶形和 Stage1 分段进位。PFA9 在九平面的同一对共轭频点内执行两级 radix-3、频域平方和小维逆变换。512K 用 M19 校正 M31·M61 的 CRT 商。联合打包时，各域共用规范 digit 提取，并在寄存器中执行首三层前向蝶形。连续四轮中，后继的打包读取已解析的进位，Graph 末尾物化规范余数。折入末级逆蝶形的实验重复求值较多，作为探针对照保留。
+
+```powershell
+tools/build/test/build_pm1_exact_ntt_probe.ps1 -Build data/experiments/pm1_exact_probe
+python tools/test/test_pm1_crt_square.py --exe data/experiments/pm1_exact_probe/pm1_exact_ntt_probe.exe --device 0 --exact-ntt
+```
+
+双卡使用 M20000003、单路 Graph4 和同一稠密输入，连续执行 1024 次平方或平方乘 3。NVCC 13.3.73、sm89，驱动 610.88。试验二进制 SHA-256 前缀为 `b02acb2a044c`，0.78.1 类型 12 对照为 `6b0593e64560`。每种布局轮换测四轮，另对胜出布局各测四轮。CUDA event 包含打包、变换、平方、CRT 和进位。遥测每 250 ms 采样，两种形状及对照共用一次采样会话，按利用率至少 25% 筛选。
+
+- RTX 4070 Ti 的 PFA9 **297.8**、512K 三域 **373.1**、当前类型 12 **219.9 µs/iter**。联合打包分别缩短 9.4% 和 7.5% 的时间。活跃功耗中位数 87.6 W，SM 时钟中位数 2610 MHz（124 点）。
+- RTX 4060 Laptop 的 PFA9 **915.1**、512K 三域 **1119.2**、当前类型 12 **649.3 µs/iter**。联合打包分别缩短 8.5% 和 4.3% 的时间。活跃功耗中位数 22.2 W，SM 时钟中位数 1500 MHz（309 点）。
+
+各布局与对照的规范余数相同。GMP 对拍覆盖稠密输入、近模数输入和两个形状的指数上限。589,824 点在 20,643,841 位触发系数界拒绝。两种原型当前均落后于类型 12，下一轮可继续测量并减少逐域外层变换和 PFA9 频域块的开销。[CUDA 探针](../../tools/experiments/cuda/pm1_exact_ntt.cu) · [原始计时与汇总](../../data/experiments/pm1_exact_0781/summary.json)
+
+### 成对逆蝶形与 CRT 进位
+
+末级 radix-2 可从同一个旋转乘积求出相加、相减的两个系数。`paired` 将相距约半个模数的两个标准进位段分到同一线程块，复用旋转乘积，分别反加权和 CRT 重建。`paired-wide` 用 512 个线程并行处理两个进位段。`paired-sparse` 只在两个进位窗口重叠时重建一对系数，窗口边缘只重建实际读取的一侧。两项对照共用联合前向打包，`joint` 独立执行末级逆变换，`joint-terminal` 在 CRT 中逐系数求末级逆蝶形。进位段仍输出规范的段头供全局进位扫描处理。
+
+枚举 M20000003 的进位窗口时，两种形状的共享缓存预取均可少求约 35.4% 的末级蝶形；同时，完整求出每对系数会多做约 29% 的 CRT 重建。PFA9 每块的动态共享内存从 3,936 B 增至 10,144 B，512K 从 3,504 B 增至 9,056 B。`paired-sparse` 去掉了边缘的多余重建，仍使用相同尺寸的缓存。[核函数及缓冲区计算](../../tools/experiments/cuda/pm1_exact_ntt.cu)
+
+对照使用单路 M20000003、同一稠密输入和 Graph4。每组配置轮换四次，每次用 CUDA event 测 1024 次平方乘 3，包含打包、变换、频域平方、CRT 和进位。各模式取不同层数配置中耗时中位数最低者。两种形状及所有模式执行 1024 次后的规范余数完全相同，各模式胜出配置也在纯平方下得到相同余数。三种成对模式均在双卡通过 GMP 对拍，涵盖奇数进位段、稠密输入、近模数输入及两个形状的指数上限。NVCC 13.3.73、sm89，驱动 610.88。
+
+| GPU | 长度 | `joint` | `paired` | `paired-sparse` |
+|---|---:|---:|---:|---:|
+| RTX 4070 Ti | 589,824 | 294.2 | 304.1 | 302.7 |
+| RTX 4070 Ti | 524,288 | 372.7 | 380.6 | 382.3 |
+| RTX 4060 Laptop | 589,824 | 913.8 | 947.3 | 942.6 |
+| RTX 4060 Laptop | 524,288 | 1117.7 | 1159.8 | 1163.7 |
+
+上表单位为 µs/iter，二进制 SHA-256 前缀 `02ff933bfea9`。活跃遥测（GPU 利用率至少 25%，每 250 ms 采样）在 4070 Ti 为 91.6 W、2610 MHz（90 点），在 4060 Laptop 为 22.2 W、1500 MHz（236 点）。在额外的四模式同机对照中，PFA9 的 `paired` 比 `joint-terminal` 快 1.8%（4070 Ti）和 0.3%（4060 Laptop），512K 的 `paired` 更慢。`paired-wide` 在两张卡的两个长度均比 `paired` 慢 1.7% 至 3.8%。这组对照用 `921b4a21358b`，活跃遥测分别为 90.1 W、2610 MHz（179 点）和 21.9 W、1500 MHz（490 点）。[四次样本、遥测与二进制标识](../../data/experiments/pm1_exact_pair_0781/summary.json)
+
+4070 Ti 的 Nsight Systems 追踪使用相同输入、Graph4 和 `02ff933bfea9`，每种布局追踪 128 次迭代。只累计图内 GPU 核函数。PFA9 固定 tile 9，`joint` 到 `paired-sparse` 的 `outer` 由 50.5 降至 49.2 µs/iter，CRT 和进位核由 32.6 升至 44.8 µs/iter。512K 固定 tile 8，`outer` 约 138 µs/iter，CRT 和进位由 27.8 升至 41.4 µs/iter。探针默认选完整迭代最快的 `joint`。PFA9 的 `joint` 中，`tile` 和 `outer` 共占 135.7 µs/iter，频域平方占 75.4 µs/iter，后续可从这两处继续减少变换成本。[Nsight 内核计时与原始追踪](../../data/experiments/pm1_exact_pair_0781/nsys-4070ti/)
+
+## PRPLL 原版 M31+M61 CUDA 对照探针
+
+原生 PRPLL 类型 1 `3161` 由 GF(M31²) 和 GF(M61²) 构成。M20000003 使用 `1:256:4:256:202`，共 524,288 个整数 word。类型 4 `323161` 是另一个对照，额外使用 FP32。探针在忽略目录内构建指定 PRPLL 提交，保留原版运行时内核编译和算子，只加连续平方驱动、二进制余数读写及 CUDA event 计时。它复用 `Gpu::square`、`Graph::prepareRepeated` 和 `Gpu::readData`。从规范余数开始，使用原版块间融合路径，最后一次平方落回整数 word。计时覆盖首尾转换及中间迭代，上传、预热、构图、校验和下载在计时外。[PRPLL 类型](https://github.com/gwoltman/gpuowl/blob/6dd3d86/src/FFTConfig.h) · [宿主探针](../../tools/experiments/cuda/prpll_m31m61_probe.inc)
+
+```powershell
+$probe = powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/test/build_prpll_m31m61_probe.ps1 -Revision 6dd3d86
+python tools/bench/run_prpll_m31m61_probe.py --exe $probe --exp 20000003 --device 0 `
+    --input data/experiments/prpll_m31m61_probe/bench.bin `
+    --output data/experiments/prpll_m31m61_probe/residue.bin `
+    --run-dir data/experiments/prpll_m31m61_probe/run --batch 4 --steps 2048 --scale 3
+```
+
+输入输出各包含 `ceil(p/8)` 字节，按 little-endian 编码同一个规范余数格式。`--scale 1` 测纯平方。`--batch 1 --uses INPLACE=1,L2PERSIST=1,GRAPHS=0` 关闭 Graph，接着加 `--carry long` 切换为原版的分离进位。4070 Ti 的 `323161` 对照用 `--fft 4:256:3:256:202` 和本机 `tune.txt`，纯整数形状没有启用的调优行。[探针运行参数](../../tools/bench/run_prpll_m31m61_probe.py)
+
+### 双卡计时与正确性
+
+以下每格是同一稠密输入的四次轮换样本中位数，每次连续执行 2048 次 `x ← 3x² mod (2ᵖ−1)`。CUDA 13.3、sm89，驱动 610.88。PRPLL 参考源码 `6dd3d86112bc`，探针 SHA-256 前缀 `b907297d3349`，它与之前 `7b41a4f` 的生产墙钟测量是不同构建。ECM 精确探针 SHA-256 前缀 `02ff933bfea9`。不同配置共用一次遥测，活跃样本的功耗及 SM 时钟中位数分别为 4070 Ti 的 54.3 W、2610 MHz（20 点）和 4060 Laptop 的 21.4 W、1500 MHz（64 点）。采样间隔 500 ms，活跃阈值为 25% GPU 利用率。[4070 Ti 样本](../../data/experiments/prpll_m31m61_probe/compare-gpu0/measure.json) · [4060 Laptop 样本](../../data/experiments/prpll_m31m61_probe/compare-gpu1/measure.json)
+
+| 配置 | 4070 Ti µs/iter | 4060 Laptop µs/iter |
+|---|---:|---:|
+| PRPLL 3161 512K，Graph4 | 72.8 | 210.1 |
+| PRPLL 3161 512K，Graph1 | 77.1 | 211.8 |
+| PRPLL 3161 512K，逐内核提交 | 125.8 | 229.8 |
+| PRPLL 3161 512K，逐内核提交及长进位 | 177.3 | 266.1 |
+| PRPLL 323161 384K，Graph4 | 82.4 | 190.9 |
+| ECM 512K 三域，Graph4 | 373.2 | 1117.0 |
+| ECM PFA9 589,824 点双域，Graph4 | 293.4 | 913.4 |
+
+PRPLL 3161 在两张 GPU 上通过稠密输入的平方乘 3 和近模数输入的纯平方 GMP 对照。上表模式的 2048 步规范余数逐字节一致，四个 Graph4 主路径的 2048 步纯平方也一致。另用高度相关的输入将 512K 分解中的每个无符号 digit 设为 `2^(b-1)-1`，其中 `b` 为该 word 的动态位宽。该输入在 PRPLL 3161 和 323161 下的第一次纯平方均与 GMP 不同，ECM 两个精确原型均匹配。PRPLL 的 `3161` 使用有符号 digit，其 bpw 准入表由抽样的最大 ROE 给出。ECM 两个原型使用保守的系数上界，同为 512K 时加入 M19 以覆盖系数范围。[位宽表](https://github.com/gwoltman/gpuowl/blob/6dd3d86/src/fftbpw.h) · [相关输入和余数](../../data/experiments/prpll_m31m61_probe/correlated-words-checked/)
+
+4070 Ti 另测每次 32,768 步平方乘 3，每格两次，Graph4 到 Graph64 使 3161 从 76.5 降至 67.7 µs/iter，323161 从 84.8 降至 73.9 µs/iter。该组活跃遥测中位数为 141.8 W、2610 MHz（42 点）。这是固定乘 3 的微基准，实际 P−1 按指数位选择纯平方与平方乘 3。[长样本](../../data/experiments/prpll_m31m61_probe/long-gpu0/timings.json)
+
+### 4070 Ti 内核耗时
+
+Nsight Systems 2026.1.3 使用相同的二进制及输入，统计稳态图内 128 步的 GPU 内核时间。所比较的记录均为单 CUDA stream。PRPLL 3161 每步执行 7 个内核、合计 63.3 µs，其中两个域的 `fftMiddleIn` / `fftMiddleOut` 共 18.5 µs，两个域的 `tailSquare` 共 22.0 µs，`carryFused` 为 22.8 µs。`tailSquare` 在块内完成高度维正变换、频域平方及高度维逆变换。`carryFused` 在宽度维合并逆变换、反加权、CRT、进位和下一步的前向宽度变换。[尾部平方内核](https://github.com/gwoltman/gpuowl/blob/6dd3d86/src/cl/tailsquare.cl) · [双域融合进位](https://github.com/gwoltman/gpuowl/blob/6dd3d86/src/cl/carryfused.cl#L2263)
+
+ECM 512K 每步平均 27.25 个内核、合计 367.8 µs，变换及频域平方合计 318.2 µs，打包和进位合计 49.5 µs。与 PRPLL 3161 相比，约 278 µs 的 GPU 内核差距落在变换和频域平方。双域 PFA9 每步平均 15.25 个内核、合计 290.6 µs，变换与频域平方仍需 213.3 µs。PRPLL 的分离进位对照执行 11 个内核，GPU 内核合计 73.1 µs，逐次提交时的 GPU 时间跨度还包含内核间空隙。后续实现优先验证在同一线程块内闭合一条高度线，将正变换、平方、逆变换留在寄存器和共享内存中，再处理宽度维和 CRT 进位边界。[Nsight 内核汇总与原始追踪](../../data/experiments/prpll_m31m61_probe/nsys-4070ti/)
+
+## 精确整数探针的高度维融合
+
+DIF 布局把频率的低位编码到线号。一个 CUDA 线程块处理一条线及其共轭线，低位余数为零或线数一半的自共轭线只载入一次。共享内存保留高度维正变换、频域平方与高度维逆变换之间的结果，寄存器微块每次执行相邻两层 radix-2。PFA9 把九个平面的 radix-9 正逆变换也留在块内。各域的权值、CRT 系数范围、分段进位和规范余数格式沿用精确探针。[CUDA 融合内核](../../tools/experiments/cuda/pm1_exact_ntt.cu)
+
+`ECM_PM1_EXACT_HEIGHT` 设为正整数时选择融合高度的二进制层数，设为 `0` 使用分离路径。`ECM_PM1_EXACT_HEIGHT_THREADS` 可取 `64`、`128` 或 `256`。探针会检查融合高度和每块共享内存上限。`ECM_PM1_EXACT_TILE` 可独立为分离路径选择 tile。512K 测得的最优高度为 8 层、128 线程，PFA9 为 6 层、64 线程。
+
+两张 GPU 使用同一 M20000003 稠密输入、单路 Graph4，每组四次交替，每次 2048 次 `x ← 3x² mod (2ᵖ−1)`。表中取中位数，计时从打包到规范进位，预热、构图和主机 IO 在计时外。NVCC 13.3.73、sm89，驱动 610.88，SHA-256 前缀 `38b6a84a026e`。活跃遥测按 GPU 利用率至少 25% 筛选，间隔 500 ms，合并配置后的功耗和 SM 时钟中位数为 4070 Ti 的 111.8 W、2610 MHz（21 点）和 4060 Laptop 的 24.3 W、1500 MHz（58 点）。[4070 Ti 原始样本](../../data/experiments/pm1_height_fusion_0781/final-gpu0/measure.json) · [4060 Laptop 原始样本](../../data/experiments/pm1_height_fusion_0781/final-gpu1/measure.json)
+
+| GPU | 形状 | 分离 µs/iter | 融合 µs/iter | 耗时降幅 |
+|---|---|---:|---:|---:|
+| RTX 4070 Ti | 512K 三域 | 371.9 | 268.7 | 27.8% |
+| RTX 4070 Ti | PFA9 双域 | 293.8 | 255.8 | 12.9% |
+| RTX 4060 Laptop | 512K 三域 | 1117.9 | 797.8 | 28.6% |
+| RTX 4060 Laptop | PFA9 双域 | 915.1 | 719.3 | 21.4% |
+
+Nsight Systems 在 4070 Ti 上追踪每个配置的 128 个图内迭代。512K 把每迭代 27.25 次内核提交减至 21.25 次，`tile` 与 `pointwise_square` 由合计 175.4 µs 降至 `height_square` 的 73.5 µs。PFA9 用更小的高度提高块数，额外的外层变换使总提交数仍为 15.25 次。它的变换和平方内核合计由 213.4 µs 降至 174.5 µs。融合后的外层变换仍分别花 137.7 和 96.2 µs/iter。[Nsight 内核计时](../../data/experiments/pm1_height_fusion_0781/nsys-4070ti/kernel-times.json)
+
+双卡的 GMP 用例覆盖纯平方、平方乘 3、奇数进位段、指数上限、近模数余数和上一节的相关输入。2048 步余数与分离路径逐字节一致。还对拍了不使用 Graph、分配独立频谱缓冲并将末级折入进位的组合。逐层共享内存与 warp shuffle 原型也已测量，两种形状均选用更快的 radix-4 寄存器微块。[双卡 GMP 日志](../../data/experiments/pm1_height_fusion_0781/final-gpu0/gmp.log) · [4060 Laptop GMP 日志](../../data/experiments/pm1_height_fusion_0781/final-gpu1/gmp.log)

@@ -25,17 +25,18 @@ def check(exe, directory, device, p, length, scale, *, initial=3, fixture="defau
     assert result.read_bytes() == expected.to_bytes(width, "little")
 
 
-def check_wide(exe, directory, device):
+def check_wide(exe, directory, device, exact=False):
     rejected = directory / "unsafe.bin"
     result = subprocess.run(
         [exe, str(device), "20000003", "262144", "1", "3", rejected],
         cwd=directory, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
     )
-    assert result.returncode != 0 and "coefficient bound" in result.stderr
+    reason = "unsupported exact probe length" if exact else "coefficient bound"
+    assert result.returncode != 0 and reason in result.stderr
     assert not rejected.exists()
     for steps, scale, fixture in ((9, 3, "--verify"), (2, 1, "--verify-near")):
         outputs = []
-        for length in (524288, 393216):
+        for length in (524288, 589824 if exact else 393216):
             result = directory / f"20m-{length}-{scale}.bin"
             command = [exe, str(device), "20000003", str(length), str(steps), str(scale), result, fixture]
             if scale == 3:
@@ -52,15 +53,68 @@ def check_wide(exe, directory, device):
         assert outputs[0] == outputs[1]
 
 
+def check_exact_limits(exe, directory, device):
+    # The odd number of carry segments leaves one unpaired segment.
+    for p, length in ((20004913, 589824), (20004913, 524288),
+                      (20643840, 589824), (20971520, 524288)):
+        destination = directory / f"limit-{p}-{length}.bin"
+        run = subprocess.run(
+            [exe, str(device), str(p), str(length), "2", "3", destination, "--verify-near"],
+            cwd=directory, text=True, capture_output=True, timeout=120,
+        )
+        assert run.returncode == 0 and "verified=GMP" in run.stdout, run.stdout + run.stderr
+    destination = directory / "pfa9-outside-bound.bin"
+    run = subprocess.run(
+        [exe, str(device), "20643841", "589824", "1", "1", destination],
+        cwd=directory, text=True, capture_output=True, timeout=30,
+    )
+    assert run.returncode != 0 and "coefficient bound" in run.stderr
+    assert not destination.exists()
+
+
+def check_correlated(exe, directory, device):
+    p, words = 20000003, 524288
+    source = directory / "correlated.bin"
+    packed = bytearray()
+    pending = bits = previous = 0
+    for i in range(1, words + 1):
+        boundary = (i * p + words - 1) // words
+        width = boundary - previous
+        previous = boundary
+        pending |= ((1 << (width - 1)) - 1) << bits
+        bits += width
+        whole = bits // 8
+        packed.extend((pending & ((1 << (8 * whole)) - 1)).to_bytes(whole, "little"))
+        pending >>= 8 * whole
+        bits %= 8
+    if bits:
+        packed.append(pending)
+    source.write_bytes(packed)
+    for length in (589824, 524288):
+        destination = directory / f"correlated-{length}.bin"
+        run = subprocess.run(
+            [exe, str(device), str(p), str(length), "1", "1", destination, source, "--verify-input"],
+            cwd=directory, text=True, capture_output=True, timeout=120,
+        )
+        assert run.returncode == 0 and "verified=GMP" in run.stdout, run.stdout + run.stderr
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--wide", action="store_true", help="include both 20M shapes against GMP")
+    parser.add_argument("--exact-ntt", action="store_true", help="check the two fixed exact-field GPU prototypes")
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="pm1-crt-square-") as path:
         directory = Path(path).resolve()
+        if args.exact_ntt:
+            check_wide(exe, directory, args.device, exact=True)
+            check_exact_limits(exe, directory, args.device)
+            check_correlated(exe, directory, args.device)
+            print("PASS CUDA PFA9 dual-field and 512K triple-field squares")
+            return
         check(exe, directory, args.device, 257, 32, 3)
         check(exe, directory, args.device, 257, 32, 3,
               initial=(1 << 257) - 11, fixture="carry-ring")
