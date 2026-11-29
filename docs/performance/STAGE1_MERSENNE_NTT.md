@@ -85,6 +85,23 @@ RTX 4070 Ti、驱动 610.88、CUDA 13.3、功率上限 285 W。ECM-ELF 0.77.1 �
 
 radix-3 使用 tile10 时，点乘与逆向 tile 直接融合，省去一轮三平面频谱写入和读回。单独调 tile 时，M11534351 和 M15000017 分别提高约 10% 和 11%。M11534351 的组合原型轨迹显示，独立的三平面点乘与逆向 tile 合并成一个内核，独立模加节点消失。在 M20000003 的 1,048,576 点二次幂路径，tile10、tile11 和 outer radix 上限 3 均低于原默认配置，且基线已使用乘 3 融合。这个宽度的后续优化可集中在减少 outer pass 的全局读写、将 pack 与前向首趟合并，以及让逆向去权与进位共享同一块数据。[组合原型轨迹摘要](../../data/experiments/pm1_ntt_5m_20m/profile-combined-11534351-786432/profile.json) · [三平面乘积与 inverse tile 调度](../../src/ecm/stage1/cuda/ntt/ladder.cu)
 
+### 宽位 P−1 局部 NTT 融合
+
+0.77.2 的 P−1 二次幂路径把 pack 与首趟 DIF outer 合并。使用 4096 点 tile 和 warp 尾层时，还把末段 DIF、频域平方、首段 DIT 合并在一个 CTA 内。每处融合省去一次中间频谱写出及读回，两个融合在 1,048,576 点每次生产平方合计省去 32 MiB 的逻辑访问。此数按中间数组大小计算，Nsight Systems 记录 kernel 和时间边界，实际 DRAM 字节数尚未测量。
+
+同一实验二进制用独立开关交替运行各方案，SHA-256 前缀为 `528990cc0679`，正式本机构建为 `8970491016d3`。每格两轮，`B1=8192`、单 worker、Graph4、tile12、outer 上限 4。取活跃中段的已验证 iter/s 中位数，包含 Gerbicz 校验，排除初始化、末尾 GCD 和交接。每组 Prime95 完成档逐字节相同。设备为 RTX 4070 Ti 与 RTX 4060 Laptop，驱动 610.88、CUDA 13.3。M20000003 两处融合均开启时，两卡活跃功耗约 138 W 和 36 W，GPU 利用率至少 25% 的遥测参与计算，采样间隔约 300 ms。[4070 Ti A/B](../../data/experiments/pm1_ntt_fusion_0772/comparison.json) · [4060 Laptop A/B](../../data/experiments/pm1_ntt_fusion_0772/comparison-device-1.json)
+
+| GPU | p | 原路径 iter/s | 仅 pack 融合 | 仅平方 tile 融合 | 两处融合 iter/s | 提升 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RTX 4070 Ti | 9,999,991 | 7,151 | 7,582 | 7,302 | 7,742 | 8.3% |
+| RTX 4070 Ti | 20,000,003 | 3,988 | 4,166 | 4,042 | 4,212 | 5.6% |
+| RTX 4060 Laptop | 9,999,991 | 2,650 | — | — | 2,783 | 5.0% |
+| RTX 4060 Laptop | 20,000,003 | 1,186 | — | — | 1,264 | 6.6% |
+
+M20000003、`B1=2048` 的 Nsight Systems 2026.1.3 各采一条节点轨迹。用相同的中段记录，kernel 累计时间从 636.4 ms 降至 597.3 ms，kernel 记录从 31,319 减到 25,858。融合后独立正向 tile 和逆向乘积 tile 仍处理通用乘法，生产平方走合并内核。[原路径轨迹](../../data/experiments/pm1_ntt_fusion_0772/profile-separate-20000003-1048576/profile.json) · [融合轨迹](../../data/experiments/pm1_ntt_fusion_0772/profile-fused-20000003-1048576/profile.json)
+
+当前实现复用已有的 tile、根表和加权归约，局部融合有稳定收益。1,048,576 点变换的一份 64 位频谱占 8 MiB，远大于 4,096 点 tile 的 32 KiB。跨 tile 的蝶形及模数回卷仍需交换数据。完整平方合进一个 kernel 会引入跨块同步和全局缓冲布局约束，这轮数据支持优先做相邻阶段融合。可继续测最后一趟逆向 outer 与去权、limb 汇集是否能合并。若目标是追近 20M 位调优 PRPLL，仍需降低变换点数或每点的算术成本，生产 PRPLL 对照为约 12.6k 已验证 iter/s。[调优 PRPLL 对照](#生产-cuda-调优配置复测)
+
 ## RTX 4060 Laptop 多曲线瓶颈与 512 点归约
 
 RTX 4060 Laptop 8 GiB，GPU1，CUDA 13.3、sm89。固定 weighted、Edwards w6、Graph16、sigma 从 26 起，关闭周期检查点。每档批量各启动三个独立进程，交替扫描方向。吞吐取主循环 CUDA event 中位数，单位为曲线·NAF 列/s，排除曲线准备、字典和结果回读。基线二进制为 0.73.19，SHA-256 前缀 `6db3aeffb95a`。活跃样本按 GPU 利用率至少 50% 筛选，SM 时钟 1500 MHz，整卡遥测功耗 8.59–45.56 W（71 点）。

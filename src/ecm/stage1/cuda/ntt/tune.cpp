@@ -1723,7 +1723,7 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
         // Use the grouped default until this shape has been measured on the
         // scaled-carry path, unless the user explicitly fixed the window.
         if (weighted.window<0 && cached->options.window==1 &&
-            common>=pm1_grouped_graph_min_length && largest/common>=16 &&
+            common>=pm1_grouped_graph_min_length && largest/common>=pm1_scaled_min_digit_bits &&
             !(uint(row,"dataflow") & Pm1WindowScale))
             plan.ntt.window=pm1_max_graph_bits;
     }
@@ -1934,7 +1934,13 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
                     const auto measured=sample(batch,other,Round::Coarse).rate;
                     if (measured>rate) { rate=measured; best=other; }
                 };
-                if (!base.tile && !base.profile && plan.tile>=5) { auto alt=best; alt.tile=plan.tile-2; compare(alt); }
+                if (!base.tile && !base.profile && plan.tile>=5) {
+                    auto alt=best;
+                    const bool wide_cubic = plan.length>=pm1_wide_cubic_min_length &&
+                        ecm_stage1::stage1_ntt_radix3(plan.length);
+                    alt.tile=wide_cubic ? 12 : plan.tile-2;
+                    compare(alt);
+                }
                 if (!base.outer_max && !base.profile && tile_log(plan.length)>plan.tile) {
                     auto alt=best; alt.outer_max=plan.outer_max==2 ? 4 : 2; compare(alt);
                 }

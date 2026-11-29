@@ -196,6 +196,21 @@ __device__ __forceinline__ void packed_outer_dif(U (&x)[1u << Layers], U root, c
         }
         if constexpr (Layers == 3) root = gl_mul(root, root);
     }
+    if constexpr (Layers == 4) {
+        // Two radix-4 layers across columns, then two within each quarter.
+#pragma unroll
+        for (unsigned i = 0; i < 4; ++i) {
+            const U w = i ? gl_mul(root, radix[i]) : root;
+            const auto q = tile_radix4_dif(x[i], x[i+4], x[i+8], x[i+12],
+                                           w, gl_mul(w, radix[4]), gl_mul(w, w));
+            x[i] = q.x0;
+            x[i+4] = q.x1;
+            x[i+8] = q.x2;
+            x[i+12] = q.x3;
+        }
+        const U squared = gl_mul(root, root);
+        root = gl_mul(squared, squared);
+    }
     if constexpr (Layers >= 2) {
         // The radix-4 row starts after the larger radix rows (count - 4 entries).
         const U rotated = gl_mul(root, radix[(count - 4) + 1]);
@@ -289,11 +304,12 @@ void pack_radix5_outer(const uint32_t* state, U* dest, Shape s, Indices in,
     }
 }
 
-// A variable spectrum and its prepared dictionary operand have matching
-// tile layouts. Each warp owns both sides of the DIF/product/DIT boundary.
+// Each warp owns both sides of the DIF/product/DIT boundary. A prepared
+// second operand, when present, uses the same tile layout.
+template<bool Square = false>
 __global__ __launch_bounds__(FUSE_TILE_THREADS, 2)
-void dictionary_product_tile(const U* input, const U* dictionary, U* output,
-                             unsigned length, const U* forward, const U* inverse) {
+void forward_product_inverse_tile(const U* input, const U* second, U* output,
+                                  unsigned length, const U* forward, const U* inverse) {
     constexpr unsigned width = 4096;
     const size_t start = size_t(blockIdx.y) * length + blockIdx.x * width;
     extern __shared__ U sm[];
@@ -308,7 +324,8 @@ void dictionary_product_tile(const U* input, const U* dictionary, U* output,
     for (unsigned i = (threadIdx.x >> 5) * 64 + lane; i < width; i += 2 * blockDim.x) {
         U lo = sm[i], hi = sm[i + 32];
         tile_warp6_pair<false>(lo, hi, forward);
-        const auto rhs = *reinterpret_cast<const ulonglong2*>(dictionary + start + i + lane);
+        const auto rhs = Square ? make_ulonglong2(lo, hi)
+                                : *reinterpret_cast<const ulonglong2*>(second + start + i + lane);
         lo = gl_mul(lo, rhs.x);
         hi = gl_mul(hi, rhs.y);
         tile_warp6_pair<true>(lo, hi, inverse);
@@ -848,6 +865,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             throw BudgetError("Stage1 NTT exceeds the total VRAM budget");
     };
     auto profile = default_profile(log, options.profile);
+    if (pm1 && cubic && s.length >= pm1_wide_cubic_min_length && !options.profile)
+        profile.tile = 10;
     if (control && !options.profile && !options.weighted) {
         cudaDeviceProp prop{};
         CK(cudaGetDeviceProperties(&prop, device));
@@ -989,8 +1008,12 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool wide_outer = s.length == 262144 && segment_count > inline_carry_segments && ctx.nms > 0;
     const bool single_outer = ctx.nms == 1 && !deferred &&
         (s.length == 4096 || s.length == 8192 || s.length == 32768);
+    const bool pm1_wide_binary = pm1 && !mixed && !cubic && s.length >= 262144;
+    const bool pm1_wide_outer = pm1_wide_binary && ctx.nms > 0;
     const bool packed_outer = (requested & PackedWeightedOuter) && options.weighted && !mixed &&
-        forward_input && (single_outer || wide_outer) && ctx.ms[0] >= 1 && ctx.ms[0] <= 3;
+        forward_input && (single_outer || wide_outer || pm1_wide_outer) &&
+        ctx.ms[0] >= 1 && ctx.ms[0] <= (pm1_wide_outer ? 4 : 3);
+    const bool pm1_square_tile = pm1_wide_binary && forward_input && warp_tile && ctx.t == 12;
     const bool radix5_forward_outer = naf && coalesced && forward_input && ctx.nms > 0 &&
         ctx.ms[0] >= 1 && ctx.ms[0] <= 3 &&
         (options.fused_radix5_forward || (requested & Radix5ForwardOuter));
@@ -999,6 +1022,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                                  ctx.t == 12 && (requested & DictionaryProductTile);
     if (dictionary_tile) result.dataflow |= DictionaryProductTile;
     if (packed_outer) result.dataflow |= PackedWeightedOuter;
+    if (pm1_square_tile) result.dataflow |= Pm1SquareTile;
     if (radix5_forward_outer) result.dataflow |= Radix5ForwardOuter;
     if (routed) result.dataflow |= DirectRoute;
     if (packed || cubic_packed) result.dataflow |= PackedForward;
@@ -1030,11 +1054,12 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         (cached_fused || (requested & FusedWeightedCarry));
     if (fused_weighted) result.dataflow |= FusedWeightedCarry;
     if (cached_fused) result.dataflow |= CachedFusedWeightedCarry;
-    // With >=16 bits between coefficient starts, a limb sees at most 12
-    // fragments across the two folds. Even after scaling by 3^15 the 64-bit
-    // sum fits, and the split multibit carry still leaves a one-bit ripple.
+    // A 32-bit limb can overlap starts in a circular window of 95 bits.
+    // With spacing >=11 this is at most nine fragments. Scaling by 3^15
+    // fits in 64 bits, and the folded multibit carry leaves a one-bit ripple.
+    static_assert(pm1_max_graph_bits <= 4);
     const bool pm1_scale = pm1 && !pm1->base && options.weighted && segmented &&
-        !fused_weighted && !radix5_limb_sums && !block_reduce && p / s.length >= 16;
+        !fused_weighted && !radix5_limb_sums && !block_reduce && p / s.length >= pm1_scaled_min_digit_bits;
     if (pm1_scale) result.dataflow |= Pm1WindowScale;
     if (pm1 && pm1->base) {
         // Budget the table alongside the ordinary NTT buffers for every lane.
@@ -1194,16 +1219,17 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         forward_kernel<<<dim3(width >> ctx.t, batch),forward_threads,forward_smem,q>>>(dest,width,ctx.t,ctx.tblF);
         CK(cudaGetLastError());
     };
-    const auto forward_spectra = [&](U* dest, unsigned batch) {
+    const auto forward_spectra = [&](U* dest, unsigned batch, bool finish_tile = true) {
         if (!forward_input) {
             ntt_forward_fused(dest,ctx,omega2,batch,q);
             return;
         }
         ntt_forward_outer_fused(dest,ctx,omega2,batch,q);
-        forward_tiles(dest,batch);
+        if (finish_tile) forward_tiles(dest,batch);
     };
     const auto pack_outer_inputs = [&](U* dest, unsigned count, Indices in) {
-        const std::array kernels{pack_weighted_outer<1>, pack_weighted_outer<2>, pack_weighted_outer<3>};
+        const std::array kernels{pack_weighted_outer<1>, pack_weighted_outer<2>,
+                                 pack_weighted_outer<3>, pack_weighted_outer<4>};
         const unsigned columns = s.length >> ctx.ms[0];
         const dim3 blocks((columns + threads - 1) / threads, count * curves);
         const auto kernel = kernels[ctx.ms[0] - 1];
@@ -1212,7 +1238,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         if (ctx.nms > 1)
             ntt_forward_outer_fused(dest,ctx,omega2,count*curves,q,ForwardOuterInput::FirstPassComplete);
     };
-    const auto forward_inputs = [&](U* dest, unsigned count, Indices in, unsigned pending = 0) {
+    const auto forward_inputs = [&](U* dest, unsigned count, Indices in, unsigned pending = 0,
+                                    bool finish_tile = true) {
         if (cubic) {
             const unsigned batch=count*curves*planes;
             if (cubic_wide) {
@@ -1240,7 +1267,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         }
         if (packed_outer && !pending) {
             pack_outer_inputs(dest,count,in);
-            forward_tiles(dest,count*curves);
+            if (finish_tile) forward_tiles(dest,count*curves);
             return;
         }
         if (radix5_forward_outer) {
@@ -1284,7 +1311,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             pack<true><<<grid(count),threads,0,q>>>(state.data,dest,s,in,digit_table.data);
         else
             pack<false><<<grid(count),threads,0,q>>>(state.data,dest,s,in,nullptr);
-        forward_spectra(dest,count*curves*planes);
+        forward_spectra(dest,count*curves*planes,finish_tile);
     };
     if (!naf && !pm1) {
         forward_inputs(fixed.data, 2, {{A24,Base}});
@@ -1352,8 +1379,9 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                  ProductKind kind = ProductKind::Ordinary, uint32_t output_scale = 1) {
         const bool combine_double = kind == ProductKind::EdwardsDouble;
         const bool fuse_dictionary = dictionary_tile && !pending_inputs && kind == ProductKind::Dictionary;
+        const bool fuse_square = pm1_square_tile && inputs == 1 && outputs == 1 && a.x[0] == 0 && b.x[0] == 0;
         if (fuse_dictionary) pack_outer_inputs(freq, inputs, in);
-        else forward_inputs(freq, inputs, in, pending_inputs);
+        else forward_inputs(freq, inputs, in, pending_inputs,!fuse_square);
         if (combine_double && !direct_frequency && !cubic)
             stage1_ntt_edwards_double_spectra<<<grid(1),threads,0,q>>>(freq,modulus.data,s.length);
         const size_t plane = size_t(curves) * s.length;
@@ -1411,8 +1439,11 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             const dim3 blocks(width >> ctx.t,curves,outputs);
             const auto kernel=warp_tile?cubic_inverse_products<true>:cubic_inverse_products<false>;
             kernel<<<blocks,inverse_threads,inverse_smem,q>>>(inverse,products,width,ctx.t,ctx.tblI,cubic_shift);
+        } else if (fuse_square) {
+            forward_product_inverse_tile<true><<<dim3(width >> ctx.t,curves),forward_threads,tile_smem,q>>>(
+                freq,nullptr,inverse,s.length,ctx.tblF,ctx.tblI);
         } else if (fuse_dictionary) {
-            dictionary_product_tile<<<dim3(width >> ctx.t, inputs * curves),forward_threads,tile_smem,q>>>(
+            forward_product_inverse_tile<><<<dim3(width >> ctx.t, inputs * curves),forward_threads,tile_smem,q>>>(
                 freq, fixed.data + size_t(fixed_offset) * plane, inverse, s.length, ctx.tblF, ctx.tblI);
         } else if (combine_double)
             frequency_inverse<<<tiles,inverse_threads,inverse_smem,q>>>(

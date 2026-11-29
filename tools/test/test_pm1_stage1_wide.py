@@ -1,8 +1,11 @@
-"""Exercise the wide P-1 CUDA carry scan and Prime95 handoff."""
+"""Exercise wide P-1 iteration, the carry scan, and Prime95 handoff."""
 import argparse
 import json
+import math
+import struct
 import subprocess
 import tempfile
+import zlib
 from pathlib import Path
 
 from test_pm1_stage1_extend import prime_file
@@ -43,6 +46,36 @@ def check(exe, root, device, p, length, expected_length):
     print(f"M{p}, NTT {expected_length}: verified residue and Prime95 handoff", flush=True)
 
 
+def check_resume(exe, root, device, p, length, tile):
+    directory = root / f"resume-{p}"
+    archive = directory / "pm1" / f"M{p}-B1-512"
+    saves = archive / f"p1-{p}"
+    saves.mkdir(parents=True)
+    exponent = 2 * p * math.lcm(*range(1, 513))
+    bits = exponent.bit_length()
+    remaining = 16
+    k = bits - remaining
+    modulus = (1 << p) - 1
+    words = (modulus - 2).to_bytes(4 * ((p + 31) // 32), "little")
+    header = f"OWL P1 2 N=1*2^{p}-1 B1=512 B2=0 k={k} bits={bits} err=0 time=0\n"
+    (saves / f"{p}-{k:09d}.p1").write_bytes(
+        header.encode("ascii") + struct.pack("<I", zlib.crc32(words)) + words)
+    (directory / "worktodo.txt").write_text(f"Pminus1=1,2,{p},-1,512,0\n")
+    cfg = directory / "ecm.toml"
+    cfg.write_text('config_version=4\n[shared]\nlog_file=""\ntune_file=""\n[stage1]\n'
+                   f'stage1_gpu_device={device}\nhandoff_mode_pm1="off"\n')
+    result = subprocess.run([exe, "--config", cfg], cwd=directory, stdout=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=180)
+    (directory / "worker.log").write_bytes(result.stdout)
+    log = result.stdout.decode(errors="replace")
+    assert result.returncode == 0 and f"k={k}/{bits}" in log, log
+    assert f"pm1_stage1_ntt: length={length} " in log and f"shape=1:{tile}:" in log, log
+    # The checkpoint is -2. Advance its suffix by independent integer arithmetic.
+    suffix = exponent & ((1 << remaining) - 1)
+    assert saved_residue(archive, p, 512) == (pow(3, suffix) << (1 << remaining)) % modulus
+    print(f"M{p}, NTT {length}, tile {tile}: verified resumed suffix", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
@@ -60,3 +93,5 @@ if __name__ == "__main__":
         (20971507, 0, 1048576),
     ):
         check(args.exe.resolve(strict=True), root, args.device, p, length, expected)
+    for p, length, tile in ((5767169, 393216, 10), (11534351, 786432, 10), (20000003, 1048576, 12)):
+        check_resume(args.exe.resolve(strict=True), root, args.device, p, length, tile)

@@ -154,11 +154,15 @@ $E$、$G$、$H$ 的去权系数至多为 $2U$，$F$ 至多为 $4U$，且所有�
 
 对于独立 pack 后至少九层的 tile，每个线程读取第一组 radix-4 的四个操作数，在寄存器中完成首两层 DIF，再将结果写入共享内存。块同步后继续剩余 DIF 和 warp 尾层。这样省去原始数据的共享写入、首组读取和一次块同步。混合 radix-5 的各二次幂平面使用同一索引合同。
 
+P−1 的 262,144 点及以上加权二次幂路径可在首趟含 1–4 层且输入余数已完成进位时合并 pack 与 outer。四层时先按列做一组 radix-4，再在四分区内各做一组 radix-4，沿用首趟根表和中间排列。[宽位融合实测](../performance/STAGE1_MERSENNE_NTT.md#宽位-p1-局部-ntt-融合)
+
 直接 pack 到单 tile 且有至少 24 条活跃曲线时，按层数选择。1 层直接完成两点蝶形，启用 warp 尾层的 5／6 层在一个 warp 内直接变换并写出，7 层先做一层 DIF 再进入 warp。2–4 和 8–10 层保留共享 pack，并使用 \(\max(32,\min(256,2^{t-1}))\) 个线程。读入融合的块宽使用上限 512。`stage1_ntt_plan` 分别记录前向和逆向的线程数及动态共享内存。见 [前向内核](../../kernels/cuda/stage1_ntt_dataflow.cuh)、[剩余 DIF 层](../../src/ecm/cuda/ntt/device/tile_pass.cuh) 和 [实测](../performance/STAGE1_MERSENNE_NTT.md#前向-tile-与进位)。
 
 ## Stage1 逐点乘加与逆变换 tile
 
 32768 和 262144 点原生 Edwards 的加权计划在支持首趟打包融合、4096 点 tile、warp 逆向输入且批量至少为 8 时，默认合并字典乘法的正逆 tile。每个线程块处理一个坐标、一条曲线的 4096 点子变换。前向 radix-4 阶段在共享内存内完成，末六层 DIF 将两个频率分量留在寄存器中。线程读取字典中同位置的两个分量，逐点相乘后就地执行逆向首六层 DIT，最后写出剩余逆向层结果。字典频谱可以跨列复用，变量坐标的完整频谱省去一次写出和读回。该路径用于非零 NAF 列和 GPU 构造字典中的对应四路乘法；倍点中的共享频谱沿用原有调度。
+
+P−1 的宽加权二次幂模平方复用同一子变换。启用 4096 点 tile 和 warp 尾层时，各线程在寄存器中直接平方自己的两个频率分量，再做逆向 DIT。前后的 outer 仍按既定层顺序运行，包含不同 tile 之间的数据交换。Gerbicz 的通用模乘和 B1 扩展的非平方乘积沿用各自的频谱路径。[正逆 tile 实现](../../src/ecm/stage1/cuda/ntt/ladder.cu)
 
 逐点乘加与首段逆变换融合在 `inverse_product_tile`。同一个 grid 的不同块按输出编号选择输入指针。CUDA 计算能力 7.0 起，`__grid_constant__` 允许动态索引直接读取只读 grid 参数，省去每线程的输入指针表副本。较早的 CUDA 目标使用按值传参。[CUDA 参数说明](https://docs.nvidia.com/cuda/archive/13.2.2/cuda-programming-guide/05-appendices/cpp-language-extensions.html)
 
