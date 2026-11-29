@@ -129,6 +129,8 @@ GPU 切片策略在工作行的曲线类型和实际目标模数确定后依次�
 
 [NTT workflow](../../src/ecm/stage1/cuda/ntt/workflow.cpp) 接收 PARAM0 和 Atkin–Morain Edwards。Edwards 使用 `48·lcm(1…B1)`，可运行原生 2XY NAF，也可用 `u=(1+y)/(1−y)` 和 `a24=1/(1−d)` 进入 x-only 阶梯。映射分母的非单位通过 GCD 分类，最终按 Montgomery X/Z 求仿射坐标，与 Edwards save 的约定一致。适配器将剩余活跃曲线转为 slot-major 布局，负责 checkpoint、末点求逆和因子分类。[ladder.cu](../../src/ecm/stage1/cuda/ntt/ladder.cu) 负责设备缓冲区、显存准入、正逆变换和 Graph，变换运行时与 CUDA Stage2 共用。[profiles.h](../../src/ecm/stage1/cuda/ntt/profiles.h) 提供内置档位，[tune.cpp](../../src/ecm/stage1/cuda/ntt/tune.cpp) 用 ladder 搜索并缓存计划。检查点保存位或 NAF 列游标、活跃曲线掩码和对应算法的规范坐标。卷积后端、tile、pass 和 Graph 配置可在恢复时重新选择。运行范围与用法见 [CUDA 全宽 NTT](../usage/STAGE1.md#cuda-全宽-ntt)。
 
+AM 有一条待接入 CUDA NTT 的 2-同源路线。先用原 σ 构造曲线与起点，映到 `a=−1` 的 Edwards 曲线，使用半标量及三项仿射字典执行 NAF，最后通过对偶同源交回原 AM 的 Montgomery `X:Z`。同一原 AM 曲线的末点和 Stage2 交接合同由 `φ̂φ=[2]` 保持。CUDA 接入仍需处理异常坐标、路径专属检查点和原路线复算。 [构造、算法和宽位对拍](../reference/ECM_EDWARDS_MATH.md#22-用-2-同源计算原-am-曲线的末点)
+
 宽位宽的分段归约可把进位摘要交给下一批打包，设备数据流见 [NTT 架构](NTT.md#stage1-分段进位与-pack-融合)。
 
 ### NTT 任务拆批与恢复

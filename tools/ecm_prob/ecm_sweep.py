@@ -31,6 +31,8 @@ import model
 import curves
 import estimates
 import ecmath
+import pari_sweep
+import pari_analysis
 
 OUT_DIR = Path(__file__).resolve().parent / "out"
 
@@ -250,6 +252,8 @@ def _parse_int(s):
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="ecm_sweep")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    pari_sweep.add_parser(sub)
+    pari_analysis.add_parser(sub)
 
     p = sub.add_parser("primes", help="generate/cache prime sets (exhaustive <= 30, sampled above)")
     p.add_argument("bits", type=_parse_bit_spec, nargs="*",

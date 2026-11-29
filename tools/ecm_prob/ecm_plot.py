@@ -60,13 +60,13 @@ def b2_note(B1: float, B2: float | None, factor: float = B2_FACTOR_DEFAULT) -> s
     return f"B2={factor:g}*B1={effective_b2(B1, None, factor):g}"
 
 
-def save_fig(fig, name: str, dpi: int = 150, tries: int = 3) -> Path:
+def save_fig(fig, name: str, dpi: int = 150, tries: int = 3, directory: Path = PLOT_DIR) -> Path:
     """保存图：先渲染到内存，再一次性写盘，失败重试几次。
 
     Windows 上偶发 `OSError: [Errno 22]`（杀软/索引器/文件句柄竞争）不该让整张图白画；
     写盘用的是 Path.write_bytes，比交给 PIL 自己开句柄更可控。多次失败才报错退出。
     """
-    path = PLOT_DIR / name
+    path = directory / name
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=dpi)
     data = buf.getvalue()
@@ -418,8 +418,79 @@ def cmd_list(_a: argparse.Namespace) -> None:
             print(f"measure files at B1={b1}: bits {available_bits(b1)}")
 
 
+PARI_STYLES = {
+    "am": ("Atkin–Morain", FAMILY_COLORS["ed"][0], "o"),
+    "suyama11": ("Suyama-11", FAMILY_COLORS["ed"][2], "s"),
+    "gkl_iv": ("GKL IV", FAMILY_COLORS["ed"][3], "D"),
+    "param0": ("Suyama PARAM0", FAMILY_COLORS["mont"][1], "^"),
+    "param3": ("Montgomery PARAM3", FAMILY_COLORS["mont"][4], "v"),
+}
+
+
+def pari_group_label(group):
+    cases = group["cases"]
+    scope = f"{cases[0][0]} bit · B1={cases[0][1]:,}" if len(cases)==1 else "Pooled sizes"
+    residue = "both" if group["residue"]=="both" else f"p ≡ {group['residue']} mod 8"
+    return f"{scope}\n{residue}"
+
+
+def plot_pari_metrics(report, metrics, families, path, paired):
+    groups = report["groups"]
+    fig, axes = plt.subplots(len(metrics),1,figsize=(max(9.5,1.14*len(groups)+1.4),2.65*len(metrics)+1.8),
+                             sharex=True,layout="constrained")
+    x_positions = np.arange(len(groups))
+    offsets = np.linspace(-0.26,0.26,len(families)) if len(families)>1 else [0]
+    for ax,(key,title,scale), panel_index in zip(axes,metrics,range(len(metrics))):
+        if paired:
+            ax.axhline(0,color="#424951",lw=0.9,ls="--",zorder=1)
+        for i, group in enumerate(groups):
+            if i and group["cases"]!=groups[i-1]["cases"]:
+                ax.axvline(i-0.5,color="#a8b1bb",lw=0.8)
+            if i%3==2:
+                ax.axvspan(i-0.5,i+0.5,color="#edf3f7",zorder=0)
+        for name,offset in zip(families,offsets):
+            label,color,marker = PARI_STYLES[name]
+            center,low,high = [],[],[]
+            for group in groups:
+                baseline,curve = group["curves"]["am"],group["curves"][name]
+                value = curve[key]
+                if paired and value is not None and baseline[key] is not None:
+                    value -= baseline[key]
+                a,b = curve[key+("_delta_ci" if paired else "_ci")]
+                center.append(np.nan if value is None else value*scale)
+                low.append(np.nan if a is None else a*scale)
+                high.append(np.nan if b is None else b*scale)
+            x = x_positions+offset
+            ax.vlines(x,low,high,color=color,lw=1.3,zorder=2)
+            ax.plot(x,center,label=label,marker=marker,ms=5,linestyle="none",color=color,zorder=3)
+        ax.set_title(title,loc="left",fontsize=12,weight="bold")
+        ax.grid(axis="y",alpha=0.22)
+        if panel_index==0:
+            ax.legend(loc="lower left",bbox_to_anchor=(0,1.12),ncol=len(families),frameon=False,fontsize=9)
+    axes[-1].set_xticks(x_positions,[pari_group_label(group) for group in groups],fontsize=8)
+    axes[-1].set_xlim(-0.53,len(groups)-0.47)
+    fig.suptitle(f"ECM with random curve seeds · {report['multiplier']} × LCM · paired 95% intervals",fontsize=14)
+    output = save_fig(fig,path.name,directory=path.parent)
+    plt.close(fig)
+    print(output)
+
+
+def cmd_pari(args):
+    report = json.loads(args.input.read_text(encoding="utf-8"))
+    families = report["families"]
+    args.output.mkdir(parents=True,exist_ok=True)
+    absolute = (("D_eff","Stage 1 effective divisor (D_eff)",1),
+                ("stage1","Stage 1 hit rate (%)",100),
+                ("stage12","Stage 1 + ideal Stage 2 hit rate (%)",100))
+    plot_pari_metrics(report,absolute,families,args.output/"ecm_pari_rates.png",False)
+    contenders = [family for family in families if family not in ("am","param3")]
+    if contenders:
+        changes = (("stage1","Stage 1 difference from Atkin–Morain (percentage points)",100),
+                   ("stage12","Stage 1 + ideal Stage 2 difference (percentage points)",100))
+        plot_pari_metrics(report,changes,contenders,args.output/"ecm_pari_differences.png",True)
+
+
 def main(argv=None) -> None:
-    PLOT_DIR.mkdir(parents=True, exist_ok=True)
     ap = argparse.ArgumentParser(prog="ecm_plot")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -444,9 +515,16 @@ def main(argv=None) -> None:
                    help="overlay measured stage-1 points from measure_<bit>_<B1>.json")
     p.set_defaults(func=cmd_predict)
 
+    q = sub.add_parser("pari", help="plot PARI sweep rates, D_eff and paired differences")
+    q.add_argument("--input",type=Path,required=True,help="summary.json from ecm_sweep.py pari-report")
+    q.add_argument("--output",type=Path,required=True,help="output image directory")
+    q.set_defaults(func=cmd_pari)
+
     sub.add_parser("list", help="print the SERIES table and available data").set_defaults(func=cmd_list)
 
     args = ap.parse_args(argv)
+    if args.cmd != "pari":
+        PLOT_DIR.mkdir(parents=True, exist_ok=True)
     args.func(args)
 
 

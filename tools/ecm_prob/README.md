@@ -4,8 +4,7 @@ Windows 可用的 ECM 参数化成功概率定量分析工具。分两阶段：
 
 - **阶段 A（预测）**：`rho.py` 精确移植 GMP-ECM `rho.c`（Dickman-ρ + `ECM_EXTRA_SMOOTHNESS`），
   `model.py` 在其上叠加"曲线 → 有效除子 D → 成功率/期望曲线数"的模型层。
-- **阶段 B（经验）**：`ecmath.py` 纯 Python 实现 Edwards(a=1) / Montgomery(XZ) / Weierstrass 群律，
-  对穷举素数集做 stage-1 命中测量，`model.py` 反推有效除子 D。
+- **阶段 B（经验）**：旧穷举入口使用 `ecmath.py`。随机曲线族比较使用 PARI 批量求群阶、按点运算精确判定命中，再由 `model.py` 的 Stage1 概率模型反推有效除子。
 
 代码分三层：**库（6 个，可导入，无 CLI）** / **用户 CLI（3 个，`ecm_` 前缀）** / **校验（`tests/`）**。
 
@@ -22,8 +21,10 @@ ecm_prob/
   data.py           素数集生成/缓存/加载 + 经验命中测量
   # ---- 用户 CLI ----
   ecm_prob.py       预测 / 四元组反解 / GMP 推荐表（subcommand: predict | solve | gmp-table）
-  ecm_sweep.py      素数生成 / 经验扫掠 / 汇总报告（subcommand: primes | sweep | report）
-  ecm_plot.py       绘图（subcommand: empirical | predict | list）；曲线登记表 + 暖/冷配色见文件头
+  ecm_sweep.py      素数生成 / 经验扫掠 / 汇总报告（primes | sweep | report | pari | pari-report）
+  ecm_plot.py       绘图（empirical | predict | list | pari），曲线配色见文件头
+  pari_sweep.py / .gp   随机种子与素数的 PARI 分批测量
+  pari_analysis.py      合并各批计数，拟合 D_eff 和计算配对区间
   check_plot_colors.py  配色自检：Montgomery 暖 / Edwards 冷（HSV 色相）+ 同族两两 RGB 距离 >=60
   ecm_cost.py       stage-1 成本（点运算层 + 域运算层，调 cost_engine.exe）
   # ---- 成本模型 ----
@@ -88,6 +89,30 @@ python ecm_cost.py --B1 1000000 --curve suyama_s10   # 点运算层 + 域运算�
 依赖：仅 Python 标准库 + `numpy`/`matplotlib`（绘图）。
 外部工具：`primesieve.exe`（`.refactor/primesieve-12.15-win-x64`）、`gp.exe`（`D:\AppData\Pari64-2-17-3`，可选交叉校验）。
 
+## 用 PARI 比较随机曲线族
+
+在仓库根目录执行。`gp` 已在 PATH 中时可省略 `--gp`。结果目录每轮新建，原始素数、各族种子、工具版本及源码摘要保存在 `manifest.json`，逐素数结果保存在各批文本。
+
+```powershell
+python tools/ecm_prob/ecm_sweep.py pari --gp D:/AppData/Pari64-2-17-3/gp.exe --case 30:256:25600 --case 45:4096:409600 --replicates 24 --primes 192 --sigmas 48 --workers 8 --seed 20261130 --output data/experiments/ecm_prob_pari_20261130_random
+python tools/ecm_prob/ecm_sweep.py pari-report --input data/experiments/ecm_prob_pari_20261130_random
+python tools/ecm_prob/ecm_plot.py pari --input data/experiments/ecm_prob_pari_20261130_random/summary.json --output data/figures/ecm_prob_pari_20261130_random
+```
+
+用另一组随机种子和较低的 B1 复测，再把两轮合并。
+
+```powershell
+python tools/ecm_prob/ecm_sweep.py pari --gp D:/AppData/Pari64-2-17-3/gp.exe --case 30:128:12800 --case 45:1024:102400 --replicates 24 --primes 96 --sigmas 32 --workers 5 --seed 20261202 --families am,suyama11,gkl_iv --output data/experiments/ecm_prob_pari_20261130_lower_bounds
+python tools/ecm_prob/ecm_sweep.py pari-report --input data/experiments/ecm_prob_pari_20261130_random --input data/experiments/ecm_prob_pari_20261130_lower_bounds --output data/benchmarks/ecm_prob_pari_20261130_merged
+python tools/ecm_prob/ecm_plot.py pari --input data/benchmarks/ecm_prob_pari_20261130_merged/summary.json --output data/figures/ecm_prob_pari_20261130_merged
+```
+
+- 合并比较各轮共有的曲线族，要求标量乘子相同、同族的种子集合无重叠。素数重复时保留首轮，按原始逐素数记录扣除后续轮的重复样本。按轮次和位宽分层抽取整批记录。跨位宽或界限的共同 `D_eff` 按各个条件的试验次数加权拟合。
+- `--families am,suyama11,gkl_iv,param0,param3` 是默认对照。AM、GKL IV 和 Suyama-11 独立采样其正整数辅助曲线标量，PARAM0 和 PARAM3 使用各自的种子位宽。同一个分组共享素数样本，每个曲线族使用自己的随机种子。PARI 在有限域核验每个种子有非挠起点见证，并证明每个采样素数。
+- `--case BITS:B1:B2` 可重复指定。同位宽的多个界限复用曲线群阶，`--multiplier` 默认 48。设 `n=#E(F_p)`、`g=gcd(n,S)`、`Q=[g]P`。Stage1 直接检查 `Q=O`。否则只分解 `n/g`，对界内素数检查 `[q]Q=O`。结果列 `stage12` 对应理想单大素数 Stage2。`--verify-orders` 另用 `ellorder` 独立核对每对素数和曲线，适合小样本验算。
+- `--replicates` 是每个位宽的独立批次数，`--primes` 是每批、每个同余类的素数数，`--sigmas` 是每批、每族的种子数。汇总同时给出 `p≡1 mod 8`、`p≡7 mod 8` 及等样本混合。置信区间对整批做配对自助采样，同时保留同一曲线族跨素数、同一素数跨曲线族的相关性。坏约化单列，命中率以有效试验次数为分母。
+- `D_eff` 只拟合 Stage1，比值和相对 AM 的两阶段命中率差附点态 95% 区间。可同时查看各界限的单独拟合，以判断共同模型是否合适。
+
 ## 方法论
 
 **命中判定**：对素数 p，stage 1 命中 ⇔ `[s]P = ∞`（Edwards 恒等点 (0:1:1)，Montgomery 的 Z=0），
@@ -101,9 +126,7 @@ python ecm_cost.py --B1 1000000 --curve suyama_s10   # 点运算层 + 域运算�
 
 ## D_eff 归一化方法
 
-不同 bit 测得的 fraction 差异很大（15 bit ≈70%、25 bit ≈5%），这是**模型里 `log p`
-项的预期结果**，不是曲线差异。归一化的任务就是把位宽从 fraction 里扣除，反解出
-纯曲线量 D_eff。
+不同素因子位宽的命中率受模型中的 `log p` 项影响。给定标量、测量边界和抽样分布，归一化从命中率反解条件性的有效除子 `D_eff`。
 
 **模型**（GMP-ECM local-Dickman-ρ）：
 
@@ -127,7 +150,7 @@ $$D_{\text{eff}}=\exp(\delta)\ \text{s.t.}\ \rho_{\text{local}}\!\Big(\tfrac{\lo
 点口径用单点 `p_ref=2^(b−0.5)` 近似，引入 ~1–2% 系统误差；素数集平均对同一批素数逐点
 求模型再平均，更接近 GMP-ECM 的 `exp(3.134)=22.97`。
 
-**有效性判据**：D_eff 跨位宽应近乎恒定。实测（B1=256）：
+下表给出旧固定曲线样本的跨位宽拟合（B1=256）。
 
 | 曲线 | T | bit15 | bit17 | bit19 | bit21 | bit23 | bit25 |
 |---|---|---|---|---|---|---|---|
@@ -137,7 +160,7 @@ $$D_{\text{eff}}=\exp(\delta)\ \text{s.t.}\ \rho_{\text{local}}\!\Big(\tfrac{\lo
 | param3_s10 | 4 | 5.96 | 6.51 | 6.14 | 6.81 | 6.43 | 6.78 |
 | pm1 | 2 | 2.63 | 2.64 | 2.71 | 2.72 | 2.67 | 2.59 |
 
-D_eff 波动仅 ~5–8%（而 fraction 波动 ~10×），证明归一化正确、D_eff 确为曲线固有属性。
+这组固定曲线样本的 `D_eff` 波动约 5–8%，原始命中率变化约一个数量级。随机曲线族仍需按 `B1`、标量和素数分层验证拟合的稳定性。
 
 **bit ≥ 31 别当真**：那几档每点命中数只剩几十个（bit40：67/65536），二项噪声 `σ_f=√(f(1-f)/n)`
 经反解放大成 D 的 ±25–30%（实测 sd/gm 9–19%），所以 `emp_d_eff_vs_bit.png` 在 31+ 的锯齿是噪声，
