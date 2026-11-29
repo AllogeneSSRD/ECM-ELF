@@ -159,3 +159,26 @@ PFA9 的源读取调整在独立 A/B 测试中将三层打包、四层外部通�
 4070 Ti 的 Nsight Systems 追踪统计 128 个图内迭代。512K 的外层核共计由 137.7 降至 93.9 µs/iter，打包由 17.5 增至 27.0 µs/iter，完整迭代的平均内核数从 21.25 变成 15.25。PFA9 的外层核由 94.0 降至 83.4 µs/iter，平均内核数从 15.25 变成 13.25。[Nsight 内核时间](../../data/experiments/pm1_outer_pack_0781/nsys-final-4070ti/kernel-times.json)
 
 双卡在高度 4 和 8、六层打包、最多五层外部通道下通过 GMP 对拍，覆盖低步幅分段、奇数进位段、指数上限、近模数和相关输入。最优配置与对照的 2048 步规范余数逐字节相同，纯平方也通过独立频谱缓冲和进位折叠组合的对拍。[4070 Ti 验证](../../data/experiments/pm1_outer_pack_0781/final-gpu0/) · [4060 Laptop 验证](../../data/experiments/pm1_outer_pack_0781/final-gpu1/)
+
+## 末级逆变换、CRT 进位与下一轮打包
+
+`ECM_PM1_EXACT_CARRY_FUSED=exact` 在 Graph4 的前三步使用一个协作式 CUDA 内核。各块分配到多个进位段，恢复末级逆变换得到的系数并完成局部 CRT 进位。第一次全网格同步保证原地频谱已读完，随后扫描跨段进位。第二次同步后，各块将规范 digit 装入下一轮频谱并执行三层前向蝶形。Graph 边界和尾步由常规路径还原规范余数。协作块数依据当前 GPU 的驻留能力确定。[协作式进位与打包](../../tools/experiments/cuda/pm1_exact_ntt.cu)
+
+`shuttle` 让每段以进位 0 进行局部归一化，将段尾移出的进位作为一位余量插入下一段起始位。最后一段移出的位送回最低位。将局部结果和余量按位权求和，与完全进位的结果模 `2ᵖ−1` 相同。每个 digit 至多含一个这样的位，值小于原基数的 1.5 倍。扩大后的 CRT 保守界为 `2*bpw+3+ceil(log2(length))` 位，超过容量时走精确扫描。20M 的 PFA9 和 512K 满足该界，PFA9 的 35 位 digit 触发精确扫描。[边界位打包](../../tools/experiments/cuda/pm1_exact_ntt.cu)
+
+`split-shuttle` 将移出位策略用于普通 CUDA 内核，各进位段独立调度，下一轮打包读取段头直接加位，可沿用三至六层打包。它用核函数边界保护原地频谱读取，从而提供省去全局进位扫描的拆分对照。
+
+双卡使用同一稠密 M20000003、单路 Graph4，每项四次轮换，各次 2048 步平方乘 3。CUDA event 覆盖完整迭代，预热、构图和主机 IO 在计时外。最终二进制 SHA-256 前缀 `863a60cbed83`，NVCC 13.3.73、sm89，驱动 610.88。500 ms 遥测按至少 25% GPU 利用率筛选，4070 Ti 的中位数为 162.2 W、2820 MHz（39 点），4060 Laptop 为 24.2 W、1500 MHz（126 点）。[4070 Ti 样本](../../data/experiments/pm1_carry_fused_0781/resident-gpu0/measure.json) · [4060 Laptop 样本](../../data/experiments/pm1_carry_fused_0781/resident-gpu1/measure.json)
+
+| GPU | 形状 | 三层分离 | `exact` | `shuttle` | 最快分离 | `split-shuttle` |
+|---|---|---:|---:|---:|---:|---:|
+| RTX 4070 Ti | 512K 三域 | 224.7 | 260.2 | 258.0 | 218.2 | 217.2 |
+| RTX 4070 Ti | PFA9 双域 | 223.7 | 245.2 | 242.7 | 223.7 | 217.7 |
+| RTX 4060 Laptop | 512K 三域 | 793.6 | 914.0 | 910.3 | 758.5 | 756.1 |
+| RTX 4060 Laptop | PFA9 双域 | 705.6 | 818.5 | 811.9 | 705.6 | 689.6 |
+
+表中单位为 µs/iter。512K 的最快分离和 `split-shuttle` 分别用 4070 Ti 的五层打包、4060 Laptop 的六层打包。PFA9 两张卡使用三层打包。与最快分离路径相比，`split-shuttle` 的 PFA9 耗时分别降 2.7% 和 2.3%，512K 的差值约为 0.4% 和 0.3%。
+
+融合核在 512K 原型中使用 136 个寄存器，限制到 128 个后，按 sm89 的寄存器分配每个 SM 可从一个 256 线程驻留块增加到两个。`shuttle` 的完整迭代时间从 286.2 降到 258.0 µs（4070 Ti），从 1018.9 降到 910.3 µs（4060 Laptop）。4070 Ti 的 Nsight Systems 对照统计每个配置的 128 个图内迭代。最终 512K `shuttle` 将平均内核次数由 18.25 降到 16.75，但融合核每次执行约 84.7 µs，超过分离的 CRT 进位、扫描及三层打包合计的 45.3 µs。布局跨段的打包需要等待整个网格读完原地频谱，工作共享受融合核的寄存器驻留上限约束。[原型资源](../../data/experiments/pm1_carry_fused_0781/cooperative-build/resources.txt) · [最终资源](../../data/experiments/pm1_carry_fused_0781/resident-build/resources.txt) · [Nsight 内核计时](../../data/experiments/pm1_carry_fused_0781/nsys-resident-4070ti/kernel-times.json)
+
+三种模式在双卡上通过 GMP 对拍，包含 1024/1025 个进位段、奇数进位段、指数上限、近模数和相关输入。各模式的 2048 步规范余数逐字节一致。独立频谱缓冲、无 Graph 的 17 步纯平方也与分离路径一致。[4070 Ti 验证](../../data/experiments/pm1_carry_fused_0781/resident-gpu0/) · [4060 Laptop 验证](../../data/experiments/pm1_carry_fused_0781/resident-gpu1/)

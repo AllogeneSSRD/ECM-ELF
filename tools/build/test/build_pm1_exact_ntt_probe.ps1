@@ -15,9 +15,11 @@ try {
     # Keep NVCC's device-link intermediates out of redirected Windows temp paths.
     $env:TEMP = $probeTemp
     $env:TMP = $probeTemp
+    # NVCC 13.3's generated host launch syntax needs MSVC's traditional preprocessor.
     Invoke-EcmNttProbeBuild -Repo $repo -Build $Build -Arch $Arch -ModuleBuild $ModuleBuild `
         -Source 'tools/test/pm1_crt_square_probe.cu' -Name 'pm1_exact_ntt_probe' `
-        -ExtraSources 'tools/experiments/cuda/pm1_exact_ntt.cu'
+        -ExtraSources 'tools/experiments/cuda/pm1_exact_ntt.cu' `
+        -LocalDefines 'CCCL_IGNORE_MSVC_TRADITIONAL_PREPROCESSOR_WARNING'
 } finally {
     $env:TEMP = $savedTemp
     $env:TMP = $savedTmp

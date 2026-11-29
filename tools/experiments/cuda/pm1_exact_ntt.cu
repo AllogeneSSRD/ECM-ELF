@@ -1,6 +1,7 @@
 #include "ecm/stage1/cuda/ntt/pm1_crt.h"
 #include "ecm/cuda/ntt/runtime.h"
 #include "../../../kernels/cuda/stage1_ntt_segments.cuh"
+#include <cooperative_groups.h>
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -203,7 +204,7 @@ __device__ unsigned weight_shift(Digit digit) {
     return digit.shift19;
 }
 
-template<bool Pending,bool Narrow>
+template<bool Pending,bool Narrow,bool Shuttle = false>
 __device__ U extract(const uint32_t* state,const unsigned* headers,Shape s,Digit d) {
     const auto read = [&](unsigned i) -> U {
         if constexpr (Pending) return stage1_segment_word(state,headers,i,limb_mask(s,i));
@@ -217,7 +218,17 @@ __device__ U extract(const uint32_t* state,const unsigned* headers,Shape s,Digit
     // fits in the first two. The 512K layout benefits from the regular loads.
     const bool read_high = Narrow ? shift+d.width > 64 : shift!=0;
     if (read_high && word+2 < s.words) value |= read(word+2) << (64-shift);
-    return value & ((1ull << d.width)-1);
+    value &= (1ull << d.width)-1;
+    if constexpr (Shuttle) {
+        constexpr unsigned segment_bits = 32*stage1_carry_segment;
+        const unsigned segment = (d.bit+segment_bits-1)/segment_bits;
+        const unsigned offset = segment*segment_bits-d.bit;
+        if (offset < d.width) {
+            const unsigned previous = segment ? segment-1 : stage1_segment_count(s.words)-1;
+            value += U((headers[previous] & 3)==2) << offset;
+        }
+    }
+    return value;
 }
 
 template<class F,bool Inverse>
@@ -299,7 +310,7 @@ __device__ void store_pack(typename F::Pair (&values)[1u << Layers],
     for (unsigned arm = 0; arm < arms; ++arm) out[arm*stride] = values[arm];
 }
 
-template<unsigned Planes,bool Pending,unsigned Arms>
+template<unsigned Planes,bool Pending,bool Shuttle = false,unsigned Arms>
 __device__ void read_joint_digits(const uint32_t* state,const unsigned* headers,const Digit* digits,
                                   Shape s,unsigned log_length,unsigned plane,unsigned column,
                                   F31::Pair (&a)[Arms],F61::Pair (&b)[Arms],F19::Pair (&c)[Arms]) {
@@ -309,8 +320,8 @@ __device__ void read_joint_digits(const uint32_t* state,const unsigned* headers,
         const unsigned j = 2*(column+arm*stride);
         const auto left = digits[digit_index<Planes>(plane,j,width)];
         const auto right = digits[digit_index<Planes>(plane,j+1,width)];
-        const U x = extract<Pending,Planes==9>(state,headers,s,left);
-        const U y = extract<Pending,Planes==9>(state,headers,s,right);
+        const U x = extract<Pending,Planes==9,Shuttle>(state,headers,s,left);
+        const U y = extract<Pending,Planes==9,Shuttle>(state,headers,s,right);
         a[arm] = {F31::rotate(F31::from_digit(x),left.shift31),
                   F31::rotate(F31::from_digit(y),right.shift31)};
         b[arm] = {F61::rotate(x,left.shift61),F61::rotate(y,right.shift61)};
@@ -320,22 +331,26 @@ __device__ void read_joint_digits(const uint32_t* state,const unsigned* headers,
     }
 }
 
-template<unsigned Planes,bool Pending,unsigned Layers>
-__global__ void pack_joint(const uint32_t* state,const unsigned* headers,const Digit* digits,
-                           PackPlan plan,Shape s,unsigned log_length) {
+template<unsigned Planes,bool Pending,unsigned Layers,bool Shuttle = false>
+__device__ void pack_joint_thread(const uint32_t* state,const unsigned* headers,const Digit* digits,
+                                  PackPlan plan,Shape s,unsigned log_length,unsigned plane,unsigned column) {
     constexpr unsigned arms = 1u << Layers;
-    const unsigned stride = 1u << (log_length-Layers);
-    const unsigned column = blockIdx.x*blockDim.x+threadIdx.x;
-    if (column >= stride) return;
-    const unsigned plane = blockIdx.y;
     F31::Pair a[arms];
     F61::Pair b[arms];
     F19::Pair c[arms];
-    read_joint_digits<Planes,Pending>(state,headers,digits,s,log_length,plane,column,a,b,c);
+    read_joint_digits<Planes,Pending,Shuttle>(state,headers,digits,s,log_length,plane,column,a,b,c);
     store_pack<F31,Layers>(a,plan.m31,plan.roots31,log_length,plane,column);
     store_pack<F61,Layers>(b,plan.m61,plan.roots61,log_length,plane,column);
     if constexpr (Planes==1)
         store_pack<F19,Layers>(c,plan.m19,plan.roots19,log_length,plane,column);
+}
+
+template<unsigned Planes,bool Pending,unsigned Layers,bool Shuttle = false>
+__global__ void pack_joint(const uint32_t* state,const unsigned* headers,const Digit* digits,
+                           PackPlan plan,Shape s,unsigned log_length) {
+    const unsigned column = blockIdx.x*blockDim.x+threadIdx.x;
+    if (column < (1u << (log_length-Layers)))
+        pack_joint_thread<Planes,Pending,Layers,Shuttle>(state,headers,digits,plan,s,log_length,blockIdx.y,column);
 }
 
 template<class F>
@@ -368,7 +383,7 @@ __device__ void finish_outer_forward(const typename F::Pair* local,typename F::P
     }
 }
 
-template<unsigned Planes,bool Pending,unsigned Extra>
+template<unsigned Planes,bool Pending,unsigned Extra,bool Shuttle = false>
 __global__ void pack_joint_cooperative(const uint32_t* state,const unsigned* headers,const Digit* digits,
                                        PackPlan plan,Shape s,unsigned log_length) {
     constexpr unsigned arms = 1u << pack_register_layers, columns = pack_threads >> Extra;
@@ -385,7 +400,7 @@ __global__ void pack_joint_cooperative(const uint32_t* state,const unsigned* hea
     F31::Pair a[arms];
     F61::Pair b[arms];
     F19::Pair c[arms];
-    read_joint_digits<Planes,Pending>(state,headers,digits,s,log_length,plane,column,a,b,c);
+    read_joint_digits<Planes,Pending,Shuttle>(state,headers,digits,s,log_length,plane,column,a,b,c);
     store_outer_registers<F31>(a,local31,plan.roots31,log_length,first_low,column);
     store_outer_registers<F61>(b,local61,plan.roots61,log_length,first_low,column);
     if constexpr (Planes==1) store_outer_registers<F19>(c,local19,plan.roots19,log_length,first_low,column);
@@ -802,11 +817,10 @@ __device__ Wide recover_coefficient(Spectra spectra,Digit d,unsigned j,unsigned 
 }
 
 template<unsigned Planes,bool Terminal>
-__global__ void crt_carry(Spectra spectra,const Digit* digits,const uint2* spans,const unsigned* wraps,
-                          Shape s,unsigned width,unsigned log_half,uint32_t* state,unsigned* headers,
-                          unsigned scale) {
-    extern __shared__ Wide coefficients[];
-    const unsigned begin = blockIdx.x*blockDim.x;
+__device__ void crt_carry_segment(Spectra spectra,const Digit* digits,const uint2* spans,const unsigned* wraps,
+                                  Shape s,unsigned width,unsigned log_half,uint32_t* state,unsigned* headers,
+                                  unsigned scale,unsigned segment,Wide* coefficients) {
+    const unsigned begin = segment*blockDim.x;
     const unsigned first = spans[begin ? begin-1 : 0].x;
     const unsigned end = spans[min(s.words,begin+blockDim.x)-1].y;
     const auto load = [&](unsigned j) {
@@ -814,9 +828,65 @@ __global__ void crt_carry(Spectra spectra,const Digit* digits,const uint2* spans
     };
     for (unsigned j = first+threadIdx.x; j < end; j += blockDim.x) coefficients[j-first] = load(j);
     __syncthreads();
-    summarize_words(s,begin,digits,spans,wraps,state,headers,scale,[&](unsigned j,bool cached) {
+    summarize_words(s,begin,digits,spans,wraps,state,headers+segment-blockIdx.x,scale,[&](unsigned j,bool cached) {
         return cached ? coefficients[j-first] : load(j);
     });
+}
+
+template<unsigned Planes,bool Terminal>
+__global__ void crt_carry(Spectra spectra,const Digit* digits,const uint2* spans,const unsigned* wraps,
+                          Shape s,unsigned width,unsigned log_half,uint32_t* state,unsigned* headers,
+                          unsigned scale) {
+    extern __shared__ Wide coefficients[];
+    crt_carry_segment<Planes,Terminal>(spectra,digits,spans,wraps,s,width,log_half,state,headers,
+                                     scale,blockIdx.x,coefficients);
+}
+
+struct CarryPackPlan {
+    Spectra spectra;
+    PackPlan pack;
+    const Digit* digits;
+    const uint2* spans;
+    const unsigned* wraps;
+    uint32_t* state;
+    unsigned* headers;
+    Shape shape;
+    unsigned width,log_half,scale;
+    bool shuttle;
+};
+
+template<unsigned Planes>
+__global__ __launch_bounds__(threads,2) void carry_fused(CarryPackPlan plan) {
+    constexpr unsigned max_segments = stage1_segment_count((ecm_stage1::pm1_ntt_max_exponent+31)/32);
+    constexpr unsigned scan_passes = (max_segments+threads-1)/threads;
+    extern __shared__ Wide coefficients[];
+    const auto grid = cooperative_groups::this_grid();
+    const unsigned segments = stage1_segment_count(plan.shape.words);
+    for (unsigned segment = blockIdx.x; segment < segments; segment += gridDim.x) {
+        crt_carry_segment<Planes,true>(plan.spectra,plan.digits,plan.spans,plan.wraps,plan.shape,
+                                     plan.width,plan.log_half,plan.state,plan.headers,plan.scale,segment,coefficients);
+        __syncthreads();
+    }
+    // In-place spectra may only be overwritten once every CTA has finished
+    // the terminal inverse. A cooperative launch guarantees grid residency.
+    grid.sync();
+    if (!plan.shuttle) {
+        if (blockIdx.x==0) stage1_segment_corrections<scan_passes>(plan.headers,plan.headers,segments);
+        grid.sync();
+    }
+    const unsigned columns = 1u << (plan.log_half-pack_register_layers);
+    for (unsigned i = blockIdx.x*blockDim.x+threadIdx.x; i < Planes*columns; i += gridDim.x*blockDim.x) {
+        const unsigned plane = i >> (plan.log_half-pack_register_layers), column = i & (columns-1);
+        if (plan.shuttle) {
+            // With an initial carry of zero, each segment's outgoing carry is
+            // just its generate bit. Add it to the next digit at its bit offset.
+            pack_joint_thread<Planes,false,pack_register_layers,true>(plan.state,plan.headers,plan.digits,
+                plan.pack,plan.shape,plan.log_half,plane,column);
+        } else {
+            pack_joint_thread<Planes,true,pack_register_layers>(plan.state,plan.headers,plan.digits,
+                plan.pack,plan.shape,plan.log_half,plane,column);
+        }
+    }
 }
 
 struct CoefficientPair { Wide lower,upper; };
@@ -968,12 +1038,15 @@ __global__ void paired_carry(Spectra spectra,const Digit* digits,const uint2* sp
 
 unsigned blocks(unsigned count,unsigned block = threads) { return (count+block-1)/block; }
 
+enum class CarryFusion { separate, exact, shuttle, split_shuttle };
+
 struct Options {
     unsigned tile = 8;
     unsigned height = 0;
     unsigned height_threads = threads;
     unsigned pack_layers = 0;
     unsigned outer_max = 4;
+    CarryFusion carry_fusion = CarryFusion::separate;
     bool pack = true;
     bool carry = true;
     bool terminal = false;
@@ -1010,6 +1083,13 @@ struct Options {
             if (result.outer_max!=4 && result.outer_max!=5)
                 throw std::invalid_argument("outer passes require at most 4 or 5 layers");
         }
+        if (const auto* env = std::getenv("ECM_PM1_EXACT_CARRY_FUSED")) {
+            const std::string_view mode(env);
+            if (mode=="exact") result.carry_fusion = CarryFusion::exact;
+            else if (mode=="shuttle") result.carry_fusion = CarryFusion::shuttle;
+            else if (mode=="split-shuttle") result.carry_fusion = CarryFusion::split_shuttle;
+            else if (mode!="0") throw std::invalid_argument("carry fusion must be 0, exact, shuttle or split-shuttle");
+        }
         if (const auto* env = std::getenv("ECM_PM1_EXACT_FUSION")) {
             const std::string_view mode(env);
             result.wide_pair = mode=="paired-wide";
@@ -1029,6 +1109,12 @@ struct Options {
         }
         if (result.pack_layers && (!result.joint || !result.pack))
             throw std::invalid_argument("packing layer selection requires fused joint packing");
+        if (result.carry_fusion!=CarryFusion::separate) {
+            if (!result.pack || !result.joint || result.paired)
+                throw std::invalid_argument("carry fusion requires joint packing and a single-segment carry");
+            if (result.carry_fusion!=CarryFusion::split_shuttle && (result.terminal || result.pack_layers>pack_register_layers))
+                throw std::invalid_argument("cooperative carry fusion requires three-layer joint packing with the standard final carry");
+        }
         return result;
     }
 };
@@ -1036,7 +1122,7 @@ struct Options {
 template<unsigned Planes>
 class Lane {
     const Shape s;
-    const unsigned width,half,log_half,segments;
+    const unsigned width,half_length,log_half,segments;
     const Options options;
     Stream work;
     Buffer<uint32_t> state;
@@ -1049,6 +1135,8 @@ class Lane {
     std::optional<Axis<19>> m19;
     unsigned gather_bytes = 0;
     unsigned pair_bytes = 0;
+    unsigned fused_blocks = 0;
+    bool shuttle = false;
     uint32_t correction_inverse = 0;
 
     template<unsigned Bits>
@@ -1068,7 +1156,9 @@ class Lane {
     template<unsigned Bits,bool Inverse>
     void launch_tile(const Axis<Bits>& axis) const {
         const unsigned size = 1u << options.tile;
-        tile<Bits,Inverse><<<dim3(half/size,Planes),threads,size*sizeof(typename Field<Bits>::Pair),work.value>>>(
+        const dim3 grid{half_length/size,Planes};
+        const unsigned scratch = size*sizeof(typename Field<Bits>::Pair);
+        tile<Bits,Inverse><<<grid,threads,scratch,work.value>>>(
             Inverse ? axis.inverse_data() : axis.values.data,axis.roots.data,log_half,options.tile);
     }
 
@@ -1079,12 +1169,13 @@ class Lane {
         const auto launch = [&](unsigned low,unsigned layers) {
             if (layers==outer_cooperative_layers) {
                 constexpr unsigned scratch = (pack_threads << pack_register_layers)*sizeof(typename Field<Bits>::Pair);
-                outer_cooperative<Bits,Inverse><<<dim3(half/(outer_columns << outer_cooperative_layers),Planes),
-                                                pack_threads,scratch,work.value>>>(
+                const dim3 grid{half_length/(outer_columns << outer_cooperative_layers),Planes};
+                outer_cooperative<Bits,Inverse><<<grid,pack_threads,scratch,work.value>>>(
                     Inverse ? axis.inverse_data() : axis.values.data,axis.roots.data,log_half,low);
                 return;
             }
-            passes[layers-1]<<<dim3(blocks(half >> layers),Planes),threads,0,work.value>>>(
+            const dim3 grid{blocks(half_length >> layers),Planes};
+            passes[layers-1]<<<grid,threads,0,work.value>>>(
                 Inverse ? axis.inverse_data() : axis.values.data,axis.roots.data,log_half,low);
         };
         if constexpr (Inverse) {
@@ -1112,65 +1203,90 @@ class Lane {
 
     template<unsigned Bits>
     void pack(const Axis<Bits>& axis,bool pending,unsigned packed) const {
+        const dim3 grid{blocks(half_length >> packed),Planes};
         const auto launch = [&](auto deferred) {
             constexpr bool P = decltype(deferred)::value;
             const auto kernel = packed ? pack_outer<Bits,Planes,P,4> : pack_outer<Bits,Planes,P,0>;
-            kernel<<<dim3(blocks(half >> packed),Planes),threads,0,work.value>>>(
+            kernel<<<grid,threads,0,work.value>>>(
                 state.data,headers.data,digits.data,axis.values.data,axis.roots.data,s,log_half);
         };
         if (pending) launch(std::true_type{});
         else launch(std::false_type{});
     }
 
-    void joint_pack(bool pending,unsigned packed) const {
-        const PackPlan plan{m31.values.data,m61.values.data,m19 ? m19->values.data : nullptr,
-                            m31.roots.data,m61.roots.data,m19 ? m19->roots.data : nullptr};
-        const auto launch = [&](auto deferred) {
-            constexpr bool P = decltype(deferred)::value;
-            if (packed > pack_register_layers) {
-                constexpr std::array kernels{pack_joint_cooperative<Planes,P,1>,pack_joint_cooperative<Planes,P,2>,
-                                             pack_joint_cooperative<Planes,P,3>};
-                constexpr unsigned entry_bytes = sizeof(F31::Pair)+sizeof(F61::Pair)+(Planes==1 ? sizeof(F19::Pair) : 0);
-                const auto kernel = kernels[packed-pack_register_layers-1];
-                kernel<<<dim3(half/(pack_threads << pack_register_layers),Planes),pack_threads,
-                         (pack_threads << pack_register_layers)*entry_bytes,work.value>>>(
-                    state.data,headers.data,digits.data,plan,s,log_half);
-            } else {
-                const auto kernel = packed ? pack_joint<Planes,P,pack_register_layers> : pack_joint<Planes,P,0>;
-                kernel<<<dim3(blocks(half >> packed,pack_threads),Planes),pack_threads,0,work.value>>>(
-                    state.data,headers.data,digits.data,plan,s,log_half);
-            }
-        };
-        if (pending) launch(std::true_type{});
-        else launch(std::false_type{});
+    PackPlan packing_plan() const {
+        return {m31.values.data,m61.values.data,m19 ? m19->values.data : nullptr,
+                m31.roots.data,m61.roots.data,m19 ? m19->roots.data : nullptr};
+    }
+
+    template<bool Pending,bool Shuttle = false>
+    void joint_pack(unsigned packed) const {
+        const auto plan = packing_plan();
+        if (packed > pack_register_layers) {
+            constexpr std::array kernels{pack_joint_cooperative<Planes,Pending,1,Shuttle>,
+                                         pack_joint_cooperative<Planes,Pending,2,Shuttle>,
+                                         pack_joint_cooperative<Planes,Pending,3,Shuttle>};
+            constexpr unsigned entries = pack_threads << pack_register_layers;
+            constexpr unsigned entry_bytes = sizeof(F31::Pair)+sizeof(F61::Pair)+(Planes==1 ? sizeof(F19::Pair) : 0);
+            const auto kernel = kernels[packed-pack_register_layers-1];
+            const dim3 grid{half_length/entries,Planes};
+            kernel<<<grid,pack_threads,entries*entry_bytes,work.value>>>(state.data,headers.data,digits.data,plan,s,log_half);
+        } else {
+            const auto kernel = packed ? pack_joint<Planes,Pending,pack_register_layers,Shuttle> :
+                                        pack_joint<Planes,Pending,0,Shuttle>;
+            const dim3 grid{blocks(half_length >> packed,pack_threads),Planes};
+            kernel<<<grid,pack_threads,0,work.value>>>(state.data,headers.data,digits.data,plan,s,log_half);
+        }
     }
 
     template<unsigned Bits>
-    void convolution(const Axis<Bits>& axis,bool pending,unsigned packed) const {
+    void convolution(const Axis<Bits>& axis,bool pending,unsigned packed,bool terminal) const {
         if (!options.joint) pack(axis,pending,packed);
         const unsigned height = options.height ? options.height : options.tile;
         transform<Bits,false>(axis,height,log_half-packed);
         if (options.height) {
-            height_square<Bits,Planes><<<(half >> (height+1))+1,options.height_threads,height_bytes<Bits>(),work.value>>>(
+            const unsigned grid = (half_length >> (height+1))+1;
+            const unsigned scratch = height_bytes<Bits>();
+            height_square<Bits,Planes><<<grid,options.height_threads,scratch,work.value>>>(
                 axis.values.data,axis.inverse_data(),axis.roots.data,log_half,height,axis.forward9,axis.inverse9);
         } else {
             launch_tile<Bits,false>(axis);
             constexpr unsigned product_threads = Planes==9 ? 128 : threads;
-            pointwise_square<Bits,Planes><<<blocks(half/2+1,product_threads),product_threads,0,work.value>>>(
+            const unsigned grid = blocks(half_length/2+1,product_threads);
+            pointwise_square<Bits,Planes><<<grid,product_threads,0,work.value>>>(
                 axis.values.data,axis.inverse_data(),axis.roots.data,log_half,axis.forward9,axis.inverse9);
             launch_tile<Bits,true>(axis);
         }
-        transform<Bits,true>(axis,height,log_half-unsigned(options.terminal));
+        transform<Bits,true>(axis,height,log_half-unsigned(terminal));
+    }
+
+    void prepare_carry_fusion() {
+        if (options.carry_fusion==CarryFusion::separate) return;
+        const unsigned length_bits = ecm_stage1::stage1_ntt_length_log(s.length-1)+1;
+        // One carried bit per digit can increase it to less than 1.5 times
+        // its radix. Keep the CRT bound conservative for these wider inputs.
+        shuttle = options.carry_fusion!=CarryFusion::exact &&
+            2*s.bpw+3+length_bits <= (Planes==9 ? 91u : 110u);
+        if (options.carry_fusion==CarryFusion::split_shuttle) return;
+        int device = 0, supported = 0, sms = 0, resident = 0;
+        CK(cudaGetDevice(&device));
+        CK(cudaDeviceGetAttribute(&supported,cudaDevAttrCooperativeLaunch,device));
+        if (!supported) throw std::invalid_argument("carry fusion requires CUDA cooperative launch support");
+        CK(cudaDeviceGetAttribute(&sms,cudaDevAttrMultiProcessorCount,device));
+        CK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&resident,carry_fused<Planes>,threads,gather_bytes));
+        fused_blocks = std::min(segments,unsigned(sms*resident));
+        if (!fused_blocks) throw std::invalid_argument("no resident CUDA blocks for carry fusion");
+
     }
 
 public:
     Lane(unsigned p,unsigned length,Options selected)
         : s{p,(p+31)/32,1,length,(p+length-1)/length,length},
-          width(length/Planes),half(width/2),log_half(ecm_stage1::stage1_ntt_length_log(half)),
+          width(length/Planes),half_length(width/2),log_half(ecm_stage1::stage1_ntt_length_log(half_length)),
           segments(stage1_segment_count(s.words)),options(selected),state(s.words),digits(length),
           spans(s.words),wraps(4),headers(segments),
-          m31(length,half,Planes==9,options.out_of_place),
-          m61(length,half,Planes==9,options.out_of_place) {
+          m31(length,half_length,Planes==9,options.out_of_place),
+          m61(length,half_length,Planes==9,options.out_of_place) {
         if ((options.height ? options.height : options.tile) > log_half-packed_layers())
             throw std::invalid_argument("local transform overlaps the packed forward layers");
         if (options.height) {
@@ -1183,7 +1299,7 @@ public:
             if constexpr (Planes==1) prepare_height<19>(ordinary,opt_in);
         }
         if constexpr (Planes==1) {
-            m19.emplace(length,half,false,options.out_of_place);
+            m19.emplace(length,half_length,false,options.out_of_place);
             const uint32_t product = F19::mul(F19::reduce(F31::mod),F19::reduce(F61::mod));
             correction_inverse = power(product,U(F19::mod)-2,uint32_t(1),F19::mul);
         }
@@ -1215,6 +1331,7 @@ public:
             const unsigned end = std::min(s.words,i+threads)-1;
             gather_bytes = std::max(gather_bytes,unsigned(sizeof(Wide))*(limits[end].y-limits[i ? i-1 : 0].x));
         }
+        prepare_carry_fusion();
         if (options.paired) {
             const unsigned half_segments = (segments+1)/2;
             for (unsigned group = 0; group < half_segments; ++group) {
@@ -1240,7 +1357,9 @@ public:
     }
 
     cudaStream_t stream() const { return work.value; }
-    bool defer_carry() const { return options.carry && segments > inline_carry_segments; }
+    bool fuses_carry() const { return fused_blocks!=0; }
+    bool uses_carry_group() const { return fuses_carry() || shuttle; }
+    bool defer_carry() const { return uses_carry_group() || (options.carry && segments > inline_carry_segments); }
     void upload(const std::vector<uint32_t>& residue) const {
         CK(cudaMemcpyAsync(state.data,residue.data(),size_t(s.words)*sizeof(uint32_t),
                            cudaMemcpyHostToDevice,work.value));
@@ -1256,25 +1375,38 @@ public:
 
     void square(unsigned scale,bool pending,bool defer) const {
         const unsigned packed = packed_layers();
-        if (options.joint) joint_pack(pending,packed);
-        convolution(m31,pending,packed);
-        convolution(m61,pending,packed);
-        if constexpr (Planes==1) convolution(*m19,pending,packed);
+        const bool fused = fuses_carry() && defer, terminal = options.terminal || fused;
+        if (options.joint && !(fuses_carry() && pending)) {
+            if (pending && shuttle) joint_pack<false,true>(packed);
+            else if (pending) joint_pack<true>(packed);
+            else joint_pack<false>(packed);
+        }
+        convolution(m31,pending,packed,terminal);
+        convolution(m61,pending,packed,terminal);
+        if constexpr (Planes==1) convolution(*m19,pending,packed,terminal);
         Spectra plan{m31.inverse_data(),m31.roots.data,m61.inverse_data(),m61.roots.data,
                      m19 ? m19->inverse_data() : nullptr,m19 ? m19->roots.data : nullptr,
                      m31.inverse_scale,correction_inverse,m61.inverse_scale};
+        if (fused) {
+            CarryPackPlan args{plan,packing_plan(),digits.data,spans.data,wraps.data,state.data,headers.data,
+                               s,width,log_half,scale,shuttle};
+            void* parameters[]{&args};
+            CK(cudaLaunchCooperativeKernel(carry_fused<Planes>,fused_blocks,threads,parameters,gather_bytes,work.value));
+            return;
+        }
         if (options.paired) {
             auto carry = paired_carry<Planes,false>;
             if (options.wide_pair) carry = paired_carry<Planes,true>;
             if (options.sparse_pair) carry = paired_carry<Planes,false,true>;
-            carry<<<(segments+1)/2,threads*(options.wide_pair ? 2 : 1),pair_bytes,work.value>>>(
+            const unsigned grid = (segments+1)/2, block = threads*(options.wide_pair ? 2 : 1);
+            carry<<<grid,block,pair_bytes,work.value>>>(
                 plan,digits.data,spans.data,wraps.data,s,width,log_half,state.data,headers.data,scale);
         } else {
             const auto carry = options.terminal ? crt_carry<Planes,true> : crt_carry<Planes,false>;
             carry<<<segments,threads,gather_bytes,work.value>>>(plan,digits.data,spans.data,wraps.data,
                                                                 s,width,log_half,state.data,headers.data,scale);
         }
-        if (segments > inline_carry_segments)
+        if (segments > inline_carry_segments && !(defer && shuttle))
             resolve_segment_headers<false,pm1_carry_scan_passes><<<1,max_carry_scan_threads,0,work.value>>>(
                 headers.data,s,{},{});
         if (!defer)
@@ -1311,6 +1443,8 @@ ecm_mersenne_ntt::Pm1CrtSquareProbe run(unsigned p,unsigned length,const std::ve
     unsigned done = 0;
     if (graph.exec)
         for (; done <= steps-4; done += 4) CK(cudaGraphLaunch(graph.exec,stream));
+    else if (lane.uses_carry_group() && steps >= 4)
+        for (; done <= steps-4; done += 4) group(4);
     for (; done < steps; ++done) group(1);
     CK(cudaEventRecord(last.value,stream));
     CK(cudaEventSynchronize(last.value));

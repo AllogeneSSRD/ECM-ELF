@@ -59,7 +59,7 @@ def check_exact_limits(exe, directory, device):
                       (20643840, 589824), (20971520, 524288)):
         destination = directory / f"limit-{p}-{length}.bin"
         run = subprocess.run(
-            [exe, str(device), str(p), str(length), "2", "3", destination, "--verify-near"],
+            [exe, str(device), str(p), str(length), "5", "3", destination, "--verify-near", "--graph4"],
             cwd=directory, text=True, capture_output=True, timeout=120,
         )
         assert run.returncode == 0 and "verified=GMP" in run.stdout, run.stdout + run.stderr
@@ -70,6 +70,17 @@ def check_exact_limits(exe, directory, device):
     )
     assert run.returncode != 0 and "coefficient bound" in run.stderr
     assert not destination.exists()
+
+
+def check_carry_scan_boundary(exe, directory, device):
+    # 1024 and 1025 carry segments exercise a full scan tile and the next pass.
+    for p in (8388608, 8388621):
+        destination = directory / f"carry-scan-{p}.bin"
+        run = subprocess.run(
+            [exe, str(device), str(p), "524288", "9", "3", destination, "--verify", "--graph4"],
+            cwd=directory, text=True, capture_output=True, timeout=120,
+        )
+        assert run.returncode == 0 and "verified=GMP" in run.stdout, run.stdout + run.stderr
 
 
 def check_correlated(exe, directory, device):
@@ -93,7 +104,7 @@ def check_correlated(exe, directory, device):
     for length in (589824, 524288):
         destination = directory / f"correlated-{length}.bin"
         run = subprocess.run(
-            [exe, str(device), str(p), str(length), "1", "1", destination, source, "--verify-input"],
+            [exe, str(device), str(p), str(length), "5", "1", destination, source, "--verify-input", "--graph4"],
             cwd=directory, text=True, capture_output=True, timeout=120,
         )
         assert run.returncode == 0 and "verified=GMP" in run.stdout, run.stdout + run.stderr
@@ -112,6 +123,7 @@ def main():
         if args.exact_ntt:
             check_wide(exe, directory, args.device, exact=True)
             check_exact_limits(exe, directory, args.device)
+            check_carry_scan_boundary(exe, directory, args.device)
             check_correlated(exe, directory, args.device)
             print("PASS CUDA PFA9 dual-field and 512K triple-field squares")
             return
