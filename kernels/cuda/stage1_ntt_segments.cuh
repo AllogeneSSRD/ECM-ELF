@@ -342,10 +342,10 @@ inline unsigned weighted_segment_cache_bytes(const std::vector<WeightedLimb>& sp
     return capacity * sizeof(WeightedWord);
 }
 
-template<bool Routed, bool Cached = false, unsigned FixedLength = 0>
+template<bool Routed, bool Cached = false, unsigned FixedLength = 0, bool Scaled = false>
 __global__ __launch_bounds__(stage1_carry_segment, 2)
 void weighted_segment_limb_sums(uint32_t* state, WeightedLimbSource source, unsigned* headers,
-                                Shape s, Indices out, Cursor cursor) {
+                                Shape s, Indices out, Cursor cursor, uint32_t scale) {
     const auto* input = source.coefficients + size_t(blockIdx.y) * s.length;
     const unsigned start = blockIdx.x * stage1_carry_segment;
     const unsigned i = start + threadIdx.x;
@@ -360,13 +360,15 @@ void weighted_segment_limb_sums(uint32_t* state, WeightedLimbSource source, unsi
             coefficients[j - first] = load(j);
         __syncthreads();
     }
-    const auto gather = [&](unsigned word) {
+    const auto gather_unscaled = [&](unsigned word) {
         if constexpr (Cached) {
             if (word >= 2)
                 return gather_carry_limb<FixedLength>(source, s, word, [&](unsigned digit) { return coefficients[digit - first]; });
         }
         return gather_carry_limb(source, s, word, load);
     };
+    const auto scaled = [=](WeightedWord sum) { return Scaled ? sum * scale : sum; };
+    const auto gather = [&](unsigned word) { return scaled(gather_unscaled(word)); };
     const auto sum = i < s.words ? gather(i) : 0;
     auto previous = __shfl_up_sync(0xffffffffu, uint32_t(sum >> 32), 1);
     const uint32_t mask = i < s.words ? limb_mask(s,i) : 0;
@@ -377,9 +379,9 @@ void weighted_segment_limb_sums(uint32_t* state, WeightedLimbSource source, unsi
             // This is the only limb that needs the opposite end of the residue.
             const unsigned tail_bits = s.p - 32 * last;
             const auto tail_mask = (WeightedWord(1) << tail_bits) - 1;
-            const auto last_sum = last ? gather_carry_limb(source,s,last,load) : sum;
+            const auto last_sum = last ? scaled(gather_carry_limb(source,s,last,load)) : sum;
             const auto tail = (last_sum & tail_mask) + (last ?
-                gather_carry_limb(source,s,last - 1,load) >> 32 : last_sum >> tail_bits);
+                scaled(gather_carry_limb(source,s,last - 1,load)) >> 32 : last_sum >> tail_bits);
             value = (last ? (sum & mask) + (last_sum >> tail_bits) : tail & tail_mask) + (tail >> tail_bits);
         } else {
             if (lane == 0) previous = uint32_t(gather(i - 1) >> 32);

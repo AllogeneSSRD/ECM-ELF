@@ -1,6 +1,7 @@
 #pragma once
 #include "pm1.h"
 #include <algorithm>
+#include <string_view>
 
 namespace ecm_mersenne_ntt {
 
@@ -43,6 +44,10 @@ inline LayoutConstraints layout_constraints(const ecm_stage1::Stage1NttOptions& 
 
 inline unsigned pm1_default_window(unsigned length) {
     return length >= pm1_grouped_graph_min_length ? pm1_max_graph_bits : 1u;
+}
+
+inline bool is_laptop_4060(int major,int minor,int sms,std::string_view name) {
+    return major == 8 && minor == 9 && sms == 24 && name.find("RTX 4060 Laptop") != std::string_view::npos;
 }
 
 inline ecm_stage1::Stage1NttOptions pm1_options(ecm_stage1::Stage1NttOptions options) {

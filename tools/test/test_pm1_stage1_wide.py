@@ -5,6 +5,7 @@ import math
 import struct
 import subprocess
 import tempfile
+import tomllib
 import zlib
 from pathlib import Path
 
@@ -46,8 +47,8 @@ def check(exe, root, device, p, length, expected_length):
     print(f"M{p}, NTT {expected_length}: verified residue and Prime95 handoff", flush=True)
 
 
-def check_resume(exe, root, device, p, length, tile):
-    directory = root / f"resume-{p}"
+def check_resume(exe, root, device, p, length, tile, graph=None):
+    directory = root / (f"resume-{p}" if graph is None else f"resume-{p}-graph{graph}")
     archive = directory / "pm1" / f"M{p}-B1-512"
     saves = archive / f"p1-{p}"
     saves.mkdir(parents=True)
@@ -63,7 +64,8 @@ def check_resume(exe, root, device, p, length, tile):
     (directory / "worktodo.txt").write_text(f"Pminus1=1,2,{p},-1,512,0\n")
     cfg = directory / "ecm.toml"
     cfg.write_text('config_version=4\n[shared]\nlog_file=""\ntune_file=""\n[stage1]\n'
-                   f'stage1_gpu_device={device}\nhandoff_mode_pm1="off"\n')
+                   f'stage1_gpu_device={device}\nhandoff_mode_pm1="off"\nntt_length={length}\n'
+                   + (f'ntt_window_bits={graph}\n' if graph is not None else ""))
     result = subprocess.run([exe, "--config", cfg], cwd=directory, stdout=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=180)
     (directory / "worker.log").write_bytes(result.stdout)
@@ -71,11 +73,29 @@ def check_resume(exe, root, device, p, length, tile):
     assert result.returncode == 0 and f"k={k}/{bits}" in log, log
     assert f"pm1_stage1_ntt: length={length} " in log and f"shape=1:{tile}:" in log, log
     if length == 1048576:
-        assert "pipeline=pack+outer,square+tiles,mul3+carry" in log and "dataflow=" not in log, log
+        assert "pipeline=pack+outer,square+tiles,deweight+carry,mul3+carry" in log and "dataflow=" not in log, log
+        assert ("carry+pack" in log) == (graph != 0), log
     # The checkpoint is -2. Advance its suffix by independent integer arithmetic.
     suffix = exponent & ((1 << remaining) - 1)
     assert saved_residue(archive, p, 512) == (pow(3, suffix) << (1 << remaining)) % modulus
     print(f"M{p}, NTT {length}, tile {tile}: verified resumed suffix", flush=True)
+
+
+def check_wide_tune(exe, root, device):
+    directory = root / "tune-radix5"
+    directory.mkdir()
+    cfg = directory / "ecm.toml"
+    cfg.write_text('config_version=4\n[shared]\nlog_file=""\ntune_file="tune.toml"\n[stage1]\n'
+                   f'stage1_gpu_device={device}\nntt_window_bits=4\n')
+    command = [exe, "--config", cfg, "-tune", "pm1,length=655360,batch=1,time=0.1,repeat=1:1", "128"]
+    for tag in ("cold", "hot"):
+        result = subprocess.run(command,cwd=directory,capture_output=True,text=True,errors="replace",timeout=180)
+        (directory / f"{tag}.log").write_text(result.stdout + result.stderr,encoding="utf-8")
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert "phase=recheck" in result.stdout, result.stdout
+    columns, row = tomllib.loads((directory / "tune.toml").read_text())["pm1"]["stage1"]["matrix"]
+    winner = dict(zip(columns,row))
+    assert (winner["length"],winner["max_exp"],winner["batch"]) == (655360,13762560,1)
 
 
 if __name__ == "__main__":
@@ -88,12 +108,15 @@ if __name__ == "__main__":
     root = Path(tempfile.mkdtemp(prefix="wide-", dir=args.output)).resolve()
     print(f"P-1 wide evidence: {root}", flush=True)
     for p, length, expected in (
-        (5767169, 0, 393216),
+        (5767169, 393216, 393216),
         (8388593, 524288, 524288),
         (8388617, 524288, 524288),
         (16515067, 0, 786432),
         (20971507, 0, 1048576),
     ):
         check(args.exe.resolve(strict=True), root, args.device, p, length, expected)
-    for p, length, tile in ((5767169, 393216, 10), (11534351, 786432, 10), (20000003, 1048576, 12)):
+    for p, length, tile in ((5767169, 393216, 10), (6000011, 327680, 12), (11534351, 655360, 12),
+                            (15000017, 786432, 10), (20000003, 1048576, 12)):
         check_resume(args.exe.resolve(strict=True), root, args.device, p, length, tile)
+    check_resume(args.exe.resolve(strict=True), root, args.device, 20000003, 1048576, 12, graph=0)
+    check_wide_tune(args.exe.resolve(strict=True),root,args.device)

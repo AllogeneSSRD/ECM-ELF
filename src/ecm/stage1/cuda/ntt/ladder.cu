@@ -228,21 +228,34 @@ __device__ __forceinline__ void packed_outer_dif(U (&x)[1u << Layers], U root, c
 
 // Column j contains one digit from each arm of the first DIF pass.
 // Later outer passes consume the usual in-place spectrum layout.
-template<int Layers>
+template<int Layers, bool Pending = false, bool Cubic = false>
 __global__ void pack_weighted_outer(const uint32_t* state, U* dest, Shape s, Indices in,
-                                    const WeightedDigit* digits, const U* roots, const U* radix) {
+                                    const WeightedDigit* digits, const U* roots, const U* radix,
+                                    const unsigned* headers) {
     constexpr unsigned count = 1u << Layers;
-    const unsigned width = s.length / count;
+    const unsigned plane_width = Cubic ? s.length / 3 : s.length;
+    const unsigned width = plane_width / count;
     const unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
     if (j >= width) return;
-    const unsigned curve = blockIdx.y % s.curves;
-    const auto* row = state + limb(s, in.x[blockIdx.y / s.curves], curve, 0);
+    const unsigned product = Cubic ? blockIdx.y / 3 : blockIdx.y;
+    const size_t residue = size_t(in.x[product / s.curves]) * s.curves + product % s.curves;
+    const auto* row = state + residue * s.words;
+    const auto read = [&](unsigned word) {
+        if constexpr (Pending) {
+            const auto* limits = headers + residue * stage1_segment_count(s.words);
+            return stage1_segment_word(row, limits, word, limb_mask(s,word));
+        }
+        return row[word];
+    };
     U x[count];
 #pragma unroll
-    for (unsigned i = 0; i < count; ++i)
-        x[i] = stage1_ntt_pack_digit<true>(row, s, digits, j + i * width);
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned column = j + i * width;
+        const unsigned index = Cubic ? cubic_digit(blockIdx.y % 3,column,plane_width) : column;
+        x[i] = stage1_ntt_pack_digit_from<true>(read,s,digits,index);
+    }
     packed_outer_dif<Layers>(x, roots[j], radix);
-    auto* out = dest + size_t(blockIdx.y) * s.length + j;
+    auto* out = dest + size_t(blockIdx.y) * plane_width + j;
 #pragma unroll
     for (unsigned i = 0; i < count; ++i) out[i * width] = x[i];
 }
@@ -661,7 +674,8 @@ Packing resolve_packing(unsigned p, const ecm_stage1::Stage1NttOptions& options,
             if (pm1 && p > ecm_stage1::stage1_ntt_max_exponent &&
                 ecm_stage1::stage1_ntt_radix3(radix3) && usable(radix3))
                 s.length = radix3;
-            else if (prefer_radix5 && ecm_stage1::stage1_ntt_supported_radix5(radix5) && usable(radix5))
+            else if (prefer_radix5 && radix5 <= ecm_stage1::stage1_ntt_mixed_limit &&
+                     ecm_stage1::stage1_ntt_supported_radix5(radix5) && usable(radix5))
                 s.length = radix5;
             else if (usable(binary))
                 s.length = binary;
@@ -783,6 +797,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const auto packing = resolve_packing(p, options, true, bound);
     s.length=packing.length; s.bpw=packing.bpw; s.digits=packing.digits;
     const bool mixed = ecm_stage1::stage1_ntt_radix5(s.length);
+    const bool pm1_wide_mixed = pm1 && mixed && s.length > ecm_stage1::stage1_ntt_mixed_limit;
     const bool cubic = ecm_stage1::stage1_ntt_radix3(s.length);
     const bool cubic_wide = cubic && s.length > ecm_stage1::stage1_ntt_cubic_block_limit;
     const unsigned planes = mixed ? 5 : cubic ? 3 : 1;
@@ -870,8 +885,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     if (control && !options.profile && !options.weighted()) {
         cudaDeviceProp prop{};
         CK(cudaGetDeviceProperties(&prop, device));
-        if (prop.major == 8 && prop.minor == 9 && prop.multiProcessorCount == 24 &&
-            std::string_view(prop.name).find("RTX 4060 Laptop") != std::string_view::npos)
+        if (is_laptop_4060(prop.major,prop.minor,prop.multiProcessorCount,prop.name))
             profile = laptop_4060_profile(log, curves);
     }
     const auto layout = layout_constraints(options, log, pm1 != nullptr);
@@ -1009,18 +1023,20 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         (s.length == 4096 || s.length == 8192 || s.length == 32768);
     const bool pm1_wide_binary = pm1 && !mixed && !cubic && s.length >= 262144;
     const bool pm1_wide_outer = pm1_wide_binary && ctx.nms > 0;
+    const bool pm1_cubic_outer = pm1 && s.length >= pm1_wide_cubic_min_length && cubic_wide &&
+                                 forward_input && ctx.nms > 0;
     const bool packed_outer = (requested & PackedWeightedOuter) && options.weighted() && !mixed &&
         forward_input && (single_outer || wide_outer || pm1_wide_outer) &&
         ctx.ms[0] >= 1 && ctx.ms[0] <= (pm1_wide_outer ? 4 : 3);
     const bool pm1_square_tile = pm1_wide_binary && forward_input && warp_tile && ctx.t == 12;
-    const bool radix5_forward_outer = naf && coalesced && forward_input && ctx.nms > 0 &&
+    const bool radix5_forward_outer = (naf || pm1_wide_mixed) && coalesced && forward_input && ctx.nms > 0 &&
         ctx.ms[0] >= 1 && ctx.ms[0] <= 3 &&
-        (options.fused_radix5_forward || (requested & Radix5ForwardOuter));
+        (pm1_wide_mixed || options.fused_radix5_forward || (requested & Radix5ForwardOuter));
     const bool dictionary_tile = naf && packed_outer && inverse_warp_input &&
                                  (s.length == 32768 || s.length == 262144) &&
                                  ctx.t == 12 && (requested & DictionaryProductTile);
     if (dictionary_tile) result.dataflow |= DictionaryProductTile;
-    if (packed_outer) result.dataflow |= PackedWeightedOuter;
+    if (packed_outer || pm1_cubic_outer) result.dataflow |= PackedWeightedOuter;
     if (pm1_square_tile) result.dataflow |= Pm1SquareTile;
     if (radix5_forward_outer) result.dataflow |= Radix5ForwardOuter;
     if (routed) result.dataflow |= DirectRoute;
@@ -1039,11 +1055,13 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const auto weights = options.weighted() ? weighted_tables(p, s.length, inverse_scale, coefficient_bits)
                                           : WeightedTables{};
     static_assert(radix5_limb_halo * radix5_limb_min_digit_bits >= 64 + 32);
-    const bool radix5_limb_sums = mixed && (options.fused_radix5_inverse || (requested & Radix5InverseLimbSums)) &&
+    const bool radix5_limb_sums = mixed && (pm1_wide_mixed || options.fused_radix5_inverse || (requested & Radix5InverseLimbSums)) &&
         p / s.length >= radix5_limb_min_digit_bits;
     if (radix5_limb_sums) result.dataflow |= Radix5InverseLimbSums;
+    const bool pm1_cached_carry = pm1_wide_binary && !pm1->base && s.length == ecm_stage1::pm1_ntt_max_length &&
+                                  p / s.length >= pm1_scaled_min_digit_bits;
     const unsigned carry_cache_smem = !cubic && !radix5_limb_sums && options.weighted() && segmented &&
-        (requested & CachedFusedWeightedCarry)
+        ((requested & CachedFusedWeightedCarry) || pm1_cached_carry)
         ? weighted_segment_cache_bytes(weights.limbs) : 0;
     // Keep the shared coefficient tile small enough to allow several CTAs per SM.
     const bool cached_fused = carry_cache_smem && carry_cache_smem <= 16 * 1024;
@@ -1053,13 +1071,19 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         (cached_fused || (requested & FusedWeightedCarry));
     if (fused_weighted) result.dataflow |= FusedWeightedCarry;
     if (cached_fused) result.dataflow |= CachedFusedWeightedCarry;
+    const bool pm1_square_in_place = pm1_square_tile && pm1_cached_carry && cached_fused;
+    if (pm1_square_in_place) result.dataflow |= Pm1SquareInPlace;
     // A 32-bit limb can overlap starts in a circular window of 95 bits.
     // With spacing >=11 this is at most nine fragments. Scaling by 3^15
     // fits in 64 bits, and the folded multibit carry leaves a one-bit ripple.
     static_assert(pm1_max_graph_bits <= 4);
     const bool pm1_scale = pm1 && !pm1->base && options.weighted() && segmented &&
-        !fused_weighted && !radix5_limb_sums && !block_reduce && p / s.length >= pm1_scaled_min_digit_bits;
+        (!fused_weighted || pm1_cached_carry) && (!radix5_limb_sums || pm1_wide_mixed) && !block_reduce &&
+        p / s.length >= pm1_scaled_min_digit_bits;
     if (pm1_scale) result.dataflow |= Pm1WindowScale;
+    const bool pm1_carry_pack = pm1_scale && pm1_wide_outer && packed_outer && window > 1 &&
+                                segment_count > inline_carry_segments;
+    if (pm1_carry_pack) result.dataflow |= Pm1CarryPack;
     if (pm1 && pm1->base) {
         // Budget the table alongside the ordinary NTT buffers for every lane.
         const size_t lane_budget = result.budget_bytes / std::max(1u, options.max_batch);
@@ -1226,22 +1250,30 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         ntt_forward_outer_fused(dest,ctx,omega2,batch,q);
         if (finish_tile) forward_tiles(dest,batch);
     };
-    const auto pack_outer_inputs = [&](U* dest, unsigned count, Indices in) {
+    const auto pack_outer_inputs = [&](U* dest, unsigned count, Indices in, bool pending = false) {
         const std::array kernels{pack_weighted_outer<1>, pack_weighted_outer<2>,
                                  pack_weighted_outer<3>, pack_weighted_outer<4>};
-        const unsigned columns = s.length >> ctx.ms[0];
-        const dim3 blocks((columns + threads - 1) / threads, count * curves);
-        const auto kernel = kernels[ctx.ms[0] - 1];
-        kernel<<<blocks,threads,0,q>>>(state.data,dest,s,in,digit_table.data,ctx.passF[0],ctx.radF[0]);
+        const std::array pending_kernels{pack_weighted_outer<1,true>, pack_weighted_outer<2,true>,
+                                         pack_weighted_outer<3,true>, pack_weighted_outer<4,true>};
+        const std::array cubic_kernels{pack_weighted_outer<1,false,true>, pack_weighted_outer<2,false,true>,
+                                       pack_weighted_outer<3,false,true>, pack_weighted_outer<4,false,true>};
+        const unsigned columns = width >> ctx.ms[0];
+        const unsigned batch = count * curves * planes;
+        const dim3 blocks((columns + threads - 1) / threads,batch);
+        const auto kernel = (cubic ? cubic_kernels : pending ? pending_kernels : kernels)[ctx.ms[0] - 1];
+        kernel<<<blocks,threads,0,q>>>(state.data,dest,s,in,digit_table.data,ctx.passF[0],ctx.radF[0],carry_headers.data);
         CK(cudaGetLastError());
         if (ctx.nms > 1)
-            ntt_forward_outer_fused(dest,ctx,omega2,count*curves,q,ForwardOuterInput::FirstPassComplete);
+            ntt_forward_outer_fused(dest,ctx,omega2,batch,q,ForwardOuterInput::FirstPassComplete);
     };
     const auto forward_inputs = [&](U* dest, unsigned count, Indices in, unsigned pending = 0,
                                     bool finish_tile = true) {
         if (cubic) {
             const unsigned batch=count*curves*planes;
-            if (cubic_wide) {
+            if (pm1_cubic_outer) {
+                pack_outer_inputs(dest,count,in);
+                forward_tiles(dest,batch);
+            } else if (cubic_wide) {
                 pack_cubic<0,false,false><<<dim3((width + threads - 1) / threads,batch),threads,0,q>>>(
                     state.data,dest,s,in,digit_table.data);
                 forward_spectra(dest,batch);
@@ -1264,8 +1296,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             CK(cudaGetLastError());
             return;
         }
-        if (packed_outer && !pending) {
-            pack_outer_inputs(dest,count,in);
+        if (packed_outer && (!pending || pm1_carry_pack)) {
+            pack_outer_inputs(dest,count,in,pending != 0);
             if (finish_tile) forward_tiles(dest,count*curves);
             return;
         }
@@ -1379,6 +1411,9 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         const bool combine_double = kind == ProductKind::EdwardsDouble;
         const bool fuse_dictionary = dictionary_tile && !pending_inputs && kind == ProductKind::Dictionary;
         const bool fuse_square = pm1_square_tile && inputs == 1 && outputs == 1 && a.x[0] == 0 && b.x[0] == 0;
+        // A square owns its forward tile and the fused carry writes state
+        // directly, leaving the same spectrum buffer available for inverse.
+        auto* coefficients = fuse_square && pm1_square_in_place ? freq : inverse;
         if (fuse_dictionary) pack_outer_inputs(freq, inputs, in);
         else forward_inputs(freq, inputs, in, pending_inputs,!fuse_square);
         if (combine_double && !direct_frequency && !cubic)
@@ -1440,7 +1475,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             kernel<<<blocks,inverse_threads,inverse_smem,q>>>(inverse,products,width,ctx.t,ctx.tblI,cubic_shift);
         } else if (fuse_square) {
             forward_product_inverse_tile<true><<<dim3(width >> ctx.t,curves),forward_threads,tile_smem,q>>>(
-                freq,nullptr,inverse,s.length,ctx.tblF,ctx.tblI);
+                freq,nullptr,coefficients,s.length,ctx.tblF,ctx.tblI);
         } else if (fuse_dictionary) {
             forward_product_inverse_tile<><<<dim3(width >> ctx.t, inputs * curves),forward_threads,tile_smem,q>>>(
                 freq, fixed.data + size_t(fixed_offset) * plane, inverse, s.length, ctx.tblF, ctx.tblI);
@@ -1452,7 +1487,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         else if (add_bb) invert(std::true_type{},std::false_type{});
         else invert(std::false_type{},std::false_type{});
         CK(cudaGetLastError());
-        ntt_inverse_outer_fused(inverse,ctx,inv2,outputs*curves*planes,q);
+        ntt_inverse_outer_fused(coefficients,ctx,inv2,outputs*curves*planes,q);
         if (!radix5_limb_sums && coalesced)
             radix5_inverse<true,true><<<mixed_grid(outputs),threads,radix5_smem,q>>>(
                 inverse,width,nullptr,radix5_inv,rotation_step);
@@ -1481,7 +1516,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         constexpr std::true_type yes{};
         constexpr std::false_type no{};
         if (options.weighted()) {
-            const WeightedLimbSource source{inverse,inverse_weights.data,digit_table.data,limb_table.data,weights.wraps};
+            const WeightedLimbSource source{coefficients,inverse_weights.data,digit_table.data,limb_table.data,weights.wraps};
             if (warp_reduce) {
                 const dim3 groups((curves + weighted_carry_warps - 1) / weighted_carry_warps, outputs);
                 const auto kernel = route_output ? weighted_warp_reduce<true> : weighted_warp_reduce<false>;
@@ -1505,9 +1540,13 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                                   : cached_fused ? weighted_segment_limb_sums<routed,true>
                                                : weighted_segment_limb_sums<routed,false>;
                     kernel<<<segment_grid(outputs),stage1_carry_segment,cached_fused ? carry_cache_smem : 0,q>>>(
-                        state.data,source,carry_headers.data,s,out,cursor);
+                        state.data,source,carry_headers.data,s,out,cursor,1);
                 };
-                if (route_output) launch(yes);
+                if (output_scale != 1) {
+                    weighted_segment_limb_sums<false,true,0,true>
+                        <<<segment_grid(outputs),stage1_carry_segment,carry_cache_smem,q>>>(
+                            state.data,source,carry_headers.data,s,out,cursor,output_scale);
+                } else if (route_output) launch(yes);
                 else launch(no);
             } else {
                 if (radix5_limb_sums) {
@@ -1569,8 +1608,9 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             CK(cudaMemsetAsync(slot(PowerBase),0,bytes,q));
             CK(cudaMemsetAsync(slot(PowerBase),3,1,q));
         }
-        const auto square = [&](uint32_t scale = 1) {
-            mul(1,1,{Current},{0},{0},{Current},false,false,{},0,0,0,ProductKind::Ordinary,scale);
+        const auto square = [&](uint32_t scale = 1, bool pending_input = false, bool pending_output = false) {
+            mul(1,1,{Current},{0},{0},{Current},false,false,{},pending_input,pending_output,
+                0,ProductKind::Ordinary,scale);
             CK(cudaGetLastError());
         };
         const auto multiply_fixed_power = [&](pm1_detail::Slot dst, unsigned power) {
@@ -1605,8 +1645,10 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                 // its recovered limb sums, after the field arithmetic.
                 uint32_t scale = 1;
                 for (unsigned i = 0; i < pattern; ++i) scale *= 3;
-                for (unsigned i = 1; i < width; ++i) square();
-                square(scale);
+                // Transfer the resolved carries directly to the next pack.
+                // Every graph returns to canonical limbs for checks and saves.
+                for (unsigned i = 1; i < width; ++i) square(1,pm1_carry_pack && i > 1,pm1_carry_pack);
+                square(scale,pm1_carry_pack && width > 1);
             } else if (fixed_planes >= (1u << width) - 1) {
                 for (unsigned i = 0; i < width; ++i) square();
                 if (pattern) multiply_fixed_power(Current,pattern);

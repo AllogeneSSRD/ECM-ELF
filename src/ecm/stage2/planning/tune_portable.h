@@ -208,7 +208,8 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     const auto n=uint(s,"length"), batch=uint(s,"batch");
     const Word log=ecm_stage1::stage1_ntt_length_log(unsigned(n));
     const auto tile=uint(s,"tile"), bpw=uint(s,"bpw"), radix=uint(s,"max_radix_bits");
-    const bool mixed=n<=ecm_stage1::stage1_ntt_mixed_limit && ecm_stage1::stage1_ntt_radix5(unsigned(n));
+    const bool mixed=n<=(pm1 ? ecm_stage1::pm1_ntt_mixed_limit : ecm_stage1::stage1_ntt_mixed_limit) &&
+                     ecm_stage1::stage1_ntt_radix5(unsigned(n));
     const bool weighted_only=mixed || ecm_stage1::stage1_ntt_radix3(unsigned(n));
     const Word max_length=pm1 ? ecm_stage1::pm1_ntt_max_length : ecm_stage1::stage1_ntt_max_length;
     if(!is_stage1_ntt(s) || log<1 || n>max_length ||

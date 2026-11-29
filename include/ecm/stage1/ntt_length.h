@@ -11,6 +11,7 @@ inline constexpr unsigned stage1_ntt_max_length = 524288;
 inline constexpr unsigned pm1_ntt_max_exponent = 20971520;
 inline constexpr unsigned pm1_ntt_max_length = 1048576;
 inline constexpr unsigned stage1_ntt_mixed_limit = 163840;
+inline constexpr unsigned pm1_ntt_mixed_limit = 655360;
 inline constexpr unsigned stage1_ntt_mixed_min = 2560;
 inline constexpr unsigned stage1_ntt_cubic_min = 768;
 inline constexpr unsigned stage1_ntt_cubic_block_limit = 3072;
@@ -37,7 +38,7 @@ constexpr bool stage1_ntt_power_of_two(unsigned n) {
 }
 
 constexpr bool stage1_ntt_radix5(unsigned n) {
-    return n >= 5 && n <= stage1_ntt_mixed_limit && n % 5 == 0 &&
+    return n >= 5 && n <= pm1_ntt_mixed_limit && n % 5 == 0 &&
            stage1_ntt_power_of_two(n / 5);
 }
 

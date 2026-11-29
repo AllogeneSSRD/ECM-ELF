@@ -1685,6 +1685,7 @@ std::string ntt_pipeline(const Plan& plan) {
     add(Radix5InverseLimbSums, "inverse+deweight");
     add(FusedWeightedCarry, "deweight+carry");
     add(Pm1WindowScale, "mul3+carry");
+    add(Pm1CarryPack, "carry+pack");
     return pipeline.empty() ? "-" : pipeline;
 }
 
@@ -1697,8 +1698,17 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     using ecm_stage2::tune::real;
     const auto weighted=pm1_options(base);
     Pm1BatchPlan selected{1,1,weighted,{}};
-    const auto fallback=[weighted](unsigned p) {
-        return resolve_packing(p,weighted,true,WeightedBound::Pm1).length;
+    cudaDeviceProp prop{};
+    if (!weighted.length) CK(cudaGetDeviceProperties(&prop,index));
+    const bool wide_radix5=is_laptop_4060(prop.major,prop.minor,prop.multiProcessorCount,prop.name);
+    const auto fallback=[weighted,wide_radix5](unsigned p) {
+        const auto normal=resolve_packing(p,weighted,true,WeightedBound::Pm1).length;
+        if (wide_radix5 && (normal==393216 || normal==786432)) {
+            auto shorter=weighted;
+            shorter.length=normal/6*5;
+            if (candidate(p,shorter,true,WeightedBound::Pm1)) return shorter.length;
+        }
+        return normal;
     };
     selected.ntt.length=fallback(exponents.at(0));
     pt::Profile db;
