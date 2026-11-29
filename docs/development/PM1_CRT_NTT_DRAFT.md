@@ -30,3 +30,7 @@ python tools/test/test_pm1_crt_square.py --exe data/experiments/pm1_crt_probe/pm
 同一指数的开发对照中，524,288 点 GF61 从逐层提交改为合并 outer 与共享内存 tile，256 步中位数由 1,435 降至 1,063 µs/iter。393,216 点随后将 M61 三点变换放到频域平方内，并合并 CRT、limb 汇集和段内进位。直接提交从分离内核的约 859 µs 降至约 750 µs。改动前后对照各三轮，所有完整末点一致。较早的分离内核时间线中，GF61 变换与平方占累计内核时间的约 41%，CRT 和 limb 汇集约占 23%。[GF61 分层对照](../../data/experiments/pm1_crt_0776/timings.json) · [CRT 汇集对照](../../data/experiments/pm1_crt_0776/carry-timings.json) · [Nsight 时间线摘要](../../data/experiments/pm1_crt_0776/candidate393-profile.json)
 
 约 705 µs/iter 是隔离设备算子的成本。同卡生产 Goldilocks 约 **711 µs/iter**，PRPLL `323161` 约 **431 µs/iter**，两项都取自已校验 P−1 进度的墙钟。原型已追到当前 Goldilocks 的算子成本量级，和 PRPLL 的生产速度仍有差距。生产接入的验收需要测与两边一致的指数序列，并单独统计 Gerbicz 校验所需的通用模乘与进度时间。[已校验生产对照](../performance/STAGE1_MERSENNE_NTT.md#rtx-4060-laptop-的-520m-位单路对照)
+
+## 类型 12 接入
+
+类型 12 已进入 CUDA P−1 Stage1。原平方探针和生产共用两路变换、CRT 与进位。生产路径加入通用模乘并复用 Gerbicz、检查点和 Prime95 交接。20M 位测试同时修正了 1000 万位以上的 Prime95 文件名。当前布局和双卡实测已纳入正式文档。[架构](../architecture/NTT.md#p1-的-goldilocks--m61-crt) · [结果](../performance/STAGE1_MERSENNE_NTT.md#20m-位-p1-类型-12-端到端对照)

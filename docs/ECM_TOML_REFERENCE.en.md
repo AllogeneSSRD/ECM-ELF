@@ -591,6 +591,16 @@ Type `int` · Range `[0,12]` · Worker override `[worker.N] ntt_tile` · Level `
 
 Fused tile width in radix-2 layers. Zero uses the profile.
 
+### ntt_type_pm1
+
+```toml
+ntt_type_pm1 = 1
+```
+
+Type `int` · Range `1|12` · Worker override `[worker.N] ntt_type_pm1` · Level `advanced`.
+
+CUDA P-1 Stage1 NTT type. 1 selects weighted Goldilocks and 12 selects weighted Goldilocks + M61 CRT.
+
 ### ntt_warp_tail
 
 ```toml

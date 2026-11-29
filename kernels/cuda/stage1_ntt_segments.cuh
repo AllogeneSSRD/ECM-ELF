@@ -129,29 +129,6 @@ __device__ __forceinline__ uint32_t stage1_segment_word(
 
 enum class SegmentInput { Add, Linear, LimbSums, ScaledLimbSums };
 
-// Linear coefficients start at j*bpw and occupy at most 64 bits. Split each
-// coefficient at limb boundaries before adding, folding the upper p bits
-// into the lower p. This avoids normalizing long strings of base-2^bpw digits
-// just to immediately unpack them into limbs. Each limb gathers at most
-// 2*ceil(95/bpw) masked fragments; its sum fits comfortably in 64 bits.
-__global__ void linear_limb_sums(WeightedWord* sums, const WeightedWord* coefficients, Shape s) {
-    const unsigned word = blockIdx.x * blockDim.x + threadIdx.x;
-    if (word >= s.words) return;
-    coefficients += size_t(blockIdx.y) * s.length;
-    const unsigned bit = 32 * word;
-    const unsigned width = min(32u, s.p - bit);
-    const WeightedWord mask = limb_mask(s,word);
-    WeightedWord sum = 0;
-    for (unsigned wrap = 0; wrap < 2; ++wrap) {
-        const unsigned lo = bit + wrap * s.p;
-        const unsigned first = lo < 64 ? 0 : (lo - 64) / s.bpw + 1;
-        const unsigned end = min(2 * s.digits - 1, (lo + width + s.bpw - 1) / s.bpw);
-        for (unsigned j = first; j < end; ++j)
-            sum += weighted_limb_fragment(coefficients[j], j * s.bpw, lo, mask);
-    }
-    sums[size_t(blockIdx.y) * s.words + word] = sum;
-}
-
 template<SegmentInput Input, bool Select, bool Routed>
 __global__ void segment_limb_sums(uint32_t* state, const unsigned long long* products, unsigned* headers,
                                  Shape s, Sums ops, Cursor cursor, uint32_t scale) {

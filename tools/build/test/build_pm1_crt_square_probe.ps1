@@ -16,7 +16,8 @@ try {
     $env:TEMP = $probeTemp
     $env:TMP = $probeTemp
     Invoke-EcmNttProbeBuild -Repo $repo -Build $Build -Arch $Arch -ModuleBuild $ModuleBuild `
-        -Source 'tools/test/pm1_crt_square_probe.cu' -Name 'pm1_crt_square_probe'
+        -Source 'tools/test/pm1_crt_square_probe.cu' -Name 'pm1_crt_square_probe' `
+        -ExtraSources 'src/ecm/stage1/cuda/ntt/pm1_crt.cu'
 } finally {
     $env:TEMP = $savedTemp
     $env:TMP = $savedTmp

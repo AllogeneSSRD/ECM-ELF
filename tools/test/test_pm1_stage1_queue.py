@@ -7,8 +7,14 @@ import subprocess
 from pathlib import Path
 
 
+def prime95_name(p):
+    if p >= 10000000:
+        return f"m{chr(ord('A') + p // 1000000 - 10)}{p % 1000000:06d}"
+    return f"m{p:07d}"
+
+
 def saved_residue(root, p, b1):
-    prime = (root / f"m{p:07d}").read_bytes()
+    prime = (root / prime95_name(p)).read_bytes()
     magic, version, k, base, exponent, c = struct.unpack_from("<IIdIIi", prime)
     assert (magic, version, k, base, exponent, c) == (0x317A394B, 8, 1, 2, p, -1)
     checksum, state, b_done, c_done, have_x, words = struct.unpack_from("<IIQQII", prime, 48)

@@ -1,5 +1,5 @@
 #include "pm1_workflow.h"
-#include "cuda/ntt/pm1.h"
+#include "cuda/ntt/pm1_crt.h"
 #include "cuda/ntt/tune.h"
 #include "cuda/ntt/ladder.h"
 #include "ecm/integer.h"
@@ -325,10 +325,12 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
         block_start = Clock::now();
         return !stop;
     };
-    if (state.k < phase.bits)
-        state = ecm_mersenne_ntt::pm1_stage1(options.execution.device_index, task.p, phase.exponent,
-                                             std::move(state), options.execution.ntt, verified,
-                                             phase.extension ? &phase.extension->base : nullptr, ready);
+    if (state.k < phase.bits) {
+        using namespace ecm_mersenne_ntt;
+        const auto run = options.execution.ntt.type_pm1 == pm1_goldilocks_m61 ? pm1_crt_stage1 : pm1_stage1;
+        state = run(options.execution.device_index, task.p, phase.exponent, std::move(state),
+                    options.execution.ntt, verified, phase.extension ? &phase.extension->base : nullptr, ready);
+    }
     return state;
 }
 } // namespace
@@ -348,9 +350,20 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
     const auto name = prime95_name(task.p);
     const auto destination = prime95_dir / name;
     const auto existing = load_prime95(destination, task.p);
+    const auto legacy = "m" + std::to_string(task.p);
+    const auto read_legacy = [&](const fs::path& dir) {
+        return task.p >= 10000000 ? load_prime95(dir / legacy, task.p) : std::optional<Prime95Save>{};
+    };
+    const auto read_endpoint = [&](const fs::path& dir) {
+        auto save = load_prime95(dir / name, task.p);
+        if (save) return save;
+        return read_legacy(dir);
+    };
+    const auto legacy_destination = existing ? std::optional<Prime95Save>{} : read_legacy(prime95_dir);
+    const auto& published = existing ? existing : legacy_destination;
     const auto local = ecm_io::same_file_resource(destination, owl_root / name)
-                           ? existing : load_prime95(owl_root / name, task.p);
-    if (existing && existing->b1 > task.b1)
+                           ? published : read_endpoint(owl_root);
+    if (published && published->b1 > task.b1)
         throw std::runtime_error("requested B1 is below the existing Prime95 endpoint: " +
                                  destination.u8string());
 
@@ -401,22 +414,21 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
             prior && (prior->extension ? prior->extension->k < prior->extension->bits
                                        : prior->owl->k < prior->owl->bits);
         if (!display && !unfinished) {
-            source = existing;
-            auto consider = [&](const fs::path& path) {
-                if (path == destination)
+            source = published;
+            auto consider = [&](const fs::path& dir) {
+                if (ecm_io::same_file_resource(dir / name, destination))
                     return;
-                auto candidate = load_prime95(path, task.p);
+                auto candidate = read_endpoint(dir);
                 if (candidate && candidate->b1 <= task.b1 &&
                     (!source || candidate->b1 > source->b1))
                     source = std::move(candidate);
             };
-            consider(owl_root / name);
-            consider(owl_root.parent_path().parent_path() /
-                     name); // Imported m file next to ecm.toml.
+            consider(owl_root);
+            consider(owl_root.parent_path().parent_path()); // Imported m file next to ecm.toml.
             for (const auto& [bound, path] : roots) {
                 if (source && bound <= source->b1)
                     break;
-                consider(path / name);
+                consider(path);
             }
             if (source && (!prior || source->b1 >= prior->bound))
                 prior.reset();

@@ -1,15 +1,15 @@
 {
   "schema_version": 2,
   "sha256": {
-    "src/ecm/application/configuration/generated/ecm_config_generated.h": "d17d80bc4cabe27e03597142129a7ea0af8a3fbdc7a8351125aa72fe2d1c1022",
-    "src/ecm/platform/generated/configuration_defaults.h": "59d4376e4a1fca962b02e64bea3ce6a3677d17c15bc85160901272c04c565313",
-    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "736a7c13af9f42c88899547432cb3dcb2fad7422dee447b6ae695c028977c03c",
+    "src/ecm/application/configuration/generated/ecm_config_generated.h": "ab13cfcf36e47d8d9874ba59186845302a7597377d76e04991069b9e0015c209",
+    "src/ecm/platform/generated/configuration_defaults.h": "af22e4abdde18e1541e416d2d0e0fc5b917e148b6fbec3be52f41c6ced3c493f",
+    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "6a88431f2e5d8eb4b3149bd15e57290379139e355c89d5222db1e86b08bb74a4",
     "src/ecm/application/configuration/generated/ecm_toml_template.h": "4432ce443dc34b40916fe7fdd53f2341110aa8fff45c5c42067a8bf591f76d4c",
     "config/ecm.toml.default": "57736e03249ffbf69c175ae3f64563301fae071f7de28f0eba37d63db68b45a9",
-    "config/ecm.toml.example": "f2ff5f8a9786ca43a4dbbe005d19c522a00ad7cc5b2a984e5c9243b1f230fcaa",
-    "docs/ECM_TOML_REFERENCE.en.md": "93121eadad32002399e7698f8b0a1299126872f3e655d68687d6adc0e081b43f",
-    "docs/ECM_TOML_REFERENCE.zh-CN.md": "dadeac9e6f48b6ee7fd0bdf4f927d6ce48ef72900b9d4b90e05ab4f0a94cc983",
-    "config/ecm_options.json": "5238f8a8b5d998863457dfdf37f4cd7db28123e399a7378187ddc512c164c579",
+    "config/ecm.toml.example": "919d20a00cbe1facabf781916e82ceda4e423530c697114ca87e24cacc6a0b7b",
+    "docs/ECM_TOML_REFERENCE.en.md": "3ec2f69ba8cad8915a66682ed867e419929f22a94098d59b2e4af01fc9680832",
+    "docs/ECM_TOML_REFERENCE.zh-CN.md": "f6dff2919727ebd63277d524217a58598de86e05fa55d74c01c6a47980b97aa5",
+    "config/ecm_options.json": "4926752bae53b3a3466dd3e0197b4e687d3106952b0868778d31e817420ce094",
     "tools/gen/generate_ecm_config.py": "ff099ffb9875fe36a4af043ef0679087c4466d9d1f8ae9226fff95b89f3786af"
   }
 }

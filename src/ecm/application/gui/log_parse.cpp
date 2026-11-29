@@ -117,7 +117,7 @@ void normalize_stage1_ntt_shape(Stage1Execution& execution) {
     auto forward_layers = std::string(forward), inverse_layers = std::string(inverse);
     std::replace(forward_layers.begin(), forward_layers.end(), ',', '+');
     std::replace(inverse_layers.begin(), inverse_layers.end(), ',', '+');
-    shape->second = ecm_stage1::ntt_shape_text(weighted, tile, forward_layers, inverse_layers, pfa);
+    shape->second = ecm_stage1::ntt_shape_text(weighted ? 1 : 0, tile, forward_layers, inverse_layers, pfa);
     execution.details.try_emplace("ntt_type", weighted ? "weighted" : "linear");
 }
 

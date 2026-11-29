@@ -24,6 +24,29 @@ namespace {
 using namespace stage1_layout;
 using U = unsigned long long;
 constexpr unsigned threads = 256;
+// Linear coefficients start at j*bpw and occupy at most 64 bits. Split each
+// coefficient at limb boundaries before adding, folding the upper p bits
+// into the lower p. This avoids normalizing long strings of base-2^bpw digits
+// just to immediately unpack them into limbs. Each limb gathers at most
+// 2*ceil(95/bpw) masked fragments; its sum fits comfortably in 64 bits.
+__global__ void linear_limb_sums(WeightedWord* sums, const WeightedWord* coefficients, Shape s) {
+    const unsigned word = blockIdx.x * blockDim.x + threadIdx.x;
+    if (word >= s.words) return;
+    coefficients += size_t(blockIdx.y) * s.length;
+    const unsigned bit = 32 * word;
+    const unsigned width = min(32u, s.p - bit);
+    const WeightedWord mask = limb_mask(s,word);
+    WeightedWord sum = 0;
+    for (unsigned wrap = 0; wrap < 2; ++wrap) {
+        const unsigned lo = bit + wrap * s.p;
+        const unsigned first = lo < 64 ? 0 : (lo - 64) / s.bpw + 1;
+        const unsigned end = min(2 * s.digits - 1, (lo + width + s.bpw - 1) / s.bpw);
+        for (unsigned j = first; j < end; ++j)
+            sum += weighted_limb_fragment(coefficients[j], j * s.bpw, lo, mask);
+    }
+    sums[size_t(blockIdx.y) * s.words + word] = sum;
+}
+
 __device__ __forceinline__ unsigned cubic_digit(unsigned plane, unsigned column, unsigned width) {
     // Digit i belongs to (i mod 3, i mod Width). Width is its own inverse modulo 3.
     return column + width * ((plane + 3 - column % 3) * (width % 3) % 3);

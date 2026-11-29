@@ -10,7 +10,7 @@ import zlib
 from pathlib import Path
 
 from test_pm1_stage1_extend import prime_file
-from test_pm1_stage1_queue import saved_residue
+from test_pm1_stage1_queue import prime95_name, saved_residue
 
 
 def check(exe, root, device, p, length, expected_length):
@@ -18,7 +18,7 @@ def check(exe, root, device, p, length, expected_length):
     directory.mkdir()
     receiver = directory / "prime95"
     receiver.mkdir()
-    name = f"m{p:07d}"
+    name = prime95_name(p)
     # B1=2 -> 3 consumes K=3. Use a nearly full, canonical residue
     # to exercise the carry ring across groups assigned to different scan passes.
     modulus = (1 << p) - 1

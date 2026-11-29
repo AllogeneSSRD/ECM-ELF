@@ -6,6 +6,48 @@ CUDA Stage1 的 NTT 后端可对完整梅森模数 `M=2^p−1` 运行 Suyama Mon
 
 调优用法、采样口径和显存准入见 [Stage1 NTT 调优](../usage/TUNE.md)。4070 Ti 上从 107 到 5,242,877 位的完整 Edwards Stage1 曲线成本和并行吞吐见 [全位宽生产复测](STAGE1.md#07313-生产复测)。
 
+## 20M 位 PRPLL 长任务稳态吞吐
+
+RTX 4070 Ti，驱动 610.88，PRPLL `7b41a4f`（SHA-256 前缀 `9b54e8e9e877`）。两轮独立单 worker 从头运行 M20000003、B1=3,000,000，安全停在约 900,240 个已验证指数位。两轮实际选用 `4:256:3:256:202`，应用 `NTT_WEIGHT_TABLE=3,L2PERSIST=1,REGCF323161=8,REGTS31=72`。Gerbicz 的完整块为 216,225 位。NVML 每 500 ms 采样，筛选利用率至少 80% 的样本，每轮 116 点。活跃功耗中位数为 180.4 与 178.6 W，SM 时钟中位数均为 2610 MHz。
+
+- **计算段约 15,319 iter/s。** 截取 280,000–850,000 位范围内的完整日志间隔，以各段的指数位数加权。PRPLL 在块末最终校验、余数回读和存盘前采样计时器，完成这些工作后重置计时器。两轮分别为 15,322 和 15,316 iter/s。
+- **已校验稳态墙钟约 14,996 iter/s。** 两轮都用 432,450→864,900 位的原生检查点 elapsed 差作分母。此区间包含两次完整 Gerbicz 块的计算与途中存盘成本。实时轮询已经写出的日志另得 15,253 和 15,055 iter/s。两轮分别观察 700,000→850,000 和 300,000→850,000 位，排除启动和停止段。原生进程标准流有集中刷新行为，采样以已经写出的日志文件为准。
+
+B1=8192 的端到端验证每 576 位检查并写一份约 2.5 MB 的存档，其墙钟吞吐适合衡量该短任务的交接流程。长任务的稳态基准使用本节数据。[第 1 轮](../../data/experiments/pm1_crt_followup/prpll-4070ti-long-r1/measure.json) · [第 2 轮](../../data/experiments/pm1_crt_followup/prpll-4070ti-long-r2/measure.json)
+
+### 稳态测试入口
+
+`tools/bench/bench_pm1_steady.py` 默认从头运行 M20000003、B1=3,000,000 的单 worker。它按进度日志到达的单调时钟计算各区间吞吐。默认等待首个非零进度后 10 秒，取三个连续区间，要求总时长至少 15 秒，区间吞吐极差不超过中位数的 8%。稳定后，ECM 使用 worker 停止句柄，PRPLL 使用其原生 `stop` 文件。脚本等待正常保存，核对停止点位于采样窗口之后并通过保存点 CRC，输出 `measure.json`、日志及 GPU 遥测。该口径计入采样期间正常发生的校验和保存，采样窗口在停机请求前结束。
+
+```powershell
+python tools/bench/bench_pm1_steady.py --exe build_stage1_local/ecm_cuda.exe --device 0 --output data/experiments/pm1_steady
+python tools/bench/bench_pm1_steady.py --engine prpll --exe D:/code/GIMPS/PRPLL/cuda_4070ti/prpll.exe --tune D:/code/GIMPS/PRPLL/cuda_4070ti/tune.txt --fft 4:256:3:256:202 --uses INPLACE=1,LOADS=34003,STORES=2,TAIL_TRIGS32=2,TABMUL_CHAIN32=1,CMUL61WHERE=110,256RADIX8_W=0,L1CUDA=0 --device 0 --output data/experiments/pm1_steady
+```
+
+## 20M 位 P−1 类型 12 端到端对照
+
+在 RTX 4070 Ti 和 RTX 4060 Laptop 上，各以三个独立单 worker 进程跑完 M20000003 的 B1=8192、B2=16384。两种整数后端使用 0.78.0（SHA-256 前缀 `6bff1bc594ca`）和 CUDA 13.3.73、sm89、驱动 610.88。类型 1 用 1,048,576 点，类型 12 用 393,216 点，两者均用四位 Graph。PRPLL 用 `7b41a4f`（`9b54e8e9e877`）与 `4:256:3:256:202`，启用 `NTT_WEIGHT_TABLE=3,L2PERSIST=1,REGCF323161=8,REGTS31=72`。
+
+这里的存盘墙钟吞吐以活跃中段的已校验指数位计数，从第一个到最后一个落在 1800–9600 位内的检查点，取每种设备和后端的三轮中位数。ECM 每个 Gerbicz 检查点写档，以日志到达的高精度主机时钟计时。PRPLL 用等价检查点的档头 elapsed。该区间含 Gerbicz 和途中存盘，排除启动、最终 GCD 和交接。NVML 每 200 ms 采样，功耗按 GPU 利用率至少 25% 的样本统计，各轮活跃功耗取中位数，再取三轮中位数。
+
+- RTX 4070 Ti 的存盘墙钟吞吐为类型 1 **2,871**、类型 12 **2,346**、PRPLL **3,189 iter/s**。活跃功耗中位数依次为 108.6、109.6、48.5 W，样本数为 55、61、32。
+- RTX 4060 Laptop 的存盘墙钟吞吐为类型 1 **1,142**、类型 12 **1,044**、PRPLL **2,352 iter/s**。活跃功耗中位数依次为 30.3、28.7、18.7 W，样本数为 119、151、46。
+
+独立查看程序的计算进度，ECM 在 4070 Ti 上报告类型 1 约 **4,615**、类型 12 约 **3,456 iter/s**，在 4060 Laptop 上分别约 **1,406** 和 **1,259 iter/s**。ECM 进度计入 Gerbicz，计时排除存盘。PRPLL 在块末最终校验和存盘前采样，4070 Ti 三轮为 51.1、60.9、60.6 µs/iter，其中首轮接近调优表的 53.4 µs/iter。4060 Laptop 三轮中位数为 114.9 µs/iter。两种程序的计算进度边界各自沿用其实现。频繁检查点的墙钟数据应按本段给定 B1 解读。
+
+18 轮均输出相同的 Prime95 v8 完成档 `mK000003`（SHA-256 前缀 `13fc761e23a1`）。两卡均从自身和 PRPLL 检查点恢复到同一结果。B1=7→9 的三平面及二次幂通用模乘均通过独立整数对拍。Prime95 31.6 build 1 从生成的端点进入 Stage 2，报告实际覆盖至 B2=17910。[数据和计时边界](../../data/experiments/pm1_crt_0780/summary.json) · [Prime95 结果](../../data/experiments/pm1_crt_0780/prime95-accept-final/results.json.txt) · [验证脚本](../../tools/test/test_pm1_stage1_crt.py)
+
+## M61 频域配对与宽位 tile
+
+类型 12 以同一线程处理共轭频点，将 M61 模加简化为至多一次条件减法。半长变换达到 65,536 点后使用 8 层共享内存 tile。两卡都用 M20000003、393,216 点和 Graph4 对比 8–11 层，8 层的平方耗时最低。CUDA event 平方探针执行同一稠密余数的连续平方乘 3，每种形状和参数交替运行四轮。
+
+生产 A/B 使用 M20000003、B1=8192 和 393,216 点单路 Graph4，0.78.0 二进制的 SHA-256 前缀为 `6bff1bc594ca` 与 `b960f0dc2444`。每卡每个二进制三轮，交替运行顺序。生产计算速度取 1800–9600 位范围内的已校验进度中位数，包含 Gerbicz，排除存盘、建图、GCD 与交接。两卡各六轮的完整 Prime95 存档相同。功耗遥测每 200 ms 采样，以利用率至少 25% 筛选两个二进制的活跃样本。
+
+- RTX 4070 Ti 的生产计算从 **3,465** 提升到 **3,724 iter/s**（+7.5%）。平方 Graph4 从 244.7 降至 226.2 µs/iter。合并采样的活跃功耗中位数为 145.0 W（101 点），SM 时钟中位数为 2610 MHz。
+- RTX 4060 Laptop 的生产计算从 **1,260** 提升到 **1,329 iter/s**（+5.5%）。平方 Graph4 从 705.4 降至 669.5 µs/iter。合并采样的活跃功耗中位数为 32.2 W（268 点），SM 时钟中位数为 1500 MHz。
+
+带事件 Graph 的分段诊断中，M61 前后向和频域乘法合计占约 42–43%，CRT 与进位占约 16–22%。分段探针的事件节点改变了执行时间，阶段占比用于定位开销，总吞吐采用独立的 Graph4 和生产 A/B 测量。后续融合实验优先核对 M61 逆变换末趟、去权和 CRT 之间的全量中间写回。[双卡汇总](../../data/experiments/pm1_crt_followup/optimization-summary.json) · [4070 Ti 分段诊断](../../data/experiments/pm1_crt_followup/section-graph-0.log) · [4060 Laptop 分段诊断](../../data/experiments/pm1_crt_followup/section-graph-1.log)
+
 ## RTX 4070 Ti 四路 P−1 Stage1
 
 P−1 可在一次 CUDA Graph 提交中推进最多四个指数位。设四位对应整数为 `q`，底数为 3 时，这组迭代的结果是 `x^16·3^q`。对满足系数位宽界且使用分段加权进位的 NTT，将乘 `3^q` 并入最后一次平方的进位归约。B1 扩展使用旧存档余数 `b` 作底数，以 `x^16·b^q` 推进四位。显存足够时，每个 CUDA stream 预计算 `b^1` 至 `b^15` 的 NTT 频谱，非零窗口只需一次模乘，且只需对当前余数做正变换。预算不足时可只缓存原底数的频谱，或使用通用模乘。Gerbicz 校验在原有分块边界进行。[Graph 与进位实现](../../src/ecm/stage1/cuda/ntt/ladder.cu) · [调优](../usage/TUNE.md#pm1-stage1-tune)

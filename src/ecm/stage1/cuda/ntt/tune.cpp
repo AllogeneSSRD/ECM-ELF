@@ -1,6 +1,6 @@
 #include "tune.h"
 #include "batch_timing.h"
-#include "pm1.h"
+#include "pm1_crt.h"
 #include "pm1_timing.h"
 #include "profiles.h"
 #include "ecm/stage1/ntt_target.h"
@@ -1666,11 +1666,12 @@ bool tune_windows(const Device& device, const ecm_stage1::Stage1Request& request
 } // namespace
 
 std::string tune_shape_descriptor(const Plan& plan) {
-    return ecm_stage1::ntt_shape_text(plan.weighted, std::to_string(plan.tile),
+    return ecm_stage1::ntt_shape_text(plan.weighted ? plan.pm1_type : 0, std::to_string(plan.tile),
                                      plan.forward, plan.inverse, pfa_code(plan));
 }
 
 std::string ntt_pipeline(const Plan& plan) {
+    if (plan.pm1_type == pm1_goldilocks_m61) return "goldilocks+m61+crt";
     std::string pipeline;
     const auto add = [&](unsigned mask, const char* name) {
         if (!(plan.dataflow & mask)) return;
@@ -1698,6 +1699,10 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     using ecm_stage2::tune::real;
     const auto weighted=pm1_options(base);
     Pm1BatchPlan selected{1,1,weighted,{}};
+    if (base.type_pm1 == pm1_goldilocks_m61) {
+        selected.ntt.length = pm1_crt_length(exponents.at(0),base);
+        return selected;
+    }
     cudaDeviceProp prop{};
     if (!weighted.length) CK(cudaGetDeviceProperties(&prop,index));
     const bool wide_radix5=is_laptop_4060(prop.major,prop.minor,prop.multiProcessorCount,prop.name);
@@ -1845,6 +1850,8 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
     using ecm_stage2::tune::uint;
     using ecm_stage2::tune::real;
     if (grid.naf.first) throw std::invalid_argument("P-1 tune has no NAF window");
+    if (task.execution.ntt.type_pm1 == pm1_goldilocks_m61)
+        throw std::invalid_argument("-tune pm1 currently requires ntt_type_pm1=1");
     const auto base=pm1_options(task.execution.ntt);
     if (grid.batch.first>base.max_batch) throw std::invalid_argument("requested batch exceeds the effective P-1 limit (ntt_max_batch_pm1 or ntt_max_batch)");
     const auto device=device_info(task.execution.device_index,base.memory_mib);

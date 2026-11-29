@@ -65,6 +65,7 @@ set(ECM_STAGE1_CUDA_SOURCES
     src/io/pm1_saves.cpp
     src/ecm/stage1/pm1_workflow.cpp
     src/ecm/stage1/cuda/ntt/ladder.cu
+    src/ecm/stage1/cuda/ntt/pm1_crt.cu
     src/ecm/stage1/cuda/ntt/batches.cpp
     src/ecm/stage1/cuda/ntt/workflow.cpp
     src/ecm/stage1/cuda/ntt/tune.cpp

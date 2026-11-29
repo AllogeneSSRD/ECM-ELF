@@ -24,6 +24,7 @@ struct Stage1NttOptions {
     bool runtime_enabled = true;
     unsigned max_batch = stage1_ntt_max_curves;
     unsigned max_batch_pm1 = 0;
+    unsigned type_pm1 = 1;
     unsigned batch_target_percent = 95;
     unsigned naf_gpu_min_bits = 0;
 

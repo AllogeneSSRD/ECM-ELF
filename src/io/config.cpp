@@ -53,6 +53,8 @@ bool read_config(const std::string& path, ParsedConfig& parsed, int active_worke
                     else if (key == "ntt_batch_target_percent")
                         valid = scratch.ntt_batch_target_percent >= ecm_config::limits::stage1_ntt_batch_target_percent_minimum &&
                                 scratch.ntt_batch_target_percent <= ecm_config::limits::stage1_ntt_batch_target_percent_maximum;
+                    else if (key == "ntt_type_pm1")
+                        valid = scratch.ntt_type_pm1 == 1 || scratch.ntt_type_pm1 == 12;
                     else if (key == "ntt_pad_batch")
                         valid = scratch.ntt_pad_batch == 0 || scratch.ntt_pad_batch == 1;
                     else if (key == "ntt_warp_tail")

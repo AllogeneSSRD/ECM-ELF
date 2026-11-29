@@ -180,8 +180,11 @@ void write_owl(const fs::path& root, unsigned p, uint64_t b1, uint64_t b2,
 
 std::string prime95_name(unsigned p) {
     check_p(p);
-    // Every supported exponent is below 10 million.
-    return "m" + padded(p, 7);
+    // Prime95 tempFileName encodes the millions digit as a letter from 10M.
+    auto name = "m" + padded(p % 10000000, 7);
+    if (p >= 10000000)
+        name[1] = char('A' + p / 1000000 - 10);
+    return name;
 }
 
 std::optional<Prime95Save> load_prime95(const fs::path& path, unsigned p) {
