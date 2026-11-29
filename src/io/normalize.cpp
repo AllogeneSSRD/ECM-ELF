@@ -280,20 +280,25 @@ static ecm_stage1::Stage1Options normalize_options(const EcmQueueConfig& cfg,
     opt.execution.cuda_thread_block_size = unsigned(cfg.cuda_thread_block_size);
     opt.execution.verbose = cfg.verbose;
     opt.execution.device_index = cfg.device;
-    opt.execution.ntt = {unsigned(cfg.ntt_length), unsigned(cfg.ntt_bpw), unsigned(cfg.ntt_tile),
-                         unsigned(cfg.ntt_outer_max), unsigned(cfg.ntt_profile), cfg.ntt_window,
-                         cfg.ntt_warp_tail == "auto" ? -1 :
-                         int(cfg.ntt_warp_tail == "true" || cfg.ntt_warp_tail == "1"),
-                         ecm_stage1::lower_ascii(cfg.ntt_convolution) == "weighted",
-                         ecm_stage1::lower_ascii(cfg.ntt_convolution) == "auto",
-                         unsigned(cfg.ntt_memory_mib),
-                         resolve_rel_local(base, cfg.ntt_tune_file), cfg.ntt_tight_weighted_bound};
-    opt.execution.ntt.runtime_enabled = cfg.ntt_tune_runtime;
-    opt.execution.ntt.naf_gpu_min_bits = unsigned(cfg.ntt_naf_gpu_min_bits);
-    opt.execution.ntt.batch_target_percent = unsigned(cfg.ntt_batch_target_percent);
-    opt.execution.ntt.max_batch = unsigned(cfg.ntt_max_batch);
-    opt.execution.ntt.pad_batch = cfg.ntt_pad_batch != 0;
-    opt.execution.ntt.allow_known_factors = cfg.ntt_allow_known_factors != 0;
+    auto& ntt = opt.execution.ntt;
+    ntt.length = unsigned(cfg.ntt_length);
+    ntt.bpw = unsigned(cfg.ntt_bpw);
+    ntt.tile = unsigned(cfg.ntt_tile);
+    ntt.outer_max = unsigned(cfg.ntt_outer_max);
+    ntt.profile = unsigned(cfg.ntt_profile);
+    ntt.window = cfg.ntt_window;
+    ntt.warp_tail = cfg.ntt_warp_tail == "auto" ? -1 : int(cfg.ntt_warp_tail == "true" || cfg.ntt_warp_tail == "1");
+    ntt.convolution = parse_ntt_convolution(cfg.ntt_convolution).value();
+    ntt.memory_mib = unsigned(cfg.ntt_memory_mib);
+    ntt.tune_file = resolve_rel_local(base, cfg.ntt_tune_file);
+    ntt.tight_weighted_bound = cfg.ntt_tight_weighted_bound;
+    ntt.runtime_enabled = cfg.ntt_tune_runtime;
+    ntt.naf_gpu_min_bits = unsigned(cfg.ntt_naf_gpu_min_bits);
+    ntt.batch_target_percent = unsigned(cfg.ntt_batch_target_percent);
+    ntt.max_batch = unsigned(cfg.ntt_max_batch);
+    ntt.max_batch_pm1 = unsigned(cfg.ntt_max_batch_pm1);
+    ntt.pad_batch = cfg.ntt_pad_batch != 0;
+    ntt.allow_known_factors = cfg.ntt_allow_known_factors != 0;
     opt.execution.gpu_mul_path = cfg.kernel_mul;
     opt.execution.gpu_sqr_path = cfg.kernel_sqr;
     opt.execution.gpu_add_path = cfg.kernel_add;

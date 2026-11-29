@@ -1,5 +1,5 @@
 #pragma once
-#include "ecm/stage1/ntt_length.h"
+#include "ecm/stage1/ntt_options.h"
 #include "ecm/stage1/selection.h"
 #include <gmp.h>
 #include <cstdint>
@@ -12,29 +12,6 @@
 namespace ecm_save { struct Range; struct Naming; }
 
 namespace ecm_stage1 {
-
-// Resolved per-task values, separated by the responsibilities that consume them.
-struct Stage1NttOptions {
-    unsigned length = 0, bpw = 0, tile = 0, outer_max = 0;
-    unsigned profile = 0;
-    int window = -1, warp_tail = -1;
-    bool weighted = false;
-    bool automatic = true;
-    unsigned memory_mib = 0;
-    std::string tune_file;
-    bool tight_weighted_bound = true;
-    bool pad_batch = false;
-    bool observe_batch = false; // Runtime tuning uses normally scheduled task batches.
-    bool allow_known_factors = true;
-    enum class MixedLayout { Automatic, Twiddle, Pfa, Coalesced };
-    MixedLayout mixed_layout = MixedLayout::Automatic;
-    bool fused_radix5_inverse = false;
-    bool fused_radix5_forward = false;
-    bool runtime_enabled = true;
-    unsigned max_batch = stage1_ntt_max_curves;
-    unsigned batch_target_percent = 95;
-    unsigned naf_gpu_min_bits = 0;
-};
 
 struct Stage1ExecutionPreferences {
     Stage1ExecutionPreferences();

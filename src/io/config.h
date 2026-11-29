@@ -3,13 +3,14 @@
 // Defaults and input bindings are generated from config/ecm_options.json.
 // Worker override rules are shared with Stage2/GUI.
 #include "ecm/application/configuration/generated/ecm_config_generated.h"
+#include "ecm/stage1/ntt_options.h"
 #include "ecm/stage1/selection.h"
 #include <map>
+#include <optional>
+
+std::optional<ecm_stage1::NttConvolution> parse_ntt_convolution(std::string_view value);
 
 struct EcmQueueConfig : ecm_config::Stage1Values {
-    unsigned pm1_batch_limit() const {
-        return unsigned(ntt_max_batch_pm1 ? ntt_max_batch_pm1 : ntt_max_batch);
-    }
     bool ntt_tune_runtime = true;
     int config_version = ecm_config::business_config_version;
     // Presence only; raw values/locations remain in ParsedConfig. This keeps

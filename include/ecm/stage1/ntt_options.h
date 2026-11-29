@@ -1,0 +1,35 @@
+#pragma once
+#include "ecm/stage1/ntt_length.h"
+#include <string>
+
+namespace ecm_stage1 {
+
+enum class NttConvolution { Automatic, Linear, Weighted };
+
+struct Stage1NttOptions {
+    unsigned length = 0, bpw = 0, tile = 0, outer_max = 0;
+    unsigned profile = 0;
+    int window = -1, warp_tail = -1;
+    NttConvolution convolution = NttConvolution::Automatic;
+    unsigned memory_mib = 0;
+    std::string tune_file;
+    bool tight_weighted_bound = true;
+    bool pad_batch = false;
+    bool observe_batch = false; // Runtime tuning uses normally scheduled task batches.
+    bool allow_known_factors = true;
+    enum class MixedLayout { Automatic, Twiddle, Pfa, Coalesced };
+    MixedLayout mixed_layout = MixedLayout::Automatic;
+    bool fused_radix5_inverse = false;
+    bool fused_radix5_forward = false;
+    bool runtime_enabled = true;
+    unsigned max_batch = stage1_ntt_max_curves;
+    unsigned max_batch_pm1 = 0;
+    unsigned batch_target_percent = 95;
+    unsigned naf_gpu_min_bits = 0;
+
+    bool automatic() const { return convolution == NttConvolution::Automatic; }
+    bool weighted() const { return convolution == NttConvolution::Weighted; }
+    unsigned pm1_batch_limit() const { return max_batch_pm1 ? max_batch_pm1 : max_batch; }
+};
+
+} // namespace ecm_stage1

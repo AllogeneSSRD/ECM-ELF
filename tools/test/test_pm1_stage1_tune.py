@@ -159,6 +159,12 @@ def check(exe, root, device):
     limits(1,0,"ntt_max_batch_pm1=2")
     run("raised_tune", *tune_two)
     assert "batch=2 available=2" in run_two("raised_queue")
+    limits(2,0,'ntt_convolution="LiNeAr"\nntt_length=4\nntt_profile=2\nntt_tile=1\nntt_window_bits=64')
+    fixed_tune = run("fixed_layout_tune", "-tune", "pm1,length=4,batch=1,time=0.01,repeat=1:1")
+    assert "pm1_stage1_graph: length=4 batch=1 graph_bits=4 mode=fixed" in fixed_tune
+    queue.write_text("Pminus1=1,2,83,-1,17,0\nPminus1=1,2,89,-1,31,0\n")
+    fixed_queue = run("fixed_layout_queue")
+    assert re.search(r"pm1_stage1_ntt: length=4 bpw=\d+ shape=1:1:\S+ graph=4\b", fixed_queue)
     limits(1,0,'ntt_max_batch_pm1=2\nhandoff_mode_pm1="prime95"\nstage2_after_factored=0')
     miss = "Pminus1=1,2,41,-1,3,1000"
     queue.write_text("Pminus1=1,2,37,-1,3,1000\n" + miss + "\n")

@@ -4,6 +4,15 @@
 #include "ecm/stage1/ntt_length.h"
 #include <fstream>
 
+std::optional<ecm_stage1::NttConvolution> parse_ntt_convolution(std::string_view value) {
+    using ecm_stage1::NttConvolution;
+    const auto name = ecm_stage1::lower_ascii(value);
+    if (name == "auto") return NttConvolution::Automatic;
+    if (name == "linear") return NttConvolution::Linear;
+    if (name == "weighted") return NttConvolution::Weighted;
+    return {};
+}
+
 bool read_config(const std::string& path, ParsedConfig& parsed, int active_worker) {
     try {
         parsed = ParsedConfig{};
@@ -48,10 +57,9 @@ bool read_config(const std::string& path, ParsedConfig& parsed, int active_worke
                         valid = scratch.ntt_pad_batch == 0 || scratch.ntt_pad_batch == 1;
                     else if (key == "ntt_warp_tail")
                         valid = v == "auto" || v == "true" || v == "false" || v == "0" || v == "1";
-                    else if (key == "ntt_convolution") {
-                        const auto mode = ecm_stage1::lower_ascii(v);
-                        valid = mode == "auto" || mode == "linear" || mode == "weighted";
-                    } else if (key == "ntt_length")
+                    else if (key == "ntt_convolution")
+                        valid = parse_ntt_convolution(v).has_value();
+                    else if (key == "ntt_length")
                         valid = scratch.ntt_length == 0 || (scratch.ntt_length >= 2 &&
                             (ecm_stage1::stage1_ntt_power_of_two(unsigned(scratch.ntt_length)) ||
                              ecm_stage1::stage1_ntt_radix3(unsigned(scratch.ntt_length)) ||

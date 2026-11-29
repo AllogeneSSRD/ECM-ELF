@@ -271,8 +271,8 @@ void start_curve_prefetch(CurvePrefetch& buffer, mpz_srcptr modulus, unsigned p,
                     const auto mib = device_headroom / ecm_edwards_memory::mib;
                     if (!mib) return {};
                     options.memory_mib = unsigned(mib);
-                    if (options.automatic) {
-                        options.weighted = true;
+                    if (options.automatic()) {
+                        options.convolution = NttConvolution::Weighted;
                         options.length = options.tile = options.bpw = 0;
                     }
                     auxiliary = ecm_mersenne_ntt::auxiliary_points(device, p, next, options, nullptr, &device_bytes);
@@ -499,9 +499,9 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     p >= (1u << 20) && std::any_of(sigmas.begin(),sigmas.end(),
                         [](uint64_t sigma){return sigma >= (1ull << 20);})) {
                     auto options = opt.execution.ntt;
-                    if (options.automatic) {
+                    if (options.automatic()) {
                         // The scalar-loop plan may not have been selected yet.
-                        options.weighted = true;
+                        options.convolution = NttConvolution::Weighted;
                         options.length = options.tile = options.bpw = 0;
                     }
                     try {
@@ -889,7 +889,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 plan_cache->batch = batch;
                 plan_cache->window = naf_window;
                 plan_cache->options = selected;
-                plan_cache->options.automatic = false;
+                plan_cache->options.convolution = executed_plan.weighted ? NttConvolution::Weighted : NttConvolution::Linear;
                 plan_cache->options.length = executed_plan.length;
                 plan_cache->options.bpw = executed_plan.bpw;
             }
@@ -901,7 +901,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                                           (milliseconds_since(compute_started) - plan_ms) / 1000};
         }
         auto replay_ntt = opt.execution.ntt;
-        if (!fallback.empty() && replay_ntt.weighted && replay_ntt.length &&
+        if (!fallback.empty() && replay_ntt.weighted() && replay_ntt.length &&
             ecm_mersenne_ntt::resolve_packing(unsigned(p), replay_ntt, true,
                 ecm_mersenne_ntt::WeightedBound::UnsignedProducts).needs_unsigned_bound) {
             // An explicit native Edwards plan can exceed the x-only packing bound.

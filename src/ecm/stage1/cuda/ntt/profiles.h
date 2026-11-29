@@ -1,4 +1,5 @@
 #pragma once
+#include "pm1.h"
 #include <algorithm>
 
 namespace ecm_mersenne_ntt {
@@ -10,9 +11,45 @@ struct Profile {
     const char* source;
 };
 
+inline constexpr unsigned ecm_default_graph_bits = 16;
+
 inline Profile default_profile(int log_length, unsigned requested) {
-    return {std::min(log_length, requested == 2 ? 10 : 12), 4, 16, true,
+    return {std::min(log_length, requested == 2 ? 10 : 12), 4, ecm_default_graph_bits, true,
             requested == 2 ? "split_tile" : requested == 1 ? "full_tile" : "portable"};
+}
+
+// A zero tile/outer limit or negative Graph/warp setting leaves that dimension
+// open to a tune row. A fixed profile supplies defaults for the open fields.
+struct LayoutConstraints {
+    int tile, outer, window, warp_tail;
+};
+
+inline int graph_constraint(const ecm_stage1::Stage1NttOptions& options, bool pm1) {
+    int window = options.window;
+    if (window < 0 && options.profile) window = int(ecm_default_graph_bits);
+    return pm1 && window >= 0 ? std::min(window, int(pm1_max_graph_bits)) : window;
+}
+
+inline LayoutConstraints layout_constraints(const ecm_stage1::Stage1NttOptions& options,
+                                            int log_length, bool pm1) {
+    const auto preset = default_profile(log_length, options.profile);
+    return {
+        options.tile ? int(options.tile) : options.profile ? preset.tile : 0,
+        options.outer_max ? int(options.outer_max) : options.profile ? preset.outer : 0,
+        graph_constraint(options, pm1),
+        options.warp_tail >= 0 ? options.warp_tail : options.profile ? int(preset.warp_tail) : -1
+    };
+}
+
+inline unsigned pm1_default_window(unsigned length) {
+    return length >= pm1_grouped_graph_min_length ? pm1_max_graph_bits : 1u;
+}
+
+inline ecm_stage1::Stage1NttOptions pm1_options(ecm_stage1::Stage1NttOptions options) {
+    options.convolution = ecm_stage1::NttConvolution::Weighted;
+    options.max_batch = options.pm1_batch_limit();
+    options.window = graph_constraint(options, true);
+    return options;
 }
 
 inline Profile laptop_4060_profile(int log_length, unsigned curves) {

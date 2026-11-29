@@ -40,8 +40,7 @@ int main(int argc, char** argv) {
         auto& options = task.execution.ntt;
         options.tune_file = argv[5];
         if (plan_argc == 13) {
-            options.automatic = false;
-            options.weighted = std::stoi(argv[6]) != 0;
+            options.convolution = std::stoi(argv[6]) != 0 ? ecm_stage1::NttConvolution::Weighted : ecm_stage1::NttConvolution::Linear;
             options.length = std::stoul(argv[7]);
             options.bpw = std::stoul(argv[8]);
             options.tile = std::stoul(argv[9]);

@@ -24,14 +24,15 @@ using ecm_mersenne_ntt::Pm1Progress;
 std::vector<Pm1Task> batch_prefix(const std::string& path, size_t source_line, Pm1Task first,
                                   const ecm_stage1::Stage1NttOptions& options) {
     std::vector<Pm1Task> tasks{std::move(first)};
-    if (options.max_batch<=1 || options.tune_file.empty()) return tasks;
+    const auto limit = options.pm1_batch_limit();
+    if (limit<=1 || options.tune_file.empty()) return tasks;
     std::ifstream in(path);
     std::string raw;
     for (size_t n=0;n<source_line;++n)
         if (!std::getline(in,raw)) return tasks;
     if (ecm_queue::task_text(raw)!=tasks.front().raw_line) return tasks;
     std::set<unsigned> moduli{tasks.front().p};
-    while (tasks.size()<options.max_batch && std::getline(in,raw)) {
+    while (tasks.size()<limit && std::getline(in,raw)) {
         const auto kind=ecm_queue::classify_line(raw,nullptr,nullptr);
         if (kind==ecm_queue::LineKind::Comment) continue;
         if (kind!=ecm_queue::LineKind::Task) break;

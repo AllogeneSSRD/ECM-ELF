@@ -110,7 +110,7 @@ auto run_ladder(int device, unsigned p, unsigned curves, const std::vector<uint3
         packed[bit/32] |= uint32_t(bits[i]) << (bit%32);
     }
     ecm_stage1::Stage1NttOptions options;
-    options.length=length; options.tile=tile; options.window=window; options.weighted=weighted;
+    options.length=length; options.tile=tile; options.window=window; options.convolution = weighted ? ecm_stage1::NttConvolution::Weighted : ecm_stage1::NttConvolution::Linear;
     ecm_mersenne_ntt::Control control;
     control.experimental_dataflow=dataflow;
     control.resume=resume;
@@ -224,7 +224,7 @@ int main(int argc,char** argv) {
         const std::vector<uint64_t> sigmas{1,2,3,4,26,27,UINT64_MAX};
         for (bool weighted : {false,true}) {
             ecm_stage1::Stage1NttOptions options;
-            options.weighted = weighted;
+            options.convolution = weighted ? ecm_stage1::NttConvolution::Weighted : ecm_stage1::NttConvolution::Linear;
             const auto points = ecm_mersenne_ntt::auxiliary_points(0,p,sigmas,options);
             unsigned accepted=0, replayed=0;
             for (mpz_srcptr target : {n.v,cofactor.v}) {
@@ -285,7 +285,7 @@ int main(int argc,char** argv) {
             for (bool weighted : {false,true}) {
                 std::fill(actual.begin(),actual.end(),UINT32_MAX);
                 ecm_stage1::Stage1NttOptions options;
-                options.weighted = weighted;
+                options.convolution = weighted ? ecm_stage1::NttConvolution::Weighted : ecm_stage1::NttConvolution::Linear;
                 const auto run = edwards_naf(0,p,1,seed,naf,options,Control{});
                 if (run.dictionary_status != std::vector<uint8_t>{0} || actual != expected) {
                     std::fprintf(stderr,"affine dictionary mismatch: window=%u weighted=%d\n",window,weighted);
@@ -308,7 +308,7 @@ int main(int argc,char** argv) {
             for (const auto bound : {WeightedBound::Conservative, WeightedBound::UnsignedProducts,
                                      WeightedBound::Pm1}) {
                 ecm_stage1::Stage1NttOptions options;
-                options.weighted = true;
+                options.convolution = ecm_stage1::NttConvolution::Weighted;
                 options.length = size.length;
                 const auto cap = bound == WeightedBound::Pm1 ? size.pm1 :
                                  bound == WeightedBound::UnsignedProducts ? size.edwards : size.weighted;
@@ -321,7 +321,7 @@ int main(int argc,char** argv) {
         }
         for (const auto& item : {std::array<unsigned,3>{124,4,8}, {66050,2560,4096}, {497680,20480,32768}}) {
             ecm_stage1::Stage1NttOptions options;
-            options.weighted = true;
+            options.convolution = ecm_stage1::NttConvolution::Weighted;
             const auto bound = WeightedBound::UnsignedProducts;
             if (resolve_packing(item[0], options, true, bound).length != item[2]) return 1;
             options.length = item[1];

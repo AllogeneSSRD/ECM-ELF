@@ -1039,7 +1039,6 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             }
             namespace fs = std::filesystem;
             auto options = opt;
-            options.execution.ntt.max_batch = cfg.pm1_batch_limit();
             auto tasks = ecm_pm1::batch_prefix(worktodo_path, source_line, std::move(task), options.execution.ntt);
             std::vector<unsigned> exponents;
             for (const auto& lane : tasks) exponents.push_back(lane.p);
@@ -1473,7 +1472,6 @@ int main(int argc, char** argv) {
         if (!open_direct_log({settings.options.execution.ntt.tune_file})) return 1;
 #if ECM_HAS_CUDA_STAGE1
         auto grid = input.tune_grid;
-        if (grid.pm1) settings.options.execution.ntt.max_batch = settings.config.pm1_batch_limit();
         if (input.has("--naf-w") && input.naf_w) grid.naf = {unsigned(input.naf_w), unsigned(input.naf_w)};
         if (input.gpu_info_bits) grid.exp = {input.gpu_info_bits, input.gpu_info_bits};
         return ecm_mersenne_ntt::tune_command(settings.options, input.pos.empty() ? 128 : input.b1,

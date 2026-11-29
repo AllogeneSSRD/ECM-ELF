@@ -7,7 +7,11 @@
 - 比较内核布局时，`ntt_profile=0` 允许自动选型。`1` 和 `2` 分别采用至多 12 层和 10 层的 tile 默认值。显式 `ntt_tile`、`ntt_outer_radix_limit`、`ntt_window_bits` 和 `ntt_warp_tail` 可固定对应维度。tile 和 outer 按 radix-2 层数计，窗口按每次 Graph 的迭代位数计。
 - `[shared] tune_file` 指向实测缓存。通过 `-tune` 生成结果，生产按设备、任务、约束和预算复用。选择结果从日志核对，完整分派值可用 `--ntt-diagnostics` 查看。
 
-配置整理的后续设计见 [Stage1 NTT 配置评审](../web/stage1-ntt-config-review.html)。
+ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽和布局约束筛选。固定 profile 补齐未指定的布局，当前设备和任务再检查候选的算术与显存条件。P−1 始终采用加权卷积，Graph 设置至多为 4，并应用 P−1 的批量上限。 [布局与 Graph 规则](../../src/ecm/stage1/cuda/ntt/profiles.h)
+
+调优重跑按实际分派匹配记录，包括卷积、点数、digit 位宽、前后向分解、tile、outer、Graph、warp 尾和内部融合。生产可把适用于当前指数的历史记录用作布局和批量参考。P−1 同批任务的 digit 位宽随各自指数计算。 [选型与记录匹配](../../src/ecm/stage1/cuda/ntt/tune.cpp)
+
+后续设计见 [Stage1 NTT 配置评审](../web/stage1-ntt-config-review.html)。
 
 <a id="pm1-stage1-tune"></a>
 
