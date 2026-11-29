@@ -61,6 +61,25 @@ def telemetry(case, device):
                 monitor.wait()
 
 
+def steady_window(samples, args):
+    if len(samples) <= args.intervals:
+        return None
+    end = samples[-1]["t"]
+    first = len(samples)-1-args.intervals
+    while first > 0 and end-samples[first]["t"] < args.seconds:
+        first -= 1
+    window = samples[first:]
+    if end-window[0]["t"] < args.seconds:
+        return None
+    pairs = list(zip(window, window[1:]))
+    if any(b["t"] <= a["t"] for a,b in pairs):
+        return None
+    rates = [(b["iter"]-a["iter"])/(b["t"]-a["t"]) for a,b in pairs]
+    if (max(rates)-min(rates))/statistics.median(rates) <= args.spread / 100:
+        return window,rates
+    return None
+
+
 def watch(log, args, worker, stop):
     samples = []
     offset = 0
@@ -92,14 +111,9 @@ def watch(log, args, worker, stop):
                     if not samples or k > samples[-1]["iter"]:
                         samples.append(dict(iter=k, t=now-first, reported_ips=rate))
         eligible = [sample for sample in samples if sample["t"] >= args.warmup]
-        tail = eligible[-(args.intervals+1):]
-        if len(tail) == args.intervals+1 and tail[-1]["t"]-tail[0]["t"] >= args.seconds:
-            pairs = list(zip(tail, tail[1:]))
-            if all(b["t"] > a["t"] for a,b in pairs):
-                rates = [(b["iter"]-a["iter"])/(b["t"]-a["t"]) for a,b in pairs]
-                if (max(rates)-min(rates))/statistics.median(rates) <= args.spread / 100:
-                    stop()
-                    return samples, tail, rates
+        if result := steady_window(eligible,args):
+            stop()
+            return samples,*result
         time.sleep(.04)
     stop()
     raise RuntimeError(f"worker exited or throughput did not stabilize: {log}")

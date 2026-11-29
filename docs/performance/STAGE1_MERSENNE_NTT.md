@@ -17,7 +17,7 @@ B1=8192 的端到端验证每 576 位检查并写一份约 2.5 MB 的存档，�
 
 ### 稳态测试入口
 
-`tools/bench/bench_pm1_steady.py` 默认从头运行 M20000003、B1=3,000,000 的单 worker。它按进度日志到达的单调时钟计算各区间吞吐。默认等待首个非零进度后 10 秒，取三个连续区间，要求总时长至少 15 秒，区间吞吐极差不超过中位数的 8%。稳定后，ECM 使用 worker 停止句柄，PRPLL 使用其原生 `stop` 文件。脚本等待正常保存，核对停止点位于采样窗口之后并通过保存点 CRC，输出 `measure.json`、日志及 GPU 遥测。该口径计入采样期间正常发生的校验和保存，采样窗口在停机请求前结束。
+`tools/bench/bench_pm1_steady.py` 默认从头运行 M20000003、B1=3,000,000 的单 worker。它按进度日志到达的单调时钟计算各区间吞吐。默认等待首个非零进度后 10 秒，取至少三个连续区间，按需增加区间数，直到总时长达到 15 秒，区间吞吐极差不超过中位数的 8%。稳定后，ECM 使用 worker 停止句柄，PRPLL 使用其原生 `stop` 文件。脚本等待正常保存，核对停止点位于采样窗口之后并通过保存点 CRC，输出 `measure.json`、日志及 GPU 遥测。该口径计入采样期间正常发生的校验和保存，采样窗口在停机请求前结束。
 
 ```powershell
 python tools/bench/bench_pm1_steady.py --exe build_stage1_local/ecm_cuda.exe --device 0 --output data/experiments/pm1_steady
@@ -47,6 +47,14 @@ python tools/bench/bench_pm1_steady.py --engine prpll --exe D:/code/GIMPS/PRPLL/
 - RTX 4060 Laptop 的生产计算从 **1,260** 提升到 **1,329 iter/s**（+5.5%）。平方 Graph4 从 705.4 降至 669.5 µs/iter。合并采样的活跃功耗中位数为 32.2 W（268 点），SM 时钟中位数为 1500 MHz。
 
 带事件 Graph 的分段诊断中，M61 前后向和频域乘法合计占约 42–43%，CRT 与进位占约 16–22%。分段探针的事件节点改变了执行时间，阶段占比用于定位开销，总吞吐采用独立的 Graph4 和生产 A/B 测量。后续融合实验优先核对 M61 逆变换末趟、去权和 CRT 之间的全量中间写回。[双卡汇总](../../data/experiments/pm1_crt_followup/optimization-summary.json) · [4070 Ti 分段诊断](../../data/experiments/pm1_crt_followup/section-graph-0.log) · [4060 Laptop 分段诊断](../../data/experiments/pm1_crt_followup/section-graph-1.log)
+
+## M61 打包权值压缩
+
+M61 打包以 61 位循环移位代替乘二次幂的通用模乘，digit 表项由 24 字节降至 16 字节。单路 Graph4 的 393,216 点模平方与乘 3，以同一稠密余数交替测量六轮。RTX 4070 Ti 从 226.2 降至 219.8 µs/iter，RTX 4060 Laptop 从 669.6 降至 648.3 µs/iter。二次幂及三平面的余数均一致。
+
+使用稳态脚本在 RTX 4070 Ti 上各运行一次 M20000003、B1=3,000,000、393,216 点单 worker。0.78.0（`b960f0dc2444`）与 0.78.1（`96349589dcf1`）均采两个完整进度区间，取样结束后安全停于 k=262,145，保存的校验余数逐字节相同。采样窗口的墙钟吞吐由 **4,361** 提升至 **4,483 iter/s**（+2.8%）。NVML 每 500 ms 采样，利用率至少 80% 的活跃功耗中位数分别为 157.1 和 155.9 W（117 和 115 点），SM 时钟中位数均为 2610 MHz。
+
+相同的稳态脚本和输入用于 PRPLL `4:256:3:256:202`，采用默认的至少三个、至少 15 秒的稳态窗口。录得 **15,112 iter/s**，自动停于 k=700,756。活跃功耗中位数 178.5 W（89 点），SM 时钟中位数 2610 MHz。[基线](../../data/experiments/pm1_steady_0780/ecm-12-gpu0-skx41jp6/measure.json) · [优化版](../../data/experiments/pm1_steady_0780/ecm-12-gpu0-880t_4e1/measure.json) · [PRPLL](../../data/experiments/pm1_steady_0780/prpll-gpu0-501xuda6/measure.json) · [双卡探针及汇总](../../data/experiments/pm1_steady_0780/packing-summary.json)
 
 ## RTX 4070 Ti 四路 P−1 Stage1
 

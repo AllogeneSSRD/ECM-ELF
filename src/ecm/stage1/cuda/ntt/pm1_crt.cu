@@ -123,9 +123,16 @@ std::vector<Pair> roots61(unsigned length) {
 }
 
 struct Digit {
-    U gold_weight, m61_weight;
-    unsigned bit, width;
+    U gold_weight;
+    unsigned bit;
+    uint16_t width, m61_shift;
 };
+static_assert(sizeof(Digit) == 16);
+
+__device__ U rotate61(U value,unsigned shift) {
+    // Multiplying by 2^shift modulo 2^61-1 rotates the canonical 61-bit value.
+    return ((value << shift) & m61) | (value >> (61-shift));
+}
 
 __device__ U extract(const uint32_t* state,unsigned words,Digit d) {
     const unsigned word = d.bit >> 5, shift = d.bit & 31;
@@ -154,7 +161,7 @@ __global__ void pack_both(const uint32_t* state,unsigned words,const Digit* digi
     prime += plane*half;
     gold[2*i] = gl_mul(x,a.gold_weight);
     gold[2*i+1] = gl_mul(y,b.gold_weight);
-    prime[i] = {mul61(x,a.m61_weight),mul61(y,b.m61_weight)};
+    prime[i] = {rotate61(x,a.m61_shift),rotate61(y,b.m61_shift)};
 }
 
 template<bool Inverse>
@@ -490,7 +497,7 @@ public:
         for (unsigned j = 0; j < length; ++j) {
             const auto d = tables.digits[j];
             const unsigned weight_power = unsigned((U(exponent)*j+61-d.bit%61)%61);
-            packing[j] = {d.weight,1ull << ((61-weight_power)%61),d.bit,d.width};
+            packing[j] = {d.weight,d.bit,uint16_t(d.width),uint16_t((61-weight_power)%61)};
             inverse[j] = mul61(scale,1ull << weight_power);
         }
         const auto lower = [&](unsigned bit) {
