@@ -154,6 +154,16 @@ int main(int argc,char **argv)try {
           get(queue)==tail_committed,"append completion replay duplicated delivery");
     const auto save=root/"m0_m7_100.save";put(save,"# old history\n"+point(10)+point(11));
     ecm_save::Range range;
+#ifdef _WIN32
+    const auto reader=CreateFileW(save.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                  nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    check(reader!=INVALID_HANDLE_VALUE,"open shared save reader");
+#endif
+    const bool appended=ecm_save::publish(save.string(),point(21)+point(20)+point(22),true);
+#ifdef _WIN32
+    CloseHandle(reader);
+#endif
+    check(appended,"Stage1 append failed while Stage2 held the save open");
     range=ecm_save::publish_batch(save.string(),point(21)+point(20)+point(22),true);
     check(range.valid && range.skip==2 && range.records.size()==3 && ecm_save::record_count(save.string())==5,"actual batch range");
     const auto snapshot=ecm_save::verified_snapshot(range);
@@ -161,6 +171,29 @@ int main(int argc,char **argv)try {
     {const auto recovered=ecm_save::publish_batch(save.string(),point(22)+point(20)+point(21),true);check(recovered.skip==2 && recovered.records==range.records,"recovered range differs");}
     check(get(save)==snapshot,"recovery rewrote history");
     check(!ecm_save::publish(save.string(),point(11)+point(20)+point(30),true) && get(save)==snapshot,"noncontiguous batch must not publish");
+    const auto interrupted=root/"interrupted.save", intent=root/"interrupted.save.append.pending";
+    const auto prefix=point(10).substr(0,point(10).size()-1);
+    const auto suffix="\n"+point(20)+point(21);
+    const auto journal="SAVE-APPEND-1 "+std::to_string(prefix.size())+" "+
+        std::to_string(ecm_io::fingerprint(prefix))+" "+
+        std::to_string(ecm_io::fingerprint(suffix))+"\n"+suffix;
+    put(intent,journal);
+    const auto partial=suffix.substr(0,1+point(20).size()+12);
+    put(interrupted,prefix+partial);
+    check(ecm_save::record_count(interrupted.string())==1,"interrupted batch became visible");
+    const auto old=ecm_save::inspect_range(interrupted.string(),0,1);
+    check(ecm_save::verified_snapshot(old)==prefix,"snapshot included interrupted append bytes");
+    put(interrupted,prefix+partial+"conflict");
+    check(!ecm_save::publish(interrupted.string(),point(20)+point(21),true) &&
+          get(interrupted)==prefix+partial+"conflict" && get(intent)==journal,
+          "append recovery changed an unexpected tail");
+    put(interrupted,prefix+partial);
+    const auto recovered=ecm_save::publish_batch(interrupted.string(),point(21)+point(20),true);
+    check(recovered.skip==1 && recovered.records.size()==2 && !fs::exists(intent) &&
+          get(interrupted)==prefix+suffix,"append recovery duplicated or lost records");
+    put(intent,journal);
+    check(ecm_save::publish(interrupted.string(),point(20)+point(21),true) &&
+          !fs::exists(intent) && get(interrupted)==prefix+suffix,"fully written append recovery duplicated bytes");
     check(ecm_save::record_count((root/"absent.save").string())==0,"missing save count");
     put(root/"opaque.jsonl","{\"sigma\":9}\n");
     ecm_results::append_text_record(root/"opaque.jsonl","{\"sigma\":3}");

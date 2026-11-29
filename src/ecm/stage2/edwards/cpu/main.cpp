@@ -26,7 +26,6 @@
 #include "../../../platform/compute_log.h"
 #include "ecm/platform/fingerprint.h"
 #include "../../cpu/thread_layout.h"
-#include <fstream>
 
 #ifndef ECM_BUILD_ID
 #define ECM_BUILD_ID ecm_program::version
@@ -562,13 +561,12 @@ int run_tasks(const Options &cpu,const std::vector<ecm_config::TomlLine> &lines)
         selected.known=task.submission_known;selected.aid=task.submission_aid;
         const bool events=task.gui_events || stage2_log::enabled(stage2_log::curve);
         auto &state=queue.state;
-        std::ifstream save(queue.save,std::ios::binary);
         while(state.done<queue.plan.size()) {
             if(stopped() || (queue.cancelled && queue.cancelled()))return false;
             const auto position=state.done;
             const auto &record=queue.plan[position];
             // Bind the validated snapshot to the on-disk record before constructing A24.
-            (void)s2prod::saved_record_line(save, record.offset, record.index, record.hash);
+            (void)s2prod::saved_record_line(queue.save, record.offset, record.index, record.hash);
             const auto ordinal=std::to_string(queue.ordinal(position))+"/"+std::to_string(queue.task_total);
             const auto identity=" record="+std::to_string(record.index)+" sigma="+std::to_string(record.sigma);
             if(events)queue.report("curve_start: "+ordinal+identity+" B1="+std::to_string(record.b1)+

@@ -166,11 +166,13 @@ bool comment(const std::string &line) {
     const auto t = trim(line);
     return t.empty() || t[0] == '#' || t[0] == ';';
 }
-std::string saved_record_line(std::istream& input, uint64_t offset, uint64_t index, uint64_t key) {
-    input.clear();
+std::string saved_record_line(const fs::path& path, uint64_t offset, uint64_t index, uint64_t key) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("cannot reread save: " + path.u8string());
+    const auto end = ecm_save::committed_end(input, path);
     input.seekg(static_cast<std::streamoff>(offset));
     std::string line;
-    if (std::getline(input, line) && (offset == 0 || line.compare(0, 7, "METHOD=") == 0)) {
+    if (offset < end && std::getline(input, line) && (offset == 0 || line.compare(0, 7, "METHOD=") == 0)) {
         try {
             if (parse_record(line, 0, EdwardsPreparation::ValidateOnly).hash == key)
                 return line;
@@ -181,7 +183,7 @@ std::string saved_record_line(std::istream& input, uint64_t offset, uint64_t ind
     input.clear();
     input.seekg(0);
     uint64_t position = 0;
-    while (std::getline(input, line)) {
+    while (uint64_t(input.tellg()) < end && std::getline(input, line)) {
         if (comment(line) || ++position != index)
             continue;
         if (parse_record(line, 0, EdwardsPreparation::ValidateOnly).hash == key)
@@ -198,11 +200,12 @@ std::vector<Record> records(const fs::path &path, uint64_t skip, uint64_t count,
         throw std::runtime_error("cannot open save: " + path.string());
     }
     std::vector<Record> out;
+    const auto end = ecm_save::committed_end(in, path);
     std::string line;
     uint64_t index = 0;
     while (in) {
         const auto offset = in.tellg();
-        if (!std::getline(in, line)) break;
+        if (uint64_t(offset) >= end || !std::getline(in, line)) break;
         if (comment(line)) continue;
         ++index;
         if (index <= skip) continue;

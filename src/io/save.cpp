@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include "io/files.h"
@@ -18,8 +20,10 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <limits>
 #include <utility>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -336,9 +340,10 @@ std::vector<SavedCurve> read_saved_curves(const std::string& path) {
     if (!in)
         throw std::runtime_error("cannot open save: " + path);
     std::vector<SavedCurve> result;
+    const auto end = ecm_save::committed_end(in, std::filesystem::u8path(path));
     std::string line;
     uint64_t number = 0;
-    while (std::getline(in, line)) {
+    while (uint64_t(in.tellg()) < end && std::getline(in, line)) {
         ++number;
         const auto t = trim(line);
         if (t.empty() || t[0] == '#' || t[0] == ';')
@@ -361,6 +366,102 @@ std::vector<SavedCurve> read_saved_curves(const std::string& path) {
 
 // Save publication and contiguous record range validation.
 namespace ecm_save {
+static std::filesystem::path append_journal(std::filesystem::path path) {
+    path += ".append.pending";
+    return path;
+}
+
+struct AppendHeader {
+    uint64_t start, prefix_hash, tail_hash;
+};
+
+static AppendHeader append_header(std::istream& input) {
+    std::string line, version, extra;
+    std::getline(input, line);
+    std::istringstream header(line);
+    AppendHeader value{};
+    if (!(header >> version >> value.start >> value.prefix_hash >> value.tail_hash) ||
+        version != "SAVE-APPEND-1" || (header >> extra))
+        throw std::runtime_error("invalid Stage1 save append journal");
+    return value;
+}
+
+static std::optional<AppendHeader> pending_append(const std::filesystem::path& journal) {
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
+        if (!std::filesystem::exists(journal)) return std::nullopt;
+        std::ifstream input(journal, std::ios::binary);
+        if (input) return append_header(input);
+    }
+    throw std::runtime_error("cannot read Stage1 save append journal: " + journal.u8string());
+}
+
+uint64_t committed_end(std::istream& input, const std::filesystem::path& path) {
+    auto size = [&] {
+        input.seekg(0, std::ios::end);
+        const auto end = input.tellg();
+        if (end < 0) throw std::runtime_error("cannot determine save size: " + path.u8string());
+        return uint64_t(end);
+    };
+    const auto journal = append_journal(path);
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        const auto before = size();
+        const auto pending = pending_append(journal);
+        const auto after = size();
+        if (pending || before == after) {
+            input.seekg(0);
+            return pending ? (std::min)(pending->start, after) : after;
+        }
+    }
+    throw std::runtime_error("save grew while opening committed snapshot: " + path.u8string());
+}
+
+static std::string committed_bytes(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("cannot read save: " + path.u8string());
+    const auto size = committed_end(input, path);
+    if (size > uint64_t((std::numeric_limits<std::streamsize>::max)()) || size > std::string{}.max_size())
+        throw std::runtime_error("save is too large: " + path.u8string());
+    std::string bytes(size_t(size), '\0');
+    if (!input.read(bytes.data(), std::streamsize(size)))
+        throw std::runtime_error("incomplete save read: " + path.u8string());
+    return bytes;
+}
+
+static void finish_append(const std::filesystem::path& file, const std::filesystem::path& journal,
+                          std::string_view remaining) {
+    ecm_io::append_durable(file, remaining);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    for (;;) {
+        std::error_code error;
+        std::filesystem::remove(journal, error);
+        if (!error) break;
+        if (std::chrono::steady_clock::now() >= deadline)
+            throw std::runtime_error("cannot clear Stage1 save append journal: " + journal.u8string() +
+                                     ": " + error.message());
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ecm_io::sync_publication_directory(file);
+}
+
+static void recover_append(const std::filesystem::path& file, const std::filesystem::path& journal,
+                           std::string& bytes) {
+    std::ifstream input(journal, std::ios::binary);
+    if (!input) throw std::runtime_error("cannot recover Stage1 save append: " + journal.u8string());
+    const auto header = append_header(input);
+    const std::string tail{std::istreambuf_iterator<char>(input), {}};
+    input.close();
+    if (header.start > bytes.size() || tail.empty() || tail.back() != '\n' ||
+        header.prefix_hash != ecm_io::fingerprint(bytes.substr(0, size_t(header.start))) ||
+        header.tail_hash != ecm_io::fingerprint(tail))
+        throw std::runtime_error("Stage1 save append journal does not match the save: " + file.u8string());
+    const auto written = bytes.size() - size_t(header.start);
+    if (written > tail.size() || bytes.compare(size_t(header.start), written, tail, 0, written) != 0)
+        throw std::runtime_error("Stage1 save append tail conflicts with its journal: " + file.u8string());
+    const auto remaining = std::string_view(tail).substr(written);
+    finish_append(file, journal, remaining);
+    bytes.append(remaining);
+}
+
 static std::string key(std::string line) {
     if (!line.empty() && line.back() == '\r')
         line.pop_back();
@@ -400,7 +501,7 @@ uint64_t record_count(const std::string& path) {
     const bool exists = std::filesystem::exists(std::filesystem::u8path(path), error);
     if (error)
         throw std::runtime_error("cannot inspect save: " + path);
-    return exists ? visit_records(ecm_io::read_file(std::filesystem::u8path(path)),
+    return exists ? visit_records(committed_bytes(std::filesystem::u8path(path)),
                                   [](uint64_t, std::string_view) {})
                   : 0;
 }
@@ -409,7 +510,7 @@ std::string verified_snapshot(const Range& range, uint64_t* count) {
     if (!range.valid)
         throw std::runtime_error("Stage1 save range was not established by publication");
     ecm_io::FileLock lock(range.path);
-    auto bytes = ecm_io::read_file(std::filesystem::u8path(range.path));
+    auto bytes = committed_bytes(std::filesystem::u8path(range.path));
     const auto total = visit_records(bytes, [&](uint64_t index, std::string_view record) {
         if (index >= range.skip && index - range.skip < range.records.size() &&
             record != std::string_view(range.records[size_t(index - range.skip)]))
@@ -428,7 +529,7 @@ Range inspect_range(const std::string& path, uint64_t skip, uint32_t count) {
     range.path =
         std::filesystem::absolute(std::filesystem::u8path(path)).lexically_normal().u8string();
     range.skip = skip;
-    const auto total = visit_records(ecm_io::read_file(std::filesystem::u8path(path)),
+    const auto total = visit_records(committed_bytes(std::filesystem::u8path(path)),
                                      [&](uint64_t index, std::string_view record) {
                                          if (index >= skip && index - skip < count)
                                              range.records.emplace_back(record);
@@ -445,8 +546,12 @@ Range publish_batch(const std::string& path, const std::string& lines, bool appe
         std::filesystem::create_directories(file.parent_path());
     ecm_io::FileLock lock(path);
     std::string bytes;
-    if (append && std::filesystem::exists(file))
+    const auto journal = append_journal(file);
+    const bool pending = std::filesystem::exists(journal);
+    if ((append || pending) && std::filesystem::exists(file))
         bytes = ecm_io::read_file(file);
+    if (pending) recover_append(file, journal, bytes);
+    if (!append) bytes.clear();
     auto old = records(bytes);
     std::map<std::string, uint64_t> positions;
     for (uint64_t i = 0; i < old.size(); ++i)
@@ -475,6 +580,7 @@ Range publish_batch(const std::string& path, const std::string& lines, bool appe
     published.skip = old.size();
     uint64_t next_position = old.size();
     std::set<std::string> incoming;
+    std::string addition;
     for (const auto& record : batch) {
         const auto identity = key(record.second);
         if (!incoming.insert(identity).second)
@@ -482,9 +588,9 @@ Range publish_batch(const std::string& path, const std::string& lines, bool appe
         auto inserted = positions.emplace(identity, next_position);
         if (inserted.second) {
             ++next_position;
-            if (!bytes.empty() && bytes.back() != '\n')
-                bytes += '\n';
-            bytes += record.second + '\n';
+            if (addition.empty() && !bytes.empty() && bytes.back() != '\n')
+                addition += '\n';
+            addition += record.second + '\n';
         }
         const auto index = inserted.first->second;
         if (published.records.empty())
@@ -494,7 +600,17 @@ Range publish_batch(const std::string& path, const std::string& lines, bool appe
         published.records.push_back(identity);
     }
     published.valid = true; // An empty Edwards publication is a valid completed batch.
-    ecm_io::write_atomic(file, bytes);
+    if (!append) {
+        ecm_io::write_atomic(file, addition);
+    } else if (!addition.empty()) {
+        const auto intent = "SAVE-APPEND-1 " + std::to_string(bytes.size()) + ' ' +
+            std::to_string(ecm_io::fingerprint(bytes)) + ' ' +
+            std::to_string(ecm_io::fingerprint(addition)) + '\n' + addition;
+        ecm_io::write_atomic(journal, intent);
+        finish_append(file, journal, addition);
+    } else if (!std::filesystem::exists(file)) {
+        ecm_io::append_durable(file, {});
+    }
     return published;
 }
 
@@ -698,7 +814,7 @@ void copy_history(const std::string &legacy_source, const std::string &destinati
         return;
     // Validate and publish the same owned snapshot even if a retained source
     // changes while this task is preparing its new, prefixed destination.
-    const auto bytes = ecm_io::read_file(std::filesystem::u8path(source));
+    const auto bytes = committed_bytes(std::filesystem::u8path(source));
     std::istringstream input(bytes);
     std::string line;
     uint64_t records = 0;

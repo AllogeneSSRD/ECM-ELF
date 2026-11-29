@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace ecm_io {
 enum class FileLockDomain { Publication, QueueEdit };
@@ -44,6 +45,8 @@ std::string read_file(const std::filesystem::path& path);
 // must hold FileLock for this path so they cannot share its temporary filename.
 void write_atomic(const std::filesystem::path& path, const std::string& bytes,
                   const std::string& temporary_suffix = ".publish.tmp");
+// The caller serializes appenders and owns any recovery of a partial write.
+void append_durable(const std::filesystem::path& path, std::string_view bytes);
 uint64_t fingerprint(const std::string& bytes);
 // Make a completed same-directory rename durable before acknowledging it.
 void sync_publication_directory(const std::filesystem::path& published);

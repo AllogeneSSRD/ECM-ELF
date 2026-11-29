@@ -212,6 +212,46 @@ void write_atomic(const std::filesystem::path& path, const std::string& bytes,
 #endif
 }
 
+void append_durable(const std::filesystem::path& path, std::string_view bytes) {
+#ifdef _WIN32
+    HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("cannot open save for append: " + path.u8string() +
+                                 "; system_error=" + std::to_string(GetLastError()));
+    LARGE_INTEGER offset{};
+    bool ok = SetFilePointerEx(handle, offset, nullptr, FILE_END);
+    while (ok && !bytes.empty()) {
+        DWORD written = 0;
+        const auto chunk = static_cast<DWORD>((std::min)(bytes.size(), size_t(16 * 1024 * 1024)));
+        ok = WriteFile(handle, bytes.data(), chunk, &written, nullptr) && written == chunk;
+        if (ok) bytes.remove_prefix(written);
+    }
+    ok = ok && FlushFileBuffers(handle);
+    const auto error = ok ? 0 : GetLastError();
+    CloseHandle(handle);
+#else
+    const int fd = ::open(path.c_str(), O_CREAT | O_WRONLY | O_APPEND, 0600);
+    if (fd < 0)
+        throw std::runtime_error("cannot open save for append: " + path.string() +
+                                 "; system_error=" + std::to_string(errno));
+    bool ok = true;
+    while (!bytes.empty()) {
+        const auto n = ::write(fd, bytes.data(), (std::min)(bytes.size(), size_t(16 * 1024 * 1024)));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { ok = false; break; }
+        bytes.remove_prefix(size_t(n));
+    }
+    ok = ok && ::fsync(fd) == 0;
+    const auto error = ok ? 0 : errno;
+    ::close(fd);
+#endif
+    if (!ok) throw std::runtime_error("cannot append/flush save: " + path.u8string() +
+                                      "; system_error=" + std::to_string(error));
+    sync_publication_directory(path);
+}
+
 void sync_publication_directory(const std::filesystem::path& path) {
 #ifdef _WIN32
     (void)path; // ecm_replace_file uses MOVEFILE_WRITE_THROUGH.

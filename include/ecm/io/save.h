@@ -1,6 +1,8 @@
 #pragma once
 #include "ecm/integer.h"
 #include <cstdint>
+#include <filesystem>
+#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -85,6 +87,8 @@ std::string ecm_encode_mont_save(mpz_srcptr, double, int, const std::vector<EcmS
 namespace ecm_save {
 // Missing/empty is zero; unreadable/corrupt files throw. Old comments are retained.
 uint64_t record_count(const std::string& path);
+// Capture the readable prefix of an open binary save and rewind the stream.
+uint64_t committed_end(std::istream& input, const std::filesystem::path& path);
 std::string verified_snapshot(const Range& range, uint64_t* record_count = nullptr);
 Range inspect_range(const std::string& path, uint64_t skip, uint32_t count);
 Range publish_batch(const std::string& path, const std::string& lines, bool append);

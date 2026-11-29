@@ -28,7 +28,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -173,12 +172,7 @@ int curve_worker(Options o) {
     if (o.save.empty() || ((!o.checkpoint_outcome || o.tune_child) && o.results.empty()) ||
         !o.index || o.device < 0 || (!o.b2 && !o.auto_b2))
         throw std::runtime_error("incomplete internal curve-worker arguments");
-    const auto read_saved_line=[&] {
-        std::ifstream input(o.save,std::ios::binary);
-        if(!input)throw std::runtime_error("cannot reread save");
-        return saved_record_line(input, o.offset, o.index, o.hash);
-    };
-    const auto line=read_saved_line();
+    const auto line=saved_record_line(o.save, o.offset, o.index, o.hash);
     const Record r = parse_record(line,ecm_stage2::max_input_bits,EdwardsPreparation::Construct,o.projection_target);
     if(r.skip_stage2)throw std::runtime_error("save record has no usable Stage2 point");
     if(r.edwards && !o.b2 && o.auto_b2)
@@ -200,7 +194,7 @@ int curve_worker(Options o) {
         ecm_stage2::timing::record_lock_wait(admission_started);
         if(admission!=WAIT_OBJECT_0)
             throw std::runtime_error("cannot wait for CUDA Stage2 queue admission");
-        (void)read_saved_line();
+        (void)saved_record_line(o.save, o.offset, o.index, o.hash);
         if(o.queue_gpu_input) {
             const auto *view=static_cast<const char *>(MapViewOfFile(gpu_input.value,FILE_MAP_READ,0,0,queue_feedback_bytes));
             if(!view)throw std::runtime_error("cannot receive Stage2 pipeline tune feedback");
