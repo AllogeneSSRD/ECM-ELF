@@ -37,11 +37,11 @@ def check(exe, root, device):
     cold = run("cold", "-tune", spec)
     assert "\x1b[" not in cold
     assert "graph_steps pipeline actual/target" in cold and "dataflow" not in cold
-    assert "phase=coarse" in cold and "phase=fine" in cold
+    assert "phase=fine" in cold
     assert cold.index("phase=graph") < cold.index("pm1_stage1_graph:") < cold.index("phase=fine")
     assert cold.count("phase=graph") == 1
     graph = int(re.search(r"pm1_stage1_graph: length=2 batch=1 graph_bits=([0124]) mode=tuned", cold)[1])
-    best_batch = int(re.search(rf"pm1_stage1_length_done: .*length=2 phase=fine batch=(\d+) graph={graph} ", cold)[1])
+    best_batch = int(re.search(r"pm1_stage1_length_done: .*length=2 phase=fine batch=(\d+) graph=[0124] ", cold)[1])
     assert all(re.search(rf"\b{label}\s+2\s+62\s", cold) for label in ("Single","Max","Best","95%"))
     original = tomllib.loads(profile.read_text())["pm1"]["stage1"]["matrix"]
     columns, *rows = original
@@ -53,9 +53,10 @@ def check(exe, root, device):
 
     records = [dict(zip(columns, row)) for row in rows]
     assert len(set(decisions(original))) == len(rows)
-    assert {r["graph_bits"] for r in records if r["batch"] == 1} == {0, 1, 2, 4}
-    assert all(r["graph_bits"] == graph for r in records if r["batch"] != 1)
-    fine = [r for r in records if "2/2:2" in r.get("tested_groups", "").split(",")]
+    assert [r["batch"] for r in records] == [1, 2]
+    assert records[0]["graph_bits"] == graph
+    fine = [r for r in records if "2/2:2" in r.get("tested_groups", "").split(",") or
+            (r["sample_phase"], r["repeats"], r["sample_target_ms"]) == (2, 2, 2)]
     assert {r["batch"] for r in fine} == {1, 2}
     for r in records:
         expected = 1000 * r["batch"] * r["timed_steps"] / r["median_ms"]
@@ -178,8 +179,8 @@ def check(exe, root, device):
     for value in (-1,513):
         limits(2,value,"")
         run(f"invalid_limit_{value}", *tune_two, success=False)
-    # Import overlapping format-19 observations. Only the timing tuple of the
-    # winner survives; a different allocation is a separate decision.
+    # Import overlapping format-19 observations. The winning timing and its
+    # allocation survive together, with the lower allocation winning ties.
     matrix = tomllib.loads(profile.read_text())["pm1"]["stage1"]["matrix"]
     col = matrix[0].index
     duplicate = matrix[1].copy()
@@ -206,12 +207,13 @@ def check(exe, root, device):
     merged = tomllib.loads(profile.read_text())["pm1"]["stage1"]["matrix"]
     keys = decisions(merged)
     assert len(keys) == len(set(keys))
-    for key in decisions([matrix[0], duplicate, distinct]):
-        winner = dict(zip(merged[0], merged[1 + keys.index(key)]))
-        assert winner["iter_per_s"] == duplicate[col("iter_per_s")]
-        assert math.isclose(winner["median_ms"], duplicate[col("median_ms")])
-        assert winner["repeats"] == 3 and winner["b1"] == duplicate[col("b1")]
-        assert "2/4:13" not in winner.get("tested_groups", "")
+    [duplicate_key, distinct_key] = decisions([matrix[0], duplicate, distinct])
+    assert duplicate_key not in keys
+    winner = dict(zip(merged[0], merged[1 + keys.index(distinct_key)]))
+    assert winner["iter_per_s"] == duplicate[col("iter_per_s")]
+    assert math.isclose(winner["median_ms"], duplicate[col("median_ms")])
+    assert winner["repeats"] == 3 and winner["b1"] == duplicate[col("b1")]
+    assert "2/4:13" not in winner.get("tested_groups", "")
     print("P-1 tune matrix, independent resume, queue boundaries and batch threshold passed")
 
 

@@ -13,6 +13,7 @@
 #include <ctime>
 #include <optional>
 #include <string_view>
+#include <tuple>
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/ntt_sizes.h"
 
@@ -288,7 +289,8 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     if(s.count("batch_scope") || s.count("batch_search") || s.count("batch_roles")) {
         const auto roles=optional_uint(s,"batch_roles",0);
         if(!s.count("sample_target_ms") || !s.count("batch_scope") || text(s,"batch_scope").empty() ||
-           roles>15 || ((roles&1) && batch!=1))
+           roles>15 || ((roles&1) && batch!=1) ||
+           (s.count("capacity_iter_per_s") && !(real(s,"capacity_iter_per_s")>0)))
             throw std::runtime_error("invalid Stage1 batch selection");
     }
 }
@@ -364,6 +366,11 @@ inline bool stage1_supersedes(const Fields& a,const Fields& b) {
     if(const int order=stage1_release_order(a,b))return order>0;
     return stage1_dominates(a,b);
 }
+inline bool separate_stage1_searches(const Fields& a,const Fields& b) {
+    return a.count("batch_search") && b.count("batch_search") &&
+           a.at("batch_scope")!=b.at("batch_scope");
+}
+
 inline void merge_stage1_history(Fields& old,const Fields& sample,bool observation) {
     if(optional_uint(sample,"explicit_batch"))old["explicit_batch"]="1";
     // A different release can change allocation and timing. Only user intent
@@ -381,12 +388,12 @@ inline void merge_stage1_history(Fields& old,const Fields& sample,bool observati
     const bool pinned=optional_uint(old,"explicit_batch") || optional_uint(sample,"explicit_batch");
     const Fields& membership=sample.count("batch_scope") ? sample : old;
     Fields bookkeeping;
-    for(const char* k:{"batch_scope","batch_search","batch_roles"})
+    for(const char* k:{"batch_scope","batch_search","batch_roles","capacity_iter_per_s"})
         if(membership.count(k))bookkeeping[k]=membership.at(k);
     if(old.count("batch_scope") && sample.count("batch_scope") && old.at("batch_scope")==sample.at("batch_scope") &&
        old.find("batch_search")!=old.end() && sample.count("batch_search") && old.at("batch_search")==sample.at("batch_search"))
         bookkeeping["batch_roles"]=std::to_string(optional_uint(old,"batch_roles") | optional_uint(sample,"batch_roles"));
-    for(const char* k:{"batch_scope","batch_search","batch_roles"})old.erase(k);
+    for(const char* k:{"batch_scope","batch_search","batch_roles","capacity_iter_per_s"})old.erase(k);
     old.insert(bookkeeping.begin(),bookkeeping.end());
     if(pinned)old["explicit_batch"]="1";
     if(coverage.size()>1 || (!coverage.empty() && coverage.begin()->second>optional_uint(old,"sample_target_ms"))) {
@@ -449,6 +456,46 @@ inline bool compact_stage1_graphs(std::vector<Fields>& rows) {
     size_t index=0;
     rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const Fields&){return removed[index++];}),rows.end());
     return true;
+}
+
+inline void keep_stage1_winners(std::vector<Fields>& rows) {
+    using Key = std::tuple<Word,Word,Word,Word,Word,Word,std::string,std::string,std::string,std::string,std::string>;
+    std::map<Key,size_t> winners;
+    std::vector<bool> removed(rows.size());
+    const auto score=[](const Fields& row) {
+        return std::make_tuple(tested_fine(row), real(row,"iter_per_s"),
+                               UINT64_MAX-uint(row,"peak_bytes"),UINT64_MAX-uint(row,"ntt_memory_bytes"));
+    };
+    for(size_t i=0;i<rows.size();++i) {
+        auto& row=rows[i];
+        if(is_runtime_stage1_ntt(row))continue;
+        const auto type=text(row,"ntt_type");
+        const auto field=[&](const char* key) { return row.count(key) ? text(row,key) : std::string{}; };
+        // Weighted digit widths follow p/length. Linear packing can be fixed
+        // independently, so retain its winner at each tested digit width.
+        const auto scope=field("batch_scope");
+        const bool scoped=row.count("curve") || scope.rfind("pm1-fixed/",0)==0;
+        const Key key{uint(row,"condition"),uint(row,"length"),uint(row,"max_exp"),uint(row,"batch"),
+                      type==linear_ntt_type ? uint(row,"bpw") : 0,optional_uint(row,"naf_window"),
+                      type,field("curve"),field("benchmark_kind"),
+                      scoped ? scope : "",scoped ? field("batch_search") : ""};
+        const auto [at,inserted]=winners.emplace(key,i);
+        if(inserted)continue;
+        const auto other=at->second;
+        const auto winner=score(row)>score(rows[other]) ? i : other;
+        const auto loser=winner==i ? other : i;
+        auto& retained=rows[winner];
+        const auto roles=optional_uint(row,"batch_roles") | optional_uint(rows[other],"batch_roles");
+        if(roles)retained["batch_roles"]=std::to_string(roles);
+        if(!retained.count("capacity_iter_per_s") && rows[loser].count("capacity_iter_per_s"))
+            retained["capacity_iter_per_s"]=rows[loser].at("capacity_iter_per_s");
+        if(optional_uint(row,"explicit_batch") || optional_uint(rows[other],"explicit_batch"))
+            retained["explicit_batch"]="1";
+        removed[loser]=true;
+        at->second=winner;
+    }
+    size_t i=0;
+    rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const Fields&){return removed[i++];}),rows.end());
 }
 inline bool measured(const Fields &sample){return required(sample,"source")=="\"measured\"";}
 inline bool runtime_observation(const Fields &sample) {
@@ -919,13 +966,13 @@ struct Profile {
             auto& positions=(*index)[sample];
             for(auto i:positions) {
                 auto& old=stage1_ntt[i];
-                if(!stage1_supersedes(old,sample))continue;
+                if(separate_stage1_searches(old,sample) || !stage1_supersedes(old,sample))continue;
                 merge_stage1_history(old,sample,observation);
                 return;
             }
             positions.erase(std::remove_if(positions.begin(),positions.end(),[&](size_t i){
                 auto& old=stage1_ntt[i];
-                if(!stage1_supersedes(sample,old))return false;
+                if(separate_stage1_searches(old,sample) || !stage1_supersedes(sample,old))return false;
                 merge_stage1_history(sample,old,observation);
                 old.clear();
                 return true;
@@ -935,7 +982,8 @@ struct Profile {
             return;
         }
         const auto same=[&](const Fields& old) {
-            return !matrix_row_less(old,sample,ntt_row_order) && !matrix_row_less(sample,old,ntt_row_order);
+            return !separate_stage1_searches(old,sample) &&
+                   !matrix_row_less(old,sample,ntt_row_order) && !matrix_row_less(sample,old,ntt_row_order);
         };
         // Compare recorded requirements independently. Legacy rows with an unknown
         // dictionary footprint are only comparable to other such rows.
@@ -1156,7 +1204,7 @@ struct Profile {
         for(auto s:out.parallel){s["condition"]=std::to_string(remap.at(uint(s,"condition")));normalized.update_parallel(std::move(s),false);}
         normalized.revision=out.revision;return normalized;
     }
-    std::string serialize()const {
+    std::string serialize(bool stage1_winners=false)const {
         if(conditions.empty() && metadata.empty() && !cpu_stage2_tables.empty())return cpu_stage2_tables;
         std::ostringstream out;out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n[profile]\nformat = "<<(!pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
@@ -1199,13 +1247,18 @@ struct Profile {
         for(const auto &s:samples){auto row=compact_sample(s);groups[uint(s,"target_bits")].push_back(std::move(row));}
         for(auto &g:groups)emit("width."+std::to_string(g.first),std::move(g.second),false);
         auto ntt_rows=stage1_ntt;
-        compact_stage1_graphs(ntt_rows);
+        if(stage1_winners)keep_stage1_winners(ntt_rows);
+        else compact_stage1_graphs(ntt_rows);
         for(auto s:ntt){
             hydrate(s,conditions.at(uint(s,"condition")),true);validate_ntt_summary(s);
             s["ntt_type"]=quoted(stage2_ntt_type);ntt_rows.push_back(std::move(s));
         }
         if(!ntt_rows.empty())emit("ntt",std::move(ntt_rows),true);
-        if(!pm1_stage1.empty())emit("pm1.stage1",pm1_stage1,true);
+        if(!pm1_stage1.empty()) {
+            auto rows=pm1_stage1;
+            if(stage1_winners)keep_stage1_winners(rows);
+            emit("pm1.stage1",std::move(rows),true);
+        }
         if(!parallel.empty())emit("stage2_parallel",parallel,false);
         if(!cpu_stage2_tables.empty())out<<'\n'<<cpu_stage2_tables;
         return out.str();

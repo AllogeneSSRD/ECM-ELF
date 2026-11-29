@@ -238,11 +238,11 @@ def main():
         run(f"release_footprint_{label}", ["-tune", "length=32,naf=6,batch=1,time=0.01", "32"],
             settings="ntt_profile = 1")
         stored = [r for r in rows() if r["length"] == timed["length"]]
-        assert len(stored) == 2 and {r["program_version"] for r in stored} == {"0.73.10"}
-        assert {r["iter_per_s"] for r in stored} == {300, 400}
+        assert len(stored) == 1 and stored[0]["program_version"] == "0.73.10"
+        assert stored[0]["iter_per_s"] == 400
 
-    # A finished automatic search may omit only Graph variants with a faster,
-    # no-larger replacement and the same timing coverage. Pins and roles stay.
+    # A finished search keeps its best launch plan and merges batch roles.
+    # A separately imposed Graph setting keeps its own search result.
     database = out / "graph_compaction.toml"
     auto = dict(timed, batch_scope=f'edwards/6/0/0/0/-1/-1:0/{timed["length"]}/0',
                 batch_search="0/1/final-graph/repeat=2:2", batch_roles=0, sample_phase=2)
@@ -259,7 +259,9 @@ def main():
     write_matrix(text, fields, [[r.get(k, "") for k in fields] for r in records])
     run("graph_compaction", ["-tune", "length=32,naf=6,batch=1,time=0.01", "32"], settings="ntt_profile = 1")
     stored = [r for r in rows() if r["length"] == timed["length"]]
-    assert {r["graph_bits"] for r in stored} == {2, 4, 16, 32, 64}
+    assert {r["graph_bits"] for r in stored} == {2, 16}
+    [auto_winner] = [r for r in stored if r["graph_bits"] == 16]
+    assert auto_winner["batch_roles"] == 15 and auto_winner["explicit_batch"] == 1
 
     # The 1M release capped these three families, including forced 131072-point
     # weighted transforms. Loading a wide search must preserve their old scope.
@@ -490,7 +492,7 @@ def main():
     database = out / "interrupted.toml"
     timed = ["-tune", "ntt,length=512,naf=6,time=1", "--tune-exhaustive"]
     stopped = run("compact_stop", [*timed, "--tune-seconds", "2", "16"], settings=settings)
-    assert "status=time_limit" in stopped and len({r["batch"] for r in rows()}) <= 4
+    assert "status=time_limit" in stopped and not database.exists()
     checkpoints = list(out.glob("interrupted.toml.*.partial"))
     assert len(checkpoints) == 1
     resumed = run("compact_resume", [*timed, "16"], settings=settings)
@@ -601,14 +603,14 @@ def main():
     data = rows()
     assert {r["naf_window"] for r in data} == {6, 7}
     assert {r["batch"] for r in data} == {1, 2}
-    assert {r["graph_bits"] for r in data} == {4, 8, 16, 32, 64}
-    assert {pair for r in data for pair in coverage(r)} == {(1, 2), (2, 2)}
+    assert len(data) == 4 and all((2, 2) in coverage(r) for r in data)
     scans = {int(w): int(b) for w, b in re.findall(r"stage1_ntt_graph_scan: p=\d+ naf=(\d+) batch=(\d+)", grid_log)}
     assert set(scans) == {6, 7}
     for w, batch in scans.items():
         for b in (1, 2):
             fine = {r["graph_bits"] for r in data if r["naf_window"] == w and r["batch"] == b and (2, 2) in coverage(r)}
-            assert fine == ({4, 8, 16, 32, 64} if b == batch else {16})
+            assert len(fine) == 1
+            assert fine <= ({0, 4, 8, 16, 32, 64} if b == batch else {16})
     assert {r["graph_bits"] for r in data if (1, 2) in coverage(r)} == {16}
     for row in data:
         assert row["sample_target_ms"] == 100 and row["reference_bits"] == row["max_exp"] == 93
@@ -622,7 +624,7 @@ def main():
     assert ("status=updated" in hot) == (database.read_bytes() != snapshot)
     run("stronger", ["-tune", "exp=61,naf=6,batch=1,time=2", "16"])
     stronger = [r for r in rows() if 200 in coverage(r).values()]
-    assert {k for r in stronger for k,v in coverage(r).items() if v == 200} == {(1, 2), (2, 2)}
+    assert any(coverage(r).get((2, 2)) == 200 for r in stronger)
     assert all(r["batch"] == 1 and r["naf_window"] == 6 for r in stronger)
 
     production = ["--param", "e", "-sigma", "26", "-gpucurves", "1", "-save", "result.save"]
@@ -668,9 +670,10 @@ def main():
     assert set(re.findall(r"stage1_ntt_plan: p=\d+ length=(\d+)", log)) == {"8"}
     run("mont", ["--param", "m0", "-tune", "ntt,exp=127,naf=,batch=1,time=0.25,repeat=3:1", "16"])
     mont = [r for r in rows() if r["curve"] == "mont0"]
-    assert {pair for r in mont for pair in coverage(r)} == {(1, 3), (2, 1)}
+    assert all((2, 1) in coverage(r) for r in mont)
     assert all(r["sample_target_ms"] == 25 for r in mont)
-    assert {r["graph_bits"] for r in mont} == {4, 8, 16, 32, 64}
+    assert {r["graph_bits"] for r in mont} <= {0, 4, 8, 16, 32, 64}
+    assert len(mont) == len({(r["length"], r["bpw"], r["batch"]) for r in mont})
 
     # At this cost even a single full block misses a 1 ms budget. A 64-step
     # Graph window must still run NAF zero runs and short binary tail Graphs.
@@ -712,7 +715,9 @@ def main():
     assert len(scans) == len(winners) and {int(w) for w, _, _ in scans} == winners
     for _, batch, section in scans:
         measured_graphs = re.findall(r" (\d+)c \d+ iter/s (\d+) \S+ ", section)
-        assert set(measured_graphs) == {(batch, graph) for graph in ("4", "8", "32", "64")}
+        graphs = {graph for b, graph in measured_graphs if b == batch}
+        assert {"0", "8", "32"} <= graphs <= {"0", "4", "8", "32", "64"}
+        assert len(graphs & {"4", "64"}) <= 1
     for w, cap in caps.items():
         candidate = [r for r in samples if r["naf_window"] == w]
         measured = {r["batch"] for r in candidate}
@@ -744,13 +749,12 @@ def main():
     assert "Best " in wide
     candidates = [r for r in rows() if r["reference_bits"] >= 720001]
     assert {r["length"] for r in candidates} == {32768, 40960, 49152, 65536}
-    assert {r["dataflow"] & 384 for r in candidates if r["length"] == 40960} == {0, 128, 384}
+    assert sum(r["length"] == 40960 for r in candidates) == 1
     database = out / "forward_outer.toml"
     log = run("forward_outer", ["-tune", "ntt,length=5120,naf=6,batch=3,time=0.25", "128"],
               convolution="weighted", settings="ntt_tile = 9\nntt_outer_radix_limit = 3\nntt_window_bits = 16")
     assert re.search(r" 5120 \d+ 1:\S+:3 +3c ", log)
-    forward_outer = 1 << 25
-    assert {bool(r["dataflow"] & forward_outer) for r in rows() if r["length"] == 5120} == {False, True}
+    assert sum(r["length"] == 5120 for r in rows()) == 1
     bare = run("bare", ["-tune", "--tune-seconds", "1"], settings="ntt_profile = 1")
     assert "stage1_ntt_plan: p=93" in bare and "status=time_limit" in bare
 

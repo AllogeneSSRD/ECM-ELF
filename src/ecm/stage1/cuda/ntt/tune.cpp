@@ -194,9 +194,6 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
             for (auto& row : rows) merged.update_stage1_ntt(std::move(row));
             rows = compact_batch_rows(std::move(merged.stage1_ntt),forced_search,selected_batch);
         }
-        // A shorter interrupted run must not evict a completed search.
-        if (partial && std::any_of(db.stage1_ntt.begin(),db.stage1_ntt.end(),
-                [&](const Fields& r) { return belongs(r) && r.count("batch_search"); })) return;
         // An unselected batch normally stays out of a compact search. Keep
         // measuring published decisions, and retain new memory/rate tradeoffs.
         const auto less=[](const Fields& a,const Fields& b) {
@@ -223,10 +220,10 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
         }),db.stage1_ntt.end());
         for (auto& old : db.stage1_ntt)
             if (belongs(old))
-                for (const char* key : {"batch_scope","batch_search","batch_roles"}) old.erase(key);
+                for (const char* key : {"batch_scope","batch_search","batch_roles","capacity_iter_per_s"}) old.erase(key);
     }
     for (auto& row : rows) db.update_stage1_ntt(std::move(row),observation);
-    ecm_io::write_atomic(path, db.serialize());
+    ecm_io::write_atomic(path, db.serialize(!partial && !observation));
 }
 
 struct Cancelled : std::runtime_error { Cancelled() : std::runtime_error("Stage1 NTT tune stopped") {} };
@@ -868,17 +865,30 @@ std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::stri
     // Keep the requested target available to production alongside the
     // standard cached roles, even when fresh anchor rates differ from history.
     if (selected_batch) roles.try_emplace(selected_batch,0);
+    for (const auto& row : rows)
+        if (pt::optional_uint(row,"explicit_batch")) roles.try_emplace(unsigned(uint(row,"batch")),0);
+    const auto capacity=winners.rbegin()->first;
+    double capacity_rate=0;
+    for (const auto& row:rows) {
+        if (uint(row,"batch")!=capacity) continue;
+        if (row.count("capacity_iter_per_s"))
+            capacity_rate=std::max(capacity_rate,ecm_stage2::tune::real(row,"capacity_iter_per_s"));
+        else if (sample_phase(row)==SamplePhase::Coarse)
+            capacity_rate=std::max(capacity_rate,ecm_stage2::tune::real(row,"iter_per_s"));
+    }
     std::vector<Fields> retained;
     for (size_t i=0; i<rows.size(); ++i) {
         auto& row=rows[i];
         const auto b=unsigned(uint(row,"batch"));
         if (!roles.count(b)) {
-            for (const char* key : {"batch_scope","batch_search","batch_roles"}) row.erase(key);
+            for (const char* key : {"batch_scope","batch_search","batch_roles","capacity_iter_per_s"}) row.erase(key);
             retained.push_back(std::move(row));
             continue;
         }
         if (!search.empty()) row["batch_search"]=pt::quoted(search);
         row["batch_roles"]=std::to_string(winners.at(b)==i ? roles.at(b) : 0);
+        if (capacity_rate && b==capacity && winners.at(b)==i)
+            row["capacity_iter_per_s"]=pt::numeric(capacity_rate);
         retained.push_back(std::move(row));
     }
     return retained;
@@ -1011,6 +1021,7 @@ public:
                 if (!scope.empty()) {
                     fresh["batch_scope"] = at->at("batch_scope");
                     fresh["batch_search"] = at->at("batch_search");
+                    if (at->count("capacity_iter_per_s")) fresh["capacity_iter_per_s"]=at->at("capacity_iter_per_s");
                 }
                 pt::validate_stage1_ntt(fresh);
                 db.update_stage1_ntt(std::move(fresh));
@@ -1022,7 +1033,7 @@ public:
                     db.stage1_ntt.insert(db.stage1_ntt.end(),retained.begin(),retained.end());
                     history_ = std::move(retained);
                 }
-                ecm_io::write_atomic(path,db.serialize());
+                ecm_io::write_atomic(path,db.serialize(true));
                 if (newer || test.rate > previous) best = test;
                 status = newer || test.rate > previous ? "updated" : "retained";
                 accent = EcmLogAccent::Improved;
@@ -1087,18 +1098,7 @@ public:
             } catch (const BudgetError&) {}
         }
     }
-    void flush(bool explicit_batch = false) {
-        if (explicit_batch) {
-            for (auto i : hits_) {
-                if (pt::optional_uint(history_[i],"explicit_batch")) continue;
-                auto row = history_[i];
-                row.erase("batch_scope");
-                row.erase("batch_search");
-                row.erase("batch_roles");
-                pending_.push_back(std::move(row));
-            }
-        }
-        if (explicit_batch) for (auto& row : pending_) row["explicit_batch"]="1";
+    void flush() {
         persist(request_.options.execution.ntt.tune_file, device_, pending_);
         pending_.clear();
     }
@@ -1107,6 +1107,7 @@ public:
         Score coarse;
         using ecm_stage2::tune::uint;
         std::map<BatchRole,Score> selected;
+        double capacity_rate=0;
         std::set<size_t> matches;
         for (size_t i=0; i<history_.size(); ++i) {
             const auto& row = history_[i];
@@ -1127,14 +1128,18 @@ public:
                     (batch > coarse.batch || (batch == coarse.batch && decoded->rate > coarse.rate)))
                     coarse = {batch,plan,decoded->rate};
                 for (auto role : {Single, Capacity, Fastest, Economical})
-                    if ((pt::optional_uint(row,"batch_roles",0) & role) && decoded->rate > selected[role].rate)
+                    if ((pt::optional_uint(row,"batch_roles",0) & role) && decoded->rate > selected[role].rate) {
                         selected[role] = {batch,plan,decoded->rate};
+                        if (role==Capacity && row.count("capacity_iter_per_s"))
+                            capacity_rate=ecm_stage2::tune::real(row,"capacity_iter_per_s");
+                    }
             } catch (const BudgetError&) { return false; }
             matches.insert(i);
         }
         if (!selected.count(Capacity) || !selected.count(Fastest) || !selected.count(Economical)) return false;
-        if (!coarse.rate) return false;
-        endpoint = coarse;
+        endpoint=selected.at(Capacity);
+        if (capacity_rate>0) endpoint.rate=capacity_rate;
+        else if (coarse.batch==endpoint.batch) endpoint=coarse;
         result = std::move(selected);
         hits_ = std::move(matches);
         return true;
@@ -1147,17 +1152,21 @@ public:
         if (rows.empty()) return;
         for (auto& row : rows) {
             row["batch_scope"]=pt::quoted(scope);
+            if (grid_.batch_explicit) row["explicit_batch"]="1";
             row.erase("batch_search");
             row.erase("batch_roles");
         }
-        if (!complete && !checkpoint_.empty()) persist(checkpoint_,device_,rows);
-        if (grid_.force && complete)
+        if (!complete) {
+            if (!checkpoint_.empty()) persist(checkpoint_,device_,std::move(rows),{},true);
+            return;
+        }
+        if (grid_.force)
             persist(request_.options.execution.ntt.tune_file,device_,std::move(rows),scope,false,false,search,&request_,selected_batch);
         else {
-            auto retained = compact_batch_rows(std::move(rows),complete ? search : std::string{},selected_batch);
-            persist(request_.options.execution.ntt.tune_file,device_,std::move(retained),scope,!complete);
+            auto retained = compact_batch_rows(std::move(rows),search,selected_batch);
+            persist(request_.options.execution.ntt.tune_file,device_,std::move(retained),scope);
         }
-        if (complete) finish_checkpoint();
+        finish_checkpoint();
     }
     Score sample(const Stage1NttOptions& options, unsigned batch, SamplePhase phase,
                  Fields* remeasurement = nullptr, unsigned saved_target = 0, bool fresh = false) {
@@ -1260,6 +1269,7 @@ public:
 struct Family {
     Stage1NttOptions options;
     unsigned cap;
+    unsigned coarse_peak_batch = 0;
     Score single, peak;
     std::map<unsigned, Score> best;
     void keep(const Score& score) {
@@ -1270,29 +1280,33 @@ struct Family {
     }
 };
 
-void refine_batch(TuneMatrix& matrix, Family& f, unsigned batch, std::map<unsigned,Score>& finals) {
+void refine_batch(TuneMatrix& matrix, Family& f, unsigned batch, std::map<unsigned,Score>& finals, bool explore) {
     if (f.best.count(batch)) return;
     auto best = matrix.sample(f.options,batch,SamplePhase::Fine);
     if (!best.rate) return;
     const auto base = best.plan;
     std::vector<Stage1NttOptions> trials;
     const auto& o = f.options;
-    if (auto previous=matrix.previous_plan(o,batch,base)) {
-        previous->mixed_layout = o.mixed_layout;
-        previous->window = o.window;
-        trials.push_back(*previous);
+    if (explore) {
+        if (auto previous=matrix.previous_plan(o,batch,base)) {
+            previous->mixed_layout = o.mixed_layout;
+            previous->window = o.window;
+            trials.push_back(*previous);
+        }
     }
-    if (!o.profile && !o.tile && base.tile >= 5) {
+    if (explore && !o.profile && !o.tile && base.tile >= 5) {
         auto alt=o; alt.tile=base.tile-2; trials.push_back(alt);
         if (batch==1 && base.weighted && base.length==16384 && base.tile==12 && !o.outer_max) {
             alt.outer_max=2;
             trials.push_back(alt);
         }
     }
-    if (!o.profile && !o.outer_max && tile_log(base.length)>base.tile) {
+    if (explore && !o.profile && !o.outer_max && tile_log(base.length)>base.tile) {
         auto alt=o; alt.outer_max=base.outer_max==2 ? 4 : 2; trials.push_back(alt);
     }
     for (const auto& alt : trials) {
+        const auto pilot=matrix.sample(alt,batch,SamplePhase::Coarse);
+        if (pilot.rate < 0.90*best.rate) continue;
         auto score = matrix.sample(alt,batch,SamplePhase::Fine);
         if (score.rate>best.rate) best = score;
     }
@@ -1349,7 +1363,6 @@ struct WindowSearch {
                     return item.second.rate >= near_peak*best->second.rate;
                 })->second;
             }
-            return;
         }
         scope << curve_name(request) << '/' << w
               << '/' << options.profile << '/' << options.tile << '/' << options.outer_max
@@ -1365,8 +1378,13 @@ struct WindowSearch {
                 scope << '/' << base.bpw << '/' << base.dataflow;
             } catch (const BudgetError&) { scope << "/unavailable/" << p; }
         }
-        for (const auto& f : families)
+        for (const auto& f : families) {
+            // Completed searches at different admission limits remain usable
+            // when a worker returns to an earlier memory budget.
+            scope << ":cap=" << f.cap;
             search << ':' << f.options.weighted() << '/' << f.options.length << '/' << int(f.options.mixed_layout) << '/' << f.cap;
+        }
+        if (grid.batch_explicit) scope << ":explicit";
         matrix.open_checkpoint(scope.str(),search.str());
         cached_fine = matrix.restore_batches(scope.str(),search.str(),cached,capacity);
         if (cached_fine) old95 = cached.at(Economical);
@@ -1423,6 +1441,7 @@ struct WindowSearch {
             std::set<unsigned> batches{grid.batch.first,f.peak.batch,f.cap};
             for (unsigned b=grid.batch.first; b<=f.cap; b=exhaustive ? b+1 : 2*b) batches.insert(b);
             for (auto batch : batches) rounds[batch].push_back(&f);
+            f.coarse_peak_batch=f.peak.batch;
             f.best.clear();
             f.peak = {};
             f.single = {};
@@ -1432,7 +1451,10 @@ struct WindowSearch {
         bool reverse = false;
         for (auto& [batch, contenders] : rounds) {
             if (reverse) std::reverse(contenders.begin(),contenders.end());
-            for (auto* f : contenders) refine_batch(matrix,*f,batch,finals);
+            for (auto* f : contenders) {
+                const bool explore=exhaustive || batch==grid.batch.first || batch==f->coarse_peak_batch || batch==f->cap;
+                refine_batch(matrix,*f,batch,finals,explore);
+            }
             reverse = !reverse;
         }
         if (!exhaustive) {
@@ -1440,7 +1462,7 @@ struct WindowSearch {
                 if (f.best.empty() || !f.peak.batch) continue;
                 const unsigned center=f.peak.batch;
                 for (unsigned b : {center-1,center+1})
-                    if (b>=grid.batch.first && b<=f.cap) refine_batch(matrix,f,b,finals);
+                    if (b>=grid.batch.first && b<=f.cap) refine_batch(matrix,f,b,finals,false);
             }
         }
         if (finals.empty()) return false;
@@ -1479,12 +1501,15 @@ struct WindowSearch {
                            p,w,winner.batch,winner.plan.length);
             matrix.header_pending = true;
             const int measured_window = int(winner.plan.window);
-            for (int steps : {4, 8, 16, 32, 64}) {
-                if (steps == measured_window) continue;
+            const auto compare_graph=[&](int steps) {
+                if (steps == measured_window) return;
                 options.window = steps;
                 const auto score = matrix.sample(options,winner.batch,SamplePhase::Fine);
                 if (score.rate > winner.rate) winner = score;
-            }
+            };
+            for (const int steps:{0,8,32}) compare_graph(steps);
+            if (winner.plan.window==8) compare_graph(4);
+            if (winner.plan.window==32) compare_graph(64);
         }
         return true;
     }
@@ -1577,11 +1602,8 @@ struct WindowSearch {
     }
 
     void save(bool complete, bool refined) {
-        if (grid.batch_explicit) matrix.flush(true);
-        else {
-            const auto id = search.str() + (reached_caps ? "" : "/recheck") + (refined ? "" : "/screen");
-            matrix.save_batches(scope.str(),id,complete,found.empty() ? 0 : found.at(Economical).batch);
-        }
+        const auto id = search.str() + (reached_caps ? "" : "/recheck") + (refined ? "" : "/screen");
+        matrix.save_batches(scope.str(),id,complete,found.empty() ? 0 : found.at(Economical).batch);
     }
 };
 
@@ -1860,6 +1882,18 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
         Round last_round=Round::Graph;
         std::map<unsigned,Score> fine_scores;
         std::map<unsigned,Stage1NttOptions> cached_fine;
+        std::ostringstream search;
+        const bool fixed_layout=base.profile || base.tile || base.outer_max || base.window>=0 ||
+                                base.warp_tail>=0 || base.bpw || !base.tight_weighted_bound;
+        search << (fixed_layout ? "pm1-fixed/1/" : "pm1-layout-1/") << base.profile << '/' << base.tile << '/' << base.outer_max << '/'
+               << base.window << '/' << base.warp_tail << '/' << base.bpw << '/' << base.tight_weighted_bound;
+        const auto scope=search.str();
+        const auto enough=[&](const Fields& row,unsigned phase,unsigned repeats) {
+            const auto coverage=pt::group_coverage(row);
+            return std::any_of(coverage.begin(),coverage.end(),[&](const auto& tested) {
+                return tested.first.first==phase && tested.first.second>=repeats && tested.second>=grid.group_ms;
+            });
+        };
         const auto sample=[&](unsigned batch,const Stage1NttOptions& candidate,Round round) -> Score {
             if (ecm_stage1_stop_requested() || (deadline && now_s()>=deadline)) throw TimeLimit{};
             const unsigned phase=(round==Round::Graph || round==Round::Coarse) ? 1 : 2;
@@ -1870,10 +1904,7 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
                 if (uint(row,"condition")!=id || uint(row,"batch")!=batch ||
                     uint(row,"max_exp")!=expected.max_exp || uint(row,"ntt_memory_bytes")!=batch*lane.owned_bytes ||
                     uint(row,"peak_bytes")>device.budget || !same_dispatch(row,expected)) continue;
-                const auto coverage=pt::group_coverage(row);
-                if (std::none_of(coverage.begin(),coverage.end(),[&](const auto& tested) {
-                    return tested.first.first==phase && tested.first.second>=repeats && tested.second>=grid.group_ms;
-                })) continue;
+                if (!enough(row,phase,repeats)) continue;
                 ++reused_count;
                 if (round==Round::Fine) cached_fine.emplace(batch,candidate);
                 return {batch,expected,real(row,"iter_per_s")};
@@ -1888,6 +1919,7 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
                 last_round=round;
             }
             auto m=measure_pm1(device,p,candidate,batch,repeats,grid.group_ms,bits);
+            if (round==Round::Fine) cached_fine.erase(batch);
             ++measured_count;
             print_measurement(m,grid.group_ms,task.execution.ntt_diagnostics,"");
             const double rate=m.throughput()*m.steps;
@@ -1900,24 +1932,14 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
             row["sample_target_ms"]=std::to_string(grid.group_ms);
             row["timed_steps"]=std::to_string(m.steps);
             row["median_ms"]=pt::numeric(m.time());
-            const auto& local=db.update_pm1(std::move(row));
-            if (!base.tune_file.empty()) {
-                const auto parent=std::filesystem::u8path(base.tune_file).parent_path();
-                if (!parent.empty()) std::filesystem::create_directories(parent);
-                ecm_io::FileLock lock(base.tune_file);
-                auto latest=load(base.tune_file);
-                auto snapshot=local;
-                snapshot["condition"]=std::to_string(latest.condition(identity));
-                double previous=0;
-                const auto& saved=latest.update_pm1(std::move(snapshot),&previous);
-                ecm_io::write_atomic(base.tune_file,latest.serialize());
-                if (previous>0 && (round==Round::Recheck || (grid.force && phase==2))) {
-                    const bool accepted=rate==real(saved,"iter_per_s") && uint(saved,"peak_bytes")==std::max(m.owned,m.observed);
-                    const char* status=accepted ? (rate>previous ? "updated" : "retained") : "kept";
-                    ecm_log_accent(accepted ? EcmLogAccent::Improved : EcmLogAccent::Retained,
-                                   "pm1_stage1_recheck: length=%u batch=%u %.9g vs %.9g (old)  %s, status=%s\n",
-                                   plan.length,batch,rate,previous,throughput_change(rate,previous).c_str(),status);
-                }
+            double previous=0;
+            const auto& local=db.update_pm1(std::move(row),&previous);
+            if (previous>0 && round==Round::Recheck) {
+                const bool accepted=rate==real(local,"iter_per_s") && uint(local,"peak_bytes")==std::max(m.owned,m.observed);
+                const char* status=accepted ? (rate>previous ? "updated" : "retained") : "kept";
+                ecm_log_accent(accepted ? EcmLogAccent::Improved : EcmLogAccent::Retained,
+                               "pm1_stage1_recheck: length=%u batch=%u %.9g vs %.9g (old)  %s, status=%s\n",
+                               plan.length,batch,rate,previous,throughput_change(rate,previous).c_str(),status);
             }
             return {batch,m.plan,round==Round::Fine ? real(local,"iter_per_s") : rate};
         };
@@ -1930,7 +1952,40 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
             }
         };
         const auto probe_batch=*anchors.begin();
-        if (base.window<0 && !base.profile) {
+        const bool auto_graph=base.window<0;
+        const bool rescan_graph=auto_graph && plan.length>=pm1_grouped_graph_min_length;
+        const bool scan_tile=!base.profile && ((!base.tile && plan.tile>=5) ||
+                             (!base.outer_max && tile_log(plan.length)>plan.tile));
+        for (const auto& row:db.pm1_stage1) {
+            const auto batch=unsigned(uint(row,"batch"));
+            if (uint(row,"condition")!=id || uint(row,"length")!=plan.length ||
+                batch<probe_batch || batch>cap || uint(row,"graph_bits")>pm1_max_graph_bits ||
+                !row.count("batch_scope") || pt::text(row,"batch_scope")!=scope ||
+                !enough(row,2,grid.fine_repeats)) continue;
+            const auto cached=decode(row,shape->value().shape,p,batch,base);
+            if (!cached) continue;
+            fits([&] {
+                Plan actual;
+                const auto lane=pm1_probe_lane(device.index,p,cached->options,actual,{});
+                if (!same_dispatch(row,actual) || uint(row,"ntt_memory_bytes")!=batch*lane.owned_bytes ||
+                    cached->rate<=rates[batch].rate) return;
+                rates[batch]={cached->rate,grid.fine_repeats};
+                fine_scores.insert_or_assign(batch,Score{batch,actual,cached->rate});
+                cached_fine.insert_or_assign(batch,cached->options);
+            });
+        }
+        const bool restored=std::all_of(anchors.begin(),anchors.end(),[&](unsigned batch) {
+            return fine_scores.count(batch)!=0;
+        });
+        if (restored) {
+            options=cached_fine.at(probe_batch);
+            reused_count=unsigned(fine_scores.size());
+        } else {
+            rates.clear();
+            fine_scores.clear();
+            cached_fine.clear();
+        }
+        if (!restored && auto_graph) {
             double best_rate=0;
             for (const int window:{0,1,2,int(pm1_max_graph_bits)}) {
                 auto candidate=options;
@@ -1943,28 +1998,33 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
             if (!best_rate) continue;
         }
         ecm_log_accent(EcmLogAccent::Report,"pm1_stage1_graph: length=%u batch=%u graph_bits=%d mode=%s\n",
-                       plan.length,probe_batch,options.window,base.window<0 && !base.profile ? "tuned" : "fixed");
-        const auto scan=[&](unsigned batch) {
+                       plan.length,probe_batch,options.window,restored ? "cached" : auto_graph ? "tuned" : "fixed");
+        const auto scan=[&](unsigned batch,bool explore_layout) {
             if (!fits([&] {
                 auto best=options;
-                double rate=sample(batch,best,Round::Coarse).rate;
+                if (const auto prior=fine_scores.find(batch);prior!=fine_scores.end())
+                    best=fixed_plan(options,prior->second.plan);
+                double rate=explore_layout ? sample(batch,best,Round::Coarse).rate : 0;
                 auto compare=[&](Stage1NttOptions other) {
                     const auto measured=sample(batch,other,Round::Coarse).rate;
                     if (measured>rate) { rate=measured; best=other; }
                 };
-                if (!base.tile && !base.profile && plan.tile>=5) {
+                if (explore_layout && !base.tile && !base.profile && plan.tile>=5) {
                     auto alt=best;
                     const bool wide_cubic = plan.length>=pm1_wide_cubic_min_length &&
                         ecm_stage1::stage1_ntt_radix3(plan.length);
-                    alt.tile=wide_cubic ? 12 : plan.tile-2;
+                    alt.tile=best.tile && best.tile!=plan.tile ? plan.tile : wide_cubic ? 12 : plan.tile-2;
                     compare(alt);
                 }
-                if (!base.outer_max && !base.profile && tile_log(plan.length)>plan.tile) {
-                    auto alt=best; alt.outer_max=plan.outer_max==2 ? 4 : 2; compare(alt);
+                if (explore_layout && !base.outer_max && !base.profile && tile_log(plan.length)>(best.tile ? best.tile : plan.tile)) {
+                    auto alt=best;
+                    alt.outer_max=(best.outer_max ? best.outer_max : plan.outer_max)==2 ? 4 : 2;
+                    compare(alt);
                 }
-                if (ecm_stage1::stage1_ntt_radix5(plan.length)) {
+                if (explore_layout && !fine_scores.count(batch) && ecm_stage1::stage1_ntt_radix5(plan.length)) {
                     using Layout=Stage1NttOptions::MixedLayout;
                     for (const auto layout:{Layout::Twiddle,Layout::Pfa,Layout::Coalesced}) {
+                        if (layout==best.mixed_layout || (layout==Layout::Coalesced && best.mixed_layout==Layout::Automatic)) continue;
                         auto alt=best;
                         alt.mixed_layout=layout;
                         compare(alt);
@@ -1975,27 +2035,46 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
                         compare(alt);
                     }
                 }
+                if (explore_layout && batch!=probe_batch && rescan_graph) {
+                    for (const int graph:{0,1,2,int(pm1_max_graph_bits)}) {
+                        if (graph==best.window) continue;
+                        auto alt=best;
+                        alt.window=graph;
+                        compare(alt);
+                    }
+                }
                 const auto fine=sample(batch,best,Round::Fine);
-                rates[batch]={fine.rate,grid.fine_repeats};
-                fine_scores.emplace(batch,fine);
-            })) failed.insert(batch);
+                if (fine.rate>=rates[batch].rate) {
+                    rates[batch]={fine.rate,grid.fine_repeats};
+                    fine_scores.insert_or_assign(batch,fine);
+                }
+            }) && !fine_scores.count(batch)) failed.insert(batch);
         };
-        for (auto b:anchors) { scan(b); if (failed.count(b)) break; }
+        auto fastest=[&] { return std::max_element(fine_scores.begin(),fine_scores.end(),[](const auto& a,const auto& b) {
+            return a.second.rate<b.second.rate;
+        }); };
+        if (!restored) {
+            for (auto b:anchors) {
+                scan(b,b==probe_batch);
+                if (failed.count(b)) break;
+                if (b==probe_batch) options=fixed_plan(options,fine_scores.at(b).plan);
+            }
+            if ((scan_tile || rescan_graph) && !fine_scores.empty() && fastest()->first!=probe_batch)
+                scan(fastest()->first,true);
+        }
         if (rates.empty()) continue;
         const auto percent=grid.find_percent ? grid.find_percent : base.batch_target_percent;
         if (grid.find_percent) {
             unsigned high=recommended_batch(rates,percent), low=grid.batch.first;
             while (low<high) {
                 const unsigned mid=low+(high-low)/2;
-                if (!rates.count(mid) && !failed.count(mid)) scan(mid);
+                if (!rates.count(mid) && !failed.count(mid)) scan(mid,false);
                 if (!failed.count(mid) && recommended_batch(rates,percent)<=mid) high=mid;
                 else low=mid+1;
             }
         }
-        auto fastest=[&] { return std::max_element(fine_scores.begin(),fine_scores.end(),
-            [](const auto& a,const auto& b){return a.second.rate<b.second.rate;}); };
         auto best=fastest();
-        while (best!=fine_scores.end() && cached_fine.count(best->first)) {
+        while (restored && best!=fine_scores.end() && cached_fine.count(best->first)) {
             const unsigned batch=best->first;
             if (fits([&] {
                 const auto check=sample(batch,cached_fine.at(batch),Round::Recheck);
@@ -2008,6 +2087,26 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
         }
         if (best==fine_scores.end()) continue;
         found=true;
+        if (!base.tune_file.empty()) {
+            const auto parent=std::filesystem::u8path(base.tune_file).parent_path();
+            if (!parent.empty()) std::filesystem::create_directories(parent);
+            ecm_io::FileLock lock(base.tune_file);
+            auto latest=load(base.tune_file);
+            const auto condition=std::to_string(latest.condition(identity));
+            for (const auto& [batch,score]:fine_scores) {
+                const auto winner=std::find_if(db.pm1_stage1.begin(),db.pm1_stage1.end(),[&](const Fields& row) {
+                    return uint(row,"condition")==id && uint(row,"batch")==batch &&
+                           uint(row,"b1")==b1 && uint(row,"reference_bits")==p && pt::tested_fine(row) &&
+                           real(row,"iter_per_s")==score.rate && same_dispatch(row,score.plan);
+                });
+                if (winner==db.pm1_stage1.end()) continue;
+                auto row=*winner;
+                row["condition"]=condition;
+                row["batch_scope"]=pt::quoted(scope);
+                latest.update_pm1(std::move(row));
+            }
+            ecm_io::write_atomic(base.tune_file,latest.serialize(true));
+        }
         const auto selected=recommended_batch(rates,percent);
         ecm_log_accent(EcmLogAccent::Report,
                        "pm1_stage1_length_done: p=%u length=%u phase=fine batch=%u graph=%u iter_per_s=%.9g\n",
@@ -2044,7 +2143,7 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
             const bool graph_compacted=pt::compact_stage1_graphs(profile.stage1_ntt);
             if (!profile.stage1_ntt.empty() && (graph_compacted || profile.stage1_compacted ||
                     pt::optional_uint(profile.metadata,"format")<pt::format))
-                ecm_io::write_atomic(path,profile.serialize());
+                ecm_io::write_atomic(path,profile.serialize(true));
         }
         const auto device = device_info(task.execution.device_index, task.execution.ntt.memory_mib);
         ecm_ts_fprintf(stdout,"ntt_shape = convolution:tile_layers:forward:inverse:pfa\n");

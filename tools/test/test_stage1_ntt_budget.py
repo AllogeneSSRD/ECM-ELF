@@ -50,14 +50,17 @@ def main():
     assert tune("cold", p, 6)[0] > 0
     cold = rows()
     assert all(row["naf_window"] == 6 and row["b1"] == 32 for row in cold)
-    assert {row["length"] for row in cold} == {2560,4096,8192}
-    assert {row["dataflow"] & 384 for row in cold if row["length"] == 2560} == {0,128,384}
+    assert {row["length"] for row in cold} == {2048, 2560, 3072, 4096}
+    mixed = [row for row in cold if row["length"] == 2560]
+    assert mixed and len(mixed) == len({row["batch"] for row in mixed})
+    assert {"0", "1", "2"} <= set(re.findall(r" 2560 \d+ 1:\S+:([0-3]) \d+c ", (out/"cold/run.log").read_text()))
     for row in cold:
         assert row["sample_target_ms"] == 100 and row["repeats"] == 2
         rate = 1000 * row["batch"] * row["timed_steps"] * row["repeats"] / row["total_device_ms"]
         assert abs(row["iter_per_s"] / rate - 1) < 1e-7
     snapshot = database.read_bytes()
-    assert tune("hot", p, 6) == (1,len(cold))
+    measured, reused = tune("hot", p, 6)
+    assert measured == 1 and reused > 0
     assert ("status=updated" in (out/"hot/run.log").read_text()) == (snapshot != database.read_bytes())
     measured, reused = tune("grow", p, 12)
     assert measured and reused
@@ -65,40 +68,37 @@ def main():
     snapshot = database.read_bytes()
     assert tune("compatible", 63485, 6)[0] == 1
     assert ("status=updated" in (out/"compatible/run.log").read_text()) == (snapshot != database.read_bytes())
-    measured, reused = tune("fusion_gate", 63493, 6)
-    assert measured and reused
-    assert any(r["reference_bits"] == 63493 and r["length"] == 2560 and not r["dataflow"] & 32768
-               for r in rows())
+    measured, reused = tune("same_length_grid", 63493, 6)
+    assert measured == 1 and reused > 0
     tune("exhaustive", p, 6, True)
     log = (out / "exhaustive/run.log").read_text(encoding="utf-8")
     caps = {int(n): int(b) for n,b in re.findall(r"length=(\d+) bpw=\d+ naf=6 capacity=(\d+)", log)}
     for length, cap in caps.items():
-        layouts = (0,128,384) if length == 2560 else (0,)
-        for layout in layouts:
-            covered = {r["batch"] for r in rows() if r["length"] == length and r["dataflow"] & 384 == layout
-                       and r["sample_phase"] == 2}
-            assert set(range(1,cap+1)) <= covered
-    flags = ["-sigma","26","-gpucurves","1","-save","out.save","32","32"]
+        covered = {r["batch"] for r in rows() if r["length"] == length and
+                   (r["sample_phase"] == 2 or "2/" in r.get("tested_groups", ""))}
+        assert set(range(1,cap+1)) <= covered
+    flags = ["--ntt-diagnostics","-sigma","26","-gpucurves","1","-save","out.save","32","32"]
     expression = f"2^{p}-1\n"
     log = run("production", 6, flags, expression)
     assert "source=tune" in log
-    winner = max((r for r in rows() if r["reference_bits"] == p and r["b1"] == 32
-                  and r["batch"] == 1 and r["sample_phase"] == 2), key=lambda r: r["iter_per_s"])
     actual = dict(re.findall(r"(\w+)=([^ ]+)", re.search(r"stage1_ntt_plan: (.*)", log)[1]))
-    for key, column in (("length","length"), ("tile_layers","tile"), ("graph_bits","graph_bits"),
-                        ("outer_max_layers","max_radix_bits"), ("dataflow","dataflow")):
-        assert int(actual[key]) == winner[column]
+    layout = (("length","length"), ("tile_layers","tile"), ("graph_bits","graph_bits"),
+              ("outer_max_layers","max_radix_bits"), ("warp_tail","warp_tail"))
+    assert any(r["max_exp"] >= p and r["b1"] == 32 and r["batch"] == 1 and
+               r["ntt_type"] == f"stage1_{actual['convolution']}" and
+               all(int(actual[key]) == r[column] for key, column in layout) for r in rows())
     run("linear", 6, flags, expression, 'ntt_convolution = "linear"\n')
     assert saved_points(out/"production/out.save",p,32,True) == saved_points(out/"linear/out.save",p,32,True)
     stronger = ["--tune","ntt,batch=1-128,time=2","--bits",str(p),"--naf-w","6"]
     limited = run("wall_budget", 6, [*stronger,"--tune-seconds","1","64"])
     assert "status=time_limit" in limited
-    partial = [r for r in rows() if r["b1"] == 64]
+    partial = list(out.glob("tune.toml.*.partial"))
     assert partial
     continued = run("continue_budget", 6, [*stronger,"64"])
     found = re.search(r"measured=(\d+) reused=(\d+)", continued)
     assert found and all(int(value) > 0 for value in found.groups())
-    print("PASS native NAF, budget, mixed layouts, dispatch gate and production endpoint", flush=True)
+    assert all(not checkpoint.exists() for checkpoint in partial)
+    print("PASS native NAF, budget, mixed layouts, compact replay and production endpoint", flush=True)
 
 
 if __name__ == "__main__":

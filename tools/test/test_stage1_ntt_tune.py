@@ -125,14 +125,17 @@ matrix = [
     assert saved_points(out / "mixed_default/out.save", p, b1) == saved_points(out / "seed_binary/out.save", p, b1)
     print("PASS radix-5, explicit tile fallback and reuse of a covered binary plan", flush=True)
 
-    # This matrix checks mixed-layout coverage at the winning batch.
+    # Mixed-layout coverage comes from the search, with only winners on disk.
     # The preceding full matrix already verifies the default timing and reuse.
     log = run("full_mixed", ["--tune", f"ntt,exp={p},time=0.25"])
     lengths = [int(n) for n in re.findall(r"^(?:\[[^\n]*\] )?Best +(\d+) +\d+ +[01]:", log, re.M)]
     assert lengths == [4096, 2048, 2560, 3072], lengths
     columns, *values = tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"]
     mixed_rows = [dict(zip(columns,row)) for row in values if row[columns.index("length")] == 2560]
-    assert {row["dataflow"] & 384 for row in mixed_rows} == {0,128,384}
+    assert {"0", "1", "2"} <= set(re.findall(r" 2560 \d+ 1:\S+:([0-3]) \d+c ", log))
+    published = [row for row in mixed_rows if row.get("batch_search")]
+    assert published and len(published) == len({(row["batch_scope"], row["batch_search"], row["batch"])
+                                                for row in published})
     print("PASS full tune compares four capacity entries and all mixed layouts", flush=True)
 
     cubic = fixture.replace('param = "m0"', 'param = "e"') + 'edwards_naf_window_bits = 6\n'
