@@ -136,3 +136,26 @@ DIF 布局把频率的低位编码到线号。一个 CUDA 线程块处理一条�
 Nsight Systems 在 4070 Ti 上追踪每个配置的 128 个图内迭代。512K 把每迭代 27.25 次内核提交减至 21.25 次，`tile` 与 `pointwise_square` 由合计 175.4 µs 降至 `height_square` 的 73.5 µs。PFA9 用更小的高度提高块数，额外的外层变换使总提交数仍为 15.25 次。它的变换和平方内核合计由 213.4 µs 降至 174.5 µs。融合后的外层变换仍分别花 137.7 和 96.2 µs/iter。[Nsight 内核计时](../../data/experiments/pm1_height_fusion_0781/nsys-4070ti/kernel-times.json)
 
 双卡的 GMP 用例覆盖纯平方、平方乘 3、奇数进位段、指数上限、近模数余数和上一节的相关输入。2048 步余数与分离路径逐字节一致。还对拍了不使用 Graph、分配独立频谱缓冲并将末级折入进位的组合。逐层共享内存与 warp shuffle 原型也已测量，两种形状均选用更快的 radix-4 寄存器微块。[双卡 GMP 日志](../../data/experiments/pm1_height_fusion_0781/final-gpu0/gmp.log) · [4060 Laptop GMP 日志](../../data/experiments/pm1_height_fusion_0781/final-gpu1/gmp.log)
+
+## 精确整数探针的打包与外层融合
+
+联合打包共用各域的规范 digit 读取。前三层 DIF 蝶形在寄存器里执行，额外的一至三层通过共享内存重新分配线程，完成后直接写目标位置。512K 在高度维 8 层的配置下，将打包从三层扩到六层后，每个域的独立前向外部通道从两趟减为一趟。PFA9 的最佳配置使用三层打包。由于 PFA 索引会分散源 digit 的位置，只在位窗口跨过前两个 limb 时读取第三个 limb。[联合打包](../../tools/experiments/cuda/pm1_exact_ntt.cu)
+
+五层外部通道复用打包的线程重排。正向先走三层高位蝶形，再通过共享内存交换执行两层低位蝶形，逆向按相反顺序执行。以 M61 逆向核为例，原型的单线程五层路线使用 254 个寄存器。最终的协作式五层核使用 64 个寄存器，每块另用 16 KiB 动态共享内存，`cuobjdump` 未报告本地内存溢出。每列组占 32 列，较短的步幅使用四层或更小的通道。[正逆协作通道](../../tools/experiments/cuda/pm1_exact_ntt.cu) · [最终二进制资源计数](../../data/experiments/pm1_outer_pack_0781/final-build/resources.txt)
+
+用 `ECM_PM1_EXACT_PACK_LAYERS` 在联合打包时选三至六层，用 `ECM_PM1_EXACT_OUTER_MAX=5` 允许协作式五层通道。两个参数独立于高度维层数，探针会检查打包层数和高度层数是否重叠。
+
+最终对照使用同一稠密 M20000003、单路 Graph4 和二进制 `5de72dee5690`，CUDA 13.3.73、sm89，驱动 610.88。同一配置交替测四次，每次 2048 步平方乘 3。计时覆盖打包到规范进位，预热、构图和主机 IO 在计时外。活跃样本按 GPU 利用率至少 25% 筛选，500 ms 采样间隔，功耗和 SM 时钟中位数分别为 4070 Ti 的 92.4 W、2610 MHz（64 点）和 4060 Laptop 的 23.3 W、1500 MHz（161 点）。[4070 Ti 原始样本](../../data/experiments/pm1_outer_pack_0781/final-gpu0/measure.json) · [4060 Laptop 原始样本](../../data/experiments/pm1_outer_pack_0781/final-gpu1/measure.json)
+
+| GPU | 形状 | 三层打包、四层外部通道 µs/iter | 最优打包／外部层数 | 最优 µs/iter |
+|---|---|---:|---:|---:|
+| RTX 4070 Ti | 512K 三域 | 269.4 | 5／5 | 231.3 |
+| RTX 4070 Ti | PFA9 双域 | 249.1 | 3／5 | 236.2 |
+| RTX 4060 Laptop | 512K 三域 | 797.6 | 6／5 | 757.9 |
+| RTX 4060 Laptop | PFA9 双域 | 702.2 | 3／4 | 702.2 |
+
+PFA9 的源读取调整在独立 A/B 测试中将三层打包、四层外部通道配置的耗时从 257.4 降至 249.5 µs/iter（4070 Ti），从 723.7 降至 702.2 µs/iter（4060 Laptop）。512K 在原布局下的定长读取实测更快，因此采用定长读取。[读取范围对照](../../data/experiments/pm1_outer_pack_0781/narrow-gpu0/measure.json) · [4060 Laptop 读取范围对照](../../data/experiments/pm1_outer_pack_0781/narrow-gpu1/measure.json)
+
+4070 Ti 的 Nsight Systems 追踪统计 128 个图内迭代。512K 的外层核共计由 137.7 降至 93.9 µs/iter，打包由 17.5 增至 27.0 µs/iter，完整迭代的平均内核数从 21.25 变成 15.25。PFA9 的外层核由 94.0 降至 83.4 µs/iter，平均内核数从 15.25 变成 13.25。[Nsight 内核时间](../../data/experiments/pm1_outer_pack_0781/nsys-final-4070ti/kernel-times.json)
+
+双卡在高度 4 和 8、六层打包、最多五层外部通道下通过 GMP 对拍，覆盖低步幅分段、奇数进位段、指数上限、近模数和相关输入。最优配置与对照的 2048 步规范余数逐字节相同，纯平方也通过独立频谱缓冲和进位折叠组合的对拍。[4070 Ti 验证](../../data/experiments/pm1_outer_pack_0781/final-gpu0/) · [4060 Laptop 验证](../../data/experiments/pm1_outer_pack_0781/final-gpu1/)

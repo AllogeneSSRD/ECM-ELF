@@ -13,6 +13,8 @@ namespace {
 using namespace ecm_mersenne_ntt::stage1_layout;
 using U = unsigned long long;
 constexpr unsigned threads = 256;
+constexpr unsigned pack_threads = 128;
+constexpr unsigned pack_register_layers = 3;
 constexpr unsigned pfa9_length = 9 * 65536;
 constexpr unsigned triple_length = 524288;
 
@@ -201,7 +203,7 @@ __device__ unsigned weight_shift(Digit digit) {
     return digit.shift19;
 }
 
-template<bool Pending>
+template<bool Pending,bool Narrow>
 __device__ U extract(const uint32_t* state,const unsigned* headers,Shape s,Digit d) {
     const auto read = [&](unsigned i) -> U {
         if constexpr (Pending) return stage1_segment_word(state,headers,i,limb_mask(s,i));
@@ -211,7 +213,10 @@ __device__ U extract(const uint32_t* state,const unsigned* headers,Shape s,Digit
     U value = read(word);
     if (word+1 < s.words) value |= read(word+1) << 32;
     value >>= shift;
-    if (shift && word+2 < s.words) value |= read(word+2) << (64-shift);
+    // PFA9 reads scattered digits, so omit the third limb when the bit window
+    // fits in the first two. The 512K layout benefits from the regular loads.
+    const bool read_high = Narrow ? shift+d.width > 64 : shift!=0;
+    if (read_high && word+2 < s.words) value |= read(word+2) << (64-shift);
     return value & ((1ull << d.width)-1);
 }
 
@@ -258,7 +263,7 @@ __global__ void pack_outer(const uint32_t* state,const unsigned* headers,const D
     typename F::Pair values[arms];
     const auto read = [&](unsigned index) {
         const auto d = digits[digit_index<Planes>(plane,index,width)];
-        return F::rotate(F::from_digit(extract<Pending>(state,headers,s,d)),weight_shift<Bits>(d));
+        return F::rotate(F::from_digit(extract<Pending,Planes==9>(state,headers,s,d)),weight_shift<Bits>(d));
     };
 #pragma unroll
     for (unsigned arm = 0; arm < arms; ++arm) {
@@ -294,23 +299,18 @@ __device__ void store_pack(typename F::Pair (&values)[1u << Layers],
     for (unsigned arm = 0; arm < arms; ++arm) out[arm*stride] = values[arm];
 }
 
-template<unsigned Planes,bool Pending,unsigned Layers>
-__global__ void pack_joint(const uint32_t* state,const unsigned* headers,const Digit* digits,
-                           PackPlan plan,Shape s,unsigned log_length) {
-    constexpr unsigned arms = 1u << Layers;
-    const unsigned length = 1u << log_length, stride = length/arms;
-    const unsigned column = blockIdx.x*blockDim.x+threadIdx.x;
-    if (column >= stride) return;
-    const unsigned plane = blockIdx.y,width = 2*length;
-    F31::Pair a[arms];
-    F61::Pair b[arms];
-    F19::Pair c[arms];
+template<unsigned Planes,bool Pending,unsigned Arms>
+__device__ void read_joint_digits(const uint32_t* state,const unsigned* headers,const Digit* digits,
+                                  Shape s,unsigned log_length,unsigned plane,unsigned column,
+                                  F31::Pair (&a)[Arms],F61::Pair (&b)[Arms],F19::Pair (&c)[Arms]) {
+    const unsigned length = 1u << log_length, stride = length/Arms, width = 2*length;
 #pragma unroll
-    for (unsigned arm = 0; arm < arms; ++arm) {
+    for (unsigned arm = 0; arm < Arms; ++arm) {
         const unsigned j = 2*(column+arm*stride);
         const auto left = digits[digit_index<Planes>(plane,j,width)];
         const auto right = digits[digit_index<Planes>(plane,j+1,width)];
-        const U x = extract<Pending>(state,headers,s,left), y = extract<Pending>(state,headers,s,right);
+        const U x = extract<Pending,Planes==9>(state,headers,s,left);
+        const U y = extract<Pending,Planes==9>(state,headers,s,right);
         a[arm] = {F31::rotate(F31::from_digit(x),left.shift31),
                   F31::rotate(F31::from_digit(y),right.shift31)};
         b[arm] = {F61::rotate(x,left.shift61),F61::rotate(y,right.shift61)};
@@ -318,10 +318,84 @@ __global__ void pack_joint(const uint32_t* state,const unsigned* headers,const D
             c[arm] = {F19::rotate(F19::from_digit(x),left.shift19),
                       F19::rotate(F19::from_digit(y),right.shift19)};
     }
+}
+
+template<unsigned Planes,bool Pending,unsigned Layers>
+__global__ void pack_joint(const uint32_t* state,const unsigned* headers,const Digit* digits,
+                           PackPlan plan,Shape s,unsigned log_length) {
+    constexpr unsigned arms = 1u << Layers;
+    const unsigned stride = 1u << (log_length-Layers);
+    const unsigned column = blockIdx.x*blockDim.x+threadIdx.x;
+    if (column >= stride) return;
+    const unsigned plane = blockIdx.y;
+    F31::Pair a[arms];
+    F61::Pair b[arms];
+    F19::Pair c[arms];
+    read_joint_digits<Planes,Pending>(state,headers,digits,s,log_length,plane,column,a,b,c);
     store_pack<F31,Layers>(a,plan.m31,plan.roots31,log_length,plane,column);
     store_pack<F61,Layers>(b,plan.m61,plan.roots61,log_length,plane,column);
     if constexpr (Planes==1)
         store_pack<F19,Layers>(c,plan.m19,plan.roots19,log_length,plane,column);
+}
+
+template<class F>
+__device__ void store_outer_registers(typename F::Pair (&values)[1u << pack_register_layers],
+                                      typename F::Pair* local,const typename F::Pair* roots,
+                                      unsigned log_length,unsigned low,unsigned column) {
+    butterflies<F,false,pack_register_layers>(values,roots,log_length,low,column);
+#pragma unroll
+    for (unsigned arm = 0; arm < (1u << pack_register_layers); ++arm)
+        local[arm*pack_threads+threadIdx.x] = values[arm];
+}
+
+template<class F,unsigned Extra>
+__device__ void finish_outer_forward(const typename F::Pair* local,typename F::Pair* out,
+                                     const typename F::Pair* roots,unsigned log_length,unsigned low,unsigned base) {
+    constexpr unsigned arms = 1u << Extra, columns = pack_threads/arms;
+    constexpr unsigned register_arms = 1u << pack_register_layers;
+    const unsigned stride = 1u << low;
+    out += base;
+    for (unsigned i = threadIdx.x; i < register_arms*columns; i += pack_threads) {
+        const unsigned column = i & (columns-1), major = i/columns;
+        typename F::Pair values[arms];
+#pragma unroll
+        for (unsigned arm = 0; arm < arms; ++arm)
+            values[arm] = local[major*pack_threads+arm*columns+column];
+        butterflies<F,false,Extra>(values,roots,log_length,low,base+column);
+#pragma unroll
+        for (unsigned arm = 0; arm < arms; ++arm)
+            out[(major*arms+arm)*stride+column] = values[arm];
+    }
+}
+
+template<unsigned Planes,bool Pending,unsigned Extra>
+__global__ void pack_joint_cooperative(const uint32_t* state,const unsigned* headers,const Digit* digits,
+                                       PackPlan plan,Shape s,unsigned log_length) {
+    constexpr unsigned arms = 1u << pack_register_layers, columns = pack_threads >> Extra;
+    constexpr unsigned entries = arms*pack_threads;
+    extern __shared__ uint4 shared[];
+    auto* local61 = reinterpret_cast<F61::Pair*>(shared);
+    auto* local31 = reinterpret_cast<F31::Pair*>(local61+entries);
+    auto* local19 = reinterpret_cast<F19::Pair*>(local31+entries);
+    const unsigned first_low = log_length-pack_register_layers, low = first_low-Extra;
+    const unsigned stride = 1u << low;
+    const unsigned base = blockIdx.x*columns;
+    const unsigned column = base+(threadIdx.x & (columns-1))+(threadIdx.x/columns)*stride;
+    const unsigned plane = blockIdx.y;
+    F31::Pair a[arms];
+    F61::Pair b[arms];
+    F19::Pair c[arms];
+    read_joint_digits<Planes,Pending>(state,headers,digits,s,log_length,plane,column,a,b,c);
+    store_outer_registers<F31>(a,local31,plan.roots31,log_length,first_low,column);
+    store_outer_registers<F61>(b,local61,plan.roots61,log_length,first_low,column);
+    if constexpr (Planes==1) store_outer_registers<F19>(c,local19,plan.roots19,log_length,first_low,column);
+    __syncthreads();
+    // The first register butterflies are now independent rows. Complete the
+    // added levels in this CTA and write their final positions directly.
+    const unsigned offset = plane << log_length;
+    finish_outer_forward<F31,Extra>(local31,plan.m31+offset,plan.roots31,log_length,low,base);
+    finish_outer_forward<F61,Extra>(local61,plan.m61+offset,plan.roots61,log_length,low,base);
+    if constexpr (Planes==1) finish_outer_forward<F19,Extra>(local19,plan.m19+offset,plan.roots19,log_length,low,base);
 }
 
 template<unsigned Bits,bool Inverse,unsigned Layers>
@@ -340,6 +414,53 @@ __global__ void outer(typename Field<Bits>::Pair* data,const typename Field<Bits
     butterflies<F,Inverse,Layers>(values,roots,log_length,low,column);
 #pragma unroll
     for (unsigned arm = 0; arm < arms; ++arm) row[arm*stride] = values[arm];
+}
+
+constexpr unsigned outer_shared_layers = 2;
+constexpr unsigned outer_cooperative_layers = pack_register_layers+outer_shared_layers;
+constexpr unsigned outer_columns = pack_threads >> outer_shared_layers;
+
+template<unsigned Bits,bool Inverse>
+__global__ void outer_cooperative(typename Field<Bits>::Pair* data,const typename Field<Bits>::Pair* roots,
+                                  unsigned log_length,unsigned low) {
+    using F = Field<Bits>;
+    using Pair = typename F::Pair;
+    constexpr unsigned major_arms = 1u << pack_register_layers, minor_arms = 1u << outer_shared_layers;
+    extern __shared__ uint4 shared[];
+    auto* local = reinterpret_cast<Pair*>(shared);
+    const unsigned stride = 1u << low, stride_tiles = stride/outer_columns;
+    const unsigned row = blockIdx.x/stride_tiles;
+    const unsigned base = (blockIdx.x%stride_tiles)*outer_columns;
+    auto* values = data+(blockIdx.y << log_length)+(row << (low+outer_cooperative_layers));
+    const unsigned column = threadIdx.x & (outer_columns-1), minor = threadIdx.x/outer_columns;
+    const unsigned first = base+column+minor*stride, major_stride = minor_arms*stride;
+    if constexpr (Inverse) {
+        // Each thread first solves the low two levels for one major arm.
+        for (unsigned major = minor; major < major_arms; major += minor_arms) {
+            Pair v[minor_arms];
+#pragma unroll
+            for (unsigned arm = 0; arm < minor_arms; ++arm)
+                v[arm] = values[major*major_stride+arm*stride+base+column];
+            butterflies<F,true,outer_shared_layers>(v,roots,log_length,low,base+column);
+#pragma unroll
+            for (unsigned arm = 0; arm < minor_arms; ++arm)
+                local[major*pack_threads+arm*outer_columns+column] = v[arm];
+        }
+        __syncthreads();
+        Pair v[major_arms];
+#pragma unroll
+        for (unsigned arm = 0; arm < major_arms; ++arm) v[arm] = local[arm*pack_threads+threadIdx.x];
+        butterflies<F,true,pack_register_layers>(v,roots,log_length,low+outer_shared_layers,first);
+#pragma unroll
+        for (unsigned arm = 0; arm < major_arms; ++arm) values[arm*major_stride+first] = v[arm];
+    } else {
+        Pair v[major_arms];
+#pragma unroll
+        for (unsigned arm = 0; arm < major_arms; ++arm) v[arm] = values[arm*major_stride+first];
+        store_outer_registers<F>(v,local,roots,log_length,low+outer_shared_layers,first);
+        __syncthreads();
+        finish_outer_forward<F,outer_shared_layers>(local,values,roots,log_length,low,base);
+    }
 }
 
 template<class F,bool Inverse>
@@ -851,6 +972,8 @@ struct Options {
     unsigned tile = 8;
     unsigned height = 0;
     unsigned height_threads = threads;
+    unsigned pack_layers = 0;
+    unsigned outer_max = 4;
     bool pack = true;
     bool carry = true;
     bool terminal = false;
@@ -877,6 +1000,16 @@ struct Options {
             if (result.height_threads!=64 && result.height_threads!=128 && result.height_threads!=256)
                 throw std::invalid_argument("fused height requires 64, 128 or 256 threads");
         }
+        if (const auto* env = std::getenv("ECM_PM1_EXACT_PACK_LAYERS")) {
+            result.pack_layers = unsigned(std::stoi(env));
+            if (result.pack_layers && (result.pack_layers<3 || result.pack_layers>6))
+                throw std::invalid_argument("joint packing requires 3-6 layers, or 0 for the default");
+        }
+        if (const auto* env = std::getenv("ECM_PM1_EXACT_OUTER_MAX")) {
+            result.outer_max = unsigned(std::stoi(env));
+            if (result.outer_max!=4 && result.outer_max!=5)
+                throw std::invalid_argument("outer passes require at most 4 or 5 layers");
+        }
         if (const auto* env = std::getenv("ECM_PM1_EXACT_FUSION")) {
             const std::string_view mode(env);
             result.wide_pair = mode=="paired-wide";
@@ -894,6 +1027,8 @@ struct Options {
                 throw std::invalid_argument("fusion mode must be plain, carry, terminal, joint, joint-plain, joint-terminal, paired, paired-wide or paired-sparse");
             }
         }
+        if (result.pack_layers && (!result.joint || !result.pack))
+            throw std::invalid_argument("packing layer selection requires fused joint packing");
         return result;
     }
 };
@@ -942,18 +1077,27 @@ class Lane {
         const std::array passes{outer<Bits,Inverse,1>,outer<Bits,Inverse,2>,
                                 outer<Bits,Inverse,3>,outer<Bits,Inverse,4>};
         const auto launch = [&](unsigned low,unsigned layers) {
+            if (layers==outer_cooperative_layers) {
+                constexpr unsigned scratch = (pack_threads << pack_register_layers)*sizeof(typename Field<Bits>::Pair);
+                outer_cooperative<Bits,Inverse><<<dim3(half/(outer_columns << outer_cooperative_layers),Planes),
+                                                pack_threads,scratch,work.value>>>(
+                    Inverse ? axis.inverse_data() : axis.values.data,axis.roots.data,log_half,low);
+                return;
+            }
             passes[layers-1]<<<dim3(blocks(half >> layers),Planes),threads,0,work.value>>>(
                 Inverse ? axis.inverse_data() : axis.values.data,axis.roots.data,log_half,low);
         };
         if constexpr (Inverse) {
             for (unsigned low = start; low < stop;) {
-                const unsigned layers = std::min(stop-low,4u);
+                unsigned layers = std::min(stop-low,options.outer_max);
+                if (layers==outer_cooperative_layers && (1u << low)<outer_columns) --layers;
                 launch(low,layers);
                 low += layers;
             }
         } else {
             for (unsigned high = stop; high > start;) {
-                const unsigned layers = std::min(high-start,4u);
+                unsigned layers = std::min(high-start,options.outer_max);
+                if (layers==outer_cooperative_layers && (1u << (high-layers))<outer_columns) --layers;
                 high -= layers;
                 launch(high,layers);
             }
@@ -961,7 +1105,9 @@ class Lane {
     }
 
     unsigned packed_layers() const {
-        return options.pack ? (options.joint ? 3u : 4u) : 0;
+        if (!options.pack) return 0;
+        if (!options.joint) return 4;
+        return options.pack_layers ? options.pack_layers : pack_register_layers;
     }
 
     template<unsigned Bits>
@@ -981,10 +1127,19 @@ class Lane {
                             m31.roots.data,m61.roots.data,m19 ? m19->roots.data : nullptr};
         const auto launch = [&](auto deferred) {
             constexpr bool P = decltype(deferred)::value;
-            const auto kernel = packed ? pack_joint<Planes,P,3> : pack_joint<Planes,P,0>;
-            constexpr unsigned block = 128;
-            kernel<<<dim3(blocks(half >> packed,block),Planes),block,0,work.value>>>(
-                 state.data,headers.data,digits.data,plan,s,log_half);
+            if (packed > pack_register_layers) {
+                constexpr std::array kernels{pack_joint_cooperative<Planes,P,1>,pack_joint_cooperative<Planes,P,2>,
+                                             pack_joint_cooperative<Planes,P,3>};
+                constexpr unsigned entry_bytes = sizeof(F31::Pair)+sizeof(F61::Pair)+(Planes==1 ? sizeof(F19::Pair) : 0);
+                const auto kernel = kernels[packed-pack_register_layers-1];
+                kernel<<<dim3(half/(pack_threads << pack_register_layers),Planes),pack_threads,
+                         (pack_threads << pack_register_layers)*entry_bytes,work.value>>>(
+                    state.data,headers.data,digits.data,plan,s,log_half);
+            } else {
+                const auto kernel = packed ? pack_joint<Planes,P,pack_register_layers> : pack_joint<Planes,P,0>;
+                kernel<<<dim3(blocks(half >> packed,pack_threads),Planes),pack_threads,0,work.value>>>(
+                    state.data,headers.data,digits.data,plan,s,log_half);
+            }
         };
         if (pending) launch(std::true_type{});
         else launch(std::false_type{});
@@ -1016,9 +1171,9 @@ public:
           spans(s.words),wraps(4),headers(segments),
           m31(length,half,Planes==9,options.out_of_place),
           m61(length,half,Planes==9,options.out_of_place) {
+        if ((options.height ? options.height : options.tile) > log_half-packed_layers())
+            throw std::invalid_argument("local transform overlaps the packed forward layers");
         if (options.height) {
-            if (options.height > log_half-packed_layers() || options.height>=log_half)
-                throw std::invalid_argument("fused height overlaps the packed forward layers");
             int device = 0, ordinary = 0, opt_in = 0;
             CK(cudaGetDevice(&device));
             CK(cudaDeviceGetAttribute(&ordinary,cudaDevAttrMaxSharedMemoryPerBlock,device));
