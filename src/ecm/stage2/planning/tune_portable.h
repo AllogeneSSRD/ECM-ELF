@@ -16,6 +16,7 @@
 #include <tuple>
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/ntt_sizes.h"
+#include "ecm/stage1/prpll_length.h"
 
 namespace ecm_stage2 { namespace tune { namespace portable {
 constexpr unsigned format=18;
@@ -24,7 +25,8 @@ inline constexpr const char *parallel_columns[]={
     "repeats","mean_wall_seconds","mean_middle_seconds","middle_stddev_seconds","program_version","updated_at"
 };
 inline constexpr unsigned pm1_format=19;
-inline bool supported_format(Word value){return value>=8 && value<=pm1_format;}
+inline constexpr unsigned pm1_backend_format=20;
+inline bool supported_format(Word value){return value>=8 && value<=pm1_backend_format;}
 inline constexpr const char *matrix_column_order[]={
 #define ECM_STAGE2_TUNE_COLUMN(name) #name,
 #define ECM_STAGE2_TUNE_NTT_COLUMN(name)
@@ -247,7 +249,7 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
         if(!steps || !uint(s,"sample_target_ms") || !(ms>0) || phase<1 || phase>2 ||
            uint(s,"b1")<2 || uint(s,"b1")>5000000000ull ||
            bits<ecm_stage1::stage1_ntt_min_exponent || bits>uint(s,"max_exp") ||
-           uint(s,"max_exp")>ecm_stage1::ntt_max_exp(unsigned(n),true,true,true) ||
+           uint(s,"max_exp")>ecm_stage1::ntt_max_exp(unsigned(n),text(s,"ntt_type")==weighted_ntt_type,true,true) ||
            uint(s,"dataflow")>UINT32_MAX || uint(s,"repeats")>ecm_stage1::ntt_max_repeats ||
            std::abs(real(s,"iter_per_s")*ms/(1000.*batch*steps)-1)>1e-9)
             throw std::runtime_error("invalid P-1 iteration timing");
@@ -469,7 +471,7 @@ inline void keep_stage1_winners(std::vector<Fields>& rows) {
     };
     for(size_t i=0;i<rows.size();++i) {
         auto& row=rows[i];
-        if(is_runtime_stage1_ntt(row))continue;
+        if(is_runtime_stage1_ntt(row) || row.count("prpll_plan"))continue;
         const auto type=text(row,"ntt_type");
         const auto field=[&](const char* key) { return row.count(key) ? text(row,key) : std::string{}; };
         // Weighted digit widths follow p/length. Linear packing can be fixed
@@ -905,14 +907,39 @@ struct Profile {
     using Stage1RowIndex = std::map<Fields,std::vector<size_t>,Stage1DecisionLess>;
 
     const Fields& update_pm1(Fields sample, double* previous_best=nullptr) {
-        if (!conditions.count(uint(sample,"condition")) || text(sample,"ntt_type") != weighted_ntt_type ||
+        const auto type=optional_uint(sample,"pm1_type",1);
+        if (!conditions.count(uint(sample,"condition")) ||
+            text(sample,"ntt_type")!=(type==0 ? linear_ntt_type : weighted_ntt_type) ||
             sample.count("naf_window") || sample.count("curve") || sample.count("naf_memory_bytes"))
             throw std::runtime_error("invalid P-1 tuning condition or arithmetic");
+        if (type==71 || type==74) {
+            validate_provenance(sample);
+            const auto bits=uint(sample,"reference_bits"), cap=uint(sample,"max_exp");
+            const auto bound=uint(sample,"b1"), peak=uint(sample,"peak_bytes");
+            if (bits<ecm_stage1::stage1_ntt_min_exponent || bits>cap || cap>ecm_stage1::pm1_ntt_max_exponent ||
+                uint(sample,"length")>ecm_stage1::pm1_ntt_max_length ||
+                !ecm_stage1::pm1_prpll_supported_length(unsigned(uint(sample,"length"))) ||
+                uint(sample,"batch")!=1 || uint(sample,"graph_bits")>4 || uint(sample,"l2_persist")>1 ||
+                bound<2 || bound>5000000000ull || !peak || text(sample,"prpll_plan").empty() ||
+                !(real(sample,"iter_per_s")>0))
+                throw std::runtime_error("invalid PRPLL P-1 tune row");
+            for (auto& old:pm1_stage1) {
+                if (optional_uint(old,"pm1_type",1)==type && uint(old,"condition")==uint(sample,"condition") &&
+                    uint(old,"reference_bits")==bits && uint(old,"length")==uint(sample,"length")) {
+                    old=std::move(sample);
+                    return old;
+                }
+            }
+            pm1_stage1.push_back(std::move(sample));
+            return pm1_stage1.back();
+        }
+        if (type>1) throw std::runtime_error("invalid P-1 tuning backend");
         validate_stage1_ntt(sample,true);
         if(sample.count("tested_groups")) group_coverage(sample);
         if(previous_best) *previous_best=0;
         for(auto& old:pm1_stage1) {
-            if(uint(old,"ntt_memory_bytes")!=uint(sample,"ntt_memory_bytes") ||
+            if(optional_uint(old,"pm1_type",1)!=type ||
+               uint(old,"ntt_memory_bytes")!=uint(sample,"ntt_memory_bytes") ||
                matrix_row_less(old,sample,ntt_row_order) || matrix_row_less(sample,old,ntt_row_order)) continue;
             const auto old_rate=real(old,"iter_per_s"), rate=real(sample,"iter_per_s");
             if(previous_best) *previous_best=old_rate;
@@ -1207,7 +1234,10 @@ struct Profile {
     }
     std::string serialize(bool stage1_winners=false)const {
         if(conditions.empty() && metadata.empty() && !cpu_stage2_tables.empty())return cpu_stage2_tables;
-        std::ostringstream out;out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n[profile]\nformat = "<<(!pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
+        const bool pm1_backends=std::any_of(pm1_stage1.begin(),pm1_stage1.end(),[](const Fields& row) {
+            return row.count("pm1_type")!=0;
+        });
+        std::ostringstream out;out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n[profile]\nformat = "<<(pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
         for(const auto &c:conditions) {
             out<<"\n[condition."<<c.first<<"]\n";

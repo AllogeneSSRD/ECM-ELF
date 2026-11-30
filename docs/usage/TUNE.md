@@ -3,11 +3,11 @@
 ## 配置入口
 
 - 日常运行设定资源预算。用 `ntt_max_batch` 限制并行量，P−1 可用 `ntt_max_batch_pm1` 单独覆盖。`ntt_batch_target_percent` 定义达标吞吐比例，`ntt_memory_mib` 限制显存。多 GPU 可在 `[worker.N]` 分别设置。
-- 复现实验时固定约束。ECM 可用 `ntt_convolution` 限定卷积，P−1 使用加权卷积。`ntt_length` 以点计，`ntt_bits_per_word` 在线性卷积中指定 digit 位宽，在加权卷积中限制最大 digit 位宽。长度和位宽均须通过当前指数的精确性检查。
+- 复现实验时固定约束。ECM 可用 `ntt_convolution` 限定卷积，P−1 由 `ntt_type_pm1` 选择生产后端。`ntt_length` 以点计，`ntt_bits_per_word` 在线性卷积中指定 digit 位宽，在加权卷积中限制最大 digit 位宽。长度和位宽均须通过各后端对当前指数的检查。
 - 比较内核布局时，`ntt_profile=0` 允许自动选型。`1` 和 `2` 分别采用至多 12 层和 10 层的 tile 默认值。显式 `ntt_tile`、`ntt_outer_radix_limit`、`ntt_window_bits` 和 `ntt_warp_tail` 可固定对应维度。tile 和 outer 按 radix-2 层数计，窗口按每次 Graph 的迭代位数计。
 - `[shared] tune_file` 指向实测缓存。通过 `-tune` 生成结果，生产按设备、任务、约束和预算复用。选择结果从日志核对，完整分派值可用 `--ntt-diagnostics` 查看。
 
-ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽和布局约束筛选。固定 profile 补齐未指定的布局，当前设备和任务再检查候选的算术与显存条件。P−1 始终采用加权卷积，Graph 设置至多为 4，并应用 P−1 的批量上限。 [布局与 Graph 规则](../../src/ecm/stage1/cuda/ntt/profiles.h)
+ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽和布局约束筛选。固定 profile 补齐未指定的布局，当前设备和任务再检查候选的算术与显存条件。P−1 Graph 设置至多为 4，并应用 P−1 的批量上限。[布局与 Graph 规则](../../src/ecm/stage1/cuda/ntt/profiles.h)
 
 调优重跑按实际分派匹配记录，包括卷积、点数、digit 位宽、前后向分解、tile、outer、Graph、warp 尾和内部融合。生产可把适用于当前指数的历史记录用作布局和批量参考。P−1 同批任务的 digit 位宽随各自指数计算。 [选型与记录匹配](../../src/ecm/stage1/cuda/ntt/tune.cpp)
 
@@ -17,21 +17,25 @@ ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽�
 
 ## P−1 Stage1
 
-`ecm_cuda -tune "pm1,length=2560,batch=1-4,time=1,repeat=2:5" 4096` 实测 P−1 的加权 NTT，将结果写入共享 `tune_file` 的 `[pm1.stage1]` 矩阵。也可写 `pm1,ntt`。支持下文的 `exp`、`length`、`batch`、`time`、`repeat`、`find` 和 `force`。省略 B1 时取 128。显式批量范围测试其中的每个批量，自动搜索先测试按倍数递增的批量及显存上限，`find` 在已测峰值附近补测较小批量。
+`ecm_cuda -tune "pm1,length=2560,batch=1-4,time=1,repeat=2:5" 4096` 实测 P−1 的 NTT，将结果写入共享 `tune_file` 的 `[pm1.stage1]` 矩阵。也可写 `pm1,ntt`。支持下文的 `exp`、`length`、`batch`、`time`、`repeat`、`find` 和 `force`。省略 B1 时取 128。显式批量范围测试其中的每个批量，自动搜索先测试按倍数递增的批量及显存上限，`find` 在已测峰值附近补测较小批量。
 
-当前 P−1 调优矩阵用于 `ntt_type_pm1 = 1`。类型 12 的生产选长和批量独立于该矩阵。类型 12 支持显式 `ntt_length`、digit 位宽上限、Goldilocks tile（最多 12 层）、outer、warp 尾和 0–4 位 Graph。M61 使用固定布局。`-tune pm1` 目前只接受类型 1。
+调优自动比较 0（线性 Goldilocks）、1（加权 Goldilocks）、71（PRPLL FFT3161）和 74（PRPLL FFT323161）。同一参考指数先用默认设置测单任务吞吐。对有计划的 71 和 74，每个长度在默认计划之外也粗测其他 FFT 计划，并以该长度最快的形状参与排名。最快的前 20% 向上取整，至少保留一项进入精调。超出位宽、找不到计划或校验失败的候选不进入排名。类型 12 可在生产配置中继续显式启用。
 
-类型 71 和 74 的变换形状由离线 PRPLL 计划固定。显式 `ntt_length` 必须与计划一致。`ntt_bits_per_word` 可进一步限制计划的最大 digit 位宽，`ntt_window_bits` 可设置 0–4 位批量提交窗口。每个 worker 同时运行一个任务。[计划目录](STAGE1.md#pm1-stage1)
+类型 71 和 74 的变换形状由离线 PRPLL 计划固定。默认计划位于 `<设备>/<类型>/<p>/plan.txt`。额外计划放在 `<设备>/<类型>/<p>/<计划名>/plan.txt`，导出工具同时生成 `fft.txt`。精调比较 Graph 和 L2 驻留，生产 worker 在配置的类型内读取同设备、同指数的获选计划。显式 `ntt_length`、`ntt_bits_per_word` 和 `ntt_window_bits` 继续限制选型。两种 PRPLL 后端均为单任务执行。[计划目录](STAGE1.md#pm1-stage1)
 
-P−1 的 `exp` 可取 32–20,971,520，`length` 可取至 1,048,576 点。宽位的 262,144、327,680、393,216、524,288、655,360、786,432 和 1,048,576 点分别覆盖至 5,767,168、7,208,960、8,650,752、11,534,336、13,762,560、16,515,072 和 20,971,520 位。327,680 和 655,360 点是 P−1 专用的五平面卷积，在 RTX 4060 Laptop 上默认选型分别优先用于 5,767,169–7,208,960 和 11,534,337–13,762,560 位。满足当前约束的调优记录优先参与选型。可用 `-tune "pm1,length=327680-1048576,batch=1-4"` 比较大长度，或通过 `ntt_length` 固定。每个实际指数仍须通过 Goldilocks 系数界检查。[长度表](../../include/ecm/stage1/ntt_sizes.h)
+同一 FFT 形状也可导出多个计划。用 `run_prpll_m31m61_probe.py --uses INPLACE=1,L2PERSIST=1,LOADS=34003,STORES=2` 指定编译参数，再把该计划放入独立命名目录。调优按计划名区分变体，表中仍用 `prpll_plan` 记录赢家。`LOADS`、`STORES` 和 `REG*` 随导出的内核映像生效，Graph 位数和 L2 驻留由 ECM-ELF 调优。 [导出工具](../../tools/bench/run_prpll_m31m61_probe.py)
+
+P−1 的 `exp` 可取 32–20,971,520，`length` 可取至 1,048,576 点。加权 Goldilocks 的 262,144、327,680、393,216、524,288、655,360、786,432 和 1,048,576 点分别覆盖至 5,767,168、7,208,960、8,650,752、11,534,336、13,762,560、16,515,072 和 20,971,520 位。327,680 和 655,360 点是 P−1 专用的五平面卷积，在 RTX 4060 Laptop 上默认选型分别优先用于 5,767,169–7,208,960 和 11,534,337–13,762,560 位。可用 `-tune "pm1,length=327680-1048576,batch=1-4"` 比较大长度，或通过 `ntt_length` 固定。每种后端按各自的容量和保护约束筛选。[Goldilocks 长度表](../../include/ecm/stage1/ntt_sizes.h)
 
 393,216 和 786,432 点的默认形状使用 tile10，将打包与首趟 outer 合并，并将三平面点乘与逆向 tile 合并。调优会和 tile12 对照。显式 tile、profile 和已选中的调优记录可指定其他形状。至少 262,144 点的二次幂路径可融合 pack 与首趟 outer，采用 4096 点 tile 和 warp 尾变换时还会合并普通平方的正逆 tile。有条件的多步 Graph 将中间进位直接交给下一次 pack，并在 Graph 结束时恢复规范余数。[融合范围和实测](../performance/STAGE1_MERSENNE_NTT.md#宽位-p1-局部-ntt-融合)
 
-每个任务在独立 CUDA stream 上推进指数。一个 iter 对应一个指数位。单个 Graph 可以推进多个位，计时仍按位计数。采样位来自 `2p × lcm(1,…,B1)`，长指数均匀抽取最多 512 位。调优先用 GMP 核对所选窗口的最大乘数，再预热各 stream。所有任务就绪后，以同一个 CUDA 事件为起点，到最后一个 stream 完成本组为止。`iter_per_s = 1000 × batch × timed_steps / median_ms`，其中 `timed_steps` 为每个任务每组推进的位数。建图、Gerbicz 校验、GCD 和存档 I/O 均在计时区间外。矩阵沿用 ECM NTT 的列顺序，记录长度、批量、执行形状、显存及采样信息。含 P−1 矩阵的文件使用格式 19，其他共享该文件的 CUDA worker 也需支持此格式。
+每个任务在独立 CUDA stream 上推进指数。一个 iter 对应一个指数位。单个 Graph 可以推进多个位，计时仍按位计数。采样位来自 `2p × lcm(1,…,B1)`，长指数均匀抽取最多 512 位。调优先用 GMP 核对所选窗口的最大乘数，再预热各 stream。所有任务就绪后，以同一个 CUDA 事件为起点，到最后一个 stream 完成本组为止。`iter_per_s = 1000 × batch × timed_steps / median_ms`，其中 `timed_steps` 为每个任务每组推进的位数。建图、Gerbicz 校验、GCD 和存档 I/O 均在计时区间外。PRPLL 精测还检查 FP32 保护状态。类型 0、71 或 74 的获选行使用格式 20，原有类型 1 行仍可从格式 19 读取。PRPLL 行按设备、类型、精确指数及长度保存赢家，记录计划名、FFT、Graph、L2、吞吐和峰值显存。
 
-每个 NTT 长度先在最小批量比较 `graph_bits=0、1、2、4`，再粗筛 tile、outer 和适用的 radix-5 布局。批量扫描以胜出形状为起点。初测峰值在其他批量时，复查可变的 tile 和 outer，长变换再检查 Graph。0 表示直接提交，正值是每个 Graph 推进的最大位数，P−1 上限为 4。旧表中符合缩放条件的大长度单比特记录仍可作为布局参考，自动选型使用四位 Graph。相同参考指数、B1 和搜索约束的获选计划达到请求的精测组数与时长时，重复调优复测最快的一项。`force` 重新测量请求范围。
+混合矩阵采用各行实际字段的并集。某行缺少的字段写作 `""`，读回时按缺省处理。数值 `0` 表示实际取值，例如 `l2_persist=0` 关闭 L2 驻留。旧加权 Goldilocks 行的 `pm1_type` 缺省为 `1`。
 
-`[pm1.stage1]` 每个设备、指数容量、长度和实测批量发布一个计划。固定布局约束的实验单独比较。精测优先，取最高实测 iter/s，平手时取较低显存用量。计时和 `tested_groups` 都属于获选计划。完成一个长度后原子写回，限时结束时保留已经完成的长度。
+入围的 Goldilocks 长度先在最小批量比较 `graph_bits=0、1、2、4`，再粗筛 tile、outer 和适用的 radix-5 布局。批量扫描以胜出形状为起点。初测峰值在其他批量时，复查可变的 tile 和 outer，长变换再检查 Graph。0 表示直接提交，正值是每个 Graph 推进的最大位数，P−1 上限为 4。旧表中符合缩放条件的大长度单比特记录仍可作为布局参考，自动选型使用四位 Graph。相同参考指数、B1 和搜索约束的获选计划达到请求的精测组数与时长时，重复调优复测最快的一项。`force` 重新测量请求范围。
+
+`[pm1.stage1]` 的 Goldilocks 行按设备、指数容量、长度和实测批量保留赢家，固定布局约束的实验单独比较。精测优先，取最高实测 iter/s，平手时取较低显存用量。计时和 `tested_groups` 都属于获选计划。完成一个长度后原子写回，限时结束时保留已经完成的长度。
 
 生产 worker 从当前任务开始检查本 worker 连续的 `Pminus1`。不同 NTT 长度、其他任务、worker 分区或批内重复的 p 会截断候选范围。同一 p 的多条任务按队列顺序执行，后续任务可复用较小 B1 的端点。同长度的不同 p 可有各自的 B1 和断点。选批读取本 GPU、当前执行设置和显存预算允许且经过精测的配置。`[stage1]` 的 `ntt_max_batch_pm1` 可单独设置 P−1 调优和生产批量上限（1–512）。省略或设为 0 时继承当前 worker 的 `ntt_max_batch`，两个键都可在 `[worker.N]` 覆盖。当前连续前缀能填满一个达标的实测批量时优先使用该批量，否则选择达到 `ntt_batch_target_percent` 的最小实测批量。启动时按队列提供的任务数填充。缺少合适的实测记录时执行一条。
 

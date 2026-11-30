@@ -495,9 +495,9 @@ auto 按测量选型，缺失时短调优；也可显式选择精确线性卷积
 ntt_length = 0
 ```
 
-类型 `int` · 范围 `0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), or 5*2^k in [2560,163840] (weighted)` · Worker 覆盖 `[worker.N] ntt_length` · 级别 `高级`。
+类型 `int` · 范围 `0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL P-1)` · Worker 覆盖 `[worker.N] ntt_length` · 级别 `高级`。
 
-变换长度。0 推导安全长度。超过 524288 点的长度仅用于 P-1。radix-3 和 radix-5 需要加权卷积。
+变换长度。0 推导安全长度。超过 524288 点的长度仅用于 P-1。原生 radix-3 和 radix-5 需要加权卷积。917504 点用于 P-1 的 PRPLL 计划。
 
 ### ntt_max_batch
 
@@ -597,9 +597,9 @@ ntt_tile = 0
 ntt_type_pm1 = 1
 ```
 
-类型 `int` · 范围 `1|12|71|74` · Worker 覆盖 `[worker.N] ntt_type_pm1` · 级别 `高级`。
+类型 `int` · 范围 `0|1|12|71|74` · Worker 覆盖 `[worker.N] ntt_type_pm1` · 级别 `高级`。
 
-CUDA P-1 Stage1 NTT 类型。1 选择加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用 ECM_PRPLL_PLAN_DIR 中的 PRPLL FFT3161 和 FFT323161 计划。
+CUDA P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用 ECM_PRPLL_PLAN_DIR 中的 PRPLL FFT3161 和 FFT323161 计划。
 
 ### ntt_warp_tail
 

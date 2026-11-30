@@ -2,6 +2,7 @@
 #include "ecm/application/configuration/generated/ecm_toml_template.h"
 #include "ecm/stage1/selection.h"
 #include "ecm/stage1/ntt_length.h"
+#include "ecm/stage1/prpll_length.h"
 #include <fstream>
 
 std::optional<ecm_stage1::NttConvolution> parse_ntt_convolution(std::string_view value) {
@@ -54,7 +55,7 @@ bool read_config(const std::string& path, ParsedConfig& parsed, int active_worke
                         valid = scratch.ntt_batch_target_percent >= ecm_config::limits::stage1_ntt_batch_target_percent_minimum &&
                                 scratch.ntt_batch_target_percent <= ecm_config::limits::stage1_ntt_batch_target_percent_maximum;
                     else if (key == "ntt_type_pm1")
-                        valid = scratch.ntt_type_pm1 == 1 || scratch.ntt_type_pm1 == 12 ||
+                        valid = scratch.ntt_type_pm1 == 0 || scratch.ntt_type_pm1 == 1 || scratch.ntt_type_pm1 == 12 ||
                                 scratch.ntt_type_pm1 == 71 || scratch.ntt_type_pm1 == 74;
                     else if (key == "ntt_pad_batch")
                         valid = scratch.ntt_pad_batch == 0 || scratch.ntt_pad_batch == 1;
@@ -66,7 +67,8 @@ bool read_config(const std::string& path, ParsedConfig& parsed, int active_worke
                         valid = scratch.ntt_length == 0 || (scratch.ntt_length >= 2 &&
                             (ecm_stage1::stage1_ntt_power_of_two(unsigned(scratch.ntt_length)) ||
                              ecm_stage1::stage1_ntt_radix3(unsigned(scratch.ntt_length)) ||
-                             ecm_stage1::stage1_ntt_supported_radix5(unsigned(scratch.ntt_length))));
+                             ecm_stage1::stage1_ntt_supported_radix5(unsigned(scratch.ntt_length)) ||
+                             ecm_stage1::pm1_prpll_supported_length(unsigned(scratch.ntt_length))));
                     else if (key == "ntt_bpw")
                         valid = scratch.ntt_bpw == 0 || scratch.ntt_bpw >= 16;
                     else if (key == "gpu_param")

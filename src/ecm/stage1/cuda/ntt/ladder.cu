@@ -674,7 +674,7 @@ Packing resolve_packing(unsigned p, const ecm_stage1::Stage1NttOptions& options,
                         WeightedBound weighted_bound) {
     const bool pm1 = weighted_bound == WeightedBound::Pm1;
     const unsigned max_p = pm1 ? ecm_stage1::pm1_ntt_max_exponent : ecm_stage1::stage1_ntt_max_exponent;
-    if (p < ecm_stage1::stage1_ntt_min_exponent || p > max_p || (pm1 && !options.weighted()))
+    if (p < ecm_stage1::stage1_ntt_min_exponent || p > max_p)
         throw std::invalid_argument("invalid Stage1 NTT exponent");
     Packing s;
     if (options.weighted()) {
@@ -1044,7 +1044,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool wide_outer = s.length == 262144 && segment_count > inline_carry_segments && ctx.nms > 0;
     const bool single_outer = ctx.nms == 1 && !deferred &&
         (s.length == 4096 || s.length == 8192 || s.length == 32768);
-    const bool pm1_wide_binary = pm1 && !mixed && !cubic && s.length >= 262144;
+    const bool pm1_wide_binary = pm1 && options.weighted() && !mixed && !cubic && s.length >= 262144;
     const bool pm1_wide_outer = pm1_wide_binary && ctx.nms > 0;
     const bool pm1_cubic_outer = pm1 && s.length >= pm1_wide_cubic_min_length && cubic_wide &&
                                  forward_input && ctx.nms > 0;
@@ -1144,7 +1144,10 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             plan.forward = "3x(" + plan.forward + ')';
             plan.inverse = "3x(" + plan.inverse + ')';
         }
-        if (pm1) plan.pm1_cached_powers = fixed_planes;
+        if (pm1) {
+            plan.pm1_cached_powers = fixed_planes;
+            plan.pm1_type = options.type_pm1;
+        }
         if (control && control->describe) control->describe(plan);
         if (pm1 && pm1->ready) pm1_plan=std::move(plan);
     }
@@ -2223,11 +2226,10 @@ Pm1Progress pm1_stage1(int device, unsigned p, const std::vector<uint32_t>& expo
         (extension_base && extension_base->size()!=start.residue.size()) ||
         std::none_of(start.residue.begin(),start.residue.end(),[](uint32_t word){ return word != 0; }))
         throw std::invalid_argument("invalid P-1 Stage1 checkpoint or modulus");
-    auto weighted = options;
-    weighted.convolution = ecm_stage1::NttConvolution::Weighted;
+    const auto selected = pm1_options(options);
     Control control;
     const Pm1Request request{exponent,start,verified,nullptr,extension_base,ready ? &ready : nullptr};
-    run_ladder(device,p,1,start.residue,{},0,weighted,&control,1,nullptr,nullptr,&request);
+    run_ladder(device,p,1,start.residue,{},0,selected,&control,1,nullptr,nullptr,&request);
     return start;
 }
 

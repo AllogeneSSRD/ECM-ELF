@@ -4,6 +4,7 @@
 #include "prpll_plan_runtime.h"
 #include "ladder.h"
 #include "ecm/platform/logging.h"
+#include "ecm/stage1/prpll_length.h"
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -13,14 +14,57 @@ namespace ecm_mersenne_ntt {
 namespace {
 using namespace pm1_detail;
 
-std::filesystem::path plan_path(int device,unsigned p,unsigned type) {
+std::filesystem::path plan_root() {
 #ifdef _WIN32
     const wchar_t* root = _wgetenv(L"ECM_PRPLL_PLAN_DIR");
 #else
     const char* root = std::getenv("ECM_PRPLL_PLAN_DIR");
 #endif
-    if (!root || !*root) throw std::invalid_argument("set ECM_PRPLL_PLAN_DIR for P-1 NTT types 71 and 74");
-    return std::filesystem::path(root)/std::to_string(device)/std::to_string(type)/std::to_string(p);
+    return root && *root ? std::filesystem::path(root) : std::filesystem::path{};
+}
+
+bool valid_plan_id(std::string_view id) {
+    return !id.empty() && id.size()<=96 && id.front()!='.' &&
+           id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")==id.npos;
+}
+
+std::filesystem::path plan_path(int device,unsigned p,const ecm_stage1::Stage1NttOptions& options) {
+    const auto root = plan_root();
+    if (root.empty()) throw std::invalid_argument("set ECM_PRPLL_PLAN_DIR for P-1 NTT types 71 and 74");
+    const auto directory = root/std::to_string(device)/std::to_string(options.type_pm1)/std::to_string(p);
+    if (options.prpll_plan.empty() || options.prpll_plan=="default") return directory;
+    if (!valid_plan_id(options.prpll_plan)) throw std::invalid_argument("invalid PRPLL plan identifier");
+    return directory/options.prpll_plan;
+}
+
+PrpllCandidate describe(const std::filesystem::path& directory,unsigned p,
+                        const ecm_stage1::Stage1NttOptions& options) {
+    std::ifstream input(directory/"plan.txt");
+    if (!input) throw std::runtime_error("missing P-1 PRPLL plan: "+directory.u8string());
+    const auto plan = ecm_prpll::readHeader(input);
+    const auto& g = plan.geometry;
+    if (!plan.production || plan.type!=options.type_pm1 || g.p!=p || (options.length && options.length!=g.n))
+        throw std::runtime_error("P-1 PRPLL plan does not match the configured type, exponent or length");
+    if (p>ecm_stage1::pm1_ntt_max_exponent || !plan.fits(true) ||
+        (options.bpw && g.maxWordBits()>options.bpw))
+        throw std::runtime_error("P-1 PRPLL plan exceeds the centered CRT bound or configured bit-width limit; "
+                                 "wide FFT323161 requires a guarded V3 plan");
+    if (!ecm_stage1::pm1_prpll_supported_length(g.n))
+        throw std::runtime_error("P-1 PRPLL plan length is unsupported; use 128K, 256K, 384K, 512K, 768K, 896K or 1024K");
+    const auto limit = plan.guardedMaxExp ? plan.guardedMaxExp :
+        uint64_t(g.n)*((90-(g.coefficientBoundBits()-2*g.maxWordBits()))/2);
+    size_t buffer_bytes = 5ull*g.n*sizeof(int64_t);
+    for (size_t i=0; i<plan.buffers; ++i) {
+        size_t bytes{};
+        bool initialized{};
+        if (!(input>>bytes>>initialized) || !bytes || bytes>SIZE_MAX-buffer_bytes)
+            throw std::runtime_error("invalid PRPLL plan buffer sizes");
+        buffer_bytes += bytes;
+    }
+    std::string fft;
+    std::ifstream(directory/"fft.txt")>>fft;
+    return {p,plan.type,g.n,g.maxWordBits(),unsigned(std::min<uint64_t>(limit,ecm_stage1::pm1_ntt_max_exponent)),
+            buffer_bytes,options.prpll_plan.empty() ? "default" : options.prpll_plan,std::move(fft)};
 }
 
 class PrpllLane {
@@ -43,9 +87,9 @@ class PrpllLane {
     }
 
 public:
-    PrpllLane(int device,unsigned p,unsigned type,bool use_graph)
-        : plan(gpu,plan_path(device,p,type),device,true,true), graph_iterations(use_graph) {
-        if (plan.type!=type || plan.geometry.p!=p || !plan.current.address || !plan.right.address)
+    PrpllLane(int device,unsigned p,const ecm_stage1::Stage1NttOptions& options)
+        : plan(gpu,plan_path(device,p,options),device,true,true,options.prpll_l2), graph_iterations(options.window!=0) {
+        if (plan.type!=options.type_pm1 || plan.geometry.p!=p || !plan.current.address || !plan.right.address)
             throw std::runtime_error("PRPLL plan identity does not match the P-1 task");
         slots[Current] = plan.current.address;
         slots[Scratch] = plan.right.address;
@@ -58,6 +102,11 @@ public:
     }
 
     bool guarded() const { return !plan.hybridFlags.empty(); }
+    cudaStream_t stream() const { return reinterpret_cast<cudaStream_t>(gpu.stream); }
+    void reset_tune_cache() const {
+        if (gpu.attribute(CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE))
+            ecm_prpll::cuda(cuCtxResetPersistingL2Cache(),"reset PRPLL L2 before measuring");
+    }
 
     void upload(Slot slot,const std::vector<uint32_t>& value) {
         const auto& g = plan.geometry;
@@ -138,18 +187,93 @@ public:
 }
 
 unsigned pm1_prpll_length(int device,unsigned p,const ecm_stage1::Stage1NttOptions& options) {
-    const auto directory = plan_path(device,p,options.type_pm1);
-    std::ifstream input(directory/"plan.txt");
-    if (!input) throw std::runtime_error("missing P-1 PRPLL plan: "+directory.u8string());
-    const auto plan = ecm_prpll::readHeader(input);
-    if (!plan.production || plan.type!=options.type_pm1 || plan.geometry.p!=p ||
-        (options.length && options.length!=plan.geometry.n))
-        throw std::runtime_error("P-1 PRPLL plan does not match the configured type, exponent or length");
-    if (p > ecm_stage1::pm1_ntt_max_exponent || !plan.fits(true) ||
-        (options.bpw && plan.geometry.maxWordBits()>options.bpw))
-        throw std::runtime_error("P-1 PRPLL plan exceeds the centered CRT bound or configured bit-width limit; "
-                                 "wide FFT323161 requires a guarded V3 plan");
-    return plan.geometry.n;
+    return describe(plan_path(device,p,options),p,options).length;
+}
+
+std::vector<PrpllCandidate> pm1_prpll_candidates(int device,const ecm_stage1::NttTuneGrid& grid,
+                                                const ecm_stage1::Stage1NttOptions& base) {
+    std::vector<PrpllCandidate> result;
+    const auto root = plan_root();
+    if (root.empty()) return result;
+    for (const auto type : {pm1_prpll_3161,pm1_prpll_323161}) {
+        const auto type_dir = root/std::to_string(device)/std::to_string(type);
+        if (!std::filesystem::is_directory(type_dir)) continue;
+        auto options = base;
+        options.type_pm1 = type;
+        for (const auto& exponent : std::filesystem::directory_iterator(type_dir)) {
+            if (!exponent.is_directory()) continue;
+            auto name = exponent.path().filename().u8string();
+            unsigned p{};
+            const auto [end,ec] = std::from_chars(name.data(),name.data()+name.size(),p);
+            if (ec!=std::errc{} || end!=name.data()+name.size() || name!=std::to_string(p) || !grid.exp.contains(p)) continue;
+            const auto add = [&](const auto& directory,const std::string& id) {
+                if (!std::filesystem::is_regular_file(directory/"plan.txt")) return;
+                options.prpll_plan = id;
+                try {
+                    auto item = describe(directory,p,options);
+                    if (grid.length.contains(item.length)) result.push_back(std::move(item));
+                } catch (const std::runtime_error& error) {
+                    ecm_ts_fprintf(stderr,"pm1_stage1_prpll_skip: p=%u type=%u plan=%s (%s)\n",p,type,id.c_str(),error.what());
+                }
+            };
+            add(exponent.path(),"default");
+            for (const auto& variant : std::filesystem::directory_iterator(exponent.path())) {
+                const auto id = variant.path().filename().u8string();
+                if (variant.is_directory() && valid_plan_id(id) && id!="default") add(variant.path(),id);
+            }
+        }
+    }
+    std::sort(result.begin(),result.end(),[](const auto& a,const auto& b) {
+        return std::tie(a.p,a.type,a.length,a.id)<std::tie(b.p,b.type,b.length,b.id);
+    });
+    return result;
+}
+
+Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& options,Plan& plan,
+                    const Pm1Probe& probe) {
+    const auto info = describe(plan_path(device,p,options),p,options);
+    plan = {};
+    plan.pm1_type = info.type;
+    plan.weighted = true;
+    plan.length = plan.digits = info.length;
+    plan.bpw = info.bpw;
+    plan.max_exp = info.max_exp;
+    plan.window = options.window<0 ? pm1_max_graph_bits : unsigned(options.window);
+    if (plan.window>pm1_max_graph_bits) throw std::invalid_argument("invalid PRPLL tune window");
+    Run result{};
+    result.owned_bytes = info.buffer_bytes;
+    if (!probe) return result;
+
+    PrpllLane lane(device,p,options);
+    lane.reset_tune_cache();
+    std::vector<uint32_t> residue((p+31)/32);
+    uint32_t word=0x85ebca6bu;
+    for (auto& limb : residue) {
+        word^=word<<13; word^=word>>17; word^=word<<5;
+        limb=word;
+    }
+    if (p%32) residue.back()&=(1u<<(p%32))-1;
+    residue.front()&=~2u;
+    lane.upload(Current,residue);
+    const auto width = std::max(1u,plan.window), power = 1u << width;
+    lane.step(power-1,width,false);
+    ecm_edwards::Integer expected,modulus,actual;
+    mpz_import(expected.v,residue.size(),-1,4,0,0,residue.data());
+    mpz_setbit(modulus.v,p);
+    mpz_sub_ui(modulus.v,modulus.v,1);
+    mpz_powm_ui(expected.v,expected.v,power,modulus.v);
+    for (unsigned i=1; i<power; ++i) mpz_mul_ui(expected.v,expected.v,3);
+    mpz_mod(expected.v,expected.v,modulus.v);
+    const auto check = lane.download(Current);
+    mpz_import(actual.v,check.size(),-1,4,0,0,check.data());
+    if (mpz_cmp(actual.v,expected.v)!=0) throw std::runtime_error("PRPLL tune residue mismatch");
+    // Materialize each small graph before GPU-event sampling starts.
+    if (plan.window) for (unsigned bits=1; bits<=plan.window; ++bits)
+        for (unsigned pattern=0; pattern<(1u<<bits); ++pattern) lane.step(pattern,bits,false);
+    lane.upload(Current,residue);
+    probe(lane.stream(),[&](unsigned pattern,unsigned bits) { lane.step(pattern,bits,false); });
+    (void)lane.download(Current);
+    return result;
 }
 
 Pm1Progress pm1_prpll_stage1(int device,unsigned p,const std::vector<uint32_t>& exponent,
@@ -169,7 +293,7 @@ Pm1Progress pm1_prpll_stage1(int device,unsigned p,const std::vector<uint32_t>& 
     bool guarded = false;
     std::string failure;
     try {
-        PrpllLane lane(device,p,options.type_pm1,graph_bits!=0);
+        PrpllLane lane(device,p,options);
         guarded = lane.guarded();
         auto base = extension_base ? *extension_base : std::vector<uint32_t>(words);
         if (!extension_base) base[0] = 3;

@@ -2,6 +2,16 @@
 
 本稿记录 0.75.0 首版实现范围与验收条件。参考版本为本地 GpuOwl/PRPLL `6dd6dd5` 和 Prime95 `31.06b01`。[用户操作说明](../usage/STAGE1.md#pm1-stage1)
 
+## 0.79.2 四后端调优
+
+确认使用现有 FFT323161 编号 74，线性 Goldilocks 也参与 P−1。相同参考指数先测各类型和长度的默认单任务设置，再测 71/74 同长度下的其他离线计划。每组取最快形状，按吞吐保留前 20%，向上取整。PRPLL 入围后比较 Graph 和 L2 驻留，将获选计划写入格式 20，并由配置了相应类型的生产 worker 读取。[粗筛入口](../../src/ecm/stage1/cuda/ntt/tune.cpp#L2258) · [操作说明](../usage/TUNE.md#pm1-stage1-tune)
+
+RTX 4070 Ti 的 M4000037 验证了四类默认候选、71/74 的额外形状，以及四组只留一组。线性默认 tile12 最初在 Graph 和直接提交下均未通过 GMP 预检，tile10 对照通过。将宽位融合限定为加权卷积后，默认线性路径通过预检，M4000037、B1=4096 的 Prime95 完成档余数与加权路径相等。M19561309、B1=4096 验证了 74 型 384K 的同长度形状对比、获选计划重载及与加权路径的完整余数对拍。M127、B1=31 另外与独立模幂对拍。[验证脚本](../../tools/test/test_pm1_unified_tune.py) · [原始日志](../../data/experiments/pm1_tune_unified_0800)
+
+PRPLL 原生 1/4 型的 128K–1024K 形状共用同一长度检查。896K 由 `256 × 7 × 256 × 2` 得到，原生 Goldilocks 配置此前无法显式指定该长度。导出验证在相同 896K FFT 形状上编译了默认计划和 `LOADS=34003,STORES=2` 计划，调优按计划目录区分两者。[长度规则](../../include/ecm/stage1/prpll_length.h) · [导出记录](../../data/experiments/pm1_prpll_lengths_0792/load-store-export.log)
+
+0.79.2 的 sm89 开发构建在 RTX 4070 Ti 逐档验证 128K、256K、384K、512K、768K、896K 和 1024K，RTX 4060 Laptop 复核 896K 和 1024K。每档确认 71/74 都参与指定长度的调优，并用两种类型分别运行 B1=256 的生产任务，与加权 Goldilocks 比较 Prime95 完成档。896K 同时验证获选计划重载。原生行合并先检查后端，以免读取 PRPLL 行缺省的原生显存字段。[4070 Ti 验收](../../data/experiments/pm1_prpll_lengths_0792/verified-gpu0.log) · [4060 Laptop 验收](../../data/experiments/pm1_prpll_lengths_0792/verified-gpu1.log)
+
 ## 任务和上界
 
 ```text

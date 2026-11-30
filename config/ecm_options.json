@@ -1270,13 +1270,13 @@
       "field": "ntt_type_pm1",
       "type": "int",
       "default": 1,
-      "domain": "1|12|71|74",
+      "domain": "0|1|12|71|74",
       "parser": "strict",
-      "minimum": 1,
+      "minimum": 0,
       "maximum": 74,
       "description": [
-        "CUDA P-1 Stage1 NTT type. 1 selects weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 select PRPLL FFT3161 and FFT323161 plans from ECM_PRPLL_PLAN_DIR.",
-        "CUDA P-1 Stage1 NTT 类型。1 选择加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用 ECM_PRPLL_PLAN_DIR 中的 PRPLL FFT3161 和 FFT323161 计划。"
+        "CUDA P-1 Stage1 NTT type. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 select PRPLL FFT3161 and FFT323161 plans from ECM_PRPLL_PLAN_DIR.",
+        "CUDA P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用 ECM_PRPLL_PLAN_DIR 中的 PRPLL FFT3161 和 FFT323161 计划。"
       ]
     },
     {
@@ -1332,14 +1332,14 @@
       "field": "ntt_length",
       "type": "int",
       "default": 0,
-      "domain": "0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), or 5*2^k in [2560,163840] (weighted)",
+      "domain": "0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL P-1)",
       "fx": "algorithm(S1 CUDA)",
       "parser": "legacy",
       "minimum": 0,
       "maximum": 1048576,
       "description": [
-        "Transform length. Zero derives safe lengths. Lengths above 524288 are for P-1 only. Radix-3 and radix-5 require weighted convolution.",
-        "变换长度。0 推导安全长度。超过 524288 点的长度仅用于 P-1。radix-3 和 radix-5 需要加权卷积。"
+        "Transform length. Zero derives safe lengths. Lengths above 524288 are for P-1 only. Native radix-3 and radix-5 require weighted convolution. 917504 is supported by P-1 PRPLL plans.",
+        "变换长度。0 推导安全长度。超过 524288 点的长度仅用于 P-1。原生 radix-3 和 radix-5 需要加权卷积。917504 点用于 P-1 的 PRPLL 计划。"
       ]
     },
     {

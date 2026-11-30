@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -82,6 +83,11 @@ def main():
         raise SystemExit(result.returncode)
     if expected not in result.stdout:
         raise SystemExit(f"PRPLL binary did not emit {expected}")
+    if args.export_plan:
+        match = re.search(r"ECM_PRPLL_NATIVE_PLAN p=\d+ fft=(\S+) length=\d+", result.stdout)
+        if not match:
+            raise SystemExit("PRPLL plan export did not report its FFT shape")
+        (plan_dir / "fft.txt").write_text(match[1] + "\n", encoding="ascii")
 
 
 if __name__ == "__main__":

@@ -1704,7 +1704,48 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     const auto weighted=pm1_options(base);
     Pm1BatchPlan selected{1,1,weighted,{}};
     if (is_pm1_prpll(base.type_pm1)) {
-        selected.ntt.length = pm1_prpll_length(index,exponents.at(0),base);
+        const auto p=exponents.at(0);
+        if (!base.tune_file.empty()) {
+            try {
+                const auto db=load(base.tune_file);
+                const auto device=device_info(index,base.memory_mib);
+                double best=0;
+                for (const auto& row:db.pm1_stage1) {
+                    if (pt::optional_uint(row,"pm1_type",1)!=base.type_pm1 || uint(row,"reference_bits")!=p ||
+                        (base.length && uint(row,"length")!=base.length) || uint(row,"peak_bytes")>device.budget ||
+                        (weighted.window>=0 && uint(row,"graph_bits")!=unsigned(weighted.window))) continue;
+                    const auto& condition=db.conditions.at(uint(row,"condition"));
+                    if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex")!=device.uuid ||
+                        real(row,"iter_per_s")<=best) continue;
+                    auto options=weighted;
+                    options.length=unsigned(uint(row,"length"));
+                    options.window=int(uint(row,"graph_bits"));
+                    options.prpll_plan=pt::text(row,"prpll_plan");
+                    options.prpll_l2=uint(row,"l2_persist")!=0;
+                    try { pm1_prpll_length(index,p,options); }
+                    catch (const std::runtime_error&) { continue; }
+                    selected.ntt=std::move(options);
+                    best=real(row,"iter_per_s");
+                }
+                if (best>0) {
+                    ecm_ts_fprintf(stdout,"pm1_stage1_prpll_selection: p=%u type=%u length=%u plan=%s graph=%d l2=%u\n",
+                                   p,base.type_pm1,selected.ntt.length,selected.ntt.prpll_plan.c_str(),
+                                   selected.ntt.window,unsigned(selected.ntt.prpll_l2));
+                    return selected;
+                }
+            } catch (const std::exception& e) { ecm_ts_fprintf(stderr,"P-1 tune read: %s\n",e.what()); }
+        }
+        try { selected.ntt.length=pm1_prpll_length(index,p,weighted); }
+        catch (const std::runtime_error&) {
+            ecm_stage1::NttTuneGrid grid;
+            grid.exp={p,p};
+            for (const auto& plan:pm1_prpll_candidates(index,grid,weighted)) if (plan.type==base.type_pm1) {
+                selected.ntt.length=plan.length;
+                selected.ntt.prpll_plan=plan.id;
+                return selected;
+            }
+            throw;
+        }
         return selected;
     }
     if (base.type_pm1 == pm1_goldilocks_m61) {
@@ -1716,7 +1757,7 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     const bool wide_radix5=is_laptop_4060(prop.major,prop.minor,prop.multiProcessorCount,prop.name);
     const auto fallback=[weighted,wide_radix5](unsigned p) {
         const auto normal=resolve_packing(p,weighted,true,WeightedBound::Pm1).length;
-        if (wide_radix5 && (normal==393216 || normal==786432)) {
+        if (weighted.weighted() && wide_radix5 && (normal==393216 || normal==786432)) {
             auto shorter=weighted;
             shorter.length=normal/6*5;
             if (candidate(p,shorter,true,WeightedBound::Pm1)) return shorter.length;
@@ -1735,7 +1776,7 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     std::vector<Fields> rows;
     for (auto& row:db.pm1_stage1) {
         const auto& condition=db.conditions.at(uint(row,"condition"));
-        if (pt::tested_fine(row) && uint(row,"batch")<=weighted.max_batch &&
+        if (pt::optional_uint(row,"pm1_type",1)==base.type_pm1 && pt::tested_fine(row) && uint(row,"batch")<=weighted.max_batch &&
             uint(row,"peak_bytes")<=device.budget && condition.count("uuid_hex") &&
             pt::text(condition,"uuid_hex")==device.uuid) rows.push_back(std::move(row));
     }
@@ -1827,7 +1868,8 @@ Measurement measure_pm1(const Device& device, unsigned p, const Stage1NttOptions
     Measurement m;
     m.batch=batch;
     m.budget=device.budget;
-    const auto dry=pm1_probe_lane(device.index,p,options,m.plan,{});
+    const auto probe_lane=is_pm1_prpll(options.type_pm1) ? pm1_prpll_probe : pm1_probe_lane;
+    const auto dry=probe_lane(device.index,p,options,m.plan,{});
     if (dry.owned_bytes>device.budget/batch) throw BudgetError("P-1 batch exceeds VRAM budget");
     size_t initial_free,total;
     CK(cudaMemGetInfo(&initial_free,&total));
@@ -1838,7 +1880,7 @@ Measurement measure_pm1(const Device& device, unsigned p, const Stage1NttOptions
             lanes.push_back(std::async(std::launch::async,[&,lane] {
                 try {
                     Plan plan;
-                    return pm1_probe_lane(device.index,p,options,plan,[&](auto stream,const auto& step) {
+                    return probe_lane(device.index,p,options,plan,[&](auto stream,const auto& step) {
                         group.measure(lane,stream,step,std::max(1u,plan.window),repeats,target_ms,initial_free,bits);
                     });
                 } catch (...) { group.cancel(std::current_exception()); throw; }
@@ -1853,296 +1895,468 @@ Measurement measure_pm1(const Device& device, unsigned p, const Stage1NttOptions
     return m;
 }
 
-int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1::NttTuneGrid& grid,
-             bool exhaustive,unsigned seconds) {
+std::vector<uint8_t> pm1_sample_bits(mpz_srcptr lcm,unsigned p) {
+    ecm_edwards::Integer exponent;
+    mpz_mul_ui(exponent.v,lcm,2ul*p);
+    const auto count=mpz_sizeinbase(exponent.v,2)-1;
+    std::vector<uint8_t> bits(std::min<size_t>(count,512));
+    for (size_t i=0;i<bits.size();++i) {
+        const auto bit=count-1-uint64_t(i)*count/bits.size();
+        bits[i]=uint8_t((mpz_getlimbn(exponent.v,mp_size_t(bit/GMP_NUMB_BITS))>>(bit%GMP_NUMB_BITS))&1);
+    }
+    return bits;
+}
+
+bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1::NttTuneGrid& grid,
+                    bool exhaustive,double deadline,const Device& device,mpz_srcptr lcm,const TuneSize& entry) {
     using ecm_stage2::tune::uint;
     using ecm_stage2::tune::real;
-    if (grid.naf.first) throw std::invalid_argument("P-1 tune has no NAF window");
-    if (task.execution.ntt.type_pm1 != 1)
-        throw std::invalid_argument("-tune pm1 currently requires ntt_type_pm1=1");
     const auto base=pm1_options(task.execution.ntt);
-    if (grid.batch.first>base.max_batch) throw std::invalid_argument("requested batch exceeds the effective P-1 limit (ntt_max_batch_pm1 or ntt_max_batch)");
-    const auto device=device_info(task.execution.device_index,base.memory_mib);
     auto db=grid.force ? pt::Profile{} : load(base.tune_file);
     const auto identity=Fields{{"uuid_hex",pt::quoted(device.uuid)}};
     const auto id=db.condition(identity);
+    const auto shape=std::find_if(entry.shapes.begin(),entry.shapes.end(),[](const auto& c){return bool(c);});
+    if (shape==entry.shapes.end()) return false;
+    const auto p=entry.reference_bits;
+    const auto bits=pm1_sample_bits(lcm,p);
+    auto options=shape->value().options;
+    options.window=base.window<0 ? 1 : base.window;
+    Plan plan;
+    const auto dry=pm1_probe_lane(device.index,p,options,plan,{});
+    const unsigned cap=unsigned(std::min<size_t>({base.max_batch,grid.batch.last,device.budget/dry.owned_bytes}));
+    std::map<unsigned,BatchRate> rates;
+    std::set<unsigned> failed;
+    std::set<unsigned> anchors;
+    for (unsigned b=grid.batch.first;b<=cap;b=exhaustive || grid.batch_explicit ? b+1 : b*2) anchors.insert(b);
+    if (cap>=grid.batch.first) anchors.insert(cap);
+    ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_plan: p=%u B1=%llu length=%u capacity=%u\n",
+                   p,(unsigned long long)b1,plan.length,cap);
+    if (anchors.empty()) return false;
+    // Keep this search's cache independent of the peak retained on disk
+    // for a different reference workload with the same execution plan.
+    db.pm1_stage1.erase(std::remove_if(db.pm1_stage1.begin(),db.pm1_stage1.end(),[&](const Fields& row) {
+        return pt::optional_uint(row,"pm1_type",1)==base.type_pm1 && uint(row,"length")==plan.length &&
+            (uint(row,"b1")!=b1 || uint(row,"reference_bits")!=p ||
+                                                   uint(row,"peak_bytes")>device.budget);
+    }),db.pm1_stage1.end());
+    enum class Round { Graph, Coarse, Fine, Recheck };
+    unsigned last_batch=0, measured_count=0, reused_count=0;
+    Round last_round=Round::Graph;
+    std::map<unsigned,Score> fine_scores;
+    std::map<unsigned,Stage1NttOptions> cached_fine;
+    std::ostringstream search;
+    const bool fixed_layout=base.profile || base.tile || base.outer_max || base.window>=0 ||
+                            base.warp_tail>=0 || base.bpw || !base.tight_weighted_bound;
+    search << (fixed_layout ? "pm1-fixed/1/" : "pm1-layout-1/") << base.profile << '/' << base.tile << '/' << base.outer_max << '/'
+           << base.window << '/' << base.warp_tail << '/' << base.bpw << '/' << base.tight_weighted_bound;
+    const auto scope=search.str();
+    const auto enough=[&](const Fields& row,unsigned phase,unsigned repeats) {
+        const auto coverage=pt::group_coverage(row);
+        return std::any_of(coverage.begin(),coverage.end(),[&](const auto& tested) {
+            return tested.first.first==phase && tested.first.second>=repeats && tested.second>=grid.group_ms;
+        });
+    };
+    const auto sample=[&](unsigned batch,const Stage1NttOptions& candidate,Round round) -> Score {
+        if (ecm_stage1_stop_requested() || (deadline && now_s()>=deadline)) throw TimeLimit{};
+        const unsigned phase=(round==Round::Graph || round==Round::Coarse) ? 1 : 2;
+        const unsigned repeats=phase==1 ? grid.coarse_repeats : grid.fine_repeats;
+        Plan expected;
+        const auto lane=pm1_probe_lane(device.index,p,candidate,expected,{});
+        if (round!=Round::Recheck) for (const auto& row:db.pm1_stage1) {
+            if (pt::optional_uint(row,"pm1_type",1)!=base.type_pm1 || uint(row,"condition")!=id || uint(row,"batch")!=batch ||
+                uint(row,"max_exp")!=expected.max_exp || uint(row,"ntt_memory_bytes")!=batch*lane.owned_bytes ||
+                uint(row,"peak_bytes")>device.budget || !same_dispatch(row,expected)) continue;
+            if (!enough(row,phase,repeats)) continue;
+            ++reused_count;
+            if (round==Round::Fine) cached_fine.emplace(batch,candidate);
+            return {batch,expected,real(row,"iter_per_s")};
+        }
+        if (batch!=last_batch || round!=last_round) {
+            const char* label=round==Round::Graph ? "graph" : round==Round::Coarse ? "coarse" :
+                              round==Round::Fine ? "fine" : "recheck";
+            ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_round: length=%u batch=%u phase=%s\n",
+                           plan.length,batch,label);
+            table_header(task.execution.ntt_diagnostics);
+            last_batch=batch;
+            last_round=round;
+        }
+        auto m=measure_pm1(device,p,candidate,batch,repeats,grid.group_ms,bits);
+        if (round==Round::Fine) cached_fine.erase(batch);
+        ++measured_count;
+        print_measurement(m,grid.group_ms,task.execution.ntt_diagnostics,"");
+        const double rate=m.throughput()*m.steps;
+        auto row=encode(m,m.steps);
+        row.erase("naf_memory_bytes");
+        row["condition"]=std::to_string(id);
+        if (base.type_pm1==0) row["pm1_type"]="0";
+        row["reference_bits"]=std::to_string(p);
+        row["b1"]=std::to_string(b1);
+        row["sample_phase"]=std::to_string(phase);
+        row["sample_target_ms"]=std::to_string(grid.group_ms);
+        row["timed_steps"]=std::to_string(m.steps);
+        row["median_ms"]=pt::numeric(m.time());
+        double previous=0;
+        const auto& local=db.update_pm1(std::move(row),&previous);
+        if (previous>0 && round==Round::Recheck) {
+            const bool accepted=rate==real(local,"iter_per_s") && uint(local,"peak_bytes")==std::max(m.owned,m.observed);
+            const char* status=accepted ? (rate>previous ? "updated" : "retained") : "kept";
+            ecm_log_accent(accepted ? EcmLogAccent::Improved : EcmLogAccent::Retained,
+                           "pm1_stage1_recheck: length=%u batch=%u %.9g vs %.9g (old)  %s, status=%s\n",
+                           plan.length,batch,rate,previous,throughput_change(rate,previous).c_str(),status);
+        }
+        return {batch,m.plan,round==Round::Fine ? real(local,"iter_per_s") : rate};
+    };
+    const auto fits=[&](const auto& run) {
+        try { run(); return true; }
+        catch (const BudgetError&) { return false; }
+        catch (const std::runtime_error& error) {
+            if (std::string_view(error.what())!=cudaGetErrorString(cudaErrorMemoryAllocation)) throw;
+            return false;
+        }
+    };
+    const auto probe_batch=*anchors.begin();
+    const bool auto_graph=base.window<0;
+    const bool rescan_graph=auto_graph && plan.length>=pm1_grouped_graph_min_length;
+    const bool scan_tile=!base.profile && ((!base.tile && plan.tile>=5) ||
+                         (!base.outer_max && tile_log(plan.length)>plan.tile));
+    for (const auto& row:db.pm1_stage1) {
+        const auto batch=unsigned(uint(row,"batch"));
+        if (pt::optional_uint(row,"pm1_type",1)!=base.type_pm1 || uint(row,"condition")!=id || uint(row,"length")!=plan.length ||
+            batch<probe_batch || batch>cap || uint(row,"graph_bits")>pm1_max_graph_bits ||
+            !row.count("batch_scope") || pt::text(row,"batch_scope")!=scope ||
+            !enough(row,2,grid.fine_repeats)) continue;
+        const auto cached=decode(row,shape->value().shape,p,batch,base);
+        if (!cached) continue;
+        fits([&] {
+            Plan actual;
+            const auto lane=pm1_probe_lane(device.index,p,cached->options,actual,{});
+            if (!same_dispatch(row,actual) || uint(row,"ntt_memory_bytes")!=batch*lane.owned_bytes ||
+                cached->rate<=rates[batch].rate) return;
+            rates[batch]={cached->rate,grid.fine_repeats};
+            fine_scores.insert_or_assign(batch,Score{batch,actual,cached->rate});
+            cached_fine.insert_or_assign(batch,cached->options);
+        });
+    }
+    const bool restored=std::all_of(anchors.begin(),anchors.end(),[&](unsigned batch) {
+        return fine_scores.count(batch)!=0;
+    });
+    if (restored) {
+        options=cached_fine.at(probe_batch);
+        reused_count=unsigned(fine_scores.size());
+    } else {
+        rates.clear();
+        fine_scores.clear();
+        cached_fine.clear();
+    }
+    if (!restored && auto_graph) {
+        double best_rate=0;
+        for (const int window:{0,1,2,int(pm1_max_graph_bits)}) {
+            auto candidate=options;
+            candidate.window=window;
+            fits([&] {
+                const auto score=sample(probe_batch,candidate,Round::Graph);
+                if (score.rate>best_rate) { best_rate=score.rate; options.window=window; }
+            });
+        }
+        if (!best_rate) return false;
+    }
+    ecm_log_accent(EcmLogAccent::Report,"pm1_stage1_graph: length=%u batch=%u graph_bits=%d mode=%s\n",
+                   plan.length,probe_batch,options.window,restored ? "cached" : auto_graph ? "tuned" : "fixed");
+    const auto scan=[&](unsigned batch,bool explore_layout) {
+        if (!fits([&] {
+            auto best=options;
+            if (const auto prior=fine_scores.find(batch);prior!=fine_scores.end())
+                best=fixed_plan(options,prior->second.plan);
+            double rate=explore_layout ? sample(batch,best,Round::Coarse).rate : 0;
+            auto compare=[&](Stage1NttOptions other) {
+                const auto measured=sample(batch,other,Round::Coarse).rate;
+                if (measured>rate) { rate=measured; best=other; }
+            };
+            if (explore_layout && !base.tile && !base.profile && plan.tile>=5) {
+                auto alt=best;
+                const bool wide_cubic = plan.length>=pm1_wide_cubic_min_length &&
+                    ecm_stage1::stage1_ntt_radix3(plan.length);
+                alt.tile=best.tile && best.tile!=plan.tile ? plan.tile : wide_cubic ? 12 : plan.tile-2;
+                compare(alt);
+            }
+            if (explore_layout && !base.outer_max && !base.profile && tile_log(plan.length)>(best.tile ? best.tile : plan.tile)) {
+                auto alt=best;
+                alt.outer_max=(best.outer_max ? best.outer_max : plan.outer_max)==2 ? 4 : 2;
+                compare(alt);
+            }
+            if (explore_layout && !fine_scores.count(batch) && ecm_stage1::stage1_ntt_radix5(plan.length)) {
+                using Layout=Stage1NttOptions::MixedLayout;
+                for (const auto layout:{Layout::Twiddle,Layout::Pfa,Layout::Coalesced}) {
+                    if (layout==best.mixed_layout || (layout==Layout::Coalesced && best.mixed_layout==Layout::Automatic)) continue;
+                    auto alt=best;
+                    alt.mixed_layout=layout;
+                    compare(alt);
+                }
+                if (p/plan.length>=radix5_limb_min_digit_bits) {
+                    auto alt=best;
+                    alt.fused_radix5_inverse=true;
+                    compare(alt);
+                }
+            }
+            if (explore_layout && batch!=probe_batch && rescan_graph) {
+                for (const int graph:{0,1,2,int(pm1_max_graph_bits)}) {
+                    if (graph==best.window) continue;
+                    auto alt=best;
+                    alt.window=graph;
+                    compare(alt);
+                }
+            }
+            const auto fine=sample(batch,best,Round::Fine);
+            if (fine.rate>=rates[batch].rate) {
+                rates[batch]={fine.rate,grid.fine_repeats};
+                fine_scores.insert_or_assign(batch,fine);
+            }
+        }) && !fine_scores.count(batch)) failed.insert(batch);
+    };
+    auto fastest=[&] { return std::max_element(fine_scores.begin(),fine_scores.end(),[](const auto& a,const auto& b) {
+        return a.second.rate<b.second.rate;
+    }); };
+    if (!restored) {
+        for (auto b:anchors) {
+            scan(b,b==probe_batch);
+            if (failed.count(b)) break;
+            if (b==probe_batch) options=fixed_plan(options,fine_scores.at(b).plan);
+        }
+        if ((scan_tile || rescan_graph) && !fine_scores.empty() && fastest()->first!=probe_batch)
+            scan(fastest()->first,true);
+    }
+    if (rates.empty()) return false;
+    const auto percent=grid.find_percent ? grid.find_percent : base.batch_target_percent;
+    if (grid.find_percent) {
+        unsigned high=recommended_batch(rates,percent), low=grid.batch.first;
+        while (low<high) {
+            const unsigned mid=low+(high-low)/2;
+            if (!rates.count(mid) && !failed.count(mid)) scan(mid,false);
+            if (!failed.count(mid) && recommended_batch(rates,percent)<=mid) high=mid;
+            else low=mid+1;
+        }
+    }
+    auto best=fastest();
+    while (restored && best!=fine_scores.end() && cached_fine.count(best->first)) {
+        const unsigned batch=best->first;
+        if (fits([&] {
+            const auto check=sample(batch,cached_fine.at(batch),Round::Recheck);
+            if (check.rate>best->second.rate) best->second=check;
+            rates[batch].rate=best->second.rate;
+        })) break;
+        rates.erase(batch);
+        fine_scores.erase(best);
+        best=fastest();
+    }
+    if (best==fine_scores.end()) return false;
+    if (!base.tune_file.empty()) {
+        const auto parent=std::filesystem::u8path(base.tune_file).parent_path();
+        if (!parent.empty()) std::filesystem::create_directories(parent);
+        ecm_io::FileLock lock(base.tune_file);
+        auto latest=load(base.tune_file);
+        const auto condition=std::to_string(latest.condition(identity));
+        for (const auto& [batch,score]:fine_scores) {
+            const auto winner=std::find_if(db.pm1_stage1.begin(),db.pm1_stage1.end(),[&](const Fields& row) {
+                return pt::optional_uint(row,"pm1_type",1)==base.type_pm1 && uint(row,"condition")==id && uint(row,"batch")==batch &&
+                       uint(row,"b1")==b1 && uint(row,"reference_bits")==p && pt::tested_fine(row) &&
+                       real(row,"iter_per_s")==score.rate && same_dispatch(row,score.plan);
+            });
+            if (winner==db.pm1_stage1.end()) continue;
+            auto row=*winner;
+            row["condition"]=condition;
+            row["batch_scope"]=pt::quoted(scope);
+            latest.update_pm1(std::move(row));
+        }
+        ecm_io::write_atomic(base.tune_file,latest.serialize(true));
+    }
+    const auto selected=recommended_batch(rates,percent);
+    ecm_log_accent(EcmLogAccent::Report,
+                   "pm1_stage1_length_done: p=%u length=%u phase=fine batch=%u graph=%u iter_per_s=%.9g\n",
+                   p,plan.length,best->first,best->second.plan.window,best->second.rate);
+    std::map<BatchRole,Score> roles{{Capacity,fine_scores.rbegin()->second},{Fastest,best->second},
+                                   {Economical,fine_scores.at(selected)}};
+    if (fine_scores.count(1)) roles.emplace(Single,fine_scores.at(1));
+    report_batch_rows(roles,percent,"",task.execution.ntt_diagnostics);
+    ecm_log_accent(EcmLogAccent::Report,"pm1_stage1_tune: length=%u target=%u%% batch=%u measured=%u reused=%u\n",
+                   plan.length,percent,selected,measured_count,reused_count);
+    ecm_ts_fprintf(stdout,"============================================================\n");
+    return true;
+}
+
+struct Pm1ScreenCandidate {
+    Stage1NttOptions options;
+    std::optional<TuneSize> local;
+    std::string fft;
+    double rate=0;
+};
+
+void check_pm1_tune_time(double deadline) {
+    if (ecm_stage1_stop_requested() || (deadline && now_s()>=deadline)) throw TimeLimit{};
+}
+
+bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1::NttTuneGrid& grid,
+                    double deadline,const std::vector<uint8_t>& bits,const Pm1ScreenCandidate& screen,
+                    bool diagnostics) {
+    auto options=screen.options;
+    std::optional<Measurement> best;
+    const auto sample = [&](const Stage1NttOptions& candidate) {
+        check_pm1_tune_time(deadline);
+        try {
+            auto measurement=measure_pm1(device,p,candidate,1,grid.fine_repeats,grid.group_ms,bits);
+            print_measurement(measurement,grid.group_ms,diagnostics,"");
+            if (!best || measurement.throughput()*measurement.steps>best->throughput()*best->steps) {
+                options=candidate;
+                best=std::move(measurement);
+            }
+        } catch (const std::runtime_error& error) {
+            ecm_ts_fprintf(stderr,"pm1_stage1_prpll_skip: p=%u type=%u plan=%s graph=%d l2=%u (%s)\n",
+                           p,candidate.type_pm1,candidate.prpll_plan.c_str(),candidate.window,
+                           unsigned(candidate.prpll_l2),error.what());
+        }
+    };
+    ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_round: length=%u batch=1 phase=fine type=%u fft=%s\n",
+                   options.length,options.type_pm1,screen.fft.empty() ? options.prpll_plan.c_str() : screen.fft.c_str());
+    table_header(diagnostics);
+    // A pinned Graph setting is passed through the shortlist unchanged.
+    for (const int window:{0,1,2,int(pm1_max_graph_bits)}) {
+        if (screen.options.window>=0 && window!=screen.options.window) continue;
+        auto candidate=screen.options;
+        candidate.window=window;
+        sample(candidate);
+    }
+    if (!best) return false;
+    if (options.window) {
+        auto candidate=options;
+        candidate.prpll_l2=false;
+        sample(candidate);
+    }
+    const double rate=best->throughput()*best->steps;
+    const auto& plan=best->plan;
+    if (!options.tune_file.empty()) {
+        const auto parent=std::filesystem::u8path(options.tune_file).parent_path();
+        if (!parent.empty()) std::filesystem::create_directories(parent);
+        ecm_io::FileLock lock(options.tune_file);
+        auto db=load(options.tune_file);
+        const auto id=db.condition({{"uuid_hex",pt::quoted(device.uuid)}});
+        Fields row{{"condition",std::to_string(id)},{"pm1_type",std::to_string(options.type_pm1)},
+                   {"ntt_type",pt::quoted(pt::weighted_ntt_type)},{"length",std::to_string(plan.length)},
+                   {"max_exp",std::to_string(plan.max_exp)},{"reference_bits",std::to_string(p)},
+                   {"batch","1"},{"b1",std::to_string(b1)},{"prpll_plan",pt::quoted(options.prpll_plan)},
+                   {"graph_bits",std::to_string(plan.window)},{"l2_persist",options.prpll_l2 ? "1" : "0"},
+                   {"iter_per_s",pt::numeric(rate)},{"peak_bytes",std::to_string(std::max(best->owned,best->observed))}};
+        if (!screen.fft.empty()) row["fft"]=pt::quoted(screen.fft);
+        pt::stamp_provenance(row);
+        db.update_pm1(std::move(row));
+        ecm_io::write_atomic(options.tune_file,db.serialize(true));
+    }
+    ecm_log_accent(EcmLogAccent::Report,
+                   "pm1_stage1_length_done: p=%u length=%u phase=fine batch=1 graph=%u iter_per_s=%.9g type=%u plan=%s l2=%u\n",
+                   p,plan.length,plan.window,rate,options.type_pm1,options.prpll_plan.c_str(),unsigned(options.prpll_l2));
+    return true;
+}
+
+int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1::NttTuneGrid& grid,
+             bool exhaustive,unsigned seconds) {
+    if (grid.naf.first) throw std::invalid_argument("P-1 tune has no NAF window");
+    const auto base=pm1_options(task.execution.ntt);
+    if (grid.batch.first>base.max_batch)
+        throw std::invalid_argument("requested batch exceeds the effective P-1 limit (ntt_max_batch_pm1 or ntt_max_batch)");
+    const auto device=device_info(task.execution.device_index,base.memory_mib);
     const auto deadline=seconds ? now_s()+seconds : 0;
     ecm_edwards::Integer lcm;
     if (!ecm_build_lcm_exponent(lcm.v,b1,1)) throw std::runtime_error("cannot build P-1 tuning exponent");
+
+    // Compare speeds only with the same exponent and B1. Each type/length
+    // has a default candidate and, for PRPLL, possibly alternate FFT shapes.
+    using Group = std::vector<Pm1ScreenCandidate>;
+    using Groups = std::map<std::pair<unsigned,unsigned>,Group>;
+    std::map<unsigned,Groups> workloads;
+    std::map<unsigned,unsigned> reference_lengths;
+    if (grid.exp.first) {
+        workloads[grid.exp.first];
+        workloads[grid.exp.last];
+    }
+    auto native=base;
+    native.type_pm1=base.type_pm1==0 ? 0 : 1;
+    native=pm1_options(native);
+    if (!grid.exp.first || grid.exp.first!=grid.exp.last) {
+        for (const auto& reference:plan_tune_lengths(native,grid,true)) {
+            if (!grid.exp.contains(reference.reference_bits)) continue;
+            workloads[reference.reference_bits];
+            for (const auto& shape:reference.shapes) if (shape) {
+                reference_lengths[reference.reference_bits]=shape->shape.length;
+                break;
+            }
+        }
+    }
+    if (grid.batch.first==1) for (const auto& found:pm1_prpll_candidates(device.index,grid,base)) {
+        auto options=base;
+        options.type_pm1=found.type;
+        options.length=found.length;
+        options.prpll_plan=found.id;
+        workloads[found.p][{found.type,found.length}].push_back({std::move(options),{},found.fft});
+    }
+
     bool found=false;
-    for (const auto& entry:plan_tune_lengths(base,grid,true)) {
-        const auto shape=std::find_if(entry.shapes.begin(),entry.shapes.end(),[](const auto& c){return bool(c);});
-        if (shape==entry.shapes.end()) continue;
-        const auto p=entry.reference_bits;
-        ecm_edwards::Integer exponent;
-        mpz_mul_ui(exponent.v,lcm.v,2ul*p);
-        const auto count=mpz_sizeinbase(exponent.v,2)-1;
-        const size_t samples=std::min<size_t>(count,512);
-        std::vector<uint8_t> bits(samples);
-        for (size_t i=0;i<samples;++i) {
-            const auto bit=count-1-uint64_t(i)*count/samples;
-            bits[i]=uint8_t((mpz_getlimbn(exponent.v,mp_size_t(bit/GMP_NUMB_BITS))>>(bit%GMP_NUMB_BITS))&1);
+    for (auto& [p,groups]:workloads) {
+        check_pm1_tune_time(deadline);
+        auto bits=pm1_sample_bits(lcm.v,p);
+        for (const unsigned type:{0u,1u}) {
+            auto options=base;
+            options.type_pm1=type;
+            options=pm1_options(options);
+            if (!options.length && !grid.exp.first) {
+                if (const auto it=reference_lengths.find(p); it!=reference_lengths.end()) options.length=it->second;
+            }
+            const auto shape=candidate(p,options,true,WeightedBound::Pm1);
+            if (!shape || !grid.length.contains(shape->shape.length)) continue;
+            const auto length=shape->shape.length;
+            TuneSize local{ecm_stage1::ntt_max_exp(length,type==1,true,true),p,{}};
+            local.shapes[candidate_mode(type==1,length)]=shape;
+            groups[{type,length}].push_back({shape->options,std::move(local),{}});
         }
-        auto options=shape->value().options;
-        options.window=base.window<0 ? 1 : base.window;
-        Plan plan;
-        const auto dry=pm1_probe_lane(device.index,p,options,plan,{});
-        const unsigned cap=unsigned(std::min<size_t>({base.max_batch,grid.batch.last,device.budget/dry.owned_bytes}));
-        std::map<unsigned,BatchRate> rates;
-        std::set<unsigned> failed;
-        std::set<unsigned> anchors;
-        for (unsigned b=grid.batch.first;b<=cap;b=exhaustive || grid.batch_explicit ? b+1 : b*2) anchors.insert(b);
-        if (cap>=grid.batch.first) anchors.insert(cap);
-        ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_plan: p=%u B1=%llu length=%u capacity=%u\n",
-                       p,(unsigned long long)b1,plan.length,cap);
-        if (anchors.empty()) continue;
-        // Keep this search's cache independent of the peak retained on disk
-        // for a different reference workload with the same execution plan.
-        db.pm1_stage1.erase(std::remove_if(db.pm1_stage1.begin(),db.pm1_stage1.end(),[&](const Fields& row) {
-            return uint(row,"length")==plan.length && (uint(row,"b1")!=b1 || uint(row,"reference_bits")!=p ||
-                                                       uint(row,"peak_bytes")>device.budget);
-        }),db.pm1_stage1.end());
-        enum class Round { Graph, Coarse, Fine, Recheck };
-        unsigned last_batch=0, measured_count=0, reused_count=0;
-        Round last_round=Round::Graph;
-        std::map<unsigned,Score> fine_scores;
-        std::map<unsigned,Stage1NttOptions> cached_fine;
-        std::ostringstream search;
-        const bool fixed_layout=base.profile || base.tile || base.outer_max || base.window>=0 ||
-                                base.warp_tail>=0 || base.bpw || !base.tight_weighted_bound;
-        search << (fixed_layout ? "pm1-fixed/1/" : "pm1-layout-1/") << base.profile << '/' << base.tile << '/' << base.outer_max << '/'
-               << base.window << '/' << base.warp_tail << '/' << base.bpw << '/' << base.tight_weighted_bound;
-        const auto scope=search.str();
-        const auto enough=[&](const Fields& row,unsigned phase,unsigned repeats) {
-            const auto coverage=pt::group_coverage(row);
-            return std::any_of(coverage.begin(),coverage.end(),[&](const auto& tested) {
-                return tested.first.first==phase && tested.first.second>=repeats && tested.second>=grid.group_ms;
+
+        const auto screen = [&](Pm1ScreenCandidate& item,const char* phase) {
+            check_pm1_tune_time(deadline);
+            auto options=item.options;
+            if (options.window<0) options.window=int(pm1_default_window(options.length));
+            try {
+                const auto measured=measure_pm1(device,p,options,1,grid.coarse_repeats,
+                                                std::min(25u,grid.group_ms),bits);
+                item.rate=measured.throughput()*measured.steps;
+                ecm_log_accent(EcmLogAccent::Subtitle,
+                    "pm1_stage1_screen: p=%u type=%u length=%u phase=%s fft=%s plan=%s iter_per_s=%.9g\n",
+                    p,options.type_pm1,options.length,phase,item.fft.empty() ? "-" : item.fft.c_str(),
+                    options.prpll_plan.empty() ? "-" : options.prpll_plan.c_str(),item.rate);
+            } catch (const std::runtime_error& error) {
+                ecm_ts_fprintf(stderr,"pm1_stage1_screen_skip: p=%u type=%u length=%u plan=%s (%s)\n",
+                               p,options.type_pm1,options.length,options.prpll_plan.c_str(),error.what());
+            }
+        };
+        for (auto& [key,group]:groups) {
+            const auto preferred=std::find_if(group.begin(),group.end(),[](const auto& item) {
+                return item.options.prpll_plan=="default";
             });
-        };
-        const auto sample=[&](unsigned batch,const Stage1NttOptions& candidate,Round round) -> Score {
-            if (ecm_stage1_stop_requested() || (deadline && now_s()>=deadline)) throw TimeLimit{};
-            const unsigned phase=(round==Round::Graph || round==Round::Coarse) ? 1 : 2;
-            const unsigned repeats=phase==1 ? grid.coarse_repeats : grid.fine_repeats;
-            Plan expected;
-            const auto lane=pm1_probe_lane(device.index,p,candidate,expected,{});
-            if (round!=Round::Recheck) for (const auto& row:db.pm1_stage1) {
-                if (uint(row,"condition")!=id || uint(row,"batch")!=batch ||
-                    uint(row,"max_exp")!=expected.max_exp || uint(row,"ntt_memory_bytes")!=batch*lane.owned_bytes ||
-                    uint(row,"peak_bytes")>device.budget || !same_dispatch(row,expected)) continue;
-                if (!enough(row,phase,repeats)) continue;
-                ++reused_count;
-                if (round==Round::Fine) cached_fine.emplace(batch,candidate);
-                return {batch,expected,real(row,"iter_per_s")};
-            }
-            if (batch!=last_batch || round!=last_round) {
-                const char* label=round==Round::Graph ? "graph" : round==Round::Coarse ? "coarse" :
-                                  round==Round::Fine ? "fine" : "recheck";
-                ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_round: length=%u batch=%u phase=%s\n",
-                               plan.length,batch,label);
-                table_header(task.execution.ntt_diagnostics);
-                last_batch=batch;
-                last_round=round;
-            }
-            auto m=measure_pm1(device,p,candidate,batch,repeats,grid.group_ms,bits);
-            if (round==Round::Fine) cached_fine.erase(batch);
-            ++measured_count;
-            print_measurement(m,grid.group_ms,task.execution.ntt_diagnostics,"");
-            const double rate=m.throughput()*m.steps;
-            auto row=encode(m,m.steps);
-            row.erase("naf_memory_bytes");
-            row["condition"]=std::to_string(id);
-            row["reference_bits"]=std::to_string(p);
-            row["b1"]=std::to_string(b1);
-            row["sample_phase"]=std::to_string(phase);
-            row["sample_target_ms"]=std::to_string(grid.group_ms);
-            row["timed_steps"]=std::to_string(m.steps);
-            row["median_ms"]=pt::numeric(m.time());
-            double previous=0;
-            const auto& local=db.update_pm1(std::move(row),&previous);
-            if (previous>0 && round==Round::Recheck) {
-                const bool accepted=rate==real(local,"iter_per_s") && uint(local,"peak_bytes")==std::max(m.owned,m.observed);
-                const char* status=accepted ? (rate>previous ? "updated" : "retained") : "kept";
-                ecm_log_accent(accepted ? EcmLogAccent::Improved : EcmLogAccent::Retained,
-                               "pm1_stage1_recheck: length=%u batch=%u %.9g vs %.9g (old)  %s, status=%s\n",
-                               plan.length,batch,rate,previous,throughput_change(rate,previous).c_str(),status);
-            }
-            return {batch,m.plan,round==Round::Fine ? real(local,"iter_per_s") : rate};
-        };
-        const auto fits=[&](const auto& run) {
-            try { run(); return true; }
-            catch (const BudgetError&) { return false; }
-            catch (const std::runtime_error& error) {
-                if (std::string_view(error.what())!=cudaGetErrorString(cudaErrorMemoryAllocation)) throw;
-                return false;
-            }
-        };
-        const auto probe_batch=*anchors.begin();
-        const bool auto_graph=base.window<0;
-        const bool rescan_graph=auto_graph && plan.length>=pm1_grouped_graph_min_length;
-        const bool scan_tile=!base.profile && ((!base.tile && plan.tile>=5) ||
-                             (!base.outer_max && tile_log(plan.length)>plan.tile));
-        for (const auto& row:db.pm1_stage1) {
-            const auto batch=unsigned(uint(row,"batch"));
-            if (uint(row,"condition")!=id || uint(row,"length")!=plan.length ||
-                batch<probe_batch || batch>cap || uint(row,"graph_bits")>pm1_max_graph_bits ||
-                !row.count("batch_scope") || pt::text(row,"batch_scope")!=scope ||
-                !enough(row,2,grid.fine_repeats)) continue;
-            const auto cached=decode(row,shape->value().shape,p,batch,base);
-            if (!cached) continue;
-            fits([&] {
-                Plan actual;
-                const auto lane=pm1_probe_lane(device.index,p,cached->options,actual,{});
-                if (!same_dispatch(row,actual) || uint(row,"ntt_memory_bytes")!=batch*lane.owned_bytes ||
-                    cached->rate<=rates[batch].rate) return;
-                rates[batch]={cached->rate,grid.fine_repeats};
-                fine_scores.insert_or_assign(batch,Score{batch,actual,cached->rate});
-                cached_fine.insert_or_assign(batch,cached->options);
-            });
+            if (preferred!=group.end()) std::iter_swap(group.begin(),preferred);
+            screen(group.front(),"default");
         }
-        const bool restored=std::all_of(anchors.begin(),anchors.end(),[&](unsigned batch) {
-            return fine_scores.count(batch)!=0;
-        });
-        if (restored) {
-            options=cached_fine.at(probe_batch);
-            reused_count=unsigned(fine_scores.size());
-        } else {
-            rates.clear();
-            fine_scores.clear();
-            cached_fine.clear();
+        std::vector<const Pm1ScreenCandidate*> ranked;
+        for (auto& [key,group]:groups) {
+            for (auto it=group.begin()+1;it!=group.end();++it) screen(*it,"fft");
+            const auto best=std::max_element(group.begin(),group.end(),[](const auto& a,const auto& b) {return a.rate<b.rate;});
+            if (best->rate>0) ranked.push_back(&*best);
         }
-        if (!restored && auto_graph) {
-            double best_rate=0;
-            for (const int window:{0,1,2,int(pm1_max_graph_bits)}) {
-                auto candidate=options;
-                candidate.window=window;
-                fits([&] {
-                    const auto score=sample(probe_batch,candidate,Round::Graph);
-                    if (score.rate>best_rate) { best_rate=score.rate; options.window=window; }
-                });
-            }
-            if (!best_rate) continue;
+        std::stable_sort(ranked.begin(),ranked.end(),[](const auto* a,const auto* b) {return a->rate>b->rate;});
+        const auto keep=(ranked.size()+4)/5;
+        ecm_log_accent(EcmLogAccent::Report,"pm1_stage1_screen_done: p=%u eligible=%zu admitted=%zu\n",p,ranked.size(),keep);
+        ranked.resize(keep);
+        for (const auto* winner:ranked) {
+            if (winner->local) {
+                auto scoped=task;
+                scoped.execution.ntt=winner->options;
+                found|=tune_pm1_local(scoped,b1,grid,exhaustive,deadline,device,lcm.v,*winner->local);
+            } else found|=tune_pm1_prpll(device,p,b1,grid,deadline,bits,*winner,task.execution.ntt_diagnostics);
         }
-        ecm_log_accent(EcmLogAccent::Report,"pm1_stage1_graph: length=%u batch=%u graph_bits=%d mode=%s\n",
-                       plan.length,probe_batch,options.window,restored ? "cached" : auto_graph ? "tuned" : "fixed");
-        const auto scan=[&](unsigned batch,bool explore_layout) {
-            if (!fits([&] {
-                auto best=options;
-                if (const auto prior=fine_scores.find(batch);prior!=fine_scores.end())
-                    best=fixed_plan(options,prior->second.plan);
-                double rate=explore_layout ? sample(batch,best,Round::Coarse).rate : 0;
-                auto compare=[&](Stage1NttOptions other) {
-                    const auto measured=sample(batch,other,Round::Coarse).rate;
-                    if (measured>rate) { rate=measured; best=other; }
-                };
-                if (explore_layout && !base.tile && !base.profile && plan.tile>=5) {
-                    auto alt=best;
-                    const bool wide_cubic = plan.length>=pm1_wide_cubic_min_length &&
-                        ecm_stage1::stage1_ntt_radix3(plan.length);
-                    alt.tile=best.tile && best.tile!=plan.tile ? plan.tile : wide_cubic ? 12 : plan.tile-2;
-                    compare(alt);
-                }
-                if (explore_layout && !base.outer_max && !base.profile && tile_log(plan.length)>(best.tile ? best.tile : plan.tile)) {
-                    auto alt=best;
-                    alt.outer_max=(best.outer_max ? best.outer_max : plan.outer_max)==2 ? 4 : 2;
-                    compare(alt);
-                }
-                if (explore_layout && !fine_scores.count(batch) && ecm_stage1::stage1_ntt_radix5(plan.length)) {
-                    using Layout=Stage1NttOptions::MixedLayout;
-                    for (const auto layout:{Layout::Twiddle,Layout::Pfa,Layout::Coalesced}) {
-                        if (layout==best.mixed_layout || (layout==Layout::Coalesced && best.mixed_layout==Layout::Automatic)) continue;
-                        auto alt=best;
-                        alt.mixed_layout=layout;
-                        compare(alt);
-                    }
-                    if (p/plan.length>=radix5_limb_min_digit_bits) {
-                        auto alt=best;
-                        alt.fused_radix5_inverse=true;
-                        compare(alt);
-                    }
-                }
-                if (explore_layout && batch!=probe_batch && rescan_graph) {
-                    for (const int graph:{0,1,2,int(pm1_max_graph_bits)}) {
-                        if (graph==best.window) continue;
-                        auto alt=best;
-                        alt.window=graph;
-                        compare(alt);
-                    }
-                }
-                const auto fine=sample(batch,best,Round::Fine);
-                if (fine.rate>=rates[batch].rate) {
-                    rates[batch]={fine.rate,grid.fine_repeats};
-                    fine_scores.insert_or_assign(batch,fine);
-                }
-            }) && !fine_scores.count(batch)) failed.insert(batch);
-        };
-        auto fastest=[&] { return std::max_element(fine_scores.begin(),fine_scores.end(),[](const auto& a,const auto& b) {
-            return a.second.rate<b.second.rate;
-        }); };
-        if (!restored) {
-            for (auto b:anchors) {
-                scan(b,b==probe_batch);
-                if (failed.count(b)) break;
-                if (b==probe_batch) options=fixed_plan(options,fine_scores.at(b).plan);
-            }
-            if ((scan_tile || rescan_graph) && !fine_scores.empty() && fastest()->first!=probe_batch)
-                scan(fastest()->first,true);
-        }
-        if (rates.empty()) continue;
-        const auto percent=grid.find_percent ? grid.find_percent : base.batch_target_percent;
-        if (grid.find_percent) {
-            unsigned high=recommended_batch(rates,percent), low=grid.batch.first;
-            while (low<high) {
-                const unsigned mid=low+(high-low)/2;
-                if (!rates.count(mid) && !failed.count(mid)) scan(mid,false);
-                if (!failed.count(mid) && recommended_batch(rates,percent)<=mid) high=mid;
-                else low=mid+1;
-            }
-        }
-        auto best=fastest();
-        while (restored && best!=fine_scores.end() && cached_fine.count(best->first)) {
-            const unsigned batch=best->first;
-            if (fits([&] {
-                const auto check=sample(batch,cached_fine.at(batch),Round::Recheck);
-                if (check.rate>best->second.rate) best->second=check;
-                rates[batch].rate=best->second.rate;
-            })) break;
-            rates.erase(batch);
-            fine_scores.erase(best);
-            best=fastest();
-        }
-        if (best==fine_scores.end()) continue;
-        found=true;
-        if (!base.tune_file.empty()) {
-            const auto parent=std::filesystem::u8path(base.tune_file).parent_path();
-            if (!parent.empty()) std::filesystem::create_directories(parent);
-            ecm_io::FileLock lock(base.tune_file);
-            auto latest=load(base.tune_file);
-            const auto condition=std::to_string(latest.condition(identity));
-            for (const auto& [batch,score]:fine_scores) {
-                const auto winner=std::find_if(db.pm1_stage1.begin(),db.pm1_stage1.end(),[&](const Fields& row) {
-                    return uint(row,"condition")==id && uint(row,"batch")==batch &&
-                           uint(row,"b1")==b1 && uint(row,"reference_bits")==p && pt::tested_fine(row) &&
-                           real(row,"iter_per_s")==score.rate && same_dispatch(row,score.plan);
-                });
-                if (winner==db.pm1_stage1.end()) continue;
-                auto row=*winner;
-                row["condition"]=condition;
-                row["batch_scope"]=pt::quoted(scope);
-                latest.update_pm1(std::move(row));
-            }
-            ecm_io::write_atomic(base.tune_file,latest.serialize(true));
-        }
-        const auto selected=recommended_batch(rates,percent);
-        ecm_log_accent(EcmLogAccent::Report,
-                       "pm1_stage1_length_done: p=%u length=%u phase=fine batch=%u graph=%u iter_per_s=%.9g\n",
-                       p,plan.length,best->first,best->second.plan.window,best->second.rate);
-        std::map<BatchRole,Score> roles{{Capacity,fine_scores.rbegin()->second},{Fastest,best->second},
-                                       {Economical,fine_scores.at(selected)}};
-        if (fine_scores.count(1)) roles.emplace(Single,fine_scores.at(1));
-        report_batch_rows(roles,percent,"",task.execution.ntt_diagnostics);
-        ecm_log_accent(EcmLogAccent::Report,"pm1_stage1_tune: length=%u target=%u%% batch=%u measured=%u reused=%u\n",
-                       plan.length,percent,selected,measured_count,reused_count);
-        ecm_ts_fprintf(stdout,"============================================================\n");
     }
     if (!found) throw BudgetError("no P-1 NTT length or batch fits the grid and memory budget");
     return 0;

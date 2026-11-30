@@ -25,6 +25,8 @@ struct Stage1NttOptions {
     unsigned max_batch = stage1_ntt_max_curves;
     unsigned max_batch_pm1 = 0;
     unsigned type_pm1 = 1;
+    std::string prpll_plan;
+    bool prpll_l2 = true;
     unsigned batch_target_percent = 95;
     unsigned naf_gpu_min_bits = 0;
 

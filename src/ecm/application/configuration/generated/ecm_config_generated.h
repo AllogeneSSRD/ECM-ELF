@@ -44,7 +44,7 @@ inline constexpr int64_t stage1_ntt_allow_known_factors_minimum=0;
 inline constexpr int64_t stage1_ntt_allow_known_factors_maximum=1;
 inline constexpr int64_t stage1_ntt_max_batch_minimum=1;
 inline constexpr int64_t stage1_ntt_max_batch_maximum=512;
-inline constexpr int64_t stage1_ntt_type_pm1_minimum=1;
+inline constexpr int64_t stage1_ntt_type_pm1_minimum=0;
 inline constexpr int64_t stage1_ntt_type_pm1_maximum=74;
 inline constexpr int64_t stage1_ntt_max_batch_pm1_minimum=0;
 inline constexpr int64_t stage1_ntt_max_batch_pm1_maximum=512;
@@ -318,7 +318,7 @@ inline const Binding<Stage1Values> stage1_bindings[]={
     {"ntt_tight_weighted_bound",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_tight_weighted_bound,v);},[](Stage1Values&c,const Stage1Values&v){c.ntt_tight_weighted_bound=v.ntt_tight_weighted_bound;}},
     {"ntt_tune_file",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_tune_file,v);},[](Stage1Values&c,const Stage1Values&v){c.ntt_tune_file=v.ntt_tune_file;}},
     {"ntt_max_batch",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_max_batch,v);},[](Stage1Values&c,const Stage1Values&v){c.ntt_max_batch=v.ntt_max_batch;}},
-    {"ntt_type_pm1",[](Stage1Values&c,const std::string&v){c.ntt_type_pm1=static_cast<int>(bounded_integer(v,"ntt_type_pm1",1,74));},[](Stage1Values&c,const Stage1Values&v){c.ntt_type_pm1=v.ntt_type_pm1;}},
+    {"ntt_type_pm1",[](Stage1Values&c,const std::string&v){c.ntt_type_pm1=static_cast<int>(bounded_integer(v,"ntt_type_pm1",0,74));},[](Stage1Values&c,const Stage1Values&v){c.ntt_type_pm1=v.ntt_type_pm1;}},
     {"ntt_max_batch_pm1",[](Stage1Values&c,const std::string&v){c.ntt_max_batch_pm1=static_cast<int>(bounded_integer(v,"ntt_max_batch_pm1",0,512));},[](Stage1Values&c,const Stage1Values&v){c.ntt_max_batch_pm1=v.ntt_max_batch_pm1;}},
     {"ntt_batch_target_percent",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_batch_target_percent,v);},[](Stage1Values&c,const Stage1Values&v){c.ntt_batch_target_percent=v.ntt_batch_target_percent;}},
     {"ntt_memory_mib",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_memory_mib,v);},[](Stage1Values&c,const Stage1Values&v){c.ntt_memory_mib=v.ntt_memory_mib;}},

@@ -51,7 +51,8 @@ inline bool is_laptop_4060(int major,int minor,int sms,std::string_view name) {
 }
 
 inline ecm_stage1::Stage1NttOptions pm1_options(ecm_stage1::Stage1NttOptions options) {
-    options.convolution = ecm_stage1::NttConvolution::Weighted;
+    options.convolution = options.type_pm1 == 0 ? ecm_stage1::NttConvolution::Linear
+                                               : ecm_stage1::NttConvolution::Weighted;
     options.max_batch = options.pm1_batch_limit();
     options.window = graph_constraint(options, true);
     return options;

@@ -295,7 +295,8 @@ struct Plan {
     std::map<std::string, Phase> phases;
     std::vector<CUdeviceptr> hybridFlags;
 
-    Plan(Session& gpu, const fs::path& directory, int ordinal, bool checkCrtBound, bool allowGuarded = false) {
+    Plan(Session& gpu, const fs::path& directory, int ordinal, bool checkCrtBound, bool allowGuarded = false,
+         bool persistL2 = true) {
         std::ifstream manifest(directory / "plan.txt");
         const auto header = readHeader(manifest);
         geometry = header.geometry;
@@ -333,7 +334,7 @@ struct Plan {
                 throw std::runtime_error("invalid PRPLL multiply buffer bindings");
             }
         }
-        gpu.setPersistentL2(gpu.buffers.at(header.hot));
+        if (persistL2) gpu.setPersistentL2(gpu.buffers.at(header.hot));
         gpu.modules.resize(header.modules);
         for (size_t index = 0; index < header.modules; ++index) {
             auto image = readBytes(directory / ("image-" + std::to_string(index) + ".bin"));
