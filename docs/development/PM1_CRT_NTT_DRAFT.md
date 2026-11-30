@@ -112,6 +112,30 @@ PRPLL 3161 在两张 GPU 上通过稠密输入的平方乘 3 和近模数输入�
 
 4070 Ti 另测每次 32,768 步平方乘 3，每格两次，Graph4 到 Graph64 使 3161 从 76.5 降至 67.7 µs/iter，323161 从 84.8 降至 73.9 µs/iter。该组活跃遥测中位数为 141.8 W、2610 MHz（42 点）。这是固定乘 3 的微基准，实际 P−1 按指数位选择纯平方与平方乘 3。[长样本](../../data/experiments/prpll_m31m61_probe/long-gpu0/timings.json)
 
+### 独立 CUDA 3161 移植探针
+
+导出器用原版 PRPLL 构建指定指数和形状的 CUDA 内核，由隔离的 CUDA shim 记录内核映像、启动尺寸、缓冲绑定和权值表。独立探针只链接 CUDA Driver API。它自己分配缓冲、编解码规范余数、调度首尾迭代和稳态图，并复用原版七核数据流及 `carryFused`。运行探针时无需 PRPLL 进程或 NVRTC。离线 plan 按指数、形状、CUDA 架构和编译参数生成，可用同一 plan 测纯平方、平方乘 3 和重复的混合位序列。原始 plan 与二进制保存在忽略目录。[导出钩子](../../tools/experiments/cuda/prpll_m31m61_plan_capture.inc) · [独立执行器](../../tools/experiments/cuda/prpll_m31m61_native_probe.cpp) · [CUDA Driver Graph API](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__GRAPH.html)
+
+```powershell
+$root = 'data/experiments/prpll_m31m61_probe'
+$exporter = powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/test/build_prpll_m31m61_probe.ps1 `
+    -Revision 6dd3d86 -NativePlan -Build "$root/build_export"
+$native = powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/test/build_prpll_m31m61_native_probe.ps1
+python tools/bench/run_prpll_m31m61_probe.py --exe $exporter --exp 20000003 --device 0 `
+    --input "$root/bench.bin" --output "$root/native-export-gpu0/unused.bin" `
+    --run-dir "$root/native-export-gpu0" --export-plan "$root/native-plan-gpu0"
+& $native "$root/native-plan-gpu0" "$root/bench.bin" "$root/native-output.bin" 0 32768 3 64
+```
+
+末尾参数依次为设备号、迭代数、乘数序列和图批长。`1` 表示纯平方，`3` 表示平方乘 3，`1313` 表示按四位循环。批长须能被序列长度整除。计时采用 CUDA event，从首步开始到末步结束，包含落回整数 word 的末步，上传、下载、转置、构图和预热均在计时外。探针使用原始规范余数文件，不经过 Stage 1 工作队列、Gerbicz、GCD 或 Prime95 存档。
+
+用相同的 M20000003 稠密输入、`1:256:4:256:202`、单 CUDA stream 和 Graph64 轮换测三次，每次 32,768 步。CUDA 13.3、驱动 610.88。独立探针 SHA-256 前缀 `07b00636cc09`，导出器 `9fff3cd4a416`，原版对照 `b907297d3349`。CUDA 分配的 plan 缓冲共 25,172,664 字节。以下为各组三次样本中位数。[计时、余数摘要与遥测](../../data/experiments/prpll_m31m61_probe/native-final/summary.json)
+
+- 4070 Ti 原版平方乘 3 为 66.21 µs/iter，独立探针平方乘 3 为 65.70 µs/iter，循环混合 64 位为 65.26 µs/iter。活跃功耗中位数 196.1 W，SM 时钟 2610 MHz，共 37 点。[原始样本](../../data/experiments/prpll_m31m61_probe/native-final/gpu0/results.json)
+- 4060 Laptop 对应为 209.93、209.84 和 209.32 µs/iter。活跃功耗中位数 33.7 W，SM 时钟 1500 MHz，共 121 点。两张卡均每 500 ms 采样，活动样本阈值为 25% GPU 利用率，三种模式合并统计遥测。[原始样本](../../data/experiments/prpll_m31m61_probe/native-final/gpu1/results.json)
+
+两张卡的 32,768 步平方乘 3 余数逐字节匹配原版。单步、稠密、近模数、143 步混合序列和 64+79 步重启均匹配 GMP。已知高度相关输入仍复现原版 3161 的单次纯平方偏差，该位宽下依然需要独立正确性验证才能用于生产。[双卡校验](../../data/experiments/prpll_m31m61_probe/native-final/verify.json) · [相关输入](../../data/experiments/prpll_m31m61_probe/correlated-words-checked/)
+
 ### 4070 Ti 内核耗时
 
 Nsight Systems 2026.1.3 使用相同的二进制及输入，统计稳态图内 128 步的 GPU 内核时间。所比较的记录均为单 CUDA stream。PRPLL 3161 每步执行 7 个内核、合计 63.3 µs，其中两个域的 `fftMiddleIn` / `fftMiddleOut` 共 18.5 µs，两个域的 `tailSquare` 共 22.0 µs，`carryFused` 为 22.8 µs。`tailSquare` 在块内完成高度维正变换、频域平方及高度维逆变换。`carryFused` 在宽度维合并逆变换、反加权、CRT、进位和下一步的前向宽度变换。[尾部平方内核](https://github.com/gwoltman/gpuowl/blob/6dd3d86/src/cl/tailsquare.cl) · [双域融合进位](https://github.com/gwoltman/gpuowl/blob/6dd3d86/src/cl/carryfused.cl#L2263)
@@ -182,3 +206,32 @@ PFA9 的源读取调整在独立 A/B 测试中将三层打包、四层外部通�
 融合核在 512K 原型中使用 136 个寄存器，限制到 128 个后，按 sm89 的寄存器分配每个 SM 可从一个 256 线程驻留块增加到两个。`shuttle` 的完整迭代时间从 286.2 降到 258.0 µs（4070 Ti），从 1018.9 降到 910.3 µs（4060 Laptop）。4070 Ti 的 Nsight Systems 对照统计每个配置的 128 个图内迭代。最终 512K `shuttle` 将平均内核次数由 18.25 降到 16.75，但融合核每次执行约 84.7 µs，超过分离的 CRT 进位、扫描及三层打包合计的 45.3 µs。布局跨段的打包需要等待整个网格读完原地频谱，工作共享受融合核的寄存器驻留上限约束。[原型资源](../../data/experiments/pm1_carry_fused_0781/cooperative-build/resources.txt) · [最终资源](../../data/experiments/pm1_carry_fused_0781/resident-build/resources.txt) · [Nsight 内核计时](../../data/experiments/pm1_carry_fused_0781/nsys-resident-4070ti/kernel-times.json)
 
 三种模式在双卡上通过 GMP 对拍，包含 1024/1025 个进位段、奇数进位段、指数上限、近模数和相关输入。各模式的 2048 步规范余数逐字节一致。独立频谱缓冲、无 Graph 的 17 步纯平方也与分离路径一致。[4070 Ti 验证](../../data/experiments/pm1_carry_fused_0781/resident-gpu0/) · [4060 Laptop 验证](../../data/experiments/pm1_carry_fused_0781/resident-gpu1/)
+
+<a id="prpll-plan-export"></a>
+
+## P−1 Stage1 的 PRPLL 71 与 74 后端
+
+类型 71 执行 FFT3161，类型 74 执行 FFT323161。V2 计划由固定 PRPLL 源码导出，包含 CUDA 映像、权值、各阶段的启动参数和双操作数乘法。worker 在 CUDA 上运行四位 Graph 和 Gerbicz 通用模乘，校验边界把规范余数交给共用存档逻辑。两个类型都要求 `2*ceil(p/N)+ceil(log2(N))+5 ≤ 90`，因此 M20000003 首轮采用 768K。需要单独证明 74 的 FP32 校正路径及实际输入范围后，才能放宽到原版常用的 384K 形状。[执行入口](../../src/ecm/stage1/cuda/ntt/pm1_prpll.cpp) · [计划导出](../../tools/experiments/cuda/prpll_m31m61_probe.inc)
+
+```powershell
+$root = 'data/experiments/pm1_prpll_71_74'
+$exporter = powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/test/build_prpll_m31m61_probe.ps1 `
+    -Revision 6dd3d86 -NativePlan -Build "$root/build_export"
+python tools/bench/run_prpll_m31m61_probe.py --exe $exporter --exp 20000003 --device 0 `
+    --fft '4:512:3:256:202' `
+    --run-dir "$root/export-0-74" --export-plan "$root/plans/0/74/20000003"
+$env:ECM_PRPLL_PLAN_DIR = (Resolve-Path "$root/plans").Path
+```
+
+同卡导出 71 时把 `--fft` 首字段改为 `1`，并使用独立目录 `plans/0/71/20000003`。计划内含设备可执行代码，应使用自己从已知源码生成的计划。设置 `ntt_type_pm1` 后可直接运行普通 Pminus1 任务。[双卡正确性验证入口](../../tools/test/test_pm1_stage1_prpll.py) · [稳态测量入口](../../tools/bench/bench_pm1_steady.py)
+
+M20000003 的两张卡均以 768K 验证 71 和 74。4070 Ti 使用 `*:512:3:256:202`，4060 Laptop 使用 `*:256:3:512:202`。导出器源自 PRPLL `6dd3d86112bc`，SHA-256 前缀 `73cacec6298e`。隔离探针 `d27d8ee8115c` 用 Graph16 对同一稠密输入执行 8192 步交替的纯平方和平方乘 3，每种卡和类型运行三次。GPU event 覆盖首步至末步，排除建图、初始传输、下载和校验。驱动 610.88、CUDA 13.3.73、sm89。隔离计时未记录独立功耗。
+
+- **4070 Ti** 的单步中位数为 71 的 84.51 µs、74 的 106.02 µs。真实 P−1、B1=3,000,000 的单路稳态墙钟分别为 **10,704、8,653 iter/s**，Goldilocks 类型 1 为 **5,318 iter/s**。三种模式的活跃功耗中位数分别为 210.0、207.7、171.7 W，样本数 48、60、97，SM 时钟为 2610 MHz。[最终复测](../../data/experiments/pm1_prpll_71_74/steady-final/)
+- **4060 Laptop** 的单步中位数为 71 的 279.15 µs、74 的 340.09 µs。真实任务分别为 **3,464、2,849 iter/s**，类型 1 为 **1,570 iter/s**。活跃功耗中位数分别为 38.2、38.2、36.7 W，样本数 150、182、330，SM 时钟为 1500 MHz。[最终复测](../../data/experiments/pm1_prpll_71_74/steady-final/)
+
+每个生产条件测一个长任务，在第 65,536 个已验证 iter 之后取连续两个验证间隔，共 131,072 个生产迭代。墙钟包括 Gerbicz 检查和已验证进度报告，排除启动和停止时写存档。遥测每 500 ms 采样，以 ≥25% GPU 利用率为活跃条件。最终复测使用 ECM-ELF `0.79.0`、SHA-256 前缀 `dc050c35ab1b`，类型 1 基准取同版早一轮的 `c937f287fb9d`。两者均为原生 CUDA worker 的 128-tier 开发构建，该 tier 只约束 ECM 内核。六次测试都在 `k=262145/4328111` 安全停止，规范余数 SHA-256 一致，前缀为 `964a1415145b`。[类型 1 基准](../../data/experiments/pm1_prpll_71_74/steady/)
+
+同指数、同 B1 的独立 PRPLL `7b41a4f`（SHA-256 `9b54e8e9e877`）在 4070 Ti 采用调优后的 384K `4:256:3:256:202`，连续四个 50,000 iter 的间隔测得 **15,181 iter/s**，程序报告的速率中位数为 15,198 iter/s。活跃遥测功耗中位数 176.7 W，共 109 点。[PRPLL 生产对照](../../data/experiments/pm1_prpll_71_74/steady-final/prpll-gpu0-tm9gewex/measure.json)
+
+双卡十二份 8192 步隔离结果逐字节一致。两种计划均通过近模数、768K 相关 digit、原 512K 反例三种输入的 GMP 对照。生产测试以 B1=4096 在 `k=579/5950` 停止后交换后端，所得 Prime95 v8 文件在双卡均与 Goldilocks 一致。关闭迭代 Graph 后，B1 从 7 扩到 9 的稠密余数通过独立模幂，覆盖通用模乘。越界的 512K 计划在启动算术前被拒绝。Prime95 31.07b1 导入 `.add` 和 v8 存档副本，以零次 Stage 1 变换直接进入并完成 Stage 2。[正确性日志](../../data/experiments/pm1_prpll_71_74/regression-final/) · [Prime95 接收日志](../../data/experiments/pm1_prpll_71_74/prime95-screenlog/screen.log)

@@ -4,7 +4,8 @@ param(
     [string]$Revision = 'HEAD',
     [string]$VisualStudio = 'C:/Program Files/Microsoft Visual Studio/18/Community',
     [string]$Toolkit = 'C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.3',
-    [string]$Toolset = 'v145'
+    [string]$Toolset = 'v145',
+    [switch]$NativePlan
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -46,6 +47,17 @@ Copy-Item -LiteralPath $probe -Destination $src
 Insert-ProbeHook (Join-Path $src 'Gpu.h') '  double timePRP(int quick = 7);' "`n  static void runEcmProbe(GpuCommon shared);"
 Insert-ProbeHook (Join-Path $src 'main.cpp') '    shared.background = &background;' `
     "`n    if (std::getenv(`"ECM_PRPLL_PROBE_INPUT`")) { Gpu::runEcmProbe(shared); return 0; }"
+if ($NativePlan) {
+    $capture = Join-Path $repo 'tools/experiments/cuda/prpll_m31m61_plan_capture.inc'
+    $shim = Join-Path $src 'cuda/clwrap_cuda.cpp'
+    Copy-Item -LiteralPath $capture -Destination (Join-Path $src 'cuda')
+    Insert-ProbeHook $shim 'static std::mutex g_allocatedBuffersMutex;' "`n#include `"prpll_m31m61_plan_capture.inc`""
+    Insert-ProbeHook $shim 'moduleRetain(k->parentModule);  // kernel keeps the module alive past clReleaseProgram' `
+        "`n  ecmPrpllPlan::keepImage(prog);"
+    Insert-ProbeHook $shim 'k->buildArgPointers(argPtrs);' `
+        "`n  if (ecmPrpllPlan::capture(q, k, numBlocksX, numBlocksY, lsX, lsY, argPtrs)) return CL_SUCCESS;"
+    [IO.File]::AppendAllText((Join-Path $src 'Gpu.cpp'), "`n#define ECM_PRPLL_NATIVE_EXPORT 1`n")
+}
 [IO.File]::AppendAllText((Join-Path $src 'Gpu.cpp'), "`n#include `"prpll_m31m61_probe.inc`"`n")
 
 $msbuild = Join-Path $VisualStudio 'MSBuild/Current/Bin/amd64/MSBuild.exe'
@@ -71,6 +83,7 @@ foreach ($dll in $nvrtc) { Copy-Item -LiteralPath $dll.FullName -Destination $bi
     binary = $exe
     sha256 = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
     probe_source_sha256 = (Get-FileHash -LiteralPath $probe).Hash.ToLowerInvariant()
+    native_plan_capture_sha256 = $(if ($NativePlan) { (Get-FileHash -LiteralPath $capture).Hash.ToLowerInvariant() })
     toolkit = $Toolkit
     toolset = $Toolset
     nvrtc = @($nvrtc | ForEach-Object { [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() } })

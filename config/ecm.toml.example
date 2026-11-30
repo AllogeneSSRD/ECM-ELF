@@ -448,10 +448,11 @@ target = "gpu"  # string: [cpu|gpu]
 # CUDA Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际
 # 容量还受显存预算限制。
 
-# ntt_type_pm1 = 1  # int: 1|12
-# CUDA P-1 Stage1 NTT type. 1 selects weighted Goldilocks and 12 selects weighted Goldilocks + M61
-# CRT.
-# CUDA P-1 Stage1 NTT 类型。1 选择加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT。
+# ntt_type_pm1 = 1  # int: 1|12|71|74
+# CUDA P-1 Stage1 NTT type. 1 selects weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT,
+# and 71 and 74 select PRPLL FFT3161 and FFT323161 plans from ECM_PRPLL_PLAN_DIR.
+# CUDA P-1 Stage1 NTT 类型。1 选择加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使
+# 用 ECM_PRPLL_PLAN_DIR 中的 PRPLL FFT3161 和 FFT323161 计划。
 
 # ntt_max_batch_pm1 = 0  # int: [0,512]
 # Override ntt_max_batch for Pminus1 tuning and queue batches. Zero inherits the worker's effective

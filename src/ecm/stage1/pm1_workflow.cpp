@@ -1,5 +1,6 @@
 #include "pm1_workflow.h"
 #include "cuda/ntt/pm1_crt.h"
+#include "cuda/ntt/pm1_prpll.h"
 #include "cuda/ntt/tune.h"
 #include "cuda/ntt/ladder.h"
 #include "ecm/integer.h"
@@ -327,7 +328,9 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
     };
     if (state.k < phase.bits) {
         using namespace ecm_mersenne_ntt;
-        const auto run = options.execution.ntt.type_pm1 == pm1_goldilocks_m61 ? pm1_crt_stage1 : pm1_stage1;
+        const auto type = options.execution.ntt.type_pm1;
+        const auto run = is_pm1_prpll(type) ? pm1_prpll_stage1 :
+                         type==pm1_goldilocks_m61 ? pm1_crt_stage1 : pm1_stage1;
         state = run(options.execution.device_index, task.p, phase.exponent, std::move(state),
                     options.execution.ntt, verified, phase.extension ? &phase.extension->base : nullptr, ready);
     }

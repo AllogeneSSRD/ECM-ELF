@@ -203,7 +203,7 @@ def main():
     parser.add_argument("--exe",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--device",type=int,default=0)
-    parser.add_argument("--type",type=int,choices=[1,12],default=12)
+    parser.add_argument("--type",type=int,choices=[1,12,71,74],default=12)
     parser.add_argument("--length",type=int,default=0)
     parser.add_argument("--p",type=int,default=20000003)
     parser.add_argument("--b1",type=int,default=3000000)

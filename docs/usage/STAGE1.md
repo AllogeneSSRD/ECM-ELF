@@ -16,6 +16,8 @@ Pminus1=1,2,400381,-1,500,1000
 
 在 `[stage1]` 或 `[worker.N]` 设置 `ntt_type_pm1 = 12` 可启用 Goldilocks + M61 CRT。类型 1 仍是默认。类型 12 的范围为 128–20,971,520 位，支持 2 的幂和三平面长度，按精确系数界选择最短长度。它使用单任务 worker 和最多 4 位的 Graph，沿用相同的 Gerbicz 检查点、B1 扩展和交接流程。[布局与调优限制](TUNE.md#pm1-stage1-tune)
 
+可选的 CUDA 后端 `ntt_type_pm1 = 71` 和 `74` 分别使用 PRPLL FFT3161、FFT323161。设置环境变量 `ECM_PRPLL_PLAN_DIR` 指向计划根目录，为每个任务准备 `<CUDA设备序号>/<类型>/<指数>/plan.txt` 及同目录的 CUDA 映像和权值表。计划须匹配设备架构和任务，并通过保守 CRT 容量检查。两种后端均使用单任务 worker，保存点和 Prime95 交接格式通用。[计划导出](../development/PM1_CRT_NTT_DRAFT.md#prpll-plan-export)
+
 批内每条任务完成后即可写入 `finished` 并尝试交接。同批其他任务仍在计算或因安全停止留下断点时，已完成的任务仍会提交。交接受阻的任务各自保留回执，重启后重试。
 
 运行中，`pm1_stage1_progress` 汇总当前在流水线内任务的已验证 iter、总 iter、百分比、iter/s 和 ETA。任务进出时，汇总的 iter 和 ETA 随之变化。每条任务的开始、断点、结果及交接另有日志。续算和多任务 ETA 的口径见 [P−1 进度显示](GUI_V2.md#pm1-progress)。

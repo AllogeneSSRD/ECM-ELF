@@ -42,6 +42,16 @@ struct ProbeEvent {
 
 } // namespace
 
+#ifdef ECM_PRPLL_NATIVE_EXPORT
+namespace ecmPrpllPlan {
+void configure(const char* path, cl_command_queue queue, const vector<cl_mem>& initialized);
+void begin();
+void end(const char* name);
+void finish(unsigned type, unsigned p, unsigned n, cl_mem input, cl_mem checksum, cl_mem persistent,
+            cl_mem current, cl_mem right);
+}
+#endif
+
 void Gpu::runEcmProbe(GpuCommon shared) {
   const u32 p = probeInteger("ECM_PRPLL_PROBE_EXPONENT", 3, 1000000000);
   const u32 steps = probeInteger("ECM_PRPLL_PROBE_STEPS", 1, 10000000);
@@ -57,6 +67,43 @@ void Gpu::runEcmProbe(GpuCommon shared) {
   if (fft.spec() != FFTConfig(spec).spec()) {
     throw std::invalid_argument("PRPLL substituted another transform for the requested -fft");
   }
+
+#ifdef ECM_PRPLL_NATIVE_EXPORT
+  if (const char* directory = std::getenv("ECM_PRPLL_NATIVE_PLAN")) {
+    auto gpu = Gpu::make(p, shared, fft, {}, true, uses);
+    if ((fft.shape.fft_type != FFT3161 && fft.shape.fft_type != FFT323161) ||
+        fft.WordSize != 8 || !gpu->in_place || gpu->useLongCarry ||
+        gpu->use_graphs || gpu->multi_q || gpu->l2_striping || gpu->statsBits || gpu->wantROE) {
+      throw std::invalid_argument("ECM PRPLL plan requires in-place short carry, one queue and no graphs or stats");
+    }
+    auto& data = gpu->bufData;
+    auto& aux = gpu->bufAux;
+    auto& sum = gpu->bufSumOut;
+    auto q = gpu->queue.get();
+    gpu->queue.finish();
+    probeCuda(cuCtxSetCurrent(q->context->ctx));
+    ecmPrpllPlan::configure(directory, q, {gpu->bufTrigH->get(), gpu->bufTrigM->get(),
+        gpu->bufTrigW->get(), gpu->bufConstWeights.get(), gpu->bufWeights.get()});
+    const auto phase = [](const char* name, auto fn) {
+      ecmPrpllPlan::begin();
+      fn();
+      ecmPrpllPlan::end(name);
+    };
+    phase("load", [&] { gpu->transpIn(data, aux); });
+    for (bool mul3 : {false, true}) {
+      phase(mul3 ? "first3" : "first1", [&] { gpu->square(data, data, LEAD_NONE, LEAD_WIDTH, mul3); });
+      phase(mul3 ? "step3" : "step1", [&] { gpu->square(data, data, LEAD_WIDTH, LEAD_WIDTH, mul3); });
+      phase(mul3 ? "last3" : "last1", [&] { gpu->square(data, data, LEAD_WIDTH, LEAD_NONE, mul3); });
+      phase(mul3 ? "single3" : "single1", [&] { gpu->square(data, data, LEAD_NONE, LEAD_NONE, mul3); });
+    }
+    phase("decode", [&] { gpu->transpOut(aux, data, sum); });
+    phase("multiply", [&] { gpu->modMul(data, gpu->bufCheck); });
+    ecmPrpllPlan::finish(fft.shape.fft_type==FFT3161 ? 71 : 74, p, gpu->N, aux.get(), sum.get(),
+                         gpu->buf1.get(), data.get(), gpu->bufCheck.get());
+    log("ECM_PRPLL_NATIVE_PLAN p=%u fft=%s length=%u\n", p, fft.spec().c_str(), gpu->N);
+    return;
+  }
+#endif
 
   const auto bytes = (p + 7) / 8;
   Words initial((p + 31) / 32, 0);

@@ -597,9 +597,9 @@ Fused tile width in radix-2 layers. Zero uses the profile.
 ntt_type_pm1 = 1
 ```
 
-Type `int` · Range `1|12` · Worker override `[worker.N] ntt_type_pm1` · Level `advanced`.
+Type `int` · Range `1|12|71|74` · Worker override `[worker.N] ntt_type_pm1` · Level `advanced`.
 
-CUDA P-1 Stage1 NTT type. 1 selects weighted Goldilocks and 12 selects weighted Goldilocks + M61 CRT.
+CUDA P-1 Stage1 NTT type. 1 selects weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 select PRPLL FFT3161 and FFT323161 plans from ECM_PRPLL_PLAN_DIR.
 
 ### ntt_warp_tail
 

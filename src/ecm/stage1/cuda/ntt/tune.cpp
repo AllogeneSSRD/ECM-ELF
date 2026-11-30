@@ -1,6 +1,7 @@
 #include "tune.h"
 #include "batch_timing.h"
 #include "pm1_crt.h"
+#include "pm1_prpll.h"
 #include "pm1_timing.h"
 #include "profiles.h"
 #include "ecm/stage1/ntt_target.h"
@@ -1672,6 +1673,8 @@ std::string tune_shape_descriptor(const Plan& plan) {
 
 std::string ntt_pipeline(const Plan& plan) {
     if (plan.pm1_type == pm1_goldilocks_m61) return "goldilocks+m61+crt";
+    if (plan.pm1_type == pm1_prpll_3161) return "prpll-fft3161";
+    if (plan.pm1_type == pm1_prpll_323161) return "prpll-fft323161";
     std::string pipeline;
     const auto add = [&](unsigned mask, const char* name) {
         if (!(plan.dataflow & mask)) return;
@@ -1699,6 +1702,10 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     using ecm_stage2::tune::real;
     const auto weighted=pm1_options(base);
     Pm1BatchPlan selected{1,1,weighted,{}};
+    if (is_pm1_prpll(base.type_pm1)) {
+        selected.ntt.length = pm1_prpll_length(index,exponents.at(0),base);
+        return selected;
+    }
     if (base.type_pm1 == pm1_goldilocks_m61) {
         selected.ntt.length = pm1_crt_length(exponents.at(0),base);
         return selected;
@@ -1850,7 +1857,7 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
     using ecm_stage2::tune::uint;
     using ecm_stage2::tune::real;
     if (grid.naf.first) throw std::invalid_argument("P-1 tune has no NAF window");
-    if (task.execution.ntt.type_pm1 == pm1_goldilocks_m61)
+    if (task.execution.ntt.type_pm1 != 1)
         throw std::invalid_argument("-tune pm1 currently requires ntt_type_pm1=1");
     const auto base=pm1_options(task.execution.ntt);
     if (grid.batch.first>base.max_batch) throw std::invalid_argument("requested batch exceeds the effective P-1 limit (ntt_max_batch_pm1 or ntt_max_batch)");

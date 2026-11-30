@@ -597,9 +597,9 @@ ntt_tile = 0
 ntt_type_pm1 = 1
 ```
 
-类型 `int` · 范围 `1|12` · Worker 覆盖 `[worker.N] ntt_type_pm1` · 级别 `高级`。
+类型 `int` · 范围 `1|12|71|74` · Worker 覆盖 `[worker.N] ntt_type_pm1` · 级别 `高级`。
 
-CUDA P-1 Stage1 NTT 类型。1 选择加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT。
+CUDA P-1 Stage1 NTT 类型。1 选择加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用 ECM_PRPLL_PLAN_DIR 中的 PRPLL FFT3161 和 FFT323161 计划。
 
 ### ntt_warp_tail
 

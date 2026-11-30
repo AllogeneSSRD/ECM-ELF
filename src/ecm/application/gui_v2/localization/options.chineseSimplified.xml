@@ -75,7 +75,7 @@
       <Item id="option_stage1_ntt_tight_weighted_bound" name="CUDA Stage1 的原生 Edwards NAF 使用更紧的无符号系数界。自动选型将通过该界的短加权计划与其他合法计划一同实测。false 使用保守界。" />
       <Item id="option_stage1_ntt_tune_file" name="共享调优 TOML。Stage1 NTT 计划写入单个 [ntt] 矩阵，与 Stage2 调优数据共存。路径相对配置目录。留空关闭持久化。" />
       <Item id="option_stage1_ntt_max_batch" name="CUDA Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际容量还受显存预算限制。" />
-      <Item id="option_stage1_ntt_type_pm1" name="CUDA P-1 Stage1 NTT 类型。1 选择加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT。" />
+      <Item id="option_stage1_ntt_type_pm1" name="CUDA P-1 Stage1 NTT 类型。1 选择加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用 ECM_PRPLL_PLAN_DIR 中的 PRPLL FFT3161 和 FFT323161 计划。" />
       <Item id="option_stage1_ntt_max_batch_pm1" name="Pminus1 调优与队列选批专用上限。0 继承当前 worker 生效的 ntt_max_batch，1–512 直接指定 Pminus1 上限。" />
       <Item id="option_stage1_ntt_batch_target_percent" name="ECM 曲线和 Pminus1 任务共用的 CUDA Stage1 NTT 选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。" />
       <Item id="option_stage1_ntt_memory_mib" name="Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%；显式预算也受空闲显存限制。" />

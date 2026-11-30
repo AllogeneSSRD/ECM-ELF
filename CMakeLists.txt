@@ -593,7 +593,9 @@ if(ECM_ENABLE_CUDA)
         target_compile_options(ecm_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--maxrregcount=${ECM_MAXRREG}>)
     endif()
 
-    target_link_libraries(ecm_cuda ${GMP_LIBRARY})
+    find_package(CUDAToolkit REQUIRED)
+    # The CUDA compiler and the C++-only toolkit includes above already provide cuda.h.
+    target_link_libraries(ecm_cuda ${GMP_LIBRARY} $<TARGET_FILE:CUDA::cuda_driver>)
 
     if(MSVC)
         # indicators.hpp uses Unicode block glyphs; force UTF-8 for host C++ TUs.

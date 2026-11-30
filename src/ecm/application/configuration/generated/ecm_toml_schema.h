@@ -66,7 +66,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage1","ntt_pad_batch","int","[0|1]","stage1","ntt_pad_batch","",false},
     {"stage1","ntt_tight_weighted_bound","bool","[false|true|0|1]","stage1","ntt_tight_weighted_bound","",false},
     {"stage1","ntt_max_batch","int","[1,512]","stage1","ntt_max_batch","",false},
-    {"stage1","ntt_type_pm1","int","1|12","stage1","ntt_type_pm1","",false},
+    {"stage1","ntt_type_pm1","int","1|12|71|74","stage1","ntt_type_pm1","",false},
     {"stage1","ntt_max_batch_pm1","int","[0,512]","stage1","ntt_max_batch_pm1","",false},
     {"stage1","ntt_batch_target_percent","int","[1,100]","stage1","ntt_batch_target_percent","",false},
     {"stage1","ntt_memory_mib","int","[0,1048576]","stage1","ntt_memory_mib","",false},

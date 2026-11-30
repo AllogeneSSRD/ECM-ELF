@@ -1,15 +1,15 @@
 {
   "schema_version": 2,
   "sha256": {
-    "src/ecm/application/configuration/generated/ecm_config_generated.h": "ab13cfcf36e47d8d9874ba59186845302a7597377d76e04991069b9e0015c209",
+    "src/ecm/application/configuration/generated/ecm_config_generated.h": "9dc78c42797e6d70a4abbf6f1cfc7ffad334c64fd8d1e00c1b2e1ceee58c456c",
     "src/ecm/platform/generated/configuration_defaults.h": "af22e4abdde18e1541e416d2d0e0fc5b917e148b6fbec3be52f41c6ced3c493f",
-    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "6a88431f2e5d8eb4b3149bd15e57290379139e355c89d5222db1e86b08bb74a4",
+    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "233b6e8eec59de575c1267691ed91bb0a73936f387650d76dd2b96efc38db057",
     "src/ecm/application/configuration/generated/ecm_toml_template.h": "4432ce443dc34b40916fe7fdd53f2341110aa8fff45c5c42067a8bf591f76d4c",
     "config/ecm.toml.default": "57736e03249ffbf69c175ae3f64563301fae071f7de28f0eba37d63db68b45a9",
-    "config/ecm.toml.example": "919d20a00cbe1facabf781916e82ceda4e423530c697114ca87e24cacc6a0b7b",
-    "docs/ECM_TOML_REFERENCE.en.md": "3ec2f69ba8cad8915a66682ed867e419929f22a94098d59b2e4af01fc9680832",
-    "docs/ECM_TOML_REFERENCE.zh-CN.md": "f6dff2919727ebd63277d524217a58598de86e05fa55d74c01c6a47980b97aa5",
-    "config/ecm_options.json": "4926752bae53b3a3466dd3e0197b4e687d3106952b0868778d31e817420ce094",
+    "config/ecm.toml.example": "ee28435586fbb868e5426c37210d5dbb84ecb436baabd6cad02cf440fa5341ee",
+    "docs/ECM_TOML_REFERENCE.en.md": "7ca0e75609d46a6e0f3ef18c29c66b5023f5592b6209589614d6019b0bc11a65",
+    "docs/ECM_TOML_REFERENCE.zh-CN.md": "15e9af4a4ba8624f6ddfbfc24b253f91da0cc396443d5dc97be1cc2c8578e99f",
+    "config/ecm_options.json": "637badf1845ff464e741427689b3fc82c90e34261e136515a94aa1ce47e96005",
     "tools/gen/generate_ecm_config.py": "ff099ffb9875fe36a4af043ef0679087c4466d9d1f8ae9226fff95b89f3786af"
   }
 }
