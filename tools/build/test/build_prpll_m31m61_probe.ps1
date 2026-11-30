@@ -48,6 +48,16 @@ Copy-Item -LiteralPath $probe -Destination $src
 Insert-ProbeHook (Join-Path $src 'Gpu.h') '  double timePRP(int quick = 7);' "`n  static void runEcmProbe(GpuCommon shared);"
 Insert-ProbeHook (Join-Path $src 'main.cpp') '    shared.background = &background;' `
     "`n    if (std::getenv(`"ECM_PRPLL_PROBE_INPUT`")) { Gpu::runEcmProbe(shared); return 0; }"
+$probeCache = @'
+
+#ifdef _WIN32
+  if (const auto* path = _wgetenv(L"ECM_PRPLL_KERNEL_CACHE_DIR"); path && *path) { cacheDir = path; }
+#else
+  if (const auto* path = std::getenv("ECM_PRPLL_KERNEL_CACHE_DIR"); path && *path) { cacheDir = path; }
+#endif
+'@
+Insert-ProbeHook (Join-Path $src 'Args.cpp') '  for (auto& p : {proofResultDir, proofToVerifyDir, cacheDir}) { fs::create_directory(p); }' `
+    ($probeCache + "`n") -Before
 if ($NativePlan) {
     $capture = Join-Path $repo 'tools/experiments/cuda/prpll_m31m61_plan_capture.inc'
     $hybridGuard = Join-Path $repo 'tools/experiments/cuda/prpll_hybrid_guard.cl'

@@ -1,6 +1,7 @@
 #pragma once
 #include "tune_ecm.h"
 #include "cpu_tune_section.h"
+#include "tune_comments.h"
 #include "tune_matrix_text.h"
 #include "tune_ntt_profile.h"
 #include "ecm/stage2/probability.h"
@@ -17,6 +18,7 @@
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/ntt_sizes.h"
 #include "ecm/stage1/prpll_length.h"
+#include "ecm/stage1/prpll_uses.h"
 
 namespace ecm_stage2 { namespace tune { namespace portable {
 constexpr unsigned format=18;
@@ -471,7 +473,7 @@ inline void keep_stage1_winners(std::vector<Fields>& rows) {
     };
     for(size_t i=0;i<rows.size();++i) {
         auto& row=rows[i];
-        if(is_runtime_stage1_ntt(row) || row.count("prpll_plan"))continue;
+        if(is_runtime_stage1_ntt(row) || row.count("prpll_build_kernel"))continue;
         const auto type=text(row,"ntt_type");
         const auto field=[&](const char* key) { return row.count(key) ? text(row,key) : std::string{}; };
         // Weighted digit widths follow p/length. Linear packing can be fixed
@@ -832,6 +834,7 @@ inline void hydrate(Fields &s,const Fields &condition,bool ntt=false) {
 }
 struct Profile {
     Fields metadata;
+    TuneComments comments;
     std::map<Word,Fields> conditions;
     std::vector<Fields> samples,ntt,stage1_ntt,pm1_stage1,parallel;
     bool stage1_compacted=false;
@@ -913,6 +916,17 @@ struct Profile {
             sample.count("naf_window") || sample.count("curve") || sample.count("naf_memory_bytes"))
             throw std::runtime_error("invalid P-1 tuning condition or arithmetic");
         if (type==71 || type==74) {
+            if (const auto legacy=sample.find("prpll_plan"); legacy!=sample.end()) {
+                if (!sample.emplace("prpll_build_kernel",legacy->second).second &&
+                    text(sample,"prpll_build_kernel")!=text(sample,"prpll_plan"))
+                    throw std::runtime_error("conflicting PRPLL build kernel identifiers");
+                sample.erase(legacy);
+            }
+            if (auto uses=sample.find("prpll_uses"); uses!=sample.end()) {
+                const auto normalized=ecm_stage1::normalize_prpll_uses(text(sample,"prpll_uses"));
+                if (normalized.empty()) sample.erase(uses);
+                else uses->second=quoted(normalized);
+            }
             validate_provenance(sample);
             const auto bits=uint(sample,"reference_bits"), cap=uint(sample,"max_exp");
             const auto bound=uint(sample,"b1"), peak=uint(sample,"peak_bytes");
@@ -920,7 +934,7 @@ struct Profile {
                 uint(sample,"length")>ecm_stage1::pm1_ntt_max_length ||
                 !ecm_stage1::pm1_prpll_supported_length(unsigned(uint(sample,"length"))) ||
                 uint(sample,"batch")!=1 || uint(sample,"graph_bits")>4 || uint(sample,"l2_persist")>1 ||
-                bound<2 || bound>5000000000ull || !peak || text(sample,"prpll_plan").empty() ||
+                bound<2 || bound>5000000000ull || !peak || text(sample,"prpll_build_kernel").empty() ||
                 !(real(sample,"iter_per_s")>0))
                 throw std::runtime_error("invalid PRPLL P-1 tune row");
             for (auto& old:pm1_stage1) {
@@ -1097,6 +1111,7 @@ struct Profile {
                 continue;
             }
             cpu_table=false;
+            out.comments.observe(line);
             if(retain_cpu_only)continue;
             line=trimmed;if(line.empty() || line[0]=='#')continue;
             if(rows) {
@@ -1176,7 +1191,7 @@ struct Profile {
         }
         finish();
         if(retain_cpu_only && in.eof())return out;
-        if(in.eof() && out.metadata.empty() && out.conditions.empty() && !out.cpu_stage2_tables.empty() && sections.empty())
+        if(in.eof() && sections.empty())
             return out;
         if(!in.eof() || !supported_format(uint(out.metadata,"format")) || required(out.metadata,"unit")!="\"full_stage2\"" ||
            out.conditions.empty())
@@ -1200,8 +1215,11 @@ struct Profile {
         // Legacy format-8 conditions included a program version. Transfer it
         // to rows, then merge conditions that now describe the same hardware.
         Profile normalized;normalized.metadata=out.metadata;std::map<Word,Word> remap;
+        normalized.comments=std::move(out.comments);
         normalized.cpu_stage2_tables=std::move(out.cpu_stage2_tables);
         for(const auto &c:out.conditions) {auto fields=c.second;for(const char *key:{"env_giant_seed_coop","env_s4_coop_reduce","env_s4_coop_tpb","env_s4_coop_kernel"})fields.erase(key);remap[c.first]=normalized.condition(fields);}
+        for (const auto& [old,current]:remap)
+            normalized.comments.rename_section("[condition."+std::to_string(old)+"]","[condition."+std::to_string(current)+"]");
         std::map<std::string,size_t> merged;
         for(auto s:out.samples) {
             s["condition"]=std::to_string(remap.at(uint(s,"condition")));const auto key=scope(s);
@@ -1232,12 +1250,15 @@ struct Profile {
         for(auto s:out.parallel){s["condition"]=std::to_string(remap.at(uint(s,"condition")));normalized.update_parallel(std::move(s),false);}
         normalized.revision=out.revision;return normalized;
     }
-    std::string serialize(bool stage1_winners=false)const {
-        if(conditions.empty() && metadata.empty() && !cpu_stage2_tables.empty())return cpu_stage2_tables;
+    std::string serialize(bool stage1_winners=false,bool include_comments=true)const {
+        if(conditions.empty() && metadata.empty() && !cpu_stage2_tables.empty())
+            return include_comments ? comments.restore(cpu_stage2_tables) : cpu_stage2_tables;
         const bool pm1_backends=std::any_of(pm1_stage1.begin(),pm1_stage1.end(),[](const Fields& row) {
             return row.count("pm1_type")!=0;
         });
-        std::ostringstream out;out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n[profile]\nformat = "<<(pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
+        std::ostringstream out;
+        if (!include_comments || comments.empty()) out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n";
+        out<<"[profile]\nformat = "<<(pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
         for(const auto &c:conditions) {
             out<<"\n[condition."<<c.first<<"]\n";
@@ -1292,7 +1313,7 @@ struct Profile {
         }
         if(!parallel.empty())emit("stage2_parallel",parallel,false);
         if(!cpu_stage2_tables.empty())out<<'\n'<<cpu_stage2_tables;
-        return out.str();
+        return include_comments ? comments.restore(out.str()) : out.str();
     }
 };
 class Budget {

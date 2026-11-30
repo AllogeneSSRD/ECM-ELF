@@ -10,6 +10,7 @@ struct PrpllCandidate {
     unsigned p, type, length, bpw, max_exp;
     size_t buffer_bytes;
     std::string id, fft;
+    std::string uses, tune_base, tune_option;
 };
 
 std::vector<PrpllCandidate> pm1_prpll_candidates(int device, const ecm_stage1::NttTuneGrid&,

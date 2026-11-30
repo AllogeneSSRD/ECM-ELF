@@ -5,9 +5,11 @@
 #include "ladder.h"
 #include "ecm/platform/logging.h"
 #include "ecm/stage1/prpll_length.h"
+#include "ecm/stage1/prpll_uses.h"
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <memory>
 
 namespace ecm_mersenne_ntt {
@@ -63,8 +65,15 @@ PrpllCandidate describe(const std::filesystem::path& directory,unsigned p,
     }
     std::string fft;
     std::ifstream(directory/"fft.txt")>>fft;
+    std::ifstream parameters(directory/"uses.txt");
+    auto uses=ecm_stage1::normalize_prpll_uses(std::string(std::istreambuf_iterator<char>(parameters),{}));
+    std::string tune_base,tune_option;
+    if (std::ifstream marker(directory/"tune-use.txt"); marker.is_open() &&
+        (!(marker>>tune_base>>tune_option) || !valid_plan_id(tune_base) || tune_option.find('=')==tune_option.npos || fft.empty()))
+        throw std::runtime_error("invalid PRPLL tune-use metadata");
     return {p,plan.type,g.n,g.maxWordBits(),unsigned(std::min<uint64_t>(limit,ecm_stage1::pm1_ntt_max_exponent)),
-            buffer_bytes,options.prpll_plan.empty() ? "default" : options.prpll_plan,std::move(fft)};
+            buffer_bytes,options.prpll_plan.empty() ? "default" : options.prpll_plan,std::move(fft),
+            std::move(uses),std::move(tune_base),std::move(tune_option)};
 }
 
 class PrpllLane {

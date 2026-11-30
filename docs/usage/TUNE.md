@@ -7,6 +7,8 @@
 - 比较内核布局时，`ntt_profile=0` 允许自动选型。`1` 和 `2` 分别采用至多 12 层和 10 层的 tile 默认值。显式 `ntt_tile`、`ntt_outer_radix_limit`、`ntt_window_bits` 和 `ntt_warp_tail` 可固定对应维度。tile 和 outer 按 radix-2 层数计，窗口按每次 Graph 的迭代位数计。
 - `[shared] tune_file` 指向实测缓存。通过 `-tune` 生成结果，生产按设备、任务、约束和预算复用。选择结果从日志核对，完整分派值可用 `--ntt-diagnostics` 查看。
 
+调优文件支持以 `#` 开头的独立注释行，含行首缩进。重写会保留文件开头、表内和文件末尾的注释。表被合并或移除后，无法放回原表的注释放在文件末尾。
+
 ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽和布局约束筛选。固定 profile 补齐未指定的布局，当前设备和任务再检查候选的算术与显存条件。P−1 Graph 设置至多为 4，并应用 P−1 的批量上限。[布局与 Graph 规则](../../src/ecm/stage1/cuda/ntt/profiles.h)
 
 调优重跑按实际分派匹配记录，包括卷积、点数、digit 位宽、前后向分解、tile、outer、Graph、warp 尾和内部融合。生产可把适用于当前指数的历史记录用作布局和批量参考。P−1 同批任务的 digit 位宽随各自指数计算。 [选型与记录匹配](../../src/ecm/stage1/cuda/ntt/tune.cpp)
@@ -19,11 +21,33 @@ ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽�
 
 `ecm_cuda -tune "pm1,length=2560,batch=1-4,time=1,repeat=2:5" 4096` 实测 P−1 的 NTT，将结果写入共享 `tune_file` 的 `[pm1.stage1]` 矩阵。也可写 `pm1,ntt`。支持下文的 `exp`、`length`、`batch`、`time`、`repeat`、`find` 和 `force`。省略 B1 时取 128。显式批量范围测试其中的每个批量，自动搜索先测试按倍数递增的批量及显存上限，`find` 在已测峰值附近补测较小批量。
 
-调优自动比较 0（线性 Goldilocks）、1（加权 Goldilocks）、71（PRPLL FFT3161）和 74（PRPLL FFT323161）。同一参考指数先用默认设置测单任务吞吐。对有计划的 71 和 74，每个长度在默认计划之外也粗测其他 FFT 计划，并以该长度最快的形状参与排名。最快的前 20% 向上取整，至少保留一项进入精调。超出位宽、找不到计划或校验失败的候选不进入排名。类型 12 可在生产配置中继续显式启用。
+调优自动比较 0（线性 Goldilocks）、1（加权 Goldilocks）、71（PRPLL FFT3161）和 74（PRPLL FFT323161）。同一参考指数先用默认设置测单任务吞吐。对有计划的 71 和 74，每个长度在默认计划之外也粗测其他 FFT 计划，并以该长度最快的形状参与排名。最快的前 20% 向上取整，至少保留一项进入精调。ECM 和 P−1 的粗筛、精调均使用每组 100 ms 的默认设备时间目标，`time=N` 可覆盖为 `100 × N` ms。超出位宽、找不到计划或校验失败的候选不进入排名。类型 12 可在生产配置中继续显式启用。
 
 类型 71 和 74 的变换形状由离线 PRPLL 计划固定。默认计划位于 `<设备>/<类型>/<p>/plan.txt`。额外计划放在 `<设备>/<类型>/<p>/<计划名>/plan.txt`，导出工具同时生成 `fft.txt`。精调比较 Graph 和 L2 驻留，生产 worker 在配置的类型内读取同设备、同指数的获选计划。显式 `ntt_length`、`ntt_bits_per_word` 和 `ntt_window_bits` 继续限制选型。两种 PRPLL 后端均为单任务执行。[计划目录](STAGE1.md#pm1-stage1)
 
-同一 FFT 形状也可导出多个计划。用 `run_prpll_m31m61_probe.py --uses INPLACE=1,L2PERSIST=1,LOADS=34003,STORES=2` 指定编译参数，再把该计划放入独立命名目录。调优按计划名区分变体，表中仍用 `prpll_plan` 记录赢家。`LOADS`、`STORES` 和 `REG*` 随导出的内核映像生效，Graph 位数和 L2 驻留由 ECM-ELF 调优。 [导出工具](../../tools/bench/run_prpll_m31m61_probe.py)
+### 导出 PRPLL 编译计划
+
+先构建带 `-NativePlan` 的 PRPLL 导出器，再按设备、指数和 FFT 形状导出。`--export-tune-plans` 将基准及逐项变体放到同一个计划根目录。单个已定型的计划也可用 `--export-plan` 导出到指定空目录。 [构建脚本](../../tools/build/test/build_prpll_m31m61_probe.ps1) · [导出工具](../../tools/bench/run_prpll_m31m61_probe.py)
+
+```powershell
+$root = 'data/experiments/prpll-tune'
+$exporter = & .\tools\build\test\build_prpll_m31m61_probe.ps1 -NativePlan -Build "$root/exporter"
+$env:ECM_PRPLL_PLAN_DIR = Join-Path (Resolve-Path $root).Path 'plans'
+python tools/bench/run_prpll_m31m61_probe.py --exe $exporter `
+    --run-dir "$root/export-run" --device 0 --exp 17432603 --fft 4:256:7:256:202 `
+    --export-tune-plans $env:ECM_PRPLL_PLAN_DIR --tune-use LOADS=0:34003 --tune-use STORES=0:2
+& .\build_stage1_local\ecm_cuda.exe -tune 'pm1,exp=17432603,batch=1' 4096
+```
+
+导出器使用明确指定的指数和 FFT 形状编译内核，捕获单流调用序列。每个计划位于 `<设备>/<类型>/<p>/<计划名>/`，包含调用与缓冲布局 `plan.txt`、CUDA 映像 `image-*.bin`、常量缓冲 `buffer-*.bin`、形状 `fft.txt` 和导出参数 `uses.txt`。精调变体还包含 `tune-use.txt`，记录其基准计划及改动项。仅入围基准的变体用同一 Graph 和 L2 设置对照，获选变体再复测 Graph 和 L2。 [计划捕获](../../tools/experiments/cuda/prpll_m31m61_plan_capture.inc)
+
+`[pm1.stage1]` 的 `prpll_build_kernel` 是获选计划的目录名，生产 worker 据此加载映像。现有调优表可从旧列 `prpll_plan` 读取，重写时使用新列名。`prpll_uses` 保存该计划显式传给导出器的 `-use` 参数。候选顺序和写表顺序沿用 PRPLL 的搜索阶段，先访存和尾部常量，再权重表、tile 和运行队列设置，最后按内核顺序比较寄存器与 `TAIL_KERNELS`。参数顺序、逗号后的空格和等号两边的空格均不影响识别或导出计划的复用。重复同值会合并，同一键的冲突值会报错。
+
+同一基准下，以上命令分别测 `LOADS` 和 `STORES` 的单项变体。获选行记录获选计划的参数，因此其他变体试过的 `LOADS` 或 `STORES` 可能只出现在 `pm1_stage1_prpll_option` 日志。省略的键沿用 PRPLL 对当前配置的默认处理。如果要把两项同时固定为基准，可传 `--uses 'INPLACE=1, L2PERSIST=1, LOADS=34003, STORES=2'`，再指定其他精调轴。 [调优日志字段](../../src/ecm/stage1/cuda/ntt/tune.cpp)
+
+默认搜索 FFT3161 的 20 个参数和 FFT323161 的 25 个参数。两类共用 `LOADS`、`STORES`、`NTT_WEIGHT_TABLE`、`TILE32/64`、`TAIL_KERNELS`、`WMUL`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31/61`、`CMUL61WHERE`、`MODM31` 及 `REGCF`、`REGMI/REGMO/REGTS` 的对应域。FFT323161 另外有 `TAIL_TRIGS32`、`TABMUL_CHAIN32` 和三项 FP32 寄存器设置。重复提供 `--tune-use KEY=值1:值2` 可指定要测的键和整数取值。`--uses` 可固定基准值，默认搜索围绕该基准每次改一个键。编译缓存默认在仓库的 `cache/kernel`，可用 `--kernel-cache-dir` 覆盖。导出器固定单流重放要求的开关，Graph 和 L2 驻留继续由 ECM-ELF 调优。
+
+### 采样和生产选型
 
 P−1 的 `exp` 可取 32–20,971,520，`length` 可取至 1,048,576 点。加权 Goldilocks 的 262,144、327,680、393,216、524,288、655,360、786,432 和 1,048,576 点分别覆盖至 5,767,168、7,208,960、8,650,752、11,534,336、13,762,560、16,515,072 和 20,971,520 位。327,680 和 655,360 点是 P−1 专用的五平面卷积，在 RTX 4060 Laptop 上默认选型分别优先用于 5,767,169–7,208,960 和 11,534,337–13,762,560 位。可用 `-tune "pm1,length=327680-1048576,batch=1-4"` 比较大长度，或通过 `ntt_length` 固定。每种后端按各自的容量和保护约束筛选。[Goldilocks 长度表](../../include/ecm/stage1/ntt_sizes.h)
 

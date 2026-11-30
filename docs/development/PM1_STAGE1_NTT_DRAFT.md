@@ -2,6 +2,16 @@
 
 本稿记录 0.75.0 首版实现范围与验收条件。参考版本为本地 GpuOwl/PRPLL `6dd6dd5` 和 Prime95 `31.06b01`。[用户操作说明](../usage/STAGE1.md#pm1-stage1)
 
+## 0.79.3 统一粗筛时长与 PRPLL 编译参数
+
+P−1 粗筛沿用 ECM 已使用的 100 ms 默认目标和 `time` 覆盖。PRPLL 导出工具按 FFT 形状生成基准和单参数变体，两类默认搜索分别包含 20、25 个参数。变体只在所属基准入围后参与 100 ms 精调，由写入调优表的 `prpll_build_kernel` 和 `prpll_uses` 保留获选计划与导出参数。读取时兼容旧列 `prpll_plan`，并将重排或带空格的参数规范化。PRPLL 编译缓存放在 `cache/kernel`。[参数与导出方式](../usage/TUNE.md#导出-prpll-编译计划)
+
+RTX 4060 Laptop 的 71 型 128K 测了三个编译变体，RTX 4070 Ti 的 74 型 896K 测了四个变体。两组都检查了默认粗筛和精调的 100 ms 目标，获选计划重载后的 Prime95 完成档均与加权 Goldilocks 对拍一致。ECM 原生线性和加权粗筛均报告 100 ms 目标。从新的运行目录重新导出同一 PRPLL 基准，复用了已有缓存条目。[71 型回归](../../data/experiments/pm1_prpll_use_0793/verify-71.log) · [74 型回归](../../data/experiments/pm1_prpll_use_0793/verify-74.log) · [ECM 粗筛](../../data/experiments/pm1_prpll_use_0793/ecm-default-100ms/tune.log)
+
+重排参数并改变空白后，导出器复用了两类共九个已有构建目录。71/74 的生产回归分别加载采用旧列名、参数重排的调优文件，重写时均使用 `prpll_build_kernel` 和规范参数顺序。74 型另外验证在基准同时固定 `LOADS=34003` 和 `STORES=2` 后，获选行保留两项值，Prime95 完成档继续与加权 Goldilocks 一致。[参数兼容验证](../../data/experiments/pm1_prpll_metadata_0793)
+
+PRPLL 默认参数顺序以其 setup、逐形状调优和 `Gpu::regTunables` 为依据，Python 导出与 Stage1 的精调、调优表共用同一顺序。保留已有构建目录的参数身份。CPU Stage2 和 CUDA 共享调优表写入保留独立注释。双卡验证精调顺序、表内和表末注释、原有计划重载以及 Prime95 完成档。CPU Stage2 测试连续两次重写后保留 CPU 表内及表外注释。 [71 型回归](../../data/experiments/pm1_tune_order_0793/verify-71.log) · [74 型回归](../../data/experiments/pm1_tune_order_0793/verify-74.log) · [CPU Stage2 回归](../../data/experiments/pm1_tune_order_0793/cpu-fixture.log)
+
 ## 0.79.2 四后端调优
 
 确认使用现有 FFT323161 编号 74，线性 Goldilocks 也参与 P−1。相同参考指数先测各类型和长度的默认单任务设置，再测 71/74 同长度下的其他离线计划。每组取最快形状，按吞吐保留前 20%，向上取整。PRPLL 入围后比较 Graph 和 L2 驻留，将获选计划写入格式 20，并由配置了相应类型的生产 worker 读取。[粗筛入口](../../src/ecm/stage1/cuda/ntt/tune.cpp#L2258) · [操作说明](../usage/TUNE.md#pm1-stage1-tune)

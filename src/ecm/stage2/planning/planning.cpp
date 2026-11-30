@@ -959,7 +959,7 @@ std::string portable_runtime_select(Options &o,const Record &r,pt::Estimator &en
     if(references_ready && o.tune_runtime && o.runtime_prepare_cache && (!o.runtime_remaining || o.runtime_remaining>=2*o.tune_min_repeats)) {
         std::ostringstream context;context<<"runtime-pause-v1 "<<ecm_program::version<<' '<<o.runtime_samples<<' '<<o.tune_min_repeats<<' '
             <<o.tune_ignore<<' '<<o.groot_layout<<' '<<r.n<<' '<<r.b1<<' '<<o.b2<<' '<<o.b2_min<<'\n'<<portable_fields_json(engine.condition)<<'\n'
-            <<ecm_stage2::sha256_text(engine.profile.serialize());
+            <<ecm_stage2::sha256_text(engine.profile.serialize(false,false));
         pause_context=context.str();
     }
     if(references_ready && !backend_pending)for(const auto &reference:references) {

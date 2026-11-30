@@ -1,6 +1,7 @@
 #include "runtime_tune.h"
 
 #include "../planning/cpu_tune_section.h"
+#include "../planning/tune_comments.h"
 #include "../planning/tune_matrix_text.h"
 #include "ecm/io/results.h"
 #include "ecm/platform/program_version.h"
@@ -367,9 +368,12 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
         return scope(a.key, a.plan) < scope(b.key, b.plan);
     });
     const auto insertion = profile.sections.empty() ? bytes.size() : profile.sections.front().begin;
+    TuneComments comments;
+    for (const auto& section : profile.sections)
+        comments.capture(std::string_view(bytes).substr(section.begin,section.end-section.begin));
     for (auto it = profile.sections.rbegin(); it != profile.sections.rend(); ++it)
         bytes.erase(it->begin, it->end - it->begin);
-    auto matrix = encode(profile.rows);
+    auto matrix = comments.restore(encode(profile.rows));
     if (insertion && !(insertion == 3 && bytes.compare(0, 3, "\xef\xbb\xbf") == 0)) {
         if (bytes[insertion - 1] != '\n') matrix.insert(matrix.begin(), '\n');
         if (insertion < 2 || bytes[insertion - 2] != '\n') matrix.insert(matrix.begin(), '\n');
