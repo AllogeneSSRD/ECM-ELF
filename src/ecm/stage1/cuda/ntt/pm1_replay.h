@@ -9,6 +9,10 @@ namespace ecm_mersenne_ntt::pm1_detail {
 
 enum Slot : unsigned { Current, BlockStart, Product, BlockEnd, Left, PowerBase, Scratch, SlotCount };
 
+struct GerbiczFailure : std::runtime_error {
+    GerbiczFailure() : std::runtime_error("P-1 Gerbicz check repeatedly failed") {}
+};
+
 inline uint64_t exponent_bits(const std::vector<uint32_t>& e) {
     if (e.empty() || !e.back()) throw std::invalid_argument("invalid P-1 exponent words");
     uint64_t bits = uint64_t(e.size() - 1) * 32;
@@ -86,7 +90,7 @@ void replay(const std::vector<uint32_t>& exponent, Pm1Progress& saved,
         const bool nonzero = std::any_of(check.begin(), check.end(), [](uint32_t word){ return word != 0; });
         if (!nonzero || check != read(Left)) {
             ++saved.errors;
-            if (++consecutive_errors >= 3) throw std::runtime_error("P-1 Gerbicz check repeatedly failed");
+            if (++consecutive_errors >= 3) throw GerbiczFailure();
             length_limit = std::max(1u, length_limit / 2);
             restore(saved.residue);
             continue;

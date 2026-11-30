@@ -32,13 +32,14 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not export the PRPLL source' }
 tar.exe -xf $archive -C $snapshot
 if ($LASTEXITCODE -ne 0) { throw 'Could not unpack the PRPLL source' }
 
-function Insert-ProbeHook([string]$file, [string]$anchor, [string]$addition) {
+function Insert-ProbeHook([string]$file, [string]$anchor, [string]$addition, [switch]$Before) {
     $content = [IO.File]::ReadAllText($file)
     $index = $content.IndexOf($anchor, [StringComparison]::Ordinal)
     if ($index -lt 0 -or $index -ne $content.LastIndexOf($anchor, [StringComparison]::Ordinal)) {
         throw "Probe hook requires exactly one matching anchor in $file"
     }
-    [IO.File]::WriteAllText($file, $content.Insert($index + $anchor.Length, $addition))
+    if (-not $Before) { $index += $anchor.Length }
+    [IO.File]::WriteAllText($file, $content.Insert($index, $addition))
 }
 
 $src = Join-Path $snapshot 'src'
@@ -49,7 +50,13 @@ Insert-ProbeHook (Join-Path $src 'main.cpp') '    shared.background = &backgroun
     "`n    if (std::getenv(`"ECM_PRPLL_PROBE_INPUT`")) { Gpu::runEcmProbe(shared); return 0; }"
 if ($NativePlan) {
     $capture = Join-Path $repo 'tools/experiments/cuda/prpll_m31m61_plan_capture.inc'
+    $hybridGuard = Join-Path $repo 'tools/experiments/cuda/prpll_hybrid_guard.cl'
     $shim = Join-Path $src 'cuda/clwrap_cuda.cpp'
+    $carry = Join-Path $src 'cl/carryinc.cl'
+    Insert-ProbeHook $carry 'i128 OVERLOAD weightAndCarryOne(F uF, Z31 u31, Z61 u61,' `
+        ([IO.File]::ReadAllText($hybridGuard) + "`n") -Before
+    Insert-ProbeHook $carry '  float uFint = fma(uF, 2.0194839183061857038255724444152e-28f, RNDVAL);   // Divide by M31*M61 and round to int' `
+        "`n  ecmPrpllCheckQuotient(uF, uFint, RNDVAL);"
     Copy-Item -LiteralPath $capture -Destination (Join-Path $src 'cuda')
     Insert-ProbeHook $shim 'static std::mutex g_allocatedBuffersMutex;' "`n#include `"prpll_m31m61_plan_capture.inc`""
     Insert-ProbeHook $shim 'moduleRetain(k->parentModule);  // kernel keeps the module alive past clReleaseProgram' `
@@ -84,6 +91,7 @@ foreach ($dll in $nvrtc) { Copy-Item -LiteralPath $dll.FullName -Destination $bi
     sha256 = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
     probe_source_sha256 = (Get-FileHash -LiteralPath $probe).Hash.ToLowerInvariant()
     native_plan_capture_sha256 = $(if ($NativePlan) { (Get-FileHash -LiteralPath $capture).Hash.ToLowerInvariant() })
+    native_hybrid_guard_sha256 = $(if ($NativePlan) { (Get-FileHash -LiteralPath $hybridGuard).Hash.ToLowerInvariant() })
     toolkit = $Toolkit
     toolset = $Toolset
     nvrtc = @($nvrtc | ForEach-Object { [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() } })

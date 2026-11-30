@@ -79,6 +79,7 @@ int main(int argc, char** argv) try {
     cuda(cuMemsetD8Async(plan.checksum.address, 0, plan.checksum.bytes, gpu.stream), "reset transpose checksum");
     gpu.run(decode);
     cuda(cuStreamSynchronize(gpu.stream), "finish transpose");
+    plan.checkHybrid();
     std::vector<int64_t> words(geometry.n);
     uint64_t checksum{};
     cuda(cuMemcpyDtoH(words.data(), plan.input.address, plan.input.bytes), "read residue words");

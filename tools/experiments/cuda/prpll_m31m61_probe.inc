@@ -47,7 +47,7 @@ namespace ecmPrpllPlan {
 void configure(const char* path, cl_command_queue queue, const vector<cl_mem>& initialized);
 void begin();
 void end(const char* name);
-void finish(unsigned type, unsigned p, unsigned n, cl_mem input, cl_mem checksum, cl_mem persistent,
+void finish(unsigned type, unsigned p, unsigned n, uint64_t maxExp, cl_mem input, cl_mem checksum, cl_mem persistent,
             cl_mem current, cl_mem right);
 }
 #endif
@@ -98,7 +98,7 @@ void Gpu::runEcmProbe(GpuCommon shared) {
     }
     phase("decode", [&] { gpu->transpOut(aux, data, sum); });
     phase("multiply", [&] { gpu->modMul(data, gpu->bufCheck); });
-    ecmPrpllPlan::finish(fft.shape.fft_type==FFT3161 ? 71 : 74, p, gpu->N, aux.get(), sum.get(),
+    ecmPrpllPlan::finish(fft.shape.fft_type==FFT3161 ? 71 : 74, p, gpu->N, fft.maxExp(), aux.get(), sum.get(),
                          gpu->buf1.get(), data.get(), gpu->bufCheck.get());
     log("ECM_PRPLL_NATIVE_PLAN p=%u fft=%s length=%u\n", p, fft.spec().c_str(), gpu->N);
     return;

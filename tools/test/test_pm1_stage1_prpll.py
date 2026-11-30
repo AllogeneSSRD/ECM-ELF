@@ -10,6 +10,54 @@ from test_pm1_stage1_crt import endpoint, prime_file, run, setup, stop_at_verifi
 from test_pm1_stage1_queue import prime95_name
 
 
+def correlated_residue(p, length):
+    packed = bytearray()
+    bucket = used = previous = 0
+    for i in range(1, length + 1):
+        boundary = (i * p + length - 1) // length
+        width = boundary - previous
+        previous = boundary
+        bucket |= ((1 << (width - 1)) - 1) << used
+        used += width
+        count = used // 8
+        packed.extend((bucket & ((1 << (8 * count)) - 1)).to_bytes(count, "little"))
+        bucket >>= 8 * count
+        used %= 8
+    if used:
+        packed.append(bucket)
+    return int.from_bytes(packed, "little")
+
+
+def check_guarded(exe, root, device, p, b1, expect_fallback=False):
+    length = 393216
+    expected = None
+    for backend in (1, 74):
+        case, line = setup(root, f"normal-{backend}", device, p, b1, backend,
+                           length if backend == 74 else 0)
+        log = run(exe, case, errors=int(backend == 74 and expect_fallback))
+        if backend == 1:
+            expected = endpoint(case, p, b1, line)
+        else:
+            assert "length=393216" in log and "pipeline=prpll-fft323161-guarded" in log, log
+            assert ("switching from guarded FFT323161" in log) == expect_fallback, log
+            assert endpoint(case, p, b1, line) == expected
+    print(f"M{p} guarded 384K agrees with the exact P-1 backend", flush=True)
+
+    # All positive balanced digits maximize the wrapped coefficient and stress
+    # the approximate quotient. The fallback must start from the old residue.
+    base = correlated_residue(p, length)
+    case, line = setup(root, "guard-fallback", device, p, 9, 74, length)
+    (case / "prime95" / prime95_name(p)).write_bytes(prime_file(p, 7, base))
+    log = run(exe, case, errors=1)
+    assert "switching from guarded FFT323161 to Goldilocks at verified k=1" in log, log
+    assert "FP32 quotient or roundoff exceeded" in log and "shape=1:" in log, log
+    case_exact, exact_line = setup(root, "extension-reference", device, p, 9, 1)
+    (case_exact / "prime95" / prime95_name(p)).write_bytes(prime_file(p, 7, base))
+    run(exe, case_exact)
+    assert endpoint(case, p, 9, line) == endpoint(case_exact, p, 9, exact_line)
+    print(f"M{p} rejects an unsafe quotient and completes the exact extension", flush=True)
+
+
 def check(exe, root, device, p, b1):
     case, line = setup(root, "goldilocks", device, p, b1, 1)
     assert "shape=1:" in run(exe, case)
@@ -73,9 +121,16 @@ if __name__ == "__main__":
     parser.add_argument("--device", required=True, type=int)
     parser.add_argument("--p", type=int, default=20000003)
     parser.add_argument("--b1", type=int, default=4096)
+    parser.add_argument("--guarded", action="store_true", help="check guarded type 74 and the exact fallback")
+    parser.add_argument("--expect-guard-fallback", action="store_true",
+                        help="expect the ordinary assignment to trigger the guard as well")
     args = parser.parse_args()
     os.environ["ECM_PRPLL_PLAN_DIR"] = str(args.plans.resolve(strict=True))
     args.output.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix=f"prpll-gpu{args.device}-", dir=args.output)).resolve()
     print(root, flush=True)
-    check(args.exe.resolve(strict=True), root, args.device, args.p, args.b1)
+    exe = args.exe.resolve(strict=True)
+    if args.guarded:
+        check_guarded(exe, root, args.device, args.p, args.b1, args.expect_guard_fallback)
+    else:
+        check(exe, root, args.device, args.p, args.b1)

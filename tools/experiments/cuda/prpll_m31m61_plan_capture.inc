@@ -85,7 +85,7 @@ static bool capture(cl_command_queue q, cl_kernel k, unsigned gx, unsigned gy,
   return true;
 }
 
-void finish(unsigned type, unsigned p, unsigned n, cl_mem input, cl_mem checksum, cl_mem persistent,
+void finish(unsigned type, unsigned p, unsigned n, uint64_t maxExp, cl_mem input, cl_mem checksum, cl_mem persistent,
             cl_mem current, cl_mem right) {
   int major{}, minor{};
   const auto device = queue->context->dev;
@@ -94,8 +94,13 @@ void finish(unsigned type, unsigned p, unsigned n, cl_mem input, cl_mem checksum
     throw runtime_error("could not identify the plan device");
   }
   ostringstream plan;
-  plan << "ECM_PRPLL_PLAN_V2\n" << type << ' ' << p << ' ' << n << ' ' << major * 10 + minor << '\n'
-       << bufferIds.at(input) << ' ' << bufferIds.at(checksum) << ' ' << bufferIds.at(persistent) << ' '
+  if (type == 74) {
+    if (p > maxExp) throw runtime_error("guarded FFT323161 plan exceeds the PRPLL exponent limit");
+    plan << "ECM_PRPLL_PLAN_V3\n" << type << ' ' << p << ' ' << n << ' ' << major * 10 + minor << ' ' << maxExp << '\n';
+  } else {
+    plan << "ECM_PRPLL_PLAN_V2\n" << type << ' ' << p << ' ' << n << ' ' << major * 10 + minor << '\n';
+  }
+  plan << bufferIds.at(input) << ' ' << bufferIds.at(checksum) << ' ' << bufferIds.at(persistent) << ' '
        << bufferIds.at(current) << ' ' << bufferIds.at(right) << '\n'
        << bufferIds.size() << ' ' << moduleIds.size() << '\n';
   vector<cl_mem> buffers(bufferIds.size());

@@ -1674,7 +1674,8 @@ std::string tune_shape_descriptor(const Plan& plan) {
 std::string ntt_pipeline(const Plan& plan) {
     if (plan.pm1_type == pm1_goldilocks_m61) return "goldilocks+m61+crt";
     if (plan.pm1_type == pm1_prpll_3161) return "prpll-fft3161";
-    if (plan.pm1_type == pm1_prpll_323161) return "prpll-fft323161";
+    if (plan.pm1_type == pm1_prpll_323161)
+        return plan.source=="prpll-guarded" ? "prpll-fft323161-guarded" : "prpll-fft323161";
     std::string pipeline;
     const auto add = [&](unsigned mask, const char* name) {
         if (!(plan.dataflow & mask)) return;

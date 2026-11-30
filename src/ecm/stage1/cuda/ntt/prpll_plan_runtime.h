@@ -251,42 +251,57 @@ struct Header {
     Geometry geometry;
     unsigned type = 71;
     bool production = false;
+    uint64_t guardedMaxExp{};
     size_t input{}, checksum{}, hot{}, current{}, right{}, buffers{}, modules{};
+
+    bool fits(bool allowGuarded) const {
+        return geometry.coefficientBoundBits()<=90 ||
+               (allowGuarded && guardedMaxExp && geometry.p<=guardedMaxExp);
+    }
 };
 
 inline Header readHeader(std::istream& in) {
     Header h;
     std::string version;
     in >> version;
-    if (version=="ECM_PRPLL_PLAN_V2") {
+    const bool guarded = version=="ECM_PRPLL_PLAN_V3";
+    if (guarded || version=="ECM_PRPLL_PLAN_V2") {
         in >> h.type;
         h.production = true;
     } else if (version!="ECM_PRPLL_3161_V1") {
         throw std::runtime_error("missing or invalid PRPLL plan");
     }
     auto& g = h.geometry;
-    in >> g.p >> g.n >> g.sm >> h.input >> h.checksum >> h.hot;
+    in >> g.p >> g.n >> g.sm;
+    if (guarded) in >> h.guardedMaxExp;
+    in >> h.input >> h.checksum >> h.hot;
     if (h.production) in >> h.current >> h.right;
     if (!(in >> h.buffers >> h.modules) || g.p>1000000000 || !g.n || g.p/g.n<1 || g.p/g.n>54 ||
-        (h.type!=71 && h.type!=74) || h.buffers>64 || h.modules>64) {
+        (h.type!=71 && h.type!=74) || h.buffers>64 || h.modules>64 ||
+        (guarded && (h.type!=74 || h.guardedMaxExp<g.p || h.guardedMaxExp>uint64_t{54}*g.n))) {
         throw std::runtime_error("invalid PRPLL plan header");
     }
     return h;
 }
+
+struct HybridRejected : std::runtime_error {
+    HybridRejected() : std::runtime_error("PRPLL FP32 quotient or roundoff exceeded the guarded range") {}
+};
 
 struct Plan {
     Geometry geometry;
     unsigned type{};
     Buffer input, checksum, current, right;
     std::map<std::string, Phase> phases;
+    std::vector<CUdeviceptr> hybridFlags;
 
-    Plan(Session& gpu, const fs::path& directory, int ordinal, bool checkCrtBound) {
+    Plan(Session& gpu, const fs::path& directory, int ordinal, bool checkCrtBound, bool allowGuarded = false) {
         std::ifstream manifest(directory / "plan.txt");
         const auto header = readHeader(manifest);
         geometry = header.geometry;
         type = header.type;
         // 2^90 is strictly below half of (2^31-1)*(2^61-1).
-        if (checkCrtBound && geometry.coefficientBoundBits()>90) {
+        if (checkCrtBound && !header.fits(allowGuarded)) {
             throw std::runtime_error("PRPLL plan exceeds the conservative centered CRT bound");
         }
         gpu.open(ordinal, geometry.sm);
@@ -332,6 +347,7 @@ struct Plan {
             }
             auto& launches = phases[phase];
             launches.resize(count);
+            bool checksQuotient = false;
             for (auto& launch : launches) {
                 auto& params = launch.params;
                 size_t module{}, arity{};
@@ -342,6 +358,16 @@ struct Plan {
                 }
                 params.gridDimZ = params.blockDimZ = 1;
                 cuda(cuModuleGetFunction(&params.func, gpu.modules.at(module), symbol.c_str()), "find PRPLL kernel");
+                if (header.guardedMaxExp && (symbol=="carry" || symbol=="carryFused")) {
+                    CUdeviceptr flag{};
+                    size_t bytes{};
+                    cuda(cuModuleGetGlobal(&flag,&bytes,gpu.modules.at(module),"ecm_prpll_hybrid_error"),
+                         "find PRPLL quotient guard");
+                    if (bytes!=sizeof(uint32_t)) throw std::runtime_error("invalid PRPLL quotient guard size");
+                    if (std::find(hybridFlags.begin(),hybridFlags.end(),flag)==hybridFlags.end())
+                        hybridFlags.push_back(flag);
+                    checksQuotient = true;
+                }
                 launch.args.resize(arity);
                 for (size_t i=0; i<arity; ++i) {
                     char binding{};
@@ -355,6 +381,19 @@ struct Plan {
                     } else launch.args[i] = value;
                 }
             }
+            if (header.guardedMaxExp && phase!="load" && phase!="decode" && !checksQuotient)
+                throw std::runtime_error("unguarded arithmetic phase in FFT323161 plan");
+        }
+        if (header.guardedMaxExp && hybridFlags.empty())
+            throw std::runtime_error("missing FFT323161 quotient guards");
+    }
+
+    // The caller has synchronized the work stream. Flags are sticky for the life of the plan.
+    void checkHybrid() const {
+        for (const auto flag : hybridFlags) {
+            uint32_t error{};
+            cuda(cuMemcpyDtoH(&error,flag,sizeof(error)),"read PRPLL quotient guard");
+            if (error) throw HybridRejected();
         }
     }
 };

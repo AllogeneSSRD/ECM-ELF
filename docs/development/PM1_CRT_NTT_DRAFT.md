@@ -211,19 +211,21 @@ PFA9 的源读取调整在独立 A/B 测试中将三层打包、四层外部通�
 
 ## P−1 Stage1 的 PRPLL 71 与 74 后端
 
-类型 71 执行 FFT3161，类型 74 执行 FFT323161。V2 计划由固定 PRPLL 源码导出，包含 CUDA 映像、权值、各阶段的启动参数和双操作数乘法。worker 在 CUDA 上运行四位 Graph 和 Gerbicz 通用模乘，校验边界把规范余数交给共用存档逻辑。两个类型都要求 `2*ceil(p/N)+ceil(log2(N))+5 ≤ 90`，因此 M20000003 首轮采用 768K。需要单独证明 74 的 FP32 校正路径及实际输入范围后，才能放宽到原版常用的 384K 形状。[执行入口](../../src/ecm/stage1/cuda/ntt/pm1_prpll.cpp) · [计划导出](../../tools/experiments/cuda/prpll_m31m61_probe.inc)
+类型 71 执行 FFT3161，类型 74 执行 FFT323161。计划由固定 PRPLL 源码导出，包含 CUDA 映像、权值、各阶段的启动参数和双操作数乘法。worker 在 CUDA 上运行四位 Graph 和 Gerbicz 通用模乘，校验边界把规范余数交给共用存档逻辑。类型 71 和旧版 V2 计划要求 `2*ceil(p/N)+ceil(log2(N))+5 ≤ 90`。类型 74 的 V3 计划记录 `FFTConfig::maxExp()`，并在融合进位及分离进位中检查 FP32 恢复。V2 的宽位任务可以重导出 V3 计划。[执行入口](../../src/ecm/stage1/cuda/ntt/pm1_prpll.cpp) · [计划导出](../../tools/experiments/cuda/prpll_m31m61_probe.inc)
+
+V3 的每个进位核检查 FP32 近似商和舍入残差，残差上限为 `0.375`。商的上限根据最短 digit 位数和是否乘 3 计算，为 signed 22 位恢复与 64 位进位留余量。超限时设置粘滞标志。worker 在发布 Gerbicz 块之前读取标志。触发检查或反复 Gerbicz 失败时丢弃当前块，从最后一个已验证状态回退到 Goldilocks。`maxExp` 和 FP32 检查构成运行时准入，这一路径仍依赖 PRPLL 的经验位宽表及 Gerbicz，尚无对任意输入的 FP32 前向误差证明。[CUDA 检查](../../tools/experiments/cuda/prpll_hybrid_guard.cl) · [计划加载与检查](../../src/ecm/stage1/cuda/ntt/prpll_plan_runtime.h)
 
 ```powershell
-$root = 'data/experiments/pm1_prpll_71_74'
+$root = 'data/experiments/prpll_plans'
 $exporter = powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/test/build_prpll_m31m61_probe.ps1 `
     -Revision 6dd3d86 -NativePlan -Build "$root/build_export"
-python tools/bench/run_prpll_m31m61_probe.py --exe $exporter --exp 20000003 --device 0 `
-    --fft '4:512:3:256:202' `
-    --run-dir "$root/export-0-74" --export-plan "$root/plans/0/74/20000003"
+python tools/bench/run_prpll_m31m61_probe.py --exe $exporter --exp 19561309 --device 0 `
+    --fft '4:256:3:256:202' `
+    --run-dir "$root/export-0-74" --export-plan "$root/plans/0/74/19561309"
 $env:ECM_PRPLL_PLAN_DIR = (Resolve-Path "$root/plans").Path
 ```
 
-同卡导出 71 时把 `--fft` 首字段改为 `1`，并使用独立目录 `plans/0/71/20000003`。计划内含设备可执行代码，应使用自己从已知源码生成的计划。设置 `ntt_type_pm1` 后可直接运行普通 Pminus1 任务。[双卡正确性验证入口](../../tools/test/test_pm1_stage1_prpll.py) · [稳态测量入口](../../tools/bench/bench_pm1_steady.py)
+同卡导出 71 时用 768K 的 `1:512:3:256:202`，并使用独立目录 `plans/0/71/19561309`。计划内含设备可执行代码，应使用自己从已知源码生成的计划。设置 `ntt_type_pm1` 后可直接运行普通 Pminus1 任务。[双卡正确性验证入口](../../tools/test/test_pm1_stage1_prpll.py) · [稳态测量入口](../../tools/bench/bench_pm1_steady.py)
 
 M20000003 的两张卡均以 768K 验证 71 和 74。4070 Ti 使用 `*:512:3:256:202`，4060 Laptop 使用 `*:256:3:512:202`。导出器源自 PRPLL `6dd3d86112bc`，SHA-256 前缀 `73cacec6298e`。隔离探针 `d27d8ee8115c` 用 Graph16 对同一稠密输入执行 8192 步交替的纯平方和平方乘 3，每种卡和类型运行三次。GPU event 覆盖首步至末步，排除建图、初始传输、下载和校验。驱动 610.88、CUDA 13.3.73、sm89。隔离计时未记录独立功耗。
 
@@ -235,3 +237,5 @@ M20000003 的两张卡均以 768K 验证 71 和 74。4070 Ti 使用 `*:512:3:256
 同指数、同 B1 的独立 PRPLL `7b41a4f`（SHA-256 `9b54e8e9e877`）在 4070 Ti 采用调优后的 384K `4:256:3:256:202`，连续四个 50,000 iter 的间隔测得 **15,181 iter/s**，程序报告的速率中位数为 15,198 iter/s。活跃遥测功耗中位数 176.7 W，共 109 点。[PRPLL 生产对照](../../data/experiments/pm1_prpll_71_74/steady-final/prpll-gpu0-tm9gewex/measure.json)
 
 双卡十二份 8192 步隔离结果逐字节一致。两种计划均通过近模数、768K 相关 digit、原 512K 反例三种输入的 GMP 对照。生产测试以 B1=4096 在 `k=579/5950` 停止后交换后端，所得 Prime95 v8 文件在双卡均与 Goldilocks 一致。关闭迭代 Graph 后，B1 从 7 扩到 9 的稠密余数通过独立模幂，覆盖通用模乘。越界的 512K 计划在启动算术前被拒绝。Prime95 31.07b1 导入 `.add` 和 v8 存档副本，以零次 Stage 1 变换直接进入并完成 Stage 2。[正确性日志](../../data/experiments/pm1_prpll_71_74/regression-final/) · [Prime95 接收日志](../../data/experiments/pm1_prpll_71_74/prime95-screenlog/screen.log)
+
+V3 使用 `4:256:3:256:202` 复算生产任务 M19561309、B1=1,500,000。4070 Ti 完成 2,164,262 次迭代，Gerbicz 零错误，Prime95 `mJ561309` 与原始生产存档逐字节相同。整项墙钟 150.89 秒（14,343 iter/s，含初始化、校验、GCD 和存档），已验证进度的报告速率中位数为 14,907 iter/s。CUDA 13.3、驱动 610.88，worker SHA-256 `5eb08e681fc9`，计划导出器 `3e6bc77ad21e`。GPU 利用率至少 25% 的 289 个 500 ms 样本中，功耗和 SM 时钟中位数为 186.6 W 和 2610 MHz。相同存档余数的隔离 Graph16 测试每组 3 次、每次 8192 步混合迭代，CUDA event 中位数由 62.45 变为 62.79 µs/iter。双卡在 M19561309 的相关 digit 输入上均触发回退，并生成与 Goldilocks 相同的 B1 扩展存档。4060 Laptop 的 M20000003 补测也触发回退，结果与精确后端一致。[完整复算](../../data/experiments/pm1_prpll_guard_final_0791/verified/full-production-reference/measure.json) · [隔离计时](../../data/experiments/pm1_prpll_guard_final_0791/verified/isolated.json) · [双卡回归](../../data/experiments/pm1_prpll_guard_final_0791/verified/regression/)

@@ -33,14 +33,14 @@ def setup(root, name, device, p, b1, backend, length=0, graph=4, interval=600):
     return case, line
 
 
-def run(exe, case, name="worker.log"):
+def run(exe, case, name="worker.log", errors=0):
     command = [exe, "--config", case / "ecm.toml"]
     with (case / name).open("wb") as output:
         status = subprocess.run(command, cwd=case, stdin=subprocess.DEVNULL,
                                 stdout=output, stderr=subprocess.STDOUT, timeout=180)
     log = (case / name).read_text(errors="replace")
     assert not status.returncode, log
-    assert "errors=0" in log, log
+    assert re.search(rf"P-1 verified k=(\d+)/\1 errors={errors}\b", log), log
     assert re.search(r"pm1_stage1_progress: iter=(\d+)/\1 100\.00%", log), log
     return log
 
