@@ -27,9 +27,11 @@ ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽�
 .\build_stage1_local\ecm_cuda.exe -tune 'pm1,type=74,exp=19561309,batch=1,time=3,repeat=2:3' 4096
 ```
 
-每个入围形状先比较 Graph 和 L2，随后以 `prpll_use_scan` 逐组列出 `-use` 候选。每行显示候选名、吞吐、设备采样时间和实际编译值。`load0` 到 `load5` 改动 `LOADS` 的 FFT 主数据位，`store0` 到 `store3` 改动 `STORES` 的 FFT 主数据位。三角表访存及 P−1 进位中转分别扫描对应的十进制位。每组固定其他编译值和 Graph、L2，`prpll_use_best` 显示获选值和传给下一组的完整配方，最后用该配方复测 Graph 和 L2。原配方已测时标记 `reused`，构建或算术核验失败的候选标记 `skipped`。
+每个入围形状先比较 Graph 和 L2，随后以 `prpll_use_scan` 逐组列出 `-use` 候选。每行显示候选名、吞吐、设备采样时间和实际编译值。`load0` 到 `load5` 改动 `LOADS` 的 FFT 主数据位，`store0` 到 `store3` 改动 `STORES` 的 FFT 主数据位。三角表按十进制位扫描。P−1 融合进位的中转读写联合扫描 `0/0`、`1/1`、`4/2`。每组固定其他编译值和 Graph、L2，`prpll_use_best` 显示获选值和传给下一组的完整配方，最后复测 Graph 和 L2。相同配方沿用本轮测量，标记 `reused`。构建或算术核验失败的候选标记 `skipped`。
 
-Edwards 和 P−1 均扫描 `TAIL_TRIGS31/61` 和 `REGTS31/61`。P−1 还比较 `NTT_WEIGHT_TABLE` 的四个值及融合进位的寄存器上限。FFT323161 加测 `TAIL_TRIGS32` 和 `REGTS32`。
+Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31`、`CMUL61WHERE` 的三个表位、`MODM31`、`UNROLL_W/H`、`ZEROHACK_W/H` 和 `L1CUDA`。宽度或高度为 256 点时比较对应的 `256RADIX8_W/H`。原地布局 `INPLACE=1–3`、`TILE32/64` 和单流 `TAIL_KERNELS=0–3` 在当前形状上实测，取消共享内存填充的方向另测 `LDSSWIZ_W/H`。FFT323161 加测 `TAIL_TRIGS32` 和 `TABMUL_CHAIN32`。P−1 使用融合进位时还比较 `NTT_WEIGHT_TABLE=0–3` 和 `WMUL=1,2,4`，只接受实际能够运行的配置。
+
+寄存器扫描从获选内核映像读取 CUDA 的实际占用率和资源限制，为活跃的 `REGMI*`、`REGMO*`、`REGTS*` 和融合进位 `REGCF*` 生成默认值、附近的每 SM 工作组下限和寄存器数上限。每个取值用完整的 Edwards 列或 P−1 指数位核对余数和计时。当前计划执行器使用单流和原地变换，`MULTI_Q`、`PDL`、独立尾部队列 `TAIL_KERNELS=11/13` 和 `INPLACE=0` 仍需相应的回放支持。
 
 `LOADS` 从个位到万位依次编码 FFT 主数据、进位中转、频繁复用的三角表、少量复用的三角表和仅使用一次的三角表。`STORES` 的个位和十位分别编码 FFT 主数据和进位中转。以 `LOADS=30040` 为例，`load0` 到 `load5` 编译为 `30040` 到 `30045`，保留三角表和进位中转的设置。Edwards 的零列组可以在组内融合进位，进位中转读写的专用扫描轴目前用于 P−1。 [PRPLL 编码](../../third_party/prpll/src/cl/base.cl#L907)
 
@@ -143,7 +145,7 @@ ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径
 
 Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=19150000,time=3"`。队列和直接计算超过 Goldilocks 容量时也能自动选择该后端。
 
-已有 Edwards 调优表继续提供 `fft` 和 `prpll_uses`。首次使用该配方会在 Edwards 的计划缓存下编译尾部和进位内核，复测后写入本次的 `prpll_build_kernel`。P−1 继续按其独立缓存标识加载。
+已有 Edwards 调优表继续提供 `fft` 和 `prpll_uses`。首次使用该配方会在 Edwards 的计划缓存下编译尾部和进位内核，复测后写入本次的 `prpll_build_kernel`。P−1 继续按其独立缓存标识加载。Edwards 的 `REGTS31/61` 精调依据实际捕获的共享尾部，`REGCF3161` 依据实际进位内核。
 
 Stage1 内建规划器用 NVRTC 编译内核，并按任务指数生成权重和执行序列。V4 计划按设备、指数、FFT 形状和完整编译配方缓存。缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。`[ntt].matrix` 使用 `ntt_type = "stage1_prpll"`，按设备、测量指数、`naf_window` 和 `batch` 留存实测记录。每行记录获选的 `fft`、`prpll_uses`、`graph_bits` 和 `l2_persist`。测量指数参与生产选型的邻近排序。后端根据 FFT 长度计算可复用的指数范围，按当前指数重新生成常量表。
 
@@ -298,6 +300,6 @@ Windows x64 worker 可以用 `-tune "gwnum,length=1152K,threads=1:2:4:8,time=0.2
 
 `single` 用指定线程协作处理一个 GWNUM 值。`coefficients` 用同样数量的单线程 GWNUM 上下文并发处理独立系数，并报告合计吞吐。二者都反复执行前向和逆向 FFT，按每秒变换数计，测量结束检查舍入和余数往返。扫描按同一长度枚举库提供的 Pass1、Pass2、缓存行倍数和实现。结果使用 `[cpu_gwnum_fft]` 的独立 `matrix`，记录库指纹、实际绑核、承载指数、布局、模式、采样数、变换吞吐和舍入误差。Stage1 写入 `shared.tune_file`。Stage2 沿用其调优文件路径及 `--tune-profile` 覆盖。
 
-CPU Stage2 ABI 6 为原生梅森系数 FFT 查找同 CPU 型号、库指纹、FFT 长度及线程拓扑的 `coefficients` 样本。线程拓扑由 `p_threads`、`e_threads`、`p_smt`、`e_smt` 匹配，`logical_cpus` 记录样本的实际绑核。调优写入时，同一 CPU、库、拓扑、长度、承载指数、实现、模式和线程数只保留吞吐最高的合格样本。写回也会合并旧表中同键的记录。
+CPU Stage2 ABI 6 为原生梅森系数 FFT 查找同 CPU 型号、库指纹、FFT 长度及线程拓扑的 `coefficients` 样本。线程拓扑由 `p_threads`、`e_threads`、`p_smt`、`e_smt` 匹配，`logical_cpus` 记录样本的实际绑核。调优写回时，矩阵优先按 `fft_length` 从小到大排列，同一 CPU、库、拓扑、长度、承载指数、实现、模式和线程数只保留吞吐最高的合格样本，并合并旧表中同键的记录。
 
 Stage2 优先试吞吐最高的布局，由 GWNUM 重新检查精确长度、Pass 布局及多项式安全余量。候选数允许时保留一项默认 FFT 计划，让 `[cpu_stage2]` 用整曲线时间比较 FFT 实现、D/P 和 F 树布局。显式 FFT 实现的整曲线样本附带可选 `fft_impl`，历史默认布局样本仍参与默认 FFT 计划的比较。缺少匹配项、旧 DLL 或布局未通过安全检查时使用默认 FFT。

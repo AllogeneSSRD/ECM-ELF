@@ -207,6 +207,113 @@ PFA9 的源读取调整在独立 A/B 测试中将三层打包、四层外部通�
 
 三种模式在双卡上通过 GMP 对拍，包含 1024/1025 个进位段、奇数进位段、指数上限、近模数和相关输入。各模式的 2048 步规范余数逐字节一致。独立频谱缓冲、无 Graph 的 17 步纯平方也与分离路径一致。[4070 Ti 验证](../../data/experiments/pm1_carry_fused_0781/resident-gpu0/) · [4060 Laptop 验证](../../data/experiments/pm1_carry_fused_0781/resident-gpu1/)
 
+## 对齐频谱行的局部进位
+
+`ECM_PM1_EXACT_CARRY_FUSED=rows` 以同一打包块消费的频谱行划分进位工作。512K 沿整数 digit 顺序把连续列划成短段，PFA9 在每块收集同一列区间的九个循环切片，再重排到对应的频谱平面。块内成对恢复末级逆蝶形的两个输出，使用重叠区的系数重算相邻段的进位。旧逆变换频谱和下一轮打包写入不同缓冲，因此每个块只需块内同步。Graph4 的前三步直接从逆频谱生成下一轮的已加权频谱，Graph 边界及尾步输出规范余数。[CUDA 行布局和进位](../../tools/experiments/cuda/pm1_exact_ntt.cu)
+
+令 `Rᵢ` 为按 digit 位窗切开的 CRT 系数之和，已包含乘 3。输出 `Dᵢ = (Rᵢ mod 2ʷⁱ) + ⌊Rᵢ₋₁ / 2ʷⁱ⁻¹⌋`，前一位在首位处环回。段间进位保留在 digit 的冗余表示中，各 `Dᵢ` 的加权和与完整进位后的值模 `2ᵖ−1` 相等。最窄 digit 至少 24 位时，111 位系数最多向后覆盖四个几何位置，重叠区再加一个前驱。20M 位的两个形状实际只读取三个邻接 digit。单个 digit 的冗余加数最多为 14，新的 CRT 上界可用 `3·length·2^(2·bpw)` 保守估计。位宽或系数界不满足时使用常规进位。
+
+PFA9 用三层打包和每块 8 或 16 列。512K 支持三至六层和同样的两种列数。用 `ECM_PM1_EXACT_CARRY_COLUMNS` 选择列数。连续 digit 在 warp 内传递局部进位，每段首位从重叠区求进位。额外的前向蝶形复用块内空间，同一块完成从末级逆变换到下一轮打包。
+
+M20000003 每份规范余数占 2,500,004 B。相对每步写入余数的拆分路径，每个 Graph4 少写三份中间余数，合计约 7.5 MB，并省去下一轮对这三份余数的打包读取。这是按数据表示计算的显式访问量。分开的输入与输出频谱需要额外缓冲，512K 为 8 MiB，PFA9 为 6.75 MiB。
+
+最终二进制 SHA-256 前缀 `edf94038db59`，NVCC 13.3.73、sm89、驱动 610.88。双卡使用同一稠密 M20000003、单路 Graph4，每项交替测四次，各次 2048 步平方乘 3。CUDA event 覆盖完整迭代，预热、构图和主机 IO 在计时外。500 ms 遥测按至少 25% 利用率筛选，活跃功耗与 SM 时钟的中位数分别为 4070 Ti 的 110.5 W、2610 MHz（47 点），4060 Laptop 的 24.9 W、1500 MHz（131 点）。[4070 Ti 样本](../../data/experiments/pm1_row_carry_0781/final-gpu0/measure.json) · [4060 Laptop 样本](../../data/experiments/pm1_row_carry_0781/final-gpu1/measure.json)
+
+| GPU | 形状 | 最快 `split-shuttle` µs/iter | 最快行融合 µs/iter | 行融合列数／打包层数 |
+|---|---|---:|---:|---:|
+| RTX 4070 Ti | 512K 三域 | 235.0 | 243.2 | 8／5 |
+| RTX 4070 Ti | PFA9 双域 | 236.2 | 233.1 | 8／3 |
+| RTX 4060 Laptop | 512K 三域 | 756.2 | 791.1 | 16／4 |
+| RTX 4060 Laptop | PFA9 双域 | 689.6 | 715.4 | 8／3 |
+
+`split-shuttle` 对照采用原地频谱及各卡已选的打包深度。另测的三层分离路径使用独立频谱缓冲，4070 Ti 的 512K / PFA9 为 241.7 / 236.2 µs，4060 Laptop 为 796.1 / 689.4 µs。行融合在 4070 Ti 的 PFA9 上将完整耗时降低约 1.3%，其余三个组合比最快分离路径慢。
+
+Nsight Systems 在 4070 Ti 上采集每个配置的 128 个图内迭代。两种行融合形状的 `carry_spectral_rows` 各执行 96 次，规范 CRT 和打包边界核各执行 32 次。与最快分离路径相比，512K 每步内核数由 14.50 降至 13.75，PFA9 由 12.50 降至 11.75。GPU 内核资源计数显示，最佳 512K 和 PFA9 行核每线程分别使用 62 和 64 个寄存器。[Nsight 内核计时](../../data/experiments/pm1_row_carry_0781/nsys-final-4070ti/kernel-times.json) · [资源计数](../../data/experiments/pm1_row_carry_0781/final-build/resources.txt)
+
+双卡 GMP 校验覆盖最低 24 位 digit 门槛、指数上限、跨 Graph 尾步、近模数和高度相关输入。512K 的四至六层分别在 8 和 16 列配置下对拍。两张卡所有 2048 步样本的规范余数逐字节一致，无 Graph 的 17 步纯平方也与分离路径一致。[4070 Ti GMP 日志](../../data/experiments/pm1_row_carry_0781/final-gpu0/gmp.log) · [4060 Laptop GMP 日志](../../data/experiments/pm1_row_carry_0781/final-gpu1/gmp.log)
+
+## Type 13 与 M31+M61 的迭代优化
+
+独立探针设置 `ECM_PM1_EXACT_TYPE=13` 选择 M31+Goldilocks。M31 走现有二次扩域 NTT。Goldilocks 路径把同一个偶奇 word 对表示为 `(x+iy,x−iy)`，其中 `i=2^48` 且 `i²=−1`。在这组坐标中，两路频谱可逐分量相乘，共轭交换两路。探针沿用现有 Goldilocks 加权表并在 CRT 前恢复偶奇系数。Goldilocks 模数在 M31 中为 3，因此 CRT 校正只需一次 M31 常数模乘，随后用移位和加减恢复宽系数。[算术与运行入口](../../tools/experiments/cuda/pm1_exact_ntt.cu) · [加权表](../../src/ecm/stage1/cuda/ntt/weighted.cuh)
+
+Type 13 支持 512K 和 1M 点，沿用无符号 digit 的保守上界 `2·length·(2^bpw−1)²`。当前 512K 的准入上限为 19,398,656 位，M20000003 用 1M 点。用 `python tools/test/test_pm1_crt_square.py --exe <probe> --device 0 --type13` 检查准入边界以及两个点长的 GMP 余数。[验证入口](../../tools/test/test_pm1_crt_square.py)
+
+本地 M31+M61 的 PFA9 路径将相邻两级 radix-2 改成三次复数模乘的 radix‑4。四分之一周期旋转通过交换分量和取负完成。频域平方去掉偶奇拆包的四次模除 2，把等效的除 4 并入逆加权，512K 三域与 type 13 共用这项优化。
+
+### 双卡计时与正确性
+
+相同稠密 M20000003 输入，每项轮换三次，每次 2048 步平方乘 3。计时采用 CUDA event，包含首末迭代，主机 IO、预热与构图在计时外。本地探针用 Graph4，PRPLL 3161 原版内核移植探针用 Graph64。CUDA 13.3.73、sm89、驱动 610.88。二进制 SHA-256 前缀依次为本地对照 `edf94038db59`、优化版 `da0753578ed5`、type 13 原始二次坐标对照 `bc609156256a`、PRPLL 对照 `07b00636cc09`。
+
+- 4070 Ti 的 M31+M61 PFA9 为 228.61 → 219.22 µs/iter，同配置对照为 219.52 µs/iter。Type 13 1M 的双求值表示为 373.56 µs/iter，同配置的普通二次坐标为 385.61 µs/iter。PRPLL 3161 512K 为 63.97 µs/iter。合并配置的活跃功耗为 100.9 W、SM 时钟 2610 MHz，共 26 点。[4070 Ti 样本](../../data/experiments/pm1_type13_0781/final-build-gpu0/measure.json)
+- 4060 Laptop 的 M31+M61 PFA9 为 689.39 → 660.49 µs/iter，同配置对照为 675.55 µs/iter。Type 13 1M 为 1226.93 µs/iter，普通二次坐标为 1236.80 µs/iter。PRPLL 为 209.94 µs/iter。活跃功耗为 24.8 W、SM 时钟 1500 MHz，共 83 点。活跃遥测每 500 ms 采样，统计 GPU 利用率至少 25% 的样本中位数。[4060 Laptop 样本](../../data/experiments/pm1_type13_0781/final-build-gpu1/measure.json)
+
+双卡的 2048 步规范余数在两种本地双域、旧本地对照和 PRPLL 之间逐字节一致。Type 13 的准入边界、标准和折叠末级逆变换、近模数和高度相关余数均通过 GMP。无 Graph 的高度相关输入也通过。已有 M31+M61 PFA9 双域与 512K 三域回归均通过。[4070 Ti GMP 日志](../../data/experiments/pm1_type13_0781/final-build-gpu0/) · [4060 Laptop GMP 日志](../../data/experiments/pm1_type13_0781/final-build-gpu1/)
+
+### 与 PRPLL 的差距
+
+4070 Ti 的 Nsight Systems 追踪统计 128 个图内迭代，并按 GPU 核函数归类。本地 M31+M61 的 GPU 核函数合计由 224.3 降到 215.1 µs/iter，前后均为 11.75 核/iter。优化后，M31 与 M61 的 `height_square` 合计 73.5 µs/iter，其中 M61 为 53.1。外层通道合计 71.8，CRT、进位和打包合计 69.9。原版 PRPLL 3161 在此前 128 步图内追踪中对应为 22.0、18.5 和 22.8 µs/iter。Type 13 的 365.1 µs/iter GPU 核函数开销中，外层通道占 145.9，尾部变换占 90.2，打包及 CRT 进位占 129.0。[本地 PFA9 节点耗时](../../data/experiments/pm1_type13_0781/nsys-4070ti/tuned.json) · [Type 13 节点耗时](../../data/experiments/pm1_type13_0781/nsys-4070ti/gold.json) · [PRPLL 3161 追踪](../../data/experiments/prpll_m31m61_probe/nsys-4070ti/) · [Nsight Graph 节点采集](https://docs.nvidia.com/nsight-systems/UserGuide/index.html)
+
+要接近 70 µs/iter，三个阶段都需向原版预算靠近。优先重排每域的频谱布局，使中间变换正逆各只经过一次全局读写，并让 M61 高度维的行对在同一线程块内完成。PFA9 的三进制变换应在同一阶段按行重排和复用，单独测量它给尾部引入的成本。随后把宽度逆变换、CRT、段间进位和下一轮宽度正变换安排到同一块消费的数据上，减少现有行核重叠区的重复恢复。PRPLL 的 512K `3161` 在同位宽下存在 GMP 反例，本地缩短 NTT 需重新证明系数界或增加校正域。Type 13 的进一步容量与带宽实验可用 786,432 点，Goldilocks 侧复用 type 12 的三次扭转，加上 M31 侧的三点 DFT。
+
+## PFA9 外层变换合并
+
+PFA9 外层通道允许在一个 CUDA 线程块内完成连续 6–9 层变换。每块处理 1024 或 2048 个复数元素，首段从全局缓冲装入寄存器，段间通过共享内存交换，最后一段直接写回全局缓冲。单段使用最多三层寄存器蝶形。`ECM_PM1_EXACT_OUTER_MAX=9` 配合高度 6、三层打包时，每个域的中间正变换与中间逆变换各只提交一次外层核。遇到列跨度不足时，通道调度器缩短该段。独立探针的默认层数仍为 4。[分块内核与调度](../../tools/experiments/cuda/pm1_exact_ntt.cu)
+
+频谱元素按两分量总宽度对齐，M31 是 8 B，M61 是 16 B。以 sm89 的 M61 九层逆变换为例，解汇编中的 61 条静态 64 位全局加载变为 29 条 128 位加载和 3 条 64 位加载，16 条 64 位全局存储变为 8 条 128 位存储。共享内存交换仍使用 128 位加载和存储。[对齐前 SASS](../../data/experiments/pm1_outer_slab_0781/build/outer-m61-inverse9.sass) · [对齐后 SASS](../../data/experiments/pm1_outer_slab_0781/aligned-build/outer-m61-inverse9.sass)
+
+两张卡的最快配置均为 `OUTER_MAX=9`、`HEIGHT=6`、`HEIGHT_THREADS=64`、`PACK_LAYERS=3`、`CARRY_FUSED=split-shuttle`、`FUSION=joint` 和原地频谱。相同稠密 M20000003 输入、Graph4，每项交替测四轮，每轮 4096 步平方乘 3。CUDA event 从首步开始到末步结束，构图、传输和预热在计时外。NVCC 13.3.73、sm89、驱动 610.88。二进制 SHA-256 前缀为上一版 `da0753578ed5`、仅融合 `a80cfa21a7b7` 和融合加对齐 `b95941f199ca`。[样本汇总](../../data/experiments/pm1_outer_slab_0781/summary.json)
+
+- 4070 Ti 完整迭代中位数由 218.94 降到 195.44 µs，耗时降 10.7%。保持旧配置只换对齐版为 206.48 µs，同配置改用九层融合为 196.27 µs。第二轮活跃功耗中位数为 119.6 W，SM 时钟 2610 MHz，共 48 点。[4070 Ti 四轮对照](../../data/experiments/pm1_outer_slab_0781/aligned-build-gpu0/measure.json)
+- 4060 Laptop 完整迭代中位数由 660.03 降到 600.20 µs，耗时降 9.1%。保持旧配置只换对齐版为 616.20 µs。第二轮活跃功耗中位数为 27.4 W，SM 时钟 1500 MHz，共 125 点。活跃遥测为 500 ms 采样，利用率至少 25%。[4060 Laptop 四轮对照](../../data/experiments/pm1_outer_slab_0781/aligned-build-gpu1/measure.json)
+
+4070 Ti 的 Nsight Systems 追踪取 128 个图内迭代。保持行进位配置，外层耗时由 71.58 降到 62.77 µs/iter（对齐），再降到 53.86 µs/iter（对齐加融合）。外层提交数由每步 8 次变为 4 次，完整迭代由 11.75 降至 7.75 次内核。按两域频谱大小 6.75 MiB 计算，每步外层对整份频谱的显式读写量由 54 降至 27 MiB。这一计算未计权值表、缓存和实际 DRAM 流量。最快的拆分进位配置中，`height_square` 仍为最大单项，共 72.65 µs/iter。[优化前追踪](../../data/experiments/pm1_outer_slab_0781/nsys-4070ti/build-baseline.json) · [同配置九层追踪](../../data/experiments/pm1_outer_slab_0781/nsys-4070ti/aligned-build-max9.json) · [最快配置追踪](../../data/experiments/pm1_outer_slab_0781/nsys-4070ti/aligned-build-winner.json)
+
+双卡通过 6–9 层的 GMP 对拍，覆盖近模数、高度相关输入、Graph 尾步及无 Graph 路径。所有长跑配置和两张卡的 4096 步规范余数均逐字节一致。原有 PFA9、512K 三域和 type 13 回归也通过。可用 `tools/test/test_pm1_crt_square.py --exe <probe> --device 0 --outer-slab` 运行针对性检查。[验证入口](../../tools/test/test_pm1_crt_square.py)
+
+## PFA9 尾部拆分与 25 µs 阶段预算
+
+`ECM_PM1_EXACT_HEIGHT_RADIX9=split` 将尾部原先每线程完成的双频点九点 DFT 拆成两个三点阶段，在同一 CUDA 线程块中用共享内存交换结果。第二阶段保留转置后的九路谱，每线程只处理一个谱面的共轭频率对，随后按相反顺序执行逆变换。沿用 PFA9 的权值、CRT、逆变换归一化和同一高度核的全局读写边界。`register` 仍为默认。sm89 的 M61 寄存器由 140 降到 52 个/线程，M31 由 80 降到 39，均无本地内存溢出。最优配置为高度 6、128 线程、九层外变换、三层打包和 `split-shuttle`。[尾部内核](../../tools/experiments/cuda/pm1_exact_ntt.cu) · [资源计数](../../data/experiments/pm1_stage_budget_0781/build/radix9-resources.txt)
+
+M20000003 使用同一稠密余数与 Graph4，每项轮换四轮、每轮 4096 步平方乘 3。CUDA event 计时覆盖完整迭代，主机传输、构图和预热在计时外。NVCC 13.3.73、sm89、驱动 610.88。上一版、尾部拆分版和带 L2 对照的二进制 SHA-256 前缀分别为 `b95941f199ca`、`5de08fcf23d9` 和 `6f6485854fda`。拆分版测量的活跃遥测中位数分别为 4070 Ti 的 126.2 W、2610 MHz（34 点），以及 4060 Laptop 的 26.4 W、1500 MHz（96 点）。L2 对照分别为 130.3 W、2610 MHz（57 点）及 29.0 W、1500 MHz（159 点）。每 500 ms 采样，活跃阈值为 25% GPU 利用率。[双卡样本汇总](../../data/experiments/pm1_stage_budget_0781/summary.json)
+
+- 4070 Ti 完整迭代由 196.01 降至 184.45 µs，4060 Laptop 由 600.21 降至 584.65 µs。继续用 64 线程运行拆分版分别为 198.37 和 619.60 µs，表明该布局需要重新选线程数。双卡的正常、近模数和高度相关余数均通过 GMP，含 Graph 尾步和无 Graph 路径。所有 4096 步样本余数逐字节一致。[4070 Ti 样本](../../data/experiments/pm1_stage_budget_0781/build-gpu0/measure.json) · [4060 Laptop 样本](../../data/experiments/pm1_stage_budget_0781/build-gpu1/measure.json)
+- 4070 Ti 的 128 步 Nsight 节点样本中，尾部从 75.11 降至 61.34 µs/iter，其中 M61 为 42.00、M31 为 19.34。外层为 55.25，进位与打包为 63.61。PRPLL 3161 512K 的参考阶段为尾部 22.0、外层 18.5、融合进位 22.8 µs/iter。两种形状的系数范围与内部数据流各自见前文。[基线节点](../../data/experiments/pm1_stage_budget_0781/nsys-4070ti/build-baseline.json) · [拆分节点](../../data/experiments/pm1_stage_budget_0781/nsys-4070ti/build-split.json) · [PRPLL 参考](../../data/experiments/prpll_m31m61_probe/nsys-4070ti/kernel-times.json)
+- M61 频谱设置 4.5 MiB 的 L2 驻留窗口，4070 Ti 外层为 55.35 → 55.34 µs/iter，未保留这项试验改动。折叠最后一级逆变换后，外层降至 53.24 µs，进位与打包升至 82.32 µs。当前行融合的外层为 53.83 µs，进位与打包为 66.93 µs，完整迭代在两张卡均慢于最快拆分路径。[L2 节点](../../data/experiments/pm1_stage_budget_0781/nsys-4070ti/l2-build-split_l2.json) · [末级折叠节点](../../data/experiments/pm1_stage_budget_0781/nsys-4070ti/l2-build-carry_terminal.json) · [行融合节点](../../data/experiments/pm1_stage_budget_0781/nsys-4070ti/l2-build-carry_rows.json) · [CUDA L2 策略](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/l2-cache-control.html)
+
+### 达标所需的数据流
+
+- **尾部 ≤25 µs。** 当前 M61 单域就需 42.00 µs。先用每域 256 或 512 点的行对构建寄存器微块，把二进制蝶形与相邻的三点交换合并，过渡层用 warp 交换，减少目前四次独立的三点共享内存同步。按 M61 约 15 µs、M31 约 10 µs 分配目标。在同样是 512K 的 M20000003 上，合法均衡输入的第零加权系数可达 M31×M61 的 5.18 倍，单靠两个模数的中心 CRT 无法保证正确。要移除 PFA9，须先设计并验证校正域或另一组字段的精确界。[系数计算](../../data/experiments/pm1_stage_budget_0781/crt-capacity.json)
+- **外层 ≤25 µs。** 当前每域正逆各一趟，满频谱的显式读写合计 27 MiB。若全部保留，在 25 µs 内需要约 1.13 TB/s 的有效频谱搬运速率，未计权值与算术。优先合并打包与第一段外变换，使首段频谱少一次写和一次读。逆向与进位共用同一行布局，减少尾部到进位间的完整写读。优化按实际字节、显存流量和完整迭代共同比较。
+- **进位与打包 ≤25 µs。** 当前 CRT 约 30.80 µs，打包约 29.73 µs。将末级逆蝶形的成对输出、CRT、段内进位与下一轮加权装入放在同一个 CTA 的条带内。跨段只传递进位，规范余数仅在导出或校验边界生成。为冗余 digit 建立系数界，并保留跨段传播与环回的 GMP 对拍。验收时同时看三段和及完整迭代，避免把 CRT 的重复工作转移到其他计时组。
+
+## 768K 3161 的亚 100 µs 探针
+
+独立 CUDA 执行器可以导入 PRPLL 的 768K 3161 计划。它沿用原版 M31 和 M61 内核，以七核图调度稳态迭代，并自行分配数据、转换规范余数、调度纯平方与平方乘 3。768K 形状用 Good–Thomas PFA3，工作组在中间变换中处理奇基数。[PRPLL 形状定义](https://github.com/gwoltman/gpuowl/blob/6dd3d86112bc40f74fb4d280b830eae5c847b07d/src/FFTConfig.h) · [独立执行器](../../tools/experiments/cuda/prpll_m31m61_native_probe.cpp)
+
+`--check-crt-bound` 在提交 CUDA 工作前限制系数上界。令 `b=ceil(p/N)`，给含延后进位的每个 signed digit 留出 `2^(b+1)` 的绝对值范围，以 `2·N` 覆盖系数乘积和对齐，再留乘 3 的空间。执行器要求保守上界小于等于 `2^90`，低于中心 CRT 的一半容量。M20000003 的 768K 计划得到 `crt_bound_bits=77`，512K 计划会被拒绝。运行后还检查读回 digit 的范围。此选项检查几何与读回范围，融合内核的中间表示需要满足同一范围假设。它不逐步读取 GPU digit。[容量检查](../../src/ecm/stage1/cuda/ntt/prpll_plan_runtime.h)
+
+```powershell
+$root = 'data/experiments/pm1_3161_under100_0781'
+$exporter = powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/test/build_prpll_m31m61_probe.ps1 `
+    -Revision 6dd3d86 -NativePlan -Build "$root/build_export"
+$native = powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/test/build_prpll_m31m61_native_probe.ps1 `
+    -Build "$root/build_native"
+$seed = 'data/experiments/prpll_m31m61_probe/bench.bin'
+python tools/bench/run_prpll_m31m61_probe.py --exe $exporter --exp 20000003 --device 0 `
+    --fft '1:512:3:256:202' --uses 'INPLACE=1,L2PERSIST=1' --input $seed `
+    --output "$root/export/unused.bin" --run-dir "$root/export" --export-plan "$root/plan"
+& $native "$root/plan" $seed "$root/result.bin" 0 32768 3 16 --check-crt-bound
+```
+
+两张卡先扫形状与若干寄存器、权值表及条带配置，再给两个胜出计划扫 Graph16/32/64/128/256。最终各条件交错三轮，CUDA event 覆盖首步至末步，排除构图、上传、下载和预热。使用同一稠密 M20000003，CUDA 13.3、sm89、驱动 610.88。独立执行器 SHA-256 前缀为 `56d1a0cd12b5`，原版宿主对照为 `b907297d3349`。
+
+- 4070 Ti 选择 `1:512:3:256:202`、Graph16，每轮 32,768 步。独立图平方乘 3 为 **84.34 µs/iter**，混合为 **84.40 µs/iter**，同形状原版宿主对照为 87.57 µs/iter。活跃遥测中位数为 206.2 W、2610 MHz，共 61 点。[形状扫描](../../data/experiments/pm1_3161_under100_0781/sweep-gpu0/summary.json) · [完整对照](../../data/experiments/pm1_3161_under100_0781/final-gpu0/summary.json)
+- 4060 Laptop 选择 `1:256:3:512:202`、`NTT_WEIGHT_TABLE=3,REGCF3161=8`、Graph256，每轮 16,384 步，分别为 **278.23、277.17、278.11 µs/iter**。活跃遥测中位数为 34.9 W、1500 MHz，共 109 点。两卡均每 500 ms 采样，按至少 25% GPU 利用率筛选，合并同轮的三种运行方式。[形状扫描](../../data/experiments/pm1_3161_under100_0781/sweep-gpu1/summary.json) · [完整对照](../../data/experiments/pm1_3161_under100_0781/final-gpu1/summary.json)
+
+双卡均通过单步、稠密、近模数、768K 相关输入、已知 512K 反例、混合序列和拆段重启的 GMP 比较。长样本的固定平方乘 3 余数与本地精确 PFA9 逐字节一致。4070 Ti 的 128 步稳态图节点中，外层、尾部和融合进位分别为 **20.81、30.60、31.15 µs/iter**。[768K 节点计时](../../data/experiments/pm1_3161_under100_0781/nsys-4070ti/bounded-768k.json)
+
+纯本地 PFA9 增加 `ECM_PM1_EXACT_CARRY_FUSED=rows-direct`，让现有外层逆变换完成末级蝶形，再由行进位直接加载系数并进行 CRT 和后续打包。M20000003、Graph4、每轮 4096 步平方乘 3，交错四轮。4070 Ti 的 8 列 `rows-direct` 为 **180.42 µs/iter**，同轮 `split-shuttle` 为 184.58，折叠末级逆变换的 `rows` 为 185.58。4060 Laptop 的 8 列 `rows-direct` 为 596.41，最快为 `split-shuttle` 的 584.59。双卡合并配置的活跃遥测分别为 120.8 W、2610 MHz（25 点）及 27.2 W、1500 MHz（82 点），采样口径同上。纯本地二进制 SHA-256 前缀为 `4b5f216e3d45`，所有长跑余数逐字节一致。4070 Ti 追踪中，采用 `rows-direct` 后，行融合核从 48.77 降至 42.07 µs/iter，外层从 54.29 增至 57.97。新增模式为独立探针选项。[双卡汇总](../../data/experiments/pm1_3161_under100_0781/summary.json) · [本地节点对照](../../data/experiments/pm1_3161_under100_0781/nsys-4070ti/local-rows.json)
+
 <a id="prpll-plan-export"></a>
 
 ## P−1 Stage1 的 PRPLL 71 与 74 后端

@@ -1,5 +1,6 @@
 """Check the full CUDA CRT square against independently computed residues."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -55,7 +56,8 @@ def check_wide(exe, directory, device, exact=False):
 
 def check_exact_limits(exe, directory, device):
     # The odd number of carry segments leaves one unpaired segment.
-    for p, length in ((20004913, 589824), (20004913, 524288),
+    for p, length in ((24 * 589824, 589824), (24 * 524288, 524288),
+                      (20004913, 589824), (20004913, 524288),
                       (20643840, 589824), (20971520, 524288)):
         destination = directory / f"limit-{p}-{length}.bin"
         run = subprocess.run(
@@ -83,7 +85,7 @@ def check_carry_scan_boundary(exe, directory, device):
         assert run.returncode == 0 and "verified=GMP" in run.stdout, run.stdout + run.stderr
 
 
-def check_correlated(exe, directory, device):
+def check_correlated(exe, directory, device, lengths=(589824, 524288), *, env=None):
     p, words = 20000003, 524288
     source = directory / "correlated.bin"
     packed = bytearray()
@@ -101,13 +103,75 @@ def check_correlated(exe, directory, device):
     if bits:
         packed.append(pending)
     source.write_bytes(packed)
-    for length in (589824, 524288):
+    for length in lengths:
         destination = directory / f"correlated-{length}.bin"
         run = subprocess.run(
             [exe, str(device), str(p), str(length), "5", "1", destination, source, "--verify-input", "--graph4"],
-            cwd=directory, text=True, capture_output=True, timeout=120,
+            cwd=directory, text=True, capture_output=True, timeout=120, env=env,
         )
         assert run.returncode == 0 and "verified=GMP" in run.stdout, run.stdout + run.stderr
+
+
+def check_type13(exe, directory, device):
+    env = {**os.environ, "ECM_PM1_EXACT_TYPE": "13"}
+    for p, length, scale, fixture in (
+        (19398656, 524288, 3, "--verify"),
+        (20000003, 1048576, 3, "--verify"),
+        (20971520, 1048576, 1, "--verify-near"),
+    ):
+        for fusion in ("carry", "terminal"):
+            output = directory / f"type13-{p}-{fusion}.bin"
+            command = [exe, str(device), str(p), str(length), "5", str(scale), output, fixture, "--graph4"]
+            run = subprocess.run(command, cwd=directory, text=True, capture_output=True, timeout=120,
+                                 env={**env, "ECM_PM1_EXACT_FUSION": fusion})
+            assert run.returncode == 0 and "verified=GMP" in run.stdout, run.stdout + run.stderr
+    rejected = directory / "type13-unsafe.bin"
+    for p in (19398657, 20000003):
+        run = subprocess.run([exe, str(device), str(p), "524288", "1", "1", rejected], cwd=directory,
+                             env=env, text=True, capture_output=True, timeout=30)
+        assert run.returncode != 0 and "coefficient bound" in run.stderr, run.stdout + run.stderr
+        assert not rejected.exists()
+
+
+def check_outer_slab(exe, directory, device):
+    length = 589824
+    common = {**os.environ, 'ECM_PM1_EXACT_HEIGHT_THREADS': '64',
+              'ECM_PM1_EXACT_PACK_LAYERS': '3', 'ECM_PM1_EXACT_FUSION': 'joint'}
+    for layers, height, mode, p, scale, fixture in (
+        (6, 6, 'split-shuttle', 20000003, 3, '--verify'),
+        (7, 5, 'split-shuttle', 20004913, 1, '--verify-near'),
+        (8, 6, 'rows', 20000003, 3, '--verify'),
+        (9, 6, 'rows', 20643840, 1, '--verify-near'),
+        (9, 6, 'rows-direct', 20643840, 3, '--verify'),
+    ):
+        env = {**common, 'ECM_PM1_EXACT_OUTER_MAX': str(layers),
+               'ECM_PM1_EXACT_HEIGHT': str(height), 'ECM_PM1_EXACT_CARRY_FUSED': mode}
+        output = directory / f'slab-{layers}-{mode}.bin'
+        run = subprocess.run([exe, str(device), str(p), str(length), '5', str(scale), output, fixture, '--graph4'],
+                             cwd=directory, text=True, capture_output=True, timeout=120, env=env)
+        assert run.returncode == 0 and 'verified=GMP' in run.stdout, run.stdout + run.stderr
+    check_correlated(exe, directory, device, lengths=(length,), env={**common, 'ECM_PM1_EXACT_OUTER_MAX': '9',
+                     'ECM_PM1_EXACT_HEIGHT': '6', 'ECM_PM1_EXACT_CARRY_FUSED': 'rows'})
+
+
+def check_split_radix9(exe, directory, device):
+    length = 589824
+    env = {**os.environ, 'ECM_PM1_EXACT_HEIGHT_RADIX9': 'split', 'ECM_PM1_EXACT_HEIGHT_THREADS': '128',
+           'ECM_PM1_EXACT_PACK_LAYERS': '3', 'ECM_PM1_EXACT_OUTER_MAX': '9',
+           'ECM_PM1_EXACT_FUSION': 'joint', 'ECM_PM1_EXACT_CARRY_FUSED': 'split-shuttle'}
+    for p, height, scale, fixture, graph in (
+        (20000003, 5, 3, '--verify', True),
+        (20643840, 6, 1, '--verify-near', True),
+        (20004913, 7, 3, '--verify', False),
+    ):
+        output = directory / f'height-radix9-{height}.bin'
+        command = [exe, str(device), str(p), str(length), '5', str(scale), output, fixture]
+        if graph:
+            command.append('--graph4')
+        run = subprocess.run(command, cwd=directory, text=True, capture_output=True, timeout=120,
+                             env={**env, 'ECM_PM1_EXACT_HEIGHT': str(height)})
+        assert run.returncode == 0 and 'verified=GMP' in run.stdout, run.stdout + run.stderr
+    check_correlated(exe, directory, device, lengths=(length,), env={**env, 'ECM_PM1_EXACT_HEIGHT': '6'})
 
 
 def main():
@@ -116,10 +180,25 @@ def main():
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--wide", action="store_true", help="include both 20M shapes against GMP")
     parser.add_argument("--exact-ntt", action="store_true", help="check the two fixed exact-field GPU prototypes")
+    parser.add_argument("--type13", action="store_true", help="check the exact M31 and Goldilocks probe")
+    parser.add_argument("--outer-slab", action="store_true", help="check PFA9 block-local outer passes")
+    parser.add_argument("--split-radix9", action="store_true", help="check distributed PFA9 height products")
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="pm1-crt-square-") as path:
         directory = Path(path).resolve()
+        if args.split_radix9:
+            check_split_radix9(exe, directory, args.device)
+            print("PASS CUDA split radix-9 height and correlated input")
+            return
+        if args.outer_slab:
+            check_outer_slab(exe, directory, args.device)
+            print("PASS CUDA PFA9 outer slabs and correlated input")
+            return
+        if args.type13:
+            check_type13(exe, directory, args.device)
+            print("PASS CUDA type 13 M31/Goldilocks squares and coefficient bounds")
+            return
         if args.exact_ntt:
             check_wide(exe, directory, args.device, exact=True)
             check_exact_limits(exe, directory, args.device)
