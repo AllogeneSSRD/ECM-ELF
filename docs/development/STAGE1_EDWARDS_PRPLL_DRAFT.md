@@ -16,3 +16,9 @@ type 71 的设备端建表复用已加载的 FFT3161 模乘、Edwards 倍点和�
 调优表按设备、指数、NAF 窗口存放 FFT、PRPLL 编译参数、计划缓存键、Graph 和 L2 设置。worker 由配方定位或生成 native replay 计划。旧计划目录可在调优时导入，新生成的计划放入通用编译缓存。编码、建表、计划生成和结果回读分别在采样区间外完成。
 
 M1310723 通过 Graph、直接提交、双向恢复、因子和余因子对拍，并从空缓存独立生成、复测、加载和重建同一配方。M19561309、B1=4096、w6、sigma26 使用自动调优的 768K 配方完成生产曲线，存档与旧主机建表逐字节一致。[调优流程回归](../../tools/test/test_stage1_edwards_prpll_tune.py) · [宽位测量](../performance/STAGE1_MERSENNE_NTT.md#edwards-prpll-fft3161)
+
+## 进程内规划与生产自动选型
+
+CUDA Stage1 链接固定版本的 PRPLL 规划源。缓存缺失时在当前进程编译内核并准备常量表，组装 `load`、`single1`、`decode` 和 `multiply` 四个 Edwards 阶段。Windows 包随 worker 提供 NVRTC。生产按任务选择可用的卷积后端，FFT3161 形状的短进位和中心化 CRT 容量决定 tune 配方可复用的指数范围。测量指数只用于对合格配方排序。
+
+M1310723 在 4060 上通过空缓存调优，M1310731 复用该 FFT 配方并与 Goldilocks 存档一致。`M19100069` 队列任务在 4070 Ti 上使用 `p=19150000` 的 768K 配方生成当前指数的计划。B1=7 的单曲线存档与标量 GMP 逐字节一致。[GPU 队列日志](../../data/experiments/edwards_prpll_device_tune/native-production-fm1dcwa9/gpu/run.log) · [GMP 日志](../../data/experiments/edwards_prpll_device_tune/native-production-fm1dcwa9/cpu/run.log)

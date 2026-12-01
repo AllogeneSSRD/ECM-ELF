@@ -1,0 +1,41 @@
+set(source "${CMAKE_CURRENT_SOURCE_DIR}/src")
+set(native "${PROJECT_SOURCE_DIR}/src/ecm/stage1/cuda/ntt")
+set(bundle "${CMAKE_CURRENT_BINARY_DIR}/prpll_bundle.cpp")
+file(GLOB bundle_inputs CONFIGURE_DEPENDS "${source}/cuda/*.cuh" "${source}/cl/*.cl" "${source}/cl/gcd/*.cl")
+add_custom_command(OUTPUT "${bundle}"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build/internal/bundle_prpll.py" "${bundle}" "${source}"
+    DEPENDS ${bundle_inputs} "${PROJECT_SOURCE_DIR}/tools/build/internal/bundle_prpll.py"
+    VERBATIM)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/version.inc" CONTENT "\"6dd3d86112bc-ecm\"\n")
+
+set(core AllocTrac Args clwrap common CycleFile Event FFTConfig File fs Gcd Gpu gpuid Kernel
+    KernelCompiler log md5 Memlock Pm1 Pm1Bounds Pm1Prp Primes Profile Proof Queue Saver sha3 Signal
+    Stage2 state Task TimeInfo timeutil Trig TrigBufCache tune TuneEntry version Worktodo cuda/clwrap_cuda cuda/cudawrap)
+list(TRANSFORM core PREPEND "${source}/")
+list(TRANSFORM core APPEND ".cpp")
+add_library(ecm_prpll_builder STATIC ${core} "${bundle}")
+set_target_properties(ecm_prpll_builder PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_include_directories(ecm_prpll_builder PRIVATE "${source}" "${source}/cuda" "${native}" "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(ecm_prpll_builder PRIVATE CUDA_BACKEND ECM_PRPLL_EMBEDDED)
+find_package(Threads REQUIRED)
+target_link_libraries(ecm_prpll_builder PRIVATE CUDA::cuda_driver Threads::Threads)
+if(MSVC)
+    file(GLOB_RECURSE runtime "${CUDAToolkit_BIN_DIR}/nvrtc64_*.dll")
+    file(GLOB_RECURSE builtins "${CUDAToolkit_BIN_DIR}/nvrtc-builtins64_*.dll")
+    list(LENGTH runtime runtime_count)
+    list(LENGTH builtins builtins_count)
+    if(NOT runtime_count EQUAL 1 OR NOT builtins_count EQUAL 1)
+        message(FATAL_ERROR "Expected one NVRTC runtime and one builtins DLL in ${CUDAToolkit_BIN_DIR}")
+    endif()
+    get_filename_component(runtime_name "${runtime}" NAME)
+    target_compile_definitions(ecm_prpll_builder PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+    target_sources(ecm_prpll_builder PRIVATE "${native}/prpll_nvrtc_win.cpp")
+    set_source_files_properties("${native}/prpll_nvrtc_win.cpp" PROPERTIES
+        COMPILE_DEFINITIONS "ECM_PRPLL_NVRTC_DLL=L\"${runtime_name}\"")
+    target_compile_options(ecm_prpll_builder PRIVATE /utf-8 /bigobj)
+    target_link_libraries(ecm_prpll_builder PRIVATE CUDA::nvrtc Psapi delayimp)
+    target_link_options(ecm_prpll_builder INTERFACE "/DELAYLOAD:${runtime_name}")
+    set(ECM_PRPLL_NVRTC_RUNTIME "${runtime};${builtins}" PARENT_SCOPE)
+else()
+    target_link_libraries(ecm_prpll_builder PRIVATE CUDA::nvrtc_static)
+endif()

@@ -487,7 +487,7 @@ ntt_convolution = "auto"
 
 Type `string` · Range `[auto|linear|weighted|prpll-3161]` · Worker override `[worker.N] ntt_convolution` · Level `advanced`.
 
-Auto selects a measured Goldilocks plan or calibrates on a cache miss. Linear and weighted select Goldilocks convolution. prpll-3161 (also 71) uses the tuned FFT3161 recipe and kernel cache for CUDA Edwards NAF, one curve per batch.
+Auto selects Goldilocks within its range and FFT3161 for eligible CUDA Edwards tasks beyond that range. Linear and weighted select Goldilocks convolution. prpll-3161 (also 71) forces FFT3161 with automatic plan creation, one curve per batch.
 
 ### ntt_length
 

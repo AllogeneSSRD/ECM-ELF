@@ -59,7 +59,7 @@ $probeCache = @'
 Insert-ProbeHook (Join-Path $src 'Args.cpp') '  for (auto& p : {proofResultDir, proofToVerifyDir, cacheDir}) { fs::create_directory(p); }' `
     ($probeCache + "`n") -Before
 if ($NativePlan) {
-    $capture = Join-Path $repo 'tools/experiments/cuda/prpll_m31m61_plan_capture.inc'
+    $capture = Join-Path $repo 'src/ecm/stage1/cuda/ntt/prpll_plan_capture.inc'
     $hybridGuard = Join-Path $repo 'tools/experiments/cuda/prpll_hybrid_guard.cl'
     $shim = Join-Path $src 'cuda/clwrap_cuda.cpp'
     $carry = Join-Path $src 'cl/carryinc.cl'
@@ -68,7 +68,7 @@ if ($NativePlan) {
     Insert-ProbeHook $carry '  float uFint = fma(uF, 2.0194839183061857038255724444152e-28f, RNDVAL);   // Divide by M31*M61 and round to int' `
         "`n  ecmPrpllCheckQuotient(uF, uFint, RNDVAL);"
     Copy-Item -LiteralPath $capture -Destination (Join-Path $src 'cuda')
-    Insert-ProbeHook $shim 'static std::mutex g_allocatedBuffersMutex;' "`n#include `"prpll_m31m61_plan_capture.inc`""
+    Insert-ProbeHook $shim 'static std::mutex g_allocatedBuffersMutex;' "`n#include `"prpll_plan_capture.inc`""
     Insert-ProbeHook $shim 'moduleRetain(k->parentModule);  // kernel keeps the module alive past clReleaseProgram' `
         "`n  ecmPrpllPlan::keepImage(prog);"
     Insert-ProbeHook $shim 'k->buildArgPointers(argPtrs);' `

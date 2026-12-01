@@ -1,0 +1,42 @@
+// Copyright (C) Mihai Preda
+
+#include "fft5.cl"
+
+#if FFT_FP64
+
+// PFA(5*2): 36 FMA + 44 ADD
+void OVERLOAD fft10(T2 *u) {
+  fft5by(u, 0, 2, 10);
+  fft5by(u, 5, 2, 10);
+  for (int i = 0; i < 10; i += 2) { X2(u[i], u[(i + 5) % 10]); }
+
+  // Fix order: 0 3 6 9 2 5 8 1 4 7
+#define CYCLE(a,b,c,d) { T2 t = u[a]; u[a] = u[b]; u[b] = u[c]; u[c] = u[d]; u[d] = t; }
+  CYCLE(1, 7, 9, 3);
+  CYCLE(2, 4, 8, 6);
+#undef CYCLE
+}
+
+#endif
+
+
+/**************************************************************************/
+/*            Similar to above, but for an FFT based on FP32              */
+/**************************************************************************/
+
+#if FFT_FP32
+
+// PFA(5*2): 36 FMA + 44 ADD
+void OVERLOAD fft10(F2 *u) {
+  fft5by(u, 0, 2, 10);
+  fft5by(u, 5, 2, 10);
+  for (int i = 0; i < 10; i += 2) { X2(u[i], u[(i + 5) % 10]); }
+
+  // Fix order: 0 3 6 9 2 5 8 1 4 7
+#define CYCLE(a,b,c,d) { F2 t = u[a]; u[a] = u[b]; u[b] = u[c]; u[c] = u[d]; u[d] = t; }
+  CYCLE(1, 7, 9, 3);
+  CYCLE(2, 4, 8, 6);
+#undef CYCLE
+}
+
+#endif

@@ -26,9 +26,13 @@ function Get-Stage1ReleaseSources([string]$Repo, [bool]$EnablePrac = $false, [st
         # too, even when they are no longer direct sources of ecm_cuda.
         $sources += @(Get-EcmTargetCompileEntries $BuildDir ecm_cuda | ForEach-Object { $_.file })
     }
-    $dirs = @('include','src','src/ecm/cuda/runtime','src/ecm/cuda',
+    $dirs = @('include','src','src/ecm/cuda/runtime','src/ecm/cuda','src/ecm/stage1/cuda/ntt',
+        'third_party/prpll/src','third_party/prpll/src/cuda',
         'third_party/cgbn/include','third_party/cgbn/include/cgbn')
-    if ($BuildDir) { $dirs += Join-Path $BuildDir 'cuda_modules/stage1' }
+    if ($BuildDir) {
+        $dirs += (Join-Path $BuildDir 'cuda_modules/stage1')
+        $dirs += (Join-Path $BuildDir 'third_party/prpll')
+    }
     $paths = @(Get-EcmSourceClosure $Repo $sources $dirs -Production) + @($inventory.build_inputs) + $buildInputs
     $paths += @('tools/build/build_stage1_local.ps1','tools/build/build_stage1_dev.ps1',
         'tools/build/build_stage1_release.ps1','tools/build/internal/stage1_release_sources.ps1',
@@ -36,7 +40,11 @@ function Get-Stage1ReleaseSources([string]$Repo, [bool]$EnablePrac = $false, [st
         'tools/build/internal/split_stage1_release.ps1','tools/build/internal/package_stage1.ps1',
         'tools/build/internal/package_archive.ps1','tools/build/internal/release_payload.ps1',
         'tools/build/internal/diagnostics_payload.ps1','src/ecm/diagnostics/CMakeLists.txt',
-        'tools/build/test/build_diagnostics.ps1','tools/packaging/diagnostics_runtime.py')
+        'tools/build/test/build_diagnostics.ps1','tools/packaging/diagnostics_runtime.py',
+        'tools/build/internal/bundle_prpll.py','src/ecm/stage1/cuda/ntt/prpll_builtin.inc',
+        'src/ecm/stage1/cuda/ntt/prpll_plan_capture.inc','src/ecm/stage1/cuda/ntt/prpll_nvrtc_win.cpp')
+    $paths += @(Get-ChildItem -LiteralPath (Join-Path $Repo 'third_party/prpll') -Recurse -File |
+        ForEach-Object { Get-EcmSourceKey $Repo $_.FullName })
     return Get-EcmSourceHashes $Repo $paths
 }
 

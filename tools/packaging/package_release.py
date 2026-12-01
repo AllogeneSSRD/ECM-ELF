@@ -50,7 +50,7 @@ def source_paths():
     names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*roots],cwd=ROOT).decode('utf-8').split('\0')
     paths={ROOT/name for name in names if name and (ROOT/name).is_file()}
     # These explicitly pinned vendor sources are intentionally Git-ignored.
-    for base in ['third_party/cgbn','third_party/imgui','third_party/imgui_vulkan','third_party/gui_v2_vulkan','third_party/gui_v2_pet']:
+    for base in ['third_party/cgbn','third_party/imgui','third_party/imgui_vulkan','third_party/gui_v2_vulkan','third_party/gui_v2_pet','third_party/prpll']:
         paths.update(path for path in (ROOT/base).rglob('*') if path.is_file())
     extensions={'.c','.cpp','.cu','.cl','.h','.hpp','.cuh','.inl','.def','.ps1','.py','.bat','.cmake','.txt','.json','.xml','.md','.rc','.manifest','.in','.patch','.rs'}
     notices={'LICENSE','COPYING','COPYRIGHT','NOTICE'}
@@ -346,6 +346,13 @@ def main(plan):
             if any(m['ptx_targets']!=['.target sm_'+ptx] for m in module_report['modules']):raise ValueError('Unexpected module PTX target')
             copy(binary,folder/exe)
             component_records[stage]=dict(executable_sha256=sha(binary),manifest_sha256=sha(record['manifest']),images=image)
+            if stage=='stage1':
+                nvrtc = [path for path in leaf.glob('nvrtc*.dll')
+                         if re.fullmatch(r'nvrtc(?:-builtins)?64_.*\.dll', path.name)]
+                if len(nvrtc) != 2:
+                    raise ValueError('Stage1 build must provide both NVRTC runtime DLLs')
+                for path in nvrtc:
+                    copy(path, folder/path.name)
             if stage=='stage2':component_records[stage]['kernel_layout']=layout
         for filename in ['ecm_gui_v2.exe','gmp-10.dll']:
             copy(gui/filename,folder/filename)

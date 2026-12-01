@@ -211,15 +211,18 @@ std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage
         candidate.buffer_bytes -= 5ull * candidate.length * sizeof(int64_t);
         return path;
     };
-    if (!selection.prpll_fft.empty())
-        return inspect(cache_prpll_recipe(device, p, {selection.prpll_fft, selection.prpll_uses}, selection), true);
+    std::string error = "no legal short-carry FFT3161 shape for this exponent and length";
+    if (!selection.prpll_fft.empty()) {
+        try { return inspect(cache_prpll_recipe(device, p, {selection.prpll_fft, selection.prpll_uses}, selection), true); }
+        catch (const std::exception& e) { error = e.what(); }
+    }
     if (!plan_root().empty()) {
         const auto legacy = plan_path(device, p, selection);
         if (std::filesystem::is_regular_file(legacy / "plan.txt"))
             return inspect(legacy, false);
     }
-    std::string error = "no legal short-carry FFT3161 shape for this exponent and length";
-    for (const auto& recipe : prpll_recipes(p, selection.length)) {
+    for (const auto& recipe : prpll_recipes(p, selection.length, selection.bpw)) {
+        if (recipe.fft == selection.prpll_fft && recipe.uses == selection.prpll_uses) continue;
         try { return inspect(cache_prpll_recipe(device, p, recipe, selection), true); }
         catch (const std::exception& e) { error = e.what(); }
     }

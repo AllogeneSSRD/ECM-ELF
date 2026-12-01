@@ -29,6 +29,7 @@
 #endif
 #if ECM_HAS_CUDA_STAGE1
 #include "ecm/stage1/edwards/cuda/api.h"
+#include "ecm/stage1/cuda/ntt/tune.h"
 #include "ecm/stage1/montgomery/cuda/api.h"
 #else
 #include "ecm/stage1/edwards/opencl/workflow.h"
@@ -744,7 +745,24 @@ static const char* cuda_cgbn_policy_error(const ecm_stage1::Selection& selection
 static bool validate_stage1_task(NormalizedStage1Task& task, std::string& error) {
     using namespace ecm_stage1;
     auto& selection = task.options.execution.selection;
+#if ECM_HAS_CUDA_STAGE1
+    auto& ntt = task.options.execution.ntt;
+    const auto convolution = ntt.convolution;
+#endif
     const auto validate = [&] {
+#if ECM_HAS_CUDA_STAGE1
+        ntt.convolution = convolution;
+        if (selection.target == ExecutionTarget::Gpu && selection.gpu_algorithm == GpuAlgorithm::Ntt &&
+            selection.curve == CurveModel::Edwards && ntt.automatic()) {
+            const auto& identity = task.options.identity;
+            const auto bits = mpz_sizeinbase(task.modulus, 2);
+            const auto p = identity.handoff_factors.empty() ? bits : identity.handoff_n;
+            if (p <= pm1_ntt_max_exponent && prpll_3161_width_supported(unsigned(p), ntt.length, ntt.bpw) &&
+                (p > stage1_ntt_max_exponent || ntt.length > stage1_ntt_max_length ||
+                 ((ntt.length || ntt.bpw) && !ecm_mersenne_ntt::goldilocks_supports_edwards(unsigned(p), ntt))))
+                ntt.convolution = NttConvolution::Prpll3161;
+        }
+#endif
         return !stage1_selection_error(selection, error) &&
                !stage1_task_error(task.options, task.curves, error, task.modulus);
     };

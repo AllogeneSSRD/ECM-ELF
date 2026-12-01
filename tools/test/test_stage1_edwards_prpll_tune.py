@@ -12,18 +12,16 @@ from test_stage1_ntt_production import ntt_executions, saved_points
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
-    parser.add_argument("--exporter", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", type=int, default=1)
     parser.add_argument("--exp", type=int, default=1310723)
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
-    exporter = str(args.exporter.resolve(strict=True))
     args.output.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="prpll-tune-", dir=args.output)).resolve()
     print(root, flush=True)
     os.environ.pop("ECM_PRPLL_PLAN_DIR", None)
-    os.environ["ECM_PRPLL_EXPORTER"] = exporter
+    os.environ.pop("ECM_PRPLL_EXPORTER", None)
     os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "cache")
     profile = root / "tune.toml"
     p, b1 = args.exp, 256
@@ -46,7 +44,6 @@ def main():
     assert winner["fft"].startswith("1:") and winner["length"].endswith("K")
     assert winner["prpll_uses"] and len(winner["prpll_build_kernel"]) == 16
 
-    os.environ.pop("ECM_PRPLL_EXPORTER")
     log = run(tune, case, "recheck")
     assert "stage1_ntt_prpll_recheck:" in log
     forced = [*tune[:-2], tune[-2] + ",force", tune[-1]]
@@ -55,26 +52,28 @@ def main():
     columns, row = tomllib.loads(profile.read_text())["ntt"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
 
-    def execute(name, backend):
+    def execute(name, backend, exponent=p):
         case, config = shared_case(name, backend)
         command = [exe, "--config", config, "-gpucurves", "1", "-save", "out.save", str(b1), str(b1)]
-        log = run(command, case, expression=f"2^{p}-1\n")
+        log = run(command, case, expression=f"2^{exponent}-1\n")
         record, = ntt_executions(log)
         if backend == "prpll-3161":
             assert record["ntt_type"] == "71"
-            assert f"plan={winner['prpll_build_kernel']}" in log
+            assert f"fft={winner['fft']}" in log
+            assert (f"plan={winner['prpll_build_kernel']}" in log) == (exponent == p)
             assert "backend=gpu root_inverse_ms=" in log
-        return saved_points(case / "out.save", p, b1, edwards=True)
+        return saved_points(case / "out.save", exponent, b1, edwards=True)
 
     reference = execute("gold", "weighted")
     assert reference and execute("cache-only", "prpll-3161") == reference
     columns, *rows = tomllib.loads(profile.read_text())["ntt"]["matrix"]
     mixed = {row[columns.index("ntt_type")]: dict(zip(columns, row, strict=True)) for row in rows}
     assert "stage1_weighted" in mixed and mixed["stage1_prpll"]["prpll_build_kernel"] == winner["prpll_build_kernel"]
-    os.environ["ECM_PRPLL_EXPORTER"] = exporter
     os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "regenerated")
     assert execute("regenerate", "prpll-3161") == reference
     assert (root / "regenerated/prpll-plans" / winner["prpll_build_kernel"] / "plan.txt").is_file()
+    neighboring = execute("neighbor-gold", "weighted", p + 8)
+    assert neighboring and execute("neighbor-prpll", "prpll-3161", p + 8) == neighboring
     print(f"M{p}: tuned recipe rechecked, reused from cache, and rebuilt without legacy plan directory", flush=True)
 
 

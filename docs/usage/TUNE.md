@@ -39,7 +39,7 @@ python tools/bench/run_prpll_m31m61_probe.py --exe $exporter `
 & .\build_stage1_local\ecm_cuda.exe -tune 'pm1,exp=17432603,batch=1' 4096
 ```
 
-导出器使用明确指定的指数和 FFT 形状编译内核，捕获单流调用序列。每个计划位于 `<设备>/<类型>/<p>/<计划名>/`，包含调用与缓冲布局 `plan.txt`、CUDA 映像 `image-*.bin`、常量缓冲 `buffer-*.bin`、形状 `fft.txt` 和导出参数 `uses.txt`。精调变体还包含 `tune-use.txt`，记录其基准计划及改动项。仅入围基准的变体用同一 Graph 和 L2 设置对照，获选变体再复测 Graph 和 L2。 [计划捕获](../../tools/experiments/cuda/prpll_m31m61_plan_capture.inc)
+导出器使用明确指定的指数和 FFT 形状编译内核，捕获单流调用序列。每个计划位于 `<设备>/<类型>/<p>/<计划名>/`，包含调用与缓冲布局 `plan.txt`、CUDA 映像 `image-*.bin`、常量缓冲 `buffer-*.bin`、形状 `fft.txt` 和导出参数 `uses.txt`。精调变体还包含 `tune-use.txt`，记录其基准计划及改动项。仅入围基准的变体用同一 Graph 和 L2 设置对照，获选变体再复测 Graph 和 L2。 [计划捕获](../../src/ecm/stage1/cuda/ntt/prpll_plan_capture.inc)
 
 `[pm1.stage1]` 的 `prpll_build_kernel` 是获选计划的目录名，生产 worker 据此加载映像。现有调优表可从旧列 `prpll_plan` 读取，重写时使用新列名。`prpll_uses` 保存该计划显式传给导出器的 `-use` 参数。候选顺序和写表顺序沿用 PRPLL 的搜索阶段，先访存和尾部常量，再权重表、tile 和运行队列设置，最后按内核顺序比较寄存器与 `TAIL_KERNELS`。参数顺序、逗号后的空格和等号两边的空格均不影响识别或导出计划的复用。重复同值会合并，同一键的冲突值会报错。
 
@@ -149,9 +149,9 @@ ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径
 
 `ecm_cuda --param e -tune "ntt,type=71,exp=19561309,naf=6,batch=1,time=1,repeat=2:3" 8192` 调优 Edwards 的 type 71。配置已设 `ntt_convolution = "prpll-3161"` 时可省略 `type=71`。默认单组目标为 100 ms，`iter_per_s` 以每秒处理的 Edwards NAF 列计，字典与计划准备在计时区间外。先对每个长度筛选最快的 FFT 形状，再在排名前 20% 的长度上比较 Graph 和 L2，至少精调一个长度。同一工作量重跑时优先复测获选项，`force` 重跑筛选。
 
-Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=19150000,time=3"`。生产运行通过 `ntt_convolution = "prpll-3161"` 启用该后端。
+Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=19150000,time=3"`。队列和直接计算超过 Goldilocks 容量时也能自动选择该后端。
 
-把 `ECM_PRPLL_EXPORTER` 指向通过 [native-plan 构建脚本](../../tools/build/test/build_prpll_m31m61_probe.ps1) 生成的 PRPLL 可执行文件。编译缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。`[ntt].matrix` 的格式 22 使用 `ntt_type = "stage1_prpll"`，按设备、精确指数和 NAF 窗口记录获选项。复用 `fft`、`prpll_uses`、`prpll_build_kernel`、`graph_bits` 和 `l2_persist` 等列。FFT 和编译参数组成可重建配方，`prpll_build_kernel` 保存计划缓存键。编译映像、权重和执行记录保存在缓存；机器上已有相同缓存键时可直接续算。已有离线计划也可通过 `ECM_PRPLL_PLAN_DIR` 导入调优。
+Stage1 内建规划器用 NVRTC 编译内核，并按任务指数生成权重和执行序列。缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。`[ntt].matrix` 使用 `ntt_type = "stage1_prpll"`，保留设备、测量指数和 NAF 窗口，以及获选的 `fft`、`prpll_uses`、`graph_bits` 和 `l2_persist`。测量指数参与生产选型的邻近排序。后端根据 FFT 长度计算可复用的指数范围，按当前指数生成常量表并使用对应缓存。已有离线计划可通过 `ECM_PRPLL_PLAN_DIR` 导入调优。
 
 共享调优文件的 `[ntt].matrix` 和 `[pm1.stage1].matrix` 用点数表示 `length`。从格式 21 起，点数是 1024 的整数倍时写成 TOML 字符串，例如 `"128K"` 表示 131,072 点。`2560` 等其他长度仍写为整数。读取接受旧表的整数和小写 `k`。排序和选型统一按点数，命令行 `length=` 和配置 `ntt_length` 继续使用整数点数。
 

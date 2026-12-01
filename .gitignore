@@ -44,6 +44,7 @@ ecm.toml
 
 # Local dependencies, datasets, and generated documentation content.
 /third_party/*
+!/third_party/prpll/
 !/third_party/gui_v2_pet/
 /third_party/gui_v2_pet/*
 !/third_party/gui_v2_pet/LICENSE

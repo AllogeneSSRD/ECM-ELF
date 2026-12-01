@@ -2407,17 +2407,24 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
     return 0;
 }
 const Fields* best_edwards_prpll_row(const pt::Profile& db, const Device& device, unsigned p,
-                                    unsigned window, const Stage1NttOptions& options) {
+                                    unsigned window, const Stage1NttOptions& options, bool exact) {
+    using ecm_stage2::tune::uint;
     const Fields* best = nullptr;
+    uint64_t closest = UINT64_MAX;
     for (const auto& row : db.edwards_prpll) {
-        const auto& condition = db.conditions.at(ecm_stage2::tune::uint(row,"condition"));
+        const auto& condition = db.conditions.at(uint(row,"condition"));
+        const auto measured = uint(row,"reference_bits");
+        const auto length = unsigned(uint(row,"length"));
+        const auto distance = measured > p ? measured - p : p - measured;
         if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid ||
-            ecm_stage2::tune::uint(row,"reference_bits") != p ||
-            (window && ecm_stage2::tune::uint(row,"naf_window") != window) ||
-            (options.length && ecm_stage2::tune::uint(row,"length") != options.length) ||
-            (options.bpw && ecm_stage2::tune::uint(row,"bpw") > options.bpw) ||
-            ecm_stage2::tune::uint(row,"ntt_memory_bytes") > device.budget) continue;
-        if (!best || ecm_stage2::tune::real(row,"iter_per_s") > ecm_stage2::tune::real(*best,"iter_per_s")) best = &row;
+            (exact && distance) || distance > closest || (window && uint(row,"naf_window") != window) ||
+            (options.length && length != options.length) ||
+            !ecm_stage1::prpll_3161_bounds(length, options.bpw).contains(p) ||
+            uint(row,"ntt_memory_bytes") > device.budget) continue;
+        if (!best || distance < closest || ecm_stage2::tune::real(row,"iter_per_s") > ecm_stage2::tune::real(*best,"iter_per_s")) {
+            best = &row;
+            closest = distance;
+        }
     }
     return best;
 }
@@ -2449,7 +2456,7 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
     for (const auto& candidate : legacy) if (candidate.type == pm1_prpll_3161) add_exp(candidate.p);
     for (const auto& row : db.edwards_prpll)
         if (grid.length.contains(unsigned(ecm_stage2::tune::uint(row,"length")))) add_exp(unsigned(ecm_stage2::tune::uint(row,"reference_bits")));
-    if (prpll_exporter_available() && (!grid.exp.first || grid.exp.first != grid.exp.last)) {
+    if (!grid.exp.first || grid.exp.first != grid.exp.last) {
         for (unsigned multiplier : {1,2,3,4,6,7,8}) {
             const unsigned length = prpll_min_length * multiplier;
             if (grid.length.contains(length) && (!configured.length || configured.length == length))
@@ -2457,7 +2464,7 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
         }
     }
     if (exponents.empty())
-        throw std::invalid_argument("FFT3161 tune needs exp=P, a matching cached recipe, or ECM_PRPLL_EXPORTER");
+        throw std::invalid_argument("no FFT3161 exponent matches the requested tune range");
 
     TuneNafSamples samples(b1);
     const unsigned first_window = grid.naf.first ? grid.naf.first : task.execution.naf_w ? task.execution.naf_w : 6;
@@ -2502,7 +2509,7 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 if (seen.emplace(candidate.recipe.fft,candidate.recipe.uses).second)
                     candidates.push_back(std::move(candidate));
             };
-            const auto* old=best_edwards_prpll_row(db,device,p,w,configured);
+            const auto* old=best_edwards_prpll_row(db,device,p,w,configured,true);
             const bool recheck=old && !grid.force && ecm_stage2::tune::uint(*old,"b1")==b1 &&
                 grid.length.contains(unsigned(ecm_stage2::tune::uint(*old,"length")));
             if (old) {
@@ -2517,7 +2524,7 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                     if (item.type==pm1_prpll_3161 && item.p==p && item.tune_base.empty())
                         add({{item.fft,item.uses},item.directory,item.id,{}});
                 std::set<unsigned> lengths;
-                for (auto recipe : prpll_recipes(p,configured.length)) {
+                for (auto recipe : prpll_recipes(p,configured.length,configured.bpw)) {
                     const auto length=prpll_recipe_length(recipe.fft);
                     if (!grid.length.contains(length)) continue;
                     if (!grid.length.first && lengths.size()>=2 && !lengths.count(length)) break;
@@ -2717,6 +2724,11 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
     }
 }
 
+bool goldilocks_supports_edwards(unsigned p, const Stage1NttOptions& options) {
+    const auto shapes = tune_shapes(p, options, true);
+    return std::any_of(shapes.begin(), shapes.end(), [](const auto& shape) { return bool(shape); });
+}
+
 Stage1NttOptions select_tuned_plan(const ecm_stage1::Stage1Request& request, unsigned p, unsigned batch,
         const Stage1NttOptions& options, unsigned window, bool require_capacity, BatchMemory& memory,
         unsigned preferred_batch, const std::vector<int16_t>* resume_naf) {
@@ -2874,7 +2886,7 @@ unsigned production_window(const ecm_stage1::Stage1Request& request, unsigned p,
         if (!exec.ntt.tune_file.empty()) {
             const auto profile=load(exec.ntt.tune_file);
             const auto device=device_info(exec.device_index,exec.ntt.memory_mib);
-            if (const auto* best=best_edwards_prpll_row(profile,device,p,0,exec.ntt))
+            if (const auto* best=best_edwards_prpll_row(profile,device,p,0,exec.ntt,false))
                 return unsigned(uint(*best,"naf_window"));
         }
         return 6;
@@ -2956,12 +2968,11 @@ Stage1NttOptions select_edwards_prpll_plan(int index, unsigned p, unsigned windo
     if (base.tune_file.empty()) return base;
     const auto device=device_info(index,base.memory_mib);
     const auto profile=load(base.tune_file);
-    const auto* row=best_edwards_prpll_row(profile,device,p,window,base);
-    if (!row) row=best_edwards_prpll_row(profile,device,p,0,base);
+    const auto* row=best_edwards_prpll_row(profile,device,p,window,base,false);
+    if (!row) row=best_edwards_prpll_row(profile,device,p,0,base,false);
     if (!row) return base;
     using ecm_stage2::tune::uint;
     auto options=base;
-    options.length=unsigned(uint(*row,"length"));
     options.prpll_fft=pt::text(*row,"fft");
     options.prpll_uses=row->count("prpll_uses") ? pt::text(*row,"prpll_uses") : "";
     if (base.window<0) options.window=int(uint(*row,"graph_bits"));

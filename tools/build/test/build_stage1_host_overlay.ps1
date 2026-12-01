@@ -70,8 +70,15 @@ foreach($source in $sources) {
 }
 $exe=Join-Path $output 'ecm_cuda.exe'
 $response=Join-Path $output 'link.rsp'
+$prpll=Join-Path $worker 'third_party/prpll/ecm_prpll_builder.lib'
+$nvrtc=@(Get-ChildItem -LiteralPath $worker -File | Where-Object { $_.Name -match '^nvrtc(?:-builtins)?64_.*\.dll$' })
+$nvrtcMain=@($nvrtc | Where-Object Name -Match '^nvrtc64_')
+if (-not (Test-Path -LiteralPath $prpll) -or $nvrtc.Count -ne 2 -or $nvrtcMain.Count -ne 1) {
+    throw 'Build the reference Stage1 worker with the FFT3161 planner before creating a host overlay'
+}
+$objects+=('"'+$prpll+'"')
 [IO.File]::WriteAllText($response,($objects -join "`r`n"),[Text.UTF8Encoding]::new($false))
-$commands+=('"'+$m.host_compiler+'" /nologo @"'+$response+'" "'+$m.gmp_root+'/lib/gmp.lib" /Fe"'+$exe+'" /link /LIBPATH:"'+$m.cuda_root+'/lib/x64" cudadevrt.lib cudart.lib user32.lib advapi32.lib')
+$commands+=('"'+$m.host_compiler+'" /nologo @"'+$response+'" "'+$m.gmp_root+'/lib/gmp.lib" /Fe"'+$exe+'" /link /LIBPATH:"'+$m.cuda_root+'/lib/x64" cudadevrt.lib cudart.lib cuda.lib nvrtc.lib Psapi.lib delayimp.lib /DELAYLOAD:'+$nvrtcMain[0].Name+' user32.lib advapi32.lib')
 $commands+='exit /b %errorlevel%'
 $batch=Join-Path $output 'build.cmd'
 [IO.File]::WriteAllText($batch,"@echo off`r`n$($m.compile_setup)`r`nif errorlevel 1 exit /b 1`r`n"+($commands -join "`r`n")+"`r`n",[Text.UTF8Encoding]::new($false))
@@ -80,6 +87,7 @@ if($LASTEXITCODE){Get-Content -LiteralPath (Join-Path $output 'build.log') -Tail
 foreach($object in $reused.Keys){if((Get-FileHash -LiteralPath $object).Hash -ne $reused[$object]){throw "Reused CUDA object changed: $object"}}
 foreach($source in $sourceHashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $repo $source)).Hash -ne $sourceHashes[$source]){throw "Source changed during build: $source"}}
 Copy-Item -LiteralPath (Join-Path $m.gmp_root 'bin/gmp-10.dll') -Destination $output
+foreach ($dll in $nvrtc) { Copy-Item -LiteralPath $dll.FullName -Destination $output }
 [ordered]@{complete=$true;worker_manifest_sha256=(Get-FileHash -LiteralPath $manifestPath).Hash;
     reused_cuda=$reused;rebuilt_cuda=$rebuilt;source_hashes=$sourceHashes;cuda_compiler_invocations=$rebuilt.Count;
     exe_sha256=(Get-FileHash -LiteralPath $exe).Hash}|ConvertTo-Json -Depth 5|

@@ -596,6 +596,12 @@ if(ECM_ENABLE_CUDA)
     find_package(CUDAToolkit REQUIRED)
     # The CUDA compiler and the C++-only toolkit includes above already provide cuda.h.
     target_link_libraries(ecm_cuda ${GMP_LIBRARY} $<TARGET_FILE:CUDA::cuda_driver>)
+    add_subdirectory(third_party/prpll)
+    target_link_libraries(ecm_cuda ecm_prpll_builder)
+    if(ECM_PRPLL_NVRTC_RUNTIME)
+        add_custom_command(TARGET ecm_cuda POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${ECM_PRPLL_NVRTC_RUNTIME} "$<TARGET_FILE_DIR:ecm_cuda>" VERBATIM)
+    endif()
 
     if(MSVC)
         # indicators.hpp uses Unicode block glyphs; force UTF-8 for host C++ TUs.

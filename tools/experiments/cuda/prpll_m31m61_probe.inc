@@ -44,7 +44,8 @@ struct ProbeEvent {
 
 #ifdef ECM_PRPLL_NATIVE_EXPORT
 namespace ecmPrpllPlan {
-void configure(const char* path, cl_command_queue queue, const vector<cl_mem>& initialized);
+void setCapture(bool active);
+void configure(const std::filesystem::path& path, cl_command_queue queue, const vector<cl_mem>& initialized);
 void begin();
 void end(const char* name);
 void finish(unsigned type, unsigned p, unsigned n, uint64_t maxExp, cl_mem input, cl_mem checksum, cl_mem persistent,
@@ -70,6 +71,7 @@ void Gpu::runEcmProbe(GpuCommon shared) {
 
 #ifdef ECM_PRPLL_NATIVE_EXPORT
   if (const char* directory = std::getenv("ECM_PRPLL_NATIVE_PLAN")) {
+    ecmPrpllPlan::setCapture(true);
     auto gpu = Gpu::make(p, shared, fft, {}, true, uses);
     if ((fft.shape.fft_type != FFT3161 && fft.shape.fft_type != FFT323161) ||
         fft.WordSize != 8 || !gpu->in_place || gpu->useLongCarry ||

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Included in the isolated PRPLL CUDA shim, after its buffer registry.
+#include <atomic>
 namespace ecmPrpllPlan {
 
 static mutex imagesMutex;
@@ -12,6 +13,20 @@ static vector<string> phases;
 static vector<string> launches;
 static cl_command_queue queue{};
 static bool recording{};
+static std::atomic<bool> enabled{};
+
+void setCapture(bool active) {
+  std::lock_guard lock(imagesMutex);
+  images.clear();
+  moduleIds.clear();
+  bufferIds.clear();
+  constants.clear();
+  phases.clear();
+  launches.clear();
+  queue = nullptr;
+  recording = false;
+  enabled = active;
+}
 
 static void write(const filesystem::path& path, const void* data, size_t bytes) {
   ofstream out(path, ios::binary);
@@ -21,7 +36,6 @@ static void write(const filesystem::path& path, const void* data, size_t bytes) 
 }
 
 static void keepImage(cl_program program) {
-  static const bool enabled = getenv("ECM_PRPLL_NATIVE_PLAN") != nullptr;
   if (!enabled) { return; }
   lock_guard lock(imagesMutex);
   if (!images.contains(program->module)) {
@@ -30,8 +44,8 @@ static void keepImage(cl_program program) {
   }
 }
 
-void configure(const char* path, cl_command_queue q, const vector<cl_mem>& initialized) {
-  directory = filesystem::path(path);
+void configure(const filesystem::path& path, cl_command_queue q, const vector<cl_mem>& initialized) {
+  directory = path;
   filesystem::create_directories(directory);
   queue = q;
   constants.insert(initialized.begin(), initialized.end());

@@ -25,6 +25,8 @@ if ($profileMarker.schema -ne 1 -or $profileMarker.fields.role -ne 'release' -or
     throw 'Stage1 packaging requires the matching release profile and build manifest'
 }
 Assert-Stage1BuildIdentity $repo $BuildDir $manifest
+$runtime = @(Get-ChildItem -LiteralPath $BuildDir -File | Where-Object { $_.Name -match '^nvrtc(?:-builtins)?64_.*\.dll$' })
+if ($runtime.Count -ne 2) { throw 'Stage1 build must provide both NVRTC runtime DLLs' }
 foreach ($name in $gmpDependency.Hashes.Keys) {
     if ($manifest.dependency_hashes.$name -ne $gmpDependency.Hashes[$name]) { throw "Stage1 build/release GMP mismatch: $name" }
 }
@@ -39,6 +41,7 @@ foreach ($arch in $Archs.Split(',')) {
     Remove-EcmReleaseMetadata $package
     Copy-Item -LiteralPath $exe -Destination (Join-Path $package 'ecm_cuda.exe') -Force
     Copy-Item -LiteralPath (Join-Path $Gmp 'bin/gmp-10.dll') -Destination $package -Force
+    foreach ($dll in $runtime) { Copy-Item -LiteralPath $dll.FullName -Destination $package -Force }
     Copy-Item -LiteralPath (Join-Path $repo 'config/ecm.toml.example') -Destination $package -Force
     $references = @(Copy-EcmReleaseConfigReferences $repo $package)
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $package -Force
@@ -49,7 +52,7 @@ foreach ($arch in $Archs.Split(',')) {
     if (-not (Test-Path -LiteralPath $queue)) {
         [IO.File]::WriteAllText($queue, '# Add Stage1 ECM worktodo assignments here.' + [Environment]::NewLine, (New-Object Text.UTF8Encoding $false))
     }
-    $files = @('ecm_cuda.exe','gmp-10.dll','ecm.toml.example','LICENSE','GMP-COPYRIGHT.txt') + $references
+    $files = @('ecm_cuda.exe','gmp-10.dll','ecm.toml.example','LICENSE','GMP-COPYRIGHT.txt') + @($runtime.Name) + $references
     $files = @($files + @(Copy-EcmDiagnosticsPayload $repo $BuildDir $package) | Select-Object -Unique)
     $hashes = [ordered]@{}
     foreach ($file in $files) { $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $package $file)).Hash }

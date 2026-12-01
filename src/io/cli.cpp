@@ -161,9 +161,11 @@ GPU execution:
   -d <INDEX>          GPU device index (default 0).
   --gpu-algorithm <A> 1|2|3|cgbn|ntt|thread or a quoted slice list.
                        Default: "ntt[16384:], cgbn[]"; ranges use actual modulus bits.
-                       CUDA NTT: full 2^p-1 or a known-factor Mersenne assignment;
+                       CUDA Goldilocks NTT: full 2^p-1 or a known-factor Mersenne assignment;
                        )" << ecm_stage1::stage1_ntt_min_exponent << " <= p <= "
               << ecm_stage1::stage1_ntt_max_exponent << R"(; Edwards or m0.
+                       CUDA FFT3161: Edwards through )" << ecm_stage1::pm1_ntt_max_exponent << R"( bits when an eligible shape fits.
+                       Auto selects FFT3161 when Goldilocks exceeds its width or configured shape.
                        CUDA thread: Edwards through 1024 bits.
                        OpenCL: Edwards through 1024 bits or Montgomery PARAM3.
   --gpu-info          Report device and compiled tiers, then exit.
