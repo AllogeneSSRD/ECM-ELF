@@ -43,8 +43,11 @@ def run(command, case, name="run", expression=None):
     return text
 
 
-def direct(exe, case, device, p, b1, backend, graph=-1, window=6, cpu=False):
+def direct(exe, case, device, p, b1, backend, graph=-1, window=6, cpu=False, naf_budget=None):
     config = configure(case, device, backend, graph, window, cpu)
+    if naf_budget is not None:
+        with config.open("a", encoding="utf-8") as f:
+            f.write(f"naf_memory_mb={naf_budget}\n")
     command = [exe, "--config", config, "-gpucurves", "1", "-save", "out.save", str(b1), str(b1)]
     log = run(command, case, expression=f"2^{p}-1\n")
     if backend == "prpll-3161":
@@ -144,8 +147,19 @@ def main():
     reference = direct(exe, root / "gold", device, p, b1, backends[0])
     assert reference
     for graph in (-1, 0):
-        assert direct(exe, root / f"prpll-{graph}", device, p, b1, backends[1], graph) == reference
+        case = root / f"prpll-{graph}"
+        assert direct(exe, case, device, p, b1, backends[1], graph) == reference
+        if p == 1310723:
+            log = read_log(case / "run.log")
+            assert re.search(r"stage1_ntt_prpll_reuse: middle=1 dictionary_spectra_bytes=[1-9]\d*", log)
+            assert re.search(rf"stage1_ntt_prpll_reuse: .* zero_group={8 if graph else 1}\b", log)
     print(f"M{p}: direct and Graph FFT3161 saves match Goldilocks", flush=True)
+    if p == 1310723:
+        case = root / "prpll-word-dictionary"
+        assert direct(exe, case, device, p, b1, backends[1], naf_budget=80) == reference
+        log = read_log(case / "run.log")
+        assert "stage1_ntt_prpll_reuse: middle=1 dictionary_spectra_bytes=0" in log
+        print(f"M{p}: the word dictionary fallback matches Goldilocks", flush=True)
     b1 = args.resume_b1
     reference = direct(exe, root / "resume-reference", device, p, b1, backends[0])
     expected_factors = re.findall(r"factor\[\d+\]=(\d+)", read_log(root / "resume-reference/run.log"))

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <set>
 
 namespace ecm_mersenne_ntt {
 namespace {
@@ -32,6 +33,12 @@ void runtime(cudaError_t rc, const char* operation) {
 // predecessor's small carry, including the wrap from bit p back to bit 0.
 // This leaves balanced words plus at most a few units of deferred carry,
 // within the replay plan's centered CRT input bound.
+__device__ __forceinline__ Word balanced_word(Word value, Word before, unsigned wide, unsigned previous_wide) {
+    const Word half = Word{1} << (wide - 1);
+    const Word before_half = Word{1} << (previous_wide - 1);
+    return ((value + half) & (2 * half - 1)) - half + ((before + before_half) >> previous_wide);
+}
+
 __global__ void combine(Word* out, const Word* a, const Word* b, const Word* c,
                         const uint32_t* layout, unsigned n, int b_sign, int c_sign) {
     const unsigned at = blockIdx.x * blockDim.x + threadIdx.x;
@@ -42,10 +49,42 @@ __global__ void combine(Word* out, const Word* a, const Word* b, const Word* c,
     const unsigned previous_wide = placement >> (predecessor_bits + width_bits);
     const auto value = a[at] + b_sign * b[at] + c_sign * c[at];
     const auto before = a[previous] + b_sign * b[previous] + c_sign * c[previous];
-    const Word half = Word{1} << (wide - 1);
-    const Word before_half = Word{1} << (previous_wide - 1);
-    const Word low = ((value + half) & (2 * half - 1)) - half;
-    out[at] = low + ((before + before_half) >> previous_wide);
+    out[at] = balanced_word(value, before, wide, previous_wide);
+}
+
+__global__ void double_sums(Word* e, Word* f, Word* g, Word* h,
+                            const Word* xx, const Word* yy, const Word* cc, const Word* cross,
+                            const uint32_t* layout, unsigned n) {
+    const unsigned at = blockIdx.x * blockDim.x + threadIdx.x;
+    if (at >= n) return;
+    const unsigned placement = layout[at];
+    const unsigned previous = placement & predecessor_mask;
+    const unsigned wide = (placement >> predecessor_bits) & width_mask;
+    const unsigned previous_wide = placement >> (predecessor_bits + width_bits);
+    const Word x = xx[at], y = yy[at], px = xx[previous], py = yy[previous];
+    const Word sum = x + y, previous_sum = px + py;
+    e[at] = balanced_word(2 * cross[at], 2 * cross[previous], wide, previous_wide);
+    f[at] = balanced_word(sum - 2 * cc[at], previous_sum - 2 * cc[previous], wide, previous_wide);
+    g[at] = balanced_word(sum, previous_sum, wide, previous_wide);
+    h[at] = balanced_word(x - y, px - py, wide, previous_wide);
+}
+
+__global__ void add_sums(Word* e, Word* f, Word* g, Word* h,
+                         const Word* xx, const Word* yy, const Word* cc, const Word* cross,
+                         const Word* zz, const uint32_t* layout, unsigned n, int sign) {
+    const unsigned at = blockIdx.x * blockDim.x + threadIdx.x;
+    if (at >= n) return;
+    const unsigned placement = layout[at];
+    const unsigned previous = placement & predecessor_mask;
+    const unsigned wide = (placement >> predecessor_bits) & width_mask;
+    const unsigned previous_wide = placement >> (predecessor_bits + width_bits);
+    const Word x = xx[at], y = yy[at], xy = cross[at];
+    const Word px = xx[previous], py = yy[previous], pxy = cross[previous];
+    const Word z = zz[at], c = sign * cc[at], pz = zz[previous], pc = sign * cc[previous];
+    e[at] = balanced_word(sign * (xy - y) - x, sign * (pxy - py) - px, wide, previous_wide);
+    f[at] = balanced_word(z - c, pz - pc, wide, previous_wide);
+    g[at] = balanced_word(z + c, pz + pc, wide, previous_wide);
+    h[at] = balanced_word(y - sign * x, py - sign * px, wide, previous_wide);
 }
 
 __global__ void select_dictionary(Word* out, const Word* table, const int16_t* digits,
@@ -83,12 +122,70 @@ Launch kernel(const void* symbol, unsigned grid, unsigned block, std::initialize
     return launch;
 }
 
+// In an in-place 3161 plan the first half of multiply transforms its
+// unchanged right operand through both middle passes. The tail kernels take
+// separate input and output pointers, so the middle spectra can be shared.
+struct SpectralPhases {
+    Phase forward, square, multiply;
+    CUdeviceptr right{}, square_work{}, multiply_work{};
+    size_t bytes{};
+
+    SpectralPhases(const ecm_prpll::Plan& plan, const Session& gpu) {
+        const auto& mul = plan.phases.at("multiply");
+        const auto& sq = plan.phases.at("single1");
+        const auto forward_middle = [](const Launch& launch) {
+            return launch.symbol == "fftMiddleInGF31" || launch.symbol == "fftMiddleInGF61";
+        };
+        const auto prefix = [&](const Phase& phase, CUdeviceptr input) {
+            if (phase.empty() || phase.front().symbol != "fftP" || phase.front().args.size() < 2 ||
+                phase.front().args[1] != input) return CUdeviceptr{};
+            return CUdeviceptr(phase.front().args[0]);
+        };
+        right = prefix(mul, plan.right.address);
+        square_work = prefix(sq, plan.current.address);
+        const auto left = std::find_if(mul.begin() + 1, mul.end(), [](const Launch& launch) {
+            return launch.symbol == "fftP";
+        });
+        if (!right || !square_work || left == mul.end() || left->args.size() < 2 ||
+            left->args[1] != plan.current.address || !std::all_of(mul.begin() + 1, left, forward_middle))
+            return;
+        multiply_work = left->args[0];
+        const auto storage_bytes = [&](CUdeviceptr address) {
+            const auto found = std::find_if(gpu.buffers.begin(), gpu.buffers.end(),
+                [=](Buffer buffer) { return buffer.address == address; });
+            return found == gpu.buffers.end() ? size_t{} : found->bytes;
+        };
+        const auto capacity = storage_bytes(right);
+        if (capacity < plan.input.bytes || storage_bytes(square_work) != capacity || storage_bytes(multiply_work) != capacity ||
+            right == multiply_work)
+            return;
+        forward.assign(mul.begin(), left);
+        std::copy_if(sq.begin() + 1, sq.end(), std::back_inserter(square), [&](const Launch& launch) {
+            return !forward_middle(launch);
+        });
+        std::copy_if(left + 1, mul.end(), std::back_inserter(multiply), [&](const Launch& launch) {
+            return !forward_middle(launch);
+        });
+        bytes = capacity;
+    }
+};
+
 class Replay {
+    struct Step {
+        Phase phase;
+        std::unique_ptr<Graph> graph;
+    };
+
+    static constexpr unsigned max_zero_group = 8;
     Session gpu;
     ecm_prpll::Plan plan;
+    SpectralPhases spectral;
     Buffer registers, dictionary, layout, digits, cursor;
-    std::array<Phase,3> steps;
-    std::array<std::unique_ptr<Graph>,3> graphs;
+    std::array<CUdeviceptr, 3> frequencies{};
+    std::array<Step, 3> steps;
+    std::vector<Step> indexed_steps;
+    std::array<std::unique_ptr<Graph>, 3> zero_groups;
+    size_t dictionary_stride{};
     const bool graph_mode;
     const bool projective_dictionary;
     const unsigned columns;
@@ -98,9 +195,12 @@ class Replay {
     size_t words_bytes() const { return plan.input.bytes; }
     CUdeviceptr slot(Register reg) const { return registers.address + reg * words_bytes(); }
     unsigned dictionary_planes() const { return projective_dictionary ? 5 : 4; }
+    size_t entry_bytes() const { return 4 * dictionary_stride + (projective_dictionary ? words_bytes() : 0); }
     CUdeviceptr entry_at(unsigned entry, unsigned coordinate) const {
-        return dictionary.address + (size_t(dictionary_planes()) * entry + coordinate) * words_bytes();
+        return dictionary.address + entry_bytes() * entry + dictionary_stride * coordinate;
     }
+
+    size_t signed_step(int digit) const { return (unsigned(std::abs(digit)) & ~1u) + unsigned(digit < 0); }
 
     void upload_bytes(CUdeviceptr out, const void* value, size_t bytes) const {
         runtime(cudaMemcpyAsync(reinterpret_cast<void*>(out), value, bytes, cudaMemcpyHostToDevice,
@@ -184,6 +284,35 @@ class Replay {
         append_product(phase, "single1", slot(out), slot(in), slot(in));
     }
 
+    void transform(Phase& phase, CUdeviceptr out, CUdeviceptr words) const {
+        for (auto launch : spectral.forward) {
+            for (size_t i = 0; i < launch.args.size(); ++i) {
+                if (!(launch.bufferArgs & (1u << i))) continue;
+                auto& arg = launch.args[i];
+                if (arg == spectral.right) arg = out;
+                else if (arg == plan.right.address) arg = words;
+            }
+            phase.push_back(std::move(launch));
+        }
+    }
+
+    void frequency_product(Phase& phase, Register out, CUdeviceptr left, CUdeviceptr right, bool consume_left) const {
+        const auto& nodes = right ? spectral.multiply : spectral.square;
+        const auto work = right ? spectral.multiply_work : spectral.square_work;
+        const auto output_spectrum = consume_left ? left : spectral.multiply_work;
+        for (auto launch : nodes) {
+            const bool tail = launch.symbol.compare(0, 4, "tail") == 0;
+            for (size_t i = 0; i < launch.args.size(); ++i) {
+                if (!(launch.bufferArgs & (1u << i))) continue;
+                auto& arg = launch.args[i];
+                if (arg == work) arg = tail && i == 1 ? left : output_spectrum;
+                else if (right && arg == spectral.right) arg = right;
+                else if (arg == plan.current.address) arg = slot(out);
+            }
+            phase.push_back(std::move(launch));
+        }
+    }
+
     void sum(Phase& phase, Register out, Register a, Register b, int b_sign,
              Register c = X, int c_sign = 0) {
         // Use b again for two-operand expressions to keep every read valid.
@@ -195,6 +324,19 @@ class Replay {
     }
 
     void finish(Phase& phase, bool extended) {
+        if (frequencies.front()) {
+            // Consume each spectrum at its last product. After Z, the F
+            // buffer can hold H without keeping four coordinates resident.
+            transform(phase, frequencies[0], slot(E));
+            transform(phase, frequencies[1], slot(F));
+            frequency_product(phase, X, frequencies[0], frequencies[1], !extended);
+            transform(phase, frequencies[2], slot(G));
+            frequency_product(phase, Z, frequencies[1], frequencies[2], true);
+            transform(phase, frequencies[1], slot(H));
+            frequency_product(phase, Y, frequencies[2], frequencies[1], true);
+            if (extended) frequency_product(phase, T, frequencies[0], frequencies[1], true);
+            return;
+        }
         product(phase, X, E, F);
         product(phase, Y, G, H);
         product(phase, Z, F, G);
@@ -202,44 +344,69 @@ class Replay {
     }
 
     void double_point(Phase& phase, bool extended) {
-        square(phase, XX, X);
-        square(phase, YY, Y);
-        square(phase, CC, Z);
-        product(phase, Cross, X, Y);
-        sum(phase, E, Cross, Cross, 1);
-        sum(phase, G, XX, YY, 1);
-        sum(phase, H, XX, YY, -1);
-        sum(phase, F, G, CC, -1, CC, -1);
+        if (frequencies.front()) {
+            transform(phase, frequencies[0], slot(X));
+            transform(phase, frequencies[1], slot(Y));
+            frequency_product(phase, Cross, frequencies[0], frequencies[1], false);
+            frequency_product(phase, XX, frequencies[0], 0, true);
+            frequency_product(phase, YY, frequencies[1], 0, true);
+            square(phase, CC, Z);
+        } else {
+            square(phase, XX, X);
+            square(phase, YY, Y);
+            square(phase, CC, Z);
+            product(phase, Cross, X, Y);
+        }
+        const unsigned n = plan.geometry.n;
+        phase.push_back(kernel(reinterpret_cast<const void*>(double_sums), (n + block_size - 1) / block_size,
+            block_size, {slot(E), slot(F), slot(G), slot(H), slot(XX), slot(YY), slot(CC), slot(Cross),
+                         layout.address, n}));
         finish(phase, extended);
     }
 
-    void add_point(Phase& phase, int sign, bool projective, bool extended) {
+    void add_point(Phase& phase, int sign, bool projective, bool extended, unsigned entry) {
+        const bool indexed = entry < entries;
+        const auto table_product = [&](Register out, Register left, Register q) {
+            if (!indexed) {
+                product(phase, out, left, q);
+            } else if (q == Qz) {
+                append_product(phase, "multiply", slot(out), slot(left), entry_at(entry, 4));
+            } else {
+                transform(phase, frequencies.front(), slot(left));
+                frequency_product(phase, out, frequencies.front(), entry_at(entry, q - Qx), true);
+            }
+        };
         sum(phase, Sum, Y, X, sign);
-        product(phase, XX, X, Qx);
-        product(phase, YY, Y, Qy);
-        product(phase, CC, T, Qdt);
-        product(phase, Cross, Sum, Qsum);
-        if (sign > 0) sum(phase, E, Cross, XX, -1, YY, -1);
-        else sum(phase, E, YY, XX, -1, Cross, -1);
-        if (projective) product(phase, DD, Z, Qz);
+        table_product(XX, X, Qx);
+        table_product(YY, Y, Qy);
+        table_product(CC, T, Qdt);
+        table_product(Cross, Sum, Qsum);
+        if (projective) table_product(DD, Z, Qz);
         const auto zz = projective ? DD : Z;
-        sum(phase, F, zz, CC, -sign);
-        sum(phase, G, zz, CC, sign);
-        sum(phase, H, YY, XX, -sign);
+        const unsigned n = plan.geometry.n;
+        phase.push_back(kernel(reinterpret_cast<const void*>(add_sums), (n + block_size - 1) / block_size,
+            block_size, {slot(E), slot(F), slot(G), slot(H), slot(XX), slot(YY), slot(CC), slot(Cross),
+                         slot(zz), layout.address, n, uint64_t(uint32_t(sign))}));
         finish(phase, extended);
     }
 
-    Phase make_step(int sign) {
+    Phase make_step(int digit) {
+        const int sign = (digit > 0) - (digit < 0);
         Phase phase;
         double_point(phase, sign != 0);
         if (sign) {
-            const unsigned stride = dictionary_planes() * plan.geometry.n;
-            phase.push_back(kernel(reinterpret_cast<const void*>(select_dictionary),
-                (stride + block_size - 1) / block_size, block_size,
-                {slot(Qx), dictionary.address, digits.address, cursor.address, stride}));
-            add_point(phase, sign, projective_dictionary, false);
+            if (indexed_steps.empty()) {
+                const unsigned stride = dictionary_planes() * plan.geometry.n;
+                phase.push_back(kernel(reinterpret_cast<const void*>(select_dictionary),
+                    (stride + block_size - 1) / block_size, block_size,
+                    {slot(Qx), dictionary.address, digits.address, cursor.address, stride}));
+                add_point(phase, sign, projective_dictionary, false, entries);
+            } else {
+                add_point(phase, sign, projective_dictionary, false, unsigned(std::abs(digit)) / 2);
+            }
         }
-        phase.push_back(kernel(reinterpret_cast<const void*>(advance), 1, 1, {cursor.address, columns}));
+        if (cursor.address)
+            phase.push_back(kernel(reinterpret_cast<const void*>(advance), 1, 1, {cursor.address, columns}));
         return phase;
     }
 
@@ -270,7 +437,7 @@ class Replay {
         std::memcpy(out, bytes.data(), bytes.size());
     }
 
-    void build_dictionary(const EdwardsNaf& naf, unsigned limbs, Run& run) {
+    void build_dictionary(const EdwardsNaf& naf, unsigned limbs, Run& run, const std::set<int>& active_digits) {
         const auto started = Clock::now();
         run.dictionary_built_on_gpu = true;
         run.dictionary_projective = projective_dictionary;
@@ -308,7 +475,7 @@ class Replay {
             copy(slot(Z), entry_at(0, z_plane));
             multiply(slot(T), slot(X), slot(Y));
             Phase add;
-            add_point(add, 1, true, true);
+            add_point(add, 1, true, true, entries);
             for (unsigned entry = 1; entry < entries; ++entry) {
                 gpu.runDirect(add);
                 save_point(entry);
@@ -370,6 +537,24 @@ class Replay {
             cuda(cuMemFree(internal), "release Edwards PRPLL product tree");
             gpu.buffers[tree_index].address = 0;
         }
+        if (!indexed_steps.empty() && run.dictionary_status.front() == 0) {
+            std::vector<bool> ready(entries);
+            for (int digit : active_digits) {
+                const unsigned entry = unsigned(std::abs(digit)) / 2;
+                if (ready[entry]) continue;
+                ready[entry] = true;
+                for (unsigned coordinate = 0; coordinate < 4; ++coordinate) {
+                    const auto address = entry_at(entry, coordinate);
+                    Phase forward;
+                    // The dictionary slot still contains words. Use a word
+                    // register as input while the transform fills the slot.
+                    copy(slot(Qx), address);
+                    transform(forward, address, slot(Qx));
+                    gpu.runDirect(forward);
+                }
+            }
+            cuda(cuStreamSynchronize(gpu.stream), "finish Edwards PRPLL dictionary spectra");
+        }
         run.dictionary_device_wall_ms = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
         run.dictionary_gpu_ms = std::max(0., run.dictionary_device_wall_ms - run.dictionary_inverse_ms);
     }
@@ -378,7 +563,8 @@ public:
     Replay(int device, const std::filesystem::path& path, const PrpllCandidate& candidate,
            const ecm_stage1::Stage1NttOptions& options,
            const EdwardsNaf& naf, const std::vector<uint32_t>& initial, unsigned start, Run& run)
-        : plan(gpu, path, device, true, false, options.prpll_l2), graph_mode(options.window != 0),
+        : plan(gpu, path, device, true, false, options.prpll_l2), spectral(plan, gpu),
+          graph_mode(options.window != 0),
           projective_dictionary(run.dictionary_projective), columns(unsigned(naf.digits.size())),
           entries(1u << (naf.window - 2)) {
         const auto n = plan.geometry.n;
@@ -386,23 +572,69 @@ public:
             !plan.current.address || !plan.right.address)
             throw std::runtime_error("Edwards PRPLL plan changed during selection");
         registers = allocate(gpu, register_count * words_bytes());
-        dictionary = allocate(gpu, size_t(dictionary_planes()) * entries * words_bytes());
         layout = allocate(gpu, n * sizeof(uint32_t));
-        digits = allocate(gpu, naf.digits.size() * sizeof(int16_t));
-        cursor = allocate(gpu, sizeof(start));
-        init_layout();
-        upload_bytes(digits.address, naf.digits.data(), digits.bytes);
-        build_dictionary(naf, (plan.geometry.p + 31) / 32, run);
-        if (run.dictionary_status.front() != 0) return;
-        reset(initial, start);
-        for (int sign : {0, 1, -1}) {
-            const size_t index = sign + 1;
-            steps[index] = make_step(sign);
-            if (graph_mode) {
-                graphs[index] = std::make_unique<Graph>();
-                gpu.prepare(*graphs[index], {&steps[index]});
+        const size_t extra = (frequencies.size() - 1) * spectral.bytes;
+        if (extra && extra <= run.budget_bytes - run.owned_bytes) {
+            frequencies.front() = spectral.right;
+            for (size_t i = 1; i < frequencies.size(); ++i)
+                frequencies[i] = allocate(gpu, spectral.bytes).address;
+            run.owned_bytes += extra;
+        }
+        dictionary_stride = words_bytes();
+        std::set<int> active_digits;
+        if (frequencies.front()) {
+            for (auto digit = naf.digits.begin() + start; digit != naf.digits.end(); ++digit)
+                if (*digit) active_digits.insert(*digit);
+            const size_t padded = (spectral.bytes + 255) & ~size_t(255);
+            const size_t dictionary_extra = 4ull * entries * (padded - words_bytes());
+            const bool dictionary_fits = !naf.dictionary_budget ||
+                size_t(dictionary_planes()) * entries * words_bytes() + dictionary_extra <= naf.dictionary_budget;
+            // Bound graph instantiations for large windows. Their word table still
+            // uses shared spectra in both point formulas.
+            if (!active_digits.empty() && (!graph_mode || active_digits.size() <= 128) && dictionary_fits &&
+                dictionary_extra <= run.budget_bytes - run.owned_bytes) {
+                dictionary_stride = padded;
+                run.owned_bytes += dictionary_extra;
+                run.owned_bytes -= naf.digits.size() * sizeof(int16_t) + sizeof(start);
+                run.dictionary_spectra_bytes = 4ull * entries * dictionary_stride;
+                indexed_steps.resize(2ull * entries);
             }
         }
+        dictionary = allocate(gpu, entries * entry_bytes());
+        if (indexed_steps.empty()) {
+            digits = allocate(gpu, naf.digits.size() * sizeof(int16_t));
+            cursor = allocate(gpu, sizeof(start));
+            upload_bytes(digits.address, naf.digits.data(), digits.bytes);
+        }
+        init_layout();
+        build_dictionary(naf, (plan.geometry.p + 31) / 32, run, active_digits);
+        if (run.dictionary_status.front() != 0) return;
+        reset(initial, start);
+        const auto prepare = [&](Step& step, int digit) {
+            step.phase = make_step(digit);
+            if (graph_mode) {
+                step.graph = std::make_unique<Graph>();
+                gpu.prepare(*step.graph, {&step.phase});
+            }
+        };
+        prepare(steps[1], 0);
+        if (indexed_steps.empty()) {
+            prepare(steps[0], -1);
+            prepare(steps[2], 1);
+        } else {
+            for (int digit : active_digits) prepare(indexed_steps[signed_step(digit)], digit);
+            if (graph_mode) {
+                for (size_t group = 0; group < zero_groups.size(); ++group) {
+                    const std::vector<const Phase*> phases(2u << group, &steps[1].phase);
+                    zero_groups[group] = std::make_unique<Graph>();
+                    gpu.prepare(*zero_groups[group], phases);
+                }
+            }
+        }
+        ecm_ts_fprintf(stdout, "stage1_ntt_prpll_reuse: middle=%u dictionary_spectra_bytes=%zu signed_graphs=%zu zero_group=%u\n",
+            unsigned(bool(frequencies.front())), run.dictionary_spectra_bytes,
+            graph_mode && !indexed_steps.empty() ? active_digits.size() : size_t{},
+            zero_groups.front() ? max_zero_group : 1);
     }
 
     bool finish_dictionary_check(Run& run, mpz_srcptr target, bool wait) {
@@ -425,14 +657,34 @@ public:
 
     void reset(const std::vector<uint32_t>& points, unsigned start) {
         const unsigned limbs = (plan.geometry.p + 31) / 32;
-        upload_bytes(cursor.address, &start, sizeof(start));
+        if (cursor.address) upload_bytes(cursor.address, &start, sizeof(start));
         for (Register reg : {X, Y, Z}) upload(slot(reg), points.data() + reg * limbs);
     }
 
     void step(int digit) const {
         const unsigned index = digit > 0 ? 2 : digit == 0 ? 1 : 0;
-        if (graph_mode) gpu.run(*graphs[index]);
-        else gpu.runDirect(steps[index]);
+        const auto& step = digit && !indexed_steps.empty() ? indexed_steps[signed_step(digit)] : steps[index];
+        if (graph_mode) gpu.run(*step.graph);
+        else gpu.runDirect(step.phase);
+    }
+
+    void run_columns(const std::vector<int16_t>& naf, size_t start, size_t end) const {
+        while (start < end) {
+            if (naf[start] || !zero_groups.front()) {
+                step(naf[start++]);
+                continue;
+            }
+            size_t zeros = 1;
+            while (zeros < max_zero_group && start + zeros < end && !naf[start + zeros]) ++zeros;
+            if (zeros == 1) {
+                step(0);
+                ++start;
+                continue;
+            }
+            const unsigned group = zeros >= 8 ? 2 : zeros >= 4 ? 1 : 0;
+            gpu.run(*zero_groups[group]);
+            start += 2u << group;
+        }
     }
 
     CUstream stream() const { return gpu.stream; }
@@ -518,7 +770,7 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
         const auto time = [&](unsigned blocks) {
             cuda(cuEventRecord(replay.begin(), replay.stream()), "start Edwards PRPLL tune group");
             for (unsigned block = 0; block < blocks; ++block)
-                for (const auto digit : naf.digits) replay.step(digit);
+                replay.run_columns(naf.digits, 0, naf.digits.size());
             cuda(cuEventRecord(replay.end(), replay.stream()), "finish Edwards PRPLL tune group");
             cuda(cuEventSynchronize(replay.end()), "wait for Edwards PRPLL tune group");
             float ms{};
@@ -553,7 +805,7 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
         }
         const auto end = std::min<size_t>(result.completed_bits + 32ull, naf.digits.size());
         cuda(cuEventRecord(replay.begin(), replay.stream()), "start Edwards PRPLL slice");
-        for (auto at = result.completed_bits; at < end; ++at) replay.step(naf.digits[at]);
+        replay.run_columns(naf.digits, result.completed_bits, end);
         cuda(cuEventRecord(replay.end(), replay.stream()), "finish Edwards PRPLL slice");
         cuda(cuEventSynchronize(replay.end()), "wait for Edwards PRPLL slice");
         float slice_ms{};

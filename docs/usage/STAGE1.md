@@ -235,6 +235,8 @@ Edwards 的 `ntt_convolution = "auto"` 在指数超过 Goldilocks 的容量，�
 
 Worker 可复用同设备、同 NAF 窗口且覆盖当前指数的 tune 配方。缓存缺失时由 Stage1 内建规划器按当前指数编译内核、建表并缓存，目录默认为 `cache/kernel/prpll-plans`。Windows 构建和发布目录随 worker 提供 NVRTC 及其 builtins DLL。原有 `ECM_PRPLL_PLAN_DIR` 可用作兼容输入。[调优和缓存配置](TUNE.md#edwards-fft3161-调优)
 
+`stage1_ntt_prpll_reuse` 报告同列频谱复用、设备字典频谱的分配量和零列 Graph 分组上限。字典可按显存预算回退到整数字表示，整数字典也可使用同列频谱复用。[算术与调度](../architecture/NTT.md#edwards-fft3161-的同列频谱)
+
 命令行筛选、采样和日志字段见 [Stage1 NTT 调优](TUNE.md)。
 
 NTT 单批快照保存标量位置、活跃曲线位图和整数坐标，允许在同一路径内切换卷积后端和 NTT 参数续跑。拆批检查点将当前批快照与已完成曲线一起保存，CGBN 与 NTT 各用自己的检查点格式。见 [NTT 算术、选型和实测](../performance/STAGE1_MERSENNE_NTT.md)。

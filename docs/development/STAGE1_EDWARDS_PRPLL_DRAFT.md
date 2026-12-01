@@ -22,3 +22,9 @@ M1310723 通过 Graph、直接提交、双向恢复、因子和余因子对拍�
 CUDA Stage1 链接固定版本的 PRPLL 规划源。缓存缺失时在当前进程编译内核并准备常量表，组装 `load`、`single1`、`decode` 和 `multiply` 四个 Edwards 阶段。Windows 包随 worker 提供 NVRTC。生产按任务选择可用的卷积后端，FFT3161 形状的短进位和中心化 CRT 容量决定 tune 配方可复用的指数范围。测量指数只用于对合格配方排序。
 
 M1310723 在 4060 上通过空缓存调优，M1310731 复用该 FFT 配方并与 Goldilocks 存档一致。`M19100069` 队列任务在 4070 Ti 上使用 `p=19150000` 的 768K 配方生成当前指数的计划。B1=7 的单曲线存档与标量 GMP 逐字节一致。[GPU 队列日志](../../data/experiments/edwards_prpll_device_tune/native-production-fm1dcwa9/gpu/run.log) · [GMP 日志](../../data/experiments/edwards_prpll_device_tune/native-production-fm1dcwa9/cpu/run.log)
+
+## 同列中间频谱和字典复用
+
+以 Goldilocks 的 2XY 数据流为对照，FFT3161 在 M31／M61 中间变换后复用倍点输入及输出乘积的频谱。尾部在左操作数用完时原地执行，输出乘积以三份缓冲轮换保存四个中间量。混合基数的倍点和加点组合各用一个内核。NAF 字典缓存四路频谱，主机按带符号数字提交已绑定表项的节点，连续零列按 2、4、8 列分组。投影分母仍保留整数表示，用于根 GCD 和因子分类。
+
+Graph、直接提交、字典显存回退、双向恢复及余因子用例与 Goldilocks 一致。宽位 w2 与独立 GMP 存档逐字节一致，w8 与 Goldilocks 一致。完整尾部频谱和逆变换归约仍按乘积计算。若后续在两域尾部直接构造 E、F、G、H，需要验证中心化 CRT 在有符号组合下的系数界及导出计划的调度开销。[正确性日志](../../data/experiments/edwards_prpll_spectra_0798/final-gold.log) · [宽位与 w8 对照](../../data/experiments/edwards_prpll_spectra_0798/final-wide.log) · [性能记录](../performance/STAGE1_MERSENNE_NTT.md#4070-ti-同列频谱复用)

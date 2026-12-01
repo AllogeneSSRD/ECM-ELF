@@ -33,6 +33,12 @@ RTX 4060 Laptop GPU1、驱动 610.88，CUDA 开发构建 0.79.4（SHA-256 前缀
 
 GPU 字典构建使用同卡、同驱动和相同 M19561309 曲线复测一次。CUDA 开发构建 SHA-256 前缀为 `392dcd72a1c60e14`，从 tune 和编译缓存加载 768K `1:256:3:512:202`，整进程 41.93 秒。字典耗时 6.00 秒，其中 GPU 运算约 0.19 秒，GMP 根求逆约 5.81 秒。生产循环为 288.1 列每秒。FFT 形状随调优改变，生产循环差异同时包含选型影响。活跃功耗中位数为 47.7 W（40 点，每 500 ms 采样，GPU 利用率至少 80%）。完整存档与主机字典基线逐字节一致。[新计时与功耗](../../data/experiments/edwards_prpll_device_tune/wide-7q_2fk_3/production/measure.json) · [形状选择](../../data/experiments/edwards_prpll_device_tune/wide-7q_2fk_3/tune/run.log)
 
+### 4070 Ti 同列频谱复用
+
+RTX 4070 Ti、驱动 610.88。M19561309 固定 B1=4096、sigma=26、NAF w6、单曲线、投影字典、768K `1:256:3:512:202`，启用 Graph 并关闭 L2 持久化。0.79.6 与 0.79.8 本机构建各运行三个独立进程，交替执行顺序。二进制 SHA-256 前缀分别为 `a8ed510251909003a`、`98d536a3e12aab8d`。CUDA event 计量 5,929 个 NAF 列，含 848 次加点，排除建表、末点回读及发布。
+
+主循环中位数从 1,343.4 降至 1,189.4 µs/列，吞吐从 744.4 升至 840.7 列/秒。六份存档逐字节一致。后端报告的自有缓冲预算增加约 211 MiB，包含字典频谱和中间频谱缓冲。NVML 每 150 ms 采样，合并两组 GPU 利用率至少 80% 的 276 个样本，板功耗和 SM 时钟中位数分别为 208.0 W 和 2610 MHz。[原始日志、二进制标识和样本](../../data/experiments/edwards_prpll_spectra_0798/compare-baseline-final/summary.json) · [算术与调度](../architecture/NTT.md#edwards-fft3161-的同列频谱)
+
 ### 19M Edwards 初始化
 
 RTX 4070 Ti 与 Ryzen AI 9 HX 370 上，`M19100069` 剥除已知因子 `512243489409844207`，取 sigma `8223236764220426`、B1=50000、w6、单曲线和缓存中的 768K FFT3161 `1:256:3:512:202`。生产日志与独立回放各取一次，均未连续采集功耗。生产 worker SHA-256 前缀为 `119107c8b749`，回放 worker 为 `49cff2cdc155f95b`，GWNUM 插件为 `23a220a8bd87b5d2`。

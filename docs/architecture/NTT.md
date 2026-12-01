@@ -128,6 +128,12 @@ $E$、$G$、$H$ 的去权系数至多为 $2U$，$F$ 至多为 $4U$，且所有�
 
 原生 Edwards 的加权计划在变换长度至少 5120、采用独立的 10 层 warp 前向 tile 且至少 24 条曲线时，将 tile 大小和前向层数固定在编译期。第一组 radix-4 从全局输入直接读入，第二组从共享内存读入，末六层由 warp 完成。频谱排列与通用 tile 相同。日志 `stage1_ntt_plan.dataflow` 的 `0x80000` 位表示启用。[前向实测](../performance/STAGE1_MERSENNE_NTT.md#10-层固定前向-tile)
 
+### Edwards FFT3161 的同列频谱
+
+type 71 在 M31 和 M61 的中间变换之后保留坐标频谱。倍点用 X、Y、Z 的三份频谱计算三个平方和 XY。归约后，GPU 一次遍历混合基数字同时计算 E、F、G、H，共用字序索引和相邻字的进位处理。输出点的三个乘积以及按需计算的 T 共用这四份前向频谱。左操作数最后一次使用时，尾部可直接写回其频谱缓冲，H 复用 F 的缓冲。零列从 11 次独立操作数前向变换减到 7 次。尾部高度变换、逆变换和 CRT 仍按乘积执行。
+
+显存预算允许时，已用 NAF 字典项的四个坐标分量会预先变换。带符号的加点直接绑定表项，Graph 可一次推进连续的 2、4 或 8 个零列。投影字典的 Z 以整数形式保留，供分母核验和投影模乘使用。显存不足、计划不支持共享中间频谱或需要过多图实例时，继续用整数词表。检查点使用规范整数坐标，恢复时按恢复位置之后的 NAF 数字准备表项。 [实现](../../src/ecm/stage1/cuda/ntt/edwards_prpll.cu) · [基准](../performance/STAGE1_MERSENNE_NTT.md#edwards-prpll-fft3161)
+
 ## Stage1 三平面加权卷积
 
 对于 $L=3W$、$W=2^k$ 且 $8\le k\le17$，通用标量加权根 $\rho^L=2^p$ 只在 $p\equiv0\pmod3$ 时存在。取 $r=(-pW)\bmod3$，使 $p+Wr$ 可被 3 整除，再选择满足 $\lambda^W=2^{(-p-Wr)/3}$ 的 $\lambda$。在 $T^W=1$、$Z^3=2^r$ 的代数中，用 $X=\lambda TZ$ 表示 digit 的位置，故 $X^L=2^{-p}$。第 $i$ 个 digit 进入第 $i\bmod3$ 个平面的第 $i\bmod W$ 列，权重为 $2^{\lceil ip/L\rceil}\lambda^i 2^{r\lfloor i/3\rfloor}$。去权系数沿用现有整数上界，归一化因子为 $1/W$。
