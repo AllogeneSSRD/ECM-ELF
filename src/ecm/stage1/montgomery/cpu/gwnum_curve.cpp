@@ -164,6 +164,7 @@ bool GwnumInitialization::multiply(mpz_ptr out, mpz_srcptr left, mpz_srcptr righ
 
 } // namespace ecm_edwards
 
+#ifndef ECM_GWNUM_EDWARDS_ONLY
 const char* mont_stage1_gwnum_load_error() {
 #ifdef _WIN64
     const auto& plugin = gwnum_plugin();
@@ -268,3 +269,4 @@ int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_
     return MONT_LADDER_ERROR;
 #endif
 }
+#endif

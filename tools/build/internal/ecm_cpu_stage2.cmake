@@ -25,6 +25,8 @@ foreach(_shared
     src/io/worktodo.cpp
     src/io/stage2_checkpoint.cpp
     src/ecm/stage2/cpu/gwpoly_loader.cpp
+    src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp
+    src/ecm/stage1/edwards/initialize.h
     src/ecm/stage2/cpu/giant_range.h
     src/ecm/stage2/cpu/runtime_tune.h
     src/ecm/stage2/cpu/runtime_tune.cpp
@@ -66,6 +68,7 @@ add_executable(ecm_cpu_stage2 "${_ecm_repo}/src/ecm/stage2/edwards/cpu/main.cpp"
     "${_ecm_repo}/src/io/worktodo.cpp"
     "${_ecm_repo}/src/io/config.cpp"
     "${_ecm_repo}/src/ecm/stage1/selection.cpp"
+    "${_ecm_repo}/src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp"
     "${_ecm_repo}/src/io/results.cpp"
     "${_ecm_repo}/src/io/save.cpp"
     "${_ecm_repo}/src/io/files.cpp"
@@ -83,7 +86,7 @@ endif()
 target_compile_features(ecm_cpu_stage2 PRIVATE cxx_std_17)
 # Public host contracts; <ecm.h> remains the third-party libecm header.
 target_include_directories(ecm_cpu_stage2 PRIVATE "${_ecm_repo}/include" "${_ecm_repo}/src")
-target_compile_definitions(ecm_cpu_stage2 PRIVATE _CRT_SECURE_NO_WARNINGS "ECM_BUILD_ID=\"${_ecm_build_id}\"" "ECM_LIBECM_NTT_THRESHOLD=${_ecm_ntt_threshold}")
+target_compile_definitions(ecm_cpu_stage2 PRIVATE ECM_GWNUM_EDWARDS_ONLY _CRT_SECURE_NO_WARNINGS "ECM_BUILD_ID=\"${_ecm_build_id}\"" "ECM_LIBECM_NTT_THRESHOLD=${_ecm_ntt_threshold}")
 target_link_libraries(ecm_cpu_stage2 PRIVATE ecm_cpu_library)
 if(MSVC)
     target_compile_options(ecm_cpu_stage2 PRIVATE /O2 /openmp)

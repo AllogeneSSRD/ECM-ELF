@@ -1,5 +1,17 @@
 # CPU GW 多项式 Stage2 性能
 
+## 3.03M 位短区间多项式
+
+Ryzen AI 9 HX 370 上用逻辑 CPU 1、3、5、7，4T、8192 MiB 规划预算。M3033533 去掉已知因子 97073057、527834743、1838320999，Edwards σ=8473112679700775，B1=120。ECM-ELF 0.79.14 的 CPU worker SHA-256 前缀 `475a7bc218227a9b`，GWNUM 31.6 DLL 前缀 `37277df133458ca5`。计时从曲线重建到引擎清理，排除读档及结果发布。未采集功耗与频率。
+
+实际 B2=5,000,000 时，本地 CPU/GPU 合并版 `c63111179fcaf696` 搭配 DLL `b3d816101e6fd0fc` 自动选择 D/P=3990/432、196608 点系数 FFT 和保留两层的分段树，规划内存为 7710.4 MiB。三次完整 NF 分别为 19.17、18.50、18.72 秒，中位数 18.72 秒。该次样本的曲线重建和引擎初始化合计 4.95 秒，giant、G 树及折叠合计 8.89 秒，缩放、下降与叶值 GCD 合计 4.80 秒。紧凑整块对照的规划内存为 4676.5 MiB，独立 CPU 版三次完整 NF 为 18.21、18.39、22.15 秒。[逐次日志](../../data/experiments/gwpoly_wide_dec1/)
+
+固定同一个 D/P、FFT、紧凑整块布局及 B2=5,685,750，基线 CPU worker `f233bbd6ec3ad36e`、DLL `75810278868b00c3` 与 0.79.14 各跑一次，整曲线分别为 28.06 和 19.27 秒，均为 NF。提供的 Prime95 多项式样本在这个实际 B2 下为 4.008 秒初始化、10.785 秒主阶段和 0.263 秒 GCD，合计 15.056 秒。[配对基线](../../data/experiments/gwpoly_wide_dec1/matched_base.log) · [当前样本](../../data/experiments/gwpoly_wide_dec1/current_equal_b2.log)
+
+同台机器、同 4T 绑核和预算下，M19100069 余因子（已知因子 512243489409844207）用 σ=8223236764220426、B1=50,000、B2=50,500 做阶段隔离。基线和开发构建分别各取一次，GMP 曲线重建 44.69 秒，GWNUM 重建 7.74 秒。两条都完成该短区间并返回 NF。[基线](../../data/experiments/gwpoly_wide_dec1/wide_base_4p.log) · [重建对照](../../data/experiments/gwpoly_wide_dec1/verified_wide_init.log)
+
+同一 19.1M 存档用最终开发构建和实际 B2=5,000,000 做一次限时探针。自动选 D/P=330/40，需要 325 个 G 块，60 秒内完成 6 块。该探针与回归和构建有重叠，只用来确认完整曲线尚未达到 20 秒。[限时探针](../../data/experiments/gwpoly_wide_dec1/current_19m_prefix.log)
+
 ## 2T 宽系数分工
 
 Ryzen AI 9 HX 370 上，M3033533 在实际 B2=800 万时，原实现 2T 整曲线用 40.73 秒，4T 用 34.65 秒。2T 和 4T 的 giant 分别为 10.63 和 9.55 秒，12 次 GMP 求逆合计均约 4.2 秒。G 树从 7.10 降至 4.98 秒，H 折叠从 5.42 降至 3.62 秒。两个线程档的 P=384 均低于原 baby 并行门槛，baby 分别耗时 3.26 和 3.23 秒。这里的 4T 总收益主要来自多项式阶段。使用 0.72.22 的 GWNUM 31.6 DLL `b41acdc523576065`，每档一次，2T 绑逻辑 CPU 1、3，4T 绑 1、3、5、7。[2T 原始记录](../../data/experiments/cpu_stage2_2t/baseline_3m_8m_2t/summary.json) · [4T 原始记录](../../data/experiments/cpu_stage2_2t/baseline_3m_8m_4t/summary.json)

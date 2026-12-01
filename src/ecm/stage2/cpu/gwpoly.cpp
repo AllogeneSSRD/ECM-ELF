@@ -326,20 +326,8 @@ struct Tree {
     explicit Tree(size_t a,size_t b):lo(a),hi(b){}
 };
 std::unique_ptr<Tree> retained_ftree(Context &,const Array &,size_t,size_t,bool need_root=true,std::vector<Array> rows={});
-void descend_node(Context &c,const Tree &t,Array &values,const Array *roots,gwnum scratch,double &rebuild_seconds,std::vector<Array> *sibling_rows=nullptr){
-    if(!t.left){
-        if(t.hi-t.lo==1)return;
-        if(!roots)throw std::logic_error("Missing roots for F subtree rebuild");
-        // The parent remainder is already available. Only F polynomials
-        // strictly below this checkpoint are consumed by descent.
-        const auto start=Clock::now();
-        auto segment=retained_ftree(c,*roots,t.lo,t.hi,false,
-                                    sibling_rows ? std::move(*sibling_rows) : std::vector<Array>{});
-        rebuild_seconds+=seconds(start);
-        descend_node(c,*segment,values,roots,scratch,rebuild_seconds);
-        if(sibling_rows)*sibling_rows=std::move(segment->rows);
-        return;
-    }
+void descend_retained(Context &c,const Tree &t,Array &values);
+void descend_split(Context &c,const Tree &t,Array &values,gwnum scratch){
     const auto a=t.left->hi-t.left->lo,b=t.right->hi-t.right->lo;
     Array s(c.gw,values.v+t.lo,a+b);
     if(a==1 && b==1){
@@ -352,14 +340,35 @@ void descend_node(Context &c,const Tree &t,Array &values,const Array *roots,gwnu
         return;
     }
     c.scaled_children(s,t.left->polynomial,t.right->polynomial,a,b);
+}
+void descend_node(Context &c,const Tree &t,Array &values,const Array *roots,gwnum scratch,double &rebuild_seconds,std::vector<Array> *sibling_rows=nullptr){
+    if(!t.left){
+        if(t.hi-t.lo==1)return;
+        if(!roots)throw std::logic_error("Missing roots for F subtree rebuild");
+        // The parent remainder is already available. Only F polynomials
+        // strictly below this checkpoint are consumed by descent.
+        const auto start=Clock::now();
+        auto segment=retained_ftree(c,*roots,t.lo,t.hi,false,
+                                    sibling_rows ? std::move(*sibling_rows) : std::vector<Array>{});
+        rebuild_seconds+=seconds(start);
+        if(c.o.threads>1 && c.stats.fft_length>=65536)descend_retained(c,*segment,values);
+        else descend_node(c,*segment,values,roots,scratch,rebuild_seconds);
+        if(sibling_rows)*sibling_rows=std::move(segment->rows);
+        return;
+    }
+    descend_split(c,t,values,scratch);
     // Equally sized checkpoint siblings rebuild the same row layout.
     // Release the spare before returning to their parent's caller.
     std::vector<Array> spare;
-    auto *reuse=(roots && a==b && !t.left->left && !t.right->left) ? &spare : nullptr;
+    auto *reuse=(roots && t.left->hi-t.left->lo==t.right->hi-t.right->lo && !t.left->left && !t.right->left) ? &spare : nullptr;
     descend_node(c,*t.left,values,roots,scratch,rebuild_seconds,reuse);
     descend_node(c,*t.right,values,roots,scratch,rebuild_seconds,reuse);
 }
 double descend(Context &c,const Tree &t,Array &values,const Array *roots=nullptr){
+    if(!roots && c.o.threads>1 && c.stats.fft_length>=65536){
+        descend_retained(c,t,values);
+        return 0;
+    }
     Array scratch(c.gw,1);
     double rebuild_seconds=0;
     descend_node(c,t,values,roots,scratch[0],rebuild_seconds);
@@ -384,6 +393,31 @@ void apply_denominator_inverse(Context &c,gwnum *x,gwnum *z,size_t count,gwnum i
     gwmul3(&gw,inverse,x[0],x[0],0);
     c.check("batch point normalization");
 }
+
+// Skip whole groups of units before resolving a failing product in leaf order.
+// A saturated group may contain proper factors in either half.
+void recover_product_factor(Context &c,gwnum *values,size_t count){
+    constexpr size_t group_size=32;
+    Array product(c.gw,1);
+    Integer value,gcd;
+    const auto search=[&](const auto &self,gwnum *first,size_t size)->void {
+        if(size==1){c.divisor(first[0]);return;}
+        gwcopy(&c.gw,first[0],product[0]);
+        for(size_t i=1;i<size;++i)c.mul(product[0],first[i],product[0]);
+        c.check("factor recovery product");
+        c.get(value.v,product[0]);
+        mpz_gcd(gcd.v,value.v,c.n);
+        if(mpz_cmp_ui(gcd.v,1)==0)return;
+        const auto middle=size/2;
+        self(self,first,middle);
+        self(self,first+middle,size-middle);
+    };
+    for(size_t offset=0;offset<count;offset+=group_size){
+        c.poll();
+        search(search,values+offset,std::min(group_size,count-offset));
+    }
+}
+
 void invert_denominator_product(Context &c,mpz_ptr result,mpz_srcptr product,gwnum *z,size_t count,
                                 GiantTimings *timing){
     const auto start=timing?Clock::now():Clock::time_point{};
@@ -393,7 +427,7 @@ void invert_denominator_product(Context &c,mpz_ptr result,mpz_srcptr product,gwn
         ++timing->inversions;
     }
     if(!invertible){
-        for(size_t i=0;i<count;++i)c.divisor(z[i]);
+        recover_product_factor(c,z,count);
         throw Saturated("Saturated point denominator; no NF result");
     }
 }
@@ -517,8 +551,25 @@ template<class Function> void parallel_points(Context &parent,size_t count,Funct
 }
 constexpr size_t batched_tree_jobs=128;
 template<class Function> void tree_jobs(Context &c,size_t count,Function function){
-    if(count<batched_tree_jobs || c.o.threads==1)function(c,0,count);
+    const auto min_jobs=c.stats.fft_length>=65536?std::min<size_t>(batched_tree_jobs,4ull*c.o.threads):batched_tree_jobs;
+    if(count<min_jobs || c.o.threads==1)function(c,0,count);
     else parallel_points(c,count,function,1);
+}
+void descend_retained(Context &c,const Tree &t,Array &values){
+    if(!t.left)return;
+    std::vector<const Tree*> level{&t},next;
+    while(!level.empty()){
+        tree_jobs(c,level.size(),[&](Context &worker,size_t begin,size_t end){
+            Array scratch(worker.gw,1);
+            for(size_t i=begin;i<end;++i)descend_split(worker,*level[i],values,scratch[0]);
+        });
+        next.clear();
+        for(const auto *node:level){
+            if(node->left->left)next.push_back(node->left.get());
+            if(node->right->left)next.push_back(node->right.get());
+        }
+        level.swap(next);
+    }
 }
 void tree_layout(size_t lo,size_t hi,size_t depth,std::vector<size_t> &sizes){
     if(sizes.size()<=depth)sizes.resize(depth+1);
@@ -744,14 +795,18 @@ Array build_compact_ftree(Context& c,const Array& roots,size_t lo,size_t hi,
     return out;
 }
 void descend_compact(Context& c,const PackedFTree& packed,size_t node,size_t lo,size_t hi,
-                     Array& values,gwnum scratch,size_t words,double& rebuild_seconds) {
+                     Array& values,gwnum scratch,size_t words,double& rebuild_seconds,
+                     std::vector<Array>* sibling_rows=nullptr) {
     const auto start=Clock::now();
     Array part(c.gw,values.v+lo,hi-lo);
     if(node>=(1u<<compact_depth)){
         auto roots=unpack_values(c,packed[0],lo,hi-lo,words);
-        auto segment=retained_ftree(c,roots,0,hi-lo,false);
+        auto segment=retained_ftree(c,roots,0,hi-lo,false,
+                                    sibling_rows ? std::move(*sibling_rows) : std::vector<Array>{});
         rebuild_seconds+=seconds(start);
-        descend_node(c,*segment,part,nullptr,scratch,rebuild_seconds);
+        if(c.o.threads>1 && c.stats.fft_length>=65536)descend_retained(c,*segment,part);
+        else descend_node(c,*segment,part,nullptr,scratch,rebuild_seconds);
+        if(sibling_rows)*sibling_rows=std::move(segment->rows);
         return;
     }
     const auto mid=lo+(hi-lo)/2;
@@ -761,8 +816,10 @@ void descend_compact(Context& c,const PackedFTree& packed,size_t node,size_t lo,
         rebuild_seconds+=seconds(start);
         c.scaled_children(part,left,right,mid-lo,hi-mid);
     }
-    descend_compact(c,packed,2*node,lo,mid,values,scratch,words,rebuild_seconds);
-    descend_compact(c,packed,2*node+1,mid,hi,values,scratch,words,rebuild_seconds);
+    std::vector<Array> spare;
+    auto* reuse=2*node>=(1u<<compact_depth) && mid-lo==hi-mid ? &spare : nullptr;
+    descend_compact(c,packed,2*node,lo,mid,values,scratch,words,rebuild_seconds,reuse);
+    descend_compact(c,packed,2*node+1,mid,hi,values,scratch,words,rebuild_seconds,reuse);
 }
 struct FTreePlan {
     bool rebuild;
@@ -799,6 +856,14 @@ FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int re
     };
     if(requested==compact_tree || requested==compact_full_tree)return compact_plan(requested);
     if(requested==0 || (requested==automatic_tree && best.bytes<=limit))return best;
+    if(requested==automatic_tree && threads>=3 && bytes>=512*1024 && packed_bytes && p>=128){
+        // Two retained levels rebuild the same quarters as the compact tree,
+        // with native coefficients available in place when the budget allows.
+        const auto quarters=ftree_plan(p,bytes,budget,threads,2,packed_bytes);
+        if(quarters.bytes<=limit)return quarters;
+        const auto compact=compact_plan(compact_full_tree);
+        if(compact.bytes<=limit)return compact;
+    }
     if(requested>=static_cast<int>(levels))return {true,std::numeric_limits<double>::infinity(),0};
     if(requested!=automatic_tree)best={true,std::numeric_limits<double>::infinity(),0};
     // Keep the deepest affordable top rows. Lower segments are rebuilt
@@ -838,6 +903,7 @@ const std::vector<uint64_t>& wheel_choices(){
         // Intermediate geometries verified on wide cofactors.
         wheels.push_back(10920);
         wheels.push_back(43890);
+        wheels.push_back(3990);
         return wheels;
     }();
     return choices;
@@ -858,26 +924,33 @@ const std::vector<uint64_t>& dense_wheel_choices(){
     }();
     return choices;
 }
-double wheel_cost(uint64_t d,uint64_t b2,double bytes,uint64_t budget,unsigned threads,int splits,
+double wheel_cost(uint64_t d,uint64_t b1,uint64_t b2,double bytes,uint64_t budget,unsigned threads,int splits,
                   size_t packed_bytes){
     const auto p=phi(d)/2;
     const auto plan=ftree_plan(static_cast<size_t>(p),bytes,budget,threads,splits,packed_bytes);
     if(plan.bytes>double(budget)*1048576)return std::numeric_limits<double>::infinity();
     const double levels=std::ceil(std::log2(double(p)));
-    return (plan.rebuild?8:6)*p*levels+(double(b2)/d+p)*(levels+8);
+    double giants=double(b2)/d;
+    if(bytes>=512*1024 && threads>=3){
+        const auto count=giant_range(b1,(b2+d/2)/d,d,p).size();
+        // Wide batches pay for a GMP inverse plus fresh point seeds and folds.
+        giants=double(count)+160.0*((count+p-1)/p);
+    }
+    return (plan.rebuild?8:6)*p*levels+(giants+p)*(levels+8);
 }
-uint64_t choose_d(uint64_t b2,uint64_t forced,double bytes,uint64_t budget,unsigned threads,int splits,
+uint64_t choose_d(uint64_t b1,uint64_t b2,uint64_t forced,double bytes,uint64_t budget,unsigned threads,int splits,
                   size_t packed_bytes){
-    if(forced && std::isfinite(wheel_cost(forced,b2,bytes,budget,threads,splits,packed_bytes)))return forced;
+    if(forced && std::isfinite(wheel_cost(forced,b1,b2,bytes,budget,threads,splits,packed_bytes)))return forced;
     double best=std::numeric_limits<double>::infinity();
     uint64_t result=0;
     const auto consider=[&](uint64_t d){
-        const auto cost=wheel_cost(d,b2,bytes,budget,threads,automatic_tree,packed_bytes);
+        const auto cost=wheel_cost(d,b1,b2,bytes,budget,threads,automatic_tree,packed_bytes);
         if(cost<best){best=cost;result=d;}
     };
     if(!forced){
         for(auto d:wheel_choices())consider(d);
         if(packed_bytes)consider(3570);
+        if(!result)for(uint64_t d:{18,12,6})consider(d);
     }
     if(!result)throw std::runtime_error("No CPU polynomial plan within memory budget");
     return result;
@@ -908,7 +981,7 @@ std::unique_ptr<Context> prepare_plan(mpz_srcptr n,mpz_ptr factor,uint64_t b1,ui
         auto owner=std::make_unique<Context>(n,factor,o,stats,degree,preflight);
         owner->poll();
         const double bytes=double(gwnum_size(&owner->gw)+64);
-        const auto candidate=choose_d(b2,o.d,bytes,o.memory_mib,o.threads,o.f_tree_splits,
+        const auto candidate=choose_d(b1,b2,o.d,bytes,o.memory_mib,o.threads,o.f_tree_splits,
                                       compact_words(*owner)*sizeof(uint32_t));
         degree=phi(candidate)/2;
         const auto required=polymult_safety_margin(degree+1,degree+1)+0.25f;
@@ -1044,7 +1117,7 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
     std::vector<std::pair<double,uint64_t>> ranked;
     for(auto d:wheel_choices()){
         if(d==automatic.d)continue;
-        const auto cost=wheel_cost(d,b2,bytes,o.memory_mib,o.threads,automatic_tree,packed_bytes);
+        const auto cost=wheel_cost(d,b1,b2,bytes,o.memory_mib,o.threads,automatic_tree,packed_bytes);
         if(std::isfinite(cost))ranked.emplace_back(cost,d);
     }
     std::sort(ranked.begin(),ranked.end());
@@ -1088,7 +1161,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
             const auto t=Clock::now();Array z(c.gw,p);
             // Wide point arithmetic amortizes the second worker's ladder at
             // smaller slice sizes. Keep the larger threshold for narrow FFTs.
-            const size_t baby_chunk=wide_two_threads?128:256;
+            const size_t baby_chunk=stats.fft_length>=1048576?16:stats.fft_length>=65536?64:256;
             // A stride dividing D needs only classes coprime to that stride.
             // Leave short slices on the two-step chain to avoid extra ladders.
             const auto stride=p/o.threads>=512 ? std::gcd(d,uint64_t{30}) : uint64_t{2};
@@ -1245,7 +1318,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         const uint64_t batches=first<=last?1+(last-first)/p:0;
         // With large coefficient FFTs even a short giant chain amortizes the
         // ladder and worker startup. Keep the smaller FFTs' existing threshold.
-        const size_t giant_chunk=fplan.compact()?32:stats.fft_length>=65536?64:256;
+        const size_t giant_chunk=stats.fft_length>=1048576?16:fplan.compact()?32:stats.fft_length>=65536?64:256;
         auto last_report=main_begin;
         for(uint64_t pos=first;pos<=last;){
             c.poll();const size_t count=static_cast<size_t>(std::min<uint64_t>(p,last-pos+1));
@@ -1298,7 +1371,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                     }
                 };
                 const auto workers=std::min<size_t>(point_workers(c,length,giant_chunk),giant_lane_limit);
-                if(!fplan.compact() || workers==1){
+                if(workers==1 || (!fplan.compact() && stats.fft_length<65536)){
                     parallel_points(c,length,[&](Context &worker,size_t begin,size_t end){
                         step(worker,begin,end);
                         Points::normalize(worker,gx.v+offset+begin,gz.v+begin,end-begin,true,&worker.giant_timing);
@@ -1400,7 +1473,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                     phases.gtree_seconds,phases.fold_seconds,phases.scale_seconds,phases.descent_seconds,phases.leaf_gcd_seconds);
         if(mpz_cmp_ui(gcd.v,1)==0)return false;
         if(mpz_cmp(gcd.v,n)<0){mpz_set(factor,gcd.v);return true;}
-        for(size_t i=0;i<p;++i)c.divisor(values[i]);
+        recover_product_factor(c,values.v,p);
         throw Saturated("Saturated Stage2 polynomial GCD; no NF result");
     }catch(const Hit &){if(main_started)stats.main_seconds=seconds(main_begin);else stats.init_seconds=seconds(begin);c.check();return true;}
 }

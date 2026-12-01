@@ -5,6 +5,7 @@
 #include "ecm/io/save.h"
 #include "ecm/io/results.h"
 #include "ecm/curve/edwards.h"
+#include "../../../stage1/edwards/initialize.h"
 #include "ecm/platform/stop.h"
 #include "../../../application/configuration/generated/ecm_config_generated.h"
 #include "ecm/platform/program_version.h"
@@ -383,15 +384,21 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
         const auto bits=mpz_sizeinbase(n.v,2);
         const auto carrier=static_cast<mp_bitcnt_t>(o.exponent>bits?o.exponent:0);
         const bool fold=std::max<uint64_t>(carrier,bits)>=8192 && (carrier || mpz_scan0(n.v,0)==bits);
+        bool used_gwnum=false;
         auto setup=[&]{
             if(!fold)return construct(d.v,px.v,py.v,a24.v,f.v,r.sigma,n.v);
             ecm_edwards::MersenneConstruction construction(n.v,carrier,/*cache_sigma_prefix=*/false);
+            if(selected.backend=="gwpoly" && construction.bits>=(1u<<20)) {
+                GwnumInitialization initializer(n.v,static_cast<unsigned>(construction.bits));
+                return initialize(d.v,px.v,py.v,a24.v,f.v,r.sigma,n.v,&construction,
+                                  initializer,nullptr,nullptr,&used_gwnum);
+            }
             return construct(d.v,px.v,py.v,a24.v,f.v,r.sigma,n.v,&construction);
         }();
         if(stage2_log::enabled(stage2_log::debug))
             log("cpu_stage2_curve_setup: seconds="+std::to_string(
                     std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count())+
-                " mersenne_fold="+(fold?"1":"0"),false);
+                " mersenne_fold="+(fold?"1":"0")+" gwnum="+(used_gwnum?"1":"0"),false);
         if(setup==Setup::Degenerate)
             throw std::runtime_error("degenerate Edwards curve in save record "+std::to_string(r.line));
         if(queued && setup==Setup::Ready) {
