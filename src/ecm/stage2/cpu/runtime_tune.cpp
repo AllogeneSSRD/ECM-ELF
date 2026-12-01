@@ -317,10 +317,32 @@ std::optional<std::size_t> select(const fs::path& path, const Key& key, const st
         }
     }
     if (explore) {
-        const auto next = std::min_element(results.begin(), results.end(), [](const Row* a, const Row* b) {
-            return (a ? a->repeats : 0) < (b ? b->repeats : 0);
-        });
-        if (!*next || (*next)->repeats < min_repeats) return next - results.begin();
+        const Row* reference = nullptr;
+        if (key.mersenne && candidates.front().fft_length >= 1048576) {
+            for (const auto measured : results)
+                if (measured && measured->repeats >= min_repeats &&
+                    (!reference || measured->mean_seconds < reference->mean_seconds))
+                    reference = measured;
+        }
+        std::optional<std::size_t> next;
+        uint64_t fewest = min_repeats;
+        for (std::size_t i = 0; i < results.size(); ++i) {
+            const auto measured = results[i];
+            // Keep the observation, but do not require another whole curve
+            // from a clearly slower plan. Give it proportional time for any
+            // extra coverage due to rounding, including the reference's setup.
+            if (reference && measured) {
+                const double coverage = std::max(1.0, double(measured->key.b2 - key.b1) /
+                                                       (reference->key.b2 - key.b1));
+                if (measured->mean_seconds > 1.5 * reference->mean_seconds * coverage) continue;
+            }
+            const auto repeats = measured ? measured->repeats : 0;
+            if (repeats < fewest) {
+                next = i;
+                fewest = repeats;
+            }
+        }
+        if (next) return next;
     }
     double fastest = std::numeric_limits<double>::infinity();
     auto winner = explore ? std::optional<std::size_t>{0} : std::nullopt;

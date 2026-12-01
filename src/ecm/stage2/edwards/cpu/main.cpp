@@ -282,9 +282,28 @@ struct TunePlans {
         if(modulus!=r.n || b1!=lower || b2!=bound || exponent!=gw.exponent) {
             const auto plans=ecm_gwpoly::tune_candidates(n,lower,bound,gw);
             std::vector<ecm_cpu_tune::Candidate> next;
-            for(const auto &p:plans) {
+            for(auto p:plans) {
                 const auto actual=options.round_b2?ecm_gwpoly::full_block_b2(lower,bound,p.d,p.poly_size,options.round_limit):bound;
-                if(actual)next.push_back({p.d,p.poly_size,p.fft_length,p.fft_exponent,
+                if(!actual)continue;
+                if(actual!=bound) {
+                    // Filling the final G block can also enable F/R preparation.
+                    // Record the allocation plan used at the actual endpoint.
+                    auto exact=gw;
+                    exact.d=p.d;
+                    if(ecm_gwpoly::stage2_abi()>=5)exact.f_tree_splits=static_cast<int>(p.f_tree_splits);
+                    exact.tune_candidate_limit=1;
+                    try {
+                        const auto confirmed=ecm_gwpoly::tune_candidates(n,lower,actual,exact);
+                        if(confirmed.empty() || confirmed.front().d!=p.d ||
+                           confirmed.front().poly_size!=p.poly_size ||
+                           confirmed.front().f_tree_splits!=p.f_tree_splits)continue;
+                        p=confirmed.front();
+                    } catch(const std::runtime_error &) {
+                        if(gw.stop && gw.stop())throw;
+                        continue;
+                    }
+                }
+                next.push_back({p.d,p.poly_size,p.fft_length,p.fft_exponent,
                     p.max_exponent,p.f_tree_splits,p.planned_mib,p.fft_layout,p.polymult_isa,actual});
             }
             modulus=r.n;

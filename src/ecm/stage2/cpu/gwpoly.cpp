@@ -17,6 +17,7 @@ extern "C" {
 #include <memory>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -67,13 +68,16 @@ struct Array {
 using View=std::vector<gwnum>;
 View view(const Array &a){return View(a.v,a.v+a.size);}
 View reverse(const Array &a){View v=view(a);std::reverse(v.begin(),v.end());return v;}
+struct PreparedFold {
+    Array f,reciprocal;
+};
 struct Context {
     gwhandle gw{};pmhandle pm{};bool ready=false,pmready=false;
     const Options &o;Stats &stats;mpz_srcptr n;mpz_ptr factor;
     std::vector<uint32_t> binary;
     double pack_seconds=0,unpack_seconds=0;
     GiantTimings giant_timing;
-    using PlanKey=std::tuple<size_t,size_t,size_t,size_t,int,unsigned>;
+    using PlanKey=std::tuple<size_t,size_t,size_t,size_t,int,unsigned,bool>;
     std::map<PlanKey,void *> plans;
     Context(const mpz_t modulus,mpz_t f,const Options &opt,Stats &s,size_t max_poly,bool preflight=false)
         :o(opt),stats(s),n(modulus),factor(f){
@@ -161,8 +165,16 @@ struct Context {
     void mul(gwnum a,gwnum b,gwnum out){gwmul3(&gw,a,b,out,GWMUL_PRESERVE_S1|GWMUL_PRESERVE_S2);}
     Array constant(uint64_t x){Array a(gw,1);u64togw(&gw,x,a[0]);return a;}
     Array copy(const Array &a){Array b(gw,a.size);for(size_t i=0;i<a.size;++i)gwcopy(&gw,a[i],b[i]);return b;}
+    Array preprocess(gwnum *coefficients,size_t count,size_t degree,int options){
+        polymult_set_num_threads(&pm,pm.max_num_threads);
+        auto *prepared=polymult_preprocess(&pm,coefficients,count,degree,degree,options);
+        if(!prepared)throw std::bad_alloc();
+        Array result(gw,prepared,count);result.owned=true;
+        check("prepare fixed fold polynomial");
+        return result;
+    }
     void product(gwnum *a,size_t a_size,gwnum *b,size_t b_size,gwnum *out,
-                 size_t first,size_t count,int operation,gwnum *subtract_from=nullptr){
+                 size_t first,size_t count,int operation,gwnum *subtract_from=nullptr,bool prepared_first=false){
         ++stats.polymults;
         polymult_set_num_threads(&pm,a_size+b_size<64?1:pm.max_num_threads);
         // GWNUM 31.6's SIMD FMA writer reads the zero-padding words even on
@@ -173,7 +185,7 @@ struct Context {
             (!gw.ZERO_PADDED_FFT && (gw.k!=1.0 || count*sizeof(gwnum)<GW_LARGE_HEADER_SIZE)));
         if(separate_subtract)operation &= ~POLYMULT_FNMADD;
         const int base_options=(operation & POLYMULT_NO_UNFFT) ? operation : operation|POLYMULT_NEXTFFT;
-        auto &plan=plans[{a_size,b_size,count,first,base_options,pm.num_threads}];
+        auto &plan=plans[{a_size,b_size,count,first,base_options,pm.num_threads,prepared_first}];
         int options=base_options|POLYMULT_SAVE_PLAN;
         if(plan){pm.plan=plan;options|=POLYMULT_USE_PLAN;}
         polymult2(&pm,a,a_size,b,b_size,out,count,separate_subtract?nullptr:subtract_from,0,first,options);
@@ -199,7 +211,7 @@ struct Context {
         const int monic=negate_monic?POLYMULT_INVEC1_MONIC_NEGATE|POLYMULT_INVEC2_MONIC_NEGATE:
             POLYMULT_INVEC1_MONIC|POLYMULT_INVEC2_MONIC;
         const int base_options=monic|(defer?POLYMULT_NO_UNFFT:POLYMULT_NEXTFFT);
-        auto &plan=plans[{a_degree,b_degree,degree,0,base_options,static_cast<unsigned>(pm.num_threads)}];
+        auto &plan=plans[{a_degree,b_degree,degree,0,base_options,static_cast<unsigned>(pm.num_threads),false}];
         int options=base_options|POLYMULT_SAVE_PLAN;
         if(plan){pm.plan=plan;options|=POLYMULT_USE_PLAN;}
         polymult(&pm,a,a_degree,b,b_degree,out,degree,options);
@@ -231,7 +243,7 @@ struct Context {
                               {left.v,a,parent.v+a,b,nullptr,parent.size,0,child}};
         polymult_set_num_threads(&pm,parent.size+std::max(a,b)<64?1:pm.max_num_threads);
         // Negative tag distinguishes these two-product plans from product().
-        auto &plan=plans[{a,b,parent.size,0,-1,pm.num_threads}];
+        auto &plan=plans[{a,b,parent.size,0,-1,pm.num_threads,false}];
         int options=POLYMULT_NEXTFFT|POLYMULT_SAVE_PLAN;
         if(plan){pm.plan=plan;options|=POLYMULT_USE_PLAN;}
         polymult_several(&pm,parent.v,parent.size,args,2,options);
@@ -241,15 +253,12 @@ struct Context {
         // F*g = 1 + X^known * error (mod X^(known+extra)). The existing
         // inverse stays in place; only -g*error mod X^extra is appended.
         Array g(gw,count);u64togw(&gw,1,g[0]);
-        Array zero=constant(0);gwfft(&gw,zero[0],zero[0]);
         for(size_t known=1;known<count;){
             const auto extra=std::min(known,count-known);
             Array error(gw,extra);
             product(f.data(),std::min(f.size(),known+extra),g.v,known,
                     error.v,known,extra,POLYMULT_MULMID);
-            for(size_t i=0;i<extra;++i)
-                gwsub3o(&gw,zero[0],error[i],error[i],GWADD_FORCE_NORMALIZE);
-            product(g.v,extra,error.v,extra,g.v+known,0,extra,POLYMULT_MULLO);
+            product(g.v,extra,error.v,extra,g.v+known,0,extra,POLYMULT_MULLO|POLYMULT_INVEC2_NEGATE);
             known+=extra;
         }
         return g;
@@ -274,7 +283,7 @@ struct Context {
         return gw.EXTRA_BITS/2.0f+gw.polymult_safety_margin>required;
     }
     void fold(Array &h,Array &workspace,size_t g_degree,const Array &f,View &reciprocal,bool defer_low,
-              View *projective=nullptr){
+              View *projective=nullptr,const PreparedFold *prepared=nullptr){
         const size_t degree=f.size-1;
         auto *g=projective?projective->data():workspace.v;
         if(!h.size){
@@ -313,13 +322,21 @@ struct Context {
         // Q is the high g_degree coefficients of the product of the high
         // block and the reversed truncated reciprocal. Its leading one is
         // implicit. When g_degree=1 the high block already equals Q.
-        if(g_degree>1)
+        const bool prepared_block=prepared && g_degree==degree;
+        if(prepared_block)
+            product(prepared->reciprocal.v,degree-1,h.v,degree,
+                    h.v,0,degree,POLYMULT_INVEC1_MONIC|POLYMULT_MULHI,nullptr,true);
+        else if(g_degree>1)
             product(h.v,g_degree,reciprocal.data()+degree-g_degree,g_degree-1,
                          h.v,0,g_degree,POLYMULT_INVEC2_MONIC|POLYMULT_MULHI);
         // Only the low coefficients of F can contribute here. Keep the
         // low H*G block intact as the FMA input and overwrite the quotient.
-        product(h.v,g_degree,f.v,degree,h.v,0,degree,
-                     POLYMULT_MULLO|POLYMULT_FNMADD,workspace.v);
+        if(prepared_block)
+            product(prepared->f.v,degree,h.v,degree,h.v,0,degree,
+                    POLYMULT_MULLO|POLYMULT_FNMADD,workspace.v,true);
+        else
+            product(h.v,g_degree,f.v,degree,h.v,0,degree,
+                    POLYMULT_MULLO|POLYMULT_FNMADD,workspace.v);
     }
     void divisor(gwnum z){
         Integer v;get(v.v,z);mpz_gcd(factor,v.v,n);
@@ -566,7 +583,25 @@ View projective_gtree(Context &c,const Array &x,const Array &z){
     const auto count=x.size;
     View row(2*count);
     for(size_t i=0;i<count;++i){row[2*i]=x[i];row[2*i+1]=z[i];}
-    for(size_t width=1;width<count;width*=2){
+    size_t first_width=1;
+    if(count>=2 && (c.gw.cpu_flags & (CPU_AVX512F|CPU_FMA3))){
+        // (a+bT)(d+eT). One fused multiply-add computes the middle
+        // coefficient; the two endpoint products can overwrite their inputs.
+        tree_jobs(c,count/2,[&](Context &worker,size_t begin,size_t end){
+            Array middle(worker.gw,1);
+            for(size_t i=begin;i<end;++i){
+                auto *v=row.data()+4*i;
+                gwmulmuladd5(&worker.gw,v[0],v[3],v[1],v[2],middle[0],
+                             GWMUL_FFT_S1234|GWMUL_STARTNEXTFFT);
+                gwmul3(&worker.gw,v[0],v[2],v[0],GWMUL_STARTNEXTFFT);
+                gwmul3(&worker.gw,v[1],v[3],v[2],GWMUL_STARTNEXTFFT);
+                gwcopy(&worker.gw,middle[0],v[1]);
+            }
+            worker.check("projective linear pairs");
+        });
+        first_width=2;
+    }
+    for(size_t width=first_width;width<count;width*=2){
         const auto jobs=(count+width-1)/(2*width);
         const auto combine=[&](Context &worker,size_t begin,size_t end){
             for(size_t i=begin;i<end;++i){
@@ -588,12 +623,15 @@ View projective_gtree(Context &c,const Array &x,const Array &z){
 }
 void descend_retained(Context &c,const Tree &t,Array &values){
     if(!t.left)return;
+    const bool wide_small_tree=c.stats.fft_length>=1048576 && t.hi-t.lo<=32;
     std::vector<const Tree*> level{&t},next;
     while(!level.empty()){
-        tree_jobs(c,level.size(),[&](Context &worker,size_t begin,size_t end){
+        const auto descend_level=[&](Context &worker,size_t begin,size_t end){
             Array scratch(worker.gw,1);
             for(size_t i=begin;i<end;++i)descend_split(worker,*level[i],values,scratch[0]);
-        });
+        };
+        if(wide_small_tree)parallel_points(c,level.size(),descend_level,1);
+        else tree_jobs(c,level.size(),descend_level);
         next.clear();
         for(const auto *node:level){
             if(node->left->left)next.push_back(node->left.get());
@@ -794,7 +832,7 @@ std::vector<uint32_t> pack_values(Context& c,const Array& values,size_t count,si
                 throw std::runtime_error("Cannot pack CPU Stage2 coefficient");
             if(!(i&63))worker.check("pack F coefficients");
         }
-    },compact_conversion_chunk);
+    },c.stats.fft_length>=1048576?8:compact_conversion_chunk);
     c.pack_seconds+=seconds(start);
     return packed;
 }
@@ -806,7 +844,7 @@ Array unpack_values(Context& c,const std::vector<uint32_t>& packed,size_t lo,siz
             binarytogw(&worker.gw,packed.data()+(lo+i)*words,static_cast<uint32_t>(words),values[i]);
             if(!(i&63))worker.check("unpack F coefficients");
         }
-    },compact_conversion_chunk);
+    },c.stats.fft_length>=1048576?8:compact_conversion_chunk);
     c.unpack_seconds+=seconds(start);
     return values;
 }
@@ -863,8 +901,9 @@ struct ProjectiveGiantPlan {
     bool enabled=false;
     size_t seed_lanes=0;
     double reserved_mib=0;
+    bool preprocess_fold=false;
 };
-ProjectiveGiantPlan projective_giant_plan(Context &c,const FTreePlan &plan){
+ProjectiveGiantPlan projective_giant_plan(Context &c,const FTreePlan &plan,uint64_t b1,uint64_t b2){
     const auto p=c.stats.poly_size;
     if(c.stats.fft_length<1048576 || !c.supports_deferred_h_fold() || plan.giant_batch(p)!=p)return {};
     const double slot=(gwnum_size(&c.gw)+64)*1.06/1048576.0;
@@ -873,7 +912,12 @@ ProjectiveGiantPlan projective_giant_plan(Context &c,const FTreePlan &plan){
     auto lanes=point_workers(c,p,16);
     while(lanes>1 && (p%lanes || available<(3+4*lanes)*slot))--lanes;
     if(p<16 || available<(3+4*lanes)*slot)lanes=0;
-    return {true,lanes,(lanes?3+4*lanes:1)*slot};
+    const double chain_mib=(lanes?3+4*lanes:1)*slot;
+    const auto d=c.stats.d;
+    const auto count=giant_range(b1,(b2+d/2)/d,d,p).size();
+    const auto prepared_mib=(2*p-1)*slot;
+    const bool prepare=plan.compact() && count>=4*p && available>=chain_mib+prepared_mib;
+    return {true,lanes,chain_mib+(prepare?prepared_mib:0),prepare};
 }
 FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int requested=automatic_tree,
                      size_t packed_bytes=0){
@@ -900,7 +944,15 @@ FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int re
         // Descent: in-place values and one rebuilt segment with its roots.
         const double peak=std::max({3.0*p+8,4.0*p+compact.giant_batch(p)+8,
             p+chunk*(std::ceil(std::log2(double(chunk)))+1)+8});
-        compact.bytes=(peak+128+48.0*threads)*bytes*1.06 +
+        // Compact whole batches reuse the same main rows at each stage. The
+        // four-thread native wide workspace has one shared allocator and
+        // short-lived point/tree clones. Keep 128 extra slots for those
+        // contexts, the baby ladder and conversion buffers; chain and fixed
+        // fold copies are reserved separately. Other layouts use the general bound.
+        const bool verified_wide=layout==compact_full_tree && threads==4 &&
+                                 p<=120 && bytes>=8*1048576 && bytes<=10*1048576;
+        const double work_slots=verified_wide?128.0:128+48.0*threads;
+        compact.bytes=(peak+work_slots)*bytes*1.06 +
                       (compact_depth+1.0)*p*packed_bytes + scratch;
         return compact;
     };
@@ -976,11 +1028,21 @@ const std::vector<uint64_t>& dense_wheel_choices(){
     }();
     return choices;
 }
+double wide_wheel_cost(uint64_t p,uint64_t giants,const FTreePlan &plan){
+    const auto levels=std::ceil(std::log2(double(p)));
+    const auto blocks=(giants+p-1)/p;
+    // Baby F, its reciprocal and descent are paid once. Projective whole
+    // blocks pay much less per block than half blocks that invert twice.
+    const auto block_work=plan.giant_batch(p)==p?16.0:640.0;
+    return (plan.rebuild?22.0:19.0)*p*levels+(giants+p+block_work*blocks)*(levels+8);
+}
 double wheel_cost(uint64_t d,uint64_t b1,uint64_t b2,double bytes,uint64_t budget,unsigned threads,int splits,
                   size_t packed_bytes){
     const auto p=phi(d)/2;
     const auto plan=ftree_plan(static_cast<size_t>(p),bytes,budget,threads,splits,packed_bytes);
     if(plan.bytes>double(budget)*1048576)return std::numeric_limits<double>::infinity();
+    if(packed_bytes && bytes>=8*1048576 && threads==4)
+        return wide_wheel_cost(p,giant_range(b1,(b2+d/2)/d,d,p).size(),plan);
     const double levels=std::ceil(std::log2(double(p)));
     double giants=double(b2)/d;
     if(bytes>=512*1024 && threads>=3){
@@ -1061,7 +1123,7 @@ std::unique_ptr<Context> prepare_plan(mpz_srcptr n,mpz_ptr factor,uint64_t b1,ui
         stats.estimated_memory_mib=fplan.bytes/1048576.0;
         if(stats.estimated_memory_mib>o.memory_mib)
             throw std::runtime_error("Actual GWNUM layout exceeds planned memory budget; choose a smaller D");
-        stats.estimated_memory_mib+=projective_giant_plan(*owner,fplan).reserved_mib;
+        stats.estimated_memory_mib+=projective_giant_plan(*owner,fplan,b1,b2).reserved_mib;
         return owner;
     }
     throw std::runtime_error("CPU polynomial FFT/memory planning did not converge");
@@ -1108,6 +1170,12 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
     };
     std::vector<TuneCandidate> candidates{describe(automatic,owner->gw)};
     if(o.d || o.tune_candidate_limit==1)return candidates;
+    const bool wide_rank=packed_bytes && bytes>=8*1048576 && o.threads==4;
+    constexpr double max_score_ratio=1.5;
+    const auto score_plan=[&](uint64_t d,uint64_t p,const FTreePlan &plan){
+        return wide_wheel_cost(p,giant_range(b1,(b2+d/2)/d,d,p).size(),plan);
+    };
+    const double baseline_score=wide_rank?score_plan(automatic.d,automatic.poly_size,tree_plan):0;
     owner.reset();
 
     Options forced=o;
@@ -1119,7 +1187,16 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
         return describe(candidate,context->gw);
     };
     auto add=[&](uint64_t d,int splits=automatic_tree) {
-        try {candidates.push_back(inspect(d,splits));return true;}
+        try {
+            auto plan=inspect(d,splits);
+            // The forced segmented search may admit a half batch even when
+            // this D ranked well with a whole batch. Score the admitted layout.
+            if(wide_rank && plan.fft_length>=automatic.fft_length &&
+               score_plan(plan.d,plan.poly_size,tree_plan)>max_score_ratio*baseline_score)
+                return false;
+            candidates.push_back(plan);
+            return true;
+        }
         catch(const std::runtime_error&){
             if(o.stop && o.stop())throw;
             // The required coefficient FFT or F tree may fail admission.
@@ -1127,14 +1204,17 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
         }
     };
     if(o.tune_candidate_limit){
-        struct Ranked {uint64_t d,blocks;double score;bool segmented;};
+        struct Ranked {uint64_t d,blocks;double score;bool segmented,whole;};
         const auto giant_count=[&](uint64_t d,uint64_t p) {
             return giant_range(b1,(b2+d/2)/d,d,p).size();
         };
-        const auto rank=[&](uint64_t d,uint64_t p,bool segmented) {
+        const auto rank=[&](uint64_t d,uint64_t p,const FTreePlan &plan) {
             const auto giants=giant_count(d,p);
             const auto levels=std::ceil(std::log2(double(p)));
-            return Ranked{d,(giants+p-1)/p,(segmented?8:6)*p*levels+(double(giants)+p)*(levels+8),segmented};
+            const auto score=wide_rank
+                ?wide_wheel_cost(p,giants,plan)
+                :(plan.rebuild?8:6)*p*levels+(double(giants)+p)*(levels+8);
+            return Ranked{d,(giants+p-1)/p,score,plan.rebuild,plan.giant_batch(p)==p};
         };
         std::vector<Ranked> ranked;
         for(const auto d:o.dense_d?dense_wheel_choices():wheel_choices()){
@@ -1143,7 +1223,7 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
             const auto plan=ftree_plan(static_cast<size_t>(p),bytes,o.memory_mib,o.threads,
                                        automatic_tree,packed_bytes);
             if(plan.bytes>double(o.memory_mib)*1048576)continue;
-            ranked.push_back(rank(d,p,plan.rebuild));
+            ranked.push_back(rank(d,p,plan));
         }
         std::sort(ranked.begin(),ranked.end(),[](const auto &a,const auto &b){
             return std::tie(a.score,a.d)<std::tie(b.score,b.d);
@@ -1156,13 +1236,26 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
             const auto slim=ftree_plan(baseline.poly_size,bytes,reduced,o.threads,segmented_tree);
             if(slim.bytes<=reduced*1048576)add(baseline.d,static_cast<int>(slim.splits));
         }
-        // Reserve a trial for a larger segmented geometry that reduces G blocks.
-        if(candidates.size()<o.tune_candidate_limit){
-            const auto reference=rank(baseline.d,baseline.poly_size,baseline.f_tree_splits!=0);
+        if(wide_rank && candidates.size()<o.tune_candidate_limit){
+            // Fixed cost is only an estimate. Keep one competitive whole
+            // layout with fewer G blocks so a higher fixed score cannot hide it.
+            const auto blocks=(giant_count(baseline.d,baseline.poly_size)+baseline.poly_size-1)/baseline.poly_size;
+            const Ranked *alternative=nullptr;
+            for(const auto &plan:ranked){
+                if(plan.score>max_score_ratio*baseline_score)break;
+                if(!plan.whole || plan.d<=baseline.d || plan.blocks>=blocks)continue;
+                if(!alternative || std::tie(plan.blocks,plan.score)<std::tie(alternative->blocks,alternative->score))
+                    alternative=&plan;
+            }
+            if(alternative)add(alternative->d);
+        }else if(candidates.size()<o.tune_candidate_limit){
+            // Reserve a larger segmented geometry in the general search.
+            const auto reference=rank(baseline.d,baseline.poly_size,
+                                      {baseline.f_tree_splits!=0,0,baseline.f_tree_splits});
             unsigned attempts=0;
             for(const auto &plan:ranked){
                 // Fewer blocks alone do not justify a much more expensive tree.
-                if(plan.score>1.5*reference.score)break;
+                if(plan.score>max_score_ratio*reference.score)break;
                 if(!plan.segmented || plan.d<=reference.d || plan.blocks>=reference.blocks)continue;
                 if(add(plan.d,segmented_tree) || ++attempts==4)break;
             }
@@ -1202,7 +1295,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
     auto owner=prepare_plan(n,factor,b1,b2,o,stats,fplan);
     auto &c=*owner;
     const auto d=stats.d,p=stats.poly_size;
-    const auto projective_layout=allow_projective?projective_giant_plan(c,fplan):ProjectiveGiantPlan{};
+    const auto projective_layout=allow_projective?projective_giant_plan(c,fplan,b1,b2):ProjectiveGiantPlan{};
     const bool projective=projective_layout.enabled;
     const bool wide_two_threads=o.threads==2 && stats.fft_length>=65536;
     // A compact half-block repeats one seed ladder per lane. Three lanes
@@ -1357,7 +1450,10 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         }
         struct Probe {Integer root,product;size_t index;};
         std::array<Probe,3> probes;
+        std::optional<ecm_edwards::MersenneConstruction> probe_modulus;
         if(o.check){
+            if(o.exponent && mpz_sizeinbase(n,2)==o.exponent)
+                probe_modulus.emplace(n);
             for(size_t i=0;i<probes.size();++i){
                 auto &probe=probes[i];probe.index=std::min<size_t>(p-1,i*(p/2));
                 c.get(probe.root.v,roots[probe.index]);
@@ -1396,9 +1492,16 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         Array chain(c.gw,seed_lanes?4*seed_lanes+2:0);
         if(seed_lanes)points.ladder(base,seed_lanes,{chain[0],chain[1]},storage[12]);
         if(projective)std::printf("gwpoly-giant: projective=1 seed_lanes=%zu\n",seed_lanes);
+        auto reciprocal=reverse(inv);
+        PreparedFold prepared;
+        if(projective_layout.preprocess_fold){
+            const auto started=Clock::now();
+            prepared.f=c.preprocess(ftree->polynomial.v,p,p,POLYMULT_MULLO);
+            prepared.reciprocal=c.preprocess(reciprocal.data(),p-1,p,POLYMULT_INVEC1_MONIC|POLYMULT_MULHI);
+            std::printf("gwpoly-fold-preprocess: seconds=%.6f\n",seconds(started));
+        }
         stats.init_seconds=seconds(begin);main_begin=Clock::now();main_started=true;
         Array h;
-        auto reciprocal=reverse(inv);
         // Wide AVX-512 coefficients benefit from avoiding a normalization
         // pass, including compact plans on two threads.
         const bool defer_low=(o.threads==1 || (wide_two_threads && fplan.compact())) &&
@@ -1552,7 +1655,8 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                         else mpz_set(difference.v,probe.root.v);
                         mpz_add(difference.v,difference.v,negative_giant.v);
                         mpz_mul(probe.product.v,probe.product.v,difference.v);
-                        mpz_mod(probe.product.v,probe.product.v,n);
+                        if(probe_modulus)probe_modulus->reduce(probe.product.v);
+                        else mpz_mod(probe.product.v,probe.product.v,n);
                     }
                 }
             }
@@ -1564,7 +1668,8 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
             }else (void)product_tree(c,gx,0,count,&g_workspace,true);
             stats.tree_seconds+=seconds(part_begin);
             part_begin=Clock::now();
-            c.fold(h,g_workspace,count,ftree->polynomial,reciprocal,defer_low,projective?&projective_g:nullptr);
+            c.fold(h,g_workspace,count,ftree->polynomial,reciprocal,defer_low,projective?&projective_g:nullptr,
+                   projective_layout.preprocess_fold?&prepared:nullptr);
             const auto fold_end=Clock::now();
             stats.fold_seconds+=std::chrono::duration<double>(fold_end-part_begin).count();
 #ifdef ECM_GWPOLY_TIMELINE
@@ -1578,6 +1683,8 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         }
         // The descent only needs F, its reciprocal and the accumulated remainder.
         g_workspace=Array();
+        chain=Array();
+        prepared={};
         if(fplan.compact())ftree.reset();
         if(!h.size)h=c.constant(1);
         progress(ECM_GW_DESCENT);
@@ -1605,7 +1712,16 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         // Include the projective scale in the same GCD. Any non-unit reruns
         // the affine path to preserve its factor selection and saturation rules.
         Array product=projective?std::move(denominators):c.constant(1);
-        for(size_t i=0;i<p;++i)c.mul(product[0],values[i],product[0]);
+        const auto leaf_workers=projective?point_workers(c,p,16):1;
+        if(leaf_workers>1){
+            Array products(c.gw,leaf_workers);
+            parallel_points(c,leaf_workers,[&](Context &worker,size_t lane,size_t){
+                const auto begin=p*lane/leaf_workers,end=p*(lane+1)/leaf_workers;
+                gwcopy(&worker.gw,values[begin],products[lane]);
+                for(size_t i=begin+1;i<end;++i)worker.mul(products[lane],values[i],products[lane]);
+            },1);
+            for(size_t i=0;i<leaf_workers;++i)c.mul(product[0],products[i],product[0]);
+        }else for(size_t i=0;i<p;++i)c.mul(product[0],values[i],product[0]);
         c.check();Integer gcd;c.get(gcd.v,product[0]);mpz_gcd(gcd.v,gcd.v,n);
         stats.main_seconds=seconds(main_begin);
         stats.phases={baby_seconds,init_tree_seconds-inverse_seconds,inverse_seconds,stats.point_seconds-baby_seconds,
@@ -1771,6 +1887,11 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
         Integer projective_scale;
         mpz_set_ui(projective_scale.v,1);
         auto reciprocal=reverse(inv);
+        PreparedFold prepared;
+        if(exponent && count==65){
+            prepared.f=c.preprocess(t->polynomial.v,count,count,POLYMULT_MULLO);
+            prepared.reciprocal=c.preprocess(reciprocal.data(),count-1,count,POLYMULT_INVEC1_MONIC|POLYMULT_MULHI);
+        }
         std::vector<std::unique_ptr<Integer>> expected;
         for(size_t i=0;i<count;++i){
             auto value=std::make_unique<Integer>();mpz_set_ui(value->v,1);
@@ -1805,7 +1926,8 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
                     mpz_mod(projective_scale.v,projective_scale.v,n.v);
                 }
                 auto coefficients=projective_gtree(c,Array(c.gw,workspace.v,leaves),denominators);
-                c.fold(projective_accumulator,workspace,leaves,t->polynomial,reciprocal,false,&coefficients);
+                c.fold(projective_accumulator,workspace,leaves,t->polynomial,reciprocal,false,&coefficients,
+                       prepared.f.size?&prepared:nullptr);
                 projective_out=c.scaled_remainder(projective_accumulator,inv);
                 descend(c,*t,projective_out);
             }
