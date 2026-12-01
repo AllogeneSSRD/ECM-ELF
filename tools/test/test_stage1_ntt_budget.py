@@ -5,6 +5,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+from stage2_tune_tables import ntt_matrix_lengths
 from test_stage1_ntt_production import saved_points
 
 
@@ -43,7 +44,7 @@ def main():
         return measured, reused
 
     def rows():
-        columns, *values = tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"]
+        columns, *values = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
         return [dict(zip(columns, row)) for row in values]
 
     p = 63487

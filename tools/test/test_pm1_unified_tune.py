@@ -60,10 +60,12 @@ def check(exe, root, device, screen_exp, prpll_exp):
     log = tune(exe, case, prpll_exp)
     assert "eligible=2 admitted=1" in log and "phase=fft" in log, log
     doc = tomllib.loads(profile.read_text())
-    assert doc["profile"]["format"] == 20
+    assert doc["profile"]["format"] == 21
     columns, row = doc["pm1"]["stage1"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
     assert winner["pm1_type"] == 74 and winner["reference_bits"] == prpll_exp and winner["batch"] == 1
+    _, width, middle, height, _ = map(int, winner["fft"].split(":"))
+    assert winner["length"] == f"{2 * width * middle * height // 1024}K"
     log = run(exe, case)
     assert re.search(rf"pm1_stage1_prpll_selection: .*plan={re.escape(winner['prpll_build_kernel'])} "
                      rf"graph={winner['graph_bits']} l2={winner['l2_persist']}", log), log
@@ -134,8 +136,12 @@ def check_compile_options(exe, root, plans, device, length, p, backend):
 
     current = profile.read_text()
     assert current.startswith(introductory_note + "\n")
-    columns, row = tomllib.loads(current)["pm1"]["stage1"]["matrix"]
+    document = tomllib.loads(current)
+    stored_length = f"{length // 1024}K"
+    assert document["profile"]["format"] == 21
+    columns, row = document["pm1"]["stage1"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
+    assert winner["length"] == stored_length
     assert "prpll_plan" not in columns
     plan = plans / str(device) / str(backend) / str(p) / winner["prpll_build_kernel"]
     flags = parse_uses((plan / "uses.txt").read_text())
@@ -145,6 +151,8 @@ def check_compile_options(exe, root, plans, device, length, p, backend):
     reordered = ",  ".join(f"{key} = {flags[key]}" for key in sorted(flags, reverse=True))
     inside_note, trailing_note = "    # User note inside the matrix", "# User note after the matrix"
     profile.write_text(current.replace('"prpll_build_kernel"', '"prpll_plan"')
+                       .replace("format = 21", "format = 20")
+                       .replace(json.dumps(stored_length), str(length))
                        .replace(json.dumps(uses), json.dumps(reordered))
                        .replace("matrix = [\n", "matrix = [\n" + inside_note + "\n") + trailing_note + "\n")
     assert f"length={length} plan={winner['prpll_build_kernel']}" in run(exe, case)
@@ -164,6 +172,7 @@ def check_compile_options(exe, root, plans, device, length, p, backend):
     assert "prpll_plan" not in columns
     old = next(record for row in rows if (record := dict(zip(columns, row, strict=True)))["pm1_type"] == backend)
     assert old["prpll_build_kernel"] == winner["prpll_build_kernel"] and old["prpll_uses"] == uses
+    assert old["length"] == stored_length
     print(f"type {backend}: {len(options)} ordered fine variants, tune comments retained, winning save agrees",
           flush=True)
 

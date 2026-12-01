@@ -225,6 +225,12 @@ linear 和 weighted 按各自 NTT 长度估算每条曲线的工作区和 NAF �
 
 原生 Edwards 加权计划通过四倍系数界检查时，可在频域合并 2XY 倍点的第一层。启用后，`ntt_u` 显示四倍乘积系数上界。超过此界时，原长度仍可单独计算四个乘积。`ntt_tight_weighted_bound = false` 同时关闭频域融合。 [2XY 融合与准入](../architecture/NTT.md#edwards-2xy-第一层频域融合)
 
+### Edwards PRPLL FFT3161（type 71）
+
+在 `[stage1]` 中设 `param = "e"`、`target = "gpu"`、`gpu_algorithm = "ntt"`、`ntt_convolution = "prpll-3161"`。也可将卷积写为 `"71"`。该后端使用 `ECM_PRPLL_PLAN_DIR/<设备>/71/<p>/plan.txt` 下预先导出的短进位 FFT3161 计划。最低 128K 长度的指数下限为 1,310,720。ECM 上限为 20,971,520 位，具体任务仍以计划的 CRT 容量和显存预算为准。完整梅森数和已启用的梅森余因子承载沿用现有准入规则。[计划导出](../development/PM1_CRT_NTT_DRAFT.md#prpll-plan-export)
+
+首版每批一条曲线，多曲线任务依次拆批。使用主机仿射字典，`edwards_naf_window_bits = 0` 选择 w6。默认用 CUDA Graph 执行每个 NAF 列，`ntt_window_bits = 0` 使用直接提交。长度由导出的计划决定，显式 `ntt_length` 可限定长度。Goldilocks 的 tile、radix 和 tune 行只用于 Goldilocks。单曲线 NAF 检查点可在两个后端间恢复，只要指数也符合接收后端的范围。已有 x-only 或多曲线活动批次可由 Goldilocks 继续。
+
 命令行筛选、采样和日志字段见 [Stage1 NTT 调优](TUNE.md)。
 
 NTT 单批快照保存标量位置、活跃曲线位图和整数坐标，允许在同一路径内切换卷积后端和 NTT 参数续跑。拆批检查点将当前批快照与已完成曲线一起保存，CGBN 与 NTT 各用自己的检查点格式。见 [NTT 算术、选型和实测](../performance/STAGE1_MERSENNE_NTT.md)。

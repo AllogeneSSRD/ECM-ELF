@@ -4,7 +4,7 @@
 
 namespace ecm_stage1 {
 
-enum class NttConvolution { Automatic, Linear, Weighted };
+enum class NttConvolution { Automatic, Linear, Weighted, Prpll3161 };
 
 struct Stage1NttOptions {
     unsigned length = 0, bpw = 0, tile = 0, outer_max = 0;
@@ -32,6 +32,7 @@ struct Stage1NttOptions {
 
     bool automatic() const { return convolution == NttConvolution::Automatic; }
     bool weighted() const { return convolution == NttConvolution::Weighted; }
+    bool prpll3161() const { return convolution == NttConvolution::Prpll3161; }
     unsigned pm1_batch_limit() const { return max_batch_pm1 ? max_batch_pm1 : max_batch; }
 };
 

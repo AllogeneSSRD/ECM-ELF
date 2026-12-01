@@ -9,6 +9,7 @@ import tomllib
 import zlib
 from pathlib import Path
 
+from stage2_tune_tables import ntt_matrix_lengths
 from test_pm1_stage1_extend import prime_file
 from test_pm1_stage1_queue import prime95_name, saved_residue
 
@@ -93,7 +94,7 @@ def check_wide_tune(exe, root, device):
         (directory / f"{tag}.log").write_text(result.stdout + result.stderr,encoding="utf-8")
         assert result.returncode == 0, result.stdout + result.stderr
     assert "phase=recheck" in result.stdout, result.stdout
-    columns, row = tomllib.loads((directory / "tune.toml").read_text())["pm1"]["stage1"]["matrix"]
+    columns, row = ntt_matrix_lengths(tomllib.loads((directory / "tune.toml").read_text())["pm1"]["stage1"]["matrix"])
     winner = dict(zip(columns,row))
     assert (winner["length"],winner["max_exp"],winner["batch"]) == (655360,13762560,1)
 

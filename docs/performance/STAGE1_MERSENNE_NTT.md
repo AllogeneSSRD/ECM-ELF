@@ -6,6 +6,31 @@ CUDA Stage1 的 NTT 后端可对完整梅森模数 `M=2^p−1` 运行 Suyama Mon
 
 调优用法、采样口径和显存准入见 [Stage1 NTT 调优](../usage/TUNE.md)。4070 Ti 上从 107 到 5,242,877 位的完整 Edwards Stage1 曲线成本和并行吞吐见 [全位宽生产复测](STAGE1.md#07313-生产复测)。
 
+## P−1 的 128K PRPLL 准入与吞吐
+
+128K 是当前 type 71 和 74 的最小导入长度。PRPLL 原生整数形状允许低至 3 bit/word，但 128K 在 10 bit/word 以下会进入长进位，当前计划导出只支持短进位。因而现有集成的最低指数为 `10 × 131072 = 1310720`，第一个可用的梅森质数指数是 1310723。两张卡都验证了 1310719 导出失败、1310723 导出并执行成功。具体任务还需要同设备、同指数的计划。[PRPLL 最低位宽](https://github.com/preda/gpuowl/blob/6dd3d86112bc40f74fb4d280b830eae5c847b07d/src/FFTConfig.h#L56) · [PRPLL 进位选择](https://github.com/preda/gpuowl/blob/6dd3d86112bc40f74fb4d280b830eae5c847b07d/src/Gpu.cpp#L1518) · [计划长度集合](../../include/ecm/stage1/prpll_length.h)
+
+0.79.3 CUDA worker（SHA-256 前缀 `d82790882f2255c7`），驱动 610.88。每设备和配置独立运行一个 B1=3,000,000 单 worker，Graph4。首份非零进度后预热至少 5 秒，取 3–5 个连续进度间隔，跨度 9.8–18.2 秒，计入途中 Gerbicz 校验。区间结束后安全停止并写入已验证断点。下列每组依次为 type 1、71、74，单位是指数位每秒，功耗为 NVML 500 ms 遥测中 GPU 利用率至少 80% 的板功耗中位数。
+
+- **M1310723，4070 Ti**　18,108 / 33,558 / 25,465 iter/s，功耗 62.5 / 123.1 / 118.3 W（49 / 37 / 39 点）。长度为 64K / 128K / 128K。
+- **M1310723，4060 Laptop**　10,776 / 14,061 / 11,342 iter/s，功耗 16.7 / 28.4 / 28.0 W（72 / 63 / 67 点）。长度为 64K / 128K / 128K。
+- **M1800017，4060 Laptop**　13,937 / 14,074 / 11,339 iter/s，功耗 23.2 / 28.7 / 28.3 W（65 / 63 / 68 点）。加权 Goldilocks 换到 80K 后和 71 的差距约 1%，并超过 74。
+
+同一构建在 4060 Laptop 上用 B1=65,536、每个默认形状三组 100 ms CUDA 事件补扫。74 在 M1885007 仍落后于 80K Goldilocks，到了 M1910009，Goldilocks 换成 128K 后 74 再次领先。初筛仅计生产迭代，功耗未单独采样。交叉区间随设备和选长变化。[边界补扫](../../data/experiments/pm1_prpll_crossover_0793/adaptive-gpu1.log)
+
+这些是 P−1 单任务的结果。ECM 每个标量列有多次不同坐标的平方和通用乘法，其设备吞吐需单独测量。[GPU0 初筛](../../data/experiments/pm1_prpll_crossover_0793/boundary-wide-gpu0.log) · [GPU1 初筛](../../data/experiments/pm1_prpll_crossover_0793/boundary-wide-gpu1.log) · [稳态原始数据和断点](../../data/experiments/pm1_prpll_crossover_0793/steady/)
+
+## Edwards PRPLL FFT3161
+
+RTX 4060 Laptop GPU1、驱动 610.88，CUDA 开发构建 0.79.4（SHA-256 前缀 `4a257820d6e7ca24e`）。M5000011 固定 sigma=26、NAF w6、B1=8192、一条曲线。按 Goldilocks、71、71、Goldilocks 的顺序运行四个冷进程，两种后端均用 256K。CUDA event 计 11,800 个生产 NAF 列，计入符号加点，排除曲线构造、字典、回读和发布。四次存档中的结果一致。
+
+- 加权 Goldilocks 为 744.4 / 821.9 列每秒，整进程 19.60 / 18.31 秒。活跃功耗中位数为 36.3 / 37.1 W，分别取 29 / 28 个点。
+- FFT3161 为 700.9 / 739.4 列每秒，整进程 27.07 / 26.22 秒。活跃功耗中位数为 38.2 / 38.5 W，分别取 31 / 31 个点。两次主机字典耗时 5.88 / 6.67 秒。
+
+功耗每 500 ms 采样，保留 GPU 利用率至少 80% 的样本。首版在 5M 的主循环约低 8%，冷启动还承担主机仿射字典的成本。[原始计时、功耗和存档](../../data/experiments/edwards_prpll_3161/timing-7cp4uxun/) · [启用方式](../usage/STAGE1.md#edwards-prpll-fft3161type-71)
+
+同卡同构建以 B1=4096、sigma=26、w6 各完成一条宽位曲线，计时边界相同。M10000019 用 384K，设备段为 516.6 列每秒，整进程 33.34 秒，活跃功耗 42.9 W（20 点）。M19561309 用 768K，设备段为 261.7 列每秒，整进程 79.75 秒，活跃功耗 47.6 W（44 点）。后一档的主机字典耗时 41.19 秒。M19561309 另以 B1=7 对拍 CPU GMP Edwards，完整存档逐字节一致。[宽位原始数据](../../data/experiments/edwards_prpll_3161/measure.log) · [GMP 对照](../../data/experiments/edwards_prpll_3161/wide-qualification/)
+
 ## 20M 位 PRPLL 长任务稳态吞吐
 
 RTX 4070 Ti，驱动 610.88，PRPLL `7b41a4f`（SHA-256 前缀 `9b54e8e9e877`）。两轮独立单 worker 从头运行 M20000003、B1=3,000,000，安全停在约 900,240 个已验证指数位。两轮实际选用 `4:256:3:256:202`，应用 `NTT_WEIGHT_TABLE=3,L2PERSIST=1,REGCF323161=8,REGTS31=72`。Gerbicz 的完整块为 216,225 位。NVML 每 500 ms 采样，筛选利用率至少 80% 的样本，每轮 116 点。活跃功耗中位数为 180.4 与 178.6 W，SM 时钟中位数均为 2610 MHz。

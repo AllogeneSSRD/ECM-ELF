@@ -325,7 +325,7 @@ edwards_naf_window_bits = 0
 
 类型 `int` · 范围 `[0|2..12]; CPU: [0|3..12]` · Worker 覆盖 `[worker.N] edwards_naf_window_bits` · 级别 `高级`。
 
-Edwards NAF 请求窗口。0 在 CPU 从 12 开始，在 CUDA CGBN 和 OpenCL 从 6 开始。CUDA NTT 中 0 按兼容实测吞吐选择窗口，无记录可用时回退 x-only，2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。
+Edwards NAF 请求窗口。0 在 CPU 从 12 开始，在 CUDA CGBN、OpenCL 和 PRPLL FFT3161 从 6 开始。CUDA Goldilocks NTT 中 0 按兼容实测吞吐选择窗口，无记录可用时回退 x-only。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。
 
 <a id="exp_cache"></a>
 
@@ -485,9 +485,9 @@ ntt_bits_per_word = 0
 ntt_convolution = "auto"
 ```
 
-类型 `string` · 范围 `[auto|linear|weighted]` · Worker 覆盖 `[worker.N] ntt_convolution` · 级别 `高级`。
+类型 `string` · 范围 `[auto|linear|weighted|prpll-3161]` · Worker 覆盖 `[worker.N] ntt_convolution` · 级别 `高级`。
 
-auto 按测量选型，缺失时短调优；也可显式选择精确线性卷积或加权循环卷积（IBDWT）。两者都使用 Goldilocks，共用 Stage1 任务及检查点格式。
+auto 按 Goldilocks 实测选型，缺失时短调优。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）为 CUDA Edwards NAF 使用预先导出的 PRPLL FFT3161 计划，每批一条曲线。
 
 ### ntt_length
 
@@ -495,9 +495,9 @@ auto 按测量选型，缺失时短调优；也可显式选择精确线性卷积
 ntt_length = 0
 ```
 
-类型 `int` · 范围 `0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL P-1)` · Worker 覆盖 `[worker.N] ntt_length` · 级别 `高级`。
+类型 `int` · 范围 `0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)` · Worker 覆盖 `[worker.N] ntt_length` · 级别 `高级`。
 
-变换长度。0 推导安全长度。超过 524288 点的长度仅用于 P-1。原生 radix-3 和 radix-5 需要加权卷积。917504 点用于 P-1 的 PRPLL 计划。
+变换长度。0 推导安全长度或沿用导出的 PRPLL 形状。超过 524288 点的 Goldilocks 长度用于 P-1。原生 radix-3 和 radix-5 需要加权卷积。PRPLL 支持 917504 点计划。
 
 ### ntt_max_batch
 

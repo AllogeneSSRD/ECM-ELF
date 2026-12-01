@@ -325,7 +325,7 @@ edwards_naf_window_bits = 0
 
 Type `int` · Range `[0|2..12]; CPU: [0|3..12]` · Worker override `[worker.N] edwards_naf_window_bits` · Level `advanced`.
 
-Requested Edwards NAF window. 0 starts at 12 for CPU and 6 for CUDA CGBN or OpenCL. With CUDA NTT, 0 selects the fastest compatible measured NAF window (x-only fallback). Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
+Requested Edwards NAF window. 0 starts at 12 for CPU and 6 for CUDA CGBN, OpenCL and PRPLL FFT3161. CUDA Goldilocks NTT uses 0 to select a measured NAF window or x-only. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
 
 <a id="exp_cache"></a>
 
@@ -485,9 +485,9 @@ Bits per digit. Zero selects the widest exact linear packing or the shortest saf
 ntt_convolution = "auto"
 ```
 
-Type `string` · Range `[auto|linear|weighted]` · Worker override `[worker.N] ntt_convolution` · Level `advanced`.
+Type `string` · Range `[auto|linear|weighted|prpll-3161]` · Worker override `[worker.N] ntt_convolution` · Level `advanced`.
 
-Auto selects the measured backend or calibrates on a cache miss. Explicit modes select exact linear convolution or weighted cyclic convolution (IBDWT). Both use Goldilocks and the same Stage1 task and checkpoint format.
+Auto selects a measured Goldilocks plan or calibrates on a cache miss. Linear and weighted select Goldilocks convolution. prpll-3161 (also 71) selects a pre-exported PRPLL FFT3161 plan for CUDA Edwards NAF, one curve per batch.
 
 ### ntt_length
 
@@ -495,9 +495,9 @@ Auto selects the measured backend or calibrates on a cache miss. Explicit modes 
 ntt_length = 0
 ```
 
-Type `int` · Range `0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL P-1)` · Worker override `[worker.N] ntt_length` · Level `advanced`.
+Type `int` · Range `0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)` · Worker override `[worker.N] ntt_length` · Level `advanced`.
 
-Transform length. Zero derives safe lengths. Lengths above 524288 are for P-1 only. Native radix-3 and radix-5 require weighted convolution. 917504 is supported by P-1 PRPLL plans.
+Transform length. Zero derives safe lengths or uses the exported PRPLL shape. Goldilocks lengths above 524288 are for P-1 only. Native radix-3 and radix-5 require weighted convolution. PRPLL supports 917504-point plans.
 
 ### ntt_max_batch
 

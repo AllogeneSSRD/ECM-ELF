@@ -3,6 +3,7 @@
 #include "ecm/stage1/progress.h"
 #include "prefetch.h"
 #include "ladder.h"
+#include "pm1_prpll.h"
 #include "host_lanes.h"
 #include "tune.h"
 #include "../../montgomery/cuda/host_math.h"
@@ -45,7 +46,8 @@ void log_ntt_execution(const ExecutionOptions& opt, size_t modulus_bits, size_t 
     const char* chain = !edwards ? "ladder" : naf_window ? "naf" : "x-only";
     std::ostringstream details;
     details << "B1=" << b1 << " iter_total=" << iterations << " device=" << opt.execution.device_index << " chain=" << chain
-            << " ntt_bits=" << modulus_bits << " ntt_type=" << (plan.weighted ? "weighted" : "linear")
+            << " ntt_bits=" << modulus_bits << " ntt_type="
+            << (plan.pm1_type == ecm_mersenne_ntt::pm1_prpll_3161 ? "71" : plan.weighted ? "weighted" : "linear")
             << " ntt_length=" << plan.length << " ntt_bpw=" << plan.bpw
             << " naf=" << naf_window << " ntt_batch=" << batch << " ntt_digits=" << plan.digits
             << " ntt_resume=" << resume << " ntt_shape=" << ecm_mersenne_ntt::tune_shape_descriptor(plan)
@@ -346,7 +348,10 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
         const bool carrier = p && mpz_scan0(N, 0) != p;
         const unsigned curves = request.curves;
         const bool edwards = opt.execution.selection.curve == CurveModel::Edwards;
-        const unsigned requested_window = edwards ? unsigned(opt.execution.naf_w) : 0;
+        const bool prpll = opt.execution.ntt.prpll3161();
+        const unsigned requested_window = !edwards ? 0 : prpll && !opt.execution.naf_w ? 6 : unsigned(opt.execution.naf_w);
+        if (prpll && (!edwards || curves != 1))
+            throw std::invalid_argument("Edwards PRPLL requires a single-curve NAF batch; finish an existing wider batch with Goldilocks");
         if (requested_window && (requested_window < 2 || requested_window > 12))
             throw std::invalid_argument("Edwards NTT NAF requires a window from 2 to 12");
         if (!curves || curves > stage1_ntt_max_curves || (!edwards && opt.execution.selection.gpu_param != 0) ||
@@ -403,13 +408,16 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
         });
         bool has_checkpoint = snapshot.lanes.any();
         const unsigned naf_window = has_checkpoint ? snapshot.naf_window : requested_window;
+        if (prpll && !naf_window)
+            throw ecm_stage1_checkpoint::Error(ecm_stage1_checkpoint::RestoreState::Incompatible,
+                "Edwards PRPLL requires a NAF checkpoint; resume the existing x-only batch with Goldilocks");
         if (naf_window != requested_window)
             ecm_ts_fprintf(stdout, "stage1_ntt_naf_resume: saved_window=%u configured_window=%u cursor=%u\n",
                            naf_window, requested_window, snapshot.cursor);
         phase = FailureSource::Preparation;
 
         const size_t entries = naf_window ? size_t(1) << (naf_window - 2) : 0;
-        const bool gpu_dictionary = ecm_edwards::ntt::production_device_dictionary(
+        const bool gpu_dictionary = !prpll && ecm_edwards::ntt::production_device_dictionary(
             p, curves, naf_window, opt.execution.ntt.naf_gpu_min_bits);
         const bool automatic_dictionary = !std::getenv("ECM_EDWARDS_NTT_DICTIONARY");
         const size_t budget = size_t(opt.execution.naf_memory_mb) * ecm_edwards_memory::mb;
@@ -495,7 +503,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             } else {
                 std::vector<uint32_t> auxiliary;
                 const size_t aux_bytes = 9ull*curves*words*sizeof(uint32_t);
-                if (affordable && aux_bytes <= (host_limit-host_required) - workers*scratch_bytes &&
+                if (!prpll && affordable && aux_bytes <= (host_limit-host_required) - workers*scratch_bytes &&
                     p >= (1u << 20) && std::any_of(sigmas.begin(),sigmas.end(),
                         [](uint64_t sigma){return sigma >= (1ull << 20);})) {
                     auto options = opt.execution.ntt;
@@ -525,6 +533,8 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 return result;
             }
             ecm_edwards::Integer d, px, py;
+            std::optional<ecm_edwards::MersenneConstruction> dictionary_arithmetic;
+            if (prpll) dictionary_arithmetic.emplace(N, carrier ? unsigned(p) : 0, false);
             for (unsigned i = 0; i < curves; ++i) {
                 if (!naf_window || kinds[i] != CurveKind::Stage2Point) continue;
                 if (gpu_dictionary && (!has_checkpoint || snapshot.lanes[i])) continue;
@@ -547,7 +557,8 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 auto& table = gpu_dictionary ? legacy_table : dictionary;
                 const auto status = ecm_edwards::ntt::affine_dictionary(table, gpu_dictionary ? 1 : curves,
                     gpu_dictionary ? 0 : i, words,
-                    naf_window, px.v, py.v, d.v, N, factors[i]);
+                    naf_window, px.v, py.v, d.v, N, factors[i],
+                    dictionary_arithmetic ? &*dictionary_arithmetic : nullptr);
                 host_points_ms += milliseconds_since(points_started);
                 ++host_dictionary_curves;
                 if (gpu_dictionary && status == ecm_edwards::Setup::Ready)
@@ -664,6 +675,11 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             ecm_mersenne_ntt::Control control;
             ecm_mersenne_ntt::Plan executed_plan{};
             ecm_mersenne_ntt::BatchMemory memory;
+            if (prpll) {
+                memory.configured_mib = opt.execution.ntt.memory_mib;
+                memory.naf_budget_mb = opt.execution.naf_memory_mb;
+                memory.max_curves = 1;
+            }
             control.resume = snapshot.cursor;
             control.describe = [&](const ecm_mersenne_ntt::Plan& plan) {
                 executed_plan = plan;
@@ -681,7 +697,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     plan.inverse_tile_threads, plan.inverse_tile_smem_bytes,
                     plan.outer_max, plan.outer_threads, unsigned(plan.warp_tail),
                     plan.window, opt.execution.ntt.profile, plan.source, control.resume, count,
-                    plan.weighted ? "weighted" : "linear", edwards ? "edwards" : "mont0",
+                    prpll ? "prpll-3161" : plan.weighted ? "weighted" : "linear", edwards ? "edwards" : "mont0",
                     ecm_mersenne_ntt::ntt_dataflow_suffix(plan,opt.execution.ntt_diagnostics).c_str(),
                     double(p) / plan.digits, plan.bpw, plan.coefficient_bound, plan.field_modulus,
                     ecm_mersenne_ntt::ntt_pipeline(plan).c_str());
@@ -695,7 +711,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             Clock::time_point loop_started;
             control.iterations_started = [&](size_t headroom) {
                 loop_started = Clock::now();
-                if (opt.curve_prefetch && !opt.curve_prefetch->next.empty())
+                if (!prpll && opt.curve_prefetch && !opt.curve_prefetch->next.empty())
                     start_curve_prefetch(*opt.curve_prefetch, N, unsigned(p), carrier, words,
                                          opt.execution.ntt, opt.execution.device_index, headroom);
             };
@@ -734,11 +750,11 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             phase = FailureSource::Device;
             const auto plan_started = Clock::now();
             auto* plan_cache = opt.ntt_plan_cache;
-            const bool reuse = plan_cache && !has_checkpoint && plan_cache->p == p &&
+            const bool reuse = !prpll && plan_cache && !has_checkpoint && plan_cache->p == p &&
                 plan_cache->batch >= batch && plan_cache->window == naf_window &&
                 ecm_mersenne_ntt::reuse_tuned_plan(request,unsigned(p),batch,naf_window,plan_cache->options,memory);
             if (plan_cache) plan_cache->reused = reuse;
-            const auto selected = reuse ? plan_cache->options :
+            const auto selected = prpll ? opt.execution.ntt : reuse ? plan_cache->options :
                 ecm_mersenne_ntt::select_tuned_plan(request,unsigned(p),batch,opt.execution.ntt,
                     naf_window,opt.execution.ntt.observe_batch && !has_checkpoint,memory,
                     plan_cache && !has_checkpoint ? plan_cache->preferred_batch : 0,
@@ -758,7 +774,9 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 };
             const double host_init_ms = milliseconds_since(naf_started) + restore_encoding_ms;
             const auto cuda_started = Clock::now();
-            auto run = naf_window ? ecm_mersenne_ntt::edwards_naf(opt.execution.device_index, unsigned(p),
+            auto run = prpll ? ecm_mersenne_ntt::edwards_prpll_naf(opt.execution.device_index, unsigned(p),
+                 initial, naf, selected, control)
+                : naf_window ? ecm_mersenne_ntt::edwards_naf(opt.execution.device_index, unsigned(p),
                  batch, initial, naf, selected, control)
                 : ecm_mersenne_ntt::ladder(opt.execution.device_index, unsigned(p),
                     batch, initial, packed, count, selected, control);
@@ -790,7 +808,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     encoding_ms, curve_setup_ms, all_host_points_ms, run.dictionary_device_wall_ms,
                     init_ms - encoding_ms - curve_setup_ms - all_host_points_ms - run.dictionary_device_wall_ms,
                     entries, size_t(host_dictionary_curves) +
-                        (run.dictionary_fallback_host_bytes ? batch : 0), size_t(batch));
+                        (run.dictionary_fallback_host_bytes ? batch : 0), size_t(prpll ? 0 : batch));
             }
             ecm_ts_fprintf(stdout, "stage1_ntt_timing: %s=%u device_ms=%.3f wall_ms=%.3f "
                 "setup_ms=%.3f readback_ms=%.3f stopped=%u\n",
@@ -882,7 +900,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             ecm_ts_fprintf(stdout,"stage1_ntt_finish: normalize_ms=%.3f classify_ms=%.3f checkpoint_ms=%.3f overlap=%u\n",
                            normalize_ms,classify_ms,checkpoint_ms,
                            unsigned(overlap));
-            if (plan_cache && naf_window == requested_window && valid == curves && fallback.empty() &&
+            if (!prpll && plan_cache && naf_window == requested_window && valid == curves && fallback.empty() &&
                 std::none_of(run.dictionary_status.begin(),run.dictionary_status.end(),
                              [](unsigned status) { return status != 0; })) {
                 plan_cache->p = unsigned(p);
@@ -893,7 +911,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 plan_cache->options.length = executed_plan.length;
                 plan_cache->options.bpw = executed_plan.bpw;
             }
-            if (opt.execution.ntt.observe_batch && naf_window == requested_window && !control.resume &&
+            if (!prpll && opt.execution.ntt.observe_batch && naf_window == requested_window && !control.resume &&
                 fallback.empty() && valid == curves &&
                 std::none_of(run.dictionary_status.begin(), run.dictionary_status.end(),
                              [](unsigned status) { return status != 0; }))
@@ -908,6 +926,33 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             replay_ntt.length = 0;
         }
         for (unsigned lane : fallback) {
+            if (prpll) {
+                ecm_ts_fprintf(stdout, "stage1_ntt_edwards_naf: host replay after degenerate dictionary sigma=%llu\n",
+                               static_cast<unsigned long long>(sigmas[lane]));
+                ecm_edwards::Integer x, z, inverse;
+                const auto rc = edwards_stage1_curve_progress(factors[lane], x.v, z.v, N, sigmas[lane], scalar.v,
+                    64, nullptr, [](void*, const edwards_checkpoint_t*) -> int {
+                        return !ecm_stage1_stop_requested();
+                    }, nullptr);
+                if (rc == 2) {
+                    result.stop();
+                    return result;
+                }
+                if (rc < 0) throw std::runtime_error("Edwards PRPLL host replay failed");
+                if (rc == edwards_curve_degenerate) {
+                    result.set_curve(lane, CurveKind::Degenerate, nullptr, sigmas[lane]);
+                } else if (rc == 1) {
+                    result.set_curve(lane, CurveKind::Factor, factors[lane], sigmas[lane]);
+                    if (mpz_divisible_p(z.v, factors[lane]))
+                        result.curves[lane].save_factor_endpoint(N, x.v, z.v);
+                    legacy = ECM_FACTOR_FOUND_STEP1;
+                } else if (mpz_invert(inverse.v, z.v, N)) {
+                    mpz_mul(x.v, x.v, inverse.v);
+                    mpz_mod(x.v, x.v, N);
+                    result.set_curve(lane, CurveKind::Stage2Point, x.v, sigmas[lane]);
+                } else edwards_identity(lane);
+                continue;
+            }
             ecm_ts_fprintf(stdout, "stage1_ntt_edwards_naf: x-only replay sigma=%llu\n",
                            static_cast<unsigned long long>(sigmas[lane]));
             const auto* begin = lanes_initial.data() + size_t(6) * lane * words;

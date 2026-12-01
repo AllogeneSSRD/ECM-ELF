@@ -8,8 +8,8 @@ from stage2_tune_matrix import matrix_row_key
 
 def format_rows(source: str) -> tuple[str, int]:
     document = tomllib.loads(source)
-    if document.get('profile',{}).get('format') not in range(8, 19):
-        raise ValueError('The formatter requires profile format 8–18')
+    if document.get('profile',{}).get('format') not in range(8, 22):
+        raise ValueError('The formatter requires profile format 8–21')
     changed = 0
     section = re.compile(r"(?m)^\[ntt(?:\.(\d+))?\][^\r\n]*\r?\n(?:(?!^\[).)*", re.S | re.M)
 
@@ -20,10 +20,11 @@ def format_rows(source: str) -> tuple[str, int]:
         rows = re.search(r"(?m)^matrix\s*=\s*\[\s*\r?\n(.*?)^\][ \t]*", block, re.S)
         if rows is None:
             raise ValueError("Expected generated one-row-per-line NTT table")
-        header,*lines = rows[1].splitlines(keepends=True)
+        lines = rows[1].splitlines(keepends=True)
+        positions = [i for i,line in enumerate(lines) if line.lstrip().startswith('[')][1:]
         columns,*values=table["matrix"]
-        if len(lines) != len(values):
-            raise ValueError("Cannot reorder a table with multiline/commented rows")
+        if len(positions) != len(values):
+            raise ValueError("Cannot reorder a table with multiline rows")
         records = [dict(zip(columns, row)) for row in values]
         for record in records:
             record.setdefault('condition',int(match[1] or 0))
@@ -31,7 +32,10 @@ def format_rows(source: str) -> tuple[str, int]:
         order = sorted(range(len(records)), key=lambda i: matrix_row_key(records[i],'ntt'))
         if order != list(range(len(records))):
             changed += 1
-        return block[:rows.start(1)] + header + "".join(lines[i] for i in order) + block[rows.end(1):]
+        ordered = [lines[positions[i]] for i in order]
+        for i, line in zip(positions, ordered, strict=True):
+            lines[i] = line
+        return block[:rows.start(1)] + "".join(lines) + block[rows.end(1):]
 
     result = section.sub(rewrite, source)
     return result, changed

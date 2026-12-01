@@ -1,6 +1,7 @@
 #pragma once
 #include "pm1.h"
 #include "pm1_probe.h"
+#include <filesystem>
 
 namespace ecm_mersenne_ntt {
 inline constexpr unsigned pm1_prpll_3161 = 71, pm1_prpll_323161 = 74;
@@ -13,6 +14,8 @@ struct PrpllCandidate {
     std::string uses, tune_base, tune_option;
 };
 
+std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions&,
+                                         PrpllCandidate&);
 std::vector<PrpllCandidate> pm1_prpll_candidates(int device, const ecm_stage1::NttTuneGrid&,
                                                 const ecm_stage1::Stage1NttOptions&);
 Run pm1_prpll_probe(int device, unsigned p, const ecm_stage1::Stage1NttOptions&, Plan&, const Pm1Probe&);

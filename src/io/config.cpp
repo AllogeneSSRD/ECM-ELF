@@ -11,6 +11,7 @@ std::optional<ecm_stage1::NttConvolution> parse_ntt_convolution(std::string_view
     if (name == "auto") return NttConvolution::Automatic;
     if (name == "linear") return NttConvolution::Linear;
     if (name == "weighted") return NttConvolution::Weighted;
+    if (name == "prpll-3161" || name == "71") return NttConvolution::Prpll3161;
     return {};
 }
 

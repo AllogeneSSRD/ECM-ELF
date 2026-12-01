@@ -9,6 +9,7 @@ import subprocess
 import time
 import tomllib
 
+from stage2_tune_tables import ntt_matrix_lengths
 from test_stage1_ntt_production import edwards_stage1, edwards_checksum
 from test_stage1_ntt_task_batches import pausable_process, checkpoint_cursor, read_log
 from stage1_checkpoint_decode import batch, ntt_inflight
@@ -119,7 +120,7 @@ def main():
         assert "backend=ntt" in log and "target_bits=15899" in log and "carrier_exponent=15919" in log
         points, handoffs = inspect(work, n, model)
         assert points == reference[model]
-        columns, *values = tomllib.loads((work / "tune.toml").read_text(encoding="utf-8"))["ntt"]["matrix"]
+        columns, *values = ntt_matrix_lengths(tomllib.loads((work / "tune.toml").read_text(encoding="utf-8"))["ntt"]["matrix"])
         measurements = [dict(zip(columns, row, strict=True)) for row in values]
         assert any((row.get("benchmark_kind") == "stage1_runtime" or row.get("runtime_observations"))
                    and row.get("reference_bits") == 15919 for row in measurements), measurements

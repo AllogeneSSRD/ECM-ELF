@@ -8,6 +8,8 @@ from pathlib import Path
 from statistics import median
 import tomllib
 
+from stage2_tune_matrix import ntt_matrix_lengths
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -35,7 +37,7 @@ def load_reports(pairs):
                 reports[curve, p] = group
                 tune = path / f"p{p}" / "tune" / "tune.toml"
                 if tune.is_file():
-                    columns, *rows = tomllib.loads(tune.read_text(encoding="utf-8"))["ntt"]["matrix"]
+                    columns, *rows = ntt_matrix_lengths(tomllib.loads(tune.read_text(encoding="utf-8"))["ntt"]["matrix"])
                     measured = [dict(zip(columns, row)) for row in rows]
                     if p in plans and plans[p] != measured:
                         raise ValueError(f"conflicting tune measurements for M{p}")

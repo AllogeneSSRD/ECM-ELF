@@ -13,6 +13,7 @@ import sys
 import time
 import tomllib
 
+from stage2_tune_tables import ntt_matrix_lengths
 from stage1_checkpoint_decode import ntt_inflight
 from test_edwards_gpu_pipeline import checksum as edwards_checksum, stage1 as edwards_stage1
 
@@ -372,7 +373,7 @@ def main():
             [plan] = ntt_executions(log)
             assert plan == ntt_executions((work / "screen.log").read_text(encoding="utf-8"))[0]
             assert "stage1_ntt_runtime_tune: p=65521 batch=1-1" in log
-            columns, *values = tomllib.loads((work / "tune.toml").read_text(encoding="utf-8"))["ntt"]["matrix"]
+            columns, *values = ntt_matrix_lengths(tomllib.loads((work / "tune.toml").read_text(encoding="utf-8"))["ntt"]["matrix"])
             rows = [dict(zip(columns,row)) for row in values]
             fine = [r for r in rows if r["sample_phase"] == 2 and r["naf_window"] == 6 and r["batch"] == 1]
             if mode == "default":

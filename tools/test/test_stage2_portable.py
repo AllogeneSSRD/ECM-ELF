@@ -11,6 +11,7 @@ from stage2_tune_tables import summaries
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'tools/bench'))
+from format_stage2_tune import format_rows
 from stage2_d_catalog import candidates
 
 
@@ -40,6 +41,36 @@ def main():
         return subprocess.check_output([str(exe), *map(str, args)], text=True)
     assert run('--short-batch') == 'true'
     assert run('--local-search') == 'true'
+    length_profile = out / 'ntt_lengths.toml'
+    length_profile.write_text('''[profile]
+format = 13
+unit = "full_stage2"
+[condition.0]
+uuid_hex = "fixture"
+[ntt.0]
+matrix = [
+    ["length", "batch", "mean_seconds", "stddev_seconds", "repeats", "verified", "measurement_ids"],
+    [2048, 1, 0.01, 0, 1, 1, "4:test"],
+    [1024, 1, 0.01, 0, 1, 1, "4:test"],
+]
+''', encoding='utf-8')
+    compact = run('--roundtrip', length_profile)
+    profile = tomllib.loads(compact)
+    columns, *rows = profile['ntt']['matrix']
+    length_column = columns.index('length')
+    assert profile['profile']['format'] == 21
+    assert [row[length_column] for row in rows] == ['1K', '2K']
+    assert [row['length'] for row in summaries(profile, 'ntt')] == [1024, 2048]
+    length_profile.write_text(compact.replace('"1K"', '"1k"'), encoding='utf-8')
+    assert run('--roundtrip', length_profile) == compact
+    note = '    # User note\n'
+    reversed_rows = re.sub(r'(?m)^( *\[ *"1K".*\n)( *\[ *"2K".*\n)', r'\2' + note + r'\1', compact)
+    formatted, changed = format_rows(reversed_rows)
+    assert changed == 1 and note in formatted and tomllib.loads(formatted) == profile
+    for invalid in ('0K', '1.5K', '18014398509481984K'):
+        length_profile.write_text(compact.replace('"1K"', json.dumps(invalid)), encoding='utf-8')
+        assert subprocess.run([str(exe), '--roundtrip', str(length_profile)], capture_output=True).returncode
+
     expected_ds = [d for d, _ in candidates()]
     preset = [(3,4096,3,10,2),(4,3072,3,10,2),(5,2048,4,10,2),
               (5,2048,4,10,2),(5,2048,6,5,3),(8,1536,6,5,3),

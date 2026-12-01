@@ -32,7 +32,7 @@ bool valid_plan_id(std::string_view id) {
 
 std::filesystem::path plan_path(int device,unsigned p,const ecm_stage1::Stage1NttOptions& options) {
     const auto root = plan_root();
-    if (root.empty()) throw std::invalid_argument("set ECM_PRPLL_PLAN_DIR for P-1 NTT types 71 and 74");
+    if (root.empty()) throw std::invalid_argument("set ECM_PRPLL_PLAN_DIR for PRPLL NTT types 71 and 74");
     const auto directory = root/std::to_string(device)/std::to_string(options.type_pm1)/std::to_string(p);
     if (options.prpll_plan.empty() || options.prpll_plan=="default") return directory;
     if (!valid_plan_id(options.prpll_plan)) throw std::invalid_argument("invalid PRPLL plan identifier");
@@ -42,17 +42,17 @@ std::filesystem::path plan_path(int device,unsigned p,const ecm_stage1::Stage1Nt
 PrpllCandidate describe(const std::filesystem::path& directory,unsigned p,
                         const ecm_stage1::Stage1NttOptions& options) {
     std::ifstream input(directory/"plan.txt");
-    if (!input) throw std::runtime_error("missing P-1 PRPLL plan: "+directory.u8string());
+    if (!input) throw std::runtime_error("missing PRPLL plan: "+directory.u8string());
     const auto plan = ecm_prpll::readHeader(input);
     const auto& g = plan.geometry;
     if (!plan.production || plan.type!=options.type_pm1 || g.p!=p || (options.length && options.length!=g.n))
-        throw std::runtime_error("P-1 PRPLL plan does not match the configured type, exponent or length");
+        throw std::runtime_error("PRPLL plan does not match the configured type, exponent or length");
     if (p>ecm_stage1::pm1_ntt_max_exponent || !plan.fits(true) ||
         (options.bpw && g.maxWordBits()>options.bpw))
-        throw std::runtime_error("P-1 PRPLL plan exceeds the centered CRT bound or configured bit-width limit; "
+        throw std::runtime_error("PRPLL plan exceeds the centered CRT bound or configured bit-width limit; "
                                  "wide FFT323161 requires a guarded V3 plan");
     if (!ecm_stage1::pm1_prpll_supported_length(g.n))
-        throw std::runtime_error("P-1 PRPLL plan length is unsupported; use 128K, 256K, 384K, 512K, 768K, 896K or 1024K");
+        throw std::runtime_error("PRPLL plan length is unsupported; use 128K, 256K, 384K, 512K, 768K, 896K or 1024K");
     const auto limit = plan.guardedMaxExp ? plan.guardedMaxExp :
         uint64_t(g.n)*((90-(g.coefficientBoundBits()-2*g.maxWordBits()))/2);
     size_t buffer_bytes = 5ull*g.n*sizeof(int64_t);
@@ -197,6 +197,17 @@ public:
 
 unsigned pm1_prpll_length(int device,unsigned p,const ecm_stage1::Stage1NttOptions& options) {
     return describe(plan_path(device,p,options),p,options).length;
+}
+
+std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
+                                         PrpllCandidate& candidate) {
+    auto selection = options;
+    selection.type_pm1 = pm1_prpll_3161;
+    const auto path = plan_path(device, p, selection);
+    candidate = describe(path, p, selection);
+    // The Edwards replay owns its own working registers.
+    candidate.buffer_bytes -= 5ull * candidate.length * sizeof(int64_t);
+    return path;
 }
 
 std::vector<PrpllCandidate> pm1_prpll_candidates(int device,const ecm_stage1::NttTuneGrid& grid,

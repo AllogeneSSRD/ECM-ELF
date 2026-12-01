@@ -1,0 +1,162 @@
+"""Verify production Edwards FFT3161, interoperable checkpoints and a wide GMP reference."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+
+from test_stage1_ntt_production import edwards_checksum, ntt_executions, saved_points
+from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process, read_log
+
+
+SIGMA = 26
+
+
+def configure(case, device, convolution, graph=-1, window=6, cpu=False):
+    case.mkdir()
+    config = case / "ecm.toml"
+    target = 'target="cpu"\ncpu_implementation="scalar"\n' if cpu else 'target="gpu"\ngpu_algorithm="ntt"\n'
+    config.write_text(
+        'config_version=4\n[shared]\nlog_file=""\ntune_file=""\n'
+        'worktodo_file="worktodo.txt"\nfinished_file="finished.txt"\n'
+        '[stage1]\nparam="e"\nhandoff_mode="off"\n'
+        'exponent_cache_dir="off"\ncheckpoint_interval_seconds=1\n'
+        f'stage1_save_dir="{case.as_posix()}"\n'
+        f'{target}'
+        f'stage1_gpu_device={device}\nntt_convolution="{convolution}"\n'
+        f'ntt_window_bits={graph}\nedwards_naf_window_bits={window}\nsigma={SIGMA}\n',
+        encoding="utf-8",
+    )
+    return config
+
+
+def run(command, case, name="run", expression=None):
+    output = case / f"{name}.log"
+    with output.open("w", encoding="utf-8") as log:
+        result = subprocess.run(command, cwd=case, input=expression, text=True, encoding="utf-8",
+                                stdout=log, stderr=subprocess.STDOUT, timeout=300)
+    text = read_log(output)
+    assert result.returncode == 0, text[-4000:]
+    return text
+
+
+def direct(exe, case, device, p, b1, backend, graph=-1, window=6, cpu=False):
+    config = configure(case, device, backend, graph, window, cpu)
+    command = [exe, "--config", config, "-gpucurves", "1", "-save", "out.save", str(b1), str(b1)]
+    log = run(command, case, expression=f"2^{p}-1\n")
+    if backend == "prpll-3161":
+        record, = ntt_executions(log)
+        assert record["ntt_type"] == "71" and record["chain"] == "naf" and record["ntt_batch"] == "1"
+        assert int(record["ntt_graph_bits"]) == (graph != 0)
+    return saved_points(case / "out.save", p, b1, edwards=True)
+
+
+def pause(exe, case, device, p, b1, backend):
+    config = configure(case, device, backend)
+    save = case / f"e_m{p}_{b1}.save"
+    todo = case / "worktodo.txt"
+    todo.write_text(f'ECMSTAGE1=1,2,{p},-1,"{save.as_posix()}",{b1},0,1\n', encoding="utf-8")
+    checkpoint = case / f".e_s1_m{p}_{b1}.ckpt"
+    output = case / "paused.log"
+    command = [exe, "--config", config]
+    with pausable_process(command, case, None, output) as (worker, stop):
+        until = time.monotonic() + 90
+        while not checkpoint_cursor(checkpoint):
+            assert worker.poll() is None and time.monotonic() < until, read_log(output)[-4000:]
+            time.sleep(.01)
+        stop()
+        assert worker.wait(timeout=30) != 0
+    cursor = checkpoint_cursor(checkpoint)
+    assert cursor > 0 and (not save.exists() or not save.stat().st_size)
+    return config, cursor
+
+
+def resume(exe, source, case, p, b1, config, cursor, old, backend):
+    shutil.copytree(source, case)
+    copy = case / config.name
+    copy.write_text(copy.read_text().replace(f'ntt_convolution="{old}"', f'ntt_convolution="{backend}"')
+                    .replace(source.as_posix(), case.as_posix()))
+    todo = case / "worktodo.txt"
+    todo.write_text(todo.read_text().replace(source.as_posix(), case.as_posix()))
+    log = run([exe, "--config", copy], case, name="resume")
+    record, = ntt_executions(log)
+    assert int(record["ntt_resume"]) == cursor, record
+    assert record["ntt_type"] == ("71" if backend == "prpll-3161" else "weighted")
+    assert not todo.read_text().strip()
+    return saved_points(case / f"e_m{p}_{b1}.save", p, b1, edwards=True)
+
+
+def cofactor(exe, case, device, backend):
+    config = configure(case, device, backend)
+    p, known, b1 = 1310723, 2621447, 64
+    modulus = ((1 << p) - 1) // known
+    (case / "worktodo.txt").write_text(f'ECM2=1,2,{p},-1,{b1},{b1},2,{SIGMA},"{known}"\n')
+    log = run([exe, "--config", config], case)
+    assert f"carrier_exponent={p}" in log
+    if backend == "prpll-3161":
+        assert [row["ntt_batch"] for row in ntt_executions(log)] == ["1", "1"]
+    points = {}
+    for line in next(case.glob("*.save")).read_text().splitlines():
+        row = dict(field.strip().split("=", 1) for field in line.split(";") if "=" in field)
+        assert row["STATUS"] == "POINT" and int(row["N"], 0) == modulus
+        x, sigma = int(row["X"], 0), int(row["SIGMA"])
+        assert int(row["CHECKSUM"]) == edwards_checksum(modulus, x, sigma, b1, row["STATUS"])
+        points[sigma] = x
+    assert list(points) == [SIGMA, SIGMA + 1]
+    return points
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--plans", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--device", type=int, default=1)
+    parser.add_argument("--exp", type=int, default=1310723)
+    parser.add_argument("--wide-exp", type=int)
+    parser.add_argument("--resume-b1", type=int, default=8192)
+    args = parser.parse_args()
+    os.environ["ECM_PRPLL_PLAN_DIR"] = str(args.plans.resolve(strict=True))
+    exe = args.exe.resolve(strict=True)
+    args.output.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="edwards-prpll-", dir=args.output)).resolve()
+    print(root, flush=True)
+    device, p = args.device, args.exp
+    backends = ("weighted", "prpll-3161")
+    if args.wide_exp:
+        p, b1 = args.wide_exp, 7
+        reference = direct(exe, root / "gmp", device, p, b1, "auto", cpu=True, window=3)
+        tested = direct(exe, root / "prpll", device, p, b1, backends[1], window=2)
+        assert reference and tested == reference
+        assert (root / "gmp/out.save").read_bytes() == (root / "prpll/out.save").read_bytes()
+        print(f"M{p}: type 71 matches CPU GMP Edwards and the canonical save", flush=True)
+        return
+
+    b1 = 256
+    reference = direct(exe, root / "gold", device, p, b1, backends[0])
+    assert reference
+    for graph in (-1, 0):
+        assert direct(exe, root / f"prpll-{graph}", device, p, b1, backends[1], graph) == reference
+    print(f"M{p}: direct and Graph FFT3161 saves match Goldilocks", flush=True)
+    b1 = args.resume_b1
+    reference = direct(exe, root / "resume-reference", device, p, b1, backends[0])
+    expected_factors = re.findall(r"factor\[\d+\]=(\d+)", read_log(root / "resume-reference/run.log"))
+    for old, backend in (backends, backends[::-1]):
+        source = root / f"pause-{old}"
+        config, cursor = pause(exe, source, device, p, b1, old)
+        resumed = root / f"resume-{old}"
+        assert resume(exe, source, resumed, p, b1, config, cursor, old, backend) == reference
+        assert re.findall(r"factor\[\d+\]=(\d+)", read_log(resumed / "resume.log")) == expected_factors
+        print(f"M{p}: {old} to {backend} resumed at column {cursor}, canonical save agrees", flush=True)
+
+    if p == 1310723:
+        assert cofactor(exe, root / "cofactor-prpll", device, backends[1]) == cofactor(
+            exe, root / "cofactor-gold", device, backends[0])
+        print(f"M{p}: two inherited cofactor curves match Goldilocks", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -6,6 +6,7 @@ import re
 import subprocess
 import tomllib
 
+from stage2_tune_tables import ntt_matrix_lengths
 from test_stage1_ntt_production import saved_points
 
 
@@ -73,8 +74,10 @@ matrix = [
     mirrored = mirror.read_text(encoding="utf-8")
     assert legend in mirrored and len(best_lines) == 3 and all(line in mirrored for line in best_lines)
     profile = tomllib.loads(database.read_text(encoding="utf-8"))
-    assert profile["profile"]["format"] == 18 and set(profile["ntt"]) == {"matrix"}
-    columns, *values = profile["ntt"]["matrix"]
+    assert profile["profile"]["format"] == 21 and set(profile["ntt"]) == {"matrix"}
+    matrix = profile["ntt"]["matrix"]
+    assert any(row[matrix[0].index("length")] == "1K" for row in matrix[1:])
+    columns, *values = ntt_matrix_lengths(matrix)
     assert columns[:5] == ["max_exp", "length", "iter_per_s", "batch", "ntt_type"]
     assert not {"p", "exponent", "measurement_ids", "mean_seconds", "log2_length"} & set(columns)
     rows = [dict(zip(columns, row)) for row in values]
@@ -110,7 +113,11 @@ matrix = [
     added = run("add_mixed_to_binary", one_curve, expression=wide)
     assert "source=tune" in added and "stage1_ntt_runtime_tune:" not in added
     run("seed_mixed", one_curve, cfg=fixture + 'ntt_convolution = "weighted"\nntt_length = 2560\n', expression=wide)
-    columns, *values = tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"]
+    profile = tomllib.loads(database.read_text(encoding="utf-8"))
+    matrix = profile["ntt"]["matrix"]
+    stored_lengths = [row[matrix[0].index("length")] for row in matrix[1:]]
+    assert profile["profile"]["format"] == 21 and "4K" in stored_lengths and 2560 in stored_lengths
+    columns, *values = ntt_matrix_lengths(matrix)
     rows = [dict(zip(columns, row)) for row in values]
     assert any(row["ntt_type"] == "stage2_convolution" for row in rows)
     mixed = next(row for row in rows if row["length"] == 2560 and row["batch"] == 1)
@@ -130,7 +137,7 @@ matrix = [
     log = run("full_mixed", ["--tune", f"ntt,exp={p},time=0.25"])
     lengths = [int(n) for n in re.findall(r"^(?:\[[^\n]*\] )?Best +(\d+) +\d+ +[01]:", log, re.M)]
     assert lengths == [4096, 2048, 2560, 3072], lengths
-    columns, *values = tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"]
+    columns, *values = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
     mixed_rows = [dict(zip(columns,row)) for row in values if row[columns.index("length")] == 2560]
     assert {"0", "1", "2"} <= set(re.findall(r" 2560 \d+ 1:\S+:([0-3]) \d+c ", log))
     published = [row for row in mixed_rows if row.get("batch_search")]
@@ -143,7 +150,7 @@ matrix = [
         spec = f"ntt,length={n},naf=6,batch=1,time=0.1,repeat=1:1"
         log = run(f"tune{n}", ["-tune", spec], cfg=cubic)
         assert re.search(rf"Best +{n} +{cap} +1:", log)
-    columns, *values = tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"]
+    columns, *values = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
     rows = [dict(zip(columns, row)) for row in values]
     plane_layers = {768: 8, 1536: 9, 3072: 10, 6144: 11}
     cubic_rows = [row for row in rows if row["length"] in plane_layers]

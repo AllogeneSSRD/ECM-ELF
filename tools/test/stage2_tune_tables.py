@@ -1,11 +1,18 @@
 """Read portable tune matrices for assertions and analysis."""
+from pathlib import Path
+import sys
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "bench"))
+from stage2_tune_matrix import ntt_matrix_lengths
+
+
 def summaries(document, kind='sample'):
-    if document.get('profile',{}).get('format') not in range(8,19):
-        raise ValueError('This reader requires portable profile format 8–18')
+    if document.get('profile',{}).get('format') not in range(8,22):
+        raise ValueError('This reader requires portable profile format 8–21')
     result=[]
     tables=document.get({'sample':'width','ntt':'ntt','parallel':'stage2_parallel'}[kind],{})
     for key, table in ([(None,tables)] if 'matrix' in tables else tables.items()):
-        columns,*rows=table['matrix']
+        columns,*rows=ntt_matrix_lengths(table['matrix']) if kind=='ntt' else table['matrix']
         assert len(columns)==len(set(columns))
         for values in rows:
             row={k:v for k,v in zip(columns,values) if v!=''}

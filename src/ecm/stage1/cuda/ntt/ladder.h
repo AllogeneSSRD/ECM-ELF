@@ -134,6 +134,8 @@ std::vector<uint32_t> auxiliary_points(int device, unsigned p, const std::vector
                                        size_t* owned_bytes = nullptr);
 Run edwards_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial,
                 const EdwardsNaf&, const ecm_stage1::Stage1NttOptions&, const Control&, unsigned samples = 1);
+Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initial,
+                      const EdwardsNaf&, const ecm_stage1::Stage1NttOptions&, const Control&);
 
 // Standalone probe retains its byte-per-bit input and environment overrides.
 Run ladder(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial,

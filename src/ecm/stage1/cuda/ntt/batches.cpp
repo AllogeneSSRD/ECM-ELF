@@ -231,7 +231,8 @@ ecm_stage1::ComputationResult run_ntt_batches(
     CurvePrefetch prefetch;
     BatchPlanCache plan_cache;
     plan_cache.preferred_batch = state.preferred;
-    bool batch_selected = state.preferred && state.preferred <= request.options.execution.ntt.max_batch;
+    const auto& ntt = request.options.execution.ntt;
+    bool batch_selected = state.preferred && state.preferred <= (ntt.prpll3161() ? 1 : ntt.max_batch);
     while (offset < request.curves || state.curves) {
         if (ecm_stage1_stop_requested()) {
             failure.stop();

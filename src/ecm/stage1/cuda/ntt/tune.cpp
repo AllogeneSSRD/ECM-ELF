@@ -2413,6 +2413,8 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
     try {
         if (!(b1 >= 2 && b1 <= 5000000000.0)) throw std::invalid_argument("invalid tune B1");
         if (grid.pm1) return tune_pm1(task,uint64_t(b1),grid,exhaustive,seconds);
+        if (task.execution.ntt.prpll3161())
+            throw std::invalid_argument("Edwards PRPLL currently uses its exported FFT3161 plan; Stage1 tune supports Goldilocks");
         if (grid.exp.last > stage1_ntt_max_exponent || (grid.exp.first && grid.exp.first < stage1_ntt_min_exponent))
             throw std::invalid_argument("tune exponent outside supported range");
         const bool edwards = task.execution.selection.curve == CurveModel::Edwards;
@@ -2610,6 +2612,7 @@ unsigned production_window(const ecm_stage1::Stage1Request& request, unsigned p,
     using ecm_stage2::tune::uint;
     const auto& exec = request.options.execution;
     const unsigned configured = naf_window(request);
+    if (exec.ntt.prpll3161()) return configured ? configured : 6;
     if (exec.ntt.tune_file.empty() || request.b1 < 2) return configured;
     const bool edwards = exec.selection.curve == CurveModel::Edwards;
     const auto device = device_info(exec.device_index, exec.ntt.memory_mib);
@@ -2685,6 +2688,7 @@ unsigned production_window(const ecm_stage1::Stage1Request& request, unsigned p,
 
 bool production_batch_fits(const ecm_stage1::Stage1Request& request, unsigned p, unsigned window) {
     const auto& exec = request.options.execution;
+    if (exec.ntt.prpll3161()) return request.curves == 1;
     const auto shapes = tune_shapes(p, exec.ntt, window != 0);
     const auto device = device_info(exec.device_index, exec.ntt.memory_mib);
     const auto capacities = production_capacity(request, device, p, window, shapes, false);
@@ -2697,6 +2701,7 @@ unsigned select_production_batch(const ecm_stage1::Stage1Request& request, unsig
     const double started = now_s();
     if (!remaining) return 0;
     const auto& exec = request.options.execution;
+    if (exec.ntt.prpll3161()) return 1;
     const auto device = device_info(exec.device_index, exec.ntt.memory_mib);
     const auto p = ecm_stage1::ntt_arithmetic_bits(request.modulus, request.options);
     const auto window = naf_window(request);

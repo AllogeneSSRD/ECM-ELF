@@ -28,7 +28,9 @@ inline constexpr const char *parallel_columns[]={
 };
 inline constexpr unsigned pm1_format=19;
 inline constexpr unsigned pm1_backend_format=20;
-inline bool supported_format(Word value){return value>=8 && value<=pm1_backend_format;}
+inline constexpr unsigned length_unit_format=21;
+inline constexpr Word length_k=1024;
+inline bool supported_format(Word value){return value>=8 && value<=length_unit_format;}
 inline constexpr const char *matrix_column_order[]={
 #define ECM_STAGE2_TUNE_COLUMN(name) #name,
 #define ECM_STAGE2_TUNE_NTT_COLUMN(name)
@@ -134,6 +136,20 @@ inline std::string text(const Fields &f,const char *key) {
 }
 inline Word optional_uint(const Fields &f,const char *key,Word fallback=0){return f.count(key)?uint(f,key):fallback;}
 inline double optional_real(const Fields &f,const char *key,double fallback=0){return f.count(key)?real(f,key):fallback;}
+inline void normalize_length(Fields& row) {
+    const auto cell=row.find("length");
+    if (cell==row.end() || cell->second.empty() || cell->second.front()!='"') return;
+    const auto length=text(row,"length");
+    if (length.size()<2 || (length.back()!='K' && length.back()!='k'))
+        throw std::runtime_error("invalid tune length unit");
+    Word units{};
+    const auto last=length.data()+length.size()-1;
+    const auto [end,error]=std::from_chars(length.data(),last,units);
+    if (error!=std::errc{} || end!=last || !units || units>UINT64_MAX/length_k)
+        throw std::runtime_error("invalid tune length in K");
+    cell->second=std::to_string(units*length_k);
+}
+inline bool length_has_k(Word length) {return length>=length_k && length%length_k==0;}
 template<size_t N> inline bool matrix_row_less(const Fields &a,const Fields &b,const MatrixSortKey (&keys)[N],
                                               std::string_view omitted={}) {
     for(const auto &key:keys) {
@@ -1133,6 +1149,7 @@ struct Profile {
                 Fields record=common;
                 for(size_t i=0;i<columns.size();++i)if(values[i]!="\"\"" && !record.emplace(columns[i],values[i]).second)
                     throw std::runtime_error("tune column duplicates a common field");
+                if(pm1_table || ntt_table)normalize_length(record);
                 if(pm1_table)out.pm1_stage1.push_back(std::move(record));
                 else if(parallel_table)out.parallel.push_back(std::move(record));
                 else if(ntt_table) {
@@ -1256,9 +1273,13 @@ struct Profile {
         const bool pm1_backends=std::any_of(pm1_stage1.begin(),pm1_stage1.end(),[](const Fields& row) {
             return row.count("pm1_type")!=0;
         });
+        const auto has_scaled_length=[](const std::vector<Fields>& rows) {
+            return std::any_of(rows.begin(),rows.end(),[](const Fields& row) {return length_has_k(optional_uint(row,"length"));});
+        };
+        const bool scaled_length=has_scaled_length(stage1_ntt) || has_scaled_length(pm1_stage1) || has_scaled_length(ntt);
         std::ostringstream out;
         if (!include_comments || comments.empty()) out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n";
-        out<<"[profile]\nformat = "<<(pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
+        out<<"[profile]\nformat = "<<(scaled_length ? length_unit_format : pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
         for(const auto &c:conditions) {
             out<<"\n[condition."<<c.first<<"]\n";
@@ -1291,7 +1312,17 @@ struct Profile {
             });
             std::vector<std::vector<std::string>> matrix(1);
             for(const auto &c:columns)matrix[0].push_back(ecm_stage2::tune::portable::quoted(c));
-            for(const auto &s:rows){std::vector<std::string> row;for(const auto &c:columns){const auto at=s.find(c);row.push_back(at==s.end()?"\"\"":compact_literal(at->second));}matrix.push_back(std::move(row));}
+            for(const auto &s:rows) {
+                std::vector<std::string> row;
+                for(const auto &c:columns) {
+                    const auto at=s.find(c);
+                    if (at==s.end()) row.push_back("\"\"");
+                    else if (ntt && c=="length" && length_has_k(uint(s,"length")))
+                        row.push_back(quoted(std::to_string(uint(s,"length")/length_k)+"K"));
+                    else row.push_back(compact_literal(at->second));
+                }
+                matrix.push_back(std::move(row));
+            }
             out<<"\n["<<section<<"]\n";
             write_aligned_matrix(out,matrix);
         };

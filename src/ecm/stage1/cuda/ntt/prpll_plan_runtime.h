@@ -129,6 +129,7 @@ struct Launch {
     CUDA_KERNEL_NODE_PARAMS params{};
     std::vector<uint64_t> args;
     uint32_t bufferArgs{};
+    std::string symbol;
 };
 
 using Phase = std::vector<Launch>;
@@ -352,7 +353,7 @@ struct Plan {
             for (auto& launch : launches) {
                 auto& params = launch.params;
                 size_t module{}, arity{};
-                std::string symbol;
+                auto& symbol = launch.symbol;
                 if (!(manifest >> module >> symbol >> params.gridDimX >> params.gridDimY >>
                       params.blockDimX >> params.blockDimY >> arity) || arity > 32) {
                     throw std::runtime_error("invalid 3161 launch");

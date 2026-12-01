@@ -10,6 +10,7 @@ import statistics
 import subprocess
 import tomllib
 
+from stage2_tune_matrix import ntt_matrix_lengths
 from bench_stage1_ntt_production import EXPONENTS, GPU_FIELDS, records
 
 HISTORICAL_EXPONENTS = (503, 1009, 2003, 3001, 4001, 5003, 6011, 7001, 8011, 10267, 12511, 14401, 16319)
@@ -58,7 +59,7 @@ def tune(exe, work, config, p, exhaustive_batches):
         flags.append("--tune-exhaustive")
     run(exe, work, config, flags, timeout=3600)
     table = tomllib.loads((work / "tune.toml").read_text(encoding="utf-8"))
-    columns, *values = table["ntt"]["matrix"]
+    columns, *values = ntt_matrix_lengths(table["ntt"]["matrix"])
     rows = (dict(zip(columns, row)) for row in values)
     return max((row for row in rows if row["ntt_type"].startswith("stage1_")
                 and row.get("benchmark_kind") != "stage1_runtime"),

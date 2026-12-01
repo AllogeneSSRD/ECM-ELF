@@ -1,5 +1,6 @@
 #pragma once
 #include "ecm/stage1/ntt_length.h"
+#include "ecm/stage1/prpll_length.h"
 #include "ecm/stage1/task.h"
 
 namespace ecm_stage1 {
@@ -9,14 +10,17 @@ inline unsigned ntt_arithmetic_bits(mpz_srcptr target, const Stage1Options& opti
     if (!target || mpz_cmp_ui(target, 1) <= 0)
         return 0;
     const auto& identity = options.identity;
+    const bool prpll = options.execution.ntt.prpll3161();
+    const unsigned minimum = prpll ? prpll_short_carry_min_exponent : stage1_ntt_min_exponent;
+    const unsigned maximum = prpll ? pm1_ntt_max_exponent : stage1_ntt_max_exponent;
     const auto bits = mpz_sizeinbase(target, 2);
     if (identity.handoff_factors.empty())
-        return bits >= stage1_ntt_min_exponent && bits <= stage1_ntt_max_exponent &&
+        return bits >= minimum && bits <= maximum &&
                mpz_scan0(target, 0) == bits ? unsigned(bits) : 0;
     const unsigned p = identity.handoff_n;
     if (!options.execution.ntt.allow_known_factors || !identity.target_kbnc ||
         identity.handoff_k_str != "1" || identity.handoff_b != 2 || identity.handoff_c != -1 ||
-        p < stage1_ntt_min_exponent || p > stage1_ntt_max_exponent)
+        p < minimum || p > maximum)
         return 0;
     mpz_t carrier;
     mpz_init_set_ui(carrier, 0);

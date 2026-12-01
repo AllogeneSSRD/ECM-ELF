@@ -6,6 +6,8 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+from stage2_tune_tables import ntt_matrix_lengths
+
 
 def sample_shape(b1, window):
     scalar = 48 * math.lcm(*range(1, b1 + 1))
@@ -63,7 +65,7 @@ def main():
             return
         assert before is None and measured and reused == 0
         assert log.count("stage1_ntt_naf_sample:") == 3
-        fields, *values = tomllib.loads(db.read_text(encoding="utf-8"))["ntt"]["matrix"]
+        fields, *values = ntt_matrix_lengths(tomllib.loads(db.read_text(encoding="utf-8"))["ntt"]["matrix"])
         rows = [dict(zip(fields, row)) for row in values]
         assert len(rows) == measured
         shapes = {w: sample_shape(b1, w) for w in (6, 7, 8)}

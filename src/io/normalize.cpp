@@ -667,6 +667,11 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
     }
 #endif
     if (opt.execution.selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Ntt) {
+        const bool prpll = opt.execution.ntt.prpll3161();
+        if (prpll && opt.execution.selection.curve != ecm_stage1::CurveModel::Edwards) {
+            error = "Stage1 PRPLL type 71 requires Edwards";
+            return true;
+        }
         if (opt.execution.selection.curve == ecm_stage1::CurveModel::Edwards && opt.execution.naf_w &&
             (opt.execution.naf_w < 2 || opt.execution.naf_w > 12)) {
             error = "Edwards Stage1 NTT requires a NAF window from 2 to 12 or 0 for x-only";
@@ -675,8 +680,10 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
         if (modulus) {
             if (!ecm_stage1::ntt_arithmetic_bits(modulus, opt)) {
                 error = "Stage1 NTT requires a full 2^p-1 or an enabled known-factor Mersenne carrier with " +
-                        std::to_string(ecm_stage1::stage1_ntt_min_exponent) + " <= p <= " +
-                        std::to_string(ecm_stage1::stage1_ntt_max_exponent);
+                        std::to_string(prpll ? ecm_stage1::prpll_short_carry_min_exponent :
+                                              ecm_stage1::stage1_ntt_min_exponent) + " <= p <= " +
+                        std::to_string(prpll ? ecm_stage1::pm1_ntt_max_exponent :
+                                              ecm_stage1::stage1_ntt_max_exponent);
                 return true;
             }
         }

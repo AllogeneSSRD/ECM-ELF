@@ -322,12 +322,13 @@ target = "gpu"  # string: [cpu|gpu]
 # 存。
 
 # edwards_naf_window_bits = 0  # int: [0|2..12]; CPU: [0|3..12]
-# Requested Edwards NAF window. 0 starts at 12 for CPU and 6 for CUDA CGBN or OpenCL. With CUDA NTT,
-# 0 selects the fastest compatible measured NAF window (x-only fallback). Values 2–12 fix the 2XY
-# NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
-# Edwards NAF 请求窗口。0 在 CPU 从 12 开始，在 CUDA CGBN 和 OpenCL 从 6 开始。CUDA NTT 中 0 按兼容
-# 实测吞吐选择窗口，无记录可用时回退 x-only，2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存
-# 预算为新任务自动降窗。
+# Requested Edwards NAF window. 0 starts at 12 for CPU and 6 for CUDA CGBN, OpenCL and PRPLL
+# FFT3161. CUDA Goldilocks NTT uses 0 to select a measured NAF window or x-only. Values 2–12 fix the
+# 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory
+# budget.
+# Edwards NAF 请求窗口。0 在 CPU 从 12 开始，在 CUDA CGBN、OpenCL 和 PRPLL FFT3161 从 6 开始。CUDA
+# Goldilocks NTT 中 0 按兼容实测吞吐选择窗口，无记录可用时回退 x-only。2～12 固定 2XY NAF 窗口。CPU
+# 、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。
 
 # edwards_doubling = 1  # int: [0|1]
 # Doubling formula for new CUDA CGBN and OpenCL Edwards NAF batches. 0 selects HWCD, 1 selects 2XY
@@ -414,12 +415,12 @@ target = "gpu"  # string: [cpu|gpu]
 # 仅用于 CUDA Edwards thread 的线程块大小，可选 32、64、128 或 256。CLI --wg 可覆盖，--wg 0 选择 128
 # 。
 
-# ntt_convolution = "auto"  # string: [auto|linear|weighted]
-# Auto selects the measured backend or calibrates on a cache miss. Explicit modes select exact
-# linear convolution or weighted cyclic convolution (IBDWT). Both use Goldilocks and the same Stage1
-# task and checkpoint format.
-# auto 按测量选型，缺失时短调优；也可显式选择精确线性卷积或加权循环卷积（IBDWT）。两者都使用
-# Goldilocks，共用 Stage1 任务及检查点格式。
+# ntt_convolution = "auto"  # string: [auto|linear|weighted|prpll-3161]
+# Auto selects a measured Goldilocks plan or calibrates on a cache miss. Linear and weighted select
+# Goldilocks convolution. prpll-3161 (also 71) selects a pre-exported PRPLL FFT3161 plan for CUDA
+# Edwards NAF, one curve per batch.
+# auto 按 Goldilocks 实测选型，缺失时短调优。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也
+# 可写 71）为 CUDA Edwards NAF 使用预先导出的 PRPLL FFT3161 计划，每批一条曲线。
 
 # ntt_allow_known_factors = 1  # int: [0|1]
 # 1 allows Mersenne assignments with known factors to use NTT arithmetic modulo the full 2^p-1.
@@ -473,11 +474,12 @@ target = "gpu"  # string: [cpu|gpu]
 # explicit cap is also bounded by available VRAM.
 # Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%；显式预算也受空闲显存限制。
 
-# ntt_length = 0  # int: 0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL P-1)
-# Transform length. Zero derives safe lengths. Lengths above 524288 are for P-1 only. Native radix-3
-# and radix-5 require weighted convolution. 917504 is supported by P-1 PRPLL plans.
-# 变换长度。0 推导安全长度。超过 524288 点的长度仅用于 P-1。原生 radix-3 和 radix-5 需要加权卷积。
-# 917504 点用于 P-1 的 PRPLL 计划。
+# ntt_length = 0  # int: 0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)
+# Transform length. Zero derives safe lengths or uses the exported PRPLL shape. Goldilocks lengths
+# above 524288 are for P-1 only. Native radix-3 and radix-5 require weighted convolution. PRPLL
+# supports 917504-point plans.
+# 变换长度。0 推导安全长度或沿用导出的 PRPLL 形状。超过 524288 点的 Goldilocks 长度用于 P-1。原生
+# radix-3 和 radix-5 需要加权卷积。PRPLL 支持 917504 点计划。
 
 # ntt_bits_per_word = 0  # int: 0 or [16,31]
 # Bits per digit. Zero selects the widest exact linear packing or the shortest safe weighted

@@ -13,6 +13,7 @@ import sys
 import time
 import tomllib
 
+from stage2_tune_matrix import ntt_matrix_lengths
 from bench_stage1_ntt_best import ntt_diagnostic_args, stepped_b1
 from bench_stage1_ntt_production import GPU_FIELDS
 from stage1.plot_ntt_tune import candidate_lengths, size_limits
@@ -132,7 +133,7 @@ def measure(args, folder, database, p, b1, sigma, row):
 def collect(args, report, tune):
     table = tune.read_text(encoding="utf-8-sig")
     tune_doc = tomllib.loads(table)
-    fields, *values = tune_doc["ntt"]["matrix"]
+    fields, *values = ntt_matrix_lengths(tune_doc["ntt"]["matrix"])
     uuid = report["gpu_uuid"].lower().removeprefix("gpu-").replace("-", "")
     conditions = tune_doc["condition"]
     rows = [dict(zip(fields, row)) for row in values if conditions[str(row[fields.index("condition")])]["uuid_hex"] == uuid]

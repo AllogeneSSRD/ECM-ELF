@@ -17,6 +17,7 @@ import subprocess
 import time
 import tomllib
 
+from stage2_tune_tables import ntt_matrix_lengths
 from test_cuda_queue_stop import SecurityAttributes
 from test_stage1_ntt_production import edwards_stage1, ntt_executions, saved_points
 from stage1_checkpoint_decode import ntt_inflight
@@ -55,7 +56,7 @@ def batch_launches(log):
 
 
 def tune_rows(tune, p):
-    columns, *values = tomllib.loads(tune.read_text(encoding="utf-8"))["ntt"]["matrix"]
+    columns, *values = ntt_matrix_lengths(tomllib.loads(tune.read_text(encoding="utf-8"))["ntt"]["matrix"])
     rows = [dict(zip(columns, row, strict=True)) for row in values]
     return [row for row in rows if (row.get("benchmark_kind") == "stage1_runtime" or row.get("runtime_observations"))
             and row["curve"] == "edwards" and row["reference_bits"] == p
@@ -329,7 +330,7 @@ def main():
     incumbents = {row["batch"] for row in tune_rows(small_tune, EXPONENT)}
     assert incumbents == {row["curves"] for row in seed_launches}, incumbents
 
-    fields, *values = tomllib.loads(small_tune.read_text(encoding="utf-8"))["ntt"]["matrix"]
+    fields, *values = ntt_matrix_lengths(tomllib.loads(small_tune.read_text(encoding="utf-8"))["ntt"]["matrix"])
     tuned_batches = {r["batch"] for value in values if (r := dict(zip(fields, value))).get("sample_target_ms")}
     work, command, capacity_tune = fixture("trial_at_capacity", requested=128, pad=0)
     capacity_tune.write_bytes(small_tune.read_bytes())

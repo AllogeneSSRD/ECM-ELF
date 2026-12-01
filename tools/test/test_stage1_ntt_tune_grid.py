@@ -8,6 +8,7 @@ import subprocess
 import time
 import tomllib
 
+from stage2_tune_tables import ntt_matrix_lengths
 from test_stage1_ntt_production import edwards_stage1, ntt_executions, saved_points
 from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process
 
@@ -67,7 +68,7 @@ def main():
         return result.stdout
 
     def rows():
-        fields, *values = tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"]
+        fields, *values = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
         return [dict(zip(fields, row)) for row in values]
 
     def coverage(row):
@@ -105,7 +106,7 @@ def main():
         run(f"recheck_{mode}_seed", flags, settings=settings)
         for scale, status in ((1e-5, "updated"), (1e5, "kept")):
             text = database.read_text(encoding="utf-8")
-            fields, *values = tomllib.loads(text)["ntt"]["matrix"]
+            fields, *values = ntt_matrix_lengths(tomllib.loads(text)["ntt"]["matrix"])
             fine, = values
             assert coverage(dict(zip(fields, fine))) == {(1, 2): 4, (2, 2): 4}
             fine[fields.index("iter_per_s")] *= scale
@@ -146,7 +147,7 @@ def main():
     # Import duplicate old decisions in either order. The winning provenance
     # stays with the original rate even if the slower record is newer.
     source = tomllib.loads(database.read_text(encoding="utf-8"))
-    modern, best = source["ntt"]["matrix"]
+    modern, best = ntt_matrix_lengths(source["ntt"]["matrix"])
     baseline = dict(zip(modern, best))
     for key in ("max_exp", "explicit_batch", "tested_groups", "budget_limit_bytes", "naf_memory_mb"):
         baseline.pop(key, None)
@@ -278,7 +279,7 @@ def main():
     for version in (16, 17):
         database = out / f"legacy_1m_v{version}.toml"
         columns = [k for k in modern if version == 17 or k != "max_exp"]
-        write_matrix(text.replace("format = 18", f"format = {version}"), columns,
+        write_matrix(re.sub(r"(?m)^format = \d+$", f"format = {version}", text, count=1), columns,
                      [[r[k] for k in columns] for r in wide_rows])
         run(f"legacy_1m_load_{version}", ["-tune", "length=8,naf=6,batch=1,time=0.01", "32"])
         preserved = [r for r in rows() if r["length"] >= 65536]
@@ -317,7 +318,7 @@ def main():
 
     check_scan(mixed_run("pfa_cold", flags))
     text_before = database.read_text(encoding="utf-8")
-    fields, *values = tomllib.loads(text_before)["ntt"]["matrix"]
+    fields, *values = ntt_matrix_lengths(tomllib.loads(text_before)["ntt"]["matrix"])
     for row in values:
         scale = 10000 if row[fields.index("batch_roles")] & 4 else 0.00001
         row[fields.index("iter_per_s")] *= scale
@@ -339,7 +340,7 @@ def main():
     limits = "ntt_max_batch = 2\nntt_profile = 1"
     run("roles_seed", flags, settings=limits)
     text = database.read_text(encoding="utf-8")
-    fields, *values = tomllib.loads(text)["ntt"]["matrix"]
+    fields, *values = ntt_matrix_lengths(tomllib.loads(text)["ntt"]["matrix"])
     for row in values:
         if (2, 2) in coverage(dict(zip(fields, row))):
             b = row[fields.index("batch")]
@@ -765,7 +766,7 @@ def main():
     run("tail_seed_binary", ["-tune", "length=4096,naf=6,batch=2,time=0.01", "32"],
         settings=seed, convolution="weighted")
     tail_text = database.read_text(encoding="utf-8")
-    columns, *samples = tomllib.loads(tail_text)["ntt"]["matrix"]
+    columns, *samples = ntt_matrix_lengths(tomllib.loads(tail_text)["ntt"]["matrix"])
     for row in samples:
         scale = 100 if row[columns.index("batch")] == 3 else 1
         row[columns.index("iter_per_s")] *= scale

@@ -48,9 +48,29 @@ def matrix_row_order():
 
 ROW_ORDER=matrix_row_order()
 
+def length_in_points(value):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+[Kk]", value):
+        return int(value[:-1]) * 1024
+    return int(value)
+
+
+def ntt_matrix_lengths(matrix):
+    """Return the matrix with lengths in points, accepting both on-disk forms."""
+    columns, *rows = matrix
+    index = columns.index("length")
+    normalized = [columns]
+    for cells in rows:
+        row = cells.copy()
+        if row[index] != "":
+            row[index] = length_in_points(row[index])
+        normalized.append(row)
+    return normalized
+
+
 def matrix_row_key(row,section='ecm'):
     return tuple(str(row.get(name,'')) if kind in ('string','optional_string') else
-                 int(row.get(name,0) or 0) if kind=='optional_integer' else int(row[name])
+                 int(row.get(name,0) or 0) if kind=='optional_integer' else
+                 length_in_points(row[name]) if name=='length' else int(row[name])
                  for name,kind in ROW_ORDER[section])
 
 def utc_updated_at(nanoseconds):
