@@ -47,6 +47,14 @@ def main():
 
     log = run(tune, case, "recheck")
     assert "stage1_ntt_prpll_recheck:" in log and "prpll_use_scan:" not in log
+    assert f"Graph {winner['graph_bits']} L2 0" in log
+    if winner["graph_bits"]:
+        assert f"Graph {winner['graph_bits']} L2 1" in log
+    columns, row = tomllib.loads(profile.read_text())["ntt"]["matrix"]
+    rechecked = dict(zip(columns, row, strict=True))
+    assert rechecked["prpll_build_kernel"] == winner["prpll_build_kernel"]
+    assert rechecked["prpll_uses"] == winner["prpll_uses"]
+    assert f"graph={rechecked['graph_bits']} l2={rechecked['l2_persist']} " in log
 
     # A profile produced by the earlier two-value LOADS search needs the full scan.
     profile.write_text(profile.read_text().replace('"prpll-native-use-v2"', '"prpll-native-use"'))

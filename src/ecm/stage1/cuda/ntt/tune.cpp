@@ -2622,8 +2622,14 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
             const int graph=configured.window==0 ? 0 : 1;
             if (recheck && !candidates.empty()) {
                 ecm_log_accent(EcmLogAccent::Subtitle,"stage1_ntt_prpll_recheck: p=%u naf=%u target_ms=%u\n",p,w,grid.group_ms);
-                accept(measure(candidates.front(),configured.window<0 ? int(ecm_stage2::tune::uint(*old,"graph_bits")) : graph,
-                               ecm_stage2::tune::uint(*old,"l2_persist")!=0,grid.fine_repeats));
+                const int cached_graph=configured.window<0 ? int(ecm_stage2::tune::uint(*old,"graph_bits")) : graph;
+                for (bool l2 : {false,true}) {
+                    if (l2 && !cached_graph) break;
+                    auto tested=measure(candidates.front(),cached_graph,l2,grid.fine_repeats);
+                    if (tested) ecm_ts_fprintf(stdout,"  Graph %d L2 %u %12.3f iter/s %9.3f ms\n",
+                                              cached_graph,unsigned(l2),tested->rate(),tested->sample.group_ms());
+                    accept(std::move(tested));
+                }
             }
             if (!best) {
                 add_screen_candidates();

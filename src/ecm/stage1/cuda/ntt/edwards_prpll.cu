@@ -133,7 +133,7 @@ Launch kernel(const void* symbol, unsigned grid, unsigned block, std::initialize
 // unchanged right operand through both middle passes. The tail kernels take
 // separate input and output pointers, so the middle spectra can be shared.
 struct SpectralPhases {
-    Phase forward, square, multiply;
+    Phase forward, square, multiply, multiply_to_width;
     CUdeviceptr right{}, square_work{}, multiply_work{};
     size_t bytes{};
 
@@ -174,10 +174,32 @@ struct SpectralPhases {
             return !forward_middle(launch);
         });
         bytes = capacity;
+
+        // Both square and multiply leave the two residues in the same layout
+        // after the inverse middle passes. Reuse step1's in-place carry that
+        // also performs the first forward pass of the next operation.
+        const auto step = plan.phases.find("step1");
+        if (step == plan.phases.end() || step->second.empty() || multiply.size() != 8) return;
+        const auto& carry = step->second.back();
+        if (carry.symbol != "carryFused" || carry.args.size() < 2 || (carry.bufferArgs & 3u) != 3u ||
+            carry.args[0] != square_work || carry.args[1] != square_work)
+            return;
+        const std::array<std::string_view, 8> standalone{
+            "tailMulGF31", "fftMiddleOutGF31", "fftWGF31", "tailMulGF61",
+            "fftMiddleOutGF61", "fftWGF61", "carry", "carryB"
+        };
+        if (!std::equal(multiply.begin(), multiply.end(), standalone.begin(),
+                        [](const Launch& launch, std::string_view symbol) { return launch.symbol == symbol; }))
+            return;
+        multiply_to_width = {multiply[0], multiply[1], multiply[3], multiply[4], carry};
+        auto& fused = multiply_to_width.back();
+        fused.args[0] = fused.args[1] = multiply_work;
     }
 };
 
 class Replay {
+    enum class PointForm { Words, Width };
+
     struct Step {
         Phase phase;
         std::unique_ptr<Graph> graph;
@@ -291,20 +313,24 @@ class Replay {
         append_product(phase, "single1", slot(out), slot(in), slot(in));
     }
 
-    void transform(Phase& phase, CUdeviceptr out, CUdeviceptr words) const {
-        for (auto launch : spectral.forward) {
+    void transform(Phase& phase, CUdeviceptr out, CUdeviceptr input, PointForm form = PointForm::Words) const {
+        const auto begin = spectral.forward.begin() + (form == PointForm::Width);
+        for (auto it = begin; it != spectral.forward.end(); ++it) {
+            auto launch = *it;
             for (size_t i = 0; i < launch.args.size(); ++i) {
                 if (!(launch.bufferArgs & (1u << i))) continue;
                 auto& arg = launch.args[i];
                 if (arg == spectral.right) arg = out;
-                else if (arg == plan.right.address) arg = words;
+                else if (arg == plan.right.address) arg = input;
             }
             phase.push_back(std::move(launch));
         }
     }
 
-    void frequency_product(Phase& phase, Register out, CUdeviceptr left, CUdeviceptr right, bool consume_left) const {
-        const auto& nodes = right ? spectral.multiply : spectral.square;
+    void frequency_product(Phase& phase, Register out, CUdeviceptr left, CUdeviceptr right, bool consume_left,
+                           PointForm form = PointForm::Words) const {
+        const auto& nodes = form == PointForm::Width ? spectral.multiply_to_width :
+                            right ? spectral.multiply : spectral.square;
         const auto work = right ? spectral.multiply_work : spectral.square_work;
         const auto output_spectrum = consume_left ? left : spectral.multiply_work;
         for (auto launch : nodes) {
@@ -330,17 +356,19 @@ class Replay {
                                uint64_t(uint32_t(b_sign)), uint64_t(uint32_t(c_sign))}));
     }
 
-    void finish(Phase& phase, bool extended) {
+    void finish(Phase& phase, bool extended, PointForm output = PointForm::Words) {
         if (frequencies.front()) {
             // Consume each spectrum at its last product. After Z, the F
             // buffer can hold H without keeping four coordinates resident.
             transform(phase, frequencies[0], slot(E));
             transform(phase, frequencies[1], slot(F));
-            frequency_product(phase, X, frequencies[0], frequencies[1], !extended);
+            frequency_product(phase, X, frequencies[0], frequencies[1], !extended, output);
             transform(phase, frequencies[2], slot(G));
-            frequency_product(phase, Z, frequencies[1], frequencies[2], true);
+            // G remains available for Y. In width form keep Z in the
+            // multiply workspace so F's buffer can still be reused for H.
+            frequency_product(phase, Z, frequencies[1], frequencies[2], output == PointForm::Words, output);
             transform(phase, frequencies[1], slot(H));
-            frequency_product(phase, Y, frequencies[2], frequencies[1], true);
+            frequency_product(phase, Y, frequencies[2], frequencies[1], true, output);
             if (extended) frequency_product(phase, T, frequencies[0], frequencies[1], true);
             return;
         }
@@ -350,14 +378,26 @@ class Replay {
         if (extended) product(phase, T, E, H);
     }
 
-    void double_point(Phase& phase, bool extended) {
+    void double_point(Phase& phase, bool extended, PointForm input = PointForm::Words,
+                      PointForm output = PointForm::Words) {
         if (frequencies.front()) {
-            transform(phase, frequencies[0], slot(X));
-            transform(phase, frequencies[1], slot(Y));
-            frequency_product(phase, Cross, frequencies[0], frequencies[1], false);
-            frequency_product(phase, XX, frequencies[0], 0, true);
-            frequency_product(phase, YY, frequencies[1], 0, true);
-            square(phase, CC, Z);
+            const auto x = frequencies[0];
+            const auto y = frequencies[input == PointForm::Width ? 2 : 1];
+            if (input == PointForm::Width) {
+                // Cross needs the multiply workspace. Consume Z there first.
+                const auto z = spectral.multiply_work;
+                transform(phase, z, z, input);
+                frequency_product(phase, CC, z, 0, true);
+                transform(phase, x, x, input);
+                transform(phase, y, y, input);
+            } else {
+                transform(phase, x, slot(X));
+                transform(phase, y, slot(Y));
+            }
+            frequency_product(phase, Cross, x, y, false);
+            frequency_product(phase, XX, x, 0, true);
+            frequency_product(phase, YY, y, 0, true);
+            if (input == PointForm::Words) square(phase, CC, Z);
         } else {
             square(phase, XX, X);
             square(phase, YY, Y);
@@ -368,7 +408,7 @@ class Replay {
         phase.push_back(kernel(reinterpret_cast<const void*>(double_sums), (n + block_size - 1) / block_size,
             block_size, {slot(E), slot(F), slot(G), slot(H), slot(XX), slot(YY), slot(CC), slot(Cross),
                          layout.address, n}));
-        finish(phase, extended);
+        finish(phase, extended, output);
     }
 
     void add_point(Phase& phase, int sign, bool projective, bool extended, unsigned entry) {
@@ -718,18 +758,31 @@ public:
         } else {
             for (int digit : active_digits) prepare(indexed_steps[signed_step(digit)], digit);
             if (graph_mode) {
+                const bool fused = !spectral.multiply_to_width.empty();
+                Phase first, middle, last;
+                if (fused) {
+                    double_point(first, false, PointForm::Words, PointForm::Width);
+                    double_point(middle, false, PointForm::Width, PointForm::Width);
+                    double_point(last, false, PointForm::Width, PointForm::Words);
+                }
                 for (size_t group = 0; group < zero_groups.size(); ++group) {
-                    const std::vector<const Phase*> phases(2u << group, &steps[1].phase);
+                    std::vector<const Phase*> phases(2u << group, &steps[1].phase);
+                    if (fused) {
+                        std::fill(phases.begin(), phases.end(), &middle);
+                        phases.front() = &first;
+                        phases.back() = &last;
+                    }
                     zero_groups[group] = std::make_unique<Graph>();
                     gpu.prepare(*zero_groups[group], phases);
                 }
             }
         }
         if (!tune_sample) ecm_ts_fprintf(stdout,
-            "stage1_ntt_prpll_reuse: middle=%u dictionary_spectra_bytes=%zu signed_graphs=%zu zero_group=%u\n",
+            "stage1_ntt_prpll_reuse: middle=%u dictionary_spectra_bytes=%zu signed_graphs=%zu zero_group=%u zero_carry_fused=%u\n",
             unsigned(bool(frequencies.front())), run.dictionary_spectra_bytes,
             graph_mode && !indexed_steps.empty() ? active_digits.size() : size_t{},
-            zero_groups.front() ? max_zero_group : 1);
+            zero_groups.front() ? max_zero_group : 1,
+            unsigned(bool(zero_groups.front()) && !spectral.multiply_to_width.empty()));
     }
 
     DeviceEdwardsSeeds initialize_curve(uint64_t sigma, mpz_srcptr modulus) {

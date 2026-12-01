@@ -172,12 +172,14 @@ def main():
             log = read_log(case / "run.log")
             assert re.search(r"stage1_ntt_prpll_reuse: middle=1 dictionary_spectra_bytes=[1-9]\d*", log)
             assert re.search(rf"stage1_ntt_prpll_reuse: .* zero_group={8 if graph else 1}\b", log)
+            assert re.search(rf"stage1_ntt_prpll_reuse: .* zero_carry_fused={int(graph != 0)}\b", log)
     print(f"M{p}: direct and Graph FFT3161 saves match Goldilocks", flush=True)
     if p == 1310723:
         case = root / "prpll-word-dictionary"
         assert direct(exe, case, device, p, b1, backends[1], naf_budget=80) == reference
         log = read_log(case / "run.log")
         assert "stage1_ntt_prpll_reuse: middle=1 dictionary_spectra_bytes=0" in log
+        assert re.search(r"stage1_ntt_prpll_reuse: .* zero_carry_fused=0\b", log)
         print(f"M{p}: the word dictionary fallback matches Goldilocks", flush=True)
     b1 = args.resume_b1
     reference = direct(exe, root / "resume-reference", device, p, b1, backends[0])

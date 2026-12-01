@@ -31,7 +31,7 @@ ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽�
 
 Edwards 和 P−1 均扫描 `TAIL_TRIGS31/61` 和 `REGTS31/61`。P−1 还比较 `NTT_WEIGHT_TABLE` 的四个值及融合进位的寄存器上限。FFT323161 加测 `TAIL_TRIGS32` 和 `REGTS32`。
 
-`LOADS` 从个位到万位依次编码 FFT 主数据、进位中转、频繁复用的三角表、少量复用的三角表和仅使用一次的三角表。`STORES` 的个位和十位分别编码 FFT 主数据和进位中转。以 `LOADS=30040` 为例，`load0` 到 `load5` 编译为 `30040` 到 `30045`，保留三角表和进位中转的设置。Edwards 列使用分离进位，进位中转的读写策略只在 P−1 中扫描。 [PRPLL 编码](../../third_party/prpll/src/cl/base.cl#L907)
+`LOADS` 从个位到万位依次编码 FFT 主数据、进位中转、频繁复用的三角表、少量复用的三角表和仅使用一次的三角表。`STORES` 的个位和十位分别编码 FFT 主数据和进位中转。以 `LOADS=30040` 为例，`load0` 到 `load5` 编译为 `30040` 到 `30045`，保留三角表和进位中转的设置。Edwards 的零列组可以在组内融合进位，进位中转读写的专用扫描轴目前用于 P−1。 [PRPLL 编码](../../third_party/prpll/src/cl/base.cl#L907)
 
 `[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。 `prpll_build_kernel` 标识本次测量的缓存产物。生产按配置的类型和同设备、同指数的记录重建计划，缓存缺失时在 worker 内生成内核、权重表和调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/ecm/stage1/cuda/ntt/tune.cpp)
 
@@ -135,7 +135,7 @@ ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径
 
 ### Edwards FFT3161 调优
 
-`ecm_cuda --param e -tune "ntt,type=71,exp=19561309,naf=6,batch=1,time=1,repeat=2:3" 8192` 调优 Edwards 的 type 71。配置已设 `ntt_convolution = "prpll-3161"` 时可省略 `type=71`。默认单组目标为 100 ms，`iter_per_s` 以每秒处理的 Edwards NAF 列计，字典与计划准备在计时区间外。先对每个长度筛选最快的 FFT 形状，再在排名前 20% 的长度上精调，至少精调一个长度。按 [P−1 所述的分组格式](#pm1-stage1-tune) 扫描访存、尾部三角表及寄存器参数。相同工作量优先复测已完成分组扫描的配方，`force` 重跑形状和参数搜索。
+`ecm_cuda --param e -tune "ntt,type=71,exp=19561309,naf=6,batch=1,time=1,repeat=2:3" 8192` 调优 Edwards 的 type 71。配置已设 `ntt_convolution = "prpll-3161"` 时可省略 `type=71`。默认单组目标为 100 ms，`iter_per_s` 以每秒处理的 Edwards NAF 列计，字典与计划准备在计时区间外。先对每个长度筛选最快的 FFT 形状，再在排名前 20% 的长度上精调，至少精调一个长度。按 [P−1 所述的分组格式](#pm1-stage1-tune) 扫描访存、尾部三角表及寄存器参数。相同工作量复测已完成分组扫描的配方。Graph 模式分别实测 L2 持久化关闭和开启，直接提交测关闭，保存本轮最快设置。`force` 重跑形状和参数搜索。
 
 Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=19150000,time=3"`。队列和直接计算超过 Goldilocks 容量时也能自动选择该后端。
 

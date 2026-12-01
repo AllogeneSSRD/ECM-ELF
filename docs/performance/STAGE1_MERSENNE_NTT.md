@@ -39,6 +39,16 @@ RTX 4070 Ti、驱动 610.88。M19561309 固定 B1=4096、sigma=26、NAF w6、单
 
 主循环中位数从 1,343.4 降至 1,189.4 µs/列，吞吐从 744.4 升至 840.7 列/秒。六份存档逐字节一致。后端报告的自有缓冲预算增加约 211 MiB，包含字典频谱和中间频谱缓冲。NVML 每 150 ms 采样，合并两组 GPU 利用率至少 80% 的 276 个样本，板功耗和 SM 时钟中位数分别为 208.0 W 和 2610 MHz。[原始日志、二进制标识和样本](../../data/experiments/edwards_prpll_spectra_0798/compare-baseline-final/summary.json) · [算术与调度](../architecture/NTT.md#edwards-fft3161-的同列频谱)
 
+### FFT3161 零列进位融合
+
+RTX 4070 Ti，驱动 610.88，本地 0.79.12 融合版 SHA-256 前缀 `094c33b48bf8cd47`，同源对照仅关闭零列融合，SHA-256 前缀 `2bdff09cf519feb3`。固定 M19561309、B1=128、Edwards w6、单曲线、768K `1:512:3:256:202` 和相同 USE 配方。两条路径各跑三个独立进程，交替顺序，取 CUDA event 主循环吞吐中位数。复测的每个设置各取两组，目标 200 ms。生产曲线固定 sigma 26，使用投影字典。未采集连续板功耗。
+
+关闭 L2 持久化时，调优采样由 928.4 升到 957.6 列/秒，生产主循环由 905.8 升到 936.1 列/秒。开启持久化的调优采样由 839.0 升到 876.6 列/秒，六次复测均选中关闭。生产六份存档逐字节一致。RTX 4060 Laptop 的 128K M1310723、B1=256、sigma 26、w6、单曲线用相同两份二进制各跑三次，主循环中位数由 1401.0 升到 1431.5 列/秒，存档逐字节一致。 [4070 Ti 样本](../../data/experiments/prpll_edwards_zero_fusion/benchmark-wyktp_0m/results.json) · [4060 Laptop 样本](../../data/experiments/prpll_edwards_zero_fusion/small-ltls2k3p/results.json)
+
+4070 Ti 将 B1 增至 4096 后，以同形状、同配方、L2 持久化关闭各运行两次。生产主循环中位数由 907.4 升到 935.3 列/秒，四份存档逐字节一致。 [长标量样本](../../data/experiments/prpll_edwards_zero_fusion/long-e3f8jd7k/results.json)
+
+同一 4070 Ti 配置的 Nsight Systems 时间线中，正式采样每七列有一个非零列。设备内核从 90.86 降至 84.86 个/列，`fftP` 从 8.14 降到 6.64 个/列，并使用 1.50 个 `carryFused`/列。分别在两种 L2 设置各取两个计时组，内核计数一致。 [内核计数](../../data/experiments/prpll_edwards_zero_fusion/trace-1o2dc4ef/kernel-counts.json)
+
 ### 19M Edwards 初始化
 
 RTX 4070 Ti 与 Ryzen AI 9 HX 370 上，`M19100069` 剥除已知因子 `512243489409844207`，取 sigma `8223236764220426`、B1=50000、w6、单曲线和缓存中的 768K FFT3161 `1:256:3:512:202`。生产日志与独立回放各取一次，均未连续采集功耗。生产 worker SHA-256 前缀为 `119107c8b749`，回放 worker 为 `49cff2cdc155f95b`，GWNUM 插件为 `23a220a8bd87b5d2`。
