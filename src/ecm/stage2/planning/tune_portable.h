@@ -29,8 +29,9 @@ inline constexpr const char *parallel_columns[]={
 inline constexpr unsigned pm1_format=19;
 inline constexpr unsigned pm1_backend_format=20;
 inline constexpr unsigned length_unit_format=21;
+inline constexpr unsigned edwards_prpll_format=22;
 inline constexpr Word length_k=1024;
-inline bool supported_format(Word value){return value>=8 && value<=length_unit_format;}
+inline bool supported_format(Word value){return value>=8 && value<=edwards_prpll_format;}
 inline constexpr const char *matrix_column_order[]={
 #define ECM_STAGE2_TUNE_COLUMN(name) #name,
 #define ECM_STAGE2_TUNE_NTT_COLUMN(name)
@@ -209,6 +210,7 @@ inline Word ntt_option(const Fields &f,const char *key) {
 inline constexpr const char *stage2_ntt_type="stage2_convolution";
 inline constexpr const char *linear_ntt_type="stage1_linear";
 inline constexpr const char *weighted_ntt_type="stage1_weighted";
+inline constexpr const char *edwards_prpll_ntt_type="stage1_prpll";
 inline constexpr const char *stage1_graph_ntt_kind="stage1_graph_replay";
 inline constexpr const char *stratified_naf_kind="stage1_naf_stratified";
 inline bool is_stratified_naf(const Fields &s) {
@@ -852,7 +854,7 @@ struct Profile {
     Fields metadata;
     TuneComments comments;
     std::map<Word,Fields> conditions;
-    std::vector<Fields> samples,ntt,stage1_ntt,pm1_stage1,parallel;
+    std::vector<Fields> samples,ntt,stage1_ntt,edwards_prpll,pm1_stage1,parallel;
     bool stage1_compacted=false;
     // The CPU Stage2 worker owns these rows. CUDA never uses them as evidence.
     std::string cpu_stage2_tables;
@@ -986,6 +988,39 @@ struct Profile {
         pm1_stage1.push_back(std::move(sample));
         return pm1_stage1.back();
     }
+    void update_edwards_prpll(Fields sample) {
+        validate_provenance(sample);
+        const auto condition_id=uint(sample,"condition"), bits=uint(sample,"reference_bits");
+        const auto cap=uint(sample,"max_exp"), len=uint(sample,"length"), window=uint(sample,"naf_window");
+        const auto b1=uint(sample,"b1"), steps=uint(sample,"timed_steps");
+        const auto ms=real(sample,"median_ms");
+        const auto key=text(sample,"prpll_build_kernel"), fft=text(sample,"fft");
+        if (!conditions.count(condition_id) || text(sample,"ntt_type")!=edwards_prpll_ntt_type ||
+            text(sample,"curve")!="edwards" || uint(sample,"batch")!=1 || window<2 || window>12 ||
+            bits<ecm_stage1::prpll_short_carry_min_exponent || bits>cap || cap>ecm_stage1::pm1_ntt_max_exponent ||
+            len>ecm_stage1::pm1_ntt_max_length || !ecm_stage1::pm1_prpll_supported_length(unsigned(len)) ||
+            key.size()!=16 || key.find_first_not_of("0123456789abcdef")!=key.npos || fft.rfind("1:",0)!=0 ||
+            uint(sample,"graph_bits")>1 || uint(sample,"l2_persist")>1 ||
+            !uint(sample,"ntt_memory_bytes") || b1<2 || b1>5000000000ull || !steps || !(ms>0) ||
+            !uint(sample,"sample_target_ms") || !uint(sample,"repeats") ||
+            uint(sample,"repeats")>ecm_stage1::ntt_max_repeats ||
+            std::abs(real(sample,"iter_per_s")*ms/(1000.*steps)-1)>1e-8)
+            throw std::runtime_error("invalid Edwards PRPLL tune row");
+        if (auto uses=sample.find("prpll_uses"); uses!=sample.end()) {
+            const auto normalized=ecm_stage1::normalize_prpll_uses(text(sample,"prpll_uses"));
+            if (normalized.empty()) sample.erase(uses);
+            else uses->second=quoted(normalized);
+        }
+        for (auto& old : edwards_prpll) {
+            if (uint(old,"condition")==condition_id && uint(old,"reference_bits")==bits &&
+                uint(old,"naf_window")==window) {
+                old=std::move(sample);
+                return;
+            }
+        }
+        edwards_prpll.push_back(std::move(sample));
+    }
+
     void update_stage1_ntt(Fields sample,bool observation=false,Stage1RowIndex* index=nullptr) {
         if (!sample.count("ntt_memory_bytes") && sample.count("owned_bytes"))
             sample["ntt_memory_bytes"] = sample.at("owned_bytes");
@@ -1155,7 +1190,9 @@ struct Profile {
                 else if(ntt_table) {
                     if(legacy_ntt && uint(record,"condition")!=table_key)
                         throw std::runtime_error("NTT table condition/count mismatch");
-                    if(!legacy_ntt && is_stage1_ntt(record))out.stage1_ntt.push_back(std::move(record));
+                    if(!legacy_ntt && text(record,"ntt_type")==edwards_prpll_ntt_type)
+                        out.edwards_prpll.push_back(std::move(record));
+                    else if(!legacy_ntt && is_stage1_ntt(record))out.stage1_ntt.push_back(std::move(record));
                     else {
                         if(!legacy_ntt && text(record,"ntt_type")!=stage2_ntt_type)
                             throw std::runtime_error("unknown NTT type");
@@ -1254,6 +1291,10 @@ struct Profile {
             row["condition"]=std::to_string(remap.at(uint(row,"condition")));
             normalized.update_pm1(std::move(row));
         }
+        for (auto& row : out.edwards_prpll) {
+            row["condition"]=std::to_string(remap.at(uint(row,"condition")));
+            normalized.update_edwards_prpll(std::move(row));
+        }
         for(auto& s:out.stage1_ntt) {
             s["condition"]=std::to_string(remap.at(uint(s,"condition")));
             if(uint(out.metadata,"format")<17 && s.count("sample_target_ms") && !s.count("batch_scope"))
@@ -1279,7 +1320,7 @@ struct Profile {
         const bool scaled_length=has_scaled_length(stage1_ntt) || has_scaled_length(pm1_stage1) || has_scaled_length(ntt);
         std::ostringstream out;
         if (!include_comments || comments.empty()) out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n";
-        out<<"[profile]\nformat = "<<(scaled_length ? length_unit_format : pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
+        out<<"[profile]\nformat = "<<(!edwards_prpll.empty() ? edwards_prpll_format : scaled_length ? length_unit_format : pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
         for(const auto &c:conditions) {
             out<<"\n[condition."<<c.first<<"]\n";
@@ -1332,6 +1373,7 @@ struct Profile {
         auto ntt_rows=stage1_ntt;
         if(stage1_winners)keep_stage1_winners(ntt_rows);
         else compact_stage1_graphs(ntt_rows);
+        ntt_rows.insert(ntt_rows.end(), edwards_prpll.begin(), edwards_prpll.end());
         for(auto s:ntt){
             hydrate(s,conditions.at(uint(s,"condition")),true);validate_ntt_summary(s);
             s["ntt_type"]=quoted(stage2_ntt_type);ntt_rows.push_back(std::move(s));

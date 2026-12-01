@@ -31,6 +31,8 @@ RTX 4060 Laptop GPU1、驱动 610.88，CUDA 开发构建 0.79.4（SHA-256 前缀
 
 同卡同构建以 B1=4096、sigma=26、w6 各完成一条宽位曲线，计时边界相同。M10000019 用 384K，设备段为 516.6 列每秒，整进程 33.34 秒，活跃功耗 42.9 W（20 点）。M19561309 用 768K，设备段为 261.7 列每秒，整进程 79.75 秒，活跃功耗 47.6 W（44 点）。后一档的主机字典耗时 41.19 秒。M19561309 另以 B1=7 对拍 CPU GMP Edwards，完整存档逐字节一致。[宽位原始数据](../../data/experiments/edwards_prpll_3161/measure.log) · [GMP 对照](../../data/experiments/edwards_prpll_3161/wide-qualification/)
 
+GPU 字典构建使用同卡、同驱动和相同 M19561309 曲线复测一次。CUDA 开发构建 SHA-256 前缀为 `392dcd72a1c60e14`，从 tune 和编译缓存加载 768K `1:256:3:512:202`，整进程 41.93 秒。字典耗时 6.00 秒，其中 GPU 运算约 0.19 秒，GMP 根求逆约 5.81 秒。生产循环为 288.1 列每秒。FFT 形状随调优改变，生产循环差异同时包含选型影响。活跃功耗中位数为 47.7 W（40 点，每 500 ms 采样，GPU 利用率至少 80%）。完整存档与主机字典基线逐字节一致。[新计时与功耗](../../data/experiments/edwards_prpll_device_tune/wide-7q_2fk_3/production/measure.json) · [形状选择](../../data/experiments/edwards_prpll_device_tune/wide-7q_2fk_3/tune/run.log)
+
 ## 20M 位 PRPLL 长任务稳态吞吐
 
 RTX 4070 Ti，驱动 610.88，PRPLL `7b41a4f`（SHA-256 前缀 `9b54e8e9e877`）。两轮独立单 worker 从头运行 M20000003、B1=3,000,000，安全停在约 900,240 个已验证指数位。两轮实际选用 `4:256:3:256:202`，应用 `NTT_WEIGHT_TABLE=3,L2PERSIST=1,REGCF323161=8,REGTS31=72`。Gerbicz 的完整块为 216,225 位。NVML 每 500 ms 采样，筛选利用率至少 80% 的样本，每轮 116 点。活跃功耗中位数为 180.4 与 178.6 W，SM 时钟中位数均为 2610 MHz。

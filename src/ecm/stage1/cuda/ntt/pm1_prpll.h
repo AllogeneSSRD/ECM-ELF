@@ -12,6 +12,7 @@ struct PrpllCandidate {
     size_t buffer_bytes;
     std::string id, fft;
     std::string uses, tune_base, tune_option;
+    std::filesystem::path directory;
 };
 
 std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions&,

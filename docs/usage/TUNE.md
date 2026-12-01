@@ -70,7 +70,7 @@ P−1 调优沿用 ECM 的终端配色。蓝色的 `pm1_stage1_graph` 给出本�
 ## ECM Stage1
 
 ```text
--tune [ntt][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force] [B1]
+-tune [ntt][,type=71][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force] [B1]
 ```
 
 所有字段均可省略。以下示例中引号把逗号串作为一个参数传给 Windows 程序。省略 `ntt` 时也可直接写第一个字段。末尾的 B1 默认 128，原生 NAF 使用该 B1 的生产标量。
@@ -145,7 +145,15 @@ ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径
 
 ## Tune 文件
 
-共享调优文件的 `[ntt].matrix` 和 `[pm1.stage1].matrix` 用点数表示 `length`。点数是 1024 的整数倍时，文件使用格式 21，并将该单元格写成 TOML 字符串，例如 `"128K"` 表示 131,072 点。`2560` 等其他长度仍写为整数。读取接受旧表的整数和小写 `k`。排序和选型统一按点数，命令行 `length=` 和配置 `ntt_length` 继续使用整数点数。
+### Edwards FFT3161 调优
+
+`ecm_cuda --param e -tune "ntt,type=71,exp=19561309,naf=6,batch=1,time=1,repeat=2:3" 8192` 调优 Edwards 的 type 71。配置已设 `ntt_convolution = "prpll-3161"` 时可省略 `type=71`。默认单组目标为 100 ms，`iter_per_s` 以每秒处理的 Edwards NAF 列计，字典与计划准备在计时区间外。先对每个长度筛选最快的 FFT 形状，再在排名前 20% 的长度上比较 Graph 和 L2，至少精调一个长度。同一工作量重跑时优先复测获选项，`force` 重跑筛选。
+
+Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=19150000,time=3"`。生产运行通过 `ntt_convolution = "prpll-3161"` 启用该后端。
+
+把 `ECM_PRPLL_EXPORTER` 指向通过 [native-plan 构建脚本](../../tools/build/test/build_prpll_m31m61_probe.ps1) 生成的 PRPLL 可执行文件。编译缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。`[ntt].matrix` 的格式 22 使用 `ntt_type = "stage1_prpll"`，按设备、精确指数和 NAF 窗口记录获选项。复用 `fft`、`prpll_uses`、`prpll_build_kernel`、`graph_bits` 和 `l2_persist` 等列。FFT 和编译参数组成可重建配方，`prpll_build_kernel` 保存计划缓存键。编译映像、权重和执行记录保存在缓存；机器上已有相同缓存键时可直接续算。已有离线计划也可通过 `ECM_PRPLL_PLAN_DIR` 导入调优。
+
+共享调优文件的 `[ntt].matrix` 和 `[pm1.stage1].matrix` 用点数表示 `length`。从格式 21 起，点数是 1024 的整数倍时写成 TOML 字符串，例如 `"128K"` 表示 131,072 点。`2560` 等其他长度仍写为整数。读取接受旧表的整数和小写 `k`。排序和选型统一按点数，命令行 `length=` 和配置 `ntt_length` 继续使用整数点数。
 
 Stage1 行按 `max_exp`、`length` 和其余决策条件排序。条件包括 GPU、批量、卷积与执行形状、曲线、NAF 窗口和数据流。第三列 `iter_per_s` 记录吞吐。完全相同的决策条件下，显存用量完整的记录优先保留最新数字版本的测量，旧版本的显存和采样覆盖随旧记录一起失效。同版本的测量仍按吞吐、NTT 总显存和 NAF 显存比较。更快但需要更多显存的记录可以与较省显存的记录共存。吞吐与两项用量均相等时沿用先前的测量。
 

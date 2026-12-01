@@ -417,7 +417,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
         phase = FailureSource::Preparation;
 
         const size_t entries = naf_window ? size_t(1) << (naf_window - 2) : 0;
-        const bool gpu_dictionary = !prpll && ecm_edwards::ntt::production_device_dictionary(
+        const bool gpu_dictionary = prpll || ecm_edwards::ntt::production_device_dictionary(
             p, curves, naf_window, opt.execution.ntt.naf_gpu_min_bits);
         const bool automatic_dictionary = !std::getenv("ECM_EDWARDS_NTT_DICTIONARY");
         const size_t budget = size_t(opt.execution.naf_memory_mb) * ecm_edwards_memory::mb;
@@ -533,8 +533,6 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 return result;
             }
             ecm_edwards::Integer d, px, py;
-            std::optional<ecm_edwards::MersenneConstruction> dictionary_arithmetic;
-            if (prpll) dictionary_arithmetic.emplace(N, carrier ? unsigned(p) : 0, false);
             for (unsigned i = 0; i < curves; ++i) {
                 if (!naf_window || kinds[i] != CurveKind::Stage2Point) continue;
                 if (gpu_dictionary && (!has_checkpoint || snapshot.lanes[i])) continue;
@@ -557,8 +555,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 auto& table = gpu_dictionary ? legacy_table : dictionary;
                 const auto status = ecm_edwards::ntt::affine_dictionary(table, gpu_dictionary ? 1 : curves,
                     gpu_dictionary ? 0 : i, words,
-                    naf_window, px.v, py.v, d.v, N, factors[i],
-                    dictionary_arithmetic ? &*dictionary_arithmetic : nullptr);
+                    naf_window, px.v, py.v, d.v, N, factors[i]);
                 host_points_ms += milliseconds_since(points_started);
                 ++host_dictionary_curves;
                 if (gpu_dictionary && status == ecm_edwards::Setup::Ready)
@@ -754,7 +751,8 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 plan_cache->batch >= batch && plan_cache->window == naf_window &&
                 ecm_mersenne_ntt::reuse_tuned_plan(request,unsigned(p),batch,naf_window,plan_cache->options,memory);
             if (plan_cache) plan_cache->reused = reuse;
-            const auto selected = prpll ? opt.execution.ntt : reuse ? plan_cache->options :
+            const auto selected = prpll ? ecm_mersenne_ntt::select_edwards_prpll_plan(opt.execution.device_index,
+                unsigned(p), naf_window, opt.execution.ntt) : reuse ? plan_cache->options :
                 ecm_mersenne_ntt::select_tuned_plan(request,unsigned(p),batch,opt.execution.ntt,
                     naf_window,opt.execution.ntt.observe_batch && !has_checkpoint,memory,
                     plan_cache && !has_checkpoint ? plan_cache->preferred_batch : 0,
@@ -768,7 +766,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             }
             ecm_mersenne_ntt::EdwardsNaf naf{naf_window, digits, dictionary, budget, gpu_dictionary, {}};
             if (carrier) naf.check_modulus = N;
-            if (gpu_dictionary && automatic_dictionary)
+            if (gpu_dictionary && !prpll && automatic_dictionary)
                 naf.host_fallback = [&](ecm_mersenne_ntt::Run& run) {
                     return build_host_naf_fallback(run, N, dictionary, batch, words, naf_window, budget);
                 };
@@ -808,7 +806,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     encoding_ms, curve_setup_ms, all_host_points_ms, run.dictionary_device_wall_ms,
                     init_ms - encoding_ms - curve_setup_ms - all_host_points_ms - run.dictionary_device_wall_ms,
                     entries, size_t(host_dictionary_curves) +
-                        (run.dictionary_fallback_host_bytes ? batch : 0), size_t(prpll ? 0 : batch));
+                        (run.dictionary_fallback_host_bytes ? batch : 0), size_t(batch));
             }
             ecm_ts_fprintf(stdout, "stage1_ntt_timing: %s=%u device_ms=%.3f wall_ms=%.3f "
                 "setup_ms=%.3f readback_ms=%.3f stopped=%u\n",

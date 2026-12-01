@@ -2,7 +2,7 @@
 #include "pm1_replay.h"
 #include "pm1_probe.h"
 #include <mutex>
-#include "host_lanes.h"
+#include "dictionary_roots.h"
 #include "profiles.h"
 #include "weighted.cuh"
 #include "ecm/stage1/ntt_sizes.h"
@@ -1932,58 +1932,15 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                     else copy(tree(node),slot(AA));
                 }
             }
-            std::vector<uint32_t> roots(stride), factors(stride);
-            result.dictionary_status.resize(curves);
+            std::vector<uint32_t> roots(stride);
             CK(cudaMemcpyAsync(roots.data(), tree(1), bytes, cudaMemcpyDeviceToHost,q));
             CK(cudaStreamSynchronize(q));
-            const auto inverse_start = now_s();
-            ecm_edwards::Integer modulus, value, gcd;
-            mpz_setbit(modulus.v,p);
-            mpz_sub_ui(modulus.v,modulus.v,1);
-            if (naf->check_modulus) {
-                if (mpz_cmp_ui(naf->check_modulus, 1) <= 0 ||
-                    !mpz_divisible_p(modulus.v, naf->check_modulus))
-                    throw std::invalid_argument("Edwards dictionary check modulus must divide M_p");
-                mpz_set(modulus.v, naf->check_modulus);
-            }
-            std::vector<unsigned char> invertible(curves);
-            for_host_lanes(p,curves,[&](size_t lane) {
-                ecm_edwards::Integer value, inverse;
-                auto* root = roots.data()+lane*s.words;
-                mpz_import(value.v,s.words,-1,sizeof(uint32_t),0,0,root);
-                if (!mpz_invert(inverse.v,value.v,modulus.v)) return;
-                std::fill_n(root,s.words,0u);
-                mpz_export(root,nullptr,-1,sizeof(uint32_t),0,0,inverse.v);
-                invertible[lane] = 1;
-            });
-            for (unsigned lane=0; lane<curves; ++lane) {
-                if (invertible[lane]) continue;
-                auto* root = roots.data()+lane*s.words;
-                mpz_import(value.v,s.words,-1,sizeof(uint32_t),0,0,root);
-                std::fill_n(root,s.words,0u);
-                mpz_gcd(gcd.v,value.v,modulus.v);
-                if (mpz_cmp(gcd.v,modulus.v)==0) {
-                    // Read individual denominators only for an exceptional lane.
-                    std::vector<uint32_t> leaves(size_t(entries)*s.words);
+            invert_dictionary_roots(p, s.words, curves, entries, naf->check_modulus, roots, result,
+                [&](unsigned lane, auto& leaves) {
                     CK(cudaMemcpy2DAsync(leaves.data(),s.words*sizeof(uint32_t),
                         tree(entries)+lane*s.words,bytes,s.words*sizeof(uint32_t),entries,cudaMemcpyDeviceToHost,q));
                     CK(cudaStreamSynchronize(q));
-                    for (unsigned entry=0; entry<entries; ++entry) {
-                        mpz_import(value.v,s.words,-1,sizeof(uint32_t),0,0,leaves.data()+entry*s.words);
-                        mpz_gcd(gcd.v,value.v,modulus.v);
-                        if (mpz_cmp_ui(gcd.v,1)>0 && mpz_cmp(gcd.v,modulus.v)<0) break;
-                    }
-                }
-                if (mpz_cmp_ui(gcd.v,1)>0 && mpz_cmp(gcd.v,modulus.v)<0) {
-                    result.dictionary_status[lane]=1;
-                    mpz_export(factors.data()+lane*s.words,nullptr,-1,sizeof(uint32_t),0,0,gcd.v);
-                } else {
-                    result.dictionary_status[lane]=2;
-                }
-            }
-            result.dictionary_inverse_ms = 1000 * (now_s()-inverse_start);
-            if (std::any_of(result.dictionary_status.begin(),result.dictionary_status.end(),[](auto flag){return flag==1;}))
-                result.dictionary_factors = std::move(factors);
+                });
             if (naf->affine_output && std::any_of(result.dictionary_status.begin(),result.dictionary_status.end(),
                     [](auto status){ return status != 0; })) return result;
             CK(cudaMemcpyAsync(tree(1),roots.data(),bytes,cudaMemcpyHostToDevice,q));

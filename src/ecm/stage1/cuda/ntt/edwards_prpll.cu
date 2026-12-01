@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "ladder.h"
+#include "dictionary_roots.h"
 #include "pm1_prpll.h"
 #include "prpll_plan_runtime.h"
 #include "ecm/platform/logging.h"
 #include <cuda_runtime.h>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <memory>
 
@@ -20,7 +21,7 @@ constexpr unsigned predecessor_mask = (1u << predecessor_bits) - 1;
 constexpr unsigned width_bits = 6;
 constexpr unsigned width_mask = (1u << width_bits) - 1;
 
-enum Register { X, Y, Z, XX, YY, CC, Cross, E, F, G, H, T, Sum, Qx, Qy, Qdt, Qsum, register_count };
+enum Register { X, Y, Z, XX, YY, CC, Cross, E, F, G, H, T, Sum, DD, CurveD, Qx, Qy, Qdt, Qsum, Qz, register_count };
 
 void runtime(cudaError_t rc, const char* operation) {
     if (rc != cudaSuccess)
@@ -56,7 +57,10 @@ __global__ void select_dictionary(Word* out, const Word* table, const int16_t* d
     out[i] = table[size_t(entry) * 4 * n + i];
 }
 
-__global__ void advance(unsigned* cursor) { ++*cursor; }
+__global__ void advance(unsigned* cursor, unsigned columns) {
+    const unsigned next = *cursor + 1;
+    *cursor = next == columns ? 0 : next;
+}
 
 Buffer allocate(Session& gpu, size_t bytes) {
     gpu.buffers.push_back({0, bytes});
@@ -86,6 +90,7 @@ class Replay {
     std::array<Phase,3> steps;
     std::array<std::unique_ptr<Graph>,3> graphs;
     const bool graph_mode;
+    const unsigned columns;
 
     size_t words_bytes() const { return plan.input.bytes; }
     CUdeviceptr slot(Register reg) const { return registers.address + reg * words_bytes(); }
@@ -142,7 +147,7 @@ class Replay {
         transpose(dest, expand(plan.geometry, bytes));
     }
 
-    void append_product(Phase& sequence, const char* phase, Register out, Register left, Register right) {
+    void append_product(Phase& sequence, const char* phase, CUdeviceptr out, CUdeviceptr left, CUdeviceptr right) {
         unsigned input_nodes = 0;
         for (auto launch : plan.phases.at(phase)) {
             for (size_t i = 0; i < launch.args.size(); ++i) {
@@ -153,9 +158,9 @@ class Replay {
                     // directly to the destination, even when they are distinct.
                     const bool read = i == 1 && launch.symbol == "fftP";
                     input_nodes += read;
-                    arg = slot(read ? left : out);
+                    arg = read ? left : out;
                 } else if (arg == plan.right.address) {
-                    arg = slot(right);
+                    arg = right;
                 }
             }
             sequence.push_back(std::move(launch));
@@ -164,80 +169,201 @@ class Replay {
             throw std::runtime_error("unsupported Edwards PRPLL product entry point");
     }
 
+    void product(Phase& phase, Register out, Register left, Register right) {
+        append_product(phase, "multiply", slot(out), slot(left), slot(right));
+    }
+
+    void square(Phase& phase, Register out, Register in) {
+        append_product(phase, "single1", slot(out), slot(in), slot(in));
+    }
+
+    void sum(Phase& phase, Register out, Register a, Register b, int b_sign,
+             Register c = X, int c_sign = 0) {
+        // Use b again for two-operand expressions to keep every read valid.
+        const auto third = c_sign ? c : b;
+        const unsigned n = plan.geometry.n;
+        phase.push_back(kernel(reinterpret_cast<const void*>(combine), (n + block_size - 1) / block_size,
+                               block_size, {slot(out), slot(a), slot(b), slot(third), layout.address, n,
+                               uint64_t(uint32_t(b_sign)), uint64_t(uint32_t(c_sign))}));
+    }
+
+    void finish(Phase& phase, bool extended) {
+        product(phase, X, E, F);
+        product(phase, Y, G, H);
+        product(phase, Z, F, G);
+        if (extended) product(phase, T, E, H);
+    }
+
+    void double_point(Phase& phase, bool extended) {
+        square(phase, XX, X);
+        square(phase, YY, Y);
+        square(phase, CC, Z);
+        product(phase, Cross, X, Y);
+        sum(phase, E, Cross, Cross, 1);
+        sum(phase, G, XX, YY, 1);
+        sum(phase, H, XX, YY, -1);
+        sum(phase, F, G, CC, -1, CC, -1);
+        finish(phase, extended);
+    }
+
+    void add_point(Phase& phase, int sign, bool projective, bool extended) {
+        sum(phase, Sum, Y, X, sign);
+        product(phase, XX, X, Qx);
+        product(phase, YY, Y, Qy);
+        product(phase, CC, T, Qdt);
+        product(phase, Cross, Sum, Qsum);
+        if (sign > 0) sum(phase, E, Cross, XX, -1, YY, -1);
+        else sum(phase, E, YY, XX, -1, Cross, -1);
+        if (projective) product(phase, DD, Z, Qz);
+        const auto zz = projective ? DD : Z;
+        sum(phase, F, zz, CC, -sign);
+        sum(phase, G, zz, CC, sign);
+        sum(phase, H, YY, XX, -sign);
+        finish(phase, extended);
+    }
+
     Phase make_step(int sign) {
         Phase phase;
-        const auto square = [&](Register out, Register in) {
-            append_product(phase, "single1", out, in, in);
+        double_point(phase, sign != 0);
+        if (sign) {
+            const unsigned n = plan.geometry.n;
+            phase.push_back(kernel(reinterpret_cast<const void*>(select_dictionary),
+                (4 * n + block_size - 1) / block_size, block_size,
+                {slot(Qx), dictionary.address, digits.address, cursor.address, n}));
+            add_point(phase, sign, false, false);
+        }
+        phase.push_back(kernel(reinterpret_cast<const void*>(advance), 1, 1, {cursor.address, columns}));
+        return phase;
+    }
+
+    void copy(CUdeviceptr dest, CUdeviceptr from) const {
+        cuda(cuMemcpyDtoDAsync(dest, from, words_bytes(), gpu.stream), "copy Edwards dictionary point");
+    }
+
+    void multiply(CUdeviceptr dest, CUdeviceptr left, CUdeviceptr right) {
+        Phase phase;
+        append_product(phase, "multiply", dest, left, right);
+        gpu.runDirect(phase);
+    }
+
+    void download(CUdeviceptr point, uint32_t* out) const {
+        cuda(cuMemsetD8Async(plan.checksum.address, 0, plan.checksum.bytes, gpu.stream), "reset PRPLL checksum");
+        gpu.runDirect(point_io("decode", point));
+        cuda(cuStreamSynchronize(gpu.stream), "finish Edwards PRPLL residue decode");
+        std::vector<Word> words(plan.geometry.n);
+        uint64_t sum{};
+        cuda(cuMemcpyDtoH(words.data(), plan.input.address, words_bytes()), "read Edwards PRPLL words");
+        cuda(cuMemcpyDtoH(&sum, plan.checksum.address, sizeof(sum)), "read Edwards PRPLL checksum");
+        if (std::accumulate(words.begin(), words.end(), uint64_t{}) != sum)
+            throw std::runtime_error("Edwards PRPLL residue checksum mismatch");
+        const Word limit = Word{1} << (plan.geometry.maxWordBits() + 1);
+        if (std::any_of(words.begin(), words.end(), [=](Word word) { return word < -limit || word > limit; }))
+            throw std::runtime_error("Edwards PRPLL exit words exceeded the deferred-carry bound");
+        const auto bytes = compact(plan.geometry, words);
+        std::memcpy(out, bytes.data(), bytes.size());
+    }
+
+    void build_dictionary(const EdwardsNaf& naf, unsigned limbs, unsigned entries, Run& run) {
+        const auto started = Clock::now();
+        run.dictionary_built_on_gpu = true;
+        const auto entry_at = [&](unsigned entry, unsigned coordinate) {
+            return dictionary.address + (4ull * entry + coordinate) * words_bytes();
         };
-        const auto product = [&](Register out, Register left, Register right) {
-            append_product(phase, "multiply", out, left, right);
-        };
-        const unsigned n = plan.geometry.n;
-        const unsigned blocks = (n + block_size - 1) / block_size;
-        const auto sum = [&](Register out, Register a, Register b, int b_sign,
-                             Register c = X, int c_sign = 0) {
-            // Use b again for two-operand expressions to keep every read valid.
-            const auto third = c_sign ? c : b;
-            phase.push_back(kernel(reinterpret_cast<const void*>(combine), blocks, block_size,
-                {slot(out), slot(a), slot(b), slot(third), layout.address, n,
-                 uint64_t(uint32_t(b_sign)), uint64_t(uint32_t(c_sign))}));
-        };
-        const auto finish = [&] {
-            product(X, E, F);
-            product(Y, G, H);
-            product(Z, F, G);
+        const auto save_point = [&](unsigned entry) {
+            for (Register reg : {X, Y, Z}) copy(entry_at(entry, reg), slot(reg));
         };
 
-        square(XX, X);
-        square(YY, Y);
-        square(CC, Z);
-        product(Cross, X, Y);
-        sum(E, Cross, Cross, 1);
-        sum(G, XX, YY, 1);
-        sum(H, XX, YY, -1);
-        sum(F, G, CC, -1, CC, -1);
-        finish();
-        if (sign) {
-            product(T, E, H);
-            phase.push_back(kernel(reinterpret_cast<const void*>(select_dictionary), 4 * blocks, block_size,
-                {slot(Qx), dictionary.address, digits.address, cursor.address, n}));
-            sum(Sum, Y, X, sign);
-            product(XX, X, Qx);
-            product(YY, Y, Qy);
-            product(CC, T, Qdt);
-            product(Cross, Sum, Qsum);
-            if (sign > 0) sum(E, Cross, XX, -1, YY, -1);
-            else sum(E, YY, XX, -1, Cross, -1);
-            sum(F, Z, CC, -sign);
-            sum(G, Z, CC, sign);
-            sum(H, YY, XX, -sign);
-            finish();
+        std::vector<uint32_t> one(limbs);
+        one[0] = 1;
+        upload(slot(X), naf.dictionary.data());
+        upload(slot(Y), naf.dictionary.data() + limbs);
+        upload(slot(Z), one.data());
+        upload(slot(CurveD), naf.dictionary.data() + 2 * limbs);
+        save_point(0);
+        if (entries > 1) {
+            Phase twice;
+            double_point(twice, true);
+            product(twice, Qdt, T, CurveD);
+            sum(twice, Qsum, X, Y, 1);
+            gpu.runDirect(twice);
+            copy(slot(Qx), slot(X));
+            copy(slot(Qy), slot(Y));
+            copy(slot(Qz), slot(Z));
+            for (Register reg : {X, Y, Z}) copy(slot(reg), entry_at(0, reg));
+            multiply(slot(T), slot(X), slot(Y));
+            Phase add;
+            add_point(add, 1, true, true);
+            for (unsigned entry = 1; entry < entries; ++entry) {
+                gpu.runDirect(add);
+                save_point(entry);
+            }
         }
-        phase.push_back(kernel(reinterpret_cast<const void*>(advance), 1, 1, {cursor.address}));
-        return phase;
+
+        const auto tree_index = gpu.buffers.size();
+        const auto internal = entries == 1 ? CUdeviceptr{} :
+            allocate(gpu, size_t(entries - 1) * words_bytes()).address;
+        const auto tree = [&](unsigned node) {
+            return node < entries ? internal + (node - 1) * words_bytes() : entry_at(node - entries, Z);
+        };
+        for (unsigned node = entries - 1; node; --node)
+            multiply(tree(node), tree(node * 2), tree(node * 2 + 1));
+        std::vector<uint32_t> root(limbs);
+        download(tree(1), root.data());
+        invert_dictionary_roots(plan.geometry.p, limbs, 1, entries, naf.check_modulus, root, run,
+            [&](unsigned, auto& leaves) {
+                for (unsigned entry = 0; entry < entries; ++entry)
+                    download(tree(entries + entry), leaves.data() + size_t(entry) * limbs);
+            });
+        if (run.dictionary_status.front() == 0) {
+            upload(tree(1), root.data());
+            for (unsigned node = 1; node < entries; ++node) {
+                multiply(slot(XX), tree(node), tree(2 * node + 1));
+                multiply(tree(2 * node + 1), tree(node), tree(2 * node));
+                copy(tree(2 * node), slot(XX));
+            }
+            Phase affine_sum;
+            sum(affine_sum, Sum, X, Y, 1);
+            for (unsigned entry = 0; entry < entries; ++entry) {
+                multiply(slot(X), entry_at(entry, X), tree(entries + entry));
+                multiply(slot(Y), entry_at(entry, Y), tree(entries + entry));
+                multiply(slot(T), slot(X), slot(Y));
+                multiply(entry_at(entry, Z), slot(T), slot(CurveD));
+                gpu.runDirect(affine_sum);
+                copy(entry_at(entry, X), slot(X));
+                copy(entry_at(entry, Y), slot(Y));
+                copy(entry_at(entry, 3), slot(Sum));
+            }
+        }
+        cuda(cuStreamSynchronize(gpu.stream), "finish Edwards PRPLL device dictionary");
+        if (internal) {
+            cuda(cuMemFree(internal), "release Edwards PRPLL product tree");
+            gpu.buffers[tree_index].address = 0;
+        }
+        run.dictionary_device_wall_ms = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+        run.dictionary_gpu_ms = std::max(0., run.dictionary_device_wall_ms - run.dictionary_inverse_ms);
     }
 
 public:
     Replay(int device, const std::filesystem::path& path, const PrpllCandidate& candidate,
            const ecm_stage1::Stage1NttOptions& options,
-           const EdwardsNaf& naf, const std::vector<uint32_t>& initial, unsigned start)
-        : plan(gpu, path, device, true, false, options.prpll_l2), graph_mode(options.window != 0) {
+           const EdwardsNaf& naf, const std::vector<uint32_t>& initial, unsigned start, Run& run)
+        : plan(gpu, path, device, true, false, options.prpll_l2), graph_mode(options.window != 0),
+          columns(unsigned(naf.digits.size())) {
         const auto n = plan.geometry.n;
         if (plan.geometry.p != candidate.p || n != candidate.length || plan.type != pm1_prpll_3161 ||
             !plan.current.address || !plan.right.address)
             throw std::runtime_error("Edwards PRPLL plan changed during selection");
-        const unsigned limbs = (plan.geometry.p + 31) / 32;
         registers = allocate(gpu, register_count * words_bytes());
-        dictionary = allocate(gpu, (naf.dictionary.size() / limbs) * words_bytes());
+        const unsigned entries = 1u << (naf.window - 2);
+        dictionary = allocate(gpu, 4ull * entries * words_bytes());
         layout = allocate(gpu, n * sizeof(uint32_t));
         digits = allocate(gpu, naf.digits.size() * sizeof(int16_t));
         cursor = allocate(gpu, sizeof(start));
         init_layout();
         upload_bytes(digits.address, naf.digits.data(), digits.bytes);
-        upload_bytes(cursor.address, &start, sizeof(start));
-        for (Register reg : {X, Y, Z}) upload(slot(reg), initial.data() + reg * limbs);
-        for (size_t at = 0; at < naf.dictionary.size(); at += limbs)
-            upload(dictionary.address + (at / limbs) * words_bytes(), naf.dictionary.data() + at);
+        build_dictionary(naf, (plan.geometry.p + 31) / 32, entries, run);
+        if (run.dictionary_status.front() != 0) return;
+        reset(initial, start);
         for (int sign : {0, 1, -1}) {
             const size_t index = sign + 1;
             steps[index] = make_step(sign);
@@ -246,6 +372,12 @@ public:
                 gpu.prepare(*graphs[index], {&steps[index]});
             }
         }
+    }
+
+    void reset(const std::vector<uint32_t>& points, unsigned start) {
+        const unsigned limbs = (plan.geometry.p + 31) / 32;
+        upload_bytes(cursor.address, &start, sizeof(start));
+        for (Register reg : {X, Y, Z}) upload(slot(reg), points.data() + reg * limbs);
     }
 
     void step(int digit) const {
@@ -261,36 +393,21 @@ public:
     std::vector<uint32_t> points() const {
         const unsigned limbs = (plan.geometry.p + 31) / 32;
         std::vector<uint32_t> points(3ull * limbs);
-        std::vector<Word> words(plan.geometry.n);
-        for (Register reg : {X, Y, Z}) {
-            cuda(cuMemsetD8Async(plan.checksum.address, 0, plan.checksum.bytes, gpu.stream), "reset PRPLL checksum");
-            gpu.runDirect(point_io("decode", slot(reg)));
-            cuda(cuStreamSynchronize(gpu.stream), "finish Edwards PRPLL residue decode");
-            uint64_t sum{};
-            cuda(cuMemcpyDtoH(words.data(), plan.input.address, words_bytes()), "read Edwards PRPLL words");
-            cuda(cuMemcpyDtoH(&sum, plan.checksum.address, sizeof(sum)), "read Edwards PRPLL checksum");
-            if (std::accumulate(words.begin(), words.end(), uint64_t{}) != sum)
-                throw std::runtime_error("Edwards PRPLL residue checksum mismatch");
-            const Word limit = Word{1} << (plan.geometry.maxWordBits() + 1);
-            if (std::any_of(words.begin(), words.end(), [=](Word word) { return word < -limit || word > limit; }))
-                throw std::runtime_error("Edwards PRPLL exit words exceeded the deferred-carry bound");
-            const auto bytes = compact(plan.geometry, words);
-            std::memcpy(points.data() + reg * limbs, bytes.data(), bytes.size());
-        }
+        for (Register reg : {X, Y, Z}) download(slot(reg), points.data() + reg * limbs);
         return points;
     }
 };
 } // namespace
 
 Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
-                      const ecm_stage1::Stage1NttOptions& options, const Control& control) {
+                      const ecm_stage1::Stage1NttOptions& options, const Control& control, unsigned samples) {
     const auto setup = Clock::now();
     const unsigned limbs = (p + 31) / 32;
     if (naf.window < 2 || naf.window > 12)
         throw std::invalid_argument("Edwards PRPLL NAF window must be between 2 and 12");
     const unsigned entries = 1u << (naf.window - 2);
-    if (initial.size() != 3ull * limbs || naf.dictionary.size() != 4ull * entries * limbs ||
-        naf.build_dictionary || naf.digits.empty() || control.resume > naf.digits.size())
+    if (!naf.build_dictionary || initial.size() != 3ull * limbs || naf.dictionary.size() != 3ull * limbs ||
+         naf.digits.empty() || control.resume > naf.digits.size())
         throw std::invalid_argument("invalid Edwards PRPLL input");
 
     PrpllCandidate candidate{};
@@ -303,7 +420,8 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
     result.length = candidate.length;
     result.digit_bits = candidate.bpw;
     result.budget_bytes = memory_budget(free, options.memory_mib);
-    result.owned_bytes = candidate.buffer_bytes + register_count * candidate.length * sizeof(Word) +
+    result.dictionary_workspace_bytes = (entries-1ull) * candidate.length * sizeof(Word);
+    result.owned_bytes = candidate.buffer_bytes + result.dictionary_workspace_bytes + register_count * candidate.length * sizeof(Word) +
         dictionary_bytes + candidate.length * sizeof(uint32_t) + naf.digits.size() * sizeof(int16_t) + sizeof(unsigned);
     if (result.owned_bytes > result.budget_bytes ||
         (naf.dictionary_budget && dictionary_bytes > naf.dictionary_budget))
@@ -312,7 +430,7 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
                     p, candidate.length, candidate.fft.empty() ? "-" : candidate.fft.c_str(),
                     candidate.id.c_str(), dictionary_bytes);
 
-    Replay replay(device, path, candidate, options, naf, initial, control.resume);
+    Replay replay(device, path, candidate, options, naf, initial, control.resume, result);
     size_t remaining{};
     runtime(cudaMemGetInfo(&remaining, &capacity), "observe Edwards PRPLL memory");
     result.observed_bytes = free > remaining ? free - remaining : 0;
@@ -325,10 +443,39 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
     description.weighted = true;
     description.pm1_type = pm1_prpll_3161;
     if (control.describe) control.describe(description);
+    if (!result.dictionary_status.empty() && result.dictionary_status.front()) {
+        result.setup_seconds = std::chrono::duration<double>(Clock::now() - setup).count();
+        result.completed_bits = control.resume;
+        result.points = initial;
+        result.wall_ms = result.device_ms = {0.};
+        return result;
+    }
     if (control.iterations_started) control.iterations_started(result.budget_bytes - result.owned_bytes);
     const auto loop = Clock::now();
     result.setup_seconds = std::chrono::duration<double>(loop - setup).count();
     result.completed_bits = control.resume;
+    if (control.sample_target_ms) {
+        const auto time = [&](unsigned blocks) {
+            cuda(cuEventRecord(replay.begin(), replay.stream()), "start Edwards PRPLL tune group");
+            for (unsigned block = 0; block < blocks; ++block)
+                for (const auto digit : naf.digits) replay.step(digit);
+            cuda(cuEventRecord(replay.end(), replay.stream()), "finish Edwards PRPLL tune group");
+            cuda(cuEventSynchronize(replay.end()), "wait for Edwards PRPLL tune group");
+            float ms{};
+            cuda(cuEventElapsedTime(&ms, replay.begin(), replay.end()), "time Edwards PRPLL tune group");
+            return double(ms);
+        };
+        const auto pilot = time(1);
+        result.points = replay.points();
+        result.blocks_per_sample = unsigned(std::clamp(std::round(control.sample_target_ms / std::max(.001, pilot)), 1., 1024.));
+        for (unsigned sample = 0; sample < samples; ++sample) {
+            if (control.poll && control.poll(0).stop) { result.stopped = true; return result; }
+            replay.reset(initial, 0);
+            result.device_ms.push_back(time(result.blocks_per_sample));
+        }
+        result.completed_bits = unsigned(naf.digits.size());
+        return result;
+    }
     double device_ms = 0;
     while (result.completed_bits < naf.digits.size()) {
         if (control.poll) {

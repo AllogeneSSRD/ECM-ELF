@@ -57,19 +57,14 @@ inline void order_four_calibration_dictionary(std::vector<uint32_t>& table, unsi
 // shared NTT packer. One inverse normalizes all odd multiples of a curve.
 inline Setup affine_dictionary(std::vector<uint32_t>& table, unsigned curves, unsigned lane,
                                unsigned words, unsigned window, mpz_srcptr px, mpz_srcptr py,
-                               mpz_srcptr d, mpz_srcptr n, mpz_ptr factor,
-                               MersenneConstruction* mersenne = nullptr) {
+                               mpz_srcptr d, mpz_srcptr n, mpz_ptr factor) {
     const unsigned entries = 1u << (window - 2);
     Array points(4 * entries), prefix(entries + 1);
     std::array<Integer, 4> twice;
     Integer a, b, c, e, f, g, h, inverse_z, iz, sum_twice;
-    const auto reduce = [n, mersenne](mpz_ptr r) {
-        if (mersenne) mersenne->reduce(r);
-        else mpz_mod(r, r, n);
-    };
-    const auto mul = [&](mpz_ptr r, mpz_srcptr x, mpz_srcptr y) {
+    const auto mul = [n](mpz_ptr r, mpz_srcptr x, mpz_srcptr y) {
         mpz_mul(r, x, y);
-        reduce(r);
+        mpz_mod(r, r, n);
     };
     mpz_set(points[0], px);
     mpz_set(points[1], py);
@@ -128,7 +123,7 @@ inline Setup affine_dictionary(std::vector<uint32_t>& table, unsigned curves, un
         mul(c.v, a.v, b.v);
         mul(c.v, c.v, d);
         mpz_add(e.v, a.v, b.v);
-        reduce(e.v);
+        mpz_mod(e.v, e.v, n);
         const mpz_srcptr coordinates[] = {a.v, b.v, c.v, e.v};
         for (unsigned slot = 0; slot < 4; ++slot) {
             auto* dest = table.data() + ((size_t(j + slot) * curves + lane) * words);

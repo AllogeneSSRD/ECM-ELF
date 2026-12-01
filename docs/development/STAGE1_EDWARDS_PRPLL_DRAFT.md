@@ -8,3 +8,11 @@ PRPLL 字顺序以导出计划的转置结果为准，兼容二次幂和 PFA 形
 
 - M1310723 的 Graph、直接提交和加权 Goldilocks 存档一致。B1=8192 的 NAF 检查点双向恢复后，曲线、游标、存档和因子 2621447 一致。剥除 2621447 的两曲线任务也与 Goldilocks 对拍，type 71 按两次一曲线批次完成。
 - M19561309 的 B1=7 任务与 GMP Edwards 存档逐字节一致。M5000011、M10000019、M19561309 的生产计时和字典成本见 [性能记录](../performance/STAGE1_MERSENNE_NTT.md#edwards-prpll-fft3161)。
+
+## 设备建表与调优配方
+
+type 71 的设备端建表复用已加载的 FFT3161 模乘、Edwards 倍点和加点，以及加权 Goldilocks 的根求逆和因子判断。种子点上传后，GPU 生成奇数倍点和分母乘积树。常规路径回读一个分母根，上传其逆元后在设备上生成全部仿射表项。乘积树的内部节点缓冲在主循环前释放。
+
+调优表按设备、指数、NAF 窗口存放 FFT、PRPLL 编译参数、计划缓存键、Graph 和 L2 设置。worker 由配方定位或生成 native replay 计划。旧计划目录可在调优时导入，新生成的计划放入通用编译缓存。编码、建表、计划生成和结果回读分别在采样区间外完成。
+
+M1310723 通过 Graph、直接提交、双向恢复、因子和余因子对拍，并从空缓存独立生成、复测、加载和重建同一配方。M19561309、B1=4096、w6、sigma26 使用自动调优的 768K 配方完成生产曲线，存档与旧主机建表逐字节一致。[调优流程回归](../../tools/test/test_stage1_edwards_prpll_tune.py) · [宽位测量](../performance/STAGE1_MERSENNE_NTT.md#edwards-prpll-fft3161)

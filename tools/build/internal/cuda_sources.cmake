@@ -67,6 +67,7 @@ set(ECM_STAGE1_CUDA_SOURCES
     src/ecm/stage1/cuda/ntt/ladder.cu
     src/ecm/stage1/cuda/ntt/pm1_crt.cu
     src/ecm/stage1/cuda/ntt/pm1_prpll.cpp
+    src/ecm/stage1/cuda/ntt/prpll_cache.cpp
     src/ecm/stage1/cuda/ntt/edwards_prpll.cu
     src/ecm/stage1/cuda/ntt/batches.cpp
     src/ecm/stage1/cuda/ntt/workflow.cpp

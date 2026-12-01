@@ -487,7 +487,7 @@ ntt_convolution = "auto"
 
 类型 `string` · 范围 `[auto|linear|weighted|prpll-3161]` · Worker 覆盖 `[worker.N] ntt_convolution` · 级别 `高级`。
 
-auto 按 Goldilocks 实测选型，缺失时短调优。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）为 CUDA Edwards NAF 使用预先导出的 PRPLL FFT3161 计划，每批一条曲线。
+auto 按 Goldilocks 实测选型，缺失时短调优。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）为 CUDA Edwards NAF 使用 FFT3161 调优配方及内核缓存，每批一条曲线。
 
 ### ntt_length
 

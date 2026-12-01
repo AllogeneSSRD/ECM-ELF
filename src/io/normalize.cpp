@@ -298,6 +298,7 @@ static ecm_stage1::Stage1Options normalize_options(const EcmQueueConfig& cfg,
     ntt.max_batch = unsigned(cfg.ntt_max_batch);
     ntt.max_batch_pm1 = unsigned(cfg.ntt_max_batch_pm1);
     ntt.type_pm1 = unsigned(cfg.ntt_type_pm1);
+    ntt.prpll_cache_dir = (std::filesystem::u8path(normalized_cache_dir({},exe,cwd)) / "kernel").u8string();
     ntt.pad_batch = cfg.ntt_pad_batch != 0;
     ntt.allow_known_factors = cfg.ntt_allow_known_factors != 0;
     opt.execution.gpu_mul_path = cfg.kernel_mul;

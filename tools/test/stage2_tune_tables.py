@@ -7,8 +7,8 @@ from stage2_tune_matrix import ntt_matrix_lengths
 
 
 def summaries(document, kind='sample'):
-    if document.get('profile',{}).get('format') not in range(8,22):
-        raise ValueError('This reader requires portable profile format 8–21')
+    if document.get('profile',{}).get('format') not in range(8,23):
+        raise ValueError('This reader requires portable profile format 8–22')
     result=[]
     tables=document.get({'sample':'width','ntt':'ntt','parallel':'stage2_parallel'}[kind],{})
     for key, table in ([(None,tables)] if 'matrix' in tables else tables.items()):

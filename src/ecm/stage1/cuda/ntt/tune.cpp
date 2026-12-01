@@ -2,6 +2,7 @@
 #include "batch_timing.h"
 #include "pm1_crt.h"
 #include "pm1_prpll.h"
+#include "prpll_cache.h"
 #include "pm1_timing.h"
 #include "profiles.h"
 #include "ecm/stage1/ntt_target.h"
@@ -2405,6 +2406,254 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
     if (!found) throw BudgetError("no P-1 NTT length or batch fits the grid and memory budget");
     return 0;
 }
+const Fields* best_edwards_prpll_row(const pt::Profile& db, const Device& device, unsigned p,
+                                    unsigned window, const Stage1NttOptions& options) {
+    const Fields* best = nullptr;
+    for (const auto& row : db.edwards_prpll) {
+        const auto& condition = db.conditions.at(ecm_stage2::tune::uint(row,"condition"));
+        if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid ||
+            ecm_stage2::tune::uint(row,"reference_bits") != p ||
+            (window && ecm_stage2::tune::uint(row,"naf_window") != window) ||
+            (options.length && ecm_stage2::tune::uint(row,"length") != options.length) ||
+            (options.bpw && ecm_stage2::tune::uint(row,"bpw") > options.bpw) ||
+            ecm_stage2::tune::uint(row,"ntt_memory_bytes") > device.budget) continue;
+        if (!best || ecm_stage2::tune::real(row,"iter_per_s") > ecm_stage2::tune::real(*best,"iter_per_s")) best = &row;
+    }
+    return best;
+}
+
+struct EdwardsRecipe {
+    PrpllRecipe recipe;
+    std::filesystem::path import;
+    std::string id, base;
+};
+
+int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
+                       const ecm_stage1::NttTuneGrid& grid, unsigned seconds) {
+    using namespace ecm_stage1;
+    if (task.execution.selection.curve != CurveModel::Edwards ||
+        (grid.batch_explicit && !grid.batch.contains(1)))
+        throw std::invalid_argument("FFT3161 tune requires Edwards with batch=1");
+    if (grid.exp.first && grid.exp.last < prpll_short_carry_min_exponent)
+        throw std::invalid_argument("FFT3161 tune exponent is below the short-carry limit");
+    const auto& configured = task.execution.ntt;
+    const auto device = device_info(task.execution.device_index, configured.memory_mib);
+    const auto deadline = seconds ? now_s()+seconds : 0;
+    const auto db = load(configured.tune_file);
+    const auto legacy = pm1_prpll_candidates(device.index, grid, configured);
+    std::set<unsigned> exponents;
+    const auto add_exp = [&](unsigned p) {
+        if (p >= prpll_short_carry_min_exponent && grid.exp.contains(p)) exponents.insert(p);
+    };
+    if (grid.exp.first) { add_exp(grid.exp.first); add_exp(grid.exp.last); }
+    for (const auto& candidate : legacy) if (candidate.type == pm1_prpll_3161) add_exp(candidate.p);
+    for (const auto& row : db.edwards_prpll)
+        if (grid.length.contains(unsigned(ecm_stage2::tune::uint(row,"length")))) add_exp(unsigned(ecm_stage2::tune::uint(row,"reference_bits")));
+    if (prpll_exporter_available() && (!grid.exp.first || grid.exp.first != grid.exp.last)) {
+        for (unsigned multiplier : {1,2,3,4,6,7,8}) {
+            const unsigned length = prpll_min_length * multiplier;
+            if (grid.length.contains(length) && (!configured.length || configured.length == length))
+                add_exp(std::min(pm1_ntt_max_exponent, 22*length));
+        }
+    }
+    if (exponents.empty())
+        throw std::invalid_argument("FFT3161 tune needs exp=P, a matching cached recipe, or ECM_PRPLL_EXPORTER");
+
+    TuneNafSamples samples(b1);
+    const unsigned first_window = grid.naf.first ? grid.naf.first : task.execution.naf_w ? task.execution.naf_w : 6;
+    const unsigned last_window = grid.naf.last ? grid.naf.last : first_window;
+    bool published = false;
+    for (const unsigned p : exponents) {
+        ecm_edwards::Integer modulus, value, gcd;
+        mpz_setbit(modulus.v,p);
+        mpz_sub_ui(modulus.v,modulus.v,1);
+        const unsigned words = (p+31)/32;
+        std::vector<uint32_t> seed(3ull*words), initial(3ull*words);
+        // The order-four calibration point has a valid device dictionary over
+        // every admitted target. A dense unit scales the neutral accumulator.
+        seed.front()=1;
+        seed[2ull*words]=2;
+        std::mt19937 random(0x1f83d9abu);
+        auto* unit=initial.data()+words;
+        do {
+            std::generate_n(unit,words,[&] { return random(); });
+            if (p%32) unit[words-1]&=(1u<<(p%32))-1;
+            mpz_import(value.v,words,-1,sizeof(uint32_t),0,0,unit);
+            mpz_gcd(gcd.v,value.v,modulus.v);
+        } while (mpz_cmp_ui(gcd.v,1)!=0);
+        std::copy_n(unit,words,unit+words);
+
+        for (unsigned w=first_window; w<=last_window; ++w) {
+            if (ecm_stage1_stop_requested()) return 0;
+            if (deadline && now_s() >= deadline) throw TimeLimit();
+            const auto& naf_sample=samples.get(w);
+            const auto first_big=std::upper_bound(naf_sample.blocks.begin(),naf_sample.blocks.end(),32u,
+                [](unsigned n,const TuneBlock& block) {return n<block.steps;});
+            const auto& block=first_big==naf_sample.blocks.begin() ? naf_sample.blocks.front() : *std::prev(first_big);
+            const auto& digits=block.digits.empty() ? naf_sample.digits : block.digits;
+            const size_t dict_budget=size_t(task.execution.naf_memory_mb)*ecm_edwards_memory::mb;
+            const EdwardsNaf naf{w,digits,seed,dict_budget,true};
+
+            std::vector<EdwardsRecipe> candidates;
+            std::set<std::pair<std::string,std::string>> seen;
+            const auto add = [&](EdwardsRecipe candidate) {
+                const auto length=prpll_recipe_length(candidate.recipe.fft);
+                if (!length || !grid.length.contains(length) || (configured.length && configured.length!=length)) return;
+                if (seen.emplace(candidate.recipe.fft,candidate.recipe.uses).second)
+                    candidates.push_back(std::move(candidate));
+            };
+            const auto* old=best_edwards_prpll_row(db,device,p,w,configured);
+            const bool recheck=old && !grid.force && ecm_stage2::tune::uint(*old,"b1")==b1 &&
+                grid.length.contains(unsigned(ecm_stage2::tune::uint(*old,"length")));
+            if (old) {
+                EdwardsRecipe recipe{{pt::text(*old,"fft"),old->count("prpll_uses") ? pt::text(*old,"prpll_uses") : ""}, {}, {}, {}};
+                for (const auto& item : legacy)
+                    if (item.p==p && item.type==pm1_prpll_3161 && item.fft==recipe.recipe.fft &&
+                        item.uses==recipe.recipe.uses) { recipe.import=item.directory; break; }
+                add(std::move(recipe));
+            }
+            const auto add_screen_candidates = [&] {
+                for (const auto& item : legacy)
+                    if (item.type==pm1_prpll_3161 && item.p==p && item.tune_base.empty())
+                        add({{item.fft,item.uses},item.directory,item.id,{}});
+                std::set<unsigned> lengths;
+                for (auto recipe : prpll_recipes(p,configured.length)) {
+                    const auto length=prpll_recipe_length(recipe.fft);
+                    if (!grid.length.contains(length)) continue;
+                    if (!grid.length.first && lengths.size()>=2 && !lengths.count(length)) break;
+                    lengths.insert(length);
+                    add({std::move(recipe),{},{},{}});
+                }
+            };
+            struct Score {
+                EdwardsRecipe choice;
+                Stage1NttOptions options;
+                Measurement sample;
+                double rate() const {return sample.throughput()*sample.steps;}
+            };
+            std::vector<uint32_t> reference;
+            const auto measure = [&](const EdwardsRecipe& candidate, int graph, bool l2, bool fine) -> std::optional<Score> {
+                if (deadline && now_s() >= deadline) throw TimeLimit();
+                auto options=configured;
+                options.length=prpll_recipe_length(candidate.recipe.fft);
+                options.window=graph;
+                options.prpll_l2=l2;
+                options.prpll_fft=candidate.recipe.fft;
+                options.prpll_uses=candidate.recipe.uses;
+                try {
+                    const auto path=cache_prpll_recipe(device.index,p,candidate.recipe,options,candidate.import);
+                    options.prpll_plan=path.filename().u8string();
+                } catch (const std::exception& error) {
+                    ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s %s\n",p,candidate.recipe.fft.c_str(),error.what());
+                    return {};
+                }
+                Measurement m;
+                m.batch=1;
+                Control control;
+                control.describe=[&](const Plan& plan){m.plan=plan;};
+                control.poll=[](unsigned) {return Control::Action{false,ecm_stage1_stop_requested()};};
+                control.sample_target_ms=grid.group_ms;
+                Run run;
+                try {
+                    run=edwards_prpll_naf(device.index,p,initial,naf,options,control,
+                                          fine ? grid.fine_repeats : grid.coarse_repeats);
+                } catch (const BudgetError& error) {
+                    ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s %s\n",p,candidate.recipe.fft.c_str(),error.what());
+                    return {};
+                }
+                if (run.stopped) throw Cancelled();
+                if (run.device_ms.empty() || (!run.dictionary_status.empty() && run.dictionary_status.front()))
+                    throw std::runtime_error("Edwards FFT3161 rejected the calibration dictionary");
+                if (reference.empty()) reference=std::move(run.points);
+                else if (reference!=run.points) throw std::runtime_error("Edwards FFT3161 calibration residue mismatch");
+                m.steps=unsigned(digits.size())*run.blocks_per_sample;
+                m.blocks=run.blocks_per_sample;
+                m.ms=std::move(run.device_ms);
+                m.owned=run.owned_bytes;
+                m.observed=run.observed_bytes;
+                m.budget=run.budget_bytes;
+                return Score{candidate,std::move(options),std::move(m)};
+            };
+            const auto faster=[](const Score& a,const Score& b) {
+                return a.rate()>b.rate() || (a.rate()==b.rate() && a.sample.owned<b.sample.owned);
+            };
+            std::optional<Score> best;
+            const auto accept=[&](std::optional<Score> item) {
+                if (item && (!best || faster(*item,*best))) best=std::move(item);
+            };
+            const int graph=configured.window==0 ? 0 : 1;
+            if (recheck && !candidates.empty()) {
+                ecm_log_accent(EcmLogAccent::Subtitle,"stage1_ntt_prpll_recheck: p=%u naf=%u target_ms=%u\n",p,w,grid.group_ms);
+                accept(measure(candidates.front(),configured.window<0 ? int(ecm_stage2::tune::uint(*old,"graph_bits")) : graph,
+                               ecm_stage2::tune::uint(*old,"l2_persist")!=0,true));
+            }
+            if (!best) {
+                add_screen_candidates();
+                std::map<unsigned,Score> length_winners;
+                for (const auto& candidate : candidates) {
+                    if (auto tested=measure(candidate,graph,true,false)) {
+                        const auto length=tested->options.length;
+                        const auto winner=length_winners.find(length);
+                        if (winner==length_winners.end() || faster(*tested,winner->second))
+                            length_winners.insert_or_assign(length,std::move(*tested));
+                    }
+                }
+                std::vector<Score> screen;
+                for (auto& [length,winner] : length_winners) {
+                    ecm_log_accent(EcmLogAccent::Report,"stage1_ntt_prpll_length: p=%u naf=%u length=%u coarse_iter_per_s=%.3f target_ms=%u\n",
+                                   p,w,length,winner.rate(),grid.group_ms);
+                    screen.push_back(std::move(winner));
+                }
+                std::stable_sort(screen.begin(),screen.end(),faster);
+                const auto admitted=(screen.size()+4)/5;
+                for (size_t i=0; i<admitted; ++i) {
+                    const auto& candidate=screen[i].choice;
+                    for (bool l2 : {true,false}) {
+                        accept(measure(candidate,graph,l2,true));
+                        if (configured.window<0) accept(measure(candidate,0,l2,true));
+                    }
+                    if (!candidate.id.empty()) {
+                        const int fine_graph=best ? best->options.window : graph;
+                        const bool fine_l2=!best || best->options.prpll_l2;
+                        for (const auto& item : legacy)
+                            if (item.type==pm1_prpll_3161 && item.p==p && item.fft==candidate.recipe.fft &&
+                                item.tune_base==candidate.id)
+                                accept(measure({{item.fft,item.uses},item.directory,item.id,item.tune_base},
+                                               fine_graph,fine_l2,true));
+                    }
+                }
+            }
+            if (!best) continue;
+            const auto& pick=*best;
+            if (!configured.tune_file.empty()) {
+                const auto parent=std::filesystem::u8path(configured.tune_file).parent_path();
+                if (!parent.empty()) std::filesystem::create_directories(parent);
+                ecm_io::FileLock lock(configured.tune_file);
+                auto profile=load(configured.tune_file);
+                const auto condition=profile.condition({{"uuid_hex",pt::quoted(device.uuid)}});
+                Fields row{{"condition",std::to_string(condition)},{"ntt_type",pt::quoted(pt::edwards_prpll_ntt_type)},
+                    {"curve",pt::quoted("edwards")},{"length",std::to_string(pick.options.length)},{"batch","1"},
+                    {"max_exp",std::to_string(pick.sample.plan.max_exp)},{"reference_bits",std::to_string(p)},
+                    {"bpw",std::to_string(pick.sample.plan.bpw)},{"naf_window",std::to_string(w)},
+                    {"b1",std::to_string(b1)},{"fft",pt::quoted(pick.options.prpll_fft)},
+                    {"prpll_uses",pt::quoted(pick.options.prpll_uses)},{"prpll_build_kernel",pt::quoted(pick.options.prpll_plan)},
+                    {"l2_persist",pick.options.prpll_l2 ? "1" : "0"},{"graph_bits",std::to_string(pick.options.window)},
+                    {"iter_per_s",pt::numeric(pick.rate())},{"timed_steps",std::to_string(pick.sample.steps)},
+                    {"median_ms",pt::numeric(pick.sample.time())},{"sample_target_ms",std::to_string(grid.group_ms)},
+                    {"repeats",std::to_string(pick.sample.ms.size())},{"ntt_memory_bytes",std::to_string(pick.sample.owned)}};
+                pt::stamp_provenance(row);
+                profile.update_edwards_prpll(std::move(row));
+                ecm_io::write_atomic(configured.tune_file,profile.serialize(true));
+            }
+            ecm_log_accent(EcmLogAccent::Report,"stage1_ntt_prpll_best: p=%u naf=%u type=71 length=%u fft=%s graph=%d l2=%u iter_per_s=%.3f actual_ms=%.3f target_ms=%u\n",
+                           p,w,pick.options.length,pick.options.prpll_fft.c_str(),pick.options.window,
+                           unsigned(pick.options.prpll_l2),pick.rate(),pick.sample.time(),grid.group_ms);
+            published=true;
+        }
+    }
+    if (!published) throw std::runtime_error("no Edwards FFT3161 plan matched the tune request");
+    return 0;
+}
 } // namespace
 
 int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_stage1::NttTuneGrid& grid,
@@ -2413,11 +2662,17 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
     try {
         if (!(b1 >= 2 && b1 <= 5000000000.0)) throw std::invalid_argument("invalid tune B1");
         if (grid.pm1) return tune_pm1(task,uint64_t(b1),grid,exhaustive,seconds);
-        if (task.execution.ntt.prpll3161())
-            throw std::invalid_argument("Edwards PRPLL currently uses its exported FFT3161 plan; Stage1 tune supports Goldilocks");
-        if (grid.exp.last > stage1_ntt_max_exponent || (grid.exp.first && grid.exp.first < stage1_ntt_min_exponent))
-            throw std::invalid_argument("tune exponent outside supported range");
+        const auto& ntt = task.execution.ntt;
         const bool edwards = task.execution.selection.curve == CurveModel::Edwards;
+        const bool wide_grid = grid.exp.first > stage1_ntt_max_exponent || grid.length.first > stage1_ntt_max_length;
+        if (ntt.prpll3161() || grid.prpll || (ntt.automatic() && edwards && wide_grid))
+            return tune_edwards_prpll(task,uint64_t(b1),grid,seconds);
+        if (grid.exp.last > stage1_ntt_max_exponent || grid.length.last > stage1_ntt_max_length)
+            throw std::invalid_argument("Goldilocks ECM tune supports at most " + std::to_string(stage1_ntt_max_exponent) +
+                " exponent bits and " + std::to_string(stage1_ntt_max_length) +
+                " NTT points. Use Edwards (--param e) and type=71 for a wider grid.");
+        if (grid.exp.first && grid.exp.first < stage1_ntt_min_exponent)
+            throw std::invalid_argument("tune exponent outside supported range");
         if (grid.naf.first && !edwards) throw std::invalid_argument("naf requires Edwards (--param e)");
         if (grid.batch.first > task.execution.ntt.max_batch)
             throw std::invalid_argument("requested batch exceeds [stage1] ntt_max_batch");
@@ -2453,6 +2708,8 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
         return 0;
     } catch (const TimeLimit&) {
         ecm_ts_fprintf(stdout,"%s: status=time_limit\n",grid.pm1 ? "pm1_stage1_tune" : "stage1_ntt_grid");
+        return 0;
+    } catch (const Cancelled&) {
         return 0;
     } catch (const std::exception& e) {
         ecm_ts_fprintf(stderr, "ERROR: %s\n", e.what());
@@ -2612,7 +2869,16 @@ unsigned production_window(const ecm_stage1::Stage1Request& request, unsigned p,
     using ecm_stage2::tune::uint;
     const auto& exec = request.options.execution;
     const unsigned configured = naf_window(request);
-    if (exec.ntt.prpll3161()) return configured ? configured : 6;
+    if (exec.ntt.prpll3161()) {
+        if (configured) return configured;
+        if (!exec.ntt.tune_file.empty()) {
+            const auto profile=load(exec.ntt.tune_file);
+            const auto device=device_info(exec.device_index,exec.ntt.memory_mib);
+            if (const auto* best=best_edwards_prpll_row(profile,device,p,0,exec.ntt))
+                return unsigned(uint(*best,"naf_window"));
+        }
+        return 6;
+    }
     if (exec.ntt.tune_file.empty() || request.b1 < 2) return configured;
     const bool edwards = exec.selection.curve == CurveModel::Edwards;
     const auto device = device_info(exec.device_index, exec.ntt.memory_mib);
@@ -2684,6 +2950,23 @@ unsigned production_window(const ecm_stage1::Stage1Request& request, unsigned p,
     if (edwards && !configured)
         ecm_ts_fprintf(stdout,"stage1_ntt_naf_selection: p=%u naf=%u source=%s\n",p,selected,best ? "tune" : "default");
     return selected;
+}
+
+Stage1NttOptions select_edwards_prpll_plan(int index, unsigned p, unsigned window, const Stage1NttOptions& base) {
+    if (base.tune_file.empty()) return base;
+    const auto device=device_info(index,base.memory_mib);
+    const auto profile=load(base.tune_file);
+    const auto* row=best_edwards_prpll_row(profile,device,p,window,base);
+    if (!row) row=best_edwards_prpll_row(profile,device,p,0,base);
+    if (!row) return base;
+    using ecm_stage2::tune::uint;
+    auto options=base;
+    options.length=unsigned(uint(*row,"length"));
+    options.prpll_fft=pt::text(*row,"fft");
+    options.prpll_uses=row->count("prpll_uses") ? pt::text(*row,"prpll_uses") : "";
+    if (base.window<0) options.window=int(uint(*row,"graph_bits"));
+    options.prpll_l2=uint(*row,"l2_persist")!=0;
+    return options;
 }
 
 bool production_batch_fits(const ecm_stage1::Stage1Request& request, unsigned p, unsigned window) {

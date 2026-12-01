@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pm1_prpll.h"
 #include "pm1_replay.h"
+#include "prpll_cache.h"
 #include "prpll_plan_runtime.h"
 #include "ladder.h"
 #include "ecm/platform/logging.h"
@@ -73,7 +74,7 @@ PrpllCandidate describe(const std::filesystem::path& directory,unsigned p,
         throw std::runtime_error("invalid PRPLL tune-use metadata");
     return {p,plan.type,g.n,g.maxWordBits(),unsigned(std::min<uint64_t>(limit,ecm_stage1::pm1_ntt_max_exponent)),
             buffer_bytes,options.prpll_plan.empty() ? "default" : options.prpll_plan,std::move(fft),
-            std::move(uses),std::move(tune_base),std::move(tune_option)};
+            std::move(uses),std::move(tune_base),std::move(tune_option),directory};
 }
 
 class PrpllLane {
@@ -203,11 +204,26 @@ std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage
                                          PrpllCandidate& candidate) {
     auto selection = options;
     selection.type_pm1 = pm1_prpll_3161;
-    const auto path = plan_path(device, p, selection);
-    candidate = describe(path, p, selection);
-    // The Edwards replay owns its own working registers.
-    candidate.buffer_bytes -= 5ull * candidate.length * sizeof(int64_t);
-    return path;
+    const auto inspect = [&](const std::filesystem::path& path, bool cached) {
+        candidate = describe(path, p, selection);
+        if (cached) candidate.id = path.filename().u8string();
+        // The Edwards replay owns its own working registers.
+        candidate.buffer_bytes -= 5ull * candidate.length * sizeof(int64_t);
+        return path;
+    };
+    if (!selection.prpll_fft.empty())
+        return inspect(cache_prpll_recipe(device, p, {selection.prpll_fft, selection.prpll_uses}, selection), true);
+    if (!plan_root().empty()) {
+        const auto legacy = plan_path(device, p, selection);
+        if (std::filesystem::is_regular_file(legacy / "plan.txt"))
+            return inspect(legacy, false);
+    }
+    std::string error = "no legal short-carry FFT3161 shape for this exponent and length";
+    for (const auto& recipe : prpll_recipes(p, selection.length)) {
+        try { return inspect(cache_prpll_recipe(device, p, recipe, selection), true); }
+        catch (const std::exception& e) { error = e.what(); }
+    }
+    throw std::runtime_error(error);
 }
 
 std::vector<PrpllCandidate> pm1_prpll_candidates(int device,const ecm_stage1::NttTuneGrid& grid,

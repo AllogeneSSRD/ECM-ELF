@@ -46,14 +46,15 @@ void parse_tune(std::string spec, ecm_stage1::NttTuneGrid& grid) {
             if (first > last) throw std::invalid_argument("reversed tune range: " + key);
             return TuneRange{first, last};
         };
-        if (key == "find") grid.find_percent = number(value, 1, 99);
+        if (key == "type" && !grid.pm1) {
+            grid.prpll = number(value, 71, 71) == 71;
+        } else if (key == "find") grid.find_percent = number(value, 1, 99);
         else if (key == "force") grid.force = number(value, 0, 1) != 0;
         else if (value.empty()) {
             if (key != "exp" && key != "length" && key != "naf" && key != "batch" && key != "time" && key != "repeat")
                 throw std::invalid_argument("unknown tune field: " + key);
-        } else if (key == "exp") grid.exp = range(stage1_ntt_min_exponent,
-                                                 grid.pm1 ? pm1_ntt_max_exponent : stage1_ntt_max_exponent);
-        else if (key == "length") grid.length = range(2, grid.pm1 ? pm1_ntt_max_length : stage1_ntt_max_length);
+        } else if (key == "exp") grid.exp = range(stage1_ntt_min_exponent, pm1_ntt_max_exponent);
+        else if (key == "length") grid.length = range(2, pm1_ntt_max_length);
         else if (key == "naf") grid.naf = value == "0" ? TuneRange{} : range(2, 12);
         else if (key == "batch") {
             grid.batch = range(1, stage1_ntt_max_curves);
@@ -99,7 +100,7 @@ void print_usage(const char* prog) {
               << "Usage:\n"
               << "  " << name << " [--config FILE] [--worker N]          Run the Stage1 queue\n"
               << "  echo '<N>' | " << name << " [options] B1 [B2]    Run Stage1 on stdin\n"
-              << "  " << name << " -tune [ntt][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
+              << "  " << name << " -tune [ntt][,type=71][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune pm1[,ntt][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << R"(
 Curve and task:
@@ -169,7 +170,7 @@ GPU execution:
                        Honors -d, --param and --curve.
   --bits <P>          With --gpu-info, select one operand width (0 = all tiers).
                        With --tune ntt, select one exponent width (0 = full grid).
-  -tune, --tune       Optional ntt,exp=P or length=L,naf=W,batch=B,time=N,repeat=A:B,find=N,force.
+  -tune, --tune       Optional ntt,type=71,exp=P or length=L,naf=W,batch=B,time=N,repeat=A:B,find=N,force.
                        P,L,W,B accept inclusive min-max. Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).
                        Optional positional B1 defaults to 128. Use --param e --naf-w W for Edwards NAF.
                        Store and reuse measured configurations in the shared TOML tune_file.

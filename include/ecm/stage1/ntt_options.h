@@ -26,6 +26,7 @@ struct Stage1NttOptions {
     unsigned max_batch_pm1 = 0;
     unsigned type_pm1 = 1;
     std::string prpll_plan;
+    std::string prpll_fft, prpll_uses, prpll_cache_dir;
     bool prpll_l2 = true;
     unsigned batch_target_percent = 95;
     unsigned naf_gpu_min_bits = 0;

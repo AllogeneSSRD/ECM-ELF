@@ -227,9 +227,11 @@ linear 和 weighted 按各自 NTT 长度估算每条曲线的工作区和 NAF �
 
 ### Edwards PRPLL FFT3161（type 71）
 
-在 `[stage1]` 中设 `param = "e"`、`target = "gpu"`、`gpu_algorithm = "ntt"`、`ntt_convolution = "prpll-3161"`。也可将卷积写为 `"71"`。该后端使用 `ECM_PRPLL_PLAN_DIR/<设备>/71/<p>/plan.txt` 下预先导出的短进位 FFT3161 计划。最低 128K 长度的指数下限为 1,310,720。ECM 上限为 20,971,520 位，具体任务仍以计划的 CRT 容量和显存预算为准。完整梅森数和已启用的梅森余因子承载沿用现有准入规则。[计划导出](../development/PM1_CRT_NTT_DRAFT.md#prpll-plan-export)
+在 `[stage1]` 中设 `param = "e"`、`target = "gpu"`、`gpu_algorithm = "ntt"`、`ntt_convolution = "prpll-3161"`。也可将卷积写为 `"71"`。最低 128K 长度的指数下限为 1,310,720。ECM 上限为 20,971,520 位，具体任务以计划的 CRT 容量和显存预算为准。完整梅森数和已启用的梅森余因子承载沿用现有准入规则。
 
-首版每批一条曲线，多曲线任务依次拆批。使用主机仿射字典，`edwards_naf_window_bits = 0` 选择 w6。默认用 CUDA Graph 执行每个 NAF 列，`ntt_window_bits = 0` 使用直接提交。长度由导出的计划决定，显式 `ntt_length` 可限定长度。Goldilocks 的 tile、radix 和 tune 行只用于 Goldilocks。单曲线 NAF 检查点可在两个后端间恢复，只要指数也符合接收后端的范围。已有 x-only 或多曲线活动批次可由 Goldilocks 继续。
+每批一条曲线，多曲线任务依次拆批。GPU 生成奇数倍点、构造分母乘积树并归一化，在主机用 GMP 求逆检查根。`edwards_naf_window_bits = 0` 使用同设备、同指数的实测窗口，缺失时用 w6。`ntt_window_bits = 0` 使用直接提交。单曲线 NAF 检查点可在两个后端间恢复，只要指数也符合接收后端的范围。已有 x-only 或多曲线活动批次可由 Goldilocks 继续。
+
+Worker 从调优表恢复 FFT 形状、编译参数和 Graph 设置，并从默认的 `cache/kernel/prpll-plans` 读取计划。缓存缺失时，通过 `ECM_PRPLL_EXPORTER` 指定的 native-plan 导出器重新生成。原有 `ECM_PRPLL_PLAN_DIR` 可用作兼容输入。[调优和缓存配置](TUNE.md#edwards-fft3161-调优)
 
 命令行筛选、采样和日志字段见 [Stage1 NTT 调优](TUNE.md)。
 
