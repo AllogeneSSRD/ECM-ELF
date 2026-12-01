@@ -303,7 +303,7 @@ ecm_mersenne_ntt::DeviceEdwardsSeeds prepare_device_seeds(int device, unsigned p
         ecm_mersenne_ntt::TransformWorkspace* workspace) {
     if (options.automatic()) options.convolution = NttConvolution::Weighted;
     const auto started = Clock::now();
-    auto seeds = options.prpll3161() ? ecm_mersenne_ntt::edwards_prpll_init(device, p, sigmas.front(), n, options)
+    auto seeds = options.prpll3161() ? ecm_mersenne_ntt::edwards_prpll_init(device, p, sigmas, n, options)
                                      : ecm_mersenne_ntt::edwards_gold_init(device, p, sigmas, n, options, workspace);
     ecm_ts_fprintf(stdout, "stage1_ntt_auxiliary: backend=gpu curves=%zu ms=%.3f auxiliary_ms=%.3f "
         "map_projective_ms=%.3f map_inverse_ms=%.3f map_inverse_gpu_ms=%.3f map_inverse_gpu_curves=%u map_normalize_ms=%.3f\n",
@@ -393,8 +393,8 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
         const bool edwards = opt.execution.selection.curve == CurveModel::Edwards;
         const bool prpll = opt.execution.ntt.prpll3161();
         const unsigned requested_window = !edwards ? 0 : prpll && !opt.execution.naf_w ? 6 : unsigned(opt.execution.naf_w);
-        if (prpll && (!edwards || curves != 1))
-            throw std::invalid_argument("Edwards PRPLL requires a single-curve NAF batch; finish an existing wider batch with Goldilocks");
+        if (prpll && !edwards)
+            throw std::invalid_argument("PRPLL FFT3161 requires Edwards NAF");
         if (requested_window && (requested_window < 2 || requested_window > 12))
             throw std::invalid_argument("Edwards NTT NAF requires a window from 2 to 12");
         if (!curves || curves > stage1_ntt_max_curves || (!edwards && opt.execution.selection.gpu_param != 0) ||
@@ -570,7 +570,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     try {
                         if (prpll) {
                             prpll_init_plan = ecm_mersenne_ntt::select_edwards_prpll_plan(opt.execution.device_index,
-                                unsigned(p), naf_window, init_options);
+                                unsigned(p), naf_window, curves, init_options);
                             init_options = *prpll_init_plan;
                         }
                         device = prepare_device_seeds(opt.execution.device_index, unsigned(p), N,
@@ -820,7 +820,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             if (plan_cache) plan_cache->reused = reuse;
             const auto selected = prpll ? (prpll_init_plan ? *prpll_init_plan :
                 ecm_mersenne_ntt::select_edwards_prpll_plan(opt.execution.device_index,
-                    unsigned(p), naf_window, opt.execution.ntt)) : reuse ? plan_cache->options :
+                    unsigned(p), naf_window, batch, opt.execution.ntt)) : reuse ? plan_cache->options :
                 ecm_mersenne_ntt::select_tuned_plan(request,unsigned(p),batch,opt.execution.ntt,
                     naf_window,opt.execution.ntt.observe_batch && !has_checkpoint,memory,
                     plan_cache && !has_checkpoint ? plan_cache->preferred_batch : 0,
@@ -841,7 +841,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             const double host_init_ms = milliseconds_since(naf_started) + restore_encoding_ms;
             const auto cuda_started = Clock::now();
             auto run = prpll ? ecm_mersenne_ntt::edwards_prpll_naf(opt.execution.device_index, unsigned(p),
-                 initial, naf, selected, control)
+                 batch, initial, naf, selected, control)
                 : naf_window ? ecm_mersenne_ntt::edwards_naf(opt.execution.device_index, unsigned(p),
                  batch, initial, naf, selected, control)
                 : ecm_mersenne_ntt::ladder(opt.execution.device_index, unsigned(p),

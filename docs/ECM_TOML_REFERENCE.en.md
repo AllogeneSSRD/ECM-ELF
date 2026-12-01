@@ -335,7 +335,7 @@ edwards_naf_window_bits = 0
 
 Type `int` · Range `[0|2..12]; CPU: [0|3..12]` · Worker override `[worker.N] edwards_naf_window_bits` · Level `advanced`.
 
-Requested Edwards NAF window. 0 starts at 12 for CPU and 6 for CUDA CGBN, OpenCL and PRPLL FFT3161. CUDA Goldilocks NTT uses 0 to select a measured NAF window or x-only. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
+Requested Edwards NAF window. 0 starts at 12 for CPU and 6 for CUDA CGBN and OpenCL. CUDA NTT selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6 as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
 
 <a id="exp_cache"></a>
 
@@ -497,7 +497,7 @@ ntt_convolution = "auto"
 
 Type `string` · Range `[auto|linear|weighted|prpll-3161]` · Worker override `[worker.N] ntt_convolution` · Level `advanced`.
 
-Auto selects Goldilocks within its range and FFT3161 for eligible CUDA Edwards tasks beyond that range. Linear and weighted select Goldilocks convolution. prpll-3161 (also 71) forces FFT3161 with automatic plan creation, one curve per batch.
+Auto selects Goldilocks within its range and FFT3161 for eligible CUDA Edwards tasks beyond that range. Linear and weighted select Goldilocks convolution. prpll-3161 (also 71) forces FFT3161 with automatic plan creation and batches selected from compatible measurements.
 
 ### ntt_curve_init
 

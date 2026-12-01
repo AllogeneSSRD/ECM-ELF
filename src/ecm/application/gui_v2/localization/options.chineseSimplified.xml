@@ -56,7 +56,7 @@
       <Item id="option_stage1_affinity" name="旧版 CPU Stage1 逐线程绑核。未设置 shared.cpu_affinity 时生效。Stage1 命令行 --affinity 仍在本次运行中使用旧绑核方式。" />
       <Item id="option_stage1_save_name_pattern" name="统一设置 CPU/GPU Stage1 自动 save 文件名。{curve}=e|m0|m2|m3；{target}=梅森任务的 m&lt;指数&gt;，否则为 bit&lt;实际位数&gt;；{n}=原任务指数，无任务元数据时为实际位数；{b1}=紧凑 B1。缺少曲线前缀时自动补充。ECMSTAGE1 队列中，类型前缀覆盖 TOML 曲线/param，末尾文件名字段给出 B1；无类型前缀时沿用 TOML。完成/交接行使用实际带前缀的 save；CLI 显式 save 路径保持原样。留空恢复默认。" />
       <Item id="option_stage1_exp_cache" name="指定 Stage1 指数及 PRAC 计划缓存目录。留空使用仓库根目录的 cache/，独立部署使用可执行文件同级的 cache/。off、none、0 或 - 关闭缓存。显式相对路径以进程当前工作目录为基准。较小的 B1 可能不写指数缓存。" />
-      <Item id="option_stage1_naf_w" name="Edwards NAF 请求窗口。0 在 CPU 从 12 开始，在 CUDA CGBN、OpenCL 和 PRPLL FFT3161 从 6 开始。CUDA Goldilocks NTT 中 0 按兼容实测吞吐选择窗口，无记录可用时回退 x-only。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。" />
+      <Item id="option_stage1_naf_w" name="Edwards NAF 请求窗口。0 在 CPU 从 12 开始，在 CUDA CGBN 和 OpenCL 从 6 开始。CUDA NTT 为 0 时选择兼容的实测窗口，Goldilocks 回退到 x-only，FFT3161 回退到 w6。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。" />
       <Item id="option_stage1_edwards_doubling" name="新 CUDA CGBN 与 OpenCL Edwards NAF 批次的倍点公式。0 选择 HWCD，1 选择 2XY（默认）。续跑沿用检查点中的公式。省略此键时，CUDA CGBN 还支持 ECM_EDWARDS_DBL_ALGO。" />
       <Item id="option_stage1_naf_memory_mb" name="Edwards Stage1 内存上限，1 MB = 1,000,000 字节。约束 CPU NAF 工作集、CUDA CGBN 或 OpenCL 设备缓冲、CUDA NTT 字典及设备乘积树。0 使用后端预算。OpenCL 以报告的全局内存一半为预算，并检查单个缓冲的最大容量。" />
       <Item id="option_stage1_ntt_naf_gpu_min_bits" name="CUDA NTT 生产和调优使用 GPU 构造 Edwards NAF 字典的最小梅森指数。auto 或 0 使用内置门槛，正整数表示指数达到该值时优先 GPU，仍受内存预算限制。5242881 表示所有支持的指数都用 GMP。调优按一条曲线准备字典。" />
@@ -70,7 +70,7 @@
       <Item id="option_stage1_gpu_algorithm" name="Stage1 GPU 算法，不区分大小写。单值 1/cgbn、2/ntt 和 3/thread 显式指定算法。切片列表按实际模数位宽从左到右尝试可用的算法，含下界、不含上界，空括号匹配任意位宽。CUDA NTT 要求完整梅森模数，支持 Edwards 和 Montgomery PARAM0。CUDA thread 支持最高 1024 bit 的 Edwards。OpenCL worker 的 cgbn 规则使用其原有 OpenCL 算法。" />
       <Item id="option_stage1_stage1_random_sigma" name="未指定 σ 时，支持的路径逐曲线随机取值。false 时随机抽取一个起点，之后每条曲线递增 1。GPU Montgomery 批次本身就使用连续 σ。显式 σ 优先。" />
       <Item id="option_stage1_cuda_thread_block_size" name="仅用于 CUDA Edwards thread 的线程块大小，可选 32、64、128 或 256。CLI --wg 可覆盖，--wg 0 选择 128。" />
-      <Item id="option_stage1_ntt_convolution" name="auto 在 Goldilocks 范围内使用 Goldilocks，超出范围的合格 CUDA Edwards 任务自动使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，每批一条曲线。" />
+      <Item id="option_stage1_ntt_convolution" name="auto 在 Goldilocks 范围内使用 Goldilocks，超出范围的合格 CUDA Edwards 任务自动使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。" />
       <Item id="option_stage1_ntt_curve_init" name="选择 CUDA NTT 的 Edwards 曲线初始化。auto 依次尝试 gpu[512K:], gwnum[64K:], gmp。混合规则按顺序跳过区间外或不可用的后端，区间左闭右开，K 表示 1024 位。gpu 在支持的位宽上也使用设备精确求逆。" />
       <Item id="option_stage1_ntt_allow_known_factors" name="1 允许带已知因子的梅森任务使用完整 2^p-1 进行 NTT 运算。曲线构造、因子检查和发布存档使用剩余余因子。0 禁用此承载路径。算法切片仍按余因子的位宽匹配。" />
       <Item id="option_stage1_ntt_pad_batch" name="0 按任务请求的曲线数运行 Stage1 NTT。1 在资源允许时用真实曲线把尾批补齐到优选批量。新增曲线使用独立 sigma，计入结果和符合条件的 Stage2 交接。" />

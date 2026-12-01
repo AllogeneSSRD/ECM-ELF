@@ -232,7 +232,7 @@ ecm_stage1::ComputationResult run_ntt_batches(
     BatchPlanCache plan_cache;
     plan_cache.preferred_batch = state.preferred;
     const auto& ntt = request.options.execution.ntt;
-    bool batch_selected = state.preferred && state.preferred <= (ntt.prpll3161() ? 1 : ntt.max_batch);
+    bool batch_selected = state.preferred && state.preferred <= ntt.max_batch;
     while (offset < request.curves || state.curves) {
         if (ecm_stage1_stop_requested()) {
             failure.stop();

@@ -335,7 +335,7 @@ edwards_naf_window_bits = 0
 
 类型 `int` · 范围 `[0|2..12]; CPU: [0|3..12]` · Worker 覆盖 `[worker.N] edwards_naf_window_bits` · 级别 `高级`。
 
-Edwards NAF 请求窗口。0 在 CPU 从 12 开始，在 CUDA CGBN、OpenCL 和 PRPLL FFT3161 从 6 开始。CUDA Goldilocks NTT 中 0 按兼容实测吞吐选择窗口，无记录可用时回退 x-only。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。
+Edwards NAF 请求窗口。0 在 CPU 从 12 开始，在 CUDA CGBN 和 OpenCL 从 6 开始。CUDA NTT 为 0 时选择兼容的实测窗口，Goldilocks 回退到 x-only，FFT3161 回退到 w6。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。
 
 <a id="exp_cache"></a>
 
@@ -497,7 +497,7 @@ ntt_convolution = "auto"
 
 类型 `string` · 范围 `[auto|linear|weighted|prpll-3161]` · Worker 覆盖 `[worker.N] ntt_convolution` · 级别 `高级`。
 
-auto 在 Goldilocks 范围内使用 Goldilocks，超出范围的合格 CUDA Edwards 任务自动使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，每批一条曲线。
+auto 在 Goldilocks 范围内使用 Goldilocks，超出范围的合格 CUDA Edwards 任务自动使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。
 
 ### ntt_curve_init
 

@@ -231,7 +231,7 @@ linear 和 weighted 按各自 NTT 长度估算每条曲线的工作区和 NAF �
 
 Edwards 的 `ntt_convolution = "auto"` 在指数超过 Goldilocks 的容量，或显式长度超过 Goldilocks 上限时，选择可用的 FFT3161 形状。可以用 `ntt_convolution = "prpll-3161"` 或 `"71"` 固定该后端。最低 128K 长度的指数下限为 1,310,720。ECM 上限为 20,971,520 位，各形状按短进位下限、CRT 容量和显存条件准入。完整梅森数和已启用的梅森余因子承载沿用现有准入规则。
 
-每批一条曲线，多曲线任务依次拆批。GPU 生成奇数倍点、构造分母乘积树并归一化，在主机用 GMP 求逆检查根。`edwards_naf_window_bits = 0` 使用同设备、同指数的实测窗口，缺失时用 w6。`ntt_window_bits = 0` 使用直接提交。单曲线 NAF 检查点可在两个后端间恢复，只要指数也符合接收后端的范围。已有 x-only 或多曲线活动批次可由 Goldilocks 继续。
+批量按同卡调优记录和可用显存选取，缺少合适记录时使用单曲线。GPU 生成奇数倍点、构造分母乘积树并归一化，在主机用 GMP 求逆检查根。`edwards_naf_window_bits = 0` 使用兼容的实测窗口，缺失时用 w6。`ntt_window_bits = 0` 使用直接提交。NAF 检查点可在两个后端间恢复，只要指数、窗口和批量符合接收后端的范围。x-only 活动批次继续由 Goldilocks 恢复。
 
 Worker 可复用同设备、同 NAF 窗口且覆盖当前指数的 tune 配方。缓存缺失时由 Stage1 内建规划器按当前指数编译内核、建表并缓存，目录默认为 `cache/kernel/prpll-plans`。Windows 构建和发布目录随 worker 提供 NVRTC 及其 builtins DLL。 [调优和缓存配置](TUNE.md#edwards-fft3161-调优)
 

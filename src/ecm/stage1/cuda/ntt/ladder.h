@@ -77,7 +77,7 @@ private:
 DeviceEdwardsSeeds edwards_gold_init(int device, unsigned p, const std::vector<uint64_t>& sigmas,
                                      mpz_srcptr modulus, const ecm_stage1::Stage1NttOptions&,
                                      TransformWorkspace* workspace = nullptr);
-DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, uint64_t sigma, mpz_srcptr modulus,
+DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<uint64_t>& sigmas, mpz_srcptr modulus,
                                       const ecm_stage1::Stage1NttOptions&);
 
 struct Control {
@@ -151,7 +151,7 @@ std::vector<uint32_t> auxiliary_points(int device, unsigned p, const std::vector
                                        size_t* owned_bytes = nullptr);
 Run edwards_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial,
                 const EdwardsNaf&, const ecm_stage1::Stage1NttOptions&, const Control&, unsigned samples = 1);
-Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initial,
+Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial,
                       const EdwardsNaf&, const ecm_stage1::Stage1NttOptions&, const Control&, unsigned samples = 1);
 
 // Standalone probe retains its byte-per-bit input and environment overrides.

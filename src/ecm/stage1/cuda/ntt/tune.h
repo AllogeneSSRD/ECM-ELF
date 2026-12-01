@@ -37,7 +37,7 @@ ecm_stage1::Stage1NttOptions select_tuned_plan(const ecm_stage1::Stage1Request&,
                                              const std::vector<int16_t>* resume_naf = nullptr);
 bool reuse_tuned_plan(const ecm_stage1::Stage1Request&, unsigned p, unsigned batch, unsigned window,
                       const ecm_stage1::Stage1NttOptions&, BatchMemory&);
-ecm_stage1::Stage1NttOptions select_edwards_prpll_plan(int device, unsigned p, unsigned window,
+ecm_stage1::Stage1NttOptions select_edwards_prpll_plan(int device, unsigned p, unsigned window, unsigned batch,
                                                        const ecm_stage1::Stage1NttOptions&);
 unsigned production_window(const ecm_stage1::Stage1Request&, unsigned p, bool fixed_batch);
 bool production_batch_fits(const ecm_stage1::Stage1Request&, unsigned p, unsigned window);

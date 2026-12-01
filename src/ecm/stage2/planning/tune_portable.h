@@ -986,11 +986,12 @@ struct Profile {
         validate_provenance(sample);
         const auto condition_id=uint(sample,"condition"), bits=uint(sample,"reference_bits");
         const auto cap=uint(sample,"max_exp"), len=uint(sample,"length"), window=uint(sample,"naf_window");
+        const auto batch=uint(sample,"batch");
         const auto b1=uint(sample,"b1"), steps=uint(sample,"timed_steps");
         const auto ms=real(sample,"median_ms");
         const auto key=text(sample,"prpll_build_kernel"), fft=text(sample,"fft");
         if (!conditions.count(condition_id) || text(sample,"ntt_type")!=edwards_prpll_ntt_type ||
-            text(sample,"curve")!="edwards" || uint(sample,"batch")!=1 || window<2 || window>12 ||
+            text(sample,"curve")!="edwards" || !batch || batch>ecm_stage1::stage1_ntt_max_curves || window<2 || window>12 ||
             bits<ecm_stage1::prpll_short_carry_min_exponent || bits>cap || cap>ecm_stage1::pm1_ntt_max_exponent ||
             len>ecm_stage1::pm1_ntt_max_length || !ecm_stage1::pm1_prpll_supported_length(unsigned(len)) ||
             key.size()!=16 || key.find_first_not_of("0123456789abcdef")!=key.npos || fft.rfind("1:",0)!=0 ||
@@ -1007,7 +1008,7 @@ struct Profile {
         }
         for (auto& old : edwards_prpll) {
             if (uint(old,"condition")==condition_id && uint(old,"reference_bits")==bits &&
-                uint(old,"naf_window")==window) {
+                uint(old,"naf_window")==window && uint(old,"batch")==batch) {
                 old=std::move(sample);
                 return;
             }

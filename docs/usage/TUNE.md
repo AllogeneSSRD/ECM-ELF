@@ -137,11 +137,15 @@ ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径
 
 `ecm_cuda --param e -tune "ntt,type=71,exp=19561309,naf=6,batch=1,time=1,repeat=2:3" 8192` 调优 Edwards 的 type 71。配置已设 `ntt_convolution = "prpll-3161"` 时可省略 `type=71`。默认单组目标为 100 ms，`iter_per_s` 以每秒处理的 Edwards NAF 列计，字典与计划准备在计时区间外。先对每个长度筛选最快的 FFT 形状，再在排名前 20% 的长度上精调，至少精调一个长度。按 [P−1 所述的分组格式](#pm1-stage1-tune) 扫描访存、尾部三角表及寄存器参数。相同工作量复测已完成分组扫描的配方。Graph 模式分别实测 L2 持久化关闭和开启，直接提交测关闭，保存本轮最快设置。`force` 重跑形状和参数搜索。
 
+完成 FFT、USE、Graph 和 L2 精调后，复用获选配方扫描 NAF 和批量。默认测 w6、w7、w8 及配置窗口。可用 `naf=8` 测单一窗口，或用 `naf=6-8` 指定范围。默认从单曲线起按 2、4、8 递增测试，受 `ntt_max_batch`、显存和实测吞吐限制。用 `batch=2` 或 `batch=2-4` 可指定发布的批量，单曲线仍用于精调及余数对照。每组的分子是全批曲线处理的 NAF 列总数，分母是所有 stream 完成该组的设备时间。
+
+生产按设备、算术位宽及显存选用实测记录，并用 `ntt_batch_target_percent` 选择并行条数。没有适用的多曲线记录时按单曲线运行。固定的 NAF 窗口继续生效，断点续算沿用存档窗口和批量。
+
 Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=19150000,time=3"`。队列和直接计算超过 Goldilocks 容量时也能自动选择该后端。
 
 已有 Edwards 调优表继续提供 `fft` 和 `prpll_uses`。首次使用该配方会在 Edwards 的计划缓存下编译尾部和进位内核，复测后写入本次的 `prpll_build_kernel`。P−1 继续按其独立缓存标识加载。
 
-Stage1 内建规划器用 NVRTC 编译内核，并按任务指数生成权重和执行序列。V4 计划按设备、指数、FFT 形状和完整编译配方缓存。缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。`[ntt].matrix` 使用 `ntt_type = "stage1_prpll"`，保留设备、测量指数和 NAF 窗口，以及获选的 `fft`、`prpll_uses`、`graph_bits` 和 `l2_persist`。测量指数参与生产选型的邻近排序。后端根据 FFT 长度计算可复用的指数范围，按当前指数重新生成常量表。先前生成的调优记录用于生产选型，重新调优时会进入完整的分组扫描。
+Stage1 内建规划器用 NVRTC 编译内核，并按任务指数生成权重和执行序列。V4 计划按设备、指数、FFT 形状和完整编译配方缓存。缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。`[ntt].matrix` 使用 `ntt_type = "stage1_prpll"`，按设备、测量指数、`naf_window` 和 `batch` 留存实测记录。每行记录获选的 `fft`、`prpll_uses`、`graph_bits` 和 `l2_persist`。测量指数参与生产选型的邻近排序。后端根据 FFT 长度计算可复用的指数范围，按当前指数重新生成常量表。
 
 共享调优文件的 `[ntt].matrix` 和 `[pm1.stage1].matrix` 用点数表示 `length`。从格式 21 起，点数是 1024 的整数倍时写成 TOML 字符串，例如 `"128K"` 表示 131,072 点。`2560` 等其他长度仍写为整数。读取接受旧表的整数和小写 `k`。排序和选型统一按点数，命令行 `length=` 和配置 `ntt_length` 继续使用整数点数。
 

@@ -138,6 +138,8 @@ type 71 在 M31 和 M61 的中间变换之后保留坐标频谱。倍点用 X、
 
 双宽单尾部计划优先用四路内核共享 X、Y 的高度正变换，并在尾部生成 E、F、G、H。在 SM89 的 `1:512:3:256:202` 形状，GF61 尾部先把 E 写入 X 的旧频谱缓冲，再读取 Z。四路内核不可用时可用三路共享尾部，由专用 `carryFused` 在读取时形成线性组合。日志的 `edwards_tail`、`late_z` 和 `mixed_carry` 记录实际采用的路径。Edwards 使用独立的 PRPLL 计划缓存标识，由现有 FFT 和 USE 配方重建。 [原生计划](../../src/ecm/stage1/cuda/ntt/prpll_builtin.inc) · [缓存](../../src/ecm/stage1/cuda/ntt/prpll_cache.cpp)
 
+多曲线共享标量的 NAF 数字与获选的 FFT 配方，每条曲线有独立的 CUDA stream、坐标和字典。每个切片在共同起点开始，等所有活跃曲线完成再推进存档游标。输出沿用 NTT 的坐标分面布局，各条曲线分别完成因子检查与 Stage2 交接。 [批量回放](../../src/ecm/stage1/cuda/ntt/edwards_prpll.cu)
+
 ## Stage1 三平面加权卷积
 
 对于 $L=3W$、$W=2^k$ 且 $8\le k\le17$，通用标量加权根 $\rho^L=2^p$ 只在 $p\equiv0\pmod3$ 时存在。取 $r=(-pW)\bmod3$，使 $p+Wr$ 可被 3 整除，再选择满足 $\lambda^W=2^{(-p-Wr)/3}$ 的 $\lambda$。在 $T^W=1$、$Z^3=2^r$ 的代数中，用 $X=\lambda TZ$ 表示 digit 的位置，故 $X^L=2^{-p}$。第 $i$ 个 digit 进入第 $i\bmod3$ 个平面的第 $i\bmod W$ 列，权重为 $2^{\lceil ip/L\rceil}\lambda^i 2^{r\lfloor i/3\rfloor}$。去权系数沿用现有整数上界，归一化因子为 $1/W$。

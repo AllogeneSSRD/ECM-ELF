@@ -1059,9 +1059,10 @@ public:
 };
 } // namespace
 
-DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, uint64_t sigma, mpz_srcptr modulus,
+DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<uint64_t>& sigmas, mpz_srcptr modulus,
                                       const ecm_stage1::Stage1NttOptions& options) {
-    if (!sigma) throw std::invalid_argument("invalid Edwards auxiliary scalar");
+    if (sigmas.empty() || std::find(sigmas.begin(), sigmas.end(), 0) != sigmas.end())
+        throw std::invalid_argument("invalid Edwards auxiliary scalar");
     PrpllCandidate candidate{};
     const auto path = edwards_prpll_plan(device, p, options, candidate);
     runtime(cudaSetDevice(device), "select Edwards PRPLL initialization device");
@@ -1076,18 +1077,43 @@ DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, uint64_t sigma, mp
     EdwardsNaf naf{2, digits, points};
     Run run;
     Replay replay(device, path, candidate, options, naf, points, 0, run, true);
-    return replay.initialize_curve(sigma, modulus);
+    if (sigmas.size() == 1) return replay.initialize_curve(sigmas.front(), modulus);
+    using Seeds = DeviceEdwardsSeeds;
+    const size_t words = (p + 31) / 32;
+    Seeds seeds;
+    seeds.status.reserve(sigmas.size());
+    seeds.values.resize(Seeds::FieldCount * sigmas.size() * words);
+    for (size_t lane = 0; lane < sigmas.size(); ++lane) {
+        const auto single = replay.initialize_curve(sigmas[lane], modulus);
+        seeds.status.push_back(single.status.front());
+        seeds.auxiliary_ms += single.auxiliary_ms;
+        seeds.projective_ms += single.projective_ms;
+        seeds.inverse_ms += single.inverse_ms;
+        seeds.inverse_device_ms += single.inverse_device_ms;
+        seeds.inverse_device_curves += single.inverse_device_curves;
+        seeds.normalize_ms += single.normalize_ms;
+        if (single.status.front()) continue;
+        for (unsigned field = 0; field < Seeds::FieldCount; ++field)
+            std::copy_n(single.values.data() + field * words, words,
+                        seeds.values.data() + (field * sigmas.size() + lane) * words);
+    }
+    return seeds;
 }
 
-Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
+Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
                       const ecm_stage1::Stage1NttOptions& options, const Control& control, unsigned samples) {
     const auto setup = Clock::now();
     const unsigned limbs = (p + 31) / 32;
     if (naf.window < 2 || naf.window > 12)
         throw std::invalid_argument("Edwards PRPLL NAF window must be between 2 and 12");
     const unsigned entries = 1u << (naf.window - 2);
-    if (!naf.build_dictionary || initial.size() != 3ull * limbs || naf.dictionary.size() != 3ull * limbs ||
-         naf.digits.empty() || control.resume > naf.digits.size())
+    const bool tune_sample = control.sample_target_ms != 0;
+    const size_t stride = size_t(curves) * limbs;
+    // Tune samples broadcast one calibration point and seed to all curves.
+    const size_t input_stride = tune_sample ? limbs : stride;
+    if (!curves || curves > ecm_stage1::stage1_ntt_max_curves || !naf.build_dictionary ||
+        initial.size() != 3 * input_stride || naf.dictionary.size() != 3 * input_stride ||
+        naf.digits.empty() || control.resume > naf.digits.size())
         throw std::invalid_argument("invalid Edwards PRPLL input");
 
     PrpllCandidate candidate{};
@@ -1100,30 +1126,103 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
     result.length = candidate.length;
     result.digit_bits = candidate.bpw;
     result.budget_bytes = memory_budget(free, options.memory_mib);
-    result.dictionary_workspace_bytes = (entries-1ull) * candidate.length * sizeof(Word);
-    const size_t other_bytes = candidate.buffer_bytes + result.dictionary_workspace_bytes +
+    const size_t lane_budget = result.budget_bytes / curves;
+    const size_t dict_budget = naf.dictionary_budget ? std::max<size_t>(1, naf.dictionary_budget / curves) : 0;
+    const size_t dictionary_workspace = (entries-1ull) * candidate.length * sizeof(Word);
+    result.dictionary_workspace_bytes = curves * dictionary_workspace;
+    const size_t other_bytes = candidate.buffer_bytes + dictionary_workspace +
         register_count * candidate.length * sizeof(Word) + candidate.length * sizeof(uint32_t) +
         naf.digits.size() * sizeof(int16_t) + sizeof(unsigned);
     // The extra multiplication on each signed addition pays for itself on
     // short wide jobs. Keep affine throughput for long jobs and tune samples.
-    const bool projective_fits = other_bytes + 5 * dictionary_plane_bytes <= result.budget_bytes &&
-        (!naf.dictionary_budget || 5 * dictionary_plane_bytes <= naf.dictionary_budget);
+    const bool projective_fits = other_bytes + 5 * dictionary_plane_bytes <= lane_budget &&
+        (!dict_budget || 5 * dictionary_plane_bytes <= dict_budget);
     result.dictionary_projective = !control.sample_target_ms && p >= (1u << 20) && projective_fits &&
         std::count_if(naf.digits.begin() + control.resume, naf.digits.end(), [](auto digit) {
             return digit != 0;
         }) <= 16384;
     const size_t dictionary_bytes = (result.dictionary_projective ? 5 : 4) * dictionary_plane_bytes;
-    result.owned_bytes = other_bytes + dictionary_bytes;
-    if (result.owned_bytes > result.budget_bytes ||
-        (naf.dictionary_budget && dictionary_bytes > naf.dictionary_budget))
+    if (other_bytes + dictionary_bytes > lane_budget || (dict_budget && dictionary_bytes > dict_budget))
         throw BudgetError("Edwards PRPLL exceeds the NTT or NAF device memory budget");
-    const bool tune_sample=control.sample_target_ms!=0;
     if (!tune_sample) ecm_ts_fprintf(stdout,
-                    "stage1_ntt_prpll: type=71 p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu projective=%u\n",
+                    "stage1_ntt_prpll: type=71 p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu projective=%u batch=%u\n",
                     p, candidate.length, candidate.fft.empty() ? "-" : candidate.fft.c_str(),
-                    candidate.id.c_str(), dictionary_bytes, unsigned(result.dictionary_projective));
+                    candidate.id.c_str(), curves * dictionary_bytes, unsigned(result.dictionary_projective), curves);
 
-    Replay replay(device, path, candidate, options, naf, initial, control.resume, result, false, tune_sample);
+    const auto unpack = [&](const auto& batch, unsigned lane, auto& point) {
+        const size_t offset = tune_sample ? 0 : size_t(lane) * limbs;
+        for (unsigned coordinate = 0; coordinate < 3; ++coordinate)
+            std::copy_n(batch.data() + coordinate * input_stride + offset, limbs,
+                        point.data() + size_t(coordinate) * limbs);
+    };
+    std::vector<uint32_t> point(3ull * limbs), seed(3ull * limbs);
+    std::vector<Run> lanes(curves);
+    std::vector<std::unique_ptr<Replay>> replays;
+    replays.reserve(curves);
+    result.dictionary_status.resize(curves);
+    for (unsigned lane = 0; lane < curves; ++lane) {
+        unpack(initial, lane, point);
+        unpack(naf.dictionary, lane, seed);
+        auto& state = lanes[lane];
+        state.budget_bytes = lane_budget;
+        state.owned_bytes = other_bytes + dictionary_bytes;
+        state.dictionary_projective = result.dictionary_projective;
+        const EdwardsNaf lane_naf{naf.window, naf.digits, seed, dict_budget, true, {}, naf.check_modulus};
+        replays.push_back(std::make_unique<Replay>(device, path, candidate, options, lane_naf, point,
+                                                   control.resume, state, false, tune_sample));
+        result.owned_bytes += state.owned_bytes;
+        result.dictionary_built_on_gpu |= state.dictionary_built_on_gpu;
+        result.dictionary_spectra_bytes += state.dictionary_spectra_bytes;
+        result.dictionary_device_wall_ms += state.dictionary_device_wall_ms;
+        result.dictionary_gpu_ms += state.dictionary_gpu_ms;
+        result.dictionary_inverse_ms += state.dictionary_inverse_ms;
+    }
+    const auto check_dictionaries = [&](bool wait) {
+        bool checked = true;
+        for (unsigned lane = 0; lane < curves; ++lane) {
+            auto& state = lanes[lane];
+            if (!replays[lane]->finish_dictionary_check(state, naf.check_modulus, wait)) checked = false;
+            result.dictionary_status[lane] = state.dictionary_status.front();
+        }
+        return checked;
+    };
+    const auto ready = [&] {
+        return std::find(result.dictionary_status.begin(), result.dictionary_status.end(), 0) !=
+               result.dictionary_status.end();
+    };
+    const auto points = [&] {
+        auto all = tune_sample ? std::vector<uint32_t>(3 * stride) : initial;
+        for (unsigned lane = 0; lane < curves; ++lane) {
+            if (result.dictionary_status[lane]) continue;
+            const auto single = replays[lane]->points();
+            for (unsigned coordinate = 0; coordinate < 3; ++coordinate)
+                std::copy_n(single.data() + size_t(coordinate) * limbs, limbs,
+                            all.data() + coordinate * stride + size_t(lane) * limbs);
+        }
+        return all;
+    };
+    // Measure the whole batch on a shared event timeline while each lane
+    // runs its own graph and uses independent device storage.
+    const auto time = [&](const auto& enqueue) {
+        auto& clock = *replays.front();
+        cuda(cuEventRecord(clock.begin(), clock.stream()), "start Edwards PRPLL batch slice");
+        for (unsigned lane = 0; lane < curves; ++lane) {
+            if (result.dictionary_status[lane]) continue;
+            auto& replay = *replays[lane];
+            if (lane) cuda(cuStreamWaitEvent(replay.stream(), clock.begin(), 0), "start Edwards PRPLL lane");
+            enqueue(replay);
+            if (lane) cuda(cuEventRecord(replay.end(), replay.stream()), "finish Edwards PRPLL lane");
+        }
+        for (unsigned lane = 1; lane < curves; ++lane) {
+            if (!result.dictionary_status[lane])
+                cuda(cuStreamWaitEvent(clock.stream(), replays[lane]->end(), 0), "join Edwards PRPLL lane");
+        }
+        cuda(cuEventRecord(clock.end(), clock.stream()), "finish Edwards PRPLL batch slice");
+        cuda(cuEventSynchronize(clock.end()), "wait for Edwards PRPLL batch slice");
+        float ms{};
+        cuda(cuEventElapsedTime(&ms, clock.begin(), clock.end()), "time Edwards PRPLL batch slice");
+        return double(ms);
+    };
     size_t remaining{};
     runtime(cudaMemGetInfo(&remaining, &capacity), "observe Edwards PRPLL memory");
     result.observed_bytes = free > remaining ? free - remaining : 0;
@@ -1136,66 +1235,62 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
     description.weighted = true;
     description.pm1_type = pm1_prpll_3161;
     if (control.describe) control.describe(description);
-    if (!result.dictionary_status.empty() && result.dictionary_status.front()) {
-        result.setup_seconds = std::chrono::duration<double>(Clock::now() - setup).count();
-        result.completed_bits = control.resume;
-        result.points = initial;
-        result.wall_ms = result.device_ms = {0.};
-        return result;
-    }
-    if (control.iterations_started) control.iterations_started(result.budget_bytes - result.owned_bytes);
+    check_dictionaries(false);
+    if (ready() && control.iterations_started) control.iterations_started(result.budget_bytes - result.owned_bytes);
     const auto loop = Clock::now();
     result.setup_seconds = std::chrono::duration<double>(loop - setup).count();
     result.completed_bits = control.resume;
     if (control.sample_target_ms) {
-        const auto time = [&](unsigned blocks) {
-            cuda(cuEventRecord(replay.begin(), replay.stream()), "start Edwards PRPLL tune group");
-            for (unsigned block = 0; block < blocks; ++block)
-                replay.run_columns(naf.digits, 0, naf.digits.size());
-            cuda(cuEventRecord(replay.end(), replay.stream()), "finish Edwards PRPLL tune group");
-            cuda(cuEventSynchronize(replay.end()), "wait for Edwards PRPLL tune group");
-            float ms{};
-            cuda(cuEventElapsedTime(&ms, replay.begin(), replay.end()), "time Edwards PRPLL tune group");
-            return double(ms);
+        if (std::any_of(result.dictionary_status.begin(), result.dictionary_status.end(),
+                        [](auto status) { return status != 0; })) return result;
+        const auto measure = [&](unsigned blocks) {
+            return time([&](const Replay& replay) {
+                for (unsigned block = 0; block < blocks; ++block)
+                    replay.run_columns(naf.digits, 0, naf.digits.size());
+            });
         };
-        const auto pilot = time(1);
-        result.points = replay.points();
+        const auto pilot = measure(1);
+        result.points = points();
         result.blocks_per_sample = unsigned(std::clamp(std::round(control.sample_target_ms / std::max(.001, pilot)), 1., 1024.));
         for (unsigned sample = 0; sample < samples; ++sample) {
             if (control.poll && control.poll(0).stop) { result.stopped = true; return result; }
-            replay.reset(initial, 0);
-            result.device_ms.push_back(time(result.blocks_per_sample));
+            for (unsigned lane = 0; lane < curves; ++lane) {
+                unpack(initial, lane, point);
+                replays[lane]->reset(point, 0);
+            }
+            result.device_ms.push_back(measure(result.blocks_per_sample));
         }
         result.completed_bits = unsigned(naf.digits.size());
         return result;
     }
     double device_ms = 0;
     while (result.completed_bits < naf.digits.size()) {
-        const bool checked = replay.finish_dictionary_check(result, naf.check_modulus, false);
-        if (result.dictionary_status.front()) break;
+        const bool checked = check_dictionaries(false);
+        if (!ready()) break;
         if (control.poll) {
             const auto action = control.poll(result.completed_bits);
-            if (action.stop && !checked) replay.finish_dictionary_check(result, naf.check_modulus, true);
-            if (result.dictionary_status.front()) break;
+            if (action.stop && !checked) check_dictionaries(true);
+            if (!ready()) break;
             if (action.save && (checked || action.stop) && control.checkpoint)
-                control.checkpoint(result.completed_bits, replay.points());
+                control.checkpoint(result.completed_bits, points());
             if (action.stop) {
                 result.stopped = true;
                 break;
             }
         }
         const auto end = std::min<size_t>(result.completed_bits + 32ull, naf.digits.size());
-        cuda(cuEventRecord(replay.begin(), replay.stream()), "start Edwards PRPLL slice");
-        replay.run_columns(naf.digits, result.completed_bits, end);
-        cuda(cuEventRecord(replay.end(), replay.stream()), "finish Edwards PRPLL slice");
-        cuda(cuEventSynchronize(replay.end()), "wait for Edwards PRPLL slice");
-        float slice_ms{};
-        cuda(cuEventElapsedTime(&slice_ms, replay.begin(), replay.end()), "time Edwards PRPLL slice");
-        device_ms += slice_ms;
+        device_ms += time([&](const Replay& replay) { replay.run_columns(naf.digits, result.completed_bits, end); });
         result.completed_bits = unsigned(end);
     }
-    replay.finish_dictionary_check(result, naf.check_modulus, true);
-    if (result.dictionary_status.front()) {
+    check_dictionaries(true);
+    for (unsigned lane = 0; lane < curves; ++lane) {
+        const auto& state = lanes[lane];
+        result.dictionary_root_check_ms += state.dictionary_root_check_ms;
+        if (result.dictionary_status[lane] != 1) continue;
+        result.dictionary_factors.resize(stride);
+        std::copy_n(state.dictionary_factors.data(), limbs, result.dictionary_factors.data() + size_t(lane) * limbs);
+    }
+    if (!ready()) {
         result.completed_bits = control.resume;
         result.points = initial;
         result.wall_ms = result.device_ms = {0.};
@@ -1205,7 +1300,7 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
     const auto readback = Clock::now();
     result.wall_ms.push_back(std::chrono::duration<double, std::milli>(readback - loop).count());
     result.device_ms.push_back(device_ms);
-    if (!result.stopped) result.points = replay.points();
+    if (!result.stopped) result.points = points();
     result.readback_seconds = std::chrono::duration<double>(Clock::now() - readback).count();
     return result;
 }
