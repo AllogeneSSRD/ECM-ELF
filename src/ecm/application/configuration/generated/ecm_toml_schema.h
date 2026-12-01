@@ -47,6 +47,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage1","cpu_prac_search","int","[1..50]","stage1","cpu_prac_search","",false},
     {"stage1","stage1_cpu_compute_threads","u32","<x:Z,0..2^32-1>","stage1","stage1_cpu_threads","",false},
     {"stage1","stage1_gpu_init_threads","u32","<x:Z,0..2^32-1>","stage1","gpu_init_threads","",false},
+    {"stage1","curve_prefetch","bool","[false|true|0|1]","stage1","curve_prefetch","",false},
     {"stage1","save_name_pattern","string","<pattern>","stage1","save_name_pattern","",false},
     {"stage1","exp_cache","string","[off|none|0|-|<dir>]","stage1","exponent_cache_dir","",false},
     {"stage1","naf_w","int","[0|2..12]; CPU: [0|3..12]","stage1","edwards_naf_window_bits","",false},

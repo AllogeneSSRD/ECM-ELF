@@ -267,6 +267,7 @@ static ecm_stage1::Stage1Options normalize_options(const EcmQueueConfig& cfg,
     opt.execution.affinity_cpus = cfg.affinity_cpus;
     opt.execution.stage1_threads = cfg.cpu_compute_threads;
     opt.execution.gpu_init_threads = cfg.gpu_init_threads;
+    opt.execution.curve_prefetch = cfg.curve_prefetch;
     opt.execution.naf_w = cfg.naf_w;
     if (cfg.config_keys.count("edwards_doubling"))
         opt.execution.edwards_doubling = cfg.edwards_doubling;

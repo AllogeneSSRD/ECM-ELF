@@ -196,6 +196,7 @@ struct Stage1Values {
     uint32_t stage1_threads=0;
     uint32_t cpu_compute_threads=0;
     uint32_t gpu_init_threads=0;
+    bool curve_prefetch=true;
     std::string affinity="";
     std::string save_name_pattern="{curve}_{target}_{b1}.save";
     std::string exp_cache="";
@@ -295,6 +296,7 @@ inline const Binding<Stage1Values> stage1_bindings[]={
     {"stage1_threads",[](Stage1Values&c,const std::string&v){c.stage1_threads=static_cast<uint32_t>(bounded_integer(v,"stage1_threads",0,4294967295));},[](Stage1Values&c,const Stage1Values&v){c.stage1_threads=v.stage1_threads;}},
     {"stage1_cpu_compute_threads",[](Stage1Values&c,const std::string&v){c.cpu_compute_threads=static_cast<uint32_t>(bounded_integer(v,"stage1_cpu_compute_threads",0,4294967295));},[](Stage1Values&c,const Stage1Values&v){c.cpu_compute_threads=v.cpu_compute_threads;}},
     {"stage1_gpu_init_threads",[](Stage1Values&c,const std::string&v){c.gpu_init_threads=static_cast<uint32_t>(bounded_integer(v,"stage1_gpu_init_threads",0,4294967295));},[](Stage1Values&c,const Stage1Values&v){c.gpu_init_threads=v.gpu_init_threads;}},
+    {"curve_prefetch",[](Stage1Values&c,const std::string&v){c.curve_prefetch=boolean(v,"curve_prefetch");},[](Stage1Values&c,const Stage1Values&v){c.curve_prefetch=v.curve_prefetch;}},
     {"affinity",[](Stage1Values&c,const std::string&v){assign_value(c.affinity,v);},[](Stage1Values&c,const Stage1Values&v){c.affinity=v.affinity;}},
     {"save_name_pattern",[](Stage1Values&c,const std::string&v){assign_value(c.save_name_pattern,v);},[](Stage1Values&c,const Stage1Values&v){c.save_name_pattern=v.save_name_pattern;}},
     {"exp_cache",[](Stage1Values&c,const std::string&v){assign_value(c.exp_cache,v);},[](Stage1Values&c,const Stage1Values&v){c.exp_cache=v.exp_cache;}},

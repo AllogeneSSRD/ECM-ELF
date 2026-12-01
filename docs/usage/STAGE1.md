@@ -182,6 +182,8 @@ Edwards NTT 的 `edwards_naf_window_bits = 0` 按调优表选择吞吐最高的�
 
 两条 Edwards NTT 路径都在主机准备曲线与基点。可用 `gpu_init_threads = 1` 强制串行构造，或设置所需的主机线程数。默认 0 根据位宽和批量自动选择，实际线程数在 `stage1_ntt_edwards_setup` 中记录。CPU Stage1 自身的线程数使用 `stage1_cpu_threads`。见 [主机初始化流程](../architecture/STAGE1.md#cuda-edwards-ntt-主机曲线初始化)和 [worker CPU 资源](../architecture/CONFIGURATION.md#worker-cpu-资源)。
 
+Edwards 曲线默认启用 `[stage1] curve_prefetch = true`。CPU、CUDA 和 OpenCL Edwards 工作流均可使用后台准备，NTT 还会在当前批执行期间准备已知的下一批。设为 `false` 可改回按需同步构造。Windows worker 检测到支持 Edwards 初始化接口的同目录 `gwnum.dll` 时优先使用 GWNUM，无需更改所选的 Stage1 执行后端。插件可用 `tools/build/build_gwnum_local.ps1` 本地构建。 [GWNUM 插件](../architecture/GWNUM.md)
+
 ```toml
 config_version = 4
 

@@ -1,8 +1,10 @@
 #include "gwnum_curve.h"
+#include "../../edwards/initialize.h"
 
 #include "ecm/integer.h"
 #include "ecm/platform/logging.h"
 #include "ecm/stage1/gwnum_abi.h"
+#include <algorithm>
 
 #ifdef _WIN64
 #ifndef NOMINMAX
@@ -10,7 +12,6 @@
 #endif
 #include <windows.h>
 
-#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <iterator>
@@ -24,6 +25,7 @@ namespace {
 struct Plugin {
     HMODULE module = nullptr;
     const ecm_gwnum_api* api = nullptr;
+    const ecm_gwnum_edwards_api* edwards = nullptr;
     std::string error;
 
     Plugin() {
@@ -56,6 +58,12 @@ struct Plugin {
             return;
         }
         api = table;
+        const auto get_edwards = reinterpret_cast<ecm_gwnum_edwards_get_api_fn>(
+            GetProcAddress(module, ECM_GWNUM_EDWARDS_GET_API_SYMBOL));
+        const auto* init = get_edwards ? get_edwards(ECM_GWNUM_EDWARDS_ABI_VERSION) : nullptr;
+        if (init && init->struct_size >= sizeof(ecm_gwnum_edwards_api) &&
+            init->create && init->auxiliary_point && init->destroy && init->multiply)
+            edwards = init;
     }
 
     ~Plugin() {
@@ -83,6 +91,76 @@ void import_words(mpz_t value, const Words& words, const mpz_t modulus) {
 
 } // namespace
 #endif
+
+namespace ecm_edwards {
+
+bool gwnum_initialization_available() {
+#ifdef _WIN64
+    return gwnum_plugin().edwards != nullptr;
+#else
+    return false;
+#endif
+}
+
+GwnumInitialization::GwnumInitialization(mpz_srcptr n, unsigned carrier_exponent) : modulus(n) {
+#ifdef _WIN64
+    api = gwnum_plugin().edwards;
+    if (!api || mpz_cmp_ui(n, 3) <= 0 || mpz_even_p(n)) return;
+    const auto bits = carrier_exponent ? carrier_exponent : mpz_sizeinbase(n, 2);
+    if (bits > UINT32_MAX || bits < mpz_sizeinbase(n, 2)) return;
+    const auto words = uint32_t((bits - 1) / 32 + 1);
+    coordinates.resize(3ull * words);
+    const auto input = carrier_exponent ? Words{} : export_words(n, words);
+    plan = api->create(carrier_exponent ? nullptr : input.data(), words, carrier_exponent);
+#else
+    (void)carrier_exponent;
+#endif
+}
+
+GwnumInitialization::~GwnumInitialization() {
+    if (plan) api->destroy(plan);
+}
+
+bool GwnumInitialization::auxiliary_point(uint64_t sigma, MersenneConstruction::Jacobian& point) {
+    if (!plan) return false;
+    const size_t words = coordinates.size() / 3;
+    auto* base = coordinates.data();
+    if (api->auxiliary_point(plan, sigma, base, base + words, base + 2 * words)) return false;
+    mpz_ptr output[] = {point.x.v, point.y.v, point.z.v};
+    for (size_t i = 0; i < 3; ++i) {
+        mpz_import(output[i], words, -1, sizeof(uint32_t), 0, 0, base + i * words);
+        if (mpz_cmp(output[i], modulus) >= 0) mpz_mod(output[i], output[i], modulus);
+    }
+    return mpz_sgn(point.z.v) != 0;
+}
+
+bool GwnumInitialization::multiply(mpz_ptr out, mpz_srcptr left, mpz_srcptr right) {
+    if (!plan || coordinates.size() <= (3u << 15) ||
+        std::min(mpz_sizeinbase(left, 2), mpz_sizeinbase(right, 2)) < (1u << 18))
+        return false;
+    const size_t words = coordinates.size() / 3;
+    auto* first = coordinates.data();
+    auto* second = left == right ? first : first + words;
+    auto* result = first + 2 * words;
+    const auto pack = [&](uint32_t* target, mpz_srcptr input) {
+        Integer reduced;
+        if (mpz_sgn(input) < 0 || mpz_cmp(input, modulus) >= 0) {
+            mpz_mod(reduced.v, input, modulus);
+            input = reduced.v;
+        }
+        size_t written = 0;
+        mpz_export(target, &written, -1, sizeof(uint32_t), 0, 0, input);
+        std::fill(target + written, target + words, 0u);
+    };
+    pack(first, left);
+    if (first != second) pack(second, right);
+    if (api->multiply(plan, first, second, result)) return false;
+    mpz_import(out, words, -1, sizeof(uint32_t), 0, 0, result);
+    if (mpz_cmp(out, modulus) >= 0) mpz_mod(out, out, modulus);
+    return true;
+}
+
+} // namespace ecm_edwards
 
 const char* mont_stage1_gwnum_load_error() {
 #ifdef _WIN64

@@ -11,6 +11,8 @@ extern "C" {
 #define ECM_GWNUM_ABI_VERSION 1u
 #define ECM_GWNUM_PLUGIN_FILENAME L"gwnum.dll"
 #define ECM_GWNUM_GET_API_SYMBOL "ecm_gwnum_get_api"
+#define ECM_GWNUM_EDWARDS_ABI_VERSION 1u
+#define ECM_GWNUM_EDWARDS_GET_API_SYMBOL "ecm_gwnum_edwards_get_api"
 
 /* All integers use exactly words little-endian 32-bit limbs in caller-owned
  * buffers. Modulus and coordinates must be unsigned, with residues below the
@@ -38,6 +40,19 @@ typedef struct ecm_gwnum_api {
 /* The getter returns NULL for unsupported ABI versions. The table and version
  * string belong to the DLL and remain valid while the DLL is loaded. */
 typedef const ecm_gwnum_api* (*ecm_gwnum_get_api_fn)(uint32_t abi_version);
+
+/* A worker-local arithmetic plan for [sigma](12,40) on the Atkin–Morain
+ * auxiliary curve. Nonzero exponent selects the full Mersenne carrier.
+ * Point coordinates are Jacobian and use the caller's binary limb width. */
+typedef struct ecm_gwnum_edwards_api {
+    uint32_t struct_size;
+    void* (*create)(const uint32_t* modulus, uint32_t words, uint32_t mersenne_exponent);
+    int (*auxiliary_point)(void* context, uint64_t sigma, uint32_t* x, uint32_t* y, uint32_t* z);
+    void (*destroy)(void* context);
+    int (*multiply)(void* context, const uint32_t* left, const uint32_t* right, uint32_t* out);
+} ecm_gwnum_edwards_api;
+
+typedef const ecm_gwnum_edwards_api* (*ecm_gwnum_edwards_get_api_fn)(uint32_t abi_version);
 
 #ifdef __cplusplus
 }

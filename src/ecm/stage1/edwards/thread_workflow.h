@@ -3,7 +3,8 @@
 #include "memory.h"
 #include "../execution_details.h"
 #include "../sigma.h"
-#include "../../curve/edwards.h"
+#include "initialize.h"
+#include "background_preparation.h"
 #include "../../platform/generated/configuration_defaults.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "ecm/stage1/progress.h"
@@ -157,11 +158,13 @@ inline void prepare_curves(ComputationResult& result, mpz_srcptr n, unsigned lim
         std::unique_ptr<ecm_edwards::MersenneConstruction> mersenne;
         if (full_mersenne)
             mersenne = std::make_unique<ecm_edwards::MersenneConstruction>(n);
+        ecm_edwards::GwnumInitialization gwnum(n, full_mersenne ? ecm_edwards::mersenne_exponent(n) : 0);
         Integer d, px, py, a24, factor;
         const auto first = uint32_t(uint64_t(count) * worker / workers);
         const auto last = uint32_t(uint64_t(count) * (worker + 1) / workers);
         for (uint32_t i = first; i < last; ++i) {
-            const auto rc = ecm_edwards::construct(d.v, px.v, py.v, a24.v, factor.v, sigmas[i], n, mersenne.get());
+            const auto rc = ecm_edwards::initialize(d.v, px.v, py.v, a24.v, factor.v, sigmas[i], n,
+                                                    mersenne.get(), gwnum);
             if (rc != ecm_edwards::Setup::Ready) {
                 if (rc == ecm_edwards::Setup::Factor) {
                     result.set_curve(i, CurveKind::Factor, factor.v, sigmas[i]);
@@ -330,6 +333,9 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
             checkpoint.saved_sigma(i, sigma);
             sigmas[i] = checkpoint.sigma(i, selection.next(sigma, i));
         }
+        auto preparation = ecm_edwards::background_preparation(opt.execution.curve_prefetch, [&] {
+            prepare_curves(result, n, limbs, sigmas, constants, base, workers);
+        });
         if (!resumed) {
             for (size_t field : {1u, 2u}) {
                 for (unsigned j = 0; j < limbs; ++j) {
@@ -338,7 +344,7 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
                 }
             }
         }
-        prepare_curves(result, n, limbs, sigmas, constants, base, workers);
+        preparation.get();
         const auto setup_seconds = std::chrono::duration<double>(Clock::now() - setup_start).count();
         if (ecm_stage1_stop_requested()) {
             result.stop();

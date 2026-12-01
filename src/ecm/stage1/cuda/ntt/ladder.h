@@ -91,6 +91,8 @@ struct Run {
     double setup_seconds = 0, readback_seconds = 0;
     double dictionary_gpu_ms = 0;
     double dictionary_inverse_ms = 0;
+    double dictionary_root_check_ms = 0;
+    bool dictionary_projective = false;
     double dictionary_host_ms = 0, dictionary_device_wall_ms = 0;
     bool dictionary_built_on_gpu = false;
     size_t dictionary_spectra_bytes = 0, dictionary_workspace_bytes = 0;

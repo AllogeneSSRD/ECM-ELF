@@ -9,7 +9,8 @@
 #include "../../montgomery/cuda/host_math.h"
 #include "../../execution_details.h"
 #include "../../sigma.h"
-#include "../../../curve/edwards.h"
+#include "../../edwards/initialize.h"
+#include "../../edwards/background_preparation.h"
 #include "../../edwards/ntt_dictionary.h"
 #include "../../edwards/cpu/ecm_edwards_cpu.h"
 #include "../../edwards/memory.h"
@@ -150,20 +151,20 @@ std::string encode_snapshot(unsigned count, unsigned cursor, unsigned curves, co
 CurveKind prepare_edwards_lane(mpz_srcptr n, uint64_t sigma, mpz_ptr factor, uint32_t* initial,
                                unsigned words, mpz_ptr d, mpz_ptr px, mpz_ptr py,
                                ecm_edwards::MersenneConstruction* construction,
-                               const ecm_edwards::MersenneConstruction::Jacobian* auxiliary) {
+                               ecm_edwards::GwnumInitialization& initializer,
+                               const ecm_edwards::MersenneConstruction::Jacobian* auxiliary,
+                               bool& used_gwnum) {
     using ecm_edwards::Integer;
     using ecm_edwards::Setup;
     Integer a24, x, inv, den;
     mpz_set_si(x.v, -1);
-    auto setup = ecm_edwards::construct(d, px, py, a24.v, factor, sigma, n, construction, auxiliary,
-                                        auxiliary && construction ? x.v : nullptr);
-    if (auxiliary && setup != Setup::Ready) {
+    bool replayed_device = false;
+    const auto setup = ecm_edwards::initialize(d, px, py, a24.v, factor, sigma, n, construction,
+                                               initializer, auxiliary, x.v, &used_gwnum, &replayed_device);
+    if (replayed_device) {
         mpz_gcd(den.v, auxiliary->z.v, n);
-        ecm_ts_fprintf(stdout,"stage1_ntt_auxiliary: sigma=%llu %s replay=cpu\n",
-                       static_cast<unsigned long long>(sigma),
-                       mpz_cmp_ui(den.v, 1) ? "nonunit_z=1" : "exceptional_map=1");
-        mpz_set_si(x.v, -1);
-        setup = ecm_edwards::construct(d, px, py, a24.v, factor, sigma, n, construction);
+        ecm_ts_fprintf(stdout, "stage1_ntt_auxiliary: sigma=%llu %s replay=cpu\n",
+            static_cast<unsigned long long>(sigma), mpz_cmp_ui(den.v, 1) ? "nonunit_z=1" : "exceptional_map=1");
     }
     if (setup == Setup::Factor) return CurveKind::Factor;
     if (setup != Setup::Ready)
@@ -207,7 +208,7 @@ CurveKind prepare_edwards_lane(mpz_srcptr n, uint64_t sigma, mpz_ptr factor, uin
     return CurveKind::Stage2Point;
 }
 
-void prepare_edwards_batch(mpz_srcptr n, const std::vector<uint64_t>& sigmas, unsigned words,
+unsigned prepare_edwards_batch(mpz_srcptr n, const std::vector<uint64_t>& sigmas, unsigned words,
         const std::vector<uint32_t>& auxiliary, unsigned threads, bool use_prefix, unsigned carrier_bits, std::vector<CurveKind>& kinds, ecm_edwards::Array& factors,
         std::vector<uint32_t>& initial, uint32_t* seeds, bool speculative = false) {
     const unsigned curves = unsigned(sigmas.size());
@@ -218,11 +219,14 @@ void prepare_edwards_batch(mpz_srcptr n, const std::vector<uint64_t>& sigmas, un
         std::sort(order.begin(), order.end(), [&](unsigned a, unsigned b) { return sigmas[a] < sigmas[b]; });
     }
     const auto prepare = [&](unsigned worker) {
+        unsigned accelerated = 0;
         std::optional<ecm_edwards::MersenneConstruction> scratch;
         if (use_prefix) scratch.emplace(n,carrier_bits);
+        const auto p = carrier_bits ? carrier_bits : unsigned(mpz_sizeinbase(n, 2));
+        ecm_edwards::GwnumInitialization initializer(n, p);
         ecm_edwards::Integer d, px, py;
         for (unsigned j = curves * worker / threads; j < curves * (worker + 1) / threads; ++j) {
-            if (speculative && ecm_stage1_stop_requested()) return;
+            if (speculative && ecm_stage1_stop_requested()) break;
             const unsigned i = order[j];
             ecm_edwards::MersenneConstruction::Jacobian point;
             const bool use_device_point = !auxiliary.empty();
@@ -235,69 +239,52 @@ void prepare_edwards_batch(mpz_srcptr n, const std::vector<uint64_t>& sigmas, un
                 }
 
             }
+            bool used_gwnum = false;
             kinds[i] = prepare_edwards_lane(n, sigmas[i], factors[i],
                 initial.data() + size_t(i) * 6 * words, words, d.v, px.v, py.v, scratch ? &*scratch : nullptr,
-                use_device_point ? &point : nullptr);
+                initializer, use_device_point ? &point : nullptr, used_gwnum);
+            accelerated += used_gwnum;
             if (!seeds || kinds[i] != CurveKind::Stage2Point) continue;
             const mpz_srcptr seed_coords[] = {px.v, py.v, d.v};
             for (unsigned slot = 0; slot < 3; ++slot)
                 mpz_export(seeds + (size_t(slot) * curves + i) * words,
                            nullptr, -1, sizeof(uint32_t), 0, 0, seed_coords[slot]);
         }
+        return accelerated;
     };
-    std::vector<std::future<void>> jobs;
+    std::vector<std::future<unsigned>> jobs;
     jobs.reserve(threads - 1);
     for (unsigned i = 1; i < threads; ++i)
         jobs.emplace_back(std::async(std::launch::async, prepare, i));
-    prepare(0);
-    for (auto& job : jobs) job.get();
+    auto accelerated = prepare(0);
+    for (auto& job : jobs) accelerated += job.get();
+    return accelerated;
 }
 
-// Run at most one host worker beside the active scalar loop. Only compact
-// curve outputs survive this job; NAF encoding and table construction stay
-// on the foreground path after the scheduler commits its next batch.
 void start_curve_prefetch(CurvePrefetch& buffer, mpz_srcptr modulus, unsigned p, bool carrier,
-                         unsigned words, Stage1NttOptions options, int device, size_t device_headroom) {
+                          unsigned words, size_t host_headroom) {
     const auto next = buffer.next;
     const size_t host_bytes = (240 + 18 * next.size()) * words * sizeof(uint32_t);
-    if (ecm_stage1_stop_requested() || host_bytes > ecm_edwards_memory::ntt_host_budget()) return;
+    if (ecm_stage1_stop_requested() || host_bytes > host_headroom) return;
     buffer.predicted = next;
-    try {
-        buffer.pending = std::async(std::launch::async, [=]() mutable -> std::unique_ptr<PreparedCurves> {
-            try {
-                const auto started = Clock::now();
-                const unsigned count = unsigned(next.size());
-                size_t device_bytes = 0;
-                std::vector<uint32_t> auxiliary;
-                if (p >= (1u << 20) && *std::max_element(next.begin(), next.end()) >= (1ull << 20)) {
-                    const auto mib = device_headroom / ecm_edwards_memory::mib;
-                    if (!mib) return {};
-                    options.memory_mib = unsigned(mib);
-                    if (options.automatic()) {
-                        options.convolution = NttConvolution::Weighted;
-                        options.length = options.tile = options.bpw = 0;
-                    }
-                    auxiliary = ecm_mersenne_ntt::auxiliary_points(device, p, next, options, nullptr, &device_bytes);
-                }
-                if (ecm_stage1_stop_requested()) return {};
-                auto out = std::make_unique<PreparedCurves>(count, words);
-                const bool fold = !carrier || (p >= 8192 && p - mpz_sizeinbase(modulus, 2) <= 256);
-                prepare_edwards_batch(modulus, next, words, auxiliary, 1, fold, carrier ? p : 0,
-                                      out->kinds, out->factors, out->initial, out->seeds.data(), true);
-                if (ecm_stage1_stop_requested()) return {};
-                ecm_mersenne_ntt::log_batch_span("prefetch_ready",started);
-                ecm_ts_fprintf(stdout, "stage1_ntt_prefetch: ready curves=%u seed_and_ladder_bytes=%zu "
-                               "host_estimate_bytes=%zu auxiliary_device_bytes=%zu elapsed_ms=%.3f\n", count,
-                               (out->initial.size() + out->seeds.size()) * sizeof(uint32_t), host_bytes, device_bytes,milliseconds_since(started));
-                return out;
-            } catch (const std::exception& e) {
-                ecm_ts_fprintf(stdout, "stage1_ntt_prefetch: skipped: %s\n", e.what());
-                return {};
-            }
-        });
-    } catch (const std::system_error& e) {
-        ecm_ts_fprintf(stdout, "stage1_ntt_prefetch: skipped: %s\n", e.what());
-    }
+    buffer.pending = ecm_edwards::background_preparation(true, [=]() -> std::unique_ptr<PreparedCurves> {
+        try {
+            const auto started = Clock::now();
+            const unsigned count = unsigned(next.size());
+            const bool fold = !carrier || (p >= 8192 && p - mpz_sizeinbase(modulus, 2) <= 256);
+            auto out = std::make_unique<PreparedCurves>(count, words);
+            out->gwnum_curves = prepare_edwards_batch(modulus, next, words, {}, 1, fold, carrier ? p : 0,
+                out->kinds, out->factors, out->initial, out->seeds.data(), true);
+            if (ecm_stage1_stop_requested()) return {};
+            ecm_mersenne_ntt::log_batch_span("prefetch_ready", started);
+            ecm_ts_fprintf(stdout, "stage1_ntt_prefetch: ready curves=%u gwnum_curves=%u host_bytes=%zu elapsed_ms=%.3f\n",
+                           count, out->gwnum_curves, host_bytes, milliseconds_since(started));
+            return out;
+        } catch (const std::exception& e) {
+            ecm_ts_fprintf(stdout, "stage1_ntt_prefetch: skipped: %s\n", e.what());
+            return {};
+        }
+    });
 }
 
 std::vector<uint32_t> build_host_naf_fallback(ecm_mersenne_ntt::Run& run, mpz_srcptr modulus,
@@ -429,6 +416,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             6ull * curves * words * sizeof(uint32_t);
         std::vector<int16_t> digits;
         double encoding_ms = restore_encoding_ms, curve_setup_ms = 0, host_points_ms = 0;
+        unsigned gwnum_curves = 0;
         unsigned host_dictionary_curves = 0;
         const auto naf_started = Clock::now();
         if (naf_window) {
@@ -495,6 +483,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 if (prefetch->predicted == sigmas) ready = std::move(prepared);
             }
             if (ready) {
+                gwnum_curves = ready->gwnum_curves;
                 lanes_initial.swap(ready->initial);
                 kinds.swap(ready->kinds);
                 for (unsigned i = 0; i < curves; ++i) mpz_swap(factors[i], ready->factors[i]);
@@ -503,7 +492,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             } else {
                 std::vector<uint32_t> auxiliary;
                 const size_t aux_bytes = 9ull*curves*words*sizeof(uint32_t);
-                if (!prpll && affordable && aux_bytes <= (host_limit-host_required) - workers*scratch_bytes &&
+                if (!ecm_edwards::gwnum_initialization_available() && !prpll && affordable && aux_bytes <= (host_limit-host_required) - workers*scratch_bytes &&
                     p >= (1u << 20) && std::any_of(sigmas.begin(),sigmas.end(),
                         [](uint64_t sigma){return sigma >= (1ull << 20);})) {
                     auto options = opt.execution.ntt;
@@ -521,17 +510,20 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                         ecm_ts_fprintf(stdout,"stage1_ntt_auxiliary: workspace exceeds budget, replay=cpu\n");
                     }
                 }
-                prepare_edwards_batch(N, sigmas, words, auxiliary, workers, prefix, carrier ? unsigned(p) : 0,
+                gwnum_curves = prepare_edwards_batch(N, sigmas, words, auxiliary, workers, prefix, carrier ? unsigned(p) : 0,
                                       kinds, factors, lanes_initial, seeds);
             }
             curve_setup_ms = milliseconds_since(curve_started);
             ecm_mersenne_ntt::log_batch_span(ready ? "curve_reuse" : "curve_setup",curve_started);
-            ecm_ts_fprintf(stdout, "stage1_ntt_edwards_setup: threads=%u ms=%.3f prefix=%u fold=%u\n",
-                workers, curve_setup_ms, unsigned(prefix), unsigned(prefix && p >= 8192));
+            ecm_ts_fprintf(stdout, "stage1_ntt_edwards_setup: threads=%u ms=%.3f prefix=%u fold=%u gwnum_curves=%u\n",
+                workers, curve_setup_ms, unsigned(prefix), unsigned(prefix && p >= 8192), gwnum_curves);
             if (ecm_stage1_stop_requested()) {
                 result.stop();
                 return result;
             }
+            if (opt.execution.curve_prefetch && prefetch && !prefetch->next.empty())
+                start_curve_prefetch(*prefetch, N, unsigned(p), carrier, words,
+                                     host_required < host_limit ? host_limit - host_required : 0);
             ecm_edwards::Integer d, px, py;
             for (unsigned i = 0; i < curves; ++i) {
                 if (!naf_window || kinds[i] != CurveKind::Stage2Point) continue;
@@ -706,12 +698,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             ecm_stage1_gpu_progress::SpeedWindow iter_speed;
             if (workspace.size) control.workspace = &workspace;
             Clock::time_point loop_started;
-            control.iterations_started = [&](size_t headroom) {
-                loop_started = Clock::now();
-                if (!prpll && opt.curve_prefetch && !opt.curve_prefetch->next.empty())
-                    start_curve_prefetch(*opt.curve_prefetch, N, unsigned(p), carrier, words,
-                                         opt.execution.ntt, opt.execution.device_index, headroom);
-            };
+            control.iterations_started = [&](size_t) { loop_started = Clock::now(); };
             const auto report_progress = [&](unsigned cursor, Clock::time_point now, bool stop) {
                 if (first_poll)progress_started=now;
                 else if(cursor>=rate_cursor)iter_speed.add(cursor-rate_cursor, std::chrono::duration<double,std::milli>(now-rate_clock).count());
@@ -791,8 +778,9 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 run.owned_bytes, run.observed_bytes, run.budget_bytes);
             if (naf_window) {
                 const double init_ms = host_init_ms + 1000 * run.setup_seconds;
-                ecm_ts_fprintf(stdout, "stage1_ntt_edwards_dictionary: gpu_ms=%.3f backend=%s root_inverse_ms=%.3f\n",
-                    run.dictionary_gpu_ms, run.dictionary_built_on_gpu ? "gpu" : "host", run.dictionary_inverse_ms);
+                ecm_ts_fprintf(stdout, "stage1_ntt_edwards_dictionary: gpu_ms=%.3f backend=%s root_inverse_ms=%.3f root_check_ms=%.3f projective=%u\n",
+                    run.dictionary_gpu_ms, run.dictionary_built_on_gpu ? "gpu" : "host", run.dictionary_inverse_ms,
+                    run.dictionary_root_check_ms, unsigned(run.dictionary_projective));
                 ecm_ts_fprintf(stdout, "stage1_ntt_naf_init: ms=%.3f encoding_bytes=%zu host_dictionary_bytes=%zu "
                     "dictionary_spectra_bytes=%zu dictionary_workspace_bytes=%zu\n",
                     init_ms,

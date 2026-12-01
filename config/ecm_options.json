@@ -863,6 +863,21 @@
     },
     {
       "owner": "stage1",
+      "key": "curve_prefetch",
+      "toml_key": "curve_prefetch",
+      "field": "curve_prefetch",
+      "type": "bool",
+      "default": true,
+      "domain": "[false|true|0|1]",
+      "fx": "Edwards_Stage1_background_construction",
+      "parser": "strict",
+      "description": [
+        "Prepare Edwards curves in the background as soon as their sigmas are available. Available at any operand width and batch size.",
+        "Edwards 曲线的 sigma 确定后即可在后台构造，适用于任意位宽和批次大小。"
+      ]
+    },
+    {
+      "owner": "stage1",
       "key": "affinity",
       "toml_key": "",
       "field": "affinity",

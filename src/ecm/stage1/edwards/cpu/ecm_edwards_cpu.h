@@ -43,6 +43,8 @@ private:
     std::vector<uint32_t> nonzero_, codes_;
 };
 
+namespace ecm_edwards { struct CurveSeed; }
+
 // byte estimate for the production CPU windows (3..12), before allocating.
 size_t edwards_naf_bytes(size_t scalar_bits, bool packed = false);
 
@@ -114,4 +116,5 @@ int edwards_stage1_curve_progress(
     uint32_t chunk_bits,
     const edwards_checkpoint_t *resume,
     edwards_progress_fn progress, void *ctx,
-    const EdwardsNafPlan *naf = nullptr, int window = 0);
+    const EdwardsNafPlan *naf = nullptr, int window = 0,
+    const ecm_edwards::CurveSeed* seed = nullptr);

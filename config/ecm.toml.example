@@ -300,6 +300,11 @@ target = "gpu"  # string: [cpu|gpu]
 # Edwards CUDA CGBN、CUDA NTT 和 CUDA/OpenCL 一线程一曲线 Stage1 的主机构造线程数。0 由后端自动选
 # 择。实际线程受可用 CPU、曲线数和适用的内存预算限制。命令行 --gpu-init-threads 可覆盖。
 
+# curve_prefetch = true  # bool: [false|true|0|1]
+# Prepare Edwards curves in the background as soon as their sigmas are available. Available at any
+# operand width and batch size.
+# Edwards 曲线的 sigma 确定后即可在后台构造，适用于任意位宽和批次大小。
+
 # save_name_pattern = "{curve}_{target}_{b1}.save"  # string: <pattern>
 # Automatic Stage1 save filename pattern for CPU and GPU. {curve}=e|m0|m2|m3; {target}=m<exponent>
 # for Mersenne assignments, otherwise bit<actual_bits>; {n}=original assignment exponent when

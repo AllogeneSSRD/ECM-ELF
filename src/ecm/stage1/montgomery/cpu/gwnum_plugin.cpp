@@ -5,6 +5,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -39,10 +40,80 @@ struct Point {
     gwnum z{};
 };
 
-class Ladder {
+class Arithmetic {
+protected:
     gwhandle gw{};
     std::vector<uint32_t> binary;
     const uint32_t words;
+    void put(gwnum dst, const uint32_t* value) {
+        binarytogw(&gw, value, words, dst);
+    }
+
+    bool get(uint32_t* out, gwnum src, ErrorBuffer error) {
+        const long count = gwtobinary(&gw, src, binary.data(), static_cast<uint32_t>(binary.size()));
+        if (count < 0)
+            return error.report("GWNUM residue conversion failed (%ld)", count);
+        if (static_cast<unsigned long>(count) > words)
+            return error.report("GWNUM residue exceeds the caller's modulus width");
+        std::copy_n(binary.data(), count, out);
+        std::fill(out + count, out + words, 0u);
+        return true;
+    }
+
+    bool ok(ErrorBuffer error) {
+        const double roundoff = gw_get_maxerr(&gw);
+        const int flags = gw_test_for_error(&gw);
+        if (!flags && std::isfinite(roundoff) && roundoff <= 0.40)
+            return true;
+        return error.report("GWNUM arithmetic at FFT length %lu: flags=%d, max roundoff=%.6f",
+                            gwfftlen(&gw), flags, roundoff);
+    }
+
+public:
+    explicit Arithmetic(uint32_t width) : words(width) {
+        // Upstream lazily detects the CPU in the first call to gwinit.
+        static const bool cpu_ready = [] {
+            gwhandle first{};
+            gwinit(&first);
+            gwdone(&first);
+            return true;
+        }();
+        (void)cpu_ready;
+        gwinit(&gw);
+    }
+
+    ~Arithmetic() {
+        const std::lock_guard<std::mutex> lock(setup_mutex);
+        gwdone(&gw);
+    }
+    Arithmetic(const Arithmetic&) = delete;
+    Arithmetic& operator=(const Arithmetic&) = delete;
+
+    bool setup_arithmetic(const uint32_t* modulus, uint32_t exponent, ErrorBuffer error) {
+        gwset_num_threads(&gw, 1);
+        gwclear_use_benchmarks(&gw);
+        gwset_will_error_check(&gw);
+
+        int result;
+        {
+            const std::lock_guard<std::mutex> lock(setup_mutex);
+            result = exponent ? gwsetup(&gw, 1.0, 2, exponent, -1)
+                              : gwsetup_general_mod(&gw, modulus, words);
+        }
+        if (result) {
+            char reason[192]{};
+            gwerror_text(&gw, result, reason, sizeof(reason));
+            return error.report("GWNUM setup failed (%d): %s", result, reason);
+        }
+        gwerror_checking(&gw, 1);
+        // General plans can have an internal bit length larger than the modulus.
+        binary.resize(static_cast<size_t>(gw.bit_length) / 32 + 8);
+
+        return true;
+    }
+};
+
+class Ladder : public Arithmetic {
     Point points[3];
     Point* p0 = &points[0];
     Point* p1 = &points[1];
@@ -93,70 +164,11 @@ class Ladder {
         finish_double(doubled);
     }
 
-    void put(gwnum dst, const uint32_t* value) {
-        binarytogw(&gw, value, words, dst);
-    }
-
-    bool get(uint32_t* out, gwnum src, ErrorBuffer error) {
-        const long count = gwtobinary(&gw, src, binary.data(), static_cast<uint32_t>(binary.size()));
-        if (count < 0)
-            return error.report("GWNUM residue conversion failed (%ld)", count);
-        if (static_cast<unsigned long>(count) > words)
-            return error.report("GWNUM residue exceeds the caller's modulus width");
-        std::copy_n(binary.data(), count, out);
-        std::fill(out + count, out + words, 0u);
-        return true;
-    }
-
-    bool ok(ErrorBuffer error) {
-        const double roundoff = gw_get_maxerr(&gw);
-        const int flags = gw_test_for_error(&gw);
-        if (!flags && std::isfinite(roundoff) && roundoff <= 0.40)
-            return true;
-        return error.report("GWNUM arithmetic at FFT length %lu: flags=%d, max roundoff=%.6f",
-                            gwfftlen(&gw), flags, roundoff);
-    }
-
 public:
-    explicit Ladder(uint32_t width) : words(width) {
-        // Upstream lazily detects the CPU in the first call to gwinit.
-        static const bool cpu_ready = [] {
-            gwhandle first{};
-            gwinit(&first);
-            gwdone(&first);
-            return true;
-        }();
-        (void)cpu_ready;
-        gwinit(&gw);
-    }
-
-    ~Ladder() {
-        const std::lock_guard<std::mutex> lock(setup_mutex);
-        gwdone(&gw);
-    }
-    Ladder(const Ladder&) = delete;
-    Ladder& operator=(const Ladder&) = delete;
+    explicit Ladder(uint32_t width) : Arithmetic(width) {}
 
     bool setup(const uint32_t* modulus, uint32_t exponent, ErrorBuffer error) {
-        gwset_num_threads(&gw, 1);
-        gwclear_use_benchmarks(&gw);
-        gwset_will_error_check(&gw);
-
-        int result;
-        {
-            const std::lock_guard<std::mutex> lock(setup_mutex);
-            result = exponent ? gwsetup(&gw, 1.0, 2, exponent, -1)
-                              : gwsetup_general_mod(&gw, modulus, words);
-        }
-        if (result) {
-            char reason[192]{};
-            gwerror_text(&gw, result, reason, sizeof(reason));
-            return error.report("GWNUM setup failed (%d): %s", result, reason);
-        }
-        gwerror_checking(&gw, 1);
-        // General plans can have an internal bit length larger than the modulus.
-        binary.resize(static_cast<size_t>(gw.bit_length) / 32 + 8);
-
+        if (!setup_arithmetic(modulus, exponent, error)) return false;
         for (gwnum* field : {&a24, &xdiff, &plus, &minus, &other_plus, &other_minus, &a, &b, &e}) {
             *field = gwalloc(&gw);
             if (!*field)
@@ -278,6 +290,140 @@ void destroy(void* context) noexcept {
     delete static_cast<Ladder*>(context);
 }
 
+class EdwardsAuxiliary : public Arithmetic {
+    gwnum x{}, y{}, z{};
+    std::array<gwnum, 7> work{};
+
+    void set(gwnum out, uint32_t value) { binarytogw(&gw, &value, 1, out); }
+    void square(gwnum out, gwnum in) { gwsquare2(&gw, in, out, 0); }
+    void mul(gwnum out, gwnum left, gwnum right) { gwmul3(&gw, left, right, out, 0); }
+    void add(gwnum out, gwnum left, gwnum right) {
+        gwadd3o(&gw, left, right, out, GWADD_FORCE_NORMALIZE);
+    }
+    void sub(gwnum out, gwnum left, gwnum right) {
+        gwsub3o(&gw, left, right, out, GWADD_FORCE_NORMALIZE);
+    }
+
+    void double_point() {
+        const auto [a, b, c, s, m, u, v] = work;
+        square(a, x);
+        square(b, y);
+        square(c, b);
+        mul(s, x, b);
+        gwsmallmul(&gw, 4, s);
+        gwsmallmul(&gw, 3, a);
+        square(m, z);
+        square(m, m);
+        gwsmallmul(&gw, 8, m);
+        sub(m, a, m);
+        square(u, m);
+        sub(u, u, s);
+        sub(u, u, s);
+        sub(v, s, u);
+        mul(v, m, v);
+        gwsmallmul(&gw, 8, c);
+        mul(z, y, z);
+        add(z, z, z);
+        sub(y, v, c);
+        gwcopy(&gw, u, x);
+    }
+
+    void add_base() {
+        // Mixed Jacobian addition with the fixed affine point (12, 40).
+        const auto [h, r, hh, j, v, u, t] = work;
+        square(hh, z);
+        mul(r, hh, z);
+        gwsmallmul(&gw, 40, r);
+        gwcopy(&gw, hh, h);
+        gwsmallmul(&gw, 12, h);
+        sub(h, h, x);
+        sub(r, r, y);
+        square(hh, h);
+        mul(j, hh, h);
+        mul(v, x, hh);
+        square(u, r);
+        sub(u, u, j);
+        sub(u, u, v);
+        sub(u, u, v);
+        sub(t, v, u);
+        mul(t, r, t);
+        mul(y, y, j);
+        sub(y, t, y);
+        mul(z, z, h);
+        gwcopy(&gw, u, x);
+    }
+
+public:
+    explicit EdwardsAuxiliary(uint32_t width) : Arithmetic(width) {}
+
+    bool setup(const uint32_t* modulus, uint32_t exponent) {
+        if (!setup_arithmetic(modulus, exponent, {})) return false;
+        for (auto& value : work) {
+            value = gwalloc(&gw);
+            if (!value) return false;
+        }
+        x = gwalloc(&gw);
+        y = gwalloc(&gw);
+        z = gwalloc(&gw);
+        return x && y && z;
+    }
+
+    bool point(uint64_t sigma, uint32_t* out_x, uint32_t* out_y, uint32_t* out_z) {
+        gw_clear_error(&gw);
+        gw_clear_maxerr(&gw);
+        set(x, 12);
+        set(y, 40);
+        set(z, 1);
+        uint64_t bit = uint64_t{1} << 63;
+        while (!(bit & sigma)) bit >>= 1;
+        while ((bit >>= 1)) {
+            double_point();
+            if (bit & sigma) add_base();
+        }
+        return ok({}) && get(out_x, x, {}) && get(out_y, y, {}) && get(out_z, z, {}) && ok({});
+    }
+
+    bool multiply(const uint32_t* left, const uint32_t* right, uint32_t* out) {
+        gw_clear_error(&gw);
+        gw_clear_maxerr(&gw);
+        put(x, left);
+        if (left == right) square(z, x);
+        else {
+            put(y, right);
+            mul(z, x, y);
+        }
+        return ok({}) && get(out, z, {}) && ok({});
+    }
+};
+
+void* create_edwards(const uint32_t* modulus, uint32_t words, uint32_t exponent) noexcept {
+    if (!words || (!exponent && !modulus)) return nullptr;
+    try {
+        auto plan = std::make_unique<EdwardsAuxiliary>(words);
+        return plan->setup(modulus, exponent) ? plan.release() : nullptr;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+int edwards_auxiliary_point(void* context, uint64_t sigma, uint32_t* x, uint32_t* y, uint32_t* z) noexcept {
+    return context && sigma && x && y && z &&
+           static_cast<EdwardsAuxiliary*>(context)->point(sigma, x, y, z) ? 0 : 1;
+}
+
+void destroy_edwards(void* context) noexcept {
+    delete static_cast<EdwardsAuxiliary*>(context);
+}
+
+int edwards_multiply(void* context, const uint32_t* left, const uint32_t* right, uint32_t* out) noexcept {
+    return context && left && right && out &&
+           static_cast<EdwardsAuxiliary*>(context)->multiply(left, right, out) ? 0 : 1;
+}
+
+const ecm_gwnum_edwards_api edwards_api{
+    sizeof(ecm_gwnum_edwards_api), create_edwards, edwards_auxiliary_point, destroy_edwards, edwards_multiply
+};
+
 const ecm_gwnum_api api{
     ECM_GWNUM_ABI_VERSION,
     sizeof(ecm_gwnum_api),
@@ -292,4 +438,8 @@ const ecm_gwnum_api api{
 
 extern "C" __declspec(dllexport) const ecm_gwnum_api* ecm_gwnum_get_api(uint32_t abi_version) noexcept {
     return abi_version == ECM_GWNUM_ABI_VERSION ? &api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const ecm_gwnum_edwards_api* ecm_gwnum_edwards_get_api(uint32_t version) noexcept {
+    return version == ECM_GWNUM_EDWARDS_ABI_VERSION ? &edwards_api : nullptr;
 }

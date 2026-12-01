@@ -33,6 +33,12 @@ RTX 4060 Laptop GPU1、驱动 610.88，CUDA 开发构建 0.79.4（SHA-256 前缀
 
 GPU 字典构建使用同卡、同驱动和相同 M19561309 曲线复测一次。CUDA 开发构建 SHA-256 前缀为 `392dcd72a1c60e14`，从 tune 和编译缓存加载 768K `1:256:3:512:202`，整进程 41.93 秒。字典耗时 6.00 秒，其中 GPU 运算约 0.19 秒，GMP 根求逆约 5.81 秒。生产循环为 288.1 列每秒。FFT 形状随调优改变，生产循环差异同时包含选型影响。活跃功耗中位数为 47.7 W（40 点，每 500 ms 采样，GPU 利用率至少 80%）。完整存档与主机字典基线逐字节一致。[新计时与功耗](../../data/experiments/edwards_prpll_device_tune/wide-7q_2fk_3/production/measure.json) · [形状选择](../../data/experiments/edwards_prpll_device_tune/wide-7q_2fk_3/tune/run.log)
 
+### 19M Edwards 初始化
+
+RTX 4070 Ti 与 Ryzen AI 9 HX 370 上，`M19100069` 剥除已知因子 `512243489409844207`，取 sigma `8223236764220426`、B1=50000、w6、单曲线和缓存中的 768K FFT3161 `1:256:3:512:202`。生产日志与独立回放各取一次，均未连续采集功耗。生产 worker SHA-256 前缀为 `119107c8b749`，回放 worker 为 `49cff2cdc155f95b`，GWNUM 插件为 `23a220a8bd87b5d2`。
+
+从 NAF 初始化到首段生产迭代，合计由 68.323 秒降至 14.935 秒。主机曲线准备由 60.932 秒降至 14.239 秒。仿射字典的 4.358 秒根求逆改为投影字典的 3.958 秒精确根 GCD，后者和设备迭代重叠。仓库回放的额外字典坐标占 96 MiB。两次设备事件计时为 97.830 和 100.948 秒，均覆盖 72117 列；写断点频率有差异，进程墙钟不可直接作为吞吐对照。余数、因子状态和存档校验和一致。 [回放日志](../../data/experiments/stage1_init_prime95_0795/production-19m-7uj3lvk8/new/run.log) · [初始化探针](../../data/experiments/stage1_init_prime95_0795/gw-compare.log)
+
 ## 20M 位 PRPLL 长任务稳态吞吐
 
 RTX 4070 Ti，驱动 610.88，PRPLL `7b41a4f`（SHA-256 前缀 `9b54e8e9e877`）。两轮独立单 worker 从头运行 M20000003、B1=3,000,000，安全停在约 900,240 个已验证指数位。两轮实际选用 `4:256:3:256:202`，应用 `NTT_WEIGHT_TABLE=3,L2PERSIST=1,REGCF323161=8,REGTS31=72`。Gerbicz 的完整块为 216,225 位。NVML 每 500 ms 采样，筛选利用率至少 80% 的样本，每轮 116 点。活跃功耗中位数为 180.4 与 178.6 W，SM 时钟中位数均为 2610 MHz。

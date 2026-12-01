@@ -24,6 +24,7 @@
 #include <gmp.h>
 
 #include "ecm_edwards_cpu.h"
+#include "../initialize.h"
 #include "../../../cpu/arithmetic/scalar/modular_mpn.h"
 #include "../../../curve/edwards.h"
 
@@ -691,14 +692,22 @@ int edwards_stage1_curve_progress(mpz_t factor, mpz_t Qx, mpz_t Qz,
                                   uint32_t chunk_bits,
                                   const edwards_checkpoint_t *resume,
                                   edwards_progress_fn progress, void *ctx,
-                                  const EdwardsNafPlan *naf, int window) {
+                                  const EdwardsNafPlan *naf, int window,
+                                  const ecm_edwards::CurveSeed* seed) {
     mpz_t d, g;
     mpz_inits(d, g, NULL);
     ed_point P, R;
     ed_init(P); ed_init(R);
 
     ecm_edwards::Integer a24,setup_factor;
-    const auto setup=ecm_edwards::construct(d,P.x,P.y,a24.v,setup_factor.v,sigma,N);
+    const auto setup = seed ? seed->status :
+        ecm_edwards::construct(d,P.x,P.y,a24.v,setup_factor.v,sigma,N);
+    if (seed) {
+        mpz_set(d, seed->d.v);
+        mpz_set(P.x, seed->x.v);
+        mpz_set(P.y, seed->y.v);
+        mpz_set(setup_factor.v, seed->factor.v);
+    }
     if(setup!=ecm_edwards::Setup::Ready) {
         const bool hit=setup==ecm_edwards::Setup::Factor;
         const bool degenerate=ecm_edwards::construction_is_degenerate(setup,setup_factor.v,N);

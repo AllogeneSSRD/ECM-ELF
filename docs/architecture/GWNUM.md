@@ -2,6 +2,8 @@
 
 ECM-ELF 的 Windows x64 CPU 插件链接 Prime95 31.6 build 1 的 `gwnum64.lib`。Montgomery CPU Stage1 通过 GWNUM 做模算术，CPU Stage2 的 `gwpoly` 使用 GWNUM 处理整数系数，并通过 `polymult64.lib` 处理多项式。两处均将单个 GWNUM handle 配置为一线程，并关闭 GWNUM 的 benchmark 选型。本文的 kernel 指这一库中的 CPU 汇编例程。 [构建入口](../../tools/build/gwnum/CMakeLists.txt#L9) · [Stage1 插件](../../src/ecm/stage1/montgomery/cpu/gwnum_plugin.cpp#L130) · [Stage2 初始化](../../src/ecm/stage2/cpu/gwpoly.cpp#L87) · [上游 31.6 build 1](https://www.mersenne.org/download/software/v31/31.06/)
 
+同一个插件还可提供 Edwards 初始化 ABI，通过独立入口协商版本。Edwards 准备线程各自复用一个单线程 GWNUM 计划执行辅助点乘和宽位映射模乘。Windows worker 优先使用此接口，旧插件仍可按原接口执行 Montgomery 或 Stage2。 [Edwards 初始化接口](../../include/ecm/stage1/gwnum_abi.h) · [曲线构造](STAGE1.md#cuda-edwards-ntt-主机曲线初始化)
+
 ## FFT 类型和选型
 
 GWNUM 以 `FFTLEN` 个双精度实数槽保存一个变换操作数。复数路径将实部和虚部配对，具体访存顺序、填缝和中间缓冲由计划决定。对形如 \(k b^n+c\) 的模数，IBDWT 将字宽和权重并入 FFT。以 \(b^n+c\) 为例，第 \(j\) 个字从 \(\lceil jn / \mathrm{FFTLEN} \rceil\) 次幂开始。相邻字的起点之差决定 big/little word 的宽度。位宽均匀时可选 rational 分支。\(2^p-1\) 对应循环卷积，\(2^p+1\) 对应负循环卷积。前者的 AVX-512 Pass2 首块走 real 分支，其余走 complex 分支。后者全部走 complex 分支。 [FFT 元数据](../../.refactor/p95v3106b01.source/gwnum/gwnum.h#L974) · [字址与权重](../../.refactor/p95v3106b01.source/gwnum/gwdbldbl.cpp#L1263) · [AVX-512 Pass2 入口](../../.refactor/p95v3106b01.source/gwnum/zmult.mac#L946)

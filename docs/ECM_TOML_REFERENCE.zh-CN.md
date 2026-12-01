@@ -305,6 +305,16 @@ curve = ""
 
 param 为 auto 时可用此项指定曲线。mont 为 Montgomery，ed 为 Edwards。省略或留空时按运行模式取默认值。桌面 OpenCL 支持 1024 bit 以内的 Edwards 和 Montgomery PARAM3。
 
+### curve_prefetch
+
+```toml
+curve_prefetch = true
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] curve_prefetch` · 级别 `高级`。
+
+Edwards 曲线的 sigma 确定后即可在后台构造，适用于任意位宽和批次大小。
+
 ### edwards_doubling
 
 ```toml

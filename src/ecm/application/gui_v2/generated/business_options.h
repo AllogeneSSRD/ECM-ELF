@@ -52,6 +52,7 @@ inline constexpr BusinessOption business_options[]={
     {"stage1","stage1_threads","<x:Z,0..2^32-1>","option_stage1_stage1_threads","u32",true,true,0,4294967295},
     {"stage1","stage1_cpu_compute_threads","<x:Z,0..2^32-1>","option_stage1_stage1_cpu_compute_threads","u32",true,true,0,4294967295},
     {"stage1","stage1_gpu_init_threads","<x:Z,0..2^32-1>","option_stage1_stage1_gpu_init_threads","u32",true,true,0,4294967295},
+    {"stage1","curve_prefetch","[false|true|0|1]","option_stage1_curve_prefetch","bool",false,false,0,0},
     {"stage1","affinity","[none|auto|<n>,...|<a>-<b>]","option_stage1_affinity","string",false,false,0,0},
     {"stage1","save_name_pattern","<pattern>","option_stage1_save_name_pattern","string",false,false,0,0},
     {"stage1","exp_cache","[off|none|0|-|<dir>]","option_stage1_exp_cache","string",false,false,0,0},

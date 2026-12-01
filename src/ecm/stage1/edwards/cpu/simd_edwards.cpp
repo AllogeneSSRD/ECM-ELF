@@ -10,6 +10,7 @@
  * ------------------------------------------------------------------------- */
 
 #include "simd_edwards.h"
+#include "../initialize.h"
 #include "ecm/cpu/arithmetic/ifma/modular_ifma_ops.h"
 
 #if !defined(__AVX512F__)
@@ -764,7 +765,8 @@ static bool soa_batch_invert(mpz_t *iz, mpz_t *z, size_t m, const mpz_t N)
     return inv_ok!=0;
 }
 
-int ed_soa_set_curves(ed_soa_ctx_t *c, const uint64_t *sigma, int lanes)
+static int set_curves(ed_soa_ctx_t *c, const uint64_t *sigma, int lanes,
+                      const ecm_edwards::CurveSeed* const* seeds)
 {
     const ifma_ctx_t *mc = &c->mc;
     const size_t n = c->n;
@@ -778,10 +780,10 @@ int ed_soa_set_curves(ed_soa_ctx_t *c, const uint64_t *sigma, int lanes)
     mpz_t d, px, py, t;
     mpz_inits(d, px, py, t, NULL);
     for (int k = 0; k < lanes; k++) {
-        edwards_atkin_morain(d, px, py, sigma[k], mc->N);
-        ifma_from_mpz_lane(c->d, (unsigned)k, d, mc);
-        ifma_from_mpz_lane(Px.data(), (unsigned)k, px, mc);
-        ifma_from_mpz_lane(Py.data(), (unsigned)k, py, mc);
+        if (!seeds) edwards_atkin_morain(d, px, py, sigma[k], mc->N);
+        ifma_from_mpz_lane(c->d, (unsigned)k, seeds ? seeds[k]->d.v : d, mc);
+        ifma_from_mpz_lane(Px.data(), (unsigned)k, seeds ? seeds[k]->x.v : px, mc);
+        ifma_from_mpz_lane(Py.data(), (unsigned)k, seeds ? seeds[k]->y.v : py, mc);
         /* z = 1 (Montgomery), t = x*y */
         for (size_t i = 0; i < n; i++) Pz[8 * i + k] = mc->one[8 * i + k];
     }
@@ -896,6 +898,14 @@ int ed_soa_set_curves(ed_soa_ctx_t *c, const uint64_t *sigma, int lanes)
     }
     c->set = 1;
     return 0;
+}
+
+int ed_soa_set_curves(ed_soa_ctx_t* c, const uint64_t* sigma, int lanes) {
+    return set_curves(c, sigma, lanes, nullptr);
+}
+
+int ed_soa_set_prepared_curves(ed_soa_ctx_t* c, const ecm_edwards::CurveSeed* const* seeds, int lanes) {
+    return set_curves(c, nullptr, lanes, seeds);
 }
 
 int ed_soa_stage1(ed_soa_ctx_t *c, const mpz_t s, int lanes,

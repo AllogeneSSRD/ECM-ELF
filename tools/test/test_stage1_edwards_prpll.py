@@ -89,8 +89,11 @@ def resume(exe, source, case, p, b1, config, cursor, old, backend):
     return saved_points(case / f"e_m{p}_{b1}.save", p, b1, edwards=True)
 
 
-def cofactor(exe, case, device, backend):
+def cofactor(exe, case, device, backend, prefetch=True):
     config = configure(case, device, backend)
+    if not prefetch:
+        with config.open("a", encoding="utf-8") as stream:
+            stream.write("curve_prefetch=false\n")
     p, known, b1 = 1310723, 2621447, 64
     modulus = ((1 << p) - 1) // known
     (case / "worktodo.txt").write_text(f'ECM2=1,2,{p},-1,{b1},{b1},2,{SIGMA},"{known}"\n')
@@ -98,6 +101,8 @@ def cofactor(exe, case, device, backend):
     assert f"carrier_exponent={p}" in log
     if backend == "prpll-3161":
         assert [row["ntt_batch"] for row in ntt_executions(log)] == ["1", "1"]
+        assert ("stage1_ntt_prefetch: reused curves=1" in log) == prefetch
+        assert re.search(r"stage1_ntt_edwards_dictionary:.*root_inverse_ms=0\.000.*projective=1", log)
     points = {}
     for line in next(case.glob("*.save")).read_text().splitlines():
         row = dict(field.strip().split("=", 1) for field in line.split(";") if "=" in field)
@@ -153,9 +158,10 @@ def main():
         print(f"M{p}: {old} to {backend} resumed at column {cursor}, canonical save agrees", flush=True)
 
     if p == 1310723:
-        assert cofactor(exe, root / "cofactor-prpll", device, backends[1]) == cofactor(
-            exe, root / "cofactor-gold", device, backends[0])
-        print(f"M{p}: two inherited cofactor curves match Goldilocks", flush=True)
+        reference = cofactor(exe, root / "cofactor-gold", device, backends[0])
+        assert cofactor(exe, root / "cofactor-prpll", device, backends[1]) == reference
+        assert cofactor(exe, root / "cofactor-prpll-sync", device, backends[1], prefetch=False) == reference
+        print(f"M{p}: two inherited cofactor curves match Goldilocks with prefetch on and off", flush=True)
 
 
 if __name__ == "__main__":

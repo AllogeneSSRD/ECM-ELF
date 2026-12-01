@@ -1,4 +1,5 @@
 #include "host_math.h"
+#include "../initialize.h"
 #include <algorithm>
 #include <future>
 namespace ed_gpu_driver {
@@ -6,10 +7,11 @@ bool initialize(Batch &b,const mpz_t n,std::string &error,const ConstructionSink
                 unsigned workers) {
     auto construct_range = [&](unsigned worker) {
         Integer d,px,py,a24,f;
+        GwnumInitialization gwnum(n, mersenne_exponent(n));
         const auto first=uint32_t(uint64_t(b.count)*worker/workers);
         const auto last=uint32_t(uint64_t(b.count)*(worker+1)/workers);
         for (uint32_t i=first;i<last;++i) {
-            const auto rc=construct(d.v,px.v,py.v,a24.v,f.v,b.sigmas[i],n);
+            const auto rc=ecm_edwards::initialize(d.v,px.v,py.v,a24.v,f.v,b.sigmas[i],n,nullptr,gwnum);
             auto* s=b.state.data()+size_t(i)*9;
             if (rc==Setup::Ready) {
                 mpz_set(s[0],d.v);mpz_set(s[1],px.v);mpz_set(s[2],py.v);

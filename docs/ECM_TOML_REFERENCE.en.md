@@ -305,6 +305,16 @@ Type `string` · Range `[mont|ed|empty]` · Worker override `[worker.N] curve` �
 
 Optional curve override when param is auto. Use mont for Montgomery or ed for Edwards. An omitted or empty key uses the mode default. Desktop OpenCL supports Edwards through 1024 bits and Montgomery PARAM3.
 
+### curve_prefetch
+
+```toml
+curve_prefetch = true
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] curve_prefetch` · Level `advanced`.
+
+Prepare Edwards curves in the background as soon as their sigmas are available. Available at any operand width and batch size.
+
 ### edwards_doubling
 
 ```toml

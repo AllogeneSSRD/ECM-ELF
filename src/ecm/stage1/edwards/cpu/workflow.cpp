@@ -11,6 +11,8 @@
 #include "ecm_edwards_cpu.h"
 #include "simd_edwards.h"
 #include "../memory.h"
+#include "../initialize.h"
+#include "../background_preparation.h"
 #include "../../../../io/files.h"
 #include "../../../../io/prime95_save.h"
 #include "ecm/io/save.h"
@@ -99,6 +101,7 @@ struct EdwardsCheckpointCtx {
     mpz_srcptr N;
     mpz_srcptr s;
     int window;
+    const ecm_edwards::CurveSeed* seed = nullptr;
     bool write_failed = false;
 };
 
@@ -114,7 +117,9 @@ static int edwards_checkpoint_progress(void* ctx, const edwards_checkpoint_t* cu
 
     mpz_t d, Px, Py;
     mpz_inits(d, Px, Py, NULL);
-    edwards_atkin_morain(d, Px, Py, c->sigma, c->N);
+    mpz_set(d, c->seed->d.v);
+    mpz_set(Px, c->seed->x.v);
+    mpz_set(Py, c->seed->y.v);
 
     ecm_save_common cm;
     cm.k = c->opt->identity.handoff_k;
@@ -241,6 +246,11 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
         return rc;
     }
     {
+        ecm_edwards::CurveSeed seed;
+        auto preparation = ecm_edwards::background_preparation(opt.execution.curve_prefetch, [&] {
+            ecm_edwards::GwnumInitialization gwnum(N, ecm_edwards::mersenne_exponent(N));
+            seed.prepare(N, sigma, gwnum);
+        });
         EdwardsCheckpointCtx ck;
         ck.opt = &opt;
         ck.checkpoint = &checkpoint;
@@ -253,6 +263,7 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
         ck.N = N;
         ck.s = s;
         ck.window = window;
+        ck.seed = &seed;
 
         // 检测并恢复 STAGE1 checkpoint
         edwards_checkpoint_t resume;
@@ -282,9 +293,10 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
 
         const uint32_t chunk_bits =
             static_cast<uint32_t>(std::clamp<size_t>(mpz_sizeinbase(s, 2) / 512, 64, 4096));
+        preparation.get();
         rc = edwards_stage1_curve_progress(factor_out, Qx, Qz, N, sigma, s, chunk_bits,
                                            resume.bitnum > 0 ? &resume : nullptr,
-                                           edwards_checkpoint_progress_bar, &ck, naf, window);
+                                           edwards_checkpoint_progress_bar, &ck, naf, window, &seed);
         edwards_checkpoint_clear(&resume);
 
         if (rc == 2) {
@@ -351,6 +363,7 @@ struct EdwardsWorkerCtx {
 
 struct EdSimdProg {
     ecm_stage1_checkpoint::Context* checkpoint;
+    const ecm_edwards::CurveSeed* seeds;
     std::atomic<uint32_t>* done_ctr;
     uint32_t curves, batch_first, batch_count;
     size_t s_bits;
@@ -396,7 +409,8 @@ static int edwards_simd_progress(void* p, size_t bits_done, size_t bits_total, c
                 cm.B1 = (uint64_t)pr->B1;
                 cm.B2 = (uint64_t)pr->B2;
                 cm.sigma = pr->sigmas[i];
-                edwards_atkin_morain(d, Px, Py, pr->sigmas[i], mc->N);
+                mpz_set(Px, pr->seeds[k].x.v);
+                mpz_set(Py, pr->seeds[k].y.v);
                 ifma_to_mpz_lane(rx, Rx, k, mc);
                 ifma_to_mpz_lane(ry, Ry, k, mc);
                 ifma_to_mpz_lane(rz, Rz, k, mc);
@@ -480,15 +494,22 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
             return 0;
         }
     }
+    std::array<ecm_edwards::CurveSeed, IFMA_LANES> seeds;
+    auto preparation = ecm_edwards::background_preparation(opt.execution.curve_prefetch, [&] {
+        ecm_edwards::GwnumInitialization gwnum(N, ecm_edwards::mersenne_exponent(N));
+        for (uint32_t k = 0; k < count; ++k)
+            seeds[k].prepare(N, sigmas[first + k], gwnum);
+    });
     // Exceptional setup lanes need scalar factor/error classification before
     // building an affine SIMD dictionary (which requires invertible inputs).
     bool exceptional = false;
     std::array<bool, IFMA_LANES> inactive{};
     uint32_t first_ready = count;
+    preparation.get();
     for (uint32_t k = 0; k < count; ++k) {
-        ecm_edwards::Integer d, x, y, a24, f;
         const uint32_t i = first + k;
-        const auto setup = ecm_edwards::construct(d.v, x.v, y.v, a24.v, f.v, sigmas[i], N);
+        const auto setup = seeds[k].status;
+        const auto& f = seeds[k].factor;
         if (setup == ecm_edwards::Setup::Ready) {
             if (first_ready == count)
                 first_ready = k;
@@ -589,13 +610,13 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
     }
 
     // Inactive lanes borrow an invertible start point; pad with the last lane.
-    uint64_t sg[IFMA_LANES];
+    const ecm_edwards::CurveSeed* initial[IFMA_LANES];
     for (uint32_t k = 0; k < IFMA_LANES; k++) {
         const uint32_t lane = k < count ? k : count - 1;
-        sg[k] = sigmas[first + (inactive[lane] ? first_ready : lane)];
+        initial[k] = &seeds[inactive[lane] ? first_ready : lane];
     }
 
-    const int setup_rc = ed_soa_set_curves(&ctx, sg, 8);
+    const int setup_rc = ed_soa_set_prepared_curves(&ctx, initial, 8);
     if (setup_rc != 0) {
         ed_soa_clear(&ctx);
         if (setup_rc == -3)
@@ -604,6 +625,7 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
     }
 
     EdSimdProg pr;
+    pr.seeds = seeds.data();
     pr.done_ctr = done_ctr;
     pr.curves = (done_ctr && opt.stage1_curves) ? opt.stage1_curves : count;
     pr.batch_first = first;

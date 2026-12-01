@@ -125,6 +125,8 @@ void ed_soa_debug_neg_field(ed_soa_ctx_t *c, uint64_t *r, const uint64_t *a);
 }
 
 class EdwardsNafPlan;
+namespace ecm_edwards { struct CurveSeed; }
+int ed_soa_set_prepared_curves(ed_soa_ctx_t* c, const ecm_edwards::CurveSeed* const* seeds, int lanes);
 int ed_soa_stage1_with_naf(ed_soa_ctx_t *c, const EdwardsNafPlan& naf, int lanes,
                           mpz_t *Qx, mpz_t *Qz, mpz_t *factor);
 #endif

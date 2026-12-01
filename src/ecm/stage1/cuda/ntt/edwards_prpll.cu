@@ -49,12 +49,12 @@ __global__ void combine(Word* out, const Word* a, const Word* b, const Word* c,
 }
 
 __global__ void select_dictionary(Word* out, const Word* table, const int16_t* digits,
-                                  const unsigned* cursor, unsigned n) {
+                                  const unsigned* cursor, unsigned stride) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= 4u * n) return;
+    if (i >= stride) return;
     const int digit = digits[*cursor];
     const unsigned entry = unsigned(digit > 0 ? digit : -digit) / 2;
-    out[i] = table[size_t(entry) * 4 * n + i];
+    out[i] = table[size_t(entry) * stride + i];
 }
 
 __global__ void advance(unsigned* cursor, unsigned columns) {
@@ -90,10 +90,17 @@ class Replay {
     std::array<Phase,3> steps;
     std::array<std::unique_ptr<Graph>,3> graphs;
     const bool graph_mode;
+    const bool projective_dictionary;
     const unsigned columns;
+    const unsigned entries;
+    std::future<std::pair<std::vector<uint32_t>, double>> root_check;
 
     size_t words_bytes() const { return plan.input.bytes; }
     CUdeviceptr slot(Register reg) const { return registers.address + reg * words_bytes(); }
+    unsigned dictionary_planes() const { return projective_dictionary ? 5 : 4; }
+    CUdeviceptr entry_at(unsigned entry, unsigned coordinate) const {
+        return dictionary.address + (size_t(dictionary_planes()) * entry + coordinate) * words_bytes();
+    }
 
     void upload_bytes(CUdeviceptr out, const void* value, size_t bytes) const {
         runtime(cudaMemcpyAsync(reinterpret_cast<void*>(out), value, bytes, cudaMemcpyHostToDevice,
@@ -226,11 +233,11 @@ class Replay {
         Phase phase;
         double_point(phase, sign != 0);
         if (sign) {
-            const unsigned n = plan.geometry.n;
+            const unsigned stride = dictionary_planes() * plan.geometry.n;
             phase.push_back(kernel(reinterpret_cast<const void*>(select_dictionary),
-                (4 * n + block_size - 1) / block_size, block_size,
-                {slot(Qx), dictionary.address, digits.address, cursor.address, n}));
-            add_point(phase, sign, false, false);
+                (stride + block_size - 1) / block_size, block_size,
+                {slot(Qx), dictionary.address, digits.address, cursor.address, stride}));
+            add_point(phase, sign, projective_dictionary, false);
         }
         phase.push_back(kernel(reinterpret_cast<const void*>(advance), 1, 1, {cursor.address, columns}));
         return phase;
@@ -263,14 +270,21 @@ class Replay {
         std::memcpy(out, bytes.data(), bytes.size());
     }
 
-    void build_dictionary(const EdwardsNaf& naf, unsigned limbs, unsigned entries, Run& run) {
+    void build_dictionary(const EdwardsNaf& naf, unsigned limbs, Run& run) {
         const auto started = Clock::now();
         run.dictionary_built_on_gpu = true;
-        const auto entry_at = [&](unsigned entry, unsigned coordinate) {
-            return dictionary.address + (4ull * entry + coordinate) * words_bytes();
-        };
+        run.dictionary_projective = projective_dictionary;
+        const auto z_plane = projective_dictionary ? 4u : unsigned(Z);
         const auto save_point = [&](unsigned entry) {
-            for (Register reg : {X, Y, Z}) copy(entry_at(entry, reg), slot(reg));
+            for (Register reg : {X, Y}) copy(entry_at(entry, reg), slot(reg));
+            copy(entry_at(entry, z_plane), slot(Z));
+            if (projective_dictionary) {
+                multiply(entry_at(entry, 2), slot(T), slot(CurveD));
+                Phase phase;
+                sum(phase, Sum, X, Y, 1);
+                gpu.runDirect(phase);
+                copy(entry_at(entry, 3), slot(Sum));
+            }
         };
 
         std::vector<uint32_t> one(limbs);
@@ -279,6 +293,7 @@ class Replay {
         upload(slot(Y), naf.dictionary.data() + limbs);
         upload(slot(Z), one.data());
         upload(slot(CurveD), naf.dictionary.data() + 2 * limbs);
+        if (projective_dictionary) multiply(slot(T), slot(X), slot(Y));
         save_point(0);
         if (entries > 1) {
             Phase twice;
@@ -289,7 +304,8 @@ class Replay {
             copy(slot(Qx), slot(X));
             copy(slot(Qy), slot(Y));
             copy(slot(Qz), slot(Z));
-            for (Register reg : {X, Y, Z}) copy(slot(reg), entry_at(0, reg));
+            for (Register reg : {X, Y}) copy(slot(reg), entry_at(0, reg));
+            copy(slot(Z), entry_at(0, z_plane));
             multiply(slot(T), slot(X), slot(Y));
             Phase add;
             add_point(add, 1, true, true);
@@ -303,18 +319,33 @@ class Replay {
         const auto internal = entries == 1 ? CUdeviceptr{} :
             allocate(gpu, size_t(entries - 1) * words_bytes()).address;
         const auto tree = [&](unsigned node) {
-            return node < entries ? internal + (node - 1) * words_bytes() : entry_at(node - entries, Z);
+            return node < entries ? internal + (node - 1) * words_bytes() : entry_at(node - entries, z_plane);
         };
         for (unsigned node = entries - 1; node; --node)
             multiply(tree(node), tree(node * 2), tree(node * 2 + 1));
         std::vector<uint32_t> root(limbs);
         download(tree(1), root.data());
-        invert_dictionary_roots(plan.geometry.p, limbs, 1, entries, naf.check_modulus, root, run,
-            [&](unsigned, auto& leaves) {
-                for (unsigned entry = 0; entry < entries; ++entry)
-                    download(tree(entries + entry), leaves.data() + size_t(entry) * limbs);
-            });
-        if (run.dictionary_status.front() == 0) {
+        if (projective_dictionary) {
+            run.dictionary_status.assign(1, 0);
+            root_check = std::async(std::launch::async,
+                [p = plan.geometry.p, target = naf.check_modulus, root = std::move(root)]() mutable {
+                    const auto started = Clock::now();
+                    ecm_edwards::Integer value, modulus, gcd;
+                    dictionary_modulus(modulus.v, p, target);
+                    mpz_import(value.v, root.size(), -1, sizeof(uint32_t), 0, 0, root.data());
+                    mpz_gcd(gcd.v, value.v, modulus.v);
+                    if (mpz_cmp_ui(gcd.v, 1) == 0) root.clear();
+                    return std::make_pair(std::move(root),
+                        std::chrono::duration<double, std::milli>(Clock::now() - started).count());
+                });
+        } else {
+            invert_dictionary_roots(plan.geometry.p, limbs, 1, entries, naf.check_modulus, root, run,
+                [&](unsigned, auto& leaves) {
+                    for (unsigned entry = 0; entry < entries; ++entry)
+                        download(tree(entries + entry), leaves.data() + size_t(entry) * limbs);
+                });
+        }
+        if (!projective_dictionary && run.dictionary_status.front() == 0) {
             upload(tree(1), root.data());
             for (unsigned node = 1; node < entries; ++node) {
                 multiply(slot(XX), tree(node), tree(2 * node + 1));
@@ -348,20 +379,20 @@ public:
            const ecm_stage1::Stage1NttOptions& options,
            const EdwardsNaf& naf, const std::vector<uint32_t>& initial, unsigned start, Run& run)
         : plan(gpu, path, device, true, false, options.prpll_l2), graph_mode(options.window != 0),
-          columns(unsigned(naf.digits.size())) {
+          projective_dictionary(run.dictionary_projective), columns(unsigned(naf.digits.size())),
+          entries(1u << (naf.window - 2)) {
         const auto n = plan.geometry.n;
         if (plan.geometry.p != candidate.p || n != candidate.length || plan.type != pm1_prpll_3161 ||
             !plan.current.address || !plan.right.address)
             throw std::runtime_error("Edwards PRPLL plan changed during selection");
         registers = allocate(gpu, register_count * words_bytes());
-        const unsigned entries = 1u << (naf.window - 2);
-        dictionary = allocate(gpu, 4ull * entries * words_bytes());
+        dictionary = allocate(gpu, size_t(dictionary_planes()) * entries * words_bytes());
         layout = allocate(gpu, n * sizeof(uint32_t));
         digits = allocate(gpu, naf.digits.size() * sizeof(int16_t));
         cursor = allocate(gpu, sizeof(start));
         init_layout();
         upload_bytes(digits.address, naf.digits.data(), digits.bytes);
-        build_dictionary(naf, (plan.geometry.p + 31) / 32, entries, run);
+        build_dictionary(naf, (plan.geometry.p + 31) / 32, run);
         if (run.dictionary_status.front() != 0) return;
         reset(initial, start);
         for (int sign : {0, 1, -1}) {
@@ -372,6 +403,24 @@ public:
                 gpu.prepare(*graphs[index], {&steps[index]});
             }
         }
+    }
+
+    bool finish_dictionary_check(Run& run, mpz_srcptr target, bool wait) {
+        if (!root_check.valid()) return true;
+        if (!wait && root_check.wait_for(std::chrono::seconds(0)) == std::future_status::timeout)
+            return false;
+        auto [root, elapsed] = root_check.get();
+        run.dictionary_root_check_ms = elapsed;
+        if (!root.empty()) {
+            const auto limbs = unsigned(root.size());
+            // Match the affine path's factor and degenerate classification.
+            invert_dictionary_roots(plan.geometry.p, limbs, 1, entries, target, root, run,
+                [&](unsigned, auto& leaves) {
+                    for (unsigned entry = 0; entry < entries; ++entry)
+                        download(entry_at(entry, 4), leaves.data() + size_t(entry) * limbs);
+                });
+        }
+        return true;
     }
 
     void reset(const std::vector<uint32_t>& points, unsigned start) {
@@ -415,20 +464,31 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
     runtime(cudaSetDevice(device), "select Edwards PRPLL device");
     size_t free{}, capacity{};
     runtime(cudaMemGetInfo(&free, &capacity), "query Edwards PRPLL memory");
-    const size_t dictionary_bytes = 4ull * entries * candidate.length * sizeof(Word);
+    const size_t dictionary_plane_bytes = size_t(entries) * candidate.length * sizeof(Word);
     Run result;
     result.length = candidate.length;
     result.digit_bits = candidate.bpw;
     result.budget_bytes = memory_budget(free, options.memory_mib);
     result.dictionary_workspace_bytes = (entries-1ull) * candidate.length * sizeof(Word);
-    result.owned_bytes = candidate.buffer_bytes + result.dictionary_workspace_bytes + register_count * candidate.length * sizeof(Word) +
-        dictionary_bytes + candidate.length * sizeof(uint32_t) + naf.digits.size() * sizeof(int16_t) + sizeof(unsigned);
+    const size_t other_bytes = candidate.buffer_bytes + result.dictionary_workspace_bytes +
+        register_count * candidate.length * sizeof(Word) + candidate.length * sizeof(uint32_t) +
+        naf.digits.size() * sizeof(int16_t) + sizeof(unsigned);
+    // The extra multiplication on each signed addition pays for itself on
+    // short wide jobs. Keep affine throughput for long jobs and tune samples.
+    const bool projective_fits = other_bytes + 5 * dictionary_plane_bytes <= result.budget_bytes &&
+        (!naf.dictionary_budget || 5 * dictionary_plane_bytes <= naf.dictionary_budget);
+    result.dictionary_projective = !control.sample_target_ms && p >= (1u << 20) && projective_fits &&
+        std::count_if(naf.digits.begin() + control.resume, naf.digits.end(), [](auto digit) {
+            return digit != 0;
+        }) <= 16384;
+    const size_t dictionary_bytes = (result.dictionary_projective ? 5 : 4) * dictionary_plane_bytes;
+    result.owned_bytes = other_bytes + dictionary_bytes;
     if (result.owned_bytes > result.budget_bytes ||
         (naf.dictionary_budget && dictionary_bytes > naf.dictionary_budget))
         throw BudgetError("Edwards PRPLL exceeds the NTT or NAF device memory budget");
-    ecm_ts_fprintf(stdout, "stage1_ntt_prpll: type=71 p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu\n",
+    ecm_ts_fprintf(stdout, "stage1_ntt_prpll: type=71 p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu projective=%u\n",
                     p, candidate.length, candidate.fft.empty() ? "-" : candidate.fft.c_str(),
-                    candidate.id.c_str(), dictionary_bytes);
+                    candidate.id.c_str(), dictionary_bytes, unsigned(result.dictionary_projective));
 
     Replay replay(device, path, candidate, options, naf, initial, control.resume, result);
     size_t remaining{};
@@ -478,9 +538,14 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
     }
     double device_ms = 0;
     while (result.completed_bits < naf.digits.size()) {
+        const bool checked = replay.finish_dictionary_check(result, naf.check_modulus, false);
+        if (result.dictionary_status.front()) break;
         if (control.poll) {
             const auto action = control.poll(result.completed_bits);
-            if (action.save && control.checkpoint) control.checkpoint(result.completed_bits, replay.points());
+            if (action.stop && !checked) replay.finish_dictionary_check(result, naf.check_modulus, true);
+            if (result.dictionary_status.front()) break;
+            if (action.save && (checked || action.stop) && control.checkpoint)
+                control.checkpoint(result.completed_bits, replay.points());
             if (action.stop) {
                 result.stopped = true;
                 break;
@@ -495,6 +560,14 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
         cuda(cuEventElapsedTime(&slice_ms, replay.begin(), replay.end()), "time Edwards PRPLL slice");
         device_ms += slice_ms;
         result.completed_bits = unsigned(end);
+    }
+    replay.finish_dictionary_check(result, naf.check_modulus, true);
+    if (result.dictionary_status.front()) {
+        result.completed_bits = control.resume;
+        result.points = initial;
+        result.wall_ms = result.device_ms = {0.};
+        result.stopped = false;
+        return result;
     }
     const auto readback = Clock::now();
     result.wall_ms.push_back(std::chrono::duration<double, std::milli>(readback - loop).count());

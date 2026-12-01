@@ -52,6 +52,7 @@ inline constexpr int stage1_cpu_prac_search=7;
 inline constexpr uint32_t stage1_stage1_threads=0;
 inline constexpr uint32_t stage1_stage1_cpu_compute_threads=0;
 inline constexpr uint32_t stage1_stage1_gpu_init_threads=0;
+inline constexpr bool stage1_curve_prefetch=true;
 inline constexpr char stage1_affinity[]="";
 inline constexpr char stage1_save_name_pattern[]="{curve}_{target}_{b1}.save";
 inline constexpr char stage1_exp_cache[]="";

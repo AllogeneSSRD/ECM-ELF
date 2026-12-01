@@ -37,6 +37,7 @@ using ecm_stage1::validate_stage1_factor;
 
 #include "checkpoint.h"
 #include "host_math.h"
+#include "../background_preparation.h"
 
 namespace ed_gpu_driver {
 struct Progress {
@@ -225,6 +226,8 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         if (!opt.persistence.tmp_dir.empty() && !ensure_dir(opt.persistence.tmp_dir))
             throw std::runtime_error("cannot create Edwards save directory");
         Batch batch(curves);
+        std::string construction_error;
+        std::future<void> preparation;
         // Restore candidates: decode first; accept only a compatible construction/layout.
         bool selected_payload = false;
         checkpoint.validate_pending(
@@ -367,26 +370,24 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
                 checkpoint.saved_sigma(i, sigma);
                 batch.sigmas[i] = checkpoint.sigma(i, selection.next(sigma, i));
             }
-            std::string error;
             const auto available = opt.execution.worker_cpu_count ? opt.execution.worker_cpu_count :
                 std::max(1u, std::thread::hardware_concurrency());
             const auto requested = opt.execution.gpu_init_threads ? opt.execution.gpu_init_threads : 1;
             const auto workers = std::min({available, requested, curves});
             const auto setup_started = std::chrono::steady_clock::now();
-            if (!initialize(
-                    batch, n, error,
-                    [&](uint32_t lane, mpz_srcptr factor) {
-                        result.set_curve(lane, CurveKind::Factor, factor, batch.sigmas[lane]);
-                        if (validate_stage1_factor(n, factor))
-                            return true;
-                        result.fail(ecm_stage1::FailureSource::Publication);
-                        return false;
-                    },
-                    workers)) {
-                throw std::runtime_error(error);
-            }
-            ecm_ts_fprintf(stdout, "stage1_cgbn_edwards_setup: threads=%u ms=%.3f\n", workers,
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-setup_started).count());
+            preparation = ecm_edwards::background_preparation(opt.execution.curve_prefetch,
+                [&, workers, setup_started] {
+                    if (!initialize(batch, n, construction_error, [&](uint32_t lane, mpz_srcptr factor) {
+                            result.set_curve(lane, CurveKind::Factor, factor, batch.sigmas[lane]);
+                            if (validate_stage1_factor(n, factor)) return true;
+                            result.fail(ecm_stage1::FailureSource::Publication);
+                            return false;
+                        }, workers))
+                        throw std::runtime_error(construction_error);
+                    ecm_ts_fprintf(stdout, "stage1_cgbn_edwards_setup: threads=%u ms=%.3f\n", workers,
+                        std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - setup_started).count());
+                });
         }
         EdwardsOptions execution{
             opt.execution.device_index, batch.window, batch.doubling, 0, !restored,
@@ -425,6 +426,7 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
             return !p.path.empty() && p.opt.persistence.ckpt_ms &&
                 Progress::Clock::now() - p.last >= std::chrono::milliseconds(p.opt.persistence.ckpt_ms);
         };
+        if (preparation.valid()) preparation.get();
         phase = ecm_stage1::FailureSource::Execution;
         const auto arithmetic_start = std::chrono::steady_clock::now();
         // Execute with checkpoint safe points; final files belong to task.

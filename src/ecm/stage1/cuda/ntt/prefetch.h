@@ -9,6 +9,7 @@ struct PreparedCurves {
     PreparedCurves(size_t count, unsigned words)
         : factors(count), kinds(count), initial(6 * count * words), seeds(3 * count * words) {}
     ecm_edwards::Array factors;
+    unsigned gwnum_curves = 0;
     std::vector<ecm_stage1::CurveKind> kinds;
     std::vector<uint32_t> initial, seeds;
 };
