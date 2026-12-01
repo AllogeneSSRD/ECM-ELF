@@ -112,7 +112,9 @@ tune_runtime_sample_limit = 10
 
 路径默认位于 `ecm.toml` 旁，支持 worker 覆盖。CLI `--tune-profile FILE` 优先，相对路径以启动目录为准。CLI 的 `--tune-min-repeats` 和 `--tune-runtime-samples` 可覆盖重复数和每个候选的样本上限。达到上限后保留已有均值。`--tune-runtime 0` 只读复用合格记录。将 `tune_file` 或 `--tune-profile` 显式置空可以停用读写。指定非零 `--d`、`--dry-run` 或 `--gw-check` 时直接走相应执行路径。
 
-命令行可用 `--cpu-tune-candidates N` 和 `--cpu-tune-dense-d 0|1` 覆盖。固定 `--backend gwpoly --d D` 后，ABI 5 支持 `--f-tree-splits 0` 强制完整树、用 1…61 固定顶部分裂次数、用 `segmented` 在分段方案中选择。紧凑布局可以显式指定 `compact`（半块分母）或 `compact-full`（整块分母）。`auto` 先尝试完整树。支持紧凑布局的宽系数在至少三个线程时，优先尝试保留两层原生系数的分段树，其次尝试紧凑整块。其余情况依次尝试普通分段和紧凑布局。紧凑布局要求支持原生循环梅森系数变换、FFT 长度至少 65536 且 P 至少 128。ABI 和 tune 用 `f_tree_splits=63` 标记半块，`62` 标记整块。[F 树预算与性能对照](../performance/STAGE2.md#cpu-stage2-的-f-树预算与-d-选型)
+命令行可用 `--cpu-tune-candidates N` 和 `--cpu-tune-dense-d 0|1` 覆盖。固定 `--backend gwpoly --d D` 后，ABI 5 支持 `--f-tree-splits 0` 强制完整树、用 1…61 固定顶部分裂次数、用 `segmented` 在分段方案中选择。紧凑布局可以显式指定 `compact`（半块分母）或 `compact-full`（整块分母）。`auto` 先尝试完整树。支持紧凑布局的宽系数在至少三个线程时，优先尝试保留两层原生系数的分段树，其次尝试紧凑整块。其余情况依次尝试普通分段和紧凑布局。紧凑布局要求支持原生循环梅森系数变换且 FFT 长度至少 65536。GW 值至少 8 MiB 时 P 下限为 32，其余形状为 128。ABI 和 tune 用 `f_tree_splits=63` 标记半块，`62` 标记整块。[F 树预算与性能对照](../performance/STAGE2.md#cpu-stage2-的-f-树预算与-d-选型)
+
+原生循环梅森系数 FFT 达到 1,048,576 点且预算允许整块分母时，可直接用射影 giant 坐标构造 G 多项式。主循环累计 G 的首项分母积，并在叶值 GCD 时一起检查。遇到非单位时重走仿射路径，沿用其因子定位和饱和处理。预算允许时，各线程交错生成 giant 点，让每条点链用上一块的最后两点续算。调试日志 `gwpoly-giant` 记录实际启用状态。[多项式主循环](../../src/ecm/stage2/cpu/gwpoly.cpp)
 
 CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `format = 3`，矩阵上方的 `cpu` 和 `supported` 分别记录型号和支持的指令集。不同的型号或指令集组合各占一张矩阵，附加表为 `[cpu_stage2.host.N]`。CPU 与 CUDA 矩阵共用列宽对齐方式。CPU 每行记录 GWNUM 版本、P/E 线程数、模数模式、`polymult_isa`、`fft_length`、B1/B2、D/P、F 树方案、`planned_mib`、重复次数、整曲线平均耗时、样本标准差、实测位宽区间、程序版本和 UTC 更新时间。计时包含 GW 初始化及清理，排除调优预检、读写文件和结果发布。完整 FFT 描述和分项耗时仍在运行日志中。
 

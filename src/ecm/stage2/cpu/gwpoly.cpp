@@ -48,6 +48,7 @@ struct GiantTimings {
     }
 };
 struct Hit {};
+struct ProjectiveReplay {};
 struct Saturated : std::runtime_error {using std::runtime_error::runtime_error;};
 struct Context;
 struct Array {
@@ -272,16 +273,22 @@ struct Context {
         const auto required=polymult_safety_margin(2*(degree+1),2*(degree+1))+0.25f;
         return gw.EXTRA_BITS/2.0f+gw.polymult_safety_margin>required;
     }
-    void fold(Array &h,Array &workspace,size_t g_degree,const Array &f,View &reciprocal,bool defer_low){
+    void fold(Array &h,Array &workspace,size_t g_degree,const Array &f,View &reciprocal,bool defer_low,
+              View *projective=nullptr){
         const size_t degree=f.size-1;
+        auto *g=projective?projective->data():workspace.v;
         if(!h.size){
             if(g_degree<degree){
-                h=copy(Array(gw,workspace.v,g_degree+1));
+                h=copy(Array(gw,g,g_degree+1));
             }else{
                 h=Array(gw,degree);
-                // Monic F and G have the same degree so the quotient is 1.
-                for(size_t i=0;i<degree;++i)
-                    gwsub3o(&gw,workspace[i],f[i],h[i],GWADD_FORCE_NORMALIZE);
+                // Equal degrees make the quotient the leading coefficient of G.
+                for(size_t i=0;i<degree;++i){
+                    if(projective){
+                        mul(f[i],g[g_degree],h[i]);
+                        gwsub3o(&gw,g[i],h[i],h[i],GWADD_FORCE_NORMALIZE);
+                    }else gwsub3o(&gw,g[i],f[i],h[i],GWADD_FORCE_NORMALIZE);
+                }
                 check("first polynomial fold");
             }
             return;
@@ -296,8 +303,8 @@ struct Context {
         // Fourier scaling expected of the next FNMADD addend. Reserve
         // enough headroom to subtract two sums of coefficient products.
         if(o.check)std::printf("gwpoly-fold: deferred_low=%d\n",defer_low);
-        product(workspace.v,g_degree,h.v,degree,coefficients.data(),0,degree+g_degree,
-                     POLYMULT_INVEC1_MONIC|(defer_low?POLYMULT_NO_UNFFT:0));
+        product(g,g_degree+unsigned(projective!=nullptr),h.v,degree,coefficients.data(),0,degree+g_degree,
+                     (projective?0:POLYMULT_INVEC1_MONIC)|(defer_low?POLYMULT_NO_UNFFT:0));
         if(defer_low){
             poly_unfft_fft_coefficients(&pm,h.v,g_degree);
             check("polynomial quotient input normalization");
@@ -431,10 +438,10 @@ void invert_denominator_product(Context &c,mpz_ptr result,mpz_srcptr product,gwn
         throw Saturated("Saturated point denominator; no NF result");
     }
 }
-Array invert_negative_products(Context &c,const Array &products,gwnum *z,size_t count){
+Array invert_lane_products(Context &c,const Array &products,gwnum *z,size_t count,bool negate,
+                           GiantTimings *timing=nullptr){
     const auto start=Clock::now();
-    auto &timing=c.giant_timing;
-    const auto previous_inverse_time=timing.inverse;
+    const auto previous_inverse_time=timing?timing->inverse:0.0;
     // Prefix products can stay in the GW carrier, which is a multiple of N.
     // Only the complete product has to be converted for inversion modulo N.
     Array prefixes(c.gw,products.size),remaining(c.gw,1);
@@ -443,8 +450,8 @@ Array invert_negative_products(Context &c,const Array &products,gwnum *z,size_t 
     c.check("giant lane denominator products");
     Integer product,inverse;
     c.get(product.v,prefixes[products.size-1]);
-    invert_denominator_product(c,inverse.v,product.v,z,count,&timing);
-    mpz_sub(inverse.v,c.n,inverse.v);
+    invert_denominator_product(c,inverse.v,product.v,z,count,timing);
+    if(negate)mpz_sub(inverse.v,c.n,inverse.v);
     c.put(inverse.v,remaining[0]);
     for(size_t i=products.size-1;i>0;--i){
         c.mul(prefixes[i-1],remaining[0],prefixes[i]);
@@ -452,7 +459,7 @@ Array invert_negative_products(Context &c,const Array &products,gwnum *z,size_t 
     }
     gwcopy(&c.gw,remaining[0],prefixes[0]);
     c.check("giant lane denominator inverses");
-    timing.normalization+=seconds(start)-(timing.inverse-previous_inverse_time);
+    if(timing)timing->normalization+=seconds(start)-(timing->inverse-previous_inverse_time);
     return prefixes;
 }
 struct Point {gwnum x,z;};
@@ -554,6 +561,30 @@ template<class Function> void tree_jobs(Context &c,size_t count,Function functio
     const auto min_jobs=c.stats.fft_length>=65536?std::min<size_t>(batched_tree_jobs,4ull*c.o.threads):batched_tree_jobs;
     if(count<min_jobs || c.o.threads==1)function(c,0,count);
     else parallel_points(c,count,function,1);
+}
+View projective_gtree(Context &c,const Array &x,const Array &z){
+    const auto count=x.size;
+    View row(2*count);
+    for(size_t i=0;i<count;++i){row[2*i]=x[i];row[2*i+1]=z[i];}
+    for(size_t width=1;width<count;width*=2){
+        const auto jobs=(count+width-1)/(2*width);
+        const auto combine=[&](Context &worker,size_t begin,size_t end){
+            for(size_t i=begin;i<end;++i){
+                const auto start=2*width*i;
+                const auto middle=start+width;
+                const auto right=std::min(width,count-middle);
+                worker.product(row.data()+2*start,width+1,row.data()+2*middle,right+1,
+                               row.data()+2*start,0,width+right+1,0);
+            }
+        };
+        // With wide GW values, even a handful of disjoint products are
+        // expensive. Use point workers while Context::product is single-threaded.
+        if(c.stats.fft_length>=1048576 && 2*(width+1)<64)
+            parallel_points(c,jobs,combine,1);
+        else tree_jobs(c,jobs,combine);
+    }
+    row.resize(count+1);
+    return row;
 }
 void descend_retained(Context &c,const Tree &t,Array &values){
     if(!t.left)return;
@@ -828,6 +859,22 @@ struct FTreePlan {
     bool compact() const {return splits==compact_tree || splits==compact_full_tree;}
     size_t giant_batch(size_t count) const {return splits==compact_tree?(count+1)/2:count;}
 };
+struct ProjectiveGiantPlan {
+    bool enabled=false;
+    size_t seed_lanes=0;
+    double reserved_mib=0;
+};
+ProjectiveGiantPlan projective_giant_plan(Context &c,const FTreePlan &plan){
+    const auto p=c.stats.poly_size;
+    if(c.stats.fft_length<1048576 || !c.supports_deferred_h_fold() || plan.giant_batch(p)!=p)return {};
+    const double slot=(gwnum_size(&c.gw)+64)*1.06/1048576.0;
+    const double available=c.o.memory_mib-plan.bytes/1048576.0;
+    if(available<slot)return {};
+    auto lanes=point_workers(c,p,16);
+    while(lanes>1 && (p%lanes || available<(3+4*lanes)*slot))--lanes;
+    if(p<16 || available<(3+4*lanes)*slot)lanes=0;
+    return {true,lanes,(lanes?3+4*lanes:1)*slot};
+}
 FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int requested=automatic_tree,
                      size_t packed_bytes=0){
     const auto levels=static_cast<unsigned>(std::ceil(std::log2(double(p))));
@@ -843,7 +890,10 @@ FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int re
     FTreePlan best{false,estimate(full_rows+4.0*p+8),0};
     const auto compact_plan=[&](unsigned layout){
         FTreePlan compact{true,std::numeric_limits<double>::infinity(),layout};
-        if(!packed_bytes || p<128)return compact;
+        // The checkpoint layout also fits useful smaller wheels when a
+        // single native GW value is several MiB.
+        const size_t minimum_degree=bytes>=8*1048576?32:128;
+        if(!packed_bytes || p<minimum_degree)return compact;
         const size_t chunk=(p+3)/4;
         // Build: full baby row, both sibling polynomials and their parent.
         // Main: F, reciprocal, H, G and the chosen batch of denominators.
@@ -856,11 +906,13 @@ FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int re
     };
     if(requested==compact_tree || requested==compact_full_tree)return compact_plan(requested);
     if(requested==0 || (requested==automatic_tree && best.bytes<=limit))return best;
-    if(requested==automatic_tree && threads>=3 && bytes>=512*1024 && packed_bytes && p>=128){
+    if(requested==automatic_tree && threads>=3 && bytes>=512*1024 && packed_bytes){
         // Two retained levels rebuild the same quarters as the compact tree,
         // with native coefficients available in place when the budget allows.
-        const auto quarters=ftree_plan(p,bytes,budget,threads,2,packed_bytes);
-        if(quarters.bytes<=limit)return quarters;
+        if(p>=128){
+            const auto quarters=ftree_plan(p,bytes,budget,threads,2,packed_bytes);
+            if(quarters.bytes<=limit)return quarters;
+        }
         const auto compact=compact_plan(compact_full_tree);
         if(compact.bytes<=limit)return compact;
     }
@@ -934,7 +986,11 @@ double wheel_cost(uint64_t d,uint64_t b1,uint64_t b2,double bytes,uint64_t budge
     if(bytes>=512*1024 && threads>=3){
         const auto count=giant_range(b1,(b2+d/2)/d,d,p).size();
         // Wide batches pay for a GMP inverse plus fresh point seeds and folds.
-        giants=double(count)+160.0*((count+p-1)/p);
+        // At million-point lengths a half block needs two full-size inversions,
+        // while the projective whole block needs neither.
+        const auto saved_inverse_layout=packed_bytes && bytes>=8*1048576;
+        const auto block_cost=saved_inverse_layout && plan.giant_batch(p)!=p?640.0:160.0;
+        giants=double(count)+block_cost*((count+p-1)/p);
     }
     return (plan.rebuild?8:6)*p*levels+(giants+p)*(levels+8);
 }
@@ -949,7 +1005,10 @@ uint64_t choose_d(uint64_t b1,uint64_t b2,uint64_t forced,double bytes,uint64_t 
     };
     if(!forced){
         for(auto d:wheel_choices())consider(d);
-        if(packed_bytes)consider(3570);
+        if(packed_bytes){
+            consider(3570);
+            if(bytes>=8*1048576)consider(660);
+        }
         if(!result)for(uint64_t d:{18,12,6})consider(d);
     }
     if(!result)throw std::runtime_error("No CPU polynomial plan within memory budget");
@@ -1002,6 +1061,7 @@ std::unique_ptr<Context> prepare_plan(mpz_srcptr n,mpz_ptr factor,uint64_t b1,ui
         stats.estimated_memory_mib=fplan.bytes/1048576.0;
         if(stats.estimated_memory_mib>o.memory_mib)
             throw std::runtime_error("Actual GWNUM layout exceeds planned memory budget; choose a smaller D");
+        stats.estimated_memory_mib+=projective_giant_plan(*owner,fplan).reserved_mib;
         return owner;
     }
     throw std::runtime_error("CPU polynomial FFT/memory planning did not converge");
@@ -1128,7 +1188,8 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
     return candidates;
 }
 static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a24,
-            uint64_t b1,uint64_t b2,const Options &o,Stats &stats,bool allow_suffix,bool &shortened){
+            uint64_t b1,uint64_t b2,const Options &o,Stats &stats,bool allow_suffix,bool &shortened,
+            bool allow_projective=false){
     stats={};const auto begin=Clock::now();
     const auto progress=[&](ecm_gw_stage2_progress_kind kind,uint64_t batch=0,uint64_t batches=0) {
         if(o.progress) {
@@ -1141,6 +1202,8 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
     auto owner=prepare_plan(n,factor,b1,b2,o,stats,fplan);
     auto &c=*owner;
     const auto d=stats.d,p=stats.poly_size;
+    const auto projective_layout=allow_projective?projective_giant_plan(c,fplan):ProjectiveGiantPlan{};
+    const bool projective=projective_layout.enabled;
     const bool wide_two_threads=o.threads==2 && stats.fft_length>=65536;
     // A compact half-block repeats one seed ladder per lane. Three lanes
     // avoid extra ladders and cache pressure when four threads are available.
@@ -1175,7 +1238,15 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                 residues.push_back(j);
             }
             if(residues.size()!=p)throw std::runtime_error("Baby wheel size differs");
-            parallel_points(c,p,[&](Context &worker,size_t lo,size_t hi){
+            const auto workers=point_workers(c,p,baby_chunk);
+            const bool shared_inverse=stats.fft_length>=1048576 && workers>1;
+            Array products(c.gw,shared_inverse?workers:0);
+            const auto each_lane=[&](auto job){
+                parallel_points(c,workers,[&](Context &worker,size_t lane,size_t){
+                    job(worker,lane,lane*p/workers,(lane+1)*p/workers);
+                },1);
+            };
+            each_lane([&](Context &worker,size_t lane,size_t lo,size_t hi){
                 // GW add/subtract may transform source operands in place to
                 // reconcile their FFT states. Each worker owns its constants.
                 Points ops(worker);Array work(worker.gw,11);Point a{work[0],work[1]},b{work[2],work[3]},v{work[4],work[5]},
@@ -1229,14 +1300,28 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                         if((j&255)==1)worker.check();
                     }
                 }
-                Points::normalize(worker,roots.v+lo,z.v+lo,hi-lo);
-                if(o.check){
+                if(shared_inverse)denominator_product(worker,roots.v+lo,z.v+lo,hi-lo,products[lane]);
+                else Points::normalize(worker,roots.v+lo,z.v+lo,hi-lo);
+            });
+            if(shared_inverse){
+                auto inverses=invert_lane_products(c,products,z.v,p,false);
+                each_lane([&](Context &worker,size_t lane,size_t lo,size_t hi){
+                    apply_denominator_inverse(worker,roots.v+lo,z.v+lo,hi-lo,inverses[lane]);
+                });
+            }
+            if(o.check){
+                each_lane([&](Context &worker,size_t,size_t lo,size_t hi){
                     // Check the retained roots against independent ladders,
                     // including the boundaries of each lane in this slice.
+                    Points ops(worker);
+                    Array work(worker.gw,5);
+                    Point local_q{work[0],work[1]},point{work[2],work[3]};
+                    ops.copy(q,local_q);
+                    gwcopy(&worker.gw,storage[12],work[4]);
                     Integer root,ref_x,ref_z;
                     const auto verify=[&](size_t sample){
-                        ops.ladder(local_q,residues[sample],v,work[10]);
-                        worker.get(root.v,roots[sample]);worker.get(ref_x.v,v.x);worker.get(ref_z.v,v.z);
+                        ops.ladder(local_q,residues[sample],point,work[4]);
+                        worker.get(root.v,roots[sample]);worker.get(ref_x.v,point.x);worker.get(ref_z.v,point.z);
                         mpz_mul(root.v,root.v,ref_z.v);mpz_mod(root.v,root.v,worker.n);
                         if(mpz_cmp(root.v,ref_x.v))throw std::runtime_error("Baby point differs from direct ladder");
                     };
@@ -1253,8 +1338,8 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                             }
                         }
                     }
-                }
-            },baby_chunk);
+                });
+            }
             stats.point_seconds+=seconds(t);
         }
         const double baby_seconds=stats.point_seconds;
@@ -1306,6 +1391,11 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         }
         const auto g_row_size=p+1;
         Array g_workspace(c.gw,g_row_size);
+        Array denominators=projective?c.constant(1):Array{};
+        const auto seed_lanes=first>=2*projective_layout.seed_lanes?projective_layout.seed_lanes:0;
+        Array chain(c.gw,seed_lanes?4*seed_lanes+2:0);
+        if(seed_lanes)points.ladder(base,seed_lanes,{chain[0],chain[1]},storage[12]);
+        if(projective)std::printf("gwpoly-giant: projective=1 seed_lanes=%zu\n",seed_lanes);
         stats.init_seconds=seconds(begin);main_begin=Clock::now();main_started=true;
         Array h;
         auto reciprocal=reverse(inv);
@@ -1324,30 +1414,48 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
             c.poll();const size_t count=static_cast<size_t>(std::min<uint64_t>(p,last-pos+1));
             auto part_begin=Clock::now();
             Array gx(c.gw,g_workspace.v,count);
+            Array projective_z(c.gw,projective?count:0);
             const auto generate=[&](size_t offset,size_t length) {
-                Array gz(c.gw,length);
-                const auto step=[&](Context &worker,size_t begin,size_t end){
+                Array gz=projective?Array(c.gw,projective_z.v,length):Array(c.gw,length);
+                const auto step=[&](Context &worker,size_t begin,size_t end,bool interleaved=false){
                     Points ops(worker);
                     Array work(worker.gw,5);
                     Point previous{work[0],work[1]}, local_base{work[2],work[3]};
                     Point current{gx[offset+begin],gz[begin]};
                     auto a24=work[4];
-                    ops.copy(base,local_base);
+                    ops.copy(interleaved?Point{chain[0],chain[1]}:base,local_base);
                     gwcopy(&worker.gw,storage[12],a24);
-                    // A differential ladder already computes two adjacent
-                    // multiples; use both as the seed for the chain.
                     const auto step_begin=Clock::now();
-                    ops.ladder(local_base,pos+offset+begin-1,previous,a24,&current);
                     const bool use_fused=worker.o.exponent &&
                         (worker.gw.cpu_flags & (CPU_AVX512F|CPU_FMA3));
-                    for(size_t i=begin+1;i<end;++i){
+                    const auto advance=[&](Point a,Point b,Point target){
+                        if(use_fused)ops.add_fused(a,local_base,b,target);
+                        else ops.add(a,local_base,b,target);
+                    };
+                    const auto stride=interleaved?seed_lanes:1;
+                    if(interleaved){
+                        auto *saved=chain.v+2+4*begin;
+                        if(pos!=first){
+                            ops.copy({saved[0],saved[1]},previous);
+                            advance(previous,{saved[2],saved[3]},current);
+                        }else{
+                            ops.copy(base,previous);
+                            ops.ladder(previous,pos+begin,current,a24);
+                            ops.ladder(previous,pos+begin-stride,previous,a24);
+                        }
+                    }else ops.ladder(local_base,pos+offset+begin-1,previous,a24,&current);
+                    for(size_t i=begin+stride;i<end;i+=stride){
                         Point next{gx[offset+i],gz[i]};
                         if(pos+offset+i==2)ops.dbl(local_base,next,a24);
-                        else if(use_fused)ops.add_fused(current,local_base,previous,next);
-                        else ops.add(current,local_base,previous,next);
+                        else advance(current,previous,next);
                         previous=current;
                         current=next;
                         if(!((offset+i)&127))worker.check();
+                    }
+                    if(interleaved && count==p){
+                        auto *saved=chain.v+2+4*begin;
+                        ops.copy(current,{saved[0],saved[1]});
+                        ops.copy(previous,{saved[2],saved[3]});
                     }
                     worker.giant_timing.stepping+=seconds(step_begin);
                 };
@@ -1359,17 +1467,45 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                     Point reference{work[0],work[1]},local_q{work[2],work[3]};
                     ops.copy(q,local_q);
                     gwcopy(&worker.gw,storage[12],work[4]);
-                    Integer negative,ref_x,ref_z;
+                    Integer negative,ref_x,ref_z,denominator;
                     for(const size_t sample:{offset+begin,offset+end-1}){
                         ops.ladder(local_q,d*(pos+sample),reference,work[4]);
                         worker.get(negative.v,gx[sample]);
                         worker.get(ref_x.v,reference.x);
                         worker.get(ref_z.v,reference.z);
+                        if(projective){
+                            worker.get(denominator.v,gz[sample-offset]);
+                            mpz_mul(ref_x.v,ref_x.v,denominator.v);
+                        }
                         mpz_addmul(ref_x.v,negative.v,ref_z.v);
                         if(!mpz_divisible_p(ref_x.v,n))
                             throw std::runtime_error("Giant point differs from direct ladder");
                     }
                 };
+                if(projective){
+                    const auto negate=[&](Context &worker,size_t begin,size_t end,size_t stride){
+                        auto zero=worker.constant(0);
+                        gwfft(&worker.gw,zero[0],zero[0]);
+                        for(size_t i=begin;i<end;i+=stride)
+                            gwsub3o(&worker.gw,zero[0],gx[offset+i],gx[offset+i],GWADD_GUARANTEED_OK);
+                    };
+                    if(seed_lanes){
+                        parallel_points(c,std::min(seed_lanes,length),[&](Context &worker,size_t lane,size_t){
+                            step(worker,lane,length,true);
+                            negate(worker,lane,length,seed_lanes);
+                            if(o.check){
+                                const auto last=lane+(length-1-lane)/seed_lanes*seed_lanes;
+                                verify(worker,lane,lane+1);
+                                if(last!=lane)verify(worker,last,last+1);
+                            }
+                        },1);
+                    }else parallel_points(c,length,[&](Context &worker,size_t begin,size_t end){
+                        step(worker,begin,end);
+                        negate(worker,begin,end,1);
+                        verify(worker,begin,end);
+                    },giant_chunk);
+                    return;
+                }
                 const auto workers=std::min<size_t>(point_workers(c,length,giant_chunk),giant_lane_limit);
                 if(workers==1 || (!fplan.compact() && stats.fft_length<65536)){
                     parallel_points(c,length,[&](Context &worker,size_t begin,size_t end){
@@ -1389,7 +1525,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                     denominator_product(worker,gx.v+offset+begin,gz.v+begin,end-begin,products[index]);
                     worker.giant_timing.normalization+=seconds(start);
                 },1);
-                auto inverses=invert_negative_products(c,products,gz.v,length);
+                auto inverses=invert_lane_products(c,products,gz.v,length,true,&c.giant_timing);
                 parallel_points(c,workers,[&](Context &worker,size_t index,size_t){
                     const auto begin=index*length/workers,end=(index+1)*length/workers;
                     const auto start=Clock::now();
@@ -1407,14 +1543,28 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
             log_window("giant",part_begin,point_end);
 #endif
             if(o.check){
-                Integer negative_giant,difference;
-                for(size_t i=0;i<count;++i){c.get(negative_giant.v,gx[i]);for(auto &probe:probes){
-                    mpz_add(difference.v,probe.root.v,negative_giant.v);mpz_mul(probe.product.v,probe.product.v,difference.v);mpz_mod(probe.product.v,probe.product.v,n);
-                }}
+                Integer negative_giant,difference,denominator;
+                for(size_t i=0;i<count;++i){
+                    c.get(negative_giant.v,gx[i]);
+                    if(projective)c.get(denominator.v,projective_z[i]);
+                    for(auto &probe:probes){
+                        if(projective)mpz_mul(difference.v,probe.root.v,denominator.v);
+                        else mpz_set(difference.v,probe.root.v);
+                        mpz_add(difference.v,difference.v,negative_giant.v);
+                        mpz_mul(probe.product.v,probe.product.v,difference.v);
+                        mpz_mod(probe.product.v,probe.product.v,n);
+                    }
+                }
             }
-            part_begin=Clock::now();auto g=product_tree(c,gx,0,count,&g_workspace,true);gx=Array();stats.tree_seconds+=seconds(part_begin);
             part_begin=Clock::now();
-            c.fold(h,g_workspace,g->polynomial.size-1,ftree->polynomial,reciprocal,defer_low);
+            View projective_g;
+            if(projective){
+                projective_g=projective_gtree(c,gx,projective_z);
+                c.mul(denominators[0],projective_g.back(),denominators[0]);
+            }else (void)product_tree(c,gx,0,count,&g_workspace,true);
+            stats.tree_seconds+=seconds(part_begin);
+            part_begin=Clock::now();
+            c.fold(h,g_workspace,count,ftree->polynomial,reciprocal,defer_low,projective?&projective_g:nullptr);
             const auto fold_end=Clock::now();
             stats.fold_seconds+=std::chrono::duration<double>(fold_end-part_begin).count();
 #ifdef ECM_GWPOLY_TIMELINE
@@ -1452,7 +1602,9 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         }}
         progress(ECM_GW_GCD);
         const auto leaf_begin=Clock::now();
-        Array product=c.constant(1);
+        // Include the projective scale in the same GCD. Any non-unit reruns
+        // the affine path to preserve its factor selection and saturation rules.
+        Array product=projective?std::move(denominators):c.constant(1);
         for(size_t i=0;i<p;++i)c.mul(product[0],values[i],product[0]);
         c.check();Integer gcd;c.get(gcd.v,product[0]);mpz_gcd(gcd.v,gcd.v,n);
         stats.main_seconds=seconds(main_begin);
@@ -1472,6 +1624,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                     phases.baby_seconds,phases.ftree_seconds,phases.reciprocal_seconds,phases.giant_seconds,
                     phases.gtree_seconds,phases.fold_seconds,phases.scale_seconds,phases.descent_seconds,phases.leaf_gcd_seconds);
         if(mpz_cmp_ui(gcd.v,1)==0)return false;
+        if(projective)throw ProjectiveReplay{};
         if(mpz_cmp(gcd.v,n)<0){mpz_set(factor,gcd.v);return true;}
         recover_product_factor(c,values.v,p);
         throw Saturated("Saturated Stage2 polynomial GCD; no NF result");
@@ -1481,11 +1634,20 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
 bool stage2(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a24,
             uint64_t b1,uint64_t b2,const Options &o,Stats &stats){
     bool shortened=false;
-    try{
-        const bool hit=stage2_range(factor,n,x,a24,b1,b2,o,stats,true,shortened);
-        if(!shortened || !hit)return hit;
-    }catch(const Saturated&){
-        if(!shortened)throw;
+    bool allow_projective=true;
+    for(;;){
+        try{
+            const bool hit=stage2_range(factor,n,x,a24,b1,b2,o,stats,true,shortened,allow_projective);
+            if(!shortened || !hit)return hit;
+        }catch(const ProjectiveReplay&){
+            allow_projective=false;
+            shortened=false;
+            std::printf("gwpoly-giant: replay affine after a non-unit product\n");
+            continue;
+        }catch(const Saturated&){
+            if(!shortened)throw;
+        }
+        break;
     }
     // A suffix preserves zero support but can group factors differently.
     // Release the probe's resources and replay the original grid before
@@ -1555,7 +1717,7 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
         u64togw(&c.gw,1000003,products[0]);
         u64togw(&c.gw,1000033,products[1]);
         bool recovered=false;
-        try{(void)invert_negative_products(c,products,products.v,products.size);}
+        try{(void)invert_lane_products(c,products,products.v,products.size,true);}
         catch(const Hit &){recovered=mpz_cmp_ui(f.v,1000003)==0;}
         if(!recovered)throw std::runtime_error("Shared denominator inverse lost a proper divisor");
         mpz_set_ui(f.v,0);
@@ -1605,6 +1767,9 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
         for(size_t i=0;i<rem.size;++i){c.get(x.v,rem[i]);if(mpz_sgn(x.v))throw std::runtime_error("Polynomial remainder differs from exact multiple");}
         // Nonzero remainders across several folds, including packed G workspaces.
         Array accumulator,workspace(c.gw,count+1);
+        Array projective_accumulator;
+        Integer projective_scale;
+        mpz_set_ui(projective_scale.v,1);
         auto reciprocal=reverse(inv);
         std::vector<std::unique_ptr<Integer>> expected;
         for(size_t i=0;i<count;++i){
@@ -1629,9 +1794,30 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
             c.fold(accumulator,workspace,g->polynomial.size-1,t->polynomial,reciprocal,c.use_deferred_h_fold(count));
             auto out=c.scaled_remainder(accumulator,inv);
             descend(c,*t,out);
+            Array projective_out;
+            if(count<=65){
+                Array denominators(c.gw,leaves);
+                for(size_t j=0;j<leaves;++j){
+                    u64togw(&c.gw,(j+2)*(1237*(j+5)+97*block),workspace[j]);
+                    gwsmallmul(&c.gw,-1,workspace[j]);
+                    u64togw(&c.gw,j+2,denominators[j]);
+                    mpz_mul_ui(projective_scale.v,projective_scale.v,j+2);
+                    mpz_mod(projective_scale.v,projective_scale.v,n.v);
+                }
+                auto coefficients=projective_gtree(c,Array(c.gw,workspace.v,leaves),denominators);
+                c.fold(projective_accumulator,workspace,leaves,t->polynomial,reciprocal,false,&coefficients);
+                projective_out=c.scaled_remainder(projective_accumulator,inv);
+                descend(c,*t,projective_out);
+            }
             for(size_t i=0;i<count;++i){
                 for(size_t j=0;j<leaves;++j){mpz_set_ui(z.v,expected_roots[i]);mpz_sub_ui(z.v,z.v,1237*(j+5)+97*block);mpz_mul(expected[i]->v,expected[i]->v,z.v);mpz_mod(expected[i]->v,expected[i]->v,n.v);}
                 c.get(x.v,out[i]);if(mpz_cmp(x.v,expected[i]->v))throw std::runtime_error("Polynomial fold differs from direct GMP products");
+                if(projective_out.size){
+                    mpz_mul(y.v,expected[i]->v,projective_scale.v);
+                    mpz_mod(y.v,y.v,n.v);
+                    c.get(x.v,projective_out[i]);
+                    if(mpz_cmp(x.v,y.v))throw std::runtime_error("Projective polynomial fold differs from direct GMP products");
+                }
             }
         }
     }
