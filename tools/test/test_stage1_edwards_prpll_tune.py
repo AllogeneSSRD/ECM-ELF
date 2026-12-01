@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import tomllib
 
+from test_pm1_unified_tune import check_prpll_use_scan
 from test_stage1_edwards_prpll import configure, run
 from test_stage1_ntt_production import ntt_executions, saved_points
 
@@ -32,32 +33,32 @@ def main():
 
     case, config = shared_case("tune", "auto")
     tune = [exe, "--config", config, "-tune", f"ntt,type=71,exp={p},naf=6,batch=1,repeat=1:1", str(b1)]
-    log = run(tune, case)
+    log = run(tune, case, timeout=600)
     assert "stage1_ntt_prpll_length:" in log and "stage1_ntt_prpll_best:" in log and "target_ms=100" in log
     document = tomllib.loads(profile.read_text())
     columns, row = document["ntt"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
-    assert winner["benchmark_kind"] == "prpll-native-use"
-    for key in ("LOADS", "STORES", "REGTS31"):
-        assert f"option={key}=" in log
+    assert winner["benchmark_kind"] == "prpll-native-use-v2"
+    check_prpll_use_scan(log, winner["prpll_uses"])
     assert document["profile"]["format"] == 22 and winner["ntt_type"] == "stage1_prpll"
     assert winner["reference_bits"] == p and winner["naf_window"] == 6 and winner["batch"] == 1
     assert winner["fft"].startswith("1:") and winner["length"].endswith("K")
     assert winner["prpll_uses"] and len(winner["prpll_build_kernel"]) == 16
 
     log = run(tune, case, "recheck")
-    assert "stage1_ntt_prpll_recheck:" in log and "option=LOADS=" not in log
+    assert "stage1_ntt_prpll_recheck:" in log and "prpll_use_scan:" not in log
 
-    # A profile produced before native use search cannot satisfy a recheck.
-    profile.write_text(profile.read_text().replace('"prpll-native-use"', '""'))
-    log = run(tune, case, "upgrade")
-    assert "stage1_ntt_prpll_recheck:" not in log and "option=LOADS=" in log
+    # A profile produced by the earlier two-value LOADS search needs the full scan.
+    profile.write_text(profile.read_text().replace('"prpll-native-use-v2"', '"prpll-native-use"'))
+    log = run(tune, case, "upgrade", timeout=600)
+    assert "stage1_ntt_prpll_recheck:" not in log and "prpll_use_scan: axis=load " in log
 
     forced = [*tune[:-2], tune[-2] + ",force", tune[-1]]
-    log = run(forced, case, "force")
-    assert "stage1_ntt_prpll_length:" in log and "stage1_ntt_prpll_best:" in log and "option=LOADS=" in log
+    log = run(forced, case, "force", timeout=600)
+    assert "stage1_ntt_prpll_length:" in log and "stage1_ntt_prpll_best:" in log
     columns, row = tomllib.loads(profile.read_text())["ntt"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
+    check_prpll_use_scan(log, winner["prpll_uses"])
 
     def execute(name, backend, exponent=p):
         case, config = shared_case(name, backend)

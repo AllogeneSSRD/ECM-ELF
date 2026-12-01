@@ -2191,19 +2191,47 @@ void check_pm1_tune_time(double deadline) {
     if (ecm_stage1_stop_requested() || (deadline && now_s()>=deadline)) throw TimeLimit{};
 }
 
-constexpr auto prpll_use_benchmark = "prpll-native-use";
+constexpr auto prpll_use_benchmark = "prpll-native-use-v2";
+
+struct PrpllUseTiming {
+    double rate;
+    double ms;
+};
+
+PrpllUseTiming prpll_use_timing(const Measurement& sample) {
+    return {sample.throughput()*sample.steps,sample.group_ms()};
+}
 
 template<class Current, class Measure>
-void tune_prpll_uses(unsigned type,bool edwards,Current current,Measure measure) {
+void tune_prpll_uses(const Stage1NttOptions& runtime,bool edwards,Current current,Measure measure) {
     bool measured=false;
-    for (const auto& [key,values]:prpll_use_axes(type,edwards)) {
-        const auto base=current();
-        for (int value:values) {
-            auto candidate=prpll_set_use(base,key,value);
-            if (candidate==base) continue;
-            const auto option=std::string(key)+'='+std::to_string(value);
-            measured |= measure(std::move(candidate),option.c_str());
+    for (const auto& [key,label,place,values]:prpll_use_axes(runtime.type_pm1,edwards)) {
+        const auto [base,timing]=current();
+        const int packed=prpll_use_value(base,key).value_or(0);
+        const auto option_name=[&](int value) { return std::string(label)+(place ? "" : "=")+std::to_string(value); };
+        ecm_log_accent(EcmLogAccent::Subtitle,
+                       "prpll_use_scan: axis=%s key=%s graph=%d l2=%u baseline_iter_per_s=%.3f use=\"%s\"\n",
+                       label,key,runtime.window,unsigned(runtime.prpll_l2),timing.rate,base.c_str());
+        ecm_ts_fprintf(stdout,"  %-22s %12s %11s  %-8s %s\n","Option","iter/s","GPU ms","Status","Compiled value");
+        for (const int value:values) {
+            const int encoded=place ? packed+(value-packed/place%10)*place : value;
+            auto candidate=prpll_set_use(base,key,encoded);
+            const bool reused=candidate==base;
+            const auto tested=reused ? std::optional{timing} : measure(std::move(candidate));
+            const auto option=option_name(value);
+            if (tested) {
+                ecm_ts_fprintf(stdout,"  %-22s %12.3f %11.3f  %-8s %s=%d\n",option.c_str(),tested->rate,tested->ms,
+                               reused ? "reused" : "measured",key,encoded);
+                measured |= !reused;
+            } else {
+                ecm_ts_fprintf(stdout,"  %-22s %12s %11s  %-8s %s=%d\n",option.c_str(),"-","-","skipped",key,encoded);
+            }
         }
+        const auto [winner,result]=current();
+        const auto encoded=prpll_use_value(winner,key);
+        const auto option=encoded ? option_name(place ? *encoded/place%10 : *encoded) : "default";
+        ecm_log_accent(EcmLogAccent::Report,"prpll_use_best: axis=%s option=%s iter_per_s=%.3f use=\"%s\"\n",
+                       label,option.c_str(),result.rate,winner.c_str());
     }
     if (!measured) throw std::runtime_error("no native PRPLL -use variant passed tuning");
 }
@@ -2213,28 +2241,29 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
                     bool diagnostics) {
     auto options=screen.options;
     std::optional<Measurement> best;
-    const auto sample = [&](const Stage1NttOptions& candidate,const char* option) {
+    const auto sample = [&](const Stage1NttOptions& candidate,bool report_runtime) -> std::optional<PrpllUseTiming> {
         check_pm1_tune_time(deadline);
         try {
             auto measurement=measure_pm1(device,p,candidate,1,grid.fine_repeats,grid.group_ms,bits);
-            print_measurement(measurement,grid.group_ms,diagnostics,"");
-            const auto rate=measurement.throughput()*measurement.steps;
-            ecm_log_accent(EcmLogAccent::Report,
-                "pm1_stage1_prpll_option: p=%u type=%u fft=%s option=%s use=\"%s\" graph=%d l2=%u iter_per_s=%.3f actual_ms=%.3f target_ms=%u\n",
-                p,candidate.type_pm1,candidate.prpll_fft.c_str(),option,candidate.prpll_uses.c_str(),
-                candidate.window,unsigned(candidate.prpll_l2),rate,measurement.group_ms(),grid.group_ms);
-            if (!best || rate>best->throughput()*best->steps) {
+            const auto timing=prpll_use_timing(measurement);
+            if (report_runtime) ecm_ts_fprintf(stdout,
+                "  Graph %d L2 %u %12.3f iter/s %9.3f ms\n",candidate.window,unsigned(candidate.prpll_l2),timing.rate,timing.ms);
+            if (diagnostics) print_measurement(measurement,grid.group_ms,true,"");
+            if (!best || timing.rate>prpll_use_timing(*best).rate) {
                 options=candidate;
                 best=std::move(measurement);
             }
-            return true;
+            return timing;
         } catch (const std::exception& error) {
-            ecm_ts_fprintf(stderr,"pm1_stage1_prpll_skip: p=%u type=%u fft=%s use=\"%s\" (%s)\n",
-                           p,candidate.type_pm1,candidate.prpll_fft.c_str(),candidate.prpll_uses.c_str(),error.what());
-            return false;
+            ecm_ts_fprintf(stderr,"pm1_stage1_prpll_skip: p=%u type=%u fft=%s graph=%d l2=%u use=\"%s\" (%s)\n",
+                           p,candidate.type_pm1,candidate.prpll_fft.c_str(),candidate.window,unsigned(candidate.prpll_l2),
+                           candidate.prpll_uses.c_str(),error.what());
+            return {};
         }
     };
     const auto tune_runtime = [&](const Stage1NttOptions& anchor,bool skip_anchor) {
+        ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_prpll_graph_scan: p=%u type=%u fft=%s phase=%s use=\"%s\"\n",
+                       p,anchor.type_pm1,anchor.prpll_fft.c_str(),skip_anchor ? "final" : "initial",anchor.prpll_uses.c_str());
         const auto windows=screen.options.window>=0 ? std::vector<int>{screen.options.window}
             : std::vector<int>{0,1,2,int(pm1_max_graph_bits)};
         for (const int window:windows) {
@@ -2243,17 +2272,18 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
                 auto candidate=anchor;
                 candidate.window=window;
                 candidate.prpll_l2=l2;
-                sample(candidate,"runtime");
+                sample(candidate,true);
             }
         }
     };
     tune_runtime(screen.options,false);
     if (!best) return false;
-    tune_prpll_uses(options.type_pm1,false,[&] { return options.prpll_uses; },
-        [&](std::string uses,const char* option) {
-            auto candidate=options;
+    const auto runtime=options;
+    tune_prpll_uses(runtime,false,[&] { return std::pair{options.prpll_uses,prpll_use_timing(*best)}; },
+        [&](std::string uses) {
+            auto candidate=runtime;
             candidate.prpll_uses=std::move(uses);
-            return sample(candidate,option);
+            return sample(candidate,false);
         });
     const auto winner=options;
     tune_runtime(winner,true);
@@ -2529,7 +2559,7 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 double rate() const {return sample.throughput()*sample.steps;}
             };
             std::vector<uint32_t> reference;
-            const auto measure = [&](const PrpllRecipe& candidate,int graph,bool l2,const char* option) -> std::optional<Score> {
+            const auto measure = [&](const PrpllRecipe& candidate,int graph,bool l2,unsigned repeats) -> std::optional<Score> {
                 if (deadline && now_s() >= deadline) throw TimeLimit();
                 auto options=configured;
                 options.type_pm1=pm1_prpll_3161;
@@ -2554,16 +2584,18 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 control.sample_target_ms=grid.group_ms;
                 Run run;
                 try {
-                    run=edwards_prpll_naf(device.index,p,initial,naf,options,control,
-                                          option ? grid.fine_repeats : grid.coarse_repeats);
-                } catch (const BudgetError& error) {
+                    run=edwards_prpll_naf(device.index,p,initial,naf,options,control,repeats);
+                } catch (const std::exception& error) {
                     ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s use=\"%s\" %s\n",
                                     p,candidate.fft.c_str(),candidate.uses.c_str(),error.what());
                     return {};
                 }
                 if (run.stopped) throw Cancelled();
-                if (run.device_ms.empty() || (!run.dictionary_status.empty() && run.dictionary_status.front()))
-                    throw std::runtime_error("Edwards FFT3161 rejected the calibration dictionary");
+                if (run.device_ms.empty() || (!run.dictionary_status.empty() && run.dictionary_status.front())) {
+                    ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s use=\"%s\" calibration dictionary rejected\n",
+                                   p,candidate.fft.c_str(),candidate.uses.c_str());
+                    return {};
+                }
                 if (reference.empty()) reference=std::move(run.points);
                 else if (reference!=run.points) {
                     ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s use=\"%s\" calibration residue mismatch\n",
@@ -2576,10 +2608,6 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 m.owned=run.owned_bytes;
                 m.observed=run.observed_bytes;
                 m.budget=run.budget_bytes;
-                if (option) ecm_log_accent(EcmLogAccent::Report,
-                    "stage1_ntt_prpll_option: p=%u naf=%u fft=%s option=%s use=\"%s\" graph=%d l2=%u iter_per_s=%.3f actual_ms=%.3f target_ms=%u\n",
-                    p,w,candidate.fft.c_str(),option,candidate.uses.c_str(),graph,unsigned(l2),m.throughput()*m.steps,
-                    m.group_ms(),grid.group_ms);
                 return Score{candidate,std::move(options),std::move(m)};
             };
             const auto faster=[](const Score& a,const Score& b) {
@@ -2595,14 +2623,16 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
             if (recheck && !candidates.empty()) {
                 ecm_log_accent(EcmLogAccent::Subtitle,"stage1_ntt_prpll_recheck: p=%u naf=%u target_ms=%u\n",p,w,grid.group_ms);
                 accept(measure(candidates.front(),configured.window<0 ? int(ecm_stage2::tune::uint(*old,"graph_bits")) : graph,
-                               ecm_stage2::tune::uint(*old,"l2_persist")!=0,"recheck"));
+                               ecm_stage2::tune::uint(*old,"l2_persist")!=0,grid.fine_repeats));
             }
             if (!best) {
                 add_screen_candidates();
                 std::map<unsigned,Score> length_winners;
                 for (const auto& candidate : candidates) {
-                    if (auto tested=measure(candidate,graph,true,nullptr)) {
+                    if (auto tested=measure(candidate,graph,graph!=0,grid.coarse_repeats)) {
                         const auto length=tested->options.length;
+                        ecm_ts_fprintf(stdout,"stage1_ntt_prpll_screen: p=%u naf=%u length=%u fft=%s iter_per_s=%.3f use=\"%s\"\n",
+                                       p,w,length,candidate.fft.c_str(),tested->rate(),candidate.uses.c_str());
                         const auto winner=length_winners.find(length);
                         if (winner==length_winners.end() || faster(*tested,winner->second))
                             length_winners.insert_or_assign(length,std::move(*tested));
@@ -2610,8 +2640,8 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 }
                 std::vector<Score> screen;
                 for (auto& [length,winner] : length_winners) {
-                    ecm_log_accent(EcmLogAccent::Report,"stage1_ntt_prpll_length: p=%u naf=%u length=%u coarse_iter_per_s=%.3f target_ms=%u\n",
-                                   p,w,length,winner.rate(),grid.group_ms);
+                    ecm_log_accent(EcmLogAccent::Report,"stage1_ntt_prpll_length: p=%u naf=%u length=%u fft=%s coarse_iter_per_s=%.3f target_ms=%u\n",
+                                   p,w,length,winner.choice.fft.c_str(),winner.rate(),grid.group_ms);
                     screen.push_back(std::move(winner));
                 }
                 std::stable_sort(screen.begin(),screen.end(),faster);
@@ -2619,12 +2649,18 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 for (size_t i=0; i<admitted; ++i) {
                     const auto& candidate=screen[i].choice;
                     const auto tune_runtime = [&](const PrpllRecipe& recipe,const Stage1NttOptions* previous) {
+                        ecm_log_accent(EcmLogAccent::Subtitle,
+                            "stage1_ntt_prpll_graph_scan: p=%u naf=%u fft=%s phase=%s use=\"%s\"\n",
+                            p,w,recipe.fft.c_str(),previous ? "final" : "initial",recipe.uses.c_str());
                         for (int run_graph:{graph,0}) {
                             if (run_graph==0 && graph && configured.window>=0) continue;
                             for (bool l2:{false,true}) {
                                 if ((!run_graph && l2) ||
                                     (previous && previous->window==run_graph && previous->prpll_l2==l2)) continue;
-                                accept(measure(recipe,run_graph,l2,"runtime"));
+                                auto tested=measure(recipe,run_graph,l2,grid.fine_repeats);
+                                if (tested) ecm_ts_fprintf(stdout,"  Graph %d L2 %u %12.3f iter/s %9.3f ms\n",
+                                                          run_graph,unsigned(l2),tested->rate(),tested->sample.group_ms());
+                                accept(std::move(tested));
                             }
                             if (!graph) break;
                         }
@@ -2634,13 +2670,17 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                     best.reset();
                     tune_runtime(candidate,nullptr);
                     if (best) {
-                        tune_prpll_uses(pm1_prpll_3161,true,[&] { return best->choice.uses; },
-                            [&](std::string uses,const char* option) {
-                                return accept(measure({candidate.fft,std::move(uses)},best->options.window,
-                                                      best->options.prpll_l2,option));
-                            });
-                        const auto winner=best->choice;
                         const auto runtime=best->options;
+                        tune_prpll_uses(runtime,true,[&] {
+                            return std::pair{best->choice.uses,prpll_use_timing(best->sample)};
+                        },[&](std::string uses) -> std::optional<PrpllUseTiming> {
+                            auto tested=measure({candidate.fft,std::move(uses)},runtime.window,runtime.prpll_l2,grid.fine_repeats);
+                            if (!tested) return {};
+                            const auto timing=prpll_use_timing(tested->sample);
+                            accept(std::move(tested));
+                            return timing;
+                        });
+                        const auto winner=best->choice;
                         tune_runtime(winner,&runtime);
                     }
                     accept(std::move(previous_shape));

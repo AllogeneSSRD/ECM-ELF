@@ -652,7 +652,7 @@ public:
     Replay(int device, const std::filesystem::path& path, const PrpllCandidate& candidate,
            const ecm_stage1::Stage1NttOptions& options,
            const EdwardsNaf& naf, const std::vector<uint32_t>& initial, unsigned start, Run& run,
-           bool seed_only = false)
+           bool seed_only = false, bool tune_sample = false)
         : plan(gpu, path, device, true, false, options.prpll_l2), spectral(plan, gpu),
           graph_mode(options.window != 0),
           projective_dictionary(run.dictionary_projective), columns(unsigned(naf.digits.size())),
@@ -725,7 +725,8 @@ public:
                 }
             }
         }
-        ecm_ts_fprintf(stdout, "stage1_ntt_prpll_reuse: middle=%u dictionary_spectra_bytes=%zu signed_graphs=%zu zero_group=%u\n",
+        if (!tune_sample) ecm_ts_fprintf(stdout,
+            "stage1_ntt_prpll_reuse: middle=%u dictionary_spectra_bytes=%zu signed_graphs=%zu zero_group=%u\n",
             unsigned(bool(frequencies.front())), run.dictionary_spectra_bytes,
             graph_mode && !indexed_steps.empty() ? active_digits.size() : size_t{},
             zero_groups.front() ? max_zero_group : 1);
@@ -894,11 +895,13 @@ Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initi
     if (result.owned_bytes > result.budget_bytes ||
         (naf.dictionary_budget && dictionary_bytes > naf.dictionary_budget))
         throw BudgetError("Edwards PRPLL exceeds the NTT or NAF device memory budget");
-    ecm_ts_fprintf(stdout, "stage1_ntt_prpll: type=71 p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu projective=%u\n",
+    const bool tune_sample=control.sample_target_ms!=0;
+    if (!tune_sample) ecm_ts_fprintf(stdout,
+                    "stage1_ntt_prpll: type=71 p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu projective=%u\n",
                     p, candidate.length, candidate.fft.empty() ? "-" : candidate.fft.c_str(),
                     candidate.id.c_str(), dictionary_bytes, unsigned(result.dictionary_projective));
 
-    Replay replay(device, path, candidate, options, naf, initial, control.resume, result);
+    Replay replay(device, path, candidate, options, naf, initial, control.resume, result, false, tune_sample);
     size_t remaining{};
     runtime(cudaMemGetInfo(&remaining, &capacity), "observe Edwards PRPLL memory");
     result.observed_bytes = free > remaining ? free - remaining : 0;

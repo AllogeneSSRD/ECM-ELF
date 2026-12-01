@@ -104,16 +104,49 @@ std::vector<PrpllRecipe> prpll_recipes(unsigned type, unsigned p, unsigned fixed
 
 std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, bool edwards) {
     std::vector<PrpllUseAxis> axes{
-        {"LOADS", {0, 34003}}, {"STORES", {0, 2}},
-        {"TAIL_TRIGS31", {0, 1}}, {"TAIL_TRIGS61", {0, 1}},
-        {"REGTS31", {-1, 72}}, {"REGTS61", {-1, 72}}
+        {"LOADS", "load", 1, {0, 1, 2, 3, 4, 5}},
+        {"STORES", "store", 1, {0, 1, 2, 3}},
+        {"LOADS", "trig_frequent_load", 100, {0, 5}},
+        {"LOADS", "trig_reuse_load", 1000, {0, 1, 2, 3, 4, 5}},
+        {"LOADS", "trig_once_load", 10000, {0, 1, 2, 3, 4, 5}},
+        {"TAIL_TRIGS31", "TAIL_TRIGS31", 0, {0, 1}},
+        {"TAIL_TRIGS61", "TAIL_TRIGS61", 0, {0, 1}}
+    };
+    const auto add = [&](const char* key, std::vector<int> values) {
+        axes.push_back({key, key, 0, std::move(values)});
     };
     if (!edwards) {
-        axes.push_back({"NTT_WEIGHT_TABLE", {0, 3}});
-        axes.push_back({type == pm1_prpll_3161 ? "REGCF3161" : "REGCF323161", {-1, 8}});
-        if (type == pm1_prpll_323161) axes.push_back({"REGTS32", {-1, 72}});
+        axes.push_back({"LOADS", "carry_load", 10, {0, 1, 4}});
+        axes.push_back({"STORES", "carry_store", 10, {0, 1, 2}});
+        if (type == pm1_prpll_323161) add("TAIL_TRIGS32", {0, 1, 2});
+        add("NTT_WEIGHT_TABLE", {0, 1, 2, 3});
+        add(type == pm1_prpll_3161 ? "REGCF3161" : "REGCF323161", {-1, 8});
     }
+    add("REGTS31", {-1, 72});
+    add("REGTS61", {-1, 72});
+    if (type == pm1_prpll_323161) add("REGTS32", {-1, 72});
     return axes;
+}
+
+std::optional<int> prpll_use_value(std::string_view uses, std::string_view key) {
+    // Recipe strings have already been normalized before entering the scan.
+    while (!uses.empty()) {
+        const auto comma = uses.find(',');
+        const auto option = uses.substr(0, comma);
+        const auto first = option.find_first_not_of(' ');
+        const auto equals = option.find('=');
+        if (first < equals && option.substr(first, equals - first) == key) {
+            const auto value = option.substr(equals + 1);
+            int number = 0;
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (error != std::errc{} || end != value.data() + value.size())
+                throw std::invalid_argument("invalid numeric PRPLL -use setting: " + std::string(key));
+            return number;
+        }
+        if (comma == uses.npos) break;
+        uses.remove_prefix(comma + 1);
+    }
+    return {};
 }
 
 std::string prpll_set_use(std::string_view uses, std::string_view key, int value) {

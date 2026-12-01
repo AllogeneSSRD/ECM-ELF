@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,8 +16,14 @@ struct PrpllRecipe {
 unsigned prpll_recipe_length(std::string_view fft);
 std::vector<PrpllRecipe> prpll_recipes(unsigned type, unsigned p, unsigned length = 0, unsigned bpw = 0);
 bool prpll_recipe_accepts(unsigned type, unsigned p, const std::string& fft, unsigned bpw);
-using PrpllUseAxis = std::pair<std::string_view, std::vector<int>>;
+struct PrpllUseAxis {
+    const char* key;
+    const char* label;
+    int digit_place; // Zero replaces the entire setting. Otherwise replace one decimal digit.
+    std::vector<int> values;
+};
 std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, bool edwards);
+std::optional<int> prpll_use_value(std::string_view uses, std::string_view key);
 std::string prpll_set_use(std::string_view uses, std::string_view key, int value);
 std::filesystem::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe&,
     const ecm_stage1::Stage1NttOptions&);

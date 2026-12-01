@@ -33,11 +33,11 @@ def configure(case, device, convolution, graph=-1, window=6, cpu=False):
     return config
 
 
-def run(command, case, name="run", expression=None):
+def run(command, case, name="run", expression=None, timeout=300):
     output = case / f"{name}.log"
     with output.open("w", encoding="utf-8") as log:
         result = subprocess.run(command, cwd=case, input=expression, text=True, encoding="utf-8",
-                                stdout=log, stderr=subprocess.STDOUT, timeout=300)
+                                stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
     text = read_log(output)
     assert result.returncode == 0, text[-4000:]
     return text

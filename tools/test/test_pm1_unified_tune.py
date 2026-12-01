@@ -121,6 +121,39 @@ def length_case(text):
     raise argparse.ArgumentTypeError("expected LENGTH:EXP with positive LENGTH below EXP")
 
 
+def check_prpll_use_scan(log, winner_uses):
+    scans = re.findall(
+        r'prpll_use_scan: axis=(\S+) key=(\S+) graph=(\d+) l2=(\d+) baseline_iter_per_s=([\d.]+) use="([^"]*)"\r?\n'
+        r'(.*?)prpll_use_best: axis=\1 option=\S+ iter_per_s=([\d.]+) use="([^"]*)"', log, re.S)
+    assert len(scans) == log.count("prpll_use_scan:") == log.count("prpll_use_best:"), log
+    assert {"load", "store", "REGTS31"} <= {scan[0] for scan in scans}, log
+    assert len({(scan[2], scan[3]) for scan in scans}) == 1, log
+    places = {"load": 1, "store": 1, "carry_load": 10, "carry_store": 10,
+              "trig_frequent_load": 100, "trig_reuse_load": 1000, "trig_once_load": 10000}
+    previous, total = scans[0][5], 0
+    for axis, key, _, _, baseline, before, body, best, after in scans:
+        assert before == previous, log
+        rows = re.findall(r' +(\S+) +([\d.]+|-) +([\d.]+|-) +(measured|reused|skipped) +([A-Z0-9_]+)=(-?\d+)', body)
+        assert rows and all(row[4] == key for row in rows), log
+        if axis in ("load", "store"):
+            count = 6 if axis == "load" else 4
+            assert [row[0] for row in rows] == [f"{axis}{i}" for i in range(count)], log
+        before_flags, after_flags = parse_uses(before), parse_uses(after)
+        old = int(before_flags.pop(key, 0))
+        after_flags.pop(key, None)
+        assert before_flags == after_flags, log
+        if axis in places:
+            place = places[axis]
+            assert all(int(row[5]) == old + (int(row[0][len(axis):]) - old // place % 10) * place
+                       for row in rows), log
+        rates = [float(row[1]) for row in rows if row[3] != "skipped"]
+        assert abs(float(best) - max([float(baseline), *rates])) <= .001, log
+        total += sum(row[3] == "measured" for row in rows)
+        previous = after
+    assert total > 0 and previous == winner_uses, log
+    return total
+
+
 def check_compile_options(exe, root, device, length, p, backend):
     case, line, profile = configured(root, "compile-options", device, p, 256, backend)
     introductory_note = "# User note before any tune data"
@@ -130,9 +163,7 @@ def check_compile_options(exe, root, device, length, p, backend):
     log = tune(exe, case, p, default_time=True, backend=backend)
     screens = [entry for entry in log.splitlines() if "pm1_stage1_screen:" in entry]
     assert screens and all("target_ms=100" in entry for entry in screens), log
-    options = re.findall(r'pm1_stage1_prpll_option: .*option=(\S+) use="([^"]+)"', log)
-    axes = {option.split("=", 1)[0] for option, _ in options if "=" in option}
-    assert {"LOADS", "STORES", "REGTS31"} <= axes, log
+    assert log.index("pm1_stage1_prpll_graph_scan:") < log.index("prpll_use_scan:") < log.rindex("phase=final use=")
 
     current = profile.read_text()
     assert current.startswith(introductory_note + "\n")
@@ -141,6 +172,7 @@ def check_compile_options(exe, root, device, length, p, backend):
     assert document["profile"]["format"] == 21
     columns, row = document["pm1"]["stage1"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
+    options = check_prpll_use_scan(log, winner["prpll_uses"])
     assert winner["length"] == stored_length
     assert "prpll_plan" not in columns
     plan = root / "cache/prpll-plans" / winner["prpll_build_kernel"]
@@ -182,7 +214,7 @@ def check_compile_options(exe, root, device, length, p, backend):
     old = next(record for row in rows if (record := dict(zip(columns, row, strict=True)))["pm1_type"] == backend)
     assert old["prpll_build_kernel"] == winner["prpll_build_kernel"] and old["prpll_uses"] == uses
     assert old["length"] == stored_length
-    print(f"type {backend}: {len(options)} ordered fine variants, tune comments retained, winning save agrees",
+    print(f"type {backend}: {options} measured variants, each winning recipe carried forward, winning save agrees",
           flush=True)
 
 
