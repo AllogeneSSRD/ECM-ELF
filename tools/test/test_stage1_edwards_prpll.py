@@ -92,16 +92,20 @@ def resume(exe, source, case, p, b1, config, cursor, old, backend):
     return saved_points(case / f"e_m{p}_{b1}.save", p, b1, edwards=True)
 
 
-def cofactor(exe, case, device, backend, prefetch=True):
+def cofactor(exe, case, device, backend, prefetch=True, init_mode="auto"):
     config = configure(case, device, backend)
-    if not prefetch:
-        with config.open("a", encoding="utf-8") as stream:
-            stream.write("curve_prefetch=false\n")
+    with config.open("a", encoding="utf-8") as stream:
+        stream.write(f'curve_prefetch={str(prefetch).lower()}\nntt_curve_init="{init_mode}"\n')
     p, known, b1 = 1310723, 2621447, 64
     modulus = ((1 << p) - 1) // known
     (case / "worktodo.txt").write_text(f'ECM2=1,2,{p},-1,{b1},{b1},2,{SIGMA},"{known}"\n')
     log = run([exe, "--config", config], case)
     assert f"carrier_exponent={p}" in log
+    if init_mode == "gpu":
+        batches = [row["ntt_batch"] for row in ntt_executions(log)]
+        assert sum(map(int, batches)) == 2
+        assert re.findall(r"stage1_ntt_edwards_setup:.*\bgpu_curves=(\d+)", log) == batches
+        assert len(re.findall(r"stage1_ntt_auxiliary:.*\bmap_projective_ms=.*\bmap_normalize_ms=", log)) == len(batches)
     if backend == "prpll-3161":
         assert [row["ntt_batch"] for row in ntt_executions(log)] == ["1", "1"]
         assert ("stage1_ntt_prefetch: reused curves=1" in log) == prefetch
@@ -115,6 +119,22 @@ def cofactor(exe, case, device, backend, prefetch=True):
         points[sigma] = x
     assert list(points) == [SIGMA, SIGMA + 1]
     return points
+
+
+def removed_factor(exe, case, device, init_mode):
+    # At sigma 26, the map denominator product is divisible by the removed 23.
+    config = configure(case, device, "weighted")
+    policy = "gwnum[64K:], gpu[:512K], gmp" if init_mode == "gpu" else init_mode
+    with config.open("a", encoding="utf-8") as stream:
+        stream.write(f'ntt_curve_init="{policy}"\n')
+    save = case / "e_m77_7.save"
+    (case / "worktodo.txt").write_text(f'ECMSTAGE1=1,2,77,-1,"{save.as_posix()}",7,0,1,"23"\n')
+    log = run([exe, "--config", config], case)
+    assert re.search(rf"stage1_ntt_edwards_setup:.*\bgpu_curves={int(init_mode == 'gpu')}\b", log)
+    if init_mode == "gpu":
+        assert re.search(r"stage1_ntt_auxiliary:.*\bmap_inverse_ms=0\.000\b.*\bmap_inverse_gpu_curves=1\b", log)
+    assert re.findall(r"factor\[\d+\]=(\d+)", log) == ["11303"]
+    return save.read_bytes()
 
 
 def main():
@@ -172,10 +192,17 @@ def main():
         print(f"M{p}: {old} to {backend} resumed at column {cursor}, canonical save agrees", flush=True)
 
     if p == 1310723:
-        reference = cofactor(exe, root / "cofactor-gold", device, backends[0])
+        reference = cofactor(exe, root / "cofactor-gold", device, backends[0], init_mode="gmp")
         assert cofactor(exe, root / "cofactor-prpll", device, backends[1]) == reference
         assert cofactor(exe, root / "cofactor-prpll-sync", device, backends[1], prefetch=False) == reference
-        print(f"M{p}: two inherited cofactor curves match Goldilocks with prefetch on and off", flush=True)
+        for backend in backends:
+            for prefetch in (False, True):
+                case = root / f"cofactor-{backend}-device-init-{prefetch}"
+                assert cofactor(exe, case, device, backend, prefetch, init_mode="gpu") == reference
+        print(f"M{p}: GMP and GPU initialization agree on two cofactor curves with prefetch on and off", flush=True)
+        reference = removed_factor(exe, root / "removed-factor-gmp", device, "gmp")
+        assert removed_factor(exe, root / "removed-factor-gpu", device, "gpu") == reference
+        print("M77: the map inverts modulo the cofactor and both paths save the same new factor", flush=True)
 
 
 if __name__ == "__main__":

@@ -499,6 +499,16 @@ Type `string` · Range `[auto|linear|weighted|prpll-3161]` · Worker override `[
 
 Auto selects Goldilocks within its range and FFT3161 for eligible CUDA Edwards tasks beyond that range. Linear and weighted select Goldilocks convolution. prpll-3161 (also 71) forces FFT3161 with automatic plan creation, one curve per batch.
 
+### ntt_curve_init
+
+```toml
+ntt_curve_init = "auto"
+```
+
+Type `string` · Range `auto|gmp|gwnum|gpu|backend[lower:upper],...` · Worker override `[worker.N] ntt_curve_init` · Level `advanced`.
+
+Edwards CUDA NTT curve initialization. auto tries gpu[512K:], gwnum[64K:], gmp in order. A list skips backends outside their half-open range or unavailable for the task. K means 1024 bits. gpu also uses exact device inversion for supported widths.
+
 ### ntt_length
 
 ```toml

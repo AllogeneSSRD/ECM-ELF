@@ -64,6 +64,10 @@ bool read_config(const std::string& path, ParsedConfig& parsed, int active_worke
                         valid = v == "auto" || v == "true" || v == "false" || v == "0" || v == "1";
                     else if (key == "ntt_convolution")
                         valid = parse_ntt_convolution(v).has_value();
+                    else if (key == "ntt_curve_init") {
+                        ecm_stage1::Stage1NttOptions options;
+                        valid = ecm_stage1::parse_ntt_curve_init_policy(v, options);
+                    }
                     else if (key == "ntt_length")
                         valid = scratch.ntt_length == 0 || (scratch.ntt_length >= 2 &&
                             (ecm_stage1::stage1_ntt_power_of_two(unsigned(scratch.ntt_length)) ||

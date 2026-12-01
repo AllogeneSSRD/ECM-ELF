@@ -3,6 +3,8 @@
 #include "pm1_probe.h"
 #include <mutex>
 #include "dictionary_roots.h"
+#include "device_edwards_map.h"
+#include "device_edwards_inverse.cuh"
 #include "profiles.h"
 #include "weighted.cuh"
 #include "ecm/stage1/ntt_sizes.h"
@@ -773,7 +775,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                       const ecm_stage1::Stage1NttOptions& options, const Control* control,
                       unsigned samples, const EdwardsNaf* naf = nullptr,
                       const std::vector<uint64_t>* auxiliary_sigmas = nullptr,
-                      const Pm1Request* pm1 = nullptr) {
+                      const Pm1Request* pm1 = nullptr, DeviceEdwardsSeeds* seeds = nullptr,
+                      mpz_srcptr target = nullptr) {
     const auto prep = now_s();
     const unsigned max_p = pm1 ? ecm_stage1::pm1_ntt_max_exponent : ecm_stage1::stage1_ntt_max_exponent;
     if (p < ecm_stage1::stage1_ntt_min_exponent || p > max_p ||
@@ -785,7 +788,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     Shape s{p, (p+31)/32, curves, 0, 0, 0};
     const size_t stride = size_t(s.words)*curves;
     const unsigned initial_slots = pm1 ? 1 : naf ? 3 : 6, checkpoint_slots = naf ? 3 : 4;
-    const unsigned state_slots = pm1 ? unsigned(pm1_detail::SlotCount) : slots;
+    const unsigned state_slots = pm1 ? unsigned(pm1_detail::SlotCount) :
+        seeds ? std::max(unsigned(slots), unsigned(device_edwards_map::Slots)) : unsigned(slots);
     const bool describe_only = control && control->describe_only;
     if (!describe_only && initial.size() != initial_slots*stride) throw std::invalid_argument("invalid Stage1 initial points");
     auto check_residues = [&](const std::vector<uint32_t>& values) {
@@ -1769,6 +1773,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         const auto maximum = *std::max_element(auxiliary_sigmas->begin(),auxiliary_sigmas->end());
         int bit = 63;
         while (!(maximum >> bit)) --bit;
+        Event aux_begin, aux_end;
+        if (seeds) CK(cudaEventRecord(aux_begin.value, q));
         while (--bit >= 0) {
             twice();
             const bool added = std::any_of(auxiliary_sigmas->begin(),auxiliary_sigmas->end(),
@@ -1781,6 +1787,82 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             select_auxiliary_bit<<<dim3((s.words+threads-1)/threads,curves,3),threads,0,q>>>(
                 state.data,s,scalars.data,bit,added);
             CK(cudaGetLastError());
+        }
+        if (seeds) {
+            namespace map = device_edwards_map;
+            static_assert(unsigned(X) == unsigned(map::X) && unsigned(Y) == unsigned(map::Y) &&
+                          unsigned(Z) == unsigned(map::Z));
+            const auto slot = [&](unsigned at) { return state.data + size_t(at) * stride; };
+            const size_t bytes = stride * sizeof(uint32_t);
+            const auto read = [&](unsigned at) {
+                std::vector<uint32_t> values(stride);
+                CK(cudaMemcpyAsync(values.data(), slot(at), bytes, cudaMemcpyDeviceToHost, q));
+                CK(cudaStreamSynchronize(q));
+                return values;
+            };
+            map::Field field{
+                [&](unsigned out, unsigned in) {
+                    if (out != in) CK(cudaMemcpyAsync(slot(out), slot(in), bytes, cudaMemcpyDeviceToDevice, q));
+                },
+                [&](unsigned out, unsigned a, unsigned b, bool subtract) { sum(a, b, out, subtract); },
+                [&](unsigned out, unsigned a, unsigned b) {
+                    if (a == b) mul(1,1,{a},{0},{0},{out});
+                    else mul(2,1,{a,b},{0},{1},{out});
+                }
+            };
+            Event projective_end, normalize_begin, normalize_end;
+            CK(cudaEventRecord(aux_end.value, q));
+            map::projective(field);
+            CK(cudaEventRecord(projective_end.value, q));
+            std::vector<uint32_t> verified;
+            if (s.words <= device_edwards_inverse::max_words) {
+                std::vector<uint32_t> modulus(s.words);
+                mpz_export(modulus.data(), nullptr, -1, sizeof(uint32_t), 0, 0, target);
+                CK(cudaMemcpyAsync(slot(map::Alias), modulus.data(), modulus.size() * sizeof(uint32_t),
+                                   cudaMemcpyHostToDevice, q));
+                Event inverse_start, inverse_end;
+                CK(cudaEventRecord(inverse_start.value, q));
+                device_edwards_inverse::launch(q, slot(map::Product4), slot(map::Alias), slot(map::Inverse),
+                                               slot(map::One), s.words, curves);
+                CK(cudaGetLastError());
+                CK(cudaEventRecord(inverse_end.value, q));
+                verified.resize(curves);
+                CK(cudaMemcpyAsync(verified.data(), slot(map::One), curves * sizeof(uint32_t), cudaMemcpyDeviceToHost, q));
+                CK(cudaStreamSynchronize(q));
+                float ms = 0;
+                CK(cudaEventElapsedTime(&ms, inverse_start.value, inverse_end.value));
+                seeds->inverse_device_ms = ms;
+                seeds->inverse_device_curves = unsigned(std::count(verified.begin(), verified.end(), 1u));
+            }
+            if (seeds->inverse_device_curves == curves) {
+                seeds->status.assign(curves, 0);
+            } else {
+                const auto inverse = map::invert(s.words, curves, target, read, *seeds, verified);
+                if (verified.empty()) {
+                    CK(cudaMemcpyAsync(slot(map::Inverse), inverse.data(), bytes, cudaMemcpyHostToDevice, q));
+                } else {
+                    for (unsigned lane = 0; lane < curves; ++lane) {
+                        if (verified[lane]) continue;
+                        const size_t offset = size_t(lane) * s.words;
+                        CK(cudaMemcpyAsync(slot(map::Inverse) + offset, inverse.data() + offset,
+                                          s.words * sizeof(uint32_t), cudaMemcpyHostToDevice, q));
+                    }
+                }
+                CK(cudaStreamSynchronize(q));
+            }
+            CK(cudaEventRecord(normalize_begin.value, q));
+            map::normalize(field);
+            CK(cudaEventRecord(normalize_end.value, q));
+            map::finish(s.words, curves, target, read, *seeds);
+            const auto timing = [&](const Event& begin, const Event& end) {
+                float elapsed = 0;
+                CK(cudaEventElapsedTime(&elapsed, begin.value, end.value));
+                return elapsed;
+            };
+            seeds->auxiliary_ms = timing(aux_begin, aux_end);
+            seeds->projective_ms = timing(aux_end, projective_end);
+            seeds->normalize_ms = timing(normalize_begin, normalize_end);
+            return result;
         }
         result.points.resize(3*stride);
         CK(cudaMemcpyAsync(result.points.data(),state.data,3*stride*sizeof(uint32_t),cudaMemcpyDeviceToHost,q));
@@ -2190,8 +2272,7 @@ Pm1Progress pm1_stage1(int device, unsigned p, const std::vector<uint32_t>& expo
     return start;
 }
 
-std::vector<uint32_t> auxiliary_points(int device, unsigned p, const std::vector<uint64_t>& sigmas,
-                                       const ecm_stage1::Stage1NttOptions& options, TransformWorkspace* workspace, size_t* owned_bytes) {
+static std::vector<uint32_t> auxiliary_initial(unsigned p, const std::vector<uint64_t>& sigmas) {
     if (p < ecm_stage1::stage1_ntt_min_exponent || p > ecm_stage1::stage1_ntt_max_exponent)
         throw std::invalid_argument("invalid auxiliary modulus width");
     if (sigmas.empty() || sigmas.size() > ecm_stage1::stage1_ntt_max_curves || std::find(sigmas.begin(),sigmas.end(),0) != sigmas.end())
@@ -2205,11 +2286,30 @@ std::vector<uint32_t> auxiliary_points(int device, unsigned p, const std::vector
         base[0]=12; base[stride]=40; base[2*stride]=1;
         base[4*stride]=12; base[5*stride]=40;
     }
+    return initial;
+}
+
+std::vector<uint32_t> auxiliary_points(int device, unsigned p, const std::vector<uint64_t>& sigmas,
+                                       const ecm_stage1::Stage1NttOptions& options, TransformWorkspace* workspace, size_t* owned_bytes) {
+    const auto initial = auxiliary_initial(p, sigmas);
+    const unsigned curves = unsigned(sigmas.size());
     Control control;
     control.workspace = workspace;
     auto run = run_ladder(device,p,curves,initial,{0},1,options,&control,1,nullptr,&sigmas);
     if (owned_bytes) *owned_bytes = run.owned_bytes;
     return std::move(run.points);
+}
+
+DeviceEdwardsSeeds edwards_gold_init(int device, unsigned p, const std::vector<uint64_t>& sigmas,
+                                     mpz_srcptr modulus, const ecm_stage1::Stage1NttOptions& options,
+                                     TransformWorkspace* workspace) {
+    const auto initial = auxiliary_initial(p, sigmas);
+    Control control;
+    control.workspace = workspace;
+    DeviceEdwardsSeeds seeds;
+    run_ladder(device, p, unsigned(sigmas.size()), initial, {0}, 1, options, &control,
+               1, nullptr, &sigmas, nullptr, &seeds, modulus);
+    return seeds;
 }
 Run edwards_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial,
                 const EdwardsNaf& naf, const ecm_stage1::Stage1NttOptions& options,

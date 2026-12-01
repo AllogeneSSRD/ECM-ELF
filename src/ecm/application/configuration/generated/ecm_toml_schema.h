@@ -63,6 +63,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage1","stage1_random_sigma","bool","[false|true|0|1]","stage1","random_sigma","",false},
     {"stage1","cuda_thread_block_size","int","[32|64|128|256]","stage1","thread_block_size","",false},
     {"stage1","ntt_convolution","string","[auto|linear|weighted|prpll-3161]","stage1","ntt_convolution","",false},
+    {"stage1","ntt_curve_init","string","auto|gmp|gwnum|gpu|backend[lower:upper],...","stage1","ntt_curve_init","",false},
     {"stage1","ntt_allow_known_factors","int","[0|1]","stage1","ntt_allow_known_factors","",false},
     {"stage1","ntt_pad_batch","int","[0|1]","stage1","ntt_pad_batch","",false},
     {"stage1","ntt_tight_weighted_bound","bool","[false|true|0|1]","stage1","ntt_tight_weighted_bound","",false},

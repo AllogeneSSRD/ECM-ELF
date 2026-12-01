@@ -1,16 +1,26 @@
 #pragma once
 #include "ecm/stage1/ntt_length.h"
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace ecm_stage1 {
 
 enum class NttConvolution { Automatic, Linear, Weighted, Prpll3161 };
+enum class NttCurveInit { Automatic, Gmp, Gwnum, Gpu };
+struct NttCurveInitRule {
+    NttCurveInit backend;
+    std::size_t first_bit;
+    std::optional<std::size_t> end_bit;
+};
 
 struct Stage1NttOptions {
     unsigned length = 0, bpw = 0, tile = 0, outer_max = 0;
     unsigned profile = 0;
     int window = -1, warp_tail = -1;
     NttConvolution convolution = NttConvolution::Automatic;
+    NttCurveInit curve_init = NttCurveInit::Automatic;
     unsigned memory_mib = 0;
     std::string tune_file;
     bool tight_weighted_bound = true;
@@ -30,11 +40,14 @@ struct Stage1NttOptions {
     bool prpll_l2 = true;
     unsigned batch_target_percent = 95;
     unsigned naf_gpu_min_bits = 0;
+    std::vector<NttCurveInitRule> curve_init_rules;
 
     bool automatic() const { return convolution == NttConvolution::Automatic; }
     bool weighted() const { return convolution == NttConvolution::Weighted; }
     bool prpll3161() const { return convolution == NttConvolution::Prpll3161; }
     unsigned pm1_batch_limit() const { return max_batch_pm1 ? max_batch_pm1 : max_batch; }
 };
+
+bool parse_ntt_curve_init_policy(std::string_view, Stage1NttOptions&);
 
 } // namespace ecm_stage1

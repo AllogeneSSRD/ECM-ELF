@@ -1,6 +1,7 @@
 #pragma once
 
 #include <charconv>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,9 +32,18 @@ template<class Algorithm, class Rule, class Parse>
 bool parse_policy_ranges(std::string_view rest, Parse parse, std::vector<Rule>& rules,
                          bool allow_unsliced = false) {
     const auto parse_bit = [](std::string_view text, std::size_t& bits) {
+        std::size_t scale = 1;
+        if (!text.empty() && (text.back() == 'K' || text.back() == 'k')) {
+            scale = 1024;
+            text.remove_suffix(1);
+        }
         const auto end = text.data() + text.size();
         const auto parsed = std::from_chars(text.data(), end, bits);
-        return parsed.ec == std::errc{} && parsed.ptr == end && bits > 0;
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !bits ||
+            bits > (std::numeric_limits<std::size_t>::max)() / scale)
+            return false;
+        bits *= scale;
+        return true;
     };
     for (;;) {
         const auto comma = rest.find(',');

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "dictionary_roots.h"
+#include "device_edwards_map.h"
 #include "pm1_prpll.h"
 #include "prpll_plan_runtime.h"
 #include "ecm/platform/logging.h"
@@ -13,6 +14,7 @@
 namespace ecm_mersenne_ntt {
 namespace {
 using namespace ecm_prpll;
+namespace map = device_edwards_map;
 using Clock = std::chrono::steady_clock;
 using Word = int64_t;
 
@@ -22,7 +24,7 @@ constexpr unsigned predecessor_mask = (1u << predecessor_bits) - 1;
 constexpr unsigned width_bits = 6;
 constexpr unsigned width_mask = (1u << width_bits) - 1;
 
-enum Register { X, Y, Z, XX, YY, CC, Cross, E, F, G, H, T, Sum, DD, CurveD, Qx, Qy, Qdt, Qsum, Qz, register_count };
+enum Register : unsigned { X, Y, Z, XX, YY, CC, Cross, E, F, G, H, T, Sum, DD, CurveD, Qx, Qy, Qdt, Qsum, Qz, register_count };
 
 void runtime(cudaError_t rc, const char* operation) {
     if (rc != cudaSuccess)
@@ -99,6 +101,11 @@ __global__ void select_dictionary(Word* out, const Word* table, const int16_t* d
 __global__ void advance(unsigned* cursor, unsigned columns) {
     const unsigned next = *cursor + 1;
     *cursor = next == columns ? 0 : next;
+}
+
+__global__ void copy_curve_words(Word* out, const Word* in, unsigned n) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) out[i] = in[i];
 }
 
 Buffer allocate(Session& gpu, size_t bytes) {
@@ -437,6 +444,88 @@ class Replay {
         std::memcpy(out, bytes.data(), bytes.size());
     }
 
+    auto map_field(Phase& phase) {
+        const unsigned n = plan.geometry.n;
+        const auto append_copy = [&, n](unsigned out, unsigned in) {
+            if (out != in) phase.push_back(kernel(reinterpret_cast<const void*>(copy_curve_words),
+                (n + block_size - 1) / block_size, block_size,
+                {slot(Register(out)), slot(Register(in)), n}));
+        };
+        return map::Field{
+            append_copy,
+            [&, append_copy](unsigned out, unsigned a, unsigned b, bool subtract) {
+                const bool alias = out == a || out == b;
+                sum(phase, Register(alias ? unsigned(map::Alias) : out), Register(a), Register(b), subtract ? -1 : 1);
+                if (alias) append_copy(out, map::Alias);
+            },
+            [&, append_copy](unsigned out, unsigned a, unsigned b) {
+                const bool alias = out == a || out == b;
+                const auto dest = Register(alias ? unsigned(map::Alias) : out);
+                if (a == b) square(phase, dest, Register(a));
+                else product(phase, dest, Register(a), Register(b));
+                if (alias) append_copy(out, map::Alias);
+            }
+        };
+    }
+
+    void auxiliary_phases(Phase& doubling, Phase& addition) {
+        auto dbl = map_field(doubling);
+        // Jacobian doubling on y² = x³ - 8x - 32.
+        dbl.square(XX, X);
+        dbl.square(YY, Y);
+        dbl.square(CC, YY);
+        dbl.mul(E, X, YY);
+        map::scale(dbl, E, E, 4);
+        dbl.square(DD, Z);
+        dbl.square(DD, DD);
+        map::scale(dbl, DD, DD, 8);
+        map::scale(dbl, F, XX, 3);
+        dbl.sub(F, F, DD);
+        dbl.square(G, F);
+        dbl.sub(G, G, E);
+        dbl.sub(G, G, E);
+        dbl.sub(H, E, G);
+        dbl.mul(H, F, H);
+        map::scale(dbl, CC, CC, 8);
+        dbl.mul(Z, Y, Z);
+        dbl.add(Z, Z, Z);
+        dbl.copy(X, G);
+        dbl.sub(Y, H, CC);
+
+        // Mixed Jacobian addition with the affine base (12,40).
+        auto add = map_field(addition);
+        add.square(XX, Z);
+        add.mul(YY, XX, Z);
+        map::scale(add, XX, XX, 12);
+        map::scale(add, YY, YY, 40);
+        add.sub(H, XX, X);
+        add.sub(E, YY, Y);
+        add.square(F, H);
+        add.mul(G, F, H);
+        add.mul(DD, X, F);
+        add.square(CC, E);
+        add.sub(CC, CC, G);
+        add.sub(CC, CC, DD);
+        add.sub(CC, CC, DD);
+        add.sub(Cross, DD, CC);
+        add.mul(Cross, E, Cross);
+        add.mul(YY, Y, G);
+        add.sub(Y, Cross, YY);
+        add.mul(Z, Z, H);
+        add.copy(X, CC);
+    }
+
+    template<class Work>
+    float device_time(const Work& work) {
+        cuda(cuEventRecord(gpu.start, gpu.stream), "start Edwards initialization phase");
+        work();
+        cuda(cuEventRecord(gpu.stop, gpu.stream), "end Edwards initialization phase");
+        cuda(cuEventSynchronize(gpu.stop), "wait for Edwards initialization phase");
+        float elapsed = 0;
+        cuda(cuEventElapsedTime(&elapsed, gpu.start, gpu.stop), "time Edwards initialization phase");
+        return elapsed;
+    }
+
     void build_dictionary(const EdwardsNaf& naf, unsigned limbs, Run& run, const std::set<int>& active_digits) {
         const auto started = Clock::now();
         run.dictionary_built_on_gpu = true;
@@ -562,7 +651,8 @@ class Replay {
 public:
     Replay(int device, const std::filesystem::path& path, const PrpllCandidate& candidate,
            const ecm_stage1::Stage1NttOptions& options,
-           const EdwardsNaf& naf, const std::vector<uint32_t>& initial, unsigned start, Run& run)
+           const EdwardsNaf& naf, const std::vector<uint32_t>& initial, unsigned start, Run& run,
+           bool seed_only = false)
         : plan(gpu, path, device, true, false, options.prpll_l2), spectral(plan, gpu),
           graph_mode(options.window != 0),
           projective_dictionary(run.dictionary_projective), columns(unsigned(naf.digits.size())),
@@ -571,8 +661,12 @@ public:
         if (plan.geometry.p != candidate.p || n != candidate.length || plan.type != pm1_prpll_3161 ||
             !plan.current.address || !plan.right.address)
             throw std::runtime_error("Edwards PRPLL plan changed during selection");
-        registers = allocate(gpu, register_count * words_bytes());
+        registers = allocate(gpu, (seed_only ? unsigned(map::Slots) : unsigned(register_count)) * words_bytes());
         layout = allocate(gpu, n * sizeof(uint32_t));
+        if (seed_only) {
+            init_layout();
+            return;
+        }
         const size_t extra = (frequencies.size() - 1) * spectral.bytes;
         if (extra && extra <= run.budget_bytes - run.owned_bytes) {
             frequencies.front() = spectral.right;
@@ -637,6 +731,48 @@ public:
             zero_groups.front() ? max_zero_group : 1);
     }
 
+    DeviceEdwardsSeeds initialize_curve(uint64_t sigma, mpz_srcptr modulus) {
+        static_assert(unsigned(X) == unsigned(map::X) && unsigned(Y) == unsigned(map::Y) &&
+                      unsigned(Z) == unsigned(map::Z));
+        const unsigned words = (plan.geometry.p + 31) / 32;
+        std::vector<uint32_t> value(words);
+        const std::array<uint32_t, 3> base{12, 40, 1};
+        for (Register coordinate : {X, Y, Z}) {
+            value.front() = base[coordinate];
+            upload(slot(coordinate), value.data());
+        }
+        Phase doubling, addition, projective, normalize;
+        auxiliary_phases(doubling, addition);
+        auto projective_field = map_field(projective);
+        auto normalize_field = map_field(normalize);
+        map::projective(projective_field);
+        map::normalize(normalize_field);
+        Graph double_graph, add_graph;
+        gpu.prepare(double_graph, {&doubling});
+        gpu.prepare(add_graph, {&addition});
+        DeviceEdwardsSeeds seeds;
+        seeds.auxiliary_ms = device_time([&] {
+            uint64_t bit = uint64_t{1} << 63;
+            while (!(sigma & bit)) bit >>= 1;
+            while ((bit >>= 1)) {
+                gpu.run(double_graph);
+                if (sigma & bit) gpu.run(add_graph);
+            }
+        });
+        seeds.projective_ms = device_time([&] { gpu.runDirect(projective); });
+        const auto read = [&](unsigned at) {
+            std::vector<uint32_t> out(words);
+            download(slot(Register(at)), out.data());
+            return out;
+        };
+        auto inverse = map::invert(words, 1, modulus, read, seeds);
+        if (seeds.status.front()) return seeds;
+        upload(slot(Register(map::Inverse)), inverse.data());
+        seeds.normalize_ms = device_time([&] { gpu.runDirect(normalize); });
+        map::finish(words, 1, modulus, read, seeds);
+        return seeds;
+    }
+
     bool finish_dictionary_check(Run& run, mpz_srcptr target, bool wait) {
         if (!root_check.valid()) return true;
         if (!wait && root_check.wait_for(std::chrono::seconds(0)) == std::future_status::timeout)
@@ -699,6 +835,26 @@ public:
     }
 };
 } // namespace
+
+DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, uint64_t sigma, mpz_srcptr modulus,
+                                      const ecm_stage1::Stage1NttOptions& options) {
+    if (!sigma) throw std::invalid_argument("invalid Edwards auxiliary scalar");
+    PrpllCandidate candidate{};
+    const auto path = edwards_prpll_plan(device, p, options, candidate);
+    runtime(cudaSetDevice(device), "select Edwards PRPLL initialization device");
+    size_t free{}, capacity{};
+    runtime(cudaMemGetInfo(&free, &capacity), "query Edwards PRPLL initialization memory");
+    const size_t needed = candidate.buffer_bytes + size_t(map::Slots) * candidate.length * sizeof(Word) +
+        size_t(candidate.length) * sizeof(uint32_t);
+    if (needed > memory_budget(free, options.memory_mib))
+        throw BudgetError("Edwards PRPLL curve initialization exceeds the device memory budget");
+    const std::vector<int16_t> digits;
+    const std::vector<uint32_t> points;
+    EdwardsNaf naf{2, digits, points};
+    Run run;
+    Replay replay(device, path, candidate, options, naf, points, 0, run, true);
+    return replay.initialize_curve(sigma, modulus);
+}
 
 Run edwards_prpll_naf(int device, unsigned p, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
                       const ecm_stage1::Stage1NttOptions& options, const Control& control, unsigned samples) {

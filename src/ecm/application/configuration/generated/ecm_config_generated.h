@@ -215,6 +215,7 @@ struct Stage1Values {
     bool random_sigma=true;
     int cuda_thread_block_size=128;
     std::string ntt_convolution="auto";
+    std::string ntt_curve_init="auto";
     int ntt_allow_known_factors=1;
     int ntt_pad_batch=0;
     bool ntt_tight_weighted_bound=true;
@@ -315,6 +316,7 @@ inline const Binding<Stage1Values> stage1_bindings[]={
     {"stage1_random_sigma",[](Stage1Values&c,const std::string&v){c.random_sigma=boolean(v,"stage1_random_sigma");},[](Stage1Values&c,const Stage1Values&v){c.random_sigma=v.random_sigma;}},
     {"cuda_thread_block_size",[](Stage1Values&c,const std::string&v){c.cuda_thread_block_size=static_cast<int>(bounded_integer(v,"cuda_thread_block_size",0,UINT64_MAX));},[](Stage1Values&c,const Stage1Values&v){c.cuda_thread_block_size=v.cuda_thread_block_size;}},
     {"ntt_convolution",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_convolution,v);},[](Stage1Values&c,const Stage1Values&v){c.ntt_convolution=v.ntt_convolution;}},
+    {"ntt_curve_init",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_curve_init,v);},[](Stage1Values&c,const Stage1Values&v){c.ntt_curve_init=v.ntt_curve_init;}},
     {"ntt_allow_known_factors",[](Stage1Values&c,const std::string&v){c.ntt_allow_known_factors=static_cast<int>(bounded_integer(v,"ntt_allow_known_factors",0,1));},[](Stage1Values&c,const Stage1Values&v){c.ntt_allow_known_factors=v.ntt_allow_known_factors;}},
     {"ntt_pad_batch",[](Stage1Values&c,const std::string&v){c.ntt_pad_batch=static_cast<int>(bounded_integer(v,"ntt_pad_batch",0,UINT64_MAX));},[](Stage1Values&c,const Stage1Values&v){c.ntt_pad_batch=v.ntt_pad_batch;}},
     {"ntt_tight_weighted_bound",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_tight_weighted_bound,v);},[](Stage1Values&c,const Stage1Values&v){c.ntt_tight_weighted_bound=v.ntt_tight_weighted_bound;}},

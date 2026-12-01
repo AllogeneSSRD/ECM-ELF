@@ -22,6 +22,15 @@ struct Plan {
 };
 
 struct BudgetError : std::runtime_error { using std::runtime_error::runtime_error; };
+struct DeviceEdwardsSeeds {
+    enum Field { EdwardsX, EdwardsY, D, A24, MontgomeryX, DoubleX, DoubleZ, FieldCount };
+    // Canonical target residues in field / curve / word order.
+    std::vector<uint32_t> values;
+    // 0 is a usable seed, 1 is an exceptional map, 2 is a nonunit auxiliary Z.
+    std::vector<unsigned char> status;
+    double auxiliary_ms = 0, projective_ms = 0, inverse_ms = 0, inverse_device_ms = 0, normalize_ms = 0;
+    unsigned inverse_device_curves = 0;
+};
 size_t memory_budget(size_t free_bytes, unsigned limit_mib);
 enum class WeightedBound { Conservative, UnsignedProducts, Pm1 };
 struct Packing {
@@ -64,6 +73,12 @@ struct TransformWorkspace {
 private:
     unsigned long long* data = nullptr;
 };
+
+DeviceEdwardsSeeds edwards_gold_init(int device, unsigned p, const std::vector<uint64_t>& sigmas,
+                                     mpz_srcptr modulus, const ecm_stage1::Stage1NttOptions&,
+                                     TransformWorkspace* workspace = nullptr);
+DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, uint64_t sigma, mpz_srcptr modulus,
+                                      const ecm_stage1::Stage1NttOptions&);
 
 struct Control {
     TransformWorkspace* workspace = nullptr;

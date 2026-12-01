@@ -139,9 +139,13 @@ NTT 按调优数据和显存预算将一条 worktodo 任务拆成多个子批。
 
 ### CUDA Edwards NTT 主机曲线初始化
 
-1. 调度器先确定 sigma，续算沿用算术断点的 sigma。Windows worker 优先通过同目录 `gwnum.dll` 的 Edwards 接口，用 GWNUM 计算辅助曲线 $t^2=s^3-8s-32$ 上的 $[\sigma](12,40)$。每个构造线程在同一批内复用一个计划。梅森任务在 $2^p-1$ 上算坐标，导出后归约到实际目标模数。
-2. 保持 Jacobian 点和 Atkin–Morain 有理映射的投影形式，直到 $d$、$A_{24}$、起点 $(x,y)$ 和 x-only 所需的 $(1+y)/(1-y)$ 可以共用一次求逆。乘积分母包含 $Z$、$d$ 和 $1-d$ 的单位检查。宽位映射的大乘积优先使用 GWNUM，曲线方程用精确整数算术核对。缺少插件时，加权 Goldilocks 在符合设备点乘条件时使用设备点乘，其余走主机 GMP。遇到无效 GWNUM 结果或非单位分母，按相同 sigma 用原精确构造重算并分类。见 [参数化](ECM_PARAMETERIZATIONS.md) 和 [初始化实测](../performance/STAGE1_MERSENNE_NTT.md#19m-edwards-初始化)。
-3. 原生 NAF 保留 $(x,y,d)$ 供奇数倍点建表。x-only 阶梯使用同一曲线的 Montgomery 起点。主机精确构造可按 sigma 排序复用 Jacobian 前缀，并用 $2^p\equiv1\pmod{2^p-1}$ 折叠大乘积。最终曲线槽位仍按任务的 sigma 顺序。
+1. 调度器确定 sigma，续算沿用算术断点的 sigma。辅助曲线 $t^2=s^3-8s-32$ 上的 $[\sigma](12,40)$ 可由 GMP、GWNUM 或 GPU NTT 构造。GWNUM 每个构造线程在同一批内复用一个计划。GPU 初始化支持 Goldilocks 和 FFT3161，沿用梅森算术载体 $M=2^p-1$。有已知因子积 $F$ 时，实际目标模数为 $N=M/F$。
+2. 辅助点保持 Jacobian 形式。Atkin–Morain 有理映射将各项分母与 $Z$、$d$、$1-d$ 的单位检查合并到一个乘积。Goldilocks 在载体不超过 8192 位时直接在 GPU 用 CGBN 精确求逆，并在模 $N$ 下核对乘积为 1。更宽的载体、FFT3161 或 GPU 未通过校验的通道，由主机对模 $N$ 做一次精确求逆。GPU 用逆元归一化 $(x,y,d)$、$A_{24}$ 与 x-only 阶梯所需的起始点。最终坐标归约到 $N$，曲线方程也在模 $N$ 下校验。乘积在模 $N$ 下非单位或曲线方程校验失败时，用相同 sigma 的 GMP 构造重算并按原顺序分类。见 [参数化](ECM_PARAMETERIZATIONS.md) 和 [初始化实测](../performance/STAGE1_MERSENNE_NTT.md#19m-edwards-初始化)。
+3. 原生 NAF 保留 $(x,y,d)$ 供奇数倍点建表。x-only 阶梯使用同一曲线的 Montgomery 起点。主机 GMP 构造可按 sigma 排序复用 Jacobian 前缀，并用 $2^p\equiv1\pmod{2^p-1}$ 折叠大乘积。最终曲线槽位仍按任务的 sigma 顺序。
+
+`stage1_ntt_edwards_setup` 分别记录实际由 GWNUM 和 GPU 构造的曲线数。`stage1_ntt_auxiliary` 的 `auxiliary_ms`、`map_projective_ms`、`map_inverse_gpu_ms` 和 `map_normalize_ms` 用 CUDA event 计量。`map_inverse_gpu_curves` 记录 GPU 求逆且通过验证的曲线数。`map_inverse_ms` 是主机求逆墙钟。`ms` 覆盖整次 GPU 构造，包括缓冲、计划和读写。参见 [GPU 精确求逆](../../src/ecm/stage1/cuda/ntt/device_edwards_inverse.cuh) 和 [GPU 映射](../../src/ecm/stage1/cuda/ntt/device_edwards_map.h)。
+
+回归样本 M77 的已知因子为 23，sigma=26 时分母乘积在模 23 下为零。对实际目标模数求逆后曲线可以正常构造，GPU 和 GMP 都发现新因子 11303，写出的存档一致。见 [已移除因子的回归](../../tools/test/test_stage1_edwards_prpll.py)。
 
 `curve_prefetch` 默认开启。标量、IFMA、CUDA CGBN 和 CUDA/OpenCL 一线程一曲线路径共用后台准备入口。Edwards NTT 的多批任务在当前批完成曲线准备后启动下一批，涵盖 Goldilocks 和 FFT3161。预测按下一组 sigma 匹配，后端、位宽和批宽均不构成开关。NTT 后台任务只使用主机算术，并计入主机准备预算。预测结果留在任务内存，实际接收后才参与正式计算和发布。
 

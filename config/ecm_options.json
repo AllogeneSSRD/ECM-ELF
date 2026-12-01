@@ -1206,6 +1206,20 @@
     },
     {
       "owner": "stage1",
+      "key": "ntt_curve_init",
+      "field": "ntt_curve_init",
+      "type": "string",
+      "default": "auto",
+      "domain": "auto|gmp|gwnum|gpu|backend[lower:upper],...",
+      "fx": "Edwards_CUDA_NTT_curve_initialization",
+      "parser": "legacy",
+      "description": [
+        "Edwards CUDA NTT curve initialization. auto tries gpu[512K:], gwnum[64K:], gmp in order. A list skips backends outside their half-open range or unavailable for the task. K means 1024 bits. gpu also uses exact device inversion for supported widths.",
+        "选择 CUDA NTT 的 Edwards 曲线初始化。auto 依次尝试 gpu[512K:], gwnum[64K:], gmp。混合规则按顺序跳过区间外或不可用的后端，区间左闭右开，K 表示 1024 位。gpu 在支持的位宽上也使用设备精确求逆。"
+      ]
+    },
+    {
+      "owner": "stage1",
       "key": "ntt_allow_known_factors",
       "field": "ntt_allow_known_factors",
       "type": "int",

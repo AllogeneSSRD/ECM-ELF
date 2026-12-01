@@ -428,6 +428,13 @@ target = "gpu"  # string: [cpu|gpu]
 # 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，每批一条曲
 # 线。
 
+# ntt_curve_init = "auto"  # string: auto|gmp|gwnum|gpu|backend[lower:upper],...
+# Edwards CUDA NTT curve initialization. auto tries gpu[512K:], gwnum[64K:], gmp in order. A list
+# skips backends outside their half-open range or unavailable for the task. K means 1024 bits. gpu
+# also uses exact device inversion for supported widths.
+# 选择 CUDA NTT 的 Edwards 曲线初始化。auto 依次尝试 gpu[512K:], gwnum[64K:], gmp。混合规则按顺序跳
+# 过区间外或不可用的后端，区间左闭右开，K 表示 1024 位。gpu 在支持的位宽上也使用设备精确求逆。
+
 # ntt_allow_known_factors = 1  # int: [0|1]
 # 1 allows Mersenne assignments with known factors to use NTT arithmetic modulo the full 2^p-1.
 # Construction, factor checks and published saves use the remaining cofactor. 0 excludes this

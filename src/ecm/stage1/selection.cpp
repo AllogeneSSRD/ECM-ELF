@@ -1,4 +1,5 @@
 #include "ecm/stage1/selection.h"
+#include "ecm/stage1/ntt_options.h"
 #include "../cpu/arithmetic/scalar/modular_mpn_limits.h"
 #include "ecm/application/configuration/bit_width_policy.h"
 #include <utility>
@@ -41,6 +42,26 @@ bool parse_cpu_implementation(std::string_view value, CpuImplementation &out) {
 
 using ecm_config::bit_width_policy::normalize_policy;
 using ecm_config::bit_width_policy::parse_policy_ranges;
+
+bool parse_ntt_curve_init_policy(std::string_view value, Stage1NttOptions& options) {
+    const auto parse = [](std::string_view name, NttCurveInit& backend) {
+        if (name == "auto") backend = NttCurveInit::Automatic;
+        else if (name == "gmp") backend = NttCurveInit::Gmp;
+        else if (name == "gwnum") backend = NttCurveInit::Gwnum;
+        else if (name == "gpu") backend = NttCurveInit::Gpu;
+        else return false;
+        return true;
+    };
+    const auto normalized = lower_ascii(normalize_policy(value));
+    NttCurveInit single = NttCurveInit::Automatic;
+    std::vector<NttCurveInitRule> rules;
+    if (!normalized.empty() && !parse(normalized, single) &&
+        !parse_policy_ranges<NttCurveInit>(normalized, parse, rules, true))
+        return false;
+    options.curve_init = single;
+    options.curve_init_rules = std::move(rules);
+    return true;
+}
 
 bool parse_cpu_implementation_policy(std::string_view value, Selection& selection) {
     const auto normalized = normalize_policy(value);

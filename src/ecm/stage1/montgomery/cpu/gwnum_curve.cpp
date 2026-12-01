@@ -102,8 +102,9 @@ bool gwnum_initialization_available() {
 #endif
 }
 
-GwnumInitialization::GwnumInitialization(mpz_srcptr n, unsigned carrier_exponent) : modulus(n) {
+GwnumInitialization::GwnumInitialization(mpz_srcptr n, unsigned carrier_exponent, bool enabled) : modulus(n) {
 #ifdef _WIN64
+    if (!enabled) return;
     api = gwnum_plugin().edwards;
     if (!api || mpz_cmp_ui(n, 3) <= 0 || mpz_even_p(n)) return;
     const auto bits = carrier_exponent ? carrier_exponent : mpz_sizeinbase(n, 2);
@@ -114,6 +115,7 @@ GwnumInitialization::GwnumInitialization(mpz_srcptr n, unsigned carrier_exponent
     plan = api->create(carrier_exponent ? nullptr : input.data(), words, carrier_exponent);
 #else
     (void)carrier_exponent;
+    (void)enabled;
 #endif
 }
 

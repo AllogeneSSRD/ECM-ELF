@@ -499,6 +499,16 @@ ntt_convolution = "auto"
 
 auto 在 Goldilocks 范围内使用 Goldilocks，超出范围的合格 CUDA Edwards 任务自动使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，每批一条曲线。
 
+### ntt_curve_init
+
+```toml
+ntt_curve_init = "auto"
+```
+
+类型 `string` · 范围 `auto|gmp|gwnum|gpu|backend[lower:upper],...` · Worker 覆盖 `[worker.N] ntt_curve_init` · 级别 `高级`。
+
+选择 CUDA NTT 的 Edwards 曲线初始化。auto 依次尝试 gpu[512K:], gwnum[64K:], gmp。混合规则按顺序跳过区间外或不可用的后端，区间左闭右开，K 表示 1024 位。gpu 在支持的位宽上也使用设备精确求逆。
+
 ### ntt_length
 
 ```toml

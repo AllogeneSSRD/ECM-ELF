@@ -180,9 +180,9 @@ Edwards NTT 的 `edwards_naf_window_bits = 0` 按调优表选择吞吐最高的�
 
 暂停后可以修改 `edwards_naf_window_bits`。已有算术快照的子批次以保存的模式、窗口和游标继续，随后开始的子批次使用新设置。日志 `stage1_ntt_naf_resume` 在窗口不同时列出保存值、配置值和恢复位置，`0` 表示 x-only。已有快照仍需为原窗口提供足够内存。见 [NTT 快照格式](../architecture/CHECKPOINT.md#46-cuda-ntt-单批算术快照)。
 
-两条 Edwards NTT 路径都在主机准备曲线与基点。可用 `gpu_init_threads = 1` 强制串行构造，或设置所需的主机线程数。默认 0 根据位宽和批量自动选择，实际线程数在 `stage1_ntt_edwards_setup` 中记录。CPU Stage1 自身的线程数使用 `stage1_cpu_threads`。见 [主机初始化流程](../architecture/STAGE1.md#cuda-edwards-ntt-主机曲线初始化)和 [worker CPU 资源](../architecture/CONFIGURATION.md#worker-cpu-资源)。
+`[stage1] ntt_curve_init` 选择 CUDA Edwards NTT 的曲线构造方式。默认 `"auto"` 等价于 `"gpu[512K:], gwnum[64K:], gmp"`，从前到后跳过指数区间不匹配或当前任务无法使用的后端。区间左闭右开，`K` 为 1024 位，省略边界表示该侧无限制。无括号的后端名匹配全区间。可用 `"gpu"`、`"gwnum"` 或 `"gmp"` 单独指定后端。`gwnum` 需要可执行文件同目录的 `gwnum.dll`。`gpu` 支持 Goldilocks 和 FFT3161 上的辅助点与参数映射。Stage1 主循环由 `ntt_convolution` 选择。 [GWNUM 插件](../architecture/GWNUM.md) · [曲线构造与计时](../architecture/STAGE1.md#cuda-edwards-ntt-主机曲线初始化)
 
-Edwards 曲线默认启用 `[stage1] curve_prefetch = true`。CPU、CUDA 和 OpenCL Edwards 工作流均可使用后台准备，NTT 还会在当前批执行期间准备已知的下一批。设为 `false` 可改回按需同步构造。Windows worker 检测到支持 Edwards 初始化接口的同目录 `gwnum.dll` 时优先使用 GWNUM，无需更改所选的 Stage1 执行后端。插件可用 `tools/build/build_gwnum_local.ps1` 本地构建。 [GWNUM 插件](../architecture/GWNUM.md)
+`gpu_init_threads` 设置该阶段的主机曲线构造线程数。默认 0 根据位宽和批量自动选择，实际线程数记入 `stage1_ntt_edwards_setup`。CPU Stage1 自身的线程数使用 `stage1_cpu_threads`。Edwards 默认启用 `[stage1] curve_prefetch = true`，可在当前批执行期间后台构造已知的下一批。设为 `false` 时改为按需同步构造。 [worker CPU 资源](../architecture/CONFIGURATION.md#worker-cpu-资源)
 
 ```toml
 config_version = 4

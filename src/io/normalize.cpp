@@ -291,6 +291,8 @@ static ecm_stage1::Stage1Options normalize_options(const EcmQueueConfig& cfg,
     ntt.window = cfg.ntt_window;
     ntt.warp_tail = cfg.ntt_warp_tail == "auto" ? -1 : int(cfg.ntt_warp_tail == "true" || cfg.ntt_warp_tail == "1");
     ntt.convolution = parse_ntt_convolution(cfg.ntt_convolution).value();
+    if (!ecm_stage1::parse_ntt_curve_init_policy(cfg.ntt_curve_init, ntt))
+        throw std::invalid_argument("invalid ntt_curve_init policy");
     ntt.memory_mib = unsigned(cfg.ntt_memory_mib);
     ntt.tune_file = resolve_rel_local(base, cfg.ntt_tune_file);
     ntt.tight_weighted_bound = cfg.ntt_tight_weighted_bound;

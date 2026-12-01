@@ -11,7 +11,7 @@ bool gwnum_initialization_available();
 
 class GwnumInitialization {
 public:
-    GwnumInitialization(mpz_srcptr modulus, unsigned carrier_exponent);
+    GwnumInitialization(mpz_srcptr modulus, unsigned carrier_exponent, bool enabled = true);
     ~GwnumInitialization();
     GwnumInitialization(const GwnumInitialization&) = delete;
     GwnumInitialization& operator=(const GwnumInitialization&) = delete;
