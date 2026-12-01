@@ -56,7 +56,7 @@ auto cpu_scope(const CpuIdentity& cpu) {
 auto scope(const Key& key, const Candidate& plan) {
     return std::tuple_cat(cpu_scope(key.cpu), std::tie(key.layout.threads, key.layout.smt_extra, key.gw_version,
                     key.mersenne, plan.isa, plan.fft_length, key.b1, key.b2, plan.d,
-                    plan.poly_size, plan.f_tree_splits));
+                    plan.poly_size, plan.f_tree_splits),std::make_tuple(fft_identity(plan.fft_layout)));
 }
 
 bool matches(const Row& row, const Key& key, const Candidate& plan) {
@@ -124,8 +124,8 @@ std::vector<std::string_view> column_names(bool cpu_in_row) {
     return names;
 }
 
-Row decode(const std::vector<json::Value>& cells, bool with_smt, bool cpu_in_row, const CpuIdentity& cpu) {
-    if (cells.size() != std::size(columns) + with_smt + (cpu_in_row ? 2 : 0))
+Row decode(const std::vector<json::Value>& cells, bool with_smt, bool with_fft, bool cpu_in_row, const CpuIdentity& cpu) {
+    if (cells.size() != std::size(columns) + with_smt + with_fft + (cpu_in_row ? 2 : 0))
         throw std::runtime_error("invalid CPU Stage2 tune row size");
     Row row;
     std::size_t i = 0;
@@ -160,7 +160,11 @@ Row decode(const std::vector<json::Value>& cells, bool with_smt, bool cpu_in_row
     row.tested_max = u();
     row.version = s();
     row.updated_at = s();
-    if (with_smt) row.key.layout.smt_extra = counts(cells[i]);
+    if (with_smt) row.key.layout.smt_extra = counts(cells[i++]);
+    if (with_fft) {
+        const auto implementation=s();
+        if (!implementation.empty()) row.plan.fft_layout=", tune_impl="+implementation;
+    }
     return row;
 }
 
@@ -173,7 +177,8 @@ struct Profile {
 
 Profile parse_profile(const std::string& bytes) {
     Profile result;
-    bool cpu_root = false, cpu = false, legacy = false, matrix = false, header = false, closed = false, with_smt = false;
+    bool cpu_root = false, cpu = false, legacy = false, matrix = false, header = false, closed = false;
+    bool with_smt = false, with_fft = false;
     CpuIdentity cpu_model;
     for (std::size_t at = bytes.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0; at < bytes.size();) {
         const auto newline = bytes.find('\n', at);
@@ -185,7 +190,7 @@ Profile parse_profile(const std::string& bytes) {
             cpu = cpu_root || is_cpu_host_section(line);
             legacy = has_tune_header(line, legacy_cpu_section);
             if (cpu || legacy) result.sections.push_back({at, end});
-            matrix = header = closed = with_smt = false;
+            matrix = header = closed = with_smt = with_fft = false;
             cpu_model = {};
         } else if (!line.empty() && (cpu || legacy)) {
             auto& section = result.sections.back();
@@ -217,16 +222,18 @@ Profile parse_profile(const std::string& bytes) {
                         const bool cpu_in_row = result.source_format == row_cpu_format;
                         if (!header) {
                             const auto names = column_names(cpu_in_row);
-                            with_smt = values.items.size() == names.size() + 1 &&
-                                       string(values.items.back()) == "smt_extra";
-                            if (values.items.size() != names.size() + with_smt)
+                            auto end=names.size();
+                            with_smt = values.items.size()>end && string(values.items[end]) == "smt_extra";
+                            end+=with_smt;
+                            with_fft = !cpu_in_row && values.items.size()>end && string(values.items[end]) == "fft_impl";
+                            if (values.items.size() != end + with_fft)
                                 throw std::runtime_error("invalid tune columns");
                             for (std::size_t i = 0; i < names.size(); ++i)
                                 if (string(values.items[i]) != names[i])
                                     throw std::runtime_error("invalid tune columns");
                             header = true;
                         } else {
-                            auto row = decode(values.items, with_smt, cpu_in_row, cpu_model);
+                            auto row = decode(values.items, with_smt, with_fft, cpu_in_row, cpu_model);
                             if (valid(row)) result.rows.push_back(std::move(row));
                         }
                     } catch (const std::runtime_error&) {
@@ -256,12 +263,14 @@ void encode_host(std::ostream& out, std::vector<Row>::const_iterator first, std:
     const bool with_smt = std::any_of(first, last, [](const Row& row) {
         return row.key.layout.smt_extra != ThreadCounts{};
     });
+    const bool with_fft = std::any_of(first,last,[](const Row& row) {return !fft_identity(row.plan.fft_layout).empty();});
     out << "cpu = " << json::quote(first->key.cpu.name) << '\n'
         << "supported = " << json::quote(first->key.cpu.supported) << '\n';
     std::vector<std::vector<std::string>> matrix(1);
     matrix.reserve(static_cast<std::size_t>(last - first) + 1);
     for (const auto* column : columns) matrix.front().push_back(json::quote(column));
     if (with_smt) matrix.front().push_back("\"smt_extra\"");
+    if (with_fft) matrix.front().push_back("\"fft_impl\"");
     for (auto it = first; it != last; ++it) {
         const auto& row = *it;
         const auto& k = row.key;
@@ -276,6 +285,7 @@ void encode_host(std::ostream& out, std::vector<Row>::const_iterator first, std:
             json::quote(row.version), json::quote(row.updated_at)
         };
         if (with_smt) cells.push_back(thread_pair(k.layout.smt_extra));
+        if (with_fft) cells.push_back(json::quote(std::string(fft_identity(p.fft_layout))));
         matrix.push_back(std::move(cells));
     }
     write_aligned_matrix(out, matrix);

@@ -27,6 +27,7 @@
 #include "../../../platform/compute_log.h"
 #include "ecm/platform/fingerprint.h"
 #include "../../cpu/thread_layout.h"
+#include "../../cpu/gwnum_fft_tune.h"
 
 #ifndef ECM_BUILD_ID
 #define ECM_BUILD_ID ecm_program::version
@@ -53,7 +54,9 @@ struct Options {
     std::vector<std::string> known;uint64_t b2=0,skip=0,count=UINT64_MAX,exponent=0,memory=512,threads=1;
     uint64_t b2_min=0;
     std::string worktodo,log,cpu_affinity;
-    fs::path tune_profile;
+    fs::path tune_profile, fft_profile;
+    std::string gwnum_tune;
+    std::vector<ecm_gw_fft_layout> fft_layouts;
     std::optional<ecm_cpu_tune::ThreadLayout> thread_layout;
     bool tune_runtime=true,round_b2=false;
     uint64_t round_limit=ecm_gwpoly::max_b2;
@@ -124,6 +127,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
             std::cout<<"CPU Edwards Stage2\n[--config FILE] [--worker N] [--worktodo FILE] [--once] [--stage2-stop-handle HANDLE]\n--save FILE --b2 [B2min-]B2 [--backend auto|ntt|plain|gwpoly] [--memory-mib 512]\n"
                 "[--threads 1] [--b2-round-chain 0|1] [--results INTERNAL.jsonl] [--submission results.json.txt] [--config FILE] [--worker N]\n"
                 "[--skip N] [--curves N] [--dry-run] [--d D (gwpoly only)] [--gw-check] [--selftest-gwpoly]\n"
+                "[-tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P]]\n"
                 "[--f-tree-splits auto|segmented|compact|compact-full|0..63 (with --d)] [--cpu-tune-candidates 1..16] [--cpu-tune-dense-d 0|1]\n"
                 "[--tune-runtime 0|1] [--tune-profile FILE] [--tune-min-repeats N] [--tune-runtime-samples N]\n"
                 "[--exponent P] [--known-factor DECIMAL (repeatable)] [--user NAME] [--computer NAME] [--aid HEX32]\n"
@@ -180,6 +184,10 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
             o.tune_dense_d=mode!=0;
         }
         else if(key=="--tune-profile")o.tune_profile=value.empty()?fs::path{}:s2prod::absolute_from(fs::current_path(),value);
+        else if(key=="-tune" || key=="--tune"){
+            if(!o.gwnum_tune.empty() || !ecm_gw_fft_tune::is_command(value))throw std::runtime_error("Expected a single -tune gwnum command");
+            o.gwnum_tune=value;
+        }
         else if(key=="--tune-runtime"){
             const auto mode=decimal(value);
             if(mode>1)throw std::runtime_error("tune-runtime must be 0 or 1");
@@ -191,6 +199,13 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         else if(key=="--user")o.user=value;else if(key=="--computer")o.computer=value;else if(key=="--aid")o.aid=value;
         else if((key=="--stop-handle" || key=="--stage2-stop-handle"))o.stop_handle=decimal(value);
         else throw std::runtime_error("unknown option: "+key);
+    }
+    if(!o.gwnum_tune.empty()){
+        if(!o.save.empty() || !o.worktodo.empty() || o.b2 || o.gw_check || o.gw_selftest || o.dry)
+            throw std::runtime_error("-tune gwnum is a separate mode");
+        check_tune_path(o,{fs::u8path(o.ini),fs::u8path(o.results),fs::u8path(o.submission),s2prod::executable(),
+                          s2prod::executable().parent_path()/"gwnum.dll"});
+        return o;
     }
     uint64_t max_b2=1000000000000ull;
     if ((o.backend=="gwpoly" || o.gw_selftest) && ecm_gwpoly::load_error())
@@ -219,6 +234,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
     if(!o.save.empty() && !o.worktodo.empty())throw std::runtime_error("--worktodo conflicts with --save");
     if(o.save.empty() && (o.skip || o.count!=UINT64_MAX || o.exponent || !o.known.empty() || !o.aid.empty()))
         throw std::runtime_error("queue curve selection and target identity come from worktodo");
+    o.fft_profile=o.tune_profile;
     if(o.d || o.dry || o.gw_check || o.gw_selftest ||
        o.backend=="ntt" || o.backend=="plain" || ecm_gwpoly::load_error())o.tune_profile.clear();
     if(o.log_level<0)o.log_level=settings.log_level>=0?settings.log_level:stage2_log::phases;
@@ -280,15 +296,14 @@ struct TunePlans {
                                                    const ecm_gwpoly::Options &gw,const Options &options) {
         const auto lower=options.b2_min?options.b2_min:r.b1;
         if(modulus!=r.n || b1!=lower || b2!=bound || exponent!=gw.exponent) {
-            const auto plans=ecm_gwpoly::tune_candidates(n,lower,bound,gw);
-            std::vector<ecm_cpu_tune::Candidate> next;
-            for(auto p:plans) {
+            const auto confirm=[&](ecm_gwpoly::TuneCandidate p,const ecm_gwpoly::Options& mode)
+                ->std::optional<ecm_cpu_tune::Candidate> {
                 const auto actual=options.round_b2?ecm_gwpoly::full_block_b2(lower,bound,p.d,p.poly_size,options.round_limit):bound;
-                if(!actual)continue;
+                if(!actual)return {};
                 if(actual!=bound) {
                     // Filling the final G block can also enable F/R preparation.
                     // Record the allocation plan used at the actual endpoint.
-                    auto exact=gw;
+                    auto exact=mode;
                     exact.d=p.d;
                     if(ecm_gwpoly::stage2_abi()>=5)exact.f_tree_splits=static_cast<int>(p.f_tree_splits);
                     exact.tune_candidate_limit=1;
@@ -296,15 +311,42 @@ struct TunePlans {
                         const auto confirmed=ecm_gwpoly::tune_candidates(n,lower,actual,exact);
                         if(confirmed.empty() || confirmed.front().d!=p.d ||
                            confirmed.front().poly_size!=p.poly_size ||
-                           confirmed.front().f_tree_splits!=p.f_tree_splits)continue;
+                           confirmed.front().f_tree_splits!=p.f_tree_splits)return {};
                         p=confirmed.front();
                     } catch(const std::runtime_error &) {
                         if(gw.stop && gw.stop())throw;
-                        continue;
+                        return {};
                     }
                 }
-                next.push_back({p.d,p.poly_size,p.fft_length,p.fft_exponent,
-                    p.max_exponent,p.f_tree_splits,p.planned_mib,p.fft_layout,p.polymult_isa,actual});
+                return ecm_cpu_tune::Candidate{p.d,p.poly_size,p.fft_length,p.fft_exponent,
+                    p.max_exponent,p.f_tree_splits,p.planned_mib,p.fft_layout,p.polymult_isa,actual};
+            };
+            std::vector<ecm_cpu_tune::Candidate> next;
+            for(const auto& p:ecm_gwpoly::tune_candidates(n,lower,bound,gw))
+                if(auto candidate=confirm(p,gw))next.push_back(std::move(*candidate));
+            if(gw.tune_candidate_limit>1 && !next.empty() &&
+               !ecm_cpu_tune::fft_identity(next.front().fft_layout).empty()){
+                // Keep the default FFT plan in the whole-curve comparison.
+                // Its existing observations remain useful even after adding
+                // a coefficient benchmark or selecting a different layout.
+                auto baseline=gw;
+                baseline.fft_layouts.clear();
+                baseline.tune_candidate_limit=1;
+                std::optional<ecm_cpu_tune::Candidate> candidate;
+                try {
+                    const auto standard=ecm_gwpoly::tune_candidates(n,lower,bound,baseline);
+                    if(!standard.empty())candidate=confirm(standard.front(),baseline);
+                }catch(const std::runtime_error&){if(gw.stop && gw.stop())throw;}
+                if(candidate){
+                    const auto duplicate=std::find_if(next.begin(),next.end(),[&](const auto& plan){
+                        return plan.d==candidate->d && plan.f_tree_splits==candidate->f_tree_splits &&
+                               plan.actual_b2==candidate->actual_b2 && plan.fft_layout==candidate->fft_layout;
+                    });
+                    if(duplicate==next.end()){
+                        next.insert(next.begin()+1,std::move(*candidate));
+                        if(next.size()>gw.tune_candidate_limit)next.pop_back();
+                    }
+                }
             }
             modulus=r.n;
             candidates=std::move(next);
@@ -314,7 +356,7 @@ struct TunePlans {
     }
     void reject(const ecm_cpu_tune::Candidate& rejected) {
         candidates.erase(std::remove_if(candidates.begin(),candidates.end(),[&](const auto &p){
-            return p.d==rejected.d && p.f_tree_splits==rejected.f_tree_splits;
+            return p.d==rejected.d && p.f_tree_splits==rejected.f_tree_splits && p.fft_layout==rejected.fft_layout;
         }),
                          candidates.end());
     }
@@ -430,6 +472,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                 ecm_gwpoly::Options gw;gw.threads=static_cast<unsigned>(o.threads);gw.memory_mib=o.memory;
                 gw.exponent=o.exponent;gw.d=o.d;gw.stop=cancel;gw.check=o.gw_check;
                 gw.f_tree_splits=o.f_tree_splits;
+                gw.fft_layouts=o.fft_layouts;
                 const auto abi=ecm_gwpoly::stage2_abi();
                 std::error_code tune_error;
                 const bool use_profile=abi>=4 && o.thread_layout && !o.tune_profile.empty() &&
@@ -446,6 +489,8 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                 const auto apply_plan=[&](const ecm_cpu_tune::Candidate &plan) {
                     gw.d=plan.d;selected.b2=plan.actual_b2;progress.b2=selected.b2;
                     if(abi>=5)gw.f_tree_splits=static_cast<int>(plan.f_tree_splits);
+                    if(ecm_cpu_tune::fft_identity(plan.fft_layout).empty())gw.fft_layouts.clear();
+                    else gw.fft_layouts=o.fft_layouts;
                     if(o.round_b2)log("gwpoly-bounds: requested_B2="+std::to_string(o.b2)+
                         " actual_B2="+std::to_string(selected.b2)+" D="+std::to_string(gw.d)+
                         " P="+std::to_string(plan.poly_size),false);
@@ -481,14 +526,25 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                     if(ecm_gwpoly::stage2(f.v,n.v,x.v,a24.v,lower,selected.b2,gw,stats))stage=2;
                 } catch(const std::exception &error) {
                     if(cancel())return false;
-                    if(!observation)throw;
-                    std::cerr<<"gwpoly-tune: D="<<gw.d<<" failed, retrying automatic D: "<<error.what()<<'\n';
-                    tune.reject(observation->plan);
-                    observation.reset();
-                    if(o.round_b2){
-                        if(tune.candidates.empty())throw;
-                        apply_plan(tune.candidates.front());
-                    }else {gw.d=0;gw.f_tree_splits=ecm_gwpoly::automatic_tree;}
+                    if(!observation && gw.fft_layouts.empty())throw;
+                    if(observation){tune.reject(observation->plan);observation.reset();}
+                    if(!gw.fft_layouts.empty()){
+                        std::cerr<<"gwnum_fft: retrying with the default FFT: "<<error.what()<<'\n';
+                        gw.fft_layouts.clear();
+                        gw.d=o.d;gw.f_tree_splits=o.f_tree_splits;
+                        if(o.round_b2){
+                            TunePlans fallback;
+                            const auto& plans=fallback.get(r,n.v,o.b2,gw,o);
+                            if(plans.empty())throw;
+                            apply_plan(plans.front());
+                        }
+                    }else{
+                        std::cerr<<"gwpoly-tune: D="<<gw.d<<" failed, retrying automatic D: "<<error.what()<<'\n';
+                        if(o.round_b2){
+                            if(tune.candidates.empty())throw;
+                            apply_plan(tune.candidates.front());
+                        }else {gw.d=0;gw.f_tree_splits=ecm_gwpoly::automatic_tree;}
+                    }
                     stats={};
                     try {if(ecm_gwpoly::stage2(f.v,n.v,x.v,a24.v,lower,selected.b2,gw,stats))stage=2;}
                     catch(...){if(cancel())return false;throw;}
@@ -646,6 +702,7 @@ int ecm_stage2::run_cpu_stage2(int argc,char **argv,const ecm_stage2::LaunchConf
             launch=&standalone;
         }
         auto o=options(argc,argv,*launch);
+        if(!o.gwnum_tune.empty())return ecm_gw_fft_tune::run(o.gwnum_tune,s2prod::executable().parent_path(),o.tune_profile,o.cpu_affinity);
         stage2_log::level=o.log_level;
         if((o.backend=="gwpoly" || o.backend=="auto") && !ecm_gwpoly::load_error() && !o.dry &&
            !o.gw_selftest) {
@@ -661,6 +718,12 @@ int ecm_stage2::run_cpu_stage2(int argc,char **argv,const ecm_stage2::LaunchConf
         }
         if (!o.dry)
             o.thread_layout=ecm_cpu_tune::bind_worker(o.cpu_affinity,o.threads);
+        if(o.thread_layout && !o.fft_profile.empty() && ecm_gwpoly::stage2_abi()>=6){
+            if(const auto api=ecm_gwpoly::fft_api()){
+                try {o.fft_layouts=ecm_gw_fft_tune::select(o.fft_profile,*api,*o.thread_layout,static_cast<unsigned>(o.threads));}
+                catch(const std::exception& error){std::cerr<<"gwnum_fft: using default layouts: "<<error.what()<<'\n';}
+            }
+        }
         if(o.gw_selftest){ecm_gwpoly::selftest(static_cast<unsigned>(o.threads));return 0;}
         omp_set_num_threads(static_cast<int>(o.threads));
         return run_tasks(o,launch->lines);

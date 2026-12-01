@@ -104,6 +104,7 @@ void print_usage(const char* prog) {
               << "  echo '<N>' | " << name << " [options] B1 [B2]    Run Stage1 on stdin\n"
               << "  " << name << " -tune [ntt][,type=71][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune pm1[,ntt][,type=71|74][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
+              << "  " << name << " -tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P]\n"
               << R"(
 Curve and task:
   --param <e|m0|m2|m3>  Curve construction: Edwards or Montgomery PARAM0/2/3.
@@ -174,7 +175,7 @@ GPU execution:
                        Honors -d, --param and --curve.
   --bits <P>          With --gpu-info, select one operand width (0 = all tiers).
                        With --tune ntt, select one exponent width (0 = full grid).
-  -tune, --tune       Tune ECM (ntt[,type=71]) or P-1 (pm1[,type=71|74]).
+  -tune, --tune       Tune ECM (ntt[,type=71]), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
                      Options include exp=P or length=L, naf=W (ECM), batch=B, time=N, repeat=A:B, find=N, force.
                        P,L,W,B accept inclusive min-max. Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).
                        Optional positional B1 defaults to 128. Use --param e --naf-w W for Edwards NAF.
@@ -370,15 +371,17 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
         try {
             const auto reject = [] { throw std::runtime_error("invalid value"); };
             if (key == "-tune" || key == "--tune") {
-                expected = "ntt or pm1 with optional exp/length, batch, time, repeat, find and force (naf only for ECM)";
-                if (input.tune_ntt) throw std::invalid_argument("duplicate tune option");
+                expected = "ntt, pm1 or gwnum with optional comma-separated tuning parameters";
+                if (input.tune_ntt || !input.gwnum_tune.empty()) throw std::invalid_argument("duplicate tune option");
                 if (i + 1 < argc) {
                     const std::string next = argv[i + 1];
                     if (next.empty() || (next.front() != '-' &&
                         (std::isalpha(static_cast<unsigned char>(next.front())) || next.front() == ',')))
                         value = argv[++i];
                 }
-                parse_tune(ecm_stage1::lower_ascii(value), input.tune_grid);
+                const auto spec = ecm_stage1::lower_ascii(value);
+                if (spec == "gwnum" || spec.rfind("gwnum,", 0) == 0) input.gwnum_tune = spec;
+                else parse_tune(spec, input.tune_grid);
             } else if (values.count(key)) {
                 expected = "one value after " + key;
                 if (i + 1 == argc)
@@ -547,7 +550,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
             else if (key == "--special-mult")
                 input.gpu_special_mult_path = value;
             else if (key == "-tune" || key == "--tune") {
-                input.tune_ntt = true;
+                input.tune_ntt = input.gwnum_tune.empty();
             } else if (key == "--tune-exhaustive")
                 input.tune_exhaustive = true;
             else if (key == "--tune-seconds")

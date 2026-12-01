@@ -7,6 +7,7 @@
 #include "io/files.h"
 #include "io/normalize.h"
 #include "ecm/platform/cpu_affinity.h"
+#include "ecm/stage2/cpu/gwnum_fft_tune.h"
 #include "sync/backup.h"
 #include "sync/p95.h"
 using ecm_stage1_app::get_exe_dir_local;
@@ -1388,7 +1389,7 @@ int main(int argc, char** argv) {
                                             : resolve_rel_local(exe, input.ini_path);
     const ecm_stage1_app::InputPaths paths{exe, std::filesystem::path(ini).parent_path().string(),
                                            std::filesystem::current_path().string()};
-    const bool queue = input.pos.empty() && !input.show_gpu_info && !input.tune_ntt;
+    const bool queue = input.pos.empty() && !input.show_gpu_info && !input.tune_ntt && input.gwnum_tune.empty();
     ParsedConfig parsed;
     parsed.path = ini;
     bool config_used = std::filesystem::exists(ini);
@@ -1406,6 +1407,21 @@ int main(int argc, char** argv) {
     } else if (!input.ini_path.empty() && !input.show_gpu_info) {
         std::cerr << "INPUT[config] cannot read explicit configuration " << ini << "\n";
         return 1;
+    }
+    if (!input.gwnum_tune.empty()) {
+        EcmQueueConfig config;
+        project_stage1_config(parsed, input.worker_index, config);
+        if (config.shared_tune_file.empty()) {
+            std::cerr << "GWNUM FFT tune requires shared.tune_file\n";
+            return 1;
+        }
+        const auto path = std::filesystem::u8path(paths.config_directory) / std::filesystem::u8path(config.shared_tune_file);
+        try {
+            for (const auto& input_path : {std::filesystem::u8path(ini), std::filesystem::u8path(argv[0]),
+                                          std::filesystem::u8path(exe) / "gwnum.dll"})
+                if (ecm_io::same_file_resource(path,input_path)) throw std::runtime_error("GWNUM FFT tune path conflicts with an input file");
+        } catch (const std::exception& failure) { std::cerr << failure.what() << '\n'; return 1; }
+        return ecm_gw_fft_tune::run(input.gwnum_tune, std::filesystem::u8path(exe), path, config.shared_cpu_affinity);
     }
     ecm_stage1_app::Stage1Settings settings;
     if (!ecm_stage1_app::normalize_settings(parsed, input, paths, settings, error)) {

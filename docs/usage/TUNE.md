@@ -291,3 +291,11 @@ RTX 4070 Ti 的两列实测峰值按 tune 记录的卷积类型（`stage1_linear
 线性卷积从 31 到 16 选择最大可用 digit 位宽 `b`，令 `c = ceil(p/b)`，要求 `c·(2^b−1)² < q`，再取覆盖 `2c+1` 的最小二次幂。加权卷积依次检查二次幂与表中的七个混合长度，要求 `N ≤ p`、`b = ceil(p/N) ≤ 31`。保守界为 `2N·(2^b−1)² < q`，原生 Edwards 还能使用规范乘积的 `U(p,N) < q`。这里 `q = 2^64−2^32+1`。长短 digit 的周期随 `gcd(p,N)` 变化，因此个别超出连续上限的指数仍可单独通过系数界。涉及 2XY 频域组合时另查 `4U < q`。[整数系数判定](../../src/ecm/cuda/ntt/shape.cpp#L2) · [2XY 融合条件](../architecture/NTT.md#edwards-2xy-第一层频域融合)
 
 `ntt_convolution="auto"` 通常还会比较线性、加权二次幂及能缩短变换的加权混合候选。原生 NAF 的最短档若依赖收紧界，仍与其余合法计划按 NAF 列吞吐比较。混合长度均可采用 radix-5 分解，PFA 是同一长度的互素分解实现；可比较传统 twiddle 与 PFA 的置换成本。显式长度、digit 位宽或 tile 会改变准入条件。[生产候选](../../src/ecm/stage1/cuda/ntt/tune.cpp) · [radix-5 实现](../../kernels/cuda/stage1_ntt_radix5.cuh)
+
+## GWNUM 系数 FFT 调优
+
+Windows x64 worker 可以用 `-tune "gwnum,length=1152K,threads=1:2:4:8,time=0.25,repeat=2"` 显式扫描 GWNUM。`length` 支持点数、`K` 后缀和冒号分隔的长度列表。`threads` 是每轮可用的逻辑线程数，`time` 是每次采样的秒数。省略长度时测 `1152K`。可用 `exp` 为单个长度指定梅森承载指数，默认用 `17 × FFT 长度 + 1`。Stage1 和 CPU Stage2 的命令都从程序旁加载带 FFT 基准接口的 `gwnum.dll`。基准按 `shared.cpu_affinity` 的实际 CPU 池运行，自动池优先用每物理核的一个线程。
+
+`single` 用指定线程协作处理一个 GWNUM 值。`coefficients` 用同样数量的单线程 GWNUM 上下文并发处理独立系数，并报告合计吞吐。二者都反复执行前向和逆向 FFT，按每秒变换数计，测量结束检查舍入和余数往返。扫描按同一长度枚举库提供的 Pass1、Pass2、缓存行倍数和实现。结果使用 `[cpu_gwnum_fft]` 的独立 `matrix`，记录库指纹、实际绑核、承载指数、布局、模式、采样数、变换吞吐和舍入误差。Stage1 写入 `shared.tune_file`。Stage2 沿用其调优文件路径及 `--tune-profile` 覆盖。
+
+CPU Stage2 ABI 6 为原生梅森系数 FFT 查找同库、同长度、同 CPU 池和线程数的 `coefficients` 样本，优先试吞吐最高的布局。执行前由 GWNUM 重新检查精确长度、Pass 布局及多项式安全余量。候选数允许时保留一项默认 FFT 计划，让 `[cpu_stage2]` 用整曲线时间比较 FFT 实现、D/P 和 F 树布局。显式 FFT 实现的整曲线样本附带可选 `fft_impl`，历史默认布局样本仍参与默认 FFT 计划的比较。缺少匹配项、旧 DLL 或布局未通过安全检查时使用默认 FFT。

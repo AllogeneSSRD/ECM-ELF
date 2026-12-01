@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "ecm/gwnum_fft_abi.h"
 
 /* Windows x64 ABI v1. All buffers belong to the caller. Each integer has
  * words unsigned 32-bit limbs, least significant first, zero padded. */
@@ -100,3 +101,18 @@ typedef struct {
     int (*search_plans)(const ecm_gw_stage2_request_v5*, ecm_gw_stage2_tune_plan*,
                         uint32_t capacity, char* error, uint32_t error_size);
 } ecm_gw_stage2_api_v5;
+
+/* ABI 6 adds read-only coefficient FFT preferences. All older request and
+ * result layouts remain available through the preceding entry points. */
+typedef struct {
+    ecm_gw_stage2_request_v5 base;
+    const ecm_gw_fft_layout* fft_layouts;
+    uint32_t fft_layout_count;
+} ecm_gw_stage2_request_v6;
+
+typedef struct {
+    ecm_gw_stage2_api_v5 base;
+    int (*run_fft_plan)(const ecm_gw_stage2_request_v6*, uint32_t*, ecm_gw_stage2_stats*,
+                        ecm_gw_stage2_phases*, ecm_gw_stage2_progress_fn, void*, char*, uint32_t);
+    int (*search_fft_plans)(const ecm_gw_stage2_request_v6*, ecm_gw_stage2_tune_plan*, uint32_t, char*, uint32_t);
+} ecm_gw_stage2_api_v6;

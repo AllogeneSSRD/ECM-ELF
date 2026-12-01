@@ -18,6 +18,7 @@ struct Options {
     int f_tree_splits=automatic_tree;
     unsigned tune_candidate_limit=0; // Zero uses the ABI 4 search.
     bool dense_d=false;
+    std::vector<ecm_gw_fft_layout> fft_layouts;
 };
 struct Stats : ecm_gw_stage2_stats {
     ecm_gw_stage2_phases phases{};
@@ -29,6 +30,7 @@ const char* cpu();
 const char* identity();
 const char* load_error();
 unsigned stage2_abi();
+const ecm_gw_fft_api* fft_api();
 // x and a24 are residues modulo the actual N; they are never modified. True
 // means f is a proper divisor of N. Interruption and saturated GCD throw.
 bool stage2(mpz_t f,const mpz_t n,const mpz_t x,const mpz_t a24,

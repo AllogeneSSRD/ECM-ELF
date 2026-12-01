@@ -2,11 +2,15 @@
 
 ## 系数 FFT 基准
 
-Prime95 31.6 的 `Options → Benchmark → Throughput` 可以在同一系数 FFT 长度上比较多种实现。`AllBench=1` 逐个通过 `bench_pick_nth_fft` 选中跳转表中的实现。`gwnum.txt` 记录 FFT 长度、核数、worker 数、SMT、实现 ID、采样时长和吞吐。1152K 点的 AVX-512 循环 FFT 表含 9216、6144、1024、768、512、384 点的 Pass2，部分布局有多个缓存行倍数。[枚举与计时](../../.refactor/p95v3106b01.source/commonb.c#L9334) · [FFT 表](../../.refactor/p95v3106b01.source/gwnum/mult.asm#L5492) · [文件格式](../../.refactor/p95v3106b01.source/gwnum/gwbench.c#L274)
+Prime95 的 `Options → Benchmark → Throughput` 可以在同一系数 FFT 长度上比较多种实现。`AllBench=1` 逐个通过 `bench_pick_nth_fft` 选中跳转表中的实现。`gwnum.txt` 记录 FFT 长度、核数、worker 数、SMT、实现 ID、采样时长和吞吐。1152K 点的 AVX-512 循环 FFT 表含 9216、6144、1024、768、512、384 点的 Pass2，部分布局有多个缓存行倍数。[枚举与计时](../../.refactor/prime95/commonb.c#L9358) · [FFT 表](../../.refactor/prime95/gwnum/mult.asm#L5492) · [文件格式](../../.refactor/prime95/gwnum/gwbench.c#L276)
 
 Windows 的 `prime.txt` 可预填 `MinBenchFFT=1152`、`MaxBenchFFT=1152`、`AllBench=1` 和 `BenchTime=5`。仍需从 Benchmark 对话框启动，选择 4、8 核、1 个 worker、关闭 SMT 并开启舍入检查。`BenchCores` 是核数，Prime95 默认优先用 P 核。单测 E 核时用独立实例、进程绑核和 `EnableSetAffinity=0`，并以实际绑核为准。Windows 31.6 的命令行无 Benchmark 开关。Linux/macOS 的 `-b` 是预设扫描，会重写范围并关闭 `AllBench`。[Windows 对话框](../../.refactor/p95v3106b01.source/prime95/Prime95Doc.cpp#L784) · [Windows 命令行](../../.refactor/p95v3106b01.source/prime95/Prime95.cpp#L162) · [Linux 预设](../../.refactor/p95v3106b01.source/linux64/prime.c#L347)
 
-本项目的 CPU Stage2 对每个系数 GWNUM FFT 使用一个线程，对不同点、树节点或 polymult 的系数 FFT 数据行分工。Prime95 的单 worker 多线程 FFT 可用来判断单次变换的扩展性。估计本项目并行系数 FFT 的吞吐时，还需测每核一条 FFT 的并发方式，并加入代表性的短多项式乘积和下降切片。当前 `cpu_stage2` 调优使用整曲线时间，GWNUM 初始化关闭上游 benchmark 数据，生产计划沿用安全余量和预算检查。[GWNUM 初始化与树分工](../../src/ecm/stage2/cpu/gwpoly.cpp) · [调优选择](../../src/ecm/stage2/cpu/runtime_tune.cpp#L302)
+本项目的 CPU Stage2 对每个系数 GWNUM FFT 使用一个线程，对不同点、树节点或 polymult 的系数 FFT 数据行分工。显式 `-tune gwnum` 分别测单个 GWNUM 值的多线程变换和独立系数的并发变换。后者给出候选 FFT 布局，`[cpu_stage2]` 用整曲线计时比较实际计划。生产继续按 GWNUM 安全余量和内存预算准入。[GWNUM 初始化与树分工](../../src/ecm/stage2/cpu/gwpoly.cpp) · [调优选择](../../src/ecm/stage2/cpu/runtime_tune.cpp)
+
+Prime95 31.7 在 HX 370 上对 1152K 循环 FFT 记录了 12 个布局，每个布局一轮 15 秒，4 核、1 worker、无 SMT。`128×9216 clm=1` 最快，为 1527.01 iter/s。`192×6144 clm=4` 为 1462.35 iter/s，差 4.4%。最慢的 `3072×384 clm=1` 为 1354.10 iter/s，最快比它高约 12.8%。该轮使用 Prime95 基准自己的核分配，未按外部 Affinity 实现纯 E 核控制，未记录功耗与频率。数值按 Prime95 的迭代口径计。[Prime95 原始结果](../../data/experiments/gwpoly_hx370_scaling/prime95-throughput/results.bench.txt) · [GWNUM 显式基准](../usage/TUNE.md#gwnum-系数-fft-调优)
+
+ECM-ELF 0.80.0 使用 GWNUM 31.6 库 `4287d02fe0a30dbc` 测同一 1152K 长度和 12 个布局，梅森承载指数 20,054,017。绑定逻辑 CPU 9、11、13、15、17、19、21、23 的前 1、2、4、8 个 E 核，无 SMT。每个布局、线程数和模式各测两次，每次 0.25 秒，避开编译，未采频率和功耗。吞吐计每秒前向与逆向变换数。4E 到 8E 的最佳单路协作吞吐为 **1034.8 → 1419.5**，多路系数合计为 **1024.1 → 1121.2**。两种模式的首选布局也不同。4E、8E 的最快多路布局分别是 `128×9216 clm=4` 和 `3072×384 clm=1`，各比默认 `192×6144 clm=4` 快约 0.4% 和 0.5%。差距较小，整曲线选择保留默认布局作对照。[本地矩阵与日志](../../data/experiments/gwnum_fft_tune/hx370-1152k/)
 
 ## HX 370 的 4E 与 8E
 

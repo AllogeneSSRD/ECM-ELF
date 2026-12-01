@@ -327,6 +327,14 @@ static ecm_stage1::Stage1Options normalize_options(const EcmQueueConfig& cfg,
 }
 
 bool validate_cli_mode(const ParsedCli& input, std::string& error) {
+    if (!input.gwnum_tune.empty()) {
+        if (!input.pos.empty() || input.show_gpu_info || input.show_kernels || input.has("--bits") ||
+            input.has("-save") || input.has("-savea") || input.tune_exhaustive || input.tune_seconds) {
+            error = "-tune gwnum is a separate mode. Specify length and timing in the tune argument";
+            return false;
+        }
+        return true;
+    }
     const bool queue = input.pos.empty() && !input.show_gpu_info && !input.show_kernels && !input.tune_ntt;
     if (input.tune_ntt && input.has("--bits") && (input.tune_grid.exp.first || input.tune_grid.length.first)) {
         error = "tune conflict: --bits and exp/length";

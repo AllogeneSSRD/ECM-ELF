@@ -75,7 +75,8 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu) {
         std::string save, worktodo;
         uint64_t skip = 0, stop_handle = 0;
         int device = -1;
-        bool gpu_command = false, cpu_command = false, child = false, help = false, version = false, once = false;
+        bool gpu_command = false, cpu_command = false, fft_command = false;
+        bool child = false, help = false, version = false, once = false;
         for (int i = 1; i < argc; ++i) {
             const std::string option = argv[i];
             if (option == "--target" || option == "--config" || option == "--worker") {
@@ -99,6 +100,10 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu) {
                 else if (option == "--device") device = std::stoi(argv[i]);
                 else if (option == "--skip" || option == "--skip-curves") skip = u64(argv[i], option.c_str());
                 else stop_handle = u64(argv[i], option.c_str());
+            } else if ((option == "-tune" || option == "--tune") && i+1 < argc &&
+                       (std::string_view(argv[i+1])=="gwnum" || std::string_view(argv[i+1]).substr(0,6)=="gwnum,")) {
+                fft_command = true;
+                args.push_back(argv[i++]);
             } else if (option == "--gui-queue-protocol") {
                 std::cout << "ECM_QUEUE_OWNER=1\n";
                 return 0;
@@ -130,6 +135,10 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu) {
         const auto image = executable();
         const auto launch = read_launch_config(config, worker, image);
         const auto settings = ecm_config::read_stage2(ecm_config::cli_entries(launch.lines, worker, true));
+        if (fft_command) {
+            if (target == "gpu" || gpu_command) throw std::runtime_error("GWNUM tune requires the CPU target");
+            target = "cpu";
+        }
         if (target.empty()) target = gpu_command ? "gpu" : settings.execution_device;
         if (target == "auto" && (gpu_command || cpu_command))
             target = gpu_command ? "gpu" : "cpu";

@@ -24,10 +24,16 @@ ecm_gwpoly::Options options(const ecm_gw_stage2_request& request) {
     return result;
 }
 
+void apply_fft_preferences(ecm_gwpoly::Options& settings, const ecm_gw_stage2_request_v6* request) {
+    if (!request || !request->fft_layout_count) return;
+    if (!request->fft_layouts) throw std::invalid_argument("Invalid GWNUM FFT preferences");
+    settings.fft_layouts.assign(request->fft_layouts, request->fft_layouts + request->fft_layout_count);
+}
+
 int run_stage2(const ecm_gw_stage2_request* r, uint32_t* factor,
                ecm_gw_stage2_stats* stats, ecm_gw_stage2_phases* phases,
                ecm_gw_stage2_progress_fn progress, void* context,
-               char* error, uint32_t capacity, int splits) noexcept {
+               char* error, uint32_t capacity, int splits, const ecm_gw_stage2_request_v6* fft=nullptr) noexcept {
     return guarded(error, capacity, [&] {
         if (!r || !stats || !factor || !r->words || !r->n || !r->x || !r->a24)
             throw std::invalid_argument("Invalid Stage2 buffers");
@@ -43,6 +49,7 @@ int run_stage2(const ecm_gw_stage2_request* r, uint32_t* factor,
         ecm_gwpoly::Stats observations{};
         auto settings=options(*r);
         settings.f_tree_splits=splits;
+        apply_fft_preferences(settings,fft);
         settings.progress=progress;
         settings.progress_context=context;
         const bool found = ecm_gwpoly::stage2(f.v,n.v,x.v,a24.v,r->b1,r->b2,settings,observations);
@@ -53,6 +60,13 @@ int run_stage2(const ecm_gw_stage2_request* r, uint32_t* factor,
         mpz_export(factor, nullptr, -1, sizeof(uint32_t), 0, 0, f.v);
         return 1;
     });
+}
+
+int run_fft_plan(const ecm_gw_stage2_request_v6* r, uint32_t* factor,
+                 ecm_gw_stage2_stats* stats, ecm_gw_stage2_phases* phases,
+                 ecm_gw_stage2_progress_fn progress, void* context, char* error, uint32_t capacity) noexcept {
+    return run_stage2(r?&r->base.base:nullptr,factor,stats,phases,progress,context,error,capacity,
+                      r?r->base.f_tree_splits:ecm_gwpoly::automatic_tree,r);
 }
 
 int run_with_progress(const ecm_gw_stage2_request* r, uint32_t* factor,
@@ -84,7 +98,7 @@ int run(const ecm_gw_stage2_request* r, uint32_t* factor, ecm_gw_stage2_stats* s
 template<class Plan, class Convert>
 int probe(const ecm_gw_stage2_request* r, Plan* output, uint32_t count,
           char* error, uint32_t capacity, Convert convert,
-          const ecm_gw_stage2_request_v5* search=nullptr) noexcept {
+          const ecm_gw_stage2_request_v5* search=nullptr, const ecm_gw_stage2_request_v6* fft=nullptr) noexcept {
     return guarded(error, capacity, [&] {
         if (!r || !r->words || !r->n || !output || !count)
             throw std::invalid_argument("Invalid Stage2 planning buffers");
@@ -92,6 +106,7 @@ int probe(const ecm_gw_stage2_request* r, Plan* output, uint32_t count,
         mpz_import(n.v, r->words, -1, sizeof(uint32_t), 0, 0, r->n);
         if (mpz_cmp_ui(n.v, 2) <= 0) throw std::invalid_argument("Invalid Stage2 modulus");
         auto settings=options(*r);
+        apply_fft_preferences(settings,fft);
         if (search) {
             settings.f_tree_splits=search->f_tree_splits;
             settings.tune_candidate_limit=std::min(count,search->tune_candidates);
@@ -121,6 +136,11 @@ int search_plans(const ecm_gw_stage2_request_v5* r, ecm_gw_stage2_tune_plan* out
     return probe(r?&r->base:nullptr,output,count,error,capacity,[](const auto& plan) { return plan; },r);
 }
 
+int search_fft_plans(const ecm_gw_stage2_request_v6* r, ecm_gw_stage2_tune_plan* output,
+                     uint32_t count, char* error, uint32_t capacity) noexcept {
+    return probe(r?&r->base.base:nullptr,output,count,error,capacity,[](const auto& plan) { return plan; },r?&r->base:nullptr,r);
+}
+
 int selftest(uint32_t threads, char* error, uint32_t capacity) noexcept {
     return guarded(error, capacity, [&] { ecm_gwpoly::selftest(threads); return 0; });
 }
@@ -140,6 +160,11 @@ extern "C" __declspec(dllexport) const ecm_gw_stage2_api* ecm_gw_stage2_get_api(
     static const ecm_gw_stage2_api_v5 v5{
         {{{{5, sizeof(v5), api.version, api.build, api.cpu, run, selftest},
            run_with_phases, tune_candidates}, run_with_progress}, tune_plans}, run_plan, search_plans};
+    static const ecm_gw_stage2_api_v6 v6{
+        {{{{{6, sizeof(v6), api.version, api.build, api.cpu, run, selftest},
+            run_with_phases, tune_candidates}, run_with_progress}, tune_plans}, run_plan, search_plans},
+        run_fft_plan, search_fft_plans};
+    if (abi == 6) return &v6.base.base.base.base.base;
     if (abi == 5) return &v5.base.base.base.base;
     if (abi == 4) return &v4.base.base.base;
     if (abi == 3) return &v3.base.base;

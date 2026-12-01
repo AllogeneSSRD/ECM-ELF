@@ -14,7 +14,12 @@ foreach(_file gwnum.h gwnum64.lib)
     endif()
 endforeach()
 
-add_library(ecm_gwnum MODULE "${ECM_ROOT}/src/ecm/stage1/montgomery/cpu/gwnum_plugin.cpp")
+add_library(ecm_gwnum MODULE "${ECM_ROOT}/src/ecm/stage1/montgomery/cpu/gwnum_plugin.cpp"
+    "${ECM_ROOT}/src/ecm/stage1/montgomery/cpu/gwnum_fft_bench.cpp")
+file(SHA256 "${ECM_GWNUM_ROOT}/gwnum64.lib" _fft_build)
+string(SUBSTRING "${_fft_build}" 0 16 _fft_build)
+target_compile_definitions(ecm_gwnum PRIVATE "ECM_GW_FFT_BUILD=\"${_fft_build}\"")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ECM_GWNUM_ROOT}/gwnum64.lib")
 target_compile_features(ecm_gwnum PRIVATE cxx_std_17)
 target_include_directories(ecm_gwnum PRIVATE "${ECM_ROOT}/include" "${ECM_GWNUM_ROOT}")
 target_link_libraries(ecm_gwnum PRIVATE "${ECM_GWNUM_ROOT}/gwnum64.lib" advapi32)
@@ -28,7 +33,8 @@ if(ECM_GW_STAGE2)
     target_link_libraries(ecm_gwnum PRIVATE "${ECM_GW_GMP_ROOT}/lib/gmp.lib" "${ECM_GWNUM_ROOT}/polymult64.lib")
     set(_identity "")
     foreach(_file "${_cpu}/gwpoly.cpp" "${_cpu}/gwpoly_plugin.cpp" "${_cpu}/gwpoly.h" "${_cpu}/giant_range.h"
-                  "${ECM_ROOT}/include/ecm/stage2_gw_abi.h" "${ECM_GWNUM_ROOT}/gwnum64.lib"
+                  "${ECM_ROOT}/include/ecm/stage2_gw_abi.h" "${ECM_ROOT}/include/ecm/gwnum_fft_abi.h"
+                  "${ECM_ROOT}/src/ecm/stage1/montgomery/cpu/gwnum_fft_layout.h" "${ECM_GWNUM_ROOT}/gwnum64.lib"
                   "${ECM_GWNUM_ROOT}/polymult64.lib")
         file(SHA256 "${_file}" _hash)
         string(APPEND _identity "${_hash}")
@@ -36,7 +42,7 @@ if(ECM_GW_STAGE2)
     endforeach()
     string(SHA256 _hash "${_identity}")
     string(SUBSTRING "${_hash}" 0 16 _hash)
-    target_compile_definitions(ecm_gwnum PRIVATE "ECM_GW_BUILD=\"gwnum.dll Stage2 ABI=1/2/3/4/5 build=${_hash}\"")
+    target_compile_definitions(ecm_gwnum PRIVATE "ECM_GW_BUILD=\"gwnum.dll Stage2 ABI=1/2/3/4/5/6 build=${_hash}\"")
 endif()
 # Match the CRT used by the upstream Windows static library.
 set_target_properties(ecm_gwnum PROPERTIES

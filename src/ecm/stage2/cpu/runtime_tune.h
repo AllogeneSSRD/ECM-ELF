@@ -13,6 +13,7 @@ using ThreadCounts = std::array<unsigned, 2>;
 
 struct ThreadLayout {
     ThreadCounts threads{}, smt_extra{};
+    std::string logical_cpus;
 };
 
 struct CpuIdentity {
@@ -36,6 +37,12 @@ struct Candidate {
     std::string fft_layout, isa;
     uint64_t actual_b2 = 0; // Runtime candidate only; persisted in Key::b2.
 };
+
+inline std::string_view fft_identity(std::string_view layout) {
+    constexpr std::string_view marker=", tune_impl=";
+    const auto at=layout.find(marker);
+    return at==layout.npos ? std::string_view{} : layout.substr(at+marker.size());
+}
 
 // Candidates are already admitted for this modulus and budget. The static
 // planner's winner comes first and breaks ties in exploration and selection.

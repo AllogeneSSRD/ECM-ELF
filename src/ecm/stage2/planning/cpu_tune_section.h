@@ -6,6 +6,7 @@ namespace ecm_stage2::tune {
 inline constexpr std::string_view cpu_section = "[cpu_stage2]";
 inline constexpr std::string_view cpu_host_prefix = "[cpu_stage2.host.";
 inline constexpr std::string_view legacy_cpu_section = "[[cpu_stage2]]";
+inline constexpr std::string_view gwnum_fft_section = "[cpu_gwnum_fft]";
 
 inline bool has_tune_header(std::string_view line, std::string_view header) {
     if (line.substr(0, header.size()) != header) return false;

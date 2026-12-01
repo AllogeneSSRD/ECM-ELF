@@ -12,6 +12,7 @@ extern "C" {
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <memory>
@@ -24,6 +25,7 @@ extern "C" {
 #include <tuple>
 #include <utility>
 #include <vector>
+#include "../../stage1/montgomery/cpu/gwnum_fft_layout.h"
 
 namespace ecm_gwpoly {
 namespace {
@@ -90,7 +92,8 @@ struct Context {
 #endif
         if(o.exponent){Integer m;mpz_set_ui(m.v,1);mpz_mul_2exp(m.v,m.v,o.exponent);mpz_sub_ui(m.v,m.v,1);
             if(!mpz_divisible_p(m.v,n))throw std::runtime_error("GW carrier does not contain actual N");}
-        for(unsigned extra=0;extra<16;++extra){
+        const auto margin=polymult_safety_margin(max_poly+1,max_poly+1)+0.25f;
+        const auto setup=[&](unsigned extra,const ecm_gw_fft_layout* layout=nullptr){
             gwinit(&gw);ready=true;
             gw.cpu_flags &= available_flags;
             gwset_using_polymult(&gw);gwset_num_threads(&gw,1);gwclear_use_benchmarks(&gw);
@@ -99,22 +102,53 @@ struct Context {
             // would count the same requirement twice.
             gwset_polymult_safety_margin(&gw,0.0f);
             gwset_larger_fftlen_count(&gw,extra);gwset_will_error_check(&gw);
-            int rc;
-            if(o.exponent)rc=gwsetup(&gw,1.0,2,static_cast<unsigned long>(o.exponent),-1);
-            else{
-                size_t count=0;binary.resize((mpz_sizeinbase(n,2)+31)/32);
-                mpz_export(binary.data(),&count,-1,4,0,0,n);
-                rc=gwsetup_general_mod(&gw,binary.data(),static_cast<uint32_t>(count));
+            if(layout){
+                gwset_minimum_fftlen(&gw,static_cast<unsigned long>(layout->length));
+                gw.bench_pick_nth_fft=layout->ordinal;
             }
+            if(o.exponent)return gwsetup(&gw,1.0,2,static_cast<unsigned long>(o.exponent),-1);
+            size_t count=0;binary.resize((mpz_sizeinbase(n,2)+31)/32);
+            mpz_export(binary.data(),&count,-1,4,0,0,n);
+            return gwsetup_general_mod(&gw,binary.data(),static_cast<uint32_t>(count));
+        };
+        unsigned extra=0;
+        for(;extra<16;++extra){
+            const auto rc=setup(extra);
             if(rc)throw std::runtime_error("GWNUM setup failed: "+std::to_string(rc));
-            if(gw_passes_safety_margin(&gw,polymult_safety_margin(max_poly+1,max_poly+1)+0.25f))break;
+            if(gw_passes_safety_margin(&gw,margin))break;
             gwdone(&gw);ready=false;
         }
         if(!ready)throw std::runtime_error("No safe CPU polynomial FFT length");
+        unsigned tuned_ordinal=0;
+        if(o.exponent && !gw.ZERO_PADDED_FFT && !gw.GENERAL_MMGW_MOD){
+            const auto chosen=std::find_if(o.fft_layouts.begin(),o.fft_layouts.end(),[&](const auto& layout){
+                return layout.length==gw.FFTLEN && layout.ordinal && layout.ordinal<=256;
+            });
+            if(chosen!=o.fft_layouts.end()){
+                gwdone(&gw);ready=false;
+                if(!setup(0,&*chosen) && !gw.bench_pick_nth_fft && !gw.ZERO_PADDED_FFT && !gw.GENERAL_MMGW_MOD &&
+                   gw_same_fft_layout(gw_fft_layout(gw,chosen->ordinal),*chosen) && gw_passes_safety_margin(&gw,margin)){
+                    tuned_ordinal=chosen->ordinal;
+                }else{
+                    gwdone(&gw);ready=false;
+                    if(setup(extra) || !gw_passes_safety_margin(&gw,margin))
+                        throw std::runtime_error("Cannot restore the default GWNUM coefficient FFT");
+                }
+            }
+        }
         gwerror_checking(&gw,1);
-        gwset_polymult_safety_margin(&gw,polymult_safety_margin(max_poly+1,max_poly+1)+0.25f);
+        gwset_polymult_safety_margin(&gw,margin);
         stats.fft_length=gwfftlen(&gw);
         gwfft_description(&gw,stats.fft_description);
+#ifdef ECM_GW_FFT_BUILD
+        if(tuned_ordinal){
+            const auto size=std::strlen(stats.fft_description);
+            std::snprintf(stats.fft_description+size,sizeof(stats.fft_description)-size,
+                          ", tune_impl=%s/%u",ECM_GW_FFT_BUILD,tuned_ordinal);
+        }
+#else
+        (void)tuned_ordinal;
+#endif
         const int planned_flags = (gw.cpu_flags & CPU_AVX) && (available_flags & CPU_AVX512F)
                                  ? available_flags : gw.cpu_flags;
         set_polymult_isa(planned_flags);
@@ -1163,6 +1197,7 @@ const char* cpu() {
 const char* identity(){return "static gwpoly";}
 const char* load_error(){return nullptr;}
 unsigned stage2_abi(){return 5;}
+const ecm_gw_fft_api* fft_api(){return nullptr;}
 const char *version(){return GWNUM_VERSION;}
 std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,const Options &o){
     if(o.tune_candidate_limit>max_tune_candidates)throw std::invalid_argument("Invalid CPU Stage2 candidate limit");

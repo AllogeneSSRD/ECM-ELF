@@ -102,6 +102,7 @@ inline std::optional<ThreadLayout> bind_worker(const std::string& spec, uint64_t
         std::string mask;
         for (auto cpu : selected) mask += (mask.empty() ? "" : ",") + std::to_string(cpu);
         ecm_platform::apply_worker_cpu_affinity(mask);
+        layout.logical_cpus = std::move(mask);
         if (selected.size() != threads) std::cerr<<"CPU Stage2: using "<<selected.size()
             <<" of "<<threads<<" requested threads in the available CPU pool\n";
         threads = selected.size();

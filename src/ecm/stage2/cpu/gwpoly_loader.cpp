@@ -19,6 +19,8 @@ struct Plugin {
     const ecm_gw_stage2_api_v3* api_v3{};
     const ecm_gw_stage2_api_v4* api_v4{};
     const ecm_gw_stage2_api_v5* api_v5{};
+    const ecm_gw_stage2_api_v6* api_v6{};
+    const ecm_gw_fft_api* fft{};
     std::string error;
 #ifdef _WIN32
     Plugin() {
@@ -55,6 +57,14 @@ struct Plugin {
             const auto v5 = reinterpret_cast<const ecm_gw_stage2_api_v5*>(tunable);
             if (v5->run_plan && v5->search_plans) api_v5 = v5;
         }
+        const auto fft_plans = get(6);
+        if (api_v5 && fft_plans && fft_plans->abi == 6 && fft_plans->size >= sizeof(ecm_gw_stage2_api_v6)) {
+            const auto v6 = reinterpret_cast<const ecm_gw_stage2_api_v6*>(fft_plans);
+            if (v6->run_fft_plan && v6->search_fft_plans) api_v6 = v6;
+        }
+        const auto get_fft = reinterpret_cast<ecm_gw_fft_get_api_fn>(GetProcAddress(module, "ecm_gw_fft_get_api"));
+        const auto bench = get_fft ? get_fft(1) : nullptr;
+        if (bench && bench->abi == 1 && bench->size >= sizeof(*bench) && bench->build && bench->cpu) fft = bench;
     }
     ~Plugin() { if (module) FreeLibrary(module); }
 #else
@@ -78,7 +88,8 @@ std::vector<uint32_t> encode(mpz_srcptr z, uint32_t words) {
 }
 }
 const char* load_error() { return plugin().api ? nullptr : plugin().error.c_str(); }
-unsigned stage2_abi() { return plugin().api_v5 ? 5 : plugin().api_v4 ? 4 : plugin().api_v3 ? 3 : plugin().api_v2 ? 2 : plugin().api ? 1 : 0; }
+unsigned stage2_abi() { return plugin().api_v6 ? 6 : plugin().api_v5 ? 5 : plugin().api_v4 ? 4 : plugin().api_v3 ? 3 : plugin().api_v2 ? 2 : plugin().api ? 1 : 0; }
+const ecm_gw_fft_api* fft_api() { return plugin().fft; }
 const char* version() { return api().version; }
 const char* cpu() { return api().cpu; }
 const char* identity() { return api().build; }
@@ -101,7 +112,12 @@ bool stage2(mpz_t factor, const mpz_t n, const mpz_t x, const mpz_t a24,
     char error[512]{};
     auto v2 = plugin().api_v2;
     int rc;
-    if (const auto v5 = plugin().api_v5) {
+    if (const auto v6 = plugin().api_v6; v6 && !o.fft_layouts.empty()) {
+        const ecm_gw_stage2_request_v6 planned{{request,o.f_tree_splits,0,0},o.fft_layouts.data(),
+                                               static_cast<uint32_t>(o.fft_layouts.size())};
+        rc = v6->run_fft_plan(&planned,output.data(),&stats,&stats.phases,
+                              o.progress,o.progress_context,error,sizeof(error));
+    } else if (const auto v5 = plugin().api_v5) {
         const ecm_gw_stage2_request_v5 planned{request,o.f_tree_splits,0,0};
         rc = v5->run_plan(&planned,output.data(),&stats,&stats.phases,
                           o.progress,o.progress_context,error,sizeof(error));
@@ -133,8 +149,12 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n, uint64_t b1, uint64_t b
     char error[512]{};
     const auto capacity = static_cast<uint32_t>(candidates.size());
     const ecm_gw_stage2_request_v5 search{request,o.f_tree_splits,o.tune_candidate_limit,o.dense_d};
-    const int count = v5 ? v5->search_plans(&search,candidates.data(),capacity,error,sizeof(error))
-                         : v4->tune_plans(&request,candidates.data(),capacity,error,sizeof(error));
+    int count;
+    if (const auto v6 = plugin().api_v6; v6 && !o.fft_layouts.empty()) {
+        const ecm_gw_stage2_request_v6 tuned{search,o.fft_layouts.data(),static_cast<uint32_t>(o.fft_layouts.size())};
+        count = v6->search_fft_plans(&tuned,candidates.data(),capacity,error,sizeof(error));
+    } else count = v5 ? v5->search_plans(&search,candidates.data(),capacity,error,sizeof(error))
+                     : v4->tune_plans(&request,candidates.data(),capacity,error,sizeof(error));
     if (count < 0) throw std::runtime_error(error);
     if (static_cast<size_t>(count) > candidates.size())
         throw std::runtime_error("Invalid GWNUM Stage2 candidate count");
