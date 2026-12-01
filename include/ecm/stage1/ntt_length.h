@@ -25,7 +25,7 @@ struct TuneRange {
 struct NttTuneGrid {
     TuneRange exp, length, naf;
     bool pm1 = false;
-    bool prpll = false;
+    unsigned prpll_type = 0;
     TuneRange batch{1, stage1_ntt_max_curves};
     bool batch_explicit = false;
     unsigned find_percent = 0;

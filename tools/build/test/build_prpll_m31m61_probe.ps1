@@ -60,7 +60,7 @@ Insert-ProbeHook (Join-Path $src 'Args.cpp') '  for (auto& p : {proofResultDir, 
     ($probeCache + "`n") -Before
 if ($NativePlan) {
     $capture = Join-Path $repo 'src/ecm/stage1/cuda/ntt/prpll_plan_capture.inc'
-    $hybridGuard = Join-Path $repo 'tools/experiments/cuda/prpll_hybrid_guard.cl'
+    $hybridGuard = Join-Path $repo 'third_party/prpll/src/cl/ecm_hybrid_guard.cl'
     $shim = Join-Path $src 'cuda/clwrap_cuda.cpp'
     $carry = Join-Path $src 'cl/carryinc.cl'
     Insert-ProbeHook $carry 'i128 OVERLOAD weightAndCarryOne(F uF, Z31 u31, Z61 u61,' `

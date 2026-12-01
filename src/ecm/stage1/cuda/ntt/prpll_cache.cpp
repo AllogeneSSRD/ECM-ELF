@@ -1,4 +1,5 @@
 #include "prpll_cache.h"
+#include "pm1_prpll.h"
 #include "prpll_plan_runtime.h"
 #include "prpll_builtin.h"
 #include "ecm/stage1/ntt_options.h"
@@ -37,6 +38,17 @@ fs::path create_build_dir(const fs::path& root, const std::string& key) {
         if (fs::create_directory(path)) return path;
     }
 }
+
+struct PlanBuildDirectory {
+    fs::path root, path;
+
+    ~PlanBuildDirectory() {
+        std::error_code error;
+        const auto directory = fs::weakly_canonical(path, error);
+        if (!error && directory.parent_path() == fs::weakly_canonical(root, error) && !error)
+            fs::remove_all(directory, error);
+    }
+};
 } // namespace
 
 unsigned prpll_recipe_length(std::string_view fft) {
@@ -51,44 +63,83 @@ unsigned prpll_recipe_length(std::string_view fft) {
         if (colon != fft.npos) fft.remove_prefix(colon + 1);
     }
     const auto [type, width, middle, height, variant] = parts;
-    if (type != 1 || width < 256 || height < 256 || width > 4096 || height > 2048 ||
+    if ((type != 1 && type != 4) || width < 256 || height < 256 || width > 4096 || height > 2048 ||
         !ecm_stage1::stage1_ntt_power_of_two(width) || !ecm_stage1::stage1_ntt_power_of_two(height) ||
         !middle || middle > 16 || (variant != 101 && variant != 202)) return 0;
     const auto length = 2 * width * middle * height;
     return ecm_stage1::pm1_prpll_supported_length(length) ? length : 0;
 }
 
-std::vector<PrpllRecipe> prpll_recipes(unsigned p, unsigned fixed_length, unsigned bpw) {
+bool prpll_recipe_accepts(unsigned type, unsigned p, const std::string& fft, unsigned bpw) {
+    const auto length = prpll_recipe_length(fft);
+    if (!length || !is_pm1_prpll(type) || fft.front() != (type == pm1_prpll_3161 ? '1' : '4') ||
+        p > ecm_stage1::pm1_ntt_max_exponent)
+        return false;
+    if (type == pm1_prpll_3161 && !ecm_stage1::prpll_3161_bounds(length, bpw).contains(p)) return false;
+    const auto minimum = ecm_stage1::prpll_3161_bounds(length).min;
+    return p >= minimum && (!bpw || (p + length - 1) / length <= bpw) && p <= prpll_shape_max_exponent(fft);
+}
+
+std::vector<PrpllRecipe> prpll_recipes(unsigned type, unsigned p, unsigned fixed_length, unsigned bpw) {
     std::vector<PrpllRecipe> result;
     const std::string uses = "INPLACE=1";
     for (unsigned middle : {1, 2, 3, 4, 6, 7, 8}) {
         const unsigned length = ecm_stage1::prpll_min_length * middle;
-        if ((fixed_length && length != fixed_length) || !ecm_stage1::prpll_3161_bounds(length, bpw).contains(p))
-            continue;
+        if (fixed_length && length != fixed_length) continue;
         const auto add = [&](unsigned width, unsigned m, unsigned height, unsigned variant) {
-            result.push_back({"1:" + std::to_string(width) + ":" + std::to_string(m) + ":" +
-                              std::to_string(height) + ":" + std::to_string(variant), uses});
+            auto fft = (type == pm1_prpll_3161 ? "1:" : "4:") + std::to_string(width) + ":" +
+                std::to_string(m) + ":" + std::to_string(height) + ":" + std::to_string(variant);
+            if (prpll_recipe_accepts(type, p, fft, bpw)) result.push_back({std::move(fft), uses});
         };
         add(256, middle, 256, 202);
-        if (middle >= 4 && middle % 2 == 0) {
+        if (middle >= 2 && middle % 2 == 0) {
             add(512, middle / 2, 256, 202);
             add(256, middle / 2, 512, 202);
+        } else if (middle > 1) {
+            add(256, middle, 256, 101);
         }
     }
     return result;
 }
 
+std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, bool edwards) {
+    std::vector<PrpllUseAxis> axes{
+        {"LOADS", {0, 34003}}, {"STORES", {0, 2}},
+        {"TAIL_TRIGS31", {0, 1}}, {"TAIL_TRIGS61", {0, 1}},
+        {"REGTS31", {-1, 72}}, {"REGTS61", {-1, 72}}
+    };
+    if (!edwards) {
+        axes.push_back({"NTT_WEIGHT_TABLE", {0, 3}});
+        axes.push_back({type == pm1_prpll_3161 ? "REGCF3161" : "REGCF323161", {-1, 8}});
+        if (type == pm1_prpll_323161) axes.push_back({"REGTS32", {-1, 72}});
+    }
+    return axes;
+}
+
+std::string prpll_set_use(std::string_view uses, std::string_view key, int value) {
+    const auto normalized = ecm_stage1::normalize_prpll_uses(uses);
+    std::istringstream settings(normalized);
+    std::string recipe, item;
+    while (std::getline(settings, item, ',')) {
+        const auto first = item.find_first_not_of(' ');
+        const auto option = std::string_view(item).substr(first);
+        if (option.substr(0, option.find('=')) != key) recipe += item + ',';
+    }
+    recipe += std::string(key) + '=' + std::to_string(value);
+    return ecm_stage1::normalize_prpll_uses(recipe);
+}
+
 fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
-    const ecm_stage1::Stage1NttOptions& options, const fs::path& import) {
+    const ecm_stage1::Stage1NttOptions& options) {
     const auto length = prpll_recipe_length(recipe.fft);
-    if (!ecm_stage1::prpll_3161_bounds(length, options.bpw).contains(p))
-        throw std::invalid_argument("FFT3161 shape is outside its short-carry or centered CRT bounds");
+    if ((options.length && options.length != length) || !prpll_recipe_accepts(options.type_pm1, p, recipe.fft, options.bpw))
+        throw std::invalid_argument("PRPLL shape is outside its configured arithmetic bounds");
     cudaDeviceProp gpu{};
     if (cudaGetDeviceProperties(&gpu, device) != cudaSuccess)
         throw std::runtime_error("cannot identify CUDA device for PRPLL recipe");
     const auto uses = ecm_stage1::normalize_prpll_uses(recipe.uses);
     const std::string uuid(gpu.uuid.bytes, sizeof(gpu.uuid.bytes));
-    const auto identity = "ECM PRPLL replay v1\n" + std::to_string(gpu.major*10+gpu.minor) + "\n" +
+    const auto identity = "ECM PRPLL native replay v4\n" + std::to_string(gpu.major*10+gpu.minor) + "\n" +
         uuid + "\n" + std::to_string(p) + "\n" + recipe.fft + "\n" + uses;
     std::ostringstream digest;
     digest << std::hex << std::setfill('0') << std::setw(16) << ecm_io::fingerprint(identity);
@@ -108,25 +159,21 @@ fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
 
     const auto builds = root / "build";
     fs::create_directories(builds);
-    const auto build = create_build_dir(builds, key);
-    const auto payload = build / "plan";
-    if (!import.empty()) {
-        fs::copy(import, payload, fs::copy_options::recursive);
-    } else {
-        const auto flags = ecm_stage1::normalize_prpll_uses(
-            "INPLACE=1,GRAPHS=0,MULTI_Q=0,L2_STRIPING=0,PDL=0,STATS=0," + uses);
-        std::string command_uses;
-        std::copy_if(flags.begin(), flags.end(), std::back_inserter(command_uses), [](char c) { return c != ' '; });
-        build_prpll_3161(device, p, recipe.fft, command_uses, kernel, payload);
-    }
+    const PlanBuildDirectory build{builds, create_build_dir(builds, key)};
+    const auto payload = build.path / "plan";
+    const auto flags = ecm_stage1::normalize_prpll_uses(
+        "INPLACE=1,GRAPHS=0,MULTI_Q=0,L2_STRIPING=0,PDL=0,STATS=0," + uses);
+    std::string command_uses;
+    std::copy_if(flags.begin(), flags.end(), std::back_inserter(command_uses), [](char c) { return c != ' '; });
+    build_prpll_plan(device, p, recipe.fft, command_uses, kernel, payload);
     std::ifstream manifest(payload / "plan.txt");
     if (!manifest)
-        throw std::runtime_error("FFT3161 planner did not produce a native plan in " + build.u8string());
+        throw std::runtime_error("PRPLL planner did not produce a native plan in " + build.path.u8string());
     const auto header = ecm_prpll::readHeader(manifest);
-    if (!header.production || header.type != 71 || header.geometry.p != p || !header.fits(false) ||
+    if (header.type != options.type_pm1 || header.geometry.p != p || !header.fits(true) ||
         header.geometry.sm != unsigned(gpu.major * 10 + gpu.minor) ||
         header.geometry.n != length)
-        throw std::runtime_error("FFT3161 plan does not match its recipe");
+        throw std::runtime_error("PRPLL plan does not match its recipe");
     manifest.close();
     ecm_io::write_atomic(payload / "fft.txt", recipe.fft + '\n');
     ecm_io::write_atomic(payload / "uses.txt", uses + '\n');
@@ -135,11 +182,6 @@ fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
         ecm_io::FileLock lock((root / (key + ".publish")).u8string());
         if (!present()) fs::rename(payload, plan);
     }
-    // Only this invocation owns its unique, freshly created staging directory.
-    std::error_code cleanup;
-    const auto resolved = fs::weakly_canonical(build, cleanup);
-    if (!cleanup && resolved.parent_path() == fs::weakly_canonical(builds, cleanup) && !cleanup)
-        fs::remove_all(build, cleanup);
     return plan;
 }
 } // namespace ecm_mersenne_ntt

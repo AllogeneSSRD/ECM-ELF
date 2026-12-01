@@ -8,7 +8,7 @@ CUDA Stage1 的 NTT 后端可对完整梅森模数 `M=2^p−1` 运行 Suyama Mon
 
 ## P−1 的 128K PRPLL 准入与吞吐
 
-128K 是当前 type 71 和 74 的最小导入长度。PRPLL 原生整数形状允许低至 3 bit/word，但 128K 在 10 bit/word 以下会进入长进位，当前计划导出只支持短进位。因而现有集成的最低指数为 `10 × 131072 = 1310720`，第一个可用的梅森质数指数是 1310723。两张卡都验证了 1310719 导出失败、1310723 导出并执行成功。具体任务还需要同设备、同指数的计划。[PRPLL 最低位宽](https://github.com/preda/gpuowl/blob/6dd3d86112bc40f74fb4d280b830eae5c847b07d/src/FFTConfig.h#L56) · [PRPLL 进位选择](https://github.com/preda/gpuowl/blob/6dd3d86112bc40f74fb4d280b830eae5c847b07d/src/Gpu.cpp#L1518) · [计划长度集合](../../include/ecm/stage1/prpll_length.h)
+128K 是当前 type 71 和 74 的最小计划长度。PRPLL 原生整数形状允许低至 3 bit/word，但 128K 在 10 bit/word 以下会进入长进位，内建计划使用短进位。因而现有集成的最低指数为 `10 × 131072 = 1310720`，第一个可用的梅森质数指数是 1310723。两张卡都验证了 1310719 导出失败、1310723 导出并执行成功。生产 worker 按设备和指数生成计划。[PRPLL 最低位宽](https://github.com/preda/gpuowl/blob/6dd3d86112bc40f74fb4d280b830eae5c847b07d/src/FFTConfig.h#L56) · [PRPLL 进位选择](https://github.com/preda/gpuowl/blob/6dd3d86112bc40f74fb4d280b830eae5c847b07d/src/Gpu.cpp#L1518) · [计划长度集合](../../include/ecm/stage1/prpll_length.h)
 
 0.79.3 CUDA worker（SHA-256 前缀 `d82790882f2255c7`），驱动 610.88。每设备和配置独立运行一个 B1=3,000,000 单 worker，Graph4。首份非零进度后预热至少 5 秒，取 3–5 个连续进度间隔，跨度 9.8–18.2 秒，计入途中 Gerbicz 校验。区间结束后安全停止并写入已验证断点。下列每组依次为 type 1、71、74，单位是指数位每秒，功耗为 NVML 500 ms 遥测中 GPU 利用率至少 80% 的板功耗中位数。
 

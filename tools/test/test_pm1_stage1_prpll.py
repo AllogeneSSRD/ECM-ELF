@@ -94,18 +94,12 @@ def check(exe, root, device, p, b1):
         assert endpoint(case, p, 9, line)[0] == expected_extension % modulus
         print(f"M{p} type {backend} B1=7 -> 9 agrees with independent modular power", flush=True)
 
-    case, line = setup(root, "unsafe-plan", device, p, b1, 71)
-    plans = case / "plans"
-    plan = plans / str(device) / "71" / str(p) / "plan.txt"
-    plan.parent.mkdir(parents=True)
-    # At M20000003, 512K would require 102 coefficient bits.
-    unsafe_length = 524288 if p == 20000003 else (p + 49) // 50
-    plan.write_text(f"ECM_PRPLL_PLAN_V2\n71 {p} {unsafe_length} 89\n0 0 0 0 0 0 0\n")
+    unsafe_length = 131072 if p > 5_000_000 else 1048576
+    case, line = setup(root, "unsafe-length", device, p, b1, 71, unsafe_length)
     result = subprocess.run([exe, "--config", case / "ecm.toml"], cwd=case,
-                            env={**os.environ, "ECM_PRPLL_PLAN_DIR": str(plans)},
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
     (case / "worker.log").write_bytes(result.stdout)
-    assert b"plan exceeds the centered CRT bound" in result.stdout, result.stdout
+    assert b"no legal short-carry PRPLL shape" in result.stdout, result.stdout
     assert (case / "worktodo.txt").read_text().strip() == line
     finished = case / "finished.txt"
     assert not finished.exists() or not finished.read_text().strip()
@@ -116,7 +110,6 @@ def check(exe, root, device, p, b1):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
-    parser.add_argument("--plans", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--device", required=True, type=int)
     parser.add_argument("--p", type=int, default=20000003)
@@ -125,10 +118,10 @@ if __name__ == "__main__":
     parser.add_argument("--expect-guard-fallback", action="store_true",
                         help="expect the ordinary assignment to trigger the guard as well")
     args = parser.parse_args()
-    os.environ["ECM_PRPLL_PLAN_DIR"] = str(args.plans.resolve(strict=True))
     args.output.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix=f"prpll-gpu{args.device}-", dir=args.output)).resolve()
     print(root, flush=True)
+    os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "cache")
     exe = args.exe.resolve(strict=True)
     if args.guarded:
         check_guarded(exe, root, args.device, args.p, args.b1, args.expect_guard_fallback)

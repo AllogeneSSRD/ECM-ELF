@@ -6,10 +6,10 @@
     "src/ecm/application/configuration/generated/ecm_toml_schema.h": "af308d4d2bb298cadb1074efba7c56179befdf86b8bdfc6e0747b98e65d5d40f",
     "src/ecm/application/configuration/generated/ecm_toml_template.h": "4432ce443dc34b40916fe7fdd53f2341110aa8fff45c5c42067a8bf591f76d4c",
     "config/ecm.toml.default": "57736e03249ffbf69c175ae3f64563301fae071f7de28f0eba37d63db68b45a9",
-    "config/ecm.toml.example": "7ff21becb7e464f992d38d33f1d9456b43716f1bc75b27fca1eb68ded7c200b3",
-    "docs/ECM_TOML_REFERENCE.en.md": "f9e8d3f259c5b2c5b56a7113eeada3843dbc79813c2ea9f2b7d58ed85976ca3c",
-    "docs/ECM_TOML_REFERENCE.zh-CN.md": "ea4e5e0df4344008b8992e753cd6f9ae33dc8523014870772b9c0ca04cc89eb7",
-    "config/ecm_options.json": "0366f6dae06201de8b5713848704af714e2df80de6a53305ce87c472304739d7",
+    "config/ecm.toml.example": "36992993b00457c5b64b49953e085b77b8e5b698b97affd0e2cb7cad7c782447",
+    "docs/ECM_TOML_REFERENCE.en.md": "7e1effb4de75b641a9cb9d5d6d8f9c92a996570a467c5f2504fecb495e5d5b9f",
+    "docs/ECM_TOML_REFERENCE.zh-CN.md": "f9994b8aa837f0fc24d8a101768f768089d95ebbbd514de2f538ec1946ae3a63",
+    "config/ecm_options.json": "e83802f946b57b4cf7a36dbf49b8b8046b9ad0dc22400d880978c52f16926f50",
     "tools/gen/generate_ecm_config.py": "ff099ffb9875fe36a4af043ef0679087c4466d9d1f8ae9226fff95b89f3786af"
   }
 }

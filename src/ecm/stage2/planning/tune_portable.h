@@ -934,12 +934,6 @@ struct Profile {
             sample.count("naf_window") || sample.count("curve") || sample.count("naf_memory_bytes"))
             throw std::runtime_error("invalid P-1 tuning condition or arithmetic");
         if (type==71 || type==74) {
-            if (const auto legacy=sample.find("prpll_plan"); legacy!=sample.end()) {
-                if (!sample.emplace("prpll_build_kernel",legacy->second).second &&
-                    text(sample,"prpll_build_kernel")!=text(sample,"prpll_plan"))
-                    throw std::runtime_error("conflicting PRPLL build kernel identifiers");
-                sample.erase(legacy);
-            }
             if (auto uses=sample.find("prpll_uses"); uses!=sample.end()) {
                 const auto normalized=ecm_stage1::normalize_prpll_uses(text(sample,"prpll_uses"));
                 if (normalized.empty()) sample.erase(uses);
@@ -1288,6 +1282,9 @@ struct Profile {
         for(auto s:out.ntt){s["condition"]=std::to_string(remap.at(uint(s,"condition")));normalized.update_ntt(std::move(s),false);}
         Stage1RowIndex stage1_index;
         for (auto& row : out.pm1_stage1) {
+            const auto type=optional_uint(row,"pm1_type",1);
+            if ((type==71 || type==74) && (!row.count("fft") || !row.count("prpll_build_kernel")))
+                continue;
             row["condition"]=std::to_string(remap.at(uint(row,"condition")));
             normalized.update_pm1(std::move(row));
         }

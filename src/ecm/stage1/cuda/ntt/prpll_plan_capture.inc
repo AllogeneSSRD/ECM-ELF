@@ -108,12 +108,9 @@ void finish(unsigned type, unsigned p, unsigned n, uint64_t maxExp, cl_mem input
     throw runtime_error("could not identify the plan device");
   }
   ostringstream plan;
-  if (type == 74) {
-    if (p > maxExp) throw runtime_error("guarded FFT323161 plan exceeds the PRPLL exponent limit");
-    plan << "ECM_PRPLL_PLAN_V3\n" << type << ' ' << p << ' ' << n << ' ' << major * 10 + minor << ' ' << maxExp << '\n';
-  } else {
-    plan << "ECM_PRPLL_PLAN_V2\n" << type << ' ' << p << ' ' << n << ' ' << major * 10 + minor << '\n';
-  }
+  if (p > maxExp) throw runtime_error("PRPLL plan exceeds the shape's exponent limit");
+  plan << "ECM_PRPLL_PLAN_V4\n" << type << ' ' << p << ' ' << n << ' ' << major * 10 + minor << ' '
+       << (type == 74 ? maxExp : 0) << '\n';
   plan << bufferIds.at(input) << ' ' << bufferIds.at(checksum) << ' ' << bufferIds.at(persistent) << ' '
        << bufferIds.at(current) << ' ' << bufferIds.at(right) << '\n'
        << bufferIds.size() << ' ' << moduleIds.size() << '\n';

@@ -288,6 +288,10 @@ i96 OVERLOAD weightAndCarryOne(Z31 u31, Z61 u61, u32 m31_invWeight, u32 m61_invW
 
 #elif FFT_TYPE == FFT323161
 
+#if CUDA_BACKEND
+#include "ecm_hybrid_guard.cl"
+#endif
+
 // Apply inverse weight, add in optional carry, calculate roundoff error, convert to integer. Handle MUL3.
 i128 OVERLOAD weightAndCarryOne(F uF, Z31 u31, Z61 u61, F F2_invWeight, u32 m31_invWeight, u32 m61_invWeight, bool hasInCarry, iCARRY inCarry, float* maxROE) {
 
@@ -306,6 +310,9 @@ i128 OVERLOAD weightAndCarryOne(F uF, Z31 u31, Z61 u61, F F2_invWeight, u32 m31_
   float n3161f = (float)hi32(n61) * -9223372036854775808.0f;               // Estimate -n3161 as a float.  -n61 << 31 should be close enough.
   uF = fma(uF, F2_invWeight, n3161f);                                      // This should be close to an integer multiple of M31*M61
   float uFint = fma(uF, 2.0194839183061857038255724444152e-28f, RNDVAL);   // Divide by M31*M61 and round to int
+#if CUDA_BACKEND
+  ecmPrpllCheckQuotient(uF, uFint, RNDVAL);
+#endif
   i32 nF = RNDVALfloatToInt(uFint);
 
   // The final result will be nF * M31*M61 + n3161.  Rearranging to use as few 128-bit and 64-bit ops as possible:

@@ -46,8 +46,10 @@ void parse_tune(std::string spec, ecm_stage1::NttTuneGrid& grid) {
             if (first > last) throw std::invalid_argument("reversed tune range: " + key);
             return TuneRange{first, last};
         };
-        if (key == "type" && !grid.pm1) {
-            grid.prpll = number(value, 71, 71) == 71;
+        if (key == "type") {
+            grid.prpll_type = number(value, 71, grid.pm1 ? 74 : 71);
+            if (grid.prpll_type != 71 && grid.prpll_type != 74)
+                throw std::invalid_argument("P-1 PRPLL tune type must be 71 or 74");
         } else if (key == "find") grid.find_percent = number(value, 1, 99);
         else if (key == "force") grid.force = number(value, 0, 1) != 0;
         else if (value.empty()) {
@@ -101,7 +103,7 @@ void print_usage(const char* prog) {
               << "  " << name << " [--config FILE] [--worker N]          Run the Stage1 queue\n"
               << "  echo '<N>' | " << name << " [options] B1 [B2]    Run Stage1 on stdin\n"
               << "  " << name << " -tune [ntt][,type=71][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
-              << "  " << name << " -tune pm1[,ntt][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
+              << "  " << name << " -tune pm1[,ntt][,type=71|74][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << R"(
 Curve and task:
   --param <e|m0|m2|m3>  Curve construction: Edwards or Montgomery PARAM0/2/3.
@@ -172,7 +174,8 @@ GPU execution:
                        Honors -d, --param and --curve.
   --bits <P>          With --gpu-info, select one operand width (0 = all tiers).
                        With --tune ntt, select one exponent width (0 = full grid).
-  -tune, --tune       Optional ntt,type=71,exp=P or length=L,naf=W,batch=B,time=N,repeat=A:B,find=N,force.
+  -tune, --tune       Tune ECM (ntt[,type=71]) or P-1 (pm1[,type=71|74]).
+                     Options include exp=P or length=L, naf=W (ECM), batch=B, time=N, repeat=A:B, find=N, force.
                        P,L,W,B accept inclusive min-max. Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).
                        Optional positional B1 defaults to 128. Use --param e --naf-w W for Edwards NAF.
                        Store and reuse measured configurations in the shared TOML tune_file.

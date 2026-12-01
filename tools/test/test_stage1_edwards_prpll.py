@@ -140,18 +140,17 @@ def removed_factor(exe, case, device, init_mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
-    parser.add_argument("--plans", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", type=int, default=1)
     parser.add_argument("--exp", type=int, default=1310723)
     parser.add_argument("--wide-exp", type=int)
     parser.add_argument("--resume-b1", type=int, default=8192)
     args = parser.parse_args()
-    os.environ["ECM_PRPLL_PLAN_DIR"] = str(args.plans.resolve(strict=True))
     exe = args.exe.resolve(strict=True)
     args.output.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="edwards-prpll-", dir=args.output)).resolve()
     print(root, flush=True)
+    os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "cache")
     device, p = args.device, args.exp
     backends = ("weighted", "prpll-3161")
     if args.wide_exp:

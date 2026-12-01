@@ -619,7 +619,7 @@ ntt_type_pm1 = 1
 
 Type `int` · Range `0|1|12|71|74` · Worker override `[worker.N] ntt_type_pm1` · Level `advanced`.
 
-CUDA P-1 Stage1 NTT type. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 select PRPLL FFT3161 and FFT323161 plans from ECM_PRPLL_PLAN_DIR.
+CUDA P-1 Stage1 NTT type. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 use internally generated PRPLL FFT3161 and guarded FFT323161 plans.
 
 ### ntt_warp_tail
 

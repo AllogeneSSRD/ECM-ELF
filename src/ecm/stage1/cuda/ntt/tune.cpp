@@ -1723,10 +1723,11 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
                     auto options=weighted;
                     options.length=unsigned(uint(row,"length"));
                     options.window=int(uint(row,"graph_bits"));
-                    options.prpll_plan=pt::text(row,"prpll_build_kernel");
+                    options.prpll_fft=pt::text(row,"fft");
+                    if (row.count("prpll_uses")) options.prpll_uses=pt::text(row,"prpll_uses");
                     options.prpll_l2=uint(row,"l2_persist")!=0;
-                    try { pm1_prpll_length(index,p,options); }
-                    catch (const std::runtime_error&) { continue; }
+                    try { options.prpll_plan=pm1_prpll_plan(index,p,options).id; }
+                    catch (const std::exception&) { continue; }
                     selected.ntt=std::move(options);
                     best=real(row,"iter_per_s");
                 }
@@ -1738,17 +1739,11 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
                 }
             } catch (const std::exception& e) { ecm_ts_fprintf(stderr,"P-1 tune read: %s\n",e.what()); }
         }
-        try { selected.ntt.length=pm1_prpll_length(index,p,weighted); }
-        catch (const std::runtime_error&) {
-            ecm_stage1::NttTuneGrid grid;
-            grid.exp={p,p};
-            for (const auto& plan:pm1_prpll_candidates(index,grid,weighted)) if (plan.type==base.type_pm1 && plan.tune_base.empty()) {
-                selected.ntt.length=plan.length;
-                selected.ntt.prpll_plan=plan.id;
-                return selected;
-            }
-            throw;
-        }
+        const auto plan=pm1_prpll_plan(index,p,weighted);
+        selected.ntt.length=plan.length;
+        selected.ntt.prpll_fft=plan.fft;
+        selected.ntt.prpll_uses=plan.uses;
+        selected.ntt.prpll_plan=plan.id;
         return selected;
     }
     if (base.type_pm1 == pm1_goldilocks_m61) {
@@ -2189,8 +2184,6 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
 struct Pm1ScreenCandidate {
     Stage1NttOptions options;
     std::optional<TuneSize> local;
-    std::string fft;
-    std::string uses, tune_base, tune_option;
     double rate=0;
 };
 
@@ -2198,73 +2191,74 @@ void check_pm1_tune_time(double deadline) {
     if (ecm_stage1_stop_requested() || (deadline && now_s()>=deadline)) throw TimeLimit{};
 }
 
+constexpr auto prpll_use_benchmark = "prpll-native-use";
+
+template<class Current, class Measure>
+void tune_prpll_uses(unsigned type,bool edwards,Current current,Measure measure) {
+    bool measured=false;
+    for (const auto& [key,values]:prpll_use_axes(type,edwards)) {
+        const auto base=current();
+        for (int value:values) {
+            auto candidate=prpll_set_use(base,key,value);
+            if (candidate==base) continue;
+            const auto option=std::string(key)+'='+std::to_string(value);
+            measured |= measure(std::move(candidate),option.c_str());
+        }
+    }
+    if (!measured) throw std::runtime_error("no native PRPLL -use variant passed tuning");
+}
+
 bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1::NttTuneGrid& grid,
                     double deadline,const std::vector<uint8_t>& bits,const Pm1ScreenCandidate& screen,
-                    const std::vector<Pm1ScreenCandidate>& group,bool diagnostics) {
+                    bool diagnostics) {
     auto options=screen.options;
-    const auto* selected=&screen;
     std::optional<Measurement> best;
-    const auto sample = [&](const Stage1NttOptions& candidate,const Pm1ScreenCandidate& plan) {
+    const auto sample = [&](const Stage1NttOptions& candidate,const char* option) {
         check_pm1_tune_time(deadline);
         try {
             auto measurement=measure_pm1(device,p,candidate,1,grid.fine_repeats,grid.group_ms,bits);
             print_measurement(measurement,grid.group_ms,diagnostics,"");
-            if (!best || measurement.throughput()*measurement.steps>best->throughput()*best->steps) {
+            const auto rate=measurement.throughput()*measurement.steps;
+            ecm_log_accent(EcmLogAccent::Report,
+                "pm1_stage1_prpll_option: p=%u type=%u fft=%s option=%s use=\"%s\" graph=%d l2=%u iter_per_s=%.3f actual_ms=%.3f target_ms=%u\n",
+                p,candidate.type_pm1,candidate.prpll_fft.c_str(),option,candidate.prpll_uses.c_str(),
+                candidate.window,unsigned(candidate.prpll_l2),rate,measurement.group_ms(),grid.group_ms);
+            if (!best || rate>best->throughput()*best->steps) {
                 options=candidate;
-                selected=&plan;
                 best=std::move(measurement);
             }
-        } catch (const std::runtime_error& error) {
-            ecm_ts_fprintf(stderr,"pm1_stage1_prpll_skip: p=%u type=%u plan=%s graph=%d l2=%u (%s)\n",
-                           p,candidate.type_pm1,candidate.prpll_plan.c_str(),candidate.window,
-                           unsigned(candidate.prpll_l2),error.what());
+            return true;
+        } catch (const std::exception& error) {
+            ecm_ts_fprintf(stderr,"pm1_stage1_prpll_skip: p=%u type=%u fft=%s use=\"%s\" (%s)\n",
+                           p,candidate.type_pm1,candidate.prpll_fft.c_str(),candidate.prpll_uses.c_str(),error.what());
+            return false;
         }
     };
-    ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_round: length=%u batch=1 phase=fine type=%u fft=%s\n",
-                   options.length,options.type_pm1,screen.fft.empty() ? options.prpll_plan.c_str() : screen.fft.c_str());
-    table_header(diagnostics);
-    const auto tune_graph = [&](const Pm1ScreenCandidate& plan,const Stage1NttOptions& anchor,bool measured) {
-        for (const int window:{0,1,2,int(pm1_max_graph_bits)}) {
-            if ((screen.options.window>=0 && window!=screen.options.window) || (measured && window==anchor.window)) continue;
-            auto candidate=anchor;
-            candidate.window=window;
-            sample(candidate,plan);
+    const auto tune_runtime = [&](const Stage1NttOptions& anchor,bool skip_anchor) {
+        const auto windows=screen.options.window>=0 ? std::vector<int>{screen.options.window}
+            : std::vector<int>{0,1,2,int(pm1_max_graph_bits)};
+        for (const int window:windows) {
+            for (const bool l2:{false,true}) {
+                if ((!window && l2) || (skip_anchor && window==anchor.window && l2==anchor.prpll_l2)) continue;
+                auto candidate=anchor;
+                candidate.window=window;
+                candidate.prpll_l2=l2;
+                sample(candidate,"runtime");
+            }
         }
     };
-    tune_graph(screen,screen.options,false);
+    tune_runtime(screen.options,false);
     if (!best) return false;
-    const auto anchor=options;
-    std::vector<const Pm1ScreenCandidate*> variants;
-    for (const auto& plan:group) {
-        if (plan.tune_base==screen.options.prpll_plan && plan.fft==screen.fft) variants.push_back(&plan);
-    }
-    const auto option_order=[](const Pm1ScreenCandidate* plan) {
-        const std::string_view option=plan->tune_option;
-        const auto equals=option.find('=');
-        const auto value=option.substr(equals+1);
-        int number{};
-        std::from_chars(value.data(),value.data()+value.size(),number);
-        return std::tuple{ecm_stage1::prpll_use_order(option.substr(0,equals)),number,value};
-    };
-    std::stable_sort(variants.begin(),variants.end(),[&](auto a,auto b) {return option_order(a)<option_order(b);});
-    for (const auto* plan:variants) {
-        auto candidate=anchor;
-        candidate.prpll_plan=plan->options.prpll_plan;
-        ecm_log_accent(EcmLogAccent::Subtitle,
-            "pm1_stage1_prpll_option: p=%u type=%u length=%u base=%s plan=%s use=%s target_ms=%u\n",
-            p,candidate.type_pm1,candidate.length,screen.options.prpll_plan.c_str(),candidate.prpll_plan.c_str(),
-            plan->tune_option.c_str(),grid.group_ms);
-        sample(candidate,*plan);
-    }
-    if (selected!=&screen) {
-        const auto winner=options;
-        tune_graph(*selected,winner,true);
-    }
-    if (options.window) {
-        auto candidate=options;
-        candidate.prpll_l2=false;
-        sample(candidate,*selected);
-    }
+    tune_prpll_uses(options.type_pm1,false,[&] { return options.prpll_uses; },
+        [&](std::string uses,const char* option) {
+            auto candidate=options;
+            candidate.prpll_uses=std::move(uses);
+            return sample(candidate,option);
+        });
+    const auto winner=options;
+    tune_runtime(winner,true);
+    const auto selected=pm1_prpll_plan(device.index,p,options);
+    options.prpll_plan=selected.id;
     const double rate=best->throughput()*best->steps;
     const auto& plan=best->plan;
     if (!options.tune_file.empty()) {
@@ -2279,22 +2273,28 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
                    {"batch","1"},{"b1",std::to_string(b1)},{"prpll_build_kernel",pt::quoted(options.prpll_plan)},
                    {"graph_bits",std::to_string(plan.window)},{"l2_persist",options.prpll_l2 ? "1" : "0"},
                    {"iter_per_s",pt::numeric(rate)},{"peak_bytes",std::to_string(std::max(best->owned,best->observed))}};
-        if (!selected->fft.empty()) row["fft"]=pt::quoted(selected->fft);
-        if (!selected->uses.empty()) row["prpll_uses"]=pt::quoted(selected->uses);
+        row["fft"]=pt::quoted(selected.fft);
+        row["prpll_uses"]=pt::quoted(selected.uses);
+        row["benchmark_kind"]=pt::quoted(prpll_use_benchmark);
         pt::stamp_provenance(row);
         db.update_pm1(std::move(row));
         ecm_io::write_atomic(options.tune_file,db.serialize(true));
     }
     ecm_log_accent(EcmLogAccent::Report,
-                   "pm1_stage1_length_done: p=%u length=%u phase=fine batch=1 graph=%u iter_per_s=%.9g type=%u plan=%s l2=%u\n",
-                   p,plan.length,plan.window,rate,options.type_pm1,options.prpll_plan.c_str(),unsigned(options.prpll_l2));
+                   "pm1_stage1_length_done: p=%u length=%u phase=fine batch=1 graph=%u iter_per_s=%.9g type=%u plan=%s l2=%u fft=%s use=\"%s\"\n",
+                   p,plan.length,plan.window,rate,options.type_pm1,options.prpll_plan.c_str(),unsigned(options.prpll_l2),
+                   selected.fft.c_str(),selected.uses.c_str());
     return true;
 }
 
 int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1::NttTuneGrid& grid,
              bool exhaustive,unsigned seconds) {
     if (grid.naf.first) throw std::invalid_argument("P-1 tune has no NAF window");
-    const auto base=pm1_options(task.execution.ntt);
+    auto base=pm1_options(task.execution.ntt);
+    if (grid.prpll_type) base.type_pm1=grid.prpll_type;
+    const bool prpll_only=is_pm1_prpll(base.type_pm1);
+    if (prpll_only && !grid.batch.contains(1))
+        throw std::invalid_argument("PRPLL P-1 tune requires batch=1");
     if (grid.batch.first>base.max_batch)
         throw std::invalid_argument("requested batch exceeds the effective P-1 limit (ntt_max_batch_pm1 or ntt_max_batch)");
     const auto device=device_info(task.execution.device_index,base.memory_mib);
@@ -2315,7 +2315,7 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
     auto native=base;
     native.type_pm1=base.type_pm1==0 ? 0 : 1;
     native=pm1_options(native);
-    if (!grid.exp.first || grid.exp.first!=grid.exp.last) {
+    if (!prpll_only && (!grid.exp.first || grid.exp.first!=grid.exp.last)) {
         for (const auto& reference:plan_tune_lengths(native,grid,true)) {
             if (!grid.exp.contains(reference.reference_bits)) continue;
             workloads[reference.reference_bits];
@@ -2325,20 +2325,21 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
             }
         }
     }
-    if (grid.batch.first==1) for (const auto& found:pm1_prpll_candidates(device.index,grid,base)) {
-        auto options=base;
-        options.type_pm1=found.type;
-        options.length=found.length;
-        options.prpll_plan=found.id;
-        workloads[found.p][{found.type,found.length}].push_back({std::move(options),{},found.fft,
-                                                                found.uses,found.tune_base,found.tune_option});
+    if (!grid.exp.first) {
+        for (unsigned units:{1,2,3,4,6,7,8}) {
+            const auto length=ecm_stage1::prpll_min_length*units;
+            if (!grid.length.contains(length) || (base.length && base.length!=length)) continue;
+            const auto same_length=[&](const auto& reference) { return reference.second==length; };
+            if (std::any_of(reference_lengths.begin(),reference_lengths.end(),same_length)) continue;
+            workloads[std::min(ecm_stage1::pm1_ntt_max_exponent,22*length)];
+        }
     }
 
     bool found=false;
     for (auto& [p,groups]:workloads) {
         check_pm1_tune_time(deadline);
         auto bits=pm1_sample_bits(lcm.v,p);
-        for (const unsigned type:{0u,1u}) {
+        if (!prpll_only) for (const unsigned type:{0u,1u}) {
             auto options=base;
             options.type_pm1=type;
             options=pm1_options(options);
@@ -2350,7 +2351,24 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
             const auto length=shape->shape.length;
             TuneSize local{ecm_stage1::ntt_max_exp(length,type==1,true,true),p,{}};
             local.shapes[candidate_mode(type==1,length)]=shape;
-            groups[{type,length}].push_back({shape->options,std::move(local),{}});
+            groups[{type,length}].push_back({shape->options,std::move(local)});
+        }
+
+        if (grid.batch.contains(1)) for (const unsigned type:{pm1_prpll_3161,pm1_prpll_323161}) {
+            if (prpll_only && type!=base.type_pm1) continue;
+            std::set<unsigned> lengths;
+            for (const auto& recipe:prpll_recipes(type,p,base.length,base.bpw)) {
+                const auto length=prpll_recipe_length(recipe.fft);
+                if (!grid.length.contains(length)) continue;
+                if (!base.length && !grid.length.first && lengths.size()>=2 && !lengths.count(length)) break;
+                lengths.insert(length);
+                auto options=base;
+                options.type_pm1=type;
+                options.length=length;
+                options.prpll_fft=recipe.fft;
+                options.prpll_uses=recipe.uses;
+                groups[{type,length}].push_back({std::move(options),{}});
+            }
         }
 
         const auto screen = [&](Pm1ScreenCandidate& item,const char* phase) {
@@ -2362,29 +2380,17 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
                 item.rate=measured.throughput()*measured.steps;
                 ecm_log_accent(EcmLogAccent::Subtitle,
                     "pm1_stage1_screen: p=%u type=%u length=%u phase=%s fft=%s plan=%s iter_per_s=%.9g actual_ms=%.3f target_ms=%u\n",
-                    p,options.type_pm1,options.length,phase,item.fft.empty() ? "-" : item.fft.c_str(),
+                    p,options.type_pm1,options.length,phase,options.prpll_fft.empty() ? "-" : options.prpll_fft.c_str(),
                     options.prpll_plan.empty() ? "-" : options.prpll_plan.c_str(),item.rate,measured.group_ms(),grid.group_ms);
-            } catch (const std::runtime_error& error) {
+            } catch (const std::exception& error) {
                 ecm_ts_fprintf(stderr,"pm1_stage1_screen_skip: p=%u type=%u length=%u plan=%s (%s)\n",
                                p,options.type_pm1,options.length,options.prpll_plan.c_str(),error.what());
             }
         };
-        for (auto& [key,group]:groups) {
-            auto preferred=std::find_if(group.begin(),group.end(),[](const auto& item) {
-                return item.options.prpll_plan=="default" && item.tune_base.empty();
-            });
-            if (preferred==group.end()) preferred=std::find_if(group.begin(),group.end(),[](const auto& item) {
-                return item.tune_base.empty();
-            });
-            if (preferred!=group.end()) {
-                std::iter_swap(group.begin(),preferred);
-                screen(group.front(),"default");
-            }
-        }
+        for (auto& [key,group]:groups) screen(group.front(),"default");
         std::vector<const Pm1ScreenCandidate*> ranked;
         for (auto& [key,group]:groups) {
-            for (auto it=group.begin()+1;it!=group.end();++it)
-                if (it->tune_base.empty()) screen(*it,"fft");
+            for (auto it=group.begin()+1;it!=group.end();++it) screen(*it,"fft");
             const auto best=std::max_element(group.begin(),group.end(),[](const auto& a,const auto& b) {return a.rate<b.rate;});
             if (best->rate>0) ranked.push_back(&*best);
         }
@@ -2398,8 +2404,7 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
                 scoped.execution.ntt=winner->options;
                 found|=tune_pm1_local(scoped,b1,grid,exhaustive,deadline,device,lcm.v,*winner->local);
             } else {
-                const auto& group=groups.at({winner->options.type_pm1,winner->options.length});
-                found|=tune_pm1_prpll(device,p,b1,grid,deadline,bits,*winner,group,task.execution.ntt_diagnostics);
+                found|=tune_pm1_prpll(device,p,b1,grid,deadline,bits,*winner,task.execution.ntt_diagnostics);
             }
         }
     }
@@ -2429,12 +2434,6 @@ const Fields* best_edwards_prpll_row(const pt::Profile& db, const Device& device
     return best;
 }
 
-struct EdwardsRecipe {
-    PrpllRecipe recipe;
-    std::filesystem::path import;
-    std::string id, base;
-};
-
 int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                        const ecm_stage1::NttTuneGrid& grid, unsigned seconds) {
     using namespace ecm_stage1;
@@ -2447,13 +2446,11 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
     const auto device = device_info(task.execution.device_index, configured.memory_mib);
     const auto deadline = seconds ? now_s()+seconds : 0;
     const auto db = load(configured.tune_file);
-    const auto legacy = pm1_prpll_candidates(device.index, grid, configured);
     std::set<unsigned> exponents;
     const auto add_exp = [&](unsigned p) {
         if (p >= prpll_short_carry_min_exponent && grid.exp.contains(p)) exponents.insert(p);
     };
     if (grid.exp.first) { add_exp(grid.exp.first); add_exp(grid.exp.last); }
-    for (const auto& candidate : legacy) if (candidate.type == pm1_prpll_3161) add_exp(candidate.p);
     for (const auto& row : db.edwards_prpll)
         if (grid.length.contains(unsigned(ecm_stage2::tune::uint(row,"length")))) add_exp(unsigned(ecm_stage2::tune::uint(row,"reference_bits")));
     if (!grid.exp.first || grid.exp.first != grid.exp.last) {
@@ -2501,57 +2498,52 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
             const size_t dict_budget=size_t(task.execution.naf_memory_mb)*ecm_edwards_memory::mb;
             const EdwardsNaf naf{w,digits,seed,dict_budget,true};
 
-            std::vector<EdwardsRecipe> candidates;
+            std::vector<PrpllRecipe> candidates;
             std::set<std::pair<std::string,std::string>> seen;
-            const auto add = [&](EdwardsRecipe candidate) {
-                const auto length=prpll_recipe_length(candidate.recipe.fft);
+            const auto add = [&](PrpllRecipe candidate) {
+                const auto length=prpll_recipe_length(candidate.fft);
                 if (!length || !grid.length.contains(length) || (configured.length && configured.length!=length)) return;
-                if (seen.emplace(candidate.recipe.fft,candidate.recipe.uses).second)
+                if (seen.emplace(candidate.fft,candidate.uses).second)
                     candidates.push_back(std::move(candidate));
             };
             const auto* old=best_edwards_prpll_row(db,device,p,w,configured,true);
-            const bool recheck=old && !grid.force && ecm_stage2::tune::uint(*old,"b1")==b1 &&
+            const bool recheck=old && !grid.force && old->count("benchmark_kind") &&
+                pt::text(*old,"benchmark_kind")==prpll_use_benchmark &&
+                ecm_stage2::tune::uint(*old,"b1")==b1 &&
                 grid.length.contains(unsigned(ecm_stage2::tune::uint(*old,"length")));
-            if (old) {
-                EdwardsRecipe recipe{{pt::text(*old,"fft"),old->count("prpll_uses") ? pt::text(*old,"prpll_uses") : ""}, {}, {}, {}};
-                for (const auto& item : legacy)
-                    if (item.p==p && item.type==pm1_prpll_3161 && item.fft==recipe.recipe.fft &&
-                        item.uses==recipe.recipe.uses) { recipe.import=item.directory; break; }
-                add(std::move(recipe));
-            }
+            if (old) add({pt::text(*old,"fft"),old->count("prpll_uses") ? pt::text(*old,"prpll_uses") : ""});
             const auto add_screen_candidates = [&] {
-                for (const auto& item : legacy)
-                    if (item.type==pm1_prpll_3161 && item.p==p && item.tune_base.empty())
-                        add({{item.fft,item.uses},item.directory,item.id,{}});
                 std::set<unsigned> lengths;
-                for (auto recipe : prpll_recipes(p,configured.length,configured.bpw)) {
+                for (auto recipe : prpll_recipes(pm1_prpll_3161,p,configured.length,configured.bpw)) {
                     const auto length=prpll_recipe_length(recipe.fft);
                     if (!grid.length.contains(length)) continue;
                     if (!grid.length.first && lengths.size()>=2 && !lengths.count(length)) break;
                     lengths.insert(length);
-                    add({std::move(recipe),{},{},{}});
+                    add(std::move(recipe));
                 }
             };
             struct Score {
-                EdwardsRecipe choice;
+                PrpllRecipe choice;
                 Stage1NttOptions options;
                 Measurement sample;
                 double rate() const {return sample.throughput()*sample.steps;}
             };
             std::vector<uint32_t> reference;
-            const auto measure = [&](const EdwardsRecipe& candidate, int graph, bool l2, bool fine) -> std::optional<Score> {
+            const auto measure = [&](const PrpllRecipe& candidate,int graph,bool l2,const char* option) -> std::optional<Score> {
                 if (deadline && now_s() >= deadline) throw TimeLimit();
                 auto options=configured;
-                options.length=prpll_recipe_length(candidate.recipe.fft);
+                options.type_pm1=pm1_prpll_3161;
+                options.length=prpll_recipe_length(candidate.fft);
                 options.window=graph;
                 options.prpll_l2=l2;
-                options.prpll_fft=candidate.recipe.fft;
-                options.prpll_uses=candidate.recipe.uses;
+                options.prpll_fft=candidate.fft;
+                options.prpll_uses=candidate.uses;
                 try {
-                    const auto path=cache_prpll_recipe(device.index,p,candidate.recipe,options,candidate.import);
+                    const auto path=cache_prpll_recipe(device.index,p,candidate,options);
                     options.prpll_plan=path.filename().u8string();
                 } catch (const std::exception& error) {
-                    ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s %s\n",p,candidate.recipe.fft.c_str(),error.what());
+                    ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s use=\"%s\" %s\n",
+                                    p,candidate.fft.c_str(),candidate.uses.c_str(),error.what());
                     return {};
                 }
                 Measurement m;
@@ -2563,22 +2555,31 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 Run run;
                 try {
                     run=edwards_prpll_naf(device.index,p,initial,naf,options,control,
-                                          fine ? grid.fine_repeats : grid.coarse_repeats);
+                                          option ? grid.fine_repeats : grid.coarse_repeats);
                 } catch (const BudgetError& error) {
-                    ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s %s\n",p,candidate.recipe.fft.c_str(),error.what());
+                    ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s use=\"%s\" %s\n",
+                                    p,candidate.fft.c_str(),candidate.uses.c_str(),error.what());
                     return {};
                 }
                 if (run.stopped) throw Cancelled();
                 if (run.device_ms.empty() || (!run.dictionary_status.empty() && run.dictionary_status.front()))
                     throw std::runtime_error("Edwards FFT3161 rejected the calibration dictionary");
                 if (reference.empty()) reference=std::move(run.points);
-                else if (reference!=run.points) throw std::runtime_error("Edwards FFT3161 calibration residue mismatch");
+                else if (reference!=run.points) {
+                    ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s use=\"%s\" calibration residue mismatch\n",
+                                   p,candidate.fft.c_str(),candidate.uses.c_str());
+                    return {};
+                }
                 m.steps=unsigned(digits.size())*run.blocks_per_sample;
                 m.blocks=run.blocks_per_sample;
                 m.ms=std::move(run.device_ms);
                 m.owned=run.owned_bytes;
                 m.observed=run.observed_bytes;
                 m.budget=run.budget_bytes;
+                if (option) ecm_log_accent(EcmLogAccent::Report,
+                    "stage1_ntt_prpll_option: p=%u naf=%u fft=%s option=%s use=\"%s\" graph=%d l2=%u iter_per_s=%.3f actual_ms=%.3f target_ms=%u\n",
+                    p,w,candidate.fft.c_str(),option,candidate.uses.c_str(),graph,unsigned(l2),m.throughput()*m.steps,
+                    m.group_ms(),grid.group_ms);
                 return Score{candidate,std::move(options),std::move(m)};
             };
             const auto faster=[](const Score& a,const Score& b) {
@@ -2586,19 +2587,21 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
             };
             std::optional<Score> best;
             const auto accept=[&](std::optional<Score> item) {
-                if (item && (!best || faster(*item,*best))) best=std::move(item);
+                if (!item) return false;
+                if (!best || faster(*item,*best)) best=std::move(item);
+                return true;
             };
             const int graph=configured.window==0 ? 0 : 1;
             if (recheck && !candidates.empty()) {
                 ecm_log_accent(EcmLogAccent::Subtitle,"stage1_ntt_prpll_recheck: p=%u naf=%u target_ms=%u\n",p,w,grid.group_ms);
                 accept(measure(candidates.front(),configured.window<0 ? int(ecm_stage2::tune::uint(*old,"graph_bits")) : graph,
-                               ecm_stage2::tune::uint(*old,"l2_persist")!=0,true));
+                               ecm_stage2::tune::uint(*old,"l2_persist")!=0,"recheck"));
             }
             if (!best) {
                 add_screen_candidates();
                 std::map<unsigned,Score> length_winners;
                 for (const auto& candidate : candidates) {
-                    if (auto tested=measure(candidate,graph,true,false)) {
+                    if (auto tested=measure(candidate,graph,true,nullptr)) {
                         const auto length=tested->options.length;
                         const auto winner=length_winners.find(length);
                         if (winner==length_winners.end() || faster(*tested,winner->second))
@@ -2615,19 +2618,32 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 const auto admitted=(screen.size()+4)/5;
                 for (size_t i=0; i<admitted; ++i) {
                     const auto& candidate=screen[i].choice;
-                    for (bool l2 : {true,false}) {
-                        accept(measure(candidate,graph,l2,true));
-                        if (configured.window<0) accept(measure(candidate,0,l2,true));
+                    const auto tune_runtime = [&](const PrpllRecipe& recipe,const Stage1NttOptions* previous) {
+                        for (int run_graph:{graph,0}) {
+                            if (run_graph==0 && graph && configured.window>=0) continue;
+                            for (bool l2:{false,true}) {
+                                if ((!run_graph && l2) ||
+                                    (previous && previous->window==run_graph && previous->prpll_l2==l2)) continue;
+                                accept(measure(recipe,run_graph,l2,"runtime"));
+                            }
+                            if (!graph) break;
+                        }
+                    };
+                    // Keep each admitted shape's best runtime and use recipe together.
+                    auto previous_shape=std::move(best);
+                    best.reset();
+                    tune_runtime(candidate,nullptr);
+                    if (best) {
+                        tune_prpll_uses(pm1_prpll_3161,true,[&] { return best->choice.uses; },
+                            [&](std::string uses,const char* option) {
+                                return accept(measure({candidate.fft,std::move(uses)},best->options.window,
+                                                      best->options.prpll_l2,option));
+                            });
+                        const auto winner=best->choice;
+                        const auto runtime=best->options;
+                        tune_runtime(winner,&runtime);
                     }
-                    if (!candidate.id.empty()) {
-                        const int fine_graph=best ? best->options.window : graph;
-                        const bool fine_l2=!best || best->options.prpll_l2;
-                        for (const auto& item : legacy)
-                            if (item.type==pm1_prpll_3161 && item.p==p && item.fft==candidate.recipe.fft &&
-                                item.tune_base==candidate.id)
-                                accept(measure({{item.fft,item.uses},item.directory,item.id,item.tune_base},
-                                               fine_graph,fine_l2,true));
-                    }
+                    accept(std::move(previous_shape));
                 }
             }
             if (!best) continue;
@@ -2647,13 +2663,14 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                     {"l2_persist",pick.options.prpll_l2 ? "1" : "0"},{"graph_bits",std::to_string(pick.options.window)},
                     {"iter_per_s",pt::numeric(pick.rate())},{"timed_steps",std::to_string(pick.sample.steps)},
                     {"median_ms",pt::numeric(pick.sample.time())},{"sample_target_ms",std::to_string(grid.group_ms)},
+                    {"benchmark_kind",pt::quoted(prpll_use_benchmark)},
                     {"repeats",std::to_string(pick.sample.ms.size())},{"ntt_memory_bytes",std::to_string(pick.sample.owned)}};
                 pt::stamp_provenance(row);
                 profile.update_edwards_prpll(std::move(row));
                 ecm_io::write_atomic(configured.tune_file,profile.serialize(true));
             }
-            ecm_log_accent(EcmLogAccent::Report,"stage1_ntt_prpll_best: p=%u naf=%u type=71 length=%u fft=%s graph=%d l2=%u iter_per_s=%.3f actual_ms=%.3f target_ms=%u\n",
-                           p,w,pick.options.length,pick.options.prpll_fft.c_str(),pick.options.window,
+            ecm_log_accent(EcmLogAccent::Report,"stage1_ntt_prpll_best: p=%u naf=%u type=71 length=%u fft=%s use=\"%s\" graph=%d l2=%u iter_per_s=%.3f actual_ms=%.3f target_ms=%u\n",
+                           p,w,pick.options.length,pick.options.prpll_fft.c_str(),pick.options.prpll_uses.c_str(),pick.options.window,
                            unsigned(pick.options.prpll_l2),pick.rate(),pick.sample.time(),grid.group_ms);
             published=true;
         }
@@ -2672,7 +2689,7 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
         const auto& ntt = task.execution.ntt;
         const bool edwards = task.execution.selection.curve == CurveModel::Edwards;
         const bool wide_grid = grid.exp.first > stage1_ntt_max_exponent || grid.length.first > stage1_ntt_max_length;
-        if (ntt.prpll3161() || grid.prpll || (ntt.automatic() && edwards && wide_grid))
+        if (ntt.prpll3161() || grid.prpll_type || (ntt.automatic() && edwards && wide_grid))
             return tune_edwards_prpll(task,uint64_t(b1),grid,seconds);
         if (grid.exp.last > stage1_ntt_max_exponent || grid.length.last > stage1_ntt_max_length)
             throw std::invalid_argument("Goldilocks ECM tune supports at most " + std::to_string(stage1_ntt_max_exponent) +

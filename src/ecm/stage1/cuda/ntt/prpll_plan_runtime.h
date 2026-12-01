@@ -251,7 +251,6 @@ struct Session {
 struct Header {
     Geometry geometry;
     unsigned type = 71;
-    bool production = false;
     uint64_t guardedMaxExp{};
     size_t input{}, checksum{}, hot{}, current{}, right{}, buffers{}, modules{};
 
@@ -264,22 +263,16 @@ struct Header {
 inline Header readHeader(std::istream& in) {
     Header h;
     std::string version;
-    in >> version;
-    const bool guarded = version=="ECM_PRPLL_PLAN_V3";
-    if (guarded || version=="ECM_PRPLL_PLAN_V2") {
-        in >> h.type;
-        h.production = true;
-    } else if (version!="ECM_PRPLL_3161_V1") {
+    if (!(in >> version) || version != "ECM_PRPLL_PLAN_V4") {
         throw std::runtime_error("missing or invalid PRPLL plan");
     }
     auto& g = h.geometry;
-    in >> g.p >> g.n >> g.sm;
-    if (guarded) in >> h.guardedMaxExp;
-    in >> h.input >> h.checksum >> h.hot;
-    if (h.production) in >> h.current >> h.right;
+    in >> h.type >> g.p >> g.n >> g.sm >> h.guardedMaxExp;
+    in >> h.input >> h.checksum >> h.hot >> h.current >> h.right;
     if (!(in >> h.buffers >> h.modules) || g.p>1000000000 || !g.n || g.p/g.n<1 || g.p/g.n>54 ||
         (h.type!=71 && h.type!=74) || h.buffers>64 || h.modules>64 ||
-        (guarded && (h.type!=74 || h.guardedMaxExp<g.p || h.guardedMaxExp>uint64_t{54}*g.n))) {
+        (h.type == 71 && h.guardedMaxExp) ||
+        (h.type == 74 && (h.guardedMaxExp < g.p || h.guardedMaxExp > uint64_t{54} * g.n))) {
         throw std::runtime_error("invalid PRPLL plan header");
     }
     return h;
@@ -328,12 +321,10 @@ struct Plan {
         if (input.bytes != size_t(geometry.n) * sizeof(int64_t) || checksum.bytes != sizeof(uint64_t)) {
             throw std::runtime_error("invalid 3161 residue buffer bindings");
         }
-        if (header.production) {
-            current = gpu.buffers.at(header.current);
-            right = gpu.buffers.at(header.right);
-            if (current.bytes!=input.bytes || right.bytes!=input.bytes || current.address==right.address) {
-                throw std::runtime_error("invalid PRPLL multiply buffer bindings");
-            }
+        current = gpu.buffers.at(header.current);
+        right = gpu.buffers.at(header.right);
+        if (current.bytes!=input.bytes || right.bytes!=input.bytes || current.address==right.address) {
+            throw std::runtime_error("invalid PRPLL multiply buffer bindings");
         }
         if (persistL2) gpu.setPersistentL2(gpu.buffers.at(header.hot));
         gpu.modules.resize(header.modules);

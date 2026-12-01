@@ -20,8 +20,6 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="prpll-tune-", dir=args.output)).resolve()
     print(root, flush=True)
-    os.environ.pop("ECM_PRPLL_PLAN_DIR", None)
-    os.environ.pop("ECM_PRPLL_EXPORTER", None)
     os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "cache")
     profile = root / "tune.toml"
     p, b1 = args.exp, 256
@@ -39,16 +37,25 @@ def main():
     document = tomllib.loads(profile.read_text())
     columns, row = document["ntt"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
+    assert winner["benchmark_kind"] == "prpll-native-use"
+    for key in ("LOADS", "STORES", "REGTS31"):
+        assert f"option={key}=" in log
     assert document["profile"]["format"] == 22 and winner["ntt_type"] == "stage1_prpll"
     assert winner["reference_bits"] == p and winner["naf_window"] == 6 and winner["batch"] == 1
     assert winner["fft"].startswith("1:") and winner["length"].endswith("K")
     assert winner["prpll_uses"] and len(winner["prpll_build_kernel"]) == 16
 
     log = run(tune, case, "recheck")
-    assert "stage1_ntt_prpll_recheck:" in log
+    assert "stage1_ntt_prpll_recheck:" in log and "option=LOADS=" not in log
+
+    # A profile produced before native use search cannot satisfy a recheck.
+    profile.write_text(profile.read_text().replace('"prpll-native-use"', '""'))
+    log = run(tune, case, "upgrade")
+    assert "stage1_ntt_prpll_recheck:" not in log and "option=LOADS=" in log
+
     forced = [*tune[:-2], tune[-2] + ",force", tune[-1]]
     log = run(forced, case, "force")
-    assert "stage1_ntt_prpll_length:" in log and "stage1_ntt_prpll_best:" in log
+    assert "stage1_ntt_prpll_length:" in log and "stage1_ntt_prpll_best:" in log and "option=LOADS=" in log
     columns, row = tomllib.loads(profile.read_text())["ntt"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
 
@@ -71,10 +78,12 @@ def main():
     assert "stage1_weighted" in mixed and mixed["stage1_prpll"]["prpll_build_kernel"] == winner["prpll_build_kernel"]
     os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "regenerated")
     assert execute("regenerate", "prpll-3161") == reference
-    assert (root / "regenerated/prpll-plans" / winner["prpll_build_kernel"] / "plan.txt").is_file()
+    regenerated = root / "regenerated/prpll-plans" / winner["prpll_build_kernel"]
+    assert (regenerated / "plan.txt").read_text().startswith("ECM_PRPLL_PLAN_V4\n")
+    assert (regenerated / "uses.txt").read_text().strip() == winner["prpll_uses"]
     neighboring = execute("neighbor-gold", "weighted", p + 8)
     assert neighboring and execute("neighbor-prpll", "prpll-3161", p + 8) == neighboring
-    print(f"M{p}: tuned recipe rechecked, reused from cache, and rebuilt without legacy plan directory", flush=True)
+    print(f"M{p}: tuned recipe rechecked, reused from cache, and rebuilt natively with its tuned -use values", flush=True)
 
 
 if __name__ == "__main__":

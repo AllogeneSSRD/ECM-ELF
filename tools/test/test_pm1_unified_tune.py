@@ -13,18 +13,19 @@ import tomllib
 from test_pm1_stage1_crt import endpoint, run, setup
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "bench"))
-from run_prpll_m31m61_probe import parse_uses, use_order, use_text
+from run_prpll_m31m61_probe import parse_uses, use_text
 
 
-def tune(exe, case, p, length=0, default_time=False, log_name="tune.log"):
-    span = f"length={length}" if length else f"exp={p}"
-    grid = f"pm1,{span},batch=1,repeat=1:2"
+def tune(exe, case, p, default_time=False, log_name="tune.log", backend=None):
+    grid = f"pm1,exp={p},batch=1,repeat=1:2"
+    if backend is not None:
+        grid += f",type={backend}"
     if not default_time:
         grid += ",time=0.1"
     result = subprocess.run([exe, "--config", case / "ecm.toml", "-tune",
                              grid, "4096"],
                             cwd=case, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, timeout=150)
+                            stderr=subprocess.STDOUT, timeout=600)
     (case / log_name).write_bytes(result.stdout)
     log = result.stdout.decode(errors="replace")
     assert not result.returncode, log
@@ -44,9 +45,9 @@ def check(exe, root, device, screen_exp, prpll_exp):
     log = tune(exe, case, screen_exp)
     defaults = re.findall(r"pm1_stage1_screen: .*type=(\d+) .*phase=default", log)
     alternatives = re.findall(r"pm1_stage1_screen: .*type=(\d+) .*phase=fft", log)
-    assert sorted(defaults) == ["0", "1", "71", "74"], log
-    assert sorted(alternatives) == ["71", "74"], log
-    assert "eligible=4 admitted=1" in log and log.count("pm1_stage1_length_done:") == 1, log
+    assert set(defaults) == {"0", "1", "71", "74"} and {"71", "74"} <= set(alternatives), log
+    eligible, admitted = map(int, re.search(r"pm1_stage1_screen_done: .*eligible=(\d+) admitted=(\d+)", log).groups())
+    assert admitted == (eligible + 4) // 5, log
     assert profile.is_file()
     # The large linear plan uses a different reduction from the weighted
     # fused square. Check the complete exponent, including Gerbicz products.
@@ -58,7 +59,7 @@ def check(exe, root, device, screen_exp, prpll_exp):
 
     case, line, profile = configured(root, "prpll-winner", device, prpll_exp, 4096, 74)
     log = tune(exe, case, prpll_exp)
-    assert "eligible=2 admitted=1" in log and "phase=fft" in log, log
+    assert "phase=fft" in log and "option=REGCF323161=" in log, log
     doc = tomllib.loads(profile.read_text())
     assert doc["profile"]["format"] == 21
     columns, row = doc["pm1"]["stage1"]["matrix"]
@@ -93,7 +94,9 @@ def check_lengths(exe, root, device, cases):
             assert endpoint(case, p, b1, line) == expected
 
         case, line, profile = configured(root, f"{length}-tune", device, p, b1, 1)
-        log = tune(exe, case, p, length)
+        config = case / "ecm.toml"
+        config.write_text(config.read_text().replace("ntt_length=0", f"ntt_length={length}"))
+        log = tune(exe, case, p)
         for backend in (71, 74):
             assert f"p={p} type={backend} length={length} phase=default" in log, log
 
@@ -101,9 +104,7 @@ def check_lengths(exe, root, device, cases):
         if length == 917504:
             columns, row = tomllib.loads(profile.read_text())["pm1"]["stage1"]["matrix"]
             winner = dict(zip(columns, row, strict=True))
-            config = case / "ecm.toml"
-            config.write_text(config.read_text().replace("ntt_length=0", f"ntt_length={length}")
-                              .replace("ntt_type_pm1=1", f"ntt_type_pm1={winner['pm1_type']}"))
+            config.write_text(config.read_text().replace("ntt_type_pm1=1", f"ntt_type_pm1={winner['pm1_type']}"))
             log = run(exe, case)
             assert f"length={length} plan={winner['prpll_build_kernel']}" in log, log
             assert endpoint(case, p, b1, line) == expected
@@ -120,19 +121,18 @@ def length_case(text):
     raise argparse.ArgumentTypeError("expected LENGTH:EXP with positive LENGTH below EXP")
 
 
-def check_compile_options(exe, root, plans, device, length, p, backend):
+def check_compile_options(exe, root, device, length, p, backend):
     case, line, profile = configured(root, "compile-options", device, p, 256, backend)
     introductory_note = "# User note before any tune data"
     profile.write_text(introductory_note + "\n")
     config = case / "ecm.toml"
     config.write_text(config.read_text().replace("ntt_length=0", f"ntt_length={length}"))
-    log = tune(exe, case, p, default_time=True)
+    log = tune(exe, case, p, default_time=True, backend=backend)
     screens = [entry for entry in log.splitlines() if "pm1_stage1_screen:" in entry]
-    assert screens and all("target_ms=100" in entry and "plan=use-" not in entry for entry in screens), log
-    options = re.findall(r"pm1_stage1_prpll_option: .*plan=(\S+) use=(\S+) target_ms=100", log)
-    assert len(options) >= 2 and "/100 ms" in log, log
-    axes = [option.split("=", 1)[0] for _, option in options]
-    assert axes == sorted(axes, key=use_order), log
+    assert screens and all("target_ms=100" in entry for entry in screens), log
+    options = re.findall(r'pm1_stage1_prpll_option: .*option=(\S+) use="([^"]+)"', log)
+    axes = {option.split("=", 1)[0] for option, _ in options if "=" in option}
+    assert {"LOADS", "STORES", "REGTS31"} <= axes, log
 
     current = profile.read_text()
     assert current.startswith(introductory_note + "\n")
@@ -143,28 +143,37 @@ def check_compile_options(exe, root, plans, device, length, p, backend):
     winner = dict(zip(columns, row, strict=True))
     assert winner["length"] == stored_length
     assert "prpll_plan" not in columns
-    plan = plans / str(device) / str(backend) / str(p) / winner["prpll_build_kernel"]
+    plan = root / "cache/prpll-plans" / winner["prpll_build_kernel"]
     flags = parse_uses((plan / "uses.txt").read_text())
     uses = use_text(flags)
     assert winner["pm1_type"] == backend and winner["prpll_uses"] == uses
 
     reordered = ",  ".join(f"{key} = {flags[key]}" for key in sorted(flags, reverse=True))
     inside_note, trailing_note = "    # User note inside the matrix", "# User note after the matrix"
-    profile.write_text(current.replace('"prpll_build_kernel"', '"prpll_plan"')
-                       .replace("format = 21", "format = 20")
-                       .replace(json.dumps(stored_length), str(length))
-                       .replace(json.dumps(uses), json.dumps(reordered))
-                       .replace("matrix = [\n", "matrix = [\n" + inside_note + "\n") + trailing_note + "\n")
+    retired = row.copy()
+    retired[columns.index("fft")] = ""
+    retired[columns.index("prpll_uses")] = ""
+    retired[columns.index("prpll_build_kernel")] = "retired-plan"
+    retired[columns.index("iter_per_s")] *= 10
+    profile.write_text(current.replace(json.dumps(uses), json.dumps(reordered))
+                       .replace("matrix = [\n", "matrix = [\n" + inside_note + "\n")
+                       .replace("\n]\n", f"\n    {json.dumps(retired)},\n]\n", 1) + trailing_note + "\n")
+    os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "regenerated")
     assert f"length={length} plan={winner['prpll_build_kernel']}" in run(exe, case)
+    regenerated = root / "regenerated/prpll-plans" / winner["prpll_build_kernel"]
+    assert (regenerated / "plan.txt").read_text().startswith("ECM_PRPLL_PLAN_V4\n")
+    assert (regenerated / "uses.txt").read_text().strip() == uses
 
     exact, exact_line = setup(root, "weighted-reference", device, p, 256, 1)
     run(exe, exact)
     assert endpoint(case, p, 256, line) == endpoint(exact, p, 256, exact_line)
 
     # Tuning a different exponent rewrites the profile without replacing the old PRPLL result.
-    config.write_text(config.read_text().replace(f"ntt_length={length}", "ntt_length=0"))
+    config.write_text(config.read_text().replace(f"ntt_length={length}", "ntt_length=0")
+                      .replace(f"ntt_type_pm1={backend}", "ntt_type_pm1=1"))
     tune(exe, case, 127, log_name="compatibility.log")
     rewritten = profile.read_text()
+    assert "retired-plan" not in rewritten
     for note in (introductory_note, inside_note, trailing_note):
         assert rewritten.splitlines().count(note) == 1, rewritten
     assert "matrix = [\n" + inside_note in rewritten
@@ -180,7 +189,6 @@ def check_compile_options(exe, root, plans, device, length, p, backend):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
-    parser.add_argument("--plans", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--screen-exp", type=int, default=4000037)
@@ -192,15 +200,14 @@ if __name__ == "__main__":
                       help="test fine-only compile plans for a specified PRPLL length and exponent")
     parser.add_argument("--compile-type", type=int, choices=(71, 74), default=74)
     args = parser.parse_args()
-    plans = args.plans.resolve(strict=True)
-    os.environ["ECM_PRPLL_PLAN_DIR"] = str(plans)
     args.output.mkdir(parents=True, exist_ok=True)
     case = Path(tempfile.mkdtemp(prefix="unified-", dir=args.output)).resolve()
     print(case, flush=True)
+    os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(case / "cache")
     exe = args.exe.resolve(strict=True)
     if args.length_case:
         check_lengths(exe, case, args.device, args.length_case)
     elif args.compile_case:
-        check_compile_options(exe, case, plans, args.device, *args.compile_case, args.compile_type)
+        check_compile_options(exe, case, args.device, *args.compile_case, args.compile_type)
     else:
         check(exe, case, args.device, args.screen_exp, args.prpll_exp)

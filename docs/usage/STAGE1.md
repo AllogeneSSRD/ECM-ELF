@@ -16,7 +16,7 @@ Pminus1=1,2,400381,-1,500,1000
 
 `ntt_type_pm1 = 1` 使用默认的加权 Goldilocks，`0` 使用线性 Goldilocks，支持与本地线性 NTT 相同的长度和系数界。设置 `ntt_type_pm1 = 12` 可启用 Goldilocks + M61 CRT。类型 12 的范围为 128–20,971,520 位，支持 2 的幂和三平面长度，按精确系数界选择最短长度。它使用单任务 worker 和最多 4 位的 Graph，沿用相同的 Gerbicz 检查点、B1 扩展和交接流程。[布局与调优](TUNE.md#pm1-stage1-tune)
 
-可选的 CUDA 后端 `ntt_type_pm1 = 71` 和 `74` 分别使用 PRPLL FFT3161、FFT323161。设置环境变量 `ECM_PRPLL_PLAN_DIR` 指向计划根目录，为每个任务准备 `<CUDA设备序号>/<类型>/<指数>/plan.txt` 及同目录的 CUDA 映像和权值表。计划须匹配设备架构和任务。类型 71 和旧版 V2 计划使用保守 CRT 容量界。类型 74 的 V3 计划使用导出时的 PRPLL 指数上限，并检查 FP32 恢复的商和舍入残差。超限或反复 Gerbicz 失败时，本阶段从最后一个已校验点切换到 Goldilocks。两种后端均使用单任务 worker，保存点和 Prime95 交接格式通用。[计划导出](../development/PM1_CRT_NTT_DRAFT.md#prpll-plan-export)
+可选的 CUDA 后端 `ntt_type_pm1 = 71` 和 `74` 分别使用内建 PRPLL FFT3161、FFT323161。Worker 从当前指数和已测配方生成计划，缓存缺失时在进程内编译 CUDA 内核并生成常量表。类型 71 使用保守 CRT 容量界。类型 74 使用 PRPLL 指数上限并检查 FP32 恢复的商和舍入残差。数值超限或反复 Gerbicz 失败时，从最后一个已校验点切换到 Goldilocks。两种 PRPLL 后端均以单任务运行，沿用共用存档和 Prime95 交接格式。 [调优方式](TUNE.md#pm1-stage1-tune)
 
 两种 PRPLL 后端支持 128K、256K、384K、512K、768K、896K 和 1024K（K=1024）。`ntt_length` 填写点数，例如 896K 填 `917504`。可用指数仍取决于各计划的容量界和 P−1 的指数上限。 [调优与计划变体](TUNE.md#pm1-stage1-tune)
 
@@ -233,7 +233,7 @@ Edwards 的 `ntt_convolution = "auto"` 在指数超过 Goldilocks 的容量，�
 
 每批一条曲线，多曲线任务依次拆批。GPU 生成奇数倍点、构造分母乘积树并归一化，在主机用 GMP 求逆检查根。`edwards_naf_window_bits = 0` 使用同设备、同指数的实测窗口，缺失时用 w6。`ntt_window_bits = 0` 使用直接提交。单曲线 NAF 检查点可在两个后端间恢复，只要指数也符合接收后端的范围。已有 x-only 或多曲线活动批次可由 Goldilocks 继续。
 
-Worker 可复用同设备、同 NAF 窗口且覆盖当前指数的 tune 配方。缓存缺失时由 Stage1 内建规划器按当前指数编译内核、建表并缓存，目录默认为 `cache/kernel/prpll-plans`。Windows 构建和发布目录随 worker 提供 NVRTC 及其 builtins DLL。原有 `ECM_PRPLL_PLAN_DIR` 可用作兼容输入。[调优和缓存配置](TUNE.md#edwards-fft3161-调优)
+Worker 可复用同设备、同 NAF 窗口且覆盖当前指数的 tune 配方。缓存缺失时由 Stage1 内建规划器按当前指数编译内核、建表并缓存，目录默认为 `cache/kernel/prpll-plans`。Windows 构建和发布目录随 worker 提供 NVRTC 及其 builtins DLL。 [调优和缓存配置](TUNE.md#edwards-fft3161-调优)
 
 `stage1_ntt_prpll_reuse` 报告同列频谱复用、设备字典频谱的分配量和零列 Graph 分组上限。字典可按显存预算回退到整数字表示，整数字典也可使用同列频谱复用。[算术与调度](../architecture/NTT.md#edwards-fft3161-的同列频谱)
 

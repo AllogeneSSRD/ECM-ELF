@@ -211,9 +211,9 @@ PFA9 的源读取调整在独立 A/B 测试中将三层打包、四层外部通�
 
 ## P−1 Stage1 的 PRPLL 71 与 74 后端
 
-类型 71 执行 FFT3161，类型 74 执行 FFT323161。计划由固定 PRPLL 源码导出，包含 CUDA 映像、权值、各阶段的启动参数和双操作数乘法。worker 在 CUDA 上运行四位 Graph 和 Gerbicz 通用模乘，校验边界把规范余数交给共用存档逻辑。类型 71 和旧版 V2 计划要求 `2*ceil(p/N)+ceil(log2(N))+5 ≤ 90`。类型 74 的 V3 计划记录 `FFTConfig::maxExp()`，并在融合进位及分离进位中检查 FP32 恢复。V2 的宽位任务可以重导出 V3 计划。[执行入口](../../src/ecm/stage1/cuda/ntt/pm1_prpll.cpp) · [计划导出](../../tools/experiments/cuda/prpll_m31m61_probe.inc)
+本节性能数据来自早期导出计划的实验。当前 worker 由内建规划器生成 V4，使用方法见 [调优文档](../usage/TUNE.md)。实验的类型 71 执行 FFT3161，类型 74 执行 FFT323161。实验计划由固定 PRPLL 源码导出，包含 CUDA 映像、权值、各阶段的启动参数和双操作数乘法。worker 在 CUDA 上运行四位 Graph 和 Gerbicz 通用模乘，校验边界把规范余数交给共用存档逻辑。类型 71 和旧版 V2 计划要求 `2*ceil(p/N)+ceil(log2(N))+5 ≤ 90`。类型 74 的 V3 计划记录 `FFTConfig::maxExp()`，并在融合进位及分离进位中检查 FP32 恢复。V2 的宽位任务可以重导出 V3 计划。[执行入口](../../src/ecm/stage1/cuda/ntt/pm1_prpll.cpp) · [计划导出](../../tools/experiments/cuda/prpll_m31m61_probe.inc)
 
-V3 的每个进位核检查 FP32 近似商和舍入残差，残差上限为 `0.375`。商的上限根据最短 digit 位数和是否乘 3 计算，为 signed 22 位恢复与 64 位进位留余量。超限时设置粘滞标志。worker 在发布 Gerbicz 块之前读取标志。触发检查或反复 Gerbicz 失败时丢弃当前块，从最后一个已验证状态回退到 Goldilocks。`maxExp` 和 FP32 检查构成运行时准入，这一路径仍依赖 PRPLL 的经验位宽表及 Gerbicz，尚无对任意输入的 FP32 前向误差证明。[CUDA 检查](../../tools/experiments/cuda/prpll_hybrid_guard.cl) · [计划加载与检查](../../src/ecm/stage1/cuda/ntt/prpll_plan_runtime.h)
+V3 的每个进位核检查 FP32 近似商和舍入残差，残差上限为 `0.375`。商的上限根据最短 digit 位数和是否乘 3 计算，为 signed 22 位恢复与 64 位进位留余量。超限时设置粘滞标志。worker 在发布 Gerbicz 块之前读取标志。触发检查或反复 Gerbicz 失败时丢弃当前块，从最后一个已验证状态回退到 Goldilocks。`maxExp` 和 FP32 检查构成运行时准入，这一路径仍依赖 PRPLL 的经验位宽表及 Gerbicz，尚无对任意输入的 FP32 前向误差证明。[CUDA 检查](../../third_party/prpll/src/cl/ecm_hybrid_guard.cl) · [计划加载与检查](../../src/ecm/stage1/cuda/ntt/prpll_plan_runtime.h)
 
 ```powershell
 $root = 'data/experiments/prpll_plans'
@@ -222,10 +222,9 @@ $exporter = powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/test
 python tools/bench/run_prpll_m31m61_probe.py --exe $exporter --exp 19561309 --device 0 `
     --fft '4:256:3:256:202' `
     --run-dir "$root/export-0-74" --export-plan "$root/plans/0/74/19561309"
-$env:ECM_PRPLL_PLAN_DIR = (Resolve-Path "$root/plans").Path
 ```
 
-同卡导出 71 时用 768K 的 `1:512:3:256:202`，并使用独立目录 `plans/0/71/19561309`。计划内含设备可执行代码，应使用自己从已知源码生成的计划。设置 `ntt_type_pm1` 后可直接运行普通 Pminus1 任务。[双卡正确性验证入口](../../tools/test/test_pm1_stage1_prpll.py) · [稳态测量入口](../../tools/bench/bench_pm1_steady.py)
+隔离探针导出 71 时用 768K 的 `1:512:3:256:202`，并使用独立目录 `plans/0/71/19561309`。[双卡正确性验证入口](../../tools/test/test_pm1_stage1_prpll.py) · [稳态测量入口](../../tools/bench/bench_pm1_steady.py)
 
 M20000003 的两张卡均以 768K 验证 71 和 74。4070 Ti 使用 `*:512:3:256:202`，4060 Laptop 使用 `*:256:3:512:202`。导出器源自 PRPLL `6dd3d86112bc`，SHA-256 前缀 `73cacec6298e`。隔离探针 `d27d8ee8115c` 用 Graph16 对同一稠密输入执行 8192 步交替的纯平方和平方乘 3，每种卡和类型运行三次。GPU event 覆盖首步至末步，排除建图、初始传输、下载和校验。驱动 610.88、CUDA 13.3.73、sm89。隔离计时未记录独立功耗。
 
