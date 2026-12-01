@@ -2,6 +2,7 @@
 #include "dictionary_roots.h"
 #include "device_edwards_map.h"
 #include "pm1_prpll.h"
+#include "prpll_cache.h"
 #include "prpll_plan_runtime.h"
 #include "ecm/platform/logging.h"
 #include <cuda_runtime.h>
@@ -71,6 +72,41 @@ __global__ void double_sums(Word* e, Word* f, Word* g, Word* h,
     h[at] = balanced_word(x - y, px - py, wide, previous_wide);
 }
 
+template<class U, unsigned bits>
+__device__ U mersenne_reduce(U value) {
+    constexpr U prime = (U{1} << bits) - 1;
+    const U sum = (value & prime) + (value >> bits);
+    return (sum & prime) + (sum >> bits);
+}
+
+template<class U, unsigned bits>
+__device__ void combine_inverse_field(unsigned i, U* cross, const U* xx, U* yy, U* cc, U* h) {
+    constexpr U prime = (U{1} << bits) - 1;
+    const U x = mersenne_reduce<U, bits>(xx[i]);
+    const U y = mersenne_reduce<U, bits>(yy[i]);
+    const U z = mersenne_reduce<U, bits>(cc[i]);
+    const U xy = mersenne_reduce<U, bits>(cross[i]);
+    const U sum = mersenne_reduce<U, bits>(x + y);
+    cross[i] = mersenne_reduce<U, bits>(xy + xy);
+    cc[i] = mersenne_reduce<U, bits>(sum + prime - mersenne_reduce<U, bits>(z + z));
+    yy[i] = sum;
+    h[i] = mersenne_reduce<U, bits>(x + prime - y);
+}
+
+__global__ void double_inverse_sums(uint32_t* cross, const uint32_t* xx, uint32_t* yy, uint32_t* cc,
+                                   uint32_t* h, unsigned words, unsigned field_blocks) {
+    const bool wide = blockIdx.x >= field_blocks;
+    const unsigned i = (blockIdx.x - (wide ? field_blocks : 0)) * blockDim.x + threadIdx.x;
+    if (i >= words) return;
+    if (wide) {
+        combine_inverse_field<uint64_t, 61>(i, reinterpret_cast<uint64_t*>(cross + words),
+            reinterpret_cast<const uint64_t*>(xx + words), reinterpret_cast<uint64_t*>(yy + words),
+            reinterpret_cast<uint64_t*>(cc + words), reinterpret_cast<uint64_t*>(h + words));
+    } else {
+        combine_inverse_field<uint32_t, 31>(i, cross, xx, yy, cc, h);
+    }
+}
+
 __global__ void add_sums(Word* e, Word* f, Word* g, Word* h,
                          const Word* xx, const Word* yy, const Word* cc, const Word* cross,
                          const Word* zz, const uint32_t* layout, unsigned n, int sign) {
@@ -134,6 +170,11 @@ Launch kernel(const void* symbol, unsigned grid, unsigned block, std::initialize
 // separate input and output pointers, so the middle spectra can be shared.
 struct SpectralPhases {
     Phase forward, square, multiply, multiply_to_width;
+    Phase square_inverse, multiply_inverse;
+    Launch carry_to_width;
+    std::array<const Launch*, 2> edwards_tail{};
+    const Launch* edwards_carry{};
+    bool quad_tail{}, late_z{};
     CUdeviceptr right{}, square_work{}, multiply_work{};
     size_t bytes{};
 
@@ -191,9 +232,39 @@ struct SpectralPhases {
         if (!std::equal(multiply.begin(), multiply.end(), standalone.begin(),
                         [](const Launch& launch, std::string_view symbol) { return launch.symbol == symbol; }))
             return;
-        multiply_to_width = {multiply[0], multiply[1], multiply[3], multiply[4], carry};
+        multiply_inverse = {multiply[0], multiply[1], multiply[3], multiply[4]};
+        carry_to_width = carry;
+        multiply_to_width = multiply_inverse;
+        multiply_to_width.push_back(carry);
         auto& fused = multiply_to_width.back();
         fused.args[0] = fused.args[1] = multiply_work;
+
+        // Check the complete suffix before dropping the inverse width and carry.
+        const std::array<std::string_view, 8> standalone_square{
+            "tailSquareGF31", "fftMiddleOutGF31", "fftWGF31", "tailSquareGF61",
+            "fftMiddleOutGF61", "fftWGF61", "carry", "carryB"
+        };
+        if (std::equal(square.begin(), square.end(), standalone_square.begin(), standalone_square.end(),
+                       [](const Launch& launch, std::string_view symbol) { return launch.symbol == symbol; }))
+            square_inverse = {square[0], square[1], square[3], square[4]};
+        if (square_inverse.empty()) return;
+
+        const auto find = [&](const char* phase, const char* symbol, size_t args, uint32_t buffers) -> const Launch* {
+            const auto entry = plan.phases.find(phase);
+            if (entry == plan.phases.end() || entry->second.size() != 1) return nullptr;
+            const auto& node = entry->second.front();
+            return node.symbol == symbol && node.args.size() == args && node.bufferArgs == buffers ? &node : nullptr;
+        };
+        const auto tail = [&](const char* phase) { return find(phase, "edwardsTail", 9, 0x17f); };
+        const auto* late = tail("edwardsQuadLate61");
+        edwards_tail = {tail("edwardsQuad31"), late ? late : tail("edwardsQuad61")};
+        quad_tail = edwards_tail[0] && edwards_tail[1];
+        late_z = quad_tail && late;
+        if (!quad_tail) {
+            edwards_tail = {tail("edwardsTail31"), tail("edwardsTail61")};
+            if (!edwards_tail[0] || !edwards_tail[1]) edwards_tail = {};
+            edwards_carry = find("edwardsCarry", "carryFused", 11, 0x3fb);
+        }
     }
 };
 
@@ -216,6 +287,7 @@ class Replay {
     std::array<std::unique_ptr<Graph>, 3> zero_groups;
     size_t dictionary_stride{};
     const bool graph_mode;
+    unsigned inverse_field_words{};
     const bool projective_dictionary;
     const unsigned columns;
     const unsigned entries;
@@ -327,12 +399,9 @@ class Replay {
         }
     }
 
-    void frequency_product(Phase& phase, Register out, CUdeviceptr left, CUdeviceptr right, bool consume_left,
-                           PointForm form = PointForm::Words) const {
-        const auto& nodes = form == PointForm::Width ? spectral.multiply_to_width :
-                            right ? spectral.multiply : spectral.square;
+    void append_frequency_product(Phase& phase, const Phase& nodes, Register out, CUdeviceptr left,
+                                  CUdeviceptr right, CUdeviceptr output_spectrum) const {
         const auto work = right ? spectral.multiply_work : spectral.square_work;
-        const auto output_spectrum = consume_left ? left : spectral.multiply_work;
         for (auto launch : nodes) {
             const bool tail = launch.symbol.compare(0, 4, "tail") == 0;
             for (size_t i = 0; i < launch.args.size(); ++i) {
@@ -344,6 +413,14 @@ class Replay {
             }
             phase.push_back(std::move(launch));
         }
+    }
+
+    void frequency_product(Phase& phase, Register out, CUdeviceptr left, CUdeviceptr right, bool consume_left,
+                           PointForm form = PointForm::Words, CUdeviceptr destination = 0) const {
+        const auto& nodes = form == PointForm::Width ? spectral.multiply_to_width :
+                            right ? spectral.multiply : spectral.square;
+        append_frequency_product(phase, nodes, out, left, right,
+                                 destination ? destination : consume_left ? left : spectral.multiply_work);
     }
 
     void sum(Phase& phase, Register out, Register a, Register b, int b_sign,
@@ -378,8 +455,82 @@ class Replay {
         if (extended) product(phase, T, E, H);
     }
 
+    void double_with_inverse_sums(Phase& phase, bool extended, PointForm input, PointForm output) {
+        const auto xx = frequencies[0], yy = frequencies[2], cross = spectral.multiply_work;
+        // E and F's integer slots are idle in this path and fit one full spectrum.
+        const auto cc = slot(E), h = frequencies[1];
+        const auto z = input == PointForm::Width ? cross : h;
+        const auto e = spectral.late_z ? xx : cross;
+        transform(phase, z, input == PointForm::Width ? z : slot(Z), input);
+        if (!spectral.quad_tail) append_frequency_product(phase, spectral.square_inverse, CC, z, 0, cc);
+        transform(phase, xx, input == PointForm::Width ? xx : slot(X), input);
+        transform(phase, yy, input == PointForm::Width ? yy : slot(Y), input);
+        if (spectral.edwards_tail.front()) {
+            const auto last = spectral.quad_tail ? h : xx;
+            for (size_t field = 0; field < spectral.edwards_tail.size(); ++field) {
+                auto tail = *spectral.edwards_tail[field];
+                const std::array inputs{e, cc, yy, last, xx, yy, z};
+                std::copy(inputs.begin(), inputs.end(), tail.args.begin());
+                phase.push_back(std::move(tail));
+                for (auto address : {e, cc, yy, last}) {
+                    if (!spectral.quad_tail && address == cc) continue;
+                    auto middle = spectral.square_inverse[2 * field + 1];
+                    middle.args[0] = middle.args[1] = address;
+                    phase.push_back(std::move(middle));
+                }
+            }
+        } else {
+            append_frequency_product(phase, spectral.multiply_inverse, Cross, xx, yy, cross);
+            append_frequency_product(phase, spectral.square_inverse, XX, xx, 0, xx);
+            append_frequency_product(phase, spectral.square_inverse, YY, yy, 0, yy);
+        }
+
+        // Linearity permits E/F/G/H before the final inverse pass and CRT.
+        if (spectral.edwards_carry) {
+            const auto combine = [&](CUdeviceptr out, CUdeviceptr a, CUdeviceptr b, CUdeviceptr c, unsigned mode) {
+                auto carry = *spectral.edwards_carry;
+                carry.args[0] = out;
+                carry.args[1] = a;
+                carry.args[8] = b;
+                carry.args[9] = c;
+                carry.args[10] = mode;
+                phase.push_back(std::move(carry));
+            };
+            combine(cross, cross, cross, cross, 0);
+            combine(h, xx, yy, xx, 2);
+            combine(cc, xx, yy, cc, 3);
+            combine(yy, xx, yy, xx, 1);
+        } else {
+            if (!spectral.quad_tail) {
+                const auto field_blocks = (inverse_field_words + block_size - 1) / block_size;
+                phase.push_back(kernel(reinterpret_cast<const void*>(double_inverse_sums), 2 * field_blocks, block_size,
+                    {cross, xx, yy, cc, h, inverse_field_words, field_blocks}));
+            }
+            for (auto address : {e, cc, yy, h}) {
+                auto carry = spectral.carry_to_width;
+                carry.args[0] = carry.args[1] = address;
+                phase.push_back(std::move(carry));
+            }
+        }
+
+        // With the delayed Z load, E shares the outgoing X buffer. An
+        // extended point still needs E for T, so X uses free scratch there.
+        transform(phase, e, e, PointForm::Width);
+        transform(phase, cc, cc, PointForm::Width);
+        frequency_product(phase, X, e, cc, false, output, extended && spectral.late_z ? cross : xx);
+        transform(phase, yy, yy, PointForm::Width);
+        frequency_product(phase, Z, cc, yy, false, output, extended ? cc : cross);
+        transform(phase, h, h, PointForm::Width);
+        frequency_product(phase, Y, yy, h, true, output);
+        if (extended) frequency_product(phase, T, e, h, true);
+    }
+
     void double_point(Phase& phase, bool extended, PointForm input = PointForm::Words,
                       PointForm output = PointForm::Words) {
+        if (inverse_field_words) {
+            double_with_inverse_sums(phase, extended, input, output);
+            return;
+        }
         if (frequencies.front()) {
             const auto x = frequencies[0];
             const auto y = frequencies[input == PointForm::Width ? 2 : 1];
@@ -744,6 +895,22 @@ public:
         build_dictionary(naf, (plan.geometry.p + 31) / 32, run, active_digits);
         if (run.dictionary_status.front() != 0) return;
         reset(initial, start);
+        const auto in_place = prpll_use_value(candidate.uses, "INPLACE").value_or(1);
+        const auto in_place32 = prpll_use_value(candidate.uses, "INPLACE32").value_or(in_place);
+        const auto in_place64 = prpll_use_value(candidate.uses, "INPLACE64").value_or(in_place);
+        // Layouts 1 and 2 allocate the same number of elements per field.
+        // Layout 3 pads in bytes, so the plane sizes need not have ratio 1:2.
+        // Reserve two extra CRT bits for XX + YY - 2*CC.
+        if (frequencies.front() && !spectral.square_inverse.empty() &&
+            in_place32 >= 1 && in_place32 <= 2 && in_place64 >= 1 && in_place64 <= 2 &&
+            spectral.bytes <= 2 * words_bytes() && spectral.bytes % (6 * sizeof(uint32_t)) == 0 &&
+            plan.geometry.coefficientBoundBits() <= 88) {
+            inverse_field_words = unsigned(spectral.bytes / (3 * sizeof(uint32_t)));
+            // The mixer covers both complete planes, including unused padding
+            // that the FFT kernels do not populate.
+            for (auto address : {frequencies[0], frequencies[2], spectral.multiply_work, slot(E)})
+                cuda(cuMemsetD8Async(address, 0, spectral.bytes, gpu.stream), "initialize inverse sum workspace");
+        }
         const auto prepare = [&](Step& step, int digit) {
             step.phase = make_step(digit);
             if (graph_mode) {
@@ -778,11 +945,13 @@ public:
             }
         }
         if (!tune_sample) ecm_ts_fprintf(stdout,
-            "stage1_ntt_prpll_reuse: middle=%u dictionary_spectra_bytes=%zu signed_graphs=%zu zero_group=%u zero_carry_fused=%u\n",
+            "stage1_ntt_prpll_reuse: middle=%u dictionary_spectra_bytes=%zu signed_graphs=%zu zero_group=%u zero_carry_fused=%u inverse_sums=%u edwards_tail=%s late_z=%u mixed_carry=%u\n",
             unsigned(bool(frequencies.front())), run.dictionary_spectra_bytes,
             graph_mode && !indexed_steps.empty() ? active_digits.size() : size_t{},
             zero_groups.front() ? max_zero_group : 1,
-            unsigned(bool(zero_groups.front()) && !spectral.multiply_to_width.empty()));
+            unsigned(bool(zero_groups.front()) && !spectral.multiply_to_width.empty()), unsigned(inverse_field_words != 0),
+            inverse_field_words && spectral.edwards_tail.front() ? (spectral.quad_tail ? "quad" : "triple") : "separate",
+            unsigned(inverse_field_words && spectral.late_z), unsigned(inverse_field_words && spectral.edwards_carry));
     }
 
     DeviceEdwardsSeeds initialize_curve(uint64_t sigma, mpz_srcptr modulus) {

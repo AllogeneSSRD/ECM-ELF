@@ -139,6 +139,8 @@ ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径
 
 Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=19150000,time=3"`。队列和直接计算超过 Goldilocks 容量时也能自动选择该后端。
 
+已有 Edwards 调优表继续提供 `fft` 和 `prpll_uses`。首次使用该配方会在 Edwards 的计划缓存下编译尾部和进位内核，复测后写入本次的 `prpll_build_kernel`。P−1 继续按其独立缓存标识加载。
+
 Stage1 内建规划器用 NVRTC 编译内核，并按任务指数生成权重和执行序列。V4 计划按设备、指数、FFT 形状和完整编译配方缓存。缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。`[ntt].matrix` 使用 `ntt_type = "stage1_prpll"`，保留设备、测量指数和 NAF 窗口，以及获选的 `fft`、`prpll_uses`、`graph_bits` 和 `l2_persist`。测量指数参与生产选型的邻近排序。后端根据 FFT 长度计算可复用的指数范围，按当前指数重新生成常量表。先前生成的调优记录用于生产选型，重新调优时会进入完整的分组扫描。
 
 共享调优文件的 `[ntt].matrix` 和 `[pm1.stage1].matrix` 用点数表示 `length`。从格式 21 起，点数是 1024 的整数倍时写成 TOML 字符串，例如 `"128K"` 表示 131,072 点。`2560` 等其他长度仍写为整数。读取接受旧表的整数和小写 `k`。排序和选型统一按点数，命令行 `length=` 和配置 `ntt_length` 继续使用整数点数。

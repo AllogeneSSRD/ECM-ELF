@@ -1311,3 +1311,7 @@ KERNEL_CAP(G_H * 2) tailMulGF61(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base
 #endif
 
 #endif
+
+#if ECM_EDWARDS_TAIL && !SINGLE_WIDE && SINGLE_KERNEL
+#include "edwardstail.cl"
+#endif

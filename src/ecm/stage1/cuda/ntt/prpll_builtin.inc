@@ -13,7 +13,7 @@ void finish(unsigned type, unsigned p, unsigned n, uint64_t maxExp, cl_mem input
             cl_mem persistent, cl_mem current, cl_mem right);
 }
 
-void Gpu::buildStage1Plan(GpuCommon shared, unsigned p, const std::filesystem::path& output) {
+void Gpu::buildStage1Plan(GpuCommon shared, unsigned p, const std::filesystem::path& output, bool edwards) {
     const FFTConfig fft(shared.args->fftSpec);
     const bool hybrid = fft.shape.fft_type == FFT323161;
     if ((!hybrid && fft.shape.fft_type != FFT3161) || p > fft.maxExp() || double(p) / fft.size() < fft.minBpw())
@@ -46,6 +46,74 @@ void Gpu::buildStage1Plan(GpuCommon shared, unsigned p, const std::filesystem::p
     }
     phase("decode", [&] { gpu->transpOut(aux, data, sum); });
     phase("multiply", [&] { gpu->modMul(data, gpu->bufCheck); });
+
+    // Keep all loaded modules alive until the plan's image registry is flushed.
+    std::vector<std::unique_ptr<Kernel>> optional_kernels;
+    if (edwards && !hybrid && gpu->tail_single_kernel && gpu->in_place32 <= 2 && gpu->in_place64 <= 2) {
+        const auto load = [&](const char* name, const char* file, const char* symbol, size_t threads,
+                              const std::string& defines) -> Kernel* {
+            auto& kernel = optional_kernels.emplace_back(std::make_unique<Kernel>(
+                name, &gpu->compiler, gpu->profile.make(name), &gpu->queue, file, symbol, threads, defines));
+            try {
+                kernel->startLoad(&gpu->compiler);
+                kernel->finishLoad();
+                return kernel.get();
+            } catch (const std::exception& error) {
+                log("Edwards PRPLL optional kernel %s: %s\n", name, error.what());
+            } catch (const std::string& error) {
+                log("Edwards PRPLL optional kernel %s: %s\n", name, error.c_str());
+            } catch (const char* error) {
+                log("Edwards PRPLL optional kernel %s: %s\n", name, error);
+            }
+            return nullptr;
+        };
+        bool quad = true;
+        // PRPLL encodes the SM version as major * 100 + minor.
+        bool late_z = getNvidiaComputeCapability(shared.context->deviceId()) == 809 &&
+            fft.shape.width == 512 && fft.shape.height == 256 && fft.shape.middle == 3 && fft.variant == 202;
+        std::array<Kernel*, 2> tails{};
+        const auto load_tails = [&](bool combine, bool late) {
+            for (unsigned field = 0; field < tails.size(); ++field) {
+                auto defines = gpu->kernelDefines(field ? K61 : K31) + " -DECM_EDWARDS_TAIL=1";
+                if (combine) defines += " -DECM_EDWARDS_QUAD=1";
+                if (field && late) defines += " -DECM_EDWARDS_LATE_Z=1";
+                defines += ' ' + gpu->numRegisters(field ? TAIL61 : TAIL31);
+                tails[field] = load(field ? "edwardsTailGF61" : "edwardsTailGF31", "tailmul.cl",
+                                    "edwardsTail", gpu->hN / gpu->nH, defines);
+                if (!tails[field]) return false;
+            }
+            return true;
+        };
+        bool use_tails = false;
+        if (!gpu->tail_single_wide) {
+            use_tails = load_tails(true, late_z);
+            if (!use_tails && late_z) {
+                late_z = false;
+                use_tails = load_tails(true, false);
+            }
+            if (!use_tails) {
+                quad = false;
+                use_tails = load_tails(false, false);
+            }
+        }
+        if (use_tails) {
+            phase(quad ? "edwardsQuad31" : "edwardsTail31", [&] {
+                (*tails[0])(data, gpu->buf1, gpu->buf2, aux, gpu->buf1, gpu->buf2, data, 0u, gpu->bufTrigH);
+            });
+            const char* name = quad ? (late_z ? "edwardsQuadLate61" : "edwardsQuad61") : "edwardsTail61";
+            phase(name, [&] {
+                (*tails[1])(data, gpu->buf1, gpu->buf2, aux, gpu->buf1, gpu->buf2, data, 0u, gpu->bufTrigH);
+            });
+        }
+        if (!use_tails || !quad) {
+            auto* mixed = load("edwardsCarry", "carryfused.cl", "carryFused", gpu->WIDTH * (gpu->BIG_H + gpu->wmul) / gpu->nW,
+                               gpu->kernelDefines(KALL) + gpu->numRegisters(CARRYFUSED) + " -DECM_EDWARDS_CARRY=1");
+            if (mixed) phase("edwardsCarry", [&] {
+                (*mixed)(data, data, 0u, gpu->bufCarry, gpu->bufReady, gpu->bufTrigW,
+                         gpu->bufStatsCarry, gpu->bufWeights, gpu->buf1, gpu->buf2, 0u);
+            });
+        }
+    }
     ecmPrpllPlan::finish(hybrid ? 74 : 71, p, gpu->N, fft.maxExp(), aux.get(), sum.get(), gpu->buf1.get(),
                          data.get(), gpu->bufCheck.get());
 }
@@ -59,7 +127,7 @@ unsigned prpll_shape_max_exponent(const std::string& fft) {
 void load_prpll_nvrtc();
 #endif
 void build_prpll_plan(int device, unsigned p, const std::string& fft, const std::string& uses,
-                      const std::filesystem::path& kernel_cache, const std::filesystem::path& output) {
+                      const std::filesystem::path& kernel_cache, const std::filesystem::path& output, bool edwards) {
 #ifdef _WIN32
     load_prpll_nvrtc();
 #endif
@@ -88,7 +156,7 @@ void build_prpll_plan(int device, unsigned p, const std::string& fft, const std:
         Context context(getDevice(device));
         TrigBufCache buffers(&context);
         Background background;
-        Gpu::buildStage1Plan({&context, &args, &buffers, &background}, p, output);
+        Gpu::buildStage1Plan({&context, &args, &buffers, &background}, p, output, edwards);
     } catch (const std::string& error) {
         throw std::runtime_error(error);
     } catch (const char* error) {

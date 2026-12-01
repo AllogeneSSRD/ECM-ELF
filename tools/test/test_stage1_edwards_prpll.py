@@ -173,6 +173,8 @@ def main():
             assert re.search(r"stage1_ntt_prpll_reuse: middle=1 dictionary_spectra_bytes=[1-9]\d*", log)
             assert re.search(rf"stage1_ntt_prpll_reuse: .* zero_group={8 if graph else 1}\b", log)
             assert re.search(rf"stage1_ntt_prpll_reuse: .* zero_carry_fused={int(graph != 0)}\b", log)
+            assert re.search(r"stage1_ntt_prpll_reuse: .* inverse_sums=1\b", log)
+            assert re.search(r"stage1_ntt_prpll_reuse: .* edwards_tail=quad late_z=0 mixed_carry=0\b", log)
     print(f"M{p}: direct and Graph FFT3161 saves match Goldilocks", flush=True)
     if p == 1310723:
         case = root / "prpll-word-dictionary"

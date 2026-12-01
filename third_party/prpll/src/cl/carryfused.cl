@@ -2265,7 +2265,11 @@ KERNEL_CAP(G_W * WMUL) carryFused(PA_CF(T2) out, CPA_CF(T2) in, u32 posROE, P(i6
 // The "carryFused" is equivalent to the sequence: fftW, carryA, carryB, fftPremul.
 // It uses "stairway forwarding" (forwarding carry data from one workgroup to the next)
 KERNEL_CAP(G_W * WMUL) carryFused(PA_CF(T2) out, CPA_CF(T2) in, u32 posROE, P(i64) carryShuttle, P(u32) ready, Trig smallTrig, P(uint) bufROE,
-                                  NttWtTab nttWeights) {
+                                  NttWtTab nttWeights
+#if ECM_EDWARDS_CARRY
+                                  , CPA_CF(T2) second, CPA_CF(T2) third, u32 mode
+#endif
+                                  ) {
   local GF61 lds61[LDS_BYTES(WMUL) / sizeof(GF61)];
   local GF31 *lds31 = (local GF31 *) lds61;
   LDSinit(lds61, WMUL);
@@ -2303,9 +2307,41 @@ KERNEL_CAP(G_W * WMUL) carryFused(PA_CF(T2) out, CPA_CF(T2) in, u32 posROE, P(i6
   dependentLaunchWait();   // Previous kernel was fftMiddleOutGF61
 
   readCarryFusedLines(in31, u31, gr, me, line, lowMe);
+#if ECM_EDWARDS_CARRY
+  if (mode == 0) {
+    #pragma unroll
+    for (u32 i = 0; i < NW; ++i) u31[i] = add(u31[i], u31[i]);
+  } else {
+    GF31 v[NW];
+    readCarryFusedLines((CP(GF31)) (second + DISTGF31), v, gr, me, line, lowMe);
+    #pragma unroll
+    for (u32 i = 0; i < NW; ++i) u31[i] = mode == 2 ? sub(u31[i], v[i]) : add(u31[i], v[i]);
+    if (mode == 3) {
+      readCarryFusedLines((CP(GF31)) (third + DISTGF31), v, gr, me, line, lowMe);
+      #pragma unroll
+      for (u32 i = 0; i < NW; ++i) u31[i] = sub(u31[i], add(v[i], v[i]));
+    }
+  }
+#endif
   fft_WIDTH1(lds31 + zerohack, u31, smallTrig31 + zerohack, WMUL, lowMe);
 
   readCarryFusedLines(in61, u61, gr, me, line, lowMe);
+#if ECM_EDWARDS_CARRY
+  if (mode == 0) {
+    #pragma unroll
+    for (u32 i = 0; i < NW; ++i) u61[i] = add(u61[i], u61[i]);
+  } else {
+    GF61 v[NW];
+    readCarryFusedLines((CP(GF61)) (second + DISTGF61), v, gr, me, line, lowMe);
+    #pragma unroll
+    for (u32 i = 0; i < NW; ++i) u61[i] = mode == 2 ? sub(u61[i], v[i]) : add(u61[i], v[i]);
+    if (mode == 3) {
+      readCarryFusedLines((CP(GF61)) (third + DISTGF61), v, gr, me, line, lowMe);
+      #pragma unroll
+      for (u32 i = 0; i < NW; ++i) u61[i] = sub(u61[i], add(v[i], v[i]));
+    }
+  }
+#endif
   fft_WIDTH1(lds61 + zerohack, u61, smallTrig61 + zerohack, WMUL, lowMe);
 
   Word2 wu[NW];

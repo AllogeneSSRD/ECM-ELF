@@ -134,6 +134,10 @@ type 71 在 M31 和 M61 的中间变换之后保留坐标频谱。倍点用 X、
 
 显存预算允许时，已用 NAF 字典项的四个坐标分量会预先变换。带符号的加点直接绑定表项。连续的 2、4 或 8 个零列共用一个 Graph。兼容的短进位计划在组内用 `carryFused` 把三个输出坐标直接交给下一列的中间变换。下一列先消耗复用乘法工作区中的 Z，再计算 XY。组尾恢复整数表示，所以独立列、加点、回读和检查点都使用整数坐标。`zero_carry_fused` 记录该计划是否启用了融合。投影字典的 Z 以整数形式保留，供分母核验和投影模乘使用。显存不足、计划不支持共享中间频谱或需要过多图实例时，继续用整数词表。恢复时按余下的 NAF 数字准备表项。 [实现](../../src/ecm/stage1/cuda/ntt/edwards_prpll.cu) · [基准](../performance/STAGE1_MERSENNE_NTT.md#edwards-prpll-fft3161)
 
+倍点首轮的四个乘积可以停在逆向中间变换。按两个素数分别计算 E、F、G、H 的线性组合，再用 `carryFused` 完成末级逆变换、CRT 进位和下一次的首趟变换。原有 E、F 的两个整数槽合用作临时频谱，显存预算不变。`inverse_sums=1` 表示启用了该路径。它要求可复用的短进位计划、32 位与 64 位域元素数相等的布局，以及容纳 `XX + YY - 2*CC` 的 CRT 余量。其余计划继续使用整数线性组合。 [实现](../../src/ecm/stage1/cuda/ntt/edwards_prpll.cu)
+
+双宽单尾部计划优先用四路内核共享 X、Y 的高度正变换，并在尾部生成 E、F、G、H。在 SM89 的 `1:512:3:256:202` 形状，GF61 尾部先把 E 写入 X 的旧频谱缓冲，再读取 Z。四路内核不可用时可用三路共享尾部，由专用 `carryFused` 在读取时形成线性组合。日志的 `edwards_tail`、`late_z` 和 `mixed_carry` 记录实际采用的路径。Edwards 使用独立的 PRPLL 计划缓存标识，由现有 FFT 和 USE 配方重建。 [原生计划](../../src/ecm/stage1/cuda/ntt/prpll_builtin.inc) · [缓存](../../src/ecm/stage1/cuda/ntt/prpll_cache.cpp)
+
 ## Stage1 三平面加权卷积
 
 对于 $L=3W$、$W=2^k$ 且 $8\le k\le17$，通用标量加权根 $\rho^L=2^p$ 只在 $p\equiv0\pmod3$ 时存在。取 $r=(-pW)\bmod3$，使 $p+Wr$ 可被 3 整除，再选择满足 $\lambda^W=2^{(-p-Wr)/3}$ 的 $\lambda$。在 $T^W=1$、$Z^3=2^r$ 的代数中，用 $X=\lambda TZ$ 表示 digit 的位置，故 $X^L=2^{-p}$。第 $i$ 个 digit 进入第 $i\bmod3$ 个平面的第 $i\bmod W$ 列，权重为 $2^{\lceil ip/L\rceil}\lambda^i 2^{r\lfloor i/3\rfloor}$。去权系数沿用现有整数上界，归一化因子为 $1/W$。

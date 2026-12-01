@@ -49,6 +49,52 @@ RTX 4070 Ti，驱动 610.88，本地 0.79.12 融合版 SHA-256 前缀 `094c33b48
 
 同一 4070 Ti 配置的 Nsight Systems 时间线中，正式采样每七列有一个非零列。设备内核从 90.86 降至 84.86 个/列，`fftP` 从 8.14 降到 6.64 个/列，并使用 1.50 个 `carryFused`/列。分别在两种 L2 设置各取两个计时组，内核计数一致。 [内核计数](../../data/experiments/prpll_edwards_zero_fusion/trace-1o2dc4ef/kernel-counts.json)
 
+### FFT3161 倍点逆变换线性组合
+
+RTX 4070 Ti、驱动 610.88、M19561309、B1=4096、sigma 26、Edwards w6、单曲线、投影字典。固定 768K `1:512:3:256:202`、相同 USE 配方、Graph 开启、L2 持久化关闭。0.79.12 对照已含零列进位融合，SHA-256 前缀 `48d8d649bf04cfd54`。逆变换合并探针的前缀为 `83f4015723436ba2e`。两种二进制各跑三个独立进程，交替顺序，取 5,929 个 NAF 列的 CUDA event 生产循环吞吐中位数。由 935.9 升至 1042.1 列/秒（+11.4%），六份存档逐字节一致。未采集连续板功耗。 [长标量样本](../../data/experiments/prpll_edwards_zero_fusion/long-q1vbslvv/results.json)
+
+在相同 4070 Ti 上的 B1=128 Nsight 对照中，每七列有一个非零列，按 CUDA event 端点分别提取两组。关闭 L2 持久化时，内核从 84.86 降至 68.86 个/列，`fftP` 从 6.64 降至 2.64 个/列，融合进位从 1.50 增至 5.50 个/列。线性组合内核约 50 µs/列，替换的整数 `double_sums` 约 95 µs/列。新路径的尾部与中间变换合计约 535 µs/列。 [事件区间与内核计数](../../data/experiments/prpll_edwards_zero_fusion/trace-fma693eb/inverse-sums-profile.json)
+
+RTX 4060 Laptop 的 128K M1310723、B1=256、sigma 26、w6、单曲线用上述两种二进制，各运行三个独立进程并按相同 CUDA event 边界计时。生产循环吞吐中位数从 1431.4 升至 1508.3 列/秒（+5.4%），六份存档逐字节一致。 [4060 Laptop 样本](../../data/experiments/prpll_edwards_zero_fusion/small-209qww03/results.json)
+
+将模域加减进一步并入 `carryFused` 读取的探针，以同一 4070 Ti、M19561309、B1=4096 配置和计时区间各跑两个独立进程。正式构建和探针二进制的 SHA-256 前缀分别为 `f73dd6e6d4614b1b`、`8b0db403f071f321`，吞吐中位数为 1042.5 和 1086.9 列/秒（+4.3%），四份存档逐字节一致。B1=128 的 Nsight 对照显示独立加减原占约 53 µs/列，合入后进位内核合计增加约 18 µs/列，计时组的总耗时减少约 40 µs/列。 [读取融合样本](../../data/experiments/prpll_edwards_zero_fusion/long-cdlrruln/results.json) · [读取融合时间线](../../data/experiments/prpll_edwards_zero_fusion/trace-0islttcv/inverse-sums-profile.json)
+
+### FFT3161 倍点尾部共享
+
+双宽单尾部内核让 `X²`、`Y²`、`XY` 共用 X 和 Y 的高度正变换。对两个域分别使用原有配对公式和三次逆变换，保留 PFA 自配对行的原有处理。768K 与 128K 的随机输入上，三个尾部输出的有效系数与分开执行相同。
+
+RTX 4070 Ti、驱动 610.88、M19561309、B1=4096、sigma 26、Edwards w6、单曲线，使用投影字典、768K `1:512:3:256:202`、同一 USE 配方和 Graph，L2 持久化关闭。在已融合进位读取的探针中，用同一二进制（SHA-256 前缀 `af53abdff9881572`）开关两个域的共享，每个设置交替运行三个独立进程。CUDA event 计量 5,929 个 NAF 列的设备主循环，中位数由 1088.6 升至 1123.9 列/秒（+3.2%）。六份存档逐字节一致。未采集连续板功耗。 [长标量样本](../../data/experiments/prpll_edwards_zero_fusion/long-_ng7n082/results.json)
+
+同形状 B1=128 的 Nsight 对照取两组 CUDA event 区间。两个域各以一个共享内核取代一个尾部乘法和两个尾部平方，每列从 67.86 降至 63.86 个内核，尾部合计由约 332 降至 303 µs/列，其中 GF31 约省 11 µs、GF61 约省 18 µs。GF31 和 GF61 共享内核分别使用 56 和 96 个寄存器，时间线记录的每线程局部内存均为零。RTX 4060 Laptop 在 128K M1310723、B1=256、同样各跑三次，主循环中位数从 1525.2 升至 1583.6 列/秒，六份存档一致。 [GPU 时间线](../../data/experiments/prpll_edwards_zero_fusion/trace-n36_krkc/inverse-sums-profile.json) · [4060 Laptop 样本](../../data/experiments/prpll_edwards_zero_fusion/small-46xs8foj/results.json)
+
+将 `Z²` 和 E/F/G/H 的模域加减加入尾部，可在高度逆变换前生成四个线性组合，随后用普通的 `carryFused`。使用含逐系数核对的同一二进制（SHA-256 前缀 `ff686a52991df46e`），4070 Ti 上同一宽位长标量各交替运行三次，主循环中位数从三路共享的 1127.4 升至 1143.8 列/秒（+1.5%）。每次核对四个输出在两域合计 6,291,456 个系数，六份存档一致。4060 Laptop 的 128K 独立核对覆盖 1,048,576 个系数，三轮对照的另一份同源二进制（前缀 `e032f4a4308ac6ad`）由 1577.9 升至 1605.6 列/秒，六份存档一致。 [4070 Ti 样本](../../data/experiments/prpll_edwards_zero_fusion/long-ysb8k_b0/results.json) · [4060 Laptop 样本](../../data/experiments/prpll_edwards_zero_fusion/small-64qzd49y/results.json)
+
+四路探针的 B1=128 Nsight 对照中，进位合计由约 194 降至 171 µs/列，尾部合计仍约 303 µs/列。GF31 和 GF61 的四路内核分别使用 64 和 126 个寄存器，均未使用线程局部内存。 [四路尾部时间线](../../data/experiments/prpll_edwards_zero_fusion/trace-vuy_lkm7/inverse-sums-profile.json)
+
+同一 4070 Ti 四路探针、相同 B1=4096 输入和配方，NAF w6 和 w8 各交替运行两次。w8 将加点从 848 降至 657，NAF 列数从 5,929 变为 5,931。设备循环中位数从 1143.2 升至 1213.6 列/秒（+6.2%），四份存档一致。CUDA 工作区和字典等程序自有显存从 0.93 增至 3.19 GiB。把曲线准备和最终归一化计入，从曲线准备开始至归一化结束的墙钟中位数从 14.07 增至 14.32 秒。 [NAF 对照](../../data/experiments/prpll_edwards_zero_fusion/long-at7k3tat/results.json)
+
+同一配方把 B1 增至 16,384 后各跑一条曲线。w8 将加点从 3,358 降至 2,633，设备主循环由 20.62 缩至 19.53 秒，从曲线准备至归一化结束由 29.62 缩至 29.04 秒，两份存档一致。该单组结果用于确认更长标量下的收益，精确交叉点仍需分档复测。 [B1=16,384 对照](../../data/experiments/prpll_edwards_zero_fusion/long-262e51x0/results.json)
+
+#### 独立 Z² 对照
+
+拆分探针在指定的素数域独立计算 `Z²`，共享尾部产生 E、G、H，进位读取阶段计算 `F = G - 2Z²`。固定 RTX 4070 Ti、驱动 610.88、M19561309、768K `1:512:3:256:202`、Edwards w6、同一 USE 配方和 Graph，L2 持久化关闭。B1=128 同一二进制（SHA-256 前缀 `b57722f8ca88798`）交替复测三轮，各轮取两个约 200 ms 的 CUDA event 区间。四路融合、仅拆 GF31、仅拆 GF61、两域都拆的中位数分别为 1170.5、1166.7、1169.4、1169.7 列/秒。未采集连续板功耗。 [拆分粗筛](../../data/experiments/prpll_edwards_zero_fusion/split-screen-jjck2xpb/results.json)
+
+同一配方的 B1=128 Nsight 对照，分别从四路和两域拆分各取两组 CUDA event 区间。GF31 尾部从 64 降至 56 个寄存器，GF61 从 126 降至 96，两者的线程局部内存均为零。每列多执行两个独立平方尾部，尾部合计由 304.4 降至 303.1 µs/列，进位合计由 172.6 增至 176.3 µs/列。4060 Laptop 的 128K M1310723、B1=256、w6、单曲线用同一二进制各两次，设备主循环中位数由 1607.7 降至 1588.6 列/秒，四份存档逐字节一致。 [拆分时间线](../../data/experiments/prpll_edwards_zero_fusion/trace-k487p_9y/inverse-sums-profile.json) · [4060 Laptop 对照](../../data/experiments/prpll_edwards_zero_fusion/small-oo0q9uvf/results.json)
+
+4070 Ti 的 B1=4096、sigma 26、w8、单曲线长标量，将同一二进制的四路融合和两域拆分各交替运行三次。按 5,931 个 NAF 列的 CUDA event 主循环计时，中位数由 1214.1 降至 1208.4 列/秒（−0.47%）。每次在两个域逐系数核对共 6,291,456 个尾部输出，六份最终存档逐字节一致。 [拆分长标量对照](../../data/experiments/prpll_edwards_zero_fusion/long-1lulsmka/results.json)
+
+延后读取 Z 的独立探针先将 E 写入先前的 X 频谱缓冲，再在同一 GF61 尾部内读取 Z 并完成四路线性组合。在 4070 Ti 同形状 B1=128、w6 的单组生产主循环对照中，从 1145.7 升至 1159.3 列/秒，两份存档一致。CUDA 内核映像的 GF61 寄存器从 126 增到 128，局部内存为零。4060 Laptop 在同一 128K 配置各跑两次，主循环中位数从 1607.9 变为 1606.6 列/秒，四份存档一致。 [4070 Ti 短样本](../../data/experiments/prpll_edwards_zero_fusion/benchmark-8hlt39fy/results.json) · [4060 Laptop 短样本](../../data/experiments/prpll_edwards_zero_fusion/small-5g6ztj4j/results.json)
+
+4070 Ti 的 B1=4096、sigma 26、w8、单曲线使用延后读取探针的同一二进制（SHA-256 前缀 `1e92f362235ecb5c`）交替开关该调度，各跑两个独立进程。5,931 个 NAF 列的设备循环中位数从 1210.4 升至 1225.4 列/秒（+1.24%），逐系数检查通过，四份最终存档逐字节一致。 [延后读取长标量对照](../../data/experiments/prpll_edwards_zero_fusion/long-ztkz9_8r/results.json)
+
+相同 768K 配方的 B1=128、w6 Nsight 对照，各取两个关闭 L2 持久化的 CUDA event 区间。两条路径均执行 61.86 个内核/列，GF61 四路尾部由 73.6 降至 71.7 µs/列，事件区间的平均单列耗时由 864.4 降至 853.0 µs。 [延后读取时间线](../../data/experiments/prpll_edwards_zero_fusion/trace-mq1o2r9k/inverse-sums-profile.json)
+
+#### 正式路径对照
+
+当前 Edwards 计划在双宽单尾部形状启用四路共享及进位融合，SM89 的 `1:512:3:256:202` 形状启用 GF61 延后读取 Z。独立 `Z²` 方案保留为实验。RTX 4070 Ti、驱动 610.88、M19561309、B1=4096、sigma 26、w6、单曲线，固定该 FFT 形状、同一 USE 配方和 Graph，关闭 L2 持久化。以启用尾部融合前的正式构建（SHA-256 前缀 `f73dd6e6d4614b1b`）对照接入后的正式构建（`ba667ada40d89374`），各交替运行三个独立进程。5,929 个 NAF 列的 CUDA event 设备主循环中位数从 1042.7 升至 1154.3 列/秒（+10.7%），六份存档逐字节一致。未采集连续板功耗。 [正式构建对照](../../data/experiments/prpll_edwards_zero_fusion/long-ekjpm5j0/results.json)
+
+同一配置改用 w8 后各执行一条曲线，CUDA event 计量 5,931 列，吞吐由 1100.3 升至 1222.9 列/秒，两份存档相同。另在 4060 Laptop 的 M1310723、128K、B1=256 上强制选择三路回退，最终存档与接入前的正式构建一致。 [w8 正式构建样本](../../data/experiments/prpll_edwards_zero_fusion/long-hsl31fpb/results.json) · [三路回退对照](../../data/experiments/prpll_edwards_zero_fusion/small-_3gs_p5_/results.json)
+
 ### 19M Edwards 初始化
 
 RTX 4070 Ti 与 Ryzen AI 9 HX 370 上，`M19100069` 剥除已知因子 `512243489409844207`，取 sigma `8223236764220426`、B1=50000、w6、单曲线和缓存中的 768K FFT3161 `1:256:3:512:202`。生产日志与独立回放各取一次，均未连续采集功耗。生产 worker SHA-256 前缀为 `119107c8b749`，回放 worker 为 `49cff2cdc155f95b`，GWNUM 插件为 `23a220a8bd87b5d2`。

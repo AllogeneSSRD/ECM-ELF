@@ -38,9 +38,9 @@ PrpllCandidate describe(const std::filesystem::path& directory, unsigned p,
 }
 
 PrpllCandidate native_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
-                           bool fallback) {
+                           bool fallback, PrpllPlanKind kind) {
     const auto build = [&](const PrpllRecipe& recipe) {
-        const auto path = cache_prpll_recipe(device, p, recipe, options);
+        const auto path = cache_prpll_recipe(device, p, recipe, options, kind);
         if (!options.prpll_plan.empty() && path.filename().u8string() != options.prpll_plan)
             throw std::runtime_error("PRPLL plan changed during tuning");
         return describe(path, p, options, recipe);
@@ -179,14 +179,14 @@ public:
 }
 
 PrpllCandidate pm1_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options) {
-    return native_plan(device, p, options, false);
+    return native_plan(device, p, options, false, PrpllPlanKind::Pm1);
 }
 
 std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
                                          PrpllCandidate& candidate) {
     auto selection = options;
     selection.type_pm1 = pm1_prpll_3161;
-    candidate = native_plan(device, p, selection, selection.prpll_plan.empty());
+    candidate = native_plan(device, p, selection, selection.prpll_plan.empty(), PrpllPlanKind::Edwards);
     // Edwards has its own working registers instead of the P-1 checkpoint slots.
     candidate.buffer_bytes -= 5ull * candidate.length * sizeof(int64_t);
     return candidate.directory;

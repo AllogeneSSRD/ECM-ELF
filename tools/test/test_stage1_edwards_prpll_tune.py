@@ -89,6 +89,7 @@ def main():
     assert execute("regenerate", "prpll-3161") == reference
     regenerated = root / "regenerated/prpll-plans" / winner["prpll_build_kernel"]
     assert (regenerated / "plan.txt").read_text().startswith("ECM_PRPLL_PLAN_V4\n")
+    assert (regenerated / "recipe.dat").read_bytes().startswith(b"ECM PRPLL native Edwards replay v1\n")
     assert (regenerated / "uses.txt").read_text().strip() == winner["prpll_uses"]
     neighboring = execute("neighbor-gold", "weighted", p + 8)
     assert neighboring and execute("neighbor-prpll", "prpll-3161", p + 8) == neighboring

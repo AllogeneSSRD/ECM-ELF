@@ -163,7 +163,7 @@ std::string prpll_set_use(std::string_view uses, std::string_view key, int value
 }
 
 fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
-    const ecm_stage1::Stage1NttOptions& options) {
+    const ecm_stage1::Stage1NttOptions& options, PrpllPlanKind kind) {
     const auto length = prpll_recipe_length(recipe.fft);
     if ((options.length && options.length != length) || !prpll_recipe_accepts(options.type_pm1, p, recipe.fft, options.bpw))
         throw std::invalid_argument("PRPLL shape is outside its configured arithmetic bounds");
@@ -172,7 +172,9 @@ fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
         throw std::runtime_error("cannot identify CUDA device for PRPLL recipe");
     const auto uses = ecm_stage1::normalize_prpll_uses(recipe.uses);
     const std::string uuid(gpu.uuid.bytes, sizeof(gpu.uuid.bytes));
-    const auto identity = "ECM PRPLL native replay v4\n" + std::to_string(gpu.major*10+gpu.minor) + "\n" +
+    const bool edwards = kind == PrpllPlanKind::Edwards;
+    const auto identity = std::string(edwards ? "ECM PRPLL native Edwards replay v1\n" : "ECM PRPLL native replay v4\n") +
+        std::to_string(gpu.major*10+gpu.minor) + "\n" +
         uuid + "\n" + std::to_string(p) + "\n" + recipe.fft + "\n" + uses;
     std::ostringstream digest;
     digest << std::hex << std::setfill('0') << std::setw(16) << ecm_io::fingerprint(identity);
@@ -198,7 +200,7 @@ fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
         "INPLACE=1,GRAPHS=0,MULTI_Q=0,L2_STRIPING=0,PDL=0,STATS=0," + uses);
     std::string command_uses;
     std::copy_if(flags.begin(), flags.end(), std::back_inserter(command_uses), [](char c) { return c != ' '; });
-    build_prpll_plan(device, p, recipe.fft, command_uses, kernel, payload);
+    build_prpll_plan(device, p, recipe.fft, command_uses, kernel, payload, edwards);
     std::ifstream manifest(payload / "plan.txt");
     if (!manifest)
         throw std::runtime_error("PRPLL planner did not produce a native plan in " + build.path.u8string());

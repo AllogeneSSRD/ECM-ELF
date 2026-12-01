@@ -9,6 +9,8 @@
 namespace ecm_stage1 { struct Stage1NttOptions; }
 
 namespace ecm_mersenne_ntt {
+enum class PrpllPlanKind { Pm1, Edwards };
+
 struct PrpllRecipe {
     std::string fft, uses;
 };
@@ -26,5 +28,5 @@ std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, bool edwards);
 std::optional<int> prpll_use_value(std::string_view uses, std::string_view key);
 std::string prpll_set_use(std::string_view uses, std::string_view key, int value);
 std::filesystem::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe&,
-    const ecm_stage1::Stage1NttOptions&);
+    const ecm_stage1::Stage1NttOptions&, PrpllPlanKind kind = PrpllPlanKind::Pm1);
 }

@@ -2569,7 +2569,7 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 options.prpll_fft=candidate.fft;
                 options.prpll_uses=candidate.uses;
                 try {
-                    const auto path=cache_prpll_recipe(device.index,p,candidate,options);
+                    const auto path=cache_prpll_recipe(device.index,p,candidate,options,PrpllPlanKind::Edwards);
                     options.prpll_plan=path.filename().u8string();
                 } catch (const std::exception& error) {
                     ecm_ts_fprintf(stderr,"stage1_ntt_prpll_skip: p=%u fft=%s use=\"%s\" %s\n",
