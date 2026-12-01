@@ -92,7 +92,11 @@ def verify_tune(row, memory=MEMORY_MIB):
 
 class Fixture:
     def __init__(self, executable, output):
-        self.executable = executable
+        self.command = [executable]
+        self.version = subprocess.check_output([*self.command, "--version"], text=True, timeout=30)
+        if "CPU Stage2" not in self.version:
+            self.command += ["--target", "cpu"]
+            self.version = subprocess.check_output([*self.command, "--version"], text=True, timeout=30)
         self.output = output
         self.workflow = output / "workflow"
         self.workflow.mkdir()
@@ -115,7 +119,7 @@ class Fixture:
         if folder is None:
             folder = self.output / name
             folder.mkdir()
-        args = [self.executable, "--config", config or self.config,
+        args = [*self.command, "--config", config or self.config,
                 "--results", folder / "local.jsonl", "--submission", folder / "public.json.txt",
                 *flags]
         args = list(map(str, args))
@@ -201,10 +205,46 @@ def main():
     assert "gwpoly-tune: D=" in (out / "other_budget" / "run.log").read_text(encoding="utf-8")
     print("PASS read-only fastest reuse, explicit D and identical layouts across memory budgets", flush=True)
 
-    version = subprocess.check_output([f.executable, "--version"], text=True, timeout=30)
-    if "CPU Stage2" not in version:
-        version = subprocess.check_output([f.executable, "--target", "cpu", "--version"], text=True, timeout=30)
-    if "ABI=1/2/3/4/5" in version or "static gwpoly" in version:
+    old_budget = out / "old-budget.toml"
+    table = read_tune(f.tune)["cpu_stage2"]
+    columns, *rows = table["matrix"]
+    budget_index = columns.index("planned_mib")
+    version_index = columns.index("version")
+    old_rows = []
+    for row in rows:
+        old = row.copy()
+        old[budget_index] *= 1.5
+        old[version_index] = "0.80.2"
+        old_rows.append(old)
+    other_width = old_rows[0].copy()
+    for column in ("tested_min", "tested_max"):
+        other_width[columns.index(column)] = 126
+    old_budget.write_text(GPU_TOML + '\n[cpu_stage2]\nformat = 3\n' +
+                          f'cpu = {json.dumps(table["cpu"])}\nsupported = {json.dumps(table["supported"])}\n' +
+                          'matrix = [\n' + ''.join(f'    {json.dumps(row)},\n'
+                                                  for row in [columns, *old_rows, other_width]) + ']\n',
+                          encoding="utf-8")
+    before = old_budget.read_bytes()
+    stale = f.start("old_budget_read_only", *f.save_flags(1), "--tune-profile", old_budget, "--tune-runtime", 0)
+    assert len(f.finish(stale)) == 1
+    assert "gwpoly-tune: D=" not in stale[1].read_text(encoding="utf-8")
+    assert old_budget.read_bytes() == before
+    assert len(f.save_run("refresh_old_budgets", "--tune-profile", old_budget, curves=len(rows))) == len(rows)
+    refreshed = read_tune(old_budget)
+    refreshed_rows = matrix_rows(refreshed.pop("cpu_stage2"))
+    kept, = [row for row in refreshed_rows if row["tested_min"] == 126]
+    assert math.isclose(kept["planned_mib"], other_width[budget_index], rel_tol=1e-11)
+    assert kept["version"] == "0.80.2"
+    current = {(row["d"], row["f_tree_splits"]): row["planned_mib"] for row in tuned}
+    assert sum(row["tested_min"] == 127 for row in refreshed_rows) == len(current)
+    for row in refreshed_rows:
+        if row["tested_min"] == 127:
+            assert row["planned_mib"] == current[(row["d"], row["f_tree_splits"])]
+            assert row["repeats"] == 1 and row["version"] != "0.80.2"
+    assert refreshed == tomllib.loads(GPU_TOML)
+    print("PASS stale budgets are ignored and replaced after a fresh observation", flush=True)
+
+    if "ABI=1/2/3/4/5" in f.version or "static gwpoly" in f.version:
         for mode, splits in [(0, 0), (2, 2)]:
             explicit = f.start(f"fixed_tree_{mode}", *f.save_flags(1), "--d", 210,
                                "--f-tree-splits", mode, "--gw-check")

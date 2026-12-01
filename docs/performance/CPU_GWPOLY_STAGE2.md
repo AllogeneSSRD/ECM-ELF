@@ -12,13 +12,20 @@ Prime95 31.7 在 HX 370 上对 1152K 循环 FFT 记录了 12 个布局，每个�
 
 ECM-ELF 0.80.0 使用 GWNUM 31.6 库 `4287d02fe0a30dbc` 测同一 1152K 长度和 12 个布局，梅森承载指数 20,054,017。绑定逻辑 CPU 9、11、13、15、17、19、21、23 的前 1、2、4、8 个 E 核，无 SMT。每个布局、线程数和模式各测两次，每次 0.25 秒，避开编译，未采频率和功耗。吞吐计每秒前向与逆向变换数。4E 到 8E 的最佳单路协作吞吐为 **1034.8 → 1419.5**，多路系数合计为 **1024.1 → 1121.2**。两种模式的首选布局也不同。4E、8E 的最快多路布局分别是 `128×9216 clm=4` 和 `3072×384 clm=1`，各比默认 `192×6144 clm=4` 快约 0.4% 和 0.5%。差距较小，整曲线选择保留默认布局作对照。[本地矩阵与日志](../../data/experiments/gwnum_fft_tune/hx370-1152k/)
 
+## HX 370 的 2P 内存预算
+
+ECM-ELF 0.80.3、GWNUM 31.6 DLL `29d2cce93b2fcf0c` 在 Windows 上运行 M19100069 的同一条 Edwards 曲线，σ=7258478289376812，B1=50,000，1152K 系数 FFT 使用 `3072×384 clm=1`。两个配置分别绑定逻辑 CPU 5、7 和 1、3，均无 SMT。每档一次完整 NF，峰值取 Windows Job 的单进程提交高水位。两次运行部分重叠，未采集功耗和频率。
+
+- 实际 B2=500,000，规划预算和进程提交硬限均为 6144 MiB。自动选 D/P=840/96，规划量为 6083.54 MiB，峰值为 5781.84 MiB。实验调优表中同一方案的 7626.01 MiB 旧估值被新记录替换。[峰值](../../data/experiments/gwpoly_commit_20261201/new-2p-migrate-6144/summary.json) · [写回调优表](../../data/experiments/gwpoly_commit_20261201/new-2p-migrate-6144/fft.toml)
+- 请求 B2=5,000,000，规划预算和进程提交硬限均为 8192 MiB。自动选 D/P=1050/120，实际 B2=5,127,674，完成 37 个整批，规划量为 7404.39 MiB，峰值为 7037.88 MiB。[整批日志](../../data/experiments/gwpoly_commit_20261201/new-2p-auto-5m/worker.log) · [峰值](../../data/experiments/gwpoly_commit_20261201/new-2p-auto-5m/summary.json)
+
 ## HX 370 的 4E 与 8E
 
 用生产 M19100069 余因子存档的首条 Edwards 曲线，σ=8223236764220426，B1=50,000，实际 B2=500,000。4E 绑定逻辑 CPU 9、11、13、15，8E 加上 17、19、21、23，均无 SMT。Windows 为平衡电源方案，未采有效频率及功耗。关闭 B2 凑整、运行时调优，串行测量。每个配置一条完整 NF。所有进程均受 8192 MiB Windows Job 提交硬限。对照版本 0.79.18 的 worker SHA-256 前缀为 `59a8d3a4c6e3139a`，GWNUM 31.6 DLL 标识为 `878233d1eb0a2741`。整曲线以内部结果记录的时间为准，包含曲线重建和引擎清理，排除读档和发布。[命令、日志和结果](../../data/experiments/gwpoly_hx370_scaling/)
 
 0.79.18 在 8192 MiB 规划预算下，4E 自动选 D/P=630/72、10 个 G 块、64.98 秒，8E 自动选 D/P=420/48、23 个 G 块、82.50 秒。8E 固定 D/P=660/80 的紧凑整块用 12,288 MiB 规划预算通过准入，实际提交峰值为 7005.7 MiB。两种 8E 布局使用相同的 1152K AVX-512 系数 FFT。固定几何减少 G 块，将 G 树墙钟从 28.95 秒降到 12.08 秒，giant 从 12.35 降到 8.17 秒。固定 D/P=660/80 时，4E 和 8E 分别用时 73.94 和 66.15 秒，进程 CPU 时间则从 166.25 增至 203.94 秒。短区间的曲线重建、baby 共用求逆和叶积合并仍有串行部分。[自动选型](../../data/experiments/gwpoly_hx370_scaling/e-auto-baseline/) · [固定 D/P 对照](../../data/experiments/gwpoly_hx370_scaling/e-fixed-baseline/)
 
-0.79.19 的 worker SHA-256 前缀 `89bfb8493ef779c9`、GWNUM DLL 标识 `fc604fbf50339832`。8 GiB 规划预算下，4E 自动用 D/P=630/72，整曲线 64.36 秒。8E 自动用 D/P=840/96、6 个 G 块和 6 条续算点链，整曲线 57.43 秒，峰值为 6635.1 MiB。相对旧版 8E 用时缩短 30.4%，相对新版 4E 缩短 10.8%。旧版到新版 8E 的 giant、G 树、折叠分别由 12.35、28.95、8.68 秒变为 6.75、8.85、4.84 秒，曲线重建仍约 11–12 秒。当前宽系数规划按分阶段工作区为 4–8T 预算，树层按任务量安排并行度。Baby 点链以一次梯形和一次差分加法生成相邻种子。评分对能容纳更多续算点链的整块布局计入一部分点步进收益。[最终自动对照](../../data/experiments/gwpoly_hx370_scaling/e-auto-delivery/) · [60 项正确性回归](../../data/experiments/gwpoly_hx370_scaling/regression-delivery/summary.json)
+0.79.19 的 worker SHA-256 前缀 `89bfb8493ef779c9`、GWNUM DLL 标识 `fc604fbf50339832`。8 GiB 规划预算下，4E 自动用 D/P=630/72，整曲线 64.36 秒。8E 自动用 D/P=840/96、6 个 G 块和 6 条续算点链，整曲线 57.43 秒，峰值为 6635.1 MiB。相对旧版 8E 用时缩短 30.4%，相对新版 4E 缩短 10.8%。旧版到新版 8E 的 giant、G 树、折叠分别由 12.35、28.95、8.68 秒变为 6.75、8.85、4.84 秒，曲线重建仍约 11–12 秒。树层按任务量安排并行度。Baby 点链以一次梯形和一次差分加法生成相邻种子。评分对能容纳更多续算点链的整块布局计入一部分点步进收益。[最终自动对照](../../data/experiments/gwpoly_hx370_scaling/e-auto-delivery/) · [60 项正确性回归](../../data/experiments/gwpoly_hx370_scaling/regression-delivery/summary.json)
 
 Windows 缓存拓扑显示这八个 E 核共享 8 MiB L3，单个 1152K GWNUM 系数槽约 9.14 MiB。uProf 驱动在本次会话返回拒绝访问，未采到当前样本的 L3 事件或 DRAM 带宽。[本机缓存拓扑](../../data/experiments/gwpoly_hx370_scaling/cache-topology.json) · [既有 3M 样本的 L3 实测](#uprof-60-的-l3-实测与线程分工)
 

@@ -377,6 +377,16 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
     ecm_io::FileLock lock(path.u8string());
     auto bytes = read_profile(path);
     auto profile = parse_profile(bytes);
+    const auto geometry = scope(key, plan);
+    const auto previous_size = profile.rows.size();
+    profile.rows.erase(std::remove_if(profile.rows.begin(), profile.rows.end(), [&](const Row& row) {
+        // A fresh measurement supersedes the old estimate for this width.
+        // A different width or a second budget in this version may still
+        // describe another live allocation plan at the same FFT length.
+        return row.version != update.version && row.tested_min == key.width &&
+               row.tested_max == key.width && scope(row.key, row.plan) == geometry &&
+               !matches(row, key, plan);
+    }), profile.rows.end());
     auto found = std::find_if(profile.rows.begin(), profile.rows.end(), [&](const auto& row) {
         return matches(row, key, plan);
     });
@@ -393,9 +403,12 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
         update.tested_min = std::min(old.tested_min, key.width);
         update.tested_max = std::max(old.tested_max, key.width);
         update.plan.max_exponent = std::max(old.plan.max_exponent, plan.max_exponent);
-        update.plan.planned_mib = std::max(old.plan.planned_mib, plan.planned_mib);
         old = std::move(update);
-    } else if (profile.source_format != row_cpu_format) return;
+    } else {
+        const bool changed = real_literal(found->plan.planned_mib) != real_literal(plan.planned_mib);
+        found->plan.planned_mib = plan.planned_mib;
+        if (!changed && profile.rows.size() == previous_size && profile.source_format != row_cpu_format) return;
+    }
     std::sort(profile.rows.begin(), profile.rows.end(), [](const auto& a, const auto& b) {
         return scope(a.key, a.plan) < scope(b.key, b.plan);
     });

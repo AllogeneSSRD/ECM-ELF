@@ -979,14 +979,13 @@ FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int re
         // Descent: in-place values and one rebuilt segment with its roots.
         const double peak=std::max({3.0*p+8,4.0*p+compact.giant_batch(p)+8,
             p+chunk*(std::ceil(std::log2(double(chunk)))+1)+8});
-        // Compact whole batches reuse the same main rows. In the native
-        // wide path each active point lane owns at most 29 explicit slots
-        // (point scratch, local constants and a ladder). Keep 32 slots per
-        // additional worker above four. Reserve the projective chain and
-        // fixed fold copies separately.
-        const bool native_wide=layout==compact_full_tree && threads>=4 && threads<=8 &&
-                                 p<=120 && bytes>=8*1048576 && bytes<=10*1048576;
-        const double work_slots=native_wide?32.0*threads:128+48.0*threads;
+        // Wide whole batches reuse the main rows and need up to 29 explicit
+        // slots per point lane. Keep two lanes' worth of space at minimum
+        // for shared point storage and GWNUM scratch in the serial path.
+        // The projective chain and fixed fold copies are budgeted separately.
+        const bool native_wide=layout==compact_full_tree && p<=120 &&
+                               bytes>=8*1048576 && bytes<=10*1048576;
+        const double work_slots=native_wide?32.0*std::max(2u,threads):128+48.0*threads;
         compact.bytes=(peak+work_slots)*bytes*1.06 +
                       (compact_depth+1.0)*p*packed_bytes + scratch;
         return compact;
