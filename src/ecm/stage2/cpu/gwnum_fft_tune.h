@@ -123,9 +123,16 @@ inline Config parse(std::string_view spec) {
     return config;
 }
 
-inline auto key(const Row& row) {
-    return std::tie(row.build, row.cpu, row.layout.logical_cpus, row.layout.threads, row.layout.smt_extra,
+inline auto decision_key(const Row& row) {
+    return std::tie(row.build, row.cpu, row.layout.threads, row.layout.smt_extra,
                     row.result.layout.length, row.exponent, row.result.layout.ordinal, row.concurrent, row.threads);
+}
+
+inline bool usable(const Row& row) {
+    const auto& layout = row.result.layout;
+    return layout.length && layout.ordinal && layout.ordinal <= 256 && row.repeats &&
+           row.result.max_roundoff >= 0 && row.result.max_roundoff <= 0.40 &&
+           std::isfinite(row.result.transforms_per_second) && row.result.transforms_per_second > 0;
 }
 
 struct Profile {
@@ -208,12 +215,19 @@ inline void persist(const fs::path& path, const std::vector<Row>& measured) {
     if (path.has_parent_path()) fs::create_directories(path.parent_path());
     ecm_io::FileLock lock(path.u8string());
     auto profile = read(path);
-    for (const auto& row : measured) {
-        const auto previous = std::find_if(profile.rows.begin(), profile.rows.end(), [&](const Row& stored) { return key(stored) == key(row); });
-        if (previous == profile.rows.end()) profile.rows.push_back(row);
-        else *previous = row;
-    }
-    std::sort(profile.rows.begin(), profile.rows.end(), [](const Row& a, const Row& b) { return key(a) < key(b); });
+    auto& rows = profile.rows;
+    rows.insert(rows.end(), measured.begin(), measured.end());
+    // Stable ordering keeps the stored observation on a throughput tie.
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        const auto a_key = decision_key(a), b_key = decision_key(b);
+        if (a_key != b_key) return a_key < b_key;
+        const bool a_usable = usable(a), b_usable = usable(b);
+        if (a_usable != b_usable) return a_usable;
+        return a_usable && a.result.transforms_per_second > b.result.transforms_per_second;
+    });
+    rows.erase(std::unique(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return decision_key(a) == decision_key(b);
+    }), rows.end());
     std::vector<std::vector<std::string>> matrix(1);
     for (auto column : columns) matrix.front().push_back(json::quote(column));
     for (const auto& row : profile.rows) {
@@ -244,10 +258,8 @@ inline std::vector<ecm_gw_fft_layout> select(const fs::path& path, const ecm_gw_
     for (const auto& row : read(path).rows) {
         const auto& layout = row.result.layout;
         if (!row.concurrent || row.build != api.build || row.cpu != api.cpu || row.threads != threads ||
-            row.layout.logical_cpus != affinity.logical_cpus || row.layout.threads != affinity.threads ||
-            row.layout.smt_extra != affinity.smt_extra || !layout.length || !layout.ordinal || layout.ordinal > 256 ||
-            !row.repeats || row.result.max_roundoff < 0 || row.result.max_roundoff > 0.40 ||
-            row.result.transforms_per_second <= 0) continue;
+            row.layout.threads != affinity.threads || row.layout.smt_extra != affinity.smt_extra ||
+            !usable(row)) continue;
         const auto current = winners.find(layout.length);
         if (current == winners.end() || current->second.result.transforms_per_second < row.result.transforms_per_second)
             winners.insert_or_assign(layout.length, row);

@@ -298,4 +298,6 @@ Windows x64 worker 可以用 `-tune "gwnum,length=1152K,threads=1:2:4:8,time=0.2
 
 `single` 用指定线程协作处理一个 GWNUM 值。`coefficients` 用同样数量的单线程 GWNUM 上下文并发处理独立系数，并报告合计吞吐。二者都反复执行前向和逆向 FFT，按每秒变换数计，测量结束检查舍入和余数往返。扫描按同一长度枚举库提供的 Pass1、Pass2、缓存行倍数和实现。结果使用 `[cpu_gwnum_fft]` 的独立 `matrix`，记录库指纹、实际绑核、承载指数、布局、模式、采样数、变换吞吐和舍入误差。Stage1 写入 `shared.tune_file`。Stage2 沿用其调优文件路径及 `--tune-profile` 覆盖。
 
-CPU Stage2 ABI 6 为原生梅森系数 FFT 查找同库、同长度、同 CPU 池和线程数的 `coefficients` 样本，优先试吞吐最高的布局。执行前由 GWNUM 重新检查精确长度、Pass 布局及多项式安全余量。候选数允许时保留一项默认 FFT 计划，让 `[cpu_stage2]` 用整曲线时间比较 FFT 实现、D/P 和 F 树布局。显式 FFT 实现的整曲线样本附带可选 `fft_impl`，历史默认布局样本仍参与默认 FFT 计划的比较。缺少匹配项、旧 DLL 或布局未通过安全检查时使用默认 FFT。
+CPU Stage2 ABI 6 为原生梅森系数 FFT 查找同 CPU 型号、库指纹、FFT 长度及线程拓扑的 `coefficients` 样本。线程拓扑由 `p_threads`、`e_threads`、`p_smt`、`e_smt` 匹配，`logical_cpus` 记录样本的实际绑核。调优写入时，同一 CPU、库、拓扑、长度、承载指数、实现、模式和线程数只保留吞吐最高的合格样本。写回也会合并旧表中同键的记录。
+
+Stage2 优先试吞吐最高的布局，由 GWNUM 重新检查精确长度、Pass 布局及多项式安全余量。候选数允许时保留一项默认 FFT 计划，让 `[cpu_stage2]` 用整曲线时间比较 FFT 实现、D/P 和 F 树布局。显式 FFT 实现的整曲线样本附带可选 `fft_impl`，历史默认布局样本仍参与默认 FFT 计划的比较。缺少匹配项、旧 DLL 或布局未通过安全检查时使用默认 FFT。
