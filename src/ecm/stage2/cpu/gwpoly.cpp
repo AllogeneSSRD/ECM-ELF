@@ -575,9 +575,13 @@ template<class Function> void parallel_points(Context &parent,size_t count,Funct
 }
 constexpr size_t batched_tree_jobs=128;
 template<class Function> void tree_jobs(Context &c,size_t count,Function function){
-    const auto min_jobs=c.stats.fft_length>=65536?std::min<size_t>(batched_tree_jobs,4ull*c.o.threads):batched_tree_jobs;
-    if(count<min_jobs || c.o.threads==1)function(c,0,count);
-    else parallel_points(c,count,function,1);
+    // Select the number of workers from the row's work. A thread limit above
+    // count/4 must not turn an otherwise parallel level into a serial level.
+    if(c.stats.fft_length>=65536){
+        const size_t jobs_per_worker=c.stats.fft_length>=1048576?1:4;
+        parallel_points(c,count,function,count>=batched_tree_jobs?1:jobs_per_worker);
+    }else if(count>=batched_tree_jobs && c.o.threads>1)parallel_points(c,count,function,1);
+    else function(c,0,count);
 }
 View projective_gtree(Context &c,const Array &x,const Array &z){
     const auto count=x.size;
@@ -612,26 +616,20 @@ View projective_gtree(Context &c,const Array &x,const Array &z){
                                row.data()+2*start,0,width+right+1,0);
             }
         };
-        // With wide GW values, even a handful of disjoint products are
-        // expensive. Use point workers while Context::product is single-threaded.
-        if(c.stats.fft_length>=1048576 && 2*(width+1)<64)
-            parallel_points(c,jobs,combine,1);
-        else tree_jobs(c,jobs,combine);
+        tree_jobs(c,jobs,combine);
     }
     row.resize(count+1);
     return row;
 }
 void descend_retained(Context &c,const Tree &t,Array &values){
     if(!t.left)return;
-    const bool wide_small_tree=c.stats.fft_length>=1048576 && t.hi-t.lo<=32;
     std::vector<const Tree*> level{&t},next;
     while(!level.empty()){
         const auto descend_level=[&](Context &worker,size_t begin,size_t end){
             Array scratch(worker.gw,1);
             for(size_t i=begin;i<end;++i)descend_split(worker,*level[i],values,scratch[0]);
         };
-        if(wide_small_tree)parallel_points(c,level.size(),descend_level,1);
-        else tree_jobs(c,level.size(),descend_level);
+        tree_jobs(c,level.size(),descend_level);
         next.clear();
         for(const auto *node:level){
             if(node->left->left)next.push_back(node->left.get());
@@ -903,18 +901,21 @@ struct ProjectiveGiantPlan {
     double reserved_mib=0;
     bool preprocess_fold=false;
 };
+size_t projective_seed_lanes(size_t p,unsigned threads,double available_slots){
+    auto lanes=std::min<size_t>(threads,p/16);
+    while(lanes && (p%lanes || available_slots<3+4*lanes))--lanes;
+    return lanes;
+}
 ProjectiveGiantPlan projective_giant_plan(Context &c,const FTreePlan &plan,uint64_t b1,uint64_t b2){
     const auto p=c.stats.poly_size;
     if(c.stats.fft_length<1048576 || !c.supports_deferred_h_fold() || plan.giant_batch(p)!=p)return {};
     const double slot=(gwnum_size(&c.gw)+64)*1.06/1048576.0;
     const double available=c.o.memory_mib-plan.bytes/1048576.0;
     if(available<slot)return {};
-    auto lanes=point_workers(c,p,16);
-    while(lanes>1 && (p%lanes || available<(3+4*lanes)*slot))--lanes;
-    if(p<16 || available<(3+4*lanes)*slot)lanes=0;
-    const double chain_mib=(lanes?3+4*lanes:1)*slot;
     const auto d=c.stats.d;
     const auto count=giant_range(b1,(b2+d/2)/d,d,p).size();
+    const auto lanes=projective_seed_lanes(p,c.o.threads,available/slot);
+    const double chain_mib=(lanes?3+4*lanes:1)*slot;
     const auto prepared_mib=(2*p-1)*slot;
     const bool prepare=plan.compact() && count>=4*p && available>=chain_mib+prepared_mib;
     return {true,lanes,chain_mib+(prepare?prepared_mib:0),prepare};
@@ -944,14 +945,14 @@ FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int re
         // Descent: in-place values and one rebuilt segment with its roots.
         const double peak=std::max({3.0*p+8,4.0*p+compact.giant_batch(p)+8,
             p+chunk*(std::ceil(std::log2(double(chunk)))+1)+8});
-        // Compact whole batches reuse the same main rows at each stage. The
-        // four-thread native wide workspace has one shared allocator and
-        // short-lived point/tree clones. Keep 128 extra slots for those
-        // contexts, the baby ladder and conversion buffers; chain and fixed
-        // fold copies are reserved separately. Other layouts use the general bound.
-        const bool verified_wide=layout==compact_full_tree && threads==4 &&
+        // Compact whole batches reuse the same main rows. In the native
+        // wide path each active point lane owns at most 29 explicit slots
+        // (point scratch, local constants and a ladder). Keep 32 slots per
+        // additional worker above four. Reserve the projective chain and
+        // fixed fold copies separately.
+        const bool native_wide=layout==compact_full_tree && threads>=4 && threads<=8 &&
                                  p<=120 && bytes>=8*1048576 && bytes<=10*1048576;
-        const double work_slots=verified_wide?128.0:128+48.0*threads;
+        const double work_slots=native_wide?32.0*threads:128+48.0*threads;
         compact.bytes=(peak+work_slots)*bytes*1.06 +
                       (compact_depth+1.0)*p*packed_bytes + scratch;
         return compact;
@@ -1028,21 +1029,35 @@ const std::vector<uint64_t>& dense_wheel_choices(){
     }();
     return choices;
 }
-double wide_wheel_cost(uint64_t p,uint64_t giants,const FTreePlan &plan){
+double wide_wheel_cost(uint64_t p,const GiantRange &range,const FTreePlan &plan,
+                       double bytes,double budget_mib,unsigned threads){
     const auto levels=std::ceil(std::log2(double(p)));
+    const auto giants=range.size();
     const auto blocks=(giants+p-1)/p;
     // Baby F, its reciprocal and descent are paid once. Projective whole
     // blocks pay much less per block than half blocks that invert twice.
-    const auto block_work=plan.giant_batch(p)==p?16.0:640.0;
-    return (plan.rebuild?22.0:19.0)*p*levels+(giants+p+block_work*blocks)*(levels+8);
+    const bool whole=plan.giant_batch(p)==p;
+    const auto block_work=whole?16.0:640.0;
+    double giant_work=double(giants);
+    if(whole && threads>4){
+        const auto available_slots=(budget_mib*1048576-plan.bytes)/(bytes*1.06);
+        const auto lanes=projective_seed_lanes(p,threads,available_slots);
+        // The giant-count term also covers G-tree and fold work. Apply
+        // lane scaling only to the estimated point-recurrence share.
+        if(lanes>4 && range.first>=2*lanes)giant_work*=0.60+0.40*4.0/lanes;
+    }
+    return (plan.rebuild?22.0:19.0)*p*levels+(giant_work+p+block_work*blocks)*(levels+8);
+}
+bool use_wide_wheel_cost(double bytes,unsigned threads,size_t packed_bytes){
+    return packed_bytes && bytes>=8*1048576 && threads>=3 && threads<=8;
 }
 double wheel_cost(uint64_t d,uint64_t b1,uint64_t b2,double bytes,uint64_t budget,unsigned threads,int splits,
                   size_t packed_bytes){
     const auto p=phi(d)/2;
     const auto plan=ftree_plan(static_cast<size_t>(p),bytes,budget,threads,splits,packed_bytes);
     if(plan.bytes>double(budget)*1048576)return std::numeric_limits<double>::infinity();
-    if(packed_bytes && bytes>=8*1048576 && threads==4)
-        return wide_wheel_cost(p,giant_range(b1,(b2+d/2)/d,d,p).size(),plan);
+    if(use_wide_wheel_cost(bytes,threads,packed_bytes))
+        return wide_wheel_cost(p,giant_range(b1,(b2+d/2)/d,d,p),plan,bytes,budget,threads);
     const double levels=std::ceil(std::log2(double(p)));
     double giants=double(b2)/d;
     if(bytes>=512*1024 && threads>=3){
@@ -1170,10 +1185,10 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
     };
     std::vector<TuneCandidate> candidates{describe(automatic,owner->gw)};
     if(o.d || o.tune_candidate_limit==1)return candidates;
-    const bool wide_rank=packed_bytes && bytes>=8*1048576 && o.threads==4;
+    const bool wide_rank=use_wide_wheel_cost(bytes,o.threads,packed_bytes);
     constexpr double max_score_ratio=1.5;
     const auto score_plan=[&](uint64_t d,uint64_t p,const FTreePlan &plan){
-        return wide_wheel_cost(p,giant_range(b1,(b2+d/2)/d,d,p).size(),plan);
+        return wide_wheel_cost(p,giant_range(b1,(b2+d/2)/d,d,p),plan,bytes,o.memory_mib,o.threads);
     };
     const double baseline_score=wide_rank?score_plan(automatic.d,automatic.poly_size,tree_plan):0;
     owner.reset();
@@ -1209,10 +1224,11 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
             return giant_range(b1,(b2+d/2)/d,d,p).size();
         };
         const auto rank=[&](uint64_t d,uint64_t p,const FTreePlan &plan) {
-            const auto giants=giant_count(d,p);
+            const auto range=giant_range(b1,(b2+d/2)/d,d,p);
+            const auto giants=range.size();
             const auto levels=std::ceil(std::log2(double(p)));
             const auto score=wide_rank
-                ?wide_wheel_cost(p,giants,plan)
+                ?wide_wheel_cost(p,range,plan,bytes,o.memory_mib,o.threads)
                 :(plan.rebuild?8:6)*p*levels+(double(giants)+p)*(levels+8);
             return Ranked{d,(giants+p-1)/p,score,plan.rebuild,plan.giant_batch(p)==p};
         };
@@ -1315,13 +1331,13 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         Array roots(c.gw,p);
         {
             const auto t=Clock::now();Array z(c.gw,p);
-            // Wide point arithmetic amortizes the second worker's ladder at
-            // smaller slice sizes. Keep the larger threshold for narrow FFTs.
-            const size_t baby_chunk=stats.fft_length>=1048576?16:stats.fft_length>=65536?64:256;
+            // Shorter wide slices can fill eight lanes from 64 roots, while
+            // all lanes still share a single inverse.
+            const size_t baby_chunk=stats.fft_length>=1048576?(o.threads>4 && p>=64?8:16):
+                                    stats.fft_length>=65536?64:256;
             // A stride dividing D needs only classes coprime to that stride.
             // Leave short slices on the two-step chain to avoid extra ladders.
             const auto stride=p/o.threads>=512 ? std::gcd(d,uint64_t{30}) : uint64_t{2};
-            if(o.check)std::printf("gwpoly-baby: stride=%llu\n",static_cast<unsigned long long>(stride));
             if(stride==2)points.dbl(q,step,storage[12]);
             else points.ladder(q,stride,step,storage[12]);
             std::vector<uint64_t> residues;residues.reserve(p);
@@ -1332,6 +1348,10 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
             }
             if(residues.size()!=p)throw std::runtime_error("Baby wheel size differs");
             const auto workers=point_workers(c,p,baby_chunk);
+            if(o.check){
+                std::printf("gwpoly-baby: stride=%llu\n",static_cast<unsigned long long>(stride));
+                std::printf("gwpoly-baby: lanes=%zu\n",workers);
+            }
             const bool shared_inverse=stats.fft_length>=1048576 && workers>1;
             Array products(c.gw,shared_inverse?workers:0);
             const auto each_lane=[&](auto job){
@@ -1382,10 +1402,19 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                     }
                 }else{
                     const auto first=residues[lo],last=residues[hi-1];
-                    ops.ladder(local_q,first,b,work[10]);ops.ladder(local_q,first>1?first-2:1,a,work[10]);
+                    if(first==1){
+                        ops.copy(local_q,a);ops.copy(local_q,b);
+                    }else{
+                        // Ladder returns [first-1]Q and [first]Q. Adding -Q
+                        // to the first uses the second as the difference.
+                        ops.ladder(local_q,first-1,v,work[10],&b);
+                        if(fused)ops.add_fused(v,local_q,b,a);
+                        else ops.add(v,local_q,b,a);
+                    }
                     size_t index=lo;
                     for(uint64_t j=first;j<=last;j+=2){
                         if(std::gcd(j,d)==1){gwcopy(&worker.gw,b.x,roots[index]);gwcopy(&worker.gw,b.z,z[index++]);}
+                        if(j==last)break;
                         if(j==1)ops.add(local_step,local_q,local_q,v);
                         else if(fused)ops.add_fused(b,local_step,a,v);
                         else ops.add(b,local_step,a,v);

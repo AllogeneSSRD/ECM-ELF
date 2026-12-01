@@ -1,5 +1,23 @@
 # CPU GW 多项式 Stage2 性能
 
+## 系数 FFT 基准
+
+Prime95 31.6 的 `Options → Benchmark → Throughput` 可以在同一系数 FFT 长度上比较多种实现。`AllBench=1` 逐个通过 `bench_pick_nth_fft` 选中跳转表中的实现。`gwnum.txt` 记录 FFT 长度、核数、worker 数、SMT、实现 ID、采样时长和吞吐。1152K 点的 AVX-512 循环 FFT 表含 9216、6144、1024、768、512、384 点的 Pass2，部分布局有多个缓存行倍数。[枚举与计时](../../.refactor/p95v3106b01.source/commonb.c#L9334) · [FFT 表](../../.refactor/p95v3106b01.source/gwnum/mult.asm#L5492) · [文件格式](../../.refactor/p95v3106b01.source/gwnum/gwbench.c#L274)
+
+Windows 的 `prime.txt` 可预填 `MinBenchFFT=1152`、`MaxBenchFFT=1152`、`AllBench=1` 和 `BenchTime=5`。仍需从 Benchmark 对话框启动，选择 4、8 核、1 个 worker、关闭 SMT 并开启舍入检查。`BenchCores` 是核数，Prime95 默认优先用 P 核。单测 E 核时用独立实例、进程绑核和 `EnableSetAffinity=0`，并以实际绑核为准。Windows 31.6 的命令行无 Benchmark 开关。Linux/macOS 的 `-b` 是预设扫描，会重写范围并关闭 `AllBench`。[Windows 对话框](../../.refactor/p95v3106b01.source/prime95/Prime95Doc.cpp#L784) · [Windows 命令行](../../.refactor/p95v3106b01.source/prime95/Prime95.cpp#L162) · [Linux 预设](../../.refactor/p95v3106b01.source/linux64/prime.c#L347)
+
+本项目的 CPU Stage2 对每个系数 GWNUM FFT 使用一个线程，对不同点、树节点或 polymult 的系数 FFT 数据行分工。Prime95 的单 worker 多线程 FFT 可用来判断单次变换的扩展性。估计本项目并行系数 FFT 的吞吐时，还需测每核一条 FFT 的并发方式，并加入代表性的短多项式乘积和下降切片。当前 `cpu_stage2` 调优使用整曲线时间，GWNUM 初始化关闭上游 benchmark 数据，生产计划沿用安全余量和预算检查。[GWNUM 初始化与树分工](../../src/ecm/stage2/cpu/gwpoly.cpp) · [调优选择](../../src/ecm/stage2/cpu/runtime_tune.cpp#L302)
+
+## HX 370 的 4E 与 8E
+
+用生产 M19100069 余因子存档的首条 Edwards 曲线，σ=8223236764220426，B1=50,000，实际 B2=500,000。4E 绑定逻辑 CPU 9、11、13、15，8E 加上 17、19、21、23，均无 SMT。Windows 为平衡电源方案，未采有效频率及功耗。关闭 B2 凑整、运行时调优，串行测量。每个配置一条完整 NF。所有进程均受 8192 MiB Windows Job 提交硬限。对照版本 0.79.18 的 worker SHA-256 前缀为 `59a8d3a4c6e3139a`，GWNUM 31.6 DLL 标识为 `878233d1eb0a2741`。整曲线以内部结果记录的时间为准，包含曲线重建和引擎清理，排除读档和发布。[命令、日志和结果](../../data/experiments/gwpoly_hx370_scaling/)
+
+0.79.18 在 8192 MiB 规划预算下，4E 自动选 D/P=630/72、10 个 G 块、64.98 秒，8E 自动选 D/P=420/48、23 个 G 块、82.50 秒。8E 固定 D/P=660/80 的紧凑整块用 12,288 MiB 规划预算通过准入，实际提交峰值为 7005.7 MiB。两种 8E 布局使用相同的 1152K AVX-512 系数 FFT。固定几何减少 G 块，将 G 树墙钟从 28.95 秒降到 12.08 秒，giant 从 12.35 降到 8.17 秒。固定 D/P=660/80 时，4E 和 8E 分别用时 73.94 和 66.15 秒，进程 CPU 时间则从 166.25 增至 203.94 秒。短区间的曲线重建、baby 共用求逆和叶积合并仍有串行部分。[自动选型](../../data/experiments/gwpoly_hx370_scaling/e-auto-baseline/) · [固定 D/P 对照](../../data/experiments/gwpoly_hx370_scaling/e-fixed-baseline/)
+
+0.79.19 的 worker SHA-256 前缀 `89bfb8493ef779c9`、GWNUM DLL 标识 `fc604fbf50339832`。8 GiB 规划预算下，4E 自动用 D/P=630/72，整曲线 64.36 秒。8E 自动用 D/P=840/96、6 个 G 块和 6 条续算点链，整曲线 57.43 秒，峰值为 6635.1 MiB。相对旧版 8E 用时缩短 30.4%，相对新版 4E 缩短 10.8%。旧版到新版 8E 的 giant、G 树、折叠分别由 12.35、28.95、8.68 秒变为 6.75、8.85、4.84 秒，曲线重建仍约 11–12 秒。当前宽系数规划按分阶段工作区为 4–8T 预算，树层按任务量安排并行度。Baby 点链以一次梯形和一次差分加法生成相邻种子。评分对能容纳更多续算点链的整块布局计入一部分点步进收益。[最终自动对照](../../data/experiments/gwpoly_hx370_scaling/e-auto-delivery/) · [60 项正确性回归](../../data/experiments/gwpoly_hx370_scaling/regression-delivery/summary.json)
+
+Windows 缓存拓扑显示这八个 E 核共享 8 MiB L3，单个 1152K GWNUM 系数槽约 9.14 MiB。uProf 驱动在本次会话返回拒绝访问，未采到当前样本的 L3 事件或 DRAM 带宽。[本机缓存拓扑](../../data/experiments/gwpoly_hx370_scaling/cache-topology.json) · [既有 3M 样本的 L3 实测](#uprof-60-的-l3-实测与线程分工)
+
 ## 19.56M 位原生梅森模数，4T / 8 GiB
 
 M19561309 原模数，Edwards σ=26，B1=4096，所有对照读取同一个 Stage1 保存点。Ryzen AI 9 HX 370，Windows，4T 绑定逻辑 CPU 1、3、5、7，规划预算 8192 MiB，Windows Job 单进程提交硬限 8192 MiB，关闭 B2 凑整和运行时调优。整曲线计时包含曲线重建和引擎清理，排除读档及结果发布。每档一次，未采集功耗与频率。[输入与命令](../../data/experiments/gwpoly_195m/rank_5m/command.json)
