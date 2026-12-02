@@ -40,7 +40,7 @@ CPU `auto` 以实际参与运算的模数位宽为准。超过 10240 位时要�
 
 `curve` 选择 `mont` 或 `ed`，`target` 选择 `cpu` 或 `gpu`。v2 配置的 `cpu_implementation` 对应 `--impl`，取值 `auto`、`simd`、`scalar`、`gwnum`。`cpu_simd_reduction` 对应 `--reduction`，设为 `montgomery` 或 `mersenne-fold` 时须同时选择 `simd`。`montgomery_lcm_multiplier` 对应 `--lcm`，取 `"1"` 或 `"12"`。Edwards 固定使用 48·lcm(1…B1)。GPU 执行要求 CPU 专用选项为默认值。CPU Montgomery 点乘方式由 `cpu_montgomery_chain` 或 `--cpu-mont-chain` 选择。
 
-GPU 参数化的语法值为 0、2、3，均属于 Montgomery 曲线；可执行范围取决于链接的后端和构建配置。CPU Montgomery 只实现 PARAM0，因此 CPU 单次运行只接受 `-sigma 0:s` 这种带参数化前缀的种子；Edwards 不接受参数化前缀，`--gpu-param` 仅适用于 GPU。启动曲线计算前，驱动查询当前 GPU 后端是否支持该参数化；OpenCL 仅实现 PARAM3，CUDA 的 PARAM2 与 PARAM3 还受是否编入相应内核及折叠构建配置约束。CUDA PARAM0 在曲线构造、检查点及 save 中保留完整 64 位 sigma，批次不得在 2⁶⁴ 处回绕。PARAM2/3 的固定 sigma 及曲线批次须满足 sigma+曲线数≤2³²；不再截取低 32 位继续计算。参数化与 sigma 的冲突、后端不支持项在初始化 GPU 前报错。选中的队列任务 sigma 不符合要求时输出来源、值和范围，标为错误行并继续；队列 I/O 或标错失败时停止。
+`--gpu-param` 仅适用于 GPU Montgomery。参数化与 sigma 的冲突、后端不支持项在初始化 GPU 前报错。选中的队列任务 sigma 不符合要求时，输出来源、值和范围，标为错误行并继续。队列 I/O 或标错失败时停止。各构造的后端支持、输入格式与范围见 [Stage1 sigma](SIGMA.md#输入与固定范围)。
 
 `ECMSTAGE1` 作为 save 型 Stage1 输入时，文件名前缀决定该任务的曲线构造，末尾字段决定 B1；覆盖 TOML 后再校验后端能力和 sigma 范围。`ECMSTAGE2` 只由独立 Stage2 程序领取。每条 Stage1 任务复制基础选项，防止混合队列之间传播覆盖。Edwards 前缀同时恢复其固定标量约定；执行目标保持 TOML 设置。名称、旧 save 历史复制及交接合同见[队列输入](../usage/STAGE1.md#程序与输入)。
 
@@ -108,16 +108,7 @@ Montgomery IFMA 默认对完整标量执行二进制 ladder，可显式选 PRAC�
 
 ## Sigma 生成与分配
 
-[sigma.cpp/h](../../src/ecm/stage1/sigma.h)集中随机生成、保存/固定/随机候选选择及批次范围，不依赖 task、文件读写或设备 SDK。调用方先完成原有 checkpoint 验证，再传入有效非零保存值；Module 不读取存档、不判定显式输入冲突，也不改变恢复格式或候选接纳规则。
-
-- `random_sigma53` 保留进程级 rand/srand 和部分平台的 rdtsc 混合，返回 6～2⁵³−1，不能理解为完整64位均匀抽样。CPU Montgomery、CPU Edwards、CUDA Edwards采用逐曲线独立抽样；CPU在启动工作线程前串行生成。
-- CUDA Montgomery PARAM0，包括 resident/PRAC，采用一个53位随机起点后连续展开。PARAM2/3与OpenCL采用32位有界起点后连续展开；PARAM2下界为2，PARAM3下界为1。
-- 显式固定输入仍按 base+i 展开；有效保存值优先，缺失时才产生候选。sigma 选择不会重抽已保存曲线，不进行自动去重或退化曲线替换。固定值和恢复值不受53位随机范围限制。
-- 共同范围按“最后一条仍可表示”检查：C>0 且 base≤max−(C−1)。PARAM2/3的max为UINT32_MAX，PARAM0/Edwards为UINT64_MAX；归一化、CUDA和OpenCL使用同一条件。固定PARAM2的sigma=1在设备准备前报告来源和值对应的下界错误。
-
-Android仍可单独链接sigma与libecm_compat；历史C符号 `gpu_pick_random_sigma` 保留其特殊输入返回值。`gpu_compute_batch_d` 的C实现位于 [libecm_compat.cpp](../../src/ecm/stage1/libecm_compat.cpp)，正常OpenCL流程不计算未使用的batch_d。两套随机引擎及逐曲线/连续批次策略均保留；没有跨worker唯一或随机序列跨后端一致的保证。
-
-checkpoint实现与恢复合同维持原样。Android原有native存档可以覆盖当前起点，显式固定sigma冲突与桌面保持一致仍为TODO，需要单独验证和授权；此次sigma Module不代替该恢复检查。
+输入格式、整数范围、随机分配、采种算法与恢复规则见 [Stage1 sigma](SIGMA.md)。
 
 ## 唯一执行分派与 GPU 主机流程
 
@@ -185,7 +176,7 @@ PARAM0/PARAM2 构造遇到模逆失败时计算 GCD：真因子校验后记录�
 
 Edwards [batch.h](../../src/ecm/stage1/edwards/cuda/batch.h)只描述主机状态；[host_math.cpp](../../src/ecm/stage1/edwards/cuda/host_math.cpp)负责构造；[checkpoint.cpp](../../src/ecm/stage1/edwards/cuda/checkpoint.cpp)负责 V3 和旧文本读取及状态资格。GMP 数组拥有权和点不变量属于 [核心曲线数学](../../src/ecm/curve/edwards.h)，批次模型不再引入 save/文件实现。workflow 直接调用实际 save 发布函数。
 
-CUDA workflow 将 sigma 选择与曲线参数化分开：先恢复并校验当前/兼容存档，采用载荷中的 sigma；没有算术载荷时查询已持久化种子；只有缺失种子的新任务才调用随机生成器。随后使用确定的 sigma 构造曲线。恢复校验所需的基点重建仍使用存档 sigma，不生成新种子。Montgomery 保持连续批次，Edwards 保持逐曲线种子；结果、日志和 PARAM2/3 save 均使用实际采用的 sigma。
+CUDA workflow 按[恢复规则](SIGMA.md#恢复与-android)确定 sigma 后构造曲线。恢复校验所需的基点重建使用存档 sigma，结果、日志和 PARAM2/3 save 使用实际采用的 sigma。
 
 两种 CUDA workflow 均在计算前拥有结果数组。Edwards 末点验证和归一化写入独立结果，不改写用于恢复的原始批次状态；构造期真因子校验后保存在拥有结果中，最终随整批发布。完成状态保存成功后才发布最终 save，任务封存结果后才清除恢复材料。周期保存失败作为持久化失败返回，优先于同时收到的停止；最后一片已完成时继续完成当前批次的结果发布。
 

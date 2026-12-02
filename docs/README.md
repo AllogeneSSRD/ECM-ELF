@@ -31,6 +31,7 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 - [主流程重构方案草稿](development/MAIN_FLOW_REFACTOR_ANALYSIS_DRAFT.md)：P0–P7已完成，源码/local版本0.45.24；保留设计、分阶段记录和证据，当前目录与职责以正式架构为准。[网页阅读版](web/architecture-review-20261021-ecm-main-flow.html)同步实施状态与源码依据，不替代当前架构与构建规范。
 - [CUDA 可视化架构图谱](../web/index.html)：代码分层、编译清单、位宽与运行时流程的离线交互网页；维护入口见 [网页说明](../web/README.md)。
 - [Stage1 算法](architecture/STAGE1.md)：曲线、标量、ladder/PRAC、域转换和存档。
+- [Stage1 sigma](architecture/SIGMA.md) 说明输入格式、固定范围、随机分配、采种与恢复。
 - [Montgomery Stage1 的 PRAC](architecture/PRAC.md) 说明 Lucas 链、Prime95 搜索强度、计划体积和执行成本。
 - [Edwards Stage1 的窗口 NAF](architecture/NAF.md) 说明标量编码、点字典、Prime95 的窗口策略和生产批量选型。
 - [Stage1 主机重构开发草稿](web/stage1-intake-architecture-20261025.html)：首轮0.53.0提交、第二轮0.53.1输入与执行入口、拥有结果及统一发布；保留讨论和验收证据，待用户决定草稿处理。

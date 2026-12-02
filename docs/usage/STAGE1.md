@@ -164,11 +164,11 @@ Stage1 启动器也接受 `ECMSTAGE1=` 队列，从 save 文件名末尾的 `_B1
 
 控制台 `START:` 保留原始 worktodo 行；`finished` 和受支持的 Prime95 交接行使用实际 save 名称，其他字段保持原样。补前缀时，若新目标不存在或为空，将旧 save 中同曲线族、同参数化的记录复制到新文件后追加，保持原 `skip_curves` 编号；旧文件保留。记录类型冲突时停止并保留队列。新目标已有内容时不重复复制旧历史。`save_name_pattern` 只生成没有显式 save 名称的任务路径。
 
-Montgomery 路径的 `lcm=1` 使用 lcm(1…B1)，`lcm=12` 在该标量上乘 12。后者会改变保存点和因子发现范围，比较程序或生成测试存档时必须明确口径。Edwards 路径固定使用 48·lcm(1…B1)。CUDA PARAM0 和 Edwards 可使用完整 64 位 sigma；PARAM2/3 的批次受 32 位窗口限制。
+Montgomery 路径的 `lcm=1` 使用 lcm(1…B1)，`lcm=12` 在该标量上乘 12。后者会改变保存点和因子发现范围，比较程序或生成测试存档时必须明确口径。Edwards 路径固定使用 48·lcm(1…B1)。
 
 GPU Edwards 用 `--param e` 和不带参数化前缀的 sigma。已知素因子的 Edwards 群阶、点阶及分解通过 [独立 PARI 入口](DATASET.md#edwards群阶与点阶) 计算。CUDA CGBN 默认使用窗口 NAF，`--naf-w 0` 选择窗口 6，显式允许 2..12。CGBN 切片的设备时间目标为约 100 ms，OpenCL 为约 50 ms。CPU 负责构造曲线、检查结果及求 GCD。窗口越大，GPU 字典显存和准备成本越高。自动文件名使用共用模式中的 e 前缀，显式 `-save` 可指定路径。GPU 算术和检查点限制见 [GPU Edwards 实现](../architecture/STAGE1.md#gpu-edwards)。CPU/GPU Edwards 完成后统一生成多曲线文本 save，供 Stage2 读取。
 
-`[stage1] random_sigma = true` 是默认值。Edwards 新任务混合高分辨率时间、worker 编号和进程内采种计数，抽取一个 53 位任务种子。单次命令使用保留编号 `4294967295`。默认按种子和任务内曲线索引派生 σ，同一任务内互不重复。设为 `false` 时，从同样抽取的随机起点逐条递增 1。跨任务仍可能发生概率性重叠。GPU Montgomery 批次随机选择起点后连续编号。worktodo、命令行或配置指定非零 σ 时，使用该值作为连续区间的起点。恢复时沿用检查点里的 σ 或任务种子。
+指定非零 sigma 时，后续曲线从该起点连续递增。配置 `[stage1] random_sigma` 的作用及各曲线路径的范围见 [Stage1 sigma](../architecture/SIGMA.md)。
 
 `gpu_init_threads` 控制 GPU Edwards 在主机端构造曲线的并行度，涵盖 CUDA CGBN、CUDA NTT 与 CUDA/OpenCL 一线程一曲线路径。σ 分配在构造前串行完成。
 

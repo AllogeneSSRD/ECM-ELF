@@ -27,7 +27,7 @@
   <section class="card top" id="implementation-result">
     <span class="badge">0.53.5 · 已实施</span><span class="badge">回归通过</span>
     <h2>共享文件收口，sigma生成与范围归一</h2>
-    <p>用户授权共享文件与sigma优化，并明确暂不修改checkpoint。本轮只改变共享实现的拥有者、sigma候选生成及整数范围；checkpoint外壳、数学载荷、版本、命名与候选接纳规则保持。当前权威说明见<a href="../architecture/STAGE1.md#sigma-生成与分配">Stage1架构</a>；下方保留0.53.4分析快照，不能据此判断当前未实施。</p>
+    <p>用户授权共享文件与sigma优化，并明确暂不修改checkpoint。本轮只改变共享实现的拥有者、sigma候选生成及整数范围；checkpoint外壳、数学载荷、版本、命名与候选接纳规则保持。当前说明见<a href="../architecture/SIGMA.md">Stage1 sigma</a>。下方保留0.53.4分析快照。</p>
     <div class="pair"><div class="flow"><div class="caption">实施前：19个私有共享文件</div><div class="node leak">preparation / gpu_common<small>指数、随机、Naming、范围提醒与无效batch_d</small></div><div class="node leak">4个执行头 + 泛名support/legacy</div></div><div class="flow"><div class="caption">当前：14个私有共享文件，公开5头保持</div><div class="node deep">task / sigma / execution / computation</div><div class="node">cpu_runtime / libecm_compat<small>保留真实独立编译与链接合同</small></div><div class="seam">checkpoint保持原实现；sigma Module不依赖IO或SDK</div></div></div>
     <div class="wrap"><table><thead><tr><th>当前文件</th><th>本轮结果</th></tr></thead><tbody>
       <tr><td><a href="../../src/ecm/stage1/sigma.h">sigma.cpp/h</a></td><td>集中R53、R32、逐曲线/连续批次候选选择及范围条件。已接受的非零保存值不触发新抽样；保留两个随机引擎和三种随机分配策略。</td></tr>

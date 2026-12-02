@@ -72,7 +72,7 @@ src/
 
 `src/sync` 的 p95 集中冻结 intent、文件交付、AID 处理、worktodo.add 发送及恢复；stage2 管理独立的本地交接 outbox；backup 只负责备份。两种队列格式不混用，短编辑锁与消费租约保持不同类型和粒度。数学 checkpoint codec 留在对应曲线与后端目录，成本模型归 `stage2/planning`。
 
-Stage1共享文件按任务、计算合同、sigma、纯标量、进度和平台运行辅助组织；execution.h集中私有入口与结果合同，computation.cpp独立实现结果拥有权和验证。sigma集中抽样和范围规则，checkpoint仍拥有恢复状态；libecm_compat保留历史C类型与符号，Android保持独立窄链接。
+Stage1共享文件按任务、计算合同、sigma、纯标量、进度和平台运行辅助组织；execution.h集中私有入口与结果合同，computation.cpp独立实现结果拥有权和验证。[sigma](SIGMA.md)集中抽样和范围规则，checkpoint 拥有恢复状态。[libecm_compat](../../src/ecm/stage1/libecm_compat.cpp)保留包括 `gpu_compute_batch_d` 在内的 C 兼容接口，供 Android 独立链接。
 
 计算目录按曲线阶段聚合，每个曲线阶段内部再按执行技术组织。CPU/CUDA/OpenCL 分别实现实际支持的曲线组合；没有统一所有点运算的虚函数层。算法差异、状态域、实例和 checkpoint 载荷仍属于具体后端。普通 CXX 的主机数学、文件编码和显示可独立修改；实际 CUDA 分配、发射、同步和回读继续依赖 CUDA。
 
