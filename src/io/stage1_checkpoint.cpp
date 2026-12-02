@@ -44,6 +44,25 @@ bool replace_file(const std::string& source, const std::string& target) {
     return ecm_replace_file(source, target);
 }
 
+bool sync_checkpoint_file(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const auto file = CreateFileW(path.c_str(), GENERIC_WRITE,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    const bool synced = FlushFileBuffers(file) != 0;
+    CloseHandle(file);
+#else
+    const int file = ::open(path.c_str(), O_RDWR);
+    if (file < 0)
+        return false;
+    const bool synced = ::fsync(file) == 0;
+    ::close(file);
+#endif
+    return synced;
+}
+
 Decode decode_batch(const std::string& bytes, const std::string& identity, uint32_t curves,
                     const std::vector<std::string>& compatible_identities, DecodedBatch& decoded,
                     const std::function<bool(std::string_view)>& compatible = {}) {
@@ -282,6 +301,8 @@ void Context::State::mark_bad_primary(const std::string& path) {
 
 bool Context::State::commit(const std::string& path, const std::string& temp) {
     namespace fs = std::filesystem;
+    if (!sync_checkpoint_file(temp))
+        return false;
     std::error_code ec;
     const unsigned limit = this->backup_limit();
     bool bad_primary = false;
@@ -290,6 +311,17 @@ bool Context::State::commit(const std::string& path, const std::string& temp) {
         bad_primary = bad_primaries.count(path) != 0;
     }
     if (limit && !bad_primary) {
+        const bool has_primary = fs::exists(path, ec);
+        if (ec)
+            return false;
+        const auto backup = ecm_stage1_backup_path(path, 1);
+        const auto backup_temp = ecm_stage1_checkpoint_temp_path(backup);
+        if (has_primary) {
+            // Stage the copy before moving any existing generation.
+            fs::copy_file(path, backup_temp, fs::copy_options::overwrite_existing, ec);
+            if (ec || !sync_checkpoint_file(backup_temp))
+                return false;
+        }
         for (unsigned i = limit; i > 1; --i) {
             const auto from = ecm_stage1_backup_path(path, i - 1);
             if (fs::exists(from, ec) && !replace_file(from, ecm_stage1_backup_path(path, i)))
@@ -297,16 +329,12 @@ bool Context::State::commit(const std::string& path, const std::string& temp) {
             if (ec)
                 return false;
         }
-        if (fs::exists(path, ec)) {
-            fs::copy_file(path, ecm_stage1_backup_path(path, 1),
-                          fs::copy_options::overwrite_existing, ec);
-            if (ec)
-                return false;
-        } else if (ec)
+        if (has_primary && !replace_file(backup_temp, backup))
             return false;
     }
     if (!replace_file(temp, path))
         return false;
+    ecm_io::sync_publication_directory(path);
     {
         std::lock_guard<std::mutex> lock(bad_primary_mutex);
         bad_primaries.erase(path);
@@ -328,6 +356,7 @@ void Context::State::remove(const std::string& path) {
     std::error_code ec;
     std::filesystem::remove(path, ec);
     std::filesystem::remove(ecm_stage1_checkpoint_temp_path(path), ec);
+    std::filesystem::remove(ecm_stage1_checkpoint_temp_path(ecm_stage1_backup_path(path, 1)), ec);
     for (unsigned i = 1; i <= ECM_STAGE1_MAX_BACKUPS; ++i)
         std::filesystem::remove(ecm_stage1_backup_path(path, i), ec);
 }

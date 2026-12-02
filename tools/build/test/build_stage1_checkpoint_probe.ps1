@@ -15,8 +15,9 @@ $fixture=if($Ownership){'stage1_checkpoint_ownership_test'}else{'stage1_checkpoi
 $script=Join-Path $Build 'build.cmd'
 $sources=@("tools/test/$fixture.cpp",'src/ecm/stage1/edwards/cuda/checkpoint.cpp',
     'src/ecm/stage1/edwards/cuda/host_math.cpp',
+    'src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp','src/ecm/stage1/montgomery/cpu/ecm_mont_cpu.cpp',
     'src/io/stage1_checkpoint.cpp','src/io/files.cpp','src/io/save.cpp',
-    'src/io/expression.cpp','src/ecm/platform/stop.cpp',
+    'src/io/expression.cpp','src/io/exponent_cache.cpp','src/ecm/platform/stop.cpp',
     'src/ecm/stage1/scalar.cpp','src/ecm/platform/logging.cpp',
     'src/ecm/application/configuration/runtime.cpp')
 if(-not $Ownership){

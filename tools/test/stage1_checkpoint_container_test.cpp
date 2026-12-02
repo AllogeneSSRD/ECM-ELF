@@ -53,6 +53,18 @@ static void container(ecm_stage1_checkpoint::Context& checkpoint, const fs::path
     check(checkpoint.write_blob(ecm_stage1_curve_record(0),a),"first record");
     check(checkpoint.write_blob(ecm_stage1_curve_record(1),b),"second record");
     check(ecm_stage1_binary::is_batch(read(p)),"writer retained obsolete text container");
+    const auto backup = ecm_stage1_backup_path(p, 1);
+    const auto older = ecm_stage1_backup_path(p, 2);
+    const auto backup_temp = ecm_stage1_checkpoint_temp_path(backup);
+    const auto primary_before = read(p);
+    const auto backup_before = read(backup);
+    const auto older_before = read(older);
+    fs::create_directory(backup_temp);
+    check(!checkpoint.write_blob(ecm_stage1_curve_record(1), "blocked backup"),
+          "checkpoint ignored backup staging failure");
+    check(read(p) == primary_before && read(backup) == backup_before && read(older) == older_before,
+          "failed backup staging replaced an existing checkpoint generation");
+    fs::remove(backup_temp);
     checkpoint.close(false);
     auto damaged=read(p);damaged[damaged.size()-6]^=1;write(p,damaged);
     checkpoint.set_path(p);checkpoint.begin("target|mont0|1000",2,true,26);
