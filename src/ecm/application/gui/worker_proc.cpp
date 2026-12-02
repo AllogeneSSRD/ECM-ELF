@@ -344,6 +344,7 @@ void WorkerProc::drain(DrainedOutput &out) {
         if (!spawn_.stage2) {
             if (!pl.start_line.empty()) {
                 out.stage1 = {};
+                out.stage1_replace = true;
                 out.handoff = {};
                 stage1_ntt_status_.start(task_display(pl.start_line).curves);
                 stage1_ntt_received=true;out.stage1_task_started=true;out.last_progress={};
@@ -352,8 +353,10 @@ void WorkerProc::drain(DrainedOutput &out) {
                 for (const auto& [key,value]:pl.stage1.details)
                     out.stage1.details[key]=value;
                 out.stage1.backend=pl.stage1.backend;
-            } else if (pl.stage1.valid())
+            } else if (pl.stage1.valid()) {
                 out.stage1 = pl.stage1;
+                out.stage1_replace = true;
+            }
             if (pl.handoff.bits)
                 out.handoff = pl.handoff;
             if(pl.stage1_ntt.kind!=Stage1NttEvent::Kind::None) {

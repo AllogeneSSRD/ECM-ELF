@@ -8,6 +8,9 @@ import shutil
 from pathlib import Path
 from statistics import median
 
+import matplotlib
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.colors import to_rgba
 
@@ -82,10 +85,81 @@ def timing_bar(ax, x, values, width, color, label, historical=False):
     return center
 
 
+def plot_extension(path, expected_version):
+    report = json.loads(path.read_bytes())
+    cases = sorted(report["cases"], key=lambda case: case["bits"])
+    repeats, memory = report["repeats"], report["memory_mib"]
+    if (report["matrix"] != "extension" or not report["complete"] or not cases or repeats < 1 or
+            f"ECM-ELF {expected_version} CPU Stage2" not in report["version"] or
+            len(report["runs"]) != len(cases)*len(AFFINITY)*repeats):
+        raise ValueError("Expected a complete extension matrix for the same version")
+
+    fig, (wall, peak) = plt.subplots(2, 1, sharex=True, figsize=(11.6, 6.5), layout="constrained")
+    rows = []
+    for i, case in enumerate(cases):
+        cells = []
+        for threads, offset, color in ((1, -.17, "#1856a4"), (4, .17, "#008391")):
+            samples = sorted((r for r in report["runs"]
+                              if (r["bits"], r["threads"]) == (case["bits"], threads)),
+                             key=lambda run: run["repeat"])
+            if [run["repeat"] for run in samples] != list(range(1, repeats+1)):
+                raise ValueError(f"Missing extension samples for M{case['e']}, {threads}T")
+            for run in samples:
+                if ((run["exponent"], run["b1"], run["sigma"], run["actual"], run["save_sha256"], tuple(run["cpus"])) !=
+                        (case["e"], 1000, 26, case["requested"], case["save_sha256"], AFFINITY[threads]) or
+                        run["dll"] not in report["version"] or not 0 < run["peak_mib"] <= memory or
+                        not math.isfinite(run["seconds"]) or run["seconds"] <= 0):
+                    raise ValueError(f"Invalid extension sample for M{case['e']}, {threads}T")
+            seconds = [r["seconds"] for r in samples]
+            peaks = [r["peak_mib"] for r in samples]
+            label = f"GWpoly {threads}T" if i == 0 else None
+            seconds_center = timing_bar(wall, i+offset, seconds, .31, color, label)
+            peak_center = timing_bar(peak, i+offset, peaks, .31, color, None)
+            geometry = ", ".join(f"{d}/{p}" for d, p in sorted({(r['d'], r['p']) for r in samples}))
+            fft = ", ".join(f"{n/1024:g}K" for n in sorted({r["fft"] for r in samples}))
+            cells.append((seconds_center, peak_center, geometry, fft))
+        one, four = cells
+        rows.append(f"| {case['e']} | {case['bits']:,} | {case['requested']:,} | "
+                    f"{one[2]} / {one[3]} | {four[2]} / {four[3]} | "
+                    f"{one[0]:.3f} | {four[0]:.3f} | {one[0]/four[0]:.2f}× | {one[1]:.0f} / {four[1]:.0f} |")
+
+    start = 0
+    for i, case in enumerate(cases):
+        b2 = case["requested"]
+        if i == len(cases)-1 or cases[i+1]["requested"] != b2:
+            wall.text((start+i)/2, .97, f"B2 = {b2:,}", transform=wall.get_xaxis_transform(),
+                      ha="center", va="top", fontsize=9)
+            start = i+1
+            if start < len(cases):
+                for ax in (wall, peak):
+                    ax.axvline(i+.5, ls="--", lw=1, color="0.5")
+    wall.set(title=f"ECM-ELF {expected_version}   |   HX 370   |   Edwards B1 = 1,000, sigma = 26",
+             ylabel="Seconds per curve", ylim=(0, wall.get_ylim()[1]*1.22))
+    wall.legend(loc="upper right", bbox_to_anchor=(1,1.19), ncol=2, frameon=False)
+    peak.axhline(memory, ls=":", lw=1, color="0.4")
+    peak.set(xlabel="Actual modulus N (bits)", ylabel="Peak process commit (MiB)", ylim=(0, memory*1.07))
+    peak.set_xticks(range(len(cases)), [f"{case['bits']:,}" for case in cases])
+    for ax in (wall, peak):
+        ax.set_axisbelow(True)
+        ax.grid(axis="y", alpha=.18)
+    figures = ROOT / f"data/figures/stage2_cpu_wide_{expected_version.replace('.', '')}"
+    figures.mkdir(parents=True, exist_ok=True)
+    output = figures / f"stage2-cpu-wide-extension-b1000-{expected_version}.png"
+    fig.savefig(output, dpi=160)
+    fig.savefig(output.with_suffix(".svg"))
+    shutil.copyfile(output, DOC / "attachments" / output.name)
+    plt.close(fig)
+    print("\n".join(rows))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--current", type=Path, help="Complete --matrix wide summary.json from the CPU collector")
+    parser.add_argument("--baseline", type=Path, help="Use this complete historical width report for the comparison")
+    parser.add_argument("--extension", type=Path, help="Also plot a complete --matrix extension summary.json")
     args = parser.parse_args()
+    if (args.baseline or args.extension) and not args.current:
+        parser.error("--baseline and --extension require --current")
     rows = json.loads((SOURCE / "summary.json").read_bytes())
     if [r["e"] for r in rows] != [16001, 32749, 58631, 65521, 106501, 131071, 225287, 262139]:
         raise ValueError("Incomplete CPU matrix")
@@ -93,6 +167,7 @@ def main():
     if set(prime) != {r["e"] for r in rows}:
         raise ValueError("Prime95 input set differs from CPU matrix")
     version, timings = current_samples(args.current, rows) if args.current else (None, {})
+    baseline, previous_timings = current_samples(args.baseline, rows) if args.baseline else (None, {})
     width = .16 if version else .25
     lines, table = [], []
     fig, ax = plt.subplots(figsize=(13, 5.2) if version else (12, 5.2), layout="constrained")
@@ -115,11 +190,13 @@ def main():
                     raise ValueError(f"Result mismatch in {p}")
             if len(values) != 2:
                 raise ValueError("Expected two complete curves per condition")
+            if baseline:
+                values = previous_timings[e, threads]
             if version:
                 offset = -.34 if threads == 1 else 0
             label = f"GWpoly {threads}T"
             if version:
-                label = f"0.66.1   {label}"
+                label = f"{baseline or '0.66.1'}   {label}"
             times.append(timing_bar(ax, i + offset, values, width, color, label if i == 0 else None,
                                     historical=bool(version)))
             if version:
@@ -165,6 +242,8 @@ def main():
         (PRIME / "worktodo_ecm2_stage2_wide_b1000.txt").write_text("\n".join(lines)+"\n", encoding="ascii")
     plt.close(fig)
     print("\n".join(table))
+    if args.extension:
+        plot_extension(args.extension, version)
 
 
 if __name__ == "__main__":

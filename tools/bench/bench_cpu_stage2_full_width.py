@@ -1,4 +1,4 @@
-"""Replay the frozen 0.66.1 CPU Stage2 width matrices with a current build."""
+"""Benchmark the frozen CPU Stage2 width matrices or a manifest of additional inputs."""
 
 import argparse
 import hashlib
@@ -41,19 +41,29 @@ def save_fields(path):
     return dict(field.strip().split("=", 1) for field in lines[0].strip(";").split(";"))
 
 
-def frozen_inputs(matrix):
+def cpu_version(exe):
+    result = subprocess.run([exe, "--target", "cpu", "--version"], capture_output=True, text=True)
+    if result.returncode == 0:
+        return result.stdout
+    return subprocess.check_output([exe, "--version"], text=True)
+
+
+def frozen_inputs(matrix, manifest=None):
     if matrix == "full":
         rows = read_json(SERIAL)["rows"]
         if len(rows) != 13:
             raise ValueError("Expected the 13-width serial reference")
         sources = [(r["bits"], r["exponent"], r["B1"], r["B2"], FULL / f"{r['bits']}.save", None)
                    for r in rows]
-    else:
+    elif matrix == "wide":
         rows = read_json(WIDE / "summary.json")
         if len(rows) != 8:
             raise ValueError("Expected the eight wide cases")
         sources = [(r["bits"], r["e"], 1000, r["b2"], WIDE / r["directory"] / f"m{r['e']}.save", r["factors"])
                    for r in rows]
+    else:
+        sources = [(r["bits"], r["e"], 1000, r["b2"], (manifest.parent / r["save"]).resolve(strict=True),
+                    r["factors"]) for r in read_json(manifest)]
 
     result = []
     for bits, exponent, b1, b2, path, factors in sorted(sources):
@@ -64,13 +74,13 @@ def frozen_inputs(matrix):
         if factors is None:
             factors = [quotient] if quotient != 1 else []
         if (fields["METHOD"] != "ECM-EDWARDS-AM" or fields["STATUS"] != "POINT" or
-                int(fields["B1"]) != b1 or int(fields["SIGMA"]) != sigma or
+                int(fields["B1"]) != b1 or b2 <= b1 or int(fields["SIGMA"]) != sigma or
                 modulus.bit_length() != bits or residue or math.prod(factors) != quotient):
             raise ValueError(f"Save identity mismatch at {path}")
         result.append(dict(bits=bits, e=exponent, b1=b1, requested=b2, sigma=sigma, factors=factors,
                            save=str(path), save_sha256=sha256(path)))
-    if len({row["bits"] for row in result}) != len(result):
-        raise ValueError("Duplicate cofactor width in the matrix")
+    if not result or len({row["bits"] for row in result}) != len(result):
+        raise ValueError("Expected a nonempty matrix with unique cofactor widths")
     return result
 
 
@@ -106,14 +116,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--matrix", choices=("full", "wide"), default="full")
-    parser.add_argument("--repeats", type=int, help="Default 3 for full and 2 for wide")
+    parser.add_argument("--matrix", choices=("full", "wide", "extension"), default="full")
+    parser.add_argument("--manifest", type=Path, help="Extension input JSON with bits, e, b2, save and factors")
+    parser.add_argument("--memory-mib", type=int, default=4096, help="Planning and process commit limit")
+    parser.add_argument("--repeats", type=int, help="Default 3 for full and 2 for other matrices")
     parser.add_argument("--widths", type=int, nargs="+", help="Only replay selected cofactor widths")
     args = parser.parse_args()
     repeats = args.repeats if args.repeats is not None else (3 if args.matrix == "full" else 2)
-    if repeats < 1:
-        parser.error("Choose at least one repeat")
-    cases = frozen_inputs(args.matrix)
+    if repeats < 1 or args.memory_mib < 1:
+        parser.error("Choose positive repeats and memory budget")
+    if bool(args.manifest) != (args.matrix == "extension"):
+        parser.error("--manifest is required for the extension matrix only")
+    cases = frozen_inputs(args.matrix, args.manifest)
     if args.widths:
         widths = set(args.widths)
         if not widths.issubset({case["bits"] for case in cases}):
@@ -121,8 +135,8 @@ def main():
         cases = [case for case in cases if case["bits"] in widths]
     exe = args.exe.resolve(strict=True)
     files = [exe, exe.with_name("gwnum.dll"), exe.with_name("gmp-10.dll")]
-    version = subprocess.check_output([exe, "--version"], text=True)
-    identity = dict(matrix=args.matrix, version=version, repeats=repeats, memory_mib=4096,
+    version = cpu_version(exe)
+    identity = dict(matrix=args.matrix, version=version, repeats=repeats, memory_mib=args.memory_mib,
                     binary={file.name: sha256(file) for file in files}, cases=cases)
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -136,7 +150,7 @@ def main():
         for case in cases:
             for threads in ((1, 4) if rep % 2 else (4, 1)):
                 cpus = list(AFFINITY[threads])
-                inputs = dict(case, exe=str(exe), cpus=cpus, memory=4096, d=0, arm="exact", check=False)
+                inputs = dict(case, exe=str(exe), cpus=cpus, memory=args.memory_mib, d=0, arm="exact", check=False)
                 folder = out / f"m{case['bits']}_t{threads}_r{rep}"
                 measured = sample(folder, inputs, version)
                 report["runs"].append(dict(measured, bits=case["bits"], exponent=case["e"], b1=case["b1"],

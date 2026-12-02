@@ -534,14 +534,13 @@ void WorkerController::tick() {
         }
         if (!w.stage2 && (d.handoff.bits || !d.last_start_line.empty()))
             update_local_handoff(w, d.handoff);
-        if (!w.stage2 && (d.stage1.valid() || !d.last_start_line.empty())) {
-            if (!d.stage1_task_started && w.stage1_execution.details.count("method") &&
-                (d.stage1.details.count("graph") || d.stage1.details.count("active")) &&
-                !d.stage1.details.count("method")) {
+        if (!w.stage2) {
+            if (d.stage1_replace) {
+                w.stage1_execution = std::move(d.stage1);
+            } else if (d.stage1.valid()) {
+                w.stage1_execution.backend = std::move(d.stage1.backend);
                 for (const auto& [key,value]:d.stage1.details)
                     w.stage1_execution.details[key]=value;
-            } else {
-                w.stage1_execution = std::move(d.stage1);
             }
         }
         if(d.stage2.valid) {

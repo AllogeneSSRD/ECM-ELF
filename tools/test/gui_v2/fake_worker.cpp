@@ -66,6 +66,27 @@ int main(int argc, char** argv) {
             if(!std::filesystem::exists(marker))return 5;
             out("===== queue done, 1 task(s) processed =====\n");return 0;
         }
+        if(arg_value("--scenario")=="v2-pm1-batch"){
+            const auto dir=std::filesystem::u8path(arg_value("--marker"));
+            const auto wait=[&](const char* name){
+                const auto marker=dir/name;
+                const auto deadline=GetTickCount64()+10000;
+                while(!std::filesystem::exists(marker)&&GetTickCount64()<deadline)Sleep(10);
+                return std::filesystem::exists(marker);
+            };
+            out("START: Pminus1=1,2,1242271,-1,32768,10000000000\n");
+            out("pm1_stage1_batch: length=65536 batch=6 available=6 target=95%% B2=10000000000\n");
+            out("pm1_stage1_pool: active=6 batch=6 B2=10000000000 task=Pminus1=1,2,1242271,-1,32768,10000000000\n");
+            out("pm1_stage1_progress: iter=0/283500 0.00%%\n");
+            if(!wait("show-ntt"))return 5;
+            out("pm1_stage1_ntt: length=65536 bpw=19 shape=1:12:2+2+12:12+2+2:0 graph=4 cached_powers=0\n");
+            out("pm1_stage1_progress: iter=6912/283500 2.44%%\n");
+            if(!wait("retire-lanes"))return 5;
+            out("pm1_stage1_pool: active=4 batch=6\n");
+            out("pm1_stage1_progress: iter=10000/189000 5.29%%\n");
+            HANDLE stop=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(std::strtoull(arg_value("--stage1-stop-handle").c_str(),nullptr,10)));
+            return stop&&WaitForSingleObject(stop,10000)==WAIT_OBJECT_0?1:5;
+        }
         if(arg_value("--scenario")=="v2-ntt-progress"){
             out("ECM-ELF 0.64.5 (Stage1 fixture)\n");
             out("START: ECM2=1,2,15919,-1,44000000,4400000000,1000,\"1782929\"\n");

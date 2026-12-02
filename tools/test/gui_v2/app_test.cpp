@@ -637,6 +637,38 @@ static void stage2_paired_views(const fs::path& root,const fs::path& fixture){
     assert(status.done==5&&status.progress().eta_s==0&&status.curves.empty());
     std::cout<<"{\"stage2_parallel_views\":true,\"pipeline_hidden\":true,\"serial_fallback\":true,\"all_curve_samples\":true}\n";
 }
+static void pm1_batch_progress(const fs::path& root,const fs::path& fixture) {
+    const auto dir=root/"pm1-batch";fs::create_directories(dir);
+    const auto cfg=dir/"ecm.toml";
+    write(dir/"worktodo.txt","[Worker #1]\nPminus1=1,2,1242271,-1,32768,10000000000\n");
+    write(cfg,"config_version=4\n[shared]\nworktodo_file='worktodo.txt'\n[gui]\nstage1_exe='"+fixture.generic_u8string()+
+        "'\n[worker.1]\nautostart=false\nextra_args='--scenario v2-pm1-batch --marker \""+dir.generic_u8string()+"\"'\n");
+    ecmgui_v2::UiState state;
+    ecmgui_v2::App app(state,stdout);app.initialize(cfg.u8string(),true);assert(app.start(1));
+    const auto& worker=app.controller.workers().front();
+    const auto wait=[&](const auto& ready){
+        const auto deadline=GetTickCount64()+5000;
+        while(!ready()&&GetTickCount64()<deadline){app.tick();Sleep(10);}
+        assert(ready());
+    };
+    const auto expect_batch=[&](const char* expected){
+        const auto batch=ecmgui_v2::ui::worker_stage1_batch(worker);
+        if(batch.label!=expected)std::cerr<<"Expected "<<expected<<", got "<<batch.label<<'\n';
+        assert(batch.visible&&batch.label==expected);
+    };
+    wait([&]{return worker.progress.pm1&&worker.progress.pm1_total==283500;});
+    expect_batch("Pminus1 6 / 6  0 / 283500 iter");
+    write(dir/"show-ntt", "");
+    wait([&]{return worker.progress.pm1_done==6912;});
+    expect_batch("Pminus1 6 / 6  6912 / 283500 iter");
+    assert(worker.stage1_execution.details.at("graph")=="4"&&worker.stage1_execution.details.at("B2")=="10000000000");
+    write(dir/"retire-lanes", "");
+    wait([&]{return worker.progress.pm1_done==10000;});
+    expect_batch("Pminus1 4 / 6  10000 / 189000 iter");
+    assert(worker.stage1_execution.details.at("graph")=="4");
+    app.stop_worker(1);wait([&]{return !app.controller.busy();});
+    std::cout<<"P-1 batch count survives the first NTT update and tracks active lanes\n";
+}
 static void stage1_ntt_progress(const fs::path& root,const fs::path& fixture) {
     const auto dir=root/"stage1-ntt";fs::create_directories(dir);
     write(dir/"worktodo.txt","[Worker #1]\nECM2=1,2,15919,-1,44000000,4400000000,1000,\"1782929\"\n");
@@ -1038,6 +1070,11 @@ int main(int argc,char** argv){
     }
     pause_schedule_rules();
     std::string localization_error;assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",localization_error));
+    if(argc==4&&std::string_view(argv[1])=="--pm1-batch") {
+        const auto root=fs::absolute(fs::u8path(argv[2]));assert(!fs::exists(root));
+        pm1_batch_progress(root,fs::absolute(fs::u8path(argv[3])));
+        return 0;
+    }
     {
         ecmgui::WorkerView worker;
         worker.task="Pminus1=0123456789abcdef0123456789abcdef,1,2,37,-1,17,0,60,0,\"223\"";
@@ -1204,6 +1241,7 @@ int main(int argc,char** argv){
     stage1_details(root);
     if(argc>2){
         const auto fixture=fs::absolute(fs::u8path(argv[2]));
+        pm1_batch_progress(root,fixture);
         worker_web_contract(root,fixture);
         generator_while_running(root,fixture);
         stage1_ntt_progress(root,fixture);

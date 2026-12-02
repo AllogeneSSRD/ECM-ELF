@@ -208,9 +208,10 @@ struct Context {
         return result;
     }
     void product(gwnum *a,size_t a_size,gwnum *b,size_t b_size,gwnum *out,
-                 size_t first,size_t count,int operation,gwnum *subtract_from=nullptr,bool prepared_first=false){
+                 size_t first,size_t count,int operation,gwnum *subtract_from=nullptr,bool prepared_first=false,
+                 bool line_parallel=false){
         ++stats.polymults;
-        polymult_set_num_threads(&pm,a_size+b_size<64?1:pm.max_num_threads);
+        polymult_set_num_threads(&pm,a_size+b_size<64 && !line_parallel?1:pm.max_num_threads);
         // GWNUM 31.6's SIMD FMA writer reads the zero-padding words even on
         // unpadded FFTs. Our addends live in GW arrays, whose pointer table
         // must cover that read at the first coefficient. FFT(1) can instead
@@ -238,10 +239,11 @@ struct Context {
                 subtract_from?subtract_from->v:nullptr);
         return out;
     }
-    void monic_coefficients(gwnum *a,size_t a_degree,gwnum *b,size_t b_degree,gwnum *out,bool defer,bool negate_monic=false){
+    void monic_coefficients(gwnum *a,size_t a_degree,gwnum *b,size_t b_degree,gwnum *out,bool defer,
+                            bool negate_monic=false,bool line_parallel=false){
         const size_t degree=a_degree+b_degree;
         ++stats.polymults;
-        polymult_set_num_threads(&pm,degree<64?1:pm.max_num_threads);
+        polymult_set_num_threads(&pm,degree<64 && !line_parallel?1:pm.max_num_threads);
         const int monic=negate_monic?POLYMULT_INVEC1_MONIC_NEGATE|POLYMULT_INVEC2_MONIC_NEGATE:
             POLYMULT_INVEC1_MONIC|POLYMULT_INVEC2_MONIC;
         const int base_options=monic|(defer?POLYMULT_NO_UNFFT:POLYMULT_NEXTFFT);
@@ -616,24 +618,32 @@ template<class Function> void parallel_points(Context &parent,size_t count,Funct
     parent.check("parallel worker merge");
 }
 constexpr size_t batched_tree_jobs=128;
-template<class Function> void tree_jobs(Context &c,size_t count,Function function){
+template<class Function> void tree_jobs(Context &c,size_t count,Function function,bool line_parallel=false){
     // Select the number of workers from the row's work. A thread limit above
     // count/4 must not turn an otherwise parallel level into a serial level.
-    if(c.stats.fft_length>=65536){
+    if(line_parallel)function(c,0,count);
+    else if(c.stats.fft_length>=65536){
         const size_t jobs_per_worker=c.stats.fft_length>=1048576?1:4;
         parallel_points(c,count,function,count>=batched_tree_jobs?1:jobs_per_worker);
     }else if(count>=batched_tree_jobs && c.o.threads>1)parallel_points(c,count,function,1);
     else function(c,0,count);
 }
+bool gtree_parallel_lines(const Context &c,size_t jobs,size_t width){
+    // Sparse levels leave workers idle. Reuse the root polymult pool for one
+    // product at a time, including a short sibling whose degree normally
+    // falls below the threaded cutoff.
+    return c.stats.fft_length>=262144 && width>=16 && jobs>1 && jobs<c.o.threads &&
+           (jobs<=3 || jobs<=c.o.threads/2);
+}
 View projective_gtree(Context &c,const Array &x,const Array &z){
     const auto count=x.size;
     View row(2*count);
     for(size_t i=0;i<count;++i){row[2*i]=x[i];row[2*i+1]=z[i];}
-    const auto merge=[&](Context &worker,size_t start,size_t width,size_t last){
+    const auto merge=[&](Context &worker,size_t start,size_t width,size_t last,bool line_parallel=false){
         const auto middle=start+width;
         const auto right=std::min(width,last-middle);
         worker.product(row.data()+2*start,width+1,row.data()+2*middle,right+1,
-                       row.data()+2*start,0,width+right+1,0);
+                       row.data()+2*start,0,width+right+1,0,nullptr,false,line_parallel);
     };
     size_t first_width=1;
     if(count>=2 && (c.gw.cpu_flags & (CPU_AVX512F|CPU_FMA3))){
@@ -679,9 +689,10 @@ View projective_gtree(Context &c,const Array &x,const Array &z){
     }
     for(size_t width=first_width;width<count;width*=2){
         const auto jobs=(count+width-1)/(2*width);
+        const bool line_parallel=gtree_parallel_lines(c,jobs,width);
         tree_jobs(c,jobs,[&](Context &worker,size_t begin,size_t end){
-            for(size_t i=begin;i<end;++i)merge(worker,2*width*i,width,count);
-        });
+            for(size_t i=begin;i<end;++i)merge(worker,2*width*i,width,count,line_parallel);
+        },line_parallel);
     }
     row.resize(count+1);
     return row;
@@ -754,10 +765,10 @@ std::unique_ptr<Tree> product_tree(Context &c,const Array &roots,size_t lo,size_
             }
         }
     };
-    const auto merge=[&](Context &worker,size_t offset,size_t width,size_t last,bool defer){
+    const auto merge=[&](Context &worker,size_t offset,size_t width,size_t last,bool defer,bool line_parallel=false){
         if(last-offset<=width)return;
         const size_t right=std::min(width,last-offset-width);
-        worker.monic_coefficients(row+offset+width,right,row+offset,width,row+offset,defer);
+        worker.monic_coefficients(row+offset+width,right,row+offset,width,row+offset,defer,false,line_parallel);
     };
 
     // Finish the lower levels of each signed G tile while its coefficients
@@ -766,14 +777,19 @@ std::unique_ptr<Tree> product_tree(Context &c,const Array &roots,size_t lo,size_
     constexpr size_t max_tiled_roots=20160;
     size_t tile=2;
     constexpr size_t wide_tile_roots=32;
+    const bool serial_tiles=negative_roots && c.o.threads==1 && count<=max_tiled_roots;
+    const bool cache_local_merges=serial_tiles && c.stats.fft_length<=4096 &&
+        CPU_L2_CACHE_SIZE>=1024 && (c.gw.cpu_flags & CPU_AVX512F);
     // Wide coefficients make the serial degree-4..32 merges expensive.
     // Give each worker complete tiles when the small merges would otherwise
     // run serially. Keep batched normalization for larger rows.
     const bool parallel_tiles=negative_roots && c.o.threads>1 && c.stats.fft_length>=65536 &&
         count/wide_tile_roots>=c.o.threads && (count+3)/4<batched_tree_jobs;
-    if(negative_roots && c.o.threads==1 && count<=max_tiled_roots){
+    if(serial_tiles){
         const auto bytes_per_root=gwnum_size(&c.gw)+64;
-        while(tile<32 && 2*tile*bytes_per_root<=256*1024)tile*=2;
+        const size_t max_tile=cache_local_merges?64:32;
+        const size_t cache_budget=cache_local_merges?512*1024:256*1024;
+        while(tile<max_tile && 2*tile*bytes_per_root<=cache_budget)tile*=2;
     }
     if(parallel_tiles)tile=wide_tile_roots;
     if(negative_roots && c.o.check)
@@ -804,10 +820,15 @@ std::unique_ptr<Tree> product_tree(Context &c,const Array &roots,size_t lo,size_
     // right and result can share a range of the packed row.
     for(size_t width=tile;width<count;width*=2){
         const size_t stride=2*width,jobs=(count+stride-1)/stride;
+        // A single worker can normalize each small product while its
+        // coefficients are hot. Wide coefficient and multiworker levels
+        // still batch the transforms over a row.
+        const bool defer=jobs>=batched_tree_jobs && !cache_local_merges;
+        const bool line_parallel=negative_roots && gtree_parallel_lines(c,jobs,width);
         tree_jobs(c,jobs,[&](Context &worker,size_t begin,size_t end){
-            for(size_t j=begin;j<end;++j)merge(worker,j*stride,width,count,jobs>=batched_tree_jobs);
-        });
-        if(jobs>=batched_tree_jobs){
+            for(size_t j=begin;j<end;++j)merge(worker,j*stride,width,count,defer,line_parallel);
+        },line_parallel);
+        if(defer){
             polymult_set_num_threads(&c.pm,c.pm.max_num_threads);
             poly_unfft_fft_coefficients(&c.pm,row,count);
             c.check("G tree coefficient normalization");
@@ -1615,9 +1636,11 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         Array h;
         // Wide AVX-512 coefficients benefit from avoiding a normalization
         // pass, including compact plans on two threads.
+        const bool narrow_single_fold=o.threads==1 && p>=4096 &&
+            stats.fft_length>=896 && stats.fft_length<=1024;
         const bool defer_low=(o.threads==1 || (wide_two_threads && fplan.compact())) &&
                              (c.pm.cpu_flags & CPU_AVX512F) &&
-                             stats.fft_length>=15360 && c.use_deferred_h_fold(p);
+                             (stats.fft_length>=15360 || narrow_single_fold) && c.use_deferred_h_fold(p);
         progress(ECM_GW_GIANT);
         const uint64_t batches=first<=last?1+(last-first)/p:0;
         const bool share_giant_seed=seed_lanes && seed_lanes<=6 && batches && last-first+1>=seed_lanes;
