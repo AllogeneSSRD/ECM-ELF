@@ -272,7 +272,7 @@ void CurveProcess::Impl::line(const std::string &text,bool error,std::ofstream &
         }
     }
     const bool detail=text.rfind("batched_progress:",0)==0||text.rfind("stage2_full_wall:",0)==0||
-        text.rfind("stage2_modulus:",0)==0||text.rfind("real_shape:",0)==0;
+        text.rfind("stage2_modulus:",0)==0||text.rfind("real_shape:",0)==0||text.rfind("stage2_memory:",0)==0;
     const bool tagged=milestone||result||detail||error||text.find("WARNING")!=text.npos;
     // Release the log between pumps so task milestones and both children can append.
     if(!o.log.empty()){

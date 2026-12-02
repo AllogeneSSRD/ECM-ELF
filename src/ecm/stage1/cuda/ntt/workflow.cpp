@@ -48,7 +48,8 @@ void log_ntt_execution(const ExecutionOptions& opt, size_t modulus_bits, size_t 
     std::ostringstream details;
     details << "B1=" << b1 << " iter_total=" << iterations << " device=" << opt.execution.device_index << " chain=" << chain
             << " ntt_bits=" << modulus_bits << " ntt_type="
-            << (plan.pm1_type == ecm_mersenne_ntt::pm1_prpll_3161 ? "71" : plan.weighted ? "weighted" : "linear")
+            << (ecm_mersenne_ntt::is_pm1_prpll(plan.pm1_type) ? std::to_string(plan.pm1_type) :
+                plan.weighted ? "weighted" : "linear")
             << " ntt_length=" << plan.length << " ntt_bpw=" << plan.bpw
             << " naf=" << naf_window << " ntt_batch=" << batch << " ntt_digits=" << plan.digits
             << " ntt_resume=" << resume << " ntt_shape=" << ecm_mersenne_ntt::tune_shape_descriptor(plan)

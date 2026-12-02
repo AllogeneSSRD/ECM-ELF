@@ -1234,6 +1234,7 @@ Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector
     description.source = "prpll-3161";
     description.weighted = true;
     description.pm1_type = pm1_prpll_3161;
+    description.prpll_fft = candidate.fft;
     if (control.describe) control.describe(description);
     check_dictionaries(false);
     if (ready() && control.iterations_started) control.iterations_started(result.budget_bytes - result.owned_bytes);

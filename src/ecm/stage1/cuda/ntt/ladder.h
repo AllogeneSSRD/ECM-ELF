@@ -19,6 +19,7 @@ struct Plan {
     unsigned max_exp = 0;
     unsigned pm1_cached_powers = 0;
     unsigned pm1_type = 1;
+    std::string prpll_fft;
 };
 
 struct BudgetError : std::runtime_error { using std::runtime_error::runtime_error; };

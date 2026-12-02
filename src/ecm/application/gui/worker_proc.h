@@ -89,6 +89,7 @@ public:
         Stage1NttStatus stage1_ntt;
         bool stage1_task_started=false;
         Stage2Status stage2;
+        std::optional<Stage2CpuLayout> stage2_cpu_layout;
         std::vector<std::pair<double,double>> stage2_speed_samples; // v2 queue speed, legacy mean
         bool stage2_task_started=false;
     };

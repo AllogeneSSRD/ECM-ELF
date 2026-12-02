@@ -331,6 +331,8 @@ int run_real(
     }
     {
         bool ok1 = false, ok2 = false;
+        stage2_log::print(stage2_log::phases,"stage2_memory: scope=cuda_arena used_bytes=%llu budget_bytes=%llu\n",
+            (unsigned long long)arena.bytes,(unsigned long long)arena.cap_bytes);
         const auto tree_coefficients=ecm_stage2::tree_operand_coefficients(P_baby);
         const double w1 = (double)real_shape_words(P_baby+1, (int)L.S, &ok1);
         const double w2 = (double)real_shape_words(tree_coefficients, (int)L.S, &ok2);

@@ -20,8 +20,14 @@ void Gpu::buildStage1Plan(GpuCommon shared, unsigned p, const std::filesystem::p
         throw std::runtime_error("the exponent exceeds the PRPLL shape's arithmetic range");
     auto gpu = Gpu::make(p, shared, fft, {}, false, {});
     if (fft.WordSize != 8 || !gpu->in_place || gpu->useLongCarry || gpu->use_graphs || gpu->multi_q ||
-        gpu->l2_striping || gpu->statsBits || gpu->wantROE)
+        gpu->l2_striping || gpu->zero_q || gpu->statsBits || gpu->wantROE)
         throw std::runtime_error("PRPLL replay requires a single stream and in-place short carry");
+    if (shared.args->flags.contains("WMUL") && shared.args->value("WMUL", 2) != gpu->effectiveWmul())
+        throw std::runtime_error("requested WMUL does not fit this PRPLL shape");
+    const auto tail = shared.args->value("TAIL_KERNELS", 2);
+    if (shared.args->flags.contains("TAIL_KERNELS") &&
+        ((tail < 2) != gpu->tail_single_wide || (tail % 2 == 0) != gpu->tail_single_kernel))
+        throw std::runtime_error("requested TAIL_KERNELS does not fit this PRPLL shape");
 
     auto& data = gpu->bufData;
     auto& aux = gpu->bufAux;
@@ -121,6 +127,13 @@ void Gpu::buildStage1Plan(GpuCommon shared, unsigned p, const std::filesystem::p
 namespace ecm_mersenne_ntt {
 unsigned prpll_shape_max_exponent(const std::string& fft) {
     return unsigned(FFTConfig(fft).maxExp());
+}
+
+unsigned prpll_lds_swizzle_mask(int device, const std::string& fft, const std::string& uses) {
+    Args args(true);
+    args.parse("-fft " + fft + " -use " + uses);
+    const auto eligible = Gpu::ldsSwizzleEligible(args, getDevice(device), FFTConfig(fft));
+    return unsigned(eligible.w) | (unsigned(eligible.h) << 1);
 }
 
 #ifdef _WIN32

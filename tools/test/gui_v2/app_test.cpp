@@ -18,6 +18,7 @@
 #include "../../../src/ecm/application/gui_v2/ui/i18n.h"
 #include "../../../src/ecm/application/gui_v2/ui/presentation.h"
 #include "../../../src/ecm/application/gui_v2/ui/worker_presentation.h"
+#include "ecm/stage1/ntt_shape_text.h"
 #include "../../../src/ecm/application/gui_v2/ui/log_presentation.h"
 namespace fs=std::filesystem;
 static void write(const fs::path& p,const std::string& text){std::ofstream f(p,std::ios::binary);f<<text;assert(f.good());}
@@ -737,7 +738,44 @@ static void stage1_details(const fs::path& root) {
         const auto mixed = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt ntt_type=weighted "
             "ntt_length=40960 ntt_shape=" + std::string(sample) + " ntt_graph_bits=0").stage1;
         const auto mixed_details = ecmgui_v2::ui::stage1_execution(mixed,false,true);
+        assert(mixed_details.find("L=40K") != mixed_details.npos);
         assert(mixed_details.find("NTT shape=1:12:r5+1+12:12+1+r5:3 | Graph=0") != mixed_details.npos);
+    }
+    assert(ecmgui_v2::ui::ntt_length_text("1536")=="1536");
+    const auto prpll=ecm_stage1::prpll_shape_text(71,"1:512:3:256:202");
+    assert(prpll=="71:256:3:512:202");
+    const auto prpll_ed=ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt ntt_type=71 "
+        "ntt_length=786432 ntt_shape="+prpll+" ntt_graph_bits=1").stage1;
+    assert(ecmgui_v2::ui::stage1_execution(prpll_ed,false).find("NTT: 768K 71:256:3:512:202")!=std::string::npos);
+    const auto prpll_pm1=ecmgui::parse_line("pm1_stage1_ntt: length=393216 bpw=26 shape="+
+        ecm_stage1::prpll_shape_text(74,"4:256:3:256:101")+" graph=4").stage1;
+    assert(ecmgui_v2::ui::stage1_execution(prpll_pm1,false).find("length=384K | bpw=26 | shape=74:256:3:256:101")!=std::string::npos);
+    {
+        ecmgui::WorkerView worker;
+        worker.stage2=true;
+        worker.execution_target="cpu";
+        worker.stage2_cpu_layout=ecmgui::parse_line("CPU Stage2: P/E threads=[4,6] SMT extra=[1,2]").stage2_cpu_layout;
+        const auto threads=ecmgui_v2::ui::worker_cpu_threads(worker);
+        assert(threads.pe==" | P/E=[4,6]"&&threads.smt=="SMT=[1,2]"&&threads.smt_active);
+        worker.stage2_cpu_layout=ecmgui::parse_line("CPU Stage2: P/E threads=[4,0] SMT extra=[0,0]").stage2_cpu_layout;
+        assert(!ecmgui_v2::ui::worker_cpu_threads(worker).smt_active);
+        worker.execution_target="gpu";
+        assert(ecmgui_v2::ui::worker_cpu_threads(worker).pe.empty());
+    }
+    {
+        ecmgui::Stage2Status curves;
+        const auto apply=[&](const char* line){curves.apply(ecmgui::parse_line(line).stage2);};
+        apply("stage2_plan: available=2 completed=0 B2=5000000 D=1050");
+        apply("stage2_queue: workers=2 completed=0");
+        apply("curve_start: 1/2 record=1 sigma=26 B1=4096 curve_model=ed completed=0");
+        apply("curve_start: 2/2 record=2 sigma=27 B1=4096 curve_model=ed completed=0");
+        apply("[curve 1/2] real_shape: D=1050 P=120");
+        apply("[curve 1/2] stage2_memory: scope=ram used_bytes=7864320000 budget_bytes=8589934592");
+        apply("[curve 2/2] batched_progress: batch=1/2 t=1 s left=1 s scope=cuda_arena used_bytes=1048576000 budget_bytes=2147483648");
+        assert(ecmgui_v2::ui::stage2_construction(curves.curve_for(1),0,false).find("D=1050  P=120  |  RAM commit 7500 / 8192 MiB")!=std::string::npos);
+        assert(ecmgui_v2::ui::stage2_construction(curves.curve_for(2),0,false).find("CUDA arena 1000 / 2048 MiB")!=std::string::npos);
+        apply("[curve 2/2] stage2_memory: scope=opencl_buffers used_bytes=0 budget_bytes=4294967296");
+        assert(ecmgui_v2::ui::stage2_construction(curves.curve_for(2),0,false).find("OpenCL buffers 0 / 4096 MiB")!=std::string::npos);
     }
     const auto unknown_pfa = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt "
         "ntt_length=40960 ntt_shape=1:12:4:16:1:r5,1,12:12,1,r5").stage1;

@@ -304,6 +304,8 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
         e.kind=Kind::Shape;integer("B1",e.b1);integer("B2",e.b2);integer("D",e.d);integer("P",e.p);
         if(!e.p){const char *key=" P=phi(D)/2=";const auto a=line.find(key);if(a!=line.npos){const char *value=line.c_str()+a+std::strlen(key);read_u64(value,e.p);}}
         integer("S_bits",e.bits);if(!e.bits)integer("N_bits",e.bits);
+    } else if(starts_with(line,"stage2_memory:")) {
+        e.kind=Kind::Memory;
     } else if(starts_with(line,"stage2_phase:")) {
         e.kind=Kind::Phase;const auto a=line.find(':')+1,b=line.find(" previous=");
         e.phase=line.substr(a,(b==line.npos?line.size():b)-a);
@@ -347,6 +349,19 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
         if(e.curve_model=="mont") {
             e.param=0;long long value=0;
             if(read_kv_int(line,"param",value) && value>=0 && value<=3)e.param=static_cast<int>(value);
+        }
+    }
+    if(e.kind==Kind::Memory || e.kind==Kind::Batch) {
+        using Scope=Stage2Memory::Scope;
+        std::string scope;
+        std::size_t at=0;
+        if(kv_pos(line,"scope",at))scope=line.substr(at,line.find_first_of(" \t\r\n",at)-at);
+        e.memory.scope=scope=="ram"?Scope::Ram:scope=="cuda_arena"?Scope::CudaArena:
+            scope=="opencl_buffers"?Scope::OpenClBuffers:Scope::None;
+        if(e.memory.scope!=Scope::None) {
+            unsigned long long bytes=0;
+            if(integer("used_bytes",bytes))e.memory.used_bytes=bytes;
+            if(integer("budget_bytes",bytes))e.memory.budget_bytes=bytes;
         }
     }
     return e.kind!=Kind::None;
@@ -417,6 +432,7 @@ void Stage2Curve::apply(const Stage2Event &e) {
         total=e.total;current=std::min(e.done,total);
         record=e.record;sigma=e.sigma;b1=e.b1;engine_seconds=0;batch=batches=0;batch_left=0;elapsed=0;phase="read";
         carrier_exponent=0;carrier_known=false;
+        memory={};
         curve_model=e.curve_model.empty()?"mont":e.curve_model;param=curve_model=="mont"?e.param:-1;
         admitted=e.kind==Kind::CurveStart;
     } else if(e.kind==Kind::Modulus) {
@@ -433,6 +449,7 @@ void Stage2Curve::apply(const Stage2Event &e) {
         if(!e.curve_model.empty()){curve_model=e.curve_model;param=curve_model=="mont"?e.param:-1;}
     } else if(e.kind==Kind::FullWall)engine_seconds=e.seconds;
     else if(e.kind==Kind::GpuFree)gpu_free=true;
+    if(e.memory.scope!=Stage2Memory::Scope::None)memory=e.memory;
 }
 const Stage2Curve& Stage2Status::curve_for(unsigned long long position)const {
     const auto it=curves.find(position);
@@ -632,6 +649,7 @@ ParsedLine parse_line(const std::string &line) {
     }
     if (starts_with(p,"pm1_stage1_ntt:")) {
         out.stage1.backend="ntt";
+        out.stage1.details["method"]="pm1";
         for (const auto* key:{"length","bpw","shape","graph"}) {
             std::string value;
             if (read_kv_token(p,key,value)) out.stage1.details[key]=std::move(value);
@@ -685,6 +703,15 @@ ParsedLine parse_line(const std::string &line) {
         out.kind = LogKind::Event;
         return out;
     }
+    if(starts_with(p,"CPU Stage2: P/E threads=")) {
+        Stage2CpuLayout layout;
+        if(std::sscanf(p.c_str(),"CPU Stage2: P/E threads=[%u,%u] SMT extra=[%u,%u]",
+            &layout.p,&layout.e,&layout.smt_p,&layout.smt_e)==4) {
+            out.stage2_cpu_layout=layout;
+            out.kind=LogKind::Event;
+            return out;
+        }
+    }
     if(starts_with(p,"ECM-ELF ")) {
         const std::size_t end=p.find(' ',8);
         const std::string version=p.substr(8,end==p.npos?p.npos:end-8);
@@ -706,7 +733,7 @@ ParsedLine parse_line(const std::string &line) {
         out.queue_done=starts_with(p,"stage2_complete:");
         const auto kind=out.stage2.kind;
         out.task_completed=kind==Stage2Event::Kind::TaskDone;
-        const bool detail=kind==Stage2Event::Kind::Modulus || kind==Stage2Event::Kind::Shape || kind==Stage2Event::Kind::Batch ||
+        const bool detail=kind==Stage2Event::Kind::Modulus || kind==Stage2Event::Kind::Shape || kind==Stage2Event::Kind::Memory || kind==Stage2Event::Kind::Batch ||
             kind==Stage2Event::Kind::FullWall || kind==Stage2Event::Kind::CurvePrepare || kind==Stage2Event::Kind::GpuFree;
         out.kind=out.queue_done?LogKind::QueueDone:kind==Stage2Event::Kind::CurveFailed?LogKind::Error:detail?LogKind::Raw:LogKind::Event;
         return out;

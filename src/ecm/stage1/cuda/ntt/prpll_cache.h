@@ -23,8 +23,13 @@ struct PrpllUseAxis {
     const char* label;
     int digit_place; // Zero replaces the entire setting. Otherwise replace one decimal digit.
     std::vector<int> values;
+    const char* paired_key = nullptr;
+    std::vector<int> paired_values{}; // Timed with the first value at the same position.
 };
-std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, bool edwards);
+std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, std::string_view fft, bool fused_carry);
+std::vector<PrpllUseAxis> prpll_register_axes(int device, unsigned p,
+    const ecm_stage1::Stage1NttOptions&, bool fused_carry, PrpllPlanKind);
+unsigned prpll_lds_swizzle_axes(int device, const PrpllRecipe&);
 std::optional<int> prpll_use_value(std::string_view uses, std::string_view key);
 std::string prpll_set_use(std::string_view uses, std::string_view key, int value);
 std::filesystem::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe&,

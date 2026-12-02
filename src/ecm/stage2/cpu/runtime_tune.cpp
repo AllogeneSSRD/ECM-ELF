@@ -54,8 +54,8 @@ auto cpu_scope(const CpuIdentity& cpu) {
 }
 
 auto scope(const Key& key, const Candidate& plan) {
-    return std::tuple_cat(cpu_scope(key.cpu), std::tie(key.layout.threads, key.layout.smt_extra, key.gw_version,
-                    key.mersenne, plan.isa, plan.fft_length, key.b1, key.b2, plan.d,
+    return std::tuple_cat(cpu_scope(key.cpu), std::tie(plan.fft_length, key.layout.threads, key.layout.smt_extra,
+                    key.gw_version, key.mersenne, plan.isa, key.b1, key.b2, plan.d,
                     plan.poly_size, plan.f_tree_splits),std::make_tuple(fft_identity(plan.fft_layout)));
 }
 

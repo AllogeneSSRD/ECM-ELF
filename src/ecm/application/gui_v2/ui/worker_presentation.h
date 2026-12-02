@@ -92,6 +92,18 @@ inline std::string worker_device_name(const ecmgui::WorkerView& worker) {
     return device+": "+worker.name;
 }
 
+struct WorkerCpuThreads {
+    std::string pe,smt;
+    bool smt_active=false;
+};
+
+inline WorkerCpuThreads worker_cpu_threads(const ecmgui::WorkerView& worker) {
+    if(!worker.stage2 || worker.execution_target=="gpu" || !worker.stage2_cpu_layout)return {};
+    const auto& layout=*worker.stage2_cpu_layout;
+    const auto pair=[](unsigned p,unsigned e){return "["+std::to_string(p)+","+std::to_string(e)+"]";};
+    return {" | P/E="+pair(layout.p,layout.e),"SMT="+pair(layout.smt_p,layout.smt_e),layout.smt_p||layout.smt_e};
+}
+
 inline std::string worker_task(const ecmgui::WorkerView& worker,bool zh) {
     const auto task=ecmgui::task_display(worker.task);
     if(!task.valid)return text("worker.no_task",zh);
@@ -114,6 +126,14 @@ inline std::string worker_task(const ecmgui::WorkerView& worker,bool zh) {
     return line;
 }
 
+inline std::string ntt_length_text(const std::string& length) {
+    unsigned long long n=0;
+    const auto parsed=std::from_chars(length.data(),length.data()+length.size(),n);
+    if(parsed.ec==std::errc{} && parsed.ptr==length.data()+length.size() && n>=1024 && n%1024==0)
+        return std::to_string(n/1024)+"K";
+    return length;
+}
+
 inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bool zh, bool details = false,
                                     const ecmgui::ProgressInfo* progress = nullptr) {
     if (!execution.valid())
@@ -122,7 +142,7 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
         std::string line="Stage1 CUDA/NTT";
         if (progress && progress->pm1_first_known)
             line+=" | iter="+std::to_string(progress->pm1_first_total);
-        line+=" | length="+execution.details.at("length");
+        line+=" | length="+ntt_length_text(execution.details.at("length"));
         for (const auto* key:{"bpw","shape","graph"}) {
             const auto field=execution.details.find(key);
             if (field!=execution.details.end()) line+=" | "+field->first+"="+field->second;
@@ -150,7 +170,7 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
     if(!details && backend=="ntt"){
         if(const auto bits=field("ntt_bits");!bits.empty())line+=" "+bits+" bits";
         append_field("B1","B1");append_field("iter_total","iter");
-        if(const auto length=field("ntt_length");!length.empty())append("NTT: "+length);
+        if(const auto length=field("ntt_length");!length.empty())append("NTT: "+ntt_length_text(length));
         if(const auto shape=field("ntt_shape");!shape.empty())line+=" "+shape;
         if(const auto naf=field("naf");!naf.empty())line+=" NAF="+naf;
         append_field("ntt_graph_bits", "Graph");
@@ -169,7 +189,7 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
     } else if (backend == "ntt") {
         if (const auto bits = field("ntt_bits"); !bits.empty())
             line += " " + bits + " bits";
-        append_field("ntt_length", "L");
+        if(const auto length=field("ntt_length");!length.empty())append("L="+ntt_length_text(length));
         append_field("ntt_bpw", "bpw");
         if (const auto shape = field("ntt_shape"); !shape.empty())
             append(std::string(text("worker.stage1_ntt_shape", zh)) + "=" + shape);
@@ -298,10 +318,24 @@ inline std::string worker_handoff(const ecmgui::WorkerView& worker,bool zh,bool 
         return std::string("Stage2 → ")+(worker.stage1_handoff.pm1_prime95?"Prime95":text("worker.stage1_handoff_off",zh));
     return stage1_handoff(worker.stage1_handoff,worker.stage1_execution,zh,details);
 }
+inline std::string stage2_memory_text(const ecmgui::Stage2Memory& memory,bool zh) {
+    using Scope=ecmgui::Stage2Memory::Scope;
+    if(memory.scope==Scope::None || (!memory.used_bytes && !memory.budget_bytes))return {};
+    const auto key=memory.scope==Scope::Ram?"worker.memory_commit":
+        memory.scope==Scope::CudaArena?"worker.memory_cuda_arena":"worker.memory_opencl_buffers";
+    const auto mib=[](unsigned long long bytes){
+        char buffer[32];std::snprintf(buffer,sizeof(buffer),"%.0f",bytes/1048576.0);
+        return std::string(buffer);
+    };
+    const auto used=memory.used_bytes?mib(*memory.used_bytes):"--";
+    const auto budget=memory.budget_bytes?(*memory.budget_bytes?mib(*memory.budget_bytes):"∞"):"--";
+    return "  |  "+std::string(text(key,zh))+" "+used+" / "+budget+" MiB";
+}
 inline std::string stage2_shape(const ecmgui::Stage2Curve& s) {
     if(!s.valid)return {};
     const auto value=[](unsigned long long n){return n?std::to_string(n):std::string("--");};
-    return "B1="+value(s.b1)+"  B2="+value(s.b2)+"  S="+value(s.bits)+" bits  D="+value(s.d)+"  P="+value(s.p);
+    return "B1="+value(s.b1)+"  B2="+value(s.b2)+"  S="+value(s.bits)+" bits  D="+value(s.d)+"  P="+value(s.p)+
+        stage2_memory_text(s.memory,false);
 }
 inline std::string worker_shape(const ecmgui::WorkerView& worker) {
     return worker.stage2?stage2_shape(worker.stage2_status):std::string{};
@@ -323,6 +357,7 @@ inline std::string stage2_construction(const ecmgui::Stage2Curve& s,unsigned lon
     line+="  B1="+value(s.b1)+"  B2=";
     if(ratio&&s.b1&&s.b2&&s.b1<=std::numeric_limits<unsigned long long>::max()/ratio&&s.b1*ratio==s.b2)line+=std::to_string(ratio)+"*B1=";
     line+=value(s.b2)+"  sigma="+value(s.sigma)+"  D="+value(s.d)+"  P="+value(s.p);
+    line+=stage2_memory_text(s.memory,zh);
     return line;
 }
 inline std::string worker_construction(const ecmgui::WorkerView& worker,unsigned long long ratio,bool zh){

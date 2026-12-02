@@ -675,14 +675,18 @@ BatchedRun run_batched(
             const size_t arena_mb = (L.arena ? L.arena->mb() : 0);
             stage2_log::print(stage2_log::batches, "batched_progress: batch=%llu/%llu (%.1f%%) t=%.1f s left=%.1f s "
                         "giant=%.1f gtrees=%.1f fold=%.1f | ntt_calls=%llu launches=%llu "
-                        "arena_mb=%llu fuse_builds=%llu fuse_reuse=%llu overflow=%llu\n",
+                        "arena_mb=%llu fuse_builds=%llu fuse_reuse=%llu overflow=%llu "
+                        "scope=%s used_bytes=%llu budget_bytes=%llu\n",
                         b + 1, R.num_poly_g, 100.0 * (double)(b + 1) / (double)R.num_poly_g,
                         done, ((double)R.num_poly_g / (double)(b + 1) - 1.0) * done,
                         R.t_giant, R.t_gtrees, R.t_fold, L.ntt_calls, L.ntt_launches,
                         (unsigned long long)arena_mb,
                         L.arena ? L.arena->fuse_builds : 0ull,
                         L.arena ? L.arena->fuse_hits : 0ull,
-                        L.arena ? L.arena->overflow : 0ull);
+                        L.arena ? L.arena->overflow : 0ull,
+                        L.arena ? "cuda_arena" : "none",
+                        L.arena ? (unsigned long long)L.arena->bytes : 0ull,
+                        L.arena ? (unsigned long long)L.arena->cap_bytes : 0ull);
         }
         }
         schedule.finish();

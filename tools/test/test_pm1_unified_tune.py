@@ -25,7 +25,7 @@ def tune(exe, case, p, default_time=False, log_name="tune.log", backend=None):
     result = subprocess.run([exe, "--config", case / "ecm.toml", "-tune",
                              grid, "4096"],
                             cwd=case, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, timeout=600)
+                            stderr=subprocess.STDOUT, timeout=1200)
     (case / log_name).write_bytes(result.stdout)
     log = result.stdout.decode(errors="replace")
     assert not result.returncode, log
@@ -126,14 +126,17 @@ def check_prpll_use_scan(log, winner_uses):
         r'prpll_use_scan: axis=(\S+) key=(\S+) graph=(\d+) l2=(\d+) baseline_iter_per_s=([\d.]+) use="([^"]*)"\r?\n'
         r'(.*?)prpll_use_best: axis=\1 option=\S+ iter_per_s=([\d.]+) use="([^"]*)"', log, re.S)
     assert len(scans) == log.count("prpll_use_scan:") == log.count("prpll_use_best:"), log
-    assert {"load", "store", "REGTS31"} <= {scan[0] for scan in scans}, log
+    axes = {scan[0] for scan in scans}
+    assert {"load", "store", "TABMUL_CHAIN31", "MODM31", "FAST_BARRIER", "L1CUDA", "INPLACE",
+            "TILE32", "TILE64", "TAIL_KERNELS", "REGMI31", "REGTS31", "REGMO31"} <= axes, log
     assert len({(scan[2], scan[3]) for scan in scans}) == 1, log
-    places = {"load": 1, "store": 1, "carry_load": 10, "carry_store": 10,
-              "trig_frequent_load": 100, "trig_reuse_load": 1000, "trig_once_load": 10000}
+    places = {"load": 1, "store": 1, "trig_frequent_load": 100, "trig_reuse_load": 1000,
+              "trig_once_load": 10000, "cmul61_tab": 1, "cmul61_mid": 10, "cmul61_mid2": 100}
     previous, total = scans[0][5], 0
     for axis, key, _, _, baseline, before, body, best, after in scans:
         assert before == previous, log
-        rows = re.findall(r' +(\S+) +([\d.]+|-) +([\d.]+|-) +(measured|reused|skipped) +([A-Z0-9_]+)=(-?\d+)', body)
+        rows = re.findall(r' +(\S+) +([\d.]+|-) +([\d.]+|-) +(measured|reused|skipped) +([A-Z0-9_]+)=(-?\d+)'
+                          r'(?: +([A-Z0-9_]+)=(-?\d+))?', body)
         assert rows and all(row[4] == key for row in rows), log
         if axis in ("load", "store"):
             count = 6 if axis == "load" else 4
@@ -141,6 +144,13 @@ def check_prpll_use_scan(log, winner_uses):
         before_flags, after_flags = parse_uses(before), parse_uses(after)
         old = int(before_flags.pop(key, 0))
         after_flags.pop(key, None)
+        if axis == "carry_load_store":
+            old_store = int(before_flags.pop("STORES", 0))
+            after_flags.pop("STORES", None)
+            assert [row[0] for row in rows] == [f"{axis}{load}/{store}" for load, store in ((0, 0), (1, 1), (4, 2))], log
+            assert all(int(row[5]) == old + (load - old // 10 % 10) * 10 and row[6] == "STORES"
+                       and int(row[7]) == old_store + (store - old_store // 10 % 10) * 10
+                       for row, (load, store) in zip(rows, ((0, 0), (1, 1), (4, 2)), strict=True)), log
         assert before_flags == after_flags, log
         if axis in places:
             place = places[axis]
@@ -173,6 +183,9 @@ def check_compile_options(exe, root, device, length, p, backend):
     columns, row = document["pm1"]["stage1"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
     options = check_prpll_use_scan(log, winner["prpll_uses"])
+    assert "axis=carry_load_store " in log and "axis=WMUL " in log, log
+    if backend == 74:
+        assert all(f"axis={key} " in log for key in ("TABMUL_CHAIN32", "REGMI32", "REGMO32", "REGCF323161")), log
     assert winner["length"] == stored_length
     assert "prpll_plan" not in columns
     plan = root / "cache/prpll-plans" / winner["prpll_build_kernel"]

@@ -941,10 +941,41 @@ void App::draw(ui::Settings& pending, const ui::Settings& active, const ui::Font
         if (state.ui_scale > 0) pending.scale = state.ui_scale;
     }
 }
+static void draw_worker_detail_text(ImDrawList* draw,ImVec2 pos,float wrap,const std::string& detail,
+                                    bool smt_active,const ui::Palette& colors) {
+    auto* font=ImGui::GetFont();
+    const auto size=ImGui::GetFontSize();
+    const auto white=ImGui::GetColorU32(colors.fg);
+    const auto line_end=detail.find('\n');
+    const auto smt=smt_active?detail.rfind(" SMT=[",line_end):detail.npos;
+    if(smt==detail.npos) {
+        draw->AddText(font,size,pos,white,detail.c_str(),nullptr,wrap);
+        return;
+    }
+    const auto* first_end=detail.data()+std::min(line_end,detail.size());
+    const auto* red_start=detail.data()+smt+1;
+    const auto red=ImGui::GetColorU32(colors.danger);
+    for(auto* start=detail.data();start<first_end;) {
+        const auto* end=font->CalcWordWrapPosition(size,start,first_end,wrap);
+        const auto* split=std::clamp(red_start,start,end);
+        if(start<split)draw->AddText(font,size,pos,white,start,split);
+        if(split<end) {
+            const auto width=ImGui::CalcTextSize(start,split).x;
+            draw->AddText(font,size,{pos.x+width,pos.y},red,split,end);
+        }
+        start=end;
+        while(start<first_end && (*start==' '||*start=='\t'))++start;
+        pos.y+=ImGui::GetTextLineHeight();
+    }
+    if(line_end!=detail.npos)draw->AddText(font,size,pos,white,first_end+1,nullptr,wrap);
+}
+
 std::string App::worker_summary(const ecmgui::WorkerView& worker,bool zh)const {
     const auto task=ui::worker_task(worker,zh);
     std::string summary=std::string(ui::text("worker.task_label",zh))+task;
     if(worker.stage2){
+        const auto threads=ui::worker_cpu_threads(worker);
+        if(!threads.pe.empty())summary+=threads.pe+" "+threads.smt;
         const auto ratio=worker_b2_ratios_.find(worker.index);
         const auto& status=worker.stage2_status;
         for(const auto* curve:status.visible_curves()){
@@ -1055,7 +1086,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
         worker_table_scroll_max_x=ImGui::GetScrollMaxX();
         worker_table_scroll_max_y=ImGui::GetScrollMaxY();worker_table_height=ImGui::GetWindowSize().y;worker_table_content_height=ImGui::GetCurrentWindow()->ContentSize.y;
         const auto table_origin=ImGui::GetWindowPos();worker_table_data_height=ImGui::GetCurrentWindow()->InnerRect.GetHeight();
-        struct SummaryRow {ImVec2 min,max,pos;float wrap,text_height;std::string text;std::vector<std::pair<std::string,float>> curves;bool stage2;};
+        struct SummaryRow {ImVec2 min,max,pos;float wrap,text_height;std::string text;std::vector<std::pair<std::string,float>> curves;bool stage2,smt_active;};
         std::vector<SummaryRow> summaries;auto* table_draw=ImGui::GetWindowDrawList();
         const auto table_clip_min=ImGui::GetWindowDrawList()->GetClipRectMin(),table_clip_max=ImGui::GetWindowDrawList()->GetClipRectMax();
         float body_top=table_clip_min.y;
@@ -1134,7 +1165,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             if(const auto batch=ntt_bar(worker);batch.visible)curves.emplace_back(batch.label,batch.fraction);
             const float height=text_height+curve_bar_pitch*curves.size();
             ImGui::Dummy({1,height});
-            summaries.push_back({{table_clip_min.x,row.y-ImGui::GetStyle().CellPadding.y},{table_clip_max.x,row.y+height+ImGui::GetStyle().CellPadding.y},pos,wrap,text_height,summary,std::move(curves),worker.stage2});
+            summaries.push_back({{table_clip_min.x,row.y-ImGui::GetStyle().CellPadding.y},{table_clip_max.x,row.y+height+ImGui::GetStyle().CellPadding.y},pos,wrap,text_height,summary,std::move(curves),worker.stage2,ui::worker_cpu_threads(worker).smt_active});
             if(ImGui::IsWindowHovered()&&ImGui::IsMouseHoveringRect(pos,{right,pos.y+height})&&!worker.task.empty())ImGui::SetTooltip("%s",worker.task.c_str());
             ImGui::PopID();
         }
@@ -1147,13 +1178,13 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
         if(!summaries.empty())summaries.back().max.y=std::max(summaries.back().max.y,table_clip_max.y);
         for(const auto& row:summaries){
             table_draw->AddRectFilled(row.min,row.max,ImGui::GetColorU32(p.surface));
-            table_draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),row.pos,ImGui::GetColorU32(p.muted),row.text.c_str(),nullptr,row.wrap);
+            draw_worker_detail_text(table_draw,row.pos,row.wrap,row.text,row.smt_active,p);
             float top=row.pos.y+row.text_height,label_width=0;
             for(const auto& curve:row.curves)label_width=std::max(label_width,ImGui::CalcTextSize(curve.first.c_str()).x);
             label_width=std::min(label_width,row.wrap*.65f);
             for(const auto& [full_label,fraction]:row.curves){
                 const auto label=ui::fitted_label(full_label.c_str(),label_width);
-                table_draw->AddText({row.pos.x,top},ImGui::GetColorU32(p.muted),label.c_str());
+                table_draw->AddText({row.pos.x,top},ImGui::GetColorU32(p.fg),label.c_str());
                 const float bar_top=top+(curve_bar_pitch-5*scale)*.5f;
                 const ImVec2 hi{row.pos.x+row.wrap,bar_top+5*scale};
                 const ImVec2 lo{std::min(hi.x,row.pos.x+label_width+8*scale),bar_top};
@@ -1278,7 +1309,15 @@ void App::draw_inspector(const ui::Fonts& fonts) {
     const bool zh=fonts.chinese;
     fonts.push(ui::FontRole::Body);
     if (const auto worker = selected()) {
-        ImGui::Text("%s / %s", worker->name.c_str(), ui::message(ecmgui::state_name(worker->state()),zh).c_str());
+        const auto threads=ui::worker_cpu_threads(*worker);
+        auto heading=worker->name+" / "+ui::message(ecmgui::state_name(worker->state()),zh);
+        if(!threads.pe.empty()) {
+            heading+=threads.pe+" "+threads.smt;
+            const auto wrap=std::max(1.f,ImGui::GetContentRegionAvail().x);
+            draw_worker_detail_text(ImGui::GetWindowDrawList(),ImGui::GetCursorScreenPos(),wrap,heading,
+                                    threads.smt_active,ui::palette(state.ui_theme=="light"));
+            ImGui::Dummy(ImGui::CalcTextSize(heading.c_str(),nullptr,false,wrap));
+        } else ImGui::TextUnformatted(heading.c_str());
         ImGui::TextWrapped("%s", worker->task.c_str()); ImGui::Separator();
         if (worker->stage2 && worker->stage2_status.valid) {
             const auto& s=worker->stage2_status;

@@ -232,6 +232,7 @@ bool WorkerController::start(int index,bool detailed_trace,WorkerStart origin) {
         std::string err;refresh_worker_for_queue(w);
         if(w.proc && w.proc->start(err,origin)) {
             w.stage1_execution = {};
+            w.stage2_cpu_layout.reset();
             update_local_handoff(w);
             w.stage1_ntt={};w.progress={};w.resume_pct=-1;w.last_traced_pct=-1;
             trace("worker "+std::to_string(w.index)+": started pid="+std::to_string(w.proc->pid())+
@@ -456,11 +457,13 @@ void WorkerController::tick() {
             w.version_pid=w.proc->pid();
             w.application_version.clear();
             w.stage1_execution = {};
+            w.stage2_cpu_layout.reset();
             update_local_handoff(w);
             w.stage1_ntt={};w.progress={};w.resume_pct=-1;w.last_traced_pct=-1;
         }
         WorkerProc::DrainedOutput d;
         w.proc->drain(d);
+        if(d.stage2_cpu_layout)w.stage2_cpu_layout=d.stage2_cpu_layout;
         if(w.stage2) for(const auto& line:d.raw) {
             int device=0;char selected[32]{};
             if(std::sscanf(line.c_str(),"stage2_algorithm: bits=%*u selected=%31s device=%d",selected,&device)==2) {

@@ -53,6 +53,7 @@ struct WorkerView {
     Stage1NttStatus stage1_ntt;
     Stage1HandoffPlan stage1_handoff;
     Stage2Status stage2_status;
+    std::optional<Stage2CpuLayout> stage2_cpu_layout;
     std::string application_version;  // observed banner of this worker process
     std::vector<std::string> events;  // event layer (timestamped, ANSI-free)
     std::vector<std::string> raw;     // everything, for the "raw output" toggle

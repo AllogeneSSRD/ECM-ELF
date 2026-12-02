@@ -197,6 +197,7 @@ Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& op
     const auto info = pm1_prpll_plan(device,p,options);
     plan = {};
     plan.pm1_type = info.type;
+    plan.prpll_fft = info.fft;
     plan.weighted = true;
     plan.length = plan.digits = info.length;
     plan.bpw = info.bpw;
@@ -269,7 +270,8 @@ Pm1Progress pm1_prpll_stage1(int device,unsigned p,const std::vector<uint32_t>& 
             plan.bpw = (p+length-1)/length;
             plan.window = graph_bits;
             plan.weighted = true;
-            plan.pm1_type = options.type_pm1;
+            plan.pm1_type = info.type;
+            plan.prpll_fft = info.fft;
             plan.source = guarded ? "prpll-guarded" : "prpll";
             ready(plan);
         }

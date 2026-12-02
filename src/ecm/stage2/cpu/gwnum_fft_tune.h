@@ -124,8 +124,8 @@ inline Config parse(std::string_view spec) {
 }
 
 inline auto decision_key(const Row& row) {
-    return std::tie(row.build, row.cpu, row.layout.threads, row.layout.smt_extra,
-                    row.result.layout.length, row.exponent, row.result.layout.ordinal, row.concurrent, row.threads);
+    return std::tie(row.result.layout.length, row.build, row.cpu, row.layout.threads, row.layout.smt_extra,
+                    row.exponent, row.result.layout.ordinal, row.concurrent, row.threads);
 }
 
 inline bool usable(const Row& row) {

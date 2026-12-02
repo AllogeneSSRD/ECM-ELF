@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 
 // Parsing of the driver's stdout/stderr into the pieces the UI needs
 // (docs/usage/GUI.md sections 7.2 / 7.3).
@@ -90,8 +91,18 @@ struct HitInfo {
     std::string task_key;                // P-1 modulus and B1 for retry deduplication.
 };
 
+struct Stage2Memory {
+    enum class Scope {None,Ram,CudaArena,OpenClBuffers};
+    Scope scope=Scope::None;
+    std::optional<unsigned long long> used_bytes,budget_bytes;
+};
+
+struct Stage2CpuLayout {
+    unsigned p=0,e=0,smt_p=0,smt_e=0;
+};
+
 struct Stage2Event {
-    enum class Kind {None,Plan,Queue,CurvePrepare,CurveStart,GpuFree,CurveFailed,Modulus,Shape,Phase,Batch,FullWall,Result,CurveDone,TaskDone,Complete};
+    enum class Kind {None,Plan,Queue,CurvePrepare,CurveStart,GpuFree,CurveFailed,Modulus,Shape,Memory,Phase,Batch,FullWall,Result,CurveDone,TaskDone,Complete};
     Kind kind=Kind::None;
     unsigned long long total=0,done=0,record=0,sigma=0,b1=0,b2=0,d=0,p=0,bits=0,batch=0,batches=0,carrier_exponent=0;
     bool carrier_known=false,has_completed=false;
@@ -100,6 +111,7 @@ struct Stage2Event {
     double seconds=0,elapsed=0,left=0,eta=-1;
     double active_seconds=-1; // Negative when the worker uses the older log format.
     std::string save,phase,curve_model;
+    Stage2Memory memory;
     int param=-1;
     std::vector<std::string> factors;
 };
@@ -110,6 +122,7 @@ struct Stage2Curve {
     unsigned workers=1;
     double engine_seconds=0,elapsed=0,batch_left=0;
     std::string save,phase,curve_model="mont";
+    Stage2Memory memory;
     int param=0; // Legacy Stage2 lines describe Suyama PARAM0.
     void apply(const Stage2Event &event);
     HitInfo factor_hit(const std::string &factor)const;
@@ -172,6 +185,7 @@ struct ParsedLine {
     Stage1HandoffStatus handoff;
     Stage1NttEvent stage1_ntt;
     Stage2Event stage2;
+    std::optional<Stage2CpuLayout> stage2_cpu_layout;
     bool is_hit = false;
     std::string factor;      // decimal factor of a hit ("factor[i]=<dec>")
     HitInfo hit;             // full D3 hit details (factor + friends)

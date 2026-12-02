@@ -1670,6 +1670,7 @@ bool tune_windows(const Device& device, const ecm_stage1::Stage1Request& request
 } // namespace
 
 std::string tune_shape_descriptor(const Plan& plan) {
+    if (is_pm1_prpll(plan.pm1_type)) return ecm_stage1::prpll_shape_text(plan.pm1_type, plan.prpll_fft);
     return ecm_stage1::ntt_shape_text(plan.weighted ? plan.pm1_type : 0, std::to_string(plan.tile),
                                      plan.forward, plan.inverse, pfa_code(plan));
 }
@@ -2191,7 +2192,7 @@ void check_pm1_tune_time(double deadline) {
     if (ecm_stage1_stop_requested() || (deadline && now_s()>=deadline)) throw TimeLimit{};
 }
 
-constexpr auto prpll_use_benchmark = "prpll-native-use-v2";
+constexpr auto prpll_use_benchmark = "prpll-native-use-v3";
 
 struct PrpllUseTiming {
     double rate;
@@ -2203,36 +2204,70 @@ PrpllUseTiming prpll_use_timing(const Measurement& sample) {
 }
 
 template<class Current, class Measure>
-void tune_prpll_uses(const Stage1NttOptions& runtime,bool edwards,Current current,Measure measure) {
+void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage1NttOptions& runtime,bool edwards,
+                     Current current,Measure measure) {
+    const bool fused_carry = !edwards && runtime.window > 1;
+    std::map<std::string,std::optional<PrpllUseTiming>> measurements;
     bool measured=false;
-    for (const auto& [key,label,place,values]:prpll_use_axes(runtime.type_pm1,edwards)) {
+    const auto scan=[&](const PrpllUseAxis& axis) {
+        check_pm1_tune_time(deadline);
+        const auto& [key,label,place,values,paired_key,paired_values]=axis;
         const auto [base,timing]=current();
         const int packed=prpll_use_value(base,key).value_or(0);
-        const auto option_name=[&](int value) { return std::string(label)+(place ? "" : "=")+std::to_string(value); };
+        const int paired_packed=paired_key ? prpll_use_value(base,paired_key).value_or(0) : 0;
+        const auto option_name=[&](int value,int paired_value) {
+            auto name=std::string(label)+(place ? "" : "=")+std::to_string(value);
+            if (paired_key) name+='/'+std::to_string(paired_value);
+            return name;
+        };
+        const auto replace=[&](int setting,int value) { return place ? setting+(value-setting/place%10)*place : value; };
+        const auto digit=[&](int setting) { return place ? setting/place%10 : setting; };
         ecm_log_accent(EcmLogAccent::Subtitle,
                        "prpll_use_scan: axis=%s key=%s graph=%d l2=%u baseline_iter_per_s=%.3f use=\"%s\"\n",
                        label,key,runtime.window,unsigned(runtime.prpll_l2),timing.rate,base.c_str());
         ecm_ts_fprintf(stdout,"  %-22s %12s %11s  %-8s %s\n","Option","iter/s","GPU ms","Status","Compiled value");
-        for (const int value:values) {
-            const int encoded=place ? packed+(value-packed/place%10)*place : value;
+        for (size_t i=0; i<values.size(); ++i) {
+            const int value=values[i];
+            const int paired_value=paired_key ? paired_values[i] : 0;
+            const int encoded=replace(packed,value);
             auto candidate=prpll_set_use(base,key,encoded);
-            const bool reused=candidate==base;
-            const auto tested=reused ? std::optional{timing} : measure(std::move(candidate));
-            const auto option=option_name(value);
+            auto compiled=std::string(key)+'='+std::to_string(encoded);
+            if (paired_key) {
+                const int paired_encoded=replace(paired_packed,paired_value);
+                candidate=prpll_set_use(candidate,paired_key,paired_encoded);
+                compiled+=' '+std::string(paired_key)+'='+std::to_string(paired_encoded);
+            }
+            const auto found=measurements.find(candidate);
+            const bool reused=candidate==base || found!=measurements.end();
+            const auto tested=candidate==base ? std::optional{timing}
+                : found!=measurements.end() ? found->second : measure(candidate);
+            if (!reused) measurements.emplace(std::move(candidate),tested);
+            const auto option=option_name(value,paired_value);
             if (tested) {
-                ecm_ts_fprintf(stdout,"  %-22s %12.3f %11.3f  %-8s %s=%d\n",option.c_str(),tested->rate,tested->ms,
-                               reused ? "reused" : "measured",key,encoded);
+                ecm_ts_fprintf(stdout,"  %-22s %12.3f %11.3f  %-8s %s\n",option.c_str(),tested->rate,tested->ms,
+                               reused ? "reused" : "measured",compiled.c_str());
                 measured |= !reused;
             } else {
-                ecm_ts_fprintf(stdout,"  %-22s %12s %11s  %-8s %s=%d\n",option.c_str(),"-","-","skipped",key,encoded);
+                ecm_ts_fprintf(stdout,"  %-22s %12s %11s  %-8s %s\n",option.c_str(),"-","-","skipped",compiled.c_str());
             }
         }
         const auto [winner,result]=current();
         const auto encoded=prpll_use_value(winner,key);
-        const auto option=encoded ? option_name(place ? *encoded/place%10 : *encoded) : "default";
+        const auto second=paired_key ? prpll_use_value(winner,paired_key) : std::optional<int>{};
+        const auto option=encoded || second ? option_name(digit(encoded.value_or(0)),digit(second.value_or(0))) : "default";
         ecm_log_accent(EcmLogAccent::Report,"prpll_use_best: axis=%s option=%s iter_per_s=%.3f use=\"%s\"\n",
                        label,option.c_str(),result.rate,winner.c_str());
-    }
+    };
+    for (const auto& axis:prpll_use_axes(runtime.type_pm1,runtime.prpll_fft,fused_carry)) scan(axis);
+    check_pm1_tune_time(deadline);
+    auto settled=runtime;
+    settled.prpll_uses=current().first;
+    const auto swizzle=prpll_lds_swizzle_axes(device.index,{settled.prpll_fft,settled.prpll_uses});
+    if (swizzle & 1) scan({"LDSSWIZ_W","LDSSWIZ_W",0,{0,1}});
+    if (swizzle & 2) scan({"LDSSWIZ_H","LDSSWIZ_H",0,{0,1}});
+    settled.prpll_uses=current().first;
+    const auto kind=edwards ? PrpllPlanKind::Edwards : PrpllPlanKind::Pm1;
+    for (const auto& axis:prpll_register_axes(device.index,p,settled,fused_carry || edwards,kind)) scan(axis);
     if (!measured) throw std::runtime_error("no native PRPLL -use variant passed tuning");
 }
 
@@ -2278,15 +2313,20 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
     };
     tune_runtime(screen.options,false);
     if (!best) return false;
-    const auto runtime=options;
-    tune_prpll_uses(runtime,false,[&] { return std::pair{options.prpll_uses,prpll_use_timing(*best)}; },
-        [&](std::string uses) {
-            auto candidate=runtime;
-            candidate.prpll_uses=std::move(uses);
-            return sample(candidate,false);
-        });
-    const auto winner=options;
-    tune_runtime(winner,true);
+    const bool started_fused=options.window>1;
+    const auto tune_uses=[&] {
+        const auto runtime=options;
+        tune_prpll_uses(device,p,deadline,runtime,false,[&] { return std::pair{options.prpll_uses,prpll_use_timing(*best)}; },
+            [&](std::string uses) {
+                auto candidate=runtime;
+                candidate.prpll_uses=std::move(uses);
+                return sample(candidate,false);
+            });
+        const auto winner=options;
+        tune_runtime(winner,true);
+    };
+    tune_uses();
+    if (!started_fused && options.window>1) tune_uses();
     const auto selected=pm1_prpll_plan(device.index,p,options);
     options.prpll_plan=selected.id;
     const double rate=best->throughput()*best->steps;
@@ -2730,7 +2770,7 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                     tune_runtime(candidate,nullptr);
                     if (best) {
                         const auto runtime=best->options;
-                        tune_prpll_uses(runtime,true,[&] {
+                        tune_prpll_uses(device,p,deadline,runtime,true,[&] {
                             return std::pair{best->choice.uses,prpll_use_timing(best->sample)};
                         },[&](std::string uses) -> std::optional<PrpllUseTiming> {
                             auto tested=measure({candidate.fft,std::move(uses)},runtime.window,runtime.prpll_l2,grid.fine_repeats);
@@ -2872,7 +2912,7 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
                 ecm_io::write_atomic(path,profile.serialize(true));
         }
         const auto device = device_info(task.execution.device_index, task.execution.ntt.memory_mib);
-        ecm_ts_fprintf(stdout,"ntt_shape = convolution:tile_layers:forward:inverse:pfa\n");
+        ecm_ts_fprintf(stdout,"ntt_shape = convolution:tile_layers:forward:inverse:pfa or PRPLL_type:H:M:W:variant\n");
         ecm_ts_fprintf(stdout,"convolution 0=linear 1=weighted; pfa 0=none 1=direct 2=coalesced 3=coalesced+outer\n");
         std::vector<unsigned> windows;
         if (!edwards) windows = {0};

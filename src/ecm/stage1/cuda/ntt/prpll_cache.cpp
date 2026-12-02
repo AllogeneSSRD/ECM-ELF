@@ -49,6 +49,14 @@ struct PlanBuildDirectory {
             fs::remove_all(directory, error);
     }
 };
+
+std::string compile_uses(const std::string& uses) {
+    const char* layout = prpll_use_value(uses, "INPLACE") ? "" : "INPLACE=1,";
+    auto flags = ecm_stage1::normalize_prpll_uses(std::string(layout) +
+        "GRAPHS=0,MULTI_Q=0,L2_STRIPING=0,PDL=0,STATS=0," + uses);
+    flags.erase(std::remove(flags.begin(), flags.end(), ' '), flags.end());
+    return flags;
+}
 } // namespace
 
 unsigned prpll_recipe_length(std::string_view fft) {
@@ -102,29 +110,49 @@ std::vector<PrpllRecipe> prpll_recipes(unsigned type, unsigned p, unsigned fixed
     return result;
 }
 
-std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, bool edwards) {
+std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, std::string_view fft, bool fused_carry) {
+    const bool hybrid = type == pm1_prpll_323161;
     std::vector<PrpllUseAxis> axes{
         {"LOADS", "load", 1, {0, 1, 2, 3, 4, 5}},
-        {"STORES", "store", 1, {0, 1, 2, 3}},
+        {"STORES", "store", 1, {0, 1, 2, 3}}
+    };
+    if (fused_carry) axes.push_back({"LOADS", "carry_load_store", 10, {0, 1, 4}, "STORES", {0, 1, 2}});
+    axes.insert(axes.end(), {
         {"LOADS", "trig_frequent_load", 100, {0, 5}},
         {"LOADS", "trig_reuse_load", 1000, {0, 1, 2, 3, 4, 5}},
         {"LOADS", "trig_once_load", 10000, {0, 1, 2, 3, 4, 5}},
+        {"FAST_BARRIER", "FAST_BARRIER", 0, {0, 1}},
         {"TAIL_TRIGS31", "TAIL_TRIGS31", 0, {0, 1}},
-        {"TAIL_TRIGS61", "TAIL_TRIGS61", 0, {0, 1}}
-    };
+        {"TAIL_TRIGS61", "TAIL_TRIGS61", 0, {0, 1}},
+        {"TABMUL_CHAIN31", "TABMUL_CHAIN31", 0, {0, 1}},
+        {"CMUL61WHERE", "cmul61_tab", 1, {0, 1}},
+        {"CMUL61WHERE", "cmul61_mid", 10, {0, 1}},
+        {"CMUL61WHERE", "cmul61_mid2", 100, {0, 1}}
+    });
     const auto add = [&](const char* key, std::vector<int> values) {
         axes.push_back({key, key, 0, std::move(values)});
     };
-    if (!edwards) {
-        axes.push_back({"LOADS", "carry_load", 10, {0, 1, 4}});
-        axes.push_back({"STORES", "carry_store", 10, {0, 1, 2}});
-        if (type == pm1_prpll_323161) add("TAIL_TRIGS32", {0, 1, 2});
-        add("NTT_WEIGHT_TABLE", {0, 1, 2, 3});
-        add(type == pm1_prpll_3161 ? "REGCF3161" : "REGCF323161", {-1, 8});
+    if (hybrid) {
+        add("TAIL_TRIGS32", {0, 1, 2});
+        add("TABMUL_CHAIN32", {0, 1});
     }
-    add("REGTS31", {-1, 72});
-    add("REGTS61", {-1, 72});
-    if (type == pm1_prpll_323161) add("REGTS32", {-1, 72});
+    add("MODM31", {0, 1, 2, 3});
+    add("UNROLL_W", {0, 1});
+    add("UNROLL_H", {0, 1});
+    if (fft.substr(2, 4) == "256:") add("256RADIX8_W", {0, 1});
+    const auto height_end = fft.rfind(':');
+    if (fft.substr(fft.rfind(':', height_end - 1) + 1, 4) == "256:") add("256RADIX8_H", {0, 1});
+    add("ZEROHACK_W", {0, 1});
+    add("ZEROHACK_H", {0, 1});
+    add("L1CUDA", {0, 1, 3});
+    add("INPLACE", {1, 2, 3});
+    add("TILE64", {8, 16});
+    add("TILE32", {8, 16});
+    if (fused_carry) {
+        add("NTT_WEIGHT_TABLE", {0, 1, 2, 3});
+        add("WMUL", {1, 2, 4});
+    }
+    add("TAIL_KERNELS", {0, 1, 2, 3});
     return axes;
 }
 
@@ -162,6 +190,82 @@ std::string prpll_set_use(std::string_view uses, std::string_view key, int value
     return ecm_stage1::normalize_prpll_uses(recipe);
 }
 
+unsigned prpll_lds_swizzle_axes(int device, const PrpllRecipe& recipe) {
+    return prpll_lds_swizzle_mask(device, recipe.fft, compile_uses(recipe.uses));
+}
+
+std::vector<PrpllUseAxis> prpll_register_axes(int device, unsigned p,
+    const ecm_stage1::Stage1NttOptions& options, bool fused_carry, PrpllPlanKind kind) {
+    const auto path = cache_prpll_recipe(device, p, {options.prpll_fft, options.prpll_uses}, options, kind);
+    ecm_prpll::Session gpu;
+    ecm_prpll::Plan plan(gpu, path, device, true, true, false);
+    constexpr int max_launch_bounds = 20;
+    const int registers_per_sm = int(gpu.attribute(CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_MULTIPROCESSOR));
+    const int registers_per_block = int(gpu.attribute(CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_BLOCK));
+    const int max_threads = int(gpu.attribute(CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR));
+    const int max_blocks = int(gpu.attribute(CU_DEVICE_ATTRIBUTE_MAX_BLOCKS_PER_MULTIPROCESSOR));
+    const int shared_per_sm = int(gpu.attribute(CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR));
+    const int reserved_shared = int(gpu.attribute(CU_DEVICE_ATTRIBUTE_RESERVED_SHARED_MEMORY_PER_BLOCK));
+    const auto& single = plan.phases.at("single1");
+    const std::pair<const char*, const char*> keys[]{
+        {"REGMI31", "fftMiddleInGF31"}, {"REGMI61", "fftMiddleInGF61"}, {"REGMI32", "fftMiddleIn"},
+        {"REGTS31", "tailSquareGF31"}, {"REGTS61", "tailSquareGF61"}, {"REGTS32", "tailSquare"},
+        {"REGMO31", "fftMiddleOutGF31"}, {"REGMO61", "fftMiddleOutGF61"}, {"REGMO32", "fftMiddleOut"},
+        {options.type_pm1 == pm1_prpll_3161 ? "REGCF3161" : "REGCF323161", "carryFused"}
+    };
+    std::vector<PrpllUseAxis> axes;
+    const auto edwards_kernel = [&](std::string_view symbol) -> const ecm_prpll::Launch* {
+        const auto find = [&](const char* phase) -> const ecm_prpll::Launch* {
+            const auto it = plan.phases.find(phase);
+            return it == plan.phases.end() ? nullptr : &it->second.front();
+        };
+        if (symbol == "tailSquareGF31") {
+            if (const auto* quad = find("edwardsQuad31")) return quad;
+            return find("edwardsTail31");
+        }
+        if (symbol == "tailSquareGF61") {
+            if (const auto* late = find("edwardsQuadLate61")) return late;
+            if (const auto* quad = find("edwardsQuad61")) return quad;
+            return find("edwardsTail61");
+        }
+        return symbol == "carryFused" ? find("edwardsCarry") : nullptr;
+    };
+    for (const auto& [key, symbol] : keys) {
+        const bool carry = std::string_view(symbol) == "carryFused";
+        if (carry && !fused_carry) continue;
+        const auto& phase = carry ? plan.phases.at("first1") : single;
+        const auto regular = std::find_if(phase.begin(), phase.end(), [&](const auto& launch) { return launch.symbol == symbol; });
+        const auto* node = kind == PrpllPlanKind::Edwards ? edwards_kernel(symbol) : nullptr;
+        if (!node && regular != phase.end()) node = &*regular;
+        if (!node) continue;
+        const auto& params = node->params;
+        const int threads = int(params.blockDimX * params.blockDimY * params.blockDimZ);
+        const int warps = (threads + 31) / 32;
+        int active = 0, static_shared = 0;
+        ecm_prpll::cuda(cuOccupancyMaxActiveBlocksPerMultiprocessor(&active, params.func, threads, params.sharedMemBytes),
+                       "query PRPLL kernel occupancy");
+        ecm_prpll::cuda(cuFuncGetAttribute(&static_shared, CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES, params.func),
+                       "query PRPLL kernel shared memory");
+        if (!active) continue;
+        const int shared = static_shared + int(params.sharedMemBytes);
+        const int shared_limit = shared ? shared_per_sm / (shared + reserved_shared) : max_blocks;
+        const int limit = std::min({max_launch_bounds, max_blocks, max_threads / threads, shared_limit});
+        const auto regs_for = [&](int blocks) {
+            return std::min({255, registers_per_block / threads, registers_per_sm / (blocks * warps * 256) * 8});
+        };
+        std::vector<int> values{-1};
+        for (const int blocks : {active - 1, active, active + 1, active + 2}) {
+            if (blocks >= 1 && (blocks >= 2 || blocks == active) && blocks <= limit && regs_for(blocks) >= 24)
+                values.push_back(blocks);
+        }
+        const int cap = regs_for(active);
+        if (cap > max_launch_bounds) values.push_back(cap);
+        if (values.size() > 1 || prpll_use_value(options.prpll_uses, key).value_or(0) > 0)
+            axes.push_back({key, key, 0, std::move(values)});
+    }
+    return axes;
+}
+
 fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
     const ecm_stage1::Stage1NttOptions& options, PrpllPlanKind kind) {
     const auto length = prpll_recipe_length(recipe.fft);
@@ -196,11 +300,7 @@ fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
     fs::create_directories(builds);
     const PlanBuildDirectory build{builds, create_build_dir(builds, key)};
     const auto payload = build.path / "plan";
-    const auto flags = ecm_stage1::normalize_prpll_uses(
-        "INPLACE=1,GRAPHS=0,MULTI_Q=0,L2_STRIPING=0,PDL=0,STATS=0," + uses);
-    std::string command_uses;
-    std::copy_if(flags.begin(), flags.end(), std::back_inserter(command_uses), [](char c) { return c != ' '; });
-    build_prpll_plan(device, p, recipe.fft, command_uses, kernel, payload, edwards);
+    build_prpll_plan(device, p, recipe.fft, compile_uses(uses), kernel, payload, edwards);
     std::ifstream manifest(payload / "plan.txt");
     if (!manifest)
         throw std::runtime_error("PRPLL planner did not produce a native plan in " + build.path.u8string());

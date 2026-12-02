@@ -455,6 +455,11 @@ int ecm_cuda_stage2_run(const char*n,const char*x,uint64_t sigma,uint64_t b1,uin
         std::cout<<"stage2_opencl: device="<<index<<" name="<<ds[index].name<<" target_bits="<<m.target_bits()<<" arithmetic_bits="<<m.S<<" carrier="<<carrier<<" point_backend="<<(generator.device?"opencl":"cpu_gmp")<<" point_chunk="<<generator.chunk<<" point_group="<<generator.group<<" giant_base="<<generator.use_giant_base<<" normalization=cpu_batch256 gcd=cpu_gmp payload_budget_bytes="<<options.budget_bytes<<" free_memory_known=0\n";
         const auto g_batch=g_batch_size(s,ds[index],m.W,carrier);
         print_shape(s,b1,b2,unsigned(m.S),g_batch);
+        {
+            const auto mem=runtime.memory();
+            stage2_log::print(stage2_log::phases,"stage2_memory: scope=opencl_buffers used_bytes=%llu budget_bytes=%llu\n",
+                mem.live_bytes,mem.budget_bytes);
+        }
         auto finish=[&](){field.finish();runtime.finish();for(const auto&f:factors){Big v;if(mpz_set_str(v.v,f.c_str(),10))throw std::runtime_error("factor encoding");if(mpz_cmp_ui(v.v,1)<=0||mpz_cmp(v.v,m.target())>=0||!mpz_divisible_p(m.target(),v.v))throw std::runtime_error("factor validation");}
             const double tail=now()-begin-result.phases.total();result.phases.seconds[9]=std::max(0.,tail);result.phases.complete=true;result.total_seconds=result.phases.total();result.init_seconds=0;for(unsigned k=0;k<4;++k)result.init_seconds+=result.phases.seconds[k];result.main_seconds=result.total_seconds-result.init_seconds;result.clean=true;result.fold_resident=true;result.frontier_resident=true;
             const auto mem=runtime.memory();stage2_log::print(stage2_log::curve,"stage2_full_wall: curve=1 shape=%.6f init=%.6f main=%.6f total=%.6f backend=opencl-ntt (planning/JIT/selftest included; Stage1 excluded)\n",result.phases.seconds[0],result.init_seconds,result.main_seconds,result.total_seconds);
@@ -535,7 +540,11 @@ int ecm_cuda_stage2_run(const char*n,const char*x,uint64_t sigma,uint64_t b1,uin
                 first+=count;offset+=count;filled+=count;
                 if(filled==target){
                     tree.append(roots,time_tree?&tree_timing:nullptr);roots={};filled=0;++batches;
-                    if(stage2_log::enabled(stage2_log::batches))std::cout<<"batched_progress: batch="<<batches<<'/'<<(1+(s.giants-1)/g_batch)<<" points="<<first-1<<'/'<<s.giants<<" backend=opencl\n";
+                    if(stage2_log::enabled(stage2_log::batches)){
+                        const auto mem=runtime.memory();
+                        std::cout<<"batched_progress: batch="<<batches<<'/'<<(1+(s.giants-1)/g_batch)<<" points="<<first-1<<'/'<<s.giants
+                            <<" backend=opencl scope=opencl_buffers used_bytes="<<mem.live_bytes<<" budget_bytes="<<mem.budget_bytes<<'\n';
+                    }
                 }
                 result.gtrees_seconds+=now()-t;
             }

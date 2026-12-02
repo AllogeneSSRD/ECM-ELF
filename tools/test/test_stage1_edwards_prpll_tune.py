@@ -79,12 +79,12 @@ def main():
 
     case, config = shared_case("tune", "auto")
     tune = [exe, "--config", config, "-tune", f"ntt,type=71,exp={p},naf=6,batch=1,repeat=1:1", str(b1)]
-    log = run(tune, case, timeout=600)
+    log = run(tune, case, timeout=1200)
     assert "stage1_ntt_prpll_length:" in log and "stage1_ntt_prpll_best:" in log and "target_ms=100" in log
     document = tomllib.loads(profile.read_text())
     columns, row = document["ntt"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
-    assert winner["benchmark_kind"] == "prpll-native-use-v2"
+    assert winner["benchmark_kind"] == "prpll-native-use-v3"
     check_prpll_use_scan(log, winner["prpll_uses"])
     assert document["profile"]["format"] == 22 and winner["ntt_type"] == "stage1_prpll"
     assert winner["reference_bits"] == p and winner["naf_window"] == 6 and winner["batch"] == 1
@@ -102,13 +102,13 @@ def main():
     assert rechecked["prpll_uses"] == winner["prpll_uses"]
     assert f"graph={rechecked['graph_bits']} l2={rechecked['l2_persist']} " in log
 
-    # A profile produced by the earlier two-value LOADS search needs the full scan.
-    profile.write_text(profile.read_text().replace('"prpll-native-use-v2"', '"prpll-native-use"'))
-    log = run(tune, case, "upgrade", timeout=600)
+    # A profile produced before the expanded use search needs the new scan.
+    profile.write_text(profile.read_text().replace('"prpll-native-use-v3"', '"prpll-native-use-v2"'))
+    log = run(tune, case, "upgrade", timeout=1200)
     assert "stage1_ntt_prpll_recheck:" not in log and "prpll_use_scan: axis=load " in log
 
     forced = [*tune[:-2], tune[-2] + ",force", tune[-1]]
-    log = run(forced, case, "force", timeout=600)
+    log = run(forced, case, "force", timeout=1200)
     assert "stage1_ntt_prpll_length:" in log and "stage1_ntt_prpll_best:" in log
     columns, row = tomllib.loads(profile.read_text())["ntt"]["matrix"]
     winner = dict(zip(columns, row, strict=True))

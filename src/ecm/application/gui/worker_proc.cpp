@@ -340,6 +340,7 @@ void WorkerProc::drain(DrainedOutput &out) {
             completed_tasks_=(std::max)(completed_tasks_,completed);
         }
         if(!pl.application_version.empty())out.application_version=pl.application_version;
+        if(spawn_.stage2 && pl.stage2_cpu_layout)out.stage2_cpu_layout=pl.stage2_cpu_layout;
         if (!spawn_.stage2) {
             if (!pl.start_line.empty()) {
                 out.stage1 = {};

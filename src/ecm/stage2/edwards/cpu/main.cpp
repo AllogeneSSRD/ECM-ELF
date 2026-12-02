@@ -28,6 +28,13 @@
 #include "ecm/platform/fingerprint.h"
 #include "../../cpu/thread_layout.h"
 #include "../../cpu/gwnum_fft_tune.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#endif
 
 #ifndef ECM_BUILD_ID
 #define ECM_BUILD_ID ecm_program::version
@@ -361,12 +368,24 @@ struct TunePlans {
                          candidates.end());
     }
 };
+std::string ram_sample(uint64_t budget_mib) {
+    auto fields="scope=ram budget_bytes="+std::to_string(budget_mib*1048576);
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS_EX memory{};
+    memory.cb=sizeof(memory);
+    if(K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),sizeof(memory)))
+        fields+=" used_bytes="+std::to_string(memory.PrivateUsage);
+#endif
+    return fields;
+}
+
 struct CurveProgress {
     const s2prod::QueueReport &report;
     const SavedCurve &curve;
     uint64_t b2;
     size_t bits;
     bool batches;
+    uint64_t memory_mib;
     double phase_start=0;
     std::exception_ptr error;
 
@@ -383,7 +402,7 @@ struct CurveProgress {
             if(!batches || !e.batch || e.batch>e.batches)return;
             const double time=std::max(0.,e.elapsed-phase_start);
             out<<"batched_progress: batch="<<e.batch<<'/'<<e.batches<<" t="<<time
-               <<" s left="<<time*(e.batches-e.batch)/e.batch<<" s backend=gwpoly";
+               <<" s left="<<time*(e.batches-e.batch)/e.batch<<" s backend=gwpoly "<<ram_sample(memory_mib);
         } else {
             const char *phase=nullptr;
             switch(e.kind) {
@@ -408,6 +427,7 @@ struct CurveProgress {
             phase_start=e.elapsed;
         }
         report(out.str(),false);
+        if(e.kind!=ECM_GW_BATCH)report("stage2_memory: "+ram_sample(memory_mib),false);
     }
 };
 
@@ -479,7 +499,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                     (o.tune_runtime || fs::is_regular_file(o.tune_profile,tune_error));
                 gw.tune_candidate_limit=use_profile?o.tune_candidate_limit:1;
                 gw.dense_d=o.tune_dense_d;
-                CurveProgress progress{log,r,o.b2,mpz_sizeinbase(n.v,2),o.gui || stage2_log::enabled(stage2_log::batches)};
+                CurveProgress progress{log,r,o.b2,mpz_sizeinbase(n.v,2),o.gui || stage2_log::enabled(stage2_log::batches),o.memory};
                 if(o.gui || stage2_log::enabled(stage2_log::phases)) {
                     gw.progress=CurveProgress::receive;
                     gw.progress_context=&progress;
@@ -579,6 +599,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                 mpz_set(p->x,x.v);p->B1done=static_cast<double>(r.b1);set64(p->B2,o.b2);
                 if(o.b2_min)set64(p->B2min,o.b2_min);
                 p->maxmem=static_cast<double>(o.memory)*1048576.0;p->use_ntt=selected.backend=="ntt";p->S=1;p->verbose=verbose?2:0;p->stop_asap=cancel;
+                if(o.gui || stage2_log::enabled(stage2_log::phases))log("stage2_memory: "+ram_sample(o.memory),false);
                 const int rc=ecm_factor(f.v,n.v,static_cast<double>(r.b1),p);
                 if(cancel())return false; // libecm may return NF on interruption.
                 if(rc<0)throw std::runtime_error("libecm failed; no result published for current curve");
