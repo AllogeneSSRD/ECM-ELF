@@ -621,36 +621,51 @@ View projective_gtree(Context &c,const Array &x,const Array &z){
     const auto count=x.size;
     View row(2*count);
     for(size_t i=0;i<count;++i){row[2*i]=x[i];row[2*i+1]=z[i];}
+    const auto merge=[&](Context &worker,size_t start,size_t width,size_t last){
+        const auto middle=start+width;
+        const auto right=std::min(width,last-middle);
+        worker.product(row.data()+2*start,width+1,row.data()+2*middle,right+1,
+                       row.data()+2*start,0,width+right+1,0);
+    };
     size_t first_width=1;
     if(count>=2 && (c.gw.cpu_flags & (CPU_AVX512F|CPU_FMA3))){
         // (a+bT)(d+eT). One fused multiply-add computes the middle
         // coefficient; the two endpoint products can overwrite their inputs.
-        tree_jobs(c,count/2,[&](Context &worker,size_t begin,size_t end){
-            Array middle(worker.gw,1);
-            for(size_t i=begin;i<end;++i){
-                auto *v=row.data()+4*i;
-                gwmulmuladd5(&worker.gw,v[0],v[3],v[1],v[2],middle[0],
+        const auto pairs=[&](Context &worker,gwnum middle,size_t first,size_t last){
+            for(size_t offset=first;offset+1<last;offset+=2){
+                auto *v=row.data()+2*offset;
+                gwmulmuladd5(&worker.gw,v[0],v[3],v[1],v[2],middle,
                              GWMUL_FFT_S1234|GWMUL_STARTNEXTFFT);
                 gwmul3(&worker.gw,v[0],v[2],v[0],GWMUL_STARTNEXTFFT);
                 gwmul3(&worker.gw,v[1],v[3],v[2],GWMUL_STARTNEXTFFT);
-                gwcopy(&worker.gw,middle[0],v[1]);
+                gwcopy(&worker.gw,middle,v[1]);
             }
-            worker.check("projective linear pairs");
+        };
+        // Reuse the same worker contexts and polymult plans for the lower
+        // levels. Power-of-two tiles keep the original pairing and tail.
+        size_t tile=2;
+        if(c.stats.fft_length>=1048576 && c.o.threads>1){
+            while(tile<32 && count/(2*tile)>=c.o.threads)tile*=2;
+        }
+        const auto tiles=tile==2?count/2:(count+tile-1)/tile;
+        tree_jobs(c,tiles,[&](Context &worker,size_t begin,size_t end){
+            Array middle(worker.gw,1);
+            for(size_t i=begin;i<end;++i){
+                const auto first=i*tile,last=std::min(count,first+tile);
+                pairs(worker,middle[0],first,last);
+                for(size_t width=2;width<last-first;width*=2)
+                    for(size_t offset=first;offset+width<last;offset+=2*width)
+                        merge(worker,offset,width,last);
+            }
+            worker.check("projective G tree tiles");
         });
-        first_width=2;
+        first_width=tile;
     }
     for(size_t width=first_width;width<count;width*=2){
         const auto jobs=(count+width-1)/(2*width);
-        const auto combine=[&](Context &worker,size_t begin,size_t end){
-            for(size_t i=begin;i<end;++i){
-                const auto start=2*width*i;
-                const auto middle=start+width;
-                const auto right=std::min(width,count-middle);
-                worker.product(row.data()+2*start,width+1,row.data()+2*middle,right+1,
-                               row.data()+2*start,0,width+right+1,0);
-            }
-        };
-        tree_jobs(c,jobs,combine);
+        tree_jobs(c,jobs,[&](Context &worker,size_t begin,size_t end){
+            for(size_t i=begin;i<end;++i)merge(worker,2*width*i,width,count);
+        });
     }
     row.resize(count+1);
     return row;
@@ -1572,6 +1587,9 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                              stats.fft_length>=15360 && c.use_deferred_h_fold(p);
         progress(ECM_GW_GIANT);
         const uint64_t batches=first<=last?1+(last-first)/p:0;
+        // Reuse the denominator row across projective batches just like the
+        // G workspace. A short final batch exposes only the cells it writes.
+        Array projective_z_workspace(c.gw,projective && batches?std::min<uint64_t>(p,last-first+1):0);
         // With large coefficient FFTs even a short giant chain amortizes the
         // ladder and worker startup. Keep the smaller FFTs' existing threshold.
         const size_t giant_chunk=stats.fft_length>=1048576?16:fplan.compact()?32:stats.fft_length>=65536?64:256;
@@ -1580,7 +1598,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
             c.poll();const size_t count=static_cast<size_t>(std::min<uint64_t>(p,last-pos+1));
             auto part_begin=Clock::now();
             Array gx(c.gw,g_workspace.v,count);
-            Array projective_z(c.gw,projective?count:0);
+            Array projective_z(c.gw,projective_z_workspace.v,projective?count:0);
             const auto generate=[&](size_t offset,size_t length) {
                 Array gz=projective?Array(c.gw,projective_z.v,length):Array(c.gw,length);
                 const auto step=[&](Context &worker,size_t begin,size_t end,bool interleaved=false){
@@ -1746,6 +1764,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         }
         // The descent only needs F, its reciprocal and the accumulated remainder.
         g_workspace=Array();
+        projective_z_workspace=Array();
         chain=Array();
         prepared={};
         if(fplan.compact())ftree.reset();

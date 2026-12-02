@@ -19,6 +19,12 @@ ECM-ELF 0.80.3、GWNUM 31.6 DLL `29d2cce93b2fcf0c` 在 Windows 上运行 M191000
 - 实际 B2=500,000，规划预算和进程提交硬限均为 6144 MiB。自动选 D/P=840/96，规划量为 6083.54 MiB，峰值为 5781.84 MiB。实验调优表中同一方案的 7626.01 MiB 旧估值被新记录替换。[峰值](../../data/experiments/gwpoly_commit_20261201/new-2p-migrate-6144/summary.json) · [写回调优表](../../data/experiments/gwpoly_commit_20261201/new-2p-migrate-6144/fft.toml)
 - 请求 B2=5,000,000，规划预算和进程提交硬限均为 8192 MiB。自动选 D/P=1050/120，实际 B2=5,127,674，完成 37 个整批，规划量为 7404.39 MiB，峰值为 7037.88 MiB。[整批日志](../../data/experiments/gwpoly_commit_20261201/new-2p-auto-5m/worker.log) · [峰值](../../data/experiments/gwpoly_commit_20261201/new-2p-auto-5m/summary.json)
 
+### 投影 G 树与分母工作区复用
+
+上述 37 批样本的 G 树、折叠和 giant 点生成分别占 126.45、85.39 和 71.71 秒。宽系数的投影 G 树在每个片内复用 GWNUM 上下文和多项式计划，完成底层配对及相邻合并后再接回树顶。D1050/P120 的满批使用 32、32、32、24 根的四个片，底部五次分工合为一次。投影分母行从逐批申请改为整曲线工作区，短批只取对应长度，下降前释放。[实现](../../src/ecm/stage2/cpu/gwpoly.cpp#L620)
+
+同一保存点固定 B2=500,000、D/P=1050/120、1152K `3072×384 clm=1` 和 8192 MiB 规划及 Windows Job 硬限。HX 370 绑定逻辑 CPU 1、3，无 SMT，Windows 平衡电源方案。0.80.3（GWNUM DLL `29d2cce93b2fcf0c`）与 0.80.4（`f6591ba45783d698`）各跑两条，均返回 NF，没有记录频率和功耗。整曲线计时包含曲线重建与引擎清理，排除存档读取和结果发布。整曲线均值从 66.33 降到 56.99 秒，G 树从 11.10 降到 9.74 秒，Windows Job 的进程内核 CPU 时间从 6.89 降到 4.83 秒。四条的进程提交峰值均约 7034 MiB。[基线 A](../../data/experiments/gwpoly_perf_20261202/base-a/) · [基线 B](../../data/experiments/gwpoly_perf_20261202/base-b/) · [新版 A](../../data/experiments/gwpoly_perf_20261202/final-a/) · [新版 B](../../data/experiments/gwpoly_perf_20261202/final-b/)
+
 ## HX 370 的 4E 与 8E
 
 用生产 M19100069 余因子存档的首条 Edwards 曲线，σ=8223236764220426，B1=50,000，实际 B2=500,000。4E 绑定逻辑 CPU 9、11、13、15，8E 加上 17、19、21、23，均无 SMT。Windows 为平衡电源方案，未采有效频率及功耗。关闭 B2 凑整、运行时调优，串行测量。每个配置一条完整 NF。所有进程均受 8192 MiB Windows Job 提交硬限。对照版本 0.79.18 的 worker SHA-256 前缀为 `59a8d3a4c6e3139a`，GWNUM 31.6 DLL 标识为 `878233d1eb0a2741`。整曲线以内部结果记录的时间为准，包含曲线重建和引擎清理，排除读档和发布。[命令、日志和结果](../../data/experiments/gwpoly_hx370_scaling/)
