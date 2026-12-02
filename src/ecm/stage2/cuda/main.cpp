@@ -614,7 +614,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
            ecm_io::same_file_resource(native_profile,ini) ||
            (shared_output && !s.shared_tune_file.empty() &&
             ecm_io::same_file_resource(native_profile,absolute_from(base,s.shared_tune_file))) ||
-           (!o.tune_profile.empty() && ecm_io::same_file_resource(native_profile,fs::u8path(o.tune_profile))))
+           (!o.tune_profile.empty() && ecm_io::same_file_resource(native_profile,fs::path(o.tune_profile))))
             throw std::runtime_error("OpenCL tune requires its own .toml profile");
     }
     if(_wputenv_s(L"ECM_OPENCL_RUNTIME_PROFILE",native_profile.c_str()))throw std::runtime_error("cannot configure OpenCL tune profile");
@@ -652,7 +652,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
             if(!o.has_tune_slices)o.tune_slices.assign(effort.slices.begin(),effort.slices.end());
         }
         const fs::path destination = o.tune_file.empty()
-            ? (o.tune_profile.empty()?absolute_from(base,"tune.toml"):fs::u8path(o.tune_profile))
+            ? (o.tune_profile.empty()?absolute_from(base,"tune.toml"):fs::path(o.tune_profile))
             : absolute_from(cwd,o.tune_file);
         auto same_path = [&](const fs::path &other) {
             std::error_code error;

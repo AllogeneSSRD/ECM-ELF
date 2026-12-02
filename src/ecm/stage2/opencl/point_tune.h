@@ -1,5 +1,5 @@
 #pragma once
-#include "io/files.h"
+#include "io/tune_file.h"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -13,10 +13,10 @@ namespace ecm_opencl::stage2 {
 // replacing a user-selected CUDA profile (or a partially damaged file).
 struct PointSample { unsigned count=0; double mean=0; };
 using PointSamples=std::map<std::string,PointSample>;
-inline PointSamples read_point_samples(const std::filesystem::path& path) {
+inline PointSamples parse_point_samples(const std::optional<std::string>& bytes) {
     PointSamples rows;
-    if(!std::filesystem::exists(path))return rows;
-    std::istringstream input(ecm_io::read_file(path));
+    if(!bytes)return rows;
+    std::istringstream input(*bytes);
     std::string line;
     std::getline(input,line);
     if(!line.empty() && line.back()=='\r')line.pop_back();
@@ -49,8 +49,7 @@ struct PointTrial {
         if(!repeats || repeats>1000 || budget>1000)throw std::runtime_error("invalid OpenCL tune budget");
         candidates.resize(std::min(candidates.size(),size_t(budget/repeats)));
         if(candidates.size()<2)return;
-        ecm_io::FileLock lock(path.u8string());
-        auto rows=read_point_samples(path);
+        auto rows=parse_point_samples(ecm_io::read_tune_file(path));
         unsigned smallest=repeats;
         double best=std::numeric_limits<double>::infinity();
         for(const auto& candidate:candidates){
@@ -61,15 +60,15 @@ struct PointTrial {
     }
     void record(double seconds)const {
         if(!collect || !(seconds>0) || !std::isfinite(seconds))return;
-        ecm_io::FileLock lock(path.u8string());
-        auto rows=read_point_samples(path);
+        ecm_io::TuneFileWriter writer(path);
+        auto rows=parse_point_samples(writer.read());
         auto& s=rows[key+"."+plan];
         if(s.count>=repeats)return; // Concurrent workers can complete the same trial.
         s.mean+=(seconds-s.mean)/++s.count;
         std::ostringstream out;
         out<<"opencl_points_format = 1\n# device/host, point and arithmetic limbs, D, giants, carrier, budgets, plan = [curves, mean engine seconds]\n"<<std::setprecision(17);
         for(const auto& [name,row]:rows)out<<name<<" = ["<<row.count<<", "<<row.mean<<"]\n";
-        ecm_io::write_atomic(path,out.str());
+        writer.write(out.str());
     }
 };
 }

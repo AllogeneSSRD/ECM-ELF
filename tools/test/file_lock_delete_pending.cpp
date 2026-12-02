@@ -1,4 +1,6 @@
 #include "io/files.h"
+#include "io/tune_file.h"
+#include "ecm/stage2/planning/tune_calibration.h"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +12,53 @@
 static void require(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);
+}
+
+static void merge_calibration(const std::filesystem::path& path) {
+    namespace row_fields = ecm_stage2::tune;
+    namespace tune = ecm_stage2::tune::portable;
+    const auto device = [](const char* id) { return row_fields::Fields{{"uuid_hex", tune::quoted(id)}}; };
+    const auto sample = [](uint64_t id, double seconds) {
+        row_fields::Fields row{{"condition", std::to_string(id)}, {"length", "65536"}, {"batch", "1"},
+                               {"repeats", "1"}, {"stddev_seconds", "0"}, {"mean_seconds", tune::numeric(seconds)}};
+        tune::hydrate(row, {}, true);
+        return row;
+    };
+    require(!ecm_io::read_tune_file(path), "missing tune file became an empty snapshot");
+    tune::Profile initial;
+    const auto base = initial.condition(device("a"));
+    initial.update_ntt(sample(base, 0.001));
+    tune::Calibration calibration(initial);
+    calibration.observe_ntt(sample(base, 0.003));
+    const auto new_condition = calibration.profile.condition(device("c"));
+    calibration.observe_ntt(sample(new_condition, 0.004));
+
+    // Another process updates the existing row and uses the same numeric ID
+    // for a different device while the first process is calibrating.
+    auto concurrent = initial;
+    concurrent.update_ntt(sample(base, 0.002));
+    const auto other = concurrent.condition(device("b"));
+    require(other == new_condition, "fixture did not create an ID collision");
+    concurrent.update_ntt(sample(other, 0.005));
+    concurrent.cpu_stage2_tables = "[cpu_stage2]\nformat = 1\n";
+    { ecm_io::TuneFileWriter writer(path); writer.write(concurrent.serialize()); }
+
+    for (unsigned publication = 0; publication < 2; ++publication) {
+        ecm_io::TuneFileWriter writer(path);
+        auto latest = tune::Profile::parse(writer.read().value());
+        calibration.merge_into(latest);
+        require(latest.ntt.size() == 3 && latest.conditions.size() == 3, "concurrent tune rows lost");
+        for (const auto& row : latest.ntt) {
+            const auto& identity = latest.conditions.at(row_fields::uint(row, "condition"));
+            const auto id = tune::text(identity, "uuid_hex");
+            const auto expected = id == "a" ? 0.002 : id == "b" ? 0.005 : 0.004;
+            require(std::abs(row_fields::real(row, "mean_seconds") - expected) < 1e-9, "measurement remapped incorrectly");
+            require(row_fields::uint(row, "repeats") == (id == "a" ? 3 : 1), "observation replayed or lost");
+        }
+        require(latest.cpu_stage2_tables == concurrent.cpu_stage2_tables, "foreign tune table was overwritten");
+        writer.write(latest.serialize());
+        calibration.clear_pending();
+    }
 }
 
 int main(int argc, char** argv) try {
@@ -73,6 +122,8 @@ int main(int argc, char** argv) try {
         std::chrono::steady_clock::now() - denied_start).count();
     require(denied && denied_ms < 1500, "permission failure did not remain bounded/actionable");
     std::cout << "permanent_denial=1 elapsed_ms=" << denied_ms << " passed=1\n";
+    merge_calibration(root / std::filesystem::u8path(u8"调优.toml"));
+    std::cout << "tune snapshot merges independent observations exactly once\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

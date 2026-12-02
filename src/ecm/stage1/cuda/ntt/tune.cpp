@@ -17,6 +17,7 @@
 #include "../../../cuda/ntt/runtime.h"
 #include "../../edwards/memory.h"
 #include "../../../../io/files.h"
+#include "io/tune_file.h"
 #include "../../../stage2/planning/tune_portable.h"
 #include "ecm/platform/logging.h"
 #include "ecm/platform/program_version.h"
@@ -70,12 +71,13 @@ Device device_info(int index, unsigned memory_mib) {
     return {index, uuid, memory_budget(free, memory_mib), memory_budget(free, 0)};
 }
 
-pt::Profile load(const std::filesystem::path& path) {
+pt::Profile load(const std::filesystem::path& path, const ecm_io::TuneFileWriter* writer = nullptr) {
     if (path.empty()) return {};
-    if (std::filesystem::exists(path)) return pt::Profile::load(path);
+    const auto bytes = writer ? writer->read() : ecm_io::read_tune_file(path);
+    if (bytes) return pt::Profile::parse(*bytes);
     const auto legacy = path.parent_path() / "stage2_ecm_tune.toml";
-    if (path.filename() == "tune.toml" && std::filesystem::is_regular_file(legacy))
-        return pt::Profile::load(legacy);
+    if (path.filename() == "tune.toml")
+        if (const auto prior = ecm_io::read_tune_file(legacy)) return pt::Profile::parse(*prior);
     return {};
 }
 
@@ -175,10 +177,8 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
              const std::string& replace_scope = {}, bool partial = false, bool observation = false,
              const std::string& forced_search = {}, const ecm_stage1::Stage1Request* request = nullptr, unsigned selected_batch = 0) {
     if (path.empty() || rows.empty()) return;
-    const auto parent = std::filesystem::path(path).parent_path();
-    if (!parent.empty()) std::filesystem::create_directories(parent);
-    ecm_io::FileLock lock(path);
-    auto db = load(path);
+    ecm_io::TuneFileWriter writer{std::filesystem::path(path)};
+    auto db = load(std::filesystem::path(path), &writer);
     const auto condition = std::to_string(db.condition({{"uuid_hex", pt::quoted(device.uuid)}}));
     for (auto& row : rows) row["condition"] = condition;
     if (!replace_scope.empty()) {
@@ -227,7 +227,7 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
                 for (const char* key : {"batch_scope","batch_search","batch_roles","capacity_iter_per_s"}) old.erase(key);
     }
     for (auto& row : rows) db.update_stage1_ntt(std::move(row),observation);
-    ecm_io::write_atomic(path, db.serialize(!partial && !observation));
+    writer.write(db.serialize(!partial && !observation));
 }
 
 struct Cancelled : std::runtime_error { Cancelled() : std::runtime_error("Stage1 NTT tune stopped") {} };
@@ -961,8 +961,7 @@ public:
         if (path.empty()) return;
         const auto key = device_.uuid + "/" + scope + "/" + search + "/" + std::to_string(grid_.group_ms);
         checkpoint_ = path + "." + std::to_string(ecm_io::fingerprint(key)) + ".partial";
-        if (grid_.force || !std::filesystem::exists(checkpoint_)) return;
-        ecm_io::FileLock lock(checkpoint_);
+        if (grid_.force) return;
         for (const auto& row : load(checkpoint_).stage1_ntt)
             if (fits_recorded_memory(row,device_,request_) && row.count("batch_scope") && pt::text(row,"batch_scope")==scope && same_workload(row,request_,window_))
                 history_.push_back(row);
@@ -1001,8 +1000,8 @@ public:
         const char* status = test.rate ? "kept" : "unavailable";
         if (test.rate > 0) {
             // Another process may have raised the record or changed this search while the GPU ran.
-            ecm_io::FileLock lock(path);
-            auto db = load(path);
+            ecm_io::TuneFileWriter writer{std::filesystem::path(path)};
+            auto db = load(std::filesystem::path(path), &writer);
             const auto belongs = [&](const Fields& row) {
                 const auto& condition = db.conditions.at(uint(row,"condition"));
                 if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex")!=device_.uuid) return false;
@@ -1037,7 +1036,7 @@ public:
                     db.stage1_ntt.insert(db.stage1_ntt.end(),retained.begin(),retained.end());
                     history_ = std::move(retained);
                 }
-                ecm_io::write_atomic(path,db.serialize(true));
+                writer.write(db.serialize(true));
                 if (newer || test.rate > previous) best = test;
                 status = newer || test.rate > previous ? "updated" : "retained";
                 accent = EcmLogAccent::Improved;
@@ -2149,10 +2148,9 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
     }
     if (best==fine_scores.end()) return false;
     if (!base.tune_file.empty()) {
-        const auto parent=std::filesystem::u8path(base.tune_file).parent_path();
-        if (!parent.empty()) std::filesystem::create_directories(parent);
-        ecm_io::FileLock lock(base.tune_file);
-        auto latest=load(base.tune_file);
+        const auto path=std::filesystem::path(base.tune_file);
+        ecm_io::TuneFileWriter writer(path);
+        auto latest=load(path,&writer);
         const auto condition=std::to_string(latest.condition(identity));
         for (const auto& [batch,score]:fine_scores) {
             const auto winner=std::find_if(db.pm1_stage1.begin(),db.pm1_stage1.end(),[&](const Fields& row) {
@@ -2166,7 +2164,7 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
             row["batch_scope"]=pt::quoted(scope);
             latest.update_pm1(std::move(row));
         }
-        ecm_io::write_atomic(base.tune_file,latest.serialize(true));
+        writer.write(latest.serialize(true));
     }
     const auto selected=recommended_batch(rates,percent);
     ecm_log_accent(EcmLogAccent::Report,
@@ -2332,10 +2330,9 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
     const double rate=best->throughput()*best->steps;
     const auto& plan=best->plan;
     if (!options.tune_file.empty()) {
-        const auto parent=std::filesystem::u8path(options.tune_file).parent_path();
-        if (!parent.empty()) std::filesystem::create_directories(parent);
-        ecm_io::FileLock lock(options.tune_file);
-        auto db=load(options.tune_file);
+        const auto path=std::filesystem::path(options.tune_file);
+        ecm_io::TuneFileWriter writer(path);
+        auto db=load(path,&writer);
         const auto id=db.condition({{"uuid_hex",pt::quoted(device.uuid)}});
         Fields row{{"condition",std::to_string(id)},{"pm1_type",std::to_string(options.type_pm1)},
                    {"ntt_type",pt::quoted(pt::weighted_ntt_type)},{"length",std::to_string(plan.length)},
@@ -2348,7 +2345,7 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
         row["benchmark_kind"]=pt::quoted(prpll_use_benchmark);
         pt::stamp_provenance(row);
         db.update_pm1(std::move(row));
-        ecm_io::write_atomic(options.tune_file,db.serialize(true));
+        writer.write(db.serialize(true));
     }
     ecm_log_accent(EcmLogAccent::Report,
                    "pm1_stage1_length_done: p=%u length=%u phase=fine batch=1 graph=%u iter_per_s=%.9g type=%u plan=%s l2=%u fft=%s use=\"%s\"\n",
@@ -2789,10 +2786,9 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
             const auto publish=[&](unsigned window,const Score& pick) {
                 const unsigned batch=pick.sample.batch;
                 if (!configured.tune_file.empty()) {
-                    const auto parent=std::filesystem::u8path(configured.tune_file).parent_path();
-                    if (!parent.empty()) std::filesystem::create_directories(parent);
-                    ecm_io::FileLock lock(configured.tune_file);
-                    auto profile=load(configured.tune_file);
+                    const auto path=std::filesystem::path(configured.tune_file);
+                    ecm_io::TuneFileWriter writer(path);
+                    auto profile=load(path,&writer);
                     const auto condition=profile.condition({{"uuid_hex",pt::quoted(device.uuid)}});
                     Fields row{{"condition",std::to_string(condition)},{"ntt_type",pt::quoted(pt::edwards_prpll_ntt_type)},
                         {"curve",pt::quoted("edwards")},{"length",std::to_string(pick.options.length)},{"batch",std::to_string(batch)},
@@ -2808,7 +2804,7 @@ int tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                         {"naf_memory_bytes",std::to_string(pick.sample.naf_memory)}};
                     pt::stamp_provenance(row);
                     profile.update_edwards_prpll(std::move(row));
-                    ecm_io::write_atomic(configured.tune_file,profile.serialize(true));
+                    writer.write(profile.serialize(true));
                 }
                 ecm_log_accent(EcmLogAccent::Report,"stage1_ntt_prpll_best: p=%u naf=%u type=71 length=%u fft=%s use=\"%s\" graph=%d l2=%u iter_per_s=%.3f actual_ms=%.3f target_ms=%u batch=%u\n",
                                p,window,pick.options.length,pick.options.prpll_fft.c_str(),pick.options.prpll_uses.c_str(),pick.options.window,
@@ -2904,12 +2900,12 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
             throw std::invalid_argument("requested batch exceeds [stage1] ntt_max_batch");
         const auto& path=task.execution.ntt.tune_file;
         if (!path.empty() && std::filesystem::is_regular_file(path)) {
-            ecm_io::FileLock lock(path);
-            auto profile=load(path);
+            ecm_io::TuneFileWriter writer{std::filesystem::path(path)};
+            auto profile=load(std::filesystem::path(path),&writer);
             const bool graph_compacted=pt::compact_stage1_graphs(profile.stage1_ntt);
             if (!profile.stage1_ntt.empty() && (graph_compacted || profile.stage1_compacted ||
                     pt::optional_uint(profile.metadata,"format")<pt::format))
-                ecm_io::write_atomic(path,profile.serialize(true));
+                writer.write(profile.serialize(true));
         }
         const auto device = device_info(task.execution.device_index, task.execution.ntt.memory_mib);
         ecm_ts_fprintf(stdout,"ntt_shape = convolution:tile_layers:forward:inverse:pfa or PRPLL_type:H:M:W:variant\n");

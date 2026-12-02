@@ -7,7 +7,9 @@
 #include <sys/stat.h>
 #endif
 #include "io/files.h"
+#include "io/tune_file.h"
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <fstream>
 #include <sstream>
@@ -160,6 +162,68 @@ std::string read_file(const std::filesystem::path& path) {
     if (in.bad())
         throw std::runtime_error("incomplete read: " + path.u8string());
     return out.str();
+}
+
+std::optional<std::string> read_tune_file(const std::filesystem::path& path) {
+    if (path.empty()) return std::nullopt;
+    const auto too_large = [&] {
+        return std::runtime_error("tune file exceeds 64 MiB: " + path.u8string());
+    };
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return std::nullopt;
+        throw std::runtime_error("cannot open tune file: " + path.u8string() +
+                                 "; system_error=" + std::to_string(error));
+    }
+    const std::unique_ptr<void, decltype(&CloseHandle)> guard(file, CloseHandle);
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size))
+        throw std::runtime_error("cannot size tune file: " + path.u8string());
+    if (size.QuadPart < 0 || static_cast<uint64_t>(size.QuadPart) > tune_file_limit) throw too_large();
+    std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
+    if (!bytes.empty()) {
+        DWORD count = 0;
+        if (!ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr) || count != bytes.size())
+            throw std::runtime_error("incomplete tune file read: " + path.u8string());
+    }
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        if (errno == ENOENT) return std::nullopt;
+        throw std::runtime_error("cannot open tune file: " + path.u8string() +
+                                 "; system_error=" + std::to_string(errno));
+    }
+    struct CloseFd { int fd; ~CloseFd() { ::close(fd); } } guard{fd};
+    struct stat info{};
+    if (::fstat(fd, &info) || !S_ISREG(info.st_mode))
+        throw std::runtime_error("cannot size tune file: " + path.u8string());
+    if (info.st_size < 0 || static_cast<uint64_t>(info.st_size) > tune_file_limit) throw too_large();
+    std::string bytes(static_cast<size_t>(info.st_size), '\0');
+    for (size_t at = 0; at < bytes.size();) {
+        const auto count = ::read(fd, bytes.data() + at, bytes.size() - at);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) throw std::runtime_error("incomplete tune file read: " + path.u8string());
+        at += static_cast<size_t>(count);
+    }
+#endif
+    return bytes;
+}
+
+TuneFileWriter::TuneFileWriter(const std::filesystem::path& path)
+    : path_([&] {
+        if (path.empty()) throw std::invalid_argument("empty tune file path");
+        const auto target = std::filesystem::u8path(file_identity(path));
+        if (!target.parent_path().empty()) std::filesystem::create_directories(target.parent_path());
+        return target;
+    }()), lock_(path_.u8string()) {}
+
+void TuneFileWriter::write(const std::string& bytes) const {
+    if (bytes.size() > tune_file_limit)
+        throw std::runtime_error("tune file exceeds 64 MiB: " + path_.u8string());
+    write_atomic(path_, bytes);
 }
 
 void write_atomic(const std::filesystem::path& path, const std::string& bytes,

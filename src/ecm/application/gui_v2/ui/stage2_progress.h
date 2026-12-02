@@ -1,6 +1,7 @@
 #pragma once
 #include "../../gui/worker_controller.h"
 #include "io/json.h"
+#include "io/tune_file.h"
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <sstream>
 #include <windows.h>
 
 namespace ecmgui_v2::ui {
@@ -74,8 +76,9 @@ public:
         if(signature==loaded_)return;loaded_=signature;records_.clear();conditions_.clear();notice.clear();
         if(e)return;
         try{
-            if(std::filesystem::file_size(path)>64*1048576)throw std::runtime_error("tune exceeds 64 MiB");
-            std::ifstream in(path);if(!in)throw std::runtime_error("cannot read tune");
+            const auto bytes=ecm_io::read_tune_file(path);
+            if(!bytes)throw std::runtime_error("cannot read tune");
+            std::istringstream in(*bytes);
             Record common,metadata;std::string section,line;bool matrix=false;std::vector<std::string> columns;
             auto finish=[&](){if(matrix)throw std::runtime_error("unfinished tune matrix");
                 if(section.compare(0,10,"condition.")==0)conditions_[section.substr(10)]=common;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ecm/gwnum_fft_abi.h"
-#include "io/files.h"
+#include "io/tune_file.h"
 #include "io/json.h"
 #include "thread_layout.h"
 #include "../planning/cpu_tune_section.h"
@@ -27,7 +27,6 @@ inline bool is_command(std::string_view spec) {
     return spec == "gwnum" || spec.substr(0, 6) == "gwnum,";
 }
 
-inline constexpr size_t profile_limit = 64 * 1024 * 1024;
 inline constexpr const char* columns[] = {"library", "cpu", "logical_cpus", "p_threads", "e_threads", "p_smt", "e_smt",
     "fft_length", "exponent", "implementation", "type", "arch", "pass1", "pass2", "clm", "mode", "threads", "samples",
     "sample_seconds", "transforms_per_second", "max_roundoff"};
@@ -141,11 +140,9 @@ struct Profile {
     size_t begin = std::string::npos, end = 0;
 };
 
-inline Profile read(const fs::path& path) {
+inline Profile parse_profile(std::string source) {
     Profile profile;
-    if (!fs::exists(path)) return profile;
-    if (fs::file_size(path) > profile_limit) throw std::runtime_error("Tune file exceeds 64 MiB");
-    profile.bytes = ecm_io::read_file(path);
+    profile.bytes = std::move(source);
     const auto& bytes = profile.bytes;
     bool active = false, matrix = false, header = false, format = false;
     for (size_t at = bytes.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0; at < bytes.size();) {
@@ -212,9 +209,8 @@ inline std::string numeric(double value) {
 
 inline void persist(const fs::path& path, const std::vector<Row>& measured) {
     if (measured.empty()) return;
-    if (path.has_parent_path()) fs::create_directories(path.parent_path());
-    ecm_io::FileLock lock(path.u8string());
-    auto profile = read(path);
+    ecm_io::TuneFileWriter writer(path);
+    auto profile = parse_profile(writer.read().value_or(""));
     auto& rows = profile.rows;
     rows.insert(rows.end(), measured.begin(), measured.end());
     // Stable ordering keeps the stored observation on a throughput tie.
@@ -248,14 +244,13 @@ inline void persist(const fs::path& path, const std::vector<Row>& measured) {
         if (!bytes.empty()) bytes += "\n\n";
         bytes += out.str();
     } else bytes.replace(profile.begin, profile.end - profile.begin, out.str() + '\n');
-    if (bytes.size() > profile_limit) throw std::runtime_error("Tune file exceeds 64 MiB");
-    ecm_io::write_atomic(path, bytes);
+    writer.write(bytes);
 }
 
 inline std::vector<ecm_gw_fft_layout> select(const fs::path& path, const ecm_gw_fft_api& api,
         const ecm_cpu_tune::ThreadLayout& affinity, unsigned threads) {
     std::map<uint64_t, Row> winners;
-    for (const auto& row : read(path).rows) {
+    for (const auto& row : parse_profile(ecm_io::read_tune_file(path).value_or("")).rows) {
         const auto& layout = row.result.layout;
         if (!row.concurrent || row.build != api.build || row.cpu != api.cpu || row.threads != threads ||
             row.layout.threads != affinity.threads || row.layout.smt_extra != affinity.smt_extra ||

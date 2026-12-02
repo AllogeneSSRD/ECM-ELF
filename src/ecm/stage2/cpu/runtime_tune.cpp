@@ -6,7 +6,7 @@
 #include "ecm/io/results.h"
 #include "ecm/platform/program_version.h"
 #include "io/config_format.h"
-#include "io/files.h"
+#include "io/tune_file.h"
 
 #include <algorithm>
 #include <charconv>
@@ -30,7 +30,6 @@ namespace {
 namespace fs = std::filesystem;
 namespace json = ecm_results::json;
 using namespace ecm_stage2::tune;
-constexpr std::size_t max_profile_bytes = 64 * 1024 * 1024;
 constexpr std::size_t max_row_bytes = 16 * 1024;
 constexpr uint64_t max_repeats = 1000;
 constexpr unsigned row_cpu_format = 2;
@@ -81,16 +80,6 @@ bool valid(const Row& row) {
            row.tested_min >= 2 && row.tested_min <= row.tested_max && row.tested_max <= plan.max_exponent &&
            row.repeats && row.repeats <= max_repeats && std::isfinite(row.mean_seconds) &&
            row.mean_seconds > 0 && std::isfinite(row.stddev_seconds) && row.stddev_seconds >= 0;
-}
-
-std::string read_profile(const fs::path& path) {
-    if (path.empty() || !fs::exists(path)) return {};
-    if (fs::file_size(path) > max_profile_bytes)
-        throw std::runtime_error("CPU Stage2 tune profile exceeds 64 MiB");
-    auto bytes = ecm_io::read_file(path);
-    if (bytes.size() > max_profile_bytes)
-        throw std::runtime_error("CPU Stage2 tune profile exceeds 64 MiB");
-    return bytes;
 }
 
 template<class Number>
@@ -314,7 +303,7 @@ std::optional<std::size_t> select(const fs::path& path, const Key& key, const st
     if (candidates.empty()) return {};
     if (path.empty() || (explore && candidates.size() == 1))
         return explore ? std::optional<std::size_t>{0} : std::nullopt;
-    const auto profile = parse_profile(read_profile(path));
+    const auto profile = parse_profile(ecm_io::read_tune_file(path).value_or(""));
     std::vector<const Row*> results(candidates.size(), nullptr);
     auto candidate_key = key;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
@@ -373,9 +362,8 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
                ecm_results::utc_timestamp() + " UTC"};
     if (!valid(update) || plan.fft_exponent > plan.max_exponent || sample_limit < 1 || sample_limit > max_repeats)
         throw std::runtime_error("invalid CPU Stage2 tune sample");
-    if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
-    ecm_io::FileLock lock(path.u8string());
-    auto bytes = read_profile(path);
+    ecm_io::TuneFileWriter writer(path);
+    auto bytes = writer.read().value_or("");
     auto profile = parse_profile(bytes);
     const auto geometry = scope(key, plan);
     const auto previous_size = profile.rows.size();
@@ -424,8 +412,6 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
         if (insertion < 2 || bytes[insertion - 2] != '\n') matrix.insert(matrix.begin(), '\n');
     }
     bytes.insert(insertion, matrix);
-    if (bytes.size() > max_profile_bytes)
-        throw std::runtime_error("CPU Stage2 tune profile exceeds 64 MiB");
-    ecm_io::write_atomic(path, bytes);
+    writer.write(bytes);
 }
 } // namespace ecm_cpu_tune

@@ -13,6 +13,7 @@
 #include <charconv>
 #include <ctime>
 #include <optional>
+#include <sstream>
 #include <string_view>
 #include <tuple>
 #include "ecm/platform/program_version.h"
@@ -1133,7 +1134,15 @@ struct Profile {
     static Profile load(const std::filesystem::path &path,bool retain_cpu_only=false) {
         std::error_code error;const auto bytes=std::filesystem::file_size(path,error);
         if(error || bytes>64*1048576)throw std::runtime_error("tune summary missing or exceeds 64MiB");
-        std::ifstream in(path,std::ios::binary);Profile out;Fields *table=nullptr;std::string line;
+        std::ifstream in(path,std::ios::binary);
+        return parse(in,retain_cpu_only);
+    }
+    static Profile parse(const std::string &bytes,bool retain_cpu_only=false) {
+        std::istringstream in(bytes);
+        return parse(in,retain_cpu_only);
+    }
+    static Profile parse(std::istream &in,bool retain_cpu_only=false) {
+        Profile out;Fields *table=nullptr;std::string line;
         Fields common;std::vector<std::string> columns;bool parameter_table=false,ntt_table=false,parallel_table=false,legacy_ntt=false,rows=false;
         Word table_key=0,row_count=0;std::set<std::string> sections;bool first=true,columns_seen=false,rows_seen=false;
         bool cpu_table=false,pm1_table=false;

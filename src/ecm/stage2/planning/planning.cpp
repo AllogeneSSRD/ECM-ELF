@@ -34,6 +34,8 @@
 #include "../../../io/json.h"
 #include "ecm/io/results.h"
 #include "../../../io/files.h"
+#include "io/tune_file.h"
+#include "tune_calibration.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -75,13 +77,21 @@ std::string portable_identity(const fs::path &evidence) {
     if(fs::is_regular_file(manifest))fs::copy_file(manifest,evidence/"build_manifest.json",fs::copy_options::none);
     return hash;
 }
-pt::Profile portable_read(const fs::path &path) {
-    if(!fs::is_regular_file(path))return {};
-    try {return pt::Profile::load(path);}
+pt::Profile portable_snapshot(const fs::path &path,const std::optional<std::string> &bytes) {
+    if(!bytes)return {};
+    try {return pt::Profile::parse(*bytes);}
     catch(const pt::UnsupportedFormat &) {
         std::cout<<"tune_profile_reset: incompatible development format; calibration will regenerate "<<path.string()<<std::endl;
-        return pt::Profile::load(path,true);
+        return pt::Profile::parse(*bytes,true);
     }
+}
+pt::Profile portable_read(const fs::path &path) {
+    return portable_snapshot(path,ecm_io::read_tune_file(path));
+}
+pt::Profile portable_import(const fs::path &path) {
+    const auto bytes=ecm_io::read_tune_file(path);
+    if(!bytes)throw std::runtime_error("missing tune input: "+path.u8string());
+    return pt::Profile::parse(*bytes);
 }
 using TuneFileStamp=std::array<DWORD,7>;
 struct PreparedRuntimeProfile {
@@ -99,7 +109,7 @@ static std::optional<TuneFileStamp> tune_file_stamp(const fs::path &path) {
         info.ftLastWriteTime.dwHighDateTime,info.ftLastWriteTime.dwLowDateTime,info.nFileSizeHigh,info.nFileSizeLow};
 }
 std::shared_ptr<const PreparedRuntimeProfile> prepare_runtime_profile(const Options &o) {
-    const auto path=fs::u8path(o.tune_profile);
+    const auto path=fs::path(o.tune_profile);
     const auto stamp=tune_file_stamp(path);
     if(!stamp)return {};
     auto profile=portable_read(path);
@@ -107,7 +117,7 @@ std::shared_ptr<const PreparedRuntimeProfile> prepare_runtime_profile(const Opti
     return std::make_shared<PreparedRuntimeProfile>(PreparedRuntimeProfile{*stamp,std::move(profile)});
 }
 static pt::Profile read_runtime_profile(const Options &o) {
-    const auto path=fs::u8path(o.tune_profile);
+    const auto path=fs::path(o.tune_profile);
     const bool cached=o.queue_tune_snapshot && tune_file_stamp(path)==o.queue_tune_snapshot->stamp;
     auto profile=cached?o.queue_tune_snapshot->profile:portable_read(path);
     if(o.queue_tune_observation.empty() || o.queue_tune_observation=="null")return profile;
@@ -165,20 +175,18 @@ void portable_prediction_fields(et::Fields &sample,const pt::WidthEstimate &pred
     sample["measured_model_ratio"]=pt::numeric(et::real(sample,"mean_seconds")/prediction.seconds);
     sample["prediction_model"]=pt::quoted(prediction.model);sample["prediction_basis"]=pt::quoted(basis);
 }
-void portable_publish(const fs::path &path,pt::Profile &profile) {
-    if(!path.parent_path().empty())fs::create_directories(path.parent_path());
-    const fs::path partial(path.string()+".partial."+std::to_string(GetCurrentProcessId()));
-    std::ofstream out(partial,std::ios::binary|std::ios::trunc);
-    if(!out)throw std::runtime_error("cannot write portable tune summary");
-    out<<profile.serialize();out.flush();if(!out)throw std::runtime_error("portable tune write failed");
-    out.close();if(!out)throw std::runtime_error("portable tune close failed");
-    pt::Profile::load(partial);
-    if(!MoveFileExW(partial.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("cannot publish portable tune summary; partial retained");
+void portable_publish(const ecm_io::TuneFileWriter &writer,const pt::Profile &profile) {
+    const auto bytes=profile.serialize();
+    pt::Profile::parse(bytes);
+    writer.write(bytes);
 }
-ecm_io::FileLock portable_lock(const fs::path &path) {
-    if(!path.parent_path().empty())fs::create_directories(path.parent_path());
-    return ecm_io::FileLock(path.u8string(),ecm_io::FileLockDomain::Publication,0);
+
+void publish_calibration(const fs::path &path,pt::Calibration &updates) {
+    ecm_io::TuneFileWriter writer(path);
+    auto latest=portable_snapshot(path,writer.read());
+    updates.merge_into(latest);
+    portable_publish(writer,latest);
+    updates.clear_pending();
 }
 bool portable_query(ecm_stage2::Word m,int bits,ecm_stage2::Word *n,ecm_stage2::Word *slots) {
     // Pure packing geometry has no device/free-memory dependencies.
@@ -560,10 +568,12 @@ std::string runtime_tune_observation_json(const RuntimeTuneObservation &observat
 }
 void publish_runtime_tune(const Options &o,const RuntimeTuneObservation &observation) {
     // Reload under the shared writer lock; never overwrite concurrent tune work.
-    auto guard=portable_lock(o.tune_profile);auto profile=portable_read(o.tune_profile);
+    const auto path=fs::path(o.tune_profile);
+    ecm_io::TuneFileWriter writer(path);
+    auto profile=portable_snapshot(path,writer.read());
     auto sample=observation.sample;sample["condition"]=std::to_string(profile.condition(observation.condition));
     if(!profile.update(std::move(sample),o.runtime_samples))return;
-    portable_publish(o.tune_profile,profile);
+    portable_publish(writer,profile);
     stage2_log::print(stage2_log::phases,"stage2_tune_runtime: arithmetic_bits=%u kind=%s D=%llu B2=%llu ratio=%.3f profile=%s\n",
         observation.shape.arithmetic_bits,observation.shape.mersenne?"mersenne":"generic",
         (unsigned long long)observation.shape.d,(unsigned long long)observation.shape.b2,
@@ -1497,9 +1507,9 @@ ParallelEvidence read_parallel_evidence(const ParallelRoute &route,unsigned mask
 void record_parallel_window(const ParallelRoute &route,unsigned mask,unsigned workers,
                             uint64_t curves,double wall,double middle,uint64_t required_free) {
     if(route.options.tune_profile.empty())return;
-    const fs::path destination=fs::u8path(route.options.tune_profile);
-    auto lock=portable_lock(destination);
-    auto profile=portable_read(destination);
+    const fs::path destination=fs::path(route.options.tune_profile);
+    ecm_io::TuneFileWriter writer(destination);
+    auto profile=portable_snapshot(destination,writer.read());
     const auto &s=route.shape;
     et::Fields row={{"condition",std::to_string(profile.condition(route.condition))},{"scope",pt::quoted(parallel_scope(route))},
         {"target_bits",std::to_string(s.target_bits)},{"b1",std::to_string(s.b1)},{"b2",std::to_string(s.b2)},
@@ -1510,30 +1520,28 @@ void record_parallel_window(const ParallelRoute &route,unsigned mask,unsigned wo
         {"middle_stddev_seconds","0"}};
     pt::stamp_provenance(row);
     profile.update_parallel(std::move(row),true);
-    portable_publish(destination,profile);
+    portable_publish(writer,profile);
 }
 
 struct PortableInput {fs::path save;Record record;std::string kind;};
 void merge_portable_tune(const Options &o,const fs::path &destination) {
     if(o.tune_merge.size()>64 || !o.tune_save.empty() || !o.tune_worktodo.empty() || o.tune_carrier || !o.tune_ds.empty() ||
        !o.tune_b2s.empty() || !o.tune_exponents.empty())throw std::runtime_error("merge accepts at most 64 profiles and no curve grid");
-    auto guard=portable_lock(destination);auto combined=portable_read(destination);
+    ecm_io::TuneFileWriter writer(destination);
+    auto combined=portable_snapshot(destination,writer.read());
     auto merge_ntt=[&](const pt::Profile &source) {
         for(auto s:source.ntt){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_ntt(std::move(s),false);}
         for(auto s:source.stage1_ntt){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_stage1_ntt(std::move(s));}
         for(auto s:source.pm1_stage1){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_pm1(std::move(s));}
     };
     for(const auto &path:o.tune_merge) {
-        const auto source=pt::Profile::load(absolute_from(fs::current_path(),path));
+        const auto source=portable_import(absolute_from(fs::current_path(),path));
         for(auto s:source.samples){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update(std::move(s),o.runtime_samples,false);}
         for(auto s:source.parallel){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_parallel(std::move(s),false);}
         merge_ntt(source);
     }
-    for(const auto &path:o.tune_ntt_profiles) {
-        const auto source=pt::Profile::load(absolute_from(fs::current_path(),path));
-        merge_ntt(source);
-    }
-    portable_publish(destination,combined);
+    for(const auto &path:o.tune_ntt_profiles)merge_ntt(portable_import(absolute_from(fs::current_path(),path)));
+    portable_publish(writer,combined);
     std::cout<<"ecm_tune_merge_complete: summaries="<<combined.samples.size()<<" ntt="<<combined.ntt.size()
         <<" profile="<<destination.string()<<std::endl;
 }
@@ -1613,8 +1621,9 @@ bool portable_layouts_complete(pt::Estimator &model,pt::Shape shape,unsigned rep
     auto baseline=shape;baseline.groot_balanced=legacy;return complete(baseline);
 }
 bool portable_measure(Options &requested,const TaskDefaults &settings,const PortableInput &input,uint64_t b2,uint64_t d,unsigned carrier,
-    unsigned repeats,pt::Budget &budget,const fs::path &evidence,pt::Profile &profile,ecm_stage2::Word condition,
+    unsigned repeats,pt::Budget &budget,const fs::path &evidence,pt::Calibration &updates,ecm_stage2::Word condition,
     bool skip_verified_factor=false,unsigned *completed_repeats=nullptr,et::Fields *completed_sample=nullptr) {
+    auto &profile=updates.profile;
     if(completed_repeats)*completed_repeats=0;
     if(completed_sample)completed_sample->clear();
     if(budget.expired() || stop_requests)return false;
@@ -1628,9 +1637,9 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
        ecm_stage2::groot_subtree_supported(subtree_shape.arithmetic_bits,subtree_shape.mersenne) && o.cost_profile.empty()) {
         Options original=o,subtree=o;original.selected_groot_subtree=0;subtree.selected_groot_subtree=1;
         unsigned original_n=0,subtree_n=0;et::Fields original_sample,subtree_sample;
-        const bool first=portable_measure(original,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,
+        const bool first=portable_measure(original,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,
             skip_verified_factor,&original_n,&original_sample);
-        const bool second=original_n>=repeats && portable_measure(subtree,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,
+        const bool second=original_n>=repeats && portable_measure(subtree,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,
             skip_verified_factor,&subtree_n,&subtree_sample);
         const bool use_subtree=subtree_n>=repeats && et::real(subtree_sample,"mean_seconds")<et::real(original_sample,"mean_seconds");
         if(completed_repeats)*completed_repeats=use_subtree?subtree_n:original_n;
@@ -1671,12 +1680,12 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
         } else {
             Options baseline=o;baseline.reduce_backend="scalar";baseline.selected_reduce_coop=baseline.selected_reduce_threads=baseline.selected_reduce_kernel=0;
             unsigned count=0;et::Fields best;
-            bool changed=portable_measure(baseline,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,skip_verified_factor,&count,&best);
+            bool changed=portable_measure(baseline,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,skip_verified_factor,&count,&best);
             if(count>=repeats && ecm_stage2::cooperative_reduce_width(reference.arithmetic_bits,reference.mersenne))for(unsigned k=1;k<=2;++k) {
                 if(o.reduce_kernel && k!=o.reduce_kernel)continue;
                 Options trial=baseline;auto s=known.shape(best);pt::set_reduce_backend(s,32,o.reduce_threads,k);bind(trial,s);
                 unsigned n=0;et::Fields row;
-                changed=portable_measure(trial,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,skip_verified_factor,&n,&row) || changed;
+                changed=portable_measure(trial,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,skip_verified_factor,&n,&row) || changed;
                 if(n>=repeats && et::real(row,"mean_seconds")+pt::optional_real(row,"point_check_seconds")<et::real(best,"mean_seconds")+pt::optional_real(best,"point_check_seconds")){best=row;count=n;}
             }
             if(!best.empty()) {
@@ -1712,14 +1721,14 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
         } else {
             Options scalar=o;scalar.seed_backend="scalar";scalar.selected_seed_coop=0;
             unsigned count=0;et::Fields best;
-            bool changed=portable_measure(scalar,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,
+            bool changed=portable_measure(scalar,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,
                 skip_verified_factor,&count,&best);
             if(count>=repeats && pt::giant_backend_bucket(reference)) {
                 Options trial=scalar;trial.seed_backend="coop32";trial.selected_seed_coop=32;
                 trial.selected_baby_coop=unsigned(et::uint(best,"baby_coop"));trial.baby_backend=ecm_stage2::point_backend_name(trial.selected_baby_coop);
                 trial.selected_giant_coop=unsigned(et::uint(best,"giant_coop"));trial.giant_backend=ecm_stage2::point_backend_name(trial.selected_giant_coop);
                 unsigned n=0;et::Fields row;
-                changed=portable_measure(trial,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,
+                changed=portable_measure(trial,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,
                     skip_verified_factor,&n,&row) || changed;
                 if(n>=repeats && et::real(row,"mean_seconds")+pt::optional_real(row,"point_check_seconds")<
                     et::real(best,"mean_seconds")+pt::optional_real(best,"point_check_seconds")){best=row;count=n;}
@@ -1760,14 +1769,14 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
                 // paired region instead of repeating a Cartesian grid.
                 Options scalar=o;scalar.giant_backend="scalar";scalar.selected_giant_coop=0;
                 unsigned count=0;et::Fields best;
-                bool changed=portable_measure(scalar,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,
+                bool changed=portable_measure(scalar,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,
                     skip_verified_factor,&count,&best);
                 if(count>=repeats)for(auto mode:{32u,16u}) {
                     Options trial=o;trial.baby_backend=ecm_stage2::point_backend_name(unsigned(et::uint(best,"baby_coop")));
                     trial.selected_baby_coop=unsigned(et::uint(best,"baby_coop"));
                     trial.giant_backend=ecm_stage2::point_backend_name(mode);trial.selected_giant_coop=mode;
                     unsigned n=0;et::Fields row;
-                    changed=portable_measure(trial,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,
+                    changed=portable_measure(trial,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,
                         skip_verified_factor,&n,&row) || changed;
                     if(n>=repeats && et::real(row,"mean_seconds")+pt::optional_real(row,"point_check_seconds")<
                         et::real(best,"mean_seconds")+pt::optional_real(best,"point_check_seconds")){best=row;count=n;}
@@ -1792,9 +1801,9 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
                 Options scalar=o,coop=o;scalar.baby_backend="scalar";scalar.selected_baby_coop=0;
                 coop.baby_backend="coop32";coop.selected_baby_coop=32;
                 unsigned scalar_n=0,coop_n=0;et::Fields scalar_sample,coop_sample;
-                const bool first=portable_measure(scalar,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,
+                const bool first=portable_measure(scalar,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,
                     skip_verified_factor,&scalar_n,&scalar_sample);
-                const bool second=scalar_n>=repeats && portable_measure(coop,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,
+                const bool second=scalar_n>=repeats && portable_measure(coop,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,
                     skip_verified_factor,&coop_n,&coop_sample);
                 const bool use_coop=coop_n>=repeats && (!scalar_n ||
                     et::real(coop_sample,"mean_seconds")+pt::optional_real(coop_sample,"point_check_seconds")<
@@ -1818,7 +1827,7 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
             const auto old=known.observed(old_shape);
             if(!old || et::uint(*old,"repeats")<repeats) {
                 Options baseline=o;baseline.groot_layout=int(legacy);
-                paired_changed=portable_measure(baseline,settings,input,b2,d,carrier,repeats,budget,evidence,profile,condition,skip_verified_factor);
+                paired_changed=portable_measure(baseline,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,skip_verified_factor);
             }
         }
         o.groot_layout=int(automatic.groot_balanced);
@@ -1918,12 +1927,13 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
     }
     if(completed_repeats)*completed_repeats=unsigned(trials.size());
     if(completed_sample)*completed_sample=sample;
-    return profile.update(std::move(sample)) || paired_changed;
+    return updates.observe(std::move(sample)) || paired_changed;
 }
-void portable_ntt(Options o,pt::Profile &profile,ecm_stage2::Word condition,pt::Budget &budget,const fs::path &evidence,
+void portable_ntt(Options o,pt::Calibration &updates,ecm_stage2::Word condition,pt::Budget &budget,const fs::path &evidence,
     const std::vector<std::pair<unsigned,uint64_t>> &grid,unsigned repeats) {
-    struct Sink {pt::Profile &profile;ecm_stage2::Word condition;unsigned repeats;fs::path evidence;bool skipped=false;};
-    Sink sink{profile,condition,repeats,evidence};
+    struct Sink {pt::Calibration &updates;ecm_stage2::Word condition;unsigned repeats;fs::path evidence;bool skipped=false;};
+    const auto &profile=updates.profile;
+    Sink sink{updates,condition,repeats,evidence};
     for(auto item:grid) {
         if(budget.expired() || stop_requests)break;
         bool exists=false;for(const auto &s:profile.ntt)if(et::uint(s,"condition")==condition && et::uint(s,"length")==1ull<<item.first &&
@@ -1943,7 +1953,7 @@ void portable_ntt(Options o,pt::Profile &profile,ecm_stage2::Word condition,pt::
             f.erase("median_seconds");
             for(auto i=f.begin();i!=f.end();)if(!i->second.empty() && i->second.front()=='[')i=f.erase(i);else ++i;
             f.erase("type");f.erase("device_index");
-            f["condition"]=std::to_string(sink.condition);f["source"]="\"measured\"";sink.profile.update_ntt(std::move(f));
+            f["condition"]=std::to_string(sink.condition);f["source"]="\"measured\"";sink.updates.observe_ntt(std::move(f));
         };
         const uint64_t slices=item.second;
         if(ecm_cuda_stage2_tune_ntt_batches(o.device,item.first,item.first,repeats,
@@ -1953,17 +1963,19 @@ void portable_ntt(Options o,pt::Profile &profile,ecm_stage2::Word condition,pt::
 }
 void run_portable_ntt(const Options &o,const fs::path &destination) {
     PortableQuiet quiet;
-    auto guard=portable_lock(destination);auto profile=portable_read(destination);
+    pt::Calibration updates(portable_read(destination));
+    auto &profile=updates.profile;
     const auto condition=profile.condition(portable_condition(o));pt::Budget budget(double(o.tune_budget));
     const auto evidence=fs::current_path()/"data"/"experiments"/
         ("portable_ntt_tune_"+std::to_string(GetCurrentProcessId())+"_"+std::to_string(GetTickCount64()));fs::create_directories(evidence);
     const auto binary=portable_identity(evidence);
     std::vector<std::pair<unsigned,uint64_t>> grid;
     for(unsigned n=o.tune_first;n<=unsigned(o.tune_last);++n)for(auto b:o.tune_slices)grid.push_back({n,b});
-    portable_ntt(o,profile,condition,budget,evidence,grid,unsigned(o.tune_repeats));
-    profile.metadata["component_unit"]="\"field_convolution\"";profile.metadata["effort_level"]=std::to_string(o.tune_level);
+    portable_ntt(o,updates,condition,budget,evidence,grid,unsigned(o.tune_repeats));
+    updates.metadata("component_unit","\"field_convolution\"");
+    updates.metadata("effort_level",std::to_string(o.tune_level));
     if(binary!=ecm_stage2::sha256_file(executable()))throw std::runtime_error("NTT calibration binary changed; evidence retained");
-    portable_publish(destination,profile);
+    publish_calibration(destination,updates);
     std::cout<<"tune_complete: ntt_summaries="<<profile.ntt.size()<<" elapsed="<<budget.elapsed()<<" s profile="<<destination.string()
         <<" evidence="<<evidence.string()<<std::endl;
 }
@@ -2016,8 +2028,8 @@ void ensure_portable_calibration(Options &o,const Record &r,const TaskDefaults &
     }
     if(width_covered && components && ordinary && carrier_covered)return;
     if(!o.short_calibration)return;
-    auto guard=portable_lock(o.tune_profile);profile=portable_read(o.tune_profile);
-    const auto condition=profile.condition(current);const auto evidence=fs::current_path()/"data"/"experiments"/
+    pt::Calibration updates(std::move(profile));
+    const auto condition=updates.profile.condition(current);const auto evidence=fs::current_path()/"data"/"experiments"/
         ("stage2_short_calibration_"+std::to_string(GetCurrentProcessId())+"_"+std::to_string(GetTickCount64()));fs::create_directories(evidence);
     const auto binary=portable_identity(evidence);
     // Device initialization above lies outside the measurement budget.
@@ -2039,14 +2051,14 @@ void ensure_portable_calibration(Options &o,const Record &r,const TaskDefaults &
         PortableInput input{save,records(save,0,1).at(0),"validated_saved_point_cost_probe"};
         ecm_stage2::Word calibration_b2=0;
         if(!ecm_stage2::add(probe_b1,42000,calibration_b2))throw std::runtime_error("short calibration B2 overflows");
-        if(!ordinary || !width_covered)portable_measure(o,settings,input,calibration_b2,210,0,unsigned(o.tune_min_repeats),budget,evidence,profile,condition,true);
-        if(!carrier_covered && !budget.expired())portable_measure(o,settings,input,calibration_b2,210,needed_carrier,unsigned(o.tune_min_repeats),budget,evidence,profile,condition,true);
+        if(!ordinary || !width_covered)portable_measure(o,settings,input,calibration_b2,210,0,unsigned(o.tune_min_repeats),budget,evidence,updates,condition,true);
+        if(!carrier_covered && !budget.expired())portable_measure(o,settings,input,calibration_b2,210,needed_carrier,unsigned(o.tune_min_repeats),budget,evidence,updates,condition,true);
     }
-    portable_ntt(o,profile,condition,budget,evidence,{{16,1},{18,1},{20,1}},2);
-    profile.metadata["short_calibration_budget_seconds"]=std::to_string(o.short_budget);
+    portable_ntt(o,updates,condition,budget,evidence,{{16,1},{18,1},{20,1}},2);
+    updates.metadata("short_calibration_budget_seconds",std::to_string(o.short_budget));
     if(binary!=ecm_stage2::sha256_file(executable()))throw std::runtime_error("short calibration binary changed; evidence retained");
-    portable_publish(o.tune_profile,profile);
-    std::cout<<"stage2_short_calibration_done: samples="<<profile.samples.size()<<" ntt="<<profile.ntt.size()
+    publish_calibration(fs::path(o.tune_profile),updates);
+    std::cout<<"stage2_short_calibration_done: samples="<<updates.profile.samples.size()<<" ntt="<<updates.profile.ntt.size()
         <<" elapsed="<<budget.elapsed()<<" s profile="<<o.tune_profile<<std::endl;
 }
 
@@ -2170,8 +2182,10 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
         throw std::runtime_error("choose tune-worktodo, tune-save or tune-exponents");
     if(o.tune_carrier && o.tune_save.empty())throw std::runtime_error("carrier tuning requires a validated --tune-save");
     if(o.has_tune_tail_samples && o.tune_tail_samples)throw std::runtime_error("portable tune uses the default grid; legacy tune-tail-samples accepts only 0");
-    auto guard=portable_lock(destination);auto profile=portable_read(destination);const auto current=portable_condition(o);
-    profile.metadata["error_limit"]=pt::numeric(o.tune_error);
+    pt::Calibration updates(portable_read(destination));
+    auto &profile=updates.profile;
+    const auto current=portable_condition(o);
+    updates.metadata("error_limit",pt::numeric(o.tune_error));
     const auto condition=profile.condition(current);const unsigned level=o.tune_level?o.tune_level:1;
     auto grid=pt::grid(level,o.auto_max?o.auto_max:pt::default_b2_max);
     if(!o.tune_ds.empty())grid.ds=o.tune_ds;if(!o.tune_b2s.empty())grid.b2s=o.tune_b2s;
@@ -2181,12 +2195,8 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
     const auto evidence=fs::current_path()/"data"/"experiments"/
         ("portable_ecm_tune_"+std::to_string(GetCurrentProcessId())+"_"+std::to_string(GetTickCount64()));fs::create_directories(evidence);
     const auto binary=portable_identity(evidence);
-    for(const auto &path:o.tune_ntt_profiles) {
-        const auto old=pt::Profile::load(absolute_from(fs::current_path(),path));
-        for(auto s:old.ntt){s["condition"]=std::to_string(profile.condition(old.conditions.at(et::uint(s,"condition"))));profile.update_ntt(std::move(s),false);}
-        for(auto s:old.stage1_ntt){s["condition"]=std::to_string(profile.condition(old.conditions.at(et::uint(s,"condition"))));profile.update_stage1_ntt(std::move(s));}
-        for(auto s:old.pm1_stage1){s["condition"]=std::to_string(profile.condition(old.conditions.at(et::uint(s,"condition"))));profile.update_pm1(std::move(s));}
-    }
+    for(const auto &path:o.tune_ntt_profiles)
+        updates.import_components(portable_import(absolute_from(fs::current_path(),path)));
     pt::Budget budget(double(o.tune_budget));
     std::vector<PortableTuneTarget> targets;
     const auto task_path=o.tune_worktodo.empty()?default_worktodo:absolute_from(fs::current_path(),o.tune_worktodo);
@@ -2249,9 +2259,9 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
             unsigned completed=0;
             et::Fields formal_sample;
             const bool changed=portable_measure(o,settings,target.input,b,d,carrier,grid.repeats,
-                budget,evidence,profile,condition,false,&completed,&formal_sample);
+                budget,evidence,updates,condition,false,&completed,&formal_sample);
             if(completed)++measured;
-            if(changed)portable_publish(destination,profile);
+            if(changed)publish_calibration(destination,updates);
             if(completed>=grid.repeats) {
                 ++paired_references;
                 pt::Estimator updated(profile,current,pt::Ignore::parse(o.tune_ignore),portable_query,o.runtime_prepare_cache,o.tune_min_repeats);
@@ -2261,7 +2271,7 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
     }
     // NTT measurements are component evidence, never a substitute for paired
     // full-engine D comparisons. No tiny-P full-engine seed is required.
-    portable_ntt(o,profile,condition,budget,evidence,{{16,1},{18,1},{20,1},{22,1}},grid.repeats);
+    portable_ntt(o,updates,condition,budget,evidence,{{16,1},{18,1},{20,1},{22,1}},grid.repeats);
     for(size_t target_index=0;target_index<targets.size();++target_index) {
         if(budget.expired() || stop_requests)break;
         auto &target=targets[target_index];
@@ -2317,9 +2327,9 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
                     if(prior && et::real(*prior,"mean_seconds")*(grid.repeats+(o.tune_warmup?1:0))>budget.remaining())
                         return outcomes[d]=result;
                     const bool changed=portable_measure(o,settings,input,b,d,carrier,grid.repeats,
-                        budget,evidence,profile,condition,target.grid_mersenne,&completed,&formal_sample);
+                        budget,evidence,updates,condition,target.grid_mersenne,&completed,&formal_sample);
                     if(completed)++measured;
-                    if(changed)portable_publish(destination,profile);
+                    if(changed)publish_calibration(destination,updates);
                 } else ++skipped;
                 pt::Estimator updated(profile,current,pt::Ignore::parse(o.tune_ignore),portable_query,o.runtime_prepare_cache,o.tune_min_repeats);
                 const auto observation=auto_subtree?preferred_subtree_sample(updated,shape,grid.repeats):updated.observed(shape);
@@ -2497,16 +2507,18 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
             {"model_relative_error_allowance",pt::numeric(e.relative_error)}};
         pt::stamp_provenance(s);estimates.push_back(std::move(s));
     }
-    for(auto &s:estimates)profile.update(std::move(s));
-    profile.metadata["effort_level"]=std::to_string(level);profile.metadata["budget_seconds"]=std::to_string(o.tune_budget);
-    profile.metadata["error_limit"]=pt::numeric(o.tune_error);profile.metadata["grid_candidates"]=std::to_string(full_grid);
-    profile.metadata["selected_candidates"]=std::to_string(cases.size());
-    profile.metadata["selection"]="\"ntt_interval_descent_v1\"";
-    profile.metadata["catalogue_candidates"]=std::to_string(ecm_stage2::d_catalog::count);
-    profile.metadata["input_targets"]=std::to_string(targets.size());
-    profile.metadata["paired_references"]=std::to_string(paired_references);
+    for(auto &s:estimates)updates.observe(std::move(s));
+    updates.metadata("effort_level",std::to_string(level));
+    updates.metadata("budget_seconds",std::to_string(o.tune_budget));
+    updates.metadata("error_limit",pt::numeric(o.tune_error));
+    updates.metadata("grid_candidates",std::to_string(full_grid));
+    updates.metadata("selected_candidates",std::to_string(cases.size()));
+    updates.metadata("selection","\"ntt_interval_descent_v1\"");
+    updates.metadata("catalogue_candidates",std::to_string(ecm_stage2::d_catalog::count));
+    updates.metadata("input_targets",std::to_string(targets.size()));
+    updates.metadata("paired_references",std::to_string(paired_references));
     if(binary!=ecm_stage2::sha256_file(executable()))throw std::runtime_error("ECM calibration binary changed; evidence retained");
-    portable_publish(destination,profile);
+    publish_calibration(destination,updates);
     std::cout<<"ecm_tune_complete: measured="<<measured<<" skipped="<<skipped<<" grid="<<full_grid<<" selected="<<cases.size()<<" summaries="<<profile.samples.size()
         <<" budget_elapsed="<<budget.elapsed()<<" s profile="<<destination.string()<<" evidence="<<evidence.string()<<std::endl;
 }
