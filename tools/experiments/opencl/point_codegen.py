@@ -116,7 +116,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--save', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
-    p.add_argument('--source', type=Path, default=Path('src/ecm/opencl/resources/stage2/points.cl'))
+    p.add_argument('--source', type=Path, default=Path('src/opencl/resources/stage2/points.cl'))
     p.add_argument('--variants', default='baseline,inline,unroll2,unroll4,inline2')
     p.add_argument('--device', type=int, default=1)
     p.add_argument('--cuda-device', type=int, default=1)

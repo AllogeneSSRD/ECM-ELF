@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
-#include "../../src/ecm/stage2/cuda/device/point.cuh"
+#include "../../src/cuda/stage2/device/point.cuh"
 using Word=unsigned long long;
 #define CK(x) do{const auto e=(x);if(e!=cudaSuccess){fprintf(stderr,"CUDA: %s\n",cudaGetErrorString(e));exit(2);}}while(0)
 template<int NW,int MODE>

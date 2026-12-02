@@ -32,31 +32,31 @@ if(Test-Path -LiteralPath $marker){
     foreach($key in $profile.Keys){if($old.$key -ne $profile[$key]){throw "Build profile mismatch: $key"}}
 } elseif((Test-Path -LiteralPath $Build) -and @(Get-ChildItem -LiteralPath $Build -Force |
     Where-Object {$_.Name -ne '.gitignore' -or $_.PSIsContainer}).Count){throw 'Choose an empty or matching OpenCL NTT build directory'}
-New-Item -ItemType Directory -Path $Build -Force | Out-Null
-[IO.File]::WriteAllText((Join-Path $Build '.gitignore'),"*`n")
+. (Join-Path $PSScriptRoot '../internal/build_directory.ps1')
+Initialize-EcmBuildDirectory $Build
 [IO.File]::WriteAllText($marker,($profile | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-$inputs=@('src/ecm/opencl/ntt/runtime.h','src/ecm/opencl/ntt/runtime.cpp','src/ecm/opencl/ntt/native.h',
-    'src/ecm/stage2/opencl/polynomial.h','src/ecm/stage2/opencl/polynomial.cpp',
-    'src/ecm/stage2/opencl/arithmetic.h','src/ecm/stage2/opencl/arithmetic.cpp',
-    'src/ecm/stage2/opencl/tree.h','src/ecm/stage2/opencl/tree.cpp',
-    'src/ecm/stage2/opencl/points.h','src/ecm/stage2/opencl/points.cpp',
-    'src/ecm/opencl/resources/stage2/points.cl','tools/test/opencl_points_probe.cpp',
+$inputs=@('src/opencl/ntt/runtime.h','src/opencl/ntt/runtime.cpp','src/opencl/ntt/native.h',
+    'src/opencl/stage2/polynomial.h','src/opencl/stage2/polynomial.cpp',
+    'src/opencl/stage2/arithmetic.h','src/opencl/stage2/arithmetic.cpp',
+    'src/opencl/stage2/tree.h','src/opencl/stage2/tree.cpp',
+    'src/opencl/stage2/points.h','src/opencl/stage2/points.cpp',
+    'src/opencl/resources/stage2/points.cl','tools/test/opencl_points_probe.cpp',
     'tools/test/cuda_points_reference.h',
-    'src/ecm/opencl/resources/stage2/coefficients.cl',
+    'src/opencl/resources/stage2/coefficients.cl',
     'tools/test/opencl_stage2_oracle.h','tools/test/opencl_stage2_probe.cpp',
-    'src/ecm/opencl/resources/stage2/polynomial.cl','tools/test/opencl_s4_probe.cpp',
-    'src/ecm/opencl/resources/ntt/goldilocks.clh','src/ecm/opencl/resources/ntt/transform.cl',
+    'src/opencl/resources/stage2/polynomial.cl','tools/test/opencl_s4_probe.cpp',
+    'src/opencl/resources/ntt/goldilocks.clh','src/opencl/resources/ntt/transform.cl',
     'tools/test/opencl_ntt_probe.cpp','tools/experiments/opencl/ntt/CMakeLists.txt',
     'tools/build/test/build_opencl_stage2_ntt.ps1','include/ecm/platform/program_version.h')
 # The production worker shares host input, queue, configuration and result code.
 # Freeze their headers as well as translation units, including new local files.
-foreach($relative in @('src/ecm/stage2','src/ecm/curve','src/ecm/platform','src/io',
-    'src/ecm/application/configuration','src/ecm/group_order','src/ecm/diagnostics','include/ecm','config')){
+foreach($relative in @('src/common/stage2','src/common/curve','src/platform','src/io',
+    'src/ecm/application/configuration','src/common/group_order','src/diagnostics','include/ecm','config')){
     $inputs+=@(Get-ChildItem -LiteralPath (Join-Path $repo $relative) -Recurse -File |
         Where-Object {$_.Extension -in '.h','.cpp','.json','.def','.toml'} |
         ForEach-Object {$_.FullName.Substring($repo.Length+1).Replace('\','/')})
 }
-$inputs+=@('tools/build/internal/opencl_stage2.cmake','tools/build/internal/cuda_sources.cmake','src/ecm/stage1/selection.cpp')
+$inputs+=@('tools/build/internal/opencl_stage2.cmake','tools/build/internal/cuda_sources.cmake','src/common/stage1/selection.cpp')
 $inputs=@($inputs | Sort-Object -Unique)
 $hashes=[ordered]@{}
 foreach($inputPath in $inputs){$hashes[$inputPath]=(Get-FileHash -LiteralPath (Join-Path $repo $inputPath)).Hash}
@@ -64,7 +64,7 @@ $cmake=(Get-Command cmake -ErrorAction Stop).Source
 $source=Join-Path $repo 'tools/experiments/opencl/ntt'
 $targets=if($WorkerOnly){'ecm_opencl_stage2'}else{'opencl_ntt_probe opencl_s4_probe opencl_stage2_probe opencl_points_probe ecm_opencl_stage2'}
 $slash={param($p) $p.Replace('\','/')}
-$configure='"{0}" -S "{1}" -B "{2}" -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DECM_GMP_ROOT="{3}" -DOpenCL_INCLUDE_DIR="{4}/include" -DOpenCL_LIBRARY="{5}"' -f
+$configure='"{0}" -S "{1}" -B "{2}" -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release -DECM_GMP_ROOT="{3}" -DOpenCL_INCLUDE_DIR="{4}/include" -DOpenCL_LIBRARY="{5}"' -f
     $cmake,(&$slash $source),(&$slash $Build),(&$slash $dependency.Root),(&$slash $OpenClRoot),(&$slash $openclLibrary)
 $commands=@('@echo off',('call "{0}" >nul 2>&1' -f $VcVars),'if errorlevel 1 exit /b 1',
     $configure,'if errorlevel 1 exit /b 1',('"{0}" --build "{1}" --target {2}' -f $cmake,$Build,$targets),

@@ -13,15 +13,15 @@ Initialize-EcmBuildDirectory $Build
 $exe=Join-Path $Build 'stage1_checkpoint_probe.exe'
 $fixture=if($Ownership){'stage1_checkpoint_ownership_test'}else{'stage1_checkpoint_container_test'}
 $script=Join-Path $Build 'build.cmd'
-$sources=@("tools/test/$fixture.cpp",'src/ecm/stage1/edwards/cuda/checkpoint.cpp',
-    'src/ecm/stage1/edwards/cuda/host_math.cpp',
-    'src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp','src/ecm/stage1/montgomery/cpu/ecm_mont_cpu.cpp',
+$sources=@("tools/test/$fixture.cpp",'src/cuda/stage1/edwards/checkpoint.cpp',
+    'src/cuda/stage1/edwards/host_math.cpp',
+    'src/cpu/gwnum/gwnum_curve.cpp','src/cpu/stage1/montgomery/ecm_mont_cpu.cpp',
     'src/io/stage1_checkpoint.cpp','src/io/files.cpp','src/io/save.cpp',
-    'src/io/expression.cpp','src/io/exponent_cache.cpp','src/ecm/platform/stop.cpp',
-    'src/ecm/stage1/scalar.cpp','src/ecm/platform/logging.cpp',
+    'src/io/expression.cpp','src/io/exponent_cache.cpp','src/platform/stop.cpp',
+    'src/common/stage1/scalar.cpp','src/platform/logging.cpp',
     'src/ecm/application/configuration/runtime.cpp')
 if(-not $Ownership){
-    $sources+=@('src/ecm/stage1/montgomery/cuda/checkpoint.cpp',
+    $sources+=@('src/cuda/stage1/montgomery/checkpoint.cpp',
                 'tools/test/adapters/stage1_checkpoint_log.cpp')
 }
 $commands=@();$objects=@()

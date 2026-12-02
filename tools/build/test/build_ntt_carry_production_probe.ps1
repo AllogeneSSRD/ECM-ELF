@@ -1,5 +1,5 @@
 # Exact carry gates and operator comparisons against the actual production modules.
-param([string]$Build='build_dev/ntt_carry_production_probe',[string]$WorkerBuild='build_stage2_local',
+param([string]$Build='build_dev/ntt_carry_production_probe',[string]$WorkerBuild='build_local/stage2',
       [ValidatePattern('^sm_[0-9]+$')][string]$Arch='sm_89')
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))

@@ -1,8 +1,8 @@
 // Component experiment only. Production normalization kernels are included
 // directly; the bounded binary GCD below is an experimental CUDA baseline.
 // Neither path changes production dispatch or factor recovery.
-#include "ecm/stage2/cuda/device/point.cuh"
-#include "ecm/stage2/cuda/device/baby_giant.cuh"
+#include "cuda/stage2/device/point.cuh"
+#include "cuda/stage2/device/baby_giant.cuh"
 #include "opencl_stage2_oracle.h"
 #include <cstdio>
 #include <cstdlib>

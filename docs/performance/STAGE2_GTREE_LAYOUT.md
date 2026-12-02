@@ -94,6 +94,6 @@ NTT模块`full_peak`分别约3183.585→3184.077 MiB、3186.231→3186.262 MiB�
 
 原始证据：`data/experiments/stage2_gtree_layout_20261031/`。`m5987_ab/`、`m4423_control/`、`n5872_ordinary/`为先行重复；三个`*_nvml_confirm/`为完整遥测复核；`geometry/`和`geometry_exact/`保存直接取自生产packing实现的CPU查询；`gmp_guards_final03/`、`cpu_memory_topology/`、`opencl_regression/`、`default_planning/`为验收。失败的链接、fixture和CLI测试保持原样，不计作性能结果。派生汇总为`data/benchmarks/stage2_gtree_layout_20261031/summary.json`和`runs.csv`，两类测量分别标识。
 
-代码入口：[统一布局策略](../../src/ecm/stage2/giant_tree.h)、[覆盖参数检查](../../src/ecm/stage2/cuda/host_policy.cpp)、[执行与日志](../../src/ecm/stage2/cuda/batch.cpp#L26)、[树构建](../../src/ecm/stage2/cuda/tree.cpp#L198)、[请求规划](../../src/ecm/stage2/planning/requests.h)、[观察身份与搜索预算](../../src/ecm/stage2/planning/runtime_tune.h)。
+代码入口：[统一布局策略](../../src/common/stage2/giant_tree.h)、[覆盖参数检查](../../src/ecm/stage2/cuda/host_policy.cpp)、[执行与日志](../../src/cuda/stage2/batch.cpp#L26)、[树构建](../../src/cuda/stage2/tree.cpp#L198)、[请求规划](../../src/common/stage2/planning/requests.h)、[观察身份与搜索预算](../../src/common/stage2/planning/runtime_tune.h)。
 
 TODO：扩大自动布局的P、尾批、显存边界、大档B2及两卡验证；必要时对14格筛查的单项做独立重复。核对工作代理门限对完整Stage2时间的预测误差，并以固定D试验分离点分块的影响。NTT最大长度下降只作候选筛选，不能据此声称完整曲线一定更快。

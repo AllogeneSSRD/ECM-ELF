@@ -33,7 +33,7 @@ set_target_properties(ecm_gwnum PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$Build/nati
 }
 [IO.File]::WriteAllText((Join-Path $project 'CMakeLists.txt'),$cmake,[Text.UTF8Encoding]::new($false))
 $gwOption=if($GwPoly){'ON'}else{'OFF'}
-$commands=@(('cmake -S "{0}" -B "{1}/native" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DECM_CPU_GW_POLY={2}' -f $project,$Build,$gwOption),
+$commands=@(('cmake -S "{0}" -B "{1}/native" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DECM_CPU_GW_POLY={2}' -f $project,$Build,$gwOption),
             ('cmake --build "{0}/native" --parallel {1}' -f $Build,$Jobs))
 $batch=Join-Path $Build 'build.cmd'
 [IO.File]::WriteAllText($batch,"@echo off`r`ncall ""$VcVars"" >nul 2>&1`r`nif errorlevel 1 exit /b 1`r`n"+($commands -join "`r`nif errorlevel 1 exit /b 1`r`n")+"`r`n",[Text.UTF8Encoding]::new($false))

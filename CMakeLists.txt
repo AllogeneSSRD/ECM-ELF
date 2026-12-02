@@ -15,7 +15,7 @@ add_custom_target(ecm_config_check ALL
     COMMENT "Checking generated ECM configuration")
 
 # Stage1's banner, results and tune identity share the public version.
-set_property(SOURCE src/main.cpp src/io/results.cpp src/ecm/stage1/cuda/ntt/tune.cpp
+set_property(SOURCE src/main.cpp src/io/results.cpp src/cuda/stage1/ntt/tune.cpp
     APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/ecm/platform/program_version.h")
 
 # MSVC Debug CRT (MDd) has an incompatibility with GMP's custom allocator
@@ -104,7 +104,7 @@ endfunction()
 # OpenCL backend library (static) for tests and later integration.
 # Includes the runtime-config TU so every linker of this lib gets ecm_runtime_config().
 add_library(cgbn_opencl STATIC
-    src/ecm/opencl/runtime/runtime.cpp
+    src/opencl/runtime/runtime.cpp
     src/ecm/application/configuration/runtime.cpp
 )
 
@@ -128,7 +128,7 @@ endif()
 # objects. Keep the diagnostic Montgomery self-test in the same payload.
 add_custom_target(ecm_opencl_resources
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/src/ecm/opencl/resources"
+        "${CMAKE_SOURCE_DIR}/src/opencl/resources"
         "${CMAKE_BINARY_DIR}/opencl_resources"
     COMMENT "Syncing OpenCL production resources")
 add_dependencies(cgbn_opencl ecm_opencl_resources)
@@ -149,20 +149,22 @@ foreach(_source IN LISTS ECM_STAGE1_COMMON_SOURCES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/${_source}")
 endforeach()
 foreach(_source include/ecm/io/results.h src/io/json.h
-                src/ecm/group_order/group_order.h src/ecm/group_order/backends.h
+                src/application/cli/stages.h include/ecm/platform/gpu_worker.h
+                include/ecm/platform/worker_process.h
+                src/common/group_order/group_order.h src/common/group_order/backends.h
                 include/ecm/stage1/selection.h include/ecm/stage1/scalar.h include/ecm/stage1/task.h
-                include/ecm/stage1/ntt_options.h src/ecm/stage1/cuda/ntt/profiles.h
-                include/ecm/stage1/gwnum_abi.h src/ecm/stage1/montgomery/cpu/gwnum_curve.h
-                src/ecm/stage1/execution.h src/ecm/platform/generated/configuration_defaults.h
-                src/ecm/stage1/edwards/memory.h src/ecm/stage1/edwards/cuda/memory.h
-                src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.h src/ecm/stage1/edwards/cpu/simd_edwards.h
-                src/ecm/stage1/montgomery/opencl/workflow.cpp
-                src/ecm/stage1/montgomery/cuda/workflow.cpp
-                src/ecm/stage1/edwards/cuda/workflow.cpp
-                src/ecm/stage1/edwards/cuda/checkpoint.cpp
-                src/ecm/stage1/edwards/cuda/host_math.cpp
-                src/ecm/stage1/montgomery/cuda/host_math.cpp src/ecm/stage1/montgomery/cuda/checkpoint.cpp src/ecm/stage1/montgomery/cuda/output.cpp
-                src/ecm/stage1/montgomery/cuda/host_policy.cpp
+                include/ecm/stage1/ntt_options.h src/cuda/stage1/ntt/profiles.h
+                include/ecm/stage1/gwnum_abi.h src/cpu/gwnum/gwnum_curve.h
+                src/common/stage1/execution.h src/platform/generated/configuration_defaults.h
+                src/common/stage1/edwards/memory.h src/cuda/stage1/edwards/memory.h
+                src/cpu/stage1/edwards/ecm_edwards_cpu.h src/cpu/stage1/edwards/simd_edwards.h
+                src/opencl/stage1/montgomery/workflow.cpp
+                src/cuda/stage1/montgomery/workflow.cpp
+                src/cuda/stage1/edwards/workflow.cpp
+                src/cuda/stage1/edwards/checkpoint.cpp
+                src/cuda/stage1/edwards/host_math.cpp
+                src/cuda/stage1/montgomery/host_math.cpp src/cuda/stage1/montgomery/checkpoint.cpp src/cuda/stage1/montgomery/output.cpp
+                src/cuda/stage1/montgomery/host_policy.cpp
                 include/ecm/io/save.h include/ecm/integer.h include/ecm/platform/program_version.h
                 include/ecm/stage1/progress.h)
     file(SHA256 "${CMAKE_SOURCE_DIR}/${_source}" _stage1_hash)
@@ -181,15 +183,15 @@ endfunction()
 
 add_executable(ecm
     ${ECM_STAGE1_COMMON_SOURCES}
-    src/ecm/stage1/edwards/opencl/workflow.cpp
-    src/ecm/stage1/montgomery/opencl/workflow.cpp
-    src/ecm/stage1/montgomery/opencl/engine.cpp
-    src/ecm/opencl/factory.cpp
-    src/ecm/opencl/runtime/device.cpp
-    src/ecm/stage1/montgomery/opencl/debug_utils.cpp
-    src/ecm/stage1/montgomery/opencl/montgomery.cpp
-    src/ecm/opencl/arithmetic/path_registry.cpp
-    src/ecm/opencl/diagnostics/selftest.cpp
+    src/opencl/stage1/edwards/workflow.cpp
+    src/opencl/stage1/montgomery/workflow.cpp
+    src/opencl/stage1/montgomery/engine.cpp
+    src/opencl/factory.cpp
+    src/opencl/runtime/device.cpp
+    src/opencl/stage1/montgomery/debug_utils.cpp
+    src/opencl/stage1/montgomery/montgomery.cpp
+    src/opencl/arithmetic/path_registry.cpp
+    src/opencl/diagnostics/selftest.cpp
 )
 ecm_stage1_identity_sidecar(ecm)
 ecm_track_nmake_host_dependencies(ecm)
@@ -197,12 +199,12 @@ ecm_track_nmake_host_dependencies(ecm)
 # 鍙湁杩欎袱涓?SIMD TU 鎷?AVX512 codegen; 璋冪敤鐐瑰繀椤诲湪 edwards_simd_available()
 # (鍩虹嚎 TU 閲岀殑 CPUID 鎺㈡祴) 杩斿洖 1 涔嬪悗, 瑙?docs/architecture/STAGE1.md 搂13.8銆?
 if(MSVC)
-    set_source_files_properties(src/ecm/stage1/edwards/cpu/simd_edwards.cpp src/ecm/cpu/arithmetic/ifma/modular_ifma.cpp
-        src/ecm/stage1/montgomery/cpu/simd_mont_curve.cpp
+    set_source_files_properties(src/cpu/stage1/edwards/simd_edwards.cpp src/cpu/arithmetic/ifma/modular_ifma.cpp
+        src/cpu/stage1/montgomery/simd_mont_curve.cpp
         PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
 else()
-    set_source_files_properties(src/ecm/stage1/edwards/cpu/simd_edwards.cpp src/ecm/cpu/arithmetic/ifma/modular_ifma.cpp
-        src/ecm/stage1/montgomery/cpu/simd_mont_curve.cpp
+    set_source_files_properties(src/cpu/stage1/edwards/simd_edwards.cpp src/cpu/arithmetic/ifma/modular_ifma.cpp
+        src/cpu/stage1/montgomery/simd_mont_curve.cpp
         PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512ifma;-mavx512dq")
 endif()
 
@@ -217,6 +219,9 @@ target_link_libraries(ecm
     OpenSSL::SSL
     cgbn_opencl
 )
+if(WIN32)
+    target_link_libraries(ecm shell32)
+endif()
 
 ecm_target_link_gmp(ecm)
 
@@ -259,8 +264,8 @@ endif()
 #  Reuses the exact same driver / argument parsing / checkpoint / save / logging
 #  translation units as `ecm`, swapping only the GPU backend at link time via the
 #  ecm_backend_* seam (include/ecm/stage1/gpu_backend.h):
-#     - OpenCL: src/ecm/opencl/factory.cpp  (in `ecm`)
-#     - CUDA:   src/ecm/cuda/factory.cpp  (here)
+#     - OpenCL: src/opencl/factory.cpp  (in `ecm`)
+#     - CUDA:   src/cuda/factory.cpp  (here)
 #
 #  Auto-enabled when a CUDA toolkit is present; force off with -DECM_ENABLE_CUDA=OFF.
 #
@@ -289,7 +294,7 @@ if(ECM_ENABLE_CUDA)
         add_executable(relocation_probe tools/test/stage2_relocation_probe.cpp
             ${ECM_STAGE2_PRODUCTION_SOURCES})
         target_include_directories(relocation_probe PRIVATE
-            ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/ecm/cuda
+            ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/cuda
             "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES}>")
         ecm_target_link_gmp(relocation_probe)
         set_target_properties(relocation_probe PROPERTIES
@@ -370,9 +375,9 @@ if(ECM_ENABLE_CUDA)
     target_include_directories(ecm_cuda PRIVATE
         ${CMAKE_SOURCE_DIR}/include
         ${CMAKE_SOURCE_DIR}/src
-        ${CMAKE_SOURCE_DIR}/src/ecm/cuda/runtime
+        ${CMAKE_SOURCE_DIR}/src/cuda/runtime
         "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES}>"
-        ${CMAKE_SOURCE_DIR}/src/ecm/cuda
+        ${CMAKE_SOURCE_DIR}/src/cuda
         ${CMAKE_BINARY_DIR}/cuda_modules/stage1
         ${CGBN_INCLUDE_DIR}
         ${CGBN_INCLUDE_DIR}/cgbn   # the .cu uses #include <cgbn.h>
@@ -470,7 +475,7 @@ if(ECM_ENABLE_CUDA)
     target_compile_definitions(ecm_cuda PRIVATE ECM_PROBE_CHAIN_W=${ECM_PROBE_CHAIN_W})
 
     # Kernel launch/occupancy tunables (docs/performance/STAGE1.md).  TPB must
-    # match the launch config in src/ecm/stage1/montgomery/cuda/runtime.cu, hence compile-time.  Defaults
+    # match the launch config in src/cuda/stage1/montgomery/runtime.cu, hence compile-time.  Defaults
     # are the MEASURED best from the 2026-09-25 sweep (M511/M761, 8192 curves, B1=1e5,
     # param3, GPU 1): the historical 256/4 measured 78.18 M curve-bits/s at M511, 128/1
     # measures 79.15 M, and blocks = curves/(TPB/TPI) is what actually drives throughput
@@ -560,7 +565,7 @@ if(ECM_ENABLE_CUDA)
     #
     # This is a WHOLE-BUILD switch: a binary built with -DECM_MERS_FOLD=1 only carries fold
     # kernels, so it REFUSES any N that is not 2^k - 1 and refuses --gpu-param 3
-    # (src/ecm/stage1/montgomery/cuda/runtime.cu).  Default 0 keeps the historical Montgomery kernels.
+    # (src/cuda/stage1/montgomery/runtime.cu).  Default 0 keeps the historical Montgomery kernels.
     set(ECM_MERS_FOLD "0" CACHE STRING "1 = suyama family runs the Mersenne fold domain (N = 2^k-1 only)")
     target_compile_definitions(ecm_cuda PRIVATE ECM_MERS_FOLD=${ECM_MERS_FOLD})
     if(ECM_MERS_FOLD)
@@ -596,6 +601,9 @@ if(ECM_ENABLE_CUDA)
     find_package(CUDAToolkit REQUIRED)
     # The CUDA compiler and the C++-only toolkit includes above already provide cuda.h.
     target_link_libraries(ecm_cuda ${GMP_LIBRARY} $<TARGET_FILE:CUDA::cuda_driver>)
+    if(WIN32)
+        target_link_libraries(ecm_cuda shell32)
+    endif()
     add_subdirectory(third_party/prpll)
     target_link_libraries(ecm_cuda ecm_prpll_builder)
     if(ECM_PRPLL_NVRTC_RUNTIME)
@@ -649,14 +657,14 @@ endfunction()
 if(ECM_BUILD_TOOLS)
     add_executable(prepare_prac_cache
         tools/gen/prepare_prac_cache.cpp
-        src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp
-        src/ecm/stage1/scalar.cpp
+        src/common/stage1/montgomery/prac/ecm_prac_plan.cpp
+        src/common/stage1/scalar.cpp
         src/io/exponent_cache.cpp
         src/io/files.cpp)
     target_include_directories(prepare_prac_cache PRIVATE include src)
     ecm_target_link_gmp(prepare_prac_cache)
     ecm_tool_output_root(prepare_prac_cache)
-    add_executable(naf_work tools/stat/naf_work.cpp src/ecm/stage1/scalar.cpp)
+    add_executable(naf_work tools/stat/naf_work.cpp src/common/stage1/scalar.cpp)
     target_include_directories(naf_work PRIVATE include)
     ecm_target_link_gmp(naf_work)
     ecm_tool_output_root(naf_work)
@@ -704,7 +712,7 @@ endif()
 # Shared optional order/factor diagnostics; math library stays in its own host.
 if(WIN32)
     set(ECM_DIAGNOSTICS_GMP_ROOT "${ECM_WINDOWS_GMP_ROOT}" CACHE PATH "Diagnostic host GMP prefix" FORCE)
-    add_subdirectory(src/ecm/diagnostics)
+    add_subdirectory(src/diagnostics)
     foreach(_worker ecm ecm_cuda ecm_cuda_stage2 ecm_opencl_stage2)
         if(TARGET ${_worker})
             add_dependencies(${_worker} ecm_diagnostics_runtime)

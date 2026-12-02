@@ -1,5 +1,5 @@
-#include "ecm/stage2/opencl/polynomial.h"
-#include "ecm/opencl/ntt/native.h"
+#include "opencl/stage2/polynomial.h"
+#include "opencl/ntt/native.h"
 #include "ecm/platform/program_version.h"
 #include <gmp.h>
 #include <algorithm>

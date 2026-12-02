@@ -1,4 +1,4 @@
-#include "ecm/cuda/arithmetic/cgbn/types.cuh"
+#include "cuda/arithmetic/cgbn/types.cuh"
 #include <cstdlib>
 #include <cstdio>
 #include <stdexcept>
@@ -15,11 +15,11 @@ cudaError_t release_event(cudaEvent_t p){--event_live;delete reinterpret_cast<in
 #define cudaFree fixture::release
 #define cgbn_error_report_free fixture::release_report
 #define cudaEventDestroy fixture::release_event
-#include "ecm/stage1/montgomery/cuda/resources.cuh"
+#include "cuda/stage1/montgomery/resources.cuh"
 #undef cudaFree
 #undef cgbn_error_report_free
 #undef cudaEventDestroy
-#include "ecm/stage1/cuda_slices.h"
+#include "cuda/stage1/cuda_slices.h"
 
 int main() {
     using namespace ecm_cuda_stage1;

@@ -14,10 +14,10 @@ $gpuObj=Join-Path $Build 'edwards_gpu_point_probe.obj'
 $cpuObj=Join-Path $Build 'ecm_edwards_cpu.obj'
 $prefix="call `"$vcvars`" >nul 2>&1 && "
 $gpuCommand="nvcc -std=c++17 -O2 -arch=$Arch --pre-include=stdint.h -Xcompiler /utf-8 -Xcompiler /wd4819 "+
-    "-I third_party/cgbn/include -I third_party/gmp-zen3/dist/include -I src/ecm/cuda -I src "+
+    "-I third_party/cgbn/include -I third_party/gmp-zen3/dist/include -I src/cuda -I src "+
     "-c tools/test/edwards_gpu_point_probe.cu -o `"$gpuObj`""
 $cpuCommand="cl /nologo /O2 /std:c++17 /EHsc /utf-8 /I third_party/gmp-zen3/dist/include "+
-    "/I src /c src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.cpp /Fo:`"$cpuObj`""
+    "/I src /c src/cpu/stage1/edwards/ecm_edwards_cpu.cpp /Fo:`"$cpuObj`""
 $linkCommand="nvcc -arch=$Arch `"$gpuObj`" `"$cpuObj`" -L third_party/gmp-zen3/dist/lib -lgmp -o `"$exe`""
 '' | Set-Content -LiteralPath $log
 foreach($command in @($gpuCommand,$cpuCommand,$linkCommand)){
@@ -27,8 +27,8 @@ foreach($command in @($gpuCommand,$cpuCommand,$linkCommand)){
     if($LASTEXITCODE -ne 0){Get-Content $log -Tail 40;throw 'Edwards GPU point probe build failed'}
 }
 Copy-Item third_party/gmp-zen3/dist/bin/gmp-10.dll $Build -Force
-$sources=@('src/ecm/stage1/edwards/cuda/point.cuh','tools/test/edwards_gpu_point_probe.cu',
-           'src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.cpp','src/ecm/cpu/arithmetic/scalar/modular_mpn.h',
+$sources=@('src/cuda/stage1/edwards/point.cuh','tools/test/edwards_gpu_point_probe.cu',
+           'src/cpu/stage1/edwards/ecm_edwards_cpu.cpp','src/cpu/arithmetic/scalar/modular_mpn.h',
            'tools/build/test/build_edwards_gpu_point_probe.ps1')
 $hashes=[ordered]@{}
 foreach($source in $sources){$hashes[$source]=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash}

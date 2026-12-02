@@ -1,6 +1,6 @@
-#include "ecm/stage2/opencl/points.h"
-#include "ecm/stage2/opencl/point_plan.h"
-#include "ecm/stage2/opencl/tree.h"
+#include "opencl/stage2/points.h"
+#include "opencl/stage2/point_plan.h"
+#include "opencl/stage2/tree.h"
 #include "opencl_stage2_oracle.h"
 #include "cuda_points_reference.h"
 #include <array>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ecm/cuda/arithmetic/goldilocks/goldilocks.cuh"
+#include "cuda/arithmetic/goldilocks/goldilocks.cuh"
 
 // Standalone Stage2 experiment. Each output pair holds either one zero-padded
 // linear input or the cyclic and root-twisted inputs for two half-length NTTs.

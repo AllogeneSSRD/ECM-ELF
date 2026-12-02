@@ -15,7 +15,7 @@ def main():
     a = p.parse_args()
     a.output.mkdir(parents=True, exist_ok=False)
     paths = ['src/io/stage2_checkpoint.cpp', 'include/ecm/io/stage2_checkpoint.h',
-             'src/ecm/platform/fingerprint.cpp', 'include/ecm/platform/fingerprint.h']
+             'src/platform/fingerprint.cpp', 'include/ecm/platform/fingerprint.h']
     for name in paths:
         assert tokens(frozen_source('6dad3d1', name)) == tokens((ROOT/name).read_text(encoding='utf-8-sig')), name
     for name in ['include/ecm/io/stage2_checkpoint.h', 'include/ecm/platform/fingerprint.h']:

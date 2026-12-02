@@ -1,6 +1,6 @@
-#include "ecm/cuda/ntt/runtime.h"
-#include "ecm/stage2/cuda/two_axis.h"
-#include "ecm/stage2/cuda/device/two_axis.cuh"
+#include "cuda/ntt/runtime.h"
+#include "cuda/stage2/two_axis.h"
+#include "cuda/stage2/device/two_axis.cuh"
 
 #include <array>
 #include <charconv>

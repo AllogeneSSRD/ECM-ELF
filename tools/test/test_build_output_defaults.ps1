@@ -1,7 +1,7 @@
 # Inspect actual parameter ASTs; formal worker inputs keep their stable paths.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$formal = @('build_dev','build_cuda','build_cuda_dev','build_cuda_local','build_cuda_release',
+$formal = @('build_local','build_dev','build_cuda','build_cuda_dev','build_cuda_local','build_cuda_release',
     'build_opencl_local','build_opencl_release','build_cpu_local','build_gui','build_gui_local',
     'build_gui_v2_local','build_stage1_local','build_stage2_local','build_android_local','build_android_release')
 $checked = 0

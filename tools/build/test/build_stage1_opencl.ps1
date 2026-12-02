@@ -1,5 +1,5 @@
 # Build the complete Stage1 OpenCL program with CUDA targets disabled.
-param([string]$WorkerBuild='build_stage1_local',
+param([string]$WorkerBuild='build_local/stage1',
       [Parameter(Mandatory=$true)][string]$Build)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))

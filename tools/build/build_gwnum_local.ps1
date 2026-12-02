@@ -12,7 +12,7 @@
 #>
 param(
     [string]$GwNumRoot = '.refactor/p95v3106b01.source/gwnum',
-    [string]$BuildDir = 'build_dev/gwnum_local',
+    [string]$BuildDir = 'build_local/gwnum',
     [string]$GmpRoot = 'third_party/gmp-zen3/dist',
     [switch]$Stage2
 )
@@ -69,7 +69,7 @@ $poly = if ($Stage2) { 'ON' } else { 'OFF' }
 $dependencies = @("-DECM_GWNUM_ROOT=$GwNumRoot", "-DECM_GW_STAGE2=$poly")
 if ($Stage2) { $dependencies += "-DECM_GW_GMP_ROOT=$GmpRoot" }
 Initialize-EcmBuildDirectory $BuildDir
-& $cmake -S (Join-Path $PSScriptRoot 'gwnum') -B $BuildDir -G 'NMake Makefiles' '-DCMAKE_BUILD_TYPE=Release' @dependencies
+& $cmake -S (Join-Path $PSScriptRoot 'gwnum') -B $BuildDir -G 'NMake Makefiles' '-DCMAKE_BUILD_TYPE=Release' '-DCMAKE_TRY_COMPILE_CONFIGURATION=Release' @dependencies
 if ($LASTEXITCODE -ne 0) { throw 'GWNUM DLL configuration failed.' }
 & $cmake --build $BuildDir --target ecm_gwnum
 if ($LASTEXITCODE -ne 0) { throw 'GWNUM DLL build failed.' }

@@ -8,8 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-#include "../../src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.h"
-#include "../../src/ecm/stage1/edwards/cuda/point.cuh"
+#include "../../src/cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "../../src/cuda/stage1/edwards/point.cuh"
 
 #define CU(call) do { cudaError_t e=(call); if(e!=cudaSuccess) { \
     fprintf(stderr,"CUDA %s at line %d\n",cudaGetErrorString(e),__LINE__); exit(2); \

@@ -1,4 +1,4 @@
-#include "ecm/stage2/opencl/tree.h"
+#include "opencl/stage2/tree.h"
 #include "ecm/platform/program_version.h"
 #include "opencl_stage2_oracle.h"
 #include <array>

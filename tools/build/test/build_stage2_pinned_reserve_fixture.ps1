@@ -1,5 +1,5 @@
 # Host-only capacity/ownership gate, using the formal build's verified compiler.
-param([string]$WorkerBuild='build_stage2_local',[string]$Build='build_dev/stage2_pinned_reserve_fixture')
+param([string]$WorkerBuild='build_local/stage2',[string]$Build='build_dev/stage2_pinned_reserve_fixture')
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 Set-Location $repo
@@ -21,6 +21,6 @@ if($LASTEXITCODE){Get-Content -LiteralPath (Join-Path $output 'build.log') -Tail
 if($LASTEXITCODE){throw 'Pinned reserve fixture failed'}
 [ordered]@{complete=$true;exe_sha256=(Get-FileHash -LiteralPath $exe).Hash;cuda_calls=0;
     source_sha256=(Get-FileHash -LiteralPath $source).Hash;
-    header_sha256=(Get-FileHash -LiteralPath 'src/ecm/stage2/cuda/pinned_reserve.h').Hash;
-    snapshot_header_sha256=(Get-FileHash -LiteralPath 'src/ecm/stage2/cuda/snapshot_pinned.h').Hash}|ConvertTo-Json|
+    header_sha256=(Get-FileHash -LiteralPath 'src/cuda/stage2/pinned_reserve.h').Hash;
+    snapshot_header_sha256=(Get-FileHash -LiteralPath 'src/cuda/stage2/snapshot_pinned.h').Hash}|ConvertTo-Json|
     Set-Content -LiteralPath (Join-Path $output 'manifest.json') -Encoding utf8

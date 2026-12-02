@@ -44,9 +44,9 @@ struct ProductionDefaults {
 
 // Reuse the experimental engine verbatim, including its exact NTT and checks.
 #include "engine.cuh"
-#include "../../../../src/ecm/stage2/cuda/api.h"
-#include "../../../../src/ecm/platform/compute_log.h"
-#include "../../../../src/ecm/cuda/ntt/device/tune_checks.cuh"
+#include "../../../../src/common/stage2/api.h"
+#include "../../../../src/platform/compute_log.h"
+#include "../../../../src/cuda/ntt/device/tune_checks.cuh"
 #include "tune.cuh"
 
 unsigned ecm_cuda_stage2_point_environment_overrides() { return original_point_environment; }

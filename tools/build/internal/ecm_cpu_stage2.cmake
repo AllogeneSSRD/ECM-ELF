@@ -18,21 +18,21 @@ endif()
 file(SHA256 "${_ecm_repo}/src/ecm/stage2/edwards/cpu/main.cpp" _ecm_source_id)
 foreach(_shared
     include/ecm/stage2_gw_abi.h
-    src/ecm/stage2/queue.cpp
+    src/common/stage2/queue.cpp
     src/ecm/stage2/process_control.cpp
-    src/ecm/stage2/input.cpp
-    src/ecm/stage2/queue_paths.h
+    src/common/stage2/input.cpp
+    src/common/stage2/queue_paths.h
     src/io/worktodo.cpp
     src/io/stage2_checkpoint.cpp
-    src/ecm/stage2/cpu/gwpoly_loader.cpp
-    src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp
-    src/ecm/stage1/edwards/initialize.h
-    src/ecm/stage2/cpu/giant_range.h
-    src/ecm/stage2/cpu/runtime_tune.h
-    src/ecm/stage2/cpu/runtime_tune.cpp
-    src/ecm/stage2/cpu/thread_layout.h
-    src/ecm/stage2/planning/cpu_tune_section.h
-    src/ecm/stage2/planning/tune_matrix_text.h
+    src/cpu/stage2/gwpoly_loader.cpp
+    src/cpu/gwnum/gwnum_curve.cpp
+    src/common/stage1/edwards/initialize.h
+    src/cpu/stage2/giant_range.h
+    src/cpu/stage2/runtime_tune.h
+    src/cpu/stage2/runtime_tune.cpp
+    src/cpu/stage2/thread_layout.h
+    src/common/tune/cpu_tune_section.h
+    src/common/tune/tune_matrix_text.h
     include/ecm/io/results.h
     src/io/results.cpp
     src/io/json.h
@@ -47,7 +47,7 @@ string(APPEND _ecm_build_id ".cpu-s2.${_ecm_source_id}")
 if(ECM_CPU_GW_POLY)
     set(ECM_GWNUM_ROOT "${_ecm_repo}/.refactor/p95v3106b01.source/gwnum" CACHE PATH "GWNUM/polymult include and x64 libraries")
     set(_ecm_gw_identity "")
-    foreach(_file "${_ecm_repo}/src/ecm/stage2/cpu/gwpoly.cpp" "${_ecm_repo}/src/ecm/stage2/cpu/gwpoly.h"
+    foreach(_file "${_ecm_repo}/src/cpu/stage2/gwpoly.cpp" "${_ecm_repo}/src/cpu/stage2/gwpoly.h"
                   "${ECM_GWNUM_ROOT}/gwnum64.lib" "${ECM_GWNUM_ROOT}/polymult64.lib")
         file(SHA256 "${_file}" _ecm_hash)
         string(APPEND _ecm_gw_identity "${_ecm_hash}")
@@ -59,24 +59,24 @@ if(ECM_CPU_GW_POLY)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ecm_repo}/src/ecm/stage2/edwards/cpu/main.cpp")
 add_executable(ecm_cpu_stage2 "${_ecm_repo}/src/ecm/stage2/edwards/cpu/main.cpp"
-    "${_ecm_repo}/src/ecm/stage2/queue.cpp"
+    "${_ecm_repo}/src/common/stage2/queue.cpp"
     "${_ecm_repo}/src/ecm/stage2/process_control.cpp"
-    "${_ecm_repo}/src/ecm/stage2/input.cpp"
-    "${_ecm_repo}/src/ecm/stage2/cpu/runtime_tune.cpp"
-    "${_ecm_repo}/src/ecm/platform/fingerprint.cpp"
+    "${_ecm_repo}/src/common/stage2/input.cpp"
+    "${_ecm_repo}/src/cpu/stage2/runtime_tune.cpp"
+    "${_ecm_repo}/src/platform/fingerprint.cpp"
     "${_ecm_repo}/src/io/stage2_checkpoint.cpp"
     "${_ecm_repo}/src/io/worktodo.cpp"
     "${_ecm_repo}/src/io/config.cpp"
-    "${_ecm_repo}/src/ecm/stage1/selection.cpp"
-    "${_ecm_repo}/src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp"
+    "${_ecm_repo}/src/common/stage1/selection.cpp"
+    "${_ecm_repo}/src/cpu/gwnum/gwnum_curve.cpp"
     "${_ecm_repo}/src/io/results.cpp"
     "${_ecm_repo}/src/io/save.cpp"
     "${_ecm_repo}/src/io/files.cpp"
     "${_ecm_repo}/src/io/expression.cpp"
     "${_ecm_repo}/src/io/stage1_checkpoint.cpp"
-    "${_ecm_repo}/src/ecm/platform/logging.cpp"
+    "${_ecm_repo}/src/platform/logging.cpp"
     "${_ecm_repo}/src/ecm/application/configuration/runtime.cpp"
-    "${_ecm_repo}/src/ecm/platform/stop.cpp")
+    "${_ecm_repo}/src/platform/stop.cpp")
 set_target_properties(ecm_cpu_stage2 PROPERTIES OUTPUT_NAME ecm_stage2)
 get_filename_component(_ecm_gmp_lib_dir "${GMP_LIBRARY}" DIRECTORY)
 if(EXISTS "${_ecm_gmp_lib_dir}/../bin/gmp-10.dll")
@@ -95,7 +95,7 @@ else()
     target_link_libraries(ecm_cpu_stage2 PRIVATE OpenSSL::Crypto)
 endif()
 if(NOT ECM_CPU_GW_POLY)
-    target_sources(ecm_cpu_stage2 PRIVATE "${_ecm_repo}/src/ecm/stage2/cpu/gwpoly_loader.cpp")
+    target_sources(ecm_cpu_stage2 PRIVATE "${_ecm_repo}/src/cpu/stage2/gwpoly_loader.cpp")
 endif()
 if(ECM_CPU_GW_POLY)
     foreach(_library gwnum64 polymult64)
@@ -104,7 +104,7 @@ if(ECM_CPU_GW_POLY)
         endif()
     endforeach()
     set_property(TARGET ecm_cpu_stage2 ecm_cpu_library PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
-    target_sources(ecm_cpu_stage2 PRIVATE "${_ecm_repo}/src/ecm/stage2/cpu/gwpoly.cpp")
+    target_sources(ecm_cpu_stage2 PRIVATE "${_ecm_repo}/src/cpu/stage2/gwpoly.cpp")
     target_include_directories(ecm_cpu_stage2 PRIVATE "${ECM_GWNUM_ROOT}")
     target_link_libraries(ecm_cpu_stage2 PRIVATE "${ECM_GWNUM_ROOT}/polymult64.lib" "${ECM_GWNUM_ROOT}/gwnum64.lib" advapi32)
 endif()

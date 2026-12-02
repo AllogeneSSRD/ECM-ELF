@@ -3,11 +3,11 @@
 .SYNOPSIS
 Build the combined CPU/CUDA Stage2 executable (MSVC + nvcc + GMP-ECM).
 .DESCRIPTION
-Local builds always use build_stage2_local. A valid incompatible default profile
+Local builds default to build_local/stage2. A valid incompatible default profile
 is archived under build_dev before rebuilding. Build overrides the final directory;
 BuildRoot explicitly retains the profile hierarchy under the requested root.
 Incompatible profiles in explicit directories are refused, never overwritten.
-Builds targeting build_stage2_local also build and verify the adjacent GWNUM DLL.
+Builds targeting build_local/stage2 also build and verify the adjacent GWNUM DLL.
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\build_stage2_local.ps1 -Arch sm_89
 .EXAMPLE
@@ -52,7 +52,7 @@ $vc = Resolve-EcmVcEnvironment $cuda -VcVars $VcVars
 $buildProfile = New-EcmStage2Profile $repo $BuildRole $Engine $Arch $GlBackend $OuterUnrollU $AddSubMask $SplitCompile $cuda $vc $gmpDependency $PtxArch $KernelLayout
 $fixedLocal = $BuildRole -eq 'local' -and -not $Build -and -not $BuildRoot
 $Build = Resolve-EcmBuildDirectory $repo $buildProfile $Build $BuildRoot
-$buildGwDll = $WithGwDll -or ($Build -ieq (Join-Path $repo 'build_stage2_local') -and
+$buildGwDll = $WithGwDll -or ($Build -ieq (Join-Path $repo 'build_local/stage2') -and
                             -not $PSBoundParameters.ContainsKey('WithGwDll'))
 if ($fixedLocal -and $HostOnly) { Assert-EcmBuildProfile $Build $buildProfile -ReadOnly }
 Assert-EcmBuildProfile $Build $buildProfile -ArchiveLocalStage2:$fixedLocal
@@ -78,7 +78,7 @@ if ($KernelLayout -eq 'isolated') {
     & python (Join-Path $PSScriptRoot 'internal/generate_cuda_modules.py') --out $moduleDirectory
     if ($LASTEXITCODE) { throw 'CUDA module generation failed' }
 }
-$includeDirs = @((Join-Path $Gmp 'include'), 'include','src','src/ecm/cuda')
+$includeDirs = @((Join-Path $Gmp 'include'), 'include','src','src/cuda')
 $sourceSet = Get-EcmStage2SourceSet $repo $inventory $Engine $includeDirs $moduleDirectory
 $sources = @($sourceSet.Sources)
 $cudaSources = @($sourceSet.CudaSources)

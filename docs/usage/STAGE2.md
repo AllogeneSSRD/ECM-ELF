@@ -1,6 +1,8 @@
 # Stage2 使用
 
-统一的 `ecm_stage2.exe` 可让同一 worker 按任务使用 CPU 或 GPU。CPU Edwards 续算及 GWNUM／libecm 选项见 [Edwards CPU Stage2](EDWARDS_CPU_STAGE2.md)。两份结果文件及提交字段规则见 [ECM 结果输出](ECM_RESULTS.md)。
+用 `ecm stage2 [选项]` 或 `ecm_cuda stage2 [选项]` 启动 Stage2。例如，`ecm stage2 --config ecm.toml --worker 1 --once` 处理指定队列。也可以直接运行原有 Stage2 程序，使用相同的参数、工作目录和配置。
+
+入口从自身目录选择 Stage2 worker。Windows 依次查找 `ecm_stage2.exe`、`ecm_cuda_stage2.exe`、`ecm_cpu_stage2.exe` 和 `ecm_opencl_stage2.exe`，Linux 依次查找 `ecm_stage2` 和 `ecm_cpu_stage2`。首先找到的 worker 负责解析参数，按自己的构建能力选择 CPU 或 GPU。完整 Windows 包的 `ecm_stage2.exe` 可让同一 worker 按任务使用 CPU 或 GPU。CPU Edwards 续算及 GWNUM／libecm 选项见 [Edwards CPU Stage2](EDWARDS_CPU_STAGE2.md)。两份结果文件及提交字段规则见 [ECM 结果输出](ECM_RESULTS.md)。
 
 实验、归因和性能对照使用的进程环境开关见 [Stage2 点与队列](ENVIRONMENT_STAGE2.md)和 [CUDA NTT 与多项式](ENVIRONMENT_CUDA_NTT.md)。
 
@@ -252,7 +254,7 @@ CUDA 会按算术位宽和设备驻留条件决定短尾能否直接递推。合
 
 `--auto-min-b2`/`--auto-max-b2`控制搜索边界，默认B1<B2≤2.6×10¹²，不限于已测范围。完整tune优先于旧`tune_legacy_cost_profile`；Auto缺T1/完整成本或没有满足当前显存的候选时明确失败，保留队列。每条worker重新规划。模型精度与当前限制见[Auto B2/tune](../architecture/AUTO_B2.md)。
 
-- [存档与队列字段](../../src/ecm/stage2/input.cpp) 由 `records` 和 `queue_fields` 读取；[共享队列驱动](../../src/ecm/stage2/queue.cpp) 负责恢复和发布。
+- [存档与队列字段](../../src/common/stage2/input.cpp) 由 `records` 和 `queue_fields` 读取；[共享队列驱动](../../src/common/stage2/queue.cpp) 负责恢复和发布。
 - [Stage2 进度接口](../../include/ecm/io/stage2_checkpoint.h)与[存储实现](../../src/io/stage2_checkpoint.cpp)：原子进度与发布状态。
-- [ecm_stage2_console.h](../../src/ecm/stage2/console.h)：阶段和内存摘要。
+- [ecm_stage2_console.h](../../src/common/stage2/console.h)：阶段和内存摘要。
 - [Stage2 管线](../architecture/STAGE2.md)、[Auto B2](../architecture/AUTO_B2.md)、[构建](BUILD.md)。

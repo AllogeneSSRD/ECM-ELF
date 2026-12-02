@@ -10,6 +10,8 @@ Ubuntu WSL 2 入口为 `build_stage1_wsl_local.sh` 和 `build_stage2_wsl_local.s
 
 ## 一键入口
 
+Windows 完整本地入口为 `build_local.ps1/.bat`。编译缓存保存在 `build_local/` 的各组件目录，完整运行目录为 `build_local/bin/`。安装前核对组件身份并执行版本探测，重建时保留已有工作配置和队列。 [本地构建用法](../../docs/usage/BUILD.md#构建入口)
+
 | 程序 | 开发 | 本机生产 | 发布生产 |
 | --- | --- | --- | --- |
 | Stage1 | `build_stage1_dev.ps1/.bat` | `build_stage1_local.ps1/.bat` | `build_stage1_release.ps1/.bat` |
@@ -25,7 +27,7 @@ Ubuntu WSL 2 入口为 `build_stage1_wsl_local.sh` 和 `build_stage2_wsl_local.s
 - 发布工具链：`-Cuda118Root`、`-Cuda133Root`、`-VcVars`、`-Gmp`；发布要求同一 vcpkg 通用 GMP，缺失或身份变化即失败。local/dev 保留 `-CudaRoot` 和各自依赖参数。
 - 复用/打包：`-SkipBuild` 仍核对冻结身份；`-SkipPackage` 构建组件后停止。cuobjdump按文件内容、工具和验证器身份缓存，`-ReinspectCuda` 强制复查。输出为 `release/ecm-elf-<版本>-cu11.8/`、`ecm-elf-<版本>-cu13.3/`，ZIP 内保留同名完整目录。所选包已有目录、ZIP 或 SHA256 时不覆盖，重打包指定新的 `-OutDir`；另一个 CUDA 包可发布到同一输出根。
 
-local BAT/PowerShell 输出为 `build_stage1_local/ecm_cuda.exe`、固定的 `build_stage2_local/ecm_stage2.exe`，GUI 为 `build_gui_local/ecm_gui.exe`。dev/release 仍按用途/profile 隔离在 `build_cuda_dev/release`；测试／实验默认输出到 `build_dev/`。显式本机/开发目录是最终叶目录。Stage1 和 Stage2 默认 local 使用固定目录。Stage1 仅切换 PRAC 时原地更新配置，普通 CUDA 对象继续按原规则核对复用。其他有效但不兼容的旧 profile 归档到 `build_dev/stage1_local_profiles/` 或 `build_dev/stage2_local_profiles/`。显式 `-BuildDir`/`-Build` 仍拒绝不兼容配置，损坏标记及跨用途/阶段目录不能通过归档跳过验证。旧缓存仅经正式清单核对后原位接纳。Stage1 的 `RelinkOnly` 绕过入口已关闭，主机修改使用正常增量或严格 `HostOnly`。目录字段和发布参数的根/叶语义见 [用途与 profile 目录](../../docs/usage/BUILD.md#用途与-profile-目录)。
+Stage1 和 Stage2 本机单独构建输出到 `build_local/stage1/`、`build_local/stage2/`。开发任务按 profile 使用 `build_cuda_dev/`，正式发布缓存和测试／实验默认使用 `build_dev/`，分发包输出到 `release/`。显式本机或开发目录是最终叶目录。Stage1 仅切换 PRAC 时原地更新配置，普通 CUDA 对象继续按原规则核对复用。其他有效但不兼容的旧 profile 归档到 `build_dev/stage1_local_profiles/` 或 `build_dev/stage2_local_profiles/`。主机修改可使用正常增量或严格的 `HostOnly`。 [目录与 profile 校验规则](../../docs/usage/BUILD.md#用途与-profile-目录)
 
 完整参数以各 PS1 的 param 与帮助为准。发布包附英文 `ECM_TOML_REFERENCE.en.md` 和简体中文 `ECM_TOML_REFERENCE.zh-CN.md`。源码、构建、拆分和打包清单保留在构建目录，ZIP 旁保留 SHA256。
 
@@ -41,7 +43,7 @@ CUDA 源组在 `internal/cuda_sources.cmake` 维护，构建目录中的 JSON �
 
 `build_gwnum_local.ps1` 单独生成 Windows x64 的 `gwnum.dll`，可用 `-GwNumRoot` 指定上游 31.6 的 `gwnum` 目录。构建完成后手动复制到 worker 目录。见 [CPU Stage1 本地 GWNUM](../../docs/usage/BUILD.md#cpu-stage1-本地-gwnum-316)。
 
-Stage1 的位宽与实例分组由 `src/ecm/cuda/dispatch/tiers.def` 统一维护；主机驱动和设备实例职责见 [CUDA 模块边界](../../docs/architecture/STAGE1.md#cuda-模块边界)。`test/build_cuda_p1.ps1` 提供清单配置、Stage1 和 Stage2 的分步构建入口。
+Stage1 的位宽与实例分组由 `src/cuda/dispatch/tiers.def` 统一维护；主机驱动和设备实例职责见 [CUDA 模块边界](../../docs/architecture/STAGE1.md#cuda-模块边界)。`test/build_cuda_p1.ps1` 提供清单配置、Stage1 和 Stage2 的分步构建入口。
 
 Stage2 算术和 NTT 的职责见 [Stage2 模块边界](../../docs/architecture/STAGE2.md#cuda-模块边界)。`test/build_cuda_p2_arithmetic_probe.ps1` 与本机实验入口 `dev/build_ntt_graph_probe.ps1` 可复用通过身份校验的生产对象；使用生产 NTT 的其他探针统一通过 `internal/cuda_ntt_probe.ps1` 编译显式源清单，并保留各自的默认流模式。
 
@@ -53,11 +55,11 @@ Stage2 算术和 NTT 的职责见 [Stage2 模块边界](../../docs/architecture/
 
 Stage2 CUDA 构建生成统一 `ecm_stage2.exe`，内含 CPU Edwards Stage2。CPU 专用版及本地 GWNUM DLL 仍可用 `build_stage2_cpu_local.ps1` 构建，静态 GW 对照版使用 `test/build_cpu_stage2.ps1 -GwPoly`。依赖及运行参数见 [CPU Stage2](../../docs/usage/EDWARDS_CPU_STAGE2.md)。
 
-OpenCL Stage1 的本机入口为 build_opencl_local.ps1；默认使用隔离的 build_opencl_local/stage1/&lt;key&gt; 叶目录、普通 CXX 及随附生产资源，不启用 CUDA。支持 -BuildDir、-Gmp、-OpenSslRoot、-OpenClRoot、-VcVars。完整发布入口以 `-BuildRole release` 调用它，构建 `<BuildRoot>/opencl-release/ecm.exe`，附带资源、OpenSSL及许可，并与其他组件共用通用vcpkg GMP。两套CUDA包均包含相同OpenCL程序；其内核统一JIT。完整入口也接收 `-OpenSslRoot`、`-OpenClRoot`。资源与加载合同见 [OpenCL](../../docs/architecture/OPENCL.md#资源与-local-构建)。
+OpenCL Stage1 的本机入口为 build_opencl_local.ps1；默认使用隔离的 build_local/opencl/&lt;key&gt; 叶目录、普通 CXX 及随附生产资源，不启用 CUDA。支持 -BuildDir、-Gmp、-OpenSslRoot、-OpenClRoot、-VcVars。完整发布入口以 `-BuildRole release` 调用它，构建 `<BuildRoot>/opencl-release/ecm.exe`，附带资源、OpenSSL及许可，并与其他组件共用通用vcpkg GMP。两套CUDA包均包含相同OpenCL程序；其内核统一JIT。完整入口也接收 `-OpenSslRoot`、`-OpenClRoot`。资源与加载合同见 [OpenCL](../../docs/architecture/OPENCL.md#资源与-local-构建)。
 
-GUI 统一使用 `build_gui.bat`，不区分 dev/local/release；它把参数和退出码交给现有 `internal/build_gui.ps1`，后者仍是默认参数来源。无参数双击构建完成后暂停；有参数调用直接返回。默认输出 `build_gui_local/`，只构建 `ecm_gui`，可传 `-Selftest` 构建后自检。测试 helper 在 `tools/test/gui/`，必须显式指定 `-Targets`，不会进入默认构建；详见 [GUI 构建与验证](../../docs/usage/GUI.md#构建与独立验证)。
+GUI 统一使用 `build_gui.bat`，不区分 dev/local/release；它把参数和退出码交给现有 `internal/build_gui.ps1`，后者仍是默认参数来源。无参数双击构建完成后暂停；有参数调用直接返回。默认输出 `build_local/gui/`，只构建 `ecm_gui`，可传 `-Selftest` 构建后自检。测试 helper 在 `tools/test/gui/`，必须显式指定 `-Targets`，不会进入默认构建；详见 [GUI 构建与验证](../../docs/usage/GUI.md#构建与独立验证)。
 
-GUI v2 独立入口 `build_gui_v2.bat` 默认生成 `build_gui_v2_local/ecm_gui_v2.exe`，默认使用DX11，`--renderer vulkan`保留诊断路径，不修改原GUI。共用测试构建入口在冻结输入摘要前自动同步业务配置和GUI派生文件；生成失败时停止，CMake过期检查继续保留。`package_gui_v2.ps1 -BuildDir build_gui_v2_local -Output <新目录>`创建GUI-only候选包及校验清单，不附计算worker。要求构建输出的源目录身份清单与exe哈希相符。当前运行条件和待验门禁见 [GUI v2](../../docs/usage/GUI_V2.md)。
+GUI v2 独立入口 `build_gui_v2.bat` 默认生成 `build_local/gui-v2/ecm_gui_v2.exe`，默认使用DX11，`--renderer vulkan`保留诊断路径，不修改原GUI。共用测试构建入口在冻结输入摘要前自动同步业务配置和GUI派生文件；生成失败时停止，CMake过期检查继续保留。`package_gui_v2.ps1 -BuildDir build_local/gui-v2 -Output <新目录>`创建GUI-only候选包及校验清单，不附计算worker。要求构建输出的源目录身份清单与exe哈希相符。当前运行条件和待验门禁见 [GUI v2](../../docs/usage/GUI_V2.md)。
 
 共享 PARI 诊断的构建入口为 `test/build_diagnostics.ps1`；正式 Stage1/Stage2 和 GUI v2 自动附带同一助手目标及完整依赖，默认 DLL → GP，GMP 仅显式选择。构建前后的源码/依赖冻结及分发要求见[共享 PARI 诊断依赖](../../docs/usage/BUILD.md#共享-pari-诊断依赖)。
 

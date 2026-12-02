@@ -18,7 +18,10 @@ if [[ ! -f $gmp_include/gmp.h || ! -f $gmp_lib/libgmp.so ]]; then
     exit 2
 fi
 
-build="$repo/build_stage2_wsl_cpu"
+local_build="$repo/build_local"
+mkdir -p -- "$local_build"
+printf '*\n' > "$local_build/.gitignore"
+build="$local_build/linux/stage2-cpu"
 mkdir -p -- "$build"
 printf '*\n' > "$build/.gitignore"
 source_dir="$build/libecm-src-$revision"

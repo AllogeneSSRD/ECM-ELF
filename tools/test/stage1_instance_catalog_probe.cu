@@ -1,7 +1,7 @@
 // Exercise actual linked factories and register attributes without running math.
-#include "../../src/ecm/cuda/arithmetic/cgbn/types.cuh"
-#include "../../src/ecm/stage1/montgomery/cuda/launch.h"
-#include "../../src/ecm/stage1/montgomery/cuda/prac/launch.h"
+#include "../../src/cuda/arithmetic/cgbn/types.cuh"
+#include "../../src/cuda/stage1/montgomery/launch.h"
+#include "../../src/cuda/stage1/montgomery/prac/launch.h"
 #include <cstdio>
 #include <cstdlib>
 #include <map>

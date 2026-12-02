@@ -2,8 +2,8 @@
 #define CL_TARGET_OPENCL_VERSION 120
 #endif
 #include <CL/cl.h>
-#include "ecm/opencl/ntt/runtime.h"
-#include "ecm/opencl/ntt/native.h"
+#include "opencl/ntt/runtime.h"
+#include "opencl/ntt/native.h"
 #include "ecm/platform/program_version.h"
 #include <gmp.h>
 #include <algorithm>

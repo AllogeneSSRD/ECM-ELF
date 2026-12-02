@@ -1,4 +1,4 @@
-#include "../../src/ecm/curve/edwards.h"
+#include "../../src/common/curve/edwards.h"
 #include <cstdio>
 #include <exception>
 #include <stdexcept>

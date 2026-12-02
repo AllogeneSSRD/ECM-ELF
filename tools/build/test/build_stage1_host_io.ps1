@@ -1,4 +1,4 @@
-param([string]$WorkerBuild='build_stage1_local',[Parameter(Mandatory=$true)][string]$Build)
+param([string]$WorkerBuild='build_local/stage1',[Parameter(Mandatory=$true)][string]$Build)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 Set-Location $repo
@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force -Path $output|Out-Null
 [IO.File]::WriteAllText((Join-Path $output '.gitignore'),"*`n")
 $sources=@('src/io/worktodo.cpp','src/io/files.cpp','src/io/results.cpp','src/sync/p95.cpp','src/sync/backup.cpp',
     'src/io/save.cpp','src/io/expression.cpp',
-    'src/io/prime95.cpp','src/ecm/platform/logging.cpp',
+    'src/io/prime95.cpp','src/platform/logging.cpp',
     'src/ecm/application/configuration/runtime.cpp','tools/test/stage1_host_io_contract.cpp')
 $commands=@();$objects=@();$hashes=[ordered]@{}
 foreach($source in $sources) {

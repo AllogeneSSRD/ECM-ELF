@@ -6,7 +6,7 @@ $repo=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repo 'tools/build/internal/cuda_build_state.ps1')
 $Build=Resolve-EcmSourcePath $repo $Build
 $manifest=Get-Content (Join-Path $Build 'stage1_local_manifest.json') -Raw|ConvertFrom-Json
-$header='src/ecm/stage1/montgomery/cuda/prac/cgbn_stage1_prac_single_add.cuh'
+$header='src/cuda/stage1/montgomery/prac/cgbn_stage1_prac_single_add.cuh'
 $catalog=Get-Content (Join-Path $Build 'cuda_modules/stage1/modules.json') -Raw|ConvertFrom-Json
 $expected=@($catalog.modules|Where-Object{$_.family -in @('prac_single','prac_constants')}|ForEach-Object{$_.source})
 if(-not $expected.Count){throw 'Select a PRAC build containing the 4608 candidate families'}

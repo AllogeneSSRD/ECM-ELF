@@ -34,10 +34,11 @@ def main():
     if result.returncode:
         raise RuntimeError(result.stdout + result.stderr)
     report = json.loads(result.stdout)
-    sources = ['src/ecm/stage2/planning/d_search.h', 'src/ecm/stage2/planning/runtime_tune.h', 'src/ecm/stage2/planning/runtime_cache.h',
-               'src/ecm/stage2/planning/tune_portable.h', 'src/ecm/stage2/planning/portable_model.h',
-               'src/ecm/stage2/planning/tune_components.h', 'include/ecm/platform/program_version.h',
-               'src/ecm/stage2/planning/width_prediction.h', 'src/ecm/stage2/planning/d_catalog.h',
+    sources = ['src/common/stage2/planning/d_search.h', 'src/common/stage2/planning/runtime_tune.h', 'src/common/stage2/planning/runtime_cache.h',
+               'src/common/stage2/planning/tune_portable.h', 'src/common/stage2/planning/tune_search.h',
+               'src/common/stage2/planning/portable_model.h',
+               'src/common/stage2/planning/tune_components.h', 'include/ecm/platform/program_version.h',
+               'src/common/stage2/planning/width_prediction.h', 'src/common/stage2/planning/d_catalog.h',
                'tools/test/stage2_d_search_fixture.cpp',
                'tools/test/test_stage2_d_search.py']
     report['sources'] = {}

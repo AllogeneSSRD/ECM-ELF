@@ -33,7 +33,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/CL"
         "${MPA_ROOT}/include"
         "${MPA_ROOT}/src"
-        "${MPA_ROOT}/src/ecm/opencl/runtime")
+        "${MPA_ROOT}/src/opencl/runtime")
 
 set(_ECM_GMP_HEADER "${ECM_ANDROID_GMP_ROOT}/include/gmp.h")
 set(_ECM_GMP_LIB "${ECM_ANDROID_GMP_ROOT}/lib/libgmp.a")
@@ -44,21 +44,22 @@ if(ECM_ANDROID_GMP_ROOT AND EXISTS "${_ECM_GMP_HEADER}" AND EXISTS "${_ECM_GMP_L
     target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${ECM_ANDROID_GMP_ROOT}/include")
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
             "${MPA_ROOT}/src/io/expression.cpp"
-            "${MPA_ROOT}/src/ecm/stage1/montgomery/opencl/engine.cpp"
-            "${MPA_ROOT}/src/ecm/stage1/sigma.cpp"
-            "${MPA_ROOT}/src/ecm/stage1/libecm_compat.cpp"
-            "${MPA_ROOT}/src/ecm/stage1/montgomery/opencl/checkpoint.cpp"
+            "${MPA_ROOT}/src/opencl/stage1/montgomery/engine.cpp"
+            "${MPA_ROOT}/src/common/stage1/sigma.cpp"
+            "${MPA_ROOT}/src/common/stage1/selection.cpp"
+            "${MPA_ROOT}/src/common/stage1/libecm_compat.cpp"
+            "${MPA_ROOT}/src/opencl/stage1/montgomery/checkpoint.cpp"
             "${MPA_ROOT}/src/io/stage1_checkpoint.cpp"
             "${MPA_ROOT}/src/io/files.cpp"
-            "${MPA_ROOT}/src/ecm/platform/stop.cpp"
+            "${MPA_ROOT}/src/platform/stop.cpp"
             "${MPA_ROOT}/src/io/save.cpp"
-            "${MPA_ROOT}/src/ecm/stage1/montgomery/opencl/debug_utils.cpp"
-            "${MPA_ROOT}/src/ecm/stage1/montgomery/opencl/montgomery.cpp"
-            "${MPA_ROOT}/src/ecm/opencl/arithmetic/limb24.cpp"
-            "${MPA_ROOT}/src/ecm/opencl/arithmetic/path_registry.cpp"
+            "${MPA_ROOT}/src/opencl/stage1/montgomery/debug_utils.cpp"
+            "${MPA_ROOT}/src/opencl/stage1/montgomery/montgomery.cpp"
+            "${MPA_ROOT}/src/opencl/arithmetic/limb24.cpp"
+            "${MPA_ROOT}/src/opencl/arithmetic/path_registry.cpp"
             "${MPA_ROOT}/src/ecm/application/configuration/runtime.cpp"
-            "${MPA_ROOT}/src/ecm/opencl/diagnostics/selftest.cpp"
-            "${MPA_ROOT}/src/ecm/opencl/runtime/runtime.cpp")
+            "${MPA_ROOT}/src/opencl/diagnostics/selftest.cpp"
+            "${MPA_ROOT}/src/opencl/runtime/runtime.cpp")
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE "${_ECM_GMP_LIB}")
 else()
     message(STATUS "ECM Android: GMP not found (header=${_ECM_GMP_HEADER})")

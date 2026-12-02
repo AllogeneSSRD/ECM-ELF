@@ -1,4 +1,4 @@
-#include "../../src/ecm/stage2/cuda/snapshot_pinned.h"
+#include "../../src/cuda/stage2/snapshot_pinned.h"
 #include <stdexcept>
 #include <vector>
 #include <iostream>

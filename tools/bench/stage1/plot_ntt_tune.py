@@ -36,7 +36,7 @@ SIZE_TABLE = ROOT / "include/ecm/stage1/ntt_sizes.h"
 # hardware by UUID rather than by model or the current CUDA device index.
 MATRIX_GPUS = {"d9139abeea58ffc8b97d2066e52c9702": "4070ti", "8a67b1f8ef1c3177a822813a7ac2224d": "4060lp"}
 # Highest nonzero wNAF column + 1 of 48 * lcm(1..1_000_000),
-# in window order 2..12 (EcmEdwardsNaf in src/ecm/stage1/scalar.cpp).
+# in window order 2..12 (EcmEdwardsNaf in src/common/stage1/scalar.cpp).
 NAF_COLUMNS = (1442105, 1442106, 1442105, 1442106, 1442106, 1442100,
                1442100, 1442105, 1442106, 1442096, 1442096)
 # The binary ladder skips the leading bit: bit_length(scalar) - 1.

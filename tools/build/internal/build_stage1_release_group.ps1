@@ -9,7 +9,7 @@ Montgomery PARAM0 PRAC is included by default; PtxArch empty means SASS only.
 #>
 param(
     [string]$BuildDir = "",
-    [string]$BuildRoot = "build_cuda_release",
+    [string]$BuildRoot = "build_dev",
     [string]$OutDir = "dist\cuda",
     [ValidatePattern('^[0-9]+(,[0-9]+)*$')][string]$Archs = "75,86,89,120",
     [ValidatePattern('^$|^[0-9]+$')][string]$PtxArch = "",

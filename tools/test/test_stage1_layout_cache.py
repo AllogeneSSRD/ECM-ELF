@@ -71,7 +71,7 @@ sys.exit(17 if isolated else 13)  # Stop before any project compilation.
         self.env['PSModulePath'] = str(modules)+os.pathsep+inherited
         self.shell = str(Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe')
         bootstrap_output = self.run_entry()
-        self.leaf = self.repo / 'build_stage1_local'
+        self.leaf = self.repo / 'build_local/stage1'
         marker = self.leaf / 'profile.json'
         self.assertTrue(marker.is_file(), bootstrap_output)
         legacy = json.loads(marker.read_text(encoding='utf-8-sig'))

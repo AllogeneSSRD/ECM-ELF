@@ -32,7 +32,7 @@ def main():
     read=lambda name:(ROOT/name).read_text(encoding='utf-8-sig')
     old_naf=frozen('src/ecm/core/stage1/ecm_edwards_naf.h')
     old_progress=frozen('src/ecm/platform/legacy/ecm_stage1_gpu_progress.h')
-    scalar=read('src/ecm/stage1/scalar.cpp');progress=read('src/ecm/stage1/progress.cpp')
+    scalar=read('src/common/stage1/scalar.cpp');progress=read('src/common/stage1/progress.cpp')
     checked={}
     # The formatter and scalar algorithms are frozen; the speed window now has
     # an explicitly approved time-based policy, verified by its native test.
@@ -58,8 +58,8 @@ def main():
     subprocess.run(['cmake','-DECM_CUDA_SOURCES_OUTPUT='+str(inventory),'-P',str(ROOT/'tools/build/internal/cuda_sources.cmake')],check=True)
     groups=json.loads(inventory.read_text())['groups']
     common=groups['STAGE1_COMMON']
-    assert common.count('src/ecm/stage1/scalar.cpp')==1
-    assert common.count('src/ecm/stage1/progress.cpp')==1
+    assert common.count('src/common/stage1/scalar.cpp')==1
+    assert common.count('src/common/stage1/progress.cpp')==1
     cmake=read('CMakeLists.txt')
     assert not re.search(r'set_property\(SOURCE src/ecm/backend/cuda/stage1/montgomery/adapter\.cu APPEND PROPERTY OBJECT_DEPENDS',cmake)
     assert 'include/ecm/stage1/scalar.h' in cmake

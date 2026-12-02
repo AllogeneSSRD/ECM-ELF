@@ -45,7 +45,7 @@
 
 该0.53.5样本在按偏移读取一条save、检查指纹、字段、校验和及曲线参数后，仍把tune选型、运行时D搜索、观察计划准备等计入读取阶段，直到进入CUDA引擎才打印规划标记。因此8.34 s不是单条保存点的磁盘读取耗时。
 
-当前[curve_worker](../../src/ecm/stage2/task.cpp#L107)完成save解析与显式承载校验后，在[选型之前进入规划](../../src/ecm/stage2/task.cpp#L133)。选型、保存点X的GCD、观察准备和引擎规划属于该规划区间。[阶段输出](../../src/ecm/platform/compute_log.h#L47)合并相同的连续阶段名，原生引擎再次标记规划时不会切碎计时。必需的算术自检仍在各执行阶段进行。
+当前[curve_worker](../../src/ecm/stage2/task.cpp#L107)完成save解析与显式承载校验后，在[选型之前进入规划](../../src/ecm/stage2/task.cpp#L133)。选型、保存点X的GCD、观察准备和引擎规划属于该规划区间。[阶段输出](../../src/platform/compute_log.h#L47)合并相同的连续阶段名，原生引擎再次标记规划时不会切碎计时。必需的算术自检仍在各执行阶段进行。
 
 它不会重新执行Stage1。save中的B1=260000000用于任务和曲线身份，并不意味着启动时重新计算这段指数。
 
@@ -157,7 +157,7 @@ G树、F树、求逆、fold和下降都是多项式流水线墙钟，包含NTT�
 
 已有配置支持对照：在`[workers.2.stage2]`设`stage2_tune_runtime=false`，或CLI使用`--tune-runtime 0`。它停止新试跑、采集和写回，仍读取已有合格实测组比较D和承载；不会关闭所有tune选型。当前源码在搜索入口立即跳过新D扩展，因而可避免本记录中的7.816 s搜索主体；最终节省须做相同D/承载的A/B确认，不能保证读取阶段降到零。完整合同见[运行时选型](../architecture/AUTO_B2.md#正常运行累计采样与候选试跑)。本轮未修改该配置。
 
-代码依据：[save解析](../../src/ecm/stage2/input.cpp#L35)、[外层计时与选型](../../src/ecm/stage2/task.cpp#L130)、[搜索及模型排序](../../src/ecm/stage2/planning/planning.cpp#L397)、[跨曲线正向准入缓存](../../src/ecm/stage2/planning/runtime_cache.h#L53)、[额外成本预算](../../src/ecm/stage2/planning/runtime_tune.h#L32)、[giant/G/fold](../../src/ecm/stage2/cuda/batch.cpp#L194)、[阶段输出](../../src/ecm/platform/compute_log.h#L47)、[GUI归档](../../src/ecm/application/gui_v2/ui/stage2_progress.h#L171)。
+代码依据：[save解析](../../src/common/stage2/input.cpp#L35)、[外层计时与选型](../../src/ecm/stage2/task.cpp#L130)、[搜索及模型排序](../../src/ecm/stage2/planning/planning.cpp#L397)、[跨曲线正向准入缓存](../../src/common/stage2/planning/runtime_cache.h#L53)、[额外成本预算](../../src/common/stage2/planning/runtime_tune.h#L32)、[giant/G/fold](../../src/cuda/stage2/batch.cpp#L194)、[阶段输出](../../src/platform/compute_log.h#L47)、[GUI归档](../../src/ecm/application/gui_v2/ui/stage2_progress.h#L171)。
 
 ## 点生成：固定D瓶颈验证
 
@@ -207,13 +207,13 @@ m=P\left\lceil\frac{T-r}{P}\right\rceil=34560=2P
 
 7995-bit的主机Giant计时从1.538升至2.860 s，但叶准备／同步从3.426降至0.277 s；CPU分组求逆仍约0.011 s。其原因可由管理员Nsight Systems2026.1.3的实际GPU时间线确认：默认短尾的两次NW128 ladder合计 **3.191517 s**，6P分块中这两次调用消失。原chain核为0.845051 s，改后两次chain合计1.637916 s；seed-pair核0.473818→0.970308 s。新增chain／seed工作抵消部分收益，完整曲线仍更快。
 
-[ladder分支](../../src/ecm/stage2/cuda/batch.cpp#L300)提交设备工作后没有在Giant计时结束前统一等待；[ResidentGiant准备](../../src/ecm/stage2/cuda/points.cpp#L288)读取分组乘积时必须等待前序kernel。[chain分支](../../src/ecm/stage2/cuda/points.cpp#L485)则显式同步后才返回。因此单看Giant或gleaves可能得出相反结论。移除同步只会改变归属，除非形成真正重叠或减少工作，不能据某个分项变小宣称加速。
+[ladder分支](../../src/cuda/stage2/batch.cpp#L300)提交设备工作后没有在Giant计时结束前统一等待；[ResidentGiant准备](../../src/cuda/stage2/points.cpp#L288)读取分组乘积时必须等待前序kernel。[chain分支](../../src/cuda/stage2/points.cpp#L485)则显式同步后才返回。因此单看Giant或gleaves可能得出相反结论。移除同步只会改变归属，除非形成真正重叠或减少工作，不能据某个分项变小宣称加速。
 
 Nsight所见本进程首末GPU事件窗口中，默认事件并集12.461／窗口13.674 s，6P为10.636／11.767 s；无本进程GPU事件区间分别1.213／1.131 s。它们包括启动自检，既不是完整进程墙钟，也不是整卡空闲率。本输入的收益主要来自避免昂贵点计算，不是节省大量PCIe传输或填满约一半的主机空隙。
 
 ### 宽位chain的并行度与local访问
 
-当前[链核](../../src/ecm/stage2/cuda/device/giant_chain.cuh#L6)由一条CUDA线程负责一个大整数点链；[启动包装](../../src/ecm/stage2/cuda/point_launch.h#L94)在W>128时采用32线程一个CUDA块。这不是TPI32协作算术。每个69120点满块在链长64时只有1080条链、34个CUDA块；链长32时为2160条链、68块；链长128时只有540条链、17块，少于设备24个SM。
+当前[链核](../../src/cuda/stage2/device/giant_chain.cuh#L6)由一条CUDA线程负责一个大整数点链；[启动包装](../../src/cuda/stage2/point_launch.h#L94)在W>128时采用32线程一个CUDA块。这不是TPI32协作算术。每个69120点满块在链长64时只有1080条链、34个CUDA块；链长32时为2160条链、68块；链长128时只有540条链、17块，少于设备24个SM。
 
 当前生产默认L=64，并关闭短块链长覆盖；可显式选择32或auto，auto按每个算术家族当前优选形状补有限32／64对照后采用最快合格均值，不是固定按位宽切换。128仍仅用于实验探针。较短L增加seed与启动工作，却增加独立链和可用CUDA块；较长L减少seed，却延长串行依赖并减少并行链。优选点取决于实际算术W及其核函数档位、点块大小、D／P／B2引起的尾部、设备SM数量、普通／承载算术和缓存工作集，不能据单个宽位实验全局改为32。完整范围见[有限链长验证](#全位宽有限链长与尾块平衡)。
 
@@ -236,7 +236,7 @@ Nsight Compute2026.2.1仅采集默认64的第一个真实NW256 chain调用，32�
 
 ### 计算量模型需要包含并行效率
 
-[原生giant工作模型](../../src/ecm/stage2/giant_work.h#L25)按物理chunk统计chain／ladder及seed-pair位步。当前[portable代理](../../src/ecm/stage2/planning/portable_model.h)对新点策略使用包含seed的精确模乘计数乘W²；受保护的原64链／不平衡默认仍保留原成本先验。实际CUDA块数、相对SM数量、模板私有栈及缓存效率尚未成为独立校准的吞吐模型，不能仅用模乘数判断胜者；位宽增长的量化分析见[位宽性能](STAGE2_BIT_SCALING.md)。
+[原生giant工作模型](../../src/common/stage2/giant_work.h#L25)按物理chunk统计chain／ladder及seed-pair位步。当前[portable代理](../../src/common/stage2/planning/portable_model.h)对新点策略使用包含seed的精确模乘计数乘W²；受保护的原64链／不平衡默认仍保留原成本先验。实际CUDA块数、相对SM数量、模板私有栈及缓存效率尚未成为独立校准的吞吐模型，不能仅用模乘数判断胜者；位宽增长的量化分析见[位宽性能](STAGE2_BIT_SCALING.md)。
 
 设每点块n_c、链长L，S_c=ceil(n_c/L)，起点i_c；本实现的seed-pair大致需要
 
@@ -257,10 +257,10 @@ M_{chain}=6\sum_c\sum_{b=0}^{S_c-1}\max(0,\min(L,n_c-bL)-2).
 
 ### 优先级与启用前提
 
-1. **完整区间的尾块平衡。** 可选入口已与压缩调度、工作量和显存生命周期共用[整P借块](../../src/ecm/stage2/giant_schedule.h)，固定D对照见下节。默认关闭，继续补充设备、预算和边界覆盖后再考虑默认启用。
+1. **完整区间的尾块平衡。** 可选入口已与压缩调度、工作量和显存生命周期共用[整P借块](../../src/common/stage2/giant_schedule.h)，固定D对照见下节。默认关闭，继续补充设备、预算和边界覆盖后再考虑默认启用。
 2. **按W／点块／设备选择有限链长。** 32/64已具有独立身份及有限运行时对照；默认64。需要扩大不同D、算术家族及位宽的持出对照；16/128仍只作针对性算子研究，不扩展生产候选表。
 3. **Baby 步减少独立 ladder。** 设备 baby 在已验收的条件下尝试轮筛分段，遇到预算不足和非单位条件使用原 ladder 恢复。 [启用条件与固定 D/P 实测](#固定-dp-完整曲线与启用范围)
-4. **协作点模乘与数组组织。** 先建立与现有标量核相同输入／输出的算子探针，评价TPI、32／64-bit limb、AoS／SoA及Mersenne折叠；Stage1的[协作算术](../../src/ecm/stage1/montgomery/cuda/arithmetic.cuh)只能作代码参考，不是Stage2已完成移植的证明。NTT优化继续按其自身算子和完整曲线数据验收，不应承担点生成的计时成本。
+4. **协作点模乘与数组组织。** 先建立与现有标量核相同输入／输出的算子探针，评价TPI、32／64-bit limb、AoS／SoA及Mersenne折叠；Stage1的[协作算术](../../src/cuda/stage1/montgomery/arithmetic.cuh)只能作代码参考，不是Stage2已完成移植的证明。NTT优化继续按其自身算子和完整曲线数据验收，不应承担点生成的计时成本。
 
 计时维护也应先补设备事件的点生成／段积分项，主机等待单列；保留可读的默认日志，细节仍由诊断开关控制。去掉一次同步可能只把时间移到后面的拷贝，必须以完整引擎和真实GPU重叠验收，不能单独以某个主机timer下降作为收益。
 
@@ -510,7 +510,7 @@ GPU memset共4391次，写入84,325,430,832 bytes（78.53GiB），累计0.298869
 
 `s4_pack_zero_stats`按进程累计：contiguous/gather计操作数批次调用次数（一次可含m个slice），reverse为gather子集；launches为实际融合kernel数，words为最终覆盖的digit数，avoided_memsets为替换掉的独立清零提交数。`replaced_memset_bytes=8·words`只是被替换清零操作的规模，不能当作避免的全部显存写入量，更不是PCIe流量。
 
-独立探针与生产共用[pack.cuh](../../src/ecm/stage2/cuda/device/pack.cuh)中的原始及融合内核。663项GMP验证完整38,030,604 words，覆盖1–16384 bits、bpw1/7/19/31/62、普通/gather/reverse、空/单/多系数、非零metadata偏移、slot尾、NTT尾、脏目标、两侧guard及65535-slice边界；专用故障仅产生bad1并返回3。另有1,048,576组uint32商余数边界检查，包含sw1–65536、随机值及UINT32_MAX，bad0。
+独立探针与生产共用[pack.cuh](../../src/cuda/stage2/device/pack.cuh)中的原始及融合内核。663项GMP验证完整38,030,604 words，覆盖1–16384 bits、bpw1/7/19/31/62、普通/gather/reverse、空/单/多系数、非零metadata偏移、slot尾、NTT尾、脏目标、两侧guard及65535-slice边界；专用故障仅产生bad1并返回3。另有1,048,576组uint32商余数边界检查，包含sw1–65536、随机值及UINT32_MAX，bad0。
 
 在本页相同GPU/工具链设置下，21个孤立准备形状每侧6样本、每样本8次、不丢弃预热，共252样本；设备事件包括默认memset+pack或完整融合kernel，排除源数据上传和结果检查。已测318/2203/4423/7995/12011 bits，P3/32/1024/5761/77761，batch1/4/64/512，三种输入路径耗时减少24.87%–73.63%。这是单操作数准备时间，不是NTT或完整Stage2收益。sm89探针的ptxas结果为新路径20 registers/thread、原路径38–40，均无spill；并不由寄存器数直接推断加速。
 
@@ -674,9 +674,9 @@ CPU容量／所有权夹具覆盖复用、视图重排、OOM精确／分离回�
 
 ### 代码入口与待办
 
-- [carry.cuh](../../src/ecm/cuda/ntt/device/carry.cuh)：`carry_residual_compact_kernel`，完整warp及块归约。
-- [snapshot_pinned.h](../../src/ecm/stage2/cuda/snapshot_pinned.h)、[pinned_reserve.h](../../src/ecm/stage2/cuda/pinned_reserve.h)：唯一owner、容量、失败回退；[checks.cpp](../../src/ecm/stage2/cuda/checks.cpp)负责借用前排空及相同GMP样本。
-- [remainder.cpp](../../src/ecm/stage2/cuda/remainder.cpp)：`ScaledFrontierDevice::upload_siblings`。`NTT_HOST_TRACE=1`时分开标记`Frontier.pack_host`、`wait_slot`、`H2D_submit`、`wait_upload`，以CUDA活动关联真实DMA；这些CPU范围不能直接当作设备带宽。
+- [carry.cuh](../../src/cuda/ntt/device/carry.cuh)：`carry_residual_compact_kernel`，完整warp及块归约。
+- [snapshot_pinned.h](../../src/cuda/stage2/snapshot_pinned.h)、[pinned_reserve.h](../../src/cuda/stage2/pinned_reserve.h)：唯一owner、容量、失败回退；[checks.cpp](../../src/cuda/stage2/checks.cpp)负责借用前排空及相同GMP样本。
+- [remainder.cpp](../../src/cuda/stage2/remainder.cpp)：`ScaledFrontierDevice::upload_siblings`。`NTT_HOST_TRACE=1`时分开标记`Frontier.pack_host`、`wait_slot`、`H2D_submit`、`wait_upload`，以CUDA活动关联真实DMA；这些CPU范围不能直接当作设备带宽。
 - TODO：先解释F树上传波动，补充真实请求的长度／batch归属和GPU0测试，再评估默认或自动策略；没有确认完整曲线稳定收益前，保留原默认。不将低位宽0.03s差额外推到生产大B2。
 
 ## 当前实现与下一步
@@ -695,8 +695,8 @@ CPU容量／所有权夹具覆盖复用、视图重排、OOM精确／分离回�
 - [工具入口](../../tools/bench/README_NTT_OUTER_PLANS.md)：联合扫描、完整曲线、管理员范围追踪与空隙分解。
 - 原始证据：`data/experiments/stage2_tile_sync_20261015/`，其中`nsys_all/`为常规全API追踪，`nsys_nvtx_off/`、`nsys_nvtx_on/`、`nsys_nvtx_full/`为CPU范围追踪。
 - 汇总：`data/benchmarks/stage2_tile_sync_20261015/gaps_nvtx_full.json`；剖析和正式性能使用独立的构建身份。
-- [host_trace.h](../../src/ecm/cuda/ntt/host_trace.h)：默认关闭的范围标记；[runtime.cpp](../../src/ecm/cuda/ntt/runtime.cpp)中的 `ntt_run_passes`、`ntt_poly_mul_batch_dev` 与 [shape.cpp](../../src/ecm/cuda/ntt/shape.cpp) 的 `ntt_shape_plan` 为 NTT 范围入口。
-- [s4.cpp](../../src/ecm/stage2/cuda/s4.cpp)：`s4_reduce_init`；[checks.cpp](../../src/ecm/stage2/cuda/checks.cpp)：`s4_compare_snapshot`；[product.cpp](../../src/ecm/stage2/cuda/product.cpp)：`poly_mul_batch_modN`、`s4_gather_final_input`、`s4_pack_final_input`；[tree.cpp](../../src/ecm/stage2/cuda/tree.cpp)：`build_tree_flat`；[points.cpp](../../src/ecm/stage2/cuda/points.cpp)：`giant_chunk_chain`。
-- [pack.cuh](../../src/ecm/stage2/cuda/device/pack.cuh)：商余数修正及完整写入；[product.cpp](../../src/ecm/stage2/cuda/product.cpp)：`stage2_pack::launch` 分段提交，gather和contiguous接入保留形状校验及不支持时的默认路径。
-- [配置解析](../../src/ecm/stage2/cuda/main.cpp)、[子进程传递](../../src/ecm/stage2/process.cpp)；默认值/双语说明源为[ecm_options.json:1109](../../config/ecm_options.json#L1109)，经生成器同步TOML及参考。GPU0分配范围入口为[s4.cpp](../../src/ecm/stage2/cuda/s4.cpp) 的 `pin_words`。
-- 同文件`stage2_init_begin`、`stage2_init_seconds`及`run_batched`返回处定义引擎计时；[ecm_stage2_phase_times.h](../../src/ecm/stage2/cuda/phase_times.h)定义互斥阶段，不能将旧嵌套timer重新相加。
+- [host_trace.h](../../src/cuda/ntt/host_trace.h)：默认关闭的范围标记；[runtime.cpp](../../src/cuda/ntt/runtime.cpp)中的 `ntt_run_passes`、`ntt_poly_mul_batch_dev` 与 [shape.cpp](../../src/cuda/ntt/shape.cpp) 的 `ntt_shape_plan` 为 NTT 范围入口。
+- [s4.cpp](../../src/cuda/stage2/s4.cpp)：`s4_reduce_init`；[checks.cpp](../../src/cuda/stage2/checks.cpp)：`s4_compare_snapshot`；[product.cpp](../../src/cuda/stage2/product.cpp)：`poly_mul_batch_modN`、`s4_gather_final_input`、`s4_pack_final_input`；[tree.cpp](../../src/cuda/stage2/tree.cpp)：`build_tree_flat`；[points.cpp](../../src/cuda/stage2/points.cpp)：`giant_chunk_chain`。
+- [pack.cuh](../../src/cuda/stage2/device/pack.cuh)：商余数修正及完整写入；[product.cpp](../../src/cuda/stage2/product.cpp)：`stage2_pack::launch` 分段提交，gather和contiguous接入保留形状校验及不支持时的默认路径。
+- [配置解析](../../src/ecm/stage2/cuda/main.cpp)、[子进程传递](../../src/ecm/stage2/process.cpp)；默认值/双语说明源为[ecm_options.json:1109](../../config/ecm_options.json#L1109)，经生成器同步TOML及参考。GPU0分配范围入口为[s4.cpp](../../src/cuda/stage2/s4.cpp) 的 `pin_words`。
+- 同文件`stage2_init_begin`、`stage2_init_seconds`及`run_batched`返回处定义引擎计时；[ecm_stage2_phase_times.h](../../src/common/stage2/phase_times.h)定义互斥阶段，不能将旧嵌套timer重新相加。

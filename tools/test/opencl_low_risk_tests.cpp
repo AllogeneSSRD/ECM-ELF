@@ -1,6 +1,6 @@
 #include "opencl_low_risk_tests.h"
 
-#include "ecm/opencl/runtime/cgbn_opencl.h"
+#include "opencl/runtime/cgbn_opencl.h"
 
 #include <CL/cl.h>
 

@@ -37,7 +37,7 @@ param 为 0、2、3，CPU Montgomery 使用 0；bits 为实际模数位数，B1 
 | `.bak.ckpt`、`.bak2.ckpt`… | 后缀前插入备份代数；最多 16 代，实际数量由 `checkpoint_backups` 决定 |
 | `主文件名.lock` | 批次独占锁；Windows 使用无共享打开、关闭时删除；POSIX 使用非阻塞 flock |
 
-来源：[驱动命名](../../src/ecm/stage1/task.cpp#L229)、[备份及锁](../../src/io/stage1_checkpoint.cpp)。
+来源：[驱动命名](../../src/common/stage1/task.cpp#L229)、[备份及锁](../../src/io/stage1_checkpoint.cpp)。
 
 ### 2.2 内容身份
 
@@ -57,7 +57,7 @@ param 为 0、2、3，CPU Montgomery 使用 0；bits 为实际模数位数，B1 
 | CUDA NTT 梅森承载追加 | 算术模数 | 在公式身份之后追加 `ntt-carrier-v1` 和原始梅森指数 |
 | 其他 GPU Montgomery 附加 | CGBN 算法文本 | 由驱动写入有效的 CGBN 算法 |
 
-一般路径用外层头比较曲线数，并在记录头中保存各 sigma。固定 sigma 任务要求每条非零已存 sigma 等于请求起点+i，随机任务采用已存种子。拆批 NTT 的外层固定为一条记录，从任务载荷恢复起始 sigma、已完成前缀和当前批次，请求曲线数由当前 worktodo 提供。旧 `ntt-task-v1|总曲线数` 身份在其余数学及后端字段一致时作为兼容别名读取，外层与记录校验、记录数及载荷校验仍须通过；后续写入使用当前身份。Edwards NTT 的旧身份 `ntt-v1` 和 `ntt-edwards-naf-v1|窗口` 仍可匹配同一任务。CPU Edwards 也接受包括历史窗口值的旧身份，实际 NAF 窗口从曲线记录恢复。GPU Edwards 从对应载荷恢复适用的窗口、binary/NAF 模式及倍点变体。见 [Stage1 身份构造](../../src/ecm/stage1/task.cpp#L268)。
+一般路径用外层头比较曲线数，并在记录头中保存各 sigma。固定 sigma 任务要求每条非零已存 sigma 等于请求起点+i，随机任务采用已存种子。拆批 NTT 的外层固定为一条记录，从任务载荷恢复起始 sigma、已完成前缀和当前批次，请求曲线数由当前 worktodo 提供。旧 `ntt-task-v1|总曲线数` 身份在其余数学及后端字段一致时作为兼容别名读取，外层与记录校验、记录数及载荷校验仍须通过；后续写入使用当前身份。Edwards NTT 的旧身份 `ntt-v1` 和 `ntt-edwards-naf-v1|窗口` 仍可匹配同一任务。CPU Edwards 也接受包括历史窗口值的旧身份，实际 NAF 窗口从曲线记录恢复。GPU Edwards 从对应载荷恢复适用的窗口、binary/NAF 模式及倍点变体。见 [Stage1 身份构造](../../src/common/stage1/task.cpp#L268)。
 
 设备编号、GPU 型号、驱动版本、D、B2、输出路径不在该外层身份中。不能据此推断任意设备或后端之间均可恢复：内部布局、构建包含的内核和算法约束仍须满足。CPU auto 切换实际实现的情况还受各后端的分块恢复条件约束。
 
@@ -128,7 +128,7 @@ CRC32C 使用 Castagnoli 多项式，反射形式 `0x82f63b78`，初值和最终
 
 正常 Stage1 驱动通过 `ecm-batch-record:<i>` 虚拟地址访问记录。这个文本不是磁盘文件路径；载荷写入会更新对应记录并重新发布**整份外层文件**。单独调用底层 codec 时存在独立文件接口，不等于驱动会自动扫描这些独立文件。
 
-CUDA thread 和 OpenCL Edwards 使用同一恢复流程。恢复时按原 sigma 重构每个通道。构造退化的通道使用恒等点占位，读取时同时核对 GCD=N 和保存的恒等累加点。[逐曲线 GPU 检查点实现](../../src/ecm/stage1/edwards/thread_workflow.h)
+CUDA thread 和 OpenCL Edwards 使用同一恢复流程。恢复时按原 sigma 重构每个通道。构造退化的通道使用恒等点占位，读取时同时核对 GCD=N 和保存的恒等累加点。[逐曲线 GPU 检查点实现](../../src/common/stage1/edwards/thread_workflow.h)
 
 ### 4.1 CUDA ladder V5 / OpenCL V4 的 72-byte 头
 
@@ -164,7 +164,7 @@ CUDA thread 和 OpenCL Edwards 使用同一恢复流程。恢复时按原 sigma 
 
 CUDA 当前载荷检查版本、精确长度、校验、曲线数、参数化、指数总长/进度及数组几何，并恢复保存的 BITS/TPI；相应内核须存在。原始 V5 自动导入另逐 lane 核对完整 N。保存整个指数不必要：当前任务重新生成相应指数。
 
-来源：[CUDA 头和读写](../../src/ecm/stage1/montgomery/cuda/checkpoint.cpp)、[CUDA 恢复布局](../../src/ecm/stage1/montgomery/cuda/runtime.cu)、[普通域写回](../../src/ecm/stage1/montgomery/cuda/arithmetic.cuh#L1148)、[OpenCL codec](../../src/ecm/stage1/montgomery/opencl/checkpoint.cpp)、[OpenCL 状态](../../src/ecm/stage1/montgomery/opencl/engine.cpp#L937)。
+来源：[CUDA 头和读写](../../src/cuda/stage1/montgomery/checkpoint.cpp)、[CUDA 恢复布局](../../src/cuda/stage1/montgomery/runtime.cu)、[普通域写回](../../src/cuda/stage1/montgomery/arithmetic.cuh#L1148)、[OpenCL codec](../../src/opencl/stage1/montgomery/checkpoint.cpp)、[OpenCL 状态](../../src/opencl/stage1/montgomery/engine.cpp#L937)。
 
 ### 4.2 GPU Edwards V3/V4
 
@@ -202,7 +202,7 @@ CUDA 当前载荷检查版本、精确长度、校验、曲线数、参数化、
 
 大小精确为 **68 + bytes(N) + 52C + Σbytes(fᵢ) + Σbytes(vᵢⱼ)**，j=0..8。外层仍须再加自身开销。NAF 字典、完整指数、GPU 内存布局均不在该公式内。
 
-来源：[载荷编码和恢复](../../src/ecm/stage1/edwards/cuda/checkpoint.cpp)、[GPU 驱动和安全边界](../../src/ecm/stage1/edwards/cuda/workflow.cpp)。
+来源：[载荷编码和恢复](../../src/cuda/stage1/edwards/checkpoint.cpp)、[GPU 驱动和安全边界](../../src/cuda/stage1/edwards/workflow.cpp)。
 
 ### 4.3 CPU Montgomery 文本记录 V1
 
@@ -221,7 +221,7 @@ CUDA 当前载荷检查版本、精确长度、校验、曲线数、参数化、
 
 校验初值采用较短的 1469598103934665603。恢复要求 N/B1/TORSION/SBITS 一致，检查标记、结束行、校验和状态所需数据，上层同时核对曲线索引。标量和 SIMD 使用相同数学记录，实际批处理能否继续还取决于 lane 进度及外层 CPU 实现身份。CPU PRAC 的未完成记录仅在 FIELD 的计划身份匹配时继续，宽度变化导致身份不同时，从头执行未完成曲线。7 档 v1 与 v2 的描述符相同则共用计划身份。
 
-来源：[记录结构](../../src/ecm/stage1/montgomery/cpu/checkpoint.h)、[写入](../../src/ecm/stage1/montgomery/cpu/checkpoint.cpp)、[读取](../../src/ecm/stage1/montgomery/cpu/checkpoint.cpp)。
+来源：[记录结构](../../src/cpu/stage1/montgomery/checkpoint.h)、[写入](../../src/cpu/stage1/montgomery/checkpoint.cpp)、[读取](../../src/cpu/stage1/montgomery/checkpoint.cpp)。
 
 ### 4.4 CPU Edwards 二进制记录和完成记录
 
@@ -257,7 +257,7 @@ CPU Edwards 的外层任务身份仍使用原请求窗口，部分记录的 `dic
 
 CPU 曲线处理完成后，对应记录改写为 `ECM_EDWARDS_DONE_V1`，依次保存 sigma、返回码、十六进制 factor，以及带双引号和转义的完整文本 save 行。返回码 0 表示无因子，1 表示真因子，3 表示构造退化。退化记录的 factor 为 0，文本行为空，恢复时重新验证该 sigma 的构造确实得到 GCD=N。记录依靠外层 CRC。发布失败或批次停止后可直接使用已完成的结果。
 
-来源：[CPU Edwards codec](../../src/io/prime95_save.cpp)、[CPU 批次执行与完成记录](../../src/ecm/stage1/edwards/cpu/workflow.cpp)。Prime95 风格 MIDSTAGE 保留接口另见 [SAVE](SAVE.md#8-保留的二进制-midstage-接口)。
+来源：[CPU Edwards codec](../../src/io/prime95_save.cpp)、[CPU 批次执行与完成记录](../../src/cpu/stage1/edwards/workflow.cpp)。Prime95 风格 MIDSTAGE 保留接口另见 [SAVE](SAVE.md#8-保留的二进制-midstage-接口)。
 
 ### 4.5 CUDA resident / PRAC
 
@@ -275,17 +275,17 @@ CPU 曲线处理完成后，对应记录改写为 `ECM_EDWARDS_DONE_V1`，依次
 
 next/total 对 ladder 表示位进度，对 PRAC 表示素数计划位置。内层 checksum 仅为 data 的标准 FNV-1a 64，初值14695981039346656037；N/S 的 hash 按低 limb 到高 limb 的 GMP 本机 limb 字节计算，因此不构成跨 ABI 的规范数值摘要。模数、指数和计划身份通过头字段比对，外层 CRC 保护整个载荷。恢复要求版本、算法、域、N/S/计划 hash、B1、总长、BITS/TPI、曲线数及 torsion 等匹配。PRAC window 局部采样不产生完整 Stage1 save 或 checkpoint。
 
-来源：[ResidentCheckpoint 与恢复](../../src/ecm/stage1/montgomery/cuda/prac/runtime.cu#L18)、[window 范围](../../src/ecm/stage1/montgomery/cuda/prac/prac_window.inl#L70)。
+来源：[ResidentCheckpoint 与恢复](../../src/cuda/stage1/montgomery/prac/runtime.cu#L18)、[window 范围](../../src/cuda/stage1/montgomery/prac/prac_window.inl#L70)。
 
 ### 4.6 CUDA NTT 单批算术快照
 
 原生 Edwards 用 `ECMNTTE1`，依次保存总列数、NAF 窗口、已处理列数、活跃曲线位图和 X/Y/Z。x-only 用 `ECMNTTS1`（批内至多 32 条真实曲线）或 `ECMNTTS2`（更多曲线），依次保存总位数、已处理位数、活跃曲线位图和阶梯的两对 X/Z。
 
-计数和 32 位 limb 均为小端。位图每 32 条真实曲线用一个字，坐标依次按坐标面、活跃曲线及 limb 排列。恢复时使用同一 sigma 重建曲线和基点，并用快照中的模式及窗口重建标量编码和所需字典，重新核对总位数或列数。游标和点状态对应同一编码的标量前缀。后续没有算术快照的子批使用配置中的窗口。快照中的规范整数坐标允许重新选择兼容的卷积、变换和 Graph 参数。见 [NTT 快照读写](../../src/ecm/stage1/cuda/ntt/workflow.cpp#L77)。
+计数和 32 位 limb 均为小端。位图每 32 条真实曲线用一个字，坐标依次按坐标面、活跃曲线及 limb 排列。恢复时使用同一 sigma 重建曲线和基点，并用快照中的模式及窗口重建标量编码和所需字典，重新核对总位数或列数。游标和点状态对应同一编码的标量前缀。后续没有算术快照的子批使用配置中的窗口。快照中的规范整数坐标允许重新选择兼容的卷积、变换和 Graph 参数。见 [NTT 快照读写](../../src/cuda/stage1/ntt/workflow.cpp#L77)。
 
 ### 4.7 NTT 拆批任务载荷
 
-CUDA NTT 的队列任务按工作行的请求量拆批。直接任务超过配置上限或单批预算时也进入拆批调度。恢复时按检查点中的单批或拆批格式继续。调整 `ntt_max_batch` 后，已保存的批次按原宽度完成，后续新批按当前配置和预算选型。尾批默认运行剩余曲线。启用 `ntt_pad_batch` 时，资源和 sigma 范围允许就用新曲线补齐尾批，最多增加本批所选批量减一条。新增曲线与同批其他曲线共用恢复游标，各自保存结果。新分配批次显存不足且尚无算术快照时，调度器可缩小批量后重试；恢复存档中的批次保持原宽度，仍须满足该批次所需资源。[生产批量规则](../usage/STAGE1.md#任务曲线数与设备批量) · [拆批入口](../../src/ecm/stage1/task.cpp) · [调度与重试](../../src/ecm/stage1/cuda/ntt/batches.cpp)
+CUDA NTT 的队列任务按工作行的请求量拆批。直接任务超过配置上限或单批预算时也进入拆批调度。恢复时按检查点中的单批或拆批格式继续。调整 `ntt_max_batch` 后，已保存的批次按原宽度完成，后续新批按当前配置和预算选型。尾批默认运行剩余曲线。启用 `ntt_pad_batch` 时，资源和 sigma 范围允许就用新曲线补齐尾批，最多增加本批所选批量减一条。新增曲线与同批其他曲线共用恢复游标，各自保存结果。新分配批次显存不足且尚无算术快照时，调度器可缩小批量后重试；恢复存档中的批次保持原宽度，仍须满足该批次所需资源。[生产批量规则](../usage/STAGE1.md#任务曲线数与设备批量) · [拆批入口](../../src/common/stage1/task.cpp) · [调度与重试](../../src/cuda/stage1/ntt/batches.cpp)
 
 所有子批使用同一个标准命名的 `.ckpt` 及其轮转备份。例如 Edwards M4423、B1=1024 使用 `.e_s1_m4423_1024.ckpt`。V2 外层记录 0 封装以下载荷，偏移从载荷首字节算起。
 
@@ -301,7 +301,7 @@ CUDA NTT 的队列任务按工作行的请求量拆批。直接任务超过配�
 | 42 | native bytes | native | 上节的单批算术快照。长度为 0 时该子批从头启动 |
 | 42 + native bytes | 变长 | completed results | 按任务顺序存放的已完成结果 |
 
-每条完成记录为 1 字节结果类型、u32 数值长度及相应的无符号小端整数。类型 1 保存真因子，类型 2 保存归一化 Stage2 点（Edwards 保存其对应的 Montgomery 坐标 `u`），类型 3 表示算术完成但无可交接点，类型 4 表示 Edwards 构造退化。类型 3 和 4 的数值长度均为 0，类型 4 在恢复时以同一 sigma 重新验证 GCD=N。子批启动前先落盘批次范围和容量，周期写入或正常停止再补入仅含活跃曲线的算术快照。子批验证成功后，一次原子替换同时追加完成记录并清空当前快照，将 `curves`、`capacity` 和 `native bytes` 置零。下一个子批据此领取新的 sigma 区间。见 [任务载荷编码和验证](../../src/ecm/stage1/cuda/ntt/batches.cpp#L18)、[写入及提交子批](../../src/ecm/stage1/cuda/ntt/batches.cpp#L155)。
+每条完成记录为 1 字节结果类型、u32 数值长度及相应的无符号小端整数。类型 1 保存真因子，类型 2 保存归一化 Stage2 点（Edwards 保存其对应的 Montgomery 坐标 `u`），类型 3 表示算术完成但无可交接点，类型 4 表示 Edwards 构造退化。类型 3 和 4 的数值长度均为 0，类型 4 在恢复时以同一 sigma 重新验证 GCD=N。子批启动前先落盘批次范围和容量，周期写入或正常停止再补入仅含活跃曲线的算术快照。子批验证成功后，一次原子替换同时追加完成记录并清空当前快照，将 `curves`、`capacity` 和 `native bytes` 置零。下一个子批据此领取新的 sigma 区间。见 [任务载荷编码和验证](../../src/cuda/stage1/ntt/batches.cpp#L18)、[写入及提交子批](../../src/cuda/stage1/ntt/batches.cpp#L155)。
 
 任务身份不包含请求量，允许恢复前调整同一 worktodo 行的曲线数。例如已完成 128 条且当前批为 32 条，将请求量改为 100 后仍先恢复并完成当前批，再以实际完成的 160 条发布；改为 600 时则从 160 条起继续规划。若没有当前批且完成前缀已达到新上限，直接发布。启用尾批补齐后额外完成的真实曲线同样保留。发布的 `finished` 和 Stage2 交接范围由实际写入 `.save` 的记录数确定。调整不改变载荷布局或已有曲线的 σ。
 
@@ -309,9 +309,9 @@ CUDA NTT 的队列任务按工作行的请求量拆批。直接任务超过配�
 
 假设前四批已完成，GPU 正在处理任务的第 129–160 条曲线。主文件记录 `completed=128`、`preferred=32`、`curves=32`、`capacity=32`，并保存前 128 条的完成记录。当前批的 sigma 为 `first sigma + 128` 至 `first sigma + 159`。
 
-1. **正常停止。** GPU 到达下一个已同步的检查点边界后，回读当前批活跃曲线的坐标和共同游标，再原子替换同一个主文件。例如 Edwards NAF 已安全执行 256 列，快照就记下 `cursor=256`。即使 `checkpoint_interval_seconds=0`，正常停止仍会请求这次写入。如果第五批已经完成验证，则持久化为 `completed=160` 的批间状态。见 [GPU 同步边界](../../src/ecm/stage1/cuda/ntt/ladder.cu#L1168)、[停止与周期写入](../../src/ecm/stage1/cuda/ntt/workflow.cpp#L552)。
+1. **正常停止。** GPU 到达下一个已同步的检查点边界后，回读当前批活跃曲线的坐标和共同游标，再原子替换同一个主文件。例如 Edwards NAF 已安全执行 256 列，快照就记下 `cursor=256`。即使 `checkpoint_interval_seconds=0`，正常停止仍会请求这次写入。如果第五批已经完成验证，则持久化为 `completed=160` 的批间状态。见 [GPU 同步边界](../../src/cuda/stage1/ntt/ladder.cu#L1168)、[停止与周期写入](../../src/cuda/stage1/ntt/workflow.cpp#L552)。
 2. **恢复。** 读取并验证有效代，直接采用前 128 条的已完成结果。第 129–160 条沿用保存的批次范围，从第 257 列继续。自动后端规则改动时，匹配的检查点仍可使任务回到原 NTT 路径。如果强制终止，只能使用最后一次成功发布且仍有效的检查点。该代若只有第五批的范围，第五批从头执行，前 128 条仍可直接恢复。见 [自动后端恢复](../../src/io/normalize.cpp#L716)。
-3. **批次发布。** 每个已完成子批的因子按单曲线发布。启用 ECM-ELF 分批交接时，已持久化的子批可以先追加 `.save` 并投递 PART。共享断点记录已处理的曲线数和队列责任，恢复时从该位置继续发布。整条任务完成后才发布 Stage1 的 NF 汇总和最终 `ECMSTAGE2` 行。队列提交完成回执后清理 Stage1 检查点和轮转备份。 [Stage1 结果发布](../../src/ecm/stage1/task.cpp) [队列回执与清理](../../src/main.cpp)
+3. **批次发布。** 每个已完成子批的因子按单曲线发布。启用 ECM-ELF 分批交接时，已持久化的子批可以先追加 `.save` 并投递 PART。共享断点记录已处理的曲线数和队列责任，恢复时从该位置继续发布。整条任务完成后才发布 Stage1 的 NF 汇总和最终 `ECMSTAGE2` 行。队列提交完成回执后清理 Stage1 检查点和轮转备份。 [Stage1 结果发布](../../src/common/stage1/task.cpp) [队列回执与清理](../../src/main.cpp)
 
 恢复时外层或任务载荷损坏可按轮转顺序尝试备份。任务载荷已接受、但嵌套快照未通过算术后端检查时，当前实现报错并保留文件。见 [嵌套 Context](../../src/io/stage1_checkpoint.cpp#L695)。
 
@@ -331,7 +331,7 @@ CUDA NTT 的队列任务按工作行的请求量拆批。直接任务超过配�
 
 `checkpoint_interval_seconds=0` 关闭周期写入，不关闭正常停止存档。信号处理器只置停止标志；CPU 分块或 GPU 切片结束后才执行 I/O。强制终止、蓝屏或掉电不会调用这一正常停止流程。GPU Edwards 会在最终结果发布前再保留一份完成的批次状态；CPU 完成记录同样支持发布重试。
 
-来源：[批次发布边界](../../src/ecm/stage1/task.cpp#L124)、[种子持久化](../../src/io/stage1_checkpoint.cpp)、[GPU Edwards 完成状态](../../src/ecm/stage1/edwards/cuda/workflow.cpp)。
+来源：[批次发布边界](../../src/common/stage1/task.cpp#L124)、[种子持久化](../../src/io/stage1_checkpoint.cpp)、[GPU Edwards 完成状态](../../src/cuda/stage1/edwards/workflow.cpp)。
 
 ### 5.2 原子替换和备份
 
@@ -362,7 +362,7 @@ CUDA Montgomery 的运行结果分别报告同步确认的计算游标、已回�
 
 原始独立 GPU 来源只读保留。若内部 JSONL 已记录其全部 sigma 完成，则跳过该独立旧档的自动导入。当前非空算术载荷优先，不用独立旧档覆盖它。
 
-来源：[V1 外层读取](../../src/io/stage1_checkpoint.cpp)、[CUDA V5 导入](../../src/ecm/stage1/montgomery/cuda/checkpoint.cpp)、[Edwards 旧格式读取](../../src/ecm/stage1/edwards/cuda/checkpoint.cpp)、[独立 Edwards 导入](../../src/ecm/stage1/edwards/cuda/workflow.cpp)。
+来源：[V1 外层读取](../../src/io/stage1_checkpoint.cpp)、[CUDA V5 导入](../../src/cuda/stage1/montgomery/checkpoint.cpp)、[Edwards 旧格式读取](../../src/cuda/stage1/edwards/checkpoint.cpp)、[独立 Edwards 导入](../../src/cuda/stage1/edwards/workflow.cpp)。
 
 ## 7. Stage2 队列进度格式
 
@@ -386,7 +386,7 @@ CUDA 直接 `--save` 使用 `.ecm_ckpt_stage2_direct_<任务摘要>.dat`，由 `
 
 队列的旧单任务断点和已开始发布的旧分段任务由原版本续跑。存档读档保留数学字段的 `CHECKSUM` 和 `QCHECKSUM` 验证。提交输出的归档规则见 [提交文件与归档](../usage/ECM_RESULTS.md#提交文件与归档)。
 
-来源：[共享断点](../../src/io/stage2_handoff.h)、[队列恢复与发布](../../src/ecm/stage2/queue.cpp)、[直接读档断点](../../src/io/stage2_checkpoint.cpp)。
+来源：[共享断点](../../src/io/stage2_handoff.h)、[队列恢复与发布](../../src/common/stage2/queue.cpp)、[直接读档断点](../../src/io/stage2_checkpoint.cpp)。
 
 ## 8. 存储、写入成本和边界
 

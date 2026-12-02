@@ -1,6 +1,6 @@
 // Native GMP research probe: production Atkin-Morain vs GKL(iv).
 // No production CLI/save dispatch is changed by linking this standalone probe.
-#include "ecm/curve/gkl_iv.h"
+#include "common/curve/gkl_iv.h"
 #include "ecm/platform/program_version.h"
 #include <array>
 #include <chrono>
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 #ifdef ECM_FRIENDLY_WITH_STAGE2
-#include "ecm/stage2/cuda/api.h"
+#include "common/stage2/api.h"
 #endif
 
 using Integer=ecm_edwards::Integer;

@@ -1,13 +1,14 @@
+#include "application/cli/stages.h"
 #include "ecm/platform/gpu_worker.h"
-#include "ecm/group_order/backends.h"
+#include "common/group_order/backends.h"
 #include "ecm/io/results.h"
 #include "ecm/io/save.h"
 #include "ecm/platform/log_file.h"
 #include "io/cli.h"
 #include "io/files.h"
 #include "io/normalize.h"
-#include "ecm/platform/cpu_affinity.h"
-#include "ecm/stage2/cpu/gwnum_fft_tune.h"
+#include "platform/cpu_affinity.h"
+#include "cpu/gwnum/gwnum_fft_tune.h"
 #include "sync/backup.h"
 #include "sync/p95.h"
 using ecm_stage1_app::get_exe_dir_local;
@@ -47,9 +48,9 @@ using ecm_stage1_app::stage1_result_settings;
 #include "ecm/platform/logging.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/gpu_backend.h" /* GPU backend seam (OpenCL or CUDA glue) */
-#include "ecm/stage1/execution.h"
-#include "ecm/stage1/cpu_runtime.h"
-#include "ecm/stage1/sigma.h"
+#include "common/stage1/execution.h"
+#include "cpu/stage1/cpu_runtime.h"
+#include "common/stage1/sigma.h"
 #include "io/config.h"
 #include "io/stage1_checkpoint.h"
 #include "io/stage2_handoff.h"
@@ -63,14 +64,14 @@ using ecm_stage1_app::stage1_result_settings;
 #define ECM_HAS_CUDA_STAGE1 0
 #endif
 #if ECM_HAS_CUDA_STAGE1
-#include "ecm/stage1/cuda/ntt/tune.h"
-#include "ecm/stage1/pm1_workflow.h"
+#include "cuda/stage1/ntt/tune.h"
+#include "cuda/stage1/pm1_workflow.h"
 #include "io/pm1_saves.h"
 #endif
 // Application assembly still selects the CPU default NAF window.
-#include "ecm/stage1/edwards/cpu/ecm_edwards_cpu.h"
+#include "cpu/stage1/edwards/ecm_edwards_cpu.h"
 
-#include "ecm/stage1/execution.h"
+#include "common/stage1/execution.h"
 using ecm_save::prefixed_name;
 using ecm_stage1::save_naming;
 
@@ -1347,7 +1348,25 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
 }
 } // namespace ecm_stage1_app
 
+#ifdef _WIN32
+extern "C" __declspec(dllexport) void ecm_stage_cli_worker() {}
+#endif
+
 int main(int argc, char** argv) {
+    const std::string_view stage = argc > 1 ? argv[1] : "";
+    if (stage == "stage2") {
+        try {
+            return ecm_cli::run_stage2(argc, argv);
+        } catch (const std::exception& failure) {
+            std::cerr << "ecm stage2: " << failure.what() << '\n';
+            return 1;
+        }
+    }
+    if (stage == "stage1") {
+        argv[1] = argv[0];
+        ++argv;
+        --argc;
+    }
 #ifdef ECM_HAS_CUDA_STAGE1
     ecm_cuda_default_module_loading();
 #endif
@@ -1358,6 +1377,7 @@ int main(int argc, char** argv) {
         }
     if (ecm_stage1_app::wants_usage(argc, argv)) {
         ecm_stage1_app::print_usage(argv[0]);
+        std::cout << "\nStage commands: ecm stage1 [options] | ecm stage2 [options]\n";
         return 0;
     }
 
@@ -1442,8 +1462,17 @@ int main(int argc, char** argv) {
                 if (backend == "opencl") throw std::invalid_argument("Stage1 NTT requires CUDA");
                 backend = "cuda";
             }
+#ifndef _WIN32
+            if (stage == "stage1")
+                ecm_cli::route_stage1(ECM_HAS_CUDA_STAGE1 != 0, backend, argc, argv);
+#endif
+            std::wstring command;
+#ifdef _WIN32
+            if (stage == "stage1")
+                command = ecm_cli::command_without_stage();
+#endif
             const auto routed = ecm_gpu::route(exe, false, ECM_HAS_CUDA_STAGE1 != 0, backend,
-                settings.options.execution.device_index);
+                settings.options.execution.device_index, {}, command);
             if (routed) return *routed;
         } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     }

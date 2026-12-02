@@ -1,7 +1,7 @@
 # One interpretation of Stage1 tier input for CMake, generators and build profiles.
 function(ecm_stage1_normalize_tiers raw output)
     get_filename_component(_repo "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../.." ABSOLUTE)
-    file(STRINGS "${_repo}/src/ecm/cuda/dispatch/tiers.def" _rows REGEX "^ECM_CUDA_TIER\\([0-9]+,")
+    file(STRINGS "${_repo}/src/cuda/dispatch/tiers.def" _rows REGEX "^ECM_CUDA_TIER\\([0-9]+,")
     set(_known "")
     foreach(_row IN LISTS _rows)
         string(REGEX MATCH "^ECM_CUDA_TIER\\(([0-9]+)," _match "${_row}")

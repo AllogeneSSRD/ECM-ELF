@@ -15,9 +15,10 @@ $kept = New-Object 'Collections.Generic.List[string]'
 $tracked = @(& git -C $Repo ls-files -- ':(glob)build*/**')
 if ($LASTEXITCODE) { throw 'Cannot identify tracked build scripts; no migration performed' }
 $trackedRoots = @($tracked | ForEach-Object { $_.Split('/')[0] } | Sort-Object -Unique)
-$formal = @('build_dev','build_cuda','build_cuda_dev','build_cuda_local','build_cuda_release',
+$formal = @('build_local','build_dev','build_cuda','build_cuda_dev','build_cuda_local','build_cuda_release',
     'build_opencl_local','build_opencl_release','build_cpu_local','build_gui','build_gui_local',
-    'build_gui_v2_local','build_stage1_local','build_stage2_local','build_android_local','build_android_release')
+    'build_gui_v2_local','build_stage1_local','build_stage2_local','build_stage2_cpu_local','build_stage2_opencl_local',
+    'build_linux_release','build_stage2_wsl_cpu','build_android_local','build_android_release')
 $promotion = ''
 if ($PromoteStage2) {
     $promotion = if ([IO.Path]::IsPathRooted($PromoteStage2)) { $PromoteStage2 } else { Join-Path $Repo $PromoteStage2 }
@@ -26,6 +27,7 @@ if ($PromoteStage2) {
         [IO.Path]::GetFileName($promotion) -notmatch '^build_stage2_local_[0-9a-f]{16}$') {
         throw 'PromoteStage2 must name one explicit root-level Stage2 local profile directory'
     }
+    if ([IO.Path]::GetFileName($promotion) -in $trackedRoots) { throw 'Cannot promote a tracked build directory' }
     $marker = Get-Content -LiteralPath (Join-Path $promotion 'profile.json') -Raw | ConvertFrom-Json
     if ($marker.schema -ne 1 -or $marker.fields.role -ne 'local' -or $marker.fields.stage -ne 'stage2' -or
         $marker.fields.source_root -ine $Repo -or (Get-EcmProfileHash $marker.fields) -cne $marker.profile_sha256 -or
@@ -33,13 +35,15 @@ if ($PromoteStage2) {
         throw 'Promotion requires a valid same-workspace local Stage2 profile'
     }
     $manifest = Get-Content -LiteralPath (Join-Path $promotion 'build_manifest.json') -Raw | ConvertFrom-Json
+    $exe = Join-Path $promotion 'ecm_stage2.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { $exe = Join-Path $promotion 'ecm_cuda_stage2.exe' }
     if ($manifest.profile_sha256 -cne $marker.profile_sha256 -or
-        (Get-FileHash -LiteralPath (Join-Path $promotion 'ecm_cuda_stage2.exe')).Hash -ine $manifest.sha256) {
+        (Get-FileHash -LiteralPath $exe).Hash -ine $manifest.sha256) {
         throw 'Promoted executable differs from its build manifest'
     }
-    $fixed = Join-Path $Repo 'build_stage2_local'
+    $fixed = Join-Path $Repo 'build_local/stage2'
+    if ('build_local' -in $trackedRoots) { throw 'Cannot promote into a tracked build directory' }
     if (Test-Path -LiteralPath $fixed) {
-        if ('build_stage2_local' -in $trackedRoots) { throw 'Cannot archive a tracked build directory' }
         $oldMarker = Get-Content -LiteralPath (Join-Path $fixed 'profile.json') -Raw | ConvertFrom-Json
         if ($oldMarker.schema -ne 1 -or $oldMarker.fields.role -ne 'local' -or
             $oldMarker.fields.stage -ne 'stage2' -or $oldMarker.fields.source_root -ine $Repo -or
@@ -54,6 +58,7 @@ if ($PromoteStage2) {
 foreach ($directory in Get-ChildItem -LiteralPath $Repo -Directory -Filter 'build*') {
     if ($directory.FullName -ieq $promotion) { continue }
     if ($directory.Name -in $formal -or $directory.Name -like 'build_stage1_local_*' -or
+        $directory.Name -match '^build_stage1_wsl_sm[0-9]+$' -or
         $directory.Name -in $trackedRoots) { $kept.Add($directory.Name); continue }
     if ($directory.Name -notmatch '^build(?:_|$)') { continue }
     $moves.Add([pscustomobject]@{source=$directory.FullName;destination=(Join-Path $container $directory.Name);kind='test-cache';done=$false})

@@ -110,6 +110,20 @@ def images(cuda,binary,ptx,sass,cache=None):
     return result
 
 
+def stage1_module_labels(tiers):
+    geometry=tiers.read_text(encoding='utf-8-sig')
+    rows=re.findall(r'^ECM_CUDA_TIER\((\d+),(\d+),\d+,([01]),',geometry,re.M)
+    montgomery={width:tpi for width,tpi,mont in rows if mont=='1'}
+    variants=re.findall(r'^ECM_CUDA_PRAC_VARIANT\((\d+),(\d+),([a-z_]+)\)',geometry,re.M)
+    labels=[f'edwards_{width}' for width,_,_ in rows]
+    for width,tpi in montgomery.items():
+        labels.extend(f'mont{param}_{width}' for param in (0,2,3))
+        labels.append(f'prac_standard_{width}_tpi{tpi}')
+    labels.extend(f'prac_{family}_{width}_tpi{tpi}'
+                  for width,tpi,family in variants if width in montgomery)
+    return Counter(labels)
+
+
 def stage2_catalog():
     spec=importlib.util.spec_from_file_location('stage2_modules',ROOT/'tools/build/internal/generate_cuda_modules.py')
     generator=importlib.util.module_from_spec(spec);spec.loader.exec_module(generator)
@@ -288,6 +302,7 @@ def main(plan):
     build=Path(plan['build_root']).resolve();out=Path(plan['out']).resolve();gui=Path(plan['gui']).resolve();gmp=Path(plan['gmp']).resolve()
     print('== Package preflight: Stage2 entry catalogue ==',flush=True)
     catalog=stage2_catalog()
+    stage1_labels=stage1_module_labels(ROOT/'src/cuda/dispatch/tiers.def')
     gui_build=gui_identity(gui,gmp)
     opencl=Path(plan.get('opencl',build/'opencl-release')).resolve()
     opencl_identity=verify_opencl(opencl,gmp)
@@ -317,7 +332,8 @@ def main(plan):
             record=read(build/'components'/f'{profile}.{stage}.json');leaf=Path(record['build']);manifest=read(record['manifest'])
             if manifest['role']!='release' or manifest['ptx_architecture']!=ptx:raise ValueError('Wrong release component profile')
             if stage=='stage1':
-                if manifest['architectures']!=sass or manifest['tiers'] or manifest['enable_prac']:raise ValueError('Stage1 is not a full production release')
+                if manifest['architectures']!=sass or manifest['tiers'] or manifest['enable_prac'] is not True:
+                    raise ValueError('Stage1 is not a full production release with PARAM0 PRAC')
             else:
                 if manifest['architecture']!='sm_'+sass or manifest['engine']!='production' or manifest['gl_fixed_mode']!=3 or manifest['add_sub_mask']!=1 or manifest['outer_unroll_u']!=0:
                     raise ValueError('Stage2 is not a production release')
@@ -339,9 +355,8 @@ def main(plan):
             print(f'  cuobjdump cache: reused {cache.hits}, inspected {cache.misses}',flush=True)
             module_report=read(report)
             if stage=='stage1':
-                rows=re.findall(r'^ECM_CUDA_TIER\((\d+),\d+,\d+,([01]),',(ROOT/'src/ecm/cuda/dispatch/tiers.def').read_text(),re.M)
-                expected_modules={f'edwards_{width}' for width,_ in rows}|{f'mont{param}_{width}' for width,mont in rows if mont=='1' for param in (0,2,3)}
-                if {m['label'] for m in module_report['modules']}!=expected_modules:raise ValueError('Incomplete Stage1 module membership')
+                if Counter(m['label'] for m in module_report['modules'])!=stage1_labels:
+                    raise ValueError('Incorrect Stage1 module membership')
             else:verify_stage2_membership(module_report,layout,catalog)
             if any(m['ptx_targets']!=['.target sm_'+ptx] for m in module_report['modules']):raise ValueError('Unexpected module PTX target')
             copy(binary,folder/exe)

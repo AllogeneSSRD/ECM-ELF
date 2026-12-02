@@ -10,7 +10,7 @@
  *
  *   usage: mont_canary <bits> [trials]
  */
-#include "../../src/ecm/cpu/arithmetic/scalar/modular_mpn.h"
+#include "../../src/cpu/arithmetic/scalar/modular_mpn.h"
 #include <gmp.h>
 #include <stdio.h>
 #include <stdlib.h>

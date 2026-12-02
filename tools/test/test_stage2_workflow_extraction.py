@@ -17,9 +17,9 @@ def main():
     a = p.parse_args()
     a.output.mkdir(parents=True, exist_ok=False)
     paths = ['src/ecm/stage2/cuda/main.cpp',
-        'src/ecm/stage2/input.cpp', 'src/ecm/stage2/task.cpp',
+        'src/common/stage2/input.cpp', 'src/ecm/stage2/task.cpp',
         'src/ecm/stage2/process.cpp', 'src/ecm/stage2/planning/planning.cpp',
-        'src/ecm/stage2/cuda/host_policy.cpp', 'src/ecm/stage2/console.h',
+        'src/ecm/stage2/cuda/host_policy.cpp', 'src/common/stage2/console.h',
         'src/ecm/application/configuration/stage2_identity.cpp']
     checked = verify_snapshot(paths)
     sources = [(ROOT/name).read_text(encoding='utf-8-sig') for name in paths]

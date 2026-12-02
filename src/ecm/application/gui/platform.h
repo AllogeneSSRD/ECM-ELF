@@ -103,6 +103,7 @@ struct WorkerSpawn {
     std::string working_dir;         // empty = the GUI's own directory
     std::vector<std::string> extra_args;
     bool stage2=false;
+    bool stage_cli=false;            // prefix for a worker exporting ecm_stage_cli_worker
     std::string argument_error;
 };
 

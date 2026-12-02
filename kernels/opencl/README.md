@@ -1,12 +1,12 @@
 # ECM Stage1 OpenCL kernels
 
-Production Stage1 sources live under `src/ecm/opencl/resources/`. This directory retains standalone benchmark inputs. Edwards uses the separate [`edwards/`](../../src/ecm/opencl/resources/edwards/) package for field arithmetic, point formulas, and NAF kernels.
+Production Stage1 sources live under `src/opencl/resources/`. This directory retains standalone benchmark inputs. Edwards uses the separate [`edwards/`](../../src/opencl/resources/edwards/) package for field arithmetic, point formulas, and NAF kernels.
 
 The table below describes the Montgomery paths inside the production resource root. Host assembles kernel source via
 `opencl_ecm_stage1_assemble_kernel_source()`: injects `ECM_STAGE1_*_IMPL` macros, then
 concatenates only the files from `opencl_ecm_stage1_kernel_source_paths()`.
 
-算子选择/注入/拼装全部在单一文件 `src/ecm/opencl/arithmetic/path_registry.cpp` 中（mont_path /
+算子选择/注入/拼装全部在单一文件 `src/opencl/arithmetic/path_registry.cpp` 中（mont_path /
 addsub_path 已合并进来）。新增/删除算子的完整指南见
 [`docs/architecture/OPENCL.md`](../../docs/architecture/OPENCL.md)。
 

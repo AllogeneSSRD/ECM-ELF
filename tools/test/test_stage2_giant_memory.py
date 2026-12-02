@@ -111,7 +111,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     text, native_sources = native_view()
     template = Path(__file__).with_name('stage2_giant_memory_fixture.cpp')
-    stage2 = ROOT/'src/ecm/stage2'
+    stage2 = ROOT/'src/common/stage2'
     headers = [stage2/'planning/giant_memory.h', stage2/'planning/giant_state.h']
     files = [*native_sources, Path(__file__).with_name('stage2_native_source.py'), template, Path(__file__).resolve(),
              *headers, stage2/'geometry.h', stage2/'giant_schedule.h', ROOT/'tools/bench/stage2_memory_ledger.py']

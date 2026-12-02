@@ -15,8 +15,8 @@
  * Build: cmake --build build_vs18 --config Release --target simd_mont_gate
  * ------------------------------------------------------------------------- */
 
-#include "../../src/ecm/cpu/arithmetic/ifma/modular_ifma.h"
-#include "../../src/ecm/cpu/arithmetic/scalar/modular_mpn.h"
+#include "../../src/cpu/arithmetic/ifma/modular_ifma.h"
+#include "../../src/cpu/arithmetic/scalar/modular_mpn.h"
 
 #include <gmp.h>
 #include <emmintrin.h>

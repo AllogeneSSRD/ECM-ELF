@@ -12,10 +12,10 @@ $m=Get-Content -LiteralPath (Join-Path $worker 'stage1_local_manifest.json') -Ra
 if(-not $m.compile_setup -or -not $m.host_compiler -or -not $m.cuda_root){throw 'Formal local toolchain manifest required'}
 . (Join-Path $PSScriptRoot '../internal/build_directory.ps1')
 Initialize-EcmBuildDirectory $output
-$sources=@('src/ecm/stage1/montgomery/cuda/host_math.cpp',
-    'src/ecm/stage1/edwards/cuda/runtime.cpp','src/ecm/stage1/scalar.cpp',
-    'src/ecm/stage1/computation.cpp','src/ecm/stage1/sigma.cpp',
-    'src/ecm/stage1/libecm_compat.cpp','tools/test/stage1_cuda_host_contract.cpp')
+$sources=@('src/cuda/stage1/montgomery/host_math.cpp',
+    'src/cuda/stage1/edwards/runtime.cpp','src/common/stage1/scalar.cpp',
+    'src/common/stage1/computation.cpp','src/common/stage1/sigma.cpp',
+    'src/common/stage1/libecm_compat.cpp','tools/test/stage1_cuda_host_contract.cpp')
 $commands=@();$objects=@();$hashes=[ordered]@{}
 foreach($source in $sources){
     $object=Join-Path $output ($source.Replace('/','_')+'.obj');$objects+=('"'+$object+'"')

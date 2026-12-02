@@ -1,13 +1,13 @@
 #include "host_policy.h"
-#include "api.h"
+#include "../../../common/stage2/api.h"
 #include "../backend.h"
 #ifndef ECM_STAGE2_OPENCL
 #include <cuda_runtime_api.h>
-#include "phase_gate.h"
+#include "../../../cuda/stage2/phase_gate.h"
 #endif
-#include "../planning/cost_profile.h"
-#include "../point_backend.h"
-#include "../../platform/compute_log.h"
+#include "../../../common/stage2/planning/cost_profile.h"
+#include "../../../common/stage2/point_backend.h"
+#include "../../../platform/compute_log.h"
 #include <cstdlib>
 #include <cstring>
 #include <iostream>

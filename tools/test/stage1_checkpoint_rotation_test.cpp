@@ -1,5 +1,5 @@
-#include "ecm/stage1/montgomery/cpu/checkpoint.h"
-#include "ecm/stage1/montgomery/opencl/checkpoint.h"
+#include "cpu/stage1/montgomery/checkpoint.h"
+#include "opencl/stage1/montgomery/checkpoint.h"
 #include "io/stage1_checkpoint.h"
 
 #include <filesystem>

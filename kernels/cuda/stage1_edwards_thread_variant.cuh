@@ -15,9 +15,9 @@ using ulong = unsigned long long;
 using uint = uint32_t;
 EDWARDS_INLINE uint32_t mul_hi(uint32_t a, uint32_t b) { return __umulhi(a, b); }
 
-#include "../../src/ecm/opencl/resources/edwards/field.clh"
-#include "../../src/ecm/opencl/resources/edwards/point.clh"
-#include "../../src/ecm/opencl/resources/edwards/stage1.cl"
+#include "../../src/opencl/resources/edwards/field.clh"
+#include "../../src/opencl/resources/edwards/point.clh"
+#include "../../src/opencl/resources/edwards/stage1.cl"
 
 #undef EDWARDS_FIPS_PTX
 #undef EDWARDS_FIPS_SQUARE

@@ -57,7 +57,7 @@ set_property(SOURCE ${_gui_config_sources} ${_gui_model_sources} APPEND PROPERTY
     "${ECM_GUI_V2_ROOT}/src/ecm/application/configuration/generated/ecm_config_generated.h"
     "${ECM_GUI_V2_ROOT}/src/ecm/application/configuration/generated/ecm_toml_schema.h"
     "${ECM_GUI_V2_ROOT}/src/ecm/application/configuration/generated/ecm_toml_template.h"
-    "${ECM_GUI_V2_ROOT}/src/ecm/platform/generated/configuration_defaults.h")
+    "${ECM_GUI_V2_ROOT}/src/platform/generated/configuration_defaults.h")
 # The displayed version is used by the native entry point only.
 set_property(SOURCE main_win32.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/version.h"
@@ -153,12 +153,12 @@ target_compile_options(ecm_gui_v2_gpu_clock_test PRIVATE /utf-8 /EHsc /UNDEBUG)
 
 # Analysis runs in cancellable child instances of the GUI executable.
 if(NOT TARGET ecm_group_order)
-    add_subdirectory("${ECM_GUI_V2_ROOT}/src/ecm/group_order" "${CMAKE_BINARY_DIR}/group_order_core")
+    add_subdirectory("${ECM_GUI_V2_ROOT}/src/common/group_order" "${CMAKE_BINARY_DIR}/group_order_core")
 endif()
 target_sources(ecm_gui_v2 PRIVATE group_order_runner.cpp
-    "${ECM_GUI_V2_ROOT}/src/ecm/group_order/backends.cpp"
-    "${ECM_GUI_V2_ROOT}/src/ecm/diagnostics/pari_host.cpp"
-    "${ECM_GUI_V2_ROOT}/src/ecm/diagnostics/pari_native.cpp")
+    "${ECM_GUI_V2_ROOT}/src/common/group_order/backends.cpp"
+    "${ECM_GUI_V2_ROOT}/src/diagnostics/pari_host.cpp"
+    "${ECM_GUI_V2_ROOT}/src/diagnostics/pari_native.cpp")
 target_link_libraries(ecm_gui_v2 PRIVATE ecm_group_order delayimp)
 target_link_options(ecm_gui_v2 PRIVATE /DELAYLOAD:gmp-10.dll)
 
@@ -166,7 +166,7 @@ option(ECM_GUI_V2_LOCAL_PARI "Bundle the native PARI library and SEA tables" ON)
 set(ECM_DIAGNOSTICS_LOCAL_PARI ${ECM_GUI_V2_LOCAL_PARI} CACHE BOOL "Bundle local PARI" FORCE)
 set(ECM_DIAGNOSTICS_GMP_ROOT "${ECM_GROUP_ORDER_GMP_ROOT}" CACHE PATH "Diagnostic host GMP prefix" FORCE)
 if(NOT TARGET ecm_diagnostics_host)
-    add_subdirectory("${ECM_GUI_V2_ROOT}/src/ecm/diagnostics" "${CMAKE_BINARY_DIR}/diagnostics")
+    add_subdirectory("${ECM_GUI_V2_ROOT}/src/diagnostics" "${CMAKE_BINARY_DIR}/diagnostics")
 endif()
 add_dependencies(ecm_gui_v2 ecm_diagnostics_runtime)
 add_executable(ecm_gui_v2_group_order_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/group_order_test.cpp" group_order_job.cpp)

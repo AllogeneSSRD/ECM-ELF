@@ -24,7 +24,7 @@ def main():
             assert 'LegacyExecutionResult' not in workflow and 'take_computation_result' not in workflow
             assert 'ComputationResult' in workflow
             assert 'publish_save(' not in workflow and 'append_save_lines' not in workflow
-    task = read('src/ecm/stage1/task.cpp')
+    task = read('src/common/stage1/task.cpp')
     assert 'ecm_stage1_checkpoint::Context session;' in task
     assert 'deps.execute(request, execution, session)' in task
     assert 'struct Context::State' in read('src/io/stage1_checkpoint.cpp')

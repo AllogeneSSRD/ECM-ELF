@@ -6,13 +6,13 @@
 
 ## 实现与适用边界
 
-共享入口为`src/ecm/cuda/arithmetic/cgbn/square.cuh`的`square_wide_split<Depth>`和`mont_square_split<Depth>`。两个半宽平方在互不重叠的半线程组执行，交叉乘积使用完整线程组，随后精确合并进位；不修改第三方CGBN。
+共享入口为`src/cuda/arithmetic/cgbn/square.cuh`的`square_wide_split<Depth>`和`mont_square_split<Depth>`。两个半宽平方在互不重叠的半线程组执行，交叉乘积使用完整线程组，随后精确合并进位；不修改第三方CGBN。
 
 展开要求无CGBN padding、每线程limb数为偶数、TPI≥8。否则直接回退原CGBN运算。请求深度2时，TPI8实际只能展开1层，TPI16／32展开2层。子环境继承原TPB、MAX_ROTATION、SHM_LIMIT和CONSTANT_TIME参数。
 
 该原语不增加全局／共享工作缓冲，但会增加寄存器存活量；“没有额外工作缓冲”不等于资源占用相同。宽平方支持输入与输出低半别名，模平方支持原地覆盖；Montgomery包装保留原R、原REDC及唯一规范代表\([0,N)\)。
 
-Stage1 Montgomery和Edwards的平方入口分别为`src/ecm/stage1/montgomery/cuda/arithmetic.cuh`的`mont_sqr_normalized`和`src/ecm/stage1/edwards/cuda/point.cuh`的`sqr`。它们通过`src/ecm/cuda/arithmetic/cgbn/stage1_square.cuh`选择构建时实现，并在原位置规范化一次。Stage2协作点字段位于`src/ecm/stage2/cuda/device/point_coop_field.cuh:45`；其梅森折叠在`:19`，没有接入新的普通REDC实验。
+Stage1 Montgomery和Edwards的平方入口分别为`src/cuda/stage1/montgomery/arithmetic.cuh`的`mont_sqr_normalized`和`src/cuda/stage1/edwards/point.cuh`的`sqr`。它们通过`src/cuda/arithmetic/cgbn/stage1_square.cuh`选择构建时实现，并在原位置规范化一次。Stage2协作点字段位于`src/cuda/stage2/device/point_coop_field.cuh:45`；其梅森折叠在`:19`，没有接入新的普通REDC实验。
 
 Stage1的CMake实验项`ECM_CGBN_SQUARE_BACKEND=0|1`默认0：0调用原CGBN，1调用低半carry-save／高半预合并的融合变体。候选构建另用`ECM_CGBN_SQUARE_LAYOUT=0..3`选择分块数据布局，默认0，含义见下文。通过本机构建脚本Extra传入，生成独立构建身份；默认分支不包含候选模板或运行时选择。它们不是INI／TOML或运行时tune键，不改曲线、R、save或checkpoint格式。WMAD私有安排仅用于支持的编译后端；非WMAD、padding、奇数limb等情况回退原CGBN。其他设备尚未资格验证。
 
@@ -67,7 +67,7 @@ Compute Sanitizer对8192-bit分块宽平方的memcheck／synccheck、同档分�
 
 ## 平方装配与REDC融合的完整Stage1资格
 
-`src/ecm/cuda/arithmetic/cgbn/square_redc.cuh`保留两个对角平方和交叉项，让低半交叉项直接进入REDC的unaligned累加器。模式15分别注入两个高半流，模式16先合并高半；Stage1实验项1使用模式16的安排。它省去完整低半平方的装配进位，但没有将全部乘积生成改成CIOS逐行交错。原理及下一种逐行扫描的数学条件见[固定资料](../reference/CGBN_SQUARE.md#进位保留表示与redc装配融合)。
+`src/cuda/arithmetic/cgbn/square_redc.cuh`保留两个对角平方和交叉项，让低半交叉项直接进入REDC的unaligned累加器。模式15分别注入两个高半流，模式16先合并高半；Stage1实验项1使用模式16的安排。它省去完整低半平方的装配进位，但没有将全部乘积生成改成CIOS逐行交错。原理及下一种逐行扫描的数学条件见[固定资料](../reference/CGBN_SQUARE.md#进位保留表示与redc装配融合)。
 
 ### 工况、计时与输入
 

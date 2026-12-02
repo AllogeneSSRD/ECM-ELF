@@ -6,14 +6,14 @@
 
 # ---------------------------------------------------------------------------
 # main: the older OpenCL low-risk test harness (tools/test/main_test.cpp +
-# tools/test/opencl_low_risk_tests.cpp, sharing src/ecm/opencl/runtime/device.cpp with the other OpenCL tools).
+# tools/test/opencl_low_risk_tests.cpp, sharing src/opencl/runtime/device.cpp with the other OpenCL tools).
 # ---------------------------------------------------------------------------
 add_executable(stage1_selection_test stage1_selection_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/ecm/stage1/selection.cpp)
+    ${CMAKE_SOURCE_DIR}/src/common/stage1/selection.cpp)
 target_include_directories(stage1_selection_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
 ecm_tool_output_root(stage1_selection_test)
 
-set(_ifma_arithmetic ${CMAKE_SOURCE_DIR}/src/ecm/cpu/arithmetic/ifma/modular_ifma.cpp)
+set(_ifma_arithmetic ${CMAKE_SOURCE_DIR}/src/cpu/arithmetic/ifma/modular_ifma.cpp)
 add_executable(cpu_stage1_field_check cpu_stage1_field_check.cpp ${_ifma_arithmetic})
 target_include_directories(cpu_stage1_field_check PRIVATE ${CMAKE_SOURCE_DIR}/src)
 ecm_target_link_gmp(cpu_stage1_field_check)
@@ -28,12 +28,12 @@ unset(_ifma_arithmetic)
 
 add_executable(stage1_checkpoint_rotation_test
     stage1_checkpoint_rotation_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/ecm/stage1/montgomery/opencl/checkpoint.cpp
-    ${CMAKE_SOURCE_DIR}/src/ecm/stage1/montgomery/cpu/checkpoint.cpp
+    ${CMAKE_SOURCE_DIR}/src/opencl/stage1/montgomery/checkpoint.cpp
+    ${CMAKE_SOURCE_DIR}/src/cpu/stage1/montgomery/checkpoint.cpp
     ${CMAKE_SOURCE_DIR}/src/io/stage1_checkpoint.cpp
-    ${CMAKE_SOURCE_DIR}/src/ecm/platform/stop.cpp
+    ${CMAKE_SOURCE_DIR}/src/platform/stop.cpp
     ${CMAKE_SOURCE_DIR}/src/io/files.cpp
-    ${CMAKE_SOURCE_DIR}/src/ecm/platform/logging.cpp
+    ${CMAKE_SOURCE_DIR}/src/platform/logging.cpp
     ${CMAKE_SOURCE_DIR}/src/ecm/application/configuration/runtime.cpp)
 target_include_directories(stage1_checkpoint_rotation_test PRIVATE
     ${CMAKE_SOURCE_DIR}/src/core ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src)
@@ -74,7 +74,7 @@ endif()
 ecm_tool_output_root(stage2_transfer_test)
 
 add_executable(main
-    ${CMAKE_SOURCE_DIR}/src/ecm/opencl/runtime/device.cpp
+    ${CMAKE_SOURCE_DIR}/src/opencl/runtime/device.cpp
     ${CMAKE_SOURCE_DIR}/tools/test/main_test.cpp
     ${CMAKE_SOURCE_DIR}/tools/test/opencl_low_risk_tests.cpp
 )

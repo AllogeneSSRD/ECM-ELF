@@ -1,7 +1,7 @@
 // Uses the exported production packing query. No device queries or curves.
-#include "../../src/ecm/stage2/planning/tune_components.h"
-#include "../../src/ecm/stage2/planning/tune_auto.h"
-#include "../../src/ecm/stage2/cuda/api.h"
+#include "../../src/common/stage2/planning/tune_components.h"
+#include "../../src/common/stage2/planning/tune_auto.h"
+#include "../../src/common/stage2/api.h"
 #include <chrono>
 #include <fstream>
 #include <iomanip>

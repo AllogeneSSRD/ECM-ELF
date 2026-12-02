@@ -76,7 +76,7 @@ long scoreboard表示等待L1TEX相关操作，不等于已经证明DRAM带宽�
 
 ## 按实际除数位宽选择缓存容量
 
-显式 `--reduce-backend coop32 --reduce-kernel 4` 使用与kernel3相同的商估计、乘减、借位前缀和校正。差别只在除数的两个寄存器视图。若模数有W个64位词，最高商窗口还要处理索引W，故所需组数为⌊W/32⌋+1。W159用5组，W160用6组，W256回到原9组内核。实际身份4独立写入tune，自动配对仍比较0/1/2。分派入口为[s4_reduce.cuh](../../src/ecm/stage2/cuda/device/s4_reduce.cuh)，容量映射在[s4_warp_reduce.cuh](../../src/ecm/stage2/cuda/device/s4_warp_reduce.cuh)。
+显式 `--reduce-backend coop32 --reduce-kernel 4` 使用与kernel3相同的商估计、乘减、借位前缀和校正。差别只在除数的两个寄存器视图。若模数有W个64位词，最高商窗口还要处理索引W，故所需组数为⌊W/32⌋+1。W159用5组，W160用6组，W256回到原9组内核。实际身份4独立写入tune，自动配对仍比较0/1/2。分派入口为[s4_reduce.cuh](../../src/cuda/stage2/device/s4_reduce.cuh)，容量映射在[s4_warp_reduce.cuh](../../src/cuda/stage2/device/s4_warp_reduce.cuh)。
 
 4060 Laptop、SM89/CUDA13.3、0.57.17、128线程，原语筛查在同一探针中以两种相反顺序分别调用各后端，每进程保留5个事件。下表比较两次进程事件中位数的均值，负值表示特化后耗时减少。初筛探针SHA256为`c115c9a74ef1e604f2a36c3b9e3753f908cbbdf5ed8c1f6919d155ba29c9ff7c`。8192和20608为系数槽数，每批写出其中的系数数为槽数减2。首事件保留。
 
@@ -237,9 +237,9 @@ W129/159/160/191/192/223/224/255/256、四类模数、digit1/26/64、三batch共
 
 源码依据：
 
-- [s4_warp_reduce.cuh:6](../../src/ecm/stage2/cuda/device/s4_warp_reduce.cuh#L6)借位前缀，35行合并乘减，59行缓存视图，112行kernel及全源检查；[s4_reduce.cuh:90](../../src/ecm/stage2/cuda/device/s4_reduce.cuh#L90)生产分派和合法空窗口。
-- [s4.cpp:194](../../src/ecm/stage2/cuda/s4.cpp#L194)实际启用／共享字节诊断；[host_policy.cpp:66](../../src/ecm/stage2/cuda/host_policy.cpp#L66)配置优先级，`process.cpp::run_curve_process`显式转发子进程。
-- [runtime_tune.h:131](../../src/ecm/stage2/planning/runtime_tune.h#L131)配对资格、246行有限S4候选；`planning.cpp::portable_runtime_select`、`portable_measure`负责运行时与正式tune。`tune_portable.h::hydrate`／`compact_summary`保留实际身份，`portable_model.h::s4_coop_tiles`及`width_prediction.h::region`隔离成本区域。
+- [s4_warp_reduce.cuh:6](../../src/cuda/stage2/device/s4_warp_reduce.cuh#L6)借位前缀，35行合并乘减，59行缓存视图，112行kernel及全源检查；[s4_reduce.cuh:90](../../src/cuda/stage2/device/s4_reduce.cuh#L90)生产分派和合法空窗口。
+- [s4.cpp:194](../../src/cuda/stage2/s4.cpp#L194)实际启用／共享字节诊断；[host_policy.cpp:66](../../src/ecm/stage2/cuda/host_policy.cpp#L66)配置优先级，`process.cpp::run_curve_process`显式转发子进程。
+- [runtime_tune.h:131](../../src/common/stage2/planning/runtime_tune.h#L131)配对资格、246行有限S4候选；`planning.cpp::portable_runtime_select`、`portable_measure`负责运行时与正式tune。`tune_portable.h::hydrate`／`compact_summary`保留实际身份，`portable_model.h::s4_coop_tiles`及`width_prediction.h::region`隔离成本区域。
 - `tools/bench/profile_stage2_tree_trace.py`采集并验证完整曲线，`analyze_stage2_tree_trace.py::analyze`按提交关联树阶段，`tools/test/test_stage2_tree_trace.py`覆盖异步跨界、进程ID隔离及重叠等待并集。
 
 TODO：

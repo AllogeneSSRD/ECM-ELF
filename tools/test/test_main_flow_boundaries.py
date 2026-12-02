@@ -8,9 +8,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
-
-ROOT = Path(__file__).resolve().parents[2]
+from source_layout import ROOT, CURRENT_INCLUDE_ROOTS, current_source
 SUFFIXES = {'.h', '.hpp', '.cuh', '.cu', '.cpp', '.inl', '.inc', '.def'}
+PUBLIC_IMPLEMENTATION_ROOTS = {'application': 'src/ecm', 'stage1': 'src/common', 'stage2': 'src/common'}
 
 
 def main():
@@ -20,11 +20,10 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     assert sorted(p.name for p in (ROOT/'src').iterdir() if p.is_file()) == ['main.cpp'], \
         'src root is reserved for the application entry; tests and tools belong under tools/'
-    files = sorted(p.resolve() for folder in ('include/ecm', 'src')
+    files = sorted(p.resolve() for folder in ('include/ecm', 'src', 'kernels/cuda')
                    for p in (ROOT/folder).rglob('*') if p.suffix in SUFFIXES)
     source_set = set(files)
-    roots = [ROOT/p for p in ('include', 'src', 'src/ecm/cuda',
-                             'src/ecm/cuda/runtime')]
+    roots = [ROOT/p for p in CURRENT_INCLUDE_ROOTS]
     graph = {}
     public = []
     edges = []
@@ -36,18 +35,19 @@ def main():
             # Every exposed family has a corresponding implementation family;
             # header-only models need not invent a same-named .cpp.
             family = path.parent.relative_to(ROOT/'include/ecm')
-            implementation = ROOT/'src'/family if family.parts and family.parts[0] == 'io' else ROOT/'src/ecm'/family
+            family_root = family.parts[0] if family.parts else ''
+            implementation = ROOT/PUBLIC_IMPLEMENTATION_ROOTS.get(family_root, 'src')/family
             assert implementation.is_dir(), name
         graph[path] = []
         for delimiter, inc in re.findall(r'(?m)^\s*#\s*include\s*(["<])([^">]+)[">]',
                                          path.read_text(encoding='utf-8-sig')):
             assert delimiter != '<' or not inc.startswith('.'), ('relative angle include', name, inc)
             assert not any(part in inc for part in ('tools/test/', 'tools/bench/',
-                'tools/experiments/', '.refactor/', 'kernels/cuda/')), (name, inc)
+                'tools/experiments/', '.refactor/')), (name, inc)
             search = ([path.parent/inc] if delimiter == '"' else [])+[r/inc for r in roots]
             target = next((p.resolve() for p in search
                            if p.is_file()), None)
-            if inc.startswith('ecm/'):
+            if inc.startswith('ecm/') or 'kernels/cuda/' in inc:
                 assert target is not None, (name, inc)
             if target not in source_set:
                 continue  # SDK/system/third-party dependency; checked by builds.
@@ -70,9 +70,9 @@ def main():
 
     for path in graph:
         visit(path)
-    for old in ('kernels/cuda', 'src/core', 'src/cpu', 'src/cuda', 'src/gui'):
+    for old in ('src/core', 'src/ecm/cpu', 'src/ecm/cuda', 'src/gui'):
         assert not [p for p in (ROOT/old).rglob('*') if p.is_file()], old
-    task = (ROOT/'src/ecm/stage1/task.cpp').read_text(encoding='utf-8-sig')
+    task = current_source('src/ecm/stage1/task.cpp').read_text(encoding='utf-8-sig')
     driver = (ROOT/'src/main.cpp').read_text(encoding='utf-8-sig')
     assert len(re.findall(r'^TaskResult run_stage1_task\(', task, re.M)) == 1
     assert len(re.findall(r'^static int run_worktodo\(', driver, re.M)) == 1

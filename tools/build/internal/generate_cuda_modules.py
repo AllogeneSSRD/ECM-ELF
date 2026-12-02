@@ -11,16 +11,17 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-ECM = ROOT / 'src/ecm'
-ARITHMETIC = ECM / 'stage2/cuda/device'
-NTT = ECM / 'cuda/ntt/device'
+SRC = ROOT / 'src'
+CUDA = SRC / 'cuda'
+ARITHMETIC = CUDA / 'stage2/device'
+NTT = CUDA / 'ntt/device'
 
 
 def resolve_include(owner, name):
     # Match the production include search before choosing a generated mirror.
     # A missing project header must not turn into a nonexistent absolute include.
-    roots = [owner.parent, ROOT/'src', ROOT/'include', ECM/'cuda',
-             ECM/'cuda/runtime', ROOT/'third_party/cgbn/include',
+    roots = [owner.parent, SRC, ROOT/'include', CUDA,
+             CUDA/'runtime', ROOT/'third_party/cgbn/include',
              ROOT/'third_party/cgbn/include/cgbn']
     for root in roots:
         candidate = (root/name).resolve()
@@ -105,7 +106,7 @@ def generate(out, *, emit=True):
             replacements.append((begin, end, f'#if defined(ECM_MODULE_{key})\n{body}\n#endif'))
         edits[path] = replacements
 
-    mirrors = {path: out / 'headers' / path.relative_to(ECM) for path in headers}
+    mirrors = {path: out / 'headers' / path.relative_to(SRC) for path in headers}
     for path, text in contents.items():
         for begin, end, replacement in sorted(edits[path], reverse=True):
             text = text[:begin] + replacement + text[end:]

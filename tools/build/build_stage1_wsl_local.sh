@@ -14,7 +14,10 @@ if [[ ! -x $nvcc ]]; then
 fi
 nvcc=$(realpath -- "$nvcc")
 
-build="$repo/build_stage1_wsl_sm$arch"
+local_build="$repo/build_local"
+mkdir -p -- "$local_build"
+printf '*\n' > "$local_build/.gitignore"
+build="$local_build/linux/stage1-sm$arch"
 mkdir -p -- "$build"
 printf '*\n' > "$build/.gitignore"
 cmake -S "$repo" -B "$build" -G "Unix Makefiles" \

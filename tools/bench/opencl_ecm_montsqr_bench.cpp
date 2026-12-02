@@ -1,4 +1,4 @@
-#include "ecm/opencl/runtime/cgbn_opencl.h"
+#include "opencl/runtime/cgbn_opencl.h"
 #include "ecm/application/configuration/runtime.h"
 
 #include <CL/cl.h>

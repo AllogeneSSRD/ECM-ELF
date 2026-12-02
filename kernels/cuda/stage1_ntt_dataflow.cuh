@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../src/ecm/cuda/arithmetic/goldilocks/goldilocks.cuh"
-#include "../../src/ecm/cuda/ntt/device/tile_pass.cuh"
+#include "../../src/cuda/arithmetic/goldilocks/goldilocks.cuh"
+#include "../../src/cuda/ntt/device/tile_pass.cuh"
 
 template<unsigned Count>
 struct Stage1DictionaryCopies {

@@ -1,11 +1,11 @@
 /* mers_test.cpp — standalone correctness + timing for the Mersenne fold kernel.
  *
- *   tools\build_tool.bat tools\bench\mers_test.cpp src\ecm\cpu\arithmetic\ifma\modular_ifma.cpp
+ *   tools\build_tool.bat tools\bench\mers_test.cpp src\cpu\arithmetic\ifma\modular_ifma.cpp
  *
  * Checks ifma_mont_mul/sqr against mpz in BOTH field modes, with random,
  * adversarial and structured (zero-limb, 2^52j, top-boundary) inputs.
  */
-#include "../../src/ecm/cpu/arithmetic/ifma/modular_ifma.h"
+#include "../../src/cpu/arithmetic/ifma/modular_ifma.h"
 
 #include <gmp.h>
 #include <stdio.h>

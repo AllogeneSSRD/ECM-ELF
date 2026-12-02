@@ -12,10 +12,10 @@ endif()
 add_library(ecm_stage2_cpu_host STATIC
     "${_stage2_repo}/src/ecm/stage2/launch.cpp"
     "${_stage2_repo}/src/ecm/stage2/edwards/cpu/main.cpp"
-    "${_stage2_repo}/src/ecm/stage2/cpu/gwpoly_loader.cpp"
-    "${_stage2_repo}/src/ecm/stage2/cpu/runtime_tune.cpp"
-    "${_stage2_repo}/src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp"
-    "${_stage2_repo}/src/ecm/platform/stop.cpp")
+    "${_stage2_repo}/src/cpu/stage2/gwpoly_loader.cpp"
+    "${_stage2_repo}/src/cpu/stage2/runtime_tune.cpp"
+    "${_stage2_repo}/src/cpu/gwnum/gwnum_curve.cpp"
+    "${_stage2_repo}/src/platform/stop.cpp")
 target_compile_features(ecm_stage2_cpu_host PRIVATE cxx_std_17)
 target_include_directories(ecm_stage2_cpu_host PRIVATE "${_stage2_repo}/include" "${_stage2_repo}/src")
 target_compile_definitions(ecm_stage2_cpu_host PRIVATE ECM_STAGE2_COMBINED ECM_GWNUM_EDWARDS_ONLY NOMINMAX _CRT_SECURE_NO_WARNINGS

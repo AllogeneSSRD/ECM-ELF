@@ -1,5 +1,5 @@
 #include "../../kernels/cuda/stage2_ntt_twist.cuh"
-#include "ecm/cuda/ntt/runtime.h"
+#include "cuda/ntt/runtime.h"
 #include "ecm/platform/program_version.h"
 
 #include <algorithm>

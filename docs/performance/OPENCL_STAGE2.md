@@ -26,7 +26,7 @@
 
 260 亿按 AB/BA 交错，两对完整曲线均有收益。G 树构建缩短 7.3%，整曲线缩短 2.1%。第 2～5 层各节省 0.49～0.56 s；两侧均为 28 棵 G 树、724176 次 NTT、2311.19 MiB 受管显存峰值及 34560 个检查字。非零负载采样为 1500 MHz，7.85…42.81 W，CPU 未定频。开发构建 SHA-256 前缀 `8f3f7d55c426`。GMP 探针在普通及承载模数校验 22 棵树、70 次 fold，共 452694 个结果字，差异为零。承载仅有正确性覆盖。证据在 `data/experiments/opencl_gplan_05810/{wide_screen,probe11.json}`。
 
-在 2600 亿的本机生产构建上，两侧均处理 2009896 个 giant、277 个 G 批、6152385 次 NTT，受管峰值均为 2311.16 MiB，321408 个检查字无差异。941870 对节点进入首一乘法，G 树构建节省 **20.44 s（7.1%）**，求余的变化不足 0.05 s。独立于 G 树的 GMP giant 阶段从 190.107 增至 198.126 s，最终完整引擎节省 11.14 s（1.27%）。此格每侧一次。2026-11-04 采样功耗为 7.84…42.90 W，非零负载有 2054 条 1500 MHz、1 条 345 MHz。生产构建 SHA-256 前缀 `ed1200ffaa0a`，45 项 worker 检查通过。[原生算子](../../src/ecm/stage2/opencl/arithmetic.cpp#L189)与[合并内核](../../src/ecm/opencl/resources/stage2/coefficients.cl#L89)。日志、遥测及门禁在 `data/experiments/opencl_gplan_05810/{wide_production,gate_local11}/`。
+在 2600 亿的本机生产构建上，两侧均处理 2009896 个 giant、277 个 G 批、6152385 次 NTT，受管峰值均为 2311.16 MiB，321408 个检查字无差异。941870 对节点进入首一乘法，G 树构建节省 **20.44 s（7.1%）**，求余的变化不足 0.05 s。独立于 G 树的 GMP giant 阶段从 190.107 增至 198.126 s，最终完整引擎节省 11.14 s（1.27%）。此格每侧一次。2026-11-04 采样功耗为 7.84…42.90 W，非零负载有 2054 条 1500 MHz、1 条 345 MHz。生产构建 SHA-256 前缀 `ed1200ffaa0a`，45 项 worker 检查通过。[原生算子](../../src/opencl/stage2/arithmetic.cpp#L189)与[合并内核](../../src/opencl/resources/stage2/coefficients.cl#L89)。日志、遥测及门禁在 `data/experiments/opencl_gplan_05810/{wide_production,gate_local11}/`。
 
 ## Giant 点生成与 G 树
 
@@ -157,7 +157,7 @@ OpenCL 的 giant 生成及归一化为 655.957 s（45.7%），G 树与 fold 为 
 
 相同 10232-bit 余因子、B2=260 万的 0.58.2 代表调用中，OpenCL 点内核为 6.848 s，整个坐标生成 6.878 s，两者相差约 30 ms。baby（含归一化）2.859 s、giant 4.218 s，G 树与 fold 0.641 s、下降 0.234 s。配对 CUDA 的 baby ladder/affine 为 0.811/0.087 s，giant 为 1.667 s，G 树与 fold 为 0.235/0.061 s。两后端内部计时边界不同，但单靠优化树或传输无法消除 OpenCL 的点内核成本。
 
-OpenCL 的一个工作项负责一个独立 ladder 或一段连续点。对 W 个 64-bit limbs，单次 Montgomery 模乘包含完整乘积和归约，各有 W² 次主循环乘加。10232 bits 对应 W=160，合计 51200 次 limb 乘加，另有进位和校正；这个数是源码操作数，不能换算为同数目的 GPU 周期。独立点重复 ladder 的成本随位宽放大，单纯把同样多的工作分成更多设备命令也会延长墙钟。[点内核](../../src/ecm/opencl/resources/stage2/points.cl)
+OpenCL 的一个工作项负责一个独立 ladder 或一段连续点。对 W 个 64-bit limbs，单次 Montgomery 模乘包含完整乘积和归约，各有 W² 次主循环乘加。10232 bits 对应 W=160，合计 51200 次 limb 乘加，另有进位和校正；这个数是源码操作数，不能换算为同数目的 GPU 周期。独立点重复 ladder 的成本随位宽放大，单纯把同样多的工作分成更多设备命令也会延长墙钟。[点内核](../../src/opencl/resources/stage2/points.cl)
 
 以下在 0.58.2 的同一二进制和同一 save 上，仅改变点命令和 giant 算法。RTX 4060 Laptop、驱动 610.88，固定 D=2310、P=240，240 个 baby、1127 个 giant，输入参数见下文。每种组合执行两遍，第二遍反转顺序。表中为中位数，时间单位秒。最长命令列为每条曲线内最长点命令的中位数。
 
@@ -170,7 +170,7 @@ OpenCL 的一个工作项负责一个独立 ladder 或一段连续点。对 W �
 
 前两行的 giant 提交数也随算法改变。隔离提交次数时应比较最后两行：均为一条 baby 和一条 giant 命令。相邻种子一次 ladder 同时给出两个连续点，1127 个独立入口降为 564 对种子，本形状段长为 2。此时 giant 点内核仍从 1.987 降至 0.713 s。baby 仍逐点执行相同标量的 ladder，一次发齐后其阶段从约 2.85 降至 0.95 s，说明短列表采用 16 点起步并逐次翻倍，反复支付了宽位点计算的延迟。上述归因来自 OpenCL 设备事件与固定工作量对照，未测硬件 occupancy 或显存带宽。
 
-小位宽的限制不同。1939-bit、B2=26 万的新版配对样本（repeat=1）中，OpenCL 完整引擎 0.381 s，点内核仅 0.063 s。选形阶段 0.105 s，包含首次设备枚举、模数设置及预算规划；该次下降为 0.071 s。CUDA 同次完整引擎 0.169 s，下降 0.022 s。OpenCL 程序构建 API 记录 0.028 s，已包含在引擎内。因此小任务优先拆测初始化和下降，高位宽任务优先看点生成。[初始化入口](../../src/ecm/stage2/opencl/engine.cpp) · [设备枚举与程序构建](../../src/ecm/opencl/ntt/runtime.cpp)
+小位宽的限制不同。1939-bit、B2=26 万的新版配对样本（repeat=1）中，OpenCL 完整引擎 0.381 s，点内核仅 0.063 s。选形阶段 0.105 s，包含首次设备枚举、模数设置及预算规划；该次下降为 0.071 s。CUDA 同次完整引擎 0.169 s，下降 0.022 s。OpenCL 程序构建 API 记录 0.028 s，已包含在引擎内。因此小任务优先拆测初始化和下降，高位宽任务优先看点生成。[初始化入口](../../src/opencl/stage2/engine.cpp) · [设备枚举与程序构建](../../src/opencl/ntt/runtime.cpp)
 
 ### 独立完整曲线验证
 
@@ -218,9 +218,9 @@ RTX 4060 Laptop 8 GiB，驱动 610.88。2026-11-04 使用相同 Edwards save，B
 | 10232 | 2600000 | 3.524 | 9.167 | 9.076 | 8.496 |
 | 六格合计 | | 7.992 | 16.557 | 16.378 | 15.457 |
 
-独立 ladder 和链的初始双种子都使用固定差分基点。若普通输入 Z 的完整值为 1，其 Montgomery 表示即 R mod N，xADD 省掉一次乘以该值的 Montgomery 乘法；任意射影基点和链中滚动差分保留完整公式。六格合计少 1.08%，10232-bit 两格的点 kernel 从 3.741/7.532 s 降至 3.691/7.448 s。低位宽完整引擎变化在几十毫秒内，不能据此宣称每格都提速。[点内核](../../src/ecm/opencl/resources/stage2/points.cl)
+独立 ladder 和链的初始双种子都使用固定差分基点。若普通输入 Z 的完整值为 1，其 Montgomery 表示即 R mod N，xADD 省掉一次乘以该值的 Montgomery 乘法；任意射影基点和链中滚动差分保留完整公式。六格合计少 1.08%，10232-bit 两格的点 kernel 从 3.741/7.532 s 降至 3.691/7.448 s。低位宽完整引擎变化在几十毫秒内，不能据此宣称每格都提速。[点内核](../../src/opencl/resources/stage2/points.cl)
 
-0.58.2 将 CUDA 已使用的 Montgomery 基点复用到 OpenCL，每个不同的 (X,Z,A24) 在设备上转换一次。六格引擎合计相对 0.58.1 下降 **5.62%**，相对 0.58.0 下降 **6.64%**。10232-bit 两格的点内核降至 **3.386/6.848 s**。其中 B2=260 万一格，每条曲线准备两个基点，共上传 7680 bytes，准备内核约 0.017 s；点生成总 H2D 从 45496 降至 18616 bytes，D2H 仍为 3499520 bytes。三轮该格的 OpenCL 引擎中位数为 9.167、9.076、8.496 s。收益没有覆盖所有输入：1939-bit、B2=260 万一格的点内核从 0.117 降至 0.108 s，但引擎反而从 0.508 增至 0.525 s。这里比较独立进程的三组样本，不能据此确定这个小额回退的原因。[点常量和计算量](../architecture/OPENCL.md#点生成归一化与-gcd) · [CUDA 基点输入](../../src/ecm/stage2/cuda/points.cpp)
+0.58.2 将 CUDA 已使用的 Montgomery 基点复用到 OpenCL，每个不同的 (X,Z,A24) 在设备上转换一次。六格引擎合计相对 0.58.1 下降 **5.62%**，相对 0.58.0 下降 **6.64%**。10232-bit 两格的点内核降至 **3.386/6.848 s**。其中 B2=260 万一格，每条曲线准备两个基点，共上传 7680 bytes，准备内核约 0.017 s；点生成总 H2D 从 45496 降至 18616 bytes，D2H 仍为 3499520 bytes。三轮该格的 OpenCL 引擎中位数为 9.167、9.076、8.496 s。收益没有覆盖所有输入：1939-bit、B2=260 万一格的点内核从 0.117 降至 0.108 s，但引擎反而从 0.508 增至 0.525 s。这里比较独立进程的三组样本，不能据此确定这个小额回退的原因。[点常量和计算量](../architecture/OPENCL.md#点生成归一化与-gcd) · [CUDA 基点输入](../../src/cuda/stage2/points.cpp)
 
 证据位于 `data/experiments/opencl_backend_058/{base,affine,prepared}/`。各目录的 `completed.json` 冻结 exe、内核资源和设备身份，`measurements.jsonl` 附父进程耗时和结果摘要，`gpu.csv` 为 500 ms 遥测。共 96 次 NF，实际 N/B2/D/P、承载、因子、bad_factors、invariant 与来源摘要均检查。三轮 CUDA 六格合计为 7.992/7.976/8.003 s。最终一轮 OpenCL 对 CUDA 的同轮引擎耗时比为 **1.93**。仅覆盖本卡的三个普通余因子和两个快速 B2。[复现工具](../../tools/bench/bench_opencl_cuda_stage2.py)
 
@@ -354,7 +354,7 @@ CUDA的分段chain在段内每个新点使用一次xADD，主体为O(w²I)，另
 
 GPU、显式CPU点、AMD生产门禁各32项，最终默认另32项GPU门禁，均通过。127／8191／16384-bit点算子分别比较620／22410／33034个words，各25项guard检查；NTT回归检查84810个算术值、593904个往返words、593904个卷积words、496个直接DFT words及215个guard，bad均0。原始非单位不计为已比较输出；生产夹具实际触发一次整命令恢复并正确报告因子257。保留原始[iD]Q取样和完整叶哨兵，未删减检查来换取性能。
 
-显式递推用一次ladder得到相邻两点，段内以最后点加基点、以前一相邻点作差分。令正种子的标量位数为L、段长m≥2，只计Montgomery乘法调用，上述冻结的 0.54.4 实现中段成本约11L＋8m−15，独立ladder每点11L−1。0.58.2 的基点准备按基点计费；正标量的独立 ladder 含一次初始倍点、L−1 轮 xDBL/xADD 及两次坐标转出，仿射差分为 10L−3 次，一般差分为 11L−4 次。首标量0、末段、种子转换及异常恢复须另按实现处理。该公式不是周期数；固定段长仍有种子成本，不能将整个算法直接宣称为严格O(B2)。实现入口为 [点生成器](../../src/ecm/stage2/opencl/engine.cpp)、[反馈策略](../../src/ecm/stage2/opencl/point_plan.h)、[连续点接口](../../src/ecm/stage2/opencl/points.cpp)及[点内核](../../src/ecm/opencl/resources/stage2/points.cl)。
+显式递推用一次ladder得到相邻两点，段内以最后点加基点、以前一相邻点作差分。令正种子的标量位数为L、段长m≥2，只计Montgomery乘法调用，上述冻结的 0.54.4 实现中段成本约11L＋8m−15，独立ladder每点11L−1。0.58.2 的基点准备按基点计费；正标量的独立 ladder 含一次初始倍点、L−1 轮 xDBL/xADD 及两次坐标转出，仿射差分为 10L−3 次，一般差分为 11L−4 次。首标量0、末段、种子转换及异常恢复须另按实现处理。该公式不是周期数；固定段长仍有种子成本，不能将整个算法直接宣称为严格O(B2)。实现入口为 [点生成器](../../src/opencl/stage2/engine.cpp)、[反馈策略](../../src/opencl/stage2/point_plan.h)、[连续点接口](../../src/opencl/stage2/points.cpp)及[点内核](../../src/opencl/resources/stage2/points.cl)。
 
 证据位于 `data/experiments/opencl_giant_chain_20261030/`：`candidate01/`为显式开关原型，`candidate02/`为最终默认；`factorial/`、`long_giant/`、`large_p/`、`fixed_commands/`、`broad_joint/`、`final_default_matrix/`保存完整记录，派生表同名保存于 `data/benchmarks/opencl_giant_chain_20261030/`。数据均由Git忽略，文档分发须另附。生产B2、自动D/P、其他NVIDIA设备、Intel、AMD递推性能和紧显存边界尚未验收；不从快速矩阵外推生产时长。
 
@@ -395,7 +395,7 @@ GPU、显式CPU点、AMD生产门禁各32项，最终默认另32项GPU门禁，�
 
 0.54.3在GPU1设备点、显式CPU点、AMD各通过23项生产门禁，共69项，新增自动范围、手动锁定、非法开关及N607→M1214承载。点探针验证8191 bits／16522 words及6组计划边界检查；NTT快速回归84810域值、593904 roundtrip words、593904卷积words、215门禁，bad均0。它们与原有更大组件资格分别记录，不混报计数。
 
-依据：[PointPlan](../../src/ecm/stage2/opencl/point_plan.h#L14)、[真实点反馈及账本准入](../../src/ecm/stage2/opencl/engine.cpp#L165)、[窗口接入](../../src/ecm/stage2/opencl/engine.cpp#L275)、[设备计算单元查询](../../src/ecm/opencl/ntt/runtime.cpp#L61)。原始证据在`data/experiments/opencl_point_plan_20261029/`的`matrix/`、`large_p/`、`edge8191/`、`fallback16384/`、`cpu16384/`、`recheck318/`、`longer_giant_{screen,repeat}/`和三份`verification_*/`；原型初筛另存`screen7995/`。派生统计为`data/benchmarks/opencl_point_plan_20261029/audited/`。前序快照与本版本构建／资源身份各自保留，不改写前序证据。
+依据：[PointPlan](../../src/opencl/stage2/point_plan.h#L14)、[真实点反馈及账本准入](../../src/opencl/stage2/engine.cpp#L165)、[窗口接入](../../src/opencl/stage2/engine.cpp#L275)、[设备计算单元查询](../../src/opencl/ntt/runtime.cpp#L61)。原始证据在`data/experiments/opencl_point_plan_20261029/`的`matrix/`、`large_p/`、`edge8191/`、`fallback16384/`、`cpu16384/`、`recheck318/`、`longer_giant_{screen,repeat}/`和三份`verification_*/`；原型初筛另存`screen7995/`。派生统计为`data/benchmarks/opencl_point_plan_20261029/audited/`。前序快照与本版本构建／资源身份各自保留，不改写前序证据。
 
 [同输入变体测量](../../tools/bench/bench_opencl_stage2_variants.py)使用本节三种环境配置；[点计划统计与图](../../tools/bench/report_opencl_point_plan.py)接受多次`--run DIR --out NEW --figure NEW.png`，先校验二进制、结果、输入／工作量及重复数。其他NVIDIA设备、长标量命令时限、Intel与全卡并发预算尚未完成性能资格验证。
 
@@ -427,7 +427,7 @@ GPU、显式CPU点、AMD生产门禁各32项，最终默认另32项GPU门禁，�
 - [点编译／等待探针](../../tools/experiments/opencl/point_codegen.py)、[多曲线测量](../../tools/bench/bench_opencl_curve_concurrency.py)、[吞吐与资源统计](../../tools/bench/report_opencl_curve_concurrency.py)：独立实验工具，不自动修改生产调度或内核。
 - [构建](../../tools/build/build_stage2_opencl_local.ps1)、[完整探针构建](../../tools/build/test/build_opencl_stage2_ntt.ps1)、[生产门禁](../../tools/test/check_opencl_stage2_worker.py)。
 
-代码入口：[点选择及原始样本](../../src/ecm/stage2/opencl/engine.cpp#L96)、[反馈及payload准入](../../src/ecm/stage2/opencl/engine.cpp#L165)、[PointPlan](../../src/ecm/stage2/opencl/point_plan.h#L14)、[工作组与同步](../../src/ecm/stage2/opencl/points.cpp#L37)、[SOS与ladder](../../src/ecm/opencl/resources/stage2/points.cl#L21)、[程序缓存](../../src/ecm/opencl/ntt/runtime.cpp#L248)、[NTT pass](../../src/ecm/opencl/ntt/runtime.cpp#L342)、[强制乘法检查](../../src/ecm/stage2/opencl/polynomial.cpp#L151)、[树内shape批处理](../../src/ecm/stage2/opencl/arithmetic.cpp#L128)、[CUDA chain](../../src/ecm/stage2/cuda/points.cpp#L338)。
+代码入口：[点选择及原始样本](../../src/opencl/stage2/engine.cpp#L96)、[反馈及payload准入](../../src/opencl/stage2/engine.cpp#L165)、[PointPlan](../../src/opencl/stage2/point_plan.h#L14)、[工作组与同步](../../src/opencl/stage2/points.cpp#L37)、[SOS与ladder](../../src/opencl/resources/stage2/points.cl#L21)、[程序缓存](../../src/opencl/ntt/runtime.cpp#L248)、[NTT pass](../../src/opencl/ntt/runtime.cpp#L342)、[强制乘法检查](../../src/opencl/stage2/polynomial.cpp#L151)、[树内shape批处理](../../src/opencl/stage2/arithmetic.cpp#L128)、[CUDA chain](../../src/cuda/stage2/points.cpp#L338)。
 
 功能和专家开关见 [OpenCL架构](../architecture/OPENCL.md#生产-stage2-入口)、[Stage2使用](../usage/STAGE2.md#opencl-性能对照开关)。[实施草稿](../development/OPENCL_STAGE2_PERFORMANCE_DRAFT.md)与[点计划研究草稿](../development/OPENCL_STAGE2_CONCURRENCY_DRAFT.md)保留待用户处理。
 

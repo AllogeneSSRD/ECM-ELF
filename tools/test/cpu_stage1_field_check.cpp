@@ -1,5 +1,5 @@
-#include "ecm/cpu/arithmetic/ifma/modular_ifma.h"
-#include "ecm/cpu/arithmetic/scalar/modular_mpn.h"
+#include "cpu/arithmetic/ifma/modular_ifma.h"
+#include "cpu/arithmetic/scalar/modular_mpn.h"
 #include <immintrin.h>
 #include <cstdio>
 #include <initializer_list>

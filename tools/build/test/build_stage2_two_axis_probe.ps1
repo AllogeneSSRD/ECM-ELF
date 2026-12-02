@@ -6,4 +6,4 @@ Set-Location $repo
 . (Join-Path $PSScriptRoot '../internal/cuda_ntt_probe.ps1')
 Invoke-EcmNttProbeBuild -Repo $repo -Build $Build -Arch $Arch -ModuleBuild $ModuleBuild `
     -Source 'tools/test/stage2_two_axis_probe.cu' -Name 'stage2_two_axis_probe' `
-    -ExtraSources 'src/ecm/stage2/cuda/device/two_axis.cu'
+    -ExtraSources 'src/cuda/stage2/device/two_axis.cu'

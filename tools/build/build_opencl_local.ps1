@@ -7,11 +7,13 @@
     dependency tracking. Does not enable CUDA, GUI, tools or CPU Stage2.
     No release packaging is performed. The complete release orchestrator uses
     BuildRole=release for a separate portable worker with generic vcpkg GMP.
-    BuildDir, when supplied, is a final leaf.
+    Local builds default to build_local/opencl/<profile>. BuildDir, when supplied,
+    is a final leaf. Use PortableResources to find kernels beside the executable.
 #>
 param([string]$BuildDir='', [string]$Gmp='', [string]$OpenSslRoot='',
       [string]$OpenClRoot='', [string]$VcVars='',
-      [ValidateSet('local','release')][string]$BuildRole='local', [switch]$SkipBuild)
+      [ValidateSet('local','release')][string]$BuildRole='local', [switch]$SkipBuild,
+      [switch]$PortableResources, [string]$ResultFile='')
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $PSScriptRoot 'internal/gmp_dependency.ps1')
@@ -40,7 +42,8 @@ Write-Host "   GMP: $Gmp"
 Write-Host "   OpenCL SDK: $OpenClRoot"
 Write-Host "   Host compiler: $compiler"
 $fields=[ordered]@{role=$BuildRole;backend='opencl';stage='stage1';source_root=$repo;generator='NMake Makefiles';configuration='optimized';crt='MD';vcvars=$VcVars;toolset=$tools.Name;compiler=$compiler;compiler_sha256=(Get-FileHash -LiteralPath $compiler).Hash;cmake=$cmake;cmake_sha256=(Get-FileHash -LiteralPath $cmake).Hash;gmp_root=$Gmp;openssl_root=[IO.Path]::GetFullPath($OpenSslRoot);opencl_root=[IO.Path]::GetFullPath($OpenClRoot)}
-if($BuildRole -eq 'release'){$fields['portable_resources']='ON'}
+$portable=$PortableResources -or $BuildRole -eq 'release'
+if($portable){$fields['portable_resources']='ON'}
 foreach($name in $gmpDependency.Hashes.Keys){$fields["gmp/$name"]=$gmpDependency.Hashes[$name]}
 foreach($path in @($openClLibrary,(Join-Path $OpenClRoot 'include/CL/cl.h'),(Join-Path $OpenSslRoot 'lib/libcrypto.lib'),(Join-Path $OpenSslRoot 'lib/libssl.lib'),(Join-Path $OpenSslRoot 'include/openssl/ssl.h'))){$fields["dependency/$path"]=(Get-FileHash -LiteralPath $path).Hash}
 if($BuildRole -eq 'release'){
@@ -49,12 +52,18 @@ if($BuildRole -eq 'release'){
     }
 }
 $hash=Get-EcmProfileHash $fields
-if(-not $BuildDir){$BuildDir="build_opencl_$BuildRole/stage1/$($hash.Substring(0,16))"}
+if(-not $BuildDir){
+    $BuildDir=if($BuildRole -eq 'release'){'build_dev/opencl-release'}else{"build_local/opencl/$($hash.Substring(0,16))"}
+}
 if(-not [IO.Path]::IsPathRooted($BuildDir)){$BuildDir=Join-Path $repo $BuildDir}
 $BuildDir=[IO.Path]::GetFullPath($BuildDir).TrimEnd('\','/')
 if($BuildDir -ieq $repo -or $BuildDir -eq [IO.Path]::GetPathRoot($BuildDir).TrimEnd('\','/')){throw 'Repository/filesystem roots cannot be build directories'}
+if($BuildRole -ne 'release' -and $BuildDir -match '(^|[\\/])build_dev[\\/]opencl-release([\\/]|$)'){
+    throw 'Build directory belongs to another backend or role'
+}
 foreach($part in $BuildDir.Split([char[]]'\/')){
-    if(($part -match '^build_(?:cuda|cpu|gui)_' -and -not ($BuildRole -eq 'release' -and $part -eq 'build_cuda_release')) -or
+    if(($part -eq 'build_local' -and $BuildRole -eq 'release') -or
+       ($part -match '^build_(?:cuda|cpu|gui)_' -and -not ($BuildRole -eq 'release' -and $part -eq 'build_cuda_release')) -or
        ($part -match '^build_opencl_(local|dev|release)$' -and $Matches[1] -ne $BuildRole)){throw 'Build directory belongs to another backend or role'}
 }
 $buildProfile=[pscustomobject]@{Hash=$hash;Fields=$fields}
@@ -63,11 +72,18 @@ if(-not (Test-Path -LiteralPath $marker) -and (Test-Path -LiteralPath $BuildDir)
 Assert-EcmBuildProfile $BuildDir $buildProfile -ReadOnly:$SkipBuild
 Write-Host "   Build directory: $BuildDir"
 $payloadTool=Join-Path $repo 'tools/packaging/opencl_release_payload.py'
+function Write-OpenClBuildResult {
+    if (-not $ResultFile) { return }
+    [ordered]@{build=$BuildDir;manifest=(Join-Path $BuildDir 'build_manifest.json');
+        stage1=(Join-Path $BuildDir 'ecm.exe');stage2=(Join-Path $BuildDir 'ecm_opencl_stage2.exe')} |
+        ConvertTo-Json | Set-Content -LiteralPath $ResultFile -Encoding UTF8
+}
 if($SkipBuild){
     if($BuildRole -ne 'release'){throw 'OpenCL SkipBuild requires BuildRole release'}
     Write-Host '== OpenCL: verify existing worker, dependencies and resources =='
     & python $payloadTool --build $BuildDir --verify $Gmp
     if($LASTEXITCODE){throw 'OpenCL release identity verification failed'}
+    Write-OpenClBuildResult
     exit 0
 }
 $snapshot=Join-Path $BuildDir 'release-inputs.json'
@@ -77,8 +93,8 @@ if($BuildRole -eq 'release'){
     if($LASTEXITCODE){throw 'Cannot freeze OpenCL release inputs'}
 }
 $unix={param($path) $path.Replace('\','/')}
-$configure='"{0}" -S "{1}" -B "{2}" -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER="{3}" -DCMAKE_CXX_COMPILER="{3}" -DCMAKE_CUDA_COMPILER=NOTFOUND -DECM_ENABLE_CUDA=OFF -DECM_BUILD_GUI=OFF -DECM_BUILD_TOOLS=OFF -DECM_BUILD_OPENCL_STAGE2=ON -DECM_BUILD_CPU_STAGE2=OFF -DECM_WINDOWS_GMP_ROOT="{4}" -DOPENSSL_ROOT_DIR="{5}" -DOpenCL_INCLUDE_DIR="{6}/include" -DOpenCL_LIBRARY="{7}"' -f $cmake,(&$unix $repo),(&$unix $BuildDir),(&$unix $compiler),(&$unix $Gmp),(&$unix $OpenSslRoot),(&$unix $OpenClRoot),(&$unix $openClLibrary)
-if($BuildRole -eq 'release'){$configure+=' -DECM_OPENCL_PORTABLE_RESOURCES=ON'}
+$configure='"{0}" -S "{1}" -B "{2}" -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER="{3}" -DCMAKE_CXX_COMPILER="{3}" -DCMAKE_CUDA_COMPILER=NOTFOUND -DECM_ENABLE_CUDA=OFF -DECM_BUILD_GUI=OFF -DECM_BUILD_TOOLS=OFF -DECM_BUILD_OPENCL_STAGE2=ON -DECM_BUILD_CPU_STAGE2=OFF -DECM_WINDOWS_GMP_ROOT="{4}" -DOPENSSL_ROOT_DIR="{5}" -DOpenCL_INCLUDE_DIR="{6}/include" -DOpenCL_LIBRARY="{7}"' -f $cmake,(&$unix $repo),(&$unix $BuildDir),(&$unix $compiler),(&$unix $Gmp),(&$unix $OpenSslRoot),(&$unix $OpenClRoot),(&$unix $openClLibrary)
+$configure+=" -DECM_OPENCL_PORTABLE_RESOURCES=$(if ($portable) {'ON'} else {'OFF'})"
 $batch=Join-Path $BuildDir 'build.cmd'
 $commands=@('@echo off',('call "{0}" -vcvars_ver={1} >nul 2>&1' -f $VcVars,$tools.Name),'if errorlevel 1 exit /b 1','echo == OpenCL: configure CMake ==',$configure,'if errorlevel 1 exit /b 1','echo == OpenCL: compile and link ecm ==',('"{0}" --build "{1}" --target ecm ecm_opencl_stage2' -f $cmake,$BuildDir),'if errorlevel 1 exit /b 1')
 [IO.File]::WriteAllText($batch,($commands -join "`r`n")+"`r`n",[Text.UTF8Encoding]::new($false))
@@ -100,11 +116,15 @@ foreach($file in @(Get-ChildItem -LiteralPath $resourceRoot -Recurse -File)){
     $relative=$file.FullName.Substring($resourceRoot.Length+1).Replace('\','/')
     $resources[$relative]=(Get-FileHash -LiteralPath $file.FullName).Hash
 }
-$manifest=[ordered]@{complete=$true;role='local';backend='opencl';profile_sha256=$hash;executable_sha256=(Get-FileHash -LiteralPath (Join-Path $BuildDir 'ecm.exe')).Hash;cuda_compiler_enabled=$false;resources=$resources}
+$manifest=[ordered]@{complete=$true;role='local';backend='opencl';profile_sha256=$hash;
+    executable_sha256=(Get-FileHash -LiteralPath (Join-Path $BuildDir 'ecm.exe')).Hash;
+    stage2_executable_sha256=(Get-FileHash -LiteralPath (Join-Path $BuildDir 'ecm_opencl_stage2.exe')).Hash;
+    cuda_compiler_enabled=$false;resources=$resources}
 [IO.File]::WriteAllText((Join-Path $BuildDir 'build_manifest.json'),($manifest | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
 if($BuildRole -eq 'release'){
     Write-Host '== OpenCL: verify release inputs and freeze payload identity =='
     & python $payloadTool --build $BuildDir --freeze $snapshot
     if($LASTEXITCODE){throw 'OpenCL release freeze failed'}
 }
+Write-OpenClBuildResult
 Write-Host "done: $BuildDir/ecm.exe + ecm_opencl_stage2.exe (OpenCL $BuildRole; CUDA disabled)"

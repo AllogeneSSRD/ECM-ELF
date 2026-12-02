@@ -392,9 +392,9 @@ CUDA 吞吐提升按 $T_{\mathrm{OpenCL}}/T_{\mathrm{CUDA}}-1$ 计算。127、19
 
 2026-11-12，两卡用同一份 ECM-ELF 0.62.3 测量版（CUDA 13.3.73、sm89、MSVC 14.51.36231、驱动 610.88），各测 13 个 318–16272 位余因子。每张卡先短跑预热两种曲线，再按指数交替安排 Edwards 和 PARAM0，正式测量每种曲线、每个输入一批。两卡均为 TPB128、每 SM 发射两个 block。同一张卡的两种曲线使用相同的 TPI、B1、批量和初始 sigma。按 TPI 4／8／16／32，B1 依次为 1,000,000／200,000／50,000／10,000。4070 Ti 批量为 3840／1920／960／480，4060 Laptop 为 1536／768／384／192。
 
-Edwards 取原有 `loop_gpu_ms`，Montgomery 在测量版中另记每次主循环发射前后的 CUDA event 并求和。两者都排除初始化、Edwards 字典、回读、GCD 和发布。早期 4060 的全局 `gputime` 仍可从 `data/stage1/ntt_rtx4060laptop_0.60.0/cgbn/` 复算。见 [Edwards 计时](../../src/ecm/stage1/edwards/cuda/edwards_runtime.inl#L119) 与 [Montgomery 发射位置](../../src/ecm/stage1/montgomery/cuda/runtime.cu#L645)。
+Edwards 取原有 `loop_gpu_ms`，Montgomery 在测量版中另记每次主循环发射前后的 CUDA event 并求和。两者都排除初始化、Edwards 字典、回读、GCD 和发布。早期 4060 的全局 `gputime` 仍可从 `data/stage1/ntt_rtx4060laptop_0.60.0/cgbn/` 复算。见 [Edwards 计时](../../src/cuda/stage1/edwards/edwards_runtime.inl#L119) 与 [Montgomery 发射位置](../../src/cuda/stage1/montgomery/runtime.cu#L645)。
 
-CGBN 的 Edwards 用 NAF w6 和 HWCD，每列倍点，只在非零列读取预计算字典并做加点。以 B1=1,000,000 为例，1,442,106 列中有 205,953 次加点。PARAM0 运行 Montgomery x-only ladder。M1009 的 Edwards／PARAM0 容器为 384／512 位，M12511 为 12288／13312 位。图中的空心点标记这两个容器不同的输入，耗时差也包含容器宽度的影响。见 [Edwards NAF 主循环](../../src/ecm/stage1/edwards/cuda/naf.cuh#L73) 与 [Suyama 阶梯](../../src/ecm/stage1/montgomery/cuda/arithmetic.cuh#L1007)。
+CGBN 的 Edwards 用 NAF w6 和 HWCD，每列倍点，只在非零列读取预计算字典并做加点。以 B1=1,000,000 为例，1,442,106 列中有 205,953 次加点。PARAM0 运行 Montgomery x-only ladder。M1009 的 Edwards／PARAM0 容器为 384／512 位，M12511 为 12288／13312 位。图中的空心点标记这两个容器不同的输入，耗时差也包含容器宽度的影响。见 [Edwards NAF 主循环](../../src/cuda/stage1/edwards/naf.cuh#L73) 与 [Suyama 阶梯](../../src/cuda/stage1/montgomery/arithmetic.cuh#L1007)。
 
 在全部输入上 Edwards 耗时都较少。4070 Ti 少 **13.0%–28.0%**，中位数少 **17.0%**。4060 Laptop 少 **15.4%–28.0%**，中位数少 **17.1%**。容器位宽相同的 11 组，耗时降幅中位数分别为 17.0% 和 16.7%。
 
@@ -424,9 +424,9 @@ CGBN 的 Edwards 用 NAF w6 和 HWCD，每列倍点，只在非零列读取预�
 
 RTX 4070 Ti 使用 0.62.3 的 29 个指数，RTX 4060 Laptop 使用 0.62.2 的 26 个指数。同卡、同指数的两种曲线复用相同的卷积类型、变换长度、digit 位宽、pass、Graph 参数和批量。每种曲线取三次设备计时的中位数。阴影以 Edwards 最短／Montgomery 最长和 Edwards 最长／Montgomery 最短给出样本比值范围。55 组中有 **54 组的中位耗时差在 ±0.65% 内**。4070 Ti 的 M127 为 −1.61%，样本比值范围为 −4.06% 至 +1.50%。两张卡的有符号差异中位数分别约为 +0.01% 和 −0.05%。
 
-Edwards 仍用 Atkin–Morain 构造曲线与初始点，主机用 `u = (1+y)/(1−y)` 转为 Montgomery x 坐标。Suyama PARAM0 直接准备自己的 Montgomery 初始点和曲线系数。两种初始状态随后都交给同一个 x-only 二进制阶梯。每步的差分加、倍点、NTT 乘法和进位执行同一套设备代码。曲线构造、归一化、因子检查和保存均在图用的阶梯计时之外。见 [Edwards 映射和 NTT 入口](../../src/ecm/stage1/cuda/ntt/workflow.cpp#L88) 与 [共享阶梯步](../../src/ecm/stage1/cuda/ntt/ladder.cu#L751)。
+Edwards 仍用 Atkin–Morain 构造曲线与初始点，主机用 `u = (1+y)/(1−y)` 转为 Montgomery x 坐标。Suyama PARAM0 直接准备自己的 Montgomery 初始点和曲线系数。两种初始状态随后都交给同一个 x-only 二进制阶梯。每步的差分加、倍点、NTT 乘法和进位执行同一套设备代码。曲线构造、归一化、因子检查和保存均在图用的阶梯计时之外。见 [Edwards 映射和 NTT 入口](../../src/cuda/stage1/ntt/workflow.cpp#L88) 与 [共享阶梯步](../../src/cuda/stage1/ntt/ladder.cu#L751)。
 
-本批 Montgomery 使用 `lcm(1…B1)`，Edwards 使用其 48 倍。B1=1024 时两者分别执行 1478 与 1484 步，Edwards 多约 0.41%。B1=10000 时分别为 14446 与 14451 步，多约 0.035%。例如 M262139 的整段 Edwards 耗时在两张卡上分别多约 0.40% 与 0.41%，按各自步数归一化后差异均小于 0.01%。见 [标量构造](../../src/ecm/stage1/cuda/ntt/workflow.cpp#L144)。
+本批 Montgomery 使用 `lcm(1…B1)`，Edwards 使用其 48 倍。B1=1024 时两者分别执行 1478 与 1484 步，Edwards 多约 0.41%。B1=10000 时分别为 14446 与 14451 步，多约 0.035%。例如 M262139 的整段 Edwards 耗时在两张卡上分别多约 0.40% 与 0.41%，按各自步数归一化后差异均小于 0.01%。见 [标量构造](../../src/cuda/stage1/ntt/workflow.cpp#L144)。
 
 百分比图的 `--cgbn` 读取 `data/experiments/stage1_cgbn_curve_cost_0623/{gpu0,gpu1}/`。每个 `--ntt-pair` 按 Montgomery、Edwards 顺序传入同卡的两份 `summary.json`，分别使用 4060 的 0.62.2 矩阵、4070 Ti 的 0.62.3 主矩阵和 radix-5 补测。逐点数据 `cgbn_curve_delta.csv` 和 `ntt_curve_delta.csv` 保存在 `data/benchmarks/stage1_cgbn_curve_cost_0623/`。见 [百分比绘图脚本](../../tools/bench/plot_stage1_curve_cost.py) 与 [CGBN 工作行生成器](../../tools/bench/prepare_stage1_gpu_matrix.py)。
 
@@ -583,7 +583,7 @@ Montgomery 原生运行日志直接记录卡名和 SM 数；Edwards 的 device 0
 | GPU Montgomery PARAM0 | `gputime` | 从 `global_start` 到末次切片 `stop` 的 CUDA event 区间；包含标量传输、曲线初始化、分配/准备及期间的主机提交间隙，排除末次结果回读、GCD、save 和结果发布 |
 | CPU Prime95 | `Stage 1 complete ... Total time` | 原生 Stage1 时间，包含字典等 Stage1 工作；排除 Stage2 及整进程启动 |
 
-实现依据为 Edwards 的 `src/ecm/stage1/edwards/cuda/edwards_runtime.inl:96–123`、`workflow.cpp:225`，以及 Montgomery 的 `src/ecm/stage1/montgomery/cuda/runtime.cu:194,673–674,763`。`GPU Edwards NAF` 汇总行是在主循环结束后输出，不能用它到 save 行的墙钟间隔代表主循环。CUDA event 区间不称 profiler 的纯 kernel 时间；嵌套的 `api_seconds` 不重复相加。
+实现依据为 Edwards 的 `src/cuda/stage1/edwards/edwards_runtime.inl:96–123`、`workflow.cpp:225`，以及 Montgomery 的 `src/cuda/stage1/montgomery/runtime.cu:194,673–674,763`。`GPU Edwards NAF` 汇总行是在主循环结束后输出，不能用它到 save 行的墙钟间隔代表主循环。CUDA event 区间不称 profiler 的纯 kernel 时间；嵌套的 `api_seconds` 不重复相加。
 
 按实测批量 C、B1 和所选计时 T 计算 `GPU秒/曲线@1e6 = T / C × (1e6/B1)`。后 11 组是线性外推。**Montgomery 的该折算会同时放大固定准备开销**，不是扣除初始化后的主循环成绩，也不是在目标 B1 重测的总时间；没有用日志秒级时间戳估计并扣除准备成本。
 
@@ -1317,7 +1317,7 @@ exe SHA256=`d853b4ce80c78853a4fdafa5f3ad3abc51cbe267cd5231c64d2a523e299f9a89`，
 
 ![窗口对完整进程、CUDA event 区间及字典分配的影响](../../data/figures/edwards_naf_20261016/windows.png)
 
-左、中面板按同位宽的 w6 中位数归一化，各用独立纵轴；event 面板放大局部差异，完整进程面板显示准备及启动离散。右面板为 M8191、128条曲线的**字典逻辑分配量**，由容器字节数×曲线数×4坐标×2^(w−2) 得到，依据为 [`run_naf`](../../src/ecm/stage1/edwards/cuda/edwards_runtime.inl) 第11行起的分配公式，不是进程显存峰值。窗口组分别采集，折线仅连接所测离散配置。[矢量图](../../data/figures/edwards_naf_20261016/windows.svg)。
+左、中面板按同位宽的 w6 中位数归一化，各用独立纵轴；event 面板放大局部差异，完整进程面板显示准备及启动离散。右面板为 M8191、128条曲线的**字典逻辑分配量**，由容器字节数×曲线数×4坐标×2^(w−2) 得到，依据为 [`run_naf`](../../src/cuda/stage1/edwards/edwards_runtime.inl) 第11行起的分配公式，不是进程显存峰值。窗口组分别采集，折线仅连接所测离散配置。[矢量图](../../data/figures/edwards_naf_20261016/windows.svg)。
 
 这批event区间以w10较小，不能据此宣称所有B1/批量的最佳窗口或全局改默认。M8191的w6/w10完整进程中位数为4.7432/4.5841秒，字典从8MiB增长到128MiB；w12为512MiB且完整进程升至5.1838秒。默认仍为6，允许显式2..12；生产B1和更多批次的标定仍待验证。
 

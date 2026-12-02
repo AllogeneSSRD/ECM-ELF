@@ -1,4 +1,4 @@
-#include "ecm/group_order/group_order.h"
+#include "common/group_order/group_order.h"
 #include <algorithm>
 #include <iomanip>
 #include <iostream>

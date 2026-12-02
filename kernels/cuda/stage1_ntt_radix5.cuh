@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../src/ecm/cuda/ntt/device/radix5.cuh"
+#include "../../src/cuda/ntt/device/radix5.cuh"
 
 namespace ecm_mersenne_ntt {
 

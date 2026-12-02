@@ -1,0 +1,2745 @@
+{
+  "baseline": "f8c2106e1db7a302a6b1f50ef0842ee576aa7411",
+  "files": [
+    {
+      "source": "src/ecm/cpu/arithmetic/ifma/modular_ifma.cpp",
+      "target": "src/cpu/arithmetic/ifma/modular_ifma.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/cpu/arithmetic/ifma/modular_ifma.h",
+      "target": "src/cpu/arithmetic/ifma/modular_ifma.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/cpu/arithmetic/ifma/modular_ifma_karatsuba.h",
+      "target": "src/cpu/arithmetic/ifma/modular_ifma_karatsuba.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/cpu/arithmetic/ifma/modular_ifma_ops.h",
+      "target": "src/cpu/arithmetic/ifma/modular_ifma_ops.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/cpu/arithmetic/scalar/modular_mpn.h",
+      "target": "src/cpu/arithmetic/scalar/modular_mpn.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/cpu/arithmetic/scalar/modular_mpn_limits.h",
+      "target": "src/cpu/arithmetic/scalar/modular_mpn_limits.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/cgbn/cgbn_mers_fused_core.h",
+      "target": "src/cuda/arithmetic/cgbn/cgbn_mers_fused_core.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/cgbn/square.cuh",
+      "target": "src/cuda/arithmetic/cgbn/square.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/cgbn/square_redc.cuh",
+      "target": "src/cuda/arithmetic/cgbn/square_redc.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/cgbn/stage1_square.cuh",
+      "target": "src/cuda/arithmetic/cgbn/stage1_square.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/cgbn/types.cuh",
+      "target": "src/cuda/arithmetic/cgbn/types.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/goldilocks/goldilocks.cuh",
+      "target": "src/cuda/arithmetic/goldilocks/goldilocks.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/goldilocks/goldilocks_ptx.cuh",
+      "target": "src/cuda/arithmetic/goldilocks/goldilocks_ptx.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/goldilocks/goldilocks_reduce.cuh",
+      "target": "src/cuda/arithmetic/goldilocks/goldilocks_reduce.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/goldilocks/goldilocks_sub.cuh",
+      "target": "src/cuda/arithmetic/goldilocks/goldilocks_sub.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/arithmetic/goldilocks/goldilocks_tile.cuh",
+      "target": "src/cuda/arithmetic/goldilocks/goldilocks_tile.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/dispatch/tiers.def",
+      "target": "src/cuda/dispatch/tiers.def",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/factory.cpp",
+      "target": "src/cuda/factory.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/checks.cpp",
+      "target": "src/cuda/ntt/checks.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/carry.cuh",
+      "target": "src/cuda/ntt/device/carry.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/carry_partial.cuh",
+      "target": "src/cuda/ntt/device/carry_partial.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/outer_coop.cuh",
+      "target": "src/cuda/ntt/device/outer_coop.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/pfa5.cuh",
+      "target": "src/cuda/ntt/device/pfa5.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/radix5.cuh",
+      "target": "src/cuda/ntt/device/radix5.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/short_convolution.cuh",
+      "target": "src/cuda/ntt/device/short_convolution.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/tile.cuh",
+      "target": "src/cuda/ntt/device/tile.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/tile_pass.cuh",
+      "target": "src/cuda/ntt/device/tile_pass.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/transform.cuh",
+      "target": "src/cuda/ntt/device/transform.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/transform_kernels.cu",
+      "target": "src/cuda/ntt/device/transform_kernels.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/device/tune_checks.cuh",
+      "target": "src/cuda/ntt/device/tune_checks.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/graph.cpp",
+      "target": "src/cuda/ntt/graph.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/host_trace.h",
+      "target": "src/cuda/ntt/host_trace.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/launch.h",
+      "target": "src/cuda/ntt/launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/module_dispatch.cpp",
+      "target": "src/cuda/ntt/module_dispatch.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/parameters.h",
+      "target": "src/cuda/ntt/parameters.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/runtime.cpp",
+      "target": "src/cuda/ntt/runtime.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/runtime.h",
+      "target": "src/cuda/ntt/runtime.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/ntt/shape.cpp",
+      "target": "src/cuda/ntt/shape.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/runtime/cuda_ecm_shim.h",
+      "target": "src/cuda/runtime/cuda_ecm_shim.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/runtime/cudacommon.h",
+      "target": "src/cuda/runtime/cudacommon.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/runtime/device_memory_ledger.h",
+      "target": "src/cuda/runtime/device_memory_ledger.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/cuda/runtime/launch.h",
+      "target": "src/cuda/runtime/launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/curve/edwards.h",
+      "target": "src/common/curve/edwards.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/curve/gkl_iv.h",
+      "target": "src/common/curve/gkl_iv.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/diagnostics/CMakeLists.txt",
+      "target": "src/diagnostics/CMakeLists.txt",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/diagnostics/host.manifest",
+      "target": "src/diagnostics/host.manifest",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/diagnostics/pari_host.cpp",
+      "target": "src/diagnostics/pari_host.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/diagnostics/pari_host.h",
+      "target": "src/diagnostics/pari_host.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/diagnostics/pari_host_main.cpp",
+      "target": "src/diagnostics/pari_host_main.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/diagnostics/pari_native.cpp",
+      "target": "src/diagnostics/pari_native.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/diagnostics/pari_native.h",
+      "target": "src/diagnostics/pari_native.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/diagnostics/pari_protocol.h",
+      "target": "src/diagnostics/pari_protocol.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/group_order/CMakeLists.txt",
+      "target": "src/common/group_order/CMakeLists.txt",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/group_order/backends.cpp",
+      "target": "src/common/group_order/backends.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/group_order/backends.h",
+      "target": "src/common/group_order/backends.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/group_order/group_order.cpp",
+      "target": "src/common/group_order/group_order.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/group_order/group_order.h",
+      "target": "src/common/group_order/group_order.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/opencl/arithmetic/limb24.cpp",
+      "target": "src/opencl/arithmetic/limb24.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/arithmetic/limb24.h",
+      "target": "src/opencl/arithmetic/limb24.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/arithmetic/path_registry.cpp",
+      "target": "src/opencl/arithmetic/path_registry.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/arithmetic/path_registry.h",
+      "target": "src/opencl/arithmetic/path_registry.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/diagnostics/selftest.cpp",
+      "target": "src/opencl/diagnostics/selftest.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/diagnostics/selftest.h",
+      "target": "src/opencl/diagnostics/selftest.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/factory.cpp",
+      "target": "src/opencl/factory.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/ntt/native.h",
+      "target": "src/opencl/ntt/native.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/ntt/runtime.cpp",
+      "target": "src/opencl/ntt/runtime.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/ntt/runtime.h",
+      "target": "src/opencl/ntt/runtime.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_1024b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_1024b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_128b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_128b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_1536b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_1536b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_192b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_2048b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_2048b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_2560b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_2560b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_256b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_256b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_3072b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_3072b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_3584b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_3584b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_384b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_384b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_4096b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_4096b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_4608b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_4608b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_5120b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_5120b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_512b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_512b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_5632b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_5632b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_6144b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_6144b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_6656b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_6656b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_7168b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_7168b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_7680b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_7680b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_768b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_768b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_asm_8192b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_asm_8192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_fused.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_fused.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_fused_unroll.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_fused_unroll.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_1024b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_1024b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_128b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_128b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_1536b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_1536b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_192b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_2048b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_2048b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_2560b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_2560b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_256b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_256b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_3072b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_3072b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_3584b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_3584b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_384b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_384b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_4096b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_4096b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_4608b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_4608b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_5120b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_5120b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_512b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_512b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_5632b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_5632b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_6144b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_6144b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_6656b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_6656b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_7168b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_7168b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_7680b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_7680b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_768b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_768b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/add_mod/add_mod_unroll_8192b.cl",
+      "target": "src/opencl/resources/add_mod/add_mod_unroll_8192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/common/asm_common.h.cl",
+      "target": "src/opencl/resources/common/asm_common.h.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/common/ladder_helpers.h.cl",
+      "target": "src/opencl/resources/common/ladder_helpers.h.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/common/mp_priv.h.cl",
+      "target": "src/opencl/resources/common/mp_priv.h.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/common/operator_iface.h.cl",
+      "target": "src/opencl/resources/common/operator_iface.h.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/common/stage1_config.h.cl",
+      "target": "src/opencl/resources/common/stage1_config.h.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/diagnostics/mont.cl",
+      "target": "src/opencl/resources/diagnostics/mont.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/ecm_stage1.cl",
+      "target": "src/opencl/resources/ecm_stage1.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/ecm_stage1_coop.cl",
+      "target": "src/opencl/resources/ecm_stage1_coop.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/ecm_stage1_local.cl",
+      "target": "src/opencl/resources/ecm_stage1_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/ecm_stage1_sliced.cl",
+      "target": "src/opencl/resources/ecm_stage1_sliced.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/ecm_stage1_sliced_t16x2.cl",
+      "target": "src/opencl/resources/ecm_stage1_sliced_t16x2.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/edwards/field.clh",
+      "target": "src/opencl/resources/edwards/field.clh",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/edwards/point.clh",
+      "target": "src/opencl/resources/edwards/point.clh",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/edwards/stage1.cl",
+      "target": "src/opencl/resources/edwards/stage1.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_fips_1024b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_fips_1024b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_fips_2048b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_fips_2048b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_fips_4096b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_fips_4096b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_karatsuba_2048b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_karatsuba_2048b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_priv_opt.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_priv_opt.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_1024b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_1024b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_1024b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_1024b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_1536b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_1536b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_1536b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_1536b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_192b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_192b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_192b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_2048b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_2048b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_2048b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_2048b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_2560b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_2560b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_2560b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_2560b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_256b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_256b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_256b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_256b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_3072b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_3072b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_3072b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_3072b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_32.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_32.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_3584b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_3584b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_3584b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_3584b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_384b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_384b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_384b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_384b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_4096b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_4096b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_4096b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_4096b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_4608b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_4608b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_4608b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_4608b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_5120b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_5120b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_5120b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_5120b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_512b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_512b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_512b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_512b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_5632b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_5632b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_5632b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_5632b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_6144b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_6144b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_6144b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_6144b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_6656b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_6656b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_6656b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_6656b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_7168b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_7168b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_7168b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_7168b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_7680b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_7680b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_7680b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_7680b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_768b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_768b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_768b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_768b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_8192b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_8192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_8192b_local.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_8192b_local.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_manual_1024b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_manual_1024b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_manual_192b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_manual_192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_manual_256b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_manual_256b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_manual_384b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_manual_384b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_manual_512b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_manual_512b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/mont_mul/mont_mul_unroll_manual_768b.cl",
+      "target": "src/opencl/resources/mont_mul/mont_mul_unroll_manual_768b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/ntt/goldilocks.clh",
+      "target": "src/opencl/resources/ntt/goldilocks.clh",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/ntt/transform.cl",
+      "target": "src/opencl/resources/ntt/transform.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_generic.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_generic.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_1024b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_1024b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_1536b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_1536b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_192b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_2048b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_2048b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_2560b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_2560b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_256b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_256b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_3072b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_3072b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_3584b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_3584b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_384b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_384b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_4096b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_4096b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_4608b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_4608b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_5120b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_5120b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_512b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_512b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_5632b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_5632b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_6144b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_6144b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_6656b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_6656b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_7168b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_7168b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_7680b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_7680b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_768b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_768b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/special_mult/special_mult_unroll_8192b.cl",
+      "target": "src/opencl/resources/special_mult/special_mult_unroll_8192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/stage2/coefficients.cl",
+      "target": "src/opencl/resources/stage2/coefficients.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/stage2/points.cl",
+      "target": "src/opencl/resources/stage2/points.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/stage2/polynomial.cl",
+      "target": "src/opencl/resources/stage2/polynomial.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_1024b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_1024b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_128b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_128b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_1536b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_1536b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_192b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_2048b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_2048b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_2560b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_2560b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_256b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_256b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_3072b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_3072b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_3584b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_3584b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_384b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_384b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_4096b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_4096b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_4608b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_4608b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_5120b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_5120b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_512b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_512b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_5632b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_5632b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_6144b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_6144b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_6656b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_6656b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_7168b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_7168b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_7680b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_7680b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_768b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_768b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_asm_8192b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_asm_8192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_fused.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_fused.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_fused_unroll.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_fused_unroll.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_1024b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_1024b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_128b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_128b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_1536b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_1536b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_192b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_2048b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_2048b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_2560b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_2560b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_256b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_256b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_3072b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_3072b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_3584b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_3584b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_384b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_384b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_4096b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_4096b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_4608b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_4608b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_5120b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_5120b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_512b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_512b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_5632b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_5632b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_6144b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_6144b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_6656b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_6656b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_7168b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_7168b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_7680b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_7680b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_768b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_768b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/resources/sub_mod/sub_mod_unroll_8192b.cl",
+      "target": "src/opencl/resources/sub_mod/sub_mod_unroll_8192b.cl",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/runtime/cgbn_opencl.h",
+      "target": "src/opencl/runtime/cgbn_opencl.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/runtime/device.cpp",
+      "target": "src/opencl/runtime/device.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/runtime/device.h",
+      "target": "src/opencl/runtime/device.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/opencl/runtime/runtime.cpp",
+      "target": "src/opencl/runtime/runtime.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/platform/compute_log.h",
+      "target": "src/platform/compute_log.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/platform/cpu_affinity.h",
+      "target": "src/platform/cpu_affinity.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/platform/fingerprint.cpp",
+      "target": "src/platform/fingerprint.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/platform/generated/configuration_defaults.h",
+      "target": "src/platform/generated/configuration_defaults.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/platform/logging.cpp",
+      "target": "src/platform/logging.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/platform/stop.cpp",
+      "target": "src/platform/stop.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/computation.cpp",
+      "target": "src/common/stage1/computation.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/cpu_runtime.cpp",
+      "target": "src/cpu/stage1/cpu_runtime.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/cpu_runtime.h",
+      "target": "src/cpu/stage1/cpu_runtime.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/batch_timing.h",
+      "target": "src/cuda/stage1/ntt/batch_timing.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/batches.cpp",
+      "target": "src/cuda/stage1/ntt/batches.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/batches.h",
+      "target": "src/cuda/stage1/ntt/batches.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/device_edwards_inverse.cuh",
+      "target": "src/cuda/stage1/ntt/device_edwards_inverse.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/device_edwards_map.h",
+      "target": "src/cuda/stage1/ntt/device_edwards_map.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/dictionary_roots.h",
+      "target": "src/cuda/stage1/ntt/dictionary_roots.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/edwards_prpll.cu",
+      "target": "src/cuda/stage1/ntt/edwards_prpll.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/host_lanes.h",
+      "target": "src/cuda/stage1/ntt/host_lanes.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/ladder.cu",
+      "target": "src/cuda/stage1/ntt/ladder.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/ladder.h",
+      "target": "src/cuda/stage1/ntt/ladder.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/pm1.h",
+      "target": "src/cuda/stage1/ntt/pm1.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/pm1_crt.cu",
+      "target": "src/cuda/stage1/ntt/pm1_crt.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/pm1_crt.h",
+      "target": "src/cuda/stage1/ntt/pm1_crt.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/pm1_probe.h",
+      "target": "src/cuda/stage1/ntt/pm1_probe.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/pm1_prpll.cpp",
+      "target": "src/cuda/stage1/ntt/pm1_prpll.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/pm1_prpll.h",
+      "target": "src/cuda/stage1/ntt/pm1_prpll.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/pm1_replay.h",
+      "target": "src/cuda/stage1/ntt/pm1_replay.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/pm1_timing.h",
+      "target": "src/cuda/stage1/ntt/pm1_timing.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/prefetch.h",
+      "target": "src/cuda/stage1/ntt/prefetch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/profiles.h",
+      "target": "src/cuda/stage1/ntt/profiles.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/prpll_builtin.h",
+      "target": "src/cuda/stage1/ntt/prpll_builtin.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/prpll_builtin.inc",
+      "target": "src/cuda/stage1/ntt/prpll_builtin.inc",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/prpll_cache.cpp",
+      "target": "src/cuda/stage1/ntt/prpll_cache.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/prpll_cache.h",
+      "target": "src/cuda/stage1/ntt/prpll_cache.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/prpll_nvrtc_win.cpp",
+      "target": "src/cuda/stage1/ntt/prpll_nvrtc_win.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/prpll_plan_capture.inc",
+      "target": "src/cuda/stage1/ntt/prpll_plan_capture.inc",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/prpll_plan_runtime.h",
+      "target": "src/cuda/stage1/ntt/prpll_plan_runtime.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/tune.cpp",
+      "target": "src/cuda/stage1/ntt/tune.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/tune.h",
+      "target": "src/cuda/stage1/ntt/tune.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/weighted.cuh",
+      "target": "src/cuda/stage1/ntt/weighted.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/workflow.cpp",
+      "target": "src/cuda/stage1/ntt/workflow.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda/ntt/workflow.h",
+      "target": "src/cuda/stage1/ntt/workflow.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda_runtime.h",
+      "target": "src/cuda/stage1/cuda_runtime.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/cuda_slices.h",
+      "target": "src/cuda/stage1/cuda_slices.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/background_preparation.h",
+      "target": "src/common/stage1/edwards/background_preparation.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.cpp",
+      "target": "src/cpu/stage1/edwards/ecm_edwards_cpu.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.h",
+      "target": "src/cpu/stage1/edwards/ecm_edwards_cpu.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cpu/simd_edwards.cpp",
+      "target": "src/cpu/stage1/edwards/simd_edwards.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cpu/simd_edwards.h",
+      "target": "src/cpu/stage1/edwards/simd_edwards.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cpu/workflow.cpp",
+      "target": "src/cpu/stage1/edwards/workflow.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/api.h",
+      "target": "src/cuda/stage1/edwards/api.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/batch.h",
+      "target": "src/cuda/stage1/edwards/batch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/checkpoint.cpp",
+      "target": "src/cuda/stage1/edwards/checkpoint.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/checkpoint.h",
+      "target": "src/cuda/stage1/edwards/checkpoint.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/edwards_internal.h",
+      "target": "src/cuda/stage1/edwards/edwards_internal.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/edwards_runtime.cu",
+      "target": "src/cuda/stage1/edwards/edwards_runtime.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/edwards_runtime.inl",
+      "target": "src/cuda/stage1/edwards/edwards_runtime.inl",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/edwards_slice.h",
+      "target": "src/cuda/stage1/edwards/edwards_slice.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/host_math.cpp",
+      "target": "src/cuda/stage1/edwards/host_math.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/host_math.h",
+      "target": "src/cuda/stage1/edwards/host_math.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/host_wait.h",
+      "target": "src/cuda/stage1/edwards/host_wait.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/instances/instances.cuh",
+      "target": "src/cuda/stage1/edwards/instances/instances.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/launch.h",
+      "target": "src/cuda/stage1/edwards/launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/memory.h",
+      "target": "src/cuda/stage1/edwards/memory.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/naf.cuh",
+      "target": "src/cuda/stage1/edwards/naf.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/naf.h",
+      "target": "src/cuda/stage1/edwards/naf.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/point.cuh",
+      "target": "src/cuda/stage1/edwards/point.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/runtime.cpp",
+      "target": "src/cuda/stage1/edwards/runtime.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/runtime.h",
+      "target": "src/cuda/stage1/edwards/runtime.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/thread_kernels.h",
+      "target": "src/cuda/stage1/edwards/thread_kernels.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/thread_workflow.cpp",
+      "target": "src/cuda/stage1/edwards/thread_workflow.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/cuda/workflow.cpp",
+      "target": "src/cuda/stage1/edwards/workflow.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/initialize.h",
+      "target": "src/common/stage1/edwards/initialize.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/memory.h",
+      "target": "src/common/stage1/edwards/memory.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/ntt_dictionary.h",
+      "target": "src/cuda/stage1/ntt/ntt_dictionary.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/opencl/device.h",
+      "target": "src/opencl/stage1/edwards/device.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/opencl/workflow.cpp",
+      "target": "src/opencl/stage1/edwards/workflow.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/opencl/workflow.h",
+      "target": "src/opencl/stage1/edwards/workflow.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/edwards/thread_workflow.h",
+      "target": "src/common/stage1/edwards/thread_workflow.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/execution.h",
+      "target": "src/common/stage1/execution.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/execution_details.h",
+      "target": "src/common/stage1/execution_details.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/libecm_compat.cpp",
+      "target": "src/common/stage1/libecm_compat.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/libecm_compat.h",
+      "target": "src/common/stage1/libecm_compat.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/checkpoint.cpp",
+      "target": "src/cpu/stage1/montgomery/checkpoint.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/checkpoint.h",
+      "target": "src/cpu/stage1/montgomery/checkpoint.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/ecm_mont_cpu.cpp",
+      "target": "src/cpu/stage1/montgomery/ecm_mont_cpu.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/ecm_mont_cpu.h",
+      "target": "src/cpu/stage1/montgomery/ecm_mont_cpu.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp",
+      "target": "src/cpu/gwnum/gwnum_curve.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/gwnum_curve.h",
+      "target": "src/cpu/gwnum/gwnum_curve.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/gwnum_fft_bench.cpp",
+      "target": "src/cpu/gwnum/gwnum_fft_bench.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/gwnum_fft_layout.h",
+      "target": "src/cpu/gwnum/gwnum_fft_layout.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/gwnum_plugin.cpp",
+      "target": "src/cpu/gwnum/gwnum_plugin.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/simd_mont_curve.cpp",
+      "target": "src/cpu/stage1/montgomery/simd_mont_curve.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/simd_mont_curve.h",
+      "target": "src/cpu/stage1/montgomery/simd_mont_curve.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cpu/workflow.cpp",
+      "target": "src/cpu/stage1/montgomery/workflow.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/api.h",
+      "target": "src/cuda/stage1/montgomery/api.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/arithmetic.cuh",
+      "target": "src/cuda/stage1/montgomery/arithmetic.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/checkpoint.cpp",
+      "target": "src/cuda/stage1/montgomery/checkpoint.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/checkpoint.h",
+      "target": "src/cuda/stage1/montgomery/checkpoint.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/construction.h",
+      "target": "src/cuda/stage1/montgomery/construction.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/host_math.cpp",
+      "target": "src/cuda/stage1/montgomery/host_math.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/host_math.h",
+      "target": "src/cuda/stage1/montgomery/host_math.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/host_policy.cpp",
+      "target": "src/cuda/stage1/montgomery/host_policy.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/host_policy.h",
+      "target": "src/cuda/stage1/montgomery/host_policy.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/instances/instances.cuh",
+      "target": "src/cuda/stage1/montgomery/instances/instances.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/launch.h",
+      "target": "src/cuda/stage1/montgomery/launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/output.cpp",
+      "target": "src/cuda/stage1/montgomery/output.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/output.h",
+      "target": "src/cuda/stage1/montgomery/output.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/cgbn_stage1_prac_kernel.cuh",
+      "target": "src/cuda/stage1/montgomery/prac/cgbn_stage1_prac_kernel.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/cgbn_stage1_prac_single_add.cuh",
+      "target": "src/cuda/stage1/montgomery/prac/cgbn_stage1_prac_single_add.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/checkpoint.cpp",
+      "target": "src/cuda/stage1/montgomery/prac/checkpoint.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/constants.cuh",
+      "target": "src/cuda/stage1/montgomery/prac/constants.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/dispatch.cu",
+      "target": "src/cuda/stage1/montgomery/prac/dispatch.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/domain.h",
+      "target": "src/cuda/stage1/montgomery/prac/domain.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/instances.cuh",
+      "target": "src/cuda/stage1/montgomery/prac/instances.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/launch.h",
+      "target": "src/cuda/stage1/montgomery/prac/launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/prac_window.inl",
+      "target": "src/cuda/stage1/montgomery/prac/prac_window.inl",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/runtime.cu",
+      "target": "src/cuda/stage1/montgomery/prac/runtime.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/runtime.h",
+      "target": "src/cuda/stage1/montgomery/prac/runtime.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/single_instances.cuh",
+      "target": "src/cuda/stage1/montgomery/prac/single_instances.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/prac/unavailable.cpp",
+      "target": "src/cuda/stage1/montgomery/prac/unavailable.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/registry.cu",
+      "target": "src/cuda/stage1/montgomery/registry.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/registry.cuh",
+      "target": "src/cuda/stage1/montgomery/registry.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/resources.cuh",
+      "target": "src/cuda/stage1/montgomery/resources.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/runtime.cu",
+      "target": "src/cuda/stage1/montgomery/runtime.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/runtime.h",
+      "target": "src/cuda/stage1/montgomery/runtime.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/cuda/workflow.cpp",
+      "target": "src/cuda/stage1/montgomery/workflow.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/api.h",
+      "target": "src/opencl/stage1/montgomery/api.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/checkpoint.cpp",
+      "target": "src/opencl/stage1/montgomery/checkpoint.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/checkpoint.h",
+      "target": "src/opencl/stage1/montgomery/checkpoint.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/debug_utils.cpp",
+      "target": "src/opencl/stage1/montgomery/debug_utils.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/debug_utils.h",
+      "target": "src/opencl/stage1/montgomery/debug_utils.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/engine.cpp",
+      "target": "src/opencl/stage1/montgomery/engine.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/montgomery.cpp",
+      "target": "src/opencl/stage1/montgomery/montgomery.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/montgomery.h",
+      "target": "src/opencl/stage1/montgomery/montgomery.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/workflow.cpp",
+      "target": "src/opencl/stage1/montgomery/workflow.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/opencl/workflow.h",
+      "target": "src/opencl/stage1/montgomery/workflow.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/prac/descriptor.h",
+      "target": "src/common/stage1/montgomery/prac/descriptor.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp",
+      "target": "src/common/stage1/montgomery/prac/ecm_prac_plan.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/montgomery/prac/ecm_prac_plan.h",
+      "target": "src/common/stage1/montgomery/prac/ecm_prac_plan.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/options.cpp",
+      "target": "src/common/stage1/options.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/pm1_workflow.cpp",
+      "target": "src/cuda/stage1/pm1_workflow.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/pm1_workflow.h",
+      "target": "src/cuda/stage1/pm1_workflow.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage1/progress.cpp",
+      "target": "src/common/stage1/progress.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/scalar.cpp",
+      "target": "src/common/stage1/scalar.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/selection.cpp",
+      "target": "src/common/stage1/selection.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/sigma.cpp",
+      "target": "src/common/stage1/sigma.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/sigma.h",
+      "target": "src/common/stage1/sigma.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage1/task.cpp",
+      "target": "src/common/stage1/task.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/active_clock.h",
+      "target": "src/common/stage2/active_clock.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/console.h",
+      "target": "src/common/stage2/console.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/cpu/giant_range.h",
+      "target": "src/cpu/stage2/giant_range.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage2/cpu/gwnum_fft_tune.h",
+      "target": "src/cpu/gwnum/gwnum_fft_tune.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage2/cpu/gwpoly.cpp",
+      "target": "src/cpu/stage2/gwpoly.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage2/cpu/gwpoly.h",
+      "target": "src/cpu/stage2/gwpoly.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage2/cpu/gwpoly_loader.cpp",
+      "target": "src/cpu/stage2/gwpoly_loader.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage2/cpu/gwpoly_plugin.cpp",
+      "target": "src/cpu/stage2/gwpoly_plugin.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage2/cpu/runtime_tune.cpp",
+      "target": "src/cpu/stage2/runtime_tune.cpp",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage2/cpu/runtime_tune.h",
+      "target": "src/cpu/stage2/runtime_tune.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage2/cpu/thread_layout.h",
+      "target": "src/cpu/stage2/thread_layout.h",
+      "batch": "cpu"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/api.h",
+      "target": "src/common/stage2/api.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/batch.cpp",
+      "target": "src/cuda/stage2/batch.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/checks.cpp",
+      "target": "src/cuda/stage2/checks.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/checks.h",
+      "target": "src/cuda/stage2/checks.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/constants.cpp",
+      "target": "src/cuda/stage2/constants.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/context.cpp",
+      "target": "src/cuda/stage2/context.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/context.h",
+      "target": "src/cuda/stage2/context.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/arithmetic_kernels.cu",
+      "target": "src/cuda/stage2/device/arithmetic_kernels.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/baby_giant.cuh",
+      "target": "src/cuda/stage2/device/baby_giant.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/baby_wheel.cuh",
+      "target": "src/cuda/stage2/device/baby_wheel.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/coefficient_ops.cuh",
+      "target": "src/cuda/stage2/device/coefficient_ops.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/giant_chain.cuh",
+      "target": "src/cuda/stage2/device/giant_chain.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/groot_subtree.cuh",
+      "target": "src/cuda/stage2/device/groot_subtree.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/pack.cuh",
+      "target": "src/cuda/stage2/device/pack.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/pack_index.cuh",
+      "target": "src/cuda/stage2/device/pack_index.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/plain_scale.cuh",
+      "target": "src/cuda/stage2/device/plain_scale.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/point.cuh",
+      "target": "src/cuda/stage2/device/point.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/point_coop_chain.cuh",
+      "target": "src/cuda/stage2/device/point_coop_chain.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/point_coop_field.cuh",
+      "target": "src/cuda/stage2/device/point_coop_field.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/point_coop_kernels.cu",
+      "target": "src/cuda/stage2/device/point_coop_kernels.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/point_coop_ladder.cuh",
+      "target": "src/cuda/stage2/device/point_coop_ladder.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/point_coop_ladder_kernels.cu",
+      "target": "src/cuda/stage2/device/point_coop_ladder_kernels.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/point_mersenne.cuh",
+      "target": "src/cuda/stage2/device/point_mersenne.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/point_square.cuh",
+      "target": "src/cuda/stage2/device/point_square.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/s4_reduce.cuh",
+      "target": "src/cuda/stage2/device/s4_reduce.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/s4_warp_reduce.cuh",
+      "target": "src/cuda/stage2/device/s4_warp_reduce.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/two_axis.cu",
+      "target": "src/cuda/stage2/device/two_axis.cu",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/device/two_axis.cuh",
+      "target": "src/cuda/stage2/device/two_axis.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/diagnostics.cpp",
+      "target": "src/cuda/stage2/diagnostics.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/diagnostics.h",
+      "target": "src/cuda/stage2/diagnostics.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/engine.cpp",
+      "target": "src/cuda/stage2/engine.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/engine.h",
+      "target": "src/cuda/stage2/engine.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/factors.cpp",
+      "target": "src/cuda/stage2/factors.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/factors.h",
+      "target": "src/cuda/stage2/factors.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/host_wait.cpp",
+      "target": "src/cuda/stage2/host_wait.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/host_wait.h",
+      "target": "src/cuda/stage2/host_wait.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/host_wait_policy.h",
+      "target": "src/cuda/stage2/host_wait_policy.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/json_quote.h",
+      "target": "src/cuda/stage2/json_quote.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/launch.h",
+      "target": "src/cuda/stage2/launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/ntt_counts.h",
+      "target": "src/cuda/stage2/ntt_counts.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/options.cpp",
+      "target": "src/cuda/stage2/options.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/options.h",
+      "target": "src/cuda/stage2/options.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/pack_launch.h",
+      "target": "src/cuda/stage2/pack_launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/phase_gate.h",
+      "target": "src/cuda/stage2/phase_gate.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/phase_times.h",
+      "target": "src/common/stage2/phase_times.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/pinned_reserve.h",
+      "target": "src/cuda/stage2/pinned_reserve.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/plain_scale.h",
+      "target": "src/cuda/stage2/plain_scale.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/plan.cpp",
+      "target": "src/cuda/stage2/plan.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/plan.h",
+      "target": "src/cuda/stage2/plan.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/plan_runtime.h",
+      "target": "src/cuda/stage2/plan_runtime.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/point_coop_ladder_launch.h",
+      "target": "src/cuda/stage2/point_coop_ladder_launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/point_coop_plan.h",
+      "target": "src/cuda/stage2/point_coop_plan.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/point_launch.h",
+      "target": "src/cuda/stage2/point_launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/points.cpp",
+      "target": "src/cuda/stage2/points.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/points.h",
+      "target": "src/cuda/stage2/points.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/product.cpp",
+      "target": "src/cuda/stage2/product.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/product.h",
+      "target": "src/cuda/stage2/product.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/remainder.cpp",
+      "target": "src/cuda/stage2/remainder.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/remainder.h",
+      "target": "src/cuda/stage2/remainder.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/resources.cpp",
+      "target": "src/cuda/stage2/resources.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/s4.cpp",
+      "target": "src/cuda/stage2/s4.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/s4.h",
+      "target": "src/cuda/stage2/s4.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/s4_pack_state.h",
+      "target": "src/cuda/stage2/s4_pack_state.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/scale_plain.cuh",
+      "target": "src/cuda/stage2/scale_plain.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/snapshot_pinned.h",
+      "target": "src/cuda/stage2/snapshot_pinned.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/stage2_baby_launch.h",
+      "target": "src/cuda/stage2/stage2_baby_launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/stage2_baby_wheel_launch.h",
+      "target": "src/cuda/stage2/stage2_baby_wheel_launch.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/stage2_baby_wheel_plan.h",
+      "target": "src/cuda/stage2/stage2_baby_wheel_plan.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/stage2_scalar.cuh",
+      "target": "src/cuda/stage2/stage2_scalar.cuh",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/tree.cpp",
+      "target": "src/cuda/stage2/tree.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/tree.h",
+      "target": "src/cuda/stage2/tree.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/tune.cpp",
+      "target": "src/cuda/stage2/tune.cpp",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/cuda/two_axis.h",
+      "target": "src/cuda/stage2/two_axis.h",
+      "batch": "cuda"
+    },
+    {
+      "source": "src/ecm/stage2/factorize.h",
+      "target": "src/common/stage2/factorize.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/geometry.h",
+      "target": "src/common/stage2/geometry.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/giant_policy.h",
+      "target": "src/common/stage2/giant_policy.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/giant_schedule.h",
+      "target": "src/common/stage2/giant_schedule.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/giant_tree.h",
+      "target": "src/common/stage2/giant_tree.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/giant_work.h",
+      "target": "src/common/stage2/giant_work.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/input.cpp",
+      "target": "src/common/stage2/input.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/input.h",
+      "target": "src/common/stage2/input.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/modulus.h",
+      "target": "src/common/stage2/modulus.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/arithmetic.cpp",
+      "target": "src/opencl/stage2/arithmetic.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/arithmetic.h",
+      "target": "src/opencl/stage2/arithmetic.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/engine.cpp",
+      "target": "src/opencl/stage2/engine.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/engine.h",
+      "target": "src/opencl/stage2/engine.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/point_plan.h",
+      "target": "src/opencl/stage2/point_plan.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/point_tune.h",
+      "target": "src/opencl/stage2/point_tune.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/points.cpp",
+      "target": "src/opencl/stage2/points.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/points.h",
+      "target": "src/opencl/stage2/points.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/polynomial.cpp",
+      "target": "src/opencl/stage2/polynomial.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/polynomial.h",
+      "target": "src/opencl/stage2/polynomial.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/tree.cpp",
+      "target": "src/opencl/stage2/tree.cpp",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/opencl/tree.h",
+      "target": "src/opencl/stage2/tree.h",
+      "batch": "opencl"
+    },
+    {
+      "source": "src/ecm/stage2/planning/cost_profile.h",
+      "target": "src/common/stage2/planning/cost_profile.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/cpu_tune_section.h",
+      "target": "src/common/tune/cpu_tune_section.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/d_catalog.h",
+      "target": "src/common/stage2/planning/d_catalog.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/d_search.h",
+      "target": "src/common/stage2/planning/d_search.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/giant_chunk.h",
+      "target": "src/common/stage2/planning/giant_chunk.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/giant_memory.h",
+      "target": "src/common/stage2/planning/giant_memory.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/giant_state.h",
+      "target": "src/common/stage2/planning/giant_state.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/initial_memory.h",
+      "target": "src/common/stage2/planning/initial_memory.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/ntt_memory.h",
+      "target": "src/common/stage2/planning/ntt_memory.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/owner_memory.h",
+      "target": "src/common/stage2/planning/owner_memory.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/planning.h",
+      "target": "src/common/stage2/planning/planning.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/portable_model.h",
+      "target": "src/common/stage2/planning/portable_model.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/requests.h",
+      "target": "src/common/stage2/planning/requests.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/runtime_bounds.h",
+      "target": "src/common/stage2/planning/runtime_bounds.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/runtime_cache.h",
+      "target": "src/common/stage2/planning/runtime_cache.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/runtime_tune.h",
+      "target": "src/common/stage2/planning/runtime_tune.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/s4_memory.h",
+      "target": "src/common/stage2/planning/s4_memory.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/s4_program.h",
+      "target": "src/common/stage2/planning/s4_program.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/stage1_cost.h",
+      "target": "src/common/stage2/planning/stage1_cost.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/stage1_tune_profile.h",
+      "target": "src/common/stage2/planning/stage1_tune_profile.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_auto.h",
+      "target": "src/common/stage2/planning/tune_auto.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_calibration.h",
+      "target": "src/common/stage2/planning/tune_calibration.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_columns.def",
+      "target": "src/common/stage2/planning/tune_columns.def",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_comments.h",
+      "target": "src/common/tune/tune_comments.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_components.h",
+      "target": "src/common/stage2/planning/tune_components.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_ecm.h",
+      "target": "src/common/stage2/planning/tune_ecm.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_format.h",
+      "target": "src/common/tune/tune_format.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_grid.h",
+      "target": "src/common/stage2/planning/tune_grid.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_matrix_text.h",
+      "target": "src/common/tune/tune_matrix_text.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_ntt_profile.h",
+      "target": "src/common/stage2/planning/tune_ntt_profile.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_portable.h",
+      "target": "src/common/stage2/planning/tune_portable.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_prediction.h",
+      "target": "src/common/stage2/planning/tune_prediction.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/tune_rows.def",
+      "target": "src/common/stage2/planning/tune_rows.def",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/width_prediction.h",
+      "target": "src/common/stage2/planning/width_prediction.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/width_reference.h",
+      "target": "src/common/stage2/planning/width_reference.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/planning/workspace_memory.h",
+      "target": "src/common/stage2/planning/workspace_memory.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/point_backend.h",
+      "target": "src/common/stage2/point_backend.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/queue.cpp",
+      "target": "src/common/stage2/queue.cpp",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/queue_paths.h",
+      "target": "src/common/stage2/queue_paths.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/reduce_backend.h",
+      "target": "src/common/stage2/reduce_backend.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/relocation.h",
+      "target": "src/common/stage2/relocation.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/schedule_policy.h",
+      "target": "src/common/stage2/schedule_policy.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/task.h",
+      "target": "src/common/stage2/task.h",
+      "batch": "common"
+    },
+    {
+      "source": "src/ecm/stage2/types.h",
+      "target": "src/common/stage2/types.h",
+      "batch": "common"
+    }
+  ]
+}

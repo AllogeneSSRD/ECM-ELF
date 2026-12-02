@@ -1,4 +1,4 @@
-param([string]$WorkerBuild='build_stage1_local', [Parameter(Mandatory=$true)][string]$Build)
+param([string]$WorkerBuild='build_local/stage1', [Parameter(Mandatory=$true)][string]$Build)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 Set-Location $repo
@@ -8,7 +8,7 @@ if(Test-Path -LiteralPath $output){throw 'Use a fresh build directory'}
 New-Item -ItemType Directory -Path $output|Out-Null
 [IO.File]::WriteAllText((Join-Path $output '.gitignore'),"*`n")
 $sources=@('tools/test/storage_concurrency_contract.cpp','src/io/worktodo.cpp',
-    'src/io/files.cpp','src/ecm/stage1/scalar.cpp')
+    'src/io/files.cpp','src/common/stage1/scalar.cpp')
 $commands=@();$objects=@();$hashes=[ordered]@{}
 foreach($source in $sources) {
     $object=Join-Path $output ($source.Replace('/','_')+'.obj')

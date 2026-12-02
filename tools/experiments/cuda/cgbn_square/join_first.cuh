@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../../src/ecm/cuda/arithmetic/cgbn/square_redc.cuh"
+#include "../../../../src/cuda/arithmetic/cgbn/square_redc.cuh"
 
 namespace ecm_cgbn {
 // Isolated no-alias producer: carry-save REDC owns a local diagonal buffer.

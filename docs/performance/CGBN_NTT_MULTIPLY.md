@@ -102,7 +102,7 @@ local sector是32-byte局部访存计数，不等于DRAM或PCIe流量；多个�
 
 完整乘法资格集253次调用，其中220次GMP／反馈／保护区检查通过、33次高半故障注入正确拒绝。另有195次参数筛选和324次独立复测，复测共1620个event样本，每个样本均核对完整输出。512／65536的memcheck和synccheck各覆盖CGBN、直接NTT、Graph及两类运算，共24次0错误；128K通过GMP与保护区检查，未宣称已完成其他GPU或生产曲线资格。
 
-探针为`tools/test/cgbn_ntt_multiply_probe.cu`：`:39`为CGBN依赖链，`:64`紧凑打包，`:85`解包／宽反馈，`:92`原REDC包装，`:182`完整NTT提交。生产模块入口为`src/ecm/cuda/ntt/runtime.cpp:602`的forward、`:657`的inverse及`device/carry.cuh:174`的carry-cone。构建、采集和分析见[工具说明](../../tools/bench/README_CGBN_NTT_MULTIPLY.md)。复用模块通过过期源码、对象和ABI三个拒绝检查，没有绕过旧生产构建的依赖门禁。
+探针为`tools/test/cgbn_ntt_multiply_probe.cu`：`:39`为CGBN依赖链，`:64`紧凑打包，`:85`解包／宽反馈，`:92`原REDC包装，`:182`完整NTT提交。生产模块入口为`src/cuda/ntt/runtime.cpp:602`的forward、`:657`的inverse及`device/carry.cuh:174`的carry-cone。构建、采集和分析见[工具说明](../../tools/bench/README_CGBN_NTT_MULTIPLY.md)。复用模块通过过期源码、对象和ABI三个拒绝检查，没有绕过旧生产构建的依赖门禁。
 
 原始证据根目录`data/experiments/cgbn_ntt_crossover_20261103/`：`check_matrix`／`screen`／`final`为512～64K资格和4K～64K性能，`wide128`为128K扩展；`sanitizer_*`、`ncu_integer*_v2`为仪器化检查，`bin`冻结exe／DLL／源依赖／对象哈希。所有位宽基于0.57.17源码，实验提交不增加版本；身份以各清单SHA256为准。
 

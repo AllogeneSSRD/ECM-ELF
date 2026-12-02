@@ -7,8 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
-#include "../../src/ecm/stage2/cuda/device/point.cuh"
-#include "../../src/ecm/stage2/cuda/device/point_coop_field.cuh"
+#include "../../src/cuda/stage2/device/point.cuh"
+#include "../../src/cuda/stage2/device/point_coop_field.cuh"
 using Word=unsigned long long;
 #ifndef ECM_COOP_TPI
 #define ECM_COOP_TPI 16

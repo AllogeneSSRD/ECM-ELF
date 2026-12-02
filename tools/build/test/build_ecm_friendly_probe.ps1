@@ -1,6 +1,6 @@
-param([string]$WorkerBuild='build_stage1_local',
+param([string]$WorkerBuild='build_local/stage1',
       [Parameter(Mandatory=$true)][string]$Build,
-      [switch]$WithStage2,[string]$BackendBuild='build_stage2_local')
+      [switch]$WithStage2,[string]$BackendBuild='build_local/stage2')
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 Set-Location $repo

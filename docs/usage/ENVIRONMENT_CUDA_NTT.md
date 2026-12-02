@@ -6,7 +6,7 @@
 
 ## NTT 变换与进位
 
-记 $k=\log_2 L$，其中 $L$ 是一次 NTT 的长度。自动 outer 选型还受具体 GPU、tile、warp 尾段与紧凑工作区的约束。[默认值与生产校验](../../src/ecm/stage2/cuda/options.cpp) · [生产编译限制](../../src/ecm/stage2/cuda/context.h) · [变换计划与工作区](../../src/ecm/cuda/ntt/runtime.cpp) · [卷积系数检查](../../src/ecm/cuda/ntt/shape.cpp)
+记 $k=\log_2 L$，其中 $L$ 是一次 NTT 的长度。自动 outer 选型还受具体 GPU、tile、warp 尾段与紧凑工作区的约束。[默认值与生产校验](../../src/cuda/stage2/options.cpp) · [生产编译限制](../../src/cuda/stage2/context.h) · [变换计划与工作区](../../src/cuda/ntt/runtime.cpp) · [卷积系数检查](../../src/cuda/ntt/shape.cpp)
 
 | 变量 | 默认 | 用途 |
 | --- | ---: | --- |
@@ -29,7 +29,7 @@
 
 ## 短卷积、Graph 与显存
 
-短卷积命中要求 1024 或 2048 点、warp tile、两份对齐且不重叠的缓冲区，且当前调用无需中间调试输出。Graph 另外要求可复用的 arena 工作区和缓存的变换表。[运行时分派](../../src/ecm/cuda/ntt/runtime.cpp) · [Graph 键和准入](../../src/ecm/cuda/ntt/graph.cpp) · [Graph 策略](../../src/ecm/cuda/ntt/runtime.h) · [arena 预算](../../src/ecm/stage2/cuda/plan.cpp)
+短卷积命中要求 1024 或 2048 点、warp tile、两份对齐且不重叠的缓冲区，且当前调用无需中间调试输出。Graph 另外要求可复用的 arena 工作区和缓存的变换表。[运行时分派](../../src/cuda/ntt/runtime.cpp) · [Graph 键和准入](../../src/cuda/ntt/graph.cpp) · [Graph 策略](../../src/cuda/ntt/runtime.h) · [arena 预算](../../src/cuda/stage2/plan.cpp)
 
 | 变量 | 默认 | 用途 |
 | --- | ---: | --- |
@@ -48,11 +48,11 @@
 | `NTT_OWNER_TRIM_FUSE` | 0 | 常驻 fold/前沿 owner 准入时尝试清理融合 NTT 缓存。 |
 | `NTT_MEMORY_LEDGER` | 0 | 记录代码中受跟踪的设备分配及阶段快照。统计范围取决于分配点的插桩。 |
 
-阶段工作区行为见 [batch.cpp](../../src/ecm/stage2/cuda/batch.cpp) 和 [remainder.cpp](../../src/ecm/stage2/cuda/remainder.cpp)。设备分配统计见 [device_memory_ledger.h](../../src/ecm/cuda/runtime/device_memory_ledger.h)。
+阶段工作区行为见 [batch.cpp](../../src/cuda/stage2/batch.cpp) 和 [remainder.cpp](../../src/cuda/stage2/remainder.cpp)。设备分配统计见 [device_memory_ledger.h](../../src/cuda/runtime/device_memory_ledger.h)。
 
 ## 多项式分块、卷积与归约
 
-同一项有正式 CLI 或 TOML 设置时按对应入口的优先级解析。特别是 `NTT_S4_WEIGHTED` 由 `--weighted-ntt` 写入进程环境，设置变量后直接启动 CLI 会被覆盖。[多项式乘法分块](../../src/ecm/stage2/cuda/product.cpp) · [S4 归约与抽查](../../src/ecm/stage2/cuda/s4.cpp) · [CLI/TOML 解析](../../src/ecm/stage2/cuda/host_policy.cpp) · [主程序入口](../../src/ecm/stage2/cuda/main.cpp)
+同一项有正式 CLI 或 TOML 设置时按对应入口的优先级解析。特别是 `NTT_S4_WEIGHTED` 由 `--weighted-ntt` 写入进程环境，设置变量后直接启动 CLI 会被覆盖。[多项式乘法分块](../../src/cuda/stage2/product.cpp) · [S4 归约与抽查](../../src/cuda/stage2/s4.cpp) · [CLI/TOML 解析](../../src/ecm/stage2/cuda/host_policy.cpp) · [主程序入口](../../src/ecm/stage2/cuda/main.cpp)
 
 | 变量 | 默认 | 用途 |
 | --- | ---: | --- |
@@ -97,7 +97,7 @@ TOML 的 `[stage2] ntt_two_axis` 统一控制五个阶段，默认开启。`--tw
 
 ## Giant 多项式树、fold 与下降阶段
 
-[树实现](../../src/ecm/stage2/cuda/tree.cpp) · [fold 与常驻前沿](../../src/ecm/stage2/cuda/remainder.cpp) · [显存和 resident 规划](../../src/ecm/stage2/cuda/plan.cpp) · [批次执行](../../src/ecm/stage2/cuda/batch.cpp)
+[树实现](../../src/cuda/stage2/tree.cpp) · [fold 与常驻前沿](../../src/cuda/stage2/remainder.cpp) · [显存和 resident 规划](../../src/cuda/stage2/plan.cpp) · [批次执行](../../src/cuda/stage2/batch.cpp)
 
 | 变量 | 默认 | 用途 |
 | --- | ---: | --- |
@@ -120,7 +120,7 @@ G 树布局通过 `--groot-layout` 或 TOML `groot_balanced` 配置。固定参�
 
 ## 正确性检查、故障注入与日志
 
-下表的布尔诊断默认关闭。带 `_TEST_BAD` 和 `_ALLOC_FAIL` 的变量用于验证报错或回退。故障注入应和表内对应测试一起使用。调试输出按当前日志等级过滤，设备同步式 trace 会改变计时。[fixture 分派](../../src/ecm/stage2/cuda/engine.cpp) · [多项式对照](../../src/ecm/stage2/cuda/checks.cpp) · [NTT 对照](../../src/ecm/cuda/ntt/checks.cpp)
+下表的布尔诊断默认关闭。带 `_TEST_BAD` 和 `_ALLOC_FAIL` 的变量用于验证报错或回退。故障注入应和表内对应测试一起使用。调试输出按当前日志等级过滤，设备同步式 trace 会改变计时。[fixture 分派](../../src/cuda/stage2/engine.cpp) · [多项式对照](../../src/cuda/stage2/checks.cpp) · [NTT 对照](../../src/cuda/ntt/checks.cpp)
 
 | 变量 | 用途 |
 | --- | --- |

@@ -1,5 +1,5 @@
-#include "../../src/ecm/stage2/cuda/api.h"
-#include "../../src/ecm/stage2/relocation.h"
+#include "../../src/common/stage2/api.h"
+#include "../../src/common/stage2/relocation.h"
 #include <iostream>
 #include <stdexcept>
 #include <string>

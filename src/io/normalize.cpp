@@ -1,7 +1,7 @@
 #include "io/normalize.h"
 #include "io/expression.h"
 #include "ecm/stage1/gpu_backend.h"
-#include "ecm/stage1/sigma.h"
+#include "common/stage1/sigma.h"
 #include "ecm/stage1/ntt_target.h"
 #include "ecm/io/save.h"
 #include "io/cli.h"
@@ -28,11 +28,11 @@
 #define ECM_HAS_CUDA_STAGE1 0
 #endif
 #if ECM_HAS_CUDA_STAGE1
-#include "ecm/stage1/edwards/cuda/api.h"
-#include "ecm/stage1/cuda/ntt/tune.h"
-#include "ecm/stage1/montgomery/cuda/api.h"
+#include "cuda/stage1/edwards/api.h"
+#include "cuda/stage1/ntt/tune.h"
+#include "cuda/stage1/montgomery/api.h"
 #else
-#include "ecm/stage1/edwards/opencl/workflow.h"
+#include "opencl/stage1/edwards/workflow.h"
 #endif
 namespace ecm_stage1_app {
 

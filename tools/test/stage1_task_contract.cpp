@@ -1,5 +1,5 @@
 #include "ecm/stage1/task.h"
-#include "../../src/ecm/stage1/execution.h"
+#include "../../src/common/stage1/execution.h"
 #include "io/stage1_checkpoint.h"
 #include "io/stage1_binary.h"
 #include "ecm/io/save.h"

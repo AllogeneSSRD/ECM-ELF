@@ -55,8 +55,8 @@ def main():
     a = p.parse_args()
     a.output.mkdir(parents=True, exist_ok=False)
     checked = verify_snapshot(['src/ecm/stage2/planning/planning.cpp',
-        'src/ecm/stage2/planning/planning.h', 'src/ecm/stage2/types.h'])
-    types = (ROOT/'src/ecm/stage2/types.h').read_text(encoding='utf-8-sig')
+        'src/common/stage2/planning/planning.h', 'src/common/stage2/types.h'])
+    types = (ROOT/'src/common/stage2/types.h').read_text(encoding='utf-8-sig')
     planner = (ROOT/'src/ecm/stage2/planning/planning.cpp').read_text(encoding='utf-8-sig')
     assert 'struct TaskDefaults {uint64_t b2,arena,owner_mb;};' in types
     assert not re.search(r'ecm_toml|ecm_queue_config|application/configuration|\bSettings\b', masked(planner))

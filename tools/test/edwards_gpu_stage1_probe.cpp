@@ -1,7 +1,7 @@
-#include "../../src/ecm/stage1/edwards/cuda/api.h"
-#include "../../src/ecm/stage1/edwards/cuda/naf.h"
-#include "ecm/curve/edwards.h"
-#include "../../src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.h"
+#include "../../src/cuda/stage1/edwards/api.h"
+#include "../../src/cuda/stage1/edwards/naf.h"
+#include "common/curve/edwards.h"
+#include "../../src/cpu/stage1/edwards/ecm_edwards_cpu.h"
 #include "ecm/io/save.h"
 #include <cstdio>
 #include <cstdlib>

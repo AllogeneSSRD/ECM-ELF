@@ -13,9 +13,9 @@ New-Item -ItemType Directory -Path $Build | Out-Null
 if(-not $VcVars){$VcVars=Get-ChildItem 'C:/Program Files*/Microsoft Visual Studio/*/*/VC/Auxiliary/Build/vcvars64.bat' |
     Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName}
 $paths=@('tools/test/cuda_stage2_tail_probe.cu','tools/test/opencl_stage2_oracle.h',
-    'src/ecm/stage2/cuda/device/point.cuh','src/ecm/stage2/cuda/device/point_mersenne.cuh',
-    'src/ecm/stage2/cuda/device/baby_giant.cuh','src/ecm/stage2/cuda/launch.h',
-    'src/ecm/cuda/runtime/launch.h','src/ecm/cuda/dispatch/tiers.def','tools/build/test/build_cuda_stage2_tail_probe.ps1')
+    'src/cuda/stage2/device/point.cuh','src/cuda/stage2/device/point_mersenne.cuh',
+    'src/cuda/stage2/device/baby_giant.cuh','src/cuda/stage2/launch.h',
+    'src/cuda/runtime/launch.h','src/cuda/dispatch/tiers.def','tools/build/test/build_cuda_stage2_tail_probe.ps1')
 $hashes=[ordered]@{};foreach($p in $paths){$hashes[$p]=(Get-FileHash -LiteralPath (Join-Path $repo $p)).Hash}
 $gmp=Join-Path $repo 'third_party/gmp-zen3/dist';$nvcc=Join-Path $Cuda 'bin/nvcc.exe';$exe=Join-Path $Build 'cuda_stage2_tail_probe.exe'
 $commands=@('@echo off',('call "{0}" >nul 2>&1' -f $VcVars),'if errorlevel 1 exit /b 1',

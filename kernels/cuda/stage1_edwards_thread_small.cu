@@ -1,4 +1,4 @@
-#include "../../src/ecm/stage1/edwards/cuda/thread_kernels.h"
+#include "../../src/cuda/stage1/edwards/thread_kernels.h"
 
 namespace ecm_cuda_edwards_thread {
 namespace bits128 {

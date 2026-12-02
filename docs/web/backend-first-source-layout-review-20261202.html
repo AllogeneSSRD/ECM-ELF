@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ECM-ELF 源码目录架构评审</title>
+<style>
+:root{color-scheme:light;--bg:#f5f5ef;--paper:#fff;--ink:#1b2824;--muted:#4c6057;--line:#ccd6cd;--accent:#12654e;--soft:#e7f2eb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 "Microsoft YaHei","PingFang SC",sans-serif}
+main{max-width:1100px;margin:auto;padding:48px 28px 72px}
+h1,h2,h3{line-height:1.35;margin:0}
+h1{font-size:clamp(30px,6vw,50px);letter-spacing:-.03em}
+h2{font-size:clamp(22px,4vw,30px)}
+h3{font-size:17px}
+p{margin:.7em 0}
+a{color:var(--accent);text-underline-offset:.2em}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+code,pre{font:.91em/1.65 Consolas,"Microsoft YaHei",monospace}
+code{overflow-wrap:anywhere}
+pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+nav{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:20px}
+nav a{font-size:.87rem;font-weight:600}
+section{margin-top:34px;scroll-margin-top:20px}
+.eyebrow,.diagram-label{font-size:.81rem;font-weight:700;color:var(--muted)}
+.eyebrow{margin:0 0 .4rem}
+.intro{font-size:1.08rem;max-width:57rem}
+.part{margin-top:52px;padding-top:28px;border-top:2px solid var(--accent)}
+.panel{background:var(--paper);border:1px solid var(--line);padding:clamp(16px,3vw,30px);border-radius:12px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin:16px 0}
+figure{padding:13px 16px;margin:0;background:#f4f6f2;border:1px solid var(--line);border-radius:8px}
+figure.after{background:var(--soft);border-color:#a5c3b4}
+figcaption{margin-bottom:8px}
+.flow{display:grid;gap:6px;padding:0;margin:0;list-style:none}
+.flow-wide{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.flow li{padding:6px 9px;background:var(--paper);border:1px solid var(--line);border-radius:5px;margin:0}
+.flow .full{grid-column:1 / -1}
+.flow .arrow{padding:0;border:0;background:none;color:var(--accent);font-size:.83rem;text-align:center}
+.sources{font-size:.84rem;color:var(--muted)}
+.sources a{display:inline-block;margin:2px 12px 2px 0}
+.rows{margin:12px 0}
+.rows div{display:grid;grid-template-columns:minmax(115px,.29fr) minmax(0,1fr);gap:13px;padding:9px 0;border-top:1px solid var(--line)}
+dt{font-weight:700}
+dd{margin:0}
+ol,ul{padding-left:1.45rem}
+li{margin:.42em 0}
+.callout{padding:10px 14px;border-left:3px solid var(--accent);background:var(--soft)}
+@media(max-width:720px){main{padding:28px 14px 50px}.pair,.flow-wide,.rows div{grid-template-columns:1fr}.rows div{gap:2px}}
+@media print{body{background:var(--paper)}main{padding:0}nav{display:none}figure,.rows div{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <p class="eyebrow">ECM-ELF · 目录迁移与架构评审 · 2026-12-02</p>
+  <h1>按后端组织 <code>src/</code></h1>
+  <p class="intro">第一部分已按 CPU、CUDA、OpenCL 整理计算源码，共迁移 548 个文件。共用曲线构造、sigma、规划与调优工具归入 <code>src/common/</code>。第二部分讨论统一程序、后端装配和 DLL 加载。</p>
+  <nav aria-label="评审章节">
+    <a href="#layout">目录归属</a><a href="#curve">曲线初始化</a><a href="#tune">调优归属</a><a href="#migration">分批迁移</a>
+    <a href="#part2">第二部分 · 调用与发布</a>
+  </nav>
+</header>
+
+<section class="panel" id="layout" aria-labelledby="layout-title">
+  <h2 id="layout-title">第一部分 · 计算与共用源码归属</h2>
+  <div class="pair">
+    <figure>
+      <figcaption class="diagram-label">迁移前的源码目录</figcaption>
+      <pre>src/ecm/
+├── stage1/
+│   ├── edwards/{cpu,cuda,opencl}/
+│   ├── montgomery/
+│   │   └── {cpu,cuda,opencl}/
+│   └── cuda/ntt/
+├── stage2/
+│   ├── {cpu,cuda,opencl}/
+│   ├── edwards/cpu/
+│   └── planning/
+├── cpu/arithmetic/
+├── cuda/{arithmetic,ntt,runtime}/
+├── opencl/{runtime,resources}/
+└── curve/</pre>
+    </figure>
+    <figure class="after">
+      <figcaption class="diagram-label">第一部分的目录</figcaption>
+      <pre>src/
+├── cpu/{stage1,stage2,arithmetic,gwnum}/
+├── cuda/{stage1,stage2,ntt,runtime}/
+├── opencl/{stage1,stage2,ntt,resources}/
+├── common/
+│   ├── curve/        跨阶段构造
+│   ├── stage1/       sigma、标量、准备
+│   ├── stage2/       续算队列、输入、几何、规划规则
+│   ├── tune/         格式、注释、矩阵文本
+│   └── group_order/  群阶数学
+├── diagnostics/      PARI/GP 进程与协议
+├── platform/         日志、停止、指纹
+├── io/               输入、持久化
+├── sync/             备份、任务交接
+└── ecm/              应用入口、配置及进程编排</pre>
+    </figure>
+  </div>
+  <dl class="rows">
+    <div><dt>阶段与曲线</dt><dd>进入后端后先按 <code>stage1/</code>、<code>stage2/</code> 找实现。Stage1 中有独立实现且文件较多的曲线保留子目录，例如 <code>src/cuda/stage1/montgomery/</code>。Stage2 的点生成、多项式和资源管理随实际执行后端迁移。</dd></div>
+    <div><dt>CUDA NTT</dt><dd><code>src/cuda/ntt/</code> 放两个阶段共用的变换与 Graph。<code>src/cuda/stage1/ntt/</code> 放服务两条曲线的点乘、批处理与调优。<code>src/cuda/stage2/</code> 放多项式流程。OpenCL 原生 NTT 随 OpenCL 实现维护。</dd></div>
+    <div><dt>共享与回退</dt><dd>共享数学模块由各后端引用，私有设备头随实现移动。CUDA 或 OpenCL 实际调用 GWNUM 时，依赖 <code>cpu/gwnum</code> 的实现。CUDA Edwards NTT 的 CPU 精确回退作为真实依赖记录在迁移清单中。</dd></div>
+  </dl>
+  <p>按后端查找执行实现时，运行时、主机准备和内核从同一棵目录进入。比如 Montgomery CUDA 主机准备从 <code>src/ecm/stage1/montgomery/cuda/host_math.cpp</code> 迁到 <code>src/cuda/stage1/montgomery/host_math.cpp</code>。</p>
+  <p class="sources"><a href="../architecture/OVERVIEW.md#目录与依赖">当前架构目录</a><a href="../architecture/NTT.md#cuda-共用变换与调用边界">NTT 共用范围</a><a href="../../src/cuda/stage1/ntt/workflow.cpp#L998">CUDA 的 CPU 精确回退</a></p>
+</section>
+
+<section class="panel" id="curve" aria-labelledby="curve-title">
+  <h2 id="curve-title">曲线初始化按数学职责和执行职责归属</h2>
+  <div class="pair">
+    <figure>
+      <figcaption class="diagram-label">当前初始化实现</figcaption>
+      <ul class="flow">
+        <li>Edwards GMP 构造由 Stage1、Stage2、群阶计算复用</li>
+        <li>Montgomery PARAM0 的 CPU 与 CUDA 分别求 Suyama 初始状态</li>
+        <li>CUDA NTT 可在设备上构造 Edwards，OpenCL Edwards 在主机上准备</li>
+      </ul>
+    </figure>
+    <figure class="after">
+      <figcaption class="diagram-label">第一部分的归属</figcaption>
+      <ul class="flow flow-wide">
+        <li class="full"><code>common/stage1/sigma.*</code> 生成或恢复确定的 sigma</li>
+        <li class="arrow full" aria-hidden="true">↓　曲线构造身份　↓</li>
+        <li><code>common/curve/</code><br>构造语义、精确参考、异常分类</li>
+        <li><code>cpu/</code> · <code>cuda/</code> · <code>opencl/</code><br>算术域、批量初始化、打包与执行</li>
+      </ul>
+    </figure>
+  </div>
+  <dl class="rows">
+    <div><dt>共享数学</dt><dd>同一目标 <code>N</code> 上由曲线、Montgomery <code>param</code> 和 sigma 确定构造。Edwards 构造只使用曲线族和 sigma。GMP Edwards 构造位于 <code>common/curve/</code>，共享主机初始化位于 <code>common/stage1/edwards/</code>。Stage1 的随机种子、独立或连续分配和范围规则归 <code>common/stage1/sigma.*</code>。</dd></div>
+    <div><dt>后端实现</dt><dd>CUDA NTT 的设备构造、Goldilocks / FFT3161、批量求逆与设备布局留在 CUDA。OpenCL 的参数上传和设备表示留在 OpenCL。GWNUM 计划与加速归 CPU。由两个 GPU 后端复用的 Edwards thread 工作流管理停止、批次和恢复，归共享 Stage1。</dd></div>
+    <div><dt>共同设备源码</dt><dd>CUDA 和 OpenCL 的 Edwards thread 变体编译同一组 field、point、kernel 源文件。首轮记录这条依赖并更新引用。后续可将共用设备源码归到 <code>common/stage1/</code>，OpenCL 资源打包继续生成原有运行时相对路径。</dd></div>
+  </dl>
+  <p class="callout"><strong>先用 Edwards 验证归属，再提取 Montgomery 的共同公式。</strong> 目前 CPU 标量 Suyama 遇到求逆失败会沿现有点乘路径继续处理，CUDA 主机构造在这里处理真因子或退化。把这些输入纳入对照，再提取共同数学。使用梅森承载模数 <code>M</code> 时，异常复算与因子判定以实际目标 <code>N</code> 为准。</p>
+  <p>固定 <code>N</code>、曲线、Montgomery <code>param</code> 和 sigma 时，支持同一构造的实现应发现相同因子，最低有效 B1/B2 也应一致。验收对照规范化的初始点或阶段交接点、因子及退化结果，同时匹配有效标量和实际 Stage2 素数区间。当前共享 Stage2 文本入口接受 Edwards 和 PARAM0，PARAM2/3 按现有支持路径验证。</p>
+  <p class="sources"><a href="../../src/common/curve/edwards.h#L85">Edwards 精确构造</a><a href="../../src/common/stage1/edwards/thread_workflow.h#L151">共享主机准备</a><a href="../../src/cuda/stage1/ntt/workflow.cpp#L282">CUDA NTT 构造</a><a href="../../src/cpu/stage1/montgomery/ecm_mont_cpu.cpp#L53">CPU Suyama</a><a href="../../src/cuda/stage1/montgomery/host_math.cpp#L234">CUDA Suyama</a><a href="../../kernels/cuda/stage1_edwards_thread_variant.cuh#L18">共享设备源码</a><a href="../architecture/SIGMA.md#输入与固定范围">sigma 规则</a><a href="../../src/common/stage2/input.cpp#L80">Stage2 接收范围</a><a href="../architecture/STAGE2.md#完整区间点块策略">实际 B2</a></p>
+</section>
+
+<section class="panel" id="tune" aria-labelledby="tune-title">
+  <h2 id="tune-title">调优共享档案与规则，测量随执行后端</h2>
+  <div class="pair">
+    <figure>
+      <figcaption class="diagram-label">第一部分保留的跨阶段引用</figcaption>
+      <ul class="flow">
+        <li>CUDA Stage1 NTT 引用 Stage2 的 <code>tune_portable.h</code></li>
+        <li>两个阶段的 CPU 入口调用 GWNUM FFT 调优</li>
+        <li>Stage2 <code>planning.cpp</code> 包含规划、设备探测与校准</li>
+      </ul>
+    </figure>
+    <figure class="after">
+      <figcaption class="diagram-label">第一部分的归属</figcaption>
+      <ul class="flow flow-wide">
+        <li><code>common/tune/</code><br>格式、注释与矩阵文本</li>
+        <li><code>common/stage2/</code><br>可复用的几何、搜索与成本规则</li>
+        <li><code>io/</code><br>快照、短锁、原子发布</li>
+        <li>各后端<br>候选实现、设备探测、计时与校准</li>
+      </ul>
+    </figure>
+  </div>
+  <p>CUDA NTT、OpenCL 点路由及 GWNUM FFT 的测量与选型各归自己的后端，GWNUM FFT 调优位于 <code>cpu/gwnum/</code>。<code>tune_portable.h</code> 仍包含 Stage2 的 <code>D</code> 搜索与网格逻辑，留在 <code>common/stage2/planning/</code>。后续提取共用档案操作时需先拆开这些依赖。</p>
+  <p>现有 tune 文件共用 <code>src/io</code> 的快照与发布逻辑。迁移时沿用锁外测量、锁内重读最新版本后合并的顺序。</p>
+  <p class="sources"><a href="../../src/cuda/stage1/ntt/tune.cpp#L21">Stage1 的档案引用</a><a href="../../src/common/stage2/planning/tune_portable.h#L67">档案头中的 Stage2 搜索</a><a href="../../src/ecm/stage2/planning/planning.cpp#L379">规划中的设备探测</a><a href="../../src/io/files.cpp#L167">文件更新实现</a><a href="../../src/cpu/gwnum/gwnum_fft_tune.h">GWNUM FFT 调优</a><a href="../../src/opencl/stage2/point_tune.h">OpenCL 点调优</a></p>
+</section>
+
+<section class="panel" id="migration" aria-labelledby="migration-title">
+  <h2 id="migration-title">第一部分迁移范围与验收</h2>
+  <p>逐文件旧路径、新路径和所属批次见<a href="../development/BACKEND_LAYOUT_MIGRATION_MANIFEST.json">迁移清单</a>。下列验收复用现有构建目标、命令、存档和恢复用例。统一入口、程序名和分派逻辑属于第二部分。</p>
+  <ol>
+    <li>
+      <h3>建立路径映射并记录迁移前基线</h3>
+      <p>逐个记录旧路径、新路径、构建目标、额外消费者和验证入口。按映射核对源清单成员、顺序和编译选项。记录当前已通过的构造、恢复和资源回归，后续各批使用同一组输入对照计算结果、save 和恢复行为。源码路径变动后按现有机制重新生成构建指纹和发布清单。</p>
+      <p class="sources"><a href="../../tools/build/internal/cuda_sources.cmake">显式源码清单</a><a href="../../tools/test/source_layout.py">当前与冻结路径</a><a href="../../tools/test/test_stage_layout_migration.py">历史映射验收</a></p>
+    </li>
+    <li>
+      <h3>先迁 OpenCL 运行时、资源和实现</h3>
+      <p>将 <code>src/ecm/opencl/</code> 移到 <code>src/opencl/</code>，Edwards、Montgomery Stage1 及专用 Stage2 实现分别移入 <code>opencl/stage1/</code> 与 <code>opencl/stage2/</code>。同步桌面 CMake、Android CMake/Gradle、资源根目录和发布资源清单。CUDA Edwards thread 直接编译 OpenCL 资源树中的共用源码，随资源目录更新 CUDA include。Montgomery OpenCL checkpoint 随实现搬迁，同时更新共用构建清单和 Android JNI 引用。</p>
+      <p><strong>本批验收</strong>　用既有 OpenCL Stage1/Stage2 目标重新构建，核对安装后的 <code>opencl_resources/</code> 相对路径及文件集合。执行 Edwards 存档和恢复、OpenCL Stage2 续算与 CUDA Edwards thread 编译。核对 Android 资产清单，有 SDK 与设备时再运行对应验证。</p>
+      <p class="sources"><a href="../../tools/build/internal/opencl_stage2.cmake">OpenCL Stage2 目标</a><a href="../../Android/ECM/app/src/main/cpp/CMakeLists.txt#L50">Android checkpoint 源码</a><a href="../../Android/ECM/app/build.gradle.kts#L84">Android 资源</a><a href="../../tools/packaging/opencl_release_payload.py#L71">发布资源清单</a><a href="../../tools/test/test_opencl_release_resources.py">安装资源回归</a><a href="../../tools/test/test_opencl_edwards_stage1.py">Edwards 对照</a><a href="../../tools/test/check_opencl_stage2_worker.py">OpenCL 续算</a></p>
+    </li>
+    <li>
+      <h3>迁 CPU 算术、Stage1 工作流和 Stage2 引擎</h3>
+      <p>将 <code>src/ecm/cpu/arithmetic/</code>、两种曲线的 CPU Stage1 实现、<code>cpu_runtime.*</code> 和 <code>src/ecm/stage2/cpu/</code> 并入 <code>src/cpu/</code>。把跨阶段使用的 <code>gwnum_curve.*</code> 与 <code>gwnum_fft_tune.h</code> 归到 <code>cpu/gwnum/</code>，同步 CUDA/OpenCL 调用、根 CMake 的 IFMA 源文件选项、GWNUM 构建、独立 CPU Stage2 及组合版 CPU 主机库的引用。CUDA Edwards NTT 的标量回退继续走已有实现。</p>
+      <p><strong>本批验收</strong>　构建现有 Stage1 和 CPU、组合 Stage2，覆盖标量和 IFMA 的已有样本、CPU 队列与 GWNUM 路由。</p>
+      <p class="sources"><a href="../../tools/build/internal/ecm_cpu_stage2.cmake">独立 CPU Stage2</a><a href="../../tools/build/internal/ecm_stage2_cpu_host.cmake">组合版 CPU 主机库</a><a href="../../tools/build/gwnum/CMakeLists.txt">GWNUM 构建</a><a href="../../tools/test/test_cpu_stage2_queue.py">CPU 队列</a><a href="../../tools/test/test_combined_stage2.py">组合 Stage2</a></p>
+    </li>
+    <li>
+      <h3>迁 CUDA Stage1、NTT 和 Stage2 专用实现</h3>
+      <p>将 CUDA 运行时、算术、分档和跨阶段 NTT 迁到 <code>src/cuda/</code>。Stage1 的 CGBN 和 PRAC 随各自曲线移动，CUDA 专用 runtime、切片和 P−1 工作流归 <code>cuda/stage1/</code>，两种曲线使用的 NTT 工作流放 <code>cuda/stage1/ntt/</code>。Stage2 点运算、多项式和设备引擎放 <code>cuda/stage2/</code>，共编宿主源码继续由现有目标引用。</p>
+      <p><strong>本批验收</strong>　同步 CMake 和 Python 实例生成、PRPLL 源目录、正式 Stage2 链接和指纹输入。在新构建输出目录按仓库约定先写忽略文件，再生成绝对 include。验证 CUDA Stage1、Stage2 目标及 PRAC 开关，再跑 PARAM0 CPU/CUDA、PARAM3 CUDA/OpenCL、Edwards 与 checkpoint 恢复。支持 PARAM2 的构建沿用 GMP-ECM 对照。</p>
+      <p class="sources"><a href="../../tools/build/internal/cuda_modules.cmake">CMake 实例生成</a><a href="../../tools/build/internal/generate_cuda_modules.py">Python 实例生成</a><a href="../../third_party/prpll/CMakeLists.txt#L2">PRPLL 源目录</a><a href="../../tools/build/internal/cuda_sources.cmake#L99">Stage2 共编清单</a><a href="../../tools/build/build_stage2_local.ps1#L237">正式 Stage2 链接</a><a href="../../tools/test/test_stage1_instance_generation.py">生成回归</a><a href="../../tools/test/test_cuda_param0.ps1#L102">PARAM0/3 对照</a><a href="../../tools/test/test_cuda_param2.ps1">PARAM2 对照</a><a href="../../tools/test/test_stage1_checkpoint_compat.py">checkpoint 恢复</a></p>
+    </li>
+    <li>
+      <h3>归位共享代码，再验证共用实现</h3>
+      <p>先搬现有 Edwards 精确构造、Stage1 sigma 和标量、Stage2 几何与可独立编译的规划规则，再处理群阶数学与平台支持。迁平台生成头时同步配置生成器。将 <code>tune_portable.h</code> 的跨阶段档案操作与 Stage2 搜索拆成独立改动，沿用 <code>src/io</code> 的共享写入。Montgomery 共用公式以异常样本对照结果为提取依据。Stage2 <code>planning.cpp</code> 中的设备探测与调度接线随第二部分的调用接口调整。</p>
+      <p><strong>本批验收</strong>　核对 Edwards 构造期真因子、退化与梅森已知因子承载。检查 Stage1 → Stage2 可继续消费已有存档，运行 tune 合并及并发更新用例。更新现行架构文档和本轮路径映射，历史证据继续解析到原始版本。</p>
+      <p class="sources"><a href="../../tools/gen/generate_ecm_config.py#L483">配置生成路径</a><a href="../../tools/test/test_stage1_edwards_degenerate.py">构造退化</a><a href="../../tools/test/test_stage1_edwards_prpll.py#L206">已知因子承载</a><a href="../../tools/test/test_stage2_checkpoint_publication.py">续算提交</a><a href="../../tools/test/test_stage1_tune_merge.py">档案合并</a><a href="../../tools/test/test_tune_file_concurrency.py">并发更新</a></p>
+    </li>
+  </ol>
+  <p class="callout">第一部分的验收产物是后端优先的计算目录，以及用原有程序通过的回归基线。遗留入口及共编宿主源码列入第二部分，待统一入口和调用接口落地后清理 <code>src/ecm/</code> 剩余路径。</p>
+  <h3>本机验证</h3>
+  <p>Windows 构建覆盖 OpenCL Stage1/Stage2、CUDA Stage1/Stage2、CPU Stage2 与 GWNUM，CUDA 使用 sm89 和 192/1024 Stage1 位档。Android 验证到 arm64 原生库链接。180 个 OpenCL 资源的内容与相对路径匹配原部署，并从其他工作目录验证了便携查找。</p>
+  <p>Edwards 和 Montgomery 的固定输入通过跨后端点对照。迁移前的 Edwards checkpoint 恢复了 8 条曲线。CPU 和 CUDA Stage2 在实际 B2=40000 找到同一因子 10007，双向队列续算通过。Stage2 网格和局部搜索已从调优档案头拆出，10 档网格、2,290 项 D 搜索断言和档案并发更新通过。</p>
+  <p class="sources"><a href="../development/BACKEND_LAYOUT_MIGRATION_MANIFEST.json">逐文件迁移清单</a><a href="../../data/experiments/backend-layout-migration/verification-summary.json">验证证据</a><a href="../../data/experiments/backend-layout-baseline/summary.json">迁移前基线</a></p>
+</section>
+
+<section class="part" id="part2" aria-labelledby="part2-title">
+  <h2 id="part2-title">第二部分 · 调用关系与发布形态</h2>
+  <p class="intro">建议目标是一个 <code>ecm</code> 应用入口，内置 CPU 基线，按任务加载 CUDA 或 OpenCL 模块。Stage1 和 Stage2 各有工作组织器，继续沿用阶段自己的任务协议。Stage2 GPU 曲线可由同一个可执行文件启动独立子进程。</p>
+  <nav aria-label="第二部分章节">
+    <a href="#dependencies">调用方向</a><a href="#closure">后端可独立到哪里</a><a href="#modules">按需加载 DLL</a><a href="#one-exe">统一阶段入口</a><a href="#rollout">实施与验收</a>
+  </nav>
+</section>
+
+<section class="panel" id="dependencies" aria-labelledby="dependencies-title">
+  <h2 id="dependencies-title">应用接线，工作组织器推进任务</h2>
+  <div class="pair">
+    <figure>
+      <figcaption class="diagram-label">当前主要调用</figcaption>
+      <ul class="flow">
+        <li><strong>Stage1</strong>　<code>main → run_worktodo → run_stage1_task → Stage1Entry</code></li>
+        <li><strong>Stage2</strong>　<code>run_task_queue → TaskEngine</code>，CPU 在本进程运行，GPU 路径由父进程规划并启动曲线子进程</li>
+        <li><strong>当前耦合</strong>　Stage1 task 直接询问 CUDA NTT 窗口和批容量。Stage2 规划直接查询 CUDA 显存，部分队列默认值直接看 OpenCL 编译开关</li>
+      </ul>
+    </figure>
+    <figure class="after">
+      <figcaption class="diagram-label">目标依赖方向</figcaption>
+      <ul class="flow flow-wide">
+        <li class="full"><strong>应用入口</strong>　读取配置，装配阶段组织器、IO 和选定后端</li>
+        <li class="arrow full" aria-hidden="true">↓</li>
+        <li class="full"><strong>阶段工作组织器</strong>　冻结任务，协调恢复、计算、提交</li>
+        <li class="arrow full" aria-hidden="true">↓</li>
+        <li><strong>common</strong>　构造、sigma、标量、数学规划</li>
+        <li><strong>io / sync</strong>　队列租约、存档、结果、交接</li>
+        <li class="full"><strong>后端适配入口</strong>　探测、规划及执行 → 后端内部算术和资源，按需复用 common</li>
+      </ul>
+    </figure>
+  </div>
+  <dl class="rows">
+    <div><dt>应用</dt><dd>负责 CLI、配置投影和能力选择。把所选执行入口交给任务层，方便用相同组织器运行不同后端。设备列表和 tune 命令也从应用选择实际实现。</dd></div>
+    <div><dt>工作组织器</dt><dd>调用 IO 读 worktodo、持有租约并生成冻结任务，再按需调用共同数学和后端计划或执行。成功后由它推进队列、发布结果并完成交接。Stage1 的算术 checkpoint 与最终发布、Stage2 的子进程回执与父进程提交分别沿用现有顺序。Stage2 CPU 与 GPU 可共用队列模块，各自保留执行方式。</dd></div>
+    <div><dt>共用与后端</dt><dd>公共数学及契约无须包含具体 GPU 运行时。把 Stage1 <code>compute_batch_s</code> 从 task 的编译单元移入共用准备模块。把 CUDA NTT 的容量和窗口决策移向后端，由任务层继续负责分批身份与增量交接。Stage2 将设备探测和后端默认值通过现有接缝提供，队列继续拥有读盘和提交。</dd></div>
+  </dl>
+  <p class="sources"><a href="../../src/main.cpp#L108">Stage1 装配</a><a href="../../src/common/stage1/task.cpp#L391">Stage1 任务</a><a href="../../src/common/stage1/task.cpp#L589">执行与分批交接</a><a href="../../src/common/stage2/task.h#L35">Stage2 队列接口</a><a href="../../src/common/stage2/queue.cpp#L288">Stage2 租约与队列</a><a href="../../src/common/stage2/queue.cpp#L467">队列中的后端规则</a><a href="../../src/ecm/stage2/planning/planning.cpp#L379">设备探测</a></p>
+</section>
+
+<section class="panel" id="closure" aria-labelledby="closure-title">
+  <h2 id="closure-title">设备算术可以闭合，完整工作流保留窄接缝</h2>
+  <dl class="rows">
+    <div><dt>可在后端内完成</dt><dd>CPU 的 IFMA 模算术，CUDA 的点乘、NTT/Graph、Streams 与设备缓冲，OpenCL 的内核、队列与资源加载，都可以在后端及其算术依赖内部完成。内核只消费准备好的参数和缓冲区，工作队列、GUI、磁盘发布和阶段交接均由外层负责。</dd></div>
+    <div><dt>按安全点交换</dt><dd>完整计算工作流仍需停止请求、进度和恢复。后端掌握可回读的时机、状态布局和编解码。组织器与 IO 掌握归档身份、磁盘提交和恢复轮换。可让后端消费恢复载荷并通过窄回调返回快照，回调由宿主注入，设备内循环继续走本地调用。首轮重排可沿用 Stage1 现有 checkpoint <code>Context</code>，封装模块时再收窄。</dd></div>
+    <div><dt>当前实际跨后端</dt><dd>CUDA Edwards NTT 在设备字典退化时会调用 CPU 标量复算。共用 NAF 准备可提取到 <code>common</code>，精确复算则提取为有测试覆盖的 GMP 共用实现，或保留明确的 CPU 回退依赖。OpenCL Stage2 的 CPU 点生成属于它自己的混合计算策略。CUDA 与 OpenCL 共享的 Edwards 设备源码继续维护单份。对 <code>common</code> 和两个 GPU 模块分别检查 include 和链接闭包，列明这些真实依赖。</dd></div>
+  </dl>
+  <p class="sources"><a href="../../src/cuda/stage2/device/arithmetic_kernels.cu">CUDA 设备算术</a><a href="../../src/common/stage1/execution.h#L117">Stage1 执行与 checkpoint 参数</a><a href="../../src/cuda/stage1/ntt/workflow.cpp#L798">NTT checkpoint 安全点</a><a href="../../src/cuda/stage1/ntt/workflow.cpp#L998">CPU 精确回退</a><a href="../../src/opencl/stage2/engine.cpp#L208">OpenCL 混合点路由</a><a href="../../tools/test/stage1_task_contract.cpp#L182">任务注入测试</a></p>
+</section>
+
+<section class="panel" id="modules" aria-labelledby="modules-title">
+  <h2 id="modules-title">可选 GPU 后端适合按需加载 DLL</h2>
+  <div class="pair">
+    <figure>
+      <figcaption class="diagram-label">当前桌面构建</figcaption>
+      <ul class="flow">
+        <li><code>ecm</code> 链接 OpenCL，<code>ecm_cuda</code> 链接 CUDA，各自编译 Stage1 主机源码</li>
+        <li>Windows GPU 路由按条件启动相邻程序。CUDA 的 lazy loading 管理设备代码</li>
+        <li>CPU 已有动态加载 <code>gwnum.dll</code> 的实例</li>
+      </ul>
+    </figure>
+    <figure class="after">
+      <figcaption class="diagram-label">候选发布结构</figcaption>
+      <ul class="flow flow-wide">
+        <li class="full"><code>ecm.exe</code>　入口、任务、IO、CPU 基线</li>
+        <li class="arrow full" aria-hidden="true">↓　按阶段和能力加载　↓</li>
+        <li><code>ecm_cuda.dll</code><br>CUDA、设备代码及专用依赖</li>
+        <li><code>ecm_opencl.dll</code><br>OpenCL、内核资源及专用依赖</li>
+        <li class="full"><code>gwnum.dll</code> 继续作为可选 CPU 加速模块</li>
+      </ul>
+    </figure>
+  </div>
+  <dl class="rows">
+    <div><dt>编译与发布</dt><dd>CPU 宿主可独立配置和链接。把根 CMake 的 OpenCL 查找限于实际启用的 OpenCL 目标，CUDA 工具链只用于 CUDA 模块。共同主机源码在同一编译条件下只编一次。CUDA 两阶段的 NTT 源表已有重叠，可在一个 CUDA 模块内共用合适的目标。首个试验只加载 OpenCL Stage1。等两阶段都接入后，再按发布需要决定每后端一个 DLL 或按阶段交付 DLL。全量编译耗时、包大小和启动收益留给实测。</dd></div>
+    <div><dt>模块契约</dt><dd>参考现有 GWNUM，使用版本化 C 接口、带尺寸的结构、明确的能力与错误状态。阶段入口分别表达自己的输入和输出。调用者持有缓冲区，或由创建方提供配对释放。后端上下文由模块创建和销毁。现有 <code>Stage1Entry</code> 和 Stage2 适配函数可以继续用于内部接线。跨 DLL 使用规范字节和固定宽度数据表示 GMP 数值、状态与错误，宿主提供需要的输出及停止回调。每次批次、计划或恢复点跨一次接口，细粒度点运算留在模块内。</dd></div>
+    <div><dt>加载与错误</dt><dd>从安装目录中的明确路径加载模块并检查 ABI、阶段、曲线参数范围、驱动和设备。明确区分模块缺失、依赖加载失败、ABI 不兼容、设备不可用和输入不受支持。显式选择报对应原因，<code>auto</code> 只在开始执行前依既有规则尝试其他合格实现。恢复继续核对原后端、设备和载荷身份。活动期间让模块与其线程、缓冲和 Graph 一起存活，首轮可绑定到进程寿命。</dd></div>
+    <div><dt>正式产物</dt><dd>Windows 本地 Stage2 有手工 nvcc 链接入口，Stage1 正式包还有 fatbin 裁剪。迁 DLL 时两处都要更新。发布证据与调优身份应覆盖真正运行的宿主、后端模块和资源；现行按 EXE 哈希校验的成本档在统一构建后仍按原规则重新标定。Linux 可沿用相同契约评估 <code>.so</code>，当前 Windows Stage2 GPU 队列的移植是独立工作。Android 继续由现有 JNI 和内核资产入口接入。</dd></div>
+  </dl>
+  <p class="sources"><a href="../../CMakeLists.txt#L33">根构建查找 OpenCL</a><a href="../../include/ecm/platform/gpu_worker.h#L49">现有进程分派</a><a href="../../include/ecm/platform/cuda_loading.h">CUDA 设备码加载策略</a><a href="../../src/cpu/stage2/gwpoly_loader.cpp#L26">GWNUM 动态加载</a><a href="../../include/ecm/stage1/gwnum_abi.h#L17">GWNUM ABI</a><a href="../../tools/build/internal/cuda_sources.cmake#L54">两阶段共用 NTT 源表</a><a href="../../tools/build/build_stage2_local.ps1#L237">Stage2 正式链接</a><a href="../../tools/build/internal/split_stage1_release.ps1#L89">Stage1 fatbin 裁剪</a><a href="../../src/ecm/stage2/planning/planning.cpp#L2550">成本档校验</a><a href="../../tools/build/internal/verified_linux_build.py#L17">Linux 构建目标</a></p>
+</section>
+
+<section class="panel" id="one-exe" aria-labelledby="one-exe-title">
+  <h2 id="one-exe-title">统一 Stage1 与 Stage2 命令入口</h2>
+  <div class="pair">
+    <figure>
+      <figcaption class="diagram-label">按文件名直接调用工作程序</figcaption>
+      <ul class="flow">
+        <li>Stage1 用 <code>ecm</code> / <code>ecm_cuda</code></li>
+        <li>Stage2 用 <code>ecm_stage2</code> / <code>ecm_opencl_stage2</code></li>
+        <li>CUDA Stage2 父进程以自己的 EXE 路径启动 <code>--curve-worker</code>，传入当前曲线的后端和设备</li>
+      </ul>
+    </figure>
+    <figure class="after">
+      <figcaption class="diagram-label">从同一个入口显式选择阶段</figcaption>
+      <ul class="flow">
+        <li><code>ecm stage1 …</code>　Stage1 解析、队列与发布</li>
+        <li><code>ecm stage2 …</code>　交给同目录的 Stage2 工作程序</li>
+        <li><code>ecm_stage2 --curve-worker …</code>　由 CUDA Stage2 工作程序启动曲线子进程</li>
+      </ul>
+    </figure>
+  </div>
+  <p>从 0.81.0 起，可由 <code>ecm</code> 或 <code>ecm_cuda</code> 显式启动两个阶段。Stage2 入口保持参数、工作目录、标准输入输出和退出码。Windows 将 Stage2 进程树纳入入口的 Job，Linux 将入口进程替换为 Stage2 工作程序。GUI 识别已选程序的 PE 导出标记，匹配时传入阶段名。旧 CLI 和 GUI 的默认发现路径仍可用。</p>
+  <p>若把原生阶段实现链接进同一个宿主，需处理 CUDA/OpenCL Stage1 factory 的同名符号、OpenCL Stage2 的 CUDA 命名符号，以及 Stage1 和 CPU Stage2 以不同编译定义重编的共享源码。可将共用编译单元收敛到一份，由各后端模块提供注册入口。Stage2 曲线子进程继续接收冻结的后端、设备编号、save 记录和 B2。</p>
+  <p class="callout"><strong>统一程序后仍可按阶段启动。</strong> 若进一步让一个常驻 worker 从同一个 worktodo 接续处理两类任务，需要单独定义取行、租约与阶段切换。现有选择按优先级与 skip 取行再检查阶段，应保留队列顺序，在持有权下重验选中行。停止、日志、环境变量和运行配置目前有进程级状态，阶段切换需验证这些状态的生命周期。</p>
+  <p class="sources"><a href="../../src/ecm/stage2/launch.cpp#L70">已有组合分派</a><a href="../../src/ecm/stage2/process.cpp#L106">曲线子进程命令</a><a href="../../src/ecm/stage2/process.cpp#L214">Job 与停止控制</a><a href="../../src/cuda/factory.cpp#L108">CUDA Stage1 factory</a><a href="../../src/opencl/factory.cpp#L19">OpenCL Stage1 factory</a><a href="../../src/opencl/stage2/engine.cpp#L401">OpenCL Stage2 符号</a><a href="../../src/ecm/application/gui/worker_controller.cpp#L256">GUI 选择 worker</a><a href="../../src/io/worktodo_selection.h#L62">worktodo 选行</a><a href="../../docs/usage/STAGE2.md#L175">相对路径基准</a></p>
+</section>
+
+<section class="panel" id="rollout" aria-labelledby="rollout-title">
+  <h2 id="rollout-title">实施顺序与验收</h2>
+  <ol>
+    <li><strong>从第一部分的迁移基线开始。</strong> 沿用现有 <code>Stage1Entry</code> 与 <code>TaskEngine</code>，整理剩余的设备探测、容量规划和工作流接线。用 Stage1 NTT 增量交接、Stage2 CPU 队列、子进程回执和提交恢复验证调用方向。<a href="#migration">第一部分分批迁移</a></li>
+    <li><strong>统一命令入口，保留原工作进程。</strong> 验证旧命令、GUI 的启动与停止、同一 worker 的 Stage1 → Stage2 交接、强停恢复和结果去重。入口分派完成后可单独推进模块化试验。</li>
+    <li><strong>验证 Windows CPU 宿主 + OpenCL Stage1 DLL。</strong> 使用缺少 GPU SDK 的环境配置 CPU 构建，并在缺少 GPU 驱动或插件的环境启动。核对 PE 导入及传递依赖。覆盖缺模块、缺依赖、错 ABI、无设备以及从其他工作目录加载资源。</li>
+    <li><strong>接入 CUDA 和 Stage2，收敛正式发布。</strong> 保留按阶段和 GPU 架构裁剪能力，核对 build manifest、PTX/原生代码、调优身份和跨阶段正确性。对有代表性的 CPU、OpenCL、CUDA 包分别记录构建耗时、包体积及冷启动条件，再决定模块粒度。</li>
+  </ol>
+  <h3>第二步本机验收</h3>
+  <ul>
+    <li>Windows 正式构建链产出四个 0.81.0 程序。CUDA Stage1 复用 22 个设备对象，CUDA Stage2 复用 5 个设备对象。发布结构及 OpenCL 载荷检查通过。</li>
+    <li>新旧命令的帮助、版本、队列标记和错误退出一致。CPU Stage1 的两种入口生成相同 save，CPU 和 CUDA Stage2 均读档命中因子 10007。阶段入口可转发到 0.80.9 CUDA Stage1，并可在仅有 OpenCL Stage2 的目录中查询设备。</li>
+    <li>GUI 用同一个 <code>ecm.exe</code> 完成 CPU Stage1 到 OpenCL Stage2 的队列交接。控制器的 13 个场景和生产 GUI 监督自检均通过。</li>
+    <li>强停 CUDA Stage2 的统一入口后，工作进程及曲线子进程均退出。重启仅计算第二条曲线，复用第一条回执，最终只发布一条包含两条曲线的结果。CPU 队列在结果发布后遇到回执写入失败，也能重启补写回执且不重复发布。</li>
+    <li>Ubuntu WSL 2 重新构建 <code>ecm</code> 和 CPU Stage2 后，通过同一套新旧命令、读档、队列交接与恢复回归。显式选择 CUDA 的 Stage1 也能转发到已有 Linux CUDA 程序并枚举设备。</li>
+  </ul>
+  <p class="sources"><a href="../../tools/test/test_stage_cli.py">阶段入口回归</a><a href="../../data/experiments/unified-stage-cli/build-logs/">Windows 构建日志</a><a href="../../data/experiments/unified-stage-cli/gui%20real-dispatch/assertions.json">真实 GUI 队列</a><a href="../../data/experiments/unified-stage-cli/hard-stop-stage2-cuda-v2/summary.json">CUDA 强停与恢复</a><a href="../../data/experiments/unified-stage-cli/linux-bundle/build.log">Linux 构建与回归</a></p>
+  <p class="sources"><a href="../../tools/test/test_stage1_task_contract.py">Stage1 任务</a><a href="../../tools/test/test_stage1_ntt_task_batches.py">NTT 分批交接</a><a href="../../tools/test/test_cpu_stage2_queue.py">Stage2 CPU 队列</a><a href="../../tools/test/stage2_process_contract.cpp">Stage2 进程协议</a><a href="../../tools/test/test_stage2_checkpoint_publication.py">Stage2 发布恢复</a><a href="../../tools/test/test_combined_stage2.py">组合 Stage2</a><a href="../../tools/test/test_opencl_release_resources.py">OpenCL 发布资源</a><a href="../../tools/packaging/package_release.py#L299">Windows 发布清单</a><a href="../../tools/packaging/package_release_linux.py#L41">Linux 动态依赖审计</a></p>
+</section>
+</main>
+</body>
+</html>

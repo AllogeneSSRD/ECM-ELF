@@ -3,16 +3,16 @@
 # Keep source order: it is the existing compile/link order, not a glob.
 cmake_minimum_required(VERSION 3.20)
 set(ECM_STAGE1_COMMON_SOURCES
-    src/ecm/group_order/group_order.cpp
-    src/ecm/group_order/backends.cpp
-    src/ecm/stage1/selection.cpp
+    src/common/group_order/group_order.cpp
+    src/common/group_order/backends.cpp
+    src/common/stage1/selection.cpp
     src/io/results.cpp
-    src/ecm/stage1/options.cpp
-    src/ecm/stage1/task.cpp
-    src/ecm/stage1/computation.cpp
-    src/ecm/stage1/sigma.cpp
+    src/common/stage1/options.cpp
+    src/common/stage1/task.cpp
+    src/common/stage1/computation.cpp
+    src/common/stage1/sigma.cpp
     src/ecm/stage1/execution.cpp
-    src/ecm/stage1/edwards/cpu/workflow.cpp src/ecm/stage1/montgomery/cpu/workflow.cpp src/ecm/stage1/cpu_runtime.cpp
+    src/cpu/stage1/edwards/workflow.cpp src/cpu/stage1/montgomery/workflow.cpp src/cpu/stage1/cpu_runtime.cpp
     src/io/normalize.cpp
     src/io/cli.cpp
     src/io/files.cpp
@@ -20,98 +20,98 @@ set(ECM_STAGE1_COMMON_SOURCES
     src/sync/p95.cpp
     src/io/save.cpp
     src/main.cpp
-    src/ecm/stage1/libecm_compat.cpp
-    src/ecm/stage1/montgomery/opencl/checkpoint.cpp
-    src/io/stage1_checkpoint.cpp src/ecm/platform/stop.cpp
+    src/common/stage1/libecm_compat.cpp
+    src/opencl/stage1/montgomery/checkpoint.cpp
+    src/io/stage1_checkpoint.cpp src/platform/stop.cpp
     src/io/config.cpp
     src/io/worktodo.cpp
     src/sync/stage2.cpp
     src/io/expression.cpp
     src/io/prime95.cpp
-    src/ecm/platform/logging.cpp
-    src/ecm/stage1/progress.cpp
-    src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.cpp
+    src/platform/logging.cpp
+    src/common/stage1/progress.cpp
+    src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
     src/io/prime95_save.cpp
-    src/ecm/stage1/edwards/cpu/simd_edwards.cpp
-    src/ecm/cpu/arithmetic/ifma/modular_ifma.cpp
-    src/ecm/stage1/montgomery/cpu/ecm_mont_cpu.cpp
-    src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp
-    src/ecm/stage1/montgomery/cpu/simd_mont_curve.cpp
-    src/ecm/stage1/montgomery/cpu/checkpoint.cpp
-    src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp
-    src/ecm/stage1/scalar.cpp
+    src/cpu/stage1/edwards/simd_edwards.cpp
+    src/cpu/arithmetic/ifma/modular_ifma.cpp
+    src/cpu/stage1/montgomery/ecm_mont_cpu.cpp
+    src/cpu/gwnum/gwnum_curve.cpp
+    src/cpu/stage1/montgomery/simd_mont_curve.cpp
+    src/cpu/stage1/montgomery/checkpoint.cpp
+    src/common/stage1/montgomery/prac/ecm_prac_plan.cpp
+    src/common/stage1/scalar.cpp
     src/io/exponent_cache.cpp)
 set(ECM_STAGE1_EDWARDS_SOURCES
-    src/ecm/stage1/edwards/cuda/runtime.cpp
-    src/ecm/stage1/edwards/cuda/thread_workflow.cpp
+    src/cuda/stage1/edwards/runtime.cpp
+    src/cuda/stage1/edwards/thread_workflow.cpp
     kernels/cuda/stage1_edwards_thread_small.cu
     kernels/cuda/stage1_edwards_thread_medium.cu
     kernels/cuda/stage1_edwards_thread_wide.cu
-    src/ecm/stage1/edwards/cuda/edwards_runtime.cu)
+    src/cuda/stage1/edwards/edwards_runtime.cu)
 set(ECM_STAGE1_MONT_SOURCES
-    src/ecm/stage1/montgomery/cuda/runtime.cu
-    src/ecm/stage1/montgomery/cuda/registry.cu)
+    src/cuda/stage1/montgomery/runtime.cu
+    src/cuda/stage1/montgomery/registry.cu)
 set(ECM_CUDA_NTT_SOURCES
-    src/ecm/cuda/ntt/shape.cpp
-    src/ecm/cuda/ntt/runtime.cpp
-    src/ecm/cuda/ntt/graph.cpp
-    src/ecm/cuda/ntt/checks.cpp
-    src/ecm/cuda/ntt/device/transform_kernels.cu)
+    src/cuda/ntt/shape.cpp
+    src/cuda/ntt/runtime.cpp
+    src/cuda/ntt/graph.cpp
+    src/cuda/ntt/checks.cpp
+    src/cuda/ntt/device/transform_kernels.cu)
 
 set(ECM_STAGE2_NTT_SOURCES ${ECM_CUDA_NTT_SOURCES})
 
 set(ECM_STAGE1_CUDA_SOURCES
     ${ECM_CUDA_NTT_SOURCES}
     src/io/pm1_saves.cpp
-    src/ecm/stage1/pm1_workflow.cpp
-    src/ecm/stage1/cuda/ntt/ladder.cu
-    src/ecm/stage1/cuda/ntt/pm1_crt.cu
-    src/ecm/stage1/cuda/ntt/pm1_prpll.cpp
-    src/ecm/stage1/cuda/ntt/prpll_cache.cpp
-    src/ecm/stage1/cuda/ntt/edwards_prpll.cu
-    src/ecm/stage1/cuda/ntt/batches.cpp
-    src/ecm/stage1/cuda/ntt/workflow.cpp
-    src/ecm/stage1/cuda/ntt/tune.cpp
+    src/cuda/stage1/pm1_workflow.cpp
+    src/cuda/stage1/ntt/ladder.cu
+    src/cuda/stage1/ntt/pm1_crt.cu
+    src/cuda/stage1/ntt/pm1_prpll.cpp
+    src/cuda/stage1/ntt/prpll_cache.cpp
+    src/cuda/stage1/ntt/edwards_prpll.cu
+    src/cuda/stage1/ntt/batches.cpp
+    src/cuda/stage1/ntt/workflow.cpp
+    src/cuda/stage1/ntt/tune.cpp
     src/ecm/application/configuration/runtime.cpp
-    src/ecm/cuda/factory.cpp
-    src/ecm/stage1/montgomery/cuda/workflow.cpp
-    src/ecm/stage1/edwards/cuda/workflow.cpp
-    src/ecm/stage1/edwards/cuda/checkpoint.cpp
-    src/ecm/stage1/edwards/cuda/host_math.cpp
-    src/ecm/stage1/montgomery/cuda/host_math.cpp
-    src/ecm/stage1/montgomery/cuda/checkpoint.cpp src/ecm/stage1/montgomery/cuda/output.cpp
-    src/ecm/stage1/montgomery/cuda/host_policy.cpp
+    src/cuda/factory.cpp
+    src/cuda/stage1/montgomery/workflow.cpp
+    src/cuda/stage1/edwards/workflow.cpp
+    src/cuda/stage1/edwards/checkpoint.cpp
+    src/cuda/stage1/edwards/host_math.cpp
+    src/cuda/stage1/montgomery/host_math.cpp
+    src/cuda/stage1/montgomery/checkpoint.cpp src/cuda/stage1/montgomery/output.cpp
+    src/cuda/stage1/montgomery/host_policy.cpp
     ${ECM_STAGE1_EDWARDS_SOURCES}
     ${ECM_STAGE1_MONT_SOURCES})
 set(ECM_STAGE1_TEMPLATES_SOURCES
-    src/ecm/stage1/edwards/cuda/instances/instances.cuh
-    src/ecm/stage1/montgomery/cuda/instances/instances.cuh)
+    src/cuda/stage1/edwards/instances/instances.cuh
+    src/cuda/stage1/montgomery/instances/instances.cuh)
 set(ECM_STAGE1_PRAC_TEMPLATES_SOURCES
-    src/ecm/stage1/montgomery/cuda/prac/instances.cuh
-    src/ecm/stage1/montgomery/cuda/prac/single_instances.cuh
-    src/ecm/stage1/montgomery/cuda/prac/constants.cuh)
+    src/cuda/stage1/montgomery/prac/instances.cuh
+    src/cuda/stage1/montgomery/prac/single_instances.cuh
+    src/cuda/stage1/montgomery/prac/constants.cuh)
 set(ECM_STAGE1_PRAC_SOURCES
-    src/ecm/stage1/montgomery/cuda/prac/checkpoint.cpp
-    src/ecm/stage1/montgomery/cuda/prac/runtime.cu
-    src/ecm/stage1/montgomery/cuda/prac/dispatch.cu)
+    src/cuda/stage1/montgomery/prac/checkpoint.cpp
+    src/cuda/stage1/montgomery/prac/runtime.cu
+    src/cuda/stage1/montgomery/prac/dispatch.cu)
 set(ECM_STAGE1_PRAC_DISABLED_SOURCES
-    src/ecm/stage1/montgomery/cuda/prac/unavailable.cpp)
+    src/cuda/stage1/montgomery/prac/unavailable.cpp)
 set(ECM_STAGE2_HOST_SOURCES
     src/io/files.cpp
     src/io/save.cpp
-    src/ecm/platform/logging.cpp
+    src/platform/logging.cpp
     src/ecm/application/configuration/runtime.cpp
-    src/ecm/group_order/group_order.cpp
-    src/ecm/group_order/backends.cpp
-    src/ecm/platform/fingerprint.cpp
+    src/common/group_order/group_order.cpp
+    src/common/group_order/backends.cpp
+    src/platform/fingerprint.cpp
     src/io/stage2_checkpoint.cpp
     src/io/results.cpp
-    src/ecm/stage1/selection.cpp
+    src/common/stage1/selection.cpp
     src/ecm/stage2/cuda/main.cpp
     src/ecm/stage2/planning/planning.cpp
-    src/ecm/stage2/queue.cpp
+    src/common/stage2/queue.cpp
     src/ecm/stage2/task.cpp
-    src/ecm/stage2/input.cpp
+    src/common/stage2/input.cpp
     src/ecm/stage2/process_control.cpp
     src/ecm/stage2/process.cpp
     src/ecm/stage2/cuda/host_policy.cpp
@@ -119,30 +119,30 @@ set(ECM_STAGE2_HOST_SOURCES
     src/io/worktodo.cpp
     src/io/config.cpp)
 set(ECM_STAGE2_ARITHMETIC_SOURCES
-    src/ecm/stage2/cuda/device/arithmetic_kernels.cu
-    src/ecm/stage2/cuda/device/point_coop_kernels.cu
-    src/ecm/stage2/cuda/device/point_coop_ladder_kernels.cu)
+    src/cuda/stage2/device/arithmetic_kernels.cu
+    src/cuda/stage2/device/point_coop_kernels.cu
+    src/cuda/stage2/device/point_coop_ladder_kernels.cu)
 
 set(ECM_STAGE2_ENGINE_SOURCES
-    src/ecm/stage2/cuda/constants.cpp
-    src/ecm/cuda/ntt/module_dispatch.cpp
-    src/ecm/stage2/cuda/context.cpp
-    src/ecm/stage2/cuda/host_wait.cpp
-    src/ecm/stage2/cuda/options.cpp
-    src/ecm/stage2/cuda/resources.cpp
-    src/ecm/stage2/cuda/plan.cpp
-    src/ecm/stage2/cuda/engine.cpp
-    src/ecm/stage2/cuda/batch.cpp
-    src/ecm/stage2/cuda/points.cpp
-    src/ecm/stage2/cuda/product.cpp
-    src/ecm/stage2/cuda/tree.cpp
-    src/ecm/stage2/cuda/remainder.cpp
-    src/ecm/stage2/cuda/device/two_axis.cu
-    src/ecm/stage2/cuda/s4.cpp
-    src/ecm/stage2/cuda/factors.cpp
-    src/ecm/stage2/cuda/checks.cpp
-    src/ecm/stage2/cuda/diagnostics.cpp
-    src/ecm/stage2/cuda/tune.cpp)
+    src/cuda/stage2/constants.cpp
+    src/cuda/ntt/module_dispatch.cpp
+    src/cuda/stage2/context.cpp
+    src/cuda/stage2/host_wait.cpp
+    src/cuda/stage2/options.cpp
+    src/cuda/stage2/resources.cpp
+    src/cuda/stage2/plan.cpp
+    src/cuda/stage2/engine.cpp
+    src/cuda/stage2/batch.cpp
+    src/cuda/stage2/points.cpp
+    src/cuda/stage2/product.cpp
+    src/cuda/stage2/tree.cpp
+    src/cuda/stage2/remainder.cpp
+    src/cuda/stage2/device/two_axis.cu
+    src/cuda/stage2/s4.cpp
+    src/cuda/stage2/factors.cpp
+    src/cuda/stage2/checks.cpp
+    src/cuda/stage2/diagnostics.cpp
+    src/cuda/stage2/tune.cpp)
 set(ECM_STAGE2_PRODUCTION_SOURCES
     ${ECM_STAGE2_ENGINE_SOURCES}
     ${ECM_STAGE2_ARITHMETIC_SOURCES}

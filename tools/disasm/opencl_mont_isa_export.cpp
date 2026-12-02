@@ -1,5 +1,5 @@
-#include "ecm/opencl/runtime/device.h"
-#include "ecm/opencl/runtime/cgbn_opencl.h"
+#include "opencl/runtime/device.h"
+#include "opencl/runtime/cgbn_opencl.h"
 
 #include <CL/cl.h>
 

@@ -6,7 +6,7 @@ Prime95 的 `Options → Benchmark → Throughput` 可以在同一系数 FFT 长
 
 Windows 的 `prime.txt` 可预填 `MinBenchFFT=1152`、`MaxBenchFFT=1152`、`AllBench=1` 和 `BenchTime=5`。仍需从 Benchmark 对话框启动，选择 4、8 核、1 个 worker、关闭 SMT 并开启舍入检查。`BenchCores` 是核数，Prime95 默认优先用 P 核。单测 E 核时用独立实例、进程绑核和 `EnableSetAffinity=0`，并以实际绑核为准。Windows 31.6 的命令行无 Benchmark 开关。Linux/macOS 的 `-b` 是预设扫描，会重写范围并关闭 `AllBench`。[Windows 对话框](../../.refactor/p95v3106b01.source/prime95/Prime95Doc.cpp#L784) · [Windows 命令行](../../.refactor/p95v3106b01.source/prime95/Prime95.cpp#L162) · [Linux 预设](../../.refactor/p95v3106b01.source/linux64/prime.c#L347)
 
-本项目的 CPU Stage2 对每个系数 GWNUM FFT 使用一个线程，对不同点、树节点或 polymult 的系数 FFT 数据行分工。显式 `-tune gwnum` 分别测单个 GWNUM 值的多线程变换和独立系数的并发变换。后者给出候选 FFT 布局，`[cpu_stage2]` 用整曲线计时比较实际计划。生产继续按 GWNUM 安全余量和内存预算准入。[GWNUM 初始化与树分工](../../src/ecm/stage2/cpu/gwpoly.cpp) · [调优选择](../../src/ecm/stage2/cpu/runtime_tune.cpp)
+本项目的 CPU Stage2 对每个系数 GWNUM FFT 使用一个线程，对不同点、树节点或 polymult 的系数 FFT 数据行分工。显式 `-tune gwnum` 分别测单个 GWNUM 值的多线程变换和独立系数的并发变换。后者给出候选 FFT 布局，`[cpu_stage2]` 用整曲线计时比较实际计划。生产继续按 GWNUM 安全余量和内存预算准入。[GWNUM 初始化与树分工](../../src/cpu/stage2/gwpoly.cpp) · [调优选择](../../src/cpu/stage2/runtime_tune.cpp)
 
 Prime95 31.7 在 HX 370 上对 1152K 循环 FFT 记录了 12 个布局，每个布局一轮 15 秒，4 核、1 worker、无 SMT。`128×9216 clm=1` 最快，为 1527.01 iter/s。`192×6144 clm=4` 为 1462.35 iter/s，差 4.4%。最慢的 `3072×384 clm=1` 为 1354.10 iter/s，最快比它高约 12.8%。该轮使用 Prime95 基准自己的核分配，未按外部 Affinity 实现纯 E 核控制，未记录功耗与频率。数值按 Prime95 的迭代口径计。[Prime95 原始结果](../../data/experiments/gwpoly_hx370_scaling/prime95-throughput/results.bench.txt) · [GWNUM 显式基准](../usage/TUNE.md#gwnum-系数-fft-调优)
 
@@ -14,11 +14,11 @@ ECM-ELF 0.80.0 使用 GWNUM 31.6 库 `4287d02fe0a30dbc` 测同一 1152K 长度�
 
 ### 系数 FFT 工作集的计算
 
-以实际 `gwsetup` 得到的 ISA、FFT 长度、Pass1、Pass2、clm、原位标志和模数形式为准。原生循环 FFT 的有效数据为 `8 × FFTLEN` 字节。GWNUM 用最后一个逻辑字的字节偏移加 8 得到 `gwnum_datasize()`，其中含布局填充。`gwnum_size()` 再计入头部、指针、对齐和分配器估计。Stage2 的系数行由 `gwalloc_array` 分配，以每个槽的对齐步距、指针表和周期性填充计实际分配。规划器用 `gwnum_size()+64` 作单槽预算，并另计阶段内同时存活的槽、打包行、polymult 工作区和裕量。[GWNUM 31.6 布局](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L1649) · [系数数组分配](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L7072) · [Stage2 预算](../../src/ecm/stage2/cpu/gwpoly.cpp#L999)
+以实际 `gwsetup` 得到的 ISA、FFT 长度、Pass1、Pass2、clm、原位标志和模数形式为准。原生循环 FFT 的有效数据为 `8 × FFTLEN` 字节。GWNUM 用最后一个逻辑字的字节偏移加 8 得到 `gwnum_datasize()`，其中含布局填充。`gwnum_size()` 再计入头部、指针、对齐和分配器估计。Stage2 的系数行由 `gwalloc_array` 分配，以每个槽的对齐步距、指针表和周期性填充计实际分配。规划器用 `gwnum_size()+64` 作单槽预算，并另计阶段内同时存活的槽、打包行、polymult 工作区和裕量。[GWNUM 31.6 布局](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L1649) · [系数数组分配](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L7072) · [Stage2 预算](../../src/cpu/stage2/gwpoly.cpp#L999)
 
-单次或并发变换的主要缓冲字节数为 `N × gwnum_size() + (gwmemused() − S) + T × (S + C)`。`N` 是同时使用的独立系数槽数，`S` 为 `SCRATCH_SIZE`，`C` 为每线程进位区，`T` 是同时分配工作区的 FFT 执行上下文数。共享变换表计一次。单个 FFT 的多个 helper 共用输入和输出，多路系数各用独立槽。Stage2 的 `parallel_points` 多路执行时保留根上下文，再为参与任务的 worker 各建一个 `gwclone`，根 scratch 与克隆 scratch 都计入分配。当估计实际峰值时还要计入 `gwasm_data`、其他常驻 GWNUM 值和阶段专用数组。[GWNUM 31.6 克隆](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L2952) · [固定内存口径](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L7965) · [Stage2 并行入口](../../src/ecm/stage2/cpu/gwpoly.cpp#L588)
+单次或并发变换的主要缓冲字节数为 `N × gwnum_size() + (gwmemused() − S) + T × (S + C)`。`N` 是同时使用的独立系数槽数，`S` 为 `SCRATCH_SIZE`，`C` 为每线程进位区，`T` 是同时分配工作区的 FFT 执行上下文数。共享变换表计一次。单个 FFT 的多个 helper 共用输入和输出，多路系数各用独立槽。Stage2 的 `parallel_points` 多路执行时保留根上下文，再为参与任务的 worker 各建一个 `gwclone`，根 scratch 与克隆 scratch 都计入分配。当估计实际峰值时还要计入 `gwasm_data`、其他常驻 GWNUM 值和阶段专用数组。[GWNUM 31.6 克隆](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L2952) · [固定内存口径](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L7965) · [Stage2 并行入口](../../src/cpu/stage2/gwpoly.cpp#L588)
 
-用生产链接的 GWNUM 31.6 静态库和 M19100069 枚举 1152K 循环 AVX-512 布局。`3072×384 clm=1` 的有效数据为 9 MiB，含布局间隙为 9.094 MiB，`gwnum_size()` 为 9,536,504 B。共享表 1,051,904 B，scratch 为 199,552 B，进位区为 24,576 B。`128×9216 clm=4` 的单值为 9.138 MiB，共享表 2,600,064 B，每线程 scratch 为 33,216 B，进位区为 1,024 B。布局字节在 1、4、8 个 FFT helper 设置下相同。按上述公式算 `-tune gwnum` 两槽往返的主要缓冲，`3072×384 clm=1` 的 4T/8T 单路协作约 20.05/20.90 MiB，四路/八路独立系数约 74.62/148.23 MiB。[尺寸探针](../../data/experiments/gwpoly_bw_20261202/fft_memory.csv) · [基准分配](../../src/ecm/stage1/montgomery/cpu/gwnum_fft_bench.cpp#L23)
+用生产链接的 GWNUM 31.6 静态库和 M19100069 枚举 1152K 循环 AVX-512 布局。`3072×384 clm=1` 的有效数据为 9 MiB，含布局间隙为 9.094 MiB，`gwnum_size()` 为 9,536,504 B。共享表 1,051,904 B，scratch 为 199,552 B，进位区为 24,576 B。`128×9216 clm=4` 的单值为 9.138 MiB，共享表 2,600,064 B，每线程 scratch 为 33,216 B，进位区为 1,024 B。布局字节在 1、4、8 个 FFT helper 设置下相同。按上述公式算 `-tune gwnum` 两槽往返的主要缓冲，`3072×384 clm=1` 的 4T/8T 单路协作约 20.05/20.90 MiB，四路/八路独立系数约 74.62/148.23 MiB。[尺寸探针](../../data/experiments/gwpoly_bw_20261202/fft_memory.csv) · [基准分配](../../src/cpu/gwnum/gwnum_fft_bench.cpp#L23)
 
 ## HX 370 的 2P 内存预算
 
@@ -29,7 +29,7 @@ ECM-ELF 0.80.3、GWNUM 31.6 DLL `29d2cce93b2fcf0c` 在 Windows 上运行 M191000
 
 ### 投影 G 树与分母工作区复用
 
-上述 37 批样本的 G 树、折叠和 giant 点生成分别占 126.45、85.39 和 71.71 秒。宽系数的投影 G 树在每个片内复用 GWNUM 上下文和多项式计划，完成底层配对及相邻合并后再接回树顶。D1050/P120 的满批使用 32、32、32、24 根的四个片，底部五次分工合为一次。投影分母行从逐批申请改为整曲线工作区，短批只取对应长度，下降前释放。[实现](../../src/ecm/stage2/cpu/gwpoly.cpp#L620)
+上述 37 批样本的 G 树、折叠和 giant 点生成分别占 126.45、85.39 和 71.71 秒。宽系数的投影 G 树在每个片内复用 GWNUM 上下文和多项式计划，完成底层配对及相邻合并后再接回树顶。D1050/P120 的满批使用 32、32、32、24 根的四个片，底部五次分工合为一次。投影分母行从逐批申请改为整曲线工作区，短批只取对应长度，下降前释放。[实现](../../src/cpu/stage2/gwpoly.cpp#L620)
 
 同一保存点固定 B2=500,000、D/P=1050/120、1152K `3072×384 clm=1` 和 8192 MiB 规划及 Windows Job 硬限。HX 370 绑定逻辑 CPU 1、3，无 SMT，Windows 平衡电源方案。0.80.3（GWNUM DLL `29d2cce93b2fcf0c`）与 0.80.4（`f6591ba45783d698`）各跑两条，均返回 NF，没有记录频率和功耗。整曲线计时包含曲线重建与引擎清理，排除存档读取和结果发布。整曲线均值从 66.33 降到 56.99 秒，G 树从 11.10 降到 9.74 秒，Windows Job 的进程内核 CPU 时间从 6.89 降到 4.83 秒。四条的进程提交峰值均约 7034 MiB。[基线 A](../../data/experiments/gwpoly_perf_20261202/base-a/) · [基线 B](../../data/experiments/gwpoly_perf_20261202/base-b/) · [新版 A](../../data/experiments/gwpoly_perf_20261202/final-a/) · [新版 B](../../data/experiments/gwpoly_perf_20261202/final-b/)
 
@@ -48,9 +48,9 @@ uProf PCM 6.0.1520 在 Hyper-V 根分区暴露 2 个 Core PMC、4 个 L3 PMC、4
 | 6E | 51.09 | 129.98 | 4.59 | 4.67 | 2.81 | 5.08 | 2947 |
 | 8E | 53.24 | 147.86 | 5.12 | 4.64 | 2.44 | 6.13 | 2938 |
 
-2P→4P 的频率基本持平。giant 的平均活跃核从 2.00 升至 3.68，IPC 从 1.51 降至 1.06，每批退休指令增加 26%，L3 未命中增加 34%。后两批的续算点链从 2.31 降到 2.08 秒，首批每条点链另做独立梯形。G 树仍能利用更多线程，墙钟缩短约 31%，每批 L3 未命中规模近似持平。1–2T 的折叠采用低半部延迟归一化，4T 及以上样本走常规分支，跨此边界的折叠耗时包含算法分支差异。[giant 点链与折叠源码](../../src/ecm/stage2/cpu/gwpoly.cpp#L1585)
+2P→4P 的频率基本持平。giant 的平均活跃核从 2.00 升至 3.68，IPC 从 1.51 降至 1.06，每批退休指令增加 26%，L3 未命中增加 34%。后两批的续算点链从 2.31 降到 2.08 秒，首批每条点链另做独立梯形。G 树仍能利用更多线程，墙钟缩短约 31%，每批 L3 未命中规模近似持平。1–2T 的折叠采用低半部延迟归一化，4T 及以上样本走常规分支，跨此边界的折叠耗时包含算法分支差异。[giant 点链与折叠源码](../../src/cpu/stage2/gwpoly.cpp#L1585)
 
-6E 和 8E 都运行六条 giant 续算链。首轮 8E 比 6E 多耗 17.88 CPU 秒，折叠缩短 0.37 秒，giant 增加 0.53 秒，G 树差异约 0.03 秒，三个主循环窗口总和接近。6E 的首次 Core 数据未覆盖完整主循环，250 ms 间隔补测得到 55.67 秒及主循环 IPC 1.03。4E、8E 的主循环 IPC 分别为 1.59 和 1.00。不同采集轮次有波动，6E 与 8E 的整曲线排序需复测。[6E 补测](../../data/experiments/gwpoly_hw_20261202/6e-ipc-slow/analyzed.json) · [递推链数量约束](../../src/ecm/stage2/cpu/gwpoly.cpp#L953)
+6E 和 8E 都运行六条 giant 续算链。首轮 8E 比 6E 多耗 17.88 CPU 秒，折叠缩短 0.37 秒，giant 增加 0.53 秒，G 树差异约 0.03 秒，三个主循环窗口总和接近。6E 的首次 Core 数据未覆盖完整主循环，250 ms 间隔补测得到 55.67 秒及主循环 IPC 1.03。4E、8E 的主循环 IPC 分别为 1.59 和 1.00。不同采集轮次有波动，6E 与 8E 的整曲线排序需复测。[6E 补测](../../data/experiments/gwpoly_hw_20261202/6e-ipc-slow/analyzed.json) · [递推链数量约束](../../src/cpu/stage2/gwpoly.cpp#L953)
 
 保持 4P 的 Stage2 条件不变，在另一 CCX 的逻辑 CPU 17、19 分别加入两路复制。源和目标各 128 KiB 的复制用作 L2 内对照，另测源和目标各 64 MiB 的流式复制。按两种顺序各做一组，每组的 L2 对照、流式复制主循环分别为 11.81、14.36 秒与 10.11、21.18 秒。两组 4P 有效频率均约 4.0 GHz，每批核心内存或 I/O 来源填充均增加约 20%。流式复制下两组均减速，幅度差异较大，支持共享访存路径是扩展制约之一。核心填充事件覆盖回到这些核的缓存行，DRAM 控制器总读写带宽缺测。[正序 L2](../../data/experiments/gwpoly_hw_20261202/4p-fills-local/analyzed.json) · [正序流式](../../data/experiments/gwpoly_hw_20261202/4p-fills-stream/analyzed.json) · [反序 L2](../../data/experiments/gwpoly_hw_20261202/4p-fills-local-reverse/analyzed.json) · [反序流式](../../data/experiments/gwpoly_hw_20261202/4p-fills-stream-reverse/analyzed.json)
 
@@ -60,7 +60,7 @@ uProf PCM 6.0.1520 在 Hyper-V 根分区暴露 2 个 Core PMC、4 个 L3 PMC、4
 
 沿用上述存档和 8192 MiB 双限。线程扫描使用 D840/P96、B2=291,059 和 DLL `d93830224dc789ae`。4P 的 4 条链与 3 条链各按正反顺序跑两次，giant 均值为 3.88 和 3.33 秒，首批均值为 2.20 和 1.75 秒。2 条链的单次结果为 3.93 秒，其中续算两批需 2.05 秒。8E 固定其他阶段后，G 树用 8、6、4 个 worker 各测一次，分别为 4.77、4.66、5.21 秒。折叠用 8、6、4 个线程分别为 2.77、2.93、3.43 秒。保留原阶段并行度，并将不超过六条 giant 链的首批种子改为一次带后继的梯形加相邻点差分加法。续算复用同一批槽位。[线程对照与 QPC 窗口](../../data/experiments/gwpoly_phase_20261202/)
 
-G 树配对在片内轮换已用完的线性系数槽。投影紧凑整批至少四批且双副本超预算时，先预转置 R 并释放倒数原行，首批折叠完成后释放 Z 行，再预转置 F 并释放原 F，随后复建 Z 行。下降用预转置 R 对满行 H 做高半积。备有短尾时继续使用现有折叠路径。[G 树源码](../../src/ecm/stage2/cpu/gwpoly.cpp#L620) · [Prime95 F/R 预处理](../../.refactor/prime95/ecm.cpp#L9318)
+G 树配对在片内轮换已用完的线性系数槽。投影紧凑整批至少四批且双副本超预算时，先预转置 R 并释放倒数原行，首批折叠完成后释放 Z 行，再预转置 F 并释放原 F，随后复建 Z 行。下降用预转置 R 对满行 H 做高半积。备有短尾时继续使用现有折叠路径。[G 树源码](../../src/cpu/stage2/gwpoly.cpp#L620) · [Prime95 F/R 预处理](../../.refactor/prime95/ecm.cpp#L9318)
 
 4P 对照固定 D1050/P120、B2=552,824、1152K `3072×384 clm=1`，共四个满批。实验 DLL `bdb9a239b712acb7` 在同一程序中逐项启用改动，每档一次 NF。Windows 平衡电源计划，未测功耗或频率，整曲线计时包含重建和引擎清理、排除存档读取和发布。G 树轮换使 G 树时间从 7.28 降到 7.08 秒，加入共享种子后首批 giant 从 2.23 降到 1.41 秒。加入 F/R 替换后，三次续算折叠合计从 3.85 降到 3.77 秒，整曲线由 45.28 增至 46.10 秒，提交峰值从 7440.45 降到 7399.50 MiB。[基线](../../data/experiments/gwpoly_phase_20261202/short-control/summary.json) · [G 树轮换](../../data/experiments/gwpoly_phase_20261202/short-rotate/summary.json) · [共享种子](../../data/experiments/gwpoly_phase_20261202/short-seed/summary.json) · [F/R 替换](../../data/experiments/gwpoly_phase_20261202/short-replace/summary.json)
 
@@ -80,7 +80,7 @@ SMBIOS 报告四个 32 位通道、配置速度 7500 MT/s，理论总带宽 120 
 
 ## 5M–19.1M 位 G 树上层分工
 
-在系数 FFT 长度至少 256K、半节点宽度至少 16 的层，若有多个乘积且个数小于可用线程数，节点数至多为三个或至多为线程数的一半时，仿射和射影 G 树改用根 context 的 polymult 线程池逐节点处理。每次乘积内部按系数 FFT 数据行并行，短侧不满的节点也使用该线程池。系数存储和舍入门限沿用原规则。[分工与节点合并](../../src/ecm/stage2/cpu/gwpoly.cpp#L619)
+在系数 FFT 长度至少 256K、半节点宽度至少 16 的层，若有多个乘积且个数小于可用线程数，节点数至多为三个或至多为线程数的一半时，仿射和射影 G 树改用根 context 的 polymult 线程池逐节点处理。每次乘积内部按系数 FFT 数据行并行，短侧不满的节点也使用该线程池。系数存储和舍入门限沿用原规则。[分工与节点合并](../../src/cpu/stage2/gwpoly.cpp#L619)
 
 HX 370 上用 σ=26 的 Edwards 保存点测 M5000011 和 M10000019，B1 分别为 8192、4096。固定 D1260/P144、紧凑整批布局和 8192 MiB 规划与进程提交硬限，关闭运行时调优及 B2 凑整。AVX-512 FFT 分别为 288K `768×384 clm=2`、560K `896×640 clm=1`，均走仿射 G 树。4P 绑逻辑 CPU 1、3、5、7，8E 绑 9、11、13、15、17、19、21、23，无 SMT。Windows 为平衡电源，未测频率或功耗。各次均为单曲线，用曲线重建至引擎清理的计时。
 
@@ -154,7 +154,7 @@ Ryzen AI 9 HX 370 上用逻辑 CPU 1、3、5、7，4T、8192 MiB 规划预算。
 
 Ryzen AI 9 HX 370 上，M3033533 在实际 B2=800 万时，原实现 2T 整曲线用 40.73 秒，4T 用 34.65 秒。2T 和 4T 的 giant 分别为 10.63 和 9.55 秒，12 次 GMP 求逆合计均约 4.2 秒。G 树从 7.10 降至 4.98 秒，H 折叠从 5.42 降至 3.62 秒。两个线程档的 P=384 均低于原 baby 并行门槛，baby 分别耗时 3.26 和 3.23 秒。这里的 4T 总收益主要来自多项式阶段。使用 0.72.22 的 GWNUM 31.6 DLL `b41acdc523576065`，每档一次，2T 绑逻辑 CPU 1、3，4T 绑 1、3、5、7。[2T 原始记录](../../data/experiments/cpu_stage2_2t/baseline_3m_8m_2t/summary.json) · [4T 原始记录](../../data/experiments/cpu_stage2_2t/baseline_3m_8m_4t/summary.json)
 
-2T 且系数 FFT 长至少 65536 时，baby 分段门槛降至 128 根，让 P=384 的两段各自步进、归一化。在同样的线程和 FFT 条件下，紧凑布局可沿用单线程 H 折叠的延后归一化路径。低项仍需通过 AVX-512、环形载体及安全余量检查。延后归一化避免低项从 FFT 域往返一次，高项仍先归一化并参与商多项式计算。[阈值与折叠条件](../../src/ecm/stage2/cpu/gwpoly.cpp)
+2T 且系数 FFT 长至少 65536 时，baby 分段门槛降至 128 根，让 P=384 的两段各自步进、归一化。在同样的线程和 FFT 条件下，紧凑布局可沿用单线程 H 折叠的延后归一化路径。低项仍需通过 AVX-512、环形载体及安全余量检查。延后归一化避免低项从 FFT 域往返一次，高项仍先归一化并参与商多项式计算。[阈值与折叠条件](../../src/cpu/stage2/gwpoly.cpp)
 
 在相同实验 DLL `854e5f485daed747` 上单独切换四个候选。实际 B2=360 万时，第二次基线的 baby 是 3.26 秒，减小分段门槛后为 1.98 秒。两档 B2 下，H 延后归一化将折叠从 2.19 缩至 2.00 秒，以及从 5.41–5.59 缩至 5.06 秒。跨批复用上一批末尾两点在 800 万档将步进线程秒从 8.66–9.12 降至 7.51，giant 墙钟只从 10.39–10.82 降至 10.18 秒。另一段仍需走种子梯形，GMP 求逆次数也保持 12 次。将 G 树分片从 32 根改为 64 根，360 万档的 G 树约 3.12 秒。跨批种子和大分片均未接入。360 万档第一次基线用 33.40 秒，多个阶段同时变慢，其余对照约 27–28 秒，避免用这次偏慢的基线估计收益。[单项筛选、重复基线和命令](../../data/experiments/cpu_stage2_2t/)
 
@@ -256,7 +256,7 @@ Ryzen AI 9 HX 370 在 Hyper-V `hypervisorperfmon=System` 下重启后，AMD uPro
 | 2 | 3.868（4.000） | 1.99 | 26.002（4.001） | 22.202 | 8.230 | 19.481（53） |
 | 4 | 3.755（4.005） | 3.97 | 25.638（3.996） | 37.554 | 8.744 | 42.202（105） |
 
-Giant 的步进含种子梯形，归一化含前缀和反向扫描及进出 GW 格式的转换，求逆只计 `mpz_invert`。三项由各 worker 记录耗时再求和，线程同时执行的时间会重叠。Giant 墙钟还含缓冲分配与线程汇合。[计时实现](../../src/ecm/stage2/cpu/gwpoly.cpp)
+Giant 的步进含种子梯形，归一化含前缀和反向扫描及进出 GW 格式的转换，求逆只计 `mpz_invert`。三项由各 worker 记录耗时再求和，线程同时执行的时间会重叠。Giant 墙钟还含缓冲分配与线程汇合。[计时实现](../../src/cpu/stage2/gwpoly.cpp)
 
 4T 另在两个共享独立 L3 的小核（逻辑 CPU 17、19）上用同一复制循环施压。对照每核反复复制 256 KiB，源和目标可留在 1 MiB L2。流式组每核复制 64 MiB。两组的大核有效频率估计均约 4.0 GHz，每种负载各测一次。[16k 缓存对照](../../data/experiments/cpu_stage2_bandwidth_07221/cache_16k_4t/summary.json) · [16k 流式对照](../../data/experiments/cpu_stage2_bandwidth_07221/stream_16k_4t/summary.json) · [3M 缓存对照](../../data/experiments/cpu_stage2_bandwidth_07221/cache_3m_4t/summary.json) · [3M 流式对照](../../data/experiments/cpu_stage2_bandwidth_07221/stream_3m_4t/summary.json)
 
@@ -289,7 +289,7 @@ Giant 的步进含种子梯形，归一化含前缀和反向扫描及进出 GW �
 
 用同一计时 DLL `df9f690de977bb11` 分别运行全串行、仅并行打包、仅并行解包和两项并行。每个输入按正反顺序各测一轮，固定实际 B2=2,000,000、D/P=3570/384、紧凑半块布局及 4096 MiB 规划预算和 Windows Job 进程提交量硬限。两端沿用 GWNUM 31.6、AVX-512 FFT 196608，关闭 tune 和 B2 凑整。Ryzen AI 9 HX 370 的 4P 样本使用 M3033533 余因子（B1=50000，逻辑 CPU 1、3、5、7），4E 样本使用 M2813323 余因子（B1=250000，逻辑 CPU 17、19、21、23）。避让编译，主机另有 RTX 4070 Ti 任务，未采集 CPU 频率和功耗。[逐次命令与数据](../../data/experiments/cpu_stage2_f_conversion/)
 
-打包和解包分别计入 F 树建立和下降，子阶段单独记录系数数组分配、转换和线程分工开销。整曲线计入重构到引擎清理。[计时位置](../../src/ecm/stage2/cpu/gwpoly.cpp)
+打包和解包分别计入 F 树建立和下降，子阶段单独记录系数数组分配、转换和线程分工开销。整曲线计入重构到引擎清理。[计时位置](../../src/cpu/stage2/gwpoly.cpp)
 
 | 转换模式 | 4P 打包秒 | 4P 解包秒 | 4P 整曲线秒 | 4E 打包秒 | 4E 解包秒 | 4E 整曲线秒 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -306,9 +306,9 @@ Giant 的步进含种子梯形，归一化含前缀和反向扫描及进出 GW �
 
 ## 宽位 G 树低层并行
 
-普通逐层合并在每层至少 128 个节点时才把节点分给多个线程。单个首一多项式乘法的次数低于 64 时也只用一个线程。于是 P=384 的 G 树虽然能并行合并最底层的线性因子，次数 4、8、16、32 四层仍在调用线程上串行完成。Prime95 31.6 的 `ECM_POLYG_LEVEL_ZERO` 把相邻的 2–4 个线性因子交给 polymult 助手。ECM-ELF 将这个分工思路用于宽系数的 G 树，用同一个线程合并每片 32 个根的低层，再用原有多项式路径合并片根。[ECM-ELF 的 G 建树](../../src/ecm/stage2/cpu/gwpoly.cpp) · [Prime95 helper 调度](../../.refactor/p95v3106b01.source/ecm.cpp#L9379)
+普通逐层合并在每层至少 128 个节点时才把节点分给多个线程。单个首一多项式乘法的次数低于 64 时也只用一个线程。于是 P=384 的 G 树虽然能并行合并最底层的线性因子，次数 4、8、16、32 四层仍在调用线程上串行完成。Prime95 31.6 的 `ECM_POLYG_LEVEL_ZERO` 把相邻的 2–4 个线性因子交给 polymult 助手。ECM-ELF 将这个分工思路用于宽系数的 G 树，用同一个线程合并每片 32 个根的低层，再用原有多项式路径合并片根。[ECM-ELF 的 G 建树](../../src/cpu/stage2/gwpoly.cpp) · [Prime95 helper 调度](../../.refactor/p95v3106b01.source/ecm.cpp#L9379)
 
-紧凑半块布局的其他串行区仍占可见时间。P=384 时 baby 点的每段 256 根门槛只产生一个线程，下降的小节点依次处理。这组 G 树对照的两端均采用串行 F 系数转换。宽系数的 H 折叠使用 polymult 自身的线程，实际利用率也受内存吞吐影响。切换整段 GWNUM 自带线程前需实测是否与外层系数或节点线程重叠。[曲线流水线](../../src/ecm/stage2/cpu/gwpoly.cpp)
+紧凑半块布局的其他串行区仍占可见时间。P=384 时 baby 点的每段 256 根门槛只产生一个线程，下降的小节点依次处理。这组 G 树对照的两端均采用串行 F 系数转换。宽系数的 H 折叠使用 polymult 自身的线程，实际利用率也受内存吞吐影响。切换整段 GWNUM 自带线程前需实测是否与外层系数或节点线程重叠。[曲线流水线](../../src/cpu/stage2/gwpoly.cpp)
 
 测试使用 Ryzen AI 9 HX 370，4P 绑逻辑 CPU 1、3、5、7，4E 绑 17、19、21、23，均无 SMT 重用。每格一次，旧版按 4P、4E，候选按 4E、4P 串行，编译位于两组之间。固定 D/P=3570/384、紧凑半块布局、4096 MiB 规划预算及 Windows Job 进程提交量硬限，关闭 tune 和 B2 凑整。两端均用 GWNUM 31.6、AVX-512 FFT 196608，DLL 分别为 `bd91318b4b441489`（0.72.19 计时构建）和 `123de8570a8037ac`（0.72.20 开发构建）。主机使用 Windows 平衡电源计划，RTX 4070 Ti 有独立任务，未记录 CPU 功耗和频率。整曲线计入重构到引擎清理，平均占用以 Job CPU 秒除以整曲线秒估算。[命令、阶段与 Job 明细](../../data/experiments/cpu_stage2_parallel_g_tree/)
 
@@ -612,9 +612,9 @@ Ryzen AI 9 HX 370，Windows x64，两边均使用一个线程，绑定逻辑 CPU
 
 M262139 在 0.66.8、D/P=13860/1440、B2=1.2 亿时生成 8658 个 giant 点，构造 7 个 G 块。1T 诊断中，播种、递推和批归一化分别为 0.058、2.513、1.843 秒。GWNUM 计数分别为 4229、138525、103833 次系数 FFT。主循环的 G 树与 H 折叠另耗 5.412、5.037 秒。播种只占 giant 阶段约 1%，递推和归一化才是这组几何的主要成本。[基线诊断](../../data/experiments/stage2_cpu_hotspots/262139_120000000_13860_1_profile_10/run.log)
 
-- **Giant 点。** 差分链直接写最终坐标槽，后继点复用已经变换的坐标。梅森承载在 AVX-512/FMA3 上用融合乘减计算差分加法。归一化在前向遍历时用前缀分母积乘入分子，逆向遍历使用对应的逆积完成 `X/Z`。每个线程只用一个 GW 数保存当前前缀或逆积，原始分母留给非单位检测。该方法同时用于 baby 点的归一化。[CPU 点算术](../../src/ecm/stage2/cpu/gwpoly.cpp#L317)
-- **G 树。** 归一化后的横坐标已在 G 系数区中，叶对用隐含首项 `−1` 的短乘生成首一二次因子，各层原地合并。旧代码的 G 建树在该诊断中记录 183407 次系数 FFT。均匀分组将根乘法从 1024×416 改成 720×720，G 树两对中位数 5.266 → 5.491 秒。强制所有层批归一化的一对为 5.172 → 5.277 秒，两项均保留在实验数据中。[叶对与逐层合并](../../src/ecm/stage2/cpu/gwpoly.cpp#L430) · [孤立对照](../../data/experiments/stage2_cpu_hotspots/summary.json)
-- **H 折叠。** 首个满块直接计算低 P 项 `G−F`。之后用 G 工作区和 H 分别存储 `HG` 的低段和高段，商覆盖高段，低半乘减再覆盖 H。输入长度为 1 的尾块可直接将高段当作商。独立一对实验的折叠为 4.983 → 3.580 秒，进程峰值工作集 2041 → 1875 MiB。[CPU 折叠](../../src/ecm/stage2/cpu/gwpoly.cpp#L234) · [Prime95 的分段原地折叠](../../.refactor/p95v3106b01.source/ecm.cpp#L9458)
+- **Giant 点。** 差分链直接写最终坐标槽，后继点复用已经变换的坐标。梅森承载在 AVX-512/FMA3 上用融合乘减计算差分加法。归一化在前向遍历时用前缀分母积乘入分子，逆向遍历使用对应的逆积完成 `X/Z`。每个线程只用一个 GW 数保存当前前缀或逆积，原始分母留给非单位检测。该方法同时用于 baby 点的归一化。[CPU 点算术](../../src/cpu/stage2/gwpoly.cpp#L317)
+- **G 树。** 归一化后的横坐标已在 G 系数区中，叶对用隐含首项 `−1` 的短乘生成首一二次因子，各层原地合并。旧代码的 G 建树在该诊断中记录 183407 次系数 FFT。均匀分组将根乘法从 1024×416 改成 720×720，G 树两对中位数 5.266 → 5.491 秒。强制所有层批归一化的一对为 5.172 → 5.277 秒，两项均保留在实验数据中。[叶对与逐层合并](../../src/cpu/stage2/gwpoly.cpp#L430) · [孤立对照](../../data/experiments/stage2_cpu_hotspots/summary.json)
+- **H 折叠。** 首个满块直接计算低 P 项 `G−F`。之后用 G 工作区和 H 分别存储 `HG` 的低段和高段，商覆盖高段，低半乘减再覆盖 H。输入长度为 1 的尾块可直接将高段当作商。独立一对实验的折叠为 4.983 → 3.580 秒，进程峰值工作集 2041 → 1875 MiB。[CPU 折叠](../../src/cpu/stage2/gwpoly.cpp#L234) · [Prime95 的分段原地折叠](../../.refactor/p95v3106b01.source/ecm.cpp#L9458)
 
 对同一条 1.2 亿的诊断输入，新的递推和归一化 FFT 分别为 103841 和 60578 次，近似从每点 16、12 次降到 12、7 次。两段耗时为 1.747、0.979 秒。归一化沿用整张前缀表的候选也做了 60578 次 FFT，用时 1.333 秒。单槽方案同时减少前缀数组的读写。G 建树 FFT 为 181784 次。H 折叠做了 69188 次 FFT，比基线的 66321 次多，折叠时间从 5.037 降至 3.566 秒。FFT 计数无法表示外层多项式 FFT、活跃系数数组和访存的总成本。每个诊断构建各跑了一条曲线，整曲线性能另用无探针构建测量。[新诊断日志](../../data/experiments/stage2_cpu_hotspots/262139_120000000_13860_1_finalprobe_40/run.log) · [保留前缀表的候选](../../data/experiments/stage2_cpu_hotspots/262139_120000000_13860_1_fullprofile_30/run.log)
 
@@ -684,7 +684,7 @@ M65521 正式版三对分别快 6.23%、3.64%、6.24%。M262139 的候选两对�
 
 ## 0.66.6 折叠低半乘减
 
-每个 G 块合入后需要低 P 项余式 `T − QF`。polymult 用一次 FNMADD 生成这些系数；F 的首一项只对 P 次及更高次有贡献，低半乘积只传入 P 个系数。选型、B2 和树策略均沿用 0.66.5。数学自检覆盖整除、非零余式、非满 G 块和独立 GMP Horner。[CPU 求余](../../src/ecm/stage2/cpu/gwpoly.cpp) · [Prime95 对应折叠](../../.refactor/p95v3106b01.source/ecm.cpp#L9474)
+每个 G 块合入后需要低 P 项余式 `T − QF`。polymult 用一次 FNMADD 生成这些系数；F 的首一项只对 P 次及更高次有贡献，低半乘积只传入 P 个系数。选型、B2 和树策略均沿用 0.66.5。数学自检覆盖整除、非零余式、非满 G 块和独立 GMP Horner。[CPU 求余](../../src/cpu/stage2/gwpoly.cpp) · [Prime95 对应折叠](../../.refactor/p95v3106b01.source/ecm.cpp#L9474)
 
 同一台 HX 370，GWNUM 31.6，4096 MiB，B1=1000、sigma=26，沿用下节相同绑定、编译避让、时钟及计时口径。基线 DLL 为 9fa1e4b4a573dbb5，融合 DLL 为 99456e237f73b9b2。三个重复的条件交替基线／候选顺序，表取各侧中位数；生产 B2 两行各追加一对，先候选后基线。每对都完成两条 NF。折叠列包含在整曲线计时内。
 
@@ -724,7 +724,7 @@ Windows x64，Ryzen AI 9 HX 370，MSVC Release，GWNUM 31.6，本地 DLL 构建 
 
 GPU 队列可在上一条曲线使用设备时，提前在主机验证下一条记录、读取调优信息。CPU 队列在读档时已经重建 Edwards 的 A24，执行时核对记录指纹并复用 A24。上表的 init 还包括依赖当前 Q 的 baby 点、F 树、倒数以及工作区分配，这些都会消耗 CPU 和内存带宽。两组 init 占整曲线时间约 49% 和 61%；这个比例不能直接用作可节省时间。
 
-当前保留串行曲线和曲线内多线程。值得单独试验的是在相同 N、承载形式、D、FFT 安全余量和线程预算下复用只读几何或已验证 FFT 计划。验证用同一多曲线 save，对比整队列吞吐量和单进程峰值内存，并检查逐曲线结果、停止与恢复。双工作区并发预建整个 F 树的收益仍待该对照确认。[GW 初始化边界](../../src/ecm/stage2/cpu/gwpoly.cpp) · [GPU 曲线预取与准入](../../src/ecm/stage2/task.cpp)
+当前保留串行曲线和曲线内多线程。值得单独试验的是在相同 N、承载形式、D、FFT 安全余量和线程预算下复用只读几何或已验证 FFT 计划。验证用同一多曲线 save，对比整队列吞吐量和单进程峰值内存，并检查逐曲线结果、停止与恢复。双工作区并发预建整个 F 树的收益仍待该对照确认。[GW 初始化边界](../../src/cpu/stage2/gwpoly.cpp) · [GPU 曲线预取与准入](../../src/ecm/stage2/task.cpp)
 
 ## 0.65.0 本地 DLL 与静态链接
 

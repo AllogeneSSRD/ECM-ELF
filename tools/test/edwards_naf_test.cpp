@@ -1,7 +1,7 @@
 #include "ecm/stage1/scalar.h"
-#include "ecm/stage1/edwards/cpu/ecm_edwards_cpu.h"
-#include "../../src/ecm/curve/edwards.h"
-#include "../../src/ecm/stage1/edwards/cuda/edwards_slice.h"
+#include "cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "../../src/common/curve/edwards.h"
+#include "../../src/cuda/stage1/edwards/edwards_slice.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>

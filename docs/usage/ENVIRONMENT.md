@@ -81,7 +81,7 @@ OpenCL Stage1 早期环境入口也已迁至命令行。当前入口见 [Stage1 
 | `ECM_EDWARDS_HOST_MEMORY_MIB` | 未设置，上限按可用主机内存估算 | Edwards CGBN 主机暂存测试，设无符号 MiB 整数以进一步压低预算。 |
 | `ECM_EDWARDS_GPU_MEMORY_MIB` | 未设置，上限按可用显存与 `naf_memory_mb` 估算 | Edwards CGBN 设备内存测试，设无符号 MiB 整数以进一步压低预算。适用时会缩小窗口或回退 binary，仍不足会报错。 |
 
-主机和设备的测试上限都支持 `0`，无效数值沿用正常预算。相关实现见 [Montgomery 策略](../../src/ecm/stage1/montgomery/cuda/host_policy.cpp)、[切片提交](../../src/ecm/stage1/cuda_slices.h)、[Edwards 策略](../../src/ecm/stage1/edwards/cuda/workflow.cpp)和[设备内存准入](../../src/ecm/stage1/edwards/cuda/runtime.cpp)。
+主机和设备的测试上限都支持 `0`，无效数值沿用正常预算。相关实现见 [Montgomery 策略](../../src/cuda/stage1/montgomery/host_policy.cpp)、[切片提交](../../src/cuda/stage1/cuda_slices.h)、[Edwards 策略](../../src/cuda/stage1/edwards/workflow.cpp)和[设备内存准入](../../src/cuda/stage1/edwards/runtime.cpp)。
 
 ### Montgomery PRAC
 
@@ -100,7 +100,7 @@ OpenCL Stage1 早期环境入口也已迁至命令行。当前入口见 [Stage1 
 | `ECM_PRAC_WINDOW_WARMUP` | `2`，`0…32` | 窗口预热轮数。 |
 | `ECM_PRAC_WINDOW_DUMP` | `0`，可设 `1` | 打印窗口结束时的设备点，供参考实现复核。 |
 
-设置 `ECM_PRAC_WINDOW` 或非基线 `ECM_PRAC_VARIANT` 时须已选 PRAC。如果 TOML 中已有 `cuda_montgomery_chain`，可以在其中设 `"prac"`。窗口循环不代表完整 B1 的曲线吞吐。实现见 [CUDA PRAC 运行](../../src/ecm/stage1/montgomery/cuda/prac/runtime.cu)和[计划生成](../../src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp)。
+设置 `ECM_PRAC_WINDOW` 或非基线 `ECM_PRAC_VARIANT` 时须已选 PRAC。如果 TOML 中已有 `cuda_montgomery_chain`，可以在其中设 `"prac"`。窗口循环不代表完整 B1 的曲线吞吐。实现见 [CUDA PRAC 运行](../../src/cuda/stage1/montgomery/prac/runtime.cu)和[计划生成](../../src/common/stage1/montgomery/prac/ecm_prac_plan.cpp)。
 
 ### Edwards NTT 和 CPU
 
@@ -112,7 +112,7 @@ OpenCL Stage1 早期环境入口也已迁至命令行。当前入口见 [Stage1 
 | `ED_SOA_DEBUG` | 未设置时关闭。设任意值即开启 | CPU Edwards SIMD 的字典、归约、点乘和检查点诊断。即使设 `0` 也会输出。 |
 | `ED_SOA_DUMP_STEP` | `0`。正整数为间隔（NAF 数字数） | 与 `ED_SOA_DEBUG` 一起用，按间隔打印 lane 0 全坐标，便于对拍。 |
 
-建表默认条件见 [GPU NTT 选型](../../src/ecm/stage1/cuda/ntt/workflow.cpp)。CPU 计时与调试输出见 [标量 NAF](../../src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.cpp)和 [IFMA NAF](../../src/ecm/stage1/edwards/cpu/simd_edwards.cpp)。
+建表默认条件见 [GPU NTT 选型](../../src/cuda/stage1/ntt/workflow.cpp)。CPU 计时与调试输出见 [标量 NAF](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp)和 [IFMA NAF](../../src/cpu/stage1/edwards/simd_edwards.cpp)。
 
 ## 公共运行时和 GUI
 

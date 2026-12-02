@@ -104,7 +104,7 @@ CPU、CUDA 和 OpenCL 的 worktodo 与 `--save` 使用同一发布流程。任�
 
 Stage1 批次按无符号 64 位 σ 排序。先保存曲线终点，再发布内部 JSONL 和提交行。因子行沿用批次排序，NF 汇总成一行放在因子行之后，B2=B1。NTT 子批可提前发布已验证的因子，整批完成时跳过已发布的因子。
 
-Stage1 保存算术 ckpt 和配套的 `*.publish.ckpt`。后者冻结本批内外两份输出的确切字节和确认状态。发布成功且队列交接完成后清理任务 ckpt。 [Stage1 批次入口](../../src/ecm/stage1/task.cpp) · [发布实现](../../src/io/results.cpp)
+Stage1 保存算术 ckpt 和配套的 `*.publish.ckpt`。后者冻结本批内外两份输出的确切字节和确认状态。发布成功且队列交接完成后清理任务 ckpt。 [Stage1 批次入口](../../src/common/stage1/task.cpp) · [发布实现](../../src/io/results.cpp)
 
 ## 隐私与提交检查
 

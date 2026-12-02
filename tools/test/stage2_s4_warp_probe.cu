@@ -6,8 +6,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
-#include "../../src/ecm/stage2/cuda/device/point.cuh"
-#include "../../src/ecm/stage2/cuda/device/s4_reduce.cuh"
+#include "../../src/cuda/stage2/device/point.cuh"
+#include "../../src/cuda/stage2/device/s4_reduce.cuh"
 // The probe uses the exact production S4 implementation.
 static int probe_policy=0,probe_kernel=1;
 int ecm_stage2_s4_coop_mode(){return probe_policy;}

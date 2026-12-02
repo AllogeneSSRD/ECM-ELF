@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-param([string]$Build='build_stage2_cpu_local',[int]$Jobs=8,[string]$VcVars='')
+param([string]$Build='build_local/stage2-cpu',[int]$Jobs=8,[string]$VcVars='')
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if(-not [IO.Path]::IsPathRooted($Build)){$Build=Join-Path $repo $Build}

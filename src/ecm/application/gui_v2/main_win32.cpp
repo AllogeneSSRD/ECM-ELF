@@ -4,7 +4,7 @@
 #include "ui/widgets.h"
 #include "app.h"
 #include "group_order_runner.h"
-#include "../../diagnostics/pari_host.h"
+#include "../../../diagnostics/pari_host.h"
 #include "pet/window.h"
 #include "pet/catalog.h"
 #include "ui/scroll.h"

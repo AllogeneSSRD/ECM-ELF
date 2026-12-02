@@ -42,6 +42,8 @@ worker 写出 Stage1 存档和 `finished` 记录后，在同一个 `.add` 末尾
 
 ## 程序与输入
 
+用 `ecm stage1 [选项]` 或 `ecm_cuda stage1 [选项]` 启动 Stage1。旧命令可继续省略 `stage1`，配置和参数沿用原来的写法。例如，`ecm stage1 --config ecm.toml --worker 1` 处理指定队列。显式选择另一种已安装的 GPU 后端时，阶段入口交给同目录的对应 Stage1 程序。
+
 正常计算/队列启动输出公共程序名和版本；`--version` 只输出版本后退出，不启动计算。`--gpu-info` 等机器查询保持原输出结构。
 
 `-h`、`-help`、`--help` 和 `/?` 显示同一份帮助，按曲线与任务、队列与交接、GPU、CPU/NAF、存档及诊断排列。曲线构造统一使用 `--param e|m0|m2|m3`。
@@ -372,9 +374,9 @@ Stage1 与 Stage2 仍为独立可执行文件。GUI 按队列行自动选择并�
 ## 代码入口
 
 - [main.cpp](../../src/main.cpp)：命令行、TOML、队列、进度和交接。
-- [runtime.cu](../../src/ecm/stage1/montgomery/cuda/runtime.cu)：CUDA 设备调度与资源；曲线构造与结果转换在同目录 host_math.cpp，进度和诊断输出在 output.cpp，checkpoint codec 在 checkpoint.cpp。
-- [ecm_stage1_exp.cpp](../../src/ecm/stage1/scalar.cpp)：指数生成与缓存。
-- CPU 实现：[Montgomery](../../src/ecm/stage1/montgomery/cpu/)、[Edwards](../../src/ecm/stage1/edwards/cpu/)；各自拥有曲线流程和数学 checkpoint codec。
+- [runtime.cu](../../src/cuda/stage1/montgomery/runtime.cu)：CUDA 设备调度与资源；曲线构造与结果转换在同目录 host_math.cpp，进度和诊断输出在 output.cpp，checkpoint codec 在 checkpoint.cpp。
+- [ecm_stage1_exp.cpp](../../src/common/stage1/scalar.cpp)：指数生成与缓存。
+- CPU 的曲线流程和数学 checkpoint codec 见 [Montgomery](../../src/cpu/stage1/montgomery/) 和 [Edwards](../../src/cpu/stage1/edwards/)。
 
 ## 输入归一化与运行中编辑
 

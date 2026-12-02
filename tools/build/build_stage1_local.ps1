@@ -3,7 +3,7 @@
     Local Stage1 build for ecm_cuda, using the general Montgomery baseline.
 
 .DESCRIPTION
-    Uses build_stage1_local. PRAC can change in place; other valid local profiles
+    Uses build_local/stage1. PRAC can change in place; other valid local profiles
     are archived before configuring the fixed directory.
     Explicit BuildDir remains a final leaf. Defaults are in docs/usage/BUILD.md:
 
@@ -15,7 +15,7 @@
 
     The compile step uses tools\build\internal\parallel_nvcc.ps1 for independent CUDA TUs.
 
-.PARAMETER BuildDir   Explicit final directory; omitted uses build_stage1_local for local builds.
+.PARAMETER BuildDir   Explicit final directory; omitted uses build_local/stage1 for local builds.
 .PARAMETER Arch       CUDA architecture (default 89).
 .PARAMETER Jobs       Concurrent nvcc processes (default 8).
 .PARAMETER Tiers      Restrict the kernel tiers, e.g. "5120". Empty (default) = every tier.
@@ -24,7 +24,7 @@
 .PARAMETER KernelLayout  Compatibility spelling; only generated isolated modules are supported.
 .PARAMETER HostOnly    Verify all CUDA objects and refuse any CUDA compilation.
 .PARAMETER RelinkOnly  Removed unsafe bypass; use verified reuse or HostOnly instead.
-.PARAMETER Gmp / OpenSslRoot  Override the dependency paths when they are not the defaults.
+.PARAMETER Gmp / OpenSslRoot / OpenClRoot  Override the dependency paths when they are not the defaults.
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\build_stage1_local.ps1
@@ -47,6 +47,7 @@ param(
     [string]$Extra = "",       # extra cmake definitions, e.g. -Extra "-DECM_MERS_FOLD=1"
     [string]$Gmp = "",
     [string]$OpenSslRoot = "",
+    [string]$OpenClRoot = "",
     [string]$VcVars = "",
     [string]$CudaRoot = ""
 )
@@ -94,6 +95,16 @@ $configureOptions = @(
     "-DGMP_LIBRARY=$($Gmp -replace '\\','/')/lib/gmp.lib",
     "-DOPENSSL_ROOT_DIR=$OpenSslRoot"
 ) -join ' '
+if ($OpenClRoot) {
+    if (-not [IO.Path]::IsPathRooted($OpenClRoot)) { $OpenClRoot = Join-Path $repo $OpenClRoot }
+    $OpenClRoot = [IO.Path]::GetFullPath($OpenClRoot).Replace('\','/')
+    $openClLibrary = "$OpenClRoot/lib/x64/OpenCL.lib"
+    if (-not (Test-Path -LiteralPath $openClLibrary)) { $openClLibrary = "$OpenClRoot/lib/OpenCL.lib" }
+    if (-not (Test-Path -LiteralPath "$OpenClRoot/include/CL/cl.h") -or -not (Test-Path -LiteralPath $openClLibrary)) {
+        throw "OpenCL headers/import library not found under $OpenClRoot"
+    }
+    $configureOptions += " -DOpenCL_INCLUDE_DIR=`"$OpenClRoot/include`" -DOpenCL_LIBRARY=`"$openClLibrary`""
+}
 if ($Extra) { $configureOptions = "$configureOptions $Extra" }
 $buildProfile = New-EcmCudaProfile $repo $BuildRole stage1 production $Arch $cuda $vc $gmpDependency ([ordered]@{
     configure = $configureOptions; tiers = $Tiers; enable_prac = $(if ($EnablePrac) { '1' } else { '0' }); extra = $Extra })
@@ -106,7 +117,7 @@ if ($HostOnly -and (-not (Test-Path -LiteralPath (Join-Path $BuildDir 'compile_c
 if (-not $fixedLocal -or $HostOnly) { Assert-EcmCmakeToolchain $BuildDir $cuda $vc }
 Assert-EcmBuildProfile $BuildDir $buildProfile -ReadOnly:$HostOnly -ReconfigureLocalStage1:$fixedLocal
 if ($fixedLocal -and -not $HostOnly) { Assert-EcmCmakeToolchain $BuildDir $cuda $vc }
-$cfg = "-S `"$repo`" -B `"$BuildDir`" $configureOptions"
+$cfg = "-S `"$repo`" -B `"$BuildDir`" -DCMAKE_TRY_COMPILE_CONFIGURATION=Release $configureOptions"
 
 Write-Host "== LOCAL build rule: sm_$Arch, compression ON, no PTX, tiers='$(if ($Tiers) { $Tiers } else { 'all' })' =="
 Write-Host "   Montgomery PARAM0 PRAC and resident: $([bool]$EnablePrac)"

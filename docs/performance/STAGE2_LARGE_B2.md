@@ -169,7 +169,7 @@ D表的保守默认子集和尾块默认值保持不变。正常运行的阶段�
 
 对更大B2，最有区分度的是fold预算边界。建议先在实际B2约2.6×10¹²选一个高位宽save，通过原生规划找出预算内相邻的两个D，记录fold驻留、最大NTT、点尾路由及分阶段时间。若只有一个候选原生可行，再在同一D两侧调整fold预算以隔离驻留变化。两组比较分别回答几何与驻留问题。F树的锁页缓冲另按分配调用点追踪GPU空隙，已有快照池在完整曲线上的收益较小，详见[准备开销](STAGE2_PREPARATION.md#carry检查与oracle快照准备)。
 
-源码入口为[s4_warp_reduce.cuh](../../src/ecm/stage2/cuda/device/s4_warp_reduce.cuh#L136)的两组除数寄存器，以及[runtime_tune.h](../../src/ecm/stage2/planning/runtime_tune.h#L315)的`permits`。当前搜索对剩余曲线使用2R门槛，对试跑使用累计额外秒数预算。上述短队列收益采用引擎时间与独立单样本外推，队列墙钟还包括准备等成本。
+源码入口为[s4_warp_reduce.cuh](../../src/cuda/stage2/device/s4_warp_reduce.cuh#L136)的两组除数寄存器，以及[runtime_tune.h](../../src/common/stage2/planning/runtime_tune.h#L315)的`permits`。当前搜索对剩余曲线使用2R门槛，对试跑使用累计额外秒数预算。上述短队列收益采用引擎时间与独立单样本外推，队列墙钟还包括准备等成本。
 
 ## 固定D的承载追踪与大B2准入
 
@@ -200,7 +200,7 @@ M10267 的10232-bit Edwards余因子使用同一保存点和10267-bit梅森承�
 
 同预算下，D只增加0.53%，P增加15%，G树批数减少15个，引擎少17.18s（5.74%）。固定D时，396MiB刚低于所需的415466344字节，回退使引擎多31.15s（10.41%），其中fold增加25.38s。这个差异包含驻留路径的树根交接、数据移动和执行准备。三格共有偏小的arena，两个驻留格各记录585和674次overflow，结论适用于该预算和host frontier。证据为 `b2_boundary_v3`。汇总在 `data/benchmarks/stage2_s4_capacity_20261103/final.json`。
 
-原始曲线、追踪、按物理形状归属的时间与算子结果均位于 `data/experiments/stage2_s4_capacity_20261103/`。追踪范围见 [runtime.cpp](../../src/ecm/cuda/ntt/runtime.cpp#L1096) 和 [remainder.cpp](../../src/ecm/stage2/cuda/remainder.cpp#L461)，汇总由 [analyze_stage2_tree_trace.py](../../tools/bench/analyze_stage2_tree_trace.py) 生成。
+原始曲线、追踪、按物理形状归属的时间与算子结果均位于 `data/experiments/stage2_s4_capacity_20261103/`。追踪范围见 [runtime.cpp](../../src/cuda/ntt/runtime.cpp#L1096) 和 [remainder.cpp](../../src/cuda/stage2/remainder.cpp#L461)，汇总由 [analyze_stage2_tree_trace.py](../../tools/bench/analyze_stage2_tree_trace.py) 生成。
 
 ## 证据与复现
 
@@ -215,4 +215,4 @@ TODO按优先级：
 - 承载路线分离NTT/carry/pack并校准大长度tile/outer；F树准备需同时验证完整墙钟、host峰值及检查覆盖。
 - 在更多位宽和生产frontier预算下复测2.6e12的驻留边界，补测其他GPU及CPU有效频率。
 
-源码依据：[shape.cpp:283](../../src/ecm/cuda/ntt/shape.cpp#L283)为原生packing查询，[geometry.h:234](../../src/ecm/stage2/geometry.h#L234)为几何和预算估计，[portable_model.h:42](../../src/ecm/stage2/planning/portable_model.h#L42)按完整请求图计NTT/归约/传输工作；[s4_warp_reduce.cuh:59](../../src/ecm/stage2/cuda/device/s4_warp_reduce.cuh#L59)为缓存乘减，[runtime_tune.h:131](../../src/ecm/stage2/planning/runtime_tune.h#L131)保留auto配对保护。`profile_stage2_tree_trace.py`/`analyze_stage2_tree_trace.py`负责树阶段剖析及进程/提交归属审计。
+源码依据：[shape.cpp:283](../../src/cuda/ntt/shape.cpp#L283)为原生packing查询，[geometry.h:234](../../src/common/stage2/geometry.h#L234)为几何和预算估计，[portable_model.h:42](../../src/common/stage2/planning/portable_model.h#L42)按完整请求图计NTT/归约/传输工作；[s4_warp_reduce.cuh:59](../../src/cuda/stage2/device/s4_warp_reduce.cuh#L59)为缓存乘减，[runtime_tune.h:131](../../src/common/stage2/planning/runtime_tune.h#L131)保留auto配对保护。`profile_stage2_tree_trace.py`/`analyze_stage2_tree_trace.py`负责树阶段剖析及进程/提交归属审计。

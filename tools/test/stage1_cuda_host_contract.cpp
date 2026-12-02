@@ -1,10 +1,10 @@
-#include "../../src/ecm/stage1/montgomery/cuda/host_math.h"
-#include "../../src/ecm/stage1/execution.h"
-#include "../../src/ecm/stage1/sigma.h"
-#include "../../src/ecm/stage1/edwards/cuda/runtime.h"
-#include "../../src/ecm/stage1/edwards/cuda/edwards_internal.h"
-#include "../../src/ecm/stage1/edwards/cuda/memory.h"
-#include "../../src/ecm/curve/edwards.h"
+#include "../../src/cuda/stage1/montgomery/host_math.h"
+#include "../../src/common/stage1/execution.h"
+#include "../../src/common/stage1/sigma.h"
+#include "../../src/cuda/stage1/edwards/runtime.h"
+#include "../../src/cuda/stage1/edwards/edwards_internal.h"
+#include "../../src/cuda/stage1/edwards/memory.h"
+#include "../../src/common/curve/edwards.h"
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>

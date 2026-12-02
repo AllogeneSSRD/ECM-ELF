@@ -1,5 +1,5 @@
 # Build relocated OpenCL tools without configuring or compiling CUDA targets.
-param([string]$WorkerBuild='build_stage1_local',
+param([string]$WorkerBuild='build_local/stage1',
       [Parameter(Mandatory=$true)][string]$Build,
       [string[]]$Targets=@('main','sliced_cios_test','sliced_cios_8192_test','opencl_ecm_addsub',
           'opencl_ecm_montsqr','opencl_asm_selftest','opencl_mont_isa_export','opencl_addsub_isa_export'))

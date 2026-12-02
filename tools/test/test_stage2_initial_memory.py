@@ -40,8 +40,8 @@ def main():
                    NATIVE_MONT_FREE=frees[0],
                    NATIVE_BABY_ALLOC=allocate)
     template=ROOT/'tools/test/stage2_initial_memory_fixture.cpp'
-    header=ROOT/'src/ecm/stage2/planning/initial_memory.h'
-    text=template.read_text(encoding='utf-8').replace('"../../src/ecm/stage2/planning/initial_memory.h"',
+    header=ROOT/'src/common/stage2/planning/initial_memory.h'
+    text=template.read_text(encoding='utf-8').replace('"../../src/common/stage2/planning/initial_memory.h"',
         '"'+header.as_posix()+'"')
     for key,value in fragments.items():text=text.replace('// @'+key+'@',value)
     cpp=out/'fixture.cpp';cpp.write_text(text,encoding='utf-8')

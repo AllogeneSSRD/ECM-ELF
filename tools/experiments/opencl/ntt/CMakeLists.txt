@@ -9,12 +9,12 @@ set(ECM_WINDOWS_GMP_ROOT "${ECM_GMP_ROOT}")
 set(GMP_INCLUDE_DIR "${ECM_GMP_INCLUDE}")
 set(GMP_LIBRARY "${ECM_GMP_LIBRARY}")
 # Separate field runtime, Stage2 algorithms and GMP-only probes.
-add_library(ecm_opencl_ntt STATIC "${ECM_REPO}/src/ecm/opencl/ntt/runtime.cpp")
+add_library(ecm_opencl_ntt STATIC "${ECM_REPO}/src/opencl/ntt/runtime.cpp")
 add_library(ecm_opencl_stage2_ops STATIC
-    "${ECM_REPO}/src/ecm/stage2/opencl/polynomial.cpp"
-    "${ECM_REPO}/src/ecm/stage2/opencl/arithmetic.cpp"
-    "${ECM_REPO}/src/ecm/stage2/opencl/tree.cpp"
-    "${ECM_REPO}/src/ecm/stage2/opencl/points.cpp")
+    "${ECM_REPO}/src/opencl/stage2/polynomial.cpp"
+    "${ECM_REPO}/src/opencl/stage2/arithmetic.cpp"
+    "${ECM_REPO}/src/opencl/stage2/tree.cpp"
+    "${ECM_REPO}/src/opencl/stage2/points.cpp")
 target_link_libraries(ecm_opencl_stage2_ops PUBLIC ecm_opencl_ntt)
 foreach(library IN ITEMS ecm_opencl_ntt ecm_opencl_stage2_ops)
     target_compile_features(${library} PUBLIC cxx_std_17)
@@ -30,9 +30,9 @@ include("${ECM_REPO}/tools/build/internal/opencl_stage2.cmake")
 add_custom_target(opencl_ntt_resources ALL
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/ntt"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
-        "${ECM_REPO}/src/ecm/opencl/resources/ntt" "${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/ntt"
+        "${ECM_REPO}/src/opencl/resources/ntt" "${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/ntt"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
-        "${ECM_REPO}/src/ecm/opencl/resources/stage2" "${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/stage2")
+        "${ECM_REPO}/src/opencl/resources/stage2" "${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/stage2")
 foreach(probe IN ITEMS opencl_ntt_probe opencl_s4_probe opencl_stage2_probe opencl_points_probe)
     add_executable(${probe} "${ECM_REPO}/tools/test/${probe}.cpp")
     target_include_directories(${probe} PRIVATE "${ECM_REPO}/include")

@@ -6,13 +6,13 @@ Stage1 的计划日志用 `pipeline` 标出主要融合路径。需要核对下�
 
 ## CUDA 共用变换与调用边界
 
-两阶段的基础 NTT 库位于 `src/ecm/cuda/ntt/`。`FuseCtx` 及其执行器负责根表、二次幂 tile、外层 radix 和 DIF／DIT 调度。Stage1 阶梯的融合乘加与 Stage2 的频域乘积可以各自装入数据，再进入同一个 tile。4,096 点逆向 tile 的前六层在 warp 内完成，末三组 radix-4 由共用例程执行，最后一组直接写入全局输出。Stage1 的字典乘积和固定宽逆变换，以及 Stage2 的通用逆变换和双轴逆向行都调用该例程。Stage2 普通逆向 tile 在装入共享内存前完成点乘和归一化，减少一次块同步。[运行时](../../src/ecm/cuda/ntt/runtime.cpp) · [共享 tile](../../src/ecm/cuda/ntt/device/tile_pass.cuh) · [Stage1 融合乘积](../../src/ecm/stage1/cuda/ntt/ladder.cu) · [Stage2 双轴变换](../../src/ecm/stage2/cuda/device/two_axis.cu)
+两阶段的基础 NTT 库位于 `src/cuda/ntt/`。`FuseCtx` 及其执行器负责根表、二次幂 tile、外层 radix 和 DIF／DIT 调度。Stage1 阶梯的融合乘加与 Stage2 的频域乘积可以各自装入数据，再进入同一个 tile。4,096 点逆向 tile 的前六层在 warp 内完成，末三组 radix-4 由共用例程执行，最后一组直接写入全局输出。Stage1 的字典乘积和固定宽逆变换，以及 Stage2 的通用逆变换和双轴逆向行都调用该例程。Stage2 普通逆向 tile 在装入共享内存前完成点乘和归一化，减少一次块同步。[运行时](../../src/cuda/ntt/runtime.cpp) · [共享 tile](../../src/cuda/ntt/device/tile_pass.cuh) · [Stage1 融合乘积](../../src/cuda/stage1/ntt/ladder.cu) · [Stage2 双轴变换](../../src/cuda/stage2/device/two_axis.cu)
 
 两个可执行文件各自链接共用源码编译所得的目标文件。同一构建中，CUDA 架构、Goldilocks 选项和 device link 一致时，可以进一步共用编译目标以减少重复编译。两阶段仍各自持有设备上下文、根表和工作区。[CUDA 构建目标](../../CMakeLists.txt#L308)
 
-Stage1 的坐标路径可使用加权循环卷积。打包按梅森 digit 边界加权，去权后执行梅森回卷与 limb 进位。Stage2 双轴路径的系数轴也复用了这套权重表，当前由 Stage1 的 `weighted.cuh` 提供。G 树的单轴路径处理零填充的线性卷积，通过 Kronecker 槽恢复独立的多项式系数，再由 S4 做系数模归约。共用变换的接口是域元素、频谱布局、长度和归一化因子。调用方在各自卷积语义下检查系数界。[权重表](../../src/ecm/stage1/cuda/ntt/weighted.cuh) · [Stage2 双轴系数计划](../../src/ecm/stage2/cuda/device/two_axis.cu#L118) · [Stage2 线性乘积](../../src/ecm/stage2/cuda/product.cpp)
+Stage1 的坐标路径可使用加权循环卷积。打包按梅森 digit 边界加权，去权后执行梅森回卷与 limb 进位。Stage2 双轴路径的系数轴也复用了这套权重表，当前由 Stage1 的 `weighted.cuh` 提供。G 树的单轴路径处理零填充的线性卷积，通过 Kronecker 槽恢复独立的多项式系数，再由 S4 做系数模归约。共用变换的接口是域元素、频谱布局、长度和归一化因子。调用方在各自卷积语义下检查系数界。[权重表](../../src/cuda/stage1/ntt/weighted.cuh) · [Stage2 双轴系数计划](../../src/cuda/stage2/device/two_axis.cu#L118) · [Stage2 线性乘积](../../src/cuda/stage2/product.cpp)
 
-Stage1 与 Stage2 共用五点 DFT、根常量和 PFA 平面置换。Stage2 的实验路径用于驻留 G 树首层的单轴线性卷积。每个线程块完成两个操作数的五点 DFT 和五组 256 点 NTT、逐点乘法与逆变换，并按普通 digit 顺序写回。频域乘积使用 \(1/1280\) 归一化。执行仍用 2,048 字的步长，逆变换将第 1,280 字之后置零，进位和 S4 继续使用原来的工作区布局。准入沿用 Goldilocks 系数界，并要求两个输入的完整线性乘积能装进 1,280 点。[共用五点 DFT](../../src/ecm/cuda/ntt/device/radix5.cuh) · [PFA 卷积](../../src/ecm/cuda/ntt/device/pfa5.cuh) · [分派条件](../../src/ecm/cuda/ntt/runtime.cpp)
+Stage1 与 Stage2 共用五点 DFT、根常量和 PFA 平面置换。Stage2 的实验路径用于驻留 G 树首层的单轴线性卷积。每个线程块完成两个操作数的五点 DFT 和五组 256 点 NTT、逐点乘法与逆变换，并按普通 digit 顺序写回。频域乘积使用 \(1/1280\) 归一化。执行仍用 2,048 字的步长，逆变换将第 1,280 字之后置零，进位和 S4 继续使用原来的工作区布局。准入沿用 Goldilocks 系数界，并要求两个输入的完整线性乘积能装进 1,280 点。[共用五点 DFT](../../src/cuda/ntt/device/radix5.cuh) · [PFA 卷积](../../src/cuda/ntt/device/pfa5.cuh) · [分派条件](../../src/cuda/ntt/runtime.cpp)
 
 4,253 位输入采用 27 位 digit、每槽 316 个 digit。G 树首层的两个二项式各占至多 632 个 digit，完整乘积最多占 1,263 个位置。下一层的三项输入各占至多 948 个 digit，继续用 2,048 点变换。打开 `NTT_STAGE2_GTREE_PFA5=1` 后，实际命中的卷积在 `ntt_phase_row` 中计为 1,280 点，汇总中另列 `ntt_count_mixed_row`。该档的蝶形计数只包含 256 点子变换的八层 radix-2 工作量。[变换长度与批量实测](../performance/STAGE2.md#卷积次数gpu-时间与优化范围)
 
@@ -22,7 +22,7 @@ Stage1 与 Stage2 共用五点 DFT、根常量和 PFA 平面置换。Stage2 的�
 
 投影 $\mathbb Z/M\mathbb Z\to\mathbb Z/C\mathbb Z$ 保持加、减、乘和平方。因此，主机构造出的曲线常量、初始坐标和字典可以从 $C$ 提升为 $M$ 中的整数代表，GPU 按原 NTT 路径计算，回读后再投影到 $C$。这些输入在 $C$ 上对应原曲线和 sigma。
 
-所有求逆和因子分类使用 $C$。这包括主机构造、主机仿射字典、GPU 字典乘积树根的逆元、末点归一化和异常点的 x-only 重放。GPU 字典的乘积树升降仍在 $M$ 上运行，根逆元在 $C$ 上求得，下降后得到的坐标投影到 $C$ 仍满足批量归一化关系。已知因子不会作为目标模数中的新因子返回。单纯在发布时过滤因子无法代替这些求逆边界的处理。见 [Stage1 workflow](../../src/ecm/stage1/cuda/ntt/workflow.cpp)、[GPU 字典](../../src/ecm/stage1/cuda/ntt/ladder.cu)。
+所有求逆和因子分类使用 $C$。这包括主机构造、主机仿射字典、GPU 字典乘积树根的逆元、末点归一化和异常点的 x-only 重放。GPU 字典的乘积树升降仍在 $M$ 上运行，根逆元在 $C$ 上求得，下降后得到的坐标投影到 $C$ 仍满足批量归一化关系。已知因子不会作为目标模数中的新因子返回。单纯在发布时过滤因子无法代替这些求逆边界的处理。见 [Stage1 workflow](../../src/cuda/stage1/ntt/workflow.cpp)、[GPU 字典](../../src/cuda/stage1/ntt/ladder.cu)。
 
 保存点、checksum、因子验证和结果 JSON 继续使用实际目标 $C$，已知因子保留为任务元数据。Stage2 读取的也是 $C$ 上的归一化点。检查点身份额外绑定承载指数，快照以 $p$ 位规范整数编码。生产调优行分别记录 `target_bits` 和 `arithmetic_bits`，只合并两个位宽都相容的完整曲线样本。
 
@@ -66,17 +66,17 @@ flowchart LR
 
 加权 NTT 长度最多 64 点、承载指数最多 1024 位且未启用分段进位时，一个 warp 完成一个乘积的梅森归约。每个 lane 将去权系数写入本 warp 的共享内存，再按位区间汇集一个 32 位 limb。低位 limb 同时汇集越过第 $p$ 位的系数片段，最高 limb 的进位回到最低 limb。相邻 limb 的多位进位转移后，warp 投票标出终止或产生进位的 limb，每个 lane 据此求出自己的输入进位。所有 limb 都传递进位时，输出规范零。
 
-每个块处理同一输出坐标的至多四条曲线。归约直接写入点坐标槽，省去一组全局 limb 和的写入、读回以及一次 kernel 启动。Montgomery PARAM0 的末批乘积沿用原有标量位决定的坐标槽。见 [warp 归约](../../kernels/cuda/stage1_ntt_segments.cuh)、[乘积调度](../../src/ecm/stage1/cuda/ntt/ladder.cu) 和 [吞吐实测](../performance/STAGE1_MERSENNE_NTT.md#短加权乘积归约)。
+每个块处理同一输出坐标的至多四条曲线。归约直接写入点坐标槽，省去一组全局 limb 和的写入、读回以及一次 kernel 启动。Montgomery PARAM0 的末批乘积沿用原有标量位决定的坐标槽。见 [warp 归约](../../kernels/cuda/stage1_ntt_segments.cuh)、[乘积调度](../../src/cuda/stage1/ntt/ladder.cu) 和 [吞吐实测](../performance/STAGE1_MERSENNE_NTT.md#短加权乘积归约)。
 
 ### 512 点原生 Edwards 批量归约
 
-512 点加权 NTT 在原生 Edwards 每批至少 32 条曲线时，为每条曲线的每路输出分配一个 256 线程块。线程先合作去权，把整路 512 个系数保存在共享内存，随后在同一块内汇集各 limb。汇集按固定长度计算 digit 的起始位，环形进位使用原有的块内扫描，将规范结果直接写入坐标槽。每批乘积省去一次独立归约 kernel 启动以及每条曲线、每路输出的一组 64 位 limb 和写入与读回。[实现](../../src/ecm/stage1/cuda/ntt/ladder.cu) · [4060 Laptop 实测](../performance/STAGE1_MERSENNE_NTT.md#rtx-4060-laptop-多曲线瓶颈与-512-点归约)
+512 点加权 NTT 在原生 Edwards 每批至少 32 条曲线时，为每条曲线的每路输出分配一个 256 线程块。线程先合作去权，把整路 512 个系数保存在共享内存，随后在同一块内汇集各 limb。汇集按固定长度计算 digit 的起始位，环形进位使用原有的块内扫描，将规范结果直接写入坐标槽。每批乘积省去一次独立归约 kernel 启动以及每条曲线、每路输出的一组 64 位 limb 和写入与读回。[实现](../../src/cuda/stage1/ntt/ladder.cu) · [4060 Laptop 实测](../performance/STAGE1_MERSENNE_NTT.md#rtx-4060-laptop-多曲线瓶颈与-512-点归约)
 
 ### 单曲线融合归约
 
 2560 点单曲线在 \(p\ge53249\)、5120 点单曲线在 \(p\ge106497\) 时，去权、limb 汇集和段内扫描共用一个 CTA。每个 lane 从逆变换系数求本 limb 的和，warp 内用 shuffle 取得前一 limb 的高部。warp 首 lane 直接从输入系数重算前一 limb，包含段之间的邻接值。最低 limb 单独读取最高两 limb，计算模 \(2^p-1\) 的回卷。普通 limb 只扫描本区间，低两 limb 还检查回卷区间，短模数另处理第二次回卷。
 
-融合后直接生成段内结果与摘要。需规范化的输出由独立写回消费摘要，只供下一次 pack 的槽由 pack 解析。每步三批乘法各少一次独立汇集 kernel 和一次 limb 和的全局中转。实现见 [段进位内核](../../kernels/cuda/stage1_ntt_segments.cuh) 与 [批次调度](../../src/ecm/stage1/cuda/ntt/ladder.cu)。
+融合后直接生成段内结果与摘要。需规范化的输出由独立写回消费摘要，只供下一次 pack 的槽由 pack 解析。每步三批乘法各少一次独立汇集 kernel 和一次 limb 和的全局中转。实现见 [段进位内核](../../kernels/cuda/stage1_ntt_segments.cuh) 与 [批次调度](../../src/cuda/stage1/ntt/ladder.cu)。
 
 ### 原生 Edwards 的共享去权缓存
 
@@ -84,13 +84,13 @@ flowchart LR
 
 每个 256-limb CTA 先合作去权并缓存当前段及前一 limb 所需的连续系数。正常位置的 limb 汇集和 warp 首 lane 的进位使用同一缓存。低两 limb 的循环项及最低 limb 需要的高端系数从逆变换缓冲直接读取。这样每段内的相邻 limb 不必反复对同一系数乘逆权，而且不生成全局 limb 和中间表。跨段进位及规范化写回沿用现有规则。缓存大于 16 KiB 时使用原归约路径。启用条件和收益见 [两卡加权归约对照](../performance/STAGE1_MERSENNE_NTT.md#原生-edwards-共享去权缓存)。
 
-原生 Edwards 的加权长度达到 2560 时，可按计划的整数系数上界缩短 limb 汇集的扫描范围。设 $K=\operatorname{bit\_length}(U)$，启用 2XY 频域组合时统一取 $K=\operatorname{bit\_length}(4U)$。起点为 $b$ 的系数只可能覆盖到 $b+K-1$，因此对于起点为 $lo$ 的 limb，每个回卷区间的起始索引从第一个 $b\ge\max(0,lo-63)$ 改为第一个 $b\ge\max(0,lo-K+1)$。主机生成的索引表同时供共享缓存和普通归约使用。计算不出足够紧的界时沿用 64 位覆盖范围。日志 `stage1_ntt_plan.dataflow` 的 `0x20000` 位表示使用了缩短范围。[索引表](../../src/ecm/stage1/cuda/ntt/weighted.cuh) · [双卡实测](../performance/STAGE1_MERSENNE_NTT.md#宽档去权系数的扫描范围)
+原生 Edwards 的加权长度达到 2560 时，可按计划的整数系数上界缩短 limb 汇集的扫描范围。设 $K=\operatorname{bit\_length}(U)$，启用 2XY 频域组合时统一取 $K=\operatorname{bit\_length}(4U)$。起点为 $b$ 的系数只可能覆盖到 $b+K-1$，因此对于起点为 $lo$ 的 limb，每个回卷区间的起始索引从第一个 $b\ge\max(0,lo-63)$ 改为第一个 $b\ge\max(0,lo-K+1)$。主机生成的索引表同时供共享缓存和普通归约使用。计算不出足够紧的界时沿用 64 位覆盖范围。日志 `stage1_ntt_plan.dataflow` 的 `0x20000` 位表示使用了缩短范围。[索引表](../../src/cuda/stage1/ntt/weighted.cuh) · [双卡实测](../performance/STAGE1_MERSENNE_NTT.md#宽档去权系数的扫描范围)
 
 ### 加权归约索引表
 
 Stage1 加权计划和 CUDA Stage2 双轴乘积共用索引表。每个 32 位 limb 在全局内存中保存普通区间 `[first, end)`，共 8 字节。digit 起始位都小于 $p$，每个系数至多覆盖 64 位，因此只有最低两个 limb 可能收到模 $2^p-1$ 折叠回来的片段。两次回卷的区间都以 NTT 长度 $L$ 为终点。四个起始索引共 16 字节，随内核参数传入。合作去权时，第一块缓存两次回卷共用的后缀。加权和去权都使用完整的 64 位 Goldilocks 元素。
 
-主机按 digit 起始位 $b_j=\lceil pj/L\rceil$ 直接计算区间边界。对于 $0<b<p$，第一个满足 $b_j\ge b$ 的索引是 $\lfloor (b-1)L/p\rfloor+1$。$b=0$ 时用 0，$b\ge p$ 时用 $L$。该布局每个计划节省 $16\lceil p/32\rceil$ 字节的全局表空间，所有曲线共用这张表。 [建表与合作去权](../../src/ecm/stage1/cuda/ntt/weighted.cuh) · [融合归约](../../kernels/cuda/stage1_ntt_segments.cuh) · [固定形状实测](../performance/STAGE1_MERSENNE_NTT.md#加权归约索引表压缩)
+主机按 digit 起始位 $b_j=\lceil pj/L\rceil$ 直接计算区间边界。对于 $0<b<p$，第一个满足 $b_j\ge b$ 的索引是 $\lfloor (b-1)L/p\rfloor+1$。$b=0$ 时用 0，$b\ge p$ 时用 $L$。该布局每个计划节省 $16\lceil p/32\rceil$ 字节的全局表空间，所有曲线共用这张表。 [建表与合作去权](../../src/cuda/stage1/ntt/weighted.cuh) · [融合归约](../../kernels/cuda/stage1_ntt_segments.cuh) · [固定形状实测](../performance/STAGE1_MERSENNE_NTT.md#加权归约索引表压缩)
 
 ## Stage1 加权卷积的无符号系数界
 
@@ -108,7 +108,7 @@ $$
 
 原生 Edwards 选择 weighted 且长度为 0 时，按长度递增检查二次幂和支持的 radix-5。候选须满足 $L\le p$、最大 bpw 不超过 31 及用户上限、tile 能在二次幂子变换中执行，并通过系数界。跳过不合格短档后选择第一个通过的长度。强制指定不合格长度时报错。随 $p$ 变化的实际 digit 分布会使准入有间隙。
 
-`ntt_tight_weighted_bound` 默认开启。卷积和长度都为自动时，原生 Edwards 先检查只有收紧界才能准入的短计划。其余形状由常规选型处理，使用 x-only 标定的计划均按保守界准入。若 Edwards 的显式长度只满足无符号界，异常 x-only 重放重新推导长度。启动日志的 $U$ 取执行计划实际使用的整数包络。保守包络为松弛差值预留双倍乘积空间，融合乘加启用时另计加数。 [系数代码](../../src/ecm/stage1/cuda/ntt/weighted.cuh) · [选长代码](../../src/ecm/stage1/cuda/ntt/ladder.cu) · [双卡实测](../performance/STAGE1_MERSENNE_NTT.md#双卡加权自动选长矩阵)
+`ntt_tight_weighted_bound` 默认开启。卷积和长度都为自动时，原生 Edwards 先检查只有收紧界才能准入的短计划。其余形状由常规选型处理，使用 x-only 标定的计划均按保守界准入。若 Edwards 的显式长度只满足无符号界，异常 x-only 重放重新推导长度。启动日志的 $U$ 取执行计划实际使用的整数包络。保守包络为松弛差值预留双倍乘积空间，融合乘加启用时另计加数。 [系数代码](../../src/cuda/stage1/ntt/weighted.cuh) · [选长代码](../../src/cuda/stage1/ntt/ladder.cu) · [双卡实测](../performance/STAGE1_MERSENNE_NTT.md#双卡加权自动选长矩阵)
 
 ### Edwards 2XY 第一层频域融合
 
@@ -122,7 +122,7 @@ $E$、$G$、$H$ 的去权系数至多为 $2U$，$F$ 至多为 $4U$，且所有�
 
 批次初始化打包并变换 $D$，逐点平方得到共享偏置频谱，占 $8L$ 字节。倍点对 $X,Y,Z$ 做三次前向，对 $E,F,G,H$ 做四次逆向。组合频谱省去第一层的两批整数加减，分段计划可将四路进位交给下一次 pack。该路径要求原生 Edwards 加权卷积、紧界、warp 逆向 tile 和足够的显存。系数界外仍用原长度分别归约四个乘积，再做整数加减。
 
-128、256 和 512 点的单 tile 计划在逆变换读入时直接计算频域坐标。每个 CTA 按输出坐标读取原始 $X,Y,Z$ 频谱的相邻系数并计算所需的乘积，即刻进入 warp 逆变换。四个坐标合计每个频点使用 8 次域乘，省下每列一次频域组合 kernel 和四路中间频谱的全局写回。其余形状用独立组合 kernel，每个频点的 4 次域乘由四路输出共用。两条路径遵守同一个 $4U<q$ 上界。`stage1_ntt_plan.dataflow` 的 `0x10000` 位表示逆变换直接计算坐标。[组合内核](../../kernels/cuda/stage1_ntt_dataflow.cuh) · [逆变换与调度](../../src/ecm/stage1/cuda/ntt/ladder.cu) · [双卡实测](../performance/STAGE1_MERSENNE_NTT.md#逆变换读入时组合倍点频谱)
+128、256 和 512 点的单 tile 计划在逆变换读入时直接计算频域坐标。每个 CTA 按输出坐标读取原始 $X,Y,Z$ 频谱的相邻系数并计算所需的乘积，即刻进入 warp 逆变换。四个坐标合计每个频点使用 8 次域乘，省下每列一次频域组合 kernel 和四路中间频谱的全局写回。其余形状用独立组合 kernel，每个频点的 4 次域乘由四路输出共用。两条路径遵守同一个 $4U<q$ 上界。`stage1_ntt_plan.dataflow` 的 `0x10000` 位表示逆变换直接计算坐标。[组合内核](../../kernels/cuda/stage1_ntt_dataflow.cuh) · [逆变换与调度](../../src/cuda/stage1/ntt/ladder.cu) · [双卡实测](../performance/STAGE1_MERSENNE_NTT.md#逆变换读入时组合倍点频谱)
 
 原生 Edwards 的加权计划在变换长度至少 8192、采用 12 层 warp 输入 tile 且至少 24 条曲线时，使用固定的宽逆向 tile。每个 warp 先完成六层，随后三组 radix-4 从第 6、8、10 层进入，最后一组直接写出。蝶形共享索引与旋转因子偏移使用编译期常量，仍用 512 线程、32 KiB 共享内存和原有频谱布局。频域组合的输出与普通逐点乘积共用这一调度。`stage1_ntt_plan.dataflow` 的 `0x40000` 位表示启用。[双卡实测](../performance/STAGE1_MERSENNE_NTT.md#12-层固定逆向-tile)
 
@@ -132,31 +132,31 @@ $E$、$G$、$H$ 的去权系数至多为 $2U$，$F$ 至多为 $4U$，且所有�
 
 type 71 在 M31 和 M61 的中间变换之后保留坐标频谱。倍点用 X、Y、Z 的三份频谱计算三个平方和 XY。归约后，GPU 一次遍历混合基数字同时计算 E、F、G、H，共用字序索引和相邻字的进位处理。输出点的三个乘积以及按需计算的 T 共用这四份前向频谱。左操作数最后一次使用时，尾部可直接写回其频谱缓冲，H 复用 F 的缓冲。零列从 11 次独立操作数前向变换减到 7 次。尾部高度变换、逆变换和 CRT 仍按乘积执行。
 
-显存预算允许时，已用 NAF 字典项的四个坐标分量会预先变换。带符号的加点直接绑定表项。连续的 2、4 或 8 个零列共用一个 Graph。兼容的短进位计划在组内用 `carryFused` 把三个输出坐标直接交给下一列的中间变换。下一列先消耗复用乘法工作区中的 Z，再计算 XY。组尾恢复整数表示，所以独立列、加点、回读和检查点都使用整数坐标。`zero_carry_fused` 记录该计划是否启用了融合。投影字典的 Z 以整数形式保留，供分母核验和投影模乘使用。显存不足、计划不支持共享中间频谱或需要过多图实例时，继续用整数词表。恢复时按余下的 NAF 数字准备表项。 [实现](../../src/ecm/stage1/cuda/ntt/edwards_prpll.cu) · [基准](../performance/STAGE1_MERSENNE_NTT.md#edwards-prpll-fft3161)
+显存预算允许时，已用 NAF 字典项的四个坐标分量会预先变换。带符号的加点直接绑定表项。连续的 2、4 或 8 个零列共用一个 Graph。兼容的短进位计划在组内用 `carryFused` 把三个输出坐标直接交给下一列的中间变换。下一列先消耗复用乘法工作区中的 Z，再计算 XY。组尾恢复整数表示，所以独立列、加点、回读和检查点都使用整数坐标。`zero_carry_fused` 记录该计划是否启用了融合。投影字典的 Z 以整数形式保留，供分母核验和投影模乘使用。显存不足、计划不支持共享中间频谱或需要过多图实例时，继续用整数词表。恢复时按余下的 NAF 数字准备表项。 [实现](../../src/cuda/stage1/ntt/edwards_prpll.cu) · [基准](../performance/STAGE1_MERSENNE_NTT.md#edwards-prpll-fft3161)
 
-倍点首轮的四个乘积可以停在逆向中间变换。按两个素数分别计算 E、F、G、H 的线性组合，再用 `carryFused` 完成末级逆变换、CRT 进位和下一次的首趟变换。原有 E、F 的两个整数槽合用作临时频谱，显存预算不变。`inverse_sums=1` 表示启用了该路径。它要求可复用的短进位计划、32 位与 64 位域元素数相等的布局，以及容纳 `XX + YY - 2*CC` 的 CRT 余量。其余计划继续使用整数线性组合。 [实现](../../src/ecm/stage1/cuda/ntt/edwards_prpll.cu)
+倍点首轮的四个乘积可以停在逆向中间变换。按两个素数分别计算 E、F、G、H 的线性组合，再用 `carryFused` 完成末级逆变换、CRT 进位和下一次的首趟变换。原有 E、F 的两个整数槽合用作临时频谱，显存预算不变。`inverse_sums=1` 表示启用了该路径。它要求可复用的短进位计划、32 位与 64 位域元素数相等的布局，以及容纳 `XX + YY - 2*CC` 的 CRT 余量。其余计划继续使用整数线性组合。 [实现](../../src/cuda/stage1/ntt/edwards_prpll.cu)
 
-双宽单尾部计划优先用四路内核共享 X、Y 的高度正变换，并在尾部生成 E、F、G、H。在 SM89 的 `1:512:3:256:202` 形状，GF61 尾部先把 E 写入 X 的旧频谱缓冲，再读取 Z。四路内核不可用时可用三路共享尾部，由专用 `carryFused` 在读取时形成线性组合。日志的 `edwards_tail`、`late_z` 和 `mixed_carry` 记录实际采用的路径。Edwards 使用独立的 PRPLL 计划缓存标识，由现有 FFT 和 USE 配方重建。 [原生计划](../../src/ecm/stage1/cuda/ntt/prpll_builtin.inc) · [缓存](../../src/ecm/stage1/cuda/ntt/prpll_cache.cpp)
+双宽单尾部计划优先用四路内核共享 X、Y 的高度正变换，并在尾部生成 E、F、G、H。在 SM89 的 `1:512:3:256:202` 形状，GF61 尾部先把 E 写入 X 的旧频谱缓冲，再读取 Z。四路内核不可用时可用三路共享尾部，由专用 `carryFused` 在读取时形成线性组合。日志的 `edwards_tail`、`late_z` 和 `mixed_carry` 记录实际采用的路径。Edwards 使用独立的 PRPLL 计划缓存标识，由现有 FFT 和 USE 配方重建。 [原生计划](../../src/cuda/stage1/ntt/prpll_builtin.inc) · [缓存](../../src/cuda/stage1/ntt/prpll_cache.cpp)
 
-多曲线共享标量的 NAF 数字与获选的 FFT 配方，每条曲线有独立的 CUDA stream、坐标和字典。每个切片在共同起点开始，等所有活跃曲线完成再推进存档游标。输出沿用 NTT 的坐标分面布局，各条曲线分别完成因子检查与 Stage2 交接。 [批量回放](../../src/ecm/stage1/cuda/ntt/edwards_prpll.cu)
+多曲线共享标量的 NAF 数字与获选的 FFT 配方，每条曲线有独立的 CUDA stream、坐标和字典。每个切片在共同起点开始，等所有活跃曲线完成再推进存档游标。输出沿用 NTT 的坐标分面布局，各条曲线分别完成因子检查与 Stage2 交接。 [批量回放](../../src/cuda/stage1/ntt/edwards_prpll.cu)
 
 ## Stage1 三平面加权卷积
 
 对于 $L=3W$、$W=2^k$ 且 $8\le k\le17$，通用标量加权根 $\rho^L=2^p$ 只在 $p\equiv0\pmod3$ 时存在。取 $r=(-pW)\bmod3$，使 $p+Wr$ 可被 3 整除，再选择满足 $\lambda^W=2^{(-p-Wr)/3}$ 的 $\lambda$。在 $T^W=1$、$Z^3=2^r$ 的代数中，用 $X=\lambda TZ$ 表示 digit 的位置，故 $X^L=2^{-p}$。第 $i$ 个 digit 进入第 $i\bmod3$ 个平面的第 $i\bmod W$ 列，权重为 $2^{\lceil ip/L\rceil}\lambda^i 2^{r\lfloor i/3\rfloor}$。去权系数沿用现有整数上界，归一化因子为 $1/W$。
 
-三个平面各执行一趟 $W$ 点 NTT。3072 点及以下可将打包与满 tile 的前向变换合并，并在一个 CTA 内完成去权和整条余数进位。6144 点及以上按列并行打包，limb 汇集直接从三平面读取去权系数，再走分段梅森进位。逐频点三系数乘法或平方分别需要六次和五次 Goldilocks 域乘。逆向 tile 不超过 10 层时可将频点乘积与逆向 tile 合并。更大的 tile 先生成频谱乘积，再按平面执行逆变换，使每个逆向块只需一个平面的共享内存。满足 $4U<q$ 的原生 Edwards 倍点先生成四路组合频谱，再调用平面逆向 tile。`ntt_shape` 的前逆分解以 `3x(...)` 表示三个相同的二次幂平面，PFA 字段为 `0`。[权重表](../../src/ecm/stage1/cuda/ntt/weighted.cuh) · [变换和归约](../../src/ecm/stage1/cuda/ntt/ladder.cu) · [位宽与选型](../usage/TUNE.md#ntt-and-transform-sizes)
+三个平面各执行一趟 $W$ 点 NTT。3072 点及以下可将打包与满 tile 的前向变换合并，并在一个 CTA 内完成去权和整条余数进位。6144 点及以上按列并行打包，limb 汇集直接从三平面读取去权系数，再走分段梅森进位。逐频点三系数乘法或平方分别需要六次和五次 Goldilocks 域乘。逆向 tile 不超过 10 层时可将频点乘积与逆向 tile 合并。更大的 tile 先生成频谱乘积，再按平面执行逆变换，使每个逆向块只需一个平面的共享内存。满足 $4U<q$ 的原生 Edwards 倍点先生成四路组合频谱，再调用平面逆向 tile。`ntt_shape` 的前逆分解以 `3x(...)` 表示三个相同的二次幂平面，PFA 字段为 `0`。[权重表](../../src/cuda/stage1/ntt/weighted.cuh) · [变换和归约](../../src/cuda/stage1/ntt/ladder.cu) · [位宽与选型](../usage/TUNE.md#ntt-and-transform-sizes)
 
 ## P−1 的 Goldilocks + M61 CRT
 
 NTT 类型 12 同时计算模 Goldilocks 和模 M61 的加权卷积。两路使用统一的 digit 边界，各自使用域内权值。M61 的打包权值为 2 的幂，表项存储移位量，乘权用 61 位循环移位。两路打包共用 16 字节的 digit 表项。二次幂长度直接变换。三平面形状沿用 Goldilocks 的三次扭转，M61 在模 $2^{61}-1$ 的基域执行三点 DFT，以二次扩域打包偶、奇 digit。通用模乘对两个输入分别正变换，在频域中相乘，与模平方共用逆变换、CRT 和进位。二次扩域的频域乘法按共轭频点配对，每个线程同时写入 $C+iD$ 和 $\overline C+i\overline D$。三点逆变换在 M61 基域执行，保持这对共轭关系。M61 域加法的两个输入是规范代表元，求和后最多减一次模数。半长变换达到 65,536 点时使用 8 层共享内存 tile。
 
-设 $L$ 为 NTT 长度，$d=\lceil p/L\rceil$。选长要求 $2d+1+\lceil\log_2 L\rceil\le124$，因此无符号卷积系数落在两个域的模数乘积内。去权后从两个剩余类重构完整系数，按 word 汇集并用 Stage1 的分段进位恢复规范余数。普通底数 3 可以把一组至多四位的乘数折进最后一次平方的进位。B1 扩展以旧余数为底数，使用通用模乘。两条路径共用 Gerbicz 校验和规范余数检查点。[算术与运行入口](../../src/ecm/stage1/cuda/ntt/pm1_crt.cu) · [重放和校验](../../src/ecm/stage1/cuda/ntt/pm1_replay.h)
+设 $L$ 为 NTT 长度，$d=\lceil p/L\rceil$。选长要求 $2d+1+\lceil\log_2 L\rceil\le124$，因此无符号卷积系数落在两个域的模数乘积内。去权后从两个剩余类重构完整系数，按 word 汇集并用 Stage1 的分段进位恢复规范余数。普通底数 3 可以把一组至多四位的乘数折进最后一次平方的进位。B1 扩展以旧余数为底数，使用通用模乘。两条路径共用 Gerbicz 校验和规范余数检查点。[算术与运行入口](../../src/cuda/stage1/ntt/pm1_crt.cu) · [重放和校验](../../src/cuda/stage1/ntt/pm1_replay.h)
 
 ## Stage1 radix-5 PFA
 
 加权 Stage1 在 \(L=5W\)、\(W=2^k\) 的变换上使用 PFA 分解。选 \(r\in\{1,2,3,4\}\) 使 \(1+rW\equiv0\pmod 5\)，用 \(n=(1+rW)i+Wj\bmod L\) 表示系数序号。两个因子互素，五点 DFT 和 \(W\) 点 NTT 因此可以独立执行。频点按相同置换排列，逐点乘加保持原有卷积含义。
 
-输入置换合入加权 pack，逆置换合入五点逆变换的写回。每个线程拥有同一列 \(i=n\bmod W\) 的五个值，只在本线程的共享内存槽中轮换，保持各平面的全局读写连续。不同线程的逆变换写回互不相交，因此可以原位执行。256 线程块使用 10 KiB 动态共享内存。每个方向省去 \(4W\) 次 Goldilocks 域乘，长度 10240 时两张旋转因子表合计少用 128 KiB 设备内存。实现与调度见 [radix-5 内核](../../kernels/cuda/stage1_ntt_radix5.cuh) 和 [Stage1 NTT ladder](../../src/ecm/stage1/cuda/ntt/ladder.cu)。
+输入置换合入加权 pack，逆置换合入五点逆变换的写回。每个线程拥有同一列 \(i=n\bmod W\) 的五个值，只在本线程的共享内存槽中轮换，保持各平面的全局读写连续。不同线程的逆变换写回互不相交，因此可以原位执行。256 线程块使用 10 KiB 动态共享内存。每个方向省去 \(4W\) 次 Goldilocks 域乘，长度 10240 时两张旋转因子表合计少用 128 KiB 设备内存。实现与调度见 [radix-5 内核](../../kernels/cuda/stage1_ntt_radix5.cuh) 和 [Stage1 NTT ladder](../../src/cuda/stage1/ntt/ladder.cu)。
 
 2560 至 163840 点的七档混合长度都支持把五点逆变换与去权、limb 汇集合并。每块计算五个平面各 128 列，将去权后的系数留在共享内存，随后每个 warp 汇集一个平面的 32 位 limb 和。每个 limb 由包含其最后一个贡献 digit 的列块写出。块左侧缓存八个循环列，最短 digit 至少为 12 位时覆盖 64 位系数与 32 位 limb 的交叠范围，也覆盖平面边界和第 \(p\) 位回卷。逆向中间数组省去一次完整写回与读回，limb 和进入现有分段或普通进位路径。该融合由调优测量参与选择，沿用原有三种 radix-5 正向布局。[融合内核](../../kernels/cuda/stage1_ntt_segments.cuh) · [调优条件](../usage/TUNE.md#stage1-cuda-ntt-的-dataflow-默认值与启用条件)
 
@@ -166,33 +166,33 @@ NTT 类型 12 同时计算模 Goldilocks 和模 M61 的加权卷积。两路使�
 
 256 线程块覆盖五个平面各 256 个点。令二次幂平面长为 \(W\)，首趟层数为 \(m\)，每块取 \(256/2^m\) 个连续列及其所有 DIF 臂，列与臂分别以 1 和 \(W/2^m\) 为步长。先沿各平面连续读取 digit，按线程完成五点变换。块同步后从共享内存按「平面、臂、列」重组首趟 DIF 的输入，每个 warp 仍沿连续列读写。待完成段进位的输入在取 digit 时使用同一套段摘要和修正规则。输出按常规 outer 的顺序写回，直接交给第二趟 outer 或 tile。
 
-每次前向变换少一次内核启动和 \(16N\) 字节的中间频谱逻辑读写。融合使用 10 KiB 频谱共享内存和段进位摘要，复用首趟根表。符合条件的混合计划在 PFA 精扫时比较融合与分离路径，生产复用胜出的计划。[前向实现](../../src/ecm/stage1/cuda/ntt/ladder.cu) · [调优规则](../usage/TUNE.md#stage1-cuda-ntt-的-dataflow-默认值与启用条件) · [双卡对照](../performance/STAGE1_MERSENNE_NTT.md#混合长度的前向-outer-融合)
+每次前向变换少一次内核启动和 \(16N\) 字节的中间频谱逻辑读写。融合使用 10 KiB 频谱共享内存和段进位摘要，复用首趟根表。符合条件的混合计划在 PFA 精扫时比较融合与分离路径，生产复用胜出的计划。[前向实现](../../src/cuda/stage1/ntt/ladder.cu) · [调优规则](../usage/TUNE.md#stage1-cuda-ntt-的-dataflow-默认值与启用条件) · [双卡对照](../performance/STAGE1_MERSENNE_NTT.md#混合长度的前向-outer-融合)
 
 ## Stage1 前向 tile
 
-4096 和 8192 点的加权二次幂计划支持一趟 1–3 层 outer 的打包融合，32768 点支持一趟 radix-8 outer 接 4096 点 tile 的分解。262144 点宽位计划也可在有多趟 outer 时融合首趟的 1–3 层，随后从第二趟的层偏移和根表继续，例如 `2+4+12` 和 `3+3+12`。计划在启用前向 tile 寄存器读入且无需 pack 解析延迟进位时，将打包和整趟 outer 合并。设变换长度为 $L$、首趟层数为 $m$、列宽为 $W=L/2^m$，同一线程读取 $j+iW$ 处的 $2^m$ 个加权 digit，在寄存器中做 DIF，再按原顺序写入各 tile 的输入。根来自当前计划已有的 pass 表和 radix 表。每次前向批处理省去一次启动，以及每个变换 $16L$ 字节的中间数组逻辑读写。初始化共用的模数频谱仍按原计划生成。见 [加权打包与 outer 调度](../../src/ecm/stage1/cuda/ntt/ladder.cu) 和 [双卡实测](../performance/STAGE1_MERSENNE_NTT.md#4096-至-8192-点加权变换)。
+4096 和 8192 点的加权二次幂计划支持一趟 1–3 层 outer 的打包融合，32768 点支持一趟 radix-8 outer 接 4096 点 tile 的分解。262144 点宽位计划也可在有多趟 outer 时融合首趟的 1–3 层，随后从第二趟的层偏移和根表继续，例如 `2+4+12` 和 `3+3+12`。计划在启用前向 tile 寄存器读入且无需 pack 解析延迟进位时，将打包和整趟 outer 合并。设变换长度为 $L$、首趟层数为 $m$、列宽为 $W=L/2^m$，同一线程读取 $j+iW$ 处的 $2^m$ 个加权 digit，在寄存器中做 DIF，再按原顺序写入各 tile 的输入。根来自当前计划已有的 pass 表和 radix 表。每次前向批处理省去一次启动，以及每个变换 $16L$ 字节的中间数组逻辑读写。初始化共用的模数频谱仍按原计划生成。见 [加权打包与 outer 调度](../../src/cuda/stage1/ntt/ladder.cu) 和 [双卡实测](../performance/STAGE1_MERSENNE_NTT.md#4096-至-8192-点加权变换)。
 
 对于独立 pack 后至少九层的 tile，每个线程读取第一组 radix-4 的四个操作数，在寄存器中完成首两层 DIF，再将结果写入共享内存。块同步后继续剩余 DIF 和 warp 尾层。这样省去原始数据的共享写入、首组读取和一次块同步。混合 radix-5 的各二次幂平面使用同一索引合同。
 
 P−1 的 262,144 点及以上加权二次幂路径可合并 pack 与首趟 outer。四层时先按列做一组 radix-4，再在四分区内各做一组 radix-4，沿用首趟根表和中间排列。多步 Graph 的中间平方先写段摘要和进位范围，下一次 pack 读取规范化后的 limb 值，Graph 的最后一次平方完整写回。393,216 和 786,432 点路径按三平面的输入排列做同一打包与首趟变换。327,680 和 655,360 点使用五平面卷积，可合并五点逆变换与去权汇集。[宽位融合实测](../performance/STAGE1_MERSENNE_NTT.md#宽位-p1-局部-ntt-融合)
 
-直接 pack 到单 tile 且有至少 24 条活跃曲线时，按层数选择。1 层直接完成两点蝶形，启用 warp 尾层的 5／6 层在一个 warp 内直接变换并写出，7 层先做一层 DIF 再进入 warp。2–4 和 8–10 层保留共享 pack，并使用 \(\max(32,\min(256,2^{t-1}))\) 个线程。读入融合的块宽使用上限 512。`stage1_ntt_plan` 分别记录前向和逆向的线程数及动态共享内存。见 [前向内核](../../kernels/cuda/stage1_ntt_dataflow.cuh)、[剩余 DIF 层](../../src/ecm/cuda/ntt/device/tile_pass.cuh) 和 [实测](../performance/STAGE1_MERSENNE_NTT.md#前向-tile-与进位)。
+直接 pack 到单 tile 且有至少 24 条活跃曲线时，按层数选择。1 层直接完成两点蝶形，启用 warp 尾层的 5／6 层在一个 warp 内直接变换并写出，7 层先做一层 DIF 再进入 warp。2–4 和 8–10 层保留共享 pack，并使用 \(\max(32,\min(256,2^{t-1}))\) 个线程。读入融合的块宽使用上限 512。`stage1_ntt_plan` 分别记录前向和逆向的线程数及动态共享内存。见 [前向内核](../../kernels/cuda/stage1_ntt_dataflow.cuh)、[剩余 DIF 层](../../src/cuda/ntt/device/tile_pass.cuh) 和 [实测](../performance/STAGE1_MERSENNE_NTT.md#前向-tile-与进位)。
 
 ## Stage1 逐点乘加与逆变换 tile
 
 32768 和 262144 点原生 Edwards 的加权计划在支持首趟打包融合、4096 点 tile、warp 逆向输入且批量至少为 8 时，默认合并字典乘法的正逆 tile。每个线程块处理一个坐标、一条曲线的 4096 点子变换。前向 radix-4 阶段在共享内存内完成，末六层 DIF 将两个频率分量留在寄存器中。线程读取字典中同位置的两个分量，逐点相乘后就地执行逆向首六层 DIT，最后写出剩余逆向层结果。字典频谱可以跨列复用，变量坐标的完整频谱省去一次写出和读回。该路径用于非零 NAF 列和 GPU 构造字典中的对应四路乘法；倍点中的共享频谱沿用原有调度。
 
-P−1 的宽加权二次幂模平方复用同一子变换。启用 4096 点 tile 和 warp 尾层时，各线程在寄存器中直接平方自己的两个频率分量，再做逆向 DIT。前后的 outer 负责不同 tile 之间的数据交换。在 1,048,576 点的底数 3 路径中，缓存式去权与进位可直接写余数，正逆 tile 因而能复用同一份频谱缓冲。Gerbicz 的通用模乘和 B1 扩展的非平方乘积沿用各自的频谱路径。[正逆 tile 实现](../../src/ecm/stage1/cuda/ntt/ladder.cu)
+P−1 的宽加权二次幂模平方复用同一子变换。启用 4096 点 tile 和 warp 尾层时，各线程在寄存器中直接平方自己的两个频率分量，再做逆向 DIT。前后的 outer 负责不同 tile 之间的数据交换。在 1,048,576 点的底数 3 路径中，缓存式去权与进位可直接写余数，正逆 tile 因而能复用同一份频谱缓冲。Gerbicz 的通用模乘和 B1 扩展的非平方乘积沿用各自的频谱路径。[正逆 tile 实现](../../src/cuda/stage1/ntt/ladder.cu)
 
 逐点乘加与首段逆变换融合在 `inverse_product_tile`。同一个 grid 的不同块按输出编号选择输入指针。CUDA 计算能力 7.0 起，`__grid_constant__` 允许动态索引直接读取只读 grid 参数，省去每线程的输入指针表副本。较早的 CUDA 目标使用按值传参。[CUDA 参数说明](https://docs.nvidia.com/cuda/archive/13.2.2/cuda-programming-guide/05-appendices/cpp-language-extensions.html)
 
-加权路径把长度归一化 \(L^{-1}\) 乘入逆权重表。逆变换对统一缩放是线性的，因而可以先做未缩放的逆变换，再由 `weighted_limb_sums` 对每个系数一次性应用 \(L^{-1}\) 和逆权重。PFA 与二次幂形状均使用完整卷积长度 \(L\)。线性卷积继续在逆变换 tile 入口缩放。见 [权重表与 limb 汇集](../../src/ecm/stage1/cuda/ntt/weighted.cuh) 和 [批次调度](../../src/ecm/stage1/cuda/ntt/ladder.cu)。
+加权路径把长度归一化 \(L^{-1}\) 乘入逆权重表。逆变换对统一缩放是线性的，因而可以先做未缩放的逆变换，再由 `weighted_limb_sums` 对每个系数一次性应用 \(L^{-1}\) 和逆权重。PFA 与二次幂形状均使用完整卷积长度 \(L\)。线性卷积继续在逆变换 tile 入口缩放。见 [权重表与 limb 汇集](../../src/cuda/stage1/ntt/weighted.cuh) 和 [批次调度](../../src/cuda/stage1/ntt/ladder.cu)。
 
-启用 warp 尾段且 tile 至少有六层时，Stage1 逆变换以 64 个系数为一组。每个 lane 从对齐地址读取相邻的两个频谱系数，在寄存器中完成逐点乘加与六层 DIT。lane `j` 的两个结果对应组内 `j` 和 `j+32`。六层 tile 直接写回，动态共享内存为 0。更大 tile 只把六层结果写入共享内存，经过一次块同步，再执行余下的 DIT。逆向块线程数为 \(\min(512,2^{t-1})\)，其中 \(t\) 是 tile 层数。计划日志分别列出前向和逆向块宽与动态共享内存。见 [频谱成对读取](../../kernels/cuda/stage1_ntt_dataflow.cuh)、[剩余 DIT 层](../../src/ecm/cuda/ntt/device/tile_pass.cuh) 和 [吞吐对照](../performance/STAGE1_MERSENNE_NTT.md#逆向-warp-输入融合与块宽)。
+启用 warp 尾段且 tile 至少有六层时，Stage1 逆变换以 64 个系数为一组。每个 lane 从对齐地址读取相邻的两个频谱系数，在寄存器中完成逐点乘加与六层 DIT。lane `j` 的两个结果对应组内 `j` 和 `j+32`。六层 tile 直接写回，动态共享内存为 0。更大 tile 只把六层结果写入共享内存，经过一次块同步，再执行余下的 DIT。逆向块线程数为 \(\min(512,2^{t-1})\)，其中 \(t\) 是 tile 层数。计划日志分别列出前向和逆向块宽与动态共享内存。见 [频谱成对读取](../../kernels/cuda/stage1_ntt_dataflow.cuh)、[剩余 DIT 层](../../src/cuda/ntt/device/tile_pass.cuh) 和 [吞吐对照](../performance/STAGE1_MERSENNE_NTT.md#逆向-warp-输入融合与块宽)。
 
-融合逐点乘加的 warp 输入路径在 12 层 tile 及至少 24 条活跃曲线的 10 层 tile 中直接写出最后一组 radix-4 DIT。每组蝶形独立读取四个共享内存输入，计算后写到输出 tile 的四个四分区。前一组蝶形的块同步保证输入就绪，末组省掉共享写回、同步和再读。线性与加权卷积使用相同的输出排列，并按各自规则缩放和归约。见 [末级直写调度](../../src/ecm/cuda/ntt/device/tile_pass.cuh) 与 [实测](../performance/STAGE1_MERSENNE_NTT.md#逆向-tile-末级直写)。
+融合逐点乘加的 warp 输入路径在 12 层 tile 及至少 24 条活跃曲线的 10 层 tile 中直接写出最后一组 radix-4 DIT。每组蝶形独立读取四个共享内存输入，计算后写到输出 tile 的四个四分区。前一组蝶形的块同步保证输入就绪，末组省掉共享写回、同步和再读。线性与加权卷积使用相同的输出排列，并按各自规则缩放和归约。见 [末级直写调度](../../src/cuda/ntt/device/tile_pass.cuh) 与 [实测](../performance/STAGE1_MERSENNE_NTT.md#逆向-tile-末级直写)。
 
-完整的 2–32 点二次幂逆变换可在一个 warp 的子组内结束。每线程对相邻两个频点乘加，交换寄存器中的蝶形输入，再写出该子组的两半结果。一个块负责一条曲线在一个输出上的逆变换。活跃批量达到 64 时，同一块处理两条曲线，有两个输出的阶段仍可发射至少 64 块。每组使用 `L/2` 个线程，动态共享内存为 0。尾块的 ballot 掩码只包含有效子组。单曲线 16 点以及线性 32 点采用共享内存 tile。见 [短逆变换内核](../../kernels/cuda/stage1_ntt_dataflow.cuh#L174) 与 [设备调度](../../src/ecm/stage1/cuda/ntt/ladder.cu#L432)。
+完整的 2–32 点二次幂逆变换可在一个 warp 的子组内结束。每线程对相邻两个频点乘加，交换寄存器中的蝶形输入，再写出该子组的两半结果。一个块负责一条曲线在一个输出上的逆变换。活跃批量达到 64 时，同一块处理两条曲线，有两个输出的阶段仍可发射至少 64 块。每组使用 `L/2` 个线程，动态共享内存为 0。尾块的 ballot 掩码只包含有效子组。单曲线 16 点以及线性 32 点采用共享内存 tile。见 [短逆变换内核](../../kernels/cuda/stage1_ntt_dataflow.cuh#L174) 与 [设备调度](../../src/cuda/stage1/ntt/ladder.cu#L432)。
 
 ## 数学合同
 
@@ -218,17 +218,17 @@ Stage2 将 S-bit 系数放入足够宽的 Kronecker 槽。最大 operand 含 A �
 
 `[stage2] ntt_two_axis` 默认开启，统一控制 CUDA Stage2 的五个双轴阶段。驻留 H fold 用短加权系数轴和独立的线性多项式轴完成设备乘法，直接写回 S4 owner 的规范 64 位 limb。固定计划的线性空间按两个最多 P+1 项的输入建立，低积只写所需系数。双轴工作区按曲线单独准入与复用，优先于单轴 F 频谱。
 
-双轴预变换对单个操作数执行加权打包、系数轴正变换、转置和多项式轴正变换。独立频域乘积逐点相乘，并计入多项式轴的二次幂部分的逆变换比例。窗口反变换先还原多项式轴，再对紧凑窗口做系数轴逆变换、去权和模归约。调用者可保存同一计划的操作数频谱供后续乘积复用。生产的一次性乘积在首个多项式逆变换 kernel 内完成逐点相乘，沿用原工作区预算。[双轴接口](../../src/ecm/stage2/cuda/two_axis.h)
+双轴预变换对单个操作数执行加权打包、系数轴正变换、转置和多项式轴正变换。独立频域乘积逐点相乘，并计入多项式轴的二次幂部分的逆变换比例。窗口反变换先还原多项式轴，再对紧凑窗口做系数轴逆变换、去权和模归约。调用者可保存同一计划的操作数频谱供后续乘积复用。生产的一次性乘积在首个多项式逆变换 kernel 内完成逐点相乘，沿用原工作区预算。[双轴接口](../../src/cuda/stage2/two_axis.h)
 
-驻留 H 折叠在双轴工作区预算内缓存 `F` 的低 P 项和 `rev(F)` 的完整倒数频谱。固定多项式轴容纳两个最多 P+1 项的输入，所以倒数的高项不会回卷到较短的商窗口。两个频谱分别准入，空间不足时按需变换对应操作数，折叠结束后随工作区释放。驻留 F 下降可复用同一乘积分组内相邻兄弟的父频谱。子窗口能放进右输入暂存区时，父谱留在左矩阵，乘积及写回使用右矩阵和暂存区。[H 折叠](../../src/ecm/stage2/cuda/remainder.cpp) · [F 下降乘积](../../src/ecm/stage2/cuda/product.cpp)
+驻留 H 折叠在双轴工作区预算内缓存 `F` 的低 P 项和 `rev(F)` 的完整倒数频谱。固定多项式轴容纳两个最多 P+1 项的输入，所以倒数的高项不会回卷到较短的商窗口。两个频谱分别准入，空间不足时按需变换对应操作数，折叠结束后随工作区释放。驻留 F 下降可复用同一乘积分组内相邻兄弟的父频谱。子窗口能放进右输入暂存区时，父谱留在左矩阵，乘积及写回使用右矩阵和暂存区。[H 折叠](../../src/cuda/stage2/remainder.cpp) · [F 下降乘积](../../src/cuda/stage2/product.cpp)
 
 F/G 树、Newton 倒数和下降的形状准入共享一个预算，H fold 使用独立预算。F 树与倒数使用现有主机系数，G 根树和缩放下降可直接消费驻留系数。下降方向反转的 sibling 在打包时反读，逆转置写紧凑输出窗口。若有效线性积有 `full` 项，窗口为 `[first,end)`，多项式轴长度只需覆盖两个输入、`end` 和 `full−first`。这样循环回卷落在窗口之外。F 树、倒数及 G/fold 循环结束时释放该阶段缓存。双曲线调度为符合梅森承载条件的候选预留两项双轴预算。[CUDA NTT 环境变量](../usage/ENVIRONMENT_CUDA_NTT.md#多项式分块卷积与归约)
 
-驻留 G 树的完整乘积可开启实验批量双轴。设备从同组偏移表读取操作数并将规范系数直接写回下层前沿。每个乘积有独立的频谱矩阵和系数暂存，同组复用根表和权重。批量受现有双轴预算、空闲显存余量和系数轴写回的网格限制，空间不足时缩小批量或回到单轴。组完成后同步默认流，使下一组可以安全复用页锁定偏移表。[工作区与分派](../../src/ecm/stage2/cuda/device/two_axis.cu) · [环境开关](../usage/ENVIRONMENT_CUDA_NTT.md#多项式分块卷积与归约)
+驻留 G 树的完整乘积可开启实验批量双轴。设备从同组偏移表读取操作数并将规范系数直接写回下层前沿。每个乘积有独立的频谱矩阵和系数暂存，同组复用根表和权重。批量受现有双轴预算、空闲显存余量和系数轴写回的网格限制，空间不足时缩小批量或回到单轴。组完成后同步默认流，使下一组可以安全复用页锁定偏移表。[工作区与分派](../../src/cuda/stage2/device/two_axis.cu) · [环境开关](../usage/ENVIRONMENT_CUDA_NTT.md#多项式分块卷积与归约)
 
 算术位宽不超过 4,096 位且有至少 128 棵满批 G 树时，驻留 G 树在同一条曲线内缓存各组的输入与输出偏移。键为叶数、系数 limb 数和树布局。相同满批复用主机与设备表，尾批形状改变时重新生成，G/fold 循环结束后释放。此缓存可用于单轴和双轴乘法。[阶段性能](../performance/STAGE2.md#g-树的双轴覆盖与计时边界)
 
-独立生产程序默认使用pack/zero融合：`pack_zero=true`，可用false或`--pack-zero 0`关闭；共享及 Worker TOML 用法见[配置参考](../ECM_TOML_REFERENCE.zh-CN.md#pack_zero)。普通上传、resident gather及reverse-B按最终digit地址一次覆盖完整工作区，融合有效digit写入与所有补零；无需额外设备数据数组，不改变数学NTT或carry/归约。驱动把解析值传入曲线及tune子进程，底层探针仍使用显式`NTT_S4_PACK_ZERO=0|1`。索引合同、两卡450条正式曲线、复测和默认资格统一见[准备与同步](../performance/STAGE2_PREPARATION.md#packzero-融合路径)，共享内核位于[s4_input_pack.cuh](../../src/ecm/stage2/cuda/device/pack.cuh)。
+独立生产程序默认使用pack/zero融合：`pack_zero=true`，可用false或`--pack-zero 0`关闭；共享及 Worker TOML 用法见[配置参考](../ECM_TOML_REFERENCE.zh-CN.md#pack_zero)。普通上传、resident gather及reverse-B按最终digit地址一次覆盖完整工作区，融合有效digit写入与所有补零；无需额外设备数据数组，不改变数学NTT或carry/归约。驱动把解析值传入曲线及tune子进程，底层探针仍使用显式`NTT_S4_PACK_ZERO=0|1`。索引合同、两卡450条正式曲线、复测和默认资格统一见[准备与同步](../performance/STAGE2_PREPARATION.md#packzero-融合路径)，共享内核位于[s4_input_pack.cuh](../../src/cuda/stage2/device/pack.cuh)。
 
 ## Carry 的完整 digit 检查
 
@@ -310,11 +310,11 @@ NTT pool 保留最大工作区容量，shape 小缓冲/表按键缓存。非导�
 
 ## 代码入口与依据
 
-- [shape.cpp](../../src/ecm/cuda/ntt/shape.cpp)：`choose_cfg`、`ntt_shape_query`、exactness 与形状缓存。
-- [runtime.h](../../src/ecm/cuda/ntt/runtime.h)、[runtime.cpp](../../src/ecm/cuda/ntt/runtime.cpp)：私有主机接口、Arena、根表、分配/回退、forward/inverse 和乘法执行；[graph.cpp](../../src/ecm/cuda/ntt/graph.cpp)：Graph 捕获、重放与失效；[checks.cpp](../../src/ecm/cuda/ntt/checks.cpp)：GMP、workspace、寿命、容量与协作 outer 检查。
-- [ntt_launch.h](../../src/ecm/cuda/ntt/launch.h)、[transform_kernels.cu](../../src/ecm/cuda/ntt/device/transform_kernels.cu)：中立启动接口与唯一 NTT 设备编译单元；`transform.cuh`、`tile.cuh`、`outer_coop.cuh`、`carry.cuh`、`carry_partial.cuh` 分别维护基础变换、融合 tile/outer 和 carry。运行时后端常量在设备所属编译单元上传，不引入 RDC。
-- [goldilocks.cuh](../../src/ecm/cuda/arithmetic/goldilocks/goldilocks.cuh)、[goldilocks_reduce.cuh](../../src/ecm/cuda/arithmetic/goldilocks/goldilocks_reduce.cuh)、[goldilocks_ptx.cuh](../../src/ecm/cuda/arithmetic/goldilocks/goldilocks_ptx.cuh)、[goldilocks_sub.cuh](../../src/ecm/cuda/arithmetic/goldilocks/goldilocks_sub.cuh)、[goldilocks_tile.cuh](../../src/ecm/cuda/arithmetic/goldilocks/goldilocks_tile.cuh)：域算术和可复用 tile 原语；设备闭包不包含 GMP 或 ECM 主机流程。
-- [s4_reduce.cuh](../../src/ecm/stage2/cuda/device/s4_reduce.cuh)、[stage2_scalar.cuh](../../src/ecm/stage2/cuda/stage2_scalar.cuh)：S4 长除法与梅森归约；[模块职责及实验边界](STAGE2.md#cuda-模块边界)。
+- [shape.cpp](../../src/cuda/ntt/shape.cpp)：`choose_cfg`、`ntt_shape_query`、exactness 与形状缓存。
+- [runtime.h](../../src/cuda/ntt/runtime.h)、[runtime.cpp](../../src/cuda/ntt/runtime.cpp)：私有主机接口、Arena、根表、分配/回退、forward/inverse 和乘法执行；[graph.cpp](../../src/cuda/ntt/graph.cpp)：Graph 捕获、重放与失效；[checks.cpp](../../src/cuda/ntt/checks.cpp)：GMP、workspace、寿命、容量与协作 outer 检查。
+- [ntt_launch.h](../../src/cuda/ntt/launch.h)、[transform_kernels.cu](../../src/cuda/ntt/device/transform_kernels.cu)：中立启动接口与唯一 NTT 设备编译单元；`transform.cuh`、`tile.cuh`、`outer_coop.cuh`、`carry.cuh`、`carry_partial.cuh` 分别维护基础变换、融合 tile/outer 和 carry。运行时后端常量在设备所属编译单元上传，不引入 RDC。
+- [goldilocks.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks.cuh)、[goldilocks_reduce.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks_reduce.cuh)、[goldilocks_ptx.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks_ptx.cuh)、[goldilocks_sub.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks_sub.cuh)、[goldilocks_tile.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks_tile.cuh)：域算术和可复用 tile 原语；设备闭包不包含 GMP 或 ECM 主机流程。
+- [s4_reduce.cuh](../../src/cuda/stage2/device/s4_reduce.cuh)、[stage2_scalar.cuh](../../src/cuda/stage2/stage2_scalar.cuh)：S4 长除法与梅森归约；[模块职责及实验边界](STAGE2.md#cuda-模块边界)。
 - 独立 NTT/carry/outer/cuFFT 候选位于 `tools/experiments/cuda/ntt_variants/`，Tensor 候选位于 `tools/experiments/cuda/ntt_tensor/`；GMP oracle 和夹具位于 `tools/test/`。使用生产 NTT 的探针显式链接同一源清单或经身份验证的对象，保留各自默认流 ABI。
 - [内存模型](MEMORY.md)、[性能结论](../performance/STAGE2.md)、[tune 合同](AUTO_B2.md)。
 - 固定资料：[GPUOWL NTT](../reference/GPUOWL_NTT.md)、[Goldilocks 证明](../reference/GOLDILOCKS_ARITHMETIC.md)、[开源库分析](../reference/GPU_NTT_LIBRARIES.md)。

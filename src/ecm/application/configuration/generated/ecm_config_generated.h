@@ -3,7 +3,7 @@
 #include "../../../../io/config_format.h"
 #include "ecm/stage2/algorithm_policy.h"
 #include "ecm/stage2/groot_subtree_policy.h"
-#include "../../../platform/generated/configuration_defaults.h"
+#include "../../../../platform/generated/configuration_defaults.h"
 #include <array>
 namespace ecm_config {
 inline constexpr int layout_version=8;

@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../../src/ecm/cuda/arithmetic/cgbn/square.cuh"
+#include "../../../../src/cuda/arithmetic/cgbn/square.cuh"
 
 // Two-word WMAD schedule derived from CGBN core_mont_wmad.cu.
 // Copyright (c) 2018-2019, NVIDIA CORPORATION. All rights reserved.

@@ -4,13 +4,13 @@ OpenCL 实现 Stage1 曲线批处理，以及独立 `ecm_opencl_stage2.exe` 的�
 
 ## Stage1 曲线执行
 
-Montgomery PARAM3 在小位宽走私有 limb 路径。一个工作项维护一条曲线的两组阶梯坐标，工作项间无需交换 limb。每一位调用 `double_add_v2`，其中四次平方、四次完整模乘和一次 32 位曲线常数乘法。PARAM3 固定基点差分和短系数，使该常数乘法可以按 limb 线性扫描。主机根据位宽和厂商选择模乘、平方、加减与短乘算子。手写展开、汇编、LDS 和多工作项方案各有自己的准入范围。小位宽性能主要取决于整条曲线的私有寄存器和 spill，而单独的算子微基准只覆盖依赖链的一部分。 [私有阶梯](../../src/ecm/opencl/resources/ecm_stage1.cl) · [算子注册表](../../src/ecm/opencl/arithmetic/path_registry.cpp)
+Montgomery PARAM3 在小位宽走私有 limb 路径。一个工作项维护一条曲线的两组阶梯坐标，工作项间无需交换 limb。每一位调用 `double_add_v2`，其中四次平方、四次完整模乘和一次 32 位曲线常数乘法。PARAM3 固定基点差分和短系数，使该常数乘法可以按 limb 线性扫描。主机根据位宽和厂商选择模乘、平方、加减与短乘算子。手写展开、汇编、LDS 和多工作项方案各有自己的准入范围。小位宽性能主要取决于整条曲线的私有寄存器和 spill，而单独的算子微基准只覆盖依赖链的一部分。 [私有阶梯](../../src/opencl/resources/ecm_stage1.cl) · [算子注册表](../../src/opencl/arithmetic/path_registry.cpp)
 
-Edwards 在 [共享主机流程](../../src/ecm/stage1/edwards/thread_workflow.h) 构造 Atkin–Morain 曲线，为整批生成同一份 `48·lcm(1…B1)` 的 NAF 编码。批次先按队列顺序确定 sigma，再分段并行构造曲线。每个主机线程拥有独立的 GMP 工作区，完整梅森数的构造还会在段内复用相邻 sigma 的公共前缀。结果按原曲线下标写入同一份交错缓冲。OpenCL 的 [设备层](../../src/ecm/stage1/edwards/opencl/device.h) 管理 JIT、命令队列和缓冲。设备代码分三层：
+Edwards 在 [共享主机流程](../../src/common/stage1/edwards/thread_workflow.h) 构造 Atkin–Morain 曲线，为整批生成同一份 `48·lcm(1…B1)` 的 NAF 编码。批次先按队列顺序确定 sigma，再分段并行构造曲线。每个主机线程拥有独立的 GMP 工作区，完整梅森数的构造还会在段内复用相邻 sigma 的公共前缀。结果按原曲线下标写入同一份交错缓冲。OpenCL 的 [设备层](../../src/opencl/stage1/edwards/device.h) 管理 JIT、命令队列和缓冲。设备代码分三层：
 
-- [field.clh](../../src/ecm/opencl/resources/edwards/field.clh) 定义规范 Montgomery 残基。默认 32 位 limb CIOS，支持 128、192、256、384、512、768、1024 bit 容器。512 bit 以内可显式选便携 FIPS 或 NVIDIA PTX FIPS，模数可以占满容器。AMD 在 512 bit 起禁用 limb 循环的全部展开，以避开 gfx1150 PAL 3640.0 的编译器异常退出。启动日志标出 `field_mul`、`field_sqr` 和 `limb_unroll`。
-- [point.clh](../../src/ecm/opencl/resources/edwards/point.clh) 定义扩展 Edwards 的 2XY／HWCD 倍点和带缓存 `dT` 的加点。普通 NAF 列只更新 XYZ，有加点或切片收尾时才计算 T。
-- [stage1.cl](../../src/ecm/opencl/resources/edwards/stage1.cl) 通过每工作项一条曲线构建并消费奇数倍点字典。字典和状态按 limb 交错布局，使相邻工作项访问相邻元素。一批曲线共用两份 NAF 位平面。字典保留投影坐标，因此设备建表无需求逆。
+- [field.clh](../../src/opencl/resources/edwards/field.clh) 定义规范 Montgomery 残基。默认 32 位 limb CIOS，支持 128、192、256、384、512、768、1024 bit 容器。512 bit 以内可显式选便携 FIPS 或 NVIDIA PTX FIPS，模数可以占满容器。AMD 在 512 bit 起禁用 limb 循环的全部展开，以避开 gfx1150 PAL 3640.0 的编译器异常退出。启动日志标出 `field_mul`、`field_sqr` 和 `limb_unroll`。
+- [point.clh](../../src/opencl/resources/edwards/point.clh) 定义扩展 Edwards 的 2XY／HWCD 倍点和带缓存 `dT` 的加点。普通 NAF 列只更新 XYZ，有加点或切片收尾时才计算 T。
+- [stage1.cl](../../src/opencl/resources/edwards/stage1.cl) 通过每工作项一条曲线构建并消费奇数倍点字典。字典和状态按 limb 交错布局，使相邻工作项访问相邻元素。一批曲线共用两份 NAF 位平面。字典保留投影坐标，因此设备建表无需求逆。
 
 设 $L$ 为 32 位 limb 数、$C$ 为曲线数量，则字典占 $16LC\,2^{w-2}$ 字节。OpenCL 以设备全局内存的一半、单对象容量和 `naf_memory_mb` 做准入。新任务可降窗。切片按 kernel event 时间朝 50 ms 调整，只有检查点、停止和收尾才读回状态。CPU 核对点方程，再用 $\gcd(Z-Y,N)$ 提取因子，或归一化 $(Z+Y)/(Z-Y)$ 写统一 Edwards save。OpenCL Edwards 使用自己的 NAF 游标和 XYZT 检查点载荷。
 
@@ -26,18 +26,18 @@ FIPS 按列累加 $ab+qN$。设基数 $W=2^{32}$，当前列低字为 $c_i$，�
 
 CUDA 同样为每条曲线分配一个线程，保留按 limb 交错的曲线状态、只读 NAF 位平面和投影字典。CUDA 的 [内核包装](../../kernels/cuda/stage1_edwards_thread_variant.cuh) 将上述三层算术编译为原生 `__global__` kernel。七个容器分在三个翻译单元，编译时分别实例化 2XY 和 HWCD。128–512 bit 容器使用 PTX FIPS 及其对称平方，768／1024 bit 容器使用 CIOS。
 
-[CUDA 设备层](../../src/ecm/stage1/edwards/cuda/thread_workflow.cpp) 为整批复用一个非阻塞 stream 及一对计时 event。上传、计算和回读都在该 stream 排序，主机通过阻塞 event 等待设备完成。显存准入根据当前可用量预留余量，再结合 `naf_memory_mb` 校验整批缓冲。主机流程按设备时间调节片长，由两端共用。CUDA 检查点以 `CUDA_ED_THREAD_V1` 标识，保存游标、窗口、倍点公式和 Montgomery 域的 XYZT。恢复时在重新上传前验证曲线身份、游标、规范残基和点方程。两端最终仍写统一文本 save。 [用法](../usage/STAGE1.md#cuda-edwards-一线程一曲线) · [4060 Laptop 对照](../performance/STAGE1.md#cuda-与-opencl-一线程一曲线)
+[CUDA 设备层](../../src/cuda/stage1/edwards/thread_workflow.cpp) 为整批复用一个非阻塞 stream 及一对计时 event。上传、计算和回读都在该 stream 排序，主机通过阻塞 event 等待设备完成。显存准入根据当前可用量预留余量，再结合 `naf_memory_mb` 校验整批缓冲。主机流程按设备时间调节片长，由两端共用。CUDA 检查点以 `CUDA_ED_THREAD_V1` 标识，保存游标、窗口、倍点公式和 Montgomery 域的 XYZT。恢复时在重新上传前验证曲线身份、游标、规范残基和点方程。两端最终仍写统一文本 save。 [用法](../usage/STAGE1.md#cuda-edwards-一线程一曲线) · [4060 Laptop 对照](../performance/STAGE1.md#cuda-与-opencl-一线程一曲线)
 
 ## 原生 Stage2 NTT 与算子层
 
-`src/ecm/opencl/ntt/` 提供原生 OpenCL 精确域卷积，`src/ecm/stage2/opencl/` 在其上实现整数打包、进位、普通／梅森 S4、驻留树、Newton 逆多项式、fold 和 scaled 下降，以及点算子。域层保留 Goldilocks 素数 q=2⁶⁴−2³²+1、7 生成的单位根、自然序输入的 DIF 正变换和消费位反序频谱的 DIT 逆变换。逆归一化及卷积逐点乘法融合在 inverse tile 的输入处；没有全长排列缓冲。设备算子库不依赖GMP；生产引擎主机侧使用GMP批量归一化、尾部块积/GCD和独立检查，探针另用GMP构造夹具。
+`src/opencl/ntt/` 提供原生 OpenCL 精确域卷积，`src/opencl/stage2/` 在其上实现整数打包、进位、普通／梅森 S4、驻留树、Newton 逆多项式、fold 和 scaled 下降，以及点算子。域层保留 Goldilocks 素数 q=2⁶⁴−2³²+1、7 生成的单位根、自然序输入的 DIF 正变换和消费位反序频谱的 DIT 逆变换。逆归一化及卷积逐点乘法融合在 inverse tile 的输入处；没有全长排列缓冲。设备算子库不依赖GMP；生产引擎主机侧使用GMP批量归一化、尾部块积/GCD和独立检查，探针另用GMP构造夹具。
 
 设备基线为 OpenCL 1.2 Full Profile、64 位地址和小端缓冲，不要求 FP64、subgroup 或 64 位原子扩展。能力查询的 supported 标志只表示满足这些静态条件，不代表已经通过该设备的数学验收。设备按平台枚举，尚未按物理设备去重或提供稳定 UUID 路由。
 
-- [runtime.h:16](../../src/ecm/opencl/ntt/runtime.h#L16)：设备能力、显式 payload 预算与资源根。
-- [Runtime / Buffer / Plan / Completion](../../src/ecm/opencl/ntt/runtime.h#L46)：缓冲、视图范围、工作组、batch、stride 和 offset；共享状态保留资源至设备真正完成。所有计划使用同一有序队列，由单个主机线程提交；上传和下载为阻塞操作，变换提交无逐层主机等待。
-- [Goldilocks 原语](../../src/ecm/opencl/resources/ntt/goldilocks.clh)：规范范围的加减乘及任意 128 位输入归约，提供 mul_hi 和显式 32 位部分积两种高半乘法。
-- [变换内核](../../src/ecm/opencl/resources/ntt/transform.cl)：全局 radix2 passes 与 local tile，第二 NDRange 维表示 batch；offset/stride 是显式的 64 位 word 索引。根表使用低／高指数分解，分别缓存正逆方向，不为每个 batch 复制根表。
+- [runtime.h:16](../../src/opencl/ntt/runtime.h#L16)：设备能力、显式 payload 预算与资源根。
+- [Runtime / Buffer / Plan / Completion](../../src/opencl/ntt/runtime.h#L46)：缓冲、视图范围、工作组、batch、stride 和 offset；共享状态保留资源至设备真正完成。所有计划使用同一有序队列，由单个主机线程提交；上传和下载为阻塞操作，变换提交无逐层主机等待。
+- [Goldilocks 原语](../../src/opencl/resources/ntt/goldilocks.clh)：规范范围的加减乘及任意 128 位输入归约，提供 mul_hi 和显式 32 位部分积两种高半乘法。
+- [变换内核](../../src/opencl/resources/ntt/transform.cl)：全局 radix2 passes 与 local tile，第二 NDRange 维表示 batch；offset/stride 是显式的 64 位 word 索引。根表使用低／高指数分解，分别缓存正逆方向，不为每个 batch 复制根表。
 
 API 接受 log2_length=1..29、tile_bits=1..12 的合法计划，仍须通过预算、单对象容量、设备与具体 kernel 的工作组/local-memory 检查；这不是已测范围。当前在 RTX4060 Laptop（驱动610.88）和 AMD gfx1150（驱动3640.0）验证了 k∈{1,2,3,4,5,8,10,12,16,20}、batch=1/3，两种乘法和工作组/tile 组合。每设备84,810项GMP算术对照、44组计划、8,982,512个round-trip word、同量卷积结果word、496个直接DFT结果及229项边界/资源检查通过。Intel与更长NTT尚未验证。
 
@@ -47,7 +47,7 @@ API 接受 log2_length=1..29、tile_bits=1..12 的合法计划，仍须通过预
 
 ### 整数多项式乘法与 S4
 
-[polynomial.h](../../src/ecm/stage2/opencl/polynomial.h) 的 `PolynomialPlan` 接收同一模数下的批量多项式，输出普通表示的模系数，不使用 Montgomery 表示。输入系数可以达到 S 位上限，不必已经小于模数。视图的 offset 和 stride 均以 64 位 limb 计；只读 A/B 可以共用 owner，输出必须与两者分离。两个 pack 分别写入不同 digit 缓冲，同源平方不复制系数输入。模数使用最短小端 limb 数组，支持 2≤S≤16384；梅森模式严格要求模数本身等于 2ˢ−1，尚不包含真实 save 的自动承载选择。
+[polynomial.h](../../src/opencl/stage2/polynomial.h) 的 `PolynomialPlan` 接收同一模数下的批量多项式，输出普通表示的模系数，不使用 Montgomery 表示。输入系数可以达到 S 位上限，不必已经小于模数。视图的 offset 和 stride 均以 64 位 limb 计；只读 A/B 可以共用 owner，输出必须与两者分离。两个 pack 分别写入不同 digit 缓冲，同源平方不复制系数输入。模数使用最短小端 limb 数组，支持 2≤S≤16384；梅森模式严格要求模数本身等于 2ˢ−1，尚不包含真实 save 的自动承载选择。
 
 形状计算保留 CUDA `ntt_shape_query` 的合同。设 P 为任一输入的最大系数数，b 为 digit 位数，s 为槽的 digit 数：
 
@@ -61,7 +61,7 @@ API 接受 log2_length=1..29、tile_bits=1..12 的合法计划，仍须通过预
 
 当前 `multiply` 是同步检查边界：所有设备步骤在同一有序队列提交，步骤间没有主机逐层等待；末尾下载 verdict 和 carry 摘要并等待完成。数值结果保留在设备。任何异常都使该次输出无效，不能用于后续树节点或发布结果。队列错误路径也等待在途命令；尚未注入设备丢失等全部异常情形。
 
-入口依据为 [形状与计划](../../src/ecm/stage2/opencl/polynomial.cpp#L38)、[提交与检查](../../src/ecm/stage2/opencl/polynomial.cpp#L106)、[pack／carry／S4 内核](../../src/ecm/opencl/resources/stage2/polynomial.cl)。原生句柄通过私有 [native.h](../../src/ecm/opencl/ntt/native.h) 在设备算子之间共享，任务层不接触 OpenCL 对象。
+入口依据为 [形状与计划](../../src/opencl/stage2/polynomial.cpp#L38)、[提交与检查](../../src/opencl/stage2/polynomial.cpp#L106)、[pack／carry／S4 内核](../../src/opencl/resources/stage2/polynomial.cl)。原生句柄通过私有 [native.h](../../src/opencl/ntt/native.h) 在设备算子之间共享，任务层不接触 OpenCL 对象。
 
 一次请求所需的临时 payload 为 8B[2n+3(n/g)+(a+c)+(a+c−1)] bytes，其中 B 是 batch，g 是 carry 工作组，a、c 是两个输入的系数数；包含两份 NTT 数组、三个工作组摘要区与逐系数 verdict。另有两份模数数组、NTT 根表和调用者输入／输出。该公式只统计请求的缓冲需求，不包含驱动、program 或 context。`PolynomialWorkspace` 可由同一 Runtime、单个主机提交线程下的多个计划共用；各缓冲保留容量高水位，因此实际拥有量以 Runtime 账本为准。直接构造的乘法计划默认使用请求级缓冲，`Arithmetic` 默认复用共享工作区。明确的 payload 预算不足可回收空闲 scratch 后按原请求重试一次；不驱逐 F/H 或在途结果，尚未根据预算自动缩减 D 或 batch。
 
@@ -71,7 +71,7 @@ API 接受 log2_length=1..29、tile_bits=1..12 的合法计划，仍须通过预
 
 ### 驻留树、fold 与 scaled 下降
 
-设备代码分层，均不依赖 GMP：域卷积在 `opencl/ntt/`；[Arithmetic](../../src/ecm/stage2/opencl/arithmetic.h) 管理规范系数视图、计划缓存、共享工作区和小型系数操作；[tree.h](../../src/ecm/stage2/opencl/tree.h) 管理乘积树与 `Resultant` 状态；Points 管理点算术及实验设备GCD。构建生成 `ecm_opencl_ntt`、`ecm_opencl_stage2_ops` 两个库；生产引擎和独立探针在库外引入GMP。
+设备代码分层，均不依赖 GMP：域卷积在 `opencl/ntt/`；[Arithmetic](../../src/opencl/stage2/arithmetic.h) 管理规范系数视图、计划缓存、共享工作区和小型系数操作；[tree.h](../../src/opencl/stage2/tree.h) 管理乘积树与 `Resultant` 状态；Points 管理点算术及实验设备GCD。构建生成 `ecm_opencl_ntt`、`ecm_opencl_stage2_ops` 两个库；生产引擎和独立探针在库外引入GMP。
 
 `Arithmetic` 的上传边界要求系数处于 [0,N)。低层 S4 乘法的 S 位输入规则仍保留。多项式窗口保存 buffer、offset、stride、系数数与 batch；不以主机裸指针描述设备对象。规则、互不重叠且来自同一 owner 的切片直接表示为只读 strided batch；不规则切片才在设备内 gather。下降时每个父状态被两个孩子读取，兄弟多项式以相邻互换的次序读取。4060 Laptop 在 P≥32768 时默认把至少 16 行的 gather 按输出奇偶位置分开；同一源缓冲、等步长的连续四行以上用一个复制内核，其余行各自复制。每行的源、目的偏移与 limb 数保持原样，无设备索引表。显式对照使用 `ECM_OPENCL_BATCH_GATHERS=0|1`；`opencl_gathers` 报告内核数、合并行数、剩余单项复制数和总复制字节。末端 strided 叶子先由一个设备 kernel 打包，再一次性回读，避免逐叶阻塞传输。
 
@@ -79,7 +79,7 @@ F/G 树均按实际子树长度分组，同一组中的独立节点一起乘法�
 
 设 F(X)=∏(X−bᵢ)，Gₖ(X)=∏(X−gⱼ)。`Resultant` 缓存 reverse(F) 的 P+1 项逆级数，采用 Newton 更新 g←g(2−ag) mod Xᵏ；逆级数常数项必须为 1，所以复合模数下不需要求任意系数的逆。每批执行 H←HGₖ mod F，以最高系数反转、逆级数乘法和 qF 乘减求余；H 保持 P 个系数，尾零不要求传回主机修剪。
 
-只保留根的 G 树可以从二次因子起步。相邻根 a、b 通过交错只读视图交给单系数 NTT/S4 计算 ab，设备再组装系数 [ab, −a−b mod N, 1]。奇数尾根仍使用一次因子，补齐节点仍取常数 1。从这一层向上复用原乘积树和 fold，F 树保留供下降使用的所有一次叶。一次乘法仍有三个变换，底层变换的长度可以缩短。`opencl_g_leaves.quadratic_pairs` 记录实际组合的根对数。[树构造](../../src/ecm/stage2/opencl/tree.cpp#L16) · [系数组装](../../src/ecm/opencl/resources/stage2/coefficients.cl#L48)
+只保留根的 G 树可以从二次因子起步。相邻根 a、b 通过交错只读视图交给单系数 NTT/S4 计算 ab，设备再组装系数 [ab, −a−b mod N, 1]。奇数尾根仍使用一次因子，补齐节点仍取常数 1。从这一层向上复用原乘积树和 fold，F 树保留供下降使用的所有一次叶。一次乘法仍有三个变换，底层变换的长度可以缩短。`opencl_g_leaves.quadratic_pairs` 记录实际组合的根对数。[树构造](../../src/opencl/stage2/tree.cpp#L16) · [系数组装](../../src/opencl/resources/stage2/coefficients.cl#L48)
 
 对于同次数 d 的首一 G 节点，写成 A=Xᵈ+a、B=Xᵈ+b，可以只对低 d 项做卷积，再在设备上补回 Xᵈ(a+b) 与 X²ᵈ。重建内核使用带进位的规范模加。当前候选次数为 2、4、8、16，逐个检查实际算术位宽下 d 与 d+1 的 NTT 计划；仅长度确实变短才使用。非对称尾节点沿用通用乘法，F 树与 fold 使用原算子。`opencl_g_monic.pairs` 记录实际处理的节点对数。
 
@@ -95,15 +95,15 @@ G 批可以跨点窗口拼接：已经归一化的根按顺序写入同一个设
 
 ### 点生成、归一化与 GCD
 
-[Points](../../src/ecm/stage2/opencl/points.h) 是独立于多项式树的设备算子；其 [实现](../../src/ecm/stage2/opencl/points.cpp) 和 [内核](../../src/ecm/opencl/resources/stage2/points.cl) 不依赖 GMP。接受最短小端 limb 表示的奇数目标模数 N≥3，容量上限为 16384 bits；每个 Runtime 由一个主机线程提交。容量不等于全部组合已验收：AMD 当前在构造时拒绝超过 512 位的点算术，包括梅森模数；Intel 未实机验收。该资格门禁只作用于 Points，不限制单独验证的 OpenCL NTT/S4。各方法等待本次 kernel 完成，归一化和 GCD 另排空逐段／逐项 verdict。结果保留设备所有权，跨方法不必下载点或叶子。
+[Points](../../src/opencl/stage2/points.h) 是独立于多项式树的设备算子；其 [实现](../../src/opencl/stage2/points.cpp) 和 [内核](../../src/opencl/resources/stage2/points.cl) 不依赖 GMP。接受最短小端 limb 表示的奇数目标模数 N≥3，容量上限为 16384 bits；每个 Runtime 由一个主机线程提交。容量不等于全部组合已验收：AMD 当前在构造时拒绝超过 512 位的点算术，包括梅森模数；Intel 未实机验收。该资格门禁只作用于 Points，不限制单独验证的 OpenCL NTT/S4。各方法等待本次 kernel 完成，归一化和 GCD 另排空逐段／逐项 verdict。结果保留设备所有权，跨方法不必下载点或叶子。
 
 默认对每个无符号 64 位标量执行 Montgomery ladder。xDBL 用 5 次模乘，xADD 采用与 CUDA 相同的半和／半差公式：一般差分点用 6 次，固定差分点 Z=1 时用 5 次，投影缩放相同。显式连续巨步模式复用相邻种子，递推中的变化差分点使用完整公式。点乘在真实目标模数上执行 SOS 完整乘积和 Montgomery 消去。输出为规范普通表示的 X/Z，k=0 返回无穷远点 (1:0)。同一 Runtime 下的点坐标／叶子视图支持 offset 和 stride。
 
-每个 Points 实例保存一个基点。主机按全部 limbs 比较普通表示的 (X,Z,A24)，改变时上传三个值，用一次设备命令将它们原地转成 Montgomery 表示。同一基点跨分块、ladder 和 chain 复用。通常 baby 用 Q，giant 用归一化后的 [D]Q，因此一条完整曲线只准备两次。令 W 为真实模数的 64-bit limb 数，每次准备上传 24W bytes、执行三次 Montgomery 乘法；缓存复用时这两项均为零。复用现有设备常量区，主机保留 24W bytes 的有效键数据。日志 `opencl_point_base` 单列准备次数、基点上传量和设备准备耗时，其字节数已计入 `opencl_point_io`，时间包含在坐标生成阶段。[设备接口](../../src/ecm/stage2/opencl/points.cpp) · [设备内核](../../src/ecm/opencl/resources/stage2/points.cl)
+每个 Points 实例保存一个基点。主机按全部 limbs 比较普通表示的 (X,Z,A24)，改变时上传三个值，用一次设备命令将它们原地转成 Montgomery 表示。同一基点跨分块、ladder 和 chain 复用。通常 baby 用 Q，giant 用归一化后的 [D]Q，因此一条完整曲线只准备两次。令 W 为真实模数的 64-bit limb 数，每次准备上传 24W bytes、执行三次 Montgomery 乘法；缓存复用时这两项均为零。复用现有设备常量区，主机保留 24W bytes 的有效键数据。日志 `opencl_point_base` 单列准备次数、基点上传量和设备准备耗时，其字节数已计入 `opencl_point_io`，时间包含在坐标生成阶段。[设备接口](../../src/opencl/stage2/points.cpp) · [设备内核](../../src/opencl/resources/stage2/points.cl)
 
 归一化按段计算 Z 的前缀积，每段一次二进制扩展 GCD 求逆，再反向求各 Z 的逆。段积不可逆时逐点重算，以保留不同 Z 上的互补因子。结果同时返回 affine X 和 gcd(Z,N)：单位点的 GCD 为 1；非单位点的 X 占位为 0，调用者必须先处理对应 GCD，不能直接把占位点用于有效曲线。迭代边界或设备错误使整个调用失败；N 本身不是严格因子，也不能作为命中发布。
 
-`products` 对规范的目标剩余类分块相乘，输出仍是普通表示。`gcd` 接受不超过该 limb 宽度的非负整数，包括大于 N 的承载剩余类；零输入返回 N。最终严格因子判定、去重、整除检查与因子分解属于任务层。CUDA 当前对应实现仍是 GPU 块积配合 CPU/GMP GCD，依据为 [factors.cpp](../../src/ecm/stage2/cuda/factors.cpp) 和 [batch.cpp](../../src/ecm/stage2/cuda/batch.cpp)；设备 GCD 是 OpenCL 实验路径，并未更改 CUDA 默认行为。
+`products` 对规范的目标剩余类分块相乘，输出仍是普通表示。`gcd` 接受不超过该 limb 宽度的非负整数，包括大于 N 的承载剩余类；零输入返回 N。最终严格因子判定、去重、整除检查与因子分解属于任务层。CUDA 当前对应实现仍是 GPU 块积配合 CPU/GMP GCD，依据为 [factors.cpp](../../src/cuda/stage2/factors.cpp) 和 [batch.cpp](../../src/cuda/stage2/batch.cpp)；设备 GCD 是 OpenCL 实验路径，并未更改 CUDA 默认行为。
 
 梅森承载时，先在真实目标 N 上生成、归一化，再将规范代表元提升至 M，且需证明 N 整除 M。不能要求被剥离因子上的 Z 也可逆。生产引擎按M的limb宽度显式扩宽根，在M中计算，最终向N投影后做块积/GCD；独立算子夹具另覆盖同宽零拷贝提升。自动比较普通/承载路线尚未接入。
 
@@ -115,13 +115,13 @@ G 批可以跨点窗口拼接：已经归一化的根按顺序写入同一个设
 
 设备列表在进程内保持一次枚举快照，稳定编号并减少重复ICD查询。设备热插拔或驱动切换后应重启worker刷新列表；失效设备的context创建、提交、等待错误仍使曲线失败。生产每曲线子进程的资源隔离不变。
 
-依据为 [Runtime与program接口](../../src/ecm/opencl/ntt/runtime.cpp)、[私有算子桥接](../../src/ecm/opencl/ntt/native.h)。缓存键、禁用开关、context隔离与实际NTT输出由 [NTT探针](../../tools/test/opencl_ntt_probe.cpp) 检查。
+依据为 [Runtime与program接口](../../src/opencl/ntt/runtime.cpp)、[私有算子桥接](../../src/opencl/ntt/native.h)。缓存键、禁用开关、context隔离与实际NTT输出由 [NTT探针](../../tools/test/opencl_ntt_probe.cpp) 检查。
 
 ## 生产 Stage2 入口
 
 `ecm_opencl_stage2.exe` 支持归一化PARAM0与Edwards文本save、ECMSTAGE2队列、共用TOML及Worker覆盖、数量夹限、曲线级进度、队列重排续跑、停止策略、结果校验与发布。入口和原CUDA程序共用host sources，使用 `ECM_STAGE2_OPENCL` 编译标志；[backend.h](../../src/ecm/stage2/backend.h) 区分结果身份。既有引擎ABI暂保留CUDA前缀，OpenCL实现不链接CUDA运行库。
 
-[engine.cpp](../../src/ecm/stage2/opencl/engine.cpp) 执行以下闭环：
+[engine.cpp](../../src/opencl/stage2/engine.cpp) 执行以下闭环：
 
 1. 验证target N及可选承载M；读取OpenCL设备与owned-payload预算，固定D或从共享D表按基本模型选型。
 2. 创建原生有序队列，执行设备多项式乘法启动检查。
@@ -134,7 +134,7 @@ AMD点模块超过512 bits的资格限制保持不变；生产引擎显式使用
 
 NVIDIA生产点ladder显式使用32线程工作组；global范围向上补齐，内核保留真实count边界。初始化chunk为≤512 bits:1024、513～8192 bits:256、更宽:16。其他厂商保留运行时工作组及原有位宽分块。`ECM_OPENCL_POINT_AUTO=1`、`ECM_OPENCL_WIDE_AUTO=1`为默认；NVIDIA的9…128 limbs使用常规反馈，129…256 limbs使用宽位渐进反馈；显式chunk/group锁定手动计划，其他路径维持资格与初始分块。实际命令时长由`opencl_point_command.max_kernel_seconds`记录，chunk字段仍表示初始化值。
 
-[PointPlan](../../src/ecm/stage2/opencl/point_plan.h)从有用点命令的事件时间学习，不预热或重复生成校准点。对9…128 limbs，计算单元数来自OpenCL标准设备查询；升档目标为CU×32并限4096，目标不高于seed时保留seed。它以标量位数和估算提交轮数归一化，保留历史最大单位成本，给预测增加15%裕量；预计一轮不超过1秒才升档。迟缓样本会抑制后续升档，每条曲线重新学习。小于一个完整工作组的样本不训练常规模型。该模型只控制升档，首条及回退命令仍用原批量，不承诺1秒硬时限，也设备内部分块反馈独立于上层点来源选择。
+[PointPlan](../../src/opencl/stage2/point_plan.h)从有用点命令的事件时间学习，不预热或重复生成校准点。对9…128 limbs，计算单元数来自OpenCL标准设备查询；升档目标为CU×32并限4096，目标不高于seed时保留seed。它以标量位数和估算提交轮数归一化，保留历史最大单位成本，给预测增加15%裕量；预计一轮不超过1秒才升档。迟缓样本会抑制后续升档，每条曲线重新学习。小于一个完整工作组的样本不训练常规模型。该模型只控制升档，首条及回退命令仍用原批量，不承诺1秒硬时限，也设备内部分块反馈独立于上层点来源选择。
 
 `ECM_OPENCL_WIDE_AUTO=1`默认将反馈扩展到NVIDIA的129～256 limbs；设0保留宽位原批量。它从16点尝试完整32工作项组；完整组的单位点／bit成本若超过seed的1.10倍，则退回16点并停止探测。否则按32、64、128、256逐步增加，受CU×工作组及256点上限约束；后续每bit命令耗时超过前一合格档的1.35倍时，拒绝升档或减小已接受档，随后停止增长。尾批和预算裁剪不足请求点数的命令不训练。宽位策略是相对成本控制，没有1秒硬时限；手动chunk/group及CPU／厂商资格仍优先。
 
@@ -160,7 +160,7 @@ CPU 路径在上述宽位短形状和较大的密集形状（P≥4096、D/2≤6P
 
 在 HX 370／4060 Laptop 的密集 GMP 点计划上，真实目标 W=31 或 192、窗口至少 4096 个 giant 时，按连续索引分至最多四个 CPU 线程。每段用两个独立 ladder 种子启动，同一段内每 256 点批量求逆；逆存在即证明这批分母全是单位。任一段求逆失败，整个窗口从原 Q、原标量重算后才允许提取因子。每个原始 G 批的首、中、末点仍用原 Q 独立检查。并行只影响 giant，baby 保留原路径。`opencl_cpu_giants.affine_wall` 是包含归一化的主机墙钟，已计入 `opencl_points.coordinates`。
 
-同一身份内先跑默认方案，在**不同的有效任务曲线**之间轮换候选。对于相同 save 的显式重放也可以采样，不能计作更多数学覆盖。每个候选达到 `tune_min_repeats` 后按完整引擎平均耗时选择，后续直接复用。三个候选放不下时按 `tune_runtime_sample_limit` 剪去尾项；不足两个完整候选时采用默认。只有通过全部检查的完整无因子曲线计入；正因子或提前结束的耗时不参加比较。OpenCL 格式版本 1 以 `[曲线数, 平均秒]` 保存每种计划，身份含设备及驱动、CPU/GMP、程序版本、两个模数的 limb 数、D、giant 数、承载指数、arena/batch 及 program 缓存设置。文件加锁并原子替换；无法识别的文件不会被覆盖。[选型入口](../../src/ecm/stage2/opencl/engine.cpp) · [计时文件](../../src/ecm/stage2/opencl/point_tune.h)
+同一身份内先跑默认方案，在**不同的有效任务曲线**之间轮换候选。对于相同 save 的显式重放也可以采样，不能计作更多数学覆盖。每个候选达到 `tune_min_repeats` 后按完整引擎平均耗时选择，后续直接复用。三个候选放不下时按 `tune_runtime_sample_limit` 剪去尾项；不足两个完整候选时采用默认。只有通过全部检查的完整无因子曲线计入；正因子或提前结束的耗时不参加比较。OpenCL 格式版本 1 以 `[曲线数, 平均秒]` 保存每种计划，身份含设备及驱动、CPU/GMP、程序版本、两个模数的 limb 数、D、giant 数、承载指数、arena/batch 及 program 缓存设置。文件加锁并原子替换；无法识别的文件不会被覆盖。[选型入口](../../src/opencl/stage2/engine.cpp) · [计时文件](../../src/opencl/stage2/point_tune.h)
 
 RTX 4060 Laptop 的短标量计划按真实目标宽度和本条曲线的点数选择。条件为 W=129…160 个 64-bit limbs，32≤P≤256，D/2<2048，32≤giant 点数≤1152，且已启用设备点、宽位自动计划和 [D]Q 重标定。此时 baby 点直接成批做独立 ladder，giant 用相邻种子递推，两者仍按可用预算裁剪。显式指定 chunk、group、point window 或 giant chain 会让手动方案优先。设置 `ECM_OPENCL_SHORT_POINT_BATCH=0` 可单独关闭这项选择；日志 `opencl_point_plan.short_scalar_batch` 表示是否选中，`opencl_giant_chain` 的 launches 和 seed_pairs 记录实际递推工作。计时对照见[性能报告](../performance/OPENCL_STAGE2.md)。
 
@@ -170,7 +170,7 @@ RTX 4060 Laptop 的短标量计划按真实目标宽度和本条曲线的点数�
 
 升档另外检查实时owned-buffer余额，按scalar索引及X/Z两向量的payload裁剪；不会因升级请求让原批量本可容纳的点分配超出账本预算。此检查不估算驱动私有资源或全卡free memory。手动chunk/group锁定原计划；CPU点、AMD与更宽NVIDIA不应用该模型。`opencl_point_plan`单独汇总反馈、升档、实际最大点数和预算裁剪。
 
-giant坐标窗口可跨越多个G批。自动计划优先选择G批与点上限的最小公倍数，无法容纳时选坐标额度内的整G批；其他路径默认一个G批。显式窗口0锁定原G批，正值按请求裁剪。窗口至多65536点，按已有batch坐标额度准入；设备每条命令仍受独立chunk及实时账本余量限制。随后按原边界构造G树，保留每个G批的首／中／末原始标量GMP样本，以及完整giant范围的叶哨兵。末尾短批和种子非单位路径不跳过验证。入口为[engine.cpp](../../src/ecm/stage2/opencl/engine.cpp#L239)，开关见[Stage2使用](../usage/STAGE2.md#opencl-性能对照开关)。
+giant坐标窗口可跨越多个G批。自动计划优先选择G批与点上限的最小公倍数，无法容纳时选坐标额度内的整G批；其他路径默认一个G批。显式窗口0锁定原G批，正值按请求裁剪。窗口至多65536点，按已有batch坐标额度准入；设备每条命令仍受独立chunk及实时账本余量限制。随后按原边界构造G树，保留每个G批的首／中／末原始标量GMP样本，以及完整giant范围的叶哨兵。末尾短批和种子非单位路径不跳过验证。入口为[engine.cpp](../../src/opencl/stage2/engine.cpp#L239)，开关见[Stage2使用](../usage/STAGE2.md#opencl-性能对照开关)。
 
 当前生产ABI每次执行一条曲线，主机日志、部分计数及Runtime可变kernel参数不支持对同一引擎直接多线程重入。多曲线吞吐实验使用独立进程、独立save和结果目录，不消费生产队列，也没有新增自动并行调度。每条曲线的owned-buffer预算独立，不能充当多worker的全卡显存总预算。实测版本及共享context批处理的后续要求见[性能报告](../performance/OPENCL_STAGE2.md#cpu分流与多曲线的适用范围)。
 
@@ -200,19 +200,19 @@ OpenCL 编译器对整数乘法和内联汇编的生成方式可能随驱动/设
 
 ## 代码入口
 
-- [opencl_ecm_path_registry.h](../../src/ecm/opencl/arithmetic/path_registry.h)、[实现](../../src/ecm/opencl/arithmetic/path_registry.cpp)：路径元信息与选择。
+- [opencl_ecm_path_registry.h](../../src/opencl/arithmetic/path_registry.h)、[实现](../../src/opencl/arithmetic/path_registry.cpp)：路径元信息与选择。
 - [opencl_ecm_runtime_config.cpp](../../src/ecm/application/configuration/runtime.cpp)：设备和运行配置。
-- [opencl_ecm_stage1.cpp](../../src/ecm/stage1/montgomery/opencl/engine.cpp)、[impl_opencl.cpp](../../src/ecm/opencl/runtime/runtime.cpp)：主机/内核接线。
-- [生产资源](../../src/ecm/opencl/resources/)：公共原语、算子与 Stage1 kernel；纯工具资源仍在 kernels/opencl/bench。
-- [opencl_ecm_selftest.cpp](../../src/ecm/opencl/diagnostics/selftest.cpp)、[opencl_mont_isa_export.cpp](../../tools/disasm/opencl_mont_isa_export.cpp)：验证和 ISA 入口。
+- [opencl_ecm_stage1.cpp](../../src/opencl/stage1/montgomery/engine.cpp)、[impl_opencl.cpp](../../src/opencl/runtime/runtime.cpp)：主机/内核接线。
+- [生产资源](../../src/opencl/resources/)：公共原语、算子与 Stage1 kernel；纯工具资源仍在 kernels/opencl/bench。
+- [opencl_ecm_selftest.cpp](../../src/opencl/diagnostics/selftest.cpp)、[opencl_mont_isa_export.cpp](../../tools/disasm/opencl_mont_isa_export.cpp)：验证和 ISA 入口。
 
 ## 资源与 local 构建
 
-桌面入口为 [build_opencl_local.ps1](../../tools/build/build_opencl_local.ps1)，默认输出到 build_opencl_local/stage1/&lt;profile-key&gt;。公开 include 只承载共享主机接口；OpenCL 的 context/program/cache、设备枚举和曲线实现均为 src/ecm/opencl 内的私有实现。
+桌面入口为 [build_opencl_local.ps1](../../tools/build/build_opencl_local.ps1)，默认输出到 build_local/opencl/&lt;profile-key&gt;。公开 include 只承载共享主机接口；OpenCL 的 context/program/cache、设备枚举和曲线实现均为 src/opencl 内的私有实现。
 
 local 构建以普通 CXX 编译，关闭 CUDA、GUI、工具及独立 CPU Stage2 目标；profile 核对工具链、依赖与用途，拒绝不兼容或未标记的已有目录。CMake 将生产资源同步到叶目录 opencl_resources，修改资源不依赖 CXX 对象重编；build_manifest.json 记录程序及资源摘要。该入口不生成 release 包。
 
-资源加载保留显式 --kernel-root、当前目录相对查找及编译默认根的既有优先关系。默认根指向构建叶目录随附资源；不含默认宏的实现使用 src/ecm/opencl/resources 回退。生产自检源在 diagnostics/mont.cl；旧逻辑名称 bench/mont.cl 先按旧方式查找，缺失时再加载 diagnostics/mont.cl，因此已有自定义根仍可使用原布局。实际算术、源拼装次序和设备/驱动/完整源/编译选项的缓存身份保持。
+资源加载保留显式 --kernel-root、当前目录相对查找及编译默认根的既有优先关系。默认根指向构建叶目录随附资源；不含默认宏的实现使用 src/opencl/resources 回退。生产自检源在 diagnostics/mont.cl；旧逻辑名称 bench/mont.cl 先按旧方式查找，缺失时再加载 diagnostics/mont.cl，因此已有自定义根仍可使用原布局。实际算术、源拼装次序和设备/驱动/完整源/编译选项的缓存身份保持。
 
 完整发布入口使用独立release用途构建并分发 `ecm.exe`、`ecm_opencl_stage2.exe`、生产资源及OpenSSL运行库，GMP固定使用与GUI/CUDA worker相同的vcpkg通用版本。该构建启用 `ECM_OPENCL_PORTABLE_RESOURCES`，默认资源根由EXE所在目录派生，显式 `--kernel-root` 仍优先；local默认仍保留上述构建目录资源根。分发与身份验证以[构建与发布](../usage/BUILD.md#完整发布与按需加载)为准。OpenCL内核由设备驱动统一JIT，两套CUDA包不改变其编译策略。
 

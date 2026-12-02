@@ -299,6 +299,8 @@ GUI v2 根据[任务前缀](#worktodo-格式)启动相应程序。`[shared] queu
 <a id="build"></a>
 ## 构建与发布
 
+Windows 完整本地构建使用 `tools\build\build_local.bat`，可运行程序集中在 `build_local/bin/`。发布构建缓存位于 `build_dev/`，发行包位于 `release/`。 [构建与发布说明](docs/usage/BUILD.md)
+
 CUDA Stage1 与 Stage2 各有**开发、本机生产、发布生产**三组入口，每组均提供 PS1/BAT；默认和完整参数由 `tools/build/` 下的 PS1 维护。常用入口：
 
 ```powershell
@@ -361,7 +363,7 @@ Windows GUI v2 根据队列为每个 worker 启动对应的 Stage1 或 Stage2 �
 ## 文档与仓库布局
 
 - [文档目录](docs/README.md) 汇总当前使用、实现、性能依据和 TODO。程序用法见 [Stage1](docs/usage/STAGE1.md)、[Stage2](docs/usage/STAGE2.md)和 [GUI v2](docs/usage/GUI_V2.md)。
-- [架构总览](docs/architecture/OVERVIEW.md) 从 `src/main.cpp`、`src/io/`、`src/sync/` 及 `src/ecm/` 的 CPU/CUDA/OpenCL 后端追踪数据流；独立测试与工具位于 `tools/`。[配置维护](docs/architecture/CONFIGURATION.md) 说明 `config/ecm_options.json` 到模板/参考的生成关系。
+- [架构总览](docs/architecture/OVERVIEW.md) 说明程序入口、`src/common/` 与 `src/cpu/`、`src/cuda/`、`src/opencl/` 后端之间的数据流。独立测试与工具位于 `tools/`。[配置维护](docs/architecture/CONFIGURATION.md) 说明 `config/ecm_options.json` 如何生成模板和参考文档。
 - [固定数学与第三方资料](docs/reference/README.md) 保留 ECM、曲线、Goldilocks/NTT、Prime95/PrMers/GPUOWL 的推导和研究条件；原论文与译述在 `docs/paper/`。
 - [工具目录](tools/README.md) 索引 `build/`、`bench/`、`test/`、`gen/`、`disasm/`、`log_parser/`、`ecm_prob/` 等。NPU 微基准见 [RyzenAI](tools/RyzenAI/README_ADDSUB.md)。
 

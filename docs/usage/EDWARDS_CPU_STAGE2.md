@@ -4,11 +4,11 @@ CPU 与 GPU Edwards Stage1 均生成 `METHOD=ECM-EDWARDS-AM; VERSION=1; SCALAR=4
 
 ## 构建与运行
 
-Windows x64 统一版使用 MSVC、CMake、Ninja、CUDA、GMP 和本地 GMP-ECM 源码。默认本机构建把统一版 `ecm_stage2.exe` 和 `gwnum.dll` 放在 `build_stage2_local`。只需 CPU 的机器也可用下面的本机构建入口，输出包括 `ecm_stage2.exe`、`gwnum.dll` 和 `gmp-10.dll`。
+Windows x64 统一版使用 MSVC、CMake、Ninja、CUDA、GMP 和本地 GMP-ECM 源码。默认本机构建把统一版 `ecm_stage2.exe` 和 `gwnum.dll` 放在 `build_local/stage2`。只需 CPU 的机器也可用下面的本机构建入口，输出包括 `ecm_stage2.exe`、`gwnum.dll` 和 `gmp-10.dll`。
 
 ```powershell
 tools/build/build_stage2_cpu_local.ps1
-.\build_stage2_cpu_local\ecm_stage2.exe --version
+.\build_local\stage2-cpu\ecm_stage2.exe --version
 ```
 
 该入口使用 `.refactor/p95v3106b01.source/gwnum` 下的 `gwnum64.lib` 和 `polymult64.lib`。若本地尚未生成这两个上游库，先在 x64 Developer PowerShell 运行 `tools/build/build_gwnum_local.ps1 -Stage2`。
@@ -34,7 +34,7 @@ Stage1 的 N 由标准输入提供；上例的 `--exponent 127` 仅适用于保�
 
 `--b2` 使用精确十进制整数，必须大于所选记录 B1。libecm 入口限制为 10^12，gwpoly 的整数规划范围为 10^15；后者不是最大界限的性能资格，当前实际完成的正确性界限为 B2=2.6×10^12、N=M347。`--memory-mib` 默认 512，是规划预算，不限制进程工作集或包含全部运行时开销。GW 以实际 FFT 布局估计 F 树、G 工作区及临时系数，自动选择平滑 D；`--d D` 可固定偶数 D（6…20,000,000），P=φ(D)/2，预算不足拒绝执行。自动选择是静态成本估计，未保证最快。
 
-自动规划在最终 D 比试探轮更小时，会按最终的 P 重新选取满足 GWNUM 安全余量的 FFT 长度，再按该布局复核内存预算。宽系数（每个 GW 值至少 512 KiB）使用至少三个线程时，D 的评分计入实际 G 块数，覆盖每块重新生成种子、求逆和折叠的开销。常用 D 全部超预算时，补测 D=18、12、6。估算分别覆盖初始化、G/H 主循环和下降时同时存活的数组，另外计入线程工作区、多项式 FFT 暂存及分配余量，FFT 安全检查换档后重新计算。`gwpoly-plan` 报告完整、分段或紧凑布局、单个系数的估计字节和顶部保留分裂次数，`planned_mib` 为布局估值。调优候选与显式 D 均使用同一准入条件。[CPU 规划源码](../../src/ecm/stage2/cpu/gwpoly.cpp)
+自动规划在最终 D 比试探轮更小时，会按最终的 P 重新选取满足 GWNUM 安全余量的 FFT 长度，再按该布局复核内存预算。宽系数（每个 GW 值至少 512 KiB）使用至少三个线程时，D 的评分计入实际 G 块数，覆盖每块重新生成种子、求逆和折叠的开销。常用 D 全部超预算时，补测 D=18、12、6。估算分别覆盖初始化、G/H 主循环和下降时同时存活的数组，另外计入线程工作区、多项式 FFT 暂存及分配余量，FFT 安全检查换档后重新计算。`gwpoly-plan` 报告完整、分段或紧凑布局、单个系数的估计字节和顶部保留分裂次数，`planned_mib` 为布局估值。调优候选与显式 D 均使用同一准入条件。[CPU 规划源码](../../src/cpu/stage2/gwpoly.cpp)
 
 从至少 1,048,576 位的梅森承载存档恢复时，CPU Stage2 可通过 DLL 的 Edwards 初始化接口重建曲线。求逆与因子检查仍针对实际 N。接口不可用或加速构造失败时，由 GMP 重算并按原顺序分类。调试日志 `cpu_stage2_curve_setup` 中的 `gwnum=1` 表示本曲线使用了加速构造。[曲线恢复](../../src/ecm/stage2/edwards/cpu/main.cpp#L383)
 
@@ -114,7 +114,7 @@ tune_runtime_sample_limit = 10
 
 命令行可用 `--cpu-tune-candidates N` 和 `--cpu-tune-dense-d 0|1` 覆盖。固定 `--backend gwpoly --d D` 后，ABI 5 支持 `--f-tree-splits 0` 强制完整树、用 1…61 固定顶部分裂次数、用 `segmented` 在分段方案中选择。紧凑布局可以显式指定 `compact`（半块分母）或 `compact-full`（整块分母）。`auto` 先尝试完整树。支持紧凑布局的宽系数在至少三个线程时，优先尝试保留两层原生系数的分段树，其次尝试紧凑整块。其余情况依次尝试普通分段和紧凑布局。紧凑布局要求支持原生循环梅森系数变换且 FFT 长度至少 65536。GW 值至少 8 MiB 时 P 下限为 32，其余形状为 128。ABI 和 tune 用 `f_tree_splits=63` 标记半块，`62` 标记整块。[F 树预算与性能对照](../performance/STAGE2.md#cpu-stage2-的-f-树预算与-d-选型)
 
-原生循环梅森系数 FFT 达到 1,048,576 点且预算允许整块分母时，可直接用射影 giant 坐标构造 G 多项式。主循环累计 G 的首项分母积，并在叶值 GCD 时一起检查。遇到非单位时重走仿射路径，沿用其因子定位和饱和处理。预算允许时，各线程交错生成 giant 点，让每条点链用上一块的最后两点续算。调试日志 `gwpoly-giant` 记录实际启用状态。[多项式主循环](../../src/ecm/stage2/cpu/gwpoly.cpp)
+原生循环梅森系数 FFT 达到 1,048,576 点且预算允许整块分母时，可直接用射影 giant 坐标构造 G 多项式。主循环累计 G 的首项分母积，并在叶值 GCD 时一起检查。遇到非单位时重走仿射路径，沿用其因子定位和饱和处理。预算允许时，各线程交错生成 giant 点，让每条点链用上一块的最后两点续算。调试日志 `gwpoly-giant` 记录实际启用状态。[多项式主循环](../../src/cpu/stage2/gwpoly.cpp)
 
 紧凑整块计划按各阶段同时存活的系数行计算峰值。每个 GW 系数槽为 8–10 MiB 且 P≤120 时，工作区按每线程 32 个槽计算，至少为 64 个槽。射影路径在完整块足够多且预算容许时预转置 F 和倒数多项式。整块折叠复用预转置结果，短尾使用原系数。日志 `gwpoly-fold-preprocess` 记录启用及准备耗时，`planned_mib` 包含预转置副本和跨块点链占用。[宽位对照与内存实测](../performance/CPU_GWPOLY_STAGE2.md#1956m-位原生梅森模数4t--8-gib)
 
@@ -126,7 +126,7 @@ CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `
 
 空调优档案先试自动计划。原生宽位四线程会按最终入场布局重算候选工作量，过滤同长或更长 FFT 上超过自动计划 1.5 倍的备选，并给符合门槛且能减少 G 块的较大整块计划留一个试跑名额。梅森系数 FFT 达到 1,048,576 点时，已有合格实测的最快参考可用于结束明显慢档的补测。慢档阈值为参考均值的 1.5 倍，候选覆盖更长时按额外的 B2 区间放宽。B2 凑整后按实际界限重新预检，样本记入实际执行的内存方案。
 
-CPU 与 CUDA 使用同一发布锁和原子替换。原 `format = 2` 矩阵可以直接读取，下一次合格观测会将现有样本转写为新版。更早的 `[[cpu_stage2]]` 样本跳过。联合搜索 D 和 F 树布局需要 ABI 5。ABI 4 仍支持原有的最多 3 个 D 和旧记录复用，ABI 3 支持实时进度。`build_stage2_local.bat` 默认把程序和 DLL 构建到 `build_stage2_local`。也可用 `build_gwnum_local.ps1 -Stage2` 单独构建 DLL，再放到 `ecm_stage2.exe` 旁。 [本机构建说明](BUILD.md#stage2-本地构建与-gwnum)
+CPU 与 CUDA 使用同一发布锁和原子替换。原 `format = 2` 矩阵可以直接读取，下一次合格观测会将现有样本转写为新版。更早的 `[[cpu_stage2]]` 样本跳过。联合搜索 D 和 F 树布局需要 ABI 5。ABI 4 仍支持原有的最多 3 个 D 和旧记录复用，ABI 3 支持实时进度。`build_stage2_local.bat` 默认把程序和 DLL 构建到 `build_local/stage2`。也可用 `build_gwnum_local.ps1 -Stage2` 单独构建 DLL，再放到 `ecm_stage2.exe` 旁。 [本机构建说明](BUILD.md#stage2-本地构建与-gwnum)
 
 ## worktodo、停止与跨后端续算
 
@@ -162,7 +162,7 @@ stage2_cpu_threads = 2
 
 首次启动和断点续跑都会先校验 CPU 队列选中的全部存档记录及校验和，再恢复完成位置。每条曲线开跑前复核对应的存档行，随后才用该曲线的 sigma 构造 $A_{24}$。已完成的记录和存档中的因子记录跳过构造。如果当前曲线退化，worker 会报告存档行号并保留队列和此前已提交的进度。
 
-换后端时，停止原 worker，保留原 worktodo、完整 save、检查点目录和提交输出，使用相同配置与 worker 编号启动另一版程序。任务身份绑定 AID、实际 N、完整 save 的 SHA-256 和 skip。检查点保存完成位置、已完成的并行槽及待发布结果；下一条曲线按接手后端自己的 D、FFT、树和内存计划计算。GPU 成本调优、显存调度与中途的多项式工作区只属于当前执行进程。[共享队列驱动](../../src/ecm/stage2/queue.cpp) · [检查点格式](../../src/io/stage2_checkpoint.cpp) · [双向验证](../../tools/test/test_cpu_stage2_queue.py)
+换后端时，停止原 worker，保留原 worktodo、完整 save、检查点目录和提交输出，使用相同配置与 worker 编号启动另一版程序。任务身份绑定 AID、实际 N、完整 save 的 SHA-256 和 skip。检查点保存完成位置、已完成的并行槽及待发布结果；下一条曲线按接手后端自己的 D、FFT、树和内存计划计算。GPU 成本调优、显存调度与中途的多项式工作区只属于当前执行进程。[共享队列驱动](../../src/common/stage2/queue.cpp) · [检查点格式](../../src/io/stage2_checkpoint.cpp) · [双向验证](../../tools/test/test_cpu_stage2_queue.py)
 
 ## 存档与数学边界
 

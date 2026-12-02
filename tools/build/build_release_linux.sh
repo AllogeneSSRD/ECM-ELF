@@ -5,7 +5,8 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 arch=89
 ptx=89
 jobs=${ECM_BUILD_JOBS:-8}
-build_root="$repo/build_linux_release"
+build_container="$repo/build_dev"
+build_root="$build_container/linux"
 out="$repo/release"
 upstream="$repo/.refactor/gmp-ecm"
 skip_build=false
@@ -49,6 +50,7 @@ build_root=$(realpath -m -- "$build_root")
 out=$(realpath -m -- "$out")
 upstream=$(realpath -- "$upstream")
 if [[ $build_root == "$repo" || $out == "$repo" || $out/ == "$build_root/"* || $build_root/ == "$out/"* ||
+      $build_root/ == "$repo/build_local/"* ||
       $build_root/ == "$repo/.git/"* || $out/ == "$repo/.git/"* ]]; then
     echo "Use separate build and output directories." >&2
     exit 2
@@ -59,7 +61,11 @@ if [[ $build_root/ == "$repo/"* ]] &&
     exit 2
 fi
 build="$build_root/$profile"
-for directory in "$build_root" "$build"; do
+build_directories=("$build_root" "$build")
+if [[ $build_root == "$build_container/"* ]]; then
+    build_directories=("$build_container" "${build_directories[@]}")
+fi
+for directory in "${build_directories[@]}"; do
     mkdir -p -- "$directory"
     printf '*\n' > "$directory/.gitignore"
 done

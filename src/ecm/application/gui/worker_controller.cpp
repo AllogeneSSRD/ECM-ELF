@@ -367,6 +367,7 @@ WorkerView WorkerController::make_worker(int index) const {
     WorkerSpawn spawn;
     spawn.exe=w.exe;spawn.ini=ini_path_;spawn.working_dir=w.working_dir;
     spawn.worker_index=index;spawn.priority=priority_;spawn.stage2=w.stage2;
+    spawn.stage_cli=ecm_gpu::has_worker_marker(std::filesystem::u8path(w.exe),"ecm_stage_cli_worker");
     if(w.stage2)spawn.extra_args={"--gui-events","--log-level","batches"};
     append_worker_args(spawn, "extra_args", worker.extra_args);
     if (w.stage2)

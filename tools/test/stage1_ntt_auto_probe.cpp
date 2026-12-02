@@ -1,7 +1,7 @@
 // Synthetic Stage1 ladder states let the production selector run at exact
 // exponent boundaries where small factors can change the number of live curves.
-#include "../../src/ecm/stage1/cuda/ntt/ladder.h"
-#include "../../src/ecm/stage1/cuda/ntt/tune.h"
+#include "../../src/cuda/stage1/ntt/ladder.h"
+#include "../../src/cuda/stage1/ntt/tune.h"
 #include "../../src/io/files.h"
 #include "ecm/integer.h"
 #include "ecm/platform/program_version.h"

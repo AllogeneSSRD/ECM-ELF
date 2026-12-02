@@ -16,9 +16,9 @@ if(-not $manifest.host_compiler -or -not $manifest.compile_setup){throw 'Formal 
 . (Join-Path $PSScriptRoot '../internal/cuda_build_state.ps1')
 $inventory=Get-EcmCudaInventory $repo
 $production=@($inventory.groups.STAGE1_COMMON)+@($inventory.groups.STAGE1_CUDA)
-$sources=@('src/io/results.cpp','src/ecm/stage1/selection.cpp','src/ecm/stage1/options.cpp','src/ecm/stage1/task.cpp','src/ecm/stage1/computation.cpp','src/ecm/stage1/montgomery/opencl/checkpoint.cpp',
-    'src/io/stage1_checkpoint.cpp','src/ecm/platform/stop.cpp','src/ecm/platform/logging.cpp','src/ecm/application/configuration/runtime.cpp',
-    'src/ecm/stage1/scalar.cpp','src/ecm/stage1/progress.cpp','src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.cpp')
+$sources=@('src/io/results.cpp','src/common/stage1/selection.cpp','src/common/stage1/options.cpp','src/common/stage1/task.cpp','src/common/stage1/computation.cpp','src/opencl/stage1/montgomery/checkpoint.cpp',
+    'src/io/stage1_checkpoint.cpp','src/platform/stop.cpp','src/platform/logging.cpp','src/ecm/application/configuration/runtime.cpp',
+    'src/common/stage1/scalar.cpp','src/common/stage1/progress.cpp','src/cpu/stage1/edwards/ecm_edwards_cpu.cpp')
 if($QueueWorkflow){
     & (Join-Path $PSScriptRoot 'build_stage1_host_io.ps1') -WorkerBuild $WorkerBuild -Build $Build
     return
@@ -27,7 +27,7 @@ if(-not $MontgomeryPolicy){$sources+=@('src/io/expression.cpp','src/io/files.cpp
 if($MontgomeryPolicy){
     if($QueueWorkflow -or -not (Test-Path -LiteralPath (Join-Path $PolicyBaseline 'baseline_policy.inc'))){throw 'Supply only MontgomeryPolicy and its frozen policy oracle directory'}
     $PolicyBaseline=(Resolve-Path -LiteralPath $PolicyBaseline).Path
-    $sources=@('src/ecm/stage1/montgomery/cuda/host_policy.cpp')
+    $sources=@('src/cuda/stage1/montgomery/host_policy.cpp')
 }
 foreach($source in $sources){if($source -notin $production){throw "Missing production collaborator: $source"}}
 if($HistorySnapshot){

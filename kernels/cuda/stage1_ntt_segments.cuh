@@ -3,7 +3,7 @@
 #include "ecm/stage1/ntt_length.h"
 #include "stage1_ntt_layout.cuh"
 #include "stage1_ntt_radix5.cuh"
-#include "../../src/ecm/stage1/cuda/ntt/weighted.cuh"
+#include "../../src/cuda/stage1/ntt/weighted.cuh"
 
 namespace ecm_mersenne_ntt::stage1_layout {
 

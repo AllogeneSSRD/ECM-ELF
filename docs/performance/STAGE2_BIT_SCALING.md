@@ -535,9 +535,9 @@ local读取sector减少35.33%、写入减少98.16%。这些是缓存事务计数
 
 当前入口及行号：
 
-- [points.cpp](../../src/ecm/stage2/cuda/points.cpp)：480行宽位分派，保留既有非单位恢复；[options.cpp](../../src/ecm/stage2/cuda/options.cpp)：33行默认值、241行请求判定、342行值验证。
-- [point_coop_chain.cuh](../../src/ecm/stage2/cuda/device/point_coop_chain.cuh)：7行固定容器适配器、16行radix校正乘法、53行xADD、80行协作链、108行自检；[point_coop_field.cuh](../../src/ecm/stage2/cuda/device/point_coop_field.cuh)：13行规范化、19行梅森折叠。
-- [point_coop_kernels.cu](../../src/ecm/stage2/cuda/device/point_coop_kernels.cu)：20／31行独立host启动器；[checks.cpp](../../src/ecm/stage2/cuda/checks.cpp)：727行资格、778行64＋64组必需GMP检查；[point_coop_plan.h](../../src/ecm/stage2/cuda/point_coop_plan.h)：5行有限容量选择器。
+- [points.cpp](../../src/cuda/stage2/points.cpp)：480行宽位分派，保留既有非单位恢复；[options.cpp](../../src/cuda/stage2/options.cpp)：33行默认值、241行请求判定、342行值验证。
+- [point_coop_chain.cuh](../../src/cuda/stage2/device/point_coop_chain.cuh)：7行固定容器适配器、16行radix校正乘法、53行xADD、80行协作链、108行自检；[point_coop_field.cuh](../../src/cuda/stage2/device/point_coop_field.cuh)：13行规范化、19行梅森折叠。
+- [point_coop_kernels.cu](../../src/cuda/stage2/device/point_coop_kernels.cu)：20／31行独立host启动器；[checks.cpp](../../src/cuda/stage2/checks.cpp)：727行资格、778行64＋64组必需GMP检查；[point_coop_plan.h](../../src/cuda/stage2/point_coop_plan.h)：5行有限容量选择器。
 
 ### 11.5 TPI32与容量分档的链核资格
 
@@ -625,7 +625,7 @@ local读取sector减少35.33%、写入减少98.16%。这些是缓存事务计数
 
 四档协作ladder的每线程静态寄存器数／栈字节分别为168／552、187／648、255／752、254／840；原NW256标量ladder为72／32784。协作每点用32线程，不能把每线程栈减少直接换算为每点或进程显存同比减少，也不据静态数值推断实测occupancy。
 
-代码依据：[points.cpp](../../src/ecm/stage2/cuda/points.cpp)668行baby分派；[point_coop_ladder.cuh](../../src/ecm/stage2/cuda/device/point_coop_ladder.cuh)7行`stage2_coop_ladder_pair`、26行核；[point_coop_field.cuh](../../src/ecm/stage2/cuda/device/point_coop_field.cuh)111行`Stage2PaddedCoopField::xdbl`；[checks.cpp](../../src/ecm/stage2/cuda/checks.cpp)730／780行资格与按TPI自检；[options.cpp](../../src/ecm/stage2/cuda/options.cpp)34／248／349行默认、读取与校验。复现入口见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作baby-ladder验证)。
+代码依据：[points.cpp](../../src/cuda/stage2/points.cpp)668行baby分派；[point_coop_ladder.cuh](../../src/cuda/stage2/device/point_coop_ladder.cuh)7行`stage2_coop_ladder_pair`、26行核；[point_coop_field.cuh](../../src/cuda/stage2/device/point_coop_field.cuh)111行`Stage2PaddedCoopField::xdbl`；[checks.cpp](../../src/cuda/stage2/checks.cpp)730／780行资格与按TPI自检；[options.cpp](../../src/cuda/stage2/options.cpp)34／248／349行默认、读取与校验。复现入口见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作baby-ladder验证)。
 
 ### 12.4 固定D完整Stage2对照
 
@@ -732,7 +732,7 @@ Baby和giant默认均为auto，缺乏证据时保留标量。先在当前有效D
 
 本节验收EXE为0.57.6，SHA256 `35691aa62a8c5ca9e67c3d4367d17ca8ec09ad477fba31c76695d07c7f1c577f`，17048064 B；255项构建输入和46个目标文件核验通过，4个CUDA目标文件与冻结0.57.5逐字节相同。这轮改变配置、选型及计时身份，没有更换设备算术。GMP DLL SHA256 `969f0e96ac587dedfecf611ca3442fc7211f9218f1a553214c83548dcdbcfd6e`。
 
-代码依据：[host_policy.cpp](../../src/ecm/stage2/cuda/host_policy.cpp)21行配置优先级；[runtime_tune.h](../../src/ecm/stage2/planning/runtime_tune.h)31／67行baby／giant区域配对，109／125行有限后端候选；[planning.cpp](../../src/ecm/stage2/planning/planning.cpp)647／1152行运行时选择与显式校准；[engine.cpp](../../src/ecm/stage2/cuda/engine.cpp)109行点启动检查计时；[portable_model.h](../../src/ecm/stage2/planning/portable_model.h)8行Shape与后端身份。
+代码依据：[host_policy.cpp](../../src/ecm/stage2/cuda/host_policy.cpp)21行配置优先级；[runtime_tune.h](../../src/common/stage2/planning/runtime_tune.h)31／67行baby／giant区域配对，109／125行有限后端候选；[planning.cpp](../../src/ecm/stage2/planning/planning.cpp)647／1152行运行时选择与显式校准；[engine.cpp](../../src/cuda/stage2/engine.cpp)109行点启动检查计时；[portable_model.h](../../src/common/stage2/planning/portable_model.h)8行Shape与后端身份。
 
 证据根为`data/experiments/stage2_baby_policy_20261101/`：`boundary_w160/w192/w224/w256`为探针，`final_gpu_configuration/unpaired/formal/giant/fallback`为原生回归，`small_final/wide_final`为独立计时，`final_curve_conditions.json`为频率审计，`binary_audit/summary.json`绑定最终构建；失败和编译重叠的探索输出同根保留，不用于正式性能结论。汇总分别为`data/benchmarks/stage2_baby_policy_20261101/boundary_final/`和`curves_report/`，图在对应figures目录。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作baby-ladder验证)。
 
@@ -777,7 +777,7 @@ RTX4060 Laptop／GPU1、目标1500MHz，CUDA13.3、sm89、GMP依赖同完整曲�
 
 完整曲线EXE为0.57.11，SHA256 `0137ba813e1305e57b38947b48e2e53714132e4a574a7860091b20ba0d724157`；GMP为`969f0e96ac587dedfecf611ca3442fc7211f9218f1a553214c83548dcdbcfd6e`。构建输入与目标文件另由最终审计绑定。证据根`data/experiments/stage2_seed_coop_20261102/`：`correct03_w*`、`perf_w*`、`native_checks02`、`curves01`、`native_config01`、`nonunit02`及`default_guard01`。早期权限／采集缺项／生产guard拒绝证据保留，不进入成绩。汇总、CSV和PNG／SVG在同名benchmarks／figures目录，公开图在本页attachments。
 
-源码入口：[point_coop_ladder.cuh:47](../../src/ecm/stage2/cuda/device/point_coop_ladder.cuh#L47)相邻seed；[points.cpp:214](../../src/ecm/stage2/cuda/points.cpp#L214)构建／单位性验证、399行分派；[host_policy.cpp:42](../../src/ecm/stage2/cuda/host_policy.cpp#L42)配置优先级；[tune_portable.h:333](../../src/ecm/stage2/planning/tune_portable.h#L333)成本身份与NTT复用；[s4.cpp:328](../../src/ecm/stage2/cuda/s4.cpp#L328)归约事件边界。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作paired-seed验证)。
+源码入口：[point_coop_ladder.cuh:47](../../src/cuda/stage2/device/point_coop_ladder.cuh#L47)相邻seed；[points.cpp:214](../../src/cuda/stage2/points.cpp#L214)构建／单位性验证、399行分派；[host_policy.cpp:42](../../src/ecm/stage2/cuda/host_policy.cpp#L42)配置优先级；[tune_portable.h:333](../../src/common/stage2/planning/tune_portable.h#L333)成本身份与NTT复用；[s4.cpp:328](../../src/cuda/stage2/s4.cpp#L328)归约事件边界。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作paired-seed验证)。
 
 ## 普通S4的协作归约
 
@@ -798,10 +798,10 @@ RTX4060 Laptop／GPU1、目标1500MHz，CUDA13.3、sm89、GMP依赖同完整曲�
 
 分阶段公式另由当前生产`request_program`、`baby_memory_layout`、`fold_owner_layout`作CPU描述查询，对照52次冻结调用，逐项核对F/G／inverse／fold／下降卷积数、全部NTT长度分布、归约系数数和baby／fold字节数。日志实记的baby／fold payload及baby各项传输量也与公式一致；单点候选NTT表的精确性界通过整数计算。证据为`data/experiments/stage2_bit_complexity_20261101/formula_audit/result_v2.json`，辅助程序保留同目录。这验证当前主路径的工作预测，不是新内核性能测量，也不覆盖失败重放。
 
-- [point.cuh](../../src/ecm/stage2/cuda/device/point.cuh)：109行共享归约、140行`s2g_mont_mul`、174行`s2g_xdbl`、211行`s2g_xadd`；[point_square.cuh](../../src/ecm/stage2/cuda/device/point_square.cuh)：专用平方；[point_mersenne.cuh](../../src/ecm/stage2/cuda/device/point_mersenne.cuh)：6行起的线性折叠／旋转。
-- [point_launch.h](../../src/ecm/stage2/cuda/point_launch.h)：4行起的容量分派、39行起的ladder启动、77／94行的真实线程块选择；[giant_chain.cuh](../../src/ecm/stage2/cuda/device/giant_chain.cuh)：6行起的一线程一链、私有坐标和串行循环。
-- [stage2_scalar.cuh](../../src/ecm/stage2/cuda/stage2_scalar.cuh)：45行普通长除法、102行梅森系数折叠；[shape.cpp](../../src/ecm/cuda/ntt/shape.cpp)：97行`choose_cfg`、283行`ntt_shape_query`，包含精确packing、digit与长度选择。行号按本报告对应的源码核对，后续修改以入口名定位。
-- [product.cpp](../../src/ecm/stage2/cuda/product.cpp)：`print_ntt_lengths`的逻辑变换／蝶形计数；[phase_times.h](../../src/ecm/stage2/cuda/phase_times.h)：引擎互斥计时边界。外层读档／选型不在此拟合中。
-- [requests.h](../../src/ecm/stage2/planning/requests.h)：59／68／78行的树、fold和完整请求拓扑；[initial_memory.h](../../src/ecm/stage2/planning/initial_memory.h)：12行`baby_memory_layout`；[geometry.h](../../src/ecm/stage2/geometry.h)：`fold_owner_layout`与分块策略。
-- [points.cpp](../../src/ecm/stage2/cuda/points.cpp)：628行baby生成／目标环求逆、262行驻留giant准备、339行chain；[remainder.cpp](../../src/ecm/stage2/cuda/remainder.cpp)：122行级数逆、`descent_scaled`及fold；[batch.cpp](../../src/ecm/stage2/cuda/batch.cpp)：52行小素数复用、922行积块／GCD。
+- [point.cuh](../../src/cuda/stage2/device/point.cuh)：109行共享归约、140行`s2g_mont_mul`、174行`s2g_xdbl`、211行`s2g_xadd`；[point_square.cuh](../../src/cuda/stage2/device/point_square.cuh)：专用平方；[point_mersenne.cuh](../../src/cuda/stage2/device/point_mersenne.cuh)：6行起的线性折叠／旋转。
+- [point_launch.h](../../src/cuda/stage2/point_launch.h)：4行起的容量分派、39行起的ladder启动、77／94行的真实线程块选择；[giant_chain.cuh](../../src/cuda/stage2/device/giant_chain.cuh)：6行起的一线程一链、私有坐标和串行循环。
+- [stage2_scalar.cuh](../../src/cuda/stage2/stage2_scalar.cuh)：45行普通长除法、102行梅森系数折叠；[shape.cpp](../../src/cuda/ntt/shape.cpp)：97行`choose_cfg`、283行`ntt_shape_query`，包含精确packing、digit与长度选择。行号按本报告对应的源码核对，后续修改以入口名定位。
+- [product.cpp](../../src/cuda/stage2/product.cpp)：`print_ntt_lengths`的逻辑变换／蝶形计数；[phase_times.h](../../src/common/stage2/phase_times.h)：引擎互斥计时边界。外层读档／选型不在此拟合中。
+- [requests.h](../../src/common/stage2/planning/requests.h)：59／68／78行的树、fold和完整请求拓扑；[initial_memory.h](../../src/common/stage2/planning/initial_memory.h)：12行`baby_memory_layout`；[geometry.h](../../src/common/stage2/geometry.h)：`fold_owner_layout`与分块策略。
+- [points.cpp](../../src/cuda/stage2/points.cpp)：628行baby生成／目标环求逆、262行驻留giant准备、339行chain；[remainder.cpp](../../src/cuda/stage2/remainder.cpp)：122行级数逆、`descent_scaled`及fold；[batch.cpp](../../src/cuda/stage2/batch.cpp)：52行小素数复用、922行积块／GCD。
 - 本地[CGBN实现](../../third_party/cgbn/include/cgbn/impl_cuda.cu)：518／526／1027／1032行乘法和平方入口；[IMAD乘法](../../third_party/cgbn/include/cgbn/core/core_mul_imad.cu)：81行；[IMAD Montgomery](../../third_party/cgbn/include/cgbn/core/core_mont_imad.cu)：28行。

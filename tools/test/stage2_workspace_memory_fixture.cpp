@@ -1,4 +1,4 @@
-#include "../../src/ecm/stage2/planning/workspace_memory.h"
+#include "../../src/common/stage2/planning/workspace_memory.h"
 #include <iostream>
 #include <stdexcept>
 #include <string>

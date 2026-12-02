@@ -25,7 +25,7 @@ try {
 }
 ```
 
-[点后端解析](../../src/ecm/stage2/cuda/host_policy.cpp#L44) · [递推与显存准入](../../src/ecm/stage2/cuda/points.cpp#L688) · [Baby 路径与回退](../../src/ecm/stage2/cuda/points.cpp#L829) · [设备资格](../../src/ecm/stage2/cuda/plan.cpp#L410) · [ladder 上限](../../src/ecm/stage2/cuda/options.cpp#L283)
+[点后端解析](../../src/ecm/stage2/cuda/host_policy.cpp#L44) · [递推与显存准入](../../src/cuda/stage2/points.cpp#L688) · [Baby 路径与回退](../../src/cuda/stage2/points.cpp#L829) · [设备资格](../../src/cuda/stage2/plan.cpp#L410) · [ladder 上限](../../src/cuda/stage2/options.cpp#L283)
 
 ## CUDA Giant 点
 
@@ -42,7 +42,7 @@ try {
 | `NTT_GIANT_CHAIN_MIN` | `32768` | chain 的最低点块规模。生产显式值只能为 32768，合格的尾部策略可调整有效门槛。开发引擎可以改门槛，`0` 允许小块直接尝试 chain。 |
 | `NTT_GIANT_CHAIN_SMALL_BLOCK`、`NTT_GIANT_CHAIN_SMALL_MAX` | `0`、`8192` | 短块专用链长及最大点数。生产要求前者为 0。开发引擎中，非零链长钳制到 4–64，后者上限为 1048576。 |
 
-`--giant-backend`／`--seed-backend`、对应 TOML、对应协作环境变量依次优先。承载路径以承载模数的实际算术位宽判断资格。链形状和尾部策略见 [Stage2 点块与链长](STAGE2.md#cuda点块与链长选项)。[点后端与链策略解析](../../src/ecm/stage2/cuda/host_policy.cpp#L44) · [点块预算](../../src/ecm/stage2/planning/giant_chunk.h#L14) · [运行时链选择](../../src/ecm/stage2/cuda/batch.cpp#L236)
+`--giant-backend`／`--seed-backend`、对应 TOML、对应协作环境变量依次优先。承载路径以承载模数的实际算术位宽判断资格。链形状和尾部策略见 [Stage2 点块与链长](STAGE2.md#cuda点块与链长选项)。[点后端与链策略解析](../../src/ecm/stage2/cuda/host_policy.cpp#L44) · [点块预算](../../src/common/stage2/planning/giant_chunk.h#L14) · [运行时链选择](../../src/cuda/stage2/batch.cpp#L236)
 
 以下值由生产引擎固定。显式传入不同值会在配置检查时报错。开发引擎可用这些变量对照算法，构建入口为 [`build_stage2_dev.ps1`](../../tools/build/build_stage2_dev.ps1)。
 
@@ -55,7 +55,7 @@ try {
 | `NTT_POINT_MERSENNE` | 显式值须为 `1` | 允许符合资格的点算术使用梅森归约。采用固定 PTX 模式 3 的构建默认设置为 1，实际启用仍取决于模数和内核。 |
 | `NTT_XADD6` | `1` | 使用六乘版本的差分加点。开发引擎可设 `0` 对照通用公式。 |
 
-生产 `NTT_D_MODEL` 默认 `1`，它只记录 CUDA 引擎内旧 D 成本模型的请求状态，当前生产实现始终报告 `enabled=0`。需要固定 D 时使用 `--d` 或 TOML 的 `d`。旧测量成本文件的环境校验可拒绝不同的点后端、等待、诊断设置，并把 `NTT_D_MODEL` 设置为 0。[生产固定项](../../src/ecm/stage2/cuda/options.cpp#L410) · [编译期点算术策略](../../src/ecm/stage2/cuda/context.h#L49) · [D 模型状态](../../src/ecm/stage2/cuda/plan.cpp#L88) · [旧成本文件条件](../../src/ecm/stage2/planning/planning.cpp#L2457) · [开发引擎读取](../../tools/experiments/cuda/stage2_tree/engine.cuh#L398)
+生产 `NTT_D_MODEL` 默认 `1`，它只记录 CUDA 引擎内旧 D 成本模型的请求状态，当前生产实现始终报告 `enabled=0`。需要固定 D 时使用 `--d` 或 TOML 的 `d`。旧测量成本文件的环境校验可拒绝不同的点后端、等待、诊断设置，并把 `NTT_D_MODEL` 设置为 0。[生产固定项](../../src/cuda/stage2/options.cpp#L410) · [编译期点算术策略](../../src/cuda/stage2/context.h#L49) · [D 模型状态](../../src/cuda/stage2/plan.cpp#L88) · [旧成本文件条件](../../src/ecm/stage2/planning/planning.cpp#L2457) · [开发引擎读取](../../tools/experiments/cuda/stage2_tree/engine.cuh#L398)
 
 ### 点生成检查与故障注入
 
@@ -73,7 +73,7 @@ try {
 | `NTT_XADD6_TEST` | 启动时对 128 组普通域和 Montgomery 域输入进行差分加点对照。 |
 | `NTT_XADD6_TEST_BAD` | 配合 `NTT_XADD6_TEST=1` 损坏候选输出，用于验证测试能报错。 |
 
-[设备 Baby 对照](../../src/ecm/stage2/cuda/points.cpp#L931) · [Giant seed 对照](../../src/ecm/stage2/cuda/points.cpp#L395) · [Giant 链对照](../../src/ecm/stage2/cuda/batch.cpp#L328) · [xADD 对照](../../src/ecm/stage2/cuda/checks.cpp#L845)
+[设备 Baby 对照](../../src/cuda/stage2/points.cpp#L931) · [Giant seed 对照](../../src/cuda/stage2/points.cpp#L395) · [Giant 链对照](../../src/cuda/stage2/batch.cpp#L328) · [xADD 对照](../../src/cuda/stage2/checks.cpp#L845)
 
 ## CUDA 主机等待与进度
 
@@ -85,7 +85,7 @@ try {
 | `NTT_S4_TIMING_FIFO` | `1` | `0\|1`。使用 FIFO 回收 S4 计时事件，独立于上述等待模式。 |
 | `NTT_NO_PROGRESS` | `0` | `1` 关闭 CUDA 引擎的 S4 批进度，其他阶段及结果的显示仍由日志级别决定。 |
 
-显式设置 `--low-cpu-wait` 或 `low_cpu_wait` 会重写前三项。启用时写入 `4 / 1 / 0`，禁用时写入 `0 / 0 / 0`。要单项对照，两处都应省略。调试输出包括 `stage2_host_wait_stats`。由 CUDA 驱动处理的外部变量 `CUDA_LAUNCH_BLOCKING` 也参与旧成本文件校验，旧文件要求未设置或 `0`。[等待策略优先级](../../src/ecm/stage2/cuda/host_policy.cpp#L135) · [事件等待实现](../../src/ecm/stage2/cuda/host_wait.h#L12) · [进度开关](../../src/ecm/stage2/cuda/engine.cpp#L988)
+显式设置 `--low-cpu-wait` 或 `low_cpu_wait` 会重写前三项。启用时写入 `4 / 1 / 0`，禁用时写入 `0 / 0 / 0`。要单项对照，两处都应省略。调试输出包括 `stage2_host_wait_stats`。由 CUDA 驱动处理的外部变量 `CUDA_LAUNCH_BLOCKING` 也参与旧成本文件校验，旧文件要求未设置或 `0`。[等待策略优先级](../../src/ecm/stage2/cuda/host_policy.cpp#L135) · [事件等待实现](../../src/cuda/stage2/host_wait.h#L12) · [进度开关](../../src/cuda/stage2/engine.cpp#L988)
 
 ## CUDA 队列调度
 
@@ -100,7 +100,7 @@ try {
 | `ECM_STAGE2_PHASE_TRACE` | `0` | `0\|1`。在 debug 日志输出 `stage2_phase_window`，记录起止时间、等待时间和是否加锁，涵盖未加锁阶段。启用 NVTX 跟踪时也会开启阶段标记。 |
 | `ECM_STAGE2_FTREE_LEASE` | `0` | `0\|1`，有 phase gate 组名时允许复用同组大工作区租约。生产 worker 会根据 `workspace_policy` 的固定队列路线写入或清除该变量，队列对照使用该 TOML 选项。 |
 
-掩码位依次为 Baby `1`、F 树 `2`、逆多项式 `4`、Giant `8`、G 树及 fold `16`、下降 `32`、GCD `64`。例如 `57 = 1+8+16+32`。正常队列测试通过 `ECM_STAGE2_QUEUE_PHASE_MASK` 调整掩码，由程序生成子进程的组名。[双槽用法](STAGE2.md#cuda-双曲线调度) · [流水线默认条件](../../src/ecm/stage2/process.cpp#L35) · [队列准入](../../src/ecm/stage2/task.cpp#L665) · [邻近 D 条件](../../src/ecm/stage2/task.cpp#L895) · [阶段与租约实现](../../src/ecm/stage2/cuda/phase_gate.h#L16)
+掩码位依次为 Baby `1`、F 树 `2`、逆多项式 `4`、Giant `8`、G 树及 fold `16`、下降 `32`、GCD `64`。例如 `57 = 1+8+16+32`。正常队列测试通过 `ECM_STAGE2_QUEUE_PHASE_MASK` 调整掩码，由程序生成子进程的组名。[双槽用法](STAGE2.md#cuda-双曲线调度) · [流水线默认条件](../../src/ecm/stage2/process.cpp#L35) · [队列准入](../../src/ecm/stage2/task.cpp#L665) · [邻近 D 条件](../../src/ecm/stage2/task.cpp#L895) · [阶段与租约实现](../../src/cuda/stage2/phase_gate.h#L16)
 
 ## 原生 OpenCL Stage2
 
@@ -134,4 +134,4 @@ try {
 | `ECM_OPENCL_RUNTIME_REPEATS` | `tune_min_repeats`，候选需要的实测曲线数，默认 2。内部采样器接受 1–1000。 |
 | `ECM_OPENCL_RUNTIME_BUDGET` | `tune.runtime_samples`，候选总样本预算，采样器无上游设置时取 10，接受 0–1000。预算至少容纳两组完整对照才发起采样。 |
 
-[OpenCL Stage2 用法](STAGE2.md#原生-opencl-入口) · [配置传递](../../src/ecm/stage2/cuda/main.cpp#L561) · [点计划条件](../../src/ecm/stage2/opencl/engine.cpp#L102) · [点生成及选型](../../src/ecm/stage2/opencl/engine.cpp#L193) · [多项式开关](../../src/ecm/stage2/opencl/engine.cpp#L419) · [学习预算](../../src/ecm/stage2/opencl/point_tune.h#L40)
+[OpenCL Stage2 用法](STAGE2.md#原生-opencl-入口) · [配置传递](../../src/ecm/stage2/cuda/main.cpp#L561) · [点计划条件](../../src/opencl/stage2/engine.cpp#L102) · [点生成及选型](../../src/opencl/stage2/engine.cpp#L193) · [多项式开关](../../src/opencl/stage2/engine.cpp#L419) · [学习预算](../../src/opencl/stage2/point_tune.h#L40)

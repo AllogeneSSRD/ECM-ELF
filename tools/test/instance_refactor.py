@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from source_layout import BACKEND_SOURCES, backend_path
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = json.loads((ROOT/'docs/development/STAGE1_INSTANCE_REFACTOR_MANIFEST.json').read_text())
@@ -29,6 +30,7 @@ def key(path):
 
 def handoff_record(path):
     name = key(path)
+    name = BACKEND_SOURCES.get(name, name)
     return RECORDS.get(name, TARGETS.get(name))
 
 
@@ -48,7 +50,7 @@ def previous_bytes(path):
 
 def audit_bytes(path):
     """Use the handoff snapshot only for explicitly changed earlier owners."""
-    return previous_bytes(path) if handoff_record(path) else (ROOT/key(path)).read_bytes()
+    return previous_bytes(path) if handoff_record(path) else (ROOT/backend_path(key(path))).read_bytes()
 
 
 @lru_cache(None)
@@ -63,7 +65,7 @@ def verify_handoff():
             assert not re.search(r'__global__|__device__|mpz_\w+', code), entry['source']
             retired += 1
             continue
-        after = (ROOT/entry['target']).read_text(encoding='utf-8-sig')
+        after = (ROOT/backend_path(entry['target'])).read_text(encoding='utf-8-sig')
         if entry['kind'] == 'include_rewrite':
             strip = lambda s: re.sub(r'^\s*#\s*include[^\n]*', '', s, flags=re.M)
             assert tokens(strip(before)) == tokens(strip(after)), entry['source']
@@ -88,7 +90,7 @@ def verify_handoff():
             raise AssertionError(entry)
     assert retired == 38
     for name, expected in MANIFEST['unchanged_math'].items():
-        current = tokens((ROOT/name).read_text(encoding='utf-8-sig'))
+        current = tokens((ROOT/backend_path(name)).read_text(encoding='utf-8-sig'))
         assert hashlib.sha256(current.encode()).hexdigest() == expected, ('math changed', name)
     return dict(retired_bindings_and_interface=retired, unchanged_math_files=9,
                 moved_kernel_bodies=1, handoff_entries=44)

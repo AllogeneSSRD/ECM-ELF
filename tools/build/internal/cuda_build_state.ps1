@@ -273,8 +273,8 @@ function Get-EcmStage2SourceSet([string]$Repo, $Inventory, [string]$Engine, [str
     $deps = @(Get-EcmSourceClosure $Repo $sources $IncludeDirs -Production:($Engine -eq 'production')) +
         @($Inventory.build_inputs) + @('tools/build/build_stage2_local.ps1')
     $cpuSources = @('src/ecm/stage2/launch.cpp','src/ecm/stage2/edwards/cpu/main.cpp',
-        'src/ecm/stage2/cpu/gwpoly_loader.cpp','src/ecm/stage2/cpu/runtime_tune.cpp',
-        'src/ecm/stage1/montgomery/cpu/gwnum_curve.cpp','src/ecm/platform/stop.cpp')
+        'src/cpu/stage2/gwpoly_loader.cpp','src/cpu/stage2/runtime_tune.cpp',
+        'src/cpu/gwnum/gwnum_curve.cpp','src/platform/stop.cpp')
     $deps += @(Get-EcmSourceClosure $Repo $cpuSources $IncludeDirs -Production:($Engine -eq 'production')) +
         @('tools/build/internal/stage2_cpu/CMakeLists.txt','tools/build/internal/stage2_cpu_host.ps1',
           'tools/build/internal/ecm_stage2_cpu_host.cmake','tools/build/internal/ecm_libecm.cmake',

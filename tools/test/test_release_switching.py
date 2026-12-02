@@ -20,7 +20,7 @@ def read(p):return json.loads(Path(p).read_text(encoding='utf-8-sig'))
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('baseline','observer','ptx-fixtures','output'):parser.add_argument('--'+name,type=Path,required=True)
-    parser.add_argument('--build-root',type=Path,default=ROOT/'build_cuda_release')
+    parser.add_argument('--build-root',type=Path,default=ROOT/'build_dev')
     parser.add_argument('--device',type=int,default=1)
     args=parser.parse_args();out=args.output.resolve();out.mkdir(parents=True,exist_ok=False)
     observer=args.observer.resolve();derived=read(args.ptx_fixtures);assert derived['complete']

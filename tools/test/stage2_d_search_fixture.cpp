@@ -2,7 +2,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
-#include "../../src/ecm/stage2/planning/runtime_tune.h"
+#include "../../src/common/stage2/planning/d_search.h"
+#include "../../src/common/stage2/planning/runtime_tune.h"
+#include "../../src/common/stage2/planning/tune_search.h"
 #include <iostream>
 namespace p=ecm_stage2::tune::portable;
 static unsigned checks=0;

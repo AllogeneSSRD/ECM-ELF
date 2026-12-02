@@ -44,7 +44,11 @@ def main():
         token='e' if model=='ed' else 'm'+model.removeprefix('mont')
         checkpoint=folder/f'.{token}_s1_m{n.bit_length()}_{b1}.ckpt';checkpoint.write_bytes(original)
         save=folder/'completed.save'
-        ini=folder/'ecm.toml';ini.write_text('[shared]\nuser=""\ncomputer=""\n[stage1]\nauto_stage2=0\n',encoding='utf-8')
+        ini=folder/'ecm.toml'
+        ini.write_text('config_version = 4\n[shared]\nuser=""\ncomputer=""\n[stage1]\n'
+                       'handoff_mode="off"\nstage1_gpu_backend="cuda"\n'
+                       'stage1_results_file="internal.jsonl"\nstage1_submission_file="submission.json.txt"\n',
+                       encoding='utf-8')
         command=[str(exe),'--config',str(ini),'-v','--curve','ed' if model=='ed' else 'mont','--target','gpu',
             '-d',str(args.device),'-gpucurves',str(count),'--ckpt','0',
             '--tmp-dir',str(folder),'-save',str(save)]
@@ -57,7 +61,7 @@ def main():
         text=(proc.stdout+proc.stderr).decode('utf-8','replace');(folder/'run.log').write_bytes(proc.stdout+proc.stderr)
         assert proc.returncode==0,(name,proc.returncode,text[-3000:])
         assert ('GPU Edwards resume:' if model=='ed' else 'Resuming from checkpoint:') in text
-        expected=[p for p in (source/name).glob('*.save') if '.bak' not in p.name]
+        expected=[p for p in (source/name).glob('*.save') if '.bak' not in p.name and p.stat().st_size]
         assert len(expected)==1,(name,expected)
         before=records(expected[0]) if model=='ed' else mont_rows(expected[0])
         after=records(save) if model=='ed' else mont_rows(save)

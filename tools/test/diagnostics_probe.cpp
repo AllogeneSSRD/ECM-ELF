@@ -1,5 +1,5 @@
-#include "ecm/group_order/backends.h"
-#include "ecm/diagnostics/pari_protocol.h"
+#include "common/group_order/backends.h"
+#include "diagnostics/pari_protocol.h"
 #include <cstdlib>
 #include <fstream>
 #include <iostream>

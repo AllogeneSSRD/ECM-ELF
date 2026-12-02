@@ -16,7 +16,7 @@ function Invoke-EcmNttProbeBuild {
     $inventory=Get-EcmCudaInventory $Repo
     $moduleSources=@($inventory.groups.$ModuleGroup)+$AdditionalProductionSources
     $sources=@($Source)+$ExtraSources+$moduleSources
-    $dirs=@((Join-Path $Gmp 'include'),'include','src','src/ecm/cuda')
+    $dirs=@((Join-Path $Gmp 'include'),'include','src','src/cuda')
     $deps=@(Get-EcmSourceClosure $Repo $sources $dirs)
     foreach($dep in $deps) {
         if($dep -match '^(src|kernels|include|tools)/' -and [IO.Path]::GetExtension($dep) -in @('.cu','.cuh','.cpp','.h')) {

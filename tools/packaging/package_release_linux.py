@@ -109,7 +109,7 @@ def stage1_modules(build, state, inspector, arch, ptx):
 def runtime_files(state, build, folder, libecm_source):
     for program in BINARY_TARGETS.values():
         copy_verified(build / program, folder / program, state["products"][program])
-    resources = ROOT / "src/ecm/opencl/resources"
+    resources = ROOT / "src/opencl/resources"
     for path in sorted(resources.rglob("*")):
         if path.is_file():
             copy_verified(path, folder / "opencl_resources" / path.relative_to(resources),

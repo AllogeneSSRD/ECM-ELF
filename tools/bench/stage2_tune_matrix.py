@@ -17,7 +17,7 @@ KEEP = set(SHAPE) | {'program_version', 'updated_at', 'p', 'source', 'benchmark_
 
 
 def matrix_column_order(section='ecm'):
-    path=Path(__file__).resolve().parents[2]/'src/ecm/stage2/planning/tune_columns.def'
+    path=Path(__file__).resolve().parents[2]/'src/common/stage2/planning/tune_columns.def'
     result={'ecm':[], 'ntt':[]}
     for line in path.read_text(encoding='utf-8').splitlines():
         line=line.strip()
@@ -33,7 +33,7 @@ COLUMN_ORDER=matrix_column_order()
 NTT_COLUMN_ORDER=matrix_column_order('ntt')
 
 def matrix_row_order():
-    path=Path(__file__).resolve().parents[2]/'src/ecm/stage2/planning/tune_rows.def'
+    path=Path(__file__).resolve().parents[2]/'src/common/stage2/planning/tune_rows.def'
     result={'ecm':[], 'ntt':[]}
     for line in path.read_text(encoding='utf-8').splitlines():
         line=line.strip()

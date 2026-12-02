@@ -1,4 +1,4 @@
-#include "ecm/stage1/cuda/ntt/pm1_crt.h"
+#include "cuda/stage1/ntt/pm1_crt.h"
 #include "ecm/integer.h"
 #include <algorithm>
 #include <charconv>

@@ -6,7 +6,7 @@
 
 程序新建文件时使用[默认模板](../../config/ecm.toml.default)，其中列出常用设置。[完整示例](../../config/ecm.toml.example)列出所有配置键，高级选项默认注释。每行键值后用 `#` 标出类型和范围，下方是双语说明。取消行首注释会让该项成为显式设置。
 
-配置定义还用于生成 C++ 绑定、[默认值头](../../src/ecm/platform/generated/configuration_defaults.h)、一致性清单和逐键参考。[中文](../ECM_TOML_REFERENCE.zh-CN.md) · [English](../ECM_TOML_REFERENCE.en.md)
+配置定义还用于生成 C++ 绑定、[默认值头](../../src/platform/generated/configuration_defaults.h)、一致性清单和逐键参考。[中文](../ECM_TOML_REFERENCE.zh-CN.md) · [English](../ECM_TOML_REFERENCE.en.md)
 
 ## Worker CPU 资源
 

@@ -166,7 +166,7 @@ def main():
     args = p.parse_args()
     if any(bits not in (128, 192, 256, 384, 512) for bits in args.widths) or args.rounds < 1:
         p.error("specify supported field widths and a positive iteration count")
-    field_file = Path(__file__).resolve().parents[2] / "src/ecm/opencl/resources/edwards/field.clh"
+    field_file = Path(__file__).resolve().parents[2] / "src/opencl/resources/edwards/field.clh"
     source = C.c_char_p((field_file.read_text() + BENCH).encode())
     dev = ptr(list(enumerate_gpu())[args.device])
     name = text_info(info, dev, 0x102B)

@@ -6,7 +6,7 @@ PRAC 是 Peter L. Montgomery 的 **Practical algorithm**（实用算法），用
 
 [PRAC 逐步查看](../web/prac-search.html) 展示 1～50 档的全部候选、选中的种子和逐步点运算。页面包含从素数幂分解到 Stage1 标量乘法的完整小例子。
 
-Stage1 将 $S=\tau\operatorname{lcm}(1,\ldots,B_1)$ 分解为逐素数的乘法，$\tau=1$ 或 $12$。对每个素数 $p$ 执行 $[p]$ 共 $\lfloor\log_p B_1\rfloor$ 次，$\tau=12$ 另加两次 $[2]$ 和一次 $[3]$。$p=2$ 直接倍点。一个奇素数重复出现时，每次执行同一条选中链。见 [共享计划器](../../src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp#L98)。
+Stage1 将 $S=\tau\operatorname{lcm}(1,\ldots,B_1)$ 分解为逐素数的乘法，$\tau=1$ 或 $12$。对每个素数 $p$ 执行 $[p]$ 共 $\lfloor\log_p B_1\rfloor$ 次，$\tau=12$ 另加两次 $[2]$ 和一次 $[3]$。$p=2$ 直接倍点。一个奇素数重复出现时，每次执行同一条选中链。见 [共享计划器](../../src/common/stage1/montgomery/prac/ecm_prac_plan.cpp#L98)。
 
 逐素数执行依赖 $[a]([b]P)=[ab]P$。筛法枚举的是组成 $S$ 的素数，PRAC 搜索的是拆分种子 $r$，它可以是合数。增大 $B_1$ 会提高 $S$ 的素数幂覆盖，让更多点阶能整除 $S$，代价是更多点运算。例如点阶为 25 时，LCM 模式的 $B_1=10$ 只含一个因子 5，到 $B_1=25$ 才覆盖 $5^2$。固定 $B_1$ 增加候选种子只影响链的选择。
 
@@ -21,7 +21,7 @@ Stage1 将 $S=\tau\operatorname{lcm}(1,\ldots,B_1)$ 分解为逐素数的乘法�
 
 例如第一条将 $B$ 更新成 $A+B$，差点随之变成旧 $B$ 的 $X:Z$，所以可继续做差分加法。取 $p=5,r=3$，初始系数是 $(1,2)$。先交换两系数和两点，再做一次减法规则，得到系数 $(1,1)$ 与点 $[2]P,[3]P$。此时差点是 $P$ 的 $X:Z$，最后相加得到 $[5]P$。
 
-合法素数种子满足 $\gcd(d,e)=1$，各分支保持互素。系数相等时 $d=e=1$，最后再做一次 xADD。黄金比例附近的拆分容易先连续使用较便宜的减法规则。Prime95 和本仓库采用表中的简化规则，原稿还列出了含除以 3 的变换。固定曲线、参数化、sigma 和标量时，换链保持目标点的数学含义。见 [Prime95 `lucas_cost` 与 `lucas_mul`](../../.refactor/p95v3106b01.source/ecm.cpp#L2645)、[CPU 执行器](../../src/ecm/stage1/montgomery/cpu/simd_mont_curve.cpp#L302) 和 [CUDA 执行器](../../src/ecm/stage1/montgomery/cuda/prac/cgbn_stage1_prac_kernel.cuh#L135)。
+合法素数种子满足 $\gcd(d,e)=1$，各分支保持互素。系数相等时 $d=e=1$，最后再做一次 xADD。黄金比例附近的拆分容易先连续使用较便宜的减法规则。Prime95 和本仓库采用表中的简化规则，原稿还列出了含除以 3 的变换。固定曲线、参数化、sigma 和标量时，换链保持目标点的数学含义。见 [Prime95 `lucas_cost` 与 `lucas_mul`](../../.refactor/p95v3106b01.source/ecm.cpp#L2645)、[CPU 执行器](../../src/cpu/stage1/montgomery/simd_mont_curve.cpp#L302) 和 [CUDA 执行器](../../src/cuda/stage1/montgomery/prac/cgbn_stage1_prac_kernel.cuh#L135)。
 
 ## 搜索强度与重现性
 
@@ -32,7 +32,7 @@ Stage1 将 $S=\tau\operatorname{lcm}(1,\ldots,B_1)$ 分解为逐素数的乘法�
 | 评估 | 每次奇素数点乘发起 $10w$ 次估价调用，含重复种子和非法种子的快速返回。xDBL=10、xADD=12，以 FFT 变换次数估价 | 每个奇素数生成计划时最多评 $10w$ 个不同种子，同一任务的各批次共用计划。xDBL=5、xADD=6，以平方与乘法等价的模乘数估价 |
 | 平局 | 只有成本严格下降才替换赢家 | 同样保留先遇到的最低成本种子 |
 
-Prime95 的 Stage1 在素数幂的重复循环中调用 `ell_mul`，每次对奇素数重新估价，然后只执行胜出的链。官方 `undoc.txt` 把默认 7 描述为未经最优强度研究的经验取值。见 [undoc.txt](../../.refactor/p95v3106b01.source/undoc.txt#L373)、[搜索代码](../../.refactor/p95v3106b01.source/ecm.cpp#L2847)、[配置读取](../../.refactor/p95v3106b01.source/ecm.cpp#L6904)、[重复循环](../../.refactor/p95v3106b01.source/ecm.cpp#L7448) 和 [本仓库选种代码](../../src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp#L60)。
+Prime95 的 Stage1 在素数幂的重复循环中调用 `ell_mul`，每次对奇素数重新估价，然后只执行胜出的链。官方 `undoc.txt` 把默认 7 描述为未经最优强度研究的经验取值。见 [undoc.txt](../../.refactor/p95v3106b01.source/undoc.txt#L373)、[搜索代码](../../.refactor/p95v3106b01.source/ecm.cpp#L2847)、[配置读取](../../.refactor/p95v3106b01.source/ecm.cpp#L6904)、[重复循环](../../.refactor/p95v3106b01.source/ecm.cpp#L7448) 和 [本仓库选种代码](../../src/common/stage1/montgomery/prac/ecm_prac_plan.cpp#L60)。
 
 仓库的离线工具已有 `--search 1..50`，可按素数统计、展开并验证链。该参数作用于 Python 统计工具。见 [prac_cost.py](../../tools/stat/prac_cost.py#L134) 和 [ecm_prac_plan.py](../../tools/stat/ecm_prac_plan.py)。
 
@@ -50,7 +50,7 @@ Prime95 的 Stage1 在素数幂的重复循环中调用 `ell_mul`，每次对奇
 | 10,000,000 | 664,579 | 10,633,328 | 2,658,436 |
 | 260,000,000 | 14,195,860 | 227,133,824 | 56,783,560 |
 
-v2 文件名形如 `prac_v2_b100000_t12_s50.bin`。120 B 文件头含版本、搜索宽度、$B_1$、LCM 模式、标量哈希、记录数、重建后描述符哈希、字节序、两套 D/A/W 和文件头校验。`prepare_prac_cache --summary <文件>` 校验文件头及文件长度即可读取汇总。运行时的完整重建另外验证载荷。7 档可读取旧 v1 缓存并写入 v2。在描述符相同的条件下，格式迁移保持 7 档检查点身份。更换搜索宽度时使用相同宽度恢复对应计划。参见 [运行和离线准备](../usage/STAGE1.md#预计算-prac-种子)、[实现](../../src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp) 和 [检查点](CHECKPOINT.md)。
+v2 文件名形如 `prac_v2_b100000_t12_s50.bin`。120 B 文件头含版本、搜索宽度、$B_1$、LCM 模式、标量哈希、记录数、重建后描述符哈希、字节序、两套 D/A/W 和文件头校验。`prepare_prac_cache --summary <文件>` 校验文件头及文件长度即可读取汇总。运行时的完整重建另外验证载荷。7 档可读取旧 v1 缓存并写入 v2。在描述符相同的条件下，格式迁移保持 7 档检查点身份。更换搜索宽度时使用相同宽度恢复对应计划。参见 [运行和离线准备](../usage/STAGE1.md#预计算-prac-种子)、[实现](../../src/common/stage1/montgomery/prac/ecm_prac_plan.cpp) 和 [检查点](CHECKPOINT.md)。
 
 ### 热缓存读取与重放耗时
 
@@ -71,7 +71,7 @@ $B_1=2.6$ 亿时，同为 7 档的 v2 读取数据量从 227.13 MB 降到 56.78 
 
 ### Lucas 链码与 PRAC 种子的表示和展开
 
-两种离线表示都为素数 $p$ 给出计算 $[p]P$ 所需的差分链。Lucas 链码保存压缩后的运算和操作数偏移。解码从标量倍数 $1,2,3$ 开始，恢复 xDBL 或 xADD 的输入及差点，按目标素数补齐省略的最大增长步。PRAC 种子保存初始拆分 $r$。固定规则从 $(d,e)=(2r-p,p-r)$ 迭代，重现点角色交换及 xDBL/xADD 序列。校验和执行会用到同一规则，加载过程无需重新搜索候选。 [解码及最大延伸](../../.refactor/ecm/ecm.c#L549) · [GMP-ECM 环形点数组执行](../../.refactor/ecm/ecm.c#L1214) · [PRAC 主机回放](../../src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp#L374) · [CUDA 规则执行](../../src/ecm/stage1/montgomery/cuda/prac/cgbn_stage1_prac_kernel.cuh#L135)
+两种离线表示都为素数 $p$ 给出计算 $[p]P$ 所需的差分链。Lucas 链码保存压缩后的运算和操作数偏移。解码从标量倍数 $1,2,3$ 开始，恢复 xDBL 或 xADD 的输入及差点，按目标素数补齐省略的最大增长步。PRAC 种子保存初始拆分 $r$。固定规则从 $(d,e)=(2r-p,p-r)$ 迭代，重现点角色交换及 xDBL/xADD 序列。校验和执行会用到同一规则，加载过程无需重新搜索候选。 [解码及最大延伸](../../.refactor/ecm/ecm.c#L549) · [GMP-ECM 环形点数组执行](../../.refactor/ecm/ecm.c#L1214) · [PRAC 主机回放](../../src/common/stage1/montgomery/prac/ecm_prac_plan.cpp#L374) · [CUDA 规则执行](../../src/cuda/stage1/montgomery/prac/cgbn_stage1_prac_kernel.cuh#L135)
 
 链码可指定较早的中间点。例：$p=919$ 的链码 `0x678` 在允许回收死亡输入的模型下需要 4 个活跃点。现有 PRAC 规则按三点角色推进。$p=89$ 则可用链码 `0x7` 或 PRAC 种子 $r=55$ 重构同一串倍数 $1,2,3,5,8,13,21,34,55,89$，均为 1D、8A、53W。文件表示与选链结果是两个独立因素。
 
@@ -111,7 +111,7 @@ Montgomery PARAM0、LCM（$\tau=1$）下，对各档 $B_1$ 枚举全部素数及
 
 到 $B_1=2.6$ 亿，PRAC 7 档的倍点比 ladder 少 81.36%，差分加法多 34.18%，两类点运算合计少 23.59%。用各自的模乘等效权重折算后少 10.17%。此时每标量位的模型成本约为 ladder 10、PRAC 7 档 8.983。按本表采样，$B_1$ 每提高约十倍，单曲线模型成本也提高约十倍。
 
-可复核记录位于 `data/experiments/prac-search-strength-20261114/` 的 `large-*.csv`。离线 C++ 探针 `large.cpp` 提取共享计划器，以原始选种函数计算 7 档，50 档扩展同一候选窗口并保持遍历及平局顺序，至 $B_1=10^5$ 逐素数核对两种去重枚举。位宽由 `large_bits.cpp` 调用 [生产 LCM 构建器](../../src/ecm/stage1/scalar.cpp#L222) 得出。探针 SHA-256 为 `18421eddcf2455fb65518f4a6d9b1dcf55ee632b2296670f076251a89cf398ca`，位宽程序 SHA-256 为 `c2e680ba81d3359db44163603ddd46a88032ca37421b3078894e3ca9a08803b8`。
+可复核记录位于 `data/experiments/prac-search-strength-20261114/` 的 `large-*.csv`。离线 C++ 探针 `large.cpp` 提取共享计划器，以原始选种函数计算 7 档，50 档扩展同一候选窗口并保持遍历及平局顺序，至 $B_1=10^5$ 逐素数核对两种去重枚举。位宽由 `large_bits.cpp` 调用 [生产 LCM 构建器](../../src/common/stage1/scalar.cpp#L222) 得出。探针 SHA-256 为 `18421eddcf2455fb65518f4a6d9b1dcf55ee632b2296670f076251a89cf398ca`，位宽程序 SHA-256 为 `c2e680ba81d3359db44163603ddd46a88032ca37421b3078894e3ca9a08803b8`。
 
 ### 与 GMP-ECM 的离线 Lucas 链对照
 

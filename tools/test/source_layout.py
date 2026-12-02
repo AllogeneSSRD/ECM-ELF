@@ -11,11 +11,22 @@ from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYOUT = json.loads(Path(__file__).with_name('main_flow_layout.json').read_text(encoding='utf8'))
+BACKEND_LAYOUT = json.loads((ROOT/'docs/development/BACKEND_LAYOUT_MIGRATION_MANIFEST.json').read_text(encoding='utf8'))
+BACKEND_MOVES = {entry['source']: entry['target'] for entry in BACKEND_LAYOUT['files']}
+BACKEND_SOURCES = {target: source for source, target in BACKEND_MOVES.items()}
+CURRENT_INCLUDE_ROOTS = ('include', 'src', 'src/cuda/runtime', 'src/cuda',
+                         'third_party/cgbn/include', 'third_party/cgbn/include/cgbn')
+
+
+def backend_path(relative):
+    """Translate an already resolved source from the preceding layout."""
+    return BACKEND_MOVES.get(relative, relative)
 
 
 def current_source(relative):
-    relative=str(relative)
-    return ROOT / LAYOUT.get('current_overrides',{}).get(relative,LAYOUT['moved'].get(relative,relative))
+    relative = Path(relative).as_posix()
+    prior = LAYOUT.get('current_overrides', {}).get(relative, LAYOUT['moved'].get(relative, relative))
+    return ROOT / backend_path(prior)
 
 
 @lru_cache(None)
@@ -34,10 +45,13 @@ def frozen_source(revision, relative):
     available = frozen_paths(revision)
     name = relative
     if name not in available:
+        requested = current_source(relative).resolve()
+        predecessor = BACKEND_SOURCES.get(requested.relative_to(ROOT).as_posix())
+        if predecessor in available:
+            return subprocess.check_output(['git', 'show', revision+':'+predecessor], cwd=ROOT).decode('utf-8-sig')
         manifest = json.loads((ROOT/'docs/development/ECM_DOMAIN_REFACTOR_MANIFEST.json').read_text(encoding='utf8'))
         # A moved implementation retains its frozen identity when it absorbs an
         # extra fragment. A target composed solely of multiple merges is ambiguous.
-        requested = current_source(relative).resolve()
         candidates = {entry['source'] for entry in manifest['files']
                       if entry['action'] in ('move', 'move_split') and
                       requested == current_source(entry['targets'][0]).resolve() and
@@ -79,10 +93,8 @@ def relocation_text(relative):
             key=os.path.normpath(candidate).replace('\\','/')
             path=current_source(key)
             if path.is_file():expected.append(path.resolve())
-        active_roots=['include','src','src/ecm/cuda/runtime','src/ecm/cuda',
-                      'third_party/cgbn/include','third_party/cgbn/include/cgbn']
         actual=next((p.resolve() for p in [current_source(relative).parent/b[2]]+
-                     [ROOT/base/b[2] for base in active_roots] if p.is_file()),None)
+                     [ROOT/base/b[2] for base in CURRENT_INCLUDE_ROOTS] if p.is_file()),None)
         assert expected and actual==expected[0],('include edge changed',relative,a[2],b[2])
         after=after[:b.start()]+a[0]+after[b.end():]
     return after

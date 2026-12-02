@@ -1,7 +1,7 @@
 // Owns process/job/pipe lifetime, stop policy and streamed console projection.
 #include "process.h"
-#include "console.h"
-#include "../platform/compute_log.h"
+#include "../../common/stage2/console.h"
+#include "../../platform/compute_log.h"
 #include "ecm/platform/log_file.h"
 #include "ecm/platform/logging.h"
 #include <algorithm>

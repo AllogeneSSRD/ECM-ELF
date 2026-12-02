@@ -4,7 +4,7 @@ param(
     [ValidateSet('all','cu11.8','cu13.3')][string]$Profile='all',
     [ValidateSet('all','stage1','stage2')][string]$Component='all',
     [ValidateSet('grouped','isolated')][string]$Stage2KernelLayout='grouped',
-    [string]$BuildRoot='build_cuda_release', [string]$OutDir='release',
+    [string]$BuildRoot='build_dev', [string]$OutDir='release',
     [ValidateRange(1,64)][int]$VerifyJobs=4,
     [ValidateRange(1,64)][int]$Jobs=16,
     [string]$Gmp='', [string]$Cuda118Root='', [string]$Cuda133Root='', [string]$VcVars='',
@@ -23,6 +23,16 @@ if(-not $LogWorker){
 . (Join-Path $PSScriptRoot 'internal/gmp_dependency.ps1')
 . (Join-Path $PSScriptRoot 'internal/stage1_release_sources.ps1')
 . (Join-Path $PSScriptRoot 'internal/cuda_build_profile.ps1')
+foreach($name in @('BuildRoot','OutDir')) {
+    $path=Get-Variable $name -ValueOnly
+    if(-not [IO.Path]::IsPathRooted($path)){$path=Join-Path $repo $path}
+    Set-Variable $name ([IO.Path]::GetFullPath($path))
+}
+Assert-EcmSeparatePackageDirectory $BuildRoot $OutDir
+$localRoot=(Join-Path $repo 'build_local')+'\'
+if(($BuildRoot.TrimEnd('\','/')+'\').StartsWith($localRoot,[StringComparison]::OrdinalIgnoreCase)){
+    throw 'Release build root cannot be inside build_local'
+}
 foreach($generator in @('generate_ecm_config.py','generate_gui_v2_state.py','generate_gui_v2_localization.py')){
     $generatorArgs=@()
     if($SkipBuild){$generatorArgs=@('--check')}
@@ -33,12 +43,6 @@ foreach($generator in @('generate_ecm_config.py','generate_gui_v2_state.py','gen
 }
 Write-Host '== Release: resolve GMP and CUDA toolchains =='
 $dependency=Resolve-EcmGmp $repo $Gmp -Release
-foreach($name in @('BuildRoot','OutDir')) {
-    $path=Get-Variable $name -ValueOnly
-    if(-not [IO.Path]::IsPathRooted($path)){$path=Join-Path $repo $path}
-    Set-Variable $name ([IO.Path]::GetFullPath($path))
-}
-Assert-EcmSeparatePackageDirectory $BuildRoot $OutDir
 $names=if($Profile -eq 'all'){@('cu11.8','cu13.3')}else{@($Profile)}
 # Preflight every requested toolchain before constructing any component.
 $toolchains=@{}
@@ -129,7 +133,7 @@ foreach($name in $names) {
                 $fields.'option/split_compile' -ne [string]$target.SplitCompile -or
                 $manifest.sha256 -ne (Get-FileHash -LiteralPath $record.exe).Hash){throw 'Stage2 production identity mismatch'}
             $inventory=Get-EcmCudaInventory $repo (Join-Path $record.build 'cuda_sources.json')
-            $includeDirs=@((Join-Path $dependency.Root 'include'),'include','src','src/ecm/cuda')
+            $includeDirs=@((Join-Path $dependency.Root 'include'),'include','src','src/cuda')
             $set=Get-EcmStage2SourceSet $repo $inventory production $includeDirs $manifest.module_directory
             Assert-EcmHashes $manifest.source_hashes (Get-EcmSourceHashes $repo $set.Dependencies) 'Stage2 source identity changed'
             Assert-EcmBuildUnits $repo $record.build $manifest $set.Sources $includeDirs -Production -VerifyJobs $VerifyJobs

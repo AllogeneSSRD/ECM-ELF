@@ -1,9 +1,9 @@
-#include "execution.h"
+#include "../../common/stage1/execution.h"
 #if ECM_HAS_CUDA_STAGE1
-#include "cuda/ntt/workflow.h"
+#include "../../cuda/stage1/ntt/workflow.h"
 #else
-#include "edwards/opencl/workflow.h"
-#include "montgomery/opencl/workflow.h"
+#include "../../opencl/stage1/edwards/workflow.h"
+#include "../../opencl/stage1/montgomery/workflow.h"
 #endif
 
 namespace ecm_stage1 {

@@ -111,6 +111,7 @@ void WorkerProc::configure(const WorkerSpawn &spawn, const WorkerLimits &limits)
 
 std::string WorkerProc::command_line() const {
     std::string cmd = spawn_.exe;
+    if (spawn_.stage_cli) cmd += spawn_.stage2 ? " stage2" : " stage1";
     if (!spawn_.ini.empty()) {
         cmd += " --config " + spawn_.ini;
     }
@@ -181,6 +182,7 @@ bool WorkerProc::spawn_locked(std::string &err) {
 
     std::wstring cmd;
     append_quoted(cmd, widen(spawn_.exe), true);
+    if (spawn_.stage_cli) append_quoted(cmd, spawn_.stage2 ? L"stage2" : L"stage1", false);
     if (!spawn_.ini.empty()) {
         append_quoted(cmd, spawn_.stage2?L"--config":L"--config", false);
         append_quoted(cmd, widen(spawn_.ini), false);

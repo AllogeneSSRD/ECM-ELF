@@ -7,8 +7,9 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+from instance_refactor import is_retired
+from source_layout import ROOT, current_source
 
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
@@ -21,7 +22,8 @@ def main():
                if entry['action'] in ('move', 'move_split', 'merge')}
     for old, new in mapping.items():
         assert not (ROOT/old).is_file(), old
-        assert (ROOT/new).is_file(), new
+        target = current_source(new)
+        assert target.is_file() or is_retired(target), target
     def frozen(name):
         return subprocess.check_output(['git', 'show', manifest['baseline']+':'+name], cwd=ROOT).decode('utf-8-sig')
     checked = []
@@ -34,11 +36,11 @@ def main():
             expected = expected[:start]+expected[end:]
             expected = expected.replace('    opencl_ecm_entry\n', '')
         for old, new in sorted(mapping.items(), key=lambda pair: -len(pair[0])):
-            expected = expected.replace(old, new)
+            expected = expected.replace(old, current_source(new).relative_to(ROOT).as_posix())
         for old, new in [
-            ('src/ecm/backend/cuda', 'src/ecm/cuda'),
-            ('src/ecm/backend/opencl', 'src/ecm/opencl'),
-            ('src/ecm/service/diagnostics', 'src/ecm/diagnostics'),
+            ('src/ecm/backend/cuda', 'src/cuda'),
+            ('src/ecm/backend/opencl', 'src/opencl'),
+            ('src/ecm/service/diagnostics', 'src/diagnostics'),
         ]:
             expected = expected.replace(old, new)
         current = (ROOT/name).read_text(encoding='utf-8-sig')

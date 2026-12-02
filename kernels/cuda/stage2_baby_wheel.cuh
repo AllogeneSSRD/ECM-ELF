@@ -1,10 +1,10 @@
 #pragma once
-#include "../../src/ecm/stage2/cuda/stage2_baby_wheel_launch.h"
+#include "../../src/cuda/stage2/stage2_baby_wheel_launch.h"
 #if !defined(ECM_STAGE2_BABY_WHEEL_COOP_ONLY) && !defined(ECM_STAGE2_BABY_WHEEL_SCALAR_ONLY)
-#include "../../src/ecm/stage2/cuda/device/point.cuh"
+#include "../../src/cuda/stage2/device/point.cuh"
 #endif
 #ifndef ECM_STAGE2_BABY_WHEEL_SCALAR_ONLY
-#include "../../src/ecm/stage2/cuda/device/point_coop_field.cuh"
+#include "../../src/cuda/stage2/device/point_coop_field.cuh"
 #endif
 
 namespace ecm_stage2::baby_wheel {

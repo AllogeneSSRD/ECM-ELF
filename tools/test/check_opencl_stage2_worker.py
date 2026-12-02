@@ -189,7 +189,9 @@ def main():
     reference=(a.out/'point_window_reference/worker.log').read_text(encoding='utf-8-sig')
     window=(a.out/'point_window_partial/worker.log').read_text(encoding='utf-8-sig')
     def statistic(text,prefix):
-        return next(s for s in text.splitlines() if s.startswith(prefix+':'))
+        match=re.search(r'(?m)(?:^|\] )('+re.escape(prefix)+r':[^\r\n]*)$',text)
+        assert match, f'missing diagnostic {prefix}:'
+        return match[1]
     assert statistic(reference,'ntt_lengths')==statistic(window,'ntt_lengths')
     assert statistic(reference,'opencl_checks')==statistic(window,'opencl_checks')
     for log in (reference, window):
@@ -351,10 +353,16 @@ def main():
         out.write('reduce_backend="coop32"\ngiant_chain="32"\n[worker.2]\n'
                   'opencl_tune_file="native.toml"\ntune_min_repeats=1\n')
     (tuning/'cuda.toml').write_text('# retained CUDA profile\n',encoding='utf-8')
-    (tuning/'real.save').write_text(adaptive_line,encoding='utf-8')
-    job=['--worker',2,'--save',str((tuning/'real.save').resolve()),'--b2',260000,'--d',2310,'--curves',1,'--factor-only']
+    def tune_trial(label,enabled):
+        # Each trial uses the same curve and its own direct checkpoint.
+        save=tuning/(label+'.save')
+        save.write_text(adaptive_line,encoding='utf-8')
+        job=['--worker',2,'--save',str(save.resolve()),'--b2',260000,'--d',2310,
+             '--curves',1,'--factor-only','--tune-runtime',int(enabled)]
+        run(exe,tuning,job,label)
+
     for i in range(4):
-        run(exe,tuning,job+['--tune-runtime',1],f'trial{i}')
+        tune_trial(f'trial{i}',True)
     native=tuning/'native.toml'
     if 'NVIDIA' in auto and not os.getenv('ECM_OPENCL_POINTS'):
         import tomllib
@@ -366,10 +374,10 @@ def main():
         best=min(rows[0],key=lambda p:rows[0][p][1])
         selections=re.findall(r'opencl_point_tune: plan=(\w+) collect=(\d)',(tuning/'worker.log').read_text(encoding='utf-8-sig'))
         assert selections[-1]==(best,'0')
-        run(exe,tuning,job+['--tune-runtime',0],'no_learning')
+        tune_trial('no_learning',False)
         assert native.read_bytes()==profile
         native.write_text('# unrelated TOML\n',encoding='utf-8')
-        run(exe,tuning,job+['--tune-runtime',1],'foreign_profile')
+        tune_trial('foreign_profile',True)
         assert native.read_text(encoding='utf-8')=='# unrelated TOML\n'
     assert (tuning/'cuda.toml').read_text(encoding='utf-8')=='# retained CUDA profile\n'
     tests.append('opencl_worker_runtime_profile')

@@ -4,7 +4,7 @@
 //
 // mers_karatsuba [bits|--matrix|--sweep] [max_depth] [iterations] [--verify-only]
 // Probe only, MSVC /arch:AVX512 or GCC -mavx512f -mavx512dq -mavx512ifma.
-#include "../../src/ecm/cpu/arithmetic/ifma/modular_ifma.cpp"
+#include "../../src/cpu/arithmetic/ifma/modular_ifma.cpp"
 
 #include <algorithm>
 #include <array>

@@ -1,8 +1,8 @@
 // Same-binary outer-plan study using the production runtime and arithmetic.
 #include <algorithm>
 #include <stdexcept>
-#include "../../src/ecm/platform/compute_log.h"
-#include "../../src/ecm/cuda/ntt/runtime.h"
+#include "../../src/platform/compute_log.h"
+#include "../../src/cuda/ntt/runtime.h"
 #include <cuda_profiler_api.h>
 
 using Word=unsigned long long;

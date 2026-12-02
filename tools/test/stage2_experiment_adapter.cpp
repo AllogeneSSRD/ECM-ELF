@@ -1,5 +1,5 @@
 // Diagnostic entry into an already built experimental worker. No engine inclusion.
-#include "../../src/ecm/stage2/cuda/api.h"
+#include "../../src/common/stage2/api.h"
 #include <cstdio>
 #include <cstdlib>
 

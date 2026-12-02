@@ -1,4 +1,4 @@
-#include "../../src/ecm/stage2/planning/runtime_tune.h"
+#include "../../src/common/stage2/planning/runtime_tune.h"
 #include "ecm/platform/program_version.h"
 #include <fstream>
 #include <iostream>

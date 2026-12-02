@@ -14,10 +14,10 @@
 
     The multi-arch build must be configured like this (docs/performance/STAGE1.md):
 
-        cmake -S . -B build_cuda_release -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release `
+        cmake -S . -B build_dev/stage1-split -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release `
               -DECM_CUDA_FULL_BUILD=ON -DECM_CUDA_ARCHITECTURES="75;86;89;120" `
               -DECM_CUDA_PTX_ARCH=75 -DECM_CUDA_COMPRESS=OFF -DECM_TPB=128 -DECM_MAX_ROTATION=1 ...
-        powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\internal\parallel_nvcc.ps1 -BuildDir build_cuda_release
+        powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\internal\parallel_nvcc.ps1 -BuildDir build_dev/stage1-split
 
     Keep -DECM_CUDA_COMPRESS=OFF here: nvprune rewrites the fatbins, and uncompressed fatbins make
     that rewrite predictable.  The single-arch local test build (build_cuda_cmake) is the opposite:
@@ -29,7 +29,7 @@
 .PARAMETER PtxArch    Architecture that also keeps PTX (JIT fallback); empty means SASS only.
 #>
 param(
-    [string]$BuildDir = "build_cuda_release",
+    [string]$BuildDir = "build_dev/stage1-split",
     [string]$OutDir = "dist\cuda",
     [string]$Archs = "75,86,89,120",
     [string]$PtxArch = "",

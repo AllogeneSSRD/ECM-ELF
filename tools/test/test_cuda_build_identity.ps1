@@ -160,14 +160,14 @@ $state=Get-EcmCompileState $Repo $entry
     Check ([IO.File]::ReadAllText($fingerprintPath) -eq $current.fingerprint) 'same content fingerprint across PowerShell runtimes'
 }
 $inventory = Get-EcmCudaInventory $repo (Join-Path $out 'cuda_sources.json')
-$ntt=@('src/ecm/cuda/ntt/shape.cpp','src/ecm/cuda/ntt/runtime.cpp','src/ecm/cuda/ntt/graph.cpp','src/ecm/cuda/ntt/checks.cpp','src/ecm/cuda/ntt/device/transform_kernels.cu')
+$ntt=@('src/cuda/ntt/shape.cpp','src/cuda/ntt/runtime.cpp','src/cuda/ntt/graph.cpp','src/cuda/ntt/checks.cpp','src/cuda/ntt/device/transform_kernels.cu')
 Check (@($inventory.groups.STAGE2_NTT).Count -eq 5 -and
     @(Compare-Object ($inventory.groups.STAGE2_NTT|Sort-Object) ($ntt|Sort-Object)).Count -eq 0 -and
     @($inventory.groups.STAGE2_ARITHMETIC).Count -eq 1 -and
-    $inventory.groups.STAGE2_ARITHMETIC[0] -eq 'src/ecm/stage2/cuda/device/arithmetic_kernels.cu') 'Stage2 arithmetic and NTT module membership'
+    $inventory.groups.STAGE2_ARITHMETIC[0] -eq 'src/cuda/stage2/device/arithmetic_kernels.cu') 'Stage2 arithmetic and NTT module membership'
 $expectedProduction=@($inventory.groups.STAGE2_ENGINE)+@($inventory.groups.STAGE2_ARITHMETIC)+@($inventory.groups.STAGE2_NTT)
-$engine=@('constants','context','host_wait','options','resources','plan','engine','batch','points','product','tree','remainder','s4','factors','checks','diagnostics','tune') | ForEach-Object { 'src/ecm/stage2/cuda/'+$_+'.cpp' }
-$engine += 'src/ecm/cuda/ntt/module_dispatch.cpp'
+$engine=@('constants','context','host_wait','options','resources','plan','engine','batch','points','product','tree','remainder','s4','factors','checks','diagnostics','tune') | ForEach-Object { 'src/cuda/stage2/'+$_+'.cpp' }
+$engine += 'src/cuda/ntt/module_dispatch.cpp'
 Check (@($inventory.groups.STAGE2_ENGINE).Count -eq 18 -and
     @(Compare-Object ($inventory.groups.STAGE2_ENGINE|Sort-Object) ($engine|Sort-Object)).Count -eq 0) 'Stage2 host module membership'
 $expectedProduction=@($expectedProduction|Where-Object {$_})
@@ -177,16 +177,16 @@ Check ($production.Count -eq $expectedProduction.Count -and
     @($inventory.groups.STAGE2_DEVELOPMENT).Count -eq 1 -and
     $inventory.groups.STAGE2_DEVELOPMENT[0] -eq 'tools/experiments/cuda/stage2_tree/worker.cu' -and
     @($production|Where-Object {$_ -like 'tools/*'}).Count -eq 0) 'production and development source groups separate'
-$set = Get-EcmStage2SourceSet $repo $inventory production @('include','src','src/ecm/cuda')
+$set = Get-EcmStage2SourceSet $repo $inventory production @('include','src','src/cuda')
 Check (-not @($set.Dependencies | Where-Object { $_ -match '^tools/(bench|experiments)/' }).Count) 'actual production Stage2 source closure isolated'
 Check (@($set.Dependencies | Where-Object { $_ -like '*.def' }).Count -ge 2) 'Stage2 definition tables present in source identity'
 $stage1 = Get-Stage1ReleaseSources $repo
-foreach ($name in @('src/ecm/cuda/dispatch/tiers.def','src/ecm/stage1/edwards/cuda/edwards_runtime.inl','src/ecm/stage1/edwards/cuda/workflow.cpp')) {
+foreach ($name in @('src/cuda/dispatch/tiers.def','src/cuda/stage1/edwards/edwards_runtime.inl','src/cuda/stage1/edwards/workflow.cpp')) {
     Check ($stage1.Contains($name)) "Stage1 release records $name"
 }
 $enabled = Get-Stage1ReleaseSources $repo -EnablePrac $true
-Check ($enabled.Contains('src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp') -and $stage1.Contains('src/ecm/stage1/montgomery/prac/ecm_prac_plan.cpp') -and
-    $enabled.Contains('src/ecm/stage1/montgomery/cuda/prac/runtime.cu') -and -not $stage1.Contains('src/ecm/stage1/montgomery/cuda/prac/runtime.cu')) 'host PRAC plan is shared while device PRAC follows explicit feature flag'
+Check ($enabled.Contains('src/common/stage1/montgomery/prac/ecm_prac_plan.cpp') -and $stage1.Contains('src/common/stage1/montgomery/prac/ecm_prac_plan.cpp') -and
+    $enabled.Contains('src/cuda/stage1/montgomery/prac/runtime.cu') -and -not $stage1.Contains('src/cuda/stage1/montgomery/prac/runtime.cu')) 'host PRAC plan is shared while device PRAC follows explicit feature flag'
 Reject { Assert-Stage1ReleaseSources ([pscustomobject]@{}) $stage1 } 'Stage1 source changed' 'missing release source entries rejected'
 $moduleSource = Join-Path $fixture 'src/host_module.cpp'
 $moduleHeader = Join-Path $fixture 'src/module_private.inc'

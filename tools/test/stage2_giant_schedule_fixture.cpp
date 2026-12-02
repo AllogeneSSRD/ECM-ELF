@@ -1,6 +1,6 @@
-#include "../../src/ecm/stage2/giant_work.h"
-#include "../../src/ecm/stage2/planning/giant_state.h"
-#include "../../src/ecm/stage2/giant_policy.h"
+#include "../../src/common/stage2/giant_work.h"
+#include "../../src/common/stage2/planning/giant_state.h"
+#include "../../src/common/stage2/giant_policy.h"
 #include <iostream>
 #include <string>
 #include <stdexcept>

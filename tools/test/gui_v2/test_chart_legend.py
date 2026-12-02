@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[3]
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--build-dir',type=Path,default=Path('build_gui_v2_local'))
+    p.add_argument('--build-dir',type=Path,default=Path('build_local/gui-v2'))
     p.add_argument('--expect-jump',action='store_true')
     p.add_argument('--vcvars',type=Path,default=Path('C:/Program Files/Microsoft Visual Studio/18/Community/VC/Auxiliary/Build/vcvars64.bat'))
     a=p.parse_args();out=a.out.resolve();out.mkdir();lib=a.build_dir.resolve()/'ecm_gui_v2_backend.lib'

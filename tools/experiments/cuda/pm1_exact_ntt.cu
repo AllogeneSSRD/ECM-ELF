@@ -1,6 +1,6 @@
-#include "ecm/stage1/cuda/ntt/pm1_crt.h"
-#include "ecm/cuda/ntt/runtime.h"
-#include "ecm/stage1/cuda/ntt/weighted.cuh"
+#include "cuda/stage1/ntt/pm1_crt.h"
+#include "cuda/ntt/runtime.h"
+#include "cuda/stage1/ntt/weighted.cuh"
 #include "../../../kernels/cuda/stage1_ntt_segments.cuh"
 #include <cooperative_groups.h>
 #include <algorithm>

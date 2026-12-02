@@ -11,6 +11,9 @@ extern "C" {
 #ifndef CL_MEM_COPY_HOST_PTR
 #define CL_MEM_COPY_HOST_PTR (1 << 3)
 #endif
+#ifndef CL_QUEUE_PROFILING_ENABLE
+#define CL_QUEUE_PROFILING_ENABLE (1 << 1)
+#endif
 #ifndef CL_DEVICE_LOCAL_MEM_SIZE
 #define CL_DEVICE_LOCAL_MEM_SIZE 0x1010
 #endif

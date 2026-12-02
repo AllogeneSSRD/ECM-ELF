@@ -1,7 +1,7 @@
 #pragma once
 #include "ecm/application/configuration/runtime.h"
 #include "ecm/stage1/selection.h"
-#include "ecm/group_order/backends.h"
+#include "common/group_order/backends.h"
 #include "ecm/stage1/ntt_length.h"
 #include <map>
 #include <vector>

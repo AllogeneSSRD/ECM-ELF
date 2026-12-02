@@ -11,13 +11,13 @@ from stage2_native_source import units
 from test_cuda_p2_structure import balanced, mask
 
 ROOT = Path(__file__).resolve().parents[2]
-STAGE2 = ROOT/'src/ecm/stage2/cuda'
+STAGE2 = ROOT/'src/cuda/stage2'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--build', type=Path, default=ROOT/'build_stage2_local')
+    parser.add_argument('--build', type=Path, default=ROOT/'build_local/stage2')
     a = parser.parse_args()
     out = a.output.resolve()
     out.mkdir(parents=True, exist_ok=False)

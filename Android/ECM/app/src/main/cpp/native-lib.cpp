@@ -11,9 +11,9 @@
 #include "jni_utf8.h"
 #include "opencl_program_cache.h"
 #include "opencl_runtime.h"
-#include "../../../../../../src/ecm/opencl/arithmetic/path_registry.h"
+#include "../../../../../../src/opencl/arithmetic/path_registry.h"
 
-#include "../../../../../../src/ecm/stage1/montgomery/opencl/checkpoint.h"
+#include "../../../../../../src/opencl/stage1/montgomery/checkpoint.h"
 
 #include <cstdint>
 

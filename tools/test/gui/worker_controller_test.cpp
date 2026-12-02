@@ -1,5 +1,7 @@
 #include "worker_controller.h"
+#include "worker_proc.h"
 #include "toml_file.h"
+#include "ecm/platform/gpu_worker.h"
 #include "../../../src/ecm/application/configuration/generated/ecm_config_generated.h"
 #include <windows.h>
 #include <chrono>
@@ -25,6 +27,15 @@ static int child(int argc,char **argv) {
     const auto stop1=value(argc,argv,"--stage1-stop-handle"),stop2=value(argc,argv,"--stage2-stop-handle");
     const bool stage2=!stop2.empty();
     std::cout<<"ECM-ELF 0.0.0 ("<<(stage2?"Stage2":"Stage1")<<")\n";
+    if(scenario=="stage-cli") {
+        const std::string stage=stage2?"stage2":"stage1";
+        if(argc<2 || argv[1]!=stage || (stop1.empty()==stop2.empty()))return 7;
+        const auto event=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(std::stoull(stage2?stop2:stop1)));
+        if(WaitForSingleObject(event,0)!=WAIT_TIMEOUT)return 7;
+        std::cout<<(stage2?"stage2_complete: curves_this_run=0 invalid_tasks=0\n":
+                            "===== queue done, 0 task(s) processed =====\n");
+        return 0;
+    }
     if(scenario=="crash")return 9;
     if(scenario=="old"){std::cout<<"No input number on stdin\n";return 1;}
     if(scenario=="counter-replay") {
@@ -136,6 +147,13 @@ static int real_workers(const fs::path &config,const std::string &stage1,const s
     settings.priority="normal";settings.exit_confirm="stop";
     settings.num_workers=1;settings.graceful_stop_ms=5000;
     controller.configure(settings);
+    const auto check_stage_command=[](const WorkerView& worker) {
+        auto prefix=worker.exe;
+        if(ecm_gpu::has_worker_marker(fs::u8path(worker.exe),"ecm_stage_cli_worker"))
+            prefix+=worker.stage2?" stage2":" stage1";
+        check(worker.command_line().rfind(prefix+" --config ",0)==0,"actual worker CLI prefix is incorrect");
+    };
+    check_stage_command(controller.workers().front());
     const auto cfg=ecm_config::read_stage1(ecm_config::cli_entries(ini.lines(),1,true));
     const auto queue=fs::u8path(cfg.worktodo);controller.start_all();const auto deadline=mono_ms()+60000;
     for(;;) {
@@ -151,6 +169,7 @@ static int real_workers(const fs::path &config,const std::string &stage1,const s
     for(const auto &line:w.raw)std::cout<<"captured: "<<line<<'\n';
     check(w.stage2 && contains(trace,"dispatch ECMSTAGE2"),"actual mixed queue did not switch stages");
     check(w.application_version.rfind("ECM-ELF ",0)==0,"actual worker banner missing");
+    check_stage_command(w);
     std::cout<<"{\"passed\":true,\"actual_workers\":2,\"gui_window\":false,\"queue_empty\":true,\"stage1_to_stage2\":true}\n";
     return 0;
 }
@@ -172,6 +191,24 @@ int main(int argc,char **argv) {
         check(argc==2,"expected fresh output directory");const auto root=fs::absolute(argv[1]),self=fs::absolute(argv[0]);
         check(!fs::exists(root),"output must be fresh");fs::create_directories(root);
         static_assert(std::is_const_v<std::remove_reference_t<decltype(std::declval<WorkerController &>().workers()[0])>>);
+        for(const bool stage2:{false,true}) {
+            WorkerProc worker;
+            WorkerSpawn spawn;
+            spawn.exe=self.string();
+            spawn.working_dir=root.string();
+            spawn.extra_args={"--controller-fixture","stage-cli"};
+            spawn.stage2=stage2;
+            spawn.stage_cli=true;
+            worker.configure(spawn,WorkerLimits{});
+            std::string error;
+            check(worker.start(error),error.c_str());
+            const auto deadline=mono_ms()+5000;
+            while(worker.running() && mono_ms()<deadline) {
+                worker.poll(mono_ms());
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            check(worker.state()==WorkerRunState::QueueEmpty,"stage CLI prefix or inherited stop handle is incorrect");
+        }
         {
             Fixture f(root,self,"counter-stage1","counter-stream");
             check(f.controller.start(1),"Stage1 counter fixture start failed");
@@ -209,14 +246,16 @@ int main(int argc,char **argv) {
             f.ini.set("workers.1","stage2_extra_args","--stage-two 9");
             f.controller.configure(f.settings);
             const auto stage1=f.view().command_line();
-            check(stage1.find("--controller-fixture ok")!=stage1.npos &&
+            check(stage1.rfind(f.view().exe+" --config ",0)==0 &&
+                  stage1.find("--controller-fixture ok")!=stage1.npos &&
                   stage1.find("--stage-one 7")!=stage1.npos && stage1.find("--stage-two")==stage1.npos,
                   "Stage1 received the wrong additional arguments");
             {std::ofstream out(f.queue);out<<"[Worker #1]\n[unrelated header]\nECMSTAGE2=fixture\n";}
             check(f.controller.start(1),"shared queue selection failed to launch Stage2");
             f.wait([&]{return f.view().state()==WorkerRunState::QueueEmpty;});
             const auto stage2=f.view().command_line();
-            check(f.view().stage2 && stage2.find("--controller-fixture ok")!=stage2.npos &&
+            check(f.view().stage2 && stage2.rfind(f.view().exe+" --config ",0)==0 &&
+                  stage2.find("--controller-fixture ok")!=stage2.npos &&
                   stage2.find("--stage-two 9")!=stage2.npos && stage2.find("--stage-one")==stage2.npos,
                   "Stage2 received the wrong additional arguments");
         }
@@ -307,6 +346,6 @@ int main(int argc,char **argv) {
             int changed=0;for(const auto &n:f.notices)changed+=n.kind==WorkerNotice::Kind::StageChanged;
             check(changed==2,"duplicate mixed dispatch");
         }
-        std::cout<<"{\"passed\":true,\"checks\":"<<checks<<",\"scenarios\":12,\"gpu_devices\":0}\n";return 0;
+        std::cout<<"{\"passed\":true,\"checks\":"<<checks<<",\"scenarios\":13,\"gpu_devices\":0}\n";return 0;
     }catch(const std::exception &e){std::cerr<<"Controller test: "<<e.what()<<'\n';return 1;}
 }

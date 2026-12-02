@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // CUDA Driver replay for the isolated PRPLL 3161 plan exporter.
-#include "../../../src/ecm/stage1/cuda/ntt/prpll_plan_runtime.h"
+#include "../../../src/cuda/stage1/ntt/prpll_plan_runtime.h"
 
 using namespace ecm_prpll;
 

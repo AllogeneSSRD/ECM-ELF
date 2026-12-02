@@ -1,4 +1,4 @@
-param([string]$WorkerBuild='build_stage1_local',
+param([string]$WorkerBuild='build_local/stage1',
       [Parameter(Mandatory=$true)][string]$Build)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -10,8 +10,8 @@ New-Item -ItemType Directory -Path $output|Out-Null
 [IO.File]::WriteAllText((Join-Path $output '.gitignore'),"*`n")
 $sources=@('tools/test/publication_contract.cpp','tools/test/adapters/publication_files.cpp',
  'src/io/results.cpp','src/io/save.cpp','src/io/expression.cpp',
- 'src/io/stage1_checkpoint.cpp','src/ecm/platform/stop.cpp',
- 'src/ecm/stage1/montgomery/opencl/checkpoint.cpp','src/ecm/platform/logging.cpp',
+ 'src/io/stage1_checkpoint.cpp','src/platform/stop.cpp',
+ 'src/opencl/stage1/montgomery/checkpoint.cpp','src/platform/logging.cpp',
  'src/ecm/application/configuration/runtime.cpp')
 $commands=@();$objects=@();$hashes=[ordered]@{}
 foreach($source in $sources){

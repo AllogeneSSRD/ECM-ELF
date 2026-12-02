@@ -1,4 +1,4 @@
-#include "../../src/ecm/stage2/planning/tune_format.h"
+#include "../../src/common/tune/tune_format.h"
 #include <iostream>
 int main(int argc,char **argv) {
     try {

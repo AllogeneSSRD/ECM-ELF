@@ -1,4 +1,4 @@
-#include "ecm/stage1/montgomery/prac/ecm_prac_plan.h"
+#include "common/stage1/montgomery/prac/ecm_prac_plan.h"
 #include "io/exponent_cache.h"
 
 #include <charconv>

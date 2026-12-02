@@ -31,7 +31,7 @@ def main():
             raise AssertionError(name)
 
     check(profile_hash(fields) == a.expected_hash.read_text().strip(), 'Python agrees with the actual PowerShell profile digest')
-    root = out/'build_cuda_release'
+    root = out/'build_dev'
     fields.update(role='release', stage='stage2', engine='production', architectures='89')
 
     def marker(data):

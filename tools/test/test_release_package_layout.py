@@ -1,5 +1,6 @@
 """Exercise release assembly, ZIP roots and BAT dispatch without CUDA builds."""
 import json
+from collections import Counter
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,13 +16,22 @@ import package_release as packaging
 
 
 class ReleaseLayout(unittest.TestCase):
+    stage1_labels=('edwards_2560','mont0_2560','mont2_2560','mont3_2560',
+                   'prac_standard_2560_tpi16','prac_alternate_2560_tpi32')
+    nvrtc_files={
+        'cu11.8': ('nvrtc64_112_0.dll','nvrtc-builtins64_118.dll'),
+        'cu13.3': ('nvrtc64_130_0.dll','nvrtc-builtins64_133.dll'),
+    }
+
     def setUp(self):
         base=ROOT/'build_release_contract_tests';base.mkdir(exist_ok=True)
+        (base/'.gitignore').write_text('*\n',encoding='ascii')
         self.temp=tempfile.TemporaryDirectory(prefix='package space ',dir=base)
         self.root=Path(self.temp.name);self.repo=self.root/'repo'
-        self.build=self.root/'build';self.out=self.root/'release'
-        self.gui=self.root/'gui';self.gmp=self.root/'gmp'
+        self.build=self.root/'build_dev';self.out=self.root/'release'
+        self.gui=self.build/'gui-v2-release';self.gmp=self.root/'gmp'
         self.opencl=self.build/'opencl-release'
+        self.put(self.build/'.gitignore','*\n')
         self.cache_forces=[]
 
     def tearDown(self):self.temp.cleanup()
@@ -37,6 +47,18 @@ class ReleaseLayout(unittest.TestCase):
         self.assertEqual(sum(m['label'].startswith('arithmetic_') for m in catalog),120)
         self.assertEqual(sum(m['label'].startswith('ntt_') for m in catalog),82)
 
+    def test_stage1_release_membership_matches_cmake_generator(self):
+        output=self.root/'stage1-catalog'
+        self.put(output/'.gitignore','*\n')
+        subprocess.run(['cmake',f'-DECM_STAGE1_MODULES_OUTPUT={output}',
+                        '-DECM_CUDA_FULL_BUILD=ON','-DECM_CUDA_ENABLE_PRAC=ON',
+                        '-DCMAKE_CUDA_COMPILER_VERSION=13.3','-P',
+                        str(ROOT/'tools/build/internal/cuda_modules.cmake')],check=True)
+        modules=packaging.read(output/'cuda_modules/stage1/modules.json')['modules']
+        expected=packaging.stage1_module_labels(ROOT/'src/cuda/dispatch/tiers.def')
+        self.assertEqual(Counter(m['label'] for m in modules),expected)
+        self.assertTrue(any(m['family']=='prac_constants' for m in modules))
+
     def test_catalog_failure_precedes_payload_work(self):
         plan=dict(build_root=str(self.build),out=str(self.out),gui=str(self.gui),gmp=str(self.gmp),profiles=['cu11.8'])
         with patch.object(packaging,'stage2_catalog',side_effect=RuntimeError('catalog unavailable')),\
@@ -47,7 +69,8 @@ class ReleaseLayout(unittest.TestCase):
     def fixture(self,layout='grouped'):
         self.layout=layout
         self.put(self.repo/'include/ecm/platform/program_version.h','inline constexpr char version[] = "0.52.1";')
-        self.put(self.repo/'src/ecm/cuda/dispatch/tiers.def','ECM_CUDA_TIER(512,4,128,1,0)\n')
+        self.put(self.repo/'src/cuda/dispatch/tiers.def',
+                 'ECM_CUDA_TIER(2560,16,2,1,0,2560,128,128)\nECM_CUDA_PRAC_VARIANT(2560,32,alternate)\n')
         for name in ['.gitignore','CMakeLists.txt','LICENSE','docs/ECM_TOML_REFERENCE.en.md',
                      'docs/ECM_TOML_REFERENCE.zh-CN.md','tools/diag/ensure_bom.ps1',
                      'config/ecm.toml.example','assets/gui_v2/pet_ely.png','assets/gui_v2/pet_ely.json',
@@ -59,7 +82,7 @@ class ReleaseLayout(unittest.TestCase):
         self.put(self.gmp/'bin/gmp-10.dll')
         for name in ('ecm.h.in','COPYING','COPYING.LIB'):
             self.put(self.repo/'.refactor/gmp-ecm'/name)
-        for name in ['ecm.exe','gmp-10.dll','libcrypto-3-x64.dll','libssl-3-x64.dll','opencl_resources/test.cl','licenses/OpenSSL.txt']:
+        for name in ['ecm.exe','ecm_opencl_stage2.exe','gmp-10.dll','libcrypto-3-x64.dll','libssl-3-x64.dll','opencl_resources/test.cl','licenses/OpenSSL.txt']:
             self.put(self.opencl/name)
         self.opencl_files={p.relative_to(self.opencl).as_posix():packaging.sha(p) for p in self.opencl.rglob('*') if p.is_file()}
         self.put(self.opencl/'build_manifest.json','{}')
@@ -73,7 +96,9 @@ class ReleaseLayout(unittest.TestCase):
             for stage,exe in [('stage1','ecm_cuda.exe'),('stage2','ecm_stage2.exe')]:
                 leaf=self.build/profile/stage;binary=self.put(leaf/exe);self.put(leaf/'gmp-10.dll')
                 manifest=dict(role='release',ptx_architecture=ptx,source_hashes={},cuda_root=str(self.root/'cuda'),sha256=packaging.sha(binary))
-                if stage=='stage1':manifest.update(architectures=sass,tiers='',enable_prac=False)
+                if stage=='stage1':
+                    manifest.update(architectures=sass,tiers='',enable_prac=True)
+                    for name in self.nvrtc_files[profile]:self.put(leaf/name,name)
                 else:manifest.update(architecture='sm_'+sass,engine='production',gl_fixed_mode=3,add_sub_mask=1,outer_unroll_u=0,kernel_layout=layout,module_directory=('isolated' if layout=='isolated' else ''))
                 path=self.put(leaf/'manifest.json',json.dumps(manifest))
                 self.put(self.build/'components'/f'{profile}.{stage}.json',json.dumps(dict(build=str(leaf),manifest=str(path),exe=str(binary))))
@@ -87,7 +112,7 @@ class ReleaseLayout(unittest.TestCase):
         self.cache_forces.append(cache.force)
         ptx=packaging.TARGETS[leaf.parent.name][0]
         if stage=='stage1':
-            modules=[dict(label=label) for label in ['edwards_512','mont0_512','mont2_512','mont3_512']]
+            modules=[dict(label=label) for label in self.stage1_labels]
         elif self.layout=='isolated':
             modules=[dict(label=m['label'],entries=[f'.entry _Z{len(m["kernel"])}{m["kernel"]}ILi4EEv()']) for m in self.catalog()]
         else:
@@ -130,6 +155,8 @@ class ReleaseLayout(unittest.TestCase):
             with zipfile.ZipFile(archive) as payload:payload.extractall(extracted)
             self.assertEqual([p.name for p in extracted.iterdir()],[folder.name])
             self.assertTrue((extracted/folder.name/'ecm_gui_v2.exe').is_file())
+            for name in self.nvrtc_files[profile]:
+                self.assertEqual((extracted/folder.name/name).read_text(encoding='utf-8'),name)
             with zipfile.ZipFile(extracted/folder.name/'source/release-source.zip') as sources:
                 self.assertIn('.refactor/gmp-ecm/ecm.h.in',sources.namelist())
                 for name in ['ECM_TOML_REFERENCE.en.md','ECM_TOML_REFERENCE.zh-CN.md']:
@@ -146,6 +173,24 @@ class ReleaseLayout(unittest.TestCase):
         self.fixture();self.assemble(['cu11.8'])
         first=packaging.release_paths(self.out,'0.52.1','cu11.8')[1];digest=packaging.sha(first)
         self.assemble(['cu13.3']);self.assertEqual(packaging.sha(first),digest)
+
+    def test_stage1_without_prac_is_rejected(self):
+        self.fixture()
+        path=self.build/'cu11.8/stage1/manifest.json'
+        manifest=packaging.read(path)
+        manifest['enable_prac']=False
+        self.put(path,json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError,'with PARAM0 PRAC'):
+            self.assemble(['cu11.8'])
+
+    def test_stage1_prac_module_missing_or_duplicate_is_rejected(self):
+        self.fixture()
+        labels=self.stage1_labels
+        for modules in (labels[:-1], labels+(labels[-1],)):
+            with self.subTest(modules=modules):
+                self.stage1_labels=modules
+                with self.assertRaisesRegex(ValueError,'Incorrect Stage1 module membership'):
+                    self.assemble(['cu11.8'])
 
     def test_gui_and_opencl_cannot_mix_openssl_runtimes(self):
         self.fixture()

@@ -21,7 +21,7 @@
     detected, and can be overridden (see the parameters).
 
 .PARAMETER BuildDir
-    Build directory (default: build_gui_local). Created/configured on the first run.
+    Build directory (default: build_local/gui). Created/configured on the first run.
 
 .PARAMETER Targets
     CMake targets to build. Default: ecm_gui only. Test helpers require explicit -Targets.
@@ -57,7 +57,7 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\internal\build_gui.ps1 -Generator "Visual Studio 17 2022"
 #>
 param(
-    [string]$BuildDir = "build_gui_local",
+    [string]$BuildDir = "build_local/gui",
     [string[]]$Targets = @('ecm_gui'),
     [switch]$Reconfigure,
     [switch]$Clean,
@@ -158,6 +158,8 @@ if ($needConfig) {
     $defs = @(
         "-S", "`"$repo`"", "-B", "`"$BuildDir`"", "-G", "`"$Generator`"",
         "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_TRY_COMPILE_CONFIGURATION=Release",
+        "-DECM_ENABLE_CUDA=OFF",
         "-DECM_BUILD_GUI=ON",
         "-DECM_BUILD_TOOLS=OFF",              # the GUI does not need the bench/test tools
         "-DECM_IMGUI_DIR=`"$($ImGuiDir -replace '\\','/')`"",

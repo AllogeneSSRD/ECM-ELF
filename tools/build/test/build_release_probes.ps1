@@ -1,7 +1,7 @@
 # Independent GMP probes linked to the exact selected release objects.
 param([ValidateSet('cu11.8','cu13.3')][string]$Profile='cu13.3',
     [ValidateSet('stage1','stage2')][string]$Stage='stage2',
-    [string]$BuildRoot='build_cuda_release',[Parameter(Mandatory=$true)][string]$Build)
+    [string]$BuildRoot='build_dev',[Parameter(Mandatory=$true)][string]$Build)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot));Set-Location $repo
 . (Join-Path $PSScriptRoot '../internal/stage1_release_sources.ps1')
@@ -20,7 +20,7 @@ $objects=@();$sources=@()
 if($Stage -eq 'stage1') {
     Assert-Stage1BuildIdentity $repo $record.build $manifest
     $gmp=$manifest.gmp
-    $wanted=@($inventory.groups.STAGE1_EDWARDS|Where-Object {$_ -notmatch '/instances/'} )+@('src/ecm/stage1/scalar.cpp')
+    $wanted=@($inventory.groups.STAGE1_EDWARDS|Where-Object {$_ -notmatch '/instances/'} )+@('src/common/stage1/scalar.cpp')
     foreach($entry in @(Get-EcmTargetCompileEntries $record.build ecm_cuda)) {
         $key=Get-EcmSourceKey $repo $entry.file
         if($key -in $wanted -or $entry.file.Replace('\','/') -match '/cuda_modules/stage1/edwards_\d+\.cu$') {
@@ -28,18 +28,18 @@ if($Stage -eq 'stage1') {
         }
     }
     if(@($objects|Where-Object {$_ -match 'edwards_\d+\.cu\.obj$'}).Count -ne 32){throw 'Probe requires the complete32-tier release'}
-    $sources=@('tools/test/edwards_gpu_stage1_probe.cpp','src/ecm/stage1/edwards/cpu/ecm_edwards_cpu.cpp')
+    $sources=@('tools/test/edwards_gpu_stage1_probe.cpp','src/cpu/stage1/edwards/ecm_edwards_cpu.cpp')
     $name='edwards_gpu_stage1_probe.exe';$crt='/MD'
 } else {
     $gmp=$manifest.gmp_root
-    $dirs=@((Join-Path $gmp 'include'),'include','src','src/ecm/cuda')
+    $dirs=@((Join-Path $gmp 'include'),'include','src','src/cuda')
     $set=Get-EcmStage2SourceSet $repo $inventory production $dirs $manifest.module_directory
     Assert-EcmBuildUnits $repo $record.build $manifest $set.Sources $dirs -Production
     foreach($property in $manifest.compile_units.PSObject.Properties) {
         $source=$property.Name.Replace('\','/')
         if($manifest.module_directory) {
             if($source -match '/arithmetic_[^/]+\.cu$|/stage2/constants\.cpp$'){$objects+=$property.Value.entry.output}
-        } elseif($source -eq 'src/ecm/stage2/cuda/device/arithmetic_kernels.cu') {$objects+=$property.Value.entry.output}
+        } elseif($source -eq 'src/cuda/stage2/device/arithmetic_kernels.cu') {$objects+=$property.Value.entry.output}
     }
     if(($manifest.module_directory -and $objects.Count -lt 2) -or (-not $manifest.module_directory -and $objects.Count -ne 1)){throw 'Selected arithmetic object set missing'}
     $sources=@('tools/test/cuda_stage2_arithmetic_probe.cpp');$name='probe.exe';$crt='/MT'

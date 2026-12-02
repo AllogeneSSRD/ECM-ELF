@@ -1,5 +1,5 @@
 // CPU-only independent dense topology oracle. No CUDA/runtime initialization.
-#include "../../src/ecm/stage2/planning/requests.h"
+#include "../../src/common/stage2/planning/requests.h"
 #include <iostream>
 #include <stdexcept>
 #include <string>

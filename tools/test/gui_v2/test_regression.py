@@ -2,7 +2,7 @@
 import argparse,json,subprocess
 from pathlib import Path
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--build',type=Path,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args();out=a.out.resolve();out.mkdir();old=Path('build_gui_local').resolve();new=a.build.resolve()
+    p=argparse.ArgumentParser();p.add_argument('--build',type=Path,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args();out=a.out.resolve();out.mkdir();old=Path('build_local/gui').resolve();new=a.build.resolve()
     cfg=out/'ecm.toml';cfg.write_text('[gui]\nNumWorkers=1\n[workers.1]\nautostart=0\n');tests={}
     for name,cmd in [
         ('selftest',[old/'ecm_gui.exe','--selftest','--config',cfg]),

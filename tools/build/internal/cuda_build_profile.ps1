@@ -130,9 +130,9 @@ function Resolve-EcmBuildDirectory([string]$Repo, $buildProfile, [string]$Leaf =
     if ($Leaf -and $Root) { throw 'Specify a final build directory or a build root, not both' }
     if (-not $Leaf) {
         if (-not $Root -and $buildProfile.Role -eq 'local') {
-            $Leaf = "build_$($buildProfile.Stage)_local"
+            $Leaf = "build_local/$($buildProfile.Stage)"
         } else {
-            if (-not $Root) { $Root = "build_cuda_$($buildProfile.Role)" }
+            if (-not $Root) { $Root = if ($buildProfile.Role -eq 'release') { 'build_dev' } else { 'build_cuda_dev' } }
             $Leaf = Join-Path $Root $buildProfile.Relative
         }
     }
@@ -141,13 +141,26 @@ function Resolve-EcmBuildDirectory([string]$Repo, $buildProfile, [string]$Leaf =
     if ($leafPath -ieq [IO.Path]::GetFullPath($Repo).TrimEnd('\','/') -or $leafPath -eq [IO.Path]::GetPathRoot($leafPath).TrimEnd('\','/')) {
         throw 'Repository and filesystem roots cannot be build directories'
     }
+    if ($leafPath -match '(^|[\\/])build_dev[\\/](stage[12])[\\/]cuda\d+_\d+([\\/]|$)') {
+        if ($buildProfile.Role -ne 'release') { throw 'Build directory belongs to another role: release' }
+        if ($Matches[2] -ne $buildProfile.Stage) { throw "Build directory belongs to another stage: $($Matches[2])" }
+    }
     foreach ($part in $leafPath.Split([char[]]'\/')) {
+        if ($part -eq 'build_local' -and $buildProfile.Role -ne 'local') {
+            throw "Build directory belongs to another role: $part; requested $($buildProfile.Role)"
+        }
         if ($part -match '^(?:build_cuda_|build_stage[12]_)(local|dev|release)$' -and $Matches[1] -ne $buildProfile.Role) {
             throw "Build directory belongs to another role: $part; requested $($buildProfile.Role)"
         }
         if ($part -match '^build_(stage[12])_(?:local|dev|release)$' -and $Matches[1] -ne $buildProfile.Stage) {
             throw "Build directory belongs to another stage: $part; requested $($buildProfile.Stage)"
         }
+    }
+    $otherStage = if ($buildProfile.Stage -eq 'stage1') { 'stage2' } else { 'stage1' }
+    $otherLocal = [IO.Path]::GetFullPath((Join-Path $Repo "build_local/$otherStage"))
+    if ($leafPath -ieq $otherLocal -or
+        $leafPath.StartsWith($otherLocal+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
+        throw "Build directory belongs to another stage: $otherStage; requested $($buildProfile.Stage)"
     }
     if ($Root) {
         if (-not [IO.Path]::IsPathRooted($Root)) { $Root = Join-Path $Repo $Root }
@@ -184,7 +197,7 @@ function Assert-EcmLegacyProfile([string]$Leaf, $buildProfile) {
             $expected = if ($name -eq 'engine') { $f.engine } elseif ($name -eq 'architecture') { 'sm_' + $f.architectures } else { $f."option/$name" }
             if ([string]$m.$name -cne [string]$expected) { throw "Legacy Stage2 profile differs: $name" }
         }
-        $oldRole = if ($Leaf -match '(^|[\\/])(release[^\\/]*|build_cuda_release)([\\/]|$)') { 'release' }
+        $oldRole = if ($Leaf -match '(^|[\\/])(release[^\\/]*|build_cuda_release|build_dev[\\/]stage2[\\/]cuda\d+_\d+)([\\/]|$)') { 'release' }
             elseif ($Leaf -match '(^|[\\/])(development_stage2|build_cuda_dev)([\\/]|$)') { 'dev' } else { 'local' }
         if ($oldRole -ne $buildProfile.Role) { throw 'Legacy build belongs to another role' }
         foreach ($name in @('include/gmp.h','lib/gmp.lib','bin/gmp-10.dll')) {
@@ -240,7 +253,7 @@ function Assert-EcmBuildProfile([string]$Leaf, $buildProfile, [switch]$ReadOnly,
     if ($ArchiveLocalStage2 -or $ReconfigureLocalStage1) {
         $sourceRoot = [IO.Path]::GetFullPath($buildProfile.Fields.source_root).TrimEnd('\','/')
         $stage = if ($ReconfigureLocalStage1) { 'stage1' } else { 'stage2' }
-        $fixed = Join-Path $sourceRoot "build_${stage}_local"
+        $fixed = Join-Path $sourceRoot "build_local/$stage"
         if ($buildProfile.Role -ne 'local' -or $buildProfile.Stage -ne $stage -or
             [IO.Path]::GetFullPath($Leaf).TrimEnd('\','/') -ine $fixed) {
             throw "Automatic archiving is restricted to the fixed local $stage directory"

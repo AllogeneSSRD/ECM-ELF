@@ -10,11 +10,13 @@ GUI v2 独立 BAT、`internal/build_gui_v2.ps1` 包装和测试构建共用 `too
 
 完整 CUDA 发布由 `tools/build/build_release.ps1/.bat` 构建，使用独立 `gui-v2-release` 目录、统一 vcpkg 通用 GMP，并只启用基础 Classic ELY 注册项和资源。两个 CUDA 包各自包含完整 GUI v2、群阶/诊断助手和相邻计算 worker。发布不会直接拾取已有 local GUI 候选；入口核对 GMP头/库/DLL、源码和程序身份。下面的独立 local/GUI-only 入口保留完整皮肤候选及其本地依赖条件，完整发布的目录、工具链和载荷以[构建与发布](BUILD.md)为准。
 
-运行 `tools\build\build_gui_v2.bat`，默认生成 `build_gui_v2_local/ecm_gui_v2.exe`、`gmp-10.dll`、本地 `libpari.dll` 及 `pari-data/`。准备本地PARI依赖时，运行 `python tools/build/test/prepare_gui_v2_pari.py --installed <PARI-2.17.3安装目录> --archive <原始源码tar.gz>`，脚本验证固定源码摘要、复制Win64库/已配置头文件/SEA数据并记录身份；默认位置 `third_party/pari-2.17.3` 由Git忽略。测试入口 `tools/build/test/build_gui_v2.ps1 -BuildDir <独立目录> -TestHelpers`；测试夹具不进入默认交付目标。根开关 `ECM_BUILD_GUI_V2` 默认 OFF，与旧 GUI 独立。需要 MSVC/CMake、GMP 及仓库固定源码，构建无需开发 Vulkan SDK、CUDA 或浏览器运行时。本地数学运行时默认复用 `third_party/gmp-zen3/dist`；本机候选的 Zen3/BMI2 DLL 不能据此声明适用于所有 x64 CPU，依赖和源码交付见 [说明](../../src/ecm/application/gui_v2/GROUP_ORDER_DEPENDENCY.md)。
+运行 `tools\build\build_gui_v2.bat`，默认生成 `build_local/gui-v2/ecm_gui_v2.exe`、`gmp-10.dll`、本地 `libpari.dll` 及 `pari-data/`。准备本地PARI依赖时，运行 `python tools/build/test/prepare_gui_v2_pari.py --installed <PARI-2.17.3安装目录> --archive <原始源码tar.gz>`，脚本验证固定源码摘要、复制Win64库/已配置头文件/SEA数据并记录身份；默认位置 `third_party/pari-2.17.3` 由Git忽略。测试入口 `tools/build/test/build_gui_v2.ps1 -BuildDir <独立目录> -TestHelpers`；测试夹具不进入默认交付目标。根开关 `ECM_BUILD_GUI_V2` 默认 OFF，与旧 GUI 独立。需要 MSVC/CMake、GMP 及仓库固定源码，构建无需开发 Vulkan SDK、CUDA 或浏览器运行时。本地数学运行时默认复用 `third_party/gmp-zen3/dist`；本机候选的 Zen3/BMI2 DLL 不能据此声明适用于所有 x64 CPU，依赖和源码交付见 [说明](../../src/ecm/application/gui_v2/GROUP_ORDER_DEPENDENCY.md)。
 
 运行要求Windows 10 1903+ / Windows 11 x64、匹配的Microsoft Visual C++ x64 runtime和DX11驱动；硬件不支持时尝试系统WARP。默认启动不初始化Vulkan、不加载Vulkan loader，也不需要Vulkan SDK。构建仍携带可选后端的固定头文件与Volk。
 
 GUI 默认打开与 `ecm_gui_v2.exe` 同目录的 `ecm.toml`。没有文件时提示选择工作流。传入 `--config` 后，GUI 直接打开指定文件，失败时显示该文件的诊断。所选文件的 `[gui]` 保存界面偏好、布局和程序路径，`[worker.N]` 中的 `autostart` 控制自动启动。
+
+`[gui]` 中的 `stage1_exe` 和 `stage2_exe` 可以都指向同一个支持阶段命令的 `ecm.exe`。GUI 按选中的任务传入 `stage1` 或 `stage2`。Stage2 工作程序须与该 `ecm.exe` 同目录。也可使用默认发现或继续为两个阶段分别指定旧版程序。
 
 默认配置包含 `[worker.1]`，默认关闭自动启动。GUI 打开工作流时，会为缺少名称的 Worker 识别 CPU 或 GPU 型号，并写入对应的 `name`。Stage2 使用自动选型时，等 worker 报告实际选中的设备后补写。已填写的名称会保留，无法识别设备时显示 `Worker #N`。
 
@@ -252,7 +254,7 @@ GP证明模数及分解因子素性，检查点消去及最小性；GUI独立检
 - `assets/pet_ely_herrscher_of_human_ego.png`
 - `assets/pet_ely_hi_love_elf.png`
 
-将需要的PNG复制到该位置，启动GUI v2，在“设置”中启用ELY宠物，再点击“ELY皮肤”中的对应名称。也可运行 `ecm_gui_v2.exe --pet --pet-skin hi_love_elf`，其余两套使用对应ID。开发构建的目标目录为 `build_gui_v2_local/assets/`；本仓库资源源目录为 `assets/gui_v2/`，构建步骤仅将PNG复制到程序旁，不把它们链接进exe。
+将需要的PNG复制到该位置，启动GUI v2，在“设置”中启用ELY宠物，再点击“ELY皮肤”中的对应名称。也可运行 `ecm_gui_v2.exe --pet --pet-skin hi_love_elf`，其余两套使用对应ID。开发构建的目标目录为 `build_local/gui-v2/assets/`；本仓库资源源目录为 `assets/gui_v2/`，构建步骤仅将PNG复制到程序旁，不把它们链接进exe。
 
 替换已登记皮肤的图案无需编译：退出程序，保留文件名并替换PNG，再启动。图片必须是1792×1736的透明RGBA动画图集，单帧224×248，8列×7行；各行依次是待机、工作、等待、异常、完成、睡觉、眨眼。文件不得超过8MiB。普通立绘或单帧PNG不能直接使用。当前运行时不读取同名JSON、SVG或`skins/manifest.json`，这些文件用于制作、来源记录与构建校验。缺少选中的PNG时仅关闭宠物并提示路径，主界面继续工作。
 
@@ -264,9 +266,9 @@ GP证明模数及分解因子素性，检查点消去及最小性；GUI独立检
 
 ## 一键 DX11 测试
 
-本机 GUI v2 构建统一使用仓库根目录下的 `build_gui_v2_local`。需要测试程序时，运行 `tools/build/test/build_gui_v2.ps1 -BuildDir build_gui_v2_local -TestHelpers`。
+本机 GUI v2 构建统一使用仓库根目录下的 `build_local/gui-v2`。需要测试程序时，运行 `tools/build/test/build_gui_v2.ps1 -BuildDir build_local/gui-v2 -TestHelpers`。
 
-双击 `tools\test\gui_v2\run_all.bat`，默认测试 `build_gui_v2_local\ecm_gui_v2.exe`。需要 Windows、Python 3.11+，以及同目录的 `ecm_gui_v2_state_test.exe`、`ecm_gui_v2_app_test.exe`、`ecm_gui_v2_owner_probe.exe`、`ecm_gui_v2_fake_worker.exe`；缺少时入口会列出文件及测试 helper 构建命令，不自动重建程序。
+双击 `tools\test\gui_v2\run_all.bat`，默认测试 `build_local\gui-v2\ecm_gui_v2.exe`。需要 Windows、Python 3.11+，以及同目录的 `ecm_gui_v2_state_test.exe`、`ecm_gui_v2_app_test.exe`、`ecm_gui_v2_owner_probe.exe`、`ecm_gui_v2_fake_worker.exe`；缺少时入口会列出文件及测试 helper 构建命令，不自动重建程序。
 
 流程按顺序执行状态、App、队列拥有权、启动分派、NTT Stage1 总进度/批次/ETA、DX11窗口、全部页面、交互、易用性、独立面板、中文/英文与明暗主题的任务及日志展示、宠物定位/皮肤、单窗口/独立面板图表拖动和最小化采样。可用 `--only ntt-progress` 单独检查 NTT 进度。只使用DX11，不运行Vulkan专项；旧GUI回归、真实计算/性能对照、打包及浏览器素材测试仍使用各自专项入口，不包含在此流程。
 
@@ -284,7 +286,7 @@ ELY行为专项可运行`tools/build/test/build_pet_behavior.ps1 -Build <新的�
 
 ## 独立候选包
 
-先用独立构建入口生成程序，再运行 `tools/build/package_gui_v2.ps1 -BuildDir build_gui_v2_local -Output <新的目录>`；可用 `-Python` 指定解释器。包包含GUI、群阶分析助手及匹配GMP DLL、本地PARI库和SEA数据、宠物资产、配置和使用说明、许可、逐文件SHA256、构建源目录快照及ZIP校验，不覆盖旧版。源码包包含助手所用的本地GMP源码、构建配置及安装文件，也包含原始PARI源码归档、配置头文件和SEA数据；DLL可替换；本机Zen3/BMI2依赖的跨CPU兼容性尚未验证。不包含计算worker、外部gp.exe、系统字体、Vulkan loader、开发层或Microsoft runtime；更新worker另行安装，1024-bit专用验收worker不能作为完整发布替代。
+先用独立构建入口生成程序，再运行 `tools/build/package_gui_v2.ps1 -BuildDir build_local/gui-v2 -Output <新的目录>`；可用 `-Python` 指定解释器。包包含GUI、群阶分析助手及匹配GMP DLL、本地PARI库和SEA数据、宠物资产、配置和使用说明、许可、逐文件SHA256、构建源目录快照及ZIP校验，不覆盖旧版。源码包包含助手所用的本地GMP源码、构建配置及安装文件，也包含原始PARI源码归档、配置头文件和SEA数据；DLL可替换；本机Zen3/BMI2依赖的跨CPU兼容性尚未验证。不包含计算worker、外部gp.exe、系统字体、Vulkan loader、开发层或Microsoft runtime；更新worker另行安装，1024-bit专用验收worker不能作为完整发布替代。
 
 v2 自带 UTF-8 进程 manifest，使复用的窄字符文件接口在支持的 Windows 版本上处理中文路径；不改变系统代码页或旧 GUI。依据：[Microsoft 进程 UTF-8 文档](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)。计算 worker 的非 ASCII 路径兼容性须按其自身构建单独确认。
 

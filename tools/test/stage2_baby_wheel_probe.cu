@@ -3,9 +3,9 @@
 #include "ecm/integer.h"
 #include <cgbn/cgbn.h>
 #include "../../kernels/cuda/stage2_baby_wheel.cuh"
-#include "../../src/ecm/stage2/cuda/device/point_coop_ladder.cuh"
-#include "../../src/ecm/stage2/cuda/point_coop_plan.h"
-#include "../../src/ecm/stage2/cuda/stage2_baby_wheel_plan.h"
+#include "../../src/cuda/stage2/device/point_coop_ladder.cuh"
+#include "../../src/cuda/stage2/point_coop_plan.h"
+#include "../../src/cuda/stage2/stage2_baby_wheel_plan.h"
 #include <algorithm>
 #include <chrono>
 #include <iostream>

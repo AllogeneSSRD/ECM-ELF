@@ -2,7 +2,7 @@
 # object hashes, then compile the current host inventory. Explicitly opt in to
 # rebuilding changed CUDA closures with the original compile commands and flags;
 # all original objects and the production executable remain untouched.
-param([string]$WorkerBuild='build_stage1_local',
+param([string]$WorkerBuild='build_local/stage1',
       [Parameter(Mandatory=$true)][string]$Build,
       [switch]$RecompileChangedCuda)
 $ErrorActionPreference='Stop'

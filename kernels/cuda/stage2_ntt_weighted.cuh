@@ -8,7 +8,7 @@ struct Stage2NttPackWeights {
 };
 
 #ifdef __CUDACC__
-#include "../../src/ecm/cuda/arithmetic/goldilocks/goldilocks.cuh"
+#include "../../src/cuda/arithmetic/goldilocks/goldilocks.cuh"
 
 __device__ __forceinline__ unsigned long long stage2_ntt_weight_digit(
     unsigned long long value, unsigned digit, Stage2NttPackWeights weights)

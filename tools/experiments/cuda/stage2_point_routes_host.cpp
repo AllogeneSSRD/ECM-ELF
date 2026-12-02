@@ -2,7 +2,7 @@
 // arithmetic guard; expose just three chain lengths in an isolated probe.
 // The installed production executable and its option contract do not change.
 #define ecm_cuda_stage2_check_configuration ecm_point_probe_canonical_configuration
-#include "../../../src/ecm/stage2/cuda/options.cpp"
+#include "../../../src/cuda/stage2/options.cpp"
 #undef ecm_cuda_stage2_check_configuration
 
 int ecm_cuda_stage2_check_configuration()

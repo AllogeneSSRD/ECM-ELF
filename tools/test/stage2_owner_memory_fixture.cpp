@@ -1,4 +1,4 @@
-#include "../../src/ecm/stage2/planning/owner_memory.h"
+#include "../../src/common/stage2/planning/owner_memory.h"
 #include <cstdint>
 #include <iostream>
 #include <map>

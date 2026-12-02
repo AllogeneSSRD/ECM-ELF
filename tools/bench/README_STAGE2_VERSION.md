@@ -266,7 +266,7 @@ python tools/bench/plot_stage2_version.py `
 
 ## S4普通归约验证
 
-生产长除法与warp协作共用`src/ecm/stage2/cuda/device/s4_warp_reduce.cuh`。`tools/build/test/build_stage2_s4_warp_probe.ps1`构建独立GMP探针；`bench_stage2_s4_probe.py --exe ... --output ... --bits ...`默认比较scalar／coop32，支持digit宽度、四类模数、多batch、真实模数文件、空输出窗口及两种故障注入。每调用冻结EXE／DLL／manifest和全部编译源文件，逐词核对所有输出和未使用缓冲哨兵；所有源槽的padding检查包含被省略的系数。`--coeffs 2`为合法空窗口，`--fault 1|2`分别要求输入padding或输出破坏被拒绝，不能将这些调用计入性能均值。
+生产长除法与warp协作共用`src/cuda/stage2/device/s4_warp_reduce.cuh`。`tools/build/test/build_stage2_s4_warp_probe.ps1`构建独立GMP探针；`bench_stage2_s4_probe.py --exe ... --output ... --bits ...`默认比较scalar／coop32，支持digit宽度、四类模数、多batch、真实模数文件、空输出窗口及两种故障注入。每调用冻结EXE／DLL／manifest和全部编译源文件，逐词核对所有输出和未使用缓冲哨兵；所有源槽的padding检查包含被省略的系数。`--coeffs 2`为合法空窗口，`--fault 1|2`分别要求输入padding或输出破坏被拒绝，不能将这些调用计入性能均值。
 
 `--backends 0 32 33 --repeats 3 --reverse`比较原标量、生产warp两遍和生产warp合并乘减；两种warp均调用生产分派，33是探针的合并版标识。`--threads 64|96|128`筛查块大小；`--device`指定卡。8192等缓存窗口值仅供旧实验，不是生产配置。全部首轮与事件保留，无warmup。`analyze_stage2_s4_probe.py --study ... --output ... --figures ...`按每进程事件中位数汇总，拒绝故障或未完成研究；原语吞吐不能换算成完整Stage2加速。
 

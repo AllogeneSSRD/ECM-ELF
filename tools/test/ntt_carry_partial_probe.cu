@@ -7,7 +7,7 @@
 #include <vector>
 #define CK(call) do{auto e=(call);if(e!=cudaSuccess){std::fprintf(stderr,"CUDA %s: %s\n",#call,cudaGetErrorString(e));std::exit(2);}}while(0)
 #ifdef ECM_CARRY_PRODUCTION
-#include "../../src/ecm/cuda/ntt/launch.h"
+#include "../../src/cuda/ntt/launch.h"
 #else
 #include "../experiments/cuda/ntt_variants/carry_reference.cuh"
 #include "../experiments/cuda/ntt_variants/carry_cone.cuh"

@@ -2,16 +2,16 @@
 
 ## CPU 与 GPU 的共享队列
 
-统一入口 `launch.cpp` 先从 TOML 快照 [选择执行设备](CONFIGURATION.md)，再调用 CPU 或 GPU 的参数解析器。`queue.cpp` 负责 worktodo 选行、save 校验、任务锁、整曲线检查点的载入与迁移、结果封存和推进队列。路径由 `queue_paths.h` 从同一份 TOML 投影。CUDA/OpenCL 的 `task.cpp` 提供调优、计划预览与子进程执行；CPU worker 在进程内串行领取曲线，使用自己的线程预算和 GWNUM/libecm。两个执行器将验证过的数学结果交给同一个提交入口。换后端流程和支持范围见 [CPU Stage2](../usage/EDWARDS_CPU_STAGE2.md#worktodo停止与跨后端续算)。
+组合程序的 `launch.cpp` 先从 TOML 快照 [选择执行设备](CONFIGURATION.md)，再调用 CPU 或 GPU 参数解析器。共享的 `src/common/stage2/queue.cpp` 负责 worktodo 选行、save 校验、任务锁、整曲线检查点的载入与迁移、结果封存和推进队列。同目录的 `queue_paths.h` 从同一份 TOML 投影路径。GPU 程序的 `src/ecm/stage2/task.cpp` 提供调优、计划预览与子进程执行。CPU worker 在进程内串行领取曲线，使用自己的线程预算和 GWNUM/libecm。两个执行器将验证过的数学结果交给同一个提交入口。换后端流程和支持范围见 [CPU Stage2](../usage/EDWARDS_CPU_STAGE2.md#worktodo停止与跨后端续算)。
 
 ## CUDA 模块边界
 
-`src/ecm/stage2/cuda/` 是生产 Stage2 的普通 C++ 主机模块，私有头声明模块间合同，不包含整段引擎实现。公共入口仍为 `src/ecm/stage2/cuda/api.h`。
+`src/cuda/stage2/` 是生产 Stage2 的普通 C++ 主机模块，私有头声明模块间合同，不包含整段引擎实现。公共入口仍为 `src/common/stage2/api.h`。
 
 - `engine.cpp` 接入一条存档曲线，编排初始化、relocation 试算/重放、检查收尾和结果；`batch.cpp` 执行单次区间的 giant 批循环、fold/下降阶段和因子扫描。
-- `plan.cpp` 维护 D 选择、设备/形状/请求/预算查询及计划报告。执行与查询复用 `prepare_stage2_plan`；查询直接使用模数上下文，不进入曲线入口或算术自检。`plan_runtime.h` 保存计划结果及其寿命；纯 giant 坐标分块公式位于 `src/ecm/stage2/planning/giant_chunk.h`。D 扫描继续使用 `legacy_56_1` 公式；`NTT_D_MODEL` 的解析及禁用原因输出保留，冻结的候选速率表只供实验使用。规划仍在原边界预热实际 NTT 设备策略缓存。
+- `plan.cpp` 维护 D 选择、设备/形状/请求/预算查询及计划报告。执行与查询复用 `prepare_stage2_plan`；查询直接使用模数上下文，不进入曲线入口或算术自检。`plan_runtime.h` 保存计划结果及其寿命；纯 giant 坐标分块公式位于 `src/common/stage2/planning/giant_chunk.h`。D 扫描继续使用 `legacy_56_1` 公式；`NTT_D_MODEL` 的解析及禁用原因输出保留，冻结的候选速率表只供实验使用。规划仍在原边界预热实际 NTT 设备策略缓存。
 - `points.cpp` 维护 baby/giant 生成、分段与分组逆、单位性恢复及 baby 复用缓存。`tree.cpp` 维护 F/G 树布局、实际次数、空位、根选择和子节点释放。
-- `product.cpp` 维护普通/批量多项式乘法、输入打包、输出窗口、驻留输入合同与 NTT/S4 计数；不负责树遍历或 GCD。有限的打包启动帮助函数在 `pack_launch.h`，位索引在 `src/ecm/stage2/cuda/device/pack_index.cuh`。`remainder.cpp` 维护 Newton 逆、fold、scaled root/frontier 和下降。
+- `product.cpp` 维护普通/批量多项式乘法、输入打包、输出窗口、驻留输入合同与 NTT/S4 计数；不负责树遍历或 GCD。有限的打包启动帮助函数在 `pack_launch.h`，位索引在 `src/cuda/stage2/device/pack_index.cuh`。`remainder.cpp` 维护 Newton 逆、fold、scaled root/frontier 和下降。
 - `s4.cpp` 准备模数/shape 并执行归约 hook；`checks.cpp` 维护必需自检、GMP 抽样、异步快照、carry/归约检查及排空。`factors.cpp` 负责块积读回和目标 N 上的真因子记录。
 - `resources.cpp` 实现点、S4、fold/frontier owner 的分配、租约、事件和析构方法；类字段、默认值和接口分别声明在所属模块头中。`context.cpp` 提供共享编码与整数帮助函数。`options.cpp` 在一个翻译单元中先设置生产默认值，再按固定次序构造环境快照及共享状态，保持原来的解析时机。
 - `host_wait.cpp` 封装平台休眠资源；`host_wait.h` 统一完成等待和读回前等待，`host_wait_policy.h` 定义可独立验证的有界退避。
@@ -23,21 +23,21 @@
 
 `S4ResidentOwner` 持有独立分配，`S4DeviceBatch` 显式携带 owner、范围和元数据，fold/frontier 只借用合同允许的存储。pinned 输入/输出槽及快照事件仍使用原有等待和释放顺序；资源拆分不增加同步。每个成功结果及 relocation 决策前排空检查，reducer 析构时先排空依赖 shape/N 的快照，再释放 shape、设备/主机缓冲和事件。
 
-`src/ecm/stage2/cuda/device/arithmetic_kernels.cu` 维护点与系数算术的显式实例清单。`point.cuh`/`point_mersenne.cuh` 处理点算术，`giant_chain.cuh` 处理相邻 seed 和 chain，`baby_giant.cuh` 处理 baby 归一化，`s4_reduce.cuh` 处理系数归约，`pack.cuh` 处理输入打包，`coefficient_ops.cuh` 与 `plain_scale.cuh` 处理系数搬运和缩放；不使用 RDC。
+`src/cuda/stage2/device/arithmetic_kernels.cu` 维护点与系数算术的显式实例清单。`point.cuh`/`point_mersenne.cuh` 处理点算术，`giant_chain.cuh` 处理相邻 seed 和 chain，`baby_giant.cuh` 处理 baby 归一化，`s4_reduce.cuh` 处理系数归约，`pack.cuh` 处理输入打包，`coefficient_ops.cuh` 与 `plain_scale.cuh` 处理系数搬运和缩放；不使用 RDC。
 
-可选协作giant链由`point_coop_kernels.cu`独立实例化，host启动接口仍在`cuda/launch.h`。可选baby ladder由`point_coop_ladder_kernels.cu`实例化，经`point_coop_ladder_launch.h`接入。两者共享`point_coop_field.cuh`的CGBN适配、原Montgomery radix与规范余数合同；`point_coop_plan.h`集中定义有限容量分档，执行日志与必需自检使用同一分档。公共CGBN入口为`include/ecm/cuda/cgbn.h`，第三方实现保持在`third_party/cgbn/`。
+可选协作 giant 链由 `point_coop_kernels.cu` 独立实例化，host 启动接口位于 `src/cuda/stage2/launch.h`。可选 baby ladder 由 `point_coop_ladder_kernels.cu` 实例化，经 `point_coop_ladder_launch.h` 接入。两者共享 `point_coop_field.cuh` 的 CGBN 适配、Montgomery radix 与规范余数合同。`point_coop_plan.h` 集中定义有限容量分档，执行日志与必需自检使用同一分档。公共 CGBN 入口为 `include/ecm/cuda/cgbn.h`，第三方实现位于 `third_party/cgbn/`。
 
-位宽清单仍由 `src/ecm/cuda/dispatch/tiers.def` 统一维护。标量Stage2容量为4/8/16/32/64/128/256个64-bit字，按实际W选择最小可容纳档；循环、Montgomery radix和梅森尾位使用实际W/S。local/dev/release默认聚合标量算术与NTT，协作点核使用独立翻译单元；支持的工具链通过nvcc内部并行优化。生产引擎可显式选择 `KernelLayout=isolated`，由 `tools/build/internal/generate_cuda_modules.py` 从原显式实例、设备定义和薄启动器派生176个独立模块，不改写算术表达式或另建容量表。两种布局通过编译参数和构建profile隔离。
+位宽清单仍由 `src/cuda/dispatch/tiers.def` 统一维护。标量Stage2容量为4/8/16/32/64/128/256个64-bit字，按实际W选择最小可容纳档；循环、Montgomery radix和梅森尾位使用实际W/S。local/dev/release默认聚合标量算术与NTT，协作点核使用独立翻译单元；支持的工具链通过nvcc内部并行优化。生产引擎可显式选择 `KernelLayout=isolated`，由 `tools/build/internal/generate_cuda_modules.py` 从原显式实例、设备定义和薄启动器派生176个独立模块，不改写算术表达式或另建容量表。两种布局通过编译参数和构建profile隔离。
 
 聚合模式沿用各聚合单元的设备常量，不启用隔离宏及主机快照路径，不保证逐容量隔离JIT。隔离备选的每个算术模块持有自己的设备常量；`constants.cpp` 保存按设备区分的主机快照及修订号，更新快照不访问全部设备模块，被调用的薄启动器在修订号/设备变化时才向所属模块上传。NTT的 `module_dispatch.cpp` 只返回选定tile句柄；固定mode3无需广播归约模式。实际按需JIT资格须观察驱动加载模块，构建策略与旧驱动限制见[构建与发布](../usage/BUILD.md#完整发布与按需加载)。
 
-NTT 主机规划、运行时、Graph 和校验位于 `src/ecm/cuda/ntt/`，设备变换和 carry 位于 `src/ecm/cuda/ntt/device/`，域原语位于 `src/ecm/cuda/arithmetic/goldilocks/`。主机持有缓冲、事件、错误检查和计时，设备模块提供薄启动接口；依赖方向为 ECM 编排 → NTT/算术接口 → 设备原语。NTT 不依赖 ECM 树、fold 或 GCD，详见 [NTT 代码入口](NTT.md#代码入口与依据)。
+NTT 主机规划、运行时、Graph 和校验位于 `src/cuda/ntt/`，设备变换和 carry 位于 `src/cuda/ntt/device/`，域原语位于 `src/cuda/arithmetic/goldilocks/`。主机持有缓冲、事件、错误检查和计时，设备模块提供薄启动接口；依赖方向为 ECM 编排 → NTT/算术接口 → 设备原语。NTT 不依赖 ECM 树、fold 或 GCD，详见 [NTT 代码入口](NTT.md#代码入口与依据)。
 
 生产源由 `STAGE2_PRODUCTION` 清单选择，其中 `STAGE2_ENGINE` 显式列出18个主机模块。生产闭包拒绝 `tools/bench/`、`tools/test/`、`tools/experiments/` 和 `.refactor/`；编译器发现的间接依赖也受同一检查。
 
-实验实现集中在 `tools/experiments/cuda/`：`stage2_tree/worker.cu` 是开发 wrapper，`main.cu` 是独立树入口，`engine.cuh` 与 `tune.cuh` 维护实验树和校准；该引擎拥有自己的 plain-scale 主机适配，不包含生产 Stage2 私有流程头。`stage2_bsgs/` 保存旧 CGBN BSGS 候选，`ntt_variants/` 保存独立 NTT/carry/outer/cuFFT 候选，`ntt_tensor/` 保存 Tensor 算法候选。它们通过独立源组显式构建，不进入生产目标。baby payload 的纯尺寸公式位于 `src/ecm/stage2/planning/initial_memory.h`，JSON 转义及纯设备原语仍可共享。
+实验实现集中在 `tools/experiments/cuda/`：`stage2_tree/worker.cu` 是开发 wrapper，`main.cu` 是独立树入口，`engine.cuh` 与 `tune.cuh` 维护实验树和校准；该引擎拥有自己的 plain-scale 主机适配，不包含生产 Stage2 私有流程头。`stage2_bsgs/` 保存旧 CGBN BSGS 候选，`ntt_variants/` 保存独立 NTT/carry/outer/cuFFT 候选，`ntt_tensor/` 保存 Tensor 算法候选。它们通过独立源组显式构建，不进入生产目标。baby payload 的纯尺寸公式位于 `src/common/stage2/planning/initial_memory.h`，JSON 转义及纯设备原语仍可共享。
 
-`tools/test/` 保存 GMP oracle、夹具和诊断适配，`tools/bench/` 保存测量入口。探针直接实例化共享算术头，或通过中立接口链接实际生产算术/NTT对象，不包含 `.cu` 或复制算法正文。协作chain探针直接使用`point_coop_chain.cuh`，每个构建固定一种TPI／容量。另一个giant探针的已注册普通chain使用生产对象；旋转候选及160/192字控制组使用独立`giant_variant.cu`。Edwards host-wait通过`src/ecm/stage1/edwards/cuda/host_wait.h`和唯一显式测试适配连接实际Stage1运行时。CPU内存模型测试的源码提取仅用于CUDA测试替身，不参与产品构建。
+`tools/test/` 保存 GMP oracle、夹具和诊断适配，`tools/bench/` 保存测量入口。探针直接实例化共享算术头，或通过中立接口链接实际生产算术/NTT对象，不包含 `.cu` 或复制算法正文。协作chain探针直接使用`point_coop_chain.cuh`，每个构建固定一种TPI／容量。另一个giant探针的已注册普通chain使用生产对象；旋转候选及160/192字控制组使用独立`giant_variant.cu`。Edwards host-wait通过`src/cuda/stage1/edwards/host_wait.h`和唯一显式测试适配连接实际Stage1运行时。CPU内存模型测试的源码提取仅用于CUDA测试替身，不参与产品构建。
 
 ## 输入与表示
 
@@ -51,7 +51,7 @@ save提供目标N、sigma、B1和归一化X，不自动推断承载指数。Suya
 
 完整tune可按成本与联合显存比较普通/合法承载，允许配置跨条件复用及宽度/B2估算，详见[Auto B2/tune](AUTO_B2.md)。合法梅森worktodo结合已知因子和save验证后提供承载指数；仅save不猜指数。显式`--carrier-exponent 0`锁定普通模数。N本身为完整梅森数时，默认归约路径仍可使用梅森快速归约。
 
-承载路径直接接入save的仿射X及Z=1，不重跑Stage1、不再次应用可选的12倍标量。逆元、单位性与最终GCD均针对目标N；承载增加的是Stage2算术位宽，合法性并不保证性能更优。依据：[save解析](../../src/ecm/stage2/input.cpp)、[承载校验](../../src/ecm/stage2/modulus.h#L28)、[坐标接入](../../src/ecm/stage2/cuda/engine.cpp#L110)。
+承载路径直接接入save的仿射X及Z=1，不重跑Stage1、不再次应用可选的12倍标量。逆元、单位性与最终GCD均针对目标N；承载增加的是Stage2算术位宽，合法性并不保证性能更优。依据：[save解析](../../src/common/stage2/input.cpp)、[承载校验](../../src/common/stage2/modulus.h#L28)、[坐标接入](../../src/cuda/stage2/engine.cpp#L110)。
 
 设备点坐标使用 Montgomery 域，NTT digit 在 Goldilocks 域，多项式系数归约后为普通规范整数。不同表示不能直接相乘或判断数学相等。
 
@@ -81,7 +81,7 @@ Giant、G 树和 fold 交织运行；阶段墙钟不能视为独立并行任务�
 
 差分 xADD 使用 6 次模乘，固定差点保证 chain 中的相邻点关系。相邻 seed 可同时得到 [iD]Q 与 [(i+1)D]Q，避免重复计算两个独立 ladder。短块、容量不足或非单位场景仍需保留正确回退。
 
-标量 seed 和 chain 宽位核在W>128时使用32线程CUDA块，其他宽度仍为64线程。每条顺序chain默认生成64点，可用`giant_chain=32|64|auto`选择；CUDA线程块大小与chain点数是两个独立参数。auto通过完整Stage2重复观察评估seed成本和实际并行效率，规则见[Auto B2/tune](AUTO_B2.md#点块与有限链长身份)。标量chain核位于`src/ecm/stage2/cuda/device/giant_chain.cuh`，正式构建记录其依赖与哈希。
+标量 seed 和 chain 宽位核在W>128时使用32线程CUDA块，其他宽度仍为64线程。每条顺序chain默认生成64点，可用`giant_chain=32|64|auto`选择；CUDA线程块大小与chain点数是两个独立参数。auto通过完整Stage2重复观察评估seed成本和实际并行效率，规则见[Auto B2/tune](AUTO_B2.md#点块与有限链长身份)。标量chain核位于`src/cuda/stage2/device/giant_chain.cuh`，正式构建记录其依赖与哈希。
 
 `giant_backend=auto|scalar|coop16|coop32`默认coop32。显式auto先使用标量，再按[配对选型规则](AUTO_B2.md#协作点后端选型)学习。协作仅对128<W≤256、长度2…64的chain分派到64线程块的协作核，每整数分别用16／32线程。16保留固定16384-bit容器；32取覆盖实际W的160／192／224／256词容器。承载时W按p计算。设备坐标仍按实际W存储，适配器校正容器radix，输出保留原Montgomery表示；分段逆与G叶接口不变。种子后端独立选择。短尾路由与非单位回退使用下述规则。资格与边界见[协作链性能](../performance/STAGE2_BIT_SCALING.md#11-可选协作giant链)。
 
@@ -89,9 +89,9 @@ Giant、G 树和 fold 交织运行；阶段墙钟不能视为独立并行任务�
 
 CLI `--baby-backend`／`--giant-backend`覆盖worker TOML；省略对应键时仍可用`NTT_BABY_COOP=0|32`／`NTT_GIANT_COOP=0|16|32`。实际后端进入tune结构身份，不能由ignore environment抹除；规则见[协作点后端选型](AUTO_B2.md#协作点后端选型)。旧cost-profile仍要求两者均为0。启用协作时，必需自检对每种实际TPI各执行一次64乘＋64平方，复用原有四个设备数组。若giant16／baby32同时启用，则分别检查16和32；同为32时只检查一次。每份协作自检新增两次64W词读回，共1024W bytes；输入复用已有设备数据，不增加该自检的输入上传或分配。这不是baby主路径坐标传输。
 
-生产路径的通用 chain 下限为每个点块 32768 点。成对种子在设备生成、G 叶可驻留且坐标预算至少覆盖 32767 点时，65–128 个 64 位字的算术宽度使用 4096 点下限，129–256 字使用 8192 点下限。承载模式按承载模数计算字数。点数低于有效下限时使用逐点梯形。执行器、原生内存规划和 portable tune 共用阈值函数。[递推阈值](../../src/ecm/stage2/geometry.h)
+生产路径的通用 chain 下限为每个点块 32768 点。成对种子在设备生成、G 叶可驻留且坐标预算至少覆盖 32767 点时，65–128 个 64 位字的算术宽度使用 4096 点下限，129–256 字使用 8192 点下限。承载模式按承载模数计算字数。点数低于有效下限时使用逐点梯形。执行器、原生内存规划和 portable tune 共用阈值函数。[递推阈值](../../src/common/stage2/geometry.h)
 
-阈值下调后可直接递推中等长度点块，保持原有分块及 G 树边界。先验证 `[D]Q` 的单位性。遇到非单位基点则用逐点梯形，遇到非单位分组乘积则恢复此前的逻辑 Gamma，再用同一组坐标和分段缓冲区重做点块。这样可以保留旧路线的因子集合和非仿射占位叶。选用协作递推时，分母分段积及其分组积使用相同大小的 CGBN 协作组，结果沿用相同的 Montgomery 基数和校正表。梅森承载按实际基数一次旋转完成模归约。[Giant 组件](MEMORY.md#giant-组件) · [点算术](../../src/ecm/stage2/cuda/points.cpp)
+阈值下调后可直接递推中等长度点块，保持原有分块及 G 树边界。先验证 `[D]Q` 的单位性。遇到非单位基点则用逐点梯形，遇到非单位分组乘积则恢复此前的逻辑 Gamma，再用同一组坐标和分段缓冲区重做点块。这样可以保留旧路线的因子集合和非仿射占位叶。选用协作递推时，分母分段积及其分组积使用相同大小的 CGBN 协作组，结果沿用相同的 Montgomery 基数和校正表。梅森承载按实际基数一次旋转完成模归约。[Giant 组件](MEMORY.md#giant-组件) · [点算术](../../src/cuda/stage2/points.cpp)
 
 `device_gleaf.chunks` 记录实际准备次数，`retry_chunks` 记录重做次数；分组、检查和传输计数包含重做工作，`coord_peak_bytes`/`group_peak_bytes` 仍为各自同时占用峰。数学上的唯一覆盖由 `real_batched_projective` 的 `leaves=gamma_points` 校验，不能从准备次数推导曲线数。
 
@@ -101,11 +101,11 @@ CLI `--baby-backend`／`--giant-backend`覆盖worker TOML；省略对应键时�
 
 CUDA 设备 baby 点在 SM89、算术模数至少 31 个 64 位字并且点数为 17280–103680 时尝试分段递推。规划须找到整除 D 的轮筛步长，默认一段最多 32 个格点，种子数至多为独立点数的四分之一。现有 baby 显存上限和空闲显存检查同时计入缓冲、种子和段积。显式 `NTT_BABY_WHEEL=0` 禁用，`=1` 请求候选并保留形状、预算和数学守卫。
 
-将按 $j\bmod w$ 聚类的点以原有 ladder 初始化，用 $[w]Q$ 为差分步长执行 xADD。输出散射回原升序槽位。公共步点、基点和曲线参数在目标环上检查单位性，失败时整表走原 ladder。每段累乘走过的所有 $Z$，包含未输出的格点。非单位段使用原 ladder 重算其全部输出，恢复原投影坐标后才进入原归一化、因子和小素数缓存路径。重放复用种子缓冲。点后端继续使用当前任务选定的标量或协作算术。 [调度和预算](../../src/ecm/stage2/cuda/points.cpp) · [完整曲线验证](../performance/STAGE2_PREPARATION.md#固定-dp-完整曲线与启用范围)
+将按 $j\bmod w$ 聚类的点以原有 ladder 初始化，用 $[w]Q$ 为差分步长执行 xADD。输出散射回原升序槽位。公共步点、基点和曲线参数在目标环上检查单位性，失败时整表走原 ladder。每段累乘走过的所有 $Z$，包含未输出的格点。非单位段使用原 ladder 重算其全部输出，恢复原投影坐标后才进入原归一化、因子和小素数缓存路径。重放复用种子缓冲。点后端继续使用当前任务选定的标量或协作算术。 [调度和预算](../../src/cuda/stage2/points.cpp) · [完整曲线验证](../performance/STAGE2_PREPARATION.md#固定-dp-完整曲线与启用范围)
 
 ### 完整区间点块策略
 
-CUDA完整索引区间为1…I，I=⌊B2/D⌋+2。`giant_tail_balance` 默认false；开启后保持原坐标容量C、I及G树边界，只在末两块能同时走chain时，从倒数第二块借出整P点。设短尾r=I mod C、有效chain门槛T，借出m=P⌈(T−r)/P⌉，末两块成为C−m、r+m；两者均须在[T,C]内。没有短尾、强制ladder、驻留资格不足或无法借块时保留原划分。未实际借块时，原生计划和新tune观察的tail身份归一为0，保持原成本先验与允许的路由缓存，执行器不因请求开关单独增加同步或命中重放。结果中giant_tail_balance_requested记录许可，giant_tail_balance记录实际借块。压缩调度、工作量和内存生命周期共用 [giant_schedule.h](../../src/ecm/stage2/giant_schedule.h)，最多三个重复区间，不随巨大B2展开点表。
+CUDA完整索引区间为1…I，I=⌊B2/D⌋+2。`giant_tail_balance` 默认false；开启后保持原坐标容量C、I及G树边界，只在末两块能同时走chain时，从倒数第二块借出整P点。设短尾r=I mod C、有效chain门槛T，借出m=P⌈(T−r)/P⌉，末两块成为C−m、r+m；两者均须在[T,C]内。没有短尾、强制ladder、驻留资格不足或无法借块时保留原划分。未实际借块时，原生计划和新tune观察的tail身份归一为0，保持原成本先验与允许的路由缓存，执行器不因请求开关单独增加同步或命中重放。结果中giant_tail_balance_requested记录许可，giant_tail_balance记录实际借块。压缩调度、工作量和内存生命周期共用 [giant_schedule.h](../../src/common/stage2/giant_schedule.h)，最多三个重复区间，不随巨大B2展开点表。
 
 `b2_round_chain` 在 CUDA 完整区间默认开启。选择 relocation 或显式 ECM 标定时默认使用固定 B2，显式强制凑整仍会报错。启用凑整时，在选定D后将I补到最小的P整数倍，再使末点块达到T；不补满整个坐标块。实际边界取 max(请求B2,(I′−2)D)，日志 `stage2_bounds` 记录两者，结果与覆盖记录使用实际B2。凑整前后均检查原生显存准入，并受Auto B2上限约束；溢出或无法形成chain块时报错。该开关仅支持完整区间，不能与relocation或正式ECM校准同时开启。B2改变后，G树/fold数可以增加，不能把凑整时间当作相同覆盖量的纯算法对照。
 
@@ -115,13 +115,13 @@ CUDA完整索引区间为1…I，I=⌊B2/D⌋+2。`giant_tail_balance` 默认fal
 
 F(X)=∏ⱼ(X−xⱼ)。giant 叶为齐次形式 ZᵢX−Xᵢ，或等价的已归一化叶；累计 H 与相关缩放共同保持数学结果。G 树非满尾批按真实次数构建，不能用填满后的次数估计所有 NTT。
 
-驻留 G 根树可使用分块空位布局：底部保留密集的二次幂叶块，将最多128个块分散在上层完整树的槽位中，减少非二次幂次数导致的高层输入不平衡。自动选择由 [giant_tree.h](../../src/ecm/stage2/giant_tree.h) 的 `select_groot_layout` 统一用于执行器、请求规划及调优工作量：保留 W>128 且至少4个完整G批次的宽位资格；其他位宽须同时满足至少4个完整G批次、P非二次幂、根NTT长度下降、完整G树的NTT工作代理减少至少10%、输出系数工作量增幅不超过10%。W按实际算术位宽计算，梅森承载时使用承载指数。未满足条件时保留左侧连续布局；合格实测及显式覆盖的优先级见[布局选型](AUTO_B2.md#g树布局身份与自动选择)。debug日志 `groot_layout` 记录实际选择。
+驻留 G 根树可使用分块空位布局：底部保留密集的二次幂叶块，将最多128个块分散在上层完整树的槽位中，减少非二次幂次数导致的高层输入不平衡。自动选择由 [giant_tree.h](../../src/common/stage2/giant_tree.h) 的 `select_groot_layout` 统一用于执行器、请求规划及调优工作量：保留 W>128 且至少4个完整G批次的宽位资格；其他位宽须同时满足至少4个完整G批次、P非二次幂、根NTT长度下降、完整G树的NTT工作代理减少至少10%、输出系数工作量增幅不超过10%。W按实际算术位宽计算，梅森承载时使用承载指数。未满足条件时保留左侧连续布局；合格实测及显式覆盖的优先级见[布局选型](AUTO_B2.md#g树布局身份与自动选择)。debug日志 `groot_layout` 记录实际选择。
 
 CUDA 固定参数实验可用 `--groot-layout 0|1` 覆盖布局。比较时固定 D 和 B2，关闭自动选型、校准和采样，并隔离已有 tune 数据。窄位宽的NTT长度下降形状已有局部收益，也存在回退，不能全局启用；条件与数据见[G树性能](../performance/STAGE2_GTREE_LAYOUT.md)。
 
 真实叶数组保持原密集顺序，空位代表次数为 0 的常数 1；没有新增 giant 点或根。F 树及其有序下降保持原布局，主机树回退仍产生相同根。布局、压缩请求分组和 raw 缓冲区容量依据见 [G 树固定资料](../reference/ECM_STAGE2_G_TREE_LAYOUT.md)；请求规划与设备每层排序使用同一形状合同。
 
-驻留 G 树在同一曲线的 giant 循环内复用偏移暂存，循环结束时释放。满足完整偏移表缓存条件的同形状树复用表内容，其余树按乘积分组更新暂存。设备驻留的根可直接交给折叠。[驻留 G 树](../../src/ecm/stage2/cuda/tree.cpp#L358) · [循环结束释放](../../src/ecm/stage2/cuda/batch.cpp#L691)
+驻留 G 树在同一曲线的 giant 循环内复用偏移暂存，循环结束时释放。满足完整偏移表缓存条件的同形状树复用表内容，其余树按乘积分组更新暂存。设备驻留的根可直接交给折叠。[驻留 G 树](../../src/cuda/stage2/tree.cpp#L358) · [循环结束释放](../../src/cuda/stage2/batch.cpp#L691)
 
 G 树不会为了填满 P 而扩大已经选定的 B2。若显式比较完整覆盖边界，先取 `I=floor(B2/D)+2`、`G=ceil(I/P)`，最小扩展值为 `B2'=max(B2,(G*P-2)*D)`；这是增加实际覆盖范围，须以新 B2 运行并报告。非满 G 的空位不能作为已经完成的曲线工作量。
 
@@ -173,7 +173,7 @@ S4 每个 shape 保留 8 对 GPU 计时事件。按提交顺序查询并回收�
 
 调试日志 `stage2_host_wait_stats` 记录调用、立即完成、待完成、查询、休眠、请求休眠总量、回退次数及各类等待墙钟。墙钟与正常阶段计时嵌套，不能再次相加；它也不是 CPU 时间，不能把 requested_sleep_us 当作实际休眠。NTT 独立 tune 的设备事件计时保持原入口，完整 ECM tune/正常观察将上述四个 NTT 环境开关记录为条件；旧严格 cprof 均要求 0。具体性能与覆盖范围见 [主机等待验证](../performance/STAGE2_HOST_WAIT.md)。
 
-代码入口：[等待策略](../../src/ecm/stage2/cuda/host_wait_policy.h)、[完成与读回等待](../../src/ecm/stage2/cuda/host_wait.h)、[平台定时器](../../src/ecm/stage2/cuda/host_wait.cpp)、[S4计时槽](../../src/ecm/stage2/cuda/s4.cpp)、[NTT读回接口](../../src/ecm/cuda/ntt/runtime.h)。第三方原理见 [GPUOWL / PRPLL队列](../reference/GPUOWL_OPENCL_QUEUE.md)。
+代码入口：[等待策略](../../src/cuda/stage2/host_wait_policy.h)、[完成与读回等待](../../src/cuda/stage2/host_wait.h)、[平台定时器](../../src/cuda/stage2/host_wait.cpp)、[S4计时槽](../../src/cuda/stage2/s4.cpp)、[NTT读回接口](../../src/cuda/ntt/runtime.h)。第三方原理见 [GPUOWL / PRPLL队列](../reference/GPUOWL_OPENCL_QUEUE.md)。
 
 ## 当前规划边界
 
@@ -197,39 +197,41 @@ Windows CUDA 父任务用同一进程接口驱动一个或两个 GPU 槽，每�
 
 双工作区模式为两个 worker 各保留一份缓冲。默认掩码下两槽在 giant 点块及 G 树/fold 批次之间交接同一阶段锁，一槽的 giant 可以与另一槽未持阶段锁的 F 树、求逆或主机收尾交错。F 树前租约允许另一槽先做引擎准备和 Baby 点。等待工作区前先结束 Baby 的 CUDA 围栏并释放阶段锁。工作区从 F 树持有到引擎释放缓冲，覆盖下降和可能的算术重放。准入为一套完整工作区加一槽的准备/Baby 预算。入口见 [CUDA 双曲线调度](../usage/STAGE2.md#cuda-双曲线调度)。
 
-`ECM_STAGE2_PHASE_TRACE=1` 把阶段起止与准入等待写入调试日志。启用 `NTT_HOST_TRACE=1` 时同一阶段也生成 NVTX 区间。队列调度入口为 [run_curve_queue](../../src/ecm/stage2/task.cpp)，计算边界见 [阶段围栏](../../src/ecm/stage2/cuda/phase_gate.h)，吞吐和显存实测见 [队列预读与工作区交接](../performance/STAGE2.md#队列预读与工作区交接)。
+`ECM_STAGE2_PHASE_TRACE=1` 把阶段起止与准入等待写入调试日志。启用 `NTT_HOST_TRACE=1` 时同一阶段也生成 NVTX 区间。队列调度入口为 [run_curve_queue](../../src/ecm/stage2/task.cpp)，计算边界见 [阶段围栏](../../src/cuda/stage2/phase_gate.h)，吞吐和显存实测见 [队列预读与工作区交接](../performance/STAGE2.md#队列预读与工作区交接)。
 
 ### 并行曲线的计时边界
 
-`stage2_result.seconds`、诊断 JSONL 的 `stage2-engine.seconds` 和 `curve_done.active` 使用同一曲线有效耗时。从曲线规划开始计到校验完成，扣除阶段互斥锁和工作区租约的获取等待，仍计入本曲线 GPU 工作的完成等待。单独记录的 `lock_wait_seconds` 是该区间内扣除的秒数。预读 worker 的 GPU 准入发生在曲线规划之前，阶段进度的 `previous` 和 `elapsed` 也排除这段准入等待。见 [curve_worker](../../src/ecm/stage2/task.cpp) 和 [阶段锁与工作区租约](../../src/ecm/stage2/cuda/phase_gate.h)。
+`stage2_result.seconds`、诊断 JSONL 的 `stage2-engine.seconds` 和 `curve_done.active` 使用同一曲线有效耗时。从曲线规划开始计到校验完成，扣除阶段互斥锁和工作区租约的获取等待，仍计入本曲线 GPU 工作的完成等待。单独记录的 `lock_wait_seconds` 是该区间内扣除的秒数。预读 worker 的 GPU 准入发生在曲线规划之前，阶段进度的 `previous` 和 `elapsed` 也排除这段准入等待。见 [curve_worker](../../src/ecm/stage2/task.cpp) 和 [阶段锁与工作区租约](../../src/cuda/stage2/phase_gate.h)。
 
 `curve_done.wall`、`queue_s_per_curve` 和 `stage2_full_wall` 保留各自的墙钟口径，用于队列 ETA、吞吐或引擎诊断。GUI 的 s/curve 采用 `curve_done.active`。
 
 ## 代码依据
 
-- [生产引擎](../../src/ecm/stage2/cuda/engine.cpp)：`run_real`、relocation 和 [完整计时输出](../../src/ecm/stage2/cuda/engine.cpp#L607)；[批次流程](../../src/ecm/stage2/cuda/batch.cpp)：`run_batched`；[规划](../../src/ecm/stage2/cuda/plan.cpp)：`prepare_stage2_plan`、`ecm_cuda_stage2_plan`。
-- [模数上下文](../../src/ecm/stage2/modulus.h#L28)：`configure`，目标/承载资格。
-- [请求程序](../../src/ecm/stage2/planning/requests.h#L78)：`request_program`；[F树组](../../src/ecm/stage2/geometry.h#L147)：`tree_multiply_groups`；[G树布局/分组与选择](../../src/ecm/stage2/giant_tree.h)：`giant_tree_balanced`、`giant_tree_layout`、`giant_tree_multiply_groups`。
-- [点模乘](../../src/ecm/stage2/cuda/device/point.cuh)、[梅森点算术](../../src/ecm/stage2/cuda/device/point_mersenne.cuh)、[NTT](NTT.md)、[内存](MEMORY.md)。
+- [生产引擎](../../src/cuda/stage2/engine.cpp)：`run_real`、relocation 和 [完整计时输出](../../src/cuda/stage2/engine.cpp#L607)；[批次流程](../../src/cuda/stage2/batch.cpp)：`run_batched`；[规划](../../src/cuda/stage2/plan.cpp)：`prepare_stage2_plan`、`ecm_cuda_stage2_plan`。
+- [模数上下文](../../src/common/stage2/modulus.h#L28)：`configure`，目标/承载资格。
+- [请求程序](../../src/common/stage2/planning/requests.h#L78)：`request_program`；[F树组](../../src/common/stage2/geometry.h#L147)：`tree_multiply_groups`；[G树布局/分组与选择](../../src/common/stage2/giant_tree.h)：`giant_tree_balanced`、`giant_tree_layout`、`giant_tree_multiply_groups`。
+- [点模乘](../../src/cuda/stage2/device/point.cuh)、[梅森点算术](../../src/cuda/stage2/device/point_mersenne.cuh)、[NTT](NTT.md)、[内存](MEMORY.md)。
 - 固定资料：[多项式数学](../reference/ECM_STAGE2_MATH.md)、[Prime95 Poly](../reference/PRIME95_STAGE2.md)、[PrMers ECM](../reference/PRMERS_ECM.md)。
 
 ## 进度与文件机制的接口
 
 [stage2_checkpoint.h](../../include/ecm/io/stage2_checkpoint.h) 定义任务身份、已完成曲线和待发布结果。[stage2_checkpoint.cpp](../../src/io/stage2_checkpoint.cpp) 负责格式校验、原子写入、旧回执导入及 finished 检查。父进程负责接收子进程结果、持久化、发布并推进队列。恢复顺序见 [Stage2 队列进度格式](CHECKPOINT.md#7-stage2-队列进度格式)。
 
-[fingerprint.h](../../include/ecm/platform/fingerprint.h)是 SHA256 的普通 C++ 声明；Windows CNG 的动态库与句柄实现仅在 [fingerprint.cpp](../../src/ecm/platform/fingerprint.cpp)。两个模块不依赖 CUDA SDK，构建使用普通主机编译器；实际计算引擎仍保持自己的 CUDA runtime 依赖。
+[fingerprint.h](../../include/ecm/platform/fingerprint.h)是 SHA256 的普通 C++ 声明；Windows CNG 的动态库与句柄实现仅在 [fingerprint.cpp](../../src/platform/fingerprint.cpp)。两个模块不依赖 CUDA SDK，构建使用普通主机编译器；实际计算引擎仍保持自己的 CUDA runtime 依赖。
 
 ## 主机规划实现
 
-[planning/planning.cpp](../../src/ecm/stage2/planning/planning.cpp)独立编译方案选择、校准、测量和 profile 合并；缓存和作用域状态保留在同一编译单元。配置调用方只投影 B2 默认值与控制台预算，规划实现不包含 TOML/完整 Settings 实现头。实际设备选择和显存快照仍使用 CUDA runtime。共享调用类型位于 `src/ecm/stage2/types.h` 等私有头，不作为外部 API。
+[planning/planning.cpp](../../src/ecm/stage2/planning/planning.cpp)独立编译方案选择、校准、测量和 profile 合并；缓存和作用域状态保留在同一编译单元。配置调用方只投影 B2 默认值与控制台预算，规划实现不包含 TOML/完整 Settings 实现头。实际设备选择和显存快照仍使用 CUDA runtime。共享调用类型位于 `src/common/stage2/types.h` 等私有头，不作为外部 API。
+
+[tune_search.h](../../src/common/stage2/planning/tune_search.h) 定义校准候选网格和局部搜索。[tune_portable.h](../../src/common/stage2/planning/tune_portable.h) 管理调优档案的解析和合并，共用的格式与矩阵文本工具位于 [src/common/tune](../../src/common/tune/)。
 
 G树布局由`giant_tree.h::select_groot_layout`统一选择。完整Shape及ECM矩阵记录`groot_balanced`；原生计划、曲线子进程与执行度量必须一致，匹配失败不写入性能行。规划缓存及跨子进程的正/负准入提示按D、算术家族和布局区分；两个布局仍共用本家族的探索与额外时间预算。自动资格、旧行解释及承载优势下的额度收紧见[调优规则](AUTO_B2.md#g树布局身份与自动选择)。
 
 ## 父任务与曲线子进程
 
-`stage2/cuda/main.cpp` 负责 CLI、配置合并、模式与退出。`stage2/task.cpp` 只有一条父任务循环：校验/恢复 → pending 落盘 → 子进程 → receipt 确认 → done → seal → 源行复核 → finished → 队列移除 → 进度清理。同文件的 curve_worker 保留重读 save/hash、规划、GCD/引擎和持久发布的完整顺序。
+`src/ecm/stage2/cuda/main.cpp` 负责 CLI、配置合并、模式与退出。父任务由共享的 `src/common/stage2/queue.cpp` 管理，依次校验和恢复、持久化 pending、运行曲线、确认 receipt、写入 done 和 seal、复核源行、写入 finished、移除队列行并清理进度。GPU 曲线子进程由 `src/ecm/stage2/task.cpp` 中的 `curve_worker` 重读 save 并校验身份，然后规划、运行算术、检查因子和持久发布。
 
-`src/ecm/stage2/process.cpp` 管理 Job、管道、进程、停止和 console 投影；Worker/Task 不重复管理这些资源。`src/ecm/stage2/input.cpp` 集中实际输入校验。父进程从一次 TOML 解析取得启动设置，任务开始时复制有效选项并应用当前行；进程请求传递已解析的发布路径和身份，发布不再读取 TOML。父流程只接受具体路径、队列策略和默认值，不依赖 TOML 的 Settings。私有 Options 属于可执行程序；曲线子进程拥有自己的活跃曲线和引擎状态。
+`src/ecm/stage2/process.cpp` 管理 Job、管道、进程、停止和 console 投影；Worker/Task 不重复管理这些资源。`src/common/stage2/input.cpp` 集中实际输入校验。父进程从一次 TOML 解析取得启动设置，任务开始时复制有效选项并应用当前行；进程请求传递已解析的发布路径和身份，发布不再读取 TOML。父流程只接受具体路径、队列策略和默认值，不依赖 TOML 的 Settings。私有 Options 属于可执行程序；曲线子进程拥有自己的活跃曲线和引擎状态。
 
 ## 曲线进程协议
 

@@ -4,10 +4,8 @@
 #include <stdexcept>
 #include <string>
 #ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
+#include "ecm/platform/worker_process.h"
+#include <utility>
 #endif
 
 namespace ecm_gpu {
@@ -41,16 +39,14 @@ inline bool cuda_visible(int index) {
     return ok;
 }
 
-inline BOOL WINAPI awaiting_worker(DWORD event) {
-    return event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT;
-}
 #endif
 
 // The selected binary owns the queue, results, stop event and all curve children.
 // Pin the handoff so a config edit or driver change cannot bounce it back.
 inline std::optional<int> route(const std::filesystem::path& directory, bool stage2,
                                 bool current_cuda, const std::string& mode, int index,
-                                const std::wstring& dispatch_args = {}) {
+                                const std::wstring& dispatch_args = {},
+                                const std::wstring& command_override = {}) {
 #ifdef _WIN32
     auto peer = directory / (current_cuda
         ? (stage2 ? L"ecm_opencl_stage2.exe" : L"ecm.exe")
@@ -62,33 +58,10 @@ inline std::optional<int> route(const std::filesystem::path& directory, bool sta
     if (cuda == current_cuda) return {};
     if (!std::filesystem::is_regular_file(peer))
         throw std::runtime_error("GPU worker is not installed: " + peer.u8string());
-    std::wstring command = GetCommandLineW();
+    std::wstring command = command_override.empty() ? GetCommandLineW() : command_override;
     command += dispatch_args;
     command += cuda ? L" --gpu-backend cuda" : L" --gpu-backend opencl";
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    PROCESS_INFORMATION process{};
-    // Same console/job, original quoting, standard pipes and inherited GUI stop handle.
-    // Intercept console breaks in the waiting parent only; the worker handles both.
-    SetConsoleCtrlHandler(awaiting_worker, TRUE);
-    if (!CreateProcessW(peer.c_str(), command.data(), nullptr, nullptr, TRUE, 0, nullptr,
-                        nullptr, &startup, &process)) {
-        const auto error = GetLastError();
-        SetConsoleCtrlHandler(awaiting_worker, FALSE);
-        throw std::runtime_error("Cannot start GPU worker " + peer.u8string() + ": " + std::to_string(error));
-    }
-    CloseHandle(process.hThread);
-    DWORD code = 2;
-    const bool finished = WaitForSingleObject(process.hProcess, INFINITE) == WAIT_OBJECT_0 &&
-                          GetExitCodeProcess(process.hProcess, &code);
-    CloseHandle(process.hProcess);
-    SetConsoleCtrlHandler(awaiting_worker, FALSE);
-    if (!finished) throw std::runtime_error("Cannot obtain GPU worker exit status");
-    return static_cast<int>(code);
+    return ecm_platform::run_sibling_worker(peer, std::move(command));
 #else
     if (mode != "auto" && (mode == "cuda") != current_cuda)
         throw std::runtime_error("Requested GPU backend is not linked into this worker");

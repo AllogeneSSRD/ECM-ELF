@@ -36,11 +36,11 @@ std::string run_ecm_android(const EcmAndroidRunRequest& req) {
 #else
 
 #include "io/expression.h"
-#include "../../../../../../src/ecm/stage1/montgomery/opencl/checkpoint.h"
-#include "../../../../../../src/ecm/stage1/montgomery/opencl/api.h"
+#include "../../../../../../src/opencl/stage1/montgomery/checkpoint.h"
+#include "../../../../../../src/opencl/stage1/montgomery/api.h"
 #include "ecm/io/save.h"
 
-#include "../../../../../../src/ecm/stage1/libecm_compat.h"
+#include "../../../../../../src/common/stage1/libecm_compat.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -48,7 +48,7 @@ std::string run_ecm_android(const EcmAndroidRunRequest& req) {
 #include <sstream>
 #include <vector>
 
-#include "../../../../../../src/ecm/stage1/sigma.h"
+#include "../../../../../../src/common/stage1/sigma.h"
 
 namespace {
 

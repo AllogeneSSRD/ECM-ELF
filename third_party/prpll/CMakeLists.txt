@@ -1,5 +1,5 @@
 set(source "${CMAKE_CURRENT_SOURCE_DIR}/src")
-set(native "${PROJECT_SOURCE_DIR}/src/ecm/stage1/cuda/ntt")
+set(native "${PROJECT_SOURCE_DIR}/src/cuda/stage1/ntt")
 set(bundle "${CMAKE_CURRENT_BINARY_DIR}/prpll_bundle.cpp")
 file(GLOB bundle_inputs CONFIGURE_DEPENDS "${source}/cuda/*.cuh" "${source}/cl/*.cl" "${source}/cl/gcd/*.cl")
 add_custom_command(OUTPUT "${bundle}"

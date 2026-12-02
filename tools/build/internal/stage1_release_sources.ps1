@@ -26,7 +26,7 @@ function Get-Stage1ReleaseSources([string]$Repo, [bool]$EnablePrac = $false, [st
         # too, even when they are no longer direct sources of ecm_cuda.
         $sources += @(Get-EcmTargetCompileEntries $BuildDir ecm_cuda | ForEach-Object { $_.file })
     }
-    $dirs = @('include','src','src/ecm/cuda/runtime','src/ecm/cuda','src/ecm/stage1/cuda/ntt',
+    $dirs = @('include','src','src/cuda/runtime','src/cuda','src/cuda/stage1/ntt',
         'third_party/prpll/src','third_party/prpll/src/cuda',
         'third_party/cgbn/include','third_party/cgbn/include/cgbn')
     if ($BuildDir) {
@@ -39,10 +39,10 @@ function Get-Stage1ReleaseSources([string]$Repo, [bool]$EnablePrac = $false, [st
         'tools/build/internal/parallel_nvcc.ps1','tools/build/internal/build_stage1_release_group.ps1',
         'tools/build/internal/split_stage1_release.ps1','tools/build/internal/package_stage1.ps1',
         'tools/build/internal/package_archive.ps1','tools/build/internal/release_payload.ps1',
-        'tools/build/internal/diagnostics_payload.ps1','src/ecm/diagnostics/CMakeLists.txt',
+        'tools/build/internal/diagnostics_payload.ps1','src/diagnostics/CMakeLists.txt',
         'tools/build/test/build_diagnostics.ps1','tools/packaging/diagnostics_runtime.py',
-        'tools/build/internal/bundle_prpll.py','src/ecm/stage1/cuda/ntt/prpll_builtin.inc',
-        'src/ecm/stage1/cuda/ntt/prpll_plan_capture.inc','src/ecm/stage1/cuda/ntt/prpll_nvrtc_win.cpp')
+        'tools/build/internal/bundle_prpll.py','src/cuda/stage1/ntt/prpll_builtin.inc',
+        'src/cuda/stage1/ntt/prpll_plan_capture.inc','src/cuda/stage1/ntt/prpll_nvrtc_win.cpp')
     $paths += @(Get-ChildItem -LiteralPath (Join-Path $Repo 'third_party/prpll') -Recurse -File |
         ForEach-Object { Get-EcmSourceKey $Repo $_.FullName })
     return Get-EcmSourceHashes $Repo $paths

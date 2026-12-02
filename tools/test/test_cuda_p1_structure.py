@@ -67,13 +67,13 @@ def main():
     registry_code=re.sub(r'/\*.*?\*/|//[^\n]*','',text(registry),flags=re.S)
     assert not re.search(r'__global__|__device__|\bmpz_\w*|EcmEdwardsProgress|ecm_stage1_checkpoint',registry_code)
     device_files.remove(registry)
-    dispatcher=ROOT/'src/ecm/stage1/montgomery/cuda/prac/dispatch.cu'
+    dispatcher=ROOT/'src/cuda/stage1/montgomery/prac/dispatch.cu'
     dispatcher_code=re.sub(r'/\*.*?\*/|//[^\n]*','',text(dispatcher),flags=re.S)
     assert not re.search(r'__global__|__device__|\bmpz_\w*',dispatcher_code)
     device_files.remove(dispatcher.resolve())
     # Extracted dispatch values were already part of launch.h/constants.h.
     # This single data-only header joins the closure; host policy bodies do not.
-    domain=ROOT/'src/ecm/stage1/montgomery/cuda/prac/domain.h'
+    domain=ROOT/'src/cuda/stage1/montgomery/prac/domain.h'
     code=re.sub(r'/\*.*?\*/|//[^\n]*','',text(domain),flags=re.S)
     assert not re.search(r'#\s*include|\b(?:struct|class|inline|static)\b|\(',code)
     device_files.add(domain.resolve())

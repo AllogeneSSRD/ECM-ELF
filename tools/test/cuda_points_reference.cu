@@ -1,6 +1,6 @@
 // Direct use of production kernels. No OpenCL source conversion or new CUDA math.
 #include "cuda_points_reference.h"
-#include "ecm/stage2/cuda/device/point.cuh"
+#include "cuda/stage2/device/point.cuh"
 #include <chrono>
 #include <cstdio>
 #include <stdexcept>

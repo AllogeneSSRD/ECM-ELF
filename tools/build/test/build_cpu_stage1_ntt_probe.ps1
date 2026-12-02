@@ -25,7 +25,7 @@ $commands = @('@echo off',
     ('call "{0}" >nul 2>&1' -f $VcVars), 'if errorlevel 1 exit /b 1',
     ('{0} /I "{1}" tools/bench/cpu_stage1_weighted_ntt.cpp /Fo"{2}"' -f $compile,$GwNum,$obj),
     'if errorlevel 1 exit /b 1',
-    ('{0} src/ecm/cpu/arithmetic/ifma/modular_ifma.cpp /Fo"{1}"' -f $compile,$ifmaObj),
+    ('{0} src/cpu/arithmetic/ifma/modular_ifma.cpp /Fo"{1}"' -f $compile,$ifmaObj),
     'if errorlevel 1 exit /b 1',
     ('link /nologo "{0}" "{1}" /OUT:"{2}" /LIBPATH:"{3}/lib" gmp.lib "{4}/gwnum64.lib" advapi32.lib' -f $obj,$ifmaObj,$exe,$dependency.Root,$GwNum),
     'exit /b %errorlevel%')

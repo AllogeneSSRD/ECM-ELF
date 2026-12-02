@@ -1,5 +1,5 @@
 // CPU opaque allocator. Runner inserts native startup and baby allocation sites.
-#include "../../src/ecm/stage2/planning/initial_memory.h"
+#include "../../src/common/stage2/planning/initial_memory.h"
 #include <iostream>
 #include <map>
 #include <stdexcept>

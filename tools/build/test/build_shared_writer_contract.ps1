@@ -1,4 +1,4 @@
-param([string]$WorkerBuild='build_stage1_local',[Parameter(Mandatory=$true)][string]$Build)
+param([string]$WorkerBuild='build_local/stage1',[Parameter(Mandatory=$true)][string]$Build)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 Set-Location $repo
@@ -10,8 +10,8 @@ New-Item -ItemType Directory -Path $output|Out-Null
 $sources=@('tools/test/shared_writer_contract.cpp','tools/test/adapters/shared_writer_prime95.cpp',
  'tools/test/adapters/shared_writer_results.cpp','tools/test/adapters/shared_writer_gui.cpp',
  'src/io/files.cpp','src/io/worktodo.cpp','src/io/save.cpp','src/sync/p95.cpp',
- 'src/ecm/stage2/input.cpp','src/io/expression.cpp',
- 'src/ecm/platform/logging.cpp','src/ecm/application/configuration/runtime.cpp')
+ 'src/common/stage2/input.cpp','src/io/expression.cpp',
+ 'src/platform/logging.cpp','src/ecm/application/configuration/runtime.cpp')
 $commands=@();$objects=@();$hashes=[ordered]@{}
 foreach($source in $sources){
  $object=Join-Path $output ($source.Replace('/','_')+'.obj');$objects+=('"'+$object+'"')

@@ -1,5 +1,6 @@
-#include "../../src/ecm/stage2/planning/portable_model.h"
-#include "../../src/ecm/stage2/cpu/thread_layout.h"
+#include "../../src/common/stage2/planning/portable_model.h"
+#include "../../src/common/stage2/planning/tune_search.h"
+#include "../../src/cpu/stage2/thread_layout.h"
 #include <iostream>
 int main(int argc,char **argv) {
     try {

@@ -1,4 +1,4 @@
-#include "ecm/group_order/backends.h"
+#include "common/group_order/backends.h"
 #include <cstdlib>
 #include <fstream>
 #include <iostream>

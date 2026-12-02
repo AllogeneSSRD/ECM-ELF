@@ -1,6 +1,6 @@
 #include "launch.h"
-#include "queue_paths.h"
-#include "cpu/gwpoly.h"
+#include "../../common/stage2/queue_paths.h"
+#include "../../cpu/stage2/gwpoly.h"
 #include "../application/configuration/generated/ecm_config_generated.h"
 #include "ecm/platform/gpu_worker.h"
 #include "ecm/platform/program_version.h"

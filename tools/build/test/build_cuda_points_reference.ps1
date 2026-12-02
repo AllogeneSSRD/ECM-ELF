@@ -18,8 +18,8 @@ $profile="$repo`n$Cuda`n$VcVars"
 if((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw) -ne $profile){throw 'CUDA reference build profile mismatch'}
 [IO.File]::WriteAllText($marker,$profile)
 $paths=@('tools/test/cuda_points_reference.cu','tools/test/cuda_points_reference.h',
-    'src/ecm/stage2/cuda/device/point.cuh','src/ecm/stage2/cuda/device/point_mersenne.cuh',
-    'src/ecm/stage2/cuda/launch.h','src/ecm/cuda/runtime/launch.h','src/ecm/cuda/dispatch/tiers.def',
+    'src/cuda/stage2/device/point.cuh','src/cuda/stage2/device/point_mersenne.cuh',
+    'src/cuda/stage2/launch.h','src/cuda/runtime/launch.h','src/cuda/dispatch/tiers.def',
     'tools/build/test/build_cuda_points_reference.ps1')
 $hashes=[ordered]@{};foreach($p in $paths){$hashes[$p]=(Get-FileHash -LiteralPath (Join-Path $repo $p)).Hash}
 $nvcc=Join-Path $Cuda 'bin/nvcc.exe';$dll=Join-Path $Build 'cuda_points_reference.dll'

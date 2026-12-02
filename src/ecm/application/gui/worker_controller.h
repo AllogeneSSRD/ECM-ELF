@@ -1,5 +1,5 @@
 #pragma once
-#include "../../platform/generated/configuration_defaults.h"
+#include "../../../platform/generated/configuration_defaults.h"
 #include "log_parse.h"
 #include "platform.h"
 #include "sync/stage2_worker_policy.h"

@@ -59,7 +59,7 @@ $probeCache = @'
 Insert-ProbeHook (Join-Path $src 'Args.cpp') '  for (auto& p : {proofResultDir, proofToVerifyDir, cacheDir}) { fs::create_directory(p); }' `
     ($probeCache + "`n") -Before
 if ($NativePlan) {
-    $capture = Join-Path $repo 'src/ecm/stage1/cuda/ntt/prpll_plan_capture.inc'
+    $capture = Join-Path $repo 'src/cuda/stage1/ntt/prpll_plan_capture.inc'
     $hybridGuard = Join-Path $repo 'third_party/prpll/src/cl/ecm_hybrid_guard.cl'
     $shim = Join-Path $src 'cuda/clwrap_cuda.cpp'
     $carry = Join-Path $src 'cl/carryinc.cl'

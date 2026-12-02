@@ -45,8 +45,8 @@ def main():
     root=Path(__file__).resolve().parents[2]
     closure=out/'source';closure.mkdir()
     manifest={}
-    for path in [*sorted((root/'src/ecm/stage2/cpu').glob('*.cpp')),
-                 root/'src/ecm/stage2/cpu/gwpoly.h',root/'include/ecm/stage2_gw_abi.h',
+    for path in [*sorted((root/'src/cpu/stage2').glob('*.cpp')),
+                 root/'src/cpu/stage2/gwpoly.h',root/'include/ecm/stage2_gw_abi.h',
                  root/'src/ecm/stage2/edwards/cpu/main.cpp',root/'src/io/stage1_checkpoint.cpp',
                  root/'tools/build/gwnum/CMakeLists.txt',*sorted((root/'tools/build/internal').glob('ecm*stage2.cmake')),
                  root/'tools/build/internal/ecm_libecm.cmake',root/'tools/build/test/build_cpu_stage2.ps1',

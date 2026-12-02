@@ -39,7 +39,7 @@ def check_boundary(path, text):
         target=(path.parent/match[1]).resolve()
         assert target.suffix not in ('.cu','.cpp','.inl'), ('implementation inclusion',path,match[1])
         if 'tools/experiments/' in path.as_posix():
-            private=ROOT/'src/ecm/stage2/cuda'
+            private=ROOT/'src/cuda/stage2'
             allowed={current_source(old).resolve() for old in LAYOUT['moved'] if not old.startswith('src/cuda/stage2/')}
             assert not target.is_relative_to(private) or target in allowed, ('experiment includes private Stage2 host',path,target)
 
@@ -90,9 +90,9 @@ def main():
                 check_boundary(path,path.read_text(encoding='utf-8-sig'));count+=1
     rejected=0
     for file,body in [
-        (ROOT/'tools/experiments/bad.cuh','#include "../../src/ecm/stage2/cuda/scale_plain.cuh"'),
+        (ROOT/'tools/experiments/bad.cuh','#include "../../src/cuda/stage2/scale_plain.cuh"'),
         (ROOT/'tools/test/bad.cu','#include "../experiments/cuda/ntt_variants/main.cu"'),
-        (ROOT/'tools/test/bad.cu','#include "../../src/ecm/stage1/edwards/cuda/edwards_runtime.inl"')]:
+        (ROOT/'tools/test/bad.cu','#include "../../src/cuda/stage1/edwards/edwards_runtime.inl"')]:
         try:check_boundary(file,body)
         except AssertionError:rejected+=1
     assert rejected==3

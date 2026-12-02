@@ -20,7 +20,7 @@ def main():
     sha=lambda data:hashlib.sha256(data).hexdigest()
     before=json.loads(frozen('config/ecm_config.generated.json'))
     after=json.loads((ROOT/'config/ecm_config.generated.json').read_text(encoding='utf8'))
-    paths={old:LAYOUT['moved'].get(old,old) for old in before['sha256']}
+    paths={old:current_source(old).relative_to(ROOT).as_posix() for old in before['sha256']}
     assert set(after['sha256'])==set(paths.values())
     checked=[]
     for old,new in paths.items():
@@ -28,7 +28,8 @@ def main():
         if old!='tools/gen/generate_ecm_config.py':assert digest==before['sha256'][old],('default/schema/reference changed',old)
         checked.append(new)
     generator=frozen('tools/gen/generate_ecm_config.py').decode('utf8')
-    for old,new in sorted(LAYOUT['moved'].items(),key=lambda pair:-len(pair[0])):generator=generator.replace(old,new)
+    for old in sorted(LAYOUT['moved'],key=len,reverse=True):
+        generator=generator.replace(old,current_source(old).relative_to(ROOT).as_posix())
     assert generator==(ROOT/'tools/gen/generate_ecm_config.py').read_text(encoding='utf8'),'generator policy changed beyond output paths'
     # These contracts must remain usable by ordinary host code. An actual MSVC
     # dependency-record test separately checks the real task collaborators.
@@ -49,6 +50,7 @@ def main():
     loop=re.search(r'foreach\(_shared\s+([^)]*)\)',helper)[1].split()
     baseline_helper=frozen('tools/build/internal/ecm_cpu_stage2.cmake').decode('utf-8-sig')
     expected=re.search(r'foreach\(_shared\s+([^)]*)\)',baseline_helper)[1].split()
+    expected=[current_source(path).relative_to(ROOT).as_posix() for path in expected]
     assert loop==expected,'CPU identity list membership/order changed'
     assert '${_ecm_repo}/${_shared}' in helper and 'src/core/${_shared}' not in helper
     assert 'target_include_directories(ecm_cpu_stage2 PRIVATE "${_ecm_repo}/include" "${_ecm_repo}/src")' in helper

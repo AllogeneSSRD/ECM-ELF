@@ -1,4 +1,4 @@
-#include "../../src/ecm/stage2/planning/runtime_tune.h"
+#include "../../src/common/stage2/planning/runtime_tune.h"
 #include <iostream>
 namespace p=ecm_stage2::tune::portable;
 static void require(bool ok,const char *message){if(!ok)throw std::runtime_error(message);}

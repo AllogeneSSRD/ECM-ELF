@@ -16,7 +16,7 @@ def main():
     for target in ['fake_worker','results_test','log_parse_test','gen_test']:
         assert f'add_executable(ecm_gui_{target} EXCLUDE_FROM_ALL "${{CMAKE_SOURCE_DIR}}/tools/test/gui/' in cmake
     script=(ROOT/'tools/build/internal/build_gui.ps1').read_text()
-    assert '[string]$BuildDir = "build_gui_local"' in script and "[string[]]$Targets = @('ecm_gui')" in script
+    assert '[string]$BuildDir = "build_local/gui"' in script and "[string[]]$Targets = @('ecm_gui')" in script
     assert not (ROOT/'src/gui').exists()
     report=dict(complete=True,baseline='7b64e76',relocated_files=len(m),content_or_include_only=len(verified),test_fixtures=4,
                 default_gui_only=True,explicit_test_targets=4,source_sha256=verified,cuda_compilations=0)

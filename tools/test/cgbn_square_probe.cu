@@ -1,11 +1,11 @@
 // Test the shared square alongside isolated experimental alternatives. Compare
 // the exact wide product and the existing Montgomery contract against GMP.
 #include <gmp.h>
-#include "../../src/ecm/cuda/arithmetic/cgbn/square.cuh"
-#include "../../src/ecm/cuda/arithmetic/cgbn/square_redc.cuh"
+#include "../../src/cuda/arithmetic/cgbn/square.cuh"
+#include "../../src/cuda/arithmetic/cgbn/square_redc.cuh"
 #include "../experiments/cuda/cgbn_square/column.cuh"
 #include "../experiments/cuda/cgbn_square/karatsuba.cuh"
-#include "../../src/ecm/stage2/cuda/device/point_coop_field.cuh"
+#include "../../src/cuda/stage2/device/point_coop_field.cuh"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>

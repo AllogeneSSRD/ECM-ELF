@@ -11,9 +11,9 @@
 #include <windows.h>
 #include <bcrypt.h>
 #pragma comment(lib,"bcrypt.lib")
-#include "../../src/ecm/stage2/cuda/device/point.cuh"
-#include "../../src/ecm/stage2/cuda/device/giant_chain.cuh"
-#include "../../src/ecm/stage2/cuda/device/point_coop_chain.cuh"
+#include "../../src/cuda/stage2/device/point.cuh"
+#include "../../src/cuda/stage2/device/giant_chain.cuh"
+#include "../../src/cuda/stage2/device/point_coop_chain.cuh"
 using Word=unsigned long long;
 #ifndef ECM_CHAIN_TPI
 #define ECM_CHAIN_TPI 16

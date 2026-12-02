@@ -1,7 +1,7 @@
 // Runner inserts the production S3 allocator. All allocations are opaque CPU
 // tokens. Arithmetic and kernel launches are stubbed, never tested by this file.
-#include "../../src/ecm/stage2/planning/giant_memory.h"
-#include "../../src/ecm/stage2/planning/giant_state.h"
+#include "../../src/common/stage2/planning/giant_memory.h"
+#include "../../src/common/stage2/planning/giant_state.h"
 #include <iostream>
 #include <map>
 #include <string>

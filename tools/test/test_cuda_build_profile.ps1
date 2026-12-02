@@ -31,7 +31,7 @@ function Profile([string]$Role='local',[string]$Engine='production',[int]$Split=
 $a = Profile
 Check ($a.Key -match '^[0-9a-f]{16}$' -and $a.Hash.Length -eq 64) 'short directory key and full configuration identity'
 $leaf = Resolve-EcmBuildDirectory $fixture $a
-Check ($leaf -eq (Join-Path $fixture 'build_stage2_local')) 'local Stage2 has a fixed short default directory'
+Check ($leaf -eq (Join-Path $fixture 'build_local/stage2')) 'local Stage2 has a fixed short default directory'
 Check ((Resolve-EcmBuildDirectory $fixture $a '' 'profiles').Replace('\','/').EndsWith("profiles/stage2/production/sm89/$($a.Key)")) 'explicit build root retains profile hierarchy'
 Write-Fixture (Join-Path $fixture 'business.cpp') 'source version 1'
 $same = Profile
@@ -44,7 +44,10 @@ Check ($dev.Hash -ne $a.Hash -and (Resolve-EcmBuildDirectory $fixture $dev) -lik
 $experimental = Profile -Role dev -Engine development
 Check ((Resolve-EcmBuildDirectory $fixture $experimental) -like '*stage2\experimental\sm89*') 'experimental engine stays explicitly separate'
 $release = Profile -Role release
-Check ((Resolve-EcmBuildDirectory $fixture $release) -like '*build_cuda_release\stage2\cuda13_3\sm89*') 'release is grouped by toolkit and architecture'
+$releaseLeaf = Resolve-EcmBuildDirectory $fixture $release
+Check ($releaseLeaf -like '*build_dev\stage2\cuda13_3\sm89*') 'release is grouped under build_dev by toolkit and architecture'
+Reject { Resolve-EcmBuildDirectory $fixture $dev $releaseLeaf } 'another role' 'release leaf cannot be reused as dev'
+Check ((Resolve-EcmBuildDirectory $fixture $release '' 'build_cuda_release') -like '*build_cuda_release\stage2\cuda13_3\sm89*') 'an explicit previous release root remains usable'
 $isolated = New-EcmStage2Profile $fixture release production sm_89 ptx 0 1 1 $cuda $vc $gmp '' isolated
 $grouped = New-EcmStage2Profile $fixture release production sm_89 ptx 0 1 1 $cuda $vc $gmp '' grouped
 Check ($isolated.Hash -ne $grouped.Hash) 'Stage2 grouped and isolated layouts cannot share a profile'
@@ -72,7 +75,7 @@ Reject { Assert-EcmBuildProfile $unmarked $a } 'no matching formal manifest' 'un
 Reject { Assert-EcmBuildProfile (Join-Path $fixture 'missing') $a -ReadOnly } 'required for SkipBuild' 'SkipBuild cannot create a new profile marker'
 $stage1Options = [ordered]@{configure='-DCMAKE_BUILD_TYPE=Release -DECM_TIERS=384 -DECM_CUDA_ARCHITECTURES=89';tiers='384';enable_prac='0';extra=''}
 $stage1 = New-EcmCudaProfile $fixture local stage1 production 89 $cuda $vc $gmp $stage1Options
-Check ((Resolve-EcmBuildDirectory $fixture $stage1) -eq (Join-Path $fixture 'build_stage1_local')) 'local Stage1 has a separate fixed short default directory'
+Check ((Resolve-EcmBuildDirectory $fixture $stage1) -eq (Join-Path $fixture 'build_local/stage1')) 'local Stage1 has a separate fixed short default directory'
 Reject { Resolve-EcmBuildDirectory $fixture $stage1 $leaf } 'another stage' 'fixed Stage2 directory cannot be reused for Stage1'
 # Reproduce a default-policy update over a valid pre-isolation local cache.
 $oldStage1Leaf = Resolve-EcmBuildDirectory $fixture $stage1

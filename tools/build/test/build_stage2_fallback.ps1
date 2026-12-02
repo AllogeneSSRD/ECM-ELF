@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-param([string]$WorkerBuild='build_stage2_local')
+param([string]$WorkerBuild='build_local/stage2')
 $ErrorActionPreference='Stop'
 # Reuse only CUDA objects accepted by the production dependency/profile guard.
 # The formal host-only path refuses stale GPU objects instead of bypassing checks.

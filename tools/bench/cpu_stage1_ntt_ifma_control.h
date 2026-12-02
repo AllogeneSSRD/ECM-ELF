@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ecm/cpu/arithmetic/ifma/modular_ifma.h"
+#include "cpu/arithmetic/ifma/modular_ifma.h"
 
 #include <cstdint>
 #include <immintrin.h>

@@ -1,4 +1,4 @@
-param([string]$WorkerBuild='build_stage1_local',
+param([string]$WorkerBuild='build_local/stage1',
       [Parameter(Mandatory=$true)][string]$Build,
       [Parameter(Mandatory=$true)][string]$Evidence)
 $ErrorActionPreference='Stop'
@@ -11,8 +11,8 @@ if(Test-Path -LiteralPath $buildPath){throw 'Use a fresh build directory'}
 New-Item -ItemType Directory -Path $buildPath|Out-Null
 [IO.File]::WriteAllText((Join-Path $buildPath ".gitignore"),"*`n")
 $sources=@('tools/test/result_batch_contract.cpp','src/io/results.cpp',
- 'src/io/files.cpp','src/io/save.cpp','src/io/expression.cpp','src/io/stage1_checkpoint.cpp','src/ecm/platform/stop.cpp','src/ecm/stage1/montgomery/opencl/checkpoint.cpp',
- 'src/ecm/platform/logging.cpp','src/ecm/application/configuration/runtime.cpp')
+ 'src/io/files.cpp','src/io/save.cpp','src/io/expression.cpp','src/io/stage1_checkpoint.cpp','src/platform/stop.cpp','src/opencl/stage1/montgomery/checkpoint.cpp',
+ 'src/platform/logging.cpp','src/ecm/application/configuration/runtime.cpp')
 $objects=@();$commands=@()
 foreach($source in $sources){
  $object=Join-Path $buildPath ($source.Replace('/','_')+'.obj');$objects+=('"'+$object+'"')

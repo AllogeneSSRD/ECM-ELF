@@ -34,8 +34,9 @@ def main():
     result=json.loads(r.stdout)
     if a.fixture=='phase-model':
         files=[ROOT/'tools/test'/source,Path(__file__).resolve(),
-               ROOT/'src/ecm/stage2/planning/width_prediction.h',ROOT/'src/ecm/stage2/planning/portable_model.h',
-               ROOT/'src/ecm/stage2/planning/runtime_tune.h',ROOT/'src/ecm/stage2/planning/d_catalog.h']
+               ROOT/'src/common/stage2/planning/width_prediction.h',ROOT/'src/common/stage2/planning/portable_model.h',
+               ROOT/'src/common/stage2/planning/runtime_tune.h',ROOT/'src/common/stage2/planning/d_catalog.h',
+               ROOT/'src/common/stage2/planning/tune_search.h']
         if a.profile:files.append(a.profile.resolve())
         identities={}
         for path in files:

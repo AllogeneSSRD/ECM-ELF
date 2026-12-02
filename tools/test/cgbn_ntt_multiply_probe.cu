@@ -2,7 +2,7 @@
 // Packing, carry and unpacking are timed; tables/graphs/allocations are separate.
 #include <gmp.h>
 #include "../../third_party/cgbn/include/cgbn/cgbn.h"
-#include "../../src/ecm/cuda/ntt/runtime.h"
+#include "../../src/cuda/ntt/runtime.h"
 #include <memory>
 #include <stdexcept>
 

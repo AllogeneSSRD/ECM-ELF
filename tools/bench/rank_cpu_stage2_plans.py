@@ -77,7 +77,7 @@ def main():
         if not header:
             parser.error("current layout needs the worker's thread count")
         threads = int(header[1])
-    catalog = Path(__file__).resolve().parents[2] / "src/ecm/stage2/planning/d_catalog.h"
+    catalog = Path(__file__).resolve().parents[2] / "src/common/stage2/planning/d_catalog.h"
     candidates = {int(d) for d in re.findall(r"\{(\d+), (?:true|false)\}", catalog.read_text())}
     candidates.update(w * k for w in (30, 210, 2310, 30030, 510510)
                       for k in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 15, 21, 27, 35, 45, 63, 81))

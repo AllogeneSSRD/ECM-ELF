@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../../src/ecm/cuda/arithmetic/cgbn/square.cuh"
+#include "../../../../src/cuda/arithmetic/cgbn/square.cuh"
 
 namespace ecm_cgbn {
 // One private shared slice per CGBN group. Skewing every 32 words avoids
