@@ -12,6 +12,14 @@ Prime95 31.7 在 HX 370 上对 1152K 循环 FFT 记录了 12 个布局，每个�
 
 ECM-ELF 0.80.0 使用 GWNUM 31.6 库 `4287d02fe0a30dbc` 测同一 1152K 长度和 12 个布局，梅森承载指数 20,054,017。绑定逻辑 CPU 9、11、13、15、17、19、21、23 的前 1、2、4、8 个 E 核，无 SMT。每个布局、线程数和模式各测两次，每次 0.25 秒，避开编译，未采频率和功耗。吞吐计每秒前向与逆向变换数。4E 到 8E 的最佳单路协作吞吐为 **1034.8 → 1419.5**，多路系数合计为 **1024.1 → 1121.2**。两种模式的首选布局也不同。4E、8E 的最快多路布局分别是 `128×9216 clm=4` 和 `3072×384 clm=1`，各比默认 `192×6144 clm=4` 快约 0.4% 和 0.5%。差距较小，整曲线选择保留默认布局作对照。[本地矩阵与日志](../../data/experiments/gwnum_fft_tune/hx370-1152k/)
 
+### 系数 FFT 工作集的计算
+
+以实际 `gwsetup` 得到的 ISA、FFT 长度、Pass1、Pass2、clm、原位标志和模数形式为准。原生循环 FFT 的有效数据为 `8 × FFTLEN` 字节。GWNUM 用最后一个逻辑字的字节偏移加 8 得到 `gwnum_datasize()`，其中含布局填充。`gwnum_size()` 再计入头部、指针、对齐和分配器估计。Stage2 的系数行由 `gwalloc_array` 分配，以每个槽的对齐步距、指针表和周期性填充计实际分配。规划器用 `gwnum_size()+64` 作单槽预算，并另计阶段内同时存活的槽、打包行、polymult 工作区和裕量。[GWNUM 31.6 布局](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L1649) · [系数数组分配](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L7072) · [Stage2 预算](../../src/ecm/stage2/cpu/gwpoly.cpp#L999)
+
+单次或并发变换的主要缓冲字节数为 `N × gwnum_size() + (gwmemused() − S) + T × (S + C)`。`N` 是同时使用的独立系数槽数，`S` 为 `SCRATCH_SIZE`，`C` 为每线程进位区，`T` 是同时分配工作区的 FFT 执行上下文数。共享变换表计一次。单个 FFT 的多个 helper 共用输入和输出，多路系数各用独立槽。Stage2 的 `parallel_points` 多路执行时保留根上下文，再为参与任务的 worker 各建一个 `gwclone`，根 scratch 与克隆 scratch 都计入分配。当估计实际峰值时还要计入 `gwasm_data`、其他常驻 GWNUM 值和阶段专用数组。[GWNUM 31.6 克隆](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L2952) · [固定内存口径](../../.refactor/p95v3106b01.source/gwnum/gwnum.c#L7965) · [Stage2 并行入口](../../src/ecm/stage2/cpu/gwpoly.cpp#L588)
+
+用生产链接的 GWNUM 31.6 静态库和 M19100069 枚举 1152K 循环 AVX-512 布局。`3072×384 clm=1` 的有效数据为 9 MiB，含布局间隙为 9.094 MiB，`gwnum_size()` 为 9,536,504 B。共享表 1,051,904 B，scratch 为 199,552 B，进位区为 24,576 B。`128×9216 clm=4` 的单值为 9.138 MiB，共享表 2,600,064 B，每线程 scratch 为 33,216 B，进位区为 1,024 B。布局字节在 1、4、8 个 FFT helper 设置下相同。按上述公式算 `-tune gwnum` 两槽往返的主要缓冲，`3072×384 clm=1` 的 4T/8T 单路协作约 20.05/20.90 MiB，四路/八路独立系数约 74.62/148.23 MiB。[尺寸探针](../../data/experiments/gwpoly_bw_20261202/fft_memory.csv) · [基准分配](../../src/ecm/stage1/montgomery/cpu/gwnum_fft_bench.cpp#L23)
+
 ## HX 370 的 2P 内存预算
 
 ECM-ELF 0.80.3、GWNUM 31.6 DLL `29d2cce93b2fcf0c` 在 Windows 上运行 M19100069 的同一条 Edwards 曲线，σ=7258478289376812，B1=50,000，1152K 系数 FFT 使用 `3072×384 clm=1`。两个配置分别绑定逻辑 CPU 5、7 和 1、3，均无 SMT。每档一次完整 NF，峰值取 Windows Job 的单进程提交高水位。两次运行部分重叠，未采集功耗和频率。
@@ -59,6 +67,32 @@ G 树配对在片内轮换已用完的线性系数槽。投影紧凑整批至少
 长测沿用上述 4P、D/P、FFT 布局和 8192 MiB 双限。请求 B2=5,000,000，实际凑整到 5,127,674，共 37 个满批。0.80.4（DLL `f6591ba45783d698`）和 0.80.5（DLL `31593ab44ddb58b9`）串行各测一次，均返回 NF。整曲线从 182.14 降到 178.89 秒（−1.8%），giant 从 39.49 降到 36.99 秒，G 树从 67.71 降到 67.66 秒，折叠从 45.64 降到 44.64 秒。Windows Job 提交峰值从 7445.02 降到 7404.51 MiB。这组长测包含三项改动的合计影响。[长测基线](../../data/experiments/gwpoly_phase_20261202/long-base/summary.json) · [长测新版](../../data/experiments/gwpoly_phase_20261202/long-final/summary.json)
 
 实验 DLL `bdb9a239b712acb7` 在 D240/P32 的四满批样本中启用 F/R 替换，三个 GMP 叶值投影一致。M19116463 的合成保存点在射影分母出现非单位时回退到仿射，验证返回 Stage2 因子 10007。正式 0.80.5 在 8E、D840/P96 的 13 点短批上使用六条共享种子链和现有折叠路径，三个 GMP 叶值投影一致。[GMP 满批复核](../../data/experiments/gwpoly_phase_20261202/gmp-replace/summary.json) · [宽位因子回退](../../data/experiments/gwpoly_phase_20261202/factor-replay-verified/summary.json) · [GMP 短批复核](../../data/experiments/gwpoly_phase_20261202/tail-check/summary.json)
+
+### 0.80.5 的流水线与 G 树分项
+
+沿用 M19100069 存档、HX 370 Windows 平衡电源和 8192 MiB 双限，固定 D840/P96、实际 B2=291,059 及 1152K FFT。关闭运行时调优和 B2 凑整，4P、8E 各绑定同组逻辑核、关闭 SMT。0.80.5 GWNUM 31.6 DLL `31593ab44ddb58b9` 启用阶段窗，SHA-256 前缀 `CB63926226AAB2E8`。AMD uProf 6.0.1520 的 `pipeline_util` 以流水线槽为分母，按 QPC 汇总完整落在主循环内的多路计数。`3072×384 clm=1` 每组一次 NF。4P 内存类与计算类后端停顿分别占总槽的 46.5% 与 15.8%，8E 分别为 56.5% 与 15.1%。主循环平均活跃核为 3.47、5.65，有效频率约 4002、2944 MHz。4P G 树内存类后端停顿占总槽 45.0%，8E 的 1250 ms 采样只用于整段比较，G 树和折叠分别缺少完整阶段区间。未采功耗。该指标可定位停顿类型，无法由它换算 DRAM 总带宽。[阶段窗和计数](../../data/experiments/gwpoly_bw_20261202/analysis.json) · [AMD 指标说明](https://docs.amd.com/r/en-US/57368-uProf-user-guide/Pipeline-Utilization)
+
+G 树细分使用同版插桩 DLL，SHA-256 前缀 `CEEE70BC74BD676F`，固定 `3072×384 clm=1`，每档一次 NF。4P、D1050/P120、实际 B2=552,824 的四个满批中，G 树合计 7.75 秒，片内分支 3.99 秒，片以上合并 3.74 秒，首项分母累乘及其他开销合计约 0.01 秒。8E、D840/P96、实际 B2=291,059 的三个满批中，三项分别为 1.85、2.20、0.01 秒，G 树合计 4.07 秒。该版本在上层任务减到两个时仍按节点分工，单任务才落到可用多线程 polymult 的根 context。每片底层配对约占片内累计 worker 时间的 27%–33%。[G 树数据](../../data/experiments/gwpoly_bw_20261202/analysis.json)
+
+关闭 uProf 采集，使用同一阶段窗 DLL、D840/P96 和 B2=291,059 比较布局。4P 的 `3072×384 clm=1`、`192×6144 clm=4`、`128×9216 clm=4` 各一次，整曲线分别为 39.00、39.66、40.07 秒。8E 的前两种布局各一次，为 43.48、45.74 秒，`128×9216 clm=4` 两次为 44.14、43.75 秒。此次短区间的两个候选布局均未跑赢 `3072×384 clm=1`。4P 和 8E 在该布局上的主循环分别为 9.83、9.04 秒，整曲线仍以 4P 较快。[布局复测](../../data/experiments/gwpoly_bw_20261202/analysis.json)
+
+SMBIOS 报告四个 32 位通道、配置速度 7500 MT/s，理论总带宽 120 GB/s。按上述绑核配置，用每线程独占的 64 MiB 源和 64 MiB 目标连续复制约 2 秒，按有效读取加写入统计。1P 为 71.42 GB/s，2P 为 79.79 GB/s，4P 两次为 78.14、78.15 GB/s，8E 两次为 73.40、74.78 GB/s。该数据是可达到的顺序复制吞吐，和 Stage2 的访存模式及计数口径不同。uProf 在此机仍无 UMC PMCs，DF 的 `memory` 指标不可用，HWiNFO 探针未取得共享读数。本轮 Stage2 的 DRAM 总读写带宽缺测。[内存配置](../../data/experiments/gwpoly_bw_20261202/memory-inventory.json) · [绑核复制](../../data/experiments/gwpoly_bw_20261202/stream_calibration.json) · [uProf 能力](../../data/experiments/gwpoly_bw_20261202/pcm-system-authorized.txt) · [AMD 带宽指标口径](https://docs.amd.com/r/en-US/57368-uProf-user-guide/4.5.-AMDuProfPcm-Command-Line-Options)
+
+## 5M–19.1M 位 G 树上层分工
+
+在系数 FFT 长度至少 256K、半节点宽度至少 16 的层，若有多个乘积且个数小于可用线程数，节点数至多为三个或至多为线程数的一半时，仿射和射影 G 树改用根 context 的 polymult 线程池逐节点处理。每次乘积内部按系数 FFT 数据行并行，短侧不满的节点也使用该线程池。系数存储和舍入门限沿用原规则。[分工与节点合并](../../src/ecm/stage2/cpu/gwpoly.cpp#L619)
+
+HX 370 上用 σ=26 的 Edwards 保存点测 M5000011 和 M10000019，B1 分别为 8192、4096。固定 D1260/P144、紧凑整批布局和 8192 MiB 规划与进程提交硬限，关闭运行时调优及 B2 凑整。AVX-512 FFT 分别为 288K `768×384 clm=2`、560K `896×640 clm=1`，均走仿射 G 树。4P 绑逻辑 CPU 1、3、5、7，8E 绑 9、11、13、15、17、19、21、23，无 SMT。Windows 为平衡电源，未测频率或功耗。各次均为单曲线，用曲线重建至引擎清理的计时。
+
+在 B2=500,000 的调度扫描中，0.80.6 基线 DLL `31593ab44ddb58b9` 与试验 DLL `05d6641938159395` 各一次 NF。4P 的 G 树分别由 1.52 降到 1.31 秒、3.17 降到 2.87 秒，基线与另一核池的试验构建部分重叠。8E 的两个位宽分别由 1.78 降到 1.28 秒、3.89 降到 2.84 秒，提交峰值各自处于 2213、4296 MiB 附近。[短程对照](../../data/experiments/gwpoly_gtree_20261202/analysis.json)
+
+4P 的正式比较固定 B2=1,500,000，两个位宽均为八批。0.80.6 与 0.80.7（DLL `a1253e3d4be41330`）每档各一次 NF，交替新旧顺序。5M 位整曲线由 25.44 降到 24.97 秒，G 树由 3.76 降到 3.62 秒。10M 位整曲线为 55.56、55.57 秒，G 树为 7.56、7.65 秒。10M 样本的七个整批中，多数受影响的上层乘积在基线就能用满 polymult 线程池。两档的提交峰值均与基线相差不到 1 MiB。[正式对照](../../data/experiments/gwpoly_gtree_20261202/analysis.json)
+
+10M 位另外在 8E、B2=500,000 上比较两次正式构建。两个版本均为两次 NF。G 树均值从 3.96 降到 3.71 秒，提交峰值均约 4296 MiB。整曲线的两组对照分别为 37.47 对 39.71 秒及 40.13 对 39.12 秒，两个样本组的整曲线变化方向不同。[8E 正式复测](../../data/experiments/gwpoly_gtree_20261202/analysis.json)
+
+宽位回归沿用 M19100069 余因子保存点，4P、D1050/P120、B2=552,824、1152K `3072×384 clm=1`，共四个射影满批。相同版本各一次 NF。G 树由 7.90 降到 7.34 秒，整曲线由 50.79 降到 50.15 秒，进程提交峰值约 7400 MiB。[宽位回归](../../data/experiments/gwpoly_gtree_20261202/analysis.json)
+
+0.80.7 的 GWNUM `composite-ring` 和 `M697` 自测通过。5M、10M、19.1M 位各验证一个短尾批，分别含 104、108、105 个 giant 点。每档启用 `--gw-check`，三个 GMP 叶值投影均匹配。[GMP 与性能结果](../../data/experiments/gwpoly_gtree_20261202/analysis.json) · [GWNUM 自测](../../data/experiments/gwpoly_gtree_20261202/selftest-final.log)
 
 ## HX 370 的 4E 与 8E
 
