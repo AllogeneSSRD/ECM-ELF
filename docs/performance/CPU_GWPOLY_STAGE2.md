@@ -25,6 +25,41 @@ ECM-ELF 0.80.3、GWNUM 31.6 DLL `29d2cce93b2fcf0c` 在 Windows 上运行 M191000
 
 同一保存点固定 B2=500,000、D/P=1050/120、1152K `3072×384 clm=1` 和 8192 MiB 规划及 Windows Job 硬限。HX 370 绑定逻辑 CPU 1、3，无 SMT，Windows 平衡电源方案。0.80.3（GWNUM DLL `29d2cce93b2fcf0c`）与 0.80.4（`f6591ba45783d698`）各跑两条，均返回 NF，没有记录频率和功耗。整曲线计时包含曲线重建与引擎清理，排除存档读取和结果发布。整曲线均值从 66.33 降到 56.99 秒，G 树从 11.10 降到 9.74 秒，Windows Job 的进程内核 CPU 时间从 6.89 降到 4.83 秒。四条的进程提交峰值均约 7034 MiB。[基线 A](../../data/experiments/gwpoly_perf_20261202/base-a/) · [基线 B](../../data/experiments/gwpoly_perf_20261202/base-b/) · [新版 A](../../data/experiments/gwpoly_perf_20261202/final-a/) · [新版 B](../../data/experiments/gwpoly_perf_20261202/final-b/)
 
+## 19.1M 位的线程扩展与硬件计数
+
+HX 370 上固定 M19100069 余因子、Edwards σ=7258478289376812、B1=50,000、B2=291,059、D/P=840/96、紧凑整批和 1152K `3072×384 clm=1`。所有样本处理三个满批、288 个 giant，关闭凑整和运行时调优。P 核运行使用逻辑 CPU 1、3、5、7 的前 1、2 或 4 个。E 核运行使用 9、11、13、15、17、19、21、23 的前 4、6 或 8 个。各档均无 SMT。Windows 平衡电源方案，未采集功耗或温度。8192 MiB 同时用于规划和 Windows Job 提交硬限。构建为 0.80.4，GWNUM DLL `f6591ba45783d698` 启用了阶段时间窗，文件 SHA-256 前缀为 `DB088FBB1111AA71`。下表每档一次 NF，整曲线时间从曲线重建至引擎清理，排除读档及发布。[输入、命令、硬件与进程原始记录](../../data/experiments/gwpoly_hw_20261202/)
+
+uProf PCM 6.0.1520 在 Hyper-V 根分区暴露 2 个 Core PMC、4 个 L3 PMC、4 个 DF PMC，UMC 为 0。P 核 CCX 共享 16 MiB L3，E 核 CCX 共享 8 MiB，单个 GWNUM 系数约 9.10 MiB。核心事件成对采集。按 QPC 对齐原始计数器和 Windows PDH，只纳入完整落在阶段窗内的采样区间。IPC 来自绑定逻辑 CPU 的退休指令数与活跃周期数，L3 事件覆盖整个对应 CCX。有效频率由 PDH 按核心活跃时间加权估计。G 树窗口也包含投影首项分母积的更新。[平台探测](../../data/experiments/gwpoly_hw_20261202/pcm-system.txt) · [缓存拓扑](../../data/experiments/gwpoly_hx370_scaling/cache-topology.json) · [对齐与计数](../../data/experiments/gwpoly_hw_20261202/analysis.json) · [AMD PMC 定义](https://docs.amd.com/r/en-US/57368-uProf-user-guide/4.2.-Performance-Monitoring-Counters-PMC)
+
+| 绑核 | 整曲线 s | Job CPU s | giant s | G 树 s | 折叠 s | 主循环活跃核 | 主循环 MHz |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1P | 61.17 | 56.59 | 6.99 | 10.14 | 6.06 | 1.00 | 3995 |
+| 2P | 45.63 | 60.62 | 4.36 | 6.84 | 4.05 | 1.89 | 3990 |
+| 4P | 41.63 | 70.17 | 4.25 | 4.73 | 3.20 | 3.67 | 3994 |
+| 4E | 50.79 | 100.97 | 4.42 | 5.05 | 3.17 | 3.40 | 2971 |
+| 6E | 51.09 | 129.98 | 4.59 | 4.67 | 2.81 | 5.08 | 2947 |
+| 8E | 53.24 | 147.86 | 5.12 | 4.64 | 2.44 | 6.13 | 2938 |
+
+2P→4P 的频率基本持平。giant 的平均活跃核从 2.00 升至 3.68，IPC 从 1.51 降至 1.06，每批退休指令增加 26%，L3 未命中增加 34%。后两批的续算点链从 2.31 降到 2.08 秒，首批每条点链另做独立梯形。G 树仍能利用更多线程，墙钟缩短约 31%，每批 L3 未命中规模近似持平。1–2T 的折叠采用低半部延迟归一化，4T 及以上样本走常规分支，跨此边界的折叠耗时包含算法分支差异。[giant 点链与折叠源码](../../src/ecm/stage2/cpu/gwpoly.cpp#L1585)
+
+6E 和 8E 都运行六条 giant 续算链。首轮 8E 比 6E 多耗 17.88 CPU 秒，折叠缩短 0.37 秒，giant 增加 0.53 秒，G 树差异约 0.03 秒，三个主循环窗口总和接近。6E 的首次 Core 数据未覆盖完整主循环，250 ms 间隔补测得到 55.67 秒及主循环 IPC 1.03。4E、8E 的主循环 IPC 分别为 1.59 和 1.00。不同采集轮次有波动，6E 与 8E 的整曲线排序需复测。[6E 补测](../../data/experiments/gwpoly_hw_20261202/6e-ipc-slow/analyzed.json) · [递推链数量约束](../../src/ecm/stage2/cpu/gwpoly.cpp#L953)
+
+保持 4P 的 Stage2 条件不变，在另一 CCX 的逻辑 CPU 17、19 分别加入两路复制。源和目标各 128 KiB 的复制用作 L2 内对照，另测源和目标各 64 MiB 的流式复制。按两种顺序各做一组，每组的 L2 对照、流式复制主循环分别为 11.81、14.36 秒与 10.11、21.18 秒。两组 4P 有效频率均约 4.0 GHz，每批核心内存或 I/O 来源填充均增加约 20%。流式复制下两组均减速，幅度差异较大，支持共享访存路径是扩展制约之一。核心填充事件覆盖回到这些核的缓存行，DRAM 控制器总读写带宽缺测。[正序 L2](../../data/experiments/gwpoly_hw_20261202/4p-fills-local/analyzed.json) · [正序流式](../../data/experiments/gwpoly_hw_20261202/4p-fills-stream/analyzed.json) · [反序 L2](../../data/experiments/gwpoly_hw_20261202/4p-fills-local-reverse/analyzed.json) · [反序流式](../../data/experiments/gwpoly_hw_20261202/4p-fills-stream-reverse/analyzed.json)
+
+4P、8E 无复制压力的独立采样各一次，使用 uProf 对 Family 1Ah Model 24h 所属配置的后端停顿事件对 `0x43a2d6` 和 `0x4302d6`。主循环中，内存类事件占所测后端停顿事件分别约 73% 和 83%。4P 的 giant、G 树、折叠分别为 76%、70%、69%，8E 为 85%、81%、81%。该比例以所测后端停顿事件为分母。另采核心填充事件时，4P 和 8E 每批分别约有 8.50 亿和 11.88 亿次内存或 I/O 来源填充。单独的 SIMD/FMA 执行单元占用率仍待采集。[4P 停顿采样](../../data/experiments/gwpoly_hw_20261202/4p-backend/analyzed.json) · [8E 停顿采样](../../data/experiments/gwpoly_hw_20261202/8e-backend/analyzed.json) · [4P 填充](../../data/experiments/gwpoly_hw_20261202/4p-fills/analyzed.json) · [8E 填充](../../data/experiments/gwpoly_hw_20261202/8e-fills/analyzed.json) · [AMD 流水线指标定义](https://docs.amd.com/r/en-US/57368-uProf-user-guide/Pipeline-Utilization)
+
+### 分阶段并行度与宽位工作区
+
+沿用上述存档和 8192 MiB 双限。线程扫描使用 D840/P96、B2=291,059 和 DLL `d93830224dc789ae`。4P 的 4 条链与 3 条链各按正反顺序跑两次，giant 均值为 3.88 和 3.33 秒，首批均值为 2.20 和 1.75 秒。2 条链的单次结果为 3.93 秒，其中续算两批需 2.05 秒。8E 固定其他阶段后，G 树用 8、6、4 个 worker 各测一次，分别为 4.77、4.66、5.21 秒。折叠用 8、6、4 个线程分别为 2.77、2.93、3.43 秒。保留原阶段并行度，并将不超过六条 giant 链的首批种子改为一次带后继的梯形加相邻点差分加法。续算复用同一批槽位。[线程对照与 QPC 窗口](../../data/experiments/gwpoly_phase_20261202/)
+
+G 树配对在片内轮换已用完的线性系数槽。投影紧凑整批至少四批且双副本超预算时，先预转置 R 并释放倒数原行，首批折叠完成后释放 Z 行，再预转置 F 并释放原 F，随后复建 Z 行。下降用预转置 R 对满行 H 做高半积。备有短尾时继续使用现有折叠路径。[G 树源码](../../src/ecm/stage2/cpu/gwpoly.cpp#L620) · [Prime95 F/R 预处理](../../.refactor/prime95/ecm.cpp#L9318)
+
+4P 对照固定 D1050/P120、B2=552,824、1152K `3072×384 clm=1`，共四个满批。实验 DLL `bdb9a239b712acb7` 在同一程序中逐项启用改动，每档一次 NF。Windows 平衡电源计划，未测功耗或频率，整曲线计时包含重建和引擎清理、排除存档读取和发布。G 树轮换使 G 树时间从 7.28 降到 7.08 秒，加入共享种子后首批 giant 从 2.23 降到 1.41 秒。加入 F/R 替换后，三次续算折叠合计从 3.85 降到 3.77 秒，整曲线由 45.28 增至 46.10 秒，提交峰值从 7440.45 降到 7399.50 MiB。[基线](../../data/experiments/gwpoly_phase_20261202/short-control/summary.json) · [G 树轮换](../../data/experiments/gwpoly_phase_20261202/short-rotate/summary.json) · [共享种子](../../data/experiments/gwpoly_phase_20261202/short-seed/summary.json) · [F/R 替换](../../data/experiments/gwpoly_phase_20261202/short-replace/summary.json)
+
+长测沿用上述 4P、D/P、FFT 布局和 8192 MiB 双限。请求 B2=5,000,000，实际凑整到 5,127,674，共 37 个满批。0.80.4（DLL `f6591ba45783d698`）和 0.80.5（DLL `31593ab44ddb58b9`）串行各测一次，均返回 NF。整曲线从 182.14 降到 178.89 秒（−1.8%），giant 从 39.49 降到 36.99 秒，G 树从 67.71 降到 67.66 秒，折叠从 45.64 降到 44.64 秒。Windows Job 提交峰值从 7445.02 降到 7404.51 MiB。这组长测包含三项改动的合计影响。[长测基线](../../data/experiments/gwpoly_phase_20261202/long-base/summary.json) · [长测新版](../../data/experiments/gwpoly_phase_20261202/long-final/summary.json)
+
+实验 DLL `bdb9a239b712acb7` 在 D240/P32 的四满批样本中启用 F/R 替换，三个 GMP 叶值投影一致。M19116463 的合成保存点在射影分母出现非单位时回退到仿射，验证返回 Stage2 因子 10007。正式 0.80.5 在 8E、D840/P96 的 13 点短批上使用六条共享种子链和现有折叠路径，三个 GMP 叶值投影一致。[GMP 满批复核](../../data/experiments/gwpoly_phase_20261202/gmp-replace/summary.json) · [宽位因子回退](../../data/experiments/gwpoly_phase_20261202/factor-replay-verified/summary.json) · [GMP 短批复核](../../data/experiments/gwpoly_phase_20261202/tail-check/summary.json)
+
 ## HX 370 的 4E 与 8E
 
 用生产 M19100069 余因子存档的首条 Edwards 曲线，σ=8223236764220426，B1=50,000，实际 B2=500,000。4E 绑定逻辑 CPU 9、11、13、15，8E 加上 17、19、21、23，均无 SMT。Windows 为平衡电源方案，未采有效频率及功耗。关闭 B2 凑整、运行时调优，串行测量。每个配置一条完整 NF。所有进程均受 8192 MiB Windows Job 提交硬限。对照版本 0.79.18 的 worker SHA-256 前缀为 `59a8d3a4c6e3139a`，GWNUM 31.6 DLL 标识为 `878233d1eb0a2741`。整曲线以内部结果记录的时间为准，包含曲线重建和引擎清理，排除读档和发布。[命令、日志和结果](../../data/experiments/gwpoly_hx370_scaling/)
