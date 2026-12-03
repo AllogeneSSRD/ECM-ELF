@@ -614,8 +614,7 @@ void App::draw_npu(bool zh) {
     const auto& latest = history.back();
     const auto now = GetTickCount64();
     const bool current = now - latest.ts_ms <= 2000;
-    const auto memory = std::string(ui::text("npu.memory_usage", zh)) + " " +
-        (current && !latest.memory_usage.empty() ? latest.memory_usage : "--");
+    const auto memory = std::string(ui::text("npu.memory_usage", zh)) + " --";
     ui::secondary_text(memory.c_str());
 
     ImGui::PushID("amd-npu");

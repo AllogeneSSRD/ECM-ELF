@@ -20,7 +20,6 @@ struct NpuSample {
     std::uint64_t ts_ms = 0;
     std::optional<double> utilization;
     std::optional<double> power_w;
-    std::string memory_usage;
 };
 
 class NpuMonitor {

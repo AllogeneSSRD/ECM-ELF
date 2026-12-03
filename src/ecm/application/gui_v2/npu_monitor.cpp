@@ -1,14 +1,10 @@
 #include "npu_monitor.h"
-#include "platform.h"
 
 #include <windows.h>
 #include <sdkddkver.h>
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
-#include <locale>
-#include <sstream>
 #include <string>
 #include <utility>
 
@@ -17,6 +13,48 @@
 #include <dxcore.h>
 #include <d3dkmthk.h>
 #include <wrl/client.h>
+#endif
+
+#if defined(NTDDI_WIN11_GE) && defined(ECM_GUI_V2_HAS_XRT)
+// XRT's Windows header defines NOMINMAX itself.
+#undef NOMINMAX
+#include <xrt/xrt_device.h>
+#include <xrt/experimental/xrt_system.h>
+#include <delayimp.h>
+#include <charconv>
+#include <cmath>
+#include <cstring>
+
+#include "io/json.h"
+
+namespace {
+constexpr char xrt_dll[] = "xrt_coreutil.dll";
+
+HMODULE system_xrt_module() {
+    // The delay imports share this module for the lifetime of the process.
+    static const HMODULE module = LoadLibraryExW(L"xrt_coreutil.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return module;
+}
+
+FARPROC WINAPI xrt_delay_hook(unsigned event, PDelayLoadInfo info) {
+    if (event == dliNotePreLoadLibrary && std::strcmp(info->szDll, xrt_dll) == 0)
+        return reinterpret_cast<FARPROC>(system_xrt_module());
+    return nullptr;
+}
+
+bool resolve_xrt_imports() {
+    if (!system_xrt_module()) return false;
+    __try {
+        return SUCCEEDED(__HrLoadAllImportsForDll(xrt_dll));
+    } __except (GetExceptionCode() == VcppException(ERROR_SEVERITY_ERROR, ERROR_MOD_NOT_FOUND) ||
+                GetExceptionCode() == VcppException(ERROR_SEVERITY_ERROR, ERROR_PROC_NOT_FOUND)
+                ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
+}
+} // namespace
+
+extern "C" const PfnDliHook __pfnDliNotifyHook2 = xrt_delay_hook;
 #endif
 
 namespace ecmgui_v2 {
@@ -114,69 +152,51 @@ std::optional<std::uint64_t> running_time(IDXCoreAdapter1& adapter) {
     return data.runningTime;
 }
 
-std::string xrt_platform_command() {
-    char system_directory[MAX_PATH];
-    const auto length = GetSystemDirectoryA(system_directory, MAX_PATH);
-    if (!length || length >= MAX_PATH) return {};
-    const auto path = std::string(system_directory, length) + "\\AMD\\xrt-smi.exe";
-    const auto attributes = GetFileAttributesA(path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return {};
-    return '"' + path + "\" examine --batch --report platform";
+#if defined(ECM_GUI_V2_HAS_XRT)
+ecm_results::json::Value xrt_platform(const xrt::device& device) {
+    const auto report = ecm_results::json::parse(device.get_info<xrt::info::device::platform>());
+    const auto& platforms = report.get("platforms").items;
+    if (platforms.size() != 1) return {};
+    return platforms.front();
 }
 
-bool read_xrt_report(const std::string& command, NpuSample& sample, NpuInfo* info = nullptr) {
-    if (command.empty()) return false;
-    std::string output;
-    int exit_code = -1;
-    if (!ecmgui::run_capture(command, output, exit_code, 1000) || exit_code != 0) return false;
-    std::istringstream report(output);
-    std::string line;
-    unsigned platforms = 0, partitions = 0;
-    enum class Section { other, platform, partitions } section = Section::other;
-    while (std::getline(report, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line == "Platform") {
-            ++platforms;
-            section = Section::platform;
-        } else if (line == "AIE Partitions") {
-            ++partitions;
-            section = Section::partitions;
-        } else if (line.compare(0, 3, "---") == 0) {
-            section = Section::other;
-        }
-        const auto first = line.find_first_not_of(" \t");
-        const auto colon = line.find(':');
-        if (first == line.npos || colon == line.npos || first >= colon) continue;
-        const auto last = line.find_last_not_of(" \t", colon - 1);
-        const auto key = line.substr(first, last - first + 1);
-        const auto value_start = line.find_first_not_of(" \t", colon + 1);
-        if (value_start == line.npos) continue;
-        const auto value = line.substr(value_start, line.find_last_not_of(" \t") - value_start + 1);
-        std::istringstream field(value);
-        field.imbue(std::locale::classic());
-        std::string unit, remainder;
-        if (section == Section::platform && key == "Estimated Power") {
-            double watts;
-            if (field >> watts >> unit && unit == "Watts" && !(field >> remainder) &&
-                std::isfinite(watts) && watts >= 0) sample.power_w = watts;
-        } else if (section == Section::platform && info && key == "Name") {
-            info->name = value;
-        } else if (section == Section::platform && info && key == "Total Columns") {
-            int columns;
-            if (field >> columns && columns > 0 && !(field >> remainder)) info->total_columns = columns;
-        } else if (section == Section::partitions && key == "Total Memory Usage") {
-            double amount;
-            if (field >> amount >> unit && !(field >> remainder) && std::isfinite(amount) && amount >= 0 &&
-                (unit == "B" || unit == "KB" || unit == "MB" || unit == "GB")) sample.memory_usage = value;
-        }
+std::optional<xrt::device> open_xrt_device(NpuInfo& info) {
+    if (!resolve_xrt_imports()) return std::nullopt;
+    try {
+        // Pair XRT telemetry with the single Strix adapter selected by DXCore.
+        if (xrt::system::enumerate_devices() != 1) return std::nullopt;
+        xrt::device device{0u};
+        const auto platform = xrt_platform(device);
+        const auto& region = platform.get("static_region");
+        const auto name = region.get("name").text();
+        if (name != "NPU Strix") return std::nullopt;
+        info.name = name;
+
+        const auto text = region.get("total_columns").text();
+        unsigned columns = 0;
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, columns);
+        if (result.ec == std::errc{} && result.ptr == end && columns > 0) info.total_columns = columns;
+        return device;
+    } catch (const std::exception&) {
+        return std::nullopt;
     }
-    if (partitions != 1) sample.memory_usage.clear();
-    if (platforms == 1) return true;
-    sample.power_w.reset();
-    sample.memory_usage.clear();
-    if (info) *info = {};
-    return false;
 }
+
+std::optional<double> xrt_power(const xrt::device& device) {
+    try {
+        const auto platform = xrt_platform(device);
+        const auto text = platform.get("electrical").get("power_consumption_watts").text();
+        double watts = 0;
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, watts);
+        if (result.ec == std::errc{} && result.ptr == end && std::isfinite(watts) && watts >= 0) return watts;
+    } catch (const std::exception&) {
+        // DXCore usage remains available if an XRT query fails.
+    }
+    return std::nullopt;
+}
+#endif
 } // namespace
 #endif
 
@@ -185,11 +205,10 @@ void NpuMonitor::run() {
     const DxCoreModule dxcore;
     auto adapter = find_strix_npu(dxcore.handle);
     if (!adapter) return;
-    const auto command = xrt_platform_command();
-    const auto telemetry = command.empty() ? std::string{} : command + " aie-partitions";
     NpuInfo info;
-    NpuSample startup;
-    read_xrt_report(command, startup, &info);
+#if defined(ECM_GUI_V2_HAS_XRT)
+    const auto xrt_device = open_xrt_device(info);
+#endif
 
     std::unique_lock lock(mutex_);
     info_ = std::move(info);
@@ -211,7 +230,9 @@ void NpuMonitor::run() {
             }
             previous = current;
             previous_at = now;
-            if (!read_xrt_report(telemetry, sample)) read_xrt_report(command, sample);
+#if defined(ECM_GUI_V2_HAS_XRT)
+            if (xrt_device) sample.power_w = xrt_power(*xrt_device);
+#endif
             lock.lock();
 
             if (stopping_ || !active_) break;

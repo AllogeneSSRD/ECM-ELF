@@ -2,11 +2,11 @@
 
 GUI v2 的 **GPU** 页在检测到支持的 AMD NPU 后显示独立卡片，复用 GPU 图表的样式及 15、30、60、120 秒时间范围。后台在该页显示时约每秒采样一次。引擎使用率来自 Windows DXCore，功耗是 AMD XRT 估算值。两项可以独立缺失，当前值显示 `--`，曲线断开。`--no-nvml` 只关闭 NVIDIA 监控。当前适配经验证的 `1022:17f0` 单 NPU、单 Windows 引擎配置。[采样实现](../../../src/ecm/application/gui_v2/npu_monitor.cpp) · [GPU 页实现](../../../src/ecm/application/gui_v2/views/pages.cpp)
 
-悬停 NPU 卡片标题可查看型号和总列数，GUI 启动时从 XRT `platform` 读取一次，本机为 `NPU Strix`、8 列。图表上方的「内存用量」取 XRT `aie-partitions` 的 `Total Memory Usage`，与估算功耗共用同一条采样命令。GUI 按 XRT 原单位展示，缺失时显示 `--`。在 NVML 开启和关闭的各三轮 GEMM 验收中，读数从空闲的 `523 MB` 升至 `587 MB` 后回落。[界面截图](../../../data/experiments/xdna2_gui_telemetry_20261203/device-info/rebuilt-npu-only/device-tooltip.png) · [NVML 开启的审计日志](../../../data/experiments/xdna2_gui_telemetry_20261203/device-info/rebuilt-with-nvml/gui.log) · [NVML 关闭的审计日志](../../../data/experiments/xdna2_gui_telemetry_20261203/device-info/rebuilt-npu-only/gui.log) · [XRT 文本报告](../../../data/experiments/xdna2_gui_telemetry_20261203/device-info/xrt-reports.txt) · [JSON 报告](../../../data/experiments/xdna2_gui_telemetry_20261203/device-info/xrt-reports.json) · [XRT 报告命令](https://xilinx.github.io/XRT/master/html/xrt-smi-npu.html)
+后台线程通过公开的 `xrt::device::get_info<xrt::info::device::platform>()` 查询同一个 XRT 设备对象。型号与总列数在 GUI 启动时读取一次，悬停标题可查看，本机为 `NPU Strix`、8 列。功耗图使用同一 API 返回的 `electrical.power_consumption_watts`。公开 API 在本机未提供 `aie-partitions` 的设备总内存用量，卡片显示 `--`。如需诊断总内存，可以单独运行 `xrt-smi examine --batch --report aie-partitions`。[XRT C++ API](https://xilinx.github.io/XRT/master/html/xrt_native.main.html#info-apis) · [本机 DLL 查询证据](../../../data/experiments/xdna2_xrt_api_20261203/README.md) · [XRT 命令行报告](https://xilinx.github.io/XRT/master/html/xrt-smi-npu.html)
 
 本机 XRT 未报告温度。DXCore `AdapterTemperatureCelsius` 返回 `0x887A0004`，D3DKMT 温度字段实测仅返回零，卡片省略温度。[探针源码](../../../data/experiments/xdna2_gui_telemetry_20261203/device-info/npu_temperature.cpp) · [探针输出](../../../data/experiments/xdna2_gui_telemetry_20261203/device-info/npu-temperature.log) · [DXCore 温度接口](https://learn.microsoft.com/en-us/windows/win32/api/dxcore_interface/ne-dxcore_interface-dxcoreadapterstate)
 
-GUI 的 NPU 采样依赖 Windows SDK 10.0.26100.0 的 DXCore 接口声明和系统提供的 `D3DKMTEnumAdapters3`，XRT 字段来自 `%WINDIR%\System32\AMD\xrt-smi.exe`。原始数据、截图及一次性探针保存在本机 Git 忽略的 `data/experiments/`，文中的相对链接可在保留该目录的工作区打开。
+GUI 的 NPU 使用率采样依赖 Windows SDK 10.0.26100.0 的 DXCore 接口声明和系统提供的 `D3DKMTEnumAdapters3`。构建时以 `XRT_ROOT` 或 CMake 参数 `ECM_GUI_V2_XRT_ROOT` 指定 Windows XRT SDK 的 `xrt` 目录后，可启用 XRT 字段。GUI 在后台从系统目录延迟加载 AMD 驱动安装的 `xrt_coreutil.dll`。SDK 未配置，或运行时 DLL、导出函数及设备不可用时，图表继续显示 DXCore 使用率，XRT 字段显示 `--`。原始数据、截图及一次性探针保存在本机 Git 忽略的 `data/experiments/`。
 
 ## 实测结果
 
@@ -23,12 +23,14 @@ GUI 的 NPU 采样依赖 Windows SDK 10.0.26100.0 的 DXCore 接口声明和系�
 
 ### GUI 实机验收
 
-同一台机器使用 DX11 Release 构建，每种模式运行三次内置 INT8 GEMM 并取得 10 条 GUI 历史记录，包含首个基线点、空闲、负载和恢复。引擎使用率覆盖相邻 GUI 查询间隔，功耗取该次 XRT 命令报告值。两项峰值各自统计。
+同一台机器使用启用了 Windows XRT SDK 2.21.75 的 DX11 Release 构建，每种模式运行三次内置 INT8 GEMM。引擎使用率覆盖相邻 GUI 查询间隔，功耗取该次 XRT DLL 返回的估算值。两项峰值各自统计。
 
-- 关闭 NVML 时，NPU 两图正常显示，使用率峰值 **98.625%**，估算功耗峰值 **1.901 W**，恢复后使用率回到 0%。[界面截图](../../../data/experiments/xdna2_gui_telemetry_20261203/final-npu-only/charts.png) · [GUI 审计日志](../../../data/experiments/xdna2_gui_telemetry_20261203/final-npu-only/gui.log)
-- 启用 NVML 时，两张 NVIDIA GPU 卡片和 NPU 卡片同时显示。NPU 使用率峰值 **98.433%**，估算功耗峰值 **2.337 W**，恢复后使用率回到 0%。[界面截图](../../../data/experiments/xdna2_gui_telemetry_20261203/final-with-nvml/charts.png) · [GUI 审计日志](../../../data/experiments/xdna2_gui_telemetry_20261203/final-with-nvml/gui.log)
+- 关闭 NVML 时取得 10 个历史点，使用率峰值 **92.696%**，估算功耗峰值 **2.023 W**，恢复后使用率回到 0%。[界面截图](../../../data/experiments/xdna2_gui_xrt_public_20261203/dx11-final/device-tooltip.png) · [GUI 审计日志](../../../data/experiments/xdna2_gui_xrt_public_20261203/dx11-final/gui.log)
+- 启用 NVML 时，两张 NVIDIA GPU 卡片和 NPU 卡片同时显示。NPU 取得 13 个历史点，使用率峰值 **98.265%**，估算功耗峰值 **2.118 W**，恢复后使用率回到 0%。[界面截图](../../../data/experiments/xdna2_gui_xrt_public_20261203/dx11-final-nvml/charts.png) · [GUI 审计日志](../../../data/experiments/xdna2_gui_xrt_public_20261203/dx11-final-nvml/gui.log)
 
-验收使用隔离的 `ecm.toml`，保留 GPU 页截图、`--audit-app` 日志和每次 GEMM 的输出。审计记录中的 `-1` 表示该值缺失，`samples` 为当时保留的历史点数，可用来去除同一采样点的重复帧记录。[验收脚本](../../../data/experiments/xdna2_gui_telemetry_20261203/smoke_gui.py) · [GUI 二进制 SHA-256](../../../data/experiments/xdna2_gui_telemetry_20261203/gui-binary.log)
+两轮中，GUI 进程均加载了系统的 `xrt_coreutil.dll`，从启动到退出的 Windows Job Object 累计进程数均为 1。GEMM 从测试进程启动。审计记录中的 `-1` 表示该值缺失，`samples` 为当时保留的历史点数，可用来去除同一采样点的重复帧记录。[NVML 关闭时的进程统计](../../../data/experiments/xdna2_gui_xrt_public_20261203/dx11-final/process-check.txt) · [NVML 开启时的进程统计](../../../data/experiments/xdna2_gui_xrt_public_20261203/dx11-final-nvml/process-check.txt) · [界面验收脚本](../../../data/experiments/xdna2_gui_xrt_public_20261203/smoke_gui_xrt.py) · [GUI 二进制 SHA-256](../../../data/experiments/xdna2_gui_xrt_public_20261203/gui-binary-final.log)
+
+另一次未配置 XRT SDK 的 DX11 Release 验收进行了三轮同样的 GEMM。10 个采样点均缺少 XRT 功耗，DXCore 使用率从空闲的 0% 升至峰值 81.194% 后回落。GUI 进程未加载 XRT DLL。[仅 DXCore 模式验收](../../../data/experiments/xdna2_gui_xrt_public_20261203/dxcore-only/summary.txt)
 
 ## 复现命令
 
@@ -41,13 +43,19 @@ $smi = "$env:WINDIR\System32\AMD\xrt-smi.exe"
 & $smi validate --batch --run gemm
 ```
 
-在仓库根目录用现有 GUI v2 Release 构建运行界面验收。截图依赖 Python Pillow。输出路径须为新目录，默认关闭 NVML，加 `--nvml` 验证 NVIDIA GPU 图表与 NPU 图表共存。
+在 x64 Developer PowerShell 从仓库根目录构建并运行界面验收。示例依赖本机安装的 Windows XRT SDK 和 Python Pillow。输出路径须为新目录，默认关闭 NVML，加 `--nvml` 验证 NVIDIA GPU 图表与 NPU 图表共存。
 
 ```powershell
-$guiEvidence = 'data/experiments/xdna2_gui_telemetry_20261203'
+$sdk = 'D:/AppData/RyzenAI-Dev/XRT-2.21.75/xrt_sdk/xrt'
+$build = 'build_gui_v2_local'
+New-Item -ItemType Directory -Path $build -Force | Out-Null
+if (-not (Test-Path "$build/.gitignore")) { Set-Content "$build/.gitignore" '*' }
+cmake -S src/ecm/application/gui_v2 -B $build -G 'NMake Makefiles' -DCMAKE_BUILD_TYPE=Release "-DECM_GUI_V2_XRT_ROOT=$sdk"
+cmake --build $build --target ecm_gui_v2
+$guiEvidence = 'data/experiments/xdna2_gui_xrt_public_20261203'
 $output = Join-Path $guiEvidence ('verify-' + (Get-Date -Format yyyyMMdd_HHmmss))
-python "$guiEvidence/smoke_gui.py" build_gui_v2_local/ecm_gui_v2.exe $output
-python "$guiEvidence/smoke_gui.py" build_gui_v2_local/ecm_gui_v2.exe "${output}-nvml" --nvml
+python "$guiEvidence/smoke_gui_xrt.py" "$build/ecm_gui_v2.exe" $output
+python "$guiEvidence/smoke_gui_xrt.py" "$build/ecm_gui_v2.exe" "${output}-nvml" --nvml
 ```
 
 原始证据及探针保存在本机 Git 忽略目录 `data/experiments/xdna2_telemetry_20261203/`。在仓库根目录的 x64 Developer PowerShell 运行以下命令，复测结果写入新目录。探针使用 Windows SDK `10.0.26100.0`。启动 DXCore 采集后，在另一终端用该次输出目录执行 `sample_xrt.ps1`。脚本记录空闲、三轮 GEMM 和恢复功耗，以及每轮进程区间，用于和 DXCore 时间对齐。[探针源码](../../../data/experiments/xdna2_telemetry_20261203/npu_dxcore.cpp) · [功耗采样脚本](../../../data/experiments/xdna2_telemetry_20261203/sample_xrt.ps1)
