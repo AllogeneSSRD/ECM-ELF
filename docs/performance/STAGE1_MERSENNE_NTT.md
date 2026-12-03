@@ -6,6 +6,8 @@ CUDA Stage1 的 NTT 后端可对完整梅森模数 `M=2^p−1` 运行 Suyama Mon
 
 调优用法、采样口径和显存准入见 [Stage1 NTT 调优](../usage/TUNE.md)。4070 Ti 上从 107 到 5,242,877 位的完整 Edwards Stage1 曲线成本和并行吞吐见 [全位宽生产复测](STAGE1.md#07313-生产复测)。
 
+AMD NPU 上另有独立的 512 位 PARAM3 SIMD CIOS 原型，按完整 Stage1 主循环统计 1 至 32 tile 的批量吞吐。XDNA 的小域 NTT 则验证了模 12289 的变换和融合卷积。[PARAM3 主循环多列热图](STAGE1.md#xdna-2-param3-多列主循环吞吐) · [小域 NTT 原型](../development/NPU_NTT12289_DRAFT.md)
+
 ## P−1 的 128K PRPLL 准入与吞吐
 
 128K 是当前 type 71 和 74 的最小计划长度。PRPLL 原生整数形状允许低至 3 bit/word，但 128K 在 10 bit/word 以下会进入长进位，内建计划使用短进位。因而现有集成的最低指数为 `10 × 131072 = 1310720`，第一个可用的梅森质数指数是 1310723。两张卡都验证了 1310719 导出失败、1310723 导出并执行成功。生产 worker 按设备和指数生成计划。[PRPLL 最低位宽](https://github.com/preda/gpuowl/blob/6dd3d86112bc40f74fb4d280b830eae5c847b07d/src/FFTConfig.h#L56) · [PRPLL 进位选择](https://github.com/preda/gpuowl/blob/6dd3d86112bc40f74fb4d280b830eae5c847b07d/src/Gpu.cpp#L1518) · [计划长度集合](../../include/ecm/stage1/prpll_length.h)

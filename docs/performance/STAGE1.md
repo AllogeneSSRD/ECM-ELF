@@ -232,6 +232,31 @@ $report = 'data/experiments/stage1_gmp_ecm_cgbn_wsl/local_706/summary.json'
 
 第二张卡使用另一个设备对象，名称为 `NVIDIA GeForce RTX 4060 Laptop GPU`。主图脚本把这个报告与 ECM-ELF NTT 汇总、CGBN 报告和 Prime95 工作行／日志合并，将中位数及最小／最大值折算到 B1=100 万并输出 `comparison.csv`。当前 Edwards 主图在旧版合并数据的基础上加入生产复测结果。版本图读取旧版合并 CSV、0.63.17 NTT 矩阵和 Git 中的历史表，选择四个指数上各版本的最快已测配置，把折算秒／曲线取倒数，再输出数据明细 `selected.csv`。两组主图和版本图共用同一份 GMP-ECM 输入。[主图脚本](../../tools/bench/stage1/plot_ntt_cgbn_prime95.py) · [版本图脚本](../../tools/bench/stage1/plot_gpu_version_throughput.py)
 
+## XDNA 2 PARAM3 多列主循环吞吐
+
+本机 Ryzen AI 9 HX 370 的 Strix NPU 运行 512 位 Montgomery PARAM3，设备模乘使用 32 lane SIMD CIOS。矩阵横轴扫描 1 至 32 个计算 tile，按每列 4 个依次放置。纵轴为每 tile 的有效曲线数，取 1、2、4、8、16、32、64、128、256。少于 32 条时填充剩余 lane，超过 32 条时每 tile 依次处理多个 32-lane 块。每列有独立 shim，所有列在同一提交内并行计算。[XDNA 实现与复现](../development/XDNA_PARAM3_STAGE1_DRAFT.md)
+
+输入为 `N=65537·(2^495−31)`、起始 `sigma=20261203`、`B1=128` 和 `lcm(1,…,B1)`。从预置的 `P,2P` 推进 183 位，分为五段 32 位和末段 23 位。按[主图的主循环边界](#样本与计时)统计实际进入 ladder 的曲线步数。NPU 用完整分段主循环的同步墙钟，包含提交、搬运、运算和五次跨段状态回装，排除曲线构造、标量准备、首次编译与分配、预热、最终回读、GCD 和发布。每格完成独立 CPU 对拍后预热一次，取三个完整主循环样本。有效 `iter/s = Σ(有效曲线数 × 183) / Σ(主循环秒数)`。一个 iter 对应一条曲线的一次 ladder 位更新。[采集入口](../../tools/bench/bench_xdna_param3.py) · [矩阵原始样本与源码 SHA-256](../../data/experiments/xdna2_param3_multicol_20261203/matrix.jsonl)
+
+测量使用 Windows 平衡电源方案，测前设备模式为 Default。XRT `2.21.0`、NPU 驱动 `32.0.20102.4480`、固件 `1.1.2.64`、MLIR-AIE `1.4.5`、Peano `22.0.0.2026102001+4f5df13d`。本轮未连续采样功耗、频率或温度。[环境与电源状态](../../data/experiments/xdna2_param3_multicol_20261203/environment.log)
+
+![XDNA 2 PARAM3 Stage1 多列吞吐热图，横轴为计算 tile 数，纵轴为每 tile 的曲线数](attachments/xdna2-param3-stage1-throughput.png)
+
+上图绿线为各 tile 数的总吞吐峰值。中图按各 tile 数的峰值归一化，下图保留绝对吞吐。黑叉表示实测峰值批量，红圈表示达到该峰值 95% 的最小档。**从 1 到 32 tile，实测峰值均出现在 256 条/tile，达到各自峰值 95% 的最小档均为 64 条/tile。** 256 条/tile 时，32 tile 相对单 tile 的主循环吞吐为 31.96 倍。[逐格 CSV](../../data/benchmarks/xdna2_param3_multicol_20261203/throughput.csv) · [绘图入口](../../tools/bench/stage1/plot_xdna_param3.py)
+
+| 32 tile 的每 tile 曲线数 | 整批有效曲线 | 主循环 iter/s | 相对矩阵峰值 | 整批 p50 |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 1,024 | 1,675,383 | 94.96% | 111.75 ms |
+| **64** | **2,048** | **1,719,801** | **97.48%** | **217.45 ms** |
+| 128 | 4,096 | 1,750,918 | 99.24% | 428.07 ms |
+| 256 | 8,192 | 1,764,314 | 100% | 849.84 ms |
+
+对于持续供给的任务，32 tile × 64 条/tile 是矩阵中达到全局峰值 95% 的最小整批，p50 比峰值配置低 74.4%。若每次只有 1,024 条，32 tile × 32 条/tile 的主循环约 112 ms。同样的 1,024 条集中在 4 tile、每 tile 256 条时约为 848 ms。全阵列配置的吞吐为单列配置的 7.59 倍。低于 32 条/tile 时部分 SIMD lane 空置。32 tile 上从 16 增至 32 条/tile，主循环都约 112 ms，有效吞吐从 83.4 万升至 167.5 万 iter/s。
+
+全阵列交错复测 `32 / 64 / 128 / 256` 条/tile，每档 9 个主循环样本。依次得到 166.65、171.91、174.91、176.53 万 iter/s，64 条/tile 为复测峰值的 97.38%。此前一组独立候选复测中，256 条/tile 得到 203.83 万 iter/s，64 条/tile 得到 164.48 万 iter/s。该组波动原因尚待连续频率和功耗记录确认，图表的颜色与选点均取完整矩阵。[交错复测](../../data/experiments/xdna2_param3_multicol_20261203/interleaved-repeat.jsonl) · [测前与测后环境](../../data/experiments/xdna2_param3_multicol_20261203/interleaved-environment.log) · [独立候选复测](../../data/experiments/xdna2_param3_multicol_20261203/candidate-repeat.jsonl)
+
+288 个配置共得到 864 个正式样本。每格核对全部段边界的两组 `X:Z`、填充 lane 和末点 GCD，按格累计核对 6,475,392 个坐标及 269,808 个末点 GCD。生成 IR 核对了各配置的列和计算 tile 放置。[产物 SHA-256 与列布局](../../data/experiments/xdna2_param3_multicol_20261203/device-builds.csv)
+
 ## 按版本比较 GPU Stage1 吞吐
 
 四档固定使用 M2003、M4001、M8011、M16319。NTT 计算完整梅森模数，CGBN 计算同一输入剥除已知因子后的 1939、3600、7995、16272 位余因子。柱顶数值为折算到 B1=1,000,000 的曲线／秒，即 `曲线数 × 实测 B1 / (批次秒 × 1,000,000)`。每张卡、每种后端、每个版本各取已测可比配置中吞吐最高的一组，有重复样本时先取每组时间中位数。缺测组合留空。
