@@ -272,13 +272,18 @@
       <Item id="factor_digits" name="Factor digits" />
       <Item id="factor_bits" name="Factor bits" />
       <Item id="probability.axis_percent" name="Probability (%)" />
-      <Item id="monitoring_disabled" name="Monitoring disabled" />
+      <Item id="monitoring_disabled" name="NVML GPU monitoring disabled" />
       <Item id="driver" name="Driver " />
       <Item id="cuda_driver" name="CUDA (driver) " />
       <Item id="sm_count" name="SM count " />
       <Item id="cuda_cores" name="CUDA cores " />
       <Item id="vram" name="VRAM " />
       <Item id="unknown_sample" name="Unknown sample" />
+      <Item id="npu.engine_utilization" name="NPU engine utilization" />
+      <Item id="npu.estimated_power" name="NPU estimated power" />
+      <Item id="npu.memory_usage" name="Memory Usage:" />
+      <Item id="npu.total_columns" name="Total Columns:" />
+      <Item id="npu.telemetry_sources" name="Windows DXCore / AMD XRT · 1 s" />
       <Item id="gpu.frequency_summary_with_details" name="Core %u MHz  |  Memory %u MHz  |  %s" />
       <Item id="gpu_load" name="GPU load" />
       <Item id="memory_occupied" name="Memory occupied" />

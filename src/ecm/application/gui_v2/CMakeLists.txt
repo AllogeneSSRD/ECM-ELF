@@ -45,7 +45,7 @@ set(_old "${ECM_GUI_V2_ROOT}/src/ecm/application/gui")
 add_library(ecm_gui_v2_models STATIC "${_old}/worker_controller.cpp" "${_old}/worker_proc.cpp"
     "${_old}/toml_file.cpp" "${_old}/log_parse.cpp" "${_old}/platform_win32.cpp"
     "${_old}/results.cpp" "${_old}/worktodo_gen.cpp" "${_old}/probability_model.cpp" "${_old}/gpu_monitor.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/ui/localization_xml.cpp")
-target_sources(ecm_gui_v2_models PRIVATE pause_schedule.cpp worker_web.cpp worker_web_transport.cpp "${ECM_GUI_V2_ROOT}/src/io/files.cpp")
+target_sources(ecm_gui_v2_models PRIVATE npu_monitor.cpp pause_schedule.cpp worker_web.cpp worker_web_transport.cpp "${ECM_GUI_V2_ROOT}/src/io/files.cpp")
 # Keep generated configuration visible to incremental builds even in old caches
 # whose localized MSVC include scan did not record header dependencies.
 get_target_property(_gui_config_sources ecm_gui_v2 SOURCES)
@@ -58,6 +58,14 @@ set_property(SOURCE ${_gui_config_sources} ${_gui_model_sources} APPEND PROPERTY
     "${ECM_GUI_V2_ROOT}/src/ecm/application/configuration/generated/ecm_toml_schema.h"
     "${ECM_GUI_V2_ROOT}/src/ecm/application/configuration/generated/ecm_toml_template.h"
     "${ECM_GUI_V2_ROOT}/src/platform/generated/configuration_defaults.h")
+# These sources share the App layout. Keep the dependency visible to NMake
+# when the localized MSVC include scan misses headers.
+set_property(SOURCE app.cpp main_win32.cpp views/pages.cpp views/settings_window.cpp
+    views/gpu_clock_control.cpp views/group_order.cpp
+    "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/app_test.cpp"
+    "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/gpu_clock_test.cpp"
+    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/app.h;${CMAKE_CURRENT_SOURCE_DIR}/npu_monitor.h")
+set_property(SOURCE npu_monitor.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/npu_monitor.h")
 # The displayed version is used by the native entry point only.
 set_property(SOURCE main_win32.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/version.h"

@@ -534,8 +534,13 @@ void App::draw_probability(bool zh) {
         ImGui::PopID();}
 }
 void App::draw_gpu(bool zh) {
+    npu_page_drawn_ = true;
     gpu_presentations.clear();
-    if(!gpu.available()){ImGui::TextWrapped("%s",no_nvml?ecmgui_v2::ui::text("monitoring_disabled",zh):gpu.reason().c_str());return;}
+    if(!gpu.available()){
+        ImGui::TextWrapped("%s",no_nvml?ecmgui_v2::ui::text("monitoring_disabled",zh):gpu.reason().c_str());
+        draw_npu(zh);
+        return;
+    }
     for(const auto& device:gpu.devices()) {
         ImGui::PushID(device.index);
         auto& display=gpu_presentations[device.index];
@@ -591,6 +596,64 @@ void App::draw_gpu(bool zh) {
         ImGui::PopStyleVar();display.height=ImGui::GetItemRectMax().y-block_top;
         ImGui::PopID();
     }
+    draw_npu(zh);
+}
+
+void App::draw_npu(bool zh) {
+    const auto history = npu.history();
+    if (history.empty()) return;
+    const bool expanded = ImGui::CollapsingHeader("AMD NPU", ImGuiTreeNodeFlags_DefaultOpen);
+    if (ImGui::IsItemHovered()) {
+        const auto info = npu.info();
+        const auto columns = info.total_columns ? std::to_string(*info.total_columns) : "--";
+        ImGui::SetTooltip("%s\n%s %s\n%s", info.name.empty() ? "AMD NPU" : info.name.c_str(),
+                          ui::text("npu.total_columns", zh), columns.c_str(), ui::text("npu.telemetry_sources", zh));
+    }
+    if (!expanded) return;
+
+    const auto& latest = history.back();
+    const auto now = GetTickCount64();
+    const bool current = now - latest.ts_ms <= 2000;
+    const auto memory = std::string(ui::text("npu.memory_usage", zh)) + " " +
+        (current && !latest.memory_usage.empty() ? latest.memory_usage : "--");
+    ui::secondary_text(memory.c_str());
+
+    ImGui::PushID("amd-npu");
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {ImGui::GetStyle().ItemSpacing.x, 4 * ImGui::GetFontSize() / 15.f});
+    const auto colors = ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x > .5f);
+    std::vector<ui::ChartSeries> utilization{{ui::text("npu.engine_utilization", zh), colors.stage1, {}}};
+    std::vector<ui::ChartSeries> power{{ui::text("npu.estimated_power", zh), colors.warning, {}}};
+    const auto axis_end = current ? latest.ts_ms : now;
+    const double seconds = state.ui_gpu_history_seconds;
+    const double missing = std::numeric_limits<double>::quiet_NaN();
+    for (const auto& sample : history) {
+        const double x = (static_cast<double>(sample.ts_ms) - static_cast<double>(axis_end)) / 1000.0;
+        if (x < -seconds) continue;
+        utilization[0].points.push_back({x, sample.utilization.value_or(missing)});
+        power[0].points.push_back({x, sample.power_w.value_or(missing)});
+    }
+
+    char text[48];
+    if (current && latest.utilization) std::snprintf(text, sizeof(text), "%.1f / 100%%", *latest.utilization);
+    else std::snprintf(text, sizeof(text), "-- / 100%%");
+    utilization[0].readout = text;
+    if (current && latest.power_w) std::snprintf(text, sizeof(text), "%.3f W", *latest.power_w);
+    else std::snprintf(text, sizeof(text), "-- W");
+    power[0].readout = text;
+    power[0].readout_capacity = "999.999 W";
+
+    ui::ChartFormat format{true, true, "%.1f s", "%.1f%%", -seconds, 0};
+    format.show_y_ticks = format.show_axis_titles = format.legend_controls = false;
+    format.show_x_ticks = format.show_x_grid = false;
+    format.compact = true;
+    const auto time_axis = ui::text("seconds_from_latest_sample", zh);
+    ui::chart("utilization", utilization, time_axis, "%", zh, 100, 64, format);
+    format.percent_y = false;
+    format.y_format = "%.3f W";
+    ui::chart("power", power, time_axis, "W", zh, 0, 64, format);
+    npu_charts = 2;
+    ImGui::PopStyleVar();
+    ImGui::PopID();
 }
 bool App::edit_business(const std::string& table,const std::string& key,const std::string& value) {
     if(!ready||controller.busy()){status="Stop workers before editing workflow.";return false;}

@@ -284,6 +284,7 @@ int run(const Options& options, int show, FILE* log) {
     current_pet=&companion;
     struct ResetPetPointer{~ResetPetPointer(){current_pet=nullptr;}} reset_pet_pointer;
     app.initialize(options.config, options.no_nvml || show_components, false); app.test_float = options.detach_probe;
+    app.npu.start();
     if (!state.notice.empty()) app.trace(state.notice);
     if(!language_error.empty())app.toast(language_error,true);
     if(!fonts.notice.empty()){app.status=fonts.notice;app.trace(fonts.notice);}
@@ -442,6 +443,15 @@ int run(const Options& options, int show, FILE* log) {
              for(const auto&entry:app.group_order_curve_controls){const auto a=point(entry.second.first),b=point(entry.second.second);std::fprintf(log," curve%d=%ld,%ld",entry.first,(a.x+b.x)/2,(a.y+b.y)/2);}std::fprintf(log,"\n");}
             std::fprintf(log,"gpu_settings: seconds=%d",state.ui_gpu_history_seconds);
             for(int i=0;i<4;++i){const auto pos=point(app.gpu_range_controls[i]);std::fprintf(log," range%d=%ld,%ld",i,pos.x,pos.y);}std::fprintf(log,"\n");
+            if (app.npu_charts) {
+                const auto history = app.npu.history();
+                if (!history.empty()) {
+                    const auto& sample = history.back();
+                    std::fprintf(log, "npu_detail: charts=%u samples=%zu utilization=%.3f estimated_watts=%.3f total_columns=%u memory_usage=\"%s\"\n",
+                                 app.npu_charts, history.size(), sample.utilization.value_or(-1), sample.power_w.value_or(-1),
+                                 app.npu.info().total_columns.value_or(0), sample.memory_usage.c_str());
+                }
+            }
             const auto primary_control=point(app.primary_offset_control),secondary_control=point(app.secondary_offset_control);
             const auto settings_close=point(app.settings_close),settings_expand=point(app.settings_expand);
             std::fprintf(log,"settings_sample: open=%d category=%d stacked=%d icons=%d close=%ld,%ld expand=%ld,%ld min=%.0f,%.0f max=%.0f,%.0f",app.settings_open,app.settings_category,app.settings_sidebar_stacked,app.navigation_icon_count,settings_close.x,settings_close.y,settings_expand.x,settings_expand.y,app.settings_min.x,app.settings_min.y,app.settings_max.x,app.settings_max.y);

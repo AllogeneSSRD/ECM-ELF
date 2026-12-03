@@ -4,6 +4,7 @@
 #include "gpu_details.h"
 #include "gpu_clocks.h"
 #include "gpu_clock_automation.h"
+#include "npu_monitor.h"
 #include "pause_schedule.h"
 #include "worker_web.h"
 #include "ui/widgets.h"
@@ -77,6 +78,8 @@ public:
     ecmgui::WorkerController controller;
     ecmgui::ResultStore results;
     ecmgui::GpuMonitor gpu;
+    NpuMonitor npu;
+    unsigned npu_charts = 0;
     GpuDetailsCache gpu_details;
     GpuClocks gpu_clocks;
     struct ClockDraft {ClockRange range;bool initialized=false,automatic=false;std::string message_key;};
@@ -286,6 +289,7 @@ private:
     float log_height_ratio_=.28f;
     int log_last_worker_=-1;
     int drawn_center_page_=-1;
+    bool npu_page_drawn_ = false;
     std::string result_order_selection_;
     std::optional<size_t> result_order_index_;
     std::map<size_t,std::vector<OrderRecord>> result_order_records_;
@@ -304,6 +308,7 @@ private:
     void draw_generator(bool zh);
     void draw_probability(bool zh);
     void draw_gpu(bool zh);
+    void draw_npu(bool zh);
     void draw_settings(bool zh);
     void configure_worker_web();
     bool save_worker_web_token(std::string& token,std::string& error);

@@ -272,13 +272,18 @@
       <Item id="factor_digits" name="因子十进制位数" />
       <Item id="factor_bits" name="因子二进制位数" />
       <Item id="probability.axis_percent" name="概率（%）" />
-      <Item id="monitoring_disabled" name="监控已禁用" />
+      <Item id="monitoring_disabled" name="NVML GPU 监控已禁用" />
       <Item id="driver" name="驱动 " />
       <Item id="cuda_driver" name="CUDA（驱动支持） " />
       <Item id="sm_count" name="SM 数量 " />
       <Item id="cuda_cores" name="CUDA 核心数 " />
       <Item id="vram" name="显存 " />
       <Item id="unknown_sample" name="采样未知" />
+      <Item id="npu.engine_utilization" name="NPU 引擎使用率" />
+      <Item id="npu.estimated_power" name="NPU 估算功耗" />
+      <Item id="npu.memory_usage" name="内存用量：" />
+      <Item id="npu.total_columns" name="总列数：" />
+      <Item id="npu.telemetry_sources" name="Windows DXCore / AMD XRT · 1 秒" />
       <Item id="gpu.frequency_summary_with_details" name="核心 %u MHz  |  显存 %u MHz  |  %s" />
       <Item id="gpu_load" name="GPU 利用率" />
       <Item id="memory_occupied" name="显存占用" />

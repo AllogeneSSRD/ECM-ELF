@@ -96,11 +96,13 @@ int main(int argc,char** argv){
     const int writes=count(0),resets=count(1);
     {
         UiState state;state.ui_language="en";App app(state,log);
-        const auto toml=out/"ecm.toml";const std::string original="# retained comment\n[shared]\nworktodo = \"queue.txt\"\nb2_ratio = 1000\n[stage1]\ntarget = \"cpu\"\n[gui]\nNumWorkers = 1\n";
+        const auto toml=out/"ecm.toml";const std::string original="# retained comment\nconfig_version = 4\n"
+            "[shared]\nworktodo_file = \"queue.txt\"\nworker_count = 1\n"
+            "[stage1]\ntarget = \"cpu\"\n[stage2]\nb2_ratio = 1000\n[worker.1]\nautostart = false\n";
         write(toml,original);assert(app.load_config(toml.u8string()));app.autostart_pending=false;
         assert(app.save_gpu_clock_range(a,{2600,2600}));assert(!app.config.dirty());
         assert(read(toml).find("# retained comment")!=std::string::npos&&read(toml).find(a+":2600-2600")!=std::string::npos);
-        assert(app.edit_business("shared","b2_ratio","2000"));assert(app.save_gpu_clock_range(b,{210,3000}));
+        assert(app.edit_business("stage2","b2_ratio","2000"));assert(app.save_gpu_clock_range(b,{210,3000}));
         assert(app.config.dirty()&&app.config.get("shared","b2_ratio")=="2000");
         ecmgui::TomlFile disk;assert(disk.load(toml.u8string(),error));assert(disk.get("shared","b2_ratio")=="1000");
         assert(parse_clock_profiles(disk.get("gui","gpu_clock_ranges"),profiles)&&profiles.size()==2);

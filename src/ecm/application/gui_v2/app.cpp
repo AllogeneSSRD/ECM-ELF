@@ -702,6 +702,8 @@ bool App::move_page(int page,bool right) {
     toast(ui::text(right?"moved_right":"moved_left",state.ui_language=="zh"));return true;
 }
 void App::draw(ui::Settings& pending, const ui::Settings& active, const ui::Fonts& fonts) {
+    npu_page_drawn_ = false;
+    npu_charts = 0;
     if(state.ui_page==5){state.ui_page=drawn_center_page_>=0&&drawn_center_page_!=5?drawn_center_page_:0;open_settings();}
     if(ImGui::GetIO().KeyCtrl&&ImGui::IsKeyPressed(ImGuiKey_Comma,false))open_settings();
     navigation_icon_count=0;
@@ -917,6 +919,7 @@ void App::draw(ui::Settings& pending, const ui::Settings& active, const ui::Font
     }
     focus_right_=false;
     for(int page:closed_pages)move_page(page,false);
+    npu.set_active(npu_page_drawn_);
     sync_dock_tabs();
     if(const auto old=ImGui::FindWindowByName("Tools###v2.tools"))right_container_present=old->Active;
     if (test_float) {
