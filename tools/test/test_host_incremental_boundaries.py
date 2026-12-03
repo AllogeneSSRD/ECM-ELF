@@ -77,9 +77,9 @@ def main():
 
     def build(phase, kind):
         if kind == 'stage1':
-            script, flags = 'build_stage1_local.ps1', ['-BuildDir', s1, '-Tiers', '384,1024', '-HostOnly']
+            script, flags = 'internal/build_legacy_stage1.ps1', ['-BuildDir', s1, '-Tiers', '384,1024', '-HostOnly']
         elif kind == 'stage2':
-            script, flags = 'build_stage2_local.ps1', ['-Build', s2, '-HostOnly']
+            script, flags = 'internal/build_legacy_stage2.ps1', ['-Build', s2, '-HostOnly']
         else:
             script, flags = 'internal/build_gui.ps1', ['-BuildDir', args.gui_build.resolve()]
         command = list(map(str, ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',

@@ -39,6 +39,8 @@ inline LaunchConfig read_launch_config(const std::string& config, int worker,
 int run_cpu_stage2(int argc, char** argv, const LaunchConfig* launch = nullptr);
 
 using GpuEntry = int (*)(int argc, char** argv, const LaunchConfig* launch);
-int run_combined_stage2(int argc, char** argv, GpuEntry gpu);
+using GpuAvailable = bool (*)(std::string_view backend, int device);
+int run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvailable available = nullptr);
+int run_gpu_stage2(int argc, char** argv, const LaunchConfig* launch);
 
 } // namespace ecm_stage2

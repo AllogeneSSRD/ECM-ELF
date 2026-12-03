@@ -33,7 +33,7 @@ def main():
     fake = a.output/'mismatched_build'
     fake.mkdir()
     (fake/'build_manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
-    command = [str(a.pwsh), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT/'tools/build/build_stage2_local.ps1'),
+    command = [str(a.pwsh), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT/'tools/build/internal/build_legacy_stage2.ps1'),
                '-HostOnly', '-Build', str(fake), '-Engine', manifest['engine'],
                '-Arch', manifest['architecture'], '-GlBackend', manifest['gl_backend'],
                '-OuterUnrollU', str(manifest['outer_unroll_u']), '-AddSubMask', str(manifest['add_sub_mask']),

@@ -31,4 +31,4 @@ $PSBoundParameters['Build'] = $Build
 $PSBoundParameters['Engine'] = $Engine
 $PSBoundParameters['BuildRole'] = 'dev'
 $PSBoundParameters['AddSubMask'] = $AddSubMask
-& (Join-Path $PSScriptRoot 'build_stage2_local.ps1') @PSBoundParameters
+& (Join-Path $PSScriptRoot 'internal/build_legacy_stage2.ps1') @PSBoundParameters

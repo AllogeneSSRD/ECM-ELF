@@ -617,8 +617,13 @@ bool stage1_save_construction(const std::string& name, Stage1Options& opt, std::
 }
 
 bool stage1_selection_error(const ecm_stage1::Selection& selection, std::string& error) {
+#if defined(ECM_STAGE1_DLL_PILOT)
+    constexpr bool cuda_thread_supported = true;
+#else
+    constexpr bool cuda_thread_supported = ECM_HAS_CUDA_STAGE1 != 0;
+#endif
     if (selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Thread &&
-        (!ECM_HAS_CUDA_STAGE1 || selection.target != ecm_stage1::ExecutionTarget::Gpu ||
+        (!cuda_thread_supported || selection.target != ecm_stage1::ExecutionTarget::Gpu ||
          selection.curve != ecm_stage1::CurveModel::Edwards)) {
         error = "Stage1 thread requires the CUDA GPU Edwards worker";
         return true;

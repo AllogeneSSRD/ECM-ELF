@@ -27,10 +27,10 @@
 .PARAMETER Gmp / OpenSslRoot / OpenClRoot  Override the dependency paths when they are not the defaults.
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\build_stage1_local.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\internal\build_legacy_stage1.ps1
 .EXAMPLE
     # fast iteration on one tier while testing a kernel change
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\build_stage1_local.ps1 -Tiers 5120 -FullRebuild
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\internal\build_legacy_stage1.ps1 -Tiers 5120 -FullRebuild
 #>
 param(
     [string]$BuildDir = "",
@@ -58,14 +58,15 @@ if ($HostOnly -and ($FullRebuild -or -not $Incremental)) { throw 'HostOnly and f
 if ($Extra -match '(?i)(?:^|\s)-(?:S|B|G)(?:\s|$)|-D(?:CMAKE_(?:CUDA_COMPILER|CUDA_HOST_COMPILER|CXX_COMPILER|BUILD_TYPE)|ECM_CUDA_(?:ARCHITECTURES|PTX_ARCH|EMBED_PTX|COMPRESS|ENABLE_PRAC|ISOLATE_TIERS)|ECM_TIERS)(?::\w+)?=') {
     throw 'Extra cannot override toolchain, architecture, output or named build policy; use the corresponding build parameters'
 }
-$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-. (Join-Path $PSScriptRoot 'internal/gmp_dependency.ps1')
+$buildRoot = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent (Split-Path -Parent $buildRoot)
+. (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
 $gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp
 $Gmp = $gmpDependency.Root
 if (-not $OpenSslRoot) { $OpenSslRoot = "D:/code/vcpkg/installed/x64-windows" }
-. (Join-Path $PSScriptRoot 'internal/cuda_toolchain.ps1')
-. (Join-Path $PSScriptRoot 'internal/cuda_build_state.ps1')
-. (Join-Path $PSScriptRoot 'internal/cuda_build_profile.ps1')
+. (Join-Path $PSScriptRoot 'cuda_toolchain.ps1')
+. (Join-Path $PSScriptRoot 'cuda_build_state.ps1')
+. (Join-Path $PSScriptRoot 'cuda_build_profile.ps1')
 $Tiers = Get-EcmStage1Tiers $Tiers
 $cuda = Resolve-EcmCudaToolkit -Archs $Arch -CudaRoot $CudaRoot
 $vc = Resolve-EcmVcEnvironment $cuda -VcVars $VcVars
@@ -127,7 +128,7 @@ Write-Host "   role=$BuildRole profile=$($buildProfile.Key) leaf=$BuildDir"
 # nvcc reads a BOM-less source file as GBK; a CJK comment then swallows the next line of
 # code (that silently removed `#define CHECKPOINT_VERSION` once).  tools/diag/ensure_bom.ps1
 # restores the BOM state git HEAD has, for every tracked source under kernels/ and src/.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "..\diag\ensure_bom.ps1")
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "..\..\diag\ensure_bom.ps1")
 if ($LASTEXITCODE -ne 0) { throw "source encoding check failed" }
 & cmd.exe /c "$($vc.Setup) && cmake $cfg" | Select-String -Pattern 'device code|PTX embedded|no PTX|Error|MERSENNE' |
     ForEach-Object { "   $($_.Line.Trim())" }
@@ -141,7 +142,7 @@ if ($FullRebuild) {
 $engineArgs = @('-BuildDir', $BuildDir, '-Jobs', $Jobs, '-VcVars', $VcVars, '-VcVersion', $vc.Version)
 if (-not $Incremental) { $engineArgs += '-Rebuild' }
 if ($HostOnly) { $engineArgs += '-HostOnly' }
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "internal\parallel_nvcc.ps1") @engineArgs
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "parallel_nvcc.ps1") @engineArgs
 if ($LASTEXITCODE -ne 0) { throw "Stage1 build failed ($LASTEXITCODE)" }
 Copy-Item -LiteralPath (Join-Path $Gmp 'bin/gmp-10.dll') -Destination $BuildDir -Force
 
@@ -161,7 +162,7 @@ if (Test-Path $exe) {
     throw "no ecm_cuda.exe in $BuildDir"
 }
 
-. (Join-Path $PSScriptRoot 'internal/stage1_release_sources.ps1')
+. (Join-Path $PSScriptRoot 'stage1_release_sources.ps1')
 Assert-EcmBuildProfile $BuildDir $buildProfile -ReadOnly
 $localObjects = [ordered]@{}
 foreach ($obj in (Get-Stage1CudaObjects $BuildDir)) {
@@ -174,7 +175,7 @@ foreach ($obj in (Get-Stage1CudaObjects $BuildDir)) {
         library = (Get-FileHash (Join-Path $Gmp 'lib/gmp.lib')).Hash; runtime = (Get-FileHash (Join-Path $Gmp 'bin/gmp-10.dll')).Hash };
     architecture = $Arch; cuda_root = $cuda.Root; toolkit = $cuda.VersionText;
     host_compiler = $vc.Compiler; host_version = $vc.Version;
-    source_inventory_sha256 = (Get-FileHash (Join-Path $PSScriptRoot 'internal/cuda_sources.cmake')).Hash;
+    source_inventory_sha256 = (Get-FileHash (Join-Path $PSScriptRoot 'cuda_sources.cmake')).Hash;
     source_hashes = (Get-Stage1ReleaseSources $repo -EnablePrac:$EnablePrac -BuildDir $BuildDir);
     objects = $localObjects; executable_sha256 = (Get-FileHash -LiteralPath $exe).Hash
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $BuildDir 'stage1_local_manifest.json') -Encoding utf8

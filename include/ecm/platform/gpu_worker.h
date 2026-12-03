@@ -27,6 +27,16 @@ inline bool combined_stage2_worker(const std::filesystem::path &exe) {
     return has_worker_marker(exe,"ecm_combined_stage2_worker");
 }
 
+inline std::filesystem::path backend_module_path(const std::filesystem::path& directory,
+                                                 const char* filename) {
+    const auto adjacent = directory / filename;
+    std::error_code error;
+    if (std::filesystem::is_regular_file(adjacent, error)) return adjacent;
+    const auto legacy = directory / "backends" / filename;
+    if (std::filesystem::is_regular_file(legacy, error)) return legacy;
+    return adjacent;
+}
+
 // Driver enumeration only. No context allocation on either adapter.
 inline bool cuda_visible(int index) {
     const auto dll = LoadLibraryExW(L"nvcuda.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);

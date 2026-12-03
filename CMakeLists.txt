@@ -30,8 +30,20 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(OpenCL REQUIRED)
-find_package(OpenSSL REQUIRED)
+option(ECM_STAGE1_DLL_PILOT "Use the experimental Windows Stage1/Stage2 DLL host" OFF)
+option(ECM_BUILD_OPENCL_STAGE1_MODULE "Build the experimental OpenCL Stage1/Stage2 DLL" OFF)
+option(ECM_BUILD_CUDA_STAGE1_MODULE "Build the experimental CUDA Stage1/Stage2 DLL" OFF)
+option(ECM_BUILD_TOOLS "Build the bench/test/disasm helper executables under tools/" ON)
+option(ECM_BUILD_OPENCL_STAGE2 "Build native OpenCL Stage2 with the production save/queue driver" OFF)
+if((ECM_STAGE1_DLL_PILOT OR ECM_BUILD_OPENCL_STAGE1_MODULE OR ECM_BUILD_CUDA_STAGE1_MODULE) AND NOT WIN32)
+    message(FATAL_ERROR "The Stage1 DLL trial requires Windows")
+endif()
+if(NOT ECM_STAGE1_DLL_PILOT OR ECM_BUILD_OPENCL_STAGE1_MODULE OR ECM_BUILD_OPENCL_STAGE2 OR ECM_BUILD_TOOLS)
+    find_package(OpenCL REQUIRED)
+endif()
+if(NOT ECM_STAGE1_DLL_PILOT)
+    find_package(OpenSSL REQUIRED)
+endif()
 
 # Desktop GMP (vcpkg x64-windows). Android uses ECM_ANDROID_GMP_ROOT in app/CMakeLists.txt.
 #
@@ -85,7 +97,6 @@ endif()
 message(STATUS "GMP: include=${GMP_INCLUDE_DIR} lib=${GMP_LIBRARY}")
 
 option(ECM_BUILD_CPU_STAGE2 "Build standalone CPU Edwards Stage2" OFF)
-option(ECM_BUILD_OPENCL_STAGE2 "Build native OpenCL Stage2 with the production save/queue driver" OFF)
 if(ECM_BUILD_OPENCL_STAGE2)
     if(NOT WIN32)
         message(FATAL_ERROR "The shared Stage2 queue driver currently requires Windows")
@@ -103,6 +114,7 @@ endfunction()
 
 # OpenCL backend library (static) for tests and later integration.
 # Includes the runtime-config TU so every linker of this lib gets ecm_runtime_config().
+if(OpenCL_FOUND)
 add_library(cgbn_opencl STATIC
     src/opencl/runtime/runtime.cpp
     src/ecm/application/configuration/runtime.cpp
@@ -132,6 +144,7 @@ add_custom_target(ecm_opencl_resources
         "${CMAKE_BINARY_DIR}/opencl_resources"
     COMMENT "Syncing OpenCL production resources")
 add_dependencies(cgbn_opencl ecm_opencl_resources)
+endif()
 
 # The Stage1 driver and CPU paths are identical source files in the OpenCL and
 # CUDA executables. Keep one source inventory while compiling them per target:
@@ -181,8 +194,7 @@ function(ecm_stage1_identity_sidecar target)
         "${_stage1_identity_file}" "$<TARGET_FILE_DIR:${target}>/ecm_stage1_build_identity.txt")
 endfunction()
 
-add_executable(ecm
-    ${ECM_STAGE1_COMMON_SOURCES}
+set(_ecm_opencl_stage1_sources
     src/opencl/stage1/edwards/workflow.cpp
     src/opencl/stage1/montgomery/workflow.cpp
     src/opencl/stage1/montgomery/engine.cpp
@@ -193,6 +205,20 @@ add_executable(ecm
     src/opencl/arithmetic/path_registry.cpp
     src/opencl/diagnostics/selftest.cpp
 )
+add_executable(ecm ${ECM_STAGE1_COMMON_SOURCES})
+if(ECM_STAGE1_DLL_PILOT)
+    include(tools/build/internal/ecm_stage2_cpu_host.cmake)
+    target_sources(ecm PRIVATE src/application/cli/backend_module.cpp
+        src/ecm/application/configuration/runtime.cpp src/platform/fingerprint.cpp
+        src/common/stage2/input.cpp src/common/stage2/queue.cpp
+        src/ecm/stage2/process_control.cpp src/io/stage2_checkpoint.cpp)
+    target_compile_definitions(ecm PRIVATE ECM_STAGE1_DLL_PILOT=1
+        ecm_init=ecm_stage1_compat_init ecm_clear=ecm_stage1_compat_clear)
+    target_link_libraries(ecm ecm_stage2_cpu_host)
+else()
+    target_sources(ecm PRIVATE ${_ecm_opencl_stage1_sources})
+    target_link_libraries(ecm OpenCL::OpenCL OpenSSL::Crypto OpenSSL::SSL cgbn_opencl)
+endif()
 ecm_stage1_identity_sidecar(ecm)
 ecm_track_nmake_host_dependencies(ecm)
 
@@ -213,17 +239,45 @@ target_include_directories(ecm PRIVATE
     ${CMAKE_SOURCE_DIR}/src
 )
 
-target_link_libraries(ecm
-    OpenCL::OpenCL
-    OpenSSL::Crypto
-    OpenSSL::SSL
-    cgbn_opencl
-)
 if(WIN32)
     target_link_libraries(ecm shell32)
 endif()
 
 ecm_target_link_gmp(ecm)
+
+function(ecm_stage1_module_target target filename)
+    set(module_sources ${ECM_STAGE1_COMMON_SOURCES} ${ECM_STAGE2_HOST_SOURCES}
+        src/application/cli/stage2_module.cpp src/application/cli/stage1_module.cpp ${ARGN})
+    list(REMOVE_DUPLICATES module_sources)
+    target_sources(${target} PRIVATE ${module_sources})
+    target_compile_definitions(${target} PRIVATE ECM_STAGE1_MODULE_WORKER=1 ECM_STAGE2_MODULE=1 _CRT_SECURE_NO_WARNINGS)
+    target_include_directories(${target} PRIVATE include src)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/bigobj>")
+    endif()
+    ecm_track_nmake_host_dependencies(${target})
+    ecm_target_link_gmp(${target})
+    set_target_properties(${target} PROPERTIES OUTPUT_NAME "${filename}"
+        ARCHIVE_OUTPUT_NAME "${target}" PDB_NAME "${target}")
+endfunction()
+
+if(ECM_BUILD_OPENCL_STAGE1_MODULE)
+    include(tools/build/internal/opencl_stage2_ops.cmake)
+    add_library(ecm_opencl_module SHARED)
+    ecm_stage1_module_target(ecm_opencl_module ecm_opencl
+        ${_ecm_opencl_stage1_sources} src/opencl/stage2/engine.cpp)
+    target_compile_definitions(ecm_opencl_module PRIVATE ECM_STAGE2_OPENCL=1)
+    target_compile_options(cgbn_opencl PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    ecm_track_nmake_host_dependencies(cgbn_opencl)
+    target_link_libraries(ecm_opencl_module cgbn_opencl OpenCL::OpenCL ecm_opencl_stage2_ops)
+    add_library(ecm_stage1_dll_wrong_abi SHARED EXCLUDE_FROM_ALL tools/test/stage1_dll_wrong_abi.cpp)
+    target_include_directories(ecm_stage1_dll_wrong_abi PRIVATE include)
+    target_compile_options(ecm_stage1_dll_wrong_abi PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    add_custom_target(ecm_opencl_module_payload ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/src/opencl/resources"
+            "$<TARGET_FILE_DIR:ecm_opencl_module>/opencl_resources"
+        DEPENDS ecm_opencl_module)
+endif()
 
 # indicators.hpp contains Unicode block characters for progress
 # bars. MSVC's GBK code page misparses them; /utf-8 tells the compiler to
@@ -286,9 +340,11 @@ endif()
 set(ECM_CUDA_ARCHITECTURES "80" CACHE STRING
     "CUDA compute capabilities for ecm_cuda (e.g. 89 for RTX 40-series)")
 
-if(ECM_ENABLE_CUDA)
+if(ECM_ENABLE_CUDA OR ECM_BUILD_CUDA_STAGE1_MODULE)
     enable_language(CUDA)
+endif()
 
+if(ECM_ENABLE_CUDA)
     option(ECM_BUILD_CUDA_STAGE2_PROBE "Build the standalone production-engine Stage2 relocation probe" OFF)
     if(ECM_BUILD_CUDA_STAGE2_PROBE)
         add_executable(relocation_probe tools/test/stage2_relocation_probe.cpp
@@ -338,41 +394,22 @@ if(ECM_ENABLE_CUDA)
         endif()
     endif()
 
-    set(CGBN_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/third_party/cgbn/include" CACHE PATH "CGBN include directory")
-    if(NOT EXISTS "${CGBN_INCLUDE_DIR}/cgbn/cgbn.h")
-        message(FATAL_ERROR "CGBN header not found at ${CGBN_INCLUDE_DIR}/cgbn/cgbn.h")
-    endif()
-    option(ECM_CUDA_ENABLE_PRAC "Build Montgomery PARAM0 PRAC and resident Stage1 kernels" ON)
+endif()
 
-    include("${CMAKE_SOURCE_DIR}/tools/build/internal/cuda_timing.cmake")
-    if(DEFINED ECM_CUDA_ISOLATE_TIERS AND NOT ECM_CUDA_ISOLATE_TIERS)
-        message(FATAL_ERROR "Stage1 grouped layout was removed; use generated modules in a new build directory")
-    endif()
-    include("${CMAKE_SOURCE_DIR}/tools/build/internal/cuda_modules.cmake")
-    ecm_stage1_generate_modules()
-    add_executable(ecm_cuda
-        ${ECM_STAGE1_COMMON_SOURCES}
-        ${ECM_STAGE1_CUDA_SOURCES})
-    ecm_stage1_identity_sidecar(ecm_cuda)
-
-    if(ECM_CUDA_ENABLE_PRAC)
-        add_library(ecm_cuda_prac OBJECT ${ECM_STAGE1_PRAC_SOURCES})
-        target_sources(ecm_cuda PRIVATE $<TARGET_OBJECTS:ecm_cuda_prac>)
-    else()
-        target_sources(ecm_cuda PRIVATE ${ECM_STAGE1_PRAC_DISABLED_SOURCES})
-    endif()
-    ecm_track_nmake_host_dependencies(ecm_cuda)
-    target_compile_definitions(ecm_cuda PRIVATE NTT_GL_FIXED_MODE=3 NTT_OUTER_UNROLL_U=0 NTT_GL_ADD_SUB_MASK=1)
+# The linked worker and the optional DLL use the same Stage1 kernel settings.
+function(ecm_configure_cuda_stage1 target)
+    ecm_track_nmake_host_dependencies(${target})
+    target_compile_definitions(${target} PRIVATE NTT_GL_FIXED_MODE=3 NTT_OUTER_UNROLL_U=0 NTT_GL_ADD_SUB_MASK=1)
     # PRAC is selected at link time so ordinary CUDA compile rules stay stable.
-    target_compile_definitions(ecm_cuda PRIVATE ECM_HAS_CUDA_STAGE1=1)
+    target_compile_definitions(${target} PRIVATE ECM_HAS_CUDA_STAGE1=1)
     # CGBN uses uint32_t without including stdint.h. CUDA 12.6 does not provide
     # that transitive include; keep the compatibility fix in our tracked build.
-    target_compile_options(ecm_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--pre-include=stdint.h>)
+    target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--pre-include=stdint.h>)
     message(STATUS "ecm_cuda: Montgomery PARAM0 PRAC and resident kernels ${ECM_CUDA_ENABLE_PRAC}")
 
-    set_target_properties(ecm_cuda PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON
                                               CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
-    target_include_directories(ecm_cuda PRIVATE
+    target_include_directories(${target} PRIVATE
         ${CMAKE_SOURCE_DIR}/include
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/src/cuda/runtime
@@ -431,12 +468,12 @@ if(ECM_ENABLE_CUDA)
                        "device code: ${_ecm_cuda_arches}")
     endif()
 
-    set_target_properties(ecm_cuda PROPERTIES
+    set_target_properties(${target} PROPERTIES
         CUDA_ARCHITECTURES "${_ecm_cuda_arches}"
     )
 
     if(ECM_CUDA_COMPRESS)
-        target_compile_options(ecm_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-Xfatbin;-compress-all>)
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-Xfatbin;-compress-all>)
         message(STATUS "ecm_cuda: fatbin compression ON, device code for ${_ecm_cuda_arches}")
     else()
         message(STATUS "ecm_cuda: device code for ${_ecm_cuda_arches} (uncompressed)")
@@ -453,7 +490,7 @@ if(ECM_ENABLE_CUDA)
     # dedicated NMake build in the README sets it ON.
     option(ECM_CUDA_FULL_BUILD "Compile the full CGBN kernel set instead of the dev build (N<=1024)" OFF)
     if(ECM_CUDA_FULL_BUILD)
-        target_compile_definitions(ecm_cuda PRIVATE ECM_CUDA_FULL_BUILD)
+        target_compile_definitions(${target} PRIVATE ECM_CUDA_FULL_BUILD)
     endif()
 
     # PROBE ONLY (docs/performance/STAGE1.md): make the fused double-and-add run its
@@ -463,7 +500,7 @@ if(ECM_ENABLE_CUDA)
     # Default 1 = the correct kernel.
     set(ECM_PROBE_ADD_DENSITY "1" CACHE STRING
         "PROBE ONLY: run the fused add every k-th bit (k>1 = wrong results, for timing)")
-    target_compile_definitions(ecm_cuda PRIVATE ECM_PROBE_ADD_DENSITY=${ECM_PROBE_ADD_DENSITY})
+    target_compile_definitions(${target} PRIVATE ECM_PROBE_ADD_DENSITY=${ECM_PROBE_ADD_DENSITY})
 
     # PROBE ONLY (docs/performance/STAGE1.md): replace the ladder step with a
     # windowed-chain op mix -- one xz doubling per bit plus one REAL differential addition
@@ -472,7 +509,7 @@ if(ECM_ENABLE_CUDA)
     # Default 0 = probe off, correct kernel.
     set(ECM_PROBE_CHAIN_W "0" CACHE STRING
         "PROBE ONLY: chain op mix with one projective-difference add every M bits (wrong results)")
-    target_compile_definitions(ecm_cuda PRIVATE ECM_PROBE_CHAIN_W=${ECM_PROBE_CHAIN_W})
+    target_compile_definitions(${target} PRIVATE ECM_PROBE_CHAIN_W=${ECM_PROBE_CHAIN_W})
 
     # Kernel launch/occupancy tunables (docs/performance/STAGE1.md).  TPB must
     # match the launch config in src/cuda/stage1/montgomery/runtime.cu, hence compile-time.  Defaults
@@ -482,7 +519,7 @@ if(ECM_ENABLE_CUDA)
     # (TPB=512 halves the block count and measures -15%).
     set(ECM_TPB "128" CACHE STRING "CUDA block size for the CGBN stage-1 kernel")
     set(ECM_MAX_ROTATION "1" CACHE STRING "CGBN MAX_ROTATION (limb rotation in the multiply)")
-    target_compile_definitions(ecm_cuda PRIVATE ECM_TPB=${ECM_TPB} ECM_MAX_ROTATION=${ECM_MAX_ROTATION})
+    target_compile_definitions(${target} PRIVATE ECM_TPB=${ECM_TPB} ECM_MAX_ROTATION=${ECM_MAX_ROTATION})
 
     # These controls only applied to the removed grouped source files. Refuse an
     # explicit request rather than silently ignoring it in generated modules.
@@ -496,9 +533,9 @@ if(ECM_ENABLE_CUDA)
     # ECM_TIERS was validated and normalized before source identity/configuration.
     if(NOT ECM_TIERS STREQUAL "")
         string(REPLACE "," ";" tier_list "${ECM_TIERS}")
-        target_compile_definitions(ecm_cuda PRIVATE ECM_TIERS_RESTRICTED)
+        target_compile_definitions(${target} PRIVATE ECM_TIERS_RESTRICTED)
         foreach(tier IN LISTS tier_list)
-            target_compile_definitions(ecm_cuda PRIVATE ECM_TIER_${tier})
+            target_compile_definitions(${target} PRIVATE ECM_TIER_${tier})
             # The 512- and 1024-bit tiers are guarded by their CGBN TYPEDEF NAME, not by
             # their number (cgbn_params_small = 512, cgbn_params_medium = 1024), so
             # -DECM_TIERS=1024 used to define ECM_TIER_1024 while every guard asked for
@@ -506,9 +543,9 @@ if(ECM_ENABLE_CUDA)
             # dispatch fell through to the next tier (observed: a 991-bit N ran on the
             # 4608-bit suyama kernel, 5x slower, with t = 3617).  Define both spellings.
             if(tier STREQUAL "512")
-                target_compile_definitions(ecm_cuda PRIVATE ECM_TIER_small)
+                target_compile_definitions(${target} PRIVATE ECM_TIER_small)
             elseif(tier STREQUAL "1024")
-                target_compile_definitions(ecm_cuda PRIVATE ECM_TIER_medium)
+                target_compile_definitions(${target} PRIVATE ECM_TIER_medium)
             endif()
         endforeach()
         message(STATUS "ecm_cuda: kernel tiers restricted to ${tier_list}")
@@ -521,13 +558,13 @@ if(ECM_ENABLE_CUDA)
     # it can be set per bit width; see docs/performance/STAGE1.md 5.7.
     set(ECM_REG_TARGET_FORCE "0" CACHE STRING "force one __maxnreg__ register target for all tiers (0 = per-tier table)")
     if(NOT ECM_REG_TARGET_FORCE STREQUAL "0")
-        target_compile_definitions(ecm_cuda PRIVATE ECM_REG_TARGET_FORCE=${ECM_REG_TARGET_FORCE})
+        target_compile_definitions(${target} PRIVATE ECM_REG_TARGET_FORCE=${ECM_REG_TARGET_FORCE})
         message(STATUS "ecm_cuda: forcing __maxnreg__(${ECM_REG_TARGET_FORCE}) on every kernel tier")
     endif()
 
     # A/B the two orderings of the fused ladder step (same arithmetic; see the header).
     set(ECM_STEP_VARIANT "1" CACHE STRING "1 = double_add_v2 (historical), 2 = explicit-prep variant")
-    target_compile_definitions(ecm_cuda PRIVATE ECM_STEP_VARIANT=${ECM_STEP_VARIANT})
+    target_compile_definitions(${target} PRIVATE ECM_STEP_VARIANT=${ECM_STEP_VARIANT})
 
     set(ECM_CGBN_SQUARE_BACKEND "0" CACHE STRING "Stage1 square experiment: 0 = original CGBN, 1 = carry-save square/REDC")
     if(NOT ECM_CGBN_SQUARE_BACKEND MATCHES "^[01]$")
@@ -538,7 +575,7 @@ if(ECM_ENABLE_CUDA)
         message(FATAL_ERROR "ECM_CGBN_SQUARE_LAYOUT must be in [0,3]")
     endif()
     if(ECM_CGBN_SQUARE_BACKEND STREQUAL "1")
-        target_compile_definitions(ecm_cuda PRIVATE ECM_CGBN_SQUARE_BACKEND=1 ECM_CGBN_SQUARE_LAYOUT=${ECM_CGBN_SQUARE_LAYOUT})
+        target_compile_definitions(${target} PRIVATE ECM_CGBN_SQUARE_BACKEND=1 ECM_CGBN_SQUARE_LAYOUT=${ECM_CGBN_SQUARE_LAYOUT})
         message(STATUS "ecm_cuda: experimental carry-save square/REDC ENABLED, layout=${ECM_CGBN_SQUARE_LAYOUT}")
     endif()
 
@@ -547,7 +584,7 @@ if(ECM_ENABLE_CUDA)
     # to skip those instantiations entirely while working on the param0/param3 paths;
     # --gpu-param 2 then fails with an explicit "not compiled into this binary" error.
     set(ECM_NO_PARAM2 "0" CACHE STRING "1 = do not compile the param2 kernel instantiations")
-    target_compile_definitions(ecm_cuda PRIVATE ECM_NO_PARAM2=${ECM_NO_PARAM2})
+    target_compile_definitions(${target} PRIVATE ECM_NO_PARAM2=${ECM_NO_PARAM2})
     if(ECM_NO_PARAM2)
         message(STATUS "ecm_cuda: param2 kernel instantiations DISABLED (-DECM_NO_PARAM2=1)")
     endif()
@@ -555,7 +592,7 @@ if(ECM_ENABLE_CUDA)
     # PROBE ONLY: price the param2-shaped kernel (5M+4S) on the param0 data path.  Wrong
     # results, timing only -- see docs/performance/STAGE1.md
     set(ECM_PARAM2SHAPE "0" CACHE STRING "PROBE ONLY: run the param2-shaped step on the param0 path")
-    target_compile_definitions(ecm_cuda PRIVATE ECM_PARAM2SHAPE=${ECM_PARAM2SHAPE})
+    target_compile_definitions(${target} PRIVATE ECM_PARAM2SHAPE=${ECM_PARAM2SHAPE})
 
     # Mersenne fold domain for the suyama family (param0 + param2).  For N = 2^k - 1 the
     # Montgomery reduction of every modular multiply is replaced by a fold (2^k == 1), which
@@ -567,7 +604,7 @@ if(ECM_ENABLE_CUDA)
     # kernels, so it REFUSES any N that is not 2^k - 1 and refuses --gpu-param 3
     # (src/cuda/stage1/montgomery/runtime.cu).  Default 0 keeps the historical Montgomery kernels.
     set(ECM_MERS_FOLD "0" CACHE STRING "1 = suyama family runs the Mersenne fold domain (N = 2^k-1 only)")
-    target_compile_definitions(ecm_cuda PRIVATE ECM_MERS_FOLD=${ECM_MERS_FOLD})
+    target_compile_definitions(${target} PRIVATE ECM_MERS_FOLD=${ECM_MERS_FOLD})
     if(ECM_MERS_FOLD)
         message(STATUS "ecm_cuda: MERSENNE FOLD domain enabled for param0/param2 (-DECM_MERS_FOLD=1)")
     endif()
@@ -586,7 +623,7 @@ if(ECM_ENABLE_CUDA)
         endif()
     endforeach()
     if(_ecm_cuda_low_arch)
-        target_compile_options(ecm_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-UNDEBUG>)
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-UNDEBUG>)
         message(STATUS "ecm_cuda: undefining NDEBUG for CUDA (sm<=60 CGBN chain-unroll workaround)")
     endif()
 
@@ -595,26 +632,24 @@ if(ECM_ENABLE_CUDA)
     # few registers (spills) for more warps per SM can pay off.  0 = compiler default.
     set(ECM_MAXRREG "0" CACHE STRING "nvcc --maxrregcount for ecm_cuda (0 = default)")
     if(NOT ECM_MAXRREG STREQUAL "0")
-        target_compile_options(ecm_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--maxrregcount=${ECM_MAXRREG}>)
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--maxrregcount=${ECM_MAXRREG}>)
     endif()
 
-    find_package(CUDAToolkit REQUIRED)
     # The CUDA compiler and the C++-only toolkit includes above already provide cuda.h.
-    target_link_libraries(ecm_cuda ${GMP_LIBRARY} $<TARGET_FILE:CUDA::cuda_driver>)
+    target_link_libraries(${target} ${GMP_LIBRARY} $<TARGET_FILE:CUDA::cuda_driver>)
     if(WIN32)
-        target_link_libraries(ecm_cuda shell32)
+        target_link_libraries(${target} shell32)
     endif()
-    add_subdirectory(third_party/prpll)
-    target_link_libraries(ecm_cuda ecm_prpll_builder)
+    target_link_libraries(${target} ecm_prpll_builder)
     if(ECM_PRPLL_NVRTC_RUNTIME)
-        add_custom_command(TARGET ecm_cuda POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${ECM_PRPLL_NVRTC_RUNTIME} "$<TARGET_FILE_DIR:ecm_cuda>" VERBATIM)
+        add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${ECM_PRPLL_NVRTC_RUNTIME} "$<TARGET_FILE_DIR:${target}>" VERBATIM)
     endif()
 
     if(MSVC)
         # indicators.hpp uses Unicode block glyphs; force UTF-8 for host C++ TUs.
-        target_compile_options(ecm_cuda PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
-        target_compile_options(ecm_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--ptxas-options=-v>)
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--ptxas-options=-v>)
     endif()
 
     # Keep the runtime from the same prefix as the selected GMP import library.
@@ -622,14 +657,69 @@ if(ECM_ENABLE_CUDA)
     get_filename_component(_ecm_cuda_gmp_lib_dir "${GMP_LIBRARY}" DIRECTORY)
     get_filename_component(_ecm_cuda_gmp_dll "${_ecm_cuda_gmp_lib_dir}/../bin/gmp-10.dll" ABSOLUTE)
     if(MSVC AND EXISTS "${_ecm_cuda_gmp_dll}")
-        add_custom_command(TARGET ecm_cuda POST_BUILD
+        add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${_ecm_cuda_gmp_dll}"
-                "$<TARGET_FILE_DIR:ecm_cuda>"
+                "$<TARGET_FILE_DIR:${target}>"
             COMMENT "Copying GMP DLL to ecm_cuda output dir")
     endif()
 
     message(STATUS "ecm_cuda enabled (CUDA arch ${ECM_CUDA_ARCHITECTURES}, CGBN ${CGBN_INCLUDE_DIR})")
+endfunction()
+
+if(ECM_ENABLE_CUDA OR ECM_BUILD_CUDA_STAGE1_MODULE)
+    set(CGBN_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/third_party/cgbn/include" CACHE PATH "CGBN include directory")
+    if(NOT EXISTS "${CGBN_INCLUDE_DIR}/cgbn/cgbn.h")
+        message(FATAL_ERROR "CGBN header not found at ${CGBN_INCLUDE_DIR}/cgbn/cgbn.h")
+    endif()
+    option(ECM_CUDA_ENABLE_PRAC "Build Montgomery PARAM0 PRAC and resident Stage1 kernels" ON)
+
+    include("${CMAKE_SOURCE_DIR}/tools/build/internal/cuda_timing.cmake")
+    if(DEFINED ECM_CUDA_ISOLATE_TIERS AND NOT ECM_CUDA_ISOLATE_TIERS)
+        message(FATAL_ERROR "Stage1 grouped layout was removed; use generated modules in a new build directory")
+    endif()
+    include("${CMAKE_SOURCE_DIR}/tools/build/internal/cuda_modules.cmake")
+    ecm_stage1_generate_modules()
+    find_package(CUDAToolkit REQUIRED)
+    add_subdirectory(third_party/prpll)
+
+    if(ECM_ENABLE_CUDA)
+        add_executable(ecm_cuda
+            ${ECM_STAGE1_COMMON_SOURCES}
+            ${ECM_STAGE1_CUDA_SOURCES})
+        ecm_stage1_identity_sidecar(ecm_cuda)
+
+        if(ECM_CUDA_ENABLE_PRAC)
+            add_library(ecm_cuda_prac OBJECT ${ECM_STAGE1_PRAC_SOURCES})
+            target_sources(ecm_cuda PRIVATE $<TARGET_OBJECTS:ecm_cuda_prac>)
+        else()
+            target_sources(ecm_cuda PRIVATE ${ECM_STAGE1_PRAC_DISABLED_SOURCES})
+        endif()
+        ecm_configure_cuda_stage1(ecm_cuda)
+    endif()
+
+    if(ECM_BUILD_CUDA_STAGE1_MODULE)
+        set(_module_prac_sources ${ECM_STAGE1_PRAC_DISABLED_SOURCES})
+        if(ECM_CUDA_ENABLE_PRAC)
+            set(_module_prac_sources ${ECM_STAGE1_PRAC_SOURCES})
+        endif()
+        add_library(ecm_cuda_module SHARED)
+        ecm_stage1_module_target(ecm_cuda_module ecm_cuda
+            ${ECM_STAGE1_CUDA_SOURCES} ${_module_prac_sources} ${ECM_STAGE2_PRODUCTION_SOURCES})
+        set_target_properties(ecm_cuda_module PROPERTIES CUDA_RUNTIME_LIBRARY Static)
+        target_compile_options(ecm_cuda_module PRIVATE "$<$<COMPILE_LANGUAGE:CUDA>:-O3;-Xcompiler=/utf-8>")
+        ecm_configure_cuda_stage1(ecm_cuda_module)
+        set(_runtime_names "")
+        foreach(_runtime IN LISTS ECM_PRPLL_NVRTC_RUNTIME)
+            get_filename_component(_name "${_runtime}" NAME)
+            string(APPEND _runtime_names "${_name}\n")
+        endforeach()
+        file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/cuda-module-runtime.txt" CONTENT "${_runtime_names}")
+        add_custom_target(ecm_cuda_module_payload ALL
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ECM_PRPLL_NVRTC_RUNTIME} "$<TARGET_FILE_DIR:ecm_cuda_module>"
+            DEPENDS ecm_cuda_module VERBATIM)
+    endif()
+
 endif()
 
 # ===========================================================================
@@ -643,7 +733,6 @@ endif()
 #                           smaller build tree).  `ecm`/`ecm_cuda` are unaffected: none of
 #                           the helpers is a dependency of either.
 # ===========================================================================
-option(ECM_BUILD_TOOLS "Build the bench/test/disasm helper executables under tools/" ON)
 
 # Helper executables keep landing in the build ROOT (not in tools/<group>/), because the
 # docs and the tools/*.ps1 scripts reference them by path:
@@ -727,7 +816,7 @@ if(ECM_BUILD_GUI_V2)
 endif()
 
 # Explicit targets must run the guard too (not only the default ALL build).
-foreach(_ecm_config_target ecm ecm_cuda ecm_cpu_stage2 ecm_cuda_stage2 ecm_opencl_stage2 ecm_gui ecm_gui_v2)
+foreach(_ecm_config_target ecm ecm_cuda ecm_cuda_module ecm_opencl_module ecm_cpu_stage2 ecm_cuda_stage2 ecm_opencl_stage2 ecm_gui ecm_gui_v2)
     if(TARGET ${_ecm_config_target})
         add_dependencies(${_ecm_config_target} ecm_config_check)
     endif()

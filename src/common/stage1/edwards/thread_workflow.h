@@ -52,13 +52,14 @@ inline bool decode(std::string_view format, const std::string& bytes, Cursor& cu
     return true;
 }
 
-inline void persist(std::string_view format, ecm_stage1_checkpoint::Context& checkpoint, const Cursor& cursor,
+template<class Checkpoint>
+inline void persist(std::string_view format, Checkpoint& checkpoint, const std::string& path, const Cursor& cursor,
              const std::vector<uint32_t>& state) {
     const std::array<uint32_t, 3> fields{cursor.done, cursor.window, cursor.two_xy};
     std::string bytes(format);
     bytes.append(reinterpret_cast<const char*>(fields.data()), sizeof(fields));
     bytes.append(reinterpret_cast<const char*>(state.data()), state.size() * sizeof(uint32_t));
-    if (!checkpoint.write_blob(ecm_stage1_curve_record(0), bytes))
+    if (!checkpoint.write_blob(path, bytes))
         throw std::runtime_error("cannot commit Thread Edwards checkpoint");
 }
 
@@ -195,9 +196,9 @@ inline void prepare_curves(ComputationResult& result, mpz_srcptr n, unsigned lim
 
 } // namespace
 
-template<class Device>
+template<class Device, class Checkpoint, class Scalar, class Stop>
 ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt,
-                                    ecm_stage1_checkpoint::Context& checkpoint) {
+                             Checkpoint& checkpoint, const std::string& path, Scalar scalar_for, Stop stop_requested) {
     ComputationResult result;
     auto failure = FailureSource::Preparation;
     try {
@@ -227,11 +228,10 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
             11 * vector_bytes > SIZE_MAX)
             throw std::runtime_error("insufficient Thread Edwards host memory; reduce the batch or B1");
         std::vector<uint32_t> state(4 * size_t(plane), 0);
-        const auto path = ecm_stage1_curve_record(0);
         const bool checkpoint_enabled = !checkpoint.path().empty();
         // Restore the original formula/window before rebuilding the shared NAF.
         Integer scalar;
-        if (!compute_batch_s(scalar.v, b1, 48, opt.persistence.exponent_cache_dir))
+        if (!scalar_for(scalar.v, b1))
             throw std::runtime_error("cannot build Thread Edwards exponent");
         const auto scalar_bits = mpz_sizeinbase(scalar.v, 2);
         if (scalar_bits >= UINT32_MAX)
@@ -346,7 +346,7 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
         }
         preparation.get();
         const auto setup_seconds = std::chrono::duration<double>(Clock::now() - setup_start).count();
-        if (ecm_stage1_stop_requested()) {
+        if (stop_requested()) {
             result.stop();
             return result;
         }
@@ -374,7 +374,7 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
                 const auto scratch = device.buffer(4 * vector_bytes, false);
                 device.upload(seeds, base.data(), 3 * vector_bytes);
                 for (uint32_t first = 0; first < weights; first += 16) {
-                    if (ecm_stage1_stop_requested()) {
+                    if (stop_requested()) {
                         result.stop();
                         return result;
                     }
@@ -388,7 +388,7 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
             auto last_progress = loop;
             ecm_stage1_gpu_progress::SpeedWindow speed;
             uint32_t columns = 32;
-            while (cursor.done < naf.bits && !ecm_stage1_stop_requested()) {
+            while (cursor.done < naf.bits && !stop_requested()) {
                 const uint32_t first = cursor.done, delta = std::min(columns, naf.bits - first);
                 const uint32_t stop = first + delta;
                 const double elapsed_ms = device.slice(params, points, table, nonzero, codes, count, np0,
@@ -412,7 +412,7 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
                     now - last_checkpoint >= std::chrono::milliseconds(opt.persistence.ckpt_ms)) {
                     device.download(points, state.data(), 4 * vector_bytes);
                     failure = FailureSource::Persistence;
-                    persist(Device::checkpoint_format, checkpoint, cursor, state);
+                    persist(Device::checkpoint_format, checkpoint, path, cursor, state);
                     failure = FailureSource::Device;
                     last_checkpoint = Clock::now();
                 }
@@ -421,7 +421,7 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
         }
         if (checkpoint_enabled) {
             failure = FailureSource::Persistence;
-            persist(Device::checkpoint_format, checkpoint, cursor, state);
+            persist(Device::checkpoint_format, checkpoint, path, cursor, state);
         }
         if (cursor.done < naf.bits) {
             result.stop();
@@ -438,5 +438,14 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
         ecm_ts_fprintf(stderr, "ERROR: %s Edwards Stage1: %s\n", Device::label, error.what());
     }
     return result;
+}
+
+template<class Device>
+ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt,
+                            ecm_stage1_checkpoint::Context& checkpoint) {
+    return run_stage1<Device>(request, opt, checkpoint, ecm_stage1_curve_record(0),
+        [&](mpz_ptr scalar, double b1) {
+            return compute_batch_s(scalar, b1, 48, opt.persistence.exponent_cache_dir);
+        }, ecm_stage1_stop_requested);
 }
 } // namespace ecm_edwards_thread

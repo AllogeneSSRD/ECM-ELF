@@ -14,13 +14,13 @@
 | `ProgramData` | Windows 提供的共享应用数据路径。NVIDIA GPU 选择诊断脚本从中定位 NVIDIA 安装数据。 | 使用系统提供的值。 [NVIDIA GPU 选择诊断](../../tools/diag/repair_npcf_gpu_selection.ps1) |
 | `VSCMD_ARG_TGT_ARCH` | GWNUM 本机构建脚本要求其值为 `x64`，并检查 `cl.exe`、`nmake.exe`。由 Visual Studio x64 Native Tools Command Prompt 或 x64 Developer PowerShell 设置。 | 脚本报错。上游需要汇编时还应能从 `PATH` 找到 `UASM64`。 |
 
-[CUDA 工具链解析](../../tools/build/internal/cuda_toolchain.ps1) · [GMP 依赖解析](../../tools/build/internal/gmp_dependency.ps1) · [根 CMake](../../CMakeLists.txt) · [桌面 OpenCL 构建](../../tools/build/build_opencl_local.ps1) · [OpenCL Stage2 构建](../../tools/build/test/build_opencl_stage2_ntt.ps1) · [GWNUM 构建](../../tools/build/build_gwnum_local.ps1)
+[CUDA 工具链解析](../../tools/build/internal/cuda_toolchain.ps1) · [GMP 依赖解析](../../tools/build/internal/gmp_dependency.ps1) · [根 CMake](../../CMakeLists.txt) · [桌面 OpenCL 构建](../../tools/build/build_opencl_local.bat) · [OpenCL Stage2 构建](../../tools/build/test/build_opencl_stage2_ntt.ps1) · [GWNUM 构建](../../tools/build/build_gwnum_local.ps1)
 
 例如，使用其他目录中的 CUDA 13.3 工具链运行本机构建。
 
 ```powershell
 $env:CUDA_PATH_V13_3 = 'D:\SDK\CUDA\v13.3'
-.\tools\build\build_stage1_local.ps1 -Arch 89
+.\tools\build\build_cuda_local.bat -Arch 89
 Remove-Item Env:\CUDA_PATH_V13_3
 ```
 

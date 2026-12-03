@@ -7,6 +7,7 @@
 #include "../ui/i18n.h"
 #include "../ui/presentation.h"
 #include "../pet/catalog.h"
+#include "ecm/platform/gpu_worker.h"
 #include <algorithm>
 #include <fstream>
 #include <sstream>
@@ -669,10 +670,20 @@ void App::save_missing_worker_names() {
                     std::error_code error;
                     return std::filesystem::is_regular_file(executable.parent_path()/peer,error);
                 };
+                const auto has_module=[&](const char* module){
+                    std::error_code error;
+                    return std::filesystem::is_regular_file(
+                        ecm_gpu::backend_module_path(executable.parent_path(),module),error);
+                };
+                const bool unified=ecm_gpu::combined_stage2_worker(executable);
                 const bool runs_opencl=filename==opencl;
-                if(!runs_opencl || has_peer(cuda) || (worker.stage2 && has_peer("ecm_cuda_stage2.exe")))
+                const bool use_cuda=unified ? has_module("ecm_cuda.dll") :
+                    !runs_opencl || has_peer(cuda) || (worker.stage2 && has_peer("ecm_cuda_stage2.exe"));
+                const bool use_opencl=unified ? has_module("ecm_opencl.dll") :
+                    runs_opencl || has_peer(opencl);
+                if(use_cuda)
                     name=model(WorkerDevice::cuda,worker.device);
-                if(name.empty() && (runs_opencl || has_peer(opencl)))
+                if(name.empty() && use_opencl)
                     name=model(WorkerDevice::opencl,worker.device);
             }
         }

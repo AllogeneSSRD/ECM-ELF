@@ -15,7 +15,7 @@ param(
     [ValidatePattern('^$|^[0-9]+$')][string]$PtxArch = "",
     [string]$Tiers = "",
     [switch]$EnablePrac = $true,
-    [ValidateRange(1,64)][int]$VerifyJobs=4,
+    [ValidateRange(1,64)][int]$VerifyJobs=8,
     [ValidateRange(1,64)][int]$Jobs = 8,
     [switch]$SkipBuild,
     [switch]$SkipSplit,

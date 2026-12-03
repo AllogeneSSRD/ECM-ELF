@@ -25,7 +25,7 @@ class Stage1LayoutCacheTests(unittest.TestCase):
         internal.mkdir(parents=True)
         for name in ('cuda_build_profile.ps1', 'build_directory.ps1'):
             shutil.copy2(ROOT / 'tools/build/internal' / name, internal / name)
-        shutil.copy2(ROOT / 'tools/build/build_stage1_local.ps1', internal.parent / 'build_stage1_local.ps1')
+        shutil.copy2(ROOT / 'tools/build/internal/build_legacy_stage1.ps1', internal / 'build_legacy_stage1.ps1')
         (internal / 'cuda_build_state.ps1').write_text('')
         (internal / 'gmp_dependency.ps1').write_text('''
 function Resolve-EcmGmp {
@@ -86,7 +86,7 @@ sys.exit(17 if isolated else 13)  # Stop before any project compilation.
         self.temp.cleanup()
 
     def run_entry(self, *args, disable_prac=False):
-        entry = self.repo/'tools/build/build_stage1_local.ps1'
+        entry = self.repo/'tools/build/internal/build_legacy_stage1.ps1'
         command = ['-File', str(entry), *args]
         if disable_prac:
             assert not args

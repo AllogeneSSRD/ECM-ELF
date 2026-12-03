@@ -27,9 +27,17 @@
 
 生产 giant chain 核在 `src/cuda/stage2/device/giant_chain.cuh`。G 根树的分块空位布局和压缩请求形状由 `src/common/stage2/giant_tree.h` 定义。两者分别服务点生成和根多项式调度，F 树及其有序下降仍由原布局控制。Stage2 主机流程、算术和 NTT 的依赖方向见 [模块边界](STAGE2.md#cuda-模块边界)。
 
-`ecm` 与 `ecm_cuda` 编译同一组 Stage1 驱动、CPU 算术、配置、队列和存档源文件。两者在 `ecm_backend_*` 接口分别接入 OpenCL 与 CUDA，并提供 `stage1` 与 `stage2` 命令。Stage1 由同一程序执行，所选 GPU 后端需要另一套 worker 时按平台转发。Stage2 由同目录的独立程序执行，保存、回执、参数解析、后端选择和 GPU 曲线子进程都由该程序负责。两阶段共用 [整数表达式解析](../../src/io/expression.cpp)和 [worktodo 读写](../../src/io/worktodo.cpp)。队列读取结果区分任务、空队列和 I/O 错误。共用 Stage1 源清单由根 CMake 从 [cuda_sources.cmake](../../tools/build/internal/cuda_sources.cmake) 读取。
+独立 worker 构建中的 `ecm` 与 `ecm_cuda` 编译同一组 Stage1 驱动、CPU 算术、配置、队列和存档源文件。两者在 `ecm_backend_*` 接口分别接入 OpenCL 与 CUDA，并提供 `stage1` 与 `stage2` 命令。Stage1 由同一程序执行，所选 GPU 后端需要另一套 worker 时按平台转发。Stage2 由同目录的独立程序执行，保存、回执、参数解析、后端选择和 GPU 曲线子进程都由该程序负责。两阶段共用 [整数表达式解析](../../src/io/expression.cpp)和 [worktodo 读写](../../src/io/worktodo.cpp)。队列读取结果区分任务、空队列和 I/O 错误。共用 Stage1 源清单由根 CMake 从 [cuda_sources.cmake](../../tools/build/internal/cuda_sources.cmake) 读取。
 
 Windows 阶段入口沿用调用者的工作目录、标准输入输出和可继承停止事件，在 Job 中等待 Stage2 worker，并返回其退出码。强停入口会清理该 Job 的进程。Linux 使用 `execv` 将入口进程替换为 Stage2 worker。GUI 通过 PE 导出标记识别支持前缀的已选程序。队列交接和失败恢复由现有工作流处理。 [阶段入口](../../src/main.cpp) · [Windows 进程适配](../../include/ecm/platform/worker_process.h) · [CLI 回归](../../tools/test/test_stage_cli.py)
+
+## Windows 本机两阶段 DLL
+
+`ecm.exe stage1` 和 `ecm.exe stage2` 在同一可执行文件中提供 CPU 实现。CPU Stage1 的 Montgomery PARAM0 GWNUM 算术以及 CPU Edwards Stage2 的 GWNUM/polymult 从宿主旁的 `gwnum.dll` 取用。CPU Edwards Stage2 的 GMP-ECM 路径与队列由宿主链接。GPU 任务优先加载 `ecm.exe` 同目录的 `ecm_opencl.dll` 或 `ecm_cuda.dll`。同目录缺少所选模块时，兼容 `backends/` 子目录中的同名 DLL。Windows 在模块目录、应用目录和系统目录中解析其依赖。 [宿主适配](../../src/application/cli/backend_module.cpp) · [CPU Stage2 入口](../../src/ecm/stage2/edwards/cpu/main.cpp)
+
+同一模块分别导出 Stage1 ABI v3 和 Stage2 ABI v1。Stage1 宿主根据命令和配置选择模块，将原始参数和启动时的配置快照传给它。模块复用对应后端的生产 Stage1 流程，负责队列、检查点、曲线计算和保存结果。OpenCL 的内核资源位于模块相邻目录，Stage1 可用 `--kernel-root` 覆盖。 [Stage1 ABI](../../include/ecm/stage1/module_abi.h) · [构建入口](../usage/BUILD.md#构建入口)
+
+Stage2 宿主解析阶段和后端选择，将冻结的命令参数与 TOML 快照传入模块。各模块从同一套队列驱动源码构建，保留各自的规划和算术入口。曲线子进程由 Job 管理，以 `ecm.exe stage2 --gpu-backend … --curve-worker` 进入父进程指定的模块。GPU 结果以实际模块的 SHA-256 标识计算来源，CUDA 成本档按该模块的二进制指纹核对。 [Stage2 ABI](../../include/ecm/stage2/module_abi.h) · [子进程启动](../../src/ecm/stage2/process.cpp)
 
 ## 目录与依赖
 

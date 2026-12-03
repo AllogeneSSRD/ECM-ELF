@@ -486,11 +486,13 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     EcmQueueConfig cfg;
     ecm_queue_config_project(lines,ini.u8string(),o.worker,cfg,inherited);
     const int selected_device=o.device<0?(s.device<0?cfg.device:s.device):o.device;
+#if !defined(ECM_STAGE2_MODULE)
     const auto dispatch_args=o.dispatch_row?
         L" --stage2-dispatch-row "+std::to_wstring(*o.dispatch_row):std::wstring{};
     if (auto routed=ecm_gpu::route(executable().parent_path(),true,!stage2_backend::opencl,
                                   o.gpu_backend.empty()?s.gpu_backend:o.gpu_backend,selected_device,dispatch_args))
         return *routed;
+#endif
     bind_engine_options(o);
     if(o.cost_device_info) {
         if(!o.save.empty()||!o.worktodo.empty()||!o.tune.empty()||o.auto_b2||o.plan_only||o.dry||o.b2||o.has_carrier||!o.tune_profile.empty())
@@ -662,7 +664,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
         const bool toml=upper(destination.extension().string())==".TOML";
         if (!toml && upper(destination.extension().string()) != ".JSONL")
             throw std::runtime_error("tune-file must use the .toml or .jsonl extension");
-        if (same_path(executable()) || same_path(ini) || same_path(worktodo) || same_path(finished) ||
+        if (same_path(executable()) || same_path(engine_image()) || same_path(ini) || same_path(worktodo) || same_path(finished) ||
             same_path(results) || same_path(legacy_progress) || (!log.empty() && same_path(log)) ||
             (!o.debug_file.empty() && same_path(fs::path(o.debug_file))) || (!o.tune_save.empty() && same_path(absolute_from(cwd,o.tune_save))) ||
             (!o.tune_worktodo.empty() && same_path(absolute_from(cwd,o.tune_worktodo))) ||
@@ -684,8 +686,8 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
         const fs::path partial(destination.string() + ".partial." + std::to_string(GetCurrentProcessId()));
         std::ofstream output(partial, std::ios::binary | std::ios::trunc);
         if (!output) throw std::runtime_error("cannot write tune-file: " + partial.string());
-        const auto binary_hash = ecm_stage2::sha256_file(executable());
-        const auto manifest = executable().parent_path() / "build_manifest.json";
+        const auto binary_hash = ecm_stage2::sha256_file(engine_image());
+        const auto manifest = engine_image().parent_path() / "build_manifest.json";
         const auto manifest_hash = fs::is_regular_file(manifest) ? ecm_stage2::sha256_file(manifest) : "";
         if(toml)output << "# ECM Stage2 tuning data. Times in seconds; capacities in bytes.\n"
             << "[profile]\nformat = 2\nunit = \"field_convolution\"\nmin_log2 = " << o.tune_first
@@ -715,7 +717,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
         const int code = ecm_cuda_stage2_tune_ntt_batches(device, o.tune_first, o.tune_last, o.tune_repeats,
             o.tune_memory_mb * 1048576,o.tune_slices.data(),o.tune_slices.size(),sink,&tune_output,o.tune_warmup);
         if (code) throw std::runtime_error("tune failed or measured no shapes; partial profile retained: " + partial.string());
-        if (binary_hash != ecm_stage2::sha256_file(executable()) ||
+        if (binary_hash != ecm_stage2::sha256_file(engine_image()) ||
             (!manifest_hash.empty() && manifest_hash != ecm_stage2::sha256_file(manifest)))
             throw std::runtime_error("tune binary/build manifest changed; partial profile retained");
         output.flush(); if (!output) throw std::runtime_error("tune profile flush failed");
@@ -733,7 +735,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
 } // namespace s2prod
 
 #include "ecm/platform/cuda_loading.h"
-static int run_gpu_stage2(int argc, char **argv, const ecm_stage2::LaunchConfig* launch) {
+int ecm_stage2::run_gpu_stage2(int argc, char **argv, const ecm_stage2::LaunchConfig* launch) {
 #ifndef ECM_STAGE2_OPENCL
     ecm_cuda_default_module_loading();
 #else
@@ -754,14 +756,16 @@ static int run_gpu_stage2(int argc, char **argv, const ecm_stage2::LaunchConfig*
     }
 }
 
+#if !defined(ECM_STAGE2_MODULE)
 #ifdef ECM_STAGE2_COMBINED
 extern "C" __declspec(dllexport) void ecm_combined_stage2_worker() {}
 #endif
 
 int main(int argc, char **argv) {
 #ifdef ECM_STAGE2_COMBINED
-    return ecm_stage2::run_combined_stage2(argc,argv,run_gpu_stage2);
+    return ecm_stage2::run_combined_stage2(argc,argv,ecm_stage2::run_gpu_stage2);
 #else
-    return run_gpu_stage2(argc,argv,nullptr);
+    return ecm_stage2::run_gpu_stage2(argc,argv,nullptr);
 #endif
 }
+#endif

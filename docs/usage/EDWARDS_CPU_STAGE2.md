@@ -4,16 +4,14 @@ CPU 与 GPU Edwards Stage1 均生成 `METHOD=ECM-EDWARDS-AM; VERSION=1; SCALAR=4
 
 ## 构建与运行
 
-Windows x64 统一版使用 MSVC、CMake、Ninja、CUDA、GMP 和本地 GMP-ECM 源码。默认本机构建把统一版 `ecm_stage2.exe` 和 `gwnum.dll` 放在 `build_local/stage2`。只需 CPU 的机器也可用下面的本机构建入口，输出包括 `ecm_stage2.exe`、`gwnum.dll` 和 `gmp-10.dll`。
+Windows x64 CPU 本机构建使用 MSVC、CMake、GMP 与本地 GMP-ECM 源码。CPU 包包含 `ecm.exe`、`gwnum.dll` 和 `gmp-10.dll`。
 
 ```powershell
-tools/build/build_stage2_cpu_local.ps1
-.\build_local\stage2-cpu\ecm_stage2.exe --version
+.\tools\build\build_cpu_local.bat
+.\build_local\cpu\bin\ecm.exe stage2 --target cpu --version
 ```
 
-该入口使用 `.refactor/p95v3106b01.source/gwnum` 下的 `gwnum64.lib` 和 `polymult64.lib`。若本地尚未生成这两个上游库，先在 x64 Developer PowerShell 运行 `tools/build/build_gwnum_local.ps1 -Stage2`。
-
-统一版用 `--target cpu --version` 查看 CPU worker 版本、加载的 DLL 构建指纹、Stage2 ABI、GWNUM 版本和 CPU 支持的指令集。CPU 专用版直接使用 `--version`。每条执行 GW 算术的曲线在建计划后记录系数 FFT 描述与外层 polymult 指令集，内部 JSONL 对应 `fft-description` 和 `polymult-isa`。DLL 同时导出 Stage1 ABI v1。静态对照用 `tools/build/test/build_cpu_stage2.ps1 -GwPoly -Build build_dev/build_cpu_stage2_static` 单独构建。
+该命令显示 CPU Stage2 版本、加载的 DLL 构建指纹、Stage2 ABI、GWNUM 版本和 CPU 指令集。计算后的内部 JSONL 中，`fft-description` 和 `polymult-isa` 记录所选系数 FFT 与外层 polymult。静态对照使用 `tools/build/test/build_cpu_stage2.ps1 -GwPoly -Build build_dev/build_cpu_stage2_static`。
 
 本机依赖为 GMP-ECM `7.0.6-dev`，上游提交 `17b5cdf1536b96fce4a7b92832f57f9028fbe570`。构建使用通用 GMP limb 路径及 OpenMP，不依赖上游 MPIR/YASM 汇编工程。实现入口为 [CPU Stage2](../../src/ecm/stage2/edwards/cpu/main.cpp)、[严格存档读取](../../include/ecm/io/save.h) 和 [依赖构建](../../tools/build/internal/ecm_libecm.cmake)。
 
@@ -126,7 +124,7 @@ CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `
 
 空调优档案先试自动计划。原生宽位四线程会按最终入场布局重算候选工作量，过滤同长或更长 FFT 上超过自动计划 1.5 倍的备选，并给符合门槛且能减少 G 块的较大整块计划留一个试跑名额。梅森系数 FFT 达到 1,048,576 点时，已有合格实测的最快参考可用于结束明显慢档的补测。慢档阈值为参考均值的 1.5 倍，候选覆盖更长时按额外的 B2 区间放宽。B2 凑整后按实际界限重新预检，样本记入实际执行的内存方案。
 
-CPU 与 CUDA 使用同一发布锁和原子替换。原 `format = 2` 矩阵可以直接读取，下一次合格观测会将现有样本转写为新版。更早的 `[[cpu_stage2]]` 样本跳过。联合搜索 D 和 F 树布局需要 ABI 5。ABI 4 仍支持原有的最多 3 个 D 和旧记录复用，ABI 3 支持实时进度。`build_stage2_local.bat` 默认把程序和 DLL 构建到 `build_local/stage2`。也可用 `build_gwnum_local.ps1 -Stage2` 单独构建 DLL，再放到 `ecm_stage2.exe` 旁。 [本机构建说明](BUILD.md#stage2-本地构建与-gwnum)
+CPU 与 CUDA 使用同一发布锁和原子替换。原 `format = 2` 矩阵可以直接读取，下一次合格观测会将现有样本转写为新版。更早的 `[[cpu_stage2]]` 样本跳过。联合搜索 D 和 F 树布局需要 ABI 5。ABI 4 仍支持原有的最多 3 个 D 和旧记录复用，ABI 3 支持实时进度。Windows 本机入口会把带 Stage2 ABI 的 `gwnum.dll` 放到 `ecm.exe` 旁。也可单独构建该 DLL，供旧 worker 使用。 [本机构建说明](BUILD.md#本地-gwnum-部署)
 
 ## worktodo、停止与跨后端续算
 

@@ -4,7 +4,7 @@ param(
     [ValidateSet('all','cu11.8','cu13.3')][string]$Profile='all',
     [ValidateSet('grouped','isolated')][string]$KernelLayout='grouped',
     [string]$BuildRoot='build_dev', [string]$OutDir='release',
-    [ValidateRange(1,64)][int]$VerifyJobs=4,
+    [ValidateRange(1,64)][int]$VerifyJobs=8,
     [ValidateRange(1,64)][int]$Jobs=16,
     [string]$Gmp='', [string]$Cuda118Root='', [string]$Cuda133Root='', [string]$VcVars='',
     [switch]$SkipBuild

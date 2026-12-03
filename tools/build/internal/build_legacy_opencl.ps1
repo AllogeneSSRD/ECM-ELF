@@ -15,9 +15,9 @@ param([string]$BuildDir='', [string]$Gmp='', [string]$OpenSslRoot='',
       [ValidateSet('local','release')][string]$BuildRole='local', [switch]$SkipBuild,
       [switch]$PortableResources, [string]$ResultFile='')
 $ErrorActionPreference='Stop'
-$repo=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-. (Join-Path $PSScriptRoot 'internal/gmp_dependency.ps1')
-. (Join-Path $PSScriptRoot 'internal/cuda_build_profile.ps1')
+$repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+. (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
+. (Join-Path $PSScriptRoot 'cuda_build_profile.ps1')
 Write-Host "== OpenCL ${BuildRole}: resolve dependencies and host compiler =="
 $gmpDependency=Resolve-EcmGmp $repo $Gmp -Release:($BuildRole -eq 'release')
 $Gmp=$gmpDependency.Root

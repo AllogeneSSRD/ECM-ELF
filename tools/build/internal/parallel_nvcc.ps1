@@ -66,7 +66,7 @@ param(
     [string]$BuildDir = "build_cuda_cmake",
     [string]$Target = "ecm_cuda",
     [int]$Jobs = 0,
-    [ValidateRange(1,64)][int]$VerifyJobs=4,
+    [ValidateRange(1,64)][int]$VerifyJobs=8,
     [string]$Only = "",
     [string]$SourceRegex = '\.cu$',
     [switch]$AllSources,

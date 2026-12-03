@@ -373,7 +373,7 @@ int curve_worker(Options o) {
     const auto extra=",\"queue_receipt\":"+json_string(o.receipt)+",\"stage2-engine\":"+details.dump()+runtime_tune_json(observation);
     const auto receipt_start=Clock::now();
     if(!o.results.empty())try {
-        static const auto source_build=ecm_stage2::sha256_file(executable());
+        static const auto source_build=ecm_stage2::sha256_file(engine_image());
         auto internal=ecm_results::internal_json(submission,n.z,0,source_build,extra);internal.pop_back();
         append(o.results,internal);
     }

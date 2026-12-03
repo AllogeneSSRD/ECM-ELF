@@ -297,15 +297,13 @@ Manual B2 supports eligible 2…16384-bit inputs. Auto B2 additionally needs a s
 <a id="build"></a>
 ## Building and releasing
 
-CUDA Stage1 and Stage2 each have **development, local production and release production** PS1/BAT entry points. The PS1 files under `tools/build/` define their defaults and full parameters:
+Build the unified Windows host and all backend DLLs with `tools\build\build_local.bat`. The runnable bundle is in `build_local/bin/`. Individual local entry points share the host and backend caches.
 
 ```powershell
-.\tools\build\build_stage1_dev.ps1
-.\tools\build\build_stage1_local.ps1
-.\tools\build\build_stage1_release.ps1
-.\tools\build\build_stage2_dev.ps1
-.\tools\build\build_stage2_local.ps1
-.\tools\build\build_stage2_release.ps1
+.\tools\build\build_cpu_local.bat
+.\tools\build\build_opencl_local.bat
+.\tools\build\build_cuda_local.bat
+.\tools\build\build_gui_v2_local.bat
 ```
 
 **Choosing a CUDA release package (Windows x64):**

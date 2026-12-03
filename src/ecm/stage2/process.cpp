@@ -104,7 +104,13 @@ CurveProcess::Impl::Impl(CurveProcessRequest value)
     const auto &r=o.record;
     const auto b2=o.b2,d=o.d,batch=o.batch;const int device=o.device;
     const fs::path exe = executable();
-    std::wstring cmd = quote(exe.wstring()) + L" --curve-worker --save " + quote(save.wstring());
+    std::wstring cmd = quote(exe.wstring());
+#if defined(ECM_STAGE2_MODULE) && defined(ECM_STAGE2_OPENCL)
+    cmd += L" stage2 --gpu-backend opencl";
+#elif defined(ECM_STAGE2_MODULE)
+    cmd += L" stage2 --gpu-backend cuda";
+#endif
+    cmd += L" --curve-worker --save " + quote(save.wstring());
     auto arg = [&](const wchar_t *key, uint64_t n) { cmd += L" "; cmd += key; cmd += L" "; cmd += std::to_wstring(n); };
     SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};
     if(o.queue_pipeline) {

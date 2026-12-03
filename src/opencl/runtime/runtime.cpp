@@ -4,6 +4,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
 #include <vector>
 #include <iostream>
 #include <sstream>
@@ -11,9 +12,6 @@
 #include <cstdint>
 #include <cerrno>
 #include <sys/stat.h>
-#if defined(__linux__) && defined(ECM_OPENCL_PORTABLE_RESOURCES)
-#include <filesystem>
-#endif
 
 #ifdef _WIN32
 #include <direct.h>
@@ -296,7 +294,7 @@ cl_program build_program_from_source(context_t &ctx, const char *source, const c
     return program;
 }
 
-std::string load_text_file(const char *path) {
+static std::string read_text_file(const std::filesystem::path& path) {
     std::ifstream ifs(path, std::ios::in | std::ios::binary);
     if (!ifs) {
         return std::string();
@@ -310,6 +308,15 @@ std::string load_text_file(const char *path) {
     ifs.seekg(0, std::ios::beg);
     ifs.read(&content[0], content.size());
     return content;
+}
+
+std::string load_text_file(const char *path) {
+    return read_text_file(std::filesystem::path(path));
+}
+
+static std::filesystem::path exclusive_stage1_root;
+void set_stage1_module_resource_root(const std::string& root) {
+    exclusive_stage1_root = std::filesystem::u8path(root);
 }
 
 #if defined(__ANDROID__)
@@ -427,6 +434,8 @@ std::string load_ecm_stage1_kernel_file(const char *rel_path) {
         }
     }
 #endif
+    if (!exclusive_stage1_root.empty())
+        return read_text_file(exclusive_stage1_root / std::filesystem::u8path(rel_path));
     const std::string ecm_root = ecm_stage1_kernel_root();
     const char *prefixes[] = {"", "../", "../../", "../../../", "../../../../"};
     for (const char *pfx : prefixes) {

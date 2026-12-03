@@ -28,4 +28,4 @@ $ErrorActionPreference = 'Stop'
 # Forward only supplied options; local owns arithmetic and compiler defaults.
 $PSBoundParameters['BuildDir'] = $BuildDir
 $PSBoundParameters['BuildRole'] = 'dev'
-& (Join-Path $PSScriptRoot 'build_stage1_local.ps1') @PSBoundParameters
+& (Join-Path $PSScriptRoot 'internal/build_legacy_stage1.ps1') @PSBoundParameters

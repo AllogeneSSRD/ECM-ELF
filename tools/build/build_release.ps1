@@ -5,7 +5,7 @@ param(
     [ValidateSet('all','stage1','stage2')][string]$Component='all',
     [ValidateSet('grouped','isolated')][string]$Stage2KernelLayout='grouped',
     [string]$BuildRoot='build_dev', [string]$OutDir='release',
-    [ValidateRange(1,64)][int]$VerifyJobs=4,
+    [ValidateRange(1,64)][int]$VerifyJobs=8,
     [ValidateRange(1,64)][int]$Jobs=16,
     [string]$Gmp='', [string]$Cuda118Root='', [string]$Cuda133Root='', [string]$VcVars='',
     [string]$OpenSslRoot='', [string]$OpenClRoot='',
@@ -60,7 +60,7 @@ Initialize-EcmBuildDirectory $records
 $gui=Join-Path $BuildRoot 'gui-v2-release'
 $opencl=Join-Path $BuildRoot 'opencl-release'
 if($Component -eq 'all'){
-    $openclArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'build_opencl_local.ps1'),
+    $openclArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'internal/build_legacy_opencl.ps1'),
         '-BuildRole','release','-BuildDir',$opencl,'-Gmp',$dependency.Root)
     foreach($option in @('OpenSslRoot','OpenClRoot','VcVars')){
         $value=Get-Variable $option -ValueOnly
@@ -88,7 +88,7 @@ foreach($name in $names) {
             if($LASTEXITCODE){throw "Release Stage1 failed: $name"}
         }
         if($Component -in @('all','stage2')) {
-            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build_stage2_local.ps1') `
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'internal/build_legacy_stage2.ps1') `
                 -BuildRoot $BuildRoot -BuildRole release -Arch ('sm_'+$target.Sass) -PtxArch $target.Ptx `
                 -KernelLayout $Stage2KernelLayout `
                 -SplitCompile $target.SplitCompile -Jobs $Jobs -VerifyJobs $VerifyJobs -CudaRoot $tools.Cuda.Root -VcVars $tools.Vc.VcVars `

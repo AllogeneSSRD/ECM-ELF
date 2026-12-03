@@ -10,6 +10,7 @@
 #include "point_plan.h"
 #include "point_tune.h"
 #include "ecm/platform/program_version.h"
+#include "ecm/platform/windows_image.h"
 #if defined(_M_X64) || defined(_M_IX86)
 #include <intrin.h>
 #endif
@@ -87,7 +88,15 @@ Values normalize(const Values&x,const Values&z,mpz_srcptr n,std::set<std::string
         }
     }return out;
 }
-std::string resources(){std::vector<wchar_t> p(32768);auto n=GetModuleFileNameW(nullptr,p.data(),DWORD(p.size()));if(!n||n==p.size())throw std::runtime_error("executable path");return (std::filesystem::path(std::wstring(p.data(),n)).parent_path()/"opencl_resources/ntt").string();}
+std::string resources(){
+#if defined(ECM_STAGE2_MODULE)
+    static const int anchor=0;
+    const auto image=ecm_platform::windows_image_path(&anchor);
+#else
+    const auto image=ecm_platform::windows_image_path();
+#endif
+    return (image.parent_path()/"opencl_resources/ntt").string();
+}
 Word budget(const cln::DeviceInfo&d){const auto kb=setting("NTT_ARENA_CAP_KB",0);if(kb>std::numeric_limits<Word>::max()/1024)throw std::runtime_error("arena budget overflow");return kb?kb*1024:std::min(Word(1024)<<20,d.global_bytes/2);}
 struct Shape {Word d=0,p=0,giants=0,chunk=0,bytes=0,first_giant=1;double score=0;};
 bool wide_point_chains(const Shape& shape,size_t words) {

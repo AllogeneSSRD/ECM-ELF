@@ -5,6 +5,7 @@
 #include "ecm/application/configuration/generated/ecm_config_generated.h"
 #include "ecm/stage1/ntt_options.h"
 #include "ecm/stage1/selection.h"
+#include <iosfwd>
 #include <map>
 #include <optional>
 
@@ -42,6 +43,7 @@ void project_stage1_config(const ParsedConfig&, int worker, EcmQueueConfig&);
 // Stage1 validates its own/shared fields for the active worker. Foreign values
 // remain in the snapshot for explicit receiver projections.
 bool read_config(const std::string& path, ParsedConfig& parsed, int active_worker = 0);
+bool read_config(std::istream&, const std::string& path, ParsedConfig& parsed, int active_worker);
 
 // Stage2 validates its own/shared fields, plus only the legacy Stage1 defaults
 // requested by the caller. Omit overridden defaults from inherited_fields.

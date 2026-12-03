@@ -2,7 +2,7 @@
 
 用 `ecm stage2 [选项]` 或 `ecm_cuda stage2 [选项]` 启动 Stage2。例如，`ecm stage2 --config ecm.toml --worker 1 --once` 处理指定队列。也可以直接运行原有 Stage2 程序，使用相同的参数、工作目录和配置。
 
-入口从自身目录选择 Stage2 worker。Windows 依次查找 `ecm_stage2.exe`、`ecm_cuda_stage2.exe`、`ecm_cpu_stage2.exe` 和 `ecm_opencl_stage2.exe`，Linux 依次查找 `ecm_stage2` 和 `ecm_cpu_stage2`。首先找到的 worker 负责解析参数，按自己的构建能力选择 CPU 或 GPU。完整 Windows 包的 `ecm_stage2.exe` 可让同一 worker 按任务使用 CPU 或 GPU。CPU Edwards 续算及 GWNUM／libecm 选项见 [Edwards CPU Stage2](EDWARDS_CPU_STAGE2.md)。两份结果文件及提交字段规则见 [ECM 结果输出](ECM_RESULTS.md)。
+发布包和独立 worker 构建的入口从自身目录选择 Stage2 worker。Windows 依次查找 `ecm_stage2.exe`、`ecm_cuda_stage2.exe`、`ecm_cpu_stage2.exe` 和 `ecm_opencl_stage2.exe`，Linux 依次查找 `ecm_stage2` 和 `ecm_cpu_stage2`。首先找到的 worker 负责解析参数，按自己的构建能力选择 CPU 或 GPU。完整 Windows 包的 `ecm_stage2.exe` 可让同一 worker 按任务使用 CPU 或 GPU。Windows 本机构建由 `ecm.exe` 直接运行 CPU Stage2，并按需加载所选 GPU DLL。 [Windows 本机构建](BUILD.md#构建入口) · [Edwards CPU Stage2](EDWARDS_CPU_STAGE2.md) · [ECM 结果输出](ECM_RESULTS.md)
 
 实验、归因和性能对照使用的进程环境开关见 [Stage2 点与队列](ENVIRONMENT_STAGE2.md)和 [CUDA NTT 与多项式](ENVIRONMENT_CUDA_NTT.md)。
 

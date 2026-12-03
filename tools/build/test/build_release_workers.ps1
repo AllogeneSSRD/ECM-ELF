@@ -27,7 +27,7 @@ if($Stage -in @('stage1','both')) {
 }
 if($Stage -in @('stage2','both')) {
     if($SkipBuild){throw 'Use the complete release identity preflight for Stage2 SkipBuild'}
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '../build_stage2_local.ps1') `
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '../internal/build_legacy_stage2.ps1') `
         -BuildRoot $BuildRoot -BuildRole release -Arch ('sm_'+$target.Sass) -PtxArch $target.Ptx `
         -SplitCompile $target.SplitCompile -Jobs $Jobs -CudaRoot $tools.Cuda.Root -VcVars $tools.Vc.VcVars -Gmp $dependency.Root `
         -ResultFile (Join-Path $records "$Profile.stage2.json")

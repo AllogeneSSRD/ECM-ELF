@@ -3,7 +3,7 @@
 function Invoke-EcmCompileVerification([string]$Repo, [object[]]$Requests,
         [string]$Setup='', [string[]]$IncludeDirs=@(), [switch]$Production,
         [switch]$RequireReusable, [switch]$ManifestOnly,
-        [ValidateRange(1,64)][int]$VerifyJobs=4, [string]$Phase='CUDA verification') {
+        [ValidateRange(1,64)][int]$VerifyJobs=8, [string]$Phase='CUDA verification') {
     if(-not $Requests.Count){return @()}
     $stateFile=Join-Path $PSScriptRoot 'cuda_build_state.ps1'
     $worker={param($StateFile,$Repo,$Request,$Setup,$IncludeDirs,$Production,$RequireReusable,$ManifestOnly,$Index)
@@ -48,7 +48,7 @@ function Invoke-EcmCompileVerification([string]$Repo, [object[]]$Requests,
                 if($result.Error){throw "${Phase}: $(Get-EcmSourceKey $Repo $Requests[$job.Index].Entry.file): $($result.Error)"}
                 $results[$job.Index]=$result
                 $job.PowerShell.Dispose();[void]$running.Remove($job);$completed++
-                if($completed -eq 1 -or $completed%8 -eq 0 -or $completed -eq $Requests.Count){
+                if($completed -eq 1 -or $completed%10 -eq 0 -or $completed -eq $Requests.Count){
                     Write-Host ('   Checked {0}/{1} ({2:N1}s elapsed)' -f $completed,$Requests.Count,$watch.Elapsed.TotalSeconds)
                 }
             }

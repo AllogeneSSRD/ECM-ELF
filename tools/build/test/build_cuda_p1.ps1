@@ -6,9 +6,9 @@ $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 Set-Location $repo
 if($Stage -eq 'stage1') {
-    & (Join-Path $PSScriptRoot '../build_stage1_local.ps1') -BuildDir "$Build/stage1" -Tiers $Tiers -Jobs $Jobs -EnablePrac:$EnablePrac -Incremental
+    & (Join-Path $PSScriptRoot '../internal/build_legacy_stage1.ps1') -BuildDir "$Build/stage1" -Tiers $Tiers -Jobs $Jobs -EnablePrac:$EnablePrac -Incremental
 } elseif($Stage -eq 'stage2') {
-    & (Join-Path $PSScriptRoot '../build_stage2_local.ps1') -Build "$Build/stage2"
+    & (Join-Path $PSScriptRoot '../internal/build_legacy_stage2.ps1') -Build "$Build/stage2"
 } else {
     . (Join-Path $PSScriptRoot '../internal/cuda_toolchain.ps1')
     $cuda=Resolve-EcmCudaToolkit -Archs 89

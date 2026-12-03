@@ -41,12 +41,14 @@ set(ECM_STAGE1_COMMON_SOURCES
     src/common/stage1/montgomery/prac/ecm_prac_plan.cpp
     src/common/stage1/scalar.cpp
     src/io/exponent_cache.cpp)
-set(ECM_STAGE1_EDWARDS_SOURCES
-    src/cuda/stage1/edwards/runtime.cpp
+set(ECM_STAGE1_EDWARDS_THREAD_SOURCES
     src/cuda/stage1/edwards/thread_workflow.cpp
     kernels/cuda/stage1_edwards_thread_small.cu
     kernels/cuda/stage1_edwards_thread_medium.cu
-    kernels/cuda/stage1_edwards_thread_wide.cu
+    kernels/cuda/stage1_edwards_thread_wide.cu)
+set(ECM_STAGE1_EDWARDS_SOURCES
+    src/cuda/stage1/edwards/runtime.cpp
+    ${ECM_STAGE1_EDWARDS_THREAD_SOURCES}
     src/cuda/stage1/edwards/edwards_runtime.cu)
 set(ECM_STAGE1_MONT_SOURCES
     src/cuda/stage1/montgomery/runtime.cu

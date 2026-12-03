@@ -25,7 +25,8 @@ struct Candidate {
 
 Candidate choose_algorithm(const std::vector<ecm_stage2::AlgorithmRule>& rules,
                            const Record& record, uint64_t exponent, const std::string& gpu_mode,
-                           int device, const fs::path& executable, std::size_t bits) {
+                           int device, const fs::path& executable, std::size_t bits,
+                           ecm_stage2::GpuAvailable available) {
     std::optional<bool> cuda, opencl;
     for (const auto& rule : rules) {
         if (!rule.matches(bits)) continue;
@@ -49,12 +50,13 @@ Candidate choose_algorithm(const std::vector<ecm_stage2::AlgorithmRule>& rules,
             const auto mode = rule.algorithm == Algorithm::Gpu ? gpu_mode :
                 rule.algorithm == Algorithm::Cuda ? "cuda" : "opencl";
             if (mode != "opencl") {
-                if (!cuda) cuda = ecm_gpu::cuda_visible(device);
+                if (!cuda) cuda = available ? available("cuda", device) : ecm_gpu::cuda_visible(device);
                 if (*cuda) return {Algorithm::Cuda, nullptr, "cuda"};
             }
             if (mode != "cuda") {
                 if (!opencl)
-                    opencl = fs::is_regular_file(executable.parent_path() / "ecm_opencl_stage2.exe");
+                    opencl = available ? available("opencl", device) :
+                        fs::is_regular_file(executable.parent_path() / "ecm_opencl_stage2.exe");
                 if (*opencl) return {Algorithm::OpenCl, nullptr, "opencl"};
             }
             break;
@@ -67,7 +69,7 @@ Candidate choose_algorithm(const std::vector<ecm_stage2::AlgorithmRule>& rules,
 }
 }
 
-int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu) {
+int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvailable available) {
     try {
         std::vector<char*> args{argv[0]};
         std::string config, target;
@@ -186,7 +188,7 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu) {
         };
         auto select = [&](const Record& record, uint64_t exponent) {
             const auto bits = modulus_bits(record);
-            const auto route = choose_algorithm(rules, record, exponent, settings.gpu_backend, device, image, bits);
+            const auto route = choose_algorithm(rules, record, exponent, settings.gpu_backend, device, image, bits, available);
             std::cout << "stage2_algorithm: bits=" << bits << " selected=" << algorithm_name(route.algorithm)
                       << " device=" << (route.gpu_backend ? device : -1) << std::endl;
             return route;

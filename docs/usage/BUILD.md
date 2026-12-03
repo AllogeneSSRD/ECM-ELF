@@ -8,30 +8,21 @@ Stage1 CUDA 所需 CGBN 头文件位于 `third_party/cgbn/include`；CMake 通�
 
 ## 构建入口
 
-在仓库根目录运行完整 Windows 本地构建。
+Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 GWNUM 缓存。
 
-```powershell
-.\tools\build\build_local.bat
-```
+- `tools/build/build_cpu_local.bat` 生成 `build_local/cpu/bin/`，包含 CPU 两阶段宿主和 `gwnum.dll`。
+- `tools/build/build_opencl_local.bat` 生成 `build_local/opencl/bin/`，在 `ecm.exe` 同目录部署 `ecm_opencl.dll` 和 `opencl_resources/`。
+- `tools/build/build_cuda_local.bat` 生成 `build_local/cuda/bin/`，在 `ecm.exe` 同目录部署 `ecm_cuda.dll`。默认 `-Arch 89`，可指定其他工具链支持的架构。
+- `tools/build/build_gui_v2_local.bat` 生成 `build_local/gui-v2/bin/`，包含宿主、GUI v2、资源和 TLS 依赖。
+- `tools/build/build_local.bat` 生成完整的 `build_local/bin/`。`ecm.exe`、两份 GPU DLL、`gwnum.dll` 和 `ecm_gui_v2.exe` 位于同一目录。构建结束时打印已部署的 GPU DLL 路径。
 
-命令编译全位宽 CUDA Stage1、CUDA/CPU Stage2、两个 OpenCL worker 和 GUI v2，并将程序、GWNUM 和诊断运行时部署到 `build_local/bin/`。可直接启动该目录的 `ecm_gui_v2.exe`，或执行 `ecm.exe stage1`、`ecm.exe stage2`。首次部署会创建 `ecm.toml`、`worktodo.txt`，重建时保留已有文件。组件日志位于 `build_local/logs/`，启动检查通过后生成 `build_local/local-build.json`。
+直接调用 PowerShell 时，使用 `tools/build/build_local.ps1 -Component All|Cpu|OpenCl|Cuda|GuiV2` 选择同样的组合。CUDA 使用 `-CudaRoot`，OpenCL 使用 `-OpenClRoot`，GUI v2 使用 `-OpenSslRoot`。宿主构建需要 MSVC x64、GMP-ECM 源码、OpenMP 和本地 GMP。GWNUM 使用 `.refactor/p95v3106b01.source/gwnum` 中的厂家头文件与库，本地完整诊断需要 PARI 运行时。 [GWNUM 构建](#cpu-stage1-本地-gwnum-316) · [PARI 依赖](#共享-pari-诊断依赖)
 
-原生 OpenCL Stage2 本机入口为 `tools/build/build_stage2_opencl_local.ps1/.bat`，生成 `build_local/stage2-opencl/ecm_opencl_stage2.exe`、GMP DLL 与 `opencl_resources/{ntt,stage2}`。依赖 C++、OpenCL 头／导入库和 GMP，可指定 `-Build`、`-OpenClRoot`、`-Gmp`、`-VcVars`。根 CMake 另提供 `ECM_BUILD_OPENCL_STAGE2=ON`。完整发布入口随两套 CUDA 包分发 OpenCL 程序和资源。
+组件对象保存在 `build_local/<组件>/objects/<profile>/`。profile 由工具链、GMP 和该后端的编译参数决定。Ninja 可用时主机及 GPU 模块使用 Ninja，其他情况使用 NMake。完整入口和子入口使用相同 profile，改变 `-Jobs`、`-VerifyJobs` 或 `-OutputInterval` 时复用对象。默认使用 8 个载荷检查线程，每检查 10 个文件输出进度。组件日志位于 `build_local/logs/`，部署的文件摘要记录于各输出目录内的 `build-manifest.json`。完整构建另写 `build_local/local-build.json`。
 
-Stage2 本机与发布入口生成统一的 `ecm_stage2.exe`，链接 CPU Edwards 与 CUDA 后端。Windows 构建另需 Ninja 和 `.refactor/gmp-ecm` 源码，运行需安装 MSVC x64 Redistributable（含 OpenMP 运行时）。发布包附 GMP-ECM 源码与许可。CPU 专用本机构建及自编 `gwnum.dll` 见 [CPU Stage2](EDWARDS_CPU_STAGE2.md#构建与运行)。
+首次部署创建 `ecm.toml` 和 `worktodo.txt`，已有工作文件继续保留。初始工作流默认使用 CPU Stage1。CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--target gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
 
-完整包中的 `ecm` 和 `ecm_cuda` 均支持 `stage1`、`stage2` 子命令。分别本机构建时，将入口和 Stage2 worker 放在同一目录即可使用 `ecm stage2`；运行所需 DLL 和内核资源随各自 worker 部署。 [Stage2 程序查找顺序](STAGE2.md)
-
-GUI 和工作程序共用 v4 `ecm.toml`。更新已有 v3 工作目录时，先保留旧配置，再导出 v4 文件验证。可一并导入原 GUI 偏好。[配置迁移](../architecture/CONFIGURATION.md#升级旧配置)
-
-| 程序 | 开发 | 本机生产 | 发布生产 |
-| --- | --- | --- | --- |
-| Stage1 | `build_stage1_dev.ps1` | `build_stage1_local.ps1` | `build_stage1_release.ps1` |
-| Stage2 | `build_stage2_dev.ps1` | `build_stage2_local.ps1` | `build_stage2_release.ps1` |
-
-每项均有 `.ps1` 与 `.bat`。完整发布可分别使用 `tools/build/build_release_cu11.8.bat`、`build_release_cu13.3.bat`；`build_release.ps1/.bat` 保留双包总入口。两项阶段 release 入口只重建并验证相应阶段，不生成完整包。Stage1 本机/开发默认8路独立 CUDA TU 并行；Stage2 local 默认 `SplitCompile=8`。发布两阶段默认 `Jobs=16`，Stage2 cu13.3 聚合模式使用 `SplitCompile=8`，cu11.8及隔离备选使用1。构建入口不自动运行数学、GPU 或性能测试。
-
-本机和开发默认构建 sm89。完整本地入口与 Stage1 接受 `-Arch 86`，Stage2 单独构建接受 `-Arch sm_86`。CUDA 组件分别保留在 `build_local/stage1/` 和 `build_local/stage2/`，OpenCL 按 profile 写到 `build_local/opencl/`，GUI v2 写到 `build_local/gui-v2/`。开发入口使用 `build_cuda_dev/`，Stage2 dev 默认使用实验引擎。Windows 发布缓存使用 `build_dev/stageN/cuda<版本>/sm<架构组>/<key>`，分发包写到 `release/ecm-elf-<版本>-cu<CUDA版本>/`。 [配置切换与归档](#用途与-profile-目录)
+独立开发和发布仍有 `build_stage1_dev.ps1/.bat`、`build_stage2_dev.ps1/.bat`、`build_stage1_release.ps1/.bat`、`build_stage2_release.ps1/.bat`。完整发布用 `build_release_cu11.8.bat`、`build_release_cu13.3.bat` 或双包入口 `build_release.ps1/.bat`。仅构建一个发布阶段时会生成相应组件记录。旧版独立 worker 的构建实现位于 `tools/build/internal/`，供发布和专项诊断复用。
 
 ## WSL 2 本机构建
 
@@ -106,7 +97,7 @@ Stage1 本机、开发与发布构建使用完整位宽和曲线族、通用 Mon
 
 PRAC 的标准实例按受支持的 PARAM0 容器位宽与 TPI 生成，每档编译域导入、域导出、resident ladder 和 PRAC 等模式。搜索级别只改变主机生成的链计划，切片深度只改变这些内核的提交方式。Stage1 默认 local 在固定目录内切换 PRAC。普通 PARAM0/2/3 和 Edwards 的编译命令与依赖保持一致，经正常预检可直接复用。开启时编译缺失或失效的 PRAC 模块并链接，关闭时链接提示实现。实验变体的裁剪方案见 [PRAC 构建拆分计划](../development/GPU_STAGE1_PRAC_BUILD_DRAFT.md)。
 
-Stage1 local/dev/release 统一使用构建生成的实例入口。`-KernelLayout isolated` 为兼容写法。正式 Stage1 入口显式传入 `ECM_CUDA_ISOLATE_TIERS=ON` 并纳入 profile 身份。local 保持单架构、压缩、无 PTX。已有缓存必须通过 profile、编译命令、依赖和对象内容核对。
+独立 Stage1 worker 的开发与发布构建使用构建生成的实例入口。`-KernelLayout isolated` 为兼容写法。入口显式传入 `ECM_CUDA_ISOLATE_TIERS=ON` 并纳入 profile 身份。已有缓存按 profile、编译命令、依赖和对象内容核对。
 
 位宽唯一清单为 `src/cuda/dispatch/tiers.def`。`-Tiers` 在构建身份和 CMake 选档前通过同一归一化器处理：去除空白、去重、按清单排序；空字符串为全档，未知位宽、空列表项和分号分隔会报错。`"1024, 384,384"` 与 `"384,1024"` 产生相同选档身份。Edwards binary/NAF 共用32个容器入口，Montgomery PARAM0/2/3 各31个，共125个基础模块。容器边界仍按 Edwards 一位余量、Montgomery 六位余量判断，见 [位宽与资源](../architecture/STAGE1.md#位宽与资源)。
 
@@ -186,7 +177,7 @@ release入口先自动同步业务配置和GUI v2派生文件，再解析依赖�
 
 发布入口将整次控制台输出同时写到 `<OutDir>/release-v<主程序版本>-<profile>.log`，默认例如 `D:\code\MPA-OpenCl\release\release-v0.52.3-cu11.8.log`；双包总入口使用 `release-v0.52.3-all.log`。日志包含配置同步、原生构建输出、验证、打包、错误及最终退出码，运行中持续刷新。相同版本/profile 再次执行会覆盖上次日志，需要保留多次记录时先复制日志或指定其他 `-OutDir`；组件入口也遵循这一命名。
 
-`-VerifyJobs` 默认4，控制CUDA逐单元的复用预检、构建后复查和最终身份核对内部并行数，与编译的 `-Jobs 16` 独立；可经BAT传入 `-VerifyJobs 8`。预检全部成功后才进入编译，编译完成后复查，再进行最终核对和打包，阶段间保持顺序。每阶段创建独立工作池，重新读取依赖、命令和对象内容；不跨阶段缓存内容摘要，不以时间戳代替内容检查。失败会终止该阶段并释放其工作池。
+`-VerifyJobs` 默认 8，每完成 10 个检查单元输出进度。它控制CUDA逐单元的复用预检、构建后复查和最终身份核对内部并行数，与编译的 `-Jobs 16` 独立；可经BAT传入 `-VerifyJobs 8`。预检全部成功后才进入编译，编译完成后复查，再进行最终核对和打包，阶段间保持顺序。每阶段创建独立工作池，重新读取依赖、命令和对象内容；不跨阶段缓存内容摘要，不以时间戳代替内容检查。失败会终止该阶段并释放其工作池。
 
 完整包生成到 `release/ecm-elf-<主程序版本>-cu11.8/`、`release/ecm-elf-<主程序版本>-cu13.3/`，ZIP/SHA256 同层存放，ZIP 名为 `ecm-elf-<主程序版本>-cu<CUDA版本>-win-x64.zip`。ZIP 内的唯一顶层目录保留完整包名，例如 `ecm-elf-0.52.1-cu11.8/`。两个 CUDA 包可先后发布到同一个 `-OutDir`。
 
@@ -194,7 +185,7 @@ release入口先自动同步业务配置和GUI v2派生文件，再解析依赖�
 
 每个 CUDA 目录内同层包含 OpenCL `ecm.exe`、`ecm_cuda.exe`、`ecm_stage2.exe`、`ecm_gui_v2.exe`、群阶/诊断助手、唯一通用 `gmp-10.dll`、TOML模板、空队列、语言资源、基础 ELY 四个资源/声明文件、PARI诊断依赖及许可/对应源码。OpenCL附带 `opencl_resources/`、OpenSSL运行库及许可；两套CUDA包共用相同OpenCL产物，OpenCL内核统一由驱动JIT，不按CUDA版本区分。GUI 使用独立版本号；版本文件夹取计算主程序版本。完整包不附原 GUI 或额外宠物皮肤。构建/测试 manifest、验证缓存、原始日志和计时不进入分发目录。
 
-完整入口通过 `build_opencl_local.ps1 -BuildRole release` 在 `<BuildRoot>/opencl-release` 构建独立发布用途的OpenCL worker，使用通用vcpkg GMP并关闭CUDA编译器。可用 `-OpenClRoot`、`-OpenSslRoot` 覆盖头文件/导入库及OpenSSL安装位置。构建前后核对保守源码集合、工具链、依赖和资源身份；`-SkipBuild` 只核对已有产物，不为缺失组件补建。发布程序默认从自身目录查找OpenCL资源，显式 `--kernel-root` 仍优先。OpenCL加载器由用户安装的显卡驱动提供，包内不附厂商驱动。
+完整入口通过 `internal/build_legacy_opencl.ps1 -BuildRole release` 在 `<BuildRoot>/opencl-release` 构建独立发布用途的OpenCL worker，使用通用vcpkg GMP并关闭CUDA编译器。可用 `-OpenClRoot`、`-OpenSslRoot` 覆盖头文件/导入库及OpenSSL安装位置。构建前后核对保守源码集合、工具链、依赖和资源身份；`-SkipBuild` 只核对已有产物，不为缺失组件补建。发布程序默认从自身目录查找OpenCL资源，显式 `--kernel-root` 仍优先。OpenCL加载器由用户安装的显卡驱动提供，包内不附厂商驱动。
 
 OpenCL入口输出依赖/编译器、源输入快照、CMake配置、编译链接、依赖部署及最终核对阶段；原生构建输出实时显示，并保存在叶目录的 `build.log`。Stage1在CMake输出设备架构后报告配置耗时和源码扫描，再逐批汇报CUDA复用预检与构建后复查的进度。`par_nvcc/timings.json` 单独记录 `verify_jobs`、`reuse_preflight_seconds` 和 `reuse_postcheck_seconds`；这些是内容身份检查耗时，不算入nvcc编译时间。无须重编CUDA时仍执行内容核验。Stage2的预检、复查和最终逐单元身份核对同样使用 `VerifyJobs`；源码集合、工具链/profile和整程序摘要核对保留原有顺序。
 
@@ -202,7 +193,7 @@ OpenCL入口输出依赖/编译器、源输入快照、CMake配置、编译链�
 
 cuobjdump提取结果保存在 `<BuildRoot>/components/cuobjdump-cache/`，按对象或EXE内容SHA256、工具路径/摘要以及验证脚本身份区分。未变输入复用提取结果；对象、EXE、工具或验证脚本变化时重新检查相应输入。缓存损坏/缺失自动重建，失败的工具调用不写入缓存；成功条目逐个原子落盘，中断后可复用已完成条目。每次打包仍核对源码、profile、依赖、对象/EXE身份、当前模块成员及PTX/SASS目标，不因缓存命中跳过这些门禁。日志汇报复用和实际检查数量；完整入口加 `-ReinspectCuda` 可强制重新提取所有请求组件的CUDA镜像。
 
-Stage1 local/dev/release默认由 `tiers.def` 派生125个曲线/param/容器模块，另保留3个常规 CUDA 单元；Edwards binary/NAF 共用对应容器。Stage2默认使用两个聚合设备单元，共享原有设备常量；隔离备选由原始显式实例和薄发射器派生176个设备模块，主机常量快照只同步到被调用的模块。生成文件保留于构建目录，其原始源码/生成器均参与身份验证。
+独立 Stage1 worker 默认由 `tiers.def` 派生 125 个曲线、param 和容器模块，另保留 3 个常规 CUDA 单元。Edwards binary 和 NAF 共用对应容器。独立 CUDA Stage2 默认使用两个聚合设备单元，共享原有设备常量。隔离布局由原始显式实例和薄发射器派生 176 个设备模块，主机常量快照同步到被调用的模块。生成文件保留于构建目录，原始源码和生成器均参与身份验证。
 
 CUDA worker 在首次 CUDA 调用前将未设置的 `CUDA_MODULE_LOADING` 默认设为 `LAZY`；用户显式值保留。Stage1 全档枚举使用纯元数据，Montgomery全档`--gpu-info`的`blocks_per_sm=0`表示尚未查询occupancy；指定实际输入位宽后只取得选中档位的内核/occupancy。懒加载需要驱动支持；旧驱动或显式 EAGER 下的加载范围不据此获证。按需 JIT 的最终资格以实际加载模块观察为准，不能只凭 TU 拆分宣布通过。
 
@@ -240,15 +231,9 @@ Windows x64 的 `ecm.exe` 与 `ecm_cuda.exe` 默认包含 GWNUM 加载接口。�
 
 独立 CPU Stage2 的 GWNUM／polymult 构建入口见 [Edwards CPU Stage2](EDWARDS_CPU_STAGE2.md)。
 
-## Stage2 本地构建与 GWNUM
+## 本地 GWNUM 部署
 
-统一版 Stage2 构建到 `build_local/stage2` 时，默认从当前源码一并构建 `gwnum.dll`，放在 `ecm_stage2.exe` 旁。
-
-```powershell
-.\tools\build\build_stage2_local.bat
-```
-
-插件使用与 Stage2 相同的 MSVC 和 GMP，默认读取 `.refactor/p95v3106b01.source/gwnum` 并复用已有的 GWNUM／polymult 静态库。构建会验证 `ecm_stage2.exe` 能加载相邻 DLL。CUDA 对象通过复用检查时，`-HostOnly` 也会更新插件。其他自定义构建目录可用 `-WithGwDll` 启用，发布角色不接受该选项。
+Windows 本机入口自动构建带两阶段接口的 `gwnum.dll`，并放在统一 `ecm.exe` 旁。可运行 `ecm.exe stage2 --target cpu --version` 核对 GWNUM 版本和 ABI。旧 worker 和算法专项构建可继续显式使用 `tools/build/build_gwnum_local.ps1 -Stage2`。
 
 ## GMP 与打包
 
@@ -264,7 +249,9 @@ Windows x64 的 `ecm.exe` 与 `ecm_cuda.exe` 默认包含 GWNUM 加载接口。�
 
 ## 复用构建
 
-Stage1 默认启用增量复用，按编译命令、响应文件、递归依赖内容与对象 SHA256 判断 CUDA 对象是否可复用，保留时间戳也不能绕过内容校验。`-Incremental` 保留为兼容参数，缺少当前依赖记录的旧对象会重编一次。`-FullRebuild` 删除 CUDA 对象后重编，内部并行编译器的 `-Rebuild` 强制编译选中的单元。主机 CXX 文件由 CMake/NMake 管理。主程序、结果输出和 NTT 调优显式依赖公共版本头，local 构建核对产物的 `--version`。`-HostOnly` 要求已配置的同 profile 目录，在配置和主机编译前验证所有 CUDA 对象及原生依赖时间戳，任一失效即拒绝。`-HostOnly` 与强制重建互斥。旧 `-RelinkOnly` 会明确报错，主机修改使用正常增量或 `-HostOnly`。
+Windows 两阶段本机入口通过 CMake 的编译器依赖增量构建，按 profile 共享宿主与后端对象。下述逐单元内容验证描述独立开发和发布使用的旧 worker 构建。
+
+旧 Stage1 worker 默认启用增量复用，按编译命令、响应文件、递归依赖内容与对象 SHA256 判断 CUDA 对象是否可复用，保留时间戳也不能绕过内容校验。`-Incremental` 保留为兼容参数，缺少当前依赖记录的旧对象会重编一次。`-FullRebuild` 删除 CUDA 对象后重编，内部并行编译器的 `-Rebuild` 强制编译选中的单元。主机 CXX 文件由 CMake/NMake 管理。主程序、结果输出和 NTT 调优显式依赖公共版本头，local 构建核对产物的 `--version`。`-HostOnly` 要求已配置的同 profile 目录，在配置和主机编译前验证所有 CUDA 对象及原生依赖时间戳，任一失效即拒绝。`-HostOnly` 与强制重建互斥。旧 `-RelinkOnly` 会明确报错，主机修改使用正常增量或 `-HostOnly`。
 
 Stage1 在 CMake 配置前批量读取 Git HEAD 中的源码 BOM 基准，检查 `kernels/` 和 `src/` 中对应该版本的工作区文件。BOM 不一致时只修正文件开头，保留正文。独立诊断入口 `tools/diag/ensure_bom.ps1 -NoFix` 可只报告差异。
 
@@ -274,7 +261,7 @@ Stage1 在 CMake 配置前批量读取 Git HEAD 中的源码 BOM 基准，检查
 
 Windows 上使用 MSVC 和 NMake 构建时，按主机编译实际使用的 `/utf-8` 选项重新探测 `/showIncludes` 前缀。既有构建目录首次启用这条规则时会重编 Stage1 主机对象，重新生成含头文件的 `.obj.d`。之后的增量构建沿用这些依赖。可在 MSVC x64 开发者终端运行 [依赖回归](../../tools/build/test/test_nmake_host_dependencies.py)，验证旧构建迁移和后续仅改头文件的情况。Stage2 的专用构建入口继续校验编译器依赖清单，新 MSVC 用 `/sourceDependencies`，14.16 用 `/showIncludes`。
 
-配置读写、sigma 生成、曲线 CPU 参数化、运行选择、逐曲线结果、checkpoint/save、data/result/tune.toml/屏幕的主机实现正文使用普通 CXX。`tools/test/test_host_incremental_boundaries.py` 通过正式 local 脚本验证这些正文修改只重编译主机单元，随后恢复源文件；不会改写对象或清单强行复用。接口、CUDA runtime 或其实际依赖的修改仍可能重编译 CU。验收证据与适用构建见 [统一 Stage1 实施记录](../development/CUDA_STAGE1_UNIFICATION_DRAFT.md#p5-完成完整档位兼容编译边界与固定条件对照)。
+配置读写、sigma 生成、曲线 CPU 参数化、运行选择、逐曲线结果、checkpoint/save、data/result/tune.toml/屏幕的主机实现正文使用普通 CXX。`tools/test/test_host_incremental_boundaries.py` 通过独立 worker 构建验证这些正文修改只重编译主机单元，随后恢复源文件；不会改写对象或清单强行复用。接口、CUDA runtime 或其实际依赖的修改仍可能重编译 CU。验收证据与适用构建见 [统一 Stage1 实施记录](../development/CUDA_STAGE1_UNIFICATION_DRAFT.md#p5-完成完整档位兼容编译边界与固定条件对照)。
 
 Stage2 默认逐编译单元复用，整体源码/构建签名变化不会直接触发整组重编；每个失效单元打印重编原因。主机 `.cpp` 使用选定 MSVC 的普通 C++ 编译，保留原有 `/MT`、C++17、`/O2`、`/EHsc` 和 NTT 宏；CUDA `.cu` 与链接仍使用 nvcc，真实 runtime 调用仍需 CUDA SDK。MSVC的编译器依赖记录将实际 SDK/STL/宏包含纳入同一内容与对象身份校验，不以本地正则扫描替代编译器依赖。链接命令、GMP 导入库、对象摘要和程序摘要全部匹配时跳过链接；旧清单首次建立链接输入记录可能需要一次链接。
 
@@ -290,13 +277,13 @@ dev、local、release 和测试构建入口在写入产物前，为输出目录�
 
 测试与实验构建默认放在 `build_dev/` 下，例如 `build_dev/build_cuda_cmake/`；正式 local/release 目录保留各自入口。`tools/build/test/move_root_test_builds.ps1` 默认只生成迁移计划，传 `-Apply` 后按绝对路径逐目录移动，保留已跟踪脚本与正式目录。`-PromoteStage2 <明确的旧后缀目录>` 可验证 profile 和 EXE 摘要后将指定本机产物提升至固定 Stage2 目录，原固定目录先归档；不按时间戳自动选程序。迁移清单保存在忽略的 `build_dev/migrations/`。缓存内的原绝对路径保留作证据，重新编译时须通过正常依赖／对象／链接校验；CMake 缓存可能需要重新配置。迁移、忽略及路径边界由 `tools/test/test_build_migration.ps1` 验证。
 
-`profile.json` 保存完整 SHA256 及字段。默认 Stage1 和 Stage2 local 分别使用 `build_local/stage1` 和 `build_local/stage2`。dev/release 及显式 Stage2 `-BuildRoot` 的 profile 目录使用前 16 位 key。字段包含 role、stage、engine、架构、编译和链接策略、工具链和 GMP 内容身份。Stage1 还记录 CMake 身份、tiers、PRAC 和额外选项。源码变化由逐 TU 身份处理。
+`profile.json` 保存完整 SHA256 及字段。Windows 本机构建使用 `build_local/<组件>/objects/<profile>`。独立 worker 的私有构建脚本可使用原有阶段目录。dev/release 及显式 Stage2 `-BuildRoot` 的 profile 目录使用前 16 位 key。字段包含 role、stage、engine、架构、编译和链接策略、工具链和 GMP 内容身份。Stage1 还记录 CMake 身份、tiers、PRAC 和额外选项。源码变化由逐 TU 身份处理。
 
-Stage1 默认 local 仅切换 PRAC 时在原目录刷新 profile，普通 CUDA 对象仍需逐个通过预检。相同源码根、用途和阶段下，其他有效但不兼容的 profile 整目录归档到 `build_dev/stage1_local_profiles/` 或 `build_dev/stage2_local_profiles/`，随后在固定目录配置。旧 Stage1 grouped 目录也按此规则归档。原有后缀目录可保留作历史产物，其 CMake 缓存和对象记录含原路径。`-HostOnly` 要求已有匹配的 profile。
+旧 Stage1 worker 的固定本机目录仅切换 PRAC 时在原目录刷新 profile，普通 CUDA 对象仍需逐个通过预检。相同源码根、用途和阶段下，其他有效但不兼容的 profile 整目录归档到 `build_dev/stage1_local_profiles/` 或 `build_dev/stage2_local_profiles/`，随后在固定目录配置。旧 Stage1 grouped 目录也按此规则归档。原有后缀目录可保留作历史产物，其 CMake 缓存和对象记录含原路径。`-HostOnly` 要求已有匹配的 profile。
 
 显式 `-BuildDir` / `-Build` 仍是最终叶目录，不会自动改选；与该目录配置不匹配时拒绝，并报告目录和变化字段。标记损坏、跨用途/阶段或来源根不符时，不通过自动改选隐藏问题。显式目录不会改写另一份 profile 或清空目录；GUI、运行命令和后续测试应使用本次输出的实际 exe 路径。需要自定义并存位置时，为 Stage1 指定 `-BuildDir`、为 Stage2 指定 `-Build`；Stage2 也可用 `-BuildRoot` 选择带 profile 层级的根。
 
-本机/开发 Stage1 的 `-BuildDir`、Stage2 的 `-Build` 是最终叶目录，不额外拼层；Stage2 内部 `-BuildRoot` 才表示根。公开 release 统一只接收 `-BuildRoot` 根目录，叶目录由完整 profile 派生。不能把 local/dev/release 目录互作输出，也不能让包目录与 build 目录相同或互相嵌套。
+旧 worker 和开发入口的 Stage1 `-BuildDir`、Stage2 `-Build` 是最终叶目录，不额外拼层；Stage2 内部 `-BuildRoot` 才表示根。公开 release 统一只接收 `-BuildRoot` 根目录，叶目录由完整 profile 派生。不能把 local/dev/release 目录互作输出，也不能让包目录与 build 目录相同或互相嵌套。
 
 显式指定旧目录时，仅对已有正式清单且工具链、GMP、架构及策略相符的目录原位核对并建立 marker。未知非空目录拒绝。`-SkipBuild` 要求已有正确 marker，仍需通过构建和打包身份检查。路径消费者使用入口打印的叶目录或显式配置。
 
@@ -328,11 +315,9 @@ P2 结构验证使用 `test_cuda_p2_structure.py` 对照冻结 Git 基线的设�
 
 当前包含边界检查为 `tools/test/test_main_flow_boundaries.py --output <新证据目录>`，配合实际编译和运行验证。测试专用 `main_flow_layout.json` 保留历史路径与当前位置的明确映射，生产不读取它；`test_main_flow_layout.py` 是原目录搬迁阶段的冻结对照，不能把后续实现一律按该旧正文验收。本轮目录精简的当前正文、直接相对 include、TU 顺序和 CMake 属性对照及证据见[目录精简草稿](../development/DIRECTORY_LAYOUT_SIMPLIFICATION_DRAFT.md)。旧编译器依赖记录若因搬迁拒绝复用，应保留记录并使用新 local 目录重建，不修改 sidecar 伪装复用。
 
-## OpenCL local
+## OpenCL 本地模块
 
-使用 tools/build/build_opencl_local.ps1 构建 ecm.exe，默认叶目录为 build_local/opencl/&lt;profile-key&gt;。可用 -BuildDir 指定最终叶目录，-OpenClRoot 指定含 include/CL/cl.h 与 OpenCL.lib 的 SDK 根；-Gmp、-OpenSslRoot、-VcVars 可覆盖主机依赖。入口不启用 CUDA 编译器，沿用普通 CXX 的 /MD 优化配置。
-
-输出包含程序、GMP/OpenSSL 运行库、profile.json、build_manifest.json 和 opencl_resources。原有环境或命令选择、PARAM3 支持范围和生产自检保持；资源查找和部署限制见 [OpenCL](../architecture/OPENCL.md#资源与-local-构建)。该入口默认仍为local；完整发布入口用独立release身份调用它并打包，无单独OpenCL dev/release BAT族。
+`tools/build/build_opencl_local.bat` 使用 MSVC 和 OpenCL SDK 构建 `ecm_opencl.dll`，CPU 宿主通过自己的缓存构建。`-OpenClRoot` 指向包含 `include/CL/cl.h` 和 `OpenCL.lib` 的 SDK 根。可运行目录为 `build_local/opencl/bin/`，包含 `ecm.exe`、`ecm_opencl.dll` 和 `opencl_resources/`。 [OpenCL 资源与本机构建](../architecture/OPENCL.md#资源与-local-构建)
 
 ### 编译期间输入稳定性
 

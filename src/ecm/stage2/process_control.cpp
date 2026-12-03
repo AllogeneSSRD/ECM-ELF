@@ -1,6 +1,7 @@
 #include "process.h"
-#include <stdexcept>
-#include <vector>
+#ifdef _WIN32
+#include "ecm/platform/windows_image.h"
+#endif
 
 namespace s2prod {
 namespace fs=std::filesystem;
@@ -13,11 +14,14 @@ bool set_inherited_stop(uint64_t value) {
     inherited_stop_event=event;
     return true;
 }
-fs::path executable() {
-    std::vector<wchar_t> buf(32768);
-    const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
-    if (!n || n == buf.size()) throw std::runtime_error("cannot locate executable");
-    return fs::path(std::wstring(buf.data(), n));
+fs::path executable() { return ecm_platform::windows_image_path(); }
+fs::path engine_image() {
+#if defined(ECM_STAGE2_MODULE)
+    static const int anchor = 0;
+    return ecm_platform::windows_image_path(&anchor);
+#else
+    return executable();
+#endif
 }
 void poll_inherited_stop() {
     if(inherited_stop_event && WaitForSingleObject(inherited_stop_event,0)==WAIT_OBJECT_0)
@@ -32,6 +36,7 @@ BOOL WINAPI console_control(DWORD event) {
 volatile std::sig_atomic_t stop_requests = 0;
 bool set_inherited_stop(uint64_t) { return false; }
 fs::path executable() { return fs::read_symlink("/proc/self/exe"); }
+fs::path engine_image() { return executable(); }
 void poll_inherited_stop() {}
 void console_control(int) {
     if (stop_requests < 2) ++stop_requests;

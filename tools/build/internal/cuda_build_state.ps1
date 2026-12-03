@@ -271,7 +271,7 @@ function Get-EcmStage2SourceSet([string]$Repo, $Inventory, [string]$Engine, [str
     $sources = @($engineSources) + @($Inventory.groups.STAGE2_HOST)
     $cudaDeps = @(Get-EcmSourceClosure $Repo $cudaSources $IncludeDirs -Production:($Engine -eq 'production'))
     $deps = @(Get-EcmSourceClosure $Repo $sources $IncludeDirs -Production:($Engine -eq 'production')) +
-        @($Inventory.build_inputs) + @('tools/build/build_stage2_local.ps1')
+        @($Inventory.build_inputs) + @('tools/build/internal/build_legacy_stage2.ps1')
     $cpuSources = @('src/ecm/stage2/launch.cpp','src/ecm/stage2/edwards/cpu/main.cpp',
         'src/cpu/stage2/gwpoly_loader.cpp','src/cpu/stage2/runtime_tune.cpp',
         'src/cpu/gwnum/gwnum_curve.cpp','src/platform/stop.cpp')
@@ -314,7 +314,7 @@ function Assert-EcmStage2CpuLibraries([string]$BuildDir, $Manifest) {
 
 function Assert-EcmBuildUnits([string]$Repo, [string]$BuildDir, $Manifest,
         [string[]]$Sources, [string[]]$IncludeDirs = @(), [switch]$Production,
-        [ValidateRange(1,64)][int]$VerifyJobs=4) {
+        [ValidateRange(1,64)][int]$VerifyJobs=8) {
     if ($Manifest.identity_schema -ne 1 -or -not $Manifest.compile_units) {
         throw 'Build identity is missing dependency records; rebuild old manifests'
     }

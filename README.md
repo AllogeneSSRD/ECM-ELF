@@ -301,15 +301,13 @@ GUI v2 根据[任务前缀](#worktodo-格式)启动相应程序。`[shared] queu
 
 Windows 完整本地构建使用 `tools\build\build_local.bat`，可运行程序集中在 `build_local/bin/`。发布构建缓存位于 `build_dev/`，发行包位于 `release/`。 [构建与发布说明](docs/usage/BUILD.md)
 
-CUDA Stage1 与 Stage2 各有**开发、本机生产、发布生产**三组入口，每组均提供 PS1/BAT；默认和完整参数由 `tools/build/` 下的 PS1 维护。常用入口：
+Windows 本机按后端选择构建。独立阶段入口用于开发和发布。
 
 ```powershell
-.\tools\build\build_stage1_dev.ps1
-.\tools\build\build_stage1_local.ps1
-.\tools\build\build_stage1_release.ps1
-.\tools\build\build_stage2_dev.ps1
-.\tools\build\build_stage2_local.ps1
-.\tools\build\build_stage2_release.ps1
+.\tools\build\build_cpu_local.bat
+.\tools\build\build_opencl_local.bat
+.\tools\build\build_cuda_local.bat
+.\tools\build\build_gui_v2_local.bat
 ```
 
 **CUDA 发布包选择（Windows x64）：**

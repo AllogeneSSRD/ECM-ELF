@@ -73,9 +73,10 @@ struct PortableQuiet {
     ~PortableQuiet(){ecm_cuda_stage2_set_log_level(previous);stage2_log::level=previous;}
 };
 std::string portable_identity(const fs::path &evidence) {
-    const auto hash=ecm_stage2::sha256_file(executable());
-    append(evidence/"identity.jsonl","{\"binary_sha256\":"+json_string(hash)+",\"binary\":"+json_string(executable().string())+"}");
-    const auto manifest=executable().parent_path()/"build_manifest.json";
+    const auto image=engine_image();
+    const auto hash=ecm_stage2::sha256_file(image);
+    append(evidence/"identity.jsonl","{\"binary_sha256\":"+json_string(hash)+",\"binary\":"+json_string(image.string())+"}");
+    const auto manifest=image.parent_path()/"build_manifest.json";
     if(fs::is_regular_file(manifest))fs::copy_file(manifest,evidence/"build_manifest.json",fs::copy_options::none);
     return hash;
 }
@@ -1976,7 +1977,7 @@ void run_portable_ntt(const Options &o,const fs::path &destination) {
     portable_ntt(o,updates,condition,budget,evidence,grid,unsigned(o.tune_repeats));
     updates.metadata("component_unit","\"field_convolution\"");
     updates.metadata("effort_level",std::to_string(o.tune_level));
-    if(binary!=ecm_stage2::sha256_file(executable()))throw std::runtime_error("NTT calibration binary changed; evidence retained");
+    if(binary!=ecm_stage2::sha256_file(engine_image()))throw std::runtime_error("NTT calibration binary changed; evidence retained");
     publish_calibration(destination,updates);
     std::cout<<"tune_complete: ntt_summaries="<<profile.ntt.size()<<" elapsed="<<budget.elapsed()<<" s profile="<<destination.string()
         <<" evidence="<<evidence.string()<<std::endl;
@@ -2058,7 +2059,7 @@ void ensure_portable_calibration(Options &o,const Record &r,const TaskDefaults &
     }
     portable_ntt(o,updates,condition,budget,evidence,{{16,1},{18,1},{20,1}},2);
     updates.metadata("short_calibration_budget_seconds",std::to_string(o.short_budget));
-    if(binary!=ecm_stage2::sha256_file(executable()))throw std::runtime_error("short calibration binary changed; evidence retained");
+    if(binary!=ecm_stage2::sha256_file(engine_image()))throw std::runtime_error("short calibration binary changed; evidence retained");
     publish_calibration(fs::path(o.tune_profile),updates);
     std::cout<<"stage2_short_calibration_done: samples="<<updates.profile.samples.size()<<" ntt="<<updates.profile.ntt.size()
         <<" elapsed="<<budget.elapsed()<<" s profile="<<o.tune_profile<<std::endl;
@@ -2519,7 +2520,7 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
     updates.metadata("catalogue_candidates",std::to_string(ecm_stage2::d_catalog::count));
     updates.metadata("input_targets",std::to_string(targets.size()));
     updates.metadata("paired_references",std::to_string(paired_references));
-    if(binary!=ecm_stage2::sha256_file(executable()))throw std::runtime_error("ECM calibration binary changed; evidence retained");
+    if(binary!=ecm_stage2::sha256_file(engine_image()))throw std::runtime_error("ECM calibration binary changed; evidence retained");
     publish_calibration(destination,updates);
     std::cout<<"ecm_tune_complete: measured="<<measured<<" skipped="<<skipped<<" grid="<<full_grid<<" selected="<<cases.size()<<" summaries="<<profile.samples.size()
         <<" budget_elapsed="<<budget.elapsed()<<" s profile="<<destination.string()<<" evidence="<<evidence.string()<<std::endl;
@@ -2549,7 +2550,7 @@ std::string select_auto(Options &o,const Record &r,bool apply) {
     if(guard.value==INVALID_HANDLE_VALUE)throw std::runtime_error("cannot lock cost profile for reading");
     const std::string hash=ecm_stage2::sha256_file(fs::path(o.cost_profile));
     const auto profile=c::Profile::load(fs::path(o.cost_profile));
-    if(profile.binary!=ecm_stage2::sha256_file(executable()))throw std::runtime_error("cost profile binary fingerprint mismatch; recalibration required");
+    if(profile.binary!=ecm_stage2::sha256_file(engine_image()))throw std::runtime_error("cost profile binary fingerprint mismatch; recalibration required");
     // Bind only the measured configuration; explicit conflicting environment fails.
     auto require=[](const char *key,uint64_t expected,uint64_t fallback) {
         const char *value=std::getenv(key);const uint64_t actual=value?ecm_stage2::cost::integer(value):fallback;

@@ -30,6 +30,7 @@ void console_control(int);
 #endif
 bool set_inherited_stop(uint64_t value);
 std::filesystem::path executable();
+std::filesystem::path engine_image();
 void poll_inherited_stop();
 #ifdef _WIN32
 unsigned queue_pipeline_level(unsigned arithmetic_bits,unsigned workers,bool factor_only);

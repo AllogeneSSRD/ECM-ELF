@@ -9,7 +9,7 @@
 以下示例记录已完成的 0.38.4 研究。重建该版本须使用对应版本源码；用当前源码开展新研究时，应同时更新目录与 `--version`，以程序实际报告的版本为准。
 
 ```powershell
-tools/build/build_stage2_local.ps1 -Build build_cuda_cmake/local_stage2_0_38_4 `
+tools/build/internal/build_legacy_stage2.ps1 -Build build_cuda_cmake/local_stage2_0_38_4 `
   -Arch sm_89 -Engine production -SplitCompile 8
 python tools/bench/bench_stage2_version.py `
   --exe build_cuda_cmake/local_stage2_0_38_4/ecm_cuda_stage2.exe `

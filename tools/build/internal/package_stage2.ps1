@@ -45,7 +45,7 @@ $OutDir = Resolve-RepoPath $OutDir
 Assert-EcmSeparatePackageDirectory $Build $OutDir
 Assert-EcmBuildProfile $Build $buildProfile -ReadOnly:$SkipBuild
 if (-not $SkipBuild) {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '../build_stage2_local.ps1') `
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build_legacy_stage2.ps1') `
         -Build $Build -BuildRole release -Engine production -Arch $Arch -SplitCompile $SplitCompile -Gmp $Gmp -CudaRoot $cuda.Root -VcVars $vc.VcVars
     if ($LASTEXITCODE -ne 0) { throw 'Stage2 release build failed' }
 }

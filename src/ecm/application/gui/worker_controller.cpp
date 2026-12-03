@@ -56,9 +56,13 @@ std::string adjacent_stage2_exe(const std::string &config_dir) {
     std::vector<std::string> roots;
     if(!config_dir.empty())roots.push_back(config_dir);
     if(config_dir!=exe_dir())roots.push_back(exe_dir());
-    for(const auto &root:roots)for(const auto *name:names) {
-        const auto path=path_join(root,name);
-        if(file_exists(path))return path;
+    for(const auto &root:roots) {
+        const auto unified=path_join(root,"ecm.exe");
+        if(ecm_gpu::combined_stage2_worker(std::filesystem::u8path(unified)))return unified;
+        for(const auto *name:names) {
+            const auto path=path_join(root,name);
+            if(file_exists(path))return path;
+        }
     }
     for(const auto &root:roots) {
         std::vector<std::string> candidates;
@@ -253,6 +257,8 @@ std::string WorkerController::resolve_stage1_exe() const {
         }
         return resolve_gui_exe(worker_exe_);
     }
+    const auto unified=path_join(exe_dir(),"ecm.exe");
+    if(ecm_gpu::combined_stage2_worker(std::filesystem::u8path(unified)))return unified;
     for (const char *name : {"ecm_cuda.exe", "ecm.exe"}) {
         const std::string local = path_join(exe_dir(), name);
         if (file_exists(local)) return local;

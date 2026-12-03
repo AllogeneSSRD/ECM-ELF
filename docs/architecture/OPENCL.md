@@ -208,12 +208,12 @@ OpenCL 编译器对整数乘法和内联汇编的生成方式可能随驱动/设
 
 ## 资源与 local 构建
 
-桌面入口为 [build_opencl_local.ps1](../../tools/build/build_opencl_local.ps1)，默认输出到 build_local/opencl/&lt;profile-key&gt;。公开 include 只承载共享主机接口；OpenCL 的 context/program/cache、设备枚举和曲线实现均为 src/opencl 内的私有实现。
+Windows 本机入口生成 `build_local/opencl/bin/`，其中 `ecm.exe`、`ecm_opencl.dll` 和 `opencl_resources/` 同级。公开 include 只承载共享主机接口，OpenCL 的 context/program/cache、设备枚举和曲线实现均位于 `src/opencl/`。 [build_opencl_local.bat](../../tools/build/build_opencl_local.bat)
 
-local 构建以普通 CXX 编译，关闭 CUDA、GUI、工具及独立 CPU Stage2 目标；profile 核对工具链、依赖与用途，拒绝不兼容或未标记的已有目录。CMake 将生产资源同步到叶目录 opencl_resources，修改资源不依赖 CXX 对象重编；build_manifest.json 记录程序及资源摘要。该入口不生成 release 包。
+本机模块以普通 CXX 编译。CMake 将 `opencl_resources/` 同步到模块所在目录，资源更新独立于 CXX 编译。工具链与编译参数由 profile 区分，部署目录中的 `build-manifest.json` 记录宿主、DLL 和内核资源的摘要。
 
-资源加载保留显式 --kernel-root、当前目录相对查找及编译默认根的既有优先关系。默认根指向构建叶目录随附资源；不含默认宏的实现使用 src/opencl/resources 回退。生产自检源在 diagnostics/mont.cl；旧逻辑名称 bench/mont.cl 先按旧方式查找，缺失时再加载 diagnostics/mont.cl，因此已有自定义根仍可使用原布局。实际算术、源拼装次序和设备/驱动/完整源/编译选项的缓存身份保持。
+Stage1 DLL 默认以自身旁的 `opencl_resources` 为资源根，显式 `--kernel-root` 可覆盖。Stage2 DLL 从相邻的 `opencl_resources/ntt` 和 `opencl_resources/stage2` 读取资源。生产自检源在 diagnostics/mont.cl；旧逻辑名称 bench/mont.cl 先按旧方式查找，缺失时再加载 diagnostics/mont.cl，因此已有自定义根仍可使用原布局。实际算术、源拼装次序和设备/驱动/完整源/编译选项的缓存身份保持。
 
-完整发布入口使用独立release用途构建并分发 `ecm.exe`、`ecm_opencl_stage2.exe`、生产资源及OpenSSL运行库，GMP固定使用与GUI/CUDA worker相同的vcpkg通用版本。该构建启用 `ECM_OPENCL_PORTABLE_RESOURCES`，默认资源根由EXE所在目录派生，显式 `--kernel-root` 仍优先；local默认仍保留上述构建目录资源根。分发与身份验证以[构建与发布](../usage/BUILD.md#完整发布与按需加载)为准。OpenCL内核由设备驱动统一JIT，两套CUDA包不改变其编译策略。
+完整发布入口使用独立release用途构建并分发 `ecm.exe`、`ecm_opencl_stage2.exe`、生产资源及OpenSSL运行库，GMP固定使用与GUI/CUDA worker相同的vcpkg通用版本。该构建启用 `ECM_OPENCL_PORTABLE_RESOURCES`，默认资源根由EXE所在目录派生，显式 `--kernel-root` 仍优先。分发与身份验证以[构建与发布](../usage/BUILD.md#完整发布与按需加载)为准。OpenCL内核由设备驱动统一JIT，两套CUDA包不改变其编译策略。
 
 Android CMake 消费同一主机源码，Gradle 从新生产根和原纯 bench 根组合资源，保留 assets/kernels/opencl 逻辑根。本轮只核对其路径合同，未进行 Android 实体构建或设备验收。

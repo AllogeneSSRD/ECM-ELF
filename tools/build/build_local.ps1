@@ -1,72 +1,78 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Build and deploy the complete Windows desktop runtime to build_local/bin.
-.DESCRIPTION
-Uses the full local CUDA Stage1 catalog and the production combined Stage2.
-The component build directories retain their normal verified incremental state.
+    Build and deploy the unified Windows local host and selected backend payload.
 #>
 [CmdletBinding()]
 param(
+    [ValidateSet('All','Cpu','OpenCl','Cuda','GuiV2')][string]$Component = 'All',
     [ValidatePattern('^[0-9]+$')][string]$Arch = '89',
     [ValidateRange(1,64)][int]$Jobs = 8,
-    [ValidateRange(1,64)][int]$VerifyJobs = 4,
+    [ValidateRange(1,64)][int]$VerifyJobs = 8,
+    [ValidateRange(1,10000)][int]$OutputInterval = 10,
     [ValidateRange(1,64)][int]$SplitCompile = 8,
     [string]$CudaRoot = '',
     [string]$VcVars = '',
     [string]$OpenSslRoot = '',
-    [string]$OpenClRoot = ''
+    [string]$OpenClRoot = '',
+    [Alias('Ninja')][string]$NinjaPath = ''
 )
 $ErrorActionPreference = 'Stop'
+$standardModules = Join-Path $PSHOME 'Modules'
+$otherModules = @($env:PSModulePath -split ';' | Where-Object { $_ -and $_ -ine $standardModules })
+$env:PSModulePath = (@($standardModules) + $otherModules) -join ';'
+Import-Module (Join-Path $standardModules 'Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $root = Join-Path $repo 'build_local'
 $logs = Join-Path $root 'logs'
-$bin = Join-Path $root 'bin'
-. (Join-Path $PSScriptRoot 'internal/build_directory.ps1')
+. (Join-Path $PSScriptRoot 'internal/cuda_build_profile.ps1')
+. (Join-Path $PSScriptRoot 'internal/cuda_toolchain.ps1')
+. (Join-Path $PSScriptRoot 'internal/gmp_dependency.ps1')
 . (Join-Path $PSScriptRoot 'internal/diagnostics_payload.ps1')
-Initialize-EcmBuildDirectory $logs
-$lock = [IO.File]::Open((Join-Path $root '.complete-build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
-$previousTmp, $previousTemp = $env:TMP, $env:TEMP
+. (Join-Path $PSScriptRoot 'internal/local_backend.ps1')
 
-function Invoke-LocalComponent([string]$Name, [string]$Script, [string[]]$Options) {
-    $scratch = Join-Path $root "tmp/$Name"
-    Initialize-EcmBuildDirectory $scratch
-    $env:TMP = $env:TEMP = $scratch
-    $log = Join-Path $logs "$Name.log"
-    Write-Host "== Local $Name =="
-    $oldPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $Script) @Options 2>&1 |
-            ForEach-Object { $_.ToString() } | Tee-Object -FilePath $log
-        $code = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $oldPreference
-    }
-    if ($code -ne 0) { throw "Local $Name build failed ($code). See $log" }
-}
-
-function Read-LocalManifest([string]$Leaf, [string]$Name) {
-    Get-Content -LiteralPath (Join-Path $Leaf $Name) -Raw -Encoding UTF8 | ConvertFrom-Json
+function Write-LocalJson([string]$Path, $Value) {
+    $temporary = "$Path.tmp"
+    [IO.File]::WriteAllText($temporary, ($Value | ConvertTo-Json -Depth 6) + "`n", [Text.UTF8Encoding]::new($false))
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
+    else { [IO.File]::Move($temporary, $Path) }
 }
 
 function Copy-LocalFile([string]$Source, [string]$Destination, [string]$ExpectedHash = '') {
-    $actual = (Get-FileHash -LiteralPath $Source).Hash
-    if ($ExpectedHash -and $actual -ne $ExpectedHash) { throw "Local build payload changed: $Source" }
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Destination))
-    if ((Test-Path -LiteralPath $Destination -PathType Leaf) -and
-        (Get-FileHash -LiteralPath $Destination).Hash -eq $actual) { return }
-    [IO.File]::Copy($Source, $Destination, $true)
+    $hash = (Get-FileHash -LiteralPath $Source).Hash
+    if ($ExpectedHash -and $hash -ne $ExpectedHash) { throw "Payload changed: $Source" }
+    $parent = [IO.Path]::GetDirectoryName($Destination)
+    [void][IO.Directory]::CreateDirectory($parent)
+    if ([IO.File]::Exists($Destination) -and (Get-FileHash -LiteralPath $Destination).Hash -eq $hash) { return }
+    $temporary = "$Destination.local-copy.tmp"
+    [IO.File]::Copy($Source, $temporary, $true)
+    if ([IO.File]::Exists($Destination)) { [IO.File]::Replace($temporary, $Destination, [NullString]::Value) }
+    else { [IO.File]::Move($temporary, $Destination) }
 }
 
 function Copy-LocalTree([string]$Leaf, [string]$Name, [string]$Destination) {
     $source = Join-Path $Leaf $Name
-    if (-not (Test-Path -LiteralPath $Source -PathType Container)) { throw "Local build resource missing: $Source" }
-    foreach ($file in (Get-ChildItem -LiteralPath $Source -File -Recurse)) {
-        $relative = $file.FullName.Substring($Leaf.Length + 1)
+    if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Local build resource missing: $source" }
+    foreach ($file in (Get-ChildItem -LiteralPath $source -File -Recurse)) {
+        $relative = $file.FullName.Substring($Leaf.Length + 1).Replace('\','/')
         Copy-LocalFile $file.FullName (Join-Path $Destination $relative)
         $relative
     }
+}
+
+function Build-EcmLocalGui {
+    Write-Host '== Local GUI v2 =='
+    $fields = Get-EcmLocalBuildProfile $hostVc 'NMake Makefiles' ''
+    $fields.openssl_root = $OpenSslRoot
+    foreach ($name in @('include/openssl/ssl.h','lib/libcrypto.lib','lib/libssl.lib')) {
+        $fields["openssl/$name"] = (Get-FileHash -LiteralPath (Join-Path $OpenSslRoot $name)).Hash
+    }
+    $build = Get-EcmLocalCache 'gui-v2' $fields
+    $script = Join-Path $PSScriptRoot 'internal/build_gui_v2.ps1'
+    Invoke-EcmLocalBatch $build 'gui-v2' @(
+        ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -BuildDir "{1}" -VcVars "{2}" -OpenSslRoot "{3}"' -f
+            $script,$build,$hostVc.VcVars,$OpenSslRoot))
+    return $build
 }
 
 function Assert-LocalVersion([string]$Directory, [string]$Name, [string[]]$Options) {
@@ -76,138 +82,153 @@ function Assert-LocalVersion([string]$Directory, [string]$Name, [string[]]$Optio
     }
 }
 
-function Write-LocalBuildRecord([System.Collections.IDictionary]$Record) {
-    $path = Join-Path $root 'local-build.json'
-    $temporary = "$path.tmp"
-    $json = $Record | ConvertTo-Json -Depth 5
-    [IO.File]::WriteAllText($temporary, $json + "`n", [Text.UTF8Encoding]::new($false))
-    if ([IO.File]::Exists($path)) {
-        [IO.File]::Replace($temporary, $path, [NullString]::Value)
-    } else {
-        [IO.File]::Move($temporary, $path)
+function Get-LocalPath([string]$Directory, [string]$Relative) {
+    $prefix = [IO.Path]::GetFullPath($Directory).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+    $path = [IO.Path]::GetFullPath((Join-Path $prefix $Relative))
+    if (-not $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Invalid payload path: $Relative" }
+    return $path
+}
+
+function Remove-RetiredLocalFiles([string]$Install, [Collections.IDictionary]$Retired) {
+    foreach ($entry in $Retired.GetEnumerator()) {
+        $path = Get-LocalPath $Install $entry.Key
+        if ([IO.File]::Exists($path) -and (Get-FileHash -LiteralPath $path).Hash -eq $entry.Value) {
+            [IO.File]::Delete($path)
+        }
     }
 }
 
+Initialize-EcmBuildDirectory $logs
+$lock = [IO.File]::Open((Join-Path $root '.complete-build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+$previousTmp, $previousTemp = $env:TMP, $env:TEMP
+Push-Location -LiteralPath $repo
 try {
-    Push-Location -LiteralPath $repo
-    try {
-        $header = Get-Content -LiteralPath (Join-Path $repo 'include/ecm/platform/program_version.h') -Raw
-        if ($header -notmatch 'version\[\]\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Public program version not found' }
-        $version = $Matches[1]
-        $cudaOptions = @()
-        if ($CudaRoot) { $cudaOptions += @('-CudaRoot',$CudaRoot) }
-        if ($VcVars) { $cudaOptions += @('-VcVars',$VcVars) }
-        $sslOptions = @()
-        if ($VcVars) { $sslOptions += @('-VcVars',$VcVars) }
-        if ($OpenSslRoot) { $sslOptions += @('-OpenSslRoot',$OpenSslRoot) }
-        $openclOptions = $sslOptions
-        if ($OpenClRoot) { $openclOptions += @('-OpenClRoot',$OpenClRoot) }
-        $stage1Options = $cudaOptions
-        if ($OpenSslRoot) { $stage1Options += @('-OpenSslRoot',$OpenSslRoot) }
-        if ($OpenClRoot) { $stage1Options += @('-OpenClRoot',$OpenClRoot) }
+    $scratch = Join-Path $root 'tmp/unified'
+    Initialize-EcmBuildDirectory $scratch
+    $env:TMP = $env:TEMP = $scratch
+    $header = Get-Content -LiteralPath (Join-Path $repo 'include/ecm/platform/program_version.h') -Raw
+    if ($header -notmatch 'version\[\]\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Public program version not found' }
+    $version = $Matches[1]
+    if ($CudaRoot) { $CudaRoot = [IO.Path]::GetFullPath($CudaRoot) }
+    if ($OpenClRoot) { $OpenClRoot = [IO.Path]::GetFullPath($OpenClRoot) }
+    if (-not $OpenSslRoot) { $OpenSslRoot = 'D:/code/vcpkg/installed/x64-windows' }
+    $OpenSslRoot = [IO.Path]::GetFullPath($OpenSslRoot)
+    $cmake = (Get-Command cmake.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $hostVc = Get-EcmLocalVc $VcVars
+    $gmpDependency = Resolve-EcmGmp $repo ''
+    $components = [ordered]@{ cpu=(Build-EcmLocalBackend 'cpu'); gwnum=(Build-EcmLocalGwnum) }
+    if ($Component -in @('All','OpenCl')) { $components.opencl = Build-EcmLocalBackend 'opencl' }
+    if ($Component -in @('All','Cuda')) { $components.cuda = Build-EcmLocalBackend 'cuda' }
+    if ($Component -in @('All','GuiV2')) { $components.gui_v2 = Build-EcmLocalGui }
 
-        $stage1 = Join-Path $root 'stage1'
-        $stage2 = Join-Path $root 'stage2'
-        $gui = Join-Path $root 'gui-v2'
-        $openclRecord = Join-Path $logs 'opencl-result.json'
-        Invoke-LocalComponent 'stage1' 'build_stage1_local.ps1' (@('-Arch',$Arch,'-Jobs',$Jobs) + $stage1Options)
-        Invoke-LocalComponent 'stage2' 'build_stage2_local.ps1' (@('-Arch',"sm_$Arch",'-Jobs',$Jobs,
-            '-VerifyJobs',$VerifyJobs,'-SplitCompile',$SplitCompile) + $cudaOptions)
-        Invoke-LocalComponent 'opencl' 'build_opencl_local.ps1' (@('-PortableResources','-ResultFile',$openclRecord) + $openclOptions)
-        Invoke-LocalComponent 'gui-v2' 'internal/build_gui_v2.ps1' $sslOptions
+    $profile = switch ($Component) { 'GuiV2' { 'gui-v2' } default { $Component.ToLowerInvariant() } }
+    $staging = Join-Path $root "runtime-staging/$profile"
+    $bin = Join-Path $root $(if ($Component -eq 'All') { 'bin' } else { "$profile/bin" })
+    Initialize-EcmBuildDirectory $staging
+    Copy-LocalFile (Join-Path $components.cpu 'ecm.exe') (Join-Path $staging 'ecm.exe')
+    Copy-LocalFile (Join-Path $components.cpu 'gmp-10.dll') (Join-Path $staging 'gmp-10.dll') $gmpDependency.Hashes['bin/gmp-10.dll']
+    Copy-LocalFile (Join-Path $components.gwnum 'gwnum.dll') (Join-Path $staging 'gwnum.dll')
+    $assemblyFiles = @('ecm.exe','gmp-10.dll','gwnum.dll') + @(Copy-EcmDiagnosticsPayload $repo $components.cpu $staging)
+    $backendFiles = @()
+    foreach ($backend in @('opencl','cuda')) {
+        if (-not $components.Contains($backend)) { continue }
+        $name = "ecm_$backend.dll"
+        Copy-LocalFile (Join-Path $components[$backend] $name) (Join-Path $staging $name)
+        $backendFiles += $name
+    }
+    $assemblyFiles += $backendFiles
+    if ($components.Contains('cuda')) {
+        $runtime = Get-Content -LiteralPath (Join-Path $components.cuda 'cuda-module-runtime.txt')
+        foreach ($name in $runtime) {
+            Copy-LocalFile (Join-Path $components.cuda $name) (Join-Path $staging $name)
+            $assemblyFiles += $name
+        }
+    }
+    if ($components.Contains('opencl')) {
+        $resourceRoot = Join-Path $repo 'src/opencl/resources'
+        foreach ($file in Get-ChildItem -LiteralPath $resourceRoot -File -Recurse) {
+            $relative = $file.FullName.Substring($resourceRoot.Length + 1).Replace('\','/')
+            $name = "opencl_resources/$relative"
+            Copy-LocalFile (Join-Path $components.opencl $name) (Join-Path $staging $name) `
+                (Get-FileHash -LiteralPath $file.FullName).Hash
+            $assemblyFiles += $name
+        }
+    }
+    if ($components.Contains('gui_v2')) {
+        $gui = $components.gui_v2
+        $manifest = Get-Content -LiteralPath (Join-Path $gui 'gui_v2_build_manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($manifest.group_order_runtime_sha256 -ne $gmpDependency.Hashes['bin/gmp-10.dll']) {
+            throw 'GUI v2 and the unified host use different GMP runtimes'
+        }
+        Copy-LocalFile (Join-Path $gui 'ecm_gui_v2.exe') (Join-Path $staging 'ecm_gui_v2.exe') $manifest.exe_sha256
+        $assemblyFiles += 'ecm_gui_v2.exe'
+        foreach ($entry in $manifest.worker_tls_files_sha256.PSObject.Properties) {
+            Copy-LocalFile (Join-Path $gui $entry.Name) (Join-Path $staging $entry.Name) $entry.Value
+            $assemblyFiles += $entry.Name
+        }
+        foreach ($name in @('assets','localization')) { $assemblyFiles += @(Copy-LocalTree $gui $name $staging) }
+    }
+    $assemblyFiles = @($assemblyFiles | ForEach-Object { $_.Replace('\','/') } | Sort-Object -Unique)
 
-        $opencl = (Read-LocalManifest $logs 'opencl-result.json').build
-        $stage1Manifest = Read-LocalManifest $stage1 'stage1_local_manifest.json'
-        $stage2Manifest = Read-LocalManifest $stage2 'build_manifest.json'
-        $openclManifest = Read-LocalManifest $opencl 'build_manifest.json'
-        $guiManifest = Read-LocalManifest $gui 'gui_v2_build_manifest.json'
-        if ($stage1Manifest.role -ne 'local' -or $stage1Manifest.tiers -or -not $stage1Manifest.enable_prac -or
-            $stage1Manifest.architecture -ne $Arch -or $stage2Manifest.role -ne 'local' -or
-            $stage2Manifest.architecture -ne "sm_$Arch" -or $stage2Manifest.engine -ne 'production' -or
-            $openclManifest.role -ne 'local' -or -not $openclManifest.complete) {
-            throw 'Complete local build produced an unexpected component profile'
-        }
+    Assert-LocalVersion $staging 'ecm.exe' @('stage1','--version')
+    Assert-LocalVersion $staging 'ecm.exe' @('stage2','--target','cpu','--version')
+    if ($components.Contains('gui_v2')) { Assert-LocalVersion $staging 'ecm_gui_v2.exe' @('--version') }
+    $plan = Join-Path $staging 'payload-files.json'
+    $hashFile = Join-Path $staging 'payload-sha256.json'
+    Write-LocalJson $plan @{ files=$assemblyFiles }
+    $verifier = Join-Path $PSScriptRoot 'internal/verify_local_payload.py'
+    $dumpbin = Join-Path (Split-Path -Parent $hostVc.Compiler) 'dumpbin.exe'
+    & python $verifier $staging $plan $hashFile --dumpbin $dumpbin --jobs $VerifyJobs --interval $OutputInterval
+    if ($LASTEXITCODE) { throw 'Staged local runtime verification failed' }
+    $hashes = Get-Content -LiteralPath $hashFile -Raw -Encoding UTF8 | ConvertFrom-Json
 
-        Write-Host '== Assemble and verify the local runtime =='
-        $staging = Join-Path $root 'runtime-staging'
-        Initialize-EcmBuildDirectory $staging
-        $payload = [ordered]@{
-            'ecm_cuda.exe' = @($stage1, $stage1Manifest.executable_sha256)
-            'ecm_stage2.exe' = @($stage2, $stage2Manifest.sha256)
-            'ecm.exe' = @($opencl, $openclManifest.executable_sha256)
-            'ecm_opencl_stage2.exe' = @($opencl, $openclManifest.stage2_executable_sha256)
-            'ecm_gui_v2.exe' = @($gui, $guiManifest.exe_sha256)
-        }
-        foreach ($name in $payload.Keys) {
-            $leaf, $digest = $payload[$name]
-            if (-not $digest) { throw "Local build manifest is missing an executable hash: $name" }
-            Copy-LocalFile (Join-Path $leaf $name) (Join-Path $staging $name) $digest
-        }
-        $gmp = Get-FileHash -LiteralPath (Join-Path $gui 'gmp-10.dll')
-        foreach ($leaf in @($stage1,$stage2,$opencl)) {
-            if ((Get-FileHash -LiteralPath (Join-Path $leaf 'gmp-10.dll')).Hash -ne $gmp.Hash) {
-                throw "Local component uses a different GMP runtime: $leaf"
+    Initialize-EcmBuildDirectory $bin
+    $receiptPath = Join-Path $bin 'build-manifest.json'
+    $previousReceiptPath = if ([IO.File]::Exists($receiptPath)) { $receiptPath }
+        elseif ($Component -eq 'All') { Join-Path $root 'local-build.json' }
+    $retired = [ordered]@{}
+    if ($previousReceiptPath -and [IO.File]::Exists($previousReceiptPath)) {
+        $previous = Get-Content -LiteralPath $previousReceiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($set in @($previous.retired_payload_sha256, $previous.payload_sha256)) {
+            foreach ($entry in $set.PSObject.Properties) {
+                $name = $entry.Name.Replace('\','/')
+                if ($name -notin $assemblyFiles) { $retired[$name] = $entry.Value }
             }
         }
-        Copy-LocalFile $gmp.Path (Join-Path $staging 'gmp-10.dll') $guiManifest.group_order_runtime_sha256
-        $assemblyFiles = @($payload.Keys) + @('gmp-10.dll','gwnum.dll')
-        Copy-LocalFile (Join-Path $stage2 'gwnum.dll') (Join-Path $staging 'gwnum.dll')
-        $nvrtc = @(Get-ChildItem -LiteralPath $stage1 -File | Where-Object { $_.Name -match '^nvrtc(?:-builtins)?64_.*\.dll$' })
-        if ($nvrtc.Count -ne 2) { throw 'CUDA Stage1 must provide both NVRTC runtime DLLs' }
-        foreach ($file in $nvrtc) {
-            Copy-LocalFile $file.FullName (Join-Path $staging $file.Name)
-            $assemblyFiles += $file.Name
-        }
-        foreach ($name in @('libcrypto-3-x64.dll','libssl-3-x64.dll')) {
-            Copy-LocalFile (Join-Path $opencl $name) (Join-Path $staging $name) $guiManifest.worker_tls_files_sha256.$name
-            $assemblyFiles += $name
-        }
-        $sslLicense = 'licenses/OpenSSL.txt'
-        Copy-LocalFile (Join-Path $gui $sslLicense) (Join-Path $staging $sslLicense) $guiManifest.worker_tls_files_sha256.$sslLicense
-        $assemblyFiles += $sslLicense
-        $assemblyFiles += @(Copy-EcmDiagnosticsPayload $repo $gui $staging)
-        foreach ($name in @('assets','localization')) {
-            $assemblyFiles += @(Copy-LocalTree $gui $name $staging)
-        }
-        foreach ($entry in $openclManifest.resources.PSObject.Properties) {
-            $name = 'opencl_resources/' + $entry.Name
-            Copy-LocalFile (Join-Path $opencl $name) (Join-Path $staging $name) $entry.Value
-            $assemblyFiles += $name
-        }
-        foreach ($name in $payload.Keys) { Assert-LocalVersion $staging $name @('--version') }
-        Assert-LocalVersion $staging 'ecm.exe' @('stage1','--version')
-        Assert-LocalVersion $staging 'ecm.exe' @('stage2','--version')
-
-        Initialize-EcmBuildDirectory $bin
-        $receipt = [ordered]@{
-            schema = 1; complete = $false; version = $version; architecture = "sm_$Arch"
-            components = [ordered]@{ stage1 = $stage1; stage2 = $stage2; opencl = $opencl; gui_v2 = $gui }
-        }
-        Write-LocalBuildRecord $receipt
-        $installed = [ordered]@{}
-        foreach ($name in $assemblyFiles) {
-            $source = Join-Path $staging $name
-            $digest = (Get-FileHash -LiteralPath $source).Hash
-            Copy-LocalFile $source (Join-Path $bin $name) $digest
-            $installed[$name] = $digest
-        }
-        $example = Join-Path $repo 'config/ecm.toml.example'
-        Copy-LocalFile $example (Join-Path $bin 'ecm.toml.example')
-        if (-not (Test-Path -LiteralPath (Join-Path $bin 'ecm.toml'))) {
-            Copy-LocalFile $example (Join-Path $bin 'ecm.toml')
-        }
-        $queue = Join-Path $bin 'worktodo.txt'
-        if (-not (Test-Path -LiteralPath $queue)) {
-            [IO.File]::WriteAllText($queue, "# Add ECM or ECMSTAGE2 tasks here.`r`n")
-        }
-        $receipt.payload_sha256 = $installed
-        $receipt.complete = $true
-        Write-LocalBuildRecord $receipt
-        Write-Host "Complete local runtime: $bin"
-    } finally {
-        Pop-Location
     }
+    $receipt = [ordered]@{
+        schema=2; complete=$false; component=$profile; version=$version
+        architecture=$(if ($components.Contains('cuda')) { "sm_$Arch" } else { $null })
+        components=$components; payload_sha256=$hashes; retired_payload_sha256=$retired
+    }
+    Write-LocalJson $receiptPath $receipt
+    foreach ($entry in $hashes.PSObject.Properties) {
+        Copy-LocalFile (Join-Path $staging $entry.Name) (Get-LocalPath $bin $entry.Name) $entry.Value
+    }
+    Remove-RetiredLocalFiles $bin $retired
+    & python $verifier $bin $plan $hashFile --verify --jobs $VerifyJobs --interval $OutputInterval
+    if ($LASTEXITCODE) { throw 'Installed local runtime verification failed' }
+
+    $example = Join-Path $repo 'config/ecm.toml.example'
+    $exampleText = [IO.File]::ReadAllText($example)
+    # Default to CPU on hosts without a GPU or optional runtime installed.
+    $exampleText = [regex]::new('(?m)^target = "gpu"(?=\s|$)').Replace($exampleText, 'target = "cpu"', 1)
+    $examplePath = Join-Path $staging 'ecm.toml.example'
+    [IO.File]::WriteAllText($examplePath, $exampleText, [Text.UTF8Encoding]::new($false))
+    Copy-LocalFile $examplePath (Join-Path $bin 'ecm.toml.example')
+    if (-not [IO.File]::Exists((Join-Path $bin 'ecm.toml'))) {
+        Copy-LocalFile $examplePath (Join-Path $bin 'ecm.toml')
+    }
+    $queue = Join-Path $bin 'worktodo.txt'
+    if (-not [IO.File]::Exists($queue)) { [IO.File]::WriteAllText($queue, "# Add ECM or ECMSTAGE2 tasks here.`r`n") }
+    $receipt.complete = $true
+    $receipt.Remove('retired_payload_sha256')
+    Write-LocalJson $receiptPath $receipt
+    if ($Component -eq 'All') { Write-LocalJson (Join-Path $root 'local-build.json') $receipt }
+    Write-Host "Local $profile runtime: $bin"
+    foreach ($name in $backendFiles) { Write-Host "   Backend DLL: $(Join-Path $bin $name)" }
 } finally {
+    Pop-Location
     $env:TMP = $previousTmp
     $env:TEMP = $previousTemp
     $lock.Dispose()

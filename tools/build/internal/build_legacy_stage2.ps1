@@ -9,9 +9,9 @@ BuildRoot explicitly retains the profile hierarchy under the requested root.
 Incompatible profiles in explicit directories are refused, never overwritten.
 Builds targeting build_local/stage2 also build and verify the adjacent GWNUM DLL.
 .EXAMPLE
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\build_stage2_local.ps1 -Arch sm_89
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\internal\build_legacy_stage2.ps1 -Arch sm_89
 .EXAMPLE
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\build_stage2_local.ps1 -HostOnly
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\internal\build_legacy_stage2.ps1 -HostOnly
 #>
 param(
     [string]$Build = '',
@@ -25,7 +25,7 @@ param(
     [ValidateSet(0,4)][int]$OuterUnrollU = 0,
     [ValidateSet(0,1,2,3)][int]$AddSubMask = 0,
     [ValidateRange(1,64)][int]$SplitCompile = 8,
-    [ValidateRange(1,64)][int]$VerifyJobs=4,
+    [ValidateRange(1,64)][int]$VerifyJobs=8,
     [ValidateRange(1,64)][int]$Jobs = 8,
     [string]$Gmp = '',
     [string]$CudaRoot = '',
@@ -39,16 +39,17 @@ $ErrorActionPreference = 'Stop'
 if ($HostOnly -and $Rebuild) { throw 'HostOnly and Rebuild are mutually exclusive' }
 if ($WithGwDll -and $BuildRole -eq 'release') { throw 'WithGwDll is for local use only' }
 if (-not $PSBoundParameters.ContainsKey('AddSubMask') -and $Engine -eq 'production') { $AddSubMask = 1 }
-$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$buildRootScriptDir = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent (Split-Path -Parent $buildRootScriptDir)
 Set-Location $repo
 $buildTimer = [Diagnostics.Stopwatch]::StartNew()
-. (Join-Path $PSScriptRoot 'internal/gmp_dependency.ps1')
+. (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
 $gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp -Release:($BuildRole -eq 'release')
 $Gmp = $gmpDependency.Root
-. (Join-Path $PSScriptRoot 'internal/cuda_toolchain.ps1')
+. (Join-Path $PSScriptRoot 'cuda_toolchain.ps1')
 $cuda = Resolve-EcmCudaToolkit -Archs $Arch -CudaRoot $CudaRoot
 $vc = Resolve-EcmVcEnvironment $cuda -VcVars $VcVars
-. (Join-Path $PSScriptRoot 'internal/cuda_build_profile.ps1')
+. (Join-Path $PSScriptRoot 'cuda_build_profile.ps1')
 $buildProfile = New-EcmStage2Profile $repo $BuildRole $Engine $Arch $GlBackend $OuterUnrollU $AddSubMask $SplitCompile $cuda $vc $gmpDependency $PtxArch $KernelLayout
 $fixedLocal = $BuildRole -eq 'local' -and -not $Build -and -not $BuildRoot
 $Build = Resolve-EcmBuildDirectory $repo $buildProfile $Build $BuildRoot
@@ -67,15 +68,15 @@ Write-Host "   role/key  : $BuildRole / $($buildProfile.Key)"
 Write-Host "   GMP       : $Gmp"
 Write-Host "   CUDA      : $($cuda.Root)"
 Write-Host "   MSVC      : $($vc.Version)"
-& cmake "-DECM_CONFIG_ROOT=$repo" -P (Join-Path $PSScriptRoot 'internal/check_ecm_config.cmake')
+& cmake "-DECM_CONFIG_ROOT=$repo" -P (Join-Path $PSScriptRoot 'check_ecm_config.cmake')
 if ($LASTEXITCODE -ne 0) { throw 'Generated ECM config is stale; run python tools/gen/generate_ecm_config.py' }
-. (Join-Path $PSScriptRoot 'internal/cuda_build_state.ps1')
-. (Join-Path $PSScriptRoot 'internal/cuda_timing.ps1')
+. (Join-Path $PSScriptRoot 'cuda_build_state.ps1')
+. (Join-Path $PSScriptRoot 'cuda_timing.ps1')
 $inventory = Get-EcmCudaInventory $repo (Join-Path $Build 'cuda_sources.json')
 $moduleDirectory = ''
 if ($KernelLayout -eq 'isolated') {
     $moduleDirectory = Join-Path $Build 'cuda_modules/stage2'
-    & python (Join-Path $PSScriptRoot 'internal/generate_cuda_modules.py') --out $moduleDirectory
+    & python (Join-Path $PSScriptRoot 'generate_cuda_modules.py') --out $moduleDirectory
     if ($LASTEXITCODE) { throw 'CUDA module generation failed' }
 }
 $includeDirs = @((Join-Path $Gmp 'include'), 'include','src','src/cuda')
@@ -86,7 +87,7 @@ $deps = @($sourceSet.Dependencies)
 $cudaDeps = @($sourceSet.CudaDependencies)
 $objectNames = Get-EcmObjectNames $sources
 $objDir = Join-Path $Build '_objects'
-. (Join-Path $PSScriptRoot 'internal/build_directory.ps1')
+. (Join-Path $PSScriptRoot 'build_directory.ps1')
 Initialize-EcmBuildDirectory $objDir
 $exe = Join-Path $Build 'ecm_stage2.exe'
 $signaturePath = Join-Path $objDir 'build_signature.txt'
@@ -150,7 +151,7 @@ if ($HostOnly) {
         if ($unit.object_sha256 -ne (Get-FileHash -LiteralPath $state.object).Hash) { throw "HostOnly CUDA object changed: $src" }
     }
 }
-. (Join-Path $PSScriptRoot 'internal/stage2_cpu_host.ps1')
+. (Join-Path $PSScriptRoot 'stage2_cpu_host.ps1')
 Write-Host '== build CPU Stage2 host =='
 $cpuLibraries = @(Build-EcmStage2CpuHost $Build $Gmp $vc -Rebuild:$Rebuild)
 $cpuHashes = Get-EcmSourceHashes $Build @('cpu-host/ecm_stage2_cpu_host.lib','cpu-host/ecm_cpu_library.lib')
@@ -211,7 +212,7 @@ if (-not $fresh) {
         $jobPlan = Join-Path $objDir 'compile-jobs.json'
         $jobResult = Join-Path $objDir 'compile-results.json'
         ConvertTo-Json -InputObject @($pendingJobs) -Depth 4 | Set-Content -LiteralPath $jobPlan -Encoding UTF8
-        & python (Join-Path $PSScriptRoot 'internal/run_compile_jobs.py') --plan $jobPlan --out $jobResult --jobs $Jobs
+        & python (Join-Path $PSScriptRoot 'run_compile_jobs.py') --plan $jobPlan --out $jobResult --jobs $Jobs
         $compileExit = $LASTEXITCODE
         if (-not (Test-Path -LiteralPath $jobResult)) { throw 'Compiler executor did not finish; inspect unit logs' }
         $results = Get-Content -LiteralPath $jobResult -Raw | ConvertFrom-Json
@@ -283,7 +284,7 @@ if ($buildGwDll) {
     Write-Host '== build local Stage2 GWNUM DLL =='
     $gwBuild = Join-Path $Build 'gwnum-build'
     Initialize-EcmBuildDirectory $gwBuild
-    $gwScript = Join-Path $PSScriptRoot 'build_gwnum_local.ps1'
+    $gwScript = Join-Path $PSScriptRoot '../build_gwnum_local.ps1'
     $gwCommand = Join-Path $gwBuild 'build_plugin.cmd'
     $gwLine = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Stage2 -BuildDir "{1}" -GmpRoot "{2}"' -f $gwScript,$gwBuild,$Gmp
     [IO.File]::WriteAllText($gwCommand,"@echo off`r`n$($vc.Setup)`r`nif errorlevel 1 exit /b 1`r`n$gwLine`r`n", [Text.UTF8Encoding]::new($false))
@@ -300,7 +301,7 @@ if ($buildGwDll) {
     Write-Host $gwVersion.Trim()
 }
 # The queue driver is built without CMake; build the same diagnostic host target.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test/build_diagnostics.ps1') -Build (Join-Path $Build 'diagnostics-build') -GmpRoot $Gmp -VcVars $vc.VcVars
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '../test/build_diagnostics.ps1') -Build (Join-Path $Build 'diagnostics-build') -GmpRoot $Gmp -VcVars $vc.VcVars
 if ($LASTEXITCODE) { throw 'Stage2 diagnostic host build failed' }
 $diagnosticFiles = & python (Join-Path $repo 'tools/packaging/diagnostics_runtime.py') --package-build (Join-Path $Build 'diagnostics-build') --out $Build
 if ($LASTEXITCODE) { throw 'Stage2 diagnostic runtime deployment failed' }

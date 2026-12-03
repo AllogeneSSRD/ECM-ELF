@@ -8,6 +8,7 @@
 #include "ui/log_presentation.h"
 #include "ui/group_order_presentation.h"
 #include "../gui/task_display.h"
+#include "ecm/platform/gpu_worker.h"
 #include "imgui_internal.h" // DockBuilder is kept in the v2 layout module.
 #include <algorithm>
 #include <cmath>
@@ -149,7 +150,11 @@ void App::configure_workers() {
         if (ecmgui::file_exists(executable_path(cuda, base))) return cuda;
         return ecmgui::file_exists(executable_path(opencl, base)) ? opencl : cuda;
     };
-    if (first.empty()) first = installed("ecm_cuda.exe", "ecm.exe");
+    if (first.empty()) {
+        const auto unified = executable_path("ecm.exe", base);
+        first = ecm_gpu::combined_stage2_worker(std::filesystem::u8path(unified)) ?
+            unified : installed("ecm_cuda.exe", "ecm.exe");
+    }
     workers.worker_exe = executable_path(first, base);
     workers.stage2_exe = settings.stage2_exe.empty() ? ecmgui::adjacent_stage2_exe(base) : executable_path(settings.stage2_exe, base);
     workers.priority = settings.priority; workers.exit_confirm = settings.exit_confirm;

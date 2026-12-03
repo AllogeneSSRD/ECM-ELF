@@ -19,9 +19,9 @@ if($Stage -ne 'stage2') {
     $sourcePaths=@(Get-EcmSourceClosure $repo $edwardsSources @('include','src','third_party/cgbn/include'))+@('CMakeLists.txt')
     $hashes=Get-EcmSourceHashes $repo $sourcePaths
     if($RelinkOnly){
-        & (Join-Path $root 'build_stage1_local.ps1') -BuildDir "$Build/stage1" -Arch $Arch -Tiers $Tiers -Jobs $Jobs -RelinkOnly
+        & (Join-Path $root 'internal/build_legacy_stage1.ps1') -BuildDir "$Build/stage1" -Arch $Arch -Tiers $Tiers -Jobs $Jobs -RelinkOnly
     } else {
-        & (Join-Path $root 'build_stage1_local.ps1') -BuildDir "$Build/stage1" -Arch $Arch -Tiers $Tiers -Jobs $Jobs -Incremental
+        & (Join-Path $root 'internal/build_legacy_stage1.ps1') -BuildDir "$Build/stage1" -Arch $Arch -Tiers $Tiers -Jobs $Jobs -Incremental
     }
     if($LASTEXITCODE -ne 0){throw 'Edwards Stage1 worker build failed'}
     foreach($source in $sourcePaths){if($hashes[$source] -ne (Get-FileHash -LiteralPath $source).Hash){throw "source changed during build: $source"}}
@@ -41,6 +41,6 @@ if($Stage -ne 'stage2') {
     }|ConvertTo-Json -Depth 6|Set-Content "$Build/stage1/edwards_build_manifest.json" -Encoding utf8
 }
 if($Stage -ne 'stage1') {
-    & (Join-Path $root 'build_stage2_local.ps1') -Build "$Build/stage2" -Arch "sm_$Arch" -Engine production -SplitCompile $SplitCompile
+    & (Join-Path $root 'internal/build_legacy_stage2.ps1') -Build "$Build/stage2" -Arch "sm_$Arch" -Engine production -SplitCompile $SplitCompile
     if($LASTEXITCODE -ne 0){throw 'Edwards Stage2 worker build failed'}
 }

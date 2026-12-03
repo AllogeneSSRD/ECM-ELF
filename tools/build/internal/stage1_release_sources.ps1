@@ -34,7 +34,7 @@ function Get-Stage1ReleaseSources([string]$Repo, [bool]$EnablePrac = $false, [st
         $dirs += (Join-Path $BuildDir 'third_party/prpll')
     }
     $paths = @(Get-EcmSourceClosure $Repo $sources $dirs -Production) + @($inventory.build_inputs) + $buildInputs
-    $paths += @('tools/build/build_stage1_local.ps1','tools/build/build_stage1_dev.ps1',
+    $paths += @('tools/build/internal/build_legacy_stage1.ps1','tools/build/build_stage1_dev.ps1',
         'tools/build/build_stage1_release.ps1','tools/build/internal/stage1_release_sources.ps1',
         'tools/build/internal/parallel_nvcc.ps1','tools/build/internal/build_stage1_release_group.ps1',
         'tools/build/internal/split_stage1_release.ps1','tools/build/internal/package_stage1.ps1',
@@ -52,7 +52,7 @@ function Assert-Stage1ReleaseSources($Expected, $Actual) {
     Assert-EcmHashes $Expected $Actual 'Stage1 source changed; rebuild before packaging'
 }
 
-function Assert-Stage1BuildIdentity([string]$Repo, [string]$BuildDir, $Manifest, [ValidateRange(1,64)][int]$VerifyJobs=4) {
+function Assert-Stage1BuildIdentity([string]$Repo, [string]$BuildDir, $Manifest, [ValidateRange(1,64)][int]$VerifyJobs=8) {
     if ($Manifest.identity_schema -ne 1 -or -not $Manifest.compile_setup) { throw 'Stage1 build identity missing; rebuild old manifests' }
     Assert-Stage1ReleaseSources $Manifest.source_hashes (Get-Stage1ReleaseSources $Repo -EnablePrac:$Manifest.enable_prac -BuildDir $BuildDir)
     $objects = @(Get-Stage1CudaObjects $BuildDir)

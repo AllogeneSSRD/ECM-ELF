@@ -14,7 +14,7 @@
 仓库根目录执行，输出目录必须为新目录：
 
 ```powershell
-.\tools\build\build_stage2_local.bat -Arch sm_89 -Engine production `
+.\tools\build\internal\build_legacy_stage2.ps1 -Arch sm_89 -Engine production `
   -Build build_cuda_cmake/n_scaling/native
 
 python tools/bench/bench_stage2_n_scaling.py `

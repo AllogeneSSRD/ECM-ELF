@@ -1,7 +1,7 @@
 #include "../../common/stage1/execution.h"
 #if ECM_HAS_CUDA_STAGE1
 #include "../../cuda/stage1/ntt/workflow.h"
-#else
+#elif !defined(ECM_STAGE1_DLL_PILOT)
 #include "../../opencl/stage1/edwards/workflow.h"
 #include "../../opencl/stage1/montgomery/workflow.h"
 #endif
@@ -19,6 +19,8 @@ Stage1Entry select_stage1_entry(const Selection& selection) {
         return ecm_cuda_stage1::run_edwards_thread_stage1;
     return selection.curve == CurveModel::Edwards ? ecm_cuda_stage1::run_edwards_stage1
                                                   : ecm_cuda_stage1::run_mont_stage1;
+#elif defined(ECM_STAGE1_DLL_PILOT)
+    return nullptr; // The loaded backend owns the GPU command.
 #else
     return selection.curve == CurveModel::Edwards ? ecm_opencl_stage1::run_edwards_stage1
                                                   : ecm_opencl_stage1::run_mont_stage1;

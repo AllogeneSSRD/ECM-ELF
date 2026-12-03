@@ -110,7 +110,7 @@ def plan(exe, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', type=Path, default=ROOT / 'build_local/gui-v2/ecm_gui_v2.exe')
+    parser.add_argument('--exe', type=Path, default=ROOT / 'build_dev/build_gui_v2_test/ecm_gui_v2.exe')
     parser.add_argument('--out', type=Path, help='New evidence directory (must not exist)')
     parser.add_argument('--only', default='*', help='Test name wildcard, e.g. presentation-*')
     parser.add_argument('--list', action='store_true', help='List selected tests without running')

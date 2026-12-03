@@ -16,10 +16,15 @@ std::optional<ecm_stage1::NttConvolution> parse_ntt_convolution(std::string_view
 }
 
 bool read_config(const std::string& path, ParsedConfig& parsed, int active_worker) {
+    std::ifstream input(path, std::ios::binary);
+    return read_config(input, path, parsed, active_worker);
+}
+
+bool read_config(std::istream& input, const std::string& path, ParsedConfig& parsed, int active_worker) {
     try {
         parsed = ParsedConfig{};
         parsed.path = path;
-        if (!ecm_config::read_toml(path, parsed.lines, ecm_config::TomlReadMode::Stage1,
+        if (!ecm_config::read_toml(input, path, parsed.lines, ecm_config::TomlReadMode::Stage1,
                                   nullptr, &parsed.config_version, active_worker))
             return false;
         for (const auto& line : parsed.lines)

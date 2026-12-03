@@ -18,7 +18,7 @@ def read(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 def sources():
     # Conservative repository closure also detects added/deleted source files.
     roots=['src','include','config','tools/build/internal','tools/gen','CMakeLists.txt',
-        'tools/build/build_opencl_local.ps1','tools/packaging/opencl_release_payload.py',
+        'tools/build/internal/build_legacy_opencl.ps1','tools/packaging/opencl_release_payload.py',
         'tools/packaging/gmp_payload.py','tools/packaging/cuda_inspection_cache.py','tools/packaging/diagnostics_runtime.py']
     names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*roots],cwd=ROOT).decode('utf-8').split('\0')
     return {name:sha(ROOT/name) for name in sorted(set(names)) if name and (ROOT/name).is_file() and Path(name).suffix.lower()!='.md' and '__pycache__' not in Path(name).parts}

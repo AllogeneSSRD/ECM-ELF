@@ -1,4 +1,15 @@
 #include "application/cli/stages.h"
+#if defined(ECM_STAGE1_DLL_PILOT)
+#include "application/cli/backend_module.h"
+#endif
+#if defined(ECM_STAGE1_MODULE_WORKER)
+#include "ecm/platform/fingerprint.h"
+#include "ecm/platform/windows_image.h"
+#include "ecm/stage1/module_abi.h"
+#if !defined(ECM_HAS_CUDA_STAGE1)
+#include "opencl/runtime/cgbn_opencl.h"
+#endif
+#endif
 #include "ecm/platform/gpu_worker.h"
 #include "common/group_order/backends.h"
 #include "ecm/io/results.h"
@@ -91,6 +102,15 @@ static void trim(std::string& s) {
 }
 
 static const std::string& stage1_build_identity() {
+#if defined(ECM_STAGE1_MODULE_WORKER)
+    static const int anchor = 0;
+#if ECM_HAS_CUDA_STAGE1
+    constexpr const char* prefix = "cuda-dll.";
+#else
+    constexpr const char* prefix = "ocl-dll.";
+#endif
+    static const auto identity = prefix + ecm_stage2::sha256_file(ecm_platform::windows_image_path(&anchor));
+#else
     static const std::string identity = [] {
         std::ifstream in(std::filesystem::path(get_exe_dir_local()) /
                          "ecm_stage1_build_identity.txt");
@@ -102,6 +122,7 @@ static const std::string& stage1_build_identity() {
                    ? value
                    : std::string(ECM_BUILD_ID);
     }();
+#endif
     return identity;
 }
 
@@ -1348,15 +1369,26 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
 }
 } // namespace ecm_stage1_app
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ECM_STAGE1_MODULE_WORKER)
 extern "C" __declspec(dllexport) void ecm_stage_cli_worker() {}
+#if defined(ECM_STAGE1_DLL_PILOT)
+extern "C" __declspec(dllexport) void ecm_combined_stage2_worker() {}
+#endif
 #endif
 
+#if defined(ECM_STAGE1_MODULE_WORKER)
+int ecm_stage1_worker(int argc, char** argv, const ecm_stage1_module_request& request) {
+#else
 int main(int argc, char** argv) {
     const std::string_view stage = argc > 1 ? argv[1] : "";
     if (stage == "stage2") {
         try {
+#if defined(ECM_STAGE1_DLL_PILOT)
+            argv[1] = argv[0];
+            return ecm_stage2_module::run(argc - 1, argv + 1);
+#else
             return ecm_cli::run_stage2(argc, argv);
+#endif
         } catch (const std::exception& failure) {
             std::cerr << "ecm stage2: " << failure.what() << '\n';
             return 1;
@@ -1367,7 +1399,8 @@ int main(int argc, char** argv) {
         ++argv;
         --argc;
     }
-#ifdef ECM_HAS_CUDA_STAGE1
+#endif
+#if ECM_HAS_CUDA_STAGE1
     ecm_cuda_default_module_loading();
 #endif
     for (int i = 1; i < argc; ++i)
@@ -1397,6 +1430,10 @@ int main(int argc, char** argv) {
     }
     // Kernel listing needs no configuration or task. Install its explicit runtime once.
     if (input.show_kernels) {
+#if defined(ECM_STAGE1_DLL_PILOT)
+        try { return ecm_stage1_module::run(input.gpu_backend, input.gpu_device_index, argc, argv, nullptr); }
+        catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+#endif
         ecm_runtime_config() = input.runtime;
         ecm_install_timestamped_iostreams();
         ecm_enable_console_ansi();
@@ -1412,6 +1449,13 @@ int main(int argc, char** argv) {
     const bool queue = input.pos.empty() && !input.show_gpu_info && !input.tune_ntt && input.gwnum_tune.empty();
     ParsedConfig parsed;
     parsed.path = ini;
+#if defined(ECM_STAGE1_MODULE_WORKER)
+    const bool config_used = request.config_path != nullptr;
+    if (config_used) {
+        std::istringstream snapshot(std::string(request.config_toml, static_cast<size_t>(request.config_size)));
+        if (!read_config(snapshot, request.config_path, parsed, input.worker_index)) return 1;
+    }
+#else
     bool config_used = std::filesystem::exists(ini);
     if (!config_used && queue) {
         if (!ecm_queue_config_write_default(ini)) {
@@ -1428,6 +1472,7 @@ int main(int argc, char** argv) {
         std::cerr << "INPUT[config] cannot read explicit configuration " << ini << "\n";
         return 1;
     }
+#endif
     if (!input.gwnum_tune.empty()) {
         EcmQueueConfig config;
         project_stage1_config(parsed, input.worker_index, config);
@@ -1448,6 +1493,26 @@ int main(int argc, char** argv) {
         std::cerr << error << "\n";
         return 1;
     }
+#if defined(ECM_STAGE1_DLL_PILOT)
+    if (input.tune_ntt || input.show_gpu_info ||
+        settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu) {
+        try {
+            auto backend = input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend;
+            const auto algorithm = settings.options.execution.selection.gpu_algorithm;
+            if (input.tune_ntt || algorithm == ecm_stage1::GpuAlgorithm::Ntt ||
+                algorithm == ecm_stage1::GpuAlgorithm::Thread) {
+                if (backend == "opencl") throw std::invalid_argument("The selected Stage1 algorithm requires CUDA");
+                backend = "cuda";
+            }
+            return ecm_stage1_module::run(backend, settings.options.execution.device_index,
+                                          argc, argv, config_used ? &parsed : nullptr);
+        } catch (const std::exception& e) {
+            if (input.show_gpu_info) std::cerr << "gpu_info=error\ngpu_info_error=";
+            std::cerr << e.what() << '\n';
+            return 1;
+        }
+    }
+#endif
     try {
         settings.options.execution.worker_cpu_count =
             ecm_platform::apply_worker_cpu_affinity(settings.config.shared_cpu_affinity);
@@ -1455,6 +1520,7 @@ int main(int argc, char** argv) {
         std::cerr << e.what() << '\n';
         return 1;
     }
+#if !defined(ECM_STAGE1_DLL_PILOT) && !defined(ECM_STAGE1_MODULE_WORKER)
     if (input.tune_ntt || settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu) {
         try {
             auto backend = input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend;
@@ -1476,7 +1542,12 @@ int main(int argc, char** argv) {
             if (routed) return *routed;
         } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     }
+#endif
     ecm_runtime_config() = settings.runtime;
+#if defined(ECM_STAGE1_MODULE_WORKER) && !ECM_HAS_CUDA_STAGE1
+    if (!settings.runtime.kernel_root.empty())
+        cgbn::opencl::set_stage1_module_resource_root(settings.runtime.kernel_root);
+#endif
     ecm_install_timestamped_iostreams();
     ecm_enable_console_ansi();
     if (input.show_gpu_info) {

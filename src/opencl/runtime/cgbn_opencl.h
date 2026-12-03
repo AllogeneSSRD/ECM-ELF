@@ -32,6 +32,7 @@ std::string load_kernel_file(const char *rel_path);
 
 // Load a Stage1 kernel relative to the configured or default OpenCL kernel root.
 std::string load_ecm_stage1_kernel_file(const char *rel_path);
+void set_stage1_module_resource_root(const std::string& root);
 
 } // namespace opencl
 } // namespace cgbn
