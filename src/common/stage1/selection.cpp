@@ -26,6 +26,7 @@ bool parse_execution_target(std::string_view value, ExecutionTarget &out) {
     const std::string v = lower_ascii(value);
     if (v == "cpu") out = ExecutionTarget::Cpu;
     else if (v == "gpu") out = ExecutionTarget::Gpu;
+    else if (v == "npu") out = ExecutionTarget::Npu;
     else return false;
     return true;
 }
@@ -236,6 +237,8 @@ bool parse_scalar_construction(std::string_view value, ScalarConstruction &out) 
 }
 
 bool valid_route(const Selection &selection, bool gpu_edwards) {
+    if (selection.target == ExecutionTarget::Npu)
+        return selection.curve == CurveModel::Montgomery && selection.gpu_param == 3;
     return selection.target != ExecutionTarget::Gpu ||
            selection.curve == CurveModel::Montgomery || gpu_edwards;
 }
@@ -257,6 +260,7 @@ const char *curve_model_name(CurveModel curve) {
 }
 
 const char *execution_target_name(ExecutionTarget target) {
+    if (target == ExecutionTarget::Npu) return "npu";
     return target == ExecutionTarget::Gpu ? "gpu" : "cpu";
 }
 

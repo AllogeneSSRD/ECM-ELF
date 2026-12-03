@@ -12,9 +12,14 @@
 
 namespace ecmgui_v2::ui {
 struct ChartPoint { double x,y; };
-struct ChartSeries { const char* label; ImVec4 color; std::vector<ChartPoint> points; bool visible=true; std::string readout,readout_capacity; std::optional<double> vertical_marker_x; };
+struct ChartSeries { const char* label; ImVec4 color; std::vector<ChartPoint> points; bool visible=true; std::string readout,readout_capacity; std::optional<double> vertical_marker_x; bool right_axis=false; };
 struct ChartBounds {double xmin=0,xmax=1,ymin=0,ymax=1;};
 struct ChartMetrics {float height=0,plot_height=0,stroke=0,label_size=0,value_size=0;int header_rows=0;bool x_grid=true,x_ticks=true;double ymin=0,ymax=1;};
+struct ChartYAxis {
+    double min, max;
+    const char* tick_format;
+    const char* value_format;
+};
 struct ChartFormat {
     bool integer_x=false,percent_y=false;
     const char* x_format="%.6g";
@@ -27,6 +32,7 @@ struct ChartFormat {
     float stroke=1.15f;
     ChartMetrics* metrics=nullptr;
     bool auto_y=false;
+    std::optional<ChartYAxis> right_axis;
 };
 inline double integer_step(double range,int ticks){
     const double wanted=std::max(1.,range/std::max(1,ticks));
@@ -38,6 +44,7 @@ inline ChartBounds chart_bounds(const std::vector<ChartSeries>& series,double ym
     ChartBounds b;bool first=true,first_y=true;double peak=0,low=0,high=0;
     for(const auto& s:series)if(s.visible)for(const auto& p:s.points)if(std::isfinite(p.x)&&std::isfinite(p.y)){
         if(first){b.xmin=b.xmax=p.x;first=false;}else{b.xmin=std::min(b.xmin,p.x);b.xmax=std::max(b.xmax,p.x);}
+        if(s.right_axis)continue;
         peak=std::max(peak,p.y);
         if(p.x>=xmin&&p.x<=xmax){if(first_y){low=high=p.y;first_y=false;}else{low=std::min(low,p.y);high=std::max(high,p.y);}}
     }
@@ -105,12 +112,19 @@ inline void chart(const char* id,std::vector<ChartSeries>& series,const char* xl
     float legend_width=0;for(const auto& s:series)legend_width+=ImGui::CalcTextSize(s.label).x+22*scale;
     const bool split_header=!format.compact&&!format.legend_controls&&format.corner_text&&legend_width+ImGui::CalcTextSize(format.corner_text).x+24*scale>width;
     const float extra=split_header?ImGui::GetTextLineHeight()+4*scale:0;
-    const float footer=format.compact?(format.show_x_ticks?caption_px+9*scale:6*scale):(format.show_axis_titles?38:22)*scale;
+    const float footer=format.compact?(format.show_x_ticks?caption_px+9*scale:(format.right_axis?10:6)*scale):(format.show_axis_titles?38:22)*scale;
     const ImVec2 size{width,format.compact?std::max(logical_height*scale,compact_header+28*scale+footer):logical_height*scale+extra};
     ImGui::InvisibleButton("plot",size);const bool hovered=ImGui::IsItemHovered();auto* draw=ImGui::GetWindowDrawList();
     const auto p=palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f);
     const float header=format.legend_controls?0:ImGui::GetTextLineHeight()+8*scale+extra;
-    const ImVec2 lo{origin.x+(format.show_y_ticks?48:10)*scale,origin.y+(format.compact?compact_header:12*scale+header)},hi{origin.x+size.x-12*scale,origin.y+size.y-footer};
+    const ImVec2 lo{origin.x+(format.show_y_ticks?48:10)*scale,origin.y+(format.compact?compact_header:12*scale+header)};
+    char label[64];
+    float right_gutter=12*scale;
+    if(format.right_axis){
+        std::snprintf(label,sizeof(label),format.right_axis->tick_format,format.right_axis->max);
+        right_gutter=std::min(ImGui::CalcTextSize(label).x+12*scale,origin.x+size.x-lo.x-24*scale);
+    }
+    const ImVec2 hi{origin.x+size.x-right_gutter,origin.y+size.y-footer};
     if(format.metrics)*format.metrics={size.y,hi.y-lo.y,format.stroke*scale,format.compact?caption_px:body_px,body_px,header_rows,format.show_x_grid,format.show_x_ticks,bounds.ymin,bounds.ymax};
     draw->PushClipRect(origin,{origin.x+size.x,origin.y+size.y},true);
     draw->AddRectFilled(origin,{origin.x+size.x,origin.y+size.y},ImGui::GetColorU32(p.sunken),6*scale);
@@ -126,11 +140,21 @@ inline void chart(const char* id,std::vector<ChartSeries>& series,const char* xl
             draw->AddText({x,y},ImGui::GetColorU32(s.color),s.label);x+=ImGui::CalcTextSize(s.label).x+8*scale;}
         if(format.corner_text)draw->AddText({std::max(origin.x+12*scale,origin.x+width-12*scale-ImGui::CalcTextSize(format.corner_text).x),y+(split_header?ImGui::GetTextLineHeight()+4*scale:0)},ImGui::GetColorU32(p.fg),format.corner_text);
     }
-    const auto point=[&](double x,double y){return ImVec2{lo.x+static_cast<float>((x-bounds.xmin)/(bounds.xmax-bounds.xmin))*(hi.x-lo.x),hi.y-static_cast<float>((y-bounds.ymin)/(bounds.ymax-bounds.ymin))*(hi.y-lo.y)};};
-    char label[64];
+    const auto point=[&](double x,double y,bool right=false){
+        const double axis_min=right&&format.right_axis?format.right_axis->min:bounds.ymin;
+        const double axis_max=right&&format.right_axis?format.right_axis->max:bounds.ymax;
+        return ImVec2{lo.x+static_cast<float>((x-bounds.xmin)/(bounds.xmax-bounds.xmin))*(hi.x-lo.x),
+                      hi.y-static_cast<float>((y-axis_min)/(axis_max-axis_min))*(hi.y-lo.y)};
+    };
     auto grid=p.border;grid.w*=.55f;
     for(int i=0;i<=4;++i){double y=bounds.ymin+(bounds.ymax-bounds.ymin)*i/4.;auto pos=point(bounds.xmin,y);
         draw->AddLine(pos,{hi.x,pos.y},ImGui::GetColorU32(grid));
+        if(format.right_axis){
+            if(i%2!=0)continue;
+            const auto& axis=*format.right_axis;
+            std::snprintf(label,sizeof(label),axis.tick_format,axis.min+(axis.max-axis.min)*i/4.);
+            draw->AddText({hi.x+4*scale,pos.y-6*scale},ImGui::GetColorU32(p.muted),label);
+        }
         if(format.show_y_ticks){std::snprintf(label,sizeof(label),format.percent_y?"%.0f%%":"%.3g",y);draw->AddText({origin.x+5*scale,pos.y-6*scale},ImGui::GetColorU32(p.muted),label);}
     }
     const int ticks=std::clamp(static_cast<int>((hi.x-lo.x)/(80*scale)),1,4);
@@ -144,11 +168,11 @@ inline void chart(const char* id,std::vector<ChartSeries>& series,const char* xl
     draw->PushClipRect(lo,hi,true);
     for(const auto& s:series)if(s.visible)for(size_t i=1;i<s.points.size();++i){const auto a=s.points[i-1],b=s.points[i];
         if(!std::isfinite(a.x)||!std::isfinite(a.y)||!std::isfinite(b.x)||!std::isfinite(b.y))continue;
-        const auto ap=point(a.x,a.y),bp=point(b.x,b.y);auto fill=s.color;fill.w=.12f;
+        const auto ap=point(a.x,a.y,s.right_axis),bp=point(b.x,b.y,s.right_axis);auto fill=s.color;fill.w=.12f;
         draw->AddQuadFilled(ap,bp,{bp.x,hi.y},{ap.x,hi.y},ImGui::GetColorU32(fill));draw->AddLine(ap,bp,ImGui::GetColorU32(s.color),format.stroke*scale);
     }
     for(const auto& s:series)if(s.visible&&s.points.size()==1&&std::isfinite(s.points[0].x)&&std::isfinite(s.points[0].y))
-        draw->AddCircleFilled(point(s.points[0].x,s.points[0].y),2*scale,ImGui::GetColorU32(s.color));
+        draw->AddCircleFilled(point(s.points[0].x,s.points[0].y,s.right_axis),2*scale,ImGui::GetColorU32(s.color));
     for(const auto& s:series)if(s.visible&&s.vertical_marker_x){
         const double marker=*s.vertical_marker_x;
         if(!std::isfinite(marker)||marker<bounds.xmin||marker>bounds.xmax)continue;
@@ -166,11 +190,17 @@ inline void chart(const char* id,std::vector<ChartSeries>& series,const char* xl
     if(hovered&&ImGui::GetIO().MousePos.x>=lo.x&&ImGui::GetIO().MousePos.x<=hi.x){
         const auto mx=ImGui::GetIO().MousePos.x;const double x=bounds.xmin+(mx-lo.x)/(hi.x-lo.x)*(bounds.xmax-bounds.xmin);
         double sample_x=x;bool any=false;
-        for(const auto& s:series)if(s.visible){const int n=chart_nearest(s.points,x);if(n>=0){sample_x=s.points[static_cast<size_t>(n)].x;any=true;break;}}
+        for(const auto& s:series)if(s.visible){const int n=chart_nearest(s.points,x);if(n>=0){
+            const double candidate=s.points[static_cast<size_t>(n)].x;
+            if(!any||std::abs(candidate-x)<std::abs(sample_x-x)){sample_x=candidate;any=true;}
+            if(!format.right_axis)break;
+        }}
         const auto cross=point(sample_x,0);draw->AddLine({cross.x,lo.y},{cross.x,hi.y},ImGui::GetColorU32(p.focus));ImGui::BeginTooltip();
         if(any){std::snprintf(label,sizeof(label),format.x_format,sample_x);ImGui::Text("%s: %s",xlabel,label);}
         for(const auto& s:series)if(s.visible){const auto found=std::find_if(s.points.begin(),s.points.end(),[sample_x](const ChartPoint& v){return v.x==sample_x;});
-            if(found!=s.points.end()&&std::isfinite(found->y)){std::snprintf(label,sizeof(label),format.y_format,found->y);ImGui::TextColored(s.color,"%s: %s",s.label,label);}}
+            if(found!=s.points.end()&&std::isfinite(found->y)){
+                const auto value_format=s.right_axis&&format.right_axis?format.right_axis->value_format:format.y_format;
+                std::snprintf(label,sizeof(label),value_format,found->y);ImGui::TextColored(s.color,"%s: %s",s.label,label);}}
         if(!any)ImGui::TextUnformatted(ecmgui_v2::ui::text("no_valid_samples",zh));ImGui::EndTooltip();
     }
     ImGui::PopID();

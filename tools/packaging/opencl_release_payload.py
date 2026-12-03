@@ -10,6 +10,8 @@ from cuda_inspection_cache import sha
 
 ROOT=Path(__file__).resolve().parents[2]
 RUNTIMES=('gmp-10.dll','libcrypto-3-x64.dll','libssl-3-x64.dll')
+XDNA_FILES=('xdna/arithmetic/montgomery.h','xdna/stage1/montgomery/worker.py',
+            'xdna/stage1/montgomery/param3_512.py','xdna/stage1/montgomery/param3_512.cc')
 
 
 def read(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
@@ -74,6 +76,10 @@ def freeze(build,snapshot):
     if not expected or actual!=expected:raise ValueError('OpenCL resource deployment differs from source')
     payload={name:sha(build/name) for name in ('ecm.exe','ecm_opencl_stage2.exe',*RUNTIMES)}
     payload.update({'opencl_resources/'+name:value for name,value in actual.items()})
+    for name in XDNA_FILES:
+        if not (build/name).is_file() or sha(build/name)!=sha(ROOT/'src'/name):
+            raise ValueError(f'XDNA resource deployment differs: {name}')
+        payload[name]=sha(build/name)
     license=build/'licenses/OpenSSL.txt';license.parent.mkdir(exist_ok=True)
     shutil.copy2(Path(fields['openssl_root'])/'share/openssl/copyright',license)
     payload['licenses/OpenSSL.txt']=sha(license)
@@ -95,7 +101,8 @@ def verify(build,gmp):
     if not identity.get('compiler_inputs_sha256') or identity['compiler_inputs_sha256']!=compiler_inputs(build):raise ValueError('OpenCL compiler dependency/object identity changed')
     if Path(profile['fields']['gmp_root']).resolve()!=Path(gmp).resolve():raise ValueError('OpenCL GMP prefix differs from release')
     files=identity['files_sha256']
-    if not {'ecm.exe','ecm_opencl_stage2.exe',*RUNTIMES}<=files.keys() or not identity['resources']:raise ValueError('Incomplete OpenCL payload')
+    if not {'ecm.exe','ecm_opencl_stage2.exe',*RUNTIMES,*XDNA_FILES}<=files.keys() or not identity['resources']:raise ValueError('Incomplete OpenCL payload')
+    if any(files[name]!=sha(ROOT/'src'/name) for name in XDNA_FILES):raise ValueError('Incomplete XDNA resource identity')
     resource_root=ROOT/'src/opencl/resources'
     resources={p.relative_to(resource_root).as_posix():sha(p) for p in resource_root.rglob('*') if p.is_file()}
     if identity['resources']!=resources or {name[17:]:digest for name,digest in files.items() if name.startswith('opencl_resources/')}!=resources:raise ValueError('Incomplete OpenCL resource membership')

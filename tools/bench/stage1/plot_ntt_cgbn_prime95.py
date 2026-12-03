@@ -22,6 +22,31 @@ if not __package__:
 from analyze_prime95_stage1 import stage1_plot_points
 
 
+XDNA_STAGE1_TIMER = "Synchronized segmented Stage1 main loop, including inter-segment transfers"
+
+
+def xdna_points(path, target_b1):
+    points, seen = [], set()
+    with path.open(encoding="utf-8-sig") as source:
+        for line in source:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("event") != "result":
+                continue
+            p, bits, b1, batch = (row[key] for key in ("p", "arithmetic_bits", "b1", "batch"))
+            samples = row["times_ns"]
+            if (p in seen or p < 2 or bits != p or b1 <= 0 or batch <= 0 or not samples
+                    or any(not math.isfinite(value) or value <= 0 for value in samples)):
+                raise ValueError(f"Invalid XDNA Stage1 measurement for M{p}")
+            seen.add(p)
+            scale = target_b1 / (1e9 * b1 * batch)
+            points.append((p, bits, statistics.median(samples) * scale, min(samples) * scale, max(samples) * scale))
+    if not points:
+        raise ValueError("XDNA Stage1 log has no complete measurements")
+    return sorted(points, key=lambda row: row[1])
+
+
 def ntt_points(report, target_b1):
     if report["reference_b1"] != target_b1:
         raise ValueError("benchmark B1 projections differ")
@@ -205,8 +230,9 @@ def ntt_sample_scope(current, previous, overlay, hidden_versions=()):
 
 
 def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
-         hidden_versions=(), hide_ladder_retests=False, tune_note=""):
-    model = "Edwards" if curve == "ed" else "Montgomery PARAM0"
+         hidden_versions=(), hide_ladder_retests=False, tune_note="", max_bits=None):
+    has_xdna = any(backend == "xdna" for backend, _ in points)
+    model = "Edwards" if curve == "ed" else "Montgomery" if has_xdna else "Montgomery PARAM0"
     updated_cgbn = {backend.removesuffix("_previous") for backend, _ in points
                     if backend.startswith("cgbn") and backend.endswith("_previous")}
     has_retests = any(backend.endswith("_paired_ladder") for backend, _ in points)
@@ -226,6 +252,7 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
         "gmp_ecm_cgbn": ("#9f4910", "v"),
         "gmp_ecm_cgbn_overlay": ("#204e73", "v"),
         "prime95": ("#000000", "^"),
+        "xdna": ("#008392", "X"),
     }
     styles = {}
     for key in points:
@@ -248,6 +275,8 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
             color, marker = colors[backend]
         if backend in ("tune", "tune_overlay"):
             label = f"NTT {version} · tune projection"
+        elif backend == "xdna":
+            label = "PARAM3 ladder"
         elif backend == "prime95":
             label = "GWNUM · 1 core at 4 GHz"
         elif backend.startswith("ntt"):
@@ -263,21 +292,26 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
                      else f"CGBN {version}")
         styles[key] = (label, color, marker, previous)
     with plt.style.context("seaborn-v0_8-whitegrid"):
-        fig, axes = plt.subplots(1, 2, figsize=(12, 6.15 + .18 * (len(primary_history) + bool(updated_cgbn)
+        panel_titles = (f"Through {max_bits:,} bits",) if max_bits is not None else (
+            "Detail through 16,500 bits", "Full NTT measurement range")
+        fig, grid = plt.subplots(1, len(panel_titles), squeeze=False,
+                                 figsize=(12, 6.15 + .18 * (len(primary_history) + bool(updated_cgbn)
                                                                + (has_retests and not hide_ladder_retests)
                                                                + 2 * has_gmp_ecm)),
                                  layout="constrained")
+        axes = grid[0]
         cgbn_scope = "1 batch, 3 at paired points" if has_retests else "1 batch"
         fig.suptitle(f"Stage1 {model} · Cost per curve\n"
                      f"NTT · full Mersenne, {ntt_scope}   |   CGBN · cofactor, 2 blocks/SM, {cgbn_scope}   |   "
                      "Prime95 · native Stage1, 3 runs" + ("\nGMP-ECM · cofactor, GPU CGBN in WSL" if has_gmp_ecm else "")
+                     + (("   |   " if has_gmp_ecm else "\n") + "XDNA 2 · full Mersenne, synchronized main loop" if has_xdna else "")
                      + ("\n" + tune_note if tune_note else ""),
                      fontsize=13, fontweight="medium", linespacing=1.45)
         lines = {}
         for i, ax in enumerate(axes):
-            ax.set_title(("Detail through 16,500 bits", "Full NTT measurement range")[i])
+            ax.set_title(panel_titles[i])
             for key, rows in points.items():
-                visible = rows if i else [r for r in rows if r[1] <= 16500]
+                visible = rows if i or max_bits is not None else [r for r in rows if r[1] <= 16500]
                 if not visible:
                     continue
                 _, x, y, lo, hi = zip(*visible)
@@ -289,7 +323,7 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
                                 linestyle="none" if paired_ladder else ":" if gmp_ecm else "--" if previous else "-",
                                 markerfacecolor="none" if previous or gmp_ecm else color,
                                 zorder=5 if tune else 4 if paired_ladder else 2 if previous else 3)
-                if i:
+                if i == len(axes) - 1:
                     lines[key] = line
                 if (key[0].startswith("cgbn") or gmp_ecm) and not previous:
                     ranges = [(a, b, b - c, d - b) for a, b, c, d in zip(x, y, lo, hi) if c is not None and d > c]
@@ -301,17 +335,20 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
             ax.set_xlabel("Actual arithmetic modulus width (bits)")
             if logarithmic:
                 ax.set_yscale("log")
-                if i:
+                if i or max_bits is not None:
                     ax.set_xscale("log")
             else:
                 ax.set_ylim(bottom=0)
                 ax.ticklabel_format(style="plain", axis="x")
+            if max_bits is not None:
+                ax.set_xlim(right=max_bits)
         axes[0].set_ylabel("Seconds per curve at B1 = 1,000,000 (scaled)")
         groups = (
             (overlay_device, ("tune_overlay", "ntt_overlay", "ntt_overlay_previous", "cgbn_overlay", "cgbn_overlay_paired_ladder",
                               "cgbn_overlay_previous", "gmp_ecm_cgbn_overlay")),
             (device, ("tune", "ntt", "ntt_previous", "cgbn", "cgbn_paired_ladder", "cgbn_previous", "gmp_ecm_cgbn")),
             ("Prime95", ("prime95",)),
+            ("AMD XDNA 2 · Ryzen AI 9 HX 370" if has_xdna else None, ("xdna",)),
         )
         columns = [(name, [line for role in roles for key, line in lines.items() if key[0] == role])
                    for name, roles in groups if name]
@@ -346,6 +383,8 @@ def main():
     parser.add_argument("--prime95-stage1-missing", type=int, action="append", default=[], metavar="P",
                         help="Allow zero Stage1 timers for this supplemental Mersenne exponent")
     parser.add_argument("--gmp-ecm-cgbn", type=Path, help="Add the local WSL GMP-ECM GPU PARAM3 build")
+    parser.add_argument("--xdna-stage1", type=Path, help="Add full-modulus XDNA PARAM3 Stage1 JSONL results")
+    parser.add_argument("--max-bits", type=int, help="Plot and export only points through this arithmetic bit width")
     parser.add_argument("--hide-version", action="append", default=[], help="Hide this version in PNGs only")
     parser.add_argument("--hide-ladder-retests", action="store_true", help="Hide the paired ladder markers in PNGs")
     parser.add_argument("--device-mhz", type=int, help="Primary GPU legend frequency")
@@ -355,6 +394,8 @@ def main():
     args = parser.parse_args()
     ntt, comparison = (json.loads(p.read_text(encoding="utf-8-sig")) for p in (args.ntt, args.comparison))
     curve = ntt["curve"]
+    if args.xdna_stage1 and curve == "ed":
+        parser.error("--xdna-stage1 requires a Montgomery comparison")
     if ntt["gpu_model"] != comparison["gpu_model"] or comparison["model"] != ("ed" if curve == "ed" else "mont0"):
         parser.error("CGBN and NTT must use the same GPU model and curve construction")
     device = ntt["gpu_model"].removeprefix("NVIDIA GeForce ").removesuffix(" GPU")
@@ -384,6 +425,13 @@ def main():
         gmp_ecm = json.loads(args.gmp_ecm_cgbn.read_text(encoding="utf-8-sig")) if args.gmp_ecm_cgbn else None
         points = make_points(ntt, comparison, previous, overlay, cgbn_overlay, prime95_extra, baselines, retests,
                              gmp_ecm)
+        if args.xdna_stage1:
+            points["xdna", ""] = xdna_points(args.xdna_stage1, comparison["target_b1"])
+        if args.max_bits is not None:
+            points = {key: visible for key, rows in points.items()
+                      if (visible := [row for row in rows if row[1] <= args.max_bits])}
+            if not points:
+                raise ValueError("--max-bits excludes every comparison point")
     except (ValueError, OSError) as error:
         parser.error(str(error))
     args.output.mkdir(parents=True, exist_ok=True)
@@ -391,15 +439,17 @@ def main():
     ntt_scope = ntt_sample_scope(ntt, previous, overlay, args.hide_version)
     for suffix in ("log", "linear"):
         plot(points, args.output / f"{prefix}-{suffix}.png", suffix == "log", curve, device, overlay_device, ntt_scope,
-             args.hide_version, args.hide_ladder_retests)
+             args.hide_version, args.hide_ladder_retests, max_bits=args.max_bits)
     with (args.output / "comparison.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(("series", "mersenne_exponent", "arithmetic_bits", "median_s_per_curve_at_1e6",
                          "min_s_per_curve_at_1e6", "max_s_per_curve_at_1e6", "version", "timing", "source"))
         for (backend, version), rows in points.items():
-            external = backend.startswith("gmp_ecm_cgbn")
-            timing = gmp_ecm["timing"] if external else ""
-            source = args.gmp_ecm_cgbn.as_posix() if external else ""
+            timing, source = "", ""
+            if backend.startswith("gmp_ecm_cgbn"):
+                timing, source = gmp_ecm["timing"], args.gmp_ecm_cgbn.as_posix()
+            elif backend == "xdna":
+                timing, source = XDNA_STAGE1_TIMER, args.xdna_stage1.as_posix()
             writer.writerows((backend, *row, version, timing, source) for row in rows)
 
 

@@ -485,7 +485,7 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
                 }
                 if (opt.execution.selection.curve == ecm_stage1::CurveModel::Montgomery)
                     std::cout << " param="
-                              << (opt.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu
+                              << (opt.execution.selection.target != ecm_stage1::ExecutionTarget::Cpu
                                       ? opt.execution.selection.gpu_param
                                       : 0);
                 std::cout << " curve_model=" << curve_token << " execution_target=" << target_token
@@ -842,9 +842,10 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             stage2cfg.worktodo.c_str());
         return &stage2cfg;
     };
-    const bool legacy_auto_routed = legacy_handoff && cfg.auto_stage2 && local_route_is_external();
+    const bool xdna_target = settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Npu;
+    const bool legacy_auto_routed = !xdna_target && legacy_handoff && cfg.auto_stage2 && local_route_is_external();
     try {
-        if (legacy_auto_routed || (legacy_handoff && !cfg.auto_stage2 && cfg.edwards_stage2_transfer))
+        if (legacy_auto_routed || (!xdna_target && legacy_handoff && !cfg.auto_stage2 && cfg.edwards_stage2_transfer))
             stage2_receiver_config(cfg.auto_stage2);
     } catch (const std::exception& e) {
         ecm_ts_fprintf(stderr, "FATAL: %s\n", e.what());
@@ -1267,21 +1268,23 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             return QueueReadStatus::Error;
         }
         // Resolve delivery only after the actual typed construction.
+        const bool local_stage2_supported = item.input.options.execution.selection.target !=
+                                           ecm_stage1::ExecutionTarget::Npu;
         if (legacy_handoff) {
             item.p95 = legacy_prime95_for(item.input.options);
             if (legacy_auto_routed ||
                 (!cfg.auto_stage2 && cfg.edwards_stage2_transfer &&
                  item.input.options.execution.selection.curve == CurveModel::Edwards))
                 item.stage2 = &stage2cfg;
-            else if (cfg.auto_stage2)
+            else if (cfg.auto_stage2 && local_stage2_supported)
                 item.auto_stage2_line = item.stage2_line;
             item.partial_handoff = cfg.handoff_partial && !item.p95 &&
                                    (item.stage2 || !item.auto_stage2_line.empty());
         } else {
-            bool use_local = cfg.handoff_mode == "ecm-elf";
+            bool use_local = local_stage2_supported && cfg.handoff_mode == "ecm-elf";
             if (cfg.handoff_mode == "prime95") {
                 if (const char* reason = prime95_unsupported(item.input)) {
-                    use_local = can_fallback;
+                    use_local = can_fallback && local_stage2_supported;
                     ecm_ts_fprintf(stdout, "Stage2 handoff: %s; %s\n", reason,
                                    use_local ? "routing to the ECM-ELF Stage2 queue" : "retaining Stage1 save");
                 } else {
@@ -1310,6 +1313,8 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                     throw std::runtime_error("Prime95 save destination conflicts with a queue or Stage1 output");
             }
         }
+        if (!local_stage2_supported && ((legacy_handoff && cfg.auto_stage2) || cfg.handoff_mode == "ecm-elf"))
+            ecm_ts_fprintf(stdout, "Stage2 handoff: ECM-ELF Stage2 requires PARAM0 for Montgomery; retaining XDNA PARAM3 save\n");
         item.after_factored = after_factored;
         item.marker = current_epoch_seconds();
         if (item.save_assignment) {
@@ -1659,9 +1664,9 @@ int main(int argc, char** argv) {
         (result.legacy_return() != ECM_ERROR && result.has_factors() && result.has_found());
 
     // Numeric Montgomery parameter used by the group-order helper. CPU Suyama
-    // uses PARAM0; GPU Montgomery uses its selected family. Edwards hit metadata
+    // uses PARAM0; accelerator Montgomery uses its selected family. Edwards hit metadata
     // identifies the curve model and carries no Montgomery PARAM.
-    const int go_param = opt.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu
+    const int go_param = opt.execution.selection.target != ecm_stage1::ExecutionTarget::Cpu
                              ? opt.execution.selection.gpu_param
                              : 0;
 

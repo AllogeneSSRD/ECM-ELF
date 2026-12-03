@@ -614,39 +614,61 @@ void App::draw_npu(bool zh) {
     const auto& latest = history.back();
     const auto now = GetTickCount64();
     const bool current = now - latest.ts_ms <= 2000;
-    const auto memory = std::string(ui::text("npu.memory_usage", zh)) + " --";
-    ui::secondary_text(memory.c_str());
-
     ImGui::PushID("amd-npu");
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {ImGui::GetStyle().ItemSpacing.x, 4 * ImGui::GetFontSize() / 15.f});
     const auto colors = ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x > .5f);
-    std::vector<ui::ChartSeries> utilization{{ui::text("npu.engine_utilization", zh), colors.stage1, {}}};
+    std::vector<ui::ChartSeries> activity{
+        {ui::text("npu.engine_utilization", zh), colors.stage1, {}},
+        {ui::text("npu.memory_usage", zh), colors.stage2, {}}};
+    activity[1].right_axis = true;
+    activity[1].readout_capacity = "99999.9 MiB";
     std::vector<ui::ChartSeries> power{{ui::text("npu.estimated_power", zh), colors.warning, {}}};
     const auto axis_end = current ? latest.ts_ms : now;
     const double seconds = state.ui_gpu_history_seconds;
     const double missing = std::numeric_limits<double>::quiet_NaN();
+    constexpr double bytes_per_mib = 1024.0 * 1024.0;
+    double memory_min = std::numeric_limits<double>::infinity();
+    double memory_max = 0;
     for (const auto& sample : history) {
         const double x = (static_cast<double>(sample.ts_ms) - static_cast<double>(axis_end)) / 1000.0;
         if (x < -seconds) continue;
-        utilization[0].points.push_back({x, sample.utilization.value_or(missing)});
+        activity[0].points.push_back({x, sample.utilization.value_or(missing)});
+        const double memory_mib = sample.resident_memory_bytes ? *sample.resident_memory_bytes / bytes_per_mib : missing;
+        activity[1].points.push_back({x, memory_mib});
+        if (sample.resident_memory_bytes) {
+            memory_min = std::min(memory_min, memory_mib);
+            memory_max = std::max(memory_max, memory_mib);
+        }
         power[0].points.push_back({x, sample.power_w.value_or(missing)});
     }
 
     char text[48];
     if (current && latest.utilization) std::snprintf(text, sizeof(text), "%.1f / 100%%", *latest.utilization);
     else std::snprintf(text, sizeof(text), "-- / 100%%");
-    utilization[0].readout = text;
+    activity[0].readout = text;
+    if (current && latest.resident_memory_bytes)
+        std::snprintf(text, sizeof(text), "%.1f MiB", *latest.resident_memory_bytes / bytes_per_mib);
+    else std::snprintf(text, sizeof(text), "-- MiB");
+    activity[1].readout = text;
     if (current && latest.power_w) std::snprintf(text, sizeof(text), "%.3f W", *latest.power_w);
     else std::snprintf(text, sizeof(text), "-- W");
     power[0].readout = text;
     power[0].readout_capacity = "999.999 W";
 
     ui::ChartFormat format{true, true, "%.1f s", "%.1f%%", -seconds, 0};
-    format.show_y_ticks = format.show_axis_titles = format.legend_controls = false;
+    format.show_axis_titles = format.legend_controls = false;
     format.show_x_ticks = format.show_x_grid = false;
     format.compact = true;
     const auto time_axis = ui::text("seconds_from_latest_sample", zh);
-    ui::chart("utilization", utilization, time_axis, "%", zh, 100, 64, format);
+    if (std::isfinite(memory_min)) {
+        constexpr double step = 64;
+        const double lower = std::floor(std::max(0., memory_min - step / 2) / step) * step;
+        const double upper = std::ceil((memory_max + step / 2) / step) * step;
+        format.right_axis = ui::ChartYAxis{lower, upper, "%.0f MiB", "%.1f MiB"};
+    }
+    ui::chart("utilization", activity, time_axis, "%", zh, 100, 96, format);
+    format.right_axis.reset();
+    format.show_y_ticks = false;
     format.percent_y = false;
     format.y_format = "%.3f W";
     ui::chart("power", power, time_axis, "W", zh, 0, 64, format);

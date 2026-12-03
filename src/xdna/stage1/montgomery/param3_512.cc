@@ -1,21 +1,23 @@
 #define NOCPP
-#include "montgomery512.h"
+#include "montgomery.h"
 
 namespace {
-using namespace xdna::montgomery512;
+using namespace xdna::montgomery;
 
-constexpr unsigned header_words = 192;
+constexpr unsigned max_segment_bits = 128;
+constexpr unsigned header_words = ((limbs + 2 + max_segment_bits + 31) / 32) * 32;
 constexpr unsigned state_words = 4 * words;
 
-Limb subtract_words(const int16_t* a, const int16_t* b, int16_t* out, bool broadcast_b) {
+template <bool Broadcast, bool Store = true>
+Limb subtract_words(const int16_t* a, const int16_t* b, int16_t* out) {
     const Limb zero = aie::zeros<int16_t, lanes>();
     const Limb one = aie::broadcast<int16_t, lanes>(1);
     Limb borrow = zero;
     for (unsigned j = 0; j < limbs; ++j) {
-        const Limb bj = broadcast_b ? aie::broadcast<int16_t, lanes>(b[j]) : aie::load_v<lanes>(b + j * lanes);
+        const Limb bj = Broadcast ? aie::broadcast<int16_t, lanes>(b[j]) : aie::load_v<lanes>(b + j * lanes);
         const Limb delta = aie::sub(aie::sub(aie::load_v<lanes>(a + j * lanes), bj), borrow);
         borrow = aie::select(zero, one, aie::lt(delta, zero));
-        aie::store_v(out + j * lanes, aie::bit_and(int16_t(mask), delta));
+        if constexpr (Store) aie::store_v(out + j * lanes, aie::bit_and(int16_t(mask), delta));
     }
     return borrow;
 }
@@ -28,17 +30,32 @@ void add(const int16_t* a, const int16_t* b, const int16_t* modulus, int16_t* ou
         aie::store_v(out + j, low_word(sum));
         carry = high_word(sum);
     }
-    alignas(64) int16_t difference[words];
-    const auto reduce = aie::ge(carry, subtract_words(out, modulus, difference, true));
-    for (unsigned j = 0; j < words; j += lanes) {
-        aie::store_v(out + j, aie::select(aie::load_v<lanes>(out + j),
-                                          aie::load_v<lanes>(difference + j), reduce));
+    if constexpr (words * sizeof(int16_t) <= 4096) {
+        alignas(64) int16_t difference[words];
+        const auto reduce = aie::ge(carry, subtract_words<true>(out, modulus, difference));
+        for (unsigned j = 0; j < words; j += lanes) {
+            aie::store_v(out + j, aie::select(aie::load_v<lanes>(out + j),
+                                              aie::load_v<lanes>(difference + j), reduce));
+        }
+    } else {
+        // Recompute the difference in place so the wide container fits alongside both FIFOs.
+        const Limb zero = aie::zeros<int16_t, lanes>();
+        const Limb one = aie::broadcast<int16_t, lanes>(1);
+        const auto reduce = aie::ge(carry, subtract_words<true, false>(out, modulus, nullptr));
+        Limb borrow = zero;
+        for (unsigned j = 0; j < limbs; ++j) {
+            const Limb digit = aie::load_v<lanes>(out + j * lanes);
+            const Limb sub = aie::select(zero, aie::broadcast<int16_t, lanes>(modulus[j]), reduce);
+            const Limb delta = aie::sub(aie::sub(digit, sub), borrow);
+            borrow = aie::select(zero, one, aie::lt(delta, zero));
+            aie::store_v(out + j * lanes, aie::bit_and(int16_t(mask), delta));
+        }
     }
 }
 
 void subtract(const int16_t* a, const int16_t* b, const int16_t* modulus, int16_t* out) {
     const Limb zero = aie::zeros<int16_t, lanes>();
-    const auto restore = aie::neq(subtract_words(a, b, out, false), zero);
+    const auto restore = aie::neq(subtract_words<false>(a, b, out), zero);
     Limb carry = zero;
     for (unsigned j = 0; j < limbs; ++j) {
         const Limb correction = aie::select(zero, aie::broadcast<int16_t, lanes>(modulus[j]), restore);

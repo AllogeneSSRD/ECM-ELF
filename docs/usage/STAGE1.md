@@ -174,6 +174,20 @@ GPU Edwards 用 `--param e` 和不带参数化前缀的 sigma。已知素因子�
 
 `gpu_init_threads` 控制 GPU Edwards 在主机端构造曲线的并行度，涵盖 CUDA CGBN、CUDA NTT 与 CUDA/OpenCL 一线程一曲线路径。σ 分配在构造前串行完成。
 
+## AMD XDNA NPU Montgomery PARAM3
+
+Windows 上可用 `--target npu --param m3`，或在 TOML 的 `[stage1]` 写入 `target = "npu"` 和 `param = "m3"`。需要 AMD XDNA 2、可用的 IRON、Peano 与 XRT，以及构建时部署到 `ecm.exe` 旁的 `xdna/` 资源。先激活 IRON，再指定它的 Python 解释器。以下命令使用本机开发环境，并把 PARAM3 存档写入 `param3.save`。
+
+```powershell
+. 'D:\AppData\RyzenAI-Dev\Enter-RyzenAI.ps1'
+$env:ECM_XDNA_PYTHON = (Get-Command python -CommandType Application | Select-Object -First 1).Source
+'100160063' | .\ecm.exe stage1 --target npu --param m3 -sigma 3:20261203 -save param3.save 128 0
+```
+
+直接运行省略 `-gpucurves` 时使用 **32 tile × 32 条**，即 1,024 条曲线。队列沿用任务的曲线数。超出 1,024 条的任务按批执行，尾批均匀分配至各 tile。模数必须为不超过 2,048 位的奇数。支持标准连续 32 位 PARAM3 sigma 和宿主的 `--lcm 1|12`。
+
+GMP 负责标量缓存、末点 GCD 与归一化，NPU 执行 ladder，主程序发布结果和带 `PARAM=3` 的存档。停止后保留已登记的 sigma，重试从该批的首个标量位启动。设备中间坐标的断点恢复列为后续工作。ECM-ELF 的 Montgomery Stage2 目前只接收 PARAM0，选择本机 Stage2 交接时会保留 PARAM3 存档。[实现与验证](../development/XDNA_PARAM3_STAGE1_DRAFT.md)
+
 ## CUDA 全宽 NTT
 
 在 `[stage1]` 设置 `gpu_algorithm = "ntt"` 或 `2` 可以显式启用 NTT。线性和加权卷积均支持梅森承载指数 `32 ≤ p ≤ 5242880`，包括完整 `2^p−1` 和保留原指数及已知因子元数据的合格余因子。在 5242880 位上，保守选长使用 262144 点加权 NTT 或 524288 点线性 NTT。Edwards 使用 `param = "e"` 和固定的 `48·lcm(1…B1)`。Montgomery PARAM0 的 `montgomery_lcm_multiplier` 可设为 `"1"` 或 `"12"`。队列任务通过 `e_` 或 `m0_` save 前缀选择曲线构造。[已知因子与分段进位](../architecture/NTT.md#stage1-已知因子与梅森承载)

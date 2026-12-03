@@ -64,7 +64,7 @@ set_property(SOURCE app.cpp main_win32.cpp views/pages.cpp views/settings_window
     views/gpu_clock_control.cpp views/group_order.cpp
     "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/app_test.cpp"
     "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/gpu_clock_test.cpp"
-    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/app.h;${CMAKE_CURRENT_SOURCE_DIR}/npu_monitor.h")
+    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/app.h;${CMAKE_CURRENT_SOURCE_DIR}/npu_monitor.h;${CMAKE_CURRENT_SOURCE_DIR}/ui/chart.h")
 set_property(SOURCE npu_monitor.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/npu_monitor.h")
 # The displayed version is used by the native entry point only.
 set_property(SOURCE main_win32.cpp APPEND PROPERTY OBJECT_DEPENDS

@@ -4,7 +4,10 @@ param(
     [string]$OutputDirectory = 'data/figures/stage1_main_matrix_06317',
     [string]$VersionOutputDirectory = 'data/figures/stage1_version_throughput',
     [string]$VersionSummary = 'data/benchmarks/stage1_version_throughput/selected.csv',
-    [switch]$Publish
+    [switch]$Publish,
+    [string]$XdnaStage1,
+    [int]$XdnaMaxBits = 2048,
+    [string]$Python = 'python'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,7 +17,8 @@ try {
     $priorCgbn = 'data/benchmarks/stage1_cgbn_curve_cost_0623'
     $prime95 = 'tools/benchmarks/prime95'
     $paired = 'data/experiments/stage1_prac_production_0640/paired'
-    $images = foreach ($model in 'ed', 'mont0') {
+    $models = if ($XdnaStage1) { 'mont0' } else { 'ed', 'mont0' }
+    $images = foreach ($model in $models) {
         $curve = if ($model -eq 'ed') { 'ed' } else { 'mont' }
         $priorNtt = if ($model -eq 'ed') { 'ed_ntt/summary.json' } else { 'mont_ntt_0599.json' }
         $prefix = if ($model -eq 'ed') { 'stage1-edwards-ntt-cgbn-prime95' } else { 'stage1-ntt-best-cgbn-prime95' }
@@ -48,15 +52,20 @@ try {
         if ($GmpEcmCgbn) {
             $plotArgs += @('--gmp-ecm-cgbn', $GmpEcmCgbn)
         }
-        & python @plotArgs | Out-Host
+        if ($XdnaStage1) {
+            $plotArgs += @('--xdna-stage1', $XdnaStage1, '--max-bits', $XdnaMaxBits)
+        }
+        & $Python @plotArgs | Out-Host
         if ($LASTEXITCODE) { throw "Main Stage1 plotting failed for $model with exit code $LASTEXITCODE" }
         "$OutputDirectory/$model/$prefix-log.png"
         "$OutputDirectory/$model/$prefix-linear.png"
     }
-    & python tools/bench/stage1/plot_gpu_version_throughput.py --comparison-root $OutputDirectory `
-        --ntt-matrix-root $BenchmarkRoot --output-dir $VersionOutputDirectory --summary $VersionSummary
-    if ($LASTEXITCODE) { throw "Version Stage1 plotting failed with exit code $LASTEXITCODE" }
-    $images += "$VersionOutputDirectory/stage1-ed-version-throughput.png", "$VersionOutputDirectory/stage1-mont0-version-throughput.png"
+    if (-not $XdnaStage1) {
+        & $Python tools/bench/stage1/plot_gpu_version_throughput.py --comparison-root $OutputDirectory `
+            --ntt-matrix-root $BenchmarkRoot --output-dir $VersionOutputDirectory --summary $VersionSummary
+        if ($LASTEXITCODE) { throw "Version Stage1 plotting failed with exit code $LASTEXITCODE" }
+        $images += "$VersionOutputDirectory/stage1-ed-version-throughput.png", "$VersionOutputDirectory/stage1-mont0-version-throughput.png"
+    }
     $images | Get-Item | Select-Object Name, Length
     if ($Publish) {
         foreach ($image in $images) {

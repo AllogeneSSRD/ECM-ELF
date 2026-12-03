@@ -12,6 +12,7 @@ set(ECM_STAGE1_COMMON_SOURCES
     src/common/stage1/computation.cpp
     src/common/stage1/sigma.cpp
     src/ecm/stage1/execution.cpp
+    src/xdna/stage1/montgomery/workflow.cpp
     src/cpu/stage1/edwards/workflow.cpp src/cpu/stage1/montgomery/workflow.cpp src/cpu/stage1/cpu_runtime.cpp
     src/io/normalize.cpp
     src/io/cli.cpp

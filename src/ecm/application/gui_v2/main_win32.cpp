@@ -447,9 +447,10 @@ int run(const Options& options, int show, FILE* log) {
                 const auto history = app.npu.history();
                 if (!history.empty()) {
                     const auto& sample = history.back();
-                    std::fprintf(log, "npu_detail: charts=%u samples=%zu utilization=%.3f estimated_watts=%.3f total_columns=%u\n",
+                    const auto memory = sample.resident_memory_bytes ? std::to_string(*sample.resident_memory_bytes) : "-1";
+                    std::fprintf(log, "npu_detail: charts=%u samples=%zu utilization=%.3f estimated_watts=%.3f total_columns=%u resident_bytes=%s\n",
                                  app.npu_charts, history.size(), sample.utilization.value_or(-1), sample.power_w.value_or(-1),
-                                 app.npu.info().total_columns.value_or(0));
+                                 app.npu.info().total_columns.value_or(0), memory.c_str());
                 }
             }
             const auto primary_control=point(app.primary_offset_control),secondary_control=point(app.secondary_offset_control);

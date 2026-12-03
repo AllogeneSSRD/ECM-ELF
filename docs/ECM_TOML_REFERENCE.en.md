@@ -935,9 +935,9 @@ Stage1 submission JSON: seal NF once the whole task completes (B2=B1); publish v
 target = "gpu"
 ```
 
-Type `string` · Range `[cpu|gpu]` · Worker override `[worker.N] target` · Level `core`.
+Type `string` · Range `[cpu|gpu|npu]` · Worker override `[worker.N] target` · Level `core`.
 
-Run Stage1 on CPU or GPU. The stage1_gpu_backend setting selects CUDA or desktop OpenCL. Both support Edwards within their own width limits.
+Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime.
 
 <a id="cuda_thread_block_size"></a>
 

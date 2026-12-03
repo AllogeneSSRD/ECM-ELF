@@ -52,7 +52,7 @@ def source_paths():
     # These explicitly pinned vendor sources are intentionally Git-ignored.
     for base in ['third_party/cgbn','third_party/imgui','third_party/imgui_vulkan','third_party/gui_v2_vulkan','third_party/gui_v2_pet','third_party/prpll']:
         paths.update(path for path in (ROOT/base).rglob('*') if path.is_file())
-    extensions={'.c','.cpp','.cu','.cl','.h','.hpp','.cuh','.inl','.def','.ps1','.py','.bat','.cmake','.txt','.json','.xml','.md','.rc','.manifest','.in','.patch','.rs'}
+    extensions={'.c','.cc','.cpp','.cu','.cl','.h','.hpp','.cuh','.inl','.def','.ps1','.py','.bat','.cmake','.txt','.json','.xml','.md','.rc','.manifest','.in','.patch','.rs'}
     notices={'LICENSE','COPYING','COPYRIGHT','NOTICE'}
     def allowed(path):
         parts=path.relative_to(ROOT).parts

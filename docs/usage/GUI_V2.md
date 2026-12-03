@@ -210,7 +210,7 @@ GPU页每设备提供可折叠卡片，顶部以辅助字号显示一行显存�
 
 悬停设备折叠栏，按型号、驱动/CUDA版本、SM规格/数量及CUDA核心数、显存总量、`NVML / 500 ms`的顺序显示详情。CUDA版本是驱动支持版本，见[NVML系统查询](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlSystemQueries.html)，不是本机Toolkit版本。规格与核心数使用NVML报告值；SM数量通过[CUDA Driver设备查询](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__DEVICE.html)取得，按物理UUID匹配设备，不混用CUDA与NVML枚举序号。v2启动后在后台读取一次并发布缓存，不在悬停时调用驱动，不创建CUDA上下文或启动计算。驱动API不可用、UUID无法匹配或查询失败的字段显示`--`；缺少补充信息不影响已有监控或DX11运行。
 
-支持的 AMD XDNA2 NPU 在 GPU 页有独立的可折叠卡片。悬停标题可查看启动时读取的型号和总列数，引擎使用率与估算功耗沿用 GPU 图表的时间范围。启用 Windows XRT SDK 的构建直接调用 AMD 系统 DLL 获取型号、列数及估算功耗。内存用量在本机显示 `--`。构建选项、适用设备和复测命令见[本机 NPU 性能监控](../architecture/NPU/TELEMETRY.md)。
+支持的 AMD XDNA2 NPU 在 GPU 页有独立的可折叠卡片。第一张图将引擎使用率与常驻内存共用时间轴，左轴为百分比，右轴为 MiB。估算功耗单独绘制。悬停标题可查看启动时读取的型号和总列数。启用 Windows XRT SDK 的构建直接调用 AMD 系统 DLL 获取型号、列数及估算功耗。构建选项、适用设备和复测命令见[本机 NPU 性能监控](../architecture/NPU/TELEMETRY.md)。
 
 每张GPU卡片在VRAM小字右侧提供齿轮按钮，打开点击外部即可关闭的悬浮设置窗。双端滑块共用一条水平MHz坐标轴，支持最小值等于最大值，例如2600 / 2600；左/右半区选择靠近的端点，重叠时从左/右选择最小/最大端。数值框支持精确输入。关闭、切换页面和修改滑块都保留会话草稿，只有“应用”才将该范围及自动选项用于当前GPU。“恢复默认频率”执行锁频策略重置并关闭本次会话自动应用，保留草稿；退出管理器不会擅自重置硬件。
 

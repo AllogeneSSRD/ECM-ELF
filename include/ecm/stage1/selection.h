@@ -9,7 +9,7 @@
 namespace ecm_stage1 {
 
 enum class CurveModel { Montgomery, Edwards };
-enum class ExecutionTarget { Cpu, Gpu };
+enum class ExecutionTarget { Cpu, Gpu, Npu };
 enum class CpuImplementation { Auto = 0, IfmaSimd = 1, GmpScalar = 2, Gwnum = 3 };
 enum class SimdReduction { Auto = 0, Montgomery = 1, MersenneFold = 2 };
 enum class CpuMontgomeryChain { Ladder, Prac };

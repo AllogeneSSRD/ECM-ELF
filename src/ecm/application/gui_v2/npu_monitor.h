@@ -20,6 +20,7 @@ struct NpuSample {
     std::uint64_t ts_ms = 0;
     std::optional<double> utilization;
     std::optional<double> power_w;
+    std::optional<std::uint64_t> resident_memory_bytes;
 };
 
 class NpuMonitor {

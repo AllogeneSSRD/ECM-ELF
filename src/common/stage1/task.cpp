@@ -48,7 +48,7 @@ bool compute_batch_s(mpz_t s, double B1, unsigned torsion, const std::string &ca
 ecm_save::Naming save_naming(const Stage1Options &opt) {
     ecm_save::Naming naming;
     naming.curve = ecm_save::curve_prefix(opt.execution.selection.curve == CurveModel::Edwards,
-                                          opt.execution.selection.target == ExecutionTarget::Gpu
+                                          opt.execution.selection.target != ExecutionTarget::Cpu
                                               ? opt.execution.selection.gpu_param
                                               : 0);
     naming.target_kbnc = opt.identity.target_kbnc;
@@ -147,7 +147,7 @@ static ecm_results::Submission stage1_submission(const Stage1Options& opt, const
     r.b2 = b1;
     r.stage1_only = true;
     r.edwards = opt.execution.selection.curve == ecm_stage1::CurveModel::Edwards;
-    r.param = opt.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu
+    r.param = opt.execution.selection.target != ecm_stage1::ExecutionTarget::Cpu
                   ? opt.execution.selection.gpu_param
                   : 0;
     r.user = opt.identity.result_user;
@@ -195,7 +195,7 @@ static std::string save_destination(const Stage1Request& request) {
         return ecm_io::resolve_data_path(request.save_file.c_str());
     const auto& opt = request.options;
     if (opt.execution.selection.curve == CurveModel::Montgomery &&
-        (opt.execution.selection.target == ExecutionTarget::Gpu || opt.persistence.tmp_dir.empty()))
+        (opt.execution.selection.target != ExecutionTarget::Cpu || opt.persistence.tmp_dir.empty()))
         return {};
     const auto stem =
         ecm_save::format_name(opt.persistence.save_name_pattern, request.modulus, request.b1, save_naming(opt));
@@ -239,7 +239,8 @@ static std::string encode_saved_batch(const Stage1Request& request,
     std::vector<EcmSavePoint> points;
     points.reserve(result.curves.size() - first);
     for (auto it = result.curves.begin() + first; it != result.curves.end(); ++it)
-        points.push_back({it->sigma, it->value});
+        if (it->kind != CurveKind::Degenerate)
+            points.push_back({it->sigma, it->value});
     return ecm_encode_mont_save(request.modulus, request.b1,
                                 selection.target == ExecutionTarget::Cpu ? 0 : selection.gpu_param,
                                 points,
@@ -257,7 +258,8 @@ static std::string checkpoint_path(const Stage1Request& request) {
     const auto name = "." + save_naming(request.options).curve + "_s1_" +
         (exponent ? "m" + std::to_string(exponent)
                   : "bit" + std::to_string(mpz_sizeinbase(request.modulus, 2))) +
-        "_" + std::to_string(uint64_t(request.b1)) + ".ckpt";
+        "_" + std::to_string(uint64_t(request.b1)) +
+        (request.options.execution.selection.target == ExecutionTarget::Npu ? "_xdna" : "") + ".ckpt";
     return (std::filesystem::path(request.options.persistence.tmp_dir) / name)
         .lexically_normal().make_preferred().string();
 }
@@ -271,7 +273,7 @@ static CheckpointIdentity checkpoint_identity(const Stage1Request& request,
                                               const ExecutionOptions& options, int default_window) {
     const auto& selection = options.execution.selection;
     const bool edwards = selection.curve == CurveModel::Edwards;
-    const auto param = selection.target == ExecutionTarget::Gpu ? selection.gpu_param : 0;
+    const auto param = selection.target != ExecutionTarget::Cpu ? selection.gpu_param : 0;
     CheckpointIdentity key;
     auto& identity = key.current;
     identity = ecm_edwards::hex(request.modulus) + "|" +
@@ -481,7 +483,7 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
                               opt.execution.selection.target == ExecutionTarget::Gpu, identity.compatible);
         ecm_save::copy_history(opt.persistence.legacy_save_source, savefilename,
             opt.execution.selection.curve == CurveModel::Edwards ? -1 :
-            (opt.execution.selection.target == ExecutionTarget::Gpu ? opt.execution.selection.gpu_param : 0));
+            (opt.execution.selection.target != ExecutionTarget::Cpu ? opt.execution.selection.gpu_param : 0));
         const auto begin = std::chrono::steady_clock::now();
         phase = FailureSource::Execution;
         const auto result_identity = ecm_edwards::hex(N) + "|" + std::to_string(base.b1) +

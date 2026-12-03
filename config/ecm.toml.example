@@ -244,11 +244,11 @@ curve = ""  # string: [mont|ed|empty]
 # Windows GPU 工作程序。auto 优先同目录的 CUDA 程序及所选编号可见的 CUDA 设备，其次 OpenCL。显式选择
 # 要求安装对应程序。设备编号按选中后端解释。--gpu-backend 优先。
 
-target = "gpu"  # string: [cpu|gpu]
-# Run Stage1 on CPU or GPU. The stage1_gpu_backend setting selects CUDA or desktop OpenCL. Both
-# support Edwards within their own width limits.
-# 选择 Stage1 在 CPU 或 GPU 执行。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。两者均在各自位宽范围内
-# 支持 Edwards。
+target = "gpu"  # string: [cpu|gpu|npu]
+# Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. stage1_gpu_backend selects CUDA or desktop
+# OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime.
+# 选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU
+# 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。
 
 # cpu_implementation = "auto"  # string: [auto|simd|scalar|gwnum|slice list|empty]
 # Stage1 arithmetic policy when the target is CPU. A single mode forces its usual behavior; auto or

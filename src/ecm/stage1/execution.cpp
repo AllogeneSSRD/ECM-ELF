@@ -1,4 +1,5 @@
 #include "../../common/stage1/execution.h"
+#include "../../xdna/stage1/montgomery/workflow.h"
 #if ECM_HAS_CUDA_STAGE1
 #include "../../cuda/stage1/ntt/workflow.h"
 #elif !defined(ECM_STAGE1_DLL_PILOT)
@@ -9,6 +10,8 @@
 namespace ecm_stage1 {
 
 Stage1Entry select_stage1_entry(const Selection& selection) {
+    if (selection.target == ExecutionTarget::Npu)
+        return ecm_xdna_stage1::run_param3;
     if (selection.target == ExecutionTarget::Cpu)
         return selection.curve == CurveModel::Edwards ? ecm_cpu_stage1::run_edwards_stage1
                                                       : ecm_cpu_stage1::run_mont_stage1;

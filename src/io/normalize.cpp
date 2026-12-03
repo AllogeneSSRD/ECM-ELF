@@ -8,6 +8,7 @@
 #include "io/config.h"
 #include "io/stage1_checkpoint.h"
 #include "io/worktodo.h"
+#include "xdna/stage1/montgomery/workflow.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -228,6 +229,8 @@ bool normalize_direct(const ParsedCli& input, const ecm_stage1::Stage1Options& d
         out.options = defaults;
         auto& opt = out.options;
         const auto& selection = opt.execution.selection;
+        if (!out.curves && selection.target == ecm_stage1::ExecutionTarget::Npu)
+            out.curves = ecm_xdna_stage1::default_curves;
         if (selection.curve == ecm_stage1::CurveModel::Edwards && input.has("--cpu-mont-chain") &&
             selection.cpu_montgomery_chain == ecm_stage1::CpuMontgomeryChain::Prac)
             throw std::runtime_error("--cpu-mont-chain prac requires Montgomery");
@@ -463,7 +466,8 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
         }
         const bool queue = input.pos.empty() && !input.show_gpu_info && !input.show_kernels && !input.tune_ntt;
         const bool configured_curve = cfg.config_keys.count("curve") && !cfg.curve_model.empty();
-        if ((queue || input.tune_ntt) && !s.strict_param && !configured_curve)
+        if ((queue || input.tune_ntt) && !s.strict_param && !configured_curve &&
+            s.target != ecm_stage1::ExecutionTarget::Npu)
             s.curve = ecm_stage1::CurveModel::Edwards;
         if (input.has("--curve"))
             s.curve = input.selection.curve;
@@ -479,6 +483,13 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
             s.scalar_construction = input.selection.scalar_construction;
         if (input.has("--gpu-param"))
             s.gpu_param = input.gpu_param_cli;
+        if (s.target == ecm_stage1::ExecutionTarget::Npu) {
+            if (input.tune_ntt || input.show_gpu_info || input.show_kernels || input.has("--gpu-algorithm") ||
+                (input.has("--gpu-backend") && input.gpu_backend != "auto"))
+                throw std::runtime_error("GPU tuning, introspection and backend options require target=gpu");
+            s.gpu_algorithm = ecm_stage1::GpuAlgorithm::Cgbn;
+            s.gpu_algorithm_rules.clear();
+        }
         if (direct) {
             const bool prefixed = input.sigma_param_claim >= 0;
             if (prefixed && param != "auto" && (param == "e" || input.sigma_param_claim != int(s.gpu_param)))
@@ -617,6 +628,12 @@ bool stage1_save_construction(const std::string& name, Stage1Options& opt, std::
 }
 
 bool stage1_selection_error(const ecm_stage1::Selection& selection, std::string& error) {
+    if (selection.target == ecm_stage1::ExecutionTarget::Npu) {
+        if (ecm_stage1::valid_route(selection))
+            return false;
+        error = "XDNA Stage1 requires Montgomery PARAM3 (--param m3)";
+        return true;
+    }
 #if defined(ECM_STAGE1_DLL_PILOT)
     constexpr bool cuda_thread_supported = true;
 #else
@@ -665,6 +682,27 @@ bool stage1_selection_error(const ecm_stage1::Selection& selection, std::string&
 
 bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& error,
                        mpz_srcptr modulus) {
+    if (opt.execution.selection.target == ecm_stage1::ExecutionTarget::Npu) {
+        if (!curves) {
+            error = "XDNA Stage1 requires a positive curve count";
+            return true;
+        }
+        if (opt.execution.device_index != 0) {
+            error = "XDNA Stage1 currently uses the first device (-d 0)";
+            return true;
+        }
+        if (modulus && (mpz_cmp_ui(modulus, 3) < 0 || mpz_even_p(modulus) ||
+                        mpz_sizeinbase(modulus, 2) > ecm_xdna_stage1::max_bits)) {
+            error = "XDNA Stage1 requires an odd modulus of 3 or more and at most 2048 bits";
+            return true;
+        }
+        if (opt.identity.sigma_fixed && !ecm_stage1::montgomery_sigma_batch_fits(
+                opt.identity.fixed_sigma64, curves, 3)) {
+            error = "XDNA PARAM3 requires a consecutive nonzero 32-bit sigma range";
+            return true;
+        }
+        return false;
+    }
     if (opt.execution.selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Thread) {
         const auto block = opt.execution.cuda_thread_block_size;
         if (block != 32 && block != 64 && block != 128 && block != 256) {

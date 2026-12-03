@@ -129,6 +129,12 @@ try {
     Copy-LocalFile (Join-Path $components.cpu 'gmp-10.dll') (Join-Path $staging 'gmp-10.dll') $gmpDependency.Hashes['bin/gmp-10.dll']
     Copy-LocalFile (Join-Path $components.gwnum 'gwnum.dll') (Join-Path $staging 'gwnum.dll')
     $assemblyFiles = @('ecm.exe','gmp-10.dll','gwnum.dll') + @(Copy-EcmDiagnosticsPayload $repo $components.cpu $staging)
+    foreach ($name in @('xdna/arithmetic/montgomery.h', 'xdna/stage1/montgomery/worker.py',
+            'xdna/stage1/montgomery/param3_512.py', 'xdna/stage1/montgomery/param3_512.cc')) {
+        Copy-LocalFile (Join-Path $components.cpu $name) (Join-Path $staging $name) `
+            (Get-FileHash -LiteralPath (Join-Path $repo "src/$name")).Hash
+        $assemblyFiles += $name
+    }
     $backendFiles = @()
     foreach ($backend in @('opencl','cuda')) {
         if (-not $components.Contains($backend)) { continue }

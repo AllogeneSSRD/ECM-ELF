@@ -935,9 +935,9 @@ Stage1 提交 JSON：整条任务完成后合并 NF（B2=B1）；验证后的因
 target = "gpu"
 ```
 
-类型 `string` · 范围 `[cpu|gpu]` · Worker 覆盖 `[worker.N] target` · 级别 `常用`。
+类型 `string` · 范围 `[cpu|gpu|npu]` · Worker 覆盖 `[worker.N] target` · 级别 `常用`。
 
-选择 Stage1 在 CPU 或 GPU 执行。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。两者均在各自位宽范围内支持 Edwards。
+选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。
 
 <a id="cuda_thread_block_size"></a>
 

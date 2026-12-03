@@ -281,7 +281,7 @@
       <Item id="unknown_sample" name="Unknown sample" />
       <Item id="npu.engine_utilization" name="NPU engine utilization" />
       <Item id="npu.estimated_power" name="NPU estimated power" />
-      <Item id="npu.memory_usage" name="Memory Usage:" />
+      <Item id="npu.memory_usage" name="NPU resident memory" />
       <Item id="npu.total_columns" name="Total Columns:" />
       <Item id="npu.telemetry_sources" name="Windows DXCore / AMD XRT · 1 s" />
       <Item id="gpu.frequency_summary_with_details" name="Core %u MHz  |  Memory %u MHz  |  %s" />

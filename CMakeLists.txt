@@ -172,6 +172,9 @@ foreach(_source include/ecm/io/results.h src/io/json.h
                 src/common/stage1/edwards/memory.h src/cuda/stage1/edwards/memory.h
                 src/cpu/stage1/edwards/ecm_edwards_cpu.h src/cpu/stage1/edwards/simd_edwards.h
                 src/opencl/stage1/montgomery/workflow.cpp
+                src/xdna/arithmetic/montgomery.h src/xdna/stage1/montgomery/param3_512.cc
+                src/xdna/stage1/montgomery/param3_512.py src/xdna/stage1/montgomery/worker.py
+                src/xdna/stage1/montgomery/workflow.h
                 src/cuda/stage1/montgomery/workflow.cpp
                 src/cuda/stage1/edwards/workflow.cpp
                 src/cuda/stage1/edwards/checkpoint.cpp
@@ -206,6 +209,19 @@ set(_ecm_opencl_stage1_sources
     src/opencl/diagnostics/selftest.cpp
 )
 add_executable(ecm ${ECM_STAGE1_COMMON_SOURCES})
+if(WIN32)
+    add_custom_target(ecm_xdna_stage1_payload
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ecm>/xdna/arithmetic"
+            "$<TARGET_FILE_DIR:ecm>/xdna/stage1/montgomery"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/src/xdna/arithmetic/montgomery.h" "$<TARGET_FILE_DIR:ecm>/xdna/arithmetic"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/src/xdna/stage1/montgomery/worker.py"
+            "${CMAKE_SOURCE_DIR}/src/xdna/stage1/montgomery/param3_512.py"
+            "${CMAKE_SOURCE_DIR}/src/xdna/stage1/montgomery/param3_512.cc" "$<TARGET_FILE_DIR:ecm>/xdna/stage1/montgomery"
+        VERBATIM)
+    add_dependencies(ecm ecm_xdna_stage1_payload)
+endif()
 if(ECM_STAGE1_DLL_PILOT)
     include(tools/build/internal/ecm_stage2_cpu_host.cmake)
     target_sources(ecm PRIVATE src/application/cli/backend_module.cpp

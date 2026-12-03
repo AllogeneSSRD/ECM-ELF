@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -152,6 +153,17 @@ std::optional<std::uint64_t> running_time(IDXCoreAdapter1& adapter) {
     return data.runningTime;
 }
 
+std::optional<std::uint64_t> resident_memory_bytes(IDXCoreAdapter1& adapter) {
+    const auto state = DXCoreAdapterState::AdapterMemoryUsageBytes;
+    const DXCoreMemoryQueryInput dedicated{0, DXCoreMemoryType::Dedicated};
+    const DXCoreMemoryQueryInput shared{0, DXCoreMemoryType::Shared};
+    DXCoreMemoryUsage local{}, system{};
+    if (FAILED(adapter.QueryState(state, &dedicated, &local)) ||
+        FAILED(adapter.QueryState(state, &shared, &system)) ||
+        local.resident > std::numeric_limits<std::uint64_t>::max() - system.resident) return std::nullopt;
+    return local.resident + system.resident;
+}
+
 #if defined(ECM_GUI_V2_HAS_XRT)
 ecm_results::json::Value xrt_platform(const xrt::device& device) {
     const auto report = ecm_results::json::parse(device.get_info<xrt::info::device::platform>());
@@ -225,6 +237,7 @@ void NpuMonitor::run() {
             const auto current = running_time(*adapter.Get());
             NpuSample sample;
             sample.ts_ms = GetTickCount64();
+            sample.resident_memory_bytes = resident_memory_bytes(*adapter.Get());
             if (current && previous && *current >= *previous && elapsed > 0) {
                 sample.utilization = std::min(100.0, 100.0 * (*current - *previous) / elapsed);
             }
@@ -237,7 +250,7 @@ void NpuMonitor::run() {
 
             if (stopping_ || !active_) break;
             if (!history_.empty() && sample.ts_ms - history_.back().ts_ms > 2000) {
-                history_.push_back({sample.ts_ms - 1000, std::nullopt, std::nullopt});
+                history_.push_back({sample.ts_ms - 1000});
             }
             history_.push_back(sample);
             while (history_.size() > history_capacity) history_.pop_front();

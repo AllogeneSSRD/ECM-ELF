@@ -37,7 +37,7 @@ def cpu_reference(n, parameters, segments):
     reference = []
     for segment in segments:
         stage1.cpu_segment(points, parameters, n, segment)
-        reference.append(np.array([[stage1.words(coord * stage1.RADIX % n)
+        reference.append(np.array([[stage1.words(coord * stage1.BASELINE_LAYOUT.radix % n)
                                     for point in pair for coord in point] for pair in points], dtype=np.int16))
     return reference, [gcd(a[1], n) for a, _ in points]
 
@@ -45,7 +45,7 @@ def cpu_reference(n, parameters, segments):
 def measure(tiles, curves, segments, n, parameters, reference, cpu_gcds, samples, warmups):
     batch = tiles * curves
     device = stage1.Stage1Batch(n, parameters[:batch], tiles, curves)
-    padded = np.ones(device.blocks * stage1.LANES, dtype=bool)
+    padded = np.ones(device.blocks * device.layout.lanes, dtype=bool)
     padded[device.slots] = False
 
     def check_segment(index, output):
@@ -57,7 +57,7 @@ def measure(tiles, curves, segments, n, parameters, reference, cpu_gcds, samples
         output = device.target.numpy()
         check_segment(len(segments) - 1, output)
         final = stage1.lane_states(output)[device.slots, 1]
-        inverse = pow(stage1.RADIX, -1, n)
+        inverse = pow(device.layout.radix, -1, n)
         gcds = [gcd(sum(int(word) << (j * stage1.LIMB_BITS) for j, word in enumerate(row)) * inverse % n, n)
                 for row in final]
         if gcds != cpu_gcds[:batch]:
@@ -71,7 +71,7 @@ def measure(tiles, curves, segments, n, parameters, reference, cpu_gcds, samples
     gcds = check_final()
     bits = sum(map(len, segments))
     return dict(tiles=tiles, columns=(tiles + stage1.TILES_PER_COLUMN - 1) // stage1.TILES_PER_COLUMN,
-                curves_per_tile=curves, batch=batch, rounds=device.rounds, padded_batch=device.blocks * stage1.LANES,
+                curves_per_tile=curves, batch=batch, rounds=device.rounds, padded_batch=device.blocks * device.layout.lanes,
                 checked_coordinates=4 * batch * len(segments), checked_final_gcds=batch,
                 factors=sum(1 < value < n for value in gcds), gcd_modulus=gcds.count(n), ladder_bits=bits,
                 p50_ns=median(times), iter_per_second=batch * bits * len(times) * 1e9 / sum(times), times_ns=times)
@@ -105,7 +105,7 @@ def main():
              samples=args.samples, warmups=args.warmups, cases=cases, timing="stage1_main_loop",
              tools={package: version(package) for package in ("llvm-aie", "mlir-aie", "numpy")},
              sources={path.name: sha(path) for path in (Path(__file__), Path(stage1.__file__), stage1.KERNEL,
-                                                        stage1.ARITHMETIC / "montgomery512.h")})
+                                                        stage1.ARITHMETIC / "montgomery.h")})
         segments = stage1.stage1_segments(args.b1, args.segment_bits)
         parameters = stage1.curve_parameters(n, sigma, max(tiles * curves for tiles, curves in cases))
         reference, gcds = cpu_reference(n, parameters, segments)

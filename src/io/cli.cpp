@@ -118,7 +118,7 @@ Curve and task:
   -gpucurves <N>       Direct-run curve count. Queue counts come from each work line.
                        CUDA NTT: batch up to ntt_max_batch (default 512); split to fit memory.
                        NTT defaults to one curve when this option is omitted.
-  --target <cpu|gpu>   Execution target (default gpu).
+  --target <cpu|gpu|npu>  Execution target (default gpu). NPU runs XDNA PARAM3.
   B1 [B2]             B1 is a finite positive bound. B2 is optional, nonnegative.
                        This worker computes Stage1 and saves points for Stage2.
   N                    stdin accepts integers or expressions, e.g. (2^4423-1).
@@ -476,7 +476,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 if (value != "auto" && value != "cuda" && value != "opencl") reject();
                 input.gpu_backend = value;
             } else if (key == "--target") {
-                expected = "cpu|gpu";
+                expected = "cpu|gpu|npu";
                 if (!ecm_stage1::parse_execution_target(value, selection.target))
                     reject();
             } else if (key == "--lcm") {

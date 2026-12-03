@@ -281,7 +281,7 @@
       <Item id="unknown_sample" name="采样未知" />
       <Item id="npu.engine_utilization" name="NPU 引擎使用率" />
       <Item id="npu.estimated_power" name="NPU 估算功耗" />
-      <Item id="npu.memory_usage" name="内存用量：" />
+      <Item id="npu.memory_usage" name="NPU 常驻内存" />
       <Item id="npu.total_columns" name="总列数：" />
       <Item id="npu.telemetry_sources" name="Windows DXCore / AMD XRT · 1 秒" />
       <Item id="gpu.frequency_summary_with_details" name="核心 %u MHz  |  显存 %u MHz  |  %s" />
