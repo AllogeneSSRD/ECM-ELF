@@ -157,6 +157,17 @@ __global__ void stage1_ntt_square_spectrum(unsigned long long* values, unsigned 
     if (i < length) values[i] = gl_mul(values[i], values[i]);
 }
 
+__device__ __forceinline__ ulonglong4 stage1_ntt_edwards_double_spectrum(
+    unsigned long long x, unsigned long long y, unsigned long long z, unsigned long long bias)
+{
+    const auto xx = gl_mul(x, x), yy = gl_mul(y, y), zz = gl_mul(z, z);
+    const auto xy = gl_mul(x, y), g = gl_add_dev(xx, yy);
+    // The host bounds the biased coefficients of F and H by one field word.
+    const auto negative_zz = gl_sub_dev(bias, zz);
+    return make_ulonglong4(gl_add_dev(xy, xy), gl_add_dev(g, gl_add_dev(negative_zz, negative_zz)),
+                           g, gl_add_dev(xx, gl_sub_dev(bias, yy)));
+}
+
 __global__ void stage1_ntt_edwards_double_spectra(unsigned long long* spectra,
     const unsigned long long* bias, unsigned length)
 {
@@ -164,17 +175,11 @@ __global__ void stage1_ntt_edwards_double_spectra(unsigned long long* spectra,
     if (i >= length) return;
     const size_t plane = size_t(gridDim.y) * length;
     auto* x = spectra + size_t(blockIdx.y) * length + i;
-    const auto a = x[0], b = x[plane], c = x[2 * plane];
-    const auto aa = gl_mul(a, a), bb = gl_mul(b, b), cc = gl_mul(c, c);
-    const auto xy = gl_mul(a, b), g = gl_add_dev(aa, bb);
-    const auto offset = bias[i];
-    // Bias each difference with a multiple of the Mersenne modulus squared.
-    // The host checks the resulting nonnegative coefficients fit one field word.
-    const auto negative_cc = gl_sub_dev(offset, cc);
-    x[0] = gl_add_dev(xy, xy);                                      // E
-    x[plane] = gl_add_dev(g, gl_add_dev(negative_cc, negative_cc));  // F
-    x[2 * plane] = g;                                               // G
-    x[3 * plane] = gl_add_dev(aa, gl_sub_dev(offset, bb));            // H
+    const auto values = stage1_ntt_edwards_double_spectrum(x[0], x[plane], x[2 * plane], bias[i]);
+    x[0] = values.x;
+    x[plane] = values.y;
+    x[2 * plane] = values.z;
+    x[3 * plane] = values.w;
 }
 
 template<unsigned Coordinate>

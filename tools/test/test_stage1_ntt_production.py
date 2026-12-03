@@ -33,6 +33,7 @@ PACKED_WEIGHTED_OUTER = 1 << 21
 FIXED_CARRY_OFFSETS = 1 << 22
 DICTIONARY_PRODUCT_TILE = 1 << 23
 BLOCK_WEIGHTED_CARRY = 1 << 26
+EDWARDS_2XY_SHARED_INVERSE = 1 << 31
 
 
 def ntt_executions(log):
@@ -141,12 +142,16 @@ def main():
             (607, 20, 26, 2, "weighted", 128, 4, 6),
             (1279, 20, 26, 2, "weighted", 64, 4, 6),
             (4253, 64, 4294967311, 4, "weighted", 0, 4, 6),
+            (11213, 8, 20260922, 216, "weighted", 512, 16, 6),
+            (19937, 20, 26, 32, "weighted", 1024, 16, 6),
             (16381, 32, 26, 2, "weighted", 768, 0, 6),
             (19937, 32, 26, 2, "weighted", 768, 16, 6),
             (32003, 20, 27, 2, "weighted", 1536, 16, 6),
+            (44497, 20, 26, 2, "weighted", 2048, 16, 6),
             (53281, 32, 26, 2, "weighted", 2560, 8, 8),
             (65521, 20, 26, 2, "weighted", 2560, 8, 6),
             (70001, 20, 26, 2, "weighted", 3072, 16, 6),
+            (70001, 32, 26, 2, "weighted", 4096, 16, 6),
             (131071, 20, 26, 2, "weighted", 6144, 16, 6),
             (148021, 20, 26, 2, "weighted", 6144, 16, 6),
             (262139, 20, 26, 1, "weighted", 0, 4, 6),
@@ -166,6 +171,10 @@ def main():
                 if (length in (768, 1536, 3072) or p == 131071) and kind:
                     [flow] = re.findall(r"stage1_ntt_plan:.*\bdataflow=(\d+)", log)
                     assert bool(int(flow) & EDWARDS_2XY_FREQUENCY) == (p != 19937), log
+                if length in (512, 1024, 2048, 4096):
+                    [flow] = re.findall(r"stage1_ntt_plan:.*\bdataflow=(\d+)", log)
+                    assert bool(int(flow) & BLOCK_WEIGHTED_CARRY) == bool(kind), log
+                    assert bool(int(flow) & EDWARDS_2XY_SHARED_INVERSE) == (p == 11213 and bool(kind)), log
                 if kind and p > 65:
                     assert "stage1_ntt_edwards_naf: window=" in log
                     assert any(record["ntt_bits"] == str(p) and record["ntt_type"] == mode
@@ -247,8 +256,11 @@ def main():
 
         b1, sigma = 16, 26
         segmented = SEGMENTED_CARRY | CACHED_FUSED_WEIGHTED_CARRY
-        for length, p, reduction in ((512, 9689, BLOCK_WEIGHTED_CARRY),
-                                     (4096, 81919, segmented), (8192, 104729, segmented)):
+        for length, p, short_batch, long_batch in (
+            (512, 9689, BLOCK_WEIGHTED_CARRY, BLOCK_WEIGHTED_CARRY),
+            (4096, 81919, BLOCK_WEIGHTED_CARRY, segmented),
+            (8192, 104729, 0, segmented),
+        ):
             by_batch = {}
             for batch in (31, 32):
                 work, cmd = fixture(f"edwards_{length}_carry_{batch}", model="ed",
@@ -256,7 +268,7 @@ def main():
                 call, data = direct(work, cmd, p, b1, sigma, batch)
                 log = run(work, call, text=data)
                 [flow] = re.findall(r"stage1_ntt_plan:.*\bdataflow=(\d+)", log)
-                assert int(flow) & reduction == (reduction if batch == 32 else 0), log
+                assert int(flow) & (segmented | BLOCK_WEIGHTED_CARRY) == (long_batch if batch == 32 else short_batch), log
                 if length == 512 and "ECM_EDWARDS_NTT_DICTIONARY" not in env:
                     [builder] = re.findall(r"stage1_ntt_edwards_dictionary: .*\bbackend=(\w+)", log)
                     assert builder == ("gpu" if batch == 32 else "host"), log

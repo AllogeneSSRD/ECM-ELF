@@ -146,6 +146,7 @@ Stage1NttOptions fixed_plan(Stage1NttOptions o, const Plan& plan) {
     o.outer_max = plan.outer_max;
     o.window = int(plan.window);
     o.warp_tail = int(plan.warp_tail);
+    o.uses = plan.uses;
     return o;
 }
 
@@ -166,16 +167,21 @@ Fields encode(const Measurement& m, unsigned iterations) {
         {"peak_bytes", std::to_string(std::max(m.owned, m.observed))},
         {"budget_bytes", std::to_string(m.budget)}
     };
+    if (!plan.uses.empty()) row["uses"] = pt::quoted(plan.uses.text());
     pt::stamp_provenance(row);
     return row;
 }
 
-std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::string& search, unsigned selected_batch = 0);
+struct BatchSelection {
+    unsigned best = 0, economical = 0, find_target = 0;
+};
+
+std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::string& search, BatchSelection selection = {});
 bool fits_recorded_memory(const Fields&, const Device&, const ecm_stage1::Stage1Request&);
 
 void persist(const std::string& path, const Device& device, std::vector<Fields> rows,
              const std::string& replace_scope = {}, bool partial = false, bool observation = false,
-             const std::string& forced_search = {}, const ecm_stage1::Stage1Request* request = nullptr, unsigned selected_batch = 0) {
+             const std::string& forced_search = {}, const ecm_stage1::Stage1Request* request = nullptr, BatchSelection selection = {}) {
     if (path.empty() || rows.empty()) return;
     ecm_io::TuneFileWriter writer{std::filesystem::path(path)};
     auto db = load(std::filesystem::path(path), &writer);
@@ -196,7 +202,7 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
                     fits_recorded_memory(old,device,*request))
                     merged.update_stage1_ntt(old);
             for (auto& row : rows) merged.update_stage1_ntt(std::move(row));
-            rows = compact_batch_rows(std::move(merged.stage1_ntt),forced_search,selected_batch);
+            rows = compact_batch_rows(std::move(merged.stage1_ntt),forced_search,selection);
         }
         // An unselected batch normally stays out of a compact search. Keep
         // measuring published decisions, and retain new memory/rate tradeoffs.
@@ -537,6 +543,7 @@ std::optional<Cached> decode(const Fields& row, const Packing& shape, unsigned p
     o.outer_max = outer;
     o.window = window;
     o.warp_tail = warp;
+    if (row.count("uses")) o.uses = ecm_stage1::parse_ntt_uses(pt::text(row,"uses"));
     if (ecm_stage1::stage1_ntt_radix5(shape.length) && row.count("dataflow")) {
         apply_radix5_layout(o, unsigned(uint(row,"dataflow")));
         if (o.fused_radix5_inverse && p / shape.length < radix5_limb_min_digit_bits) return {};
@@ -626,6 +633,18 @@ std::vector<TuneSize> plan_tune_lengths(const Stage1NttOptions& options,
             TuneSize entry{capacity,limit,{}};
             entry.shapes[mode] = std::move(shape);
             plan.push_back(std::move(entry));
+            // Keep a second sample where capacity can suppress a use at all large batches.
+            const unsigned use_reference = size.length == 512 || size.length == 1024 ? 26 * size.length
+                : size.length == 4096 ? 32 * (ntt_4096_segmented_min_words - 1) : 0;
+            if (!grid.pm1 && native_edwards && weighted && (tight || size.length == 4096) && use_reference &&
+                limit > use_reference && grid.exp.first <= use_reference) {
+                const unsigned reference = grid.exp.last ? std::min(grid.exp.last,use_reference) : use_reference;
+                if (auto lower = candidate(reference,fixed,false,WeightedBound::UnsignedProducts)) {
+                    TuneSize shared{capacity,reference,{}};
+                    shared.shapes[mode] = std::move(lower);
+                    plan.push_back(std::move(shared));
+                }
+            }
         }
     }
     std::stable_sort(plan.begin(),plan.end(),[](const TuneSize& a,const TuneSize& b){
@@ -744,6 +763,7 @@ bool same_dispatch(const Fields& row, const Plan& plan) {
            pt::text(row,"ntt_type") == (plan.weighted ? pt::weighted_ntt_type : pt::linear_ntt_type) &&
            row.count("dataflow") &&
            uint(row,"dataflow") == plan.dataflow &&
+           (row.count("uses") ? pt::text(row,"uses") : std::string{}) == plan.uses.text() &&
            uint(row,"tile") == plan.tile && uint(row,"max_radix_bits") == plan.outer_max &&
            uint(row,"graph_bits") == plan.window && uint(row,"warp_tail") == unsigned(plan.warp_tail) &&
            uint(row,"passes_forward") == plan.passes &&
@@ -764,6 +784,10 @@ unsigned production_quality(const Fields& row, const Device& device, unsigned p,
                             const Stage1NttOptions& options, unsigned window, TuneMatch match) {
     try {
         const auto plan=describe(device,p,batch,options,window);
+        for (const auto& spec : ecm_stage1::ntt_use_specs) {
+            const auto requested = options.uses[spec.use];
+            if (requested != ecm_stage1::NttUses::automatic && plan.uses[spec.use] != requested) return 0;
+        }
         if (p <= pt::optional_uint(row,"max_exp") && (match == TuneMatch::LayoutHint || same_dispatch(row,plan))) return 3;
     } catch (const BudgetError&) {}
     return 0;
@@ -774,7 +798,26 @@ struct Score {
     Plan plan{};
     double rate = 0;
     double relative_sd = 0;
+    double group_ms = 0;
 };
+
+double stored_group_ms(const Fields& row) {
+    using ecm_stage2::tune::real;
+    return pt::is_stratified_naf(row) ? real(row,"total_device_ms") / ecm_stage2::tune::uint(row,"repeats")
+                                      : real(row,"median_ms");
+}
+
+void use_table_header(const char* values, int option_width = 22) {
+    ecm_ts_fprintf(stdout,"  %-*s %12s %11s  %-8s %s\n",option_width,"Option","iter/s","GPU ms","Status",values);
+}
+
+void use_table_row(const char* option, double rate, double ms, const char* status, const std::string& values,
+                   int option_width = 22) {
+    if (rate > 0)
+        ecm_ts_fprintf(stdout,"  %-*s %12.3f %11.3f  %-8s %s\n",option_width,option,rate,ms,status,values.c_str());
+    else
+        ecm_ts_fprintf(stdout,"  %-*s %12s %11s  %-8s %s\n",option_width,option,"-","-",status,values.c_str());
+}
 
 enum BatchRole : unsigned { Single = 1, Capacity = 2, Fastest = 4, Economical = 8 };
 
@@ -841,7 +884,7 @@ SamplePhase sample_phase(const Fields& row) {
     return static_cast<SamplePhase>(pt::optional_uint(row,"sample_phase",legacy));
 }
 
-std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::string& search, unsigned selected_batch) {
+std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::string& search, BatchSelection selection) {
     using ecm_stage2::tune::uint;
     // Compare fine measurements when available. Coarse-only families still
     // establish a genuine upper admission endpoint even if pruned in refinement.
@@ -864,11 +907,11 @@ std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::stri
     std::map<unsigned,unsigned> roles;
     if (winners.count(1)) roles[1] = Single;
     roles[winners.rbegin()->first] |= Capacity;
-    roles[best->first] |= Fastest;
-    roles[economic->first] |= Economical;
+    roles[winners.count(selection.best) ? selection.best : best->first] |= Fastest;
+    roles[winners.count(selection.economical) ? selection.economical : economic->first] |= Economical;
     // Keep the requested target available to production alongside the
     // standard cached roles, even when fresh anchor rates differ from history.
-    if (selected_batch) roles.try_emplace(selected_batch,0);
+    if (selection.find_target) roles.try_emplace(selection.find_target,0);
     for (const auto& row : rows)
         if (pt::optional_uint(row,"explicit_batch")) roles.try_emplace(unsigned(uint(row,"batch")),0);
     const auto capacity=winners.rbegin()->first;
@@ -899,6 +942,11 @@ std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::stri
 }
 
 enum class FineHistory { All, Hits, Snapshot };
+
+struct SampleReport {
+    bool reused = false;
+    std::string skip_reason;
+};
 
 class TuneMatrix {
     const Device& device_;
@@ -971,7 +1019,7 @@ public:
         ecm_io::FileLock lock(checkpoint_);
         std::filesystem::remove(checkpoint_);
     }
-    void recheck(Score& best, const std::string& scope, const std::string& search) {
+    void recheck(Score& best, const std::string& scope, const std::string& search, bool preserve_batches = false) {
         using ecm_stage2::tune::uint;
         using ecm_stage2::tune::real;
         const auto& path = request_.options.execution.ntt.tune_file;
@@ -1030,8 +1078,17 @@ public:
                 db.update_stage1_ntt(std::move(fresh));
                 if (!scope.empty()) {
                     std::vector<Fields> group;
-                    for (const auto& row : db.stage1_ntt) if (belongs(row)) group.push_back(row);
-                    auto retained = compact_batch_rows(std::move(group),search);
+                    BatchSelection selection;
+                    for (const auto& row : db.stage1_ntt) {
+                        if (!belongs(row)) continue;
+                        group.push_back(row);
+                        if (preserve_batches) {
+                            const auto roles = pt::optional_uint(row,"batch_roles");
+                            if (roles & Fastest) selection.best = unsigned(uint(row,"batch"));
+                            if (roles & Economical) selection.economical = unsigned(uint(row,"batch"));
+                        }
+                    }
+                    auto retained = compact_batch_rows(std::move(group),search,selection);
                     db.stage1_ntt.erase(std::remove_if(db.stage1_ntt.begin(),db.stage1_ntt.end(),belongs),db.stage1_ntt.end());
                     db.stage1_ntt.insert(db.stage1_ntt.end(),retained.begin(),retained.end());
                     history_ = std::move(retained);
@@ -1094,7 +1151,7 @@ public:
             try {
                 auto plan = describe(device_,p_,batch,hit->options,window_);
                 if (!same_dispatch(row,plan)) continue;
-                const Score score{batch,plan,hit->rate};
+                const Score score{batch,plan,hit->rate,0,stored_group_ms(row)};
                 if (mode != FineHistory::Snapshot) hits_.insert(i);
                 if (score.rate > finals[batch].rate)
                     finals[batch] = mode == FineHistory::Snapshot ? score : observe(SamplePhase::Fine,score);
@@ -1148,7 +1205,7 @@ public:
         return true;
     }
 
-    void save_batches(const std::string& scope, const std::string& search, bool complete, unsigned selected_batch) {
+    void save_batches(const std::string& scope, const std::string& search, bool complete, BatchSelection selection) {
         using ecm_stage2::tune::uint;
         std::vector<Fields> rows = std::move(pending_);
         for (auto i : hits_) rows.push_back(history_[i]);
@@ -1164,18 +1221,24 @@ public:
             return;
         }
         if (grid_.force)
-            persist(request_.options.execution.ntt.tune_file,device_,std::move(rows),scope,false,false,search,&request_,selected_batch);
+            persist(request_.options.execution.ntt.tune_file,device_,std::move(rows),scope,false,false,search,&request_,selection);
         else {
-            auto retained = compact_batch_rows(std::move(rows),search,selected_batch);
+            auto retained = compact_batch_rows(std::move(rows),search,selection);
             persist(request_.options.execution.ntt.tune_file,device_,std::move(retained),scope);
         }
         finish_checkpoint();
     }
     Score sample(const Stage1NttOptions& options, unsigned batch, SamplePhase phase,
-                 Fields* remeasurement = nullptr, unsigned saved_target = 0, bool fresh = false) {
+                 Fields* remeasurement = nullptr, unsigned saved_target = 0, bool fresh = false,
+                 SampleReport* report = nullptr) {
         const unsigned groups = phase == SamplePhase::Fine ? grid_.fine_repeats : grid_.coarse_repeats;
         const unsigned target = remeasurement ? saved_target : grid_.group_ms;
         if (ecm_stage1_stop_requested()) throw Cancelled();
+        const auto skip = [&](const char* reason) -> Score {
+            if (report) report->skip_reason = reason;
+            else ecm_ts_fprintf(stdout,"stage1_ntt_skip: length=%u batch=%u reason=%s\n",options.length,batch,reason);
+            return {};
+        };
         try {
             auto plan = describe(device_, p_, batch, options, window_);
             if (options.fused_radix5_forward && !(plan.dataflow & Radix5ForwardOuter)) return {};
@@ -1196,16 +1259,15 @@ public:
                     const auto rate = ecm_stage2::tune::real(row,"iter_per_s");
                     if (rate <= best.rate) continue;
                     selected = i;
-                    best = {batch, plan, rate,
-                        1000 * ecm_stage2::tune::real(row,"stddev_seconds") /
-                            (window_ ? ecm_stage2::tune::real(row,"total_device_ms") / uint(row,"repeats") :
-                                       ecm_stage2::tune::real(row,"median_ms"))};
+                    const auto ms = stored_group_ms(row);
+                    best = {batch,plan,rate,1000 * ecm_stage2::tune::real(row,"stddev_seconds") / ms,ms};
                 }
-                if (previous && best.rate && hits_.insert(selected).second)
+                if (previous && best.rate && hits_.insert(selected).second && !report)
                     ecm_ts_fprintf(stdout,"stage1_ntt_reuse: length=%u batch=%u ntt_shape=%s "
                         "graph_steps=%u pipeline=%s target_ms=%u iter_per_s=%.0f%s\n",plan.length,batch,
                         tune_shape_descriptor(plan).c_str(),plan.window,ntt_pipeline(plan).c_str(),target,best.rate,
                         ntt_dataflow_suffix(plan,request_.options.execution.ntt_diagnostics).c_str());
+                if (report && best.rate) report->reused = true;
                 return best;
             };
             if (!remeasurement && !fresh) {
@@ -1244,27 +1306,27 @@ public:
             if (remeasurement) *remeasurement = std::move(row);
             else pending_.push_back(std::move(row));
             ++measured;
-            const bool diagnostics = request_.options.execution.ntt_diagnostics;
-            if (header_pending) {
-                table_header(diagnostics);
-                header_pending = false;
+            if (!report) {
+                const bool diagnostics = request_.options.execution.ntt_diagnostics;
+                if (header_pending) {
+                    table_header(diagnostics);
+                    header_pending = false;
+                }
+                print_measurement(m, target, diagnostics);
             }
-            print_measurement(m, target, diagnostics);
-            Score score{batch,m.plan,m.throughput()*m.steps,pt::deviation(m.ms)/m.group_ms()};
+            const auto ms = m.group_ms();
+            Score score{batch,m.plan,m.throughput()*m.steps,pt::deviation(m.ms)/ms,ms};
             if (phase == SamplePhase::Fine && score.rate > measured_fine_[batch].rate)
                 measured_fine_[batch] = score;
             return observe(phase,score);
         } catch (const BudgetError& e) {
-            ecm_ts_fprintf(stdout, "stage1_ntt_skip: length=%u batch=%u reason=%s\n", options.length,batch,e.what());
-            return {};
+            return skip(e.what());
         } catch (const std::invalid_argument& e) {
-            ecm_ts_fprintf(stdout, "stage1_ntt_skip: length=%u batch=%u reason=%s\n", options.length,batch,e.what());
-            return {};
+            return skip(e.what());
         } catch (const std::runtime_error& e) {
             if (std::string_view(e.what()) != cudaGetErrorString(cudaErrorMemoryAllocation)) throw;
             cudaGetLastError();
-            ecm_ts_fprintf(stdout,"stage1_ntt_skip: length=%u batch=%u reason=cuda_allocation\n",options.length,batch);
-            return {};
+            return skip("cuda_allocation");
         }
     }
 };
@@ -1317,6 +1379,56 @@ void refine_batch(TuneMatrix& matrix, Family& f, unsigned batch, std::map<unsign
     if (best.rate>finals[batch].rate) finals[batch]=best;
 }
 
+void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& winner, unsigned p, unsigned w) {
+    if (winner.plan.uses.empty()) return;
+    using ecm_stage1::NttUse;
+    using ecm_stage1::NttUses;
+    ecm_log_accent(EcmLogAccent::Subtitle,
+        "stage1_ntt_use_scan: p=%u naf=%u batch=%u length=%u graph=%u baseline_iter_per_s=%.3f uses=\"%s\"\n",
+        p,w,winner.batch,winner.plan.length,winner.plan.window,winner.rate,winner.plan.uses.text().c_str());
+    NttUses locked;
+    constexpr int option_width = 29;
+    for (const auto& spec : ecm_stage1::ntt_use_specs) {
+        const auto baseline = winner;
+        const int current = baseline.plan.uses[spec.use];
+        if (current == NttUses::automatic) continue;
+        const auto key = std::string(spec.key);
+        const auto option_name = [&](int value) { return key + '=' + std::to_string(value); };
+        ecm_log_accent(EcmLogAccent::Subtitle,
+            "stage1_ntt_use_axis: key=%s fixed=\"%s\" baseline_iter_per_s=%.3f use=\"%s\"\n",
+            key.c_str(),locked.text().c_str(),baseline.rate,baseline.plan.uses.text().c_str());
+        use_table_header("Uses",option_width);
+        auto options = fixed_plan(layout,baseline.plan);
+        for (const int choice : spec.choices) {
+            if (!ecm_stage1::ntt_use_value_supported(spec.use,baseline.plan.length,choice)) continue;
+            const auto option = option_name(choice);
+            if (choice == current) {
+                use_table_row(option.c_str(),baseline.rate,baseline.group_ms,"reused",baseline.plan.uses.text(),option_width);
+                continue;
+            }
+            options.uses = baseline.plan.uses;
+            options.uses[spec.use] = choice;
+            // Scratch belongs to block carry and is only available while it is on.
+            if (spec.use == NttUse::BlockCarry && choice == 0)
+                options.uses[NttUse::ReuseCarryScratch] = NttUses::automatic;
+            SampleReport report;
+            const auto score = matrix.sample(options,baseline.batch,SamplePhase::Fine,nullptr,0,false,&report);
+            auto uses = score.rate > 0 ? score.plan.uses.text() : options.uses.text();
+            if (!report.skip_reason.empty()) uses += " (" + report.skip_reason + ')';
+            use_table_row(option.c_str(),score.rate,score.group_ms,
+                          score.rate > 0 ? (report.reused ? "reused" : "measured") : "skipped",uses,option_width);
+            if (score.rate > winner.rate) winner = score;
+        }
+        locked[spec.use] = winner.plan.uses[spec.use];
+        ecm_log_accent(EcmLogAccent::Report,
+            "stage1_ntt_use_axis_best: option=%s iter_per_s=%.3f uses=\"%s\"\n",
+            option_name(locked[spec.use]).c_str(),winner.rate,winner.plan.uses.text().c_str());
+    }
+    ecm_log_accent(EcmLogAccent::Report,
+        "stage1_ntt_use_best: batch=%u length=%u iter_per_s=%.3f uses=\"%s\"\n",
+        winner.batch,winner.plan.length,winner.rate,winner.plan.uses.text().c_str());
+}
+
 struct WindowSearch {
     unsigned w, p;
     const ecm_stage1::NttTuneGrid& grid;
@@ -1326,9 +1438,9 @@ struct WindowSearch {
     Score capacity, old95;
     const bool scan_graph, diagnostics;
     double single = 0, peak = 0;
-    bool reached_caps = true, cached_fine = false, persisted = false;
+    bool reached_caps = true, cached_fine = false, persisted = false, select_uses = false;
     double seconds = 0;
-    std::map<BatchRole,Score> cached, found;
+    std::map<BatchRole,Score> cached, found, tuned_batches;
     std::map<unsigned,Score> finals;
 
     WindowSearch(const Device& device, const ecm_stage1::Stage1Request& request, unsigned p, unsigned w,
@@ -1386,6 +1498,13 @@ struct WindowSearch {
             // when a worker returns to an earlier memory budget.
             scope << ":cap=" << f.cap;
             search << ':' << f.options.weighted() << '/' << f.options.length << '/' << int(f.options.mixed_layout) << '/' << f.cap;
+        }
+        select_uses = w && std::any_of(families.begin(),families.end(),[](const Family& f) {
+            return f.options.weighted() && (f.options.length == 512 || ecm_stage1::ntt_carry_scratch_available(f.options.length));
+        });
+        if (select_uses) {
+            search << "/uses-v4";
+            if (grid.find_percent) search << "/find=" << grid.find_percent;
         }
         if (grid.batch_explicit) scope << ":explicit";
         matrix.open_checkpoint(scope.str(),search.str());
@@ -1554,7 +1673,8 @@ struct WindowSearch {
         ecm_log_accent(EcmLogAccent::Subtitle,"stage1_ntt_find: p=%u naf=%u target=%u best_batch=%u graph=%u\n",
                        p,w,grid.find_percent,best.batch,best.plan.window);
         matrix.header_pending = true;
-        const auto options = fixed_plan(families.front().options,best.plan);
+        auto options = fixed_plan(families.front().options,best.plan);
+        options.uses = {};
         const double fraction = grid.find_percent / 100.0;
         auto selected = remeasured_peak.batch < best.batch && remeasured_peak.rate > fraction * best.rate
             ? remeasured_peak : best;
@@ -1575,7 +1695,49 @@ struct WindowSearch {
         found = {{Single,single},{Capacity,maximum},{Fastest,best},{Economical,selected}};
     }
 
+    std::map<BatchRole,Score> refined_batches() const {
+        const auto best = std::max_element(finals.begin(),finals.end(),[](const auto& a,const auto& b){
+            return a.second.rate<b.second.rate;
+        });
+        const auto economical = std::find_if(finals.begin(),finals.end(),[&](const auto& item){
+            return item.second.rate>=near_peak*best->second.rate;
+        });
+        std::map<BatchRole,Score> scores{{Capacity,finals.count(capacity.batch) ? finals.at(capacity.batch) : capacity},
+                                        {Fastest,best->second},{Economical,economical->second}};
+        if (finals.count(1)) scores[Single] = finals.at(1);
+        return scores;
+    }
+
+    void tune_selected_uses() {
+        if (!select_uses || (cached_fine && found.empty())) return;
+        auto scores = found.empty() ? refined_batches() : found;
+        std::map<unsigned,Score> scanned;
+        for (auto role : {Single,Fastest,Economical}) {
+            const auto at = scores.find(role);
+            if (at == scores.end() || at->second.plan.uses.empty()) continue;
+            auto [entry,inserted] = scanned.try_emplace(at->second.batch,at->second);
+            if (inserted) scan_ntt_uses(matrix,families.front().options,entry->second,p,w);
+        }
+        if (scanned.empty()) return;
+        for (auto& item : scores) {
+            const auto at = scanned.find(item.second.batch);
+            if (at != scanned.end()) item.second = at->second;
+        }
+        tuned_batches = std::move(scores);
+    }
+
     void report(bool repeat) {
+        if (!tuned_batches.empty()) {
+            if (repeat && grid.batch_explicit) {
+                auto& best = tuned_batches.at(Fastest);
+                matrix.recheck(best,{},{});
+                for (auto& item : tuned_batches)
+                    if (item.second.batch == best.batch) item.second = best;
+            }
+            if (found.empty()) report_batches(tuned_batches,old95,matrix.measured95(),p,w,diagnostics);
+            else report_batches(tuned_batches,{},{},p,w,diagnostics,grid.find_percent);
+            return;
+        }
         if (!found.empty()) {
             report_batches(found,{},{},p,w,diagnostics,grid.find_percent);
             return;
@@ -1584,29 +1746,25 @@ struct WindowSearch {
             if (repeat) {
                 auto& best = cached.at(Fastest);
                 const double previous = best.rate;
-                matrix.recheck(best,scope.str(),search.str());
+                matrix.recheck(best,scope.str(),search.str(),select_uses);
                 if (best.rate != previous)
                     matrix.restore_batches(scope.str(),search.str(),cached,capacity);
             }
             report_batches(cached,old95,matrix.measured95(),p,w,diagnostics);
             return;
         }
-        const auto best = std::max_element(finals.begin(),finals.end(),[](const auto& a,const auto& b){
-            return a.second.rate<b.second.rate;
-        });
-        if (repeat && grid.batch_explicit) matrix.recheck(best->second,{},{});
-        const auto economical = std::find_if(finals.begin(),finals.end(),[&](const auto& item){
-            return item.second.rate>=near_peak*best->second.rate;
-        });
-        std::map<BatchRole,Score> scores{{Capacity,finals.count(capacity.batch) ? finals.at(capacity.batch) : capacity},
-                                        {Fastest,best->second},{Economical,economical->second}};
-        if (finals.count(1)) scores[Single] = finals.at(1);
-        report_batches(scores,old95,matrix.measured95(),p,w,diagnostics);
+        if (repeat && grid.batch_explicit) matrix.recheck(finals.at(refined_batches().at(Fastest).batch),{},{});
+        report_batches(refined_batches(),old95,matrix.measured95(),p,w,diagnostics);
     }
 
     void save(bool complete, bool refined) {
         const auto id = search.str() + (reached_caps ? "" : "/recheck") + (refined ? "" : "/screen");
-        matrix.save_batches(scope.str(),id,complete,found.empty() ? 0 : found.at(Economical).batch);
+        BatchSelection selection;
+        if (!tuned_batches.empty()) {
+            selection.best = tuned_batches.at(Fastest).batch;
+            selection.economical = tuned_batches.at(Economical).batch;
+        } else if (!found.empty()) selection.find_target = found.at(Economical).batch;
+        matrix.save_batches(scope.str(),id,complete,selection);
     }
 };
 
@@ -1647,6 +1805,7 @@ bool tune_windows(const Device& device, const ecm_stage1::Stage1Request& request
             const bool refined = advance && trial.refine(exhaustive);
             finished |= refined;
             if (refined && grid.find_percent) trial.find_target();
+            if (refined) trial.tune_selected_uses();
             if (trial.cached.empty() || (refined && (!trial.cached_fine || grid.find_percent)))
                 trial.save(!advance || refined,refined);
             else trial.matrix.finish_checkpoint();
@@ -1689,7 +1848,8 @@ std::string ntt_pipeline(const Plan& plan) {
     add(PackedForward, "pack+forward");
     add(Pm1SquareTile, "square+tiles");
     add(DictionaryProductTile, "dictionary+tiles");
-    add(Edwards2XYInverseInput, "2xy+inverse");
+    if (plan.dataflow & Edwards2XYSharedInverse) add(Edwards2XYSharedInverse, "2xy+shared-inverse");
+    else add(Edwards2XYInverseInput, "2xy+inverse");
     add(Radix5InverseLimbSums, "inverse+deweight");
     add(FusedWeightedCarry, "deweight+carry");
     add(Pm1WindowScale, "mul3+carry");
@@ -1698,7 +1858,10 @@ std::string ntt_pipeline(const Plan& plan) {
 }
 
 std::string ntt_dataflow_suffix(const Plan& plan, bool diagnostics) {
-    return diagnostics ? " dataflow=" + std::to_string(plan.dataflow) : std::string{};
+    if (!diagnostics) return {};
+    auto suffix = " dataflow=" + std::to_string(plan.dataflow);
+    if (!plan.uses.empty()) suffix += " uses=\"" + plan.uses.text() + '"';
+    return suffix;
 }
 
 Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents, const Stage1NttOptions& base) {
@@ -2223,7 +2386,7 @@ void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage
         ecm_log_accent(EcmLogAccent::Subtitle,
                        "prpll_use_scan: axis=%s key=%s graph=%d l2=%u baseline_iter_per_s=%.3f use=\"%s\"\n",
                        label,key,runtime.window,unsigned(runtime.prpll_l2),timing.rate,base.c_str());
-        ecm_ts_fprintf(stdout,"  %-22s %12s %11s  %-8s %s\n","Option","iter/s","GPU ms","Status","Compiled value");
+        use_table_header("Compiled value");
         for (size_t i=0; i<values.size(); ++i) {
             const int value=values[i];
             const int paired_value=paired_key ? paired_values[i] : 0;
@@ -2242,11 +2405,10 @@ void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage
             if (!reused) measurements.emplace(std::move(candidate),tested);
             const auto option=option_name(value,paired_value);
             if (tested) {
-                ecm_ts_fprintf(stdout,"  %-22s %12.3f %11.3f  %-8s %s\n",option.c_str(),tested->rate,tested->ms,
-                               reused ? "reused" : "measured",compiled.c_str());
+                use_table_row(option.c_str(),tested->rate,tested->ms,reused ? "reused" : "measured",compiled);
                 measured |= !reused;
             } else {
-                ecm_ts_fprintf(stdout,"  %-22s %12s %11s  %-8s %s\n",option.c_str(),"-","-","skipped",compiled.c_str());
+                use_table_row(option.c_str(),0,0,"skipped",compiled);
             }
         }
         const auto [winner,result]=current();
@@ -2987,6 +3149,7 @@ Stage1NttOptions select_tuned_plan(const ecm_stage1::Stage1Request& request, uns
             if (!plan || plan->options.weighted()!=weighted || ((shrinking || resume_hint) && capacities[mode].max_curves < batch)) continue;
             auto sample = decode(row,plan->shape,p,measured_batch,plan->options,current ? TuneMatch::LayoutHint : TuneMatch::Exact);
             if (!sample) continue;
+            if (measured_batch != batch) sample->options.uses = {};
             if (resume_hint) {
                 if (choices[mode]) continue;
                 const unsigned distance = std::max(batch,measured_batch) - std::min(batch,measured_batch);
@@ -3285,7 +3448,10 @@ unsigned select_production_batch(const ecm_stage1::Stage1Request& request, unsig
                 if (!decoded || (modern && !production_quality(row,device,p,batch,decoded->options,window,match)))
                     continue;
                 usable = true;
-                if (better_hint) hint_options = std::move(decoded);
+                if (better_hint) {
+                    if (batch != remaining) decoded->options.uses = {};
+                    hint_options = std::move(decoded);
+                }
             }
             if (!usable) continue;
             if (rate > best_rate) {

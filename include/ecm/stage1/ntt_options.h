@@ -1,5 +1,6 @@
 #pragma once
 #include "ecm/stage1/ntt_length.h"
+#include "ecm/stage1/ntt_uses.h"
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,6 +32,7 @@ struct Stage1NttOptions {
     MixedLayout mixed_layout = MixedLayout::Automatic;
     bool fused_radix5_inverse = false;
     bool fused_radix5_forward = false;
+    NttUses uses;
     bool runtime_enabled = true;
     unsigned max_batch = stage1_ntt_max_curves;
     unsigned max_batch_pm1 = 0;

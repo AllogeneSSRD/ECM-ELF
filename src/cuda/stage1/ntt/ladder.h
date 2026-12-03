@@ -20,6 +20,7 @@ struct Plan {
     unsigned pm1_cached_powers = 0;
     unsigned pm1_type = 1;
     std::string prpll_fft;
+    ecm_stage1::NttUses uses;
 };
 
 struct BudgetError : std::runtime_error { using std::runtime_error::runtime_error; };
@@ -51,7 +52,8 @@ enum Dataflow : unsigned {
     PackedWeightedOuter = 2097152, FixedCarryOffsets = 4194304, DictionaryProductTile = 8388608,
     Radix5InverseLimbSums = 16777216, Radix5ForwardOuter = 33554432,
     BlockWeightedCarry = 67108864, Pm1WindowScale = 134217728, Pm1SquareTile = 268435456,
-    Pm1CarryPack = 536870912, Pm1SquareInPlace = 1073741824
+    Pm1CarryPack = 536870912, Pm1SquareInPlace = 1073741824,
+    Edwards2XYSharedInverse = 1u << 31
 };
 inline constexpr unsigned experimental_dataflow_limit = (BlockWeightedCarry << 1) - 1;
 inline constexpr unsigned radix5_limb_min_digit_bits = 12;

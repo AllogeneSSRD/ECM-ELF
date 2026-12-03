@@ -20,6 +20,7 @@
 #include "ecm/stage1/ntt_sizes.h"
 #include "ecm/stage1/prpll_length.h"
 #include "ecm/stage1/prpll_uses.h"
+#include "ecm/stage1/ntt_uses.h"
 
 namespace ecm_stage2 { namespace tune { namespace portable {
 constexpr unsigned format=18;
@@ -336,6 +337,12 @@ inline int stage1_release_order(const Fields& a,const Fields& b) {
 }
 inline bool stage1_supersedes(const Fields& a,const Fields& b) {
     if(const int order=stage1_release_order(a,b))return order>0;
+    if(a.count("uses") && b.count("uses") && a.count("sample_phase") && b.count("sample_phase")) {
+        const auto left = uint(a,"sample_phase"), right = uint(b,"sample_phase");
+        if(left != right)
+            return left > right && uint(a,"ntt_memory_bytes") <= uint(b,"ntt_memory_bytes") &&
+                   optional_uint(a,"naf_memory_bytes") <= optional_uint(b,"naf_memory_bytes");
+    }
     return stage1_dominates(a,b);
 }
 inline bool separate_stage1_searches(const Fields& a,const Fields& b) {
@@ -966,6 +973,16 @@ struct Profile {
     }
 
     void update_stage1_ntt(Fields sample,bool observation=false,Stage1RowIndex* index=nullptr) {
+        if (auto uses = sample.find("uses"); uses != sample.end()) {
+            const auto normalized = ecm_stage1::parse_ntt_uses(text(sample,"uses")).text();
+            if (normalized.empty()) sample.erase(uses);
+            else {
+                if (text(sample,"ntt_type") != weighted_ntt_type || text(sample,"curve") != "edwards" ||
+                    !optional_uint(sample,"naf_window"))
+                    throw std::runtime_error("uses requires a weighted Edwards Stage1 NTT row");
+                uses->second = quoted(normalized);
+            }
+        }
         if (!sample.count("ntt_memory_bytes") && sample.count("owned_bytes"))
             sample["ntt_memory_bytes"] = sample.at("owned_bytes");
         sample.erase("owned_bytes");

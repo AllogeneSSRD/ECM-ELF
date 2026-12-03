@@ -468,6 +468,50 @@ __global__ void cubic_inverse_spectra(U* data,unsigned width,int tile,const U* t
 
 enum class InverseInput { Products, CombinedSpectrum, Edwards2XY };
 
+// Form all four Edwards spectra together to reuse X^2 and Y^2. Each warp
+// unpacks a 64-word inverse tile in place, then the CTA finishes the planes.
+template<unsigned Length>
+__global__ __launch_bounds__(threads, 4)
+void shared_edwards_inverse_tile(U* out, const U* in, const U* bias, const U* twiddles) {
+    constexpr unsigned length = Length, half = Length / 2;
+    constexpr unsigned coefficients = 4 * length;
+    const size_t plane = size_t(gridDim.x) * length, curve = size_t(blockIdx.x) * length;
+    extern __shared__ U scratch[];
+    for (unsigned i = threadIdx.x; i < length; i += threads) {
+        const auto* x = in + curve + i;
+        const auto values = stage1_ntt_edwards_double_spectrum(x[0], x[plane], x[2 * plane], bias[i]);
+        scratch[i] = values.x;
+        scratch[length + i] = values.y;
+        scratch[2 * length + i] = values.z;
+        scratch[3 * length + i] = values.w;
+    }
+    __syncthreads();
+    const unsigned lane = threadIdx.x % 32;
+    for (unsigned base = (threadIdx.x / 32) * 64; base < coefficients; base += 2 * threads) {
+        U lo = scratch[base + 2 * lane], hi = scratch[base + 2 * lane + 1];
+        tile_warp6_pair<true>(lo, hi, twiddles);
+        __syncwarp();
+        scratch[base + lane] = lo;
+        scratch[base + lane + 32] = hi;
+    }
+    __syncthreads();
+    tile_radix4_block_inv(scratch, coefficients, 6, twiddles);
+    __syncthreads();
+    if constexpr (Length == 1024) {
+        for (unsigned op = 0; op < 4; ++op)
+            tile_radix4_block_inv<true>(scratch + op * length, length, 8, twiddles, out + op * plane + curve);
+    } else {
+        for (unsigned i = threadIdx.x; i < coefficients / 2; i += threads) {
+            const unsigned op = i / half, j = i % half;
+            const auto* row = scratch + op * length;
+            const U a = row[j], b = gl_mul(row[half + j], twiddles[half - 1 + j]);
+            auto* target = out + op * plane + curve + j;
+            target[0] = gl_add_dev(a, b);
+            target[half] = gl_sub_dev(a, b);
+        }
+    }
+}
+
 template<bool WarpTail, bool MultiplyAdd = false, bool Loose = false,
          bool WarpInput = false, bool StoreLastRadix4 = false, InverseInput Input = InverseInput::Products,
          bool Fixed12 = false>
@@ -627,8 +671,16 @@ __global__ void combine(uint32_t* state, const U* products, Shape s, Sums ops, C
 
 // Keep the deweighted spectrum and the limb sums in one CTA. Each block
 // owns a complete output residue, so its carry can wrap without a global pass.
-constexpr unsigned block_weighted_length = 512;
-template<unsigned Length = block_weighted_length, bool CubicLayout = false>
+template<unsigned Length, bool ReuseScratch>
+size_t weighted_block_carry_bytes(unsigned words) {
+    if constexpr (ReuseScratch) {
+        const unsigned cached_words = (words + threads - 1) / threads * threads;
+        return std::max(sizeof(U) * Length, sizeof(U) * words + sizeof(uint32_t) * cached_words);
+    }
+    return sizeof(U) * (Length + words);
+}
+
+template<unsigned Length, bool CubicLayout, bool ReuseScratch>
 __global__ __launch_bounds__(threads, 3)
 void weighted_block_reduce(uint32_t* state, WeightedLimbSource source, Shape s, Indices out) {
     extern __shared__ U scratch[];
@@ -642,14 +694,51 @@ void weighted_block_reduce(uint32_t* state, WeightedLimbSource source, Shape s, 
         coefficients[j] = gl_mul(input[index], source.inverse_weights[j]);
     }
     __syncthreads();
-    for (unsigned i = threadIdx.x; i < s.words; i += threads)
-        sums[i] = gather_carry_limb<Length>(source,s,i,
+    const auto gather = [&](unsigned i) {
+        return gather_carry_limb<Length>(source, s, i,
             [coefficients](unsigned j) { return coefficients[j]; });
+    };
+    auto* saved_raw = reinterpret_cast<uint32_t*>(coefficients);
+    if constexpr (ReuseScratch) {
+        constexpr unsigned limbs_per_thread = (Length + threads - 1) / threads;
+        U gathered[limbs_per_thread];
+#pragma unroll
+        for (unsigned j = 0; j < limbs_per_thread; ++j) {
+            const unsigned i = j * threads + threadIdx.x;
+            gathered[j] = i < s.words ? gather(i) : 0;
+        }
+        // Release the shared coefficients only after every thread has gathered its limbs.
+        __syncthreads();
+        sums = scratch;
+        saved_raw = reinterpret_cast<uint32_t*>(sums + s.words);
+#pragma unroll
+        for (unsigned j = 0; j < limbs_per_thread; ++j) {
+            const unsigned i = j * threads + threadIdx.x;
+            if (i < s.words) sums[i] = gathered[j];
+        }
+    } else {
+        for (unsigned i = threadIdx.x; i < s.words; i += threads) sums[i] = gather(i);
+    }
     __syncthreads();
     const unsigned tail_bits = s.p - 32 * (s.words - 1);
     const auto raw = [=](unsigned i, uint32_t mask) { return weighted_limb(sums,s.words,tail_bits,i,mask); };
-    // The coefficient phase is complete. The carry scan can reuse its shared storage.
-    combine_limbs<true>(state + limb(s,out.x[op],curve,0),s,raw,reinterpret_cast<uint32_t*>(coefficients));
+    combine_limbs<true>(state + limb(s,out.x[op],curve,0),s,raw,saved_raw);
+}
+
+template<unsigned Length, bool CubicLayout>
+void launch_weighted_block_reduce(uint32_t* state, WeightedLimbSource source, Shape s, Indices out,
+                                  unsigned outputs, bool reuse, cudaStream_t stream) {
+    const dim3 blocks(s.curves,outputs);
+    if constexpr (ecm_stage1::ntt_carry_scratch_available(Length)) {
+        if (Length == 4096 || reuse) {
+            weighted_block_reduce<Length,CubicLayout,true>
+                <<<blocks,threads,weighted_block_carry_bytes<Length,true>(s.words),stream>>>(state,source,s,out);
+            return;
+        }
+    }
+    if constexpr (Length != 4096)
+        weighted_block_reduce<Length,CubicLayout,false>
+            <<<blocks,threads,weighted_block_carry_bytes<Length,false>(s.words),stream>>>(state,source,s,out);
 }
 
 __global__ void route(uint32_t* state, Shape s, Cursor cursor) {
@@ -865,7 +954,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     // Wide Edwards batches amortize a separate pass to resolve segment carries.
     const bool wide_segments = segment_count > 14 || (naf && options.weighted() && curves >= 32 &&
         ((s.length == 8192 && segment_count >= 13) ||
-         (s.length == 4096 && s.words >= 10 * stage1_carry_segment)));
+         (s.length == 4096 && s.words >= ecm_stage1::ntt_4096_segmented_min_words)));
     if (options.weighted() ? wide_segments || early_segments : segment_count > 32) {
         defaults |= SegmentedCarry;
         if (mixed || curves == 1) defaults |= DeferredPack;
@@ -992,14 +1081,24 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool frequency_double = naf && inverse_warp_input && (requested & Edwards2XYFrequency) &&
         unsigned_bound && *unsigned_bound <= (GL_P - 1) / 4 &&
         modulus_bytes <= result.budget_bytes - result.owned_bytes;
-    const bool direct_frequency = !cubic && frequency_double && (requested & Edwards2XYInverseInput) &&
+    using ecm_stage1::NttUse;
+    using ecm_stage1::NttUses;
+    const bool frequency_input = !cubic && frequency_double && (requested & Edwards2XYInverseInput);
+    const bool can_share_frequency = frequency_input && ctx.nms == 0 && !mixed &&
+                                     (s.length == 512 || s.length == 1024);
+    const bool shared_frequency = can_share_frequency &&
+        options.uses.value_or(NttUse::SharedInverse,s.length == 512 && curves >= 216);
+    const bool direct_frequency = frequency_input &&
         ((control && control->experimental_dataflow.has_value()) ||
-         (!mixed && ctx.nms == 0 && s.length >= 128 && s.length <= 512));
+         (!mixed && ctx.nms == 0 && s.length >= 128 && s.length <= 512) || shared_frequency);
+    NttUses actual_uses;
+    if (can_share_frequency) actual_uses[NttUse::SharedInverse] = shared_frequency;
     if (frequency_double) {
         result.owned_bytes += modulus_bytes;
         result.dataflow |= Edwards2XYFrequency;
     }
     if (direct_frequency) result.dataflow |= Edwards2XYInverseInput;
+    if (shared_frequency) result.dataflow |= Edwards2XYSharedInverse;
     // The shared tile still wins for isolated 16-point and linear 32-point work.
     const bool short_shape = curves > 1 || s.length <= 8 ||
                              (s.length == 32 && options.weighted()) ||
@@ -1007,9 +1106,18 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool short_inverse = ctx.warp_tail && (requested & ShortInverseTile) &&
                                !mixed && !cubic && ctx.nms == 0 && ctx.t <= 5 && short_shape;
     const unsigned inverse_rows = curves >= 64 ? 2 : 1;
+    const bool can_choose_inverse_threads = naf && options.weighted() && inverse_warp_input && ctx.nms == 0 &&
+        (s.length == 1024 || s.length == 2048 || s.length == 4096 || ecm_stage1::ntt_cubic_inverse_width_choice(s.length));
+    const int requested_inverse_threads = options.uses[NttUse::InverseThreads];
+    const unsigned default_inverse_threads = cubic ? (ctx.t >= 10 ? 256 : 128)
+        : (can_choose_inverse_threads && s.length == 1024 && curves >= 216 ? 256 : FUSE_TILE_THREADS);
+    const unsigned inverse_limit = can_choose_inverse_threads &&
+        ecm_stage1::ntt_use_value_supported(NttUse::InverseThreads,s.length,requested_inverse_threads)
+        ? unsigned(requested_inverse_threads) : default_inverse_threads;
+    if (can_choose_inverse_threads) actual_uses[NttUse::InverseThreads] = int(inverse_limit);
     // Each lane loads two coefficients. Small tiles need only those warps.
-    const unsigned inverse_threads = cubic ? (ctx.t >= 10 ? 256 : 128) : short_inverse ? inverse_rows * (s.length / 2) : inverse_warp_input
-        ? std::min(unsigned(FUSE_TILE_THREADS), 1u << (ctx.t - 1)) : FUSE_TILE_THREADS;
+    const unsigned inverse_threads = cubic ? inverse_limit : short_inverse ? inverse_rows * (s.length / 2) : inverse_warp_input
+        ? std::min(inverse_limit, 1u << (ctx.t - 1)) : FUSE_TILE_THREADS;
     if (inverse_warp_input) result.dataflow |= InverseWarpInput;
     if (short_inverse) result.dataflow |= ShortInverseTile;
     const size_t tile_smem = sizeof(U) << ctx.t;
@@ -1039,8 +1147,17 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool warp_reduce = (requested & WarpWeightedCarry) && options.weighted() && !segmented &&
                              s.words <= 32 && s.length <= 64;
     if (warp_reduce) result.dataflow |= WarpWeightedCarry;
-    const bool block_reduce = (cubic && !cubic_wide) || ((requested & BlockWeightedCarry) && naf && options.weighted() && !segmented &&
-                              s.length == block_weighted_length && s.words <= block_weighted_length && curves >= 32);
+    const bool can_choose_block_reduce = (requested & BlockWeightedCarry) && naf && options.weighted() && !segmented &&
+        (s.length == 512 || s.length == 1024 || s.length == 2048 || s.length == 4096 || (cubic && !cubic_wide)) &&
+        s.words <= s.length;
+    const bool block_reduce = can_choose_block_reduce ? options.uses.value_or(NttUse::BlockCarry,1) != 0
+                                                     : cubic && !cubic_wide;
+    const bool can_reuse_scratch = block_reduce && ecm_stage1::ntt_carry_scratch_available(s.length);
+    const bool reuse_default = s.length != 768 && s.length != 1536;
+    const bool reuse_carry_scratch = can_reuse_scratch && (s.length == 4096 ||
+        (naf ? options.uses.value_or(NttUse::ReuseCarryScratch,reuse_default) != 0 : s.length == 3072));
+    if (can_choose_block_reduce) actual_uses[NttUse::BlockCarry] = block_reduce;
+    if (naf && can_reuse_scratch) actual_uses[NttUse::ReuseCarryScratch] = reuse_carry_scratch;
     if (block_reduce) result.dataflow |= BlockWeightedCarry;
     const bool cached = (requested & CachedCarry) && options.weighted() && !segmented &&
                         !warp_reduce && !block_reduce && s.words <= 32 * threads;
@@ -1131,6 +1248,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                   ctx.nms ? FUSE_OUTER_THREADS : 0u,
                   unsigned(ctx.passes_fwd) + unsigned(mixed),
                   warp_tile || short_inverse, profile.source, options.weighted(), {}, {}, result.dataflow};
+        plan.uses = actual_uses;
         plan.max_exp = ecm_stage1::ntt_max_exp(s.length,options.weighted(),unsigned_bound.has_value(),pm1 != nullptr);
         plan.field_modulus = GL_P;
         plan.carry_bits = coefficient_bits;
@@ -1214,6 +1332,10 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         ? frequency_kernel(std::integral_constant<InverseInput, InverseInput::Edwards2XY>{})
         : frequency_kernel(std::integral_constant<InverseInput, InverseInput::CombinedSpectrum>{});
     if (frequency_double && !cubic) configure_inverse((const void*)frequency_inverse);
+    const auto shared_inverse_kernel = s.length == 1024 ? shared_edwards_inverse_tile<1024>
+                                                        : shared_edwards_inverse_tile<512>;
+    if (shared_frequency)
+        cudaFuncSetAttribute(shared_inverse_kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
     ntt_fuse_cache_tables(ctx,omega2,inv2);
     CK(cudaDeviceSynchronize()); // table creation uses the legacy stream
     Buffer<uint32_t> state(state_slots*stride);
@@ -1509,6 +1631,9 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         } else if (fuse_dictionary) {
             forward_product_inverse_tile<><<<dim3(width >> ctx.t, inputs * curves),forward_threads,tile_smem,q>>>(
                 freq, fixed.data + size_t(fixed_offset) * plane, inverse, s.length, ctx.tblF, ctx.tblI);
+        } else if (combine_double && shared_frequency) {
+            shared_inverse_kernel<<<curves,threads,4 * s.length * sizeof(U),q>>>(
+                inverse,freq,modulus.data,ctx.tblI);
         } else if (combine_double)
             frequency_inverse<<<tiles,inverse_threads,inverse_smem,q>>>(
                 inverse,products,s.length,ctx.t,ctx.tblI,product_scale);
@@ -1553,15 +1678,19 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                 kernel<<<groups,32 * weighted_carry_warps,weighted_carry_warps * s.length * sizeof(U),q>>>(
                     state.data,source,s,out,cursor);
             } else if (block_reduce) {
-                const size_t bytes = sizeof(U) * (s.length + s.words);
                 if (cubic) {
                     cubic_width_dispatch([&](auto plane_layers) {
                         constexpr unsigned length = 3u << decltype(plane_layers)::value;
-                        weighted_block_reduce<length,true><<<dim3(curves,outputs),threads,bytes,q>>>(
-                            state.data,source,s,out);
+                        launch_weighted_block_reduce<length,true>(state.data,source,s,out,outputs,reuse_carry_scratch,q);
                     });
+                } else if (s.length == 4096) {
+                    launch_weighted_block_reduce<4096,false>(state.data,source,s,out,outputs,reuse_carry_scratch,q);
+                } else if (s.length == 2048) {
+                    launch_weighted_block_reduce<2048,false>(state.data,source,s,out,outputs,reuse_carry_scratch,q);
+                } else if (s.length == 1024) {
+                    launch_weighted_block_reduce<1024,false>(state.data,source,s,out,outputs,reuse_carry_scratch,q);
                 } else {
-                    weighted_block_reduce<><<<dim3(curves,outputs),threads,bytes,q>>>(state.data,source,s,out);
+                    launch_weighted_block_reduce<512,false>(state.data,source,s,out,outputs,false,q);
                 }
             } else if (fused_weighted) {
                 const auto launch = [&](auto route) {
@@ -1586,7 +1715,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                         freq,source,s,log,mixed_inv.data,radix5_inv,rotation_step);
                 } else {
                     const dim3 limb_grid((s.words + weighted_limb_threads - 1) / weighted_limb_threads, batch);
-                    const auto kernel = cubic_wide ? weighted_limb_sums<true> : weighted_limb_sums<false>;
+                    const auto kernel = cubic ? weighted_limb_sums<true> : weighted_limb_sums<false>;
                     kernel<<<limb_grid,weighted_limb_threads,limb_smem,q>>>(
                         freq,inverse,inverse_weights.data,digit_table.data,limb_table.data,weights.wraps,p,s.words,s.length);
                 }
