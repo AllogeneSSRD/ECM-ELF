@@ -52,7 +52,7 @@ CARRY_SCRATCH_REUSE=1
 
 完成形状、PFA、Graph 和批量调优后，只对已选定的 `Single`、`Best` 与 `find` 命中档运行 `stage1_ntt_use_scan`。省略 `find` 时采用默认 95% 档。同一批量担任多个角色时只扫描一次。扫描固定获选批量、形状、NAF 样本和精测条件，按四路共享逆向、块内归约、逆向块宽、共享区复用的顺序逐项比较。每轮只改当前参数，胜出设置锁定后传给下一轮。块内归约关闭后，共享区复用退出后续扫描。95% 或 `find` 档由扫描前的吞吐选定，发布时显示扫描后的实测吞吐。
 
-每轮的 `stage1_ntt_use_axis` 用 `fixed` 列出此前锁定的设置，并显示本轮基线。表中 `Option` 为当前参数的 `KEY=VALUE`，同时列出吞吐、每组 GPU 时间、状态和配方。`reused` 表示复用基线或已有测量，`measured` 表示新测量，`skipped` 表示候选未能测量。各轮由 `stage1_ntt_use_axis_best` 报告获选值，整次扫描由 `stage1_ntt_use_best` 报告最终配方。生产从匹配的批量记录读取配方，借用其他批量的布局时重新应用实际批量的默认分派。 [Stage1 调优流程](../usage/TUNE.md#ecm-stage1)
+每轮的 `stage1_ntt_use_axis` 用 `fixed` 列出此前锁定的设置，并显示本轮基线。表中 `Option` 为当前参数的 `KEY=VALUE`。`iter/s` 右侧的 `vs Base` 显示相对本轮基线的吞吐增减，保留两位小数。随后列出每组 GPU 时间、状态和配方。`reused` 表示复用基线或已有测量，`measured` 表示新测量，`skipped` 表示候选未能测量。各轮由 `stage1_ntt_use_axis_best` 报告获选值，整次扫描由 `stage1_ntt_use_best` 报告最终配方。生产从匹配的批量记录读取配方，借用其他批量的布局时重新应用实际批量的默认分派。 [Stage1 调优流程](../usage/TUNE.md#ecm-stage1)
 
 ## 双卡稳态基准
 

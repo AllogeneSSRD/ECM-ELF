@@ -13,11 +13,18 @@ from test_stage1_ntt_production import edwards_stage1, ntt_executions, saved_poi
 from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process
 
 
+TABLE_HEADER = (r" *(length) +(max_exp) +(ntt_shape) +(batch) +(iter/s) +(graph_steps) +"
+                r"(GPU ms) +(steps) +(steps/block)(?: dataflow)? (pipeline)")
+LAYERS = r"(?:[r\d+]+|3x\([\d+]+\))"
+TABLE_ROW = (rf" *(\d+) +(\d+) +([01]:\d+:{LAYERS}:{LAYERS}:[0-3]) +(\d+c) +(\d+\.\d{{3}}) +(\d+) +"
+             r'(\d+\.\d{3}) +(\d+) +(\d+)(?: dataflow=\d+(?: uses="[^"]*")?)? (\S+)')
+
+
 def check_find_probe_budget(log, first):
     start = re.search(r"stage1_ntt_find: .*best_batch=(\d+) graph=\d+", log)
     assert start, log
     search = log[start.end():].split("Single ", 1)[0]
-    probes = re.findall(r" (\d+)c [\d.]+ iter/s|stage1_ntt_reuse: .*batch=(\d+) ", search)
+    probes = re.findall(r" (\d+)c +\d+\.\d{3} +\d+ |stage1_ntt_reuse: .*batch=(\d+) ", search)
     last = int(start[1])
     assert all(first <= int(measured or reused) < last for measured, reused in probes), probes
     assert len(probes) <= (last - first).bit_length(), (first, last, len(probes))
@@ -52,18 +59,23 @@ def main():
         lines = result.stdout.splitlines()
         prefix = "" if "--no-log-timestamp" in flags else r"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] "
         first_measurement = True
+        header = None
         for i, line in enumerate(lines):
             if "stage1_ntt_tune:" in line:
                 assert re.fullmatch(prefix + r"=+", lines[i+1]), name
             if "stage1_ntt_round:" in line or "stage1_ntt_pfa_scan:" in line or "stage1_ntt_graph_scan:" in line or "stage1_ntt_find:" in line:
                 first_measurement = True
-            header = prefix + "length max_exp ntt_shape batch iter/s graph_steps pipeline actual/target steps/group steps/block"
-            layers = r"(?:[r\d+]+|3x\([\d+]+\))"
-            measurement = prefix + rf"\d+ \d+ [01]:\d+:{layers}:{layers}:[0-3] \d+c "
-            if re.fullmatch(header, line):
-                assert re.match(measurement, lines[i+1]), name
-            if re.match(measurement, line):
-                assert bool(re.fullmatch(header, lines[i-1])) == first_measurement, name
+            if match := re.fullmatch(prefix + TABLE_HEADER, line):
+                header = match
+                assert re.fullmatch(prefix + TABLE_ROW, lines[i+1]), name
+            if row := re.fullmatch(prefix + TABLE_ROW, line):
+                assert bool(re.fullmatch(prefix + TABLE_HEADER, lines[i-1])) == first_measurement, name
+                assert header is not None, name
+                for column in range(1, 10):
+                    edge = 0 if column == 3 else 1
+                    assert row.span(column)[edge] == header.span(column)[edge], (header[0], line)
+                if " dataflow pipeline" not in header[0]:
+                    assert row.start(10) == header.start(10), (header[0], line)
                 first_measurement = False
         return result.stdout
 
@@ -306,10 +318,11 @@ def main():
         offsets = [log.index(phase) for phase in phases]
         assert offsets == sorted(offsets)
         before = log[:offsets[2]]
-        assert set(re.findall(r" 2560 \d+ 1:\S+:([0-3]) \d+c ", before)) == {"2"}
+        assert set(re.findall(r" 2560 +\d+ +1:\S+:([0-3]) +\d+c ", before)) == {"2"}
         scan = log[offsets[2]:offsets[3]]
         batch = re.search(r"batch=(\d+)", scan)[1]
-        measured = re.findall(r" 2560 \d+ 1:\S+:([0-3]) (\d+)c \d+ iter/s \d+ (\S+) ", scan)
+        measured = re.findall(r" 2560 +\d+ +1:\S+:([0-3]) +(\d+)c +\d+\.\d{3} +\d+ +"
+                              r"\d+\.\d{3} +\d+ +\d+ (\S+)$", scan, re.M)
         assert {layout for layout, _, _ in measured} >= {"0", "1"}
         assert {b for _, b, _ in measured} == {batch}
         assert sum("inverse+deweight" in pipeline.split(",") for _, _, pipeline in measured) == 1, scan
@@ -366,7 +379,7 @@ def main():
     log = run("roles_kept_cached95", [flags[0], flags[1] + ",find=95", flags[2]], settings=limits)
     def anchor_rates(log):
         section = log.split("phase=find_anchors", 1)[1].split("stage1_ntt_find:", 1)[0]
-        rates = [(int(batch), int(rate)) for batch, rate in re.findall(r" (\d+)c (\d+) iter/s", section)]
+        rates = [(int(batch), float(rate)) for batch, rate in re.findall(r" (\d+)c +(\d+\.\d{3}) +\d+ ", section)]
         assert len(rates) == len({batch for batch, _ in rates}), log
         return dict(rates)
 
@@ -376,7 +389,7 @@ def main():
     def check_capacity_anchor(log):
         batch, rate = map(int, re.search(r"Max +\d+ +\d+ +\S+ +(\d+)c +(\d+) iter/s", log).groups())
         peak = int(re.search(r"Best +\d+ +\d+ +\S+ +\d+c +(\d+) iter/s", log)[1])
-        assert anchor_rates(log).get(batch) == rate <= peak, log
+        assert abs(anchor_rates(log)[batch] - rate) <= 0.5 and rate <= peak, log
         return peak
 
     assert anchors(log) == [1, 2]
@@ -555,7 +568,7 @@ def main():
         summaries = re.findall(r"stage1_ntt_tune: p=\d+ measured=(\d+) reused=(\d+)", log)
         assert len(summaries) == 2
         assert log.count("stage1_ntt_naf_sample:") == 1
-        assert log.count("length max_exp ntt_shape batch iter/s") == (4 if name == "crossing_cold" else 2)
+        assert len(re.findall(TABLE_HEADER, log)) == (4 if name == "crossing_cold" else 2)
         assert re.findall(r"stage1_ntt_length_done: p=\d+ naf=6 length=(\d+) phase=fine", log) == ["256", "512"]
         assert "\x1b[" not in log
         if name == "crossing_cold":
@@ -684,9 +697,9 @@ def main():
         log = run(f"short_blocks_{curve}", ["--param", curve, "-tune",
             "ntt,length=4096,batch=32,time=0.01" + spec, "128"],
             settings="ntt_profile = 1\nntt_window_bits = 64")
-        samples = re.findall(r" iter/s 64 (\S+) (\d+\.\d{3})/1 ms (\d+) (\d+)$", log, re.M)
+        samples = re.findall(r" +64 +(\d+\.\d{3}) +(\d+) +(\d+) \S+$", log, re.M)
         assert len(samples) == 2
-        for _, actual, steps, block in samples:
+        for actual, steps, block in samples:
             assert float(actual) > 0 and 0 < int(block) < 64 and int(steps) % int(block) == 0
         tested = [r for r in rows() if r["curve"] == ("edwards" if curve == "e" else "mont0")]
         assert {phase for r in tested for phase, _ in coverage(r)} == {1, 2}
@@ -715,7 +728,7 @@ def main():
                        log, re.S)
     assert len(scans) == len(winners) and {int(w) for w, _, _ in scans} == winners
     for _, batch, section in scans:
-        measured_graphs = re.findall(r" (\d+)c \d+ iter/s (\d+) \S+ ", section)
+        measured_graphs = re.findall(r" (\d+)c +\d+\.\d{3} +(\d+) +\S+ ", section)
         graphs = {graph for b, graph in measured_graphs if b == batch}
         assert {"0", "8", "32"} <= graphs <= {"0", "4", "8", "32", "64"}
         assert len(graphs & {"4", "64"}) <= 1
@@ -745,7 +758,7 @@ def main():
     assert {(1, 1), (2, 3)} <= {pair for r in updated for pair in coverage(r)}
     wide = run("wide", ["-tune", "exp=900001,naf=6,batch=1,time=0.25", "16"],
                convolution="auto", settings="ntt_memory_mib = 128")
-    layouts = set(re.findall(r" 40960 \d+ 1:\S+:([0-3]) \d+c ", wide))
+    layouts = set(re.findall(r" 40960 +\d+ +1:\S+:([0-3]) +\d+c ", wide))
     assert {"0", "1", "2"} <= layouts <= {"0", "1", "2", "3"}
     assert "Best " in wide
     candidates = [r for r in rows() if r["reference_bits"] >= 720001]
@@ -754,7 +767,7 @@ def main():
     database = out / "forward_outer.toml"
     log = run("forward_outer", ["-tune", "ntt,length=5120,naf=6,batch=3,time=0.25", "128"],
               convolution="weighted", settings="ntt_tile = 9\nntt_outer_radix_limit = 3\nntt_window_bits = 16")
-    assert re.search(r" 5120 \d+ 1:\S+:3 +3c ", log)
+    assert re.search(r" 5120 +\d+ +1:\S+:3 +3c ", log)
     assert sum(r["length"] == 5120 for r in rows()) == 1
     bare = run("bare", ["-tune", "--tune-seconds", "1"], settings="ntt_profile = 1")
     assert "stage1_ntt_plan: p=93" in bare and "status=time_limit" in bare

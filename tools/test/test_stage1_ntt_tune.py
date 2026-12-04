@@ -66,9 +66,9 @@ matrix = [
     config = fixture.replace('log_file = ""', f'log_file = "{mirror.as_posix()}"')
     log = run("full", ["--tune", "ntt", "--bits", str(p)], cfg=config)
     legend = "ntt_shape = convolution:tile_layers:forward:inverse:pfa"
-    header = "length max_exp ntt_shape batch iter/s graph_steps"
-    assert log.index(legend) < log.index(header)
-    lengths = [int(n) for n in re.findall(r"^(?:\[[^\n]*\] )?(?:(?:Best|95%) +)?(\d+) +\d+ +[01]:", log, re.M)]
+    header = re.search(r"length +max_exp +ntt_shape +batch +iter/s +graph_steps", log)
+    assert header and log.index(legend) < header.start()
+    lengths = [int(n) for n in re.findall(r"^(?:\[[^\n]*\] )?(?:(?:Best|95%) +)? *(\d+) +\d+ +[01]:", log, re.M)]
     assert len(set(lengths)) == 2, lengths
     best_lines = re.findall(r"Best +\d+ +\d+ +[01]:\S+:[0-3] +\d+c +\d+ iter/s graph_steps=\d+", log)
     mirrored = mirror.read_text(encoding="utf-8")
@@ -103,7 +103,7 @@ matrix = [
     direct = run("direct", ["--tune", "ntt,length=8"],
                  cfg=fixture + "ntt_window_bits = 0\nntt_length = 8\n")
     assert re.search(r"Best +8 +\d+ +[01]:\S+:0 +\d+c +\d+ iter/s graph_steps=0", direct)
-    assert set(re.findall(r"8 +\d+ +([01]):\S+:0 +\d+c +\d+ iter/s (?:graph_steps=)?0\b", direct)) == {"0", "1"}
+    assert set(re.findall(r" +8 +\d+ +([01]):\S+:0 +\d+c +\d+\.\d{3} +0\b", direct)) == {"0", "1"}
     print("PASS both modes grouped at one length with direct submission", flush=True)
 
     p = 58631
@@ -139,7 +139,7 @@ matrix = [
     assert lengths == [4096, 2048, 2560, 3072], lengths
     columns, *values = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
     mixed_rows = [dict(zip(columns,row)) for row in values if row[columns.index("length")] == 2560]
-    assert {"0", "1", "2"} <= set(re.findall(r" 2560 \d+ 1:\S+:([0-3]) \d+c ", log))
+    assert {"0", "1", "2"} <= set(re.findall(r" 2560 +\d+ +1:\S+:([0-3]) +\d+c ", log))
     published = [row for row in mixed_rows if row.get("batch_search")]
     assert published and len(published) == len({(row["batch_scope"], row["batch_search"], row["batch"])
                                                 for row in published})

@@ -120,13 +120,20 @@ ecm_stage1::NttPfaCode pfa_code(const Plan& plan) {
     return plan.dataflow & PfaRadix5 ? Code::Direct : Code::None;
 }
 
-void print_measurement(const Measurement& m, unsigned target, bool diagnostics, const char* batch_unit="c") {
+void table_header(bool diagnostics) {
+    ecm_ts_fprintf(stdout,"%6s %7s %-22s %5s %11s %11s %7s %6s %11s%s %s\n",
+        "length", "max_exp", "ntt_shape", "batch", "iter/s", "graph_steps",
+        "GPU ms", "steps", "steps/block", diagnostics ? " dataflow" : "", "pipeline");
+}
+
+void print_measurement(const Measurement& m, bool diagnostics, const char* batch_unit="c") {
     const auto& p = m.plan;
     const auto shape = tune_shape_descriptor(p);
-    ecm_ts_fprintf(stdout, "%u %u %s %u%s %.0f iter/s %u %s %.3f/%u ms %u %u%s\n",
-        p.length, p.max_exp, shape.c_str(), m.batch, batch_unit, m.throughput()*m.steps, p.window,
-        ntt_pipeline(p).c_str(), m.group_ms(), target, m.steps, m.steps / m.blocks,
-        ntt_dataflow_suffix(p,diagnostics).c_str());
+    const auto batch = std::to_string(m.batch) + batch_unit;
+    ecm_ts_fprintf(stdout,"%6u %7u %-22s %5s %11.3f %11u %7.3f %6u %11u%s %s\n",
+        p.length, p.max_exp, shape.c_str(), batch.c_str(), m.throughput()*m.steps, p.window,
+        m.group_ms(), m.steps, m.steps / m.blocks, ntt_dataflow_suffix(p,diagnostics).c_str(),
+        ntt_pipeline(p).c_str());
 }
 
 void apply_radix5_layout(Stage1NttOptions& options, unsigned flow) {
@@ -807,35 +814,36 @@ double stored_group_ms(const Fields& row) {
                                       : real(row,"median_ms");
 }
 
-void use_table_header(const char* values, int option_width = 22) {
-    ecm_ts_fprintf(stdout,"  %-*s %12s %11s  %-8s %s\n",option_width,"Option","iter/s","GPU ms","Status",values);
-}
-
-void use_table_row(const char* option, double rate, double ms, const char* status, const std::string& values,
-                   int option_width = 22) {
-    if (rate > 0)
-        ecm_ts_fprintf(stdout,"  %-*s %12.3f %11.3f  %-8s %s\n",option_width,option,rate,ms,status,values.c_str());
-    else
-        ecm_ts_fprintf(stdout,"  %-*s %12s %11s  %-8s %s\n",option_width,option,"-","-",status,values.c_str());
-}
-
-enum BatchRole : unsigned { Single = 1, Capacity = 2, Fastest = 4, Economical = 8 };
-
-void table_header(bool diagnostics) {
-    ecm_ts_fprintf(stdout,"length max_exp ntt_shape batch iter/s graph_steps pipeline actual/target steps/group steps/block%s\n",
-                   diagnostics ? " dataflow" : "");
-}
-
-void round_header(unsigned p, unsigned window, const char* phase) {
-    ecm_log_accent(EcmLogAccent::Subtitle,"stage1_ntt_round: p=%u naf=%u phase=%s\n",p,window,phase);
-}
-
 std::string throughput_change(double current, double previous) {
     if (current <= 0 || previous <= 0) return "n/a";
     const double percent = 100 * ((current - previous) / previous);
     char change[64];
     std::snprintf(change,sizeof(change),percent == 0 ? "%.2f%%" : "%+.2f%%",percent);
     return change;
+}
+
+void use_table_header(const char* values, int option_width = 22, bool compare_baseline = false) {
+    ecm_ts_fprintf(stdout,"  %-*s %12s%s %11s  %-8s %s\n",option_width,"Option","iter/s",
+                   compare_baseline ? "  vs Base" : "","GPU ms","Status",values);
+}
+
+void use_table_row(const char* option, double rate, double ms, const char* status, const std::string& values,
+                   int option_width = 22, double baseline_rate = 0) {
+    char comparison[72]{};
+    if (baseline_rate > 0) {
+        const auto change = rate > 0 ? throughput_change(rate,baseline_rate) : "-";
+        std::snprintf(comparison,sizeof(comparison)," %8s",change.c_str());
+    }
+    if (rate > 0)
+        ecm_ts_fprintf(stdout,"  %-*s %12.3f%s %11.3f  %-8s %s\n",option_width,option,rate,comparison,ms,status,values.c_str());
+    else
+        ecm_ts_fprintf(stdout,"  %-*s %12s%s %11s  %-8s %s\n",option_width,option,"-",comparison,"-",status,values.c_str());
+}
+
+enum BatchRole : unsigned { Single = 1, Capacity = 2, Fastest = 4, Economical = 8 };
+
+void round_header(unsigned p, unsigned window, const char* phase) {
+    ecm_log_accent(EcmLogAccent::Subtitle,"stage1_ntt_round: p=%u naf=%u phase=%s\n",p,window,phase);
 }
 
 void report_batch_rows(const std::map<BatchRole,Score>& scores, unsigned percent, const char* batch_unit,
@@ -1312,7 +1320,7 @@ public:
                     table_header(diagnostics);
                     header_pending = false;
                 }
-                print_measurement(m, target, diagnostics);
+                print_measurement(m, diagnostics);
             }
             const auto ms = m.group_ms();
             Score score{batch,m.plan,m.throughput()*m.steps,pt::deviation(m.ms)/ms,ms};
@@ -1397,13 +1405,13 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
         ecm_log_accent(EcmLogAccent::Subtitle,
             "stage1_ntt_use_axis: key=%s fixed=\"%s\" baseline_iter_per_s=%.3f use=\"%s\"\n",
             key.c_str(),locked.text().c_str(),baseline.rate,baseline.plan.uses.text().c_str());
-        use_table_header("Uses",option_width);
+        use_table_header("Uses",option_width,true);
         auto options = fixed_plan(layout,baseline.plan);
         for (const int choice : spec.choices) {
             if (!ecm_stage1::ntt_use_value_supported(spec.use,baseline.plan.length,choice)) continue;
             const auto option = option_name(choice);
             if (choice == current) {
-                use_table_row(option.c_str(),baseline.rate,baseline.group_ms,"reused",baseline.plan.uses.text(),option_width);
+                use_table_row(option.c_str(),baseline.rate,baseline.group_ms,"reused",baseline.plan.uses.text(),option_width,baseline.rate);
                 continue;
             }
             options.uses = baseline.plan.uses;
@@ -1416,7 +1424,7 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
             auto uses = score.rate > 0 ? score.plan.uses.text() : options.uses.text();
             if (!report.skip_reason.empty()) uses += " (" + report.skip_reason + ')';
             use_table_row(option.c_str(),score.rate,score.group_ms,
-                          score.rate > 0 ? (report.reused ? "reused" : "measured") : "skipped",uses,option_width);
+                          score.rate > 0 ? (report.reused ? "reused" : "measured") : "skipped",uses,option_width,baseline.rate);
             if (score.rate > winner.rate) winner = score;
         }
         locked[spec.use] = winner.plan.uses[spec.use];
@@ -2144,7 +2152,7 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
         auto m=measure_pm1(device,p,candidate,batch,repeats,grid.group_ms,bits);
         if (round==Round::Fine) cached_fine.erase(batch);
         ++measured_count;
-        print_measurement(m,grid.group_ms,task.execution.ntt_diagnostics,"");
+        print_measurement(m,task.execution.ntt_diagnostics,"");
         const double rate=m.throughput()*m.steps;
         auto row=encode(m,m.steps);
         row.erase("naf_memory_bytes");
@@ -2443,7 +2451,7 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
             const auto timing=prpll_use_timing(measurement);
             if (report_runtime) ecm_ts_fprintf(stdout,
                 "  Graph %d L2 %u %12.3f iter/s %9.3f ms\n",candidate.window,unsigned(candidate.prpll_l2),timing.rate,timing.ms);
-            if (diagnostics) print_measurement(measurement,grid.group_ms,true,"");
+            if (diagnostics) print_measurement(measurement,true,"");
             if (!best || timing.rate>prpll_use_timing(*best).rate) {
                 options=candidate;
                 best=std::move(measurement);

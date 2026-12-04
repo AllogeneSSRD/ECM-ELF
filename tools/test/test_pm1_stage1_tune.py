@@ -36,7 +36,7 @@ def check(exe, root, device):
     spec = "pm1,ntt,length=2,batch=1-2,time=0.02,repeat=1:2,find=95"
     cold = run("cold", "-tune", spec)
     assert "\x1b[" not in cold
-    assert "graph_steps pipeline actual/target" in cold and "dataflow" not in cold
+    assert re.search(r"graph_steps +GPU ms +steps +steps/block pipeline\r?\n", cold) and "dataflow" not in cold
     assert "phase=fine" in cold
     assert cold.index("phase=graph") < cold.index("pm1_stage1_graph:") < cold.index("phase=fine")
     assert cold.count("phase=graph") == 1
@@ -63,7 +63,7 @@ def check(exe, root, device):
         assert math.isclose(r["iter_per_s"], expected, rel_tol=1e-9)
     hot = run("hot", "--ntt-diagnostics", "-tune", spec)
     assert hot.count("pm1_stage1_round:") == 1 and "phase=recheck" in hot
-    assert re.search(r"steps/block dataflow\r?\n", hot)
+    assert re.search(r"steps/block dataflow pipeline\r?\n", hot)
     assert re.search(r"\bBest\b[^\r\n]+pipeline=\S+ dataflow=\d+", hot)
     assert f"pm1_stage1_recheck: length=2 batch={best_batch} " in hot
     assert re.search(r"pm1_stage1_tune: .*measured=1 reused=[1-9]", hot)

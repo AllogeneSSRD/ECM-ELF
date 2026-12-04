@@ -119,7 +119,7 @@ Edwards 调优从射影中性点 `(0:u:u)` 开始。u 由固定种子生成，�
 
 调优 `iter/s` 统计整批曲线。原生 Edwards 每步对应一列 NAF，单位是曲线·列/s。x-only 每步对应一个标量位，单位是曲线·bit/s。原生 Edwards 按正式组的总列数与总设备时间计算 `iter_per_s = 1000 × batch × timed_steps × repeats / total_device_ms`。x-only 按每组步数与组时间的中位数计算 `1000 × batch × timed_steps / median_ms`。 [进度与吞吐单位](../architecture/STAGE1.md#迭代口径与算术计数) · [GPU 回放和计时](../../src/cuda/stage1/ntt/ladder.cu)
 
-`sample_pool_steps` 是采样池步数。`block_steps` 是一个回放块的步数，`timed_steps` 是每曲线每个正式组的步数，`repeats` 是正式组数。原生 Edwards 还保存完整标量列数 `naf_columns`、每块的非零列数 `sample_nonzero` 和正式组 CUDA event 总时间 `total_device_ms`。用 `sample_nonzero / block_steps` 可按本次计时的非零列比例换算逻辑算术吞吐。`median_ms` 和标准差可用来观察波动。控制台实测行在吞吐之后依次列出 `graph_steps`、`pipeline`、每组实际/目标设备时间（ms）、`steps/group` 和 `steps/block`。后两列相除得到每组回放块数。 [非零列比例换算](../architecture/NAF.md#点字典与执行成本) · [候选和采样](../../src/cuda/stage1/ntt/tune.cpp)
+`sample_pool_steps` 是采样池步数。`block_steps` 是一个回放块的步数，`timed_steps` 是每曲线每个正式组的步数，`repeats` 是正式组数。原生 Edwards 还保存完整标量列数 `naf_columns`、每块的非零列数 `sample_nonzero` 和正式组 CUDA event 总时间 `total_device_ms`。用 `sample_nonzero / block_steps` 可按本次计时的非零列比例换算逻辑算术吞吐。`median_ms` 和标准差可用来观察波动。控制台在 `iter/s` 后依次列出 `graph_steps`、`GPU ms`、`steps`、`steps/block`，最后一列是 `pipeline`。诊断模式在 `pipeline` 前列出 `dataflow`。`GPU ms` 是计算吞吐时使用的每组设备时间，`steps` 和 `steps/block` 分别是每曲线在一组和一个回放块中的步数，两者相除得到每组回放块数。每组目标时长保存在 `sample_target_ms`。 [非零列比例换算](../architecture/NAF.md#点字典与执行成本) · [候选和采样](../../src/cuda/stage1/ntt/tune.cpp)
 
 ### NTT 形状编码
 

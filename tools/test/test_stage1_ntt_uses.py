@@ -35,22 +35,24 @@ def check_use_scan(log, ref, length):
     baseline, fixed = settings(initial), {}
     for key, locked, baseline_rate, uses, table, best_option, axis_rate, axis_uses in axes:
         assert settings(locked) == fixed and settings(uses) == baseline and baseline_rate == rate, scan
-        assert re.search(r"Option\s+iter/s\s+GPU ms\s+Status\s+Uses",table), table
-        candidates = {option: (float(rate), float(ms), status, settings(recipe))
-                      for option, rate, ms, status, recipe in re.findall(
-                          rf"(?:^|\n)[^\n]*?\b({key}=\d+)\s+([\d.]+)\s+([\d.]+)\s+(measured|reused) ([^\n]+)", table)}
+        assert re.search(r"Option\s+iter/s\s+vs Base\s+GPU ms\s+Status\s+Uses",table), table
+        candidates = {option: (float(rate), float(ms), status, settings(recipe), delta)
+                      for option, rate, delta, ms, status, recipe in re.findall(
+                          rf"(?:^|\n)[^\n]*?\b({key}=\d+)\s+([\d.]+)\s+([+-]?\d+\.\d{{2}})%\s+"
+                          r"([\d.]+)\s+(measured|reused) ([^\n]+)", table)}
         choices = (128, 256) if length in (768, 1536) else (256, 512)
         if key != inverse:
             choices = (1,) if key == scratch and length == 4096 else (0, 1)
         assert set(candidates) == {f"{key}={value}" for value in choices}, table
         current = candidates[f"{key}={baseline[key]}"]
-        assert current[0] == float(rate) and current[2] == "reused", table
-        for option, (throughput, ms, _, recipe) in candidates.items():
+        assert current[0] == float(rate) and current[2] == "reused" and current[4] == "0.00", table
+        for option, (throughput, ms, _, recipe, delta) in candidates.items():
             value = option.split("=")[1]
             expected = dict(baseline, **{key: value})
             if key == carry and value == "0":
                 expected.pop(scratch, None)
             assert throughput > 0 and ms > 0 and recipe == expected, table
+            assert abs(float(delta) - 100 * (throughput / float(baseline_rate) - 1)) <= 0.006, table
         best = candidates[best_option]
         assert best[0] == float(axis_rate) == max(row[0] for row in candidates.values()), table
         assert best[3] == settings(axis_uses), table
@@ -195,7 +197,7 @@ tune_runtime_enabled = false
         if percent:
             assert log.index("stage1_ntt_find:") < log.index("stage1_ntt_use_scan:"), log
         first_scan = log.index("stage1_ntt_use_scan:")
-        sample = r"^(?:\[[^\n]*\] +)?768 \d+ 1:\S+ (\d+)c .* iter/s"
+        sample = r"^(?:\[[^\n]*\] +)? *768 +\d+ +1:\S+ +(\d+)c +\d+\.\d{3} +\d+ "
         measured = re.findall(sample,log[:first_scan],re.M)
         assert len(set(measured)) > 3, log
         assert not re.search(sample,log[first_scan:],re.M), log
