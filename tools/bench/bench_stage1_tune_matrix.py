@@ -21,6 +21,8 @@ from stage1.plot_ntt_tune import candidate_lengths, size_limits
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 from test_stage1_ntt_production import saved_points
 
+NTT_TYPES = {0: "stage1_linear", 1: "stage1_weighted", 13: "stage1_crt13", 20: "stage1_crt20"}
+
 
 def prime_at_most(p):
     for n in range(p if p % 2 else p - 1, 2, -2):
@@ -35,12 +37,16 @@ def write_report(path, data):
     temporary.replace(path)
 
 
-def choose_rows(fields, rows, p, budget):
-    limits = size_limits()
-    shapes = candidate_lengths(p, True, limits)
+def choose_rows(fields, rows, p, budget, ntt_type=None):
     contenders = [r for r in rows if r["curve"] == "edwards" and r["benchmark_kind"] == "stage1_naf_stratified"
-                  and r["max_exp"] >= p and 0 < r["ntt_memory_bytes"] <= budget and r["iter_per_s"] > 0]
-    matching = [r for r in contenders if (r["ntt_type"], r["length"]) in shapes]
+                  and r["max_exp"] >= p and 0 < r["ntt_memory_bytes"] <= budget and r["iter_per_s"] > 0
+                  and (ntt_type is None or r["ntt_type"] == NTT_TYPES[ntt_type])
+                  and (ntt_type != 20 or r["length"] <= p)]
+    if ntt_type in (13, 20):
+        matching = contenders
+    else:
+        shapes = candidate_lengths(p, True, size_limits())
+        matching = [r for r in contenders if (r["ntt_type"], r["length"]) in shapes]
     if not matching and contenders:
         shortest = min(r["length"] for r in contenders)
         matching = [r for r in contenders if r["length"] == shortest]
@@ -58,18 +64,23 @@ def measure(args, folder, database, p, b1, sigma, row):
     folder.mkdir()
     save = folder / "point.save"
     cfg = folder / "ecm.toml"
+    ntt_type = row["ntt_type"].removeprefix("stage1_")
+    crt = ntt_type in ("crt13", "crt20")
+    mode = ntt_type.removeprefix("crt")
+    convolution = {"crt13": "linear", "crt20": "weighted"}.get(ntt_type, ntt_type)
     lines = ["config_version = 4", "[shared]", 'log_file = ""', f'tune_file = "{database.as_posix()}"',
              "[stage1]", 'param = "e"', 'target = "gpu"', 'gpu_algorithm = "ntt"',
              f"stage1_gpu_device = {args.device}", f"ntt_memory_mib = {args.memory_mib}",
              f"edwards_naf_window_bits = {row['naf_window']}", f"ntt_length = {row['length']}",
-             f'ntt_convolution = "{row["ntt_type"].removeprefix("stage1_")}"',
-             f"ntt_tile = {row['tile']}", f"ntt_outer_radix_limit = {row['max_radix_bits']}",
-             f"ntt_window_bits = {row['graph_bits']}", f'ntt_warp_tail = "{str(bool(row["warp_tail"])).lower()}"',
+             f'ntt_convolution = "{mode}"', f"ntt_window_bits = {row['graph_bits']}",
              'exponent_cache_dir = "off"',
              'handoff_mode = "off"']
+    if not crt:
+        lines += [f"ntt_tile = {row['tile']}", f"ntt_outer_radix_limit = {row['max_radix_bits']}",
+                  f'ntt_warp_tail = "{str(bool(row["warp_tail"])).lower()}"']
     if args.naf_gpu_min_bits is not None:
         lines.append(f"ntt_naf_gpu_min_bits = {args.naf_gpu_min_bits}")
-    if row["ntt_type"] == "stage1_linear":
+    if ntt_type in ("linear", "crt13"):
         lines.append(f"ntt_bits_per_word = {row['bpw']}")
     lines += ["[stage2]", "tune_runtime_enabled = false"]
     cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -92,10 +103,12 @@ def measure(args, folder, database, p, b1, sigma, row):
         raise RuntimeError(f"Incomplete native Edwards batch: {path}")
     plan = dict(re.findall(r"(\w+)=([^ ]+)", plans[0]))
     layout_bits = (1 << 25) | (1 << 24) | 384
+    if crt and not re.search(rf"Stage1 execution:[^\r\n]*\bntt_type={mode}\b", log):
+        raise RuntimeError(f"Wrong CRT backend: {path}")
     if (int(plan["device"]) != args.device or int(plan["p"]) != p or int(plan["length"]) != row["length"]
             or int(plan["tile_layers"]) != row["tile"] or int(plan["graph_bits"]) != row["graph_bits"]
             or int(plan["outer_max_layers"]) != row["max_radix_bits"] or int(plan["warp_tail"]) != row["warp_tail"]
-            or plan["convolution"] != row["ntt_type"].removeprefix("stage1_")
+            or plan["convolution"] != convolution
             or int(plan["dataflow"]) & layout_bits != row["dataflow"] & layout_bits
             or not 0 < int(plan["curves"]) <= batch):
         raise RuntimeError(f"Tune plan did not replay: {path}")
@@ -144,7 +157,9 @@ def collect(args, report, tune):
             continue
         group = args.output / f"p{p}"
         group.mkdir(exist_ok=True)
-        for index, (row, values) in enumerate(choose_rows(fields, rows, p, args.memory_mib * 2**20)):
+        candidates = (choose_rows(fields, rows, p, args.memory_mib * 2**20, args.ntt_type) if args.ntt_type is not None
+                      else choose_rows(fields, rows, p, args.memory_mib * 2**20))
+        for index, (row, values) in enumerate(candidates):
             attempt = group / f"plan{index}"
             generation = 0
             while attempt.exists():
@@ -217,6 +232,11 @@ def run(args):
                 curve="ed", device=args.device, gpu_model=name, gpu_uuid=uuid, driver=driver, rounds=args.rounds,
                 reference_b1=1_000_000, target_main_seconds=args.seconds, memory_mib=args.memory_mib,
                 exponents=list(dict.fromkeys(prime_at_most(p) for p in args.exponents)))
+    if args.ntt_type is not None:
+        info["ntt_type"] = args.ntt_type
+        cuda_module = args.exe.with_name("ecm_cuda.dll")
+        if cuda_module.is_file():
+            info["cuda_sha256"] = hashlib.sha256(cuda_module.read_bytes()).hexdigest()
     summary = args.output / "summary.json"
     report = json.loads(summary.read_text(encoding="utf-8")) if summary.exists() else dict(info, groups=[])
     if any(report[k] != value for k, value in info.items()):
@@ -240,6 +260,7 @@ def main():
     parser.add_argument("--exponents", required=True, nargs="+", type=int,
                         help="Use the prime exponent at or below each input width")
     parser.add_argument("--device", type=int, default=0)
+    parser.add_argument("--ntt-type", type=int, choices=tuple(NTT_TYPES), help="Replay only this Stage1 NTT backend")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--seconds", type=float, default=10)
     parser.add_argument("--memory-mib", type=int, default=8000)

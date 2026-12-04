@@ -273,9 +273,10 @@ __device__ void radix2(typename F::value* shared, unsigned width, unsigned log_w
     if constexpr (Warp && !Inverse) warp_tail();
 }
 
-template<bool Inverse, class F>
+template<bool Inverse, class F, bool SkipFirst = false>
 __device__ void radix4(typename F::value* shared, unsigned width, unsigned log_width,
                        const typename F::value* twiddle, unsigned planes) {
+    static_assert(!Inverse || !SkipFirst);
     const bool extra = log_width & 1;
     // Put the unpaired radix-2 at the same end of the transform in both directions.
     const auto last_pair = [&] {
@@ -288,7 +289,7 @@ __device__ void radix4(typename F::value* shared, unsigned width, unsigned log_w
     };
     if constexpr (Inverse) if (extra) last_pair();
     const auto imag = twiddle[2];
-    for (unsigned stage = extra; stage < log_width; stage += 2) {
+    for (unsigned stage = extra + 2 * unsigned(SkipFirst); stage < log_width; stage += 2) {
         const unsigned quarter = 1u << (Inverse ? stage : log_width - 2 - (stage - extra));
         for (unsigned i = threadIdx.x; i < planes * width / 4; i += blockDim.x) {
             const unsigned j = i & (quarter - 1), lo = 4 * (i - j) + j;
@@ -360,6 +361,36 @@ __global__ void forward(typename F::value* spectrum, const uint32_t* input,
     if constexpr (Indexed)
         source = size_t(slots.x[blockIdx.x / shape.curves])*shape.curves + blockIdx.x%shape.curves;
     const uint32_t* row = input + source * shape.words;
+    if constexpr (Linear && Radix4 && !Cubic && !Warp) {
+        // A zero-padded linear product uses at most half of this power-of-two
+        // tile. Pack the two live quarters directly into the first butterfly.
+        const unsigned quarter = tables.width / 4;
+        const auto* twiddle = tables.forward_twiddle;
+        const auto weight = tables.forward_weight[0];
+        const auto pack = [&](unsigned j) {
+            return j < shape.digits ? F::mul(F::input(read_digit(row,tables.digits[j])),weight) : F::input(0);
+        };
+        for (unsigned j = threadIdx.x; j < quarter; j += blockDim.x) {
+            const auto a = pack(j);
+            auto sum = a, difference = a, even = a, odd = a;
+            if (j + quarter < shape.digits) {
+                const auto b = pack(j + quarter);
+                const auto rotated = F::mul(b,twiddle[2]);
+                sum = F::add(a,b);
+                difference = F::sub(a,b);
+                even = F::add(a,rotated);
+                odd = F::sub(a,rotated);
+            }
+            shared[j] = sum;
+            shared[j+quarter] = F::mul(difference,twiddle[quarter-1+j]);
+            shared[j+2*quarter] = F::mul(even,twiddle[2*quarter-1+j]);
+            shared[j+3*quarter] = F::mul(odd,twiddle[tables.width+quarter-1+j]);
+        }
+        __syncthreads();
+        radix4<false,F,true>(shared,tables.width,tables.log_width,twiddle,1);
+        for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x) out[j] = shared[j];
+        return;
+    }
     for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x) {
         if constexpr (Linear) {
             if (j >= shape.digits) {
@@ -524,8 +555,10 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
     }
     __syncthreads();
     // Each reconstructed coefficient occupies precisely the storage of its two residues.
-    for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
-        coefficients[j] = F::coefficient(F::mul(shared[j],tables.inverse_weight[j]));
+    // Linear limb spans only read the support of the zero-padded product.
+    const unsigned count = Linear ? 2 * shape.digits - 1 : shape.length;
+    for (unsigned j = threadIdx.x; j < count; j += blockDim.x)
+        coefficients[j] = F::coefficient(F::mul(shared[j],tables.inverse_weight[Linear ? 0 : j]));
     __syncthreads();
 
     finish_carry<Linear,ReduceLinear>(result,coefficients,arena + shape.length * sizeof(V) / sizeof(U),

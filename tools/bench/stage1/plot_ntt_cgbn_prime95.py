@@ -230,7 +230,8 @@ def ntt_sample_scope(current, previous, overlay, hidden_versions=()):
 
 
 def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
-         hidden_versions=(), hide_ladder_retests=False, tune_note="", max_bits=None):
+         hidden_versions=(), hide_ladder_retests=False, tune_note="", max_bits=None,
+         *, style_overrides=None, legend_groups=None, subtitle=None):
     has_xdna = any(backend == "xdna" for backend, _ in points)
     model = "Edwards" if curve == "ed" else "Montgomery" if has_xdna else "Montgomery PARAM0"
     updated_cgbn = {backend.removesuffix("_previous") for backend, _ in points
@@ -256,6 +257,9 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
     }
     styles = {}
     for key in points:
+        if style_overrides and key in style_overrides:
+            styles[key] = style_overrides[key]
+            continue
         backend, version = key
         previous = backend.endswith("_previous")
         if backend.endswith("_paired_ladder"):
@@ -301,11 +305,12 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
                                  layout="constrained")
         axes = grid[0]
         cgbn_scope = "1 batch, 3 at paired points" if has_retests else "1 batch"
-        fig.suptitle(f"Stage1 {model} · Cost per curve\n"
-                     f"NTT · full Mersenne, {ntt_scope}   |   CGBN · cofactor, 2 blocks/SM, {cgbn_scope}   |   "
-                     "Prime95 · native Stage1, 3 runs" + ("\nGMP-ECM · cofactor, GPU CGBN in WSL" if has_gmp_ecm else "")
-                     + (("   |   " if has_gmp_ecm else "\n") + "XDNA 2 · full Mersenne, synchronized main loop" if has_xdna else "")
-                     + ("\n" + tune_note if tune_note else ""),
+        default_subtitle = (f"NTT · full Mersenne, {ntt_scope}   |   CGBN · cofactor, 2 blocks/SM, {cgbn_scope}   |   "
+                            "Prime95 · native Stage1, 3 runs"
+                            + ("\nGMP-ECM · cofactor, GPU CGBN in WSL" if has_gmp_ecm else "")
+                            + (("   |   " if has_gmp_ecm else "\n") + "XDNA 2 · full Mersenne, synchronized main loop" if has_xdna else "")
+                            + ("\n" + tune_note if tune_note else ""))
+        fig.suptitle(f"Stage1 {model} · Cost per curve\n" + (default_subtitle if subtitle is None else subtitle),
                      fontsize=13, fontweight="medium", linespacing=1.45)
         lines = {}
         for i, ax in enumerate(axes):
@@ -343,7 +348,7 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
             if max_bits is not None:
                 ax.set_xlim(right=max_bits)
         axes[0].set_ylabel("Seconds per curve at B1 = 1,000,000 (scaled)")
-        groups = (
+        groups = legend_groups or (
             (overlay_device, ("tune_overlay", "ntt_overlay", "ntt_overlay_previous", "cgbn_overlay", "cgbn_overlay_paired_ladder",
                               "cgbn_overlay_previous", "gmp_ecm_cgbn_overlay")),
             (device, ("tune", "ntt", "ntt_previous", "cgbn", "cgbn_paired_ladder", "cgbn_previous", "gmp_ecm_cgbn")),

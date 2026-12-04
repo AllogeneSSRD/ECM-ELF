@@ -30,6 +30,28 @@ Edwards 主图的 NTT 图例按版本从新到旧排列。4060 Laptop 的历史�
 
 0.63.17 在各档沿用之前选出的 Edwards 点乘路径和窗口。w8／w10／w12 的全位宽对照、初始化时间及内存分项见 [原生 Edwards NTT 的窗口矩阵](STAGE1_MERSENNE_NTT.md#原生-edwards-ntt-窗口矩阵)。
 
+#### RTX 4070 Ti 按 NTT 类型比较
+
+两张图分别以对数和线性坐标展示同一批 Edwards 实测。NTT 图例按 type0、type1、type13、type20 排列，均使用完整梅森数 $2^p-1$。type0 和 type1 各测 29 档（107–52,069 位），type13 测 20 档（5,003–51,199 位），type20 测 21 档（5,003–52,069 位）。CGBN 沿用上方 Edwards 主图的 RTX 4070 Ti 历史样本，13 个点按 318–16,272 位余因子的实际位宽定位。
+
+![RTX 4070 Ti Edwards Stage1 的 type0、type1、type13、type20 和历史 CGBN 秒每曲线对比，对数坐标](attachments/stage1-ed-4070ti-ntt-types-log.png)
+
+![RTX 4070 Ti Edwards Stage1 的相同数据，线性坐标](attachments/stage1-ed-4070ti-ntt-types-linear.png)
+
+2026-12-04 使用本地 ECM-ELF 0.82.1 CUDA 13.3 构建，基于 `6d0f13b4` 并包含 type13 内核优化。设备为 RTX 4070 Ti（sm89，驱动 610.88），CUDA DLL 的 SHA-256 前缀为 `01fdbcd1e450`。每档根据固定计划短跑标定阶梯 B1，以相同 B1 起跑两个独立进程，目标主循环约 1 秒。图中取设备主循环 CUDA event 时间，按实际活跃曲线数和 `1,000,000 / B1` 折算为秒／曲线。实线取中位数，阴影取样本最小值和最大值。曲线构造、指数与 NAF 准备、字典、Graph 构建和末点回读均在计时区间之外。[type13 内核补丁](../../data/stage1/ntt_rtx4070ti_0.82.1_types/type13-kernel.patch)
+
+198 批正式样本均通过计划和曲线结果核对。各档主循环中位数为 0.889–1.078 秒，同档两批的最大耗时差为 1.39%（相对较快一批）。全程每约 500 ms 采样，GPU 利用率至少 50% 的 594 个样本均为 2610 MHz，板功耗为 12.97–233.38 W，中位数 92.17 W，功耗上限 285 W。[逐批核对与遥测汇总](../../data/stage1/ntt_rtx4070ti_0.82.1_types/audit.log)
+
+四种类型共同覆盖的 20 档中，type20 有 19 档折算耗时最低，相对 type1 的逐档耗时降幅中位数为 17.4%。M51199 由 type1 领先，type1 和 type20 分别为 1.979 和 2.042 秒／曲线。type13 相对 type0 有 19 档更快，逐档耗时降幅中位数为 33.9%。[逐点耗时](../../data/figures/stage1_4070ti_ntt_types/comparison.csv)
+
+采集器用 `--ntt-type` 限定候选类型，从生产 tune 表的副本按覆盖位宽、8000 MiB 显存预算及实测吞吐选定运行计划。每批复核实际类型、长度、窗口、批量和运行布局。该矩阵的 type13 高位宽候选在副本上补测了 2048 和 4096 点的 w6 计划。补测与矩阵采集使用同一 CUDA 构建。生产快照和矩阵使用的副本 SHA-256 前缀分别为 `6e5c9bec70b6` 和 `dda986952ee1`。[生产 tune 快照](../../data/stage1/ntt_rtx4070ti_0.82.1_types/production-tune-4070ti.toml) · [矩阵使用的 tune 表](../../data/stage1/ntt_rtx4070ti_0.82.1_types/matrix-tune-4070ti.toml) · [type13 补测日志](../../data/stage1/ntt_rtx4070ti_0.82.1_types/supplement-type13-w6.log)
+
+从仓库根目录运行以下命令重绘。`--baseline` 可另行指定旧版 Edwards 主图的 `comparison.csv`。[矩阵采集器](../../tools/bench/bench_stage1_tune_matrix.py) · [位宽清单和采集命令](../../data/stage1/ntt_rtx4070ti_0.82.1_types/run_matrix.py) · [CGBN 来源 CSV](../../data/figures/stage1_dual_production_20261128/comparison.csv)
+
+```powershell
+python tools/bench/stage1/plot_ntt_types.py --matrix data/stage1/ntt_rtx4070ti_0.82.1_types
+```
+
 <a id="rtx-4070-ti-调优吞吐投影0716"></a>
 
 #### RTX 4070 Ti 调优吞吐投影

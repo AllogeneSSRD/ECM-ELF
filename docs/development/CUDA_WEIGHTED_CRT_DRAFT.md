@@ -205,6 +205,14 @@ RTX 4060 Laptop 使用本地 0.82.0 CUDA DLL，SHA-256 前缀 `fd69df17ec57`。G
 
 两批的 `host_points_ms` 均为 0。另测 type13、type20 的主机与 GPU 构表保存点对照、显存受限时的 GMP 回退与停止、承载余因子的因子分类，以及异常分母的 x-only 重放。两种类型均通过管理员 memcheck 和 synccheck。当前实现见 [NTT 架构](../architecture/NTT.md#edwards-stage1-的-crt-后端)。 [回归入口](../../tools/test/test_stage1_ntt_production.py#L135) · [Sanitizer 记录](../../data/experiments/crt_dictionary_gpu_20261204/sanitizer.log)
 
+### Type13 线性打包与 CRT 重构
+
+RTX 4060 Laptop、CUDA 13.3、驱动 610.88。冻结基线为 0.82.0 CUDA DLL `5a27f444e373`，优化版为 0.82.1 CUDA DLL `01fdbcd1e450`。均固定 type13、NAF6、Graph 16、sigma 从 26 开始，使用 GMP 建表。每档五组独立进程配对，交替运行顺序。`stage1_ntt_timing.device_ms` 只测 NAF 主循环，降时比例取配对中位数，每对比对全部保存点。 [主矩阵样本](../../data/experiments/crt13_linear_optimization_20261204/ab_gpu1/samples.csv) · [功耗与时钟](../../data/experiments/crt13_linear_optimization_20261204/ab_gpu1/telemetry.csv)
+
+`B1=512`、128 曲线时，M5003／512、M9689／1024、M26003／2048、M49999／4096 分别降时 3.13%、5.78%、5.15%、10.75%。16 曲线时，M9689 降时 3.32%，M5003 增时 2.14%。`B1=2048` 的 M5003／512 补测中，1、8、16 曲线的变化均在 1% 内，32 曲线降时 2.27%。150 ms 遥测中利用率至少 30% 的采样分别为 168 和 44 点，功耗中位数为 11.43 W 和 10.50 W，SM 时钟中位数均为 1500 MHz。 [主矩阵汇总](../../data/experiments/crt13_linear_optimization_20261204/ab_gpu1/summary.csv) · [短档复测](../../data/experiments/crt13_linear_optimization_20261204/short_gpu1/summary.csv)
+
+独立探针通过 1,197 个 GMP 输出核对和五项越界拒绝。M9689／1024、NAF4、两条曲线 GPU 建表通过管理员 memcheck、synccheck 和共享内存 initcheck。 [GMP 对照](../../data/experiments/crt13_linear_optimization_20261204/probe_checks.log) · [Sanitizer 记录](../../data/experiments/crt13_linear_optimization_20261204/sanitizer.log)
+
 ## 复现
 
 在仓库根目录运行。每次计时使用一个新的输出目录，保留每轮结果、二进制摘要和整卡遥测。
