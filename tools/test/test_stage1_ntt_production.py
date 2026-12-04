@@ -88,6 +88,8 @@ def main():
     parser.add_argument("--device", type=int, default=1)
     parser.add_argument("--edwards-naf-only", action="store_true")
     parser.add_argument("--edwards-crt-only", action="store_true")
+    parser.add_argument("--edwards-crt-tune-only", action="store_true")
+    parser.add_argument("--edwards-crt-dictionary-only", action="store_true")
     parser.add_argument("--edwards-dictionary", choices=("host", "gpu"))
     args = parser.parse_args()
     exe, out = args.exe.resolve(strict=True), args.output.resolve()
@@ -129,6 +131,204 @@ def main():
     def direct(work, cmd, p, b1, sigma, curves, *flags):
         return cmd + ["--ckpt", "0", "-save", str(work / "out.save"), "-sigma", str(sigma),
                       "-gpucurves", str(curves), *flags, str(b1), str(b1)], f"2^{p}-1\n"
+
+    if args.edwards_crt_dictionary_only:
+        for kind, p, length, window in ((20,18959,768,10), (13,9689,1024,8)):
+            points = {}
+            for backend in ("gpu", "host"):
+                work, cmd = fixture(f"crt_{kind}_dictionary_{backend}",model="ed",
+                                    extra=f'ntt_convolution = "{kind}"\nntt_length = {length}\n'
+                                          f'edwards_naf_window_bits = {window}\nntt_curve_init = "gmp"\n')
+                call, data = direct(work,cmd,p,32,26,8)
+                log = run(work,call,text=data,env_override=dict(env,ECM_EDWARDS_NTT_DICTIONARY=backend))
+                assert f"backend={backend} root_inverse_ms=" in log, log
+                points[backend] = saved_points(work / "out.save",p,32,True)
+                if backend == "gpu":
+                    [host_bytes] = re.findall(r"host_dictionary_bytes=(\d+)",log)
+                    assert int(host_bytes) == 3 * 8 * ((p+31)//32) * 4, log
+            assert points["gpu"] == points["host"] and len(points["gpu"]) == 8
+            print(f"PASS Edwards CRT {kind} device-resident dictionary and host reference",flush=True)
+
+            if kind == 20:
+                # The upload buffer fits at 68 MiB. The extra GPU builder scratch does not.
+                work, cmd = fixture("crt_20_dictionary_budget", model="ed",
+                                    extra='ntt_convolution = "20"\nntt_length = 768\nntt_curve_init = "gmp"\n'
+                                          'edwards_naf_window_bits = 10\nntt_memory_mib = 68\n')
+                call, data = direct(work, cmd, p, 32, 26, 8)
+                auto_env = {key: value for key, value in env.items() if key != "ECM_EDWARDS_NTT_DICTIONARY"}
+                log = run(work, call, text=data, env_override=auto_env)
+                assert "building on the host (threads=" in log and "backend=host root_inverse_ms=" in log, log
+                assert saved_points(work / "out.save", p, 32, True) == points["gpu"]
+
+        # Sigma 36 finds 130553 in the NAF10 dictionary of M16319. Removing
+        # 2074340729 keeps it in the target; removing their product excludes it.
+        for removed in (2074340729, 270811405193137):
+            work, cmd = fixture(f"crt_cofactor_{removed}", model="ed",
+                                extra='ntt_convolution = "20"\nntt_length = 768\nntt_curve_init = "gmp"\n'
+                                      'edwards_naf_window_bits = 10\n')
+            (work / "worktodo.txt").write_text(f'ECM2=1,2,16319,-1,32,32,2,36,"{removed}"\n', encoding="utf-8")
+            log = run(work, cmd, env_override=dict(env, ECM_EDWARDS_NTT_DICTIONARY="gpu"))
+            assert "carrier_exponent=16319" in log and "backend=gpu root_inverse_ms=" in log, log
+            assert ("factor[0]=130553" in log) == (removed == 2074340729), log
+
+        # On the prime target 65537 an odd multiple on sigma 33 has Z=0.
+        # The root is noninvertible and no leaf can provide a proper factor.
+        work, cmd = fixture("crt_dictionary_degenerate", model="ed",
+                            extra='ntt_convolution = "20"\nntt_length = 192\nntt_curve_init = "gmp"\n'
+                                  'edwards_naf_window_bits = 10\n')
+        removed = ((1 << 192) - 1) // 65537
+        (work / "worktodo.txt").write_text(f'ECM2=1,2,192,-1,32,32,2,33,"{removed}"\n', encoding="utf-8")
+        log = run(work, cmd, env_override=dict(env, ECM_EDWARDS_NTT_DICTIONARY="gpu"))
+        assert "backend=gpu root_inverse_ms=" in log and "x-only replay sigma=33" in log, log
+        print("PASS Edwards CRT dictionary budget fallback, cofactor checks and x-only replay",flush=True)
+        return
+
+    if args.edwards_crt_tune_only:
+        p, b1, sigma, curves = 5003, 256, 26, 16
+        work, cmd = fixture("crt_tune", model="ed", runtime_tune=True,
+                            extra='ntt_convolution = "auto"\nedwards_naf_window_bits = 6\n')
+        profile = work / "tune.toml"
+
+        def tune_rows(path=profile):
+            columns, *values = ntt_matrix_lengths(tomllib.loads(path.read_text(encoding="utf-8"))["ntt"]["matrix"])
+            return [dict(zip(columns, row)) for row in values]
+
+        for cap, expected in ((1, {6: 1, 8: 1, 10: 1, 12: 1}), (4, {6: 4, 8: 4, 10: 4, 12: 2})):
+            screen, screen_cmd = fixture(f"crt_naf_screen_{cap}", model="ed",
+                                         extra='ntt_length = 512\nnaf_memory_mb = 40\nntt_window_bits = 16\n')
+            tune = screen_cmd + ["-tune", f"ntt,type=13:20,exp=5003,batch=1-{cap},time=0.05,repeat=1:2", "128"]
+            log = run(screen, tune)
+            winners = {batch: w for w, batch in expected.items()}
+            for section in log.split("stage1_ntt_entry: type=")[1:]:
+                screened = re.findall(r"stage1_ntt_naf_screen: .*?naf=(\d+) capacity=(\d+).*?refine=(\d+)", section)
+                assert {int(w): int(batch) for w, batch, _ in screened} == expected, section
+                assert {int(w) for w, _, refine in screened if refine == "1"} == set(winners.values()), section
+                assert {int(w) for w in re.findall(r"stage1_ntt_round: .*?naf=(\d+) phase=fine", section)} == set(winners.values()), section
+            rows = tune_rows(screen / "tune.toml")
+            assert {row["naf_window"] for row in rows if row["sample_phase"] == 2} == set(winners.values()), rows
+            warm = run(screen, tune, "warm")
+            assert warm.count("stage1_ntt_reuse: type=") == 2 * len(winners) and "phase=coarse" in warm, warm
+            assert "stage1_ntt_naf_sample:" not in warm, warm
+
+        fixed, fixed_cmd = fixture("crt_naf_explicit", model="ed", extra='ntt_length = 512\nntt_window_bits = 16\n')
+        log = run(fixed, fixed_cmd + ["-tune", "ntt,type=20,exp=5003,naf=6-8,batch=1,time=0.05,repeat=1:1", "128"])
+        assert "stage1_ntt_naf_screen:" not in log, log
+        assert set(re.findall(r"stage1_ntt_round: .*?naf=(\d+) phase=fine",log)) == {"6","7","8"}, log
+
+        for limit, fused, separate in ((0, 19290, 20058), (25, 19200, 19200), (26, 19290, 19968)):
+            extra = 'ntt_convolution = "20"\nntt_length = 768\nedwards_naf_window_bits = 6\n'
+            if limit:
+                extra += f'ntt_bits_per_word = {limit}\n'
+            width_work, width_cmd = fixture(f"crt_runtime_cap_{limit}", model="ed", runtime_tune=True,
+                                            extra=extra)
+            call, data = direct(width_work, width_cmd, 18959, 128, 26, 2)
+            log = run(width_work, call, text=data)
+            assert "stage1_ntt_selection: source=short_tune " in log, log
+            rows = tune_rows(width_work / "tune.toml")
+            assert len(rows) == 2 and all(row["reference_bits"] == 18959 and row["bpw"] == 25 for row in rows), rows
+            assert {row["dataflow"]: row["max_exp"] for row in rows} == {0: separate, EDWARDS_2XY_FREQUENCY: fused}, rows
+            (width_work / "out.save").unlink()
+            log = run(width_work, call, "warm", data)
+            assert "stage1_ntt_selection: source=tune " in log, log
+            cap = fused if re.search(r"stage1_ntt_plan:.*dataflow=32768", log) else separate
+            assert f"ntt_plan_max_exp={cap}" in log, log
+
+        for kind in (13, 20):
+            tune = cmd + ["-tune", f"ntt,type={kind},exp={p},naf=6,batch={curves},time=0.10,repeat=3:2", str(b1)]
+            log = run(work, tune, f"command_{kind}")
+            assert "stage1_ntt_length_done" in log and "stage1_ntt_crt_fusion_scan:" in log, log
+            assert "stage1_ntt_graph_scan:" in log and re.search(r"\bMin\s+\d+\s+\d+.*iter/s", log), log
+            assert "dataflow=32768 crt32,2xy+inverse" in log and "dataflow=0 crt32" in log, log
+            rows = [row for row in tune_rows() if row["ntt_type"] == f"stage1_crt{kind}"]
+            assert rows and len(rows) == len({row["length"] for row in rows}), rows
+            assert all(row["reference_bits"] == p and row["batch"] == curves for row in rows)
+            assert all(row["sample_phase"] == 2 and row["repeats"] == 2 and
+                       not row.get("tested_groups") for row in rows), rows
+            reused = run(work, tune, f"command_reuse_{kind}")
+            assert "stage1_ntt_reuse:" in reused and "stage1_ntt_naf_sample:" not in reused, reused
+
+        sweep, sweep_cmd = fixture("crt_tune_batch_roles", model="ed", extra='ntt_length = 1024\n')
+        tune = sweep_cmd + ["-tune", "ntt,type=13,exp=12800,naf=8,batch=1-8,time=0.10,repeat=3:2,find=95", "128"]
+        log = run(sweep, tune)
+        initial, scan = log.split("stage1_ntt_crt_fusion_scan:", 1)
+        assert "stage1_ntt_graph_scan:" in initial and "stage1_ntt_find:" in initial, log
+        measures = r"\s+(\d+)c\s+([\d.]+)\s+(\d+).*?dataflow=(\d+) crt32"
+        before = re.findall(measures, initial.split("stage1_ntt_graph_scan:", 1)[0])
+        assert len(before) == 8 and all(int(flow) == EDWARDS_2XY_FREQUENCY for _, _, _, flow in before), log
+        [roles] = re.findall(r"min=(\d+) max=(\d+) best=(\d+) find=(\d+)", scan)
+        extra = re.findall(measures, scan)
+        assert {int(batch) for batch, _, _, _ in extra} == {int(batch) for batch in roles}, log
+        assert all(flow == "0" for _, _, _, flow in extra), log
+        winners = {}
+        for batch, rate, graph, flow in re.findall(measures, log):
+            if float(rate) > winners.get(int(batch),(0,0,0))[0]:
+                winners[int(batch)] = (float(rate), int(graph), int(flow))
+        rows = tune_rows(sweep / "tune.toml")
+        assert 2 <= len(rows) <= 4 and len(rows) == len({row["batch"] for row in rows}), rows
+        assert {row["batch"] for row in rows} <= {int(batch) for batch in roles}, rows
+        assert all((row["graph_bits"],row["dataflow"]) == winners[row["batch"]][1:] for row in rows), rows
+        assert all(re.search(rf"\b{label}\s+1024\s+\d+.*iter/s",log) for label in ("Single","Max","Best","95%")), log
+        reused = run(sweep, tune, "reuse")
+        assert "stage1_ntt_reuse:" in reused and "stage1_ntt_crt_fusion_scan:" not in reused, reused
+
+        find_work, find_cmd = fixture("crt_tune_find", model="ed",
+                                      extra='ntt_length = 192\nntt_max_batch = 8\nntt_window_bits = 16\n')
+        log = run(find_work, find_cmd + ["-tune", "ntt,type=20,exp=5003,naf=6,time=0.10,repeat=1:2,find=70", "256"])
+        assert "stage1_ntt_graph_scan:" not in log, log
+        _, search = log.split("stage1_ntt_find:",1)
+        find_samples = re.findall(measures,search.split("stage1_ntt_crt_fusion_scan:",1)[0])
+        assert any(int(batch) not in (1,2,4,8) for batch, _, _, _ in find_samples), log
+        assert re.search(r"70%\s+192\s+\d+.*iter/s",log), log
+
+        ordered, ordered_cmd = fixture("crt_tune_order", model="ed",
+                                       extra='ntt_convolution = "auto"\nntt_length = 1024\n')
+        log = run(ordered, ordered_cmd + ["-tune", "ntt,exp=12800,naf=6,batch=1,time=0.05,repeat=1:1", "128"])
+        entries = [(int(kind), int(limit)) for kind, limit in re.findall(
+            r"stage1_ntt_entry: type=(\d+) length=1024 max_exp=(\d+)", log)]
+        assert {kind for kind, _ in entries} == {0, 1, 13, 20}, log
+        assert entries == sorted(entries, key=lambda entry: entry[1]), entries
+
+        selected, selected_cmd = fixture("ntt_tune_types", model="ed", extra='ntt_length = 1024\n')
+        for selector, expected_types in (("20:0", {0, 20}), ("1", {1}), ("13:20:71", {13, 20})):
+            log = run(selected, selected_cmd + ["-tune",
+                      f"ntt,type={selector},exp=12800,naf=6,batch=1,time=0.05,repeat=1:1", "128"],
+                      "types_" + selector.replace(":", "_"))
+            entries = [(int(kind), int(limit)) for kind, limit in re.findall(
+                r"stage1_ntt_entry: type=(\d+) length=1024 max_exp=(\d+)", log)]
+            assert {kind for kind, _ in entries} == expected_types, log
+            assert entries == sorted(entries, key=lambda entry: entry[1]), entries
+        for index, invalid in enumerate(("13:", "13:13", "13:12")):
+            run(selected, selected_cmd + ["-tune", f"ntt,type={invalid},exp=12800", "128"], f"invalid_type_{index}", ok=False)
+        prpll = run(selected, selected_cmd + ["-tune", "ntt,type=71,exp=12800", "128"], "type_71_out_of_range", ok=False)
+        assert "below the short-carry limit" in prpll, prpll
+
+        n = (1 << p) - 1
+        expected = {}
+        for seed in range(sigma, sigma + curves):
+            _, x, z = edwards_stage1(n, seed, b1)
+            factor = math.gcd(z,n)
+            expected[seed] = x * pow(z, -1, n) % n if factor == 1 else 0 if factor == n else factor
+        call, data = direct(work, cmd, p, b1, sigma, curves)
+        for mode in ("cold_gold", "warm", "cold_all", "warm_after_cold"):
+            if mode == "cold_all":
+                profile.rename(work / "tune.command-and-runtime.toml")
+                backup = profile.with_suffix(".toml.bak")
+                if backup.exists():
+                    backup.rename(work / "tune.previous-backup.toml")
+            log = run(work, call, mode, data)
+            [record] = ntt_executions(log)
+            assert record["chain"] == "naf" and record["naf"] == "6", log
+            if mode.startswith("warm"):
+                assert "stage1_ntt_selection: source=tune " in log, log
+            elif mode == "cold_all":
+                assert "stage1_ntt_selection: source=short_tune " in log, log
+            else:
+                assert {"stage1_linear", "stage1_weighted"} <= {row["ntt_type"] for row in tune_rows()}
+            assert saved_points(work / "out.save", p, b1, True) == expected
+            (work / "out.save").unlink()
+        assert {"stage1_crt13", "stage1_crt20"} <= {row["ntt_type"] for row in tune_rows()}
+        print("PASS Edwards CRT command, cold runtime tune, warm reuse and integer reference", flush=True)
+        return
 
     if args.edwards_crt_only:
         for kind, p, length, fused, window in (

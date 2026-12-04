@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 namespace ecm_stage1 {
 
 inline constexpr unsigned stage1_ntt_max_curves = 512;
@@ -26,12 +28,20 @@ struct NttTuneGrid {
     TuneRange exp, length, naf;
     bool pm1 = false;
     unsigned prpll_type = 0;
+    std::vector<unsigned> types;
     TuneRange batch{1, stage1_ntt_max_curves};
     bool batch_explicit = false;
     unsigned find_percent = 0;
     bool force = false;
     unsigned group_ms = 100;
     unsigned coarse_repeats = ntt_default_repeats, fine_repeats = ntt_default_repeats;
+
+    bool accepts_type(unsigned type) const {
+        if (types.empty()) return true;
+        for (unsigned selected : types)
+            if (selected == type) return true;
+        return false;
+    }
 };
 
 constexpr bool stage1_ntt_power_of_two(unsigned n) {

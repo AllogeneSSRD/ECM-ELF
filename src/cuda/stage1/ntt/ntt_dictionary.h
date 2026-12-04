@@ -57,8 +57,9 @@ inline void order_four_calibration_dictionary(std::vector<uint32_t>& table, unsi
 // shared NTT packer. One inverse normalizes all odd multiples of a curve.
 inline Setup affine_dictionary(std::vector<uint32_t>& table, unsigned curves, unsigned lane,
                                unsigned words, unsigned window, mpz_srcptr px, mpz_srcptr py,
-                               mpz_srcptr d, mpz_srcptr n, mpz_ptr factor) {
+                               mpz_srcptr d, mpz_srcptr n, mpz_ptr factor, void (*poll)() = nullptr) {
     const unsigned entries = 1u << (window - 2);
+    if (poll) poll();
     Array points(4 * entries), prefix(entries + 1);
     std::array<Integer, 4> twice;
     Integer a, b, c, e, f, g, h, inverse_z, iz, sum_twice;
@@ -85,6 +86,7 @@ inline Setup affine_dictionary(std::vector<uint32_t>& table, unsigned curves, un
 
     mpz_set_ui(prefix[0], 1);
     for (unsigned i = 0; i < entries; ++i) {
+        if (poll && !(i % 16)) poll();
         const unsigned j = 4 * i;
         mul(prefix[i + 1], prefix[i], points[j + 2]);
         if (i + 1 == entries) break;
@@ -108,6 +110,7 @@ inline Setup affine_dictionary(std::vector<uint32_t>& table, unsigned curves, un
     if (rc != Setup::Ready) {
         if (rc == Setup::Factor) return rc;
         for (unsigned i = 0; i < entries; ++i) {
+            if (poll && !(i % 16)) poll();
             mpz_gcd(factor, points[4*i + 2], n);
             if (mpz_cmp_ui(factor, 1) > 0 && mpz_cmp(factor, n) < 0)
                 return Setup::Factor;
@@ -115,6 +118,7 @@ inline Setup affine_dictionary(std::vector<uint32_t>& table, unsigned curves, un
         return Setup::Degenerate;
     }
     for (unsigned i = entries; i-- > 0;) {
+        if (poll && !(i % 16)) poll();
         const unsigned j = 4 * i;
         mul(iz.v, prefix[i], inverse_z.v);
         mul(inverse_z.v, inverse_z.v, points[j + 2]);

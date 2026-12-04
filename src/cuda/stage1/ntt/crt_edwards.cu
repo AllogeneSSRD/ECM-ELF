@@ -1,5 +1,7 @@
 #include "crt_edwards.h"
 #include "crt32.cuh"
+#include "../../../common/stage1/edwards/memory.h"
+#include "ntt_dictionary.h"
 #include "tune.h"
 
 #include <array>
@@ -13,6 +15,7 @@ namespace layout = stage1_layout;
 using Clock = std::chrono::steady_clock;
 using ecm_stage1::Stage1NttOptions;
 using kernels::U;
+static_assert(Edwards2XYFrequency == ecm_stage1::crt_edwards_fusion_dataflow);
 
 struct CrtPacking {
     layout::Shape shape;
@@ -25,8 +28,11 @@ CrtPacking packing(unsigned p, const Stage1NttOptions& options) {
     const auto plan = ecm_stage1::edwards_crt_packing(type,p,options.length,options.bpw);
     if (!plan)
         throw std::invalid_argument("no legal Edwards CRT NTT packing for the requested exponent, length and digit bound");
+    using Fusion = Stage1NttOptions::CrtFusion;
+    if (options.crt_fusion == Fusion::FourWay && !plan->fused)
+        throw std::invalid_argument("Edwards CRT four-way fusion exceeds the coefficient bound");
     return {{p,(p+31)/32,0,plan->length,plan->bpw,plan->digits},
-            plan->bound,ecm_stage1::edwards_crt_modulus(type),plan->fused};
+            plan->bound,ecm_stage1::edwards_crt_modulus(type),plan->fused && options.crt_fusion != Fusion::Separate};
 }
 
 struct Storage {
@@ -45,12 +51,13 @@ Storage storage(layout::Shape shape, unsigned window, bool linear) {
     return {4 * entries * row, 4 * entries * limbs, fixed, 4 * row + 13 * limbs};
 }
 
-BatchMemory capacity(const Storage& sizes, unsigned naf_budget_mb, size_t dictionary_limit,
-                     const Stage1NttOptions& options, size_t free) {
+BatchMemory capacity(const Storage& sizes, unsigned naf_budget_mb, const Stage1NttOptions& options, size_t free) {
     const size_t budget = memory_budget(free,options.memory_mib);
     const size_t available = budget > sizes.fixed ? budget - sizes.fixed : 0;
     const auto by_device = available / sizes.per_curve();
-    // The temporary upload buffer is counted during the dictionary build.
+    // The upload table and the GPU product tree both use four words per modulus limb and entry.
+    // The GPU producer checks its additional scratch against the remaining budget.
+    const auto dictionary_limit = size_t(naf_budget_mb) * ecm_edwards_memory::mb;
     const auto by_dictionary = dictionary_limit ? dictionary_limit /
         (sizes.spectra_per_curve + sizes.upload_per_curve) : options.max_batch;
     return {sizes.per_curve(),budget,options.memory_mib,naf_budget_mb,
@@ -114,8 +121,8 @@ __global__ void negative_factors(uint32_t* output, const uint32_t* state, const 
 }
 
 template<class Field, bool Linear, bool Cubic>
-Run execute(CrtPacking plan, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
-            const Stage1NttOptions& options, const Control& control, const BatchMemory& memory) {
+Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
+            const Stage1NttOptions& options, const Control& control, const BatchMemory& memory, unsigned samples) {
     using V = typename Field::value;
     constexpr unsigned threads = kernels::threads;
     const auto shape = plan.shape;
@@ -131,6 +138,42 @@ Run execute(CrtPacking plan, const std::vector<uint32_t>& initial, const Edwards
     const auto output_words = Linear ? (2*shape.p + 33) / 32 : shape.words;
     const size_t smem = shape.length * sizeof(V);
     const size_t inverse_smem = smem + output_words * sizeof(U);
+    Run result;
+    result.length = shape.length;
+    result.digit_bits = shape.bpw;
+    result.passes = 1;
+    result.tile = log_width;
+    result.completed_bits = control.resume;
+    result.budget_bytes = memory.device_budget_bytes;
+    const auto sizes = storage(shape,naf.window,Linear);
+    result.owned_bytes = sizes.fixed + sizes.per_curve() * shape.curves;
+    result.dictionary_spectra_bytes = sizes.spectra_per_curve * shape.curves;
+    result.dictionary_workspace_bytes = sizes.upload_per_curve * shape.curves;
+    const size_t persistent_bytes = result.owned_bytes - result.dictionary_workspace_bytes;
+    Plan description{};
+    description.length = shape.length;
+    description.bpw = shape.bpw;
+    description.digits = shape.digits;
+    description.tile = log_width;
+    description.window = graph_limit;
+    description.tile_threads = description.inverse_tile_threads = threads;
+    description.tile_smem_bytes = unsigned(smem);
+    description.inverse_tile_smem_bytes = unsigned(inverse_smem);
+    description.passes = 1;
+    description.weighted = !Linear;
+    description.source = "crt32";
+    description.forward = description.inverse = (Cubic ? "3x" : "") + std::to_string(log_width);
+    description.edwards_crt_type = options.edwards_crt_type();
+    const auto bpw_limit = Linear ? shape.bpw : options.bpw;
+    description.max_exp = ecm_stage1::edwards_crt_max_exp(description.edwards_crt_type,shape.length,bpw_limit,plan.fused);
+    description.coefficient_bound = plan.bound * (plan.fused ? 4 : 1);
+    description.field_modulus = plan.modulus;
+    if (plan.fused) description.dataflow = Edwards2XYFrequency;
+    result.dataflow = description.dataflow;
+    if (control.describe) control.describe(description);
+
+    if (control.describe_only) return result;
+
     const auto geometry = Linear ? kernels::linear_geometry(shape,output_words) : weighted_geometry(shape.p,shape.length);
     const auto begin_setup = Clock::now();
     size_t free_before, total;
@@ -167,41 +210,66 @@ Run execute(CrtPacking plan, const std::vector<uint32_t>& initial, const Edwards
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
     }
 
-    Run result;
-    result.length = shape.length;
-    result.digit_bits = shape.bpw;
-    result.passes = 1;
-    result.tile = log_width;
-    result.completed_bits = control.resume;
-    result.budget_bytes = memory.device_budget_bytes;
-    const auto sizes = storage(shape,naf.window,Linear);
-    result.owned_bytes = sizes.fixed + sizes.per_curve() * shape.curves;
-    result.dictionary_spectra_bytes = sizes.spectra_per_curve * shape.curves;
-    result.dictionary_workspace_bytes = sizes.upload_per_curve * shape.curves;
-    Plan description{};
-    description.length = shape.length;
-    description.bpw = shape.bpw;
-    description.digits = shape.digits;
-    description.tile = log_width;
-    description.window = graph_limit;
-    description.tile_threads = description.inverse_tile_threads = threads;
-    description.tile_smem_bytes = unsigned(smem);
-    description.inverse_tile_smem_bytes = unsigned(inverse_smem);
-    description.passes = 1;
-    description.weighted = !Linear;
-    description.source = "crt32";
-    description.forward = description.inverse = (Cubic ? "3x" : "") + std::to_string(log_width);
-    description.edwards_crt_type = options.edwards_crt_type();
-    description.max_exp = ecm_stage1::edwards_crt_max_exp(description.edwards_crt_type,shape.length,options.bpw);
-    description.coefficient_bound = plan.bound * (plan.fused ? 4 : 1);
-    description.field_modulus = plan.modulus;
-    if (plan.fused) description.dataflow = Edwards2XYFrequency;
-    if (control.describe) control.describe(description);
-
     check(cudaMemcpyAsync(state.data,initial.data(),initial.size()*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
-    const auto dict_started = Clock::now();
-    {
-        const Buffer<uint32_t> uploaded(naf.dictionary);
+    // The dictionary packer can run on a separate nonblocking producer stream.
+    check(cudaStreamSynchronize(nullptr));
+    if (naf.build_dictionary) {
+        const auto started = Clock::now();
+        size_t free_before_producer;
+        check(cudaMemGetInfo(&free_before_producer,&total));
+        const auto prepare = [&] {
+            if (naf.dictionary_budget && naf.dictionary_budget <= result.dictionary_spectra_bytes)
+                throw BudgetError("Edwards CRT dictionary leaves no GPU builder workspace");
+            const auto dictionary_budget = naf.dictionary_budget ? naf.dictionary_budget - result.dictionary_spectra_bytes : 0;
+            const std::vector<int16_t> no_digits;
+            EdwardsNaf producer{naf.window,no_digits,naf.dictionary,dictionary_budget,true};
+            producer.check_modulus = naf.check_modulus;
+            producer.device_affine_output = [&](unsigned entry,const uint32_t* input,std::array<unsigned,4> slots,
+                                               cudaStream_t producer_stream) {
+                kernels::forward<Field,false,Cubic,true,Linear,true><<<4*shape.curves,threads,smem,producer_stream>>>(
+                    dictionary.data + 4*plane*entry,input,shape,tables,{{slots[0],slots[1],slots[2],slots[3]}});
+                check(cudaGetLastError());
+            };
+            Stage1NttOptions gold;
+            gold.convolution = ecm_stage1::NttConvolution::Weighted;
+            Control setup;
+            setup.device_budget = memory.device_budget_bytes - persistent_bytes;
+            return edwards_naf(device,shape.p,shape.curves,initial,producer,gold,setup);
+        };
+        std::optional<Run> prepared;
+        try {
+            prepared = prepare();
+        } catch (const BudgetError&) {
+            if (!naf.host_fallback) throw;
+        } catch (const std::runtime_error& error) {
+            if (!naf.host_fallback || std::string_view(error.what()) != cudaGetErrorString(cudaErrorMemoryAllocation)) throw;
+            cudaGetLastError();
+        }
+        if (prepared) {
+            result.dictionary_built_on_gpu = true;
+            result.dictionary_status = std::move(prepared->dictionary_status);
+            result.dictionary_factors = std::move(prepared->dictionary_factors);
+            result.dictionary_gpu_ms = prepared->dictionary_gpu_ms;
+            result.dictionary_inverse_ms = prepared->dictionary_inverse_ms;
+            result.dictionary_root_check_ms = prepared->dictionary_root_check_ms;
+            result.dictionary_workspace_bytes = prepared->dictionary_spectra_bytes + prepared->dictionary_workspace_bytes;
+            result.owned_bytes = persistent_bytes + prepared->owned_bytes;
+            result.observed_bytes = (free_before > free_before_producer ? free_before - free_before_producer : 0) + prepared->observed_bytes;
+            result.dictionary_device_wall_ms = 1000 * std::chrono::duration<double>(Clock::now()-started).count();
+        }
+    }
+    if (!result.dictionary_built_on_gpu) {
+        std::vector<uint32_t> host_table;
+        if (naf.build_dictionary) {
+            const auto started = Clock::now();
+            host_table = naf.host_fallback(result);
+            result.dictionary_host_ms = 1000 * std::chrono::duration<double>(Clock::now()-started).count();
+            result.dictionary_fallback_host_bytes = host_table.size()*sizeof(uint32_t);
+        }
+        const auto dict_started = Clock::now();
+        const auto& table = naf.build_dictionary ? host_table : naf.dictionary;
+        const Buffer<uint32_t> uploaded(table.size());
+        check(cudaMemcpyAsync(uploaded.data,table.data(),table.size()*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
         size_t free_after;
         check(cudaMemGetInfo(&free_after,&total));
         result.observed_bytes = free_before > free_after ? free_before - free_after : 0;
@@ -214,12 +282,13 @@ Run execute(CrtPacking plan, const std::vector<uint32_t>& initial, const Edwards
         float ms;
         check(cudaEventElapsedTime(&ms,start.value,end.value));
         result.dictionary_gpu_ms = ms;
+        result.dictionary_device_wall_ms = 1000 * std::chrono::duration<double>(Clock::now()-dict_started).count();
     }
-    result.dictionary_device_wall_ms = 1000 * std::chrono::duration<double>(Clock::now()-dict_started).count();
     if (plan.fused) {
         std::vector<uint32_t> all_max(shape.words,UINT32_MAX);
         all_max.back() >>= (32-shape.p%32)%32;
-        const Buffer<uint32_t> uploaded(all_max);
+        const Buffer<uint32_t> uploaded(all_max.size());
+        check(cudaMemcpyAsync(uploaded.data,all_max.data(),all_max.size()*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
         kernels::forward<Field,false,Cubic,true,Linear><<<1,threads,smem,q>>>(bias.data,uploaded.data,shape,tables);
         kernels::square_bias<Field><<<1,threads,0,q>>>(bias.data,shape.length);
         check(cudaGetLastError());
@@ -283,23 +352,26 @@ Run execute(CrtPacking plan, const std::vector<uint32_t>& initial, const Edwards
             check(cudaGraphInstantiate(&graph.executable,graph.graph,0));
         }
     };
-    const auto zero_end = [&](unsigned i, unsigned last) {
+    const auto zero_end = [](const auto& digits, unsigned i, unsigned last) {
         auto next = i + 1;
-        while (next < last && !naf.digits[next]) ++next;
+        while (next < last && !digits[next]) ++next;
         return next;
     };
-    for (unsigned first = control.resume; graph_limit && first < columns;) {
-        const unsigned last = first + std::min(columns - first,slice);
-        for (unsigned i = first; i < last;) {
-            if (naf.digits[i]) ++i;
-            else {
-                const auto next = zero_end(i,last);
-                prepare_zero(next-i);
-                i = next;
+    const auto prepare = [&](const auto& digits, unsigned first, unsigned count, unsigned seam) {
+        for (; graph_limit && first < count;) {
+            const auto stop = seam ? std::min(count,first + seam - first % seam) : count;
+            const auto last = first + std::min(stop - first,slice);
+            for (unsigned i = first; i < last;) {
+                if (digits[i]) ++i;
+                else {
+                    const auto next = zero_end(digits,i,last);
+                    prepare_zero(next-i);
+                    i = next;
+                }
             }
+            first = last;
         }
-        first = last;
-    }
+    };
     result.setup_seconds = std::chrono::duration<double>(Clock::now()-begin_setup).count();
     const auto read = [&] {
         const auto started = Clock::now();
@@ -307,7 +379,83 @@ Run execute(CrtPacking plan, const std::vector<uint32_t>& initial, const Edwards
         check(cudaMemcpy(result.points.data(),state.data,3*stride*sizeof(uint32_t),cudaMemcpyDeviceToHost));
         result.readback_seconds += std::chrono::duration<double>(Clock::now()-started).count();
     };
-    if (control.iterations_started) control.iterations_started(memory.device_budget_bytes - result.owned_bytes);
+    const auto replay_slice = [&](const auto& digits, unsigned first, unsigned last) {
+        for (unsigned i = first; i < last;) {
+            const int digit = digits[i];
+            if (digit || !graph_limit) {
+                step(digit);
+                ++i;
+            } else {
+                const auto next = zero_end(digits,i,last);
+                check(cudaGraphLaunch(zeros[next-i].executable,q));
+                i = next;
+            }
+        }
+    };
+    const auto timed = [&](const auto& replay) {
+        const auto wall_started = Clock::now();
+        check(cudaEventRecord(start.value,q));
+        replay();
+        check(cudaGetLastError());
+        check(cudaEventRecord(end.value,q));
+        check(cudaEventSynchronize(end.value));
+        float ms;
+        check(cudaEventElapsedTime(&ms,start.value,end.value));
+        return std::pair{double(ms), 1000 * std::chrono::duration<double>(Clock::now()-wall_started).count()};
+    };
+    if (control.sample_blocks) {
+        const auto& blocks = *control.sample_blocks;
+        const auto& target = control.sample_target_ms;
+        const auto measure = [&](const TuneBlock& block, unsigned repeats) {
+            const auto& digits = block.digits.empty() ? naf.digits : block.digits;
+            check(cudaMemcpyAsync(state.data,initial.data(),initial.size()*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
+            return timed([&] {
+                for (unsigned repeat = 0; repeat < repeats; ++repeat) {
+                    for (unsigned first = 0; first < block.steps;) {
+                        const auto stop = block.span ? std::min(block.steps,first + block.span - first % block.span) : block.steps;
+                        const auto last = first + std::min(stop - first,slice);
+                        replay_slice(digits,first,last);
+                        first = last;
+                    }
+                }
+            });
+        };
+        const auto warm = [&](const TuneBlock& block) {
+            prepare(block.digits.empty() ? naf.digits : block.digits,0,block.steps,block.span);
+            return measure(block,1).first;
+        };
+        const double pilot = warm(blocks.front());
+        const double fit = target * double(blocks.front().steps) / std::max(0.001,pilot);
+        while (result.sample_block_index + 1 < blocks.size() &&
+               blocks[result.sample_block_index+1].steps <= fit)
+            ++result.sample_block_index;
+        const auto& block = blocks[result.sample_block_index];
+        const auto block_ms = result.sample_block_index ? warm(block) : pilot;
+        result.blocks_per_sample = unsigned(std::clamp(std::round(target / std::max(0.001,block_ms)),
+            1., double(UINT32_MAX / block.steps)));
+        read();
+        auto endpoint = std::move(result.points);
+        std::vector<uint32_t> group_endpoint;
+        for (unsigned sample = 0; sample < samples; ++sample) {
+            if (control.poll && control.poll(0).stop) {
+                result.stopped = true;
+                break;
+            }
+            const auto [ms,wall] = measure(block,result.blocks_per_sample);
+            result.device_ms.push_back(ms);
+            result.wall_ms.push_back(wall);
+            read();
+            if (!sample) group_endpoint = std::move(result.points);
+            else if (result.points != group_endpoint)
+                throw std::runtime_error("nondeterministic Edwards CRT NTT endpoint");
+        }
+        result.points = std::move(endpoint);
+        result.completed_bits = block.steps;
+        return result;
+    }
+    prepare(naf.digits,control.resume,columns,0);
+    result.setup_seconds = std::chrono::duration<double>(Clock::now()-begin_setup).count();
+    if (control.iterations_started) control.iterations_started(memory.device_budget_bytes - persistent_bytes);
     double elapsed = 0, wall = 0;
     while (result.completed_bits < columns) {
         const unsigned first = result.completed_bits;
@@ -321,26 +469,9 @@ Run execute(CrtPacking plan, const std::vector<uint32_t>& initial, const Edwards
             break;
         }
         const auto last = first + std::min(columns - first,slice);
-        const auto wall_started = Clock::now();
-        check(cudaEventRecord(start.value,q));
-        for (unsigned i = first; i < last;) {
-            const int digit = naf.digits[i];
-            if (digit || !graph_limit) {
-                step(digit);
-                ++i;
-            } else {
-                const auto next = zero_end(i,last);
-                check(cudaGraphLaunch(zeros[next-i].executable,q));
-                i = next;
-            }
-        }
-        check(cudaGetLastError());
-        check(cudaEventRecord(end.value,q));
-        check(cudaEventSynchronize(end.value));
-        wall += 1000 * std::chrono::duration<double>(Clock::now()-wall_started).count();
-        float ms;
-        check(cudaEventElapsedTime(&ms,start.value,end.value));
+        const auto [ms,wall_ms] = timed([&] { replay_slice(naf.digits,first,last); });
         elapsed += ms;
+        wall += wall_ms;
         result.completed_bits = last;
     }
     if (!result.stopped) read();
@@ -359,32 +490,40 @@ BatchMemory edwards_crt_capacity(int device, unsigned p, unsigned window, unsign
     check(cudaSetDevice(device));
     size_t free, total;
     check(cudaMemGetInfo(&free,&total));
-    return capacity(storage(plan.shape,window,options.edwards_crt_type() == 13),
-        naf_budget_mb,size_t(naf_budget_mb) << 20,options,free);
+    auto memory = capacity(storage(plan.shape,window,options.edwards_crt_type() == 13),naf_budget_mb,options,free);
+    const size_t entries = size_t{1} << (window - 2);
+    const size_t words = plan.shape.words;
+    const auto host = ecm_edwards_memory::ntt_host_budget() / (words * sizeof(uint32_t));
+    const bool gpu = ecm_edwards::ntt::production_device_dictionary(p,memory.max_curves,window,options.naf_gpu_min_bits);
+    const auto scratch = (gpu ? 1 : 8) * entries;
+    const auto host_curves = host > scratch ? (host - scratch) / (gpu ? 11 : 4 * entries + 9) : 0;
+    memory.max_curves = unsigned(std::min<size_t>(host_curves,memory.max_curves));
+    return memory;
 }
 
 Run edwards_crt_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial,
-                    const EdwardsNaf& naf, const Stage1NttOptions& options, const Control& control) {
+                    const EdwardsNaf& naf, const Stage1NttOptions& options, const Control& control, unsigned samples) {
     auto plan = packing(p,options);
     plan.shape.curves = curves;
     const size_t stride = size_t(curves) * plan.shape.words;
     if (!curves || options.window < -1 || options.window > 64 ||
-        naf.window < 2 || naf.window > 12 || naf.build_dictionary || naf.affine_output ||
-        control.resume > naf.digits.size() || initial.size() != 3*stride)
+        naf.window < 2 || naf.window > 12 || naf.affine_output || naf.device_affine_output ||
+        control.resume > naf.digits.size() || (!control.describe_only && initial.size() != 3*stride))
         throw std::invalid_argument("invalid Edwards CRT NAF state");
     const unsigned entries = 1u << (naf.window - 2);
-    if (naf.dictionary.size() != 4*entries*stride)
+    if (!control.describe_only && naf.dictionary.size() != (naf.build_dictionary ? 3 : 4*entries)*stride)
         throw std::invalid_argument("invalid Edwards CRT NAF dictionary size");
     for (int digit : naf.digits)
         if (digit && (!(digit & 1) || unsigned(std::abs(digit)) >= 2*entries))
             throw std::invalid_argument("invalid Edwards CRT NAF digit");
-    const auto memory = edwards_crt_capacity(device,p,naf.window,unsigned(naf.dictionary_budget >> 20),options);
+    const auto memory = edwards_crt_capacity(device,p,naf.window,
+        unsigned(naf.dictionary_budget / ecm_edwards_memory::mb),options);
     if (curves > memory.max_curves) throw BudgetError("Edwards CRT NTT exceeds its batch memory budget");
     if (options.edwards_crt_type() == 13)
-        return execute<kernels::KoalaTeddy,true,false>(plan,initial,naf,options,control,memory);
+        return execute<kernels::KoalaTeddy,true,false>(device,plan,initial,naf,options,control,memory,samples);
     if (plan.shape.length % 3 == 0)
-        return execute<kernels::Dual,false,true>(plan,initial,naf,options,control,memory);
-    return execute<kernels::Dual,false,false>(plan,initial,naf,options,control,memory);
+        return execute<kernels::Dual,false,true>(device,plan,initial,naf,options,control,memory,samples);
+    return execute<kernels::Dual,false,false>(device,plan,initial,naf,options,control,memory,samples);
 }
 
 } // namespace ecm_mersenne_ntt

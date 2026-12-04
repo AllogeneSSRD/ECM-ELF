@@ -23,15 +23,17 @@ Solinas 型这一组按已登记素数的低权重形式识别，具体内核可
 
 ## Edwards Stage1 的 CRT 后端
 
-生产 CUDA Edwards 在 `ntt_convolution = "13"` 或 `"20"` 时使用对应后端。梅森算术指数由变换长度、digit 位宽、系数界和进位内核容量决定。自动 NTT 仍按已有生产规则选型。两种后端复用曲线构造、48 倍 LCM 标量、NAF 和主机仿射字典。正奇数倍字典只变换一次，负数字按坐标符号路由。同一 Edwards NAF 检查点保存规范 `X/Y/Z` 和窗口，恢复时按当前类型重建字典频谱。异常点的 x-only 重放使用 Goldilocks，Stage2 接收同一种规范化保存点。 [Stage1 工作流](../../src/cuda/stage1/ntt/workflow.cpp) · [CRT 执行器](../../src/cuda/stage1/ntt/crt_edwards.cu)
+生产 CUDA Edwards 在 `ntt_convolution = "13"` 或 `"20"` 时使用对应后端，在 `auto` 下按实测吞吐比较 Goldilocks 与合法的 CRT 计划。两种后端复用曲线构造、48 倍 LCM 标量和 NAF。同一 Edwards NAF 检查点保存规范 `X/Y/Z` 和窗口，恢复时按当前类型重建字典频谱。异常点的 x-only 重放使用 Goldilocks，Stage2 接收同一种规范化保存点。 [调优与选型](../usage/TUNE.md#edwards-crt-调优) · [Stage1 工作流](../../src/cuda/stage1/ntt/workflow.cpp)
 
-两个残数以 8 字节频点保存。13 使用补零线性卷积，逆向 CRT 后块内完成整数进位，再按 $2^p\equiv1\pmod{2^p-1}$ 折叠。20 使用基域加权，支持二次幂和 $3\cdot 2^k$，逆向去权和 CRT 后直接做循环进位。两种计划先检查单乘积上界 $U<Q$，满足 $4U<Q$ 时在频域组合 Edwards 首层四路；紧容量形状先分别归约乘积再组装坐标。连续零列复用按长度缓存的 CUDA Graph，非零列绑定对应频域字典项。批量按频谱、字典上传缓冲及工作区预算筛选。 [双模算术](../../src/cuda/stage1/ntt/crt32.cuh) · [原型与生产对照](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
+两种 CRT 后端沿用 Goldilocks 的 GPU 建表选择规则。GPU 生成正奇数倍点和分母乘积树，主机对实际余因子上的根求逆并检查因子。仿射化后的 `X`、`Y`、`dT`、`X+Y` 由同一 CUDA 流上的 CRT 打包和正变换直接写入频域字典。常规路径只传输种子和分母树根，遇到异常根时按需回读该曲线的分母。每项只变换一次，负 NAF 数字按坐标符号路由。GPU 构表工作区不足时，自动模式可用 GMP 并行构表。线程数受 worker CPU 亲和性、批量和可用主机内存限制，构表中可响应停止。 [GPU 构表](../../src/cuda/stage1/ntt/ladder.cu) · [CRT 字典接收](../../src/cuda/stage1/ntt/crt_edwards.cu) · [余因子检查](#stage1-已知因子与梅森承载)
+
+两个残数以 8 字节频点保存。13 使用补零线性卷积，逆向 CRT 后块内完成整数进位，再按 $2^p\equiv1\pmod{2^p-1}$ 折叠。20 使用基域加权，支持二次幂和 $3\cdot 2^k$，逆向去权和 CRT 后直接做循环进位。两种计划先检查单乘积上界 $U<Q$，满足 $4U<Q$ 时在频域组合 Edwards 首层四路；紧容量形状先分别归约乘积再组装坐标。连续零列复用按长度缓存的 CUDA Graph，非零列绑定对应频域字典项。批量按频谱和建表工作区预算筛选。GPU 建表的临时工作区在主循环前释放。 [双模算术](../../src/cuda/stage1/ntt/crt32.cuh) · [原型与生产对照](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
 
 ### CRT 长度与最大指数
 
 类型 13 按 digit 位宽 $b$ 求最大 digit 数 $d=\min(\lfloor(L+1)/2\rfloor,\lfloor(Q-1)/(c(2^b-1)^2)\rfloor)$，再取允许位宽中最大的 $bd$。其中单乘积的 $c=1$，四路融合的 $c=4$。线性进位要保留 $2p+2$ 位，现有内核的进位容量进一步限制 $p\le53,247$。
 
-类型 20 从 $p=L$ 起使用连续范围。按精确加权系数上界 $U(p,L)$ 查找首个 $cU\ge Q$ 的指数，并取其前一位为上限。两种 $c$ 各自确定连续范围，超过四路上限且仍在单乘积范围内时使用分开归约。配置 `ntt_bits_per_word` 时，线性固定 $b$，加权限制 $p\le Lb$。日志分别输出 `ntt_max_exp` 和 `ntt_fused_max_exp`。 [长度推导与准入](../../include/ecm/stage1/edwards_crt_sizes.h)
+类型 20 从 $p=L$ 起使用连续范围。按精确加权系数上界 $U(p,L)$ 查找首个 $cU\ge Q$ 的指数，并取其前一位为上限。两种 $c$ 各自确定连续范围，超过四路上限且仍在单乘积范围内时使用分开归约。配置 `ntt_bits_per_word` 时，线性固定 $b$，加权限制 $p\le Lb$。日志输出单乘积上限 `ntt_max_exp`、融合上限 `ntt_fused_max_exp` 和实际计划的上限 `ntt_plan_max_exp`。 [长度推导与准入](../../include/ecm/stage1/edwards_crt_sizes.h)
 
 | 类型 | NTT 点数 | 单乘积最大指数 | 四路融合最大指数 |
 | ---: | ---: | ---: | ---: |

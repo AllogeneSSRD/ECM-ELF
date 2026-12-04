@@ -32,6 +32,8 @@ struct Stage1NttOptions {
     MixedLayout mixed_layout = MixedLayout::Automatic;
     bool fused_radix5_inverse = false;
     bool fused_radix5_forward = false;
+    enum class CrtFusion { Automatic, Separate, FourWay };
+    CrtFusion crt_fusion = CrtFusion::Automatic;
     NttUses uses;
     bool runtime_enabled = true;
     unsigned max_batch = stage1_ntt_max_curves;

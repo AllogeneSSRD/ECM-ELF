@@ -4,7 +4,7 @@
 
 - 日常运行设定资源预算。用 `ntt_max_batch` 限制并行量，P−1 可用 `ntt_max_batch_pm1` 单独覆盖。`ntt_batch_target_percent` 定义达标吞吐比例，`ntt_memory_mib` 限制显存。多 GPU 可在 `[worker.N]` 分别设置。
 - 复现实验时固定约束。ECM 可用 `ntt_convolution` 限定卷积，P−1 由 `ntt_type_pm1` 选择生产后端。`ntt_length` 以点计，`ntt_bits_per_word` 在线性卷积中指定 digit 位宽，在加权卷积中限制最大 digit 位宽。长度和位宽均须通过各后端对当前指数的检查。
-- CUDA Edwards 可用 `ntt_convolution = "13"` 选择 KoalaBear + Teddy Bear 线性 CRT，或用 `"20"` 选择普通双素数加权 CRT。两种类型按长度与系数界推导指数上限，NAF 窗口设为 0 时使用 6。计划日志记录单乘积及四路融合的指数上限，用 `stage1_ntt_timing` 比较主循环时间。 [CRT 长度与最大指数](../architecture/NTT.md#crt-长度与最大指数)
+- CUDA Edwards 可用 `ntt_convolution = "13"` 选择 KoalaBear + Teddy Bear 线性 CRT，或用 `"20"` 选择普通双素数加权 CRT。`auto` 可比较 Goldilocks 与满足系数界和内存预算的 CRT 计划。 [CRT 长度与最大指数](../architecture/NTT.md#crt-长度与最大指数)
 - 比较内核布局时，`ntt_profile=0` 允许自动选型。`1` 和 `2` 分别采用至多 12 层和 10 层的 tile 默认值。显式 `ntt_tile`、`ntt_outer_radix_limit`、`ntt_window_bits` 和 `ntt_warp_tail` 可固定对应维度。tile 和 outer 按 radix-2 层数计，窗口按每次 Graph 的迭代位数计。
 - `[shared] tune_file` 指向实测缓存。通过 `-tune` 生成结果，生产按设备、任务、约束和预算复用。选择结果从日志核对，完整分派值可用 `--ntt-diagnostics` 查看。
 
@@ -17,6 +17,27 @@ ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽�
 调优重跑按实际分派匹配记录，包括卷积、点数、digit 位宽、前后向分解、tile、outer、Graph、warp 尾和内部融合。生产可把适用于当前指数的历史记录用作布局和批量参考。P−1 同批任务的 digit 位宽随各自指数计算。 [选型与记录匹配](../../src/cuda/stage1/ntt/tune.cpp)
 
 后续设计见 [Stage1 NTT 配置评审](../web/stage1-ntt-config-review.html)。
+
+## Edwards CRT 调优
+
+```powershell
+.\build_local\cuda\bin\ecm.exe --param e -d 1 -tune 'ntt,type=13,exp=9689,naf=6,batch=1-16,time=1,repeat=2:4' 256
+.\build_local\cuda\bin\ecm.exe --param e -d 1 -tune 'ntt,type=20,exp=19937,naf=6,batch=16,time=1,repeat=2:4' 256
+```
+
+`type=13`、`type=20` 将命令限定到对应 CRT 后端。给定 `exp` 时比较能覆盖所给指数范围的长度，指定单一指数可生成生产直接复用的记录。也可用 `length` 搜索对应长度的代表指数。设置 `ntt_length` 可进一步固定形状。显式 `batch` 在精调阶段测量范围内每个整数批量，省略时测量倍增批量和容量端点。 [CRT 命令入口](../../src/cuda/stage1/ntt/tune.cpp)
+
+`type=13:20` 同时调优两种 CRT。ECM 的类型列表用冒号分隔，支持 0、1、13、20、71。显式列表覆盖本次命令的 `ntt_convolution` 选择，长度、digit 位宽和内存约束继续参与候选筛选。省略 `type` 时沿用配置。`auto` 默认合并 type0、1、13、20 的合格候选，宽档仍沿用 FFT3161 的自动路由。候选按 `max_exp` 升序调优，`stage1_ntt_entry` 报告类型、长度、表项上限和代表指数。 [候选生成与顺序](../../src/cuda/stage1/ntt/tune.cpp)
+
+同一长度可以有多个 `max_exp`。按 `length` 调优时，CRT 可分别在分离上限和四路融合上限选代表指数。对 type20 的 768 点变换，这两个上限分别是 20058 和 19290。指定指数和生产短调优同样按管线记录连续上限，并应用显式配置的 `ntt_bits_per_word`。例如 M18959 的测量保留 `reference_bits=18959` 和 `bpw=25`。自动位宽下两条管线的上限仍为 20058 和 19290，显式限制为 25 位时才同时降至 19200。CRT 吞吐复用仍匹配实测指数和执行形状。 [候选生成与记录](../../src/cuda/stage1/ntt/tune.cpp) · [CRT 长度与最大指数](../architecture/NTT.md#crt-长度与最大指数)
+
+省略 `naf` 时，CRT 对每个长度和代表指数粗测 w6、w8、w10、w12，沿用最小批量、内部批量和容量端点的少量测量，使用 `repeat=A:B` 中的 `A` 组。按实测通过的最大批量分档，每档选窗口最大的 NAF，各档分别进入精调。未入选窗口只保存用于续跑和选型的代表批量粗测记录。显式 `naf` 范围或 `--tune-exhaustive` 精调所有可运行的窗口。
+
+CRT 批量扫描默认采用合法的四路融合，精测使用 `repeat=A:B` 中的 `B` 组。随后在峰值批量复用 Goldilocks 的 Graph 扫描。自动模式以 16 为基线，比较 0、8、32，视结果加测 4 或 64。固定 `ntt_window_bits` 或 `ntt_profile` 时使用对应配置。显式 `find=N` 复用二分搜索，补测批量以找到超过峰值 N% 的较小档位。省略 `find` 时从实测档位选 95% 档。 [Graph 与批量搜索](../../src/cuda/stage1/ntt/tune.cpp)
+
+CRT 在最小、最大、峰值和 `find` 命中档比较分离路径。角色重合时只比较一次。每轮用与 Goldilocks 相同的结果表输出 `Single` 或 `Min`、`Max`、`Best` 和目标百分比。正式表每个角色批量只存吞吐最高的一条记录，复跑可以直接复用并打印这些结果。每次精测内部仍试跑短块，以确定正式回放量。 [批量结果与发布](../../src/cuda/stage1/ntt/tune.cpp) · [短块试跑](../../src/cuda/stage1/ntt/crt_edwards.cu)
+
+类型记录为 `stage1_crt13` 和 `stage1_crt20`。生产按设备、算术指数、B1、NAF 窗口、实际批量、分派约束和当前内存预算匹配。配置 `auto` 时与 Goldilocks 的 NAF 采样吞吐比较。开着 `[stage2] tune_runtime_enabled` 且缺少匹配记录时，CRT 短测比较最短合法长度中的分离与四路融合。最短长度只能分离时，另测首个合法融合长度。NAF 窗口自动选择时可复用调优记录，冷启动使用 6。`stage1_ntt_selection` 给出来源、类型与长度，`--ntt-diagnostics` 可核对实际的 `dataflow`。 [选型与记录匹配](../../src/cuda/stage1/ntt/tune.cpp)
 
 <a id="pm1-stage1-tune"></a>
 
@@ -63,7 +84,7 @@ P−1 调优沿用 ECM 的终端配色。蓝色的 `pm1_stage1_graph` 给出本�
 ## ECM Stage1
 
 ```text
--tune [ntt][,type=71][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force] [B1]
+-tune [ntt][,type=T[:T...]][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force] [B1]
 ```
 
 所有字段均可省略。以下示例中引号把逗号串作为一个参数传给 Windows 程序。省略 `ntt` 时也可直接写第一个字段。末尾的 B1 默认 128，原生 NAF 使用该 B1 的生产标量。
@@ -71,6 +92,7 @@ P−1 调优沿用 ECM 的终端配色。蓝色的 `pm1_stage1_graph` 给出本�
 ```powershell
 .\ecm_cuda.exe -tune
 .\ecm_cuda.exe -tune "ntt,exp=65521,repeat=2:5,time=1"
+.\ecm_cuda.exe --param e -tune "ntt,type=1:13:20,exp=19937,naf=6,batch=16" 256
 .\ecm_cuda.exe --param e -tune "exp=65521,naf=6-8,batch=1-16,time=2" 4096
 .\ecm_cuda.exe -tune "ntt,length=2560-4096,batch=8" -d 1
 .\ecm_cuda.exe --param m0 -tune "ntt,exp=8191,batch=1"

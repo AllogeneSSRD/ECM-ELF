@@ -47,9 +47,23 @@ void parse_tune(std::string spec, ecm_stage1::NttTuneGrid& grid) {
             return TuneRange{first, last};
         };
         if (key == "type") {
-            grid.prpll_type = number(value, 71, grid.pm1 ? 74 : 71);
-            if (grid.prpll_type != 71 && grid.prpll_type != 74)
-                throw std::invalid_argument("P-1 PRPLL tune type must be 71 or 74");
+            if (grid.pm1) {
+                const auto type = number(value, 0, 74);
+                if (type != 71 && type != 74) throw std::invalid_argument("P-1 tune type must be 71 or 74");
+                grid.prpll_type = type;
+            } else {
+                for (size_t start = 0;;) {
+                    const auto separator = value.find(':', start);
+                    const auto type = number(value.substr(start, separator - start), 0, 71);
+                    if (type != 0 && type != 1 && type != 13 && type != 20 && type != 71)
+                        throw std::invalid_argument("ECM tune types are 0, 1, 13, 20 and 71");
+                    if (!grid.types.empty() && grid.accepts_type(type))
+                        throw std::invalid_argument("duplicate ECM tune type");
+                    grid.types.push_back(type);
+                    if (separator == value.npos) break;
+                    start = separator + 1;
+                }
+            }
         } else if (key == "find") grid.find_percent = number(value, 1, 99);
         else if (key == "force") grid.force = number(value, 0, 1) != 0;
         else if (value.empty()) {
@@ -102,7 +116,7 @@ void print_usage(const char* prog) {
               << "Usage:\n"
               << "  " << name << " [--config FILE] [--worker N]          Run the Stage1 queue\n"
               << "  echo '<N>' | " << name << " [options] B1 [B2]    Run Stage1 on stdin\n"
-              << "  " << name << " -tune [ntt][,type=71][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
+              << "  " << name << " -tune [ntt][,type=T[:T...]][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune pm1[,ntt][,type=71|74][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P]\n"
               << R"(
@@ -175,7 +189,8 @@ GPU execution:
                        Honors -d, --param and --curve.
   --bits <P>          With --gpu-info, select one operand width (0 = all tiers).
                        With --tune ntt, select one exponent width (0 = full grid).
-  -tune, --tune       Tune ECM (ntt[,type=71]), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
+  -tune, --tune       Tune ECM (types 0, 1, 13, 20, 71), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
+                       Separate selected ECM types with ':', e.g. type=1:13:20.
                      Options include exp=P or length=L, naf=W (ECM), batch=B, time=N, repeat=A:B, find=N, force.
                        P,L,W,B accept inclusive min-max. Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).
                        Optional positional B1 defaults to 128. Use --param e --naf-w W for Edwards NAF.

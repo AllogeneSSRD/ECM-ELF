@@ -14,6 +14,7 @@ inline constexpr unsigned crt_edwards_linear_lengths[] = {512,1024,2048,4096};
 inline constexpr unsigned crt_edwards_weighted_lengths[] = {192,256,384,512,768,1024,1536,2048};
 
 inline constexpr unsigned crt_edwards_threads = 256;
+inline constexpr unsigned crt_edwards_fusion_dataflow = 1u << 15;
 inline constexpr unsigned crt_edwards_linear_limbs = 13, crt_edwards_cyclic_limbs = 7;
 inline constexpr unsigned crt_edwards_linear_carry_limit = (32 * crt_edwards_threads * crt_edwards_linear_limbs - 2) / 2;
 inline constexpr unsigned crt_edwards_cyclic_carry_limit = 32 * crt_edwards_threads * crt_edwards_cyclic_limbs;

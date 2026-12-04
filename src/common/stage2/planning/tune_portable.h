@@ -18,6 +18,7 @@
 #include <tuple>
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/ntt_sizes.h"
+#include "ecm/stage1/edwards_crt_sizes.h"
 #include "ecm/stage1/prpll_length.h"
 #include "ecm/stage1/prpll_uses.h"
 #include "ecm/stage1/ntt_uses.h"
@@ -32,8 +33,9 @@ inline constexpr unsigned pm1_format=19;
 inline constexpr unsigned pm1_backend_format=20;
 inline constexpr unsigned length_unit_format=21;
 inline constexpr unsigned edwards_prpll_format=22;
+inline constexpr unsigned edwards_crt_format=23;
 inline constexpr Word length_k=1024;
-inline bool supported_format(Word value){return value>=8 && value<=edwards_prpll_format;}
+inline bool supported_format(Word value){return value>=8 && value<=edwards_crt_format;}
 inline constexpr const char *matrix_column_order[]={
 #define ECM_STAGE2_TUNE_COLUMN(name) #name,
 #define ECM_STAGE2_TUNE_NTT_COLUMN(name)
@@ -161,6 +163,11 @@ inline constexpr const char *stage2_ntt_type="stage2_convolution";
 inline constexpr const char *linear_ntt_type="stage1_linear";
 inline constexpr const char *weighted_ntt_type="stage1_weighted";
 inline constexpr const char *edwards_prpll_ntt_type="stage1_prpll";
+inline constexpr const char *crt13_ntt_type="stage1_crt13", *crt20_ntt_type="stage1_crt20";
+inline unsigned edwards_crt_type(const Fields &s) {
+    const auto type=text(s,"ntt_type");
+    return type==crt13_ntt_type ? 13 : type==crt20_ntt_type ? 20 : 0;
+}
 inline constexpr const char *stage1_graph_ntt_kind="stage1_graph_replay";
 inline constexpr const char *stratified_naf_kind="stage1_naf_stratified";
 inline bool is_stratified_naf(const Fields &s) {
@@ -173,24 +180,44 @@ inline bool is_runtime_stage1_ntt(const Fields &s) {
 inline bool is_stage1_ntt(const Fields &s) {
     if(!s.count("ntt_type"))return false;
     const auto type=text(s,"ntt_type");
-    return type==linear_ntt_type || type==weighted_ntt_type;
+    return type==linear_ntt_type || type==weighted_ntt_type || type==crt13_ntt_type || type==crt20_ntt_type;
 }
 inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     validate_provenance(s);
     const auto n=uint(s,"length"), batch=uint(s,"batch");
     const Word log=ecm_stage1::stage1_ntt_length_log(unsigned(n));
     const auto tile=uint(s,"tile"), bpw=uint(s,"bpw"), radix=uint(s,"max_radix_bits");
+    const auto crt=edwards_crt_type(s);
+    const auto width=optional_uint(s,"reference_bits");
+    const auto flow=optional_uint(s,"dataflow");
+    if (crt) {
+        using namespace ecm_stage1;
+        const auto packing=edwards_crt_packing(crt,unsigned(width),unsigned(n),unsigned(bpw));
+        const auto cap=uint(s,"max_exp");
+        if (pm1 || text(s,"curve")!="edwards" || uint(s,"naf_window")<2 || uint(s,"naf_window")>12 ||
+            n>UINT32_MAX || width>UINT32_MAX || bpw>31 || !packing || packing->length!=n || packing->bpw!=bpw ||
+            (flow && (flow!=crt_edwards_fusion_dataflow || !packing->fused)) ||
+            cap<width || cap>UINT32_MAX ||
+            (!is_stratified_naf(s) && !is_runtime_stage1_ntt(s)))
+            throw std::runtime_error("invalid Edwards CRT Stage1 NTT packing");
+        // Weighted rows can cover a higher digit width than the measurement. The
+        // advertised cap must be a whole digit-width limit or the pipeline ceiling.
+        const auto bpw_limit=crt==20 ? unsigned((cap+n-1)/n) : unsigned(bpw);
+        if (cap!=edwards_crt_max_exp(crt,unsigned(n),bpw_limit,flow!=0))
+            throw std::runtime_error("invalid Edwards CRT Stage1 NTT max_exp");
+    }
     const bool mixed=n<=(pm1 ? ecm_stage1::pm1_ntt_mixed_limit : ecm_stage1::stage1_ntt_mixed_limit) &&
                      ecm_stage1::stage1_ntt_radix5(unsigned(n));
     const bool weighted_only=mixed || ecm_stage1::stage1_ntt_radix3(unsigned(n));
     const Word max_length=pm1 ? ecm_stage1::pm1_ntt_max_length : ecm_stage1::stage1_ntt_max_length;
-    if(!is_stage1_ntt(s) || log<1 || n>max_length ||
+    if(!is_stage1_ntt(s) || (!crt && (log<1 || n>max_length ||
        optional_uint(s,"log2_length",log)!=log ||
-       (weighted_only ? text(s,"ntt_type")!=weighted_ntt_type : n!=(Word(1)<<log)))
+       (weighted_only ? text(s,"ntt_type")!=weighted_ntt_type : n!=(Word(1)<<log)))))
         throw std::runtime_error("invalid Stage1 NTT length");
-    const Word radix2_log=ecm_stage1::stage1_ntt_length_log(ecm_stage1::stage1_ntt_radix2_length(unsigned(n)));
+    const Word radix2_log=crt ? ecm_stage1::stage1_ntt_length_log(unsigned(n % 3 ? n : n / 3)) :
+        ecm_stage1::stage1_ntt_length_log(ecm_stage1::stage1_ntt_radix2_length(unsigned(n)));
     if(!batch || batch>ecm_stage1::stage1_ntt_max_curves || !bpw || bpw>31 || (tile==0)!=(radix2_log==0) ||
-       tile>std::min(radix2_log,Word(12)) || !radix || radix>4 ||
+       tile>std::min(radix2_log,Word(12)) || (crt ? radix!=0 : !radix || radix>4) ||
        !uint(s,"passes_forward") || uint(s,"passes_forward")>radix2_log+mixed ||
        uint(s,"graph_bits")>64 || uint(s,"warp_tail")>1 || !uint(s,"repeats") ||
        !(real(s,"iter_per_s")>0) || !uint(s,"ntt_memory_bytes") ||
@@ -337,7 +364,8 @@ inline int stage1_release_order(const Fields& a,const Fields& b) {
 }
 inline bool stage1_supersedes(const Fields& a,const Fields& b) {
     if(const int order=stage1_release_order(a,b))return order>0;
-    if(a.count("uses") && b.count("uses") && a.count("sample_phase") && b.count("sample_phase")) {
+    if(((a.count("uses") && b.count("uses")) || edwards_crt_type(a)) &&
+       a.count("sample_phase") && b.count("sample_phase")) {
         const auto left = uint(a,"sample_phase"), right = uint(b,"sample_phase");
         if(left != right)
             return left > right && uint(a,"ntt_memory_bytes") <= uint(b,"ntt_memory_bytes") &&
@@ -346,6 +374,10 @@ inline bool stage1_supersedes(const Fields& a,const Fields& b) {
     return stage1_dominates(a,b);
 }
 inline bool separate_stage1_searches(const Fields& a,const Fields& b) {
+    if (edwards_crt_type(a) && edwards_crt_type(b) &&
+        (optional_uint(a,"reference_bits")!=optional_uint(b,"reference_bits") ||
+         optional_uint(a,"b1")!=optional_uint(b,"b1") ||
+         is_runtime_stage1_ntt(a)!=is_runtime_stage1_ntt(b))) return true;
     return a.count("batch_search") && b.count("batch_search") &&
            a.at("batch_scope")!=b.at("batch_scope");
 }
@@ -447,7 +479,7 @@ inline void keep_stage1_winners(std::vector<Fields>& rows) {
     };
     for(size_t i=0;i<rows.size();++i) {
         auto& row=rows[i];
-        if(is_runtime_stage1_ntt(row) || row.count("prpll_build_kernel"))continue;
+        if(is_runtime_stage1_ntt(row) || row.count("prpll_build_kernel") || edwards_crt_type(row))continue;
         const auto type=text(row,"ntt_type");
         const auto field=[&](const char* key) { return row.count(key) ? text(row,key) : std::string{}; };
         // Weighted digit widths follow p/length. Linear packing can be fixed
@@ -1012,7 +1044,7 @@ struct Profile {
         const auto limit=uint(sample,"max_exp");
         const bool historical=old_family && limit==old_cap &&
             optional_uint(sample,"reference_bits")<=old_cap;
-        if(limit!=bound && limit!=conservative && !historical)
+        if(!edwards_crt_type(sample) && limit!=bound && limit!=conservative && !historical)
             throw std::runtime_error("invalid Stage1 NTT max_exp");
         // During bulk load, look only at rows sharing this decision. Empty
         // slots are removed after loading so surviving rows keep input order.
@@ -1292,7 +1324,8 @@ struct Profile {
         const bool scaled_length=has_scaled_length(stage1_ntt) || has_scaled_length(pm1_stage1) || has_scaled_length(ntt);
         std::ostringstream out;
         if (!include_comments || comments.empty()) out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n";
-        out<<"[profile]\nformat = "<<(!edwards_prpll.empty() ? edwards_prpll_format : scaled_length ? length_unit_format : pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
+        const bool crt=std::any_of(stage1_ntt.begin(),stage1_ntt.end(),[](const Fields& row){return edwards_crt_type(row)!=0;});
+        out<<"[profile]\nformat = "<<(crt ? edwards_crt_format : !edwards_prpll.empty() ? edwards_prpll_format : scaled_length ? length_unit_format : pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
         for(const auto &c:conditions) {
             out<<"\n[condition."<<c.first<<"]\n";

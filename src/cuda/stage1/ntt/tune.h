@@ -29,7 +29,7 @@ Pm1BatchPlan select_pm1_batch(int device, const std::vector<unsigned>& exponents
                               const ecm_stage1::Stage1NttOptions&);
 
 int tune_command(const ecm_stage1::Stage1Options&, double b1, const ecm_stage1::NttTuneGrid&, bool exhaustive, unsigned seconds);
-bool goldilocks_supports_edwards(unsigned p, const ecm_stage1::Stage1NttOptions&);
+bool stage1_ntt_supports_edwards(unsigned p, const ecm_stage1::Stage1NttOptions&);
 ecm_stage1::Stage1NttOptions select_tuned_plan(const ecm_stage1::Stage1Request&, unsigned p,
                                              unsigned curves, const ecm_stage1::Stage1NttOptions&,
                                              unsigned naf_window, bool require_capacity, BatchMemory&,

@@ -1200,8 +1200,8 @@
       "fx": "algorithm(S1 CUDA)",
       "parser": "legacy",
       "description": [
-        "Auto selects Goldilocks within its range and FFT3161 for eligible CUDA Edwards tasks beyond that range. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. Both CRT choices require CUDA Edwards NAF and derive the Mersenne exponent limit from the transform length, digit width and coefficient bound. prpll-3161 (also 71) forces FFT3161 with automatic plan creation and batches selected from compatible measurements.",
-        "auto 在 Goldilocks 范围内使用 Goldilocks，超出范围的合格 CUDA Edwards 任务自动使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。13 选择 KoalaBear + Teddy Bear 线性 CRT，20 选择 2143469569 + 3984986113 加权 CRT。两种 CRT 用于 CUDA Edwards NAF，按变换长度、digit 位宽及系数界推导梅森指数上限。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。"
+        "Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements. Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. Both CRT choices derive the Mersenne exponent limit from the transform length, digit width and coefficient bound. prpll-3161 (also 71) selects FFT3161 with automatic plan creation and batches selected from compatible measurements.",
+        "CUDA Edwards NAF 的 auto 根据调优记录比较 Goldilocks 和满足条件的 CRT 计划。超出原生 NTT 范围的合格任务使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。13 选择 KoalaBear + Teddy Bear 线性 CRT，20 选择 2143469569 + 3984986113 加权 CRT。两种 CRT 按变换长度、digit 位宽及系数界推导梅森指数上限。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。"
       ]
     },
     {

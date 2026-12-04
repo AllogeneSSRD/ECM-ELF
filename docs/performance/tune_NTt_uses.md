@@ -8,6 +8,20 @@ uses = "BLOCK_WEIGHTED_CARRY=1, INVERSE_TILE_THREADS=256, CARRY_SCRATCH_REUSE=1"
 
 上面是 1024 点行的 `uses` 单元格示例。文件通过 `-tune` 生成，在 `ecm.toml` 中继续通过 `tune_file` 指定。生产通常直接使用调优结果。手动修改副本适合固定形状和批量做 A/B 对照。可用 `--ntt-diagnostics` 查看生产日志里的实际配方和 `inverse_tile_threads`。记录超出当前数值界、tile 或布局的适用条件时，生产按当前可用计划选型。
 
+## 类型 13 和 20 的四路融合
+
+CRT 的实际路径保存在 `dataflow` 的 `Edwards2XYFrequency` 位。命令调优先按满足 $4U<Q$ 时默认融合的规则扫描批量，再在单曲线、最大可用批量、峰值批量和 `find` 命中档比较分离路径。最短长度只能分离时，它仍可与更长的融合计划比较。现有 `uses` 对应 Goldilocks 内核。CRT 由各路各自的 CTA 完成逆变换，并使用固定 256 线程的块内 CRT 进位。逆向块宽、共享区复用以及拆分进位各需自己的内核实现和测量。 [CRT 分派](../../src/cuda/stage1/ntt/crt_edwards.cu) · [调优入口](../usage/TUNE.md#edwards-crt-调优)
+
+RTX 4060 Laptop GPU 的 44 条精测记录覆盖 5,003、9,689、19,937、26,003 和 49,999 位。固定 $B_1=256$、NAF 6、Graph 16、批量 1 或 16。每个计划取 4 组，平均每组用 CUDA event 计时 107–178 ms，包含 NAF 列的设备回放。建表、预热及读回在计时区间外。设备为 sm89，驱动 610.88，CUDA 13.3。SM 为 1,500 MHz，P0 遥测功耗中位数 12.94 W，范围 9.17–21.95 W。测试模块版本 0.82.0，`ecm_cuda.dll` 的 SHA-256 前缀为 `aea97b0ccfb1`。 [44 条记录](../../data/experiments/edwards_crt_tune_20261204/fusion_gpu1_ordered_upload/summary.csv) · [遥测](../../data/experiments/edwards_crt_tune_20261204/fusion_gpu1_ordered_upload/device.csv)
+
+同长度的 18 组对照均为融合更快。类型 13 降低设备时间 2.0%–18.1%，类型 20 降低 11.1%–25.7%。下列跨长度对照为批量 16 下每批处理一列的设备时间，单位 µs。 [原始调优输出](../../data/experiments/edwards_crt_tune_20261204/fusion_gpu1_ordered_upload/)
+
+| 梅森指数 | 类型 | 较短的分离计划 | 较长的融合计划 |
+| ---: | ---: | ---: | ---: |
+| 19,937 | 20 | L768，68.269 | **L1024，59.321** |
+| 26,003 | 13 | **L2048，126.204** | L4096，237.072 |
+| 26,003 | 20 | **L1024，78.322** | L1536，81.019 |
+
 ## EDWARDS_2XY_SHARED_INVERSE
 
 ```text

@@ -1,8 +1,11 @@
 #pragma once
 #include "ecm/stage1/task.h"
+#include <array>
 #include <functional>
 #include <optional>
 #include <stdexcept>
+
+struct CUstream_st;
 
 namespace ecm_mersenne_ntt {
 
@@ -25,6 +28,7 @@ struct Plan {
 };
 
 struct BudgetError : std::runtime_error { using std::runtime_error::runtime_error; };
+struct DictionaryStopped : std::runtime_error { DictionaryStopped() : std::runtime_error("Edwards dictionary stopped") {} };
 struct DeviceEdwardsSeeds {
     enum Field { EdwardsX, EdwardsY, D, A24, MontgomeryX, DoubleX, DoubleZ, FieldCount };
     // Canonical target residues in field / curve / word order.
@@ -86,6 +90,7 @@ DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<
 
 struct Control {
     TransformWorkspace* workspace = nullptr;
+    std::optional<size_t> device_budget;
     unsigned resume = 0;
     unsigned warmup_iterations = 0;
     std::function<void(const Plan&)> describe;
@@ -149,6 +154,9 @@ struct EdwardsNaf {
     mpz_srcptr check_modulus = nullptr;
     // Calibration can request canonical affine entries without a scalar replay.
     std::vector<uint32_t>* affine_output = nullptr;
+    // The consumer may enqueue work on the producer's stream. The four
+    // coordinate slots are valid until the next entry on that stream.
+    std::function<void(unsigned, const uint32_t*, std::array<unsigned,4>, CUstream_st*)> device_affine_output;
 };
 std::vector<uint32_t> auxiliary_points(int device, unsigned p, const std::vector<uint64_t>& sigmas,
                                        const ecm_stage1::Stage1NttOptions& options, TransformWorkspace* workspace = nullptr,

@@ -497,7 +497,7 @@ ntt_convolution = "auto"
 
 类型 `string` · 范围 `[auto|linear|weighted|13|20|prpll-3161]` · Worker 覆盖 `[worker.N] ntt_convolution` · 级别 `高级`。
 
-auto 在 Goldilocks 范围内使用 Goldilocks，超出范围的合格 CUDA Edwards 任务自动使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。13 选择 KoalaBear + Teddy Bear 线性 CRT，20 选择 2143469569 + 3984986113 加权 CRT。两种 CRT 用于 CUDA Edwards NAF，按变换长度、digit 位宽及系数界推导梅森指数上限。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。
+CUDA Edwards NAF 的 auto 根据调优记录比较 Goldilocks 和满足条件的 CRT 计划。超出原生 NTT 范围的合格任务使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。13 选择 KoalaBear + Teddy Bear 线性 CRT，20 选择 2143469569 + 3984986113 加权 CRT。两种 CRT 按变换长度、digit 位宽及系数界推导梅森指数上限。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。
 
 ### ntt_curve_init
 

@@ -69,8 +69,9 @@ void log_ntt_execution(const ExecutionOptions& opt, size_t modulus_bits, size_t 
             << " max_curves_in_memory=" << memory.max_curves;
     if (valid && valid != batch) details << " ntt_valid_curves=" << valid;
     if (plan.edwards_crt_type)
-        details << " ntt_max_exp=" << plan.max_exp << " ntt_fused_max_exp=" <<
-            edwards_crt_max_exp(plan.edwards_crt_type,plan.length,opt.execution.ntt.bpw,true);
+        details << " ntt_max_exp=" << edwards_crt_max_exp(plan.edwards_crt_type,plan.length,opt.execution.ntt.bpw)
+                << " ntt_fused_max_exp=" << edwards_crt_max_exp(plan.edwards_crt_type,plan.length,opt.execution.ntt.bpw,true)
+                << " ntt_plan_max_exp=" << plan.max_exp;
     if (target_bits && target_bits != modulus_bits)
         details << " target_bits=" << target_bits << " carrier_exponent=" << modulus_bits;
     log_execution_details(opt, "ntt", details.str());
@@ -354,38 +355,49 @@ void start_curve_prefetch(CurvePrefetch& buffer, mpz_srcptr modulus, unsigned p,
     });
 }
 
+void poll_host_dictionary() {
+    if (ecm_stage1_stop_requested()) throw ecm_mersenne_ntt::DictionaryStopped();
+}
+
 std::vector<uint32_t> build_host_naf_fallback(ecm_mersenne_ntt::Run& run, mpz_srcptr modulus,
-        const std::vector<uint32_t>& seeds, unsigned curves, unsigned words, unsigned window, size_t dictionary_budget) {
+        const std::vector<uint32_t>& seeds, unsigned curves, unsigned words, unsigned window, size_t dictionary_budget,
+        unsigned worker_cpu_count) {
     const size_t entries = size_t(1) << (window - 2);
     const size_t stride = size_t(curves) * words;
     const size_t table_words = 4 * entries * stride;
-    const size_t scratch_bytes = (table_words + 8 * entries * words + stride) * sizeof(uint32_t);
     if (dictionary_budget && table_words * sizeof(uint32_t) > dictionary_budget)
         throw ecm_mersenne_ntt::BudgetError("Edwards NTT host fallback exceeds naf_memory_mb");
-    if (scratch_bytes > ecm_edwards_memory::ntt_host_budget())
+    const size_t limit = ecm_edwards_memory::ntt_host_budget() / sizeof(uint32_t);
+    const size_t scratch = 8 * entries * words;
+    const size_t available = limit > table_words + stride ? limit - table_words - stride : 0;
+    if (available < scratch)
         throw ecm_mersenne_ntt::BudgetError("Edwards NTT host fallback exceeds available host memory");
-    ecm_ts_fprintf(stdout, "Stage1 NTT: GPU dictionary workspace exceeds the VRAM budget, building on the host\n");
+    const auto cpus = worker_cpu_count ? worker_cpu_count : std::max(1u,std::thread::hardware_concurrency());
+    const auto workers = std::min<size_t>({curves,cpus,available/scratch});
+    ecm_ts_fprintf(stdout,"Stage1 NTT: GPU dictionary workspace exceeds the VRAM budget, building on the host (threads=%zu)\n",workers);
 
+    poll_host_dictionary();
     std::vector<uint32_t> table(table_words);
-    run.dictionary_status.resize(curves);
-    ecm_edwards::Integer px, py, d, factor;
-    for (unsigned i = 0; i < curves; ++i) {
-        const auto* ptr = seeds.data() + size_t(i) * words;
+    run.dictionary_status.assign(curves,0);
+    run.dictionary_factors.assign(stride,0);
+    ecm_mersenne_ntt::for_host_workers(workers,curves,[&](size_t i) {
+        poll_host_dictionary();
+        ecm_edwards::Integer px, py, d, factor;
+        const auto* ptr = seeds.data() + i * words;
         mpz_import(px.v, words, -1, sizeof(uint32_t), 0, 0, ptr);
         mpz_import(py.v, words, -1, sizeof(uint32_t), 0, 0, ptr + stride);
         mpz_import(d.v, words, -1, sizeof(uint32_t), 0, 0, ptr + 2 * stride);
-        const auto status = ecm_edwards::ntt::affine_dictionary(table, curves, i, words, window,
-                                                               px.v, py.v, d.v, modulus, factor.v);
-        if (status == ecm_edwards::Setup::Ready) continue;
+        const auto status = ecm_edwards::ntt::affine_dictionary(table,curves,unsigned(i),words,window,
+                                                               px.v,py.v,d.v,modulus,factor.v,poll_host_dictionary);
+        if (status == ecm_edwards::Setup::Ready) return;
         if (status == ecm_edwards::Setup::Factor) {
             run.dictionary_status[i] = 1;
-            run.dictionary_factors.resize(stride);
-            mpz_export(run.dictionary_factors.data() + size_t(i) * words, nullptr,
+            mpz_export(run.dictionary_factors.data() + i * words, nullptr,
                        -1, sizeof(uint32_t), 0, 0, factor.v);
         } else {
             run.dictionary_status[i] = 2;
         }
-    }
+    });
     return table;
 }
 } // namespace
@@ -472,8 +484,8 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
         phase = FailureSource::Preparation;
 
         const size_t entries = naf_window ? size_t(1) << (naf_window - 2) : 0;
-        const bool gpu_dictionary = prpll || (!crt_type && ecm_edwards::ntt::production_device_dictionary(
-            p, curves, naf_window, opt.execution.ntt.naf_gpu_min_bits));
+        const bool gpu_dictionary = prpll || ecm_edwards::ntt::production_device_dictionary(
+            p, curves, naf_window, opt.execution.ntt.naf_gpu_min_bits);
         const bool automatic_dictionary = !std::getenv("ECM_EDWARDS_NTT_DICTIONARY");
         const size_t budget = size_t(opt.execution.naf_memory_mb) * ecm_edwards_memory::mb;
         const size_t dictionary_slots = !naf_window ? 0 : gpu_dictionary ? 3 : 4 * entries;
@@ -630,7 +642,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 auto& table = gpu_dictionary ? legacy_table : dictionary;
                 const auto status = ecm_edwards::ntt::affine_dictionary(table, gpu_dictionary ? 1 : curves,
                     gpu_dictionary ? 0 : i, words,
-                    naf_window, px.v, py.v, d.v, N, factors[i]);
+                    naf_window, px.v, py.v, d.v, N, factors[i],poll_host_dictionary);
                 host_points_ms += milliseconds_since(points_started);
                 ++host_dictionary_curves;
                 if (gpu_dictionary && status == ecm_edwards::Setup::Ready)
@@ -752,11 +764,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 memory.naf_budget_mb = opt.execution.naf_memory_mb;
                 memory.max_curves = 1;
             }
-            if (crt_type) {
-                workspace.reset();
-                memory = ecm_mersenne_ntt::edwards_crt_capacity(opt.execution.device_index,unsigned(p),
-                    naf_window,opt.execution.naf_memory_mb,opt.execution.ntt);
-            }
+            if (crt_type) workspace.reset();
             control.resume = snapshot.cursor;
             control.describe = [&](const ecm_mersenne_ntt::Plan& plan) {
                 executed_plan = plan;
@@ -831,11 +839,11 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             phase = FailureSource::Device;
             const auto plan_started = Clock::now();
             auto* plan_cache = opt.ntt_plan_cache;
-            const bool reuse = !crt_type && !prpll && plan_cache && !has_checkpoint && plan_cache->p == p &&
+            const bool reuse = !prpll && plan_cache && !has_checkpoint && plan_cache->p == p &&
                 plan_cache->batch >= batch && plan_cache->window == naf_window &&
                 ecm_mersenne_ntt::reuse_tuned_plan(request,unsigned(p),batch,naf_window,plan_cache->options,memory);
             if (plan_cache) plan_cache->reused = reuse;
-            const auto selected = crt_type ? opt.execution.ntt : prpll ? (prpll_init_plan ? *prpll_init_plan :
+            const auto selected = prpll ? (prpll_init_plan ? *prpll_init_plan :
                 ecm_mersenne_ntt::select_edwards_prpll_plan(opt.execution.device_index,
                     unsigned(p), naf_window, batch, opt.execution.ntt)) : reuse ? plan_cache->options :
                 ecm_mersenne_ntt::select_tuned_plan(request,unsigned(p),batch,opt.execution.ntt,
@@ -853,12 +861,16 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             if (carrier) naf.check_modulus = N;
             if (gpu_dictionary && !prpll && automatic_dictionary)
                 naf.host_fallback = [&](ecm_mersenne_ntt::Run& run) {
-                    return build_host_naf_fallback(run, N, dictionary, batch, words, naf_window, budget);
+                    return build_host_naf_fallback(run,N,dictionary,batch,words,naf_window,budget,opt.execution.worker_cpu_count);
                 };
             const double host_init_ms = milliseconds_since(naf_started) + restore_encoding_ms;
             const auto cuda_started = Clock::now();
-            auto run = crt_type ? ecm_mersenne_ntt::edwards_crt_naf(opt.execution.device_index,unsigned(p),
-                 batch,initial,naf,selected,control)
+            const auto run_crt = [&] {
+                workspace.reset();
+                return ecm_mersenne_ntt::edwards_crt_naf(opt.execution.device_index,
+                    unsigned(p),batch,initial,naf,selected,control);
+            };
+            auto run = selected.edwards_crt_type() ? run_crt()
                 : prpll ? ecm_mersenne_ntt::edwards_prpll_naf(opt.execution.device_index, unsigned(p),
                  batch, initial, naf, selected, control)
                 : naf_window ? ecm_mersenne_ntt::edwards_naf(opt.execution.device_index, unsigned(p),
@@ -894,7 +906,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     encoding_ms, curve_setup_ms, all_host_points_ms, run.dictionary_device_wall_ms,
                     init_ms - encoding_ms - curve_setup_ms - all_host_points_ms - run.dictionary_device_wall_ms,
                     entries, size_t(host_dictionary_curves) +
-                        (run.dictionary_fallback_host_bytes ? batch : 0), size_t(batch));
+                        (run.dictionary_fallback_host_bytes ? batch : 0), run.dictionary_built_on_gpu ? size_t(batch) : 0);
             }
             ecm_ts_fprintf(stdout, "stage1_ntt_timing: %s=%u device_ms=%.3f wall_ms=%.3f "
                 "setup_ms=%.3f readback_ms=%.3f stopped=%u\n",
@@ -986,18 +998,19 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             ecm_ts_fprintf(stdout,"stage1_ntt_finish: normalize_ms=%.3f classify_ms=%.3f checkpoint_ms=%.3f overlap=%u\n",
                            normalize_ms,classify_ms,checkpoint_ms,
                            unsigned(overlap));
-            if (!crt_type && !prpll && plan_cache && naf_window == requested_window && valid == curves && fallback.empty() &&
+            if (!prpll && plan_cache && naf_window == requested_window && valid == curves && fallback.empty() &&
                 std::none_of(run.dictionary_status.begin(),run.dictionary_status.end(),
                              [](unsigned status) { return status != 0; })) {
                 plan_cache->p = unsigned(p);
                 plan_cache->batch = batch;
                 plan_cache->window = naf_window;
                 plan_cache->options = selected;
-                plan_cache->options.convolution = executed_plan.weighted ? NttConvolution::Weighted : NttConvolution::Linear;
+                if (!executed_plan.edwards_crt_type)
+                    plan_cache->options.convolution = executed_plan.weighted ? NttConvolution::Weighted : NttConvolution::Linear;
                 plan_cache->options.length = executed_plan.length;
-                plan_cache->options.bpw = executed_plan.bpw;
+                if (executed_plan.edwards_crt_type != 20) plan_cache->options.bpw = executed_plan.bpw;
             }
-            if (!crt_type && !prpll && opt.execution.ntt.observe_batch && naf_window == requested_window && !control.resume &&
+            if (!prpll && opt.execution.ntt.observe_batch && naf_window == requested_window && !control.resume &&
                 fallback.empty() && valid == curves &&
                 std::none_of(run.dictionary_status.begin(), run.dictionary_status.end(),
                              [](unsigned status) { return status != 0; }))
@@ -1085,6 +1098,8 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
         if (observation)
             ecm_mersenne_ntt::record_production_sample(request, observation->plan, observation->run,
                                                       observation->valid, observation->batch, observation->seconds);
+    } catch (const ecm_mersenne_ntt::DictionaryStopped&) {
+        result.stop();
     } catch (const ecm_stage1_checkpoint::Error& error) {
         result.fail(FailureSource::Persistence);
         ecm_ts_fprintf(stderr, "ERROR: GPU Stage1 NTT checkpoint: %s\n", error.what());

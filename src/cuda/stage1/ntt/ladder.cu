@@ -10,6 +10,7 @@
 #include "ecm/stage1/ntt_sizes.h"
 #include "ecm/stage1/ntt_length.h"
 #include "ecm/integer.h"
+#include "ecm/platform/stop.h"
 #include "../../../../kernels/cuda/stage1_ntt_radix5.cuh"
 #include "../../../cuda/ntt/runtime.h"
 #include "../../../../kernels/cuda/stage1_ntt_dataflow.cuh"
@@ -892,13 +893,14 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     };
     check_residues(initial);
     unsigned entries = 0;
+    const bool export_affine = naf && (naf->affine_output || naf->device_affine_output);
     if (naf) {
         if (naf->window < 2 || naf->window > 12 || naf->digits.size() != count ||
             control->warmup_iterations || control->modular_square_probe)
             throw std::invalid_argument("invalid Edwards NTT NAF request");
         entries = 1u << (naf->window - 2);
-        if (naf->affine_output && (!naf->build_dictionary || naf->host_fallback ||
-            naf->affine_output->size() != 4 * entries * stride))
+        if (export_affine && (!naf->build_dictionary || naf->host_fallback ||
+            (naf->affine_output && (naf->device_affine_output || naf->affine_output->size() != 4 * entries * stride))))
             throw std::invalid_argument("invalid affine dictionary output");
         if (!describe_only && naf->dictionary.size() != (naf->build_dictionary ? 3 : 4 * entries) * stride)
             throw std::invalid_argument("invalid Edwards NTT NAF dictionary size");
@@ -987,6 +989,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     if (pfa) result.dataflow |= PfaRadix5;
     if (coalesced) result.dataflow |= CoalescedRadix5;
     result.budget_bytes = memory_budget(free_before, options.memory_mib);
+    if (control && control->device_budget) result.budget_bytes = std::min(result.budget_bytes,*control->device_budget);
     auto observe_memory = [&] {
         size_t free_now = 0;
         CK(cudaMemGetInfo(&free_now, &total));
@@ -1020,7 +1023,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const auto* resolved = control ? &overrides : nullptr;
     fuse_describe(ctx,width,log,omega2,inv2,true,resolved);
     // A table export needs only the five spectra for 2P and one for d.
-    unsigned fixed_planes = pm1 ? 0 : naf && naf->affine_output ? 6 : naf ? 4 * entries : 2;
+    unsigned fixed_planes = pm1 ? 0 : export_affine ? 6 : naf ? 4 * entries : 2;
     const size_t dictionary_bytes = naf ? size_t(fixed_planes) * sizeof(U) * curves * s.length : 0;
     bool gpu_dictionary = naf && naf->build_dictionary;
     const size_t dictionary_workspace = gpu_dictionary ? 4ull * entries * stride * sizeof(uint32_t) : 0;
@@ -2081,6 +2084,11 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         Event dictionary_begin, dictionary_end;
         CK(cudaEventRecord(dictionary_begin.value, q));
         if (gpu_dictionary) {
+            const auto poll_dictionary = [&](unsigned entry) {
+                if (naf->device_affine_output && !(entry % 16) && ecm_stage1_stop_requested())
+                    throw DictionaryStopped();
+            };
+            poll_dictionary(0);
             // Extra storage is transient: projective X/Y and the complete Z
             // product tree. Each level overwrites its children with inverses.
             Buffer<uint32_t> work(4ull * entries * stride);
@@ -2118,6 +2126,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                 copy_planes(Stage1DictionaryCopies<3>{{slot(x),slot(y),slot(z)},{xy(0,0),xy(0,1),tree(entries)}});
                 mul(2,1,{x,y},{0},{1},{t});
                 for (unsigned entry=1; entry<entries; ++entry) {
+                    poll_dictionary(entry);
                     add_inputs(std::false_type{},1,{{x},{y},{Sum},0},{});
                     multiply_dictionary(0, 0);
                     mul(1,1,{z},{0},{9},{DA});
@@ -2130,6 +2139,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             // Two sibling pairs per call. Ascend with Z_left * Z_right.
             for (unsigned end=entries; end>1; end/=2) {
                 for (unsigned node=end/2; node<end; node+=2) {
+                    poll_dictionary(node);
                     const bool pair = node+1<end;
                     if (pair) {
                         copy_planes(Stage1DictionaryCopies<4>{{slot(A),slot(B),slot(C),slot(D)},
@@ -2146,6 +2156,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             std::vector<uint32_t> roots(stride);
             CK(cudaMemcpyAsync(roots.data(), tree(1), bytes, cudaMemcpyDeviceToHost,q));
             CK(cudaStreamSynchronize(q));
+            poll_dictionary(0);
             invert_dictionary_roots(p, s.words, curves, entries, naf->check_modulus, roots, result,
                 [&](unsigned lane, auto& leaves) {
                     CK(cudaMemcpy2DAsync(leaves.data(),s.words*sizeof(uint32_t),
@@ -2158,12 +2169,14 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             // Descend with inverse_parent * sibling. Both products consume
             // the old children before either child is overwritten.
             for (unsigned node=1; node<entries; ++node) {
+                poll_dictionary(node);
                 copy_planes(Stage1DictionaryCopies<3>{{slot(A),slot(B),slot(C)},
                                                       {tree(node),tree(2*node),tree(2*node+1)}});
                 mul(3,2,{A,B,C},{0,0},{2,1},{AA,BB});
                 copy_planes(Stage1DictionaryCopies<2>{{tree(2*node),tree(2*node+1)},{slot(AA),slot(BB)}});
             }
             for (unsigned entry=0; entry<entries; ++entry) {
+                poll_dictionary(entry);
                 copy_planes(Stage1DictionaryCopies<3>{{slot(x),slot(y),slot(z)},
                                                       {xy(entry,0),xy(entry,1),tree(entries+entry)}});
                 mul(3,2,{x,y,z},{0,1},{2,2},{x,y});
@@ -2176,11 +2189,12 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                         CK(cudaMemcpyAsync(out,slot(coord),bytes,cudaMemcpyDeviceToHost,q));
                         out += stride;
                     }
+                } else if (naf->device_affine_output) {
+                    naf->device_affine_output(entry,state.data,{x,y,D,Sum},q);
                 } else forward_inputs(fixed.data + size_t(4) * entry * plane, 4, {{x,y,D,Sum}});
             }
             CK(cudaStreamSynchronize(q));
             observe_memory();
-            if (naf->affine_output) return result;
         } else {
             const auto& table = naf->build_dictionary ? fallback_table : naf->dictionary;
             for (unsigned entry=0; entry<entries; ++entry) {
@@ -2195,6 +2209,10 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         CK(cudaEventElapsedTime(&elapsed_ms, dictionary_begin.value, dictionary_end.value));
         result.dictionary_gpu_ms = elapsed_ms;
         result.dictionary_device_wall_ms = 1000 * (now_s() - device_dictionary_start);
+        if (export_affine) {
+            result.setup_seconds = now_s() - prep;
+            return result;
+        }
     }
     Graph full, tail, warm_tail;
     std::array<Graph, 7> zero_graphs;

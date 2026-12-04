@@ -196,6 +196,15 @@ ECM-ELF 0.82.0 本地构建，EXE `4be4c2abcc78`，CUDA DLL `ec0dbe30b56d`，CUD
 
 两种 CRT 后端按变换长度推导指数上限。加权分别取单乘积和四路融合的连续范围，首个越界指数后的零散允许值不参与计划。主机测试逐个核验所有加权长度的连续范围。CUDA DLL `c7153b6d12b1` 在 4060 Laptop 通过 12 档共 24 条曲线的独立末点核验和双向跨类型续算。新覆盖的低位宽包括 `13` 的 M521 和 `20` 的 M4253。上沿用例包括 `13` 的 M51199，以及 `20` 的 M50023 四路融合与 M52069 分开归约。4096 点的 `13` 拒绝 M51201，2048 点的 `20` 拒绝 M52074 和 M52224。M51199 和 M52069 另分别通过管理员 memcheck 和 synccheck。M9689 的 Goldilocks 线性 1024 点与加权 512 点输出也逐值一致。 [长度表](../architecture/NTT.md#crt-长度与最大指数) · [主机容量验证](../../data/experiments/edwards_crt_continuous_20261204/test_capacity.log) · [CUDA 边界与续算](../../data/experiments/edwards_crt_continuous_20261204/accept_gpu1.log) · [Sanitizer](../../data/experiments/edwards_crt_continuous_20261204/sanitizer_bounds.log)
 
+### GPU 直接生成 CRT 字典验证
+
+RTX 4060 Laptop 使用本地 0.82.0 CUDA DLL，SHA-256 前缀 `fd69df17ec57`。GPU 起测前空闲，驱动未报告该卡的功耗上限，运行中未采集功耗。固定 type20、NAF10、连续 sigma 从 26 开始、`B1=32`，每种输入新启动一次。`device_dictionary_ms` 计入设备建表、主机根求逆和 CRT 前向变换。`stage1_ntt_naf_init` 还包含 NAF 编码、曲线准备和其余 CUDA 初始化。
+
+- M18959，768 点、511 条曲线，设备建表 1.026 秒，NAF 初始化 1.872 秒，主机字典种子 3.47 MiB。 [运行日志](../../data/experiments/crt_dictionary_gpu_20261204/large_M18959_511_gpu1/run.log#L19)
+- M25841，1024 点、300 条曲线，设备建表 0.727 秒，NAF 初始化 1.469 秒，主机字典种子 2.77 MiB。 [运行日志](../../data/experiments/crt_dictionary_gpu_20261204/large_M25841_300_gpu1/run.log#L19)
+
+两批的 `host_points_ms` 均为 0。另测 type13、type20 的主机与 GPU 构表保存点对照、显存受限时的 GMP 回退与停止、承载余因子的因子分类，以及异常分母的 x-only 重放。两种类型均通过管理员 memcheck 和 synccheck。当前实现见 [NTT 架构](../architecture/NTT.md#edwards-stage1-的-crt-后端)。 [回归入口](../../tools/test/test_stage1_ntt_production.py#L135) · [Sanitizer 记录](../../data/experiments/crt_dictionary_gpu_20261204/sanitizer.log)
+
 ## 复现
 
 在仓库根目录运行。每次计时使用一个新的输出目录，保留每轮结果、二进制摘要和整卡遥测。

@@ -832,7 +832,7 @@ static bool validate_stage1_task(NormalizedStage1Task& task, std::string& error)
             const auto p = identity.handoff_factors.empty() ? bits : identity.handoff_n;
             if (p <= pm1_ntt_max_exponent && prpll_3161_width_supported(unsigned(p), ntt.length, ntt.bpw) &&
                 (p > stage1_ntt_max_exponent || ntt.length > stage1_ntt_max_length ||
-                 ((ntt.length || ntt.bpw) && !ecm_mersenne_ntt::goldilocks_supports_edwards(unsigned(p), ntt))))
+                 ((ntt.length || ntt.bpw) && !ecm_mersenne_ntt::stage1_ntt_supports_edwards(unsigned(p), ntt))))
                 ntt.convolution = NttConvolution::Prpll3161;
         }
 #endif

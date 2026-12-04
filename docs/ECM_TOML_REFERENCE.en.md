@@ -497,7 +497,7 @@ ntt_convolution = "auto"
 
 Type `string` · Range `[auto|linear|weighted|13|20|prpll-3161]` · Worker override `[worker.N] ntt_convolution` · Level `advanced`.
 
-Auto selects Goldilocks within its range and FFT3161 for eligible CUDA Edwards tasks beyond that range. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. Both CRT choices require CUDA Edwards NAF and derive the Mersenne exponent limit from the transform length, digit width and coefficient bound. prpll-3161 (also 71) forces FFT3161 with automatic plan creation and batches selected from compatible measurements.
+Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements. Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. Both CRT choices derive the Mersenne exponent limit from the transform length, digit width and coefficient bound. prpll-3161 (also 71) selects FFT3161 with automatic plan creation and batches selected from compatible measurements.
 
 ### ntt_curve_init
 
