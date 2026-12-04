@@ -6,6 +6,7 @@
 
 #include <array>
 #include <chrono>
+#include <type_traits>
 
 namespace ecm_mersenne_ntt {
 namespace {
@@ -120,9 +121,10 @@ __global__ void negative_factors(uint32_t* output, const uint32_t* state, const 
     });
 }
 
-template<class Field, bool Linear, bool Cubic>
+template<class Field, bool Linear, bool Cubic, unsigned InverseThreads = kernels::threads>
 Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
-            const Stage1NttOptions& options, const Control& control, const BatchMemory& memory, unsigned samples) {
+            const Stage1NttOptions& options, const Control& control, const BatchMemory& memory, unsigned samples,
+            unsigned forward_threads = kernels::threads) {
     using V = typename Field::value;
     constexpr unsigned threads = kernels::threads;
     const auto shape = plan.shape;
@@ -156,7 +158,8 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     description.digits = shape.digits;
     description.tile = log_width;
     description.window = graph_limit;
-    description.tile_threads = description.inverse_tile_threads = threads;
+    description.tile_threads = forward_threads;
+    description.inverse_tile_threads = InverseThreads;
     description.tile_smem_bytes = unsigned(smem);
     description.inverse_tile_smem_bytes = unsigned(inverse_smem);
     description.passes = 1;
@@ -204,9 +207,9 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(smem)));
     }
     if (inverse_smem > 45056) {
-        check(cudaFuncSetAttribute(kernels::inverse<Field,false,Cubic,false,true,Linear,true,Linear>,
+        check(cudaFuncSetAttribute(kernels::inverse<Field,false,Cubic,false,true,Linear,true,Linear,InverseThreads>,
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
-        if (plan.fused) check(cudaFuncSetAttribute(kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear>,
+        if (plan.fused) check(cudaFuncSetAttribute(kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear,InverseThreads>,
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
     }
 
@@ -226,7 +229,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             producer.check_modulus = naf.check_modulus;
             producer.device_affine_output = [&](unsigned entry,const uint32_t* input,std::array<unsigned,4> slots,
                                                cudaStream_t producer_stream) {
-                kernels::forward<Field,false,Cubic,true,Linear,true><<<4*shape.curves,threads,smem,producer_stream>>>(
+                kernels::forward<Field,false,Cubic,true,Linear,true><<<4*shape.curves,forward_threads,smem,producer_stream>>>(
                     dictionary.data + 4*plane*entry,input,shape,tables,{{slots[0],slots[1],slots[2],slots[3]}});
                 check(cudaGetLastError());
             };
@@ -274,7 +277,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         check(cudaMemGetInfo(&free_after,&total));
         result.observed_bytes = free_before > free_after ? free_before - free_after : 0;
         check(cudaEventRecord(start.value,q));
-        kernels::forward<Field,false,Cubic,true,Linear><<<4*entries*shape.curves,threads,smem,q>>>(
+        kernels::forward<Field,false,Cubic,true,Linear><<<4*entries*shape.curves,forward_threads,smem,q>>>(
             dictionary.data,uploaded.data,shape,tables);
         check(cudaGetLastError());
         check(cudaEventRecord(end.value,q));
@@ -289,18 +292,19 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         all_max.back() >>= (32-shape.p%32)%32;
         const Buffer<uint32_t> uploaded(all_max.size());
         check(cudaMemcpyAsync(uploaded.data,all_max.data(),all_max.size()*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
-        kernels::forward<Field,false,Cubic,true,Linear><<<1,threads,smem,q>>>(bias.data,uploaded.data,shape,tables);
+        kernels::forward<Field,false,Cubic,true,Linear><<<1,forward_threads,smem,q>>>(bias.data,uploaded.data,shape,tables);
         kernels::square_bias<Field><<<1,threads,0,q>>>(bias.data,shape.length);
         check(cudaGetLastError());
         check(cudaStreamSynchronize(q));
     }
 
     const auto transform = [&](const uint32_t* input, unsigned count, layout::Indices indices) {
-        kernels::forward<Field,false,Cubic,true,Linear,true><<<count*shape.curves,threads,smem,q>>>(
+        kernels::forward<Field,false,Cubic,true,Linear,true><<<count*shape.curves,forward_threads,smem,q>>>(
             spectrum.data,input,shape,tables,indices);
     };
     const auto multiply = [&](uint32_t* dst,const V* rhs,unsigned count,layout::Indices a,layout::Indices b) {
-        kernels::inverse<Field,false,Cubic,false,true,Linear,true,Linear><<<dim3(shape.curves,count),threads,inverse_smem,q>>>(
+        kernels::inverse<Field,false,Cubic,false,true,Linear,true,Linear,InverseThreads>
+            <<<dim3(shape.curves,count),InverseThreads,inverse_smem,q>>>(
             dst,spectrum.data,rhs,shape,tables,a,b);
     };
     const auto sums = [&](uint32_t* dst,const uint32_t* a,const uint32_t* b,unsigned count,
@@ -314,7 +318,8 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     const auto step = [&](int digit) {
         transform(state.data,3,{{0,1,2}});
         if (plan.fused) {
-            kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear><<<dim3(shape.curves,4),threads,inverse_smem,q>>>(
+            kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear,InverseThreads>
+                <<<dim3(shape.curves,4),InverseThreads,inverse_smem,q>>>(
                 efg.data,spectrum.data,bias.data,shape,tables);
         } else {
             multiply(products.data,spectrum.data,4,{{0,1,2,0}},{{0,1,2,1}});
@@ -521,9 +526,24 @@ Run edwards_crt_naf(int device, unsigned p, unsigned curves, const std::vector<u
     if (curves > memory.max_curves) throw BudgetError("Edwards CRT NTT exceeds its batch memory budget");
     if (options.edwards_crt_type() == 13)
         return execute<kernels::KoalaTeddy,true,false>(device,plan,initial,naf,options,control,memory,samples);
-    if (plan.shape.length % 3 == 0)
-        return execute<kernels::Dual,false,true>(device,plan,initial,naf,options,control,memory,samples);
-    return execute<kernels::Dual,false,false>(device,plan,initial,naf,options,control,memory,samples);
+    constexpr unsigned short_inverse_threads = 128;
+    const auto length = plan.shape.length;
+    const bool short_batch = length <= 512 && curves >= 128 &&
+        plan.shape.words <= short_inverse_threads * ecm_stage1::crt_edwards_cyclic_limbs;
+    // The 192-point first radix-3 layer has 64 butterflies even for a small batch.
+    // The smaller inverse block trades limb parallelism for better block occupancy.
+    unsigned forward_threads = kernels::threads;
+    if (short_batch) forward_threads = length <= 256 ? 64 : 128;
+    else if (length == 192) forward_threads = 64;
+    const auto weighted = [&](auto cubic) {
+        if (short_batch)
+            return execute<kernels::Dual,false,decltype(cubic)::value,short_inverse_threads>(
+                device,plan,initial,naf,options,control,memory,samples,forward_threads);
+        return execute<kernels::Dual,false,decltype(cubic)::value>(
+            device,plan,initial,naf,options,control,memory,samples,forward_threads);
+    };
+    if (length % 3 == 0) return weighted(std::true_type{});
+    return weighted(std::false_type{});
 }
 
 } // namespace ecm_mersenne_ntt

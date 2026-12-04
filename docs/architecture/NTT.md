@@ -29,7 +29,11 @@ Solinas 型这一组按已登记素数的低权重形式识别，具体内核可
 
 两个残数以 8 字节频点保存。13 使用补零线性卷积，逆向 CRT 后块内完成整数进位，再按 $2^p\equiv1\pmod{2^p-1}$ 折叠。20 使用基域加权，支持二次幂和 $3\cdot 2^k$，逆向去权和 CRT 后直接做循环进位。两种计划先检查单乘积上界 $U<Q$，满足 $4U<Q$ 时在频域组合 Edwards 首层四路；紧容量形状先分别归约乘积再组装坐标。连续零列复用按长度缓存的 CUDA Graph，非零列绑定对应频域字典项。批量按频谱和建表工作区预算筛选。GPU 建表的临时工作区在主循环前释放。 [双模算术](../../src/cuda/stage1/ntt/crt32.cuh) · [原型与生产对照](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
 
-线性 CUDA 路径把 digit 打包与第一层 radix-4 合并。输入最多占半个变换，首层直接使用两个可能含数据的四分区。逆变换后只对线性积的前 $2d-1$ 个系数去归一化并执行 CRT，limb 汇集也只读取该区间。 [打包与首层蝶形](../../src/cuda/stage1/ntt/crt32.cuh#L353) · [逆变换与重构](../../src/cuda/stage1/ntt/crt32.cuh#L557)
+线性 CUDA 路径把 digit 打包与第一层 radix-4 合并。输入最多占半个变换，首层直接使用两个可能含数据的四分区。逆变换后只对线性积的前 $2d-1$ 个系数去归一化并执行 CRT，limb 汇集也只读取该区间。 [打包与首层蝶形](../../src/cuda/stage1/ntt/crt32.cuh#L374) · [逆变换与重构](../../src/cuda/stage1/ntt/crt32.cuh#L546)
+
+加权 CUDA 路径在正变换首层读取并加权 digit。在逆变换尾层，每个蝶形对输出去权并做 CRT 重构，直接把整数系数写入共享内存，供后续 limb 汇集和循环进位使用。二次幂长度在 radix-4 蝶形融合，三倍长度在 radix-3 蝶形融合。四路频域组合与分开归约共用这两个变换入口。 [正向首层](../../src/cuda/stage1/ntt/crt32.cuh#L411) · [逆向尾层](../../src/cuda/stage1/ntt/crt32.cuh#L585)
+
+类型 20 按长度和实际批量选择正向／逆向线程数。192 点正向使用 64 线程。至少 128 条曲线且满足每线程 limb 容量时，192／256 点使用 64／128 线程，384／512 点使用 128／128 线程。其余正向／逆向入口各自使用 256 线程。逆向使用与线程块大小一致的 CUB carry scan，诊断日志分别输出 `tile_threads` 和 `inverse_tile_threads`。[线程块选型](../../src/cuda/stage1/ntt/crt_edwards.cu#L529) · [块内进位](../../src/cuda/stage1/ntt/crt32.cuh#L459)
 
 ### CRT 长度与最大指数
 

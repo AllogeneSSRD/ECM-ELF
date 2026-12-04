@@ -213,6 +213,38 @@ RTX 4060 Laptop、CUDA 13.3、驱动 610.88。冻结基线为 0.82.0 CUDA DLL `5
 
 独立探针通过 1,197 个 GMP 输出核对和五项越界拒绝。M9689／1024、NAF4、两条曲线 GPU 建表通过管理员 memcheck、synccheck 和共享内存 initcheck。 [GMP 对照](../../data/experiments/crt13_linear_optimization_20261204/probe_checks.log) · [Sanitizer 记录](../../data/experiments/crt13_linear_optimization_20261204/sanitizer.log)
 
+### Type20 加权变换边界融合
+
+正向首层合并 digit 读取、加权与蝶形。逆向尾层直接完成去权和 CRT 重构，把系数交给块内 limb 汇集与循环进位。二次幂长度使用 radix-4，混合长度使用 radix-3。算术路径见 [NTT 架构](../architecture/NTT.md#edwards-stage1-的-crt-后端)。
+
+2026-12-04 在 RTX 4060 Laptop 用 CUDA 13.3、驱动 610.88，配对比较 RTX 4070 Ti 位宽矩阵使用过的 CUDA DLL `01fdbcd1e450`、仅正向首层融合的 `d3e05a568e88` 和正逆两端融合的 `1a0b4094b3d7`。固定 type20、NAF8、64 列／Graph、sigma 从 26 开始，各档选定同一 B1、长度和批量。192–2048 点共 10 个条件，每个条件五对独立进程并交替顺序。按设备主循环 CUDA event 计算每列耗时，初始化、字典与结果回读另计。配对样本复核执行形状、融合模式及每条曲线保存点。[正向试验](../../data/experiments/crt20_weighted_optimization_20261204/ab_forward/summary.csv) · [正逆融合汇总](../../data/experiments/crt20_weighted_optimization_20261204/summary.csv) · [采集脚本和原始日志](../../data/experiments/crt20_weighted_optimization_20261204/)
+
+128 曲线时，仅正向首层融合的配对降时为 1.6%–3.1%。正逆两端融合的九档降时为 1.7%–5.6%，中位数 4.1%。M9689／384 点从 127.89 降至 121.05 µs／列，M49999／2048 点从 630.71 降至 595.29 µs／列。M51199／2048 点使用分开归约，从 706.86 降至 671.53 µs／列。M5003／192 点的 16 曲线档配对降时 1.3%。150 ms 遥测中使用率至少 30% 的 329 个样本均为 1500 MHz，板功耗为 4.85–24.81 W，中位数 13.50 W。49,999 位的一次主机内存预检失败后，2048 点两档重新配对采样。[初轮日志](../../data/experiments/crt20_weighted_optimization_20261204/ab_combined.log) · [2048 点复测](../../data/experiments/crt20_weighted_optimization_20261204/ab_combined_high.log) · [遥测汇总](../../data/experiments/crt20_weighted_optimization_20261204/summary.log)
+
+512 曲线每档另测三对。M9689／384 点以 B1=768 测得 450.14 → 426.48 µs／列，配对降时 5.25%。M49999／2048 点以 B1=256 测得 2399.35 → 2263.13 µs／列，配对降时 5.69%。使用率至少 30% 的 86 个样本均为 1500 MHz，板功耗为 3.36–41.58 W，中位数 18.57 W。[512 曲线对照](../../data/experiments/crt20_weighted_optimization_20261204/ab_large/summary.csv) · [512 曲线遥测](../../data/experiments/crt20_weighted_optimization_20261204/ab_large/telemetry.csv)
+
+独立探针通过 1,197 个 GMP 输出和五项非法形状核对。生产回归覆盖 type20 的 M50023 四路融合上沿、M52069 分开归约、type13 与 type20 双向续算和 Stage2 交接。GPU 构表与主机字典的末点一致，显存受限回退、实际余因子检查和 x-only 重放均通过。管理员 Compute Sanitizer 在 M19937／768 点单乘积和 M49999／2048 点四路组合上通过 memcheck、synccheck 和共享内存 initcheck。[GMP 核对](../../data/experiments/crt20_weighted_optimization_20261204/probe_combined_checks.log) · [生产回归](../../data/experiments/crt20_weighted_optimization_20261204/production.log) · [建表回归](../../data/experiments/crt20_weighted_optimization_20261204/dictionary.log) · [Sanitizer 记录](../../data/experiments/crt20_weighted_optimization_20261204/sanitizer.log)
+
+### Type20 短变换线程块
+
+按正向和逆向独立筛选 64／128／256 线程。逆向块必须容纳当前全部 limb，carry scan 按实际线程数实例化。生产选型使用两卡都受益的组合。192／256 点在至少 128 条活跃曲线时使用 64／128，384／512 点使用 128／128。192 点的小批量使用 64／256。768／1024 点的筛选收益较小，保留 256／256。[线程选择](../architecture/NTT.md#edwards-stage1-的-crt-后端)
+
+2026-12-04 使用 RTX 4070 Ti 和 RTX 4060 Laptop，CUDA 13.3、驱动 610.88。筛选版 DLL 为 `9ed9bed8bcc8`。最终版 `353f6bceb156` 与上一轮正逆融合版 `1a0b4094b3d7` 配对复测。每档固定指数、长度、批量、B1、NAF6、64 列／Graph 和 sigma 起点 26，交替启动三对独立生产进程。共复测 23 档、138 批，核对实际线程数、变换计划及每条保存点。耗时取主循环 CUDA event，排除曲线与字典准备、Graph 构建和结果回读。[4070 Ti 筛选](../../data/experiments/crt20_short_blocks_20261204/gpu0_screen/summary.csv) · [4060 Laptop 筛选](../../data/experiments/crt20_short_blocks_20261204/gpu1_screen/summary.csv) · [配对运行与原始日志](../../data/experiments/crt20_short_blocks_20261204/)
+
+192–512 点、128／512 曲线时，4070 Ti 的七档配对降时为 5.6%–13.8%。4060 Laptop 的五个 128 曲线档降时为 7.9%–16.8%。4060 Laptop 的 192／256 点筛选中，128 曲线使用 64／64 约可降时 19%，但 192 点 16 曲线退化约 6%。最终版 192 点的 64 曲线档在 4070 Ti 增时 1.2%，在 4060 Laptop 降时 6.5%。复测中的 768／1024 点变化在 1% 内。150 ms 遥测中，利用率至少 30% 的样本在 4070 Ti 为 83 个，2610 MHz、22.73–58.72 W，在 4060 Laptop 为 102 个，1500 MHz、2.72–16.62 W。[4070 Ti 复测](../../data/experiments/crt20_short_blocks_20261204/gpu0_final/summary.csv) · [4060 Laptop 复测](../../data/experiments/crt20_short_blocks_20261204/gpu1_final/summary.csv) · [4070 Ti 遥测](../../data/experiments/crt20_short_blocks_20261204/gpu0_final/telemetry.csv) · [4060 Laptop 遥测](../../data/experiments/crt20_short_blocks_20261204/gpu1_final/telemetry.csv)
+
+管理员 Compute Sanitizer 在 4070 Ti 上以 128 条曲线分别覆盖 192 点的 64／128 和 384 点的 128／128，memcheck、synccheck 和共享内存 initcheck 均通过。4060 Laptop 的 CRT 生产回归通过位宽边界、跨类型双向续算和 Stage2 交接。[Sanitizer](../../data/experiments/crt20_short_blocks_20261204/sanitizer.log) · [生产回归](../../data/experiments/crt20_short_blocks_20261204/production.log)
+
+#### 剩余瓶颈
+
+管理员 Nsight Systems 2026.1.3 在 RTX 4060 Laptop 上各采一次 M5003／192 点和 M19937／768 点的 CUDA Graph 节点时间线。使用线程块优化前的 CUDA DLL `1a0b4094b3d7`，固定 128 曲线、B1=256、NAF6、Graph 64。统计主循环所在流中的 834 次正变换和 834 次逆变换，另计点加减与坐标组合。192 点的逆向及进位、正向、点组合分别占 kernel 累计时间的 64.0%、33.3%、2.7%。768 点分开归约的对应占比分别为 59.3%、30.3%、10.4%。初始字典和 bias 构建在统计区间外。剖析用于定位耗时，不进入吞吐样本。[节点计时与核对](../../data/experiments/crt20_short_blocks_20261204/trace_summary.csv) · [192 点时间线](../../data/experiments/crt20_short_blocks_20261204/trace_5003_192/) · [768 点时间线](../../data/experiments/crt20_short_blocks_20261204/trace_19937_768/)
+
+同为 M19937、128 曲线和 B1=1024，最终版的 768 点分开归约与 1024 点四路融合在 4070 Ti 分别用时 133.40 和 123.40 ms，在 4060 Laptop 分别用时 361.77 和 385.78 ms。点组合优化可用这两个计划检验是否改变设备各自的选长结果。[4070 Ti 复测](../../data/experiments/crt20_short_blocks_20261204/gpu0_final/summary.csv) · [4060 Laptop 复测](../../data/experiments/crt20_short_blocks_20261204/gpu1_final/summary.csv)
+
+- TODO 将逆变换入口的频点乘法或四路组合交给首蝶形读取，省掉一次共享内存写读和块同步。用 192／384 点与 768 点分别对照，检查首层是 radix-2 还是 radix-4、寄存器占用、溢出与设备主循环耗时。[逆变换入口](../../src/cuda/stage1/ntt/crt32.cuh#L546)
+- TODO 将逆向主体和 CRT 后的 limb 汇集／循环进位分开测，确认瓶颈后对照固定点数的 digit 位移计算和现有 span 表读取。验证首尾回卷、最窄尾 limb 和进位全传播。[limb 汇集](../../kernels/cuda/stage1_ntt_segments.cuh#L203)
+- TODO 把分开归约后的三次坐标组合压缩成较少的 kernel。合并多项求和前先核对 carry 范围和规范化结果。用 M19937／768 点确认可减少的点组合耗时，并与同输入的 1024 点四路路径比较。[分开归约](../../src/cuda/stage1/ntt/crt_edwards.cu#L320)
+
 ## 复现
 
 在仓库根目录运行。每次计时使用一个新的输出目录，保留每轮结果、二进制摘要和整卡遥测。
