@@ -1,18 +1,19 @@
 #pragma once
 
+#include "ecm/stage1/edwards_crt_sizes.h"
 #include "../../../../kernels/cuda/stage1_ntt_segments.cuh"
-#include "../../../../src/cuda/ntt/device/tile_pass.cuh"
-#include "../../../../src/cuda/stage1/ntt/m61_field.cuh"
+#include "../../ntt/device/tile_pass.cuh"
+#include "m61_field.cuh"
 #include <cub/block/block_scan.cuh>
 
-namespace weighted_crt_probe {
+namespace ecm_mersenne_ntt::crt32 {
 
 using U = unsigned long long;
 namespace stage1 = ecm_mersenne_ntt;
 namespace layout = stage1::stage1_layout;
-constexpr unsigned threads = 256;
-constexpr uint32_t q1 = 2143469569u;
-constexpr uint32_t q2 = 3984986113u;
+constexpr unsigned threads = ecm_stage1::crt_edwards_threads;
+constexpr uint32_t q1 = ecm_stage1::crt_weighted_q1;
+constexpr uint32_t q2 = ecm_stage1::crt_weighted_q2;
 
 template<uint32_t Q>
 struct Mont32 {
@@ -85,7 +86,7 @@ struct Dual : PrimePair<q1,q2,7,7> {
 };
 
 using BabyKoala = PrimePair<2013265921u,2130706433u,31,3>;
-using KoalaTeddy = PrimePair<2130706433u,3221225473u,3,5>;
+using KoalaTeddy = PrimePair<ecm_stage1::crt_koala,ecm_stage1::crt_teddy,3,5>;
 
 template<uint32_t P, uint32_t Generator>
 struct SinglePrime : Mont32<P> {
@@ -158,6 +159,46 @@ auto twiddle(unsigned width, bool inverse, bool radix4) {
             table[width + quarter - 1 + j] = F::encode(value);
     }
     return table;
+}
+
+template<class F>
+auto cubic_table(unsigned width, bool cubic, bool inverse) {
+    std::vector<typename F::value> out;
+    if (!cubic) return out;
+    auto root = F::root(3*width);
+    if (inverse) root = F::reciprocal(root);
+    const auto second = F::times(root,root);
+    out.resize(2*width+1);
+    auto a = F::literal(1), b = a;
+    for (unsigned j = 0; j < width; ++j) {
+        out[j] = F::encode(a);
+        out[width+j] = F::encode(b);
+        a = F::times(a,root);
+        b = F::times(b,second);
+    }
+    out.back() = F::encode(a);
+    return out;
+}
+
+template<class F>
+void weighted_pair_weights(layout::Shape shape, const stage1::WeightedTables& geometry,
+                           std::vector<typename F::value>& forward, std::vector<typename F::value>& inverse) {
+    auto weight = F::literal(1);
+    auto iw = F::reciprocal(F::literal(shape.length));
+    const auto half = F::reciprocal(F::literal(2));
+    const auto step = F::times(F::powers(F::literal(2),shape.p / shape.length),
+                               F::reciprocal(F::weight_base(shape.p,shape.length)));
+    const auto inverse_step = F::reciprocal(step);
+    for (const auto& digit : geometry.digits) {
+        forward.push_back(F::encode(F::encode(weight)));
+        inverse.push_back(iw);
+        weight = F::times(weight,step);
+        iw = F::times(iw,inverse_step);
+        if (digit.width > shape.p / shape.length) {
+            weight = F::times(weight,F::literal(2));
+            iw = F::times(iw,half);
+        }
+    }
 }
 
 inline stage1::WeightedTables linear_geometry(layout::Shape shape, unsigned output_words) {
@@ -345,15 +386,14 @@ struct JoinCarry {
     __device__ unsigned operator()(unsigned low, unsigned high) const { return high == 1 ? low : high; }
 };
 
-template<bool Linear, class Raw>
+template<bool Linear, bool Direct = false, class Raw>
 __device__ void store_carry(uint32_t* result, layout::Shape shape, Raw load) {
     using Scan = cub::BlockScan<unsigned,threads>;
     __shared__ typename Scan::TempStorage scan;
     const unsigned stride = (shape.words + threads - 1) / threads;
     const unsigned begin = min(threadIdx.x * stride,shape.words);
     const unsigned end = min(begin + stride,shape.words);
-    // The largest shapes have 1,563 limbs (Mersenne) or 3,125 limbs (linear).
-    constexpr unsigned max_limbs = Linear ? 13 : 7;
+    constexpr unsigned max_limbs = Linear ? ecm_stage1::crt_edwards_linear_limbs : ecm_stage1::crt_edwards_cyclic_limbs;
     uint32_t raw[max_limbs];
     unsigned tag = 1, generate = 0, propagate = 0;
 #pragma unroll
@@ -371,7 +411,8 @@ __device__ void store_carry(uint32_t* result, layout::Shape shape, Raw load) {
     unsigned prefix, ring;
     Scan(scan).ExclusiveScan(tag,prefix,1u,JoinCarry{},ring);
     unsigned carry = (Linear ? prefix : prefix == 1 ? ring : prefix) == 2;
-    auto* out = result + (size_t(blockIdx.y) * shape.curves + blockIdx.x) * shape.words;
+    auto* out = result;
+    if constexpr (!Direct) out += (size_t(blockIdx.y) * shape.curves + blockIdx.x) * shape.words;
 #pragma unroll
     for (unsigned j = 0; j < max_limbs; ++j) {
         const unsigned i = begin + j;
@@ -382,11 +423,12 @@ __device__ void store_carry(uint32_t* result, layout::Shape shape, Raw load) {
     }
 }
 
-template<bool Linear, class Coefficient>
+template<bool Linear, bool ReduceLinear = false, class Coefficient>
 __device__ void finish_carry(uint32_t* result, const Coefficient* coefficients, U* sums,
-                             layout::Shape shape, layout::WeightedLimbSource source) {
+                             layout::Shape shape, layout::WeightedLimbSource source, uint32_t* scratch = nullptr) {
+    const auto output_shape = shape;
     if constexpr (Linear) {
-        shape.p *= 2;
+        shape.p = 2 * shape.p + (ReduceLinear ? 2 : 0);
         shape.words = (shape.p + 31)/32;
     }
     for (unsigned i = threadIdx.x; i < shape.words; i += blockDim.x)
@@ -394,16 +436,44 @@ __device__ void finish_carry(uint32_t* result, const Coefficient* coefficients, 
             return coefficients[j];
         });
     __syncthreads();
-    const unsigned tail = shape.p - 32 * (shape.words - 1);
-    store_carry<Linear>(result,shape,[=](unsigned i,uint32_t mask) {
+    const auto load = [=](unsigned i,uint32_t mask) {
         if constexpr (Linear) return (sums[i] & mask) + (i ? sums[i-1] >> 32 : 0);
-        else return stage1::weighted_limb(sums,shape.words,tail,i,mask);
-    });
+        else return stage1::weighted_limb(sums,shape.words,shape.p - 32 * (shape.words - 1),i,mask);
+    };
+    if constexpr (ReduceLinear) {
+        static_assert(Linear);
+        store_carry<true,true>(scratch,shape,load);
+        __syncthreads();
+        const unsigned offset = output_shape.p / 32;
+        const unsigned shift = output_shape.p % 32;
+        const auto folded = [=](unsigned i,uint32_t mask) {
+            const unsigned high = offset + i;
+            U pair = scratch[high];
+            if (shift && high + 1 < shape.words) pair |= U(scratch[high+1]) << 32;
+            return U(scratch[i] & mask) + (uint32_t(pair >> shift) & mask);
+        };
+        // A four-way combination can reach 4*M^2. Fold its two highest
+        // bits separately so the first scan sees at most a one-bit carry.
+        const unsigned twice = 2 * output_shape.p;
+        const auto top = (scratch[twice / 32] >> (twice % 32)) & 3u;
+        if (top) {
+            auto* intermediate = reinterpret_cast<uint32_t*>(sums);
+            store_carry<false,true>(intermediate,output_shape,folded);
+            __syncthreads();
+            store_carry<false>(result,output_shape,[=](unsigned i,uint32_t) {
+                return U(intermediate[i]) + (i == 0 ? top : 0);
+            });
+        } else {
+            store_carry<false>(result,output_shape,folded);
+        }
+    } else {
+        store_carry<Linear>(result,shape,load);
+    }
 
 }
 
 template<class F, bool Warp, bool Cubic, bool Fused, bool Radix4 = false, bool Linear = false,
-         bool Indexed = false>
+         bool Indexed = false, bool ReduceLinear = false>
 __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
                         const typename F::value* bias, layout::Shape shape, Tables<F> tables,
                         layout::Indices left = {}, layout::Indices right = {}) {
@@ -416,7 +486,7 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
     auto* x = spectrum + size_t(blockIdx.x) * shape.length;
     auto* y = x + size_t(shape.curves) * shape.length;
     if constexpr (Indexed) {
-        static_assert(!Fused && !Linear);
+        static_assert(!Fused);
         x += size_t(left.x[blockIdx.y])*shape.curves*shape.length;
         y = bias + (size_t(right.x[blockIdx.y])*shape.curves + blockIdx.x)*shape.length;
     }
@@ -458,7 +528,8 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
         coefficients[j] = F::coefficient(F::mul(shared[j],tables.inverse_weight[j]));
     __syncthreads();
 
-    finish_carry<Linear>(result,coefficients,arena + shape.length * sizeof(V) / sizeof(U),shape,tables.carry);
+    finish_carry<Linear,ReduceLinear>(result,coefficients,arena + shape.length * sizeof(V) / sizeof(U),
+                                      shape,tables.carry,reinterpret_cast<uint32_t*>(arena));
 }
 
 static __global__ void point_sums(uint32_t* output,const uint32_t* a,const uint32_t* b,
@@ -573,4 +644,4 @@ __global__ void square_bias(typename F::value* bias, unsigned length) {
     for (unsigned j = threadIdx.x; j < length; j += blockDim.x) bias[j] = F::mul(bias[j],bias[j]);
 }
 
-} // namespace weighted_crt_probe
+} // namespace ecm_mersenne_ntt::crt32

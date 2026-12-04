@@ -6,7 +6,8 @@ Set-Location $repo
 . (Join-Path $PSScriptRoot '../internal/cuda_ntt_probe.ps1')
 Invoke-EcmNttProbeBuild -Repo $repo -Build $Build -Arch $Arch -ModuleBuild $ModuleBuild `
     -Source 'tools/test/stage1_ntt_auto_probe.cpp' -Name 'stage1_ntt_auto_probe' `
-    -ExtraSources @('src/cuda/stage1/ntt/ladder.cu', `
+    -LocalConformingPreprocessor `
+    -ExtraSources @('src/cuda/stage1/ntt/ladder.cu', 'src/cuda/stage1/ntt/crt_edwards.cu', `
                     'src/cuda/stage1/ntt/tune.cpp', 'src/common/stage1/options.cpp', `
                     'src/common/stage1/scalar.cpp', 'src/io/files.cpp', `
                     'src/platform/logging.cpp', 'src/platform/stop.cpp', `

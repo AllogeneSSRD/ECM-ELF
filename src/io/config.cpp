@@ -11,6 +11,8 @@ std::optional<ecm_stage1::NttConvolution> parse_ntt_convolution(std::string_view
     if (name == "auto") return NttConvolution::Automatic;
     if (name == "linear") return NttConvolution::Linear;
     if (name == "weighted") return NttConvolution::Weighted;
+    if (name == "13") return NttConvolution::Crt13;
+    if (name == "20") return NttConvolution::Crt20;
     if (name == "prpll-3161" || name == "71") return NttConvolution::Prpll3161;
     return {};
 }
@@ -76,6 +78,7 @@ bool read_config(std::istream& input, const std::string& path, ParsedConfig& par
                     else if (key == "ntt_length")
                         valid = scratch.ntt_length == 0 || (scratch.ntt_length >= 2 &&
                             (ecm_stage1::stage1_ntt_power_of_two(unsigned(scratch.ntt_length)) ||
+                             scratch.ntt_length == 192 || scratch.ntt_length == 384 ||
                              ecm_stage1::stage1_ntt_radix3(unsigned(scratch.ntt_length)) ||
                              ecm_stage1::stage1_ntt_supported_radix5(unsigned(scratch.ntt_length)) ||
                              ecm_stage1::pm1_prpll_supported_length(unsigned(scratch.ntt_length))));

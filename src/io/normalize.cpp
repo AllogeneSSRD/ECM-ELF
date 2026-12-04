@@ -724,6 +724,16 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
 #endif
     if (opt.execution.selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Ntt) {
         const bool prpll = opt.execution.ntt.prpll3161();
+        const bool crt = opt.execution.ntt.edwards_crt_type() != 0;
+        const auto length = opt.execution.ntt.length;
+        if ((length == 192 || length == 384) && opt.execution.ntt.edwards_crt_type() != 20) {
+            error = "Stage1 NTT lengths 192 and 384 require type 20";
+            return true;
+        }
+        if (crt && opt.execution.selection.curve != ecm_stage1::CurveModel::Edwards) {
+            error = "Stage1 CRT NTT types 13 and 20 require CUDA Edwards NAF";
+            return true;
+        }
         if (prpll && opt.execution.selection.curve != ecm_stage1::CurveModel::Edwards) {
             error = "Stage1 PRPLL type 71 requires Edwards";
             return true;
@@ -735,6 +745,15 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
         }
         if (modulus) {
             if (!ecm_stage1::ntt_arithmetic_bits(modulus, opt)) {
+                if (crt) {
+                    const auto& ntt = opt.execution.ntt;
+                    const auto type = ntt.edwards_crt_type();
+                    const auto max = ecm_stage1::edwards_crt_max_exp(type,ntt.length,ntt.bpw);
+                    error = "Stage1 Edwards CRT NTT requires a Mersenne carrier and legal packing for type " +
+                            std::to_string(type) + " (length=" + std::to_string(ntt.length) +
+                            ", max_exp=" + std::to_string(max) + ")";
+                    return true;
+                }
                 error = "Stage1 NTT requires a full 2^p-1 or an enabled known-factor Mersenne carrier with " +
                         std::to_string(prpll ? ecm_stage1::prpll_short_carry_min_exponent :
                                               ecm_stage1::stage1_ntt_min_exponent) + " <= p <= " +

@@ -1,4 +1,5 @@
 #include "tune.h"
+#include "crt_edwards.h"
 #include "batch_timing.h"
 #include "pm1_crt.h"
 #include "pm1_prpll.h"
@@ -1837,11 +1838,13 @@ bool tune_windows(const Device& device, const ecm_stage1::Stage1Request& request
 
 std::string tune_shape_descriptor(const Plan& plan) {
     if (is_pm1_prpll(plan.pm1_type)) return ecm_stage1::prpll_shape_text(plan.pm1_type, plan.prpll_fft);
-    return ecm_stage1::ntt_shape_text(plan.weighted ? plan.pm1_type : 0, std::to_string(plan.tile),
+    const auto type = plan.edwards_crt_type ? plan.edwards_crt_type : plan.weighted ? plan.pm1_type : 0;
+    return ecm_stage1::ntt_shape_text(type, std::to_string(plan.tile),
                                      plan.forward, plan.inverse, pfa_code(plan));
 }
 
 std::string ntt_pipeline(const Plan& plan) {
+    if (plan.edwards_crt_type) return plan.dataflow & Edwards2XYFrequency ? "crt32,2xy+inverse" : "crt32";
     if (plan.pm1_type == pm1_goldilocks_m61) return "goldilocks+m61+crt";
     if (plan.pm1_type == pm1_prpll_3161) return "prpll-fft3161";
     if (plan.pm1_type == pm1_prpll_323161)
@@ -3055,6 +3058,8 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
         if (!(b1 >= 2 && b1 <= 5000000000.0)) throw std::invalid_argument("invalid tune B1");
         if (grid.pm1) return tune_pm1(task,uint64_t(b1),grid,exhaustive,seconds);
         const auto& ntt = task.execution.ntt;
+        if (ntt.edwards_crt_type())
+            throw std::invalid_argument("Edwards CRT NTT uses fixed plans and production timing");
         const bool edwards = task.execution.selection.curve == CurveModel::Edwards;
         const bool wide_grid = grid.exp.first > stage1_ntt_max_exponent || grid.length.first > stage1_ntt_max_length;
         if (ntt.prpll3161() || grid.prpll_type || (ntt.automatic() && edwards && wide_grid))
@@ -3267,6 +3272,7 @@ unsigned production_window(const ecm_stage1::Stage1Request& request, unsigned p,
     using ecm_stage2::tune::uint;
     const auto& exec = request.options.execution;
     const unsigned configured = naf_window(request);
+    if (exec.ntt.edwards_crt_type()) return configured ? configured : 6;
     if (exec.ntt.prpll3161()) {
         if (configured) return configured;
         if (!exec.ntt.tune_file.empty()) {
@@ -3378,6 +3384,8 @@ Stage1NttOptions select_edwards_prpll_plan(int index, unsigned p, unsigned windo
 
 bool production_batch_fits(const ecm_stage1::Stage1Request& request, unsigned p, unsigned window) {
     const auto& exec = request.options.execution;
+    if (exec.ntt.edwards_crt_type())
+        return edwards_crt_capacity(exec.device_index,p,window,exec.naf_memory_mb,exec.ntt).max_curves >= request.curves;
     const auto device = device_info(exec.device_index, exec.ntt.memory_mib);
     if (exec.ntt.prpll3161()) {
         if (request.curves==1) return true;
@@ -3398,9 +3406,14 @@ unsigned select_production_batch(const ecm_stage1::Stage1Request& request, unsig
     const double started = now_s();
     if (!remaining) return 0;
     const auto& exec = request.options.execution;
-    const auto device = device_info(exec.device_index, exec.ntt.memory_mib);
     const auto p = ecm_stage1::ntt_arithmetic_bits(request.modulus, request.options);
     const auto window = naf_window(request);
+    if (exec.ntt.edwards_crt_type()) {
+        const auto capacity = edwards_crt_capacity(exec.device_index,p,window,exec.naf_memory_mb,exec.ntt).max_curves;
+        if (!capacity) throw BudgetError("Edwards CRT NTT memory budget cannot fit a single curve");
+        return std::min(capacity,remaining);
+    }
+    const auto device = device_info(exec.device_index, exec.ntt.memory_mib);
     if (exec.ntt.prpll3161()) {
         const auto profile=load(exec.ntt.tune_file);
         const size_t budget=size_t(exec.naf_memory_mb)*ecm_edwards_memory::mb;

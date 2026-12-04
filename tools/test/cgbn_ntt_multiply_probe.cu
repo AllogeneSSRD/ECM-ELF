@@ -3,7 +3,7 @@
 #include <gmp.h>
 #include "../../third_party/cgbn/include/cgbn/cgbn.h"
 #include "../../src/cuda/ntt/runtime.h"
-#include "../experiments/cuda/ntt_variants/weighted_crt.cuh"
+#include "../../src/cuda/stage1/ntt/crt32.cuh"
 #include <memory>
 #include <stdexcept>
 
@@ -175,7 +175,7 @@ int main(int argc,char **argv) {
         CK(cudaMemcpy(modulus.data,hn.data(),Words*4,cudaMemcpyHostToDevice));
         int bpw=0,k=0;U digits=0,length=0,omega=0,omega_inv=0,n_scale=0;FuseCtx context;
         std::unique_ptr<Buffer<U>> x,y,carried,diagnostic;
-        namespace crt = weighted_crt_probe;
+        namespace crt = ecm_mersenne_ntt::crt32;
         using F = crt::KoalaTeddy;
         using V = F::value;
         std::unique_ptr<Buffer<V>> dual_spectra,fw,iw,ft,it;

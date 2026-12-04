@@ -1,4 +1,4 @@
-#include "../experiments/cuda/ntt_variants/weighted_crt.cuh"
+#include "../../src/cuda/stage1/ntt/crt32.cuh"
 #include "../../src/common/curve/edwards.h"
 #include "ecm/integer.h"
 #include "ecm/stage1/scalar.h"
@@ -9,7 +9,7 @@
 #include <string_view>
 
 namespace {
-using namespace weighted_crt_probe;
+using namespace ecm_mersenne_ntt::crt32;
 using ecm_edwards::Integer;
 
 void check(cudaError_t code) {
@@ -35,25 +35,6 @@ struct Device {
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
 };
-
-template<class F>
-auto cubic_table(unsigned width, bool cubic, bool inverse) {
-    std::vector<typename F::value> out;
-    if (!cubic) return out;
-    auto root = F::root(3*width);
-    if (inverse) root = F::reciprocal(root);
-    const auto second = F::times(root,root);
-    out.resize(2*width+1);
-    auto a = F::literal(1), b = a;
-    for (unsigned j = 0; j < width; ++j) {
-        out[j] = F::encode(a);
-        out[width+j] = F::encode(b);
-        a = F::times(a,root);
-        b = F::times(b,second);
-    }
-    out.back() = F::encode(a);
-    return out;
-}
 
 // Produce independent canonical rows, with deterministic dense and edge cases.
 std::vector<uint32_t> make_input(layout::Shape shape, unsigned rows, unsigned variant, unsigned phase) {
@@ -349,23 +330,7 @@ void run(layout::Shape shape, unsigned iterations, std::string_view mode, unsign
             inverse_weight.push_back(F::times(geometry.inverse[j],inv));
         }
     } else {
-        const auto rho = F::weight_base(shape.p,shape.length);
-        const auto r = F::reciprocal(rho);
-        auto weight = F::literal(1), iw = F::reciprocal(F::literal(shape.length));
-        const auto half = F::reciprocal(F::literal(2));
-        const auto base_step = F::powers(F::literal(2),shape.p / shape.length);
-        const auto step = F::times(base_step,r);
-        const auto inverse_step = F::reciprocal(step);
-        for (const auto& digit : geometry.digits) {
-            forward_weight.push_back(F::encode(F::encode(weight)));
-            inverse_weight.push_back(iw);
-            weight = F::times(weight,step);
-            iw = F::times(iw,inverse_step);
-            if (digit.width > shape.p / shape.length) {
-                weight = F::times(weight,F::literal(2));
-                iw = F::times(iw,half);
-            }
-        }
+        weighted_pair_weights<F>(shape,geometry,forward_weight,inverse_weight);
     }
     const Device<V> fw(forward_weight), iw(inverse_weight);
     const Device<V> ft(twiddle<F>(width,false,Radix4)), it(twiddle<F>(width,true,Radix4));

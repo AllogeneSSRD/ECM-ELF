@@ -8,20 +8,45 @@ Stage1 的计划日志用 `pipeline` 标出主要融合路径。需要核对下�
 
 类型号用于稳定识别已登记的算术后端。新增后端的记录应显式给出素数组合、卷积语义和频谱布局。长度、radix、tile 和融合策略由计划记录。已发布的编号需继续兼容已有配置、调优记录和外部计划。
 
-| 编号 | 分组方案 | 现有分派和候选 |
+| 编号 | 分组 | 现有分派 |
 | --- | --- | --- |
 | 0–9 | 单模 NTT | 0 为 Goldilocks 线性卷积，1 为 Goldilocks 加权卷积。 |
-| 10–19 | Solinas 型素数 CRT | 12 已用于 P−1 的 Goldilocks + M61 加权 CRT。14 暂定为 KoalaBear + Teddy Bear CRT，已验证线性卷积原型。 |
-| 20–29 | 普通素数 CRT | 拟作为普通素数 CRT 的正式编号区间。 |
+| 10–19 | Solinas 型素数 CRT | 12 为 P−1 的 Goldilocks + M61 加权 CRT，13 为 Edwards 的 KoalaBear + Teddy Bear 线性 CRT。 |
+| 20–29 | 普通素数 CRT | 20 为 Edwards 的 `2143469569 + 3984986113` 加权 CRT。 |
 | 30–39 | 预留 | 待确定是否用于 FFT 路径。 |
-| 40–49 | 预留 | 40 暂记 `2143469569 + 3984986113` 加权 CRT 原型，区间用途待定。 |
+| 40–49 | 预留 | 用途待定。 |
 | 50 及以上 | 预留 | 目前用于外部引入的实现。保留 PRPLL 的 71（FFT3161）和 74（带数值保护的 FFT323161），包括由内部生成计划的用法。 |
 
-Solinas 型这一组按已登记素数的低权重形式识别，具体内核可以使用通用 Montgomery 归约。KoalaBear 为 $2^{31}-2^{24}+1$，Teddy Bear 为 $2^{31}+2^{30}+1$，两者符合这组的命名口径。普通素数 CRT 这一组按登记的模数对识别。40 用作上述普通素数对的临时设计编号，若正式分区采用 20–29，建议首次发布前从该段分配空闲编号。 [Solinas 的低权重模数](https://cacr.uwaterloo.ca/techreports/1999/corr99-39.pdf) · [模素数与系数界](../reference/CUDA_NTT_PRIME_SELECTION.md)
+Solinas 型这一组按已登记素数的低权重形式识别，具体内核可以使用通用 Montgomery 归约。KoalaBear 为 $2^{31}-2^{24}+1$，Teddy Bear 为 $2^{31}+2^{30}+1$。普通素数 CRT 这一组按登记的模数对识别。 [Solinas 的低权重模数](https://cacr.uwaterloo.ca/techreports/1999/corr99-39.pdf) · [模素数与系数界](../reference/CUDA_NTT_PRIME_SELECTION.md)
 
-以 BabyBear、KoalaBear、Teddy Bear、Polar Bear 为固定集合，将每对的两个模数升序排列，再按较小模数、较大模数依次排序，KoalaBear + Teddy Bear 是第四对。按 CRT 模数乘积排序则为第三对。第四对这一顺序可作为 14 的助记。类型号仍逐项登记，已有的 12 继续指 Goldilocks + M61，今后增加素数也沿用已分配编号。
+以 BabyBear、KoalaBear、Teddy Bear、Polar Bear 为固定集合，按两两 CRT 模数乘积升序，KoalaBear + Teddy Bear 是第三对，对应 `13`。类型号逐项登记，已有的 `12` 继续指 Goldilocks + M61，今后增加素数也沿用已分配编号。 [生产配置](../../config/ecm_options.json#L1195) · [P−1 CRT 编号](../../src/cuda/stage1/ntt/pm1_crt.h#L7) · [PRPLL 编号](../../src/cuda/stage1/ntt/pm1_prpll.h#L7)
 
-14 和 40 目前只用于设计与实验说明。生产配置支持的入口仍以当前选项定义为准。 [生产配置](../../config/ecm_options.json#L1195) · [P−1 CRT 编号](../../src/cuda/stage1/ntt/pm1_crt.h#L7) · [PRPLL 编号](../../src/cuda/stage1/ntt/pm1_prpll.h#L7) · [CUDA 原型](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
+## Edwards Stage1 的 CRT 后端
+
+生产 CUDA Edwards 在 `ntt_convolution = "13"` 或 `"20"` 时使用对应后端。梅森算术指数由变换长度、digit 位宽、系数界和进位内核容量决定。自动 NTT 仍按已有生产规则选型。两种后端复用曲线构造、48 倍 LCM 标量、NAF 和主机仿射字典。正奇数倍字典只变换一次，负数字按坐标符号路由。同一 Edwards NAF 检查点保存规范 `X/Y/Z` 和窗口，恢复时按当前类型重建字典频谱。异常点的 x-only 重放使用 Goldilocks，Stage2 接收同一种规范化保存点。 [Stage1 工作流](../../src/cuda/stage1/ntt/workflow.cpp) · [CRT 执行器](../../src/cuda/stage1/ntt/crt_edwards.cu)
+
+两个残数以 8 字节频点保存。13 使用补零线性卷积，逆向 CRT 后块内完成整数进位，再按 $2^p\equiv1\pmod{2^p-1}$ 折叠。20 使用基域加权，支持二次幂和 $3\cdot 2^k$，逆向去权和 CRT 后直接做循环进位。两种计划先检查单乘积上界 $U<Q$，满足 $4U<Q$ 时在频域组合 Edwards 首层四路；紧容量形状先分别归约乘积再组装坐标。连续零列复用按长度缓存的 CUDA Graph，非零列绑定对应频域字典项。批量按频谱、字典上传缓冲及工作区预算筛选。 [双模算术](../../src/cuda/stage1/ntt/crt32.cuh) · [原型与生产对照](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
+
+### CRT 长度与最大指数
+
+类型 13 按 digit 位宽 $b$ 求最大 digit 数 $d=\min(\lfloor(L+1)/2\rfloor,\lfloor(Q-1)/(c(2^b-1)^2)\rfloor)$，再取允许位宽中最大的 $bd$。其中单乘积的 $c=1$，四路融合的 $c=4$。线性进位要保留 $2p+2$ 位，现有内核的进位容量进一步限制 $p\le53,247$。
+
+类型 20 从 $p=L$ 起使用连续范围。按精确加权系数上界 $U(p,L)$ 查找首个 $cU\ge Q$ 的指数，并取其前一位为上限。两种 $c$ 各自确定连续范围，超过四路上限且仍在单乘积范围内时使用分开归约。配置 `ntt_bits_per_word` 时，线性固定 $b$，加权限制 $p\le Lb$。日志分别输出 `ntt_max_exp` 和 `ntt_fused_max_exp`。 [长度推导与准入](../../include/ecm/stage1/edwards_crt_sizes.h)
+
+| 类型 | NTT 点数 | 单乘积最大指数 | 四路融合最大指数 |
+| ---: | ---: | ---: | ---: |
+| 13 | 512 | 6,912 | 6,656 |
+| 13 | 1024 | 13,312 | 12,800 |
+| 13 | 2048 | 26,624 | 25,600 |
+| 13 | 4096 | 51,200 | 49,152 |
+| 20 | 192 | 5,208 | 5,016 |
+| 20 | 256 | 6,894 | 6,638 |
+| 20 | 384 | 10,222 | 9,838 |
+| 20 | 512 | 13,530 | 13,018 |
+| 20 | 768 | 20,058 | 19,290 |
+| 20 | 1024 | 26,548 | 25,524 |
+| 20 | 1536 | 39,348 | 37,812 |
+| 20 | 2048 | 52,073 | 50,025 |
 
 ## CUDA 共用变换与调用边界
 

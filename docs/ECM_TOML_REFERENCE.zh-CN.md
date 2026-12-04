@@ -495,9 +495,9 @@ ntt_bits_per_word = 0
 ntt_convolution = "auto"
 ```
 
-类型 `string` · 范围 `[auto|linear|weighted|prpll-3161]` · Worker 覆盖 `[worker.N] ntt_convolution` · 级别 `高级`。
+类型 `string` · 范围 `[auto|linear|weighted|13|20|prpll-3161]` · Worker 覆盖 `[worker.N] ntt_convolution` · 级别 `高级`。
 
-auto 在 Goldilocks 范围内使用 Goldilocks，超出范围的合格 CUDA Edwards 任务自动使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。
+auto 在 Goldilocks 范围内使用 Goldilocks，超出范围的合格 CUDA Edwards 任务自动使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。13 选择 KoalaBear + Teddy Bear 线性 CRT，20 选择 2143469569 + 3984986113 加权 CRT。两种 CRT 用于 CUDA Edwards NAF，按变换长度、digit 位宽及系数界推导梅森指数上限。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。
 
 ### ntt_curve_init
 
@@ -515,7 +515,7 @@ ntt_curve_init = "auto"
 ntt_length = 0
 ```
 
-类型 `int` · 范围 `0, 2^k in [2,1048576], 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)` · Worker 覆盖 `[worker.N] ntt_length` · 级别 `高级`。
+类型 `int` · 范围 `0, 2^k in [2,1048576], 192 or 384 (type 20), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)` · Worker 覆盖 `[worker.N] ntt_length` · 级别 `高级`。
 
 变换长度。0 推导安全长度或沿用导出的 PRPLL 形状。超过 524288 点的 Goldilocks 长度用于 P-1。原生 radix-3 和 radix-5 需要加权卷积。PRPLL 支持 917504 点计划。
 

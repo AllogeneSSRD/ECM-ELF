@@ -1,4 +1,5 @@
 #pragma once
+#include "ecm/stage1/edwards_crt_sizes.h"
 #include "ecm/stage1/ntt_length.h"
 #include "ecm/stage1/prpll_length.h"
 #include "ecm/stage1/task.h"
@@ -12,6 +13,9 @@ inline unsigned ntt_arithmetic_bits(mpz_srcptr target, const Stage1Options& opti
     const auto& identity = options.identity;
     const bool prpll = options.execution.ntt.prpll3161();
     const auto valid_width = [&](size_t p) {
+        const auto& ntt = options.execution.ntt;
+        if (const auto type = ntt.edwards_crt_type())
+            return p <= crt_edwards_cyclic_carry_limit && edwards_crt_packing(type,unsigned(p),ntt.length,ntt.bpw).has_value();
         if (prpll) return p <= pm1_ntt_max_exponent &&
             prpll_3161_width_supported(unsigned(p), options.execution.ntt.length, options.execution.ntt.bpw);
         return p >= stage1_ntt_min_exponent && p <= stage1_ntt_max_exponent;

@@ -37,7 +37,7 @@ try {
     $env:TMP = $oldTmp
 }
 Copy-Item -LiteralPath (Join-Path $gmp 'bin/gmp-10.dll') -Destination $Build -Force
-$sources = @($source,$scalar,'tools/experiments/cuda/ntt_variants/weighted_crt.cuh',
+$sources = @($source,$scalar,'src/cuda/stage1/ntt/crt32.cuh',
     'src/cuda/stage1/ntt/weighted.cuh','src/cuda/stage1/ntt/m61_field.cuh','src/cuda/ntt/device/tile_pass.cuh',
     'kernels/cuda/stage1_ntt_segments.cuh','tools/build/test/build_weighted_crt_probe.ps1')
 [ordered]@{

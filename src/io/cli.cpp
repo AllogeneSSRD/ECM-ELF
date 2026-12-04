@@ -221,7 +221,7 @@ Additional TOML controls:
            up with new sigmas and includes those curves in saves and handoff.
            ntt_allow_known_factors = 1 permits full-Mersenne arithmetic for
            cofactor assignments; checks and saves use the cofactor. 0 disables it.
-           ntt_convolution = "auto"|"linear"|"weighted"|"prpll-3161" selects convolution.
+           ntt_convolution = "auto"|"linear"|"weighted"|"13"|"20"|"prpll-3161" selects convolution.
            ntt_length, ntt_bits_per_word, ntt_tile, ntt_outer_radix_limit,
            ntt_window_bits, ntt_warp_tail and ntt_memory_mib control NTT plans.
            cuda_montgomery_chain = "ladder"|"prac" selects CGBN PARAM0's chain.

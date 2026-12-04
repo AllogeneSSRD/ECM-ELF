@@ -4,6 +4,7 @@
 
 - 日常运行设定资源预算。用 `ntt_max_batch` 限制并行量，P−1 可用 `ntt_max_batch_pm1` 单独覆盖。`ntt_batch_target_percent` 定义达标吞吐比例，`ntt_memory_mib` 限制显存。多 GPU 可在 `[worker.N]` 分别设置。
 - 复现实验时固定约束。ECM 可用 `ntt_convolution` 限定卷积，P−1 由 `ntt_type_pm1` 选择生产后端。`ntt_length` 以点计，`ntt_bits_per_word` 在线性卷积中指定 digit 位宽，在加权卷积中限制最大 digit 位宽。长度和位宽均须通过各后端对当前指数的检查。
+- CUDA Edwards 可用 `ntt_convolution = "13"` 选择 KoalaBear + Teddy Bear 线性 CRT，或用 `"20"` 选择普通双素数加权 CRT。两种类型按长度与系数界推导指数上限，NAF 窗口设为 0 时使用 6。计划日志记录单乘积及四路融合的指数上限，用 `stage1_ntt_timing` 比较主循环时间。 [CRT 长度与最大指数](../architecture/NTT.md#crt-长度与最大指数)
 - 比较内核布局时，`ntt_profile=0` 允许自动选型。`1` 和 `2` 分别采用至多 12 层和 10 层的 tile 默认值。显式 `ntt_tile`、`ntt_outer_radix_limit`、`ntt_window_bits` 和 `ntt_warp_tail` 可固定对应维度。tile 和 outer 按 radix-2 层数计，窗口按每次 Graph 的迭代位数计。
 - `[shared] tune_file` 指向实测缓存。通过 `-tune` 生成结果，生产按设备、任务、约束和预算复用。选择结果从日志核对，完整分派值可用 `--ntt-diagnostics` 查看。
 

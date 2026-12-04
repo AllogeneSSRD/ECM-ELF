@@ -150,6 +150,10 @@ endif()
 # CUDA executables. Keep one source inventory while compiling them per target:
 # each executable still supplies its own GPU backend and compile definitions.
 include(${CMAKE_SOURCE_DIR}/tools/build/internal/cuda_sources.cmake)
+if(MSVC)
+    # The CRT carry kernel uses CUB, whose MSVC headers require the conforming preprocessor.
+    set_property(SOURCE src/cuda/stage1/ntt/crt_edwards.cu APPEND PROPERTY COMPILE_OPTIONS "-Xcompiler=/Zc:preprocessor")
+endif()
 ecm_cuda_write_inventory("${CMAKE_BINARY_DIR}/cuda_sources.json")
 # Source identity is host-only: changing result/reporting code must not force
 # all CUDA kernel translation units to rebuild.

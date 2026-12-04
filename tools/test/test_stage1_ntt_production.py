@@ -4,6 +4,7 @@ import argparse
 import ctypes
 from ctypes import wintypes
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -86,6 +87,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", type=int, default=1)
     parser.add_argument("--edwards-naf-only", action="store_true")
+    parser.add_argument("--edwards-crt-only", action="store_true")
     parser.add_argument("--edwards-dictionary", choices=("host", "gpu"))
     args = parser.parse_args()
     exe, out = args.exe.resolve(strict=True), args.output.resolve()
@@ -127,6 +129,101 @@ def main():
     def direct(work, cmd, p, b1, sigma, curves, *flags):
         return cmd + ["--ckpt", "0", "-save", str(work / "out.save"), "-sigma", str(sigma),
                       "-gpucurves", str(curves), *flags, str(b1), str(b1)], f"2^{p}-1\n"
+
+    if args.edwards_crt_only:
+        for kind, p, length, fused, window in (
+            (13, 521, 512, True, 6), (20, 4253, 192, True, 6),
+            (20, 5003, 192, True, 6), (20, 9689, 384, True, 8),
+            (20, 19937, 768, False, 6), (20, 49999, 2048, True, 6),
+            (13, 9689, 1024, True, 6), (13, 26003, 2048, False, 6),
+            (13, 49999, 4096, False, 6), (13, 51199, 4096, False, 6),
+            (20, 50023, 2048, True, 6), (20, 52069, 2048, False, 6),
+        ):
+            graph = 0 if kind == 13 and p == 26003 else 16
+            extra = (f'ntt_convolution = "{kind}"\nntt_length = {length}\n'
+                     f'edwards_naf_window_bits = {window}\nntt_window_bits = {graph}\nntt_curve_init = "gmp"\n')
+            work, cmd = fixture(f"crt{kind}_{p}_{length}", extra=extra, model="ed")
+            sigma, b1, curves = 26, (20 if p > 50000 else 64), 2
+            call, data = direct(work, cmd, p, b1, sigma, curves)
+            log = run(work, call, text=data)
+            [record] = ntt_executions(log)
+            assert (record["ntt_type"], record["ntt_length"], record["chain"]) == (str(kind), str(length), "naf"), log
+            assert record["ntt_graph_bits"] == str(graph), log
+            assert ("pipeline=crt32,2xy+inverse" in log) == fused, log
+            if length == 4096 and kind == 13:
+                assert (record["ntt_max_exp"], record["ntt_fused_max_exp"]) == ("51200", "49152"), log
+            if length == 2048 and kind == 20:
+                assert (record["ntt_max_exp"], record["ntt_fused_max_exp"]) == ("52073", "50025"), log
+            n = (1 << p) - 1
+            expected = {}
+            for seed in range(sigma, sigma + curves):
+                _, x, z = edwards_stage1(n, seed, b1)
+                factor = math.gcd(z,n)
+                expected[seed] = x * pow(z, -1, n) % n if factor == 1 else 0 if factor == n else factor
+            assert saved_points(work / "out.save", p, b1, True) == expected
+            print(f"PASS Edwards CRT {kind} M{p}, length {length}", flush=True)
+
+        # At 52,224, the uniform 2048-point digits satisfy the prime-product
+        # bound again, above the end of the supported continuous interval.
+        for kind, p, length, limit in ((13,51201,4096,51200), (20,52074,2048,52073), (20,52224,2048,52073)):
+            extra = f'ntt_convolution = "{kind}"\nntt_length = {length}\n'
+            work, cmd = fixture(f"crt_reject_{kind}_{p}", extra=extra, model="ed")
+            call, data = direct(work, cmd, p, 20, 26, 1)
+            log = run(work, call, text=data, ok=False)
+            assert f"max_exp={limit}" in log, log
+            assert not (work / "out.save").exists()
+            print(f"PASS Edwards CRT {kind} rejects M{p}, max_exp={limit}", flush=True)
+
+        class Security(ctypes.Structure):
+            _fields_ = [("length", wintypes.DWORD), ("descriptor", wintypes.LPVOID), ("inherit", wintypes.BOOL)]
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateEventW.argtypes = [ctypes.POINTER(Security), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel.CreateEventW.restype = wintypes.HANDLE
+        kernel.SetEvent.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        p, b1, sigma = 9689, 4096, 26
+        n = (1 << p) - 1
+        _, x, z = edwards_stage1(n, sigma, b1)
+        expected = {sigma: x * pow(z, -1, n) % n}
+        for old, new in ((20, 13), (13, 20)):
+            extra = (f'ntt_convolution = "{old}"\nsigma = {sigma}\nntt_window_bits = 16\n'
+                     'edwards_naf_window_bits = 6\nhandoff_mode = "ecm-elf"\nntt_curve_init = "gmp"\n')
+            work, cmd = fixture(f"crt_resume_{old}_to_{new}", extra=extra, model="ed")
+            config = work / "ecm.toml"
+            save = work / f"e_m{p}_{b1}.save"
+            todo = work / "worktodo.txt"
+            checkpoint = work / f".e_s1_m{p}_{b1}.ckpt"
+            row = f'ECMSTAGE1=1,2,{p},-1,"{save.as_posix()}",{10*b1},0,1\n'
+            todo.write_text(row, encoding="ascii")
+            attributes = Security(ctypes.sizeof(Security), None, True)
+            event = kernel.CreateEventW(ctypes.byref(attributes), True, False, None)
+            assert event
+            with (work / "stop.log").open("wb") as log:
+                process = subprocess.Popen(cmd + ["--stage1-stop-handle", str(event)], cwd=work,
+                                           stdout=log, stderr=log, close_fds=False, env=env,
+                                           creationflags=subprocess.CREATE_NO_WINDOW)
+                try:
+                    wait_for_ntt_snapshot(process, checkpoint, b"ECMNTTE1", 16)
+                    assert kernel.SetEvent(event) and process.wait(timeout=30) != 0
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+                    kernel.CloseHandle(event)
+            assert todo.read_text() == row and (not save.exists() or not save.stat().st_size)
+            sigmas, payload = ntt_inflight(checkpoint)
+            count, saved_window, cursor = struct.unpack_from("<III", payload, 8)
+            assert sigmas == [sigma] and saved_window == 6 and 0 < cursor < count
+            config.write_text(config.read_text().replace(f'ntt_convolution = "{old}"', f'ntt_convolution = "{new}"')
+                              .replace("edwards_naf_window_bits = 6", "edwards_naf_window_bits = 8"), encoding="utf-8")
+            [record] = ntt_executions(run(work, cmd, "resume"))
+            assert (record["ntt_type"], record["ntt_resume"], record["naf"]) == (str(new), str(cursor), "6")
+            assert todo.read_text().lstrip().startswith("ECMSTAGE2=") and not checkpoint.exists()
+            assert saved_points(save, p, b1, True) == expected
+            print(f"PASS Edwards CRT checkpoint {old} -> {new} at {cursor}/{count} and Stage2 handoff", flush=True)
+        return
 
     if args.edwards_naf_only:
         work, cmd = fixture("auxiliary_nonunit_z", model="ed",

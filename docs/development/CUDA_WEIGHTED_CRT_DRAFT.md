@@ -6,7 +6,7 @@
 
 设备端打包将两个域的残数放在同一个 8 字节频点内，模乘使用 32 位 Montgomery 表示。第二个素数超过 $2^{31}$，规范加法处理回绕，乘法使用减法形式的 Montgomery 归约。逆变换后在同一个 CTA 内去权、CRT、汇集 limb、处理回卷并写出规范结果。二次幂变换比较共享内存 radix-2、warp 尾部和 radix-4。短混合长度使用基域 radix-3。普通线性卷积复用 CRT 和蝶形，按无符号系数界选择固定 digit 位宽，进位后写出完整整数乘积。
 
-Goldilocks 对照调用仓库的 warp/radix-4 tile，两边共用探针的 Graph、limb 汇集和最终进位。生产 Stage1 仍使用原有调度。公共权表头现在单独提供与域无关的 digit、limb 和回卷几何，Goldilocks 在同一几何上构造权表。 [设备原型](../../tools/experiments/cuda/ntt_variants/weighted_crt.cuh) · [共用几何](../../src/cuda/stage1/ntt/weighted.cuh) · [探针](../../tools/test/weighted_crt_probe.cu)
+Goldilocks 对照调用仓库的 warp/radix-4 tile，两边共用探针的 Graph、limb 汇集和最终进位。公共权表头提供与域无关的 digit、limb 和回卷几何，Goldilocks 在同一几何上构造权表。 [设备算术](../../src/cuda/stage1/ntt/crt32.cuh) · [共用几何](../../src/cuda/stage1/ntt/weighted.cuh) · [探针](../../tools/test/weighted_crt_probe.cu)
 
 截至 2026-12-04，两张设备各通过 1,080 路 GMP 对拍，覆盖 5,000–50,000 bit、256–4096 点、384 和 1536 点混合长度，以及稠密、近模数、零和小整数输入。加权路径核对普通模乘和 Edwards 的 $2XY$、$X^2+Y^2-2Z^2$、$X^2+Y^2$、$X^2-Y^2$。线性路径核对完整整数乘积。三个负例分别检查融合系数超界、digit 宽度超界和线性填充不足。$1\times2$ 回归覆盖早期普通模乘逆变换入口的错误。 [回归入口](../../tools/test/test_weighted_crt_probe.py)
 
@@ -151,7 +151,7 @@ RTX 4060 Laptop 用同一 8192／TPI16、16384／TPI32 的二进制补测。每�
 
 ## 生产接入顺序
 
-候选后端的暂定编号及保留区间见 [NTT 类型编号](../architecture/NTT.md#ntt-类型编号)。
+已登记的后端编号及保留区间见 [NTT 类型编号](../architecture/NTT.md#ntt-类型编号)。以下为接入前的设计分析。
 
 首选 **2143469569＋3984986113 加权 CRT**。先给 CUDA 原生 Edwards 2XY NAF 的完整梅森模数增加显式选项，沿用已有 Goldilocks 线性 0、加权 1 作为对照和自动模式的备选。首批验证 5,003／192、9,689／384 的缩点收益及 11,213／512 的同长收益，再用 19,937／1024 与 Goldilocks 768 点竞争。纳入候选时按实际梅森指数、系数界、点数、批量和设备选型。44–50 Kbit 需用生产调度复测后再扩展。开启自动选型前，用相同曲线、sigma、B1、窗口和批量比较完整 Stage1。 [生产长度表](../../include/ecm/stage1/ntt_sizes.h) · [调优入口](../usage/TUNE.md)
 
@@ -165,9 +165,36 @@ RTX 4060 Laptop 用同一 8192／TPI16、16384／TPI32 的二进制补测。每�
 
 ### 需要补齐的算术和接口
 
-- 为两对素数实例化 Montgomery32、CRT、权表和 twiddle。加权使用原型的 radix-4 和素数域 radix-3，Goldilocks 的三平面扩域和 radix-5 表各自保留。逆变换在寄存器或 CTA 共享内存内去权并重构为规范整型系数，交给原有 limb 进位。Goldilocks 的 `U64` 频域 API 直接执行该域算术，双模频谱需要有自己的类型和 kernel 入口。 [双模原型](../../tools/experiments/cuda/ntt_variants/weighted_crt.cuh) · [Goldilocks 运行时](../../src/cuda/ntt/runtime.h)
+- 为两对素数实例化 Montgomery32、CRT、权表和 twiddle。加权使用原型的 radix-4 和素数域 radix-3，Goldilocks 的三平面扩域和 radix-5 表各自保留。逆变换在寄存器或 CTA 共享内存内去权并重构为规范整型系数，交给原有 limb 进位。Goldilocks 的 `U64` 频域 API 直接执行该域算术，双模频谱需要有自己的类型和 kernel 入口。 [双模算术](../../src/cuda/stage1/ntt/crt32.cuh) · [Goldilocks 运行时](../../src/cuda/ntt/runtime.h)
 - 计划按各自的根阶、点数、最大 digit 宽度和容量筛选。加权双模的 $Q=8,541,696,466,103,095,297$，普通乘积须满足 $U<Q$，原型四路组合用 $U\le\lfloor(Q-1)/4\rfloor$。5,003／192 的 $Q/(4U)$ 约为 1.113，49,999／2048 约为 1.014。显式复核频域偏置、松散差和 FMA 的界，首版只开启已证实的组合。线性则另验乘积系数界和生产 padding 规则。对上界、超界一个单位及跨 digit 进位做回归。
 - 在生产 `Plan`、调优键、缓存和日志中记录域、卷积形状及实际内核。旧记录按 Goldilocks 解析，P−1 既有类型 12 继续表示 Goldilocks＋M61。首版从计划级显式选择双模，自动比较须等到生产精测。进入有效列之前可按既有策略改选 Goldilocks，运行中切换依赖已验证的规范坐标检查点。 [配置接口](../../include/ecm/stage1/ntt_options.h) · [调优与缓存](../../src/cuda/stage1/ntt/tune.cpp)
+
+## Edwards Stage1 接入
+
+`type13` 和 `type20` 由 `[stage1] ntt_convolution` 显式选择。两种实现使用同一生产曲线构造、sigma、NAF 编码、活跃曲线掩码、检查点和保存点。生产路径只保留正奇数倍字典，负项通过坐标路由计算。`type13` 首层的融合系数可代表最高接近 $4M^2$ 的整数，线性进位保留 $2p+2$ 位，再把最高两位按梅森同余折叠。`type20` 的 192 和 384 点可在配置中显式固定。 [架构](../architecture/NTT.md#edwards-stage1-的-crt-后端) · [生产回归入口](../../tools/test/test_stage1_ntt_production.py)
+
+最终构建在 4060 Laptop 完成七种形状共 14 条曲线的独立 Montgomery 梯子核验，覆盖融合与分开归约、混合长度、4096 点、禁用 Graph 和因子输出。真实续算在 M9689 的第 512／5929 和 336／5929 列分别从 20 切换到 13、从 13 切换到 20，沿用保存的窗口 6，并生成一致的保存点和 Stage2 队列任务。两种类型各在 M5003 去除 10007 后以 2＋1 曲线分批，保存点独立核验通过。M9689 的两套保存点分别在 CPU libecm 和 CUDA Stage2 完成两条曲线，B1 为 64，B2 为 256。 [生产正确性](../../data/experiments/edwards_crt_production_20261204/accept_gpu1_release/) · [分批余因子 13](../../data/experiments/edwards_crt_production_20261204/carrier_split_final_13/) · [分批余因子 20](../../data/experiments/edwards_crt_production_20261204/carrier_split_final_20/) · [CPU Stage2](../../data/experiments/edwards_crt_production_20261204/stage2_from_crt20/stage2.log) · [CUDA Stage2 13](../../data/experiments/edwards_crt_production_20261204/cuda_stage2_from_crt13/stage2.log) · [CUDA Stage2 20](../../data/experiments/edwards_crt_production_20261204/cuda_stage2_from_crt20/stage2.log)
+
+最终 CUDA DLL 的管理员 Compute Sanitizer 检查覆盖 M9689、B1 20、w4、2 条曲线。13 使用 1024 点，20 使用 384 点，两个后端的 memcheck 和 synccheck 均报告 0 错误。共用设备算术的独立探针重建后通过 1,197 项 GMP 核验及五个拒绝用例。 [Sanitizer 汇总](../../data/experiments/edwards_crt_production_20261204/sanitizer_final.log) · [探针回归](../../data/experiments/edwards_crt_production_20261204/probe_final/checks.log)
+
+### 4060 Laptop 生产计时
+
+ECM-ELF 0.82.0 本地构建，EXE `4be4c2abcc78`，CUDA DLL `ec0dbe30b56d`，CUDA 13.3.73、sm89、驱动 610.88。每格三个独立进程，按轮反转后端顺序。固定 16 曲线、sigma 从 26 起、$B_1=256$、NAF w6、Graph 上限 16 列及主机构造与字典。时间取 `stage1_ntt_timing.device_ms` 除以 367 列的中位数。它覆盖标量主循环，排除建图、字典、回读和结果归一化。降时比例取配对中位数，共 576 行保存点按指数和 sigma 核对。150 ms 遥测中利用率至少 30% 的 137 个样本，整卡功耗中位数 13.49 W，SM 时钟中位数 1500 MHz。 [计时与二进制身份](../../data/experiments/edwards_crt_production_20261204/gpu1_production_ab_final/)
+
+| 梅森指数 | 对照 → CRT | 变换点数 | 对照（µs／列） | CRT（µs／列） | 降时 |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 5,003 | 1 → 20 | 256 → 192 | 57.033 | 36.422 | 36.7% |
+| 9,689 | 1 → 20 | 512 → 384 | 56.948 | 42.330 | 24.2% |
+| 11,213 | 1 → 20 | 512 → 512 | 55.965 | 45.335 | 19.0% |
+| 19,937 | 1 → 20 | 768 → 1024 | 79.049 | 61.215 | 22.6% |
+| 9,689 | 0 → 13 | 1024 → 1024 | 103.185 | 61.902 | 40.4% |
+| 26,003 | 0 → 13 | 2048 → 2048 | 171.567 | 128.117 | 25.0% |
+
+9,689 位同时跑过四个后端。该档已有加权 1 比线性 13 快，因此线性路径相对 0 的降时不能直接作为全局选型依据。自动选型需要更长的 B1、不同 NAF 窗口和占用率的整批对照。
+
+### 按长度推导的连续准入
+
+两种 CRT 后端按变换长度推导指数上限。加权分别取单乘积和四路融合的连续范围，首个越界指数后的零散允许值不参与计划。主机测试逐个核验所有加权长度的连续范围。CUDA DLL `c7153b6d12b1` 在 4060 Laptop 通过 12 档共 24 条曲线的独立末点核验和双向跨类型续算。新覆盖的低位宽包括 `13` 的 M521 和 `20` 的 M4253。上沿用例包括 `13` 的 M51199，以及 `20` 的 M50023 四路融合与 M52069 分开归约。4096 点的 `13` 拒绝 M51201，2048 点的 `20` 拒绝 M52074 和 M52224。M51199 和 M52069 另分别通过管理员 memcheck 和 synccheck。M9689 的 Goldilocks 线性 1024 点与加权 512 点输出也逐值一致。 [长度表](../architecture/NTT.md#crt-长度与最大指数) · [主机容量验证](../../data/experiments/edwards_crt_continuous_20261204/test_capacity.log) · [CUDA 边界与续算](../../data/experiments/edwards_crt_continuous_20261204/accept_gpu1.log) · [Sanitizer](../../data/experiments/edwards_crt_continuous_20261204/sanitizer_bounds.log)
 
 ## 复现
 
@@ -180,9 +207,10 @@ python tools/test/test_weighted_crt_probe.py --exe $exe --device 0 --linear --fo
 python tools/bench/bench_weighted_crt.py --exe $exe --out data/experiments/weighted_crt_20261204/repro_weighted --device 0 --modes gold,crt-radix4 --rounds 5 --replays 160 --case 44497,2048,1,edwards --case 49999,2048,216,edwards
 python tools/bench/bench_weighted_crt.py --exe $exe --out data/experiments/weighted_crt_20261204/repro_linear --device 0 --modes gold,baby-koala,koala-teddy --rounds 5 --replays 160 --case 26000,0,216,linear
 python tools/bench/bench_weighted_crt.py --exe $exe --out data/experiments/weighted_crt_20261204/repro_naf --device 0 --modes gold,crt-radix4 --rounds 5 --replays 3 --case 5003,256/192,16,naf --case 9689,512/384,16,naf --case 19937,1024,16,naf
+python tools/test/test_stage1_ntt_production.py --exe build_local/cuda/bin/ecm.exe --output data/experiments/edwards_crt_production_20261204/repro --device 1 --edwards-crt-only
 ~~~
 
 ## 待验证
 
-- 将双模接入生产调度前应验证字典复用、检查点衔接、混合批次和异常点重放，并保留 Goldilocks 回退。
-- 完成接入后，用类型 0、1 与双模计划同调度比较，分开记录主循环、字典、读回、曲线收尾和整批显存。覆盖 1、16 和高占用批量，以及更长的生产 B1 和窗口。
+- 比较单曲线和高占用批量，覆盖更长的生产 B1 以及窗口 8–12。分开记录主循环、字典、读回、曲线收尾和显存，评估何时让自动选型考虑双模。
+- 复测 44–50 Kbit 的生产主循环。补充设备仿射字典、触发异常 x-only 重放的双模样本，以及更多窄显存预算下的拆批数据。
