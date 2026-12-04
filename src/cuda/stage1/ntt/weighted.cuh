@@ -63,11 +63,38 @@ inline std::optional<WeightedWord> weighted_unsigned_bound(unsigned p, unsigned 
     return GL_P - 1 - remaining;
 }
 
-inline WeightedTables weighted_tables(unsigned p, unsigned length, WeightedWord inverse_scale,
-                                      unsigned coefficient_bits = 64) {
+inline WeightedTables weighted_geometry(unsigned p, unsigned length, unsigned coefficient_bits = 64) {
     using U = WeightedWord;
     if (!length || p < length || !coefficient_bits || coefficient_bits > 64)
         throw std::logic_error("invalid weighted carry table geometry");
+    const auto at = [=](unsigned i) { return unsigned((U(p) * i + length - 1) / length); };
+    WeightedTables out;
+    out.digits.reserve(length);
+    for (unsigned i = 0; i < length; ++i) {
+        const unsigned bit = at(i);
+        out.digits.push_back({1, bit, at(i + 1) - bit});
+    }
+    const auto lower = [&](unsigned bit) {
+        if (bit == 0) return 0u;
+        if (bit >= p) return length;
+        // ceil(p*j/length) >= bit iff p*j > (bit-1)*length.
+        return unsigned(U(bit - 1) * length / p) + 1;
+    };
+    const unsigned reach = coefficient_bits - 1;
+    const auto start = [&](unsigned lo) { return lower(lo < reach ? 0 : lo - reach); };
+    out.limbs.resize((p + 31) / 32);
+    for (unsigned i = 0; i < out.limbs.size(); ++i) {
+        const unsigned bit = i * 32, width = std::min(32u, p - bit);
+        out.limbs[i] = {start(bit), lower(bit + width)};
+    }
+    out.wraps = {start(p), start(p + 32), start(2 * p), start(2 * p + 32)};
+    return out;
+}
+
+inline WeightedTables weighted_tables(unsigned p, unsigned length, WeightedWord inverse_scale,
+                                      unsigned coefficient_bits = 64) {
+    using U = WeightedWord;
+    auto out = weighted_geometry(p,length,coefficient_bits);
     // 2 has order 192 in Goldilocks. The generator of that subgroup is
     // 7^h, where h is divisible by every supported 2^k and 5*2^k length.
     constexpr U h = (GL_P - 1) / 192;
@@ -85,10 +112,6 @@ inline WeightedTables weighted_tables(unsigned p, unsigned length, WeightedWord 
         throw std::logic_error("Goldilocks weight root unavailable");
     const U rho = gl_pow_host(7, (h / root_length) * exponent);
     const U rho_inv = gl_pow_host(rho, GL_P - 2);
-    const auto at = [=](unsigned i) { return unsigned((U(p) * i + length - 1) / length); };
-
-    WeightedTables out;
-    out.digits.reserve(length);
     out.inverse.reserve(length);
     const unsigned small = p / length;
     const U forward_step = gl_mul_host(U(1) << small, cubic ? rho : rho_inv);
@@ -98,8 +121,8 @@ inline WeightedTables weighted_tables(unsigned p, unsigned length, WeightedWord 
     const U inverse_steps[] = {inverse_step, gl_mul_host(inverse_step, (GL_P + 1) / 2)};
     U w = 1, iw = inverse_scale;
     for (unsigned i = 0; i < length; ++i) {
-        const unsigned bit = at(i), width = at(i + 1) - bit;
-        out.digits.push_back({w, bit, width});
+        const unsigned width = out.digits[i].width;
+        out.digits[i].weight = w;
         out.inverse.push_back(iw);
         // Moving to the next digit multiplies the weight by 2^width / rho.
         w = gl_mul_host(w, forward_steps[width - small]);
@@ -110,20 +133,6 @@ inline WeightedTables weighted_tables(unsigned p, unsigned length, WeightedWord 
         }
     }
 
-    const auto lower = [&](unsigned bit) {
-        if (bit == 0) return 0u;
-        if (bit >= p) return length;
-        // ceil(p*j/length) >= bit iff p*j > (bit-1)*length.
-        return unsigned(U(bit - 1) * length / p) + 1;
-    };
-    const unsigned reach = coefficient_bits - 1;
-    const auto start = [&](unsigned lo) { return lower(lo < reach ? 0 : lo - reach); };
-    out.limbs.resize((p + 31) / 32);
-    for (unsigned i = 0; i < out.limbs.size(); ++i) {
-        const unsigned bit = i * 32, width = std::min(32u, p - bit);
-        out.limbs[i] = {start(bit), lower(bit + width)};
-    }
-    out.wraps = {start(p), start(p + 32), start(2 * p), start(2 * p + 32)};
     return out;
 }
 

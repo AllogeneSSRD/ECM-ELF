@@ -4,6 +4,25 @@ CUDA Stage1 和 Stage2 共用 Goldilocks 域算术、根表与正逆变换调度
 
 Stage1 的计划日志用 `pipeline` 标出主要融合路径。需要核对下文的分派位时，加上 `--ntt-diagnostics` 输出 `stage1_ntt_plan` 和 `pm1_stage1_ntt` 的实际 `dataflow`。 [调优与计划输出](../usage/TUNE.md#ntt-形状编码)
 
+## NTT 类型编号
+
+类型号用于稳定识别已登记的算术后端。新增后端的记录应显式给出素数组合、卷积语义和频谱布局。长度、radix、tile 和融合策略由计划记录。已发布的编号需继续兼容已有配置、调优记录和外部计划。
+
+| 编号 | 分组方案 | 现有分派和候选 |
+| --- | --- | --- |
+| 0–9 | 单模 NTT | 0 为 Goldilocks 线性卷积，1 为 Goldilocks 加权卷积。 |
+| 10–19 | Solinas 型素数 CRT | 12 已用于 P−1 的 Goldilocks + M61 加权 CRT。14 暂定为 KoalaBear + Teddy Bear CRT，已验证线性卷积原型。 |
+| 20–29 | 普通素数 CRT | 拟作为普通素数 CRT 的正式编号区间。 |
+| 30–39 | 预留 | 待确定是否用于 FFT 路径。 |
+| 40–49 | 预留 | 40 暂记 `2143469569 + 3984986113` 加权 CRT 原型，区间用途待定。 |
+| 50 及以上 | 预留 | 目前用于外部引入的实现。保留 PRPLL 的 71（FFT3161）和 74（带数值保护的 FFT323161），包括由内部生成计划的用法。 |
+
+Solinas 型这一组按已登记素数的低权重形式识别，具体内核可以使用通用 Montgomery 归约。KoalaBear 为 $2^{31}-2^{24}+1$，Teddy Bear 为 $2^{31}+2^{30}+1$，两者符合这组的命名口径。普通素数 CRT 这一组按登记的模数对识别。40 用作上述普通素数对的临时设计编号，若正式分区采用 20–29，建议首次发布前从该段分配空闲编号。 [Solinas 的低权重模数](https://cacr.uwaterloo.ca/techreports/1999/corr99-39.pdf) · [模素数与系数界](../reference/CUDA_NTT_PRIME_SELECTION.md)
+
+以 BabyBear、KoalaBear、Teddy Bear、Polar Bear 为固定集合，将每对的两个模数升序排列，再按较小模数、较大模数依次排序，KoalaBear + Teddy Bear 是第四对。按 CRT 模数乘积排序则为第三对。第四对这一顺序可作为 14 的助记。类型号仍逐项登记，已有的 12 继续指 Goldilocks + M61，今后增加素数也沿用已分配编号。
+
+14 和 40 目前只用于设计与实验说明。生产配置支持的入口仍以当前选项定义为准。 [生产配置](../../config/ecm_options.json#L1195) · [P−1 CRT 编号](../../src/cuda/stage1/ntt/pm1_crt.h#L7) · [PRPLL 编号](../../src/cuda/stage1/ntt/pm1_prpll.h#L7) · [CUDA 原型](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
+
 ## CUDA 共用变换与调用边界
 
 两阶段的基础 NTT 库位于 `src/cuda/ntt/`。`FuseCtx` 及其执行器负责根表、二次幂 tile、外层 radix 和 DIF／DIT 调度。Stage1 阶梯的融合乘加与 Stage2 的频域乘积可以各自装入数据，再进入同一个 tile。4,096 点逆向 tile 的前六层在 warp 内完成，末三组 radix-4 由共用例程执行，最后一组直接写入全局输出。Stage1 的字典乘积和固定宽逆变换，以及 Stage2 的通用逆变换和双轴逆向行都调用该例程。Stage2 普通逆向 tile 在装入共享内存前完成点乘和归一化，减少一次块同步。[运行时](../../src/cuda/ntt/runtime.cpp) · [共享 tile](../../src/cuda/ntt/device/tile_pass.cuh) · [Stage1 融合乘积](../../src/cuda/stage1/ntt/ladder.cu) · [Stage2 双轴变换](../../src/cuda/stage2/device/two_axis.cu)

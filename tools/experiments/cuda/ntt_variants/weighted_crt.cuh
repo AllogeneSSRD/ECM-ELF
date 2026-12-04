@@ -1,0 +1,576 @@
+#pragma once
+
+#include "../../../../kernels/cuda/stage1_ntt_segments.cuh"
+#include "../../../../src/cuda/ntt/device/tile_pass.cuh"
+#include "../../../../src/cuda/stage1/ntt/m61_field.cuh"
+#include <cub/block/block_scan.cuh>
+
+namespace weighted_crt_probe {
+
+using U = unsigned long long;
+namespace stage1 = ecm_mersenne_ntt;
+namespace layout = stage1::stage1_layout;
+constexpr unsigned threads = 256;
+constexpr uint32_t q1 = 2143469569u;
+constexpr uint32_t q2 = 3984986113u;
+
+template<uint32_t Q>
+struct Mont32 {
+    __host__ __device__ static constexpr uint32_t inverse() {
+        uint32_t x = 1;
+        for (int i = 0; i < 5; ++i) x *= 2u - Q * x;
+        return x;
+    }
+    static uint32_t encode(uint32_t a) { return uint32_t((U(a) << 32) % Q); }
+    static uint32_t power(uint32_t a, U n) {
+        U x = a, out = 1;
+        for (; n; n >>= 1, x = x * x % Q)
+            if (n & 1) out = out * x % Q;
+        return uint32_t(out);
+    }
+    __device__ static uint32_t add(uint32_t a, uint32_t b) {
+        const uint32_t s = a + b;
+        if constexpr (Q < (1u << 31)) return s >= Q ? s - Q : s;
+        return (s < a || s >= Q) ? s - Q : s;
+    }
+    __device__ static uint32_t sub(uint32_t a, uint32_t b) {
+        return a - b + (a < b ? Q : 0u);
+    }
+    __device__ static uint32_t mul(uint32_t a, uint32_t b) {
+        // Subtractive REDC avoids a 65-bit addition when Q exceeds 2^31.
+        const U product = U(a) * b;
+        const uint32_t top = uint32_t(product >> 32);
+        const uint32_t correction = __umulhi(uint32_t(product) * inverse(), Q);
+        return sub(top, correction);
+    }
+};
+
+template<uint32_t P, uint32_t Q, uint32_t Gp, uint32_t Gq>
+struct PrimePair {
+    static_assert(P < Q);
+    using value = uint2;
+    using A = Mont32<P>;
+    using B = Mont32<Q>;
+    static constexpr U modulus = U(P) * Q;
+    static value literal(U a) { return {uint32_t(a % P), uint32_t(a % Q)}; }
+    static value powers(value a, U n) { return {A::power(a.x,n), B::power(a.y,n)}; }
+    static value reciprocal(value a) { return {A::power(a.x,P-2), B::power(a.y,Q-2)}; }
+    static value times(value a, value b) {
+        return {uint32_t(U(a.x)*b.x%P), uint32_t(U(a.y)*b.y%Q)};
+    }
+    static value encode(value a) { return {A::encode(a.x), B::encode(a.y)}; }
+    static value root(unsigned length) {
+        return {A::power(Gp,(P-1)/length), B::power(Gq,(Q-1)/length)};
+    }
+    static __device__ value input(uint32_t a) { return {a,a}; }
+    static __device__ value add(value a, value b) { return {A::add(a.x,b.x),B::add(a.y,b.y)}; }
+    static __device__ value sub(value a, value b) { return {A::sub(a.x,b.x),B::sub(a.y,b.y)}; }
+    static __device__ value mul(value a, value b) { return {A::mul(a.x,b.x),B::mul(a.y,b.y)}; }
+    __host__ __device__ static constexpr uint32_t crt_constant() {
+        U v = P, result = 1;
+        for (uint32_t n = Q - 2; n; n >>= 1, v = v * v % Q)
+            if (n & 1) result = result * v % Q;
+        return uint32_t((result << 32) % Q);
+    }
+    static __device__ U coefficient(value a) {
+        constexpr uint32_t inverse = crt_constant();
+        return a.x + U(P) * B::mul(B::sub(a.y,a.x),inverse);
+    }
+};
+
+struct Dual : PrimePair<q1,q2,7,7> {
+    static value weight_base(unsigned p, unsigned length) {
+        return powers({387423399u,256742910u}, U(12288/length)*p);
+    }
+};
+
+using BabyKoala = PrimePair<2013265921u,2130706433u,31,3>;
+using KoalaTeddy = PrimePair<2130706433u,3221225473u,3,5>;
+
+template<uint32_t P, uint32_t Generator>
+struct SinglePrime : Mont32<P> {
+    using value = uint32_t;
+    using M = Mont32<P>;
+    static constexpr U modulus = P;
+    static value literal(U a) { return uint32_t(a % P); }
+    static value powers(value a, U n) { return M::power(a,n); }
+    static value reciprocal(value a) { return powers(a,P-2); }
+    static value times(value a, value b) { return uint32_t(U(a)*b%P); }
+    static value root(unsigned length) { return powers(Generator,(P-1)/length); }
+    static __device__ value input(uint32_t a) { return a; }
+    static __device__ value coefficient(value a) { return a; }
+};
+
+struct SingleQ1 : SinglePrime<q1,7> {
+    static value weight_base(unsigned p, unsigned length) {
+        return powers(387423399u,U(12288/length)*p);
+    }
+};
+
+using Baby = SinglePrime<2013265921u,31>;
+
+namespace gf61 = stage1::m61_field;
+struct Mersenne61 {
+    using value = gf61::Pair;
+    static constexpr U modulus = gf61::m61;
+    static value literal(U a) { return {a,0}; }
+    static value root(unsigned length) { return gf61::roots61(length)[1]; }
+    static value reciprocal(value a) { return {a.x,gf61::sub61(0,a.y)}; }
+    static value powers(value a, U n) { return gf61::power(a,n,literal(1),gf61::mul_pair); }
+    static value times(value a, value b) { return gf61::mul_pair(a,b); }
+    static value encode(value a) { return a; }
+    static __device__ value add(value a, value b) { return gf61::add_pair(a,b); }
+    static __device__ value sub(value a, value b) { return gf61::sub_pair(a,b); }
+    static __device__ value mul(value a, value b) { return gf61::mul_pair(a,b); }
+};
+
+struct Gold {
+    using value = U;
+    static constexpr U modulus = GL_P;
+    static value literal(U a) { return a; }
+    static value powers(value a, U e) { return gl_pow_host(a,e); }
+    static value reciprocal(value a) { return powers(a,GL_P-2); }
+    static value times(value a, value b) { return gl_mul_host(a,b); }
+    static value encode(value a) { return a; }
+    static value root(unsigned length) { return powers(7,(GL_P-1)/length); }
+    static __device__ value input(uint32_t a) { return a; }
+    static __device__ value add(value a, value b) { return gl_add_dev(a,b); }
+    static __device__ value sub(value a, value b) { return gl_sub_dev(a,b); }
+    static __device__ value mul(value a, value b) { return gl_mul(a,b); }
+    static __device__ U coefficient(value a) { return a; }
+};
+
+template<class F>
+auto twiddle(unsigned width, bool inverse, bool radix4) {
+    auto root = F::root(width);
+    if (inverse) root = F::reciprocal(root);
+    auto table = std::vector<typename F::value>(radix4 ? width * 2 : width,F::encode(F::literal(1)));
+    for (unsigned half = 1; half < width; half *= 2) {
+        const auto step = F::powers(root,width/(2*half));
+        auto value = F::literal(1);
+        for (unsigned j = 0; j < half; ++j, value = F::times(value,step))
+            table[half - 1 + j] = F::encode(value);
+    }
+    if (radix4) for (unsigned quarter = 1; quarter <= width / 4; quarter *= 2) {
+        const auto step = F::powers(root,3*(width/(4*quarter)));
+        auto value = F::literal(1);
+        for (unsigned j = 0; j < quarter; ++j, value = F::times(value,step))
+            table[width + quarter - 1 + j] = F::encode(value);
+    }
+    return table;
+}
+
+inline stage1::WeightedTables linear_geometry(layout::Shape shape, unsigned output_words) {
+    stage1::WeightedTables out;
+    const unsigned coefficient_count = 2*shape.digits - 1;
+    for (unsigned i = 0; i < coefficient_count; ++i) {
+        const unsigned bit = i * shape.bpw;
+        const unsigned width = bit < shape.p ? std::min(shape.bpw,shape.p-bit) : 0;
+        out.digits.push_back({1,bit,width});
+    }
+    const auto lower = [&](unsigned bit) {
+        return std::min(coefficient_count,(bit + shape.bpw - 1)/shape.bpw);
+    };
+    for (unsigned i = 0; i < output_words; ++i) {
+        const unsigned bit = 32*i;
+        out.limbs.push_back({lower(bit > 63 ? bit - 63 : 0),lower(bit + 32)});
+    }
+    out.wraps = {shape.length,shape.length,shape.length,shape.length};
+    return out;
+}
+
+template<class Field>
+struct Tables {
+    using V = typename Field::value;
+    const V *forward_weight, *inverse_weight, *forward_twiddle, *inverse_twiddle;
+    const V *forward_cubic, *inverse_cubic;
+    const stage1::WeightedDigit* digits;
+    layout::WeightedLimbSource carry;
+    unsigned width, log_width;
+};
+
+template<bool Inverse, class F, bool Warp>
+__device__ void radix2(typename F::value* shared, unsigned width, unsigned log_width,
+                       const typename F::value* twiddle, unsigned planes) {
+    const auto warp_tail = [&] {
+      if constexpr (Warp) {
+        const unsigned lane = threadIdx.x % 32;
+        for (unsigned i = threadIdx.x; i < planes * width; i += blockDim.x) {
+            auto value = shared[i];
+#pragma unroll
+            for (unsigned stage = 0; stage < 5; ++stage) {
+                const unsigned half = 1u << (Inverse ? stage : 4 - stage);
+                const auto tw = twiddle[half - 1 + (lane & (half - 1))];
+                const bool high = (lane & half) != 0;
+                if constexpr (Inverse) if (high) value = F::mul(value,tw);
+                const typename F::value other{
+                    __shfl_xor_sync(0xffffffffu,value.x,half), __shfl_xor_sync(0xffffffffu,value.y,half)
+                };
+                if constexpr (Inverse) value = high ? F::sub(other,value) : F::add(value,other);
+                else value = high ? F::mul(F::sub(other,value),tw) : F::add(value,other);
+            }
+            shared[i] = value;
+        }
+        __syncthreads();
+      }
+    };
+    if constexpr (Warp && Inverse) warp_tail();
+    const unsigned first = Warp ? 5 : 0;
+    for (unsigned step = first; step < log_width; ++step) {
+        const unsigned half = 1u << (Inverse ? step : log_width - 1 - (step - first));
+        for (unsigned i = threadIdx.x; i < planes * width / 2; i += blockDim.x) {
+            const unsigned j = i & (half - 1), lo = 2 * (i - j) + j;
+            auto a = shared[lo], b = shared[lo + half];
+            const auto w = twiddle[half - 1 + j];
+            if constexpr (Inverse) b = F::mul(b,w);
+            shared[lo] = F::add(a,b);
+            const auto v = F::sub(a,b);
+            shared[lo + half] = Inverse ? v : F::mul(v,w);
+        }
+        __syncthreads();
+    }
+    if constexpr (Warp && !Inverse) warp_tail();
+}
+
+template<bool Inverse, class F>
+__device__ void radix4(typename F::value* shared, unsigned width, unsigned log_width,
+                       const typename F::value* twiddle, unsigned planes) {
+    const bool extra = log_width & 1;
+    // Put the unpaired radix-2 at the same end of the transform in both directions.
+    const auto last_pair = [&] {
+        for (unsigned i = threadIdx.x; i < planes * width / 2; i += blockDim.x) {
+            const auto a = shared[2*i], b = shared[2*i+1];
+            shared[2*i] = F::add(a,b);
+            shared[2*i+1] = F::sub(a,b);
+        }
+        __syncthreads();
+    };
+    if constexpr (Inverse) if (extra) last_pair();
+    const auto imag = twiddle[2];
+    for (unsigned stage = extra; stage < log_width; stage += 2) {
+        const unsigned quarter = 1u << (Inverse ? stage : log_width - 2 - (stage - extra));
+        for (unsigned i = threadIdx.x; i < planes * width / 4; i += blockDim.x) {
+            const unsigned j = i & (quarter - 1), lo = 4 * (i - j) + j;
+            const auto wa = twiddle[2*quarter - 1 + j], wb = twiddle[quarter - 1 + j];
+            const auto wc = twiddle[width + quarter - 1 + j];
+            const auto a = shared[lo], b = shared[lo+quarter];
+            const auto c = shared[lo+2*quarter], d = shared[lo+3*quarter];
+            if constexpr (Inverse) {
+                const auto v = F::mul(b,wb), x = F::mul(c,wa), y = F::mul(d,wc);
+                const auto a0 = F::add(a,v), b0 = F::sub(a,v);
+                const auto c0 = F::add(x,y), d0 = F::mul(F::sub(x,y),imag);
+                shared[lo] = F::add(a0,c0);
+                shared[lo+quarter] = F::add(b0,d0);
+                shared[lo+2*quarter] = F::sub(a0,c0);
+                shared[lo+3*quarter] = F::sub(b0,d0);
+            } else {
+                const auto u = F::add(a,c), v = F::add(b,d);
+                const auto x = F::sub(a,c), y = F::mul(F::sub(b,d),imag);
+                shared[lo] = F::add(u,v);
+                shared[lo+quarter] = F::mul(F::sub(u,v),wb);
+                shared[lo+2*quarter] = F::mul(F::add(x,y),wa);
+                shared[lo+3*quarter] = F::mul(F::sub(x,y),wc);
+            }
+        }
+        __syncthreads();
+    }
+    if constexpr (!Inverse) if (extra) last_pair();
+}
+
+template<bool Inverse, class F>
+__device__ void radix3(typename F::value* shared, unsigned width, const typename F::value* table) {
+    const auto omega = table[2 * width];
+    for (unsigned j = threadIdx.x; j < width; j += blockDim.x) {
+        const auto a = shared[j];
+        auto b = shared[width + j], c = shared[2 * width + j];
+        if constexpr (Inverse) {
+            b = F::mul(b,table[j]);
+            c = F::mul(c,table[width + j]);
+        }
+        const auto t = F::mul(F::sub(b,c),omega);
+        shared[j] = F::add(a,F::add(b,c));
+        auto u = F::add(F::sub(a,c),t);
+        auto v = F::sub(F::sub(a,b),t);
+        if constexpr (!Inverse) {
+            u = F::mul(u,table[j]);
+            v = F::mul(v,table[width + j]);
+        }
+        shared[width + j] = u;
+        shared[2 * width + j] = v;
+    }
+    __syncthreads();
+}
+
+__device__ uint32_t read_digit(const uint32_t* row, stage1::WeightedDigit digit) {
+    const unsigned word = digit.bit / 32, shift = digit.bit % 32;
+    uint32_t v = row[word] >> shift;
+    if (shift + digit.width > 32) v |= row[word + 1] << (32 - shift);
+    return v & ((1u << digit.width) - 1);
+}
+
+template<class F, bool Warp, bool Cubic, bool Radix4 = false, bool Linear = false, bool Indexed = false>
+__global__ void forward(typename F::value* spectrum, const uint32_t* input,
+                        layout::Shape shape, Tables<F> tables, layout::Indices slots = {}) {
+    using V = typename F::value;
+    extern __shared__ U scratch[];
+    auto* shared = reinterpret_cast<V*>(scratch);
+    auto* out = spectrum + size_t(blockIdx.x) * shape.length;
+    size_t source = blockIdx.x;
+    if constexpr (Indexed)
+        source = size_t(slots.x[blockIdx.x / shape.curves])*shape.curves + blockIdx.x%shape.curves;
+    const uint32_t* row = input + source * shape.words;
+    for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x) {
+        if constexpr (Linear) {
+            if (j >= shape.digits) {
+                shared[j] = F::input(0);
+                continue;
+            }
+        }
+        shared[j] = F::mul(F::input(read_digit(row,tables.digits[j])),tables.forward_weight[j]);
+    }
+    __syncthreads();
+    if constexpr (Warp && std::is_same_v<F,Gold>) {
+        ntt_tile_pass<false,true>(out,shared,shape.length,tables.log_width,tables.forward_twiddle);
+    } else {
+        if constexpr (Cubic) radix3<false,F>(shared,tables.width,tables.forward_cubic);
+        if constexpr (Radix4)
+            radix4<false,F>(shared,tables.width,tables.log_width,tables.forward_twiddle,Cubic ? 3 : 1);
+        else
+            radix2<false,F,Warp>(shared,tables.width,tables.log_width,tables.forward_twiddle,Cubic ? 3 : 1);
+        for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x) out[j] = shared[j];
+    }
+}
+
+struct JoinCarry {
+    __device__ unsigned operator()(unsigned low, unsigned high) const { return high == 1 ? low : high; }
+};
+
+template<bool Linear, class Raw>
+__device__ void store_carry(uint32_t* result, layout::Shape shape, Raw load) {
+    using Scan = cub::BlockScan<unsigned,threads>;
+    __shared__ typename Scan::TempStorage scan;
+    const unsigned stride = (shape.words + threads - 1) / threads;
+    const unsigned begin = min(threadIdx.x * stride,shape.words);
+    const unsigned end = min(begin + stride,shape.words);
+    // The largest shapes have 1,563 limbs (Mersenne) or 3,125 limbs (linear).
+    constexpr unsigned max_limbs = Linear ? 13 : 7;
+    uint32_t raw[max_limbs];
+    unsigned tag = 1, generate = 0, propagate = 0;
+#pragma unroll
+    for (unsigned j = 0; j < max_limbs; ++j) {
+        const unsigned i = begin + j;
+        if (i < end) {
+            const auto mask = layout::limb_mask(shape,i);
+            const U v = load(i,mask);
+            raw[j] = uint32_t(v);
+            generate |= unsigned(v > mask) << j;
+            propagate |= unsigned(v == mask) << j;
+            tag = JoinCarry{}(tag,v > mask ? 2 : v == mask ? 1 : 0);
+        }
+    }
+    unsigned prefix, ring;
+    Scan(scan).ExclusiveScan(tag,prefix,1u,JoinCarry{},ring);
+    unsigned carry = (Linear ? prefix : prefix == 1 ? ring : prefix) == 2;
+    auto* out = result + (size_t(blockIdx.y) * shape.curves + blockIdx.x) * shape.words;
+#pragma unroll
+    for (unsigned j = 0; j < max_limbs; ++j) {
+        const unsigned i = begin + j;
+        if (i < end) {
+            out[i] = !Linear && ring == 1 ? 0u : (raw[j] + carry) & layout::limb_mask(shape,i);
+            carry = ((generate | (propagate & (0u - carry))) >> j) & 1u;
+        }
+    }
+}
+
+template<bool Linear, class Coefficient>
+__device__ void finish_carry(uint32_t* result, const Coefficient* coefficients, U* sums,
+                             layout::Shape shape, layout::WeightedLimbSource source) {
+    if constexpr (Linear) {
+        shape.p *= 2;
+        shape.words = (shape.p + 31)/32;
+    }
+    for (unsigned i = threadIdx.x; i < shape.words; i += blockDim.x)
+        sums[i] = layout::gather_carry_limb(source,shape,i,[=](unsigned j) {
+            return coefficients[j];
+        });
+    __syncthreads();
+    const unsigned tail = shape.p - 32 * (shape.words - 1);
+    store_carry<Linear>(result,shape,[=](unsigned i,uint32_t mask) {
+        if constexpr (Linear) return (sums[i] & mask) + (i ? sums[i-1] >> 32 : 0);
+        else return stage1::weighted_limb(sums,shape.words,tail,i,mask);
+    });
+
+}
+
+template<class F, bool Warp, bool Cubic, bool Fused, bool Radix4 = false, bool Linear = false,
+         bool Indexed = false>
+__global__ void inverse(uint32_t* result, const typename F::value* spectrum,
+                        const typename F::value* bias, layout::Shape shape, Tables<F> tables,
+                        layout::Indices left = {}, layout::Indices right = {}) {
+    using V = typename F::value;
+    extern __shared__ U arena[];
+    using Coefficient = decltype(F::coefficient(V{}));
+    auto* shared = reinterpret_cast<V*>(arena);
+    auto* coefficients = reinterpret_cast<Coefficient*>(arena);
+    static_assert(sizeof(V) == sizeof(Coefficient));
+    auto* x = spectrum + size_t(blockIdx.x) * shape.length;
+    auto* y = x + size_t(shape.curves) * shape.length;
+    if constexpr (Indexed) {
+        static_assert(!Fused && !Linear);
+        x += size_t(left.x[blockIdx.y])*shape.curves*shape.length;
+        y = bias + (size_t(right.x[blockIdx.y])*shape.curves + blockIdx.x)*shape.length;
+    }
+    for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x) {
+        const auto a = x[j], b = y[j];
+        if constexpr (!Fused) {
+            shared[j] = F::mul(a,b);
+        } else {
+            switch (blockIdx.y) {
+            case 0: {
+                const auto value = F::mul(a,b);
+                shared[j] = F::add(value,value);
+                break;
+            }
+            case 1: {
+                const auto z = y[size_t(shape.curves) * shape.length + j];
+                const auto d = F::sub(bias[j],F::mul(z,z));
+                shared[j] = F::add(F::add(F::mul(a,a),F::mul(b,b)),F::add(d,d));
+                break;
+            }
+            case 2: shared[j] = F::add(F::mul(a,a),F::mul(b,b)); break;
+            default: shared[j] = F::add(F::mul(a,a),F::sub(bias[j],F::mul(b,b))); break;
+            }
+        }
+    }
+    __syncthreads();
+    if constexpr (Warp && std::is_same_v<F,Gold>)
+        ntt_tile_pass<true,true>(shared,shared,shape.length,tables.log_width,tables.inverse_twiddle);
+    else {
+        if constexpr (Radix4)
+            radix4<true,F>(shared,tables.width,tables.log_width,tables.inverse_twiddle,Cubic ? 3 : 1);
+        else
+            radix2<true,F,Warp>(shared,tables.width,tables.log_width,tables.inverse_twiddle,Cubic ? 3 : 1);
+        if constexpr (Cubic) radix3<true,F>(shared,tables.width,tables.inverse_cubic);
+    }
+    __syncthreads();
+    // Each reconstructed coefficient occupies precisely the storage of its two residues.
+    for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
+        coefficients[j] = F::coefficient(F::mul(shared[j],tables.inverse_weight[j]));
+    __syncthreads();
+
+    finish_carry<Linear>(result,coefficients,arena + shape.length * sizeof(V) / sizeof(U),shape,tables.carry);
+}
+
+static __global__ void point_sums(uint32_t* output,const uint32_t* a,const uint32_t* b,
+                                 layout::Shape shape,layout::Indices left,layout::Indices right,
+                                 unsigned subtract) {
+    const auto* x = a + layout::limb(shape,left.x[blockIdx.y],blockIdx.x,0);
+    const auto* y = b + layout::limb(shape,right.x[blockIdx.y],blockIdx.x,0);
+    const bool sub = (subtract >> blockIdx.y) & 1u;
+    store_carry<false>(output,shape,[=](unsigned i,uint32_t mask) {
+        return U(x[i]) + (y[i] ^ (sub ? mask : 0));
+    });
+}
+
+static __global__ void naf_identity(uint32_t* state,layout::Shape shape) {
+    const unsigned i = threadIdx.x + blockIdx.x*blockDim.x;
+    const unsigned plane = shape.curves*shape.words;
+    if (i < 4*plane)
+        state[i] = (i >= plane && i < 3*plane && i%shape.words == 0) ? 1u : 0u;
+}
+
+static __global__ void mixed_factors(uint32_t* output,const uint32_t* current,const uint32_t* products,
+                                     layout::Shape shape) {
+    const auto row = [&](const uint32_t* base,unsigned slot) {
+        return base + layout::limb(shape,slot,blockIdx.x,0);
+    };
+    const unsigned op = blockIdx.y;
+    const auto* x = op == 3 ? row(products,1) : row(current,op == 0 ? 4 : 2);
+    const auto* y = row(products,op == 0 ? 1 : op == 3 ? 0 : 2);
+    store_carry<false>(output,shape,[=](unsigned i,uint32_t mask) {
+        return U(x[i]) + (y[i] ^ (op != 2 ? mask : 0));
+    });
+}
+
+static __global__ void forward61(gf61::Pair* spectrum,const uint32_t* input,
+                                 layout::Shape shape,Tables<Mersenne61> tables) {
+    extern __shared__ gf61::Pair shared61[];
+    auto* out = spectrum + size_t(blockIdx.x)*tables.width;
+    const auto* row = input + size_t(blockIdx.x)*shape.words;
+    for (unsigned j = threadIdx.x; j < tables.width; j += blockDim.x) {
+        const unsigned i = 2*j;
+        const auto weights = tables.forward_weight[j];
+        shared61[j] = {gf61::rotate61(read_digit(row,tables.digits[i]),unsigned(weights.x)),
+                       gf61::rotate61(read_digit(row,tables.digits[i+1]),unsigned(weights.y))};
+    }
+    __syncthreads();
+    radix4<false,Mersenne61>(shared61,tables.width,tables.log_width,tables.forward_twiddle,1);
+    for (unsigned j = threadIdx.x; j < tables.width; j += blockDim.x) out[j] = shared61[j];
+}
+
+static __global__ void square_bias61(gf61::Pair* output,const gf61::Pair* input,
+                                     const gf61::Pair* roots,unsigned width,unsigned log_width) {
+    for (unsigned k = threadIdx.x; k <= width/2; k += blockDim.x) {
+        const unsigned at = __brev(k) >> (32-log_width);
+        const unsigned mirror = __brev(-k & (width-1)) >> (32-log_width);
+        const auto square = gf61::product_frequency61<true>(input[at],input[mirror],{},{},roots[k]);
+        gf61::store_frequency61(output,at,mirror,square.even,square.odd);
+    }
+}
+
+template<bool Fused>
+__global__ void inverse61(uint32_t* output,const gf61::Pair* spectrum,const gf61::Pair* bias,
+                          layout::Shape shape,Tables<Mersenne61> tables) {
+    extern __shared__ U arena61[];
+    auto* tile = reinterpret_cast<gf61::Pair*>(arena61);
+    const unsigned width = tables.width;
+    const auto* x = spectrum + size_t(blockIdx.x)*width;
+    const auto* y = x + size_t(shape.curves)*width;
+    for (unsigned k = threadIdx.x; k <= width/2; k += blockDim.x) {
+        const unsigned at = __brev(k) >> (32-tables.log_width);
+        const unsigned mirror = __brev(-k & (width-1)) >> (32-tables.log_width);
+        const auto root = tables.forward_cubic[k];
+        gf61::Pair even,odd;
+        if (!Fused || blockIdx.y == 0) {
+            const auto xy = gf61::product_frequency61<false>(x[at],x[mirror],y[at],y[mirror],root);
+            even = Fused ? gf61::add_pair(xy.even,xy.even) : xy.even;
+            odd = Fused ? gf61::add_pair(xy.odd,xy.odd) : xy.odd;
+        } else {
+            const auto xx = gf61::product_frequency61<true>(x[at],x[mirror],{},{},root);
+            const auto yy = gf61::product_frequency61<true>(y[at],y[mirror],{},{},root);
+            if (blockIdx.y == 3) {
+                const auto cc = gf61::unpack61(bias[at],bias[mirror]);
+                even = gf61::add_pair(xx.even,gf61::sub_pair(cc.even,yy.even));
+                odd = gf61::add_pair(xx.odd,gf61::sub_pair(cc.odd,yy.odd));
+            } else {
+                even = gf61::add_pair(xx.even,yy.even);
+                odd = gf61::add_pair(xx.odd,yy.odd);
+                if (blockIdx.y == 1) {
+                    const auto cc = gf61::unpack61(bias[at],bias[mirror]);
+                    const auto* z = y + size_t(shape.curves)*width;
+                    const auto zz = gf61::product_frequency61<true>(z[at],z[mirror],{},{},root);
+                    const auto e = gf61::sub_pair(cc.even,zz.even), o = gf61::sub_pair(cc.odd,zz.odd);
+                    even = gf61::add_pair(even,gf61::add_pair(e,e));
+                    odd = gf61::add_pair(odd,gf61::add_pair(o,o));
+                }
+            }
+        }
+        gf61::store_frequency61(tile,at,mirror,even,odd);
+    }
+    __syncthreads();
+    radix4<true,Mersenne61>(tile,width,tables.log_width,tables.inverse_twiddle,1);
+    for (unsigned j = threadIdx.x; j < width; j += blockDim.x) {
+        const auto v = tile[j], iw = tables.inverse_weight[j];
+        arena61[2*j] = gf61::mul61(v.x,iw.x);
+        arena61[2*j+1] = gf61::mul61(v.y,iw.y);
+    }
+    __syncthreads();
+    finish_carry<false>(output,arena61,arena61 + shape.length,shape,tables.carry);
+}
+
+template<class F>
+__global__ void square_bias(typename F::value* bias, unsigned length) {
+    for (unsigned j = threadIdx.x; j < length; j += blockDim.x) bias[j] = F::mul(bias[j],bias[j]);
+}
+
+} // namespace weighted_crt_probe

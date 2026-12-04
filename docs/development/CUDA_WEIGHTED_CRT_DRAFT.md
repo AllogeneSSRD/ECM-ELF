@@ -1,0 +1,188 @@
+# CUDA 双模 NTT 原型验证
+
+加权 Stage1 的 $2143469569$＋$3984986113$ 原型在同形状的 2048 点对照中获益。RTX 4070 Ti 的 Edwards 第一层四路融合耗时下降 15.7%–16.6%。普通线性卷积中，KoalaBear＋Teddy Bear 在 26,000 bit 使用 2048 点，BabyBear＋KoalaBear 使用 4096 点。素数分解、加权根和选长公式见 [模素数参考](../reference/CUDA_NTT_PRIME_SELECTION.md)。
+
+## 原型与正确性
+
+设备端打包将两个域的残数放在同一个 8 字节频点内，模乘使用 32 位 Montgomery 表示。第二个素数超过 $2^{31}$，规范加法处理回绕，乘法使用减法形式的 Montgomery 归约。逆变换后在同一个 CTA 内去权、CRT、汇集 limb、处理回卷并写出规范结果。二次幂变换比较共享内存 radix-2、warp 尾部和 radix-4。短混合长度使用基域 radix-3。普通线性卷积复用 CRT 和蝶形，按无符号系数界选择固定 digit 位宽，进位后写出完整整数乘积。
+
+Goldilocks 对照调用仓库的 warp/radix-4 tile，两边共用探针的 Graph、limb 汇集和最终进位。生产 Stage1 仍使用原有调度。公共权表头现在单独提供与域无关的 digit、limb 和回卷几何，Goldilocks 在同一几何上构造权表。 [设备原型](../../tools/experiments/cuda/ntt_variants/weighted_crt.cuh) · [共用几何](../../src/cuda/stage1/ntt/weighted.cuh) · [探针](../../tools/test/weighted_crt_probe.cu)
+
+截至 2026-12-04，两张设备各通过 1,080 路 GMP 对拍，覆盖 5,000–50,000 bit、256–4096 点、384 和 1536 点混合长度，以及稠密、近模数、零和小整数输入。加权路径核对普通模乘和 Edwards 的 $2XY$、$X^2+Y^2-2Z^2$、$X^2+Y^2$、$X^2-Y^2$。线性路径核对完整整数乘积。三个负例分别检查融合系数超界、digit 宽度超界和线性填充不足。$1\times2$ 回归覆盖早期普通模乘逆变换入口的错误。 [回归入口](../../tools/test/test_weighted_crt_probe.py)
+
+常规权限的 Compute Sanitizer 未能附加，改用已授权的管理员运行后，49999／2048 双模四路与 50,000／4096 KoalaBear＋Teddy Bear 线性乘积通过 memcheck。9689／384 双模四路和 50,000／4096 Goldilocks 线性乘积通过 synccheck。每档五行输入、一轮八次算子回放，均报告 0 错误。 [加权 memcheck](../../data/experiments/weighted_crt_20261204/admin_memcheck_49999_crt-radix4.log) · [加权 synccheck](../../data/experiments/weighted_crt_20261204/admin_synccheck_9689_crt-radix4.log) · [线性 memcheck](../../data/experiments/weighted_crt_20261204/admin_memcheck_50000_koala-teddy.log) · [线性 synccheck](../../data/experiments/weighted_crt_20261204/admin_synccheck_50000_gold.log)
+
+追加回归在两卡各通过 1,197 路 GMP 核验和五个负例。管理员 memcheck 覆盖了 49,999／12288 单模四路、44,497／2048 M61 四路及 50,000／16384 BabyBear 线性乘积。管理员 synccheck 覆盖了 9,689／384 双模完整 NAF。四项均报告 0 错误。 [单模 memcheck](../../data/experiments/weighted_crt_20261204/admin_followup_memcheck_49999_q1.log) · [M61 memcheck](../../data/experiments/weighted_crt_20261204/admin_followup_memcheck_44497_m61.log) · [BabyBear memcheck](../../data/experiments/weighted_crt_20261204/admin_followup_memcheck_50000_baby.log) · [完整 NAF synccheck](../../data/experiments/weighted_crt_20261204/admin_followup_synccheck_9689_crt-radix4.log)
+
+## 测量条件
+
+最终矩阵使用同一探针 SHA-256 前缀 `A79DAB16CC6A`，CUDA 13.3.73、sm89、驱动 610.88。每格每种实现跑五个独立进程，按轮反转实现顺序。每次 Graph 包含 8 个算子。4070 Ti 每进程回放 160 次，4060 Laptop 回放 48 次。CUDA event 覆盖设备驻留输入的打包、正变换、逐点运算、逆变换、去权、CRT、进位和写回。建表、Graph 捕获、预热、读回和 GMP 在计时外。Edwards 行只计第一层四路组合，每次算子使用相同设备输入。完整 NAF 链、字典、曲线收尾和普通奇模数 REDC 需要另测。 [构建身份与 ptxas 输出](../../data/experiments/weighted_crt_20261204/linear_build/) · [基准入口](../../tools/bench/bench_weighted_crt.py)
+
+整卡遥测间隔为 150 ms。功耗汇总使用利用率至少 30% 的采样点。RTX 4070 Ti 的功率上限为 285 W，加权和线性矩阵的整卡功耗中位数分别为 59.65 W（51 点）和 65.62 W（76 点），SM 时钟中位数 2610 MHz。RTX 4060 Laptop 另有 GPU 负载，采样利用率中位数 100%，SM 时钟中位数 1500 MHz。两矩阵的整卡功耗中位数为 40.70 W（187 点）和 39.80 W（155 点）。4060 数字反映共享设备时的配对表现。 [4070 Ti 加权遥测](../../data/experiments/weighted_crt_20261204/weighted_final_gpu0/telemetry.csv) · [4060 Laptop 加权遥测](../../data/experiments/weighted_crt_20261204/weighted_final_gpu1_busy/telemetry.csv) · [4070 Ti 线性遥测](../../data/experiments/weighted_crt_20261204/linear_gpu0/telemetry.csv) · [4060 Laptop 线性遥测](../../data/experiments/weighted_crt_20261204/linear_gpu1_busy/telemetry.csv)
+
+## 2048 点加权卷积
+
+数值是每批微秒的中位数，左为 Goldilocks，右为双模 radix-4。最终矩阵两卡各核对 21,680 路输出。耗时降幅按逐轮配对的比值计算。
+
+| 指数 | 算子 | 批量 | RTX 4070 Ti | RTX 4060 Laptop，共享设备 |
+| ---: | --- | ---: | ---: | ---: |
+| 44,497 | Edwards 四路 | 1 | 21.734 → 18.341 | 58.168 → 48.744 |
+| 44,497 | Edwards 四路 | 216 | 140.317 → 117.121 | 940.267 → 763.493 |
+| 49,999 | Edwards 四路 | 1 | 22.718 → 19.084 | 61.408 → 50.259 |
+| 49,999 | Edwards 四路 | 216 | 149.430 → 125.743 | 1005.712 → 840.096 |
+| 44,497 | 模乘 | 216 | 61.003 → 50.422 | 350.709 → 279.091 |
+| 49,999 | 模乘 | 216 | 64.058 → 54.146 | 372.787 → 298.099 |
+
+4070 Ti 的 216 批四路形状上，双模 radix-2 比 Goldilocks 快约 4%，单曲线略慢。末五层逐 lane 的 warp shuffle 比双模 radix-2 慢。共享内存 radix-4 在单曲线和批量都降低耗时。另测 11,213／512 点及 19,937／1024 点的 216 批，Goldilocks → 双模 radix-4 分别为 33.680 → 27.948 µs、61.202 → 52.275 µs。该轮二进制前缀 `35DEA965C47F`，GPU0 取五组独立配对、每进程 256 次 Graph 回放，活跃样本整卡功耗中位数 76.63 W（135 点）。 [最终 4070 Ti 数据](../../data/experiments/weighted_crt_20261204/weighted_final_gpu0/summary.csv) · [最终 4060 数据](../../data/experiments/weighted_crt_20261204/weighted_final_gpu1_busy/summary.csv) · [radix-2／radix-4 消融](../../data/experiments/weighted_crt_20261204/radix4_gpu0/) · [warp 尾部消融](../../data/experiments/weighted_crt_20261204/warp_gpu0/)
+
+同一最终二进制在 4070 Ti 上对 9,689 位比较 Goldilocks 512 点和双模 384 点。单曲线由 8.311 降至 7.423 µs，216 批由 33.350 降至 24.929 µs。五组配对沿用相同计时边界和 Graph 回放数。整卡功耗中位数 43.80 W（6 点），时钟 2610 MHz。这组结果包含变换长度缩短的收益。 [混合长度样本及遥测](../../data/experiments/weighted_crt_20261204/mixed_gpu0/)
+
+## 线性整数乘积
+
+时延单位为 µs/批。三组对照使用同一计时与输出方式，按各自模数容量选长。表中每批 216 个独立乘积。
+
+| 操作数位宽 | 设备 | Goldilocks | BabyBear＋KoalaBear | KoalaBear＋Teddy Bear |
+| ---: | --- | ---: | ---: | ---: |
+| 5,000 | RTX 4070 Ti | 14.654 | 12.223 | 12.271 |
+| 5,000 | RTX 4060 Laptop，共享设备 | 79.571 | 62.960 | 63.091 |
+| 26,000 | RTX 4070 Ti | 60.482 | 90.110 | 50.690 |
+| 26,000 | RTX 4060 Laptop，共享设备 | 347.008 | 555.723 | 280.043 |
+| 50,000 | RTX 4070 Ti | 157.094 | 136.338 | 136.648 |
+| 50,000 | RTX 4060 Laptop，共享设备 | 988.040 | 833.280 | 833.096 |
+
+26,000 bit 时，KoalaBear＋Teddy Bear 的 26 bit/digit 计划为 2048 点，BabyBear＋KoalaBear 的 25 bit/digit 计划为 4096 点。两组在 5,000 bit 同用 512 点、50,000 bit 同用 4096 点，耗时接近。26,000 bit 的 4070 Ti 单乘积结果分别为 20.178、26.884、16.999 µs。两卡线性性能矩阵共核对 19,500 路完整乘积。 [4070 Ti 线性数据](../../data/experiments/weighted_crt_20261204/linear_gpu0/summary.csv) · [4060 Laptop 线性数据](../../data/experiments/weighted_crt_20261204/linear_gpu1_busy/summary.csv)
+
+## 单模对照
+
+单个 30–31 位素数通过减小 digit 位宽可以精确完成 50,000 bit 乘法，代价是选长。下表是 RTX 4070 Ti、批量 216 的同设备配对时间，单位 µs/批。每格五个独立进程，每进程 80 次 Graph 回放，计时包含打包至进位写回。
+
+| 算子 | 位宽 | 双模点数／耗时 | 单模点数／耗时 |
+| --- | ---: | ---: | ---: |
+| 加权四路 | 44,497 | 2048／116.829 | `q1` 6144／271.917 |
+| 加权四路 | 49,999 | 2048／125.469 | `q1` 12288／802.366 |
+| 加权模乘 | 49,999 | 2048／53.496 | `q1` 6144／107.760 |
+| 线性乘积 | 5,000 | 512／12.338 | BabyBear 1024／15.397 |
+| 线性乘积 | 26,000 | 2048／50.718 | BabyBear 8192／122.566 |
+| 线性乘积 | 50,000 | 4096／137.296 | BabyBear 16384／392.914 |
+
+表中加权双模为 $2143469569$＋$3984986113$，线性双模为 KoalaBear＋Teddy Bear。两组单模对照的探针 SHA-256 前缀为 `B4AD8DFB5441`。按 150 ms 遥测中利用率至少 30% 的样本统计，加权和线性整卡功耗中位数分别为 75.39 W（41 点）和 57.53 W（16 点），SM 时钟中位数均为 2610 MHz。 [单模加权样本](../../data/experiments/weighted_crt_20261204/single_weighted_gpu0/) · [单模线性样本](../../data/experiments/weighted_crt_20261204/single_linear_gpu0/)
+
+M61 对照复用生产 P−1 的偶奇打包、共轭频点乘法和模约减原语。44,497／2048 四路融合在 216 批下为 198.975 µs，同轮 Goldilocks 139.772 µs、双模 116.837 µs。49,999／2048 的 M61 普通模乘为 84.320 µs，同轮 Goldilocks 64.445 µs、双模 53.708 µs。M61 在该位宽的 2048 点四路融合因系数界拒绝。5,003、9,689、11,213 和 19,937 位的同长度四路对照中，M61 也慢于双模。该轮同为 4070 Ti，二进制前缀 `BE9BC2072A1D`，五对进程各回放 100 次 Graph，整卡功耗中位数 59.75 W（50 点）、SM 时钟 2610 MHz。生产 Goldilocks＋M61 P−1 探针在拆出共享原语后重建，普通平方与乘 3 的回归通过。 [M61 样本](../../data/experiments/weighted_crt_20261204/m61_gpu0/) · [P−1 构建身份](../../data/experiments/weighted_crt_20261204/pm1_shared_m61/manifest.json)
+
+## 完整 Edwards NAF 的中短位宽结果
+
+原型接通 Atkin–Morain 曲线构造、窗口编码、含正负项的仿射字典、2XY 倍点、非零列混合加点和规范末点核验。Goldilocks 控制与双模采用同一原型调度，Goldilocks 变换调用生产 tile。测试固定 $B_1=256$、48 倍 LCM 标量、窗口 6 和连续 sigma 起点 26，共 367 列，其中 50 列加点。独立 GMP 使用二进制扩展点加法验证每条曲线的归一化 $X,Y$。另将双模末点映射到 Montgomery $X$，在 9,689、11,213、19,937、44,497 和 49,999 位上与 ECM-ELF 的生产 Stage1 保存点逐值一致，均为 sigma 26。 [生产保存点和二进制身份](../../data/experiments/weighted_crt_20261204/production_endpoint/)
+
+表中数值为 µs/NAF 列/批，左为 Goldilocks，右为双模 radix-4。RTX 4070 Ti 的四组 5–20 Kbit、16 曲线样本按逐轮配对耗时下降 8.9%–10.3%。9,689 位在 384 点保住四路融合，11,213 与 19,937 位在相同长度下仍有收益。
+
+| 位宽 | Goldilocks／双模点数 | 批量 | RTX 4070 Ti | RTX 4060 Laptop，共享设备 |
+| ---: | ---: | ---: | ---: | ---: |
+| 5,003 | 256／192 | 1 | 15.613 → 14.864 | — |
+| 5,003 | 256／192 | 16 | 17.045 → 15.526 | 44.363 → 41.326 |
+| 9,689 | 512／384 | 1 | 19.937 → 17.853 | — |
+| 9,689 | 512／384 | 16 | 21.842 → 19.470 | 62.372 → 53.386 |
+| 11,213 | 512／512 | 16 | 21.856 → 19.715 | 62.557 → 55.367 |
+| 19,937 | 1024／1024 | 16 | 31.560 → 28.559 | 169.320 → 148.844 |
+| 44,497 | 2048／2048 | 8 | 52.158 → 43.687 | 254.750 → 212.922 |
+| 49,999 | 2048／2048 | 8 | 54.660 → 45.887 | 268.656 → 224.548 |
+
+两卡使用探针 SHA-256 前缀 `2B8029A658AF`。4070 Ti 每格五对，每进程重放完整 NAF Graph 三次，共核对 820 个末点。4060 Laptop 每格三对，每进程回放两次，共核对 480 个末点。CUDA event 区间包含 Graph 内初始点重置和完整 NAF 主循环，排除主机造曲线、标量编码、字典准备、坐标归一化和 GMP 核验。按利用率至少 30% 的 150 ms 遥测汇总，4070 Ti 整卡功耗中位数 16.99 W（34 点）、SM 时钟中位数 2610 MHz。4060 Laptop 另有负载，整卡功耗中位数 44.07 W（1,408 点）、SM 时钟 1500 MHz、整体利用率中位数 100%。 [4070 Ti NAF 样本及遥测](../../data/experiments/weighted_crt_20261204/naf_mid_gpu0/) · [4060 Laptop NAF 样本及遥测](../../data/experiments/weighted_crt_20261204/naf_mid_gpu1_busy/)
+
+原型的 16 曲线字典把正负项都驻留在频域。相同长度时两种域使用相同字典字节数。5,003 位随长度缩短从 4 MiB 降至 3 MiB，9,689 位从 8 MiB 降至 6 MiB。4070 Ti 两档的字典变换 CUDA event 中位数分别是 4.273 → 4.613 ms 和 4.624 → 4.469 ms，区间包含表项和模数偏置的前向 NTT、偏置平方。生产字典调度的内存与初始化成本还需单独测量。 [字典原始计时](../../data/experiments/weighted_crt_20261204/naf_mid_gpu0/samples.jsonl)
+
+### RTX 4060 Laptop 空闲后复测
+
+开测前 GPU 1 利用率为 0%，专用显存占用 0 MiB。继续使用探针 `2B8029A658AF`、驱动 610.88、$B_1=256$、NAF w6 和 sigma 26 起始，五轮配对、每进程回放三次。表中时间为每批曲线每 NAF 列的 CUDA event 中位数，耗时变化按配对比值计算。对八档共核对 820 个末点的 $X,Y$。 [开测快照](../../data/experiments/weighted_crt_20261204/idle_gpu1_before.csv) · [配对样本与遥测](../../data/experiments/weighted_crt_20261204/naf_gpu1_idle/)
+
+| 梅森指数 | Goldilocks／双模点数 | 曲线数 | Goldilocks（µs） | 双模（µs） | 双模耗时变化 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 5,003 | 256／192 | 1 | 23.852 | 22.159 | −7.1% |
+| 5,003 | 256／192 | 16 | 26.911 | 25.041 | −7.0% |
+| 9,689 | 512／384 | 1 | 31.012 | 27.627 | −11.0% |
+| 9,689 | 512／384 | 16 | 37.440 | 32.401 | −13.4% |
+| 11,213 | 512／512 | 16 | 37.752 | 33.791 | −10.6% |
+| 19,937 | 1024／1024 | 16 | 61.871 | 54.291 | −12.3% |
+
+5–20 Kbit 的六档结果均复现收益，单档同实现的各轮耗时跨度低于 1%。44,497 和 49,999 位短回放轮次波动较大，Goldilocks 的极值跨度分别为 93.5–169.2 µs 和 98.6–192.1 µs。用同一探针另跑三轮配对、每进程 16 次回放，两档均为 8 曲线、2048 点。44,497 位从 93.488 变为 95.501 µs，配对耗时增加 2.2%；49,999 位从 102.128 降为 91.937 µs，配对耗时降低 12.0%。两档共核对 96 个末点。利用率至少 30% 的整卡读数中位数为 4.46 W（69 点），SM 时钟中位数为 1500 MHz。较长回放仍有轮次差异，暂未建立覆盖整个 44–50 Kbit 区间的准入数据。 [16 次回放样本](../../data/experiments/weighted_crt_20261204/naf_gpu1_recheck16/)
+
+同一探针补测如下。各算子时间为 CUDA event 的每批中位数，计时边界与前文算子矩阵相同。NVML 每 150 ms 采样，按利用率至少 30% 汇总，以下功耗为整卡读数，三轮矩阵的采样 SM 时钟中位数均为 1500 MHz。短 NAF 轮次的同口径功耗读数中位数为 3.03 W（100 点），采样会落在短回放附近的主机间隔内。
+
+- 加权四路算子每格五对，每进程回放 128 次。216 批在 5,003、9,689、11,213、19,937 位分别降低 12.5%、27.7%、20.4%、18.3%。44,497 和 49,999 位同用 2048 点，四路算子在单曲线和 216 批降低 15.8%–18.9%，普通模乘在 216 批降低 19.5%–20.2%。活跃读数中位数 19.23 W（154 点），共核对 56,240 个输出。 [加权补测](../../data/experiments/weighted_crt_20261204/kernels_gpu1_idle/)
+- 线性乘积每格五轮，每进程回放 96 次。216 批下，KoalaBear＋Teddy Bear 在 5,000、10,000、16,000、20,000、50,000 位较 Goldilocks 探针降低 14.2%–22.3%。26,000 位在 216 批为 164.120 µs，Goldilocks 为 202.927 µs，BabyBear＋KoalaBear 为 325.512 µs。单任务分别为 27.829、33.156、43.997 µs。活跃读数中位数 16.46 W（120 点），共核对 19,455 个完整乘积。 [线性补测](../../data/experiments/weighted_crt_20261204/linear_gpu1_idle/)
+- 同长度 M61 对照每格三轮，每进程回放 96 次。216 批在 9,689、19,937、44,497 位测四路，49,999 位测普通模乘。M61 比 Goldilocks 多耗时 35%–79%，这四档由双模最快。活跃读数中位数 19.55 W（56 点），共核对 25,272 个输出。 [M61 补测](../../data/experiments/weighted_crt_20261204/m61_gpu1_idle/)
+
+### RTX 4060 Laptop 的生产基线
+
+用 ECM-ELF 0.81.2（EXE `b28dc0d4d4df`，CUDA DLL `7b8b41c000ba`）运行本地线性 0 和加权 1。固定 16 曲线、Edwards param e、sigma 起点 26、$B_1=256$、NAF w6 和 16 列／Graph，每格三个独立进程并交替反转顺序。下表采用生产 `stage1_ntt_timing` 的 `device_ms` 除以 367 列，排除准备、读回和曲线收尾。240 个保存点按各指数和 sigma 比对，$X$ 一致。利用率至少 30% 的整卡功耗中位数为 14.38 W（84 点），SM 时钟中位数为 1500 MHz。 [生产配置、日志和计时](../../data/experiments/weighted_crt_20261204/production_gpu1_idle/) · [功耗采样](../../data/experiments/weighted_crt_20261204/production_gpu1_idle.telemetry.csv)
+
+| 梅森指数 | 线性 0 点数 | 线性 0（µs／列） | 加权 1 点数 | 加权 1（µs／列） |
+| --- | ---: | ---: | ---: | ---: |
+| 9,689 | 1024 | 107.499 | 512 | 64.063 |
+| 19,937 | 2048 | 164.038 | 768 | 79.575 |
+| 19,937 | 2048 | 164.038 | 1024 | 87.937 |
+
+19,937 位的生产加权 768 点比 1024 点降低 9.5% 主循环时间。双模 768 点通过单乘积界，超出四路融合界。接入后的双模 1024 点应与两种 Goldilocks 计划在同一调度下比较。这张表给出生产路径和选长基线，上一节的相对收益仅适用于共用探针调度的对照。
+
+## 8–16 Kbit 的普通奇模数 REDC
+
+交叉点探针的后端 3 使用 KoalaBear＋Teddy Bear。它将完整卷积产物交给同一个 CGBN REDC 原语，可与生产 Goldilocks NTT＋REDC 和原生 CGBN Montgomery 乘法比较。每个实现读取相同的随机输入与模数 $2^{\mathrm{Bits}-6}-189$，每轮的输出进入下一轮。按 CUDA event 时间除以依赖链步数，单位为 µs/批。NTT 每步重算两个前向频谱，测量包含完整乘积、REDC 和写回。表列出 4070 Ti 的模乘数据。
+
+| 模数位宽／容器 | 每整数线程 | 批量 | 原生 CGBN | Goldilocks＋REDC | 双模＋REDC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8,186／8192 | 16 | 1 | 20.192 | 27.328 | 24.608 |
+| 8,186／8192 | 16 | 192 | 22.400 | 56.448 | 42.112 |
+| 16,378／16384 | 16 | 1 | 77.344 | 63.648 | 62.208 |
+| 16,378／16384 | 16 | 192 | 81.792 | 127.104 | 103.040 |
+| 16,378／16384 | 32 | 1 | 39.360 | 45.248 | 43.872 |
+| 16,378／16384 | 32 | 192 | 41.856 | 101.888 | 78.848 |
+
+16,378 位单任务的双模在固定 TPI16 有收益。改用 TPI32 后，原生 CGBN 在已测普通模乘各档最快。双模仍缩短了相对于 Goldilocks 的 NTT＋REDC 路径。每格五轮配对，每轮五个 event 样本，GMP 核对依赖链末值及完整乘积，并检查设备缓冲区保护字。批量 1 执行 32 步，批量 192 执行 8 步。三个二进制 SHA-256 前缀分别为 `825597DF3C36`、`FC1545A842ED`、`98DA2C2028BD`，CUDA 13.3.73、sm89。150 ms 遥测未采到利用率至少 30% 的点，两轮整卡读数中位数 34.63 W（237 点）和 34.78 W（125 点），包含两次算子之间的主机准备和核验间隔。 [TPI16 原始样本](../../data/experiments/weighted_crt_20261204/redc_compare_gpu0/) · [TPI32 原始样本](../../data/experiments/weighted_crt_20261204/redc_compare_tpi32_gpu0/) · [交叉点探针](../../tools/test/cgbn_ntt_multiply_probe.cu)
+
+16,384 容器、TPI32 的双模 REDC 另以 33 路边界输入连续执行三步，GMP、设备保护字与管理员 memcheck 均通过。同一后端的故障注入被 GMP 对拍拒绝。 [REDC memcheck](../../data/experiments/weighted_crt_20261204/admin_redc_16384_tpi32.log)
+
+RTX 4060 Laptop 用同一 8192／TPI16、16384／TPI32 的二进制补测。每格五轮并反转顺序，每进程采五个 CUDA event 样本，首个作预热，其余 20 个取中位数。各轮输入哈希一致、GMP 和保护字均通过。NVML 116 个采样点无利用率达到 30% 的点，整卡功耗中位数 8.76 W，SM 时钟中位数 1500 MHz，主要涵盖算子间隔。原生 CGBN 在四档均最快。 [REDC 补测样本](../../data/experiments/weighted_crt_20261204/redc_gpu1_idle/) · [功耗采样](../../data/experiments/weighted_crt_20261204/redc_gpu1_idle.telemetry.csv)
+
+| 模数位宽／容器 | 每整数线程 | 批量 | 原生 CGBN | Goldilocks＋REDC | 双模＋REDC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8,186／8192 | 16 | 1 | 34.944 | 43.328 | 39.968 |
+| 8,186／8192 | 16 | 192 | 38.272 | 145.408 | 99.328 |
+| 16,378／16384 | 32 | 1 | 68.064 | 74.208 | 73.184 |
+| 16,378／16384 | 32 | 192 | 101.184 | 297.216 | 210.304 |
+
+## 生产接入顺序
+
+候选后端的暂定编号及保留区间见 [NTT 类型编号](../architecture/NTT.md#ntt-类型编号)。
+
+首选 **2143469569＋3984986113 加权 CRT**。先给 CUDA 原生 Edwards 2XY NAF 的完整梅森模数增加显式选项，沿用已有 Goldilocks 线性 0、加权 1 作为对照和自动模式的备选。首批验证 5,003／192、9,689／384 的缩点收益及 11,213／512 的同长收益，再用 19,937／1024 与 Goldilocks 768 点竞争。纳入候选时按实际梅森指数、系数界、点数、批量和设备选型。44–50 Kbit 需用生产调度复测后再扩展。开启自动选型前，用相同曲线、sigma、B1、窗口和批量比较完整 Stage1。 [生产长度表](../../include/ecm/stage1/ntt_sizes.h) · [调优入口](../usage/TUNE.md)
+
+第二候选是 **KoalaBear＋Teddy Bear 线性 CRT**。它与首选共用 32 位域和 CRT 的实现框架，补零台阶可能带来更大的结构性收益。先保留为完整线性乘积入口，等实际 0 路径或 Stage2 的调用场景测得端到端收益，再决定接入点。BabyBear＋KoalaBear 保留为对照。单模 30–31 位可用更多点处理目标位宽；已测 q1 单模的 49,999 位四路需 12,288 点，双模用 2048 点。M61 和普通奇模数 NTT＋REDC 的已测结果支持沿用现有生产分派。
+
+### 可复用的生产层
+
+- `workflow.cpp` 的任务分批、曲线与 sigma、NAF 编码、正奇数倍字典及符号路由、进度、停机和结果分类。沿用 `Control` 的检查点回调和规范点状态，恢复时由所选后端重建频域字典。首版使用现有主机构造的字典和曲线，设备造曲线、普通奇模数、梅森载体余因子和其他工作流分别验证。 [主工作流](../../src/cuda/stage1/ntt/workflow.cpp) · [执行接口](../../src/cuda/stage1/ntt/ladder.h)
+- 线性／加权的 digit 和 limb 几何、回卷窗口、规范 limb 的进位与模数折叠；加权使用 `weighted_geometry`，进位用 `gather_carry_limb` 的系数读取接口。可把 `weighted_unsigned_bound` 的整型推导复用到双模容量检查。生产进位入口中包含 `gl_mul` 的部分需要另接双模去权与 CRT。 [加权几何](../../src/cuda/stage1/ntt/weighted.cuh) · [limb 汇集](../../kernels/cuda/stage1_ntt_segments.cuh)
+- `edwards_double`、`edwards_step` 的点运算顺序、坐标路由和 Graph 分段生命周期。可在计划级分派 `forward_inputs`、逐点组合与逆变换写回的具体实现。批量显存预算仍需按实际 scratch、字典、权表和 Graph 切分核算，同点数的两个 32 位残数仍占 8 字节／频点。 [设备调度](../../src/cuda/stage1/ntt/ladder.cu)
+
+### 需要补齐的算术和接口
+
+- 为两对素数实例化 Montgomery32、CRT、权表和 twiddle。加权使用原型的 radix-4 和素数域 radix-3，Goldilocks 的三平面扩域和 radix-5 表各自保留。逆变换在寄存器或 CTA 共享内存内去权并重构为规范整型系数，交给原有 limb 进位。Goldilocks 的 `U64` 频域 API 直接执行该域算术，双模频谱需要有自己的类型和 kernel 入口。 [双模原型](../../tools/experiments/cuda/ntt_variants/weighted_crt.cuh) · [Goldilocks 运行时](../../src/cuda/ntt/runtime.h)
+- 计划按各自的根阶、点数、最大 digit 宽度和容量筛选。加权双模的 $Q=8,541,696,466,103,095,297$，普通乘积须满足 $U<Q$，原型四路组合用 $U\le\lfloor(Q-1)/4\rfloor$。5,003／192 的 $Q/(4U)$ 约为 1.113，49,999／2048 约为 1.014。显式复核频域偏置、松散差和 FMA 的界，首版只开启已证实的组合。线性则另验乘积系数界和生产 padding 规则。对上界、超界一个单位及跨 digit 进位做回归。
+- 在生产 `Plan`、调优键、缓存和日志中记录域、卷积形状及实际内核。旧记录按 Goldilocks 解析，P−1 既有类型 12 继续表示 Goldilocks＋M61。首版从计划级显式选择双模，自动比较须等到生产精测。进入有效列之前可按既有策略改选 Goldilocks，运行中切换依赖已验证的规范坐标检查点。 [配置接口](../../include/ecm/stage1/ntt_options.h) · [调优与缓存](../../src/cuda/stage1/ntt/tune.cpp)
+
+## 复现
+
+在仓库根目录运行。每次计时使用一个新的输出目录，保留每轮结果、二进制摘要和整卡遥测。
+
+~~~powershell
+& ./tools/build/test/build_weighted_crt_probe.ps1
+$exe = 'data/experiments/weighted_crt_probe/build/weighted_crt_probe.exe'
+python tools/test/test_weighted_crt_probe.py --exe $exe --device 0 --linear --follow-up
+python tools/bench/bench_weighted_crt.py --exe $exe --out data/experiments/weighted_crt_20261204/repro_weighted --device 0 --modes gold,crt-radix4 --rounds 5 --replays 160 --case 44497,2048,1,edwards --case 49999,2048,216,edwards
+python tools/bench/bench_weighted_crt.py --exe $exe --out data/experiments/weighted_crt_20261204/repro_linear --device 0 --modes gold,baby-koala,koala-teddy --rounds 5 --replays 160 --case 26000,0,216,linear
+python tools/bench/bench_weighted_crt.py --exe $exe --out data/experiments/weighted_crt_20261204/repro_naf --device 0 --modes gold,crt-radix4 --rounds 5 --replays 3 --case 5003,256/192,16,naf --case 9689,512/384,16,naf --case 19937,1024,16,naf
+~~~
+
+## 待验证
+
+- 将双模接入生产调度前应验证字典复用、检查点衔接、混合批次和异常点重放，并保留 Goldilocks 回退。
+- 完成接入后，用类型 0、1 与双模计划同调度比较，分开记录主循环、字典、读回、曲线收尾和整批显存。覆盖 1、16 和高占用批量，以及更长的生产 B1 和窗口。

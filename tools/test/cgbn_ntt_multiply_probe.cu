@@ -3,6 +3,7 @@
 #include <gmp.h>
 #include "../../third_party/cgbn/include/cgbn/cgbn.h"
 #include "../../src/cuda/ntt/runtime.h"
+#include "../experiments/cuda/ntt_variants/weighted_crt.cuh"
 #include <memory>
 #include <stdexcept>
 
@@ -100,6 +101,12 @@ __global__ void reduce_integer(uint32_t *state,uint32_t *output,const uint32_t *
     cgbn_store(env,(Mem *)state+i,r);cgbn_store(env,(Mem *)output+2*i,r);
     cgbn_set_ui32(env,r,0);cgbn_store(env,(Mem *)output+2*i+1,r);
 }
+__global__ void fold_wide_state(uint32_t* state,const uint32_t* output,unsigned count) {
+    const unsigned j = blockIdx.x*blockDim.x+threadIdx.x;
+    if (j >= count*Words) return;
+    const auto offset = j + (j/Words)*Words;
+    state[j] = output[offset]^output[offset+Words];
+}
 __global__ void corrupt_high(uint32_t *output){if(!threadIdx.x && !blockIdx.x)output[Words]^=1;}
 __global__ void check_integer_tail(const U *digits,U n,int bpw,U *bad) {
     const U i=blockIdx.x*(U)blockDim.x+threadIdx.x;if(i>=n)return;
@@ -116,13 +123,15 @@ static void export_words(uint32_t *out,const mpz_t value) {
 }
 
 int main(int argc,char **argv) {
-    if(argc!=10){std::fprintf(stderr,"device count iterations backend[0=CGBN|1=NTT|2=NTTgraph] op[0=wide|1=Mont] tile samples fault kind[0=random|1=edges]\n");return 2;}
+    if(argc!=10){std::fprintf(stderr,"device count iterations backend[0=CGBN|1=NTT|2=NTTgraph|3=dual32graph] op[0=wide|1=Mont] tile samples fault kind[0=random|1=edges]\n");return 2;}
     try {
         const int device=std::atoi(argv[1]),count=std::atoi(argv[2]),iterations=std::atoi(argv[3]);
         const int backend=std::atoi(argv[4]),op=std::atoi(argv[5]),tile=std::atoi(argv[6]);
         const int samples=std::atoi(argv[7]),fault=std::atoi(argv[8]),kind=std::atoi(argv[9]);
-        if(count<1 || count>4096 || iterations<1 || iterations>128 || backend<0 || backend>2 || op<0 || op>1 ||
+        if(count<1 || count>4096 || iterations<1 || iterations>128 || backend<0 || backend>3 || op<0 || op>1 ||
             tile<5 || tile>12 || samples<1 || samples>9 || fault<0 || fault>1 || kind<0 || kind>1)return 2;
+        const bool dual = backend == 3;
+        const bool gold = backend == 1 || backend == 2;
         std::setvbuf(stdout,nullptr,_IONBF,0);stage2_log::level=stage2_log::quiet;
         CK(cudaSetDevice(device));cudaDeviceProp prop{};CK(cudaGetDeviceProperties(&prop,device));
         _putenv_s("NTT_FUSE_T",std::to_string(tile).c_str());_putenv_s("NTT_FUSE_WARP_TAIL","1");
@@ -166,8 +175,17 @@ int main(int argc,char **argv) {
         CK(cudaMemcpy(modulus.data,hn.data(),Words*4,cudaMemcpyHostToDevice));
         int bpw=0,k=0;U digits=0,length=0,omega=0,omega_inv=0,n_scale=0;FuseCtx context;
         std::unique_ptr<Buffer<U>> x,y,carried,diagnostic;
+        namespace crt = weighted_crt_probe;
+        using F = crt::KoalaTeddy;
+        using V = F::value;
+        std::unique_ptr<Buffer<V>> dual_spectra,fw,iw,ft,it;
+        std::unique_ptr<Buffer<crt::stage1::WeightedDigit>> digit_table;
+        std::unique_ptr<Buffer<crt::stage1::WeightedLimb>> limb_table;
+        crt::layout::Shape shape{};
+        crt::Tables<F> tables{};
+        size_t forward_bytes = 0, inverse_bytes = 0;
         const unsigned cgblocks=(count*Tpi+Tpb-1)/Tpb;
-        if(backend) {
+        if(gold) {
             for(int candidate=31;candidate>=16;--candidate) {
                 const U m=(Bits+candidate-1)/candidate;
                 if(exact_ok_terms(m,candidate)){bpw=candidate;digits=m;break;}
@@ -178,6 +196,35 @@ int main(int argc,char **argv) {
             fuse_init(context,length,k,omega,omega_inv,true);ntt_fuse_cache_tables(context,omega,omega_inv);
             x=std::make_unique<Buffer<U>>(length*count);y=std::make_unique<Buffer<U>>(length*count);carried=std::make_unique<Buffer<U>>(length*count);
             diagnostic=std::make_unique<Buffer<U>>(1);
+        }
+        if (dual) {
+            for (int b = 31; b >= 16; --b) {
+                const U d = (Bits+b-1)/b, high = (1ull<<b)-1;
+                if (high*high <= (F::modulus-1)/d) { bpw=b; digits=d; break; }
+            }
+            if (!bpw) throw std::runtime_error("no exact dual32 digit width");
+            length = 1;
+            while (length < 2*digits-1) { length*=2; ++k; }
+            if (length > 4096 || Bits > 50000) throw std::runtime_error("unsupported dual32 probe shape");
+            shape = {Bits,Words,unsigned(count),unsigned(length),unsigned(bpw),unsigned(digits)};
+            const auto geometry = crt::linear_geometry(shape,2*Words);
+            const auto upload = [&](const auto& source) {
+                using T = typename std::decay_t<decltype(source)>::value_type;
+                auto dst = std::make_unique<Buffer<T>>(source.size());
+                CK(cudaMemcpy(dst->data,source.data(),source.size()*sizeof(T),cudaMemcpyHostToDevice));
+                return dst;
+            };
+            fw = upload(std::vector<V>(length,F::encode(F::encode(F::literal(1)))));
+            iw = upload(std::vector<V>(length,F::reciprocal(F::literal(length))));
+            ft = upload(crt::twiddle<F>(unsigned(length),false,true));
+            it = upload(crt::twiddle<F>(unsigned(length),true,true));
+            digit_table = upload(geometry.digits);
+            limb_table = upload(geometry.limbs);
+            dual_spectra = std::make_unique<Buffer<V>>(2*length*count);
+            tables = {fw->data,iw->data,ft->data,it->data,nullptr,nullptr,digit_table->data,
+                      {nullptr,nullptr,digit_table->data,limb_table->data,geometry.wraps},unsigned(length),unsigned(k)};
+            forward_bytes = length*sizeof(V);
+            inverse_bytes = forward_bytes+2*Words*sizeof(U);
         }
         auto ntt_step=[&](cudaStream_t stream) {
             const auto grid=dim3((unsigned)((length+255)/256),(unsigned)count);
@@ -190,13 +237,27 @@ int main(int argc,char **argv) {
             if(op)reduce_integer<<<cgblocks,Tpb,0,stream>>>(state.data,output.data,modulus.data,count,np0);
             CK(cudaGetLastError());
         };
+        const auto dual_step = [&](cudaStream_t stream) {
+            crt::forward<F,false,false,true,true><<<count,crt::threads,forward_bytes,stream>>>(
+                dual_spectra->data,state.data,shape,tables);
+            crt::forward<F,false,false,true,true><<<count,crt::threads,forward_bytes,stream>>>(
+                dual_spectra->data+length*count,input_b.data,shape,tables);
+            crt::inverse<F,false,false,false,true,true><<<count,crt::threads,inverse_bytes,stream>>>(
+                output.data,dual_spectra->data,nullptr,shape,tables);
+            if (op) reduce_integer<<<cgblocks,Tpb,0,stream>>>(state.data,output.data,modulus.data,count,np0);
+            else fold_wide_state<<<(count*Words+255)/256,256,0,stream>>>(state.data,output.data,count);
+            CK(cudaGetLastError());
+        };
         cudaGraph_t graph=nullptr;cudaGraphExec_t executable=nullptr;
         CK(cudaDeviceSynchronize());
         const auto graph_begin=std::chrono::steady_clock::now();
-        if(backend==2) {
+        if(backend==2 || dual) {
             cudaStream_t stream;CK(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking));
             CK(cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal));
-            for(int j=0;j<iterations;++j)ntt_step(stream);
+            for(int j=0;j<iterations;++j) {
+                if(dual) dual_step(stream);
+                else ntt_step(stream);
+            }
             CK(cudaStreamEndCapture(stream,&graph));CK(cudaGraphInstantiate(&executable,graph,0));
             CK(cudaStreamDestroy(stream));
         }
@@ -206,7 +267,7 @@ int main(int argc,char **argv) {
             if(!backend) {
                 if(op)cgbn_chain<true><<<cgblocks,Tpb>>>(state.data,input_b.data,modulus.data,output.data,count,iterations,np0);
                 else cgbn_chain<false><<<cgblocks,Tpb>>>(state.data,input_b.data,modulus.data,output.data,count,iterations,np0);
-            } else if(backend==2)CK(cudaGraphLaunch(executable,0));
+            } else if(backend==2 || dual)CK(cudaGraphLaunch(executable,0));
             else for(int j=0;j<iterations;++j)ntt_step(0);
         };
         const double graph_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-graph_begin).count();
@@ -218,7 +279,7 @@ int main(int argc,char **argv) {
             CK(cudaEventRecord(start));launch();if(fault)corrupt_high<<<1,32>>>(output.data);
             CK(cudaGetLastError());CK(cudaEventRecord(stop));CK(cudaEventSynchronize(stop));
             float milliseconds=0;CK(cudaEventElapsedTime(&milliseconds,start,stop));times.push_back(milliseconds);
-            if(backend) {
+            if(gold) {
                 CK(cudaMemset(diagnostic->data,0,sizeof(U)));
                 check_integer_tail<<<dim3((unsigned)((length+255)/256),(unsigned)count),256>>>(carried->data,length,bpw,diagnostic->data);
                 U invalid=0;CK(cudaMemcpy(&invalid,diagnostic->data,sizeof(U),cudaMemcpyDeviceToHost));
@@ -233,13 +294,17 @@ int main(int argc,char **argv) {
             if(copy!=*pair.second)throw std::runtime_error("immutable input changed");
         }
         initial.check();state.check();input_b.check();modulus.check();output.check();
-        if(backend){x->check();y->check();carried->check();diagnostic->check();}
+        if(gold){x->check();y->check();carried->check();diagnostic->check();}
+        if(dual) {
+            dual_spectra->check(); fw->check(); iw->check(); ft->check(); it->check();
+            digit_table->check(); limb_table->check();
+        }
         cudaFuncAttributes attr{};
         if(op)CK(cudaFuncGetAttributes(&attr,cgbn_chain<true>));else CK(cudaFuncGetAttributes(&attr,cgbn_chain<false>));
         std::printf("crossover: bits=%u radix_bits=%u tpi=%u count=%d iterations=%d backend=%d op=%d tile=%d actual_tile=%d length=%llu bpw=%d digits=%llu passes=%d cgbn_regs=%d cgbn_local_bytes=%zu sm_count=%d input_hash=%016llx bad=0 guards=1 setup_seconds=%.9f graph_seconds=%.9f oracle_seconds=%.9f samples_ms=",
             Bits,Env::UNPADDED_BITS,Tpi,count,iterations,backend,op,tile,context.t,length,bpw,digits,context.passes_fwd,attr.numRegs,attr.localSizeBytes,prop.multiProcessorCount,input_hash,setup_seconds,graph_seconds,oracle_seconds);
         for(size_t j=0;j<times.size();++j)std::printf("%s%.6f",j?",":"",times[j]);puts("");
         CK(cudaEventDestroy(start));CK(cudaEventDestroy(stop));if(executable)CK(cudaGraphExecDestroy(executable));if(graph)CK(cudaGraphDestroy(graph));
-        if(backend)fuse_release(context);gmp_randclear(random);mpz_clears(a,b,n,t,rinv,lo,hi,nullptr);return 0;
+        if(gold)fuse_release(context);gmp_randclear(random);mpz_clears(a,b,n,t,rinv,lo,hi,nullptr);return 0;
     } catch(const std::exception &e){std::fprintf(stderr,"crossover_error: %s\n",e.what());return 2;}
 }

@@ -6,7 +6,7 @@ function Invoke-EcmNttProbeBuild {
           [string]$WorkerBuild='',[string]$ModuleBuild='',[string]$Gmp='third_party/gmp-zen3/dist',
           [ValidateSet('STAGE2_NTT','STAGE2_ARITHMETIC')][string]$ModuleGroup='STAGE2_NTT',
           [string[]]$AdditionalProductionSources=@(),[string[]]$ExtraSources=@(),[string[]]$Defines=@(),
-          [string[]]$LocalDefines=@(),[ValidateRange(1,64)][int]$SplitCompile=1)
+          [string[]]$LocalDefines=@(),[switch]$LocalConformingPreprocessor,[ValidateRange(1,64)][int]$SplitCompile=1)
     . (Join-Path $PSScriptRoot 'cuda_toolchain.ps1')
     . (Join-Path $PSScriptRoot 'cuda_build_state.ps1')
     $cuda=Resolve-EcmCudaToolkit -Archs $Arch
@@ -78,11 +78,15 @@ function Invoke-EcmNttProbeBuild {
     foreach($src in $sources) {
         $obj=Join-Path $Build ($names[$src]+'.obj')
         $unitDefines=@($Defines)
-        if($src -notin $moduleSources){$unitDefines+=@($LocalDefines)}else{$moduleObjects[$src]=$obj}
+        $localFlags=''
+        if($src -notin $moduleSources){
+            $unitDefines+=@($LocalDefines)
+            if($LocalConformingPreprocessor){$localFlags='-Xcompiler /Zc:preprocessor'}
+        }else{$moduleObjects[$src]=$obj}
         $compile+=('"'+$cuda.Nvcc+'" -ccbin "'+$vc.Compiler+'" -std=c++17 -O3 --default-stream '+$DefaultStream+
             ' --split-compile='+$SplitCompile+' -arch='+$Arch+' -DNTT_GL_FIXED_MODE=3 -DNTT_GL_ADD_SUB_MASK=1 -DNTT_OUTER_UNROLL_U=0'+
             ' '+(($unitDefines|ForEach-Object {'-D'+$_}) -join ' ')+
-            ' -I "'+$Repo+'/include" -I "'+$Repo+'/src" -I "'+$Gmp+'/include" -Xcompiler /utf-8 -Xcompiler /wd4819 -c "'+$src+'" -o "'+$obj+'"')
+            ' -I "'+$Repo+'/include" -I "'+$Repo+'/src" -I "'+$Gmp+'/include" -Xcompiler /utf-8 -Xcompiler /wd4819 '+$localFlags+' -c "'+$src+'" -o "'+$obj+'"')
         $compile+='if errorlevel 1 exit /b 1';$objects+=('"'+$obj+'"')
     }
     $exe=Join-Path $Build ($Name+'.exe')
@@ -107,7 +111,7 @@ function Invoke-EcmNttProbeBuild {
         build_seconds=$watch.Elapsed.TotalSeconds;toolkit=$cuda.VersionText;msvc=$vc.Version;
         gmp_dll_sha256=(Get-FileHash (Join-Path $Build 'gmp-10.dll')).Hash;sources=$hashes;
         production_sources=$moduleSources;extra_sources=$ExtraSources;defines=$Defines;
-        ntt_abi_schema=1;ntt_defines=@($Defines);local_defines=@($LocalDefines);module_objects=$moduleObjects;
+        ntt_abi_schema=1;ntt_defines=@($Defines);local_defines=@($LocalDefines);local_conforming_preprocessor=[bool]$LocalConformingPreprocessor;module_objects=$moduleObjects;
         production_objects=$objectHashes;compiled_objects=$compiledObjects;worker=$WorkerBuild;module_build=$ModuleBuild} |
         ConvertTo-Json -Depth 6 | Set-Content (Join-Path $Build 'manifest.json') -Encoding utf8
     Write-Host "built $exe"

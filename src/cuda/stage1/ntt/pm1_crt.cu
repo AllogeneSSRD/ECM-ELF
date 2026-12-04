@@ -1,4 +1,5 @@
 #include "pm1_crt.h"
+#include "m61_field.cuh"
 #include "pm1_replay.h"
 #include "ladder.h"
 #include "cuda/ntt/runtime.h"
@@ -12,7 +13,7 @@ namespace {
 using namespace ecm_mersenne_ntt;
 using namespace stage1_layout;
 using U = unsigned long long;
-constexpr U m61 = (1ull << 61) - 1;
+using namespace ecm_mersenne_ntt::m61_field;
 constexpr unsigned threads = 256;
 
 template<class T> struct DeviceBuffer {
@@ -43,41 +44,6 @@ struct IterationGraph {
     ~IterationGraph() { if (exec) cudaGraphExecDestroy(exec); if (graph) cudaGraphDestroy(graph); }
 };
 
-__host__ __device__ U reduce61(U x) {
-    const U y = (x & m61) + (x >> 61);
-    return y >= m61 ? y - m61 : y;
-}
-
-__host__ __device__ U mul61(U a,U b) {
-#ifdef __CUDA_ARCH__
-    const U lo = a*b, hi = __umul64hi(a,b);
-#else
-    U lo,hi;
-    mul_64x64_hi_lo(a,b,lo,hi);
-#endif
-    return reduce61((lo & m61) + (lo >> 61) + (hi << 3));
-}
-
-__host__ __device__ U add61(U a,U b) {
-    // Both operands are canonical, so the sum fits below 2*M61.
-    const U sum = a+b;
-    return sum >= m61 ? sum-m61 : sum;
-}
-__host__ __device__ U sub61(U a,U b) { return a >= b ? a-b : a+m61-b; }
-__host__ __device__ U half61(U a) { return (a + ((a & 1) ? m61 : 0)) >> 1; }
-
-struct Pair { U x,y; };
-__host__ __device__ Pair mul_pair(Pair a,Pair b) {
-    const U ac = mul61(a.x,b.x), bd = mul61(a.y,b.y);
-    const U cross = mul61(add61(a.x,a.y),add61(b.x,b.y));
-    return {sub61(ac,bd),sub61(sub61(cross,ac),bd)};
-}
-__device__ Pair square_pair(Pair a) {
-    return {mul61(add61(a.x,a.y),sub61(a.x,a.y)),mul61(add61(a.x,a.x),a.y)};
-}
-__device__ Pair add_pair(Pair a,Pair b) { return {add61(a.x,b.x),add61(a.y,b.y)}; }
-__device__ Pair sub_pair(Pair a,Pair b) { return {sub61(a.x,b.x),sub61(a.y,b.y)}; }
-
 template<class T> struct Triple { T x,y,z; };
 
 // The unnormalized length-three DFT uses a root in the M61 base field.
@@ -89,15 +55,6 @@ __device__ Triple<Pair> radix3_61(Triple<Pair> a,U delta) {
     return {add_pair(a.x,sum),add_pair(base,skew),sub_pair(base,skew)};
 }
 
-template<class T, class Mul> T power(T base,U exponent,T one,Mul multiply) {
-    for (; exponent; exponent >>= 1) {
-        if (exponent & 1) one = multiply(one,base);
-        base = multiply(base,base);
-    }
-    return one;
-}
-U pow61(U base,U exponent) { return power(base,exponent,1ull,mul61); }
-
 U radix3_delta61() {
     for (U base = 2; base < 64; ++base) {
         const auto root = pow61(base,(m61-1)/3);
@@ -106,33 +63,12 @@ U radix3_delta61() {
     throw std::runtime_error("M61 radix-3 root unavailable");
 }
 
-std::vector<Pair> roots61(unsigned length) {
-    Pair generator{};
-    constexpr Pair one{1,0};
-    // Conjugation in GF(M61^2) inverts each norm-one root.
-    for (unsigned y = 1; y < 64; ++y) {
-        generator = power(Pair{2,y},m61-1,one,mul_pair);
-        if (power(generator,1ull<<60,one,mul_pair).x == m61-1) break;
-        if (y==63) throw std::runtime_error("M61 norm-one root unavailable");
-    }
-    const auto root = power(generator,(1ull<<61)/length,one,mul_pair);
-    std::vector<Pair> out(length);
-    out[0] = one;
-    for (unsigned k = 1; k < length; ++k) out[k] = mul_pair(out[k-1],root);
-    return out;
-}
-
 struct Digit {
     U gold_weight;
     unsigned bit;
     uint16_t width, m61_shift;
 };
 static_assert(sizeof(Digit) == 16);
-
-__device__ U rotate61(U value,unsigned shift) {
-    // Multiplying by 2^shift modulo 2^61-1 rotates the canonical 61-bit value.
-    return ((value << shift) & m61) | (value >> (61-shift));
-}
 
 __device__ U extract(const uint32_t* state,unsigned words,Digit d) {
     const unsigned word = d.bit >> 5, shift = d.bit & 31;
@@ -217,41 +153,6 @@ __global__ void tile61(Pair* values,const Pair* roots,unsigned log_length,unsign
         __syncthreads();
     }
     for (unsigned i = threadIdx.x; i < width; i += blockDim.x) source[i] = local[i];
-}
-
-struct EvenOdd { Pair even,odd; };
-
-__device__ EvenOdd unpack61(Pair a,Pair b) {
-    return {{half61(add61(a.x,b.x)),half61(sub61(a.y,b.y))},
-            {half61(add61(a.y,b.y)),half61(sub61(b.x,a.x))}};
-}
-
-struct FrequencyProduct61 { Pair even,odd; };
-
-template<bool Square>
-__device__ FrequencyProduct61 product_frequency61(Pair here,Pair opposite,Pair rhs,Pair rhs_opposite,Pair root) {
-    const auto a = unpack61(here,opposite);
-    Pair even, odd, cross;
-    if constexpr (Square) {
-        even = square_pair(a.even);
-        odd = square_pair(a.odd);
-        cross = mul_pair(a.even,a.odd);
-        cross = add_pair(cross,cross);
-    } else {
-        const auto b = unpack61(rhs,rhs_opposite);
-        even = mul_pair(a.even,b.even);
-        odd = mul_pair(a.odd,b.odd);
-        cross = add_pair(mul_pair(a.even,b.odd),mul_pair(a.odd,b.even));
-    }
-    return {add_pair(even,mul_pair(odd,root)),cross};
-}
-
-__device__ void store_frequency61(Pair* output,unsigned at,unsigned mirror,Pair even,Pair odd) {
-    // The even and odd real spectra each obey conjugate symmetry.
-    // Pack C+iD at k and conj(C)+i*conj(D) at -k for the same inverse NTT.
-    output[at] = {sub61(even.x,odd.y),add61(even.y,odd.x)};
-    if (at != mirror)
-        output[mirror] = {add61(even.x,odd.y),sub61(odd.x,even.y)};
 }
 
 template<bool Cubic,bool Square>

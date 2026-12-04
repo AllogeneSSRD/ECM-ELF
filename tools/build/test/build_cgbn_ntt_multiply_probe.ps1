@@ -6,6 +6,20 @@ param([string]$Build='build_dev/cgbn_ntt_multiply_probe',[string]$WorkerBuild=''
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot));Set-Location $repo
 . (Join-Path $PSScriptRoot '../internal/cuda_ntt_probe.ps1')
-Invoke-EcmNttProbeBuild -Repo $repo -Build $Build -Arch $Arch -WorkerBuild $WorkerBuild -ModuleBuild $ModuleBuild `
-    -Source 'tools/test/cgbn_ntt_multiply_probe.cu' -Name 'cgbn_ntt_multiply_probe' `
-    -LocalDefines @("ECM_CROSS_BITS=$Bits","ECM_CROSS_TPI=$Tpi") -SplitCompile $SplitCompile
+. (Join-Path $PSScriptRoot '../internal/build_directory.ps1')
+$Build = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Build)
+Initialize-EcmBuildDirectory $Build
+$scratch = Join-Path $Build 'nvtmp'
+Initialize-EcmBuildDirectory $scratch
+$savedTemp = $env:TEMP
+$savedTmp = $env:TMP
+try {
+    $env:TEMP = $scratch
+    $env:TMP = $scratch
+    Invoke-EcmNttProbeBuild -Repo $repo -Build $Build -Arch $Arch -WorkerBuild $WorkerBuild -ModuleBuild $ModuleBuild `
+        -Source 'tools/test/cgbn_ntt_multiply_probe.cu' -Name 'cgbn_ntt_multiply_probe' `
+        -LocalDefines @("ECM_CROSS_BITS=$Bits","ECM_CROSS_TPI=$Tpi") -LocalConformingPreprocessor -SplitCompile $SplitCompile
+} finally {
+    $env:TEMP = $savedTemp
+    $env:TMP = $savedTmp
+}
