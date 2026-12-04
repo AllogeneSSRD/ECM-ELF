@@ -1,4 +1,6 @@
 #include "../app.h"
+#include "../../gui/bound_display.h"
+#include "../../gui/table_text.h"
 #include "../generated/business_options.h"
 #include "../ui/probability_presets.h"
 #include "../ui/curve_selector.h"
@@ -90,6 +92,11 @@ void sort_results(std::vector<size_t>& indices,const std::vector<ecmgui::ResultR
         if(a.timestamp!=b.timestamp)return a.timestamp>b.timestamp;
         return i<j;
     });
+}
+void draw_t_level_batch(const ecmgui::probability_ui::Parameters& batch,bool zh) {
+    ImGui::TextWrapped(ui::text("t_level.batch_formatted",zh),batch.curves,
+        ecmgui::format_rounded_bound(batch.b1).c_str(),
+        ecmgui::format_rounded_bound(ecmgui::probability_ui::effective_b2(batch)).c_str(),batch.effective_divisor);
 }
 }
 void App::draw_results(bool zh) {
@@ -225,7 +232,13 @@ void App::draw_results(bool zh) {
             else if(uncopied(i))ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0,unread_bg);
             ImGui::TableNextColumn();
             bool chosen=selected_results.count(row.id)!=0;if(ecmgui_v2::ui::checkbox("##select",&chosen)){if(chosen)selected_results.insert(row.id);else selected_results.erase(row.id);}
-            for(const auto* value:{&row.status,&row.target,&row.b1,&row.b2,&row.curves,&row.model,&row.timestamp}){ImGui::TableNextColumn();ImGui::TextUnformatted(value->c_str());}
+            if(ImGui::TableNextColumn())ImGui::TextUnformatted(row.status.c_str());
+            if(ImGui::TableNextColumn())ecmgui::table_text_right(row.target.c_str());
+            for(const auto* bound:{&row.b1,&row.b2}){
+                if(ImGui::TableNextColumn())ecmgui::table_text_right(ecmgui::format_bound(*bound).c_str());
+            }
+            if(ImGui::TableNextColumn())ecmgui::table_text_right(row.curves.c_str());
+            for(const auto* value:{&row.model,&row.timestamp}){ImGui::TableNextColumn();ImGui::TextUnformatted(value->c_str());}
             if(ImGui::TableNextColumn()){
                 const auto* links=row.status=="F"?&order_records(i):nullptr;
                 if(!links||links->empty())ImGui::TextUnformatted(row.factors.c_str());
@@ -458,7 +471,7 @@ void App::draw_probability(bool zh) {
                 const bool remove=ImGui::SmallButton(ui::text("t_level.remove_history",zh));
                 ImGui::SameLine();
                 const auto& batch=t.history[i];
-                ImGui::TextWrapped(ui::text("t_level.batch",zh),batch.curves,batch.b1,effective_b2(batch),batch.effective_divisor);
+                draw_t_level_batch(batch,zh);
                 ImGui::PopID();
                 if(remove)t.history.erase(t.history.begin()+i);else ++i;
             }
@@ -497,7 +510,7 @@ void App::draw_probability(bool zh) {
         };
         ImGui::TextWrapped(ui::text("t_level.summary",zh),format(r.previous_level).c_str(),format(r.batch_level).c_str(),format(r.total_level).c_str());
         if(r.previous_level&&r.total_level)ImGui::Text(ui::text("t_level.gain",zh),*r.total_level-*r.previous_level);
-        ImGui::TextWrapped(ui::text("t_level.batch",zh),r.batch.curves,r.batch.b1,effective_b2(r.batch),r.batch.effective_divisor);
+        draw_t_level_batch(r.batch,zh);
         if(r.request.solve!=TLevelSolve::Forward)ImGui::Text(ui::text("t_level.target_summary",zh),r.target_level);
         if(r.already_sufficient)ImGui::TextWrapped("%s",ui::text("t_level.already_sufficient",zh));
         const auto colors=ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f);
@@ -518,12 +531,15 @@ void App::draw_probability(bool zh) {
     const auto& r=probability_result;if(!r.error.empty()){ImGui::TextWrapped("%s",r.error.c_str());return;}
     const auto values=[](const Request& q){const auto& v=q.parameters;return std::make_tuple(v.factor_bits,v.b1,v.b2,v.b2_ratio,v.curves,v.effective_divisor,v.stage2,v.ratio_mode,v.scope,q.solve,q.target,q.cumulative_target,q.decimal_digits,q.auto_curves_range,q.size_min,q.size_max,q.curves_max);};
     if(values(request)!=values(r.request))ImGui::TextWrapped("%s",ecmgui_v2::ui::text("probability.stale_snapshot_hint",zh));
-    ImGui::Text(ecmgui_v2::ui::text("probability.snapshot_parameters",zh),r.parameters.b1,effective_b2(r.parameters),r.parameters.curves,r.parameters.factor_bits);
+    ImGui::Text(ui::text("probability.snapshot_parameters_formatted",zh),ecmgui::format_rounded_bound(r.parameters.b1).c_str(),
+        ecmgui::format_rounded_bound(effective_b2(r.parameters)).c_str(),r.parameters.curves,r.parameters.factor_bits);
     ImGui::Text(ecmgui_v2::ui::text("probability.stage_summary",zh),ui::percent(r.probability.stage1),ui::percent(r.probability.combined),ui::percent(r.probability.conditional));
     ImGui::Text(ecmgui_v2::ui::text("probability.selected_summary",zh),ui::percent(r.probability.selected),ui::percent(cumulative(r.probability.selected,r.parameters.curves)));
-    if(r.request.solve!=Solve::Forward){const bool integral=r.request.solve==Solve::Curves||r.request.solve==Solve::B1||r.request.solve==Solve::B2;
-        char value[64];std::snprintf(value,sizeof(value),integral?"%.0f":"%.12g",r.solved_value);
-        ImGui::Text(ecmgui_v2::ui::text("probability.solution_summary",zh),value,ui::percent(r.residual),r.lower_bound_sufficient?ecmgui_v2::ui::text("lower_bound_sufficient",zh):"");}
+    if(r.request.solve!=Solve::Forward){
+        const bool solved_bound=r.request.solve==Solve::B1||r.request.solve==Solve::B2;
+        char value[64];std::snprintf(value,sizeof(value),r.request.solve==Solve::Curves?"%.0f":"%.12g",r.solved_value);
+        const auto shown=solved_bound?ecmgui::format_rounded_bound(r.solved_value):std::string(value);
+        ImGui::Text(ui::text("probability.solution_summary",zh),shown.c_str(),ui::percent(r.residual),r.lower_bound_sufficient?ui::text("lower_bound_sufficient",zh):"");}
     const std::vector<Point>* series[]{&r.sizes,&r.size_totals,&r.curve_counts};
     const char* labels[]{ecmgui_v2::ui::text("per_curve_probability_size",zh),ecmgui_v2::ui::text("cumulative_probability_size",zh),ecmgui_v2::ui::text("cumulative_probability_curves",zh)};
     const auto colors=ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f);

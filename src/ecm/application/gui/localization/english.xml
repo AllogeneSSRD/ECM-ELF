@@ -165,7 +165,7 @@
       <Item id="select" name="Pick"/>
       <Item id="selected" name="selected"/>
       <Item id="records" name="records"/>
-      <Item id="target" name="Target"/>
+      <Item id="target" name="Exponent"/>
       <Item id="factors" name="Factors"/>
       <Item id="b1" name="B1"/>
       <Item id="b2" name="B2"/>

@@ -63,8 +63,8 @@ def main():
             assert proc.poll() is None
             trace = audit.read_text(encoding="utf-8", errors="replace")
             assert "INPUT[config]" not in trace, trace[:2000]
-            task = f"P-1 M{p}  B1={old} → {target}" if args.extend else f"P-1 M{p}  B1={target}"
-            if not seen and (f"{task}  B2={10 * target}" in trace and
+            task = f"P-1 M{p}  B1={old:,} → {target:,}" if args.extend else f"P-1 M{p}  B1={target:,}"
+            if not seen and (f"{task}  B2={10 * target:,}" in trace and
                              re.search(r"Stage1 CUDA/NTT \| iter=\d+ \| length=\d+ \| bpw=\d+ \| shape=\S+", trace) and
                              re.search(r"batch=Pminus1 1  \d+ / \d+ iter", trace) and
                              re.search(r"P-1 progress pct=[\d.]+ iter=\d+/\d+ iter_per_s=[1-9]", trace) and

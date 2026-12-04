@@ -242,7 +242,7 @@ void Showcase::draw(Settings& pending, const Settings& active, const Fonts& font
     ImGui::TextDisabled("%s", ecmgui_v2::ui::text("typography.caption_focus_hint",zh)); ImGui::PopFont();
     fonts.push(FontRole::Mono); mono_pixels = ImGui::GetFontSize();
     mono_i = ImGui::CalcTextSize("iiiiiiii").x; mono_w = ImGui::CalcTextSize("WWWWWWWW").x;
-    ImGui::TextUnformatted("B1  1000000     B2  100000000\nM127  /  sigma=123456789");
+    ImGui::TextUnformatted("B1  1,000,000     B2  100,000,000\nM127  /  sigma=123456789");
     if (fonts.cjk) ImGui::TextUnformatted(ecmgui_v2::ui::text("typography.cjk_example",zh));
     ImGui::PopFont();
     ImGui::PushStyleColor(ImGuiCol_Text, p.stage1); ImGui::TextUnformatted("Stage 1"); ImGui::PopStyleColor(); ImGui::SameLine();

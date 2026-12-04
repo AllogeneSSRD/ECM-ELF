@@ -1,5 +1,6 @@
 #include "i18n.h"
 #pragma once
+#include "../../gui/bound_display.h"
 #include "../../gui/worker_controller.h"
 #include "../../gui/task_display.h"
 #include "stage2_progress.h"
@@ -112,13 +113,13 @@ inline std::string worker_task(const ecmgui::WorkerView& worker,bool zh) {
     if(task.has_factors)line+=" / "+std::string(text("worker.known_factors",zh));
     if(task.pm1) {
         const auto b2=worker.stage1_execution.details.find("B2");
+        const auto bound2=ecmgui::format_bound(b2==worker.stage1_execution.details.end()?task.b2:b2->second);
         if (const auto& progress=worker.progress; progress.pm1_old_b1 && progress.pm1_target_b1) {
             const char* phase=progress.pm1_phase=="finish_old"?"pm1.finish_old":"pm1.extend";
-            return line+"  B1="+std::to_string(progress.pm1_old_b1)+" → "+
-                std::to_string(progress.pm1_target_b1)+"  B2="+
-                (b2==worker.stage1_execution.details.end()?task.b2:b2->second)+"  |  "+text(phase,zh);
+            return line+"  B1="+ecmgui::format_bound(progress.pm1_old_b1)+" → "+
+                ecmgui::format_bound(progress.pm1_target_b1)+"  B2="+bound2+"  |  "+text(phase,zh);
         }
-        return line+"  B1="+task.b1+"  B2="+(b2==worker.stage1_execution.details.end()?task.b2:b2->second);
+        return line+"  B1="+ecmgui::format_bound(task.b1)+"  B2="+bound2;
     }
     const auto curves=worker.stage2&&worker.stage2_status.valid?worker.stage2_status.total:
         worker.stage1_ntt.valid?worker.stage1_ntt.total:task.curves;
@@ -169,7 +170,8 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
     };
     if(!details && backend=="ntt"){
         if(const auto bits=field("ntt_bits");!bits.empty())line+=" "+bits+" bits";
-        append_field("B1","B1");append_field("iter_total","iter");
+        if(const auto b1=field("B1");!b1.empty())append("B1="+ecmgui::format_bound(b1));
+        append_field("iter_total","iter");
         if(const auto length=field("ntt_length");!length.empty())append("NTT: "+ntt_length_text(length));
         if(const auto shape=field("ntt_shape");!shape.empty())line+=" "+shape;
         if(const auto naf=field("naf");!naf.empty())line+=" NAF="+naf;
@@ -223,7 +225,7 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
     if (details)
         for (const auto& [key, value] : execution.details)
             if (std::find(std::begin(shown), std::end(shown), key) == std::end(shown))
-                append(key + "=" + value);
+                append(key + "=" + (key=="B1"||key=="B2"?ecmgui::format_bound(value):value));
     if (details && backend == "ntt") {
         const auto number = [&](const char* key, unsigned long long& value) {
             const auto s = field(key);
@@ -334,7 +336,8 @@ inline std::string stage2_memory_text(const ecmgui::Stage2Memory& memory,bool zh
 inline std::string stage2_shape(const ecmgui::Stage2Curve& s) {
     if(!s.valid)return {};
     const auto value=[](unsigned long long n){return n?std::to_string(n):std::string("--");};
-    return "B1="+value(s.b1)+"  B2="+value(s.b2)+"  S="+value(s.bits)+" bits  D="+value(s.d)+"  P="+value(s.p)+
+    const auto bound=[](unsigned long long n){return n?ecmgui::format_bound(n):std::string("--");};
+    return "B1="+bound(s.b1)+"  B2="+bound(s.b2)+"  S="+value(s.bits)+" bits  D="+value(s.d)+"  P="+value(s.p)+
         stage2_memory_text(s.memory,false);
 }
 inline std::string worker_shape(const ecmgui::WorkerView& worker) {
@@ -354,9 +357,9 @@ inline std::string stage2_construction(const ecmgui::Stage2Curve& s,unsigned lon
     std::string line=!s.valid?text("worker.curve_unknown",zh):mont?text("worker.curve_montgomery",zh):ed?text("worker.curve_edwards",zh):s.curve_model;
     if(s.valid&&mont&&s.param>=0)line+=" param="+std::to_string(s.param);
     const auto value=[](unsigned long long n){return n?std::to_string(n):std::string("--");};
-    line+="  B1="+value(s.b1)+"  B2=";
+    line+="  B1="+(s.b1?ecmgui::format_bound(s.b1):"--")+"  B2=";
     if(ratio&&s.b1&&s.b2&&s.b1<=std::numeric_limits<unsigned long long>::max()/ratio&&s.b1*ratio==s.b2)line+=std::to_string(ratio)+"*B1=";
-    line+=value(s.b2)+"  sigma="+value(s.sigma)+"  D="+value(s.d)+"  P="+value(s.p);
+    line+=(s.b2?ecmgui::format_bound(s.b2):"--")+"  sigma="+value(s.sigma)+"  D="+value(s.d)+"  P="+value(s.p);
     line+=stage2_memory_text(s.memory,zh);
     return line;
 }
@@ -370,7 +373,8 @@ inline std::string stage2_curve_label(const ecmgui::Stage2Curve& s,bool zh) {
 inline std::string worker_phase(const ecmgui::WorkerView& worker,bool zh) {
     if(!worker.stage2||!worker.stage2_status.valid)return {};
     const auto& s=worker.stage2_status;char text[256];
-    std::snprintf(text,sizeof(text),ecmgui_v2::ui::text("worker.stage2_phase_details",zh),s.phase.c_str(),s.current,s.total,s.batch,s.batches,s.b1,s.b2);
+    std::snprintf(text,sizeof(text),ecmgui_v2::ui::text("worker.stage2_phase_details_formatted",zh),s.phase.c_str(),s.current,s.total,s.batch,s.batches,
+                  ecmgui::format_bound(s.b1).c_str(),ecmgui::format_bound(s.b2).c_str());
     std::string result=text;
     if(s.sigma){result+=" | "+s.curve_model;if(s.curve_model!="ed"&&s.curve_model!="edwards")result+=" param="+std::to_string(s.param);result+=" sigma="+std::to_string(s.sigma);}
     return result;

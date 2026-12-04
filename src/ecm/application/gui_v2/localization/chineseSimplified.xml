@@ -144,6 +144,7 @@
       <Item id="worker.resumed_percent" name="%.1f%% (已恢复)" />
       <Item id="waiting_for_progress" name="等待首次进度" />
       <Item id="worker.stage2_phase_details" name="阶段 %s | 曲线 %llu/%llu | 批次 %llu/%llu | B1=%llu B2=%llu" />
+      <Item id="worker.stage2_phase_details_formatted" name="阶段 %s | 曲线 %llu/%llu | 批次 %llu/%llu | B1=%s B2=%s" />
       <Item id="published_results" name="已发布结果" />
       <Item id="all_statuses" name="全部状态" />
       <Item id="all_stages" name="全部阶段" />
@@ -169,7 +170,7 @@
       <Item id="results.source_summary" name="%s: %s | 无效 %zu | 待完成 %zu" />
       <Item id="select" name="选择" />
       <Item id="status" name="状态" />
-      <Item id="target" name="目标" />
+      <Item id="target" name="Exponent" />
       <Item id="curves" name="曲线数" />
       <Item id="model" name="曲线" />
       <Item id="time" name="时间" />
@@ -226,6 +227,7 @@
       <Item id="t_level.summary" name="历史 %s | 本批单独 %s | 累计 %s bit" />
       <Item id="t_level.gain" name="累计提升 %.2f bit" />
       <Item id="t_level.batch" name="%.0f 条曲线 | B1=%.0f | B2=%.0f | D_eff=%.6g" />
+      <Item id="t_level.batch_formatted" name="%.0f 条曲线 | B1=%s | B2=%s | D_eff=%.6g" />
       <Item id="t_level.target_summary" name="目标 t-level %.2f bit" />
       <Item id="t_level.already_sufficient" name="历史工作量已达到目标，无需新增曲线。" />
       <Item id="t_level.prior_miss" name="历史工作量" />
@@ -261,6 +263,7 @@
       <Item id="probability.calculate_hint" name="请先设置参数并计算快照，再查看曲线。" />
       <Item id="probability.stale_snapshot_hint" name="参数已修改。图表与 CSV 仍对应上次快照，请重新计算以更新。" />
       <Item id="probability.snapshot_parameters" name="快照 B1=%.0f B2=%.0f 曲线数=%.0f 二进制位数=%.6g" />
+      <Item id="probability.snapshot_parameters_formatted" name="快照 B1=%s B2=%s 曲线数=%.0f 二进制位数=%.6g" />
       <Item id="probability.stage_summary" name="S1 %.6g%% | S1+S2 %.6g%% | S2 条件概率 %.6g%%" />
       <Item id="probability.selected_summary" name="当前单曲线概率 %.6g%% | 累计概率 %.6g%%" />
       <Item id="probability.solution_summary" name="求解值 %s | 残差 %.6g 个百分点%s" />

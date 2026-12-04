@@ -1,5 +1,7 @@
 #include "app.h"
+#include "bound_display.h"
 #include "platform.h"
+#include "table_text.h"
 #include "task_display.h"
 #include "../configuration/generated/ecm_config_generated.h"
 #include "ecm/platform/program_version.h"
@@ -2069,7 +2071,7 @@ void App::draw_stage2_status(const WorkerView &w,bool compact) {
         ImGui::TextColored(ImVec4(.75f,.69f,.97f,1.f),"%s: %s",loc_.t("stage2","phase").c_str(),loc_.t("stage2",stage2_phase_key(curve->phase)).c_str());
         if(curve->total){ImGui::SameLine();ImGui::TextDisabled("| %s %llu / %llu",loc_.t("stage2","curve").c_str(),curve->current,curve->total);}
         if(compact)continue;
-        if(curve->b1&&curve->b2)ImGui::TextDisabled("B1=%llu   B2=%llu",curve->b1,curve->b2);
+        if(curve->b1&&curve->b2)ImGui::TextDisabled("B1=%s   B2=%s",format_bound(curve->b1).c_str(),format_bound(curve->b2).c_str());
         if(curve->bits&&curve->d&&curve->p)ImGui::TextDisabled("S=%llu bits   D=%llu   P=%llu",curve->bits,curve->d,curve->p);
         if(curve->carrier_known)ImGui::TextDisabled("mersenne_carrier = %llu",curve->carrier_exponent);
         if(curve->batches){
@@ -2371,15 +2373,18 @@ void App::draw_results_panel() {
             if(ImGui::Checkbox("##selected",&checked)) {if(checked)result_selected_.insert(row.id);else result_selected_.erase(row.id);}
             ImGui::TableSetColumnIndex(1);ImGui::TextColored(row.status=="F"?ImVec4(.45f,1.f,.65f,1.f):ImVec4(.65f,.8f,1.f,1.f),"%s",row.status.c_str());
             ImGui::TableSetColumnIndex(2);
+            ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign,ImVec2(1,0));
             if(ImGui::Selectable(row.target.c_str(),result_focus_==row.id))result_focus_=row.id;
+            ImGui::PopStyleVar();
             if(ImGui::IsItemHovered() && !row.factors.empty())ImGui::SetTooltip("%s",row.factors.c_str());
             if(ImGui::BeginPopupContextItem()) {
                 if(ImGui::MenuItem(tr("copy_row").c_str()))copy_result_rows({visible[static_cast<std::size_t>(n)]});
                 ImGui::EndPopup();
             }
             ImGui::TableSetColumnIndex(3);ImGui::Text("Stage%d",row.stage);
-            const std::string cells[]={row.factors.empty()?"-":row.factors,row.b1,row.b2.empty()?"-":row.b2,row.curves,row.model,row.timestamp,file_name(result_.files()[row.source].path)};
-            for(int i=0;i<7;++i) {ImGui::TableSetColumnIndex(i+4);ImGui::TextUnformatted(cells[i].c_str());
+            const std::string cells[]={row.factors.empty()?"-":row.factors,format_bound(row.b1),row.b2.empty()?"-":format_bound(row.b2),row.curves,row.model,row.timestamp,file_name(result_.files()[row.source].path)};
+            for(int i=0;i<7;++i) {ImGui::TableSetColumnIndex(i+4);
+                if(i>=1&&i<=3)table_text_right(cells[i].c_str());else ImGui::TextUnformatted(cells[i].c_str());
                 if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",i==6?result_.files()[row.source].path.c_str():cells[i].c_str());}
             ImGui::PopID();
         }

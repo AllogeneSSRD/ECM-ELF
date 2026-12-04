@@ -624,8 +624,8 @@ static void stage2_paired_views(const fs::path& root,const fs::path& fixture){
     }
     const auto& summary=app.worker_summary_texts.at(1);
     assert(summary.find("Curve #")==summary.npos);
-    assert(summary.find("Edwards  B1=20  B2=1000  sigma=17  D=210  P=24")!=summary.npos);
-    assert(summary.find("Edwards  B1=20  B2=1100  sigma=18  D=330  P=40")!=summary.npos);
+    assert(summary.find("Edwards  B1=20  B2=1,000  sigma=17  D=210  P=24")!=summary.npos);
+    assert(summary.find("Edwards  B1=20  B2=1,100  sigma=18  D=330  P=40")!=summary.npos);
     assert(summary.find("sigma=19")==summary.npos);
     assert(ecmgui_v2::ui::stage2_curve_label(*shown[0],false)=="Curve #2 / 5");
     assert(summary.find("Phase:")==summary.npos&&std::count(summary.begin(),summary.end(),'\n')==2);
@@ -759,7 +759,7 @@ static void stage1_details(const fs::path& root) {
      worker.progress=ecmgui::parse_line("GPU: [bar] 50.0%  500, +100 bits (~1.20 s/curve) elapsed 1s remaining 1s iter_per_s=1000").progress;
      assert(ecmgui_v2::ui::worker_progress(worker,false).iterations=="1000");
      worker.stage2=true;assert(ecmgui_v2::ui::worker_progress(worker,false).iterations=="--");}
-    assert(compact.find("CUDA/NTT 127 bits | B1=1024 | iter=1500 | NTT: 32 1:3:2+3:3+2:0 NAF=0 | Graph=5")!=compact.npos &&
+    assert(compact.find("CUDA/NTT 127 bits | B1=1,024 | iter=1500 | NTT: 32 1:3:2+3:3+2:0 NAF=0 | Graph=5")!=compact.npos &&
            compact.find("bpw=")==compact.npos && compact.find('\n')==compact.npos &&
            compact.find("ntt_forward_pass_bits")==compact.npos);
     const auto legacy_details = ecmgui_v2::ui::stage1_execution(execution,false,true);
@@ -783,6 +783,10 @@ static void stage1_details(const fs::path& root) {
         ecm_stage1::prpll_shape_text(74,"4:256:3:256:101")+" graph=4").stage1;
     assert(ecmgui_v2::ui::stage1_execution(prpll_pm1,false).find("length=384K | bpw=26 | shape=74:256:3:256:101")!=std::string::npos);
     {
+        assert(ecmgui::format_bound(0ull)=="0" && ecmgui::format_bound("999")=="999");
+        assert(ecmgui::format_bound(std::numeric_limits<unsigned long long>::max())=="18,446,744,073,709,551,615");
+        assert(ecmgui::format_bound("").empty() && ecmgui::format_bound("--")=="--");
+        assert(ecmgui::format_rounded_bound(110e6)=="110,000,000");
         ecmgui::WorkerView worker;
         worker.stage2=true;
         worker.execution_target="cpu";
@@ -965,6 +969,14 @@ static void result_table_contract(const fs::path& root){
     };
     ecmgui_v2::ui::apply_theme(style);frame();frame();
     assert((app.result_indices==std::vector<size_t>{3,1,0,2}));
+    const auto* initial_table=ImGui::TableFindByID(table_id);
+    assert(initial_table&&std::string_view(ImGui::TableGetColumnName(initial_table,2))=="Exponent");
+    for(int i:{2,3,4,5}){
+        const auto& column=initial_table->Columns[i];
+        assert(std::abs(column.ContentMaxXUnfrozen-column.WorkMaxX)<=1.f);
+    }
+    click(2);assert(app.result_sort_column==2&&(app.result_indices==std::vector<size_t>{2,1,3,0}));
+    click(2);click(2);assert(app.result_sort_column==-1);
     const auto selected_id=app.results.rows()[1].id;app.selected_results.insert(selected_id);
     click(0);assert(app.result_sort_column==-1);
     click(3);assert((app.result_indices==std::vector<size_t>{2,1,3,0}));
@@ -1079,7 +1091,7 @@ int main(int argc,char** argv){
         ecmgui::WorkerView worker;
         worker.task="Pminus1=0123456789abcdef0123456789abcdef,1,2,37,-1,17,0,60,0,\"223\"";
         worker.stage1_execution=ecmgui::parse_line("pm1_stage1_batch: length=2 batch=2 available=2 target=95% B2=1700").stage1;
-        assert(ecmgui_v2::ui::worker_task(worker,false)=="P-1 M37 / Known factors  B1=17  B2=1700");
+        assert(ecmgui_v2::ui::worker_task(worker,false)=="P-1 M37 / Known factors  B1=17  B2=1,700");
         assert(ecmgui_v2::ui::stage1_execution(worker.stage1_execution,false)=="Stage1 CUDA/NTT | length=2");
         assert(ecmgui_v2::ui::worker_handoff(worker,false)=="Stage2 → Prime95");
         worker.progress=ecmgui::parse_line("pm1_stage1_progress: iter=23/100 23.00% iter_per_s=0.000 elapsed=0.0s ETA=--").progress;
@@ -1088,10 +1100,10 @@ int main(int argc,char** argv){
         assert(ecmgui_v2::ui::pm1_batch(worker).label=="Pminus1 1–2  23 / 100 iter");
         const auto plan=ecmgui::parse_line("pm1_stage1_ntt: length=2 bpw=20 shape=ibdwt:1:1:1:0 graph=0").stage1;
         worker.stage1_execution.details.insert(plan.details.begin(),plan.details.end());
-        worker.progress=ecmgui::parse_line("pm1_stage1_progress: iter=3000000000/6000000000 50.00% iter_per_s=512.000 elapsed=10.0s ETA=72.0s first_iter=4000000000 old_B1=11 target_B1=17 phase=finish_old").progress;
+        worker.progress=ecmgui::parse_line("pm1_stage1_progress: iter=3000000000/6000000000 50.00% iter_per_s=512.000 elapsed=10.0s ETA=72.0s first_iter=4000000000 old_B1=11000 target_B1=17000 phase=finish_old").progress;
         display=ecmgui_v2::ui::worker_progress(worker,false);
         assert(display.fraction==.5f && display.iterations=="512" && display.speed=="--" && display.eta_detail=="72 s (1 m 12 s)");
-        assert(ecmgui_v2::ui::worker_task(worker,false)=="P-1 M37 / Known factors  B1=11 → 17  B2=1700  |  Finishing old B1");
+        assert(ecmgui_v2::ui::worker_task(worker,false)=="P-1 M37 / Known factors  B1=11,000 → 17,000  B2=1,700  |  Finishing old B1");
         assert(ecmgui_v2::ui::worker_task(worker,true).find("完成旧 B1")!=std::string::npos);
         assert(ecmgui_v2::ui::stage1_execution(worker.stage1_execution,false,false,&worker.progress)==
             "Stage1 CUDA/NTT | iter=4000000000 | length=2 | bpw=20 | shape=ibdwt:1:1:1:0 | graph=0");
@@ -1144,10 +1156,12 @@ int main(int argc,char** argv){
      const auto phase=ecmgui_v2::ui::worker_phase(worker,false);assert(phase.find("sigma=17")!=std::string::npos&&phase.find("param=")==std::string::npos);
      assert(ecmgui_v2::ui::worker_shape(worker)=="B1=--  B2=--  S=-- bits  D=--  P=--");
      worker.stage2_status.b1=260000000;worker.stage2_status.b2=1300000000000ULL;worker.stage2_status.bits=4283;worker.stage2_status.d=1381380;worker.stage2_status.p=126720;
-     assert(ecmgui_v2::ui::worker_shape(worker)=="B1=260000000  B2=1300000000000  S=4283 bits  D=1381380  P=126720");
+     assert(ecmgui_v2::ui::worker_shape(worker)=="B1=260,000,000  B2=1,300,000,000,000  S=4283 bits  D=1381380  P=126720");
+     for(bool zh:{false,true})
+        assert(ecmgui_v2::ui::worker_phase(worker,zh).find("B1=260,000,000 B2=1,300,000,000,000")!=std::string::npos);
      const auto direct=ecmgui_v2::ui::worker_construction(worker,0,false);
-     assert(direct.find("Edwards")!=std::string::npos&&direct.find("param=")==std::string::npos&&direct.find("B2=1300000000000")!=std::string::npos&&direct.find("sigma=17")!=std::string::npos);
-     assert(ecmgui_v2::ui::worker_construction(worker,5000,false).find("B2=5000*B1=1300000000000")!=std::string::npos);
+     assert(direct.find("Edwards")!=std::string::npos&&direct.find("param=")==std::string::npos&&direct.find("B2=1,300,000,000,000")!=std::string::npos&&direct.find("sigma=17")!=std::string::npos);
+     assert(ecmgui_v2::ui::worker_construction(worker,5000,false).find("B2=5000*B1=1,300,000,000,000")!=std::string::npos);
      assert(ecmgui_v2::ui::worker_construction(worker,4999,false).find("*B1=")==std::string::npos);
      assert(ecmgui_v2::ui::worker_construction(worker,std::numeric_limits<unsigned long long>::max(),false).find("*B1=")==std::string::npos);
      worker.stage2_status.curve_model="mont";worker.stage2_status.param=3;

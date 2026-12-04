@@ -165,7 +165,7 @@
       <Item id="select" name="选择"/>
       <Item id="selected" name="已选"/>
       <Item id="records" name="条记录"/>
-      <Item id="target" name="目标"/>
+      <Item id="target" name="Exponent"/>
       <Item id="factors" name="因子"/>
       <Item id="b1" name="B1"/>
       <Item id="b2" name="B2"/>

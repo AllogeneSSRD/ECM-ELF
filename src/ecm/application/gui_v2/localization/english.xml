@@ -144,6 +144,7 @@
       <Item id="worker.resumed_percent" name="%.1f%% (resumed)" />
       <Item id="waiting_for_progress" name="Waiting for progress" />
       <Item id="worker.stage2_phase_details" name="Phase %s | curve %llu/%llu | batch %llu/%llu | B1=%llu B2=%llu" />
+      <Item id="worker.stage2_phase_details_formatted" name="Phase %s | curve %llu/%llu | batch %llu/%llu | B1=%s B2=%s" />
       <Item id="published_results" name="Published results" />
       <Item id="all_statuses" name="All statuses" />
       <Item id="all_stages" name="All stages" />
@@ -169,7 +170,7 @@
       <Item id="results.source_summary" name="%s: %s | invalid %zu | pending %zu" />
       <Item id="select" name="Select" />
       <Item id="status" name="Status" />
-      <Item id="target" name="Target" />
+      <Item id="target" name="Exponent" />
       <Item id="curves" name="Curves" />
       <Item id="model" name="Model" />
       <Item id="time" name="Time" />
@@ -226,6 +227,7 @@
       <Item id="t_level.summary" name="Previous %s | Batch alone %s | Combined %s bit" />
       <Item id="t_level.gain" name="Increase: %.2f bit" />
       <Item id="t_level.batch" name="%.0f curves | B1=%.0f | B2=%.0f | D_eff=%.6g" />
+      <Item id="t_level.batch_formatted" name="%.0f curves | B1=%s | B2=%s | D_eff=%.6g" />
       <Item id="t_level.target_summary" name="Target t-level: %.2f bit" />
       <Item id="t_level.already_sufficient" name="Previous work already meets the target. No additional curves are required." />
       <Item id="t_level.prior_miss" name="Previous work" />
@@ -261,6 +263,7 @@
       <Item id="probability.calculate_hint" name="Set parameters, then calculate a snapshot to view its curves." />
       <Item id="probability.stale_snapshot_hint" name="Parameters changed. The charts and CSV still describe the previous snapshot; calculate again to update." />
       <Item id="probability.snapshot_parameters" name="Snapshot B1=%.0f B2=%.0f curves=%.0f bits=%.6g" />
+      <Item id="probability.snapshot_parameters_formatted" name="Snapshot B1=%s B2=%s curves=%.0f bits=%.6g" />
       <Item id="probability.stage_summary" name="S1 %.6g%% | S1+S2 %.6g%% | S2 conditional %.6g%%" />
       <Item id="probability.selected_summary" name="Selected per curve %.6g%% | cumulative %.6g%%" />
       <Item id="probability.solution_summary" name="Solution %s | residual %.6g pp%s" />

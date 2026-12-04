@@ -1,4 +1,5 @@
 #include "probability_panel.h"
+#include "bound_display.h"
 #include "localization.h"
 #include "ecm/stage2/probability.h"
 #include "imgui.h"
@@ -251,12 +252,14 @@ void ProbabilityPanel::draw(const Localization &loc,bool &open) {
         ImGui::Separator();
         if(dirty_ || pending_.valid() || !error_.empty())ImGui::TextDisabled("%s",text("last_valid_result").c_str());
         ImGui::TextWrapped("%s: B1=%s  B2=%s  %s=%s  C=%s  D_eff=%s",
-            text("result_parameters").c_str(),number(p.b1).c_str(),number(probability_ui::effective_b2(p)).c_str(),
+            text("result_parameters").c_str(),format_rounded_bound(p.b1).c_str(),format_rounded_bound(probability_ui::effective_b2(p)).c_str(),
             text(r.request.decimal_digits?"digits":"bits").c_str(),number(probability_ui::size_from_bits(p.factor_bits,r.request.decimal_digits)).c_str(),number(p.curves).c_str(),number(p.effective_divisor).c_str());
         if(r.request.solve!=probability_ui::Solve::Forward) {
             double value=r.solved_value;
             if(r.request.solve==probability_ui::Solve::FactorSize)value=probability_ui::size_from_bits(value,r.request.decimal_digits);
-            ImGui::TextColored(ImVec4(.82f,.72f,1.f,1.f),"%s: %s",text(solve_keys[static_cast<int>(r.request.solve)]).c_str(),number(value).c_str());
+            const bool solved_bound=r.request.solve==probability_ui::Solve::B1||r.request.solve==probability_ui::Solve::B2;
+            const auto shown=solved_bound?format_rounded_bound(value):number(value);
+            ImGui::TextColored(ImVec4(.82f,.72f,1.f,1.f),"%s: %s",text(solve_keys[static_cast<int>(r.request.solve)]).c_str(),shown.c_str());
             ImGui::TextWrapped("%s: %s%%",text("residual").c_str(),number(r.residual*100).c_str());
             if(r.lower_bound_sufficient)ImGui::TextWrapped("%s",text("lower_bound_sufficient").c_str());
             if(!r.lower_bound_sufficient && r.residual>1e-4)ImGui::TextWrapped("%s",text("residual_warning").c_str());

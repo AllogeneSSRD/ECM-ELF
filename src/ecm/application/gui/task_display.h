@@ -1,4 +1,5 @@
 #pragma once
+#include "bound_display.h"
 #include <cctype>
 #include <limits>
 #include <string>
@@ -105,7 +106,7 @@ inline TaskDisplay task_display(const std::string &line) {
 inline std::string task_caption(const std::string &line,const std::string &factor_label,
                                const std::string &aid_label,const std::string &unavailable) {
     const auto d=task_display(line);if(!d.valid)return unavailable;
-    const auto number=d.pm1?"P-1 "+d.number+"  B1="+d.b1+"  B2="+d.b2:d.number;
+    const auto number=d.pm1?"P-1 "+d.number+"  B1="+format_bound(d.b1)+"  B2="+format_bound(d.b2):d.number;
     return number+(d.has_factors?" / "+factor_label:"")+(d.has_aid?"  |  "+aid_label:"");
 }
 } // namespace ecmgui
