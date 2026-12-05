@@ -348,6 +348,8 @@ def main():
             log = run(work, call, text=data)
             [record] = ntt_executions(log)
             assert (record["ntt_type"], record["ntt_length"], record["chain"]) == (str(kind), str(length), "naf"), log
+            points = f"3x{length // 3}" if length % 3 == 0 else str(length)
+            assert record["ntt_shape"] == f"{kind}:{points}:0", log
             assert record["ntt_graph_bits"] == str(graph), log
             assert ("pipeline=crt32,2xy+inverse" in log) == fused, log
             if length == 4096 and kind == 13:
@@ -859,7 +861,7 @@ def main():
     assert execution["ntt_bits"] == "4003" and execution["ntt_type"] == "linear"
     assert execution["ntt_length"] == "512" and execution["naf"] == "0"
     assert execution["ntt_forward_pass_bits"] == "1+8" and execution["ntt_inverse_pass_bits"] == "8+1"
-    assert execution["ntt_shape"] == "0:8:1+8:8+1:0" and execution["chain"] == "ladder"
+    assert execution["ntt_shape"] == "0:2x256:0" and execution["chain"] == "ladder"
     assert execution["ntt_graph_bits"] == "16" and "ntt_max_radix_bits" not in execution
     n = (1 << 4003) - 1
     assert saved_points(work / "out.save", 4003, 128) == {

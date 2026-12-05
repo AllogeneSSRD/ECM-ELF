@@ -92,7 +92,7 @@ Windows local builds and release packages use `ecm.exe stage1` and `ecm.exe stag
 
 ### Stage1 backends
 
-The default CUDA rule is `gpu_algorithm = "ntt[16384:], cgbn[]"`. The worker tries available backends from left to right at the actual modulus width after removing known factors. [GPU algorithm selection](docs/usage/STAGE1.md#gpu-算法选择)
+The default CUDA rule is `gpu_algorithm = "ntt[8192:], cgbn[]"`. The worker tries available backends from left to right at the actual modulus width after removing known factors. [GPU algorithm selection](docs/usage/STAGE1.md#gpu-算法选择)
 
 - **CUDA CGBN** supports Edwards and Montgomery PARAM0, 2, and 3 at the widths included in the build. PARAM0 uses Suyama curves with the ladder by default and optional PRAC. [Stage1 implementation](docs/architecture/STAGE1.md)
 - **CUDA NTT** supports Edwards and Montgomery PARAM0 on full Mersenne numbers and eligible cofactors that retain the original Mersenne exponent. Cofactor jobs use the full Mersenne number for multiplication and the actual cofactor for factor checks and saves. CUDA also runs `Pminus1` queue assignments and can hand off the saves to Prime95/Mprime. [Full-width CUDA NTT](docs/usage/STAGE1.md#cuda-全宽-ntt) · [P−1 Stage1](docs/usage/STAGE1.md#pm1-stage1)

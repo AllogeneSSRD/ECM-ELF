@@ -211,7 +211,7 @@ struct Stage1Values {
     double ckpt_seconds=600;
     int device=0;
     int gpu_param=3;
-    std::string gpu_algorithm="ntt[16384:], cgbn[]";
+    std::string gpu_algorithm="ntt[8192:], cgbn[]";
     bool random_sigma=true;
     int cuda_thread_block_size=128;
     std::string ntt_convolution="auto";

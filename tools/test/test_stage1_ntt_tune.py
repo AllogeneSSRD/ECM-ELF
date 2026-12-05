@@ -65,7 +65,7 @@ matrix = [
     mirror = out / "screen.log"
     config = fixture.replace('log_file = ""', f'log_file = "{mirror.as_posix()}"')
     log = run("full", ["--tune", "ntt", "--bits", str(p)], cfg=config)
-    legend = "ntt_shape = convolution:tile_layers:forward:inverse:pfa"
+    legend = "ntt_shape = type:forward_points:pfa"
     header = re.search(r"length +max_exp +ntt_shape +batch +iter/s +graph_steps", log)
     assert header and log.index(legend) < header.start()
     lengths = [int(n) for n in re.findall(r"^(?:\[[^\n]*\] )?(?:(?:Best|95%) +)? *(\d+) +\d+ +[01]:", log, re.M)]

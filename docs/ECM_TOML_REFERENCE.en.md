@@ -352,7 +352,7 @@ Directory for Stage1 scalar and PRAC caches. Empty uses cache/ at the checkout r
 ### gpu_algorithm
 
 ```toml
-gpu_algorithm = "ntt[16384:], cgbn[]"
+gpu_algorithm = "ntt[8192:], cgbn[]"
 ```
 
 Type `int|string` · Range `[1|2|3|cgbn|ntt|thread|slice list]` · Worker override `[worker.N] gpu_algorithm` · Level `advanced`.

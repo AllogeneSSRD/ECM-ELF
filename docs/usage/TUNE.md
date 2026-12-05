@@ -146,10 +146,11 @@ Edwards 调优从射影中性点 `(0:u:u)` 开始。u 由固定种子生成，�
 
 ### NTT 形状编码
 
-调优和生产日志都用 `卷积:tile层数:前向分解:逆向分解:pfa`。例如 `1:9:r5+1+9:9+1+r5:3` 表示加权卷积、512 点 tile，正向依次执行 radix-5、1 层 outer 和 9 层 tile，逆向顺序相反。分解保留 `r5` 表示五点变换，数字 `5` 表示 5 层二进制蝶形。
+调优和生产日志都用 `type:正向分解:pfa`。中间按正向顺序列出实际点数，乘积为 NTT 长度。例如 `1:5x2x512:3` 表示 5,120 点加权变换，分成五点蝶形、2 点 outer 和 512 点 tile。逆向按相反顺序执行。
 
-- 卷积 `0` 为线性，`1` 为加权。
-- PFA `0` 表示无 PFA，包含纯二次幂和 radix-5 twiddle。`1` 为 PFA direct，`2` 为 PFA coalesced，`3` 为 PFA coalesced 并融合前向 outer。GUI 对缺少布局信息的旧 radix-5 日志用 `?` 标记。
+- Type `0` 为 Goldilocks 线性卷积，`1` 为 Goldilocks 加权卷积。`20:3x256:0` 表示 768 点加权 CRT，使用三点蝶形和 256 点二次幂分组。类型号见 [NTT 类型](../architecture/NTT.md#ntt-类型编号)。
+- `3x(4x1024)` 表示三个平面各执行 `4x1024`。括号保留平面内的二次幂分组。
+- PFA `0` 表示无 PFA，包含纯二次幂和 radix-5 twiddle。`1` 为 PFA direct，`2` 为 PFA coalesced，`3` 为 PFA coalesced 并融合前向 outer。GUI 对缺少布局信息的旧 radix-5 日志用 `?` 标记。PRPLL 使用 `type:H:M:W:variant`。
 
 调优的 `graph_steps` 显示 Graph 步数上限，`0` 表示直接提交。`pipeline` 显示计划启用的主要融合路径。例子包括 `pack+outer`（打包与首趟 outer）、`square+tiles`（P−1 正逆 tile 与平方）、`inverse+deweight`（五点逆变换与去权汇集）和 `mul3+carry`（P−1 窗口乘数与进位）。`-` 表示没有此列列出的融合。具体迭代仍可能走对应的回退内核。
 

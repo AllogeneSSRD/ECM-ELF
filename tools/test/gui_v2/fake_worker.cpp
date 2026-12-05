@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
             out("pm1_stage1_pool: active=6 batch=6 B2=10000000000 task=Pminus1=1,2,1242271,-1,32768,10000000000\n");
             out("pm1_stage1_progress: iter=0/283500 0.00%%\n");
             if(!wait("show-ntt"))return 5;
-            out("pm1_stage1_ntt: length=65536 bpw=19 shape=1:12:2+2+12:12+2+2:0 graph=4 cached_powers=0\n");
+            out("pm1_stage1_ntt: length=65536 bpw=19 shape=1:4x4x4096:0 graph=4 cached_powers=0\n");
             out("pm1_stage1_progress: iter=6912/283500 2.44%%\n");
             if(!wait("retire-lanes"))return 5;
             out("pm1_stage1_pool: active=4 batch=6\n");

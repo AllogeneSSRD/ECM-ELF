@@ -1992,8 +1992,10 @@ bool tune_windows(const Device& device, const ecm_stage1::Stage1Request& request
 std::string tune_shape_descriptor(const Plan& plan) {
     if (is_pm1_prpll(plan.pm1_type)) return ecm_stage1::prpll_shape_text(plan.pm1_type, plan.prpll_fft);
     const auto type = plan.edwards_crt_type ? plan.edwards_crt_type : plan.weighted ? plan.pm1_type : 0;
-    return ecm_stage1::ntt_shape_text(type, std::to_string(plan.tile),
-                                     plan.forward, plan.inverse, pfa_code(plan));
+    const auto pfa = pfa_code(plan);
+    auto shape = ecm_stage1::ntt_shape_text(type, plan.forward, pfa);
+    if (!shape.empty()) return shape;
+    return std::to_string(type) + ":?:" + static_cast<char>(pfa);
 }
 
 std::string ntt_pipeline(const Plan& plan) {
@@ -3474,7 +3476,7 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
                 writer.write(profile.serialize(true));
         }
         const auto device = device_info(task.execution.device_index, task.execution.ntt.memory_mib);
-        ecm_ts_fprintf(stdout,"ntt_shape = convolution:tile_layers:forward:inverse:pfa or PRPLL_type:H:M:W:variant\n");
+        ecm_ts_fprintf(stdout,"ntt_shape = type:forward_points:pfa or PRPLL_type:H:M:W:variant\n");
         ecm_ts_fprintf(stdout,"convolution 0=linear 1=weighted 13=KoalaBear+TeddyBear 20=weighted CRT\n");
         std::vector<unsigned> windows;
         if (!edwards) windows = {0};

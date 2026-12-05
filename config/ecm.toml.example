@@ -396,7 +396,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 选择 GPU 设备编号，从 0 开始。用于 Stage1；Stage2 未显式指定 stage2_device 时也继承此编号。编号对
 # 应各可执行文件实际使用的 GPU 后端设备列表。
 
-# gpu_algorithm = "ntt[16384:], cgbn[]"  # int|string: [1|2|3|cgbn|ntt|thread|slice list]
+# gpu_algorithm = "ntt[8192:], cgbn[]"  # int|string: [1|2|3|cgbn|ntt|thread|slice list]
 # Stage1 GPU algorithm, case-insensitive. Single values 1/cgbn, 2/ntt and 3/thread explicitly select
 # an algorithm. A slice list tries compatible algorithms from left to right at the actual modulus
 # width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA NTT requires

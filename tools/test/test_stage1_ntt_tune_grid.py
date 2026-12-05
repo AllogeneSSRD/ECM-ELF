@@ -15,8 +15,8 @@ from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process
 
 TABLE_HEADER = (r" *(length) +(max_exp) +(ntt_shape) +(batch) +(iter/s) +(graph_steps) +"
                 r"(GPU ms) +(steps) +(steps/block)(?: dataflow)? (pipeline)")
-LAYERS = r"(?:[r\d+]+|3x\([\d+]+\))"
-TABLE_ROW = (rf" *(\d+) +(\d+) +([01]:\d+:{LAYERS}:{LAYERS}:[0-3]) +(\d+c) +(\d+\.\d{{3}}) +(\d+) +"
+POINTS = r"\d+(?:x\d+)*"
+TABLE_ROW = (rf" *(\d+) +(\d+) +([01]:(?:{POINTS}|3x\({POINTS}\)):[0-3]) +(\d+c) +(\d+\.\d{{3}}) +(\d+) +"
              r'(\d+\.\d{3}) +(\d+) +(\d+)(?: dataflow=\d+(?: uses="[^"]*")?)? (\S+)')
 
 

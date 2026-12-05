@@ -785,19 +785,34 @@ static void stage1_details(const fs::path& root) {
      worker.progress=ecmgui::parse_line("GPU: [bar] 50.0%  500, +100 bits (~1.20 s/curve) elapsed 1s remaining 1s iter_per_s=1000").progress;
      assert(ecmgui_v2::ui::worker_progress(worker,false).iterations=="1000");
      worker.stage2=true;assert(ecmgui_v2::ui::worker_progress(worker,false).iterations=="--");}
-    assert(compact.find("CUDA/NTT 127 bits | B1=1,024 | iter=1500 | NTT: 32 1:3:2+3:3+2:0 NAF=0 | Graph=5")!=compact.npos &&
+    assert(compact.find("CUDA/NTT 127 bits | B1=1,024 | iter=1500 | NTT: 32 1:4x8:0 NAF=0 | Graph=5")!=compact.npos &&
            compact.find("bpw=")==compact.npos && compact.find('\n')==compact.npos &&
            compact.find("ntt_forward_pass_bits")==compact.npos);
     const auto legacy_details = ecmgui_v2::ui::stage1_execution(execution,false,true);
-    assert(legacy_details.find("NTT shape=1:3:2+3:3+2:0 | Graph=5")!=legacy_details.npos);
+    assert(legacy_details.find("NTT shape=1:4x8:0 | Graph=5")!=legacy_details.npos);
     assert(legacy_details.find("ntt_forward_pass_bits=2+3")!=legacy_details.npos &&
            legacy_details.find("ntt_max_radix_bits")==legacy_details.npos);
-    for (const std::string_view sample : {"1:12:r5+1+12:12+1+r5:3", "weighted/t12/w1/r5+1+12/12+1+r5/pfa-coalesced+outer/inv-fused"}) {
+    for (const std::string_view sample : {"1:5x2x4096:3", "1:12:r5+1+12:12+1+r5:3",
+                                          "weighted/t12/w1/r5+1+12/12+1+r5/pfa-coalesced+outer/inv-fused"}) {
         const auto mixed = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt ntt_type=weighted "
             "ntt_length=40960 ntt_shape=" + std::string(sample) + " ntt_graph_bits=0").stage1;
         const auto mixed_details = ecmgui_v2::ui::stage1_execution(mixed,false,true);
         assert(mixed_details.find("L=40K") != mixed_details.npos);
-        assert(mixed_details.find("NTT shape=1:12:r5+1+12:12+1+r5:3 | Graph=0") != mixed_details.npos);
+        assert(mixed_details.find("NTT shape=1:5x2x4096:3 | Graph=0") != mixed_details.npos);
+    }
+    using ecm_stage1::ntt_shape_text;
+    using ecm_stage1::NttPfaCode;
+    assert(ntt_shape_text(20, "3x8", NttPfaCode::None) == "20:3x256:0");
+    assert(ntt_shape_text(13, "11", NttPfaCode::None) == "13:2048:0");
+    assert(ntt_shape_text(1, "r5+1+9", NttPfaCode::FusedOuter) == "1:5x2x512:3");
+    assert(ntt_shape_text(1, "3x(10)", NttPfaCode::None) == "1:3x(1024):0");
+    const auto crt = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt ntt_type=20 "
+        "ntt_length=768 ntt_shape=20:8:3x8:3x8:0").stage1;
+    assert(crt.details.at("ntt_shape") == "20:3x256:0");
+    for (const std::string_view sample : {"12:10:3x(2+10):3x(10+2):0", "12:3x(4x1024):0"}) {
+        const auto cubic_pm1 = ecmgui::parse_line("pm1_stage1_ntt: length=12288 bpw=24 shape=" +
+            std::string(sample) + " graph=4").stage1;
+        assert(ecmgui_v2::ui::stage1_execution(cubic_pm1,false).find("shape=12:3x(4x1024):0") != std::string::npos);
     }
     assert(ecmgui_v2::ui::ntt_length_text("1536")=="1536");
     const auto prpll=ecm_stage1::prpll_shape_text(71,"1:512:3:256:202");
@@ -841,7 +856,7 @@ static void stage1_details(const fs::path& root) {
     }
     const auto unknown_pfa = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt "
         "ntt_length=40960 ntt_shape=1:12:4:16:1:r5,1,12:12,1,r5").stage1;
-    assert(unknown_pfa.details.at("ntt_shape") == "1:12:r5+1+12:12+1+r5:?");
+    assert(unknown_pfa.details.at("ntt_shape") == "1:5x2x4096:?");
     const auto memory = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt ntt_type=weighted "
         "ntt_length=1024 ntt_memory_per_curve_bytes=41867520 ntt_memory_config_mib=6144 "
         "ntt_memory_device_bytes=8388608000 ntt_naf_memory_mb=4096 max_curves_in_memory=98").stage1;

@@ -91,7 +91,7 @@ Windows 本机构建和发布包均由 `ecm.exe stage1`、`ecm.exe stage2` 进�
 
 ### 各 Stage1 后端
 
-CUDA 的默认规则是 `gpu_algorithm = "ntt[16384:], cgbn[]"`。程序按剥除已知因子后的实际模数位宽，从左到右尝试可用后端。 [GPU 算法选择](docs/usage/STAGE1.md#gpu-算法选择)
+CUDA 的默认规则是 `gpu_algorithm = "ntt[8192:], cgbn[]"`。程序按剥除已知因子后的实际模数位宽，从左到右尝试可用后端。 [GPU 算法选择](docs/usage/STAGE1.md#gpu-算法选择)
 
 - **CUDA CGBN** 支持 Edwards 和 Montgomery PARAM0、2、3，实际可用位宽由构建档位决定。PARAM0 使用 Suyama 曲线，默认走 ladder，可选 PRAC。 [Stage1 实现](docs/architecture/STAGE1.md)
 - **CUDA NTT** 支持 Edwards 和 Montgomery PARAM0 的完整梅森数，以及保留原始梅森指数的合格余因子。余因子任务用完整梅森数做乘法，因子检查和存档使用实际余因子。CUDA 也可执行队列中的 `Pminus1` 任务，并按配置把存档交给 Prime95/Mprime。 [CUDA 全宽 NTT](docs/usage/STAGE1.md#cuda-全宽-ntt) · [P−1 Stage1](docs/usage/STAGE1.md#pm1-stage1)

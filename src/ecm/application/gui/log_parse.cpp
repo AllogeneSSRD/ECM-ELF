@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -75,15 +76,15 @@ bool contains(const std::string &s, const char *needle) {
     return s.find(needle) != std::string::npos;
 }
 
-void normalize_stage1_ntt_shape(Stage1Execution& execution) {
-    const auto shape = execution.details.find("ntt_shape");
+void normalize_stage1_ntt_shape(Stage1Execution& execution, const char* key) {
+    const auto shape = execution.details.find(key);
     if (shape == execution.details.end()) return;
 
     std::string_view rest(shape->second);
     const bool slash = rest.find('/') != rest.npos;
     const char delimiter = slash ? '/' : ':';
     const auto count = std::count(rest.begin(), rest.end(), delimiter) + 1;
-    if (slash ? (count < 5 || count > 7) : count != 7) return;
+    if (slash ? (count < 5 || count > 7) : (count != 5 && count != 7)) return;
 
     std::array<std::string_view, 7> fields{};
     for (auto& field : fields) {
@@ -95,14 +96,27 @@ void normalize_stage1_ntt_shape(Stage1Execution& execution) {
     }
     using Code = ecm_stage1::NttPfaCode;
     const auto type = fields[0];
+    if (!slash && count == 5) {
+        // PRPLL also has five fields but uses a different shape notation.
+        unsigned id = 0;
+        const auto last = type.data() + type.size();
+        const auto parsed = std::from_chars(type.data(), last, id);
+        if (parsed.ec != std::errc{} || parsed.ptr != last ||
+            (id != 0 && id != 1 && id != 12 && id != 13 && id != 20)) return;
+        const auto pfa = fields[4];
+        if (pfa.size() != 1 || std::string_view("0123?").find(pfa.front()) == pfa.npos) return;
+        auto compact = ecm_stage1::ntt_shape_text(id, fields[2], static_cast<Code>(pfa.front()));
+        if (!compact.empty()) shape->second = std::move(compact);
+        return;
+    }
+
     const bool weighted = type == (slash ? "weighted" : "1");
     if (!weighted && type != (slash ? "linear" : "0")) return;
-    auto tile = fields[1];
-    const auto forward = fields[slash ? 3 : 5], inverse = fields[slash ? 4 : 6];
+    const auto forward = fields[slash ? 3 : 5];
     auto pfa = forward.find("r5") != forward.npos ? Code::Unknown : Code::None;
     if (slash) {
-        if (tile.size() < 2 || tile.front() != 't' || fields[2].size() < 2 || fields[2].front() != 'w') return;
-        tile.remove_prefix(1);
+        if (fields[1].size() < 2 || fields[1].front() != 't' ||
+            fields[2].size() < 2 || fields[2].front() != 'w') return;
         execution.details.try_emplace("ntt_warp_tail", fields[2].substr(1));
         const auto layout = fields[5];
         if (layout == "twiddle") pfa = Code::None;
@@ -114,10 +128,8 @@ void normalize_stage1_ntt_shape(Stage1Execution& execution) {
         execution.details.try_emplace("ntt_graph_bits", fields[3]);
         execution.details.try_emplace("ntt_warp_tail", fields[4]);
     }
-    auto forward_layers = std::string(forward), inverse_layers = std::string(inverse);
-    std::replace(forward_layers.begin(), forward_layers.end(), ',', '+');
-    std::replace(inverse_layers.begin(), inverse_layers.end(), ',', '+');
-    shape->second = ecm_stage1::ntt_shape_text(weighted ? 1 : 0, tile, forward_layers, inverse_layers, pfa);
+    auto compact = ecm_stage1::ntt_shape_text(weighted ? 1 : 0, forward, pfa);
+    if (!compact.empty()) shape->second = std::move(compact);
     execution.details.try_emplace("ntt_type", weighted ? "weighted" : "linear");
 }
 
@@ -146,7 +158,7 @@ bool parse_stage1_execution(const std::string& line, Stage1Execution& out) {
         !((parsed.curve == "ed" && parsed.param == "e") ||
           (parsed.curve == "mont" && (parsed.param == "m0" || parsed.param == "m2" || parsed.param == "m3"))))
         return false;
-    if (parsed.backend == "ntt") normalize_stage1_ntt_shape(parsed);
+    if (parsed.backend == "ntt") normalize_stage1_ntt_shape(parsed, "ntt_shape");
     out = std::move(parsed);
     return true;
 }
@@ -654,6 +666,7 @@ ParsedLine parse_line(const std::string &line) {
             std::string value;
             if (read_kv_token(p,key,value)) out.stage1.details[key]=std::move(value);
         }
+        normalize_stage1_ntt_shape(out.stage1, "shape");
         out.kind=LogKind::Event;
         return out;
     }

@@ -352,7 +352,7 @@ exponent_cache_dir = ""
 ### gpu_algorithm
 
 ```toml
-gpu_algorithm = "ntt[16384:], cgbn[]"
+gpu_algorithm = "ntt[8192:], cgbn[]"
 ```
 
 类型 `int|string` · 范围 `[1|2|3|cgbn|ntt|thread|slice list]` · Worker 覆盖 `[worker.N] gpu_algorithm` · 级别 `高级`。

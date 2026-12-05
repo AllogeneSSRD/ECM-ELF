@@ -1150,7 +1150,7 @@
       "key": "gpu_algorithm",
       "field": "gpu_algorithm",
       "type": "int|string",
-      "default": "ntt[16384:], cgbn[]",
+      "default": "ntt[8192:], cgbn[]",
       "domain": "[1|2|3|cgbn|ntt|thread|slice list]",
       "fx": "algorithm(S1 CUDA)",
       "parser": "legacy",

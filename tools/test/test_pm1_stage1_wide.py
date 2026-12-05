@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import re
 import struct
 import subprocess
 import tempfile
@@ -72,7 +73,8 @@ def check_resume(exe, root, device, p, length, tile, graph=None):
     (directory / "worker.log").write_bytes(result.stdout)
     log = result.stdout.decode(errors="replace")
     assert result.returncode == 0 and f"k={k}/{bits}" in log, log
-    assert f"pm1_stage1_ntt: length={length} " in log and f"shape=1:{tile}:" in log, log
+    shape = re.search(rf"pm1_stage1_ntt: length={length} bpw=\d+ shape=1:([^: ]+):[0-3]\b", log)
+    assert shape and shape[1].rstrip(")").split("x")[-1] == str(1 << tile), log
     if length == 1048576:
         assert "pipeline=pack+outer,square+tiles,deweight+carry,mul3+carry" in log and "dataflow=" not in log, log
         assert ("carry+pack" in log) == (graph != 0), log

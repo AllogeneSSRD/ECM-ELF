@@ -68,10 +68,10 @@ CPU Montgomery PARAM0 的 IFMA 路径默认使用二进制 ladder。可添加 `-
 
 ```toml
 [stage1]
-gpu_algorithm = "ntt[16384:], cgbn[]"
+gpu_algorithm = "ntt[8192:], cgbn[]"
 ```
 
-每条任务先构造实际模数，再从左到右选第一个位宽区间及后端能力都匹配的规则。位宽按剥除已知因子后的模数计算，区间左闭右开。`[]` 等价于 `[:]`，空边界表示不限该侧。默认从 16384 位起优先尝试 NTT，适用曲线为 Edwards 和 Montgomery PARAM0。NTT 可计算完整 `2^p−1`，也可为保留原始梅森元数据的余因子任务使用梅森承载。其他不符合条件的输入继续尝试 CGBN。CUDA CGBN 还要求当前构建含有适用的内核档。OpenCL worker 跳过 CUDA 专用的 NTT 和 thread，按原 OpenCL 路径处理 CGBN 规则命中的任务。
+每条任务先构造实际模数，再从左到右选第一个位宽区间及后端能力都匹配的规则。位宽按剥除已知因子后的模数计算，区间左闭右开。`[]` 等价于 `[:]`，空边界表示不限该侧。默认从 8192 位起优先尝试 NTT，适用曲线为 Edwards 和 Montgomery PARAM0。NTT 可计算完整 `2^p−1`，也可为保留原始梅森元数据的余因子任务使用梅森承载。其他不符合条件的输入继续尝试 CGBN。CUDA CGBN 还要求当前构建含有适用的内核档。OpenCL worker 跳过 CUDA 专用的 NTT 和 thread，按原 OpenCL 路径处理 CGBN 规则命中的任务。
 
 `[stage1] ntt_allow_known_factors = 1` 默认允许带已知因子的梅森任务。GPU 按完整梅森数选择 NTT 长度并计算，构造、求逆、因子检查、save 和结果发布使用余因子。0 禁用这条承载路径，自动规则继续尝试后续后端，强制 `ntt` 则报错。规则仍按余因子的实际位宽匹配。例如 M15919 剥除 1782929 后为 15899 位，`"ntt[14336:], cgbn[]"` 可以选用 15919 位承载。原有 CGBN 检查点继续恢复其原后端。见 [梅森承载原理](../architecture/NTT.md#stage1-已知因子与梅森承载)。
 
@@ -84,7 +84,7 @@ gpu_algorithm = "ntt[16384:], cgbn[]"
 Stage1 在控制台和启用的文件日志中用 `Stage1 execution:` 行记录当前计算采用的曲线、参数化和后端。后端完成选型后再输出，包含恢复检查点、资源限制和调优结果生效后的实际值。
 
 - CGBN 输出内核容器位宽 `kernel_weight`、每个大整数的线程数 `tpi` 和适用的启动形状。Edwards 输出实际 NAF 窗口，Montgomery 输出所用点乘链，PRAC 路径同时输出实际搜索宽度 `prac`。
-- NTT 输出本批模数位宽 `ntt_bits`、卷积类型 `ntt_type`、变换长度 `ntt_length`、平均 digit 位宽 `ntt_bpw_avg`、最大 digit 位宽 `ntt_bpw_max`、系数上界 `ntt_u` 和 Goldilocks 域模数 `ntt_q`。旧字段 `ntt_bpw` 等于 `ntt_bpw_max`。`ntt_shape` 与调优输出共用五段形状编码。`ntt_graph_bits` 和 `ntt_warp_tail` 分别记录 Graph 步数上限和 warp 尾处理状态。调试行 `stage1_ntt_plan` 另列 outer 上限。Edwards 的 `naf=0` 表示 x-only。[NTT 形状编码](TUNE.md#ntt-形状编码)
+- NTT 输出本批模数位宽 `ntt_bits`、卷积类型 `ntt_type`、变换长度 `ntt_length`、平均 digit 位宽 `ntt_bpw_avg`、最大 digit 位宽 `ntt_bpw_max`、系数上界 `ntt_u` 和 Goldilocks 域模数 `ntt_q`。旧字段 `ntt_bpw` 等于 `ntt_bpw_max`。`ntt_shape` 与调优输出共用 `type:正向分解:pfa` 编码。`ntt_graph_bits` 和 `ntt_warp_tail` 分别记录 Graph 步数上限和 warp 尾处理状态。调试行 `stage1_ntt_plan` 另列 outer 上限。Edwards 的 `naf=0` 表示 x-only。[NTT 形状编码](TUNE.md#ntt-形状编码)
 - CPU 输出实际选中的实现和线程数，以及适用的 NAF 窗口或 PRAC 搜索宽度。OpenCL 输出实际内核形状和工作组；由驱动自行决定的工作组显示为 `auto`。
 
 GUI v2 从 Worker 输出读取这些数据，详情里的预计交接另按 Worker 的有效配置显示。见 [GUI v2 Worker 详情](GUI_V2.md)。

@@ -1,5 +1,6 @@
 #include "cli.h"
 #include "config_format.h"
+#include "../platform/generated/configuration_defaults.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/gpu_backend.h"
 #include "ecm/stage1/ntt_length.h"
@@ -177,7 +178,7 @@ GPU execution:
   --gpu-backend <MODE> auto|cuda|opencl (backend routing on Windows).
   -d <INDEX>          GPU device index (default 0).
   --gpu-algorithm <A> 1|2|3|cgbn|ntt|thread or a quoted slice list.
-                       Default: "ntt[16384:], cgbn[]"; ranges use actual modulus bits.
+                       Default: ")" << ecm_config::defaults::stage1_gpu_algorithm << R"("; ranges use actual modulus bits.
                        CUDA Goldilocks NTT: full 2^p-1 or a known-factor Mersenne assignment;
                        )" << ecm_stage1::stage1_ntt_min_exponent << " <= p <= "
               << ecm_stage1::stage1_ntt_max_exponent << R"(; Edwards or m0.
