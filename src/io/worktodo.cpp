@@ -983,6 +983,8 @@ static bool advance_locked(const std::string& path, int worker, const std::strin
     std::string after;
     for (const auto& ln : lines)
         after += ln + "\n";
+    if (action == WorktodoAction::AppendToWorker && receipt.empty() && after == before)
+        return true;
     try {
         if (!receipt.empty())
             ecm_io::write_atomic(std::filesystem::u8path(receipt),

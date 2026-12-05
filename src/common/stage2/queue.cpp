@@ -373,8 +373,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 return DispatchChanged;
             if(read == WorktodoReadResult::Empty)break;
         }
-        const auto defer = [&] {
-            report("stage2_handoff_wait: skip="+std::to_string(skip)+" count="+std::to_string(count));
+        const auto defer = [&](const char* reason) {
+            report("stage2_handoff_wait: skip="+std::to_string(skip)+" count="+std::to_string(count)+" reason="+reason);
             return waiting_handoffs.insert(task_line).second &&
                 ecm_worktodo_advance(worktodo.string(),o.worker,task_line,WorktodoAction::AppendToWorker,task_line);
         };
@@ -414,7 +414,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 close_only=group->second.status==ecm_handoff::Status::Factored;
             }
             if(fields.task.partial && persist && !fs::exists(save)) {
-                const bool rotated=defer();
+                const bool rotated=defer("save_missing");
                 if(startup.dispatch_row)return rotated?DispatchDeferred:0;
                 if(rotated && !o.once)continue;
                 break;
@@ -424,7 +424,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 plan=records(save,skip,count,engine.input_max_bits,engine.edwards_preparation,projection);
             if(fields.task.partial && plan.size()!=count) {
                 if(!persist)throw TaskInputError("PART range exceeds available save records");
-                const bool rotated=defer();
+                const bool rotated=defer("range_not_ready");
                 if(startup.dispatch_row)return rotated?DispatchDeferred:0;
                 if(rotated && !o.once)continue;
                 break;
@@ -518,12 +518,47 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 fields.task.handoff_group);
             bool active=false;
             std::vector<Record> pending;
+            std::vector<std::pair<uint64_t,uint64_t>> part_ranges;
+            if(!fields.task.partial && !fields.task.handoff_group.empty() && !close_only) {
+                // A queue snapshot is only a scheduling hint. The byte locks still arbitrate ownership.
+                std::ifstream rows(worktodo);
+                int section=1;
+                for(std::string row;std::getline(rows,row);) {
+                    if(ecm_queue::classify_line(row,&section,nullptr)!=ecm_queue::LineKind::Task ||
+                       ecm_queue::worker_matches(section,o.worker))continue;
+                    const auto text=ecm_queue::task_text(row);
+                    if(std::string_view(text).substr(0,ecm_queue::stage2_part_prefix.size())!=ecm_queue::stage2_part_prefix)continue;
+                    EcmStage2Task part;
+                    std::string error;
+                    const auto& final=fields.task;
+                    if(ecm_parse_stage2_line(text,part,error) && part.k==final.k && part.b==final.b &&
+                       part.n==final.n && part.c==final.c && part.factors==final.factors &&
+                       same_path(save,absolute_from(tmp,part.save_name)))
+                        part_ranges.emplace_back(part.skip_curves,part.curves_to_run);
+                }
+            }
             {
                 // A nonblocking record claim never waits while we hold the ledger writer lock.
                 const ecm_io::FileLock lock(progress.u8string());
                 auto ledger=ecm_handoff::Ledger::read(progress);
                 publish_shared(ledger,progress);
                 std::set<uint64_t> factors_verified;
+                std::vector<size_t> part_candidates;
+                const auto claim_pending=[&](size_t i) {
+                    auto& record=plan[i];
+                    if(!claims)claims=std::make_unique<CurveClaims>(progress);
+                    if(!claims->claim(record.index)) {
+                        active=true;
+                        return;
+                    }
+                    if(!may_cancel)may_cancel=std::any_of(ledger.producers.begin(),ledger.producers.end(),[&](const auto& entry) {
+                        const auto& producer=entry.second;
+                        return producer.status==ecm_handoff::Status::Open && producer.modulus==record.n &&
+                            record.index>producer.saved_start && record.index-producer.saved_start<=producer.saved_count;
+                    });
+                    pending.push_back(std::move(record));
+                    task_ordinals.push_back(i+1);
+                };
                 for(size_t i=0;i<plan.size();++i) {
                     auto& record=plan[i];
                     const auto& previous=ledger.curves[record.n];
@@ -549,18 +584,21 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                         continue;
                     }
                     if(close_only)continue;
-                    if(!claims)claims=std::make_unique<CurveClaims>(progress);
-                    if(!claims->claim(record.index)) {
-                        active=true;
+                    if(std::any_of(part_ranges.begin(),part_ranges.end(),[&](const auto& range) {
+                        return record.index>range.first && record.index-range.first<=range.second;
+                    })) {
+                        part_candidates.push_back(i);
                         continue;
                     }
-                    if(!may_cancel)may_cancel=std::any_of(ledger.producers.begin(),ledger.producers.end(),[&](const auto& entry) {
-                        const auto& producer=entry.second;
-                        return producer.status==ecm_handoff::Status::Open && producer.modulus==record.n &&
-                            record.index>producer.saved_start && record.index-producer.saved_start<=producer.saved_count;
-                    });
-                    pending.push_back(std::move(record));
-                    task_ordinals.push_back(i+1);
+                    claim_pending(i);
+                }
+                if(pending.empty()) {
+                    // Fill abandoned PART ranges without blocking a late PART worker on the whole range.
+                    constexpr size_t fallback_window=8;
+                    for(const auto i:part_candidates) {
+                        claim_pending(i);
+                        if(pending.size()==fallback_window)break;
+                    }
                 }
                 if(pending.empty() && !active && !fields.task.partial && !close_only) {
                     const auto id="NF|"+row_key;
@@ -577,7 +615,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
             }
             if(pending.empty()) {
                 if(active) {
-                    const bool rotated=defer();
+                    const bool rotated=defer("curve_claimed");
                     if(startup.dispatch_row)return rotated?DispatchDeferred:0;
                     if(rotated && !o.once)continue;
                     break;
