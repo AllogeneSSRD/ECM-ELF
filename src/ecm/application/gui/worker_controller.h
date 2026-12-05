@@ -22,6 +22,7 @@ struct Stage1HandoffPlan {
     std::vector<Stage2WorkerRule> local_worker_rules;
     Stage1HandoffStatus local_status;
     std::vector<int> local_candidates;
+    bool use_reported_worker = true;
 };
 
 // Borrowed read-only view; Controller owns records, logs and process lifetime.
@@ -105,6 +106,7 @@ private:
 struct WorkerSettings {
     std::string ini_path,worker_exe,stage2_exe,priority,exit_confirm;
     bool stage2_average=true; // In-process presentation policy; v2 uses raw curve times.
+    bool live_handoff_preview=false;
     int num_workers=ecm_config::defaults::gui_NumWorkers;
     unsigned long long graceful_stop_ms=static_cast<unsigned long long>(ecm_config::defaults::gui_graceful_stop_ms);
 };
@@ -138,6 +140,8 @@ public:
 private:
     WorkerView make_worker(int index) const;
     void refresh_worker_for_queue(WorkerView &worker);void refresh_device_warnings();
+    void refresh_stage1_handoffs();
+    void request_stop(WorkerView &worker);
     void tick_graceful_stops(unsigned long long now);
     std::string effective_config_text(const WorkerView& worker) const;
     void trace(const std::string &line) const {if(trace_)trace_(line);}
@@ -150,6 +154,7 @@ private:
     unsigned long long graceful_stop_ms_=static_cast<unsigned long long>(ecm_config::defaults::gui_graceful_stop_ms);
     unsigned long long exit_deadline_ms_=0,last_tick_ms_=0;
     bool stage2_average_=true;
+    bool live_handoff_preview_=false;
     bool autostart_done_=false,quit_requested_=false;
     ExitPhase exit_phase_=ExitPhase::Idle;
     std::function<void(const std::string &)> trace_;

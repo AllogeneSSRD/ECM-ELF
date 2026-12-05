@@ -142,6 +142,7 @@ void App::configure_workers() {
     auto settings = ecm_config::read_gui(ecm_config::section_entries(config.lines(), "gui"));
     ecmgui::WorkerSettings workers;
     workers.stage2_average=false;
+    workers.live_handoff_preview=true;
     workers.ini_path = config_path;
     workers.num_workers = std::max(1,workflow_worker_count);
     const auto base = ecmgui::path_dir(config_path);

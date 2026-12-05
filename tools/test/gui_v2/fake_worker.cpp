@@ -101,6 +101,7 @@ int main(int argc, char** argv) {
             out("stage1_handoff: bits=15890 worker=2\n");
             HANDLE stop=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(std::strtoull(arg_value("--stage1-stop-handle").c_str(),nullptr,10)));
             if(!stop||WaitForSingleObject(stop,60000)!=WAIT_OBJECT_0)return 5;
+            out("stage1_handoff: bits=15890 worker=2\n");
             out("Checkpoint saved: NTT presentation stop\n");return 1;
         }
         if(arg_value("--scenario")=="v2-presentation"){

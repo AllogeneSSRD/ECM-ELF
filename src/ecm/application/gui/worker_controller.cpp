@@ -28,18 +28,60 @@ static std::string worker_name(const TomlFile& config,int index) {
     if(token!=fallback.npos)fallback.replace(token,3,std::to_string(index));
     return fallback;
 }
+static Stage1HandoffPlan make_stage1_handoff(const TomlFile& config, const WorkerView& worker,
+                                             const ecm_config::Stage1Values& stage1) {
+    Stage1HandoffPlan handoff;
+    handoff.pm1_prime95 = stage1.handoff_mode_pm1 == "prime95";
+    handoff.legacy = config.config_version() < 3;
+    if (!handoff.legacy) {
+        handoff.local = stage1.handoff_mode == "ecm-elf";
+        handoff.prime95 = stage1.handoff_mode == "prime95";
+        handoff.local_fallback = handoff.prime95 && stage1.handoff_unsupported == "ecm-elf";
+    } else {
+        handoff.local = stage1.auto_stage2 || stage1.edwards_stage2_transfer;
+        handoff.edwards_only = handoff.local && !stage1.auto_stage2;
+        handoff.prime95 = !stage1.p95_worktodo_path.empty();
+    }
+    if (handoff.local || handoff.local_fallback) {
+        const int receiver = handoff.edwards_only && stage1.edwards_stage2_worker > 0 ?
+            stage1.edwards_stage2_worker : worker.index;
+        const auto base = path_dir(config.path());
+        if (handoff.edwards_only) {
+            const auto receiver_config = preview_stage2(ecm_config::preview_entries(config.lines(), receiver));
+            handoff.local_queue = path_resolve(base, receiver_config.worktodo);
+        } else {
+            const auto& queue = stage1.auto_stage2_worktodo.empty() ? stage1.worktodo : stage1.auto_stage2_worktodo;
+            handoff.local_queue = path_resolve(base, queue);
+        }
+        handoff.local_workers = handoff.edwards_only ? "" : ecm_config::trim(stage1.auto_stage2_workers);
+        if (handoff.local_workers.empty())
+            handoff.local_workers = std::to_string(receiver);
+        if (stage2_worker_slices(handoff.local_workers) &&
+            !parse_stage2_worker_slices(handoff.local_workers, handoff.local_worker_rules))
+            handoff.local_worker_rules.clear();
+    }
+    if (handoff.prime95) {
+        if (!stage1.p95_worktodo_path.empty())
+            handoff.prime95_queue = path_resolve(worker.working_dir, stage1.p95_worktodo_path);
+        if (!stage1.p95_sync_dir.empty())
+            handoff.prime95_save_dir = path_resolve(worker.working_dir, stage1.p95_sync_dir);
+        handoff.prime95_workers = ecm_config::trim(stage1.p95_add_workers);
+    }
+    return handoff;
+}
+
 static void update_local_handoff(WorkerView& worker, Stage1HandoffStatus status = {}) {
     auto& plan = worker.stage1_handoff;
-    if (plan.local_worker_rules.empty()) return;
     if (!status.bits) {
         const auto task = task_display(worker.task);
         if (!task.has_factors && task.mersenne_bits <= (std::numeric_limits<std::size_t>::max)())
             status.bits = static_cast<std::size_t>(task.mersenne_bits);
     }
+    plan.local_status = status;
+    if (plan.local_worker_rules.empty()) return;
     const bool unrestricted = std::all_of(plan.local_worker_rules.begin(), plan.local_worker_rules.end(),
         [](const auto& rule) { return rule.first_bit == 1 && !rule.end_bit; });
-    plan.local_status = status;
-    plan.local_candidates = status.worker ? std::vector<int>{status.worker} :
+    plan.local_candidates = plan.use_reported_worker && status.worker ? std::vector<int>{status.worker} :
         stage2_workers_for_bits(plan.local_worker_rules, unrestricted && !status.bits ? 1 : status.bits);
 }
 
@@ -218,12 +260,32 @@ void WorkerController::configure(const WorkerSettings &settings) {
     ini_path_=settings.ini_path;worker_exe_=settings.worker_exe;stage2_exe_=settings.stage2_exe;
     priority_=settings.priority;exit_confirm_=settings.exit_confirm;num_workers_=settings.num_workers;
     graceful_stop_ms_=settings.graceful_stop_ms;stage2_average_=settings.stage2_average;
+    live_handoff_preview_=settings.live_handoff_preview;
     workers_.clear();resolved_stage2_exe_.clear();
     for(int i=1;i<=num_workers_;++i)workers_.push_back(make_worker(i));
     refresh_device_warnings();
 }
 void WorkerController::refresh_names() {
     for(auto& worker:workers_)worker.name=worker_name(ini_,worker.index);
+}
+void WorkerController::refresh_stage1_handoffs() {
+    if(!live_handoff_preview_)return;
+    TomlFile disk;
+    std::string error;
+    if(!disk.load(ini_path_,error))return;
+    for(auto& worker:workers_) {
+        if(worker.stage2)continue;
+        const auto stage1=preview_stage1(ecm_config::preview_entries(disk.lines(),worker.index,true));
+        auto handoff=make_stage1_handoff(disk,worker,stage1);
+        const auto& previous=worker.stage1_handoff;
+        const auto reported=previous.local_status;
+        // A running Stage1 process may still report the receiver from its startup configuration.
+        handoff.use_reported_worker=previous.use_reported_worker &&
+            handoff.local==previous.local && handoff.local_fallback==previous.local_fallback &&
+            handoff.local_queue==previous.local_queue && handoff.local_workers==previous.local_workers;
+        worker.stage1_handoff=std::move(handoff);
+        update_local_handoff(worker,reported);
+    }
 }
 void WorkerController::cancel_close(){exit_phase_=ExitPhase::Idle;}
 void WorkerController::force_close(){
@@ -234,9 +296,11 @@ bool WorkerController::start(int index,bool detailed_trace,WorkerStart origin) {
     for(auto &w:workers_)if(w.index==index) {
         if(origin==WorkerStart::Automatic && w.breaker_tripped())return false;
         std::string err;refresh_worker_for_queue(w);
+        refresh_stage1_handoffs();
         if(w.proc && w.proc->start(err,origin)) {
             w.stage1_execution = {};
             w.stage2_cpu_layout.reset();
+            w.stage1_handoff.use_reported_worker=true;
             update_local_handoff(w);
             w.stage1_ntt={};w.progress={};w.resume_pct=-1;w.last_traced_pct=-1;
             trace("worker "+std::to_string(w.index)+": started pid="+std::to_string(w.proc->pid())+
@@ -329,44 +393,8 @@ WorkerView WorkerController::make_worker(int index) const {
             w.log_file=stage2.has_log?path_resolve(path_dir(ini_path_),stage2.log):
                 path_resolve(path_dir(ini_path_),ecm_config::worker_file(ecm_config::defaults::stage2_stage2_log_file,index));
     } else {
-        auto& handoff = w.stage1_handoff;
-        handoff.pm1_prime95=stage1.handoff_mode_pm1=="prime95";
-        handoff.legacy = !shared_log;
-        if (shared_log) {
-            handoff.local = stage1.handoff_mode == "ecm-elf";
-            handoff.prime95 = stage1.handoff_mode == "prime95";
-            handoff.local_fallback = handoff.prime95 && stage1.handoff_unsupported == "ecm-elf";
-        } else {
-            handoff.local = stage1.auto_stage2 || stage1.edwards_stage2_transfer;
-            handoff.edwards_only = handoff.local && !stage1.auto_stage2;
-            handoff.prime95 = !stage1.p95_worktodo_path.empty();
-        }
-        if (handoff.local || handoff.local_fallback) {
-            const int receiver = handoff.edwards_only && stage1.edwards_stage2_worker > 0 ?
-                stage1.edwards_stage2_worker : index;
-            const auto base = path_dir(ini_path_);
-            if (handoff.edwards_only) {
-                const auto receiver_config = ecmgui::preview_stage2(ecm_config::preview_entries(ini_.lines(), receiver));
-                handoff.local_queue = path_resolve(base, receiver_config.worktodo);
-            } else {
-                handoff.local_queue = stage1.auto_stage2_worktodo.empty() ?
-                    w.worktodo : path_resolve(base, stage1.auto_stage2_worktodo);
-            }
-            handoff.local_workers = handoff.edwards_only ? "" : ecm_config::trim(stage1.auto_stage2_workers);
-            if (handoff.local_workers.empty())
-                handoff.local_workers = std::to_string(receiver);
-            if (stage2_worker_slices(handoff.local_workers) &&
-                !parse_stage2_worker_slices(handoff.local_workers, handoff.local_worker_rules))
-                handoff.local_worker_rules.clear();
-            update_local_handoff(w);
-        }
-        if (handoff.prime95) {
-            if (!stage1.p95_worktodo_path.empty())
-                handoff.prime95_queue = path_resolve(w.working_dir, stage1.p95_worktodo_path);
-            if (!stage1.p95_sync_dir.empty())
-                handoff.prime95_save_dir = path_resolve(w.working_dir, stage1.p95_sync_dir);
-            handoff.prime95_workers = ecm_config::trim(stage1.p95_add_workers);
-        }
+        w.stage1_handoff=make_stage1_handoff(ini_,w,stage1);
+        update_local_handoff(w);
     }
     w.autostart=worker.autostart!=0;
     w.effective_config=effective_config_text(w);
@@ -413,9 +441,10 @@ void WorkerController::stop_all() {
     // The explicit "Stop all" button keeps its meaning (stop everything now) but still asks
     // for a checkpoint first: dropping up to one checkpoint interval of GPU work for a
     // button labelled "Stop" surprised the user (2026-09-28).
+    refresh_stage1_handoffs();
     for (WorkerView &w : workers_) {
         if (w.proc == nullptr) continue;
-        if (w.proc->running() || w.proc->state()==WorkerRunState::Restarting) request_stop(w.index);
+        if (w.proc->running() || w.proc->state()==WorkerRunState::Restarting) request_stop(w);
     }
 }
 void WorkerController::stop_all_quietly() {
@@ -442,11 +471,13 @@ void WorkerController::tick() {
     const unsigned long long now = mono_ms();
     last_tick_ms_ = now;
     tick_graceful_stops(now);
+    bool worker_exited=false;
     for (WorkerView &w : workers_) {
         if (w.proc == nullptr) continue;
         // Read the state BEFORE the autostart attempt, so the transition to Running
         // is observed below and reaches the trace/UI like any other transition.
         const WorkerRunState before = w.proc->state();
+        const bool was_running=w.proc->running();
         const int restarts_before = w.proc->restarts();
         if (w.proc->autostart() && !w.proc->running() && before == WorkerRunState::Stopped &&
             !w.proc->breaker_tripped() && !autostart_done_) {
@@ -460,6 +491,11 @@ void WorkerController::tick() {
             }
         }
         w.proc->poll(now);
+        if(w.proc->running() && !was_running) {
+            refresh_stage1_handoffs();
+            w.stage1_handoff.use_reported_worker=true;
+        }
+        worker_exited |= was_running && !w.proc->running();
         if(w.proc->running() && w.version_pid!=w.proc->pid()) {
             w.version_pid=w.proc->pid();
             w.application_version.clear();
@@ -634,12 +670,17 @@ void WorkerController::tick() {
             if(!next.empty() && (ecm_queue::task_stage(next) == WorktodoStage::Stage2)!=w.stage2) {
                 refresh_worker_for_queue(w);
                 std::string err;
-                if(w.proc->start(err))trace("worker "+std::to_string(w.index)+": dispatched pid="+
-                                            std::to_string(w.proc->pid())+" cmd="+w.proc->command_line());
+                if(w.proc->start(err)) {
+                    refresh_stage1_handoffs();
+                    w.stage1_handoff.use_reported_worker=true;
+                    trace("worker "+std::to_string(w.index)+": dispatched pid="+
+                          std::to_string(w.proc->pid())+" cmd="+w.proc->command_line());
+                }
                 else notify({WorkerNotice::Kind::Error,w.index,"worker "+std::to_string(w.index)+": "+err,now});
             }
         }
     }
+    if(worker_exited)refresh_stage1_handoffs();
     autostart_done_ = true;
 }
 std::string WorkerController::effective_config_text(const WorkerView& worker) const {
@@ -699,18 +740,22 @@ bool WorkerController::request_close() {
 void WorkerController::request_stop(int worker_index) {
     for (WorkerView &w : workers_) {
         if (w.index != worker_index) continue;
-        if (w.proc == nullptr) return;
-        if(!w.proc->running()) {if(w.proc->state()==WorkerRunState::Restarting)w.proc->stop();return;}
-        w.stop_requested = true;
-        w.ckpt_seen = false;
-        w.ckpt_baseline = w.stage2?0:newest_checkpoint_mtime(worker_dir(w.index), nullptr);
-        w.stop_deadline_ms = mono_ms() + graceful_stop_ms_;
-        w.proc->request_checkpoint_stop();
-        trace("worker " + std::to_string(w.index) +
-              (w.stage2?": stop requested (finishing current Stage2 curve, max ":": stop requested (waiting for a checkpoint, max ") +
-              std::to_string(graceful_stop_ms_ / 1000) + " s)");
+        refresh_stage1_handoffs();
+        request_stop(w);
         return;
     }
+}
+void WorkerController::request_stop(WorkerView &w) {
+    if (w.proc == nullptr) return;
+    if(!w.proc->running()) {if(w.proc->state()==WorkerRunState::Restarting)w.proc->stop();return;}
+    w.stop_requested = true;
+    w.ckpt_seen = false;
+    w.ckpt_baseline = w.stage2?0:newest_checkpoint_mtime(worker_dir(w.index), nullptr);
+    w.stop_deadline_ms = mono_ms() + graceful_stop_ms_;
+    w.proc->request_checkpoint_stop();
+    trace("worker " + std::to_string(w.index) +
+          (w.stage2?": stop requested (finishing current Stage2 curve, max ":": stop requested (waiting for a checkpoint, max ") +
+          std::to_string(graceful_stop_ms_ / 1000) + " s)");
 }
 void WorkerController::begin_graceful_exit() {
     exit_phase_ = ExitPhase::Stopping;

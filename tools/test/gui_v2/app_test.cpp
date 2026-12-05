@@ -673,9 +673,13 @@ static void stage1_ntt_progress(const fs::path& root,const fs::path& fixture) {
     const auto dir=root/"stage1-ntt";fs::create_directories(dir);
     write(dir/"worktodo.txt","[Worker #1]\nECM2=1,2,15919,-1,44000000,4400000000,1000,\"1782929\"\n");
     const auto cfg=dir/"ecm.toml";
-    write(cfg,"config_version=4\n[shared]\nworktodo_file='worktodo.txt'\n[gui]\nstage1_exe='"+fixture.generic_u8string()+
-        "'\n[worker.1]\nautostart=false\nextra_args='--scenario v2-ntt-progress'\n"
-        "handoff_workers='2[:15910], 3[15910:]'\n");
+    const auto set_targets=[&](const char* targets){
+        write(cfg,"config_version=4\n[shared]\nworker_count=4\nworktodo_file='worktodo.txt'\n[gui]\nstage1_exe='"+
+            fixture.generic_u8string()+"'\n[worker.1]\nname='Stage1'\nautostart=false\nextra_args='--scenario v2-ntt-progress'\n"
+            "handoff_workers='"+targets+"'\n[worker.2]\nname='Worker2'\nautostart=false\n"
+            "extra_args='--scenario v2-checkpoint-stop'\n[worker.3]\nname='Worker3'\n[worker.4]\nname='Worker4'\n");
+    };
+    set_targets("2[:15910], 3[15910:]");
     ecmgui_v2::UiState state;
     ecmgui_v2::App app(state,stdout);app.initialize(cfg.u8string(),true);assert(app.start(1));
     const auto deadline=GetTickCount64()+5000;
@@ -688,11 +692,33 @@ static void stage1_ntt_progress(const fs::path& root,const fs::path& fixture) {
     assert(shown.label=="14.4%"&&shown.speed=="1.00"&&shown.eta=="856 s");
     const auto batch=ecmgui_v2::ui::stage1_ntt_batch(worker.stage1_ntt);
     assert(batch.visible&&batch.fraction==.5f&&batch.label=="curve 129–160  50.0%  ETA 16 s");
+    const auto expect_route=[&](const char* expected){
+        const auto route=ecmgui_v2::ui::worker_handoff(worker,false);
+        if(route!=expected)std::cerr<<"Expected "<<expected<<", got "<<route<<'\n';
+        assert(route==expected);
+    };
+    set_targets("3, 4");
+    assert(app.start(2));
+    expect_route("Stage2 → ECM-ELF (Worker3, 4)");
+    const auto worker2_deadline=GetTickCount64()+5000;
+    const auto& worker2=app.controller.workers()[1];
+    const auto worker2_ready=[&]{
+        return std::any_of(worker2.raw.begin(),worker2.raw.end(),[](const auto& line){
+            return line.find("waiting for v2 checkpoint stop")!=line.npos;
+        });
+    };
+    while(!worker2_ready()&&GetTickCount64()<worker2_deadline){app.tick();Sleep(10);}
+    assert(worker2_ready()&&worker2.running());
+    set_targets("3[:15910], 4[15910:]");
+    app.stop_worker(2);
+    expect_route("Stage2 → ECM-ELF (Worker3)");
+    assert(worker.running()&&worker.stage1_ntt.valid);
     app.stop_worker(1);
     const auto stop_deadline=GetTickCount64()+5000;
     while(app.controller.busy()&&GetTickCount64()<stop_deadline){app.tick();Sleep(10);}
     assert(!app.controller.busy());
-    std::cout<<"{\"stage1_ntt_total\":true,\"resumed_batch\":true,\"speed_eta\":true}\n";
+    expect_route("Stage2 → ECM-ELF (Worker3)");
+    std::cout<<"{\"stage1_ntt_total\":true,\"resumed_batch\":true,\"speed_eta\":true,\"handoff_refresh\":true}\n";
 }
 static void stage1_details(const fs::path& root) {
     {
