@@ -33,7 +33,7 @@ Windows 阶段入口沿用调用者的工作目录、标准输入输出和可继
 
 ## Windows 本机两阶段 DLL
 
-`ecm.exe stage1` 和 `ecm.exe stage2` 在同一可执行文件中提供 CPU 实现。CPU Stage1 的 Montgomery PARAM0 GWNUM 算术以及 CPU Edwards Stage2 的 GWNUM/polymult 从宿主旁的 `gwnum.dll` 取用。CPU Edwards Stage2 的 GMP-ECM 路径与队列由宿主链接。GPU 任务优先加载 `ecm.exe` 同目录的 `ecm_opencl.dll` 或 `ecm_cuda.dll`。同目录缺少所选模块时，兼容 `backends/` 子目录中的同名 DLL。Windows 在模块目录、应用目录和系统目录中解析其依赖。 [宿主适配](../../src/application/cli/backend_module.cpp) · [CPU Stage2 入口](../../src/ecm/stage2/edwards/cpu/main.cpp)
+Windows 发布包与本机构建使用同样的宿主和 DLL 接口。`ecm.exe stage1` 和 `ecm.exe stage2` 在同一可执行文件中提供 CPU 实现。CPU Stage1 的 Montgomery PARAM0 GWNUM 算术以及 CPU Edwards Stage2 的 GWNUM/polymult 从宿主旁的 `gwnum.dll` 取用。CPU Edwards Stage2 的 GMP-ECM 路径与队列由宿主链接。GPU 任务优先加载 `ecm.exe` 同目录的 `ecm_opencl.dll` 或 `ecm_cuda.dll`。同目录缺少所选模块时，兼容 `backends/` 子目录中的同名 DLL。Windows 在模块目录、应用目录和系统目录中解析其依赖。 [宿主适配](../../src/application/cli/backend_module.cpp) · [Windows 发布](../usage/BUILD.md#完整发布与按需加载)
 
 同一模块分别导出 Stage1 ABI v3 和 Stage2 ABI v1。Stage1 宿主根据命令和配置选择模块，将原始参数和启动时的配置快照传给它。模块复用对应后端的生产 Stage1 流程，负责队列、检查点、曲线计算和保存结果。OpenCL 的内核资源位于模块相邻目录，Stage1 可用 `--kernel-root` 覆盖。 [Stage1 ABI](../../include/ecm/stage1/module_abi.h) · [构建入口](../usage/BUILD.md#构建入口)
 

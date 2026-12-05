@@ -14,7 +14,7 @@ from cuda_inspection_cache import InspectionCache, sha
 from opencl_release_payload import verify as verify_opencl
 
 ROOT=Path(__file__).resolve().parents[2]
-TARGETS={'cu11.8':('50','60'),'cu13.3':('75','80')}
+TARGETS={'cu11.8':('50','60'),'cu12.6':('75','80')}
 CONFIG_REFERENCES=('ECM_TOML_REFERENCE.en.md','ECM_TOML_REFERENCE.zh-CN.md')
 GUI_TLS_FILES=('libssl-3-x64.dll','libcrypto-3-x64.dll','licenses/OpenSSL.txt')
 
@@ -44,7 +44,7 @@ def write_payload_archive(folder,archive,files):
 def source_paths():
     # Respect repository ignores for application/tools: local test queues and
     # results can live below tools/test, even when they have source-like suffixes.
-    roots=['src','include','config','tools/build','tools/test','tools/packaging','tools/gen']
+    roots=['src','include','kernels','config','tools/build','tools/test','tools/packaging','tools/gen']
     checkout=Path(subprocess.check_output(['git','rev-parse','--show-toplevel'],cwd=ROOT).decode('utf-8').strip()).resolve()
     if checkout!=ROOT.resolve():raise ValueError('Release packaging requires this source root to be a Git checkout; initialize the extracted source directory first')
     names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*roots],cwd=ROOT).decode('utf-8').split('\0')
@@ -69,7 +69,7 @@ def libecm_sources(libecm):
     return [libecm / name for name in sorted(set(libecm_files) - {''})]
 
 
-def write_release_sources(output, gmp_sources):
+def write_release_sources(output, gmp_sources, additional_sources=()):
     libecm_files = libecm_sources(ROOT / '.refactor/gmp-ecm')
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
@@ -82,6 +82,8 @@ def write_release_sources(output, gmp_sources):
             archive.write(ROOT / rel, rel)
         for path, rel in gmp_sources:
             archive.write(path, rel)
+        for path in additional_sources:
+            archive.write(path, path.relative_to(ROOT).as_posix())
         for path in libecm_files:
             archive.write(path, path.relative_to(ROOT).as_posix())
 
@@ -132,13 +134,15 @@ def stage2_catalog():
     return generator.generate(ROOT,emit=False)['modules']
 
 
-# These two translation units remain grouped in both CUDA module layouts.
-# Width and TPI are the template arguments in the production launch switches.
+# These translation units remain intact in both CUDA module layouts.
+# Each listed specialization is selected by a production launch switch.
 COOP_WIDTHS = [(w,32) for w in (160,192,224,256)]
 COOP_KERNELS = {
     'point_coop_kernels': {
         'stage2_coop_chain': COOP_WIDTHS + [(256,16)],
         'stage2_coop_mont_test': COOP_WIDTHS + [(256,16)],
+        'stage2_coop_segprod': COOP_WIDTHS + [(256,16)],
+        'groot_subtree': [(width,roots) for width in (8,40,72) for roots in (2,4)],
         'coop_chain': COOP_WIDTHS,
     },
     'point_coop_ladder_kernels': {
@@ -146,19 +150,34 @@ COOP_KERNELS = {
         'stage2_coop_seed_pair': COOP_WIDTHS,
     },
 }
+TWO_AXIS_TRANSPOSE_MODES = tuple(f'ILb{radix3}ELb{batch}EE' for radix3 in (0,1) for batch in (0,1))
+TWO_AXIS_KERNELS = {
+    'inverse_rows': ('E',),
+    'multiply_spectra': ('E',),
+    'pack_forward': ('ILb0EE','ILb1EE'),
+    'transpose_forward': TWO_AXIS_TRANSPOSE_MODES,
+    'transpose_inverse': TWO_AXIS_TRANSPOSE_MODES,
+    'normalize': ('ILb0EE','ILb1EE'),
+    'weighted_limb_sums': ('ILb0EE',),
+}
+SHARED_STAGE2_MODULES = {*COOP_KERNELS, 'two_axis'}
 
 
 def verify_stage2_membership(report,layout,catalog):
-    modules=[m for m in report['modules'] if m['label'] not in COOP_KERNELS]
-    coop=[m for m in report['modules'] if m['label'] in COOP_KERNELS]
-    if Counter(m['label'] for m in coop)!=Counter(COOP_KERNELS.keys()):
-        raise ValueError('Incomplete cooperative Stage2 object membership')
-    for module in coop:
-        expected=[f'{len(name)}{name}ILi{width}ELi{tpi}EE'
-                  for name,shapes in COOP_KERNELS[module['label']].items() for width,tpi in shapes]
+    modules=[m for m in report['modules'] if m['label'] not in SHARED_STAGE2_MODULES]
+    shared=[m for m in report['modules'] if m['label'] in SHARED_STAGE2_MODULES]
+    if Counter(m['label'] for m in shared)!=Counter(SHARED_STAGE2_MODULES):
+        raise ValueError('Incomplete shared Stage2 object membership')
+    for module in shared:
+        label=module['label']
+        if label=='two_axis':
+            expected=[f'{len(name)}{name}{suffix}' for name,suffixes in TWO_AXIS_KERNELS.items() for suffix in suffixes]
+        else:
+            expected=[f'{len(name)}{name}ILi{width}ELi{shape}EE'
+                      for name,shapes in COOP_KERNELS[label].items() for width,shape in shapes]
         actual=[key for entry in module['entries'] for key in expected if key in entry]
         if len(module['entries'])!=len(expected) or Counter(actual)!=Counter(expected):
-            raise ValueError(f'Incorrect cooperative Stage2 entry membership: {module["label"]}')
+            raise ValueError(f'Incorrect shared Stage2 entry membership: {label}')
     if layout=='isolated':
         expected={m['label']:m['kernel'] for m in catalog}
         if len(modules)!=len(expected) or {m['label'] for m in modules}!=set(expected):raise ValueError('Incomplete isolated Stage2 module membership')
@@ -169,6 +188,9 @@ def verify_stage2_membership(report,layout,catalog):
         for module in modules:
             group='arithmetic' if module['label']=='arithmetic_kernels' else 'ntt'
             expected=Counter()
+            if group=='ntt':
+                # The grouped transform source launches PFA5 directly.
+                expected['pfa5_convolution']=1
             for entry in catalog:
                 label=entry['label']
                 if not label.startswith(group+'_'):continue
@@ -194,7 +216,13 @@ def verify_stage2_membership(report,layout,catalog):
             if actual!=expected:raise ValueError(f'Incomplete grouped Stage2 entry membership: {module["label"]}')
 
 
-def inspect_modules(cuda,build,stage,report,cache=None):
+def compile_object(unit):
+    obj=re.search(r'(?:^|\s)(?:-o\s+|/Fo)(?:"([^"]+)"|(\S+))',unit['command'])
+    if not obj:raise ValueError('Module object path missing')
+    path=Path(obj[1] or obj[2]);return path if path.is_absolute() else Path(unit['directory'])/path
+
+
+def inspect_modules(cuda,build,stage,report,cache=None,stage2_objects=None):
     records=[]
     if stage=='stage1':
         units=read(build/'compile_commands.json')
@@ -208,9 +236,7 @@ def inspect_modules(cuda,build,stage,report,cache=None):
             source=Path(unit['file']).resolve()
             if source not in modules or source in seen:raise ValueError('Unexpected or repeated Stage1 compile module')
             seen.add(source);module=modules[source]
-            obj=re.search(r'(?:^|\s)(?:-o\s+|/Fo)(?:"([^"]+)"|(\S+))',unit['command'])
-            if not obj:raise ValueError('Module object path missing')
-            path=Path(obj[1] or obj[2]);path=path if path.is_absolute() else Path(unit['directory'])/path
+            path=compile_object(unit)
             if module['family'].startswith('prac_'):curve='prac'
             elif module['curve']=='edwards' and module['family']=='binary_naf':curve='edwards'
             elif module['curve']=='montgomery' and module['family']=='ladder' and module['param'] in (0,2,3):curve='mont'+str(module['param'])
@@ -218,6 +244,8 @@ def inspect_modules(cuda,build,stage,report,cache=None):
             records.append(dict(label=module['label'],object=str(path),curve=curve,capacity=module['bits'],
                                 tpi=module['tpi'],family=module['family'],modes=module['modes']))
         if seen!=set(modules):raise ValueError('Incomplete Stage1 compile module membership')
+    elif stage2_objects is not None:
+        records=[dict(label=label,object=str(path)) for label,path in stage2_objects.items()]
     else:
         manifest=read(build/'build_manifest.json')
         if manifest['module_directory']:
@@ -227,7 +255,7 @@ def inspect_modules(cuda,build,stage,report,cache=None):
                 records.append(dict(label=module['label'],object=unit['entry']['output'],kernel=module['kernel'],arguments=module['arguments']))
         for source in manifest['cuda_sources']:
             label=Path(source).stem
-            if not manifest['module_directory'] or label in COOP_KERNELS:
+            if not manifest['module_directory'] or label in SHARED_STAGE2_MODULES:
                 unit=manifest['compile_units'][source]
                 records.append(dict(label=label,object=unit['entry']['output']))
     inspector=cuda/'bin/cuobjdump.exe'

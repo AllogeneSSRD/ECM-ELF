@@ -1,5 +1,5 @@
 # Independent GMP probes linked to the exact selected release objects.
-param([ValidateSet('cu11.8','cu13.3')][string]$Profile='cu13.3',
+param([ValidateSet('cu11.8','cu12.6')][string]$Profile='cu12.6',
     [ValidateSet('stage1','stage2')][string]$Stage='stage2',
     [string]$BuildRoot='build_dev',[Parameter(Mandatory=$true)][string]$Build)
 $ErrorActionPreference='Stop'
@@ -10,7 +10,7 @@ $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 $record=Get-Content (Join-Path $BuildRoot "components/$Profile.$Stage.json") -Raw | ConvertFrom-Json
 $manifest=Get-Content -LiteralPath $record.manifest -Raw | ConvertFrom-Json
 $target=Get-EcmReleaseTarget $Profile
-$tools=Resolve-EcmReleaseToolchain $target $manifest.cuda_root
+$tools=Resolve-EcmReleaseToolchain $target $manifest.cuda_root -Stage2Only:($Stage -eq 'stage2')
 if($tools.Vc.Compiler -ine $manifest.host_compiler){throw 'Probe compiler differs from release'}
 $Build=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Build)
 . (Join-Path $PSScriptRoot '../internal/build_directory.ps1')

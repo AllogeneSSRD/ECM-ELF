@@ -2,7 +2,7 @@
 
 用 `ecm stage2 [选项]` 或 `ecm_cuda stage2 [选项]` 启动 Stage2。例如，`ecm stage2 --config ecm.toml --worker 1 --once` 处理指定队列。也可以直接运行原有 Stage2 程序，使用相同的参数、工作目录和配置。
 
-发布包和独立 worker 构建的入口从自身目录选择 Stage2 worker。Windows 依次查找 `ecm_stage2.exe`、`ecm_cuda_stage2.exe`、`ecm_cpu_stage2.exe` 和 `ecm_opencl_stage2.exe`，Linux 依次查找 `ecm_stage2` 和 `ecm_cpu_stage2`。首先找到的 worker 负责解析参数，按自己的构建能力选择 CPU 或 GPU。完整 Windows 包的 `ecm_stage2.exe` 可让同一 worker 按任务使用 CPU 或 GPU。Windows 本机构建由 `ecm.exe` 直接运行 CPU Stage2，并按需加载所选 GPU DLL。 [Windows 本机构建](BUILD.md#构建入口) · [Edwards CPU Stage2](EDWARDS_CPU_STAGE2.md) · [ECM 结果输出](ECM_RESULTS.md)
+完整 Windows 发布包和本机构建都使用 `ecm.exe stage2`。宿主按任务运行 CPU Stage2 或加载同目录的 CUDA、OpenCL、GWNUM DLL。下文独立 worker 命令适用于对应的开发构建。 [Windows 发布](BUILD.md#完整发布与按需加载) · [Edwards CPU Stage2](EDWARDS_CPU_STAGE2.md) · [ECM 结果输出](ECM_RESULTS.md)
 
 实验、归因和性能对照使用的进程环境开关见 [Stage2 点与队列](ENVIRONMENT_STAGE2.md)和 [CUDA NTT 与多项式](ENVIRONMENT_CUDA_NTT.md)。
 
@@ -45,7 +45,7 @@ Stage2 读取时验证存档校验值，确认余因子整除原记录模数，�
 
 `ECMSTAGE2PART` 使用普通 `ECMSTAGE2` 的字段，范围由显式 `skip_curves` 和正数 `num_curves` 决定。可以修改范围、拆分或补投一段。各 worker 共用 `<save>.stage2.ckpt`，按绝对记录号认领曲线。重叠区间中，已有结果的曲线直接跳过，正在处理的曲线让给持有者。范围尚未全部写入 `.save` 时，PART 留在队列中。
 
-PART 即时发布验证通过的因子。完成后从待办移除，保留共享断点，等待普通 `ECMSTAGE2` 汇总 `NF`。最终行覆盖全组，可以先补算空闲的缺口。只剩其他 worker 正在处理的曲线时，最终行留在队列中。完成记录继续保留，供迟到的 PART 去重。
+PART 即时发布验证通过的因子。完成后从待办移除，保留共享断点，等待普通 `ECMSTAGE2` 汇总 `NF`。交接最终行覆盖全组，优先处理其他 worker 的待办 PART 范围之外的曲线，再分批补算 PART 范围内的空闲缺口。只剩其他 worker 正在处理的曲线时，最终行留在队列中。延期操作产生相同内容时保留待办文件的时间戳。完成记录继续保留，供迟到的 PART 去重。
 
 修改 B2 后，剩余曲线采用新设置。每条已完成曲线保留自身的实际 B2 区间。一次汇总的 `NF` 采用这些曲线的共同覆盖，例如一部分算到 100、另一部分算到 300，整组上限记为 100。实际区间没有共同覆盖时分开汇总。
 

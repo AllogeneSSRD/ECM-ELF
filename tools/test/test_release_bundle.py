@@ -25,6 +25,13 @@ def verify(folder,expected):
     if actual!=expected:raise ValueError('Release payload hash/membership mismatch')
 
 
+def unified_payload(files):
+    executables={name for name in files if name.lower().endswith('.exe')}
+    assert executables=={'ecm.exe','ecm_gui_v2.exe','ecm_diagnostics_host.exe'}, executables
+    required={'ecm_cuda.dll','ecm_opencl.dll','gwnum.dll','licenses/GWNUM-GIMPS.txt','licenses/PRPLL-GPL-3.0.txt'}
+    assert required<=files.keys(), ('Missing unified payload',required-files.keys())
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release',type=Path,required=True)
@@ -37,25 +44,35 @@ def main():
     def persist():(out/'result.json').write_text(json.dumps(report,indent=2)+'\n')
     stage2 = ('ecm_stage2.exe' if manifest['schema'] >= 4
               else 'ecm_cuda_stage2.exe')
+    unified=manifest['schema']>=5
     for profile,identity in manifest['profiles'].items():
-        assert profile in ('cu11.8','cu13.3')
+        assert profile in ('cu11.8','cu12.6')
         if manifest['schema']>=2:
             directory=f'ecm-elf-{manifest["version"]}-{profile}'
             assert identity['directory']==directory
             assert identity['archive']==f'{directory}-win-x64.zip'
         else:directory=profile
         folder=root/directory;files=identity['files_sha256'];verify(folder,files)
-        for name in ('ecm_cuda.exe',stage2,'ecm_gui_v2.exe','ecm_diagnostics_host.exe','gmp-10.dll','ecm.toml','ecm.toml.example','worktodo.txt','source/release-source.zip'):
+        if unified:
+            assert manifest['layout']=='backend-dll-v1'
+            unified_payload(files)
+        else:
+            assert 'ecm_cuda.exe' in files and stage2 in files
+        for name in ('ecm_gui_v2.exe','ecm_diagnostics_host.exe','gmp-10.dll','ecm.toml','ecm.toml.example','worktodo.txt','source/release-source.zip'):
             assert name in files,('missing required payload',profile,name)
         if manifest['schema']>=3:
             for name in ('ecm.exe','libcrypto-3-x64.dll','libssl-3-x64.dll','licenses/OpenSSL.txt'):assert name in files,('missing OpenCL payload',profile,name)
             assert any(name.startswith('opencl_resources/') for name in files),'Missing OpenCL resources'
-            assert identity['components']['opencl']['executable_sha256']==files['ecm.exe']
+            if not unified:assert identity['components']['opencl']['executable_sha256']==files['ecm.exe']
         assert sha(folder/'gmp-10.dll')==manifest['gmp_sha256']
         with zipfile.ZipFile(folder/'source/release-source.zip') as sources:
             assert not any(name.startswith('tools/test/') and any(part.startswith('_') for part in Path(name).parts[2:-1]) for name in sources.namelist()),'Private test output inside source archive'
             assert 'tools/build/build_release.ps1' in sources.namelist()
             assert '.gitignore' in sources.namelist()
+            if unified:
+                for original, packaged in (('third_party/prpll/LICENSE','licenses/PRPLL-GPL-3.0.txt'),
+                                           ('.refactor/p95v3106b01.source/license.txt','licenses/GWNUM-GIMPS.txt')):
+                    assert hashlib.sha256(sources.read(original)).hexdigest()==files[packaged]
         assert set(p.name for p in (folder/'assets').iterdir())=={'pet_ely.png','pet_ely.json','CLASSIC-ELY-NOTICE.md','ELYTerminal-LICENSE.txt'}
         assert not any('manifest' in Path(name).name.lower() and name.endswith('.json') for name in files)
         archive=root/identity['archive'] if manifest['schema']>=2 else root/f'{root.name}-{profile}-win-x64.zip'
@@ -70,7 +87,7 @@ def main():
         try:verify(folder,bad)
         except ValueError:pass
         else:raise AssertionError('Substituted GMP identity accepted')
-        bad=dict(files);bad.pop(stage2)
+        bad=dict(files);bad.pop('ecm_cuda.dll' if unified else stage2)
         try:verify(folder,bad)
         except ValueError:pass
         else:raise AssertionError('Incomplete worker membership accepted')
@@ -80,11 +97,18 @@ def main():
             cwd=out/('unrelated '+profile);cwd.mkdir()
             env={k:v for k,v in os.environ.items() if not k.startswith(('ECM_','NTT_','CUDA_','VK_'))}
             env['PATH']=str(Path(os.environ['SystemRoot'])/'System32');env.pop('VULKAN_SDK',None)
-            workers=('ecm.exe','ecm_cuda.exe',stage2) if manifest['schema']>=3 else ('ecm_cuda.exe',stage2)
-            for worker in workers:
-                command=[str(relocated/worker),'--version']
+            if unified:
+                workers=[('ecm.exe','stage1','--version'),('ecm.exe','stage2','--target','cpu','--version')]
+            else:
+                names=('ecm.exe','ecm_cuda.exe',stage2) if manifest['schema']>=3 else ('ecm_cuda.exe',stage2)
+                workers=[(name,'--version') for name in names]
+            for worker,*options in workers:
+                command=[str(relocated/worker),*options]
                 proc=subprocess.run(command,cwd=cwd,env=env,capture_output=True,timeout=20)
-                assert proc.returncode==0 and manifest['version'] in proc.stdout.decode(errors='replace'),(profile,worker,proc.returncode)
+                stdout=proc.stdout.decode(errors='replace')
+                assert proc.returncode==0 and manifest['version'] in stdout,(profile,command,proc.returncode,proc.stderr)
+                if unified and options[0]=='stage2':
+                    assert 'GWNUM=31.6' in stdout,(profile,'CPU Stage2 GWNUM probe',stdout)
             request=cwd/'request.json';response=cwd/'response.json'
             request.write_text(json.dumps(dict(factor='1009',sigma='26',profile=0,backend=3,gp='')))
             proc=subprocess.run([str(relocated/'ecm_gui_v2.exe'),'--group-order',str(request),str(response)],cwd=cwd,env=env,capture_output=True,timeout=20)
@@ -100,7 +124,15 @@ def main():
             assert 'frame: 1' in text and 'worker_processes=0' in text and 'config='+str(config) in text,text[-2000:]
             after=tomllib.loads(config.read_text(encoding='utf-8-sig'))
             gui_before,gui_after=before.pop('gui',{}),after.pop('gui',{})
-            assert before==after and sha(relocated/'worktodo.txt')==queue
+            worker_before=before.get('worker',{}).get('1',{})
+            worker_after=after.get('worker',{}).get('1',{})
+            # The default worker persists its detected device name on first launch.
+            if not worker_before.get('name') and 'name' in worker_after:
+                detected_name=worker_after.pop('name')
+                assert isinstance(detected_name,str) and detected_name.strip()
+                if 'name' in worker_before:worker_after['name']=worker_before['name']
+            assert before==after, (profile,'GUI changed worker configuration')
+            assert sha(relocated/'worktodo.txt')==queue, (profile,'GUI changed worktodo')
             assert all(gui_before.get(key)==gui_after.get(key) for key in ('stage1_exe','stage2_exe'))
             record.update(relocated=str(relocated),path_only_system32=True,helper_status=order['status'],gui_no_workers=True)
         report['profiles'][profile]=record;persist();print('PASS bundle',profile,flush=True)

@@ -22,7 +22,7 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 
 首次部署创建 `ecm.toml` 和 `worktodo.txt`，已有工作文件继续保留。初始工作流默认使用 CPU Stage1。CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--target gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
 
-独立开发和发布仍有 `build_stage1_dev.ps1/.bat`、`build_stage2_dev.ps1/.bat`、`build_stage1_release.ps1/.bat`、`build_stage2_release.ps1/.bat`。完整发布用 `build_release_cu11.8.bat`、`build_release_cu13.3.bat` 或双包入口 `build_release.ps1/.bat`。仅构建一个发布阶段时会生成相应组件记录。旧版独立 worker 的构建实现位于 `tools/build/internal/`，供发布和专项诊断复用。
+独立开发和发布仍有 `build_stage1_dev.ps1/.bat`、`build_stage2_dev.ps1/.bat`、`build_stage1_release.ps1/.bat`、`build_stage2_release.ps1/.bat`。完整发布用 `build_release_cu11.8.bat`、`build_release_cu12.6.bat` 或双包入口 `build_release.ps1/.bat`。两阶段发布子入口均构建共用的 CUDA DLL。独立 worker 的构建实现位于 `tools/build/internal/`，供开发和专项诊断使用。
 
 ## WSL 2 本机构建
 
@@ -115,7 +115,7 @@ Stage1 并行构建在最终 CMake 构建的控制台输出及失败摘要中隐
 
 Stage2：独立生产 CUDA 引擎，固定 Goldilocks PTX 后端、canonical 减法、`AddSubMask=1`、`OuterUnrollU=0`。这里“PTX 后端”是内联模算术，不表示一定携带驱动 JIT 的 compute PTX。开发引擎由独立 wrapper 选择。
 
-Stage2 local/release 默认 `-KernelLayout grouped`：设备实现使用算术和NTT两个聚合CU，支持的工具链通过 `SplitCompile` 在单次nvcc内并行优化。完整发布使用 `-Stage2KernelLayout isolated`、阶段发布使用 `-KernelLayout isolated` 可启用176模块隔离备选；该备选仅适用于生产引擎。聚合与隔离使用不同profile和清单，`-SkipBuild` 不接受布局混用。CUDA11.8没有 `--split-compile`，旧包固定1，不传入不支持的选项。
+两阶段 CUDA DLL 使用聚合 Stage2 设备模块。CUDA 12.6 发布构建启用 `--split-compile=8`，CUDA 11.8 使用工具链默认的单线程设备编译。独立 Stage2 开发入口另提供 `-KernelLayout isolated`。
 
 本机Windows CUDA13.3.73的ptxas在严格句柄检查环境中使用文件内部并行可能报`0xC0000008 / INVALID_HANDLE`。保持`SplitCompile=8`时从沙盒外运行正式脚本；沙盒内可显式使用`-SplitCompile 1`，并选择独立构建目录。不要为这一已确认的环境问题改动算术或关闭系统检查；具体证据见[诊断资料](../development/PTXAS_SANDBOX_DIAGNOSIS_DRAFT.md)。
 
@@ -126,11 +126,11 @@ Stage2 local/release 默认 `-KernelLayout grouped`：设备实现使用算术�
 | 分发目录 | CUDA | 唯一 PTX | 唯一 SASS |
 | --- | --- | --- | --- |
 | ecm-elf-&lt;版本&gt;-cu11.8 | 11.8 | compute_50 | sm_60 |
-| ecm-elf-&lt;版本&gt;-cu13.3 | 13.3 | compute_75 | sm_80 |
+| ecm-elf-&lt;版本&gt;-cu12.6 | 12.6 | compute_75 | sm_80 |
 
-需要安装所选 CUDA、相容的 Visual Studio x64 C++ 工具集、Git、CMake、Python、PowerShell 5.1+ 和 GMP。完整发布用 `-Cuda118Root`、`-Cuda133Root`、`-VcVars`、`-Gmp` 覆盖安装入口。脚本在构建前核对所有请求工具链的真实版本、虚拟/原生目标及 MSVC 支持范围；缺少任一默认工具链即失败。local/dev 保留各自 `-CudaRoot` 参数。
+需要安装所选 CUDA、相容的 Visual Studio x64 C++ 工具集、Git、CMake、Python、PowerShell 5.1+ 和 GMP。完整发布用 `-Cuda118Root`、`-Cuda126Root`、`-VcVars`、`-Gmp` 覆盖安装入口。脚本在构建前核对 CUDA 版本、虚拟和原生目标及 MSVC 支持范围。Stage1 的 PRPLL 宿主代码需要 C++20 标准库，因此带 Stage1 的发布还要求 MSVC 14.30 或更新工具集。MSVC 14.38 同时满足这两套 CUDA 的要求。local/dev 保留各自的 `-CudaRoot` 参数。
 
-两阶段直接生成对应 profile 的双目标镜像，不经过六架构裁剪。`tools/build/internal/release_profiles.ps1` 是发布目标的唯一配置。不同 CUDA/MSVC/profile 的缓存目录分离；最终 EXE 的 cuobjdump 镜像检查和逐模块 PTX 清单留在构建目录。构建、兼容 SASS、强制 PTX JIT 和目标实体 GPU 运行是不同的验证条件。
+两阶段直接生成对应 profile 的双目标镜像，不经过六架构裁剪。`tools/build/internal/release_profiles.ps1` 是发布目标的唯一配置。不同 CUDA/MSVC/profile 的缓存目录分离；最终 CUDA DLL 的 cuobjdump 镜像检查和逐模块 PTX 清单留在构建目录。构建、兼容 SASS、强制 PTX JIT 和目标实体 GPU 运行是不同的验证条件。
 
 Windows 旧包面向 Maxwell/Pascal：sm50/52 需要 PTX50 JIT；sm61 可使用 sm60 同大版本相容 SASS。452.39 是 CUDA11.x 小版本兼容条件，不能当成11.8 PTX 的最低驱动；522.06是11.8对应的Windows驱动，作为候选测试基线。实际旧卡、旧驱动尚须分别验证，显式加载不能修复不支持的 PTX ISA。[NVIDIA 11.8发布说明](https://docs.nvidia.com/cuda/archive/11.8.0/cuda-toolkit-release-notes/index.html)、[小版本兼容限制](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)。
 
@@ -147,14 +147,14 @@ Family 是微架构，Chip 是芯片代号，Compute Capability（CC）是设备
 | Pascal | GP100；Tesla P100 | 6.0 / `sm_60` | cu11.8，SASS60 |
 | Pascal | GP102 / GP104 / GP106 / GP107 / GP108；GTX 10系、GT 1030 | 6.1 / `sm_61` | cu11.8，兼容 SASS60 |
 | Volta | GV100；V100 / Titan V | 7.0 / `sm_70` | cu11.8，PTX50 JIT |
-| Turing | TU10x / TU11x；RTX 20系、GTX 16系、T4 | 7.5 / `sm_75` | cu13.3，PTX75 JIT |
-| Ampere | GA100；A100 / A30 | 8.0 / `sm_80` | cu13.3，SASS80 |
-| Ampere | GA10x；RTX 30系、A40 / A10 | 8.6 / `sm_86` | cu13.3，兼容 SASS80 |
-| Ada Lovelace | AD10x；RTX 40系、L4 / L40 / L40S | 8.9 / `sm_89` | cu13.3，兼容 SASS80 |
-| Hopper | GH100；H100 / H200 | 9.0 / `sm_90` | cu13.3，PTX75 JIT |
-| Blackwell 数据中心 | B200 / GB200 | 10.0 / `sm_100` | cu13.3，PTX75 JIT |
-| Blackwell Ultra | B300 / GB300 | 10.3 / `sm_103` | cu13.3，PTX75 JIT |
-| Blackwell 图形 / 工作站 | GB20x；RTX 50系、RTX PRO Blackwell | 12.0 / `sm_120` | cu13.3，PTX75 JIT |
+| Turing | TU10x / TU11x；RTX 20系、GTX 16系、T4 | 7.5 / `sm_75` | cu12.6，PTX75 JIT |
+| Ampere | GA100；A100 / A30 | 8.0 / `sm_80` | cu12.6，SASS80 |
+| Ampere | GA10x；RTX 30系、A40 / A10 | 8.6 / `sm_86` | cu12.6，兼容 SASS80 |
+| Ada Lovelace | AD10x；RTX 40系、L4 / L40 / L40S | 8.9 / `sm_89` | cu12.6，兼容 SASS80 |
+| Hopper | GH100；H100 / H200 | 9.0 / `sm_90` | cu12.6，PTX75 JIT |
+| Blackwell 数据中心 | B200 / GB200 | 10.0 / `sm_100` | cu12.6，PTX75 JIT |
+| Blackwell Ultra | B300 / GB300 | 10.3 / `sm_103` | cu12.6，PTX75 JIT |
+| Blackwell 图形 / 工作站 | GB20x；RTX 50系、RTX PRO Blackwell | 12.0 / `sm_120` | cu12.6，PTX75 JIT |
 
 Kepler（CC 3.x）及更早设备低于两个包的 PTX 下限，当前 CUDA 包不提供对应镜像。Turing及更新设备优先选择现代包；旧包即使可通过 PTX 在新卡运行，也保留旧虚拟目标选出的算术路径，JIT 不会重新进行 C++ 条件编译。已有 sm89 上的性能原因与对照见[旧包算术后端](../performance/RELEASE_JIT.md#旧目标-ptx-在-ada-上的持续吞吐)。
 
@@ -167,37 +167,31 @@ Jetson / ARM 平台单独选型：Orin 为 CC 8.7（`sm_87`），Jetson Thor 的
 - `compute_XX` 是虚拟编译目标，保留为 PTX 后由驱动 JIT；`sm_XX` 是原生 cubin/SASS 目标。普通 cubin 可在相同 CC 主版本、相同或更高次版本上使用，例如 sm80 → sm86/89；不能跨主版本推导到 sm90或sm120。普通 PTX可向更高 CC 前向编译，仍要求驱动识别编译器生成的 PTX ISA。[Blackwell兼容指南](https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html#application-compatibility-on-blackwell-architecture)
 - `-gencode arch=compute_90,code=sm_90` 只保留 SASS。若要同时保留 PTX，须另外指定 `code=compute_90` 或在 `code` 列表中包含它；本项目发布脚本分别显式指定唯一 PTX 和唯一 SASS。`sm_90a` / `compute_90a` 等带 `a` 的架构专用目标不具有普通 PTX 的跨代前向兼容保证，不能替代当前发布回退目标。[NVCC目标保留规则与架构专用限制](https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html)
 
-设备 CC、编译 Toolkit、驱动支持的 CUDA/PTX 能力需要分别检查。`nvidia-smi` 显示的 CUDA Version 不等于已安装的 Toolkit；本机 Toolkit 版本也不能单独判断某个发布 EXE 是否可运行。旧驱动、13.x小版本兼容及本项目实测边界统一见[发布/JIT验证](../performance/RELEASE_JIT.md#兼容性边界与待验条件)。OpenCL `ecm.exe` 使用另一套后端和驱动能力检查，CUDA SM 表不作为其支持列表。
+设备 CC、编译 Toolkit、驱动支持的 CUDA/PTX 能力需要分别检查。`nvidia-smi` 显示的是驱动支持的 CUDA 版本。CUDA 12.x 的小版本兼容条件不涵盖新版 PTX 的 JIT，现代包走 `compute_75` 回退时仍需驱动识别 CUDA 12.6 生成的 PTX。OpenCL 模块单独检查其后端和驱动能力。 [CUDA 小版本兼容条件](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html) · [发布/JIT 实测边界](../performance/RELEASE_JIT.md#兼容性边界与待验条件)
 
 ## 完整发布与按需加载
 
-release入口先自动同步业务配置和GUI v2派生文件，再解析依赖和构建组件；任一生成步骤失败即停止。`-SkipBuild` 仅检查生成物，不自动更新它们；过期时需先正常构建。无内容变化的生成物不改时间戳。
+Windows 发布与本机构建共用 CMake 后端目标。两份包均包含统一的计算主程序 `ecm.exe`、CUDA 两阶段后端 `ecm_cuda.dll`、OpenCL 两阶段后端 `ecm_opencl.dll`、GWNUM 两阶段插件 `gwnum.dll` 和 `ecm_gui_v2.exe`。CPU Stage1/Stage2 在宿主内运行，GPU 由宿主按需加载对应 DLL。GUI 自动使用同目录的统一宿主。以下命令分别进入两阶段。
 
-运行 `tools\build\build_release_cu11.8.bat` 或 `build_release_cu13.3.bat`，分别构建对应 CUDA 的完整包；两者均传入 `-Jobs 16`，并只预检所选 CUDA 工具链。BAT 可继续传入 `-OutDir`、`-SkipBuild` 等参数；需要调整 profile 或并行数时，直接使用 `build_release.ps1 -Profile cu11.8 -Jobs <数量>`。`build_release.ps1/.bat` 默认构建 GUI v2、共享 OpenCL worker 和两套 CUDA Stage1/Stage2，默认并行数也是16。
+```powershell
+.\ecm.exe stage1 --target gpu --gpu-backend cuda --gpu-info
+.\ecm.exe stage2 --target cpu --version
+```
 
-发布入口将整次控制台输出同时写到 `<OutDir>/release-v<主程序版本>-<profile>.log`，默认例如 `D:\code\MPA-OpenCl\release\release-v0.52.3-cu11.8.log`；双包总入口使用 `release-v0.52.3-all.log`。日志包含配置同步、原生构建输出、验证、打包、错误及最终退出码，运行中持续刷新。相同版本/profile 再次执行会覆盖上次日志，需要保留多次记录时先复制日志或指定其他 `-OutDir`；组件入口也遵循这一命名。
+运行 `tools\build\build_release_cu11.8.bat` 或 `build_release_cu12.6.bat` 可构建单包。`build_release.ps1/.bat` 默认构建双包，编译并行数默认 16。`-VerifyJobs` 控制发布组件文件并行计算摘要的线程数，默认 8。`-OpenClRoot` 指定 OpenCL 头文件和导入库，`-OpenSslRoot` 指定 GUI TLS 依赖。`build_stage1_release.ps1` 与 `build_stage2_release.ps1` 均构建包含两个阶段的 CUDA DLL，适合单独检查 GPU 后端。
 
-`-VerifyJobs` 默认 8，每完成 10 个检查单元输出进度。它控制CUDA逐单元的复用预检、构建后复查和最终身份核对内部并行数，与编译的 `-Jobs 16` 独立；可经BAT传入 `-VerifyJobs 8`。预检全部成功后才进入编译，编译完成后复查，再进行最终核对和打包，阶段间保持顺序。每阶段创建独立工作池，重新读取依赖、命令和对象内容；不跨阶段缓存内容摘要，不以时间戳代替内容检查。失败会终止该阶段并释放其工作池。
+组件缓存位于 `<BuildRoot>/unified-release/`。默认 `-BuildRoot build_dev`，组件使用各自的工具链和 profile 目录。发布入口同步配置和 GUI 派生文件，构建前后检查输入内容，核对宿主与 DLL 的导出接口、运行库和 CUDA 镜像。`-SkipBuild` 使用此前验证的同 profile 组件，核对已记录的输入和载荷摘要。`-SkipPackage` 只构建和验证。CUDA 镜像检查按对象或 DLL、检查脚本及工具的哈希缓存，`-ReinspectCuda` 强制重新提取。
 
-完整包生成到 `release/ecm-elf-<主程序版本>-cu11.8/`、`release/ecm-elf-<主程序版本>-cu13.3/`，ZIP/SHA256 同层存放，ZIP 名为 `ecm-elf-<主程序版本>-cu<CUDA版本>-win-x64.zip`。ZIP 内的唯一顶层目录保留完整包名，例如 `ecm-elf-0.52.1-cu11.8/`。两个 CUDA 包可先后发布到同一个 `-OutDir`。
+`-OutDir` 默认是 `release`。每个包的解包目录、`ecm-elf-<版本>-<profile>-win-x64.zip` 和 `.zip.sha256` 位于同一层。已存在的分发目录及归档受到保护，重新生成同版本时指定新 `-OutDir`。构建日志位于 `<OutDir>/release-v<版本>-<profile>.log`，组件和包清单位于 `<BuildRoot>/unified-release/components/`。
 
-`-SkipBuild` 仍核对源码、profile、工具链、依赖、对象和程序身份。`-SkipPackage` 只构建/验证。`-BuildRoot` 默认 `build_dev`；`-OutDir` 默认 `release`，必须与构建目录分离。每个阶段的精确叶目录记录在 `<BuildRoot>/components/cu<版本>.stageN.json`，不按时间扫描“最新程序”。所选包的目录、ZIP 或 SHA256 已存在时均拒绝覆盖，重打包使用新的 `-OutDir`，以保留用户配置和队列。
+包内还包含通用 GMP、PARI 和诊断助手、GUI TLS 依赖、`opencl_resources/`、基础宠物和语言资源、TOML 模板、空队列及对应源码。`licenses/` 放有随附依赖的许可文件，包括 `GWNUM-GIMPS.txt` 和 `PRPLL-GPL-3.0.txt`。OpenCL 加载器由显卡驱动提供。
 
-每个 CUDA 目录内同层包含 OpenCL `ecm.exe`、`ecm_cuda.exe`、`ecm_stage2.exe`、`ecm_gui_v2.exe`、群阶/诊断助手、唯一通用 `gmp-10.dll`、TOML模板、空队列、语言资源、基础 ELY 四个资源/声明文件、PARI诊断依赖及许可/对应源码。OpenCL附带 `opencl_resources/`、OpenSSL运行库及许可；两套CUDA包共用相同OpenCL产物，OpenCL内核统一由驱动JIT，不按CUDA版本区分。GUI 使用独立版本号；版本文件夹取计算主程序版本。完整包不附原 GUI 或额外宠物皮肤。构建/测试 manifest、验证缓存、原始日志和计时不进入分发目录。
+### NVRTC 和驱动
 
-完整入口通过 `internal/build_legacy_opencl.ps1 -BuildRole release` 在 `<BuildRoot>/opencl-release` 构建独立发布用途的OpenCL worker，使用通用vcpkg GMP并关闭CUDA编译器。可用 `-OpenClRoot`、`-OpenSslRoot` 覆盖头文件/导入库及OpenSSL安装位置。构建前后核对保守源码集合、工具链、依赖和资源身份；`-SkipBuild` 只核对已有产物，不为缺失组件补建。发布程序默认从自身目录查找OpenCL资源，显式 `--kernel-root` 仍优先。OpenCL加载器由用户安装的显卡驱动提供，包内不附厂商驱动。
+现代包随附来自 CUDA 12.6 的 `nvrtc64_120_0.dll` 和 `nvrtc-builtins64_126.dll`。两者必须来自同一工具链，主 DLL 文件名在 CUDA 12.x 系列中保持一致。兼容包以同样方式附带 CUDA 11.8 的 NVRTC 对。支持 CUDA 12.8 或 13.0 的较新 NVIDIA 驱动可运行 CUDA 12.6 构建的应用，用户可直接使用包内的 12.6 NVRTC。较旧驱动使用 CUDA 12.x 小版本兼容时，仍须分别核对驱动能否 JIT 运行时生成的 PTX。 [NVIDIA 驱动兼容性](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html) · [CUDA 12.6 NVRTC 库版本规则](https://docs.nvidia.com/cuda/archive/12.6.1/nvrtc/index.html#nvrtc-shared-library-versioning)
 
-OpenCL入口输出依赖/编译器、源输入快照、CMake配置、编译链接、依赖部署及最终核对阶段；原生构建输出实时显示，并保存在叶目录的 `build.log`。Stage1在CMake输出设备架构后报告配置耗时和源码扫描，再逐批汇报CUDA复用预检与构建后复查的进度。`par_nvcc/timings.json` 单独记录 `verify_jobs`、`reuse_preflight_seconds` 和 `reuse_postcheck_seconds`；这些是内容身份检查耗时，不算入nvcc编译时间。无须重编CUDA时仍执行内容核验。Stage2的预检、复查和最终逐单元身份核对同样使用 `VerifyJobs`；源码集合、工具链/profile和整程序摘要核对保留原有顺序。
+Stage2 的聚合模块可包含多个容量和变体，实际按需加载范围用运行测试观测。`tools/test/test_release_bundle.py` 检查 ZIP 成员、依赖和便携启动。`tools/test/test_release_nvrtc.py` 可在指定显卡上用包内 NVRTC 编译最小内核，并通过当前驱动加载执行。
 
-无改动验证样本（2026-10-24）：0.52.3、CUDA 11.8/MSVC 14.16、Stage1全128个CUDA单元，`-Component stage1 -SkipPackage -VerifyJobs 8` 整个入口墙钟119.830秒，其中预检18.959秒、复查18.859秒，最终逐单元核对约19.7秒；128个单元全部复用，无C++编译或链接，EXE及构建manifest前后SHA256相同。设备为Ryzen AI 9 HX 370（12核/24线程），暖文件缓存，未锁定CPU功耗/时钟，存在桌面活动，不运行GPU计算，样本数1。计时从调用release入口到退出，不包含外部取证；输入、二进制/manifest摘要、逐TU计时及原始日志见 `data/experiments/release_parallel_verify_20261024/unchanged8_verified.json`、同名 `.manifest.json` 和 `.log`。这不是完整双包或打包耗时，也不作为稳定加速比。
-
-cuobjdump提取结果保存在 `<BuildRoot>/components/cuobjdump-cache/`，按对象或EXE内容SHA256、工具路径/摘要以及验证脚本身份区分。未变输入复用提取结果；对象、EXE、工具或验证脚本变化时重新检查相应输入。缓存损坏/缺失自动重建，失败的工具调用不写入缓存；成功条目逐个原子落盘，中断后可复用已完成条目。每次打包仍核对源码、profile、依赖、对象/EXE身份、当前模块成员及PTX/SASS目标，不因缓存命中跳过这些门禁。日志汇报复用和实际检查数量；完整入口加 `-ReinspectCuda` 可强制重新提取所有请求组件的CUDA镜像。
-
-独立 Stage1 worker 默认由 `tiers.def` 派生 125 个曲线、param 和容器模块，另保留 3 个常规 CUDA 单元。Edwards binary 和 NAF 共用对应容器。独立 CUDA Stage2 默认使用两个聚合设备单元，共享原有设备常量。隔离布局由原始显式实例和薄发射器派生 176 个设备模块，主机常量快照同步到被调用的模块。生成文件保留于构建目录，原始源码和生成器均参与身份验证。
-
-CUDA worker 在首次 CUDA 调用前将未设置的 `CUDA_MODULE_LOADING` 默认设为 `LAZY`；用户显式值保留。Stage1 全档枚举使用纯元数据，Montgomery全档`--gpu-info`的`blocks_per_sm=0`表示尚未查询occupancy；指定实际输入位宽后只取得选中档位的内核/occupancy。懒加载需要驱动支持；旧驱动或显式 EAGER 下的加载范围不据此获证。按需 JIT 的最终资格以实际加载模块观察为准，不能只凭 TU 拆分宣布通过。
-
-Stage2聚合模式不提供按容量隔离JIT的保证：算术或NTT镜像可能包含未选容量/变体。静态打包仍检查两个对象、完整设备入口/实例成员及PTX/SASS目标，不再将176个独立镜像作为默认条件。隔离备选继续验证逐模块成员。`test_release_runtime.py` 默认保持原隔离范围门禁；聚合模式必须显式传入 `--allow-grouped-stage2`，报告记录布局，数学及镜像选路验证保留，结果不声明逐容量隔离通过。0.52.1隔离构建的已有JIT数据不能作为聚合模式的运行资格。
 
 ## nvcc 编译计时
 
@@ -207,7 +201,7 @@ Stage2聚合模式不提供按容量隔离JIT的保证：算术或NTT镜像可�
 
 `tools/build/test/build_cuda_jit_trace.ps1` 编译测试专用 CUPTI 观察 DLL；`tools/test/test_release_runtime.py --help` 指定冻结基线、观察器、设备和证据目录，分别验证数学结果、实际模块及冷/热独立缓存。观察器不随发布包分发。JIT 编译、缓存加载/存储活动与进程墙钟分别记录；缺少独立 JIT 记录不能填零或把完整启动时间称为纯 JIT 时间。强制PTX变量不能替代实际镜像观测；本机现代包的PTX验证方法、对应测试副本及覆盖限制见[发布/JIT验证](../performance/RELEASE_JIT.md)。
 
-发布对象的独立数学探针由 `tools/build/test/build_release_probes.ps1 -Profile cu11.8/cu13.3 -Stage stage1/stage2` 构建。`build_release_ptx_fixture.ps1` 只在独立目录制作并核对 PTX 测试副本，不覆盖发布 EXE。混合队列范围与完整包验证分别使用 `tools/test/test_release_switching.py`、`test_release_bundle.py`；输入和新证据目录须显式指定。
+发布对象的独立数学探针由 `tools/build/test/build_release_probes.ps1 -Profile cu11.8/cu12.6 -Stage stage1/stage2` 构建。`build_release_ptx_fixture.ps1` 只在独立目录制作并核对 PTX 测试副本，不覆盖发布 EXE。混合队列范围与完整包验证分别使用 `tools/test/test_release_switching.py`、`test_release_bundle.py`；输入和新证据目录须显式指定。
 
 ## CPU Stage1 本地 GWNUM 31.6
 

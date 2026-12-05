@@ -18,14 +18,16 @@ from matplotlib.patheffects import withStroke
 
 
 MODELS = {"ed": ("Edwards", "#187e8b", "o"), "mont0": ("Montgomery PARAM0", "#7954a5", "s")}
+NTT_TYPES = dict.fromkeys(("type0", "type1", "type13", "type20"), "NTT")
 GPU_SERIES = {
     "cgbn_overlay": "CGBN", "cgbn_overlay_previous": "CGBN", "cgbn_overlay_paired_ladder": "CGBN",
     "ntt_overlay": "NTT", "ntt_overlay_previous": "NTT",
+    **NTT_TYPES,
 }
 PREFIX = "stage1-edwards-mont0-rtx4070ti-cpu-cores"
 
 
-def load_report(path, model):
+def load_report(path, model, ntt_types=None):
     cpu, gpu = {}, defaultdict(list)
     with path.open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
@@ -37,6 +39,14 @@ def load_report(path, model):
                 cpu[exponent] = row
             elif series in GPU_SERIES:
                 gpu[exponent].append(row)
+
+    if ntt_types:
+        with ntt_types.open(encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row["series"] in NTT_TYPES:
+                    if not row["version"]:
+                        raise ValueError(f"Missing NTT build version: regenerate {ntt_types} with plot_ntt_types.py")
+                    gpu[int(row["mersenne_exponent"])].append(row)
 
     rows, ntt_only = [], []
     for exponent, candidates in gpu.items():
@@ -87,7 +97,13 @@ def plot(reports, mixes, wide, path, scale):
         pos = len(reports) - i - 1
         mix_ax.barh(pos, mix, color=color, height=.34)
         mix_ax.text(mix * 1.025, pos, f"{mix:.2f}", va="center", color=color, fontweight="bold")
-        plot_series(ax, data, [positions[row["exponent"], row["bits"]] + offsets[model] for row in data])
+        x = [positions[row["exponent"], row["bits"]] + offsets[model] for row in data]
+        plot_series(ax, data, x)
+        type20 = [(xpos, row["equivalent_cpu_cores"]) for xpos, row in zip(x, data)
+                  if row["gpu_series"] == "type20"]
+        if type20:
+            ax.scatter(*zip(*type20), s=50, facecolors="none", edgecolors="#a41b74", linewidths=1.2,
+                       label="NTT type20 selected", zorder=4)
 
     for j in range(1, len(rows)):
         switched = [MODELS[report["rows"][j]["model"]][1] for report in reports
@@ -114,7 +130,7 @@ def plot(reports, mixes, wide, path, scale):
     for panel in (mix_ax, ax):
         panel.spines[["right", "top"]].set_visible(False)
         panel.set_axisbelow(True)
-    ax.legend(loc="upper right" if wide else "upper center", ncols=2, frameon=False)
+    ax.legend(loc="upper right" if wide else "upper center", ncols=3, framealpha=1, edgecolor="none")
     fig.suptitle("Stage1 · RTX 4070 Ti vs Prime95 on one 4.0 GHz core", fontweight="bold")
     fig.text(.5, .045, "B1 normalized to 1,000,000. Whiskers use the three Prime95 samples. "
              "Vertical dashes mark a backend switch between samples.", ha="center", fontsize=9)
@@ -124,8 +140,11 @@ def plot(reports, mixes, wide, path, scale):
         model = row["model"]
         x = positions[row["exponent"], row["bits"]] + offsets[model]
         y = row["equivalent_cpu_max" if model == "ed" else "equivalent_cpu_min"]
+        y_display = ax.transData.transform((x, y))[1]
+        minimum_offset = (ax.bbox.y0 - y_display) * 72 / fig.dpi + 3
+        offset = max(7 if model == "ed" else -17, minimum_offset)
         ax.annotate(f'{row["equivalent_cpu_cores"]:.2f}', (x, y),
-                    xytext=(0, 7 if model == "ed" else -17), textcoords="offset points", ha="center",
+                    xytext=(0, offset), textcoords="offset points", ha="center", va="bottom",
                     color=MODELS[model][1], fontsize=8, path_effects=[withStroke(linewidth=2.5, foreground="white")])
     fig.savefig(path, dpi=180)
     plt.close(fig)
@@ -134,10 +153,15 @@ def plot(reports, mixes, wide, path, scale):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--comparison-root", required=True, type=Path, help="Main plot output with ed/ and mont0/ CSVs")
+    parser.add_argument("--edwards-comparison", type=Path, help="Override the Edwards comparison CSV")
+    parser.add_argument("--edwards-ntt-types", type=Path, help="Measured Edwards comparison CSV from plot_ntt_types.py")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--attachments", type=Path)
     args = parser.parse_args()
-    reports = [load_report(args.comparison_root / model / "comparison.csv", model) for model in MODELS]
+    reports = [
+        load_report(args.edwards_comparison or args.comparison_root / "ed/comparison.csv", "ed", args.edwards_ntt_types),
+        load_report(args.comparison_root / "mont0/comparison.csv", "mont0"),
+    ]
     keys = [[(row["exponent"], row["bits"]) for row in report["rows"]] for report in reports]
     if not keys[0] or keys[0] != keys[1]:
         raise ValueError("Both curves need the same matched input matrix")

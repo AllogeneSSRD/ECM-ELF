@@ -27,11 +27,11 @@ def main():
     inspector=Path(os.environ.get('CUDA_PATH_V13_3','C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.3'))/'bin/cuobjdump.exe'
     binaries={'baseline':args.baseline.resolve()/'stage1/ecm_cuda.exe'}
     inputs={str(Path(__file__).resolve()):sha(__file__),str(observer):sha(observer),str(args.ptx_fixtures.resolve()):sha(args.ptx_fixtures)}
-    for profile in ('cu11.8','cu13.3'):
+    for profile in ('cu11.8','cu12.6'):
         record=read(args.build_root/'components'/f'{profile}.stage1.json')
         binaries[profile]=Path(record['exe']);inputs[str(Path(record['manifest']).resolve())]=sha(record['manifest'])
-    item=derived['components']['stage1'];assert item['source_exe_sha256']==sha(binaries['cu13.3'])
-    binaries['cu13.3_ptx']=Path(item['exe']);assert sha(binaries['cu13.3_ptx'])==item['sha256']
+    item=derived['components']['stage1'];assert item['source_exe_sha256']==sha(binaries['cu12.6'])
+    binaries['cu12.6_ptx']=Path(item['exe']);assert sha(binaries['cu12.6_ptx'])==item['sha256']
     for path in binaries.values():
         inputs[str(path)]=sha(path);inputs[str(path.parent/'gmp-10.dll')]=sha(path.parent/'gmp-10.dll')
     tasks=[('m0_a_20.save',127),('m2_b_20.save',127),('m3_c_20.save',521),('e_d_20.save',127),

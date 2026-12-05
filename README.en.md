@@ -2,7 +2,30 @@
 
 [中文](README.md) | English
 
-ECM-ELF is an Elliptic Curve Method (ECM) toolkit. Stage1 runs on GPUs with CUDA CGBN, CUDA NTT, or OpenCL, and on CPUs with GMP, AVX-512 IFMA, or optional GWNUM. Separate CUDA, OpenCL, and CPU Stage2 programs read compatible Stage1 saves.
+ECM-ELF is a cross-platform toolkit for integer factorization with the Elliptic Curve Method (ECM). 
+It supports Edwards curves with Z₂ × Z₈ torsion and Montgomery curves with `param 0`, `2`, and `3`, as well as Pollard's P−1 Stage 1 for Mersenne numbers. It runs on Windows, Linux, and Android, with CPU and GPU backends and an AMD XDNA 2 NPU backend.
+
+- **Stage 1** can select a backend by modulus bit width. GPU backends include CUDA CGBN, CUDA NTT, and OpenCL. CPU backends include GMP, AVX-512 IFMA, and optional GWNUM. Eligible jobs can write saves that GMP-ECM or Prime95/Mprime can use to continue the computation. 
+- **Stage 2** uses fast polynomial algorithms on CPU, CUDA, or OpenCL. It can use available RAM or VRAM to process larger blocks and improve throughput. 
+
+ECM-ELF integrates third-party implementations where they can accelerate individual operations within the existing queue and save workflow.
+
+- **libecm from GMP-ECM** provides a correctness reference and an Edwards CPU Stage 2 backend. 
+- **GWNUM from Prime95/Mprime** is available as an optional plugin for curve initialization. Together with polymult, it also accelerates Edwards CPU Stage 2. 
+- **PRPLL (GpuOwl)** provides CUDA modular multiplication for multi-million-bit Mersenne moduli in wide Edwards ECM and P−1 jobs. 
+
+These are the main GPU Stage 1 arithmetic implementations. The reference bit width indicates the optimal performance within this range. [Stage 1 benchmarks](docs/performance/STAGE1.md) · [NTT architecture](docs/architecture/NTT.md)
+
+| Backend | Type | Reference range (bits) | Limit (bits or Mersenne exponent) | Implementation |
+| --- | ---: | --- | --- | --- |
+| CIOS / FIPS | — | Below 768 | 8,186 | One thread handles the limbs of one curve |
+| CUDA CGBN | — | 512–8,192 | Edwards 17,407 and Montgomery 16,378 | Multiple threads cooperate on one curve |
+| CUDA NTT | 0 | — | 5,242,880 | Goldilocks linear convolution |
+| CUDA NTT | 1 | Approx. 50,000–5,242,880 | 5,242,880 | Goldilocks weighted convolution |
+| CUDA NTT | 13 | — | 51,200 | KoalaBear + Teddy Bear linear CRT |
+| CUDA NTT | 20 | Approx. 8,000–50,000 | 52,073 | Weighted CRT with two 32-bit primes |
+| CUDA PRPLL | 71 | Wide Edwards, approx. 5.24 million and above | 20,971,520 | FFT3161 (M31 + M61) |
+| CUDA PRPLL | 74 | — | 20,971,520 | Guarded FFT323161 (FP32 + M31 + M61) |
 
 For configuration defaults and accepted values, see the [TOML reference (English)](docs/ECM_TOML_REFERENCE.en.md) · [TOML 参考（中文）](docs/ECM_TOML_REFERENCE.zh-CN.md).
 
@@ -11,9 +34,6 @@ For configuration defaults and accepted values, see the [TOML reference (English
 ![GitHub commit activity](https://img.shields.io/github/commit-activity/t/AllogeneSSRD/ECM-ELF)
 ![GitHub last commit](https://img.shields.io/github/last-commit/AllogeneSSRD/ECM-ELF)
 
-Use `ecm_gui_v2.exe` to manage Stage1 and Stage2 workers, queues, progress, and results. See the [GUI v2 guide](docs/usage/GUI_V2.md).
-
-![GUI v2 worker management](docs/image/GUIv2-workers.png)
 
 ## Contents
 
@@ -22,85 +42,81 @@ Use `ecm_gui_v2.exe` to manage Stage1 and Stage2 workers, queues, progress, and 
 | [Compared with established ECM tools](#comparison) | Edwards Stage1 and Stage2 timings against Prime95 |
 | [Programs and capabilities](#programs) · [Quick start](#quick-start) | Choosing a program, runnable commands and common options |
 | [CPU Stage1 configuration](#cpu-stage1) · [Queues and handoff](#queues) | Recipes, thread batches, workers, saves and checkpoints |
-| [Separate CUDA Stage2](#stage2) · [Building and releasing](#build) | Stage2 input/resuming and build entry points |
+| [Stage2 resuming and tuning](#stage2) · [Building and releasing](#build) | Stage2 resuming, tuning, and build entry points |
 | [Android, GUI and bundled tools](#android-tools) | Mobile builds, graphical frontend and helper tools |
 | [Documentation and repository layout](#docs-layout) · [Dependencies and license](#license) | Topic guides, source entry points and licenses |
 
 <a id="comparison"></a>
 ## Compared with established ECM tools
 
-The timing comparisons show the same data on logarithmic and linear scales. They report seconds per curve. **Lower is faster.**
+Timing charts report seconds per curve. Lower is faster. The logarithmic and linear charts use the same data.
 
 ### Edwards Stage1
 
-The chart compares ECM-ELF CUDA NTT (0.63.17) and CGBN on the RTX 4070 Ti and RTX 4060 Laptop GPUs with single-core Prime95 at 4.0 GHz. Times are scaled to B1 = 1,000,000. See [Stage1 performance](docs/performance/STAGE1.md#stage1-ntt-与-cgbn-和-prime95-对比) for the inputs, sample counts, and timing scopes.
+The charts compare ECM-ELF CUDA NTT and CGBN on the RTX 4070 Ti and RTX 4060 Laptop, GMP-ECM CGBN PARAM3, and single-core Prime95 at 4.0 GHz. The main NTT series for both GPUs use production measurements from 0.76.9 and cover 107–5,242,877 bits. Times are scaled to B1 = 1,000,000. [Inputs, samples, and timing scopes](docs/performance/STAGE1.md#stage1-ntt-与-cgbn-和-prime95-对比)
 
-![Edwards Stage1 seconds per curve, logarithmic chart](docs/performance/attachments/stage1-edwards-ntt-cgbn-prime95-log.png)
+![Edwards Stage1 seconds per curve, logarithmic chart](docs/performance/attachments/stage1-ed-4070ti-measured-log.png)
 
-![Edwards Stage1 seconds per curve, linear chart](docs/performance/attachments/stage1-edwards-ntt-cgbn-prime95-linear.png)
+![Edwards Stage1 seconds per curve, linear chart](docs/performance/attachments/stage1-ed-4070ti-measured-linear.png)
 
 #### RTX 4070 Ti equivalent CPU cores
 
-For each input, the chart compares the fastest measured CGBN or NTT result on the RTX 4070 Ti with Prime95 running on one 4.0 GHz CPU core. Edwards and Montgomery PARAM0 both cover inputs up to 262,139 bits. See [how equivalent CPU cores are calculated](docs/performance/STAGE1.md#gpu-型号与-cpu-等效核心数).
+For each Mersenne exponent and curve family, the chart compares the fastest measured CGBN or NTT main-loop time on the RTX 4070 Ti with single-core Prime95 at 4.0 GHz. Both Edwards and Montgomery PARAM0 cover up to 262,139 bits. [How equivalent CPU cores are calculated](docs/performance/STAGE1.md#gpu-型号与-cpu-等效核心数)
 
 ![RTX 4070 Ti Stage1 equivalent CPU cores, logarithmic chart](docs/performance/attachments/stage1-edwards-mont0-rtx4070ti-cpu-cores-log.png)
 
-### Stage2
+### Edwards Stage2
 
-The chart compares ECM-ELF CUDA (0.62.0) in serial and two-slot modes on the RTX 4060 Laptop GPU with four-thread Prime95 31.4b05. The comparison uses 13 Edwards cofactor saves at B1 = 50,000 and B2 around 27 billion. See [Stage2 performance](docs/performance/STAGE2.md#0620-串行优选与双槽) for the timing scopes.
+The charts compare ECM-ELF CPU runs with one and four threads, CUDA runs, and four-thread Prime95. The main comparison includes CPU 0.69.9 and CUDA 0.73.16 on the RTX 4060 Laptop, with 13 Edwards cofactor widths from 318 to 16,272 bits. B1 is 50,000 and the actual B2 is about 27 billion. [Devices, versions, and timing scopes for each series](docs/performance/STAGE2.md#edwards-全位宽对照)
 
-![Stage2 seconds per curve, logarithmic chart](docs/performance/attachments/stage2-small-b2-0.62.0-two-concurrent-log.png)
+![Edwards Stage2 seconds per curve, logarithmic chart](docs/performance/attachments/stage2-edwards-cpu-gpu-full-cuda-0.73.16-log.png)
 
-![Stage2 seconds per curve, linear chart](docs/performance/attachments/stage2-small-b2-0.62.0-two-concurrent-linear.png)
+![Edwards Stage2 seconds per curve, linear chart](docs/performance/attachments/stage2-edwards-cpu-gpu-full-cuda-0.73.16-linear.png)
+
+Use `ecm_gui_v2.exe` to manage Stage1 and Stage2 workers, queues, progress, and results. See the [GUI v2 guide](docs/usage/GUI_V2.md).
+
+![GUI v2 worker management](docs/image/GUIv2-workers.png)
 
 <a id="programs"></a>
 ## Programs and capabilities
 
-| Program | Current purpose | Main input and output |
+Local Windows builds use `ecm.exe` for both stages. The host runs the CPU implementations directly. Select a GPU backend with `--target gpu --gpu-backend cuda` or `--target gpu --gpu-backend opencl`. The host loads `ecm_cuda.dll` or `ecm_opencl.dll` as needed. Both modules provide Stage1 and Stage2. [Local builds](docs/usage/BUILD.md#构建入口) · [Module architecture](docs/architecture/OVERVIEW.md#windows-本机两阶段-dll)
+
+| Entry point | Supported jobs | Input and output |
 | --- | --- | --- |
-| `ecm_cuda.exe` | CUDA Stage1. CGBN supports Edwards and the built-in Montgomery parametrizations. NTT supports Edwards and PARAM0 on full Mersenne numbers or assignments with known factors | Number, expression, or Stage1 queue. Writes `.save` files and checkpoints |
-| `ecm.exe` | OpenCL GPU Stage1 or CPU Edwards and Suyama-Montgomery Stage1 | Shared driver input, TOML, queue and text saves; selectable OpenCL operators |
-| `ecm_stage2.exe` | Combined CPU and CUDA Stage2 | CPU handles Edwards AM saves by default. GPU supports Edwards AM and Montgomery PARAM0. Both accept direct saves and `ECMSTAGE2=` or `ECMSTAGE2N=` assignments |
-| `ecm_opencl_stage2.exe` | OpenCL GPU Stage2 | Uses the same save and worktodo formats, either standalone or as the combined worker's OpenCL backend |
-| `ecm_gui_v2.exe` | Windows graphical frontend | Manages Stage1 and Stage2 workers, queues, logs, and results |
+| `ecm.exe stage1` | ECM Stage1 on CPU, CUDA, OpenCL, or AMD XDNA 2 NPU. CUDA also runs Mersenne P−1 Stage1 | Reads an integer, expression, or worktodo queue. Writes saves and checkpoints |
+| `ecm.exe stage2` | CPU resumes Edwards AM with libecm or GWNUM/polymult. CUDA and OpenCL support Edwards AM and normalized Montgomery PARAM0 | Reads Stage1 saves directly or processes `ECMSTAGE2`, `ECMSTAGE2N`, and `ECMSTAGE2PART` queue assignments |
+| `ecm_gui_v2.exe` | Windows graphical frontend | Manages workers, queues, progress, logs, and results for both stages |
+
+Windows local builds and release packages use `ecm.exe stage1` and `ecm.exe stage2`. The host loads the adjacent CUDA, OpenCL, or GWNUM DLL when the selected backend needs it. Stage2 selects a backend by saved modulus width, curve, and backend availability. For Edwards, it tries GWNUM/polymult first from 4,096 bits and GPU first below that threshold. [Stage1 commands](docs/usage/STAGE1.md#程序与输入) · [Stage2 commands and backend selection](docs/usage/STAGE2.md#选择运行设备)
 
 ### Stage1 backends
 
-The CUDA worker selects an algorithm using the actual modulus and the default rule `gpu_algorithm = "ntt[16384:], cgbn[]"`. See [GPU algorithm selection](docs/usage/STAGE1.md#gpu-算法选择).
+The default CUDA rule is `gpu_algorithm = "ntt[16384:], cgbn[]"`. The worker tries available backends from left to right at the actual modulus width after removing known factors. [GPU algorithm selection](docs/usage/STAGE1.md#gpu-算法选择)
 
-- **CUDA CGBN** supports Edwards and Montgomery at the widths included in the build. `param = "m0"` selects the Suyama family used by GMP-ECM `-param 0`. `"m2"` and `"m3"` select their respective batch parametrizations. Montgomery uses the ladder by default and offers PRAC for PARAM0. See [Stage1 implementation](docs/architecture/STAGE1.md).
-- **CUDA NTT** supports Edwards and Montgomery PARAM0. Assignments with known Mersenne factors can use full-Mersenne arithmetic by default, with checks and saves on the remaining cofactor. Use `--gpu-algorithm ntt` to select it explicitly. NTT queue assignments run in automatically sized batches and record observed throughput in `tune.toml`. See [full-width CUDA NTT](docs/usage/STAGE1.md#cuda-全宽-ntt).
-- **CUDA one thread per curve** supports Edwards up to 1024 bits and shares its NAF arithmetic with OpenCL. Select it with `gpu_algorithm = "thread"` or `--gpu-algorithm thread`. See [Stage1 usage](docs/usage/STAGE1.md#cuda-edwards-一线程一曲线).
-- **OpenCL** on desktop supports Montgomery PARAM3 and Edwards NAF through 1024 bits. Edwards uses one work-item per curve, shares the NAF encoding and builds the dictionary on the device. `ecm.exe --showkernel` lists selectable Montgomery operators. [OpenCL Stage1 usage](docs/usage/STAGE1.md#opencl-edwards) · [OpenCL architecture](docs/architecture/OPENCL.md#stage1-曲线执行)
-- **CPU** supports Edwards and Suyama-Montgomery with scalar GMP or eight-curve AVX-512 IFMA batches. On Windows x64, Montgomery PARAM0 can also use a locally built `gwnum.dll` when explicitly selected. See [Stage1 implementation](docs/architecture/STAGE1.md) and the [GWNUM build guide](docs/usage/BUILD.md#cpu-stage1-本地-gwnum-316).
+- **CUDA CGBN** supports Edwards and Montgomery PARAM0, 2, and 3 at the widths included in the build. PARAM0 uses Suyama curves with the ladder by default and optional PRAC. [Stage1 implementation](docs/architecture/STAGE1.md)
+- **CUDA NTT** supports Edwards and Montgomery PARAM0 on full Mersenne numbers and eligible cofactors that retain the original Mersenne exponent. Cofactor jobs use the full Mersenne number for multiplication and the actual cofactor for factor checks and saves. CUDA also runs `Pminus1` queue assignments and can hand off the saves to Prime95/Mprime. [Full-width CUDA NTT](docs/usage/STAGE1.md#cuda-全宽-ntt) · [P−1 Stage1](docs/usage/STAGE1.md#pm1-stage1)
+- **CUDA one thread per curve** supports Edwards NAF through 1,024 bits. Select it with `--gpu-algorithm thread`. [CUDA thread backend](docs/usage/STAGE1.md#cuda-edwards-一线程一曲线)
+- **OpenCL** supports Montgomery PARAM3 and Edwards NAF through 1,024 bits. Edwards uses one work-item per curve and builds its NAF dictionary on the device. [OpenCL Stage1](docs/usage/STAGE1.md#opencl-edwards) · [OpenCL architecture](docs/architecture/OPENCL.md#stage1-曲线执行)
+- **CPU** runs Edwards and Suyama-Montgomery with scalar GMP or AVX-512 IFMA in batches of eight curves. Windows x64 can select `gwnum.dll` for Montgomery PARAM0 with `--impl gwnum`. [CPU Stage1](docs/usage/STAGE1.md#程序与输入)
+- **AMD XDNA 2 NPU** runs Montgomery PARAM3 Stage1 on Windows. Use `--target npu --param m3` with IRON, Peano, and XRT configured. [NPU Stage1](docs/usage/STAGE1.md#amd-xdna-npu-montgomery-param3)
 
-`gpucurves` is a task batch size, not a promise that all curves reside on the GPU at once. Choose GPU batches using `--gpu-info`, operand size, TPI, TPB, SM count and actual resource occupancy. CPU SIMD parallelism is bounded by `ceil(curves/8)` batches; the scalar path assigns one curve per task. With a fixed sigma, curve `i` uses `sigma+i`. The same numeric sigma under different parametrizations does not define the same curve.
+`gpucurves` is the number of curves requested for the job. Actual GPU batch size depends on modulus width, device resources, and kernel selection. Use `--gpu-info` to inspect CUDA tiers and suggested batch sizes. CPU IFMA uses up to `ceil(curves/8)` parallel batches, while the scalar path assigns tasks per curve. With a fixed σ, curve `i` uses `sigma+i`.
 
 <a id="quick-start"></a>
 ## Quick start
 
-Run these commands from the executable directory, or replace the paths with the output locations described in the [build guide](docs/usage/BUILD.md). `B2=0` runs Stage1 only; give the completed save to a compatible Stage2 consumer afterward.
+After a full local Windows build, enter `build_local/bin/` from the repository root. It contains `ecm.exe`, the GPU modules, and GUI v2. For a release package, run from the extracted program directory. [Build entry points](#build)
 
 ```powershell
-# Inspect the actual backend, options and available tiers; --gpu-info runs no curve
-.\ecm_cuda.exe --help
-.\ecm_cuda.exe --gpu-info --bits 5240
-.\ecm.exe --showkernel
-
-# One-off OpenCL / CUDA Stage1; N may be a decimal number or an expression
-echo '(2^347-1)' | .\ecm.exe --param m3 --target gpu -gpucurves 1 -d 0 1e4 0
-echo '(2^421-1)' | .\ecm_cuda.exe --param m0 --target gpu -gpucurves 32 -d 0 1e5 0
-echo '(2^8191-1)' | .\ecm_cuda.exe --curve ed --target gpu --gpu-algorithm ntt -gpucurves 8 -d 0 1e4 0
-
-# CPU Suyama-Montgomery; auto selects SIMD on a supported CPU
-echo '(2^1277-1)' | .\ecm.exe --curve mont --target cpu --impl auto -gpucurves 8 1e5 0
+Set-Location .\build_local\bin
+.\ecm.exe stage1 --help
+.\ecm.exe stage2 --help
 ```
 
-A one-off run has the form `echo '<N>' | <ecm.exe or ecm_cuda.exe> [options] B1 [B2]`. With no positional bound, the program enters Stage1 queue mode. `--curve` selects the curve and `--target` selects CPU or GPU. One-off runs default to GPU Montgomery. `-d` selects a device by its backend index. `--gpu-info` reports CUDA tiers and suggested batch sizes.
+### Run both stages from a queue
 
-### Run Stage1 from worktodo
-
-This example assumes `ecm_cuda.exe`, `ecm_stage2.exe` and `ecm.toml` are in the same directory and commands run there. If you already have a v3 workflow, [convert it to v4](docs/architecture/CONFIGURATION.md#升级旧配置) first. Create `ecm.toml`:
+Create `quickstart/` in the program directory and save the following as `quickstart/ecm.toml`. The example runs one Edwards curve on the CPU.
 
 ```toml
 config_version = 4
@@ -109,261 +125,149 @@ config_version = 4
 worktodo_file = "worktodo.txt"
 
 [stage1]
-param = "m0"
-target = "gpu"
-stage1_gpu_device = 0
-stage1_save_dir = "."
-handoff_mode = "off"
+target = "cpu"
+param = "e"
+sigma = 17
+stage1_save_dir = "quickstart"
+handoff_mode = "ecm-elf"
 
 [stage2]
-device = "gpu"
+device = "cpu"
+cpu_backend = "plain"
+stage2_save_dir = "."
 ```
 
-Create `worktodo.txt`. The final `ECM2` fields are B1, B2 and curve count; `B2=0` runs Stage1 only:
+Save this assignment as `quickstart/worktodo.txt`. Stage 1 reads B1 from the `_1000.save` suffix. Stage 2 uses B2 = 40,000.
 
 ```text
 [Worker #1]
-ECM2=1,2,3001,-1,10000,0,8
-ECMSTAGE1=1,2,503,-1,e_m503_1e6.save,1000000,0,3840
-ECMSTAGE1=1,2,1009,-1,e_m1009_1e6.save,1000000,0,3840
-ECMSTAGE1=1,2,2003,-1,e_m2003_2e5.save,200000,0,1920
-ECMSTAGE1=1,2,3001,-1,e_m3001_5e4.save,50000,0,960,"74377120512065560887888955738547726230067911062228332102593647695996426590861891993"
-ECMSTAGE1=1,2,4001,-1,e_m4001_5e4.save,50000,0,960
-ECMSTAGE1=1,2,5003,-1,e_m5003_5e4.save,50000,0,960,"226024016418421435298344442894288706759183133013891943201151261634794580524042962593009658426023377823"
-ECMSTAGE1=1,2,6011,-1,e_m6011_5e4.save,50000,0,960,"857617390900380339876897531255996012288097"
-ECMSTAGE1=1,2,7001,-1,e_m7001_5e4.save,50000,0,960,"40904995823389659106595800207541412633707011574995413435800807"
-ECMSTAGE1=1,2,8011,-1,e_m8011_5e4.save,50000,0,960,"80111"
-ECMSTAGE1=1,2,10267,-1,e_m10267_1e4.save,10000,0,480,"35491478951"
-ECMSTAGE1=1,2,12511,-1,e_m12511_1e4.save,10000,0,480,"121147116870729142848119447488872718579398235696988789692775064038071"
-ECMSTAGE1=1,2,14401,-1,e_m14401_1e4.save,10000,0,480,"11913945416781811886807"
-ECMSTAGE1=1,2,16319,-1,e_m16319_1e4.save,10000,0,480,"270811405193137"
+ECMSTAGE1=1,2,127,-1,"quickstart/e_m127_1000.save",40000,0,1
 ```
 
 ```powershell
-.\ecm_cuda.exe --config .\ecm.toml --worker 1
+.\ecm.exe stage1 --config .\quickstart\ecm.toml --worker 1
+.\ecm.exe stage2 --config .\quickstart\ecm.toml --worker 1 --once
 ```
 
-This command consumes Stage1 assignments for the selected worker. The first assignment writes `m0_m3001_1e4.save` under `save_dir`. Completed assignments go to `worktodo.finished.txt`. If the run stops or a save fails, unfinished work stays in the queue. Rerun the command to resume from a valid checkpoint. See [queues and handoff](#queues) and [Stage1 usage](docs/usage/STAGE1.md).
+Stage 1 writes `quickstart/e_m127_1000.save` and appends an `ECMSTAGE2` assignment to the same queue. Stage 2 processes one assignment. Both stages record completion in `quickstart/worktodo.finished.txt`. [Assignment formats and path rules](#queues)
 
-### Run and tune CUDA Stage2
+### Run Stage 1 on a single integer
 
-After the first Stage1 assignment completes without a factor, add the following line to `[Worker #1]` in the same `worktodo.txt`. Give it the actual save name and the desired B2. To queue Stage2 automatically for future jobs, set `[stage1] handoff_mode` to `"ecm-elf"`. See the [handoff guide](docs/usage/STAGE1.md#自动交接到-stage2).
-
-```text
-[Worker #1]
-ECMSTAGE2=1,2,3001,-1,"m0_m3001_1e4.save",1000000
-```
+Pass a decimal integer or an integer expression on standard input. The positional arguments are B1 and optional B2. This example runs Stage 1 once. In a full local build, select a GPU module with `--gpu-backend cuda` or `--gpu-backend opencl`. [Stage 1 commands and backend options](docs/usage/STAGE1.md#程序与输入)
 
 ```powershell
-# Optional: measure complete ECM using the current Stage2 queue and save; leaves the queue untouched
-.\ecm_stage2.exe --config .\ecm.toml --worker 1 --tune ecm --tune-level 1 --tune-file .\stage2_ecm_tune.toml
-
-# Consume one queued assignment; after tuning, you may add --tune-profile .\stage2_ecm_tune.toml
-.\ecm_stage2.exe --config .\ecm.toml --worker 1 --once
-
-# Or process the same save directly without the queue (do not run both paths)
-.\ecm_stage2.exe --target gpu --save .\m0_m3001_1e4.save --b2 1000000 --device 0
-
-# Optional: measure the NTT component only; this is not a complete ECM tune
-.\ecm_stage2.exe --target gpu --tune ntt --tune-level 1 --tune-file .\stage2_ntt_tune.toml
+'(2^127-1)' | .\ecm.exe stage1 --config .\quickstart\ecm.toml --target cpu --param e -gpucurves 1 -save .\quickstart\direct.save 1000 0
 ```
 
-ECM tune reads the selected worker's Stage2 queue by default. Use `--tune-save FILE --tune-b2 B2` to select a particular save. Load the resulting data for a Stage2 command with `--tune-profile FILE`, or set `[shared] tune_file` for both stages. An explicit B2 can run directly. For Auto B2 cost data requirements, see [Stage2 usage](docs/usage/STAGE2.md) and [Auto B2](docs/architecture/AUTO_B2.md).
-
-Common options are below. Run the relevant binary's `--help` and consult the [TOML reference](docs/ECM_TOML_REFERENCE.en.md) for all options and exact defaults.
-
-| Option | Purpose |
-| --- | --- |
-| `--param e\|m0\|m2\|m3`, `-sigma S` | Curve construction and fixed seed; PARAM0 can use a full 64-bit sigma |
-| `-gpucurves N` | Direct-run task curve count; NTT can split the task into batches |
-| `--curve mont\|ed`, `--target cpu\|gpu` | Curve model and execution target |
-| `--gpu-algorithm cgbn\|ntt\|thread` | GPU Stage1 algorithm; also accepts a bit-range policy |
-| `--impl auto\|simd\|scalar\|gwnum`, `--reduction auto\|montgomery\|mersenne-fold` | CPU arithmetic and SIMD reduction |
-| `--lcm 1\|12` | Montgomery Stage1 scalar construction |
-| `--stage1-threads N`, `--affinity LIST` | Stage1 host thread count and optional CPU affinity |
-| `--ckpt SEC`, `--tmp-dir DIR`, `--exp-cache DIR` | Checkpoint interval, local Stage1 output and exponent cache |
-| `--config FILE`, `--worker N` | TOML configuration and queue section |
-| `--mul/--sqr/--add/--sub/--special-mult ID` | OpenCL operator paths; CUDA does not use these overrides |
-| `--go`, `--gp PATH`, `--verify-gpu`, `--profile-ops` | Group-order diagnostics, GP path, GPU cross-check and operator counts |
-
-Current `--help` also lists OpenCL kernel-root, binary-cache, TPI, work-group, logging and diagnostic options.
-
-### OpenCL runtime and operator diagnostics
-
-`--kernel-root DIR` selects the `.cl` source tree. `--kernel-cache-dir DIR`, `--no-kernel-cache`, and `--kernel-cache-verbose` control the binary cache. `--compile-verbose` reports compilation time. `--tpi N` and `--wg N` adjust instance threads and work-group size. `--force-normalize`, `--addsub-fused-unroll`, `--sync-each-batch`, `--gpu-dump`, `--profile-ops`, and `--verify-gpu` support OpenCL diagnostics and cross-checks.
-
-Operator microbenchmarks have their own CLI. `opencl_ecm_addsub` provides `--no-asm`, `--asm-b64`, `--addsub-fused-unroll` and `--csv`; `opencl_ecm_montsqr` provides `--wg-impl`, `--wg-impl4-unroll`, `--csv` and related options. Both take kernel iterations, instances and launch repeats as positional arguments, with `--bits` selecting operand size. These are single-operator measurements and cannot be equated directly with complete ECM seconds per curve. Source entry points are `tools/bench/opencl_ecm_addsub_bench.cpp` and `tools/bench/opencl_ecm_montsqr_bench.cpp`.
+Use `ecm.exe stage1 --target gpu --gpu-backend cuda --gpu-info --bits 5240` to inspect CUDA tiers and suggested batch sizes. See [OpenCL Stage 1](docs/usage/STAGE1.md#opencl-edwards) for runtime and operator options and the [OpenCL tools build script](tools/build/test/build_opencl_tools.ps1) for microbenchmarks.
 
 <a id="cpu-stage1"></a>
 ## CPU Stage1 configuration
 
-In `[stage1]`, set `target = "cpu"` and choose `param = "m0"` for Suyama PARAM0 or `"e"` for Atkin–Morain Edwards. With Montgomery, `montgomery_lcm_multiplier = "1"` uses `lcm(1…B1)`. Set it to `"12"` for the scalar convention used in Prime95 handoff. Edwards uses the fixed `48·lcm(1…B1)` scalar.
+Set `target = "cpu"` in `[stage1]` and choose the curve and scalar for your assignment. To compare the Stage 1 endpoint with another implementation, use the same N, B1, σ, parametrization, and scalar. [CPU Stage 1 usage](docs/usage/STAGE1.md#程序与输入)
 
-Example local Montgomery configuration:
+| Use | Settings |
+| --- | --- |
+| GMP-ECM Suyama PARAM0 comparison | `param = "m0"` and `montgomery_lcm_multiplier = "1"` |
+| Prime95 Suyama handoff | `param = "m0"` and `montgomery_lcm_multiplier = "12"` |
+| Atkin–Morain Edwards | `param = "e"` uses `48·lcm(1…B1)`. Set the window with `edwards_naf_window_bits` |
+| IFMA reduction for Edwards with a general modulus | `cpu_implementation = "simd"` and `cpu_simd_reduction = "montgomery"` |
 
-```toml
-config_version = 4
-
-[shared]
-worktodo_file = "worktodo.txt"
-
-[stage1]
-param = "m0"
-target = "cpu"
-cpu_implementation = "auto"
-cpu_simd_reduction = "auto"
-montgomery_lcm_multiplier = "1"
-stage1_cpu_threads = 0
-stage1_save_dir = "saves"
-```
-
-`edwards_naf_window_bits` controls the Edwards window. An explicit `cpu_simd_reduction` other than `"auto"` requires `cpu_implementation = "simd"`. The `"mersenne-fold"` reduction requires the actual modulus to be a full Mersenne number. See the [TOML reference](docs/ECM_TOML_REFERENCE.en.md).
-
-Common CPU recipes:
-
-| Purpose | Change from the example above | Check |
-| --- | --- | --- |
-| GMP-ECM PARAM0 comparison | `param = "m0"`, `montgomery_lcm_multiplier = "1"` | Compare Stage1 final points for the same N, B1, and sigma |
-| Prime95 Suyama handoff | `param = "m0"`, `montgomery_lcm_multiplier = "12"` | Scalar convention, save path, and task fields |
-| Edwards on a full Mersenne number | `param = "e"`, `cpu_simd_reduction = "auto"` | Actual reduction, NAF setting, and Edwards save |
-| Edwards on a general modulus | `param = "e"`, `cpu_implementation = "simd"`, `cpu_simd_reduction = "montgomery"` | For example, a cofactor after removing known factors |
-
-`save_name_pattern` controls automatically named CPU and GPU saves. A queue entry can name a save with its curve prefix, and a one-off command can specify a path with `-save`. To resume an unfinished CPU job from its checkpoint, rerun the original command.
-
-Each eight-curve SIMD batch is one CPU scheduling task, so 64 curves create at most eight parallel batches. `stage1_cpu_threads = 0` selects the thread count automatically. An explicit count is also bounded by the number of tasks. Give concurrent processes separate `save_dir` paths to avoid filename collisions.
-
-Explicit `simd` requires AVX-512 IFMA. If a TOML edit has no effect, check `[worker.N]` and CLI overrides. To cross-check Stage1, compare final points at the same N, B1, sigma, parametrization, and scalar convention.
+`cpu_implementation = "auto"` selects arithmetic by modulus width, batch size, and hardware support. Explicit `simd` requires AVX-512 IFMA and processes eight curves per batch. `stage1_cpu_threads = 0` selects the thread count automatically. An explicit count is still bounded by the number of curves or batches ready to run. [CPU configuration reference](docs/ECM_TOML_REFERENCE.en.md#cpu_implementation)
 
 <a id="queues"></a>
 ## Queues, workers and handoff
 
-`--worker N` selects TOML overrides under `[worker.N]` and the `[Worker #N]` section of worktodo. Run one consumer per worker. The program records completed tasks in `[shared] finished_file`. GUI v2 can preview and append PrimeNet `ECM=` and `ECM2=` assignments.
+`--worker N` selects the `[worker.N]` overrides in TOML and the `[Worker #N]` section in worktodo. One process consumes a worker's queue at a time. The base for a relative path depends on where it is set. [Stage 1 TOML and workers](docs/usage/STAGE1.md#共用-toml-与-worker) · [Stage 2 paths](docs/usage/STAGE2.md#toml-与路径)
+
+| Path source | Relative to |
+| --- | --- |
+| Shared queue, finished records, logs, and Stage 2 paths in TOML | TOML file directory |
+| Stage 1 `--config`, TOML `stage1_save_dir`, and save filenames in `ECMSTAGE1` assignments | Stage 1 executable directory |
+| Explicit Stage 2 `--config` and one-off save paths such as `--save` | Current working directory |
 
 ### Worktodo formats
 
-`ECM=`, `ECM2=` and `ECMSTAGE1=` run Stage1. `ECMSTAGE1` takes B1 from the `_B1.save` filename suffix. Queue tasks default to Edwards. Set `[stage1] curve = "mont"`, or choose `param = "m0"`, `"m2"` or `"m3"` for a specific Montgomery parametrization. An `e_`, `m0_`, `m2_` or `m3_` filename prefix in `ECMSTAGE1` takes precedence.
+`ECM`, `ECM2`, and `ECMSTAGE1` go to Stage 1. An `ECMSTAGE1` filename supplies B1. Prefixes `e_`, `m0_`, `m2_`, and `m3_` override the curve in TOML. CUDA Stage 1 handles `Pminus1` using a separate Mersenne assignment format. [P−1 queue format](docs/usage/STAGE1.md#pm1-stage1)
 
 ```text
-ECM|ECM2=[<AID>,|N/A,|<nul>]<k>,<b>,<n>,<c>,<B1>,<B2>,<curves_to_run>[,"known-factors"]
-ECMSTAGE1=[<AID>,|N/A,|<nul>]<k>,<b>,<n>,<c>,filename,B2-or-zero,skip_curves,num_curves[,"known-factors"]
-ECMSTAGE2=[<AID>,|N/A,|<nul>]<k>,<b>,<n>,<c>,filename[,B2-or-zero][,skip_curves][,num_curves][,"known-factors"]
-ECMSTAGE2N=[<AID>,|N/A,|<nul>]filename[,B2-or-zero][,skip_curves][,num_curves][,"known-factors"]
+ECM|ECM2=[AID,]k,b,n,c,B1,B2,count[,"factors"]
+ECMSTAGE1=[AID,]k,b,n,c,"save",B2,skip,count[,"factors"]
+ECMSTAGE2=[AID,]k,b,n,c,"save"[,B2][,skip][,count][,"factors"]
+ECMSTAGE2N=[AID,]"save"[,B2][,skip][,count][,"factors"]
+ECMSTAGE2PART=[AID,]k,b,n,c,"save",B2,skip,count[,"factors"]
 ```
 
-Choose either `ECM` or `ECM2`. AIDs have 32 hexadecimal digits. `<nul>` means to omit the AID field. You can also use `N/A,` or leave the first field empty. Put comma-separated known factors inside one pair of double quotes.
+AID is optional and uses 32 hexadecimal characters when present. Put known factors in one final quoted, comma-separated field. Stage 2 reads B1 from the save. `ECMSTAGE2` checks the modulus against the original expression and known factors. `ECMSTAGE2N` reads the modulus directly from the save. Regular Stage 2 assignments default to `skip=0` and read all remaining records when `count` is omitted or zero. `ECMSTAGE2PART` requires an explicit `skip` and positive `count`. [Stage 2 queue syntax](docs/usage/STAGE2.md#队列语法) · [Partial handoff](docs/usage/STAGE2.md#分批交接)
 
-```text
-ECM2=1,2,3001,-1,100000,1000000,64
-ECMSTAGE1=1,2,3001,-1,"e_m3001_1e5.save",1000000,0,64
-ECMSTAGE2=1,2,3001,-1,"e_m3001_1e5.save",1000000,0,64
-ECMSTAGE2N="e_bit4096_1e5.save",1000000,0,64
-```
+### Automatic handoff and recovery
 
-Both Stage2 formats read B1 from the save. `ECMSTAGE2` checks the saved modulus against `k*b^n+c` after removing known factors. `ECMSTAGE2N` takes the full modulus from the selected records and keeps known factors as result metadata. The selected records must share N and B1. Skip defaults to 0, and an omitted or zero count uses all remaining records. An omitted or zero B2 uses Stage2 configuration. Edwards needs an effective B2.
+The default `[stage1] handoff_mode = "ecm-elf"` appends a Stage 2 assignment to the same worker's queue with the absolute save path and matching curve range. Use `handoff_workers` or `handoff_worktodo_file` to route it elsewhere. Set `"off"` for a Stage 1 save only or `"prime95"` to deliver eligible jobs to Prime95/Mprime. [Handoff rules](docs/usage/STAGE1.md#自动交接到-stage2)
 
-### Automatic Stage1 handoff
-
-When Stage1 finishes without a factor and publishes supported saved points, it creates `ECMSTAGE2=` from `ECM=`, `ECM2=` or `ECMSTAGE1=`. The new line reuses the AID, `k,b,n,c`, B2 and known factors, and records the actual absolute save path and the batch's saved skip and count.
-
-```toml
-[stage1]
-# handoff_mode = "ecm-elf"  # "off" | "ecm-elf" | "prime95"
-# handoff_workers = "2-3"  # ID, list, range or "auto"
-# handoff_worktodo_file = "worktodo-stage2.txt"
-```
-
-The default `"ecm-elf"` appends to the source worker's queue. Use `handoff_workers` or `handoff_worktodo_file` to choose another worker or queue. `"off"` keeps the save. `"prime95"` requires `prime95_worktodo_file` and `prime95_save_dir` and delivers compatible tasks to `worktodo.add`. ECM-ELF handles Edwards and other saves that Prime95 cannot accept by default. [Stage1 handoff](docs/usage/STAGE1.md#自动交接到-stage2)
-
-### Saves and checkpoints are different
-
-A completed `.save` contains a normalized point and task fields for a compatible Stage2. An in-progress checkpoint contains unfinished point state, exponent position and implementation layout. CUDA, OpenCL, CPU Edwards and CPU Montgomery validate their own checkpoint formats; similar names do not make them cross-backend files. A normal stop or Ctrl+C waits for a safe save boundary. Forced termination can leave a partially written checkpoint. Resume the original task with matching N, B1, parametrization, exponent mode and compatible build; the log reports whether a checkpoint was loaded. See [Stage1 usage](docs/usage/STAGE1.md).
-
-Save compatibility is also bounded. Eligible CUDA/CPU PARAM0 and CUDA/OpenCL PARAM3 text records can feed the corresponding GMP-ECM/Prime95 workflow. PARAM2 saves carry `PARAM=2`; GMP-ECM accepts them, Prime95 does not. This repository's CUDA Stage2 accepts normalized PARAM0 and Edwards AM text records. CPU/GPU Edwards share the same text save, also accepted by the separate [libecm CPU Stage2](docs/usage/EDWARDS_CPU_STAGE2.md). A checksum tests file integrity, not mathematical correctness of GPU point multiplication. Independent acceptance checks should cover N, B1, sigma, exponent mode and final point.
+A completed `.save` contains the point and task fields for Stage 2. During a run, checkpoints hold unfinished point state and the scalar position. After an interruption, rerun the original task with a compatible backend to resume from an available checkpoint. [Save format](docs/architecture/SAVE.md) · [Checkpoint formats](docs/architecture/CHECKPOINT.md)
 
 <a id="stage2"></a>
-## Separate CUDA Stage2
+## Stage2 resuming and tuning
 
-`ecm_stage2.exe` continues from a completed Stage1 save. Set `[stage2] device = "auto" | "cpu" | "gpu"` to select the execution device. The default `auto` selects CPU. Set `gpu` for Montgomery saves. To change Worker 3 only, set `device = "cpu"` under `[worker.3]`. Use `--target` for a one-off override.
+Use `ecm.exe stage2 --config FILE --worker N --once` to process one queued assignment. When reading a save directly, use `--skip-curves` and `--curves` to select records. The following is the direct equivalent of the queued Stage 2 run in Quick start.
 
 ```powershell
-.\ecm_stage2.exe --target gpu --save .\m0_m3701_260e6.save --b2 26000000000 --device 0
-.\ecm_stage2.exe --config .\ecm.toml --worker 1 --once
+.\ecm.exe stage2 --config .\quickstart\ecm.toml --target cpu --save .\quickstart\e_m127_1000.save --b2 40000
 ```
 
-GUI v2 uses the [task prefix](#worktodo-formats) to start the corresponding program. Set `[shared] queue_order` to `"file_order"`, `"stage1_first"`, or `"stage2_first"` and `queue_skip` to `"none"`, `"stage1"`, or `"stage2"`. A nonzero `[stage2] b2_ratio` sets B2 to B1 × ratio. On queue resume, receipts identify completed curves. For a direct save run, use `--skip-curves` and `--curves` to select records. See [Stage2 usage](docs/usage/STAGE2.md) for B2 precedence.
+`[stage2] device = "auto"` selects according to `stage2_algorithm`, the saved modulus width, and curve support. Use `--target gpu --gpu-backend cuda` or `--target gpu --gpu-backend opencl` to select a GPU backend. CUDA and OpenCL number devices separately. Check a CUDA index with Stage 1 `--gpu-info -d N`, or list OpenCL devices with `ecm.exe stage2 --target gpu --gpu-backend opencl --list-devices`. [Device selection](docs/usage/STAGE2.md#选择运行设备)
 
-Manual B2 supports eligible 2…16384-bit inputs. Auto B2 additionally needs a suitable cost profile and Stage1 cost, and always remains subject to current memory and arithmetic checks. Give production tasks an explicit B2 when no qualified model is available. `--dry-run` only validates input. `--plan-only` may run a short startup calibration; add `--short-calibration 0` for a pure query. See [Stage2 usage](docs/usage/STAGE2.md), [pipeline](docs/architecture/STAGE2.md) and [Auto B2](docs/architecture/AUTO_B2.md) for arguments, receipts, memory summaries and tuning data.
+B2 uses the first nonzero value from the command line, assignment, and TOML `b2`, then falls back to `b2_ratio` if set. CUDA Auto B2 also requires automatic bound selection to be enabled and suitable Stage 1 and Stage 2 cost data. On CUDA, use `--tune ntt` to measure NTT arithmetic or `--tune ecm --tune-save FILE --tune-b2 B2` to measure full Stage 2. [B2 precedence](docs/usage/STAGE2.md#队列语法) · [CUDA tuning](docs/usage/STAGE2.md#规划与依据) · [Auto B2](docs/architecture/AUTO_B2.md)
 
 <a id="build"></a>
 ## Building and releasing
 
-Build the unified Windows host and all backend DLLs with `tools\build\build_local.bat`. The runnable bundle is in `build_local/bin/`. Individual local entry points share the host and backend caches.
+Run the Windows local build scripts from the repository root. Each component has its own runnable output directory. [Build parameters and local dependencies](docs/usage/BUILD.md#构建入口)
 
-```powershell
-.\tools\build\build_cpu_local.bat
-.\tools\build\build_opencl_local.bat
-.\tools\build\build_cuda_local.bat
-.\tools\build\build_gui_v2_local.bat
-```
+| Build entry point | Runnable output |
+| --- | --- |
+| [Full local build](tools/build/build_local.bat) | `build_local/bin/` |
+| [CPU](tools/build/build_cpu_local.bat) | `build_local/cpu/bin/` |
+| [CUDA](tools/build/build_cuda_local.bat) | `build_local/cuda/bin/` |
+| [OpenCL](tools/build/build_opencl_local.bat) | `build_local/opencl/bin/` |
+| [GUI v2](tools/build/build_gui_v2_local.bat) | `build_local/gui-v2/bin/` |
 
-**Choosing a CUDA release package (Windows x64):**
-
-- **cu11.8 legacy GPU package**: for Maxwell, Pascal and Volta, including the GTX 750/900/10 series and V100.
-- **cu13.3 modern package (recommended for newer GPUs)**: for Turing and later, including the GTX 16 and RTX 20/30/40/50 series.
-
-Your driver must also support the selected package. See the [GPU model and SM quick reference](docs/usage/BUILD.md#gpu-型号与发布包选择) for model mappings and compatibility limits.
-
-Local and development builds default to a local Zen3 GMP. Release packages default to generic x64 GMP. Standard Stage1 builds include PARAM0 PRAC and the resident ladder, and select the ladder by default at runtime. See the [build and release guide](docs/usage/BUILD.md) and [launcher parameters](tools/build/README.md).
-
-OpenCL/CPU builds require a C++ toolchain, GMP, and an OpenCL runtime and headers. CUDA builds also need compatible versions of nvcc and MSVC. This Windows example builds the OpenCL/CPU project and runs two operator benchmarks.
-
-```powershell
-# Supply local dependency paths if needed when configuring the OpenCL/CPU project
-New-Item -ItemType Directory -Force build_opencl | Out-Null
-Set-Content -LiteralPath build_opencl/.gitignore -Value '*'
-cmake -S . -B build_opencl -DECM_ENABLE_CUDA=OFF
-cmake --build build_opencl --config Release
-
-.\build_opencl\Release\opencl_ecm_addsub.exe --bits 512 10000 128 3
-.\build_opencl\Release\opencl_ecm_montsqr.exe --bits 512 1000 128 1
-```
+For Windows x64, use the [cu11.8 release script](tools/build/build_release_cu11.8.bat) for Maxwell, Pascal, and Volta and the [cu12.6 release script](tools/build/build_release_cu12.6.bat) for Turing and newer GPUs. The default build cache is `build_dev/` and packages go to `release/`. Linux x86-64 releases use [build_release_linux.sh](tools/build/build_release_linux.sh). [GPU and package selection](docs/usage/BUILD.md#gpu-型号与发布包选择) · [Windows releases](docs/usage/BUILD.md#完整发布与按需加载) · [Linux releases](docs/usage/BUILD.md#linux-x86-64-发布)
 
 <a id="android-tools"></a>
 ## Android, GUI and bundled tools
 
-The Android app lives in `Android/ECM` and provides OpenCL device probing, ECM Stage1 factoring, operator microbenchmarks, work queues and local saves. Open that subproject in Android Studio; native factoring requires GMP. The app loads the vendor OpenCL library at runtime. Do not package a `libOpenCL.so` pulled from a phone into the APK. The build syncs `.cl` kernels into assets; the first compilation of a large kernel may take time. See the [Android overview](Android/README.md), [factoring guide](Android/ECM/README_ECM_FACTORIZATION.md) and [app guide](Android/ECM/README.md) for entry points, 16 KiB page constraints and device checks.
+Open [Android/ECM](Android/ECM) in Android Studio to run OpenCL Stage 1, device detection, and operator microbenchmarks on supported devices. Native factorization uses GMP, and the device provides the OpenCL runtime. [Android builds and 16 KB page support](Android/README.md) · [Android ECM usage](Android/ECM/README_ECM_FACTORIZATION.md)
 
-On Windows, GUI v2 starts the Stage1 or Stage2 process required by each worker's queue and shows progress, GPU metrics, and results. Configure it with `[gui]` and `[worker.N]`. See the [GUI v2 guide](docs/usage/GUI_V2.md).
+GUI v2 on Windows uses DX11 by default. It can use the same `ecm.toml` to manage workers, queues, progress, and results for both stages. [GUI v2 build and configuration](docs/usage/GUI_V2.md#构建与启动)
 
-- [`ecm_prob`](tools/ecm_prob/README.md): ECM success probability, parametrization and effective-divisor models; interpret predictions under their model conditions.
-- [`ecm_report`](tools/ecm_report/README.md): PrimeNet ECM progress and result summaries.
-- [`ecm_dataset`](tools/ecm_dataset/README.md): Mersenne and factor data, including sigma management and queries.
-- [`tools/bench`](tools/README.md): device arithmetic, CUDA/OpenCL, NTT, Stage2 planning and timing probes; run data goes into ignored `data/`.
-- [`tools/test`](tools/README.md): CPU/GPU arithmetic, queue, GUI, save/checkpoint and Stage2 regression checks.
+- [ecm_dataset](tools/ecm_dataset/README.md) manages Mersenne exponents, factors, and σ data.
+- [ecm_report](tools/ecm_report/README.md) summarizes PrimeNet ECM progress and results.
+- [ecm_prob](tools/ecm_prob/README.md) models success rates and effective divisors.
+- The [tools index](tools/README.md) lists benchmarks, diagnostics, and regression checks.
 
-Example PrimeNet ECM progress:
+![Example PrimeNet ECM progress for exponents 1–20,000](docs/image/ecm_progress_1-20000_factored_overlay.png)
 
-![Example ECM progress for exponents 1–20000](docs/image/ecm_progress_1-20000_factored_overlay.png)
-
-The plots below show examples of effective divisors and success rates. See [ecm_prob](tools/ecm_prob/README.md) for the model and its assumptions.
+The plots show example effective divisors and success rates. [Model and assumptions](tools/ecm_prob/README.md)
 
 ![Effective divisor against factor size](docs/image/emp_d_eff_vs_bit.png)
 
-| Success rate versus factor size | Success rate versus B1 |
+| Success rate by factor size | Success rate by B1 |
 | --- | --- |
 | ![Measured success rate versus factor size](docs/image/emp_success_vs_bit.png) | ![Measured and predicted success rate versus B1](docs/image/success_vs_B1.png) |
 
 <a id="docs-layout"></a>
 ## Documentation and repository layout
 
-- The [documentation index](docs/README.md) covers usage, implementation, performance, and TODO. For program instructions, see [Stage1](docs/usage/STAGE1.md), [Stage2](docs/usage/STAGE2.md), and [GUI v2](docs/usage/GUI_V2.md).
-- The [architecture overview](docs/architecture/OVERVIEW.md) traces `src/main.cpp`, `src/io/`, `src/sync/`, and the CPU/CUDA/OpenCL backends under `src/ecm/`; standalone tests and tools live under `tools/`. [Configuration maintenance](docs/architecture/CONFIGURATION.md) explains generation from `config/ecm_options.json` into templates and references.
-- [Fixed mathematical and third-party references](docs/reference/README.md) retain ECM, curve, Goldilocks/NTT, Prime95/PrMers/GPUOWL derivations and research conditions. Original papers and translations remain in `docs/paper/`.
-- The [tools index](tools/README.md) covers `build/`, `bench/`, `test/`, `gen/`, `disasm/`, `log_parser/`, `ecm_prob/` and more. NPU microbenchmarks are under [RyzenAI](tools/RyzenAI/README_ADDSUB.md).
-
-Original experiment logs, saves and profiles belong in ignored `data/experiments/`, summaries in `data/benchmarks/` and generated figures in `data/figures/`. Evidence paths from an older commit do not substitute for current local raw data. External sources belong in `.refactor/`. Current project documents, fixed research references and temporary development drafts are maintained under the [repository rules](AGENTS.md).
+- The [documentation index](docs/README.md) covers usage, architecture, and performance. [Configuration maintenance](docs/architecture/CONFIGURATION.md) explains how templates and references are generated from the [configuration definition](config/ecm_options.json).
+- The [architecture overview](docs/architecture/OVERVIEW.md) follows the [command-line entry point](src/main.cpp) through [shared stage logic](src/common) to the [CPU](src/cpu), [CUDA](src/cuda), [OpenCL](src/opencl), and [XDNA](src/xdna) backends.
+- [Mathematical and third-party references](docs/reference/README.md) and the [NPU architecture guide](docs/architecture/NPU/README.md) cover derivations and research. Local papers and translations are kept under `docs/paper/`.
+- Local experiment logs, benchmark summaries, and generated figures go to `data/experiments/`, `data/benchmarks/`, and `data/figures/` respectively. External source checkouts go under `.refactor/`.
 
 <a id="license"></a>
 ## Dependencies and license
 
-The project builds on [GMP-ECM](https://gitlab.inria.fr/zimmerma/ecm), uses CGBN for CUDA multi-precision arithmetic and Dear ImGui for the GUI. Builds need the relevant CUDA/OpenCL, C++ toolchain, GMP and other components. Preserve each dependency's copyright and license when distributing binaries. See [LICENSE](LICENSE) for the project license.
+The project builds on [GMP-ECM](https://gitlab.inria.fr/zimmerma/ecm), uses CGBN for CUDA multi-precision arithmetic, and uses Dear ImGui for the Windows frontend. See the [build guide](docs/usage/BUILD.md) for platform dependencies and [LICENSE](LICENSE) for the project license.
+
+- **GWNUM / polymult** comes from Prime95/Mprime and is used for curve initialization, CPU Montgomery PARAM0 Stage 1, and Edwards CPU Stage 2. Standard release packages provide the loading interface. Windows users can build the optional `gwnum.dll` locally from the upstream Prime95 31.6 source archive. GWNUM is subject to its upstream license terms. [Local build](docs/usage/BUILD.md#cpu-stage1-本地-gwnum-316) · [License and distribution](docs/reference/GWNUM_LICENSE.md)
+- **PRPLL (GpuOwl)** CUDA planning and kernel sources are included for wide Edwards ECM and Pollard P−1 Stage 1. The repository retains the upstream GPL-3.0 license and source notices. [Source notes](third_party/prpll/README.md) · [PRPLL license](third_party/prpll/LICENSE)

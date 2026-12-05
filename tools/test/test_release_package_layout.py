@@ -20,7 +20,7 @@ class ReleaseLayout(unittest.TestCase):
                    'prac_standard_2560_tpi16','prac_alternate_2560_tpi32')
     nvrtc_files={
         'cu11.8': ('nvrtc64_112_0.dll','nvrtc-builtins64_118.dll'),
-        'cu13.3': ('nvrtc64_130_0.dll','nvrtc-builtins64_133.dll'),
+        'cu12.6': ('nvrtc64_120_0.dll','nvrtc-builtins64_126.dll'),
     }
 
     def setUp(self):
@@ -103,10 +103,13 @@ class ReleaseLayout(unittest.TestCase):
                 path=self.put(leaf/'manifest.json',json.dumps(manifest))
                 self.put(self.build/'components'/f'{profile}.{stage}.json',json.dumps(dict(build=str(leaf),manifest=str(path),exe=str(binary))))
 
-    def coop_modules(self):
-        return [dict(label=label,entries=[f'.entry _Z{len(kernel)}{kernel}ILi{width}ELi{tpi}EEv()'
-                     for kernel,shapes in kernels.items() for width,tpi in shapes])
-                for label,kernels in packaging.COOP_KERNELS.items()]
+    def shared_stage2_modules(self):
+        modules=[dict(label=label,entries=[f'.entry _Z{len(kernel)}{kernel}ILi{width}ELi{shape}EEv()'
+                      for kernel,shapes in kernels.items() for width,shape in shapes])
+                 for label,kernels in packaging.COOP_KERNELS.items()]
+        modules.append(dict(label='two_axis',entries=[f'.entry _ZN15stage2_two_axis{len(kernel)}{kernel}{suffix}v()'
+                            for kernel,suffixes in packaging.TWO_AXIS_KERNELS.items() for suffix in suffixes]))
+        return modules
 
     def inspect(self,cuda,leaf,stage,report,cache=None):
         self.cache_forces.append(cache.force)
@@ -118,7 +121,8 @@ class ReleaseLayout(unittest.TestCase):
         else:
             modules=[dict(label=label,entries=[f'.entry _Z{len(m["kernel"])}{m["kernel"]}ILi4EEv()' for m in self.catalog() if m['label'].startswith(group+'_')])
                      for label,group in [('arithmetic_kernels','arithmetic'),('transform_kernels','ntt')]]
-        if stage=='stage2':modules.extend(self.coop_modules())
+            modules[1]['entries'].append('.entry _ZN12ecm_cuda_ntt16pfa5_convolutionEPy(')
+        if stage=='stage2':modules.extend(self.shared_stage2_modules())
         for module in modules:module['ptx_targets']=['.target sm_'+ptx]
         self.put(report,json.dumps(dict(modules=modules)))
         return packaging.sha(report)
@@ -146,7 +150,7 @@ class ReleaseLayout(unittest.TestCase):
         self.assertTrue(json.loads((report/'result.json').read_text())['complete'])
 
     def test_complete_bundles_and_extracted_directory_names(self):
-        self.fixture();self.assemble(['cu11.8','cu13.3'])
+        self.fixture();self.assemble(['cu11.8','cu12.6'])
         self.assertFalse((self.out/'ecm-elf-0.52.1').exists())
         for profile in packaging.TARGETS:
             folder,archive,checksum=packaging.release_paths(self.out,'0.52.1',profile)
@@ -172,7 +176,7 @@ class ReleaseLayout(unittest.TestCase):
     def test_profiles_can_be_published_separately(self):
         self.fixture();self.assemble(['cu11.8'])
         first=packaging.release_paths(self.out,'0.52.1','cu11.8')[1];digest=packaging.sha(first)
-        self.assemble(['cu13.3']);self.assertEqual(packaging.sha(first),digest)
+        self.assemble(['cu12.6']);self.assertEqual(packaging.sha(first),digest)
 
     def test_stage1_without_prac_is_rejected(self):
         self.fixture()
@@ -199,7 +203,7 @@ class ReleaseLayout(unittest.TestCase):
             self.assemble(['cu11.8'])
 
     def test_isolated_stage2_remains_available(self):
-        self.fixture('isolated');self.assemble(['cu11.8','cu13.3'])
+        self.fixture('isolated');self.assemble(['cu11.8','cu12.6'])
 
     def test_force_inspection_option_reaches_each_component(self):
         self.fixture();self.assemble(['cu11.8'],reinspect=True)
@@ -207,13 +211,22 @@ class ReleaseLayout(unittest.TestCase):
 
     def test_grouped_membership_rejects_wrong_or_missing_entries(self):
         report=dict(modules=[dict(label='arithmetic_kernels',entries=['.entry _Z15s2g_test_kernelILi4EEv()']),
-                             dict(label='transform_kernels',entries=['.entry _ZN53_GLOBAL__N__hash12311tile_kernelILi4EEv()'])])
-        report['modules'].extend(self.coop_modules())
+                             dict(label='transform_kernels',entries=['.entry _ZN53_GLOBAL__N__hash12311tile_kernelILi4EEv()',
+                                                                     '.entry _ZN12ecm_cuda_ntt16pfa5_convolutionEPy('])])
+        report['modules'].extend(self.shared_stage2_modules())
         packaging.verify_stage2_membership(report,'grouped',self.catalog())
         report['modules'][1]['entries']=[]
         with self.assertRaisesRegex(ValueError,'entry membership'):packaging.verify_stage2_membership(report,'grouped',self.catalog())
         report['modules'][1]['entries']=['.entry _Z12wrong_kernelILi4EEv()']
         with self.assertRaisesRegex(ValueError,'Unknown'):packaging.verify_stage2_membership(report,'grouped',self.catalog())
+
+    def test_stage2_shared_module_requires_all_two_axis_specializations(self):
+        modules=self.shared_stage2_modules()
+        two_axis=next(module for module in modules if module['label']=='two_axis')
+        two_axis['entries'].remove(next(entry for entry in two_axis['entries'] if 'transpose_inverseILb1ELb1EE' in entry))
+        with self.assertRaisesRegex(ValueError,'entry membership: two_axis'):
+            packaging.verify_stage2_membership(dict(modules=modules),'isolated',[])
+
 
     def test_existing_folder_zip_or_checksum_is_preserved(self):
         paths=packaging.release_paths(self.out,'0.52.1','cu11.8')
@@ -236,6 +249,21 @@ class ReleaseLayout(unittest.TestCase):
                 result=subprocess.run(f'cmd /d /c ""{target}" -ResultFile "{result_file}""',capture_output=True,text=True)
                 self.assertEqual(result.returncode,23,result.stdout+result.stderr)
                 self.assertEqual(json.loads(result_file.read_text(encoding='utf-8-sig')),dict(profile=profile,jobs=16))
+
+
+class UnifiedPayloadTests(unittest.TestCase):
+    def test_requires_gpu_modules_and_notices_and_rejects_legacy_workers(self):
+        from test_release_bundle import unified_payload
+        names={'ecm.exe','ecm_gui_v2.exe','ecm_diagnostics_host.exe','ecm_cuda.dll',
+               'ecm_opencl.dll','gwnum.dll','licenses/GWNUM-GIMPS.txt','licenses/PRPLL-GPL-3.0.txt'}
+        files=dict.fromkeys(names,'sha256')
+        unified_payload(files)
+        for name in ('ecm_cuda.exe','ecm_stage2.exe','ecm_opencl_stage2.exe'):
+            with self.subTest(name=name),self.assertRaises(AssertionError):
+                unified_payload(dict(files,**{name:'sha256'}))
+        for name in ('ecm_cuda.dll','licenses/GWNUM-GIMPS.txt','licenses/PRPLL-GPL-3.0.txt'):
+            with self.subTest(name=name),self.assertRaises(AssertionError):
+                unified_payload(dict.fromkeys(names-{name},'sha256'))
 
 
 if __name__=='__main__':unittest.main()

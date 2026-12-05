@@ -25,11 +25,11 @@ function Resolve-EcmCudaToolkit([string]$Archs, [string]$CudaRoot = '', [string]
     return [pscustomobject]@{ Root = $CudaRoot; Nvcc = $nvcc; VersionText = $versionText; Legacy = $legacy }
 }
 
-function Resolve-EcmVcEnvironment($Cuda, [string]$VcVars = '') {
+function Resolve-EcmVcEnvironment($Cuda, [string]$VcVars = '', [int]$MinimumMsc = 0) {
     $hostConfig = Get-Content -LiteralPath (Join-Path $Cuda.Root 'include/crt/host_config.h') -Raw
     $limits = [regex]::Match($hostConfig, '#if\s+_MSC_VER\s*<\s*(\d+)\s*\|\|\s*_MSC_VER\s*>=\s*(\d+)')
     if (-not $limits.Success) { throw "Cannot read supported MSVC versions from $($Cuda.Root)" }
-    $minimum = [int]$limits.Groups[1].Value
+    $minimum = [Math]::Max([int]$limits.Groups[1].Value, $MinimumMsc)
     $maximum = [int]$limits.Groups[2].Value
     $candidates = if ($VcVars) { @(Get-Item -LiteralPath $VcVars) } else {
         @(Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio\*\*\VC\Auxiliary\Build\vcvars64.bat' -ErrorAction SilentlyContinue |

@@ -30,7 +30,7 @@ def main():
     (out/'collector.py').write_bytes(Path(__file__).read_bytes())
     report=dict(complete=False,kind='derived_ptx_only_test_images',collector_sha256=sha(__file__),components={})
     for stage in (('stage1','stage2') if args.stage=='both' else (args.stage,)):
-        record=read(args.build_root/'components'/f'cu13.3.{stage}.json')
+        record=read(args.build_root/'components'/f'cu12.6.{stage}.json')
         leaf=Path(record['build']);manifest_path=Path(record['manifest']);manifest=read(manifest_path)
         original=Path(record['exe']);source_sha=sha(original)
         assert source_sha.lower()==manifest.get('executable_sha256',manifest.get('sha256')).lower()

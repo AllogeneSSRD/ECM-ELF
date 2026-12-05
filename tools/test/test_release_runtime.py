@@ -73,7 +73,7 @@ def main():
     parser.add_argument('--inspector',type=Path,default=Path(os.environ.get('CUDA_PATH_V13_3',str(Path(os.environ.get('ProgramFiles','C:/Program Files'))/'NVIDIA GPU Computing Toolkit/CUDA/v13.3')))/'bin/cuobjdump.exe',help='Inspector compatible with the current driver-generated cubin format')
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--device',type=int,default=1)
-    parser.add_argument('--profile',choices=['all','cu11.8','cu13.3'],default='all')
+    parser.add_argument('--profile',choices=['all','cu11.8','cu12.6'],default='all')
     parser.add_argument('--stage',choices=['all','stage1','stage2'],default='all')
     parser.add_argument('--fixtures',type=Path,help='Independent Stage2 fixtures.json, checked by save_sha256')
     parser.add_argument('--ptx-fixtures',type=Path,help='Explicit derived PTX-only test images; original SASS/default cases still use release EXEs')
@@ -83,7 +83,7 @@ def main():
     parser.add_argument('--sampling-only',action='store_true')
     parser.add_argument('--allow-grouped-stage2',action='store_true',help='Explicitly test grouped Stage2 math/timing without claiming per-capacity JIT isolation')
     args=parser.parse_args();out=args.output.resolve();out.mkdir(parents=True,exist_ok=False)
-    profiles=['cu11.8','cu13.3'] if args.profile=='all' else [args.profile]
+    profiles=['cu11.8','cu12.6'] if args.profile=='all' else [args.profile]
     observer=args.observer.resolve();baseline=args.baseline.resolve();build=args.build_root.resolve()
     inspector=args.inspector.resolve();assert inspector.is_file(),'Provide a cuobjdump compatible with the current driver'
     gpu=subprocess.check_output(['nvidia-smi','-i',str(args.device),'--query-gpu=name,uuid,driver_version,compute_cap,power.limit,clocks.current.sm','--format=csv']).decode()
@@ -119,10 +119,10 @@ def main():
         assert derived['complete'] and derived['kind']=='derived_ptx_only_test_images'
         result['inputs'][str(args.ptx_fixtures.resolve())]=sha(args.ptx_fixtures)
         for stage,item in derived['components'].items():
-            if stage not in binaries.get('cu13.3',{}):continue
-            assert sha(binaries['cu13.3'][stage])==item['source_exe_sha256']
+            if stage not in binaries.get('cu12.6',{}):continue
+            assert sha(binaries['cu12.6'][stage])==item['source_exe_sha256']
             binary=Path(item['exe']);assert sha(binary)==item['sha256']
-            ptx_binaries[str(binaries['cu13.3'][stage])]=binary
+            ptx_binaries[str(binaries['cu12.6'][stage])]=binary
             result['inputs'][str(binary)]=sha(binary)
     def persist():(out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
     base_env={k:v for k,v in os.environ.items() if not k.startswith(('ECM_','NTT_','CUDA_FORCE_','CUDA_DISABLE_','CUDA_INJECTION','CUDA_MODULE_','CUDA_CACHE_'))}
@@ -203,7 +203,7 @@ def main():
             if model in ('mont0','ed_naf') and capacity in (128,512,1024,2048,4096,8192,16384):
                 fixtures.append(dict(name=f'{model}_{capacity}',save=reference/'point.save',capacity=next(v for v in (4,8,16,32,64,128,256) if v>=(bits+63)//64)))
             for profile in profiles:
-                modes=['ptx','sass','default'] if profile=='cu13.3' else ['ptx','default']
+                modes=['ptx','sass','default'] if profile=='cu12.6' else ['ptx','default']
                 for mode in modes:
                     folder,_,measurement=invoke(binaries[profile]['stage1'],f'{profile}/{mode}/{model}_{capacity}',arguments,expr+'\n',profile,mode,out/'cache'/profile)
                     assert saved_rows(folder/'point.save')==expected,('point changed',profile,model,capacity,mode)
@@ -225,7 +225,7 @@ def main():
             expected=[stable(normalize_result(json.loads(line))) for line in (reference/'result.jsonl').read_text().splitlines()]
             leaves=re.findall(r'^target_descent_values: (.*)$',text,re.M)
             for profile in profiles:
-                for mode in (['ptx','sass','default'] if profile=='cu13.3' else ['ptx','default']):
+                for mode in (['ptx','sass','default'] if profile=='cu12.6' else ['ptx','default']):
                     folder,text,measurement=invoke(binaries[profile]['stage2'],f'{profile}/{mode}/stage2_'+fixture['name'],arguments,profile=profile,mode=mode,cache=out/'cache'/profile)
                     actual=[stable(normalize_result(json.loads(line))) for line in (folder/'result.jsonl').read_text().splitlines()]
                     assert actual==expected and actual and all(not row['bad_factors'] for row in actual),('Stage2 result changed',profile,mode)

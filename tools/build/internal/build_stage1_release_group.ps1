@@ -107,6 +107,9 @@ if (-not $SkipBuild) {
     & cmd.exe /c "$($vc.Setup) && cmake $cfg" | Select-String -Pattern 'device code|PTX embedded|Error' |
         ForEach-Object { "   $($_.Line.Trim())" }
     if ($LASTEXITCODE -ne 0) { throw "configure failed" }
+    # The parallel compiler hashes linked host sources before the final CMake build.
+    & cmd.exe /c "$($vc.Setup) && cmake --build `"$BuildDir`" --target ecm_prpll_bundle"
+    if ($LASTEXITCODE -ne 0) { throw 'Stage1 PRPLL source generation failed' }
     Write-Host ('== Stage1: CMake configure complete ({0:N1}s); scan current source closure ==' -f $phaseWatch.Elapsed.TotalSeconds)
     $phaseWatch.Restart()
     # Configure and the encoding guard may update generated sources or tracked

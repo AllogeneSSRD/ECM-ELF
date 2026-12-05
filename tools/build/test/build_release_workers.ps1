@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-param([ValidateSet('cu11.8','cu13.3')][string]$Profile='cu13.3',
+param([ValidateSet('cu11.8','cu12.6')][string]$Profile='cu12.6',
     [ValidateSet('stage1','stage2','both')][string]$Stage='both',
     [string]$BuildRoot='build_dev/build_release_test',[string]$Tiers='', [int]$Jobs=8,
     [string]$Gmp='', [string]$CudaRoot='', [string]$VcVars='', [switch]$SkipBuild)
@@ -7,7 +7,7 @@ $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 . (Join-Path $PSScriptRoot '../internal/release_profiles.ps1')
 $target=Get-EcmReleaseTarget $Profile
-$tools=Resolve-EcmReleaseToolchain $target $CudaRoot $VcVars
+$tools=Resolve-EcmReleaseToolchain $target $CudaRoot $VcVars -Stage2Only:($Stage -eq 'stage2')
 . (Join-Path $PSScriptRoot '../internal/gmp_dependency.ps1')
 $dependency=Resolve-EcmGmp $repo $Gmp -Release
 if(-not [IO.Path]::IsPathRooted($BuildRoot)){$BuildRoot=Join-Path $repo $BuildRoot}

@@ -20,14 +20,16 @@ class PrebuildTests(unittest.TestCase):
         shutil.copy2(ROOT/'tools/build/internal/release_logging.ps1',build/'internal/release_logging.ps1')
         version=self.repo/'include/ecm/platform/program_version.h';version.parent.mkdir(parents=True)
         version.write_text('inline constexpr char version[] = "0.52.3";')
-        for name in ('release_profiles','gmp_dependency','stage1_release_sources','cuda_build_profile'):
+        for name in ('release_profiles','gmp_dependency','local_backend'):
             (build/'internal'/f'{name}.ps1').write_text('')
+        for name in ('cuda_build_profile','build_directory'):
+            shutil.copy2(ROOT/'tools/build/internal'/f'{name}.ps1',build/'internal'/f'{name}.ps1')
         (build/'internal/gmp_dependency.ps1').write_text(
             'function Resolve-EcmGmp([string]$Repo,[string]$Gmp,[switch]$Release) {\n'
             'Add-Content -LiteralPath (Join-Path $Repo "visits.txt") -Value dependency\n'
             'throw "fixture dependency boundary"\n}\n')
         gen=self.repo/'tools/gen';gen.mkdir()
-        for name in ('generate_ecm_config','generate_gui_v2_state'):
+        for name in ('generate_ecm_config','generate_gui_v2_state','generate_gui_v2_localization'):
             (gen/(name+'.py')).write_text(
                 'from pathlib import Path\nimport sys\n'
                 'repo=Path(__file__).resolve().parents[2]\n'
@@ -39,11 +41,12 @@ class PrebuildTests(unittest.TestCase):
     def run_entry(self,*args):
         result=subprocess.run(['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(self.repo/'tools/build/build_release.ps1'),*args],capture_output=True,text=True)
         self.assertNotEqual(result.returncode,0)  # Stop at the fixture dependency boundary.
+        self.assertTrue((self.repo/'visits.txt').is_file(),result.stdout+result.stderr)
         return (self.repo/'visits.txt').read_text(encoding='utf-8-sig').splitlines(),result.stdout+result.stderr
 
     def test_generation_order_before_dependency_resolution(self):
         visits,output=self.run_entry()
-        self.assertEqual(visits,['generate_ecm_config:[]','generate_gui_v2_state:[]','dependency'])
+        self.assertEqual(visits,['generate_ecm_config:[]','generate_gui_v2_state:[]','generate_gui_v2_localization:[]','dependency'])
         self.assertIn('synchronize generate_ecm_config.py',output)
         self.assertIn('synchronize generate_gui_v2_state.py',output)
         log=self.repo/'release/release-v0.52.3-all.log'
@@ -53,7 +56,8 @@ class PrebuildTests(unittest.TestCase):
 
     def test_skip_build_checks_without_generation(self):
         visits,output=self.run_entry('-SkipBuild')
-        self.assertEqual(visits,["generate_ecm_config:['--check']","generate_gui_v2_state:['--check']",'dependency'])
+        self.assertEqual(visits,["generate_ecm_config:['--check']","generate_gui_v2_state:['--check']",
+                                "generate_gui_v2_localization:['--check']",'dependency'])
         self.assertIn('check generate_ecm_config.py',output)
 
     def test_profile_version_and_custom_directory(self):
@@ -73,16 +77,16 @@ class PrebuildTests(unittest.TestCase):
         runner.write_text(
             '. "$PSScriptRoot/tools/build/internal/release_logging.ps1"\n'
             '$code=Invoke-EcmReleaseLogged $PSScriptRoot "$PSScriptRoot/streams.ps1" '
-            '@{Label="two words"} cu13.3 logs\nexit $code\n')
+            '@{Label="two words"} cu12.6 logs\nexit $code\n')
         result=subprocess.run(['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(runner)],capture_output=True,text=True)
         self.assertEqual(result.returncode,17)
-        content=(self.repo/'logs/release-v0.52.3-cu13.3.log').read_text(encoding='utf-8-sig')
+        content=(self.repo/'logs/release-v0.52.3-cu12.6.log').read_text(encoding='utf-8-sig')
         for line in ('host:two words','native-output','native-error','Release exit code: 17'):
             self.assertIn(line,content)
         self.assertIn('native-output',result.stdout)
 
     def test_generator_failure_stops_before_other_work(self):
-        for name in ('generate_ecm_config','generate_gui_v2_state'):
+        for name in ('generate_ecm_config','generate_gui_v2_state','generate_gui_v2_localization'):
             with self.subTest(generator=name):
                 visits_file=self.repo/'visits.txt';visits_file.unlink(missing_ok=True)
                 marker=self.repo/(name+'.fail');marker.touch()

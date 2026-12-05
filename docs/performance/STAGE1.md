@@ -1,5 +1,17 @@
 # Stage1 性能依据
 
+## RTX 4070 Ti 吞吐摘要 / Throughput summary
+
+以下比较均为 Stage 1 吞吐，统一折算到 B1＝100 万。<br>
+All comparisons use Stage 1 throughput normalized to B1 = 1,000,000.
+
+- **CGBN e** 在 13 个相同余因子上的吞吐是原版 GMP-ECM 7.0.6 CGBN PARAM3 的 **1.46–5.34 倍**，中位数 **1.94 倍**。<br>
+  On the same 13 cofactors, **ECM-ELF Edwards CGBN** delivers **1.46–5.34×** the throughput of the original GMP-ECM 7.0.6 CGBN PARAM3 backend, with a median of **1.94×**. [实测数据 / Measurements](#gmp-ecm-cgbn-参考)
+- **加权 NTT type20（10–16K 位）** 在 4 个配对梅森指数上的吞吐是 Edwards CGBN 的 **1.56–2.52 倍**（中位数 **2.03 倍**），是原版 GMP-ECM 7.0.6 CGBN PARAM3 的 **2.28–3.71 倍**（中位数 **3.20 倍**），其中 0.82.1 的 type20 计算完整梅森数，两种 CGBN 均计算余因子。<br>
+  Across four matched Mersenne exponents in the **10–16K-bit** range, **weighted NTT type20** in 0.82.1 delivers **1.56–2.52×** the throughput of Edwards CGBN (median **2.03×**) and **2.28–3.71×** that of the original GMP-ECM 7.0.6 CGBN PARAM3 (median **3.20×**), using full Mersenne numbers for NTT and cofactors for both CGBN backends. [NTT 实测 / NTT measurements](#rtx-4070-ti-按-ntt-类型比较) · [GMP-ECM 实测 / GMP-ECM measurements](#gmp-ecm-cgbn-参考)
+- **最佳 Edwards 实现** 逐档折合 **19.8–26.9 个 Prime95 4.0 GHz 单核**（10–16K 位的 4 档），13 个共同输入按相同曲线数汇总折合 **26.7 核**。<br>
+  The **fastest measured Edwards backend** at each input matches **19.8–26.9 Prime95 cores at 4.0 GHz** across the four 10–16K-bit inputs, or **26.7 cores** across the 13 shared inputs with equal curve counts per input. [等效核心数 / Equivalent cores](#gpu-型号与-cpu-等效核心数)
+
 ## 口径与当前策略
 
 CUDA Montgomery 运行时默认 ladder、TPB128、按容器选择 TPI，使用分档寄存器策略。CUDA 构建默认包含 PARAM0 PRAC，可通过 TOML 选择。GPU Edwards 默认使用窗口 NAF。局部最快配置以已测位宽和设备为适用范围。[PARAM0 配置](../usage/STAGE1.md#cuda-cgbn-montgomery-param0)
@@ -658,20 +670,23 @@ Montgomery 原生运行日志直接记录卡名和 SM 数；Edwards 的 device 0
 
 ![RTX 4070 Ti 等效 CPU 核心数，13 个共同输入和两种曲线的宽位 NTT，线性坐标](attachments/stage1-edwards-mont0-rtx4070ti-cpu-cores-linear.png)
 
-按梅森指数及曲线族配对。每档从 RTX 4070 Ti 的 ECM-ELF CGBN 和 NTT 实测版本中取最短的折算主循环时间，有重复样本时先取该配置的批次中位数。CGBN 计算余因子，NTT 计算完整梅森数。横轴在 13 个共同输入处标注目标余因子位宽，在宽位段标注完整梅森模数位宽。各曲线使用对应的 Prime95 4.0 GHz 单核中位数，等效核数为 `CPU 秒／曲线 ÷ 最快 GPU 秒／曲线`，两项均折算到 B1=100 万。误差线取三个 CPU 样本的最小值和最大值，GPU 时间固定为所选值。
+按梅森指数及曲线族配对。每档从 RTX 4070 Ti 的 ECM-ELF CGBN 和 NTT 实测版本中取最短的折算主循环时间，有重复样本时先取该配置的批次中位数。Edwards 候选包括 0.76.9 生产矩阵、历史矩阵及 0.82.1 的 type0／type1／type13／type20 专项实测。Montgomery PARAM0 使用该曲线族自己的实测矩阵。CGBN 计算余因子，NTT 计算完整梅森数。横轴在 13 个共同输入处标注余因子位宽，在 7 个宽位实测点标注完整梅森模数位宽。各曲线使用对应的 Prime95 4.0 GHz 单核中位数，等效核数为 `CPU 秒／曲线 ÷ 最快 GPU 秒／曲线`，两项均折算到 B1=100 万。误差线取三个 CPU 样本的最小值和最大值，GPU 时间固定为所选值。[0.82.1 样本与计时](#rtx-4070-ti-按-ntt-类型比较) · [Prime95 样本与计时](#prime95-单核基准与-b1-外推)
 
-曲线图的竖虚线位于后端发生变化的相邻实测点之间。13 个共同输入中，Edwards 在 M16319 选 NTT，其余 12 档选 CGBN。Montgomery PARAM0 在 M12511 和 M16319 选 NTT，其余 11 档选 CGBN。紫色表示仅 Montgomery 切换，灰色表示两种曲线都切换。
+竖虚线标出相邻实测点之间的 CGBN／NTT 切换，两条曲线在同一处切换时用灰色。13 个共同输入中，Edwards 在 M10267、M12511、M14401 和 M16319 选 NTT type20，其余 9 档选 CGBN。Montgomery PARAM0 在 M12511 和 M16319 选 NTT，其余 11 档选 CGBN。图中以洋红色空心圆标出 type20 领先的点。
 
-13 个输入各占相同曲线数时，左图用 CPU 耗时之和除以 GPU 耗时之和，得到 **Edwards 16.76 核**和 **Montgomery PARAM0 16.35 核**。逐输入范围分别为 9.73～699.19 核和 8.99～464.93 核，随位宽和两端算术实现变化。
+13 个输入各占相同曲线数时，左图用 CPU 耗时之和除以 GPU 耗时之和，得到 **Edwards 26.69 核**和 **Montgomery PARAM0 16.35 核**。逐输入范围分别为 16.54–699.19 核和 8.99–464.93 核。Edwards 在 10–16K 位的 4 个配对样本中折合 **19.82–26.89 核**。
 
-两条曲线各接续 32749～262139 位的 **7 个宽位 NTT 实测点**。Edwards 的最快样本均来自 0.63.17，折合 **9.16～15.42 个 Prime95 单核**，M262139 为 **10.87 核**。Montgomery PARAM0 的最快样本来自 0.62.4 或 0.63.17，折合 **10.08～14.35 核**，M262139 为 **10.74 核**。
+两条曲线各接续 32,749–262,139 位的 **7 个宽位 NTT 实测点**。Edwards 折合 **11.11–18.31 个 Prime95 单核**，其中 M32749 由 0.82.1 type20 测得 **18.31 核**，M262139 由 0.76.9 测得 **12.05 核**。Montgomery PARAM0 的最快样本来自 0.62.4 或 0.63.17，折合 **10.08–14.35 核**，M262139 为 **10.74 核**。
 
-图表读取主图输出的 `ed/comparison.csv` 和 `mont0/comparison.csv`，逐档所选版本、后端和折算耗时记录在输出目录的 `selected.csv`。[绘图脚本](../../tools/bench/plot_stage1_equivalent_cores.py)
+逐档所选版本、后端、NTT 专项类型及折算耗时见 `selected.csv`。可从仓库根目录重绘。[Edwards 主图数据](../../data/figures/stage1_dual_production_20261128/comparison.csv) · [Edwards NTT 类型矩阵](../../data/figures/stage1_4070ti_ntt_types/comparison.csv) · [Montgomery 主图数据](../../data/figures/stage1_prime95_mont_wide_20261117/mont0/comparison.csv) · [图表逐档结果](../../data/figures/stage1_equivalent_cores_20261204/selected.csv) · [绘图脚本](../../tools/bench/plot_stage1_equivalent_cores.py)
 
 ```powershell
+python tools/bench/stage1/plot_ntt_types.py --matrix data/stage1/ntt_rtx4070ti_0.82.1_types
 python tools/bench/plot_stage1_equivalent_cores.py `
-  --comparison-root data/figures/stage1_main_matrix_06317 `
-  --output data/figures/stage1_main_matrix_06317/equivalent_cores `
+  --comparison-root data/figures/stage1_prime95_mont_wide_20261117 `
+  --edwards-comparison data/figures/stage1_dual_production_20261128/comparison.csv `
+  --edwards-ntt-types data/figures/stage1_4070ti_ntt_types/comparison.csv `
+  --output data/figures/stage1_equivalent_cores_20261204 `
   --attachments docs/performance/attachments
 ```
 

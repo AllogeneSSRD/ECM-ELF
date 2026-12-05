@@ -42,13 +42,13 @@ worker 写出 Stage1 存档和 `finished` 记录后，在同一个 `.add` 末尾
 
 ## 程序与输入
 
-用 `ecm stage1 [选项]` 或 `ecm_cuda stage1 [选项]` 启动 Stage1。旧命令可继续省略 `stage1`，配置和参数沿用原来的写法。例如，`ecm stage1 --config ecm.toml --worker 1` 处理指定队列。显式选择另一种已安装的 GPU 后端时，阶段入口交给同目录的对应 Stage1 程序。
+Windows 发布包和本机构建都用 `ecm.exe stage1 [选项]` 启动。`ecm.exe stage1 --config ecm.toml --worker 1` 处理指定队列，GPU 任务可用 `--target gpu --gpu-backend cuda|opencl` 选择 DLL。下文的 `ecm_cuda` 示例也可用于独立 CUDA 开发构建。 [Windows 发布](BUILD.md#完整发布与按需加载)
 
 正常计算/队列启动输出公共程序名和版本；`--version` 只输出版本后退出，不启动计算。`--gpu-info` 等机器查询保持原输出结构。
 
 `-h`、`-help`、`--help` 和 `/?` 显示同一份帮助，按曲线与任务、队列与交接、GPU、CPU/NAF、存档及诊断排列。曲线构造统一使用 `--param e|m0|m2|m3`。
 
-`ecm_cuda.exe` 按实际模数位宽和后端能力选择 CUDA NTT 或 CGBN。`ecm.exe` 提供 CPU 和 OpenCL 路径。CPU 支持 Montgomery/Suyama 与 Edwards，OpenCL 的设备和算子能力按实际构建确定。选项以程序帮助及 [TOML 参考](../ECM_TOML_REFERENCE.zh-CN.md) 为准。
+CUDA 后端按实际模数位宽和设备能力选择 NTT 或 CGBN。CPU 支持 Montgomery/Suyama 与 Edwards，OpenCL 的设备和算子能力按实际构建确定。选项见程序帮助和 [TOML 参考](../ECM_TOML_REFERENCE.zh-CN.md)。
 
 历史覆盖、计时和建表诊断见 [Stage1 环境变量](ENVIRONMENT.md#stage1)。
 

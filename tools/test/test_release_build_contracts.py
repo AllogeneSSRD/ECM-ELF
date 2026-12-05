@@ -105,12 +105,12 @@ class Contracts(unittest.TestCase):
         self.assertEqual(names,{'edwards_512.cu','mont0_512.cu','mont2_512.cu','mont3_512.cu','edwards_17408.cu'})
 
     def test_target_profiles_are_explicit(self):
-        command=f". '{(INTERNAL/'release_profiles.ps1').as_posix()}'; @((Get-EcmReleaseTarget cu11.8),(Get-EcmReleaseTarget cu13.3)) | ConvertTo-Json"
+        command=f". '{(INTERNAL/'release_profiles.ps1').as_posix()}'; @((Get-EcmReleaseTarget cu11.8),(Get-EcmReleaseTarget cu12.6)) | ConvertTo-Json"
         values=json.loads(subprocess.check_output(['powershell','-NoProfile','-ExecutionPolicy','Bypass','-Command',command]))
         self.assertEqual([(v['Name'],v['Version'],v['Ptx'],v['Sass']) for v in values],
-                         [('cu11.8','11.8','50','60'),('cu13.3','13.3','75','80')])
+                         [('cu11.8','11.8','50','60'),('cu12.6','12.6','75','80')])
         self.assertEqual([v['SplitCompile'] for v in values],[1,8])
-        command=f". '{(INTERNAL/'release_profiles.ps1').as_posix()}'; (Get-EcmReleaseTarget cu13.3 isolated).SplitCompile"
+        command=f". '{(INTERNAL/'release_profiles.ps1').as_posix()}'; (Get-EcmReleaseTarget cu12.6 isolated).SplitCompile"
         self.assertEqual(subprocess.check_output(['powershell','-NoProfile','-ExecutionPolicy','Bypass','-Command',command]).strip(),b'1')
 
     def test_source_archive_excludes_private_test_data(self):

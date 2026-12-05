@@ -354,7 +354,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             check(cudaStreamBeginCapture(q,cudaStreamCaptureModeThreadLocal));
             for (unsigned i = 0; i < count; ++i) step(0);
             check(cudaStreamEndCapture(q,&graph.graph));
-            check(cudaGraphInstantiate(&graph.executable,graph.graph,0));
+            check(cudaGraphInstantiateWithFlags(&graph.executable,graph.graph,0));
         }
     };
     const auto zero_end = [](const auto& digits, unsigned i, unsigned last) {

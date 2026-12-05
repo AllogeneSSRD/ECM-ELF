@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <gmp.h>
 #include <ecm/cuda/cgbn.h>
 #include "../point_coop_ladder_launch.h"

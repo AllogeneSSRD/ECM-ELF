@@ -16,9 +16,9 @@ Ubuntu WSL 2 入口为 `build_stage1_wsl_local.sh` 和 `build_stage2_wsl_local.s
 
 ## 独立开发与发布
 
-开发入口为 `build_stage1_dev.ps1/.bat` 与 `build_stage2_dev.ps1/.bat`，使用 `build_cuda_dev/`。旧版独立 worker 编译实现位于 `internal/build_legacy_*.ps1`，供开发、发布和专项诊断使用。发布缓存位于 `build_dev/`，发行包位于 `release/`。
+开发入口为 `build_stage1_dev.ps1/.bat` 与 `build_stage2_dev.ps1/.bat`，使用 `build_cuda_dev/`。独立 worker 编译实现位于 `internal/build_legacy_*.ps1`，供开发和专项诊断使用。Windows 发布复用本机构建的统一宿主及 DLL 目标，默认缓存位于 `build_dev/unified-release/`。
 
-`build_release_cu11.8.bat`、`build_release_cu13.3.bat` 固定传入 CUDA profile 和 `-Jobs 16`，`build_release.ps1/.bat` 支持双包。`build_stage1_release.ps1/.bat` 和 `build_stage2_release.ps1/.bat` 只构建与验证对应阶段。发布 `-VerifyJobs` 默认 8，每检查 10 个单元输出进度。`-SkipBuild` 仍核对编译对象、依赖和发行载荷的身份。 [发布参数与验证](../../docs/usage/BUILD.md#完整发布与按需加载)
+`build_release_cu11.8.bat`、`build_release_cu12.6.bat` 固定传入 CUDA profile 和 `-Jobs 16`，`build_release.ps1/.bat` 支持双包。`build_stage1_release.ps1/.bat` 和 `build_stage2_release.ps1/.bat` 均构建并验证两阶段共用的 CUDA DLL。发布 `-VerifyJobs` 默认 8，用于并行核对发行载荷的摘要。`-SkipBuild` 核对已验证组件的输入、清单和文件摘要。 [发布参数与验证](../../docs/usage/BUILD.md#完整发布与按需加载)
 
 ## 子目录
 

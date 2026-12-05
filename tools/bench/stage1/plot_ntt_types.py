@@ -10,7 +10,7 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from stage1.plot_ntt_cgbn_prime95 import ntt_points, plot
+from stage1.plot_ntt_cgbn_prime95 import ntt_points, ntt_version, plot
 from stage1.plot_ntt_tune import reference_points
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -33,8 +33,9 @@ def main():
     args = parser.parse_args()
 
     points = {}
+    versions = {"cgbn_overlay": "0.63.7"}
     identity = None
-    identity_fields = ("gpu_model", "gpu_uuid", "driver", "executable_sha256", "cuda_sha256",
+    identity_fields = ("version", "gpu_model", "gpu_uuid", "driver", "executable_sha256", "cuda_sha256",
                        "tune_sha256", "target_main_seconds", "rounds")
     for kind in (0, 1, 13, 20):
         report = json.loads((args.matrix / f"type{kind}/summary.json").read_text(encoding="utf-8"))
@@ -46,7 +47,8 @@ def main():
             parser.error(f"type{kind} report is missing samples")
         identity = current
         points[f"type{kind}", ""] = sorted(ntt_points(report, 1_000_000))
-    points["cgbn_overlay", ""] = sorted(reference_points(args.baseline)["cgbn_overlay", "0.63.7"])
+        versions[f"type{kind}"] = ntt_version(report)
+    points["cgbn_overlay", ""] = sorted(reference_points(args.baseline)["cgbn_overlay", versions["cgbn_overlay"]])
 
     args.output.mkdir(parents=True, exist_ok=True)
     for scale in ("log", "linear"):
@@ -59,8 +61,8 @@ def main():
         writer = csv.writer(stream)
         writer.writerow(("series", "version", "mersenne_exponent", "arithmetic_bits",
                          "median_s_per_curve_at_1e6", "min_s_per_curve_at_1e6", "max_s_per_curve_at_1e6"))
-        for (role, version), series in points.items():
-            writer.writerows((role, version, *point) for point in series)
+        for (role, _), series in points.items():
+            writer.writerows((role, versions[role], *point) for point in series)
 
 
 if __name__ == "__main__":

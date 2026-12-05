@@ -104,7 +104,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
     Options o;
     o.worker=launch.worker;
     const auto& ini=launch.path;
-    o.ini=ini.string();
+    o.ini=ini.u8string();
     const auto settings=ecm_config::read_stage2(ecm_config::cli_entries(launch.lines,o.worker,true));
     o.threads=settings.cpu_threads;o.memory=settings.cpu_memory_mib;o.backend=settings.cpu_backend;
     o.tune_runtime=settings.tune_runtime;o.round_b2=settings.b2_round_chain;
@@ -120,7 +120,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
     o.user=settings.result_user;o.computer=settings.result_computer;
     if(settings.has_submission && settings.submission.empty())throw std::runtime_error("empty submission path");
     const auto filename=settings.has_submission?settings.submission:ecm_config::worker_file(settings.submission,o.worker);
-    o.submission=(ini.parent_path()/filename).string();
+    o.submission=(ini.parent_path()/fs::u8path(filename)).u8string();
     for(int i=1;i<argc;++i) {
         std::string key=argv[i];
         if(key=="--version") {

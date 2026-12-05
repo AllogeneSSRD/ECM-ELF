@@ -53,9 +53,9 @@ function Get-EcmLocalOpenCl([string]$RequestedRoot, [string]$DependencyRoot) {
     throw 'OpenCL headers/import library not found; pass -OpenClRoot'
 }
 
-function Get-EcmLocalBuildProfile($Vc, [string]$Generator, [string]$MakeTool) {
+function Get-EcmLocalBuildProfile($Vc, [string]$Generator, [string]$MakeTool, [string]$Role = 'local') {
     $fields = [ordered]@{
-        role='local'; layout='backend-dll-v1'; source_root=$repo; generator=$Generator
+        role=$Role; layout='backend-dll-v1'; source_root=$repo; generator=$Generator
         cmake=$cmake; cmake_sha256=(Get-FileHash -LiteralPath $cmake).Hash
         vcvars=$Vc.VcVars; toolset=$Vc.Version; compiler=$Vc.Compiler
         compiler_sha256=(Get-FileHash -LiteralPath $Vc.Compiler).Hash; gmp_root=$gmpDependency.Root
@@ -92,17 +92,23 @@ function Invoke-EcmLocalBatch([string]$Directory, [string]$Name, [string[]]$Comm
     if ($code) { throw "Local $Name failed ($code). See $log" }
 }
 
-function Build-EcmLocalBackend([ValidateSet('cpu','cuda','opencl')][string]$Backend) {
-    Write-Host "== Local $Backend =="
+function Build-EcmLocalBackend([ValidateSet('cpu','cuda','opencl')][string]$Backend,
+        $ReleaseToolchain = $null, [ValidateSet('local','release')][string]$Role = 'local', [switch]$SkipBuild) {
+    Write-Host "== $Role $Backend =="
     $vc = $hostVc
     $cuda = $null
     if ($Backend -eq 'cuda') {
-        $cuda = Resolve-EcmCudaToolkit -Archs $Arch -CudaRoot $CudaRoot
-        $vc = Resolve-EcmVcEnvironment $cuda -VcVars $VcVars
+        if ($ReleaseToolchain) {
+            $cuda = $ReleaseToolchain.Cuda
+            $vc = $ReleaseToolchain.Vc
+        } else {
+            $cuda = Resolve-EcmCudaToolkit -Archs $Arch -CudaRoot $CudaRoot
+            $vc = Resolve-EcmVcEnvironment $cuda -VcVars $VcVars -MinimumMsc 1930
+        }
     }
     $ninja = Get-EcmLocalNinja $NinjaPath $vc
     $generator = if ($ninja) { 'Ninja' } else { 'NMake Makefiles' }
-    $fields = Get-EcmLocalBuildProfile $vc $generator $ninja
+    $fields = Get-EcmLocalBuildProfile $vc $generator $ninja $Role
     $defs = @('-DCMAKE_BUILD_TYPE=Release','-DCMAKE_TRY_COMPILE_CONFIGURATION=Release',
         '-DECM_STAGE1_DLL_PILOT=ON','-DECM_ENABLE_CUDA=OFF','-DECM_BUILD_TOOLS=OFF',
         '-DECM_BUILD_GUI=OFF','-DECM_BUILD_GUI_V2=OFF','-DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE',
@@ -123,13 +129,20 @@ function Build-EcmLocalBackend([ValidateSet('cpu','cuda','opencl')][string]$Back
     }
     if ($cuda) {
         $target = 'ecm_cuda_module_payload'
+        $architecture = if ($ReleaseToolchain) { $ReleaseToolchain.Target.Sass } else { $Arch }
         $defs += @("-DCMAKE_CUDA_COMPILER=$($cuda.Nvcc)","-DCMAKE_CUDA_HOST_COMPILER=$($vc.Compiler)",
-                   "-DECM_CUDA_ARCHITECTURES=$Arch-real",'-DECM_CUDA_FULL_BUILD=ON',
+                   "-DECM_CUDA_ARCHITECTURES=$architecture-real",'-DECM_CUDA_FULL_BUILD=ON',
                    '-DECM_CUDA_ENABLE_PRAC=ON','-DECM_TIERS=','-DECM_NO_PARAM2=0','-DECM_MERS_FOLD=0')
-        $fields.architecture = $Arch
+        $fields.architecture = $architecture
         $fields.nvcc = $cuda.Nvcc
         $fields.nvcc_sha256 = (Get-FileHash -LiteralPath $cuda.Nvcc).Hash
-        $split = $SplitCompile
+        $split = if ($ReleaseToolchain) { $ReleaseToolchain.Target.SplitCompile } else { $SplitCompile }
+        if ($ReleaseToolchain) {
+            $fields.ptx_architecture = $ReleaseToolchain.Target.Ptx
+            $fields.toolkit = $cuda.VersionText
+            $defs += @("-DECM_CUDA_PTX_ARCH=$($fields.ptx_architecture)", '-DECM_CUDA_COMPRESS=OFF',
+                       '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON')
+        }
         if ($split -gt 1 -and -not ((& $cuda.Nvcc --help) -match '^\s*--split-compile\s')) {
             Write-Host '   This CUDA toolkit uses single-threaded device compilation.'
             $split = 1
@@ -138,6 +151,7 @@ function Build-EcmLocalBackend([ValidateSet('cpu','cuda','opencl')][string]$Back
         if ($split -gt 1) { $defs += "-DCMAKE_CUDA_FLAGS=--split-compile=$split" }
     }
     $build = Get-EcmLocalCache $Backend $fields
+    if ($SkipBuild) { return $build }
     $definitions = ($defs | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $parallel = if ($ninja) { " --parallel $Jobs" } else { '' }
     Invoke-EcmLocalBatch $build $Backend @($vc.Setup,'if errorlevel 1 exit /b 1',
@@ -147,10 +161,11 @@ function Build-EcmLocalBackend([ValidateSet('cpu','cuda','opencl')][string]$Back
     return $build
 }
 
-function Build-EcmLocalGwnum {
-    Write-Host '== Local GWNUM =='
-    $fields = Get-EcmLocalBuildProfile $hostVc 'NMake Makefiles' ''
+function Build-EcmLocalGwnum([ValidateSet('local','release')][string]$Role = 'local', [switch]$SkipBuild) {
+    Write-Host "== $Role GWNUM =="
+    $fields = Get-EcmLocalBuildProfile $hostVc 'NMake Makefiles' '' $Role
     $build = Get-EcmLocalCache 'gwnum' $fields
+    if ($SkipBuild) { return $build }
     $script = Join-Path $repo 'tools/build/build_gwnum_local.ps1'
     Invoke-EcmLocalBatch $build 'gwnum' @($hostVc.Setup,'if errorlevel 1 exit /b 1',
         ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -BuildDir "{1}" -GmpRoot "{2}" -Stage2' -f

@@ -6,6 +6,7 @@ add_custom_command(OUTPUT "${bundle}"
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build/internal/bundle_prpll.py" "${bundle}" "${source}"
     DEPENDS ${bundle_inputs} "${PROJECT_SOURCE_DIR}/tools/build/internal/bundle_prpll.py"
     VERBATIM)
+add_custom_target(ecm_prpll_bundle DEPENDS "${bundle}")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/version.inc" CONTENT "\"6dd3d86112bc-ecm\"\n")
 
 set(core AllocTrac Args clwrap common CycleFile Event FFTConfig File fs Gcd Gpu gpuid Kernel
@@ -14,6 +15,7 @@ set(core AllocTrac Args clwrap common CycleFile Event FFTConfig File fs Gcd Gpu 
 list(TRANSFORM core PREPEND "${source}/")
 list(TRANSFORM core APPEND ".cpp")
 add_library(ecm_prpll_builder STATIC ${core} "${bundle}")
+add_dependencies(ecm_prpll_builder ecm_prpll_bundle)
 set_target_properties(ecm_prpll_builder PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_include_directories(ecm_prpll_builder PRIVATE "${source}" "${source}/cuda" "${native}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(ecm_prpll_builder PRIVATE CUDA_BACKEND ECM_PRPLL_EMBEDDED)
@@ -21,6 +23,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(ecm_prpll_builder PRIVATE CUDA::cuda_driver Threads::Threads)
 if(MSVC)
     file(GLOB_RECURSE runtime "${CUDAToolkit_BIN_DIR}/nvrtc64_*.dll")
+    list(FILTER runtime INCLUDE REGEX [[/nvrtc64_[0-9]+_[0-9]+\.dll$]])
     file(GLOB_RECURSE builtins "${CUDAToolkit_BIN_DIR}/nvrtc-builtins64_*.dll")
     list(LENGTH runtime runtime_count)
     list(LENGTH builtins builtins_count)
