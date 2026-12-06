@@ -34,8 +34,10 @@ inline constexpr unsigned pm1_backend_format=20;
 inline constexpr unsigned length_unit_format=21;
 inline constexpr unsigned edwards_prpll_format=22;
 inline constexpr unsigned edwards_crt_format=23;
+inline constexpr unsigned stage1_probe_format=24;
+inline constexpr unsigned stage1_param_probe_format=25;
 inline constexpr Word length_k=1024;
-inline bool supported_format(Word value){return value>=8 && value<=edwards_crt_format;}
+inline bool supported_format(Word value){return value>=8 && value<=stage1_param_probe_format;}
 inline constexpr const char *matrix_column_order[]={
 #define ECM_STAGE2_TUNE_COLUMN(name) #name,
 #define ECM_STAGE2_TUNE_NTT_COLUMN(name)
@@ -844,7 +846,7 @@ struct Profile {
     Fields metadata;
     TuneComments comments;
     std::map<Word,Fields> conditions;
-    std::vector<Fields> samples,ntt,stage1_ntt,edwards_prpll,pm1_stage1,parallel;
+    std::vector<Fields> samples,ntt,stage1_ntt,edwards_prpll,pm1_stage1,parallel,stage1_probes;
     bool stage1_compacted=false;
     // The CPU Stage2 worker owns these rows. CUDA never uses them as evidence.
     std::string cpu_stage2_tables;
@@ -854,6 +856,24 @@ struct Profile {
         for(const auto &old:conditions)if(old.second==fields)return old.first;
         if(conditions.size()>=256)throw std::runtime_error("too many portable tune conditions");
         const Word id=conditions.empty()?0:conditions.rbegin()->first+1;conditions.emplace(id,fields);return id;
+    }
+    void update_stage1_probe(Fields row) {
+        const auto id=uint(row,"condition"),bits=uint(row,"operand_bits"),batch=uint(row,"batch");
+        const auto torsion=uint(row,"scalar_multiplier");
+        const auto param=optional_uint(row,"montgomery_param");
+        if(!conditions.count(id) || bits<2 || bits>16384 || !batch || batch>512 ||
+           (param!=0 && param!=2 && param!=3) ||
+           (torsion!=1 && torsion!=12) || uint(row,"probe_b1")<2 ||
+           !(real(row,"iter_per_s")>0))
+            throw std::runtime_error("invalid Stage1 Auto B2 tune row");
+        for(auto &old:stage1_probes) {
+            if(uint(old,"condition")!=id || uint(old,"operand_bits")!=bits ||
+               uint(old,"batch")!=batch || uint(old,"scalar_multiplier")!=torsion ||
+               optional_uint(old,"montgomery_param")!=param)continue;
+            if(real(row,"iter_per_s")>real(old,"iter_per_s"))old=std::move(row);
+            return;
+        }
+        stage1_probes.push_back(std::move(row));
     }
     bool update(Fields sample,Word runtime_limit=10,bool fresh=true) {
         if(!conditions.count(uint(sample,"condition")))throw std::runtime_error("unknown measurement condition");
@@ -1152,7 +1172,7 @@ struct Profile {
         Profile out;Fields *table=nullptr;std::string line;
         Fields common;std::vector<std::string> columns;bool parameter_table=false,ntt_table=false,parallel_table=false,legacy_ntt=false,rows=false;
         Word table_key=0,row_count=0;std::set<std::string> sections;bool first=true,columns_seen=false,rows_seen=false;
-        bool cpu_table=false,pm1_table=false;
+        bool cpu_table=false,pm1_table=false,stage1_probe_table=false;
         auto finish=[&]() {
             if(parameter_table && (!columns_seen || !rows_seen || !row_count || rows))
                 throw std::runtime_error("incomplete tune parameter table");
@@ -1196,7 +1216,8 @@ struct Profile {
                 for(size_t i=0;i<columns.size();++i)if(values[i]!="\"\"" && !record.emplace(columns[i],values[i]).second)
                     throw std::runtime_error("tune column duplicates a common field");
                 if(pm1_table || ntt_table)normalize_length(record);
-                if(pm1_table)out.pm1_stage1.push_back(std::move(record));
+                if(stage1_probe_table)out.stage1_probes.push_back(std::move(record));
+                else if(pm1_table)out.pm1_stage1.push_back(std::move(record));
                 else if(parallel_table)out.parallel.push_back(std::move(record));
                 else if(ntt_table) {
                     if(legacy_ntt && uint(record,"condition")!=table_key)
@@ -1223,11 +1244,12 @@ struct Profile {
                 if(!sections.insert(section).second)throw std::runtime_error("duplicate tune table");
                 parallel_table=section=="stage2_parallel";
                 pm1_table=section=="pm1.stage1";
+                stage1_probe_table=section=="stage1_auto_b2";
                 if(section=="profile")table=&out.metadata;
                 else if(section.compare(0,10,"condition.")==0) {
                     if(out.conditions.size()>=256)throw std::runtime_error("too many tune conditions");
                     table=&out.conditions[cost::integer(section.substr(10))];
-                } else if(pm1_table || parallel_table || section=="ntt" || section.compare(0,6,"width.")==0 || section.compare(0,4,"ntt.")==0) {
+                } else if(stage1_probe_table || pm1_table || parallel_table || section=="ntt" || section.compare(0,6,"width.")==0 || section.compare(0,4,"ntt.")==0) {
                     legacy_ntt=section.compare(0,4,"ntt.")==0;
                     ntt_table=section=="ntt" || legacy_ntt;
                     if(legacy_ntt && optional_uint(out.metadata,"format",format)>=14)
@@ -1297,6 +1319,14 @@ struct Profile {
             }
         }
         for(auto s:out.ntt){s["condition"]=std::to_string(remap.at(uint(s,"condition")));normalized.update_ntt(std::move(s),false);}
+        if(!out.stage1_probes.empty() && uint(out.metadata,"format")<stage1_probe_format)
+            throw std::runtime_error("Stage1 Auto B2 rows require tune format 24");
+        for(auto &row:out.stage1_probes) {
+            if(optional_uint(row,"montgomery_param") && uint(out.metadata,"format")<stage1_param_probe_format)
+                throw std::runtime_error("parameterized Stage1 Auto B2 rows require tune format 25");
+            row["condition"]=std::to_string(remap.at(uint(row,"condition")));
+            normalized.update_stage1_probe(std::move(row));
+        }
         Stage1RowIndex stage1_index;
         for (auto& row : out.pm1_stage1) {
             const auto type=optional_uint(row,"pm1_type",1);
@@ -1335,7 +1365,10 @@ struct Profile {
         std::ostringstream out;
         if (!include_comments || comments.empty()) out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n";
         const bool crt=std::any_of(stage1_ntt.begin(),stage1_ntt.end(),[](const Fields& row){return edwards_crt_type(row)!=0;});
-        out<<"[profile]\nformat = "<<(crt ? edwards_crt_format : !edwards_prpll.empty() ? edwards_prpll_format : scaled_length ? length_unit_format : pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
+        const bool parameterized=std::any_of(stage1_probes.begin(),stage1_probes.end(),[](const Fields &row){
+            return optional_uint(row,"montgomery_param")!=0;
+        });
+        out<<"[profile]\nformat = "<<(parameterized ? stage1_param_probe_format : !stage1_probes.empty() ? stage1_probe_format : crt ? edwards_crt_format : !edwards_prpll.empty() ? edwards_prpll_format : scaled_length ? length_unit_format : pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
         for(const auto &c:conditions) {
             out<<"\n[condition."<<c.first<<"]\n";
@@ -1343,6 +1376,7 @@ struct Profile {
         }
         auto emit=[&](const std::string &section,std::vector<Fields> rows,bool ntt) {
             const bool pair=section=="stage2_parallel";
+            const bool stage1_probe=section=="stage1_auto_b2";
             std::set<std::string> names;
             const std::set<std::string> omitted={"target_bits","p","arithmetic_bits","execution_path"};
             for(const auto &s:rows)for(const auto &f:s)if(!omitted.count(f.first))names.insert(f.first);
@@ -1359,6 +1393,13 @@ struct Profile {
             } else for(const char *k:matrix_column_order)if(names.erase(k))columns.push_back(k);
             columns.insert(columns.end(),names.begin(),names.end());
             std::stable_sort(rows.begin(),rows.end(),[&](const Fields &a,const Fields &b){
+                if(stage1_probe) {
+                    if(optional_uint(a,"montgomery_param")!=optional_uint(b,"montgomery_param"))
+                        return optional_uint(a,"montgomery_param")<optional_uint(b,"montgomery_param");
+                    for(const char *k:{"condition","operand_bits","scalar_multiplier","batch"})
+                        if(uint(a,k)!=uint(b,k))return uint(a,k)<uint(b,k);
+                    return false;
+                }
                 if(pair) {
                     for(const char *k:{"condition","target_bits","b2","d","workers","curves","phase_mask"})
                         if(uint(a,k)!=uint(b,k))return uint(a,k)<uint(b,k);
@@ -1400,6 +1441,7 @@ struct Profile {
             emit("pm1.stage1",std::move(rows),true);
         }
         if(!parallel.empty())emit("stage2_parallel",parallel,false);
+        if(!stage1_probes.empty())emit("stage1_auto_b2",stage1_probes,false);
         if(!cpu_stage2_tables.empty())out<<'\n'<<cpu_stage2_tables;
         return include_comments ? comments.restore(out.str()) : out.str();
     }

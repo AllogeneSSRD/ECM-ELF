@@ -6,7 +6,9 @@
 
 使用当前格式8及原生局部搜索比较普通/承载，请使用[承载tune对照工具](README_STAGE2_TUNED_CARRIER.md)。它先完成训练并冻结性能文件，再分别锁定普通或承载，保持自动D。下述`bench_stage2_carrier.py`仍用于固定D的内核/路径对照，两者计时问题不同。
 
-生产Auto B2与tune的权威合同见[Auto B2/tune](../../docs/architecture/AUTO_B2.md)。当前格式8使用首行为列名的`matrix`，不兼容旧Stage2 TOML；每个位宽/B2从默认模型的D开始，以实测均值和样本标准差沿邻档下降。固定B2替代要求优于实测默认D，B1不作为匹配门槛。`tools/test/test_stage2_portable.py`核对矩阵、搜索、非负拟合及CSV；`test_stage2_portable_gpu.py --stage2 <exe> --device <4060编号> --output <新目录>`核对短流程和控制台降噪；不调整硬件设置，不构成生产规模排名验收。
+生产 Auto B2 的接口和计时口径见[Auto B2／tune](../../docs/architecture/AUTO_B2.md)。当前原生验证使用 `tools/test/test_stage2_auto_b2_native.py --exe <联合程序> --device <CUDA设备编号> --output <新目录>`，覆盖吞吐量选择、比例边界和失败保留队列。 `tools/test/test_stage2_portable.py` 核对性能矩阵、搜索、拟合及成本换算。
+
+`plan_auto_b2.py --stage2 <联合程序> --save <保存点> --device <CUDA设备编号> --tune-file <tune.toml> --output <计划.json>` 调用原生 `--plan-only` 并保存实际计划 JSON。可单独指定 `--stage1-tune-file`、`--min-ratio` 和 `--max-ratio`。显式给定 `--short-calibration-seconds` 可在缺样时测量并写入 tune。
 
 本页以下依赖格式2/3/4、采样数组、训练计划或严格scope的分析/验收工具仍用于其声明格式的冻结证据，不是格式8生产选型参考。调用当前exe的旧合同测试需先适配；不能将这些工具中的B1精确匹配要求用于当前生产。它们与原始证据保留以供独立研究和核对。
 
@@ -16,7 +18,7 @@
 
 ## 研究与准备
 
-`merge_stage1_tune_profiles.py --stage2 <生产exe> --input <Stage1成本.toml> --input <另一成本.toml> --output <合并.toml> --evidence <新目录>`整理同设备/策略/重复次数的完整Stage1实测，供INI的`stage1_tune_profile`使用。不查询GPU，不编译或运行曲线；每个输入和合并结果都通过原生离线检查。目标位宽/B1/batch/模数类型/指数模式相同的记录须完全一致，或显式加`--replace-scopes`以最后完整记录替换；不混合统计。未知字段拒绝，路径和摘要只放证据JSON，失败不替换已有输出。`tools/test/test_stage1_tune_merge.py --stage2 <exe> --input <文件>`（至少两个输入）`--output <新目录>`核对范围保留、去重、冲突/策略/身份拒绝及发布保护；所有合成记录只用于私有测试，不作为性能测量。
+`merge_stage1_tune_profiles.py --stage2 <生产exe> --input <Stage1成本.toml> --input <另一成本.toml> --output <合并.toml> --evidence <新目录>`整理同设备/策略/重复次数的完整Stage1实测，供采用 `stage1_tune_profile` 的冻结版本研究使用。不查询GPU，不编译或运行曲线；每个输入和合并结果都通过原生离线检查。目标位宽/B1/batch/模数类型/指数模式相同的记录须完全一致，或显式加`--replace-scopes`以最后完整记录替换；不混合统计。未知字段拒绝，路径和摘要只放证据JSON，失败不替换已有输出。`tools/test/test_stage1_tune_merge.py --stage2 <exe> --input <文件>`（至少两个输入）`--output <新目录>`核对范围保留、去重、冲突/策略/身份拒绝及发布保护；所有合成记录只用于私有测试，不作为性能测量。
 
 完成Auto B2收益测量后，`audit_stage2_tune_auto_profit.py --evidence <完成目录> --output <新目录> [--require-current]`在CPU上独立核对冻结身份、实测T1、每条曲线、重复统计、有限收益和NVML。默认可审计旧版本证据；`--require-current`另要求当前输入与源闭包一致。`tools/test/test_stage2_tune_profit_audit.py --evidence <完成目录> --output <新目录>`对8类损坏的私有证据副本验证拒绝，核对原始目录未变，不运行额外GPU曲线。引擎T2和完整进程墙钟分别保留，自动点与显式固定候选的规划工作量不同，不能直接混合进程收益排名。
 

@@ -17,22 +17,24 @@
 #include "../../../common/stage2/input.h"
 #include "../../../common/stage2/task.h"
 #include "../process.h"
+#include "../backend.h"
 #include "../../../common/stage2/planning/cost_profile.h"
+#include "../../../common/stage2/planning/preplan.h"
 #include "../../../common/stage2/planning/d_search.h"
 #include "../../../common/stage2/planning/tune_search.h"
 #include "../../../common/tune/tune_format.h"
 #include "../../../common/stage2/planning/tune_ecm.h"
 #include "../../../common/stage2/planning/tune_prediction.h"
-#include "../../../common/stage2/planning/tune_auto.h"
 #include "../../../common/stage2/planning/tune_components.h"
 #include "../../../common/stage2/planning/tune_ntt_profile.h"
-#include "../../../common/stage2/planning/stage1_tune_profile.h"
+#include "../../../common/stage2/planning/auto_b2.h"
 #include "../../../common/stage2/planning/portable_model.h"
 #include "../../../common/stage2/planning/width_prediction.h"
 #include "../../../common/stage2/planning/runtime_tune.h"
 #include "../../../common/stage2/geometry.h"
 #include "../../../platform/compute_log.h"
 #include "ecm/io/stage2_checkpoint.h"
+#include "ecm/io/save.h"
 #include "../../../io/json.h"
 #include "ecm/io/results.h"
 #include "../../../io/files.h"
@@ -50,6 +52,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -249,8 +252,8 @@ pt::Shape portable_shape(const Options &o,const Record &r,uint64_t b2,uint64_t d
     portable_point_backends(s);
     {ecm_stage2::GrootLayoutScope layout(o.groot_layout);
 #ifndef ECM_STAGE2_OPENCL
-     s.groot_subtree=o.cost_profile.empty() && ecm_stage2::groot_subtree_supported(s.arithmetic_bits,s.mersenne) &&
-         o.groot_subtree_mode(s.target_bits)==1;
+     s.groot_subtree=ecm_stage2::groot_subtree_supported(s.arithmetic_bits,s.mersenne) &&
+          (o.selected_groot_subtree>=0?o.selected_groot_subtree:o.groot_subtree_mode(s.target_bits))==1;
      s.groot_balanced=ecm_stage2::select_groot_layout(w,s.giant_points(),p,int(s.arithmetic_bits),portable_query);}
 #else
      s.groot_balanced=false;}
@@ -269,8 +272,9 @@ static const et::Fields *preferred_subtree_sample(pt::Estimator &model,pt::Shape
 }
 
 void resolve_groot_subtree(Options &o,const Record &r) {
+    if(o.auto_requested_b2)return;
 #ifndef ECM_STAGE2_OPENCL
-    if(o.d && o.cost_profile.empty()) {
+    if(o.d) {
         const auto shape=portable_shape(o,r,o.b2,o.d,o.carrier_exponent);
         if(!ecm_stage2::groot_subtree_supported(shape.arithmetic_bits,shape.mersenne)) {o.selected_groot_subtree=0;return;}
         const auto mode=o.groot_subtree_mode(shape.target_bits);
@@ -291,7 +295,7 @@ void resolve_groot_subtree(Options &o,const Record &r) {
 }
 bool portable_runtime_candidate_admit(const Options&,const Record&,pt::Shape&,std::string&,bool *hit=nullptr);
 ecm_stage2::Word portable_runtime_bound_limit(const Options &o) {
-    return o.auto_b2 && o.auto_max?o.auto_max:ecm_stage2::Word(INT64_MAX)-8192;
+    return o.auto_b2?(o.auto_max?o.auto_max:pt::default_b2_max):ecm_stage2::Word(INT64_MAX)-8192;
 }
 bool portable_runtime_bounds(const Options &o,pt::Shape &shape) {
     if(!pt::runtime_bounds(shape,o.b2,o.b2_round_chain,portable_runtime_bound_limit(o)))return false;
@@ -356,6 +360,7 @@ bool portable_admit(const Options &o,const Record &r,pt::Shape &s,std::string &p
     // Native admission can choose a different chunk from the coarse estimate.
     // Keep permission until that final geometry has been checked.
     ecm_stage2::GiantPolicyScope point_scope(o.giant_tail_balance?1:0,s.chain_block);
+    ecm_stage2::GrootSubtreeScope subtree_scope(s.groot_subtree);
     const int code=portable_native_plan(o,r,s.b2,s.d,s.carrier,plan,int(s.groot_balanced));
     if(code==3)return false;
     if(code)
@@ -513,7 +518,7 @@ RuntimeTuneObservation prepare_runtime_tune(const Options &o,const Record &r) {
     // Selection normally fixes D. A protected legacy fallback may leave it 0.
     const auto d=o.d?o.d:portable_legacy_d(o,r,o.b2,o.carrier_exponent,false);
     auto shape=portable_shape(o,r,o.b2,d,o.carrier_exponent);pt::Work work;
-    if(!engine.cached_work(shape,work) || (work.p<512 && !(o.has_d && o.d)) || !work.exact_topology)return result;
+    if(!engine.cached_work(shape,work) || (work.p<512 && !o.auto_requested_b2 && !(o.has_d && o.d)) || !work.exact_topology)return result;
     std::string plan;bool cache_hit=false;
     const bool admitted=portable_runtime_admit(o,r,shape,plan,&cache_hit);result.plan_cache_hits=cache_hit?1:0;
     if(!admitted || engine.runtime_statistics(shape,true).count>=o.runtime_samples)return result;
@@ -1117,56 +1122,335 @@ std::string portable_width_select(Options &o,const Record &r) {
         ",\"B1\":"+std::to_string(r.b1)+",\"B2\":"+std::to_string(o.b2)+
         ",\"memory_rejected\":"+std::to_string(rejected)+",\"alternatives\":["+alternatives+"],"+details;
 }
-std::string portable_select(Options &o,const Record &r,bool automatic) {
+static fs::path auto_stage1_executable() {
+    const auto folder=executable().parent_path();
+    for(const auto *name:{"ecm.exe","ecm_cuda.exe"})
+        if(fs::is_regular_file(folder/name))return folder/name;
+    throw std::runtime_error("Auto B2 cannot find the adjacent Stage1 executable");
+}
+
+static DWORD run_stage1_tune_process(const fs::path &exe,std::wstring command,
+                                     std::chrono::steady_clock::time_point deadline,
+                                     const fs::path &directory={},HANDLE input=nullptr,HANDLE output=nullptr) {
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb=sizeof(STARTUPINFOW);
+    std::vector<std::byte> attributes;
+    HANDLE inherited[]={input,output};
+    DWORD flags=0;
+    if(input && output) {
+        startup.StartupInfo.cb=sizeof(startup);
+        startup.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput=input;
+        startup.StartupInfo.hStdOutput=startup.StartupInfo.hStdError=output;
+        SIZE_T bytes=0;
+        InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+        attributes.resize(bytes);
+        startup.lpAttributeList=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+        if(!InitializeProcThreadAttributeList(startup.lpAttributeList,1,0,&bytes))
+            throw std::runtime_error("cannot initialize Stage1 tune process attributes");
+        if(!UpdateProcThreadAttribute(startup.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            inherited,sizeof(inherited),nullptr,nullptr)) {
+            DeleteProcThreadAttributeList(startup.lpAttributeList);
+            throw std::runtime_error("cannot restrict Stage1 tune input and output handles");
+        }
+        flags=EXTENDED_STARTUPINFO_PRESENT|CREATE_NO_WINDOW;
+    }
+    PROCESS_INFORMATION process{};
+    const bool started=CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,input&&output,flags,
+        nullptr,directory.empty()?nullptr:directory.c_str(),&startup.StartupInfo,&process);
+    if(startup.lpAttributeList)DeleteProcThreadAttributeList(startup.lpAttributeList);
+    if(!started)throw std::runtime_error("cannot start Stage1 short tune");
+    Handle worker,thread;worker.value=process.hProcess;thread.value=process.hThread;
+    for(;;) {
+        const auto status=WaitForSingleObject(worker.value,100);
+        if(status==WAIT_OBJECT_0)break;
+        if(status!=WAIT_TIMEOUT || stop_requests ||
+           (inherited_stop_event && WaitForSingleObject(inherited_stop_event,0)==WAIT_OBJECT_0) ||
+           std::chrono::steady_clock::now()>=deadline) {
+            TerminateProcess(worker.value,1);
+            WaitForSingleObject(worker.value,5000);
+            throw std::runtime_error("Stage1 short tune stopped or exceeded its deadline");
+        }
+    }
+    DWORD code=1;
+    if(!GetExitCodeProcess(worker.value,&code))throw std::runtime_error("cannot read Stage1 short tune status");
+    return code;
+}
+
+static void short_auto_stage1_ntt(const Options &o,unsigned bits,int device,uint64_t b1,bool edwards) {
+    const auto exe=auto_stage1_executable();
+    auto command=quote(exe.wstring())+L" stage1 --target gpu --gpu-backend cuda --gpu-algorithm ntt --param "+
+        (edwards?L"e":L"m0");
+    if(!o.stage1_tune_config.empty())command+=L" --config "+quote(fs::path(o.stage1_tune_config).wstring());
+    command+=L" --worker "+std::to_wstring(o.worker)+L" -d "+std::to_wstring(device)+
+        (edwards?L" --tune ntt,repeat=1:1,naf=6":L" --tune ntt,repeat=1:1")+
+        L" --tune-exact-width --bits "+std::to_wstring(bits)+
+        L" --tune-file "+quote(fs::path(o.stage1_tune_file).wstring())+
+        L" --tune-seconds "+std::to_wstring(o.short_budget)+L" "+std::to_wstring(std::min<uint64_t>(b1,5000000000ull));
+    std::cout<<"stage1_auto_b2_short_tune: backend=ntt bits="<<bits<<" device="<<device<<" seconds="<<o.short_budget<<std::endl;
+    if(run_stage1_tune_process(exe,std::move(command),std::chrono::steady_clock::now()+std::chrono::seconds(o.short_budget+30)))
+        throw std::runtime_error("Stage1 NTT short tune failed");
+}
+
+struct AutoStage1Scratch {
+    fs::path path;
+    explicit AutoStage1Scratch(const fs::path &directory):path(directory/(".ecm-stage1-auto-b2-"+
+        std::to_string(GetCurrentProcessId())+"-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
+        fs::create_directories(directory);
+        if(!fs::create_directory(path))throw std::runtime_error("cannot create private Stage1 tune directory");
+    }
+    ~AutoStage1Scratch() {std::error_code ignored;fs::remove_all(path,ignored);}
+};
+
+static void short_auto_stage1_cgbn(const Options &o,const Record &r,unsigned bits,int device,
+                                  const EcmStage2DeviceInfo &info,unsigned param,mpz_srcptr n) {
+    const auto exe=auto_stage1_executable();
+    const fs::path path(o.stage1_tune_file);
+    AutoStage1Scratch scratch(path.parent_path());
+    const auto config=scratch.path/"probe.toml",input=scratch.path/"modulus.txt";
+    const auto save=scratch.path/"probe.save",log=scratch.path/"probe.log";
+    const bool times12=o.stage1_exponent=="choose12";
+    const auto probe_b1=std::min<uint64_t>(r.b1,4096);
+    {
+        std::ofstream settings(config), modulus(input);
+        settings<<"config_version = 4\n[shared]\nlog_file = \"\"\ntune_file = \"\"\n"
+                  "[stage1]\nhandoff_mode = \"off\"\ncheckpoint_interval_seconds = 0\n"
+                  "cuda_montgomery_chain = \"ladder\"\n";
+        modulus<<"0x"<<r.n<<'\n';
+        if(!settings || !modulus)throw std::runtime_error("cannot prepare Stage1 CGBN tune");
+    }
+    std::vector<et::Fields> measurements;
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(o.short_budget);
+    std::cout<<"stage1_auto_b2_short_tune: backend=cgbn bits="<<bits<<" device="<<device<<" seconds="<<o.short_budget<<std::endl;
+    const std::set<unsigned> batches{std::min(64u,o.stage1_tune_max_batch),
+        std::min(256u,o.stage1_tune_max_batch),o.stage1_tune_max_batch};
+    for(unsigned batch:batches) {
+        if(!batch || std::chrono::steady_clock::now()>=deadline)break;
+        std::error_code ignored;fs::remove(save,ignored);
+        SECURITY_ATTRIBUTES inherit{sizeof(inherit),nullptr,TRUE};
+        auto command=quote(exe.wstring())+L" stage1 --config "+quote(config.wstring())+
+            L" --target gpu --gpu-backend cuda --gpu-algorithm cgbn --param m"+std::to_wstring(param)+L" -sigma 26 --lcm "+
+            (times12?L"12":L"1")+L" -d "+std::to_wstring(device)+L" -gpucurves "+std::to_wstring(batch)+
+            L" -save "+quote(save.wstring())+L" "+std::to_wstring(probe_b1)+L" 0";
+        {
+            Handle in,out;
+            in.value=CreateFileW(input.c_str(),GENERIC_READ,FILE_SHARE_READ,&inherit,OPEN_EXISTING,0,nullptr);
+            out.value=CreateFileW(log.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&inherit,CREATE_ALWAYS,0,nullptr);
+            if(in.value==INVALID_HANDLE_VALUE || out.value==INVALID_HANDLE_VALUE)
+                throw std::runtime_error("cannot open Stage1 CGBN tune streams");
+            if(run_stage1_tune_process(exe,std::move(command),deadline+std::chrono::seconds(15),scratch.path,in.value,out.value))continue;
+        }
+        if(!fs::is_regular_file(save))continue;
+        auto range=ecm_save::inspect_range(save.string(),0,batch);
+        if(range.records.size()!=batch)continue;
+        std::vector<uint64_t> sigmas(batch);
+        std::iota(sigmas.begin(),sigmas.end(),uint64_t(26));
+        ecm_save::validate_batch(range,n,probe_b1,int(param),sigmas);
+        std::ifstream stream(log);
+        double ms=0;
+        for(std::string line;std::getline(stream,line);) {
+            constexpr std::string_view prefix="GPU stage1 returned: 0 gputime=";
+            if(const auto pos=line.find(prefix);pos!=line.npos) {
+                std::istringstream timing(line.substr(pos+prefix.size()));
+                timing.imbue(std::locale::classic());timing>>ms;
+            }
+        }
+        if(!(ms>0) || !std::isfinite(ms))continue;
+        et::Fields row{
+            {"operand_bits",std::to_string(bits)},{"probe_b1",std::to_string(probe_b1)},
+            {"scalar_multiplier",times12?"12":"1"},{"batch",std::to_string(batch)},
+            {"iter_per_s",pt::numeric(batch*pt::auto_stage1_ladder_steps(probe_b1,times12)*1000/ms)}};
+        if(param)row["montgomery_param"]=std::to_string(param);
+        pt::stamp_provenance(row);
+        measurements.push_back(std::move(row));
+    }
+    if(measurements.empty())throw std::runtime_error("Stage1 CGBN short tune completed no qualified throughput samples");
+    ecm_io::TuneFileWriter writer(path);
+    auto profile=portable_snapshot(path,writer.read());
+    const auto id=std::to_string(profile.condition({{"uuid_hex",json_string(info.uuid_hex)}}));
+    for(auto &row:measurements) {
+        row["condition"]=id;
+        profile.update_stage1_probe(std::move(row));
+    }
+    writer.write(profile.serialize());
+}
+
+static pt::Stage1Throughput auto_stage1_throughput(const Options &o,const Record &r,mpz_srcptr n,
+                                                  const pt::Profile &stage2_profile) {
+    const auto param=o.preplan?o.preplan_param:0;
+    const bool edwards=param==ecm_stage2::preplan::edwards_param;
+    if(param==1)throw std::runtime_error("PARAM1 Stage1 executor unavailable");
+    if(o.stage1_tune_file.empty())throw std::runtime_error("Auto B2 requires a Stage1 tune file path");
+    const auto device=o.stage1_tune_device<0?o.device:o.stage1_tune_device;
+    EcmStage2DeviceInfo info;
+    if(ecm_cuda_stage2_device_info(device,&info))throw std::runtime_error("cannot query the Stage1 tuning device");
+    const auto target_bits=unsigned(mpz_sizeinbase(n,2));
+    const bool full_mersenne=mpz_scan0(n,0)==target_bits;
+    auto ntt_bits=full_mersenne?target_bits:o.inferred_carrier;
+    if(ntt_bits && !full_mersenne) {
+        Big carrier;
+        if(ntt_bits>=2 && ntt_bits<=ecm_stage1::stage1_ntt_max_exponent) {
+            mpz_setbit(carrier.z,ntt_bits);mpz_sub_ui(carrier.z,carrier.z,1);
+            if(!mpz_divisible_p(carrier.z,n))ntt_bits=0;
+        }
+    }
+    const bool ntt_eligible=(param==0 || edwards) && ntt_bits>=ecm_stage1::stage1_ntt_min_exponent &&
+        ntt_bits<=ecm_stage1::stage1_ntt_max_exponent;
+    const auto configured=uint64_t(o.stage1_tune_memory_mib)*1048576;
+    const auto device_budget=o.preplan?info.total_bytes:info.free_bytes;
+    const auto memory=configured?std::min(configured,device_budget):device_budget;
+    const bool times12=o.stage1_exponent=="choose12";
+    auto lookup=[&](const pt::Profile &profile) {
+        const auto cgbn=edwards?pt::Stage1Throughput{}:pt::auto_stage1_probe_cost(profile,info.uuid_hex,target_bits,r.b1,
+            times12,o.stage1_tune_max_batch,unsigned(param));
+        if(ntt_eligible) {
+            const auto ntt=pt::auto_stage1_cost(profile,info.uuid_hex,ntt_bits,r.b1,times12,o.stage1_tune_max_batch,
+                memory,edwards,o.preplan);
+            if(ntt.batch && (!cgbn.batch || ntt.seconds<=cgbn.seconds))return ntt;
+        }
+        return cgbn;
+    };
+    auto best=o.stage1_tune_file==o.tune_profile?lookup(stage2_profile):
+        lookup(portable_read(fs::path(o.stage1_tune_file)));
+    if(!best.batch && o.short_calibration) {
+        if(ntt_eligible) {
+            try {short_auto_stage1_ntt(o,ntt_bits,device,r.b1,edwards);}
+            catch(const std::exception &error) {
+                if(stop_requests || (inherited_stop_event && WaitForSingleObject(inherited_stop_event,0)==WAIT_OBJECT_0))throw;
+                std::cout<<"stage1_auto_b2_ntt_unavailable: "<<error.what()<<std::endl;
+            }
+        }
+        best=lookup(portable_read(fs::path(o.stage1_tune_file)));
+        if(!best.batch && !edwards) {
+            short_auto_stage1_cgbn(o,r,target_bits,device,info,unsigned(param),n);
+            best=lookup(portable_read(fs::path(o.stage1_tune_file)));
+        }
+    }
+    if(!best.batch)throw std::runtime_error("no qualified Stage1 throughput tune for Auto B2 on CUDA device "+
+        std::to_string(device)+" (target "+std::to_string(target_bits)+" bits): "+o.stage1_tune_file);
+    return best;
+}
+std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEstimate *estimate=nullptr) {
+    auto *preview=o.preplan?estimate:nullptr;
     if(!automatic && o.prediction_policy=="model")return portable_width_select(o,r);
-    if(o.tune_profile.empty() && o.prediction_policy!="model")return {};
-    if(!fs::is_regular_file(o.tune_profile) && o.prediction_policy!="model" &&
+    if(!preview && o.tune_profile.empty() && o.prediction_policy!="model")return {};
+    if(!preview && !fs::is_regular_file(o.tune_profile) && o.prediction_policy!="model" &&
        (o.queue_tune_observation.empty() || o.queue_tune_observation=="null")) {
         if(automatic)throw std::runtime_error("Auto B2 needs a tune summary; enable short calibration or supply a profile");
         return "{\"type\":\"tune_selection\",\"selected\":false,\"reason\":\"missing_profile\"}";
     }
     const auto profile=read_runtime_profile(o);const auto condition=portable_condition(o);
+    if(preview && profile.samples.empty())o.prediction_policy="model";
     pt::Estimator estimator(profile,condition,pt::Ignore::parse(o.tune_ignore),portable_query,o.runtime_prepare_cache,o.tune_min_repeats);
     pt::WidthPredictor width_predictor(estimator);
-    double t1=o.stage1_seconds;std::string t1_source="provided_per_curve";
+    const auto high=o.auto_max?o.auto_max:pt::default_b2_max;
+    if(automatic && (r.b1>=high || o.auto_min>high || high>uint64_t(INT64_MAX)-8192))
+        throw std::runtime_error("Auto B2 has an invalid search interval");
+    const auto low=std::max(r.b1+1,o.auto_min);
     Big n;mpz_set_str(n.z,r.n.c_str(),16);const unsigned bits=unsigned(mpz_sizeinbase(n.z,2));
-    if(automatic && !(t1>0) && !o.stage1_csv.empty()) {
-        const auto prediction=ecm_stage2::stage1_cost::Table::load(o.stage1_csv).predict(bits,double(r.b1),double(o.stage1_mhz),o.stage1_exponent);
-        t1=prediction.seconds;t1_source="csv_"+prediction.source+(prediction.crosses_tpi?"_cross_tpi":"");
-    }
-    if(automatic && !(t1>0) && !o.stage1_profile.empty()) {
-        const auto old=et::Stage1Profile::load(o.stage1_profile);
-        auto ign=pt::Ignore::parse(o.tune_ignore);ign.backend=ign.environment=true;
-        if(!pt::matches(old.device,condition,ign))throw std::runtime_error("Stage1 cost conditions rejected by tune-ignore policy");
-        Big plus;mpz_add_ui(plus.z,n.z,1);const auto kind=json_string(mpz_popcount(plus.z)==1?"mersenne":"generic");
-        const et::Fields *anchor=nullptr;double distance=std::numeric_limits<double>::infinity();
-        const auto requested=ecm_stage2::stage1_cost::tier(bits);
-        for(const auto &s:old.samples)if(et::uint(s,"batch")==o.stage1_batch && et::required(s,"modulus_kind")==kind &&
-            et::required(s,"exponent")==json_string(o.stage1_exponent)) {
-            const auto container=ecm_stage2::stage1_cost::tier(unsigned(et::uint(s,"target_bits")));
-            const double d=std::abs(std::log2(double(requested.bits)/container.bits))+(container.tpi!=requested.tpi?2:0);
-            if(d<distance){distance=d;anchor=&s;}
+    if(automatic && !portable_calibration_width(r,o.carrier_exponent))
+        throw std::runtime_error("Auto B2 exceeds the supported Stage2 cost-model width");
+    pt::Stage1Throughput stage1;
+    if(automatic) {
+        try {stage1=auto_stage1_throughput(o,r,n.z,profile);}
+        catch(const std::exception& error) {
+            if(!preview || stop_requests || (inherited_stop_event && WaitForSingleObject(inherited_stop_event,0)==WAIT_OBJECT_0))throw;
+            preview->stage1_unavailable=error.what();
         }
-        if(!anchor)throw std::runtime_error("no Stage1 cost anchor for batch/type/exponent");
-        const auto container=ecm_stage2::stage1_cost::tier(unsigned(et::uint(*anchor,"target_bits")));
-        t1=et::real(*anchor,"mean_seconds")*double(r.b1)/et::uint(*anchor,"b1")*
-            double(requested.bits)*requested.bits/(double(container.bits)*container.bits);
-        t1_source="legacy_profile_scaled_estimate";
     }
-    if(automatic && (!(t1>0) || !std::isfinite(t1)))throw std::runtime_error("Auto B2 needs Stage1 seconds/curve, cost CSV, or a Stage1 profile");
-    const unsigned factor=o.factor_bits?unsigned(o.factor_bits):ecm_stage2::probability::recommended_factor_bits(double(r.b1),bits);
+    const double t1=stage1.seconds;
+    const pt::AutoTimeRange time_range{t1,t1>0?o.auto_ratio_min:0,t1>0?o.auto_ratio_max:0};
+    const double factor=o.preplan_digits?ecm_stage2::preplan::Tier{o.preplan_digits,true}.model_bits():
+        o.factor_bits?double(o.factor_bits):unsigned(ecm_stage2::probability::recommended_factor_bits(double(r.b1),bits));
+    const auto delta=ecm_stage2::preplan::smoothness(preview?o.preplan_param:0);
+    const double gmp_seed=std::pow(11.*double(r.b1)/6.,1.43);
+    uint64_t reference=0;
+    if(estimate) {
+        estimate->factor_bits=factor;
+        estimate->stage1_seconds=t1;
+        estimate->stage1_batch=stage1.batch;
+        estimate->stage1_source=stage1.source;
+        estimate->stage1_source_bits=stage1.source_bits;
+        estimate->stage1_source_b1=stage1.source_b1;
+        if(preview && !stage1.batch) {
+            const auto preset=ecm_stage2::preplan::standard_bounds(o.preplan_digits?
+                ecm_stage2::preplan::Tier{o.preplan_digits,true}:ecm_stage2::preplan::Tier{unsigned(factor),false});
+            reference=preset.b2?std::clamp(preset.b2,low,high):
+                std::clamp(uint64_t(std::clamp(gmp_seed,double(low),double(high))),low,high);
+            preview->reference_b2=reference;
+        }
+    }
     std::vector<uint64_t> ds=pt::grid(10).ds;
     if(o.has_d && o.d)ds={o.d};
     std::vector<uint64_t> b2s;
     if(automatic) {
-        const auto low=std::max(r.b1+1,o.auto_min),high=o.auto_max?o.auto_max:pt::default_b2_max;
-        if(low>high || high>uint64_t(INT64_MAX)-8192)throw std::runtime_error("Auto B2 has an invalid search interval");
         for(unsigned i=0;i<=48;++i)b2s.push_back(i==48?high:std::max(low,uint64_t(std::exp(std::log(double(low))+
             (std::log(double(high))-std::log(double(low)))*i/48))));
+        if(gmp_seed>=double(low) && gmp_seed<double(high))b2s.push_back(uint64_t(gmp_seed));
+        if(reference)b2s.push_back(reference);
         for(const auto &s:profile.samples){const auto b=et::uint(s,"b2");if(b>=low && b<=high)b2s.push_back(b);}
         std::sort(b2s.begin(),b2s.end());b2s.erase(std::unique(b2s.begin(),b2s.end()),b2s.end());
     } else b2s={o.b2};
-    struct Candidate {pt::Shape shape;pt::Estimate estimate;double score=0,probability=0;};
+    struct Candidate {
+        pt::Shape shape;pt::Estimate estimate;
+        uint64_t requested=0;
+        double score=0,probability=0,violation=0;
+    };
+    auto route_key=[](const pt::Shape &shape) {
+        auto route=shape;
+        route.b1=route.b2=0;
+        return route.key();
+    };
+    std::map<pt::Shape::Key,std::vector<const et::Fields *>> observations;
+    if(automatic)for(const auto *sample:estimator.runtime_samples)
+        if(et::uint(*sample,"repeats")>=estimator.minimum_repeats)
+            observations[route_key(estimator.shape(*sample))].push_back(sample);
+    auto score_plan=[&](Candidate &c) {
+        if(automatic) {
+            c.probability=ecm_stage2::probability::success(double(r.b1),double(c.shape.b2),factor,delta);
+            const auto stats=estimator.runtime_statistics(c.shape);
+            double check=c.estimate.anchor && c.estimate.exact?
+                pt::optional_real(*c.estimate.anchor,"point_check_seconds"):0.;
+            if(stats.count>=estimator.minimum_repeats) {
+                c.estimate.seconds=stats.seconds;c.estimate.stddev=stats.stddev;
+                c.estimate.relative_error=0;c.estimate.rank=stats.seconds+2*stats.stddev;c.estimate.exact=true;
+                c.estimate.model="auto_runtime_shape_mean";
+                check=stats.point_check_seconds;
+            } else if(!c.estimate.exact) {
+                const et::Fields *nearby=nullptr;
+                double distance=1.;
+                const auto match=observations.find(route_key(c.shape));
+                if(match!=observations.end())for(const auto *sample:match->second) {
+                    const double separation=std::abs(std::log2(double(et::uint(*sample,"b2"))/double(c.shape.b2)));
+                    if(separation<distance){distance=separation;nearby=sample;}
+                }
+                pt::Work work;
+                if(nearby && estimator.cached_work(c.shape,work)) {
+                    const double measured=et::real(*nearby,"mean_seconds");
+                    const double prediction=estimator.scaled(*nearby,c.shape,work);
+                    if(prediction>0 && std::isfinite(prediction)) {
+                        const double stddev=et::real(*nearby,"stddev_seconds")*prediction/measured;
+                        c.estimate.seconds=prediction;c.estimate.stddev=stddev;
+                        c.estimate.rank=prediction*(1+c.estimate.relative_error)+2*stddev;
+                        c.estimate.model="auto_runtime_nearby_b2";
+                        check=pt::optional_real(*nearby,"point_check_seconds");
+                    }
+                }
+            }
+            c.estimate.seconds+=check;
+            c.estimate.rank+=check;
+            // With no Stage1 timing a preview can admit a coverage reference,
+            // but cannot rank full-curve return or enforce a wall-time ratio.
+            c.score=reference?-std::abs(std::log(double(c.shape.b2)/double(reference))):
+                c.probability/(t1+o.ratio_adjust*c.estimate.rank);
+            c.violation=time_range.violation(c.estimate.seconds,c.estimate.rank);
+        } else c.score=-c.estimate.rank;
+    };
+    auto better=[](const Candidate &a,const Candidate &b) {
+        if(a.violation!=b.violation)return a.violation<b.violation;
+        if(a.score!=b.score)return a.score>b.score;
+        return a.estimate.rank<b.estimate.rank;
+    };
     std::vector<Candidate> candidates;
     const auto carriers=portable_carriers(o,r);
     std::map<std::pair<uint64_t,unsigned>,const et::Fields*> baselines;
@@ -1207,53 +1491,184 @@ std::string portable_select(Options &o,const Record &r,bool automatic) {
                 {et::real(*base,"mean_seconds"),et::real(*base,"stddev_seconds")}))
             paired_ds[{b,carrier}].insert(et::uint(s,"d"));
     }
-    for(auto b:b2s)for(auto d:ds)for(auto carrier:carriers)
-    for(auto shape:portable_layout_variants(o,portable_shape(o,r,b,d,carrier),estimator)) {
-        if(automatic && !(o.has_d && o.d) && !default_ds.at({b,carrier}))continue;
-        const bool paired=!automatic && !(o.has_d && o.d);
-        if(paired && !paired_ds[{b,carrier}].count(d))continue;
-        pt::Estimate e;
-        if(paired) {
-            // Only paired measurements can replace the default planner. A
-            // sparse extrapolation is useful for scheduling tune, not a win.
-            std::string trial_plan;if(!portable_admit(o,r,shape,trial_plan))continue;
-            const auto base=baselines.at({b,carriers.front()}),trial=estimator.observed(shape);
-            if(!base || !trial || !pt::LocalSearch::improves(
-                {et::real(*trial,"mean_seconds"),et::real(*trial,"stddev_seconds")},
-                {et::real(*base,"mean_seconds"),et::real(*base,"stddev_seconds")}))continue;
-            e.seconds=et::real(*trial,"mean_seconds");e.stddev=et::real(*trial,"stddev_seconds");
-            e.rank=e.seconds+2*e.stddev;e.exact=true;e.model="paired_measured_d_v1";
-            e.anchor=trial;e.anchors=1;
-            e.validated=pt::optional_uint(*trial,"validation_count")>0 &&
-                pt::matches(profile.conditions.at(et::uint(*trial,"condition")),condition,pt::Ignore{});
-            e.relative_error=e.validated?pt::optional_real(*trial,"validation_max_relative_error"):.25;
-        } else {
-            pt::WidthEstimate reusable;
-            if(o.prediction_policy=="model") {if(!width_predictor.predict(shape,reusable))continue;e=reusable;}
-            else if(!estimator.predict(shape,e))continue;
-            if(automatic && !(o.has_d && o.d) && d!=default_ds.at({b,carrier}) &&
-                !e.exact && (o.prediction_policy=="model"?!reusable.region_covered:std::string(e.model)!="portable_nonnegative_v1"))continue;
+    auto propose=[&](uint64_t b,uint64_t d,unsigned carrier,bool refine) {
+        const auto baseline=default_ds.find({b,carrier});
+        if(automatic && !refine && !(o.has_d && o.d) &&
+           (baseline==default_ds.end() || !baseline->second))return;
+        const auto initial=portable_shape(o,r,b,d,carrier);
+        auto shapes=portable_layout_variants(o,initial,estimator);
+        if(automatic && o.groot_subtree_mode(initial.target_bits)<0 &&
+           ecm_stage2::groot_subtree_supported(initial.arithmetic_bits,initial.mersenne)) {
+            const auto regular=shapes;
+            for(auto subtree:regular) {
+                subtree.groot_subtree=true;
+                if(estimator.observed(subtree))shapes.push_back(subtree);
+            }
         }
-        const double probability=automatic?ecm_stage2::probability::success(double(r.b1),double(b),factor):0;
-        const double score=automatic?probability/(t1+o.ratio_adjust*e.rank):-e.rank;
-        candidates.push_back({shape,e,score,probability});
+        for(auto shape:shapes) {
+            const bool paired=!automatic && !(o.has_d && o.d);
+            if(paired && !paired_ds[{b,carrier}].count(d))continue;
+            if(automatic && o.b2_round_chain) {
+                auto request=o;request.b2=b;
+                if(!portable_runtime_bounds(request,shape))continue;
+            }
+            pt::Estimate e;
+            if(paired) {
+                // Only paired measurements can replace the default planner. A
+                // sparse extrapolation is useful for scheduling tune, not a win.
+                std::string trial_plan;if(!portable_admit(o,r,shape,trial_plan))continue;
+                const auto base=baselines.at({b,carriers.front()}),trial=estimator.observed(shape);
+                if(!base || !trial || !pt::LocalSearch::improves(
+                    {et::real(*trial,"mean_seconds"),et::real(*trial,"stddev_seconds")},
+                    {et::real(*base,"mean_seconds"),et::real(*base,"stddev_seconds")}))continue;
+                e.seconds=et::real(*trial,"mean_seconds");e.stddev=et::real(*trial,"stddev_seconds");
+                e.rank=e.seconds+2*e.stddev;e.exact=true;e.model="paired_measured_d_v1";
+                e.anchor=trial;e.anchors=1;
+                e.validated=pt::optional_uint(*trial,"validation_count")>0 &&
+                    pt::matches(profile.conditions.at(et::uint(*trial,"condition")),condition,pt::Ignore{});
+                e.relative_error=e.validated?pt::optional_real(*trial,"validation_max_relative_error"):.25;
+            } else {
+                pt::WidthEstimate reusable;
+                if(o.prediction_policy=="model") {if(!width_predictor.predict(shape,reusable))continue;e=reusable;}
+                else if(!estimator.predict(shape,e))continue;
+                if(automatic && !refine && !(o.has_d && o.d) && d!=baseline->second &&
+                    !e.exact && (o.prediction_policy=="model"?!reusable.region_covered:std::string(e.model)!="portable_nonnegative_v1"))continue;
+            }
+            Candidate candidate{shape,e,b};
+            score_plan(candidate);
+            candidates.push_back(std::move(candidate));
+        }
+    };
+    for(auto b:b2s)for(auto d:ds)for(auto carrier:carriers)propose(b,d,carrier,false);
+    if(automatic && !candidates.empty()) {
+        std::stable_sort(candidates.begin(),candidates.end(),better);
+        std::set<std::tuple<uint64_t,uint64_t,unsigned>> refinements;
+        std::set<uint64_t> seed_bounds;
+        for(const auto &seed:candidates) {
+            if(!seed_bounds.insert(seed.requested).second)continue;
+            const auto d=seed.shape.d;
+            const auto block=d*ecm_stage2::d_catalog::degree(d);
+            auto add=[&](double proposal) {
+                if(std::isfinite(proposal))
+                    refinements.emplace(std::clamp(uint64_t(std::clamp(proposal,double(low),double(high))),low,high),d,seed.shape.carrier);
+            };
+            add(double(seed.requested)*.94);add(double(seed.requested)*1.06);
+            add(double(seed.shape.b2)-double(block));add(double(seed.shape.b2)+double(block));
+            if(time_range.maximum>0 && seed.estimate.rank>0)
+                add(double(seed.requested)*t1*time_range.maximum/seed.estimate.rank);
+            if(time_range.minimum>0 && seed.estimate.seconds>0)
+                add(double(seed.requested)*t1*time_range.minimum/seed.estimate.seconds);
+            if(seed_bounds.size()==6)break;
+        }
+        for(const auto &[b,d,carrier]:refinements)propose(b,d,carrier,true);
     }
-    std::stable_sort(candidates.begin(),candidates.end(),[](const Candidate &a,const Candidate &b){return a.score>b.score;});
-    size_t rejected=0;
-    for(auto &candidate:candidates) {
-        auto shape=candidate.shape;std::string plan;if(!portable_admit(o,r,shape,plan)){++rejected;continue;}
-        pt::Estimate e=candidate.estimate;
-        if(automatic || (o.has_d && o.d)) {
-            pt::WidthEstimate reusable;
-            if(o.prediction_policy=="model") {if(!width_predictor.predict(shape,reusable)){++rejected;continue;}e=reusable;}
-            else if(!estimator.predict(shape,e)){++rejected;continue;}
+
+    std::stable_sort(candidates.begin(),candidates.end(),better);
+    size_t rejected=0,ratio_rejected=0;
+    double shortest_guarded=std::numeric_limits<double>::infinity(),longest_estimate=0;
+    std::vector<Candidate> admitted;
+    std::set<pt::Shape::Key> checked_shapes;
+    auto qualify=[&](Candidate candidate) {
+        auto &shape=candidate.shape;
+        if(automatic && !checked_shapes.insert(shape.key()).second)return;
+        std::string plan;
+        auto request=o;request.b2=candidate.requested;
+        if(automatic)request.runtime_route_hints.clear();
+        if(!(automatic?portable_runtime_candidate_admit(request,r,shape,plan):portable_admit(o,r,shape,plan))) {
+            ++rejected;return;
         }
-        // Do not publish a winner whose route changed after ranking. Re-rank
-        // changed paths on the next pass rather than transferring resident data.
-        if(shape.fold!=candidate.shape.fold || shape.frontier!=candidate.shape.frontier){++rejected;continue;}
+        if(automatic || (o.has_d && o.d)) {
+            pt::WidthEstimate estimate;
+            if(o.prediction_policy=="model") {
+                if(!width_predictor.predict(shape,estimate)){++rejected;return;}
+                candidate.estimate=estimate;
+            } else if(!estimator.predict(shape,candidate.estimate)){++rejected;return;}
+        }
+        score_plan(candidate);
+        admitted.push_back(std::move(candidate));
+    };
+    if(automatic) {
+        constexpr size_t ranked_trials=24, coverage_trials=12;
+        std::map<uint64_t,const Candidate *> fastest;
+        for(const auto &candidate:candidates) {
+            auto &best=fastest[candidate.shape.b2];
+            if(!best || candidate.estimate.rank<best->estimate.rank)best=&candidate;
+        }
+        for(const auto &candidate:candidates) {
+            if(checked_shapes.size()>=ranked_trials-1)break;
+            qualify(*fastest.at(candidate.shape.b2));
+            qualify(candidate);
+        }
+        // A cheap modeled plateau can occupy most of the ranked shortlist
+        // even when its native geometry cannot run. Keep both endpoints and
+        // intermediate coverage in the native checks.
+        if(!fastest.empty()) {
+            auto it=fastest.begin();
+            size_t index=0;
+            for(size_t i=0;i<coverage_trials;++i) {
+                const size_t next=i*(fastest.size()-1)/(coverage_trials-1);
+                std::advance(it,next-index);index=next;
+                qualify(*it->second);
+            }
+        }
+        std::map<uint64_t,Candidate> fastest_by_bound;
+        for(const auto &candidate:admitted) {
+            const auto at=fastest_by_bound.find(candidate.shape.b2);
+            if(at==fastest_by_bound.end() || candidate.estimate.rank<at->second.estimate.rank)
+                fastest_by_bound.insert_or_assign(candidate.shape.b2,candidate);
+        }
+        admitted.clear();
+        std::vector<Candidate> outside_ratio;
+        for(auto &item:fastest_by_bound) {
+            if(item.second.violation==0)admitted.push_back(std::move(item.second));
+            else {
+                ++ratio_rejected;
+                shortest_guarded=std::min(shortest_guarded,item.second.estimate.rank/t1);
+                longest_estimate=std::max(longest_estimate,item.second.estimate.seconds/t1);
+                if(preview)outside_ratio.push_back(std::move(item.second));
+            }
+        }
+        if(preview && admitted.empty() && !outside_ratio.empty()) {
+            // Report the nearest memory-admitted plan in preview, keeping the
+            // failed ratio distinct from a runnable production selection.
+            preview->outside_ratio=true;
+            admitted=std::move(outside_ratio);
+        }
+        std::stable_sort(admitted.begin(),admitted.end(),better);
+    } else {
+        // Fixed B2 keeps the existing admission order and route protections.
+        for(const auto &candidate:candidates) {
+            qualify(candidate);
+            if(admitted.empty())continue;
+            if(admitted.back().shape.fold==candidate.shape.fold &&
+                admitted.back().shape.frontier==candidate.shape.frontier)break;
+            admitted.pop_back();++rejected;
+        }
+    }
+    for(const auto &candidate:admitted) {
+        const auto &shape=candidate.shape;const auto &e=candidate.estimate;
+        std::string plan;
+        auto request=o;request.b2=candidate.requested;
+        auto live=shape;
+        if(!(automatic?portable_runtime_candidate_admit(request,r,live,plan):portable_admit(o,r,live,plan)) ||
+            live.key()!=shape.key()){++rejected;continue;}
+        if(plan.empty() && (!portable_admit(o,r,live,plan) || live.key()!=shape.key())){++rejected;continue;}
+        if(automatic) {
+            o.auto_requested_b2=candidate.requested;
+            o.auto_stage1_seconds=t1;
+            o.selected_groot_subtree=int(shape.groot_subtree);
+        }
+        if(estimate) {
+            estimate->stage2_seconds=e.seconds;
+            estimate->stage2_guard=e.rank;
+            estimate->required_free_bytes=u64(plan_scalar(curve_memory_record(plan),"required_free_bytes"),"required VRAM");
+            estimate->free_bytes=u64(plan_scalar(plan,"free_bytes"),"available VRAM");
+            estimate->arena_bytes=u64(plan_scalar(plan,"arena_cap_bytes"),"Stage2 arena cap");
+            estimate->stage2_model=e.model;
+        }
         o.b2=shape.b2;o.d=shape.d;o.carrier_exponent=shape.carrier;o.groot_layout=int(shape.groot_balanced);o.selected_chain=unsigned(shape.chain_block);
         o.selected_baby_coop=shape.baby_coop;o.selected_giant_coop=shape.giant_coop;o.selected_seed_coop=shape.seed_coop;
-    o.selected_reduce_coop=shape.reduce_coop;o.selected_reduce_threads=shape.reduce_threads;o.selected_reduce_kernel=shape.reduce_kernel;
+        o.selected_reduce_coop=shape.reduce_coop;o.selected_reduce_threads=shape.reduce_threads;o.selected_reduce_kernel=shape.reduce_kernel;
         std::ostringstream out;out<<std::setprecision(17)<<"{\"type\":"<<json_string(automatic?"auto_b2":"tune_selection")
             <<",\"selected\":true,\"model\":"<<json_string(e.model)<<",\"B1\":"<<r.b1<<",\"B2\":"<<shape.b2
             <<",\"D\":"<<shape.d<<",\"P\":"<<ecm_stage2::cost::phi(shape.d)/2<<",\"carrier_exponent\":"<<shape.carrier
@@ -1262,11 +1677,22 @@ std::string portable_select(Options &o,const Record &r,bool automatic) {
             <<",\"independently_validated\":"<<(e.validated?"true":"false")<<",\"relative_error_allowance\":"<<e.relative_error
             <<",\"fold_resident\":"<<(shape.fold?1:0)<<",\"frontier_resident\":"<<(shape.frontier?1:0)
             <<",\"memory_rejected\":"<<rejected<<",\"required_free_bytes\":"<<plan_scalar(curve_memory_record(plan),"required_free_bytes");
-        if(automatic)out<<",\"T1\":"<<t1<<",\"T1_source\":"<<json_string(t1_source)<<",\"target_factor_bits\":"<<factor
+        if(automatic && !reference)out<<",\"T1\":"<<t1<<",\"T1_source\":"<<json_string(stage1.source)
+            <<",\"stage1_batch\":"<<stage1.batch<<",\"requested_B2\":"<<candidate.requested
+            <<",\"stage2_ratio\":"<<e.seconds/t1<<",\"stage2_guarded_ratio\":"<<e.rank/t1
+            <<",\"stage2_ratio_min\":"<<o.auto_ratio_min<<",\"stage2_ratio_max\":"<<o.auto_ratio_max
+            <<",\"ratio_rejected\":"<<ratio_rejected<<",\"target_factor_bits\":"<<factor
             <<",\"success_probability\":"<<candidate.probability<<",\"benefit_per_second\":"<<candidate.score;
+        if(reference)out<<",\"T1\":null,\"stage2_ratio\":null,\"stage2_guarded_ratio\":null,\"reference_B2\":"<<reference
+            <<",\"target_factor_bits\":"<<factor<<",\"success_probability\":"<<candidate.probability;
         out<<'}';return out.str();
     }
-    if(automatic)throw std::runtime_error("Auto B2 has no costed candidate admitted by the current memory model");
+    if(automatic) {
+        if(ratio_rejected)throw std::runtime_error("Auto B2 found no admitted plan in the requested Stage2/Stage1 time range; "
+            "shortest guarded ratio="+std::to_string(shortest_guarded)+", longest estimated ratio="+
+            std::to_string(longest_estimate));
+        throw std::runtime_error("Auto B2 has no costed candidate admitted by the current memory model");
+    }
     return protected_default("default_planner_protected_no_measured_win");
 }
 std::string select_tuned(Options &o,const Record &r){
@@ -1288,13 +1714,6 @@ std::string select_tuned(Options &o,const Record &r){
     }
     return result;
 #endif
-}
-std::string select_auto_tuned(Options &o,const Record &r){return portable_select(o,r,true);}
-std::string select_runtime_tuned(Options &o,const Record &r) {
-    if(o.prediction_policy!="model" || !portable_calibration_width(r,o.carrier_exponent))return {};
-    const auto profile=read_runtime_profile(o);
-    pt::Estimator engine(profile,portable_condition(o),pt::Ignore::parse(o.tune_ignore),portable_query,o.runtime_prepare_cache,o.tune_min_repeats);
-    pt::WidthPredictor predictor(engine,nullptr,true);return portable_runtime_select(o,r,engine,predictor);
 }
 
 #ifndef ECM_STAGE2_OPENCL
@@ -1551,6 +1970,7 @@ void merge_portable_tune(const Options &o,const fs::path &destination) {
     auto combined=portable_snapshot(destination,writer.read());
     auto merge_ntt=[&](const pt::Profile &source) {
         for(auto s:source.ntt){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_ntt(std::move(s),false);}
+        for(auto s:source.stage1_probes){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_stage1_probe(std::move(s));}
         for(auto s:source.stage1_ntt){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_stage1_ntt(std::move(s));}
         for(auto s:source.pm1_stage1){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_pm1(std::move(s));}
     };
@@ -1654,7 +2074,7 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
     condition=profile.condition(portable_condition(o));
     const auto subtree_shape=portable_shape(o,input.record,b2,d,carrier);
     if(o.groot_subtree_mode(subtree_shape.target_bits)<0 &&
-       ecm_stage2::groot_subtree_supported(subtree_shape.arithmetic_bits,subtree_shape.mersenne) && o.cost_profile.empty()) {
+       ecm_stage2::groot_subtree_supported(subtree_shape.arithmetic_bits,subtree_shape.mersenne)) {
         Options original=o,subtree=o;original.selected_groot_subtree=0;subtree.selected_groot_subtree=1;
         unsigned original_n=0,subtree_n=0;et::Fields original_sample,subtree_sample;
         const bool first=portable_measure(original,settings,input,b2,d,carrier,repeats,budget,evidence,updates,condition,
@@ -2556,96 +2976,9 @@ bool open_runtime_routes(const std::string &text,ecm_stage2::tune::portable::Run
 std::string seal_runtime_routes(const ecm_stage2::tune::portable::RuntimeRouteHints &routes) {
     const auto body=routes.text();return body.empty()?std::string{}:body+'#'+ecm_stage2::sha256_text(body);
 }
-std::string select_auto(Options &o,const Record &r,bool apply) {
-    if(!o.tune_profile.empty())return select_auto_tuned(o,r);
-    if(!o.stage1_profile.empty() && !(o.stage1_seconds>0))throw std::runtime_error("Stage1 tune costs require a full ECM tune profile");
-    namespace c=ecm_stage2::cost;
-    if(o.carrier_exponent)throw std::runtime_error("Auto B2 needs a calibrated Mersenne-carrier profile; use explicit B2");
-#if NTT_GL_ADD_SUB_MASK != 0
-    throw std::runtime_error("Auto B2 has no calibrated cost profile for selected NTT add/sub arithmetic");
-#endif
-    if(o.cost_profile.empty())throw std::runtime_error("Auto B2 requires --cost-profile FILE");
-    Handle guard;guard.value=CreateFileW(fs::path(o.cost_profile).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(guard.value==INVALID_HANDLE_VALUE)throw std::runtime_error("cannot lock cost profile for reading");
-    const std::string hash=ecm_stage2::sha256_file(fs::path(o.cost_profile));
-    const auto profile=c::Profile::load(fs::path(o.cost_profile));
-    if(profile.binary!=ecm_stage2::sha256_file(engine_image()))throw std::runtime_error("cost profile binary fingerprint mismatch; recalibration required");
-    // Bind only the measured configuration; explicit conflicting environment fails.
-    auto require=[](const char *key,uint64_t expected,uint64_t fallback) {
-        const char *value=std::getenv(key);const uint64_t actual=value?ecm_stage2::cost::integer(value):fallback;
-        if(actual!=expected)throw std::runtime_error(std::string("cost profile configuration mismatch: ")+key);
-    };
-    require("NTT_CUDA_WAIT_MODE",0,0);
-    require("NTT_HOST_EVENT_WAIT",0,0);
-    require("NTT_HOST_READBACK_WAIT",0,0);
-    require("NTT_S4_TIMING_FIFO",0,1);
-    require("NTT_POINT_SQUARE",0,0); // Legacy measured MAC costs use generic squares.
-    require("NTT_GIANT_COOP",0,0); // Cooperative point costs need their own measurements.
-    require("NTT_BABY_COOP",0,0);
-    for(const char *key:{"NTT_XADD6","NTT_BABY_DEVICE","NTT_POINT_MERSENNE","NTT_SMALL_PRIME_REUSE","NTT_GIANT_SEED_DEVICE",
-        "NTT_GFINV_SEG_EXACT","NTT_GFINV_BATCH","NTT_FOLD_FLAT","NTT_FOLD_DEVICE","NTT_GROOT_DEVICE","NTT_SCALED_DESCENT",
-        "NTT_S4_OUTPUT_WINDOW","NTT_S4_CHUNK_OUTPUT","NTT_DEVICE_GLEAF","NTT_GROOT_TO_FOLD","NTT_S4_ORACLE_ASYNC",
-        "NTT_S4_CARRY_BATCH","NTT_FUSE_WARP_TAIL"})require(key,1,1);
-    for(const char *key:{"NTT_GIANT_LADDER","NTT_GL_SHIFT_SCALE","NTT_CARRY_CHECK_FUSED","NTT_S4_HOSTPACK","NTT_S4_FINAL_READBACK"})require(key,0,0);
-    require("NTT_FUSE_COOP_OUTER",2,2);require("NTT_FUSE_T",12,12);require("NTT_FUSE_M",4,4);
-    require("NTT_FUSE_MID_COOP",0,0);
-    require("NTT_FUSE_JOINT",0,0);
-    require("NTT_S4_PACK_ZERO",0,0);
-    require("NTT_S4_SHORT_PRODUCT",0,0);
-    require("NTT_S4_FOLD_SPECTRUM_MIB",0,0);
-    require("NTT_S4_FOLD_TWO_AXIS_MIB",0,0);
-    require("NTT_S4_TWO_AXIS_MIB",0,0);
-    require("NTT_S4_BATCH_MB",64,64);require("NTT_DEVICE_GLEAF_MAX_MB",512,512);
-    require("NTT_GIANT_CHAIN_BLOCK",64,64);require("NTT_GIANT_CHAIN_MIN",profile.chain_min,profile.chain_min);
-    require("NTT_GIANT_CHAIN_SMALL_BLOCK",0,0); // Not covered by current v2 cost profiles.
-    require("NTT_GIANT_SEED_PAIR",0,0); // Paired/rebased seeds require new measured costs.
-    require("NTT_GIANT_SEED_COOP",0,0);
-    require("NTT_S4_COOP_REDUCE",0,0);
-    require("NTT_GIANT_BASE_CPU",0,0);
-    require("NTT_GSCALE_DEVICE",0,0); // GPU Gamma correction requires new costs.
-    require("NTT_SCALED_ROOT_DEVICE",0,0); // Resident root preparation needs new costs.
-    require("NTT_SCALED_FRONTIER_DEVICE",0,0); // Resident descent layers require new costs.
-    require("NTT_FOLD_OWNER_REUSE",0,0); // Owner aliases need a matching layout/cost scope.
-    require("NTT_LADDER_CAP",8192,8192);
-    require("CUDA_LAUNCH_BLOCKING",0,0);
-    require("NTT_S4_SAMPLE",96,96);require("NTT_S4_CHECK_EVERY",8,8);
-    require("NTT_ARENA_WORKSPACE_POOL",1,1);require("NTT_FUSE_COMPACT_SCRATCH",1,1);
-    require("NTT_WORKSPACE_REUSE_BQ",0,0); // Two-buffer layouts require a matching memory/cost profile.
-    require("NTT_PHASE_TRIM_RAW",0,0); // Phase reclamation also needs a matching cost scope.
-    require("NTT_PHASE_TRIM_OUTPUT",0,0); // Output reclamation changes residency and timings.
-    require("NTT_OWNER_TRIM_FUSE",0,0); // Phase cache eviction needs a calibrated lifecycle/cost scope.
-    require("NTT_MEMORY_LEDGER",0,0); // Allocation instrumentation is outside production timing profiles.
-    require("NTT_REQUEST_AUDIT",0,0); // Request topology instrumentation is outside timing profiles.
-    require("NTT_S3_COMPACT_PRODUCTS",1,1); // Independent product capacity is the production default.
-    require("NTT_S3_PRODUCTS_TEST",0,0);require("NTT_S3_PRODUCTS_TEST_BAD",0,0);
-    require("NTT_GIANT_CHUNK_FLOOR",0,0);require("NTT_GIANT_POINT_BUDGET_KB",262144,262144);
-    require("NTT_S4_WORKSPACE_BUDGET",0,0); // Chunk policy needs a matching cost scope.
-    require("NTT_S4_FLAT_DIRECT",1,1);require("NTT_GROOT_COMPACT_RAW",1,1);
-    if(o.factor_only)_putenv_s("NTT_NAME_HITS","0");
-    const char *naming=std::getenv("NTT_NAME_HITS");
-    if(naming)require("NTT_NAME_HITS",profile.naming,profile.naming);
-    else _putenv_s("NTT_NAME_HITS",profile.naming?"1":"0");
-    if(!profile.naming)o.factor_only=true;
-    Big n;mpz_set_str(n.z,r.n.c_str(),16);const int bits=(int)mpz_sizeinbase(n.z,2);
-    if(bits<2||bits>8192||mpz_popcount(n.z)!=(mp_bitcnt_t)bits)throw std::runtime_error("cost profile requires exact Mersenne input");
-    uint64_t arena=o.arena;
-    if(!arena)if(const char *v=std::getenv("NTT_ARENA_CAP_KB")) {
-        const auto kb=c::integer(v);if(!kb||kb%1024)throw std::runtime_error("cost profile requires an explicit whole-MiB arena scope");arena=kb/1024;
-    }
-    if(std::none_of(profile.scopes.begin(),profile.scopes.end(),[&](const c::Scope &s){return s.bits==(uint64_t)bits&&s.b1==r.b1&&(!arena||s.arena_mb==arena);}))
-        throw std::runtime_error("no measured bit-width/B1/arena scope");
-    EcmStage2DeviceInfo device;
-    if(ecm_cuda_stage2_device_info(o.device,&device,profile.uuid.c_str()))throw std::runtime_error("cannot query matching Auto B2 device");
-    c::Request request;request.bits=bits;request.b1=r.b1;request.d=o.d;request.arena_mb=arena;request.owner_mb=o.owner_mb;
-    request.b2min=o.auto_min;request.b2max=o.auto_max;request.batch=o.stage1_batch;request.t1=o.stage1_seconds;request.adjust=o.ratio_adjust;
-    const auto plan=c::choose(profile,request,device);o.b2=plan.b2;o.d=plan.d;o.arena=plan.arena_mb;o.owner_mb=plan.owner_mb;
-    if(apply){
-        _putenv_s("NTT_GIANT_CHAIN_MIN",std::to_string(profile.chain_min).c_str());
-        _putenv_s("NTT_ARENA_CAP_KB",std::to_string(o.arena*1024).c_str());
-        _putenv_s("NTT_FOLD_DEVICE_MAX_MB",std::to_string(o.owner_mb).c_str());
-        _putenv_s("NTT_D_MODEL","0");
-    }
-    return c::json(plan,hash);
+std::string select_auto(Options &o,const Record &r,PreplanEstimate *estimate) {
+    if(o.tune_profile.empty() && !o.preplan)throw std::runtime_error("Auto B2 requires a Stage2 tune file path");
+    return portable_select(o,r,true,estimate);
 }
 std::string tune_metrics_json(const EcmStage2Metrics &m) {
     std::ostringstream out;out<<std::setprecision(17)<<"{\"d\":"<<m.d<<",\"p\":"<<m.p<<",\"giant_points\":"<<m.giant_points

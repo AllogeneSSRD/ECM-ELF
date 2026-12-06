@@ -110,9 +110,8 @@ inline constexpr int64_t stage2_stage2_tune_min_repeats_minimum=1;
 inline constexpr int64_t stage2_stage2_tune_min_repeats_maximum=1000;
 inline constexpr int64_t stage2_stage2_tune_runtime_samples_minimum=1;
 inline constexpr int64_t stage2_stage2_tune_runtime_samples_maximum=1000;
-inline constexpr int64_t stage2_stage1_batch_minimum=1;
-inline constexpr int64_t stage2_stage1_batch_maximum=1048576;
-inline constexpr int64_t stage2_stage1_seconds_per_curve_minimum=0;
+inline constexpr int64_t stage2_stage2_auto_ratio_min_minimum=0;
+inline constexpr int64_t stage2_stage2_auto_ratio_max_minimum=0;
 inline constexpr int64_t gui_web_port_minimum=1;
 inline constexpr int64_t gui_web_port_maximum=65535;
 inline constexpr int64_t gui_NumWorkers_minimum=1;
@@ -131,8 +130,6 @@ inline constexpr int64_t stage2_stage2_tune_budget_seconds_minimum=1;
 inline constexpr int64_t stage2_stage2_tune_budget_seconds_maximum=86400;
 inline constexpr int64_t stage2_stage2_short_calibration_seconds_minimum=1;
 inline constexpr int64_t stage2_stage2_short_calibration_seconds_maximum=600;
-inline constexpr int64_t stage2_stage1_cost_mhz_minimum=0;
-inline constexpr int64_t stage2_stage1_cost_mhz_maximum=10000;
 inline constexpr int64_t stage2_stage2_target_factor_bits_minimum=0;
 inline constexpr int64_t stage2_stage2_target_factor_bits_maximum=16384;
 inline constexpr int64_t stage2_workflow_worker_count_minimum=1;
@@ -396,7 +393,6 @@ struct Stage2Values {
     bool auto_b2=false;
     std::string gp="";
     uint64_t factor_timeout=30;
-    std::string cost_profile="";
     bool auto_carrier=true;
     std::string prediction_policy="model";
     std::string tune_arithmetic="both";
@@ -414,11 +410,11 @@ struct Stage2Values {
     bool type20_ladder=false;
     bool weighted_ntt=false;
     bool ntt_two_axis=true;
-    std::string stage1_profile="";
     uint64_t auto_min=0;
     uint64_t auto_max=0;
-    uint64_t stage1_batch=1;
-    double stage1_seconds=0;
+    std::string stage1_tune_file="";
+    double auto_ratio_min=0;
+    double auto_ratio_max=0;
     double ratio_adjust=1;
     std::string tune_ignore="gpu,driver,cuda,backend,environment";
     uint64_t tune_budget=1800;
@@ -426,8 +422,6 @@ struct Stage2Values {
     bool short_calibration=true;
     uint64_t short_budget=10;
     double tune_error=0.08;
-    std::string stage1_csv="";
-    uint64_t stage1_mhz=0;
     uint64_t factor_bits=0;
     std::string condition_tag="";
     int workflow_worker_count=1;
@@ -504,7 +498,6 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_auto_b2",[](Stage2Values&c,const std::string&v){c.auto_b2=boolean(v,"stage2_auto_b2");},[](Stage2Values&c,const Stage2Values&v){c.auto_b2=v.auto_b2;}},
     {"stage2_gp",[](Stage2Values&c,const std::string&v){c.gp=v;},[](Stage2Values&c,const Stage2Values&v){c.gp=v.gp;}},
     {"stage2_factor_timeout",[](Stage2Values&c,const std::string&v){c.factor_timeout=static_cast<uint64_t>(bounded_integer(v,"stage2_factor_timeout",1,600));},[](Stage2Values&c,const Stage2Values&v){c.factor_timeout=v.factor_timeout;}},
-    {"stage2_cost_profile",[](Stage2Values&c,const std::string&v){c.cost_profile=v;},[](Stage2Values&c,const Stage2Values&v){c.cost_profile=v.cost_profile;}},
     {"stage2_auto_carrier",[](Stage2Values&c,const std::string&v){c.auto_carrier=boolean(v,"stage2_auto_carrier");},[](Stage2Values&c,const Stage2Values&v){c.auto_carrier=v.auto_carrier;}},
     {"stage2_prediction_policy",[](Stage2Values&c,const std::string&v){c.prediction_policy=v;},[](Stage2Values&c,const Stage2Values&v){c.prediction_policy=v.prediction_policy;}},
     {"stage2_tune_arithmetic",[](Stage2Values&c,const std::string&v){c.tune_arithmetic=v;},[](Stage2Values&c,const Stage2Values&v){c.tune_arithmetic=v.tune_arithmetic;}},
@@ -522,11 +515,11 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_type20_ladder",[](Stage2Values&c,const std::string&v){c.type20_ladder=boolean(v,"stage2_type20_ladder");c.has_type20_ladder=true;},[](Stage2Values&c,const Stage2Values&v){c.type20_ladder=v.type20_ladder;c.has_type20_ladder=v.has_type20_ladder;}},
     {"stage2_weighted_ntt",[](Stage2Values&c,const std::string&v){c.weighted_ntt=boolean(v,"stage2_weighted_ntt");},[](Stage2Values&c,const Stage2Values&v){c.weighted_ntt=v.weighted_ntt;}},
     {"stage2_ntt_two_axis",[](Stage2Values&c,const std::string&v){c.ntt_two_axis=boolean(v,"stage2_ntt_two_axis");},[](Stage2Values&c,const Stage2Values&v){c.ntt_two_axis=v.ntt_two_axis;}},
-    {"stage1_tune_profile",[](Stage2Values&c,const std::string&v){c.stage1_profile=v;},[](Stage2Values&c,const Stage2Values&v){c.stage1_profile=v.stage1_profile;}},
     {"stage2_auto_min_b2",[](Stage2Values&c,const std::string&v){c.auto_min=static_cast<uint64_t>(bounded_integer(v,"stage2_auto_min_b2",0,UINT64_MAX));},[](Stage2Values&c,const Stage2Values&v){c.auto_min=v.auto_min;}},
     {"stage2_auto_max_b2",[](Stage2Values&c,const std::string&v){c.auto_max=static_cast<uint64_t>(bounded_integer(v,"stage2_auto_max_b2",0,UINT64_MAX));},[](Stage2Values&c,const Stage2Values&v){c.auto_max=v.auto_max;}},
-    {"stage1_batch",[](Stage2Values&c,const std::string&v){c.stage1_batch=static_cast<uint64_t>(bounded_integer(v,"stage1_batch",1,1048576));},[](Stage2Values&c,const Stage2Values&v){c.stage1_batch=v.stage1_batch;}},
-    {"stage1_seconds_per_curve",[](Stage2Values&c,const std::string&v){assign_value(c.stage1_seconds,v);if(c.stage1_seconds<0)throw std::runtime_error("stage1_seconds_per_curve must be at least 0");},[](Stage2Values&c,const Stage2Values&v){c.stage1_seconds=v.stage1_seconds;}},
+    {"stage2_stage1_tune_file",[](Stage2Values&c,const std::string&v){c.stage1_tune_file=v;},[](Stage2Values&c,const Stage2Values&v){c.stage1_tune_file=v.stage1_tune_file;}},
+    {"stage2_auto_ratio_min",[](Stage2Values&c,const std::string&v){assign_value(c.auto_ratio_min,v);if(c.auto_ratio_min<0)throw std::runtime_error("stage2_auto_ratio_min must be at least 0");},[](Stage2Values&c,const Stage2Values&v){c.auto_ratio_min=v.auto_ratio_min;}},
+    {"stage2_auto_ratio_max",[](Stage2Values&c,const std::string&v){assign_value(c.auto_ratio_max,v);if(c.auto_ratio_max<0)throw std::runtime_error("stage2_auto_ratio_max must be at least 0");},[](Stage2Values&c,const Stage2Values&v){c.auto_ratio_max=v.auto_ratio_max;}},
     {"stage2_ratio_adjust",[](Stage2Values&c,const std::string&v){c.ratio_adjust=positive(v,"stage2_ratio_adjust");},[](Stage2Values&c,const Stage2Values&v){c.ratio_adjust=v.ratio_adjust;}},
     {"stage2_tune_ignore",[](Stage2Values&c,const std::string&v){c.tune_ignore=v;},[](Stage2Values&c,const Stage2Values&v){c.tune_ignore=v.tune_ignore;}},
     {"stage2_tune_budget_seconds",[](Stage2Values&c,const std::string&v){c.tune_budget=static_cast<uint64_t>(bounded_integer(v,"stage2_tune_budget_seconds",1,86400));},[](Stage2Values&c,const Stage2Values&v){c.tune_budget=v.tune_budget;}},
@@ -534,8 +527,6 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_short_calibration",[](Stage2Values&c,const std::string&v){c.short_calibration=boolean(v,"stage2_short_calibration");},[](Stage2Values&c,const Stage2Values&v){c.short_calibration=v.short_calibration;}},
     {"stage2_short_calibration_seconds",[](Stage2Values&c,const std::string&v){c.short_budget=static_cast<uint64_t>(bounded_integer(v,"stage2_short_calibration_seconds",1,600));},[](Stage2Values&c,const Stage2Values&v){c.short_budget=v.short_budget;}},
     {"stage2_tune_error_limit",[](Stage2Values&c,const std::string&v){c.tune_error=positive(v,"stage2_tune_error_limit");},[](Stage2Values&c,const Stage2Values&v){c.tune_error=v.tune_error;}},
-    {"stage1_cost_csv",[](Stage2Values&c,const std::string&v){c.stage1_csv=v;},[](Stage2Values&c,const Stage2Values&v){c.stage1_csv=v.stage1_csv;}},
-    {"stage1_cost_mhz",[](Stage2Values&c,const std::string&v){c.stage1_mhz=static_cast<uint64_t>(bounded_integer(v,"stage1_cost_mhz",0,10000));},[](Stage2Values&c,const Stage2Values&v){c.stage1_mhz=v.stage1_mhz;}},
     {"stage2_target_factor_bits",[](Stage2Values&c,const std::string&v){c.factor_bits=static_cast<uint64_t>(bounded_integer(v,"stage2_target_factor_bits",0,16384));},[](Stage2Values&c,const Stage2Values&v){c.factor_bits=v.factor_bits;}},
     {"stage2_tune_condition_tag",[](Stage2Values&c,const std::string&v){c.condition_tag=v;},[](Stage2Values&c,const Stage2Values&v){c.condition_tag=v.condition_tag;}},
     {"workflow_worker_count",[](Stage2Values&c,const std::string&v){c.workflow_worker_count=static_cast<int>(bounded_integer(v,"workflow_worker_count",1,64));},[](Stage2Values&c,const Stage2Values&v){c.workflow_worker_count=v.workflow_worker_count;}},

@@ -17,12 +17,14 @@
 #include "ecm/platform/program_version.h"
 #include "ecm/platform/fingerprint.h"
 #include "../../../common/stage2/planning/planning.h"
+#include "../../../common/stage2/planning/preplan.h"
 #include "../../../common/stage2/queue_paths.h"
 #include "../launch.h"
 #include "../../../common/stage2/input.h"
 #include "../process.h"
 #include "host_policy.h"
 #include "../../../common/stage2/planning/cost_profile.h"
+#include "io/files.h"
 #include "../../../common/tune/tune_format.h"
 #include "../../../common/stage2/planning/tune_ecm.h"
 #include "../../../common/stage2/planning/tune_prediction.h"
@@ -154,10 +156,22 @@ Options arguments(int argc, char **argv) {
         }
         else if (a == "--dry-run") o.dry = true;
         else if (a == "--plan-only") o.plan_only = true;
+        else if (a == "--preplan") o.preplan = true;
+        else if (a == "--param") {
+            o.preplan_param=ecm_stage2::preplan::curve_param(value());
+            o.portable_cli.insert(a);
+        }
+        else if (a == "--mersenne") {
+            const auto exponent = num();
+            if (exponent < 4 || exponent > 65536) throw std::invalid_argument("--mersenne requires 4..65536");
+            o.preplan_mersenne = unsigned(exponent);
+        }
+        else if (a == "--number") o.preplan_number = value();
+        else if (a == "--b1") o.preplan_b1 = num();
+        else if (a == "--target-factor-digits") o.preplan_digits = ecm_stage2::preplan::tier_size(value(),true);
         else if (a == "--factorize-hits") o.factorize_hits = true;
         else if (a == "--factor-only") o.factor_only = true;
         else if (a == "--auto-b2") o.auto_b2=true;
-        else if (a == "--cost-profile") o.cost_profile=value();
         else if (a == "--tune-profile") {o.tune_profile=value();o.portable_cli.insert(a);}
         else if (a == "--tune-runtime") {const auto n=num();if(n>1)throw std::runtime_error("tune-runtime must be 0 or 1");o.tune_runtime=n!=0;o.portable_cli.insert(a);}
         else if (a == "--parallel") {
@@ -199,16 +213,14 @@ Options arguments(int argc, char **argv) {
         else if (a == "--pack-zero") {const auto n=num();if(n>1)throw std::runtime_error("pack-zero must be 0 or 1");o.pack_zero=n!=0;o.portable_cli.insert(a);}
         else if (a == "--low-cpu-wait") {const auto n=num();if(n>1)throw std::runtime_error("low-cpu-wait must be 0 or 1");o.low_cpu_wait=n!=0;o.portable_cli.insert(a);}
         else if (a == "--tune-ignore") {o.tune_ignore=value();o.portable_cli.insert(a);ecm_stage2::tune::portable::Ignore::parse(o.tune_ignore);}
-        else if (a == "--stage1-cost-csv") {o.stage1_csv=value();o.portable_cli.insert(a);}
         else if (a == "--tune-condition-tag") {o.condition_tag=value();o.portable_cli.insert(a);}
         else if (a == "--short-calibration") {const auto n=num();if(n>1)throw std::runtime_error("short-calibration must be 0 or 1");o.short_calibration=n!=0;o.portable_cli.insert(a);}
         else if (a == "--tune-warmup") {const auto n=num();if(n>1)throw std::runtime_error("tune-warmup must be 0 or 1");o.tune_warmup=n!=0;o.portable_cli.insert(a);}
         else if (a == "--inferred-carrier-exponent") {const auto n=num();if(n>stage2_backend::input_max_bits)throw std::runtime_error("invalid inferred carrier");o.inferred_carrier=unsigned(n);}
-        else if (a == "--tune-budget-seconds" || a == "--short-calibration-seconds" || a == "--stage1-cost-mhz" || a == "--target-factor-bits") {
+        else if (a == "--tune-budget-seconds" || a == "--short-calibration-seconds" || a == "--target-factor-bits") {
             const auto n=num();o.portable_cli.insert(a);
             if(a=="--tune-budget-seconds"){if(!n||n>86400)throw std::runtime_error("tune budget must be 1..86400");o.tune_budget=n;}
             else if(a=="--short-calibration-seconds"){if(!n||n>600)throw std::runtime_error("short budget must be 1..600");o.short_budget=n;}
-            else if(a=="--stage1-cost-mhz"){if(n>10000)throw std::runtime_error("Stage1 MHz must be 0..10000");o.stage1_mhz=n;}
             else {if(n==1||n>16384)throw std::runtime_error("factor bits must be 0 or 2..16384");o.factor_bits=n;}
         }
         else if (a == "--tune-error-limit") {o.tune_error=positive(value(),"tune error limit");if(o.tune_error>1)throw std::runtime_error("tune error limit must be <=1");o.portable_cli.insert(a);}
@@ -216,15 +228,22 @@ Options arguments(int argc, char **argv) {
         else if (a == "--auto-min-b2") o.auto_min=num();
         else if (a == "--auto-max-b2") o.auto_max=num();
         else if (a == "--owner-budget-mb") {o.owner_mb=num();o.has_owner=true;if(o.owner_mb>ecm_config::limits::stage2_stage2_fold_mb_maximum)throw std::runtime_error("invalid owner budget");}
-        else if (a == "--stage1-batch") {o.stage1_batch=num();o.has_stage1_batch=true;if(!o.stage1_batch||o.stage1_batch>ecm_config::limits::stage2_stage1_batch_maximum)throw std::runtime_error("invalid Stage1 batch");}
-        else if (a == "--stage1-seconds-per-curve") {o.stage1_seconds=positive(value(),"Stage1 seconds");o.has_stage1_seconds=true;}
-        else if (a == "--stage1-tune-profile") o.stage1_profile=value();
         else if (a == "--check-stage1-tune-profile") o.check_stage1_profile=value();
         else if (a == "--lcm") {
             const auto construction=value();o.has_stage1_exponent=true;
             if(construction=="1")o.stage1_exponent="lcm";
             else if(construction=="12")o.stage1_exponent="choose12";
             else throw std::runtime_error("lcm must be 1 or 12");
+        }
+        else if (a == "--stage1-tune-file") {o.stage1_tune_file=value();o.portable_cli.insert(a);}
+        else if (a == "--stage1-auto-config") o.stage1_tune_config=value();
+        else if (a == "--stage1-auto-device") o.stage1_tune_device=int(num());
+        else if (a == "--stage1-auto-batch") o.stage1_tune_max_batch=unsigned(num());
+        else if (a == "--stage1-auto-memory-mib") o.stage1_tune_memory_mib=unsigned(num());
+        else if (a == "--auto-stage2-ratio-min" || a == "--auto-stage2-ratio-max") {
+            const auto v=value();size_t end=0;const double ratio=std::stod(v,&end);
+            if(end!=v.size() || !std::isfinite(ratio) || ratio<0)throw std::runtime_error("invalid Auto B2 time ratio");
+            (a=="--auto-stage2-ratio-min"?o.auto_ratio_min:o.auto_ratio_max)=ratio;o.portable_cli.insert(a);
         }
         else if (a == "--stage2-ratio-adjust") {o.ratio_adjust=positive(value(),"Stage2 ratio adjust");o.has_ratio=true;}
         else if (a == "--gp") { o.gp = value(); o.has_gp = true; }
@@ -373,7 +392,7 @@ void help() {
         "           --seed-backend auto|scalar|coop32 (paired seeds and GPU [D]Q, >8192 bits)\n"
         "           --reduce-backend auto|scalar|coop32 (ordinary S4, >8192 bits; paired auto)\n"
         "           --low-cpu-wait 0|1: reduce host busy waits, possibly at the cost of elapsed time.\n"
-        "           --stage1-cost-csv FILE --stage1-cost-mhz MHz --target-factor-bits N\n"
+        "           --target-factor-bits N\n"
         "           Explicit nonzero D locks D; explicit carrier-exponent (including 0) locks arithmetic.\n"
         "           --tune-ntt-profile FILE (repeatable): attach checked NTT summaries to ECM tune/merge.\n"
         "         --log FILE --log-level quiet|curve|phases|batches|debug (0..4)\n"
@@ -381,14 +400,15 @@ void help() {
         "         --factorize-hits [--gp gp.exe] [--factor-timeout 30]\n"
         "         --factor-only (skip optional prime-witness naming; raw factors may be composite)\n"
         "         --parallel auto|0|1|2 (measured auto, serial (default), or two in-flight CUDA curves)\n"
-        "Auto B2: --auto-b2 --tune-profile FILE.toml --stage1-seconds-per-curve S\n"
-        "         Or: --stage1-tune-profile FILE.toml --stage1-batch N [--lcm 1|12]\n"
         "         Offline validation: --check-stage1-tune-profile FILE.toml\n"
-        "         Legacy: --auto-b2 --cost-profile FILE [--stage1-batch N]\n"
-        "         [--stage1-seconds-per-curve S] [--stage2-ratio-adjust R]\n"
+        "Auto B2: --auto-b2 [--tune-profile FILE.toml] [--stage1-tune-file FILE.toml] [--lcm 1|12]\n"
+        "         [--auto-stage2-ratio-min R --auto-stage2-ratio-max R]\n"
         "         [--auto-min-b2 B2 --auto-max-b2 B2] [--owner-budget-mb MB]\n"
-        "         Portable profiles allow labeled estimates; legacy cost-profile requires a measured matching scope.\n"
+        "         Ratio 0 disables that bound. The upper bound uses guarded estimated time.\n"
         "         --plan-only (does not consume tasks; may run startup calibration unless --short-calibration 0)\n"
+        "Preplan: --preplan (--mersenne P | --number N) [--b1 B1] [--factor-digits LIST | --factor-bits LIST]\n"
+        "         [--param auto|e|m0|m1|m2|m3]\n"
+        "         [--target-factor-digits N | --target-factor-bits N] [--eds-gpu-tune-file FILE.jsonl]\n"
         "Tune: --tune ntt --device N [--tune-level 1..10] [--length-log2 3:27] [--tune-slices 1,4,16] [--tune-repeats 5]\n"
         "      [--tune-memory-mb 1024] [--tune-file stage2_tune.toml]\n"
         "      Requires a fixed Goldilocks backend; measures field convolution only.\n"
@@ -409,7 +429,7 @@ void help() {
 
 static void bind_engine_options(Options &o) {
 #ifdef ECM_STAGE2_OPENCL
-    if(!o.tune.empty() || o.auto_b2 || !o.cost_profile.empty() || !o.tune_profile.empty() || o.short_batch_tune || o.relocation ||
+    if(!o.tune.empty() || o.auto_b2 || !o.tune_profile.empty() || o.short_batch_tune || o.relocation ||
        (o.portable_cli.count("--auto-carrier")&&o.auto_carrier))
         throw std::runtime_error("OpenCL supports explicit B2, D or its basic planner; CUDA tune/Auto B2/relocation profiles are not applicable");
     if(o.portable_cli.count("--parallel") && o.parallel==ParallelMode::paired)
@@ -417,6 +437,92 @@ static void bind_engine_options(Options &o) {
     if(o.child)o.tune_runtime=false; // CUDA profile machinery is disabled in the child.
     o.auto_carrier=false;
 #endif
+}
+
+static int print_preplan(Options &o) {
+    const ecm_stage2::preplan::Target target{o.preplan_mersenne,o.preplan_number};
+    Big n;
+    target.load(n.z);
+    const unsigned bits = unsigned(mpz_sizeinbase(n.z,2));
+    Record request;
+    request.n.resize(mpz_sizeinbase(n.z,16) + 1);
+    mpz_get_str(request.n.data(),16,n.z);
+    request.n.pop_back();
+    request.b1 = o.preplan_b1;
+    request.edwards = o.preplan_param==ecm_stage2::preplan::edwards_param;
+    if(o.preplan_digits && ecm_stage2::preplan::Tier{o.preplan_digits,true}.log2_factor()>=bits)
+        throw std::invalid_argument("target factor must be smaller than the modulus width");
+    // Native admission only uses the modulus and geometry. No saved point is constructed.
+    const auto curve=request.edwards?std::string("Edwards AM"):
+        "Montgomery PARAM"+std::to_string(o.preplan_param);
+    std::cout << "ECM-ELF preplan | " << target.label(bits) << " | CUDA device " << o.device
+              << " | " << curve << '\n' << std::flush;
+    PreplanEstimate plan;
+    std::string failure;
+    try {select_auto(o,request,&plan);}
+    catch(const std::exception& error) {failure=error.what();}
+    const bool projection=plan.stage1_source=="stage1_edwards_production_projection" ||
+        plan.stage1_source=="stage1_edwards_tune_projection";
+    const auto source = plan.stage1_source == "stage1_production_tune" ? "NTT production tune" :
+        plan.stage1_source == "stage1_ntt_throughput" ? "NTT tune" :
+        plan.stage1_source == "stage1_edwards_production_projection" ? "Edwards NTT production projection" :
+        plan.stage1_source == "stage1_edwards_tune_projection" ? "Edwards NAF tune projection" : "CGBN short tune";
+    const auto model = plan.stage2_model == "auto_runtime_shape_mean" ? "matched runtime measurements" :
+        plan.stage2_model == "auto_runtime_nearby_b2" ? "nearby runtime measurements, scaled" : plan.stage2_model.c_str();
+    auto fixed = [](double value, int precision) {
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::fixed << std::setprecision(precision) << value;
+        return out.str();
+    };
+    auto seconds = [&](double value) { return fixed(value,value < .01 ? 6 : 2); };
+    auto limit = [&](double value) {
+        if(value==0)return std::string("off");
+        if(value>=.01)return fixed(value,2)+'x';
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::setprecision(3) << value << 'x';
+        return out.str();
+    };
+    constexpr double gib = 1073741824.;
+    const bool selected=failure.empty() && o.b2!=0;
+    const auto factor=o.preplan_digits?std::to_string(o.preplan_digits)+"-digit":
+        fixed(plan.factor_bits?plan.factor_bits:o.factor_bits?o.factor_bits:
+            ecm_stage2::probability::recommended_factor_bits(double(request.b1),bits),0)+"-bit";
+    const auto stage1_device=o.stage1_tune_device<0?o.device:o.stage1_tune_device;
+    std::cout << "Using B1=" << request.b1 << ", B2=" << (selected?std::to_string(o.b2)+" (effective)":"-")
+              << ", D=" << (selected?std::to_string(o.d):"-") << '\n';
+    if(plan.reference_b2)
+        std::cout << "Provisional plan for a " << factor << " factor  [reference B2=" << plan.reference_b2 << "]\n\n";
+    else if(selected && plan.outside_ratio)
+        std::cout << "Closest plan for a " << factor << " factor  [outside allowed ratio]\n\n";
+    else
+        std::cout << (selected?"Optimized for a ":"Target: ") << factor << " factor\n\n";
+    std::cout << "Stage 1      ";
+    if(plan.stage1_seconds>0) {
+        std::cout << seconds(plan.stage1_seconds) << " s/curve  [" << source << ", CUDA device " << stage1_device
+                  << ", batch " << plan.stage1_batch;
+        if(projection)std::cout << ", source " << plan.stage1_source_bits << " bits / B1=" << plan.stage1_source_b1;
+        std::cout << ", amortized]\n";
+    } else
+        std::cout << "-  [CUDA device " << stage1_device << ": "
+                  << (plan.stage1_unavailable.empty()?"throughput unavailable":plan.stage1_unavailable) << "]\n";
+    std::cout << "Stage 2      ";
+    if(selected && plan.stage2_seconds>0)std::cout << seconds(plan.stage2_seconds) << " s/curve  [" << model << "]\n";
+    else std::cout << "-\n";
+    std::cout << "Stage 2/1    ";
+    if(plan.stage1_seconds>0 && plan.stage2_seconds>0)
+        std::cout << limit(plan.stage2_seconds/plan.stage1_seconds) << "  [guarded " << limit(plan.stage2_guard/plan.stage1_seconds) << ", ";
+    else
+        std::cout << "-  [unverified, ";
+    std::cout << "allowed " << limit(o.auto_ratio_min) << " - " << limit(o.auto_ratio_max) << "]\nStage 2 VRAM ";
+    if(selected)std::cout << fixed(plan.required_free_bytes/gib,2) << " GiB required / " << fixed(plan.free_bytes/gib,2)
+                          << " GiB available  [arena cap " << fixed(plan.arena_bytes/gib,2) << " GiB]\n";
+    else std::cout << "-\n";
+    if(o.preplan_param>0)
+        std::cout << "Stage 2 compatibility: CUDA model only; PARAM" << o.preplan_param << " saves require a compatible executor.\n";
+    if(!selected)std::cout << "Plan unavailable: " << (failure.empty()?"no admitted CUDA route":failure) << '\n';
+    return selected && !plan.outside_ratio?0:2;
 }
 
 int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
@@ -458,13 +564,27 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     }
     if(!o.check_stage1_profile.empty()) {
         if(!o.save.empty() || !o.worktodo.empty() || !o.tune.empty() || o.auto_b2 || o.plan_only || o.dry ||
-           o.b2 || o.has_carrier || !o.tune_profile.empty() || !o.stage1_profile.empty())
+           o.b2 || o.has_carrier || !o.tune_profile.empty())
             throw std::runtime_error("Stage1 profile validation is independent of curve/queue options");
         const auto p=ecm_stage2::tune::Stage1Profile::load(absolute_from(fs::current_path(),o.check_stage1_profile));
         std::cout<<"{\"type\":\"stage1_profile_checked\",\"samples\":"<<p.samples.size()<<",\"valid\":true}"<<std::endl;
         return 0;
     }
     if(o.tune_child)throw std::runtime_error("ecm-tune-worker requires the internal curve-worker mode");
+    if(o.preplan) {
+        if(stage2_backend::opencl || o.gpu_backend=="opencl")throw std::invalid_argument("preplan requires CUDA");
+        if(!o.save.empty() || !o.worktodo.empty() || !o.tune.empty() || o.plan_only || o.dry || o.once ||
+           !o.results.empty() || o.cost_device_info || o.b2 || o.b2_min || o.relocation)
+            throw std::invalid_argument("preplan requires a target and Auto B2 only, without queue or curve options");
+        if((o.preplan_mersenne!=0)==!o.preplan_number.empty() || o.preplan_b1<2 || (o.preplan_digits && o.factor_bits))
+            throw std::invalid_argument("preplan requires --mersenne or --number, B1 >= 2 and one target factor unit");
+        o.auto_b2=true;
+    } else if(o.preplan_mersenne || !o.preplan_number.empty() || o.preplan_b1 || o.preplan_digits || o.portable_cli.count("--param"))
+        throw std::invalid_argument("target and B1 options require --preplan");
+    if(o.auto_ratio_max && o.auto_ratio_min>o.auto_ratio_max)
+        throw std::runtime_error("Auto B2 time ratio minimum exceeds maximum");
+    if(!o.stage1_tune_config.empty() || o.stage1_tune_device>=0)
+        throw std::runtime_error("internal Stage1 tune options require the curve worker");
     if(o.auto_b2&&o.b2)throw std::runtime_error("explicit --auto-b2 conflicts with nonzero --b2");
     const fs::path cwd = fs::current_path();
     ecm_stage2::LaunchConfig standalone;
@@ -476,7 +596,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     const auto& lines=launch->lines;
     const auto s=ecm_config::read_stage2(ecm_config::cli_entries(lines,o.worker,true));
     o.worker_cpu_affinity = s.shared_cpu_affinity;
-    ecm_platform::apply_worker_cpu_affinity(o.worker_cpu_affinity);
+    ecm_platform::apply_worker_cpu_affinity(o.worker_cpu_affinity,!o.preplan);
     const bool shared_output=ecm_config::toml_document_version(lines)>=3;
     std::vector<const char*> inherited;
     if(o.save.empty())inherited.push_back("finished"); // Queue collision protection.
@@ -505,20 +625,18 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     }
     if (o.tune.empty() && o.tune_options) throw std::runtime_error("tune options require --tune ntt|ecm");
     if (!o.tune.empty() && ((o.tune != "ntt" && o.tune!="ecm") || !o.save.empty() || !o.worktodo.empty() ||
-        o.b2 || o.has_d || o.selection || o.dry || o.plan_only || o.once || o.auto_b2 || !o.cost_profile.empty() || !o.tune_profile.empty() || o.has_carrier))
+        o.b2 || o.has_d || o.selection || o.dry || o.plan_only || o.once || o.auto_b2 || !o.tune_profile.empty() || o.has_carrier))
         throw std::runtime_error("--tune ntt|ecm is independent of save/queue/curve planning options; ECM accepts --tune-save");
     if(o.tune=="ntt" && (!o.tune_save.empty() || !o.tune_worktodo.empty() || o.tune_carrier || !o.tune_ds.empty() || !o.tune_b2s.empty() || !o.tune_exponents.empty() || o.has_tune_max_batches || o.has_tune_tail_samples || !o.tune_merge.empty() || !o.tune_ntt_profiles.empty()))throw std::runtime_error("ECM tune grid/merge options require --tune ecm");
     if(o.tune=="ecm" && o.has_tune_lengths)throw std::runtime_error("length-log2 requires --tune ntt");
     if(o.tune=="ecm" && o.has_tune_slices)throw std::runtime_error("tune-slices requires --tune ntt");
     if(o.tune=="ecm" && o.has_tune_memory)throw std::runtime_error("ECM tune uses batch/arena/owner budgets; tune-memory-mb requires --tune ntt");
     if (o.plan_only && o.dry) throw std::runtime_error("choose --plan-only or --dry-run");
-    const PackZeroDefaults pack_defaults{s.has_pack_zero,s.pack_zero,s.cost_profile};
+    const PackZeroDefaults pack_defaults{s.has_pack_zero,s.pack_zero};
     configure_pack_zero(o,&pack_defaults);
     const HostWaitDefaults wait_defaults{s.has_low_cpu_wait,s.low_cpu_wait};
     configure_host_wait(o,&wait_defaults);
     const fs::path base = ini.parent_path();
-    if(!o.cost_profile.empty())o.cost_profile=absolute_from(cwd,o.cost_profile).string();
-    else if(!s.cost_profile.empty())o.cost_profile=absolute_from(base,s.cost_profile).string();
     const PointBackendDefaults point_defaults{s.has_baby_backend,s.has_giant_backend,s.baby_backend,s.giant_backend,s.has_seed_backend,s.seed_backend};
     configure_s4_backend(o,s.has_reduce_backend,s.reduce_backend);
     configure_point_backends(o,&point_defaults);
@@ -544,7 +662,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     if(!o.portable_cli.count("--tune-budget-seconds"))o.tune_budget=s.tune_budget;
     if(!o.portable_cli.count("--tune-warmup"))o.tune_warmup=s.tune_warmup;
     if(!o.portable_cli.count("--short-calibration-seconds"))o.short_budget=s.short_budget;
-    if(!o.portable_cli.count("--short-calibration"))o.short_calibration=s.short_calibration;
+    if(!o.portable_cli.count("--short-calibration"))o.short_calibration=!o.preplan && s.short_calibration;
     if(!o.portable_cli.count("--short-ntt-batch-tune"))o.short_batch_tune=s.short_batch_tune;
     configure_phase_experiment(o);
     if(!o.portable_cli.count("--ntt-counts"))o.ntt_counts=s.ntt_counts;
@@ -562,8 +680,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     if(o.b2_round_chain && (o.tune=="ecm" || o.tune_child))throw std::runtime_error("B2 rounding is not an ECM calibration grid; disable --b2-round-chain for tune");
     if(o.relocation && (o.tune=="ecm" || o.tune_child))throw std::runtime_error("relocation does not collect legacy ECM tune samples; use --relocation 0 for --tune ecm");
     if(!o.portable_cli.count("--tune-error-limit"))o.tune_error=s.tune_error;
-    if(!o.portable_cli.count("--stage1-cost-mhz"))o.stage1_mhz=s.stage1_mhz;
-    if(!o.portable_cli.count("--target-factor-bits"))o.factor_bits=s.factor_bits;
+    if(!o.preplan_digits && !o.portable_cli.count("--target-factor-bits"))o.factor_bits=s.factor_bits;
     if(!o.portable_cli.count("--tune-condition-tag"))o.condition_tag=s.condition_tag;
     ecm_stage2::tune::portable::Ignore::parse(o.tune_ignore);
     if(o.tune_error>1 || o.factor_bits==1)throw std::runtime_error("invalid portable tune error/factor size");
@@ -576,14 +693,16 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     if(s.factorize_hits)o.factorize_hits=true;
     if(s.factor_only)o.factor_only=true;
     if(o.factor_only && _putenv_s("NTT_NAME_HITS","0"))throw std::runtime_error("cannot disable optional prime-witness naming");
-    o.auto_b2=(o.auto_b2||s.auto_b2) && !cfg.b2_ratio;
+    o.auto_b2=o.preplan || ((o.auto_b2||s.auto_b2) && !cfg.b2_ratio);
     if(!o.auto_min)o.auto_min=s.auto_min;if(!o.auto_max)o.auto_max=s.auto_max;
     if(!o.has_owner){if(s.has_owner)o.owner_mb=s.owner_mb;else if(const char *v=std::getenv("NTT_FOLD_DEVICE_MAX_MB"))o.owner_mb=ecm_stage2::cost::integer(v);}
     if(o.owner_mb>ecm_config::limits::stage2_stage2_fold_mb_maximum)throw std::runtime_error("invalid owner budget");
-    if(!o.has_stage1_batch)o.stage1_batch=s.stage1_batch;
-    if(!o.has_stage1_seconds)o.stage1_seconds=s.stage1_seconds;
     if(!o.has_stage1_exponent)o.stage1_exponent=cfg.scalar_construction=="12"?"choose12":"lcm";
     if(!o.has_ratio)o.ratio_adjust=s.ratio_adjust;
+    if(!o.portable_cli.count("--auto-stage2-ratio-min"))o.auto_ratio_min=s.auto_ratio_min;
+    if(!o.portable_cli.count("--auto-stage2-ratio-max"))o.auto_ratio_max=s.auto_ratio_max;
+    if(o.auto_ratio_max && o.auto_ratio_min>o.auto_ratio_max)
+        throw std::runtime_error("Auto B2 time ratio minimum exceeds maximum");
     if(!o.has_gp && !s.gp.empty())o.gp=s.gp;
     if(!o.has_factor_timeout)o.factor_timeout=static_cast<unsigned>(s.factor_timeout);
     freeze_publication(o,s,ini);
@@ -601,7 +720,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
         else if(!stage2_backend::opencl)o.tune_runtime=false;
     }
     else if(!s.tune_profile.empty())o.tune_profile=absolute_from(base,s.tune_profile).string();
-    else if(o.cost_profile.empty()) {
+    else {
         const auto shared=absolute_from(base,"tune.toml"), legacy=absolute_from(base,"stage2_ecm_tune.toml");
         o.tune_profile=(fs::is_regular_file(shared) || !fs::is_regular_file(legacy)?shared:legacy).string();
     }
@@ -631,17 +750,33 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     if(_wputenv_s(L"ECM_OPENCL_RUNTIME_PROFILE",native_profile.c_str()))throw std::runtime_error("cannot configure OpenCL tune profile");
     point_env("ECM_OPENCL_RUNTIME_REPEATS",std::to_string(o.tune_min_repeats));
     point_env("ECM_OPENCL_RUNTIME_BUDGET",std::to_string(o.runtime_samples));
-    o.cost_profile.clear();o.relocation=false;
+    o.relocation=false;
     o.tune_profile.clear();o.tune_runtime=false;o.short_batch_tune=false;o.auto_carrier=false;o.auto_b2=false;
     o.parallel=ParallelMode::serial;
 #endif
-    if(!o.stage1_csv.empty())o.stage1_csv=absolute_from(cwd,o.stage1_csv).string();
-    else if(!s.stage1_csv.empty())o.stage1_csv=absolute_from(base,s.stage1_csv).string();
-    if(!o.stage1_profile.empty())o.stage1_profile=absolute_from(cwd,o.stage1_profile).string();
-    else if(!s.stage1_profile.empty())o.stage1_profile=absolute_from(base,s.stage1_profile).string();
-    const auto paths=task_paths(o,cwd,ini,s,cfg,shared_output);
-    const auto &worktodo=paths.worktodo,&tmp=paths.tmp,&finished=paths.finished,&results=paths.results,
-               &log=paths.log,&legacy_progress=paths.legacy_progress,&progress_dir=paths.progress_dir;
+    if(!o.stage1_tune_file.empty())o.stage1_tune_file=absolute_from(cwd,o.stage1_tune_file).string();
+    else if(!s.stage1_tune_file.empty())o.stage1_tune_file=absolute_from(base,s.stage1_tune_file).string();
+    else o.stage1_tune_file=o.tune_profile;
+    if(o.auto_b2) {
+        if(fs::is_regular_file(ini)) {
+            // The Stage2 launch snapshot defers Stage1-only values.
+            std::vector<ecm_config::TomlLine> stage1_lines;
+            if(!ecm_config::read_toml(ini.string(),stage1_lines,ecm_config::TomlReadMode::Stage1,
+                nullptr,nullptr,o.worker))throw std::runtime_error("cannot read Stage1 tune configuration");
+            const auto stage1=ecm_config::read_stage1(ecm_config::cli_entries(stage1_lines,o.worker));
+            o.stage1_tune_config=ini.string();
+            o.stage1_tune_device=stage1.device;
+            if(o.preplan && o.preplan_param==ecm_stage2::preplan::automatic_param)
+                o.preplan_param=ecm_stage2::preplan::curve_param(stage1.param);
+            o.stage1_tune_max_batch=unsigned(stage1.ntt_max_batch);
+            o.stage1_tune_memory_mib=unsigned(stage1.ntt_memory_mib);
+            if(!o.has_stage1_exponent)o.stage1_exponent=stage1.scalar_construction=="12"?"choose12":"lcm";
+        }
+        if(!o.stage1_tune_file.empty() && (upper(fs::path(o.stage1_tune_file).extension().string())!=".TOML" ||
+            ecm_io::same_file_resource(fs::path(o.stage1_tune_file),ini)))
+            throw std::runtime_error("Auto B2 requires a Stage1 tune .toml distinct from the configuration");
+    }
+    if(o.preplan && o.preplan_param==ecm_stage2::preplan::automatic_param)o.preplan_param=0;
     const int device = selected_device;
     const uint64_t d = o.has_d ? o.d : s.d;
     o.device=device;o.d=d;o.has_d=d!=0;
@@ -655,6 +790,10 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     _putenv_s("NTT_S4_BATCH_MB", std::to_string(batch).c_str());
     _putenv_s("NTT_S4_SHORT_BATCH_TUNE",o.short_batch_tune?"1":"");
     if (arena) _putenv_s("NTT_ARENA_CAP_KB", std::to_string(arena * 1024).c_str());
+    if (o.preplan) return print_preplan(o);
+    const auto paths=task_paths(o,cwd,ini,s,cfg,shared_output);
+    const auto &worktodo=paths.worktodo,&tmp=paths.tmp,&finished=paths.finished,&results=paths.results,
+               &log=paths.log,&legacy_progress=paths.legacy_progress,&progress_dir=paths.progress_dir;
     if (!o.tune.empty()) {
         if(o.tune_level && o.tune=="ntt") {
             const auto effort=ecm_stage2::tune::effort(o.tune_level);
@@ -677,9 +816,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
             same_path(results) || same_path(legacy_progress) || (!log.empty() && same_path(log)) ||
             (!o.debug_file.empty() && same_path(fs::path(o.debug_file))) || (!o.tune_save.empty() && same_path(absolute_from(cwd,o.tune_save))) ||
             (!o.tune_worktodo.empty() && same_path(absolute_from(cwd,o.tune_worktodo))) ||
-            (!toml && !o.tune_profile.empty() && same_path(fs::path(o.tune_profile))) ||
-            (!o.stage1_profile.empty() && same_path(fs::path(o.stage1_profile))) ||
-            (!o.stage1_csv.empty() && same_path(fs::path(o.stage1_csv))))
+             (!toml && !o.tune_profile.empty() && same_path(fs::path(o.tune_profile))))
             throw std::runtime_error("tune-file must differ from executable, config, queue and result files");
         for(const auto &input:o.tune_merge)if(same_path(absolute_from(cwd,input)))
             throw std::runtime_error("tune-file must differ from merge inputs");
@@ -760,7 +897,8 @@ int ecm_stage2::run_gpu_stage2(int argc, char **argv, const ecm_stage2::LaunchCo
     catch (const std::exception &e) {
         const std::string message=std::string(stage2_backend::executable)+": "+e.what();
         std::cerr<<message<<std::endl;
-        try {s2prod::append_fatal_log(message);}catch(...){}
+        const auto preplan=std::any_of(argv+1,argv+argc,[](const char* arg){return std::string_view(arg)=="--preplan";});
+        if(!preplan)try {s2prod::append_fatal_log(message);}catch(...){}
         return 2;
     }
 }

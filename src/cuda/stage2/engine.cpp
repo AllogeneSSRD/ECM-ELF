@@ -25,7 +25,7 @@ int run_real(
     Stage2Tail *saved_result,
     unsigned carrier_exponent,
     const char *saved_a24_hex,
-    const EcmStage2GpuHandoff *handoff,uint64_t b2_min)
+    const EcmStage2GpuHandoff *handoff,uint64_t b2_min,const EcmStage2RunPlanHook *run_plan)
 {
     stage2_schedule::WorkspaceLease workspace;
     PolyLayer L;
@@ -64,6 +64,8 @@ int run_real(
     const double stage2_shape_seconds=now_s()-stage2_shape_begin;
     const auto original_range=ecm_stage2::giant_range(B2,D,false,b2_min);
     const auto imax=original_range.points;
+    if(run_plan && run_plan->report)
+        run_plan->report({D,P_baby,imax,uint64_t(L.S),0,cap,freeb},run_plan->context);
     /* B1 and B2 are printed RAW, not as a derived count: --b2 used to be read with strtoull
        base 10, so "1e11" silently became 1 and the run quietly computed a B2=1 shape
        (giant_points=2) while every other line looked normal -- caught only because
@@ -1017,7 +1019,7 @@ int ecm_cuda_stage2_run(
     unsigned carrier_exponent,
     EcmStage2Metrics *metrics,
     const char *a24_hex,
-    const EcmStage2GpuHandoff *handoff,uint64_t b2_min)
+    const EcmStage2GpuHandoff *handoff,uint64_t b2_min,const EcmStage2RunPlanHook *run_plan)
 {
     if(!n_hex || !x_hex || !report || device<0 || b1<2 || b2<=b1 || (b2_min && (b2_min<b1 || b2_min>=b2)) ||
        b2>(uint64_t)INT64_MAX-8192 || (d && (d<6 || d%2)))return 2;
@@ -1037,7 +1039,7 @@ int ecm_cuda_stage2_run(
     } readback_hook;
     Stage2Tail tail;
     const int code = run_real(n_hex, true, sigma, b1, b2, d, d == 0,
-                              x_hex, &tail,carrier_exponent,a24_hex,handoff,b2_min);
+                              x_hex, &tail,carrier_exponent,a24_hex,handoff,b2_min,run_plan);
     stage2_wait::report();
     if (code || tail.bad_factors) return code ? code : 1;
     if(metrics)*metrics=tail.metrics;

@@ -1,190 +1,183 @@
-"""GPU1 native Auto B2 acceptance, including private INI/queue transactions.
-
-Requires a freshly calibrated .cprof for the exact binary. Arithmetic trials
-use independently verified Stage1 saves; malformed-input fixtures only plan.
-"""
+"""Production CUDA Auto B2 on an isolated save, tune file and work queue."""
 import argparse
-import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import subprocess
-import sys
-
-ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'tools/bench'))
-from ecm_cost_model import predict,kruppa_value,features,admits
-from bench_stage2_budget_scaling import fields
-
-
-def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+import tomllib
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--exe',type=Path,required=True);p.add_argument('--profile',type=Path,required=True)
-    p.add_argument('--model',type=Path,required=True);p.add_argument('--save-dir',type=Path,required=True)
-    p.add_argument('--output',type=Path,required=True)
-    p.add_argument('--expected-bits',type=int,nargs='+',default=[8191],help='Widths expected to pass independent profile publication')
-    a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
-    if any(out.iterdir()):raise ValueError('Use a fresh output directory')
-    exe=a.exe.resolve();profile=a.profile.resolve();binary_sha=sha(exe);profile_sha=sha(profile)
-    model=json.loads(a.model.read_text(encoding='utf-8'))
-    if model['identity']['stage2_sha256']!=binary_sha:raise ValueError('Binary/model mismatch')
-    runtime_bits={int(line.split()[1]) for line in profile.read_text().splitlines() if line.startswith('scope ')}
-    if runtime_bits!=set(a.expected_bits):raise ValueError('Published widths do not match the required acceptance scope')
-    save=a.save_dir.resolve()/'m8191.save';save_sha=sha(save)
-    ini=out/'manual.ini';ini.write_text('[gpu]\ndevice=1\n[stage2]\nstage2_factor_only=1\n',encoding='utf-8')
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
-    env.update(NTT_NO_PROGRESS='1',NTT_CARRY_CHECK_FUSED='0',NTT_STAGE1_Q_DUMP='1')
-    env['NTT_GIANT_CHAIN_MIN']=str(model['chain_min'])
-    rows=[];checks=0
-    def check(condition,label):
-        nonlocal checks
-        if not condition:raise AssertionError(label)
-        checks+=1
-    def invoke(name,args,success=True,extra_env=None,reason=None):
-        cmd=[str(exe),'--device','1','--ini',str(ini),*map(str,args)]
-        r=subprocess.run(cmd,cwd=out,env=env|(extra_env or {}),capture_output=True,timeout=180)
-        log=out/(name+'_driver.log');log.write_bytes(r.stdout+r.stderr)
-        text=(r.stdout+r.stderr).decode(errors='replace')
-        check((r.returncode==0)==success,name+': exit')
-        if reason:check(reason in text,name+': error reason')
-        rows.append(dict(name=name,returncode=r.returncode,log=str(log),log_sha256=sha(log)))
-        check(sha(exe)==binary_sha and sha(profile)==profile_sha and sha(save)==save_sha,name+': immutable inputs')
-        return [json.loads(line) for line in r.stdout.decode().splitlines() if line.startswith('{')]
-    def auto(name,extra=(),**kwargs):
-        return invoke(name,['--save',save,'--auto-b2','--cost-profile',profile,'--plan-only',*extra],**kwargs)
-    plans={}
-    for name,extra,adjust,t1 in [
-        ('default',[],1,None),('fallback',['--owner-budget-mb',0],1,None),
-        ('batch12',['--stage1-batch',12],1,None),
-        ('explicit_t1',['--stage1-seconds-per-curve','0.12500000000000003'],1,0.12500000000000003),
-        ('adjust2',['--stage2-ratio-adjust',2],2,None),
-        ('fixed_d',['--d',120120],1,None),
-        ('fixed_interval',['--auto-min-b2',4500000000,'--auto-max-b2',4500000000],1,None)]:
-        plan=auto(name,extra)[0];plans[name]=plan
-        f=features(plan['D'],plan['B2'],8191,model['chain_min'])
-        scope=next(s for s in model['stage2'] if s['usable'] and s['owner_resident']==plan['owner_resident'] and admits(s,f))
-        phases,f=predict(8191,plan['D'],plan['B2'],scope['rates'],model['chain_min'])
-        check((plan['P'],plan['I'],plan['G'],plan['fold_length'])==(f['P'],f['I'],f['G'],f['fold_ntt']),name+': geometry')
-        for key,value in plan['phases'].items():check(math.isclose(value,phases[key],rel_tol=1e-12,abs_tol=1e-12),name+': phase '+key)
-        check(math.isclose(plan['T2'],adjust*(phases['full']+scope['cold_overhead_seconds']),rel_tol=1e-12),name+': T2')
-        check(math.isclose(plan['K'],kruppa_value(1000,plan['B2']),rel_tol=1e-12),name+': benefit')
-        check(math.isclose(plan['score'],plan['K']/(plan['T1']+plan['T2']),rel_tol=1e-12),name+': score')
-        check(plan['profile_sha256']==profile_sha and not plan['process_peak_guaranteed'],name+': identity/admission')
-        if t1 is not None:check(plan['T1']==t1 and plan['T1_source']=='explicit_seconds',name+': explicit T1')
-    check(plans['default']['schema']==2 and plans['default']['feature_profile']==7 and plans['default']['chain_min']==model['chain_min'],'versioned feature/policy')
-    check(not plans['fallback']['owner_resident'] and plans['fallback']['owner_runtime_mb']==0,'owner budget zero')
-    check(plans['fixed_d']['D']==120120 and plans['fixed_interval']['B2']==4500000000,'overrides')
-    failures=[('small_arena',['--arena-mb',512],'no measured'),
-        ('outside_b2',['--auto-min-b2',1],'outside measured'),
-        ('bad_d',['--d',300],'no measured'),('bad_batch',['--stage1-batch',2],'no matching Stage1'),
-        ('nan_ratio',['--stage2-ratio-adjust','nan'],'finite and positive'),
-        ('zero_t1',['--stage1-seconds-per-curve',0],'finite and positive')]
-    for name,extra,reason in failures:auto(name,extra,success=False,reason=reason)
-    auto('changed_kernel',success=False,extra_env={'NTT_GIANT_CHAIN_MIN':'1'},reason='configuration mismatch')
-    auto('launch_blocking',success=False,extra_env={'CUDA_LAUNCH_BLOCKING':'1'},reason='configuration mismatch')
-    invoke('explicit_conflict',['--save',save,'--auto-b2','--b2',3000000000,'--plan-only'],False,reason='conflicts')
-    invoke('missing_profile',['--save',save,'--auto-b2','--plan-only'],False,reason='requires --tune-profile or --cost-profile')
-    invoke('legacy_zero',['--save',save,'--b2',0,'--plan-only'],False,reason='B2 must exceed')
-    for bits in (2203,4423):
-        args=['--save',a.save_dir.resolve()/f'm{bits}.save','--auto-b2','--cost-profile',profile,'--plan-only']
-        if bits not in runtime_bits:
-            invoke('excluded_'+str(bits),args,False,reason='no measured')
-        else:
-            plan=invoke('included_'+str(bits),args)[0];plans[str(bits)]=plan
-            f=features(plan['D'],plan['B2'],bits,model['chain_min'])
-            scope=next(s for s in model['stage2'] if s['usable'] and s['owner_resident']==plan['owner_resident'] and admits(s,f))
-            phases,f=predict(bits,plan['D'],plan['B2'],scope['rates'],model['chain_min'])
-            check((plan['P'],plan['I'],plan['G'],plan['fold_length'])==(f['P'],f['I'],f['G'],f['fold_ntt']),str(bits)+': native geometry')
-            for key,value in plan['phases'].items():check(math.isclose(value,phases[key],rel_tol=1e-12,abs_tol=1e-12),str(bits)+': native phase '+key)
-    for name,n,b1 in [('bad_b1','(2^8191-1)',1001),('generic_n','(2^8191-3)',1000)]:
-        fixture=out/(name+'.save');fixture.write_text(f'METHOD=ECM; PARAM=0; SIGMA=26; B1={b1}; N={n}; X=3;\n')
-        invoke(name,['--save',fixture,'--auto-b2','--cost-profile',profile,'--plan-only'],False,
-            reason='no measured' if name=='bad_b1' else 'exact Mersenne')
-    text=profile.read_text();identity=next(line for line in text.splitlines() if line.startswith('identity '))
-    tokens=identity.split();stage1_line=next(line for line in text.splitlines() if line.startswith('stage1 '))
-    mutations={
-        'old_profile_format':text.replace('ECM_STAGE2_COST_PROFILE 2','ECM_STAGE2_COST_PROFILE 1',1),
-        'wrong_binary':text.replace(tokens[1],'0'*64,1),
-        'wrong_uuid':text.replace(tokens[2],'0'*32,1),
-        'wrong_driver':text.replace(identity,' '.join(tokens[:6]+['1']+tokens[7:]),1),
-        'truncated':text[:text.rfind('END ')],
-        'duplicate':text.replace('END ',identity+'\nEND ',1),
-        'nan_profile':text.replace(stage1_line,' '.join(stage1_line.split()[:-1]+['nan']),1),
-    }
-    leading=stage1_line.split();leading[1]='0'+leading[1]
-    mutations['canonical_duplicate']=text.replace('END ', ' '.join(leading)+'\nEND ',1)
-    g1_line=next(line for line in text.splitlines() if line.startswith('scope ') and line.split()[9]=='1')
-    parts=g1_line.split();parts[4]='1'
-    mutations['g1_owner_conflict']=text.replace(g1_line,' '.join(parts),1)
-    for name,value in mutations.items():
-        bad=out/(name+'.cprof');bad.write_text(value)
-        invoke(name,['--save',save,'--auto-b2','--cost-profile',bad,'--plan-only'],False)
-    g1=next(s for s in model['stage2'] if s['bits']==8191 and s['regime']=='g1' and s['usable'])
-    middle=(g1['b2_min']+g1['b2_max'])//2
-    g1_plan=auto('g1_forced',['--d',g1['d_values'][0],'--auto-min-b2',middle,'--auto-max-b2',middle])[0]
-    check(g1_plan['G']==1 and g1_plan['local_inverse_work']>0 and g1_plan['phases']['inv']==0 and not g1_plan['owner_resident'],'G1 local inverse dispatch')
-    endpoint=auto('g1_root_boundary',['--d',g1['d_values'][0],'--auto-min-b2',g1['b2_max'],'--auto-max-b2',g1['b2_max']])[0]
-    check(endpoint['I']==endpoint['P'] and endpoint['root_reduction_work']>0,'G1 full-root boundary')
-    auto('unmeasured_gap',['--auto-min-b2',2000000000,'--auto-max-b2',2000000000],success=False,reason='no feasible')
-    # A private queue verifies transactions, without touching production files.
-    queue=out/'worktodo.txt';finished=out/'finished.txt';qini=out/'queue.ini'
-    qini.write_text('[gpu]\ndevice=1\n[queue]\nworktodo=worktodo.txt\nfinished=finished.txt\ntmp_dir='+
-        str(a.save_dir.resolve())+'\n[stage2]\nstage2_auto_b2=1\nstage2_cost_profile='+
-        os.path.relpath(profile,out)+'\nstage2_factor_only=1\n',encoding='utf-8')
-    line='ECMSTAGE2=auto-test,1,2,8191,-1,"m8191.save",0,0,1,""\n';queue.write_text(line)
-    invoke('queue_plan',['--ini',qini,'--worktodo',queue,'--plan-only'])
-    check(queue.read_text()==line and not finished.exists(),'plan-only leaves queue unchanged')
-    badini=out/'bad_queue.ini';badini.write_text(qini.read_text().replace(os.path.relpath(profile,out),'missing.cprof'))
-    failed_result=out/'failed_result.jsonl'
-    invoke('queue_failure',['--ini',badini,'--worktodo',queue,'--once','--results',failed_result],False,reason='queue retained')
-    check(queue.read_text()==line and not finished.exists() and not failed_result.exists(),'failed worker retains queue/no results')
-    actual={};leaves={}
-    b2=plans['default']['B2'];d=plans['default']['D'];owner=plans['default']['owner_runtime_mb']
-    for name,args,is_auto in [
-        ('actual_auto',['--save',save,'--auto-b2','--cost-profile',profile],True),
-        ('actual_fixed',['--save',save,'--b2',b2,'--d',d,'--arena-mb',4096],False),
-        ('queue_auto',['--ini',qini,'--worktodo',queue,'--once'],True),
-        ('queue_fixed',['--ini',qini,'--worktodo',queue,'--once'],False)]:
-        if name=='queue_fixed':queue.write_text(line.replace(',0,0,1,',f',{b2},0,1,'))
-        result=out/(name+'.jsonl');log=out/(name+'.log')
-        # Queue fixed uses the measured D explicitly; global auto ignores its missing profile.
-        if name=='queue_fixed':args+=['--d',d,'--cost-profile',out/'unused_missing.cprof','--arena-mb',4096]
-        invoke(name,[*args,'--factor-only','--results',result,'--log',log],extra_env={'NTT_FOLD_DEVICE_MAX_MB':str(owner),'NTT_D_MODEL':'0'})
-        row=json.loads(result.read_text());actual[name]=row;raw=log.read_text(encoding='utf-8')
-        check(row['auto_b2']==is_auto and row['B2']==b2 and row['bad_factors']==0,name+': actual result')
-        check(all(t in raw for t in ('gmp_selftest_bad=0','gmp_check_bad=0','pending=0','clean=1')),name+': arithmetic checks')
-        check(all(pow(2,8191,int(f))==1 for f in row['factors']),name+': exact divisors')
-        leaves[name]=fields(raw,'descent_values')['hash']
-        if is_auto:
-            check(row['requested_B2']==0 and row['requested_D']==0 and row['auto_planning_seconds']>0,name+': request/selection metadata')
-            check(row['auto_plan']['D']==d and row['auto_plan']['B2']==b2,name+': worker selection')
-        if name.startswith('queue_'):check('ECMSTAGE2' not in queue.read_text(),name+': queue consumed on success')
-    check(len(set(leaves.values()))==1,'same-binary auto/manual/queue leaf equality')
-    check(all(row['factors']==actual['actual_auto']['factors'] for row in actual.values()),'same-binary factor equality')
-    check(finished.read_text()==line+line.replace(',0,0,1,',f',{b2},0,1,'),'finished keeps original tasks')
-    for bits in sorted(runtime_bits-{8191}):
-        selected=plans[str(bits)];pair=[];hashes=[]
-        for mode in ('auto','fixed'):
-            name=f'actual_m{bits}_{mode}';result=out/(name+'.jsonl');log=out/(name+'.log')
-            args=['--save',a.save_dir.resolve()/f'm{bits}.save']
-            if mode=='auto':args+=['--auto-b2','--cost-profile',profile]
-            else:args+=['--b2',selected['B2'],'--d',selected['D'],'--arena-mb',selected['arena_mb']]
-            invoke(name,[*args,'--factor-only','--results',result,'--log',log],
-                extra_env={'NTT_FOLD_DEVICE_MAX_MB':str(selected['owner_runtime_mb']),'NTT_D_MODEL':'0'})
-            row=json.loads(result.read_text());text=log.read_text()
-            check(row['bad_factors']==0 and row['B2']==selected['B2'] and row['auto_b2']==(mode=='auto'),name+': arithmetic/result')
-            check(all(t in text for t in ('gmp_selftest_bad=0','gmp_check_bad=0','pending=0','clean=1')),name+': required checks')
-            check(all(1<int(f)<(1<<bits)-1 and pow(2,bits,int(f))==1 for f in row['factors']),name+': divisors')
-            actual[name]=row;pair.append(row['factors']);hashes.append(fields(text,'descent_values')['hash']);leaves[name]=hashes[-1]
-        check(pair[0]==pair[1] and hashes[0]==hashes[1],f'M{bits}: auto/manual equality')
-    summary=dict(passed=True,checks=checks,calls=len(rows),binary_sha256=binary_sha,profile_sha256=profile_sha,
-        save_sha256=save_sha,plans=plans,actual=actual,leaf_hashes=leaves,cases=rows)
-    (out/'summary.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
-    print(json.dumps(dict(passed=True,checks=checks,calls=len(rows),leaf_hashes=leaves),indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--exe', type=Path, required=True)
+    parser.add_argument('--legacy-exe', action='store_true')
+    parser.add_argument('--device', type=int, default=1)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    (out / '.gitignore').write_text('*\n', encoding='ascii')
+    tune = out / 'tune.toml'
+    config = out / 'ecm.toml'
+    config.write_text(f'''config_version = 4
+[shared]
+tune_file = "tune.toml"
+worktodo_file = "worktodo.txt"
+[stage1]
+stage1_gpu_device = {args.device}
+[stage2]
+stage2_gpu_device = {args.device}
+stage1_tune_file = "tune.toml"
+auto_b2 = true
+short_calibration = false
+b2_round_chain = false
+''', encoding='utf-8')
+    cmd = [str(args.exe.resolve())]
+    if not args.legacy_exe:
+        cmd.extend(['stage2', '--gpu-backend', 'cuda', '--target', 'gpu'])
+    cmd.extend(['--config', str(config)])
+    env = {k: v for k, v in os.environ.items() if not k.startswith('NTT_')}
+
+    def run(name, extra, error=''):
+        proc = subprocess.run(cmd + list(map(str, extra)), cwd=out, env=env,
+                              capture_output=True, text=True, errors='replace', timeout=60)
+        output = proc.stdout + proc.stderr
+        (out / f'{name}.log').write_text(output, encoding='utf-8')
+        assert (proc.returncode == 0) == (not error), (name, output)
+        if error:
+            assert error in output, (name, output)
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.startswith('{')]
+
+    # The throughput rows are controlled planner inputs, independent of the
+    # installed GPU's measured speed. Rates are aggregate iterations/second.
+    uuid = next(r['uuid_hex'] for r in run('device', ['--cost-device-info'])
+                if r.get('type') == 'cost_device')
+    initial = f'''[profile]
+format = 24
+unit = "full_stage2"
+[condition.0]
+uuid_hex = "{uuid}"
+[condition.1]
+uuid_hex = "{'0' * 32}"
+[stage1_auto_b2]
+matrix = [
+ ["condition", "operand_bits", "scalar_multiplier", "probe_b1", "batch", "iter_per_s"],
+ [0, 521, 1, 1000, 64, 250.0],
+ [0, 521, 1, 1000, 128, 500.0],
+ [0, 521, 12, 1000, 256, 800.0],
+ [1, 521, 1, 1000, 512, 500000.0],
+]
+'''
+    save = out / 'input.save'
+    save.write_text('METHOD=ECM; PARAM=0; SIGMA=26; B1=1000; N=0x' +
+                    format((1 << 521) - 1, 'x') + '; X=3;\n', encoding='ascii')
+    auto = ['--save', save, '--auto-b2', '--plan-only', '--d', 30030,
+            '--auto-min-b2', 20000000, '--auto-max-b2', 120000000]
+    run('missing_throughput', auto, 'no qualified Stage1 throughput tune')
+    tune.write_text(initial, encoding='utf-8')
+
+    def plan(name, extra=(), adjust=1):
+        rows = run(name, [*auto, *extra])
+        selected = next(row for row in rows if row.get('type') == 'auto_b2')
+        assert selected['stage1_batch'] == 128
+        assert selected['T1_source'] == 'stage1_cgbn_short_tune'
+        assert math.isclose(selected['stage2_ratio'], selected['estimated_seconds'] / selected['T1'])
+        assert math.isclose(selected['stage2_guarded_ratio'], selected['rank_seconds'] / selected['T1'])
+        assert math.isclose(selected['benefit_per_second'], selected['success_probability'] /
+                            (selected['T1'] + adjust * selected['rank_seconds']))
+        assert selected['requested_B2'] <= selected['B2'] <= 120000000
+        assert any(row.get('B2') == selected['B2'] and row.get('D') == selected['D'] for row in rows[1:])
+        return selected
+
+    baseline = plan('unconstrained')
+    band = plan('time_band', ['--auto-stage2-ratio-min', baseline['stage2_ratio'] * .97,
+                              '--auto-stage2-ratio-max', baseline['stage2_guarded_ratio'] * 1.03,
+                              '--stage2-ratio-adjust', 0.01], adjust=.01)
+    assert band['stage2_ratio'] >= band['stage2_ratio_min']
+    assert band['stage2_guarded_ratio'] <= band['stage2_ratio_max']
+    run('time_cap_refused', [*auto, '--auto-stage2-ratio-max', 1e-9, '--stage2-ratio-adjust', 1e-9],
+        'requested Stage2/Stage1 time range')
+    run('reversed_band', [*auto, '--auto-stage2-ratio-min', 2, '--auto-stage2-ratio-max', 1],
+        'minimum exceeds maximum')
+    run('rounding_cannot_cross_cap', [*auto, '--auto-min-b2', 90000000, '--auto-max-b2', 90000000,
+                                     '--b2-round-chain', 1], 'no costed candidate')
+    queue = out / 'worktodo.txt'
+    queue_row = 'ECMSTAGE2N="input.save",0,0,1\n'
+    queue.write_text(queue_row, encoding='ascii')
+    run('queue_cap_refused', ['--worktodo', queue, '--once', '--d', 30030,
+                             '--auto-min-b2', 20000000, '--auto-max-b2', 120000000,
+                             '--auto-stage2-ratio-max', 1e-9], 'requested Stage2/Stage1 time range')
+    assert queue.read_text(encoding='ascii') == queue_row
+    run('time_override_removed', [*auto, '--stage1-seconds-per-curve', 3], '--stage1-seconds-per-curve')
+    run('csv_override_removed', [*auto, '--stage1-cost-csv', 'old.csv'], '--stage1-cost-csv')
+    if not args.legacy_exe:
+        exact = ['--d', 30030, '--auto-min-b2', 115000000, '--auto-max-b2', 115000000, '--b2-round-chain', 0]
+        existing = next(row for row in run('preplan_baseline', ['--save', save, '--plan-only', '--auto-b2',
+                                                               '--target-factor-bits', 115, *exact])
+                        if row.get('type') == 'auto_b2')
+        preplan = ['--preplan', '--mersenne', 521, '--b1', 1000, *exact]
+        run('preplan_bits', [*preplan, '--target-factor-bits', 115, '--factor-bits', '115,130,145'])
+        bits_report = (out / 'preplan_bits.log').read_text(encoding='utf-8')
+        assert 'ECM-ELF preplan | M521 | CUDA device' in bits_report
+        assert f"Using B1=1000, B2={existing['B2']} (effective), D={existing['D']}" in bits_report
+        assert 'Optimized for a 115-bit factor' in bits_report
+        assert 'Stage 2 VRAM' in bits_report and '[arena cap ' in bits_report
+        assert 'Digits~' in bits_report and 'EDS/GW' in bits_report
+        run('preplan_digits', [*preplan, '--target-factor-digits', 35, '--factor-digits', '35:70:35'])
+        digits_report = (out / 'preplan_digits.log').read_text(encoding='utf-8')
+        assert 'Optimized for a 35-digit factor' in digits_report
+        assert '114.6' in digits_report and '230.9' in digits_report
+        assert '2e15*' in digits_report and 'GWNUM B2 limit = 1e15' in digits_report
+        run('preplan_cold_edwards', [*preplan, '--param', 'edwards', '--factor-digits', '35',
+                                    '--stage1-tune-file', out / 'missing_edwards.toml'])
+        cold_report = (out / 'preplan_cold_edwards.log').read_text(encoding='utf-8')
+        assert 'Edwards AM' in cold_report and 'B2=115000000 (effective)' in cold_report
+        assert 'Provisional plan' in cold_report and '[unverified, allowed' in cold_report
+        run('preplan_outside_ratio', [*preplan, '--param', 'm0', '--factor-digits', '35',
+                                      '--auto-stage2-ratio-max', '1e-8'], 'outside allowed ratio')
+        outside = (out / 'preplan_outside_ratio.log').read_text(encoding='utf-8')
+        assert 'B2=115000000 (effective)' in outside and 'allowed off - 1e-08x' in outside
+        for parameter in (1, 2, 3):
+            run(f'preplan_param{parameter}', [*preplan, '--param', f'm{parameter}', '--factor-digits', '35'])
+            variant = (out / f'preplan_param{parameter}.log').read_text(encoding='utf-8')
+            assert f'Montgomery PARAM{parameter}' in variant and 'B2=115000000 (effective)' in variant
+            assert 'CUDA model only' in variant and 'Provisional plan' in variant
+        run('preplan_unit_conflict', [*preplan, '--factor-bits', '115', '--factor-digits', '35'],
+            'choose one factor tier unit')
+        run('preplan_queue_refused', [*preplan, '--worktodo', queue], 'unsupported preplan option --worktodo')
+        assert queue.read_text(encoding='ascii') == queue_row
+        live_save = out / 'execution.save'
+        stage1 = subprocess.run([str(args.exe.resolve()), 'stage1', '--config', str(config), '--target', 'gpu',
+                                 '--gpu-backend', 'cuda', '--gpu-algorithm', 'cgbn', '--param', 'm0',
+                                 '-d', str(args.device), '-sigma', '26', '-gpucurves', '1', '-save', str(live_save),
+                                 '1000', '0'], cwd=out, env=env, input='(2^521-1)\n', capture_output=True,
+                                text=True, errors='replace', timeout=60)
+        (out / 'execution_stage1.log').write_text(stage1.stdout+stage1.stderr, encoding='utf-8')
+        assert stage1.returncode == 0 and live_save.is_file(), stage1.stdout+stage1.stderr
+        run('execution_direct', ['--save', live_save, '--b2', 115000000, '--d', 30030,
+                                 '--log-level', 'curve', '--tune-runtime', 0, '--results', out/'direct.jsonl'])
+        direct = (out / 'execution_direct.log').read_text(encoding='utf-8')
+        assert 'B1=1000 B2=115000000 D=30030 P=2880' in direct
+        assert direct.index('stage2_execution_plan:') < direct.index('stage2_result:') < direct.index('curve_done:')
+        assert 'stage2_execution_memory: scope=cuda_vram arena_cap_mib=' in direct
+
+        queue_save = out / 'execution_queue.save'
+        queue_save.write_bytes(live_save.read_bytes())
+        live_queue = out / 'execution_worktodo.txt'
+        live_queue.write_text('ECMSTAGE2N="execution_queue.save",0,0,1\n', encoding='ascii')
+        run('execution_queue', ['--worktodo', live_queue, '--once', '--auto-min-b2', 115000000,
+                                '--auto-max-b2', 115000000, '--d', 30030, '--log-level', 'curve',
+                                '--tune-runtime', 0, '--results', out/'queue.jsonl'])
+        queued = (out / 'execution_queue.log').read_text(encoding='utf-8')
+        assert 'B1=1000 B2=115000000 D=30030 P=2880' in queued
+        assert queued.index('stage2_execution_plan:') < queued.index('stage2_execution_estimate:') < queued.index('curve_done:')
+        assert 'stage1_s_per_curve=2.874' in queued and 'guarded_ratio=' in queued
+        assert not live_queue.read_text(encoding='ascii').strip()
+    assert tomllib.loads(tune.read_text(encoding='utf-8'))['profile']['format'] == 24
+    assert tune.read_text(encoding='utf-8') == initial
+    print(json.dumps({'baseline': baseline, 'time_band': band}, indent=2))
 
 
-if __name__=='__main__':main()
+if __name__ == '__main__':
+    main()

@@ -1,7 +1,7 @@
 #pragma once
 #include "../../../common/stage2/types.h"
 namespace s2prod {
-struct PackZeroDefaults {bool has_pack_zero,pack_zero;std::string cost_profile;};
+struct PackZeroDefaults {bool has_pack_zero,pack_zero;};
 void configure_pack_zero(Options &o,const PackZeroDefaults *s=nullptr);
 void configure_weighted_ntt(const Options &o);
 void configure_two_axis_ntt(const Options &o);

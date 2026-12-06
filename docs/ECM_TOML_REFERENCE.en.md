@@ -1023,6 +1023,30 @@ Type `u64` · Range `<x:Z,0..2^63-8193>` · Worker override `[worker.N] auto_min
 
 Auto B2 lower search bound; 0 means B1+1. Unmeasured values may be estimated; explicit task B2 takes precedence.
 
+<a id="stage2_auto_ratio_max"></a>
+
+### auto_stage2_ratio_max
+
+```toml
+auto_stage2_ratio_max = 0
+```
+
+Type `double` · Range `<x:R,finite,x>=0>` · Worker override `[worker.N] auto_stage2_ratio_max` · Level `advanced`.
+
+Maximum guarded Stage2 to Stage1 time ratio for Auto B2. Zero disables the upper bound.
+
+<a id="stage2_auto_ratio_min"></a>
+
+### auto_stage2_ratio_min
+
+```toml
+auto_stage2_ratio_min = 0
+```
+
+Type `double` · Range `<x:R,finite,x>=0>` · Worker override `[worker.N] auto_stage2_ratio_min` · Level `advanced`.
+
+Minimum predicted Stage2 to Stage1 time ratio for Auto B2. Zero disables the lower bound.
+
 <a id="stage2_b2"></a>
 
 ### b2
@@ -1367,7 +1391,7 @@ ntt_two_axis = true
 
 Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] ntt_two_axis` · Level `advanced`.
 
-Enable two-axis NTT for eligible CUDA Stage2 products in the F and G trees, Newton inverse, H fold, and descent. Eligibility requires a Mersenne carrier, a supported shape, and available device memory. Single-axis NTT handles other products and legacy cost profiles. CLI --two-axis-ntt 0|1 overrides this key. The setting is inactive on OpenCL.
+Enable two-axis NTT for eligible CUDA Stage2 products in the F and G trees, Newton inverse, H fold, and descent. Eligibility requires a Mersenne carrier, a supported shape, and available device memory. Single-axis NTT handles other products. CLI --two-axis-ntt 0|1 overrides this key. The setting is inactive on OpenCL.
 
 <a id="stage2_opencl_point_chunk"></a>
 
@@ -1591,6 +1615,18 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] skip_prim
 
 Skip diagnostic prime attribution, which identifies Stage2 primes responsible for a hit. 1 skips attribution while retaining factor extraction and validation; 0 follows the engine's diagnostic policy. This does not disable decomposition or change decompose_factors.
 
+<a id="stage2_stage1_tune_file"></a>
+
+### stage1_tune_file
+
+```toml
+stage1_tune_file = ""
+```
+
+Type `string` · Range `<path>` · Worker override `[worker.N] stage1_tune_file` · Level `advanced`.
+
+Stage1 throughput tune file for Auto B2. Empty uses the active Stage2 tune file. Relative paths are resolved from the configuration directory.
+
 ### stage2_after_factored
 
 ```toml
@@ -1749,18 +1785,6 @@ Type `string` · Range `[gpu|driver|cuda|backend|memory|environment],...` · Wor
 
 Comma-separated conditions ignored for profile reuse. Empty enforces every condition. Memory normally matches execution path; arithmetic legality and current memory admission are always checked.
 
-<a id="stage2_cost_profile"></a>
-
-### tune_legacy_cost_profile
-
-```toml
-tune_legacy_cost_profile = ""
-```
-
-Type `string` · Range `<path>` · Worker override `[worker.N] tune_legacy_cost_profile` · Level `legacy`.
-
-Legacy .cprof cost profile for Auto B2 when stage2_tune_profile is empty. Checks the original binary/device/arithmetic and calibration contract; new full ECM tune does not relax those checks. Empty supplies no legacy profile.
-
 <a id="stage2_tune_min_repeats"></a>
 
 ### tune_min_repeats
@@ -1796,66 +1820,6 @@ tune_runtime_sample_limit = 10
 Type `u64` · Range `[1..1000]` · Worker override `[worker.N] tune_runtime_sample_limit` · Level `advanced`.
 
 Maximum independent runtime NF observations per identical complete parameters (including B1) and matching device/environment/arithmetic/path, including slower observations and compatible software versions. Identical parameters merge into repeats and mean/stddev; the limit counts observations, not matrix rows. Different parameter rows are retained. Selection requires tune_min_repeats observations. Lowering this limit preserves existing evidence. CLI: --tune-runtime-samples N.
-
-<a id="stage1_batch"></a>
-
-### tune_stage1_batch
-
-```toml
-tune_stage1_batch = 1
-```
-
-Type `u64` · Range `<x:Z,1..2^20>` · Worker override `[worker.N] tune_stage1_batch` · Level `advanced`.
-
-Stage1 batch curve count associated with Auto B2 cost estimation. Selects or checks Stage1 cost conditions; it neither starts a Stage1 batch from Stage2 nor changes the assignment's curve count.
-
-<a id="stage1_cost_csv"></a>
-
-### tune_stage1_cost_csv
-
-```toml
-tune_stage1_cost_csv = ""
-```
-
-Type `string` · Range `<path>` · Worker override `[worker.N] tune_stage1_cost_csv` · Level `advanced`.
-
-CSV Stage1 s/curve anchors for workflow Auto B2. Columns: container_bits or target_bits, opencl_threads_per_integer, curves, b1, mhz, seconds_per_curve; optional tpb and exponent. Missing widths may interpolate or extrapolate. Costs are already amortized.
-
-<a id="stage1_tune_profile"></a>
-
-### tune_stage1_cost_file
-
-```toml
-tune_stage1_cost_file = ""
-```
-
-Type `string` · Range `<path>` · Worker override `[worker.N] tune_stage1_cost_file` · Level `advanced`.
-
-Checked completed CUDA Stage1 cost anchors, used after explicit seconds/curve and CSV. Matches batch, modulus type and exponent; B1 and missing widths scale by B1 and the dispatched container squared. Device/runtime reuse follows tune_ignore. This does not run Stage1.
-
-<a id="stage1_cost_mhz"></a>
-
-### tune_stage1_cost_mhz
-
-```toml
-tune_stage1_cost_mhz = 0
-```
-
-Type `u64` · Range `<x:Z,0..10000>` · Worker override `[worker.N] tune_stage1_cost_mhz` · Level `advanced`.
-
-Stage1 target frequency for inverse-frequency cost scaling. 0 uses the CSV reference frequency; this does not change GPU clocks.
-
-<a id="stage1_seconds_per_curve"></a>
-
-### tune_stage1_seconds_per_curve
-
-```toml
-tune_stage1_seconds_per_curve = 0
-```
-
-Type `double` · Range `<x:R,finite,x>=0>` · Worker override `[worker.N] tune_stage1_seconds_per_curve` · Level `advanced`.
-
-Stage1 seconds per curve for Auto B2, already amortized for the actual batch. A positive value, including a decimal, overrides the Stage1 cost from tuning data. Set 0 or omit this option to use the configured Stage1 cost sources. Full ECM tune can use a cost CSV or a matching tune_stage1_cost_file. The legacy component profile uses its own matched Stage1 data. This value is a planning input.
 
 <a id="stage2_tune_warmup"></a>
 

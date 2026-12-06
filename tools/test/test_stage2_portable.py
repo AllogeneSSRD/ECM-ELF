@@ -40,6 +40,7 @@ def main():
     def run(*args):
         return subprocess.check_output([str(exe), *map(str, args)], text=True)
     assert run('--short-batch') == 'true'
+    assert run('--auto-b2-time-range') == 'true'
     assert run('--local-search') == 'true'
     length_profile = out / 'ntt_lengths.toml'
     length_profile.write_text('''[profile]

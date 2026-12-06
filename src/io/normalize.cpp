@@ -1,5 +1,6 @@
 #include "io/normalize.h"
 #include "io/expression.h"
+#include "io/files.h"
 #include "ecm/stage1/gpu_backend.h"
 #include "common/stage1/sigma.h"
 #include "ecm/stage1/ntt_target.h"
@@ -343,11 +344,15 @@ bool validate_cli_mode(const ParsedCli& input, std::string& error) {
         error = "tune conflict: --bits and exp/length";
         return false;
     }
+    if (input.tune_grid.exact_width && (!input.tune_ntt || !input.gpu_info_bits)) {
+        error = "--tune-exact-width requires --tune ntt and a nonzero --bits";
+        return false;
+    }
     if (input.tune_grid.naf.first && input.has("--naf-w")) {
         error = "tune conflict: naf and --naf-w";
         return false;
     }
-    if (((input.tune_exhaustive || input.tune_seconds) && !input.tune_ntt) ||
+    if (((input.tune_exhaustive || input.tune_seconds || input.has("--tune-file")) && !input.tune_ntt) ||
         (input.tune_ntt && (input.pos.size() > 1 || input.show_gpu_info || input.show_kernels ||
                            input.has("-gpucurves") || input.has("-save") || input.has("-savea")))) {
         error = "--tune ntt is a separate mode; use --bits to select a width";
@@ -411,6 +416,15 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
             cfg.verbose = input.verbose;
         else if (direct && !cfg.config_keys.count("verbose"))
             cfg.verbose = false;
+        if (input.has("--tune-file")) {
+            const auto destination = std::filesystem::u8path(resolve_rel_local(paths.cwd, input.tune_file));
+            auto extension=destination.extension().string();
+            std::transform(extension.begin(),extension.end(),extension.begin(),
+                [](unsigned char c){return char(std::tolower(c));});
+            if(extension!=".toml" || ecm_io::same_file_resource(destination,std::filesystem::u8path(parsed.path)))
+                throw std::invalid_argument("--tune-file requires a .toml file distinct from the configuration");
+            cfg.ntt_tune_file=destination.u8string();
+        }
         if (input.has("-d"))
             cfg.device = input.gpu_device_index;
         if (input.has("--stage1-threads")) {

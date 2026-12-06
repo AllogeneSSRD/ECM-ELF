@@ -5,7 +5,16 @@ namespace ecm_stage2 { namespace tune { namespace portable { struct RuntimeRoute
 namespace s2prod {
 bool open_runtime_routes(const std::string &text,ecm_stage2::tune::portable::RuntimeRouteHints &out);
 std::string seal_runtime_routes(const ecm_stage2::tune::portable::RuntimeRouteHints &routes);
-std::string select_auto(Options &o,const Record &r,bool apply=true);
+struct PreplanEstimate {
+    double stage1_seconds = 0, stage2_seconds = 0, stage2_guard = 0;
+    double factor_bits = 0;
+    uint64_t stage1_batch = 0, required_free_bytes = 0, free_bytes = 0, arena_bytes = 0;
+    uint64_t reference_b2 = 0;
+    uint64_t stage1_source_bits = 0, stage1_source_b1 = 0;
+    bool outside_ratio = false;
+    std::string stage1_source, stage1_unavailable, stage2_model;
+};
+std::string select_auto(Options &o,const Record &r,PreplanEstimate *estimate=nullptr);
 std::string tune_metrics_json(const EcmStage2Metrics &m);
 ecm_stage2::tune::Fields tune_environment();
 std::string plan_scalar(const std::string &json,const char *key);
@@ -54,7 +63,5 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
 std::string runtime_route_event(const Options &o);
 std::string runtime_tune_json(const RuntimeTuneObservation &observation);
 std::string runtime_tune_observation_json(const RuntimeTuneObservation &observation);
-std::string select_auto_tuned(Options &o,const Record &r);
-std::string select_runtime_tuned(Options &o,const Record &r);
 std::string select_tuned(Options &o,const Record &r);
 }

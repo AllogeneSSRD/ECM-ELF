@@ -326,8 +326,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         writable.emplace_back(fs::u8path(startup.debug_file+suffix));
     for(size_t i=0;i<writable.size();++i) {
         if(!startup.tune_profile.empty() && same_path(writable[i],fs::path(startup.tune_profile)))throw std::runtime_error("output path conflicts with measured tune profile");
-        if(!startup.stage1_profile.empty() && same_path(writable[i],fs::path(startup.stage1_profile)))throw std::runtime_error("output path conflicts with Stage1 tune profile");
-        if(!startup.stage1_csv.empty() && same_path(writable[i],fs::path(startup.stage1_csv)))throw std::runtime_error("output path conflicts with Stage1 cost CSV");
+        if(!startup.stage1_tune_file.empty() && same_path(writable[i],fs::path(startup.stage1_tune_file)))throw std::runtime_error("output path conflicts with Stage1 tune profile");
         if(same_path(writable[i],ini)||same_path(writable[i],executable()))throw std::runtime_error("output path conflicts with configuration or executable");
         for(size_t j=0;j<i;++j)if(same_path(writable[i],writable[j]))throw std::runtime_error("queue, finished, progress, result and log paths must be distinct");
     }
@@ -402,6 +401,9 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 o.inferred_carrier=o.auto_carrier && fields.task.k=="1" && fields.task.b=="2" && fields.task.c=="-1" &&
                     fields.task.n>=2 && fields.task.n<=carrier_limit?unsigned(fields.task.n):0;
             } else save=absolute_from(cwd,o.save);
+            if((!o.tune_profile.empty() && same_path(save,fs::path(o.tune_profile))) ||
+               (!o.stage1_tune_file.empty() && same_path(save,fs::path(o.stage1_tune_file))))
+                throw TaskInputError("save path conflicts with a tune file");
             for(const auto &path:writable)if(same_path(save,path))throw std::runtime_error("save path conflicts with writable queue/log/result state");
             if(persist){fatal_log=log;fatal_log_worker=o.worker;fatal_log_max_kb=o.log_max_kb;}
             if(queue) {
@@ -450,10 +452,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 b2_source="b2_ratio";
             }
             if(!close_only && std::any_of(plan.begin(),plan.end(),[](const Record& r){ return !r.skip_stage2; })) {
-                if(o.auto_b2&&!b2&&o.cost_profile.empty()&&o.tune_profile.empty())
-                    throw std::runtime_error("Auto B2 requires --tune-profile or --cost-profile FILE");
-                if(o.carrier_exponent && o.auto_b2 && !b2 && o.tune_profile.empty())
-                    throw std::runtime_error("Mersenne carrier Auto B2 requires full ECM tune data");
+                if(o.auto_b2 && !b2 && (o.tune_profile.empty() || o.stage1_tune_file.empty()))
+                    throw std::runtime_error("Auto B2 requires Stage1 and Stage2 TOML tune paths");
             }
             for(const auto &r:plan) {
                 if(!expected_n.empty()&&r.n!=expected_n)

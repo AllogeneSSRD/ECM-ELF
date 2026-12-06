@@ -3491,6 +3491,8 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
     using namespace ecm_stage1;
     try {
         if (!(b1 >= 2 && b1 <= 5000000000.0)) throw std::invalid_argument("invalid tune B1");
+        if(grid.exact_width && grid.pm1)
+            throw std::invalid_argument("exact-width NTT tune requires ECM");
         if (grid.pm1) return tune_pm1(task,uint64_t(b1),grid,exhaustive,seconds);
         const double deadline = seconds ? now_s()+seconds : 0;
         auto tune_task = task;
@@ -3541,6 +3543,31 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
         bool measured = false;
         TuneNafSamples naf_samples{uint64_t(b1)};
         const Stage1Request request{nullptr,b1,b1,ntt.max_batch,empty,false,empty,tune_task};
+        if(grid.exact_width) {
+            const unsigned p=grid.exp.first;
+            if(gold) {
+                auto shapes=tune_shapes(p,ntt,edwards);
+                for(auto &shape:shapes)
+                    if(shape && !grid.accepts_type(unsigned(shape->options.weighted())))shape.reset();
+                if(std::any_of(shapes.begin(),shapes.end(),[](const auto& shape){return shape.has_value();}))
+                    measured=tune_windows(device,request,p,shapes,grid,naf_samples,windows,
+                        windows.size()>1,exhaustive,deadline,true);
+            }
+            if(!measured && crt) {
+                const auto db=grid.force?pt::Profile{}:load(ntt.tune_file);
+                for(const unsigned type:{20u,13u,21u}) {
+                    if(!grid.accepts_type(type) || (ntt.edwards_crt_type() && ntt.edwards_crt_type()!=type))continue;
+                    for(const auto& options:short_crt_candidates(p,ntt,type,false)) {
+                        if(!grid.length.contains(options.length))continue;
+                        if(tune_crt_windows(device,request,grid,naf_samples,db,p,options,windows,
+                            windows.size()>1,deadline,nullptr)){measured=true;break;}
+                    }
+                    if(measured)break;
+                }
+            }
+            if(!measured)throw BudgetError("no measured ECM NTT plan at the requested exact width");
+            return 0;
+        }
         auto plan = gold && !wide_grid ? plan_tune_lengths(ntt,grid,edwards) : std::vector<TuneSize>{};
         if (crt) append_crt_tune_lengths(plan,ntt,grid);
         if (prpll) append_prpll_tune_lengths(plan,ntt,grid);

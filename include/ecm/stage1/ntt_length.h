@@ -26,7 +26,7 @@ struct TuneRange {
 
 struct NttTuneGrid {
     TuneRange exp, length, naf;
-    bool pm1 = false;
+    bool pm1 = false, exact_width = false;
     unsigned prpll_type = 0;
     std::vector<unsigned> types;
     TuneRange batch{1, stage1_ntt_max_curves};

@@ -25,7 +25,6 @@ struct CurveProcessRequest {
     uint64_t auto_min=0;
     unsigned carrier_exponent=0;
     std::string condition_tag{};
-    std::string cost_profile{};
     std::string debug_file{};
     bool debug_log=0;
     uint64_t factor_bits=0;
@@ -59,12 +58,12 @@ struct CurveProcessRequest {
     bool short_batch_tune=0;
     int groot_layout=-1;
     std::string groot_subtree;
-    uint64_t stage1_batch=0;
-    std::string stage1_csv{};
-    std::string stage1_exponent{};
-    uint64_t stage1_mhz=0;
-    std::string stage1_profile{};
-    double stage1_seconds=0;
+    std::string stage1_exponent,stage1_tune_file,stage1_tune_config;
+    int stage1_tune_device=-1;
+    unsigned stage1_tune_max_batch=512,stage1_tune_memory_mib=0;
+    bool short_calibration=false;
+    uint64_t short_budget=10;
+    double auto_ratio_min=0,auto_ratio_max=0;
     CurvePublication publication;
     std::string submission_aid{};
     uint64_t submission_exponent=0;

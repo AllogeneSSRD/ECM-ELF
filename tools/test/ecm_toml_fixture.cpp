@@ -77,12 +77,12 @@ static void projection(const fs::path& path) {
         "cpu_implementation='simd[:6144], scalar[:4096], gwnum[4096:], auto[]'\n"
         "cuda_slice_depth=2\ncuda_low_cpu=1\nedwards_doubling=0\ncpu_prac_search=50\n"
         "[stage2]\ndevice='gpu'\nstage2_gpu_device=1\ncurve_concurrency='auto'\nb2_ratio=20\n"
-        "tune_stage1_seconds_per_curve=48.78\n"
+        "auto_stage2_ratio_max=48.78\n"
         "[gui]\nstage2_exe='ecm_stage2.exe'\n"
         "[worker.2]\nautostart=true\nparam='e'\nstage1_gpu_device=2\nntt_length=1024\n"
         "cpu_implementation=''\ncuda_slice_depth=8\ncuda_low_cpu=0\nedwards_doubling=1\ncpu_prac_search=1\n"
         "cuda_prac_search=12\ntune_file='worker.toml'\ndevice='cPu'\nstage2_gpu_device=3\nb2_ratio=30\n"
-        "tune_stage1_seconds_per_curve=0.0\n"
+        "auto_stage2_ratio_max=0.0\n"
         "[worker.3]\ntune_file=''\n");
     std::vector<ecm_config::TomlLine> lines;
     int version = 0;
@@ -93,8 +93,8 @@ static void projection(const fs::path& path) {
     expect(stage2_base.device == 1 && stage2_base.execution_device == "gpu" &&
            stage2_worker.device == 3 && stage2_worker.execution_device == "cpu",
            "Stage2 switch/index or worker override lost");
-    expect(stage2_base.stage1_seconds == 48.78 && stage2_worker.stage1_seconds == 0.0,
-           "fractional Stage1 cost or zero fallback lost");
+    expect(stage2_base.auto_ratio_max == 48.78 && stage2_worker.auto_ratio_max == 0.0,
+           "fractional ratio or zero disable lost");
     expect(stage2_base.parallel == 0 && stage2_worker.b2_ratio == 30 &&
            stage2_worker.worktodo == "queue#1.txt", "Stage2 values lost");
     expect(ecm_config::read_worker(ecm_config::section_entries(lines, "workers.2")).autostart == 1,
@@ -172,7 +172,7 @@ static void domains_and_editor(const fs::path& path) {
             {"pack_zero", {"2", "'1'"}},
             {"baby_backend", {"'coop16'", "'wrong'", "32"}},
             {"giant_backend", {"'coop8'", "'wrong'", "32"}},
-            {"tune_stage1_seconds_per_curve", {"-0.01", "nan", "inf", "1e309", "'48.78'"}}}) {
+            {"auto_stage2_ratio_max", {"-0.01", "nan", "inf", "1e309", "'48.78'"}}}) {
         for (const auto* value : values)
             rejected(path, "config_version=4\n[stage2]\n" + key + "=" + value + "\n");
     }

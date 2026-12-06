@@ -159,6 +159,8 @@ Stage2 继续使用 save 中的曲线终点和真实 B1。B2min 只用于确定�
 
 依次采用非零的 CLI 值、任务值和 `b2`。三者均为零或未设置时，非零 `b2_ratio` 才用存档 B1 × ratio 计算上界。CUDA 在有效 B2 为 0、`b2_ratio` 为 0 且启用 Auto B2 时才自动选择。`stage2_plan` 的 `B2_source` 记录本次选择的来源。不同请求区间各自持有检查点，两端相同的任务可继续使用整曲线级检查点。
 
+正式执行时，直接读档和 worktodo 在每条实际启动的曲线前输出 `stage2_execution_plan`。GPU 和支持进度回调的 GWNUM 使用执行器刚选好的 B2、D、P；请求 B2 与实际覆盖不同时，同时显示 `requested_B2`。CPU 后端若在调用时仍由引擎内部决定 D 或调整上界，计划行显示请求值。`stage2_execution_memory` 记录当前预算与可用的内存估算，`stage2_execution_estimate` 在有合格计时时显示阶段秒数，CUDA Auto B2 也显示阶段比例及保护比例。摘要随常规日志输出，控制台 `quiet` 时只在启用 `--gui-events` 后显示。
+
 ## 数量不足与错误
 
 删除性能文件会触发默认启动短校准。成本探测固定使用小B2，不继承`b2_round_chain`；正常任务之后仍可按该开关凑整。遇到`invalid completed calibration shape`时查看完整错误中的预期／实际点数及证据路径，这类错误不能据此判定Stage1 save损坏。实现与严格校验条件见[启动短校准](../architecture/AUTO_B2.md#启动短校准)。
@@ -263,9 +265,45 @@ CUDA 会按算术位宽和设备驻留条件决定短尾能否直接递推。合
 
 通用位宽网格可用`--tune ecm --tune-exponents 512,2048,4096,8192,12288,15360 --tune-arithmetic both --tune-b2 26000000000,260000000000 --tune-budget-seconds 1800`。它分别收集通用与梅森算术资料；真实队列默认仍用真实save配对。网格的梅森实际余因子位数可能低于算术位数，两者不会混为同一索引。
 
-任务最终B2=0时，`--auto-b2`联合选择B2、D、承载。T1优先使用正的`--stage1-seconds-per-curve`，其次`--stage1-cost-csv FILE.csv`，最后`--stage1-tune-profile FILE.toml`。对应 TOML 为 `tune_stage1_seconds_per_curve`、`tune_stage1_cost_csv`、`tune_stage1_cost_file`。CSV明确target_bits或container_bits，缺项和跨TPI可估算；`--stage1-cost-mhz`给目标频率，0使用表内参考频率。秒/曲线不会再除batch。Stage1 标量构造默认跟随 TOML 的 `montgomery_lcm_multiplier`，可用 `--lcm 1|12` 覆盖。现有成本证据文件中的 `lcm`、`choose12` 标签由程序在读取时映射。
+任务最终 B2 为 0 时，CUDA Montgomery PARAM0 可以使用 `--auto-b2` 联合选择 B2、D 和梅森承载。Stage1 时间从 `stage1_tune_file` 读取最佳合格吞吐，默认复用当前 Stage2 tune TOML。缺样时使用 `short_calibration_seconds` 控制短调优预算，新测量写入该文件。可用 `--short-calibration 0` 查询已测数据。
 
-`--auto-min-b2`/`--auto-max-b2`控制搜索边界，默认B1<B2≤2.6×10¹²，不限于已测范围。完整tune优先于旧`tune_legacy_cost_profile`；Auto缺T1/完整成本或没有满足当前显存的候选时明确失败，保留队列。每条worker重新规划。模型精度与当前限制见[Auto B2/tune](../architecture/AUTO_B2.md)。
+```toml
+[stage2]
+auto_b2 = true
+stage1_tune_file = "tune.toml"
+auto_stage2_ratio_min = 0.5
+auto_stage2_ratio_max = 1.0
+```
+
+比例上下限对应 `--auto-stage2-ratio-min`、`--auto-stage2-ratio-max`。0 表示不限。上例将预计 Stage2 耗时限制在 Stage1 每曲线估算的 0.5 至 1 倍范围内，上限检查计入 Stage2 误差余量。`--auto-min-b2` 和 `--auto-max-b2` 控制覆盖界限，默认实际 B2 不超过 `2.6×10¹²`。无可行计划时会保留未完成的队列任务。
+
+从旧配置迁移时，删除 `tune_legacy_cost_profile`、`tune_stage1_seconds_per_curve`、`tune_stage1_batch`、`tune_stage1_cost_csv`、`tune_stage1_cost_mhz` 和 `tune_stage1_cost_file`，改用调优数据库路径。使用 `--plan-only` 可查看请求 B2、实际覆盖 B2、比例和成本来源。运行时学习开启后，合格的执行计时会参与以后曲线的 B2 选型。 [Auto B2 模型和边界](../architecture/AUTO_B2.md)
+
+### 曲线开始前预规划
+
+联合程序可直接从梅森指数或奇数模数预规划。
+
+```powershell
+ecm stage2 --preplan --mersenne 12037 --target-factor-digits 40 --factor-digits 35:70:5
+ecm stage2 --preplan --mersenne 12037 --device 1 --param e --target-factor-digits 40
+ecm stage2 --preplan --number 0x123456789abcdef --b1 1000 --target-factor-bits 30 --factor-bits 25,30,35
+```
+
+上半部使用 CUDA Auto B2 的选型和原生显存预检，输出有效 B2、D、两阶段每曲线时间、比例范围、所需显存、当前空闲显存和 arena 上限。`--param e|m0|m1|m2|m3` 选择 Edwards AM 或 Montgomery PARAM0 至 3，省略或设为 `auto` 时沿用 worker 的 Stage1 `param`，配置仍为 `auto` 时用 PARAM0。`--device` 选择 Stage2 CUDA 设备，Stage1 吞吐使用 worker 独立配置的 Stage1 设备和 tune 路径。
+
+`--target-factor-digits` 或 `--target-factor-bits` 指定上半部的优化目标，省略时用显式显示档位的第一档，无显示参数时用 40 digits。`--b1` 省略时采用目标档的标准 B1。默认只读配置和 tune 文件，显式 `--short-calibration 1` 可为可用的 Stage1 后端补测。缺少 Stage1 吞吐时，输出靠近参考 B2 的原生准入暂定计划，比例标为 `unverified`。有估时但没有通过指定比例范围的计划时，输出最接近的准入候选，标为 `outside allowed ratio` 并返回非零。预规划无需保存点、不消费队列或生成曲线结果。
+
+PARAM1 提供概率与 Stage2 几何预览，当前程序没有对应的 Stage1 执行器。PARAM2/3 可使用对应参数化的 CGBN 短测，相关记录使用 tune 格式 25。PARAM1/2/3 的 Stage2 数字来自 CUDA 几何模型，续算存档需要兼容执行器。ECM-ELF CUDA Stage2 的 Montgomery 文本存档入口仍要求 PARAM0。
+
+下半部逐档预检 Edwards AM 的 GWNUM 计划，最右列比较 EDS GPU。档位接收逗号列表或 `起始:结束:步长`，默认 `35:70:5`。标准界限使用 35 至 70 digits 的参考档，档间对 B1/B2 作对数插值；显式 `--b1` 为上下两部分共用。`--threads` 和 `--memory-mib` 控制下半部的 GWNUM 预算。B2 标 `*` 表示只显示请求值，例如超出 GWNUM 的 `1e15` 上限。上半部的 CUDA 选型失败时仍可显示 GWNUM 表，命令返回 CUDA 错误状态。
+
+`ET Stage2` 为期望曲线数乘 GWNUM 单曲线 Stage2 耗时。`ET Total` 还计入 Edwards Stage1 单曲线摊销耗时。Stage2 从相符的 `[cpu_stage2]` 实测读取。Stage1 优先使用同设备、同 B1 和梅森位宽的完整 Edwards NTT 生产记录；缺少精确记录时可由同设备的合格邻近位宽和 NAF 吞吐换算。上半部显示换算的源位宽和 B1。缺样时相应项显示 `-`。概率采用 Edwards AM 半光滑近似，见 [预规划的计算口径](../architecture/AUTO_B2.md#曲线开始前预规划)。
+
+`EDS/GW` 为相同保障区间的 EDS GPU 与 GWNUM 单曲线 Stage2 耗时之比，可用 `--eds-gpu-tune-file FILE.jsonl` 传入已验证的外部观测。每行是一组同形状的聚合记录，`mean_seconds_per_curve` 是完成整个 Stage2 的墙钟除以完成曲线数，单位为秒。样本须来自无因子、已校验批次，`b1` 和 `b2` 记录实际保障的区间。`modulus_sha256` 对无 `0x` 前缀、无换行的小写十六进制 N 计算 SHA-256，`gpu_uuid` 为当前 CUDA 设备的 UUID，用 32 个小写十六进制字符表示。样本重复数须达到当前 Stage2 tune 门限。下面的值只说明记录结构。
+
+```json
+{"type":"eds_gpu_stage2_v1","curve":"edwards_am","timing":"stage2_wall_per_curve","verified":1,"modulus_sha256":"<64 lowercase hex digits>","gpu_uuid":"<32 lowercase hex digits>","b1":1000000,"b2":50000000000,"repeats":3,"mean_seconds_per_curve":1.25}
+```
 
 - [存档与队列字段](../../src/common/stage2/input.cpp) 由 `records` 和 `queue_fields` 读取；[共享队列驱动](../../src/common/stage2/queue.cpp) 负责恢复和发布。
 - [Stage2 进度接口](../../include/ecm/io/stage2_checkpoint.h)与[存储实现](../../src/io/stage2_checkpoint.cpp)：原子进度与发布状态。

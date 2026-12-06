@@ -47,7 +47,7 @@ inline std::string_view fft_identity(std::string_view layout) {
 // Candidates are already admitted for this modulus and budget. The static
 // planner's winner comes first and breaks ties in exploration and selection.
 std::optional<std::size_t> select(const std::filesystem::path&, const Key&, const std::vector<Candidate>&,
-                                  uint64_t min_repeats, bool explore);
+                                  uint64_t min_repeats, bool explore, double* measured_seconds = nullptr);
 void observe(const std::filesystem::path&, const Key&, const Candidate&, double seconds,
              uint64_t sample_limit);
 } // namespace ecm_cpu_tune

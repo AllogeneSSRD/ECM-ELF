@@ -85,6 +85,11 @@ struct Options {
     std::optional<uint64_t> dispatch_row;
     uint64_t offset = 0, hash = 0, index = 0;
     bool plan_only = false, tune_options = false;
+    bool preplan = false;
+    unsigned preplan_mersenne = 0, preplan_digits = 0;
+    uint64_t preplan_b1 = 0;
+    int preplan_param = -2;
+    std::string preplan_number;
     std::string tune, tune_file;
     int tune_first = 16, tune_last = 27, tune_repeats = 5;
     std::vector<uint64_t> tune_slices{1};bool has_tune_slices=false;
@@ -107,13 +112,17 @@ struct Options {
     std::string gp = ecm_config::defaults::stage2_stage2_gp;
     unsigned factor_timeout = static_cast<unsigned>(ecm_config::defaults::stage2_stage2_factor_timeout);
     bool auto_b2=false,cost_device_info=false;
-    std::string cost_profile,tune_profile;
-    uint64_t auto_min=0,auto_max=0,owner_mb=ecm_config::defaults::stage2_stage2_fold_mb,stage1_batch=ecm_config::defaults::stage2_stage1_batch;
-    std::string stage1_profile,stage1_exponent="lcm",check_stage1_profile;
+    std::string tune_profile,stage1_tune_file,stage1_tune_config;
+    uint64_t auto_min=0,auto_max=0,owner_mb=ecm_config::defaults::stage2_stage2_fold_mb;
+    std::string stage1_exponent="lcm",check_stage1_profile;
+    int stage1_tune_device=-1;
+    unsigned stage1_tune_max_batch=512,stage1_tune_memory_mib=0;
+    double auto_ratio_min=0,auto_ratio_max=0,auto_stage1_seconds=0;
+    uint64_t auto_requested_b2=0;
     bool has_stage1_exponent=false;
-    double stage1_seconds=ecm_config::defaults::stage2_stage1_seconds_per_curve,ratio_adjust=ecm_config::defaults::stage2_stage2_ratio_adjust;
-    std::string tune_ignore="gpu,driver,cuda,backend,environment",stage1_csv,condition_tag;
-    uint64_t tune_budget=1800,short_budget=10,stage1_mhz=0,factor_bits=0;
+    double ratio_adjust=ecm_config::defaults::stage2_stage2_ratio_adjust;
+    std::string tune_ignore="gpu,driver,cuda,backend,environment",condition_tag;
+    uint64_t tune_budget=1800,short_budget=10,factor_bits=0;
     unsigned inferred_carrier=0;
     int groot_layout=-1;
     std::string groot_subtree=ecm_config::defaults::stage2_stage2_groot_subtree;
@@ -148,7 +157,7 @@ struct Options {
     std::string prediction_policy="model",tune_arithmetic="both";
     double tune_error=.08;
     std::set<std::string> portable_cli;
-    bool has_owner=false,has_stage1_seconds=false,has_stage1_batch=false,has_ratio=false;
+    bool has_owner=false,has_ratio=false;
 };
 struct QueueSelection {
     EcmStage2Task task;

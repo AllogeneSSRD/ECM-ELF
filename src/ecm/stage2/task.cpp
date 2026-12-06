@@ -9,6 +9,7 @@
 #include "process.h"
 #include "../../platform/compute_log.h"
 #include "../../common/stage2/modulus.h"
+#include "../../common/stage2/run_plan.h"
 #include "../../common/stage2/giant_tree.h"
 #include "../../common/stage2/giant_policy.h"
 #include "../../common/stage2/schedule_policy.h"
@@ -51,7 +52,6 @@ static CurveProcessRequest curve_request(Options &o,const fs::path &save,const R
     request.auto_min=o.auto_min;
     request.carrier_exponent=o.carrier_exponent;
     request.condition_tag=o.condition_tag;
-    request.cost_profile=o.cost_profile;
     request.debug_file=o.debug_file;
     request.debug_log=o.debug_log;
     request.factor_bits=o.factor_bits;
@@ -90,12 +90,16 @@ static CurveProcessRequest curve_request(Options &o,const fs::path &save,const R
     request.short_batch_tune=o.short_batch_tune;
     request.groot_layout=o.groot_layout;
     request.groot_subtree=o.selected_groot_subtree>=0?std::to_string(o.selected_groot_subtree):o.groot_subtree;
-    request.stage1_batch=o.stage1_batch;
-    request.stage1_csv=o.stage1_csv;
     request.stage1_exponent=o.stage1_exponent;
-    request.stage1_mhz=o.stage1_mhz;
-    request.stage1_profile=o.stage1_profile;
-    request.stage1_seconds=o.stage1_seconds;
+    request.stage1_tune_file=o.stage1_tune_file;
+    request.stage1_tune_config=o.stage1_tune_config;
+    request.stage1_tune_device=o.stage1_tune_device;
+    request.stage1_tune_max_batch=o.stage1_tune_max_batch;
+    request.stage1_tune_memory_mib=o.stage1_tune_memory_mib;
+    request.short_calibration=o.short_calibration;
+    request.short_budget=o.short_budget;
+    request.auto_ratio_min=o.auto_ratio_min;
+    request.auto_ratio_max=o.auto_ratio_max;
     request.publication={o.submission,o.result_user,o.result_computer};
     request.submission_aid=o.submission_aid;
     request.submission_exponent=o.submission_exponent;
@@ -221,13 +225,18 @@ int curve_worker(Options o) {
     const auto start = std::chrono::steady_clock::now();
     const auto wait_at_start=ecm_stage2::timing::lock_wait;
     std::string auto_json;
+    const bool show_plan=!o.tune_child && (stage2_log::enabled(stage2_log::curve) || o.gui_events);
+    PreplanEstimate auto_estimate;
     configure_short_ntt_batches(o);
-    if(!o.fixed_queue_route && !o.b2&&o.auto_b2){auto_json=select_auto(o,r);std::cout<<auto_json<<std::endl;}
+    if(!o.fixed_queue_route && !o.b2&&o.auto_b2){
+        auto_json=select_auto(o,r,show_plan?&auto_estimate:nullptr);
+        std::cout<<auto_json<<std::endl;
+    }
     o.has_d=requested_d!=0;
     if(o.fixed_queue_route && (!o.has_d || !o.b2 || o.tune_runtime || o.tune_child))
         throw std::runtime_error("incomplete fixed Stage2 queue route");
-    auto tuned_json=(o.tune_child || o.fixed_queue_route)?std::string{}:auto_json.empty()?select_tuned(o,r):select_runtime_tuned(o,r);
-    if(!o.fixed_queue_route)round_giant_bounds(o,r);
+    auto tuned_json=(o.tune_child || o.fixed_queue_route || !auto_json.empty())?std::string{}:select_tuned(o,r);
+    if(!o.fixed_queue_route && auto_json.empty())round_giant_bounds(o,r);
     apply_point_backends(o);
     resolve_groot_subtree(o,r);
     ecm_stage2::GiantPolicyScope point_execution(o.giant_tail_balance?1:0,o.selected_chain);
@@ -264,11 +273,35 @@ int curve_worker(Options o) {
         const EcmStage2GpuHandoff handoff{[](void *handle){
             if(!SetEvent(static_cast<HANDLE>(handle)))throw std::runtime_error("cannot hand off Stage2 GPU before GCD");
         },gpu_done.value};
+        ecm_stage2::RunPlan plan;
+        plan.backend=stage2_backend::name;
+        plan.curve=r.edwards?"edwards-am":"montgomery-param0";
+        plan.memory_scope=stage2_backend::opencl?"opencl_payload":"cuda_vram";
+        plan.budget_label=stage2_backend::opencl?"budget_mib":"arena_cap_mib";
+        plan.sigma=r.sigma;plan.b1=r.b1;plan.b2_min=o.b2_min;plan.b2=o.b2;
+        plan.requested_b2=auto_json.empty()?requested_b2:o.auto_requested_b2;
+        plan.device=o.device;plan.carrier=o.carrier_exponent;
+        plan.d=o.d;plan.required_bytes=auto_estimate.required_free_bytes;
+        plan.stage1_seconds=auto_estimate.stage1_seconds;plan.stage2_seconds=auto_estimate.stage2_seconds;
+        plan.stage2_guard=auto_estimate.stage2_guard;plan.ratio_min=o.auto_ratio_min;plan.ratio_max=o.auto_ratio_max;
+        const EcmStage2RunPlanHook plan_hook{[](const EcmStage2RunPlan &native,void *context){
+            auto &plan=*static_cast<ecm_stage2::RunPlan*>(context);
+            if(plan.d!=native.d) {
+                plan.required_bytes=0;
+                plan.stage2_seconds=0;
+            }
+            plan.d=native.d;plan.p=native.p;plan.giant_points=native.giant_points;
+            plan.arithmetic_bits=native.arithmetic_bits;
+            if(native.estimated_bytes)plan.required_bytes=native.estimated_bytes;
+            plan.budget_bytes=native.budget_bytes;plan.free_bytes=native.free_bytes;
+            ecm_stage2::report_run_plan(plan,[](const std::string &line){std::cout<<line<<std::endl;});
+        },&plan};
         code = ecm_cuda_stage2_run(r.n.c_str(), r.x.c_str(), r.sigma, r.b1, o.b2, o.d, o.device,
             [](const char *text, void *ctx) { *static_cast<std::string *>(ctx) = text; }, &result,o.carrier_exponent,
             &tune_metrics,
             r.a24.empty()?nullptr:r.a24.c_str(),
-            o.queue_gpu_done && !o.tune_runtime && o.factor_only && early_gpu_handoff_requested()?&handoff:nullptr,o.b2_min);
+            o.queue_gpu_done && !o.tune_runtime && o.factor_only && early_gpu_handoff_requested()?&handoff:nullptr,
+            o.b2_min,show_plan?&plan_hook:nullptr);
     }
     if (code || result.empty()) return code ? code : 1;
     if(o.queue_gpu_done && !o.tune_runtime && !SetEvent(gpu_done.value))
@@ -293,6 +326,12 @@ int curve_worker(Options o) {
         if(result.find("\"hits\":0,")!=0)
             throw std::runtime_error("ECM tune requires a clean no-factor curve with arithmetic checks");
         append(o.results,tune_metrics_json(m));return 0;
+    }
+    if(o.auto_stage1_seconds>0 && tune_metrics.total_seconds>0) {
+        const auto ratio=(tune_metrics.total_seconds+tune_metrics.point_check_seconds)/o.auto_stage1_seconds;
+        std::cout<<"stage2_auto_b2_actual: B2="<<o.b2<<" ratio="<<ratio<<
+            " above_max="<<int(o.auto_ratio_max>0 && ratio>o.auto_ratio_max)<<
+            " below_min="<<int(o.auto_ratio_min>0 && ratio<o.auto_ratio_min)<<std::endl;
     }
     const auto verify_start=Clock::now();
     if(!observation.sample.empty()) {
@@ -347,7 +386,7 @@ int curve_worker(Options o) {
         ",\"carrier_exponent\":"+std::to_string(o.carrier_exponent)+
         ",\"requested_carrier_exponent\":"+std::to_string(requested_carrier)+
         ",\"groot_subtree\":"+std::to_string(int(tune_metrics.groot_subtree))+
-        ",\"requested_D\":"+std::to_string(requested_d)+",\"requested_B2\":"+std::to_string(requested_b2)+
+        ",\"requested_D\":"+std::to_string(requested_d)+",\"requested_B2\":"+std::to_string(o.auto_requested_b2?o.auto_requested_b2:requested_b2)+
         ",\"giant_tail_balance\":"+std::string(tune_metrics.giant_tail_balance?"true":"false")+
         ",\"giant_tail_balance_requested\":"+std::string(o.giant_tail_balance?"true":"false")+
         ",\"point_policy_replayed\":"+std::string(tune_metrics.point_policy_replayed?"true":"false")+
@@ -930,12 +969,12 @@ int run_tasks(Options o,const TaskPaths &paths,const QueuePolicy &cfg,const Task
         Options local=o;local.b2=b2;local.has_d=d!=0;
         configure_short_ntt_batches(local);
         if(o.auto_b2&&!b2){
-            std::cout<<select_auto(local,r,false)<<std::endl;
-            if(!o.tune_profile.empty()){const auto tuned=select_runtime_tuned(local,r);if(!tuned.empty())std::cout<<tuned<<std::endl;}
+            std::cout<<select_auto(local,r)<<std::endl;
         }
         else {const auto tuned=select_tuned(local,r);if(!tuned.empty())std::cout<<tuned<<std::endl;}
-        round_giant_bounds(local,r);
+        if(!local.auto_requested_b2)round_giant_bounds(local,r);
         ecm_stage2::GiantPolicyScope point_scope(local.giant_tail_balance?1:0,local.selected_chain);
+        ecm_stage2::GrootSubtreeScope subtree_scope(local.selected_groot_subtree==1);
         std::string result;
         if(ecm_cuda_stage2_set_relocation(o.relocation))throw std::runtime_error("relocation requires the production Stage2 engine");
         ecm_stage2::GrootLayoutScope layout_scope(local.groot_layout);

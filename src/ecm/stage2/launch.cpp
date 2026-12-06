@@ -1,4 +1,5 @@
 #include "launch.h"
+#include "preplan.h"
 #include "../../common/stage2/queue_paths.h"
 #include "../../cpu/stage2/gwpoly.h"
 #include "../application/configuration/generated/ecm_config_generated.h"
@@ -73,6 +74,8 @@ Candidate choose_algorithm(const std::vector<ecm_stage2::AlgorithmRule>& rules,
 
 int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvailable available) {
     try {
+        if (std::any_of(argv+1,argv+argc,[](const char* arg){return std::string_view(arg)=="--preplan";}))
+            return preplan::run(argc,argv,gpu);
         std::vector<char*> args{argv[0]};
         std::string config, target;
         int worker = 1;

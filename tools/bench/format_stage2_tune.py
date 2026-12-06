@@ -8,8 +8,8 @@ from stage2_tune_matrix import matrix_row_key
 
 def format_rows(source: str) -> tuple[str, int]:
     document = tomllib.loads(source)
-    if document.get('profile',{}).get('format') not in range(8, 23):
-        raise ValueError('The formatter requires profile format 8–22')
+    if document.get('profile',{}).get('format') not in range(8, 26):
+        raise ValueError('The formatter requires profile format 8–24')
     changed = 0
     section = re.compile(r"(?m)^\[ntt(?:\.(\d+))?\][^\r\n]*\r?\n(?:(?!^\[).)*", re.S | re.M)
 

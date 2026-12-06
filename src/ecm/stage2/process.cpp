@@ -157,16 +157,16 @@ CurveProcess::Impl::Impl(CurveProcessRequest value)
     if(o.runtime_prepare_cache && !o.runtime_route_hints.empty())
         cmd+=L" --runtime-route-hints "+quote(std::wstring(o.runtime_route_hints.begin(),o.runtime_route_hints.end()));
     cmd+=L" --tune-ignore "+quote(fs::path(o.tune_ignore).wstring());
-    if(!o.stage1_csv.empty())cmd+=L" --stage1-cost-csv "+quote(fs::path(o.stage1_csv).wstring());
     if(!o.condition_tag.empty())cmd+=L" --tune-condition-tag "+quote(fs::path(o.condition_tag).wstring());
-    arg(L"--stage1-cost-mhz",o.stage1_mhz);arg(L"--target-factor-bits",o.factor_bits);
+    arg(L"--target-factor-bits",o.factor_bits);
     arg(L"--inferred-carrier-exponent",o.inferred_carrier);
     arg(L"--auto-carrier",o.auto_carrier?1:0);
     cmd+=L" --prediction-policy "+quote(fs::path(o.prediction_policy).wstring());
     // Startup calibration belongs to the parent queue, never every curve child.
-    arg(L"--short-calibration",0);
+    arg(L"--short-calibration",o.auto_b2 && !b2 && o.short_calibration?1:0);
     arg(L"--batch-mb",batch);arg(L"--arena-mb",o.arena);arg(L"--owner-budget-mb",o.owner_mb);
     if(o.tune_child)cmd+=L" --ecm-tune-worker";
+    if(o.gui_events)cmd+=L" --gui-events";
     arg(L"--log-level", static_cast<uint64_t>(o.log_level));
     arg(L"--ntt-counts",o.ntt_counts?1:0);
     arg(L"--relocation",o.relocation?1:0);
@@ -192,11 +192,15 @@ CurveProcess::Impl::Impl(CurveProcessRequest value)
     if (o.auto_b2 && !b2) {
         auto real=[](double value){std::wostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17)<<value;return out.str();};
         cmd += L" --auto-b2";
-        if(!o.cost_profile.empty())cmd+=L" --cost-profile " + quote(fs::path(o.cost_profile).wstring());
-        arg(L"--arena-mb",o.arena);arg(L"--owner-budget-mb",o.owner_mb);arg(L"--stage1-batch",o.stage1_batch);
+        if(!o.stage1_tune_file.empty())cmd+=L" --stage1-tune-file "+quote(fs::path(o.stage1_tune_file).wstring());
+        if(!o.stage1_tune_config.empty())cmd+=L" --stage1-auto-config "+quote(fs::path(o.stage1_tune_config).wstring());
+        if(o.stage1_tune_device>=0)arg(L"--stage1-auto-device",o.stage1_tune_device);
+        arg(L"--stage1-auto-batch",o.stage1_tune_max_batch);
+        arg(L"--stage1-auto-memory-mib",o.stage1_tune_memory_mib);
+        arg(L"--short-calibration-seconds",o.short_budget);
+        cmd+=L" --auto-stage2-ratio-min "+real(o.auto_ratio_min)+L" --auto-stage2-ratio-max "+real(o.auto_ratio_max);
+        arg(L"--arena-mb",o.arena);arg(L"--owner-budget-mb",o.owner_mb);
         if(o.auto_min)arg(L"--auto-min-b2",o.auto_min);if(o.auto_max)arg(L"--auto-max-b2",o.auto_max);
-        if(o.stage1_seconds)cmd+=L" --stage1-seconds-per-curve "+real(o.stage1_seconds);
-        if(!o.stage1_profile.empty())cmd+=L" --stage1-tune-profile "+quote(fs::path(o.stage1_profile).wstring());
         cmd+=L" --lcm "+quote(fs::path(o.stage1_exponent=="choose12"?"12":"1").wstring());
         cmd+=L" --stage2-ratio-adjust "+real(o.ratio_adjust);
     }
@@ -267,6 +271,7 @@ void CurveProcess::Impl::line(const std::string &text,bool error,std::ofstream &
     }
     const bool milestone=text.rfind("stage2_phase: ",0)==0;
     const bool result=text.rfind("stage2_result: ",0)==0;
+    const bool plan=text.rfind("stage2_execution_",0)==0;
     if(!error && result) {
         const auto offset=text.find(" seconds=");
         if(offset!=text.npos) {
@@ -279,7 +284,7 @@ void CurveProcess::Impl::line(const std::string &text,bool error,std::ofstream &
     }
     const bool detail=text.rfind("batched_progress:",0)==0||text.rfind("stage2_full_wall:",0)==0||
         text.rfind("stage2_modulus:",0)==0||text.rfind("real_shape:",0)==0||text.rfind("stage2_memory:",0)==0;
-    const bool tagged=milestone||result||detail||error||text.find("WARNING")!=text.npos;
+    const bool tagged=milestone||result||plan||detail||error||text.find("WARNING")!=text.npos;
     // Release the log between pumps so task milestones and both children can append.
     if(!o.log.empty()){
         const std::string record=(tagged?curve_label+text:text)+'\n';
@@ -298,10 +303,10 @@ void CurveProcess::Impl::line(const std::string &text,bool error,std::ofstream &
         for(const auto &entry:summary.lines)console_line(entry);
     const bool tune_update=text.compare(0,21,"stage2_tune_runtime: ")==0;
     if(milestone){phase=text.substr(14);const auto timing=phase.find(" previous=");if(timing!=phase.npos)phase.resize(timing);}
-    const bool gui_detail=o.gui_events&&(milestone||detail);
+    const bool gui_detail=o.gui_events&&(milestone||plan||detail);
     if((!summary.replace||(gui_detail&&!stage2_log::enabled(stage2_log::phases))) &&
        (gui_detail || error || (stage2_log::enabled(stage2_log::phases)&&(milestone||tune_update)) ||
-       ((stage2_log::enabled(stage2_log::curve)||o.gui_events)&&(result || text.rfind("stage2_relocation:",0)==0)) ||
+       ((stage2_log::enabled(stage2_log::curve)||o.gui_events)&&(result || plan || text.rfind("stage2_relocation:",0)==0)) ||
        stage2_log::enabled(stage2_log::batches) ||
        (o.ntt_counts && (text.rfind("ntt_count_",0)==0 || text.rfind("ntt_length_counts:",0)==0 ||
                          text.rfind("ntt_phase_row:",0)==0 || text.rfind("ntt_work:",0)==0)) ||

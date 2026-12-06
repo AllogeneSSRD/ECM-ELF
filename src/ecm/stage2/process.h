@@ -30,6 +30,9 @@ void console_control(int);
 #endif
 bool set_inherited_stop(uint64_t value);
 std::filesystem::path executable();
+#ifdef _WIN32
+std::wstring quote(const std::wstring &);
+#endif
 std::filesystem::path engine_image();
 void poll_inherited_stop();
 #ifdef _WIN32

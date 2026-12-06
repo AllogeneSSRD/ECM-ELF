@@ -1,4 +1,5 @@
 #include "../../src/common/stage2/planning/portable_model.h"
+#include "../../src/common/stage2/planning/auto_b2.h"
 #include "../../src/common/stage2/planning/tune_search.h"
 #include "../../src/cpu/stage2/thread_layout.h"
 #include <iostream>
@@ -30,6 +31,53 @@ int main(int argc,char **argv) {
             require(layout.threads==ThreadCounts{1,1} && layout.smt_extra==ThreadCounts{});
             choose_cpus({{16,8,0},{17,8,0}},{},2,1,layout);
             require(layout.threads==ThreadCounts{0,1} && layout.smt_extra==ThreadCounts{});
+            std::cout<<"true";
+        } else if(argc==2 && std::string(argv[1])=="--auto-b2-time-range") {
+            const auto require=[](bool ok){if(!ok)throw std::runtime_error("Auto B2 time range assertion");};
+            const p::AutoTimeRange range{20.,.5,1.};
+            require(range.violation(14,17)==0);
+            require(range.violation(18,23)>0);
+            require(range.violation(9,15)>0);
+            require(range.violation(10,20)==0);
+            require(p::auto_stage1_ladder_steps(10,false)==11);
+            require(p::auto_stage1_ladder_steps(10,true)==14);
+
+            p::Profile profile;
+            const auto device=std::to_string(profile.condition({{"uuid_hex",p::quoted("abc")}}));
+            const auto other=std::to_string(profile.condition({{"uuid_hex",p::quoted("def")}}));
+            auto observe=[&](const std::string &id,const char *batch,const char *rate) {
+                profile.update_stage1_probe({{"condition",id},{"operand_bits","521"},{"scalar_multiplier","1"},
+                    {"probe_b1","10"},{"batch",batch},{"iter_per_s",rate}});
+            };
+            observe(device,"64","200");
+            observe(device,"128","320");
+            observe(device,"128","250");
+            observe(other,"256","5000");
+            const auto saved=p::Profile::parse(profile.serialize());
+            const auto best=p::auto_stage1_probe_cost(saved,"abc",521,10,false,512);
+            require(saved.stage1_probes.size()==3 && best.batch==128 && best.seconds==11./320.);
+            require(p::auto_stage1_probe_cost(saved,"abc",521,10,false,64).batch==64);
+            require(!p::auto_stage1_probe_cost(saved,"abc",521,10,true,512).batch);
+            require(!p::auto_stage1_probe_cost(saved,"abc",127,10,false,512).batch);
+            profile.update_stage1_probe({{"condition",device},{"operand_bits","521"},{"scalar_multiplier","1"},
+                {"probe_b1","10"},{"batch","128"},{"iter_per_s","500"},{"montgomery_param","2"}});
+            const auto mixed=p::Profile::parse(profile.serialize());
+            require(p::optional_uint(mixed.metadata,"format")==25 && mixed.stage1_probes.size()==4);
+            require(p::auto_stage1_probe_cost(mixed,"abc",521,10,false,512).seconds==11./320.);
+            require(p::auto_stage1_probe_cost(mixed,"abc",521,10,false,512,2).seconds==11./500.);
+            require(!p::auto_stage1_probe_cost(mixed,"abc",521,10,false,512,3).batch);
+
+            profile.stage1_ntt.push_back({{"condition",device},{"curve",p::quoted("edwards")},
+                {"benchmark_kind",p::quoted("stage1_runtime")},{"ntt_type",p::quoted("stage1_weighted")},
+                {"reference_bits","12479"},{"max_exp","13824"},{"batch","300"},{"naf_window","12"},
+                {"b1","44000000"},{"peak_bytes","6900000000"},{"iter_per_s","2600000"},{"curves_per_s","0.04"}});
+            const auto estimate=p::auto_stage1_cost(profile,"abc",12037,3000000,false,512,8000000000ull,true,true);
+            require(estimate.batch==300 && estimate.seconds>1.6 && estimate.seconds<2.3 &&
+                estimate.source_bits==12479 && estimate.source_b1==44000000);
+            require(!p::auto_stage1_cost(profile,"def",12037,3000000,false,512,8000000000ull,true,true).batch);
+            require(!p::auto_stage1_cost(profile,"abc",12037,3000000,false,512,5000000000ull,true,true).batch);
+            require(!p::auto_stage1_cost(profile,"abc",12037,3000000,false,512,8000000000ull,false,true).batch);
+            require(!p::auto_stage1_cost(profile,"abc",12500,3000000,false,512,8000000000ull,true,true).batch);
             std::cout<<"true";
         } else if(argc==2 && std::string(argv[1])=="--short-batch") {
             ecm_stage2::ShortNttBatchPolicy policy;

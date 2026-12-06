@@ -51,7 +51,7 @@ void configure_point_backends(Options &o,const PointBackendDefaults *defaults) {
             const std::string value=std::getenv("NTT_BABY_COOP");
             if(value!="0" && value!="32")throw std::runtime_error("NTT_BABY_COOP must be 0 or 32");
             o.baby_backend=value=="32"?"coop32":"scalar";
-        } else if(!o.cost_profile.empty())o.baby_backend="scalar";
+        }
     }
     if(!giant_cli) {
         if(defaults && defaults->giant_present)o.giant_backend=defaults->giant;
@@ -59,7 +59,7 @@ void configure_point_backends(Options &o,const PointBackendDefaults *defaults) {
             const std::string value=std::getenv("NTT_GIANT_COOP");
             if(value!="0" && value!="16" && value!="32")throw std::runtime_error("NTT_GIANT_COOP must be 0, 16 or 32");
             o.giant_backend=ecm_stage2::point_backend_name(unsigned(std::stoul(value)));
-        } else if(!o.cost_profile.empty())o.giant_backend="scalar";
+        }
     }
     if(!o.portable_cli.count("--seed-backend")) {
         if(defaults && defaults->seed_present)o.seed_backend=defaults->seed;
@@ -67,7 +67,7 @@ void configure_point_backends(Options &o,const PointBackendDefaults *defaults) {
             const std::string value=std::getenv("NTT_GIANT_SEED_COOP");
             if(value!="0" && value!="32")throw std::runtime_error("NTT_GIANT_SEED_COOP must be 0 or 32");
             o.seed_backend=value=="32"?"coop32":"scalar";
-        } else if(!o.cost_profile.empty())o.seed_backend="scalar";
+        }
     }
 
 #endif
@@ -142,10 +142,9 @@ void configure_host_wait(Options &o,const HostWaitDefaults *defaults) {
 }
 void configure_pack_zero(Options &o,const PackZeroDefaults *s) {
     // Resolve once in the parent; every curve/tune child receives the value.
-    // Legacy cprof has an exact PACK_ZERO=0 contract, including absent env.
     if(!o.portable_cli.count("--pack-zero")) {
         if(s && s->has_pack_zero)o.pack_zero=s->pack_zero;
-        else if(!o.cost_profile.empty() || (s && !s->cost_profile.empty()))o.pack_zero=false;
+
     }
     if(_putenv_s("NTT_S4_PACK_ZERO",o.pack_zero?"1":"0"))
         throw std::runtime_error("cannot configure Stage2 pack/zero fusion");
@@ -155,14 +154,13 @@ void configure_weighted_ntt(const Options &o) {
         if(stage2_backend::opencl || ecm_cuda_stage2_default_log_level()==stage2_log::debug)
             throw std::runtime_error("weighted NTT requires the production CUDA Stage2 engine");
         if(!o.pack_zero)throw std::runtime_error("weighted NTT requires --pack-zero 1");
-        if(!o.cost_profile.empty())throw std::runtime_error("legacy cost profiles require linear NTT");
         if(o.tune=="ntt")throw std::runtime_error("standalone --tune ntt calibrates linear NTT");
     }
     if(_putenv_s("NTT_S4_WEIGHTED",o.weighted_ntt?"1":""))
         throw std::runtime_error("cannot configure weighted Stage2 NTT");
 }
 void configure_two_axis_ntt(const Options &o) {
-    const bool enabled=o.ntt_two_axis && !stage2_backend::opencl && o.cost_profile.empty() &&
+    const bool enabled=o.ntt_two_axis && !stage2_backend::opencl &&
         o.tune!="ntt" && ecm_cuda_stage2_default_log_level()!=stage2_log::debug;
     const auto budget=[enabled](const char* key,const char* default_value) {
         if(enabled && std::getenv(key))return;

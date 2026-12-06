@@ -51,7 +51,7 @@ inline std::vector<unsigned> choose_cpus(std::vector<LogicalCpu> available,
 }
 
 #if defined(_WIN32)
-inline std::optional<ThreadLayout> bind_worker(const std::string& spec, uint64_t& threads) {
+inline std::optional<ThreadLayout> bind_worker(const std::string& spec, uint64_t& threads, bool report = true) {
     if (ecm_config::trim(spec) == "none") return std::nullopt;
     const auto requested = ecm_config::affinity_indices(spec);
     try {
@@ -101,12 +101,12 @@ inline std::optional<ThreadLayout> bind_worker(const std::string& spec, uint64_t
         const auto selected = choose_cpus(std::move(available), requested, static_cast<unsigned>(threads), highest, layout);
         std::string mask;
         for (auto cpu : selected) mask += (mask.empty() ? "" : ",") + std::to_string(cpu);
-        ecm_platform::apply_worker_cpu_affinity(mask);
+        ecm_platform::apply_worker_cpu_affinity(mask,report);
         layout.logical_cpus = std::move(mask);
         if (selected.size() != threads) std::cerr<<"CPU Stage2: using "<<selected.size()
             <<" of "<<threads<<" requested threads in the available CPU pool\n";
         threads = selected.size();
-        std::cout<<"CPU Stage2: P/E threads=["<<layout.threads[0]<<','<<layout.threads[1]
+        if(report)std::cout<<"CPU Stage2: P/E threads=["<<layout.threads[0]<<','<<layout.threads[1]
                  <<"] SMT extra=["<<layout.smt_extra[0]<<','<<layout.smt_extra[1]<<"]\n";
         return layout;
     } catch (const std::exception& e) {
@@ -117,7 +117,7 @@ inline std::optional<ThreadLayout> bind_worker(const std::string& spec, uint64_t
     }
 }
 #elif defined(__linux__)
-inline std::optional<ThreadLayout> bind_worker(const std::string& spec, uint64_t& threads) {
+inline std::optional<ThreadLayout> bind_worker(const std::string& spec, uint64_t& threads, bool = true) {
     const auto selected = ecm_platform::apply_worker_cpu_affinity(spec);
     if (selected && threads > selected) {
         std::cerr << "CPU Stage2: using " << selected << " of " << threads

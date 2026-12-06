@@ -1023,6 +1023,30 @@ auto_min_b2 = 0
 
 Auto B2 搜索下界；0 为 B1+1。未测值允许估算，显式任务 B2 优先。
 
+<a id="stage2_auto_ratio_max"></a>
+
+### auto_stage2_ratio_max
+
+```toml
+auto_stage2_ratio_max = 0
+```
+
+类型 `double` · 范围 `<x:R,finite,x>=0>` · Worker 覆盖 `[worker.N] auto_stage2_ratio_max` · 级别 `高级`。
+
+Auto B2 带误差余量的 Stage2／Stage1 耗时比上限，0 表示不限。
+
+<a id="stage2_auto_ratio_min"></a>
+
+### auto_stage2_ratio_min
+
+```toml
+auto_stage2_ratio_min = 0
+```
+
+类型 `double` · 范围 `<x:R,finite,x>=0>` · Worker 覆盖 `[worker.N] auto_stage2_ratio_min` · 级别 `高级`。
+
+Auto B2 预计 Stage2／Stage1 耗时比下限，0 表示不限。
+
 <a id="stage2_b2"></a>
 
 ### b2
@@ -1071,7 +1095,7 @@ baby_backend = "coop32"
 
 显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
 
-CUDA 默认在实际算术位宽 8193..16384 bits 且设备 baby 生成可用时使用 coop32，其他形状使用标量。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --baby-backend 覆盖 TOML。省略此键时优先使用显式 NTT_BABY_COOP。旧成本配置默认使用标量，OpenCL 使用标量。
+CUDA 默认在实际算术位宽 8193..16384 bits 且设备 baby 生成可用时使用 coop32，其他形状使用标量。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --baby-backend 覆盖 TOML。省略此键时优先使用显式 NTT_BABY_COOP。OpenCL 使用标量。
 
 <a id="stage2_progress_dir"></a>
 
@@ -1255,7 +1279,7 @@ giant_backend = "coop32"
 
 显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
 
-CUDA 默认在实际算术位宽 8193..16384 bits 且可走递推链时使用 coop32。coop16 使用固定 16384-bit 容器，coop32 按位宽分档。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --giant-backend 覆盖 TOML。省略此键时优先使用显式 NTT_GIANT_COOP。旧成本配置默认使用标量，OpenCL 使用标量。
+CUDA 默认在实际算术位宽 8193..16384 bits 且可走递推链时使用 coop32。coop16 使用固定 16384-bit 容器，coop32 按位宽分档。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --giant-backend 覆盖 TOML。省略此键时优先使用显式 NTT_GIANT_COOP。OpenCL 使用标量。
 
 <a id="stage2_giant_chain"></a>
 
@@ -1368,7 +1392,7 @@ ntt_two_axis = true
 
 类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] ntt_two_axis` · 级别 `高级`。
 
-统一控制 CUDA Stage2 的 F 树、G 树、Newton 倒数、H fold 和下降是否使用双轴 NTT。双轴路径要求梅森承载、受支持的形状和可用显存。其余乘积及旧成本配置使用单轴。命令行 --two-axis-ntt 0|1 优先。此选项在 OpenCL 上不生效。
+统一控制 CUDA Stage2 的 F 树、G 树、Newton 倒数、H fold 和下降是否使用双轴 NTT。双轴路径要求梅森承载、受支持的形状和可用显存。其余乘积使用单轴。命令行 --two-axis-ntt 0|1 优先。此选项在 OpenCL 上不生效。
 
 <a id="stage2_opencl_point_chunk"></a>
 
@@ -1542,7 +1566,7 @@ seed_backend = "coop32"
 
 显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
 
-CUDA 默认在实际算术位宽 8193..16384 bits 且使用成对种子时，以 coop32 生成种子和设备端 [D]Q。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --seed-backend 覆盖 TOML。省略此键时优先使用显式 NTT_GIANT_SEED_COOP。旧成本配置默认使用标量，OpenCL 使用标量。
+CUDA 默认在实际算术位宽 8193..16384 bits 且使用成对种子时，以 coop32 生成种子和设备端 [D]Q。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --seed-backend 覆盖 TOML。省略此键时优先使用显式 NTT_GIANT_SEED_COOP。OpenCL 使用标量。
 
 <a id="stage2_short_calibration"></a>
 
@@ -1591,6 +1615,18 @@ skip_prime_attribution = false
 类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] skip_prime_attribution` · 级别 `高级`。
 
 控制是否跳过命中结果的素数归因诊断，即查找哪些 Stage2 素数对应此次命中。1 跳过此诊断，仍执行因子提取与验证；0 使用引擎默认诊断策略。此键不表示关闭因子分解，也不改变 decompose_factors。
+
+<a id="stage2_stage1_tune_file"></a>
+
+### stage1_tune_file
+
+```toml
+stage1_tune_file = ""
+```
+
+类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] stage1_tune_file` · 级别 `高级`。
+
+Auto B2 的 Stage1 吞吐量调优文件，留空使用当前 Stage2 调优文件。相对路径以配置目录为基准。
 
 ### stage2_after_factored
 
@@ -1750,18 +1786,6 @@ tune_ignore = "gpu,driver,cuda,backend,environment"
 
 逗号分隔的复用忽略项；留空核对全部条件。memory 默认匹配执行路径。算术合法性及当前显存准入始终检查。
 
-<a id="stage2_cost_profile"></a>
-
-### tune_legacy_cost_profile
-
-```toml
-tune_legacy_cost_profile = ""
-```
-
-类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] tune_legacy_cost_profile` · 级别 `旧版`。
-
-stage2_tune_profile 为空时供 Auto B2 使用的旧 .cprof 成本配置。保持原二进制、设备、算术及标定资格检查；新的完整 ECM tune 不放宽旧合同。留空不提供旧配置。
-
 <a id="stage2_tune_min_repeats"></a>
 
 ### tune_min_repeats
@@ -1797,66 +1821,6 @@ tune_runtime_sample_limit = 10
 类型 `u64` · 范围 `[1..1000]` · Worker 覆盖 `[worker.N] tune_runtime_sample_limit` · 级别 `高级`。
 
 完全相同参数（含B1）及相同设备、环境、算术和执行形状的独立运行NF观察上限，包含较慢观察及可兼容的其他程序版本。相同参数合并repeats和均值/标准差；上限统计观察次数，不统计matrix行数；不同参数行保留。达到tune_min_repeats次后可用于实测选型；调低上限不删除已有证据。CLI：--tune-runtime-samples N。
-
-<a id="stage1_batch"></a>
-
-### tune_stage1_batch
-
-```toml
-tune_stage1_batch = 1
-```
-
-类型 `u64` · 范围 `<x:Z,1..2^20>` · Worker 覆盖 `[worker.N] tune_stage1_batch` · 级别 `高级`。
-
-指定 Auto B2 成本估算对应的 Stage1 批次曲线数。它用于选择或核对 Stage1 的成本条件，不会让 Stage2 驱动启动该批 Stage1 计算，也不改变任务要处理的曲线数。
-
-<a id="stage1_cost_csv"></a>
-
-### tune_stage1_cost_csv
-
-```toml
-tune_stage1_cost_csv = ""
-```
-
-类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] tune_stage1_cost_csv` · 级别 `高级`。
-
-总流程 Auto B2 的 Stage1 秒/曲线 CSV；列为 container_bits 或 target_bits、opencl_threads_per_integer、curves、b1、mhz、seconds_per_curve；可选 tpb、exponent。缺失位宽可插值或外推，成本已摊销。
-
-<a id="stage1_tune_profile"></a>
-
-### tune_stage1_cost_file
-
-```toml
-tune_stage1_cost_file = ""
-```
-
-类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] tune_stage1_cost_file` · 级别 `高级`。
-
-已核验的完整 CUDA Stage1 成本锚点，优先级低于显式秒/曲线和 CSV。匹配批次、模数类型和指数模式；B1 与缺失位宽按 B1 和容器位宽平方估算。设备及运行时复用遵守 tune_ignore；此文件不启动 Stage1。
-
-<a id="stage1_cost_mhz"></a>
-
-### tune_stage1_cost_mhz
-
-```toml
-tune_stage1_cost_mhz = 0
-```
-
-类型 `u64` · 范围 `<x:Z,0..10000>` · Worker 覆盖 `[worker.N] tune_stage1_cost_mhz` · 级别 `高级`。
-
-Stage1 成本反频率缩放的目标频率；0 使用 CSV 参考频率，不修改 GPU 时钟。
-
-<a id="stage1_seconds_per_curve"></a>
-
-### tune_stage1_seconds_per_curve
-
-```toml
-tune_stage1_seconds_per_curve = 0
-```
-
-类型 `double` · 范围 `<x:R,finite,x>=0>` · Worker 覆盖 `[worker.N] tune_stage1_seconds_per_curve` · 级别 `高级`。
-
-为 Auto B2 提供 Stage1 每曲线秒数，按实际批次摊销，无需再除以 tune_stage1_batch。正值（可填小数）优先于调优数据中的 Stage1 成本。设为 0 或省略时，使用已配置的 Stage1 成本来源。完整 ECM tune 可使用成本 CSV 或匹配的 tune_stage1_cost_file。旧组件 profile 使用其自身匹配的 Stage1 数据。该值用于成本规划。
 
 <a id="stage2_tune_warmup"></a>
 

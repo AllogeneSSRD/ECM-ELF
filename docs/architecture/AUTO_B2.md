@@ -62,7 +62,7 @@ B2凑整可与运行时D、baby／giant后端及有限链长搜索共同使用�
 
 ## 协作点后端选型
 
-CUDA 的 `baby_backend` 和 `giant_backend` 默认请求 `coop32`。显式 `auto` 启用本节的配对选型。CLI 优先于 worker TOML，再到 `NTT_BABY_COOP`／`NTT_GIANT_COOP` 环境变量。普通曲线向子进程传递策略，子进程读档后决定具体后端。校准曲线传递已经选定的后端。OpenCL 和旧成本配置默认使用标量。
+CUDA 的 `baby_backend` 和 `giant_backend` 默认请求 `coop32`。显式 `auto` 启用本节的配对选型。CLI 优先于 worker TOML，再到 `NTT_BABY_COOP`／`NTT_GIANT_COOP` 环境变量。普通曲线向子进程传递策略，子进程读档后决定具体后端。校准曲线传递已经选定的后端。OpenCL 使用标量。
 
 资格按**实际算术位宽**判定：8193…16384 bits，承载时取p。Baby设备预算回退或位宽不支持时实际为标量；giant没有合格chain时也记录标量。矩阵的`baby_coop`为0／32，`giant_coop`为0／16／32，0表示实际标量。这些字段参与聚合、精确查找、模型、缓存和默认保护；即使忽略environment，也不跨后端合并。Baby32／giant32使用160／192／224／256词分档，giant16固定256词；不跨容量边界套用实测。NTT吞吐表继续共享。
 
@@ -139,33 +139,31 @@ TOML保留测量的target_bits/arithmetic_bits/carrier_exponent和最终摘要�
 
 当前6项有文件/无文件的原生只规划查询执行曲线0：冻结文件仅补齐M12011当前B2配对，M12037已可外推并选择p12037/D240240；普通预计42.900秒、承载23.654秒。缺用户tune时基础预计42.843/23.709秒；M3877保留普通路径。这不是新GPU计时或独立精度验收。证据为`data/experiments/stage2_width_prediction_20261013/acceptance/`，开发边界见[草稿](../development/STAGE2_WIDTH_PREDICTION_DRAFT.md)。
 
-## 收益与搜索
+## 收益、比例与搜索
 
-P=φ(D)/2，I=⌊B2/D⌋+2，G=⌈I/P⌉。搜索目标为：
+Auto B2 计入生成新曲线的 Stage1 成本。给定已完成的 B1 和目标因子位数，按实际保证覆盖的 B2 计算 Dickman 半光滑概率。评分为 `Pr / (T1 + ratio_adjust × T2_guard)`。概率模型按 Montgomery PARAM0 使用，目标因子位数可显式指定，缺省按 B1 推荐并受实际 N 约束。当前多项式路径不计 Brent–Suyama 收益。
 
-**收益 = Pr(实际 B1、B2，目标素因子位数)/(T1 + R·T2_guard)**。
+- `T1` 为 Stage1 每曲线耗时估计。`T2` 为 Stage2 引擎耗时估计，合格记录的必要点检查耗时一并计入。`T2_guard` 加入估算误差余量与两倍样本标准差。引擎和生产样本的计时口径见 [调优统计](#实测统计与路径保留)。
+- `auto_stage2_ratio_min` 以 `T2/T1` 检查下限，`auto_stage2_ratio_max` 以 `T2_guard/T1` 检查上限。0 关闭对应一侧。两个值为预估规划条件，执行电源状态和设备争用会影响实测。实际超限随结果记录，已经开始的曲线继续完成选定覆盖。
+- B2 默认搜索 `B1 < B2 ≤ 2.6×10¹²`，用户可用 `auto_min_b2` 和 `auto_max_b2` 修改。候选包含 49 个对数网格点、调优实测点、GMP-ECM 请求界限和领先候选附近的整块及时间边界细化点。
+- 对入围候选按 D 和当前计划凑整。原生预检检查实时显存、点块和驻留路线，最终 B2 执行同一上限。不同请求若对应同一执行形状，只预检一次。通过预检后以实际计划重算概率、时间和比例。相同保障覆盖优先选较短计划，再在比例范围内按收益排序。预检短名单同时保留排名靠前和横跨覆盖范围的候选。搜索范围内的连续全局最优仍未验证。
+- 运行时学习读取合格的无因子实测，优先采用同一形状的重复测量均值。相同设备、执行形状及相邻 B2 的样本可按工作量校正预测。下一条曲线重新规划 B2。显式 D、承载、B2 限制和原生内存准入继续生效。没有可行计划时保留未完成任务。
 
-- T1 是已摊销的 Stage1 秒/曲线，不是 save 读取或 tune 点生成时间。
-- R 对应正的 `ratio_adjust`。
-- T2_guard = 预测引擎时间·(1+相对误差余量)+2·s；目标边界为引擎init+main，Stage1、候选shape规划及父子进程启动另计。
-- 默认目标因子位数从 B1 推荐式反推并受实际 N 约束；`target_factor_bits`可覆盖。因子规模不能直接用余因子总位宽代替。
-- 原生 Dickman/半光滑概率与 `tools/ecm_prob` 对拍；当前 poly 不计入未实现的 Brent–Suyama 收益。
+### Stage1 吞吐量
 
-默认 B1<B2≤2.6×10¹²；`auto_min_b2`、`auto_max_b2`及对应 CLI 可修改。B2候选包含区间内49个对数间距点及已记录B2；自动D候选统一来自共享硬编码表，并受下文的实测/拟合资格约束。搜索不受tune网格边界限制，但有限候选搜索不证明连续范围全局最优。
+`stage1_tune_file` 或 `--stage1-tune-file` 指定脱离任务数据的 TOML 性能档案，省略时从当前 Stage2 tune 文件读取。使用同一配置 worker 的 Stage1 CUDA 设备身份。NTT 样本按实际算术位宽、设备、Montgomery PARAM0、当前批量及显存额度匹配。优先使用匹配 B1 的完整生产吞吐 `curves_per_s`，否则使用调优的整批 `iter_per_s`。相近形状的候选取最快合格吞吐。
 
-先按收益或固定 B2 成本排序，再逐项要求原生计划 `valid=true`、`finished=true`、`initial_free_snapshot_fits=true`。规划后 fold/frontier 路径变化时不借用原路径排名。实际执行仍检查 free/headroom及处理物理分配失败。无可用成本时固定 B2 返回原因并保留原生选型；Auto B2 明确失败，队列保持未完成。
+`iter_per_s` 的分子已包含批内所有曲线。除以吞吐的工作量是单曲线 ladder 标量步数，较小 B1 由素数幂求和，大 B1 以 `B1/ln(2)` 近似，构造乘数来自 Stage1 设置。完整生产 `curves_per_s` 直接取倒数。缺少合格 NTT 数据时按相同位宽运行已有 CUDA 短调优。普通模数可短测 CGBN PARAM0 ladder 的批量吞吐，并将结果保存到 `[stage1_auto_b2]`。短调优使用独立 Stage1 输入及结果目录。关闭短调优后，缺失成本会报告错误。
 
-### Stage1 成本
+代码入口为 [Stage1 吞吐换算和比例](../../src/common/stage2/planning/auto_b2.h)、[Stage2 选型和短调优](../../src/ecm/stage2/planning/planning.cpp)。
 
-优先级：正的 `tune_stage1_seconds_per_curve` → `tune_stage1_cost_csv` → `tune_stage1_cost_file`。秒/曲线不再除以 `tune_stage1_batch`。
+### 曲线开始前预规划
 
-CSV 必填 `b1,mhz,tpi,curves,seconds_per_curve`，另提供 `container_bits` 或 `target_bits`。可选 `tpb`（默认128）、`exponent`（空值表示未指定，否则 `lcm|choose12`）。空耗时表示缺失测量，同 TPI 不接受混杂提交批量/TPB。参考表为 [stage1_cost_4060_2000mhz.csv](../../config/stage1_cost_4060_2000mhz.csv)，不自动启用。
+联合程序 `stage2 --preplan` 用 N/B1 和曲线构造身份生成规划输入。上半部调用 CUDA Auto B2 和原生显存准入。digit 以 `10^(digits−0.5)`、bit 以 `2^(bits−0.5)` 作为代表因子，选型和预测保留浮点位宽。Montgomery PARAM1/3 在 PARAM0 的半光滑模型上应用 [GMP-ECM 的参数化修正](../../.refactor/gmp-ecm/ecm.c#L857)。缺失 Stage1 耗时的预览按参考 B2 的覆盖距离和 Stage2 估时选出暂定方案，只有 Stage1、Stage2 估时齐全时才能判断比例范围。
 
-用户表 N 明确是容器位宽。实际目标按 **target_bits+6** 选择 PARAM0 容器及 TPI；8192-bit容器覆盖实际位数≤8186，实际8192 bits进入9216-bit/TPI32。表的条件是4060 Laptop、2000 MHz、B1=110×10⁶，TPI8提交768曲线、TPI16提交384曲线，统一提交2 blocks/SM；不等于全部容器同时驻留2 blocks/SM。算法、指数模式及独立核验未给出，来源是用户报告。
+逐档表使用 Edwards AM 的 GWNUM 原生预检和实际覆盖 B2。期望曲线数是全两阶段找到给定因子的单曲线概率的倒数。曲线数采用半光滑模型，`delta=ln(32)` 来自 [AM 有效因子抽样](../reference/ECM_EDWARDS_MATH.md#42-按梅森因子允许的同余类筛选曲线族) 中合并样本 `D_eff=31.73` 的近似。现有抽样的 B1 和因子宽度低于标准档位，外推准确度待验证。当前模型只使用线性覆盖。
 
-初始近似 T1∝B1·container_bits²/f。归一化系数在同 TPI 内插值；范围外邻近锚点外推，无同 TPI 数据时允许跨档外推并标注。`tune_stage1_cost_mhz=0`采用锚点参考频率，正值使用指定目标频率，不读取瞬时时钟。跨 TPI、高 B1 与不同功耗尚未独立校准。
-
-完整 Stage1 TOML采用邻近容器锚点，线性缩放 B1、平方缩放容器；保留 batch、模数类型、指数模式匹配，不要求 B1 相等。预计算工具见 [Stage1成本工具](../../tools/bench/README_STAGE2_CARRIER_PLAN.md)。
+GWNUM 复用合格的 CPU 计划计时。Edwards Stage1 预览优先用与设备、B1 和位宽均匹配的完整曲线吞吐。投影仅复用目标位宽或同进位分段区间内最多宽 25%、且已有预算与打包覆盖目标的样本。按 `48·lcm(1…B1)` 的标量长度估算 NAF 列数，完整样本保留非负固定开销，短测样本按目标与源列数之比缩放。Stage1 预算由独立设备的总显存和显式配置上限决定，Stage2 继续按选择设备的实际空闲显存准入。外部 EDS GPU 计时只在实际 N、GPU UUID、曲线族和保障区间一致时参加单曲线比较。入口和观测格式见 [预规划使用](../usage/STAGE2.md#曲线开始前预规划)。
 
 ## 完整 Stage2 tune
 
@@ -495,7 +493,7 @@ NTT 参数表发布时按共享行规则 `(length,batch,tile)` 数值稳定升�
 
 来源、条件、均值/标准差、验证标记及必要独立误差保留，读回恢复确定性派生量并执行结构与统计校验。重复列、列数不符、嵌套数组、错误位宽/条件、坏核验及重复候选均拒绝。
 
-读取格式 8 至 22。写回或显式合并时，含 Edwards FFT3161 配方使用格式 22，其余含以 K 表示的 NTT 长度使用格式 21。仅含 ECM 或队列测量时使用格式 16。只读使用保留原文件。旧格式 8 的条件级 `program_version` 在读取时迁入行内，只有版本差异的条件按同一条件处理。缺少布局的旧行按当时的策略还原，缺实际非零后端证据时保留未知身份。格式 8 以前的中位数表需重新生成，显式合并会报错，短校准成功发布后才原子替换。固定 B2 允许使用无缓存模型，Auto B2 要求可用成本条件。旧 `.cprof` 及独立 Stage1 TOML 有各自的格式。
+读取格式 8 至 24。写回或显式合并时，含 Stage1 CGBN 短测行使用格式 24，含 Edwards CRT 配方使用格式 23，含 Edwards FFT3161 配方使用格式 22，其余含以 K 表示的 NTT 长度使用格式 21。仅含 ECM 或队列测量时使用格式 16。只读使用保留原文件。旧格式 8 的条件级 `program_version` 在读取时迁入行内，只有版本差异的条件按同一条件处理。缺少布局的旧行按当时的策略还原，缺实际非零后端证据时保留未知身份。格式 8 以前的中位数表需重新生成，显式合并会报错，短校准成功发布后才原子替换。固定 B2 允许使用无缓存模型，Auto B2 要求可用成本条件。
 
 同条件同完整参数的独立测量按次数合并均值和标准差，相同/子集快照不重复计数，不同参数保留多行。运行和正式调优分别累计；估算不覆盖实测。写入使用独占锁，临时文件重新校验后原子替换。
 
@@ -509,7 +507,7 @@ NTT 参数表发布时按共享行规则 `(length,batch,tile)` 数值稳定升�
 
 稀疏跨位宽/跨B2预测已出现显著误差，早期冻结功能样本最高约343%和211%，证据在`data/experiments/stage2_portable_tune_20261010/gpu_01/`。局部D搜索可能错过不能经相邻显著改善到达的真实最优项；功能检查不能作为8%收敛或全表最优D证明。非负拟合已有资格检查，仍待孤立组件校准及更多生产B2/高位宽独立排名验证。
 
-G=1与baby预算回退缺完整联合生命周期，成本可估算但原生准入不放行。host fold/frontier采用受限arena的保守上界；部分借用设备NTT的cap失败回退尚未完成执行验证。见 [内存](MEMORY.md)及 [TODO](../TODO.md)。旧`.cprof`接口保持独立资格合同，不套用上述模型。
+G=1与baby预算回退缺完整联合生命周期，成本可估算但原生准入不放行。host fold/frontier采用受限arena的保守上界；部分借用设备NTT的cap失败回退尚未完成执行验证。见 [内存](MEMORY.md)及 [TODO](../TODO.md)。
 
 共享候选表和NTT区间重启已接入当前源码。冻结历史数据不作为当前候选域或搜索的性能验收；新实现还需相同输入的完整矩阵及配对计时，见[TODO](../TODO.md)。
 
@@ -521,6 +519,6 @@ G=1与baby预算回退缺完整联合生命周期，成本可估算但原生准�
 - [ecm_stage2_portable_model.h](../../src/common/stage2/planning/portable_model.h#L194)：`Estimator::fitted`负责非负拟合及留一资格；同文件提供工作量、观察匹配、插值与误差余量。
 - [ecm_stage2_d_search.h:27](../../src/common/stage2/planning/d_search.h#L27)：`DSearch`负责改善方向延伸、比例细化和区间重启；[ecm_stage2_runtime_tune.h:34](../../src/common/stage2/planning/runtime_tune.h#L34)负责额外成本预算，[runtime_choice:56](../../src/common/stage2/planning/runtime_tune.h#L56)执行试跑/采用分离及合格运行均值排名。
 - [ecm_stage2_tune_portable.h:55](../../src/common/stage2/planning/tune_portable.h#L55)：`LocalSearch`用于显式D研究列表；[Profile:442](../../src/common/stage2/planning/tune_portable.h#L442)负责矩阵解析、排序与均值累计。
-- [ecm_stage1_cost_csv.h](../../src/common/stage2/planning/stage1_cost.h)、[ecm_stage2_probability.h](../../include/ecm/stage2/probability.h)：容器模型及概率。
+- [Stage1 吞吐量](../../src/common/stage2/planning/auto_b2.h)与[半光滑概率](../../include/ecm/stage2/probability.h)提供 Auto B2 评分输入。
 - [ecm_cuda_stage2_main.cpp](../../src/ecm/stage2/cuda/main.cpp)：配置、验证与队列。
 - [配置参考](../ECM_TOML_REFERENCE.zh-CN.md)、[使用](../usage/STAGE2.md)、[工具](../../tools/bench/README_STAGE2_CARRIER_PLAN.md)。

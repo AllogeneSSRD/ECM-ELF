@@ -11,6 +11,7 @@ if(NOT _stage2_ntt_definition MATCHES "NTT_SIZE_THRESHOLD +([0-9]+)")
 endif()
 add_library(ecm_stage2_cpu_host STATIC
     "${_stage2_repo}/src/ecm/stage2/launch.cpp"
+    "${_stage2_repo}/src/ecm/stage2/preplan.cpp"
     "${_stage2_repo}/src/ecm/stage2/edwards/cpu/main.cpp"
     "${_stage2_repo}/src/cpu/stage2/gwpoly_loader.cpp"
     "${_stage2_repo}/src/cpu/stage2/runtime_tune.cpp"

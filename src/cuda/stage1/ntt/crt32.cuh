@@ -379,7 +379,7 @@ __device__ void radix3(typename F::value* shared, unsigned width, const typename
                      [=](unsigned j, typename F::value v) { shared[j] = v; });
 }
 
-__device__ uint32_t read_digit(const uint32_t* row, stage1::WeightedDigit digit) {
+static __device__ inline uint32_t read_digit(const uint32_t* row, stage1::WeightedDigit digit) {
     const unsigned word = digit.bit / 32, shift = digit.bit % 32;
     uint32_t v = row[word] >> shift;
     if (shift + digit.width > 32) v |= row[word + 1] << (32 - shift);

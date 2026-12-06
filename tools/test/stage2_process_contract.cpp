@@ -81,8 +81,8 @@ int main(int argc,char **argv) {
         r.tune_runtime=true;r.runtime_samples=10;r.runtime_remaining=3;r.runtime_prepare_cache=true;
         r.runtime_prepare_hints="prepare";r.runtime_route_hints="route";
         r.tune_profile="profile with spaces.toml";r.tune_ignore="gpu,driver";
-        r.stage1_csv="cost.csv";r.condition_tag="a quoted \"tag\" with trailing \\";
-        r.stage1_mhz=1000;r.factor_bits=32;r.inferred_carrier=127;r.auto_carrier=true;r.prediction_policy="paired";
+        r.condition_tag="a quoted \"tag\" with trailing \\";
+        r.factor_bits=32;r.inferred_carrier=127;r.auto_carrier=true;r.prediction_policy="paired";
         r.arena=128;r.owner_mb=32;r.log_level=1;r.engine_log_level=3;r.ntt_counts=true;r.relocation=true;
         r.publication={"public output.txt",u8"用户 \"A\"\\",""};
         r.submission_exponent=127;r.submission_known={"101","103"};r.submission_aid="AID";
@@ -121,6 +121,20 @@ int main(int argc,char **argv) {
                 require(log.find(value)!=log.npos,"wire quoting/options or final drain changed");
         }
         require(observed==3,"selection callback count changed");
+        auto auto_b2=r;
+        auto_b2.b2=0;auto_b2.auto_b2=true;auto_b2.receipt="0";auto_b2.log=out/"auto-b2.log";
+        auto_b2.runtime_prepare_cache=false;auto_b2.log_max_kb=0;
+        auto_b2.stage1_tune_file="stage1 tune.toml";
+        auto_b2.auto_ratio_min=.5;auto_b2.auto_ratio_max=1.25;
+        auto_b2.short_calibration=true;auto_b2.short_budget=9;
+        require(s2prod::run_curve_process(auto_b2)==0,"Auto B2 wire fixture failed");
+        std::ifstream auto_b2_log(auto_b2.log);
+        std::string wire;
+        for(std::string line;std::getline(auto_b2_log,line);)if(line.size()>=34)wire+=line.substr(34)+'\n';
+        for(const char *value:{"wire:--auto-b2","wire:--stage1-tune-file\nwire:stage1 tune.toml",
+                "wire:--auto-stage2-ratio-min\nwire:0.5","wire:--auto-stage2-ratio-max\nwire:1.25",
+                "wire:--short-calibration\nwire:1","wire:--short-calibration-seconds\nwire:9"})
+            require(wire.find(value)!=wire.npos,"Auto B2 options lost in worker launch");
         require(fs::exists(out/"0.1.log"),"oversize log was not archived");
         const auto gap=out/"gap.log", older=out/"gap.9.log";
         std::ofstream(older)<<"preserve this archive";

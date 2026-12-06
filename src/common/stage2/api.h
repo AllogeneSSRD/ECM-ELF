@@ -47,12 +47,20 @@ struct EcmStage2GpuHandoff {
     void (*ready)(void *)=nullptr;
     void *context=nullptr;
 };
+struct EcmStage2RunPlan {
+    uint64_t d, p, giant_points, arithmetic_bits;
+    uint64_t estimated_bytes, budget_bytes, free_bytes;
+};
+struct EcmStage2RunPlanHook {
+    void (*report)(const EcmStage2RunPlan &,void *) = nullptr;
+    void *context = nullptr;
+};
 int ecm_cuda_stage2_run(const char *n_hex, const char *x_hex, uint64_t sigma,
                        uint64_t b1, uint64_t b2, uint64_t d, int device,
                        void (*report)(const char *, void *), void *context,
                        unsigned carrier_exponent=0,EcmStage2Metrics *metrics=nullptr,
                        const char *a24_hex=nullptr,const EcmStage2GpuHandoff *handoff=nullptr,
-                       uint64_t b2_min=0);
+                       uint64_t b2_min=0,const EcmStage2RunPlanHook *run_plan=nullptr);
 
 // Planning initializes the CUDA context and queries live memory, but performs
 // no curve arithmetic. All time/memory estimates are explicitly labelled.

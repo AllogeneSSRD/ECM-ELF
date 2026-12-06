@@ -299,7 +299,8 @@ std::string encode(const std::vector<Row>& rows) {
 } // namespace
 
 std::optional<std::size_t> select(const fs::path& path, const Key& key, const std::vector<Candidate>& candidates,
-                                  uint64_t min_repeats, bool explore) {
+                                  uint64_t min_repeats, bool explore, double* measured_seconds) {
+    if (measured_seconds) *measured_seconds = 0;
     if (candidates.empty()) return {};
     if (path.empty() || (explore && candidates.size() == 1))
         return explore ? std::optional<std::size_t>{0} : std::nullopt;
@@ -352,6 +353,7 @@ std::optional<std::size_t> select(const fs::path& path, const Key& key, const st
             winner = i;
         }
     }
+    if (measured_seconds && std::isfinite(fastest)) *measured_seconds = fastest;
     return winner;
 }
 

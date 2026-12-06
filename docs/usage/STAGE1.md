@@ -320,7 +320,7 @@ Edwards 的初始化涵盖指数、曲线构造或恢复、标量编码及设备
 
 普通进度中的 `s/curve` 是当前速度的每曲线摊销；部分运行的投影不是完成一条生产曲线的实测时间。CGBN 和 NTT 共用 `[stage1] progress_log_seconds` 控制文件日志中的中间进度行。正值为最短间隔（默认 60 秒），`0` 仅保留完成进度，负值记录每次更新。控制台输出和 GUI 的进度刷新频率独立保留。NTT 按当前批次的实际迭代游标判断完成。NTT 进度行中的 `eta` 是当前批次的预计剩余秒数，按剩余迭代数和实测速率估算，`-1` 表示尚无有效样本。
 
-Auto B2的可复用Stage1成本可用[tune_stage1_cost.py](../../tools/bench/tune_stage1_cost.py)测量完整批次并独立复核保存点。当前限CUDA ladder PARAM0、自动TPI、关闭指数缓存；可使用已知梅森素数目录，或通过`--target-n <N...>`测量指定余因子。所有测量曲线必须完成且通过无因子/独立末点校验，不接受部分运行速度投影。等级、参数、计时边界及使用方式统一见[完整Stage1成本预计算](../architecture/AUTO_B2.md#stage1-成本)。
+Auto B2 从 tune TOML 读取同设备、同算术位宽的 Stage1 吞吐量，优先使用合格的完整生产数据。缺样时可由 Stage2 启动目标位宽的 NTT 短调优，或者为普通模数短测 CUDA CGBN Montgomery PARAM0 ladder。数据条件与换算方式见 [Stage1 吞吐量](../architecture/AUTO_B2.md#stage1-吞吐量)。
 
 最终 save 保存可继续 Stage2 的点；checkpoint 保存尚未完成 Stage1 的状态，二者不能互用。save 的归一化 X 必须属于记录中的 N、参数化、sigma、B1 和指数模式；checksum 用于检查文件完整性，不重新证明点乘正确。
 

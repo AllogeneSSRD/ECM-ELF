@@ -756,7 +756,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # takes precedence. Legacy cost profiles default to scalar. OpenCL uses scalar.
 # CUDA 默认在实际算术位宽 8193..16384 bits 且设备 baby 生成可用时使用 coop32，其他形状使用标量。显式
 # auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --baby-backend 覆盖 TOML。省略此键时优先使
-# 用显式 NTT_BABY_COOP。旧成本配置默认使用标量，OpenCL 使用标量。
+# 用显式 NTT_BABY_COOP。OpenCL 使用标量。
 
 # giant_backend = "coop32"  # string: [auto|scalar|coop16|coop32]
 # CUDA defaults to coop32 for eligible giant chains at arithmetic widths 8193..16384 bits. coop16
@@ -766,7 +766,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # scalar.
 # CUDA 默认在实际算术位宽 8193..16384 bits 且可走递推链时使用 coop32。coop16 使用固定 16384-bit 容
 # 器，coop32 按位宽分档。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --giant-backend
-# 覆盖 TOML。省略此键时优先使用显式 NTT_GIANT_COOP。旧成本配置默认使用标量，OpenCL 使用标量。
+# 覆盖 TOML。省略此键时优先使用显式 NTT_GIANT_COOP。OpenCL 使用标量。
 
 # seed_backend = "coop32"  # string: [auto|scalar|coop32]
 # CUDA defaults to coop32 for paired seeds and GPU [D]Q at arithmetic widths 8193..16384 bits when
@@ -775,7 +775,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # precedence. Legacy cost profiles default to scalar. OpenCL uses scalar.
 # CUDA 默认在实际算术位宽 8193..16384 bits 且使用成对种子时，以 coop32 生成种子和设备端 [D]Q。显式
 # auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --seed-backend 覆盖 TOML。省略此键时优先使
-# 用显式 NTT_GIANT_SEED_COOP。旧成本配置默认使用标量，OpenCL 使用标量。
+# 用显式 NTT_GIANT_SEED_COOP。OpenCL 使用标量。
 
 # reduce_backend = "auto"  # string: [auto|scalar|coop32]
 # Ordinary S4 coefficient cpu_simd_reduction: auto keeps scalar until repeated same-shape
@@ -938,13 +938,6 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 设置备选外部 GP 分解调用的超时秒数。本地 PARI 单次进程限 5 秒、单曲线 worker 会话累计限 10 秒；显
 # 式选择 GMP 时单次限 2 秒。附加诊断不改变原始因子或 Stage2 成功状态。
 
-# tune_legacy_cost_profile = ""  # string: <path>
-# Legacy .cprof cost profile for Auto B2 when stage2_tune_profile is empty. Checks the original
-# binary/device/arithmetic and calibration contract; new full ECM tune does not relax those checks.
-# Empty supplies no legacy profile.
-# stage2_tune_profile 为空时供 Auto B2 使用的旧 .cprof 成本配置。保持原二进制、设备、算术及标定资格
-# 检查；新的完整 ECM tune 不放宽旧合同。留空不提供旧配置。
-
 # auto_carrier = true  # bool: [false|true|0|1]
 # Add M=2^p-1 for validated ECMSTAGE2=1,2,p,-1 saves when N divides M and 2<=p<=16384. Compare
 # ordinary cost at target_bits with Mersenne cost at arithmetic_bits=p, using prediction_policy.
@@ -1092,18 +1085,11 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # ntt_two_axis = true  # bool: [false|true|0|1]
 # Enable two-axis NTT for eligible CUDA Stage2 products in the F and G trees, Newton inverse, H
 # fold, and descent. Eligibility requires a Mersenne carrier, a supported shape, and available
-# device memory. Single-axis NTT handles other products and legacy cost profiles. CLI --two-axis-ntt
-# 0|1 overrides this key. The setting is inactive on OpenCL.
+# device memory. Single-axis NTT handles other products. CLI --two-axis-ntt 0|1 overrides this key.
+# The setting is inactive on OpenCL.
 # 统一控制 CUDA Stage2 的 F 树、G 树、Newton 倒数、H fold 和下降是否使用双轴 NTT。双轴路径要求梅森承
-# 载、受支持的形状和可用显存。其余乘积及旧成本配置使用单轴。命令行 --two-axis-ntt 0|1 优先。此选项在
-# OpenCL 上不生效。
-
-# tune_stage1_cost_file = ""  # string: <path>
-# Checked completed CUDA Stage1 cost anchors, used after explicit seconds/curve and CSV. Matches
-# batch, modulus type and exponent; B1 and missing widths scale by B1 and the dispatched container
-# squared. Device/runtime reuse follows tune_ignore. This does not run Stage1.
-# 已核验的完整 CUDA Stage1 成本锚点，优先级低于显式秒/曲线和 CSV。匹配批次、模数类型和指数模式；B1
-# 与缺失位宽按 B1 和容器位宽平方估算。设备及运行时复用遵守 tune_ignore；此文件不启动 Stage1。
+# 载、受支持的形状和可用显存。其余乘积使用单轴。命令行 --two-axis-ntt 0|1 优先。此选项在 OpenCL 上不
+# 生效。
 
 # auto_min_b2 = 0  # u64: <x:Z,0..2^63-8193>
 # Auto B2 lower search bound; 0 means B1+1. Unmeasured values may be estimated; explicit task B2
@@ -1115,22 +1101,18 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # takes precedence.
 # Auto B2 搜索上界；0 为 2.6e12。未测值允许估算，显式任务 B2 优先。
 
-# tune_stage1_batch = 1  # u64: <x:Z,1..2^20>
-# Stage1 batch curve count associated with Auto B2 cost estimation. Selects or checks Stage1 cost
-# conditions; it neither starts a Stage1 batch from Stage2 nor changes the assignment's curve count.
-# 指定 Auto B2 成本估算对应的 Stage1 批次曲线数。它用于选择或核对 Stage1 的成本条件，不会让 Stage2
-# 驱动启动该批 Stage1 计算，也不改变任务要处理的曲线数。
+# stage1_tune_file = ""  # string: <path>
+# Stage1 throughput tune file for Auto B2. Empty uses the active Stage2 tune file. Relative paths
+# are resolved from the configuration directory.
+# Auto B2 的 Stage1 吞吐量调优文件，留空使用当前 Stage2 调优文件。相对路径以配置目录为基准。
 
-# tune_stage1_seconds_per_curve = 0  # double: <x:R,finite,x>=0>
-# Stage1 seconds per curve for Auto B2, already amortized for the actual batch. A positive value,
-# including a decimal, overrides the Stage1 cost from tuning data. Set 0 or omit this option to use
-# the configured Stage1 cost sources. Full ECM tune can use a cost CSV or a matching
-# tune_stage1_cost_file. The legacy component profile uses its own matched Stage1 data. This value
-# is a planning input.
-# 为 Auto B2 提供 Stage1 每曲线秒数，按实际批次摊销，无需再除以 tune_stage1_batch。正值（可填小数）
-# 优先于调优数据中的 Stage1 成本。设为 0 或省略时，使用已配置的 Stage1 成本来源。完整 ECM tune 可使
-# 用成本 CSV 或匹配的 tune_stage1_cost_file。旧组件 profile 使用其自身匹配的 Stage1 数据。该值用于成
-# 本规划。
+# auto_stage2_ratio_min = 0  # double: <x:R,finite,x>=0>
+# Minimum predicted Stage2 to Stage1 time ratio for Auto B2. Zero disables the lower bound.
+# Auto B2 预计 Stage2／Stage1 耗时比下限，0 表示不限。
+
+# auto_stage2_ratio_max = 0  # double: <x:R,finite,x>=0>
+# Maximum guarded Stage2 to Stage1 time ratio for Auto B2. Zero disables the upper bound.
+# Auto B2 带误差余量的 Stage2／Stage1 耗时比上限，0 表示不限。
 
 # ratio_adjust = 1  # double: <x:R,finite,x>0>
 # Multiplier applied to Stage2 time in the Auto B2 model. 1 leaves it unchanged; greater than 1
@@ -1179,19 +1161,6 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # descent compares measured medians and MAD rather than prediction error.
 # 非负完整曲线成本模型的留一验证相对误差门限。稀疏估算保留不确定性标记，不能覆盖默认 D；局部下降比较
 # 实测中位数与 MAD，不用预测误差决定移动。
-
-# tune_stage1_cost_csv = ""  # string: <path>
-# CSV Stage1 s/curve anchors for workflow Auto B2. Columns: container_bits or target_bits,
-# opencl_threads_per_integer, curves, b1, mhz, seconds_per_curve; optional tpb and exponent. Missing
-# widths may interpolate or extrapolate. Costs are already amortized.
-# 总流程 Auto B2 的 Stage1 秒/曲线 CSV；列为 container_bits 或 target_bits、
-# opencl_threads_per_integer、curves、b1、mhz、seconds_per_curve；可选 tpb、exponent。缺失位宽可插值
-# 或外推，成本已摊销。
-
-# tune_stage1_cost_mhz = 0  # u64: <x:Z,0..10000>
-# Stage1 target frequency for inverse-frequency cost scaling. 0 uses the CSV reference frequency;
-# this does not change GPU clocks.
-# Stage1 成本反频率缩放的目标频率；0 使用 CSV 参考频率，不修改 GPU 时钟。
 
 # target_factor_bits = 0  # u64: <x:Z,0|2..16384>
 # Target prime-factor size for Dickman semismooth success probability. 0 derives a recommendation

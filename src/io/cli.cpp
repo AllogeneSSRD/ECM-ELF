@@ -189,13 +189,14 @@ GPU execution:
   --gpu-info          Report device and compiled tiers, then exit.
                        Honors -d, --param and --curve.
   --bits <P>          With --gpu-info, select one operand width (0 = all tiers).
-                       With --tune ntt, select one exponent width (0 = full grid).
+                        With --tune ntt, focus the shape grid around one exponent width (0 = full grid).
   -tune, --tune       Tune ECM (types 0, 1, 13, 20, 21, 71), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
                        Separate selected ECM types with ':', e.g. type=1:13:20.
                      Options include exp=P or length=L, naf=W (ECM), batch=B, time=N, repeat=A:B, find=N, force.
                        P,L,W,B accept inclusive min-max. Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).
                        Optional positional B1 defaults to 128. Use --param e --naf-w W for Edwards NAF.
                        Store and reuse measured configurations in the shared TOML tune_file.
+  --tune-exact-width  With --tune ntt and --bits P, measure ECM at exactly P bits.
   --tune-exhaustive   With --tune ntt, measure every eligible batch size.
   --tune-seconds <N>  Stop starting new measurements after N seconds. Save completed rows.
   --showkernel        List available backend kernel paths, then exit.
@@ -317,7 +318,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                                                    "--go",
                                                    "--showkernel",
                                                    "--gpu-info",
-                                                   "-tune", "--tune", "--tune-exhaustive",
+                                                   "-tune", "--tune", "--tune-exhaustive", "--tune-exact-width",
                                                    "--sliced",
                                                    "--sliced-t16",
                                                    "--local",
@@ -367,6 +368,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                                                  "--sub",
                                                  "--special-mult",
                                                  "--tune-seconds",
+                                                 "--tune-file",
                                                  "--bits",
                                                  "--config",
                                                  "--worker",
@@ -569,8 +571,12 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 input.tune_ntt = input.gwnum_tune.empty();
             } else if (key == "--tune-exhaustive")
                 input.tune_exhaustive = true;
+            else if (key == "--tune-exact-width")
+                input.tune_grid.exact_width = true;
             else if (key == "--tune-seconds")
                 input.tune_seconds = unsigned(integer(1, UINT32_MAX));
+            else if (key == "--tune-file")
+                input.tune_file = value;
             else if (key == "--bits")
                 input.gpu_info_bits = uint32_t(integer(0, 100000000));
             else if (key == "--config")

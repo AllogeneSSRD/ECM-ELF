@@ -424,7 +424,7 @@ int ecm_cuda_stage2_plan(const char*n, uint64_t sigma,uint64_t b1,uint64_t b2,ui
 int ecm_cuda_stage2_tune_ntt(int,int,int,int,uint64_t,void(*)(const char*,void*),void*,bool){return 2;}
 int ecm_cuda_stage2_tune_ntt_batches(int,int,int,int,uint64_t,const uint64_t*,size_t,void(*)(const char*,void*),void*,bool){return 2;}
 
-int ecm_cuda_stage2_run(const char*n,const char*x,uint64_t sigma,uint64_t b1,uint64_t b2,uint64_t d,int index,void(*report)(const char*,void*),void*ctx,unsigned carrier,EcmStage2Metrics*metrics,const char*a24,const EcmStage2GpuHandoff*,uint64_t b2_min){
+int ecm_cuda_stage2_run(const char*n,const char*x,uint64_t sigma,uint64_t b1,uint64_t b2,uint64_t d,int index,void(*report)(const char*,void*),void*ctx,unsigned carrier,EcmStage2Metrics*metrics,const char*a24,const EcmStage2GpuHandoff*,uint64_t b2_min,const EcmStage2RunPlanHook *run_plan){
     try{
         if(!n||!x||!report||b1<2||b2<=b1||b2>uint64_t(INT64_MAX)-8192||
            (b2_min && (b2_min<b1 || b2_min>=b2)))throw std::runtime_error("invalid Stage2 bounds");
@@ -434,6 +434,8 @@ int ecm_cuda_stage2_run(const char*n,const char*x,uint64_t sigma,uint64_t b1,uin
         auto ds=cln::devices();if(index<0||size_t(index)>=ds.size()||!ds[index].supported)throw std::runtime_error("unsupported OpenCL device index");const auto s=choose(d,b2,unsigned(m.S),budget(ds[index]),b2_min);
         const auto requested_window=setting("ECM_OPENCL_POINT_WINDOW",0);
         if(requested_window>65536)throw std::runtime_error("ECM_OPENCL_POINT_WINDOW must be 0..65536");
+        if(run_plan && run_plan->report)
+            run_plan->report({s.d,s.p,s.giants,uint64_t(m.S),s.bytes,budget(ds[index]),0},run_plan->context);
         EcmStage2Metrics result;result.d=s.d;result.p=s.p;result.giant_points=s.giants;result.giant_first=s.first_giant;result.giant_last=s.first_giant+s.giants-1;result.phases.seconds[0]=now()-begin;
         stage2_log::phase("Initialize OpenCL arithmetic and validate");
         cln::Options options;options.device=index;options.budget_bytes=budget(ds[index]);options.resource_root=resources();
