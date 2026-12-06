@@ -6,6 +6,8 @@
 
 #include <array>
 #include <chrono>
+#include <cstdlib>
+#include <string_view>
 #include <type_traits>
 
 namespace ecm_mersenne_ntt {
@@ -14,7 +16,9 @@ namespace {
 namespace kernels = crt32;
 namespace layout = stage1_layout;
 using Clock = std::chrono::steady_clock;
+using ecm_stage1::NttUse;
 using ecm_stage1::Stage1NttOptions;
+using kernels::DoubleMode;
 using kernels::U;
 static_assert(Edwards2XYFrequency == ecm_stage1::crt_edwards_fusion_dataflow);
 
@@ -22,6 +26,12 @@ struct CrtPacking {
     layout::Shape shape;
     U bound, modulus;
     bool fused;
+    DoubleMode doubling = DoubleMode::Original;
+
+    bool lift() const {
+        return doubling == DoubleMode::Parity ? bound > (modulus-1)/4 :
+               doubling == DoubleMode::Shared && bound > (modulus-1)/2;
+    }
 };
 
 CrtPacking packing(unsigned p, const Stage1NttOptions& options) {
@@ -32,8 +42,26 @@ CrtPacking packing(unsigned p, const Stage1NttOptions& options) {
     using Fusion = Stage1NttOptions::CrtFusion;
     if (options.crt_fusion == Fusion::FourWay && !plan->fused)
         throw std::invalid_argument("Edwards CRT four-way fusion exceeds the coefficient bound");
-    return {{p,(p+31)/32,0,plan->length,plan->bpw,plan->digits},
-            plan->bound,ecm_stage1::edwards_crt_modulus(type),plan->fused && options.crt_fusion != Fusion::Separate};
+    CrtPacking result{{p,(p+31)/32,0,plan->length,plan->bpw,plan->digits},
+                       plan->bound,ecm_stage1::edwards_crt_modulus(type),plan->fused && options.crt_fusion != Fusion::Separate};
+    if (options.uses[NttUse::CrtDoubleShared] == 1) {
+        if (type != 20 || plan->fused || !ecm_stage1::edwards_crt_double_shared_eligible(p,plan->length,options.bpw))
+            throw std::invalid_argument("Edwards CRT double sharing requires a Type20 packing outside four-way capacity");
+        result.doubling = DoubleMode::Shared;
+        return result;
+    }
+    if (type == 20 && options.length && options.crt_fusion != Fusion::Separate) {
+        if (const char* selected = std::getenv("ECM_EXPERIMENT_EDWARDS_CRT_FUSION")) {
+            const std::string_view mode(selected);
+            if (mode == "parity") {
+                if (p > ecm_stage1::crt_weighted_continuous_exp(type,plan->length,2) ||
+                    result.bound > (result.modulus-1)/2)
+                    throw std::invalid_argument("Edwards CRT parity fusion exceeds the coefficient bound");
+                result.doubling = DoubleMode::Parity;
+            }
+        }
+    }
+    return result;
 }
 
 struct Storage {
@@ -41,14 +69,16 @@ struct Storage {
     size_t per_curve() const { return spectra_per_curve + upload_per_curve + other_per_curve; }
 };
 
-Storage storage(layout::Shape shape, unsigned window, bool linear) {
+Storage storage(const CrtPacking& plan, unsigned window, bool linear) {
+    const auto shape = plan.shape;
     const size_t entries = size_t{1} << (window - 2);
     const size_t row = shape.length * sizeof(uint2);
     const size_t limbs = shape.words * sizeof(uint32_t);
     // Two weights, two 2L twiddle tables, digit and limb geometry, bias and its input.
     const unsigned output_words = linear ? (2 * shape.p + 33) / 32 : shape.words;
     const size_t fixed = 7 * row + size_t(shape.length) * sizeof(WeightedDigit) +
-        output_words * sizeof(WeightedLimb) + limbs + (shape.length % 3 ? 0 : 2 * sizeof(uint2));
+        output_words * sizeof(WeightedLimb) + limbs + (shape.length % 3 ? 0 : 2 * sizeof(uint2)) +
+        (plan.lift() ? shape.length / 2 * sizeof(uint2) : 0);
     return {4 * entries * row, 4 * entries * limbs, fixed, 4 * row + 13 * limbs};
 }
 
@@ -121,6 +151,19 @@ __global__ void negative_factors(uint32_t* output, const uint32_t* state, const 
     });
 }
 
+__global__ void shared_double_difference(uint32_t* output, const uint32_t* g, const uint32_t* z_squared,
+                                         layout::Shape shape) {
+    const size_t row = size_t(blockIdx.x) * shape.words;
+    g += row;
+    z_squared += row;
+    // Doubling a canonical residue modulo 2^p - 1 is a cyclic one-bit shift.
+    kernels::store_carry<false>(output,shape,[=](unsigned i,uint32_t mask) {
+        const auto incoming = i ? z_squared[i-1] >> 31 : z_squared[shape.words-1] >> ((shape.p-1)%32);
+        const auto twice = ((z_squared[i] << 1) | incoming) & mask;
+        return U(g[i]) + (twice ^ mask);
+    });
+}
+
 template<class Field, bool Linear, bool Cubic, unsigned InverseThreads = kernels::threads>
 Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
             const Stage1NttOptions& options, const Control& control, const BatchMemory& memory, unsigned samples,
@@ -147,7 +190,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     result.tile = log_width;
     result.completed_bits = control.resume;
     result.budget_bytes = memory.device_budget_bytes;
-    const auto sizes = storage(shape,naf.window,Linear);
+    const auto sizes = storage(plan,naf.window,Linear);
     result.owned_bytes = sizes.fixed + sizes.per_curve() * shape.curves;
     result.dictionary_spectra_bytes = sizes.spectra_per_curve * shape.curves;
     result.dictionary_workspace_bytes = sizes.upload_per_curve * shape.curves;
@@ -172,6 +215,17 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     description.coefficient_bound = plan.bound * (plan.fused ? 4 : 1);
     description.field_modulus = plan.modulus;
     if (plan.fused) description.dataflow = Edwards2XYFrequency;
+    const bool lifted_path = plan.doubling != DoubleMode::Original;
+    if (lifted_path) {
+        const bool shared = plan.doubling == DoubleMode::Shared;
+        const unsigned terms = shared ? 2 : 4;
+        description.source = shared ? "crt32-shared" : "crt32-parity";
+        const unsigned cap = ecm_stage1::crt_weighted_continuous_exp(20,shape.length,terms/2);
+        description.max_exp = bpw_limit ? std::min(cap,bpw_limit * shape.length) : cap;
+        description.coefficient_bound = terms * plan.bound;
+        if (shared) description.uses[NttUse::CrtDoubleShared] = 1;
+        else description.dataflow = Edwards2XYFrequency;
+    }
     result.dataflow = description.dataflow;
     if (control.describe) control.describe(description);
 
@@ -193,10 +247,22 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     const Buffer<V> fc(kernels::cubic_table<Field>(width,Cubic,false)), ic(kernels::cubic_table<Field>(width,Cubic,true));
     const Buffer<WeightedDigit> digits(geometry.digits);
     const Buffer<WeightedLimb> limbs(geometry.limbs);
+    std::vector<uint2> square_bits;
+    if (plan.lift()) {
+        square_bits.reserve(shape.length / 2);
+        for (unsigned j = 0; j < shape.length; j += 2) {
+            const unsigned bit = geometry.digits[j].bit;
+            const unsigned first = geometry.digits[j/2].bit;
+            const unsigned second = geometry.digits[j/2+shape.length/2].bit;
+            square_bits.push_back({2*first == bit ? first+1 : 0,
+                                   2*second == shape.p+bit ? second+1 : 0});
+        }
+    }
+    const Buffer<uint2> diagonal(square_bits);
     const kernels::Tables<Field> tables{fw.data,iw.data,ft.data,it.data,fc.data,ic.data,digits.data,
         {nullptr,nullptr,digits.data,limbs.data,geometry.wraps},width,log_width};
     Buffer<uint32_t> state(5*stride), products(4*stride), efg(4*stride);
-    Buffer<V> spectrum(4*plane), dictionary(4*entries*plane), bias(plan.fused ? shape.length : 0);
+    Buffer<V> spectrum(4*plane), dictionary(4*entries*plane), bias(plan.fused || lifted_path ? shape.length : 0);
     Stream stream;
     Event start, end;
     const auto q = stream.value;
@@ -215,6 +281,11 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         check(cudaFuncSetAttribute(product_inverse,cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
         if (plan.fused) check(cudaFuncSetAttribute(kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear,InverseThreads>,
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
+        if constexpr (std::is_same_v<Field,kernels::Dual>) {
+            if (lifted_path) check(cudaFuncSetAttribute(
+                kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,true>,
+                cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
+        }
     }
 
     check(cudaMemcpyAsync(state.data,initial.data(),initial.size()*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
@@ -291,7 +362,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         result.dictionary_gpu_ms = ms;
         result.dictionary_device_wall_ms = 1000 * std::chrono::duration<double>(Clock::now()-dict_started).count();
     }
-    if (plan.fused) {
+    if (plan.fused || lifted_path) {
         std::vector<uint32_t> all_max(shape.words,UINT32_MAX);
         all_max.back() >>= (32-shape.p%32)%32;
         const Buffer<uint32_t> uploaded(all_max.size());
@@ -326,9 +397,22 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         transform(efg.data,4,{{0,1,2,3}});
         multiply(state.data,spectrum.data,count,{{0,2,1,0}},{{1,3,2,3}});
     };
+    const auto double_lifted = [&] {
+        if constexpr (std::is_same_v<Field,kernels::Dual>) {
+            kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,true>
+                <<<dim3(shape.curves,4),InverseThreads,inverse_smem,q>>>(efg.data,spectrum.data,bias.data,shape,tables,
+                    {},{},{state.data,diagonal.data,plan.doubling});
+            if (plan.doubling == DoubleMode::Shared) {
+                shared_double_difference<<<shape.curves,threads,0,q>>>(efg.data+stride,efg.data+2*stride,
+                    state.data+4*stride,shape);
+            }
+        }
+    };
     const auto step = [&](int digit) {
         transform(state.data,3,{{0,1,2}});
-        if (plan.fused) {
+        if (lifted_path) {
+            double_lifted();
+        } else if (plan.fused) {
             kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear,InverseThreads>
                 <<<dim3(shape.curves,4),InverseThreads,inverse_smem,q>>>(
                 efg.data,spectrum.data,bias.data,shape,tables);
@@ -506,7 +590,7 @@ BatchMemory edwards_crt_capacity(int device, unsigned p, unsigned window, unsign
     check(cudaSetDevice(device));
     size_t free, total;
     check(cudaMemGetInfo(&free,&total));
-    auto memory = capacity(storage(plan.shape,window,options.edwards_crt_type() == 13),naf_budget_mb,options,free);
+    auto memory = capacity(storage(plan,window,options.edwards_crt_type() == 13),naf_budget_mb,options,free);
     const size_t entries = size_t{1} << (window - 2);
     const size_t words = plan.shape.words;
     const auto host = ecm_edwards_memory::ntt_host_budget() / (words * sizeof(uint32_t));

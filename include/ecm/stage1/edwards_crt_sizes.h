@@ -149,4 +149,9 @@ inline bool edwards_crt21_tune_eligible(unsigned p, unsigned length, unsigned bp
            p <= edwards_crt_max_exp(21,length,bpw,true);
 }
 
+inline bool edwards_crt_double_shared_eligible(unsigned p, unsigned length, unsigned bpw = 0) {
+    return length && p > edwards_crt_max_exp(20,length,bpw,true) &&
+           p <= edwards_crt_max_exp(20,length,bpw);
+}
+
 } // namespace ecm_stage1

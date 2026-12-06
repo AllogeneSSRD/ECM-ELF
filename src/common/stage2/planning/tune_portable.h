@@ -194,9 +194,11 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
         using namespace ecm_stage1;
         const auto packing=edwards_crt_packing(crt,unsigned(width),unsigned(n),unsigned(bpw));
         const auto cap=uint(s,"max_exp");
+        const bool shared=s.count("uses") && parse_ntt_uses(text(s,"uses"))[NttUse::CrtDoubleShared]==1;
         if (pm1 || text(s,"curve")!="edwards" || uint(s,"naf_window")<2 || uint(s,"naf_window")>12 ||
             n>UINT32_MAX || width>UINT32_MAX || bpw>31 || !packing || packing->length!=n || packing->bpw!=bpw ||
             (flow && (flow!=crt_edwards_fusion_dataflow || !packing->fused)) ||
+            (shared && (crt!=20 || flow || !edwards_crt_double_shared_eligible(unsigned(width),unsigned(n)))) ||
             cap<width || cap>UINT32_MAX ||
             (!is_stratified_naf(s) && !is_runtime_stage1_ntt(s)))
             throw std::runtime_error("invalid Edwards CRT Stage1 NTT packing");
@@ -1006,13 +1008,21 @@ struct Profile {
 
     void update_stage1_ntt(Fields sample,bool observation=false,Stage1RowIndex* index=nullptr) {
         if (auto uses = sample.find("uses"); uses != sample.end()) {
-            const auto normalized = ecm_stage1::parse_ntt_uses(text(sample,"uses")).text();
-            if (normalized.empty()) sample.erase(uses);
+            using namespace ecm_stage1;
+            const auto recipe = parse_ntt_uses(text(sample,"uses"));
+            const auto shared = recipe[NttUse::CrtDoubleShared];
+            if (shared != NttUses::automatic) {
+                NttUses crt_recipe;
+                crt_recipe[NttUse::CrtDoubleShared] = shared;
+                if (edwards_crt_type(sample) != 20 || recipe.values != crt_recipe.values)
+                    throw std::runtime_error("CRT_DOUBLE_SHARED requires a Type20 Stage1 NTT row");
+            }
+            if (recipe.empty() || shared == 0) sample.erase(uses);
             else {
-                if (text(sample,"ntt_type") != weighted_ntt_type || text(sample,"curve") != "edwards" ||
+                if ((shared != 1 && text(sample,"ntt_type") != weighted_ntt_type) || text(sample,"curve") != "edwards" ||
                     !optional_uint(sample,"naf_window"))
                     throw std::runtime_error("uses requires a weighted Edwards Stage1 NTT row");
-                uses->second = quoted(normalized);
+                uses->second = quoted(recipe.text());
             }
         }
         if (!sample.count("ntt_memory_bytes") && sample.count("owned_bytes"))

@@ -402,6 +402,52 @@ def main():
         assert "tune read:" not in log and "stage1_ntt_crt21_compare:" not in log and record["ntt_type"] != "21", log
         assert saved_points(stale / "out.save", outside, b1, True) == saved_points_expected(outside, b1, sigma, curves)
         print("PASS type 21 fusion windows, type 20 references, command reuse and runtime admission", flush=True)
+
+        settings = ('ntt_convolution = "20"\nntt_length = 256\nedwards_naf_window_bits = 6\n'
+                    'ntt_window_bits = 64\nntt_curve_init = "gmp"\n')
+        shared, shared_cmd = fixture("crt20_double_shared", model="ed", extra=settings)
+        request = "ntt,type=20,exp=6653,naf=6,batch=1-6,find=95,time=0.04,repeat=1:1"
+        log = run(shared, shared_cmd + ["-tune", request, str(b1)])
+        scans = re.findall(r"stage1_ntt_use_scan: p=6653 naf=6 batch=(\d+) length=256 graph=64", log)
+        [roles] = re.findall(r"stage1_ntt_crt_find: type=20 p=6653 .*?batch=(\d+) peak_batch=(\d+)", log)
+        assert len(scans) == len(set(scans)) and set(scans) == {"1", "6", *roles}, log
+        chosen = dict(re.findall(r'stage1_ntt_use_best: batch=(\d+) length=256 .*?uses="([^"]*)"', log))
+        database = shared / "tune.toml"
+        rows = tune_rows(database)
+        assert len(rows) == len(scans) and {str(row["batch"]): row.get("uses") or "" for row in rows} == chosen, log
+        assert all(row["max_exp"] == 6894 and row["dataflow"] == 0 for row in rows), log
+        assert "stage1_ntt_use_scan:" not in run(shared, shared_cmd + ["-tune", request, str(b1)], "warm")
+        inside = run(shared, shared_cmd + ["-tune", request.replace("6653", "6637"), str(b1)], "four_way")
+        assert "stage1_ntt_use_scan:" not in inside and "stage1_ntt_crt_fusion_scan:" in inside, inside
+
+        # Pin only the recipe for dispatch verification, independent of which timing won.
+        profile_text = database.read_text(encoding="utf-8")
+        columns, *values = ntt_matrix_lengths(tomllib.loads(profile_text)["ntt"]["matrix"])
+        [row] = [r for r in values if r[columns.index("reference_bits")] == p and r[columns.index("batch")] == 1]
+        if "uses" not in columns:
+            columns.append("uses")
+            row.append("")
+        row[columns.index("uses")] = "CRT_DOUBLE_SHARED=1"
+
+        def write_recipe(path):
+            matrix = "matrix = [\n" + "".join(f"    {json.dumps(r)},\n" for r in (columns, row)) + "]\n"
+            path.write_text(profile_text.split("[ntt]", 1)[0] + "[ntt]\n" + matrix, encoding="utf-8")
+
+        forced, forced_cmd = fixture("crt20_double_shared_reuse", model="ed", extra=settings)
+        write_recipe(forced / "tune.toml")
+        call, data = direct(forced, forced_cmd, p, b1, sigma, 1)
+        log = run(forced, call, text=data)
+        assert 'uses="CRT_DOUBLE_SHARED=1"' in log and "pipeline=crt32,double-shared" in log, log
+        assert saved_points(forced / "out.save", p, b1, True) == saved_points_expected(p, b1, sigma, 1)
+
+        row[columns.index("reference_bits")] = outside
+        write_recipe(forced / "tune.toml")
+        (forced / "out.save").unlink()
+        call, data = direct(forced, forced_cmd, outside, b1, sigma, 1)
+        log = run(forced, call, "reject", data)
+        assert "invalid Edwards CRT Stage1 NTT packing" in log and "pipeline=crt32,double-shared" not in log, log
+        assert saved_points(forced / "out.save", outside, b1, True) == saved_points_expected(outside, b1, sigma, 1)
+        print("PASS Type20 double sharing use roles, winner publication, warm reuse and capacity admission", flush=True)
         return
 
     if args.edwards_crt_only:

@@ -557,11 +557,26 @@ __device__ void finish_carry(uint32_t* result, const Coefficient* coefficients, 
 
 }
 
+enum class DoubleMode { Original, Parity, Shared };
+
+struct DoubleInput {
+    uint32_t* state = nullptr;
+    const uint2* square_bits = nullptr;
+    DoubleMode mode = DoubleMode::Original;
+};
+
+// Each offset is one-based. Zero denotes a diagonal term with weight two,
+// which vanishes modulo two just like every off-diagonal pair.
+__device__ inline unsigned diagonal_bit(const uint32_t* words, unsigned offset) {
+    return offset ? (words[(offset-1)/32] >> ((offset-1)%32)) & 1u : 0;
+}
+
 template<class F, bool Warp, bool Cubic, bool Fused, bool Radix4 = false, bool Linear = false,
-         bool Indexed = false, bool ReduceLinear = false, unsigned BlockThreads = threads, bool FuseProducts = false>
+         bool Indexed = false, bool ReduceLinear = false, unsigned BlockThreads = threads, bool FuseProducts = false,
+         bool Lifted = false>
 __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
                         const typename F::value* bias, layout::Shape shape, Tables<F> tables,
-                        layout::Indices left = {}, layout::Indices right = {}) {
+                        layout::Indices left = {}, layout::Indices right = {}, DoubleInput input = {}) {
     using V = typename F::value;
     extern __shared__ U arena[];
     using Coefficient = decltype(F::coefficient(V{}));
@@ -570,6 +585,7 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
     static_assert(sizeof(V) == sizeof(Coefficient));
     constexpr bool weighted_crt = !Linear && Radix4 && !Warp && is_weighted_pair<F>;
     static_assert(!FuseProducts || (weighted_crt && !Fused));
+    static_assert(!Lifted || (weighted_crt && Fused));
     auto* x = spectrum + size_t(blockIdx.x) * shape.length;
     auto* y = x + size_t(shape.curves) * shape.length;
     if constexpr (Indexed) {
@@ -589,6 +605,8 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
             }
             case 1: {
                 const auto z = y[size_t(shape.curves) * shape.length + j];
+                if constexpr (Lifted)
+                    if (input.mode == DoubleMode::Shared) return F::mul(z,z);
                 const auto d = F::sub(bias[j],F::mul(z,z));
                 return F::add(F::add(F::mul(a,a),F::mul(b,b)),F::add(d,d));
             }
@@ -620,7 +638,24 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
     if constexpr (weighted_crt) {
         // The final butterfly owns the same slots as the reconstructed coefficients.
         const auto reconstruct = [=](unsigned j, V v) {
-            coefficients[j] = F::coefficient(F::mul(v,tables.inverse_weight[j]));
+            auto coefficient = F::coefficient(F::mul(v,tables.inverse_weight[j]));
+            if constexpr (Lifted) {
+                static_assert(F::modulus <= UINT64_MAX / 2);
+                const auto op = blockIdx.y;
+                if (input.square_bits && (op != 1 || input.mode != DoubleMode::Shared)) {
+                    unsigned parity = 0;
+                    if (op && !(j & 1)) {
+                        const auto offsets = input.square_bits[j/2];
+                        const auto* a = input.state + size_t(blockIdx.x) * shape.words;
+                        const auto* b = a + size_t(shape.curves) * shape.words;
+                        parity = diagonal_bit(a,offsets.x) ^ diagonal_bit(a,offsets.y) ^
+                                 diagonal_bit(b,offsets.x) ^ diagonal_bit(b,offsets.y);
+                        if (op == 3) parity ^= (offsets.x != 0) ^ (offsets.y != 0);
+                    }
+                    if ((coefficient & 1) != parity) coefficient += F::modulus;
+                }
+            }
+            coefficients[j] = coefficient;
         };
         const auto load = [=](unsigned j) { return shared[j]; };
         if constexpr (Cubic) {
@@ -651,6 +686,12 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
         __syncthreads();
     }
 
+    if constexpr (Lifted) {
+        // Block row 1 holds Z² for the shared path. The carry helper adds one row,
+        // placing it in state slot 4, away from the X/Y inputs used for parity.
+        if (input.mode == DoubleMode::Shared && blockIdx.y == 1)
+            result = input.state + 3 * size_t(shape.curves) * shape.words;
+    }
     finish_carry<Linear,ReduceLinear,BlockThreads>(result,coefficients,arena + shape.length * sizeof(V) / sizeof(U),
                                       shape,tables.carry,reinterpret_cast<uint32_t*>(arena));
 }

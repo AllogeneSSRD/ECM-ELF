@@ -254,6 +254,49 @@ RTX 4060 Laptop 使用管理员 Nsight Systems 2026.1.3，对上轮线程块版 
 
 4060 Laptop 通过 CRT 生产回归，覆盖独立末点核验、容量边界、双向续算和 Stage2 交接。4070 Ti 的管理员 Compute Sanitizer 在 M6653／256 点、M19937／768 点和 M51199／2048 点分开归约路径通过 memcheck、synccheck 和共享内存 initcheck。[生产回归](../../data/experiments/crt20_inverse_entry_20261204/production.log) · [Sanitizer](../../data/experiments/crt20_inverse_entry_20261204/sanitizer.log)
 
+### Type20 奇偶提升与双路共享原型
+
+设 \(Q=2143469569\times3984986113\)，\(U\) 为单个加权卷积的非负系数上界，\(M=2^p-1\)。奇偶提升把原有的四路频域公式保留在同一个变换长度。对每个逆变换后的 CRT 代表元 \(r\in[0,Q)\)，若它的奇偶性与真系数不同，则加一次 \(Q\)。只要真系数小于 \(2Q\)，这一步就能恢复整数系数。由于四项式的最大上界为 \(4U\)，该路径要求 \(2U<Q\)。Type20 的 \(2Q\) 装得进无符号 64 位整数。
+
+设第 \(i\) 个 digit 的起始位为 \(b_i=\lceil ip/L\rceil\)。平方的非对角项成对出现，在模 2 下消失。偶数下标 \(j\) 的系数只需查 \(i=j/2\) 和 \(i=j/2+L/2\) 两个可能的对角 digit。仅在 \(2b_i=b_j\) 或 \(2b_i=b_j+p\) 对应成立时，该 digit 的最低位参与异或。奇数下标的平方系数为偶数。\(2XY\) 的系数也恒为偶数。
+
+双路共享在频域形成 \(E=2XY\)、\(G=X^2+Y^2\)、\(H=X^2+M^2-Y^2\) 以及 \(Z^2\)。这四个逆变换的系数上界至多 \(2U\)，所以这条路径可覆盖 \(U<Q\) 的分别归约容量。其中 \(2U<Q\) 时可以省掉奇偶校正。逆变换后，额外的 CUDA kernel 对已经归约的 \(Z^2\) 做 \(p\) 位循环左移一位，再从 \(G\) 中减去，得到 \(F\)。它将原来分别归约后构造四个中间量的三次点组合缩为一次。
+
+| NTT 点数 | 原四路上限 | 奇偶提升上限 | 双路共享上限 |
+|---:|---:|---:|---:|
+| 192 | 5016 | 5112 | 5208 |
+| 256 | 6638 | 6766 | 6894 |
+| 384 | 9838 | 10030 | 10222 |
+| 512 | 13018 | 13274 | 13530 |
+| 768 | 19290 | 19674 | 20058 |
+| 1024 | 25524 | 26036 | 26548 |
+| 1536 | 37812 | 38580 | 39348 |
+| 2048 | 50025 | 51049 | 52073 |
+
+原型验证阶段以显式固定长度的 Type20 隔离测试。测试模块的两个模式分别用实验环境变量 `ECM_EXPERIMENT_EDWARDS_CRT_FUSION=parity` 或 `shared` 启用。基准用独立工作目录并关闭运行时调优。正式双路共享通过 `CRT_DOUBLE_SHARED` 调优配方启用。[正式准入](../performance/tune_NTt_uses.md#crt_double_shared) · [逆变换和奇偶重建](../../src/cuda/stage1/ntt/crt32.cuh) · [整数对拍](../../data/experiments/edwards_crt_fusion_prototype_20261206/coefficient-check.log)
+
+主矩阵在 RTX 4060 Laptop 运行。主机为生产 0.82.5，CUDA 模块为基于 0.82.6 编译的原型，SHA-256 前缀为 `a6206bf39f33`。固定 128 条曲线、NAF6、Graph 64、\(B_1=B_2=1024\)，每个计划交错执行三次，仅计设备迭代。GPU 利用率至少 30% 的 192 个遥测样本为 1500 MHz、9.85–26.69 W。87 次执行核对了 11,136 个 Stage1 保存点，每个输入另用独立的 CPU Edwards 计算检查 sigma 26。独立 CUDA 算术探针以接近模数和零坐标构造 CRT 回卷，在奇、偶指数上完成 96 项 GMP 对拍。[主矩阵与二进制摘要](../../data/experiments/edwards_crt_fusion_prototype_20261206/fixed_length_matrix/) · [GPU 算术对拍](../../data/experiments/edwards_crt_fusion_prototype_20261206/alias_correctness.log)
+
+同点数分别归约为基准，M6653 的 256 点奇偶提升吞吐高 15.7%，M13033 的 512 点双路共享高 8.1%，M19373 和 M19937 的 768 点双路共享分别高 4.7% 和 1.6%，M25841 的 1024 点双路共享高 3.7%。M5119 的 192 点双路共享比 192 点分别归约快 17.0%，与现有 256 点融合接近。M19937 的 768 点由于超过 19,674 bit，拒绝使用奇偶提升的四项式。[吞吐对照](../../data/experiments/edwards_crt_fusion_prototype_20261206/fixed_length_matrix/summary.csv) · [越界拒绝](../../data/experiments/edwards_crt_fusion_prototype_20261206/smoke/overbound/run.log)
+
+同一二进制补测了 16 和 511 条曲线，固定 NAF6、Graph 64、\(B_1=B_2=512\)，保持三次交错采样和设备计时。90 次执行的 23,715 个保存点一致，4060 Laptop 活跃样本为 1500 MHz、9.24–40.62 W。M6653 在 16 条时原 384 点四路融合仍最快，在 511 条时 256 点双路共享胜出。M19937 的双路共享收益从 16 条的 14.2% 降到 511 条的 0.5%。另用两份模块同输入配对测试把频点组合并入首蝶形，六组吞吐均下降 0.4%–4.0%，保留独立的入口。[批量扫描](../../data/experiments/edwards_crt_fusion_prototype_20261206/batch_sweep/) · [首蝶形配对](../../data/experiments/edwards_crt_fusion_prototype_20261206/paired_inverse_entry/)
+
+Windows CUDA 13.3 在并行 split 模式下编译该 CRT 单元时复现了 `ptxas` 内部错误。默认构建对该源文件单独使用串行 split 编译。构造输入的 Compute Sanitizer memcheck 报告零错误。最终 CUDA 模块 `e584d4e21b2d` 通过两种实验模式的独立末点检查，以及现有 Type13、20、21 的容量、续算和 Stage2 交接回归。[构建日志](../../data/experiments/edwards_crt_fusion_prototype_20261206/build-source-split.log) · [memcheck](../../data/experiments/edwards_crt_fusion_prototype_20261206/alias_memcheck_host.log) · [现有路径回归](../../data/experiments/edwards_crt_fusion_prototype_20261206/default_crt_regression.log)
+
+#### 原四路融合容量内的同点数对照
+
+RTX 4060 Laptop 使用同一个 CUDA 模块 `e584d4e21b2d`，覆盖 M5003 至 M49999 的八种 Type20 点数。每组固定指数、长度、批量、NAF6、Graph 64 和 \(B_1=B_2=1024\)，批量取 1、16、128、511，原四路和双路共享交错各跑三次，只计设备迭代时间。96 次配对均由原四路领先，双路共享各组的配对吞吐中位数低 1.3%–11.5%。192 次执行共核对 31,488 个 Stage1 保存点，末点和因子状态一致。GPU 利用率至少 30% 的 644 个样本为 1500 MHz、8.66–44.45 W。[主矩阵](../../data/experiments/edwards_crt_fusion_prototype_20261206/existing_fusion_matrix/summary.csv) · [原始采样与二进制摘要](../../data/experiments/edwards_crt_fusion_prototype_20261206/existing_fusion_matrix/)
+
+同条件补测 M8191、M16319、M32003 和 M44497，批量取 16、128。24 次配对也均由原四路领先，双路共享各组的配对吞吐中位数低 2.1%–7.5%。48 次执行的 3,456 个保存点全部一致。活跃遥测有 104 个样本，均为 1500 MHz，功耗为 9.51–28.09 W。4060 Laptop 的实测支持在原四路容量内继续选择原四路，双路共享的调优价值集中在原四路到不了的位宽区间。[区间内部补测](../../data/experiments/edwards_crt_fusion_prototype_20261206/existing_fusion_midpoints/summary.csv)
+
+#### 正式 uses 配方与 type21 对照
+
+命令调优完成原有扫描后，对选出的四种批量角色按需测试 `CRT_DOUBLE_SHARED`。正式表只留下同批较快的配方及吞吐。M6653／256 点的回归中，`Max`、`Best` 和 `find` 同为 6 条，只测一次，加上 `Single` 共扫描两档。1 条和 6 条的双路共享均胜出，回归核对了获选表行、重跑复用、生产选型和原四路容量内的缓存拒绝。[命令调优日志](../../data/experiments/edwards_crt_double_shared_tune_20261206/tune_regression_final/crt20_double_shared/run.log) · [回归汇总](../../data/experiments/edwards_crt_double_shared_tune_20261206/tune_regression_final.log)
+
+RTX 4060 Laptop 使用 0.82.6 主机及 CUDA 模块 `32f9e77689f6`，固定 NAF6、Graph 64、\(B_1=B_2=512\)。每档以独立进程交错运行三次并使用 CUDA Event 的设备迭代时间。type21 在同点数可以四路融合的 19 组中，15 组吞吐中位数领先，包括所有 16 条曲线的样本。type20 双路共享在 M19373／768 点 511 条时领先 1.2%，在 M25579／1024 点 128、511 条时领先 2.4%、3.6%。M50101／2048 点 128 条仅相差 0.2%。该矩阵的 163 个活跃遥测样本均为 1500 MHz、9.66–26.97 W。[同点数对照](../../data/experiments/edwards_crt_double_shared_tune_20261206/overlap/summary.csv)
+
+type21 也超过短形状的四路上限时，另用四组指数对照下一档的 type20、type21 四路融合，批量取 16 和 128，其他计时条件相同。128 条时，M19937／768 点、M25841／1024 点、M38603／1536 点的双路共享比升档 type21 分别快 15.4%、41.5%、23.6%，比相同升档点数的 type20 分别快 12.4%、40.3%、21.2%。M5119 的 256 点 type20 四路融合在两个批量领先于 192 点双路共享。该矩阵 86 个活跃遥测为 1500 MHz、9.75–18.59 W。两张矩阵共 186 次执行，核对了 21,294 个 Stage1 保存点，末点和因子状态一致。[升档对照](../../data/experiments/edwards_crt_double_shared_tune_20261206/above_type21_same_length/summary.csv)
+
 ## 复现
 
 在仓库根目录运行。每次计时使用一个新的输出目录，保留每轮结果、二进制摘要和整卡遥测。

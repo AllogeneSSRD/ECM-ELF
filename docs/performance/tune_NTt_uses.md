@@ -1,6 +1,6 @@
 # Edwards Stage1 NTT uses
 
-`[ntt].matrix` 的 `uses` 列保存加权 Goldilocks Edwards NAF 计划的内核配方。它使用和 `prpll_uses` 相同的逗号分隔 `KEY=VALUE` 字符串。每行绑定设备、测量位宽、长度、批量、NAF 窗口和已选形状。旧表缺少 `uses` 时按现有默认规则分派。每个未记录的 use 也沿用默认规则。
+`[ntt].matrix` 的 `uses` 列保存加权 Goldilocks 和 type20 Edwards NAF 计划的内核配方。它使用和 `prpll_uses` 相同的逗号分隔 `KEY=VALUE` 字符串。每行绑定设备、测量位宽、长度、批量、NAF 窗口和已选形状。旧表缺少 `uses` 时按现有默认规则分派。每个未记录的 use 也沿用默认规则。
 
 ```toml
 uses = "BLOCK_WEIGHTED_CARRY=1, INVERSE_TILE_THREADS=256, CARRY_SCRATCH_REUSE=1"
@@ -10,7 +10,7 @@ uses = "BLOCK_WEIGHTED_CARRY=1, INVERSE_TILE_THREADS=256, CARRY_SCRATCH_REUSE=1"
 
 ## 类型 13 和 20 的四路融合
 
-CRT 的实际路径保存在 `dataflow` 的 `Edwards2XYFrequency` 位。命令调优先按满足 $4U<Q$ 时默认融合的规则扫描批量，再在单曲线、最大可用批量、峰值批量和 `find` 命中档比较分离路径。最短长度只能分离时，它仍可与更长的融合计划比较。现有 `uses` 对应 Goldilocks 内核。CRT 由各路各自的 CTA 完成逆变换，并使用固定 256 线程的块内 CRT 进位。逆向块宽、共享区复用以及拆分进位各需自己的内核实现和测量。 [CRT 分派](../../src/cuda/stage1/ntt/crt_edwards.cu) · [调优入口](../usage/TUNE.md#edwards-crt-调优)
+CRT 原四路融合由 `dataflow` 的 `Edwards2XYFrequency` 位标识。命令调优先按满足 $4U<Q$ 时默认融合的规则扫描批量，再在单曲线、最大可用批量、峰值批量和 `find` 命中档比较分离路径。最短长度只能分离时，它仍可与更长的融合计划比较。CRT 由各路各自的 CTA 完成逆变换和块内 CRT 进位。 [CRT 分派](../../src/cuda/stage1/ntt/crt_edwards.cu) · [调优入口](../usage/TUNE.md#edwards-crt-调优)
 
 RTX 4060 Laptop GPU 的 44 条精测记录覆盖 5,003、9,689、19,937、26,003 和 49,999 位。固定 $B_1=256$、NAF 6、Graph 16、批量 1 或 16。每个计划取 4 组，平均每组用 CUDA event 计时 107–178 ms，包含 NAF 列的设备回放。建表、预热及读回在计时区间外。设备为 sm89，驱动 610.88，CUDA 13.3。SM 为 1,500 MHz，P0 遥测功耗中位数 12.94 W，范围 9.17–21.95 W。测试模块版本 0.82.0，`ecm_cuda.dll` 的 SHA-256 前缀为 `aea97b0ccfb1`。 [44 条记录](../../data/experiments/edwards_crt_tune_20261204/fusion_gpu1_ordered_upload/summary.csv) · [遥测](../../data/experiments/edwards_crt_tune_20261204/fusion_gpu1_ordered_upload/device.csv)
 
@@ -21,6 +21,12 @@ RTX 4060 Laptop GPU 的 44 条精测记录覆盖 5,003、9,689、19,937、26,003
 | 19,937 | 20 | L768，68.269 | **L1024，59.321** |
 | 26,003 | 13 | **L2048，126.204** | L4096，237.072 |
 | 26,003 | 20 | **L1024，78.322** | L1536，81.019 |
+
+## CRT_DOUBLE_SHARED
+
+`CRT_DOUBLE_SHARED=1` 是 type20 Edwards NAF 的双路共享配方。对固定长度，仅在指数超过原四路融合的连续上限、且在分别归约的连续上限内准入。两端都应用 `ntt_bits_per_word`。例如默认 768 点的准入区间为 19,291–20,058 bit。未记录配方时使用既有分派。
+
+命令调优完成批量、Graph、`find` 和原有融合对照后，只对已选的 `Single`（批量 1）、`Max`、`Best` 和 `find` 命中档比较该配方。固定指数、NTT 长度、批量、Graph 和 NAF 采样，角色重叠时只测一次。双路共享吞吐更高才覆盖该批量的获选行。生产按原有匹配条件读取这条 `uses` 配方，诊断流水线名为 `crt32,double-shared`。 [调优与缓存读取](../../src/cuda/stage1/ntt/tune.cpp) · [容量与 CUDA 分派](../../src/cuda/stage1/ntt/crt_edwards.cu)
 
 ## EDWARDS_2XY_SHARED_INVERSE
 

@@ -724,6 +724,7 @@ std::optional<Cached> decode_crt(const Fields& row, const Stage1NttOptions& base
     plan.bpw = bpw;
     plan.window = unsigned(uint(row,"graph_bits"));
     plan.dataflow = flow;
+    if (row.count("uses")) plan.uses = ecm_stage1::parse_ntt_uses(pt::text(row,"uses"));
     return Cached{fixed_plan(base,plan),ecm_stage2::tune::real(row,"iter_per_s")};
 }
 
@@ -1047,10 +1048,16 @@ std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::stri
     const auto quality = [&](size_t j) {
         return std::make_pair(pt::tested_fine(rows[j]),ecm_stage2::tune::real(rows[j],"iter_per_s"));
     };
+    const auto double_shared = [&](size_t j) {
+        return pt::edwards_crt_type(rows[j]) == 20 && rows[j].count("uses") &&
+            ecm_stage1::parse_ntt_uses(pt::text(rows[j],"uses"))[ecm_stage1::NttUse::CrtDoubleShared] == 1;
+    };
     std::map<unsigned,size_t> winners;
     for (size_t i=0; i<rows.size(); ++i) {
         const auto b = unsigned(uint(rows[i],"batch"));
-        if (!winners.count(b) || quality(i)>quality(winners.at(b))) winners[b]=i;
+        auto [at,inserted] = winners.try_emplace(b,i);
+        if (!inserted && (quality(i) > quality(at->second) ||
+            (quality(i) == quality(at->second) && !double_shared(i) && double_shared(at->second)))) at->second=i;
     }
     const auto best = std::max_element(winners.begin(),winners.end(),[&](const auto& a,const auto& b){
         return quality(a.second)<quality(b.second);
@@ -1607,9 +1614,11 @@ void refine_batch(TuneMatrix& matrix, Family& f, unsigned batch, std::map<unsign
 }
 
 void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& winner, unsigned p, unsigned w) {
-    if (winner.plan.uses.empty()) return;
     using ecm_stage1::NttUse;
     using ecm_stage1::NttUses;
+    const bool crt_shared = winner.plan.edwards_crt_type == 20 &&
+        ecm_stage1::edwards_crt_double_shared_eligible(p,winner.plan.length,layout.bpw);
+    if (winner.plan.uses.empty() && !crt_shared) return;
     ecm_log_accent(EcmLogAccent::Subtitle,
         "stage1_ntt_use_scan: p=%u naf=%u batch=%u length=%u graph=%u baseline_iter_per_s=%.3f uses=\"%s\"\n",
         p,w,winner.batch,winner.plan.length,winner.plan.window,winner.rate,winner.plan.uses.text().c_str());
@@ -1617,7 +1626,8 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
     constexpr int option_width = 29;
     for (const auto& spec : ecm_stage1::ntt_use_specs) {
         const auto baseline = winner;
-        const int current = baseline.plan.uses[spec.use];
+        const int fallback = crt_shared && spec.use == NttUse::CrtDoubleShared ? 0 : NttUses::automatic;
+        const int current = baseline.plan.uses.value_or(spec.use,fallback);
         if (current == NttUses::automatic) continue;
         const auto key = std::string(spec.key);
         const auto option_name = [&](int value) { return key + '=' + std::to_string(value); };
@@ -1646,7 +1656,7 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
                           score.rate > 0 ? (report.reused ? "reused" : "measured") : "skipped",uses,option_width,baseline.rate);
             if (score.rate > winner.rate) winner = score;
         }
-        locked[spec.use] = winner.plan.uses[spec.use];
+        locked[spec.use] = winner.plan.uses.value_or(spec.use,fallback);
         ecm_log_accent(EcmLogAccent::Report,
             "stage1_ntt_use_axis_best: option=%s iter_per_s=%.3f uses=\"%s\"\n",
             option_name(locked[spec.use]).c_str(),winner.rate,winner.plan.uses.text().c_str());
@@ -2021,6 +2031,7 @@ std::string tune_shape_descriptor(const Plan& plan) {
 }
 
 std::string ntt_pipeline(const Plan& plan) {
+    if (plan.uses[ecm_stage1::NttUse::CrtDoubleShared] == 1) return "crt32,double-shared";
     if (plan.edwards_crt_type) return plan.dataflow & Edwards2XYFrequency ? "crt32,2xy+inverse" : "crt32";
     if (plan.pm1_type == pm1_goldilocks_m61) return "goldilocks+m61+crt";
     if (plan.pm1_type == pm1_prpll_3161) return "prpll-fft3161";
@@ -3245,7 +3256,10 @@ struct CrtWindowSearch {
         key << "crt/" << candidate.edwards_crt_type() << '/' << p << '/' << uint64_t(request.b1) << '/' << w
             << '/' << candidate.length << '/' << candidate.bpw << '/' << graph_key << '/' << grid.batch_explicit
             << '/' << grid.batch.first << '/' << cap;
-        settings << "fusion-roles-v2/" << grid.fine_repeats << '/' << grid.group_ms << '/' << grid.find_percent;
+        const bool shared = candidate.edwards_crt_type() == 20 &&
+            ecm_stage1::edwards_crt_double_shared_eligible(p,candidate.length,candidate.bpw);
+        settings << (shared ? "fusion-roles-v3/" : "fusion-roles-v2/")
+                 << grid.fine_repeats << '/' << grid.group_ms << '/' << grid.find_percent;
         scope = key.str();
         search = settings.str();
         cached_fine = matrix.restore_batches(scope,search,cached,endpoint,&candidate,/*coarse_only=*/false,cap);
@@ -3343,11 +3357,15 @@ bool tune_crt_batches(CrtWindowSearch& trial, const ecm_stage1::Stage1Request& r
         }
         const auto winner = fastest(roles);
         selection.best = winner->first;
-        const auto economical = find_batch(roles,winner->second.rate);
-        selection.economical = economical.batch;
+        selection.economical = find_batch(roles,winner->second.rate).batch;
+        if (type == 20 && ecm_stage1::edwards_crt_double_shared_eligible(p,candidate.length,candidate.bpw)) {
+            std::set<unsigned> selected{maximum,selection.best,selection.economical};
+            if (minimum == 1) selected.insert(minimum);
+            for (const auto batch : selected) scan_ntt_uses(matrix,candidate,roles.at(batch),p,window);
+        }
         matrix.save_batches(trial.scope,trial.search,true,selection);
         report({{Single,roles.at(minimum)},{Capacity,roles.at(maximum)},
-                {Fastest,winner->second},{Economical,economical}});
+                {Fastest,roles.at(selection.best)},{Economical,roles.at(selection.economical)}});
         return true;
     } catch (const Cancelled&) {
         matrix.save_batches(trial.scope,trial.search,false,selection);

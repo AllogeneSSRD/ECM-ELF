@@ -27,7 +27,9 @@ Solinas 型这一组按已登记素数的低权重形式识别，具体内核可
 
 CRT 后端沿用 Goldilocks 的 GPU 建表选择规则。GPU 生成正奇数倍点和分母乘积树，主机对实际余因子上的根求逆并检查因子。仿射化后的 `X`、`Y`、`dT`、`X+Y` 由同一 CUDA 流上的 CRT 打包和正变换直接写入频域字典。常规路径只传输种子和分母树根，遇到异常根时按需回读该曲线的分母。每项只变换一次，负 NAF 数字按坐标符号路由。GPU 构表工作区不足时，自动模式可用 GMP 并行构表。线程数受 worker CPU 亲和性、批量和可用主机内存限制，构表中可响应停止。 [GPU 构表](../../src/cuda/stage1/ntt/ladder.cu) · [CRT 字典接收](../../src/cuda/stage1/ntt/crt_edwards.cu) · [余因子检查](#stage1-已知因子与梅森承载)
 
-两个残数以 8 字节频点保存。13 使用补零线性卷积，逆向 CRT 后块内完成整数进位，再按 $2^p\equiv1\pmod{2^p-1}$ 折叠。20 和 21 使用基域加权，支持二次幂和 $3\cdot 2^k$，逆向去权和 CRT 后直接做循环进位。各计划先检查单乘积上界 $U<Q$，满足 $4U<Q$ 时在频域组合 Edwards 首层四路。紧容量形状先分别归约乘积再组装坐标。连续零列复用按长度缓存的 CUDA Graph，非零列绑定对应频域字典项。批量按频谱和建表工作区预算筛选。GPU 建表的临时工作区在主循环前释放。 [双模算术](../../src/cuda/stage1/ntt/crt32.cuh) · [原型与生产对照](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
+两个残数以 8 字节频点保存。13 使用补零线性卷积，逆向 CRT 后块内完成整数进位，再按 $2^p\equiv1\pmod{2^p-1}$ 折叠。20 和 21 使用基域加权，支持二次幂和 $3\cdot 2^k$，逆向去权和 CRT 后直接做循环进位。各计划先检查单乘积上界 $U<Q$，满足 $4U<Q$ 时可在频域组合 Edwards 首层四路。超过四路上限时默认分别归约乘积，再组装坐标。连续零列复用按长度缓存的 CUDA Graph，非零列绑定对应频域字典项。批量按频谱和建表工作区预算筛选。GPU 建表的临时工作区在主循环前释放。 [双模算术](../../src/cuda/stage1/ntt/crt32.cuh) · [原型与生产对照](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
+
+type20 在同长度原四路融合上限以上可读取获选的双路共享配方。逆变换输出 $2XY$、$X^2+Y^2$、$X^2+M^2-Y^2$ 和 $Z^2$，其中 $M=2^p-1$。系数越过 $Q$ 时用奇偶性在 $[0,2Q)$ 重建，最后用一次坐标组合从 $X^2+Y^2$ 减去 $2Z^2$。连续容量仍由分别归约的 $U<Q$ 约束。 [配方与调优顺序](../performance/tune_NTt_uses.md#crt_double_shared) · [CUDA 调度](../../src/cuda/stage1/ntt/crt_edwards.cu)
 
 线性 CUDA 路径把 digit 打包与第一层 radix-4 合并。输入最多占半个变换，首层直接使用两个可能含数据的四分区。逆变换后只对线性积的前 $2d-1$ 个系数去归一化并执行 CRT，limb 汇集也只读取该区间。 [打包与首层蝶形](../../src/cuda/stage1/ntt/crt32.cuh#L379) · [逆变换与重构](../../src/cuda/stage1/ntt/crt32.cuh#L551)
 
