@@ -61,10 +61,12 @@ struct S3Workspace {
 
     ~S3Workspace();
     void release() noexcept;
+    size_t release_points();
     void init(const LadderCtx &c);
     void need_segfix(size_t seg);
     bool need_giant_base(unsigned long long d,mpz_srcptr modulus);
     void need_pts(size_t n);
+    void need_indices(size_t n);
     void need_vals(size_t n);
     void need_products(size_t n);
 };

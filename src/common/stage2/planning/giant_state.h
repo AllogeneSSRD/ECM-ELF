@@ -36,9 +36,10 @@ class GiantMemoryState {
     bool points_reserve(Word n) {
         if(n<=point_capacity)return true;Word coordinates=0;
         if(!multiply(n,policy.words,coordinates)){reason="payload_overflow";return false;}
-        // S3Workspace::need_pts releases all three old arrays first.
-        if(!release(GiantIndices) || !release(GiantSeedX) || !release(GiantSeedZ) ||
-           !words(GiantIndices,n) || !words(GiantSeedX,coordinates) || !words(GiantSeedZ,coordinates))return false;
+        if(policy.component.compact_points) {
+            if(!release(GiantSeedX) || !release(GiantSeedZ) || !release(GiantIndices))return false;
+        } else if(!release(GiantIndices) || !release(GiantSeedX) || !release(GiantSeedZ))return false;
+        if(!words(GiantIndices,n) || !words(GiantSeedX,coordinates) || !words(GiantSeedZ,coordinates))return false;
         point_capacity=n;return true;
     }
     bool segfix_reserve(Word n) {
@@ -74,7 +75,8 @@ public:
            !multiply(segments,policy.words,seg_words)) {reason="payload_overflow";return false;}
         const bool resident=c.resident_requested && c.resident_eligible && c.exact_segments &&
             coord_bytes<=c.resident_limit_bytes;
-        if(!points_reserve(giant_seed_reserve(n,seeds,chain && c.wide_tail_chain)))return false;
+        const auto reserve=c.compact_points?seeds:giant_seed_reserve(n,seeds,chain && c.wide_tail_chain);
+        if(!points_reserve(reserve))return false;
         if(chain && c.seed_device && c.seed_pair && !slots[GiantBase]) {
             Word count=0;if(!multiply(policy.words,2,count) || !words(GiantBase,count))return false;
         }
@@ -127,8 +129,17 @@ public:
         }
         consumed_points+=points;return true;
     }
-    bool accumulate() {
+    bool finish_points() {
         if(!started || chunk_remaining || consumed_points!=policy.points){reason="incomplete_giant_range";return false;}
+        if(policy.component.compact_points) {
+            for(auto site:{GiantQx,GiantQz,GiantA24,GiantOne,GiantIndices,GiantSeedX,GiantSeedZ,GiantBase,GiantSegfix})
+                if(!release(site))return false;
+            point_capacity=segfix_capacity=0;
+        }
+        return true;
+    }
+    bool accumulate() {
+        if(!finish_points())return false;
         const auto &c=policy.component;const Word n=policy.p;
         if(n>value_capacity) {
             if(!release(GiantValues) || (!c.compact_products && !release(GiantProducts)))return false;

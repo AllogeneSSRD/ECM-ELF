@@ -1881,7 +1881,7 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] type20_la
 
 Writing this key explicitly can override implicit worker suffixes, paths or environment settings even when its value equals the built-in default.
 
-Use Type 20 weighted CRT NTT for independent baby and giant ladders on CUDA. Requires eligible exact Mersenne arithmetic at 16385..52073 bits and available workspace. Explicit TOML overrides NTT_STAGE2_TYPE20_LADDER. The setting is inactive on OpenCL.
+Use Type 20 weighted CRT NTT for independent baby and giant ladders and resident giant-chain recurrence on CUDA. Requires eligible exact Mersenne arithmetic at 16385..52073 bits and available workspace. Explicit TOML overrides NTT_STAGE2_TYPE20_LADDER. The setting is inactive on OpenCL.
 
 <a id="stage2_type20_products"></a>
 

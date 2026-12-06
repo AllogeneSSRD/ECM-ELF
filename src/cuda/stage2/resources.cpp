@@ -156,6 +156,18 @@ void S3Workspace::release() noexcept {
     giant_base_d=0;giant_base_unit=false;
 }
 
+size_t S3Workspace::release_points() {
+    const auto before=bytes,nw=C->nw;
+    for(auto ptr:{&dqx,&dqz,&da24,&dmone,&djs,&dx,&dz,&giant_base,&dsegfix}) {
+        if(*ptr)CK(cudaFree(*ptr));
+        *ptr=nullptr;
+    }
+    bytes=(1+val_cap+prod_cap)*nw*8; // Tail products still need the modulus.
+    segfix_cap=js_cap=pt_cap=0;
+    giant_base_d=0;giant_base_unit=false;
+    return before-bytes;
+}
+
 void S3Workspace::init(const LadderCtx &c)
 {
     C = &c;
@@ -195,17 +207,24 @@ void S3Workspace::need_segfix(size_t seg)
 void S3Workspace::need_pts(size_t n)
 {
     if (n <= pt_cap) return;
-    if (djs) cudaFree(djs);
     if (dx) cudaFree(dx);
     if (dz) cudaFree(dz);
-    djs = nullptr; dx = nullptr; dz = nullptr;
+    dx = nullptr; dz = nullptr;
+    need_indices(n);
     const size_t nw = C->nw;
-    CK(cudaMalloc(&djs, n * 8));
     CK(cudaMalloc(&dx, n * nw * 8));
     CK(cudaMalloc(&dz, n * nw * 8));
-    bytes -= pt_cap * 8 + 2 * pt_cap * nw * 8;
-    bytes += n * 8 + 2 * n * nw * 8;
+    bytes += 2 * (n-pt_cap) * nw * 8;
     pt_cap = n;
+}
+
+void S3Workspace::need_indices(size_t n) {
+    if(n<=js_cap)return;
+    if(djs)CK(cudaFree(djs));
+    djs=nullptr;
+    CK(cudaMalloc(&djs,n*8));
+    bytes+=(n-js_cap)*8;
+    js_cap=n;
 }
 
 void S3Workspace::need_vals(size_t n)

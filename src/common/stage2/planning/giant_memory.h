@@ -22,7 +22,7 @@ struct GiantMemoryPolicy {
     bool wide_tail_chain=false;
     bool tail_balance=false;
     bool exact_segments=true,resident_requested=true,resident_eligible=true;
-    bool compact_products=true;
+    bool compact_products=true,compact_points=true;
 };
 struct GiantMemoryChunk {
     Word repeat=1,points=0,block=0,seeds=0,segments=0,groups=0;
@@ -62,7 +62,8 @@ inline bool giant_memory_plan(Word p,Word points,Word w,Word chunk_points,
             if(!multiply(chains,2,c.seeds) || !add(c.seeds,1,c.seeds))return false;
             base=base || (policy.seed_device && policy.seed_pair);
         } else c.seeds=n;
-        capacity=std::max(capacity,giant_seed_reserve(n,c.seeds,c.chain && policy.wide_tail_chain));
+        const auto reserve=policy.compact_points?c.seeds:giant_seed_reserve(n,c.seeds,c.chain && policy.wide_tail_chain);
+        capacity=std::max(capacity,reserve);
         c.point_capacity=capacity;
         if(!multiply(n,w,v) || !multiply(v,16,c.coordinate_bytes))return false;
         c.resident=policy.resident_requested && policy.resident_eligible &&
@@ -104,10 +105,18 @@ inline bool giant_memory_plan(Word p,Word points,Word w,Word chunk_points,
     }
     plan.point_chunks=schedule.count;plan.final_point_capacity=capacity;
     const Word products=policy.compact_products?ceil_ratio(p,policy.accumulation_block):p;
-    if(!giant_workspace_bytes(w,capacity,0,0,segfix,base,plan.after_giant_bytes) ||
-       !giant_workspace_bytes(w,capacity,p,products,segfix,base,plan.accumulation_bytes) ||
-       !multiply(p,w,plan.value_bytes) || !multiply(plan.value_bytes,8,plan.value_bytes) ||
+    if(!multiply(p,w,plan.value_bytes) || !multiply(plan.value_bytes,8,plan.value_bytes) ||
        !multiply(products,w,plan.product_bytes) || !multiply(plan.product_bytes,8,plan.product_bytes)) {
+        plan.reason="payload_overflow";return false;
+    }
+    if(policy.compact_points) {
+        if(!multiply(w,8,plan.after_giant_bytes) ||
+           !add(plan.after_giant_bytes,plan.value_bytes,plan.accumulation_bytes) ||
+           !add(plan.accumulation_bytes,plan.product_bytes,plan.accumulation_bytes)) {
+            plan.reason="payload_overflow";return false;
+        }
+    } else if(!giant_workspace_bytes(w,capacity,0,0,segfix,base,plan.after_giant_bytes) ||
+              !giant_workspace_bytes(w,capacity,p,products,segfix,base,plan.accumulation_bytes)) {
         plan.reason="payload_overflow";return false;
     }
     plan.peak_bytes=std::max(plan.peak_bytes,plan.accumulation_bytes);

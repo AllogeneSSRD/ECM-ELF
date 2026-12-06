@@ -390,4 +390,114 @@ bool try_ladder(unsigned p, std::size_t budget, LadderInput input, std::size_t c
     }
     return true;
 }
+
+namespace {
+struct ChainBatch {
+    const Word *modulus, *step;
+    Word *x, *z, *pairs, *products;
+    std::size_t first, length;
+    unsigned words;
+};
+
+__global__ void chain_step_point(const Word* modulus, const Word* x, const Word* z,
+                                 unsigned words, Word* plus_minus) {
+    s2g_addmod<0>(plus_minus,x,z,modulus,words);
+    s2g_submod<0>(plus_minus+words,x,z,modulus,words);
+}
+
+__global__ void chain_write_seeds(ChainBatch b, const Word* x, const Word* z, std::size_t points) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    const auto chain=b.first+blockIdx.y/2, seed=2*chain+blockIdx.y%2;
+    const auto point=chain*b.length+blockIdx.y%2;
+    if(i>=b.words || point>=points || blockIdx.y%2>=b.length)return;
+    b.x[point*b.words+i]=x[seed*b.words+i];
+    b.z[point*b.words+i]=z[seed*b.words+i];
+}
+
+__global__ void chain_cross_products(ChainBatch b, std::size_t depth, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x,w=b.words;
+    if(i>=count)return;
+    const auto prev=((b.first+i)*b.length+depth-1)*w;
+    auto* pairs=b.pairs+4*i*w;
+    s2g_addmod<0>(pairs,b.x+prev,b.z+prev,b.modulus,w);
+    copy_residue(pairs+w,b.step+w,w);
+    s2g_submod<0>(pairs+2*w,b.x+prev,b.z+prev,b.modulus,w);
+    copy_residue(pairs+3*w,b.step,w);
+}
+
+__global__ void chain_square_products(ChainBatch b, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x,w=b.words;
+    if(i>=count)return;
+    const auto* u=b.products+2*i*w;
+    auto* pairs=b.pairs+4*i*w;
+    s2g_addmod<0>(pairs,u,u+w,b.modulus,w);
+    s2g_submod<0>(pairs+2*w,u,u+w,b.modulus,w);
+    // Match the scalar xADD6's scale, which also covers nonunit coordinates.
+    s2g_halfmod<0>(pairs,pairs,b.modulus,w);
+    s2g_halfmod<0>(pairs+2*w,pairs+2*w,b.modulus,w);
+    copy_residue(pairs+w,pairs,w);
+    copy_residue(pairs+3*w,pairs+2*w,w);
+}
+
+__global__ void chain_diff_products(ChainBatch b, std::size_t depth, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x,w=b.words;
+    if(i>=count)return;
+    const auto older=((b.first+i)*b.length+depth-2)*w;
+    auto* pairs=b.pairs+4*i*w;
+    copy_residue(pairs,b.products+2*i*w,w);
+    copy_residue(pairs+w,b.z+older,w);
+    copy_residue(pairs+2*w,b.products+(2*i+1)*w,w);
+    copy_residue(pairs+3*w,b.x+older,w);
+}
+
+__global__ void chain_store(ChainBatch b, std::size_t depth) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x,w=b.words;
+    if(i>=w)return;
+    const auto dst=((b.first+blockIdx.y)*b.length+depth)*w+i;
+    b.x[dst]=b.products[2*blockIdx.y*w+i];
+    b.z[dst]=b.products[(2*blockIdx.y+1)*w+i];
+}
+}
+
+bool try_chain(unsigned p, std::size_t budget, const Word* modulus, const Word* seed_x,
+               const Word* seed_z, std::size_t points, std::size_t length, Word* x, Word* z) {
+    if(!p || !points || length<2)return false;
+    const unsigned words=(p+63)/64;
+    const auto chains=(points-1)/length+1;
+    const auto fixed=2*words*sizeof(Word), per_chain=6*words*sizeof(Word);
+    if(budget<=fixed)return false;
+    const auto max_chains=std::min({chains,std::size_t(128),(budget-fixed)/2/per_chain});
+    if(!max_chains)return false;
+    auto plan=create_baby_products(p,2*max_chains,budget-fixed-max_chains*per_chain);
+    if(!plan || plan->capacity<2)return false;
+    const auto capacity=std::min(max_chains,std::size_t(plan->capacity/2));
+    try {
+        const Buffer<Word> step(2*words),pairs(4*capacity*words),products(2*capacity*words);
+        chain_step_point<<<1,1>>>(modulus,seed_x+2*chains*words,seed_z+2*chains*words,words,step.data);
+        const auto multiply=plan->length%3==0 ? multiply_batch<true> : multiply_batch<false>;
+        const auto word_blocks=(words+threads-1)/threads;
+        for(std::size_t first=0;first<chains;first+=capacity) {
+            ChainBatch batch{modulus,step.data,x,z,pairs.data,products.data,first,length,words};
+            const auto count=std::min(capacity,chains-first);
+            chain_write_seeds<<<dim3(word_blocks,unsigned(2*count)),threads>>>(batch,seed_x,seed_z,points);
+            for(std::size_t depth=2;depth<std::min(length,points-first*length);++depth) {
+                const auto active=unsigned(std::min(count,(points-depth-1)/length+1-first));
+                constexpr unsigned group=32;
+                const auto grid=(active+group-1)/group;
+                chain_cross_products<<<grid,group>>>(batch,depth,active);
+                multiply(*plan,pairs.data,2*active,products.data);
+                chain_square_products<<<grid,group>>>(batch,active);
+                multiply(*plan,pairs.data,2*active,products.data);
+                chain_diff_products<<<grid,group>>>(batch,depth,active);
+                multiply(*plan,pairs.data,2*active,products.data);
+                chain_store<<<dim3(word_blocks,active),threads>>>(batch,depth);
+            }
+        }
+        check(cudaGetLastError());
+        check(cudaStreamSynchronize(nullptr));
+    } catch(const AllocationFailed&) {
+        return false;
+    }
+    return true;
+}
 }

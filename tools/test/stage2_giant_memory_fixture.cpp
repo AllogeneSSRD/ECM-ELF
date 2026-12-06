@@ -60,10 +60,17 @@ struct {Word base_gpu_builds=0,base_d2h_bytes=0,base_builds=0,base_nonunits=0,ba
 static void workspace_check(const S3Workspace &ws) {
     Word bytes=0;check(giant_workspace_bytes(ws.C->nw,ws.pt_cap,ws.val_cap,ws.prod_cap,
         ws.segfix_cap,ws.giant_base!=nullptr,bytes));
+#ifndef S3_TEST_LEGACY_SOURCE
+    bytes+=8*(ws.js_cap-ws.pt_cap);
+    if(!ws.dqx)bytes-=32*ws.C->nw;
+#endif
     if(ws.bytes!=bytes)throw std::runtime_error("S3 bytes counter includes released capacities");
     check(ws.bytes==bytes);check(live==bytes);
 }
 static void one(Word p,Word n,Word w,Word q,GiantMemoryPolicy policy) {
+#ifdef S3_TEST_LEGACY_SOURCE
+    policy.compact_points=false;
+#endif
     compact_products=policy.compact_products;
     check(heap.empty());live=peak=0;events.clear();
     GiantMemoryPlan plan;check(giant_memory_plan(p,n,w,q,policy,plan));
@@ -88,7 +95,7 @@ static void one(Word p,Word n,Word w,Word q,GiantMemoryPolicy policy) {
                 const Word block=policy.short_block && points<policy.short_max && policy.short_block<policy.chain_block?
                     policy.short_block:policy.chain_block;
                 const Word chains=points/block+(points%block!=0),seeds=chain?2*chains+1:points;
-                const Word reserve=chain && policy.wide_tail_chain && points<32768?
+                const Word reserve=!policy.compact_points && chain && policy.wide_tail_chain && points<32768?
                     std::max(seeds,std::min(points,8192ull)):seeds;
                 ws.need_pts(size_t(reserve));
                 if(chain && policy.seed_device && policy.seed_pair)ws.need_giant_base(1,nullptr);
@@ -124,7 +131,13 @@ static void one(Word p,Word n,Word w,Word q,GiantMemoryPolicy policy) {
                 offset+=points;
             }
         }
-        check(offset==n && live==plan.after_giant_bytes && ws.pt_cap==plan.final_point_capacity);
+        check(offset==n && ws.pt_cap==plan.final_point_capacity);
+#ifndef S3_TEST_LEGACY_SOURCE
+        const auto point_bytes=ws.bytes;
+        check(ws.release_points()==point_bytes-8*w && ws.bytes==8*w && ws.dn);
+        check(!ws.dx && !ws.dz && !ws.djs && !ws.giant_base && !ws.dsegfix && !ws.pt_cap && !ws.js_cap);
+#endif
+        check(live==plan.after_giant_bytes);
         ws.need_vals(size_t(p));workspace_check(ws);
 #ifndef S3_TEST_LEGACY_SOURCE
         ws.need_products(size_t(policy.compact_products?(p+policy.accumulation_block-1)/policy.accumulation_block:p));
@@ -138,7 +151,10 @@ static void one(Word p,Word n,Word w,Word q,GiantMemoryPolicy policy) {
         }
         check(timeline.live==live && timeline.peak==peak);++timeline_cases;
         check(timeline.close() && !timeline.live);
-        // Grow repeatedly and ensure the production bytes counter drops old caps.
+        // Reinitialize the point phase before testing lease growth again.
+#ifndef S3_TEST_LEGACY_SOURCE
+        ws.release();ws.init(ctx);
+#endif
         ws.need_pts(size_t(ws.pt_cap+1));workspace_check(ws);
         ws.need_vals(size_t(p+1));workspace_check(ws);
 #ifndef S3_TEST_LEGACY_SOURCE
@@ -153,7 +169,7 @@ int main(int argc,char **argv) {
     try {
         if(argc==7) {
             GiantMemoryPlan p;GiantMemoryPolicy v;v.initial_points=std::strtoull(argv[5],nullptr,10);
-            v.compact_products=std::atoi(argv[6])!=0;
+            v.compact_products=std::atoi(argv[6])!=0;v.compact_points=false;
             check(giant_memory_plan(std::strtoull(argv[1],nullptr,10),std::strtoull(argv[2],nullptr,10),
                 std::strtoull(argv[3],nullptr,10),std::strtoull(argv[4],nullptr,10),v,p));
             Word giant_peak=0;for(const auto &c:p.chunks)giant_peak=std::max(giant_peak,std::max(c.prepare_bytes,c.tree_bytes));
@@ -191,6 +207,20 @@ int main(int argc,char **argv) {
         one(2880,149940,256,69120,wide);
         wide.chain_min=4096;
         one(5760,253440+5767,67,253440,wide);
+#ifndef S3_TEST_LEGACY_SOURCE
+        {
+            LadderCtx ctx{782};
+            S3Workspace ws;ws.init(ctx);ws.need_pts(257);
+            const auto before=ws.bytes;
+            const auto *x=ws.dx,*z=ws.dz;
+            ws.need_indices(8192);
+            check(ws.dx==x && ws.dz==z && ws.pt_cap==257 && ws.js_cap==8192);
+            check(ws.bytes-before==8*(8192-257));
+            workspace_check(ws);
+            check(ws.release_points()==before+8*(8192-257)-8*ctx.nw);
+            workspace_check(ws);
+        }
+#endif
         GiantMemoryPolicy v;v.initial_points=1;
         one(126720,1882177,126,253440,v);
         one(126720,253440+32000,126,253440,v); // chain -> ladder tail retains larger seed cap
@@ -198,7 +228,8 @@ int main(int argc,char **argv) {
         GiantMemoryPlan huge;v.seed_device=true;
         check(giant_memory_plan(1,9000000000000000000ull,1,32768,v,huge));check(huge.chunks.size()<=2);
         check(!giant_memory_plan(0,1,1,1,v,huge));check(!giant_memory_plan(1,1,0,1,v,huge));
-        check(!giant_memory_plan(1,1,257,1,v,huge));check(!giant_memory_plan(17,20,1,18,v,huge));
+        check(giant_memory_plan(1,1,1024,1,v,huge));
+        check(!giant_memory_plan(1,1,max_words+1,1,v,huge));check(!giant_memory_plan(17,20,1,18,v,huge));
         check(!giant_memory_plan(1,~Word(0),256,~Word(0),v,huge));
         v.segment=0;check(!giant_memory_plan(1,1,1,1,v,huge));
         std::cout<<"{\"checks\":"<<checks<<",\"timeline_cases\":"<<timeline_cases

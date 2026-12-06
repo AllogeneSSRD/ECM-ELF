@@ -136,7 +136,9 @@ template<class Query,class Describe> bool workspace_memory_plan(
             plan.fold_enabled=owner.live!=0;
         }
         if(!block.requests.empty() && block.requests.front().phase==RequestDescent && !descent_started) {
-            descent_started=true;if(!trim())return fail(s4.reason);
+            descent_started=true;
+            if(giant_policy && !giant.finish_points())return fail(giant.reason);
+            if(!trim())return fail(s4.reason);
             Word metadata=0;
             if(owner_policy && (!multiply(owner_policy->p,24,metadata) ||
                !future_headroom(metadata,plan.frontier_headroom_bytes)))return fail("invalid_frontier_headroom_shape");

@@ -709,6 +709,7 @@ int ecm_cuda_stage2_plan(
             <<",\"segment\":"<<v.segment<<",\"group\":"<<v.group
             <<",\"resident_limit_bytes\":"<<v.resident_limit_bytes<<",\"initial_points\":"<<v.initial_points
             <<",\"compact_products\":"<<(v.compact_products?"true":"false")
+            <<",\"compact_points\":"<<(v.compact_points?"true":"false")
             <<",\"accumulation_block\":"<<v.accumulation_block
             <<",\"force_ladder\":"<<(v.force_ladder?"true":"false")
             <<",\"seed_device\":"<<(v.seed_device?"true":"false")

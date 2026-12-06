@@ -229,7 +229,7 @@ type20_ladder = true
 ```
 
 - `type20_products` 用于设备 baby 分母乘积树和最终的 64 叶块积。调试日志 `stage2_baby_products` 与 `stage2_block_product_gpu` 显示实际后端。 [配置参考](../ECM_TOML_REFERENCE.zh-CN.md#stage2_type20_products)
-- `type20_ladder` 用于设备 baby 和 giant 的独立梯形点乘。调试日志 `baby_ladder_backend` 与 `giant_ladder_backend` 显示实际后端。 [配置参考](../ECM_TOML_REFERENCE.zh-CN.md#stage2_type20_ladder)
+- `type20_ladder` 用于设备 baby 和 giant 的独立梯形点乘，以及符合条件的设备驻留点链。日志 `baby_ladder_backend`、`giant_ladder_backend`、`giant_chain_backend` 显示实际后端。点链和独立梯形的选择仍按每个点块的点数决定。 [配置参考](../ECM_TOML_REFERENCE.zh-CN.md#stage2_type20_ladder)
 
 两项默认关闭，可在 `[worker.N]` 覆盖。实际算术位宽须为 16,385–52,073 位且采用精确梅森算术，形状和工作区还须通过准入。其他情况下使用原路径。省略 TOML 键时，可继续通过原环境变量选择。 [点乘与乘积树](../architecture/STAGE2.md#宽位-type-20-梯形点乘)
 

@@ -236,12 +236,12 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 效。
 
 # type20_ladder = false  # bool: [false|true|0|1]
-# Use Type 20 weighted CRT NTT for independent baby and giant ladders on CUDA. Requires eligible
-# exact Mersenne arithmetic at 16385..52073 bits and available workspace. Explicit TOML overrides
-# NTT_STAGE2_TYPE20_LADDER. The setting is inactive on OpenCL.
-# 在 CUDA 用 Type 20 加权 CRT NTT 计算 baby 和 giant 的独立梯形点乘。要求精确梅森算术位宽为
-# 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖 NTT_STAGE2_TYPE20_LADDER。此选项在 OpenCL
-# 上不生效。
+# Use Type 20 weighted CRT NTT for independent baby and giant ladders and resident giant-chain
+# recurrence on CUDA. Requires eligible exact Mersenne arithmetic at 16385..52073 bits and available
+# workspace. Explicit TOML overrides NTT_STAGE2_TYPE20_LADDER. The setting is inactive on OpenCL.
+# 在 CUDA 用 Type 20 加权 CRT NTT 计算 baby 和 giant 的独立梯形点乘，以及设备驻留的 giant 点链递推。
+# 要求精确梅森算术位宽为 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖
+# NTT_STAGE2_TYPE20_LADDER。此选项在 OpenCL 上不生效。
 
 [gui]
 [worker.1]

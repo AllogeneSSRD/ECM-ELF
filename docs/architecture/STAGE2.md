@@ -81,6 +81,8 @@ Giant、G 树和 fold 交织运行；阶段墙钟不能视为独立并行任务�
 
 差分 xADD 使用 6 次模乘，固定差点保证 chain 中的相邻点关系。相邻 seed 可同时得到 [iD]Q 与 [(i+1)D]Q，避免重复计算两个独立 ladder。短块、容量不足或非单位场景仍需保留正确回退。
 
+宽位 Type 20 递推从已经写入 G 树输入的前两点读取 X/Z，直接把新坐标写入同一批的输出槽，只为当前一层 xADD 分配乘积工作区。Prime95 的 GWNUM 多项式路径也复用多项式输出槽作为递推坐标，并用相同缓冲完成归一化交接。[Type 20 点链](../../src/cuda/stage2/device/type20_baby.cu) · [Prime95 的 `mQ_next_array`](../../.refactor/prime95/ecm.cpp#L5367)
+
 标量 seed 和 chain 宽位核在W>128时使用32线程CUDA块，其他宽度仍为64线程。每条顺序chain默认生成64点，可用`giant_chain=32|64|auto`选择；CUDA线程块大小与chain点数是两个独立参数。auto通过完整Stage2重复观察评估seed成本和实际并行效率，规则见[Auto B2/tune](AUTO_B2.md#点块与有限链长身份)。标量chain核位于`src/cuda/stage2/device/giant_chain.cuh`，正式构建记录其依赖与哈希。
 
 `giant_backend=auto|scalar|coop16|coop32`默认coop32。显式auto先使用标量，再按[配对选型规则](AUTO_B2.md#协作点后端选型)学习。协作仅对128<W≤256、长度2…64的chain分派到64线程块的协作核，每整数分别用16／32线程。16保留固定16384-bit容器；32取覆盖实际W的160／192／224／256词容器。承载时W按p计算。设备坐标仍按实际W存储，适配器校正容器radix，输出保留原Montgomery表示；分段逆与G叶接口不变。种子后端独立选择。短尾路由与非单位回退使用下述规则。资格与边界见[协作链性能](../performance/STAGE2_BIT_SCALING.md#11-可选协作giant链)。

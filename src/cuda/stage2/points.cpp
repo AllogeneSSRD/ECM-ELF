@@ -381,7 +381,9 @@ void giant_ladder_into(
     unsigned long long *z)
 {
     const auto w=C.nw;
-    std::vector<unsigned long long> scalars(std::min(points,ws.pt_cap));
+    const auto count=std::min(points,std::max(ws.js_cap,size_t(8192)));
+    ws.need_indices(count);
+    std::vector<unsigned long long> scalars(count);
     for(size_t offset=0;offset<points;offset+=scalars.size()) {
         const auto take=std::min(scalars.size(),points-offset);
         for(size_t i=0;i<take;++i)scalars[i]=(first+offset+i)*D;
@@ -428,7 +430,7 @@ bool giant_chunk_chain(
     std::vector<unsigned long long> lx, lz;
     bool ladder_fallback=false;
     if(g_giant_seed_device) {
-        W.need_pts(ecm_stage2::giant_seed_reserve(npts,js.size(),wide_tail));
+        W.need_pts(js.size());
         const bool paired=g_giant_seed_pair && W.need_giant_base(D,L.target());
         ladder_fallback=wide_tail && !paired;
         if(!ladder_fallback) {
@@ -533,6 +535,20 @@ bool giant_chunk_chain(
     }
     CK(cudaMalloc(&ox, (size_t)npts * nw * 8));
     CK(cudaMalloc(&oz, (size_t)npts * nw * 8));
+    bool type20_chain=false;
+    if(!ladder_fallback && resident && g_giant_seed_device && type20_ladder_requested(C)) {
+        const auto p=point_mersenne_bits(C);
+        if(p) {
+            constexpr size_t reserve=64ull<<20;
+            size_t free=0,total=0;CK(cudaMemGetInfo(&free,&total));
+            const auto budget=free>reserve?std::min(reserve,free-reserve):0;
+            const auto begin=now_s();
+            type20_chain=stage2_type20::try_chain(p,budget,W.dn,W.dx,W.dz,npts,per_block,ox,oz);
+            stage2_log::print(stage2_log::debug,
+                "giant_chain_backend: backend=%s points=%llu chains=%llu length=%llu seconds=%.6f\n",
+                type20_chain?"type20":"scalar",npts,blocks,per_block,now_s()-begin);
+        }
+    }
     if(ladder_fallback) {
         // A nonunit [D]Q must retain the old individual-ladder factor path.
         // Reuse the reserved index tile and the normal chain output arrays;
@@ -540,8 +556,8 @@ bool giant_chunk_chain(
         giant_ladder_into(W,C,D,clo,(size_t)npts,ox,oz);
         seed_points=0;
         stage2_log::print(stage2_log::debug,"wide_tail_ladder_fallback: points=%llu reason=nonunit_base index_capacity=%llu\n",
-            npts,(unsigned long long)W.pt_cap);
-    } else if(giant_coop_tpi() && nw>128 && nw<=256 && per_block>=2 && per_block<=64) {
+            npts,(unsigned long long)W.js_cap);
+    } else if(!type20_chain && giant_coop_tpi() && nw>128 && nw<=256 && per_block>=2 && per_block<=64) {
         // The capacity may be wider than the actual modulus. The cooperative
         // field keeps R=2^(64*nw), including interleaved seeds and short tails.
         const int bits=(int)mpz_sizeinbase(L.N,2);
@@ -555,7 +571,7 @@ bool giant_chunk_chain(
         stage2_log::print(stage2_log::debug,"giant_coop: tpi=%d nw=%llu radix_bits=%llu capacity_bits=%d "
             "mersenne_bits=%d points=%llu chains=%llu length=%llu seed_stride=%d\n",
             tpi,(unsigned long long)nw,(unsigned long long)nw*64,capacity_bits,mersenne_bits,npts,blocks,per_block,g_giant_seed_device?2:1);
-    } else {
+    } else if(!type20_chain) {
         S2G_DISPATCH((int)nw, s2g_launch_chain, (int)nw, blocks, npts, per_block, C.ninv, W.dn, ddx,
                      ddz, ddsx, ddsz, desx, desz, ox, oz,g_giant_seed_device?2:1);
     }

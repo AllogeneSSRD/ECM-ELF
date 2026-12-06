@@ -28,6 +28,7 @@ def verify_giant_memory(plan):
             raise ValueError('unexpected unsupported giant model')
         return
     v = m['policy']
+    compact = v.get('compact_points',False)
     p, n, w = plan['P'], plan['I'], (plan['bits']+63)//64
     q, cap, segfix, base = m['chunk_points'], v['initial_points'], 0, False
     if not q or q % p or m['point_chunks'] != (n+q-1)//q:
@@ -43,7 +44,7 @@ def verify_giant_memory(plan):
         block = v['short_block'] if v['short_block'] and x < v['short_max'] and v['short_block'] < v['chain_block'] else v['chain_block']
         chains = (x+block-1)//block
         seeds = 2*chains+1 if chain else x
-        reserve=max(seeds,min(x,8192)) if chain and v.get('wide_tail_chain',False) and x<32768 else seeds
+        reserve=max(seeds,min(x,8192)) if not compact and chain and v.get('wide_tail_chain',False) and x<32768 else seeds
         cap = max(cap,reserve)
         base |= chain and v['seed_device'] and v['seed_pair']
         ns = (x+v['segment']-1)//v['segment']
@@ -69,7 +70,9 @@ def verify_giant_memory(plan):
     products = (p+v['accumulation_block']-1)//v['accumulation_block'] if v['compact_products'] else p
     if m['value_bytes']!=8*p*w or m['product_bytes']!=8*products*w:
         raise ValueError('wrong separate value/product payload')
-    if count != m['point_chunks'] or points != n or len(m['chunks'])>2 or workspace()!=m['after_giant_bytes'] or workspace(p,products)!=m['accumulation_bytes'] or cap!=m['final_point_capacity'] or max(peak,workspace(p,products))!=m['peak_bytes']:
+    after_giant = 8*w if compact else workspace()
+    accumulation = after_giant + 8*w*(p+products)
+    if count != m['point_chunks'] or points != n or len(m['chunks'])>2 or after_giant!=m['after_giant_bytes'] or accumulation!=m['accumulation_bytes'] or cap!=m['final_point_capacity'] or max(peak,accumulation)!=m['peak_bytes']:
         raise ValueError('wrong retained giant capacity or compressed chunk sequence')
 
 

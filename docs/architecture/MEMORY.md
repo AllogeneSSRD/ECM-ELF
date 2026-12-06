@@ -101,9 +101,9 @@ GPU Gamma 校正与 scaled 根准备复用死槽，不增加持久大数组。�
 
 S3 workspace=8[5W+(2W+1)c+W(v+r)+W(f+1)·[f>0]+2Wh] bytes。
 
-点 X/Z 坐标=16·Q·W bytes；segment/group 使用各自数量×8W。chain seed 数约 2⌈Q/Cchain⌉+1，ladder 则可能直接保留 Q。尾块切换到 ladder 时可以增长 seed 容量，并保留至末阶段；不能只记录最大满 chunk 的 chain seed。
+点 X/Z 坐标为 16·Q·W bytes，segment/group 各使用相应数量 × 8W。Chain 为每条链保留两个 seed 和共同差点，共 2⌈Q/Cchain⌉+1 个点。尾块切换到独立梯形时，点容量可以增长至 Q。
 
-触发[驻留短块递推](STAGE2.md#点生成与归一化)且 Q<32768 时，令实际 seed 数 s=2⌈Q/Cchain⌉+1，seed 与索引槽预留为 qreserve=max(s,min(Q,8192))，保留容量更新为 c←max(c,qreserve)。索引及 seed X/Z 合计占用 8·qreserve·(1+2W) 字节。非单位回退使用这些索引槽分批生成逐点梯形，输出、segment 和 group 复用该点块的设备缓冲区。`giant_memory.policy.wide_tail_chain` 标记此预留规则，生命周期状态机使用同一公式。
+正常递推按 seed 数增加索引和种子坐标容量。[非单位回退](STAGE2.md#点生成与归一化)复用点块的 X/Z、segment 和 group 缓冲区，只有索引容量按需增长。最后一个点块及相关 G 树和折叠结束后，立即释放索引、种子坐标、基点、坐标校正常量和 segment 校正表。下降入口的 S3 只保留 8W 字节的模数。调试日志 `giant_workspace_release` 给出此边界的释放量和剩余容量。
 
 积缓冲按 r=⌈P/64⌉ 分配，叶值仍为 P。相对于 r=P，节省 8W(P−⌈P/64⌉) bytes。这个末阶段容量收益不必降低发生在 giant 阶段的完整峰。
 
@@ -117,7 +117,7 @@ S3 workspace=8[5W+(2W+1)c+W(v+r)+W(f+1)·[f>0]+2Wh] bytes。
 
 `curve_workspace_memory` version=3在同一执行器中联动初始化、NTT、S4、fold/frontier和giant，并提供`fold_enabled`、`frontier_enabled`及回退上界标志。基础Montgomery自检在S4初始化之前申请并释放；S4模数申请后生成baby点，其临时缓冲在F树前全部释放。S3五个常量与小素数留下的seed容量在F树之后、inverse之前申请；inverse后trim和fold准入结束，再生成首个point chunk。chain的seed、base、坐标、segment按生产顺序申请，legacy seed在group缓冲申请前释放。ladder坐标借用S3 seed数组，不再次计账。
 
-一个point chunk可以覆盖多棵G树及相应fold。其坐标、segment与group必须保留到最后一棵树消费完成，然后释放；S3的seed/base/segfix容量则跨chunk保留。满chunk与短尾分别选chain/ladder，短尾可以增大seed容量。驻留下降完成后先释放frontier/fold，再申请P个叶值及积缓冲，最后销毁S3、S4和NTT。
+一个 point chunk 可以覆盖多棵 G 树及相应 fold。坐标、segment 与 group 在该块最后一棵树消费完毕后释放。S3 的 seed/base/segfix 跨块复用，最后一块结束后、下降和 frontier 准入前释放。驻留下降完成后先释放 frontier/fold，再申请 P 个叶值及积缓冲，最后销毁 S3、S4 和 NTT。
 
 重复G树只在完整point chunk两端的四套持久分配状态相同后跳过，且跳过数量受剩余完整chunk数量约束；初始化临时量在此前已释放，不能跳过不同路线的短尾。`point_chunks`、`points_consumed`包括跳过的进度，`simulated_events`只包含实际模拟事件。查询返回五项同一时刻的`*_at_peak`，可相加核对`peak_bytes`；独立`giant_peak_bytes`、`initial_peak_bytes`不具备这个相加口径。`giant_final_bytes`是积缓冲申请后、S3销毁前的容量。
 

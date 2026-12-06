@@ -1882,7 +1882,7 @@ type20_ladder = false
 
 显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
 
-在 CUDA 用 Type 20 加权 CRT NTT 计算 baby 和 giant 的独立梯形点乘。要求精确梅森算术位宽为 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖 NTT_STAGE2_TYPE20_LADDER。此选项在 OpenCL 上不生效。
+在 CUDA 用 Type 20 加权 CRT NTT 计算 baby 和 giant 的独立梯形点乘，以及设备驻留的 giant 点链递推。要求精确梅森算术位宽为 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖 NTT_STAGE2_TYPE20_LADDER。此选项在 OpenCL 上不生效。
 
 <a id="stage2_type20_products"></a>
 

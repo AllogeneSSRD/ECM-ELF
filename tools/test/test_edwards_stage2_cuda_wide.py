@@ -14,7 +14,10 @@ def main():
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", type=int, default=0)
-    parser.add_argument("--type20-ladder", action="store_true", help="Exercise the optional GPU point ladder")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--type20-ladder", action="store_true", help="Exercise the optional GPU point ladder")
+    modes.add_argument("--type20-chain-only", action="store_true",
+                       help="Compare a resident wide giant chain with the scalar recurrence")
     args = parser.parse_args()
     exe, output = args.exe.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -26,12 +29,12 @@ def main():
     b2, d = 120, 30
 
     def run(tag, case, expected, *, bounds=(b2, d), carrier=0, backend=None, request_type20=False, length=0,
-            reject=False):
+            reject=False, chain_backend=None):
         folder = output / tag
         folder.mkdir()
         result, debug = folder / "results.jsonl", folder / "debug.log"
         products_requested = backend == "type20" or request_type20
-        ladder = args.type20_ladder and products_requested
+        ladder = (args.type20_ladder and products_requested) or chain_backend == "type20"
         worker_config = folder / "ecm.toml"
         worker_config.write_text(config.read_text(encoding="utf-8") +
                                  f"[worker.1]\ntype20_products = {str(products_requested).lower()}\n"
@@ -64,7 +67,9 @@ def main():
                                  (folder / "engine.log").read_text(encoding="utf-8").splitlines())
         row = json.loads(result.read_text())
         assert row["Edwards"]["sigma"] == case["sigma"] and row["stage2-engine"]["name"] == "cuda-ntt", row
-        assert fields(text, "target_descent_values")["hash"] == expected, folder
+        actual_hash = fields(text, "target_descent_values")["hash"]
+        if expected is not None:
+            assert actual_hash == expected, folder
         stats = fields(text, "s4_multiply_stats")
         assert int(stats["gmp_checked"]) and stats["gmp_check_bad"] == "0", stats
         if tag == "mersenne_type20":
@@ -78,14 +83,21 @@ def main():
             # Diagnostics may launch additional block shapes before the real tail.
             assert block_products["backend"] == backend, block_products
         if ladder:
-            for phase in ("baby", "giant"):
+            for phase in (("baby",) if chain_backend else ("baby", "giant")):
                 assert fields(text, f"{phase}_ladder_backend")["backend"] == backend, folder
         else:
             assert "baby_ladder_backend:" not in text and "giant_ladder_backend:" not in text, folder
+        if chain_backend:
+            assert fields(text, "giant_chain_policy")["route"] == "chain", folder
+            if chain_backend == "type20":
+                chain = fields(text, "giant_chain_backend")
+                assert chain["backend"] == "type20" and chain["points"] == "32833", chain
+            else:
+                assert "giant_chain_backend:" not in text, folder
         factors = row.get("factors", [])
         if tag in ("type20_factor", "generic_factor"):
             assert 0 < int(gcd["narrowed_leaves"]) <= int(gcd["leaves"]), gcd
-        evidence["runs"][tag] = {"leaf_hash": expected, "factors": factors, "baby_products": products,
+        evidence["runs"][tag] = {"leaf_hash": actual_hash, "factors": factors, "baby_products": products,
                                  "block_products": block_products, "gcd": gcd}
         print("PASS", tag, flush=True)
         return factors
@@ -93,6 +105,18 @@ def main():
     def fixture(tag, n, sigma=26):
         case = save(output / (tag + ".save"), n, sigma, 20)
         return case, leaf_hash(case, b2, d, False)
+
+    if args.type20_chain_only:
+        case = save(output / "chain.save", (1 << 32749) - 1, 26, 20)
+        # 513 full 64-point chains and one single-point tail in the same device chunk.
+        bounds = ((32833 - 2) * 6006, 6006)
+        scalar_factors = run("chain_scalar", case, None, bounds=bounds, backend="type20",
+                             length=1536, chain_backend="scalar")
+        expected = evidence["runs"]["chain_scalar"]["leaf_hash"]
+        assert run("chain_type20", case, expected, bounds=bounds, backend="type20",
+                   length=1536, chain_backend="type20") == scalar_factors
+        (output / "summary.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        return
 
     legacy, expected = fixture("legacy", (1 << 16381) - 1)
     assert run("legacy", legacy, expected) == []

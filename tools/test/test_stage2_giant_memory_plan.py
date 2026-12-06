@@ -92,8 +92,10 @@ def main():
                 if (m['policy']['chain_min']!=minimum or m['policy'].get('wide_tail_chain',False)!=short_chain or
                         m['chunks'][-1]['route']!=('chain' if short_chain else 'ladder')):
                     raise ValueError('wrong width-dependent tail route')
-                if short_chain and m['final_point_capacity']!=8192:
-                    raise ValueError('short-chain fallback reserve is missing')
+                expected_capacity=max([m['policy']['initial_points']]+[
+                    c['seeds'] for c in m['chunks']]) if m['policy'].get('compact_points',False) else 8192
+                if short_chain and m['final_point_capacity']!=expected_capacity:
+                    raise ValueError('short-chain seed capacity differs from its layout')
             if name=='resident_budget_fallback' and any(c['resident'] for c in m['chunks']):
                 raise ValueError('resident budget incorrectly accepted')
             if sha(exe)!=identity['binary_sha256'] or sha(save)!=save_sha or sha(__file__)!=tool_sha:

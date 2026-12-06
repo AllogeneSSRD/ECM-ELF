@@ -367,7 +367,7 @@ BatchedRun run_batched(
                     resident.prepare(ws,L,gseg,Ginv,proj_gamma_points,proj_segments,R.device_leaf);
                     actual_chain=false;--R.giant_chain_chunks;
                     stage2_log::print(stage2_log::debug,"wide_tail_ladder_fallback: points=%llu reason=nonunit_segment index_capacity=%llu\n",
-                        npts,(unsigned long long)ws.pt_cap);
+                        npts,(unsigned long long)ws.js_cap);
                 }
                 mpz_clear(saved);
             } else resident.prepare(ws,L,gseg,Ginv,proj_gamma_points,proj_segments,R.device_leaf);
@@ -691,6 +691,7 @@ BatchedRun run_batched(
         c0=c1;
     }
     giant_loop.finish();
+    const auto point_bytes_released=ws.release_points();
     if(L.s4) {
         L.s4->release_two_axis();
         L.s4->groot_metadata.release();
@@ -702,6 +703,8 @@ BatchedRun run_batched(
     stage2_log::print(stage2_log::debug,
         "giant_chunk_done: chunks=%llu chain_chunks=%llu ladder_chunks=%llu points=%llu\n",
         actual_point_chunks,R.giant_chain_chunks,actual_point_chunks-R.giant_chain_chunks,imax);
+    stage2_log::print(stage2_log::debug,"giant_workspace_release: bytes=%zu retained=%zu\n",
+        point_bytes_released,ws.bytes);
     R.t_loop_wall = R.t_post_loop - t_loop_begin;
     schedule.begin(stage2_schedule::Work::descent);
     stage2_log::phase("Normalize fold and descend F tree");

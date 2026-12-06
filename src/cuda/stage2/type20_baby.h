@@ -24,4 +24,11 @@ struct LadderInput {
 bool try_ladder(unsigned exponent, std::size_t budget, LadderInput input, std::size_t count,
                 unsigned long long largest_index, bool normal_output,
                 unsigned long long* x, unsigned long long* z);
+
+// Seeds are interleaved adjacent points, followed by the shared [D]Q.
+// Both input and output coordinates are Montgomery residues.
+bool try_chain(unsigned exponent, std::size_t budget, const unsigned long long* modulus,
+               const unsigned long long* seed_x, const unsigned long long* seed_z,
+               std::size_t points, std::size_t chain_length,
+               unsigned long long* x, unsigned long long* z);
 }
