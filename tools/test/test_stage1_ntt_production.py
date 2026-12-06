@@ -81,6 +81,16 @@ def saved_points(path, p, b1, edwards=False):
     return points
 
 
+def saved_points_expected(p, b1, sigma, curves):
+    n = (1 << p) - 1
+    points = {}
+    for seed in range(sigma, sigma + curves):
+        _, x, z = edwards_stage1(n, seed, b1)
+        factor = math.gcd(z, n)
+        points[seed] = x * pow(z, -1, n) % n if factor == 1 else 0 if factor == n else factor
+    return points
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
@@ -302,12 +312,7 @@ def main():
         prpll = run(selected, selected_cmd + ["-tune", "ntt,type=71,exp=12800", "128"], "type_71_out_of_range", ok=False)
         assert "below the short-carry limit" in prpll, prpll
 
-        n = (1 << p) - 1
-        expected = {}
-        for seed in range(sigma, sigma + curves):
-            _, x, z = edwards_stage1(n, seed, b1)
-            factor = math.gcd(z,n)
-            expected[seed] = x * pow(z, -1, n) % n if factor == 1 else 0 if factor == n else factor
+        expected = saved_points_expected(p, b1, sigma, curves)
         call, data = direct(work, cmd, p, b1, sigma, curves)
         for mode in ("cold_gold", "warm", "cold_all", "warm_after_cold"):
             if mode == "cold_all":
@@ -328,6 +333,75 @@ def main():
             (work / "out.save").unlink()
         assert {"stage1_crt13", "stage1_crt20"} <= {row["ntt_type"] for row in tune_rows()}
         print("PASS Edwards CRT command, cold runtime tune, warm reuse and integer reference", flush=True)
+
+        p, b1, curves = 6653, 128, 2
+        settings = 'ntt_convolution = "auto"\nedwards_naf_window_bits = 6\nntt_window_bits = 16\n'
+        pair, pair_cmd = fixture("crt21_command", model="ed", extra=settings)
+        request = f"ntt,type=21,exp={p},naf=6,batch={curves},time=0.05,repeat=1:1"
+        log = run(pair, pair_cmd + ["-tune", request, str(b1)])
+        entries = [(int(kind), int(length), int(limit), int(exp)) for kind, length, limit, exp in re.findall(
+            r"stage1_ntt_entry: type=(\d+) length=(\d+) max_exp=(\d+) p=(\d+)", log)]
+        assert entries == [(21, 256, 6676, p), (20, 256, 6894, p), (20, 384, 9838, p)], log
+        assert "stage1_ntt_crt_fusion_scan: type=21" not in log, log
+        assert f"stage1_ntt_crt21_compare: source=command p={p} " in log, log
+        rows = tune_rows(pair / "tune.toml")
+        [candidate] = [row for row in rows if row["ntt_type"] == "stage1_crt21"]
+        assert (candidate["reference_bits"], candidate["max_exp"], candidate["dataflow"]) == (p, 6676, EDWARDS_2XY_FREQUENCY)
+        warm = run(pair, pair_cmd + ["-tune", request, str(b1)], "warm")
+        assert warm.count("stage1_ntt_reuse: type=") == 3 and "stage1_ntt_naf_sample:" not in warm, warm
+
+        edge = run(pair, pair_cmd + ["-tune", request.replace(f"exp={p}", "exp=6638-6677"), str(b1)], "edge")
+        assert "type=21 length=256 max_exp=6676 p=6676" in edge, edge
+        length_only = run(pair, pair_cmd + ["-tune", request.replace(f"exp={p}", "length=256"), str(b1)], "length_only")
+        assert "type=21 length=256 max_exp=6676 p=6676" in length_only and "type=20 length=384" in length_only, length_only
+        for outside in (6638, 6677):
+            log = run(pair, pair_cmd + ["-tune", request.replace(f"exp={p}", f"exp={outside}"), str(b1)],
+                      f"outside_{outside}", ok=False)
+            assert "no type 21 four-way fusion window" in log, log
+        limited, limited_cmd = fixture("crt21_bpw_limit", model="ed", extra=settings + "ntt_bits_per_word = 25\n")
+        log = run(limited, limited_cmd + ["-tune", request, str(b1)], ok=False)
+        assert "no type 21 four-way fusion window" in log, log
+
+        auto, auto_cmd = fixture("crt21_runtime", model="ed", runtime_tune=True, extra=settings)
+        auto_config = auto / "ecm.toml"
+        unrestricted = auto_config.read_text(encoding="utf-8")
+        auto_config.write_text(unrestricted + "ntt_length = 256\n", encoding="utf-8")
+        log = run(auto, auto_cmd + ["-tune", request.replace("type=21", "type=20"), str(b1)], "seed_type20")
+        assert {(r["ntt_type"], r["length"]) for r in tune_rows(auto / "tune.toml")} == {("stage1_crt20", 256)}, log
+        auto_config.write_text(unrestricted, encoding="utf-8")
+        call, data = direct(auto, auto_cmd, p, b1, sigma, curves)
+        expected = saved_points_expected(p, b1, sigma, curves)
+        for mode in ("partial_cache", "warm"):
+            log = run(auto, call, mode, data)
+            assert f"stage1_ntt_crt21_compare: source=runtime p={p} batch={curves}" in log, log
+            assert ("stage1_ntt_naf_sample:" in log) == (mode == "partial_cache"), log
+            assert saved_points(auto / "out.save", p, b1, True) == expected
+            (auto / "out.save").unlink()
+        rows = tune_rows(auto / "tune.toml")
+        assert {r["length"] for r in rows if r["ntt_type"] == "stage1_crt20"} == {256, 384}, rows
+        assert [(r["length"], r["max_exp"], r["dataflow"]) for r in rows if r["ntt_type"] == "stage1_crt21"] == [
+            (256, 6676, EDWARDS_2XY_FREQUENCY)], rows
+
+        # A valid four-way row from the overlap must stay ineligible even with a high cached rate.
+        outside = 6637
+        stale, stale_cmd = fixture("crt21_outside_cache", model="ed", runtime_tune=True, extra=settings + "ntt_length = 256\n")
+        profile_text = (pair / "tune.toml").read_text(encoding="utf-8")
+        columns, *values = ntt_matrix_lengths(tomllib.loads(profile_text)["ntt"]["matrix"])
+        [row] = [row for row in values if row[columns.index("ntt_type")] == "stage1_crt21"
+                 and row[columns.index("reference_bits")] == p]
+        row[columns.index("reference_bits")] = outside
+        row[columns.index("iter_per_s")] *= 10
+        for field in ("median_ms", "total_device_ms", "stddev_seconds"):
+            row[columns.index(field)] /= 10
+        matrix = "matrix = [\n" + "".join(f"    {json.dumps(record)},\n" for record in (columns, row)) + "]\n"
+        (stale / "tune.toml").write_text(profile_text.split("[ntt]", 1)[0] +
+                                        "[ntt]\n" + matrix, encoding="utf-8")
+        call, data = direct(stale, stale_cmd, outside, b1, sigma, curves)
+        log = run(stale, call, text=data)
+        [record] = ntt_executions(log)
+        assert "tune read:" not in log and "stage1_ntt_crt21_compare:" not in log and record["ntt_type"] != "21", log
+        assert saved_points(stale / "out.save", outside, b1, True) == saved_points_expected(outside, b1, sigma, curves)
+        print("PASS type 21 fusion windows, type 20 references, command reuse and runtime admission", flush=True)
         return
 
     if args.edwards_crt_only:
@@ -338,11 +412,16 @@ def main():
             (13, 9689, 1024, True, 6), (13, 26003, 2048, False, 6),
             (13, 49999, 4096, False, 6), (13, 51199, 4096, False, 6),
             (20, 50023, 2048, True, 6), (20, 52069, 2048, False, 6),
+            (21, 4253, 192, True, 6), (20, 6653, 256, False, 6),
+            (21, 6653, 256, True, 6), (21, 6679, 256, False, 6),
+            (21, 9887, 384, True, 6), (21, 50333, 2048, True, 6),
+            (21, 52387, 2048, False, 6),
         ):
             graph = 0 if kind == 13 and p == 26003 else 16
             extra = (f'ntt_convolution = "{kind}"\nntt_length = {length}\n'
                      f'edwards_naf_window_bits = {window}\nntt_window_bits = {graph}\nntt_curve_init = "gmp"\n')
-            work, cmd = fixture(f"crt{kind}_{p}_{length}", extra=extra, model="ed")
+            manual = kind == 21 and p == 6679
+            work, cmd = fixture(f"crt{kind}_{p}_{length}", extra=extra, model="ed", runtime_tune=manual)
             sigma, b1, curves = 26, (20 if p > 50000 else 64), 2
             call, data = direct(work, cmd, p, b1, sigma, curves)
             log = run(work, call, text=data)
@@ -356,18 +435,19 @@ def main():
                 assert (record["ntt_max_exp"], record["ntt_fused_max_exp"]) == ("51200", "49152"), log
             if length == 2048 and kind == 20:
                 assert (record["ntt_max_exp"], record["ntt_fused_max_exp"]) == ("52073", "50025"), log
-            n = (1 << p) - 1
-            expected = {}
-            for seed in range(sigma, sigma + curves):
-                _, x, z = edwards_stage1(n, seed, b1)
-                factor = math.gcd(z,n)
-                expected[seed] = x * pow(z, -1, n) % n if factor == 1 else 0 if factor == n else factor
+            if length == 2048 and kind == 21:
+                assert (record["ntt_max_exp"], record["ntt_fused_max_exp"]) == ("52388", "50340"), log
+            if manual:
+                assert (record["ntt_max_exp"], record["ntt_fused_max_exp"]) == ("6932", "6676"), log
+                assert "source=short_tune" not in log and not (work / "tune.toml").exists(), log
+            expected = saved_points_expected(p, b1, sigma, curves)
             assert saved_points(work / "out.save", p, b1, True) == expected
             print(f"PASS Edwards CRT {kind} M{p}, length {length}", flush=True)
 
         # At 52,224, the uniform 2048-point digits satisfy the prime-product
         # bound again, above the end of the supported continuous interval.
-        for kind, p, length, limit in ((13,51201,4096,51200), (20,52074,2048,52073), (20,52224,2048,52073)):
+        for kind, p, length, limit in ((13,51201,4096,51200), (20,52074,2048,52073), (20,52224,2048,52073),
+                                      (21,52389,2048,52388)):
             extra = f'ntt_convolution = "{kind}"\nntt_length = {length}\n'
             work, cmd = fixture(f"crt_reject_{kind}_{p}", extra=extra, model="ed")
             call, data = direct(work, cmd, p, 20, 26, 1)
@@ -389,7 +469,7 @@ def main():
         n = (1 << p) - 1
         _, x, z = edwards_stage1(n, sigma, b1)
         expected = {sigma: x * pow(z, -1, n) % n}
-        for old, new in ((20, 13), (13, 20)):
+        for old, new in ((20, 13), (13, 20), (20, 21), (21, 20)):
             extra = (f'ntt_convolution = "{old}"\nsigma = {sigma}\nntt_window_bits = 16\n'
                      'edwards_naf_window_bits = 6\nhandoff_mode = "ecm-elf"\nntt_curve_init = "gmp"\n')
             work, cmd = fixture(f"crt_resume_{old}_to_{new}", extra=extra, model="ed")

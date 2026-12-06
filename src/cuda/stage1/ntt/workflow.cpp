@@ -1008,7 +1008,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 if (!executed_plan.edwards_crt_type)
                     plan_cache->options.convolution = executed_plan.weighted ? NttConvolution::Weighted : NttConvolution::Linear;
                 plan_cache->options.length = executed_plan.length;
-                if (executed_plan.edwards_crt_type != 20) plan_cache->options.bpw = executed_plan.bpw;
+                if (!is_edwards_weighted_crt(executed_plan.edwards_crt_type)) plan_cache->options.bpw = executed_plan.bpw;
             }
             if (!prpll && opt.execution.ntt.observe_batch && naf_window == requested_window && !control.resume &&
                 fallback.empty() && valid == curves &&

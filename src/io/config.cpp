@@ -13,6 +13,7 @@ std::optional<ecm_stage1::NttConvolution> parse_ntt_convolution(std::string_view
     if (name == "weighted") return NttConvolution::Weighted;
     if (name == "13") return NttConvolution::Crt13;
     if (name == "20") return NttConvolution::Crt20;
+    if (name == "21") return NttConvolution::Crt21;
     if (name == "prpll-3161" || name == "71") return NttConvolution::Prpll3161;
     return {};
 }

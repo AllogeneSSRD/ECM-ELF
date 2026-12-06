@@ -207,8 +207,12 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(smem)));
     }
     if (inverse_smem > 45056) {
-        check(cudaFuncSetAttribute(kernels::inverse<Field,false,Cubic,false,true,Linear,true,Linear,InverseThreads>,
-            cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
+        auto product_inverse = kernels::inverse<Field,false,Cubic,false,true,Linear,true,Linear,InverseThreads>;
+        if constexpr (!Linear) {
+            if (!plan.fused)
+                product_inverse = kernels::inverse<Field,false,Cubic,false,true,false,true,false,InverseThreads,true>;
+        }
+        check(cudaFuncSetAttribute(product_inverse,cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
         if (plan.fused) check(cudaFuncSetAttribute(kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear,InverseThreads>,
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
     }
@@ -303,6 +307,13 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             spectrum.data,input,shape,tables,indices);
     };
     const auto multiply = [&](uint32_t* dst,const V* rhs,unsigned count,layout::Indices a,layout::Indices b) {
+        if constexpr (!Linear) {
+            if (!plan.fused) {
+                kernels::inverse<Field,false,Cubic,false,true,false,true,false,InverseThreads,true>
+                    <<<dim3(shape.curves,count),InverseThreads,inverse_smem,q>>>(dst,spectrum.data,rhs,shape,tables,a,b);
+                return;
+            }
+        }
         kernels::inverse<Field,false,Cubic,false,true,Linear,true,Linear,InverseThreads>
             <<<dim3(shape.curves,count),InverseThreads,inverse_smem,q>>>(
             dst,spectrum.data,rhs,shape,tables,a,b);
@@ -535,15 +546,20 @@ Run edwards_crt_naf(int device, unsigned p, unsigned curves, const std::vector<u
     unsigned forward_threads = kernels::threads;
     if (short_batch) forward_threads = length <= 256 ? 64 : 128;
     else if (length == 192) forward_threads = 64;
-    const auto weighted = [&](auto cubic) {
+    const auto weighted = [&](auto field, auto cubic) {
+        using Field = decltype(field);
         if (short_batch)
-            return execute<kernels::Dual,false,decltype(cubic)::value,short_inverse_threads>(
+            return execute<Field,false,decltype(cubic)::value,short_inverse_threads>(
                 device,plan,initial,naf,options,control,memory,samples,forward_threads);
-        return execute<kernels::Dual,false,decltype(cubic)::value>(
+        return execute<Field,false,decltype(cubic)::value>(
             device,plan,initial,naf,options,control,memory,samples,forward_threads);
     };
-    if (length % 3 == 0) return weighted(std::true_type{});
-    return weighted(std::false_type{});
+    const auto dispatch = [&](auto field) {
+        if (length % 3 == 0) return weighted(field,std::true_type{});
+        return weighted(field,std::false_type{});
+    };
+    if (options.edwards_crt_type() == 21) return dispatch(kernels::Dual21{});
+    return dispatch(kernels::Dual{});
 }
 
 } // namespace ecm_mersenne_ntt

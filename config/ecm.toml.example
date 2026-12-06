@@ -420,17 +420,19 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 仅用于 CUDA Edwards thread 的线程块大小，可选 32、64、128 或 256。CLI --wg 可覆盖，--wg 0 选择 128
 # 。
 
-# ntt_convolution = "auto"  # string: [auto|linear|weighted|13|20|prpll-3161]
+# ntt_convolution = "auto"  # string: [auto|linear|weighted|13|20|21|prpll-3161]
 # Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements.
 # Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select
 # Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 +
-# 3984986113 weighted CRT. Both CRT choices derive the Mersenne exponent limit from the transform
-# length, digit width and coefficient bound. prpll-3161 (also 71) selects FFT3161 with automatic
-# plan creation and batches selected from compatible measurements.
+# 3984986113 weighted CRT. 21 selects 2683625473 + 3984986113 weighted CRT. Auto considers type 21
+# at lengths where it enables four-way fusion at a higher exponent than type 20. CRT exponent limits
+# depend on length, digit width and the coefficient bound. prpll-3161 (also 71) selects FFT3161 with
+# automatic plan creation and batches selected from compatible measurements.
 # CUDA Edwards NAF 的 auto 根据调优记录比较 Goldilocks 和满足条件的 CRT 计划。超出原生 NTT 范围的合
 # 格任务使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。13 选择 KoalaBear + Teddy Bear 线性
-# CRT，20 选择 2143469569 + 3984986113 加权 CRT。两种 CRT 按变换长度、digit 位宽及系数界推导梅森指数
-# 上限。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。
+# CRT，20 选择 2143469569 + 3984986113 加权 CRT，21 选择 2683625473 + 3984986113 加权 CRT。auto 在同
+# 一长度的指数超过 type20 四路融合上限且 type21 可融合时加入 type21。CRT 指数上限取决于变换长度、
+# digit 位宽和系数界。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。
 
 # ntt_curve_init = "auto"  # string: auto|gmp|gwnum|gpu|backend[lower:upper],...
 # Edwards CUDA NTT curve initialization. auto tries gpu[512K:], gwnum[64K:], gmp in order. A list
@@ -491,7 +493,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # explicit cap is also bounded by available VRAM.
 # Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%；显式预算也受空闲显存限制。
 
-# ntt_length = 0  # int: 0, 2^k in [2,1048576], 192 or 384 (type 20), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)
+# ntt_length = 0  # int: 0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)
 # Transform length. Zero derives safe lengths or uses the exported PRPLL shape. Goldilocks lengths
 # above 524288 are for P-1 only. Native radix-3 and radix-5 require weighted convolution. PRPLL
 # supports 917504-point plans.

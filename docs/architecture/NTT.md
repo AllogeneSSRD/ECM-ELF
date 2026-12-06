@@ -12,34 +12,34 @@ Stage1 的计划日志用 `pipeline` 标出主要融合路径。需要核对下�
 | --- | --- | --- |
 | 0–9 | 单模 NTT | 0 为 Goldilocks 线性卷积，1 为 Goldilocks 加权卷积。 |
 | 10–19 | Solinas 型素数 CRT | 12 为 P−1 的 Goldilocks + M61 加权 CRT，13 为 Edwards 的 KoalaBear + Teddy Bear 线性 CRT。 |
-| 20–29 | 普通素数 CRT | 20 为 Edwards 的 `2143469569 + 3984986113` 加权 CRT。 |
+| 20–29 | 普通素数 CRT | 20 为 Edwards 的 `2143469569 + 3984986113` 加权 CRT，21 为 `2683625473 + 3984986113` 加权 CRT。 |
 | 30–39 | 预留 | 待确定是否用于 FFT 路径。 |
 | 40–49 | 预留 | 用途待定。 |
 | 50 及以上 | 预留 | 目前用于外部引入的实现。保留 PRPLL 的 71（FFT3161）和 74（带数值保护的 FFT323161），包括由内部生成计划的用法。 |
 
-Solinas 型这一组按已登记素数的低权重形式识别，具体内核可以使用通用 Montgomery 归约。KoalaBear 为 $2^{31}-2^{24}+1$，Teddy Bear 为 $2^{31}+2^{30}+1$。普通素数 CRT 这一组按登记的模数对识别。 [Solinas 的低权重模数](https://cacr.uwaterloo.ca/techreports/1999/corr99-39.pdf) · [模素数与系数界](../reference/CUDA_NTT_PRIME_SELECTION.md)
+Solinas 型这一组按已登记素数的低权重形式识别，具体内核可以使用通用 Montgomery 归约。KoalaBear 为 $2^{31}-2^{24}+1$，Teddy Bear 为 $2^{31}+2^{30}+1$。普通素数 CRT 这一组按登记的模数对识别。 [Solinas 的低权重模数](https://cacr.uwaterloo.ca/techreports/1999/corr99-39.pdf) · [模素数与系数界](NTT_PRIME_SELECTION.md)
 
 以 BabyBear、KoalaBear、Teddy Bear、Polar Bear 为固定集合，按两两 CRT 模数乘积升序，KoalaBear + Teddy Bear 是第三对，对应 `13`。类型号逐项登记，已有的 `12` 继续指 Goldilocks + M61，今后增加素数也沿用已分配编号。 [生产配置](../../config/ecm_options.json#L1195) · [P−1 CRT 编号](../../src/cuda/stage1/ntt/pm1_crt.h#L7) · [PRPLL 编号](../../src/cuda/stage1/ntt/pm1_prpll.h#L7)
 
 ## Edwards Stage1 的 CRT 后端
 
-生产 CUDA Edwards 在 `ntt_convolution = "13"` 或 `"20"` 时使用对应后端，在 `auto` 下按实测吞吐比较 Goldilocks 与合法的 CRT 计划。两种后端复用曲线构造、48 倍 LCM 标量和 NAF。同一 Edwards NAF 检查点保存规范 `X/Y/Z` 和窗口，恢复时按当前类型重建字典频谱。异常点的 x-only 重放使用 Goldilocks，Stage2 接收同一种规范化保存点。 [调优与选型](../usage/TUNE.md#edwards-crt-调优) · [Stage1 工作流](../../src/cuda/stage1/ntt/workflow.cpp)
+生产 CUDA Edwards 通过 `[stage1] ntt_convolution` 显式选择 `"13"`、`"20"` 或 `"21"`。`auto` 按吞吐比较 Goldilocks、类型 13 和 20 的合法计划。类型 21 在同一长度的指数超过类型 20 四路融合上限、且仍满足自身四路融合上限时参与比较。两种类型同点数均能融合时优先类型 20。显式选择类型 21 的生产运行仍按自身算术容量选长。同一 Edwards NAF 检查点保存规范 `X/Y/Z` 和窗口，恢复时按当前类型重建字典频谱。各 CRT 后端共用曲线构造、48 倍 LCM 标量和 NAF。异常点的 x-only 重放使用 Goldilocks，Stage2 接收同一种规范化保存点。 [调优与选型](../usage/TUNE.md#edwards-crt-调优) · [Stage1 工作流](../../src/cuda/stage1/ntt/workflow.cpp)
 
-两种 CRT 后端沿用 Goldilocks 的 GPU 建表选择规则。GPU 生成正奇数倍点和分母乘积树，主机对实际余因子上的根求逆并检查因子。仿射化后的 `X`、`Y`、`dT`、`X+Y` 由同一 CUDA 流上的 CRT 打包和正变换直接写入频域字典。常规路径只传输种子和分母树根，遇到异常根时按需回读该曲线的分母。每项只变换一次，负 NAF 数字按坐标符号路由。GPU 构表工作区不足时，自动模式可用 GMP 并行构表。线程数受 worker CPU 亲和性、批量和可用主机内存限制，构表中可响应停止。 [GPU 构表](../../src/cuda/stage1/ntt/ladder.cu) · [CRT 字典接收](../../src/cuda/stage1/ntt/crt_edwards.cu) · [余因子检查](#stage1-已知因子与梅森承载)
+CRT 后端沿用 Goldilocks 的 GPU 建表选择规则。GPU 生成正奇数倍点和分母乘积树，主机对实际余因子上的根求逆并检查因子。仿射化后的 `X`、`Y`、`dT`、`X+Y` 由同一 CUDA 流上的 CRT 打包和正变换直接写入频域字典。常规路径只传输种子和分母树根，遇到异常根时按需回读该曲线的分母。每项只变换一次，负 NAF 数字按坐标符号路由。GPU 构表工作区不足时，自动模式可用 GMP 并行构表。线程数受 worker CPU 亲和性、批量和可用主机内存限制，构表中可响应停止。 [GPU 构表](../../src/cuda/stage1/ntt/ladder.cu) · [CRT 字典接收](../../src/cuda/stage1/ntt/crt_edwards.cu) · [余因子检查](#stage1-已知因子与梅森承载)
 
-两个残数以 8 字节频点保存。13 使用补零线性卷积，逆向 CRT 后块内完成整数进位，再按 $2^p\equiv1\pmod{2^p-1}$ 折叠。20 使用基域加权，支持二次幂和 $3\cdot 2^k$，逆向去权和 CRT 后直接做循环进位。两种计划先检查单乘积上界 $U<Q$，满足 $4U<Q$ 时在频域组合 Edwards 首层四路；紧容量形状先分别归约乘积再组装坐标。连续零列复用按长度缓存的 CUDA Graph，非零列绑定对应频域字典项。批量按频谱和建表工作区预算筛选。GPU 建表的临时工作区在主循环前释放。 [双模算术](../../src/cuda/stage1/ntt/crt32.cuh) · [原型与生产对照](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
+两个残数以 8 字节频点保存。13 使用补零线性卷积，逆向 CRT 后块内完成整数进位，再按 $2^p\equiv1\pmod{2^p-1}$ 折叠。20 和 21 使用基域加权，支持二次幂和 $3\cdot 2^k$，逆向去权和 CRT 后直接做循环进位。各计划先检查单乘积上界 $U<Q$，满足 $4U<Q$ 时在频域组合 Edwards 首层四路。紧容量形状先分别归约乘积再组装坐标。连续零列复用按长度缓存的 CUDA Graph，非零列绑定对应频域字典项。批量按频谱和建表工作区预算筛选。GPU 建表的临时工作区在主循环前释放。 [双模算术](../../src/cuda/stage1/ntt/crt32.cuh) · [原型与生产对照](../development/CUDA_WEIGHTED_CRT_DRAFT.md)
 
-线性 CUDA 路径把 digit 打包与第一层 radix-4 合并。输入最多占半个变换，首层直接使用两个可能含数据的四分区。逆变换后只对线性积的前 $2d-1$ 个系数去归一化并执行 CRT，limb 汇集也只读取该区间。 [打包与首层蝶形](../../src/cuda/stage1/ntt/crt32.cuh#L374) · [逆变换与重构](../../src/cuda/stage1/ntt/crt32.cuh#L546)
+线性 CUDA 路径把 digit 打包与第一层 radix-4 合并。输入最多占半个变换，首层直接使用两个可能含数据的四分区。逆变换后只对线性积的前 $2d-1$ 个系数去归一化并执行 CRT，limb 汇集也只读取该区间。 [打包与首层蝶形](../../src/cuda/stage1/ntt/crt32.cuh#L379) · [逆变换与重构](../../src/cuda/stage1/ntt/crt32.cuh#L551)
 
-加权 CUDA 路径在正变换首层读取并加权 digit。在逆变换尾层，每个蝶形对输出去权并做 CRT 重构，直接把整数系数写入共享内存，供后续 limb 汇集和循环进位使用。二次幂长度在 radix-4 蝶形融合，三倍长度在 radix-3 蝶形融合。四路频域组合与分开归约共用这两个变换入口。 [正向首层](../../src/cuda/stage1/ntt/crt32.cuh#L411) · [逆向尾层](../../src/cuda/stage1/ntt/crt32.cuh#L585)
+加权 CUDA 路径在正变换首层读取并加权 digit。在逆变换尾层，每个蝶形对输出去权并做 CRT 重构，直接把整数系数写入共享内存，供后续 limb 汇集和循环进位使用。二次幂长度在 radix-4 蝶形融合，三倍长度在 radix-3 蝶形融合。分开归约的计划还将频点乘法并入逆变换首层。奇数层的二次幂部分先做 radix-2，偶数层先做 radix-4，后者首层的三个旋转因子均为 1。 [正向首层](../../src/cuda/stage1/ntt/crt32.cuh#L417) · [逆向首尾融合](../../src/cuda/stage1/ntt/crt32.cuh#L590)
 
-类型 20 按长度和实际批量选择正向／逆向线程数。192 点正向使用 64 线程。至少 128 条曲线且满足每线程 limb 容量时，192／256 点使用 64／128 线程，384／512 点使用 128／128 线程。其余正向／逆向入口各自使用 256 线程。逆向使用与线程块大小一致的 CUB carry scan，诊断日志分别输出 `tile_threads` 和 `inverse_tile_threads`。[线程块选型](../../src/cuda/stage1/ntt/crt_edwards.cu#L529) · [块内进位](../../src/cuda/stage1/ntt/crt32.cuh#L459)
+类型 20、21 按长度和实际批量选择正向／逆向线程数。192 点正向使用 64 线程。至少 128 条曲线且满足每线程 limb 容量时，192／256 点使用 64／128 线程，384／512 点使用 128／128 线程。其余正向／逆向入口各自使用 256 线程。逆向使用与线程块大小一致的 CUB carry scan，诊断日志分别输出 `tile_threads` 和 `inverse_tile_threads`。[线程块选型](../../src/cuda/stage1/ntt/crt_edwards.cu#L541) · [块内进位](../../src/cuda/stage1/ntt/crt32.cuh)
 
 ### CRT 长度与最大指数
 
 类型 13 按 digit 位宽 $b$ 求最大 digit 数 $d=\min(\lfloor(L+1)/2\rfloor,\lfloor(Q-1)/(c(2^b-1)^2)\rfloor)$，再取允许位宽中最大的 $bd$。其中单乘积的 $c=1$，四路融合的 $c=4$。线性进位要保留 $2p+2$ 位，现有内核的进位容量进一步限制 $p\le53,247$。
 
-类型 20 从 $p=L$ 起使用连续范围。按精确加权系数上界 $U(p,L)$ 查找首个 $cU\ge Q$ 的指数，并取其前一位为上限。两种 $c$ 各自确定连续范围，超过四路上限且仍在单乘积范围内时使用分开归约。配置 `ntt_bits_per_word` 时，线性固定 $b$，加权限制 $p\le Lb$。日志输出单乘积上限 `ntt_max_exp`、融合上限 `ntt_fused_max_exp` 和实际计划的上限 `ntt_plan_max_exp`。 [长度推导与准入](../../include/ecm/stage1/edwards_crt_sizes.h)
+类型 20、21 从 $p=L$ 起使用连续范围。按各自的模数乘积和精确加权系数上界 $U(p,L)$ 查找首个 $cU\ge Q$ 的指数，并取其前一位为上限。两种 $c$ 各自确定连续范围，超过四路上限且仍在单乘积范围内时使用分开归约。配置 `ntt_bits_per_word` 时，线性固定 $b$，加权限制 $p\le Lb$。日志输出单乘积上限 `ntt_max_exp`、融合上限 `ntt_fused_max_exp` 和实际计划的上限 `ntt_plan_max_exp`。 [长度推导与准入](../../include/ecm/stage1/edwards_crt_sizes.h)
 
 | 类型 | NTT 点数 | 单乘积最大指数 | 四路融合最大指数 |
 | ---: | ---: | ---: | ---: |
@@ -55,6 +55,14 @@ Solinas 型这一组按已登记素数的低权重形式识别，具体内核可
 | 20 | 1024 | 26,548 | 25,524 |
 | 20 | 1536 | 39,348 | 37,812 |
 | 20 | 2048 | 52,073 | 50,025 |
+| 21 | 192 | 5,236 | 5,044 |
+| 21 | 256 | 6,932 | 6,676 |
+| 21 | 384 | 10,281 | 9,897 |
+| 21 | 512 | 13,609 | 13,097 |
+| 21 | 768 | 20,178 | 19,410 |
+| 21 | 1024 | 26,706 | 25,682 |
+| 21 | 1536 | 39,588 | 38,052 |
+| 21 | 2048 | 52,388 | 50,340 |
 
 ## CUDA 共用变换与调用边界
 

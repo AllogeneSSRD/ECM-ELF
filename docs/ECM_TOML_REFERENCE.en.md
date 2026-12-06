@@ -495,9 +495,9 @@ Bits per digit. Zero selects the widest exact linear packing or the shortest saf
 ntt_convolution = "auto"
 ```
 
-Type `string` · Range `[auto|linear|weighted|13|20|prpll-3161]` · Worker override `[worker.N] ntt_convolution` · Level `advanced`.
+Type `string` · Range `[auto|linear|weighted|13|20|21|prpll-3161]` · Worker override `[worker.N] ntt_convolution` · Level `advanced`.
 
-Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements. Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. Both CRT choices derive the Mersenne exponent limit from the transform length, digit width and coefficient bound. prpll-3161 (also 71) selects FFT3161 with automatic plan creation and batches selected from compatible measurements.
+Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements. Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. 21 selects 2683625473 + 3984986113 weighted CRT. Auto considers type 21 at lengths where it enables four-way fusion at a higher exponent than type 20. CRT exponent limits depend on length, digit width and the coefficient bound. prpll-3161 (also 71) selects FFT3161 with automatic plan creation and batches selected from compatible measurements.
 
 ### ntt_curve_init
 
@@ -515,7 +515,7 @@ Edwards CUDA NTT curve initialization. auto tries gpu[512K:], gwnum[64K:], gmp i
 ntt_length = 0
 ```
 
-Type `int` · Range `0, 2^k in [2,1048576], 192 or 384 (type 20), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)` · Worker override `[worker.N] ntt_length` · Level `advanced`.
+Type `int` · Range `0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)` · Worker override `[worker.N] ntt_length` · Level `advanced`.
 
 Transform length. Zero derives safe lengths or uses the exported PRPLL shape. Goldilocks lengths above 524288 are for P-1 only. Native radix-3 and radix-5 require weighted convolution. PRPLL supports 917504-point plans.
 

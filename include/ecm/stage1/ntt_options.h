@@ -8,7 +8,7 @@
 
 namespace ecm_stage1 {
 
-enum class NttConvolution { Automatic, Linear, Weighted, Prpll3161, Crt13, Crt20 };
+enum class NttConvolution { Automatic, Linear, Weighted, Prpll3161, Crt13, Crt20, Crt21 };
 enum class NttCurveInit { Automatic, Gmp, Gwnum, Gpu };
 struct NttCurveInitRule {
     NttCurveInit backend;
@@ -50,7 +50,12 @@ struct Stage1NttOptions {
     bool weighted() const { return convolution == NttConvolution::Weighted; }
     bool prpll3161() const { return convolution == NttConvolution::Prpll3161; }
     unsigned edwards_crt_type() const {
-        return convolution == NttConvolution::Crt13 ? 13 : convolution == NttConvolution::Crt20 ? 20 : 0;
+        switch (convolution) {
+            case NttConvolution::Crt13: return 13;
+            case NttConvolution::Crt20: return 20;
+            case NttConvolution::Crt21: return 21;
+            default: return 0;
+        }
     }
     unsigned pm1_batch_limit() const { return max_batch_pm1 ? max_batch_pm1 : max_batch; }
 };

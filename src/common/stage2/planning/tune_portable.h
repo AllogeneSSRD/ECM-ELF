@@ -163,10 +163,10 @@ inline constexpr const char *stage2_ntt_type="stage2_convolution";
 inline constexpr const char *linear_ntt_type="stage1_linear";
 inline constexpr const char *weighted_ntt_type="stage1_weighted";
 inline constexpr const char *edwards_prpll_ntt_type="stage1_prpll";
-inline constexpr const char *crt13_ntt_type="stage1_crt13", *crt20_ntt_type="stage1_crt20";
+inline constexpr const char *crt13_ntt_type="stage1_crt13", *crt20_ntt_type="stage1_crt20", *crt21_ntt_type="stage1_crt21";
 inline unsigned edwards_crt_type(const Fields &s) {
     const auto type=text(s,"ntt_type");
-    return type==crt13_ntt_type ? 13 : type==crt20_ntt_type ? 20 : 0;
+    return type==crt13_ntt_type ? 13 : type==crt20_ntt_type ? 20 : type==crt21_ntt_type ? 21 : 0;
 }
 inline constexpr const char *stage1_graph_ntt_kind="stage1_graph_replay";
 inline constexpr const char *stratified_naf_kind="stage1_naf_stratified";
@@ -180,7 +180,7 @@ inline bool is_runtime_stage1_ntt(const Fields &s) {
 inline bool is_stage1_ntt(const Fields &s) {
     if(!s.count("ntt_type"))return false;
     const auto type=text(s,"ntt_type");
-    return type==linear_ntt_type || type==weighted_ntt_type || type==crt13_ntt_type || type==crt20_ntt_type;
+    return type==linear_ntt_type || type==weighted_ntt_type || edwards_crt_type(s);
 }
 inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     validate_provenance(s);
@@ -202,7 +202,7 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
             throw std::runtime_error("invalid Edwards CRT Stage1 NTT packing");
         // Weighted rows can cover a higher digit width than the measurement. The
         // advertised cap must be a whole digit-width limit or the pipeline ceiling.
-        const auto bpw_limit=crt==20 ? unsigned((cap+n-1)/n) : unsigned(bpw);
+        const auto bpw_limit=is_edwards_weighted_crt(crt) ? unsigned((cap+n-1)/n) : unsigned(bpw);
         if (cap!=edwards_crt_max_exp(crt,unsigned(n),bpw_limit,flow!=0))
             throw std::runtime_error("invalid Edwards CRT Stage1 NTT max_exp");
     }
