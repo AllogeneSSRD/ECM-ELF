@@ -62,8 +62,8 @@ void App::notify_group_order(){
     ++group_order_completions;
     std::string message=ui::text(group_order_success?"go.finished":"go.failed",zh);
     if(!group_order_success){
-        const auto status=group_order_job.result.get("status").text();
-        if(!status.empty())message+=" · "+std::string(ui::text(("go.status."+status).c_str(),zh));
+        const auto result_status=group_order_job.result.get("status").text();
+        if(!result_status.empty())message+=" · "+std::string(ui::text(("go.status."+result_status).c_str(),zh));
         else if(!group_order_job.error.empty())message+=" · "+group_order_job.error;
     }
     toast(message,!group_order_success,true);
@@ -459,12 +459,12 @@ void App::tick(const SYSTEMTIME& local_time) {
     for(const auto& worker:controller.workers())if(worker.stage2){
         const auto device=gpu_details.get(worker.device).uuid;
         stage2_history_.observe(worker,device);
-        const auto& status=worker.stage2_status;
+        const auto& stage2_status=worker.stage2_status;
         auto& views=stage2_views_[worker.index];
         for(auto it=views.begin();it!=views.end();)
-            if(it->first&&it->first!=status.current&&!status.curves.count(it->first))it=views.erase(it);else ++it;
-        for(const auto* stage:status.visible_curves()){
-            auto& view=views[status.queue_events?stage->current:0];
+            if(it->first&&it->first!=stage2_status.current&&!stage2_status.curves.count(it->first))it=views.erase(it);else ++it;
+        for(const auto* stage:stage2_status.visible_curves()){
+            auto& view=views[stage2_status.queue_events?stage->current:0];
             const auto curve=stage->save+"|"+std::to_string(stage->current)+"|"+std::to_string(stage->record)+"|"+std::to_string(stage->sigma);
             if(view.clock_curve!=curve||view.phase!=stage->phase){view.clock_curve=curve;view.phase=stage->phase;view.phase_at=view.batch_at=now;view.batch=stage->batch;}
             if(view.batch!=stage->batch){view.batch=stage->batch;view.batch_at=now;}
@@ -986,8 +986,7 @@ std::string App::worker_summary(const ecmgui::WorkerView& worker,bool zh)const {
         const auto threads=ui::worker_cpu_threads(worker);
         if(!threads.pe.empty())summary+=threads.pe+" "+threads.smt;
         const auto ratio=worker_b2_ratios_.find(worker.index);
-        const auto& status=worker.stage2_status;
-        for(const auto* curve:status.visible_curves()){
+        for(const auto* curve:worker.stage2_status.visible_curves()){
             const auto construction=ui::stage2_construction(*curve,ratio==worker_b2_ratios_.end()?0:ratio->second,zh);
             summary+="\n"+construction;
         }
@@ -1459,10 +1458,10 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
         ImGui::PopTextWrapPos();
         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s\n%s",active_worker->task.c_str(),ui::worker_phase(*active_worker,zh).c_str());
         if(active_worker->stage2){
-            const auto& status=active_worker->stage2_status;
-            const bool paired=status.workers==2;
+            const auto& stage2_status=active_worker->stage2_status;
+            const bool paired=stage2_status.workers==2;
             if(paired)ImGui::TextDisabled("%s",ui::text("stage2.paired",zh));
-            for(const auto* curve:status.visible_curves()){
+            for(const auto* curve:stage2_status.visible_curves()){
                 const auto shape=ui::stage2_shape(*curve);
                 if(!paired){
                     if(!shape.empty()){

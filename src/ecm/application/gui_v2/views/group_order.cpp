@@ -101,8 +101,8 @@ void App::draw_group_order(bool zh){
         ui::secondary_text(size.c_str());
         // Path resolution belongs to the snapshot; compare the editable mathematical identity.
         if(snapshot.factor!=group_order_input.factor||snapshot.sigma!=group_order_input.sigma||snapshot.profile!=group_order_input.profile)ui::secondary_text(ui::text("go.stale",zh));
-        const std::string status=ui::text(("go.status."+r.get("status").text()).c_str(),zh);
-        const std::string summary=status+" | "+r.get("backend").text()+" | "+ui::text(r.get("all_proven").scalar=="true"?"go.proven":r.get("status").text()=="complete"?"go.conditional":"go.incomplete",zh);
+        const std::string result_status=ui::text(("go.status."+r.get("status").text()).c_str(),zh);
+        const std::string summary=result_status+" | "+r.get("backend").text()+" | "+ui::text(r.get("all_proven").scalar=="true"?"go.proven":r.get("status").text()=="complete"?"go.conditional":"go.incomplete",zh);
         ImGui::TextWrapped("%s",summary.c_str());
         if(ImGui::IsItemHovered()){
             ImGui::BeginTooltip();ImGui::Text("%s: %s",ui::text("go.primality",zh),ui::text(("go.primality."+r.get("modulus_primality").text()).c_str(),zh));
@@ -110,7 +110,7 @@ void App::draw_group_order(bool zh){
             if(!r.get("native_failure").text().empty())ImGui::TextWrapped("%s",r.get("native_failure").text().c_str());
             if(!r.get("fallback").text().empty())ImGui::TextWrapped("%s: %s",ui::text("go.fallback",zh),r.get("fallback").text().c_str());ImGui::EndTooltip();
         }
-        group_order_copy=std::string(composite?"n = ":"p = ")+snapshot.factor+" | sigma = "+snapshot.sigma+" | "+ui::curve_presets[snapshot.profile].label+"\n"+size+"\n"+status+" | "+r.get("backend").text()+"\n";
+        group_order_copy=std::string(composite?"n = ":"p = ")+snapshot.factor+" | sigma = "+snapshot.sigma+" | "+ui::curve_presets[snapshot.profile].label+"\n"+size+"\n"+result_status+" | "+r.get("backend").text()+"\n";
         std::string output;
         const auto show_order=[&](const go_json::Value& value,bool is_point,bool computed){
             const std::string first=std::string(ui::text(is_point?"go.point_order":"go.group_order",zh))+": "+(computed?value.get(is_point?"point_order":"group_order").text():ui::text("go.incomplete",zh));

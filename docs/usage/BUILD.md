@@ -18,7 +18,7 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 
 直接调用 PowerShell 时，使用 `tools/build/build_local.ps1 -Component All|Cpu|OpenCl|Cuda|GuiV2` 选择同样的组合。CUDA 使用 `-CudaRoot`，OpenCL 使用 `-OpenClRoot`，GUI v2 使用 `-OpenSslRoot`。宿主构建需要 MSVC x64、GMP-ECM 源码、OpenMP 和本地 GMP。GWNUM 使用 `.refactor/p95v3106b01.source/gwnum` 中的厂家头文件与库，本地完整诊断需要 PARI 运行时。 [GWNUM 构建](#cpu-stage1-本地-gwnum-316) · [PARI 依赖](#共享-pari-诊断依赖)
 
-组件对象保存在 `build_local/<组件>/objects/<profile>/`。profile 由工具链、GMP 和该后端的编译参数决定。Ninja 可用时主机及 GPU 模块使用 Ninja，其他情况使用 NMake。完整入口和子入口使用相同 profile，改变 `-Jobs`、`-VerifyJobs` 或 `-OutputInterval` 时复用对象。默认使用 8 个载荷检查线程，每检查 10 个文件输出进度。组件日志位于 `build_local/logs/`，部署的文件摘要记录于各输出目录内的 `build-manifest.json`。完整构建另写 `build_local/local-build.json`。
+组件对象保存在 `build_local/<组件>/objects/<profile>/`。profile 由工具链、GMP 和该后端的编译参数决定。Ninja 可用时主机及 GPU 模块使用 Ninja，其他情况使用 NMake。完整入口和子入口使用相同 profile，改变 `-Jobs`、`-VerifyJobs` 或 `-OutputInterval` 时复用对象。默认使用 8 个载荷检查线程，每检查 10 个文件输出进度。本机构建按 UTF-8 读取编译器输出，组件日志位于 `build_local/logs/`。部署的文件摘要记录于各输出目录内的 `build-manifest.json`。完整构建另写 `build_local/local-build.json`。
 
 首次部署创建 `ecm.toml` 和 `worktodo.txt`，已有工作文件继续保留。初始工作流默认使用 CPU Stage1。CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--target gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
 

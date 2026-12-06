@@ -83,12 +83,18 @@ function Invoke-EcmLocalBatch([string]$Directory, [string]$Name, [string[]]$Comm
         [Text.UTF8Encoding]::new($false))
     $log = Join-Path $logs "$Name.log"
     $savedPreference = $ErrorActionPreference
+    $savedEncoding = [Console]::OutputEncoding
     try {
         $ErrorActionPreference = 'Continue'
+        # PowerShell opens the native output pipe before the batch runs chcp.
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
         & cmd.exe /d /c $batch 2>&1 | ForEach-Object { $line=$_.ToString(); Write-Host $line; $line } |
             Out-File -LiteralPath $log -Encoding UTF8
         $code = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $savedPreference }
+    } finally {
+        [Console]::OutputEncoding = $savedEncoding
+        $ErrorActionPreference = $savedPreference
+    }
     if ($code) { throw "Local $Name failed ($code). See $log" }
 }
 
