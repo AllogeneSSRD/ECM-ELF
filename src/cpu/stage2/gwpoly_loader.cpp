@@ -21,6 +21,7 @@ struct Plugin {
     const ecm_gw_stage2_api_v5* api_v5{};
     const ecm_gw_stage2_api_v6* api_v6{};
     const ecm_gw_fft_api* fft{};
+    ecm_gw_eds_run_fn eds{};
     std::string error;
 #ifdef _WIN32
     Plugin() {
@@ -30,6 +31,7 @@ struct Plugin {
         auto path = std::filesystem::path(executable).parent_path() / L"gwnum.dll";
         module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) { error = "Cannot load adjacent gwnum.dll, Windows error " + std::to_string(GetLastError()); return; }
+        eds = reinterpret_cast<ecm_gw_eds_run_fn>(GetProcAddress(module, "ecm_gw_eds_run_v1"));
         auto get = reinterpret_cast<ecm_gw_stage2_get_api_fn>(GetProcAddress(module, "ecm_gw_stage2_get_api"));
         auto table = get ? get(1) : nullptr;
         if (!table || table->abi != 1 || table->size < sizeof(*table) || !table->version ||
@@ -88,6 +90,28 @@ std::vector<uint32_t> encode(mpz_srcptr z, uint32_t words) {
 }
 }
 const char* load_error() { return plugin().api ? nullptr : plugin().error.c_str(); }
+const char* eds_load_error() {
+    if (const auto missing=load_error()) return missing;
+    return plugin().eds ? nullptr : "gwnum.dll lacks the GWNUM EDS-BGS v1 entry point";
+}
+
+ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr a24,
+                         uint64_t lower, uint64_t upper, const Options& o, ecm_gw_eds_stats& stats) {
+    if (const auto missing=eds_load_error()) throw std::runtime_error(missing);
+    if (mpz_sgn(x)<0 || mpz_cmp(x,n)>=0 || mpz_sgn(a24)<0 || mpz_cmp(a24,n)>=0)
+        throw std::invalid_argument("Invalid GWNUM EDS input");
+    const auto words=word_count(n);
+    auto modulus=encode(n,words), point=encode(x,words), curve=encode(a24,words);
+    std::vector<uint32_t> output(words);
+    const ecm_gw_stage2_request request{words,o.threads,o.check,lower,upper,o.d,o.exponent,
+        o.memory_mib,modulus.data(),point.data(),curve.data(),o.stop};
+    char error[512]{};
+    const auto rc=plugin().eds(&request,output.data(),&stats,error,sizeof(error));
+    if (rc<0) throw std::runtime_error(error[0]?error:"GWNUM EDS calculation failed");
+    if (rc==ECM_EDS_FACTOR) mpz_import(factor,words,-1,4,0,0,output.data());
+    if (rc>ECM_EDS_STOPPED) throw std::runtime_error("Invalid GWNUM EDS result");
+    return static_cast<ecm_eds_result>(rc);
+}
 unsigned stage2_abi() { return plugin().api_v6 ? 6 : plugin().api_v5 ? 5 : plugin().api_v4 ? 4 : plugin().api_v3 ? 3 : plugin().api_v2 ? 2 : plugin().api ? 1 : 0; }
 const ecm_gw_fft_api* fft_api() { return plugin().fft; }
 const char* version() { return api().version; }

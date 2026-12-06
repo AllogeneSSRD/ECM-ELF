@@ -24,6 +24,9 @@ foreach(_shared
     src/common/stage2/queue_paths.h
     src/io/worktodo.cpp
     src/io/stage2_checkpoint.cpp
+    src/cpu/stage2/eds.c
+    src/cpu/stage2/eds.h
+    src/cpu/stage2/eds_gw_core.inc
     src/cpu/stage2/gwpoly_loader.cpp
     src/cpu/gwnum/gwnum_curve.cpp
     src/common/stage1/edwards/initialize.h
@@ -48,6 +51,7 @@ if(ECM_CPU_GW_POLY)
     set(ECM_GWNUM_ROOT "${_ecm_repo}/.refactor/p95v3106b01.source/gwnum" CACHE PATH "GWNUM/polymult include and x64 libraries")
     set(_ecm_gw_identity "")
     foreach(_file "${_ecm_repo}/src/cpu/stage2/gwpoly.cpp" "${_ecm_repo}/src/cpu/stage2/gwpoly.h"
+                  "${_ecm_repo}/src/cpu/stage2/eds_gw_core.inc"
                   "${ECM_GWNUM_ROOT}/gwnum64.lib" "${ECM_GWNUM_ROOT}/polymult64.lib")
         file(SHA256 "${_file}" _ecm_hash)
         string(APPEND _ecm_gw_identity "${_ecm_hash}")

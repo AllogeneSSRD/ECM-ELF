@@ -1,0 +1,191 @@
+"""Validate CPU EDS on completed Edwards points with a prime-by-prime oracle."""
+
+import argparse
+import ctypes
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from test_edwards_gpu_pipeline import checksum, stage1, mont
+
+
+def save_point(path, n, b1, sigma=17):
+    a24, x, z = stage1(n, sigma, b1)
+    u = x * pow(z, -1, n) % n
+    check = checksum(n, u, sigma, b1, "POINT")
+    path.write_text(f"METHOD=ECM-EDWARDS-AM; VERSION=1; SCALAR=48LCM; SIGMA={sigma}; B1={b1}; "
+                    f"N={n:#x}; X={u:#x}; STATUS=POINT; CHECKSUM={check};\n", encoding="ascii")
+    return a24, u
+
+
+def prime_product(n, u, a24, lower, upper):
+    product = 1
+    for q in range(lower, upper + 1):
+        if any(q % d == 0 for d in range(2, math.isqrt(q) + 1)):
+            continue
+        _, z = mont.ladder(q, u, 1, a24, n)
+        product = product * z % n
+    return math.gcd(product, n)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--combined", action="store_true", help="Invoke the unified ecm.exe host")
+    parser.add_argument("--backend", choices=("eds", "eds-gw"), default="eds")
+    args = parser.parse_args()
+    root, exe = args.output.resolve(), args.exe.resolve(strict=True)
+    root.mkdir(parents=True)
+    config = root / "ecm.toml"
+    config.write_text("config_version = 4\n[stage2]\nb2_round_chain = false\n", encoding="ascii")
+    clean = root / "clean.save"
+    factor = root / "factor.save"
+    n = (1 << 127) - 1
+    save_point(clean, n, 20)
+    target = 10007 * n
+    a24, u = save_point(factor, target, 20)
+    assert prime_product(target, u, a24, 100, 134) == 10007
+    assert prime_product(target, u, a24, 20, 100) == 1
+    rows = []
+    entry = [exe, "stage2", "--target", "cpu"] if args.combined else [exe]
+
+    def run(name, save, b2, *extra, status="NF", expected=0, factor_value=None, event=None,
+            stop_after=None):
+        output = root / f"{name}.jsonl"
+        submission = root / f"{name}.submission"
+        cmd = [*entry, "--config", config, "--backend", args.backend, "--save", save,
+               "--b2", str(b2), "--results", output, "--submission", submission,
+               *(str(v) for v in extra)]
+        if event:
+            cmd += ["--stop-handle", str(event)]
+        if stop_after:
+            with subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  close_fds=False) as proc:
+                prefix = bytearray()
+                for line in proc.stdout:
+                    prefix.extend(line)
+                    if line.startswith(stop_after):
+                        assert ctypes.windll.kernel32.SetEvent(ctypes.c_void_p(event))
+                        break
+                output_bytes = bytes(prefix) + proc.communicate(timeout=120)[0]
+                assert stop_after in prefix, output_bytes
+        else:
+            proc = subprocess.run(cmd, cwd=root, capture_output=True, timeout=120,
+                                  close_fds=not event)
+            output_bytes = proc.stdout + proc.stderr
+        (root / f"{name}.log").write_bytes(output_bytes)
+        assert proc.returncode == expected, (name, proc.returncode, output_bytes)
+        assert not submission.exists(), name
+        if expected:
+            assert not output.exists(), name
+        else:
+            results = [json.loads(line) for line in output.read_bytes().splitlines()]
+            assert results and all(row["status"] == status for row in results), (name, results)
+            for row in results:
+                details = row["stage2-engine"]
+                assert details["backend"] == args.backend and details["coverage"] == "eds-padded-wheel"
+                if args.backend == "eds-gw":
+                    assert details["ntt-length"] == 0 and details["rns-primes"] == 0
+                if factor_value:
+                    assert row["stage"] == 2 and row["factors"] == [str(factor_value)], row
+            rows.append((name, results))
+        print("PASS", name, flush=True)
+        return output_bytes
+
+    run("serial", clean, 10**6, "--d", 210)
+    run("threaded", clean, 10**6, "--d", 210, "--threads", 4)
+    run("interval", factor, "100-134", "--d", 30, status="F", factor_value=10007)
+    run("final_shift_factor", factor, "100-134", "--d", 6, status="F", factor_value=10007)
+    assert rows[-1][1][0]["stage2-engine"]["ntt-length"] == 0
+    wide_factor = root / "wide-factor.save"
+    save_point(wide_factor, 10007 * ((1 << 19937) - 1), 20)
+    run("wide_ntt_factor", wide_factor, "100-4000", "--d", 6, status="F", factor_value=10007)
+    details = rows[-1][1][0]["stage2-engine"]
+    if args.backend == "eds":
+        assert details["rns-primes"] > 0
+    else:
+        assert details["polymult-length"] > 0 and details["fft-length"] > 0
+    # D = 2 * 11 * 23 has a five-element summand after the eleven-element
+    # summand. The two positive shifts from that home window share a spectrum.
+    reused = run("shared_home_spectrum", factor, "100-134", "--d", 506,
+                 status="F", factor_value=10007)
+    if args.backend == "eds":
+        assert b", 1 home spectrum reuses" in reused, reused
+    else:
+        single = run("shared_gw_spectrum", clean, 10**6, "--d", 210, "--gw-check")
+        details = rows[-1][1][0]["stage2-engine"]
+        assert details["checked-values"] > 0 and details["spectrum-reuses"] > 0, details
+        multiple = run("parallel_gw_spectrum", clean, 10**6, "--d", 210, "--gw-check", "--threads", 4)
+        parallel = rows[-1][1][0]["stage2-engine"]
+        assert parallel["polymult-length"] == details["polymult-length"]
+        assert parallel["checked-values"] == details["checked-values"]
+        assert re.search(rb"EDS GWNUM helpers: [1-9][0-9]* chain groups", multiple), multiple
+        fingerprint = re.compile(rb"EDS GWNUM accumulator ([0-9a-f]{16})")
+        assert fingerprint.search(single)[1] == fingerprint.search(multiple)[1], (single, multiple)
+        override = root / "memory.toml"
+        override.write_text("config_version = 4\n[stage2]\ncpu_memory_mib = 96\n", encoding="ascii")
+        for cfg, extra, expected in ((config, [], 4096), (override, [], 96),
+                                     (override, ["--memory-mib", "128"], 128)):
+            cmd = [*entry, "--backend", args.backend, "--save", clean, "--b2", "10000",
+                   "--dry-run", "--config", cfg, *extra]
+            proc = subprocess.run(cmd, cwd=root, capture_output=True, timeout=60)
+            assert proc.returncode == 0 and f"memory_mib={expected} ".encode() in proc.stdout, proc
+        print("PASS gw_budget_precedence", flush=True)
+    recovered = run("grouped_chain_nonunit", factor, "26670-34440", "--d", 210,
+                    status="F", factor_value=10007)
+    assert b"10007 revealed by an inversion (progression (chains))" in recovered, recovered
+    if args.backend == "eds-gw":
+        recovered = run("parallel_chain_nonunit_replay", factor, "26670-120000", "--d", 210,
+                        "--threads", 4, status="F", factor_value=10007)
+        assert re.search(rb", [1-9][0-9]* serial replays", recovered), recovered
+    run("padding", factor, 100, "--d", 30, status="F", factor_value=10007)
+    run("wheel_prime", factor, "100-134", "--d", 254, status="F", factor_value=10007)
+    run("past_factor", factor, "320-370", "--d", 30)
+    square_factor = root / "square-factor.save"
+    save_point(square_factor, 10007 * target, 20)
+    run("repeated_factor", square_factor, "1000-1300", "--d", 254, status="F", factor_value=10007)
+    saturated = root / "saturated.save"
+    save_point(saturated, 10007, 20)
+    run("saturated", saturated, "100-134", "--d", 6, expected=1)
+    run("large_giant_index", clean, "70000000000-70000000600", "--d", 30)
+    assert rows[-1][1][0]["stage2-engine"]["giant-first"] > 2**31
+    run("large_giant_index_ntt", clean, "70000000000-70000030000", "--d", 30)
+    late_ntt = rows[-1][1][0]["stage2-engine"]
+    assert late_ntt["giant-first"] > 2**31
+    assert late_ntt["ntt-length" if args.backend == "eds" else "polymult-length"] > 0
+    run("bad_d", clean, 10**6, "--d", 18, expected=1)
+    run("forced_over_budget", clean, 10**8, "--d", 930930, "--memory-mib", 1, expected=1)
+    repeated = root / "repeated.save"
+    repeated.write_bytes(clean.read_bytes() * 2)
+    run("batch", repeated, 10**4, "--curves", 2)
+    assert len(rows[-1][1]) == 2
+    run("repeat_same_request", repeated, 10**4, "--curves", 2)
+    assert len(rows[-1][1]) == 2
+    if sys.platform == "win32":
+        kernel = ctypes.windll.kernel32
+        kernel.CreateEventW.restype = ctypes.c_void_p
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        event = kernel.CreateEventW(None, True, True, None)
+        assert event
+        try:
+            os.set_handle_inheritable(event, True)
+            run("stop", clean, 10**8, expected=130, event=event)
+            assert kernel.ResetEvent(ctypes.c_void_p(event))
+            run("stop_in_stage2", clean, 10**10, expected=130, event=event, stop_after=b"EDS stage 2:")
+            if args.backend == "eds-gw":
+                assert kernel.ResetEvent(ctypes.c_void_p(event))
+                run("stop_after_parallel_build", clean, 10**8, "--d", 2310, "--threads", 4,
+                    expected=130, event=event, stop_after=b"EDS: building Theta_Z")
+        finally:
+            kernel.CloseHandle(event)
+    assert not list(root.glob(".ecm_ckpt_stage2_direct_*"))
+    (root / "summary.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

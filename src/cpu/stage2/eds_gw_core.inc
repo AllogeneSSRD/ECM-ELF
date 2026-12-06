@@ -1,0 +1,399 @@
+// Built in gwpoly.cpp so both CPU Stage 2 engines share the same GWNUM context.
+namespace ecm_gwpoly {
+namespace gw_eds_core {
+using mpres_t = gwnum[1];
+using eds_ref = gwnum*;
+using spv_size_t = size_t;
+
+struct eds_modulus {
+    mpz_srcptr orig_modulus;
+    double residue_bytes;
+    Context* context = nullptr;
+    gwhandle* arithmetic = nullptr;
+    bool speculative = false;
+    const void* plan = nullptr;
+    gwnum scratch = nullptr, zero = nullptr;
+    Integer value;
+    std::vector<uint32_t> binary;
+    size_t parallel_chains = 0, parallel_vectors = 0, chain_replays = 0;
+    double chain_seconds = 0, vector_seconds = 0;
+    uint64_t poly_calls = 0;
+};
+using mpmod_t = eds_modulus*;
+struct curve { mpres_t x, y, A; };
+
+static mpres_t* gw_vector(mpmod_t m, size_t n) {
+    auto v = gwalloc_array(m->arithmetic, std::max<size_t>(1,n));
+    if (!v) throw std::bad_alloc();
+    return reinterpret_cast<mpres_t*>(v);
+}
+static void mpres_init(eds_ref r, mpmod_t m) {
+    *r = gwalloc(m->arithmetic);
+    if (!*r) throw std::bad_alloc();
+}
+static void mpres_clear(eds_ref r, mpmod_t m) { gwfree(m->arithmetic,*r); }
+static void mpres_set(eds_ref r, const gwnum* a, mpmod_t m) {
+    if (r!=a) gwcopy(m->arithmetic,*a,*r);
+}
+static void mpres_set_ui(eds_ref r, uint64_t a, mpmod_t m) { u64togw(m->arithmetic,a,*r); }
+static void mpres_set_z(eds_ref r, mpz_srcptr a, mpmod_t m) {
+    size_t count=0;
+    mpz_export(m->binary.data(),&count,-1,4,0,0,a);
+    if (count) binarytogw(m->arithmetic,m->binary.data(),static_cast<uint32_t>(count),*r);
+    else u64togw(m->arithmetic,0,*r);
+}
+static void residue_swap(eds_ref a, eds_ref b) { std::swap(*a,*b); }
+
+static constexpr int keep_pair = GWMUL_FFT_S12 | GWMUL_STARTNEXTFFT;
+static void mpres_mul(eds_ref r, eds_ref a, eds_ref b, mpmod_t m) {
+    gwmul3(m->arithmetic,*a,*b,*r,keep_pair);
+}
+static void mpres_mul_read(eds_ref r, eds_ref a, eds_ref b, mpmod_t m) {
+    gwmul3(m->arithmetic,*a,*b,*r,GWMUL_PRESERVE_S1|GWMUL_PRESERVE_S2|GWMUL_STARTNEXTFFT);
+}
+static void mpres_sqr(eds_ref r, eds_ref a, mpmod_t m) {
+    gwsquare2(m->arithmetic,*a,*r,GWMUL_FFT_S1|GWMUL_STARTNEXTFFT);
+}
+static void gw_diff_prod(mpmod_t m, eds_ref r, eds_ref a, eds_ref b, eds_ref c, eds_ref d) {
+    gwmulmulsub5(m->arithmetic,*a,*b,*c,*d,*r,GWMUL_FFT_S1234|GWMUL_STARTNEXTFFT);
+}
+static void mpres_add(eds_ref r, eds_ref a, eds_ref b, mpmod_t m) {
+    auto& gw=*m->arithmetic;
+    gwfft(&gw,*a,*a);
+    if (a!=b) gwfft(&gw,*b,*b);
+    gwadd3o(&gw,*a,*b,*r,a==b?GWADD_SQUARE_INPUT|GWADD_NON_RANDOM_DATA:GWADD_MUL_INPUT);
+}
+static void mpres_sub(eds_ref r, eds_ref a, eds_ref b, mpmod_t m) {
+    auto& gw=*m->arithmetic;
+    gwfft(&gw,*a,*a);
+    if (a!=b) gwfft(&gw,*b,*b);
+    gwsub3o(&gw,*a,*b,*r,GWADD_MUL_INPUT);
+}
+static void mpres_neg(eds_ref r, eds_ref a, mpmod_t m) {
+    mpres_sub(r,&m->zero,a,m);
+}
+static void mpres_mul_ui(eds_ref r, eds_ref a, unsigned long b, mpmod_t m) {
+    auto& gw=*m->arithmetic;
+    gwunfft(&gw,*a,*r);
+    gwsmallmul(&gw,static_cast<double>(b),*r);
+}
+static void export_residue(mpmod_t m, const gwnum* a) {
+    gwunfft(m->arithmetic,*a,m->scratch);
+    const auto len=gwtobinary(m->arithmetic,m->scratch,m->binary.data(),static_cast<uint32_t>(m->binary.size()));
+    if (len<0) throw std::runtime_error("GWNUM EDS residue conversion failed");
+    mpz_import(m->value.v,static_cast<size_t>(len),-1,4,0,0,m->binary.data());
+    mpz_mod(m->value.v,m->value.v,m->orig_modulus);
+}
+static int mpres_invert(eds_ref r, const gwnum* a, mpmod_t m) {
+    export_residue(m,a);
+    if (!mpz_invert(m->value.v,m->value.v,m->orig_modulus)) return 0;
+    mpres_set_z(r,m->value.v,m);
+    return 1;
+}
+static void mpres_gcd(mpz_ptr out, eds_ref a, mpmod_t m) {
+    export_residue(m,a);
+    mpz_gcd(out,m->value.v,m->orig_modulus);
+}
+static void gcd_cofactor(mpmod_t m, mpz_ptr out, eds_ref a, mpz_srcptr live) {
+    export_residue(m,a);
+    mpz_gcd(out,m->value.v,live);
+}
+
+// The circular wrap at length L can affect only the n-1 discarded low coefficients.
+static bool gw_middle(mpmod_t m, gwarray out, gwarray source, gwarray* prepared,
+                      size_t* prepared_length, size_t n, gwarray kernel,
+                      size_t count, size_t length, bool cache) {
+    auto& c=*m->context;
+    const auto kernel_size=n+count-1;
+    const bool circular=n+kernel_size-1>length;
+    const int wrap=circular?POLYMULT_CIRCULAR:0;
+    const bool full=cache && circular && kernel_size==length && length>=256;
+    polymult_set_num_threads(&c.pm,length>=256?c.pm.max_num_threads:1);
+    const bool reuse=full && *prepared && *prepared_length==length;
+    if (full && !reuse) {
+        gwfree_array(&c.gw,*prepared);
+        *prepared=polymult_preprocess(&c.pm,source,n,kernel_size,length,
+                                      POLYMULT_CIRCULAR|POLYMULT_PRE_FFT);
+        if (!*prepared) throw std::bad_alloc();
+        *prepared_length=length;
+    }
+    polymult2(&c.pm,full?*prepared:source,n,kernel,kernel_size,out,count,nullptr,
+              circular?length:0,n-1,wrap|POLYMULT_MULMID|POLYMULT_NEXTFFT);
+    ++m->poly_calls;
+    if (c.o.check) {
+        Integer expected, a;
+        for (size_t i=0; i<count; i+=std::max<size_t>(1,count-1)) {
+            mpz_set_ui(expected.v,0);
+            for (size_t j=0; j<n; ++j) {
+                export_residue(m,source+j);
+                mpz_set(a.v,m->value.v);
+                export_residue(m,kernel+i+n-1-j);
+                mpz_addmul(expected.v,a.v,m->value.v);
+            }
+            mpz_mod(expected.v,expected.v,m->orig_modulus);
+            export_residue(m,out+i);
+            if (mpz_cmp(expected.v,m->value.v)!=0)
+                throw std::runtime_error("GWNUM EDS middle coefficient disagrees with GMP");
+            ++c.stats.checked_values;
+        }
+    }
+    if (gw_test_for_error(&c.gw) || gw_get_maxerr(&c.gw)>0.40)
+        throw std::runtime_error("GWNUM EDS polynomial arithmetic failed roundoff checking");
+    return reuse;
+}
+static long cputime() {
+    return static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        Clock::now().time_since_epoch()).count() % (1u<<30));
+}
+static long realtime() { return cputime(); }
+static long elltime(long a,long b) { return (b-a+(1u<<30)) % (1u<<30); }
+enum { OUTPUT_ERROR, OUTPUT_NORMAL, OUTPUT_VERBOSE };
+template<typename... Args>
+static void outputf(int level, const char* format, Args... args) {
+    auto* stream=level==OUTPUT_ERROR?stderr:stdout;
+    gmp_fprintf(stream,format,args...);
+    std::fflush(stream);
+}
+
+// The C core owns its coefficient arrays through GWNUM. Track its small C
+// allocations as well so a failed GWNUM allocation cannot strand pointer tables.
+class PointerTables {
+    std::vector<void*> tables;
+public:
+    ~PointerTables() { for (auto p:tables) std::free(p); }
+    void* make(size_t size, bool clear=false) {
+        void* p=clear?std::calloc(1,size):std::malloc(size);
+        if (!p) throw std::bad_alloc();
+        try { tables.push_back(p); } catch (...) { std::free(p); throw; }
+        return p;
+    }
+    void release(void* p) {
+        if (!p) return;
+        auto position=std::find(tables.begin(),tables.end(),p);
+        if (position!=tables.end()) tables.erase(position);
+        std::free(p);
+    }
+};
+static thread_local PointerTables* tables;
+
+struct ActiveTables {
+    PointerTables* previous;
+    explicit ActiveTables(PointerTables* active):previous(tables){tables=active;}
+    ~ActiveTables(){tables=previous;}
+};
+
+struct eds_s;
+template<class Function>
+static int run_ranges(eds_s*, size_t, size_t, bool, const Function&);
+
+#define ECM_EDS_GW_CORE
+#define ECM_NO_FACTOR_FOUND 0
+#define ECM_ERROR -1
+#define ECM_FACTOR_FOUND_STEP2 2
+#define MIN(a,b) ((a)<(b)?(a):(b))
+#define MAX(a,b) ((a)>(b)?(a):(b))
+#define ASSERT_ALWAYS(cond) do { if (!(cond)) throw std::logic_error("GWNUM EDS invariant: " #cond); } while (0)
+#define residue_gcd(E,f,a,n) gcd_cofactor((E)->mod,f,a,n)
+#define malloc(size) tables->make(size)
+#define calloc(n,size) tables->make((n)*(size),true)
+#define free(p) tables->release(p)
+#include "eds.c"
+#undef free
+#undef calloc
+#undef malloc
+#undef ASSERT_ALWAYS
+#undef residue_gcd
+#undef ECM_EDS_GW_CORE
+
+// The same helpers and per-thread GWNUM clones serve polynomial and scalar work.
+// A helper can start late or service several chunks. Claim chunks explicitly.
+template<class Function>
+static int run_ranges(eds_t* parent, size_t count, size_t min_chunk, bool chains,
+                      const Function& function) {
+    auto& pm=parent->mod->context->pm;
+    const size_t chunks=std::min<size_t>(pm.max_num_threads,count/min_chunk);
+    if (chunks<2) return function(parent,0,count,0);
+    struct Result {
+        int code=EDS_OK;
+        unsigned long long muls=0, inversions=0;
+        std::exception_ptr error;
+    };
+    std::vector<Result> results(chunks);
+    struct Work {
+        eds_t& parent;
+        const Function& function;
+        size_t count;
+        std::vector<Result>& results;
+        bool chains;
+        std::atomic<size_t> next{0};
+        void execute(gwhandle& gw) noexcept {
+            for (;;) {
+                const auto i=next.fetch_add(1,std::memory_order_relaxed);
+                if (i>=results.size()) return;
+                auto& result=results[i];
+                try {
+                    PointerTables workspace;
+                    ActiveTables active(&workspace);
+                    eds_modulus modulus{parent.N,parent.mod->residue_bytes};
+                    modulus.arithmetic=&gw;
+                    // The parent's zero is fully FFTed before any helpers run.
+                    modulus.zero=parent.mod->zero;
+                    modulus.speculative=chains;
+                    if (chains) modulus.binary.resize(parent.mod->binary.size());
+                    Array local(gw,chains?4:3);
+                    if (chains) modulus.scratch=local[3];
+                    eds_t worker{};
+                    worker.mod=&modulus;
+                    worker.N=parent.N;
+                    worker.nthr=1;
+                    worker.stop=parent.stop;
+                    worker.IF=parent.IF;
+                    worker.nIF=parent.nIF;
+                    worker.t0[0]=local[0]; worker.t1[0]=local[1]; worker.t2[0]=local[2];
+                    result.code=function(&worker,count*i/results.size(),
+                                         count*(i+1)/results.size(),i);
+                    result.muls=worker.nmul;
+                    result.inversions=worker.ninv;
+                } catch (...) {
+                    result.error=std::current_exception();
+                }
+            }
+        }
+    } work{*parent,function,count,results,chains};
+    const auto started=Clock::now();
+    polymult_set_num_threads(&pm,static_cast<unsigned>(chunks));
+    pm.helper_callback=[](int,gwhandle* gw,void* data) {
+        static_cast<Work*>(data)->execute(*gw);
+    };
+    pm.helper_callback_data=&work;
+    polymult_launch_helpers(&pm);
+    pm.helper_callback=nullptr;
+    pm.helper_callback_data=nullptr;
+    if (chains) {
+        ++parent->mod->parallel_chains;
+        parent->mod->chain_seconds+=seconds(started);
+    } else {
+        ++parent->mod->parallel_vectors;
+        parent->mod->vector_seconds+=seconds(started);
+    }
+    int code=EDS_OK;
+    for (const auto& item:results) {
+        if (item.error) std::rethrow_exception(item.error);
+        parent->nmul+=item.muls;
+        parent->ninv+=item.inversions;
+        if (item.code==EDS_STOP || code==EDS_OK) code=item.code;
+    }
+    if (code==EDS_STOP) parent->status=EDS_STOP;
+    return code;
+}
+
+static bool convert_point(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
+                          Integer& x, Integer& y, Integer& a) {
+    Integer g, inverse, tmp;
+    mpz_mul_ui(a.v,a24,4);
+    mpz_sub_ui(a.v,a.v,2);
+    mpz_add(g.v,u,a.v);
+    mpz_mul(g.v,g.v,u);
+    mpz_add_ui(g.v,g.v,1);
+    mpz_mul(g.v,g.v,u);
+    mpz_mod(g.v,g.v,n);
+    mpz_mul_ui(tmp.v,g.v,3);
+    mpz_mul(tmp.v,tmp.v,g.v);
+    if (!mpz_invert(inverse.v,tmp.v,n)) {
+        mpz_gcd(factor,tmp.v,n);
+        return false;
+    }
+    mpz_mul_ui(x.v,u,3);
+    mpz_add(x.v,x.v,a.v);
+    mpz_mul(x.v,x.v,g.v);
+    mpz_mul(x.v,x.v,inverse.v);
+    mpz_mod(x.v,x.v,n);
+    mpz_mul(a.v,a.v,a.v);
+    mpz_ui_sub(a.v,3,a.v);
+    mpz_mul(a.v,a.v,inverse.v);
+    mpz_mod(a.v,a.v,n);
+    mpz_mul_ui(y.v,g.v,3);
+    mpz_mul(y.v,y.v,inverse.v);
+    mpz_mod(y.v,y.v,n);
+    return true;
+}
+} // namespace gw_eds_core
+
+const char* eds_load_error() { return nullptr; }
+
+ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
+                         uint64_t lower, uint64_t upper, const Options& o, ecm_gw_eds_stats& stats) {
+    using namespace gw_eds_core;
+    stats = {};
+    mpz_set_ui(factor,0);
+    if (lower<2 || lower>=upper || upper>=(uint64_t{1}<<61) || o.d>INT32_MAX || o.d==1 ||
+        !o.memory_mib || !o.threads || o.threads>1024 || mpz_cmp_ui(n,3)<=0 || mpz_even_p(n) ||
+        mpz_sgn(u)<0 || mpz_cmp(u,n)>=0 || mpz_sgn(a24)<0 || mpz_cmp(a24,n)>=0 ||
+        o.exponent>1000000000)
+        throw std::invalid_argument("Invalid GWNUM EDS input");
+    if (o.stop && o.stop()) return ECM_EDS_STOPPED;
+    auto start=Clock::now();
+    Integer x,y,a,lo,hi;
+    if (!convert_point(factor,n,u,a24,x,y,a))
+        return ECM_EDS_FACTOR;
+    set_u64(lo.v,lower);
+    set_u64(hi.v,upper);
+    const double budget=static_cast<double>(o.memory_mib)*1048576.0;
+    const double bits=static_cast<double>(o.exponent?o.exponent:mpz_sizeinbase(n,2));
+    // The first pass bounds the coefficient FFT safety margin. Replan using
+    // the library's actual coefficient and scratch sizes before allocating.
+    eds_modulus mod{n,bits*(o.exponent?0.45:0.70)+256};
+    eds_plan_t plan{};
+    const auto d=static_cast<long>(o.d);
+    if (eds_plan(&plan,&mod,lo.v,hi.v,d,budget,1ul<<19,0,0,0))
+        throw std::runtime_error("GWNUM EDS has no candidate within the memory budget");
+    Stats gwstats{};
+    const auto cap=std::max(plan.l,plan.lb);
+    Context ctx(n,factor,o,gwstats,cap);
+    mod.context=&ctx;
+    mod.arithmetic=&ctx.gw;
+    mod.binary.resize(ctx.binary.size());
+    mod.residue_bytes=static_cast<double>(gwnum_size(&ctx.gw))+sizeof(gwnum);
+    const auto scratch=polymult_mem_required(&ctx.pm,cap,cap,0);
+    // In 31.6 the FFT term in the scratch estimate counts doubles.
+    const double fixed=static_cast<double>(gwmemused(&ctx.gw))+sizeof(double)*static_cast<double>(scratch)
+                       + (o.threads>1?24.0*o.threads*mod.residue_bytes:0.0);
+    if (fixed>=budget || eds_plan(&plan,&mod,lo.v,hi.v,d,budget-fixed,
+                                  static_cast<unsigned long>(cap),0,0,0))
+        throw std::runtime_error("GWNUM EDS has no plan within the memory budget");
+    mod.plan=&plan;
+    auto values=Array(ctx.gw,5);
+    mod.scratch=values[3];
+    mod.zero=values[4];
+    u64togw(&ctx.gw,0,mod.zero);
+    gwfft(&ctx.gw,mod.zero,mod.zero);
+    ctx.put(x.v,values[0]); ctx.put(y.v,values[1]); ctx.put(a.v,values[2]);
+    curve point{{values[0]},{values[1]},{values[2]}};
+    gwstats.init_seconds=seconds(start);
+    const auto main=Clock::now();
+    PointerTables workspace;
+    ActiveTables active(&workspace);
+    const auto result=gw_eds_core::eds_stage2(factor,&point,&mod,lo.v,hi.v,d,budget,o.threads,o.stop,&stats.eds);
+    if (result==EDS_STOP || (o.stop && o.stop())) return ECM_EDS_STOPPED;
+    ctx.check("EDS-BGS");
+    gwstats.main_seconds=seconds(main);
+    outputf(OUTPUT_VERBOSE,
+            "EDS GWNUM helpers: %zu chain groups in %.6fs, %zu vector passes in %.6fs, %zu serial replays\n",
+            mod.parallel_chains,mod.chain_seconds,mod.parallel_vectors,mod.vector_seconds,mod.chain_replays);
+    gwstats.d=stats.eds.d;
+    gwstats.poly_size=stats.eds.phi;
+    gwstats.polymults=mod.poly_calls;
+    stats.eds.planned_bytes+=fixed;
+    gwstats.estimated_memory_mib=stats.eds.planned_bytes/1048576.0;
+    stats.gw=gwstats;
+    stats.fft_count=gw_get_fft_count(&ctx.gw);
+    if (result>0) return ECM_EDS_FACTOR;
+    return result==ECM_NO_FACTOR_FOUND?ECM_EDS_COMPLETE:ECM_EDS_ERROR;
+}
+} // namespace ecm_gwpoly
+
+#undef MIN
+#undef MAX
+#undef ECM_NO_FACTOR_FOUND
+#undef ECM_ERROR
+#undef ECM_FACTOR_FOUND_STEP2

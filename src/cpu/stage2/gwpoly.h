@@ -3,9 +3,21 @@
 #include <cstdint>
 #include <vector>
 #include "ecm/stage2_gw_abi.h"
+#include "eds.h"
+
+struct ecm_gw_eds_stats {
+    ecm_eds_stats eds;
+    ecm_gw_stage2_stats gw;
+    uint64_t fft_count;
+};
+
+// The sidecar ABI shares the fixed-width Stage2 request; b1 is the lower endpoint.
+using ecm_gw_eds_run_fn = int (*)(const ecm_gw_stage2_request*, uint32_t*,
+                                 ecm_gw_eds_stats*, char*, uint32_t);
 
 namespace ecm_gwpoly {
 inline constexpr uint64_t max_b2=1000000000000000ull;
+inline constexpr uint64_t eds_default_memory_mib=4096;
 inline constexpr int automatic_tree=-1, segmented_tree=-2, compact_full_tree=62, compact_tree=63;
 inline constexpr unsigned max_tune_candidates=16;
 struct Options {
@@ -29,6 +41,9 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
 const char* cpu();
 const char* identity();
 const char* load_error();
+const char* eds_load_error();
+ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr a24,
+                         uint64_t lower, uint64_t upper, const Options&, ecm_gw_eds_stats&);
 unsigned stage2_abi();
 const ecm_gw_fft_api* fft_api();
 // x and a24 are residues modulo the actual N; they are never modified. True

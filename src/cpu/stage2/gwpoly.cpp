@@ -8,6 +8,7 @@ extern "C" {
 }
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -2128,3 +2129,5 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
                     threads,stats.max_roundoff);
 }
 }
+
+#include "eds_gw_core.inc"

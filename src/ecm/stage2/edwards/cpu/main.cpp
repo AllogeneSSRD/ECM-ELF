@@ -19,6 +19,7 @@
 #include <exception>
 #include <sstream>
 #include <omp.h>
+#include "../../../../cpu/stage2/eds.h"
 #include "../../../../cpu/stage2/gwpoly.h"
 #include "../../../../cpu/stage2/giant_range.h"
 #include "../../../../cpu/stage2/runtime_tune.h"
@@ -75,6 +76,8 @@ struct Options {
     bool gui=false,once=false,explicit_results=false;
     bool dry=false,gw_selftest=false,gw_check=false;uint64_t d=0;uintptr_t stop_handle=0;int worker=1;
 };
+bool is_eds(const std::string& backend) {return backend=="eds" || backend=="eds-gw";}
+
 void check_tune_path(const Options &o,std::initializer_list<fs::path> resources) {
     if(o.tune_profile.empty())return;
     const auto canonical=[](const fs::path &path) {
@@ -105,8 +108,12 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
     o.worker=launch.worker;
     const auto& ini=launch.path;
     o.ini=ini.u8string();
-    const auto settings=ecm_config::read_stage2(ecm_config::cli_entries(launch.lines,o.worker,true));
+    const auto entries=ecm_config::cli_entries(launch.lines,o.worker,true);
+    const auto settings=ecm_config::read_stage2(entries);
     o.threads=settings.cpu_threads;o.memory=settings.cpu_memory_mib;o.backend=settings.cpu_backend;
+    bool explicit_memory=std::any_of(entries.begin(),entries.end(),[](const auto& e){
+        return e.first=="stage2_cpu_memory_mib";
+    });
     o.tune_runtime=settings.tune_runtime;o.round_b2=settings.b2_round_chain;
     bool explicit_rounding=settings.has_b2_round_chain;
     if(settings.auto_b2 && settings.auto_max)o.round_limit=std::min(o.round_limit,settings.auto_max);
@@ -131,14 +138,16 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
             std::exit(0);
         }
         if(key=="--help" || key=="-h") {
-            std::cout<<"CPU Edwards Stage2\n[--config FILE] [--worker N] [--worktodo FILE] [--once] [--stage2-stop-handle HANDLE]\n--save FILE --b2 [B2min-]B2 [--backend auto|ntt|plain|gwpoly] [--memory-mib 512]\n"
+            std::cout<<"CPU Edwards Stage2\n[--config FILE] [--worker N] [--worktodo FILE] [--once] [--stage2-stop-handle HANDLE]\n--save FILE --b2 [B2min-]B2 [--backend auto|ntt|plain|gwpoly|eds|eds-gw] [--memory-mib MIB]\n"
                 "[--threads 1] [--b2-round-chain 0|1] [--results INTERNAL.jsonl] [--submission results.json.txt] [--config FILE] [--worker N]\n"
-                "[--skip N] [--curves N] [--dry-run] [--d D (gwpoly only)] [--gw-check] [--selftest-gwpoly]\n"
+                "[--skip N] [--curves N] [--dry-run] [--d D (gwpoly, eds, eds-gw)] [--gw-check] [--selftest-gwpoly]\n"
                 "[-tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P]]\n"
                 "[--f-tree-splits auto|segmented|compact|compact-full|0..63 (with --d)] [--cpu-tune-candidates 1..16] [--cpu-tune-dense-d 0|1]\n"
                 "[--tune-runtime 0|1] [--tune-profile FILE] [--tune-min-repeats N] [--tune-runtime-samples N]\n"
                 "[--exponent P] [--known-factor DECIMAL (repeatable)] [--user NAME] [--computer NAME] [--aid HEX32]\n"
-                "B2 limit: libecm=1000000000000, gwpoly=1000000000000000\n";
+                "B2 limit: libecm=1000000000000, gwpoly=1000000000000000, eds/eds-gw<2^61\n"
+                "eds and eds-gw compare saved curves and write internal JSONL with padded-wheel coverage.\n"
+                "Default arithmetic budget: eds-gw=4096 MiB, other CPU backends=512 MiB.\n";
             std::cout<<"--version shows loaded GW build and CPU; auto selects available gwpoly or libecm\n";
 
             std::exit(0);
@@ -160,7 +169,8 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
             const auto bounds=ecm_stage2::parse_bounds(value,"--b2");
             o.b2=bounds.upper;o.b2_min=bounds.lower;
         }
-        else if(key=="--memory-mib")o.memory=decimal(value);else if(key=="--threads")o.threads=decimal(value);
+        else if(key=="--memory-mib"){o.memory=decimal(value);explicit_memory=true;}
+        else if(key=="--threads")o.threads=decimal(value);
         else if(key=="--skip" || key=="--skip-curves")o.skip=decimal(value);else if(key=="--curves")o.count=decimal(value);
         else if(key=="--stage2-dispatch-row")o.dispatch_row=decimal(value);
         else if(key=="--b2-round-chain"){
@@ -218,15 +228,27 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
     if ((o.backend=="gwpoly" || o.gw_selftest) && ecm_gwpoly::load_error())
         throw std::runtime_error(ecm_gwpoly::load_error());
     if(o.backend=="gwpoly" || (o.backend=="auto" && !ecm_gwpoly::load_error()))max_b2=ecm_gwpoly::max_b2;
+    if(o.backend=="eds-gw") {
+        if(const auto error=ecm_gwpoly::eds_load_error())throw std::runtime_error(error);
+        if(!explicit_memory)o.memory=ecm_gwpoly::eds_default_memory_mib;
+    }
+    if(is_eds(o.backend)) {
+        max_b2=(uint64_t{1}<<61)-1;
+        if(o.save.empty())throw std::runtime_error("EDS comparison requires --save");
+        if(o.d && (o.d<6 || o.d%4!=2 || o.d>INT32_MAX))
+            throw std::runtime_error("EDS D must be twice an odd squarefree integer and fit int32");
+    }
     if((!o.gw_selftest && (!o.save.empty() && !o.b2)) || o.b2>max_b2 || !o.count || !o.threads || o.threads>1024 || !o.memory || o.memory>1048576 ||
-       (o.backend!="auto" && o.backend!="ntt" && o.backend!="plain" && o.backend!="gwpoly"))throw std::runtime_error("invalid options; see --help");
-    if(o.round_b2 && (o.backend=="ntt" || o.backend=="plain" || ecm_gwpoly::stage2_abi()<4)){
+       (o.backend!="auto" && o.backend!="ntt" && o.backend!="plain" && o.backend!="gwpoly" && !is_eds(o.backend)))throw std::runtime_error("invalid options; see --help");
+    if(o.round_b2 && (is_eds(o.backend) || o.backend=="ntt" || o.backend=="plain" || ecm_gwpoly::stage2_abi()<4)){
         if(explicit_rounding && !o.gw_selftest)
             throw std::runtime_error("CPU B2 rounding requires gwpoly with Stage2 ABI 4");
         o.round_b2=false;
     }
-    if((o.d || o.gw_check) && o.backend!="gwpoly")throw std::runtime_error("--d/--gw-check require --backend gwpoly");
-    if(o.f_tree_splits!=ecm_gwpoly::automatic_tree && (!o.d || ecm_gwpoly::stage2_abi()<5))
+    if(o.d && o.backend!="gwpoly" && !is_eds(o.backend))throw std::runtime_error("--d requires --backend gwpoly, eds, or eds-gw");
+    if(o.gw_check && o.backend!="gwpoly" && o.backend!="eds-gw")
+        throw std::runtime_error("--gw-check requires --backend gwpoly or eds-gw");
+    if(o.f_tree_splits!=ecm_gwpoly::automatic_tree && (is_eds(o.backend) || !o.d || ecm_gwpoly::stage2_abi()<5))
         throw std::runtime_error("--f-tree-splits requires --d and GWNUM Stage2 ABI 5");
     if(!o.tune_sample_limit || o.tune_sample_limit>1000 || !o.tune_min_repeats || o.tune_min_repeats>o.tune_sample_limit)
         throw std::runtime_error("tune repeats and sample limit must be in 1..1000, with repeats <= limit");
@@ -243,7 +265,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         throw std::runtime_error("queue curve selection and target identity come from worktodo");
     o.fft_profile=o.tune_profile;
     if(o.d || o.dry || o.gw_check || o.gw_selftest ||
-       o.backend=="ntt" || o.backend=="plain" || ecm_gwpoly::load_error())o.tune_profile.clear();
+       is_eds(o.backend) || o.backend=="ntt" || o.backend=="plain" || ecm_gwpoly::load_error())o.tune_profile.clear();
     if(o.log_level<0)o.log_level=settings.log_level>=0?settings.log_level:stage2_log::phases;
     check_tune_path(o,{fs::u8path(o.ini),fs::u8path(o.save),fs::u8path(o.results),
                       fs::u8path(o.submission),fs::u8path(o.log),s2prod::executable()});
@@ -265,7 +287,7 @@ int stopped(){
     return s2prod::stop_requests || ecm_stage1_stop_requested();
 }
 struct Params {ecm_params p;Params(){ecm_init(p);}~Params(){ecm_clear(p);}};
-struct Details {uint64_t d=0,poly_size=0,fft_length=0,checked_values=0;std::string fft_description,polymult_isa;double init=0,main=0,maxerr=0;};
+struct Details {uint64_t d=0,poly_size=0,fft_length=0,checked_values=0;std::string fft_description,polymult_isa;double init=0,main=0,maxerr=0;ecm_eds_stats eds{};uint64_t eds_fft_count=0;};
 std::string result(const Options &o,const SavedCurve &r,const mpz_t n,const mpz_t f,int stage,double seconds,const Details &details,uint64_t requested_b2) {
     ecm_results::Submission common;common.exponent=o.exponent;common.sigma=r.sigma;common.b1=r.b1;common.b2=o.b2;
     common.b2_min=o.b2_min;
@@ -274,11 +296,18 @@ std::string result(const Options &o,const SavedCurve &r,const mpz_t n,const mpz_
     if(stage!=1){common.d=details.d;common.poly_size=details.poly_size;}
     auto text=ecm_results::internal_json(common,n,details.fft_length,ECM_BUILD_ID);text.resize(text.size()-2);
     std::ostringstream out;out<<text
-       <<",\"stage2-engine\":{\"name\":"<<quote(o.backend=="gwpoly"?"gwnum-polymult":"libecm")<<",\"version\":"<<quote(
-           o.backend=="gwpoly"?ecm_gwpoly::version():
-           ecm_version())<<",\"backend\":"<<quote(o.backend)
+       <<",\"stage2-engine\":{\"name\":"<<quote(o.backend=="eds-gw"?"gwnum-eds-bgs":o.backend=="eds"?"eds-bgs":o.backend=="gwpoly"?"gwnum-polymult":"libecm")<<",\"version\":"<<quote(
+           o.backend=="eds"?"gchilders-29c6976926b2":(o.backend=="gwpoly" || o.backend=="eds-gw")?ecm_gwpoly::version():ecm_version())<<",\"backend\":"<<quote(o.backend)
        <<",\"seconds\":"<<std::setprecision(9)<<seconds<<",\"save-line\":"<<r.line
-       <<",\"coverage\":"<<quote(o.b2>requested_b2?"rounded-B2":"requested-B2");
+       <<",\"coverage\":"<<quote(is_eds(o.backend)?"eds-padded-wheel":o.b2>requested_b2?"rounded-B2":"requested-B2");
+    if(details.eds.d)out<<",\"phi-D\":"<<details.eds.phi<<",\"ntt-length\":"<<details.eds.ntt_length
+                         <<",\"rns-primes\":"<<details.eds.rns_primes<<",\"wheel-max-offset\":"<<details.eds.wheel_max_offset
+                         <<",\"giant-first\":"<<details.eds.giant_first<<",\"giant-last\":"<<details.eds.giant_last
+                         <<",\"planned-bytes\":"<<details.eds.planned_bytes;
+    if(o.backend=="eds-gw")out<<",\"polymult-length\":"<<details.eds.polymult_length
+        <<",\"mulmods\":"<<details.eds.mulmods<<",\"seed-mulmods\":"<<details.eds.seed_mulmods
+        <<",\"inversions\":"<<details.eds.inversions<<",\"spectrum-reuses\":"<<details.eds.spectrum_reuses
+        <<",\"fft-count\":"<<details.eds_fft_count;
     if(o.round_b2)out<<",\"requested-B2\":"<<requested_b2<<",\"actual-B2\":"<<o.b2;
     if(details.fft_length)out<<",\"gw-build\":"<<quote(ecm_gwpoly::identity())<<",\"fft-description\":"<<quote(details.fft_description)<<",\"polymult-isa\":"<<quote(details.polymult_isa)<<",\"fft-length\":"<<details.fft_length<<",\"init-seconds\":"<<details.init
         <<",\"main-seconds\":"<<details.main<<",\"max-roundoff\":"<<details.maxerr<<",\"checked-values\":"<<details.checked_values;
@@ -455,7 +484,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
     const bool verbose=!queued || stage2_log::enabled(stage2_log::curve);
     if(verbose) {
         std::cout << "selected=" << selected.backend;
-        if(selected.backend=="gwpoly")std::cout<<" "<<ecm_gwpoly::identity()<<" GWNUM="<<ecm_gwpoly::version()<<" CPU="<<ecm_gwpoly::cpu();
+        if(selected.backend=="gwpoly" || selected.backend=="eds-gw")std::cout<<" "<<ecm_gwpoly::identity()<<" GWNUM="<<ecm_gwpoly::version()<<" CPU="<<ecm_gwpoly::cpu();
         std::cout<<std::endl;
     }
     int stage=0;Details details;const auto begin=std::chrono::steady_clock::now();
@@ -593,6 +622,27 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                          <<" checked_values="<<stats.checked_values<<" planned_mib="<<stats.estimated_memory_mib
                          <<" points="<<stats.point_seconds<<" trees="<<stats.tree_seconds<<" folds="<<stats.fold_seconds
                          <<" descent="<<stats.descent_seconds<<std::endl;
+            }else if(selected.backend=="eds-gw") {
+                ecm_gwpoly::Options gw;
+                gw.threads=static_cast<unsigned>(o.threads);gw.memory_mib=o.memory;
+                gw.d=o.d;gw.exponent=o.exponent;gw.stop=cancel;gw.check=o.gw_check;
+                ecm_gw_eds_stats stats{};
+                const auto rc=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,lower,o.b2,gw,stats);
+                if(rc==ECM_EDS_STOPPED || cancel())return false;
+                if(rc==ECM_EDS_ERROR)throw std::runtime_error("GWNUM EDS-BGS failed; no result for current curve");
+                if(rc==ECM_EDS_FACTOR)stage=2;
+                details.eds=stats.eds;details.d=stats.eds.d;
+                details.fft_length=stats.gw.fft_length;details.fft_description=stats.gw.fft_description;
+                details.polymult_isa=stats.gw.polymult_isa;details.maxerr=stats.gw.max_roundoff;
+                details.init=stats.gw.init_seconds;details.main=stats.gw.main_seconds;
+                details.eds_fft_count=stats.fft_count;details.checked_values=stats.gw.checked_values;
+            }else if(selected.backend=="eds") {
+                const auto rc=ecm_eds_run(f.v,n.v,x.v,a24.v,lower,o.b2,o.d,o.memory,
+                                          static_cast<unsigned>(o.threads),cancel,&details.eds);
+                if(rc==ECM_EDS_STOPPED)return false;
+                if(rc==ECM_EDS_ERROR)throw std::runtime_error("EDS-BGS failed; no result for current curve");
+                if(rc==ECM_EDS_FACTOR)stage=2;
+                details.d=details.eds.d;
             }else {
                 Params params;auto p=params.p;p->sigma_is_A=1;
                 mpz_mul_ui(p->sigma,a24.v,4);mpz_sub_ui(p->sigma,p->sigma,2);mpz_mod(p->sigma,p->sigma,n.v);
@@ -650,10 +700,11 @@ int run_tasks(const Options &cpu,const std::vector<ecm_config::TomlLine> &lines)
     engine.name="CPU Stage2";
     engine.input_max_bits=0;
     engine.edwards_preparation=s2prod::EdwardsPreparation::ValidateOnly;
+    engine.direct_comparison=is_eds(cpu.backend);
     engine.validate=[&](const s2prod::Record &r,uint64_t b2) {
         if(!r.edwards)throw std::runtime_error("CPU Stage2 requires Edwards saves; set device = \"gpu\" for Montgomery");
         const bool gw=cpu.backend=="gwpoly" || (cpu.backend=="auto" && !ecm_gwpoly::load_error());
-        if(b2>(gw?ecm_gwpoly::max_b2:1000000000000ull))
+        if(b2>(is_eds(cpu.backend)?(uint64_t{1}<<61)-1:gw?ecm_gwpoly::max_b2:1000000000000ull))
             throw std::runtime_error("requested B2 exceeds the CPU backend limit");
         if(!queued)validate_target(cpu,{r.n,r.x,r.sigma,r.b1,r.index,r.factor});
     };
@@ -680,8 +731,9 @@ int run_tasks(const Options &cpu,const std::vector<ecm_config::TomlLine> &lines)
             std::string json;ecm_results::Submission report;double elapsed=0;
             std::optional<TuneObservation> pending;
             if(!calculate(selected,row,queued,report,json,elapsed,tune,pending,queue.report))return false;
-            const auto outcome=s2prod::checkpoint_outcome(record,report.b2,ecm_results::submission_json(report,n.v),report.b2_min);
-            if(state.reserved.empty())state.reserved.push_back({position});
+            const auto outcome=is_eds(cpu.backend) ? std::string{} :
+                s2prod::checkpoint_outcome(record,report.b2,ecm_results::submission_json(report,n.v),report.b2_min);
+            if(!engine.direct_comparison && state.reserved.empty())state.reserved.push_back({position});
             queue.commit(position,outcome);
             ++queue.completed;
             if(!queue.results.empty())try {

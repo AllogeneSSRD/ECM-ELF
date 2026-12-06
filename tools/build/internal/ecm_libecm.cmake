@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+get_filename_component(_ecm_eds_source "${CMAKE_CURRENT_LIST_DIR}/../../../src/cpu/stage2/eds.c" ABSOLUTE)
 # Build the referenced CPU library without changing files in the upstream tree.
 set(ECM_LIBECM_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../.refactor/gmp-ecm" CACHE PATH "GMP-ECM source tree")
 get_filename_component(ECM_LIBECM_SOURCE_DIR "${ECM_LIBECM_SOURCE_DIR}" ABSOLUTE)
@@ -15,7 +16,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_target_properties(ecm_cpu_library PROPERTIES
         IMPORTED_LOCATION "${ECM_LIBECM_BUILD_DIR}/.libs/libecm.a"
         INTERFACE_INCLUDE_DIRECTORIES "${ECM_LIBECM_BUILD_DIR};${GMP_INCLUDE_DIR}")
-    target_link_libraries(ecm_cpu_library INTERFACE "${GMP_LIBRARY}" OpenMP::OpenMP_CXX)
+    target_link_libraries(ecm_cpu_library INTERFACE "${GMP_LIBRARY}" OpenMP::OpenMP_C OpenMP::OpenMP_CXX)
+    set_source_files_properties("${_ecm_eds_source}" PROPERTIES
+        INCLUDE_DIRECTORIES "${ECM_LIBECM_BUILD_DIR};${ECM_LIBECM_SOURCE_DIR}")
+    target_sources(ecm_cpu_library INTERFACE "${_ecm_eds_source}")
     return()
 endif()
 file(READ "${ECM_LIBECM_SOURCE_DIR}/configure.ac" _ecm_configure)
@@ -46,7 +50,7 @@ set(_ecm_files ecm.c ecm2.c pm1.c pp1.c getprime_r.c listz.c lucas.c
     ntt_gfp.c ecm_ntt.c pm1fs2.c sets_long.c auxarith.c batch.c parametrizations.c
     cudawrapper.c aprtcle/mpz_aprcl.c addlaws.c torsions.c)
 list(TRANSFORM _ecm_files PREPEND "${ECM_LIBECM_SOURCE_DIR}/")
-add_library(ecm_cpu_library STATIC ${_ecm_files})
+add_library(ecm_cpu_library STATIC ${_ecm_files} "${_ecm_eds_source}")
 target_include_directories(ecm_cpu_library PUBLIC "${_ecm_generated}" "${GMP_INCLUDE_DIR}" PRIVATE "${ECM_LIBECM_SOURCE_DIR}" "${ECM_LIBECM_SOURCE_DIR}/build.vs")
 target_compile_definitions(ecm_cpu_library PRIVATE _CRT_SECURE_NO_WARNINGS NDEBUG WIN32 _WIN64)
 target_compile_options(ecm_cpu_library PRIVATE /O2 /std:c11 /wd4996)

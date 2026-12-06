@@ -178,6 +178,14 @@ GW 后端直接使用保存的 x 和 a24；libecm 设置 A、保存的 x 和 `B1
 
 曲线构造、字典批量求逆或恢复归一化失败必须提取真因子或报错，不能使用零化字典继续算术。SIMD 字典不可逆时转入逐曲线的检查路径。所有输出因子都在实际 N 上验证 `1<f<N` 且 `f|N`；饱和 GCD=N 和算术错误不生成 NF。
 
+## EDS-BGS 对照
+
+使用 `ecm.exe stage2 --target cpu --backend eds --save ed.save --b2 100000000 --threads 1 --memory-mib 512 --results eds.jsonl` 对已完成的 Edwards 点执行 EDS-BGS。该入口通过 CLI 显式选择，接收直接存档，逐曲线写内部 JSONL。输出用于本地比较，跳过生产队列、checkpoint 和 Prime95 提交。`--d` 可以固定满足 `D=2×奇数平方自由整数` 的轮，省略时在预算内自动规划。JSONL 中的 `eds-padded-wheel` 表示请求端点和 EDS 实际计算范围可能不同。每条完成规划的结果记录所用 D、giant 下标、最大 wheel 偏移、NTT 长度及 RNS 素数数目。短轮直接求精确中间乘积时，NTT 长度和 RNS 素数数目为 0。对照 GWNUM 时对两侧明确传入同一 save、`--b2`、线程数及预算，并对 GWNUM 使用 `--b2-round-chain 0`。 [原理](../reference/GMP_ECM_GPU_STAGE1_EDS_STAGE2.md) · [实测与验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
+
+`--backend eds-gw` 使用同一个 EDS 轮筛，在 GWNUM 工作区完成种子、递推与 `polymult`。它需要同目录的 Windows x64 `gwnum.dll` 提供 EDS-BGS v1 入口，可用 `tools/build/build_gwnum_local.ps1 -Stage2` 构建。默认算术预算为 **4096 MiB**，可用 `cpu_memory_mib` 或 `--memory-mib` 指定。主性能对照给 `eds-gw` 和 `gwpoly` 都显式传入 `--memory-mib 4096 --b2-round-chain 0`。`--gw-check` 用目标 N 上的 GMP 直接卷积核对每个中间乘积的保留系数样本。JSONL 记录 `polymult-length`、`fft-length`、`fft-count`、`spectrum-reuses`、`max-roundoff` 与预算估算；该后端的 `ntt-length` 和 `rns-primes` 为 0。 [混合后端验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
+
+`--threads` 供 `polymult` 和标量 helper 共用。规模合适的锁步链、乘积归约和系数缩放由 helper 执行。日志中的 `EDS GWNUM helpers` 记录并行批次、耗时和非单位触发的串行回放次数。 [多线程实现与实测](../development/CPU_EDS_BGS_STAGE2_DRAFT.md#gwnum-多线程标量阶段)
+
 ## 两份结果文件
 
 `--results` 保存逐曲线内部 JSONL，包含引擎、后端、时间、save 行号、真实构建身份和公开 CRC32。libecm 的内部 `fft-length=0`；gwpoly 记录实际 GW FFT 长度，并在 `stage2-engine` 中记录 init/main、最大舍入误差和额外 GMP 校验数。实际 D/P 紧随 B2。这些内部记录不能直接作为手工提交文件。

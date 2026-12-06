@@ -272,6 +272,12 @@ std::string shared_nf(const ecm_handoff::Ledger& ledger,const std::vector<Record
 } // namespace
 
 void CurveQueue::commit(uint64_t position,const std::string &outcome) const {
+    if(progress.empty()) {
+        if(position!=state.done || commit_shared || !outcome.empty())
+            throw std::runtime_error("invalid comparison curve completion");
+        ++state.done;
+        return;
+    }
     if(commit_shared)commit_shared(plan.at(position),outcome);
     state.complete(state.reserved.at(position-state.done),outcome);
     if(commit_shared)return;
@@ -290,6 +296,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
     const auto &[cwd,ini,worktodo,finished,tmp,results,log,legacy_progress,progress_dir,explicit_results]=paths;
     const int device=startup.device;const uint64_t d=startup.d;
     const bool queue = startup.save.empty();
+    if (queue && engine.direct_comparison) throw std::runtime_error("Stage2 comparison requires --save");
     ecm_queue::OwnerLease owner;
     if (queue) owner.acquire(worktodo.u8string(), startup.worker);
     if (queue && startup.selection) throw std::runtime_error("queue curve selection comes from the Stage2 save; use --save for overrides");
@@ -351,7 +358,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         std::vector<Record> plan;
         stage2_queue::State state;
         fs::path progress;
-        const bool persist=!o.dry&&!o.plan_only;
+        const bool persist=!o.dry&&!o.plan_only&&!engine.direct_comparison;
         bool close_only=false, may_cancel=false;
         const auto finish_row = [&](const std::string& run) {
             append_finished(finished,"# stage2_task_id="+run,task_line,run);
@@ -673,6 +680,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 state.adopt_v5=false;
                 state.save(progress);
             }
+        } else if(engine.direct_comparison) {
+            state.total=plan.size();
         }
         if(!began) {
             if(engine.begin)engine.begin();

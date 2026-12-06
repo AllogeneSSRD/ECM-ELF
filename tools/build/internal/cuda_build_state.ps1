@@ -276,7 +276,7 @@ function Get-EcmStage2SourceSet([string]$Repo, $Inventory, [string]$Engine, [str
         'src/cpu/stage2/gwpoly_loader.cpp','src/cpu/stage2/runtime_tune.cpp',
         'src/cpu/gwnum/gwnum_curve.cpp','src/platform/stop.cpp')
     $deps += @(Get-EcmSourceClosure $Repo $cpuSources $IncludeDirs -Production:($Engine -eq 'production')) +
-        @('tools/build/internal/stage2_cpu/CMakeLists.txt','tools/build/internal/stage2_cpu_host.ps1',
+        @('src/cpu/stage2/eds.c','tools/build/internal/stage2_cpu/CMakeLists.txt','tools/build/internal/stage2_cpu_host.ps1',
           'tools/build/internal/ecm_stage2_cpu_host.cmake','tools/build/internal/ecm_libecm.cmake',
           'tools/build/internal/nmake_host_dependencies.cmake')
     if ($Modules) { $deps += @($moduleInventory.inputs_sha256.PSObject.Properties.Name) + @((Join-Path $Modules 'modules.json')) }

@@ -146,6 +146,28 @@ int selftest(uint32_t threads, char* error, uint32_t capacity) noexcept {
 }
 }
 
+extern "C" __declspec(dllexport) int ecm_gw_eds_run_v1(
+    const ecm_gw_stage2_request* request, uint32_t* factor, ecm_gw_eds_stats* stats,
+    char* error, uint32_t capacity) noexcept {
+    return guarded(error,capacity,[&] {
+        if (!request || !stats || !factor || !request->words ||
+            !request->n || !request->x || !request->a24)
+            throw std::invalid_argument("Invalid GWNUM EDS buffers");
+        ecm_edwards::Integer n,x,a24,f;
+        mpz_import(n.v,request->words,-1,4,0,0,request->n);
+        mpz_import(x.v,request->words,-1,4,0,0,request->x);
+        mpz_import(a24.v,request->words,-1,4,0,0,request->a24);
+        const auto result=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,request->b1,request->b2,
+                                                options(*request),*stats);
+        if (result==ECM_EDS_ERROR) throw std::runtime_error("GWNUM EDS calculation failed");
+        if (result==ECM_EDS_FACTOR) {
+            std::fill_n(factor,request->words,0u);
+            mpz_export(factor,nullptr,-1,4,0,0,f.v);
+        }
+        return result;
+    });
+}
+
 extern "C" __declspec(dllexport) const ecm_gw_stage2_api* ecm_gw_stage2_get_api(uint32_t abi) noexcept {
     static const ecm_gw_stage2_api api{1, sizeof(api), ecm_gwpoly::version(),
                                        ECM_GW_BUILD, ecm_gwpoly::cpu(), run, selftest};

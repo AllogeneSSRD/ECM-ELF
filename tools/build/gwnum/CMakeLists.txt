@@ -33,6 +33,7 @@ if(ECM_GW_STAGE2)
     target_link_libraries(ecm_gwnum PRIVATE "${ECM_GW_GMP_ROOT}/lib/gmp.lib" "${ECM_GWNUM_ROOT}/polymult64.lib")
     set(_identity "")
     foreach(_file "${_cpu}/gwpoly.cpp" "${_cpu}/gwpoly_plugin.cpp" "${_cpu}/gwpoly.h" "${_cpu}/giant_range.h"
+                  "${_cpu}/eds_gw_core.inc" "${_cpu}/eds.c" "${_cpu}/eds.h"
                   "${ECM_ROOT}/include/ecm/stage2_gw_abi.h" "${ECM_ROOT}/include/ecm/gwnum_fft_abi.h"
                   "${ECM_ROOT}/src/cpu/gwnum/gwnum_fft_layout.h" "${ECM_GWNUM_ROOT}/gwnum64.lib"
                   "${ECM_GWNUM_ROOT}/polymult64.lib")

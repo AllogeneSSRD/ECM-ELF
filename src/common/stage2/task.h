@@ -41,6 +41,7 @@ struct TaskEngine {
     std::function<void(Options &,const Record &)> prepare;
     std::function<void(const Options &,const Record &,uint64_t,uint64_t)> plan;
     std::function<bool(const CurveQueue &,Options &,uint64_t,uint64_t)> run;
+    bool direct_comparison = false;
 };
 int run_task_queue(const TaskEngine &,Options,const TaskPaths &,const QueuePolicy &,const TaskDefaults &);
 void append_fatal_log(const std::string& message);
