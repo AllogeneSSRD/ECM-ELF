@@ -1,0 +1,113 @@
+"""Check the CUDA worker and Type 20 against independent Edwards Stage2 leaves."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+from test_edwards_stage2_relocation import fields, leaf_hash, save
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--device", type=int, default=0)
+    args = parser.parse_args()
+    exe, output = args.exe.resolve(), args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    config = output / "stage2.toml"
+    config.write_text('config_version = 4\n[stage2]\n', encoding="utf-8")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("NTT_")}
+    env["NTT_TARGET_LEAF_HASH"] = "1"
+    evidence = {"sha256": hashlib.sha256(exe.read_bytes()).hexdigest(), "device": args.device, "runs": {}}
+    b2, d = 120, 30
+
+    def run(tag, case, expected, *, carrier=0, backend=None, request_type20=False, length=0, reject=False):
+        folder = output / tag
+        folder.mkdir()
+        result, debug = folder / "results.jsonl", folder / "debug.log"
+        options = [
+            exe, "--target", "gpu", "--gpu-backend", "cuda", "--config", config,
+            "--save", case["save"], "--device", args.device, "--curves", 1,
+            "--b2", b2, "--d", d, "--relocation", 0, "--b2-round-chain", 0,
+            "--short-calibration", 0, "--tune-runtime", 0, "--carrier-exponent", carrier,
+            "--results", result, "--submission", folder / "submission.json.txt",
+            "--debug-log-file", debug, "--log", folder / "engine.log", "--factor-only",
+        ]
+        proc = subprocess.run(
+            list(map(str, options)), cwd=folder,
+            env=env | {"NTT_STAGE2_TYPE20": str(int(backend == "type20" or request_type20))},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900,
+        )
+        (folder / "worker.log").write_bytes(proc.stdout)
+        if reject:
+            assert proc.returncode and b"at most 65536 bits" in proc.stdout, folder
+            print("PASS", tag, flush=True)
+            return
+        assert proc.returncode == 0, folder
+        text = debug.read_text(encoding="utf-8", errors="replace")
+        text += "\n" + "\n".join(line.split("] ", 2)[-1] for line in
+                                 (folder / "engine.log").read_text(encoding="utf-8").splitlines())
+        row = json.loads(result.read_text())
+        assert row["Edwards"]["sigma"] == case["sigma"] and row["stage2-engine"]["name"] == "cuda-ntt", row
+        assert fields(text, "target_descent_values")["hash"] == expected, folder
+        stats = fields(text, "s4_multiply_stats")
+        assert int(stats["gmp_checked"]) and stats["gmp_check_bad"] == "0", stats
+        products = fields(text, "stage2_baby_products") if backend else None
+        if products:
+            assert products["backend"] == backend and int(products["length"]) == length, products
+        factors = row.get("factors", [])
+        evidence["runs"][tag] = {"leaf_hash": expected, "factors": factors, "baby_products": products}
+        print("PASS", tag, flush=True)
+        return factors
+
+    def fixture(tag, n, sigma=26):
+        case = save(output / (tag + ".save"), n, sigma, 20)
+        return case, leaf_hash(case, b2, d, False)
+
+    legacy, expected = fixture("legacy", (1 << 16381) - 1)
+    assert run("legacy", legacy, expected) == []
+
+    above_old, expected = fixture("above_old", (1 << 16385) - 169)
+    assert run("above_old", above_old, expected, backend="scalar") == []
+
+    wide, expected = fixture("mersenne", (1 << 50021) - 1)
+    plan = subprocess.run(
+        list(map(str, [exe, "--target", "gpu", "--gpu-backend", "cuda", "--config", config,
+                       "--save", wide["save"], "--device", args.device, "--b2", 13230,
+                       "--plan-only", "--short-calibration", 0,
+                       "--tune-runtime", 0])),
+        cwd=output, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+    )
+    (output / "automatic_d.log").write_bytes(plan.stdout)
+    assert plan.returncode == 0, output / "automatic_d.log"
+    auto_d = next(json.loads(line) for line in plan.stdout.splitlines()
+                  if line.startswith(b'{"type":"stage2_plan"'))
+    assert auto_d["D"] >= 6 and auto_d["bits"] == 50021 and auto_d["B2"] == 13230, auto_d
+    print("PASS automatic_d", flush=True)
+    assert run("mersenne_scalar", wide, expected, backend="scalar") == []
+    assert run("mersenne_type20", wide, expected, backend="type20", length=2048) == []
+
+    mixed_radix, expected = fixture("mixed_radix", (1 << 32749) - 1)
+    assert run("mixed_radix", mixed_radix, expected, backend="type20", length=1536) == []
+
+    lifted, expected = fixture("lifted", wide["n"] // 5502311)
+    assert run("lifted", lifted, expected, carrier=50021, backend="type20", length=2048) == []
+
+    # The independent ladder predicts a Stage2 collision modulo 10067 for this sigma and B2.
+    composite, expected = fixture("composite", 10067 * wide["n"])
+    factors = run("generic_factor", composite, expected, backend="scalar", request_type20=True)
+    assert list(map(int, factors)) == [10067]
+
+    limit, expected = fixture("limit", (1 << 65536) - 15)
+    assert run("limit", limit, expected, backend="scalar") == []
+
+    too_wide = save(output / "too_wide.save", (1 << 65537) - 9, 26, 20)
+    run("above_limit", too_wide, None, reject=True)
+    (output / "summary.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

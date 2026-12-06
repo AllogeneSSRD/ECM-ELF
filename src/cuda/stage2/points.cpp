@@ -9,6 +9,7 @@
 #include "point_coop_ladder_launch.h"
 #include "stage2_baby_launch.h"
 #include "stage2_baby_wheel_plan.h"
+#include "type20_baby.h"
 #include "ecm/integer.h"
 
 // Classify the arithmetic ring, never the smaller GCD target of a carrier.
@@ -890,14 +891,27 @@ bool device_baby_generate(
             (unsigned long long)n,(unsigned long long)((n+g_ladder_cap-1)/g_ladder_cap));
     }
     CK(cudaGetLastError());CK(cudaDeviceSynchronize());st.ladder_seconds=now_s()-begin;
+    const bool type20_requested=fuse_env_ull("NTT_STAGE2_TYPE20",0)==1 && w>256;
+    const double product_begin=now_s();
+    auto type20=type20_requested
+        ? stage2_type20::create_baby_products(point_mersenne_bits(C),n/2,available_extra)
+        : nullptr;
+    const double product_setup=now_s()-product_begin;
     for(int l=1;l<=8;++l) {
         const auto *in=l==1?dz.words():tree.words()+offset[l-1];
-        S2G_DISPATCH((int)w,s2g_launch_baby_product,(int)w,counts[l-1],in,tree.words()+offset[l],dn.words(),C.ninv);
+        auto *out=tree.words()+offset[l];
+        if(type20)stage2_type20::multiply_baby_pairs(*type20,in,counts[l-1],out);
+        else S2G_DISPATCH((int)w,s2g_launch_baby_product,(int)w,counts[l-1],in,out,dn.words(),C.ninv);
         CK(cudaGetLastError());
     }
     std::vector<unsigned long long> roots(groups*w),negative(n*w),word(w);
     std::vector<unsigned char> good(groups,0);
     CK(stage2_wait::copy(roots.data(),tree.words()+offset[8],roots.size()*8,cudaMemcpyDeviceToHost));
+    if(w>256)stage2_log::print(stage2_log::debug,
+        "stage2_baby_products: requested=%d backend=%s length=%u workspace_bytes=%zu setup_seconds=%.6f wall_seconds=%.6f\n",
+        int(type20_requested),type20?"type20":"scalar",type20?stage2_type20::baby_length(*type20):0,
+        type20?stage2_type20::baby_bytes(*type20):0,product_setup,now_s()-product_begin);
+    type20.reset();
     st.root_d2h_bytes=roots.size()*8;
     mpz_t R,ri,p,inv,X,Z,x,neg,g;mpz_inits(R,ri,p,inv,X,Z,x,neg,g,nullptr);
     words_to_mpz(R,C.hmone.data(),w);

@@ -1057,7 +1057,7 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] b2_round_
 
 Writing this key explicitly can override implicit worker suffixes, paths or environment settings even when its value equals the built-in default.
 
-Round B2 per candidate D. CPU gwpoly fills the existing last P-point G block after relocation. CUDA also requires a chain-capable final point chunk. Tuning measures each candidate at its actual B2. Logs and internal results retain both bounds. Enabled by default for CPU gwpoly ABI 4 and CUDA full-interval runs. Set false to keep the requested bound. CPU libecm, older DLLs, CUDA relocation and calibration use fixed bounds by default. Integer, memory and enabled AutoB2 limits apply. CUDA startup cost probes keep fixed bounds and explicit ECM calibration requires rounding off. CLI --b2-round-chain overrides this worker setting.
+Round B2 per candidate D. CPU gwpoly fills the existing last P-point G block after relocation. CUDA also requires a chain-capable final point chunk. Tuning measures each candidate at its actual B2. Logs and internal results retain both bounds. Enabled by default for CPU gwpoly ABI 4 and CUDA full-interval runs up to 16384 arithmetic bits. Set false to keep the requested bound. CPU libecm, older DLLs, CUDA relocation and calibration use fixed bounds by default. Integer, memory and enabled AutoB2 limits apply. CUDA startup cost probes keep fixed bounds and explicit ECM calibration requires rounding off. CLI --b2-round-chain overrides this worker setting.
 
 <a id="stage2_baby_backend"></a>
 
@@ -1609,7 +1609,7 @@ stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"
 
 Type `string` · Range `[gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list]` · Worker override `[worker.N] stage2_algorithm` · Level `core`.
 
-Algorithm for each task when device is auto in the combined Stage2 program. Rules are tried left to right at the saved modulus width. Starts are inclusive, ends exclusive and [] matches any width. CPU rules require Edwards; gwnum uses GWNUM/polymult, cpu-ntt and cpu-plain use libecm, cpu uses cpu_backend. gpu uses stage2_gpu_backend. GPU input is limited to 16384 bits.
+Algorithm for each task when device is auto in the combined Stage2 program. Rules are tried left to right at the saved modulus width. Starts are inclusive, ends exclusive and [] matches any width. CPU rules require Edwards; gwnum uses GWNUM/polymult, cpu-ntt and cpu-plain use libecm, cpu uses cpu_backend. gpu uses stage2_gpu_backend. The CUDA input limit is 65536 bits and the OpenCL limit is 16384 bits.
 
 ### stage2_cpu_threads
 

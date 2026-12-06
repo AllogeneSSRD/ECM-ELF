@@ -261,7 +261,7 @@ S4Reduce::Shape *s4_shape_init(
     /* the device array is 2*NW+4 limbs with NW the dispatched template width: the digit->limb
        conversion must fit nlimb+1 of them and the elimination loop reaches L+nw+2 */
     int nwmax = ecm_stage2::max_words;
-    for (int v : {4, 8, 16, 32, 64, 128, 256}) if (R.nw <= v) { nwmax = v; break; }
+    for (int v : ecm_stage2_capacities) if (R.nw <= v) { nwmax = v; break; }
     const long long need = (S->nlimb + 1) > (L + R.nw + 2) ? (S->nlimb + 1) : (L + R.nw + 2);
     if (need > 2 * nwmax + 4) {
         std::fprintf(stderr, "%s: FATAL: the reduction needs %lld limbs but the %d-word "

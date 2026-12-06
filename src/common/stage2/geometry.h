@@ -11,7 +11,9 @@
 // never a sum of simultaneous process allocations or a promise of residency.
 namespace ecm_stage2 {
 using Word = unsigned long long;
-constexpr int max_input_bits = 16384;
+constexpr int opencl_max_input_bits = 16384;
+constexpr int max_calibration_bits = 16384;
+constexpr int max_input_bits = 65536;
 constexpr int max_words = max_input_bits / 64;
 // Points per sequential chain thread, independent of the CUDA block size.
 // A disabled short policy preserves the base value, including large chunks.

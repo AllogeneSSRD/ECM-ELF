@@ -250,7 +250,7 @@ Teddy Bear 是 $q=3\cdot2^{30}+1$。它的 32 位模乘值得比较两种实现�
 
 BabyBear＋KoalaBear 可用 NVIDIA cuPQC-NTT 快速建立 32 位对照。Teddy Bear＋KoalaBear 的价值集中在补零台阶附近。26,000 位时，26 bit/digit 恰好需要 1000 个 digit，其系数上界超过 BabyBear＋KoalaBear 的容量，但落在 Teddy Bear＋KoalaBear 的容量内，所以后者可用 2048 点。到 50,000 位，两组仍都需要 4096 点。 [NVIDIA cuPQC-NTT 用法](https://docs.nvidia.com/cuda/cupqc/libraries/cupqc_ntt/cupqc_ntt_usage.html)
 
-普通奇模数乘法还要计入整数乘积后的 REDC。仓库在 RTX 4060 Laptop 上以设备常驻依赖链测过 CGBN 与 Goldilocks NTT，单任务的完整乘积在 16K 采样点首次由 NTT Graph 胜出，普通模乘在 32K 首次胜出。192 和 1536 批量的两类运算都到 128K 采样点才胜出。这组结果只覆盖该探针、容器和批量。Stage2 多项式乘法还要按实际 Kronecker 槽或双轴形状计算长度及系数界。生产 CUDA Stage2 当前支持到 16,384 bit 算术模数。 [CGBN 对照及测量边界](../performance/CGBN_NTT_MULTIPLY.md) · [Stage2 资格](../usage/STAGE2.md)
+普通奇模数乘法还要计入整数乘积后的 REDC。仓库在 RTX 4060 Laptop 上以设备常驻依赖链测过 CGBN 与 Goldilocks NTT，单任务的完整乘积在 16K 采样点首次由 NTT Graph 胜出，普通模乘在 32K 首次胜出。192 和 1536 批量的两类运算都到 128K 采样点才胜出。这组结果只覆盖该探针、容器和批量。Stage2 多项式乘法还要按实际 Kronecker 槽或双轴形状计算长度及系数界。 [CGBN 对照及测量边界](../performance/CGBN_NTT_MULTIPLY.md) · [Stage2 算术范围](../usage/STAGE2.md#cuda-入口)
 
 ## CUDA 对照口径
 

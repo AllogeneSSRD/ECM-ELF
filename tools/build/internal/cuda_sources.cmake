@@ -142,6 +142,7 @@ set(ECM_STAGE2_ENGINE_SOURCES
     src/cuda/stage2/tree.cpp
     src/cuda/stage2/remainder.cpp
     src/cuda/stage2/device/two_axis.cu
+    src/cuda/stage2/device/type20_baby.cu
     src/cuda/stage2/s4.cpp
     src/cuda/stage2/factors.cpp
     src/cuda/stage2/checks.cpp

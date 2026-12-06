@@ -13,6 +13,7 @@ std::string curve_memory_record(const std::string &json);
 std::string giant_memory_record(const std::string &json);
 void complete_runtime_tune(RuntimeTuneObservation &observation,const EcmStage2Metrics &m);
 void configure_short_ntt_batches(const Options &o);
+void configure_stage2_wide_bounds(Options &o,const Record &r);
 void round_giant_bounds(Options &o,const Record &r);
 void resolve_groot_subtree(Options &o,const Record &r);
 void ensure_portable_calibration(Options &o,const Record &r,const TaskDefaults &settings,const std::vector<Record> &range={});

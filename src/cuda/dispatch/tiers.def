@@ -296,7 +296,8 @@ ECM_CUDA_LEGACY_TYPE(7936,16)
 #ifndef ECM_CUDA_STAGE2_CAPACITIES
 #define ECM_CUDA_STAGE2_CAPACITIES(ROW,FN,...) \
     ROW(4,FN,__VA_ARGS__) ROW(8,FN,__VA_ARGS__) ROW(16,FN,__VA_ARGS__) \
-    ROW(32,FN,__VA_ARGS__) ROW(64,FN,__VA_ARGS__) ROW(128,FN,__VA_ARGS__) ROW(256,FN,__VA_ARGS__)
+    ROW(32,FN,__VA_ARGS__) ROW(64,FN,__VA_ARGS__) ROW(128,FN,__VA_ARGS__) ROW(256,FN,__VA_ARGS__) \
+    ROW(512,FN,__VA_ARGS__) ROW(1024,FN,__VA_ARGS__)
 #endif
 
 // Explicit PRAC policy geometry; separate from the default CGBN TPI mapping.

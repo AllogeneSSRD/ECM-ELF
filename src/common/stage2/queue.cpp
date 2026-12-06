@@ -391,8 +391,9 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 save=absolute_from(tmp,fields.task.save_name);
                 o.submission_exponent=fields.task.k=="1" && fields.task.b=="2" && fields.task.c=="-1"?fields.task.n:0;
                 o.submission_known=fields.task.factors;o.submission_aid=fields.task.aid;
+                const unsigned carrier_limit=engine.input_max_bits?engine.input_max_bits:ecm_stage2::max_calibration_bits;
                 o.inferred_carrier=o.auto_carrier && fields.task.k=="1" && fields.task.b=="2" && fields.task.c=="-1" &&
-                    fields.task.n>=2 && fields.task.n<=ecm_stage2::max_input_bits?unsigned(fields.task.n):0;
+                    fields.task.n>=2 && fields.task.n<=carrier_limit?unsigned(fields.task.n):0;
             } else save=absolute_from(cwd,o.save);
             for(const auto &path:writable)if(same_path(save,path))throw std::runtime_error("save path conflicts with writable queue/log/result state");
             if(persist){fatal_log=log;fatal_log_worker=o.worker;fatal_log_max_kb=o.log_max_kb;}

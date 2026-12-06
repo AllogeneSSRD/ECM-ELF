@@ -47,7 +47,7 @@ NTT 主机规划、运行时、Graph 和校验位于 `src/cuda/ntt/`，设备变
 
 save提供目标N、sigma、B1和归一化X，不自动推断承载指数。Suyama记录支持PARAM=0、Z=1或省略Z，X须在[0,N)；存在checksum时必须通过校验。Edwards记录要求方法、版本、48LCM标量约定、状态及校验齐全，禁止PARAM字段；格式统一见 [Stage1 Edwards](STAGE1.md#gpu-edwards)。Edwards在目标N上重构曲线，使用 `(A+2)/4=1/(1-d)` 作为统一 baby/giant 点生成常数；Prime95 的 Ad4 是其倒数。该路径直接复用 NTT 多项式计算，不重跑 Stage1。Edwards当前要求显式B2，实验Stage2引擎不消费这种存档。
 
-承载要求N为大于3的奇数、bit_length(N)≤p≤16384，且实际验证N∣2ᵖ−1；显式`--carrier-exponent p`不满足条件时报错。p不要求为素数，也没有按目标位宽自动启用的固定阈值。
+承载要求 N 为大于 3 的奇数，CUDA 满足 bit_length(N) ≤ p ≤ 65,536，OpenCL 的上限是 16,384。实际验证 N∣2ᵖ−1，显式 `--carrier-exponent p` 不满足条件时报错。p 可以是合数。自动承载成本比较使用 ECM 调优覆盖的宽度。
 
 完整tune可按成本与联合显存比较普通/合法承载，允许配置跨条件复用及宽度/B2估算，详见[Auto B2/tune](AUTO_B2.md)。合法梅森worktodo结合已知因子和save验证后提供承载指数；仅save不猜指数。显式`--carrier-exponent 0`锁定普通模数。N本身为完整梅森数时，默认归约路径仍可使用梅森快速归约。
 
@@ -97,6 +97,12 @@ CLI `--baby-backend`／`--giant-backend`覆盖worker TOML；省略对应键时�
 
 分块求逆以积换取少量主机逆：可逆集合使用前缀/积树传播，遇到非单位先在目标 N 上判定和求 GCD。不能在承载 M 上的单位性替代 N 上的单位性。Gamma 保存使用齐次叶引入的累计缩放，在最终下降前校正。
 
+### 宽位 baby 分母乘积
+
+CUDA 用按实际 64 位字数选择的算术容器处理最宽 65,536 位的模数，Montgomery 的 R 始终为 2^(64W)。需要协作点和协作 S4 的路径按各自已验证的位宽选择，宽位走标量。CUDA 规划依照实际算术位宽选 NTT 形状和显存预算。[算术容量](../../src/cuda/dispatch/tiers.def) · [CUDA 规划](../../src/cuda/stage2/plan.cpp)
+
+`NTT_STAGE2_TYPE20=1` 为 16,384 位以上的精确梅森算术试用双素数加权 NTT。乘积树每层按相邻分母配对，复用 Stage 1 的两个 32 位素数、系数界、共享内存变换与 CRT 进位。它独立选择能容纳单个乘积的最短长度。逆变换输出再右旋 64W−p 位，交回已有 Montgomery 域；奇数尾项直接复制。工作区在 baby 预算的剩余额度内分配，并在各层复用。叶值恢复和目标模数求 GCD 继续使用同一套点归一化代码。[Type 20 乘积](../../src/cuda/stage2/device/type20_baby.cu) · [Baby 归一化](../../src/cuda/stage2/points.cpp)
+
 ### Baby 点分段递推
 
 CUDA 设备 baby 点在 SM89、算术模数至少 31 个 64 位字并且点数为 17280–103680 时尝试分段递推。规划须找到整除 D 的轮筛步长，默认一段最多 32 个格点，种子数至多为独立点数的四分之一。现有 baby 显存上限和空闲显存检查同时计入缓冲、种子和段积。显式 `NTT_BABY_WHEEL=0` 禁用，`=1` 请求候选并保留形状、预算和数学守卫。
@@ -107,7 +113,7 @@ CUDA 设备 baby 点在 SM89、算术模数至少 31 个 64 位字并且点数�
 
 CUDA完整索引区间为1…I，I=⌊B2/D⌋+2。`giant_tail_balance` 默认false；开启后保持原坐标容量C、I及G树边界，只在末两块能同时走chain时，从倒数第二块借出整P点。设短尾r=I mod C、有效chain门槛T，借出m=P⌈(T−r)/P⌉，末两块成为C−m、r+m；两者均须在[T,C]内。没有短尾、强制ladder、驻留资格不足或无法借块时保留原划分。未实际借块时，原生计划和新tune观察的tail身份归一为0，保持原成本先验与允许的路由缓存，执行器不因请求开关单独增加同步或命中重放。结果中giant_tail_balance_requested记录许可，giant_tail_balance记录实际借块。压缩调度、工作量和内存生命周期共用 [giant_schedule.h](../../src/common/stage2/giant_schedule.h)，最多三个重复区间，不随巨大B2展开点表。
 
-`b2_round_chain` 在 CUDA 完整区间默认开启。选择 relocation 或显式 ECM 标定时默认使用固定 B2，显式强制凑整仍会报错。启用凑整时，在选定D后将I补到最小的P整数倍，再使末点块达到T；不补满整个坐标块。实际边界取 max(请求B2,(I′−2)D)，日志 `stage2_bounds` 记录两者，结果与覆盖记录使用实际B2。凑整前后均检查原生显存准入，并受Auto B2上限约束；溢出或无法形成chain块时报错。该开关仅支持完整区间，不能与relocation或正式ECM校准同时开启。B2改变后，G树/fold数可以增加，不能把凑整时间当作相同覆盖量的纯算法对照。
+`b2_round_chain` 在算术位宽至多 16,384 位的 CUDA 完整区间默认开启。更宽的任务、relocation 和显式 ECM 标定默认采用固定 B2。启用凑整时，在选定D后将I补到最小的P整数倍，再使末点块达到T；不补满整个坐标块。实际边界取 max(请求B2,(I′−2)D)，日志 `stage2_bounds` 记录两者，结果与覆盖记录使用实际B2。凑整前后均检查原生显存准入，并受Auto B2上限约束；溢出或无法形成chain块时报错。该开关仅支持完整区间，不能与relocation或正式ECM校准同时开启。B2改变后，G树/fold数可以增加，不能把凑整时间当作相同覆盖量的纯算法对照。
 
 新点策略遇到非单位[D]Q或分组乘积时复用原坐标回退；整段探测遇到因子或非单位时，在发布前关闭平衡、恢复64链并重做原完整区间。已有非单位baby点直接执行原策略。必需算术检查排空后才能发布NF或重放结果。发生point策略重放的时间不进入普通tune观察；point_policy_replayed单独记录该情况。当前重放的完整联合工作区预算仍待扩展，所以尾块平衡保持默认关闭。这里的恢复只覆盖当前策略，不是checkpoint。
 

@@ -25,15 +25,16 @@ struct ModulusContext {
     bool target_zero(mpz_srcptr value) const {
         return mpz_sgn(value)==0 || (lifted() && mpz_divisible_p(value,target()));
     }
-    bool configure(const char *text,int base,unsigned exponent,std::string &error) {
+    bool configure(const char *text,int base,unsigned exponent,std::string &error,
+                   unsigned max_bits=max_input_bits) {
         if(!text || mpz_set_str(target_N,text,base)) { error="invalid target N";return false; }
         const auto bits=mpz_sizeinbase(target_N,2);
-        if(mpz_cmp_ui(target_N,3)<=0 || !mpz_odd_p(target_N) || bits>max_input_bits) {
-            error="target N must be odd, >3 and at most 16384 bits";return false;
+        if(mpz_cmp_ui(target_N,3)<=0 || !mpz_odd_p(target_N) || bits>max_bits) {
+            error="target N must be odd, >3 and at most "+std::to_string(max_bits)+" bits";return false;
         }
         if(exponent) {
-            if(exponent<2 || exponent>max_input_bits || exponent<bits) {
-                error="carrier exponent must cover target N and be at most 16384";return false;
+            if(exponent<2 || exponent>max_bits || exponent<bits) {
+                error="carrier exponent must cover target N and be at most "+std::to_string(max_bits);return false;
             }
             mpz_set_ui(N,1);mpz_mul_2exp(N,N,exponent);mpz_sub_ui(N,N,1);
             if(!mpz_divisible_p(N,target_N)) {

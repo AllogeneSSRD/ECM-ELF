@@ -96,7 +96,8 @@ def main():
         assert task not in (case / 'worktodo.txt').read_text(encoding='utf-8')
         assert task in (case / 'finished.txt').read_text(encoding='utf-8')
 
-    for bits, expected in ((4095, 'cuda'), (4096, 'gwnum'), (16384, 'cuda'), (16385, 'gwnum')):
+    for bits, expected in ((4095, 'cuda'), (4096, 'gwnum'), (16384, 'cuda'), (16385, 'cuda'),
+                           (65536, 'cuda'), (65537, 'gwnum')):
         case = out / f'bits_{bits}'
         setup(case, args.gpu)
         (case / 'width.save').write_text(edwards_width_fixture(bits), encoding='utf-8')
@@ -112,12 +113,12 @@ def main():
     blocked = out / 'no_usable_rule'
     setup(blocked, args.gpu)
     policy(blocked, 'cuda[]')
-    (blocked / 'wide.save').write_text(edwards_width_fixture(16385), encoding='utf-8')
+    (blocked / 'wide.save').write_text(edwards_width_fixture(65537), encoding='utf-8')
     task = 'ECMSTAGE2N="wide.save",1000,0,1\n'
     queue = blocked / 'worktodo.txt'
     queue.write_text(task, encoding='utf-8')
     log = run(exe, blocked, [], expect=2)
-    assert 'no usable rule for 16385-bit Edwards' in log, log
+    assert 'no usable rule for 65537-bit Edwards' in log, log
     assert queue.read_text(encoding='utf-8') == task and not records(blocked)
 
     bad_policy = out / 'invalid_rule'

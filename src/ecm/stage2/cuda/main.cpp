@@ -135,7 +135,8 @@ Options arguments(int argc, char **argv) {
         else if (a == "--d") { o.d = num(); o.has_d = true; }
         else if (a == "--carrier-exponent") {
             const auto p=num();
-            if(p && (p<2 || p>ecm_stage2::max_input_bits))throw std::runtime_error("carrier-exponent must be 0 or 2..16384");
+            if(p && (p<2 || p>stage2_backend::input_max_bits))
+                throw std::runtime_error("carrier-exponent must be 0 or 2.."+std::to_string(stage2_backend::input_max_bits));
             o.carrier_exponent=static_cast<unsigned>(p);
             o.has_carrier=true;
         }
@@ -202,7 +203,7 @@ Options arguments(int argc, char **argv) {
         else if (a == "--tune-condition-tag") {o.condition_tag=value();o.portable_cli.insert(a);}
         else if (a == "--short-calibration") {const auto n=num();if(n>1)throw std::runtime_error("short-calibration must be 0 or 1");o.short_calibration=n!=0;o.portable_cli.insert(a);}
         else if (a == "--tune-warmup") {const auto n=num();if(n>1)throw std::runtime_error("tune-warmup must be 0 or 1");o.tune_warmup=n!=0;o.portable_cli.insert(a);}
-        else if (a == "--inferred-carrier-exponent") {const auto n=num();if(n>16384)throw std::runtime_error("invalid inferred carrier");o.inferred_carrier=unsigned(n);}
+        else if (a == "--inferred-carrier-exponent") {const auto n=num();if(n>stage2_backend::input_max_bits)throw std::runtime_error("invalid inferred carrier");o.inferred_carrier=unsigned(n);}
         else if (a == "--tune-budget-seconds" || a == "--short-calibration-seconds" || a == "--stage1-cost-mhz" || a == "--target-factor-bits") {
             const auto n=num();o.portable_cli.insert(a);
             if(a=="--tune-budget-seconds"){if(!n||n>86400)throw std::runtime_error("tune budget must be 1..86400");o.tune_budget=n;}
@@ -546,8 +547,10 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     if(!o.portable_cli.count("--giant-chain"))o.giant_chain=s.giant_chain;
     if(!o.portable_cli.count("--giant-tail-balance"))o.giant_tail_balance=s.giant_tail_balance;
     if(!o.portable_cli.count("--groot-layout"))o.groot_layout=ecm_config::automatic_boolean(s.groot_balanced,"stage2_groot_balanced");
-    if(!o.portable_cli.count("--b2-round-chain"))
+    if(!o.portable_cli.count("--b2-round-chain")) {
         o.b2_round_chain=s.b2_round_chain && (s.has_b2_round_chain || (!o.relocation && o.tune!="ecm" && !o.tune_child));
+        if(s.has_b2_round_chain)o.portable_cli.insert("--b2-round-chain");
+    }
 #endif
     configure_giant_policy(o);
     if(o.b2_round_chain && (o.tune=="ecm" || o.tune_child))throw std::runtime_error("B2 rounding is not an ECM calibration grid; disable --b2-round-chain for tune");

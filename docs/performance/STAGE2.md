@@ -2,6 +2,12 @@
 
 小档 Edwards 全位宽对照覆盖 318–16,272 位，包含 CPU、CUDA 和 Prime95。CUDA 0.73.16 新增 992 位测点。CPU 宽位矩阵延伸至 262,139 位，按 B2 分区。比较数据时，先核对实际 B2 和计时边界。单曲线引擎耗时、含调度和发布的队列墙钟，以及队列中段吞吐各有独立口径。生产配置见 [Stage2 使用](../usage/STAGE2.md) 与 [D/P 规划](../architecture/AUTO_B2.md)。
 
+## 50,021 位 CUDA Type 20 分母乘积
+
+固定 M50021 Edwards 存档、σ=26、B1=20、实际 B2=1260、D/P=210/24 和 8 个 giant 点。Windows RTX 4060 Laptop 8 GiB，CUDA 13.3、驱动 610.88。250 ms 遥测中，GPU 利用率至少 30% 的 604 个有效样本，SM 时钟均为 1500 MHz，功耗 9.27–10.92 W，中位数 9.34 W。驱动报告默认功耗上限 55 W。两组使用同一个 0.83.0 实验构建，SHA-256 为 `f56793631831efa173485664eeb58a2dac65241036059e7639794483d5364ec8`。每组预热一次后，交替顺序采集三对。所有曲线均为 NF，下降叶值哈希相同，S4 GMP 校验无错。[逐次计时与冻结二进制](../../data/experiments/stage2_wide_cuda/bench_50021/summary.json) · [功耗与频率](../../data/experiments/stage2_wide_cuda/bench_50021/telemetry.csv)
+
+分母乘积树墙钟包含准备 Type 20 表和工作区、提交所有层及读回树根。中位数从 **353.2 ms 降到 2.0 ms**，Type 20 使用 2048 点。完整 baby 阶段从 **9.327 s 降到 8.976 s**。整曲线 `stage2_full_wall.total` 从 **25.882 s 降到 25.541 s**，三对降幅为 1.16%–1.39%。整曲线计时包括强制算术校验和最终 GCD，排除读档与结果发布。Type 20 组代表样本内，giant 阶段为 **13.738 s**。局部乘积加速的收益主要由 baby 生成和归一化、giant 点生成两段的剩余成本限制。[Type 20 样本日志](../../data/experiments/stage2_wide_cuda/bench_50021/3_1/engine.log)
+
 - [Edwards 全位宽图](#edwards-全位宽对照) · [CPU 宽位矩阵和 Prime95 分阶段对照](#cpu-宽位分区矩阵)
 - [CUDA 热点实测](#cuda-热点) · [OpenCL 与 CUDA](#opencl-与-cuda全位宽快速矩阵) · [CUDA 几何与队列](#cuda-几何与队列)
 - [历史基准](#历史基准) · [专题与复现](#专题与复现)

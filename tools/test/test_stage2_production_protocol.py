@@ -106,18 +106,18 @@ def main():
     persist()
     if args.phase == 'cpu':
         oversized = out / 'oversized.save'
-        oversized.write_text('METHOD=ECM; SIGMA=26; B1=20; N=(2^16385-15); X=2;\n')
+        oversized.write_text('METHOD=ECM; SIGMA=26; B1=20; N=(2^65537-15); X=2;\n')
         result = out / 'oversized.jsonl'
-        call('oversized_save', [prod, '--ini', ini, '--save', oversized, '--b2', '13230',
-                               '--results', result, '--log-level', 'quiet'], 2, 'at most 16384 bits')
+        call('oversized_save', [prod, '--target', 'gpu', '--ini', ini, '--save', oversized, '--b2', '13230',
+                               '--results', result, '--log-level', 'quiet'], 2, 'at most 65536 bits')
         if result.exists():
             raise ValueError('oversized save published result')
         queue = out / 'worktodo.txt'
-        queue.write_text('ECMSTAGE2=1,2,16385,-15,"oversized.save",13230,0,1\n')
+        queue.write_text('ECMSTAGE2=1,2,65537,-15,"oversized.save",13230,0,1\n')
         before = queue.read_bytes()
         qini = out / 'queue.ini'
         qini.write_text(f'worktodo={queue}\nfinished={out / "finished.txt"}\ndevice=1\n')
-        call('oversized_queue', [prod, '--ini', qini, '--once', '--results', result,
+        call('oversized_queue', [prod, '--target', 'gpu', '--ini', qini, '--once', '--results', result,
                                 '--log-level', 'quiet'], 2, 'exceeds supported input range')
         if queue.read_bytes() != before or result.exists() or (out / 'finished.txt').exists():
             raise ValueError('oversized queue transaction changed')

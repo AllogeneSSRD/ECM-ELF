@@ -27,7 +27,7 @@ stage2_cpu_threads = 4
 
 - Edwards 从 4096 bit 起优先使用 `gwnum`（GWNUM/polymult）。4096 bit 以下优先用 GPU。后续规则为缺少 DLL 或 GPU 的 Edwards 环境提供回退。
 - `cpu` 读取 `cpu_backend`，`cpu-ntt` 和 `cpu-plain` 直接选择 libecm。CPU 目前支持 Edwards。兼容的 Montgomery 存档由 GPU 续算。
-- `gpu` 读取 `stage2_gpu_backend`，`cuda` 和 `opencl` 直接指定 GPU 后端。GPU 支持的上限为 16,384 bit，worktodo 中的原始指数也受此上限约束。卡号由 `stage2_gpu_device` 或 `--device N` 指定。
+- `gpu` 读取 `stage2_gpu_backend`，`cuda` 和 `opencl` 直接指定 GPU 后端。CUDA 的模数与 worktodo 指数上限为 65,536，OpenCL 为 16,384。卡号由 `stage2_gpu_device` 或 `--device N` 指定。
 
 没有可用规则时，程序报告原因并保留当前 worktodo 条目。选型结果打印为 `stage2_algorithm: bits=… selected=… device=…`，CPU 的设备编号为 `-1`。续算仍使用原有的整曲线检查点。
 
@@ -81,7 +81,7 @@ NVIDIA 可由原生 OpenCL 计划选择设备点或 CPU 点；AMD目标超过512
 
 ## CUDA 入口
 
-选择 GPU 和 CUDA 后，`ecm_stage2.exe` 读取完成的 Stage1 save，运行 CUDA 多项式 ECM Stage2。手动 B2 可处理实际 N 为 2…16384 bits 的受支持输入。Auto B2 另受 profile 资格限制。设备编号是 CUDA 运行时编号，与构建的 sm 架构不同。
+选择 GPU 和 CUDA 后，`ecm_stage2.exe` 读取完成的 Stage1 save，运行 CUDA 多项式 ECM Stage2。手动 B2 支持实际模数与显式梅森承载至 65,536 位，实际 D／P 仍受 NTT 形状和显存预算约束。16,384 位以上使用 CUDA 本身的 D 规划，默认采用请求的 B2，ECM 调优范围仍止于 16,384 位。默认自动路由优先为宽位 Edwards 选用可用的 GWNUM。要运行宽位 CUDA，可显式传入 `--target gpu --gpu-backend cuda --b2 <B2>`。设备编号是 CUDA 运行时编号，与构建的 sm 架构不同。
 
 直接读档和队列运行启动时均输出 `ECM-ELF x.y.z (Stage2)` 版本横幅，包括 `--dry-run` 和 `--plan-only`；GUI 从这个横幅读取实际 worker 版本。只输出机器数据的内部辅助入口保持其原有格式。
 
@@ -105,7 +105,7 @@ tune_file = "tune_gpu1.toml"
 
 相对路径基于 `ecm.toml` 所在目录。每个 worker 的 CUDA Stage1 和 Stage2 共用选定文件。省略 worker 覆盖时继承 `[shared] tune_file`，默认 `tune.toml`。CLI `--tune-profile` 可为单次 Stage2 命令显式指定输入。示例 GPU 编号按实际设备调整。
 
-CUDA 完整区间和 CPU gwpoly 默认启用 `b2_round_chain`。设为 false 或传入 `--b2-round-chain 0` 可使用精确 B2。CUDA 凑整支持运行时自动调优：各D按实际凑整B2准入、比较和记录，均覆盖请求B2。不同实际B2的行保持独立，现有重复数和搜索预算继续生效；细则见[点块与有限链长身份](../architecture/AUTO_B2.md#点块与有限链长身份)。
+算术位宽至多 16,384 位的 CUDA 完整区间和 CPU gwpoly 默认启用 `b2_round_chain`。设为 false 或传入 `--b2-round-chain 0` 可使用精确 B2。CUDA 凑整支持运行时自动调优：各D按实际凑整B2准入、比较和记录，均覆盖请求B2。不同实际B2的行保持独立，现有重复数和搜索预算继续生效；细则见[点块与有限链长身份](../architecture/AUTO_B2.md#点块与有限链长身份)。
 
 CPU gwpoly 同样读取这个开关，按自己的高位后缀补满最后一个 P 点 G 块。直接读档和队列的结果均使用实际 B2，内部结果另保留请求值。[CPU 整块扩展](EDWARDS_CPU_STAGE2.md#将-b2-扩展到整块)
 
@@ -219,6 +219,8 @@ Stage2 与 Stage1 共用 `[shared]` 的 `worktodo_file`、`finished_file` 和 `l
 不同形状有收益也有回退，结果与受控复现入口见[G树性能](../performance/STAGE2_GTREE_LAYOUT.md)。
 
 ## CUDA 加权 NTT
+
+宽位 CUDA 可用环境变量 `NTT_STAGE2_TYPE20=1` 试用 Type 20。设备 baby 生成使用精确梅森算术时，若实际算术位宽为 16,385–52,073 位、存在合格 CRT 长度且预算允许，Type 20 会计算 baby 分母的乘积树。普通模数、没有合格长度或无法分配工作区时使用标量乘积。调试日志 `stage2_baby_products` 显示实际后端、长度、工作区和耗时。[实现与精确性边界](../architecture/STAGE2.md#宽位-baby-分母乘积)
 
 `--weighted-ntt 1` 启用根加权多项式卷积，也可在 `[stage2]` 或 `[worker.N]` 中设置 `weighted_ntt = true`。默认 `false` 使用全长线性卷积。加权要求 `pack_zero = true`，可用于 Edwards 和 Montgomery；直接设备打包或缓存根表不可用的调用走全长路径。曲线结束的 `cuda.weighted_ntt` 日志列出实际执行的加权卷积数。完整曲线配对结果见 [根加权半长卷积](../performance/NTT_OUTER.md#根加权半长卷积)。
 

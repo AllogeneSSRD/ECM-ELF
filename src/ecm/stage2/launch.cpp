@@ -53,7 +53,8 @@ Candidate choose_algorithm(const std::vector<ecm_stage2::AlgorithmRule>& rules,
                 if (!cuda) cuda = available ? available("cuda", device) : ecm_gpu::cuda_visible(device);
                 if (*cuda) return {Algorithm::Cuda, nullptr, "cuda"};
             }
-            if (mode != "cuda") {
+            if (mode != "cuda" && bits <= ecm_stage2::opencl_max_input_bits &&
+                                   exponent <= ecm_stage2::opencl_max_input_bits) {
                 if (!opencl)
                     opencl = available ? available("opencl", device) :
                         fs::is_regular_file(executable.parent_path() / "ecm_opencl_stage2.exe");
@@ -65,7 +66,8 @@ Candidate choose_algorithm(const std::vector<ecm_stage2::AlgorithmRule>& rules,
     }
     throw std::runtime_error("stage2_algorithm has no usable rule for " + std::to_string(bits) +
         "-bit " + (record.edwards ? "Edwards" : "Montgomery") +
-        " input (GPU input and worktodo exponent limit: " + std::to_string(ecm_stage2::max_input_bits) + " bits)");
+        " input (CUDA limit " + std::to_string(ecm_stage2::max_input_bits) +
+        ", OpenCL limit " + std::to_string(ecm_stage2::opencl_max_input_bits) + " bits)");
 }
 }
 

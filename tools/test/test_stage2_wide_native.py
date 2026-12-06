@@ -283,13 +283,13 @@ def main():
     data['protocols'].append(dict(name='wide_queue', command=command, result=records[0], log_sha256=sha(log)))
     for name, invalid_queue in (('oversize_save', False), ('oversize_queue', True)):
         bad_save = out / (name + '.save')
-        n = (1 << 16385) - 1
-        bad_save.write_text(f'METHOD=ECM; SIGMA=26; B1=20; N=2^16385-1; X=2; CHECKSUM={20*26*n*2%4294967291};\n')
+        n = (1 << 65537) - 1
+        bad_save.write_text(f'METHOD=ECM; SIGMA=26; B1=20; N=2^65537-1; X=2; CHECKSUM={20*26*n*2%4294967291};\n')
         rejected = out / (name + '.jsonl')
-        command = [str(exe), '--ini', str(ini), '--device', '1', '--dry-run', '--results', str(rejected)]
+        command = [str(exe), '--target', 'gpu', '--ini', str(ini), '--device', '1', '--dry-run', '--results', str(rejected)]
         if invalid_queue:
             bad_queue = out / (name + '.txt')
-            bad_queue.write_text(f'ECMSTAGE2=1,2,16385,-1,"{bad_save}",13230,0,1\n', encoding='utf-8')
+            bad_queue.write_text(f'ECMSTAGE2=1,2,65537,-1,"{bad_save}",13230,0,1\n', encoding='utf-8')
             before = sha(bad_queue)
             command += ['--worktodo', str(bad_queue)]
         else:
@@ -297,7 +297,7 @@ def main():
         proc = subprocess.run(command, env=clean, capture_output=True, timeout=120)
         error = (proc.stdout + proc.stderr).decode('utf-8', errors='replace')
         (out / (name + '.log')).write_text(error, encoding='utf-8')
-        expected = 'worktodo exponent exceeds' if invalid_queue else 'at most 16384 bits'
+        expected = 'worktodo exponent exceeds' if invalid_queue else 'at most 65536 bits'
         if not proc.returncode or expected not in error or rejected.exists() or (invalid_queue and sha(bad_queue) != before):
             raise ValueError('Oversize boundary was not rejected safely')
         data['rejections'].append(dict(name=name, command=command, exit=proc.returncode, expected_error=expected))

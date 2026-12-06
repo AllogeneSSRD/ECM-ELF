@@ -2,15 +2,15 @@
 #include "options.h"
 #include "../../cuda/dispatch/tiers.def"
 #define ECM_S2G_CAPACITY_ROW(NW,FN,...) if (_nwd <= NW) { FN<NW>(__VA_ARGS__); } else
-/* the word-count dispatch: seven instantiations cover every N up to 16384 bits */
+/* Dispatch by capacity. Arithmetic and the Montgomery radix use the actual width. */
 #define S2G_DISPATCH(NWD, FN, ...)                                                      \
     do {                                                                                \
         const int _nwd = (NWD);                                                         \
         ECM_CUDA_STAGE2_CAPACITIES(ECM_S2G_CAPACITY_ROW,FN,__VA_ARGS__)                   \
         {                                                                               \
             std::fprintf(stderr, "%s: N has %d words (%d bits); the ladder supports up " \
-                                 "to 256 words (16384 bits)\n",                          \
-                         NTT_PROBE_NAME, _nwd, _nwd * 64);                              \
+                                 "to %d words\n",                                      \
+                         NTT_PROBE_NAME, _nwd, _nwd * 64, ecm_stage2_capacity_max);      \
             std::exit(2);                                                               \
         }                                                                               \
     } while (0)

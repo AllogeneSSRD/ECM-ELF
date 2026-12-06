@@ -88,7 +88,7 @@ void ecm_launch_s4_mersenne_fixture_kernel(EcmCudaLaunch cfg, const unsigned lon
 
 template<int NW,bool MERSENNE>
 void ecm_launch_s4_reduce_kernel(EcmCudaLaunch cfg, const unsigned long long *digits, unsigned long long n, int bpw, unsigned long long slot_words, unsigned long long out_slots, unsigned long long nbatch, const unsigned long long *dn, unsigned long long ninv, int nw, int L, const unsigned long long *dy, unsigned long long w, unsigned long long *out, unsigned long long slot_bits, unsigned long long *bad, unsigned long long *s4_dbg, int tail_mont, int div_shift, unsigned long long div_recip, unsigned long long first, unsigned long long count, int mersenne_bits) {
-    if constexpr(NW>128 && !MERSENNE) {
+    if constexpr(NW>128 && NW<=256 && !MERSENNE) {
         if(nw>128 && ecm_stage2_s4_coop_mode()==32) {
             // One warp per compact output; the kernel also checks every source
             // slot, including omitted coefficients. No NTT work is truncated.

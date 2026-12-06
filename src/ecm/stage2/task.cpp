@@ -173,7 +173,7 @@ int curve_worker(Options o) {
         !o.index || o.device < 0 || (!o.b2 && !o.auto_b2))
         throw std::runtime_error("incomplete internal curve-worker arguments");
     const auto line=saved_record_line(o.save, o.offset, o.index, o.hash);
-    const Record r = parse_record(line,ecm_stage2::max_input_bits,EdwardsPreparation::Construct,o.projection_target);
+    const Record r = parse_record(line,stage2_backend::input_max_bits,EdwardsPreparation::Construct,o.projection_target);
     if(r.skip_stage2)throw std::runtime_error("save record has no usable Stage2 point");
     if(r.edwards && !o.b2 && o.auto_b2)
         throw std::runtime_error("Edwards Stage2 currently requires an explicit B2");
@@ -912,11 +912,13 @@ int run_tasks(Options o,const TaskPaths &paths,const QueuePolicy &cfg,const Task
     std::vector<Record> calibration_range;
     TaskEngine engine;
     engine.name="Stage2";
+    engine.input_max_bits=stage2_backend::input_max_bits;
     engine.begin=[&] {
         if(o.save.empty() && o.parallel!=ParallelMode::paired && !o.dry && o.short_calibration)
             calibration_range=portable_queue_range(paths.worktodo,o.worker,paths.tmp);
     };
     engine.prepare=[&](Options &task,const Record &record) {
+        configure_stage2_wide_bounds(task,record);
         if(task.parallel!=ParallelMode::paired && !task.relocation && !task.dry && !task.tune_profile.empty()) {
             auto calibration=task;
             calibration.b2_min=0;

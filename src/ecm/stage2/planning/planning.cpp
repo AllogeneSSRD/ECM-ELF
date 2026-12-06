@@ -492,8 +492,21 @@ bool portable_runtime_candidate_admit(const Options &o,const Record &r,pt::Shape
     return false;
 }
 uint64_t portable_legacy_d(const Options &o,const Record &r,uint64_t b2,unsigned carrier,bool allow_no_plan);
+static bool portable_calibration_width(const Record &r,unsigned carrier) {
+    if(carrier>ecm_stage2::max_calibration_bits)return false;
+    const auto first_digit=r.n.find_first_not_of('0');
+    return first_digit!=std::string::npos && r.n.size()-first_digit<=ecm_stage2::max_calibration_bits/4;
+}
+
+void configure_stage2_wide_bounds(Options &o,const Record &r) {
+    if(o.b2_round_chain && !o.portable_cli.count("--b2-round-chain") &&
+       !portable_calibration_width(r,o.carrier_exponent))
+        o.b2_round_chain=false;
+}
+
 RuntimeTuneObservation prepare_runtime_tune(const Options &o,const Record &r) {
     RuntimeTuneObservation result;
+    if(!portable_calibration_width(r,o.carrier_exponent))return result;
     const auto profile=read_runtime_profile(o);result.condition=portable_condition(o);
     pt::Estimator engine(profile,result.condition,pt::Ignore::parse(o.tune_ignore),portable_query,o.runtime_prepare_cache,o.tune_min_repeats);
     pt::WidthPredictor predictor(engine);
@@ -1260,6 +1273,10 @@ std::string select_tuned(Options &o,const Record &r){
 #ifdef ECM_STAGE2_OPENCL
     (void)o;(void)r;return {}; // The OpenCL engine owns its basic D/budget planner.
 #else
+    if(!portable_calibration_width(r,o.carrier_exponent)) {
+        if(!o.d)o.d=portable_legacy_d(o,r,o.b2,o.carrier_exponent);
+        return {};
+    }
     auto result=portable_select(o,r,false);
     if(!(o.has_d && o.d) && (result.empty() || result.find("\"selected\":false")!=result.npos)) {
         const auto planned=result.find("\"default_D\":")==result.npos?std::string{}:plan_scalar(result,"default_D");
@@ -1274,7 +1291,7 @@ std::string select_tuned(Options &o,const Record &r){
 }
 std::string select_auto_tuned(Options &o,const Record &r){return portable_select(o,r,true);}
 std::string select_runtime_tuned(Options &o,const Record &r) {
-    if(o.prediction_policy!="model")return {};
+    if(o.prediction_policy!="model" || !portable_calibration_width(r,o.carrier_exponent))return {};
     const auto profile=read_runtime_profile(o);
     pt::Estimator engine(profile,portable_condition(o),pt::Ignore::parse(o.tune_ignore),portable_query,o.runtime_prepare_cache,o.tune_min_repeats);
     pt::WidthPredictor predictor(engine,nullptr,true);return portable_runtime_select(o,r,engine,predictor);
@@ -2002,10 +2019,11 @@ std::vector<Record> portable_queue_range(const fs::path &worktodo,int worker,con
     return range;
 }
 void ensure_portable_calibration(Options &o,const Record &r,const TaskDefaults &settings,const std::vector<Record> &range) {
-    auto profile=portable_read(o.tune_profile);const auto current=portable_condition(o);const auto ignore=pt::Ignore::parse(o.tune_ignore);
     Big n,plus;mpz_set_str(n.z,r.n.c_str(),16);mpz_add_ui(plus.z,n.z,1);const unsigned bits=unsigned(mpz_sizeinbase(n.z,2));
     const bool ordinary_kind=mpz_popcount(plus.z)==1;
     const unsigned needed_carrier=o.has_carrier?o.carrier_exponent:(o.auto_carrier && !ordinary_kind?o.inferred_carrier:0);
+    if(std::max(bits,needed_carrier)>ecm_stage2::max_calibration_bits)return;
+    auto profile=portable_read(o.tune_profile);const auto current=portable_condition(o);const auto ignore=pt::Ignore::parse(o.tune_ignore);
     unsigned low=16385,high=0;double ordinary_distance=100,carrier_distance=100;
     bool components=false,ordinary=false,carrier_covered=!needed_carrier;
     const auto path=portable_shape(o,r,std::min(r.b1,uint64_t(20))+42000,210,0);
@@ -2085,7 +2103,7 @@ PortableInput portable_freeze_input(const PortableInput &input,const fs::path &s
 }
 unsigned portable_task_carrier(const EcmStage2Task &task,const Record &record,bool enabled) {
     if(!enabled || task.k!="1" || task.b!="2" || task.c!="-1" ||
-       task.n<2 || task.n>ecm_stage2::max_input_bits)return 0;
+       task.n<2 || task.n>ecm_stage2::max_calibration_bits)return 0;
     ecm_stage2::ModulusContext modulus;std::string error;
     if(!modulus.configure(record.n.c_str(),16,unsigned(task.n),error))
         throw TaskInputError("worktodo carrier: "+error);
@@ -2123,7 +2141,7 @@ std::vector<PortableTuneTarget> portable_tune_tasks(const Options &o,const TaskD
             PortableTuneTarget target;
             Big expected;mpz_set_str(expected.z,r.n.c_str(),16);
             target.bits=unsigned(mpz_sizeinbase(expected.z,2));
-            if(target.bits<2 || target.bits>ecm_stage2::max_input_bits)throw TaskInputError("target width is outside 2..16384 bits");
+            if(target.bits<2 || target.bits>ecm_stage2::max_calibration_bits)throw TaskInputError("target width is outside 2..16384 bits");
             target.input={save,r,"validated_worktodo_save"};
             target.carrier=portable_task_carrier(task.task,r,o.auto_carrier);
             const auto b2=task.b2?task.b2:settings.b2;
@@ -2165,7 +2183,7 @@ unsigned portable_tune_save_carrier(const Options &o,const Record &record,const 
         try {
             const auto task=queue_fields(line);
             if(task.task.k!="1" || task.task.b!="2" || task.task.c!="-1" ||
-               task.task.n<2 || task.task.n>ecm_stage2::max_input_bits)continue;
+               task.task.n<2 || task.task.n>ecm_stage2::max_calibration_bits)continue;
             Big expected;std::string error;
             if(ecm_compute_stage2_n(task.task,expected.z,error) && number(expected.z)==record.n)
                 return portable_task_carrier(task.task,record,o.auto_carrier);
@@ -2207,6 +2225,7 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
         const auto path=absolute_from(fs::current_path(),o.tune_save);auto rec=records(path,0,1);if(rec.empty())throw std::runtime_error("empty tune save");
         Big n,plus;mpz_set_str(n.z,rec[0].n.c_str(),16);mpz_add_ui(plus.z,n.z,1);
         const auto bits=unsigned(mpz_sizeinbase(n.z,2));
+        if(bits>ecm_stage2::max_calibration_bits)throw std::runtime_error("ECM tune save exceeds 16384 bits");
         unsigned carrier=o.tune_carrier;
         if(!carrier && o.auto_carrier) {
             // A cofactor save alone does not reveal p. Obtain it only from a

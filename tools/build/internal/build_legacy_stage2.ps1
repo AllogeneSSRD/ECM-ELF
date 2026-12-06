@@ -109,7 +109,11 @@ foreach ($src in $sources) {
     $stem = $objectNames[$src]
     $obj = Join-Path $objDir "$stem.obj"
     $command = if ($src -in $cudaSources) {
-        $buildProfile.CompilePrefix + " -c `"$src`" -o `"$obj`""
+        $compilePrefix = $buildProfile.CompilePrefix
+        if ($src -eq 'src/cuda/stage2/device/type20_baby.cu') {
+            $compilePrefix = ($compilePrefix -replace '--split-compile=\d+', '--split-compile=1') + ' -Xcompiler /Zc:preprocessor'
+        }
+        $compilePrefix + " -c `"$src`" -o `"$obj`""
     } else {
         $dependencyFlag = if ([version]$vc.Version -lt [version]'14.28') { '/showIncludes' } else { "/sourceDependencies `"$obj.ecm-msvc.json`"" }
         $combinedFlag = if ($src -eq 'src/ecm/stage2/cuda/main.cpp') { ' /DECM_STAGE2_COMBINED' } else { '' }
