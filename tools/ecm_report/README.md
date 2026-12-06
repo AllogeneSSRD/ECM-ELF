@@ -6,6 +6,43 @@
 
 默认数据库：`tools/ecm_report/ecm_progress.db`（可用 `--db` 或环境变量 `ECM_DB` 覆盖；`.db` 不进 git）。
 
+## Mersenne.ca P-1 工作量报告
+
+从仓库根目录运行。前三条命令分别下载、导入和绘图，最后一条启动持续下载。下载和导入使用 Python 标准库，绘图需要 `matplotlib`、`numpy` 和 `Pillow`。
+
+```powershell
+python tools/ecm_report/download_pm1.py --once
+python tools/ecm_report/import_pm1.py
+python tools/ecm_report/plot_pm1.py
+python tools/ecm_report/download_pm1.py
+```
+
+- `download_pm1.py` 启动后立即下载当前 UTC 日期的 `report_factored_pm1f_YYYY-MM-DD.txt` 和 `report_factored_pm1n_YYYY-MM-DD.txt`，验证日期、类别和文本结构后按原字节保存。同日重跑更新同名文件。持续模式默认每 24 小时下载一次，下载失败时最晚一小时后重试。`--interval` 以小时为单位，`--once --date YYYY-MM-DD` 可补下载指定日期。默认目录为 `data/experiments/pm1_report/reports/`，可用 `--out-dir` 指定。[Mersenne.ca P-1 报告](https://www.mersenne.ca/factored_counts_report_pm1/)
+- `import_pm1.py` 扫描下载目录内的 P-1 文本；`--in-dir` 和 `--db` 可覆盖输入目录和数据库。默认 SQLite 文件为 `data/experiments/pm1_report/pm1_progress.db`。`pm1_reports` 保存来源和文件 SHA-256，`pm1_counts` 按报告日、类别、位宽桶、工作量档保存指数个数，工作量值 0 代表 `no-PM1`。原文相同的文件会跳过，同日期和类别的更正会整份替换。
+- `plot_pm1.py` 默认生成最新完整报告日的热度图、最近两个完整报告日的净变化 PNG、最近最多 14 个完整报告日的 GIF。完整报告日含有两类报告。`--plot` 可指定图形；`--from`、`--to` 使用 `YYYY-MM-DD`，给定起始日时，日度差值和动画以该日为基线。日度动画每一帧与首日比较，并共用色标。只有一天数据时默认绘制热度图。输出默认写入 `data/figures/pm1_report/`，可用 `--out-dir` 指定。
+
+横轴为梅森数位宽，单位为百万位，`10M` 桶覆盖位宽 `10,000,000–10,999,999`。`--lo 0 --hi 199` 可放大至前 200 个位宽桶。纵轴为源报告的 P-1 工作量档（GHz-days），保留 `no-PM1` 类别。热度图颜色表示桶内的指数个数；净变化图和动画中，蓝色为净增加，红色为净减少。所有图都用浅灰色（`#e6e6e6`）表示零值。变化量按同一工作量档内的指数计数相减，表示两个快照之间的分布差异。历史报告的分档定义可能不同，计算差值需要选用相同分档的日期。
+
+### 按月下载和绘图
+
+```powershell
+python tools/ecm_report/download_pm1.py --monthly --from 2026-01-01 --to last
+python tools/ecm_report/import_pm1.py
+python tools/ecm_report/plot_pm1.py --plot change --monthly --change-months 2 --from 2026-01-01 --to last --out-dir data/figures/pm1_report/2026-monthly
+python tools/ecm_report/plot_pm1.py --plot timeline --monthly --from 2026-01-01 --to last --out-dir data/figures/pm1_report/2026-monthly
+python tools/ecm_report/plot_pm1.py --plot timeline --monthly --cumulative --from 2026-01-01 --to last --out-dir data/figures/pm1_report/2026-monthly
+```
+
+- `--monthly` 只选择日期范围内的每月 1 日，包含两端。省略 `--from` 时从结束日期所在年份的 1 月 1 日开始。`--to last` 对下载表示当前 UTC 日期，对绘图表示数据库中的最新完整报告日。月度下载结束后退出。
+- `--plot snapshots --monthly` 为每个完整月初报告生成一张状态 PNG。`--plot status-timeline --monthly` 将这些状态按日期顺序制成 GIF。每帧显示该月的实际指数计数，同一位宽和日期范围内使用同一个对数色标。
+- `--plot change --monthly --change-months 2` 以每个可用月为起点，绘制相隔两个月的比较图，例如 1 月 → 3 月、2 月 → 4 月。各图使用同一色标；`--change-months 1` 可生成相邻月份的 PNG。
+- `--plot timeline --monthly` 的 GIF 每帧比较相邻月份，例如 1 月 → 2 月、2 月 → 3 月。各帧使用同一色标。缺失的报告日期会提示，并跳过起点或终点缺失的比较。
+- 加上 `--cumulative` 后，GIF 以选定范围内第一个完整月初报告为固定基线，每帧显示当月计数减去基线计数，例如 1 月 → 2 月、1 月 → 3 月。基线月本身不生成帧，所有帧使用同一色标，文件名包含 `monthly_cumulative`。
+
+本机批处理脚本 `plot_pm1_last.bat` 可从默认数据库绘制最新完整报告的 0–100M、100–350M 和 0–1000M 热度图。图片标题显示实际日期，文件名固定以 `_last.png` 结尾，重跑会更新这三个文件。`--hi` 指最后一个桶的下边界，因此绘制到 100M 时使用 `--hi 99`。
+
+本机批处理脚本 `plot_pm1_monthly.bat` 可从默认数据库绘制 0–50M、100–350M 和 0–1000M 三个范围的逐月状态 PNG、逐月状态 GIF 和累计变化 GIF。九条绘图命令默认选择最新完整报告所在年份的月初快照，按位宽范围写入 `data/figures/pm1_report/monthly/` 下的三个子目录。批处理脚本由 Git 忽略。
+
 ## 历史 Stage2 结果转换
 
 从仓库根目录执行 `rewrite_stage2_results.py`，它只生成本地文件，不发送结果：
