@@ -146,6 +146,8 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage2","stage2_short_ntt_batch_tune","bool","[false|true|0|1]","stage2","short_ntt_batch_tune","",false},
     {"stage2","stage2_low_cpu_wait","bool","[false|true|0|1]","stage2","low_cpu_wait","",false},
     {"stage2","stage2_pack_zero","bool","[false|true|0|1]","stage2","pack_zero","",false},
+    {"stage2","stage2_type20_products","bool","[false|true|0|1]","stage2","type20_products","",false},
+    {"stage2","stage2_type20_ladder","bool","[false|true|0|1]","stage2","type20_ladder","",false},
     {"stage2","stage2_weighted_ntt","bool","[false|true|0|1]","stage2","weighted_ntt","",false},
     {"stage2","stage2_ntt_two_axis","bool","[false|true|0|1]","stage2","ntt_two_axis","",false},
     {"stage2","stage1_tune_profile","string","<path>","stage2","tune_stage1_cost_file","",false},

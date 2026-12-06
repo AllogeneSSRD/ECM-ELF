@@ -1,5 +1,6 @@
 #include "../type20_baby.h"
 #include "../../stage1/ntt/crt32.cuh"
+#include "point_linear.cuh"
 
 #include <stdexcept>
 
@@ -169,4 +170,224 @@ void multiply_baby_pairs(BabyProducts& plan, const Word* input, std::size_t coun
 
 unsigned baby_length(const BabyProducts& plan) { return plan.length; }
 std::size_t baby_bytes(const BabyProducts& plan) { return plan.bytes; }
+
+bool try_block_products(unsigned p, std::size_t budget, const Word* input,
+                        std::size_t count, std::size_t block_leaves, Word* output) {
+    if (!p || count < 2 || block_leaves < 2 || (block_leaves & (block_leaves-1))) return false;
+    const std::size_t words = (p+63)/64;
+    const auto blocks = (count-1)/block_leaves + 1;
+    const auto leaf_bytes = std::min(count,block_leaves)*words*sizeof(Word);
+    const auto chunk = std::min({blocks, std::max(std::size_t(1),512/block_leaves), budget/2/leaf_bytes});
+    if (!chunk) return false;
+    const auto max_leaves = std::min(count,chunk*block_leaves);
+    const auto first_rows = (max_leaves+1)/2, second_rows = (first_rows+1)/2;
+    const auto tree_bytes = (first_rows+second_rows)*words*sizeof(Word);
+    if (tree_bytes > budget) return false;
+    auto plan = create_baby_products(p,max_leaves/2,budget-tree_bytes);
+    if (!plan) return false;
+
+    try {
+        const Buffer<Word> first(first_rows*words), second(second_rows*words);
+        for (std::size_t block = 0; block < blocks; block += chunk) {
+            const auto batch = std::min(chunk,blocks-block);
+            const auto offset = block*block_leaves;
+            auto leaves = std::min(count-offset,batch*block_leaves);
+            const Word* current = input + offset*words;
+            auto* dst = output + block*words;
+            if (leaves == batch) {
+                check(cudaMemcpyAsync(dst,current,batch*words*sizeof(Word),cudaMemcpyDeviceToDevice));
+                continue;
+            }
+            auto* scratch = first.data;
+            // Complete blocks stay aligned at every level. In an odd final
+            // block, an unpaired term moves up without a Montgomery multiply.
+            while (leaves > batch) {
+                const auto parents = (leaves+1)/2;
+                auto* next = parents==batch?dst:scratch;
+                multiply_baby_pairs(*plan,current,leaves,next);
+                current = next;
+                leaves = parents;
+                scratch = scratch==first.data?second.data:first.data;
+            }
+        }
+        check(cudaStreamSynchronize(nullptr));
+    } catch (const AllocationFailed&) {
+        return false;
+    }
+    return true;
+}
+
+namespace {
+struct LadderBatch {
+    LadderInput input;
+    Word *state, *scratch, *pairs, *products;
+    unsigned words, points;
+};
+
+__device__ void copy_residue(Word* dst, const Word* src, unsigned words) {
+    for (unsigned i = 0; i < words; ++i) dst[i] = src[i];
+}
+
+// First batch: two squares for doubling, and the cross products for addition.
+// Loading Q for the initialization pass also computes [2]Q with this schedule.
+__global__ void ladder_first_products(LadderBatch b, int bit) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x, w = b.words;
+    if (i >= b.points) return;
+    const auto* p = b.state + 4 * i * w;
+    const auto* q = p + 2 * w;
+    const auto* px = bit < 0 ? b.input.qx : p;
+    const auto* pz = bit < 0 ? b.input.qz : p + w;
+    const auto* qx = bit < 0 ? b.input.qx : q;
+    const auto* qz = bit < 0 ? b.input.qz : q + w;
+    auto* dst = b.pairs + 8 * i * w;
+    auto *pu = dst + 4*w, *qv = dst + 5*w, *pv = dst + 6*w, *qu = dst + 7*w;
+    s2g_addmod<0>(pu, px, pz, b.input.modulus, w);
+    s2g_submod<0>(pv, px, pz, b.input.modulus, w);
+    s2g_addmod<0>(qu, qx, qz, b.input.modulus, w);
+    s2g_submod<0>(qv, qx, qz, b.input.modulus, w);
+    const bool double_q = bit >= 0 && ((b.input.indices[i] >> bit) & 1);
+    const auto *plus = double_q ? qu : pu, *minus = double_q ? qv : pv;
+    copy_residue(dst, plus, w);
+    copy_residue(dst+w, plus, w);
+    copy_residue(dst+2*w, minus, w);
+    copy_residue(dst+3*w, minus, w);
+}
+
+// Second batch: X of the double, a24*(A-B), and both squares of the sum.
+__global__ void ladder_second_products(LadderBatch b) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x, w = b.words;
+    if (i >= b.points) return;
+    const auto *a = b.products + 4 * i * w, *minus_square = a+w, *u = a+2*w, *v = a+3*w;
+    auto* dst = b.pairs + 8 * i * w;
+    auto *difference = b.scratch + 3 * i * w, *keep_minus_square = difference+w;
+    s2g_submod<0>(difference, a, minus_square, b.input.modulus, w);
+    copy_residue(keep_minus_square, minus_square, w);
+    copy_residue(dst, a, w);
+    copy_residue(dst+w, minus_square, w);
+    copy_residue(dst+2*w, b.input.a24, w);
+    copy_residue(dst+3*w, difference, w);
+    s2g_addmod<0>(dst+4*w, u, v, b.input.modulus, w);
+    s2g_submod<0>(dst+6*w, u, v, b.input.modulus, w);
+    // Exact xADD6 scale, including when a projective coordinate is a nonunit.
+    s2g_halfmod<0>(dst+4*w, dst+4*w, b.input.modulus, w);
+    s2g_halfmod<0>(dst+6*w, dst+6*w, b.input.modulus, w);
+    copy_residue(dst+5*w, dst+4*w, w);
+    copy_residue(dst+7*w, dst+6*w, w);
+}
+
+// Third batch: Z of the double and X/Z of the differential addition.
+__global__ void ladder_third_products(LadderBatch b) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x, w = b.words;
+    if (i >= b.points) return;
+    const auto* products = b.products + 4 * i * w;
+    auto* dst = b.pairs + 6 * i * w;
+    auto* scratch = b.scratch + 3 * i * w;
+    copy_residue(scratch+2*w, products, w);
+    copy_residue(dst, scratch, w);
+    s2g_addmod<0>(dst+w, products+w, scratch+w, b.input.modulus, w);
+    copy_residue(dst+2*w, b.input.qz, w);
+    copy_residue(dst+3*w, products+2*w, w);
+    copy_residue(dst+4*w, b.input.qx, w);
+    copy_residue(dst+5*w, products+3*w, w);
+}
+
+__global__ void ladder_store_step(LadderBatch b, int bit) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x, w = b.words;
+    if (i >= b.points) return;
+    const auto k = b.input.indices[i];
+    auto* left = b.state + 4 * i * w;
+    auto* right = left + 2*w;
+    const auto* products = b.products + 3 * i * w;
+    if (bit < 0) {
+        copy_residue(left, b.input.qx, w);
+        copy_residue(left+w, b.input.qz, w);
+    } else {
+        const auto prefix = k >> bit;
+        if (prefix < 2) return; // Work above a scalar's leading bit leaves Q,[2]Q intact.
+        if (!(prefix & 1)) {
+            auto* tmp = left;
+            left = right;
+            right = tmp;
+        }
+        copy_residue(left, products+w, w);
+        copy_residue(left+w, products+2*w, w);
+    }
+    copy_residue(right, b.scratch + (3 * i + 2) * w, w);
+    copy_residue(right+w, products, w);
+}
+
+__device__ Word ladder_normal_word(const Word* row, unsigned i, unsigned p, unsigned words) {
+    // Undo the Montgomery radix by a cyclic shift on the p live bits.
+    const unsigned start = (64 * i + 64 * words - p) % p;
+    const unsigned index = start / 64, shift = start % 64;
+    const unsigned width = min(64u, p - 64 * i);
+    Word value = row[index] >> shift;
+    if (shift && index+1 < words) value |= row[index+1] << (64-shift);
+    if (p-start < width) value |= row[0] << (p-start);
+    return width == 64 ? value : value & ((Word(1) << width)-1);
+}
+
+__global__ void ladder_write(LadderBatch b, unsigned p, bool normal, Word* x, Word* z) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x, row = blockIdx.y, w = b.words;
+    if (i >= w) return;
+    const auto* left = b.state + 4 * row * w;
+    const auto offset = row*w + i;
+    if (!b.input.indices[row]) {
+        x[offset] = normal ? Word(i == 0) : b.input.one[i];
+        z[offset] = 0;
+    } else {
+        x[offset] = normal ? ladder_normal_word(left, i, p, w) : left[i];
+        z[offset] = normal ? ladder_normal_word(left+w, i, p, w) : left[w+i];
+    }
+}
+
+template<bool Cubic>
+void ladder_step(BabyProducts& plan, LadderBatch b, int bit) {
+    constexpr unsigned point_threads = 32;
+    const unsigned blocks = (b.points + point_threads-1) / point_threads;
+    ladder_first_products<<<blocks,point_threads>>>(b, bit);
+    multiply_batch<Cubic>(plan, b.pairs, 4*b.points, b.products);
+    ladder_second_products<<<blocks,point_threads>>>(b);
+    multiply_batch<Cubic>(plan, b.pairs, 4*b.points, b.products);
+    ladder_third_products<<<blocks,point_threads>>>(b);
+    multiply_batch<Cubic>(plan, b.pairs, 3*b.points, b.products);
+    ladder_store_step<<<blocks,point_threads>>>(b, bit);
+}
+}
+
+bool try_ladder(unsigned p, std::size_t budget, LadderInput input, std::size_t count, Word largest_index,
+                bool normal_output, Word* x, Word* z) {
+    if (!p || !count) return false;
+    const unsigned words = (p+63)/64;
+    constexpr unsigned state_rows = 4, scratch_rows = 3, pair_rows = 8, product_rows = 4;
+    const auto per_point = (state_rows + scratch_rows + pair_rows + product_rows) * words * sizeof(Word);
+    const auto max_points = std::min({count, std::size_t(64), budget / 2 / per_point});
+    if (!max_points) return false;
+    auto plan = create_baby_products(p, 4*max_points, budget - max_points*per_point);
+    if (!plan || plan->capacity < 4) return false;
+    const auto capacity = std::min(max_points, std::size_t(plan->capacity / 4));
+    const auto tile = capacity * words;
+    try {
+        const Buffer<Word> state(tile * state_rows), scratch(tile * scratch_rows);
+        const Buffer<Word> pairs(tile * pair_rows), products(tile * product_rows);
+        const auto step = plan->length % 3 == 0 ? ladder_step<true> : ladder_step<false>;
+        int top = 0;
+        for (auto k = largest_index; k > 1; k >>= 1) ++top;
+        for (std::size_t first = 0; first < count; first += capacity) {
+            const unsigned points = unsigned(std::min(capacity, count-first));
+            LadderBatch batch{input,state.data,scratch.data,pairs.data,products.data,words,points};
+            batch.input.indices += first;
+            step(*plan,batch,-1);
+            for (int bit = top-1; bit >= 0; --bit) step(*plan,batch,bit);
+            ladder_write<<<dim3((words+threads-1)/threads,points),threads>>>(
+                batch,p,normal_output,x+first*words,z+first*words);
+            check(cudaGetLastError());
+        }
+        // Surface asynchronous launch errors before the scratch destructors.
+        check(cudaStreamSynchronize(nullptr));
+    } catch (const AllocationFailed&) {
+        return false;
+    }
+    return true;
+}
 }

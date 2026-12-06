@@ -13,12 +13,16 @@
 #include "ecm/integer.h"
 
 // Classify the arithmetic ring, never the smaller GCD target of a carrier.
-static int point_mersenne_bits(const LadderCtx& C) {
+int point_mersenne_bits(const LadderCtx& C) {
     if(!fuse_env_ull("NTT_POINT_MERSENNE",0))return 0;
     mpz_t arithmetic;mpz_init(arithmetic);words_to_mpz(arithmetic,C.hn.data(),C.nw);
     const int bits=(int)mpz_sizeinbase(arithmetic,2);
     const int result=mpz_popcount(arithmetic)==(mp_bitcnt_t)bits?bits:0;
     mpz_clear(arithmetic);return result;
+}
+
+static bool type20_ladder_requested(const LadderCtx &C) {
+    return C.nw>256 && fuse_env_ull("NTT_STAGE2_TYPE20_LADDER",0)==1;
 }
 
 static void giant_segment_products(const LadderCtx &ctx,int tpi,const unsigned long long *modulus,
@@ -259,6 +263,28 @@ bool S3Workspace::need_giant_base(unsigned long long d,mpz_srcptr modulus)
     return giant_base_unit; // Preserve the original factor path for nonunits/infinity.
 }
 
+void launch_giant_ladder(S3Workspace &W,const unsigned long long *indices,size_t count,
+    unsigned long long *x,unsigned long long *z)
+{
+    const LadderCtx &C=*W.C;
+    CK(stage2_wait::copy(W.djs,indices,count*8,cudaMemcpyHostToDevice));
+    bool type20=false;
+    if(type20_ladder_requested(C)) {
+        constexpr size_t reserve=64ull<<20;
+        size_t free=0,total=0;CK(cudaMemGetInfo(&free,&total));
+        const auto budget=free>reserve?std::min(reserve,free-reserve):0;
+        type20=stage2_type20::try_ladder(point_mersenne_bits(C),budget,
+            {W.dn,W.dqx,W.dqz,W.da24,W.dmone,W.djs},count,*std::max_element(indices,indices+count),true,x,z);
+        stage2_log::print(stage2_log::debug,"giant_ladder_backend: backend=%s points=%zu\n",
+            type20?"type20":"scalar",count);
+    }
+    if(!type20) {
+        S2G_DISPATCH((int)C.nw,s2g_launch_ladder,(int)C.nw,(int)count,W.dn,C.ninv,
+            W.dqx,W.dqz,W.da24,W.dmone,W.djs,x,z);
+    }
+    CK(cudaGetLastError());++W.ladder_calls;W.ladder_points_total+=count;
+}
+
 void ladder_points_ws(
     S3Workspace &W,
     const std::vector<unsigned long long> &js,
@@ -272,15 +298,10 @@ void ladder_points_ws(
     outz.assign(n * nw, 0ull);
     if (n == 0) return;
     W.need_pts(n);
-    CK(stage2_wait::copy(W.djs, js.data(), n * 8, cudaMemcpyHostToDevice));
-    S2G_DISPATCH((int)nw, s2g_launch_ladder, (int)nw, (int)n, W.dn, C.ninv, W.dqx, W.dqz,
-                 W.da24, W.dmone, W.djs, W.dx, W.dz);
-    CK(cudaGetLastError());
+    launch_giant_ladder(W,js.data(),n,W.dx,W.dz);
     CK(cudaDeviceSynchronize());
     CK(stage2_wait::copy(outx.data(), W.dx, outx.size() * 8, cudaMemcpyDeviceToHost));
     CK(stage2_wait::copy(outz.data(), W.dz, outz.size() * 8, cudaMemcpyDeviceToHost));
-    ++W.ladder_calls;
-    W.ladder_points_total += n;
 }
 
 const unsigned long long *ResidentGiant::coord(size_t q,bool use_z) const
@@ -364,10 +385,7 @@ void giant_ladder_into(
     for(size_t offset=0;offset<points;offset+=scalars.size()) {
         const auto take=std::min(scalars.size(),points-offset);
         for(size_t i=0;i<take;++i)scalars[i]=(first+offset+i)*D;
-        CK(stage2_wait::copy(ws.djs,scalars.data(),take*8,cudaMemcpyHostToDevice));
-        S2G_DISPATCH((int)w,s2g_launch_ladder,(int)w,(int)take,ws.dn,C.ninv,
-            ws.dqx,ws.dqz,ws.da24,ws.dmone,ws.djs,x+offset*w,z+offset*w);
-        CK(cudaGetLastError());++ws.ladder_calls;ws.ladder_points_total+=take;
+        launch_giant_ladder(ws,scalars.data(),take,x+offset*w,z+offset*w);
     }
 }
 
@@ -883,7 +901,15 @@ bool device_baby_generate(
         : baby_wheel_device && w>=31 && n>=17280 && n<=103680;
     const bool wheel_used=wheel_requested &&
         try_baby_wheel(ladder,N,indices,d,bytes,available_extra,dx.words(),dz.words(),!wheel_override);
-    if(!wheel_used)ladder.launch(dj.words(),n,dx.words(),dz.words());
+    if(!wheel_used) {
+        const bool type20_requested=type20_ladder_requested(C);
+        const bool type20=type20_requested && stage2_type20::try_ladder(point_mersenne_bits(C),available_extra,
+            {dn.words(),dqx.words(),dqz.words(),da.words(),dm.words(),dj.words()},n,
+            *std::max_element(indices.begin(),indices.end()),false,dx.words(),dz.words());
+        if(!type20)ladder.launch(dj.words(),n,dx.words(),dz.words());
+        if(type20_requested)stage2_log::print(stage2_log::debug,"baby_ladder_backend: backend=%s points=%zu\n",
+            type20?"type20":"scalar",n);
+    }
     if(coop) {
         st.cooperative_tpi=32;
         if(!wheel_used)stage2_log::print(stage2_log::debug,"baby_coop: tpi=32 nw=%llu capacity_bits=%d mersenne_bits=%d points=%llu chunks=%llu normal_output=0\n",

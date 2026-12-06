@@ -220,7 +220,18 @@ Stage2 与 Stage1 共用 `[shared]` 的 `worktodo_file`、`finished_file` 和 `l
 
 ## CUDA 加权 NTT
 
-宽位 CUDA 可用环境变量 `NTT_STAGE2_TYPE20=1` 试用 Type 20。设备 baby 生成使用精确梅森算术时，若实际算术位宽为 16,385–52,073 位、存在合格 CRT 长度且预算允许，Type 20 会计算 baby 分母的乘积树。普通模数、没有合格长度或无法分配工作区时使用标量乘积。调试日志 `stage2_baby_products` 显示实际后端、长度、工作区和耗时。[实现与精确性边界](../architecture/STAGE2.md#宽位-baby-分母乘积)
+宽位 CUDA 在 TOML 中独立开启两个 Type 20 路径。
+
+```toml
+[stage2]
+type20_products = true
+type20_ladder = true
+```
+
+- `type20_products` 用于设备 baby 分母乘积树和最终的 64 叶块积。调试日志 `stage2_baby_products` 与 `stage2_block_product_gpu` 显示实际后端。 [配置参考](../ECM_TOML_REFERENCE.zh-CN.md#stage2_type20_products)
+- `type20_ladder` 用于设备 baby 和 giant 的独立梯形点乘。调试日志 `baby_ladder_backend` 与 `giant_ladder_backend` 显示实际后端。 [配置参考](../ECM_TOML_REFERENCE.zh-CN.md#stage2_type20_ladder)
+
+两项默认关闭，可在 `[worker.N]` 覆盖。实际算术位宽须为 16,385–52,073 位且采用精确梅森算术，形状和工作区还须通过准入。其他情况下使用原路径。省略 TOML 键时，可继续通过原环境变量选择。 [点乘与乘积树](../architecture/STAGE2.md#宽位-type-20-梯形点乘)
 
 `--weighted-ntt 1` 启用根加权多项式卷积，也可在 `[stage2]` 或 `[worker.N]` 中设置 `weighted_ntt = true`。默认 `false` 使用全长线性卷积。加权要求 `pack_zero = true`，可用于 Edwards 和 Montgomery；直接设备打包或缓存根表不可用的调用走全长路径。曲线结束的 `cuda.weighted_ntt` 日志列出实际执行的加权卷积数。完整曲线配对结果见 [根加权半长卷积](../performance/NTT_OUTER.md#根加权半长卷积)。
 

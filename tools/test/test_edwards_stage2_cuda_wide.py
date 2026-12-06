@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", type=int, default=0)
+    parser.add_argument("--type20-ladder", action="store_true", help="Exercise the optional GPU point ladder")
     args = parser.parse_args()
     exe, output = args.exe.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -24,21 +25,32 @@ def main():
     evidence = {"sha256": hashlib.sha256(exe.read_bytes()).hexdigest(), "device": args.device, "runs": {}}
     b2, d = 120, 30
 
-    def run(tag, case, expected, *, carrier=0, backend=None, request_type20=False, length=0, reject=False):
+    def run(tag, case, expected, *, bounds=(b2, d), carrier=0, backend=None, request_type20=False, length=0,
+            reject=False):
         folder = output / tag
         folder.mkdir()
         result, debug = folder / "results.jsonl", folder / "debug.log"
+        products_requested = backend == "type20" or request_type20
+        ladder = args.type20_ladder and products_requested
+        worker_config = folder / "ecm.toml"
+        worker_config.write_text(config.read_text(encoding="utf-8") +
+                                 f"[worker.1]\ntype20_products = {str(products_requested).lower()}\n"
+                                 f"type20_ladder = {str(ladder).lower()}\n", encoding="utf-8")
         options = [
-            exe, "--target", "gpu", "--gpu-backend", "cuda", "--config", config,
+            exe, "--target", "gpu", "--gpu-backend", "cuda", "--config", worker_config,
             "--save", case["save"], "--device", args.device, "--curves", 1,
-            "--b2", b2, "--d", d, "--relocation", 0, "--b2-round-chain", 0,
+            "--b2", bounds[0], "--d", bounds[1], "--relocation", 0, "--b2-round-chain", 0,
             "--short-calibration", 0, "--tune-runtime", 0, "--carrier-exponent", carrier,
             "--results", result, "--submission", folder / "submission.json.txt",
             "--debug-log-file", debug, "--log", folder / "engine.log", "--factor-only",
         ]
+        # Opposite legacy environment values exercise worker-level TOML precedence.
+        child_env = env | {"NTT_STAGE2_TYPE20": str(int(not products_requested)),
+                           "NTT_STAGE2_TYPE20_LADDER": str(int(not ladder))}
+        if tag == "mersenne_type20":
+            child_env["NTT_S3_PRODUCTS_TEST"] = "1"
         proc = subprocess.run(
-            list(map(str, options)), cwd=folder,
-            env=env | {"NTT_STAGE2_TYPE20": str(int(backend == "type20" or request_type20))},
+            list(map(str, options)), cwd=folder, env=child_env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900,
         )
         (folder / "worker.log").write_bytes(proc.stdout)
@@ -55,11 +67,26 @@ def main():
         assert fields(text, "target_descent_values")["hash"] == expected, folder
         stats = fields(text, "s4_multiply_stats")
         assert int(stats["gmp_checked"]) and stats["gmp_check_bad"] == "0", stats
+        if tag == "mersenne_type20":
+            fixture_stats = fields(text, "s3_product_fixture")
+            assert fixture_stats["cases"] == "45" and fixture_stats["bad"] == "0", fixture_stats
         products = fields(text, "stage2_baby_products") if backend else None
+        block_products = fields(text, "stage2_block_product_gpu")
+        gcd = fields(text, "stage2_tail_gcd")
         if products:
             assert products["backend"] == backend and int(products["length"]) == length, products
+            # Diagnostics may launch additional block shapes before the real tail.
+            assert block_products["backend"] == backend, block_products
+        if ladder:
+            for phase in ("baby", "giant"):
+                assert fields(text, f"{phase}_ladder_backend")["backend"] == backend, folder
+        else:
+            assert "baby_ladder_backend:" not in text and "giant_ladder_backend:" not in text, folder
         factors = row.get("factors", [])
-        evidence["runs"][tag] = {"leaf_hash": expected, "factors": factors, "baby_products": products}
+        if tag in ("type20_factor", "generic_factor"):
+            assert 0 < int(gcd["narrowed_leaves"]) <= int(gcd["leaves"]), gcd
+        evidence["runs"][tag] = {"leaf_hash": expected, "factors": factors, "baby_products": products,
+                                 "block_products": block_products, "gcd": gcd}
         print("PASS", tag, flush=True)
         return factors
 
@@ -95,6 +122,13 @@ def main():
 
     lifted, expected = fixture("lifted", wide["n"] // 5502311)
     assert run("lifted", lifted, expected, carrier=50021, backend="type20", length=2048) == []
+
+    if args.type20_ladder:
+        hit = save(output / "type20_factor.save", wide["n"], 8, 20)
+        hit_bounds = (9450, 210)
+        expected = leaf_hash(hit, *hit_bounds, False)
+        factors = list(map(int, run("type20_factor", hit, expected, bounds=hit_bounds, backend="type20", length=2048)))
+        assert 5502311 in factors and all(1 < factor < hit["n"] and hit["n"] % factor == 0 for factor in factors)
 
     # The independent ladder predicts a Stage2 collision modulo 10067 for this sigma and B2.
     composite, expected = fixture("composite", 10067 * wide["n"])

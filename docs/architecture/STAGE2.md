@@ -101,7 +101,15 @@ CLI `--baby-backend`／`--giant-backend`覆盖worker TOML；省略对应键时�
 
 CUDA 用按实际 64 位字数选择的算术容器处理最宽 65,536 位的模数，Montgomery 的 R 始终为 2^(64W)。需要协作点和协作 S4 的路径按各自已验证的位宽选择，宽位走标量。CUDA 规划依照实际算术位宽选 NTT 形状和显存预算。[算术容量](../../src/cuda/dispatch/tiers.def) · [CUDA 规划](../../src/cuda/stage2/plan.cpp)
 
-`NTT_STAGE2_TYPE20=1` 为 16,384 位以上的精确梅森算术试用双素数加权 NTT。乘积树每层按相邻分母配对，复用 Stage 1 的两个 32 位素数、系数界、共享内存变换与 CRT 进位。它独立选择能容纳单个乘积的最短长度。逆变换输出再右旋 64W−p 位，交回已有 Montgomery 域；奇数尾项直接复制。工作区在 baby 预算的剩余额度内分配，并在各层复用。叶值恢复和目标模数求 GCD 继续使用同一套点归一化代码。[Type 20 乘积](../../src/cuda/stage2/device/type20_baby.cu) · [Baby 归一化](../../src/cuda/stage2/points.cpp)
+`type20_products` 为 16,384 位以上的精确梅森算术请求双素数加权 NTT。Baby 分母树每层按相邻分母配对，复用 Stage 1 的两个 32 位素数、系数界、共享内存变换与 CRT 进位。它独立选择能容纳单个乘积的最短长度。逆变换输出再右旋 64W−p 位，交回已有 Montgomery 域；奇数尾项直接复制。工作区在 baby 预算的剩余额度内分配，并在各层复用。 [Type 20 乘积](../../src/cuda/stage2/device/type20_baby.cu) · [Baby 归一化](../../src/cuda/stage2/points.cpp)
+
+### 宽位 Type 20 梯形点乘
+
+`type20_ladder` 对符合相同单次乘积系数界的梅森模数或承载按点分批。每一位的 xDBL 与 xADD6 分三批提交模乘，中间用共用点算术做模加、模减和减半。减半保存 xADD6 的投影坐标尺度。处理各标量前导位以上的公共轮次时保留 `(Q,[2]Q)`，标量零输出恒等点。每批最多 64 点，并在各位复用 NTT 表和工作区。Baby 输出 Montgomery 域，giant 在写回时转为普通域，用于已有分段积和 GCD 合同。 [CUDA 梯形调度](../../src/cuda/stage2/device/type20_baby.cu) · [Baby 与 giant 分派](../../src/cuda/stage2/points.cpp)
+
+### 尾块乘积与 GCD
+
+下降输出保持每 64 叶一块。启用 `type20_products` 时，合格形状在各块内做配对树和奇数尾项复制。含 (k) 叶的块经过 (k-1) 次 Montgomery 模乘，输出保留串行块积的尺度。GCD 使用存档目标 (N)。块 GCD 为 1 时整块跳过，其余块以块 GCD 作逐叶 GCD 的第二个参数，所得叶因子与直接对 (N) 求 GCD 相同。块 GCD 等于 (N) 时扫描整块叶值。 [块积入口](../../src/cuda/stage2/factors.cpp) · [末尾 GCD](../../src/cuda/stage2/batch.cpp)
 
 ### Baby 点分段递推
 

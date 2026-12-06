@@ -158,6 +158,8 @@ inline constexpr BusinessOption business_options[]={
     {"stage2","stage2_short_ntt_batch_tune","[false|true|0|1]","option_stage2_stage2_short_ntt_batch_tune","bool",false,false,0,0},
     {"stage2","stage2_low_cpu_wait","[false|true|0|1]","option_stage2_stage2_low_cpu_wait","bool",false,false,0,0},
     {"stage2","stage2_pack_zero","[false|true|0|1]","option_stage2_stage2_pack_zero","bool",false,false,0,0},
+    {"stage2","stage2_type20_products","[false|true|0|1]","option_stage2_stage2_type20_products","bool",false,false,0,0},
+    {"stage2","stage2_type20_ladder","[false|true|0|1]","option_stage2_stage2_type20_ladder","bool",false,false,0,0},
     {"stage2","stage2_weighted_ntt","[false|true|0|1]","option_stage2_stage2_weighted_ntt","bool",false,false,0,0},
     {"stage2","stage2_ntt_two_axis","[false|true|0|1]","option_stage2_stage2_ntt_two_axis","bool",false,false,0,0},
     {"stage2","stage1_tune_profile","<path>","option_stage2_stage1_tune_profile","string",false,false,0,0},

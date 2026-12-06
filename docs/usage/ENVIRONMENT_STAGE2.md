@@ -11,7 +11,8 @@
 | `NTT_BABY_WHEEL_STEP` | `0` | `0` 自动在 2310、210、30、6、2 中找满足条件的步长。显式步长须是整除 D 的偶数且不大于 30030，否则分段递推回退。 |
 | `NTT_BABY_WHEEL_WALK` | `32` | 每段最多递推的点数。有效范围 `2..64`，超出时分段递推回退。 |
 | `NTT_BABY_DEVICE_MAX_MB` | `512` | 设备 Baby 临时缓冲上限，单位 MiB。取此上限和留出 64 MiB 后的设备空闲显存的较小值。容量不足则回退；`0` 可用于验证预算回退。 |
-| `NTT_STAGE2_TYPE20` | `0` | `1` 请求以 Type 20 计算宽位精确梅森算术的 baby 分母乘积树。按实际承载位宽、CRT 系数界及 baby 剩余预算准入。[适用范围](STAGE2.md#cuda-加权-ntt) |
+| `NTT_STAGE2_TYPE20` | `0` | TOML 省略 `type20_products` 时生效。用 `1` 请求 Type 20 baby 分母树和末尾叶值块积。 [配置与适用范围](STAGE2.md#cuda-加权-ntt) |
+| `NTT_STAGE2_TYPE20_LADDER` | `0` | TOML 省略 `type20_ladder` 时生效。用 `1` 请求 Type 20 独立梯形点乘。 [配置与适用范围](STAGE2.md#cuda-加权-ntt) |
 | `NTT_LADDER_CAP` | `8192` | 独立 ladder 每次提交的点数上限。非正整数恢复 8192，超过 2²⁴ 时钳制到 2²⁴。 |
 
 `--baby-backend`、显式 `baby_backend` 和环境变量依次优先。生产引擎的 `NTT_BABY_DEVICE` 固定为 `1`，使用的是带预算回退的设备 Baby 路径。设置 `log_level="debug"` 后，`baby_wheel` 日志给出是否启用、回退原因及重放计数。以下示例在同一 save、B2、D 和设备上强制独立 ladder，以便对照自动决策。

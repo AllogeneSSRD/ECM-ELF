@@ -1869,6 +1869,34 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] tune_warm
 
 0 starts formal ECM/NTT tuning and startup calibration without a discarded warmup. 1 runs one checked warmup per shape before formal repeats; it consumes the same budget and is excluded from the median/MAD. CLI --tune-warmup 0|1 overrides this key. Mandatory arithmetic checks are always performed.
 
+<a id="stage2_type20_ladder"></a>
+
+### type20_ladder
+
+```toml
+type20_ladder = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] type20_ladder` · Level `core`.
+
+Writing this key explicitly can override implicit worker suffixes, paths or environment settings even when its value equals the built-in default.
+
+Use Type 20 weighted CRT NTT for independent baby and giant ladders on CUDA. Requires eligible exact Mersenne arithmetic at 16385..52073 bits and available workspace. Explicit TOML overrides NTT_STAGE2_TYPE20_LADDER. The setting is inactive on OpenCL.
+
+<a id="stage2_type20_products"></a>
+
+### type20_products
+
+```toml
+type20_products = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] type20_products` · Level `core`.
+
+Writing this key explicitly can override implicit worker suffixes, paths or environment settings even when its value equals the built-in default.
+
+Use Type 20 weighted CRT NTT for the baby denominator tree and final leaf block products on CUDA. Requires eligible exact Mersenne arithmetic at 16385..52073 bits and available workspace. Explicit TOML overrides NTT_STAGE2_TYPE20. The setting is inactive on OpenCL.
+
 <a id="stage2_weighted_ntt"></a>
 
 ### weighted_ntt

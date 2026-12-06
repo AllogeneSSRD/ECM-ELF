@@ -522,6 +522,12 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     const PointBackendDefaults point_defaults{s.has_baby_backend,s.has_giant_backend,s.baby_backend,s.giant_backend,s.has_seed_backend,s.seed_backend};
     configure_s4_backend(o,s.has_reduce_backend,s.reduce_backend);
     configure_point_backends(o,&point_defaults);
+#ifndef ECM_STAGE2_OPENCL
+    if(s.has_type20_products && _putenv_s("NTT_STAGE2_TYPE20",s.type20_products?"1":"0"))
+        throw std::runtime_error("cannot configure type20_products");
+    if(s.has_type20_ladder && _putenv_s("NTT_STAGE2_TYPE20_LADDER",s.type20_ladder?"1":"0"))
+        throw std::runtime_error("cannot configure type20_ladder");
+#endif
     if(!o.portable_cli.count("--auto-carrier"))o.auto_carrier=s.auto_carrier;
     if(!o.portable_cli.count("--prediction-policy"))o.prediction_policy=s.prediction_policy;
     if(!o.portable_cli.count("--tune-arithmetic"))o.tune_arithmetic=s.tune_arithmetic;

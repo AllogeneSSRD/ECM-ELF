@@ -787,7 +787,7 @@ void block_product_fixture(const LadderCtx &C)
     for(int block:{1,2,7,64,128})for(int n:{0,1,2,63,64,65,127,128,129}) {
         ++cases;ws.need_vals((size_t)n);std::vector<unsigned long long> input((size_t)n*w),word(w);
         for(int i=0;i<n;++i) {
-            if(i%11==0)mpz_set_ui(x,0);
+            if((i/block)%2 && i%block==0)mpz_set_ui(x,0);
             else if(i%11==1)mpz_sub_ui(x,N,1);
             else {mpz_set_ui(x,(unsigned long)(37*i+1));mpz_mod(x,x,N);}
             mpz_to_words(word,w,x);std::copy(word.begin(),word.end(),input.begin()+(size_t)i*w);

@@ -1,15 +1,15 @@
 {
   "schema_version": 2,
   "sha256": {
-    "src/ecm/application/configuration/generated/ecm_config_generated.h": "43c99fc632d7a7fc2d2f046e2c31fd6820cf4a605c82c07258c9700edcaeddc5",
-    "src/platform/generated/configuration_defaults.h": "f6662c36f792eaa91b7c78995776c38d6b1253486d0ab715fa9c30623f4758e8",
-    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "ce97b35166210b4585bb01f0fcb70df3160ea370a28056215335250654c0723d",
-    "src/ecm/application/configuration/generated/ecm_toml_template.h": "e876f89fa592965c443651f260dd0825bedfda9b42caf588fd21b369a3e29931",
-    "config/ecm.toml.default": "3110c1aadcd50f99f839a2ccf483758c6b8db74a29ddcf4c5b130982b6e38b9f",
-    "config/ecm.toml.example": "ad113f9c3faff8124dc45f4ab5c7d0b361e01e802341214d0e2a32bdfd941a50",
-    "docs/ECM_TOML_REFERENCE.en.md": "cf9a158b909566546a339f9cde1fa4d53ff8fdb41c9789a6a59e11394a6afb8a",
-    "docs/ECM_TOML_REFERENCE.zh-CN.md": "07f7c370a607f985f6eb9857969e9ce0f9ccf2aa9b0db02d03ae5efc91689e54",
-    "config/ecm_options.json": "511c19399d43c54e9c2a596f86be599432d4fad14c1f5ed4c1af2bcc4d7a085f",
+    "src/ecm/application/configuration/generated/ecm_config_generated.h": "6ea588ba404c6917d1742d08c749ce8b0adbecea9a10d7bab0e050824cab2c41",
+    "src/platform/generated/configuration_defaults.h": "17cb1f0de52dc2a8749f6719636ce4ad93c92561d6e9fb5969dfc0588a8c45e8",
+    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "9de082de6612aa9ffc1695af1245a69a0e91a2afb160dcc36e78a821867e2bf9",
+    "src/ecm/application/configuration/generated/ecm_toml_template.h": "1d954f82e37a96fb2d7d99149a98e4e304da8e87d3287e1c2afad6802ea37c21",
+    "config/ecm.toml.default": "2745fdcf056c0a7c6571bcea51a470345067ed07bcd7fe5efd605e62a8989bc1",
+    "config/ecm.toml.example": "596b8e4786e24e9e88da693dc07267499d2aca211f946f69c517df38298e8420",
+    "docs/ECM_TOML_REFERENCE.en.md": "a7b5e7d1c64153b1daae96db4341a964556e90de4cfeda84ae4a03578884451c",
+    "docs/ECM_TOML_REFERENCE.zh-CN.md": "95cd10ea7fc0b4ed252fdc2b8b210b5449a08b7718aa2e6b7bcec64bdc5edf37",
+    "config/ecm_options.json": "213c6eb5ecfaedd7a9da36f1cf42a6ce7fcdee9a60ce0398a1590994db68652d",
     "tools/gen/generate_ecm_config.py": "249e053e5a4b8a1d9d141e3ec0fa5b74f65adeed0c7365c4856a400e3562915b"
   }
 }

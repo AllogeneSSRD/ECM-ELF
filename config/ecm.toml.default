@@ -227,6 +227,22 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # Stage2 成本与正的 Stage1 秒/曲线。B1 不作为 tune 复用门槛；其他条件由 tune_ignore 控制。当前输入仍
 # 检查显存及承载整除关系；估算保留不确定性标记，旧 .cprof 接口保持原资格检查。
 
+# type20_products = false  # bool: [false|true|0|1]
+# Use Type 20 weighted CRT NTT for the baby denominator tree and final leaf block products on CUDA.
+# Requires eligible exact Mersenne arithmetic at 16385..52073 bits and available workspace. Explicit
+# TOML overrides NTT_STAGE2_TYPE20. The setting is inactive on OpenCL.
+# 在 CUDA 用 Type 20 加权 CRT NTT 计算 baby 分母树及末尾叶值块积。要求精确梅森算术位宽为
+# 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖 NTT_STAGE2_TYPE20。此选项在 OpenCL 上不生
+# 效。
+
+# type20_ladder = false  # bool: [false|true|0|1]
+# Use Type 20 weighted CRT NTT for independent baby and giant ladders on CUDA. Requires eligible
+# exact Mersenne arithmetic at 16385..52073 bits and available workspace. Explicit TOML overrides
+# NTT_STAGE2_TYPE20_LADDER. The setting is inactive on OpenCL.
+# 在 CUDA 用 Type 20 加权 CRT NTT 计算 baby 和 giant 的独立梯形点乘。要求精确梅森算术位宽为
+# 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖 NTT_STAGE2_TYPE20_LADDER。此选项在 OpenCL
+# 上不生效。
+
 [gui]
 [worker.1]
 # name = ""  # string: <text>

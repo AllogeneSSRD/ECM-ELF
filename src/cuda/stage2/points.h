@@ -6,6 +6,8 @@ struct PolyLayer;
 
 struct SmallPrimeBabyCache;
 
+int point_mersenne_bits(const LadderCtx &C);
+
 struct GiantSeedStats {
     unsigned cooperative_tpi=0,seed_cooperative_tpi=0,base_cooperative_tpi=0;
     unsigned long long chunks=0,points=0,avoided_d2h_bytes=0,avoided_h2d_bytes=0;
@@ -134,6 +136,9 @@ void ladder_points(const LadderCtx &C, const std::vector<unsigned long long> &js
 void ladder_points_ws(S3Workspace &W, const std::vector<unsigned long long> &js,
                              std::vector<unsigned long long> &outx,
                              std::vector<unsigned long long> &outz);
+
+void launch_giant_ladder(S3Workspace &ws,const unsigned long long *indices,size_t count,
+    unsigned long long *x,unsigned long long *z);
 
 void giant_ladder_into(S3Workspace &ws,const LadderCtx &C,unsigned long long D,
     unsigned long long first,size_t points,unsigned long long *x,unsigned long long *z);

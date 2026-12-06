@@ -410,6 +410,8 @@ struct Stage2Values {
     bool short_batch_tune=false;
     bool low_cpu_wait=false;
     bool pack_zero=true;
+    bool type20_products=false;
+    bool type20_ladder=false;
     bool weighted_ntt=false;
     bool ntt_two_axis=true;
     std::string stage1_profile="";
@@ -449,6 +451,8 @@ struct Stage2Values {
     bool has_owner=false;
     bool has_low_cpu_wait=false;
     bool has_pack_zero=false;
+    bool has_type20_products=false;
+    bool has_type20_ladder=false;
 };
 inline const Binding<Stage2Values> stage2_bindings[]={
     {"user",[](Stage2Values&c,const std::string&v){c.result_user=v;},[](Stage2Values&c,const Stage2Values&v){c.result_user=v.result_user;}},
@@ -514,6 +518,8 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_short_ntt_batch_tune",[](Stage2Values&c,const std::string&v){c.short_batch_tune=boolean(v,"stage2_short_ntt_batch_tune");},[](Stage2Values&c,const Stage2Values&v){c.short_batch_tune=v.short_batch_tune;}},
     {"stage2_low_cpu_wait",[](Stage2Values&c,const std::string&v){c.low_cpu_wait=boolean(v,"stage2_low_cpu_wait");c.has_low_cpu_wait=true;},[](Stage2Values&c,const Stage2Values&v){c.low_cpu_wait=v.low_cpu_wait;c.has_low_cpu_wait=v.has_low_cpu_wait;}},
     {"stage2_pack_zero",[](Stage2Values&c,const std::string&v){c.pack_zero=boolean(v,"stage2_pack_zero");c.has_pack_zero=true;},[](Stage2Values&c,const Stage2Values&v){c.pack_zero=v.pack_zero;c.has_pack_zero=v.has_pack_zero;}},
+    {"stage2_type20_products",[](Stage2Values&c,const std::string&v){c.type20_products=boolean(v,"stage2_type20_products");c.has_type20_products=true;},[](Stage2Values&c,const Stage2Values&v){c.type20_products=v.type20_products;c.has_type20_products=v.has_type20_products;}},
+    {"stage2_type20_ladder",[](Stage2Values&c,const std::string&v){c.type20_ladder=boolean(v,"stage2_type20_ladder");c.has_type20_ladder=true;},[](Stage2Values&c,const Stage2Values&v){c.type20_ladder=v.type20_ladder;c.has_type20_ladder=v.has_type20_ladder;}},
     {"stage2_weighted_ntt",[](Stage2Values&c,const std::string&v){c.weighted_ntt=boolean(v,"stage2_weighted_ntt");},[](Stage2Values&c,const Stage2Values&v){c.weighted_ntt=v.weighted_ntt;}},
     {"stage2_ntt_two_axis",[](Stage2Values&c,const std::string&v){c.ntt_two_axis=boolean(v,"stage2_ntt_two_axis");},[](Stage2Values&c,const Stage2Values&v){c.ntt_two_axis=v.ntt_two_axis;}},
     {"stage1_tune_profile",[](Stage2Values&c,const std::string&v){c.stage1_profile=v;},[](Stage2Values&c,const Stage2Values&v){c.stage1_profile=v.stage1_profile;}},

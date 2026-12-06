@@ -3,6 +3,7 @@
 #include "points.h"
 #include "options.h"
 #include "point_launch.h"
+#include "type20_baby.h"
 #include "../../platform/compute_log.h"
 
 void dev_block_products(
@@ -21,15 +22,24 @@ void dev_block_products(
     if(!resident_output)W.need_products(s3_compact_products_requested()?(size_t)nb:(size_t)nvals);
     auto *result=resident_output?resident_output:W.dprod;
     const auto start=now_s();
-    S2G_DISPATCH((int)nw, s2g_launch_block_prod, (int)nw, nvals, per_block,
-                 resident_leaves?resident_leaves:W.dvals,W.dn,C.ninv,result);
+    const auto *input=resident_leaves?resident_leaves:W.dvals;
+    bool type20=false;
+    if(nw>256 && per_block>1 && nvals>1 && fuse_env_ull("NTT_STAGE2_TYPE20",0)==1) {
+        constexpr size_t reserve=64ull<<20;
+        size_t free=0,total=0;CK(cudaMemGetInfo(&free,&total));
+        const auto budget=free>reserve?std::min(reserve,free-reserve):0;
+        type20=stage2_type20::try_block_products(point_mersenne_bits(C),budget,input,nvals,per_block,result);
+    }
+    if(!type20) {
+        S2G_DISPATCH((int)nw, s2g_launch_block_prod, (int)nw, nvals, per_block,input,W.dn,C.ninv,result);
+    }
     CK(cudaGetLastError());
     CK(cudaDeviceSynchronize());
     const auto ready=now_s();
     std::vector<unsigned long long> flat((size_t)nb * nw, 0ull);
     CK(cudaMemcpy(flat.data(),result,flat.size()*8,cudaMemcpyDeviceToHost));
-    stage2_log::print(stage2_log::debug,"stage2_block_product_gpu: resident=%d kernel_seconds=%.6f read_seconds=%.6f bytes=%llu\n",
-        int(resident_leaves!=nullptr),ready-start,now_s()-ready,(unsigned long long)flat.size()*8);
+    stage2_log::print(stage2_log::debug,"stage2_block_product_gpu: resident=%d kernel_seconds=%.6f read_seconds=%.6f bytes=%llu backend=%s\n",
+        int(resident_leaves!=nullptr),ready-start,now_s()-ready,(unsigned long long)flat.size()*8,type20?"type20":"scalar");
     for (int b = 0; b < nb; ++b)
         for (size_t i = 0; i < nw; ++i) out[(size_t)b][i] = flat[(size_t)b * nw + i];
     ++W.prod_launches;

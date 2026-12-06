@@ -313,9 +313,7 @@ BatchedRun run_batched(
             gjs.resize(chi - clo + 1);
             for (size_t i = clo; i <= chi; ++i) gjs[i - clo] = (unsigned long long)i * D;
             if(device_leaf) {
-                ws.need_pts(npts);CK(stage2_wait::copy(ws.djs,gjs.data(),npts*8,cudaMemcpyHostToDevice));
-                S2G_DISPATCH((int)W,s2g_launch_ladder,(int)W,(int)npts,ws.dn,C.ninv,ws.dqx,ws.dqz,ws.da24,ws.dmone,ws.djs,ws.dx,ws.dz);
-                CK(cudaGetLastError());++ws.ladder_calls;ws.ladder_points_total+=npts;
+                ws.need_pts(npts);launch_giant_ladder(ws,gjs.data(),npts,ws.dx,ws.dz);
                 resident.x=ws.dx;resident.z=ws.dz;resident.n=npts;resident.w=W;
                 CK(cudaMalloc(&resident.segments,gseg.size()*8));ws.need_segfix(S2G_GFINV_SEG);
                 S2G_DISPATCH((int)W,s2g_launch_segprod,(int)W,npts,S2G_GFINV_SEG,C.ninv,ws.dn,ws.dz,resident.segments,ws.dsegfix);
@@ -1021,21 +1019,26 @@ BatchedRun run_batched(
             (unsigned long long)bytes,checks_done-handoff_start,now_s()-checks_done);
         handoff->ready(handoff->context);
     }
-    mpz_t bv, bg;
-    mpz_inits(bv, bg, nullptr);
-    std::vector<std::string> bstr((size_t)bprod.size());
+    mpz_t bv, bg, lg;
+    mpz_inits(bv, bg, lg, nullptr);
+    double block_gcd_seconds=0,leaf_gcd_seconds=0;
+    size_t leaf_gcds=0,narrowed_leaf_gcds=0;
     for (size_t b = 0; b < bprod.size(); ++b) {
+        const auto gcd_begin=now_s();
         words_to_mpz(bv, bprod[b].data(), W);
         mpz_gcd(bg, bv, L.target());
-        if(mpz_cmp_ui(bg,1)>0)R.tail.nonunit=true; // includes gcd=N before the legacy extraction gate
+        block_gcd_seconds+=now_s()-gcd_begin;
         // gcd(block,N)==N can still contain leaves with proper divisors.
         // Inspect those leaves too; only gcd==1 proves this entire block clean.
         if (mpz_cmp_ui(bg, 1) > 0) {
+            R.tail.nonunit=true;
             ++R.hit_blocks;                             /* a real hit: only NOW do we look at
                                                            the individual leaf values */
 
             const size_t lo = b * BLOCK;
             const size_t hi = std::min(lo + BLOCK, (size_t)P);
+            leaf_gcds+=hi-lo;
+            if(mpz_cmp(bg,L.target())<0)narrowed_leaf_gcds+=hi-lo;
             if (R.dbg_progress)
                 stage2_log::print(stage2_log::phases, "batched_phase: naming_begin block=%llu leaves=[%llu,%llu) t=%.1f s\n",
                             (unsigned long long)b, (unsigned long long)lo, (unsigned long long)hi,
@@ -1050,13 +1053,12 @@ BatchedRun run_batched(
             unsigned long long blk_leaves = 0, blk_cands = 0;   /* this block's naming work */
             unsigned long long blk_leafhits = 0, blk_rec = 0;   /* per-leaf hits, and records */
             for (size_t j = lo; j < hi; ++j) {
-                mpz_t v, lg;
-                mpz_init(v);
-                mpz_init(lg);
-                words_to_mpz(v, values[j].data(), W);
-                /* `lg` (this leaf's own gcd) is kept SEPARATE from `pg` (a later candidate's
-                   gcd), because the fallback below needs the leaf's value after the scan */
-                mpz_gcd(lg, v, L.target());
+                const auto leaf_begin=now_s();
+                words_to_mpz(bv, values[j].data(), W);
+                // gcd(value,N) divides gcd(block_product,N). Scaling the block
+                // product by a Montgomery unit preserves this divisor.
+                mpz_gcd(lg, bv, bg);
+                leaf_gcd_seconds+=now_s()-leaf_begin;
                 if (mpz_cmp_ui(lg, 1) > 0 && mpz_cmp(lg, L.target()) < 0) {
                     /* the baby point j = SP.baby_j[j] is the culprit's BABY half:
                        p | H(x_j) => p | (x_j - x_i) for some giant i, so search i */
@@ -1121,8 +1123,6 @@ BatchedRun run_batched(
                     }
                     R.t_name += now_s() - tn0;
                 }
-                mpz_clear(lg);
-                mpz_clear(v);
             }
             if (R.dbg_progress)
                 stage2_log::print(stage2_log::phases, "batched_phase: naming_end block=%llu hit_leaves=%llu candidates=%llu "
@@ -1139,7 +1139,10 @@ BatchedRun run_batched(
                     (unsigned long long)R.tail.hit_primes.size(),
                     (unsigned long long)R.hit_blocks, (unsigned long long)R.named_searches,
                     (unsigned long long)R.candidates_tested, (unsigned long long)R.cand_lists);
-    mpz_clears(bv, bg, nullptr);
+    mpz_clears(bv, bg, lg, nullptr);
+    stage2_log::print(stage2_log::debug,
+        "stage2_tail_gcd: blocks=%zu leaves=%zu narrowed_leaves=%zu block_seconds=%.6f leaf_seconds=%.6f\n",
+        bprod.size(),leaf_gcds,narrowed_leaf_gcds,block_gcd_seconds,leaf_gcd_seconds);
     R.t_accum = now_s() - ta0;
     /* WHERE the naming time goes: with the old GMP primality test one hit leaf cost ~1.3 s of
        pure `is_prime_u64` calls, which is 98.7% of a rung-2 run (measured, section 26). */

@@ -1870,6 +1870,34 @@ tune_warmup = false
 
 0 表示 ECM/NTT 调优及启动短校准直接开始正式测量，不执行丢弃的预热轮次；1 表示每个形状先运行一轮经过核验的预热，占用相同预算但不计入中位数/MAD。CLI --tune-warmup 0|1 覆盖此键；必要算术检查始终执行。
 
+<a id="stage2_type20_ladder"></a>
+
+### type20_ladder
+
+```toml
+type20_ladder = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] type20_ladder` · 级别 `常用`。
+
+显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
+
+在 CUDA 用 Type 20 加权 CRT NTT 计算 baby 和 giant 的独立梯形点乘。要求精确梅森算术位宽为 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖 NTT_STAGE2_TYPE20_LADDER。此选项在 OpenCL 上不生效。
+
+<a id="stage2_type20_products"></a>
+
+### type20_products
+
+```toml
+type20_products = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] type20_products` · 级别 `常用`。
+
+显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
+
+在 CUDA 用 Type 20 加权 CRT NTT 计算 baby 分母树及末尾叶值块积。要求精确梅森算术位宽为 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖 NTT_STAGE2_TYPE20。此选项在 OpenCL 上不生效。
+
 <a id="stage2_weighted_ntt"></a>
 
 ### weighted_ntt
