@@ -4,6 +4,7 @@
 #include <algorithm>
 
 namespace stage2_two_axis {
+inline constexpr unsigned max_input_rows = 32768;
 struct FoldWorkspace;
 enum class Operand { left, right };
 struct Spectrum { const unsigned long long* data; };

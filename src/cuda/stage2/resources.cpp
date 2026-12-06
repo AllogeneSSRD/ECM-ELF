@@ -35,9 +35,8 @@ void S4Ctx::raw_reserve(size_t a,size_t b)
 
 size_t S4Ctx::raw_release()
 {
-    // At the G/fold -> resident-descent boundary, all G-tree roots have
-    // been copied into the independent fold owner. cudaFree completes
-    // queued default-stream readers before invalidating either pointer.
+    // All G roots have been consumed or copied at the G/fold -> descent
+    // boundary. cudaFree completes any queued default-stream readers.
     const size_t bytes=8*(d_rawA_cap+d_rawB_cap);
     if(d_rawA)CK(cudaFree(d_rawA));
     if(d_rawB)CK(cudaFree(d_rawB));
@@ -64,7 +63,8 @@ void GrootMetadata::release()
     if(pinned)CK(cudaFreeHost(pinned));
     device=pinned=nullptr;
     std::vector<unsigned long long>().swap(pageable);
-    capacity=leaves=word_width=0;
+    std::vector<Level>().swap(levels);
+    capacity=leaves=word_width=frontier=0;
 }
 
 GrootMetadata::~GrootMetadata() {release();}
@@ -137,6 +137,7 @@ FoldDeviceState::~FoldDeviceState()
 void FoldDeviceState::release()
 {
     stage2_two_axis::release(two_axis);
+    borrowed_root=nullptr;
     f_spectrum.release();
     memory.release();
     if(map){CK(cudaFree(map));map=nullptr;}

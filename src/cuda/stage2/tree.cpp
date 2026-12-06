@@ -363,65 +363,94 @@ std::vector<std::vector<unsigned long long>> build_groot_device(
     const size_t meta_words=3*(keep_metadata ? live-1 : frontier/2);
     metadata.reserve(meta_words);
     g_gdevice.metadata_peak_bytes=std::max(g_gdevice.metadata_peak_bytes,8ull*metadata.capacity);
-    const bool cached=keep_metadata && metadata.leaves==n && metadata.word_width==W && metadata.balanced==balanced;
+    const bool cached=keep_metadata && metadata.leaves==n && metadata.word_width==W &&
+        metadata.frontier==frontier && metadata.balanced==balanced;
+    if(!cached) {
+        if(metadata.pinned && metadata.leaves)CK(cudaStreamSynchronize(nullptr));
+        metadata.levels.clear();
+    }
     if(!metadata.pinned)metadata.pageable.resize(meta_words);
     auto *host_meta=metadata.pinned ? metadata.pinned : metadata.pageable.data();
-    size_t meta_offset=0;
+    size_t meta_offset=0,level_index=0;
     for(size_t base=frontier/2; base; base/=2) {
         stage2_trace::Range level_trace("GTree.level");
         const double level_start=now_s();
-        std::vector<unsigned long long> target(base);size_t next_words=0;
-        for(size_t i=0;i<base;++i) {target[i]=next_words;if(deg[base+i])next_words+=(deg[base+i]+1)*W;}
-        if(next_words>C.raw_capacity(next)) {std::fprintf(stderr,"%s: FATAL: resident next frontier exceeds raw lease\n",NTT_PROBE_NAME);std::exit(3);}
-        g_gdevice.logical_frontier_peak_bytes=std::max(g_gdevice.logical_frontier_peak_bytes,8ull*(cur_words+next_words));
-        std::map<std::pair<size_t,size_t>,std::vector<size_t>> groups;
-        for(size_t i=0;i<base;++i) {
-            const size_t da=deg[2*base+2*i],db=deg[2*base+2*i+1];
-            if(!da && !db)continue;
-            if(!da || !db) {
-                const size_t child=2*i+(da?0:1),d=da?da:db;
-                CK(cudaMemcpyAsync(next+target[i],cur+offsets[child],(d+1)*W*8,cudaMemcpyDeviceToDevice));
-                ++g_gdevice.copies;continue;
+        std::vector<unsigned long long> target;
+        GrootMetadata::Level built;
+        if(!cached) {
+            target.resize(base);
+            std::map<std::pair<size_t,size_t>,std::vector<size_t>> groups;
+            for(size_t i=0;i<base;++i) {
+                target[i]=built.words;
+                const size_t da=deg[2*base+2*i],db=deg[2*base+2*i+1];
+                if(!da && !db)continue;
+                built.words+=(da+db+1)*W;
+                if(!da || !db) {
+                    const size_t child=2*i+(da?0:1),d=da?da:db;
+                    built.copies.push_back({offsets[child],target[i],(d+1)*W});
+                } else groups[{std::min(da,db)+1,std::max(da,db)+1}].push_back(i);
             }
-            groups[{std::min(da,db)+1,std::max(da,db)+1}].push_back(i);
-        }
-        for(const auto &group:groups) {
-            const size_t ma=group.first.first,mb=group.first.second,nb=group.second.size();
-            const size_t words=3*nb;
-            if(words>meta_words-meta_offset) {
-                std::fprintf(stderr,"%s: FATAL: resident tree metadata exceeds capacity\n",NTT_PROBE_NAME);
-                std::exit(3);
-            }
-            auto *map=host_meta+meta_offset;
-            auto *device_map=metadata.device+meta_offset;
-            if(!cached) {
-                for(size_t j=0;j<nb;++j) {
-                    const size_t i=group.second[j],left=2*i,right=left+1;
-                    const bool swap=deg[2*base+left]>deg[2*base+right];
-                    map[j]=offsets[swap?right:left];map[nb+j]=offsets[swap?left:right];map[2*nb+j]=target[i];
+            for(const auto &entry:groups) {
+                const size_t count=entry.second.size(),words=3*count;
+                if(words>meta_words-meta_offset) {
+                    std::fprintf(stderr,"%s: FATAL: resident tree metadata exceeds capacity\n",NTT_PROBE_NAME);
+                    std::exit(3);
                 }
-                if(metadata.pinned)CK(cudaMemcpyAsync(device_map,map,words*8,cudaMemcpyHostToDevice));
+                auto *map=host_meta+meta_offset;
+                auto *device_map=metadata.device+meta_offset;
+                for(size_t j=0;j<count;++j) {
+                    const size_t i=entry.second[j],left=2*i,right=left+1;
+                    const bool swap=deg[2*base+left]>deg[2*base+right];
+                    map[j]=offsets[swap?right:left];map[count+j]=offsets[swap?left:right];map[2*count+j]=target[i];
+                }
+                // Each group's offsets must survive until its last gather.
+                if(metadata.pinned && keep_metadata)CK(cudaMemcpyAsync(device_map,map,words*8,cudaMemcpyHostToDevice));
                 else CK(stage2_wait::copy(device_map,map,words*8,cudaMemcpyHostToDevice));
                 g_gdevice.metadata_words+=words;
+                built.groups.push_back({entry.first.first,entry.first.second,count,meta_offset});
+                meta_offset+=words;
             }
-            S4DeviceBatch batch{cur,device_map,next,map,cur_words,next_words,nb};
+            if(!keep_metadata)meta_offset=0;
+        } else if(check) {
+            target.resize(base);
+            size_t off=0;
+            for(size_t i=0;i<base;++i) {
+                target[i]=off;
+                if(deg[base+i])off+=(deg[base+i]+1)*W;
+            }
+        }
+        const auto &level=cached?metadata.levels.at(level_index):built;
+        if(level.words>C.raw_capacity(next)) {
+            std::fprintf(stderr,"%s: FATAL: resident next frontier exceeds raw lease\n",NTT_PROBE_NAME);std::exit(3);
+        }
+        g_gdevice.logical_frontier_peak_bytes=std::max(g_gdevice.logical_frontier_peak_bytes,8ull*(cur_words+level.words));
+        for(const auto &cpy:level.copies) {
+            CK(cudaMemcpyAsync(next+cpy.dst,cur+cpy.src,cpy.words*8,cudaMemcpyDeviceToDevice));
+            ++g_gdevice.copies;
+        }
+        for(const auto &group:level.groups) {
+            const auto ma=group.ma,mb=group.mb,nb=group.count;
+            S4DeviceBatch batch{cur,metadata.device+group.offset,next,host_meta+group.offset,cur_words,level.words,nb};
             std::vector<unsigned long long> unused;
             poly_mul_batch_modN(L,nullptr,nullptr,ma,mb,nb,unused,cat,nullptr,0,ma+mb-1,&batch);
-            if(keep_metadata)meta_offset+=words;
             ++g_gdevice.groups;g_gdevice.pairs+=nb;fs.muls+=nb;
             ++L.s4->groups;
         }
-        poison(next,next_words);
-        std::swap(cur,next);offsets.swap(target);cur_words=next_words;++g_gdevice.levels;validate(base);
+        poison(next,level.words);
+        std::swap(cur,next);offsets.swap(target);cur_words=level.words;++g_gdevice.levels;validate(base);
         if(g_s4_batched_progress)
             stage2_log::print(stage2_log::debug, "gdevice_progress: base=%llu groups=%llu t_level=%.3f t_total=%.3f\n",
-                (unsigned long long)base,(unsigned long long)groups.size(),now_s()-level_start,now_s()-start);
+                (unsigned long long)base,(unsigned long long)level.groups.size(),now_s()-level_start,now_s()-start);
+        if(keep_metadata && !cached)metadata.levels.push_back(std::move(built));
+        ++level_index;
     }
     metadata.leaves=keep_metadata ? n : 0;
     metadata.word_width=W;
+    metadata.frontier=frontier;
     metadata.balanced=balanced;
+    if(cached)stage2_log::print(stage2_log::debug,"groot_plan_reuse: leaves=%zu levels=%zu\n",n,level_index);
     if(root_sink) {
-        // The consumer copies before any subsequent call can recycle raw A/B.
+        // The adjacent fold consumes the root before the next tree reuses raw A/B.
         root_sink(cur,n+1);g_gdevice.root_words+=(n+1)*W;return tree;
     }
     tree[1].resize((n+1)*W);

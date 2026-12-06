@@ -51,7 +51,7 @@ __global__ static void multiply_spectra(Word* out, const Word* a, const Word* b,
 static FoldWorkspace* create_shape(unsigned p, unsigned ma, unsigned mb, unsigned first, unsigned output_rows,
                                    bool host, size_t limit, const char*& fallback, unsigned requested_batch = 1) {
     fallback = "shape";
-    if (!p || !ma || !mb || ma > 32768 || mb > 32768) return nullptr;
+    if (!p || !ma || !mb || ma > max_input_rows || mb > max_input_rows) return nullptr;
     const unsigned overlap = std::min(ma, mb);
     const auto required = output_rows ? window_span(ma,mb,first,output_rows) : ma + mb - 1;
     auto state = std::make_unique<FoldWorkspace>();

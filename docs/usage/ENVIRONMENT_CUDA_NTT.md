@@ -107,11 +107,14 @@ TOML 的 `[stage2] ntt_two_axis` 统一控制五个阶段，默认开启。`--tw
 | `NTT_GROOT_DEVICE`、`NTT_GROOT_COMPACT_RAW`、`NTT_GROOT_LEAF_STAGING` | 1 | 使用设备 G-root、紧凑 raw 缓冲和分段 leaf 暂存。生产固定。 |
 | `NTT_GROOT_SUBTREE` | 0 | 设备树 GMP 诊断参数，仅在 `NTT_GROOT_DEVICE_CHECK=1` 时生效。`2` 测一层，`4` 测两层。生产通过 TOML 的 `groot_subtree` 控制四根子树。 |
 | `NTT_GROOT_LEAF_CHUNK` | 0 | 限制一次暂存的 G-tree 叶数，0 使用工作区计算出的大小。 |
+| `NTT_STAGE2_GROOT_PLAN_CACHE` | 1 | 允许至少四个满批、完整设备偏移表不超过 1 MiB 的驻留 G 树复用层计划。0 仅保留低位宽高重复率的已有准入。 |
 | `NTT_DEVICE_GLEAF`、`NTT_GROOT_TO_FOLD` | 1 | 在满足显存与形状准入时保留 G-tree 叶节点，并把设备 G-root 直接交给 fold。生产固定。 |
 | `NTT_DEVICE_GLEAF_MAX_MB` | 512 | 设备 G-tree 叶节点的显存预算。 |
 | `NTT_FOLD_FLAT`、`NTT_FOLD_DEVICE` | 1 | 使用 flat fold，并允许设备常驻累加器。生产固定。 |
 | `NTT_FOLD_DEVICE_MAX_MB` | 640 | fold 常驻 owner 的显存上限。显式 CLI 或 TOML 预算优先。 |
 | `NTT_FOLD_OWNER_REUSE` | 3 | fold owner 缓冲区复用方案。0 不复用，1 复用 q/qb，2 复用 G/reverse，3 两者都复用。生产固定 3。 |
+| `NTT_STAGE2_FOLD_DIRECT_OPERANDS` | 1 | 单轴驻留 fold 可读取临时设备 G 根，并从已生成的乘积高段和商反向 pack。0 保留基于设备复制的交接与反转，用于配对验证。 |
+| `NTT_STAGE2_FOLD_WINDOW` | 0 | 1 试用单轴驻留 fold 的低段乘积和求差，反序商复用临时乘积的高段。要求直接取数和输出窗口开启，显式 F 频谱缓存及请求审计关闭。 |
 | `NTT_SCALED_DESCENT`、`NTT_GSCALE_DEVICE`、`NTT_SCALED_ROOT_DEVICE`、`NTT_SCALED_FRONTIER_DEVICE` | 1 | scaled descent、设备 Gamma 校正、scaled root 准备、前沿常驻。生产固定，执行仍受准入和回退条件约束。 |
 | `NTT_SCALED_FRONTIER_MAX_MB` | 继承 fold 预算 | 限制设备下降前沿工作区，实际预算取该值与 fold 上限的较小值。 |
 | `NTT_STAGE2_RESIDENT_PRODUCTS` | 1 | 前沿设备常驻时保留 product 叶，供后续 GCD 路径使用。 |

@@ -161,8 +161,13 @@ BatchedRun run_batched(
     if(L.s4 && fuse_env_ull("NTT_REQUEST_AUDIT",0))
         ecm_stage2::s4_signature_boundary(L.s4->s4_program_signature,ecm_stage2::S4InverseDone);
     std::vector<unsigned long long> Hflat,finvflat;
-    // Persist a full offset table for the low-width repeated-tree regime.
-    if(L.s4)L.s4->cache_groot_offsets=L.S<=4096 && imax/P>=128;
+    // Keep the full offset table and layer plan for repeated resident trees.
+    if(L.s4) {
+        constexpr size_t max_offset_words=(1ull<<20)/sizeof(unsigned long long);
+        const bool repeated=P<=max_offset_words/3+1 && imax/P>=4 &&
+            fuse_env_ull("NTT_STAGE2_GROOT_PLAN_CACHE",1) && !fuse_env_ull("NTT_REQUEST_AUDIT",0);
+        L.s4->cache_groot_offsets=repeated || (L.S<=4096 && imax/P>=128);
+    }
     if(fold_flat_enabled && !finv.empty()) {
         const double tb=now_s();finvflat=cp_to_flat(finv,W);CPoly{}.swap(finv);
         R.fold_flat.t_bridge+=now_s()-tb;

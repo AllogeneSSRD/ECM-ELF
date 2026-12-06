@@ -34,6 +34,8 @@ struct FoldDeviceStats {
     bool root_requested=false;
     unsigned long long root_device_trees=0,root_device_words=0,root_checked_words=0;
     unsigned long long root_h2d_avoided=0,root_d2h_avoided=0,root_digest_words=0,root_digest[2]={0,0};
+    unsigned long long root_borrowed=0,root_copy_avoided=0,reverse_copy_avoided=0;
+    unsigned long long fused_subtractions=0,quotient_product_copy_avoided=0,window_owner_saved_bytes=0;
     double root_t_handoff=0;
     double t_setup=0,t_upload=0,t_reverse=0,t_subtract=0,t_readback=0;
 };
@@ -51,17 +53,24 @@ struct FoldDeviceState {
     size_t P=0,W=0,hcount=0,gcount=0,f=0,inv=0,h=0,g=0,reverse=0,t=0,q=0,qb=0;
     bool active=false,check=false;
     const std::vector<unsigned long long> *host_F=nullptr;
+    const unsigned long long *borrowed_root=nullptr;
     ~FoldDeviceState();
     void release();
     bool init(PolyLayer &L,const std::vector<unsigned long long> &F,
               const std::vector<unsigned long long> &inverse,FoldDeviceStats &st,FoldFlatStats &fs,bool descent_only=false);
     void upload(size_t offset,const std::vector<unsigned long long> &v);
-    void digest_root(size_t offset,size_t words);
+    void digest_root(const unsigned long long *data,size_t words);
     void read_digest();
     void accept_device_root(const unsigned long long *src,size_t count,bool seed_root);
     void seed(const std::vector<unsigned long long> &H);
     std::vector<unsigned long long> read(size_t offset,size_t count);
+    std::vector<unsigned long long> read_device(const unsigned long long *data,size_t count);
+    bool direct_operands() const;
+    bool window_epilogue() const;
     void mul(size_t a,size_t ma,size_t b,size_t mb,size_t dest,size_t count,NttFixedSpectrum *fixed=nullptr);
+    void mul_s4(size_t a,size_t ma,size_t b,size_t mb,size_t dest,size_t count,NttFixedSpectrum *fixed,
+                const unsigned long long *rhs=nullptr,size_t rhs_words=0,bool reverse_b=false,
+                const S4FoldSubtract *fold_subtract=nullptr);
     void reverse_copy(size_t src,size_t top,size_t count);
     void step(const std::vector<unsigned long long> &G);
     void step_loaded(size_t ng,const std::vector<unsigned long long> *host_G=nullptr);
@@ -86,7 +95,7 @@ struct ScaledFrontierDevice {
     const char *fallback="none";
     size_t metadata_words=0;
     unsigned long long metadata_bytes=0,owner_and_metadata_bytes=0;
-    unsigned long long f_h2d_bytes=0,metadata_h2d_bytes=0,leaf_d2h_bytes=0,check_d2h_bytes=0;
+    unsigned long long f_h2d_bytes=0,metadata_h2d_bytes=0,leaf_d2h_bytes=0,check_d2h_bytes=0,split_source_groups=0;
     unsigned long long avoided_parent_h2d_bytes=0,avoided_state_d2h_bytes=0;
     unsigned long long logical_frontier_peak_bytes=0,host_staging_peak_bytes=0,pinned_borrow_peak_bytes=0;
     double setup_seconds=0,upload_seconds=0,leaf_read_seconds=0;

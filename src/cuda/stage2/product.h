@@ -21,9 +21,17 @@ struct MulCost {
 };
 
 struct GrootMetadata {
+    struct Copy { size_t src,dst,words; };
+    struct Group { size_t ma,mb,count,offset; };
+    struct Level {
+        size_t words=0;
+        std::vector<Copy> copies;
+        std::vector<Group> groups;
+    };
     unsigned long long *device = nullptr, *pinned = nullptr;
     std::vector<unsigned long long> pageable;
-    size_t capacity = 0, leaves = 0, word_width = 0;
+    std::vector<Level> levels;
+    size_t capacity = 0, leaves = 0, word_width = 0, frontier = 0;
     bool balanced = false;
     GrootMetadata() = default;
     GrootMetadata(const GrootMetadata &) = delete;
@@ -186,6 +194,12 @@ struct S4ResidentOwner {
     bool owns(const unsigned long long *p,size_t n)const;
 };
 
+struct S4FoldSubtract {
+    const unsigned long long *minuend=nullptr;
+    const unsigned long long *modulus=nullptr;
+    unsigned long long *length=nullptr;
+};
+
 struct S4DeviceBatch {
     const unsigned long long *src=nullptr,*meta=nullptr;
     unsigned long long *dst=nullptr;
@@ -194,6 +208,10 @@ struct S4DeviceBatch {
     const S4ResidentOwner *owner=nullptr; // nullptr = the original exclusive raw frontier lease
     bool reverse_b=false; // scaled sibling input stays in ordinary host order
     NttFixedSpectrum *fixed_b=nullptr; // private to one immutable resident operand
+    // B may occupy the other owner plane or, during fold, a live G-tree root.
+    const unsigned long long *src_b=nullptr;
+    size_t src_b_words=0;
+    const S4FoldSubtract *fold_subtract=nullptr;
 };
 
 struct S4GatherPack {

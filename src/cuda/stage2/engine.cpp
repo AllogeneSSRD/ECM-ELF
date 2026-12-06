@@ -693,6 +693,14 @@ int run_real(
         stage2_log::print(stage2_log::phases, "real_batched_rootfold: requested=%d trees=%llu words=%llu avoided_h2d_bytes=%llu avoided_d2h_bytes=%llu checked_words=%llu digest_words=%llu digest_sum=%016llx digest_xor=%016llx digest_kind=mixsum_xor_v1 t_handoff=%.6f\n",
             (int)fd.root_requested,fd.root_device_trees,fd.root_device_words,fd.root_h2d_avoided,fd.root_d2h_avoided,
             fd.root_checked_words,fd.root_digest_words,fd.root_digest[0],fd.root_digest[1],fd.root_t_handoff);
+        if(fd.root_borrowed || fd.reverse_copy_avoided)
+            stage2_log::print(stage2_log::debug,
+                "fold_direct_operands: roots=%llu root_copy_avoided_bytes=%llu reverse_copy_avoided_bytes=%llu\n",
+                fd.root_borrowed,fd.root_copy_avoided,fd.reverse_copy_avoided);
+        if(fd.fused_subtractions)
+            stage2_log::print(stage2_log::debug,
+                "fold_window_epilogue: subtractions=%llu quotient_product_copy_avoided_bytes=%llu owner_saved_bytes=%llu\n",
+                fd.fused_subtractions,fd.quotient_product_copy_avoided,fd.window_owner_saved_bytes);
         stage2_log::print(stage2_log::debug, "real_batched_gfinv: enabled=%d requests=%llu cache_hits=%llu groups=%llu segments=%llu group_attempts=%llu group_failures=%llu individual_attempts=%llu good=%llu nonunits=%llu scratch_peak_bytes=%llu t_prepare=%.6f\n",
             (int)g_gfinv_batch,g_gfinv.requests,g_gfinv.cache_hits,g_gfinv.groups,g_gfinv.segments,
             g_gfinv.group_attempts,g_gfinv.group_failures,g_gfinv.individual_attempts,g_gfinv.good,

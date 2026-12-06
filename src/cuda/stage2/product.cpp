@@ -268,7 +268,8 @@ static bool try_two_axis_product(PolyLayer &L,const unsigned long long* wa,const
         !resident->reverse_b && first==0 && count==ma+mb-1;
     if(!mib || mib>SIZE_MAX>>20 || !L.carrier_exponent || category<0 || category>=BC_NCAT ||
        category==BC_FOLD || !(phases&(1ull<<category)) || !count || (nbatch>8 && !tree_experiment) ||
-       std::min(std::max(ma,mb),first+count)<minimum || ma>32768 || mb>32768) return false;
+       std::min(std::max(ma,mb),first+count)<minimum ||
+       ma>stage2_two_axis::max_input_rows || mb>stage2_two_axis::max_input_rows) return false;
     static const bool audit=fuse_env_ull("NTT_REQUEST_AUDIT",0)!=0;
     if(audit || g_s4_carry_trace || g_s4_carry_test_bad || g_s4_final_readback) return false;
     static const bool check=fuse_env_ull("NTT_S4_TWO_AXIS_CHECK",0)!=0;
@@ -335,7 +336,9 @@ static bool try_two_axis_product(PolyLayer &L,const unsigned long long* wa,const
             CK(stage2_wait::copy(staged+a_rows*w,wb+i*stride,b_rows*w*8,cudaMemcpyHostToDevice));
         } else {
             const auto* map=resident->host_meta;
-            a=resident->src+map[i];b=resident->src+map[nbatch+i];dest=resident->dst+map[2*nbatch+i];
+            a=resident->src+map[i];
+            b=(resident->src_b?resident->src_b:resident->src)+map[nbatch+i];
+            dest=resident->dst+map[2*nbatch+i];
         }
         const bool reuse=same_parent;
         same_parent=share && i+1<nbatch && resident->host_meta[i]==resident->host_meta[i+1];
@@ -394,18 +397,21 @@ void poly_mul_batch_modN(
     }
     const size_t nc=count;
     const bool host_output=!resident || g_s4_carry_trace;
+    const auto *fold_subtract=resident ? resident->fold_subtract : nullptr;
     if(host_output) out.assign(nbatch*nc*W,0ull);else out.clear();
     if (nbatch == 0) return;
     if(resident) {
-        if(!resident->src || !resident->dst || resident->src==resident->dst ||
+        const size_t right_words=resident->src_b?resident->src_b_words:resident->src_words;
+        if(!resident->src || !resident->dst || (resident->src==resident->dst && !fold_subtract) ||
            !resident->meta || !resident->host_meta || resident->nbatch!=nbatch ||
+           (resident->src_b && (!resident->owner || (cat!=BC_DESCENT && (cat!=BC_FOLD || nbatch!=1)))) ||
            (!resident->owner && (first!=0 || count!=full_nc)) || g_s4_final_readback || !g_s4_pack_direct) {
             std::fprintf(stderr,"%s: FATAL: invalid resident batch lifetime/shape\n",NTT_PROBE_NAME);std::exit(3);
         }
         for(size_t i=0;i<nbatch;++i) {
             const auto *o=resident->host_meta;
             if(o[i]>resident->src_words || ma*W>resident->src_words-o[i] ||
-               o[nbatch+i]>resident->src_words || mb*W>resident->src_words-o[nbatch+i] ||
+               o[nbatch+i]>right_words || mb*W>right_words-o[nbatch+i] ||
                o[2*nbatch+i]>resident->dst_words || nc*W>resident->dst_words-o[2*nbatch+i]) {
                 std::fprintf(stderr,"%s: FATAL: resident offset outside frontier\n",NTT_PROBE_NAME);std::exit(3);
             }
@@ -414,8 +420,15 @@ void poly_mul_batch_modN(
     S4Ctx &C = *L.s4;
     if(resident && resident->owner &&
        (!resident->owner->owns(resident->src,resident->src_words) ||
-        !resident->owner->owns(resident->dst,resident->dst_words))) {
+        !resident->owner->owns(resident->dst,resident->dst_words) ||
+        (resident->src_b && !resident->owner->owns(resident->src_b,resident->src_b_words) &&
+         (cat!=BC_FOLD || resident->src_b_words>C.raw_capacity(resident->src_b))))) {
         std::fprintf(stderr,"%s: FATAL: resident range is not held by its owner\n",NTT_PROBE_NAME);std::exit(3);
+    }
+    if(fold_subtract && (cat!=BC_FOLD || !resident->owner || nbatch!=1 || first || !count ||
+       host_output || !g_s4_output_window || !fold_subtract->length || !fold_subtract->modulus ||
+       !resident->owner->owns(fold_subtract->minuend,count*W))) {
+        std::fprintf(stderr,"%s: FATAL: invalid S4 fold subtraction window\n",NTT_PROBE_NAME);std::exit(3);
     }
     if(resident && !resident->owner && ((resident->src!=C.d_rawA && resident->src!=C.d_rawB) ||
                    (resident->dst!=C.d_rawA && resident->dst!=C.d_rawB) ||
@@ -427,7 +440,12 @@ void poly_mul_batch_modN(
     const auto* fixed_b=resident ? resident->fixed_b : nullptr;
     const auto initial_spectrum_hits=fixed_b ? fixed_b->hits : 0;
     size_t P=original_P;
-    if (resident && resident->owner && (cat==BC_FOLD || cat==BC_DESCENT) && g_s4_output_window &&
+    if(fold_subtract) {
+        // This low product already excludes the leading term of F. Retain
+        // sufficient zero padding for the full linear product of the two
+        // actual operands so nothing can wrap into the requested window.
+        P=(ma+mb+1)/2;
+    } else if (resident && resident->owner && (cat==BC_FOLD || cat==BC_DESCENT) && g_s4_output_window &&
         count && !host_output && !resident->reverse_b && fuse_env_ull("NTT_S4_SHORT_PRODUCT",0)) {
         // Terms beyond the last requested coefficient cannot contribute.
         ma=std::min(ma,first+count);
@@ -461,6 +479,9 @@ void poly_mul_batch_modN(
                          NTT_PROBE_NAME);
             std::exit(3);
         }
+        if(fold_subtract && P<original_P)
+            stage2_log::print(stage2_log::debug,
+                "fold_window_shape: ma=%zu mb=%zu count=%zu packed_p=%zu ntt=%llu\n",ma,mb,count,P,qN);
         if (!C.red->find(qsb, qsw, qbpw)) {
             S4Reduce::Shape *S0 = s4_shape_init(*C.red, (unsigned long long)P, qsb, qss, qsw,
                                                 qbpw);
@@ -553,7 +574,7 @@ void poly_mul_batch_modN(
             C.request_signature.append(r,qN,out_slots,chunk);
             auto routed=r;
             routed.input=!resident?ecm_stage2::RequestHost:!resident->owner?ecm_stage2::RequestTreeRaw:
-                resident->reverse_b?ecm_stage2::RequestFrontierOwner:ecm_stage2::RequestFoldOwner;
+                memory_category==BC_DESCENT && resident->reverse_b?ecm_stage2::RequestFrontierOwner:ecm_stage2::RequestFoldOwner;
             ecm_stage2::s4_signature_request(C.s4_program_signature,routed,qN,out_slots,chunk);
         }
     }
@@ -803,6 +824,13 @@ void poly_mul_batch_modN(
            overlapped" and "the pipeline is drained per chunk".  `out_pending` marks the one chunk
            that has been copied but not yet written into `out`; the end of the call drains it. */
         const size_t out_words = (size_t)(m * output_slots * W);
+        if(fold_subtract) {
+            auto *h=resident->dst+resident->host_meta[2];
+            ecm_launch_fold_subtract_kernel(EcmCudaLaunch{(unsigned)((nc+127)/128),128},
+                fold_subtract->minuend,h2.out,fold_subtract->modulus,(int)W,nc,h,fold_subtract->length);
+            CK(cudaGetLastError());
+            continue;
+        }
         if(resident) {
             ecm_launch_s4_scatter_result_kernel(EcmCudaLaunch{(unsigned int)((m*nc*W+255)/256),256}, h2.out,
                 output_slots,host_first,nc,m,(int)W,resident->meta+2*nbatch+s0,resident->dst);
@@ -1062,6 +1090,7 @@ int s4_gather_final_input(
     unsigned long long *b)
 {
     const auto &p=*(const S4GatherPack*)ctx;
+    const auto *src_b=p.batch->src_b?p.batch->src_b:p.batch->src;
     if(sh.P!=p.P || sh.N!=p.N || sh.S!=p.bits || sh.bpw!=p.bpw ||
        sh.slot_words!=p.sw || sh.W!=(unsigned long long)p.W)return 3;
     const double start=now_s();
@@ -1072,8 +1101,8 @@ int s4_gather_final_input(
         stage2_pack::account(m,p.N,true);
         if (b) {
             if(p.batch->reverse_b)
-                stage2_pack::launch<true,true>(p.batch->src,offsets,m,p.mb,p.W,p.bits,p.bpw,p.sw,p.N,b,sh.pack_weights);
-            else stage2_pack::launch<true>(p.batch->src,offsets,m,p.mb,p.W,p.bits,p.bpw,p.sw,p.N,b,sh.pack_weights);
+                stage2_pack::launch<true,true>(src_b,offsets,m,p.mb,p.W,p.bits,p.bpw,p.sw,p.N,b,sh.pack_weights);
+            else stage2_pack::launch<true>(src_b,offsets,m,p.mb,p.W,p.bits,p.bpw,p.sw,p.N,b,sh.pack_weights);
             stage2_pack::account(m,p.N,true,p.batch->reverse_b);
         }
         p.C->t_packdev+=now_s()-start;return 0;
@@ -1086,10 +1115,10 @@ int s4_gather_final_input(
     if (b) {
         CK(cudaMemsetAsync(b,0,(size_t)m*sh.N*8));
         if(p.batch->reverse_b)
-            ecm_launch_s4_pack_gather_reverse_kernel(EcmCudaLaunch{(unsigned int)((m*p.mb+255)/256),256}, p.batch->src,
+            ecm_launch_s4_pack_gather_reverse_kernel(EcmCudaLaunch{(unsigned int)((m*p.mb+255)/256),256}, src_b,
                 p.batch->meta+p.batch->nbatch+p.s0,m,p.mb,p.W,p.bits,p.bpw,p.sw,p.N,b);
         else
-            ecm_launch_s4_pack_gather_kernel(EcmCudaLaunch{(unsigned int)((m*p.mb+255)/256),256}, p.batch->src,
+            ecm_launch_s4_pack_gather_kernel(EcmCudaLaunch{(unsigned int)((m*p.mb+255)/256),256}, src_b,
                 p.batch->meta+p.batch->nbatch+p.s0,m,p.mb,p.W,p.bits,p.bpw,p.sw,p.N,b);
         CK(cudaGetLastError());
     }
