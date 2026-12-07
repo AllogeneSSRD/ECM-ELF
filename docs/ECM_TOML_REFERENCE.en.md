@@ -1009,7 +1009,7 @@ auto_max_b2 = 0
 
 Type `u64` · Range `<x:Z,0..2^63-8193>` · Worker override `[worker.N] auto_max_b2` · Level `advanced`.
 
-Auto B2 upper search bound; 0 means 2.6e12. Unmeasured values may be estimated; explicit task B2 takes precedence.
+Absolute Auto B2 search cap. 0 uses 1e14. The effective cap is also limited by B1 times the maximum allowed b2_ratio. Explicit task B2 takes precedence.
 
 <a id="stage2_auto_min_b2"></a>
 
@@ -1021,7 +1021,7 @@ auto_min_b2 = 0
 
 Type `u64` · Range `<x:Z,0..2^63-8193>` · Worker override `[worker.N] auto_min_b2` · Level `advanced`.
 
-Auto B2 lower search bound; 0 means B1+1. Unmeasured values may be estimated; explicit task B2 takes precedence.
+Auto B2 lower search bound. 0 uses 100 times B1. An explicit lower bound must still keep B2 greater than B1. Explicit task B2 takes precedence.
 
 <a id="stage2_auto_ratio_max"></a>
 

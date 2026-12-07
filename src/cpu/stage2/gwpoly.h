@@ -23,6 +23,8 @@ using ecm_gw_eds_search_fn = int (*)(const ecm_gw_stage2_request_v6*, ecm_gw_eds
                                     uint32_t, char*, uint32_t);
 using ecm_gw_eds_run_plan_fn = int (*)(const ecm_gw_stage2_request_v6*, uint64_t, uint32_t*,
                                       ecm_gw_eds_stats*, char*, uint32_t);
+using ecm_gw_eds_run_progress_fn = int (*)(const ecm_gw_stage2_request_v6*, uint64_t, uint32_t*,
+                                          ecm_gw_eds_stats*, ecm_gw_stage2_progress_fn, void*, char*, uint32_t);
 
 namespace ecm_gwpoly {
 inline constexpr uint64_t max_b2=1000000000000000ull;
@@ -33,7 +35,7 @@ struct Options {
     uint64_t d=0,exponent=0,memory_mib=512;
     unsigned threads=1;
     int (*stop)()=nullptr;
-    bool check=false;
+    bool check=false,quiet=false;
     ecm_gw_stage2_progress_fn progress=nullptr;
     void* progress_context=nullptr;
     int f_tree_splits=automatic_tree;
@@ -53,6 +55,7 @@ const char* identity();
 const char* load_error();
 const char* eds_load_error();
 bool eds_tuning_available();
+bool eds_progress_available();
 std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options&);
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr a24,
                          uint64_t lower, uint64_t upper, const Options&, ecm_gw_eds_stats&);

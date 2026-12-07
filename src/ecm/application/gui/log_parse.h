@@ -110,7 +110,7 @@ struct Stage2Event {
     unsigned workers=1;
     double seconds=0,elapsed=0,left=0,eta=-1;
     double active_seconds=-1; // Negative when the worker uses the older log format.
-    std::string save,phase,curve_model;
+    std::string save,phase,curve_model,backend;
     Stage2Memory memory;
     int param=-1;
     std::vector<std::string> factors;
@@ -121,7 +121,7 @@ struct Stage2Curve {
     bool carrier_known=false,admitted=false,gpu_free=false;
     unsigned workers=1;
     double engine_seconds=0,elapsed=0,batch_left=0;
-    std::string save,phase,curve_model="mont";
+    std::string save,phase,curve_model="mont",backend;
     Stage2Memory memory;
     int param=0; // Legacy Stage2 lines describe Suyama PARAM0.
     void apply(const Stage2Event &event);

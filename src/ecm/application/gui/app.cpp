@@ -297,7 +297,7 @@ void App::rebuild_workers() {
         else if(n.kind==WorkerNotice::Kind::StageChanged)worker_ui_[n.worker]=WorkerUi{};
         else status_=n.text;
     });
-    controller_.configure({ini_path_,worker_exe_,stage2_exe_,priority_,exit_confirm_,true,num_workers_,graceful_stop_ms_});
+    controller_.configure({ini_path_,worker_exe_,stage2_exe_,priority_,exit_confirm_,true,false,num_workers_,graceful_stop_ms_});
     worker_ui_.clear();refresh_result_sources();gen_has_preview_=false;
     gen_worker_index_=std::clamp(gen_worker_index_,1,num_workers_);
     gen_target_device_=workers_[static_cast<size_t>(gen_worker_index_-1)].stage1_device;
@@ -2012,13 +2012,15 @@ void App::draw_workers_table() {
                 const auto start=ImGui::GetCursorScreenPos();
                 const float right=std::min(table_right_x,table_clip_max.x);
                 const float width=std::max(1.0f,right-start.x-8.0f);
-                const auto summary=loc_.t("workers","col_task")+": "+task_text(w);
+                const auto& backend=w.stage2?w.stage2_status.backend:w.stage1_execution.backend;
+                const auto summary=(backend.empty()?std::string{}:backend+"  |  ")+loc_.t("workers","col_task")+": "+task_text(w);
                 std::string phase;
                 if(w.stage2 && w.stage2_status.valid) {
                     const auto &status=w.stage2_status;
                     for(const auto* curve:status.visible_curves()){
                         if(!phase.empty())phase+="\n";
-                        phase+=loc_.t("stage2","phase")+": "+loc_.t("stage2",stage2_phase_key(curve->phase));
+                        phase+=loc_.t("stage2","phase")+": "+
+                            (curve->backend=="eds" || curve->backend=="eds-gw"?curve->phase:loc_.t("stage2",stage2_phase_key(curve->phase)));
                         if(curve->total)phase+=" | "+loc_.t("stage2","curve")+" "+std::to_string(curve->current)+" / "+std::to_string(curve->total);
                     }
                 }
@@ -2068,7 +2070,9 @@ void App::draw_workers_table() {
 void App::draw_stage2_status(const WorkerView &w,bool compact) {
     const auto &s=w.stage2_status;if(!s.valid)return;
     for(const auto* curve:s.visible_curves()){
-        ImGui::TextColored(ImVec4(.75f,.69f,.97f,1.f),"%s: %s",loc_.t("stage2","phase").c_str(),loc_.t("stage2",stage2_phase_key(curve->phase)).c_str());
+        const auto phase=curve->backend=="eds" || curve->backend=="eds-gw"?curve->phase:loc_.t("stage2",stage2_phase_key(curve->phase));
+        const auto prefix=curve->backend.empty()?std::string{}:curve->backend+"  |  ";
+        ImGui::TextColored(ImVec4(.75f,.69f,.97f,1.f),"%s%s: %s",prefix.c_str(),loc_.t("stage2","phase").c_str(),phase.c_str());
         if(curve->total){ImGui::SameLine();ImGui::TextDisabled("| %s %llu / %llu",loc_.t("stage2","curve").c_str(),curve->current,curve->total);}
         if(compact)continue;
         if(curve->b1&&curve->b2)ImGui::TextDisabled("B1=%s   B2=%s",format_bound(curve->b1).c_str(),format_bound(curve->b2).c_str());

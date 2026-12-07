@@ -1415,10 +1415,10 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
     // A compact half-block repeats one seed ladder per lane. Three lanes
     // avoid extra ladders and cache pressure when four threads are available.
     const auto giant_lane_limit=fplan.splits==compact_tree && o.threads==4?3u:o.threads;
-    std::printf("gwpoly-plan: ftree=%s bytes_per_value=%zu retained_splits=%u\n",
+    if(!o.quiet)std::printf("gwpoly-plan: ftree=%s bytes_per_value=%zu retained_splits=%u\n",
                 fplan.compact()?"compact":fplan.rebuild?"segmented":"full",
                 static_cast<size_t>(gwnum_size(&c.gw))+64,fplan.compact()?compact_depth:fplan.splits);
-    if(fplan.compact())
+    if(fplan.compact() && !o.quiet)
         std::printf("gwpoly-giant: denominator_batch=%zu lane_limit=%u\n",fplan.giant_batch(p),giant_lane_limit);
     bool main_started=false;auto main_begin=begin;
     try {
@@ -1598,7 +1598,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         c.check("giant base ladder");
         const auto [original_first,first,last]=giant_range(b1,(b2+d/2)/d,d,p,allow_suffix);
         shortened=first>original_first;
-        if(shortened)std::printf("gwpoly-range: original_first=%llu first=%llu last=%llu\n",
+        if(shortened && !o.quiet)std::printf("gwpoly-range: original_first=%llu first=%llu last=%llu\n",
                                  (unsigned long long)original_first,(unsigned long long)first,(unsigned long long)last);
         // Successful baby normalization proved every Z([j]Q) with gcd(j,D)=1
         // invertible modulo the target N. Only prime divisors of D are missing
@@ -1618,7 +1618,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
         const auto seed_lanes=first>=2*projective_layout.seed_lanes?projective_layout.seed_lanes:0;
         Array chain(c.gw,seed_lanes?4*seed_lanes+2:0);
         if(seed_lanes)points.ladder(base,seed_lanes,{chain[0],chain[1]},storage[12]);
-        if(projective)std::printf("gwpoly-giant: projective=1 seed_lanes=%zu\n",seed_lanes);
+        if(projective && !o.quiet)std::printf("gwpoly-giant: projective=1 seed_lanes=%zu\n",seed_lanes);
         auto reciprocal=reverse(inv);
         PreparedFold prepared;
         const auto fold_preprocess=projective_layout.preprocess_fold;
@@ -1904,17 +1904,19 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
                       stats.tree_seconds-init_tree_seconds,stats.fold_seconds,scale_seconds,
                       stats.descent_seconds-scale_seconds,seconds(leaf_begin)};
         const auto &phases=stats.phases;
-        std::printf("gwpoly-descent: ftree_rebuild_seconds=%.6f\n",rebuild_seconds);
-        if(fplan.compact())
-            std::printf("gwpoly-ftree-conversion: pack_seconds=%.6f unpack_seconds=%.6f\n",
-                        c.pack_seconds,c.unpack_seconds);
-        std::printf("gwpoly-giant-timing: step_worker_seconds=%.6f normalize_worker_seconds=%.6f "
-                    "inverse_worker_seconds=%.6f inversions=%llu\n",c.giant_timing.stepping,
-                    c.giant_timing.normalization,c.giant_timing.inverse,
-                    static_cast<unsigned long long>(c.giant_timing.inversions));
-        std::printf("gwpoly-phases: baby=%.6f ftree=%.6f reciprocal=%.6f giant=%.6f gtree=%.6f fold=%.6f scale=%.6f descent=%.6f leaf_gcd=%.6f\n",
-                    phases.baby_seconds,phases.ftree_seconds,phases.reciprocal_seconds,phases.giant_seconds,
-                    phases.gtree_seconds,phases.fold_seconds,phases.scale_seconds,phases.descent_seconds,phases.leaf_gcd_seconds);
+        if(!o.quiet){
+            std::printf("gwpoly-descent: ftree_rebuild_seconds=%.6f\n",rebuild_seconds);
+            if(fplan.compact())
+                std::printf("gwpoly-ftree-conversion: pack_seconds=%.6f unpack_seconds=%.6f\n",
+                            c.pack_seconds,c.unpack_seconds);
+            std::printf("gwpoly-giant-timing: step_worker_seconds=%.6f normalize_worker_seconds=%.6f "
+                        "inverse_worker_seconds=%.6f inversions=%llu\n",c.giant_timing.stepping,
+                        c.giant_timing.normalization,c.giant_timing.inverse,
+                        static_cast<unsigned long long>(c.giant_timing.inversions));
+            std::printf("gwpoly-phases: baby=%.6f ftree=%.6f reciprocal=%.6f giant=%.6f gtree=%.6f fold=%.6f scale=%.6f descent=%.6f leaf_gcd=%.6f\n",
+                        phases.baby_seconds,phases.ftree_seconds,phases.reciprocal_seconds,phases.giant_seconds,
+                        phases.gtree_seconds,phases.fold_seconds,phases.scale_seconds,phases.descent_seconds,phases.leaf_gcd_seconds);
+        }
         if(mpz_cmp_ui(gcd.v,1)==0)return false;
         if(projective)throw ProjectiveReplay{};
         if(mpz_cmp(gcd.v,n)<0){mpz_set(factor,gcd.v);return true;}
@@ -1934,7 +1936,7 @@ bool stage2(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a24,
         }catch(const ProjectiveReplay&){
             allow_projective=false;
             shortened=false;
-            std::printf("gwpoly-giant: replay affine after a non-unit product\n");
+            if(!o.quiet)std::printf("gwpoly-giant: replay affine after a non-unit product\n");
             continue;
         }catch(const Saturated&){
             if(!shortened)throw;
@@ -1944,7 +1946,7 @@ bool stage2(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a24,
     // A suffix preserves zero support but can group factors differently.
     // Release the probe's resources and replay the original grid before
     // reporting any non-unit or factor. Arithmetic/stop errors propagate.
-    std::printf("gwpoly-range: replay original grid\n");
+    if(!o.quiet)std::printf("gwpoly-range: replay original grid\n");
     mpz_set_ui(factor,0);
     return stage2_range(factor,n,x,a24,b1,b2,o,stats,false,shortened);
 }

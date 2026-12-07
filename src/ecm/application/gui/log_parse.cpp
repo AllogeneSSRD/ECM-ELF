@@ -312,11 +312,13 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
             e.carrier_exponent=static_cast<unsigned long long>(exponent);
             e.carrier_known=true;
         }
-    } else if(starts_with(line,"real_shape:") || starts_with(line,"stage2_real:")) {
+    } else if(starts_with(line,"real_shape:") || starts_with(line,"stage2_real:") ||
+              starts_with(line,"stage2_execution_plan:")) {
         e.kind=Kind::Shape;integer("B1",e.b1);integer("B2",e.b2);integer("D",e.d);integer("P",e.p);
         if(!e.p){const char *key=" P=phi(D)/2=";const auto a=line.find(key);if(a!=line.npos){const char *value=line.c_str()+a+std::strlen(key);read_u64(value,e.p);}}
         integer("S_bits",e.bits);if(!e.bits)integer("N_bits",e.bits);
-    } else if(starts_with(line,"stage2_memory:")) {
+        if(!e.bits)integer("arithmetic_bits",e.bits);
+    } else if(starts_with(line,"stage2_memory:") || starts_with(line,"stage2_execution_memory:")) {
         e.kind=Kind::Memory;
     } else if(starts_with(line,"stage2_phase:")) {
         e.kind=Kind::Phase;const auto a=line.find(':')+1,b=line.find(" previous=");
@@ -363,6 +365,9 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
             if(read_kv_int(line,"param",value) && value>=0 && value<=3)e.param=static_cast<int>(value);
         }
     }
+    std::size_t backend_at=0;
+    if((e.kind==Kind::Shape || e.kind==Kind::Batch) && kv_pos(line,"backend",backend_at))
+        e.backend=line.substr(backend_at,line.find_first_of(" \t\r\n",backend_at)-backend_at);
     if(e.kind==Kind::Memory || e.kind==Kind::Batch) {
         using Scope=Stage2Memory::Scope;
         std::string scope;
@@ -374,6 +379,11 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
             unsigned long long bytes=0;
             if(integer("used_bytes",bytes))e.memory.used_bytes=bytes;
             if(integer("budget_bytes",bytes))e.memory.budget_bytes=bytes;
+            else if(starts_with(line,"stage2_execution_memory:")) {
+                double mib=0;
+                if(read_after(line," budget_mib=",mib) && mib>0 && mib<=1048576)
+                    e.memory.budget_bytes=static_cast<unsigned long long>(std::round(mib*1048576.));
+            }
         }
     }
     return e.kind!=Kind::None;
@@ -443,7 +453,7 @@ void Stage2Curve::apply(const Stage2Event &e) {
     if(e.kind==Kind::CurveStart || e.kind==Kind::CurvePrepare) {
         total=e.total;current=std::min(e.done,total);
         record=e.record;sigma=e.sigma;b1=e.b1;engine_seconds=0;batch=batches=0;batch_left=0;elapsed=0;phase="read";
-        carrier_exponent=0;carrier_known=false;
+        carrier_exponent=0;carrier_known=false;backend.clear();p=0;
         memory={};
         curve_model=e.curve_model.empty()?"mont":e.curve_model;param=curve_model=="mont"?e.param:-1;
         admitted=e.kind==Kind::CurveStart;
@@ -451,6 +461,7 @@ void Stage2Curve::apply(const Stage2Event &e) {
         if(e.bits)bits=e.bits;
         if(e.carrier_known){carrier_exponent=e.carrier_exponent;carrier_known=true;}
     } else if(e.kind==Kind::Shape) {
+        if(!e.backend.empty() && e.backend!=backend)p=0;
         if(e.b1)b1=e.b1;if(e.b2)b2=e.b2;if(e.d)d=e.d;if(e.p)p=e.p;if(e.bits)bits=e.bits;
     } else if(e.kind==Kind::Phase) {
         phase=e.phase;elapsed=e.elapsed;batch=batches=0;batch_left=0;
@@ -461,7 +472,13 @@ void Stage2Curve::apply(const Stage2Event &e) {
         if(!e.curve_model.empty()){curve_model=e.curve_model;param=curve_model=="mont"?e.param:-1;}
     } else if(e.kind==Kind::FullWall)engine_seconds=e.seconds;
     else if(e.kind==Kind::GpuFree)gpu_free=true;
-    if(e.memory.scope!=Stage2Memory::Scope::None)memory=e.memory;
+    if(!e.backend.empty())backend=e.backend;
+    if(e.memory.scope!=Stage2Memory::Scope::None) {
+        if(memory.scope!=e.memory.scope)memory={};
+        memory.scope=e.memory.scope;
+        if(e.memory.used_bytes)memory.used_bytes=e.memory.used_bytes;
+        if(e.memory.budget_bytes)memory.budget_bytes=e.memory.budget_bytes;
+    }
 }
 const Stage2Curve& Stage2Status::curve_for(unsigned long long position)const {
     const auto it=curves.find(position);

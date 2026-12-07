@@ -202,6 +202,10 @@ typedef struct eds_s
   mpz_t f;
   int status;
   int (*stop)(void);
+  ecm_gw_stage2_progress_fn progress;
+  void *progress_context;
+  long progress_start, progress_last;
+  uint64_t progress_phi;
   const char *where;
   int mode;                 /* 0 = chains, 1 = projective */
   eds_seed_block *seeds;     /* serial, one prefix per binary depth */
@@ -232,6 +236,25 @@ typedef struct eds_s
   struct eds_s **wk;
   eds_dead_t *dead;            /* shared */
 } eds_t;
+
+/* The caller's thread publishes only completed blocks. Always publish the
+   first and last block and throttle intermediate events on short shifts. */
+static void
+eds_progress (eds_t *E, uint32_t kind, uint64_t batch, uint64_t batches)
+{
+  if (E->progress)
+    {
+      long now = realtime ();
+      if (kind != ECM_GW_BATCH || batch == 1 || batch == batches ||
+          elltime (E->progress_last, now) >= 250)
+        {
+          ecm_gw_stage2_progress event = {kind, batch, batches, (uint64_t) E->D,
+                                         E->progress_phi, elltime (E->progress_start, now) / 1000.0};
+          E->progress_last = now;
+          E->progress (E->progress_context, &event);
+        }
+    }
+}
 
 #define WK(E) ((E)->nthr > 1 ? (E)->wk[EDS_TID] : (E))
 /* parallel loops only above this many iterations */
@@ -2003,6 +2026,8 @@ build_home (eds_t *E, home_t *H)
       H->n = n2;
       H->k0 = k0n;
       n = n2;
+      if (E->status == EDS_OK)
+        eds_progress (E, ECM_GW_BATCH, (uint64_t) si + 1, (uint64_t) ns);
     }
   return E->status;
 }
@@ -2421,6 +2446,8 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
         for (i = 0; i < Mb; i++)
           mpres_set (yout[s0 - ms + (int64_t) i], y[i], E->mod);
       *t_seq += elltime (st, cputime ());
+      eds_progress (E, ECM_GW_BATCH, (uint64_t) (s0 - ms) / Mmax + 1,
+                    ((uint64_t) (me - ms) + Mmax - 1) / Mmax);
     }
 #ifdef ECM_EDS_GW_CORE
   stream.clear (E);
@@ -3152,7 +3179,7 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
 static int
 eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
             long Dopt, double maxmem, unsigned threads, int (*stop)(void),
-            ecm_eds_stats *stats)
+            ecm_eds_stats *stats, double fixed_bytes, ecm_gw_stage2_progress_fn progress, void *context)
 {
   eds_t E[1];
   home_t H[1];
@@ -3188,7 +3215,7 @@ eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
   stats->giant_first = pl->m0;
   stats->giant_last = pl->m1;
   stats->wheel_max_offset = pl->zmax;
-  stats->planned_bytes = pl->mem;
+  stats->planned_bytes = pl->mem + fixed_bytes;
   D = pl->D;
   l = (spv_size_t) pl->l;
   m0 = pl->m0;
@@ -3213,6 +3240,11 @@ eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
   E->D = D;
   E->t_mul = pl->t_mul;
   E->stop = stop;
+  E->progress = progress;
+  E->progress_context = context;
+  E->progress_start = E->progress_last = wt0;
+  E->progress_phi = (uint64_t) pl->phi;
+  eds_progress (E, ECM_GW_BABY, 0, 0);
   h = D / 2;
   phi = eulerphi_D (D);
   zmax = zmax_D (D);
@@ -3300,6 +3332,7 @@ eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
   ASSERT_ALWAYS (H->n == (size_t) phi);
   ASSERT_ALWAYS (H->k0 + (int64_t) H->n == kn);
   st = cputime ();
+  eds_progress (E, ECM_GW_GIANT, 0, 0);
   {
     int64_t m;
     /* giant steps inside the home window */
@@ -3323,6 +3356,7 @@ eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
 check:
   if (E->status == EDS_OK)
     {
+      eds_progress (E, ECM_GW_GCD, 0, 0);
       /* factor = (primes revealed by inversions) * gcd (product, cofactor):
          see inv_robust */
       residue_gcd (E, f, acc, E->dead->R);
@@ -3384,9 +3418,10 @@ end:
 
 #ifndef ECM_EDS_GW_CORE
 enum ecm_eds_result
-ecm_eds_run (mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
+ecm_eds_run_progress (mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
              uint64_t lower, uint64_t upper, uint64_t d, uint64_t memory_mib,
-             unsigned threads, int (*stop)(void), ecm_eds_stats *stats)
+             unsigned threads, int (*stop)(void), ecm_eds_stats *stats,
+             ecm_gw_stage2_progress_fn progress, void *context)
 {
   mpmod_t modulus;
   mpz_t lo, hi, a;
@@ -3422,7 +3457,7 @@ ecm_eds_run (mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
   result = montgomery_to_weierstrass (factor, point.x, point.y, point.A, modulus);
   if (result == ECM_NO_FACTOR_FOUND)
     result = eds_stage2 (factor, &point, modulus, lo, hi, d ? (long) d : 1,
-                         (double) memory_mib * 1048576.0, threads, stop, stats);
+                         (double) memory_mib * 1048576.0, threads, stop, stats, 0., progress, context);
   mpres_clear (point.x, modulus);
   mpres_clear (point.y, modulus);
   mpres_clear (point.A, modulus);
@@ -3433,5 +3468,14 @@ ecm_eds_run (mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
   if (result > 0)
     return ECM_EDS_FACTOR;
   return result == ECM_NO_FACTOR_FOUND ? ECM_EDS_COMPLETE : ECM_EDS_ERROR;
+}
+
+enum ecm_eds_result
+ecm_eds_run (mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
+             uint64_t lower, uint64_t upper, uint64_t d, uint64_t memory_mib,
+             unsigned threads, int (*stop)(void), ecm_eds_stats *stats)
+{
+  return ecm_eds_run_progress (factor, n, u, a24, lower, upper, d, memory_mib, threads,
+                               stop, stats, NULL, NULL);
 }
 #endif

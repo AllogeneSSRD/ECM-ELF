@@ -19,7 +19,8 @@ ecm_gwpoly::Options options(const ecm_gw_stage2_request& request) {
     result.threads = request.threads;
     result.memory_mib = request.memory_mib;
     result.exponent = request.exponent;
-    result.check = request.check != 0;
+    result.check = (request.check & ECM_GW_CHECK_ARITHMETIC) != 0;
+    result.quiet = (request.check & ECM_GW_QUIET) != 0;
     result.stop = request.stop;
     return result;
 }
@@ -148,7 +149,8 @@ int selftest(uint32_t threads, char* error, uint32_t capacity) noexcept {
 
 static int run_eds(
     const ecm_gw_stage2_request* request, uint32_t* factor, ecm_gw_eds_stats* stats,
-    char* error, uint32_t capacity,const ecm_gw_stage2_request_v6* fft,uint64_t length) noexcept {
+    char* error, uint32_t capacity,const ecm_gw_stage2_request_v6* fft,uint64_t length,
+    ecm_gw_stage2_progress_fn progress=nullptr,void* context=nullptr) noexcept {
     return guarded(error,capacity,[&] {
         if (!request || !stats || !factor || !request->words ||
             !request->n || !request->x || !request->a24)
@@ -160,6 +162,8 @@ static int run_eds(
         auto settings=options(*request);
         apply_fft_preferences(settings,fft);
         settings.eds_length=length;
+        settings.progress=progress;
+        settings.progress_context=context;
         const auto result=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,request->b1,request->b2,settings,*stats);
         if (result==ECM_EDS_ERROR) throw std::runtime_error("GWNUM EDS calculation failed");
         if (result==ECM_EDS_FACTOR) {
@@ -180,6 +184,13 @@ extern "C" __declspec(dllexport) int ecm_gw_eds_run_plan_v2(
     const ecm_gw_stage2_request_v6* request,uint64_t length,uint32_t* factor,
     ecm_gw_eds_stats* stats,char* error,uint32_t capacity) noexcept {
     return run_eds(request?&request->base.base:nullptr,factor,stats,error,capacity,request,length);
+}
+
+extern "C" __declspec(dllexport) int ecm_gw_eds_run_progress_v3(
+    const ecm_gw_stage2_request_v6* request,uint64_t length,uint32_t* factor,
+    ecm_gw_eds_stats* stats,ecm_gw_stage2_progress_fn progress,void* context,
+    char* error,uint32_t capacity) noexcept {
+    return run_eds(request?&request->base.base:nullptr,factor,stats,error,capacity,request,length,progress,context);
 }
 
 extern "C" __declspec(dllexport) int ecm_gw_eds_search_v2(

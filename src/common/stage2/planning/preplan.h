@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstdint>
 #include <gmp.h>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -36,26 +37,32 @@ inline uint64_t integer(std::string_view text) {
     return value;
 }
 
+inline unsigned mersenne_exponent(uint64_t exponent) {
+    if(exponent<4 || exponent>std::numeric_limits<unsigned>::max())
+        throw std::invalid_argument("--mersenne requires a representable exponent of at least 4");
+    return unsigned(exponent);
+}
+
 struct Target {
     unsigned mersenne = 0;
     std::string number;
 
     void load(mpz_ptr n) const {
         if (mersenne) {
-            if (mersenne < 4 || mersenne > 65536) throw std::invalid_argument("--mersenne requires 4..65536");
+            mersenne_exponent(mersenne);
             mpz_set_ui(n, 0);
             mpz_setbit(n, mersenne);
             mpz_sub_ui(n, n, 1);
         } else {
             const bool hex = number.rfind("0x", 0) == 0 || number.rfind("0X", 0) == 0;
             const auto digits = std::string_view(number).substr(hex ? 2 : 0);
-            if (digits.empty() || digits.size() > (hex ? 16384 : 19729) ||
+            if (digits.empty() ||
                 digits.find_first_not_of(hex ? "0123456789abcdefABCDEF" : "0123456789") != digits.npos ||
                 mpz_set_str(n, digits.data(), hex ? 16 : 10))
                 throw std::invalid_argument("--number requires an unsigned decimal or 0x hexadecimal modulus");
         }
-        if (mpz_cmp_ui(n, 9) < 0 || mpz_even_p(n) || mpz_sizeinbase(n, 2) > 65536)
-            throw std::invalid_argument("preplan requires an odd modulus of 4..65536 bits");
+        if (mpz_cmp_ui(n, 9) < 0 || mpz_even_p(n) || mpz_sizeinbase(n, 2)>std::numeric_limits<unsigned>::max())
+            throw std::invalid_argument("preplan requires a representable odd modulus of at least 4 bits");
     }
 
     std::string label(unsigned bits) const {
@@ -79,25 +86,32 @@ inline unsigned tier_size(std::string_view text, bool digits) {
     return unsigned(value);
 }
 
-struct StandardBounds { uint64_t b1 = 0, b2 = 0; };
-// Reference search tiers, before any backend memory checks or B2 rounding.
-inline StandardBounds standard_bounds(Tier tier) {
-    constexpr StandardBounds anchors[] = {
-        {1000000, 50000000000ull}, {3000000, 240000000000ull},
-        {11000000, 2400000000000ull}, {43000000, 13000000000000ull},
-        {110000000, 100000000000000ull}, {260000000, 500000000000000ull},
-        {850000000, 1000000000000000ull}, {2900000000ull, 2000000000000000ull},
+// B1 follows PrimeNet's Bound #1 in the ECM report captured on 2026-12-06.
+inline uint64_t standard_b1(Tier tier) {
+    constexpr uint64_t anchors[] = {
+        50000, 250000, 1000000, 3000000, 11000000, 44000000,
+        110000000, 260000000, 800000000, 2400000000ull, 7200000000ull,
     };
-    const auto offset = (tier.standard_digits() - 35) / 5;
-    if (offset < 0 || offset > 7) return {};
+    const auto offset = (tier.standard_digits() - 25) / 5;
+    if (offset < 0 || offset > sizeof anchors / sizeof anchors[0] - 1) return 0;
     const auto index = unsigned(offset);
     const auto fraction = offset - index;
     if (fraction == 0) return anchors[index];
-    const auto between = [fraction](uint64_t a, uint64_t b) {
-        return uint64_t(std::llround(double(a) * std::pow(double(b) / double(a), fraction)));
-    };
-    return {between(anchors[index].b1, anchors[index + 1].b1),
-            between(anchors[index].b2, anchors[index + 1].b2)};
+    const auto a=double(anchors[index]),b=double(anchors[index+1]);
+    return uint64_t(std::llround(a*std::pow(b/a,fraction)));
+}
+
+// Use powers of a thousand, truncating the discarded digits without changing the bound.
+inline std::string bound_text(uint64_t value,size_t significant) {
+    if(!value)return "-";
+    auto digits=std::to_string(value);
+    const auto exponent=(digits.size()-1)/3*3;
+    const auto integral=digits.size()-exponent;
+    digits.resize(significant,'0');
+    if(integral>significant)digits.resize(integral,'0');
+    if(integral<significant)digits.insert(integral,1,'.');
+    if(exponent)digits+="e"+std::to_string(exponent);
+    return digits;
 }
 
 } // namespace ecm_stage2::preplan

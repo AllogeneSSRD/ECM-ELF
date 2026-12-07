@@ -1308,6 +1308,10 @@ int main(int argc,char** argv){
      assert(stage2_timing(previous,tuned,1).seconds[2]==-1&&stage2_timing(previous,tuned,2).seconds[5]==80);
      tuned[2]=std::numeric_limits<double>::infinity();assert(stage2_timing(no_phase_seconds(),tuned,2).seconds[2]==-1);
      assert(stage2_phase_index("Giant points, G trees and fold")==5&&stage2_phase_index("unrecognized")==-1);
+     ecmgui::Stage2Curve eds;eds.backend="eds-gw";eds.phase="EDS giant steps";
+     assert(stage2_phase_index("Build EDS home window")==2&&stage2_phase_index(eds.phase)==5&&
+            stage2_phase_index("EDS final GCD")==7&&stage2_phase_name(eds,false)==eds.phase);
+     assert(Stage2Timing{}.fractions(eds)[5]>.5&&Stage2Timing{}.fractions(eds)[3]==0);
      ecmgui::Stage2Status status;status.bits=4283;status.d=1381380;status.b2=1300000000000ULL;
      status.phase="Publish result";assert(stage2_bounded_fraction(status,1)==.99f);
      status.phase="complete";status.current=2;status.done=1;assert(stage2_bounded_fraction(status,1)==.99f);

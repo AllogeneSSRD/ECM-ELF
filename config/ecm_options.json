@@ -2790,13 +2790,13 @@
       "domain": "<x:Z,0..2^63-8193>",
       "fx": "AutoB2_search",
       "parser": "strict",
-      "zero": "B1_plus_one",
+      "zero": "100_times_B1",
       "rules": [
         "min<=max"
       ],
       "description": [
-        "Auto B2 lower search bound; 0 means B1+1. Unmeasured values may be estimated; explicit task B2 takes precedence.",
-        "Auto B2 搜索下界；0 为 B1+1。未测值允许估算，显式任务 B2 优先。"
+        "Auto B2 lower search bound. 0 uses 100 times B1. An explicit lower bound must still keep B2 greater than B1. Explicit task B2 takes precedence.",
+        "Auto B2 搜索下界。0 使用 B1 的 100 倍。显式下界也需要保证 B2 大于 B1。显式任务 B2 优先。"
       ]
     },
     {
@@ -2809,13 +2809,13 @@
       "domain": "<x:Z,0..2^63-8193>",
       "fx": "AutoB2_search",
       "parser": "strict",
-      "zero": "2600000000000",
+      "zero": "100000000000000",
       "rules": [
         "min<=max"
       ],
       "description": [
-        "Auto B2 upper search bound; 0 means 2.6e12. Unmeasured values may be estimated; explicit task B2 takes precedence.",
-        "Auto B2 搜索上界；0 为 2.6e12。未测值允许估算，显式任务 B2 优先。"
+        "Absolute Auto B2 search cap. 0 uses 1e14. The effective cap is also limited by B1 times the maximum allowed b2_ratio. Explicit task B2 takes precedence.",
+        "Auto B2 搜索的绝对上限。0 使用 1e14。实际搜索上限同时受 B1 乘以 b2_ratio 允许最大值的约束。显式任务 B2 优先。"
       ]
     },
     {

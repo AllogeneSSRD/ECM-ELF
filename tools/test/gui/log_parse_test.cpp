@@ -229,10 +229,18 @@ int main() {
         apply("stage2_queue: workers=2 completed=2"); // One extra durable receipt past a hole.
         apply("curve_start: 2/7 record=10 sigma=17 B1=20 curve_model=ed");
         apply("curve_start: 4/7 record=13 sigma=19 B1=20 curve_model=mont param=0");
-        apply("[curve 2] stage2_phase: Giant points previous=0 elapsed=2");
+        apply("[curve 2] stage2_execution_plan: backend=eds-gw curve=edwards-am B1=20 B2=1000 D=210 arithmetic_bits=12037");
+        apply("[curve 2] stage2_execution_memory: scope=ram estimated_mib=5.50 budget_mib=4096.00");
+        apply("[curve 2] stage2_phase: EDS giant steps previous=0 elapsed=2");
         apply("[curve 4] stage2_phase: Publish result previous=3 elapsed=5");
-        apply("[curve 2] batched_progress: batch=2/8 t=4 left=9");
+        apply("[curve 2] batched_progress: batch=2/8 t=4 left=9 backend=eds-gw scope=ram used_bytes=6291456");
         apply("[curve 4] stage2_full_wall: init=1 main=4 total=5");
+        const auto& eds=status.curve_for(2);
+        check(eds.backend=="eds-gw" && eds.d==210 && eds.bits==12037 && eds.p==0 &&
+              eds.phase=="EDS giant steps" && eds.batch==2 && eds.batches==8 && eds.batch_left==9 &&
+              eds.memory.used_bytes==6291456 && eds.memory.budget_bytes==4096ull*1048576,
+              "EDS execution plan and batch update the tagged backend, progress and RAM budget");
+        check(status.curve_for(4).backend.empty(),"EDS identity stays with its curve");
         const auto hit=apply("[curve 4] stage2_result: record=13 seconds=5 sigma=19 B1=20 curve_model=mont param=0 save=\"sample.save\" \"factors\":[\"123\"]");
         check(hit.curve==4&&hit.factors.size()==1&&status.curve_for(4).factor_hit(hit.factors.front()).sigma==19,
               "tagged factor keeps its curve identity");

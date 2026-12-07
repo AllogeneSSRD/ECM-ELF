@@ -9,7 +9,6 @@ struct PreplanEstimate {
     double stage1_seconds = 0, stage2_seconds = 0, stage2_guard = 0;
     double factor_bits = 0;
     uint64_t stage1_batch = 0, required_free_bytes = 0, free_bytes = 0, arena_bytes = 0;
-    uint64_t reference_b2 = 0;
     uint64_t stage1_source_bits = 0, stage1_source_b1 = 0;
     bool outside_ratio = false;
     std::string stage1_source, stage1_unavailable, stage2_model;

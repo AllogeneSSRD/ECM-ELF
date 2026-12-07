@@ -2,6 +2,7 @@
 
 #include <gmp.h>
 #include <stdint.h>
+#include "ecm/stage2_gw_abi.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,11 @@ enum ecm_eds_result ecm_eds_run(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u,
                                mpz_srcptr a24, uint64_t lower, uint64_t upper,
                                uint64_t d, uint64_t memory_mib, unsigned threads,
                                int (*stop)(void), ecm_eds_stats *stats);
+enum ecm_eds_result ecm_eds_run_progress(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u,
+                               mpz_srcptr a24, uint64_t lower, uint64_t upper,
+                               uint64_t d, uint64_t memory_mib, unsigned threads,
+                               int (*stop)(void), ecm_eds_stats *stats,
+                               ecm_gw_stage2_progress_fn progress, void *context);
 
 #ifdef __cplusplus
 }

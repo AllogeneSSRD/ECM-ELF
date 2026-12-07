@@ -153,8 +153,10 @@ static long cputime() {
 static long realtime() { return cputime(); }
 static long elltime(long a,long b) { return (b-a+(1u<<30)) % (1u<<30); }
 enum { OUTPUT_ERROR, OUTPUT_NORMAL, OUTPUT_VERBOSE };
+static thread_local bool quiet_output=false;
 template<typename... Args>
 static void outputf(int level, const char* format, Args... args) {
+    if(quiet_output && level!=OUTPUT_ERROR)return;
     auto* stream=level==OUTPUT_ERROR?stderr:stdout;
     gmp_fprintf(stream,format,args...);
     std::fflush(stream);
@@ -326,6 +328,7 @@ static bool convert_point(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
 
 const char* eds_load_error() { return nullptr; }
 bool eds_tuning_available() { return true; }
+bool eds_progress_available() { return true; }
 
 namespace {
 void validate_eds(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
@@ -441,6 +444,11 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
                          uint64_t lower, uint64_t upper, const Options& o, ecm_gw_eds_stats& stats) {
     using namespace gw_eds_core;
+    struct OutputScope {
+        bool previous;
+        ~OutputScope() { quiet_output=previous; }
+    } output{quiet_output};
+    quiet_output=o.quiet;
     stats={};
     mpz_set_ui(factor,0);
     validate_eds(n,lower,upper,o);
@@ -466,7 +474,7 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     PointerTables workspace;
     ActiveTables active(&workspace);
     const auto result=gw_eds_core::eds_stage2(factor,&point,&mod,execution.lo.v,execution.hi.v,
-        static_cast<long>(o.d),execution.budget,o.threads,o.stop,&stats.eds);
+        static_cast<long>(o.d),execution.budget,o.threads,o.stop,&stats.eds,execution.fixed,o.progress,o.progress_context);
     if (result==EDS_STOP || (o.stop && o.stop())) return ECM_EDS_STOPPED;
     ctx.check("EDS-BGS");
     gwstats.main_seconds=seconds(main);
@@ -476,7 +484,6 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     gwstats.d=stats.eds.d;
     gwstats.poly_size=stats.eds.phi;
     gwstats.polymults=mod.poly_calls;
-    stats.eds.planned_bytes+=execution.fixed;
     gwstats.estimated_memory_mib=stats.eds.planned_bytes/1048576.0;
     stats.gw=gwstats;
     stats.fft_count=gw_get_fft_count(&ctx.gw);

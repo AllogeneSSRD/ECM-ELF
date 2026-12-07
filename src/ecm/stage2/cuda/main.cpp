@@ -162,9 +162,7 @@ Options arguments(int argc, char **argv) {
             o.portable_cli.insert(a);
         }
         else if (a == "--mersenne") {
-            const auto exponent = num();
-            if (exponent < 4 || exponent > 65536) throw std::invalid_argument("--mersenne requires 4..65536");
-            o.preplan_mersenne = unsigned(exponent);
+            o.preplan_mersenne = ecm_stage2::preplan::mersenne_exponent(num());
         }
         else if (a == "--number") o.preplan_number = value();
         else if (a == "--b1") o.preplan_b1 = num();
@@ -444,6 +442,9 @@ static int print_preplan(Options &o) {
     Big n;
     target.load(n.z);
     const unsigned bits = unsigned(mpz_sizeinbase(n.z,2));
+    if(bits>ecm_stage2::max_input_bits)
+        throw std::invalid_argument("CUDA Stage2 supports at most " + std::to_string(ecm_stage2::max_input_bits) +
+                                    " bits; use the unified ecm stage2 --preplan for CPU planning");
     Record request;
     request.n.resize(mpz_sizeinbase(n.z,16) + 1);
     mpz_get_str(request.n.data(),16,n.z);
@@ -490,10 +491,11 @@ static int print_preplan(Options &o) {
         fixed(plan.factor_bits?plan.factor_bits:o.factor_bits?o.factor_bits:
             ecm_stage2::probability::recommended_factor_bits(double(request.b1),bits),0)+"-bit";
     const auto stage1_device=o.stage1_tune_device<0?o.device:o.stage1_tune_device;
-    std::cout << "Using B1=" << request.b1 << ", B2=" << (selected?std::to_string(o.b2)+" (effective)":"-")
+    const auto bound_text=ecm_stage2::preplan::bound_text;
+    std::cout << "Using B1=" << bound_text(request.b1,2) << ", B2=" << (selected?bound_text(o.b2,3)+" (effective)":"-")
               << ", D=" << (selected?std::to_string(o.d):"-") << '\n';
-    if(plan.reference_b2)
-        std::cout << "Provisional plan for a " << factor << " factor  [reference B2=" << plan.reference_b2 << "]\n\n";
+    if(selected && !(plan.stage1_seconds>0))
+        std::cout << "Provisional plan for a " << factor << " factor  [Stage 2 only]\n\n";
     else if(selected && plan.outside_ratio)
         std::cout << "Closest plan for a " << factor << " factor  [outside allowed ratio]\n\n";
     else
@@ -502,7 +504,7 @@ static int print_preplan(Options &o) {
     if(plan.stage1_seconds>0) {
         std::cout << seconds(plan.stage1_seconds) << " s/curve  [" << source << ", CUDA device " << stage1_device
                   << ", batch " << plan.stage1_batch;
-        if(projection)std::cout << ", source " << plan.stage1_source_bits << " bits / B1=" << plan.stage1_source_b1;
+        if(projection)std::cout << ", source " << plan.stage1_source_bits << " bits / B1=" << bound_text(plan.stage1_source_b1,2);
         std::cout << ", amortized]\n";
     } else
         std::cout << "-  [CUDA device " << stage1_device << ": "

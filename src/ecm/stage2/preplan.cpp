@@ -1,4 +1,5 @@
 #include "preplan.h"
+#include "../../common/stage2/geometry.h"
 #include "../../common/stage2/planning/auto_b2.h"
 #include "../../common/stage2/queue_paths.h"
 #include "../application/configuration/generated/ecm_config_generated.h"
@@ -70,7 +71,7 @@ std::string device_uuid(int index) {
 }
 
 std::map<uint64_t,double> edwards_stage1(const LaunchConfig& launch,const fs::path& path,
-                                         int device,unsigned exponent,const std::vector<StandardBounds>& bounds) {
+                                         int device,unsigned exponent,const std::vector<TierBounds>& bounds) {
     std::map<uint64_t,double> times;
     if (!exponent || path.empty() || !fs::is_regular_file(path)) return times;
     ecm_config::Stage1Values stage1;
@@ -79,7 +80,7 @@ std::map<uint64_t,double> edwards_stage1(const LaunchConfig& launch,const fs::pa
         if (!ecm_config::read_toml(launch.path.string(),lines,ecm_config::TomlReadMode::Stage1,
                 nullptr,nullptr,launch.worker)) throw std::runtime_error("cannot read Stage1 tune configuration");
         stage1=ecm_config::read_stage1(ecm_config::cli_entries(lines,launch.worker));
-        device=stage1.device;
+        if(stage1.device>=0)device=stage1.device;
     }
     const auto uuid=device_uuid(device);
     if (uuid.empty()) return times;
@@ -130,15 +131,6 @@ std::string fixed(double value,int precision) {
     return out.str();
 }
 
-std::string bound_text(uint64_t value) {
-    if(!value)return "-";
-    auto digits=std::to_string(value);
-    if(digits.size()<=6)return digits;
-    const auto end=digits.find_last_not_of('0')+1;
-    if(end>4)return digits;
-    return digits.substr(0,1)+(end>1?"."+digits.substr(1,end-1):"")+"e"+std::to_string(digits.size()-1);
-}
-
 std::string duration(double seconds) {
     if (!(seconds>0) || !std::isfinite(seconds))return "-";
     if(seconds<60)return fixed(seconds,seconds<.01?4:2)+"s";
@@ -162,65 +154,88 @@ std::string curves_text(double curves) {
     return out.str();
 }
 
-void print_table(const std::vector<Tier>& sizes,const std::vector<StandardBounds>& bounds,
-                 const std::vector<GwForecast>& forecasts,const std::map<uint64_t,double>& stage1,
-                 const std::map<BoundsKey,double>& eds,bool shared_b1,unsigned bits) {
-    constexpr int widths[]={7,8,13,19,9,12,12,12,10};
-    const auto line=[&](const std::array<std::string,9>& cells) {
+void print_table(const std::vector<Tier>& sizes,const std::vector<TierBounds>& bounds,
+                 const CpuForecast& forecasts,const std::map<uint64_t,double>& stage1,
+                 const std::map<BoundsKey,double>& eds,bool show_gpu,int worker,bool shared_b1,unsigned bits,
+                 const std::string& b2_source) {
+    constexpr int widths[]={7,8,13,13,11,15,11,13,13,13};
+    const auto line=[&](const std::array<std::string,10>& cells) {
         for (size_t i=0;i<cells.size();++i)std::cout<<std::setw(widths[i])<<cells[i];
-        std::cout<<'\n';
+        if(!show_gpu)std::cout<<'\n';
     };
     const bool digits=sizes.front().digits;
-    std::cout<<"\nFactor tiers | Edwards AM | baseline GWNUM (gwpoly) | compare EDS GPU\n\n";
-    line({digits?"Digits":"Digits~",digits?"Bits~":"Bits",shared_b1?"B1":"Std B1","B2","RAM GB",
-        "Curves","ET Stage2","ET Total","EDS/GW"});
+    std::cout<<"\nFactor tiers | Edwards AM | CPU worker "<<worker<<" | "<<forecasts.threads
+             <<" threads | RAM budget "<<forecasts.memory_mib<<" MiB | B2 source: "<<b2_source<<"\n\n";
+    line({digits?"Digits":"Digits~",digits?"Bits~":"Bits",shared_b1?"B1":"Std B1","B2","B2 ratio","RAM GB GW/EDS",
+        "Curves","ET Stage2","ET Total","EDS-GW/GW"});
+    if(show_gpu)std::cout<<std::setw(13)<<"EDS GPU/GW"<<'\n';
     std::map<std::string,std::string> refused;
     size_t missing_gw=0,missing_stage1=0,missing_eds=0;
+    bool requested_only=false;
     for (size_t i=0;i<sizes.size();++i) {
         const auto tier=sizes[i];
         const auto bound=bounds[i];
-        const auto& gw=forecasts[i];
+        const auto& gw=forecasts.rows[i];
         const auto found=stage1.find(bound.b1);
         const auto gpu=eds.find({bound.b1,gw.effective_b2});
         // The two-stage Edwards estimate uses an approximate effective divisor
         // of 32 from the repository's pooled AM smoothness study.
         const double p=gw.effective_b2 && tier.log2_factor()<bits ?
-            probability::success(double(bound.b1),double(gw.effective_b2),tier.model_bits(),std::log(32.)) : 0;
+            probability::success(double(bound.b1),double(gw.effective_b2),bound.factor_bits,smoothness(edwards_param)) : 0;
         const auto expected=p>0?1./p:0;
         const bool with_stage1=found!=stage1.end();
         const auto size_text=std::to_string(tier.size);
+        auto eta=duration(expected*gw.seconds);
+        if(eta!="-" && !gw.measured)eta="~"+eta;
+        auto total=duration(gw.seconds>0 && with_stage1?expected*(gw.seconds+found->second):0);
+        if(total!="-")total="~"+total;
+        const bool compare=gw.seconds>0 && gw.eds_seconds>0;
+        auto ratio=compare?fixed(gw.eds_seconds/gw.seconds,2)+"x":"-";
+        if(compare && !(gw.measured && gw.eds_measured))ratio="~"+ratio;
+        const auto b2=gw.effective_b2?gw.effective_b2:bound.b2;
+        std::string b2_ratio="-";
+        if(bound.b1 && b2) {
+            const auto multiplier=double(b2)/bound.b1;
+            b2_ratio=(multiplier>=1e6?bound_text(b2/bound.b1,3):fixed(multiplier,multiplier>=1000?0:2))+"x";
+        }
+        const auto gw_ram=gw.effective_b2?fixed(gw.memory_mib*1048576./1e9,2):"-";
+        const auto eds_ram=gw.eds_memory_mib>0?fixed(gw.eds_memory_mib*1048576./1e9,2):"-";
         line({digits?size_text:fixed(tier.standard_digits(),1),digits?fixed(tier.log2_factor(),1):size_text,
-            bound_text(bound.b1),gw.effective_b2?bound_text(gw.effective_b2):bound_text(bound.b2)+(bound.b2?"*":""),
-            gw.effective_b2?fixed(gw.memory_mib*1048576./1e9,2):"-",curves_text(expected),
-            duration(expected*gw.seconds),duration(gw.seconds>0 && with_stage1?expected*(gw.seconds+found->second):0),
-            gw.seconds>0 && gpu!=eds.end()?fixed(gpu->second/gw.seconds,2)+"x":"-"});
+            bound_text(bound.b1,2),bound_text(b2,3)+(bound.b2 && !gw.effective_b2?"*":""),
+            b2_ratio,gw_ram+"/"+eds_ram,curves_text(expected),
+            eta,total,ratio});
+        if(show_gpu) {
+            auto gpu_ratio=gw.seconds>0 && gpu!=eds.end()?fixed(gpu->second/gw.seconds,2)+"x":"-";
+            if(gpu_ratio!="-" && !gw.measured)gpu_ratio="~"+gpu_ratio;
+            std::cout<<std::setw(13)<<gpu_ratio<<'\n';
+        }
         if(!gw.unavailable.empty()) {
             auto& labels=refused[gw.unavailable];
             labels+=(labels.empty()?"":", ")+size_text;
         }
+        requested_only|=bound.b2 && !gw.effective_b2;
         if(gw.effective_b2) {
             missing_gw+=!(gw.seconds>0);
             missing_stage1+=!with_stage1;
-            missing_eds+=gpu==eds.end();
+            missing_eds+=!(gw.eds_seconds>0);
         }
     }
-    std::cout<<"\nET = GWNUM expected time if a factor of the displayed size exists. EDS/GW compares Stage 2 seconds per curve.\n"
-             <<"Curves use the Edwards AM semismooth estimate. RAM GB uses decimal GB.\n";
-    if(!refused.empty())std::cout<<"* B2 shown as requested where no GWNUM plan was admitted.\n";
+    std::cout<<"\n~ includes a timing projection.\n";
+    if(requested_only)std::cout<<"* Requested B2 where no GWNUM plan was admitted.\n";
     for(const auto& reason:refused)std::cout<<"  "<<reason.second<<(digits?" digits: ":" bits: ")<<reason.first<<'\n';
-    if(missing_gw)std::cout<<"  "<<missing_gw<<" admitted tiers lack matching GWNUM Stage 2 timings.\n";
+    if(missing_gw)std::cout<<"  "<<missing_gw<<" admitted tiers lack usable GWNUM Stage 2 timings.\n";
     if(missing_stage1)std::cout<<"  "<<missing_stage1<<" admitted tiers lack matching Edwards Stage 1 throughput.\n";
-    if(missing_eds)std::cout<<"  "<<missing_eds<<" admitted tiers lack comparable EDS GPU timings.\n";
+    if(missing_eds)std::cout<<"  "<<missing_eds<<" admitted tiers lack a comparable CPU EDS-GW timing under this budget.\n";
 }
 } // namespace
 
 int run(int argc,char** argv,GpuEntry gpu) {
     std::vector<std::string> gpu_args{argv[0],"--preplan","--gpu-backend","cuda","--log-level","quiet"};
-    std::string config, stage1_file, stage2_file, eds_file, display;
+    std::string config, stage1_file, stage2_file, cpu_tune_file, eds_file, display;
     Target target;
     Tier anchor;
-    int worker=1,device=-1;
-    uint64_t b1=0,memory_mib=0,threads=0;
+    int worker=1,device=-1,cpu_worker=0;
+    uint64_t b1=0,cpu_b2=0,memory_mib=0,threads=0;
     bool use_digits=true,has_display=false;
     const std::set<std::string_view> forwarded{"--d","--auto-min-b2","--auto-max-b2","--auto-stage2-ratio-min",
         "--auto-stage2-ratio-max","--stage2-ratio-adjust","--arena-mb","--batch-mb","--owner-budget-mb",
@@ -230,10 +245,11 @@ int run(int argc,char** argv,GpuEntry gpu) {
         if(key=="--preplan")continue;
         if(key=="--help" || key=="-h") {
             std::cout<<"ecm stage2 --preplan (--mersenne P | --number N) [--b1 B1]\n"
+                     <<"  [--b2 B2]  B2 override for the CPU factor tiers\n"
                      <<"  [--param auto|e|m0|m1|m2|m3]\n"
                      <<"  [--factor-digits LIST | --factor-bits LIST] [--target-factor-digits N | --target-factor-bits N]\n"
-                     <<"  [--config FILE] [--worker N] [--device N] [--memory-mib GWNUM_MiB] [--threads GWNUM_THREADS]\n"
-                     <<"  [--tune-profile FILE.toml] [--stage1-tune-file FILE.toml] [--eds-gpu-tune-file FILE.jsonl]\n"
+                     <<"  [--config FILE] [--worker N] [--device N] [--cpu-worker N] [--memory-mib CPU_MiB] [--threads CPU_THREADS]\n"
+                     <<"  [--tune-profile FILE.toml] [--stage1-tune-file FILE.toml] [--cpu-tune-profile FILE.toml] [--eds-gpu-tune-file FILE.jsonl]\n"
                      <<"  LIST is comma-separated or FIRST:LAST:STEP. CUDA Auto B2 controls apply to the top plan.\n";
             return 0;
         }
@@ -248,21 +264,22 @@ int run(int argc,char** argv,GpuEntry gpu) {
             anchor.digits=key=="--target-factor-digits";anchor.size=tier_size(value,anchor.digits);continue;
         }
         if(key=="--b1") {b1=s2prod::u64(value,"B1");if(b1<2)throw std::invalid_argument("B1 must be at least 2");continue;}
+        if(key=="--b2") {cpu_b2=s2prod::u64(value,"B2");if(cpu_b2<2)throw std::invalid_argument("B2 must be at least 2");continue;}
         if(key=="--threads" || key=="--memory-mib") {
             const auto count=integer(value);
             if(!count || count>(key=="--threads"?1024u:1048576u))throw std::invalid_argument("invalid "+std::string(key));
             (key=="--threads"?threads:memory_mib)=count;continue;
         }
         if(key=="--eds-gpu-tune-file") {eds_file=value;continue;}
+        if(key=="--cpu-worker") {cpu_worker=launch_worker(value);continue;}
+        if(key=="--cpu-tune-profile") {cpu_tune_file=value;continue;}
         if(key=="--param") {curve_param(value);gpu_args.emplace_back(key);gpu_args.push_back(value);continue;}
         if(key=="--target" || key=="--gpu-backend") {
             if(value!=(key=="--target"?"gpu":"cuda") && value!="auto")throw std::invalid_argument("preplan summary requires CUDA");
             continue;
         }
         if(key=="--mersenne") {
-            const auto exponent=integer(value);
-            if(exponent<4 || exponent>65536)throw std::invalid_argument("--mersenne requires 4..65536");
-            target.mersenne=unsigned(exponent);
+            target.mersenne=mersenne_exponent(integer(value));
         } else if(key=="--number")target.number=value;
         else if(key=="--config")config=value;
         else if(key=="--worker")worker=launch_worker(value);
@@ -280,16 +297,28 @@ int run(int argc,char** argv,GpuEntry gpu) {
     s2prod::Big n;
     target.load(n.z);
     const auto bits=unsigned(mpz_sizeinbase(n.z,2));
-    std::string hex(mpz_sizeinbase(n.z,16)+1,'\0');
-    mpz_get_str(hex.data(),16,n.z);
-    hex.pop_back();
+    const bool cuda_width=bits<=ecm_stage2::max_input_bits;
     const auto sizes=tiers(has_display?display:"35:70:5",use_digits);
     if(!anchor.size)anchor=has_display?Tier{sizes.front(),use_digits}:Tier{40,true};
     if(anchor.log2_factor()>=bits)throw std::invalid_argument("target factor must be smaller than the modulus width");
-    const auto cuda_b1=b1?b1:standard_bounds(anchor).b1;
+    const auto cuda_b1=b1?b1:standard_b1(anchor);
     if(!cuda_b1)throw std::invalid_argument("supply --b1 for a target outside the standard tiers");
     const auto launch=read_launch_config(config,worker,s2prod::executable());
     const auto settings=ecm_config::read_stage2(ecm_config::cli_entries(launch.lines,worker,true));
+    const bool explicit_cpu_worker=cpu_worker!=0;
+    if(!cpu_worker) {
+        cpu_worker=worker;
+        if(settings.execution_device!="cpu") {
+            std::set<int> workers;
+            for(const auto& entry:launch.lines)
+                if(entry.worker_scope>0)workers.insert(entry.worker_scope);
+            for(const auto candidate:workers) {
+                const auto preview=ecm_config::read_stage2(ecm_config::preview_entries(launch.lines,candidate));
+                if(preview.execution_device=="cpu"){cpu_worker=candidate;break;}
+            }
+        }
+    }
+    const auto cpu_launch=cpu_worker==worker?launch:read_launch_config(config,cpu_worker,s2prod::executable());
     if(device<0) {
         EcmQueueConfig inherited;
         ecm_queue_config_project(launch.lines,launch.path.u8string(),worker,inherited,{"device"});
@@ -301,30 +330,64 @@ int run(int argc,char** argv,GpuEntry gpu) {
         fs::absolute(fs::u8path(stage2_file));
     const auto stage1_path=!stage1_file.empty()?fs::absolute(fs::u8path(stage1_file)):
         settings.stage1_tune_file.empty()?stage2_path:root/fs::u8path(settings.stage1_tune_file);
-    const auto compared=eds_gpu(fs::u8path(eds_file),sha256_text(hex),device_uuid(device),settings.tune_min_repeats);
+    std::map<BoundsKey,double> compared;
+    if(!eds_file.empty()) {
+        std::string hex(mpz_sizeinbase(n.z,16)+1,'\0');
+        mpz_get_str(hex.data(),16,n.z);
+        hex.pop_back();
+        compared=eds_gpu(fs::u8path(eds_file),sha256_text(hex),device_uuid(device),settings.tune_min_repeats);
+    }
     gpu_args.insert(gpu_args.end(),{"--b1",std::to_string(cuda_b1),
         anchor.digits?"--target-factor-digits":"--target-factor-bits",std::to_string(anchor.size)});
     std::vector<char*> pointers;
     for(auto& arg:gpu_args)pointers.push_back(arg.data());
     pointers.push_back(nullptr);
     int code=2;
-    try {code=gpu(int(gpu_args.size()),pointers.data(),&launch);}
-    catch(const std::exception& error) {std::cerr<<"CUDA preplan: "<<error.what()<<'\n';}
+    if(cuda_width) {
+        try {code=gpu(int(gpu_args.size()),pointers.data(),&launch);}
+        catch(const std::exception& error) {std::cerr<<"CUDA preplan: "<<error.what()<<'\n';}
+    } else {
+        std::cout<<"ECM-ELF preplan | "<<target.label(bits)<<" | CPU Edwards AM\n"
+                 <<"CUDA Stage2 supports at most "<<ecm_stage2::max_input_bits
+                 <<" bits. Showing CPU Stage2 plans for "<<bits<<" bits.\n";
+    }
 
     std::vector<Tier> factor_tiers;
-    std::vector<StandardBounds> bounds;
+    std::string b2_source=cpu_b2?"--b2":"Auto B2";
+    uint64_t b2_ratio=0;
+    CpuAutoBounds auto_bounds;
+    if(!cpu_b2) {
+        // Auto-discovery selects CPU resources only. Bounds follow the requested configuration scope.
+        const auto& b2_launch=explicit_cpu_worker?cpu_launch:launch;
+        const auto b2_settings=ecm_config::read_stage2(ecm_config::cli_entries(b2_launch.lines,b2_launch.worker,true));
+        auto_bounds={b2_settings.auto_min,b2_settings.auto_max};
+        cpu_b2=b2_settings.b2;
+        if(cpu_b2)b2_source="configured b2";
+        else {
+            EcmQueueConfig inherited;
+            ecm_queue_config_project(b2_launch.lines,b2_launch.path.u8string(),b2_launch.worker,inherited,{});
+            b2_ratio=inherited.b2_ratio;
+            if(b2_ratio)b2_source="b2_ratio="+std::to_string(b2_ratio);
+        }
+    }
+    std::vector<TierBounds> bounds;
     for(auto size:sizes) {
         const Tier tier{size,use_digits};
-        auto preset=standard_bounds(tier);
-        if(b1)preset.b1=b1;
+        const auto tier_b1=b1?b1:standard_b1(tier);
+        if(b2_ratio && tier_b1>(static_cast<uint64_t>(INT64_MAX)-8192)/b2_ratio)
+            throw std::runtime_error("b2_ratio multiplication exceeds Stage2 B2 range");
         factor_tiers.push_back(tier);
-        bounds.push_back(preset);
+        bounds.push_back({tier_b1,cpu_b2?cpu_b2:tier_b1*b2_ratio,tier.model_bits()});
     }
     std::map<uint64_t,double> stage1;
     try {stage1=edwards_stage1(launch,stage1_path,device,target.mersenne,bounds);}
     catch(const std::exception& error) {std::cerr<<"Edwards Stage 1 tune: "<<error.what()<<'\n';}
-    const auto forecasts=forecast_gw(launch,n.z,hex,target.mersenne,bounds,memory_mib,threads,stage2_path);
-    print_table(factor_tiers,bounds,forecasts,stage1,compared,b1!=0,bits);
+    const auto cpu_profile=!cpu_tune_file.empty()?fs::absolute(fs::u8path(cpu_tune_file)):
+        cpu_worker==worker && !stage2_file.empty()?stage2_path:fs::path{};
+    const auto forecasts=forecast_gw(cpu_launch,n.z,target.mersenne,bounds,auto_bounds,stage1,memory_mib,threads,cpu_profile);
+    print_table(factor_tiers,bounds,forecasts,stage1,compared,!eds_file.empty(),cpu_worker,b1!=0,bits,b2_source);
+    if(!cuda_width && std::any_of(forecasts.rows.begin(),forecasts.rows.end(),
+        [](const auto& row){return row.effective_b2!=0;}))code=0;
     return code;
 }
 } // namespace ecm_stage2::preplan

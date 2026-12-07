@@ -981,7 +981,9 @@ static void draw_worker_detail_text(ImDrawList* draw,ImVec2 pos,float wrap,const
 
 std::string App::worker_summary(const ecmgui::WorkerView& worker,bool zh)const {
     const auto task=ui::worker_task(worker,zh);
-    std::string summary=std::string(ui::text("worker.task_label",zh))+task;
+    const auto& backend=worker.stage2?worker.stage2_status.backend:worker.stage1_execution.backend;
+    std::string summary=backend.empty()?std::string{}:backend+"  |  ";
+    summary+=std::string(ui::text("worker.task_label",zh))+task;
     if(worker.stage2){
         const auto threads=ui::worker_cpu_threads(worker);
         if(!threads.pe.empty())summary+=threads.pe+" "+threads.smt;
@@ -1318,7 +1320,8 @@ void App::draw_inspector(const ui::Fonts& fonts) {
     fonts.push(ui::FontRole::Body);
     if (const auto worker = selected()) {
         const auto threads=ui::worker_cpu_threads(*worker);
-        auto heading=worker->name+" / "+ui::message(ecmgui::state_name(worker->state()),zh);
+        const auto& backend=worker->stage2?worker->stage2_status.backend:worker->stage1_execution.backend;
+        auto heading=(backend.empty()?std::string{}:backend+"  |  ")+worker->name+" / "+ui::message(ecmgui::state_name(worker->state()),zh);
         if(!threads.pe.empty()) {
             heading+=threads.pe+" "+threads.smt;
             const auto wrap=std::max(1.f,ImGui::GetContentRegionAvail().x);
@@ -1395,11 +1398,13 @@ App::PhaseView& App::stage2_visual(const ecmgui::WorkerView& worker,const ecmgui
         view=PhaseView{};view.identity=identity;view.phase=s.phase;view.clock_curve=clock_curve;
         view.phase_at=phase_at?phase_at:now;view.batch_at=batch_at?batch_at:now;view.batch=batch;
         const int mode=state.ui_stage2_timing_source=="previous"?1:state.ui_stage2_timing_source=="tune"?2:0;
-        view.timing=ui::stage2_timing(stage2_history_.lookup(scope),tune==stage2_tunes_.end()?ui::no_phase_seconds():tune->second.value.lookup(s,gpu_details.get(worker.device).uuid),mode);
+        view.timing=ui::stage2_timing(stage2_history_.lookup(scope),
+            ui::stage2_uses_eds(s) || tune==stage2_tunes_.end()?ui::no_phase_seconds():
+            tune->second.value.lookup(s,gpu_details.get(worker.device).uuid),mode);
     }
     if(view.phase!=s.phase){view.phase=s.phase;view.phase_at=view.batch_at=now;view.batch=0;}
     if(view.batch!=s.batch){view.batch=s.batch;view.batch_at=now;}
-    const int phase=ui::stage2_phase_index(s.phase);const auto weights=view.timing.fractions();double fraction=0;
+    const int phase=ui::stage2_phase_index(s.phase);const auto weights=view.timing.fractions(s);double fraction=0;
     if(phase>=0){
         for(int i=0;i<phase;++i)fraction+=weights[i];double local=0;
         if(s.batches){
@@ -1414,7 +1419,7 @@ App::PhaseView& App::stage2_visual(const ecmgui::WorkerView& worker,const ecmgui
 }
 void App::draw_stage2_progress(const ecmgui::WorkerView& worker,const ecmgui::Stage2Curve& s,const ui::Palette& p,bool zh,bool compact){
     const auto& view=stage2_visual(worker,s);
-    const auto weights=view.timing.fractions();
+    const auto weights=view.timing.fractions(s);
     const auto tune=stage2_tunes_.find(worker.index);
     char overlay[128];std::snprintf(overlay,sizeof(overlay),ui::text("stage2.curve_progress",zh),100.*view.high_water);
     const auto height=compact?ImGui::GetTextLineHeight()+2:ImGui::GetFrameHeight();

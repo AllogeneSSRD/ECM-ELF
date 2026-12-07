@@ -24,6 +24,7 @@ struct Plugin {
     ecm_gw_eds_run_fn eds{};
     ecm_gw_eds_search_fn eds_search{};
     ecm_gw_eds_run_plan_fn eds_run_plan{};
+    ecm_gw_eds_run_progress_fn eds_run_progress{};
     std::string error;
 #ifdef _WIN32
     Plugin() {
@@ -36,6 +37,7 @@ struct Plugin {
         eds = reinterpret_cast<ecm_gw_eds_run_fn>(GetProcAddress(module, "ecm_gw_eds_run_v1"));
         eds_search=reinterpret_cast<ecm_gw_eds_search_fn>(GetProcAddress(module,"ecm_gw_eds_search_v2"));
         eds_run_plan=reinterpret_cast<ecm_gw_eds_run_plan_fn>(GetProcAddress(module,"ecm_gw_eds_run_plan_v2"));
+        eds_run_progress=reinterpret_cast<ecm_gw_eds_run_progress_fn>(GetProcAddress(module,"ecm_gw_eds_run_progress_v3"));
         auto get = reinterpret_cast<ecm_gw_stage2_get_api_fn>(GetProcAddress(module, "ecm_gw_stage2_get_api"));
         auto table = get ? get(1) : nullptr;
         if (!table || table->abi != 1 || table->size < sizeof(*table) || !table->version ||
@@ -99,6 +101,7 @@ const char* eds_load_error() {
     return plugin().eds ? nullptr : "gwnum.dll lacks the GWNUM EDS-BGS v1 entry point";
 }
 bool eds_tuning_available() { return !eds_load_error() && plugin().eds_search && plugin().eds_run_plan; }
+bool eds_progress_available() { return !eds_load_error() && plugin().eds_run_progress; }
 
 std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,const Options& o) {
     if(!eds_tuning_available())return {};
@@ -126,11 +129,17 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr
     const auto words=word_count(n);
     auto modulus=encode(n,words), point=encode(x,words), curve=encode(a24,words);
     std::vector<uint32_t> output(words);
-    const ecm_gw_stage2_request request{words,o.threads,o.check,lower,upper,o.d,o.exponent,
+    const uint32_t flags=unsigned(o.check) | (o.quiet && eds_progress_available()?ECM_GW_QUIET:0);
+    const ecm_gw_stage2_request request{words,o.threads,flags,lower,upper,o.d,o.exponent,
         o.memory_mib,modulus.data(),point.data(),curve.data(),o.stop};
     char error[512]{};
     int rc;
-    if(plugin().eds_run_plan && (o.eds_length || !o.fft_layouts.empty())) {
+    if(plugin().eds_run_progress && o.progress) {
+        const ecm_gw_stage2_request_v6 planned{{request,automatic_tree,0,0},o.fft_layouts.data(),
+                                               static_cast<uint32_t>(o.fft_layouts.size())};
+        rc=plugin().eds_run_progress(&planned,o.eds_length,output.data(),&stats,o.progress,o.progress_context,
+                                      error,sizeof(error));
+    } else if(plugin().eds_run_plan && (o.eds_length || !o.fft_layouts.empty())) {
         const ecm_gw_stage2_request_v6 planned{{request,automatic_tree,0,0},o.fft_layouts.data(),
                                                static_cast<uint32_t>(o.fft_layouts.size())};
         rc=plugin().eds_run_plan(&planned,o.eds_length,output.data(),&stats,error,sizeof(error));
@@ -161,7 +170,8 @@ bool stage2(mpz_t factor, const mpz_t n, const mpz_t x, const mpz_t a24,
         throw std::invalid_argument("Invalid Stage2 input");
     auto modulus = encode(n,words), point = encode(x,words), curve = encode(a24,words);
     std::vector<uint32_t> output(words);
-    ecm_gw_stage2_request request{words, o.threads, o.check,
+    const uint32_t flags=unsigned(o.check) | (o.quiet && eds_progress_available()?ECM_GW_QUIET:0);
+    ecm_gw_stage2_request request{words, o.threads, flags,
         b1,b2,o.d,o.exponent,o.memory_mib,modulus.data(),point.data(),curve.data(),o.stop};
     stats = {};
     char error[512]{};

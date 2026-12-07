@@ -119,8 +119,6 @@ int prepare_stage2_plan(ecm_stage2::ModulusContext &L,size_t nw,
             unsigned long long D = 0, P = 0, imax = 0, batches = 0;
             double units = 0.0, loop = 0.0, tree = 0.0, giant = 0.0, glue = 0.0, total = 0.0;
             double rate = 0.0;                       /* covered values per second (coverage ~ 1) */
-            bool fits = false;
-            unsigned long long total_words = 0;
         };
         const double RP = 51840.0, RIM = 3400110.0, RB = 66.0;
         const double RLOOP = 265.756, RTREE = 50.537, RGIANT = 50.655, RGLUE = 30.339, RSETUP = 25.0;
@@ -139,36 +137,36 @@ int prepare_stage2_plan(ecm_stage2::ModulusContext &L,size_t nw,
             const double span = double(B2 - (b2_min?b2_min:B1));
             c.rate = span / (c.total > 1e-9 ? c.total : 1e-9);
         };
-        /* Automatic geometry comes from the same literal catalogue as ECM tune.
-           Explicit D remains a separately checked diagnostic override. */
-        const unsigned long long dlim = 200000000ull;
-        std::vector<DCand> cands;
-        cands.reserve(ecm_stage2::d_catalog::count);
-        for(const auto &entry:ecm_stage2::d_catalog::entries()) {
-            DCand c;c.D=entry.d;c.P=entry.p;model(c);cands.push_back(c);
-        }
-        std::sort(cands.begin(), cands.end(),
-                  [](const DCand &a, const DCand &b) { return a.total < b.total; });
-stage2_log::print(stage2_log::debug, "d_scan: candidates=%llu (shared catalogue D <= %llu) ; model fitted to the section "
-                    "56.1 run (rates: loop=%.3f s per imax*log2, tree=%.1f us per leaf, "
-                    "giant=%.2f us per step, glue=%.2f ms per batch) ; ranked by TOTAL COST "
-                    "(coverage is ~1 for every candidate: a prime p > D is coprime to D, so its "
-                    "residue is a unit and the baby set IS the units)\n",
-                    (unsigned long long)cands.size(), dlim,
-                    RLOOP / (RIM * lg2(RP)), RTREE * 1e6 / RP, RGIANT * 1e6 / RIM, RGLUE * 1e3 / RB);
+        const bool scan_debug=stage2_log::enabled(stage2_log::debug);
         DCand best;
-        unsigned long long checked = 0, shown = 0;
-        for (DCand &c : cands) {
-            if (shown >= 14 && best.D) break;
-            if (checked++ > 4000 && best.D) break;
-            unsigned long long tw = 0;
+        // A fixed D goes directly through its own geometry and memory checks.
+        // The full catalogue comparison is only needed for auto selection or diagnostics.
+        if(choose_d || scan_debug) {
+            const unsigned long long dlim = 200000000ull;
+            std::vector<DCand> cands;
+            cands.reserve(ecm_stage2::d_catalog::count);
+            for(const auto &entry:ecm_stage2::d_catalog::entries()) {
+                DCand c;c.D=entry.d;c.P=entry.p;model(c);cands.push_back(c);
+            }
+            std::sort(cands.begin(), cands.end(),
+                      [](const DCand &a, const DCand &b) { return a.total < b.total; });
+            stage2_log::print(stage2_log::debug, "d_scan: candidates=%llu (shared catalogue D <= %llu) ; model fitted to the section "
+                        "56.1 run (rates: loop=%.3f s per imax*log2, tree=%.1f us per leaf, "
+                        "giant=%.2f us per step, glue=%.2f ms per batch) ; ranked by TOTAL COST "
+                        "(coverage is ~1 for every candidate: a prime p > D is coprime to D, so its "
+                        "residue is a unit and the baby set IS the units)\n",
+                        (unsigned long long)cands.size(), dlim,
+                        RLOOP / (RIM * lg2(RP)), RTREE * 1e6 / RP, RGIANT * 1e6 / RIM, RGLUE * 1e3 / RB);
+            unsigned long long checked = 0, shown = 0;
+            for (const DCand &c : cands) {
+                if (shown >= 14 || (checked++ > 4000 && best.D)) break;
+                unsigned long long tw = 0;
+                if (!real_run_words(c.P, (int)L.S, &tw, nullptr, nullptr) || (double)tw * 8.0 > (double)cap)
+                    continue;
+                // The first admitted D is already the cheapest in the sorted list.
+                if (!best.D) best = c;
+                if (!scan_debug) break;
 
-            if (!real_run_words(c.P, (int)L.S, &tw, nullptr, nullptr)) continue;
-            c.total_words = tw;
-            c.fits = ((double)tw * 8.0 <= (double)cap);
-            if (!c.fits) continue;
-            if (!best.D || c.total < best.total) best = c;
-            if (shown < 14) {
                 // i>=1 and j<=D/2: the first giant covers from about D/2.
                 // This is a rough lower-bound diagnostic, not a coverage weight.
                 auto pi_est=[](double x){return x>2 ? x/std::log(x) : x>=2 ? 1.0 : 0.0;};
@@ -184,7 +182,7 @@ stage2_log::print(stage2_log::debug, "d_scan: candidates=%llu (shared catalogue 
             }
         }
         /* the requested D, for comparison (even when it is not the winner) */
-        if (D_in) {
+        if (D_in && scan_debug) {
             DCand r;
             r.D = D_in;
             r.P = phi_u64(D_in) / 2;
@@ -213,16 +211,18 @@ stage2_log::print(stage2_log::debug, "d_scan: candidates=%llu (shared catalogue 
             P_baby = phi_u64(D) / 2;
             DCand explicit_plan; explicit_plan.D=D; explicit_plan.P=P_baby;
             model(explicit_plan); selected_seconds=explicit_plan.total;
-            bool ok1 = false, ok2 = false;
-            const unsigned long long w1 = real_shape_words(P_baby+1, (int)L.S, &ok1);
-            const unsigned long long w2 = real_shape_words(ecm_stage2::tree_operand_coefficients(P_baby), (int)L.S, &ok2);
-            stage2_log::print(stage2_log::debug, "d_budget: free=%.0f MB reserve=%.0f MB cap=%.0f MB ; D=%llu "
+            if(scan_debug) {
+                bool ok1 = false, ok2 = false;
+                const unsigned long long w1 = real_shape_words(P_baby+1, (int)L.S, &ok1);
+                const unsigned long long w2 = real_shape_words(ecm_stage2::tree_operand_coefficients(P_baby), (int)L.S, &ok2);
+                stage2_log::print(stage2_log::debug, "d_budget: free=%.0f MB reserve=%.0f MB cap=%.0f MB ; D=%llu "
                         "P=phi(D)/2=%llu largest_transform=%.0f MB total_needed=%.0f MB "
                         "fits=%d%s\n", freeb / 1048576.0, reserve / 1048576.0,
                         cap / 1048576.0, D, P_baby,
                         (double)w1 * 8.0 / 1048576.0, (double)(w1 + 2 * w2) * 8.0 / 1048576.0,
                         ((double)(w1 + (ok2 ? 2 * w2 : 0)) * 8.0 <= (double)cap) ? 1 : 0,
                         ok1 ? "" : " (SHAPE REFUSED BY THE MULTIPLY)");
+            }
         }
     }
     P_baby = phi_u64(D) / 2;

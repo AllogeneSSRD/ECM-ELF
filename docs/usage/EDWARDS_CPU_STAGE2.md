@@ -160,6 +160,10 @@ stage2_cpu_threads = 2
 
 两端共用队列锁、输入身份、V5 检查点、finished 回执和发布代码。首次正常停止会让已经开始的曲线完成，提交结果后停止领取。异常终止后从最近一次持久化的完整曲线继续。真因子在曲线提交后发布；任务结束时封存 NF，写 finished、推进 worktodo，最后删除检查点。可选 `results_file` 是逐曲线诊断输出。
 
+### CPU Auto B2
+
+Edwards CPU 队列在 `--b2`、任务 B2、配置 `b2` 和 `b2_ratio` 都为零或缺省时，按任务存档中的 B1 自动规划，日志显示 `B2_source=auto`。默认范围是 `100×B1` 到 `min(1e14, 1,000,000×B1, 后端上限)`，可在当前 worker 的配置中用 `auto_min_b2` 和 `auto_max_b2` 调整。GWNUM 支持预检时，在当前 CPU 内存预算中按 Stage 2 的概率增益与规划工作量之比选择 B2，目标因子大小按存档 B1 和模数位宽推算。libecm 或缺少预检接口时采用区间下限。直接 `--save` 的 B2 来源仍是 CLI 或配置。CPU 队列的选型按已完成 Stage 1 的保存点进行。 [逐档预规划算法](../architecture/AUTO_B2.md#曲线开始前预规划)
+
 首次启动和断点续跑都会先校验 CPU 队列选中的全部存档记录及校验和，再恢复完成位置。每条曲线开跑前复核对应的存档行，随后才用该曲线的 sigma 构造 $A_{24}$。已完成的记录和存档中的因子记录跳过构造。如果当前曲线退化，worker 会报告存档行号并保留队列和此前已提交的进度。
 
 换后端时，停止原 worker，保留原 worktodo、完整 save、检查点目录和提交输出，使用相同配置与 worker 编号启动另一版程序。任务身份绑定 AID、实际 N、完整 save 的 SHA-256 和 skip。检查点保存完成位置、已完成的并行槽及待发布结果；下一条曲线按接手后端自己的 D、FFT、树和内存计划计算。GPU 成本调优、显存调度与中途的多项式工作区只属于当前执行进程。[共享队列驱动](../../src/common/stage2/queue.cpp) · [检查点格式](../../src/io/stage2_checkpoint.cpp) · [双向验证](../../tools/test/test_cpu_stage2_queue.py)
@@ -187,6 +191,8 @@ GW 后端直接使用保存的 x 和 a24；libecm 设置 A、保存的 x 和 `B1
 `--backend eds-gw` 使用同一个 EDS 轮筛，在 GWNUM 工作区完成种子、递推与 `polymult`。同目录的 Windows x64 `gwnum.dll` 提供 EDS-BGS v1 计算入口及 v2 调优入口，可用 `tools/build/build_gwnum_local.ps1 -Stage2` 构建。显式 EDS-GW 的默认预算为 **4096 MiB**，可用 `cpu_memory_mib` 或 `--memory-mib` 指定。它支持 CPU 队列，显式 `--save` 运行保留内部对照输出。`--gw-check` 用 GMP 核对每个中间乘积的保留系数样本。JSONL 记录 `polymult-length`、`fft-length`、`fft-count`、`spectrum-reuses`、`max-roundoff` 与预算估算。该后端的 `ntt-length` 和 `rns-primes` 为 0。[混合后端验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
 
 `--threads` 供 `polymult` 和标量 helper 共用。规模合适的锁步链、乘积归约和系数缩放由 helper 执行。长区间的宽位移位在预算内以交错递推连续生成 Toeplitz 核。每次卷积沿用递推状态和尚未用于下一块的逆元。日志中的 `EDS GWNUM helpers` 记录并行批次、耗时和非单位触发的串行回放次数。 [宽位性能对照](../performance/STAGE2.md#prime95-乘积树与-eds-至-500k-位)
+
+EDS 和 EDS-GW 报告 home window、giant steps 和最终 GCD。控制台用 `--log-level batches` 显示各阶段的批次、耗时和剩余时间。GUI 自动订阅批次并在 worker 详情首行显示实际选用的 backend。EDS-GW 的运行中进度由新版 `gwnum.dll` 的 v3 入口提供。
 
 ## 两份结果文件
 

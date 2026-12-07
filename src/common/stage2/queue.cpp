@@ -462,6 +462,12 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 if(queue&&r.b1!=plan.front().b1)throw TaskInputError("queue saves must have the same B1");
                 if(close_only || r.skip_stage2)continue;
                 if(engine.validate)engine.validate(r,b2);
+                if(!b2 && engine.resolve_b2) {
+                    b2=engine.resolve_b2(o,r);
+                    b2_source="auto";
+                    poll_inherited_stop();
+                    if(stop_requests)break;
+                }
                 if(o.b2_min && (o.b2_min<r.b1 || b2<=o.b2_min)) {
                     const std::string message="Stage2 interval requires saved B1 <= B2min < B2";
                     if(b2_source=="worktodo")throw TaskInputError(message);
@@ -483,6 +489,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                     if(!modulus.configure(r.n.c_str(),16,o.carrier_exponent,error))throw std::runtime_error(error);
                 }
             }
+            if(stop_requests)break;
             plan.erase(std::remove_if(plan.begin(), plan.end(),
                 [](const Record& record) { return record.skip_stage2; }), plan.end());
         } catch(const TaskInputError &e) {

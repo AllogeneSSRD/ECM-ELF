@@ -18,6 +18,7 @@
 #include "../../../common/stage2/task.h"
 #include "../process.h"
 #include "../backend.h"
+#include "../../application/configuration/generated/ecm_config_generated.h"
 #include "../../../common/stage2/planning/cost_profile.h"
 #include "../../../common/stage2/planning/preplan.h"
 #include "../../../common/stage2/planning/d_search.h"
@@ -294,11 +295,14 @@ void resolve_groot_subtree(Options &o,const Record &r) {
     o.selected_groot_subtree=0;
 }
 bool portable_runtime_candidate_admit(const Options&,const Record&,pt::Shape&,std::string&,bool *hit=nullptr);
-ecm_stage2::Word portable_runtime_bound_limit(const Options &o) {
-    return o.auto_b2?(o.auto_max?o.auto_max:pt::default_b2_max):ecm_stage2::Word(INT64_MAX)-8192;
+ecm_stage2::Word portable_runtime_bound_limit(const Options &o,uint64_t b1) {
+    if(!o.auto_b2)return ecm_stage2::Word(INT64_MAX)-8192;
+    const auto cap=o.auto_max?o.auto_max:pt::default_auto_b2_max;
+    constexpr uint64_t ratio=ecm_config::limits::stage2_b2_ratio_maximum;
+    return b1>cap/ratio?cap:b1*ratio;
 }
 bool portable_runtime_bounds(const Options &o,pt::Shape &shape) {
-    if(!pt::runtime_bounds(shape,o.b2,o.b2_round_chain,portable_runtime_bound_limit(o)))return false;
+    if(!pt::runtime_bounds(shape,o.b2,o.b2_round_chain,portable_runtime_bound_limit(o,shape.b1)))return false;
     if(o.b2_round_chain) {
         // A short requested interval may have no chain until it is rounded.
         if(o.giant_backend!="auto")shape.giant_coop=ecm_stage2::cooperative_point_width(shape.arithmetic_bits)?o.selected_giant_coop:0;
@@ -827,7 +831,7 @@ std::string portable_runtime_select(Options &o,const Record &r,pt::Estimator &en
                (shape.reduce_coop && (shape.reduce_threads!=o.reduce_threads || (o.reduce_kernel && shape.reduce_kernel!=o.reduce_kernel))))continue;
             if(shape.target_bits!=original.target_bits || shape.arithmetic_bits!=original.arithmetic_bits ||
                shape.carrier!=carrier || shape.b2_min!=o.b2_min ||
-               !pt::runtime_bound_matches(shape,o.b2,o.b2_round_chain,portable_runtime_bound_limit(o)) ||
+               !pt::runtime_bound_matches(shape,o.b2,o.b2_round_chain,portable_runtime_bound_limit(o,original.b1)) ||
                (o.giant_chain!="auto" && shape.chain_block!=original.chain_block) || (o.has_d && o.d && shape.d!=o.d) ||
                (o.groot_layout>=0 && shape.groot_balanced!=bool(o.groot_layout)))continue;
             // Check only this target family, not every row of a wide profile.
@@ -1343,13 +1347,23 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
     if(preview && profile.samples.empty())o.prediction_policy="model";
     pt::Estimator estimator(profile,condition,pt::Ignore::parse(o.tune_ignore),portable_query,o.runtime_prepare_cache,o.tune_min_repeats);
     pt::WidthPredictor width_predictor(estimator);
-    const auto high=o.auto_max?o.auto_max:pt::default_b2_max;
-    if(automatic && (r.b1>=high || o.auto_min>high || high>uint64_t(INT64_MAX)-8192))
-        throw std::runtime_error("Auto B2 has an invalid search interval");
-    const auto low=std::max(r.b1+1,o.auto_min);
+    const auto high=portable_runtime_bound_limit(o,r.b1);
+    uint64_t low=0;
+    if(automatic) {
+        if(r.b1>=high || o.auto_max>uint64_t(INT64_MAX)-8192)
+            throw std::runtime_error("Auto B2 has an invalid search interval");
+        constexpr uint64_t min_ratio=100;
+        low=o.auto_min?std::max(r.b1+1,o.auto_min):r.b1>high/min_ratio?high+1:r.b1*min_ratio;
+        if(low>high)throw std::runtime_error("Auto B2 has an empty search interval after applying the B1 multiplier limits");
+    }
     Big n;mpz_set_str(n.z,r.n.c_str(),16);const unsigned bits=unsigned(mpz_sizeinbase(n.z,2));
-    if(automatic && !portable_calibration_width(r,o.carrier_exponent))
-        throw std::runtime_error("Auto B2 exceeds the supported Stage2 cost-model width");
+    const auto arithmetic_bits=std::max(bits,o.carrier_exponent);
+    if(automatic && arithmetic_bits>ecm_stage2::max_input_bits)
+        throw std::runtime_error("Auto B2 exceeds the CUDA Stage2 arithmetic limit of " +
+                                 std::to_string(ecm_stage2::max_input_bits) + " bits");
+    const bool analytic_width=automatic && arithmetic_bits>ecm_stage2::max_calibration_bits;
+    if(analytic_width)o.prediction_policy="model";
+    const bool bounded_search=preview || analytic_width;
     pt::Stage1Throughput stage1;
     if(automatic) {
         try {stage1=auto_stage1_throughput(o,r,n.z,profile);}
@@ -1364,7 +1378,8 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
         o.factor_bits?double(o.factor_bits):unsigned(ecm_stage2::probability::recommended_factor_bits(double(r.b1),bits));
     const auto delta=ecm_stage2::preplan::smoothness(preview?o.preplan_param:0);
     const double gmp_seed=std::pow(11.*double(r.b1)/6.,1.43);
-    uint64_t reference=0;
+    const bool stage2_only=automatic && preview && !(t1>0);
+    const double stage1_probability=stage2_only?ecm_stage2::probability::success(double(r.b1),double(r.b1),factor,delta):0;
     if(estimate) {
         estimate->factor_bits=factor;
         estimate->stage1_seconds=t1;
@@ -1372,23 +1387,27 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
         estimate->stage1_source=stage1.source;
         estimate->stage1_source_bits=stage1.source_bits;
         estimate->stage1_source_b1=stage1.source_b1;
-        if(preview && !stage1.batch) {
-            const auto preset=ecm_stage2::preplan::standard_bounds(o.preplan_digits?
-                ecm_stage2::preplan::Tier{o.preplan_digits,true}:ecm_stage2::preplan::Tier{unsigned(factor),false});
-            reference=preset.b2?std::clamp(preset.b2,low,high):
-                std::clamp(uint64_t(std::clamp(gmp_seed,double(low),double(high))),low,high);
-            preview->reference_b2=reference;
-        }
     }
     std::vector<uint64_t> ds=pt::grid(10).ds;
     if(o.has_d && o.d)ds={o.d};
     std::vector<uint64_t> b2s;
     if(automatic) {
-        for(unsigned i=0;i<=48;++i)b2s.push_back(i==48?high:std::max(low,uint64_t(std::exp(std::log(double(low))+
-            (std::log(double(high))-std::log(double(low)))*i/48))));
+        const unsigned intervals=bounded_search?16:48;
+        for(unsigned i=0;i<=intervals;++i)b2s.push_back(i==intervals?high:std::max(low,uint64_t(std::exp(std::log(double(low))+
+            (std::log(double(high))-std::log(double(low)))*i/intervals))));
         if(gmp_seed>=double(low) && gmp_seed<double(high))b2s.push_back(uint64_t(gmp_seed));
-        if(reference)b2s.push_back(reference);
-        for(const auto &s:profile.samples){const auto b=et::uint(s,"b2");if(b>=low && b<=high)b2s.push_back(b);}
+        std::set<uint64_t> observed_bounds;
+        for(const auto &s:profile.samples) {
+            const auto b=et::uint(s,"b2");
+            if(b<low || b>high)continue;
+            if(bounded_search)observed_bounds.insert(b);
+            else b2s.push_back(b);
+        }
+        if(!observed_bounds.empty()) {
+            const std::vector<uint64_t> observed(observed_bounds.begin(),observed_bounds.end());
+            const auto count=std::min<size_t>(9,observed.size());
+            for(size_t i=0;i<count;++i)b2s.push_back(observed[i*(observed.size()-1)/std::max<size_t>(1,count-1)]);
+        }
         std::sort(b2s.begin(),b2s.end());b2s.erase(std::unique(b2s.begin(),b2s.end()),b2s.end());
     } else b2s={o.b2};
     struct Candidate {
@@ -1405,9 +1424,12 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
     if(automatic)for(const auto *sample:estimator.runtime_samples)
         if(et::uint(*sample,"repeats")>=estimator.minimum_repeats)
             observations[route_key(estimator.shape(*sample))].push_back(sample);
+    std::map<uint64_t,double> probabilities;
     auto score_plan=[&](Candidate &c) {
         if(automatic) {
-            c.probability=ecm_stage2::probability::success(double(r.b1),double(c.shape.b2),factor,delta);
+            const auto [at,inserted]=probabilities.try_emplace(c.shape.b2);
+            if(inserted)at->second=ecm_stage2::probability::success(double(r.b1),double(c.shape.b2),factor,delta);
+            c.probability=at->second;
             const auto stats=estimator.runtime_statistics(c.shape);
             double check=c.estimate.anchor && c.estimate.exact?
                 pt::optional_real(*c.estimate.anchor,"point_check_seconds"):0.;
@@ -1439,10 +1461,8 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
             }
             c.estimate.seconds+=check;
             c.estimate.rank+=check;
-            // With no Stage1 timing a preview can admit a coverage reference,
-            // but cannot rank full-curve return or enforce a wall-time ratio.
-            c.score=reference?-std::abs(std::log(double(c.shape.b2)/double(reference))):
-                c.probability/(t1+o.ratio_adjust*c.estimate.rank);
+            // Without Stage1 timing, score only the extra probability added by Stage2.
+            c.score=std::max(0.,c.probability-stage1_probability)/(t1+o.ratio_adjust*c.estimate.rank);
             c.violation=time_range.violation(c.estimate.seconds,c.estimate.rank);
         } else c.score=-c.estimate.rank;
     };
@@ -1457,7 +1477,9 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
     std::map<std::pair<uint64_t,unsigned>,uint64_t> default_ds;
     if(automatic && !(o.has_d && o.d)) {
         for(auto b:b2s)for(auto carrier:carriers) {
-            const auto d=portable_default_d(o,r,b,carrier,true);default_ds[{b,carrier}]=d;if(d)ds.push_back(d);
+            const auto d=portable_default_d(o,r,b,carrier,true);
+            default_ds[{b,carrier}]=d;
+            if(d && !bounded_search)ds.push_back(d);
         }
         std::sort(ds.begin(),ds.end());ds.erase(std::unique(ds.begin(),ds.end()),ds.end());
     }
@@ -1539,7 +1561,19 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
             candidates.push_back(std::move(candidate));
         }
     };
-    for(auto b:b2s)for(auto d:ds)for(auto carrier:carriers)propose(b,d,carrier,false);
+    if(bounded_search && automatic && !(o.has_d && o.d)) {
+        for(auto b:b2s)for(auto carrier:carriers) {
+            const auto d=default_ds.at({b,carrier});
+            if(!d)continue;
+            propose(b,d,carrier,false);
+            if(analytic_width)continue;
+            // Try the wheel on either side of the native planner's D.
+            const auto next=std::upper_bound(ds.begin(),ds.end(),d);
+            if(next!=ds.end())propose(b,*next,carrier,false);
+            const auto previous=std::lower_bound(ds.begin(),ds.end(),d);
+            if(previous!=ds.begin())propose(b,*std::prev(previous),carrier,false);
+        }
+    } else for(auto b:b2s)for(auto d:ds)for(auto carrier:carriers)propose(b,d,carrier,false);
     if(automatic && !candidates.empty()) {
         std::stable_sort(candidates.begin(),candidates.end(),better);
         std::set<std::tuple<uint64_t,uint64_t,unsigned>> refinements;
@@ -1558,7 +1592,7 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
                 add(double(seed.requested)*t1*time_range.maximum/seed.estimate.rank);
             if(time_range.minimum>0 && seed.estimate.seconds>0)
                 add(double(seed.requested)*t1*time_range.minimum/seed.estimate.seconds);
-            if(seed_bounds.size()==6)break;
+            if(seed_bounds.size()==(bounded_search?3:6))break;
         }
         for(const auto &[b,d,carrier]:refinements)propose(b,d,carrier,true);
     }
@@ -1588,7 +1622,7 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
         admitted.push_back(std::move(candidate));
     };
     if(automatic) {
-        constexpr size_t ranked_trials=24, coverage_trials=12;
+        const size_t ranked_trials=bounded_search?10:24, coverage_trials=bounded_search?6:12;
         std::map<uint64_t,const Candidate *> fastest;
         for(const auto &candidate:candidates) {
             auto &best=fastest[candidate.shape.b2];
@@ -1677,13 +1711,13 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
             <<",\"independently_validated\":"<<(e.validated?"true":"false")<<",\"relative_error_allowance\":"<<e.relative_error
             <<",\"fold_resident\":"<<(shape.fold?1:0)<<",\"frontier_resident\":"<<(shape.frontier?1:0)
             <<",\"memory_rejected\":"<<rejected<<",\"required_free_bytes\":"<<plan_scalar(curve_memory_record(plan),"required_free_bytes");
-        if(automatic && !reference)out<<",\"T1\":"<<t1<<",\"T1_source\":"<<json_string(stage1.source)
+        if(automatic && !stage2_only)out<<",\"T1\":"<<t1<<",\"T1_source\":"<<json_string(stage1.source)
             <<",\"stage1_batch\":"<<stage1.batch<<",\"requested_B2\":"<<candidate.requested
             <<",\"stage2_ratio\":"<<e.seconds/t1<<",\"stage2_guarded_ratio\":"<<e.rank/t1
             <<",\"stage2_ratio_min\":"<<o.auto_ratio_min<<",\"stage2_ratio_max\":"<<o.auto_ratio_max
             <<",\"ratio_rejected\":"<<ratio_rejected<<",\"target_factor_bits\":"<<factor
             <<",\"success_probability\":"<<candidate.probability<<",\"benefit_per_second\":"<<candidate.score;
-        if(reference)out<<",\"T1\":null,\"stage2_ratio\":null,\"stage2_guarded_ratio\":null,\"reference_B2\":"<<reference
+        if(stage2_only)out<<",\"T1\":null,\"stage2_ratio\":null,\"stage2_guarded_ratio\":null"
             <<",\"target_factor_bits\":"<<factor<<",\"success_probability\":"<<candidate.probability;
         out<<'}';return out.str();
     }
@@ -2978,6 +3012,7 @@ std::string seal_runtime_routes(const ecm_stage2::tune::portable::RuntimeRouteHi
 }
 std::string select_auto(Options &o,const Record &r,PreplanEstimate *estimate) {
     if(o.tune_profile.empty() && !o.preplan)throw std::runtime_error("Auto B2 requires a Stage2 tune file path");
+    configure_stage2_wide_bounds(o,r);
     return portable_select(o,r,true,estimate);
 }
 std::string tune_metrics_json(const EcmStage2Metrics &m) {

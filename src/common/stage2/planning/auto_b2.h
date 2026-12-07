@@ -4,6 +4,8 @@
 
 namespace ecm_stage2::tune::portable {
 
+inline constexpr Word default_auto_b2_max=100000000000000ull;
+
 struct Stage1Throughput {
     double seconds = 0;
     Word batch = 0;

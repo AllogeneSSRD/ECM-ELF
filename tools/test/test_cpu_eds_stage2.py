@@ -32,6 +32,37 @@ def prime_product(n, u, a24, lower, upper):
     return math.gcd(product, n)
 
 
+def check_queue_auto_b2(entry, root, n):
+    b1 = 1000
+    task = 'ECMSTAGE2N="point.save",0,0,1'
+    for backend in ("auto", "eds-gw", "plain"):
+        case = root / f"queue_auto_b2_{backend}"
+        case.mkdir()
+        save_point(case / "point.save", n, b1)
+        config = case / "ecm.toml"
+        config.write_text(
+            'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
+            'finished_file = "finished.txt"\n[stage2]\nstage2_save_dir = "."\n'
+            'b2_round_chain = false\ntune_runtime_enabled = false\n'
+            'stage2_results_file = "results.jsonl"\n'
+            f'[worker.3]\ndevice = "cpu"\ncpu_backend = "{backend}"\n'
+            'cpu_memory_mib = 96\nauto_max_b2 = 500000\n'
+            '[worker.4]\nb2_ratio = 5000\n', encoding="ascii")
+        queue = case / "worktodo.txt"
+        queue.write_text(f"[Worker #3]\n{task}\n", encoding="ascii")
+        proc = subprocess.run([*entry, "--config", config, "--worker", "3", "--once", "--gui-events"],
+                              cwd=case, capture_output=True, timeout=60)
+        log = proc.stdout + proc.stderr
+        (case / "worker.log.txt").write_bytes(log)
+        assert proc.returncode == 0 and b"B2_source=auto" in log, (backend, log)
+        result = json.loads((case / "results.jsonl").read_bytes())
+        assert result["status"] == "NF" and 100 * b1 <= result["b2"] <= 500000, result
+        assert result["stage2-engine"]["backend"] == ("gwpoly" if backend == "auto" else backend), result
+        assert task not in queue.read_text(encoding="utf-8")
+        assert task in (case / "finished.txt").read_text(encoding="utf-8")
+    print("PASS queue_auto_b2", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
@@ -53,6 +84,8 @@ def main():
     assert prime_product(target, u, a24, 20, 100) == 1
     rows = []
     entry = [exe, "stage2", "--target", "cpu"] if args.combined else [exe]
+    if args.combined and args.backend == "eds-gw":
+        check_queue_auto_b2(entry, root, n)
 
     def run(name, save, b2, *extra, status="NF", expected=0, factor_value=None, event=None,
             stop_after=None):
@@ -97,7 +130,15 @@ def main():
         print("PASS", name, flush=True)
         return output_bytes
 
-    run("serial", clean, 10**6, "--d", 210)
+    progress = run("serial", clean, 10**6, "--d", 210, "--log-level", "batches")
+    backend = args.backend.encode()
+    assert b"stage2_execution_plan: backend=" + backend in progress, progress
+    assert b"stage2_phase: Build EDS home window" in progress, progress
+    assert b"stage2_phase: EDS giant steps" in progress, progress
+    assert b"stage2_phase: EDS final GCD" in progress, progress
+    batches = re.findall(rb"batched_progress: batch=(\d+)/(\d+)[^\r\n]+ backend=" + backend, progress)
+    assert batches and all(0 < int(batch) <= int(total) for batch, total in batches), progress
+    assert batches[-1][0] == batches[-1][1], progress
     run("threaded", clean, 10**6, "--d", 210, "--threads", 4)
     run("interval", factor, "100-134", "--d", 30, status="F", factor_value=10007)
     run("final_shift_factor", factor, "100-134", "--d", 6, status="F", factor_value=10007)

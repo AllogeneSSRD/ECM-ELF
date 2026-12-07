@@ -38,6 +38,7 @@ struct TaskEngine {
     EdwardsPreparation edwards_preparation = EdwardsPreparation::Construct;
     std::function<void()> begin;
     std::function<void(const Record &,uint64_t)> validate;
+    std::function<uint64_t(Options &,const Record &)> resolve_b2;
     std::function<void(Options &,const Record &)> prepare;
     std::function<void(const Options &,const Record &,uint64_t,uint64_t)> plan;
     std::function<bool(const CurveQueue &,Options &,uint64_t,uint64_t)> run;

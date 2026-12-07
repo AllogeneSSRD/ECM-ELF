@@ -32,6 +32,18 @@ stage1_tune_file = "tune.toml"
 auto_b2 = true
 short_calibration = false
 b2_round_chain = false
+[worker.3]
+device = "cpu"
+stage2_cpu_threads = 1
+cpu_memory_mib = 96
+b2_ratio = 5000
+[worker.4]
+device = "cpu"
+b2 = 199999999
+b2_ratio = 5000
+[worker.5]
+device = "cpu"
+b2_ratio = 0
 ''', encoding='utf-8')
     cmd = [str(args.exe.resolve())]
     if not args.legacy_exe:
@@ -91,6 +103,13 @@ matrix = [
         return selected
 
     baseline = plan('unconstrained')
+    unconstrained = auto[:-4]
+    relative = next(row for row in run('default_relative_window', unconstrained)
+                    if row.get('type') == 'auto_b2')
+    assert 100000 <= relative['requested_B2'] <= relative['B2'] <= 1000000000
+    run('default_relative_floor', [*unconstrained, '--auto-max-b2', 99999], 'empty search interval')
+    run('relative_cap', [*unconstrained, '--auto-min-b2', 1000000001, '--auto-max-b2', 1500000000],
+        'empty search interval')
     band = plan('time_band', ['--auto-stage2-ratio-min', baseline['stage2_ratio'] * .97,
                               '--auto-stage2-ratio-max', baseline['stage2_guarded_ratio'] * 1.03,
                               '--stage2-ratio-adjust', 0.01], adjust=.01)
@@ -117,32 +136,107 @@ matrix = [
                                                                '--target-factor-bits', 115, *exact])
                         if row.get('type') == 'auto_b2')
         preplan = ['--preplan', '--mersenne', 521, '--b1', 1000, *exact]
-        run('preplan_bits', [*preplan, '--target-factor-bits', 115, '--factor-bits', '115,130,145'])
+        run('preplan_bits', [*preplan, '--target-factor-bits', 115, '--factor-bits', '115,130,145',
+                             '--b2', 200000000000])
         bits_report = (out / 'preplan_bits.log').read_text(encoding='utf-8')
         assert 'ECM-ELF preplan | M521 | CUDA device' in bits_report
-        assert f"Using B1=1000, B2={existing['B2']} (effective), D={existing['D']}" in bits_report
+        assert existing['B2'] == 115000000
+        assert f"Using B1=1.0e3, B2=115e6 (effective), D={existing['D']}" in bits_report
         assert 'Optimized for a 115-bit factor' in bits_report
         assert 'Stage 2 VRAM' in bits_report and '[arena cap ' in bits_report
-        assert 'Digits~' in bits_report and 'EDS/GW' in bits_report
-        run('preplan_digits', [*preplan, '--target-factor-digits', 35, '--factor-digits', '35:70:35'])
+        assert 'Digits~' in bits_report and 'EDS-GW/GW' in bits_report
+        assert 'CPU worker 3 | 1 threads | RAM budget 96 MiB' in bits_report
+        assert bits_report.index('B2 ratio') < bits_report.index('RAM GB GW/EDS')
+        if (args.exe.resolve().parent / 'gwnum.dll').is_file():
+            projected = next(line.split() for line in bits_report.splitlines() if ' 39.5 ' in line)
+            assert projected[7].startswith('~') and projected[9].endswith('x'), projected
+        run('preplan_cpu_override', [*preplan, '--target-factor-bits', 115, '--factor-bits', '130',
+                                     '--cpu-worker', 3, '--memory-mib', 48, '--b2', 240372701414])
+        override_report = (out / 'preplan_cpu_override.log').read_text(encoding='utf-8')
+        assert 'CPU worker 3 | 1 threads | RAM budget 48 MiB' in override_report
+        if (args.exe.resolve().parent / 'gwnum.dll').is_file():
+            limited = next(line.split() for line in override_report.splitlines() if ' 39.5 ' in line)
+            assert all(0 < float(value) <= 0.05 for value in limited[5].split('/')), limited
+        run('preplan_digits', [*preplan, '--target-factor-digits', 35, '--factor-digits', '35:70:35',
+                               '--b2', 2000000000000000])
         digits_report = (out / 'preplan_digits.log').read_text(encoding='utf-8')
         assert 'Optimized for a 35-digit factor' in digits_report
         assert '114.6' in digits_report and '230.9' in digits_report
-        assert '2e15*' in digits_report and 'GWNUM B2 limit = 1e15' in digits_report
+        assert '2.00e15*' in digits_report and 'GWNUM B2 limit = 1e15' in digits_report
+        run('preplan_standard_b1', ['--preplan', '--mersenne', 521, '--param', 'e', *exact,
+                                    '--target-factor-digits', 50, '--factor-digits', '25:75:5'])
+        standards = (out / 'preplan_standard_b1.log').read_text(encoding='utf-8')
+        assert 'Using B1=44e6, B2=115e6 (effective)' in standards
+        rows = {int(cells[0]): cells[2:4] for line in standards.splitlines()
+                if (cells := line.split()) and len(cells) == 10 and cells[0].isdigit()}
+        assert [rows[d][0] for d in range(25, 76, 5)] == [
+            '50e3', '250e3', '1.0e6', '3.0e6', '11e6', '44e6',
+            '110e6', '260e6', '800e6', '2.4e9', '7.2e9',
+        ], rows
+        assert 'CPU worker 3 | 1 threads | RAM budget 96 MiB | B2 source: Auto B2' in standards
+        assert 'ET = GWNUM expected time' not in standards
+        assert 'B2 ratio = B2/B1' not in standards
+        assert 'Displayed bounds are rounded down' not in standards
+        if (args.exe.resolve().parent / 'gwnum.dll').is_file():
+            assert all(100 * b1 <= float(rows[d][1]) <= min(1e14, 1000000 * b1)
+                       for d, b1 in [(25, 50000), (50, 44000000), (75, 7200000000)]), rows
+        run('preplan_configured_ratio', [*preplan, '--factor-digits', 35, '--cpu-worker', 3])
+        ratio = (out / 'preplan_configured_ratio.log').read_text(encoding='utf-8')
+        assert 'B2 source: b2_ratio=5000' in ratio
+        cells = next(line.split() for line in ratio.splitlines() if line.startswith('     35 '))
+        assert cells[3].rstrip('*') == '5.00e6' and cells[4] == '5000x', cells
+        run('preplan_configured_b2', ['--preplan', '--mersenne', 521, '--b1', 12999, '--d', 30030,
+                                     '--auto-min-b2', 115999999, '--auto-max-b2', 115999999,
+                                     '--b2-round-chain', 0, '--factor-digits', 35, '--cpu-worker', 4])
+        configured = (out / 'preplan_configured_b2.log').read_text(encoding='utf-8')
+        assert 'Using B1=12e3, B2=115e6 (effective)' in configured
+        assert 'B2 source: configured b2' in configured
+        cells = next(line.split() for line in configured.splitlines() if line.startswith('     35 '))
+        if (args.exe.resolve().parent / 'gwnum.dll').is_file():
+            assert cells[2:5] == ['12e3', '199e6', '15386x'], cells
+        run('preplan_absolute_cap', ['--preplan', '--mersenne', 521, '--b1', 1000000000,
+                                    '--auto-min-b2', 100000000000001, '--cpu-worker', 5],
+            'empty search interval')
+        run('preplan_above_previous_cap', ['--preplan', '--mersenne', 521, '--param', 'e', '--b1', 10000000,
+                                          '--auto-min-b2', 2700000000000, '--d', 1381380, '--b2-round-chain', 0,
+                                          '--factor-digits', 40, '--cpu-worker', 5])
+        above_previous_cap = (out / 'preplan_above_previous_cap.log').read_text(encoding='utf-8')
+        assert 'B2=2.70e12 (effective)' in above_previous_cap, above_previous_cap
+        run('preplan_no_b2', [*preplan, '--factor-digits', 35, '--cpu-worker', 5])
+        automatic = (out / 'preplan_no_b2.log').read_text(encoding='utf-8')
+        assert 'B2 source: Auto B2' in automatic and 'CPU B2 needs' not in automatic
+        if (args.exe.resolve().parent / 'gwnum.dll').is_file():
+            cells = next(line.split() for line in automatic.splitlines() if line.startswith('     35 '))
+            assert 100000 <= float(cells[3]) <= 1000000000 and cells[5] != '-/-', cells
         run('preplan_cold_edwards', [*preplan, '--param', 'edwards', '--factor-digits', '35',
                                     '--stage1-tune-file', out / 'missing_edwards.toml'])
         cold_report = (out / 'preplan_cold_edwards.log').read_text(encoding='utf-8')
-        assert 'Edwards AM' in cold_report and 'B2=115000000 (effective)' in cold_report
-        assert 'Provisional plan' in cold_report and '[unverified, allowed' in cold_report
+        assert 'Edwards AM' in cold_report and 'B2=115e6 (effective)' in cold_report
+        assert 'Provisional plan' in cold_report and '[Stage 2 only]' in cold_report and '[unverified, allowed' in cold_report
         run('preplan_outside_ratio', [*preplan, '--param', 'm0', '--factor-digits', '35',
                                       '--auto-stage2-ratio-max', '1e-8'], 'outside allowed ratio')
         outside = (out / 'preplan_outside_ratio.log').read_text(encoding='utf-8')
-        assert 'B2=115000000 (effective)' in outside and 'allowed off - 1e-08x' in outside
+        assert 'B2=115e6 (effective)' in outside and 'allowed off - 1e-08x' in outside
         for parameter in (1, 2, 3):
             run(f'preplan_param{parameter}', [*preplan, '--param', f'm{parameter}', '--factor-digits', '35'])
             variant = (out / f'preplan_param{parameter}.log').read_text(encoding='utf-8')
-            assert f'Montgomery PARAM{parameter}' in variant and 'B2=115000000 (effective)' in variant
+            assert f'Montgomery PARAM{parameter}' in variant and 'B2=115e6 (effective)' in variant
             assert 'CUDA model only' in variant and 'Provisional plan' in variant
+        run('preplan_wide_cuda', ['--preplan', '--mersenne', 19037, '--param', 'e', '--target-factor-digits', 40,
+                                 '--factor-digits', 40, '--auto-min-b2', 600000000, '--auto-max-b2', 600000000,
+                                 '--d', 60060, '--b2-round-chain', 0])
+        wide_cuda = (out / 'preplan_wide_cuda.log').read_text(encoding='utf-8')
+        assert 'M19037 | CUDA device' in wide_cuda and 'B2=600e6 (effective)' in wide_cuda
+        assert 'wide_stage2_analytic_projection' in wide_cuda and 'Stage 2 VRAM' in wide_cuda
+        if (args.exe.resolve().parent / 'gwnum.dll').is_file():
+            run('preplan_wide_cpu', ['--preplan', '--mersenne', 65537, '--b1', 1000000, '--b2', 100000000,
+                                    '--factor-digits', 40, '--memory-mib', 512])
+            wide_cpu = (out / 'preplan_wide_cpu.log').read_text(encoding='utf-8')
+            assert 'M65537 | CPU Edwards AM' in wide_cpu and 'Showing CPU Stage2 plans for 65537 bits' in wide_cpu
+            cells = next(line.split() for line in wide_cpu.splitlines() if line.startswith('     40 '))
+            assert cells[3] == '100e6' and cells[5] != '-/-' and cells[7].startswith('~'), cells
+        run('preplan_unrepresentable_exponent', ['--preplan', '--mersenne', 4294967296],
+            'representable exponent')
         run('preplan_unit_conflict', [*preplan, '--factor-bits', '115', '--factor-digits', '35'],
             'choose one factor tier unit')
         run('preplan_queue_refused', [*preplan, '--worktodo', queue], 'unsupported preplan option --worktodo')

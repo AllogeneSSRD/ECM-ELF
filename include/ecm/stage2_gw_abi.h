@@ -17,6 +17,9 @@ typedef struct {
     const uint32_t *n, *x, *a24;
     int (*stop)(void);
 } ecm_gw_stage2_request;
+/* Sidecars exporting the EDS v3 progress entry also accept these flags in
+ * check. Earlier sidecars accept only 0 or 1. */
+enum { ECM_GW_CHECK_ARITHMETIC = 1, ECM_GW_QUIET = 2 };
 
 typedef struct {
     uint32_t abi, size;

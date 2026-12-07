@@ -18,9 +18,15 @@ namespace ecmgui_v2::ui {
 inline constexpr size_t stage2_phase_count=11;
 inline constexpr const char* stage2_phase_keys[]{"read","plan","baby","ftree","inverse","giant","descent","gcd","check","factor","publish"};
 inline int stage2_phase_index(const std::string& phase){
+    if(phase=="Build EDS home window")return 2;
+    if(phase=="EDS giant steps")return 5;
+    if(phase=="EDS final GCD")return 7;
     const char* prefixes[]{"Read and validate","Plan Stage2","Generate and normalize","Build baby-point","Prepare polynomial inverse","Giant points","Normalize fold","Accumulate leaf","Validate arithmetic","Optional factor","Publish result"};
     for(int i=0;i<int(stage2_phase_count);++i)if(phase.compare(0,std::strlen(prefixes[i]),prefixes[i])==0)return i;
     if(phase=="read"||phase=="starting")return 0;if(phase=="calibration")return 1;return -1;
+}
+inline bool stage2_uses_eds(const ecmgui::Stage2Curve& s){
+    return s.backend=="eds-gw" || s.backend=="eds";
 }
 inline float stage2_bounded_fraction(const ecmgui::Stage2Curve& s,double estimated,bool completed=false){
     if(completed||s.phase=="curve_done"||s.phase=="task_done")return 1;
@@ -39,6 +45,11 @@ struct Stage2Timing {
         auto out=seconds;double sum=0;for(auto& n:out){if(!std::isfinite(n)||n<0)n=0;sum+=n;}
         if(sum<=0){out.fill(1./stage2_phase_count);return out;}for(auto& n:out)n/=sum;return out;
     }
+    PhaseSeconds fractions(const ecmgui::Stage2Curve& curve)const{
+        if(stage2_uses_eds(curve) && !any())
+            return {.01,.02,.30,0,0,.65,0,.02,0,0,0};
+        return fractions();
+    }
 };
 inline Stage2Timing stage2_timing(const PhaseSeconds& previous,const PhaseSeconds& tune,int mode){
     Stage2Timing out;
@@ -52,7 +63,7 @@ inline std::string stage2_scope(const ecmgui::WorkerView& w,const ecmgui::Stage2
     if(engine_stamp.empty()){const auto stamp=std::filesystem::last_write_time(std::filesystem::u8path(w.exe),error);engine_stamp=error?"unknown":std::to_string(stamp.time_since_epoch().count());}
     // Sigma differs per curve; duration scope follows the engine, device and shape.
     const auto target=w.execution_target=="cpu"?"CPU":device+"|"+std::to_string(w.device);
-    return w.exe+"|"+engine_stamp+"|"+target+"|"+s.curve_model+"|"+std::to_string(s.param)+"|"+std::to_string(s.bits)+"|"+std::to_string(s.d)+"|"+std::to_string(s.b1)+"|"+std::to_string(s.b2)+(s.workers==2?"|paired":"");
+    return w.exe+"|"+engine_stamp+"|"+target+"|"+s.backend+"|"+s.curve_model+"|"+std::to_string(s.param)+"|"+std::to_string(s.bits)+"|"+std::to_string(s.d)+"|"+std::to_string(s.b1)+"|"+std::to_string(s.b2)+(s.workers==2?"|paired":"");
 }
 inline std::string stage2_scope(const ecmgui::WorkerView& w,const std::string& device){return stage2_scope(w,w.stage2_status,device);}
 

@@ -1009,7 +1009,7 @@ auto_max_b2 = 0
 
 类型 `u64` · 范围 `<x:Z,0..2^63-8193>` · Worker 覆盖 `[worker.N] auto_max_b2` · 级别 `高级`。
 
-Auto B2 搜索上界；0 为 2.6e12。未测值允许估算，显式任务 B2 优先。
+Auto B2 搜索的绝对上限。0 使用 1e14。实际搜索上限同时受 B1 乘以 b2_ratio 允许最大值的约束。显式任务 B2 优先。
 
 <a id="stage2_auto_min_b2"></a>
 
@@ -1021,7 +1021,7 @@ auto_min_b2 = 0
 
 类型 `u64` · 范围 `<x:Z,0..2^63-8193>` · Worker 覆盖 `[worker.N] auto_min_b2` · 级别 `高级`。
 
-Auto B2 搜索下界；0 为 B1+1。未测值允许估算，显式任务 B2 优先。
+Auto B2 搜索下界。0 使用 B1 的 100 倍。显式下界也需要保证 B2 大于 B1。显式任务 B2 优先。
 
 <a id="stage2_auto_ratio_max"></a>
 

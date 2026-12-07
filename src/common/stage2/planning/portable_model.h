@@ -50,7 +50,7 @@ template<class Query,class NttCost> bool work(const Shape &s,Query query,NttCost
     if(s.reduce_coop==255 || (s.reduce_coop && (!cooperative_reduce_width(s.arithmetic_bits,s.mersenne) || !valid_reduce_variant(s.reduce_threads,s.reduce_kernel))))return false;
     if(s.baby_coop==point_backend_unknown || s.giant_coop==point_backend_unknown || s.seed_coop==point_backend_unknown)return false;
     if((s.baby_coop || s.giant_coop || s.seed_coop) && !cooperative_point_width(s.arithmetic_bits))return false;
-    if(s.target_bits<2 || s.arithmetic_bits<s.target_bits || s.arithmetic_bits>16384 ||
+    if(s.target_bits<2 || s.arithmetic_bits<s.target_bits || s.arithmetic_bits>max_input_bits ||
        s.b1<2 || s.b2<=s.b1 || s.d<6 || s.d%2 || !s.batch_bytes)return false;
     out.p=d_catalog::degree(s.d);out.points=s.giant_points();
     if(!out.points)return false;

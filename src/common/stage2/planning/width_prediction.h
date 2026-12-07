@@ -119,6 +119,15 @@ public:
 private:
     bool calculate(const Shape &s,WidthEstimate &out)const {
         out=WidthEstimate{};Work w;if(!engine.cached_work(s,w))return false;
+        if(s.arithmetic_bits>max_calibration_bits) {
+            out.seconds=basic(s,w);
+            out.extrapolated=true;
+            out.relative_error=.8;
+            out.rank=out.seconds*(1+out.relative_error);
+            out.model="wide_stage2_analytic_projection";
+            out.uncertainty="outside_calibrated_width";
+            return out.seconds>0 && std::isfinite(out.rank);
+        }
         const auto runtime=engine.runtime_statistics(s);
         if(runtime.count>=engine.minimum_repeats && w.p>=512 && w.exact_topology) {
             out.seconds=runtime.seconds;out.stddev=runtime.timing().stddev;

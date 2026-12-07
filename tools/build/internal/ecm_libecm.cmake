@@ -51,7 +51,8 @@ set(_ecm_files ecm.c ecm2.c pm1.c pp1.c getprime_r.c listz.c lucas.c
     cudawrapper.c aprtcle/mpz_aprcl.c addlaws.c torsions.c)
 list(TRANSFORM _ecm_files PREPEND "${ECM_LIBECM_SOURCE_DIR}/")
 add_library(ecm_cpu_library STATIC ${_ecm_files} "${_ecm_eds_source}")
-target_include_directories(ecm_cpu_library PUBLIC "${_ecm_generated}" "${GMP_INCLUDE_DIR}" PRIVATE "${ECM_LIBECM_SOURCE_DIR}" "${ECM_LIBECM_SOURCE_DIR}/build.vs")
+target_include_directories(ecm_cpu_library PUBLIC "${_ecm_generated}" "${GMP_INCLUDE_DIR}"
+    PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../include" "${ECM_LIBECM_SOURCE_DIR}" "${ECM_LIBECM_SOURCE_DIR}/build.vs")
 target_compile_definitions(ecm_cpu_library PRIVATE _CRT_SECURE_NO_WARNINGS NDEBUG WIN32 _WIN64)
 target_compile_options(ecm_cpu_library PRIVATE /O2 /std:c11 /wd4996)
 target_link_libraries(ecm_cpu_library PUBLIC "${GMP_LIBRARY}")
