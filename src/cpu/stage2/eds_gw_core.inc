@@ -8,6 +8,11 @@ using spv_size_t = size_t;
 struct eds_modulus {
     mpz_srcptr orig_modulus;
     double residue_bytes;
+    double spectrum_bytes = 0;
+    size_t final_lanes = 0;
+    bool final_cache = false;
+    size_t preferred_length = 0;
+    std::vector<std::pair<double, int64_t>>* ranked_wheels = nullptr;
     Context* context = nullptr;
     gwhandle* arithmetic = nullptr;
     bool speculative = false;
@@ -320,48 +325,135 @@ static bool convert_point(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
 } // namespace gw_eds_core
 
 const char* eds_load_error() { return nullptr; }
+bool eds_tuning_available() { return true; }
+
+namespace {
+void validate_eds(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
+    if(lower<2 || lower>=upper || upper>=(uint64_t{1}<<61) || o.d>INT32_MAX || o.d==1 ||
+       o.eds_length>(1u<<19) || !o.memory_mib || !o.threads || o.threads>1024 ||
+       mpz_cmp_ui(n,3)<=0 || mpz_even_p(n) || o.exponent>1000000000)
+        throw std::invalid_argument("Invalid GWNUM EDS input");
+}
+
+struct EdsWorkspace {
+    gw_eds_core::eds_modulus mod;
+    gw_eds_core::eds_plan_t plan{};
+    Stats gwstats{};
+    Integer lo,hi;
+    std::unique_ptr<Context> context;
+    double budget, fixed=0;
+
+    EdsWorkspace(mpz_srcptr n,mpz_ptr factor,uint64_t lower,uint64_t upper,const Options& o,
+                 std::vector<std::pair<double,int64_t>>* wheels=nullptr)
+        : mod{n,static_cast<double>(o.exponent?o.exponent:mpz_sizeinbase(n,2))*(o.exponent?0.45:0.70)+256},
+          budget(static_cast<double>(o.memory_mib)*1048576.0) {
+        using namespace gw_eds_core;
+        set_u64(lo.v,lower);
+        set_u64(hi.v,upper);
+        mod.preferred_length=static_cast<size_t>(o.eds_length);
+        mod.ranked_wheels=wheels;
+        // The first pass bounds the coefficient FFT safety margin. Replan using
+        // the library's actual coefficient and scratch sizes before allocating.
+        const auto d=static_cast<long>(o.d);
+        if (eds_plan(&plan,&mod,lo.v,hi.v,d,budget,1ul<<19,0,0,0))
+            throw std::runtime_error("GWNUM EDS has no candidate within the memory budget");
+        mod.ranked_wheels=nullptr;
+        const auto cap=std::max(plan.l,plan.lb);
+        // A Toeplitz product sums at most phi(D) terms per coefficient.
+        // Bound the shorter operand separately from the transform size.
+        const auto phi_cap=static_cast<unsigned long>(std::min<double>(cap,
+            std::max<double>(plan.phi,budget/mod.residue_bytes/7.0)));
+        context=std::make_unique<Context>(n,factor,o,gwstats,cap,false,phi_cap);
+        auto& ctx=*context;
+        mod.context=&ctx;
+        mod.arithmetic=&ctx.gw;
+        mod.binary.resize(ctx.binary.size());
+        mod.residue_bytes=static_cast<double>(gwnum_size(&ctx.gw))+sizeof(gwnum);
+        const int flags=ctx.pm.cpu_flags;
+        const unsigned lanes=(flags&CPU_AVX512F)?8:(flags&CPU_AVX)?4:(flags&CPU_SSE2)?2:1;
+        mod.spectrum_bytes=static_cast<double>(ctx.pm.num_lines)*lanes*2*sizeof(double);
+        // All middle products fit a transform of at most cap, including wrap.
+        const auto scratch=polymult_mem_required(&ctx.pm,cap,cap,POLYMULT_CIRCULAR);
+        // In 31.6 the FFT term in the scratch estimate counts doubles.
+        fixed=static_cast<double>(gwmemused(&ctx.gw))+sizeof(double)*static_cast<double>(scratch)
+                           + (o.threads>1?24.0*o.threads*mod.residue_bytes:0.0);
+        if (fixed>=budget || eds_plan(&plan,&mod,lo.v,hi.v,d,budget-fixed,
+                                      static_cast<unsigned long>(cap),0,phi_cap,0))
+            throw std::runtime_error("GWNUM EDS has no plan within the memory budget");
+        mod.plan=&plan;
+    }
+
+    ecm_gw_eds_tune_plan describe(uint64_t bits) const {
+        ecm_gw_eds_tune_plan candidate{{uint64_t(plan.D),uint64_t(plan.phi),gwstats.fft_length,
+            bits,bits,0,(plan.mem+fixed)/1048576.0,{},{}},plan.l,uint32_t(plan.lanes),plan.cache};
+        std::snprintf(candidate.base.fft_layout,sizeof(candidate.base.fft_layout),"%s",gwstats.fft_description);
+        std::snprintf(candidate.base.polymult_isa,sizeof(candidate.base.polymult_isa),"%s",gwstats.polymult_isa);
+        return candidate;
+    }
+};
+}
+
+std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
+    validate_eds(n,lower,upper,o);
+    const unsigned limit=o.tune_candidate_limit?o.tune_candidate_limit:3;
+    if(limit>max_tune_candidates)throw std::invalid_argument("Invalid GWNUM EDS candidate limit");
+    const auto stopped=[&]{return o.stop && o.stop();};
+    if(stopped())return {};
+    Integer factor;
+    std::vector<std::pair<double,int64_t>> wheels;
+    uint64_t baseline_d;
+    {
+        EdsWorkspace baseline(n,factor.v,lower,upper,o,limit>1 && !o.d?&wheels:nullptr);
+        baseline_d=baseline.plan.D;
+    }
+    std::sort(wheels.begin(),wheels.end());
+    std::vector<ecm_gw_eds_tune_plan> result;
+    const uint64_t bits=o.exponent?o.exponent:mpz_sizeinbase(n,2);
+    const auto try_plan=[&](const Options& trial) {
+        if(result.size()>=limit || stopped())return;
+        try {
+            auto exact=trial;
+            if(!exact.eds_length)
+                exact.eds_length=EdsWorkspace(n,factor.v,lower,upper,trial).plan.l;
+            // A forced length can change the coefficient FFT safety margin.
+            result.push_back(EdsWorkspace(n,factor.v,lower,upper,exact).describe(bits));
+        } catch(const std::runtime_error&) { if(stopped())throw; }
+    };
+    auto trial=o;
+    trial.d=baseline_d;
+    try_plan(trial);
+    if(!result.empty() && limit>1) {
+        const auto length=result.front().length;
+        trial.eds_length=gw_eds_core::middle_length(length+std::max<uint64_t>(1,length/4));
+        try_plan(trial);
+        trial.eds_length=0;
+        for(size_t i=0;i<wheels.size() && i<limit*3 && result.size()<limit && !stopped();++i) {
+            trial.d=static_cast<uint64_t>(wheels[i].second);
+            if(trial.d!=baseline_d)try_plan(trial);
+        }
+        trial.d=baseline_d;
+        trial.eds_length=gw_eds_core::middle_length(length*3/4);
+        if(trial.eds_length!=length)try_plan(trial);
+    }
+    return result;
+}
 
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
                          uint64_t lower, uint64_t upper, const Options& o, ecm_gw_eds_stats& stats) {
     using namespace gw_eds_core;
-    stats = {};
+    stats={};
     mpz_set_ui(factor,0);
-    if (lower<2 || lower>=upper || upper>=(uint64_t{1}<<61) || o.d>INT32_MAX || o.d==1 ||
-        !o.memory_mib || !o.threads || o.threads>1024 || mpz_cmp_ui(n,3)<=0 || mpz_even_p(n) ||
-        mpz_sgn(u)<0 || mpz_cmp(u,n)>=0 || mpz_sgn(a24)<0 || mpz_cmp(a24,n)>=0 ||
-        o.exponent>1000000000)
-        throw std::invalid_argument("Invalid GWNUM EDS input");
-    if (o.stop && o.stop()) return ECM_EDS_STOPPED;
-    auto start=Clock::now();
-    Integer x,y,a,lo,hi;
-    if (!convert_point(factor,n,u,a24,x,y,a))
-        return ECM_EDS_FACTOR;
-    set_u64(lo.v,lower);
-    set_u64(hi.v,upper);
-    const double budget=static_cast<double>(o.memory_mib)*1048576.0;
-    const double bits=static_cast<double>(o.exponent?o.exponent:mpz_sizeinbase(n,2));
-    // The first pass bounds the coefficient FFT safety margin. Replan using
-    // the library's actual coefficient and scratch sizes before allocating.
-    eds_modulus mod{n,bits*(o.exponent?0.45:0.70)+256};
-    eds_plan_t plan{};
-    const auto d=static_cast<long>(o.d);
-    if (eds_plan(&plan,&mod,lo.v,hi.v,d,budget,1ul<<19,0,0,0))
-        throw std::runtime_error("GWNUM EDS has no candidate within the memory budget");
-    Stats gwstats{};
-    const auto cap=std::max(plan.l,plan.lb);
-    Context ctx(n,factor,o,gwstats,cap);
-    mod.context=&ctx;
-    mod.arithmetic=&ctx.gw;
-    mod.binary.resize(ctx.binary.size());
-    mod.residue_bytes=static_cast<double>(gwnum_size(&ctx.gw))+sizeof(gwnum);
-    const auto scratch=polymult_mem_required(&ctx.pm,cap,cap,0);
-    // In 31.6 the FFT term in the scratch estimate counts doubles.
-    const double fixed=static_cast<double>(gwmemused(&ctx.gw))+sizeof(double)*static_cast<double>(scratch)
-                       + (o.threads>1?24.0*o.threads*mod.residue_bytes:0.0);
-    if (fixed>=budget || eds_plan(&plan,&mod,lo.v,hi.v,d,budget-fixed,
-                                  static_cast<unsigned long>(cap),0,0,0))
-        throw std::runtime_error("GWNUM EDS has no plan within the memory budget");
-    mod.plan=&plan;
+    validate_eds(n,lower,upper,o);
+    if(mpz_sgn(u)<0 || mpz_cmp(u,n)>=0 || mpz_sgn(a24)<0 || mpz_cmp(a24,n)>=0)
+        throw std::invalid_argument("Invalid GWNUM EDS point");
+    if(o.stop && o.stop())return ECM_EDS_STOPPED;
+    const auto start=Clock::now();
+    Integer x,y,a;
+    if(!convert_point(factor,n,u,a24,x,y,a))return ECM_EDS_FACTOR;
+    EdsWorkspace execution(n,factor,lower,upper,o);
+    auto& ctx=*execution.context;
+    auto& mod=execution.mod;
+    auto& gwstats=execution.gwstats;
     auto values=Array(ctx.gw,5);
     mod.scratch=values[3];
     mod.zero=values[4];
@@ -373,7 +465,8 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     const auto main=Clock::now();
     PointerTables workspace;
     ActiveTables active(&workspace);
-    const auto result=gw_eds_core::eds_stage2(factor,&point,&mod,lo.v,hi.v,d,budget,o.threads,o.stop,&stats.eds);
+    const auto result=gw_eds_core::eds_stage2(factor,&point,&mod,execution.lo.v,execution.hi.v,
+        static_cast<long>(o.d),execution.budget,o.threads,o.stop,&stats.eds);
     if (result==EDS_STOP || (o.stop && o.stop())) return ECM_EDS_STOPPED;
     ctx.check("EDS-BGS");
     gwstats.main_seconds=seconds(main);
@@ -383,7 +476,7 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     gwstats.d=stats.eds.d;
     gwstats.poly_size=stats.eds.phi;
     gwstats.polymults=mod.poly_calls;
-    stats.eds.planned_bytes+=fixed;
+    stats.eds.planned_bytes+=execution.fixed;
     gwstats.estimated_memory_mib=stats.eds.planned_bytes/1048576.0;
     stats.gw=gwstats;
     stats.fft_count=gw_get_fft_count(&ctx.gw);

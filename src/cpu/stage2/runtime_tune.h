@@ -30,12 +30,17 @@ struct Key {
     uint64_t width = 0, b1 = 0, b2 = 0;
 };
 
+enum class Backend { gwpoly, eds_gw };
+
 struct Candidate {
     uint64_t d = 0, poly_size = 0, fft_length = 0, fft_exponent = 0, max_exponent = 0;
     unsigned f_tree_splits = 0;
     double planned_mib = 0;
     std::string fft_layout, isa;
     uint64_t actual_b2 = 0; // Runtime candidate only; persisted in Key::b2.
+    Backend backend = Backend::gwpoly;
+    uint64_t eds_length = 0;
+    unsigned eds_lanes = 0, eds_cache = 0;
 };
 
 inline std::string_view fft_identity(std::string_view layout) {

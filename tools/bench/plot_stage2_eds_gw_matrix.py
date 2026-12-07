@@ -19,7 +19,10 @@ from matplotlib.ticker import FuncFormatter, LogLocator, NullLocator
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data/stage2/eds-gw"
+PRIME95_DATA = ROOT / "data/stage2/prime95-eds-500k"
 BACKENDS = {"eds-gw": ("EDS-GW", "#2166ac", "o"), "gwpoly": ("GWNUM", "#b2182b", "s")}
+PRIME95_BACKENDS = {"eds-gw": ("Prime95 EDS", "#2166ac", "o"),
+                    "gwpoly": ("Prime95 product tree", "#b2182b", "s")}
 
 
 def load_matrix(manifest):
@@ -101,6 +104,35 @@ def load_matrix(manifest):
     return settings, columns, matrix
 
 
+def load_prime95_matrix(manifest):
+    settings = json.loads(manifest.read_bytes())
+    columns = {}
+    matrix = {}
+    for file in sorted(manifest.parent.glob("M*-B*/pair.json")):
+        pair = json.loads(file.read_bytes())
+        bits, b2 = pair["bits"], pair["request"]
+        tree, eds = pair["prime95_tree"], pair["prime95_eds"]
+        if ((bits, b2) in matrix or tree["save_sha256"] != eds["save_sha256"]
+                or not b2 <= tree["actual"] <= eds["actual"]
+                or eds["requested"] != tree["actual"]
+                or not all(math.isfinite(x["seconds"]) and x["seconds"] > 0 for x in (tree, eds))):
+            raise ValueError(f"Invalid Prime95 timing pair: {file}")
+        columns[bits] = {"bits": bits, "exponent": pair["exponent"]}
+        matrix[bits, b2] = {
+            "bits": bits, "exponent": pair["exponent"], "b1": pair["b1"], "sigma": pair["sigma"],
+            "b2": b2, "threads": settings["threads"], "memory_mib": settings["memory_mib"],
+            "gwnum_seconds": tree["seconds"], "eds_seconds": eds["seconds"],
+            "prime95_tree_actual_b2": tree["actual"], "prime95_eds_actual_b2": eds["actual"],
+            "prime95_tree_d": tree["d"], "prime95_eds_d": eds["d"],
+            "prime95_tree_fft": tree["fft"], "prime95_eds_fft": eds["fft"],
+            "prime95_tree_peak_rss_mib": tree["peak_rss_mib"], "prime95_eds_peak_rss_mib": eds["peak_rss_mib"],
+            "ratio_gwnum_over_eds": tree["seconds"] / eds["seconds"], "comparison": "complete",
+        }
+    if not matrix:
+        raise ValueError(f"No Prime95 pairs in {manifest.parent}")
+    return settings, [columns[bits] for bits in sorted(columns)], dict(sorted(matrix.items()))
+
+
 def bound_label(bound):
     exponent = len(str(bound)) - 1
     return rf"$10^{{{exponent}}}$" if bound == 10**exponent else f"{bound:,}"
@@ -110,7 +142,7 @@ def annotation(settings):
     return f'{settings["cpu"]}  |  {settings["threads"]} CPU threads  |  {settings["memory_mib"]} MiB budget'
 
 
-def draw_heatmap(settings, columns, matrix):
+def draw_heatmap(settings, columns, matrix, backends=BACKENDS):
     widths = [item["bits"] for item in columns]
     bounds = sorted({b2 for _, b2 in matrix})
     values = np.full((len(bounds), len(widths)), np.nan)
@@ -126,7 +158,8 @@ def draw_heatmap(settings, columns, matrix):
     cmap.set_bad("#e6e6e6")
     image = ax.imshow(np.ma.masked_invalid(values), origin="lower", interpolation="nearest",
                       aspect="auto", cmap=cmap, vmin=-limit, vmax=limit)
-    ax.set_title("CPU Stage 2 speed ratio  |  " + annotation(settings), loc="left")
+    title = "Prime95" if backends is PRIME95_BACKENDS else "CPU"
+    ax.set_title(f"{title} Stage 2 speed ratio  |  " + annotation(settings), loc="left")
     labels = []
     for item in columns:
         bits, exponent = item["bits"], item["exponent"]
@@ -158,20 +191,26 @@ def draw_heatmap(settings, columns, matrix):
             ax.text(ix, iy, text, ha="center", va="center", fontsize=10,
                     color="white" if abs(values[iy, ix]) > limit * .62 else "#202020")
     bar = fig.colorbar(image, ax=ax, fraction=.04, pad=.025, ticks=np.linspace(-limit, limit, 5))
-    bar.ax.yaxis.set_major_formatter(FuncFormatter(lambda exponent, _: f"{2**exponent:g}×"))
-    bar.set_label("GWNUM seconds / EDS-GW seconds (blue: EDS-GW faster)")
+    if backends is PRIME95_BACKENDS:
+        bar.ax.yaxis.set_major_formatter(FuncFormatter(lambda exponent, _: f"{2**exponent:.3g}×"))
+        bar.set_label("Tree time / EDS time\nBlue: EDS faster")
+    else:
+        bar.ax.yaxis.set_major_formatter(FuncFormatter(lambda exponent, _: f"{2**exponent:g}×"))
+        eds, tree = backends["eds-gw"][0], backends["gwpoly"][0]
+        bar.set_label(f"{tree} seconds / {eds} seconds (blue: {eds} faster)")
     return fig
 
 
-def draw_times(settings, columns, matrix):
+def draw_times(settings, columns, matrix, backends=BACKENDS):
     bounds = sorted({b2 for _, b2 in matrix})
     all_widths = [item["bits"] for item in columns]
-    nrows = math.ceil(len(bounds) / 3)
-    fig, axes = plt.subplots(nrows, 3, sharex=True, squeeze=False,
+    ncols = min(3, len(bounds)) if backends is PRIME95_BACKENDS else 3
+    nrows = math.ceil(len(bounds) / ncols)
+    fig, axes = plt.subplots(nrows, ncols, sharex=True, squeeze=False,
                              figsize=(11.5, 3.1 * nrows + 1), layout="constrained")
     for ax, b2 in zip(axes.flat, bounds):
         widths = [bits for bits in all_widths if (bits, b2) in matrix]
-        for backend, (label, color, marker) in BACKENDS.items():
+        for backend, (label, color, marker) in backends.items():
             key = "eds_seconds" if backend == "eds-gw" else "gwnum_seconds"
             times = []
             for bits in widths:
@@ -186,8 +225,12 @@ def draw_times(settings, columns, matrix):
         ax.set_xscale("log")
         ax.set_ylim(bottom=0)
         ax.set_xlim(all_widths[0] / 1.2, all_widths[-1] * 1.2)
-        ax.xaxis.set_major_locator(LogLocator(base=10))
-        ax.xaxis.set_major_formatter(FuncFormatter(lambda bits, _: f"{bits:,.0f}"))
+        if backends is PRIME95_BACKENDS:
+            ax.set_xticks(all_widths, [f"{bits / 1000:.0f}K" for bits in all_widths],
+                          rotation=30, ha="right")
+        else:
+            ax.xaxis.set_major_locator(LogLocator(base=10))
+            ax.xaxis.set_major_formatter(FuncFormatter(lambda bits, _: f"{bits:,.0f}"))
         ax.xaxis.set_minor_locator(NullLocator())
         ax.tick_params(axis="x", labelbottom=True)
         ax.grid(which="major", color="#dddddd", linewidth=.8)
@@ -197,30 +240,41 @@ def draw_times(settings, columns, matrix):
     axes[0, 0].legend(loc="upper left")
     fig.supxlabel("Target modulus width (bits)")
     fig.supylabel("Stage 2 wall time (seconds)")
-    fig.suptitle("CPU Stage 2 measured wall time  |  " + annotation(settings), x=.04, ha="left")
+    title = "Prime95" if backends is PRIME95_BACKENDS else "CPU"
+    fig.suptitle(f"{title} Stage 2 measured wall time  |  " + annotation(settings), x=.04, ha="left")
     return fig
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", nargs="?", type=Path, default=DATA / "matrix.json",
-                        help="input matrix manifest with raw *.meta.json samples")
-    parser.add_argument("--out-dir", type=Path, default=DATA / "figures")
-    parser.add_argument("--csv-out", type=Path, default=DATA / "matrix.csv")
+    parser.add_argument("manifest", nargs="?", type=Path, help="input matrix or Prime95 settings.json")
+    parser.add_argument("--prime95-eds", action="store_true", help="plot Prime95 product tree and EDS pairs")
+    parser.add_argument("--out-dir", type=Path)
+    parser.add_argument("--csv-out", type=Path)
     args = parser.parse_args()
-    settings, columns, matrix = load_matrix(args.manifest)
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    data = PRIME95_DATA if args.prime95_eds else DATA
+    manifest = args.manifest or data / ("settings.json" if args.prime95_eds else "matrix.json")
+    out_dir = args.out_dir or data / "figures"
+    csv_out = args.csv_out or data / "matrix.csv"
+    load = load_prime95_matrix if args.prime95_eds else load_matrix
+    backends = PRIME95_BACKENDS if args.prime95_eds else BACKENDS
+    settings, columns, matrix = load(manifest)
+    out_dir.mkdir(parents=True, exist_ok=True)
     rows = list(matrix.values())
-    args.csv_out.parent.mkdir(parents=True, exist_ok=True)
-    with args.csv_out.open("w", encoding="utf-8", newline="") as stream:
+    if args.prime95_eds:
+        renamed = {"gwnum_seconds": "prime95_tree_seconds", "eds_seconds": "prime95_eds_seconds",
+                   "ratio_gwnum_over_eds": "ratio_prime95_tree_over_eds"}
+        rows = [{renamed.get(key, key): value for key, value in row.items()} for row in rows]
+    csv_out.parent.mkdir(parents=True, exist_ok=True)
+    with csv_out.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
         writer.writeheader()
         writer.writerows(rows)
-    for name, draw in (("stage2-eds-gw-width-b2-ratio", draw_heatmap),
-                       ("stage2-eds-gw-width-b2-time", draw_times)):
-        fig = draw(settings, columns, matrix)
-        fig.savefig(args.out_dir / f"{name}.png", dpi=160)
-        fig.savefig(args.out_dir / f"{name}.svg")
+    prefix = "stage2-prime95-eds-width-b2" if args.prime95_eds else "stage2-eds-gw-width-b2"
+    for chart, draw in (("ratio", draw_heatmap), ("time", draw_times)):
+        fig = draw(settings, columns, matrix, backends)
+        fig.savefig(out_dir / f"{prefix}-{chart}.png", dpi=160)
+        fig.savefig(out_dir / f"{prefix}-{chart}.svg")
         plt.close(fig)
 
 

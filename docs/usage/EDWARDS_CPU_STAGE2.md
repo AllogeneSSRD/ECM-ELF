@@ -1,6 +1,6 @@
 # Edwards 统一存档与 CPU Stage2
 
-CPU 与 GPU Edwards Stage1 均生成 `METHOD=ECM-EDWARDS-AM; VERSION=1; SCALAR=48LCM` 多曲线文本 save。统一的 `ecm_stage2.exe` 默认从 4096 bit 起优先走 GWNUM/polymult。可通过 [位宽规则或 worker 配置](STAGE2.md#选择运行设备) 选择 GPU 或 libecm。CPU 队列和直接读档均按 CPU 后端的算术与内存条件接收文本 save。宽位完成曲线实测见 [CPU Stage2 位宽对照](../performance/STAGE2.md#cpu-宽位分区矩阵)。
+CPU 与 GPU Edwards Stage1 均生成 `METHOD=ECM-EDWARDS-AM; VERSION=1; SCALAR=48LCM` 多曲线文本 save。统一宿主默认从 4096 bit 起优先选用 GWNUM 系 CPU 后端。CPU 的 `auto` 在乘积树与 EDS-GW 之间学习并择优。可通过 [位宽规则或 worker 配置](STAGE2.md#选择运行设备) 选择 GPU 或 libecm。宽位完成曲线实测见 [CPU Stage2 位宽对照](../performance/STAGE2.md#cpu-宽位分区矩阵)。
 
 ## 构建与运行
 
@@ -90,7 +90,9 @@ ecm_stage2.exe --save ed.save --backend gwpoly --threads 4 --memory-mib 4096 --b
 
 ## 运行时调优
 
-CPU 的 `gwpoly` 默认从实际任务学习。ABI 5 先保留静态默认计划，再用实际系数 FFT 和 `--memory-mib` 预检备选。默认最多 5 个计划，可在 `[stage2]` 或 `[worker.N]` 用 `cpu_tune_candidates` 设为 1–16，设为 1 时只保留默认计划。同 D 的分段方案若能把规划内存降至完整树的 65% 以内，可占一个名额。另给能减少 G 块、且估算成本不超过默认计划 1.5 倍的更大 D 分段方案预留一个名额。剩余名额按静态评分补齐。`cpu_tune_dense_d` 默认开启，在原 D 候选之外加入质因子不超过 13 的 30 的倍数。关闭时使用原有 D 候选集。
+默认 `cpu_backend = "auto"` 先预检两个后端，再交替用正常完成的无因子曲线补足计时。达到重复数门限后，按同一实际 $B_2$ 下的整曲线平均耗时择优。开启 B2 凑整时，用乘积树默认计划的凑整端点作为两边共同的比较端点。两边用同一算术内存预算和线程数。缺少实测时从 GWNUM 乘积树开始，旧 DLL 仍可按现有乘积树方案运行。可显式选 `gwpoly` 或 `eds-gw`，分别只调所选后端。
+
+`cpu_tune_candidates` 可在 `[stage2]` 或 `[worker.N]` 设为 1–16，默认每个后端最多 5 个计划。设为 1 时两个后端各保留一项。`gwpoly` 在实际 FFT 和内存预算下比较 D 与 F 树方案。ABI 5 可给同 D 的低内存分段方案和能减少 G 块的较大 D 分段方案预留名额。`cpu_tune_dense_d` 控制乘积树是否扩展 D 搜索。`eds-gw` 比较平方自由轮的 D 和 polymult 长度，逐项预检系数 FFT、交错行宽与源频谱缓存。
 
 先轮流补足各候选的重复次数，再采用平均整曲线用时最短的合格计划。相同 D 的完整树和分段树分别累计样本。ABI 6 可用 `[cpu_gwnum_fft]` 中同 CPU、同库和同 P/E、SMT 拓扑的并发样本选出 FFT 布局，候选数允许时保留默认 FFT 计划作整曲线对照。试用候选遇到算术或分配失败时，本进程移除该 D、树布局和 FFT 的组合并重试该条曲线，重试不计入观测。调优耗用正常的无因子曲线，候选越多，填满各自样本需要的曲线越多。[GWNUM 显式基准](TUNE.md#gwnum-系数-fft-调优)
 
@@ -116,11 +118,11 @@ tune_runtime_sample_limit = 10
 
 紧凑整块计划按各阶段同时存活的系数行计算峰值。每个 GW 系数槽为 8–10 MiB 且 P≤120 时，工作区按每线程 32 个槽计算，至少为 64 个槽。射影路径在完整块足够多且预算容许时预转置 F 和倒数多项式。整块折叠复用预转置结果，短尾使用原系数。日志 `gwpoly-fold-preprocess` 记录启用及准备耗时，`planned_mib` 包含预转置副本和跨块点链占用。[宽位对照与内存实测](../performance/CPU_GWPOLY_STAGE2.md#1956m-位原生梅森模数4t--8-gib)
 
-CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `format = 3`，矩阵上方的 `cpu` 和 `supported` 分别记录型号和支持的指令集。不同的型号或指令集组合各占一张矩阵，附加表为 `[cpu_stage2.host.N]`。每张 CPU 矩阵内优先按 `fft_length` 从小到大排列。CPU 与 CUDA 矩阵共用列宽对齐方式。CPU 每行记录 GWNUM 版本、P/E 线程数、模数模式、`polymult_isa`、`fft_length`、B1/B2、D/P、F 树方案、`planned_mib`、重复次数、整曲线平均耗时、样本标准差、实测位宽区间、程序版本和 UTC 更新时间。计时包含 GW 初始化及清理，排除调优预检、读写文件和结果发布。完整 FFT 描述和分项耗时仍在运行日志中。
+CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `format = 3`，附加主机表为 `[cpu_stage2.host.N]`。含 EDS-GW 样本的矩阵增加 `backend`、`eds_length`、`eds_lanes` 和 `eds_cache` 列。旧行按 `gwpoly` 读取，两种后端各自累计均值和重复数。EDS-GW 行的 `p` 为 $\varphi(D)$，`f_tree_splits` 为 0，且需要相同的系数承载位宽和预检形状。计时包含 GW 初始化及清理，排除调优预检、读写文件和结果发布。
 
 默认每个物理核只分配一个逻辑 CPU，先选 Windows 报告的性能核，再选能效核。相同的两组双 P 核都记为 `threads = [2, 0]`。显式 `cpu_affinity` 列表用完其中的独立物理核后，才会使用列表内的 SMT 兄弟线程。出现这类样本时，矩阵增加 `smt_extra` 列。CPU Stage2 设置 `cpu_affinity = "none"` 时由系统调度，暂停调优读写。
 
-不同位宽或预算可复用同一行。程序先用当前模数、D 和预算检查 FFT 布局、误差余量及 F 树方案，再按 FFT 长度、polymult 指令集、F 树方案和规划内存等条件匹配。若估算变化，运行时调优会重新测速。保存成功的样本时，新估算覆盖同一方案、同一单一实测位宽的旧版本失配记录，计时从该样本重新累计。保存前会校验实际 FFT 描述与本次预检一致。`max_exponent` 是该系数 FFT 在当前多项式余量下的规划上界，普通模数的内部 FFT 指数可能大于实际位宽。`tested_min`、`tested_max` 记录已有样本的位宽，梅森承载时记录承载指数。`planned_mib` 是规划估值。
+乘积树的不同位宽或预算可以复用同一行。程序先用当前模数、D 和预算检查 FFT 布局、误差余量及 F 树方案，再按 FFT 长度、polymult 指令集、F 树方案和规划内存等条件匹配。若估算变化，运行时调优会重新测速。保存前会校验实际 FFT 描述与本次预检一致。`max_exponent` 是乘积树系数 FFT 在当前多项式余量下的规划上界，EDS-GW 记录实测位宽。`tested_min`、`tested_max` 记录已有样本的位宽，梅森承载时记录承载指数。`planned_mib` 是规划估值。
 
 空调优档案先试自动计划。原生宽位四线程会按最终入场布局重算候选工作量，过滤同长或更长 FFT 上超过自动计划 1.5 倍的备选，并给符合门槛且能减少 G 块的较大整块计划留一个试跑名额。梅森系数 FFT 达到 1,048,576 点时，已有合格实测的最快参考可用于结束明显慢档的补测。慢档阈值为参考均值的 1.5 倍，候选覆盖更长时按额外的 B2 区间放宽。B2 凑整后按实际界限重新预检，样本记入实际执行的内存方案。
 
@@ -182,9 +184,9 @@ GW 后端直接使用保存的 x 和 a24；libecm 设置 A、保存的 x 和 `B1
 
 使用 `ecm.exe stage2 --target cpu --backend eds --save ed.save --b2 100000000 --threads 1 --memory-mib 512 --results eds.jsonl` 对已完成的 Edwards 点执行 EDS-BGS。该入口通过 CLI 显式选择，接收直接存档，逐曲线写内部 JSONL。输出用于本地比较，跳过生产队列、checkpoint 和 Prime95 提交。`--d` 可以固定满足 `D=2×奇数平方自由整数` 的轮，省略时在预算内自动规划。JSONL 中的 `eds-padded-wheel` 表示请求端点和 EDS 实际计算范围可能不同。每条完成规划的结果记录所用 D、giant 下标、最大 wheel 偏移、NTT 长度及 RNS 素数数目。短轮直接求精确中间乘积时，NTT 长度和 RNS 素数数目为 0。对照 GWNUM 时对两侧明确传入同一 save、`--b2`、线程数及预算，并对 GWNUM 使用 `--b2-round-chain 0`。 [原理](../reference/GMP_ECM_GPU_STAGE1_EDS_STAGE2.md) · [实测与验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
 
-`--backend eds-gw` 使用同一个 EDS 轮筛，在 GWNUM 工作区完成种子、递推与 `polymult`。它需要同目录的 Windows x64 `gwnum.dll` 提供 EDS-BGS v1 入口，可用 `tools/build/build_gwnum_local.ps1 -Stage2` 构建。默认算术预算为 **4096 MiB**，可用 `cpu_memory_mib` 或 `--memory-mib` 指定。主性能对照给 `eds-gw` 和 `gwpoly` 都显式传入 `--memory-mib 4096 --b2-round-chain 0`。`--gw-check` 用目标 N 上的 GMP 直接卷积核对每个中间乘积的保留系数样本。JSONL 记录 `polymult-length`、`fft-length`、`fft-count`、`spectrum-reuses`、`max-roundoff` 与预算估算；该后端的 `ntt-length` 和 `rns-primes` 为 0。 [混合后端验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
+`--backend eds-gw` 使用同一个 EDS 轮筛，在 GWNUM 工作区完成种子、递推与 `polymult`。同目录的 Windows x64 `gwnum.dll` 提供 EDS-BGS v1 计算入口及 v2 调优入口，可用 `tools/build/build_gwnum_local.ps1 -Stage2` 构建。显式 EDS-GW 的默认预算为 **4096 MiB**，可用 `cpu_memory_mib` 或 `--memory-mib` 指定。它支持 CPU 队列，显式 `--save` 运行保留内部对照输出。`--gw-check` 用 GMP 核对每个中间乘积的保留系数样本。JSONL 记录 `polymult-length`、`fft-length`、`fft-count`、`spectrum-reuses`、`max-roundoff` 与预算估算。该后端的 `ntt-length` 和 `rns-primes` 为 0。[混合后端验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
 
-`--threads` 供 `polymult` 和标量 helper 共用。规模合适的锁步链、乘积归约和系数缩放由 helper 执行。日志中的 `EDS GWNUM helpers` 记录并行批次、耗时和非单位触发的串行回放次数。 [多线程实现与实测](../development/CPU_EDS_BGS_STAGE2_DRAFT.md#gwnum-多线程标量阶段)
+`--threads` 供 `polymult` 和标量 helper 共用。规模合适的锁步链、乘积归约和系数缩放由 helper 执行。长区间的宽位移位在预算内以交错递推连续生成 Toeplitz 核。每次卷积沿用递推状态和尚未用于下一块的逆元。日志中的 `EDS GWNUM helpers` 记录并行批次、耗时和非单位触发的串行回放次数。 [宽位性能对照](../performance/STAGE2.md#prime95-乘积树与-eds-至-500k-位)
 
 ## 两份结果文件
 

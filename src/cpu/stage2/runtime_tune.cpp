@@ -55,13 +55,15 @@ auto cpu_scope(const CpuIdentity& cpu) {
 auto scope(const Key& key, const Candidate& plan) {
     return std::tuple_cat(cpu_scope(key.cpu), std::tie(plan.fft_length, key.layout.threads, key.layout.smt_extra,
                     key.gw_version, key.mersenne, plan.isa, key.b1, key.b2, plan.d,
-                    plan.poly_size, plan.f_tree_splits),std::make_tuple(fft_identity(plan.fft_layout)));
+                    plan.poly_size, plan.f_tree_splits, plan.backend, plan.eds_length,
+                    plan.eds_lanes, plan.eds_cache),std::make_tuple(fft_identity(plan.fft_layout)));
 }
 
 bool matches(const Row& row, const Key& key, const Candidate& plan) {
     // The preflight memory estimate also distinguishes different allocation
     // geometries at one FFT length. Allow roundoff from the stored decimal.
     return scope(row.key, row.plan) == scope(key, plan) &&
+           (plan.backend!=Backend::eds_gw || row.tested_min==key.width) &&
            std::abs(row.plan.planned_mib - plan.planned_mib) <= plan.planned_mib * 1e-11;
 }
 
@@ -74,8 +76,12 @@ bool valid(const Row& row) {
            (threads[0] || threads[1]) && threads[0] <= 1024 && threads[1] <= 1024 &&
            (threads[0] ? extra[0] < threads[0] : !extra[0]) &&
            (threads[1] ? extra[1] < threads[1] : !extra[1]) &&
-           key.b1 && key.b2 > key.b1 && plan.d >= 6 && plan.d <= 20000000 && plan.d % 2 == 0 &&
-           plan.poly_size && plan.fft_length && plan.f_tree_splits < 64 &&
+           key.b1 && key.b2 > key.b1 && plan.d >= 6 && plan.d % 2 == 0 &&
+           plan.poly_size && plan.fft_length &&
+           (plan.backend==Backend::gwpoly ? plan.d<=20000000 && plan.f_tree_splits<64 && !plan.eds_length &&
+                                            !plan.eds_lanes && !plan.eds_cache :
+              plan.d<=INT32_MAX && plan.d%4==2 && !plan.f_tree_splits && plan.eds_length>=4 &&
+              plan.eds_length<=(1u<<19) && plan.eds_lanes<=256 && plan.eds_cache<=1) &&
            std::isfinite(plan.planned_mib) && plan.planned_mib > 0 &&
            row.tested_min >= 2 && row.tested_min <= row.tested_max && row.tested_max <= plan.max_exponent &&
            row.repeats && row.repeats <= max_repeats && std::isfinite(row.mean_seconds) &&
@@ -113,8 +119,9 @@ std::vector<std::string_view> column_names(bool cpu_in_row) {
     return names;
 }
 
-Row decode(const std::vector<json::Value>& cells, bool with_smt, bool with_fft, bool cpu_in_row, const CpuIdentity& cpu) {
-    if (cells.size() != std::size(columns) + with_smt + with_fft + (cpu_in_row ? 2 : 0))
+Row decode(const std::vector<json::Value>& cells, bool with_smt, bool with_fft, bool with_backend,
+           bool cpu_in_row, const CpuIdentity& cpu) {
+    if (cells.size() != std::size(columns) + with_smt + with_fft + (with_backend?4:0) + (cpu_in_row ? 2 : 0))
         throw std::runtime_error("invalid CPU Stage2 tune row size");
     Row row;
     std::size_t i = 0;
@@ -154,6 +161,14 @@ Row decode(const std::vector<json::Value>& cells, bool with_smt, bool with_fft, 
         const auto implementation=s();
         if (!implementation.empty()) row.plan.fft_layout=", tune_impl="+implementation;
     }
+    if(with_backend) {
+        const auto backend=s();
+        if(backend=="eds-gw")row.plan.backend=Backend::eds_gw;
+        else if(backend!="gwpoly")throw std::runtime_error("invalid CPU Stage2 backend");
+        row.plan.eds_length=u();
+        row.plan.eds_lanes=number<unsigned>(cells[i++]);
+        row.plan.eds_cache=number<unsigned>(cells[i++]);
+    }
     return row;
 }
 
@@ -167,7 +182,7 @@ struct Profile {
 Profile parse_profile(const std::string& bytes) {
     Profile result;
     bool cpu_root = false, cpu = false, legacy = false, matrix = false, header = false, closed = false;
-    bool with_smt = false, with_fft = false;
+    bool with_smt = false, with_fft = false, with_backend = false;
     CpuIdentity cpu_model;
     for (std::size_t at = bytes.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0; at < bytes.size();) {
         const auto newline = bytes.find('\n', at);
@@ -179,7 +194,7 @@ Profile parse_profile(const std::string& bytes) {
             cpu = cpu_root || is_cpu_host_section(line);
             legacy = has_tune_header(line, legacy_cpu_section);
             if (cpu || legacy) result.sections.push_back({at, end});
-            matrix = header = closed = with_smt = with_fft = false;
+            matrix = header = closed = with_smt = with_fft = with_backend = false;
             cpu_model = {};
         } else if (!line.empty() && (cpu || legacy)) {
             auto& section = result.sections.back();
@@ -215,14 +230,18 @@ Profile parse_profile(const std::string& bytes) {
                             with_smt = values.items.size()>end && string(values.items[end]) == "smt_extra";
                             end+=with_smt;
                             with_fft = !cpu_in_row && values.items.size()>end && string(values.items[end]) == "fft_impl";
-                            if (values.items.size() != end + with_fft)
+                            end+=with_fft;
+                            with_backend=!cpu_in_row && values.items.size()==end+4 &&
+                                string(values.items[end])=="backend" && string(values.items[end+1])=="eds_length" &&
+                                string(values.items[end+2])=="eds_lanes" && string(values.items[end+3])=="eds_cache";
+                            if (values.items.size() != end + (with_backend?4:0))
                                 throw std::runtime_error("invalid tune columns");
                             for (std::size_t i = 0; i < names.size(); ++i)
                                 if (string(values.items[i]) != names[i])
                                     throw std::runtime_error("invalid tune columns");
                             header = true;
                         } else {
-                            auto row = decode(values.items, with_smt, with_fft, cpu_in_row, cpu_model);
+                            auto row = decode(values.items, with_smt, with_fft, with_backend, cpu_in_row, cpu_model);
                             if (valid(row)) result.rows.push_back(std::move(row));
                         }
                     } catch (const std::runtime_error&) {
@@ -253,6 +272,7 @@ void encode_host(std::ostream& out, std::vector<Row>::const_iterator first, std:
         return row.key.layout.smt_extra != ThreadCounts{};
     });
     const bool with_fft = std::any_of(first,last,[](const Row& row) {return !fft_identity(row.plan.fft_layout).empty();});
+    const bool with_backend=std::any_of(first,last,[](const Row& row){return row.plan.backend==Backend::eds_gw;});
     out << "cpu = " << json::quote(first->key.cpu.name) << '\n'
         << "supported = " << json::quote(first->key.cpu.supported) << '\n';
     std::vector<std::vector<std::string>> matrix(1);
@@ -260,6 +280,9 @@ void encode_host(std::ostream& out, std::vector<Row>::const_iterator first, std:
     for (const auto* column : columns) matrix.front().push_back(json::quote(column));
     if (with_smt) matrix.front().push_back("\"smt_extra\"");
     if (with_fft) matrix.front().push_back("\"fft_impl\"");
+    if(with_backend)
+        for(const char* name:{"backend","eds_length","eds_lanes","eds_cache"})
+            matrix.front().push_back(json::quote(name));
     for (auto it = first; it != last; ++it) {
         const auto& row = *it;
         const auto& k = row.key;
@@ -275,6 +298,12 @@ void encode_host(std::ostream& out, std::vector<Row>::const_iterator first, std:
         };
         if (with_smt) cells.push_back(thread_pair(k.layout.smt_extra));
         if (with_fft) cells.push_back(json::quote(std::string(fft_identity(p.fft_layout))));
+        if(with_backend) {
+            cells.push_back(json::quote(p.backend==Backend::eds_gw?"eds-gw":"gwpoly"));
+            cells.push_back(to_string(p.eds_length));
+            cells.push_back(to_string(p.eds_lanes));
+            cells.push_back(to_string(p.eds_cache));
+        }
         matrix.push_back(std::move(cells));
     }
     write_aligned_matrix(out, matrix);

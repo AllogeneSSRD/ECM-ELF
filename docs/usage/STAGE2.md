@@ -25,7 +25,7 @@ stage2_cpu_threads = 4
 
 规则从左到右取首个可用项，区间含下界、不含上界，`[]` 匹配任意位宽。也可以填写单个算法名。算法名不区分大小写。规则可在 `[worker.N]` 覆盖。
 
-- Edwards 从 4096 bit 起优先使用 `gwnum`（GWNUM/polymult）。4096 bit 以下优先用 GPU。后续规则为缺少 DLL 或 GPU 的 Edwards 环境提供回退。
+- Edwards 从 4096 bit 起优先使用 `gwnum` 规则。默认 `cpu_backend = "auto"` 按实测在 GWNUM 乘积树和 EDS-GW 之间择优。4096 bit 以下优先用 GPU。后续规则为缺少 DLL 或 GPU 的 Edwards 环境提供回退。[CPU 后端调优](EDWARDS_CPU_STAGE2.md#运行时调优)
 - `cpu` 读取 `cpu_backend`，`cpu-ntt` 和 `cpu-plain` 直接选择 libecm。CPU 目前支持 Edwards。兼容的 Montgomery 存档由 GPU 续算。
 - `gpu` 读取 `stage2_gpu_backend`，`cuda` 和 `opencl` 直接指定 GPU 后端。CUDA 的模数与 worktodo 指数上限为 65,536，OpenCL 为 16,384。卡号由 `stage2_gpu_device` 或 `--device N` 指定。
 

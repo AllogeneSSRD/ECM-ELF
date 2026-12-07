@@ -1,8 +1,8 @@
 # Stage2 性能
 
-Edwards 全位宽对照覆盖 318–16,272 位，包含 CPU、CUDA 和 Prime95。CPU EDS-GW 与 GWNUM 矩阵覆盖 521–110,503 位，最高 $B_2=10^{12}$。CPU 宽位分区矩阵延伸至 262,139 位。比较耗时时，先核对实际模数、$B_2$ 和计时边界。本页分别标明单曲线引擎耗时、整批队列墙钟和队列中段吞吐。生产配置见 [Stage2 使用](../usage/STAGE2.md) 与 [D/P 规划](../architecture/AUTO_B2.md)。
+Edwards 全位宽对照覆盖 318–16,272 位，包含 CPU、CUDA 和 Prime95。CPU EDS-GW 与 GWNUM 矩阵覆盖 521–110,503 位，最高 $B_2=10^{12}$。Prime95 的乘积树与 EDS 对照扩到 499,986 位。比较耗时时，先核对实际模数、$B_2$ 和计时边界。本页分别标明单曲线引擎耗时、整批队列墙钟和队列中段吞吐。生产配置见 [Stage2 使用](../usage/STAGE2.md) 与 [D/P 规划](../architecture/AUTO_B2.md)。
 
-- **全位宽与 CPU 对照**　[Edwards 全位宽图](#edwards-全位宽对照) · [EDS-GW 与 GWNUM 耗时及速度比](#cpu-eds-gw-与-gwnum-位宽矩阵) · [GWNUM 与 Prime95 中档 B2](#cpu-gwnum-与-prime95-中档-b2-对照) · [CPU 宽位分区与 Prime95](#cpu-宽位分区矩阵)
+- **全位宽与 CPU 对照**　[Edwards 全位宽图](#edwards-全位宽对照) · [EDS-GW 与 GWNUM 耗时及速度比](#cpu-eds-gw-与-gwnum-位宽矩阵) · [GWNUM 与 Prime95 中档 B2](#cpu-gwnum-与-prime95-中档-b2-对照) · [Prime95 乘积树与 EDS 至 500K 位](#prime95-乘积树与-eds-至-500k-位) · [CPU 宽位分区与 Prime95](#cpu-宽位分区矩阵)
 - **GPU 对照与实测**　[OpenCL 与 CUDA](#opencl-与-cuda全位宽快速矩阵) · [CUDA Type 20 位宽矩阵](#cuda-type-20-位宽与-b2-矩阵) · [Type 20 分项](#cuda-type-20-分项实测) · [giant 点链](#cuda-giant-点链与工作区释放) · [G 树与 H 折叠](#cuda-g-树计划复用与-h-折叠直接取数) · [CUDA 热点](#cuda-热点) · [CUDA 几何与队列](#cuda-几何与队列)
 - **基准与证据**　[历史基准](#历史基准) · [专题与复现](#专题与复现) · [待验证范围](#待验证范围)
 
@@ -172,6 +172,44 @@ M521 固定到 Prime95 的 $D/P=330{,}330/31{,}680$、FFT 32 点和 9 个 G 块�
 | Stage 2 合计 | 30.208 | 3.728 |
 
 Prime95 的 `nQx` 递推每轮调用 `stopCheck`。Windows 回调遇到未注册的托盘图标会重试 `TrayMessage(NIM_ADD)`，`Shell_NotifyIcon` 失败后重新置位，下一轮继续重试。A/B 中关闭托盘让 `nQx` 缩短 22.916 秒，约占初始化减少量的 93%。关闭托盘后的常规测量中，M521 的 Prime95 初始化为 0.340 秒，ELF 自动规划为 0.357 秒。[每轮停机检查](../../.refactor/p95v3106b01.source/ecm.cpp#L8954) · [Windows 回调](../../.refactor/p95v3106b01.source/prime95/Prime95Doc.cpp#L1242) · [托盘注册与失败置位](../../.refactor/p95v3106b01.source/prime95/Prime95.cpp#L416) · [M521 常规复测](../../data/stage2/prime95/corrected/521/pair.json)
+
+## Prime95 乘积树与 EDS 至 500K 位
+
+测试取 M44497、M110503、M216091、M262139、M393241、M500009 六档，请求 $B_2=10^8$ 和 $10^9$。每格使用同一 Edwards Stage 1 点，$B_1=1000$、$\sigma=26$。M393241 排除 27,526,871 与 774,982,846,679，M500009 排除 16,000,289，两个后端仍用对应完整梅森数承载模算术。其他四档使用完整梅森数。Prime95 的 `GmpEcmHook` 验证实际模数、曲线及仿射 $X$，另存有校验和的 ELF 重放输入。完整模数和首次余因子中提前找到因子的样本单独保留。[乘积树 worktodo](../../data/stage2/prime95-eds-500k/worktodo-prime-polymult.txt) · [EDS worktodo](../../data/stage2/prime95-eds-500k/worktodo-prime-eds.txt) · [原始日志](../../data/stage2/prime95-eds-500k/) · [ELF 重放输入](../../data/stage2/prime95-eds-500k/elf-inputs/)
+
+![Prime95 乘积树与 EDS 实测秒数，按请求 B2 分面](attachments/stage2-prime95-eds-width-b2-time.png)
+
+![Prime95 乘积树与 EDS 的 Stage 2 速度比，蓝色表示 EDS 更快](attachments/stage2-prime95-eds-width-b2-ratio.png)
+
+折线图纵轴为线性秒数，热图标注 $t_\mathrm{乘积树}/t_\mathrm{EDS}$，蓝色表示 EDS 更快。请求 $B_2=10^8$ 时，110K 两者接近，216K–500K 的乘积树用时更少。请求 $B_2=10^9$ 时，44K–262K 的 EDS 快 1.16×–1.44×，393K 和 500K 接近持平。
+
+乘积树按请求值规划，再用乘积树的实际 $B_2$ 请求 EDS，保证 EDS 覆盖到至少同一上界。实际边界、$D$、系数 FFT 和进程峰值 RSS 收录在 CSV。两端各用一次完整 NF 样本，耗时包含 Stage 2 初始化、主计算和最终 GCD。乘积树分别汇总三段，EDS 原生的完成计时已包含初始化，再加 GCD。两者都排除 Stage 1、启动、读档及发布。[逐格 CSV](../../data/stage2/prime95-eds-500k/matrix.csv) · [绘图入口 `--prime95-eds`](../../tools/bench/plot_stage2_eds_gw_matrix.py)
+
+2026-12-06 在 AMD Ryzen AI 9 HX 370 的 WSL2 环境顺序运行。Windows 主机使用平衡电源计划，有效频率和功耗未采集。两端同用 Prime95 31.7 b02 Linux 二进制（源码 `17537963`），绑定逻辑 CPU 0、2、4、6，使用 4 线程，Prime95 内存设置为 4096 MiB。Stage 2 的规划内存与进程 RSS 分开统计。高档 393K 和 500K 的 Prime95 EDS 报告规划用量分别为 4095 和 4094 MiB，采到的进程峰值 RSS 分别为 5542 和 5403 MiB，含规划校准期间的可能峰值。[二进制 SHA-256 和环境](../../data/stage2/prime95-eds-500k/settings.json)
+
+### ELF EDS-GW 优化复测
+
+ELF 两个后端都用 Prime95 EDS 的实际 $B_2$ 重放，使用上述 4 线程绑核和 4096 MiB 配置。WSL2 比较程序从同一 ELF 算术入口执行，优化前冻结 0.85.0 源码 `4c37ebb6`，前后均链接与 Prime95 相同的 31.7 b02 GWNUM 和 polymult 静态库。ELF 计时从曲线重构开始，覆盖规划、建 home 窗、最终位移、GCD 和上下文清理。每格各跑一条，同版本的原始日志提供 $D$、FFT、求逆、种子模乘和 RSS。[优化前记录](../../data/stage2/prime95-eds-500k/elf-bench/before-0850/results.json) · [ELF 乘积树记录](../../data/stage2/prime95-eds-500k/elf-bench/elf-tree/results.json)
+
+| 梅森指数 | 实际 $B_2$ | Prime95 乘积树（秒） | Prime95 EDS（秒） | ELF 乘积树（秒） | ELF EDS-GW 原版（秒） | ELF EDS-GW 优化后（秒） |
+|---:|---:|---:|---:|---:|---:|---:|
+| M110503 | 1,026,996,970 | 10.84 | 8.40 | **7.74** | 13.98 | 10.11 |
+| M216091 | 1,026,996,970 | 21.68 | 18.19 | 18.49 | 36.94 | **17.22** |
+| M262139 | 1,026,996,970 | 25.08 | 21.70 | **20.98** | 58.62 | 26.10 |
+| M393241 | 1,010,793,970 | 45.49 | 43.73 | 49.06 | 203.60 | **40.72** |
+| M500009 | 1,010,785,450 | 46.72 | 46.61 | 64.78 | 273.39 | **44.22** |
+
+实际 $B_2$ 列为 EDS 对齐用的上界，Prime95 乘积树一列使用图表中的实际边界。M216091 的优化后数字来自相邻复测，Prime95 EDS 在该次为 18.54 秒。优化后 EDS-GW 在 M216091 与 M393241 快于 Prime95 EDS，M110503 与 M262139 由 ELF 乘积树达到该耗时。优化后五档的进程峰值 RSS 为 3470–4075 MiB。[逐格对比 CSV](../../data/stage2/prime95-eds-500k/elf-comparison.csv) · [216K 相邻样本](../../data/stage2/prime95-eds-500k/confirm-216-prime/measurement.json) · [393K 原始结果](../../data/stage2/prime95-eds-500k/elf-bench/segmented/results.json)
+
+M500009 接近持平。ELF EDS-GW 两次为 44.22 和 45.59 秒，Prime95 EDS 为 46.61 和 44.51 秒。2026-12-07 的相邻样本中 ELF 多用 1.08 秒（2.4%）。ELF 较旧版加速约 6×，两次进程峰值 RSS 均约 3973 MiB。[ELF 首次样本](../../data/stage2/prime95-eds-500k/elf-bench/wide-256/results.json) · [ELF 复测](../../data/stage2/prime95-eds-500k/elf-bench/confirm-500/results.json) · [Prime95 复测](../../data/stage2/prime95-eds-500k/confirm-500-prime/measurement.json)
+
+宽位最终位移把连续的 $\psi$ 项分成相互交错的递推链，每四行合批求逆，跨卷积块保留递推状态。高位宽多线程模式并行计算各分片的前缀积，合并后求一次逆，再并行回推。逆元延迟线把 $\psi_{j+n}$ 和 $1/\psi_j$ 直接合成 Toeplitz 核，卷积块之间只移动重叠的核系数。建 home 窗复用逆元表和工作行，减少旧行和新行同时驻留的时间。规划按混合基数卷积长度、频谱实际尺寸及较短多项式长度计算空间和系数 FFT 安全余量；预算紧张时可重算源频谱，为更大的 $D$ 腾出空间。[连续递推与 Toeplitz 核](../../src/cpu/stage2/eds.c#L2027) · [GWNUM 规划](../../src/cpu/stage2/eds_gw_core.inc)
+
+M500009 的 $D$ 从 3570 增至 9030，giant 步数从 283,140 减至 111,943，整条曲线的模逆从 7235 次降至 418 次。采用同一 $D=9870$ 和块长的两次实验中，分片共享求逆将最终位移的序列与乘积从 30.54 秒降至 26.10 秒。500K 的最终规划选 256 列，home 窗耗时 13.23 秒，最终位移耗时 30.53 秒，其中 polymult 占 7.65 秒。Prime95 用 $D=12090$，初始化 19.55 秒，主计算 27.04 秒。ELF 的 home 窗省下的时间超过最终位移的差距。[分片求逆前](../../data/stage2/prime95-eds-500k/elf-bench/wide-128/M500009-B1000000000.log) · [分片求逆后](../../data/stage2/prime95-eds-500k/elf-bench/segmented/M500009-B1000000000.log) · [256 列分项](../../data/stage2/prime95-eds-500k/elf-bench/wide-256/M500009-B1000000000.log) · [Prime95 分项](../../data/stage2/prime95-eds-500k/M500009-B1000000000/pair.json)
+
+在 128 列版本中固定 $D=12090$ 的复测耗时 54.55 秒。它把 giant 步数降至 83,613，同时增加了 home 建表和卷积成本。最终位移仍为 34.45 秒，与同版本自动规划的 34.55 秒接近。[固定 D 复测](../../data/stage2/prime95-eds-500k/elf-bench/fixed-prime-d-500k/M500009-B1000000000.log)
+
+Windows 原生构建通过 EDS-GW 和 RNS EDS 回归，覆盖因子、非单位回放、预算、系数抽查及取消。另在 393,177 位的同一重放点上比较旧版和新版，三次运行的累积积校验值一致，分别为旧版 4 线程、新版 1 线程和新版 4 线程。[Windows 正确性日志](../../data/stage2/prime95-eds-500k/verify-segmented/) · [回归脚本](../../tools/test/test_cpu_eds_stage2.py)
 
 ## CPU 宽位分区矩阵
 

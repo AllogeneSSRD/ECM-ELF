@@ -82,7 +82,8 @@ struct Context {
     GiantTimings giant_timing;
     using PlanKey=std::tuple<size_t,size_t,size_t,size_t,int,unsigned,bool>;
     std::map<PlanKey,void *> plans;
-    Context(const mpz_t modulus,mpz_t f,const Options &opt,Stats &s,size_t max_poly,bool preflight=false)
+    Context(const mpz_t modulus,mpz_t f,const Options &opt,Stats &s,size_t max_poly,
+            bool preflight=false,size_t max_short_poly=0)
         :o(opt),stats(s),n(modulus),factor(f){
         try {
         guessCpuType();
@@ -93,7 +94,7 @@ struct Context {
 #endif
         if(o.exponent){Integer m;mpz_set_ui(m.v,1);mpz_mul_2exp(m.v,m.v,o.exponent);mpz_sub_ui(m.v,m.v,1);
             if(!mpz_divisible_p(m.v,n))throw std::runtime_error("GW carrier does not contain actual N");}
-        const auto margin=polymult_safety_margin(max_poly+1,max_poly+1)+0.25f;
+        const auto margin=polymult_safety_margin((max_short_poly?max_short_poly:max_poly)+1,max_poly+1)+0.25f;
         const auto setup=[&](unsigned extra,const ecm_gw_fft_layout* layout=nullptr){
             gwinit(&gw);ready=true;
             gw.cpu_flags &= available_flags;

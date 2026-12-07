@@ -147,6 +147,75 @@ class Fixture:
         return self.finish(self.start(name, *self.save_flags(curves), *flags))
 
 
+def check_backend_tune(f):
+    mixed = f.workflow / "mixed-backends.toml"
+    mixed.write_text(GPU_TOML, encoding="utf-8")
+    both = ("--backend", "auto", "--tune-profile", mixed, "--tune-min-repeats", 1,
+            "--cpu-tune-candidates", 1)
+    sampled = f.save_run("mixed_explore", *both, curves=2)
+    assert [row["stage2-engine"]["backend"] for row in sampled] == ["gwpoly", "eds-gw"], sampled
+    assert all(row["status"] == "NF" and row["b2"] == B2 for row in sampled)
+    table = read_tune(mixed)
+    original = matrix_rows(table.pop("cpu_stage2"))
+    assert table == tomllib.loads(GPU_TOML)
+    assert [row["backend"] for row in original].count("eds-gw") == 1
+    assert [row["backend"] for row in original].count("gwpoly") == 1
+    eds, = [row for row in original if row["backend"] == "eds-gw"]
+    assert eds["eds_length"] == sampled[-1]["stage2-engine"]["polymult-length"]
+    assert eds["p"] == sampled[-1]["stage2-engine"]["phi-D"]
+    assert eds["f_tree_splits"] == 0
+    head = read_tune(mixed)["cpu_stage2"]
+    columns, *rows = head["matrix"]
+    for fastest in ("gwpoly", "eds-gw"):
+        adjusted = [list(row) for row in rows]
+        for row in adjusted:
+            row[columns.index("mean_seconds")] = 0.01 if row[columns.index("backend")] == fastest else 1.0
+        text = (GPU_TOML + "\n[cpu_stage2]\nformat = 3\ncpu = " + json.dumps(head["cpu"], ensure_ascii=False) +
+                "\nsupported = " + json.dumps(head["supported"]) + "\nmatrix = [\n" +
+                "".join("    " + json.dumps(row) + ",\n" for row in [columns, *adjusted]) + "]\n")
+        mixed.write_text(text, encoding="utf-8")
+        chosen, = f.save_run("mixed_read_" + fastest, *both, "--tune-runtime", 0)
+        assert chosen["stage2-engine"]["backend"] == fastest, chosen
+        forced = "gwpoly" if fastest == "eds-gw" else "eds-gw"
+        forced_row, = f.save_run("mixed_force_" + forced, *both, "--tune-runtime", 0, "--backend", forced)
+        assert forced_row["stage2-engine"]["backend"] == forced, forced_row
+        assert mixed.read_text(encoding="utf-8") == text
+    queue = f.output / "mixed_queue"
+    queue.mkdir()
+    queue_config = queue / "ecm.toml"
+    queue_config.write_text('config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
+                            'finished_file = "finished.txt"\n[stage2]\nb2_round_chain = false\n'
+                            'stage2_save_dir = "."\nstage2_cpu_threads = 1\ncpu_memory_mib = 512\n')
+    (queue / "points.save").write_text(POINTS, encoding="utf-8")
+    task = f'ECMSTAGE2=1,2,127,-1,"points.save",{B2},0,2'
+    (queue / "worktodo.txt").write_text("[Worker #3]\n" + task + "\n", encoding="utf-8")
+    queue_rows = f.finish(f.start("mixed_queue", *both[2:], "--tune-runtime", 0,
+                                  "--worker", 3, "--once", config=queue_config, folder=queue))
+    assert [row["stage2-engine"]["backend"] for row in queue_rows] == ["eds-gw", "eds-gw"]
+    assert task not in (queue / "worktodo.txt").read_text(encoding="utf-8-sig")
+    assert task in (queue / "finished.txt").read_text(encoding="utf-8-sig")
+    submitted, = read_results(queue / "public.json.txt")
+    assert submitted["curves"] == 2 and submitted["b2"] == B2 and "poly-size" not in submitted
+    rounded = f.workflow / "mixed-rounded.toml"
+    rounded_rows = f.save_run("mixed_rounded", *both, "--tune-profile", rounded,
+                              "--b2-round-chain", 1, curves=2)
+    assert [row["stage2-engine"]["backend"] for row in rounded_rows] == ["gwpoly", "eds-gw"], rounded_rows
+    assert rounded_rows[0]["b2"] == rounded_rows[1]["b2"] >= B2, rounded_rows
+    assert {row["b2"] for row in matrix_rows(read_tune(rounded)["cpu_stage2"])} == {rounded_rows[0]["b2"]}
+    eds_profile = f.workflow / "eds-plans.toml"
+    eds_runs = f.save_run("eds_plans", "--backend", "eds-gw", "--tune-profile", eds_profile,
+                          "--tune-min-repeats", 1, "--cpu-tune-candidates", 3, curves=3)
+    eds_rows = matrix_rows(read_tune(eds_profile)["cpu_stage2"])
+    assert len(eds_rows) == 3 and all(row["backend"] == "eds-gw" for row in eds_rows)
+    assert {(row["d"], row["eds_length"]) for row in eds_rows} == {
+        (row["d"], row["stage2-engine"]["polymult-length"]) for row in eds_runs}
+    assert len({row["d"] for row in eds_rows}) >= 2
+    assert any(len({row["eds_length"] for row in eds_rows if row["d"] == d}) > 1
+               for d in {row["d"] for row in eds_rows})
+    assert all(0 < row["planned_mib"] <= MEMORY_MIB for row in eds_rows)
+    print("PASS backend isolation, auto exploration and selection at the same B2", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpu", type=Path, required=True)
@@ -158,6 +227,7 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     f = Fixture(args.cpu.resolve(strict=True), out)
+    check_backend_tune(f)
     original = f.tune.read_bytes()
     cold = f.start("cold_read_only", *f.save_flags(1), "--tune-runtime", 0)
     assert len(f.finish(cold)) == 1

@@ -146,9 +146,9 @@ int selftest(uint32_t threads, char* error, uint32_t capacity) noexcept {
 }
 }
 
-extern "C" __declspec(dllexport) int ecm_gw_eds_run_v1(
+static int run_eds(
     const ecm_gw_stage2_request* request, uint32_t* factor, ecm_gw_eds_stats* stats,
-    char* error, uint32_t capacity) noexcept {
+    char* error, uint32_t capacity,const ecm_gw_stage2_request_v6* fft,uint64_t length) noexcept {
     return guarded(error,capacity,[&] {
         if (!request || !stats || !factor || !request->words ||
             !request->n || !request->x || !request->a24)
@@ -157,14 +157,47 @@ extern "C" __declspec(dllexport) int ecm_gw_eds_run_v1(
         mpz_import(n.v,request->words,-1,4,0,0,request->n);
         mpz_import(x.v,request->words,-1,4,0,0,request->x);
         mpz_import(a24.v,request->words,-1,4,0,0,request->a24);
-        const auto result=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,request->b1,request->b2,
-                                                options(*request),*stats);
+        auto settings=options(*request);
+        apply_fft_preferences(settings,fft);
+        settings.eds_length=length;
+        const auto result=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,request->b1,request->b2,settings,*stats);
         if (result==ECM_EDS_ERROR) throw std::runtime_error("GWNUM EDS calculation failed");
         if (result==ECM_EDS_FACTOR) {
             std::fill_n(factor,request->words,0u);
             mpz_export(factor,nullptr,-1,4,0,0,f.v);
         }
         return result;
+    });
+}
+
+extern "C" __declspec(dllexport) int ecm_gw_eds_run_v1(
+    const ecm_gw_stage2_request* request,uint32_t* factor,ecm_gw_eds_stats* stats,
+    char* error,uint32_t capacity) noexcept {
+    return run_eds(request,factor,stats,error,capacity,nullptr,0);
+}
+
+extern "C" __declspec(dllexport) int ecm_gw_eds_run_plan_v2(
+    const ecm_gw_stage2_request_v6* request,uint64_t length,uint32_t* factor,
+    ecm_gw_eds_stats* stats,char* error,uint32_t capacity) noexcept {
+    return run_eds(request?&request->base.base:nullptr,factor,stats,error,capacity,request,length);
+}
+
+extern "C" __declspec(dllexport) int ecm_gw_eds_search_v2(
+    const ecm_gw_stage2_request_v6* request,ecm_gw_eds_tune_plan* output,
+    uint32_t count,char* error,uint32_t capacity) noexcept {
+    return guarded(error,capacity,[&] {
+        if(!request || !output || !count)throw std::invalid_argument("Invalid GWNUM EDS planning buffers");
+        const auto& r=request->base.base;
+        if(!r.words || !r.n)throw std::invalid_argument("Invalid GWNUM EDS modulus buffer");
+        ecm_edwards::Integer n;
+        mpz_import(n.v,r.words,-1,4,0,0,r.n);
+        auto settings=options(r);
+        apply_fft_preferences(settings,request);
+        settings.tune_candidate_limit=std::min(count,request->base.tune_candidates);
+        const auto plans=ecm_gwpoly::eds_tune_candidates(n.v,r.b1,r.b2,settings);
+        const auto size=std::min<size_t>(plans.size(),count);
+        std::copy_n(plans.begin(),size,output);
+        return static_cast<int>(size);
     });
 }
 

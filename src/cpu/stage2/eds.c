@@ -835,7 +835,7 @@ prog_proj_recover (eds_t *E, mpres_t *out, size_t L, eds_ref A, eds_ref B)
    so factor recovery also sees the original multiplicities. */
 static int
 prog_proj (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
-           size_t L, eds_ref A, eds_ref B)
+           size_t L, size_t inv_count, eds_ref A, eds_ref B)
 {
   mpres_t *d = vec_init (L - 4, E), *x = vec_init (4, E);
   size_t i;
@@ -871,8 +871,8 @@ prog_proj (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
   vec_clear (d, L - 4, E);
   if (r != EDS_OK)
     r = prog_proj_recover (E, out, L, A, B);
-  if (r == EDS_OK && inv != NULL)
-    r = batch_inv (E, inv, out, L, "progression inverses");
+  if (r == EDS_OK && inv_count != 0)
+    r = batch_inv (E, inv, out, inv_count, "progression inverses");
   return r;
 }
 
@@ -881,7 +881,7 @@ prog_proj (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
    except the last, chain C-1, which has Llast). The four start terms of each
    chain are in place. The next four divisors are always available together. */
 static int
-chains_group (eds_t *W, mpres_t *out, mpres_t *inv, size_t Lc, size_t C,
+chains_group (eds_t *W, mpres_t *out, mpres_t *inv, size_t inv_count, size_t Lc, size_t C,
               size_t Llast, size_t c_lo, size_t c_hi, eds_ref A, eds_ref B)
 {
   size_t G = c_hi - c_lo, c, t;
@@ -910,7 +910,7 @@ chains_group (eds_t *W, mpres_t *out, mpres_t *inv, size_t Lc, size_t C,
               ps[cnt] = out[o - 4];
               /* With no caller-supplied inverse array, the future output
                  holds its divisor's inverse until the recurrence uses it. */
-              pd[cnt] = inv != NULL ? inv[o - 4] : out[o];
+              pd[cnt] = o - 4 < inv_count ? inv[o - 4] : out[o];
             }
         }
       r = batch_inv_p (W, pd, ps, cnt, pre, end == t + 1 ? "progression (chains)" : NULL);
@@ -936,14 +936,14 @@ chains_group (eds_t *W, mpres_t *out, mpres_t *inv, size_t Lc, size_t C,
         }
       t = end;
     }
-  if (r == EDS_OK && inv != NULL)
+  if (r == EDS_OK && inv_count != 0)
     {
       /* inverses of the last (up to) 4 terms of every chain */
       size_t cnt = 0;
       for (c = c_lo; c < c_hi; c++)
         {
           size_t len = (c + 1 < C) ? Lc : Llast;
-          for (t = (len > 4) ? len - 4 : 0; t < len; t++)
+          for (t = (len > 4) ? len - 4 : 0; t < len && c * Lc + t < inv_count; t++)
             {
               ps[cnt] = out[c * Lc + t];
               pd[cnt] = inv[c * Lc + t];
@@ -964,7 +964,7 @@ chains_group (eds_t *W, mpres_t *out, mpres_t *inv, size_t Lc, size_t C,
    terms are produced as a by-product (into inv if non-NULL). */
 static int
 prog_chains (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
-             size_t L, eds_ref A0, eds_ref B0)
+             size_t L, size_t inv_count, eds_ref A0, eds_ref B0)
 {
   size_t Lc = chain_len (E, L), C, Llast, c, t;
   mpres_t *st, A, B;
@@ -998,11 +998,11 @@ prog_chains (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
              multiply operand's FFT state. The chain slices are disjoint. */
           r = run_ranges (E, C, 4, true, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
             if (W == E)
-              return chains_group (W, out, inv, Lc, C, Llast, lo, hi, A, B);
+              return chains_group (W, out, inv, inv_count, Lc, C, Llast, lo, hi, A, B);
             Array coefficients (*W->mod->arithmetic, 2);
             mpres_set (coefficients.v, A, W->mod);
             mpres_set (coefficients.v + 1, B, W->mod);
-            return chains_group (W, out, inv, Lc, C, Llast, lo, hi,
+            return chains_group (W, out, inv, inv_count, Lc, C, Llast, lo, hi,
                                  coefficients.v, coefficients.v + 1);
           });
           if (r == EDS_RETRY)
@@ -1010,11 +1010,11 @@ prog_chains (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
               /* No helper touched factor state or overwrote its four seeds.
                  Recover with the same batches and ordering as a serial run. */
               E->mod->chain_replays++;
-              r = chains_group (E, out, inv, Lc, C, Llast, 0, C, A, B);
+              r = chains_group (E, out, inv, inv_count, Lc, C, Llast, 0, C, A, B);
             }
         }
       else
-        r = chains_group (E, out, inv, Lc, C, Llast, 0, C, A, B);
+        r = chains_group (E, out, inv, inv_count, Lc, C, Llast, 0, C, A, B);
 #else
       int ng = E->nthr;
       if (ng > 1 && C >= (size_t) (16 * ng))
@@ -1027,13 +1027,13 @@ prog_chains (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
             {
               eds_t *W = E->wk[EDS_TID];
               size_t lo = C * (size_t) g / ng, hi = C * (size_t) (g + 1) / ng;
-              chains_group (W, out, inv, Lc, C, Llast, lo, hi, A, B);
+              chains_group (W, out, inv, inv_count, Lc, C, Llast, lo, hi, A, B);
             }
           workers_merge (E);
           r = E->status;
         }
       else
-        r = chains_group (E, out, inv, Lc, C, Llast, 0, C, A, B);
+        r = chains_group (E, out, inv, inv_count, Lc, C, Llast, 0, C, A, B);
 #endif
     }
   mpres_clear (A, E->mod);
@@ -1041,9 +1041,10 @@ prog_chains (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
   return r;
 }
 
-/* out[j] = psi_{e + j step}, j < L; inv[j] = 1/out[j] if inv != NULL */
+/* out[j] = psi_{e + j step}, j < L; inv[j] = 1/out[j], j < inv_count */
 static int
-prog (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step, size_t L)
+prog_prefix (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
+             size_t L, size_t inv_count)
 {
   eds_ref A = NULL, B = NULL;
   size_t j;
@@ -1069,15 +1070,21 @@ prog (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step, size_t L)
     {
       for (j = 0; j < L; j++)
         psi_single (E, out[j], e + (int64_t) j * step);
-      if (inv != NULL)
-        return batch_inv (E, inv, out, L, "short progression");
+      if (inv_count != 0)
+        return batch_inv (E, inv, out, inv_count, "short progression");
       return EDS_OK;
     }
   if (get_coef (E, step, &A, &B) != EDS_OK)
     return E->status;
   if (E->mode == 1 || L < 64)
-    return prog_proj (E, out, inv, e, step, L, A, B);
-  return prog_chains (E, out, inv, e, step, L, A, B);
+    return prog_proj (E, out, inv, e, step, L, inv_count, A, B);
+  return prog_chains (E, out, inv, e, step, L, inv_count, A, B);
+}
+
+static int
+prog (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step, size_t L)
+{
+  return prog_prefix (E, out, inv, e, step, L, inv != NULL ? L : 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1090,6 +1097,16 @@ next_pow2 (size_t L)
   while (l < L)
     l <<= 1;
   return l;
+}
+
+static spv_size_t
+middle_length (size_t minimum)
+{
+#ifdef ECM_EDS_GW_CORE
+  return (spv_size_t) polymult_fft_size (minimum);
+#else
+  return next_pow2 (minimum);
+#endif
 }
 
 /* ---- parallel helpers (OpenMP; sequential when E->nthr == 1) ---- */
@@ -1409,6 +1426,7 @@ typedef struct
   gwarray spectrum;
   spv_size_t length;
   int cache;
+  bool reuse_home;
 } middle_source;
 
 static void
@@ -1434,7 +1452,7 @@ static void
 middle_product (eds_t *E, mpres_t *out, middle_source *source, size_t n,
                 mpres_t *kernel, size_t count)
 {
-  const size_t length = next_pow2 (n + count - 1);
+  const size_t length = middle_length (n + count - 1);
   middle_chunk (E, out, source, n, kernel, count, length);
 }
 #endif
@@ -1512,7 +1530,7 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
 {
   double t1, t2;
   int64_t c, delta, D = E->D;
-  size_t L = n + M - 1, Ls, i, k;
+  size_t L = n + M - 1, Ls, inverse_count, i, k;
   mpres_t *seq, *sinv, *bseq = NULL, *ker;
   eds_ref *a, *b;
   int r;
@@ -1560,10 +1578,15 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
       int64_t off = -c / D;
       Ls = L + (size_t) off;
       seq = vec_init (Ls, E);
-      sinv = vec_init (Ls, E);
+#ifdef ECM_EDS_GW_CORE
+      inverse_count = L;
+#else
+      inverse_count = Ls;
+#endif
+      sinv = vec_init (inverse_count, E);
       long st = cputime ();
       E->nmul_seqb -= E->nmul;
-      r = prog (E, seq, sinv, delta - (int64_t) (n - 1) * D, D, Ls);
+      r = prog_prefix (E, seq, sinv, delta - (int64_t) (n - 1) * D, D, Ls, inverse_count);
       E->nmul_seqb += E->nmul;
       E->tb_seq += elltime (st, cputime ());
       for (i = 0; i < L; i++)
@@ -1574,7 +1597,7 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
     }
   else
     {
-      Ls = L;
+      Ls = inverse_count = L;
       seq = vec_init (Ls, E);
       sinv = vec_init (Ls, E);
       bseq = vec_init (L, E);
@@ -1604,21 +1627,22 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
           goto done;
         }
       MUL (E, E->t3, E->t3, E->rawone);
-      source->coeff = vec_init (n, E);
 #ifdef ECM_EDS_GW_CORE
+      source->coeff = source->reuse_home ? T : vec_init (n, E);
       gwfft (E->mod->arithmetic, *E->t3, *E->t3);
       run_ranges (E, n, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
         for (size_t i = lo; i < hi; i++)
           {
             eds_ref u = source->coeff[i];
-            inv_R (W, u, i, n);
-            mpres_mul_read (u, u, E->t3, W->mod);
+            inv_R (W, W->t0, i, n);
+            mpres_mul_read (W->t0, W->t0, E->t3, W->mod);
             W->nmul++;
-            MUL (W, u, u, T[i]);
+            MUL (W, u, W->t0, T[i]);
           }
         return EDS_OK;
       });
 #else
+      source->coeff = vec_init (n, E);
       long kk;
 #if defined(_OPENMP) && !defined(ECM_EDS_GW_CORE)
 #pragma omp parallel for if (PAR (E, n)) num_threads (E->nthr) schedule (static)
@@ -1635,15 +1659,33 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
       workers_merge (E);
 #endif
     }
+#ifdef ECM_EDS_GW_CORE
+  /* Keep the product ratios before replacing the inverse sequence with
+     the Toeplitz kernel. Only the first L entries are read by polymult. */
+  prod_p (E, out[0], a, n);
+  run_ranges (E, M - 1, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+    for (size_t i = lo + 1; i <= hi; i++)
+      MUL (W, out[i], a[i + n - 1], sinv[i - 1]);
+    return EDS_OK;
+  });
+  run_ranges (E, L, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+    for (size_t i = lo; i < hi; i++)
+      MUL (W, sinv[i], b[i], sinv[i]);
+    return EDS_OK;
+  });
+  E->peak_res = MAX (E->peak_res, Ls + inverse_count + (bseq ? L : 0) + n + M);
+  vec_clear (bseq, L, E);
+  bseq = NULL;
+  middle_product (E, seq, source, n, sinv, M);
+  prefix_prod (E, out, M);
+  run_ranges (E, M, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+    for (size_t i = lo; i < hi; i++)
+      MUL (W, out[i], out[i], seq[i]);
+    return EDS_OK;
+  });
+#else
   ker = vec_init (L, E);
   {
-#ifdef ECM_EDS_GW_CORE
-    run_ranges (E, L, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
-      for (size_t i = lo; i < hi; i++)
-        MUL (W, ker[i], b[i], sinv[i]);
-      return EDS_OK;
-    });
-#else
     long ii;
 #if defined(_OPENMP) && !defined(ECM_EDS_GW_CORE)
 #pragma omp parallel for if (PAR (E, L)) num_threads (E->nthr) schedule (static)
@@ -1654,25 +1696,11 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
         MUL (W, ker[ii], b[ii], sinv[ii]);
       }
     workers_merge (E);
-#endif
     E->peak_res = MAX (E->peak_res, 2 * Ls + L + (bseq ? L : 0) + n + M);
     middle_product (E, out, source, n, ker, M);
     /* out_i *= P_i = prod_{j<n} a(i - j)  (a index i - j + n - 1):
        ker[0] = P_0, ker[i] = a(i+n-1)/a(i-1), then prefix products */
     prod_p (E, ker[0], a, n);
-#ifdef ECM_EDS_GW_CORE
-    run_ranges (E, M - 1, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
-      for (size_t i = lo + 1; i <= hi; i++)
-        MUL (W, ker[i], a[i + n - 1], sinv[i - 1]);
-      return EDS_OK;
-    });
-    prefix_prod (E, ker, M);
-    run_ranges (E, M, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
-      for (size_t i = lo; i < hi; i++)
-        MUL (W, out[i], out[i], ker[i]);
-      return EDS_OK;
-    });
-#else
 #if defined(_OPENMP) && !defined(ECM_EDS_GW_CORE)
 #pragma omp parallel for if (PAR (E, M)) num_threads (E->nthr) schedule (static)
 #endif
@@ -1691,14 +1719,14 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
         MUL (W, out[ii], out[ii], ker[ii]);
       }
     workers_merge (E);
-#endif
   }
+  vec_clear (ker, L, E);
+#endif
   (void) i;
   (void) k;
-  vec_clear (ker, L, E);
 done:
   vec_clear (seq, Ls, E);
-  vec_clear (sinv, Ls, E);
+  vec_clear (sinv, inverse_count, E);
   if (bseq != NULL)
     vec_clear (bseq, L, E);
   free (a);
@@ -1878,8 +1906,13 @@ build_home (eds_t *E, home_t *H)
       middle_source source = {0};
 #ifdef ECM_EDS_GW_CORE
       source.cache = f >= 5;
-#endif
+      source.reuse_home = f == 2;
+      /* The first shifted row can use the workspace before allocating
+         the destination home window. */
+      mpres_t *newT = NULL;
+#else
       mpres_t *newT = vec_init (n2, E);
+#endif
       for (ai = 1; ai <= f && E->status == EDS_OK && !stop_requested (E); ai++)
         {
           int64_t a = s * (2 * ai - f - 1);
@@ -1894,6 +1927,10 @@ build_home (eds_t *E, home_t *H)
                 get_home (E, vals, H, k0n, n2, &source);
               if (E->status == EDS_OK)
                 {
+#ifdef ECM_EDS_GW_CORE
+                  if (!newT)
+                    newT = vec_init (n2, E);
+#endif
                   long ii;
 #if defined(_OPENMP) && !defined(ECM_EDS_GW_CORE)
 #pragma omp parallel for if (PAR (E, n2)) num_threads (E->nthr) schedule (static)
@@ -1924,6 +1961,10 @@ build_home (eds_t *E, home_t *H)
                 shift (E, vals, H->T, H->n, (2 * H->k0 + 1) * h, w0, M, &source);
               if (E->status == EDS_OK)
                 {
+#ifdef ECM_EDS_GW_CORE
+                  if (!newT)
+                    newT = vec_init (n2, E);
+#endif
                   long ii;
 #if defined(_OPENMP) && !defined(ECM_EDS_GW_CORE)
 #pragma omp parallel for if (PAR (E, n2)) num_threads (E->nthr) schedule (static)
@@ -1947,10 +1988,17 @@ build_home (eds_t *E, home_t *H)
               vec_clear (vals, M, E);
             }
         }
+#ifdef ECM_EDS_GW_CORE
+      if (source.coeff != H->T)
+#endif
+        vec_clear (source.coeff, n, E);
+      middle_clear (E, &source);
+#ifdef ECM_EDS_GW_CORE
+      if (!newT)
+        break;
+#endif
       if (H->T != NULL)
         vec_clear (H->T, H->n, E);
-      vec_clear (source.coeff, n, E);
-      middle_clear (E, &source);
       H->T = newT;
       H->n = n2;
       H->k0 = k0n;
@@ -1962,6 +2010,206 @@ build_home (eds_t *E, home_t *H)
 /* ------------------------------------------------------------------ */
 /* the final shift: Theta_Z (home window) onto giant steps [ms, me)    */
 
+#ifdef ECM_EDS_GW_CORE
+static size_t
+final_lanes (size_t bits, size_t shifts, double residues)
+{
+  if (bits < 65536 || shifts < 1024 || residues < 2688)
+    return 0;
+  if (((bits <= 150000 && residues >= 32768) || (bits > 450000 && residues >= 16384)) &&
+      shifts >= 8192)
+    return 256;
+  if (residues >= (bits <= 300000 ? 4736 : 16384))
+    return 128;
+  return 64;
+}
+
+/* Four rows of interleaved recurrences share their inversions. Keep the
+   next four rows across convolution boundaries, so each block consumes
+   the same progression without restarting its scalar ladders. */
+struct final_progression
+{
+  static constexpr size_t group_min = 16, max_lanes = 256;
+  size_t lanes, total, emitted = 0, used = 0, ready = 0;
+  mpres_t *rows = NULL, *next = NULL, *inverse = NULL, *prefix = NULL;
+  mpres_t *segment = NULL, *segment_prefix = NULL;
+  eds_ref A = NULL, B = NULL;
+
+  int start (eds_t *E, int64_t e, int64_t D)
+  {
+    size_t width = 4 * lanes;
+    rows = vec_init (width, E);
+    next = vec_init (width, E);
+    inverse = vec_init (width, E);
+    prefix = vec_init (width, E);
+    if (mpz_sizeinbase (E->N, 2) > 300000 &&
+        E->mod->context->pm.max_num_threads > 1)
+      {
+        segment = vec_init (lanes / group_min, E);
+        segment_prefix = vec_init (lanes / group_min, E);
+      }
+    int r = prog (E, rows, NULL, e, D, width);
+    return r == EDS_OK ? get_coef (E, (int64_t) lanes * D, &A, &B) : r;
+  }
+
+  int prepare (eds_t *E)
+  {
+    size_t width = 4 * lanes, count = MIN (width, total - emitted);
+    size_t following = MIN (width, total - emitted - count);
+    auto compute_rows = [&] (eds_t *W, size_t lo, size_t hi) {
+      if (following == 0)
+        return;
+      Array coefficients (*W->mod->arithmetic, 2);
+      mpres_set (coefficients.v, A, W->mod);
+      mpres_set (coefficients.v + 1, B, W->mod);
+      for (size_t lane = lo; lane < hi; ++lane)
+        {
+          eds_ref a = rows[lane + lanes], b = rows[lane + 2 * lanes];
+          eds_ref c = rows[lane + 3 * lanes];
+          for (size_t i = lane; i < following; i += lanes)
+            {
+              MUL (W, W->t0, c, a);
+              SQR (W, W->t1, b);
+              DIFF_PROD (W, W->t2, W->t0, coefficients.v, W->t1,
+                         coefficients.v + 1, W->t1);
+              MUL (W, next[i], W->t2, inverse[i]);
+              a = b;
+              b = c;
+              c = next[i];
+            }
+        }
+    };
+    auto gather = [&] (size_t lo, size_t hi, size_t *indices) {
+      size_t size = 0;
+      for (size_t row = 0; row < count; row += lanes)
+        for (size_t lane = lo; lane < hi && row + lane < count; ++lane)
+          indices[size++] = row + lane;
+      return size;
+    };
+    auto advance = [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+      std::array<size_t, 4 * max_lanes> index;
+      std::array<eds_ref, 4 * max_lanes> src, dst;
+      size_t size = gather (lo, hi, index.data ());
+      for (size_t i = 0; i < size; ++i)
+        {
+          src[i] = rows[index[i]];
+          dst[i] = inverse[index[i]];
+        }
+      int r = batch_inv_p (W, dst.data (), src.data (), size, prefix + 4 * lo,
+                           "final interleaved progression");
+      if (r == EDS_OK)
+        compute_rows (W, lo, hi);
+      return r;
+    };
+    int r = EDS_RETRY;
+    if (E->dead->n == 0 && segment != NULL)
+      {
+        size_t groups = MIN ((size_t) E->mod->context->pm.max_num_threads, lanes / group_min);
+        std::array<eds_ref, max_lanes / group_min> totals, inv_totals;
+        run_ranges (E, lanes, group_min, false, [&] (eds_t *W, size_t lo, size_t hi, size_t group) {
+          std::array<size_t, 4 * max_lanes> index;
+          size_t size = gather (lo, hi, index.data ());
+          mpres_t *p = prefix + 4 * lo;
+          if (size)
+            {
+              mpres_set (p[0], rows[index[0]], W->mod);
+              for (size_t i = 1; i < size; ++i)
+                MUL (W, p[i], p[i - 1], rows[index[i]]);
+            }
+          totals[group] = size ? p[size - 1] : E->one;
+          inv_totals[group] = segment[group];
+          return EDS_OK;
+        });
+        /* A single inverse of the segment products supplies all helpers.
+           On a nonunit, replay smaller batches for factor recovery. */
+        if (batch_inv_p (E, inv_totals.data (), totals.data (), groups, segment_prefix, NULL) == EDS_OK)
+          r = run_ranges (E, lanes, group_min, false, [&] (eds_t *W, size_t lo, size_t hi, size_t group) {
+            std::array<size_t, 4 * max_lanes> index;
+            size_t size = gather (lo, hi, index.data ());
+            mpres_t *p = prefix + 4 * lo;
+            if (size)
+              {
+                mpres_set (W->t0, segment[group], W->mod);
+                for (size_t i = size - 1; i > 0; --i)
+                  {
+                    MUL (W, W->t1, W->t0, rows[index[i]]);
+                    MUL (W, inverse[index[i]], W->t0, p[i - 1]);
+                    residue_swap (W->t0, W->t1);
+                  }
+                mpres_set (inverse[index[0]], W->t0, W->mod);
+              }
+            compute_rows (W, lo, hi);
+            return EDS_OK;
+          });
+      }
+    else if (E->dead->n == 0)
+      r = run_ranges (E, lanes, group_min, true, advance);
+    if (r == EDS_RETRY)
+      {
+        E->mod->chain_replays++;
+        r = EDS_OK;
+        for (size_t lo = 0; lo < lanes && r == EDS_OK; lo += group_min)
+          r = advance (E, lo, MIN (lo + group_min, lanes), 0);
+      }
+    if (r == EDS_OK)
+      {
+        ready = count;
+        used = 0;
+        E->seqterms += following;
+      }
+    return r;
+  }
+
+  int take_kernel (eds_t *E, mpres_t *out, size_t count, mpres_t *lag, size_t delay)
+  {
+    for (size_t i = 0; i < count || emitted < delay;)
+      {
+        if (used == ready)
+          {
+            if (stop_requested (E))
+              return EDS_STOP;
+            int r = prepare (E);
+            if (r != EDS_OK)
+              return r;
+          }
+        size_t pos = emitted % delay;
+        size_t length = MIN (delay - pos, ready - used);
+        if (emitted < delay)
+          for (size_t j = 0; j < length; ++j)
+            residue_swap (lag[pos + j], inverse[used + j]);
+        else
+          {
+            length = MIN (length, count - i);
+            run_ranges (E, length, 32, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+              for (size_t j = lo; j < hi; ++j)
+                {
+                  MUL (W, out[i + j], rows[used + j], lag[pos + j]);
+                  residue_swap (lag[pos + j], inverse[used + j]);
+                }
+              return EDS_OK;
+            });
+            i += length;
+          }
+        used += length;
+        emitted += length;
+        if (used == ready)
+          std::swap (rows, next);
+      }
+    return EDS_OK;
+  }
+
+  void clear (eds_t *E)
+  {
+    vec_clear (rows, 4 * lanes, E);
+    vec_clear (next, 4 * lanes, E);
+    vec_clear (inverse, 4 * lanes, E);
+    vec_clear (prefix, 4 * lanes, E);
+    vec_clear (segment, lanes / group_min, E);
+    vec_clear (segment_prefix, lanes / group_min, E);
+  }
+};
+#endif
+
 /* acc *= prod_{m in [ms, me)} Theta_Z[(2m+1)h] (up to units), ms >= k0+n.
    Blocks of Mb = l - n + 1 giant steps share the transform of u. */
 static int
@@ -1972,7 +2220,10 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
   int64_t D = E->D, s0, jbase;
   mpres_t *u, *A, *IA, *ker, *y;
 #ifdef ECM_EDS_GW_CORE
-  middle_source source = {NULL, NULL, 0, 0};
+  middle_source source = {};
+  size_t shifts = (size_t) (me - ms);
+  final_progression stream{E->mod->final_lanes, shifts + 2 * n - 1};
+  mpres_t *lag = NULL;
   long st;
 #else
   mpzspv_t Uh = NULL, Kv = NULL;
@@ -1990,11 +2241,13 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
     Mmax = (size_t) (me - ms);
   W = Mmax + 2 * n - 1;          /* sequence window per block */
   u = vec_init (n, E);
+#ifndef ECM_EDS_GW_CORE
   A = vec_init (W, E);
   IA = vec_init (W, E);
   ker = vec_init (Mmax + n - 1, E);
   y = vec_init (Mmax, E);
   E->peak_res = MAX (E->peak_res, n + 2 * W + (Mmax + n - 1) + Mmax);
+#endif
   /* u_k = T_k / R_k  (constants dropped) */
   {
 #ifdef ECM_EDS_GW_CORE
@@ -2023,8 +2276,27 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
   }
   (void) k;
 #ifdef ECM_EDS_GW_CORE
+  vec_clear (H->T, n, E);
+  H->T = NULL;
+  if (stream.lanes)
+    {
+      outputf (OUTPUT_VERBOSE, "EDS GWNUM: final progression with %u interleaved lanes\n",
+               (unsigned int) stream.lanes);
+      A = IA = NULL;
+      lag = vec_init (n, E);
+      ker = vec_init (Mmax + n - 1, E);
+      E->peak_res = MAX (E->peak_res, 3 * n + 2 * Mmax - 1 + 16 * stream.lanes);
+    }
+  else
+    {
+      A = vec_init (W, E);
+      IA = vec_init (W, E);
+      ker = IA;
+      E->peak_res = MAX (E->peak_res, n + 2 * W + Mmax);
+    }
+  y = vec_init (Mmax, E);
   source.coeff = u;
-  source.cache = me - ms >= 2 * (int64_t) (l - n + 1);
+  source.cache = E->mod->final_cache;
 #else
   if (E->mpzspm != NULL)
     {
@@ -2050,57 +2322,72 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       L = n + Mb - 1;
       jbase = s0 - H->k0 - (int64_t) n + 1;
       st = cputime ();
-      if (!firstblock)
-        {
-          /* keep the last 2n-1 entries of the previous block */
-          size_t keep = 2 * n - 1, off = have - keep;
-          for (i = 0; i < keep; i++)
-            {
-              residue_swap (A[i], A[i + off]);
-              residue_swap (IA[i], IA[i + off]);
-            }
 #ifdef ECM_EDS_GW_CORE
-          /* The next Toeplitz kernel shares its first n-1 coefficients
-             with the previous tail. polymult leaves those gwnums usable. */
-          kernel_start = n - 1;
-          for (i = 0; i < kernel_start; i++)
-            residue_swap (ker[i], ker[i + off]);
-#endif
-          have = keep;
-        }
-      /* need entries [0, Mb + 2n - 1) */
-      if (have < Mb + 2 * n - 1)
+      if (stream.lanes)
         {
-          size_t need = Mb + 2 * n - 1 - have;
-          r = prog (E, A + have, IA + have, (jbase + (int64_t) have) * D, D,
-                    need);
-          have += need;
+          if (firstblock)
+            r = stream.start (E, jbase * D, D);
+          else
+            {
+              kernel_start = n - 1;
+              for (i = 0; i < kernel_start; ++i)
+                residue_swap (ker[i], ker[i + Mmax]);
+            }
+          if (r == EDS_OK)
+            r = stream.take_kernel (E, ker + kernel_start, L - kernel_start, lag, n);
+        }
+      else
+#endif
+        {
+          if (!firstblock)
+            {
+              /* keep the last 2n-1 entries of the previous block */
+              size_t keep = 2 * n - 1, off = have - keep;
+              for (i = 0; i < keep; i++)
+                {
+                  residue_swap (A[i], A[i + off]);
+                  residue_swap (IA[i], IA[i + off]);
+                }
+#ifdef ECM_EDS_GW_CORE
+              /* The inverse window holds the shared kernel tail. */
+              kernel_start = n - 1;
+#endif
+              have = keep;
+            }
+          /* need entries [0, Mb + 2n - 1) */
+          if (have < Mb + 2 * n - 1)
+            {
+              size_t need = Mb + 2 * n - 1 - have;
+              r = prog (E, A + have, IA + have, (jbase + (int64_t) have) * D, D,
+                        need);
+              have += need;
+            }
+          if (r != EDS_OK)
+            break;
+#ifdef ECM_EDS_GW_CORE
+          run_ranges (E, L - kernel_start, 256, false,
+                      [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+            for (size_t ii = lo + kernel_start; ii < hi + kernel_start; ii++)
+              MUL (W, ker[ii], A[ii + n], IA[ii]);
+            return EDS_OK;
+          });
+#else
+          long ii;
+#if defined(_OPENMP) && !defined(ECM_EDS_GW_CORE)
+#pragma omp parallel for if (PAR (E, L)) num_threads (E->nthr) schedule (static)
+#endif
+          for (ii = (long) kernel_start; ii < (long) L; ii++)
+            {
+              eds_t *W = WK (E);
+              MUL (W, ker[ii], A[ii + n], IA[ii]);
+              norm (ker[ii], W);
+            }
+          workers_merge (E);
+#endif
         }
       firstblock = 0;
       if (r != EDS_OK)
         break;
-      {
-#ifdef ECM_EDS_GW_CORE
-        run_ranges (E, L - kernel_start, 256, false,
-                    [&] (eds_t *W, size_t lo, size_t hi, size_t) {
-          for (size_t ii = lo + kernel_start; ii < hi + kernel_start; ii++)
-            MUL (W, ker[ii], A[ii + n], IA[ii]);
-          return EDS_OK;
-        });
-#else
-        long ii;
-#if defined(_OPENMP) && !defined(ECM_EDS_GW_CORE)
-#pragma omp parallel for if (PAR (E, L)) num_threads (E->nthr) schedule (static)
-#endif
-        for (ii = (long) kernel_start; ii < (long) L; ii++)
-          {
-            eds_t *W = WK (E);
-            MUL (W, ker[ii], A[ii + n], IA[ii]);
-            norm (ker[ii], W);
-          }
-        workers_merge (E);
-#endif
-      }
       *t_seq += elltime (st, cputime ());
       st = cputime ();
 #ifdef ECM_EDS_GW_CORE
@@ -2136,6 +2423,10 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       *t_seq += elltime (st, cputime ());
     }
 #ifdef ECM_EDS_GW_CORE
+  stream.clear (E);
+  vec_clear (lag, n, E);
+  if (stream.lanes)
+    vec_clear (ker, Mmax + n - 1, E);
   middle_clear (E, &source);
 #else
   if (Uh != NULL)
@@ -2147,7 +2438,9 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
   vec_clear (u, n, E);
   vec_clear (A, W, E);
   vec_clear (IA, W, E);
+#ifndef ECM_EDS_GW_CORE
   vec_clear (ker, Mmax + n - 1, E);
+#endif
   vec_clear (y, Mmax, E);
   return r == EDS_OK ? E->status : r;
 }
@@ -2331,7 +2624,7 @@ eds_clear (eds_t *E)
 /* ------------------------------------------------------------------ */
 /* parameter choice                                                    */
 
-/* the largest NTT length used by the build for D (power of 2) */
+/* The largest convolution length used by the home build for D. */
 static spv_size_t
 build_max_len (int64_t D)
 {
@@ -2344,8 +2637,7 @@ build_max_len (int64_t D)
       if (n > 1)
         {
           size_t L = n + n2 + 2;     /* shift n -> about n2 + 2 targets */
-          if (next_pow2 (L) > lmax)
-            lmax = next_pow2 (L);
+          lmax = MAX (lmax, middle_length (L));
         }
       n = n2;
     }
@@ -2367,12 +2659,37 @@ typedef struct
   double t_mul;        /* seconds per mulmod */
   double bits;         /* bits of N */
   double resbytes;     /* bytes per residue */
+#ifdef ECM_EDS_GW_CORE
+  double spectrum_bytes; /* bytes per pretransformed coefficient */
+  spv_size_t preferred_length;
+  std::vector<std::pair<double, int64_t>> *ranked_wheels;
+#endif
   double maxbytes;     /* memory limit (0: none) */
   double lmax;         /* longest final NTT (0: none; the GPU's otherwise) */
   double phimin;       /* smallest phi(D) (0: none) */
   double phimax;       /* largest phi(D) (0: none) */
   int gpu;             /* the GPU's cost model (eds_gpu_step) */
 } eds_model_t;
+
+#ifdef ECM_EDS_GW_CORE
+static double
+final_gw_bytes (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
+{
+  double M = MIN ((double) l - phi + 1.0, (double) K);
+  size_t lanes = final_lanes ((size_t) mo->bits, (size_t) K, mo->maxbytes / mo->resbytes);
+  double final = lanes ? 2.0 * M + 4.0 * phi + 16.0 * lanes : 3.0 * M + 6.0 * phi;
+  return (640.0 + final) * mo->resbytes;
+}
+
+static bool
+reuse_final_spectrum (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
+{
+  if ((double) K < 2.0 * ((double) l - phi + 1.0))
+    return false;
+  return mo->bits <= 300000 ||
+         final_gw_bytes (mo, phi, K, l) + (double) l * mo->spectrum_bytes <= mo->maxbytes;
+}
+#endif
 
 #ifndef ECM_EDS_GW_CORE
 static double
@@ -2394,8 +2711,10 @@ eds_final_cost (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
     return 0.;
   nb = ceil ((double) K / Mb);
 #ifdef ECM_EDS_GW_CORE
+  double transforms = (mo->bits > 300000 && nb >= 2.0 &&
+                       !reuse_final_spectrum (mo, phi, K, l)) ? 1.4 : 1.0;
   return mo->t_mul * (13.0 * ((double) K + 2.0 * phi)
-           + nb * (3.0 * phi + 2500.0 + 0.65 * (double) l * log2 ((double) l) / 4.0));
+           + nb * (3.0 * phi + 2500.0 + transforms * 0.65 * (double) l * log2 ((double) l) / 4.0));
 #else
   return mo->t_mul * (EDS_CS * ((double) K + 2.0 * phi)
                       + EDS_CI * ((double) K + nb * phi) + EDS_CO * (double) K)
@@ -2454,16 +2773,21 @@ direct_middle (int64_t phi, int64_t K)
 /* The peak includes the fixed CRT context and the larger of build or final
    working sets. The fixed part matters much more at wide moduli. */
 static double
-eds_mem (eds_model_t *mo, int64_t phi, spv_size_t l, spv_size_t lb, int direct)
+eds_mem (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l, spv_size_t lb, int direct)
 {
-  double Mmax = (double) l - (double) phi + 1.0;
 #ifdef ECM_EDS_GW_CORE
   (void) direct;
-  /* Include the prepared source, build/final vectors and progression
-     scratch. The library scratch and context are reserved separately. */
-  return mo->resbytes * (640.0 + MAX (4.0 * Mmax + 9.0 * phi + 2.0 * l,
-                                    18.0 * phi + 2.0 * lb));
+  (void) lb;
+  /* The last home level has one shift of at most phi+2 terms, with
+     n=phi/2. It keeps at most 3*(n+M-1) sequence terms or
+     3*n+2*M-2 with overlap, plus IF, the source and the shifted row.
+     Earlier levels use smaller rows even when caching the spectrum. */
+  double spectrum = reuse_final_spectrum (mo, phi, K, l) ? (double) l * mo->spectrum_bytes : 0.0;
+  double build = ((phi % 4 == 0) ? 6.0 : 7.0) * phi + 32.0;
+  return MAX (final_gw_bytes (mo, phi, K, l) + spectrum, (640.0 + build) * mo->resbytes);
 #else
+  (void) K;
+  double Mmax = (double) l - (double) phi + 1.0;
   double nv = 2.0;
   double fin, bld, primes, dit, dif, fixed;
   double seeds = EDS_SEED_LEVELS * sizeof (eds_seed_block)
@@ -2498,9 +2822,23 @@ static spv_size_t
 eds_choose_l (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t lb,
               double *cost)
 {
-  spv_size_t l0 = next_pow2 ((size_t) (phi + 2)), l, lmax = l0, best = 0;
+  spv_size_t l0 = middle_length ((size_t) (phi + 2)), l, lmax = l0, best = 0;
   spv_size_t ltop = (spv_size_t) 1 << 28;
   double bc = 0;
+#ifdef ECM_EDS_GW_CORE
+  if (mo->preferred_length)
+    {
+      l = mo->preferred_length;
+      if (direct_middle (phi, K) ? l != 64 :
+          l < l0 || middle_length (l) != l || l > ltop ||
+          (mo->lmax > 0 && (double) l > mo->lmax))
+        return 0;
+      if (lb > ltop || (mo->lmax > 0 && (double) lb > mo->lmax))
+        return 0;
+      *cost = eds_final_cost (mo, phi, K, l);
+      return l;
+    }
+#endif
   if (!mo->gpu && direct_middle (phi, K))
     {
       *cost = mo->t_mul * (double) K * (EDS_CS + (double) phi);
@@ -2527,11 +2865,21 @@ eds_choose_l (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t lb,
     }
   if (lb > ltop)
     return 0;
-  for (l = l0; l <= ltop; l <<= 1)
+  for (l = l0; l <= ltop; l = middle_length (l + 1))
     {
       double c = eds_final_cost (mo, phi, K, l);
-      if (l != l0 && mo->maxbytes > 0 && eds_mem (mo, phi, l, lb, 0) > mo->maxbytes)
+#ifdef ECM_EDS_GW_CORE
+      /* A larger single convolution may drop the prepared spectrum. */
+      if (mo->maxbytes > 0 && eds_mem (mo, phi, K, l, lb, 0) > mo->maxbytes)
+        {
+          if ((int64_t) (l - phi + 1) >= K)
+            break;
+          continue;
+        }
+#else
+      if (l != l0 && mo->maxbytes > 0 && eds_mem (mo, phi, K, l, lb, 0) > mo->maxbytes)
         break;
+#endif
       lmax = l;
       if (best == 0 || c < bc)
         {
@@ -2541,9 +2889,13 @@ eds_choose_l (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t lb,
       if ((int64_t) (l - phi + 1) >= K)
         break;
     }
-  /* within EDS_TIE of the cheapest, prefer the smallest l (least memory) */
-  for (l = l0; l <= lmax; l <<= 1)
+  /* Within EDS_TIE of the cheapest, prefer the smallest l. */
+  for (l = l0; best != 0 && l <= lmax; l = middle_length (l + 1))
     {
+#ifdef ECM_EDS_GW_CORE
+      if (mo->maxbytes > 0 && eds_mem (mo, phi, K, l, lb, 0) > mo->maxbytes)
+        continue;
+#endif
       double c = eds_final_cost (mo, phi, K, l);
       if (c <= bc * (1.0 + EDS_TIE))
         {
@@ -2610,7 +2962,7 @@ eds_total_cost (eds_model_t *mo, int64_t D, mpz_t B2min, mpz_t B2,
   l = eds_choose_l (mo, phi, K > 0 ? K : 1, lb, &cf);
   *lout = l;
   if (!l || (mo->maxbytes > 0 &&
-             eds_mem (mo, phi, l, lb, !mo->gpu && direct_middle (phi, K)) > mo->maxbytes))
+             eds_mem (mo, phi, K, l, lb, !mo->gpu && direct_middle (phi, K)) > mo->maxbytes))
     return 1e300;
   if (mo->gpu)
     return eds_gpu_build (mo, phi) + cf;
@@ -2645,6 +2997,10 @@ eds_best_D (eds_model_t *mo, mpz_t B2min, mpz_t B2, int64_t *Dbest,
         goto candidates;
       if (climit <= 0.)
         {
+#ifdef ECM_EDS_GW_CORE
+          if (mo->ranked_wheels)
+            mo->ranked_wheels->emplace_back (c, D);
+#endif
           if (*Dbest == 0 || c < *cbest)
             {
               *Dbest = D;
@@ -2654,7 +3010,7 @@ eds_best_D (eds_model_t *mo, mpz_t B2min, mpz_t B2, int64_t *Dbest,
       else if (c <= climit)
         {
           int64_t K = MAX (0, a1 + 1 - MAX (a0, window ((size_t) phi) + phi));
-          double m = eds_mem (mo, phi, l, build_max_len (D), !mo->gpu && direct_middle (phi, K));
+          double m = eds_mem (mo, phi, K, l, build_max_len (D), !mo->gpu && direct_middle (phi, K));
           if (*Dbest == 0 || m < *mbest || (m == *mbest && c < *cbest))
             {
               *Dbest = D;
@@ -2695,6 +3051,10 @@ typedef struct
   int64_t D, phi, zmax, m0, m1, kn;
   spv_size_t l, lb;
   int direct;
+#ifdef ECM_EDS_GW_CORE
+  size_t lanes;
+  bool cache;
+#endif
   double t_mul, cost, mem;
 } eds_plan_t;
 
@@ -2725,6 +3085,9 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
   mo->bits = (double) mpz_sizeinbase (modulus->orig_modulus, 2);
 #ifdef ECM_EDS_GW_CORE
   mo->resbytes = modulus->residue_bytes;
+  mo->spectrum_bytes = modulus->spectrum_bytes > 0 ? modulus->spectrum_bytes : mo->resbytes;
+  mo->preferred_length = modulus->preferred_length;
+  mo->ranked_wheels = modulus->ranked_wheels;
 #else
   mo->resbytes = (double) ((mpz_size (modulus->orig_modulus) + 1)
                            * sizeof (mp_limb_t) + 32);
@@ -2771,8 +3134,13 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
   pl->t_mul = mo->t_mul;
   pl->cost = bestc;
   pl->lb = build_max_len (D);
-  pl->direct = !mo->gpu && direct_middle (pl->phi, MAX (0, m1 + 1 - MAX (m0, pl->kn)));
-  pl->mem = eds_mem (mo, pl->phi, l, pl->lb, pl->direct);
+  int64_t K = MAX (0, m1 + 1 - MAX (m0, pl->kn));
+#ifdef ECM_EDS_GW_CORE
+  pl->lanes = final_lanes ((size_t) mo->bits, (size_t) K, mo->maxbytes / mo->resbytes);
+  pl->cache = reuse_final_spectrum (mo, pl->phi, K, l);
+#endif
+  pl->direct = !mo->gpu && direct_middle (pl->phi, K);
+  pl->mem = eds_mem (mo, pl->phi, K, l, pl->lb, pl->direct);
   pl->l = l;
   return 0;
 }
@@ -2799,6 +3167,8 @@ eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
   wt0 = realtime ();
 #ifdef ECM_EDS_GW_CORE
   *pl = *static_cast<const eds_plan_t *> (modulus->plan);
+  modulus->final_lanes = pl->lanes;
+  modulus->final_cache = pl->cache;
   (void) Dopt;
   (void) maxmem;
 #else

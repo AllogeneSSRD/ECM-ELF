@@ -22,6 +22,8 @@ struct Plugin {
     const ecm_gw_stage2_api_v6* api_v6{};
     const ecm_gw_fft_api* fft{};
     ecm_gw_eds_run_fn eds{};
+    ecm_gw_eds_search_fn eds_search{};
+    ecm_gw_eds_run_plan_fn eds_run_plan{};
     std::string error;
 #ifdef _WIN32
     Plugin() {
@@ -32,6 +34,8 @@ struct Plugin {
         module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) { error = "Cannot load adjacent gwnum.dll, Windows error " + std::to_string(GetLastError()); return; }
         eds = reinterpret_cast<ecm_gw_eds_run_fn>(GetProcAddress(module, "ecm_gw_eds_run_v1"));
+        eds_search=reinterpret_cast<ecm_gw_eds_search_fn>(GetProcAddress(module,"ecm_gw_eds_search_v2"));
+        eds_run_plan=reinterpret_cast<ecm_gw_eds_run_plan_fn>(GetProcAddress(module,"ecm_gw_eds_run_plan_v2"));
         auto get = reinterpret_cast<ecm_gw_stage2_get_api_fn>(GetProcAddress(module, "ecm_gw_stage2_get_api"));
         auto table = get ? get(1) : nullptr;
         if (!table || table->abi != 1 || table->size < sizeof(*table) || !table->version ||
@@ -94,6 +98,25 @@ const char* eds_load_error() {
     if (const auto missing=load_error()) return missing;
     return plugin().eds ? nullptr : "gwnum.dll lacks the GWNUM EDS-BGS v1 entry point";
 }
+bool eds_tuning_available() { return !eds_load_error() && plugin().eds_search && plugin().eds_run_plan; }
+
+std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,const Options& o) {
+    if(!eds_tuning_available())return {};
+    const auto words=word_count(n);
+    auto modulus=encode(n,words);
+    const unsigned limit=o.tune_candidate_limit?o.tune_candidate_limit:3;
+    if(limit>max_tune_candidates)throw std::invalid_argument("Invalid GWNUM EDS candidate limit");
+    const ecm_gw_stage2_request_v6 request{{{words,o.threads,0,b1,b2,o.d,o.exponent,o.memory_mib,
+        modulus.data(),nullptr,nullptr,o.stop},automatic_tree,limit,0},o.fft_layouts.data(),
+        static_cast<uint32_t>(o.fft_layouts.size())};
+    std::vector<ecm_gw_eds_tune_plan> plans(limit);
+    char error[512]{};
+    const int count=plugin().eds_search(&request,plans.data(),limit,error,sizeof(error));
+    if(count<0)throw std::runtime_error(error[0]?error:"GWNUM EDS planning failed");
+    if(static_cast<unsigned>(count)>limit)throw std::runtime_error("Invalid GWNUM EDS candidate count");
+    plans.resize(count);
+    return plans;
+}
 
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr a24,
                          uint64_t lower, uint64_t upper, const Options& o, ecm_gw_eds_stats& stats) {
@@ -106,7 +129,15 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr
     const ecm_gw_stage2_request request{words,o.threads,o.check,lower,upper,o.d,o.exponent,
         o.memory_mib,modulus.data(),point.data(),curve.data(),o.stop};
     char error[512]{};
-    const auto rc=plugin().eds(&request,output.data(),&stats,error,sizeof(error));
+    int rc;
+    if(plugin().eds_run_plan && (o.eds_length || !o.fft_layouts.empty())) {
+        const ecm_gw_stage2_request_v6 planned{{request,automatic_tree,0,0},o.fft_layouts.data(),
+                                               static_cast<uint32_t>(o.fft_layouts.size())};
+        rc=plugin().eds_run_plan(&planned,o.eds_length,output.data(),&stats,error,sizeof(error));
+    } else {
+        if(o.eds_length)throw std::runtime_error("This gwnum.dll cannot execute an EDS tune plan");
+        rc=plugin().eds(&request,output.data(),&stats,error,sizeof(error));
+    }
     if (rc<0) throw std::runtime_error(error[0]?error:"GWNUM EDS calculation failed");
     if (rc==ECM_EDS_FACTOR) mpz_import(factor,words,-1,4,0,0,output.data());
     if (rc>ECM_EDS_STOPPED) throw std::runtime_error("Invalid GWNUM EDS result");

@@ -1129,9 +1129,9 @@ checkpoint_legacy_file = ""
 cpu_backend = "auto"
 ```
 
-类型 `string` · 范围 `[auto|gwpoly|ntt|plain]` · Worker 覆盖 `[worker.N] cpu_backend` · 级别 `高级`。
+类型 `string` · 范围 `[auto|gwpoly|eds-gw|ntt|plain]` · Worker 覆盖 `[worker.N] cpu_backend` · 级别 `高级`。
 
-Edwards CPU 续算的算术后端。auto 优先使用 GWNUM/polymult，其次是 libecm。命令行 --backend 可覆盖。
+Edwards CPU 续算的算术后端。auto 在相同 B2 与内存预算下比较 GWNUM 乘积树和 EDS-GW，再按合格的整曲线计时择优。有 GWNUM 时从乘积树开始，没有 GWNUM 时使用 libecm。命令行 --backend 可覆盖。
 
 <a id="stage2_cpu_memory_mib"></a>
 
@@ -1155,7 +1155,7 @@ cpu_tune_candidates = 5
 
 类型 `u64` · 范围 `[1,16]` · Worker 覆盖 `[worker.N] cpu_tune_candidates` · 级别 `高级`。
 
-一个 GWNUM Stage2 条件最多比较的计划数，包含默认计划、备选 D 和 F 树布局。1 只保留默认计划。ABI 4 最多提供三个 D。命令行 --cpu-tune-candidates 可覆盖。
+同一条件下每个 CPU Stage2 后端最多比较的计划数。GWNUM 乘积树比较 D 和 F 树布局，EDS-GW 比较 D 和 polymult 长度。1 表示每个可用后端各保留一个计划。乘积树 ABI 4 最多提供三个 D。命令行 --cpu-tune-candidates 可覆盖。
 
 <a id="stage2_cpu_tune_dense_d"></a>
 
@@ -1646,7 +1646,7 @@ stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"
 
 类型 `string` · 范围 `[gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list]` · Worker 覆盖 `[worker.N] stage2_algorithm` · 级别 `常用`。
 
-统一 Stage2 在 device 为 auto 时按任务选型。按存档实际模数位宽从左到右匹配，含下界、不含上界，[] 匹配任意位宽。CPU 规则要求 Edwards；gwnum 使用 GWNUM/polymult，cpu-ntt 和 cpu-plain 使用 libecm，cpu 读取 cpu_backend。gpu 读取 stage2_gpu_backend。CUDA 输入上限为 65536 位，OpenCL 为 16384 位。
+统一 Stage2 在 device 为 auto 时按任务选型。按存档实际模数位宽从左到右匹配，含下界、不含上界，[] 匹配任意位宽。CPU 规则要求 Edwards。gwnum 要求 GWNUM DLL，可按 cpu_backend 使用 auto 或 eds-gw，默认计划为 gwpoly。cpu-ntt 和 cpu-plain 使用 libecm，cpu 读取 cpu_backend，gpu 读取 stage2_gpu_backend。CUDA 输入上限为 65536 位，OpenCL 为 16384 位。
 
 ### stage2_cpu_threads
 
@@ -1808,7 +1808,7 @@ tune_runtime_enabled = true
 
 类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] tune_runtime_enabled` · 级别 `高级`。
 
-CUDA Stage1 NTT 在生产前补测缺失位宽，关闭时只读选型。Stage2 CUDA 按设备、环境与执行形状累计通过检查的无因子生产计时。完全相同参数合并为一条 matrix 记录，保存 repeats、平均耗时和样本标准差，包含较慢观察。行内版本与 UTC 更新时间仅记录来源，程序升级保留兼容计时。model 选型优先试跑合法梅森承载，再比较普通路径和有希望的 D。达到 tune_min_repeats 后采用实测最快均值。B1 不限制 CUDA 成本复用。CPU GWNUM 把耗时写入 [cpu_stage2] 矩阵。预检确认 FFT 和 F 树方案一致时，可跨位宽和内存预算复用。写入使用共享锁和原子替换，缓存失败不影响已完成的曲线。false 关闭单曲线试跑、采集和写回，CPU 仍可只读复用合格记录。双槽队列由 curve_concurrency 控制。OpenCL 固定几何，在 opencl_tune_file 中学习点计划。
+CUDA Stage1 NTT 在生产前补测缺失位宽，关闭时只读选型。Stage2 CUDA 按设备、环境与执行形状累计通过检查的无因子生产计时。完全相同参数合并为一条 matrix 记录，保存 repeats、平均耗时和样本标准差，包含较慢观察。行内版本与 UTC 更新时间仅记录来源，程序升级保留兼容计时。model 选型优先试跑合法梅森承载，再比较普通路径和有希望的 D。达到 tune_min_repeats 后采用实测最快均值。B1 不限制 CUDA 成本复用。CPU 在 [cpu_stage2] 分别记录乘积树和 EDS-GW 的耗时。auto 在同一 B2 下比较两个后端。乘积树在预检一致时可跨位宽和预算复用，EDS-GW 按位宽与递推方案匹配。写入使用共享锁和原子替换，缓存失败不影响已完成的曲线。false 关闭单曲线试跑、采集和写回，CPU 仍可只读复用合格记录。双槽队列由 curve_concurrency 控制。OpenCL 固定几何，在 opencl_tune_file 中学习点计划。
 
 <a id="stage2_tune_runtime_samples"></a>
 

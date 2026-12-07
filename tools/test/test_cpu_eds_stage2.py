@@ -117,10 +117,13 @@ def main():
     if args.backend == "eds":
         assert b", 1 home spectrum reuses" in reused, reused
     else:
-        single = run("shared_gw_spectrum", clean, 10**6, "--d", 210, "--gw-check")
+        # Keep several full chunks even when the planner can select mixed
+        # radix lengths and fit a short interval in a single convolution.
+        single = run("shared_gw_spectrum", clean, 10**7, "--d", 210, "--gw-check", "--memory-mib", 8)
         details = rows[-1][1][0]["stage2-engine"]
         assert details["checked-values"] > 0 and details["spectrum-reuses"] > 0, details
-        multiple = run("parallel_gw_spectrum", clean, 10**6, "--d", 210, "--gw-check", "--threads", 4)
+        multiple = run("parallel_gw_spectrum", clean, 10**7, "--d", 210, "--gw-check",
+                       "--memory-mib", 8, "--threads", 4)
         parallel = rows[-1][1][0]["stage2-engine"]
         assert parallel["polymult-length"] == details["polymult-length"]
         assert parallel["checked-values"] == details["checked-values"]
@@ -143,6 +146,13 @@ def main():
         recovered = run("parallel_chain_nonunit_replay", factor, "26670-120000", "--d", 210,
                         "--threads", 4, status="F", factor_value=10007)
         assert re.search(rb", [1-9][0-9]* serial replays", recovered), recovered
+        stream_factor = root / "stream-factor.save"
+        save_point(stream_factor, 10007 * ((1 << 65537) - 1), 20)
+        streamed = run("wide_stream_factor", stream_factor, "26670-250000", "--d", 210,
+                       "--gw-check", "--threads", 4, "--memory-mib", 256, status="F", factor_value=10007)
+        assert b"interleaved lanes" in streamed, streamed
+        stream = rows[-1][1][0]["stage2-engine"]
+        assert stream["checked-values"] >= 4, stream
     run("padding", factor, 100, "--d", 30, status="F", factor_value=10007)
     run("wheel_prime", factor, "100-134", "--d", 254, status="F", factor_value=10007)
     run("past_factor", factor, "320-370", "--d", 30)

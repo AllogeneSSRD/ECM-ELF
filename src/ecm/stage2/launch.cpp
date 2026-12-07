@@ -26,14 +26,18 @@ struct Candidate {
 
 Candidate choose_algorithm(const std::vector<ecm_stage2::AlgorithmRule>& rules,
                            const Record& record, uint64_t exponent, const std::string& gpu_mode,
-                           int device, const fs::path& executable, std::size_t bits,
+                           const std::string& cpu_backend,int device,const fs::path& executable,std::size_t bits,
                            ecm_stage2::GpuAvailable available) {
     std::optional<bool> cuda, opencl;
     for (const auto& rule : rules) {
         if (!rule.matches(bits)) continue;
         switch (rule.algorithm) {
         case Algorithm::Gwnum:
-            if (record.edwards && !ecm_gwpoly::load_error()) return {Algorithm::Gwnum, "gwpoly"};
+            if (record.edwards && !ecm_gwpoly::load_error()) {
+                if(cpu_backend=="auto")return {Algorithm::Gwnum,"auto"};
+                if(cpu_backend=="eds-gw" && !ecm_gwpoly::eds_load_error())return {Algorithm::Gwnum,"eds-gw"};
+                return {Algorithm::Gwnum,"gwpoly"};
+            }
             break;
         case Algorithm::CpuNtt:
             if (record.edwards) return {Algorithm::CpuNtt, "ntt"};
@@ -193,7 +197,8 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
         };
         auto select = [&](const Record& record, uint64_t exponent) {
             const auto bits = modulus_bits(record);
-            const auto route = choose_algorithm(rules, record, exponent, settings.gpu_backend, device, image, bits, available);
+            const auto route = choose_algorithm(rules, record, exponent, settings.gpu_backend,settings.cpu_backend,
+                                                device, image, bits, available);
             std::cout << "stage2_algorithm: bits=" << bits << " selected=" << algorithm_name(route.algorithm)
                       << " device=" << (route.gpu_backend ? device : -1) << std::endl;
             return route;

@@ -236,7 +236,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
     }
     if(is_eds(o.backend)) {
         max_b2=(uint64_t{1}<<61)-1;
-        if(o.save.empty())throw std::runtime_error("EDS comparison requires --save");
+        if(o.backend=="eds" && o.save.empty())throw std::runtime_error("EDS comparison requires --save");
         if(o.d && (o.d<6 || o.d%4!=2 || o.d>INT32_MAX))
             throw std::runtime_error("EDS D must be twice an odd squarefree integer and fit int32");
     }
@@ -267,7 +267,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         throw std::runtime_error("queue curve selection and target identity come from worktodo");
     o.fft_profile=o.tune_profile;
     if(o.d || o.dry || o.gw_check || o.gw_selftest ||
-       is_eds(o.backend) || o.backend=="ntt" || o.backend=="plain" || ecm_gwpoly::load_error())o.tune_profile.clear();
+       o.backend=="eds" || o.backend=="ntt" || o.backend=="plain" || ecm_gwpoly::load_error())o.tune_profile.clear();
     if(o.log_level<0)o.log_level=settings.log_level>=0?settings.log_level:stage2_log::phases;
     check_tune_path(o,{fs::u8path(o.ini),fs::u8path(o.save),fs::u8path(o.results),
                       fs::u8path(o.submission),fs::u8path(o.log),s2prod::executable()});
@@ -330,6 +330,24 @@ struct TunePlans {
     std::string modulus;
     uint64_t b1=0,b2=0,exponent=0;
     std::vector<ecm_cpu_tune::Candidate> candidates;
+    std::string eds_modulus;
+    uint64_t eds_lower=0,eds_upper=0,eds_exponent=0;
+    std::vector<ecm_cpu_tune::Candidate> eds_candidates;
+    const std::vector<ecm_cpu_tune::Candidate>& get_eds(const SavedCurve& r,mpz_srcptr n,
+        uint64_t lower,uint64_t bound,const ecm_gwpoly::Options& gw) {
+        if(eds_modulus!=r.n || eds_lower!=lower || eds_upper!=bound || eds_exponent!=gw.exponent) {
+            std::vector<ecm_cpu_tune::Candidate> next;
+            for(const auto& eds:ecm_gwpoly::eds_tune_candidates(n,lower,bound,gw)) {
+                const auto& p=eds.base;
+                next.push_back({p.d,p.poly_size,p.fft_length,p.fft_exponent,p.max_exponent,0,
+                    p.planned_mib,p.fft_layout,p.polymult_isa,bound,ecm_cpu_tune::Backend::eds_gw,
+                    eds.length,eds.lanes,eds.cache});
+            }
+            eds_modulus=r.n;eds_lower=lower;eds_upper=bound;eds_exponent=gw.exponent;
+            eds_candidates=std::move(next);
+        }
+        return eds_candidates;
+    }
     const std::vector<ecm_cpu_tune::Candidate>& get(const SavedCurve &r,mpz_srcptr n,uint64_t bound,
                                                    const ecm_gwpoly::Options &gw,const Options &options) {
         const auto lower=options.b2_min?options.b2_min:r.b1;
@@ -393,12 +411,56 @@ struct TunePlans {
         return candidates;
     }
     void reject(const ecm_cpu_tune::Candidate& rejected) {
-        candidates.erase(std::remove_if(candidates.begin(),candidates.end(),[&](const auto &p){
-            return p.d==rejected.d && p.f_tree_splits==rejected.f_tree_splits && p.fft_layout==rejected.fft_layout;
-        }),
-                         candidates.end());
+        auto& plans=rejected.backend==ecm_cpu_tune::Backend::eds_gw?eds_candidates:candidates;
+        plans.erase(std::remove_if(plans.begin(),plans.end(),[&](const auto &p){
+            return p.d==rejected.d && p.f_tree_splits==rejected.f_tree_splits &&
+                   p.fft_layout==rejected.fft_layout && p.eds_length==rejected.eds_length;
+        }),plans.end());
     }
 };
+
+ecm_gwpoly::Options arithmetic_options(const Options& o,int (*cancel)()) {
+    ecm_gwpoly::Options gw;
+    gw.threads=static_cast<unsigned>(o.threads);gw.memory_mib=o.memory;
+    gw.exponent=o.exponent;gw.d=o.d;gw.stop=cancel;gw.check=o.gw_check;
+    gw.fft_layouts=o.fft_layouts;gw.f_tree_splits=o.f_tree_splits;
+    gw.tune_candidate_limit=o.tune_candidate_limit;gw.dense_d=o.tune_dense_d;
+    return gw;
+}
+
+bool profile_available(const Options& o) {
+    std::error_code error;
+    return o.thread_layout && !o.tune_profile.empty() &&
+           (o.tune_runtime || fs::is_regular_file(o.tune_profile,error));
+}
+
+ecm_cpu_tune::Key tune_key(const Options& o,mpz_srcptr n,uint64_t lower,uint64_t bound) {
+    return {ecm_cpu_tune::cpu_identity(ecm_gwpoly::cpu()),ecm_gwpoly::version(),*o.thread_layout,
+            o.exponent!=0,o.exponent?o.exponent:mpz_sizeinbase(n,2),lower,bound};
+}
+
+std::optional<TuneObservation> choose_cpu_backend(const Options& o,const SavedCurve& r,mpz_srcptr n,
+    uint64_t lower,int (*cancel)(),TunePlans& tune) {
+    if(!ecm_gwpoly::eds_tuning_available() || !profile_available(o))return {};
+    const auto gw=arithmetic_options(o,cancel);
+    std::vector<ecm_cpu_tune::Candidate> tree, eds;
+    try {tree=tune.get(r,n,o.b2,gw,o);}
+    catch(const std::runtime_error&) {if(cancel())throw;}
+    const auto bound=tree.empty()?o.b2:tree.front().actual_b2;
+    try {eds=tune.get_eds(r,n,lower,bound,gw);}
+    catch(const std::runtime_error&) {if(cancel())throw;}
+    if(eds.empty())return {};
+    auto key=tune_key(o,n,lower,bound);
+    std::vector<ecm_cpu_tune::Candidate> plans;
+    for(size_t i=0;i<std::max(tree.size(),eds.size());++i) {
+        if(i<tree.size() && tree[i].actual_b2==bound)plans.push_back(tree[i]);
+        if(i<eds.size())plans.push_back(eds[i]);
+    }
+    double measured=0;
+    const auto index=ecm_cpu_tune::select(o.tune_profile,key,plans,o.tune_min_repeats,o.tune_runtime,&measured);
+    key.b2=bound;
+    return TuneObservation{std::move(key),plans[index.value_or(0)],measured};
+}
 std::string ram_sample(uint64_t budget_mib) {
     auto fields="scope=ram budget_bytes="+std::to_string(budget_mib*1048576);
 #ifdef _WIN32
@@ -474,7 +536,7 @@ void persist_tune(const Options &o,const std::optional<TuneObservation> &pending
     try {
         ecm_cpu_tune::observe(o.tune_profile,pending->key,pending->plan,pending->seconds,o.tune_sample_limit);
     } catch(const std::exception &error) {
-        std::cerr<<"gwpoly-tune: cannot save observation: "<<error.what()<<'\n';
+        std::cerr<<"cpu-stage2-tune: cannot save observation: "<<error.what()<<'\n';
     }
 }
 bool calculate(const Options &o,const SavedCurve &r,bool queued,
@@ -486,18 +548,30 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
     Integer n,x,d,px,py,a24,f;
     mpz_set_str(n.v,r.n.c_str(),16);mpz_set_str(x.v,r.x.c_str(),16);
     auto selected=o;
+    const auto lower=o.b2_min?o.b2_min:r.b1;
+    std::optional<TuneObservation> auto_choice;
     if(selected.backend=="auto"){
         selected.backend=ecm_gwpoly::load_error() ? (mpz_size(n.v)<=ECM_LIBECM_NTT_THRESHOLD?"ntt":"plain") : "gwpoly";
-
+        if(selected.backend=="gwpoly" && !r.factor) {
+            try {
+                auto_choice=choose_cpu_backend(o,r,n.v,lower,cancel,tune);
+                if(auto_choice && auto_choice->plan.backend==ecm_cpu_tune::Backend::eds_gw)selected.backend="eds-gw";
+            } catch(const std::exception& error) {
+                if(cancel())return false;
+                std::cerr<<"cpu-stage2-tune: using default backend: "<<error.what()<<'\n';
+            }
+        }
     }
     const bool verbose=!queued || stage2_log::enabled(stage2_log::curve);
     if(verbose) {
         std::cout << "selected=" << selected.backend;
         if(selected.backend=="gwpoly" || selected.backend=="eds-gw")std::cout<<" "<<ecm_gwpoly::identity()<<" GWNUM="<<ecm_gwpoly::version()<<" CPU="<<ecm_gwpoly::cpu();
         std::cout<<std::endl;
+        if(auto_choice)log("cpu-stage2-tune: backend="+selected.backend+
+            " B2="+std::to_string(auto_choice->plan.actual_b2)+
+            " source="+(auto_choice->seconds>0?"measured":o.tune_runtime?"trial":"model"),false);
     }
     int stage=0;Details details;const auto begin=std::chrono::steady_clock::now();
-    const auto lower=o.b2_min?o.b2_min:r.b1;
     if(r.factor){mpz_set(f.v,x.v);stage=1;}
     else {
         const auto bits=mpz_sizeinbase(n.v,2);
@@ -535,16 +609,10 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                 if(show_plan)ecm_stage2::report_run_plan(plan,[&](const std::string &line){log(line,false);});
             };
             if(selected.backend=="gwpoly"){
-                ecm_gwpoly::Options gw;gw.threads=static_cast<unsigned>(o.threads);gw.memory_mib=o.memory;
-                gw.exponent=o.exponent;gw.d=o.d;gw.stop=cancel;gw.check=o.gw_check;
-                gw.f_tree_splits=o.f_tree_splits;
-                gw.fft_layouts=o.fft_layouts;
+                auto gw=arithmetic_options(o,cancel);
                 const auto abi=ecm_gwpoly::stage2_abi();
-                std::error_code tune_error;
-                const bool use_profile=abi>=4 && o.thread_layout && !o.tune_profile.empty() &&
-                    (o.tune_runtime || fs::is_regular_file(o.tune_profile,tune_error));
+                const bool use_profile=abi>=4 && profile_available(o);
                 gw.tune_candidate_limit=use_profile?o.tune_candidate_limit:1;
-                gw.dense_d=o.tune_dense_d;
                 CurveProgress progress{log,r,o.b2,mpz_sizeinbase(n.v,2),o.gui || stage2_log::enabled(stage2_log::batches),o.memory};
                 progress.phases=o.gui || stage2_log::enabled(stage2_log::phases);
                 progress.show_plan=show_plan;
@@ -568,14 +636,18 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                         " actual_B2="+std::to_string(selected.b2)+" D="+std::to_string(gw.d)+
                         " P="+std::to_string(plan.poly_size),false);
                 };
-                if(o.round_b2 && tune.get(r,n.v,o.b2,gw,o).empty())
+                if(auto_choice) {
+                    observation=auto_choice;
+                    apply_plan(observation->plan);
+                    progress.plan.stage2_seconds=observation->seconds;
+                }
+                if(!auto_choice && o.round_b2 && tune.get(r,n.v,o.b2,gw,o).empty())
                     throw std::runtime_error("No admitted whole G block endpoint within CPU B2 limit "+std::to_string(o.round_limit));
-                if(use_profile) {
+                if(use_profile && !auto_choice) {
                     try {
                         const auto &plans=tune.get(r,n.v,o.b2,gw,o);
                         if(!plans.empty()) {
-                            ecm_cpu_tune::Key key{ecm_cpu_tune::cpu_identity(ecm_gwpoly::cpu()),ecm_gwpoly::version(),*o.thread_layout,
-                                gw.exponent != 0,gw.exponent ? gw.exponent : mpz_sizeinbase(n.v,2),lower,o.b2};
+                            auto key=tune_key(o,n.v,lower,o.b2);
                             const auto index=ecm_cpu_tune::select(o.tune_profile,key,plans,o.tune_min_repeats,o.tune_runtime,
                                 &progress.plan.stage2_seconds);
                             if(index) {
@@ -653,15 +725,71 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                          <<" points="<<stats.point_seconds<<" trees="<<stats.tree_seconds<<" folds="<<stats.fold_seconds
                          <<" descent="<<stats.descent_seconds<<std::endl;
             }else if(selected.backend=="eds-gw") {
-                ecm_gwpoly::Options gw;
-                gw.threads=static_cast<unsigned>(o.threads);gw.memory_mib=o.memory;
-                gw.d=o.d;gw.exponent=o.exponent;gw.stop=cancel;gw.check=o.gw_check;
+                auto gw=arithmetic_options(o,cancel);
+                std::optional<TuneObservation> observation=auto_choice;
+                if(!observation && ecm_gwpoly::eds_tuning_available() && profile_available(o)) {
+                    try {
+                        const auto& plans=tune.get_eds(r,n.v,lower,o.b2,gw);
+                        const auto key=tune_key(o,n.v,lower,o.b2);
+                        double measured=0;
+                        if(const auto index=ecm_cpu_tune::select(o.tune_profile,key,plans,o.tune_min_repeats,
+                                                                o.tune_runtime,&measured))
+                            observation=TuneObservation{key,plans[*index],measured};
+                    } catch(const std::exception& error) {
+                        if(cancel())return false;
+                        std::cerr<<"eds-gw-tune: using automatic D: "<<error.what()<<'\n';
+                    }
+                }
+                if(cancel())return false;
+                if(observation) {
+                    const auto& plan=observation->plan;
+                    gw.d=plan.d;gw.eds_length=plan.eds_length;selected.b2=plan.actual_b2;
+                    run_plan.d=plan.d;
+                    run_plan.required_bytes=static_cast<uint64_t>(plan.planned_mib*1048576.);
+                    run_plan.stage2_seconds=observation->seconds;
+                    if(verbose)log("eds-gw-tune: D="+std::to_string(plan.d)+" L="+std::to_string(plan.eds_length)+
+                                   " FFT="+std::to_string(plan.fft_length)+(o.tune_runtime?" runtime":" read-only"),false);
+                }
+                run_plan.b2=selected.b2;
+                run_plan.arithmetic_bits=gw.exponent?gw.exponent:bits;
                 ecm_gw_eds_stats stats{};
                 emit_plan(run_plan);
-                const auto rc=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,lower,o.b2,gw,stats);
+                const auto run_eds=[&] {
+                    const auto rc=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,lower,selected.b2,gw,stats);
+                    if(rc==ECM_EDS_ERROR)throw std::runtime_error("GWNUM EDS-BGS failed; no result for current curve");
+                    return rc;
+                };
+                const auto trial_start=std::chrono::steady_clock::now();
+                ecm_eds_result rc;
+                try {rc=run_eds();}
+                catch(const std::exception& error) {
+                    if(cancel())return false;
+                    if(!observation)throw;
+                    tune.reject(observation->plan);
+                    observation.reset();
+                    if(o.backend=="auto") {
+                        auto fallback=o;fallback.backend="gwpoly";
+                        std::cerr<<"cpu-stage2-tune: retrying with gwpoly: "<<error.what()<<'\n';
+                        return calculate(fallback,r,queued,report,json,elapsed,tune,pending,log);
+                    }
+                    std::cerr<<"eds-gw-tune: retrying with automatic plan: "<<error.what()<<'\n';
+                    gw.d=o.d;gw.eds_length=0;gw.fft_layouts.clear();
+                    stats={};
+                    try {rc=run_eds();}
+                    catch(...) {if(cancel())return false;throw;}
+                }
                 if(rc==ECM_EDS_STOPPED || cancel())return false;
-                if(rc==ECM_EDS_ERROR)throw std::runtime_error("GWNUM EDS-BGS failed; no result for current curve");
                 if(rc==ECM_EDS_FACTOR)stage=2;
+                if(o.tune_runtime && !stage && observation) {
+                    const auto& plan=observation->plan;
+                    if(stats.eds.d==plan.d && stats.eds.phi==plan.poly_size &&
+                       stats.eds.polymult_length==plan.eds_length && stats.gw.fft_length==plan.fft_length &&
+                       stats.gw.fft_description==plan.fft_layout && stats.gw.polymult_isa==plan.isa &&
+                       stats.gw.estimated_memory_mib==plan.planned_mib) {
+                        observation->seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-trial_start).count();
+                        pending=std::move(observation);
+                    }
+                }
                 details.eds=stats.eds;details.d=stats.eds.d;
                 details.fft_length=stats.gw.fft_length;details.fft_description=stats.gw.fft_description;
                 details.polymult_isa=stats.gw.polymult_isa;details.maxerr=stats.gw.max_roundoff;
@@ -699,7 +827,11 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
     report.exponent=o.exponent;report.sigma=r.sigma;report.b1=r.b1;report.b2=selected.b2;
     report.b2_min=selected.b2_min;
     report.stage=stage;report.known=o.known;report.user=o.user;report.computer=o.computer;report.aid=o.aid;
-    report.d=details.d;report.poly_size=details.poly_size;report.stage2_fft_length=details.fft_length;
+    // The public geometry fields describe a product tree. Keep the EDS
+    // wheel, degree and coefficient FFT in the internal engine record.
+    if(!is_eds(selected.backend)){
+        report.d=details.d;report.poly_size=details.poly_size;report.stage2_fft_length=details.fft_length;
+    }
     if(stage)report.factors.push_back(number(f.v));
     return true;
 }
@@ -733,7 +865,7 @@ int run_tasks(const Options &cpu,const std::vector<ecm_config::TomlLine> &lines)
     engine.name="CPU Stage2";
     engine.input_max_bits=0;
     engine.edwards_preparation=s2prod::EdwardsPreparation::ValidateOnly;
-    engine.direct_comparison=is_eds(cpu.backend);
+    engine.direct_comparison=is_eds(cpu.backend) && !queued;
     engine.validate=[&](const s2prod::Record &r,uint64_t b2) {
         if(!r.edwards)throw std::runtime_error("CPU Stage2 requires Edwards saves; set device = \"gpu\" for Montgomery");
         const bool gw=cpu.backend=="gwpoly" || (cpu.backend=="auto" && !ecm_gwpoly::load_error());
@@ -764,7 +896,7 @@ int run_tasks(const Options &cpu,const std::vector<ecm_config::TomlLine> &lines)
             std::string json;ecm_results::Submission report;double elapsed=0;
             std::optional<TuneObservation> pending;
             if(!calculate(selected,row,queued,report,json,elapsed,tune,pending,queue.report))return false;
-            const auto outcome=is_eds(cpu.backend) ? std::string{} :
+            const auto outcome=engine.direct_comparison ? std::string{} :
                 s2prod::checkpoint_outcome(record,report.b2,ecm_results::submission_json(report,n.v),report.b2_min);
             if(!engine.direct_comparison && state.reserved.empty())state.reserved.push_back({position});
             queue.commit(position,outcome);

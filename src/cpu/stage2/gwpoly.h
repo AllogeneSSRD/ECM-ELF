@@ -14,6 +14,15 @@ struct ecm_gw_eds_stats {
 // The sidecar ABI shares the fixed-width Stage2 request; b1 is the lower endpoint.
 using ecm_gw_eds_run_fn = int (*)(const ecm_gw_stage2_request*, uint32_t*,
                                  ecm_gw_eds_stats*, char*, uint32_t);
+struct ecm_gw_eds_tune_plan {
+    ecm_gw_stage2_tune_plan base;
+    uint64_t length;
+    uint32_t lanes, cache;
+};
+using ecm_gw_eds_search_fn = int (*)(const ecm_gw_stage2_request_v6*, ecm_gw_eds_tune_plan*,
+                                    uint32_t, char*, uint32_t);
+using ecm_gw_eds_run_plan_fn = int (*)(const ecm_gw_stage2_request_v6*, uint64_t, uint32_t*,
+                                      ecm_gw_eds_stats*, char*, uint32_t);
 
 namespace ecm_gwpoly {
 inline constexpr uint64_t max_b2=1000000000000000ull;
@@ -31,6 +40,7 @@ struct Options {
     unsigned tune_candidate_limit=0; // Zero uses the ABI 4 search.
     bool dense_d=false;
     std::vector<ecm_gw_fft_layout> fft_layouts;
+    uint64_t eds_length=0;
 };
 struct Stats : ecm_gw_stage2_stats {
     ecm_gw_stage2_phases phases{};
@@ -42,6 +52,8 @@ const char* cpu();
 const char* identity();
 const char* load_error();
 const char* eds_load_error();
+bool eds_tuning_available();
+std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options&);
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr a24,
                          uint64_t lower, uint64_t upper, const Options&, ecm_gw_eds_stats&);
 unsigned stage2_abi();

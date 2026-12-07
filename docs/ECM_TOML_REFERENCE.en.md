@@ -1129,9 +1129,9 @@ Legacy progress path. Its parent directory is used for direct-save checkpoints w
 cpu_backend = "auto"
 ```
 
-Type `string` · Range `[auto|gwpoly|ntt|plain]` · Worker override `[worker.N] cpu_backend` · Level `advanced`.
+Type `string` · Range `[auto|gwpoly|eds-gw|ntt|plain]` · Worker override `[worker.N] cpu_backend` · Level `advanced`.
 
-CPU arithmetic for Edwards continuation. Auto uses GWNUM/polymult when available, then libecm. Override with --backend.
+CPU arithmetic for Edwards continuation. Auto compares the GWNUM product tree and EDS-GW at the same B2 and memory budget, then uses qualified full-curve timings. It starts with the product tree when available and uses libecm when GWNUM is unavailable. Override with --backend.
 
 <a id="stage2_cpu_memory_mib"></a>
 
@@ -1155,7 +1155,7 @@ cpu_tune_candidates = 5
 
 Type `u64` · Range `[1,16]` · Worker override `[worker.N] cpu_tune_candidates` · Level `advanced`.
 
-Maximum GWNUM Stage2 plans considered for one workload, including the baseline and alternative D and F-tree layouts. 1 keeps only the baseline. ABI 4 can return up to three D choices. Override with --cpu-tune-candidates.
+Maximum plans per CPU Stage2 backend for one workload. The GWNUM product tree compares D and F-tree layouts, and EDS-GW compares D and polymult lengths. 1 keeps one plan per available backend. Product-tree ABI 4 can return up to three D choices. Override with --cpu-tune-candidates.
 
 <a id="stage2_cpu_tune_dense_d"></a>
 
@@ -1645,7 +1645,7 @@ stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"
 
 Type `string` · Range `[gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list]` · Worker override `[worker.N] stage2_algorithm` · Level `core`.
 
-Algorithm for each task when device is auto in the combined Stage2 program. Rules are tried left to right at the saved modulus width. Starts are inclusive, ends exclusive and [] matches any width. CPU rules require Edwards; gwnum uses GWNUM/polymult, cpu-ntt and cpu-plain use libecm, cpu uses cpu_backend. gpu uses stage2_gpu_backend. The CUDA input limit is 65536 bits and the OpenCL limit is 16384 bits.
+Algorithm for each task when device is auto in the combined Stage2 program. Rules are tried left to right at the saved modulus width. Starts are inclusive, ends exclusive and [] matches any width. CPU rules require Edwards. gwnum requires the GWNUM DLL and honors cpu_backend = auto or eds-gw when available, with gwpoly as its default plan. cpu-ntt and cpu-plain use libecm, cpu uses cpu_backend, and gpu uses stage2_gpu_backend. The CUDA input limit is 65536 bits and the OpenCL limit is 16384 bits.
 
 ### stage2_cpu_threads
 
@@ -1807,7 +1807,7 @@ tune_runtime_enabled = true
 
 Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] tune_runtime_enabled` · Level `advanced`.
 
-CUDA Stage1 NTT tunes missing widths before production and uses read-only selection when disabled. Stage2 CUDA accumulates checked no-factor production timings by device, environment and execution shape. Identical complete parameters share one matrix row with repeats, mean time and sample standard deviation. Slower observations count too. Row version and UTC update time record provenance only. Software upgrades retain compatible timings. Model selection tests a legal Mersenne carrier first, then ordinary and promising D candidates. Candidates that reach tune_min_repeats are ranked by the fastest mean. B1 does not gate CUDA cost reuse. CPU GWNUM records timings in the [cpu_stage2] matrix and can reuse a matching FFT and F-tree plan across widths and memory budgets after preflight. Writes are locked and atomic. Cache failure does not fail a completed curve. false disables single-curve runtime trials, collection and writes. CPU can still read qualified observations. Parallel queue decisions use curve_concurrency. OpenCL learns point plans in opencl_tune_file at fixed geometry.
+CUDA Stage1 NTT tunes missing widths before production and uses read-only selection when disabled. Stage2 CUDA accumulates checked no-factor production timings by device, environment and execution shape. Identical complete parameters share one matrix row with repeats, mean time and sample standard deviation. Slower observations count too. Row version and UTC update time record provenance only. Software upgrades retain compatible timings. Model selection tests a legal Mersenne carrier first, then ordinary and promising D candidates. Candidates that reach tune_min_repeats are ranked by the fastest mean. B1 does not gate CUDA cost reuse. CPU records separate product-tree and EDS-GW timings in [cpu_stage2]. Auto compares both backends at the same B2. Preflight can reuse matching product-tree plans across widths and budgets, while EDS-GW matches its width and progression layout. Writes are locked and atomic. Cache failure does not fail a completed curve. false disables single-curve runtime trials, collection and writes. CPU can still read qualified observations. Parallel queue decisions use curve_concurrency. OpenCL learns point plans in opencl_tune_file at fixed geometry.
 
 <a id="stage2_tune_runtime_samples"></a>
 

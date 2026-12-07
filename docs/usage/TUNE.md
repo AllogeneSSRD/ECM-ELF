@@ -334,4 +334,4 @@ Windows x64 worker 可以用 `-tune "gwnum,length=1152K,threads=1:2:4:8,time=0.2
 
 CPU Stage2 ABI 6 为原生梅森系数 FFT 查找同 CPU 型号、库指纹、FFT 长度及线程拓扑的 `coefficients` 样本。线程拓扑由 `p_threads`、`e_threads`、`p_smt`、`e_smt` 匹配，`logical_cpus` 记录样本的实际绑核。调优写回时，矩阵优先按 `fft_length` 从小到大排列，同一 CPU、库、拓扑、长度、承载指数、实现、模式和线程数只保留吞吐最高的合格样本，并合并旧表中同键的记录。
 
-Stage2 优先试吞吐最高的布局，由 GWNUM 重新检查精确长度、Pass 布局及多项式安全余量。候选数允许时保留一项默认 FFT 计划，让 `[cpu_stage2]` 用整曲线时间比较 FFT 实现、D/P 和 F 树布局。显式 FFT 实现的整曲线样本附带可选 `fft_impl`，历史默认布局样本仍参与默认 FFT 计划的比较。缺少匹配项、旧 DLL 或布局未通过安全检查时使用默认 FFT。
+Stage2 优先试吞吐最高的布局，由 GWNUM 重新检查精确长度、Pass 布局及多项式安全余量。乘积树候选数允许时保留一项默认 FFT 计划，让 `[cpu_stage2]` 用整曲线时间比较 FFT 实现、D/P 和 F 树布局。EDS-GW 另按 D 与 polymult 长度预检，记录独立的整曲线样本。显式 FFT 实现的样本带可选 `fft_impl`。缺少匹配项、旧 DLL 或布局未通过安全检查时使用默认 FFT。[CPU 自动选型与后端调优](EDWARDS_CPU_STAGE2.md#运行时调优)
