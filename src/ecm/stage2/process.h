@@ -55,6 +55,7 @@ public:
     std::optional<int> poll();
     double active_seconds() const;
     const std::string &queue_sample() const;
+    const std::string &adjustment_sample() const;
 };
 #endif
 }

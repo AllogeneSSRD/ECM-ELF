@@ -7,6 +7,7 @@ bool open_runtime_routes(const std::string &text,ecm_stage2::tune::portable::Run
 std::string seal_runtime_routes(const ecm_stage2::tune::portable::RuntimeRouteHints &routes);
 struct PreplanEstimate {
     double stage1_seconds = 0, stage2_seconds = 0, stage2_guard = 0;
+    double raw_stage2_seconds = 0, stage2_time_multiplier = 0;
     double factor_bits = 0;
     uint64_t stage1_batch = 0, required_free_bytes = 0, free_bytes = 0, arena_bytes = 0;
     uint64_t stage1_source_bits = 0, stage1_source_b1 = 0;

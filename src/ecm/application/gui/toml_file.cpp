@@ -1,10 +1,12 @@
 #include "toml_file.h"
+#include "../../../io/files.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string_view>
 
@@ -74,6 +76,7 @@ void replace_string_array(TomlFile::Line& line, const std::string& encoded) {
 
 bool TomlFile::load(const std::string &path, std::string &err) {
     path_=path;lines_.clear();loaded_=false;dirty_=false;
+    loaded_from_disk_=false;edits_.clear();
     config_version_ = ecm_config::business_config_version;
     try {
         std::ifstream input(std::filesystem::u8path(path),std::ios::binary);
@@ -99,12 +102,14 @@ bool TomlFile::load(const std::string &path, std::string &err) {
         }
         ecm_config::configured_workflow_worker_count(lines_, path);
     } catch(const std::exception &e) {err=e.what();return false;}
-    loaded_=true;return true;
+    loaded_=loaded_from_disk_=true;return true;
 }
 
 void TomlFile::reset(const std::string &path) {
     path_ = path;
     lines_.clear();
+    edits_.clear();
+    loaded_from_disk_ = false;
     config_version_ = ecm_config::business_config_version;
     Line version;
     version.kind = Line::Kind::Version;
@@ -196,6 +201,7 @@ void TomlFile::set(const std::string &section, const std::string &key,
             if(std::string_view(option->type)=="string_array") replace_string_array(l, encoded);
             else replace_source_value(l, encoded);
             l.value = nl.value;
+            edits_[{section,key}]=value;
             dirty_ = true;
             return;
         }
@@ -211,6 +217,7 @@ void TomlFile::set(const std::string &section, const std::string &key,
     nl.source_section = table;
     nl.source_key = field;
     nl.raw = field + " = " + encoded;
+    edits_[{section,key}]=value;
     if (sec_start == lines_.size()) {
         if (!lines_.empty() && lines_.back().kind != Line::Kind::Blank) {
             Line blank;
@@ -290,10 +297,18 @@ bool TomlFile::save(std::string &err) {
         err = "no path";
         return false;
     }
+    const auto path = std::filesystem::u8path(path_);
+    std::optional<ecm_io::FileLock> lock;
+    std::vector<Line> verified;
     try {
+        lock.emplace(path_,ecm_io::FileLockDomain::QueueEdit);
+        TomlFile latest;
+        if(loaded_from_disk_) {
+            if(!latest.load(path_,err))return false;
+            for(const auto& [address,value]:edits_)latest.set(address.first,address.second,value);
+        }
         std::stringstream source;
-        for (const Line &line : lines_) source << line.raw << '\n';
-        std::vector<Line> verified;
+        for (const Line &line : loaded_from_disk_?latest.lines_:lines_) source << line.raw << '\n';
         if (!ecm_config::read_toml(source, path_, verified, ecm_config::TomlReadMode::Gui)) {
             err = "cannot validate " + path_;
             return false;
@@ -302,7 +317,6 @@ bool TomlFile::save(std::string &err) {
         err = error.what();
         return false;
     }
-    const auto path = std::filesystem::u8path(path_);
     auto tmp = path;tmp += ".tmp";
 
     {
@@ -311,7 +325,7 @@ bool TomlFile::save(std::string &err) {
             err = "cannot write " + tmp.u8string();
             return false;
         }
-        for (const Line &l : lines_) {
+        for (const Line &l : verified) {
             out << l.raw << "\r\n";
         }
         out.close();
@@ -341,6 +355,9 @@ bool TomlFile::save(std::string &err) {
         std::filesystem::remove(tmp,ignored);
         return false;
     }
+    lines_=std::move(verified);
+    edits_.clear();
+    loaded_from_disk_=true;
     dirty_ = false;
     return true;
 }

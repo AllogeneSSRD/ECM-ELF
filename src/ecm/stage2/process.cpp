@@ -81,7 +81,7 @@ struct CurveProcess::Impl {
     CurveProcessRequest request;
     Handle out_read,err_read,job,process,gpu_start,gpu_done,gpu_input;
     Clock::time_point begin,next;
-    std::string phase="Starting curve",stdout_pending,stderr_pending,queue_sample;
+    std::string phase="Starting curve",stdout_pending,stderr_pending,queue_sample,adjustment_sample;
     std::string curve_label;
     std::optional<std::string> gpu_feedback;
     double active_seconds=0;
@@ -119,7 +119,7 @@ CurveProcess::Impl::Impl(CurveProcessRequest value)
         if(!gpu_start.value || !gpu_done.value)throw std::runtime_error("cannot create Stage2 pipeline events");
         arg(L"--queue-gpu-start",reinterpret_cast<uintptr_t>(gpu_start.value));
         arg(L"--queue-gpu-done",reinterpret_cast<uintptr_t>(gpu_done.value));
-        if(o.tune_runtime) {
+        if(o.tune_runtime || o.adjust_enabled) {
             gpu_input.value=CreateFileMappingW(INVALID_HANDLE_VALUE,&security,PAGE_READWRITE,0,queue_feedback_bytes,nullptr);
             if(!gpu_input.value)throw std::runtime_error("cannot allocate Stage2 pipeline feedback");
             arg(L"--queue-gpu-input",reinterpret_cast<uintptr_t>(gpu_input.value));
@@ -198,11 +198,14 @@ CurveProcess::Impl::Impl(CurveProcessRequest value)
         arg(L"--stage1-auto-batch",o.stage1_tune_max_batch);
         arg(L"--stage1-auto-memory-mib",o.stage1_tune_memory_mib);
         arg(L"--short-calibration-seconds",o.short_budget);
-        cmd+=L" --auto-stage2-ratio-min "+real(o.auto_ratio_min)+L" --auto-stage2-ratio-max "+real(o.auto_ratio_max);
+        cmd+=L" --ecm-stage2-time-ratio-min "+real(o.auto_ratio_min)+L" --ecm-stage2-time-ratio-max "+real(o.auto_ratio_max);
         arg(L"--arena-mb",o.arena);arg(L"--owner-budget-mb",o.owner_mb);
         if(o.auto_min)arg(L"--auto-min-b2",o.auto_min);if(o.auto_max)arg(L"--auto-max-b2",o.auto_max);
         cmd+=L" --lcm "+quote(fs::path(o.stage1_exponent=="choose12"?"12":"1").wstring());
-        cmd+=L" --stage2-ratio-adjust "+real(o.ratio_adjust);
+        cmd+=L" --ecm-stage2-adjust-ratio "+real(o.ratio_adjust);
+        arg(L"--stage2-worker-adjust",o.adjust_enabled?1:0);
+        if(o.adjust_enabled && o.learned_ratio_adjust>0)
+            cmd+=L" --stage2-worker-learned-ratio "+real(o.learned_ratio_adjust);
     }
     if(!o.receipt.empty())cmd+=L" --queue-receipt "+quote(fs::path(o.receipt).wstring());
     if(o.debug_log)cmd+=L" --debug-log-file "+quote(fs::path(o.debug_file).wstring());
@@ -237,7 +240,7 @@ CurveProcess::Impl::Impl(CurveProcessRequest value)
     }
     if(o.queue_pipeline && (!SetHandleInformation(gpu_start.value,HANDLE_FLAG_INHERIT,0) ||
                             !SetHandleInformation(gpu_done.value,HANDLE_FLAG_INHERIT,0) ||
-                            (o.tune_runtime && !SetHandleInformation(gpu_input.value,HANDLE_FLAG_INHERIT,0))))
+                            ((o.tune_runtime || o.adjust_enabled) && !SetHandleInformation(gpu_input.value,HANDLE_FLAG_INHERIT,0))))
         throw std::runtime_error("cannot isolate Stage2 pipeline events");
     if(ResumeThread(pi.hThread)==static_cast<DWORD>(-1))throw std::runtime_error("cannot resume curve process");
     CloseHandle(out_write.value);out_write.value=INVALID_HANDLE_VALUE;
@@ -266,6 +269,11 @@ void CurveProcess::Impl::line(const std::string &text,bool error,std::ofstream &
     constexpr char sample_prefix[]="stage2_parallel_curve: ";
     if(!error && o.fixed_queue_route && text.rfind(sample_prefix,0)==0)
         queue_sample=text.substr(sizeof(sample_prefix)-1);
+    constexpr char adjust_prefix[]="stage2_adjust_sample: ";
+    if(!error && o.adjust_enabled && text.rfind(adjust_prefix,0)==0) {
+        adjustment_sample=text.substr(sizeof(adjust_prefix)-1);
+        return;
+    }
     if(!error && o.runtime_prepare_cache && text.rfind("{\"type\":\"tune_selection\"",0)==0) {
         if(o.observe_selection)o.observe_selection(text);
     }
@@ -394,6 +402,7 @@ const std::optional<std::string> &CurveProcess::gpu_feedback() const {return sta
 std::optional<int> CurveProcess::poll() {return state_->poll();}
 double CurveProcess::active_seconds() const {return state_->active_seconds;}
 const std::string &CurveProcess::queue_sample() const {return state_->queue_sample;}
+const std::string &CurveProcess::adjustment_sample() const {return state_->adjustment_sample;}
 
 int run_curve_process(const CurveProcessRequest &request) {
     CurveProcess process(request);

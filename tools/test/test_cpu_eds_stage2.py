@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 
 from test_edwards_gpu_pipeline import checksum, stage1, mont
 
@@ -42,7 +43,7 @@ def check_queue_auto_b2(entry, root, n):
         config = case / "ecm.toml"
         config.write_text(
             'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
-            'finished_file = "finished.txt"\n[stage2]\nstage2_save_dir = "."\n'
+            'finished_file = "finished.txt"\nlog_file = "ecm.log"\n[stage2]\nstage2_save_dir = "."\n'
             'b2_round_chain = false\ntune_runtime_enabled = false\n'
             'stage2_results_file = "results.jsonl"\n'
             f'[worker.3]\ndevice = "cpu"\ncpu_backend = "{backend}"\n'
@@ -57,10 +58,104 @@ def check_queue_auto_b2(entry, root, n):
         assert proc.returncode == 0 and b"B2_source=auto" in log, (backend, log)
         result = json.loads((case / "results.jsonl").read_bytes())
         assert result["status"] == "NF" and 100 * b1 <= result["b2"] <= 500000, result
-        assert result["stage2-engine"]["backend"] == ("gwpoly" if backend == "auto" else backend), result
+        if backend == "auto":
+            choice = re.search(rb"cpu-auto-b2: backend=(gwpoly|eds-gw) B2=(\d+) .*"
+                               rb"gwpoly_ET_seconds=([0-9.e+-]+) eds-gw_ET_seconds=([0-9.e+-]+)", log)
+            assert choice, log
+            chosen, b2, tree_et, eds_et = choice.groups()
+            expected = "gwpoly" if float(tree_et) <= float(eds_et) else "eds-gw"
+            assert chosen.decode() == expected == result["stage2-engine"]["backend"], (log, result)
+            assert result["b2"] == int(b2), (log, result)
+        else:
+            assert result["stage2-engine"]["backend"] == backend, result
+        if backend != "plain":
+            persisted = (case / "ecm.log").read_bytes()
+            assert persisted.count(b"cpu-auto-b2:") == 1, persisted
+            geometry = re.search(rb"cpu-auto-b2: backend=(?:gwpoly|eds-gw) B2=\d+ D=([1-9]\d*) ([LP]=\d+)", persisted)
+            assert geometry and int(geometry[1]) == result["d"], persisted
+            assert re.search(rb"stage2_plan: .* D=" + geometry[1] + rb" device=", persisted), persisted
+            assert re.search(rb"stage2_execution_plan: .* D=" + geometry[1] + rb" " + geometry[2] + rb" ", persisted), persisted
         assert task not in queue.read_text(encoding="utf-8")
         assert task in (case / "finished.txt").read_text(encoding="utf-8")
     print("PASS queue_auto_b2", flush=True)
+
+
+def check_time_adjustment(entry, root, n):
+    for enabled in (0, 1):
+        case = root / f"adjustment_{enabled}"
+        case.mkdir()
+        save = case / "point.save"
+        save_point(save, n, 1000)
+        save.write_bytes(save.read_bytes() * 5)
+        config = case / "ecm.toml"
+        config.write_text(
+            'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
+            'finished_file = "finished.txt"\n[stage2]\nstage2_save_dir = "."\n'
+            'stage2_results_file = "results.jsonl"\nb2_round_chain = false\n'
+            'tune_runtime_enabled = false\ntune_error_limit = 1.0\n'
+            f'ecm_stage2_adjust = {enabled}\necm_stage2_adjust_ratio = 10.0\n'
+            '[worker.3]\ndevice = "cpu"\ncpu_backend = "eds-gw"\n'
+            'cpu_memory_mib = 96\nauto_max_b2 = 500000\n'
+            'ecm_stage2_adjust_ratio = 10.0 # keep worker comment\n'
+            '[worker.4]\necm_stage2_adjust_ratio = 1.25\n', encoding="ascii")
+        original = config.read_bytes()
+        queue = case / "worktodo.txt"
+        cmd = [*entry, "--config", config, "--worker", "3", "--once", "--gui-events"]
+        queue.write_text('[Worker #3]\nECMSTAGE2N="point.save",0,0,4\n', encoding="ascii")
+        proc = subprocess.run(cmd, cwd=case, capture_output=True, timeout=60)
+        log = proc.stdout + proc.stderr
+        (case / "worker.log.txt").write_bytes(log)
+        assert proc.returncode == 0 and log.count(b"curve_done:") == 4, log
+        estimates = re.findall(rb"stage2_execution_estimate: stage1_s_per_curve=\S+ stage2_s_per_curve=\S+ adjustment_ratio=(\S+)", log)
+        assert len(estimates) == 4 and float(estimates[0]) == 10, log
+        if enabled:
+            assert b"stage2_time_adjust:" in log and log.count(b"cpu-auto-b2:") >= 2, log
+            assert 1 / 3 - 1e-6 <= float(estimates[-1]) <= 3, estimates
+            saved = config.read_text(encoding="ascii")
+            parsed = tomllib.loads(saved)
+            ratio = parsed["worker"]["3"]["ecm_stage2_adjust_ratio"]
+            assert b"stage2_time_adjust_saved: worker=3" in log and 1 / 3 <= ratio <= 3, (log, saved)
+            assert parsed["stage2"]["ecm_stage2_adjust_ratio"] == 10
+            assert parsed["worker"]["4"]["ecm_stage2_adjust_ratio"] == 1.25
+            assert "# keep worker comment" in saved
+            queue.write_text('[Worker #3]\nECMSTAGE2N="point.save",0,4,1\n', encoding="ascii")
+            restarted = subprocess.run(cmd, cwd=case, capture_output=True, timeout=60)
+            restart_log = restarted.stdout + restarted.stderr
+            (case / "restart.log").write_bytes(restart_log)
+            found = re.search(rb"cpu-auto-b2:.*? adjustment_ratio=(\S+)", restart_log)
+            assert restarted.returncode == 0 and found and math.isclose(float(found[1]), ratio, rel_tol=1e-5), restart_log
+        else:
+            assert b"stage2_time_adjust:" not in log and all(float(ratio) == 10 for ratio in estimates), log
+            assert config.read_bytes() == original
+    print("PASS runtime_time_adjustment", flush=True)
+
+
+def check_neighboring_eds_timing(entry, root, n):
+    case = root / "neighboring_eds_timing"
+    case.mkdir()
+    save_point(case / "point.save", n, 1000)
+    config = case / "ecm.toml"
+    settings = (
+        'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
+        'finished_file = "finished.txt"\n[stage2]\nstage2_save_dir = "."\n'
+        'b2_round_chain = false\ncpu_backend = "eds-gw"\n'
+        'tune_error_limit = 1.0\n'
+        '[worker.3]\ndevice = "cpu"\ntune_file = "cpu.toml"\ncpu_memory_mib = 96\n')
+    queue = case / "worktodo.txt"
+    command = [*entry, "--config", config, "--worker", "3", "--once", "--gui-events",
+               "--cpu-tune-candidates", "1"]
+    for label, upper, count in (("train", 1000000, 2), ("predict", 1020000, 1)):
+        save = f"{label}.save"
+        (case / save).write_bytes((case / "point.save").read_bytes() * count)
+        config.write_text(settings+f"auto_min_b2 = {upper}\nauto_max_b2 = {upper}\n", encoding="ascii")
+        queue.write_text(f'[Worker #3]\nECMSTAGE2N="{save}",0,0,{count}\n', encoding="ascii")
+        proc = subprocess.run(command+["--tune-runtime","1" if label=="train" else "0"],
+                              cwd=case,capture_output=True,timeout=60)
+        log = proc.stdout+proc.stderr
+        (case / f"{label}.log").write_bytes(log)
+        assert proc.returncode == 0, log
+    assert b"B2=1020000" in log and b"stage2_source=tune-nearby" in log, log
+    print("PASS neighboring_eds_timing", flush=True)
 
 
 def main():
@@ -86,6 +181,8 @@ def main():
     entry = [exe, "stage2", "--target", "cpu"] if args.combined else [exe]
     if args.combined and args.backend == "eds-gw":
         check_queue_auto_b2(entry, root, n)
+        check_time_adjustment(entry, root, n)
+        check_neighboring_eds_timing(entry, root, n)
 
     def run(name, save, b2, *extra, status="NF", expected=0, factor_value=None, event=None,
             stop_after=None):
@@ -132,6 +229,30 @@ def main():
 
     progress = run("serial", clean, 10**6, "--d", 210, "--log-level", "batches")
     backend = args.backend.encode()
+    if args.backend == "eds-gw":
+        original = rows[-1][1][0]["stage2-engine"]
+        rounded_log = run("rounded_middle_product", clean, 10**6, "--d", 210,
+                          "--b2-round-chain", 1, "--log-level", "curve")
+        rounded = rows[-1][1][0]
+        engine = rounded["stage2-engine"]
+        first = max(engine["giant-first"], engine["phi-D"] // 2 + 1)
+        block = engine["polymult-length"] - engine["phi-D"] + 1
+        count = engine["giant-last"] - first + 1
+        assert engine["polymult-length"] == original["polymult-length"], (original, engine)
+        assert 0 <= engine["giant-last"] - original["giant-last"] < block, (original, engine)
+        assert count > 0 and count % block == 0, engine
+        assert engine["requested-B2"] == 10**6 < engine["actual-B2"] == rounded["b2"], rounded
+        assert rounded["b2"] == engine["giant-last"] * 210 + 105 - engine["wheel-max-offset"], rounded
+        assert f'B2={rounded["b2"]} requested_B2=1000000 D=210'.encode() in rounded_log, rounded_log
+
+        fixed_config = config.read_text(encoding="ascii")
+        config.write_text(fixed_config + "auto_b2 = true\nauto_max_b2 = 1000000\n", encoding="ascii")
+        try:
+            run("rounded_cap", clean, 10**6, "--d", 210, "--b2-round-chain", 1)
+            capped = rows[-1][1][0]["stage2-engine"]
+            assert capped["requested-B2"] == capped["actual-B2"] == 10**6, capped
+        finally:
+            config.write_text(fixed_config, encoding="ascii")
     assert b"stage2_execution_plan: backend=" + backend in progress, progress
     assert b"stage2_phase: Build EDS home window" in progress, progress
     assert b"stage2_phase: EDS giant steps" in progress, progress

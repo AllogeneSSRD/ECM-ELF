@@ -327,6 +327,56 @@ std::string encode(const std::vector<Row>& rows) {
 }
 } // namespace
 
+namespace {
+const Row* matching_observation(const Profile& profile, Key key, const Candidate& candidate) {
+    key.b2 = candidate.actual_b2;
+    const Row* best = nullptr;
+    for (const auto& row : profile.rows)
+        if (candidate.fft_exponent <= row.plan.max_exponent && matches(row, key, candidate) &&
+            (!best || row.repeats > best->repeats))
+            best = &row;
+    return best;
+}
+}
+
+TimingLookup auto_timings(const fs::path& path,uint64_t min_repeats,double tolerance) {
+    auto profile = parse_profile(ecm_io::read_tune_file(path).value_or(""));
+    if (profile.rows.empty()) return {};
+    return [profile=std::move(profile),min_repeats,tolerance](const Key& key,const Candidate& candidate,double budget_mib) {
+        AutoTimings result;
+        const auto* exact=matching_observation(profile,key,candidate);
+        if(exact && exact->repeats>=min_repeats)result.exact=exact->mean_seconds;
+        if(result.exact>0 || candidate.backend!=Backend::eds_gw)return result;
+
+        const auto hardware=[](const Key& k,const Candidate& p) {
+            return std::tuple_cat(cpu_scope(k.cpu),std::tie(k.layout.threads,k.layout.smt_extra,
+                k.gw_version,k.mersenne,k.b1,p.backend,p.isa,p.fft_length,p.eds_lanes,p.eds_cache),
+                std::make_tuple(fft_identity(p.fft_layout)));
+        };
+        const auto identity=hardware(key,candidate);
+        const auto delta=[](uint64_t a,uint64_t b){return std::abs(std::log2(double(a)/b));};
+        for(const auto& row:profile.rows) {
+            const auto& p=row.plan;
+            if(row.repeats<std::max<uint64_t>(2,min_repeats) ||
+               row.stddev_seconds>tolerance*row.mean_seconds ||
+               row.tested_min!=key.width || p.max_exponent<candidate.fft_exponent ||
+               p.planned_mib>budget_mib || hardware(row.key,p)!=identity)continue;
+            const auto b2_distance=delta(row.key.b2,candidate.actual_b2);
+            const auto wheel_distance=delta(p.d,candidate.d);
+            const auto degree_distance=delta(p.poly_size,candidate.poly_size);
+            const auto length_distance=delta(p.eds_length,candidate.eds_length);
+            if(std::max({b2_distance,wheel_distance,degree_distance,length_distance})>1.)continue;
+            const double distance=b2_distance+wheel_distance+degree_distance+length_distance;
+            auto& best=result.nearby[row.key.b2>candidate.actual_b2];
+            if(!best || distance<best->distance) {
+                best=TimingAnchor{p,row.mean_seconds,distance};
+                best->plan.actual_b2=row.key.b2;
+            }
+        }
+        return result;
+    };
+}
+
 std::optional<std::size_t> select(const fs::path& path, const Key& key, const std::vector<Candidate>& candidates,
                                   uint64_t min_repeats, bool explore, double* measured_seconds) {
     if (measured_seconds) *measured_seconds = 0;
@@ -335,16 +385,8 @@ std::optional<std::size_t> select(const fs::path& path, const Key& key, const st
         return explore ? std::optional<std::size_t>{0} : std::nullopt;
     const auto profile = parse_profile(ecm_io::read_tune_file(path).value_or(""));
     std::vector<const Row*> results(candidates.size(), nullptr);
-    auto candidate_key = key;
-    for (std::size_t i = 0; i < candidates.size(); ++i) {
-        candidate_key.b2 = candidates[i].actual_b2;
-        for (const auto& row : profile.rows) {
-            if (candidates[i].fft_exponent <= row.plan.max_exponent &&
-                matches(row, candidate_key, candidates[i]) &&
-                (!results[i] || row.repeats > results[i]->repeats))
-                results[i] = &row;
-        }
-    }
+    for (std::size_t i = 0; i < candidates.size(); ++i)
+        results[i] = matching_observation(profile, key, candidates[i]);
     if (explore) {
         const Row* reference = nullptr;
         if (key.mersenne && candidates.front().fft_length >= 1048576) {

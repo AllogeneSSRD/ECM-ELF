@@ -77,12 +77,12 @@ static void projection(const fs::path& path) {
         "cpu_implementation='simd[:6144], scalar[:4096], gwnum[4096:], auto[]'\n"
         "cuda_slice_depth=2\ncuda_low_cpu=1\nedwards_doubling=0\ncpu_prac_search=50\n"
         "[stage2]\ndevice='gpu'\nstage2_gpu_device=1\ncurve_concurrency='auto'\nb2_ratio=20\n"
-        "auto_stage2_ratio_max=48.78\n"
+        "ecm_stage2_time_ratio_max=48.78\necm_stage2_adjust=0\necm_stage2_adjust_ratio=1.5\n"
         "[gui]\nstage2_exe='ecm_stage2.exe'\n"
         "[worker.2]\nautostart=true\nparam='e'\nstage1_gpu_device=2\nntt_length=1024\n"
         "cpu_implementation=''\ncuda_slice_depth=8\ncuda_low_cpu=0\nedwards_doubling=1\ncpu_prac_search=1\n"
         "cuda_prac_search=12\ntune_file='worker.toml'\ndevice='cPu'\nstage2_gpu_device=3\nb2_ratio=30\n"
-        "auto_stage2_ratio_max=0.0\n"
+        "ecm_stage2_time_ratio_max=0.0\necm_stage2_adjust=true\n"
         "[worker.3]\ntune_file=''\n");
     std::vector<ecm_config::TomlLine> lines;
     int version = 0;
@@ -90,6 +90,9 @@ static void projection(const fs::path& path) {
            version == 4, "wrong TOML version");
     const auto stage2_base = ecm_config::read_stage2(ecm_config::cli_entries(lines, 1));
     const auto stage2_worker = ecm_config::read_stage2(ecm_config::cli_entries(lines, 2));
+    expect(!stage2_base.adjust_enabled && stage2_worker.adjust_enabled &&
+           stage2_base.ratio_adjust == 1.5 && stage2_worker.ratio_adjust == 1.5,
+           "Stage2 time adjustment did not respect worker override");
     expect(stage2_base.device == 1 && stage2_base.execution_device == "gpu" &&
            stage2_worker.device == 3 && stage2_worker.execution_device == "cpu",
            "Stage2 switch/index or worker override lost");
@@ -172,7 +175,9 @@ static void domains_and_editor(const fs::path& path) {
             {"pack_zero", {"2", "'1'"}},
             {"baby_backend", {"'coop16'", "'wrong'", "32"}},
             {"giant_backend", {"'coop8'", "'wrong'", "32"}},
-            {"auto_stage2_ratio_max", {"-0.01", "nan", "inf", "1e309", "'48.78'"}}}) {
+            {"ecm_stage2_time_ratio_max", {"-0.01", "nan", "inf", "1e309", "'48.78'"}},
+            {"ecm_stage2_adjust", {"2", "-1", "'true'"}},
+            {"ecm_stage2_adjust_ratio", {"0", "-1", "inf", "'1.5'"}}}) {
         for (const auto* value : values)
             rejected(path, "config_version=4\n[stage2]\n" + key + "=" + value + "\n");
     }
@@ -198,6 +203,14 @@ static void domains_and_editor(const fs::path& path) {
         expect(stage2_global.groot_balanced == canonical && stage2_worker.groot_balanced == "false" &&
                stage2_worker.device == 3, "GUI roundtrip changed worker or global values");
     }
+    ecmgui::TomlFile concurrent;
+    expect(concurrent.load(path.string(),error), "second editor failed to load v4");
+    concurrent.set_double("workers.2.stage2","stage2_ratio_adjust",0.625);
+    expect(concurrent.save(error), "second editor failed to save its worker adjustment");
+    editor.set_int("stage2","stage2_device",1);
+    expect(editor.save(error), "stale GUI editor could not merge an unrelated edit");
+    expect(editor.get_double("workers.2.stage2","stage2_ratio_adjust",0)==0.625,
+           "stale GUI save lost the worker adjustment");
 }
 
 int main(int argc, char** argv) {

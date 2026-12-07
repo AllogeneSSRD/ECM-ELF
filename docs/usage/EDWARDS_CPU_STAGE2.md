@@ -52,7 +52,9 @@ Stage1 的 N 由标准输入提供；上例的 `--exponent 127` 仅适用于保�
 
 `--b2 5000-8000` 和两种 Stage2 队列格式均支持区间。GWNUM 用 5000 规划巨步起点和整块凑整，libecm 把 5000 传给 `B2min`。两者都保留存档的 Stage1 B1 和曲线终点。[区间规则](STAGE2.md)
 
-CPU gwpoly 默认将 B2 扩展到整块。需要精确请求边界时，在 `[stage2]` 中设置 `b2_round_chain = false`，或传入 `--b2-round-chain 0`。CLI 优先于 worker 配置。直接读档和 worktodo 共用实现，DLL 需要 Stage2 ABI 4 提供 D/P 预检，静态 gwpoly 同样支持。能力按 ABI 判断。libecm 的 plain、NTT 和低于 ABI 4 的 DLL 默认使用精确 B2；显式要求它们凑整会报错。
+CPU gwpoly 与 EDS-GW 默认将 B2 扩展到整块。需要精确请求边界时，在 `[stage2]` 中设置 `b2_round_chain = false`，或传入 `--b2-round-chain 0`。CLI 优先于 worker 配置。直接读档和 worktodo 共用预检与执行。gwpoly 需要 Stage2 ABI 4 提供 D/P 预检，EDS-GW 需要 DLL 的 EDS 调优和固定计划接口。libecm 的 plain、NTT、独立 RNS EDS 和缺少预检接口的 DLL 使用精确请求 B2。
+
+EDS-GW 用已选 D 和多项式长度 L 计算尾块。设 `zmax` 为轮表最大偏移，`m₁` 为最后一个 giant 的索引。从 home window 结束或请求区间的起始 giant（取较大者）起，每个中间乘积覆盖 `L−φ(D)+1` 个 giant。补满最后一个已需要的块后，实际 B2 为 `m₁·D+D/2−zmax`，同时受搜索上限与内存预检约束。请求完全落在 home window 内，或完整尾块无法通过上限、内存预检时，沿用请求界限。固定 B2 的自动后端横向比较仍按同一个实际端点执行。
 
 每个已通过内存预检的候选 D 按其 P 和高位后缀单独求实际 B2。若已有 K 个 G 块且尾块不足 P 个点，先将末端向上移尾块缺少的点数，再按新终点复核后缀起点，直到同样的 K 块恰好容纳 K×P 个点。实际 B2 取最后一个中心还能覆盖的最大整数，即 `last×D+D/2−1`，受 CPU 上限 10¹⁵ 和已启用的 AutoB2 上限限制。空网格或原本已满的尾块沿用请求值。显式 D 若无法在上限内补满，会在算术前报错。额外覆盖可以找到请求以外的因子，也会增加 giant 点运算量。CPU 仍需明确的请求 B2，可来自 CLI、配置、工作行或 B2 比率。
 
@@ -162,9 +164,11 @@ stage2_cpu_threads = 2
 
 ### CPU Auto B2
 
-Edwards CPU 队列在 `--b2`、任务 B2、配置 `b2` 和 `b2_ratio` 都为零或缺省时，按任务存档中的 B1 自动规划，日志显示 `B2_source=auto`。默认范围是 `100×B1` 到 `min(1e14, 1,000,000×B1, 后端上限)`，可在当前 worker 的配置中用 `auto_min_b2` 和 `auto_max_b2` 调整。GWNUM 支持预检时，在当前 CPU 内存预算中按 Stage 2 的概率增益与规划工作量之比选择 B2，目标因子大小按存档 B1 和模数位宽推算。libecm 或缺少预检接口时采用区间下限。直接 `--save` 的 B2 来源仍是 CLI 或配置。CPU 队列的选型按已完成 Stage 1 的保存点进行。 [逐档预规划算法](../architecture/AUTO_B2.md#曲线开始前预规划)
+Edwards CPU 队列在 `--b2`、任务 B2、配置 `b2` 和 `b2_ratio` 都为零或缺省时，按任务存档中的 B1 自动规划，日志显示 `B2_source=auto`。默认范围是 `100×B1` 到 `min(1e14, 1,000,000×B1, 后端上限)`，可在当前 worker 的配置中用 `auto_min_b2` 和 `auto_max_b2` 调整。CPU `backend=auto` 分别搜索 GWNUM 和 EDS-GW 的端点，用同一目标因子和 Stage 1 成本比较预计总耗时。目标因子大小按存档 B1 和模数位宽推算。联合程序优先用当前 worker 生效的 Edwards Stage 1 吞吐记录，缺样时采用 CPU 短测投影。显式指定后端时只搜索该后端，libecm 或缺少预检接口时采用区间下限。队列以选中的后端和已准入的几何继续算实际存档。直接 `--save` 的 B2 来源仍是 CLI 或配置。 [逐档预规划算法](../architecture/AUTO_B2.md#曲线开始前预规划)
 
 首次启动和断点续跑都会先校验 CPU 队列选中的全部存档记录及校验和，再恢复完成位置。每条曲线开跑前复核对应的存档行，随后才用该曲线的 sigma 构造 $A_{24}$。已完成的记录和存档中的因子记录跳过构造。如果当前曲线退化，worker 会报告存档行号并保留队列和此前已提交的进度。
+
+启用曲线级日志或 GUI 事件时，`cpu-auto-b2` 会写入 worker 日志与配置的日志文件，记录搜索范围、目标因子位数、两个后端各自的最优 B2 和预计总耗时，以及胜出方案的几何与耗时来源。`stage2_plan` 显示预检选中的 D，`stage2_execution_plan` 显示实际执行的 D 和 GWNUM 的 P 或 EDS-GW 的 L。当搜索范围为 `100×B1` 到 `1,000,000×B1` 时，`1,000×B1` 是九个对数网格点之一。
 
 换后端时，停止原 worker，保留原 worktodo、完整 save、检查点目录和提交输出，使用相同配置与 worker 编号启动另一版程序。任务身份绑定 AID、实际 N、完整 save 的 SHA-256 和 skip。检查点保存完成位置、已完成的并行槽及待发布结果；下一条曲线按接手后端自己的 D、FFT、树和内存计划计算。GPU 成本调优、显存调度与中途的多项式工作区只属于当前执行进程。[共享队列驱动](../../src/common/stage2/queue.cpp) · [检查点格式](../../src/io/stage2_checkpoint.cpp) · [双向验证](../../tools/test/test_cpu_stage2_queue.py)
 
@@ -192,7 +196,7 @@ GW 后端直接使用保存的 x 和 a24；libecm 设置 A、保存的 x 和 `B1
 
 `--threads` 供 `polymult` 和标量 helper 共用。规模合适的锁步链、乘积归约和系数缩放由 helper 执行。长区间的宽位移位在预算内以交错递推连续生成 Toeplitz 核。每次卷积沿用递推状态和尚未用于下一块的逆元。日志中的 `EDS GWNUM helpers` 记录并行批次、耗时和非单位触发的串行回放次数。 [宽位性能对照](../performance/STAGE2.md#prime95-乘积树与-eds-至-500k-位)
 
-EDS 和 EDS-GW 报告 home window、giant steps 和最终 GCD。控制台用 `--log-level batches` 显示各阶段的批次、耗时和剩余时间。GUI 自动订阅批次并在 worker 详情首行显示实际选用的 backend。EDS-GW 的运行中进度由新版 `gwnum.dll` 的 v3 入口提供。
+EDS 和 EDS-GW 报告 home window、giant steps 和最终 GCD。控制台用 `--log-level batches` 显示各阶段的批次、耗时和剩余时间。GUI 自动订阅批次并在 worker 详情第二行显示实际选用的 backend。EDS-GW 的运行中进度由新版 `gwnum.dll` 的 v3 入口提供。
 
 ## 两份结果文件
 

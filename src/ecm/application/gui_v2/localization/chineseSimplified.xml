@@ -460,7 +460,7 @@
       <Item id="worker.stage1_ntt_shape" name="NTT 形状" />
       <Item id="worker.stage1_ntt_memory" name="NTT 内存预估 %.2f MiB/曲线 | 上限（设置 / 设备）%s / %.0f MiB | 最多 %llu 条" />
       <Item id="worker.stage1_ntt_memory_auto" name="自动" />
-      <Item id="worker.memory_commit" name="内存提交量" />
+      <Item id="worker.memory_commit" name="Memory" />
       <Item id="worker.memory_cuda_arena" name="CUDA 工作区" />
       <Item id="worker.memory_opencl_buffers" name="OpenCL 缓冲区" />
       <Item id="worker.stage1_naf_window" name="NAF 窗口" />

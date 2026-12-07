@@ -86,7 +86,7 @@ def main():
             assert type(value) is int and value>=0
             environment['NTT_'+key.upper()]=str(value)
     auto=['--auto-b2','--stage1-tune-profile',str(a.stage1_profile.resolve()),'--stage1-batch',str(a.stage1_batch),
-        '--lcm',a.lcm,'--stage2-ratio-adjust',str(a.ratio)]
+        '--lcm',a.lcm,'--ecm-stage2-adjust-ratio',str(a.ratio)]
     report=dict(complete=False,source_identities=identities,b1=b1,target_bits=bits,t1_seconds=t1,ratio=a.ratio,
         stage1_batch=a.stage1_batch,exponent=exponent_tag,repeats=a.repeats,warmups=1,
         time_error_limit=TIME_ERROR_LIMIT,rank_loss_limit=RANK_LOSS_LIMIT,candidates=[],memory_rejected=[],

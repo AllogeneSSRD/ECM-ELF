@@ -166,6 +166,7 @@ inline constexpr BusinessOption business_options[]={
     {"stage2","stage2_stage1_tune_file","<path>","option_stage2_stage2_stage1_tune_file","string",false,false,0,0},
     {"stage2","stage2_auto_ratio_min","<x:R,finite,x>=0>","option_stage2_stage2_auto_ratio_min","double",true,false,0,0},
     {"stage2","stage2_auto_ratio_max","<x:R,finite,x>=0>","option_stage2_stage2_auto_ratio_max","double",true,false,0,0},
+    {"stage2","stage2_adjust_enabled","[false|true|0|1]","option_stage2_stage2_adjust_enabled","bool",true,true,0,1},
     {"stage2","stage2_ratio_adjust","<x:R,finite,x>0>","option_stage2_stage2_ratio_adjust","double",false,false,0,0},
     {"workers.1","name","<text>","option_workers.1_name","string",false,false,0,0},
     {"workers.1","autostart","[0|1]","option_workers.1_autostart","int",false,false,0,0},

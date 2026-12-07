@@ -102,7 +102,7 @@ struct Stage2CpuLayout {
 };
 
 struct Stage2Event {
-    enum class Kind {None,Plan,Queue,CurvePrepare,CurveStart,GpuFree,CurveFailed,Modulus,Shape,Memory,Phase,Batch,FullWall,Result,CurveDone,TaskDone,Complete};
+    enum class Kind {None,Plan,Queue,CurvePrepare,CurveStart,GpuFree,CurveFailed,Modulus,Shape,Estimate,Memory,Phase,Batch,FullWall,Result,CurveDone,TaskDone,Complete};
     Kind kind=Kind::None;
     unsigned long long total=0,done=0,record=0,sigma=0,b1=0,b2=0,d=0,p=0,bits=0,batch=0,batches=0,carrier_exponent=0;
     bool carrier_known=false,has_completed=false;
@@ -110,6 +110,7 @@ struct Stage2Event {
     unsigned workers=1;
     double seconds=0,elapsed=0,left=0,eta=-1;
     double active_seconds=-1; // Negative when the worker uses the older log format.
+    double estimated_stage1=0,estimated_stage2=0,runtime_ratio=0;
     std::string save,phase,curve_model,backend;
     Stage2Memory memory;
     int param=-1;
@@ -121,12 +122,14 @@ struct Stage2Curve {
     bool carrier_known=false,admitted=false,gpu_free=false;
     unsigned workers=1;
     double engine_seconds=0,elapsed=0,batch_left=0;
+    double estimated_stage1=0,estimated_stage2=0,runtime_ratio=0;
     std::string save,phase,curve_model="mont",backend;
     Stage2Memory memory;
     int param=0; // Legacy Stage2 lines describe Suyama PARAM0.
     void apply(const Stage2Event &event);
     HitInfo factor_hit(const std::string &factor)const;
 };
+std::string format_stage2_estimate(const Stage2Curve&);
 struct Stage2Status : Stage2Curve {
     unsigned long long done=0,measured_curves=0;
     unsigned long long planned_b2=0,planned_d=0;

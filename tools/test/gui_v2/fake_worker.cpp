@@ -146,10 +146,11 @@ int main(int argc, char** argv) {
             out("stage2_plan: save=fixture.save requested=5 available=5 completed=1 B2=1000 D=210\n");
             out("stage2_queue: workers=2 completed=1\n");
             out("curve_prepare: 2/5 record=9 sigma=17 B1=20 curve_model=ed\n");
-            out("[curve 2] real_shape: B1=20 B2=1000 S_bits=318 D=210 P=24\n");
+            out("[curve 2] real_shape: B1=20 B2=1000 S_bits=318 D=210 P=24 backend=gwpoly\n");
             out("curve_start: 2/5 record=9 sigma=17 B1=20 curve_model=ed\n");
+            out("[curve 2] stage2_execution_estimate: stage1_s_per_curve=27.4614 stage2_s_per_curve=19.0318 adjustment_ratio=1 runtime_ratio=0.693039\n");
             out("curve_start: 3/5 record=12 sigma=18 B1=20 curve_model=ed\n");
-            out("[curve 3] real_shape: B1=20 B2=1100 S_bits=318 D=330 P=40\n");
+            out("[curve 3] real_shape: B1=20 B2=1100 S_bits=318 D=330 P=40 backend=eds-gw\n");
             out("[curve 2] stage2_phase: Giant points previous=2 elapsed=3\n");
             out("[curve 3] stage2_phase: Generate and normalize baby points previous=1 elapsed=2\n");
             out("[curve 2] batched_progress: batch=2/8 t=4 left=12\n");

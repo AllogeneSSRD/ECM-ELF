@@ -460,7 +460,7 @@
       <Item id="worker.stage1_ntt_shape" name="NTT shape" />
       <Item id="worker.stage1_ntt_memory" name="NTT memory estimate %.2f MiB/curve | Limit (config / device) %s / %.0f MiB | Max %llu curves" />
       <Item id="worker.stage1_ntt_memory_auto" name="auto" />
-      <Item id="worker.memory_commit" name="RAM commit" />
+      <Item id="worker.memory_commit" name="Memory" />
       <Item id="worker.memory_cuda_arena" name="CUDA arena" />
       <Item id="worker.memory_opencl_buffers" name="OpenCL buffers" />
       <Item id="worker.stage1_naf_window" name="NAF window" />

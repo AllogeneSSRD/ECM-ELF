@@ -230,6 +230,7 @@ int main() {
         apply("curve_start: 2/7 record=10 sigma=17 B1=20 curve_model=ed");
         apply("curve_start: 4/7 record=13 sigma=19 B1=20 curve_model=mont param=0");
         apply("[curve 2] stage2_execution_plan: backend=eds-gw curve=edwards-am B1=20 B2=1000 D=210 arithmetic_bits=12037");
+        apply("[curve 2] stage2_execution_estimate: stage1_s_per_curve=27.4614 stage2_s_per_curve=19.0318 runtime_ratio=1");
         apply("[curve 2] stage2_execution_memory: scope=ram estimated_mib=5.50 budget_mib=4096.00");
         apply("[curve 2] stage2_phase: EDS giant steps previous=0 elapsed=2");
         apply("[curve 4] stage2_phase: Publish result previous=3 elapsed=5");
@@ -241,6 +242,8 @@ int main() {
               eds.memory.used_bytes==6291456 && eds.memory.budget_bytes==4096ull*1048576,
               "EDS execution plan and batch update the tagged backend, progress and RAM budget");
         check(status.curve_for(4).backend.empty(),"EDS identity stays with its curve");
+        check(format_stage2_estimate(eds)=="eds-gw  |  Estimated stage1 time = 27.46 sec, stage2 time = 19.03 sec, runtime ratio: 0.693x" &&
+              status.curve_for(4).runtime_ratio==0,"estimated Stage2/Stage1 ratio stays with the tagged curve");
         const auto hit=apply("[curve 4] stage2_result: record=13 seconds=5 sigma=19 B1=20 curve_model=mont param=0 save=\"sample.save\" \"factors\":[\"123\"]");
         check(hit.curve==4&&hit.factors.size()==1&&status.curve_for(4).factor_hit(hit.factors.front()).sigma==19,
               "tagged factor keeps its curve identity");

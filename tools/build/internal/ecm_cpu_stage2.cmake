@@ -29,6 +29,7 @@ foreach(_shared
     src/cpu/stage2/eds_gw_core.inc
     src/cpu/stage2/gwpoly_loader.cpp
     src/cpu/gwnum/gwnum_curve.cpp
+    src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
     src/common/stage1/edwards/initialize.h
     src/cpu/stage2/giant_range.h
     src/cpu/stage2/runtime_tune.h
@@ -73,6 +74,7 @@ add_executable(ecm_cpu_stage2 "${_ecm_repo}/src/ecm/stage2/edwards/cpu/main.cpp"
     "${_ecm_repo}/src/io/config.cpp"
     "${_ecm_repo}/src/common/stage1/selection.cpp"
     "${_ecm_repo}/src/cpu/gwnum/gwnum_curve.cpp"
+    "${_ecm_repo}/src/cpu/stage1/edwards/ecm_edwards_cpu.cpp"
     "${_ecm_repo}/src/io/results.cpp"
     "${_ecm_repo}/src/io/save.cpp"
     "${_ecm_repo}/src/io/files.cpp"
@@ -93,7 +95,7 @@ target_include_directories(ecm_cpu_stage2 PRIVATE "${_ecm_repo}/include" "${_ecm
 target_compile_definitions(ecm_cpu_stage2 PRIVATE ECM_GWNUM_EDWARDS_ONLY _CRT_SECURE_NO_WARNINGS "ECM_BUILD_ID=\"${_ecm_build_id}\"" "ECM_LIBECM_NTT_THRESHOLD=${_ecm_ntt_threshold}")
 target_link_libraries(ecm_cpu_stage2 PRIVATE ecm_cpu_library)
 if(MSVC)
-    target_compile_options(ecm_cpu_stage2 PRIVATE /O2 /openmp)
+    target_compile_options(ecm_cpu_stage2 PRIVATE /O2 /openmp /utf-8)
 else()
     find_package(OpenSSL REQUIRED)
     target_link_libraries(ecm_cpu_stage2 PRIVATE OpenSSL::Crypto)

@@ -1023,30 +1023,6 @@ auto_min_b2 = 0
 
 Auto B2 搜索下界。0 使用 B1 的 100 倍。显式下界也需要保证 B2 大于 B1。显式任务 B2 优先。
 
-<a id="stage2_auto_ratio_max"></a>
-
-### auto_stage2_ratio_max
-
-```toml
-auto_stage2_ratio_max = 0
-```
-
-类型 `double` · 范围 `<x:R,finite,x>=0>` · Worker 覆盖 `[worker.N] auto_stage2_ratio_max` · 级别 `高级`。
-
-Auto B2 带误差余量的 Stage2／Stage1 耗时比上限，0 表示不限。
-
-<a id="stage2_auto_ratio_min"></a>
-
-### auto_stage2_ratio_min
-
-```toml
-auto_stage2_ratio_min = 0
-```
-
-类型 `double` · 范围 `<x:R,finite,x>=0>` · Worker 覆盖 `[worker.N] auto_stage2_ratio_min` · 级别 `高级`。
-
-Auto B2 预计 Stage2／Stage1 耗时比下限，0 表示不限。
-
 <a id="stage2_b2"></a>
 
 ### b2
@@ -1081,7 +1057,7 @@ b2_round_chain = true
 
 显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
 
-按候选 D 向上凑整 B2。CPU gwpoly 在确定高位后缀后补满已有的最后一个 P 点 G 块；CUDA 还要求尾点块能走链。调优按实际 B2 采样，日志与内部结果记录请求和实际界限。CPU gwpoly ABI 4 和算术位宽至多 16384 位的 CUDA 完整区间默认开启，设为 false 保留请求界限。CPU libecm、旧 DLL、CUDA relocation 和标定默认使用固定界限。整数、内存及启用的 AutoB2 上限仍生效。CUDA 启动探测使用固定界限，显式 ECM 标定要求关闭凑整。CLI --b2-round-chain 覆盖 worker 配置。
+按候选 D 向上凑整 B2。CPU gwpoly 在确定高位后缀后补满已有的最后一个 P 点 G 块。EDS-GW 在独立规划时补满 home window 后的最后一个中间乘积块。CUDA 要求尾点块能走链。调优按实际 B2 采样，日志与内部结果记录请求和实际界限。CPU gwpoly ABI 4、具备原生计划接口的 EDS-GW 和算术位宽至多 16384 位的 CUDA 完整区间默认开启，设为 false 保留请求界限。整数、内存及启用的 Auto B2 上限仍生效。CPU libecm、旧 DLL、CUDA relocation 和标定默认使用固定界限。CUDA 启动探测使用固定界限，显式 ECM 标定要求关闭凑整。CLI --b2-round-chain 覆盖 worker 配置。
 
 <a id="stage2_baby_backend"></a>
 
@@ -1240,6 +1216,54 @@ device = "auto"
 类型 `string` · 范围 `[auto|cpu|gpu]` · Worker 覆盖 `[worker.N] device` · 级别 `常用`。
 
 统一 Stage2 程序的执行设备。auto 按 stage2_algorithm 选型，cpu 和 gpu 固定设备。CPU 支持 Edwards 存档。可用 --target 覆盖。
+
+<a id="stage2_adjust_enabled"></a>
+
+### ecm_stage2_adjust
+
+```toml
+ecm_stage2_adjust = true
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] ecm_stage2_adjust` · 级别 `高级`。
+
+用完整无因子曲线的稳定计时校准 Auto B2 的预计耗时。通过校验的倍率写入当前 worker 的配置。设为 false 时，始终使用配置的倍率。
+
+<a id="stage2_ratio_adjust"></a>
+
+### ecm_stage2_adjust_ratio
+
+```toml
+ecm_stage2_adjust_ratio = 1
+```
+
+类型 `double` · 范围 `<x:R,finite,x>0>` · Worker 覆盖 `[worker.N] ecm_stage2_adjust_ratio` · 级别 `高级`。
+
+Auto B2 的 Stage2 初始估时倍率。大于 1 会提高估时，通常使 B2 减小。运行时校准会把最新通过校验的倍率写入当前 worker 表中的此键。
+
+<a id="stage2_auto_ratio_max"></a>
+
+### ecm_stage2_time_ratio_max
+
+```toml
+ecm_stage2_time_ratio_max = 0
+```
+
+类型 `double` · 范围 `<x:R,finite,x>=0>` · Worker 覆盖 `[worker.N] ecm_stage2_time_ratio_max` · 级别 `高级`。
+
+Auto B2 带误差余量的 Stage2／Stage1 耗时比上限，0 表示不限。
+
+<a id="stage2_auto_ratio_min"></a>
+
+### ecm_stage2_time_ratio_min
+
+```toml
+ecm_stage2_time_ratio_min = 0
+```
+
+类型 `double` · 范围 `<x:R,finite,x>=0>` · Worker 覆盖 `[worker.N] ecm_stage2_time_ratio_min` · 级别 `高级`。
+
+Auto B2 预计 Stage2／Stage1 耗时比下限，0 表示不限。
 
 <a id="stage2_factor_timeout"></a>
 
@@ -1503,18 +1527,6 @@ prediction_policy = "model"
 类型 `string` · 范围 `[model|paired]` · Worker 覆盖 `[worker.N] prediction_policy` · 级别 `高级`。
 
 model：优先使用精确配对实测；其他输入分别按通用、梅森算术位宽区间预测，满足双侧误差保护及当前显存准入才替换。缺调优资料时使用明确标为估算的4060 Laptop/1800MHz基础模型；未覆盖的NTT/驻留区间保留默认。paired恢复原精确位宽/B2实测收益门禁。B1不作为复用门槛。
-
-<a id="stage2_ratio_adjust"></a>
-
-### ratio_adjust
-
-```toml
-ratio_adjust = 1
-```
-
-类型 `double` · 范围 `<x:R,finite,x>0>` · Worker 覆盖 `[worker.N] ratio_adjust` · 级别 `高级`。
-
-将 Auto B2 模型中的 Stage2 时间乘以该系数。1 不调整，大于 1 表示估计 Stage2 更贵，小于 1 表示更便宜；通常会相应影响所选 B2。此键只调整选形成本，不会让 GPU 按比例变快或变慢。
 
 <a id="stage2_reduce_backend"></a>
 

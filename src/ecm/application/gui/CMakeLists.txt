@@ -127,6 +127,7 @@ ecm_tool_output_root(ecm_gui_gen_test)
 add_executable(ecm_gui_controller_test EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/tools/test/gui/worker_controller_test.cpp"
     worker_controller.cpp toml_file.cpp worker_proc.cpp log_parse.cpp platform_win32.cpp)
+target_sources(ecm_gui_controller_test PRIVATE "${CMAKE_SOURCE_DIR}/src/io/files.cpp")
 target_include_directories(ecm_gui_controller_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src)
 target_compile_features(ecm_gui_controller_test PRIVATE cxx_std_17)
 target_compile_options(ecm_gui_controller_test PRIVATE /W3 /utf-8)

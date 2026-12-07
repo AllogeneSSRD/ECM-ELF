@@ -121,6 +121,8 @@ struct Options {
     uint64_t auto_requested_b2=0;
     bool has_stage1_exponent=false;
     double ratio_adjust=ecm_config::defaults::stage2_stage2_ratio_adjust;
+    double learned_ratio_adjust=0;
+    bool adjust_enabled=ecm_config::defaults::stage2_stage2_adjust_enabled;
     std::string tune_ignore="gpu,driver,cuda,backend,environment",condition_tag;
     uint64_t tune_budget=1800,short_budget=10,factor_bits=0;
     unsigned inferred_carrier=0;

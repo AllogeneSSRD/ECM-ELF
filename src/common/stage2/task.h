@@ -32,13 +32,14 @@ struct CurveQueue {
 };
 
 std::string checkpoint_outcome(const Record &,uint64_t b2,const std::string &report,uint64_t b2_min=0);
+void persist_time_adjustment(const fs::path& config,int worker,double ratio,const QueueReport& report);
 struct TaskEngine {
     const char *name;
     unsigned input_max_bits = ecm_stage2::max_input_bits; // Zero leaves size admission to the engine.
     EdwardsPreparation edwards_preparation = EdwardsPreparation::Construct;
     std::function<void()> begin;
     std::function<void(const Record &,uint64_t)> validate;
-    std::function<uint64_t(Options &,const Record &)> resolve_b2;
+    std::function<uint64_t(Options &,const Record &,const QueueReport &)> resolve_b2;
     std::function<void(Options &,const Record &)> prepare;
     std::function<void(const Options &,const Record &,uint64_t,uint64_t)> plan;
     std::function<bool(const CurveQueue &,Options &,uint64_t,uint64_t)> run;

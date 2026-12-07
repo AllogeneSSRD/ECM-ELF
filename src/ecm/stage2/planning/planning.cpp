@@ -29,6 +29,7 @@
 #include "../../../common/stage2/planning/tune_components.h"
 #include "../../../common/stage2/planning/tune_ntt_profile.h"
 #include "../../../common/stage2/planning/auto_b2.h"
+#include "../../../common/stage2/time_adjustment.h"
 #include "../../../common/stage2/planning/portable_model.h"
 #include "../../../common/stage2/planning/width_prediction.h"
 #include "../../../common/stage2/planning/runtime_tune.h"
@@ -1414,6 +1415,7 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
         pt::Shape shape;pt::Estimate estimate;
         uint64_t requested=0;
         double score=0,probability=0,violation=0;
+        double raw_forecast=0, adjustment=1;
     };
     auto route_key=[](const pt::Shape &shape) {
         auto route=shape;
@@ -1461,8 +1463,12 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
             }
             c.estimate.seconds+=check;
             c.estimate.rank+=check;
+            c.raw_forecast=c.estimate.exact?0:c.estimate.seconds;
+            c.adjustment=ecm_stage2::stage2_time_multiplier(o.ratio_adjust,o.learned_ratio_adjust,c.estimate.exact);
+            c.estimate.seconds*=c.adjustment;
+            c.estimate.rank*=c.adjustment;
             // Without Stage1 timing, score only the extra probability added by Stage2.
-            c.score=std::max(0.,c.probability-stage1_probability)/(t1+o.ratio_adjust*c.estimate.rank);
+            c.score=std::max(0.,c.probability-stage1_probability)/(t1+c.estimate.rank);
             c.violation=time_range.violation(c.estimate.seconds,c.estimate.rank);
         } else c.score=-c.estimate.rank;
     };
@@ -1558,6 +1564,7 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
             }
             Candidate candidate{shape,e,b};
             score_plan(candidate);
+            if(!std::isfinite(candidate.estimate.rank))continue;
             candidates.push_back(std::move(candidate));
         }
     };
@@ -1619,6 +1626,7 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
             } else if(!estimator.predict(shape,candidate.estimate)){++rejected;return;}
         }
         score_plan(candidate);
+        if(!std::isfinite(candidate.estimate.rank)){++rejected;return;}
         admitted.push_back(std::move(candidate));
     };
     if(automatic) {
@@ -1695,6 +1703,8 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
         if(estimate) {
             estimate->stage2_seconds=e.seconds;
             estimate->stage2_guard=e.rank;
+            estimate->raw_stage2_seconds=candidate.raw_forecast;
+            estimate->stage2_time_multiplier=candidate.adjustment;
             estimate->required_free_bytes=u64(plan_scalar(curve_memory_record(plan),"required_free_bytes"),"required VRAM");
             estimate->free_bytes=u64(plan_scalar(plan,"free_bytes"),"available VRAM");
             estimate->arena_bytes=u64(plan_scalar(plan,"arena_cap_bytes"),"Stage2 arena cap");
@@ -1711,6 +1721,7 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
             <<",\"independently_validated\":"<<(e.validated?"true":"false")<<",\"relative_error_allowance\":"<<e.relative_error
             <<",\"fold_resident\":"<<(shape.fold?1:0)<<",\"frontier_resident\":"<<(shape.frontier?1:0)
             <<",\"memory_rejected\":"<<rejected<<",\"required_free_bytes\":"<<plan_scalar(curve_memory_record(plan),"required_free_bytes");
+        if(automatic)out<<",\"adjustment_ratio\":"<<candidate.adjustment;
         if(automatic && !stage2_only)out<<",\"T1\":"<<t1<<",\"T1_source\":"<<json_string(stage1.source)
             <<",\"stage1_batch\":"<<stage1.batch<<",\"requested_B2\":"<<candidate.requested
             <<",\"stage2_ratio\":"<<e.seconds/t1<<",\"stage2_guarded_ratio\":"<<e.rank/t1

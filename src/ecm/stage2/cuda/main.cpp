@@ -238,12 +238,20 @@ Options arguments(int argc, char **argv) {
         else if (a == "--stage1-auto-device") o.stage1_tune_device=int(num());
         else if (a == "--stage1-auto-batch") o.stage1_tune_max_batch=unsigned(num());
         else if (a == "--stage1-auto-memory-mib") o.stage1_tune_memory_mib=unsigned(num());
-        else if (a == "--auto-stage2-ratio-min" || a == "--auto-stage2-ratio-max") {
+        else if (a == "--ecm-stage2-time-ratio-min" || a == "--ecm-stage2-time-ratio-max") {
             const auto v=value();size_t end=0;const double ratio=std::stod(v,&end);
             if(end!=v.size() || !std::isfinite(ratio) || ratio<0)throw std::runtime_error("invalid Auto B2 time ratio");
-            (a=="--auto-stage2-ratio-min"?o.auto_ratio_min:o.auto_ratio_max)=ratio;o.portable_cli.insert(a);
+            (a=="--ecm-stage2-time-ratio-min"?o.auto_ratio_min:o.auto_ratio_max)=ratio;o.portable_cli.insert(a);
         }
-        else if (a == "--stage2-ratio-adjust") {o.ratio_adjust=positive(value(),"Stage2 ratio adjust");o.has_ratio=true;}
+        else if (a == "--ecm-stage2-adjust-ratio") {o.ratio_adjust=positive(value(),"Stage2 ratio adjust");o.has_ratio=true;}
+        else if (a == "--stage2-worker-adjust") {
+            const auto flag=num();if(flag>1)throw std::runtime_error("invalid Stage2 worker adjustment");
+            o.adjust_enabled=flag!=0;o.portable_cli.insert(a);
+        }
+        else if (a == "--stage2-worker-learned-ratio") {
+            o.learned_ratio_adjust=positive(value(),"Stage2 runtime adjustment");
+            o.portable_cli.insert(a);
+        }
         else if (a == "--gp") { o.gp = value(); o.has_gp = true; }
         else if (a == "--factor-timeout") {
             const auto seconds = num();
@@ -400,7 +408,7 @@ void help() {
         "         --parallel auto|0|1|2 (measured auto, serial (default), or two in-flight CUDA curves)\n"
         "         Offline validation: --check-stage1-tune-profile FILE.toml\n"
         "Auto B2: --auto-b2 [--tune-profile FILE.toml] [--stage1-tune-file FILE.toml] [--lcm 1|12]\n"
-        "         [--auto-stage2-ratio-min R --auto-stage2-ratio-max R]\n"
+        "         [--ecm-stage2-time-ratio-min R --ecm-stage2-time-ratio-max R]\n"
         "         [--auto-min-b2 B2 --auto-max-b2 B2] [--owner-budget-mb MB]\n"
         "         Ratio 0 disables that bound. The upper bound uses guarded estimated time.\n"
         "         --plan-only (does not consume tasks; may run startup calibration unless --short-calibration 0)\n"
@@ -558,7 +566,8 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
         return curve_worker(o);
     }
     if(o.frozen_publication || o.checkpoint_outcome || o.fixed_queue_route || o.queue_requested_b2 || !o.queue_phase_gate.empty() || o.queue_workspace_lease ||
-       o.queue_gpu_start || o.queue_gpu_done || o.queue_gpu_input || !o.worker_cpu_affinity.empty())
+       o.queue_gpu_start || o.queue_gpu_done || o.queue_gpu_input || !o.worker_cpu_affinity.empty() ||
+       o.portable_cli.count("--stage2-worker-adjust") || o.portable_cli.count("--stage2-worker-learned-ratio"))
         throw std::runtime_error("Stage2 queue route arguments are internal to curve workers");
     if(o.stop_handle) {
         inherited_stop_event=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(o.stop_handle));
@@ -701,8 +710,9 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     if(o.owner_mb>ecm_config::limits::stage2_stage2_fold_mb_maximum)throw std::runtime_error("invalid owner budget");
     if(!o.has_stage1_exponent)o.stage1_exponent=cfg.scalar_construction=="12"?"choose12":"lcm";
     if(!o.has_ratio)o.ratio_adjust=s.ratio_adjust;
-    if(!o.portable_cli.count("--auto-stage2-ratio-min"))o.auto_ratio_min=s.auto_ratio_min;
-    if(!o.portable_cli.count("--auto-stage2-ratio-max"))o.auto_ratio_max=s.auto_ratio_max;
+    o.adjust_enabled=s.adjust_enabled;
+    if(!o.portable_cli.count("--ecm-stage2-time-ratio-min"))o.auto_ratio_min=s.auto_ratio_min;
+    if(!o.portable_cli.count("--ecm-stage2-time-ratio-max"))o.auto_ratio_max=s.auto_ratio_max;
     if(o.auto_ratio_max && o.auto_ratio_min>o.auto_ratio_max)
         throw std::runtime_error("Auto B2 time ratio minimum exceeds maximum");
     if(!o.has_gp && !s.gp.empty())o.gp=s.gp;

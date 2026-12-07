@@ -829,17 +829,20 @@ target = "gpu"  # string: [cpu|gpu|npu]
 
 # b2_round_chain = true  # bool: [false|true|0|1]
 # Round B2 per candidate D. CPU gwpoly fills the existing last P-point G block after relocation.
-# CUDA also requires a chain-capable final point chunk. Tuning measures each candidate at its actual
-# B2. Logs and internal results retain both bounds. Enabled by default for CPU gwpoly ABI 4 and CUDA
-# full-interval runs up to 16384 arithmetic bits. Set false to keep the requested bound. CPU libecm,
-# older DLLs, CUDA relocation and calibration use fixed bounds by default. Integer, memory and
-# enabled AutoB2 limits apply. CUDA startup cost probes keep fixed bounds and explicit ECM
-# calibration requires rounding off. CLI --b2-round-chain overrides this worker setting.
-# 按候选 D 向上凑整 B2。CPU gwpoly 在确定高位后缀后补满已有的最后一个 P 点 G 块；CUDA 还要求尾点块能
-# 走链。调优按实际 B2 采样，日志与内部结果记录请求和实际界限。CPU gwpoly ABI 4 和算术位宽至多 16384
-# 位的 CUDA 完整区间默认开启，设为 false 保留请求界限。CPU libecm、旧 DLL、CUDA relocation 和标定默
-# 认使用固定界限。整数、内存及启用的 AutoB2 上限仍生效。CUDA 启动探测使用固定界限，显式 ECM 标定要求
-# 关闭凑整。CLI --b2-round-chain 覆盖 worker 配置。
+# EDS-GW fills the last middle-product block after its home window when planned independently. CUDA
+# requires a chain-capable final point chunk. Tuning measures each candidate at its actual B2. Logs
+# and internal results retain both bounds. Enabled by default for CPU gwpoly ABI 4, EDS-GW with
+# native plan support, and CUDA full-interval runs up to 16384 arithmetic bits. Set false to keep
+# the requested bound. Integer, memory and enabled Auto B2 limits apply. CPU libecm, older DLLs,
+# CUDA relocation and calibration use fixed bounds by default. CUDA startup cost probes keep fixed
+# bounds and explicit ECM calibration requires rounding off. CLI --b2-round-chain overrides this
+# worker setting.
+# 按候选 D 向上凑整 B2。CPU gwpoly 在确定高位后缀后补满已有的最后一个 P 点 G 块。EDS-GW 在独立规划时
+# 补满 home window 后的最后一个中间乘积块。CUDA 要求尾点块能走链。调优按实际 B2 采样，日志与内部结果
+# 记录请求和实际界限。CPU gwpoly ABI 4、具备原生计划接口的 EDS-GW 和算术位宽至多 16384 位的 CUDA 完
+# 整区间默认开启，设为 false 保留请求界限。整数、内存及启用的 Auto B2 上限仍生效。CPU libecm、旧 DLL
+# 、CUDA relocation 和标定默认使用固定界限。CUDA 启动探测使用固定界限，显式 ECM 标定要求关闭凑整。
+# CLI --b2-round-chain 覆盖 worker 配置。
 
 # giant_chain = "64"  # string: [64|32|auto]
 # Points per sequential CUDA thread chain, independent of CUDA block size. 64 preserves the
@@ -1113,20 +1116,27 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # are resolved from the configuration directory.
 # Auto B2 的 Stage1 吞吐量调优文件，留空使用当前 Stage2 调优文件。相对路径以配置目录为基准。
 
-# auto_stage2_ratio_min = 0  # double: <x:R,finite,x>=0>
+# ecm_stage2_time_ratio_min = 0  # double: <x:R,finite,x>=0>
 # Minimum predicted Stage2 to Stage1 time ratio for Auto B2. Zero disables the lower bound.
 # Auto B2 预计 Stage2／Stage1 耗时比下限，0 表示不限。
 
-# auto_stage2_ratio_max = 0  # double: <x:R,finite,x>=0>
+# ecm_stage2_time_ratio_max = 0  # double: <x:R,finite,x>=0>
 # Maximum guarded Stage2 to Stage1 time ratio for Auto B2. Zero disables the upper bound.
 # Auto B2 带误差余量的 Stage2／Stage1 耗时比上限，0 表示不限。
 
-# ratio_adjust = 1  # double: <x:R,finite,x>0>
-# Multiplier applied to Stage2 time in the Auto B2 model. 1 leaves it unchanged; greater than 1
-# estimates higher cost, less than 1 lower cost, usually changing selected B2. Adjusts planning
-# cost, not actual GPU speed.
-# 将 Auto B2 模型中的 Stage2 时间乘以该系数。1 不调整，大于 1 表示估计 Stage2 更贵，小于 1 表示更便
-# 宜；通常会相应影响所选 B2。此键只调整选形成本，不会让 GPU 按比例变快或变慢。
+# ecm_stage2_adjust = true  # bool: [false|true|0|1]
+# Calibrate Auto B2 Stage2 forecasts using repeatable timings of completed no-factor curves. Save
+# accepted ratios to the current worker's configuration. Set false to use the configured ratio
+# throughout.
+# 用完整无因子曲线的稳定计时校准 Auto B2 的预计耗时。通过校验的倍率写入当前 worker 的配置。设为
+# false 时，始终使用配置的倍率。
+
+# ecm_stage2_adjust_ratio = 1  # double: <x:R,finite,x>0>
+# Initial multiplier for the Stage2 time used by Auto B2. Above 1 raises the estimated cost and
+# usually reduces B2. Runtime calibration writes the latest accepted ratio to this key in the active
+# worker table.
+# Auto B2 的 Stage2 初始估时倍率。大于 1 会提高估时，通常使 B2 减小。运行时校准会把最新通过校验的倍
+# 率写入当前 worker 表中的此键。
 
 # tune_ignore = "gpu,driver,cuda,backend,environment"  # string: [gpu|driver|cuda|backend|memory|environment],...
 # Comma-separated conditions ignored for profile reuse. Empty enforces every condition. Memory

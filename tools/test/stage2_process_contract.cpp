@@ -132,7 +132,7 @@ int main(int argc,char **argv) {
         std::string wire;
         for(std::string line;std::getline(auto_b2_log,line);)if(line.size()>=34)wire+=line.substr(34)+'\n';
         for(const char *value:{"wire:--auto-b2","wire:--stage1-tune-file\nwire:stage1 tune.toml",
-                "wire:--auto-stage2-ratio-min\nwire:0.5","wire:--auto-stage2-ratio-max\nwire:1.25",
+                "wire:--ecm-stage2-time-ratio-min\nwire:0.5","wire:--ecm-stage2-time-ratio-max\nwire:1.25",
                 "wire:--short-calibration\nwire:1","wire:--short-calibration-seconds\nwire:9"})
             require(wire.find(value)!=wire.npos,"Auto B2 options lost in worker launch");
         require(fs::exists(out/"0.1.log"),"oversize log was not archived");

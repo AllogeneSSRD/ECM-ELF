@@ -112,6 +112,8 @@ inline constexpr int64_t stage2_stage2_tune_runtime_samples_minimum=1;
 inline constexpr int64_t stage2_stage2_tune_runtime_samples_maximum=1000;
 inline constexpr int64_t stage2_stage2_auto_ratio_min_minimum=0;
 inline constexpr int64_t stage2_stage2_auto_ratio_max_minimum=0;
+inline constexpr int64_t stage2_stage2_adjust_enabled_minimum=0;
+inline constexpr int64_t stage2_stage2_adjust_enabled_maximum=1;
 inline constexpr int64_t gui_web_port_minimum=1;
 inline constexpr int64_t gui_web_port_maximum=65535;
 inline constexpr int64_t gui_NumWorkers_minimum=1;
@@ -415,6 +417,7 @@ struct Stage2Values {
     std::string stage1_tune_file="";
     double auto_ratio_min=0;
     double auto_ratio_max=0;
+    bool adjust_enabled=true;
     double ratio_adjust=1;
     std::string tune_ignore="gpu,driver,cuda,backend,environment";
     uint64_t tune_budget=1800;
@@ -520,6 +523,7 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_stage1_tune_file",[](Stage2Values&c,const std::string&v){c.stage1_tune_file=v;},[](Stage2Values&c,const Stage2Values&v){c.stage1_tune_file=v.stage1_tune_file;}},
     {"stage2_auto_ratio_min",[](Stage2Values&c,const std::string&v){assign_value(c.auto_ratio_min,v);if(c.auto_ratio_min<0)throw std::runtime_error("stage2_auto_ratio_min must be at least 0");},[](Stage2Values&c,const Stage2Values&v){c.auto_ratio_min=v.auto_ratio_min;}},
     {"stage2_auto_ratio_max",[](Stage2Values&c,const std::string&v){assign_value(c.auto_ratio_max,v);if(c.auto_ratio_max<0)throw std::runtime_error("stage2_auto_ratio_max must be at least 0");},[](Stage2Values&c,const Stage2Values&v){c.auto_ratio_max=v.auto_ratio_max;}},
+    {"stage2_adjust_enabled",[](Stage2Values&c,const std::string&v){c.adjust_enabled=boolean(v,"stage2_adjust_enabled");},[](Stage2Values&c,const Stage2Values&v){c.adjust_enabled=v.adjust_enabled;}},
     {"stage2_ratio_adjust",[](Stage2Values&c,const std::string&v){c.ratio_adjust=positive(v,"stage2_ratio_adjust");},[](Stage2Values&c,const Stage2Values&v){c.ratio_adjust=v.ratio_adjust;}},
     {"stage2_tune_ignore",[](Stage2Values&c,const std::string&v){c.tune_ignore=v;},[](Stage2Values&c,const Stage2Values&v){c.tune_ignore=v.tune_ignore;}},
     {"stage2_tune_budget_seconds",[](Stage2Values&c,const std::string&v){c.tune_budget=static_cast<uint64_t>(bounded_integer(v,"stage2_tune_budget_seconds",1,86400));},[](Stage2Values&c,const Stage2Values&v){c.tune_budget=v.tune_budget;}},

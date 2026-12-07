@@ -10,6 +10,7 @@
 #include "../../platform/compute_log.h"
 #include "../../common/stage2/modulus.h"
 #include "../../common/stage2/run_plan.h"
+#include "../../common/stage2/time_adjustment.h"
 #include "../../common/stage2/giant_tree.h"
 #include "../../common/stage2/giant_policy.h"
 #include "../../common/stage2/schedule_policy.h"
@@ -70,6 +71,8 @@ static CurveProcessRequest curve_request(Options &o,const fs::path &save,const R
     request.ntt_two_axis=o.ntt_two_axis;
     request.prediction_policy=o.prediction_policy;
     request.ratio_adjust=o.ratio_adjust;
+    request.learned_ratio_adjust=o.learned_ratio_adjust;
+    request.adjust_enabled=o.adjust_enabled && o.auto_b2 && !b2;
     request.receipt=o.receipt;
     request.relocation=o.relocation;
     request.giant_tail_balance=o.giant_tail_balance;request.b2_round_chain=o.b2_round_chain;
@@ -144,7 +147,8 @@ int curve_worker(Options o) {
         if(!SetHandleInformation(gpu_start.value,HANDLE_FLAG_INHERIT,0) ||
            !SetHandleInformation(gpu_done.value,HANDLE_FLAG_INHERIT,0))
             throw std::runtime_error("invalid CUDA Stage2 pipeline worker events");
-        if(o.tune_runtime!=bool(o.queue_gpu_input))throw std::runtime_error("missing Stage2 pipeline tune feedback");
+        if((o.tune_runtime || (o.auto_b2 && o.adjust_enabled))!=bool(o.queue_gpu_input))
+            throw std::runtime_error("missing Stage2 pipeline feedback");
         if(o.queue_gpu_input) {
             gpu_input.value=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(o.queue_gpu_input));
             if(!SetHandleInformation(gpu_input.value,HANDLE_FLAG_INHERIT,0))
@@ -211,6 +215,10 @@ int curve_worker(Options o) {
             o.runtime_prepare_hints=feedback.get("prepare_hints").text();
             o.runtime_route_hints=feedback.get("route_hints").text();
             o.queue_tune_observation=feedback.get("observation").dump();
+            if(o.adjust_enabled) {
+                const auto learned=feedback.get("time_adjustment").text();
+                if(!learned.empty())o.learned_ratio_adjust=std::stod(learned);
+            }
         }
     }
     std::string result;
@@ -229,7 +237,7 @@ int curve_worker(Options o) {
     PreplanEstimate auto_estimate;
     configure_short_ntt_batches(o);
     if(!o.fixed_queue_route && !o.b2&&o.auto_b2){
-        auto_json=select_auto(o,r,show_plan?&auto_estimate:nullptr);
+        auto_json=select_auto(o,r,&auto_estimate);
         std::cout<<auto_json<<std::endl;
     }
     o.has_d=requested_d!=0;
@@ -284,6 +292,7 @@ int curve_worker(Options o) {
         plan.d=o.d;plan.required_bytes=auto_estimate.required_free_bytes;
         plan.stage1_seconds=auto_estimate.stage1_seconds;plan.stage2_seconds=auto_estimate.stage2_seconds;
         plan.stage2_guard=auto_estimate.stage2_guard;plan.ratio_min=o.auto_ratio_min;plan.ratio_max=o.auto_ratio_max;
+        plan.stage2_time_multiplier=auto_estimate.stage2_time_multiplier;
         const EcmStage2RunPlanHook plan_hook{[](const EcmStage2RunPlan &native,void *context){
             auto &plan=*static_cast<ecm_stage2::RunPlan*>(context);
             if(plan.d!=native.d) {
@@ -339,6 +348,18 @@ int curve_worker(Options o) {
             observation.sample.clear();
         else try {complete_runtime_tune(observation,tune_metrics);}
         catch(const std::exception &e){observation.sample.clear();std::cerr<<"WARNING: runtime tune sample skipped: "<<e.what()<<std::endl;}
+    }
+    if(o.adjust_enabled && auto_estimate.raw_stage2_seconds>0 && tune_metrics.clean && !tune_metrics.bad &&
+       tune_metrics.phases.complete && !tune_metrics.point_policy_replayed && tune_metrics.d==o.d &&
+       status=="stage2_completed" && result.find("\"hits\":0,")==0 &&
+       ecm_stage2::result_factors(result).empty()) {
+        const auto actual=tune_metrics.total_seconds+tune_metrics.point_check_seconds;
+        std::cout<<"stage2_adjust_sample: "<<o.b2<<'/'<<o.d<<'/'<<o.carrier_exponent<<'/'<<tune_metrics.p
+                 <<'/'<<tune_metrics.groot_balanced<<'/'<<tune_metrics.groot_subtree<<'/'
+                 <<tune_metrics.baby_coop<<'/'<<tune_metrics.giant_coop<<'/'<<tune_metrics.seed_coop
+                 <<'/'<<tune_metrics.reduce_coop<<'/'<<tune_metrics.reduce_kernel
+                 <<' '<<std::setprecision(17)<<actual<<' '<<auto_estimate.raw_stage2_seconds
+                 <<std::setprecision(6)<<std::endl;
     }
     if(o.queue_gpu_done && o.tune_runtime) {
         std::cout<<"stage2_queue_observation: "<<runtime_tune_observation_json(observation)<<std::endl;
@@ -545,6 +566,12 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
     auto observed_from=begin;
     unsigned samples=0;
     double curve_wall_sum=0;
+    const bool calibrate=o.adjust_enabled && o.auto_b2 && !b2;
+    std::map<std::tuple<std::string,uint64_t,bool>,ecm_stage2::Stage2TimeAdjustment> adjustments;
+    const auto learned_for=[&](const Record& r) {
+        const auto existing=adjustments.find({r.n,r.b1,r.edwards});
+        return existing==adjustments.end()?0:existing->second.multiplier();
+    };
     const bool events=stage2_log::enabled(stage2_log::curve)||o.gui_events;
     const auto completed_count=[&] {
         return state.done+std::count_if(state.reserved.begin(),state.reserved.end(),[](const auto &entry){return entry.completed;});
@@ -565,8 +592,9 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
         slot.started=QueueClock::now();slot.admitted=true;
         ++running;
         if(pipeline) {
-            const auto feedback=o.tune_runtime?"{\"prepare_hints\":"+json_string(o.runtime_prepare_hints)+
-                ",\"route_hints\":"+json_string(o.runtime_route_hints)+",\"observation\":"+latest_observation+'}':std::string{};
+            const auto feedback=o.tune_runtime || calibrate?"{\"prepare_hints\":"+json_string(o.runtime_prepare_hints)+
+                ",\"route_hints\":"+json_string(o.runtime_route_hints)+",\"observation\":"+latest_observation+
+                ",\"time_adjustment\":"+std::to_string(learned_for(queue.plan[slot.position]))+'}':std::string{};
             slot.process->allow_gpu(feedback);
         }
     };
@@ -615,6 +643,20 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
                 catch(const std::runtime_error &){result.checked=false;}
             }
             const double active_seconds=slot.process->active_seconds();
+            if(!*code && calibrate) {
+                std::istringstream sample(slot.process->adjustment_sample());
+                std::string plan;
+                double actual=0,forecast=0;
+                if(sample>>plan>>actual>>forecast) {
+                    const auto &r=queue.plan[position];
+                    auto& adjustment=adjustments[{r.n,r.b1,r.edwards}];
+                    if(adjustment.observe(plan,actual,forecast,o.tune_min_repeats,o.tune_error)) {
+                        queue.report("stage2_time_adjust: backend="+std::string(stage2_backend::name)+
+                                     " adjustment_ratio="+std::to_string(adjustment.multiplier()),false);
+                        persist_time_adjustment(fs::u8path(o.ini),o.worker,adjustment.multiplier(),queue.report);
+                    }
+                }
+            }
             slot.process.reset();
             if(checkpoint_outcomes) {
                 if(!slot.committed)
@@ -686,6 +728,7 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
             if(position==state.reserved.size())
                 state.reserved.push_back({next});
             o.runtime_remaining=queue.plan.size()-next;
+            if(calibrate)o.learned_ratio_adjust=learned_for(r);
             auto request=curve_request(o,queue.save,r,b2,d,o.device,queue.results,queue.log,o.batch,queue.defaults);
             if(checkpoint_outcomes)request.commit_outcome=[&,slot](const std::string &outcome) {
                 if(!slot->admitted || slot->committed)
@@ -948,6 +991,7 @@ bool run_curve_queue(const CurveQueue &queue,Options &o,uint64_t b2,uint64_t d) 
 
 
 int run_tasks(Options o,const TaskPaths &paths,const QueuePolicy &cfg,const TaskDefaults &defaults) {
+    o.ini=paths.ini.u8string();
     std::vector<Record> calibration_range;
     TaskEngine engine;
     engine.name="Stage2";

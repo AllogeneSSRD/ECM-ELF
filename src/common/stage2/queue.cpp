@@ -1,4 +1,5 @@
 #include "../../io/files.h"
+#include "../../io/config.h"
 #include "../../io/stage2_handoff.h"
 // Backend-independent worktodo ownership, checkpoint recovery and publication.
 #include "task.h"
@@ -16,7 +17,10 @@
 #include "../../io/json.h"
 #include <algorithm>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <limits>
+#include <locale>
 #include <sstream>
 #include <string_view>
 #ifndef _WIN32
@@ -291,6 +295,64 @@ std::string checkpoint_outcome(const Record &record,uint64_t b2,const std::strin
            ",\"report\":"+ecm_results::json::parse(report).dump()+"}";
 }
 
+void persist_time_adjustment(const fs::path& config,int worker,double ratio,const QueueReport& report) {
+    const auto path=config.u8string();
+    try {
+        const ecm_io::FileLock lock(path,ecm_io::FileLockDomain::QueueEdit);
+        auto source=fs::exists(config)?ecm_io::read_file(config):
+            "config_version = "+std::to_string(ecm_config::business_config_version)+"\n";
+        std::istringstream input(source);
+        std::vector<ecm_config::TomlLine> lines;
+        if(!ecm_config::read_toml(input,path,lines,ecm_config::TomlReadMode::Stage2,nullptr,nullptr,worker))
+            throw std::runtime_error("cannot read active Stage2 configuration");
+        if(!ecm_config::read_stage2(ecm_config::cli_entries(lines,worker)).adjust_enabled)return;
+
+        const auto table="worker."+std::to_string(worker);
+        const ecm_config::TomlLine* header=nullptr;
+        const ecm_config::TomlLine* key=nullptr;
+        for(const auto& line:lines) {
+            if(line.source_section!=table)continue;
+            if(line.kind==ecm_config::TomlLine::Kind::Section)header=&line;
+            if(line.kind==ecm_config::TomlLine::Kind::KeyValue && line.key=="stage2_ratio_adjust")key=&line;
+        }
+
+        std::ostringstream formatted;
+        formatted.imbue(std::locale::classic());
+        formatted<<std::setprecision(std::numeric_limits<double>::max_digits10)<<ratio;
+        const auto value=formatted.str();
+        const auto first_newline=source.find('\n');
+        const std::string newline=first_newline!=source.npos && first_newline>0 &&
+            source[first_newline-1]=='\r'?"\r\n":"\n";
+        const auto offset=[&](size_t line) {
+            size_t start=0;
+            for(size_t i=1;i<line;++i)start=source.find('\n',start)+1;
+            return start;
+        };
+        if(key) {
+            if(ecm_config::positive(key->value,"stage2_ratio_adjust")==ratio)return;
+            const auto assignment=ecm_config::toml_assignment_offset(key->raw);
+            const auto start=key->raw.find_first_not_of(" \t",assignment+1);
+            const auto comment=ecm_config::toml_comment_offset(key->raw);
+            const auto end=key->raw.find_last_not_of(" \t",comment==source.npos?comment:comment-1);
+            source.replace(offset(key->line_number)+start,end-start+1,value);
+        } else {
+            const auto entry="ecm_stage2_adjust_ratio = "+value+newline;
+            const auto end=header?source.find('\n',offset(header->line_number)):source.npos;
+            if(end!=source.npos)source.insert(end+1,entry);
+            else {
+                if(source.back()!='\n')source+=newline;
+                if(!header)source+=newline+"["+table+"]"+newline;
+                source+=entry;
+            }
+        }
+        ecm_io::write_atomic(config,source,".edit.tmp");
+    } catch(const std::exception& error) {
+        report("WARNING: cannot persist Stage2 adjustment to "+path+": "+error.what(),true);
+        return;
+    }
+    report("stage2_time_adjust_saved: worker="+std::to_string(worker)+" ratio="+std::to_string(ratio),false);
+}
+
 int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPaths &paths,const QueuePolicy &cfg,const TaskDefaults &defaults) {
     const auto &startup=worker_options;
     const auto &[cwd,ini,worktodo,finished,tmp,results,log,legacy_progress,progress_dir,explicit_results]=paths;
@@ -463,7 +525,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 if(close_only || r.skip_stage2)continue;
                 if(engine.validate)engine.validate(r,b2);
                 if(!b2 && engine.resolve_b2) {
-                    b2=engine.resolve_b2(o,r);
+                    b2=engine.resolve_b2(o,r,report);
                     b2_source="auto";
                     poll_inherited_stop();
                     if(stop_requests)break;
@@ -516,7 +578,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
             std::ostringstream message;
             message << "stage2_plan: save=" << save.string() << " requested=" << (count?std::to_string(count):"all")
                     << " available=" << task_total << " completed=" << done << " remaining=" << (task_total>done?task_total-done:0)
-                    << " B2=" << b2 << " D=" << d << " device=" << device << " worker=" << o.worker
+                    << " B2=" << b2 << " D=" << o.d << " device=" << device << " worker=" << o.worker
                     << " B2_source=" << b2_source << " log=" << log.string() << " results=" << curve_results.string();
             if(o.b2_min)message<<" B2min="<<o.b2_min;
             if(persist)message<<" checkpoint="<<progress.string();

@@ -13,9 +13,10 @@ struct RunPlan {
     int device = -1;
     unsigned threads = 0, carrier = 0;
     uint64_t sigma = 0, b1 = 0, b2_min = 0, requested_b2 = 0, b2 = 0;
-    uint64_t d = 0, p = 0, giant_points = 0, arithmetic_bits = 0;
+    uint64_t d = 0, p = 0, eds_length = 0, giant_points = 0, arithmetic_bits = 0;
     uint64_t required_bytes = 0, budget_bytes = 0, free_bytes = 0;
     double stage1_seconds = 0, stage2_seconds = 0, stage2_guard = 0;
+    double stage2_time_multiplier = 0;
     double ratio_min = 0, ratio_max = 0;
 };
 
@@ -31,6 +32,7 @@ void report_run_plan(const RunPlan &plan,Emit emit) {
     if(plan.d)out << " D=" << plan.d;
     else out << " D=auto";
     if(plan.p)out << " P=" << plan.p;
+    if(plan.eds_length)out << " L=" << plan.eds_length;
     if(plan.giant_points)out << " giant_points=" << plan.giant_points;
     if(plan.arithmetic_bits)out << " arithmetic_bits=" << plan.arithmetic_bits;
     if(plan.carrier)out << " carrier=" << plan.carrier;
@@ -47,13 +49,14 @@ void report_run_plan(const RunPlan &plan,Emit emit) {
         if(plan.free_bytes)out << " free_mib=" << plan.free_bytes/mib;
         emit(out.str());
     }
-    if(plan.stage2_seconds>0) {
+    if(plan.stage1_seconds>0 || plan.stage2_seconds>0 || plan.stage2_time_multiplier>0) {
         out.str("");
         out << std::defaultfloat << std::setprecision(6) << "stage2_execution_estimate:";
         if(plan.stage1_seconds>0)out << " stage1_s_per_curve=" << plan.stage1_seconds;
-        out << " stage2_s_per_curve=" << plan.stage2_seconds;
-        if(plan.stage1_seconds>0) {
-            out << " ratio=" << plan.stage2_seconds/plan.stage1_seconds;
+        if(plan.stage2_seconds>0)out << " stage2_s_per_curve=" << plan.stage2_seconds;
+        if(plan.stage2_time_multiplier>0)out << " adjustment_ratio=" << plan.stage2_time_multiplier;
+        if(plan.stage1_seconds>0 && plan.stage2_seconds>0) {
+            out << " runtime_ratio=" << plan.stage2_seconds/plan.stage1_seconds;
             if(plan.stage2_guard>0)out << " guarded_ratio=" << plan.stage2_guard/plan.stage1_seconds;
             if(plan.ratio_min>0)out << " ratio_min=" << plan.ratio_min;
             if(plan.ratio_max>0)out << " ratio_max=" << plan.ratio_max;

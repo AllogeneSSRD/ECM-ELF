@@ -318,6 +318,20 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
         if(!e.p){const char *key=" P=phi(D)/2=";const auto a=line.find(key);if(a!=line.npos){const char *value=line.c_str()+a+std::strlen(key);read_u64(value,e.p);}}
         integer("S_bits",e.bits);if(!e.bits)integer("N_bits",e.bits);
         if(!e.bits)integer("arithmetic_bits",e.bits);
+    } else if(starts_with(line,"stage2_execution_estimate:")) {
+        e.kind=Kind::Estimate;
+        const auto positive=[&](const char* key) {
+            std::size_t at=0;
+            if(!kv_pos(line,key,at))return 0.;
+            const char* start=line.c_str()+at;
+            char* end=nullptr;
+            const auto value=std::strtod(start,&end);
+            return end!=start && (!*end || *end==' ') && value>0 && std::isfinite(value)?value:0.;
+        };
+        e.estimated_stage1=positive("stage1_s_per_curve");
+        e.estimated_stage2=positive("stage2_s_per_curve");
+        if(e.estimated_stage1>0 && e.estimated_stage2>0)
+            e.runtime_ratio=e.estimated_stage2/e.estimated_stage1;
     } else if(starts_with(line,"stage2_memory:") || starts_with(line,"stage2_execution_memory:")) {
         e.kind=Kind::Memory;
     } else if(starts_with(line,"stage2_phase:")) {
@@ -454,6 +468,7 @@ void Stage2Curve::apply(const Stage2Event &e) {
         total=e.total;current=std::min(e.done,total);
         record=e.record;sigma=e.sigma;b1=e.b1;engine_seconds=0;batch=batches=0;batch_left=0;elapsed=0;phase="read";
         carrier_exponent=0;carrier_known=false;backend.clear();p=0;
+        estimated_stage1=estimated_stage2=runtime_ratio=0;
         memory={};
         curve_model=e.curve_model.empty()?"mont":e.curve_model;param=curve_model=="mont"?e.param:-1;
         admitted=e.kind==Kind::CurveStart;
@@ -463,6 +478,8 @@ void Stage2Curve::apply(const Stage2Event &e) {
     } else if(e.kind==Kind::Shape) {
         if(!e.backend.empty() && e.backend!=backend)p=0;
         if(e.b1)b1=e.b1;if(e.b2)b2=e.b2;if(e.d)d=e.d;if(e.p)p=e.p;if(e.bits)bits=e.bits;
+    } else if(e.kind==Kind::Estimate) {
+        estimated_stage1=e.estimated_stage1;estimated_stage2=e.estimated_stage2;runtime_ratio=e.runtime_ratio;
     } else if(e.kind==Kind::Phase) {
         phase=e.phase;elapsed=e.elapsed;batch=batches=0;batch_left=0;
     } else if(e.kind==Kind::Batch) {
@@ -479,6 +496,20 @@ void Stage2Curve::apply(const Stage2Event &e) {
         if(e.memory.used_bytes)memory.used_bytes=e.memory.used_bytes;
         if(e.memory.budget_bytes)memory.budget_bytes=e.memory.budget_bytes;
     }
+}
+std::string format_stage2_estimate(const Stage2Curve& curve) {
+    const auto value=[](double seconds) {
+        if(!(seconds>0) || !std::isfinite(seconds))return std::string("--");
+        char number[32];
+        std::snprintf(number,sizeof(number),seconds<0.1?"%.3g":"%.2f",seconds);
+        return std::string(number);
+    };
+    const auto backend=curve.backend.empty()?std::string{}:curve.backend+"  |  ";
+    char ratio[32]="--";
+    if(curve.runtime_ratio>0 && std::isfinite(curve.runtime_ratio))
+        std::snprintf(ratio,sizeof(ratio),"%.3fx",curve.runtime_ratio);
+    return backend+"Estimated stage1 time = "+value(curve.estimated_stage1)+" sec, stage2 time = "+
+        value(curve.estimated_stage2)+" sec, runtime ratio: "+ratio;
 }
 const Stage2Curve& Stage2Status::curve_for(unsigned long long position)const {
     const auto it=curves.find(position);
@@ -763,7 +794,8 @@ ParsedLine parse_line(const std::string &line) {
         out.queue_done=starts_with(p,"stage2_complete:");
         const auto kind=out.stage2.kind;
         out.task_completed=kind==Stage2Event::Kind::TaskDone;
-        const bool detail=kind==Stage2Event::Kind::Modulus || kind==Stage2Event::Kind::Shape || kind==Stage2Event::Kind::Memory || kind==Stage2Event::Kind::Batch ||
+        const bool detail=kind==Stage2Event::Kind::Modulus || kind==Stage2Event::Kind::Shape || kind==Stage2Event::Kind::Estimate ||
+            kind==Stage2Event::Kind::Memory || kind==Stage2Event::Kind::Batch ||
             kind==Stage2Event::Kind::FullWall || kind==Stage2Event::Kind::CurvePrepare || kind==Stage2Event::Kind::GpuFree;
         out.kind=out.queue_done?LogKind::QueueDone:kind==Stage2Event::Kind::CurveFailed?LogKind::Error:detail?LogKind::Raw:LogKind::Event;
         return out;

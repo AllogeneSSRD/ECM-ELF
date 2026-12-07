@@ -4,6 +4,7 @@
 // keep their order; rewritten values are encoded according to their schema type.
 // New keys are appended to their table, and saves replace the file atomically.
 
+#include <map>
 #include <string>
 #include <vector>
 #include "../configuration/generated/ecm_config_generated.h"
@@ -79,8 +80,10 @@ public:
 private:
     std::string path_;
     std::vector<Line> lines_;
+    std::map<std::pair<std::string,std::string>,std::string> edits_;
     int config_version_ = ecm_config::business_config_version;
     bool loaded_ = false;
+    bool loaded_from_disk_ = false;
     bool dirty_ = false;
 };
 

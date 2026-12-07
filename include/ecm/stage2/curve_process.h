@@ -43,6 +43,8 @@ struct CurveProcessRequest {
     bool ntt_two_axis=true;
     std::string prediction_policy{};
     double ratio_adjust=0;
+    double learned_ratio_adjust=0;
+    bool adjust_enabled=false;
     std::string receipt{};
     bool relocation=0;
     bool giant_tail_balance=false,b2_round_chain=false;

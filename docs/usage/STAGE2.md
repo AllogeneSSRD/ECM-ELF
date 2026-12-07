@@ -271,11 +271,15 @@ CUDA 会按算术位宽和设备驻留条件决定短尾能否直接递推。合
 [stage2]
 auto_b2 = true
 stage1_tune_file = "tune.toml"
-auto_stage2_ratio_min = 0.5
-auto_stage2_ratio_max = 1.0
+ecm_stage2_time_ratio_min = 0.5
+ecm_stage2_time_ratio_max = 1.0
+ecm_stage2_adjust = 1
+ecm_stage2_adjust_ratio = 1.0
 ```
 
-比例上下限对应 `--auto-stage2-ratio-min`、`--auto-stage2-ratio-max`。0 表示不限。上例将预计 Stage2 耗时限制在 Stage1 每曲线估算的 0.5 至 1 倍范围内，上限检查计入 Stage2 误差余量。Auto B2 默认从 `100×B1` 起搜，绝对上限默认 `1e14`，实际 B2 同时不能超过 `1,000,000×B1`。`--auto-min-b2` 覆盖默认下限，`--auto-max-b2` 覆盖绝对上限。无可行计划时会保留未完成的队列任务。
+比例上下限对应 `--ecm-stage2-time-ratio-min`、`--ecm-stage2-time-ratio-max`。0 表示不限。上例将预计 Stage2 耗时限制在 Stage1 每曲线估算的 0.5 至 1 倍范围内，上限检查计入 Stage2 误差余量。Auto B2 默认从 `100×B1` 起搜，绝对上限默认 `1e14`，实际 B2 同时不能超过 `1,000,000×B1`。`--auto-min-b2` 覆盖默认下限，`--auto-max-b2` 覆盖绝对上限。无可行计划时会保留未完成的队列任务。
+
+模型预估 20 秒而同一方案的稳定实测为 30 秒时，worker 可将外推倍率校准为 1.5，并重新规划下一条曲线。通过校验的倍率写入 `ecm.toml` 的 `[worker.N]`，日志 `stage2_time_adjust_saved` 确认写入。`ecm_stage2_adjust = 0` 使用配置给定的固定倍率。worker 详情第三行显示当前方案估计的 Stage1、Stage2 每曲线秒数和预计耗时比（Stage2 ÷ Stage1）。实际应用的校准倍率见日志中的 `adjustment_ratio`。
 
 从旧配置迁移时，删除 `tune_legacy_cost_profile`、`tune_stage1_seconds_per_curve`、`tune_stage1_batch`、`tune_stage1_cost_csv`、`tune_stage1_cost_mhz` 和 `tune_stage1_cost_file`，改用调优数据库路径。使用 `--plan-only` 可查看请求 B2、实际覆盖 B2、比例和成本来源。运行时学习开启后，合格的执行计时会参与以后曲线的 B2 选型。 [Auto B2 模型和边界](../architecture/AUTO_B2.md)
 
@@ -301,7 +305,7 @@ PARAM1 提供概率与 Stage2 几何预览，当前程序没有对应的 Stage1 
 
 档位接收逗号列表或 `起始:结束:步长`，默认 `35:70:5`。`Std B1` 采用 `ecm_report` 于 2026-12-06 采集的 PrimeNet `Bound #1`（25 至 75 digits），档间作对数插值。显式 `--b1` 为上下两部分共用。CPU 表按 `--b2`、配置的 `b2`、配置的 `B1×b2_ratio` 依次取首个非零值，三者皆缺时逐档使用 CPU Auto B2。B2 配置遵循当前 worker 的继承规则。显式传入 `--cpu-worker` 时改用该 worker 的配置。自动找到的 CPU worker 只提供 CPU 执行资源和调优配置。B2 标 `*` 表示只显示请求值，例如超出 GWNUM 的 `1e15` 上限。控制台按千倍分组向下显示，B1 保留两位、B2 保留三位有效数字。预检和估时使用完整整数。上半部的 CUDA 选型失败时仍可显示 CPU 表，命令返回 CUDA 错误状态。 [PrimeNet 报告采集](../../tools/ecm_report/README.md#download_ecmpy)
 
-`ET Stage2` 为期望曲线数乘 GWNUM 单曲线 Stage2 耗时。`ET Total` 还计入 Edwards Stage1 单曲线摊销耗时。`EDS-GW/GW` 为相同保障区间的 CPU 单曲线 Stage2 耗时之比，小于 1 表示 EDS-GW 更快。CPU 优先使用与预检形状匹配的 `[cpu_stage2]` 实测。缺少样本时，由同一 worker 上的短测试和目标轮、FFT 形状换算，标记为 `~`。缺少可用时间或未通过预算预检时，相应项显示 `-`。ET 的概率采用 Edwards AM 半光滑近似。 [预规划的计算口径](../architecture/AUTO_B2.md#曲线开始前预规划)
+`ET Stage2` 为期望曲线数乘单曲线 Stage2 耗时。`ET Total` 还计入 Edwards Stage1 单曲线摊销耗时。固定 B2 的 ET 以 GWNUM 为基准，Auto B2 的 ET 对应预计总耗时最低的后端。`CPU Auto B2` 摘要列出两个后端各自的有效 B2、预计总耗时和 Stage 1 时间来源。`EDS-GW/GW` 为表中 B2 下的单曲线 Stage2 耗时之比，小于 1 表示 EDS-GW 更快。CPU 优先使用与预检形状匹配的 `[cpu_stage2]` 实测。缺少样本时，由同一 worker 上的短测试和目标轮、FFT 形状换算，标记为 `~`。缺少可用时间或未通过预算预检时，相应项显示 `-`。ET 的概率采用 Edwards AM 半光滑近似。 [预规划的计算口径](../architecture/AUTO_B2.md#曲线开始前预规划)
 
 传入 `--eds-gpu-tune-file FILE.jsonl` 会增加独立的 `EDS GPU/GW` 列。每行是一组同形状的聚合记录，`mean_seconds_per_curve` 是完成整个 Stage2 的墙钟除以完成曲线数，单位为秒。样本须来自无因子、已校验批次，`b1` 和 `b2` 记录实际保障的区间。`modulus_sha256` 对无 `0x` 前缀、无换行的小写十六进制 N 计算 SHA-256，`gpu_uuid` 为当前 CUDA 设备的 UUID，用 32 个小写十六进制字符表示。样本重复数须达到当前 Stage2 tune 门限。下面的值只说明记录结构。
 

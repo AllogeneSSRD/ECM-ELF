@@ -10,6 +10,14 @@
 #include <cstdio>
 #include <iterator>
 namespace ecmgui_v2::ui {
+inline std::string backend_prefix(const std::string& backend) {
+    return backend.empty()?std::string{}:backend+"  |  ";
+}
+
+inline std::string worker_backend_prefix(const ecmgui::WorkerView& worker) {
+    return backend_prefix(worker.stage2?worker.stage2_status.backend:worker.stage1_execution.backend);
+}
+
 struct WorkerProgress {float fraction=0;std::string label="--",speed="--",iterations="--",eta="--",eta_detail="--";};
 struct Stage2Batch {bool visible=false;float fraction=0;std::string label,remaining;};
 inline Stage2Batch stage2_batch(const ecmgui::Stage2Curve& s,bool zh) {

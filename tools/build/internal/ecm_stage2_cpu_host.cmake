@@ -16,6 +16,7 @@ add_library(ecm_stage2_cpu_host STATIC
     "${_stage2_repo}/src/cpu/stage2/gwpoly_loader.cpp"
     "${_stage2_repo}/src/cpu/stage2/runtime_tune.cpp"
     "${_stage2_repo}/src/cpu/gwnum/gwnum_curve.cpp"
+    "${_stage2_repo}/src/cpu/stage1/edwards/ecm_edwards_cpu.cpp"
     "${_stage2_repo}/src/platform/stop.cpp")
 target_compile_features(ecm_stage2_cpu_host PRIVATE cxx_std_17)
 target_include_directories(ecm_stage2_cpu_host PRIVATE "${_stage2_repo}/include" "${_stage2_repo}/src")

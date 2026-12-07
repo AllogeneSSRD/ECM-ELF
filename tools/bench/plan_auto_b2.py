@@ -43,8 +43,8 @@ def main():
         command.extend(['--stage1-tune-file', str(args.stage1_tune_file.resolve())])
     options = (
         ('--d', args.d), ('--auto-min-b2', args.min_b2), ('--auto-max-b2', args.max_b2),
-        ('--auto-stage2-ratio-min', args.min_ratio), ('--auto-stage2-ratio-max', args.max_ratio),
-        ('--stage2-ratio-adjust', args.ratio_adjust), ('--arena-mb', args.arena_mb),
+        ('--ecm-stage2-time-ratio-min', args.min_ratio), ('--ecm-stage2-time-ratio-max', args.max_ratio),
+        ('--ecm-stage2-adjust-ratio', args.ratio_adjust), ('--arena-mb', args.arena_mb),
         ('--owner-budget-mb', args.owner_budget_mb), ('--short-calibration-seconds', args.short_calibration_seconds),
     )
     for flag, value in options:

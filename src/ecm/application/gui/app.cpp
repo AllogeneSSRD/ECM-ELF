@@ -2012,18 +2012,18 @@ void App::draw_workers_table() {
                 const auto start=ImGui::GetCursorScreenPos();
                 const float right=std::min(table_right_x,table_clip_max.x);
                 const float width=std::max(1.0f,right-start.x-8.0f);
-                const auto& backend=w.stage2?w.stage2_status.backend:w.stage1_execution.backend;
-                const auto summary=(backend.empty()?std::string{}:backend+"  |  ")+loc_.t("workers","col_task")+": "+task_text(w);
+                const auto summary=loc_.t("workers","col_task")+": "+task_text(w);
                 std::string phase;
                 if(w.stage2 && w.stage2_status.valid) {
                     const auto &status=w.stage2_status;
                     for(const auto* curve:status.visible_curves()){
                         if(!phase.empty())phase+="\n";
+                        if(!curve->backend.empty())phase+=curve->backend+"  |  ";
                         phase+=loc_.t("stage2","phase")+": "+
                             (curve->backend=="eds" || curve->backend=="eds-gw"?curve->phase:loc_.t("stage2",stage2_phase_key(curve->phase)));
                         if(curve->total)phase+=" | "+loc_.t("stage2","curve")+" "+std::to_string(curve->current)+" / "+std::to_string(curve->total);
                     }
-                }
+                }else if(!w.stage2)phase=w.stage1_execution.backend;
                 const auto summary_size=ImGui::CalcTextSize(summary.c_str(),nullptr,false,width);
                 const auto phase_size=phase.empty()?ImVec2():ImGui::CalcTextSize(phase.c_str(),nullptr,false,width);
                 const float height=summary_size.y+(phase.empty()?0.0f:ImGui::GetStyle().ItemSpacing.y+phase_size.y);
@@ -2071,8 +2071,7 @@ void App::draw_stage2_status(const WorkerView &w,bool compact) {
     const auto &s=w.stage2_status;if(!s.valid)return;
     for(const auto* curve:s.visible_curves()){
         const auto phase=curve->backend=="eds" || curve->backend=="eds-gw"?curve->phase:loc_.t("stage2",stage2_phase_key(curve->phase));
-        const auto prefix=curve->backend.empty()?std::string{}:curve->backend+"  |  ";
-        ImGui::TextColored(ImVec4(.75f,.69f,.97f,1.f),"%s%s: %s",prefix.c_str(),loc_.t("stage2","phase").c_str(),phase.c_str());
+        ImGui::TextColored(ImVec4(.75f,.69f,.97f,1.f),"%s: %s",loc_.t("stage2","phase").c_str(),phase.c_str());
         if(curve->total){ImGui::SameLine();ImGui::TextDisabled("| %s %llu / %llu",loc_.t("stage2","curve").c_str(),curve->current,curve->total);}
         if(compact)continue;
         if(curve->b1&&curve->b2)ImGui::TextDisabled("B1=%s   B2=%s",format_bound(curve->b1).c_str(),format_bound(curve->b2).c_str());
@@ -2427,6 +2426,7 @@ void App::draw_detail_panel() {
         const WorkerView &w = workers_[static_cast<std::size_t>(selected_worker_)];
         ImGui::Text("%s #%d (%s)", loc_.t("workers", "col_name").c_str(), w.index, w.name.c_str());
         ImGui::TextColored(ImVec4(.75f,.8f,.9f,1.f),"%s  |  %s",w.stage2?"Stage2":"Stage1",task_text(w).c_str());
+        if(w.stage2)ImGui::TextWrapped("%s",format_stage2_estimate(w.stage2_status).c_str());
         if(w.stage2)draw_stage2_status(w);
         ImGui::TextDisabled("%s %s",loc_.t("gen","target").c_str(),w.worktodo.c_str());
         ImGui::Separator();
@@ -2471,6 +2471,7 @@ void App::draw_worker_panes() {
         ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("%s: %s",loc_.t("workers","application_version").c_str(),worker_version.c_str());
         ImGui::PopStyleColor();
+        if(w.stage2)ImGui::TextWrapped("%s",format_stage2_estimate(w.stage2_status).c_str());
         if(w.stage2)draw_stage2_status(w);
         ImGui::Separator();
         // Progress panel: the numbers come from the parsed progress line (the ASCII bar

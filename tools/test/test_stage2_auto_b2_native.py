@@ -4,6 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import tomllib
 
@@ -97,7 +98,8 @@ matrix = [
         assert math.isclose(selected['stage2_ratio'], selected['estimated_seconds'] / selected['T1'])
         assert math.isclose(selected['stage2_guarded_ratio'], selected['rank_seconds'] / selected['T1'])
         assert math.isclose(selected['benefit_per_second'], selected['success_probability'] /
-                            (selected['T1'] + adjust * selected['rank_seconds']))
+                            (selected['T1'] + selected['rank_seconds']))
+        assert selected['adjustment_ratio'] == adjust
         assert selected['requested_B2'] <= selected['B2'] <= 120000000
         assert any(row.get('B2') == selected['B2'] and row.get('D') == selected['D'] for row in rows[1:])
         return selected
@@ -110,14 +112,15 @@ matrix = [
     run('default_relative_floor', [*unconstrained, '--auto-max-b2', 99999], 'empty search interval')
     run('relative_cap', [*unconstrained, '--auto-min-b2', 1000000001, '--auto-max-b2', 1500000000],
         'empty search interval')
-    band = plan('time_band', ['--auto-stage2-ratio-min', baseline['stage2_ratio'] * .97,
-                              '--auto-stage2-ratio-max', baseline['stage2_guarded_ratio'] * 1.03,
-                              '--stage2-ratio-adjust', 0.01], adjust=.01)
+    higher = plan('adjusted', ['--ecm-stage2-adjust-ratio', 3], adjust=3)
+    assert higher['B2'] <= baseline['B2']
+    band = plan('time_band', ['--ecm-stage2-time-ratio-min', baseline['stage2_ratio'] * .97,
+                              '--ecm-stage2-time-ratio-max', baseline['stage2_guarded_ratio'] * 1.03])
     assert band['stage2_ratio'] >= band['stage2_ratio_min']
     assert band['stage2_guarded_ratio'] <= band['stage2_ratio_max']
-    run('time_cap_refused', [*auto, '--auto-stage2-ratio-max', 1e-9, '--stage2-ratio-adjust', 1e-9],
+    run('time_cap_refused', [*auto, '--ecm-stage2-time-ratio-max', 1e-9],
         'requested Stage2/Stage1 time range')
-    run('reversed_band', [*auto, '--auto-stage2-ratio-min', 2, '--auto-stage2-ratio-max', 1],
+    run('reversed_band', [*auto, '--ecm-stage2-time-ratio-min', 2, '--ecm-stage2-time-ratio-max', 1],
         'minimum exceeds maximum')
     run('rounding_cannot_cross_cap', [*auto, '--auto-min-b2', 90000000, '--auto-max-b2', 90000000,
                                      '--b2-round-chain', 1], 'no costed candidate')
@@ -126,7 +129,7 @@ matrix = [
     queue.write_text(queue_row, encoding='ascii')
     run('queue_cap_refused', ['--worktodo', queue, '--once', '--d', 30030,
                              '--auto-min-b2', 20000000, '--auto-max-b2', 120000000,
-                             '--auto-stage2-ratio-max', 1e-9], 'requested Stage2/Stage1 time range')
+                             '--ecm-stage2-time-ratio-max', 1e-9], 'requested Stage2/Stage1 time range')
     assert queue.read_text(encoding='ascii') == queue_row
     run('time_override_removed', [*auto, '--stage1-seconds-per-curve', 3], '--stage1-seconds-per-curve')
     run('csv_override_removed', [*auto, '--stage1-cost-csv', 'old.csv'], '--stage1-cost-csv')
@@ -208,13 +211,21 @@ matrix = [
         if (args.exe.resolve().parent / 'gwnum.dll').is_file():
             cells = next(line.split() for line in automatic.splitlines() if line.startswith('     35 '))
             assert 100000 <= float(cells[3]) <= 1000000000 and cells[5] != '-/-', cells
+            dual = re.search(r'CPU Auto B2: tier=35 .*selected=(gwpoly|eds-gw) B2=(\d+) .*'
+                             r'gwpoly_B2=(\d+) gwpoly_ET_seconds=([\d.]+) '
+                             r'eds-gw_B2=(\d+) eds-gw_ET_seconds=([\d.]+)', automatic)
+            assert dual, automatic
+            backend, selected, tree_b2, tree_et, eds_b2, eds_et = dual.groups()
+            assert all(100000 <= int(b2) <= 1000000000 for b2 in (tree_b2, eds_b2)), automatic
+            expected = 'gwpoly' if float(tree_et) <= float(eds_et) else 'eds-gw'
+            assert backend == expected and selected == (tree_b2 if backend == 'gwpoly' else eds_b2), automatic
         run('preplan_cold_edwards', [*preplan, '--param', 'edwards', '--factor-digits', '35',
                                     '--stage1-tune-file', out / 'missing_edwards.toml'])
         cold_report = (out / 'preplan_cold_edwards.log').read_text(encoding='utf-8')
         assert 'Edwards AM' in cold_report and 'B2=115e6 (effective)' in cold_report
         assert 'Provisional plan' in cold_report and '[Stage 2 only]' in cold_report and '[unverified, allowed' in cold_report
         run('preplan_outside_ratio', [*preplan, '--param', 'm0', '--factor-digits', '35',
-                                      '--auto-stage2-ratio-max', '1e-8'], 'outside allowed ratio')
+                                      '--ecm-stage2-time-ratio-max', '1e-8'], 'outside allowed ratio')
         outside = (out / 'preplan_outside_ratio.log').read_text(encoding='utf-8')
         assert 'B2=115e6 (effective)' in outside and 'allowed off - 1e-08x' in outside
         for parameter in (1, 2, 3):
@@ -228,6 +239,9 @@ matrix = [
         wide_cuda = (out / 'preplan_wide_cuda.log').read_text(encoding='utf-8')
         assert 'M19037 | CUDA device' in wide_cuda and 'B2=600e6 (effective)' in wide_cuda
         assert 'wide_stage2_analytic_projection' in wide_cuda and 'Stage 2 VRAM' in wide_cuda
+        if (args.exe.resolve().parent / 'gwnum.dll').is_file():
+            reference = re.search(r'T1_seconds=([\d.]+) T1_source=cpu-edwards-(?:arithmetic-)?projection', wide_cuda)
+            assert reference and float(reference[1]) > 0, wide_cuda
         if (args.exe.resolve().parent / 'gwnum.dll').is_file():
             run('preplan_wide_cpu', ['--preplan', '--mersenne', 65537, '--b1', 1000000, '--b2', 100000000,
                                     '--factor-digits', 40, '--memory-mib', 512])
@@ -268,6 +282,32 @@ matrix = [
         assert queued.index('stage2_execution_plan:') < queued.index('stage2_execution_estimate:') < queued.index('curve_done:')
         assert 'stage1_s_per_curve=2.874' in queued and 'guarded_ratio=' in queued
         assert not live_queue.read_text(encoding='ascii').strip()
+
+        for enabled in (0, 1):
+            settings = config.read_text(encoding='utf-8')
+            config.write_text(settings.replace('[stage2]', f'[stage2]\necm_stage2_adjust = {enabled}'),
+                              encoding='utf-8')
+            try:
+                name = f'execution_adjust_{enabled}'
+                (out / f'{name}.save').write_bytes(live_save.read_bytes() * 4)
+                live_queue.write_text(f'ECMSTAGE2N="{name}.save",0,0,4\n', encoding='ascii')
+                run(name, ['--worktodo', live_queue, '--once', '--auto-min-b2', 115000000,
+                           '--auto-max-b2', 115000000, '--d', 30030, '--log-level', 'curve',
+                           '--tune-runtime', 0, '--tune-error-limit', 1,
+                           '--ecm-stage2-adjust-ratio', 10, '--results', out/f'{name}.jsonl'])
+                adjusted = (out / f'{name}.log').read_text(encoding='utf-8')
+                ratios = re.findall(r'stage2_execution_estimate: .*? adjustment_ratio=(\S+)', adjusted)
+                assert len(ratios) == 4 and float(ratios[0]) == 10, adjusted
+                if enabled:
+                    assert 'stage2_time_adjust: backend=cuda' in adjusted and float(ratios[-1]) <= 3, adjusted
+                    saved = tomllib.loads(config.read_text(encoding='utf-8'))
+                    ratio = saved['worker']['1']['ecm_stage2_adjust_ratio']
+                    assert 'stage2_time_adjust_saved: worker=1' in adjusted and 1 / 3 <= ratio <= 3, saved
+                else:
+                    assert 'stage2_time_adjust:' not in adjusted and all(float(ratio) == 10 for ratio in ratios), adjusted
+                    assert 'ecm_stage2_adjust_ratio' not in config.read_text(encoding='utf-8')
+            finally:
+                config.write_text(settings, encoding='utf-8')
     assert tomllib.loads(tune.read_text(encoding='utf-8'))['profile']['format'] == 24
     assert tune.read_text(encoding='utf-8') == initial
     print(json.dumps({'baseline': baseline, 'time_band': band}, indent=2))

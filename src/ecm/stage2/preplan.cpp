@@ -155,7 +155,7 @@ std::string curves_text(double curves) {
 }
 
 void print_table(const std::vector<Tier>& sizes,const std::vector<TierBounds>& bounds,
-                 const CpuForecast& forecasts,const std::map<uint64_t,double>& stage1,
+                 const CpuForecast& forecasts,
                  const std::map<BoundsKey,double>& eds,bool show_gpu,int worker,bool shared_b1,unsigned bits,
                  const std::string& b2_source) {
     constexpr int widths[]={7,8,13,13,11,15,11,13,13,13};
@@ -170,43 +170,42 @@ void print_table(const std::vector<Tier>& sizes,const std::vector<TierBounds>& b
         "Curves","ET Stage2","ET Total","EDS-GW/GW"});
     if(show_gpu)std::cout<<std::setw(13)<<"EDS GPU/GW"<<'\n';
     std::map<std::string,std::string> refused;
-    size_t missing_gw=0,missing_stage1=0,missing_eds=0;
+    size_t missing_cpu=0,missing_stage1=0,missing_comparison=0;
     bool requested_only=false;
     for (size_t i=0;i<sizes.size();++i) {
         const auto tier=sizes[i];
         const auto bound=bounds[i];
         const auto& gw=forecasts.rows[i];
-        const auto found=stage1.find(bound.b1);
         const auto gpu=eds.find({bound.b1,gw.effective_b2});
         // The two-stage Edwards estimate uses an approximate effective divisor
         // of 32 from the repository's pooled AM smoothness study.
         const double p=gw.effective_b2 && tier.log2_factor()<bits ?
             probability::success(double(bound.b1),double(gw.effective_b2),bound.factor_bits,smoothness(edwards_param)) : 0;
         const auto expected=p>0?1./p:0;
-        const bool with_stage1=found!=stage1.end();
+        const bool with_stage1=gw.stage1_seconds>0;
         const auto size_text=std::to_string(tier.size);
         auto eta=duration(expected*gw.seconds);
         if(eta!="-" && !gw.measured)eta="~"+eta;
-        auto total=duration(gw.seconds>0 && with_stage1?expected*(gw.seconds+found->second):0);
+        auto total=duration(gw.seconds>0 && with_stage1?expected*(gw.seconds+gw.stage1_seconds):0);
         if(total!="-")total="~"+total;
-        const bool compare=gw.seconds>0 && gw.eds_seconds>0;
-        auto ratio=compare?fixed(gw.eds_seconds/gw.seconds,2)+"x":"-";
-        if(compare && !(gw.measured && gw.eds_measured))ratio="~"+ratio;
+        const bool compare=gw.gw_seconds>0 && gw.eds_seconds>0;
+        auto ratio=compare?fixed(gw.eds_seconds/gw.gw_seconds,2)+"x":"-";
+        if(compare && !(gw.gw_measured && gw.eds_measured))ratio="~"+ratio;
         const auto b2=gw.effective_b2?gw.effective_b2:bound.b2;
         std::string b2_ratio="-";
         if(bound.b1 && b2) {
             const auto multiplier=double(b2)/bound.b1;
             b2_ratio=(multiplier>=1e6?bound_text(b2/bound.b1,3):fixed(multiplier,multiplier>=1000?0:2))+"x";
         }
-        const auto gw_ram=gw.effective_b2?fixed(gw.memory_mib*1048576./1e9,2):"-";
+        const auto gw_ram=gw.memory_mib>0?fixed(gw.memory_mib*1048576./1e9,2):"-";
         const auto eds_ram=gw.eds_memory_mib>0?fixed(gw.eds_memory_mib*1048576./1e9,2):"-";
         line({digits?size_text:fixed(tier.standard_digits(),1),digits?fixed(tier.log2_factor(),1):size_text,
             bound_text(bound.b1,2),bound_text(b2,3)+(bound.b2 && !gw.effective_b2?"*":""),
             b2_ratio,gw_ram+"/"+eds_ram,curves_text(expected),
             eta,total,ratio});
         if(show_gpu) {
-            auto gpu_ratio=gw.seconds>0 && gpu!=eds.end()?fixed(gpu->second/gw.seconds,2)+"x":"-";
-            if(gpu_ratio!="-" && !gw.measured)gpu_ratio="~"+gpu_ratio;
+            auto gpu_ratio=gw.gw_seconds>0 && gpu!=eds.end()?fixed(gpu->second/gw.gw_seconds,2)+"x":"-";
+            if(gpu_ratio!="-" && !gw.gw_measured)gpu_ratio="~"+gpu_ratio;
             std::cout<<std::setw(13)<<gpu_ratio<<'\n';
         }
         if(!gw.unavailable.empty()) {
@@ -215,19 +214,36 @@ void print_table(const std::vector<Tier>& sizes,const std::vector<TierBounds>& b
         }
         requested_only|=bound.b2 && !gw.effective_b2;
         if(gw.effective_b2) {
-            missing_gw+=!(gw.seconds>0);
+            missing_cpu+=!(gw.seconds>0);
             missing_stage1+=!with_stage1;
-            missing_eds+=!(gw.eds_seconds>0);
+            missing_comparison+=!compare;
         }
     }
     std::cout<<"\n~ includes a timing projection.\n";
+    for(size_t i=0;i<sizes.size();++i) {
+        const auto& row=forecasts.rows[i];
+        if(bounds[i].b2 || !row.effective_b2)continue;
+        const auto seconds=[](double value){return value>0 && std::isfinite(value)?fixed(value,6):"-";};
+        std::cout<<"CPU Auto B2: tier="<<sizes[i].size<<(sizes[i].digits?" digits":" bits")
+                 <<" selected="<<row.backend<<" B2="<<row.effective_b2
+                 <<" T1_seconds="<<seconds(row.stage1_seconds)<<" T1_source="<<row.stage1_source
+                 <<" gwpoly_B2="<<row.gw_auto.b2<<" gwpoly_ET_seconds="<<seconds(row.gw_auto.expected_total)
+                 <<" eds-gw_B2="<<row.eds_auto.b2<<" eds-gw_ET_seconds="<<seconds(row.eds_auto.expected_total)<<'\n';
+    }
     if(requested_only)std::cout<<"* Requested B2 where no GWNUM plan was admitted.\n";
     for(const auto& reason:refused)std::cout<<"  "<<reason.second<<(digits?" digits: ":" bits: ")<<reason.first<<'\n';
-    if(missing_gw)std::cout<<"  "<<missing_gw<<" admitted tiers lack usable GWNUM Stage 2 timings.\n";
+    if(missing_cpu)std::cout<<"  "<<missing_cpu<<" admitted tiers lack usable CPU Stage 2 timings.\n";
     if(missing_stage1)std::cout<<"  "<<missing_stage1<<" admitted tiers lack matching Edwards Stage 1 throughput.\n";
-    if(missing_eds)std::cout<<"  "<<missing_eds<<" admitted tiers lack a comparable CPU EDS-GW timing under this budget.\n";
+    if(missing_comparison)std::cout<<"  "<<missing_comparison<<" admitted tiers lack both CPU timings at the displayed B2.\n";
 }
 } // namespace
+
+double edwards_stage1_seconds(const LaunchConfig& launch,const fs::path& tune_file,
+                              unsigned exponent,uint64_t b1) {
+    const auto times=edwards_stage1(launch,tune_file,0,exponent,{{b1}});
+    const auto time=times.find(b1);
+    return time!=times.end()?time->second:0;
+}
 
 int run(int argc,char** argv,GpuEntry gpu) {
     std::vector<std::string> gpu_args{argv[0],"--preplan","--gpu-backend","cuda","--log-level","quiet"};
@@ -237,8 +253,8 @@ int run(int argc,char** argv,GpuEntry gpu) {
     int worker=1,device=-1,cpu_worker=0;
     uint64_t b1=0,cpu_b2=0,memory_mib=0,threads=0;
     bool use_digits=true,has_display=false;
-    const std::set<std::string_view> forwarded{"--d","--auto-min-b2","--auto-max-b2","--auto-stage2-ratio-min",
-        "--auto-stage2-ratio-max","--stage2-ratio-adjust","--arena-mb","--batch-mb","--owner-budget-mb",
+    const std::set<std::string_view> forwarded{"--d","--auto-min-b2","--auto-max-b2","--ecm-stage2-time-ratio-min",
+        "--ecm-stage2-time-ratio-max","--ecm-stage2-adjust-ratio","--arena-mb","--batch-mb","--owner-budget-mb",
         "--short-calibration","--short-calibration-seconds","--tune-min-repeats","--b2-round-chain","--lcm"};
     for(int i=1;i<argc;++i) {
         const std::string_view key=argv[i];
@@ -385,7 +401,7 @@ int run(int argc,char** argv,GpuEntry gpu) {
     const auto cpu_profile=!cpu_tune_file.empty()?fs::absolute(fs::u8path(cpu_tune_file)):
         cpu_worker==worker && !stage2_file.empty()?stage2_path:fs::path{};
     const auto forecasts=forecast_gw(cpu_launch,n.z,target.mersenne,bounds,auto_bounds,stage1,memory_mib,threads,cpu_profile);
-    print_table(factor_tiers,bounds,forecasts,stage1,compared,!eds_file.empty(),cpu_worker,b1!=0,bits,b2_source);
+    print_table(factor_tiers,bounds,forecasts,compared,!eds_file.empty(),cpu_worker,b1!=0,bits,b2_source);
     if(!cuda_width && std::any_of(forecasts.rows.begin(),forecasts.rows.end(),
         [](const auto& row){return row.effective_b2!=0;}))code=0;
     return code;

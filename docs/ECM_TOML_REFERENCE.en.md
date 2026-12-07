@@ -1023,30 +1023,6 @@ Type `u64` · Range `<x:Z,0..2^63-8193>` · Worker override `[worker.N] auto_min
 
 Auto B2 lower search bound. 0 uses 100 times B1. An explicit lower bound must still keep B2 greater than B1. Explicit task B2 takes precedence.
 
-<a id="stage2_auto_ratio_max"></a>
-
-### auto_stage2_ratio_max
-
-```toml
-auto_stage2_ratio_max = 0
-```
-
-Type `double` · Range `<x:R,finite,x>=0>` · Worker override `[worker.N] auto_stage2_ratio_max` · Level `advanced`.
-
-Maximum guarded Stage2 to Stage1 time ratio for Auto B2. Zero disables the upper bound.
-
-<a id="stage2_auto_ratio_min"></a>
-
-### auto_stage2_ratio_min
-
-```toml
-auto_stage2_ratio_min = 0
-```
-
-Type `double` · Range `<x:R,finite,x>=0>` · Worker override `[worker.N] auto_stage2_ratio_min` · Level `advanced`.
-
-Minimum predicted Stage2 to Stage1 time ratio for Auto B2. Zero disables the lower bound.
-
 <a id="stage2_b2"></a>
 
 ### b2
@@ -1081,7 +1057,7 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] b2_round_
 
 Writing this key explicitly can override implicit worker suffixes, paths or environment settings even when its value equals the built-in default.
 
-Round B2 per candidate D. CPU gwpoly fills the existing last P-point G block after relocation. CUDA also requires a chain-capable final point chunk. Tuning measures each candidate at its actual B2. Logs and internal results retain both bounds. Enabled by default for CPU gwpoly ABI 4 and CUDA full-interval runs up to 16384 arithmetic bits. Set false to keep the requested bound. CPU libecm, older DLLs, CUDA relocation and calibration use fixed bounds by default. Integer, memory and enabled AutoB2 limits apply. CUDA startup cost probes keep fixed bounds and explicit ECM calibration requires rounding off. CLI --b2-round-chain overrides this worker setting.
+Round B2 per candidate D. CPU gwpoly fills the existing last P-point G block after relocation. EDS-GW fills the last middle-product block after its home window when planned independently. CUDA requires a chain-capable final point chunk. Tuning measures each candidate at its actual B2. Logs and internal results retain both bounds. Enabled by default for CPU gwpoly ABI 4, EDS-GW with native plan support, and CUDA full-interval runs up to 16384 arithmetic bits. Set false to keep the requested bound. Integer, memory and enabled Auto B2 limits apply. CPU libecm, older DLLs, CUDA relocation and calibration use fixed bounds by default. CUDA startup cost probes keep fixed bounds and explicit ECM calibration requires rounding off. CLI --b2-round-chain overrides this worker setting.
 
 <a id="stage2_baby_backend"></a>
 
@@ -1240,6 +1216,54 @@ device = "auto"
 Type `string` · Range `[auto|cpu|gpu]` · Worker override `[worker.N] device` · Level `core`.
 
 Execution device in the combined Stage2 program. Auto selects by stage2_algorithm; cpu and gpu pin the device. CPU supports Edwards saves. Override with --target.
+
+<a id="stage2_adjust_enabled"></a>
+
+### ecm_stage2_adjust
+
+```toml
+ecm_stage2_adjust = true
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] ecm_stage2_adjust` · Level `advanced`.
+
+Calibrate Auto B2 Stage2 forecasts using repeatable timings of completed no-factor curves. Save accepted ratios to the current worker's configuration. Set false to use the configured ratio throughout.
+
+<a id="stage2_ratio_adjust"></a>
+
+### ecm_stage2_adjust_ratio
+
+```toml
+ecm_stage2_adjust_ratio = 1
+```
+
+Type `double` · Range `<x:R,finite,x>0>` · Worker override `[worker.N] ecm_stage2_adjust_ratio` · Level `advanced`.
+
+Initial multiplier for the Stage2 time used by Auto B2. Above 1 raises the estimated cost and usually reduces B2. Runtime calibration writes the latest accepted ratio to this key in the active worker table.
+
+<a id="stage2_auto_ratio_max"></a>
+
+### ecm_stage2_time_ratio_max
+
+```toml
+ecm_stage2_time_ratio_max = 0
+```
+
+Type `double` · Range `<x:R,finite,x>=0>` · Worker override `[worker.N] ecm_stage2_time_ratio_max` · Level `advanced`.
+
+Maximum guarded Stage2 to Stage1 time ratio for Auto B2. Zero disables the upper bound.
+
+<a id="stage2_auto_ratio_min"></a>
+
+### ecm_stage2_time_ratio_min
+
+```toml
+ecm_stage2_time_ratio_min = 0
+```
+
+Type `double` · Range `<x:R,finite,x>=0>` · Worker override `[worker.N] ecm_stage2_time_ratio_min` · Level `advanced`.
+
+Minimum predicted Stage2 to Stage1 time ratio for Auto B2. Zero disables the lower bound.
 
 <a id="stage2_factor_timeout"></a>
 
@@ -1502,18 +1526,6 @@ prediction_policy = "model"
 Type `string` · Range `[model|paired]` · Worker override `[worker.N] prediction_policy` · Level `advanced`.
 
 model: prefer exact paired measurements, otherwise compare generic and Mersenne arithmetic-width region estimates with two-sided uncertainty and current memory admission. Missing tune data uses an explicitly estimated 4060-Laptop/1800-MHz basic model. Uncovered NTT/residency regions retain the default. paired: require the original exact-width/B2 measured win. B1 never gates reuse.
-
-<a id="stage2_ratio_adjust"></a>
-
-### ratio_adjust
-
-```toml
-ratio_adjust = 1
-```
-
-Type `double` · Range `<x:R,finite,x>0>` · Worker override `[worker.N] ratio_adjust` · Level `advanced`.
-
-Multiplier applied to Stage2 time in the Auto B2 model. 1 leaves it unchanged; greater than 1 estimates higher cost, less than 1 lower cost, usually changing selected B2. Adjusts planning cost, not actual GPU speed.
 
 <a id="stage2_reduce_backend"></a>
 

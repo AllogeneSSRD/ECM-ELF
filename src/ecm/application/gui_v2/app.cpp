@@ -981,9 +981,7 @@ static void draw_worker_detail_text(ImDrawList* draw,ImVec2 pos,float wrap,const
 
 std::string App::worker_summary(const ecmgui::WorkerView& worker,bool zh)const {
     const auto task=ui::worker_task(worker,zh);
-    const auto& backend=worker.stage2?worker.stage2_status.backend:worker.stage1_execution.backend;
-    std::string summary=backend.empty()?std::string{}:backend+"  |  ";
-    summary+=std::string(ui::text("worker.task_label",zh))+task;
+    std::string summary=std::string(ui::text("worker.task_label",zh))+task;
     if(worker.stage2){
         const auto threads=ui::worker_cpu_threads(worker);
         if(!threads.pe.empty())summary+=threads.pe+" "+threads.smt;
@@ -991,6 +989,7 @@ std::string App::worker_summary(const ecmgui::WorkerView& worker,bool zh)const {
         for(const auto* curve:worker.stage2_status.visible_curves()){
             const auto construction=ui::stage2_construction(*curve,ratio==worker_b2_ratios_.end()?0:ratio->second,zh);
             summary+="\n"+construction;
+            summary+="\n"+ecmgui::format_stage2_estimate(*curve);
         }
     } else {
         summary += "  |  " + ui::worker_handoff(worker, zh);
@@ -1320,8 +1319,7 @@ void App::draw_inspector(const ui::Fonts& fonts) {
     fonts.push(ui::FontRole::Body);
     if (const auto worker = selected()) {
         const auto threads=ui::worker_cpu_threads(*worker);
-        const auto& backend=worker->stage2?worker->stage2_status.backend:worker->stage1_execution.backend;
-        auto heading=(backend.empty()?std::string{}:backend+"  |  ")+worker->name+" / "+ui::message(ecmgui::state_name(worker->state()),zh);
+        auto heading=worker->name+" / "+ui::message(ecmgui::state_name(worker->state()),zh);
         if(!threads.pe.empty()) {
             heading+=threads.pe+" "+threads.smt;
             const auto wrap=std::max(1.f,ImGui::GetContentRegionAvail().x);
@@ -1329,7 +1327,11 @@ void App::draw_inspector(const ui::Fonts& fonts) {
                                     threads.smt_active,ui::palette(state.ui_theme=="light"));
             ImGui::Dummy(ImGui::CalcTextSize(heading.c_str(),nullptr,false,wrap));
         } else ImGui::TextUnformatted(heading.c_str());
-        ImGui::TextWrapped("%s", worker->task.c_str()); ImGui::Separator();
+        const auto task=worker->stage2?worker->task:ui::worker_backend_prefix(*worker)+worker->task;
+        ImGui::TextWrapped("%s",task.c_str());
+        if(worker->stage2)
+            ImGui::TextWrapped("%s",ecmgui::format_stage2_estimate(worker->stage2_status).c_str());
+        ImGui::Separator();
         if (worker->stage2 && worker->stage2_status.valid) {
             const auto& s=worker->stage2_status;
             ImGui::Text(ecmgui_v2::ui::text("worker.task_curves",zh),s.done,s.total);
@@ -1474,6 +1476,7 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
                         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",shape.c_str());
                     }else ImGui::Dummy({0,ImGui::GetTextLineHeight()});
                 }
+                ImGui::TextWrapped("%s",ecmgui::format_stage2_estimate(*curve).c_str());
                 const auto name=ui::stage2_phase_name(*curve,zh);
                 char phase_line[512];std::snprintf(phase_line,sizeof(phase_line),ui::text("logs.phase_only",zh),name.c_str());
                 std::string label=paired?ui::stage2_curve_label(*curve,zh)+" | "+phase_line:phase_line;

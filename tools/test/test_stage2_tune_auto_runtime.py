@@ -74,7 +74,7 @@ def main():
     default=choice('default')
     low=choice('low_stage1',t1=.01);high=choice('high_stage1',t1=100)
     assert low['B2']<default['B2']<high['B2']
-    adjusted=choice('adjusted',['--stage2-ratio-adjust','2'])
+    adjusted=choice('adjusted',['--ecm-stage2-adjust-ratio','2'])
     assert adjusted['B2']<default['B2'] and adjusted['ratio_adjust']==2
     fixed=choice('fixed_unseen',['--auto-min-b2','5200000000','--auto-max-b2','5200000000'])
     assert fixed['B2']==5200000000 and fixed['model']=='giant_route_cost_v2' and fixed['range_limited']

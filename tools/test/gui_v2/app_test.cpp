@@ -628,7 +628,14 @@ static void stage2_paired_views(const fs::path& root,const fs::path& fixture){
     assert(summary.find("Edwards  B1=20  B2=1,100  sigma=18  D=330  P=40")!=summary.npos);
     assert(summary.find("sigma=19")==summary.npos);
     assert(ecmgui_v2::ui::stage2_curve_label(*shown[0],false)=="Curve #2 / 5");
-    assert(summary.find("Phase:")==summary.npos&&std::count(summary.begin(),summary.end(),'\n')==2);
+    const auto first=summary.find('\n');
+    const auto second=summary.find('\n',first+1);
+    const auto third=summary.find('\n',second+1);
+    assert(summary.substr(first+1,second-first-1).find("Edwards  B1=")==0);
+    assert(summary.substr(second+1,third-second-1)==
+           "gwpoly  |  Estimated stage1 time = 27.46 sec, stage2 time = 19.03 sec, runtime ratio: 0.693x");
+    assert(summary.find("\neds-gw  |  Estimated stage1 time = ")!=summary.npos);
+    assert(summary.find("Phase:")==summary.npos&&std::count(summary.begin(),summary.end(),'\n')==4);
     ImGui::DestroyContext(context);
     wait([&]{return status.done==4&&status.workers==1;});
     assert(status.visible_curves().size()==1&&status.visible_curves().front()->current==5&&status.progress().eta_s<0);
@@ -849,10 +856,27 @@ static void stage1_details(const fs::path& root) {
         apply("[curve 1/2] real_shape: D=1050 P=120");
         apply("[curve 1/2] stage2_memory: scope=ram used_bytes=7864320000 budget_bytes=8589934592");
         apply("[curve 2/2] batched_progress: batch=1/2 t=1 s left=1 s scope=cuda_arena used_bytes=1048576000 budget_bytes=2147483648");
-        assert(ecmgui_v2::ui::stage2_construction(curves.curve_for(1),0,false).find("D=1050  P=120  |  RAM commit 7500 / 8192 MiB")!=std::string::npos);
+        for(bool zh:{false,true})
+            assert(ecmgui_v2::ui::stage2_construction(curves.curve_for(1),0,zh).find("D=1050  P=120  |  Memory 7500 / 8192 MiB")!=std::string::npos);
         assert(ecmgui_v2::ui::stage2_construction(curves.curve_for(2),0,false).find("CUDA arena 1000 / 2048 MiB")!=std::string::npos);
         apply("[curve 2/2] stage2_memory: scope=opencl_buffers used_bytes=0 budget_bytes=4294967296");
         assert(ecmgui_v2::ui::stage2_construction(curves.curve_for(2),0,false).find("OpenCL buffers 0 / 4096 MiB")!=std::string::npos);
+    }
+    {
+        ecmgui::WorkerView worker;worker.stage2=true;
+        for(const auto* line:{"stage2_plan: available=2 completed=0 B2=5000000",
+                              "curve_start: 1/2 record=1 sigma=26 B1=4096",
+                              "stage2_execution_plan: backend=gwpoly B1=4096 B2=5000000 D=1050"})
+            worker.stage2_status.apply(ecmgui::parse_line(line).stage2);
+        assert(ecmgui_v2::ui::worker_backend_prefix(worker)=="gwpoly  |  ");
+        assert(ecmgui_v2::ui::worker_shape(worker).find("B1=")==0);
+        worker.stage2_status.apply(ecmgui::parse_line("curve_start: 2/2 record=2 sigma=27 B1=4096").stage2);
+        assert(ecmgui_v2::ui::worker_backend_prefix(worker).empty());
+        worker.stage2_status.apply(ecmgui::parse_line("stage2_execution_plan: backend=eds-gw B1=4096 B2=6000000 D=210").stage2);
+        assert(ecmgui_v2::ui::worker_backend_prefix(worker)=="eds-gw  |  ");
+        assert(ecmgui_v2::ui::worker_shape(worker).find("B1=")==0);
+        worker.stage2=false;worker.stage1_execution.backend="ntt";
+        assert(ecmgui_v2::ui::worker_backend_prefix(worker)=="ntt  |  ");
     }
     const auto unknown_pfa = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt "
         "ntt_length=40960 ntt_shape=1:12:4:16:1:r5,1,12:12,1,r5").stage1;
