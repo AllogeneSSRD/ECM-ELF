@@ -15,7 +15,7 @@ from matplotlib.ticker import FuncFormatter, LogLocator, NullLocator
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data/stage2/prime95/corrected"
+DATA = ROOT / "data/stage2/0853/prime95"
 ENGINES = {"gwnum": ("GWNUM", "#2166ac", "o"), "prime95": ("Prime95", "#b2182b", "s")}
 
 
@@ -64,7 +64,15 @@ def bound_label(b2):
 
 def subtitle(settings):
     label = f'{settings["cpu"]}  |  {settings["threads"]} CPU threads  |  {settings["memory_mib"]} MiB budget'
+    version = settings.get("gwnum_version", "").splitlines()
+    if version and version[0].startswith("ECM-ELF"):
+        label += "  |  " + " ".join(version[0].split()[:2])
     return label + "  |  Prime95 tray off" if settings.get("prime95_tray_icon") == 0 else label
+
+
+def width_label(row):
+    bits, exponent = row["bits"], row["exponent"]
+    return f"M{exponent}\n{bits:,} bits" if bits != exponent else f"M{exponent}"
 
 
 def draw_time(settings, rows):
@@ -77,7 +85,7 @@ def draw_time(settings, rows):
         for engine, (name, color, marker) in ENGINES.items():
             ax.plot(positions, [row[engine]["seconds"] for row in entries],
                     color=color, marker=marker, label=name, linewidth=1.8)
-        ax.set_xticks(positions, [f'{row["bits"]:,}' for row in entries])
+        ax.set_xticks(positions, [width_label(row) for row in entries])
         ax.margins(x=.12)
         ax.set_yscale("log")
         ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5)))
@@ -87,8 +95,8 @@ def draw_time(settings, rows):
         ax.set_title(r"Requested $B_2=$ " + bound_label(b2), loc="left")
     axes[0, 0].set_ylabel("Stage 2 wall time (seconds)")
     axes[0, -1].legend(loc="upper right")
-    fig.supxlabel("Target modulus width (bits)")
-    fig.suptitle("Matched Stage 2 wall time  |  " + subtitle(settings), x=.03, ha="left")
+    fig.supxlabel("Mersenne carrier and cofactor width")
+    fig.suptitle("Matched Stage 2 wall time\n" + subtitle(settings), x=.03, ha="left")
     return fig
 
 
@@ -103,10 +111,10 @@ def draw_ratio(settings, rows):
     cmap.set_bad("#e6e6e6")
     picture = ax.imshow(np.ma.masked_invalid(values), origin="lower", interpolation="nearest",
                         aspect="auto", cmap=cmap, vmin=-2, vmax=2)
-    ax.set_title("Matched Stage 2 speed ratio  |  " + subtitle(settings), loc="left")
-    ax.set_xticks(range(len(widths)), [f"{bits:,}" for bits in widths])
+    ax.set_title("Matched Stage 2 speed ratio\n" + subtitle(settings), loc="left")
+    ax.set_xticks(range(len(widths)), [width_label(row) for row in rows])
     ax.set_yticks(range(len(bounds)), [bound_label(bound) for bound in bounds])
-    ax.set_xlabel("Target modulus width (bits)")
+    ax.set_xlabel("Mersenne carrier and cofactor width")
     ax.set_ylabel(r"Requested $B_2$")
     ax.set_xticks(np.arange(len(widths)) - .5, minor=True)
     ax.set_yticks(np.arange(len(bounds)) - .5, minor=True)
@@ -127,15 +135,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("summary", nargs="?", type=Path, default=DATA / "summary.json",
                         help="summary.json alongside settings.json")
-    parser.add_argument("--out-dir", type=Path, default=DATA / "figures")
-    parser.add_argument("--csv-out", type=Path, default=DATA / "matrix.csv")
+    parser.add_argument("--out-dir", type=Path)
+    parser.add_argument("--csv-out", type=Path)
     args = parser.parse_args()
     settings, rows = load_pairs(args.summary)
-    write_csv(args.csv_out, settings, rows)
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    write_csv(args.csv_out or args.summary.parent / "matrix.csv", settings, rows)
+    out_dir = args.out_dir or args.summary.parent / "figures"
+    out_dir.mkdir(parents=True, exist_ok=True)
     for chart, draw in (("time", draw_time), ("ratio", draw_ratio)):
         figure = draw(settings, rows)
-        name = args.out_dir / f"stage2-gwnum-prime95-middle-{chart}"
+        name = out_dir / f"stage2-gwnum-prime95-middle-{chart}"
         figure.savefig(name.with_suffix(".png"), dpi=160)
         figure.savefig(name.with_suffix(".svg"))
         plt.close(figure)

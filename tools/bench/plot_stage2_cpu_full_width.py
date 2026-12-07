@@ -26,6 +26,8 @@ CPU = ROOT / "data/experiments/stage2_cpu_full_0661"
 QUEUE = BENCH / "stage2_parallel_0620/small_b2_comparison"
 ATTACHMENTS = ROOT / "docs/performance/attachments"
 FIGURES = ROOT / "data/figures/stage2_cpu_full_0661"
+HISTORICAL_CSV = BENCH / "stage2_4060_width_07316/comparison.csv"
+CURRENT_CSV = ROOT / "data/stage2/0853/full-width-historical-b2/matrix.csv"
 WIDTHS = (318, 383, 1939, 2726, 3600, 4667, 5872, 6797, 7995, 10232, 12285, 14328, 16272)
 # Device, CSV column, legend label, colour, marker, line.
 SERIES = (
@@ -150,7 +152,42 @@ def current_series(version):
     )
 
 
-def plot(rows, scale, figures, version):
+def current_overlay(path):
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        current_rows = list(csv.DictReader(stream))
+    if (not current_rows or len({row["bits"] for row in current_rows}) != len(current_rows)
+            or any(row["comparison"] != "complete" or row["threads"] != "4" for row in current_rows)):
+        raise ValueError("Expected the complete paired CPU 4T matrix")
+    with HISTORICAL_CSV.open(encoding="utf-8-sig", newline="") as stream:
+        history = [{key: float(value) if value else math.nan for key, value in row.items()}
+                   for row in csv.DictReader(stream)]
+    historical_bounds = {int(row["bits"]): int(row["B2"]) for row in history}
+    principal_bound = historical_bounds[min(historical_bounds)]
+    measured_bounds = {int(row["bits"]): int(row["b2"]) for row in current_rows}
+    matched = all(bound == historical_bounds.get(width, principal_bound)
+                  for width, bound in measured_bounds.items())
+    if not matched and len(set(measured_bounds.values())) != 1:
+        raise ValueError("Expected the historical bounds or one common comparison bound")
+    if matched:
+        subtitle = f"Actual B2 = {principal_bound:,}"
+        exceptions = [f"{int(row['b2']):,} for M{row['exponent']}"
+                      for row in current_rows if int(row["b2"]) != principal_bound]
+        if exceptions:
+            subtitle += "   |   " + ", ".join(exceptions)
+    else:
+        bound, = set(measured_bounds.values())
+        subtitle = rf"Current $B_2={bound:,}$   |   Historical actual $B_2=27.0$–$27.6$ billion"
+    current = []
+    for raw in current_rows:
+        row = {"bits": int(raw["bits"])}
+        for column, key in (("eds_seconds", "current_eds"), ("gwnum_seconds", "current_gw")):
+            values = float(raw[column])
+            timing(row, key, values, values, values)
+        current.append(row)
+    return history, sorted(current, key=lambda row: row["bits"]), subtitle
+
+
+def plot(rows, scale, figures, version, overlay=None, overlay_subtitle=""):
     fig, (zoom, full, legend) = plt.subplots(
         1, 3, figsize=(14.5, 5.7), gridspec_kw={"width_ratios": [1.5, 2.4, 1.05]},
         layout="constrained"
@@ -158,15 +195,27 @@ def plot(rows, scale, figures, version):
     legend.axis("off")
     handles, labels = [], []
     last_device = None
-    for device, key, label, color, marker, style in current_series(version):
+    series = current_series(version)
+    if overlay is not None:
+        series = current_series("0.69.9")
+        series = series[:1] + (
+            ("RTX 4060 Laptop", "cuda4060", "0.73.16   Tuned D/P", "#b84229", "o", "-"),
+        ) + series[1:] + (
+            ("Ryzen AI 9 HX 370", "current_eds", "0.85.3   EDS-GW 4T", "#1769a8", "P", "-"),
+            ("Ryzen AI 9 HX 370", "current_gw", "0.85.3   GWNUM 4T", "#a41031", "s", "-"),
+        )
+    for device, key, label, color, marker, style in series:
         if device != last_device:
             handles.append(Line2D([], [], linestyle="none"))
             labels.append(device)
             last_device = device
-        for ax, data in ((zoom, [r for r in rows if r["bits"] <= 4667]), (full, rows)):
+        latest = key in ("current_eds", "current_gw")
+        source = overlay if latest else rows
+        for ax, data in ((zoom, [r for r in source if r["bits"] <= 4667]), (full, source)):
             x = [r["bits"] for r in data]
             line, = ax.plot(x, [r[key] for r in data], color=color, marker=marker, ls=style, ms=4,
-                            lw=2 if style == "-" else 1.45,
+                            lw=2.5 if latest else 2 if style == "-" else 1.45,
+                            zorder=4 if latest else 2,
                             markerfacecolor="white" if key == "prime" else color)
             ax.fill_between(x, [r[key + "_min"] for r in data], [r[key + "_max"] for r in data],
                             color=color, alpha=.10, linewidth=0)
@@ -177,8 +226,9 @@ def plot(rows, scale, figures, version):
     for handle, label in zip(handles, box.get_texts()):
         if handle.get_linestyle() == "None":
             label.set_weight("bold")
+    maximum = max(r["bits"] for r in overlay) * 1.02 if overlay is not None else 16600
     for ax, limit, tick, title in ((zoom, 4850, 1000, "318–4,667 bits"),
-                                   (full, 16600, 2000, "Full width range")):
+                                   (full, maximum, 5000 if overlay is not None else 2000, "Full width range")):
         ax.set(xlabel="Cofactor N (bits)", yscale=scale, xlim=(0, limit), title=title)
         if scale == "linear":
             ax.set_ylim(bottom=0)
@@ -187,19 +237,34 @@ def plot(rows, scale, figures, version):
         ax.grid(axis="both", which="major", alpha=.24)
         ax.set_axisbelow(True)
     zoom.set_ylabel("Seconds per curve")
-    fig.suptitle("Edwards Stage 2   |   13 cofactors, small B2", fontweight="bold")
-    suffix = f"-{version}" if version else ""
+    if overlay is None:
+        fig.suptitle("Edwards Stage 2   |   13 cofactors, small B2", fontweight="bold")
+        suffix = f"-{version}" if version else ""
+    else:
+        fig.suptitle("Edwards Stage 2   |   0.85.3 CPU 4T\n" + overlay_subtitle, fontweight="bold")
+        suffix = "-0853-overlay"
     output = figures / f"stage2-edwards-cpu-gpu-full{suffix}-{scale}.png"
     fig.savefig(output, dpi=160)
     fig.savefig(output.with_suffix(".svg"))
-    shutil.copyfile(output, ATTACHMENTS / output.name)
+    if overlay is None:
+        shutil.copyfile(output, ATTACHMENTS / output.name)
     plt.close(fig)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--current", type=Path, help="Complete summary.json from bench_cpu_stage2_full_width.py")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--current", type=Path, help="Complete summary.json from bench_cpu_stage2_full_width.py")
+    mode.add_argument("--overlay", type=Path, nargs="?", const=CURRENT_CSV,
+                      help="Combine the original comparison with the paired 0.85.3 CPU 4T curves")
     args = parser.parse_args()
+    if args.overlay:
+        history, current, subtitle = current_overlay(args.overlay)
+        figures = args.overlay.parent / "figures"
+        figures.mkdir(parents=True, exist_ok=True)
+        for scale in ("log", "linear"):
+            plot(history, scale, figures, None, overlay=current, overlay_subtitle=subtitle)
+        return
     rows = collect()
     version = add_current(rows, read_json(args.current)) if args.current else None
     study = f"stage2_cpu_full_{version.replace('.', '')}" if version else CPU.name

@@ -11,6 +11,7 @@ struct eds_modulus {
     double spectrum_bytes = 0;
     size_t final_lanes = 0;
     bool final_cache = false;
+    bool compact_final_rows = false;
     size_t preferred_length = 0;
     std::vector<std::pair<double, int64_t>>* ranked_wheels = nullptr;
     Context* context = nullptr;

@@ -66,11 +66,11 @@ ECM-ELF 可在现有流程中按需接入第三方实现，在保留任务队列
 
 ### Edwards Stage2
 
-对比 ECM-ELF CPU 单线程与四线程、CUDA 和四线程 Prime95。主图包含 CPU 0.69.9 和 RTX 4060 Laptop CUDA 0.73.16 的实测，覆盖 318–16,272 位的 13 档 Edwards 余因子。B1 = 50,000，实际 B2 约为 270 亿。 [各系列的设备、版本和计时口径](docs/performance/STAGE2.md#edwards-全位宽对照)
+在原 CPU、CUDA 和 Prime95 的全位宽图上加入 ECM-ELF 0.85.3 的 CPU 4T GWNUM 和 EDS-GW，覆盖 318–32,560 位。共有位宽沿用原来的实际 B2。M6011 使用 27,567,389,850，其余档位使用 27,015,978,990。 [输入、样本和计时口径](docs/performance/STAGE2.md#edwards-全位宽对照)
 
-![Edwards Stage2 每曲线耗时，对数图](docs/performance/attachments/stage2-edwards-cpu-gpu-full-cuda-0.73.16-log.png)
+![Edwards Stage2 历史与新版 CPU 4T 每曲线耗时，对数图](docs/performance/attachments/stage2-edwards-cpu-gpu-full-0853-overlay-log.png)
 
-![Edwards Stage2 每曲线耗时，线性图](docs/performance/attachments/stage2-edwards-cpu-gpu-full-cuda-0.73.16-linear.png)
+![Edwards Stage2 历史与新版 CPU 4T 每曲线耗时，线性图](docs/performance/attachments/stage2-edwards-cpu-gpu-full-0853-overlay-linear.png)
 
 使用 `ecm_gui_v2.exe` 管理 Stage1 和 Stage2 worker、队列、进度和结果。见 [GUI v2 指南](docs/usage/GUI_V2.md)。
 

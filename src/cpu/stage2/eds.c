@@ -1856,6 +1856,23 @@ typedef struct
   mpres_t *T;        /* T[i] = Theta_S[(2(k0+i)+1) h], |S| = n */
 } home_t;
 
+#ifdef ECM_EDS_GW_CORE
+static constexpr size_t eds_wide_bits = 196608;
+
+static bool
+compact_final_rows (size_t bits, int64_t phi, int64_t shifts)
+{
+  // Long runs amortize the extra home-window work or a different FFT layout.
+  return bits >= eds_wide_bits && shifts >= 16 * phi;
+}
+
+static bool
+split_home_shift (size_t phi)
+{
+  return phi >= 4096 && phi % 4 == 0;
+}
+#endif
+
 /* out[i] = Theta_S[(2(kstart+i)+1)h], i < cnt, from the home window H */
 static int
 get_home (eds_t *E, mpres_t *out, home_t *H, int64_t kstart, size_t cnt,
@@ -1980,6 +1997,20 @@ build_home (eds_t *E, home_t *H)
               mpres_t *vals = vec_init (M, E);
               if (H->T == NULL)
                 prog (E, vals, NULL, w0, E->D, M);
+#ifdef ECM_EDS_GW_CORE
+              else if (si + 1 == ns && E->mod->compact_final_rows && split_home_shift (n2))
+                {
+                  // Keep the reflected output row, but build its sequence
+                  // and inverse workspaces for one half at a time.
+                  ASSERT_ALWAYS (f == 2 && first);
+                  size_t half = M / 2;
+                  outputf (OUTPUT_VERBOSE, "EDS GWNUM: last home shift in two tiles of %zu terms\n", half);
+                  shift (E, vals, H->T, H->n, (2 * H->k0 + 1) * h, w0, half, &source);
+                  if (E->status == EDS_OK && !stop_requested (E))
+                    shift (E, vals + half, H->T, H->n, (2 * H->k0 + 1) * h,
+                           w0 + (int64_t) half * E->D, M - half, &source);
+                }
+#endif
               else
                 shift (E, vals, H->T, H->n, (2 * H->k0 + 1) * h, w0, M, &source);
               if (E->status == EDS_OK)
@@ -2067,7 +2098,7 @@ struct final_progression
     next = vec_init (width, E);
     inverse = vec_init (width, E);
     prefix = vec_init (width, E);
-    if (mpz_sizeinbase (E->N, 2) > 300000 &&
+    if (mpz_sizeinbase (E->N, 2) >= eds_wide_bits &&
         E->mod->context->pm.max_num_threads > 1)
       {
         segment = vec_init (lanes / group_min, E);
@@ -2303,6 +2334,14 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
 #ifdef ECM_EDS_GW_CORE
   vec_clear (H->T, n, E);
   H->T = NULL;
+  if (E->mod->compact_final_rows)
+    {
+      // The inverse R table has been consumed into u. Its residues are no
+      // longer needed by the final progression or any convolution block.
+      vec_clear (E->IF, E->nIF, E);
+      E->IF = NULL;
+      E->nIF = 0;
+    }
   if (stream.lanes)
     {
       outputf (OUTPUT_VERBOSE, "EDS GWNUM: final progression with %u interleaved lanes\n",
@@ -2705,7 +2744,15 @@ final_gw_bytes (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
   double M = MIN ((double) l - phi + 1.0, (double) K);
   size_t lanes = final_lanes ((size_t) mo->bits, (size_t) K, mo->maxbytes / mo->resbytes);
   double final = lanes ? 2.0 * M + 4.0 * phi + 16.0 * lanes : 3.0 * M + 6.0 * phi;
+  if (compact_final_rows ((size_t) mo->bits, phi, K))
+    final -= phi;
   return (640.0 + final) * mo->resbytes;
+}
+
+static bool
+limit_final_spectrum (eds_model_t *mo, int64_t phi, int64_t K)
+{
+  return mo->bits > 300000 || compact_final_rows ((size_t) mo->bits, phi, K);
 }
 
 static bool
@@ -2713,7 +2760,7 @@ reuse_final_spectrum (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
 {
   if ((double) K < 2.0 * ((double) l - phi + 1.0))
     return false;
-  return mo->bits <= 300000 ||
+  return !limit_final_spectrum (mo, phi, K) ||
          final_gw_bytes (mo, phi, K, l) + (double) l * mo->spectrum_bytes <= mo->maxbytes;
 }
 #endif
@@ -2738,7 +2785,7 @@ eds_final_cost (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
     return 0.;
   nb = ceil ((double) K / Mb);
 #ifdef ECM_EDS_GW_CORE
-  double transforms = (mo->bits > 300000 && nb >= 2.0 &&
+  double transforms = (limit_final_spectrum (mo, phi, K) && nb >= 2.0 &&
                        !reuse_final_spectrum (mo, phi, K, l)) ? 1.4 : 1.0;
   return mo->t_mul * (13.0 * ((double) K + 2.0 * phi)
            + nb * (3.0 * phi + 2500.0 + transforms * 0.65 * (double) l * log2 ((double) l) / 4.0));
@@ -2808,9 +2855,12 @@ eds_mem (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l, spv_size_t lb, i
   /* The last home level has one shift of at most phi+2 terms, with
      n=phi/2. It keeps at most 3*(n+M-1) sequence terms or
      3*n+2*M-2 with overlap, plus IF, the source and the shifted row.
-     Earlier levels use smaller rows even when caching the spectrum. */
+     The split last level still owns phi+2 outputs but uses overlap work
+     for only phi/2+1 targets at a time. All earlier levels are smaller. */
   double spectrum = reuse_final_spectrum (mo, phi, K, l) ? (double) l * mo->spectrum_bytes : 0.0;
   double build = ((phi % 4 == 0) ? 6.0 : 7.0) * phi + 32.0;
+  if (compact_final_rows ((size_t) mo->bits, phi, K) && split_home_shift ((size_t) phi))
+    build -= phi;
   return MAX (final_gw_bytes (mo, phi, K, l) + spectrum, (640.0 + build) * mo->resbytes);
 #else
   (void) K;
@@ -3196,6 +3246,8 @@ eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
   *pl = *static_cast<const eds_plan_t *> (modulus->plan);
   modulus->final_lanes = pl->lanes;
   modulus->final_cache = pl->cache;
+  modulus->compact_final_rows = compact_final_rows (mpz_sizeinbase (modulus->orig_modulus, 2),
+                                                   pl->phi, MAX (0, pl->m1 + 1 - MAX (pl->m0, pl->kn)));
   (void) Dopt;
   (void) maxmem;
 #else

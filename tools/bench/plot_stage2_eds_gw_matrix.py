@@ -13,16 +13,21 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import TwoSlopeNorm
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import FuncFormatter, LogLocator, NullLocator
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data/stage2/eds-gw"
+RETEST = ROOT / "data/stage2/0853"
+DATA = RETEST / "eds-gw"
+FULL_WIDTH_DATA = RETEST / "full-width-historical-b2"
+FOUR_WAY_DATA = RETEST / "four-way"
 PRIME95_DATA = ROOT / "data/stage2/prime95-eds-500k"
 BACKENDS = {"eds-gw": ("EDS-GW", "#2166ac", "o"), "gwpoly": ("GWNUM", "#b2182b", "s")}
 PRIME95_BACKENDS = {"eds-gw": ("Prime95 EDS", "#2166ac", "o"),
                     "gwpoly": ("Prime95 product tree", "#b2182b", "s")}
+MATCHED_RATIO_TICKS = (0.5, 0.75, 1, 2, 4, 8)
 
 
 def load_matrix(manifest):
@@ -133,18 +138,68 @@ def load_prime95_matrix(manifest):
     return settings, [columns[bits] for bits in sorted(columns)], dict(sorted(matrix.items()))
 
 
+def load_four_way(summary):
+    settings = json.loads(summary.with_name("settings.json").read_bytes())
+    rows = json.loads(summary.read_bytes())
+    matrix = {}
+    columns = {}
+    for row in rows:
+        key = row["bits"], row["requested_b2"]
+        tree = row["prime95_tree"]
+        eds = row["prime95_eds"]
+        observations = [tree, eds, row["elf_tree"], row["elf_eds"]]
+        if (key in matrix or tree["save_sha256"] != eds["save_sha256"]
+                or not row["requested_b2"] <= tree["b2"] <= eds["b2"]
+                or tree["b2"] != row["elf_tree"]["b2"] or eds["b2"] != row["elf_eds"]["b2"]
+                or any(x["status"] != "NF" or not math.isfinite(x["seconds"]) or x["seconds"] <= 0
+                       for x in observations)):
+            raise ValueError(f"Invalid four-way timing pair at {key}")
+        columns[row["bits"]] = {"bits": row["bits"], "exponent": row["exponent"]}
+        matrix[key] = row
+    if not matrix:
+        raise ValueError("No four-way timing pairs")
+    return settings, [columns[bits] for bits in sorted(columns)], dict(sorted(matrix.items()))
+
+
+def merge_columns(*groups):
+    by_width = {}
+    for group in groups:
+        for item in group:
+            previous = by_width.setdefault(item["bits"], item)
+            if previous["exponent"] != item["exponent"]:
+                raise ValueError(f"Mersenne carrier differs at {item['bits']} bits")
+    return [by_width[bits] for bits in sorted(by_width)]
+
+
+def comparison_view(matrix, numerator, denominator, shared=False):
+    rows = {}
+    for (bits, bound), row in matrix.items():
+        top, bottom = row[numerator]["seconds"], row[denominator]["seconds"]
+        rows[bits, bound] = dict(bits=bits, b2=bound, gwnum_seconds=top, eds_seconds=bottom,
+                                 ratio_gwnum_over_eds=top/bottom, comparison="complete", shared=shared)
+    return rows
+
+
 def bound_label(bound):
     exponent = len(str(bound)) - 1
     return rf"$10^{{{exponent}}}$" if bound == 10**exponent else f"{bound:,}"
 
 
 def annotation(settings):
-    return f'{settings["cpu"]}  |  {settings["threads"]} CPU threads  |  {settings["memory_mib"]} MiB budget'
+    label = f'{settings["cpu"]}  |  {settings["threads"]} CPU threads  |  {settings["memory_mib"]} MiB budget'
+    version = settings.get("version", "").splitlines()
+    if version and version[0].startswith("ECM-ELF"):
+        label += "  |  " + " ".join(version[0].split()[:2])
+    elif version and version[0].startswith("Prime95"):
+        label += "  |  " + version[0]
+    return label
 
 
-def draw_heatmap(settings, columns, matrix, backends=BACKENDS):
+def draw_heatmap(settings, columns, matrix, backends=BACKENDS, *, ax=None, title=None,
+                 ratio_label=None, ratio_ticks=None, bounds=None):
     widths = [item["bits"] for item in columns]
-    bounds = sorted({b2 for _, b2 in matrix})
+    if bounds is None:
+        bounds = sorted({b2 for _, b2 in matrix})
     values = np.full((len(bounds), len(widths)), np.nan)
     for iy, b2 in enumerate(bounds):
         for ix, bits in enumerate(widths):
@@ -152,22 +207,37 @@ def draw_heatmap(settings, columns, matrix, backends=BACKENDS):
             if row and row["ratio_gwnum_over_eds"] is not None:
                 values[iy, ix] = math.log2(row["ratio_gwnum_over_eds"])
     finite = values[np.isfinite(values)]
-    limit = max(1, math.ceil(max((abs(x) for x in finite), default=0)))
-    fig, ax = plt.subplots(figsize=(11.5, 5.0), layout="constrained")
+    if ratio_ticks is None:
+        limit = max(1, math.ceil(max((abs(x) for x in finite), default=0)))
+        ticks = range(-limit, limit + 1) if limit <= 4 else np.linspace(-limit, limit, 5)
+    else:
+        ticks = [math.log2(ratio) for ratio in ratio_ticks]
+    norm = TwoSlopeNorm(vmin=ticks[0], vcenter=0, vmax=ticks[-1])
+    lower = np.any(finite < norm.vmin)
+    upper = np.any(finite > norm.vmax)
+    extend = "both" if lower and upper else "min" if lower else "max" if upper else "neither"
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(max(12.5, 1.02 * len(widths)), 5.3), layout="constrained")
+    else:
+        fig = ax.get_figure()
     cmap = plt.get_cmap("RdBu").copy()
     cmap.set_bad("#e6e6e6")
     image = ax.imshow(np.ma.masked_invalid(values), origin="lower", interpolation="nearest",
-                      aspect="auto", cmap=cmap, vmin=-limit, vmax=limit)
-    title = "Prime95" if backends is PRIME95_BACKENDS else "CPU"
-    ax.set_title(f"{title} Stage 2 speed ratio  |  " + annotation(settings), loc="left")
+                      aspect="auto", cmap=cmap, norm=norm)
+    if title is None:
+        suite = "Prime95" if backends is PRIME95_BACKENDS else "ECM-ELF"
+        title = f"{suite} Stage 2 speed ratio\n" + annotation(settings)
+        if any(row.get("shared") for row in matrix.values()):
+            title += "\nOutlined cells use the shared Prime95 / ELF benchmark"
+    ax.set_title(title, loc="left")
     labels = []
     for item in columns:
         bits, exponent = item["bits"], item["exponent"]
-        cofactor = f"{bits:,} bits" if bits != exponent else ""
+        cofactor = f"{bits:,}" if bits != exponent else ""
         labels.append(f"M{exponent}\n{cofactor}")
     ax.set_xticks(range(len(widths)), labels)
     ax.set_yticks(range(len(bounds)), [bound_label(b) for b in bounds])
-    ax.set_xlabel("Mersenne carrier and cofactor width")
+    ax.set_xlabel("Mersenne carrier and cofactor width (bits)")
     ax.set_ylabel(r"Requested $B_2$")
     ax.set_xticks(np.arange(len(widths)) - .5, minor=True)
     ax.set_yticks(np.arange(len(bounds)) - .5, minor=True)
@@ -179,6 +249,9 @@ def draw_heatmap(settings, columns, matrix, backends=BACKENDS):
             row = matrix.get((bits, b2))
             if not row:
                 continue
+            if row.get("shared"):
+                ax.add_patch(Rectangle((ix-.46, iy-.46), .92, .92, fill=False,
+                                       edgecolor="#374151", linewidth=1.1, linestyle="--"))
             ratio = row["ratio_gwnum_over_eds"]
             if ratio is None:
                 ax.add_patch(Rectangle((ix - .5, iy - .5), 1, 1, facecolor="#fafafa",
@@ -188,14 +261,16 @@ def draw_heatmap(settings, columns, matrix, backends=BACKENDS):
                         bbox={"facecolor": "#fafafa", "edgecolor": "none", "pad": 1})
                 continue
             text = f"{ratio:.2f}×" + ("†" if row["comparison"] == "factor" else "")
+            color_position = norm(values[iy, ix])
             ax.text(ix, iy, text, ha="center", va="center", fontsize=10,
-                    color="white" if abs(values[iy, ix]) > limit * .62 else "#202020")
-    bar = fig.colorbar(image, ax=ax, fraction=.04, pad=.025, ticks=np.linspace(-limit, limit, 5))
-    if backends is PRIME95_BACKENDS:
-        bar.ax.yaxis.set_major_formatter(FuncFormatter(lambda exponent, _: f"{2**exponent:.3g}×"))
+                    color="white" if color_position < .19 or color_position > .78 else "#202020")
+    bar = fig.colorbar(image, ax=ax, fraction=.04, pad=.025, ticks=ticks, extend=extend)
+    bar.ax.yaxis.set_major_formatter(FuncFormatter(lambda exponent, _: f"{2.0**exponent:g}×"))
+    if ratio_label:
+        bar.set_label(ratio_label)
+    elif backends is PRIME95_BACKENDS:
         bar.set_label("Tree time / EDS time\nBlue: EDS faster")
     else:
-        bar.ax.yaxis.set_major_formatter(FuncFormatter(lambda exponent, _: f"{2**exponent:g}×"))
         eds, tree = backends["eds-gw"][0], backends["gwpoly"][0]
         bar.set_label(f"{tree} seconds / {eds} seconds (blue: {eds} faster)")
     return fig
@@ -204,7 +279,7 @@ def draw_heatmap(settings, columns, matrix, backends=BACKENDS):
 def draw_times(settings, columns, matrix, backends=BACKENDS):
     bounds = sorted({b2 for _, b2 in matrix})
     all_widths = [item["bits"] for item in columns]
-    ncols = min(3, len(bounds)) if backends is PRIME95_BACKENDS else 3
+    ncols = min(2, len(bounds)) if backends is PRIME95_BACKENDS else 3
     nrows = math.ceil(len(bounds) / ncols)
     fig, axes = plt.subplots(nrows, ncols, sharex=True, squeeze=False,
                              figsize=(11.5, 3.1 * nrows + 1), layout="constrained")
@@ -225,12 +300,8 @@ def draw_times(settings, columns, matrix, backends=BACKENDS):
         ax.set_xscale("log")
         ax.set_ylim(bottom=0)
         ax.set_xlim(all_widths[0] / 1.2, all_widths[-1] * 1.2)
-        if backends is PRIME95_BACKENDS:
-            ax.set_xticks(all_widths, [f"{bits / 1000:.0f}K" for bits in all_widths],
-                          rotation=30, ha="right")
-        else:
-            ax.xaxis.set_major_locator(LogLocator(base=10))
-            ax.xaxis.set_major_formatter(FuncFormatter(lambda bits, _: f"{bits:,.0f}"))
+        ax.xaxis.set_major_locator(LogLocator(base=10))
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda bits, _: f"{bits:,.0f}"))
         ax.xaxis.set_minor_locator(NullLocator())
         ax.tick_params(axis="x", labelbottom=True)
         ax.grid(which="major", color="#dddddd", linewidth=.8)
@@ -241,25 +312,134 @@ def draw_times(settings, columns, matrix, backends=BACKENDS):
     fig.supxlabel("Target modulus width (bits)")
     fig.supylabel("Stage 2 wall time (seconds)")
     title = "Prime95" if backends is PRIME95_BACKENDS else "CPU"
-    fig.suptitle(f"{title} Stage 2 measured wall time  |  " + annotation(settings), x=.04, ha="left")
+    fig.suptitle(f"{title} Stage 2 measured wall time\n" + annotation(settings), x=.04, ha="left")
     return fig
+
+
+def draw_full_width(settings, columns, matrix, logarithmic):
+    by_width = {bits: row for (bits, _), row in matrix.items()}
+    if len(by_width) != len(matrix) or any(item["bits"] not in by_width for item in columns):
+        raise ValueError("The full-width plot requires one B2 per width")
+    bounds = sorted({bound for _, bound in matrix})
+    widths = [item["bits"] for item in columns]
+    focused = widths[:7]
+    fig, axes = plt.subplots(1, 2, layout="constrained", figsize=(11.5, 4.7),
+                             width_ratios=(1, 1.65))
+    for ax, selected, title in zip(axes, (focused, widths), ("Lower widths", "All widths")):
+        for (label, color, marker), field in zip(BACKENDS.values(), ("eds_seconds", "gwnum_seconds")):
+            values = [by_width[bits][field] if by_width[bits]["comparison"] == "complete" else np.nan
+                      for bits in selected]
+            ax.plot(selected, values, color=color, marker=marker, label=label,
+                    linewidth=1.8, markersize=4)
+        if logarithmic:
+            ax.set_yscale("log")
+            ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5)))
+            ax.yaxis.set_major_formatter(FuncFormatter(lambda seconds, _: f"{seconds:g}"))
+            ax.yaxis.set_minor_locator(NullLocator())
+        else:
+            ax.set_ylim(bottom=0)
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda bits, _: f"{bits:,.0f}"))
+        ax.set_title(title, loc="left")
+        ax.grid(color="#dddddd", linewidth=.8)
+        ax.set_xlabel("Target modulus width (bits)")
+    axes[0].set_ylabel("Stage 2 wall time (seconds)")
+    axes[1].legend(loc="upper left")
+    bound_title = " or ".join(bound_label(bound) for bound in bounds)
+    fig.suptitle(r"Edwards CPU Stage 2  |  Actual $B_2=$ " + bound_title + "\n" + annotation(settings),
+                 x=.04, ha="left")
+    return fig
+
+
+def save_chart(fig, path):
+    fig.savefig(path.with_suffix(".png"), dpi=160)
+    fig.savefig(path.with_suffix(".svg"))
+    plt.close(fig)
+
+
+def publish_four_way(summary, out_dir, csv_out, width_manifest):
+    settings, columns, matrix = load_four_way(summary)
+    bounds = {b2 for _, b2 in matrix}
+    if width_manifest:
+        fixed_columns = json.loads(width_manifest.read_bytes())["inputs"]
+        columns = merge_columns(fixed_columns, columns)
+        bounds.update(b2 for item in fixed_columns for b2 in item["b2"])
+    bounds = sorted(bounds)
+    prime = dict(settings["prime95"], version="Prime95 31.7 b02")
+    prime_view = comparison_view(matrix, "prime95_tree", "prime95_eds")
+    name = out_dir / "stage2-prime95-eds-width-b2"
+    save_chart(draw_heatmap(prime, columns, prime_view, PRIME95_BACKENDS, bounds=bounds),
+               name.with_name(name.name + "-ratio"))
+    save_chart(draw_times(prime, columns, prime_view, PRIME95_BACKENDS),
+               name.with_name(name.name + "-time"))
+
+    comparisons = [
+        ("Product tree  |  ELF GWNUM and Prime95", comparison_view(matrix, "prime95_tree", "elf_tree")),
+        ("EDS  |  ELF EDS-GW and Prime95", comparison_view(matrix, "prime95_eds", "elf_eds")),
+    ]
+    fig, axes = plt.subplots(2, 1, figsize=(max(12.5, 1.02 * len(columns)), 8.8), layout="constrained")
+    for ax, (label, rows) in zip(axes, comparisons):
+        draw_heatmap(settings["elf"], columns, rows, ax=ax, title=label, bounds=bounds,
+                     ratio_label="Prime95 time / ELF time\nBlue means ELF is faster",
+                     ratio_ticks=MATCHED_RATIO_TICKS)
+    fig.suptitle("Matched Stage 2 backends  |  ECM-ELF on Windows / Prime95 31.7 b02 on WSL2\n"
+                 + annotation(settings["elf"]), x=.045, ha="left")
+    save_chart(fig, out_dir / "stage2-elf-prime95-matched-backends-ratio")
+
+    rows = []
+    for row in matrix.values():
+        item = {key: row[key] for key in ("bits", "exponent", "b1", "sigma", "requested_b2", "archive", "sha256")}
+        for engine in ("elf_tree", "elf_eds", "prime95_tree", "prime95_eds"):
+            for key in ("b2", "seconds"):
+                item[f"{engine}_{key}"] = row[engine][key]
+        item["elf_tree_over_eds"] = row["elf_tree"]["seconds"]/row["elf_eds"]["seconds"]
+        item["prime95_tree_over_eds"] = row["prime95_tree"]["seconds"]/row["prime95_eds"]["seconds"]
+        item["prime95_over_elf_tree"] = row["prime95_tree"]["seconds"]/row["elf_tree"]["seconds"]
+        item["prime95_over_elf_eds"] = row["prime95_eds"]["seconds"]/row["elf_eds"]["seconds"]
+        rows.append(item)
+    csv_out.parent.mkdir(parents=True, exist_ok=True)
+    with csv_out.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", nargs="?", type=Path, help="input matrix or Prime95 settings.json")
-    parser.add_argument("--prime95-eds", action="store_true", help="plot Prime95 product tree and EDS pairs")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prime95-eds", action="store_true", help="plot Prime95 product tree and EDS pairs")
+    mode.add_argument("--full-width", action="store_true", help="plot the paired CPU comparison at all widths")
+    mode.add_argument("--four-way", action="store_true", help="plot shared Prime95 and same-backend comparisons")
+    parser.add_argument("--shared-summary", type=Path, help="overlay shared four-way cases on the ELF heatmap")
+    parser.add_argument("--width-manifest", type=Path,
+                        help="align --four-way heatmaps to this ELF width/B2 matrix")
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--csv-out", type=Path)
     args = parser.parse_args()
-    data = PRIME95_DATA if args.prime95_eds else DATA
-    manifest = args.manifest or data / ("settings.json" if args.prime95_eds else "matrix.json")
-    out_dir = args.out_dir or data / "figures"
-    csv_out = args.csv_out or data / "matrix.csv"
+    if args.width_manifest and not args.four_way:
+        parser.error("--width-manifest requires --four-way")
+    if args.four_way:
+        data, filename = FOUR_WAY_DATA, "summary.json"
+    elif args.prime95_eds:
+        data, filename = PRIME95_DATA, "settings.json"
+    else:
+        data = FULL_WIDTH_DATA if args.full_width else DATA
+        filename = "matrix.json"
+    manifest = args.manifest or data / filename
+    out_dir = args.out_dir or manifest.parent / "figures"
+    csv_out = args.csv_out or manifest.parent / "matrix.csv"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if args.four_way:
+        width_manifest = args.width_manifest
+        default_layout = DATA / "matrix.json"
+        if (width_manifest is None and default_layout.is_file()
+                and manifest.resolve() == (FOUR_WAY_DATA / "summary.json").resolve()):
+            width_manifest = default_layout
+        publish_four_way(manifest, out_dir, csv_out, width_manifest)
+        return
     load = load_prime95_matrix if args.prime95_eds else load_matrix
     backends = PRIME95_BACKENDS if args.prime95_eds else BACKENDS
     settings, columns, matrix = load(manifest)
-    out_dir.mkdir(parents=True, exist_ok=True)
     rows = list(matrix.values())
     if args.prime95_eds:
         renamed = {"gwnum_seconds": "prime95_tree_seconds", "eds_seconds": "prime95_eds_seconds",
@@ -270,12 +450,24 @@ def main():
         writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
         writer.writeheader()
         writer.writerows(rows)
+    if args.full_width:
+        for scale in ("log", "linear"):
+            fig = draw_full_width(settings, columns, matrix, logarithmic=scale == "log")
+            name = out_dir / f"stage2-edwards-cpu-4t-full-{scale}"
+            save_chart(fig, name)
+        return
     prefix = "stage2-prime95-eds-width-b2" if args.prime95_eds else "stage2-eds-gw-width-b2"
-    for chart, draw in (("ratio", draw_heatmap), ("time", draw_times)):
-        fig = draw(settings, columns, matrix, backends)
-        fig.savefig(out_dir / f"{prefix}-{chart}.png", dpi=160)
-        fig.savefig(out_dir / f"{prefix}-{chart}.svg")
-        plt.close(fig)
+    save_chart(draw_times(settings, columns, matrix, backends), out_dir / f"{prefix}-time")
+    shared = args.shared_summary
+    if shared is None and not args.prime95_eds and manifest.resolve() == (DATA / "matrix.json").resolve():
+        default_shared = FOUR_WAY_DATA / "summary.json"
+        if default_shared.exists():
+            shared = default_shared
+    if shared:
+        _, shared_columns, shared_matrix = load_four_way(shared)
+        columns = merge_columns(columns, shared_columns)
+        matrix = {**matrix, **comparison_view(shared_matrix, "elf_tree", "elf_eds", shared=True)}
+    save_chart(draw_heatmap(settings, columns, matrix, backends), out_dir / f"{prefix}-ratio")
 
 
 if __name__ == "__main__":

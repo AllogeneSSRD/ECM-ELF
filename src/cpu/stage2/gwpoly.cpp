@@ -620,11 +620,12 @@ template<class Function> void parallel_points(Context &parent,size_t count,Funct
     parent.check("parallel worker merge");
 }
 constexpr size_t batched_tree_jobs=128;
+constexpr size_t parallel_tree_min_fft=12288;
 template<class Function> void tree_jobs(Context &c,size_t count,Function function,bool line_parallel=false){
     // Select the number of workers from the row's work. A thread limit above
     // count/4 must not turn an otherwise parallel level into a serial level.
     if(line_parallel)function(c,0,count);
-    else if(c.stats.fft_length>=65536){
+    else if(c.stats.fft_length>=parallel_tree_min_fft){
         const size_t jobs_per_worker=c.stats.fft_length>=1048576?1:4;
         parallel_points(c,count,function,count>=batched_tree_jobs?1:jobs_per_worker);
     }else if(count>=batched_tree_jobs && c.o.threads>1)parallel_points(c,count,function,1);
@@ -903,7 +904,7 @@ constexpr unsigned compact_depth=2;
 constexpr size_t compact_conversion_chunk=32;
 using PackedFTree=std::array<std::vector<uint32_t>,1u<<(compact_depth+1)>;
 size_t compact_words(const Context& c) {
-    return c.stats.fft_length>=65536 && c.supports_deferred_h_fold()
+    return c.stats.fft_length>=parallel_tree_min_fft && c.supports_deferred_h_fold()
         ? (static_cast<size_t>(c.gw.bit_length)+31)/32+8 : 0;
 }
 std::vector<uint32_t> pack_values(Context& c,const Array& values,size_t count,size_t words) {
@@ -1083,7 +1084,10 @@ FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int re
         if(peak<=limit || (best.bytes>limit && peak<best.bytes))best={true,peak,splits};
     }
     if(best.bytes>limit && requested<0){
-        if(threads==1 || (threads==2 && bytes>=512*1024)){
+        // A wide cyclic FFT can fit a larger wheel by keeping packed F
+        // checkpoints. Try whole giant batches before trading them for space.
+        if(threads==1 || (threads==2 && bytes>=512*1024) ||
+           (threads>=3 && bytes>=sizeof(double)*parallel_tree_min_fft && bytes<512*1024)){
             // Wide two-thread batches share one GMP inverse. A full batch
             // avoids restarting both lanes and inverting again at the midpoint.
             const auto compact_full=compact_plan(compact_full_tree);
