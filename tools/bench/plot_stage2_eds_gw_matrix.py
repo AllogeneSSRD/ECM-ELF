@@ -19,7 +19,7 @@ from matplotlib.ticker import FuncFormatter, LogLocator, NullLocator
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RETEST = ROOT / "data/stage2/0853"
+RETEST = ROOT / "data/stage2/0854"
 DATA = RETEST / "eds-gw"
 FULL_WIDTH_DATA = RETEST / "full-width-historical-b2"
 FOUR_WAY_DATA = RETEST / "four-way"

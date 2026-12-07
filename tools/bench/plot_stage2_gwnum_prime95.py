@@ -15,7 +15,7 @@ from matplotlib.ticker import FuncFormatter, LogLocator, NullLocator
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data/stage2/0853/prime95"
+DATA = ROOT / "data/stage2/0854/prime95"
 ENGINES = {"gwnum": ("GWNUM", "#2166ac", "o"), "prime95": ("Prime95", "#b2182b", "s")}
 
 

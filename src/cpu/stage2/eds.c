@@ -2068,11 +2068,12 @@ build_home (eds_t *E, home_t *H)
 
 #ifdef ECM_EDS_GW_CORE
 static size_t
-final_lanes (size_t bits, size_t shifts, double residues)
+final_lanes (size_t bits, int64_t phi, int64_t shifts, double residues)
 {
   if (bits < 65536 || shifts < 1024 || residues < 2688)
     return 0;
-  if (((bits <= 150000 && residues >= 32768) || (bits > 450000 && residues >= 16384)) &&
+  const bool wide_long = bits <= 300000 && compact_final_rows (bits, phi, shifts);
+  if ((((bits <= 150000 || wide_long) && residues >= 32768) || (bits > 450000 && residues >= 16384)) &&
       shifts >= 8192)
     return 256;
   if (residues >= (bits <= 300000 ? 4736 : 16384))
@@ -2087,9 +2088,21 @@ struct final_progression
 {
   static constexpr size_t group_min = 16, max_lanes = 256;
   size_t lanes, total, emitted = 0, used = 0, ready = 0;
+  size_t shared_batches = 0;
+  double shared_inverse_seconds = 0;
   mpres_t *rows = NULL, *next = NULL, *inverse = NULL, *prefix = NULL;
   mpres_t *segment = NULL, *segment_prefix = NULL;
   eds_ref A = NULL, B = NULL;
+
+  static size_t workspace_rows (size_t lanes, bool compact)
+  {
+    return lanes == max_lanes && compact ? 12 : 16;
+  }
+
+  eds_ref prefix_at (size_t lo, size_t offset, size_t row)
+  {
+    return prefix ? prefix[4 * lo + offset] : next[row];
+  }
 
   int start (eds_t *E, int64_t e, int64_t D)
   {
@@ -2097,7 +2110,8 @@ struct final_progression
     rows = vec_init (width, E);
     next = vec_init (width, E);
     inverse = vec_init (width, E);
-    prefix = vec_init (width, E);
+    if (workspace_rows (lanes, E->mod->compact_final_rows) == 16)
+      prefix = vec_init (width, E);
     if (mpz_sizeinbase (E->N, 2) >= eds_wide_bits &&
         E->mod->context->pm.max_num_threads > 1)
       {
@@ -2145,13 +2159,17 @@ struct final_progression
     auto advance = [&] (eds_t *W, size_t lo, size_t hi, size_t) {
       std::array<size_t, 4 * max_lanes> index;
       std::array<eds_ref, 4 * max_lanes> src, dst;
+      std::array<mpres_t, 4 * max_lanes> pre;
       size_t size = gather (lo, hi, index.data ());
       for (size_t i = 0; i < size; ++i)
         {
           src[i] = rows[index[i]];
           dst[i] = inverse[index[i]];
+          if (!prefix)
+            pre[i][0] = next[index[i]][0];
         }
-      int r = batch_inv_p (W, dst.data (), src.data (), size, prefix + 4 * lo,
+      // Each lane's prefix products are dead before its new rows are written.
+      int r = batch_inv_p (W, dst.data (), src.data (), size, prefix ? prefix + 4 * lo : pre.data (),
                            "final interleaved progression");
       if (r == EDS_OK)
         compute_rows (W, lo, hi);
@@ -2165,31 +2183,33 @@ struct final_progression
         run_ranges (E, lanes, group_min, false, [&] (eds_t *W, size_t lo, size_t hi, size_t group) {
           std::array<size_t, 4 * max_lanes> index;
           size_t size = gather (lo, hi, index.data ());
-          mpres_t *p = prefix + 4 * lo;
           if (size)
             {
-              mpres_set (p[0], rows[index[0]], W->mod);
+              mpres_set (prefix_at (lo, 0, index[0]), rows[index[0]], W->mod);
               for (size_t i = 1; i < size; ++i)
-                MUL (W, p[i], p[i - 1], rows[index[i]]);
+                MUL (W, prefix_at (lo, i, index[i]), prefix_at (lo, i - 1, index[i - 1]), rows[index[i]]);
             }
-          totals[group] = size ? p[size - 1] : E->one;
+          totals[group] = size ? prefix_at (lo, size - 1, index[size - 1]) : E->one;
           inv_totals[group] = segment[group];
           return EDS_OK;
         });
         /* A single inverse of the segment products supplies all helpers.
            On a nonunit, replay smaller batches for factor recovery. */
-        if (batch_inv_p (E, inv_totals.data (), totals.data (), groups, segment_prefix, NULL) == EDS_OK)
+        const auto inverse_start = Clock::now ();
+        const int result = batch_inv_p (E, inv_totals.data (), totals.data (), groups, segment_prefix, NULL);
+        shared_inverse_seconds += seconds (inverse_start);
+        ++shared_batches;
+        if (result == EDS_OK)
           r = run_ranges (E, lanes, group_min, false, [&] (eds_t *W, size_t lo, size_t hi, size_t group) {
             std::array<size_t, 4 * max_lanes> index;
             size_t size = gather (lo, hi, index.data ());
-            mpres_t *p = prefix + 4 * lo;
             if (size)
               {
                 mpres_set (W->t0, segment[group], W->mod);
                 for (size_t i = size - 1; i > 0; --i)
                   {
                     MUL (W, W->t1, W->t0, rows[index[i]]);
-                    MUL (W, inverse[index[i]], W->t0, p[i - 1]);
+                    MUL (W, inverse[index[i]], W->t0, prefix_at (lo, i - 1, index[i - 1]));
                     residue_swap (W->t0, W->t1);
                   }
                 mpres_set (inverse[index[0]], W->t0, W->mod);
@@ -2349,7 +2369,8 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       A = IA = NULL;
       lag = vec_init (n, E);
       ker = vec_init (Mmax + n - 1, E);
-      E->peak_res = MAX (E->peak_res, 3 * n + 2 * Mmax - 1 + 16 * stream.lanes);
+      size_t workspace = final_progression::workspace_rows (stream.lanes, E->mod->compact_final_rows) * stream.lanes;
+      E->peak_res = MAX (E->peak_res, 3 * n + 2 * Mmax - 1 + workspace);
     }
   else
     {
@@ -2489,6 +2510,9 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
                     ((uint64_t) (me - ms) + Mmax - 1) / Mmax);
     }
 #ifdef ECM_EDS_GW_CORE
+  if (stream.shared_batches)
+    outputf (OUTPUT_VERBOSE, "EDS GWNUM: %zu shared final inversion batches in %.6fs\n",
+             stream.shared_batches, stream.shared_inverse_seconds);
   stream.clear (E);
   vec_clear (lag, n, E);
   if (stream.lanes)
@@ -2742,9 +2766,11 @@ static double
 final_gw_bytes (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
 {
   double M = MIN ((double) l - phi + 1.0, (double) K);
-  size_t lanes = final_lanes ((size_t) mo->bits, (size_t) K, mo->maxbytes / mo->resbytes);
-  double final = lanes ? 2.0 * M + 4.0 * phi + 16.0 * lanes : 3.0 * M + 6.0 * phi;
-  if (compact_final_rows ((size_t) mo->bits, phi, K))
+  size_t lanes = final_lanes ((size_t) mo->bits, phi, K, mo->maxbytes / mo->resbytes);
+  bool compact = compact_final_rows ((size_t) mo->bits, phi, K);
+  size_t workspace = final_progression::workspace_rows (lanes, compact) * lanes;
+  double final = lanes ? 2.0 * M + 4.0 * phi + workspace : 3.0 * M + 6.0 * phi;
+  if (compact)
     final -= phi;
   return (640.0 + final) * mo->resbytes;
 }
@@ -3213,7 +3239,7 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
   pl->lb = build_max_len (D);
   int64_t K = MAX (0, m1 + 1 - MAX (m0, pl->kn));
 #ifdef ECM_EDS_GW_CORE
-  pl->lanes = final_lanes ((size_t) mo->bits, (size_t) K, mo->maxbytes / mo->resbytes);
+  pl->lanes = final_lanes ((size_t) mo->bits, pl->phi, K, mo->maxbytes / mo->resbytes);
   pl->cache = reuse_final_spectrum (mo, pl->phi, K, l);
 #endif
   pl->direct = !mo->gpu && direct_middle (pl->phi, K);
