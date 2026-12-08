@@ -47,10 +47,10 @@ __device__ __forceinline__ unsigned long long stage1_ntt_pack_digit(
 }
 
 // A forward plan without outer passes has exactly one tile per spectrum.
-template<bool Weighted, bool WarpTail, class Shape, class Indices, class Digit>
+template<bool Weighted, bool WarpTail, class Shape, class Indices, class Digit, int FixedTile = 0>
 __global__ __launch_bounds__(FUSE_TILE_THREADS, WarpTail ? 3 : 1)
 void stage1_ntt_packed_forward(const uint32_t* state, unsigned long long* out,
-    Shape s, Indices in, const Digit* weighted, int tile, const unsigned long long* twiddles)
+    Shape s, Indices in, const Digit* weighted, int runtime_tile, const unsigned long long* twiddles)
 {
     using U = unsigned long long;
     extern __shared__ U sm[];
@@ -59,7 +59,9 @@ void stage1_ntt_packed_forward(const uint32_t* state, unsigned long long* out,
     for (unsigned i = threadIdx.x; i < s.length; i += blockDim.x)
         sm[i] = stage1_ntt_pack_digit<Weighted>(source, s, weighted, i);
     __syncthreads();
-    ntt_tile_pass<false, WarpTail>(out + size_t(blockIdx.y) * s.length, sm, s.length, tile, twiddles);
+    const int tile = FixedTile ? FixedTile : runtime_tile;
+    const unsigned width = FixedTile ? (1u << FixedTile) : s.length;
+    ntt_tile_pass<false,WarpTail>(out + size_t(blockIdx.y) * s.length,sm,width,tile,twiddles);
 }
 
 template<bool WarpTail, bool InPlace, int FixedTile = 0, class Read>

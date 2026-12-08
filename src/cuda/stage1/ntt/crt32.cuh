@@ -298,6 +298,19 @@ __device__ void radix4_forward_butterfly(typename F::value* shared, unsigned wid
     shared[lo+3*quarter] = F::mul(F::sub(x,y),twiddle[width + quarter - 1 + j]);
 }
 
+template<class F, bool SyncBeforeStore = false, class Store>
+__device__ __forceinline__ void radix4_inverse_outputs(typename F::value a, typename F::value v,
+                                                       typename F::value x, typename F::value y,
+                                                       typename F::value root, unsigned quarter, Store store) {
+    const auto a0 = F::add(a,v), b0 = F::sub(a,v);
+    const auto c0 = F::add(x,y), d0 = F::mul(F::sub(x,y),root);
+    if constexpr (SyncBeforeStore) __syncwarp();
+    store(0,F::add(a0,c0));
+    store(quarter,F::add(b0,d0));
+    store(2*quarter,F::sub(a0,c0));
+    store(3*quarter,F::sub(b0,d0));
+}
+
 template<class F, bool UnitTwiddles = false, class Load, class Store>
 __device__ void radix4_inverse_butterfly(unsigned width, unsigned quarter, unsigned i,
                                         const typename F::value* twiddle, Load load, Store store) {
@@ -309,44 +322,111 @@ __device__ void radix4_inverse_butterfly(unsigned width, unsigned quarter, unsig
         x = F::mul(x,twiddle[2*quarter - 1 + j]);
         y = F::mul(y,twiddle[width + quarter - 1 + j]);
     }
-    const auto a0 = F::add(a,v), b0 = F::sub(a,v);
-    const auto c0 = F::add(x,y), d0 = F::mul(F::sub(x,y),twiddle[2]);
-    store(lo,F::add(a0,c0));
-    store(lo+quarter,F::add(b0,d0));
-    store(lo+2*quarter,F::sub(a0,c0));
-    store(lo+3*quarter,F::sub(b0,d0));
+    radix4_inverse_outputs<F>(a,v,x,y,twiddle[2],quarter,[&](unsigned offset, typename F::value value) {
+        store(lo+offset,value);
+    });
 }
 
-template<bool Inverse, class F, bool SkipFirst = false, bool SkipLast = false>
+__device__ __forceinline__ unsigned crt_inverse_1024_slot(unsigned j) {
+    // Fold bits 4 and 5 into both low radix-4 digits. Each 16-lane transaction
+    // then sees all 16 pairs of banks in the quarter-1 and quarter-4 stages.
+    const unsigned column = (j >> 4) & 3;
+    return j ^ (column | (column << 2));
+}
+
+template<class F, unsigned Quarter>
+__device__ __forceinline__ void crt_inverse_1024_stage(typename F::value* shared,
+                                                     const typename F::value* twiddle) {
+    const unsigned j = threadIdx.x & (Quarter - 1);
+    const unsigned lo = 4 * (threadIdx.x - j) + j;
+    const unsigned input = Quarter < 16 ? crt_inverse_1024_slot(lo) : lo;
+    // Fold the permutation into each fixed offset, using its XOR linearity.
+    constexpr unsigned stride = Quarter == 16 ? 16 + 1 + 4 : Quarter;
+    const auto a = shared[input];
+    const auto v = F::mul(shared[input ^ stride],twiddle[Quarter - 1 + j]);
+    const auto x = F::mul(shared[input ^ (2*stride)],twiddle[2*Quarter - 1 + j]);
+    const auto y = F::mul(shared[input ^ (3*stride)],twiddle[1024 + Quarter - 1 + j]);
+    const unsigned output = Quarter < 16 ? input : lo;
+    // Restoration at quarter 16 only exchanges slots within each group of
+    // 16 lanes. Synchronize the warp before overwriting another lane's input.
+    radix4_inverse_outputs<F,Quarter == 16>(a,v,x,y,twiddle[2],Quarter,[&](unsigned offset, typename F::value value) {
+        shared[output ^ offset] = value;
+    });
+    __syncthreads();
+}
+
+template<bool Inverse, class F>
+__device__ __forceinline__ void radix4_stage(typename F::value* shared, unsigned width, unsigned quarter,
+                                             const typename F::value* twiddle, unsigned butterflies) {
+    for (unsigned i = threadIdx.x; i < butterflies; i += blockDim.x) {
+        const auto load = [=](unsigned j) { return shared[j]; };
+        if constexpr (Inverse) {
+            radix4_inverse_butterfly<F>(width,quarter,i,twiddle,load,
+                                       [=](unsigned j, typename F::value v) { shared[j] = v; });
+        } else {
+            radix4_forward_butterfly<F>(shared,width,quarter,i,twiddle,load);
+        }
+    }
+    __syncthreads();
+}
+
+template<class F>
+__device__ __forceinline__ void radix4_unpaired_stage(typename F::value* shared, unsigned butterflies) {
+    for (unsigned i = threadIdx.x; i < butterflies; i += blockDim.x) {
+        const auto a = shared[2*i], b = shared[2*i+1];
+        shared[2*i] = F::add(a,b);
+        shared[2*i+1] = F::sub(a,b);
+    }
+    __syncthreads();
+}
+
+template<bool Inverse, class F, bool SkipFirst, bool SkipLast, unsigned Planes, unsigned LogWidth>
+__device__ __forceinline__ void radix4_fixed(typename F::value* shared, const typename F::value* twiddle) {
+    constexpr unsigned width = 1u << LogWidth, extra = LogWidth & 1;
+    if constexpr (Inverse && !SkipFirst && extra) radix4_unpaired_stage<F>(shared,Planes * width / 2);
+    // Odd DIT consumes its extra radix-2 before the first radix-4 butterfly.
+    constexpr unsigned first = extra + 2 * unsigned(SkipFirst && !(Inverse && extra));
+#pragma unroll
+    for (unsigned stage = first; stage < LogWidth - 2 * unsigned(SkipLast); stage += 2) {
+        const unsigned quarter = 1u << (Inverse ? stage : LogWidth - 2 - (stage - extra));
+        radix4_stage<Inverse,F>(shared,width,quarter,twiddle,Planes * width / 4);
+    }
+    if constexpr (!Inverse && extra) radix4_unpaired_stage<F>(shared,Planes * width / 2);
+}
+
+template<bool Inverse, class F, bool SkipFirst = false, bool SkipLast = false, unsigned Planes = 1, bool FixedSchedule = true>
 __device__ void radix4(typename F::value* shared, unsigned width, unsigned log_width,
-                       const typename F::value* twiddle, unsigned planes) {
+                       const typename F::value* twiddle) {
     static_assert(Inverse || !SkipLast);
+    // Keep the runtime path for the standalone probes' other geometries.
+    if constexpr (FixedSchedule && (std::is_same_v<F,KoalaTeddy> || is_weighted_pair<F>)) {
+        if constexpr (Planes == 3) {
+            switch (log_width) {
+            case 6: return radix4_fixed<Inverse,F,SkipFirst,SkipLast,Planes,6>(shared,twiddle);
+            case 7: return radix4_fixed<Inverse,F,SkipFirst,SkipLast,Planes,7>(shared,twiddle);
+            case 8: return radix4_fixed<Inverse,F,SkipFirst,SkipLast,Planes,8>(shared,twiddle);
+            case 9: return radix4_fixed<Inverse,F,SkipFirst,SkipLast,Planes,9>(shared,twiddle);
+            }
+        } else {
+            switch (log_width) {
+            case 8: return radix4_fixed<Inverse,F,SkipFirst,SkipLast,Planes,8>(shared,twiddle);
+            case 9: return radix4_fixed<Inverse,F,SkipFirst,SkipLast,Planes,9>(shared,twiddle);
+            case 10: return radix4_fixed<Inverse,F,SkipFirst,SkipLast,Planes,10>(shared,twiddle);
+            case 11: return radix4_fixed<Inverse,F,SkipFirst,SkipLast,Planes,11>(shared,twiddle);
+            case 12: return radix4_fixed<Inverse,F,SkipFirst,SkipLast,Planes,12>(shared,twiddle);
+            }
+        }
+    }
     const bool extra = log_width & 1;
     // Put the unpaired radix-2 at the same end of the transform in both directions.
-    const auto last_pair = [&] {
-        for (unsigned i = threadIdx.x; i < planes * width / 2; i += blockDim.x) {
-            const auto a = shared[2*i], b = shared[2*i+1];
-            shared[2*i] = F::add(a,b);
-            shared[2*i+1] = F::sub(a,b);
-        }
-        __syncthreads();
-    };
-    if constexpr (Inverse && !SkipFirst) if (extra) last_pair();
+    if constexpr (Inverse && !SkipFirst) if (extra) radix4_unpaired_stage<F>(shared,Planes * width / 2);
     // An odd inverse already starts with radix-2, which does not advance the radix-4 loop.
     const unsigned first = extra + 2 * unsigned(SkipFirst && !(Inverse && extra));
     for (unsigned stage = first; stage < log_width - 2 * unsigned(SkipLast); stage += 2) {
         const unsigned quarter = 1u << (Inverse ? stage : log_width - 2 - (stage - extra));
-        for (unsigned i = threadIdx.x; i < planes * width / 4; i += blockDim.x) {
-            if constexpr (Inverse) {
-                radix4_inverse_butterfly<F>(width,quarter,i,twiddle,[=](unsigned j) { return shared[j]; },
-                                           [=](unsigned j, typename F::value v) { shared[j] = v; });
-            } else {
-                radix4_forward_butterfly<F>(shared,width,quarter,i,twiddle,[=](unsigned j) { return shared[j]; });
-            }
-        }
-        __syncthreads();
+        radix4_stage<Inverse,F>(shared,width,quarter,twiddle,Planes * width / 4);
     }
-    if constexpr (!Inverse) if (extra) last_pair();
+    if constexpr (!Inverse) if (extra) radix4_unpaired_stage<F>(shared,Planes * width / 2);
 }
 
 template<bool Inverse, class F, class Load, class Store>
@@ -386,7 +466,8 @@ static __device__ inline uint32_t read_digit(const uint32_t* row, stage1::Weight
     return v & ((1u << digit.width) - 1);
 }
 
-template<class F, bool Warp, bool Cubic, bool Radix4 = false, bool Linear = false, bool Indexed = false>
+template<class F, bool Warp, bool Cubic, bool Radix4 = false, bool Linear = false, bool Indexed = false,
+         bool FixedRadix4 = true>
 __global__ void forward(typename F::value* spectrum, const uint32_t* input,
                         layout::Shape shape, Tables<F> tables, layout::Indices slots = {}) {
     using V = typename F::value;
@@ -423,7 +504,7 @@ __global__ void forward(typename F::value* spectrum, const uint32_t* input,
             shared[j+3*quarter] = F::mul(odd,twiddle[tables.width+quarter-1+j]);
         }
         __syncthreads();
-        radix4<false,F,true>(shared,tables.width,tables.log_width,twiddle,1);
+        radix4<false,F,true,false,1,FixedRadix4>(shared,tables.width,tables.log_width,twiddle);
     } else if constexpr (!Linear && Radix4 && !Warp && is_weighted_pair<F>) {
         // Apply each digit's weight as its first butterfly consumes it.
         const auto pack = [&](unsigned j) {
@@ -433,13 +514,13 @@ __global__ void forward(typename F::value* spectrum, const uint32_t* input,
         if constexpr (Cubic) {
             radix3<false,F>(tables.width,tables.forward_cubic,pack,
                             [=](unsigned j, V v) { shared[j] = v; });
-            radix4<false,F>(shared,tables.width,tables.log_width,twiddle,3);
+            radix4<false,F,false,false,3,FixedRadix4>(shared,tables.width,tables.log_width,twiddle);
         } else {
             const unsigned quarter = tables.width / 4;
             for (unsigned j = threadIdx.x; j < quarter; j += blockDim.x)
                 radix4_forward_butterfly<F>(shared,tables.width,quarter,j,twiddle,pack);
             __syncthreads();
-            radix4<false,F,true>(shared,tables.width,tables.log_width,twiddle,1);
+            radix4<false,F,true,false,1,FixedRadix4>(shared,tables.width,tables.log_width,twiddle);
         }
     } else {
         for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x) {
@@ -455,7 +536,7 @@ __global__ void forward(typename F::value* spectrum, const uint32_t* input,
         if constexpr (!(Warp && std::is_same_v<F,Gold>)) {
             if constexpr (Cubic) radix3<false,F>(shared,tables.width,tables.forward_cubic);
             if constexpr (Radix4)
-                radix4<false,F>(shared,tables.width,tables.log_width,tables.forward_twiddle,Cubic ? 3 : 1);
+                radix4<false,F,false,false,Cubic ? 3 : 1,FixedRadix4>(shared,tables.width,tables.log_width,tables.forward_twiddle);
             else
                 radix2<false,F,Warp>(shared,tables.width,tables.log_width,tables.forward_twiddle,Cubic ? 3 : 1);
         }
@@ -573,7 +654,7 @@ __device__ inline unsigned diagonal_bit(const uint32_t* words, unsigned offset) 
 
 template<class F, bool Warp, bool Cubic, bool Fused, bool Radix4 = false, bool Linear = false,
          bool Indexed = false, bool ReduceLinear = false, unsigned BlockThreads = threads, bool FuseProducts = false,
-         bool Lifted = false>
+         bool Lifted = false, bool Reorder1024 = false, bool FixedRadix4 = true>
 __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
                         const typename F::value* bias, layout::Shape shape, Tables<F> tables,
                         layout::Indices left = {}, layout::Indices right = {}, DoubleInput input = {}) {
@@ -586,6 +667,8 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
     constexpr bool weighted_crt = !Linear && Radix4 && !Warp && is_weighted_pair<F>;
     static_assert(!FuseProducts || (weighted_crt && !Fused));
     static_assert(!Lifted || (weighted_crt && Fused));
+    static_assert(!Reorder1024 || (std::is_same_v<F,Dual> && weighted_crt && !Cubic && !FuseProducts &&
+                                 !Lifted && BlockThreads == 256));
     auto* x = spectrum + size_t(blockIdx.x) * shape.length;
     auto* y = x + size_t(shape.curves) * shape.length;
     if constexpr (Indexed) {
@@ -631,6 +714,9 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
             for (unsigned j = threadIdx.x; j < shape.length / 4; j += blockDim.x)
                 radix4_inverse_butterfly<F,true>(tables.width,1,j,twiddle,product,store);
         }
+    } else if constexpr (Reorder1024) {
+        for (unsigned j = threadIdx.x; j < 1024; j += BlockThreads)
+            shared[crt_inverse_1024_slot(j)] = product(j);
     } else {
         for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x) shared[j] = product(j);
     }
@@ -659,10 +745,17 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
         };
         const auto load = [=](unsigned j) { return shared[j]; };
         if constexpr (Cubic) {
-            radix4<true,F,FuseProducts>(shared,tables.width,tables.log_width,twiddle,3);
+            radix4<true,F,FuseProducts,false,3,FixedRadix4>(shared,tables.width,tables.log_width,twiddle);
             radix3<true,F>(tables.width,tables.inverse_cubic,load,reconstruct);
         } else {
-            radix4<true,F,FuseProducts,true>(shared,tables.width,tables.log_width,twiddle,1);
+            if constexpr (Reorder1024) {
+                crt_inverse_1024_stage<F,1>(shared,twiddle);
+                crt_inverse_1024_stage<F,4>(shared,twiddle);
+                crt_inverse_1024_stage<F,16>(shared,twiddle);
+                crt_inverse_1024_stage<F,64>(shared,twiddle);
+            } else {
+                radix4<true,F,FuseProducts,true,1,FixedRadix4>(shared,tables.width,tables.log_width,twiddle);
+            }
             const unsigned quarter = tables.width / 4;
             for (unsigned j = threadIdx.x; j < quarter; j += blockDim.x)
                 radix4_inverse_butterfly<F>(tables.width,quarter,j,twiddle,load,reconstruct);
@@ -673,7 +766,7 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
             ntt_tile_pass<true,true>(shared,shared,shape.length,tables.log_width,tables.inverse_twiddle);
         else {
             if constexpr (Radix4)
-                radix4<true,F>(shared,tables.width,tables.log_width,tables.inverse_twiddle,Cubic ? 3 : 1);
+                radix4<true,F,false,false,Cubic ? 3 : 1,FixedRadix4>(shared,tables.width,tables.log_width,tables.inverse_twiddle);
             else
                 radix2<true,F,Warp>(shared,tables.width,tables.log_width,tables.inverse_twiddle,Cubic ? 3 : 1);
             if constexpr (Cubic) radix3<true,F>(shared,tables.width,tables.inverse_cubic);
@@ -739,7 +832,7 @@ static __global__ void forward61(gf61::Pair* spectrum,const uint32_t* input,
                        gf61::rotate61(read_digit(row,tables.digits[i+1]),unsigned(weights.y))};
     }
     __syncthreads();
-    radix4<false,Mersenne61>(shared61,tables.width,tables.log_width,tables.forward_twiddle,1);
+    radix4<false,Mersenne61>(shared61,tables.width,tables.log_width,tables.forward_twiddle);
     for (unsigned j = threadIdx.x; j < tables.width; j += blockDim.x) out[j] = shared61[j];
 }
 
@@ -793,7 +886,7 @@ __global__ void inverse61(uint32_t* output,const gf61::Pair* spectrum,const gf61
         gf61::store_frequency61(tile,at,mirror,even,odd);
     }
     __syncthreads();
-    radix4<true,Mersenne61>(tile,width,tables.log_width,tables.inverse_twiddle,1);
+    radix4<true,Mersenne61>(tile,width,tables.log_width,tables.inverse_twiddle);
     for (unsigned j = threadIdx.x; j < width; j += blockDim.x) {
         const auto v = tile[j], iw = tables.inverse_weight[j];
         arena61[2*j] = gf61::mul61(v.x,iw.x);

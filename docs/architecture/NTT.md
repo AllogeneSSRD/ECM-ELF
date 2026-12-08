@@ -33,7 +33,11 @@ type20 在同长度原四路融合上限以上可读取获选的双路共享配�
 
 线性 CUDA 路径把 digit 打包与第一层 radix-4 合并。输入最多占半个变换，首层直接使用两个可能含数据的四分区。逆变换后只对线性积的前 $2d-1$ 个系数去归一化并执行 CRT，limb 汇集也只读取该区间。 [打包与首层蝶形](../../src/cuda/stage1/ntt/crt32.cuh#L379) · [逆变换与重构](../../src/cuda/stage1/ntt/crt32.cuh#L551)
 
-加权 CUDA 路径在正变换首层读取并加权 digit。在逆变换尾层，每个蝶形对输出去权并做 CRT 重构，直接把整数系数写入共享内存，供后续 limb 汇集和循环进位使用。二次幂长度在 radix-4 蝶形融合，三倍长度在 radix-3 蝶形融合。分开归约的计划还将频点乘法并入逆变换首层。奇数层的二次幂部分先做 radix-2，偶数层先做 radix-4，后者首层的三个旋转因子均为 1。 [正向首层](../../src/cuda/stage1/ntt/crt32.cuh#L417) · [逆向首尾融合](../../src/cuda/stage1/ntt/crt32.cuh#L590)
+加权 CUDA 路径在正变换首层读取并加权 digit。在逆变换尾层，每个蝶形对输出去权并做 CRT 重构，直接把整数系数写入共享内存，供后续 limb 汇集和循环进位使用。二次幂长度在 radix-4 蝶形融合，三倍长度在 radix-3 蝶形融合。分开归约的计划还将频点乘法并入逆变换首层。奇数层的二次幂部分先做 radix-2，偶数层先做 radix-4，后者首层的三个旋转因子均为 1。 [正逆变换实现](../../src/cuda/stage1/ntt/crt32.cuh)
+
+类型 20 的 1024 点、256 线程四路融合计划对频域四路组合和坐标乘积重排共享内存索引。quarter 1 和 4 用蝶形基址与各路异或偏移分散 64 位 bank 访问。quarter 16 读取重排槽位，在 warp 同步后恢复自然顺序，供后续层、末级去权与 CRT 重建及循环进位使用。双路提升倍点保留奇偶重建入口和自然共享布局。 [共享内存重排](../../src/cuda/stage1/ntt/crt32.cuh#L330) · [生产分派](../../src/cuda/stage1/ntt/crt_edwards.cu) · [4060 Laptop 实测](../performance/STAGE1_MERSENNE_NTT.md#类型-20-的-1024-点融合逆变换)
+
+类型 13、20、21 的共用 CUDA 调度按二次幂部分宽度进入固定 radix-4 层序。单平面覆盖 256–4096 点的二次幂，三平面覆盖每平面 64–512 点的二次幂。正向 DIF 从大 quarter 向小 quarter，逆向 DIT 按相反顺序，两侧仍按奇偶层数放置 radix-2。已经融合的首尾蝶形保留，三平面保留外侧 radix-3。类型 13 在至少 64 条曲线、长度为 1024、2048 或 4096 点时启用固定层序。Stage 2 的类型 20 乘积复用相同层序。 [共用调度](../../src/cuda/stage1/ntt/crt32.cuh) · [Stage 1 分派](../../src/cuda/stage1/ntt/crt_edwards.cu) · [Stage 2 乘积](../../src/cuda/stage2/device/type20_baby.cu)
 
 类型 20、21 按长度和实际批量选择正向／逆向线程数。192 点正向使用 64 线程。至少 128 条曲线且满足每线程 limb 容量时，192／256 点使用 64／128 线程，384／512 点使用 128／128 线程。其余正向／逆向入口各自使用 256 线程。逆向使用与线程块大小一致的 CUB carry scan，诊断日志分别输出 `tile_threads` 和 `inverse_tile_threads`。[线程块选型](../../src/cuda/stage1/ntt/crt_edwards.cu#L541) · [块内进位](../../src/cuda/stage1/ntt/crt32.cuh)
 
@@ -69,6 +73,8 @@ type20 在同长度原四路融合上限以上可读取获选的双路共享配�
 ## CUDA 共用变换与调用边界
 
 两阶段的基础 NTT 库位于 `src/cuda/ntt/`。`FuseCtx` 及其执行器负责根表、二次幂 tile、外层 radix 和 DIF／DIT 调度。Stage1 阶梯的融合乘加与 Stage2 的频域乘积可以各自装入数据，再进入同一个 tile。4,096 点逆向 tile 的前六层在 warp 内完成，末三组 radix-4 由共用例程执行，最后一组直接写入全局输出。Stage1 的字典乘积和固定宽逆变换，以及 Stage2 的通用逆变换和双轴逆向行都调用该例程。Stage2 普通逆向 tile 在装入共享内存前完成点乘和归一化，减少一次块同步。[运行时](../../src/cuda/ntt/runtime.cpp) · [共享 tile](../../src/cuda/ntt/device/tile_pass.cuh) · [Stage1 融合乘积](../../src/cuda/stage1/ntt/ladder.cu) · [Stage2 双轴变换](../../src/cuda/stage2/device/two_axis.cu)
+
+Goldilocks 类型 0、1 的 Edwards NAF 批量至少 32 条时，512、1024、2048 点 tile 的融合打包正变换和 warp 输入逆变换使用各自的固定 tile 内核。固定参数由主机分派，CUDA Graph 捕获已选的内核。 [正向打包](../../kernels/cuda/stage1_ntt_dataflow.cuh) · [Stage 1 专用分派](../../src/cuda/stage1/ntt/ladder.cu)
 
 两个可执行文件各自链接共用源码编译所得的目标文件。同一构建中，CUDA 架构、Goldilocks 选项和 device link 一致时，可以进一步共用编译目标以减少重复编译。两阶段仍各自持有设备上下文、根表和工作区。[CUDA 构建目标](../../CMakeLists.txt#L308)
 

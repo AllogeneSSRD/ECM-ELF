@@ -515,7 +515,7 @@ void shared_edwards_inverse_tile(U* out, const U* in, const U* bias, const U* tw
 
 template<bool WarpTail, bool MultiplyAdd = false, bool Loose = false,
          bool WarpInput = false, bool StoreLastRadix4 = false, InverseInput Input = InverseInput::Products,
-         bool Fixed12 = false>
+         bool Fixed12 = false, int FixedTile = 0>
 __global__ __launch_bounds__(FUSE_TILE_THREADS, WarpTail ? 3 : 1)
 void inverse_product_tile(U* out,
                           // Keep dynamically indexed pointers in grid parameter memory.
@@ -524,11 +524,12 @@ void inverse_product_tile(U* out,
 #else
                           const ProductInputs products,
 #endif
-                          unsigned length, int tile,
+                          unsigned length, int runtime_tile,
                           const U* twiddles, U scale) {
     const unsigned op = blockIdx.z;
     const size_t curve = size_t(blockIdx.y) * length;
-    const unsigned width = Fixed12 ? 4096 : 1u << tile;
+    const int tile = Fixed12 ? 12 : FixedTile ? FixedTile : runtime_tile;
+    const unsigned width = 1u << tile;
     const unsigned tile_start = blockIdx.x * width;
     const size_t start = curve + tile_start;
     const U* left = products.left[op] + start;
@@ -567,7 +568,7 @@ void inverse_product_tile(U* out,
             ntt_tile_finish_inverse_4096(output, sm, twiddles);
         } else if (tile > 6) {
             __syncthreads();
-            ntt_tile_finish_inverse(output, sm, width, 6, tile, twiddles, StoreLastRadix4);
+            ntt_tile_finish_inverse(output,sm,width,6,tile,twiddles,StoreLastRadix4);
         }
     } else {
         const bool square = left == right;
@@ -1285,10 +1286,18 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     Stream stream; const auto q=stream.value;
     fuse_init(ctx,width,log,omega2,inv2,true,resolved);
     const size_t carry_smem = size_t((s.words + threads - 1) / threads) * threads * sizeof(uint32_t);
-    const auto select_packed_kernel = [warp_tile, forward_input](auto weight) {
+    const bool fixed_tile_schedule = naf && curves >= 32;
+    const auto select_packed_kernel = [&](auto weight) {
         constexpr bool weighted = decltype(weight)::value;
         if (forward_input) return warp_tile ? stage1_ntt_packed_forward_registers<weighted,true,Shape,Indices,WeightedDigit>
                                             : stage1_ntt_packed_forward_registers<weighted,false,Shape,Indices,WeightedDigit>;
+        if (fixed_tile_schedule && warp_tile) {
+            switch (ctx.t) {
+            case 9: return stage1_ntt_packed_forward<weighted,true,Shape,Indices,WeightedDigit,9>;
+            case 10: return stage1_ntt_packed_forward<weighted,true,Shape,Indices,WeightedDigit,10>;
+            case 11: return stage1_ntt_packed_forward<weighted,true,Shape,Indices,WeightedDigit,11>;
+            }
+        }
         return warp_tile ? stage1_ntt_packed_forward<weighted,true,Shape,Indices,WeightedDigit>
                          : stage1_ntt_packed_forward<weighted,false,Shape,Indices,WeightedDigit>;
     };
@@ -1308,12 +1317,27 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
         CK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, int(inverse_smem)));
     };
-    const auto fixed_inverse_product =
-        inverse_product_tile<true,false,false,true,true,InverseInput::Products,true>;
+    const auto select_warp_inverse = [&](auto add, auto difference, auto input) {
+        constexpr bool add_bb = decltype(add)::value, loose_e = decltype(difference)::value;
+        constexpr auto kind = decltype(input)::value;
+        if constexpr (kind != InverseInput::Edwards2XY) {
+            if (fixed_wide_inverse) return inverse_product_tile<true,false,false,true,true,kind,true>;
+        }
+        if (fixed_tile_schedule) {
+            switch (ctx.t) {
+            case 9: return inverse_product_tile<true,add_bb,loose_e,true,false,kind,false,9>;
+            case 10: return store_last_inverse ? inverse_product_tile<true,add_bb,loose_e,true,true,kind,false,10>
+                                               : inverse_product_tile<true,add_bb,loose_e,true,false,kind,false,10>;
+            case 11: return inverse_product_tile<true,add_bb,loose_e,true,false,kind,false,11>;
+            }
+        }
+        return store_last_inverse ? inverse_product_tile<true,add_bb,loose_e,true,true,kind>
+                                  : inverse_product_tile<true,add_bb,loose_e,true,false,kind>;
+    };
+    using Products = std::integral_constant<InverseInput,InverseInput::Products>;
     const auto configure_tile = [&](auto add, auto difference) {
         constexpr bool add_bb = decltype(add)::value, loose_e = decltype(difference)::value;
-        configure_inverse(fixed_wide_inverse ? (const void*)fixed_inverse_product
-            : inverse_warp_input ? (const void*)inverse_product_tile<true,add_bb,loose_e,true>
+        configure_inverse(inverse_warp_input ? (const void*)select_warp_inverse(add,difference,Products{})
             : warp_tile ? (const void*)inverse_product_tile<true,add_bb,loose_e>
                         : (const void*)inverse_product_tile<false,add_bb,loose_e>);
     };
@@ -1323,17 +1347,9 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         else if (loose) configure_tile(std::false_type{},std::true_type{});
         else if (fma) configure_tile(std::true_type{},std::false_type{});
     }
-    const auto frequency_kernel = [&](auto input) {
-        constexpr auto kind = decltype(input)::value;
-        if constexpr (kind == InverseInput::CombinedSpectrum) {
-            if (fixed_wide_inverse) return inverse_product_tile<true,false,false,true,true,kind,true>;
-        }
-        return store_last_inverse ? inverse_product_tile<true,false,false,true,true,kind>
-                                  : inverse_product_tile<true,false,false,true,false,kind>;
-    };
     const auto frequency_inverse = direct_frequency
-        ? frequency_kernel(std::integral_constant<InverseInput, InverseInput::Edwards2XY>{})
-        : frequency_kernel(std::integral_constant<InverseInput, InverseInput::CombinedSpectrum>{});
+        ? select_warp_inverse(std::false_type{},std::false_type{},std::integral_constant<InverseInput,InverseInput::Edwards2XY>{})
+        : select_warp_inverse(std::false_type{},std::false_type{},std::integral_constant<InverseInput,InverseInput::CombinedSpectrum>{});
     if (frequency_double && !cubic) configure_inverse((const void*)frequency_inverse);
     const auto shared_inverse_kernel = s.length == 1024 ? shared_edwards_inverse_tile<1024>
                                                         : shared_edwards_inverse_tile<512>;
@@ -1604,9 +1620,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                 auto kernel = kernels[ctx.t - 1];
                 kernel<<<groups,inverse_threads,0,q>>>(inverse,products,curves,ctx.tblI,product_scale);
             } else if (inverse_warp_input) {
-                const auto kernel = fixed_wide_inverse ? fixed_inverse_product
-                    : store_last_inverse ? inverse_product_tile<true,add_bb,loose_e,true,true>
-                                                       : inverse_product_tile<true,add_bb,loose_e,true>;
+                const auto kernel = select_warp_inverse(add,difference,Products{});
                 kernel<<<tiles,inverse_threads,inverse_smem,q>>>(
                     inverse,products,s.length,ctx.t,ctx.tblI,product_scale);
             } else if (warp_tile)

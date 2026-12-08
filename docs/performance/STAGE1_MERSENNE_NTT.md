@@ -316,6 +316,18 @@ Nsight Systems 2026.1.3 每格采一条 CUDA 节点轨迹。分析范围从首�
 
 0.73.22 本地生产构建 `58e038732e88` 启用两项优化后，采用同一 M9689 输入、B1=512 和自动建表，各交替测三对。32 条主循环吞吐提高 16.57%，完整进程墙钟中位数由 455.1 ms 降至 342.0 ms。512 条主循环吞吐提高 5.63%，NAF 初始化中位数由 1947.5 ms 降至 178.4 ms，完整进程由 2.922 s 降至 1.129 s。完整进程从启动到退出，包含设备初始化、主循环和写盘。各对保存点一致，活跃样本为 1500 MHz、8.99–20.28 W（18 点）。日志和二进制指纹见同级 `release_ab`。
 
+## 类型 20 的 1024 点融合逆变换
+
+在 RTX 4060 Laptop（GPU1，CUDA 13.3，sm_89）上固定 M19937、Edwards AM、NAF w6、B1=512、Graph16，测量 Stage1 GPU 主循环的 745 个 NAF 列。最终 CUDA 对象与 0.85.6 本机基线使用同一个宿主和其余链接对象。原版及最终 CUDA DLL 的 SHA-256 前缀分别为 `23cfaaccaa9d` 和 `673cc7800b22`。每档按配对顺序交错测量 5 次，256 条中位时间由 366.077 ms 变为 347.845 ms，512 条由 713.143 ms 变为 676.123 ms，吞吐分别提高 5.24% 和 5.48%。独立三路筛选的 GPU 活跃遥测中位数约为 1500 MHz 和 17 W。 [最终计时](../../data/experiments/ada-crt20-shared-20261208/compare-final.json) · [遥测](../../data/experiments/ada-crt20-shared-20261208/telemetry.csv)
+
+消融比较先固定各层的 radix-4 参数，再改变共享索引。512 条时，固定层且用自然顺序的对照已提高约 5% 吞吐。同样固定层数时，按蝶形基址计算重排再提高约 0.3%。倍点组合和坐标乘积两条内核都比较了相同网格下的共享内存计数和时间，核对了同一 sigma 的规范坐标。 [实现](../architecture/NTT.md#edwards-stage1-的-crt-后端) · [消融计时](../../data/experiments/ada-crt20-shared-20261208/compare-affine.json) · [Nsight 样本](../../data/experiments/ada-crt20-shared-20261208/counters.json)
+
+## CUDA radix-4 固定层序
+
+RTX 4060 Laptop（GPU1，CUDA 13.3、sm_89、驱动 610.88）上用 Edwards AM、B1=B2=512、NAF w6、Graph16 比较同一输入和 sigma。计时取 Stage 1 GPU 主循环中位数。基线 CUDA DLL 包含类型 20 的 1024 点共享索引重排，SHA-256 前缀为 `673cc7800b22`，最终 DLL 前缀为 `31c08456c95a`。复测每形状 3 对，上一轮回退筛选记录了 72 个 150 ms 的 GPU 活跃样本，SM 时钟和功耗中位数为 1500 MHz 和 16.61 W。 [最终配对计时](../../data/experiments/ada-ntt-radix4-fixed-20261208/accepted.json) · [遥测](../../data/experiments/ada-ntt-radix4-fixed-20261208/release-telemetry.csv)
+
+类型 13、20、21 共测试 23 个 128 曲线形状，覆盖线性和加权、单平面和三平面、四路融合和分开归约以及奇偶重建。类型 13 的 512 点和 64 条以下使用通用路径。Goldilocks 类型 0、1 在 128 条曲线、512–2048 点的对照中吞吐提高约 3%–5%，小于 32 条继续使用通用 tile 调度。Stage 2 类型 20 乘积覆盖 768、1536、2048 点，三档叶值哈希和结果一致。 [CRT 初筛](../../data/experiments/ada-ntt-radix4-fixed-20261208/screen.json) · [Goldilocks 对照](../../data/experiments/ada-ntt-radix4-fixed-20261208/validation.json) · [Stage 2 对照](../../data/experiments/ada-ntt-radix4-fixed-20261208/stage2-limited.json)
+
 ## 12k–24k 位的 512 和 1024 点加权批量
 
 RTX 4060 Laptop GPU1，ECM-ELF 0.73.22，二进制 SHA-256 前缀 `58e038732e88`。固定目标载体、weighted、Edwards w6、B1=512、Graph16、单 tile 和 sigma 26 起。每格三次独立进程，轮换批量扫描方向。吞吐为生产主循环的 CUDA event 计时中位数，按批内总 NAF 列数计算，排除建表和回读。GPU 利用率至少 50% 的遥测为 SM 1500 MHz、显存 7001 或 8001 MHz、6.17–37.78 W（230 点）。以下节选全部 147 批中的 128、216、300 和 512 条，单位为千 iter/s。
