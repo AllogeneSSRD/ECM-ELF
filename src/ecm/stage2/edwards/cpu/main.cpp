@@ -356,6 +356,7 @@ struct TuneObservation {
     ecm_cpu_tune::Candidate plan;
     double seconds = 0;
     double stage1_seconds = 0, raw_forecast = 0, adjustment = 0;
+    bool fixed_plan = false;
 };
 // Keep the most recent exact geometry probe. Scope changes are common between
 // worktodo assignments and uncommon between curves in the same save.
@@ -605,13 +606,15 @@ struct CurveProgress {
     }
 };
 
-void persist_tune(const Options &o,const std::optional<TuneObservation> &pending) {
-    if(!pending || !pending->key)return;
+double persist_tune(const Options &o,const std::optional<TuneObservation> &pending) {
+    if(!pending || !pending->key)return 0;
     try {
-        ecm_cpu_tune::observe(o.tune_profile,*pending->key,pending->plan,pending->seconds,o.tune_sample_limit);
+        return ecm_cpu_tune::observe(o.tune_profile,*pending->key,pending->plan,pending->seconds,
+                                    o.tune_sample_limit,o.tune_min_repeats,o.tune_error);
     } catch(const std::exception &error) {
         std::cerr<<"cpu-stage2-tune: cannot save observation: "<<error.what()<<'\n';
     }
+    return 0;
 }
 bool calculate(const Options &o,const SavedCurve &r,bool queued,
                ecm_results::Submission &report,
@@ -816,7 +819,8 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                 const bool eds_round=o.round_b2 && (prepared || o.backend=="eds-gw");
                 const bool use_profile=profile_available(o);
                 std::optional<TuneObservation> observation=auto_choice;
-                const bool tune_prepared=prepared && use_profile && ecm_gwpoly::eds_lane_plans_available();
+                const bool tune_prepared=prepared && !prepared->fixed_plan && use_profile &&
+                    ecm_gwpoly::eds_lane_plans_available();
                 if((!observation || tune_prepared) && ecm_gwpoly::eds_tuning_available() && (o.round_b2 || use_profile)) {
                     try {
                         const auto bound=tune_prepared?prepared->plan.actual_b2:o.b2;
@@ -865,6 +869,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                     const auto& plan=observation->plan;
                     gw.d=plan.d;gw.eds_length=plan.eds_length;selected.b2=plan.actual_b2;
                     if(plan.eds_lane_plan)gw.eds_lanes=static_cast<int>(plan.eds_lanes);
+                    if(ecm_cpu_tune::fft_identity(plan.fft_layout).empty())gw.fft_layouts.clear();
                     run_plan.d=plan.d;
                     run_plan.eds_length=plan.eds_length;
                     if(plan.eds_lane_plan)run_plan.eds_lanes=gw.eds_lanes;
@@ -1000,7 +1005,7 @@ uint64_t cpu_backend_b2_limit(const Options& cpu) {
 
 uint64_t resolve_queue_b2(const Options&,s2prod::Options&,const s2prod::Record&,
     ecm_stage2::preplan::CpuAutoBounds,std::optional<TuneObservation>&,const ecm_stage2::LaunchConfig&,
-    const fs::path& stage1_profile,const s2prod::QueueReport&);
+    const fs::path& stage1_profile,const s2prod::QueueReport&,const TuneObservation* feedback=nullptr);
 const char* cpu_backend_name(ecm_cpu_tune::Backend);
 
 int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
@@ -1041,10 +1046,11 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
         if(!queued)validate_target(cpu,{r.n,r.x,r.sigma,r.b1,r.index,r.factor});
     };
     std::optional<TuneObservation> auto_plan;
+    std::optional<TuneObservation> auto_feedback;
     std::optional<std::tuple<std::string,uint64_t,uint64_t,uint64_t>> auto_scope;
     auto auto_options=cpu;
     std::map<ecm_cpu_tune::Backend,ecm_stage2::Stage2TimeAdjustment> time_adjustments;
-    bool replan=false;
+    bool feedback_checked=false;
     uint64_t auto_request=0,auto_limit=0;
     const auto stage1_profile=settings.stage1_tune_file.empty()?cpu.tune_profile:
         s2prod::absolute_from(launch.path.parent_path(),settings.stage1_tune_file);
@@ -1054,15 +1060,15 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
         if(!auto_scope || *auto_scope!=scope) {
             time_adjustments.clear();
             auto_options.learned_time_ratios.clear();
-            replan=true;
-        }
-        if(replan) {
+            auto_scope.reset();
+            auto_plan.reset();
+            auto_feedback.reset();
+            feedback_checked=false;
             auto_request=resolve_queue_b2(auto_options,task,record,
                 {settings.auto_min,settings.auto_max},auto_plan,launch,stage1_profile,report);
             if(!auto_request)return uint64_t{0};
             auto_scope=scope;
             auto_limit=task.auto_max;
-            replan=false;
         }
         task.auto_max=auto_limit;
         if(auto_plan)task.d=auto_plan->plan.d;
@@ -1083,10 +1089,14 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
             const auto &record=queue.plan[position];
             // Bind the validated snapshot to the on-disk record before constructing A24.
             (void)s2prod::saved_record_line(queue.save, record.offset, record.index, record.hash);
-            if(automatic && replan) {
-                selected.b2=engine.resolve_b2(task,record,queue.report);
-                if(!selected.b2)return false;
-                selected.round_limit=task.auto_max;
+            if(automatic && auto_feedback) {
+                auto_request=resolve_queue_b2(auto_options,task,record,{settings.auto_min,settings.auto_max},
+                    auto_plan,launch,stage1_profile,queue.report,&*auto_feedback);
+                auto_feedback.reset();
+                feedback_checked=true;
+                if(!auto_request)return false;
+                selected.b2=auto_request;
+                task.d=auto_plan->plan.d;
             }
             const auto prepared=automatic?auto_plan:std::nullopt;
             const auto ordinal=std::to_string(queue.ordinal(position))+"/"+std::to_string(queue.task_total);
@@ -1109,7 +1119,12 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
             } catch(const std::exception &e) {
                 queue.report("WARNING: optional CPU Stage2 JSONL write failed: "+std::string(e.what()),true);
             }
-            if(selected.tune_runtime)persist_tune(selected,pending);
+            const double measured=selected.tune_runtime?persist_tune(selected,pending):0;
+            if(automatic && auto_plan && !feedback_checked && state.done<queue.plan.size() && measured>0 &&
+               pending->plan.actual_b2==auto_plan->plan.actual_b2 && pending->plan.backend==auto_plan->plan.backend) {
+                auto_feedback=pending;
+                auto_feedback->seconds=measured;
+            }
             if(automatic && selected.adjust_enabled && pending && pending->raw_forecast>0) {
                 const auto& plan=pending->plan;
                 const auto key=std::to_string(plan.actual_b2)+"/"+std::to_string(plan.d)+"/"+
@@ -1120,7 +1135,11 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
                 if(adjustment.observe(key,pending->seconds,pending->raw_forecast,
                                      selected.tune_min_repeats,selected.tune_error)) {
                     auto_options.learned_time_ratios[plan.backend]=adjustment.multiplier();
-                    replan=true;
+                    // The multiplier can update the estimate of the admitted plan in place.
+                    if(auto_plan && auto_plan->raw_forecast>0 && auto_plan->plan.backend==plan.backend) {
+                        auto_plan->adjustment=adjustment.multiplier();
+                        auto_plan->seconds=auto_plan->raw_forecast*auto_plan->adjustment;
+                    }
                     queue.report("stage2_time_adjust: backend="+std::string(cpu_backend_name(plan.backend))+
                                  " adjustment_ratio="+std::to_string(adjustment.multiplier()),false);
                     s2prod::persist_time_adjustment(paths.ini,cpu.worker,adjustment.multiplier(),queue.report);
@@ -1292,8 +1311,8 @@ public:
         const auto& choices=backend==eds_backend?plans.get_eds(curve,n,lower,b2,eds,round_limit):plans.get(curve,n,b2,gw,o);
         if(choices.empty())return candidates.emplace(key,CpuAutoChoice{}).first->second;
         CpuAutoChoice choice{b2,choices.front()};
-        if(times) {
-            const auto timings=times(tune_key(o,n,lower,choice.plan.actual_b2),choice.plan,o.memory);
+        if(times.lookup) {
+            const auto timings=times.lookup(tune_key(o,n,lower,choice.plan.actual_b2),choice.plan,o.memory);
             choice.seconds=timings.exact;
             choice.measured=choice.seconds>0;
             if(!choice.measured) {
@@ -1313,23 +1332,16 @@ public:
             }
         }
         if(!(choice.seconds>0))choice.seconds=component_seconds(lower,choice.plan);
-        const bool empirical=choice.measured || choice.anchored;
-        if(!empirical)choice.raw_forecast=choice.seconds;
-        const auto learned=o.learned_time_ratios.find(backend);
-        choice.adjustment=ecm_stage2::stage2_time_multiplier(o.ratio_adjust,
-            learned==o.learned_time_ratios.end()?0:learned->second,empirical);
-        choice.seconds*=choice.adjustment;
-        if(!std::isfinite(choice.seconds))
-            throw std::runtime_error("adjusted CPU Stage2 estimate exceeds the supported time range");
+        apply_time_multiplier(choice);
         return candidates.emplace(key,std::move(choice)).first->second;
     }
 
     CpuAutoSelection choose(const SavedCurve& curve,CpuAutoBounds bounds,double factor_bits,double stage1,
-        bool search_tree,bool search_eds) {
+        bool search_tree,bool search_eds,const TuneObservation* feedback=nullptr) {
         CpuAutoSelection result;
         const auto try_search=[&](CpuAutoChoice& choice,CpuBackend backend) {
             if(stopped())return;
-            try {choice=search(curve,bounds,factor_bits,stage1,backend,result.unavailable);}
+            try {choice=search(curve,bounds,factor_bits,stage1,backend,result.unavailable,feedback);}
             catch(const std::runtime_error& error) {result.unavailable=error.what();}
         };
         if(search_tree)try_search(result.tree,tree_backend);
@@ -1344,6 +1356,45 @@ public:
     }
 
 private:
+    void apply_time_multiplier(CpuAutoChoice& choice)const {
+        const bool empirical=choice.measured || choice.anchored;
+        if(!empirical)choice.raw_forecast=choice.seconds;
+        const auto learned=o.learned_time_ratios.find(choice.plan.backend);
+        choice.adjustment=ecm_stage2::stage2_time_multiplier(o.ratio_adjust,
+            learned==o.learned_time_ratios.end()?0:learned->second,empirical);
+        choice.seconds*=choice.adjustment;
+        if(!std::isfinite(choice.seconds))
+            throw std::runtime_error("adjusted CPU Stage2 estimate exceeds the supported time range");
+    }
+
+    std::optional<ecm_cpu_tune::Candidate> confirm_endpoint(const SavedCurve& curve,
+        const ecm_cpu_tune::Candidate& plan,uint64_t lower,uint64_t limit) {
+        const bool is_eds=plan.backend==eds_backend;
+        auto exact=is_eds?eds:gw;
+        if(exact.d && exact.d!=plan.d)return {};
+        exact.d=plan.d;
+        if(ecm_cpu_tune::fft_identity(plan.fft_layout).empty())exact.fft_layouts.clear();
+        if(is_eds) {
+            exact.eds_length=plan.eds_length;
+            if(plan.eds_lane_plan) {
+                if(!ecm_gwpoly::eds_lane_plans_available())return {};
+                if((exact.eds_lanes>=0 && exact.eds_lanes!=static_cast<int>(plan.eds_lanes)) ||
+                   (exact.eds_lanes==ecm_gwpoly::eds_lanes_enabled && !plan.eds_lanes))return {};
+                exact.eds_lanes=static_cast<int>(plan.eds_lanes);
+            }
+        } else {
+            if(exact.f_tree_splits>=0 && exact.f_tree_splits!=static_cast<int>(plan.f_tree_splits))return {};
+            if(exact.f_tree_splits==ecm_gwpoly::automatic_tree && ecm_gwpoly::stage2_abi()>=5)
+                exact.f_tree_splits=static_cast<int>(plan.f_tree_splits);
+        }
+        const auto bound=plan.actual_b2;
+        TunePlans check;
+        const auto& admitted=is_eds?check.get_eds(curve,n,lower,bound,exact,o.round_b2?limit:0):
+                                    check.get(curve,n,bound,exact,o);
+        if(admitted.empty() || admitted.front().actual_b2!=bound)return {};
+        return admitted.front();
+    }
+
     double component_seconds(uint64_t lower,const ecm_cpu_tune::Candidate& plan) {
         using namespace ecm_gwpoly;
         const auto key=std::make_pair(plan.fft_layout,plan.isa);
@@ -1378,7 +1429,7 @@ private:
     }
 
     CpuAutoChoice search(const SavedCurve& curve,CpuAutoBounds bounds,double factor_bits,double stage1,
-        CpuBackend backend,std::string& unavailable) {
+        CpuBackend backend,std::string& unavailable,const TuneObservation* feedback) {
         using namespace ecm_stage2;
         const auto window=cpu_auto_window(curve.b1,bounds,backend==eds_backend?(uint64_t{1}<<61)-1:ecm_gwpoly::max_b2);
         const auto minimum=std::max(window.minimum,o.b2_min+1);
@@ -1391,38 +1442,70 @@ private:
         CpuAutoChoice best;
         uint64_t nearest=0;
         double nearest_distance=std::numeric_limits<double>::infinity();
+        const auto score=[&](CpuAutoChoice& point,bool admitted) {
+            if(!point.requested || point.plan.actual_b2>window.maximum)return false;
+            if(!admitted && stage1>0 && (o.time_ratio_min>0 || o.time_ratio_max>0)) {
+                const auto ratio=point.seconds/stage1;
+                if(!(ratio>0) || ratio<o.time_ratio_min || (o.time_ratio_max>0 && ratio>o.time_ratio_max)) {
+                    unavailable="no admitted CPU Auto B2 plan within the Stage2/Stage1 time range";
+                    const double edge=ratio<o.time_ratio_min?o.time_ratio_min:o.time_ratio_max;
+                    if(ratio>0 && edge>0) {
+                        const auto distance=std::abs(std::log(ratio)-std::log(edge));
+                        if(distance<nearest_distance){nearest=point.requested;nearest_distance=distance;}
+                    }
+                    return false;
+                }
+            }
+            const auto p=probability::success(double(curve.b1),double(point.plan.actual_b2),factor_bits,delta);
+            if(stage1>0 && point.seconds>0) {
+                if(p>0)point.expected_total=(stage1+point.seconds)/p;
+                point.score=p/(stage1+point.seconds);
+            } else {
+                const auto cost=point.seconds>0?point.seconds:work(curve,point.plan).total();
+                if(!(cost>0))return false;
+                point.score=std::max(0.,p-p1)/cost;
+            }
+            const bool timed=point.seconds>0, best_timed=best.seconds>0;
+            return timed!=best_timed?timed:point.score>best.score;
+        };
+
+        // Keep the running endpoint as the measured baseline even if its
+        // observed timing falls outside the original planning window.
+        if(feedback && feedback->plan.backend==backend) {
+            CpuAutoChoice current{feedback->plan.actual_b2,feedback->plan,feedback->seconds};
+            current.measured=true;
+            apply_time_multiplier(current);
+            if(score(current,true))best=std::move(current);
+        }
+        const auto lower=o.b2_min?o.b2_min:curve.b1;
+        if(times.endpoints) {
+            const auto key=tune_key(o,n,lower,minimum);
+            for(const auto& sample:times.endpoints(key,backend,o.memory,minimum,window.maximum)) {
+                if(stopped())break;
+                CpuAutoChoice point{sample.plan.actual_b2,sample.plan,sample.seconds};
+                point.measured=true;
+                apply_time_multiplier(point);
+                if(!score(point,false))continue;
+                try {
+                    const auto confirmed=confirm_endpoint(curve,sample.plan,lower,window.maximum);
+                    if(!confirmed)continue;
+                    const auto seconds=times.lookup(key,*confirmed,o.memory).stable_exact;
+                    if(!(seconds>0))continue;
+                    point.plan=*confirmed;
+                    point.seconds=seconds*point.adjustment;
+                    if(score(point,false))best=std::move(point);
+                } catch(const std::runtime_error& error) {unavailable=error.what();}
+            }
+        }
+        if(feedback)return best;
+
         std::vector<uint64_t> tested;
         const auto test=[&](uint64_t b2){
             if(stopped() || std::find(tested.begin(),tested.end(),b2)!=tested.end())return;
             tested.push_back(b2);
             try {
                 auto point=candidate(curve,b2,backend);
-                if(!point.requested || point.plan.actual_b2>window.maximum)return;
-                if(stage1>0 && (o.time_ratio_min>0 || o.time_ratio_max>0)) {
-                    const auto ratio=point.seconds/stage1;
-                    if(!(ratio>0) || ratio<o.time_ratio_min ||
-                       (o.time_ratio_max>0 && ratio>o.time_ratio_max)) {
-                        unavailable="no admitted CPU Auto B2 plan within the Stage2/Stage1 time range";
-                        const double edge=ratio<o.time_ratio_min?o.time_ratio_min:o.time_ratio_max;
-                        if(ratio>0 && edge>0) {
-                            const auto distance=std::abs(std::log(ratio)-std::log(edge));
-                            if(distance<nearest_distance){nearest=b2;nearest_distance=distance;}
-                        }
-                        return;
-                    }
-                }
-                const auto p=probability::success(double(curve.b1),double(point.plan.actual_b2),factor_bits,delta);
-                if(stage1>0 && point.seconds>0) {
-                    if(p>0)point.expected_total=(stage1+point.seconds)/p;
-                    point.score=p/(stage1+point.seconds);
-                } else {
-                    const auto cost=point.seconds>0?point.seconds:work(curve,point.plan).total();
-                    if(!(cost>0))return;
-                    point.score=std::max(0.,p-p1)/cost;
-                }
-                const bool timed=point.seconds>0, best_timed=best.seconds>0;
-                if(timed!=best_timed?timed:point.score>best.score)
-                    best=std::move(point);
+                if(score(point,false))best=std::move(point);
             } catch(const std::runtime_error& error) {unavailable=error.what();}
         };
         for(int i=0;i<=steps;++i)
@@ -1440,7 +1523,7 @@ private:
     mpz_srcptr n;
     ecm_gwpoly::Options gw,eds;
     TunePlans plans;
-    ecm_cpu_tune::TimingLookup times;
+    ecm_cpu_tune::AutoTimingProfile times;
     std::map<std::tuple<CpuBackend,uint64_t,uint64_t,uint64_t>,CpuAutoChoice> candidates;
     std::map<std::pair<std::string,std::string>,ecm_gw_stage2_costs> prices;
     double calibration_seconds=0;
@@ -1449,8 +1532,7 @@ private:
 
 uint64_t resolve_queue_b2(const Options& cpu,s2prod::Options& task,const s2prod::Record& record,
     CpuAutoBounds configured,std::optional<TuneObservation>& prepared,const ecm_stage2::LaunchConfig& launch,
-    const fs::path& stage1_profile,const s2prod::QueueReport& report) {
-    prepared.reset();
+    const fs::path& stage1_profile,const s2prod::QueueReport& report,const TuneObservation* feedback) {
     const bool tree=(cpu.backend=="gwpoly" || cpu.backend=="auto") && ecm_gwpoly::stage2_abi()>=4;
     const bool eds=(cpu.backend=="eds-gw" || cpu.backend=="auto") && ecm_gwpoly::eds_tuning_available();
     const auto limit=eds?(uint64_t{1}<<61)-1:cpu_backend_b2_limit(cpu);
@@ -1461,15 +1543,16 @@ uint64_t resolve_queue_b2(const Options& cpu,s2prod::Options& task,const s2prod:
 
     auto o=cpu;
     o.exponent=task.submission_exponent;
+    o.b2_min=task.b2_min;
     const SavedCurve curve{record.n,record.x,record.sigma,record.b1,record.index,record.factor};
     Integer n;
     mpz_set_str(n.v,record.n.c_str(),16);
     const auto target=ecm_stage2::probability::recommended_factor_bits(double(record.b1),unsigned(mpz_sizeinbase(n.v,2)));
     CpuAutoPlanner planner(o,n.v,cpu.backend=="auto" && !cpu.d);
-    const char* stage1_source="edwards-tune";
-    double stage1=0;
+    const char* stage1_source=feedback?"initial-plan":"edwards-tune";
+    double stage1=feedback?prepared->stage1_seconds:0;
 #ifdef ECM_STAGE2_COMBINED
-    try {
+    if(!feedback)try {
         const auto bits=mpz_sizeinbase(n.v,2);
         const auto exponent=o.exponent?o.exponent:mpz_scan0(n.v,0)==bits?bits:0;
         if(exponent && exponent<=std::numeric_limits<unsigned>::max())
@@ -1480,15 +1563,22 @@ uint64_t resolve_queue_b2(const Options& cpu,s2prod::Options& task,const s2prod:
     (void)stage1_profile;
 #endif
     if(!(stage1>0))stage1=planner.stage1_reference(record.b1,stage1_source);
-    const auto selection=planner.choose(curve,{window.minimum,window.maximum},target,stage1,tree,eds);
+    const auto selection=planner.choose(curve,{window.minimum,window.maximum},target,stage1,tree,eds,feedback);
     if(stopped())return 0;
     const auto& best=selection.winner();
     if(!best.requested)throw std::runtime_error(selection.unavailable.empty()?"no admitted CPU Auto B2 plan":selection.unavailable);
+    if(feedback && (cpu.gui || stage2_log::enabled(stage2_log::curve))) {
+        std::ostringstream message;
+        message<<"cpu-auto-b2-feedback: previous_backend="<<cpu_backend_name(feedback->plan.backend)
+               <<" previous_B2="<<feedback->plan.actual_b2<<" measured_seconds="<<feedback->seconds
+               <<" backend="<<cpu_backend_name(best.plan.backend)<<" B2="<<best.plan.actual_b2;
+        report(message.str(),false);
+    }
     const auto lower=o.b2_min?o.b2_min:record.b1;
     std::optional<ecm_cpu_tune::Key> key;
     if(profile_available(o))key=tune_key(o,n.v,lower,best.plan.actual_b2);
     prepared=TuneObservation{std::move(key),best.plan,best.seconds,
-                             stage1,best.raw_forecast,best.adjustment};
+                             stage1,best.raw_forecast,best.adjustment,feedback!=nullptr};
     if(cpu.gui || stage2_log::enabled(stage2_log::curve)) {
         std::ostringstream message;
         message<<"cpu-auto-b2: backend="<<cpu_backend_name(best.plan.backend)<<" B2="<<best.plan.actual_b2

@@ -114,7 +114,7 @@ def check_time_adjustment(entry, root, n):
         estimates = re.findall(rb"stage2_execution_estimate: stage1_s_per_curve=\S+ stage2_s_per_curve=\S+ adjustment_ratio=(\S+)", log)
         assert len(estimates) == 4 and float(estimates[0]) == 10, log
         if enabled:
-            assert b"stage2_time_adjust:" in log and log.count(b"cpu-auto-b2:") >= 2, log
+            assert b"stage2_time_adjust:" in log and log.count(b"cpu-auto-b2:") == 1, log
             assert 1 / 3 - 1e-6 <= float(estimates[-1]) <= 3, estimates
             saved = config.read_text(encoding="ascii")
             parsed = tomllib.loads(saved)
@@ -163,6 +163,77 @@ def check_neighboring_eds_timing(entry, root, n):
     print("PASS neighboring_eds_timing", flush=True)
 
 
+def check_measured_auto_b2_feedback(entry, root, n):
+    # Seed an optimistic time so the first search can extrapolate too low.
+    # Once the actual incumbent is timed, a measured endpoint should win.
+    for backend in ("eds-gw", "gwpoly"):
+        case = root / ("measured_auto_b2_" + backend)
+        case.mkdir()
+        record = case / "seed.save"
+        save_point(record, n, 1000)
+        point = record.read_bytes()
+        config = case / "ecm.toml"
+        config.write_text(
+            'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
+            'finished_file = "finished.txt"\ntune_file = "cpu.toml"\n[stage2]\n'
+            'stage2_save_dir = "."\nstage2_results_file = "results.jsonl"\n'
+            'b2_round_chain = false\ntune_min_repeats = 2\ntune_error_limit = 1.0\n'
+            'ecm_stage2_adjust = 0\necm_stage2_adjust_ratio = 0.75\n'
+            'auto_min_b2 = 900000\nauto_max_b2 = 1133371\n[worker.3]\n'
+            f'device = "cpu"\ncpu_backend = "{backend}"\ncpu_memory_mib = 96\n'
+            'stage2_cpu_threads = 1\n', encoding="ascii")
+        original = config.read_bytes()
+        queue = case / "worktodo.txt"
+        submission = case / "public.json.txt"
+        base = [*entry, "--config", config, "--worker", "3", "--once", "--gui-events", "--submission", submission,
+                "--cpu-tune-candidates", "1", "--eds-interleave", "0"]
+
+        def run(label, assignment):
+            queue.write_text(f"[Worker #3]\n{assignment}\n", encoding="ascii")
+            proc = subprocess.run(base, cwd=case, capture_output=True, timeout=60)
+            log = proc.stdout + proc.stderr
+            (case / (label + ".log")).write_bytes(log)
+            assert proc.returncode == 0, log
+            return log
+
+        settled, optimistic = 1000000, 1133371
+        for upper in (settled, optimistic):
+            (case / f"{upper}.save").write_bytes(point * 2)
+            run(f"seed-{upper}", f'ECMSTAGE2N="{upper}.save",{upper},0,2')
+        profile = case / "cpu.toml"
+        table = tomllib.loads(profile.read_text(encoding="utf-8-sig"))["cpu_stage2"]
+        columns, *samples = table["matrix"]
+        b2, mean, deviation, count = map(columns.index, ("b2", "mean_seconds", "stddev_seconds", "repeats"))
+        assert {row[b2] for row in samples} == {settled, optimistic}, samples
+        for row in samples:
+            assert row[count] == 2, samples
+            row[mean] = 1e-6 if row[b2] == settled else 1e-9
+            row[deviation] = 0
+        profile.write_text(
+            '[cpu_stage2]\nformat = 3\ncpu = ' + json.dumps(table["cpu"], ensure_ascii=False) +
+            '\nsupported = ' + json.dumps(table["supported"]) + '\nmatrix = [\n' +
+            ''.join(json.dumps(row) + ',\n' for row in (columns, *samples)) + ']\n', encoding="utf-8")
+
+        curve_count = 7
+        (case / "auto.save").write_bytes(point * curve_count)
+        results = case / "results.jsonl"
+        results.unlink()
+        submission.unlink()
+        log = run("feedback", f'ECMSTAGE2N="auto.save",0,0,{curve_count}')
+        rows = [json.loads(line) for line in results.read_bytes().splitlines()]
+        bounds = [row["b2"] for row in rows]
+        first = bounds[0]
+        winner = settled if first == optimistic else optimistic
+        samples_needed = bounds.count(first)
+        assert 1 <= samples_needed <= curve_count - 2, bounds
+        assert bounds == [first] * samples_needed + [winner] * (curve_count - samples_needed), bounds
+        assert log.count(b"cpu-auto-b2-feedback:") == 1 and log.count(b"cpu-auto-b2:") == 2, log
+        assert b"stage2_time_adjust:" not in log and config.read_bytes() == original, log
+        public = json.loads(submission.read_bytes())
+        assert public["b2"] == winner and public["curves"] == curve_count, public
+    print("PASS measured_auto_b2_feedback", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
@@ -186,9 +257,9 @@ def main():
     entry = [exe, "stage2", "--target", "cpu"] if args.combined else [exe]
     if args.backend == "eds-gw":
         check_queue_auto_b2(entry, root, n)
-    if args.combined and args.backend == "eds-gw":
         check_time_adjustment(entry, root, n)
         check_neighboring_eds_timing(entry, root, n)
+        check_measured_auto_b2_feedback(entry, root, n)
 
     def run(name, save, b2, *extra, status="NF", expected=0, factor_value=None, event=None,
             stop_after=None):

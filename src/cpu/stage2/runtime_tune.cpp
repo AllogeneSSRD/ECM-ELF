@@ -14,6 +14,7 @@
 #include <cmath>
 #include <limits>
 #include <locale>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -345,15 +346,24 @@ const Row* matching_observation(const Profile& profile, Key key, const Candidate
             best = &row;
     return best;
 }
+
+bool measured_mean_ready(const Row& row,uint64_t min_repeats,double tolerance) {
+    return row.repeats>=std::max<uint64_t>(2,min_repeats) &&
+           row.stddev_seconds/std::sqrt(double(row.repeats))<=tolerance*row.mean_seconds;
+}
 }
 
-TimingLookup auto_timings(const fs::path& path,uint64_t min_repeats,double tolerance) {
-    auto profile = parse_profile(ecm_io::read_tune_file(path).value_or(""));
-    if (profile.rows.empty()) return {};
-    return [profile=std::move(profile),min_repeats,tolerance](const Key& key,const Candidate& candidate,double budget_mib) {
+AutoTimingProfile auto_timings(const fs::path& path,uint64_t min_repeats,double tolerance) {
+    const auto profile=std::make_shared<const Profile>(parse_profile(ecm_io::read_tune_file(path).value_or("")));
+    if(profile->rows.empty())return {};
+    AutoTimingProfile timings;
+    timings.lookup=[profile,min_repeats,tolerance](const Key& key,const Candidate& candidate,double budget_mib) {
         AutoTimings result;
-        const auto* exact=matching_observation(profile,key,candidate);
-        if(exact && exact->repeats>=min_repeats)result.exact=exact->mean_seconds;
+        const auto* exact=matching_observation(*profile,key,candidate);
+        if(exact && exact->repeats>=min_repeats) {
+            result.exact=exact->mean_seconds;
+            if(measured_mean_ready(*exact,min_repeats,tolerance))result.stable_exact=exact->mean_seconds;
+        }
         if(result.exact>0 || candidate.backend!=Backend::eds_gw)return result;
 
         const auto hardware=[](const Key& k,const Candidate& p) {
@@ -363,7 +373,7 @@ TimingLookup auto_timings(const fs::path& path,uint64_t min_repeats,double toler
         };
         const auto identity=hardware(key,candidate);
         const auto delta=[](uint64_t a,uint64_t b){return std::abs(std::log2(double(a)/b));};
-        for(const auto& row:profile.rows) {
+        for(const auto& row:profile->rows) {
             const auto& p=row.plan;
             if(row.repeats<std::max<uint64_t>(2,min_repeats) ||
                row.stddev_seconds>tolerance*row.mean_seconds ||
@@ -383,6 +393,24 @@ TimingLookup auto_timings(const fs::path& path,uint64_t min_repeats,double toler
         }
         return result;
     };
+    timings.endpoints=[profile,min_repeats,tolerance](const Key& key,Backend backend,double budget_mib,
+                                                     uint64_t minimum,uint64_t maximum) {
+        const auto host=[](const Key& k) {
+            return std::tuple_cat(cpu_scope(k.cpu),std::tie(k.layout.threads,k.layout.smt_extra,
+                                  k.gw_version,k.mersenne,k.b1));
+        };
+        std::vector<TimingAnchor> endpoints;
+        for(const auto& row:profile->rows) {
+            if(row.plan.backend!=backend || row.key.b2<minimum || row.key.b2>maximum ||
+               row.tested_min>key.width || row.tested_max<key.width ||
+               row.plan.planned_mib>budget_mib || host(row.key)!=host(key) ||
+               !measured_mean_ready(row,min_repeats,tolerance))continue;
+            endpoints.push_back({row.plan,row.mean_seconds});
+            endpoints.back().plan.actual_b2=row.key.b2;
+        }
+        return endpoints;
+    };
+    return timings;
 }
 
 std::optional<std::size_t> select(const fs::path& path, const Key& key, const std::vector<Candidate>& candidates,
@@ -452,9 +480,9 @@ std::optional<std::size_t> select(const fs::path& path, const Key& key, const st
     return winner;
 }
 
-void observe(const fs::path& path, const Key& key, const Candidate& plan, double seconds,
-             uint64_t sample_limit) {
-    if (path.empty()) return;
+double observe(const fs::path& path, const Key& key, const Candidate& plan, double seconds,
+               uint64_t sample_limit,uint64_t min_repeats,double tolerance) {
+    if (path.empty()) return 0;
     Row update{key, plan, 1, key.width, key.width, seconds, 0, ecm_program::version,
                ecm_results::utc_timestamp() + " UTC"};
     if (!valid(update) || plan.fft_exponent > plan.max_exponent || sample_limit < 1 || sample_limit > max_repeats)
@@ -477,6 +505,7 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
     });
     if (found == profile.rows.end()) {
         profile.rows.push_back(std::move(update));
+        found = std::prev(profile.rows.end());
     } else if (found->repeats < sample_limit) {
         auto& old = *found;
         update.repeats = old.repeats + 1;
@@ -492,8 +521,10 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
     } else {
         const bool changed = real_literal(found->plan.planned_mib) != real_literal(plan.planned_mib);
         found->plan.planned_mib = plan.planned_mib;
-        if (!changed && profile.rows.size() == previous_size && profile.source_format != row_cpu_format) return;
+        if (!changed && profile.rows.size() == previous_size && profile.source_format != row_cpu_format)
+            return measured_mean_ready(*found,min_repeats,tolerance)?found->mean_seconds:0;
     }
+    const double accepted=measured_mean_ready(*found,min_repeats,tolerance)?found->mean_seconds:0;
     std::sort(profile.rows.begin(), profile.rows.end(), [](const auto& a, const auto& b) {
         return scope(a.key, a.plan) < scope(b.key, b.plan);
     });
@@ -510,5 +541,6 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
     }
     bytes.insert(insertion, matrix);
     writer.write(bytes);
+    return accepted;
 }
 } // namespace ecm_cpu_tune

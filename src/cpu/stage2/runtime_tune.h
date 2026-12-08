@@ -60,13 +60,18 @@ struct TimingAnchor {
     double seconds=0, distance=0;
 };
 struct AutoTimings {
-    double exact=0;
+    double exact=0, stable_exact=0;
     std::array<std::optional<TimingAnchor>,2> nearby;
 };
-// Look up exact samples and nearby EDS-GW timings in one profile snapshot.
-using TimingLookup = std::function<AutoTimings(const Key&,const Candidate&,double budget_mib)>;
-TimingLookup auto_timings(const std::filesystem::path&,uint64_t min_repeats,double tolerance);
+// Exact timings, nearby EDS-GW anchors, and measured endpoints share a snapshot.
+struct AutoTimingProfile {
+    std::function<AutoTimings(const Key&,const Candidate&,double budget_mib)> lookup;
+    std::function<std::vector<TimingAnchor>(const Key&,Backend,double budget_mib,
+                                          uint64_t minimum,uint64_t maximum)> endpoints;
+};
+AutoTimingProfile auto_timings(const std::filesystem::path&,uint64_t min_repeats,double tolerance);
 
-void observe(const std::filesystem::path&, const Key&, const Candidate&, double seconds,
-             uint64_t sample_limit);
+// Return the accepted mean as soon as the saved row is stable.
+double observe(const std::filesystem::path&, const Key&, const Candidate&, double seconds,
+               uint64_t sample_limit,uint64_t min_repeats,double tolerance);
 } // namespace ecm_cpu_tune
