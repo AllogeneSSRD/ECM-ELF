@@ -8,10 +8,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parents[2] / "data"
-DEFAULT_REPORT_DIR = DATA_DIR / "experiments" / "pm1_report" / "reports"
-DEFAULT_DB = DEFAULT_REPORT_DIR.parent / "pm1_progress.db"
-DEFAULT_FIGURE_DIR = DATA_DIR / "figures" / "pm1_report"
+SCRIPT_DIR = Path(__file__).resolve().parent
+DATA_DIR = SCRIPT_DIR.parents[1] / "data"
+DEFAULT_REPORT_DIR = SCRIPT_DIR / "pm1_reports"
+DEFAULT_DB = DATA_DIR / "experiments" / "pm1_report" / "pm1_progress.db"
+LOCAL_DB = SCRIPT_DIR / "pm1_progress.db"
+if not DEFAULT_DB.exists() and LOCAL_DB.is_file():
+    DEFAULT_DB = LOCAL_DB
+DEFAULT_FIGURE_DIR = SCRIPT_DIR / "img"
 KINDS = {"f": "Factored", "n": "Unfactored"}
 FILENAME_RE = re.compile(r"report_factored_pm1([fn])_(\d{4}-\d{2}-\d{2})\.txt")
 EDGE_NOTE = "*** First and last columns contain those-and-smaller/larger counts respectively ***"

@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import tomllib
 
 from test_edwards_gpu_pipeline import checksum, stage1, mont
@@ -163,6 +164,15 @@ def check_neighboring_eds_timing(entry, root, n):
     print("PASS neighboring_eds_timing", flush=True)
 
 
+def write_cpu_timing_matrix(profile, table, rows):
+    staging = profile.with_suffix(".new")
+    staging.write_text(
+        '[cpu_stage2]\nformat = 3\ncpu = ' + json.dumps(table["cpu"], ensure_ascii=False) +
+        '\nsupported = ' + json.dumps(table["supported"]) + '\nmatrix = [\n' +
+        ''.join(json.dumps(row) + ',\n' for row in rows) + ']\n', encoding="utf-8")
+    staging.replace(profile)
+
+
 def check_measured_auto_b2_feedback(entry, root, n):
     # Seed an optimistic time so the first search can extrapolate too low.
     # Once the actual incumbent is timed, a measured endpoint should win.
@@ -209,10 +219,7 @@ def check_measured_auto_b2_feedback(entry, root, n):
             assert row[count] == 2, samples
             row[mean] = 1e-6 if row[b2] == settled else 1e-9
             row[deviation] = 0
-        profile.write_text(
-            '[cpu_stage2]\nformat = 3\ncpu = ' + json.dumps(table["cpu"], ensure_ascii=False) +
-            '\nsupported = ' + json.dumps(table["supported"]) + '\nmatrix = [\n' +
-            ''.join(json.dumps(row) + ',\n' for row in (columns, *samples)) + ']\n', encoding="utf-8")
+        write_cpu_timing_matrix(profile, table, (columns, *samples))
 
         curve_count = 7
         (case / "auto.save").write_bytes(point * curve_count)
@@ -224,14 +231,84 @@ def check_measured_auto_b2_feedback(entry, root, n):
         bounds = [row["b2"] for row in rows]
         first = bounds[0]
         winner = settled if first == optimistic else optimistic
-        samples_needed = bounds.count(first)
-        assert 1 <= samples_needed <= curve_count - 2, bounds
-        assert bounds == [first] * samples_needed + [winner] * (curve_count - samples_needed), bounds
-        assert log.count(b"cpu-auto-b2-feedback:") == 1 and log.count(b"cpu-auto-b2:") == 2, log
+        assert len(bounds) == curve_count and winner in bounds[1:], bounds
+        assert re.search(rb"cpu-auto-b2-feedback:.* decision=switch", log), log
         assert b"stage2_time_adjust:" not in log and config.read_bytes() == original, log
         public = json.loads(submission.read_bytes())
-        assert public["b2"] == winner and public["curves"] == curve_count, public
+        assert public["b2"] == bounds[-1] and public["curves"] == curve_count, public
     print("PASS measured_auto_b2_feedback", flush=True)
+
+
+def check_shared_auto_b2_feedback(entry, root, n):
+    case = root / "shared_auto_b2_feedback"
+    case.mkdir()
+    save = case / "point.save"
+    save_point(save, n, 1000)
+    initial, other = 1133371, 1000000
+    profile = case / "shared.toml"
+    config = case / "ecm.toml"
+    config.write_text(
+        'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
+        'tune_file = "shared.toml"\n[stage2]\nstage2_save_dir = "."\n'
+        'stage2_results_file = "results.jsonl"\ncpu_backend = "gwpoly"\nb2_round_chain = false\n'
+        'auto_min_b2 = 900000\nauto_max_b2 = 1133371\n'
+        'ecm_stage2_adjust = 0\necm_stage2_adjust_ratio = 0.75\n'
+        '[worker.3]\ndevice = "cpu"\nstage2_cpu_threads = 1\ncpu_memory_mib = 96\n', encoding="ascii")
+    original_config = config.read_bytes()
+    base = [*entry, "--config", config, "--worker", "3", "--gui-events", "--cpu-tune-candidates", "1"]
+    seed = case / "seed.save"
+    seed.write_bytes(save.read_bytes() * 2)
+    for b2 in (initial, other):
+        train = subprocess.run([*base, "--save", seed, "--b2", str(b2), "--tune-runtime", "1"],
+                               cwd=case, capture_output=True, timeout=60)
+        assert train.returncode == 0, train.stdout + train.stderr
+
+    table = tomllib.loads(profile.read_text(encoding="utf-8-sig"))["cpu_stage2"]
+    columns, *samples = table["matrix"]
+    b2, mean, deviation, repeats = map(columns.index, ("b2", "mean_seconds", "stddev_seconds", "repeats"))
+    assert {row[b2] for row in samples} == {initial, other}, samples
+
+    def publish(first, second, first_sd=0, second_sd=0):
+        for row in samples:
+            row[mean], row[deviation] = (first, first_sd) if row[b2] == initial else (second, second_sd)
+            row[repeats] += 1
+        write_cpu_timing_matrix(profile, table, (columns, *samples))
+
+    publish(1e-9, .020)
+    # Simulate atomic tune writes from another worker while the current
+    # curve runs. The reader is read-only, so every change is external.
+    updates = [(.050, .0499), (.100, .025), (.0249, .025), (.024, .025, .0045),
+               (.015, .060), (.015, .006, 0, .005)]
+    count = len(updates) + 1
+    save.write_bytes(save.read_bytes() * count)
+    worktodo = case / "worktodo.txt"
+    worktodo.write_text(f'[Worker #3]\nECMSTAGE2N="point.save",0,0,{count}\n', encoding="ascii")
+    results = case / "results.jsonl"
+    results.unlink(missing_ok=True)
+    log = []
+    with subprocess.Popen([*base, "--once", "--tune-runtime", "0"], cwd=case,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as worker:
+        timeout = threading.Timer(60, worker.kill)
+        timeout.start()
+        try:
+            for line in worker.stdout:
+                log.append(line)
+                start = re.search(rb"curve_start: (\d+)/", line)
+                if start and int(start[1]) <= len(updates):
+                    publish(*updates[int(start[1]) - 1])
+            assert worker.wait() == 0, log
+        finally:
+            timeout.cancel()
+            if worker.poll() is None:
+                worker.kill()
+    log = b"".join(log)
+    (case / "worker.log").write_bytes(log)
+    bounds = [json.loads(line)["b2"] for line in results.read_bytes().splitlines()]
+    assert bounds == [initial, initial, other, other, other, initial, initial], bounds
+    assert len(re.findall(rb"cpu-auto-b2-feedback:.* decision=switch", log)) == 2, log
+    assert len(re.findall(rb"cpu-auto-b2-feedback:.* decision=keep", log)) == 1, log
+    assert config.read_bytes() == original_config
+    print("PASS shared_auto_b2_feedback", flush=True)
 
 
 def main():
@@ -260,6 +337,7 @@ def main():
         check_time_adjustment(entry, root, n)
         check_neighboring_eds_timing(entry, root, n)
         check_measured_auto_b2_feedback(entry, root, n)
+        check_shared_auto_b2_feedback(entry, root, n)
 
     def run(name, save, b2, *extra, status="NF", expected=0, factor_value=None, event=None,
             stop_after=None):

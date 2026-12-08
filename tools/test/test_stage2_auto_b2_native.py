@@ -1,5 +1,6 @@
 """Production CUDA Auto B2 on an isolated save, tune file and work queue."""
 import argparse
+import ctypes
 import json
 import math
 import os
@@ -153,6 +154,28 @@ matrix = [
         if (args.exe.resolve().parent / 'gwnum.dll').is_file():
             projected = next(line.split() for line in bits_report.splitlines() if ' 39.5 ' in line)
             assert projected[7].startswith('~') and projected[9].endswith('x'), projected
+            if os.name == 'nt' and ctypes.windll.kernel32.GetActiveProcessorGroupCount() == 1:
+                allowed, system = ctypes.c_size_t(), ctypes.c_size_t()
+                assert ctypes.windll.kernel32.GetProcessAffinityMask(
+                    ctypes.c_void_p(-1), ctypes.byref(allowed), ctypes.byref(system))
+                cpus = [cpu for cpu in range(allowed.value.bit_length()) if allowed.value & (1 << cpu)]
+                if len(cpus) >= 2:
+                    original = config.read_text(encoding='utf-8')
+                    gpu_pool = ','.join(map(str, cpus[1:]))
+                    separate = original.replace('[worker.3]\n',
+                        f'[worker.1]\ndevice = "gpu"\ncpu_affinity = "{gpu_pool}"\n'
+                        f'[worker.3]\ncpu_affinity = "{cpus[0]}"\n')
+                    config.write_text(separate, encoding='utf-8')
+                    try:
+                        run('preplan_disjoint_affinity', [*preplan, '--target-factor-bits', 115,
+                                                         '--factor-bits', 115, '--b2', 100000000])
+                    finally:
+                        config.write_text(original, encoding='utf-8')
+                    disjoint_report = (out / 'preplan_disjoint_affinity.log').read_text(encoding='utf-8')
+                    assert 'M521 | CUDA device' in disjoint_report and 'CPU worker 3 | 1 threads' in disjoint_report
+                    assert 'logical CPU' not in disjoint_report, disjoint_report
+                    cpu_row = next(line.split() for line in disjoint_report.splitlines() if line.strip().startswith('35.0 '))
+                    assert cpu_row[3] == '100e6' and cpu_row[5] != '-/-', cpu_row
         run('preplan_cpu_override', [*preplan, '--target-factor-bits', 115, '--factor-bits', '130',
                                      '--cpu-worker', 3, '--memory-mib', 48, '--b2', 240372701414])
         override_report = (out / 'preplan_cpu_override.log').read_text(encoding='utf-8')

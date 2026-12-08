@@ -59,19 +59,26 @@ struct TimingAnchor {
     Candidate plan;
     double seconds=0, distance=0;
 };
+struct MeasuredTiming {
+    Candidate plan;
+    double seconds = 0, standard_error = 0;
+    uint64_t repeats = 0;
+    bool operator==(const MeasuredTiming&) const;
+};
 struct AutoTimings {
-    double exact=0, stable_exact=0;
+    double exact=0;
+    std::optional<MeasuredTiming> stable_exact;
     std::array<std::optional<TimingAnchor>,2> nearby;
 };
 // Exact timings, nearby EDS-GW anchors, and measured endpoints share a snapshot.
 struct AutoTimingProfile {
     std::function<AutoTimings(const Key&,const Candidate&,double budget_mib)> lookup;
-    std::function<std::vector<TimingAnchor>(const Key&,Backend,double budget_mib,
+    std::function<std::vector<MeasuredTiming>(const Key&,Backend,double budget_mib,
                                           uint64_t minimum,uint64_t maximum)> endpoints;
 };
 AutoTimingProfile auto_timings(const std::filesystem::path&,uint64_t min_repeats,double tolerance);
+AutoTimingProfile parse_auto_timings(const std::string&,uint64_t min_repeats,double tolerance);
 
-// Return the accepted mean as soon as the saved row is stable.
-double observe(const std::filesystem::path&, const Key&, const Candidate&, double seconds,
-               uint64_t sample_limit,uint64_t min_repeats,double tolerance);
+void observe(const std::filesystem::path&, const Key&, const Candidate&, double seconds,
+             uint64_t sample_limit);
 } // namespace ecm_cpu_tune

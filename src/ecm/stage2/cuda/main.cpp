@@ -607,7 +607,9 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     const auto& lines=launch->lines;
     const auto s=ecm_config::read_stage2(ecm_config::cli_entries(lines,o.worker,true));
     o.worker_cpu_affinity = s.shared_cpu_affinity;
-    ecm_platform::apply_worker_cpu_affinity(o.worker_cpu_affinity,!o.preplan);
+    // The unified preplan runs CPU forecasting in this process after CUDA.
+    // Leave the inherited CPU pool available for that worker's own binding.
+    if(!o.preplan)ecm_platform::apply_worker_cpu_affinity(o.worker_cpu_affinity);
     const bool shared_output=ecm_config::toml_document_version(lines)>=3;
     std::vector<const char*> inherited;
     if(o.save.empty())inherited.push_back("finished"); // Queue collision protection.

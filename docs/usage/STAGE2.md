@@ -303,6 +303,8 @@ PARAM1 提供概率与 Stage2 几何预览，当前程序没有对应的 Stage1 
 
 下半部逐档预检 Edwards AM 的 GWNUM 乘积树和 CPU EDS-GW，使用相同的线程数、内存预算和实际端点。已选 worker 配置为 CPU 时使用该 worker，否则默认查找编号最小的 CPU worker。也可用 `--cpu-worker N` 指定。CPU 表使用该 worker 的 `cpu_memory_mib`、`stage2_cpu_threads`、亲和性和 tune 文件，`--memory-mib`、`--threads` 和 `--cpu-tune-profile` 分别覆盖预算、线程数和调优文件。CPU 和 CUDA 共用一个 worker 时，`--tune-profile` 也可为两者指定同一调优文件。表头以 MiB 显示 CPU 的预算，`RAM GB GW/EDS` 用斜杠并列两种后端各自的十进制 GB 规划分配量。`B2 ratio` 用完整整数计算该行的 B2/B1。CUDA arena 由 GPU worker 或 `--arena-mb` 单独配置。
 
+CUDA 预规划沿用进程启动时的 CPU 亲和范围。计算下半部时，CPU 预检再按所选 CPU worker 的亲和配置绑核，因此两类 worker 可以使用互不重叠的逻辑 CPU。
+
 档位接收逗号列表或 `起始:结束:步长`，默认 `35:70:5`。`Std B1` 采用 `ecm_report` 于 2026-12-06 采集的 PrimeNet `Bound #1`（25 至 75 digits），档间作对数插值。显式 `--b1` 为上下两部分共用。CPU 表按 `--b2`、配置的 `b2`、配置的 `B1×b2_ratio` 依次取首个非零值，三者皆缺时逐档使用 CPU Auto B2。B2 配置遵循当前 worker 的继承规则。显式传入 `--cpu-worker` 时改用该 worker 的配置。自动找到的 CPU worker 只提供 CPU 执行资源和调优配置。B2 标 `*` 表示只显示请求值，例如超出 GWNUM 的 `1e15` 上限。控制台按千倍分组向下显示，B1 保留两位、B2 保留三位有效数字。预检和估时使用完整整数。上半部的 CUDA 选型失败时仍可显示 CPU 表，命令返回 CUDA 错误状态。 [PrimeNet 报告采集](../../tools/ecm_report/README.md#download_ecmpy)
 
 `ET Stage2` 为期望曲线数乘单曲线 Stage2 耗时。`ET Total` 还计入 Edwards Stage1 单曲线摊销耗时。固定 B2 的 ET 以 GWNUM 为基准，Auto B2 的 ET 对应预计总耗时最低的后端。`CPU Auto B2` 摘要列出两个后端各自的有效 B2、预计总耗时和 Stage 1 时间来源。`EDS-GW/GW` 为表中 B2 下的单曲线 Stage2 耗时之比，小于 1 表示 EDS-GW 更快。CPU 优先使用与预检形状匹配的 `[cpu_stage2]` 实测。缺少样本时，由同一 worker 上的短测试和目标轮、FFT 形状换算，标记为 `~`。缺少可用时间或未通过预算预检时，相应项显示 `-`。ET 的概率采用 Edwards AM 半光滑近似。 [预规划的计算口径](../architecture/AUTO_B2.md#曲线开始前预规划)
