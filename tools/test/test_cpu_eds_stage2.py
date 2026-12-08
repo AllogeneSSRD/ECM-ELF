@@ -167,76 +167,10 @@ def check_neighboring_eds_timing(entry, root, n):
 def write_cpu_timing_matrix(profile, table, rows):
     staging = profile.with_suffix(".new")
     staging.write_text(
-        '[cpu_stage2]\nformat = 3\ncpu = ' + json.dumps(table["cpu"], ensure_ascii=False) +
+        f'[cpu_stage2]\nformat = {table["format"]}\ncpu = ' + json.dumps(table["cpu"], ensure_ascii=False) +
         '\nsupported = ' + json.dumps(table["supported"]) + '\nmatrix = [\n' +
         ''.join(json.dumps(row) + ',\n' for row in rows) + ']\n', encoding="utf-8")
     staging.replace(profile)
-
-
-def check_measured_auto_b2_feedback(entry, root, n):
-    # Seed an optimistic time so the first search can extrapolate too low.
-    # Once the actual incumbent is timed, a measured endpoint should win.
-    for backend in ("eds-gw", "gwpoly"):
-        case = root / ("measured_auto_b2_" + backend)
-        case.mkdir()
-        record = case / "seed.save"
-        save_point(record, n, 1000)
-        point = record.read_bytes()
-        config = case / "ecm.toml"
-        config.write_text(
-            'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
-            'finished_file = "finished.txt"\ntune_file = "cpu.toml"\n[stage2]\n'
-            'stage2_save_dir = "."\nstage2_results_file = "results.jsonl"\n'
-            'b2_round_chain = false\ntune_min_repeats = 2\ntune_error_limit = 1.0\n'
-            'ecm_stage2_adjust = 0\necm_stage2_adjust_ratio = 0.75\n'
-            'auto_min_b2 = 900000\nauto_max_b2 = 1133371\n[worker.3]\n'
-            f'device = "cpu"\ncpu_backend = "{backend}"\ncpu_memory_mib = 96\n'
-            'stage2_cpu_threads = 1\n', encoding="ascii")
-        original = config.read_bytes()
-        queue = case / "worktodo.txt"
-        submission = case / "public.json.txt"
-        base = [*entry, "--config", config, "--worker", "3", "--once", "--gui-events", "--submission", submission,
-                "--cpu-tune-candidates", "1", "--eds-interleave", "0"]
-
-        def run(label, assignment):
-            queue.write_text(f"[Worker #3]\n{assignment}\n", encoding="ascii")
-            proc = subprocess.run(base, cwd=case, capture_output=True, timeout=60)
-            log = proc.stdout + proc.stderr
-            (case / (label + ".log")).write_bytes(log)
-            assert proc.returncode == 0, log
-            return log
-
-        settled, optimistic = 1000000, 1133371
-        for upper in (settled, optimistic):
-            (case / f"{upper}.save").write_bytes(point * 2)
-            run(f"seed-{upper}", f'ECMSTAGE2N="{upper}.save",{upper},0,2')
-        profile = case / "cpu.toml"
-        table = tomllib.loads(profile.read_text(encoding="utf-8-sig"))["cpu_stage2"]
-        columns, *samples = table["matrix"]
-        b2, mean, deviation, count = map(columns.index, ("b2", "mean_seconds", "stddev_seconds", "repeats"))
-        assert {row[b2] for row in samples} == {settled, optimistic}, samples
-        for row in samples:
-            assert row[count] == 2, samples
-            row[mean] = 1e-6 if row[b2] == settled else 1e-9
-            row[deviation] = 0
-        write_cpu_timing_matrix(profile, table, (columns, *samples))
-
-        curve_count = 7
-        (case / "auto.save").write_bytes(point * curve_count)
-        results = case / "results.jsonl"
-        results.unlink()
-        submission.unlink()
-        log = run("feedback", f'ECMSTAGE2N="auto.save",0,0,{curve_count}')
-        rows = [json.loads(line) for line in results.read_bytes().splitlines()]
-        bounds = [row["b2"] for row in rows]
-        first = bounds[0]
-        winner = settled if first == optimistic else optimistic
-        assert len(bounds) == curve_count and winner in bounds[1:], bounds
-        assert re.search(rb"cpu-auto-b2-feedback:.* decision=switch", log), log
-        assert b"stage2_time_adjust:" not in log and config.read_bytes() == original, log
-        public = json.loads(submission.read_bytes())
-        assert public["b2"] == bounds[-1] and public["curves"] == curve_count, public
-    print("PASS measured_auto_b2_feedback", flush=True)
 
 
 def check_shared_auto_b2_feedback(entry, root, n):
@@ -265,20 +199,25 @@ def check_shared_auto_b2_feedback(entry, root, n):
 
     table = tomllib.loads(profile.read_text(encoding="utf-8-sig"))["cpu_stage2"]
     columns, *samples = table["matrix"]
-    b2, mean, deviation, repeats = map(columns.index, ("b2", "mean_seconds", "stddev_seconds", "repeats"))
+    b2, best, mean, deviation, repeats = map(columns.index,
+        ("b2", "best_seconds", "mean_seconds", "stddev_seconds", "repeats"))
     assert {row[b2] for row in samples} == {initial, other}, samples
 
-    def publish(first, second, first_sd=0, second_sd=0):
+    def publish(first, second, first_mean=.002, second_mean=.010):
+        visible = []
         for row in samples:
-            row[mean], row[deviation] = (first, first_sd) if row[b2] == initial else (second, second_sd)
-            row[repeats] += 1
-        write_cpu_timing_matrix(profile, table, (columns, *samples))
+            candidate, average = (first, first_mean) if row[b2] == initial else (second, second_mean)
+            if candidate is None:
+                continue
+            row[best], row[mean], row[deviation], row[repeats] = candidate, average, .005, 1
+            visible.append(row)
+        write_cpu_timing_matrix(profile, table, (columns, *visible))
 
-    publish(1e-9, .020)
-    # Simulate atomic tune writes from another worker while the current
-    # curve runs. The reader is read-only, so every change is external.
-    updates = [(.050, .0499), (.100, .025), (.0249, .025), (.024, .025, .0045),
-               (.015, .060), (.015, .006, 0, .005)]
+    publish(.00015, None)
+    # Simulate atomic writes from another worker at a curve boundary. The
+    # minima can only improve. A single fast sample may overturn a ranking.
+    updates = [(.00015, .000149), (.00015, .00005), (.00015, .00005, .002, .09),
+               (.000051, .00005), (.000012, .00005), (.000012, .000049)]
     count = len(updates) + 1
     save.write_bytes(save.read_bytes() * count)
     worktodo = case / "worktodo.txt"
@@ -336,7 +275,6 @@ def main():
         check_queue_auto_b2(entry, root, n)
         check_time_adjustment(entry, root, n)
         check_neighboring_eds_timing(entry, root, n)
-        check_measured_auto_b2_feedback(entry, root, n)
         check_shared_auto_b2_feedback(entry, root, n)
 
     def run(name, save, b2, *extra, status="NF", expected=0, factor_value=None, event=None,

@@ -26,4 +26,12 @@ typedef struct {
        A zero sampling duration enumerates a layout without timing it. */
     int (*measure)(const ecm_gw_fft_request*, ecm_gw_fft_sample*, char*, uint32_t);
 } ecm_gw_fft_api;
+
+typedef struct {
+    ecm_gw_fft_api base;
+    /* First native cyclic benchmark length at or above minimum_length,
+       or zero when the library cannot admit the exponent. */
+    uint64_t (*next_length)(uint64_t exponent, uint64_t minimum_length);
+} ecm_gw_fft_api_v2;
+
 typedef const ecm_gw_fft_api* (*ecm_gw_fft_get_api_fn)(uint32_t);

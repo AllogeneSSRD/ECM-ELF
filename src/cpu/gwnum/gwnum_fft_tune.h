@@ -27,6 +27,41 @@ inline bool is_command(std::string_view spec) {
     return spec == "gwnum" || spec.substr(0, 6) == "gwnum,";
 }
 
+// A stray closing quote on an unquoted Windows argument can absorb the
+// worker option into the numeric tune specification before main receives it.
+class CommandLine {
+    std::string spec_, worker_;
+    std::vector<char*> args_;
+public:
+    CommandLine(int& argc, char**& argv) {
+#ifdef _WIN32
+        for (int i = 2; i < argc; ++i) {
+            const std::string_view flag = argv[i - 1], argument = argv[i];
+            if (flag != "-tune" && flag != "--tune") continue;
+            const auto space = argument.find_first_of(" \t");
+            if (space == argument.npos ||
+                !is_command(ecm_config::lower(std::string(argument.substr(0, space))))) continue;
+            std::istringstream suffix(std::string(argument.substr(space)));
+            std::string option, worker, extra;
+            if (!(suffix >> option >> worker) || option != "--worker" ||
+                worker.find_first_not_of("0123456789") != worker.npos || (suffix >> extra)) continue;
+            static char worker_flag[] = "--worker";
+            spec_ = argument.substr(0, space);
+            worker_ = std::move(worker);
+            args_.assign(argv, argv + i);
+            args_.insert(args_.end(), {spec_.data(), worker_flag, worker_.data()});
+            args_.insert(args_.end(), argv + i + 1, argv + argc);
+            argc = static_cast<int>(args_.size());
+            args_.push_back(nullptr);
+            argv = args_.data();
+            return;
+        }
+#else
+        (void)argc; (void)argv;
+#endif
+    }
+};
+
 inline constexpr const char* columns[] = {"library", "cpu", "logical_cpus", "p_threads", "e_threads", "p_smt", "e_smt",
     "fft_length", "exponent", "implementation", "type", "arch", "pass1", "pass2", "clm", "mode", "threads", "samples",
     "sample_seconds", "transforms_per_second", "max_roundoff"};
@@ -71,10 +106,12 @@ inline std::vector<std::string> fields(std::string_view text, char separator) {
 struct Config {
     std::vector<uint64_t> lengths{1152 * 1024};
     std::vector<unsigned> threads{1, 2, 4, 8};
-    uint64_t exponent = 0;
+    uint64_t exponent = 0, exponent_end = 0;
     unsigned repeats = 2;
     double seconds = 0.25;
 };
+
+inline constexpr uint64_t benchmark_bits_per_point = 17;
 
 inline Config parse(std::string_view spec) {
     Config config;
@@ -92,7 +129,7 @@ inline Config parse(std::string_view spec) {
                 uint64_t scale = 1;
                 if (text.back() == 'k' || text.back() == 'K') { text.pop_back(); scale = 1024; }
                 if (text.empty()) throw std::runtime_error("Missing GWNUM FFT length");
-                const auto length = integer(text, (UINT32_MAX - 1) / (17 * scale)) * scale;
+                const auto length = integer(text, (UINT32_MAX - 1) / (benchmark_bits_per_point * scale)) * scale;
                 if (length < 64) throw std::runtime_error("GWNUM FFT length must be at least 64");
                 config.lengths.push_back(length);
             }
@@ -104,8 +141,14 @@ inline Config parse(std::string_view spec) {
                 config.threads.push_back(number);
             }
         } else if (key == "exp") {
-            config.exponent = integer(value, UINT32_MAX);
+            const auto separator = value.find('-');
+            config.exponent = integer(std::string_view(value).substr(0, separator), UINT32_MAX);
             if (config.exponent < 64) throw std::runtime_error("GWNUM tune exponent must be at least 64");
+            if (separator != value.npos) {
+                config.exponent_end = integer(std::string_view(value).substr(separator + 1), UINT32_MAX);
+                if (config.exponent_end < config.exponent)
+                    throw std::runtime_error("GWNUM tune exponent range must be in ascending order");
+            }
         } else if (key == "repeat") {
             config.repeats = static_cast<unsigned>(integer(value, 20));
             if (!config.repeats) throw std::runtime_error("GWNUM tune repeat must be positive");
@@ -118,6 +161,8 @@ inline Config parse(std::string_view spec) {
     config.threads.erase(std::unique(config.threads.begin(), config.threads.end()), config.threads.end());
     std::sort(config.lengths.begin(), config.lengths.end());
     config.lengths.erase(std::unique(config.lengths.begin(), config.lengths.end()), config.lengths.end());
+    if (config.exponent_end && options.count("length"))
+        throw std::runtime_error("GWNUM tune exponent range must be specified without length");
     if (config.exponent && config.lengths.size() != 1) throw std::runtime_error("GWNUM tune exp requires one FFT length");
     return config;
 }
@@ -294,6 +339,47 @@ inline const ecm_gw_fft_api* plugin_api(HMODULE module) {
     const auto api = getter ? getter(1) : nullptr;
     return api && api->abi == 1 && api->size >= sizeof(*api) && api->build && api->cpu && api->measure ? api : nullptr;
 }
+
+inline std::vector<std::pair<uint64_t, uint64_t>> workloads(const Config& config, HMODULE module) {
+    std::vector<std::pair<uint64_t, uint64_t>> work;
+    if (!config.exponent_end) {
+        for (const auto length : config.lengths)
+            work.emplace_back(length, config.exponent ? config.exponent : benchmark_bits_per_point * length + 1);
+        return work;
+    }
+    const auto getter = reinterpret_cast<ecm_gw_fft_get_api_fn>(GetProcAddress(module, "ecm_gw_fft_get_api"));
+    const auto base = getter ? getter(2) : nullptr;
+    if (!base || base->abi != 2 || base->size < sizeof(ecm_gw_fft_api_v2))
+        throw std::runtime_error("GWNUM tune exponent range requires a newer adjacent gwnum.dll");
+    const auto next_length = reinterpret_cast<const ecm_gw_fft_api_v2*>(base)->next_length;
+    if (!next_length) throw std::runtime_error("GWNUM FFT range API lacks length discovery");
+    const auto first = next_length(config.exponent, 64);
+    // Round up on the benchmark exponent grid as well as checking native capacity.
+    const auto upper_length = (config.exponent_end - 2) / benchmark_bits_per_point + 1;
+    const auto last = next_length(config.exponent_end, std::max<uint64_t>(64, upper_length));
+    if (!first || !last || first > last)
+        throw std::runtime_error("GWNUM tune exponent range is outside the native FFT capacity");
+    auto probe_exponent = config.exponent;
+    for (auto length = first;;) {
+        const auto nominal_exponent = benchmark_bits_per_point * length + 1;
+        const auto lower = length == last ? config.exponent_end : probe_exponent;
+        auto exponent = std::clamp<uint64_t>(nominal_exponent, lower, UINT32_MAX);
+        if (next_length(exponent, length) != length) exponent = lower;
+        work.emplace_back(length, exponent);
+        if (length == last) break;
+        // A wide FFT may reject the sparse input at the start of the range.
+        probe_exponent = std::min(exponent, config.exponent_end);
+        auto next = next_length(probe_exponent, length + 1);
+        if (next <= length || next > last) {
+            probe_exponent = config.exponent_end;
+            next = next_length(probe_exponent, length + 1);
+        }
+        if (next <= length || next > last)
+            throw std::runtime_error("Cannot enumerate native GWNUM FFT lengths for the exponent range");
+        length = next;
+    }
+    return work;
+}
 #endif
 
 inline int run(const std::string& spec, const fs::path& directory, const fs::path& path, const std::string& affinity) {
@@ -309,6 +395,7 @@ inline int run(const std::string& spec, const fs::path& directory, const fs::pat
         struct Module { HMODULE handle; ~Module() { FreeLibrary(handle); } } loaded{module};
         const auto api = plugin_api(module);
         if (!api) throw std::runtime_error("Adjacent gwnum.dll lacks the GWNUM FFT benchmark API");
+        const auto work = workloads(config, module);
         AffinityRestore restore;
         const auto call = [&](const ecm_gw_fft_request& request, ecm_gw_fft_sample& sample) {
             char error[512]{};
@@ -317,8 +404,7 @@ inline int run(const std::string& spec, const fs::path& directory, const fs::pat
             return status != 0;
         };
         bool saved = false;
-        for (const auto length : config.lengths) {
-            const auto exponent = config.exponent ? config.exponent : 17 * length + 1;
+        for (const auto& [length, exponent] : work) {
             std::vector<ecm_gw_fft_layout> layouts;
             for (unsigned ordinal = 1; ordinal <= 256; ++ordinal) {
                 ecm_gw_fft_sample sample{};

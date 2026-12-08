@@ -92,13 +92,13 @@ ecm_stage2.exe --save ed.save --backend gwpoly --threads 4 --memory-mib 4096 --b
 
 ## 运行时调优
 
-默认 `cpu_backend = "auto"` 先预检两个后端，再交替用正常完成的无因子曲线补足计时。达到重复数门限后，按同一实际 $B_2$ 下的整曲线平均耗时择优。开启 B2 凑整时，用乘积树默认计划的凑整端点作为两边共同的比较端点。两边用同一算术内存预算和线程数。缺少实测时从 GWNUM 乘积树开始，旧 DLL 仍可按现有乘积树方案运行。可显式选 `gwpoly` 或 `eds-gw`，分别只调所选后端。
+默认 `cpu_backend = "auto"` 先预检两个后端，再交替用正常完成的无因子曲线补足计时。每个未测候选先取得一次合格样本，再按同一实际 $B_2$ 下的整曲线最短耗时择优。开启 B2 凑整时，用乘积树默认计划的凑整端点作为两边共同的比较端点。两边用同一算术内存预算和线程数。缺少实测时从 GWNUM 乘积树开始，旧 DLL 仍可按现有乘积树方案运行。可显式选 `gwpoly` 或 `eds-gw`，分别只调所选后端。
 
 `cpu_tune_candidates` 可在 `[stage2]` 或 `[worker.N]` 设为 1–16，默认每个后端最多 5 个计划。设为 1 时两个后端各保留一项。`gwpoly` 在实际 FFT 和内存预算下比较 D 与 F 树方案。ABI 5 可给同 D 的低内存分段方案和能减少 G 块的较大 D 分段方案预留名额。`cpu_tune_dense_d` 控制乘积树是否扩展 D 搜索。`eds-gw` 比较 D、polymult 长度和递推路数，优先在同一个几何形状试另一种路数，再比较轮和卷积长度。每个候选独立预检系数 FFT、实际工作区和频谱缓存。
 
-`cpu_eds_interleave = "auto"` 是 EDS-GW 的默认递推设置，可在 `[worker.N]` 覆盖。`0` 搜索普通窗口，`1` 仅搜索交错计划并继续调优路数。CLI `--eds-interleave auto|0|1` 优先。`auto` 兼容旧 DLL，显式 `0` 和 `1` 需要支持 EDS 路数执行入口的 `gwnum.dll`。计划日志显示 `lanes=`，JSONL 显示 `eds-lanes` 和 `eds-cache`。`eds_lane_plan=1` 的 tune 行经实际执行核验，回放锁定路数，旧格式记录仍可读取。
+`cpu_eds_interleave = "auto"` 是 EDS-GW 的默认递推设置，可在 `[worker.N]` 覆盖。`0` 搜索普通窗口，`1` 仅搜索交错计划并继续调优路数。CLI `--eds-interleave auto|0|1` 优先。EDS-GW 调优、整块取整和回放使用支持指定及报告实际路数的 `gwnum.dll`。程序在记录样本前核对执行的路数和频谱缓存模式。计划日志显示 `lanes=`，JSONL 显示 `eds-lanes` 和 `eds-cache`。
 
-先轮流补足各候选的重复次数，再采用平均整曲线用时最短的合格计划。相同 D 的完整树和分段树分别累计样本。ABI 6 可用 `[cpu_gwnum_fft]` 中同 CPU、同库和同 P/E、SMT 拓扑的并发样本选出 FFT 布局，候选数允许时保留默认 FFT 计划作整曲线对照。试用候选遇到算术或分配失败时，本进程移除该 D、树布局和 FFT 的组合并重试该条曲线，重试不计入观测。启用 B2 取整时，重试需为当前模数和请求边界选到另一项已通过预检的计划。调优耗用正常的无因子曲线，候选越多，填满各自样本需要的曲线越多。[GWNUM 显式基准](TUNE.md#gwnum-系数-fft-调优)
+启用运行时调优时，优先用正常曲线试跑未测候选。已测方案按整曲线最短耗时选取，相同 D 的完整树和分段树各自记录。ABI 6 可用 `[cpu_gwnum_fft]` 中同 CPU、同库和同 P/E、SMT 拓扑的并发样本选出 FFT 布局，候选数允许时保留默认 FFT 计划作整曲线对照。试用候选遇到算术或分配失败时，本进程移除该 D、树布局和 FFT 的组合并重试该条曲线，重试不计入观测。启用 B2 取整时，重试需为当前模数和请求边界选到另一项已通过预检的计划。调优耗用正常的无因子曲线，候选越多，填满各自样本需要的曲线越多。[GWNUM 显式基准](TUNE.md#gwnum-系数-fft-调优)
 
 ```toml
 config_version = 4
@@ -114,7 +114,7 @@ tune_min_repeats = 2
 tune_runtime_sample_limit = 10
 ```
 
-路径默认位于 `ecm.toml` 旁，支持 worker 覆盖。CLI `--tune-profile FILE` 优先，相对路径以启动目录为准。CLI 的 `--tune-min-repeats` 和 `--tune-runtime-samples` 可覆盖重复数和每个候选的样本上限。达到上限后保留已有均值。`--tune-runtime 0` 只读复用合格记录。将 `tune_file` 或 `--tune-profile` 显式置空可以停用读写。指定非零 `--d`、`--dry-run` 或 `--gw-check` 时直接走相应执行路径。
+路径默认位于 `ecm.toml` 旁，支持 worker 覆盖。CLI `--tune-profile FILE` 优先，相对路径以启动目录为准。CPU 的 `--tune-min-repeats` 用于估时倍率校准。`--tune-runtime-samples` 限制每个方案的汇总统计，默认保留前 10 次样本的 `mean_seconds`、`repeats` 和 `stddev_seconds`。达到上限后，任何更快的合格样本仍可更新 `best_seconds`。`--tune-runtime 0` 只读复用合格记录。将 `tune_file` 或 `--tune-profile` 显式置空可以停用读写。指定非零 `--d`、`--dry-run` 或 `--gw-check` 时直接走相应执行路径。
 
 命令行可用 `--cpu-tune-candidates N` 和 `--cpu-tune-dense-d 0|1` 覆盖。固定 `--backend gwpoly --d D` 后，ABI 5 支持 `--f-tree-splits 0` 强制完整树、用 1…61 固定顶部分裂次数、用 `segmented` 在分段方案中选择。紧凑布局可以显式指定 `compact`（半块分母）或 `compact-full`（整块分母）。`auto` 先尝试完整树。每个 GW 系数槽至少 512 KiB 且配置至少三个线程时，优先尝试保留两层原生系数的分段树，其次尝试紧凑整块。其他情况在分段树超预算后测试紧凑整块和半块。紧凑布局按原生循环梅森系数的算术兼容性、P 及预算准入。GW 值至少 8 MiB 时 P 下限为 32，其余形状为 128。ABI 和 tune 用 `f_tree_splits=63` 标记半块，`62` 标记整块。[F 树预算与性能对照](../performance/STAGE2.md#cpu-stage2-的-f-树预算与-d-选型)
 
@@ -124,15 +124,15 @@ tune_runtime_sample_limit = 10
 
 紧凑整块计划按各阶段同时存活的系数行计算峰值。每个 GW 系数槽为 8–10 MiB 且 P≤120 时，工作区按每线程 32 个槽计算，至少为 64 个槽。射影路径在完整块足够多且预算容许时预转置 F 和倒数多项式。整块折叠复用预转置结果，短尾使用原系数。日志 `gwpoly-fold-preprocess` 记录启用及准备耗时，`planned_mib` 包含预转置副本和跨块点链占用。[宽位对照与内存实测](../performance/CPU_GWPOLY_STAGE2.md#1956m-位原生梅森模数4t--8-gib)
 
-CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `format = 3`，附加主机表为 `[cpu_stage2.host.N]`。含 EDS-GW 样本的矩阵增加 `backend`、`eds_length`、`eds_lanes` 和 `eds_cache` 列。旧行按 `gwpoly` 读取，两种后端各自累计均值和重复数。EDS-GW 行的 `p` 为 $\varphi(D)$，`f_tree_splits` 为 0，且需要相同的系数承载位宽和预检形状。计时包含 GW 初始化及清理，排除调优预检、读写文件和结果发布。
+CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `format = 4`，附加主机表为 `[cpu_stage2.host.N]`。两种后端均记录 `best_seconds` 及汇总统计。EDS 的长度、路数和缓存列保留在匹配键中。EDS-GW 行的 `p` 为 $\varphi(D)$，`f_tree_splits` 为 0，且需要相同的系数承载位宽和预检形状。计时包含 GW 初始化及清理，排除调优预检、读写文件和结果发布。
 
-默认每个物理核只分配一个逻辑 CPU，先选 Windows 报告的性能核，再选能效核。相同的两组双 P 核都记为 `threads = [2, 0]`。显式 `cpu_affinity` 列表用完其中的独立物理核后，才会使用列表内的 SMT 兄弟线程。出现这类样本时，矩阵增加 `smt_extra` 列。CPU Stage2 设置 `cpu_affinity = "none"` 时由系统调度，暂停调优读写。
+默认每个物理核只分配一个逻辑 CPU，先选 Windows 报告的性能核，再选能效核。相同的两组双 P 核都记为 `threads = [2, 0]`。显式 `cpu_affinity` 列表用完其中的独立物理核后，才会使用列表内的 SMT 兄弟线程。出现这类样本时，矩阵在末尾增加 `smt_extra` 列。CPU Stage2 设置 `cpu_affinity = "none"` 时由系统调度，暂停调优读写。
 
 乘积树的不同位宽或预算可以复用同一行。程序先用当前模数、D 和预算检查 FFT 布局、误差余量及 F 树方案，再按 FFT 长度、polymult 指令集、F 树方案和规划内存等条件匹配。若估算变化，运行时调优会重新测速。保存前会校验实际 FFT 描述与本次预检一致。`max_exponent` 是乘积树系数 FFT 在当前多项式余量下的规划上界，EDS-GW 记录实测位宽。`tested_min`、`tested_max` 记录已有样本的位宽，梅森承载时记录承载指数。`planned_mib` 是规划估值。
 
-空调优档案先试自动计划。原生宽位四线程会按最终入场布局重算候选工作量，过滤同长或更长 FFT 上超过自动计划 1.5 倍的备选，并给符合门槛且能减少 G 块的较大整块计划留一个试跑名额。梅森系数 FFT 达到 1,048,576 点时，已有合格实测的最快参考可用于结束明显慢档的补测。慢档阈值为参考均值的 1.5 倍，候选覆盖更长时按额外的 B2 区间放宽。B2 凑整后按实际界限重新预检，样本记入实际执行的内存方案。
+空调优档案先试自动计划。原生宽位四线程会按最终入场布局重算候选工作量，过滤同长或更长 FFT 上超过自动计划 1.5 倍的备选，并给符合门槛且能减少 G 块的较大整块计划留一个试跑名额。已实测的候选无需补足重复次数。B2 凑整后按实际界限重新预检，样本记入实际执行的内存方案。
 
-CPU 与 CUDA 使用同一发布锁和原子替换。原 `format = 2` 矩阵可以直接读取，下一次合格观测会将现有样本转写为新版。更早的 `[[cpu_stage2]]` 样本跳过。联合搜索 D 和 F 树布局需要 ABI 5。ABI 4 仍支持原有的最多 3 个 D 和旧记录复用，ABI 3 支持实时进度。Windows 本机入口会把带 Stage2 ABI 的 `gwnum.dll` 放到 `ecm.exe` 旁。也可单独构建该 DLL，供旧 worker 使用。 [本机构建说明](BUILD.md#本地-gwnum-部署)
+CPU 与 CUDA 使用同一发布锁和原子替换。`format = 2` 和 `format = 3` 在读取时用原有 `mean_seconds` 初始化 `best_seconds`。下一次合格观测会把矩阵转写为新版。更早的 `[[cpu_stage2]]` 样本跳过。联合搜索 D 和 F 树布局需要 ABI 5。ABI 4 仍支持原有的最多 3 个 D 和旧记录复用，ABI 3 支持实时进度。Windows 本机入口会把带 Stage2 ABI 的 `gwnum.dll` 放到 `ecm.exe` 旁。也可单独构建该 DLL，供旧 worker 使用。 [本机构建说明](BUILD.md#本地-gwnum-部署)
 
 ## worktodo、停止与跨后端续算
 
@@ -172,7 +172,7 @@ Edwards CPU 队列在 `--b2`、任务 B2、配置 `b2` 和 `b2_ratio` 都为零�
 
 `cpu_affinity = "none"` 或无法取得线程拓扑时，Auto B2、B2 取整和实测耗时校正仍可运行。按具体 CPU 拓扑匹配的整曲线调优记录仅在线程拓扑可用时读写。
 
-当前任务的共享 tune 出现新合格实测后，Auto B2 会在曲线之间复选。`cpu-auto-b2-feedback` 记录首次按实测确认的端点和后续切换，并给出两边的预计找因时间及切换所需收益。实测收益须超过当前预计找因时间的 1% 和计时误差门限。`ecm_stage2_adjust = 0` 固定配置中的估时倍率，共享实测仍可触发复选。[实测比较与准入](../architecture/AUTO_B2.md#收益比例与搜索)
+当前任务的共享 tune 出现新合格实测后，Auto B2 会在曲线之间复选。`cpu-auto-b2-feedback` 记录首次按实测确认的端点和后续切换，并给出两边的预计找因时间及切换所需收益。每个候选用 `best_seconds` 估时，收益须超过当前预计找因时间的 1%。`ecm_stage2_adjust = 0` 固定配置中的估时倍率，共享实测仍可触发复选。[实测比较与准入](../architecture/AUTO_B2.md#收益比例与搜索)
 
 首次启动和断点续跑都会先校验 CPU 队列选中的全部存档记录及校验和，再恢复完成位置。每条曲线开跑前复核对应的存档行，随后才用该曲线的 sigma 构造 $A_{24}$。已完成的记录和存档中的因子记录跳过构造。如果当前曲线退化，worker 会报告存档行号并保留队列和此前已提交的进度。
 

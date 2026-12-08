@@ -119,7 +119,7 @@ void print_usage(const char* prog) {
               << "  echo '<N>' | " << name << " [options] B1 [B2]    Run Stage1 on stdin\n"
               << "  " << name << " -tune [ntt][,type=T[:T...]][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune pm1[,ntt][,type=71|74][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
-              << "  " << name << " -tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P]\n"
+              << "  " << name << " -tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P|A-B]\n"
               << R"(
 Curve and task:
   --param <e|m0|m2|m3>  Curve construction: Edwards or Montgomery PARAM0/2/3.

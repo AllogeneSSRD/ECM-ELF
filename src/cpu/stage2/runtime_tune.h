@@ -42,7 +42,6 @@ struct Candidate {
     Backend backend = Backend::gwpoly;
     uint64_t eds_length = 0;
     unsigned eds_lanes = 0, eds_cache = 0;
-    unsigned eds_lane_plan = 0; // 1 when lane count and cache are confirmed by execution.
 };
 
 inline std::string_view fft_identity(std::string_view layout) {
@@ -54,20 +53,18 @@ inline std::string_view fft_identity(std::string_view layout) {
 // Candidates are already admitted for this modulus and budget. The static
 // planner's winner comes first and breaks ties in exploration and selection.
 std::optional<std::size_t> select(const std::filesystem::path&, const Key&, const std::vector<Candidate>&,
-                                  uint64_t min_repeats, bool explore, double* measured_seconds = nullptr);
+                                  bool explore, double* measured_seconds = nullptr);
 struct TimingAnchor {
     Candidate plan;
     double seconds=0, distance=0;
 };
 struct MeasuredTiming {
     Candidate plan;
-    double seconds = 0, standard_error = 0;
-    uint64_t repeats = 0;
+    double seconds = 0;
     bool operator==(const MeasuredTiming&) const;
 };
 struct AutoTimings {
     double exact=0;
-    std::optional<MeasuredTiming> stable_exact;
     std::array<std::optional<TimingAnchor>,2> nearby;
 };
 // Exact timings, nearby EDS-GW anchors, and measured endpoints share a snapshot.
@@ -76,8 +73,8 @@ struct AutoTimingProfile {
     std::function<std::vector<MeasuredTiming>(const Key&,Backend,double budget_mib,
                                           uint64_t minimum,uint64_t maximum)> endpoints;
 };
-AutoTimingProfile auto_timings(const std::filesystem::path&,uint64_t min_repeats,double tolerance);
-AutoTimingProfile parse_auto_timings(const std::string&,uint64_t min_repeats,double tolerance);
+AutoTimingProfile auto_timings(const std::filesystem::path&);
+AutoTimingProfile parse_auto_timings(const std::string&);
 
 void observe(const std::filesystem::path&, const Key&, const Candidate&, double seconds,
              uint64_t sample_limit);

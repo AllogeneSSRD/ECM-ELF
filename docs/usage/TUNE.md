@@ -328,7 +328,14 @@ RTX 4070 Ti 的两列实测峰值按 tune 记录的卷积类型（`stage1_linear
 
 ## GWNUM 系数 FFT 调优
 
-Windows x64 worker 可以用 `-tune "gwnum,length=1152K,threads=1:2:4:8,time=0.25,repeat=2"` 显式扫描 GWNUM。`length` 支持点数、`K` 后缀和冒号分隔的长度列表。`threads` 是每轮可用的逻辑线程数，`time` 是每次采样的秒数。省略长度时测 `1152K`。可用 `exp` 为单个长度指定梅森承载指数，默认用 `17 × FFT 长度 + 1`。Stage1 和 CPU Stage2 的命令都从程序旁加载带 FFT 基准接口的 `gwnum.dll`。基准按 `shared.cpu_affinity` 的实际 CPU 池运行，自动池优先用每物理核的一个线程。
+Windows x64 worker 可以用 `-tune "gwnum,length=1152K,threads=1:2:4:8,time=0.25,repeat=2"` 显式扫描 GWNUM。`length` 支持点数、`K` 后缀和冒号分隔的长度列表。`threads` 是每轮可用的逻辑线程数，`time` 是每次采样的秒数。未指定 FFT 长度或指数区间时测 `1152K`。可用 `exp` 为单个长度指定梅森承载指数，默认用 `17 × FFT 长度 + 1`。Stage1 和 CPU Stage2 的命令都从程序旁加载带 FFT 基准接口的 `gwnum.dll`。基准按 `shared.cpu_affinity` 的实际 CPU 池运行，自动池优先用每物理核的一个线程。
+
+`exp=A-B` 按当前 `gwnum.dll` 支持的原生循环 FFT 选长度。上界按 `17 × FFT 长度 + 1` 向上取到第一个可用长度，使末档的实测指数至少达到 `B`。例如相邻可用长度为 1280 和 1536 点时，上界 `25000` 对应 1536 点，测试指数为 `26113`。区间模式需要带长度查询接口的 DLL，省略 `length`。用 `--worker` 指定调优记录和绑核配置。建议将整段调优参数用成对引号括起。
+
+```text
+ecm -tune "gwnum,length=4K,threads=2:4,time=1,repeat=3" --worker 3
+ecm -tune "gwnum,exp=5000-50000,threads=2:4,time=1,repeat=3" --worker 3
+```
 
 `single` 用指定线程协作处理一个 GWNUM 值。`coefficients` 用同样数量的单线程 GWNUM 上下文并发处理独立系数，并报告合计吞吐。二者都反复执行前向和逆向 FFT，按每秒变换数计，测量结束检查舍入和余数往返。扫描按同一长度枚举库提供的 Pass1、Pass2、缓存行倍数和实现。结果使用 `[cpu_gwnum_fft]` 的独立 `matrix`，记录库指纹、实际绑核、承载指数、布局、模式、采样数、变换吞吐和舍入误差。Stage1 写入 `shared.tune_file`。Stage2 沿用其调优文件路径及 `--tune-profile` 覆盖。
 

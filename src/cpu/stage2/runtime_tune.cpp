@@ -35,8 +35,16 @@ using namespace ecm_stage2::tune;
 constexpr std::size_t max_row_bytes = 16 * 1024;
 constexpr uint64_t max_repeats = 1000;
 constexpr unsigned row_cpu_format = 2;
-constexpr unsigned format = 3;
+constexpr unsigned legacy_host_format = 3;
+constexpr unsigned format = 4;
 constexpr const char* columns[] = {
+    "threads", "fft_length", "max_exponent", "backend",
+    "b1", "b2", "d", "p", "eds_length", "eds_lanes", "planned_mib", "best_seconds", "version",
+    "fft_impl", "eds_cache", "updated_at", "f_tree_splits", "gw_version", "modulus_mode", "polymult_isa",
+    "tested_min", "tested_max",
+    "mean_seconds", "repeats", "stddev_seconds",
+};
+constexpr const char* legacy_columns[] = {
     "threads", "gw_version", "modulus_mode", "polymult_isa", "fft_length",
     "max_exponent", "b1", "b2", "d", "p", "f_tree_splits", "planned_mib",
     "repeats", "mean_seconds", "stddev_seconds", "tested_min", "tested_max", "version", "updated_at",
@@ -46,7 +54,7 @@ struct Row {
     Key key;
     Candidate plan;
     uint64_t repeats = 0, tested_min = 0, tested_max = 0;
-    double mean_seconds = 0, stddev_seconds = 0;
+    double best_seconds = 0, mean_seconds = 0, stddev_seconds = 0;
     std::string version, updated_at;
 };
 
@@ -58,7 +66,7 @@ auto scope(const Key& key, const Candidate& plan) {
     return std::tuple_cat(cpu_scope(key.cpu), std::tie(plan.fft_length, key.layout.threads, key.layout.smt_extra,
                     key.gw_version, key.mersenne, plan.isa, key.b1, key.b2, plan.d,
                     plan.poly_size, plan.f_tree_splits, plan.backend, plan.eds_length,
-                    plan.eds_lanes, plan.eds_cache, plan.eds_lane_plan),std::make_tuple(fft_identity(plan.fft_layout)));
+                    plan.eds_lanes, plan.eds_cache),std::make_tuple(fft_identity(plan.fft_layout)));
 }
 
 bool matches(const Row& row, const Key& key, const Candidate& plan) {
@@ -81,12 +89,13 @@ bool valid(const Row& row) {
            key.b1 && key.b2 > key.b1 && plan.d >= 6 && plan.d % 2 == 0 &&
            plan.poly_size && plan.fft_length &&
            (plan.backend==Backend::gwpoly ? plan.d<=20000000 && plan.f_tree_splits<64 && !plan.eds_length &&
-                                            !plan.eds_lanes && !plan.eds_cache && !plan.eds_lane_plan :
+                                            !plan.eds_lanes && !plan.eds_cache :
               plan.d<=INT32_MAX && plan.d%4==2 && !plan.f_tree_splits && plan.eds_length>=4 &&
               plan.eds_length<=(1u<<19) && ecm_gwpoly::valid_eds_lanes(plan.eds_lanes) &&
-              plan.eds_cache<=1 && plan.eds_lane_plan<=1) &&
+              plan.eds_cache<=1) &&
            std::isfinite(plan.planned_mib) && plan.planned_mib > 0 &&
            row.tested_min >= 2 && row.tested_min <= row.tested_max && row.tested_max <= plan.max_exponent &&
+           std::isfinite(row.best_seconds) && row.best_seconds > 0 &&
            row.repeats && row.repeats <= max_repeats && std::isfinite(row.mean_seconds) &&
            row.mean_seconds > 0 && std::isfinite(row.stddev_seconds) && row.stddev_seconds >= 0;
 }
@@ -115,16 +124,16 @@ ThreadCounts counts(const json::Value& cell) {
 }
 
 std::vector<std::string_view> column_names(bool cpu_in_row) {
-    if (!cpu_in_row) return {std::begin(columns), std::end(columns)};
+    if (!cpu_in_row) return {std::begin(legacy_columns), std::end(legacy_columns)};
     std::vector<std::string_view> names{"cpu", "threads", "gw_version", "modulus_mode", "fft_length",
                                        "fft_layout", "polymult_isa"};
-    names.insert(names.end(), std::begin(columns) + 5, std::end(columns));
+    names.insert(names.end(), std::begin(legacy_columns) + 5, std::end(legacy_columns));
     return names;
 }
 
-Row decode(const std::vector<json::Value>& cells, bool with_smt, bool with_fft, bool with_backend, bool with_lane_plan,
+Row decode_legacy(const std::vector<json::Value>& cells, bool with_smt, bool with_fft, bool with_backend, bool with_lane_plan,
            bool cpu_in_row, const CpuIdentity& cpu) {
-    if (cells.size() != std::size(columns) + with_smt + with_fft + (with_backend?4:0) + with_lane_plan + (cpu_in_row ? 2 : 0))
+    if (cells.size() != std::size(legacy_columns) + with_smt + with_fft + (with_backend?4:0) + with_lane_plan + (cpu_in_row ? 2 : 0))
         throw std::runtime_error("invalid CPU Stage2 tune row size");
     Row row;
     std::size_t i = 0;
@@ -154,6 +163,7 @@ Row decode(const std::vector<json::Value>& cells, bool with_smt, bool with_fft, 
     row.plan.planned_mib = real();
     row.repeats = u();
     row.mean_seconds = real();
+    row.best_seconds = row.mean_seconds;
     row.stddev_seconds = real();
     row.tested_min = u();
     row.tested_max = u();
@@ -172,7 +182,49 @@ Row decode(const std::vector<json::Value>& cells, bool with_smt, bool with_fft, 
         row.plan.eds_lanes=number<unsigned>(cells[i++]);
         row.plan.eds_cache=number<unsigned>(cells[i++]);
     }
-    if(with_lane_plan)row.plan.eds_lane_plan=number<unsigned>(cells[i++]);
+    return row;
+}
+
+Row decode(const std::vector<json::Value>& cells,bool with_smt,const CpuIdentity& cpu) {
+    if(cells.size()!=std::size(columns)+with_smt)throw std::runtime_error("invalid CPU Stage2 tune row size");
+    Row row;
+    std::size_t i=0;
+    const auto u=[&] {return number<uint64_t>(cells[i++]);};
+    const auto s=[&] {return string(cells[i++]);};
+    const auto real=[&] {return number<double>(cells[i++]);};
+    row.key.cpu=cpu;
+    row.key.layout.threads=counts(cells[i++]);
+    auto& plan=row.plan;
+    plan.fft_length=u();
+    plan.max_exponent=u();
+    const auto backend=s();
+    if(backend=="eds-gw")plan.backend=Backend::eds_gw;
+    else if(backend!="gwpoly")throw std::runtime_error("invalid CPU Stage2 backend");
+    row.key.b1=u();
+    row.key.b2=u();
+    plan.d=u();
+    plan.poly_size=u();
+    plan.eds_length=u();
+    plan.eds_lanes=number<unsigned>(cells[i++]);
+    plan.planned_mib=real();
+    row.best_seconds=real();
+    row.version=s();
+    const auto implementation=s();
+    if(!implementation.empty())plan.fft_layout=", tune_impl="+implementation;
+    plan.eds_cache=number<unsigned>(cells[i++]);
+    row.updated_at=s();
+    plan.f_tree_splits=number<unsigned>(cells[i++]);
+    row.key.gw_version=s();
+    const auto mode=s();
+    if(mode!="mersenne" && mode!="general")throw std::runtime_error("invalid CPU Stage2 modulus mode");
+    row.key.mersenne=mode=="mersenne";
+    plan.isa=s();
+    row.tested_min=u();
+    row.tested_max=u();
+    row.mean_seconds=real();
+    row.repeats=u();
+    row.stddev_seconds=real();
+    if(with_smt)row.key.layout.smt_extra=counts(cells[i++]);
     return row;
 }
 
@@ -209,14 +261,15 @@ Profile parse_profile(const std::string& bytes) {
                 const auto value = equals == line.npos ? std::string{} : ecm_config::trim(line.substr(equals + 1));
                 if (!matrix && cpu_root && key == "format") {
                     result.source_format = number<unsigned>(json::parse(value));
-                    if (result.source_format != format && result.source_format != row_cpu_format)
+                    if (result.source_format != format && result.source_format != legacy_host_format &&
+                        result.source_format != row_cpu_format)
                         throw std::runtime_error("unsupported CPU Stage2 tune matrix format");
                 } else if (!matrix && key == "cpu") {
                     cpu_model.name = string(json::parse(value));
                 } else if (!matrix && key == "supported") {
                     cpu_model.supported = string(json::parse(value));
                 } else if (!matrix && key == "matrix") {
-                    if (!result.source_format || (result.source_format == format && cpu_model.name.empty()) ||
+                    if (!result.source_format || (result.source_format != row_cpu_format && cpu_model.name.empty()) ||
                         (result.source_format == row_cpu_format && !cpu_root) || value != "[")
                         throw std::runtime_error("invalid CPU Stage2 tune table");
                     matrix = true;
@@ -227,6 +280,21 @@ Profile parse_profile(const std::string& bytes) {
                     try {
                         const auto values = json::parse(line);
                         if (values.type != 'a') throw std::runtime_error("invalid CPU Stage2 tune array");
+                        if(result.source_format==format) {
+                            if(!header) {
+                                const auto size=std::size(columns);
+                                with_smt=values.items.size()==size+1 && string(values.items.back())=="smt_extra";
+                                if(values.items.size()!=size+with_smt)throw std::runtime_error("invalid tune columns");
+                                for(std::size_t i=0;i<size;++i)
+                                    if(string(values.items[i])!=columns[i])throw std::runtime_error("invalid tune columns");
+                                header=true;
+                            } else {
+                                auto row=decode(values.items,with_smt,cpu_model);
+                                if(valid(row))result.rows.push_back(std::move(row));
+                            }
+                            at=end;
+                            continue;
+                        }
                         const bool cpu_in_row = result.source_format == row_cpu_format;
                         if (!header) {
                             const auto names = column_names(cpu_in_row);
@@ -247,7 +315,7 @@ Profile parse_profile(const std::string& bytes) {
                                     throw std::runtime_error("invalid tune columns");
                             header = true;
                         } else {
-                            auto row = decode(values.items, with_smt, with_fft, with_backend, with_lane_plan, cpu_in_row, cpu_model);
+                            auto row = decode_legacy(values.items, with_smt, with_fft, with_backend, with_lane_plan, cpu_in_row, cpu_model);
                             if (valid(row)) result.rows.push_back(std::move(row));
                         }
                     } catch (const std::runtime_error&) {
@@ -277,42 +345,28 @@ void encode_host(std::ostream& out, std::vector<Row>::const_iterator first, std:
     const bool with_smt = std::any_of(first, last, [](const Row& row) {
         return row.key.layout.smt_extra != ThreadCounts{};
     });
-    const bool with_fft = std::any_of(first,last,[](const Row& row) {return !fft_identity(row.plan.fft_layout).empty();});
-    const bool with_backend=std::any_of(first,last,[](const Row& row){return row.plan.backend==Backend::eds_gw;});
-    const bool with_lane_plan=std::any_of(first,last,[](const Row& row){return row.plan.eds_lane_plan!=0;});
     out << "cpu = " << json::quote(first->key.cpu.name) << '\n'
         << "supported = " << json::quote(first->key.cpu.supported) << '\n';
     std::vector<std::vector<std::string>> matrix(1);
     matrix.reserve(static_cast<std::size_t>(last - first) + 1);
     for (const auto* column : columns) matrix.front().push_back(json::quote(column));
     if (with_smt) matrix.front().push_back("\"smt_extra\"");
-    if (with_fft) matrix.front().push_back("\"fft_impl\"");
-    if(with_backend)
-        for(const char* name:{"backend","eds_length","eds_lanes","eds_cache"})
-            matrix.front().push_back(json::quote(name));
-    if(with_lane_plan)matrix.front().push_back("\"eds_lane_plan\"");
     for (auto it = first; it != last; ++it) {
         const auto& row = *it;
         const auto& k = row.key;
         const auto& p = row.plan;
         using std::to_string;
         std::vector<std::string> cells{
-            thread_pair(k.layout.threads), json::quote(k.gw_version), json::quote(k.mersenne ? "mersenne" : "general"),
-            json::quote(p.isa), to_string(p.fft_length), to_string(p.max_exponent),
-            to_string(k.b1), to_string(k.b2), to_string(p.d), to_string(p.poly_size), to_string(p.f_tree_splits),
-            real_literal(p.planned_mib), to_string(row.repeats), real_literal(row.mean_seconds),
-            real_literal(row.stddev_seconds), to_string(row.tested_min), to_string(row.tested_max),
-            json::quote(row.version), json::quote(row.updated_at)
+            thread_pair(k.layout.threads), to_string(p.fft_length), to_string(p.max_exponent),
+            json::quote(p.backend==Backend::eds_gw?"eds-gw":"gwpoly"), to_string(k.b1), to_string(k.b2),
+            to_string(p.d), to_string(p.poly_size), to_string(p.eds_length), to_string(p.eds_lanes),
+            real_literal(p.planned_mib), real_literal(row.best_seconds), json::quote(row.version),
+            json::quote(std::string(fft_identity(p.fft_layout))), to_string(p.eds_cache), json::quote(row.updated_at),
+            to_string(p.f_tree_splits), json::quote(k.gw_version), json::quote(k.mersenne ? "mersenne" : "general"),
+            json::quote(p.isa), to_string(row.tested_min), to_string(row.tested_max),
+            real_literal(row.mean_seconds), to_string(row.repeats), real_literal(row.stddev_seconds)
         };
         if (with_smt) cells.push_back(thread_pair(k.layout.smt_extra));
-        if (with_fft) cells.push_back(json::quote(std::string(fft_identity(p.fft_layout))));
-        if(with_backend) {
-            cells.push_back(json::quote(p.backend==Backend::eds_gw?"eds-gw":"gwpoly"));
-            cells.push_back(to_string(p.eds_length));
-            cells.push_back(to_string(p.eds_lanes));
-            cells.push_back(to_string(p.eds_cache));
-        }
-        if(with_lane_plan)cells.push_back(to_string(p.eds_lane_plan));
         matrix.push_back(std::move(cells));
     }
     write_aligned_matrix(out, matrix);
@@ -342,20 +396,15 @@ const Row* matching_observation(const Profile& profile, Key key, const Candidate
     const Row* best = nullptr;
     for (const auto& row : profile.rows)
         if (candidate.fft_exponent <= row.plan.max_exponent && matches(row, key, candidate) &&
-            (!best || row.repeats > best->repeats))
+            (!best || row.best_seconds < best->best_seconds))
             best = &row;
     return best;
-}
-
-bool measured_mean_ready(const Row& row,uint64_t min_repeats,double tolerance) {
-    return row.repeats>=std::max<uint64_t>(2,min_repeats) &&
-           row.stddev_seconds/std::sqrt(double(row.repeats))<=tolerance*row.mean_seconds;
 }
 
 MeasuredTiming measured_timing(const Row& row) {
     auto plan=row.plan;
     plan.actual_b2=row.key.b2;
-    return {std::move(plan),row.mean_seconds,row.stddev_seconds/std::sqrt(double(row.repeats)),row.repeats};
+    return {std::move(plan),row.best_seconds};
 }
 }
 
@@ -363,41 +412,35 @@ bool MeasuredTiming::operator==(const MeasuredTiming& other) const {
     const auto fields=[](const MeasuredTiming& sample) {
         const auto& p=sample.plan;
         return std::tie(p.backend,p.actual_b2,p.d,p.poly_size,p.fft_length,p.max_exponent,p.f_tree_splits,
-                        p.planned_mib,p.fft_layout,p.isa,p.eds_length,p.eds_lanes,p.eds_cache,p.eds_lane_plan,
-                        sample.seconds,sample.standard_error,sample.repeats);
+                        p.planned_mib,p.fft_layout,p.isa,p.eds_length,p.eds_lanes,p.eds_cache,sample.seconds);
     };
     return fields(*this)==fields(other);
 }
 
-AutoTimingProfile auto_timings(const fs::path& path,uint64_t min_repeats,double tolerance) {
-    return parse_auto_timings(ecm_io::read_tune_file(path).value_or(""),min_repeats,tolerance);
+AutoTimingProfile auto_timings(const fs::path& path) {
+    return parse_auto_timings(ecm_io::read_tune_file(path).value_or(""));
 }
 
-AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t min_repeats,double tolerance) {
+AutoTimingProfile parse_auto_timings(const std::string& bytes) {
     const auto profile=std::make_shared<const Profile>(parse_profile(bytes));
     if(profile->rows.empty())return {};
     AutoTimingProfile timings;
-    timings.lookup=[profile,min_repeats,tolerance](const Key& key,const Candidate& candidate,double budget_mib) {
+    timings.lookup=[profile](const Key& key,const Candidate& candidate,double budget_mib) {
         AutoTimings result;
         const auto* exact=matching_observation(*profile,key,candidate);
-        if(exact && exact->repeats>=min_repeats) {
-            result.exact=exact->mean_seconds;
-            if(measured_mean_ready(*exact,min_repeats,tolerance))result.stable_exact=measured_timing(*exact);
-        }
+        if(exact)result.exact=exact->best_seconds;
         if(result.exact>0 || candidate.backend!=Backend::eds_gw)return result;
 
         const auto hardware=[](const Key& k,const Candidate& p) {
             return std::tuple_cat(cpu_scope(k.cpu),std::tie(k.layout.threads,k.layout.smt_extra,
-                k.gw_version,k.mersenne,k.b1,p.backend,p.isa,p.fft_length,p.eds_lanes,p.eds_cache,p.eds_lane_plan),
+                k.gw_version,k.mersenne,k.b1,p.backend,p.isa,p.fft_length,p.eds_lanes,p.eds_cache),
                 std::make_tuple(fft_identity(p.fft_layout)));
         };
         const auto identity=hardware(key,candidate);
         const auto delta=[](uint64_t a,uint64_t b){return std::abs(std::log2(double(a)/b));};
         for(const auto& row:profile->rows) {
             const auto& p=row.plan;
-            if(row.repeats<std::max<uint64_t>(2,min_repeats) ||
-               row.stddev_seconds>tolerance*row.mean_seconds ||
-               row.tested_min!=key.width || p.max_exponent<candidate.fft_exponent ||
+            if(row.tested_min!=key.width || p.max_exponent<candidate.fft_exponent ||
                p.planned_mib>budget_mib || hardware(row.key,p)!=identity)continue;
             const auto b2_distance=delta(row.key.b2,candidate.actual_b2);
             const auto wheel_distance=delta(p.d,candidate.d);
@@ -406,14 +449,14 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t min_repea
             if(std::max({b2_distance,wheel_distance,degree_distance,length_distance})>1.)continue;
             const double distance=b2_distance+wheel_distance+degree_distance+length_distance;
             auto& best=result.nearby[row.key.b2>candidate.actual_b2];
-            if(!best || distance<best->distance) {
-                best=TimingAnchor{p,row.mean_seconds,distance};
+            if(!best || distance<best->distance || (distance==best->distance && row.best_seconds<best->seconds)) {
+                best=TimingAnchor{p,row.best_seconds,distance};
                 best->plan.actual_b2=row.key.b2;
             }
         }
         return result;
     };
-    timings.endpoints=[profile,min_repeats,tolerance](const Key& key,Backend backend,double budget_mib,
+    timings.endpoints=[profile](const Key& key,Backend backend,double budget_mib,
                                                      uint64_t minimum,uint64_t maximum) {
         const auto host=[](const Key& k) {
             return std::tuple_cat(cpu_scope(k.cpu),std::tie(k.layout.threads,k.layout.smt_extra,
@@ -423,8 +466,7 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t min_repea
         for(const auto& row:profile->rows) {
             if(row.plan.backend!=backend || row.key.b2<minimum || row.key.b2>maximum ||
                row.tested_min>key.width || row.tested_max<key.width ||
-               row.plan.planned_mib>budget_mib || host(row.key)!=host(key) ||
-               !measured_mean_ready(row,min_repeats,tolerance))continue;
+               row.plan.planned_mib>budget_mib || host(row.key)!=host(key))continue;
             endpoints.push_back(measured_timing(row));
         }
         return endpoints;
@@ -433,76 +475,28 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t min_repea
 }
 
 std::optional<std::size_t> select(const fs::path& path, const Key& key, const std::vector<Candidate>& candidates,
-                                  uint64_t min_repeats, bool explore, double* measured_seconds) {
+                                  bool explore, double* measured_seconds) {
     if (measured_seconds) *measured_seconds = 0;
     if (candidates.empty()) return {};
-    if (path.empty())
-        return explore ? std::optional<std::size_t>{0} : std::nullopt;
-    const auto profile = parse_profile(ecm_io::read_tune_file(path).value_or(""));
-    std::vector<const Row*> results(candidates.size(), nullptr);
-    for (std::size_t i = 0; i < candidates.size(); ++i)
-        results[i] = matching_observation(profile, key, candidates[i]);
-    if (explore) {
-        const Row* reference = nullptr;
-        if (key.mersenne && candidates.front().fft_length >= 1048576) {
-            for (const auto measured : results)
-                if (measured && measured->repeats >= min_repeats &&
-                    (!reference || measured->mean_seconds < reference->mean_seconds))
-                    reference = measured;
-        }
-        std::optional<std::size_t> next;
-        uint64_t fewest = min_repeats;
-        for (std::size_t i = 0; i < results.size(); ++i) {
-            const auto measured = results[i];
-            // Keep the observation, but do not require another whole curve
-            // from a clearly slower plan. Give it proportional time for any
-            // extra coverage due to rounding, including the reference's setup.
-            if (reference && measured) {
-                const double coverage = std::max(1.0, double(measured->key.b2 - key.b1) /
-                                                       (reference->key.b2 - key.b1));
-                if (measured->mean_seconds > 1.5 * reference->mean_seconds * coverage) continue;
-            }
-            const auto repeats = measured ? measured->repeats : 0;
-            if (repeats < fewest) {
-                next = i;
-                fewest = repeats;
-            }
-        }
-        if (next) return next;
-    }
+    const auto profile = path.empty()?Profile{}:parse_profile(ecm_io::read_tune_file(path).value_or(""));
     double fastest = std::numeric_limits<double>::infinity();
-    auto winner = explore ? std::optional<std::size_t>{0} : std::nullopt;
-    for (std::size_t i = 0; i < results.size(); ++i) {
-        const auto measured = results[i];
-        if (measured && measured->repeats >= min_repeats && measured->mean_seconds < fastest) {
-            fastest = measured->mean_seconds;
+    std::optional<std::size_t> winner;
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const auto* measured = matching_observation(profile, key, candidates[i]);
+        if (!measured && explore) return i;
+        if (measured && measured->best_seconds < fastest) {
+            fastest = measured->best_seconds;
             winner = i;
         }
     }
-    if(winner && results[*winner] && candidates[*winner].eds_lane_plan) {
-        const auto& fastest_row=*results[*winner];
-        // Prefer the earlier plan when the difference between recurrence modes is within noise.
-        for(std::size_t i=0;i<*winner;++i) {
-            const auto* row=results[i];
-            if(!row || row->repeats<min_repeats || !row->plan.eds_lane_plan ||
-               row->key.b2!=fastest_row.key.b2 || row->plan.eds_lanes==fastest_row.plan.eds_lanes)continue;
-            const auto noise=std::hypot(row->stddev_seconds/std::sqrt(double(row->repeats)),
-                 fastest_row.stddev_seconds/std::sqrt(double(fastest_row.repeats)));
-            if(row->mean_seconds-fastest<=std::max(.02*fastest,noise)) {
-                winner=i;
-                fastest=row->mean_seconds;
-                break;
-            }
-        }
-    }
-    if (measured_seconds && std::isfinite(fastest)) *measured_seconds = fastest;
+    if (measured_seconds && winner) *measured_seconds = fastest;
     return winner;
 }
 
 void observe(const fs::path& path, const Key& key, const Candidate& plan, double seconds,
              uint64_t sample_limit) {
     if (path.empty()) return;
-    Row update{key, plan, 1, key.width, key.width, seconds, 0, ecm_program::version,
+    Row update{key, plan, 1, key.width, key.width, seconds, seconds, 0, ecm_program::version,
                ecm_results::utc_timestamp() + " UTC"};
     if (!valid(update) || plan.fft_exponent > plan.max_exponent || sample_limit < 1 || sample_limit > max_repeats)
         throw std::runtime_error("invalid CPU Stage2 tune sample");
@@ -519,13 +513,14 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
                row.tested_max == key.width && scope(row.key, row.plan) == geometry &&
                !matches(row, key, plan);
     }), profile.rows.end());
-    auto found = std::find_if(profile.rows.begin(), profile.rows.end(), [&](const auto& row) {
-        return matches(row, key, plan);
-    });
+    auto found=profile.rows.end();
+    for(auto it=profile.rows.begin();it!=profile.rows.end();++it)
+        if(matches(*it,key,plan) && (found==profile.rows.end() || it->best_seconds<found->best_seconds))found=it;
     if (found == profile.rows.end()) {
         profile.rows.push_back(std::move(update));
     } else if (found->repeats < sample_limit) {
         auto& old = *found;
+        update.best_seconds = std::min(old.best_seconds, seconds);
         update.repeats = old.repeats + 1;
         const double delta = seconds - old.mean_seconds;
         update.mean_seconds = old.mean_seconds + delta / update.repeats;
@@ -537,9 +532,18 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
         update.plan.max_exponent = std::max(old.plan.max_exponent, plan.max_exponent);
         old = std::move(update);
     } else {
+        const bool faster = real_literal(seconds) != real_literal(found->best_seconds) && seconds < found->best_seconds;
         const bool changed = real_literal(found->plan.planned_mib) != real_literal(plan.planned_mib);
         found->plan.planned_mib = plan.planned_mib;
-        if (!changed && profile.rows.size() == previous_size && profile.source_format != row_cpu_format) return;
+        if(faster) {
+            found->best_seconds=seconds;
+            found->tested_min=std::min(found->tested_min,key.width);
+            found->tested_max=std::max(found->tested_max,key.width);
+            found->plan.max_exponent=std::max(found->plan.max_exponent,plan.max_exponent);
+            found->version=std::move(update.version);
+            found->updated_at=std::move(update.updated_at);
+        }
+        if (!faster && !changed && profile.rows.size() == previous_size && profile.source_format == format) return;
     }
     std::sort(profile.rows.begin(), profile.rows.end(), [](const auto& a, const auto& b) {
         return scope(a.key, a.plan) < scope(b.key, b.plan);

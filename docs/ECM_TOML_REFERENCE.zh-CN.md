@@ -1820,7 +1820,7 @@ tune_min_repeats = 2
 
 类型 `u64` · 范围 `[1..1000]` · Worker 覆盖 `[worker.N] tune_min_repeats` · 级别 `高级`。
 
-运行时D、布局与链长候选比较和采用所需的最少已校验观察数，同时作为ECM校准最小重复次数；--tune-repeats可要求更多。默认2；设为1用于快速筛查，但无法测得离散程度。不得超过tune_runtime_sample_limit；已有观察保留，提高门槛后需补足证据。算术验证不变。CLI：--tune-min-repeats N。
+运行时D、布局与链长候选比较和采用所需的最少已校验观察数，同时作为ECM校准最小重复次数；--tune-repeats可要求更多。默认2；设为1用于快速筛查，但无法测得离散程度。CUDA 中不得超过 tune_runtime_sample_limit。CPU 使用此项校准估时倍率，CPU tune 选型采用最快的合格单次观察。保留已有观察。算术验证不变。CLI：--tune-min-repeats N。
 
 <a id="stage2_tune_runtime"></a>
 
@@ -1832,7 +1832,7 @@ tune_runtime_enabled = true
 
 类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] tune_runtime_enabled` · 级别 `高级`。
 
-CUDA Stage1 NTT 在生产前补测缺失位宽，关闭时只读选型。Stage2 CUDA 按设备、环境与执行形状累计通过检查的无因子生产计时。完全相同参数合并为一条 matrix 记录，保存 repeats、平均耗时和样本标准差，包含较慢观察。行内版本与 UTC 更新时间仅记录来源，程序升级保留兼容计时。model 选型优先试跑合法梅森承载，再比较普通路径和有希望的 D。达到 tune_min_repeats 后采用实测最快均值。B1 不限制 CUDA 成本复用。CPU 在 [cpu_stage2] 分别记录乘积树和 EDS-GW 的耗时。auto 在同一 B2 下比较两个后端。乘积树在预检一致时可跨位宽和预算复用，EDS-GW 按位宽与递推方案匹配。写入使用共享锁和原子替换，缓存失败不影响已完成的曲线。false 关闭单曲线试跑、采集和写回，CPU 仍可只读复用合格记录。双槽队列由 curve_concurrency 控制。OpenCL 固定几何，在 opencl_tune_file 中学习点计划。
+CUDA Stage1 NTT 在生产前补测缺失位宽，关闭时只读选型。Stage2 CUDA 按设备、环境与执行形状累计通过检查的无因子生产计时。完全相同参数合并为一条 matrix 记录，保存 repeats、平均耗时和样本标准差，包含较慢观察。行内版本与 UTC 更新时间仅记录来源，程序升级保留兼容计时。model 选型优先试跑合法梅森承载，再比较普通路径和有希望的 D。达到 tune_min_repeats 后采用实测最快均值。B1 不限制 CUDA 成本复用。CPU 在 [cpu_stage2] 分别记录乘积树和 EDS-GW 的耗时。固定 B2 时，auto 按通过检查的最快整曲线耗时比较两个后端，单次合格样本即可用于选型。乘积树在预检一致时可跨位宽和预算复用，EDS-GW 按位宽与递推方案匹配。写入使用共享锁和原子替换，缓存失败不影响已完成的曲线。false 关闭单曲线试跑、采集和写回，CPU 仍可只读复用合格记录。双槽队列由 curve_concurrency 控制。OpenCL 固定几何，在 opencl_tune_file 中学习点计划。
 
 <a id="stage2_tune_runtime_samples"></a>
 
@@ -1844,7 +1844,7 @@ tune_runtime_sample_limit = 10
 
 类型 `u64` · 范围 `[1..1000]` · Worker 覆盖 `[worker.N] tune_runtime_sample_limit` · 级别 `高级`。
 
-完全相同参数（含B1）及相同设备、环境、算术和执行形状的独立运行NF观察上限，包含较慢观察及可兼容的其他程序版本。相同参数合并repeats和均值/标准差；上限统计观察次数，不统计matrix行数；不同参数行保留。达到tune_min_repeats次后可用于实测选型；调低上限不删除已有证据。CLI：--tune-runtime-samples N。
+完全相同参数（含B1）及相同设备、环境、算术和执行形状的独立运行NF观察上限，包含较慢观察及可兼容的其他程序版本。相同参数合并repeats和均值/标准差；上限统计观察次数，不统计matrix行数；不同参数行保留。CUDA 达到 tune_min_repeats 次后可用于实测选型。CPU 上限只用于汇总统计，达到上限后更快的合格样本仍可更新 best_seconds。调低上限保留已有证据。CLI：--tune-runtime-samples N。
 
 <a id="stage2_tune_warmup"></a>
 

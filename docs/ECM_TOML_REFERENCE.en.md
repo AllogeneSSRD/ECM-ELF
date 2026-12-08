@@ -1819,7 +1819,7 @@ tune_min_repeats = 2
 
 Type `u64` · Range `[1..1000]` · Worker override `[worker.N] tune_min_repeats` · Level `advanced`.
 
-Minimum checked observations required before runtime D, layout and chain candidates are compared or adopted. Also sets the minimum ECM calibration repeat count; --tune-repeats may request more. Default 2; 1 enables faster screening with no measured dispersion. Must not exceed tune_runtime_sample_limit. Existing observations are retained; increasing this minimum requires additional evidence. Arithmetic validation is unchanged. CLI: --tune-min-repeats N.
+Minimum checked observations required before runtime D, layout and chain candidates are compared or adopted. Also sets the minimum ECM calibration repeat count; --tune-repeats may request more. Default 2; 1 enables faster screening with no measured dispersion. For CUDA this must not exceed tune_runtime_sample_limit. CPU uses this setting for automatic time-ratio calibration; CPU tune selection uses the best single checked observation. Existing observations are retained. Arithmetic validation is unchanged. CLI: --tune-min-repeats N.
 
 <a id="stage2_tune_runtime"></a>
 
@@ -1831,7 +1831,7 @@ tune_runtime_enabled = true
 
 Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] tune_runtime_enabled` · Level `advanced`.
 
-CUDA Stage1 NTT tunes missing widths before production and uses read-only selection when disabled. Stage2 CUDA accumulates checked no-factor production timings by device, environment and execution shape. Identical complete parameters share one matrix row with repeats, mean time and sample standard deviation. Slower observations count too. Row version and UTC update time record provenance only. Software upgrades retain compatible timings. Model selection tests a legal Mersenne carrier first, then ordinary and promising D candidates. Candidates that reach tune_min_repeats are ranked by the fastest mean. B1 does not gate CUDA cost reuse. CPU records separate product-tree and EDS-GW timings in [cpu_stage2]. Auto compares both backends at the same B2. Preflight can reuse matching product-tree plans across widths and budgets, while EDS-GW matches its width and progression layout. Writes are locked and atomic. Cache failure does not fail a completed curve. false disables single-curve runtime trials, collection and writes. CPU can still read qualified observations. Parallel queue decisions use curve_concurrency. OpenCL learns point plans in opencl_tune_file at fixed geometry.
+CUDA Stage1 NTT tunes missing widths before production and uses read-only selection when disabled. Stage2 CUDA accumulates checked no-factor production timings by device, environment and execution shape. Identical complete parameters share one matrix row with repeats, mean time and sample standard deviation. Slower observations count too. Row version and UTC update time record provenance only. Software upgrades retain compatible timings. Model selection tests a legal Mersenne carrier first, then ordinary and promising D candidates. Candidates that reach tune_min_repeats are ranked by the fastest mean. B1 does not gate CUDA cost reuse. CPU records separate product-tree and EDS-GW timings in [cpu_stage2]. At fixed B2, auto compares both backends by their best checked full-curve time. A single checked sample can qualify. Preflight can reuse matching product-tree plans across widths and budgets, while EDS-GW matches its width and progression layout. Writes are locked and atomic. Cache failure does not fail a completed curve. false disables single-curve runtime trials, collection and writes. CPU can still read qualified observations. Parallel queue decisions use curve_concurrency. OpenCL learns point plans in opencl_tune_file at fixed geometry.
 
 <a id="stage2_tune_runtime_samples"></a>
 
@@ -1843,7 +1843,7 @@ tune_runtime_sample_limit = 10
 
 Type `u64` · Range `[1..1000]` · Worker override `[worker.N] tune_runtime_sample_limit` · Level `advanced`.
 
-Maximum independent runtime NF observations per identical complete parameters (including B1) and matching device/environment/arithmetic/path, including slower observations and compatible software versions. Identical parameters merge into repeats and mean/stddev; the limit counts observations, not matrix rows. Different parameter rows are retained. Selection requires tune_min_repeats observations. Lowering this limit preserves existing evidence. CLI: --tune-runtime-samples N.
+Maximum independent runtime NF observations per identical complete parameters (including B1) and matching device/environment/arithmetic/path, including slower observations and compatible software versions. Identical parameters merge into repeats and mean/stddev; the limit counts observations, not matrix rows. Different parameter rows are retained. CUDA selection requires tune_min_repeats observations. On CPU this limit applies to summary statistics; any faster checked sample can still update best_seconds after the limit. Lowering this limit preserves existing evidence. CLI: --tune-runtime-samples N.
 
 <a id="stage2_tune_warmup"></a>
 

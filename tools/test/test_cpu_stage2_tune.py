@@ -34,13 +34,21 @@ def read_tune(path):
     return tomllib.loads(path.read_text(encoding="utf-8-sig"))
 
 
+CPU_COLUMNS = [
+    "threads", "fft_length", "max_exponent", "backend",
+    "b1", "b2", "d", "p", "eds_length", "eds_lanes", "planned_mib", "best_seconds", "version",
+    "fft_impl", "eds_cache", "updated_at", "f_tree_splits", "gw_version", "modulus_mode", "polymult_isa",
+    "tested_min", "tested_max",
+    "mean_seconds", "repeats", "stddev_seconds",
+]
+
+
 def matrix_rows(table):
-    assert table["format"] == 3
+    assert table["format"] == 4
     records = []
     for host in [table, *table.get("host", {}).values()]:
         columns, *rows = host["matrix"]
-        assert "cpu" not in columns and "supported" not in columns and "fft_layout" not in columns
-        assert columns[columns.index("polymult_isa") + 1] == "fft_length"
+        assert columns in (CPU_COLUMNS, CPU_COLUMNS + ["smt_extra"])
         records.extend(dict(zip(columns, row, strict=True), cpu=host["cpu"], supported=host["supported"])
                        for row in rows)
     return records
@@ -88,7 +96,7 @@ def verify_tune(row, memory=MEMORY_MIB):
     assert row["p"] == sum(math.gcd(j, row["d"]) == 1 for j in range(1, row["d"] // 2 + 1))
     assert 0 <= row["f_tree_splits"] < 64 and row["fft_length"] > 0
     assert 0 < row["planned_mib"] <= memory
-    assert math.isfinite(row["mean_seconds"]) and row["mean_seconds"] > 0
+    assert math.isfinite(row["best_seconds"]) and 0 < row["best_seconds"] <= row["mean_seconds"]
     assert math.isfinite(row["stddev_seconds"]) and row["stddev_seconds"] >= 0
 
 
@@ -171,8 +179,12 @@ def check_backend_tune(f):
     for fastest in ("gwpoly", "eds-gw"):
         adjusted = [list(row) for row in rows]
         for row in adjusted:
-            row[columns.index("mean_seconds")] = 0.01 if row[columns.index("backend")] == fastest else 1.0
-        text = (GPU_TOML + "\n[cpu_stage2]\nformat = 3\ncpu = " + json.dumps(head["cpu"], ensure_ascii=False) +
+            matches = row[columns.index("backend")] == fastest
+            row[columns.index("best_seconds")] = 0.01 if matches else 1.0
+            row[columns.index("mean_seconds")] = 20.0 if matches else 2.0
+            row[columns.index("stddev_seconds")] = 25.0
+            row[columns.index("repeats")] = 1 if matches else 10
+        text = (GPU_TOML + "\n[cpu_stage2]\nformat = 4\ncpu = " + json.dumps(head["cpu"], ensure_ascii=False) +
                 "\nsupported = " + json.dumps(head["supported"]) + "\nmatrix = [\n" +
                 "".join("    " + json.dumps(row) + ",\n" for row in [columns, *adjusted]) + "]\n")
         mixed.write_text(text, encoding="utf-8")
@@ -212,7 +224,6 @@ def check_backend_tune(f):
     assert {(row["d"], row["eds_length"], row["eds_lanes"], row["eds_cache"]) for row in eds_rows} == {
         (row["d"], row["stage2-engine"]["polymult-length"], row["stage2-engine"]["eds-lanes"],
          row["stage2-engine"]["eds-cache"]) for row in eds_runs}
-    assert all(row["eds_lane_plan"] == 1 for row in eds_rows)
     assert len({row["eds_lanes"] for row in eds_rows}) >= 2
     assert all(0 < row["planned_mib"] <= MEMORY_MIB for row in eds_rows)
     print("PASS backend isolation, auto exploration and selection at the same B2", flush=True)
@@ -242,17 +253,14 @@ def check_eds_lane_policy(f):
     winner = next(row for row in rows if row["eds_lanes"] > 0 and row["eds_length"] == plain["eds_length"])
     assert {row["stage2-engine"]["eds-lanes"] for row in observed} == {row["eds_lanes"] for row in rows}
     columns, *samples = table["matrix"]
-    lane_column, length_column, time_column, policy_column = (columns.index(name) for name in
-        ("eds_lanes", "eds_length", "mean_seconds", "eds_lane_plan"))
+    lane_column, length_column, best_column = (columns.index(name) for name in
+        ("eds_lanes", "eds_length", "best_seconds"))
     for row in samples:
-        row[time_column] = 0.01 if (row[lane_column], row[length_column]) == (
-            winner["eds_lanes"], winner["eds_length"]) else 1.0
-    legacy = next(row.copy() for row in samples if row[lane_column] == 0)
-    legacy[policy_column] = 0
-    legacy[time_column] = .00001
-    profile.write_text('[cpu_stage2]\nformat = 3\ncpu = ' + json.dumps(table['cpu'], ensure_ascii=False) +
+        row[best_column] = 0.000001 if (row[lane_column], row[length_column]) == (
+            winner["eds_lanes"], winner["eds_length"]) else 0.001
+    profile.write_text('[cpu_stage2]\nformat = 4\ncpu = ' + json.dumps(table['cpu'], ensure_ascii=False) +
                        '\nsupported = ' + json.dumps(table['supported']) + '\nmatrix = [\n' +
-                       ''.join(json.dumps(row) + ',\n' for row in (columns,*samples,legacy)) + ']\n', encoding='utf-8')
+                       ''.join(json.dumps(row) + ',\n' for row in (columns, *samples)) + ']\n', encoding='utf-8')
     original = profile.read_bytes()
     replayed, = f.save_run("eds_lane_replay", *flags, "--tune-runtime", 0)
     actual = replayed["stage2-engine"]
@@ -295,6 +303,46 @@ def check_compact_gw_tree(f):
     print("PASS compact F checkpoints with a short coefficient FFT and GMP verification", flush=True)
 
 
+def check_best_at_cap(f):
+    path = f.workflow / "legacy-format3-best.toml"
+    args = ("--backend", "eds-gw", "--tune-profile", path, "--cpu-tune-candidates", 1,
+            "--tune-runtime-samples", 1)
+    f.save_run("best_first", *args)
+    table = read_tune(path)["cpu_stage2"]
+    row, = matrix_rows(table)
+    assert row["best_seconds"] == row["mean_seconds"] and row["repeats"] == 1
+    legacy_columns = [
+        "threads", "gw_version", "modulus_mode", "polymult_isa", "fft_length", "max_exponent", "b1", "b2",
+        "d", "p", "f_tree_splits", "planned_mib", "repeats", "mean_seconds", "stddev_seconds", "tested_min",
+        "tested_max", "version", "updated_at", "fft_impl", "backend", "eds_length", "eds_lanes", "eds_cache",
+        "eds_lane_plan",
+    ]
+    legacy = {**row, "eds_lane_plan": 1, "mean_seconds": 1000.0}
+    path.write_text('[cpu_stage2]\nformat = 3\n' +
+                    f'cpu = {json.dumps(table["cpu"])}\nsupported = {json.dumps(table["supported"])}\n' +
+                    'matrix = [\n' + json.dumps(legacy_columns) + ',\n' +
+                    json.dumps([legacy[key] for key in legacy_columns]) + ',\n]\n', encoding="utf-8")
+    old_bytes = path.read_bytes()
+    readonly = f.start("legacy_best_readonly", *f.save_flags(1), *args, "--tune-runtime", 0)
+    reused, = f.finish(readonly)
+    assert reused["stage2-engine"]["eds-lanes"] == row["eds_lanes"] and path.read_bytes() == old_bytes
+
+    f.save_run("improve_best_at_cap", *args)
+    table = read_tune(path)["cpu_stage2"]
+    converted, = matrix_rows(table)
+    assert 0 < converted["best_seconds"] < 1000.0
+    assert (converted["mean_seconds"], converted["repeats"], converted["stddev_seconds"]) == (1000.0, 1, 0.0)
+    columns, sample = table["matrix"]
+    sample[columns.index("best_seconds")] = 1e-9
+    path.write_text('[cpu_stage2]\nformat = 4\n' +
+                    f'cpu = {json.dumps(table["cpu"])}\nsupported = {json.dumps(table["supported"])}\n' +
+                    'matrix = [\n' + json.dumps(columns) + ',\n' + json.dumps(sample) + ',\n]\n', encoding="utf-8")
+    before = path.read_bytes()
+    f.save_run("retain_best_at_cap", *args)
+    assert path.read_bytes() == before
+    print("PASS format-3 EDS migration, one-sample reuse and best update beyond the statistics cap", flush=True)
+
+
 def check_wide_eds_tune(f):
     exponent = 110503
     save = f.workflow / "wide-eds.save"
@@ -309,7 +357,7 @@ def check_wide_eds_tune(f):
     assert "512 interleaved lanes" in train_log
     assert profile.exists(), train_log
     saved, = matrix_rows(read_tune(profile)["cpu_stage2"])
-    assert (saved["backend"], saved["eds_lanes"], saved["d"], saved["eds_lane_plan"]) == ("eds-gw", 512, observed["d"], 1)
+    assert (saved["backend"], saved["eds_lanes"], saved["d"]) == ("eds-gw", 512, observed["d"])
     original = profile.read_bytes()
     read_only = f.start("wide_eds_read_only", *flags, "--tune-runtime", 0)
     reused, = f.finish(read_only)
@@ -344,6 +392,7 @@ def main():
         return
     check_backend_tune(f)
     check_eds_lane_policy(f)
+    check_best_at_cap(f)
     check_compact_gw_tree(f)
     original = f.tune.read_bytes()
     cold = f.start("cold_read_only", *f.save_flags(1), "--tune-runtime", 0)
@@ -376,13 +425,13 @@ def main():
     for row in tuned:
         verify_tune(row)
         shape = (row["d"], row["p"], row["fft_length"], row["f_tree_splits"])
-        assert row["repeats"] == min(2, observed[shape]) == 2
+        assert row["repeats"] == min(2, observed[shape])
     print("PASS fixed workload, candidate cycling, phase schema and preserved GPU profile", flush=True)
 
     state = f.tune.read_bytes()
     winner, = f.save_run("read_only", "--tune-runtime", 0)
-    best = min(row["mean_seconds"] for row in tuned)
-    assert winner["d"] in {row["d"] for row in tuned if row["mean_seconds"] == best}
+    best = min(row["best_seconds"] for row in tuned)
+    assert winner["d"] in {row["d"] for row in tuned if row["best_seconds"] == best}
     assert f.tune.read_bytes() == state
     forced, = f.save_run("forced", "--d", 210)
     assert forced["d"] == 210
@@ -406,7 +455,7 @@ def main():
     other_width = old_rows[0].copy()
     for column in ("tested_min", "tested_max"):
         other_width[columns.index(column)] = 126
-    old_budget.write_text(GPU_TOML + '\n[cpu_stage2]\nformat = 3\n' +
+    old_budget.write_text(GPU_TOML + '\n[cpu_stage2]\nformat = 4\n' +
                           f'cpu = {json.dumps(table["cpu"])}\nsupported = {json.dumps(table["supported"])}\n' +
                           'matrix = [\n' + ''.join(f'    {json.dumps(row)},\n'
                                                   for row in [columns, *old_rows, other_width]) + ']\n',
@@ -445,11 +494,11 @@ def main():
         assert len(f.finish(f.start("train_same_d", *flags, "--curves", 2))) == 2
         table = read_tune(joint)["cpu_stage2"]
         cols, *rows = table["matrix"]
-        d_column, split_column, mean_column = map(cols.index, ("d", "f_tree_splits", "mean_seconds"))
+        d_column, split_column, mean_column = map(cols.index, ("d", "f_tree_splits", "best_seconds"))
         assert len(rows) == 2 and rows[0][d_column] == rows[1][d_column]
         assert rows[0][split_column] == 0 and rows[1][split_column] > 0
         rows[0][mean_column], rows[1][mean_column] = 2.0, 1.0
-        joint.write_text('[cpu_stage2]\nformat = 3\n' +
+        joint.write_text('[cpu_stage2]\nformat = 4\n' +
                          f'cpu = {json.dumps(table["cpu"])}\nsupported = {json.dumps(table["supported"])}\n' +
                          'matrix = [\n' + ''.join(f'    {json.dumps(row)},\n' for row in [cols, *rows]) + ']\n',
                          encoding="utf-8")
@@ -479,13 +528,20 @@ def main():
                          encoding="utf-8")
     original_v2 = migration.read_bytes()
     from_v2, = f.save_run("format2_read_only", "--tune-profile", migration, "--tune-runtime", 0)
-    assert from_v2["d"] == winner["d"] and migration.read_bytes() == original_v2
-    f.save_run("format2_migrate_at_cap", "--tune-profile", migration)
+    legacy_winner = min(tuned, key=lambda row: row["mean_seconds"])
+    assert from_v2["d"] == legacy_winner["d"] and migration.read_bytes() == original_v2
+    f.save_run("format2_migrate_at_cap", "--tune-profile", migration, "--tune-runtime-samples", 1)
     migrated = read_tune(migration)
     def order(row):
         return row["cpu"], row["d"], row["f_tree_splits"]
 
-    assert sorted(matrix_rows(migrated.pop("cpu_stage2")), key=order) == sorted([*tuned, other], key=order)
+    converted = sorted(matrix_rows(migrated.pop("cpu_stage2")), key=order)
+    for row, old in zip(converted, sorted([*tuned, other], key=order), strict=True):
+        assert row["best_seconds"] <= old["mean_seconds"]
+        assert {k: v for k, v in row.items() if k not in {"best_seconds", "version", "updated_at"}} == {
+            k: v for k, v in old.items() if k not in {"best_seconds", "version", "updated_at"}}
+        if row["cpu"] == other["cpu"]:
+            assert row["best_seconds"] == old["mean_seconds"]
     assert migrated == tomllib.loads(GPU_TOML)
     assert_aligned_cpu_matrices(migration)
     print("PASS format-2 reuse, capped migration, separate CPUs and aligned new matrices", flush=True)
@@ -509,6 +565,7 @@ def main():
     assert (folder / "local.jsonl").read_bytes() == original
     print("PASS tune path aliases cannot overwrite input files", flush=True)
 
+    state = f.tune.read_bytes()
     shared = out / "concurrent.toml"
     shared.write_text(GPU_TOML + '\n[[cpu_stage2]]\nlegacy = true\n', encoding="utf-8")
     pair = [f.start(f"writer_{i}", *f.save_flags(1), "--skip", i,
@@ -607,7 +664,7 @@ def main():
     assert len({r["b2"] for r in rounded}) > 1 and all(r["b2"] >= B2 for r in rounded)
     assert all(r["stage2-engine"]["requested-B2"] == B2 and
                r["stage2-engine"]["actual-B2"] == r["b2"] for r in rounded)
-    fastest = min(stored, key=lambda row: row["mean_seconds"])
+    fastest = min(stored, key=lambda row: row["best_seconds"])
     reused, = f.save_run("round_read_only", "--b2-round-chain", 1, "--tune-profile", rounded_profile, "--tune-runtime", 0)
     assert (reused["d"], reused["b2"]) == (fastest["d"], fastest["b2"])
 
@@ -689,14 +746,15 @@ def main():
         executable = args.portable_fixture.resolve(strict=True)
         assert subprocess.check_output([executable, "--cpu-thread-layout"], timeout=60).strip() == b"true"
         for path in (queue_tune, shared, migration):
-            serialized = subprocess.check_output([executable, "--roundtrip", path], timeout=60)
-            restored = tomllib.loads(serialized.decode("utf-8"))
+            serialized = subprocess.check_output([executable, "--roundtrip", path], timeout=60,
+                                                 encoding="utf-8")
+            restored = tomllib.loads(serialized)
             current = read_tune(path)
             assert restored["cpu_stage2"] == current["cpu_stage2"]
             if "ntt" in current:
                 assert "ntt" in restored
             if path == shared:
-                path.write_bytes(serialized)
+                path.write_text(serialized, encoding="utf-8", newline="\n")
                 f.save_run("after_gpu_serialization", "--tune-profile", path, "--tune-runtime-samples", 3)
                 after = read_tune(path)
                 assert sum(row["repeats"] for row in matrix_rows(after.pop("cpu_stage2"))) == 3

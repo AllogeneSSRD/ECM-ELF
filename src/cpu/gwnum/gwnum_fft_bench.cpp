@@ -20,6 +20,28 @@ struct Handle {
     ~Handle() { if (ready) gwdone(&gw); }
 };
 
+void configure(gwhandle& gw, uint64_t length, uint32_t threads, uint32_t ordinal) {
+    gwclear_use_benchmarks(&gw);
+    gwset_using_polymult(&gw);
+    gwset_will_error_check(&gw);
+    gwset_minimum_fftlen(&gw, static_cast<unsigned long>(length));
+    gwset_num_threads(&gw, threads);
+    gw.bench_pick_nth_fft = ordinal;
+}
+
+uint64_t next_length(uint64_t exponent, uint64_t minimum_length) noexcept {
+    if (exponent < 64 || exponent > UINT32_MAX || minimum_length > UINT32_MAX) return 0;
+    Handle root;
+    auto& gw = root.gw;
+    gwinit(&gw);
+    root.ready = true;
+    configure(gw, minimum_length, 1, 1);
+    if (gwinfo(&gw, 1.0, 2, static_cast<unsigned long>(exponent), -1) ||
+        gw.bench_pick_nth_fft || gw.ZERO_PADDED_FFT || gw.FFTLEN < minimum_length)
+        return 0;
+    return gw.FFTLEN;
+}
+
 struct Lane {
     Handle clone;
     gwhandle* gw;
@@ -73,12 +95,7 @@ int measure(const ecm_gw_fft_request* r, ecm_gw_fft_sample* sample, char* error,
         auto& gw = root.gw;
         gwinit(&gw);
         root.ready = true;
-        gwclear_use_benchmarks(&gw);
-        gwset_using_polymult(&gw);
-        gwset_will_error_check(&gw);
-        gwset_minimum_fftlen(&gw, static_cast<unsigned long>(r->length));
-        gwset_num_threads(&gw, r->concurrent ? 1 : r->threads);
-        gw.bench_pick_nth_fft = r->ordinal;
+        configure(gw, r->length, r->concurrent ? 1 : r->threads, r->ordinal);
         if (gwsetup(&gw, 1.0, 2, static_cast<unsigned long>(r->exponent), -1) ||
             gw.FFTLEN != r->length || gw.bench_pick_nth_fft || gw.ZERO_PADDED_FFT || gw.GENERAL_MMGW_MOD)
             return 0;
@@ -135,5 +152,8 @@ extern "C" __declspec(dllexport) const ecm_gw_fft_api* ecm_gw_fft_get_api(uint32
         return brand + "/" + std::to_string(CPU_FLAGS);
     }();
     static const ecm_gw_fft_api api{1, sizeof(api), ECM_GW_FFT_BUILD, cpu.c_str(), measure};
+    static const ecm_gw_fft_api_v2 api_v2{
+        {2, sizeof(api_v2), ECM_GW_FFT_BUILD, cpu.c_str(), measure}, next_length};
+    if (abi == 2) return &api_v2.base;
     return abi == api.abi ? &api : nullptr;
 }

@@ -1385,6 +1385,7 @@ extern "C" __declspec(dllexport) void ecm_combined_stage2_worker() {}
 int ecm_stage1_worker(int argc, char** argv, const ecm_stage1_module_request& request) {
 #else
 int main(int argc, char** argv) {
+    ecm_gw_fft_tune::CommandLine tune_arguments(argc, argv);
     const std::string_view stage = argc > 1 ? argv[1] : "";
     if (stage == "stage2") {
         try {
