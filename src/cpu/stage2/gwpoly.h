@@ -29,6 +29,7 @@ using ecm_gw_eds_run_progress_fn = int (*)(const ecm_gw_stage2_request_v6*, uint
 namespace ecm_gwpoly {
 inline constexpr uint64_t max_b2=1000000000000000ull;
 inline constexpr uint64_t eds_default_memory_mib=4096;
+inline constexpr unsigned eds_max_lanes=512;
 inline constexpr int automatic_tree=-1, segmented_tree=-2, compact_full_tree=62, compact_tree=63;
 inline constexpr unsigned max_tune_candidates=16;
 struct Options {

@@ -272,7 +272,6 @@ private:
     float settings_geometry_scale_=0;
     struct LogView {bool raw=false,follow=true,jump=true;};
     std::map<int,LogView> log_views_;
-    std::map<int,unsigned long long> worker_b2_ratios_;
     ui::Stage2TimingHistory stage2_history_;
     std::map<int,ui::AsyncStage2Tune> stage2_tunes_;
     std::map<int,std::string> stage2_engine_ids_;

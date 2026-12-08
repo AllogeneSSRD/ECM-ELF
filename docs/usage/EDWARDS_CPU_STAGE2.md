@@ -96,7 +96,7 @@ ecm_stage2.exe --save ed.save --backend gwpoly --threads 4 --memory-mib 4096 --b
 
 `cpu_tune_candidates` 可在 `[stage2]` 或 `[worker.N]` 设为 1–16，默认每个后端最多 5 个计划。设为 1 时两个后端各保留一项。`gwpoly` 在实际 FFT 和内存预算下比较 D 与 F 树方案。ABI 5 可给同 D 的低内存分段方案和能减少 G 块的较大 D 分段方案预留名额。`cpu_tune_dense_d` 控制乘积树是否扩展 D 搜索。`eds-gw` 比较平方自由轮的 D 和 polymult 长度，逐项预检系数 FFT、交错行宽与源频谱缓存。
 
-先轮流补足各候选的重复次数，再采用平均整曲线用时最短的合格计划。相同 D 的完整树和分段树分别累计样本。ABI 6 可用 `[cpu_gwnum_fft]` 中同 CPU、同库和同 P/E、SMT 拓扑的并发样本选出 FFT 布局，候选数允许时保留默认 FFT 计划作整曲线对照。试用候选遇到算术或分配失败时，本进程移除该 D、树布局和 FFT 的组合并重试该条曲线，重试不计入观测。调优耗用正常的无因子曲线，候选越多，填满各自样本需要的曲线越多。[GWNUM 显式基准](TUNE.md#gwnum-系数-fft-调优)
+先轮流补足各候选的重复次数，再采用平均整曲线用时最短的合格计划。相同 D 的完整树和分段树分别累计样本。ABI 6 可用 `[cpu_gwnum_fft]` 中同 CPU、同库和同 P/E、SMT 拓扑的并发样本选出 FFT 布局，候选数允许时保留默认 FFT 计划作整曲线对照。试用候选遇到算术或分配失败时，本进程移除该 D、树布局和 FFT 的组合并重试该条曲线，重试不计入观测。启用 B2 取整时，重试需为当前模数和请求边界选到另一项已通过预检的计划。调优耗用正常的无因子曲线，候选越多，填满各自样本需要的曲线越多。[GWNUM 显式基准](TUNE.md#gwnum-系数-fft-调优)
 
 ```toml
 config_version = 4
@@ -117,6 +117,8 @@ tune_runtime_sample_limit = 10
 命令行可用 `--cpu-tune-candidates N` 和 `--cpu-tune-dense-d 0|1` 覆盖。固定 `--backend gwpoly --d D` 后，ABI 5 支持 `--f-tree-splits 0` 强制完整树、用 1…61 固定顶部分裂次数、用 `segmented` 在分段方案中选择。紧凑布局可以显式指定 `compact`（半块分母）或 `compact-full`（整块分母）。`auto` 先尝试完整树。支持紧凑布局的宽系数在至少三个线程时，优先尝试保留两层原生系数的分段树，其次尝试紧凑整块。其余情况依次尝试普通分段和紧凑布局。紧凑布局要求支持原生循环梅森系数变换且 FFT 长度至少 65536。GW 值至少 8 MiB 时 P 下限为 32，其余形状为 128。ABI 和 tune 用 `f_tree_splits=63` 标记半块，`62` 标记整块。[F 树预算与性能对照](../performance/STAGE2.md#cpu-stage2-的-f-树预算与-d-选型)
 
 原生循环梅森系数 FFT 达到 1,048,576 点且预算允许整块分母时，可直接用射影 giant 坐标构造 G 多项式。主循环累计 G 的首项分母积，并在叶值 GCD 时一起检查。遇到非单位时重走仿射路径，沿用其因子定位和饱和处理。预算允许时，各线程交错生成 giant 点，让每条点链用上一块的最后两点续算。调试日志 `gwpoly-giant` 记录实际启用状态。[多项式主循环](../../src/cpu/stage2/gwpoly.cpp)
+
+并行仿射批归一化会检查各线程的算术状态。若某批只能得到整模数而另一批找到真因子，则报告真因子。若出现算术错误或收到停止信号，当前曲线按失败或中断处理。
 
 紧凑整块计划按各阶段同时存活的系数行计算峰值。每个 GW 系数槽为 8–10 MiB 且 P≤120 时，工作区按每线程 32 个槽计算，至少为 64 个槽。射影路径在完整块足够多且预算容许时预转置 F 和倒数多项式。整块折叠复用预转置结果，短尾使用原系数。日志 `gwpoly-fold-preprocess` 记录启用及准备耗时，`planned_mib` 包含预转置副本和跨块点链占用。[宽位对照与内存实测](../performance/CPU_GWPOLY_STAGE2.md#1956m-位原生梅森模数4t--8-gib)
 
@@ -166,6 +168,8 @@ stage2_cpu_threads = 2
 
 Edwards CPU 队列在 `--b2`、任务 B2、配置 `b2` 和 `b2_ratio` 都为零或缺省时，按任务存档中的 B1 自动规划，日志显示 `B2_source=auto`。默认范围是 `100×B1` 到 `min(1e14, 1,000,000×B1, 后端上限)`，可在当前 worker 的配置中用 `auto_min_b2` 和 `auto_max_b2` 调整。CPU `backend=auto` 分别搜索 GWNUM 和 EDS-GW 的端点，用同一目标因子和 Stage 1 成本比较预计总耗时。目标因子大小按存档 B1 和模数位宽推算。联合程序优先用当前 worker 生效的 Edwards Stage 1 吞吐记录，缺样时采用 CPU 短测投影。显式指定后端时只搜索该后端，libecm 或缺少预检接口时采用区间下限。队列以选中的后端和已准入的几何继续算实际存档。直接 `--save` 的 B2 来源仍是 CLI 或配置。 [逐档预规划算法](../architecture/AUTO_B2.md#曲线开始前预规划)
 
+`cpu_affinity = "none"` 或无法取得线程拓扑时，Auto B2、B2 取整和实测耗时校正仍可运行。按具体 CPU 拓扑匹配的整曲线调优记录仅在线程拓扑可用时读写。
+
 首次启动和断点续跑都会先校验 CPU 队列选中的全部存档记录及校验和，再恢复完成位置。每条曲线开跑前复核对应的存档行，随后才用该曲线的 sigma 构造 $A_{24}$。已完成的记录和存档中的因子记录跳过构造。如果当前曲线退化，worker 会报告存档行号并保留队列和此前已提交的进度。
 
 启用曲线级日志或 GUI 事件时，`cpu-auto-b2` 会写入 worker 日志与配置的日志文件，记录搜索范围、目标因子位数、两个后端各自的最优 B2 和预计总耗时，以及胜出方案的几何与耗时来源。`stage2_plan` 显示预检选中的 D，`stage2_execution_plan` 显示实际执行的 D 和 GWNUM 的 P 或 EDS-GW 的 L。当搜索范围为 `100×B1` 到 `1,000,000×B1` 时，`1,000×B1` 是九个对数网格点之一。
@@ -194,7 +198,7 @@ GW 后端直接使用保存的 x 和 a24；libecm 设置 A、保存的 x 和 `B1
 
 `--backend eds-gw` 使用同一个 EDS 轮筛，在 GWNUM 工作区完成种子、递推与 `polymult`。同目录的 Windows x64 `gwnum.dll` 提供 EDS-BGS v1 计算入口及 v2 调优入口，可用 `tools/build/build_gwnum_local.ps1 -Stage2` 构建。显式 EDS-GW 的默认预算为 **4096 MiB**，可用 `cpu_memory_mib` 或 `--memory-mib` 指定。它支持 CPU 队列，显式 `--save` 运行保留内部对照输出。`--gw-check` 用 GMP 核对每个中间乘积的保留系数样本。JSONL 记录 `polymult-length`、`fft-length`、`fft-count`、`spectrum-reuses`、`max-roundoff` 与预算估算。该后端的 `ntt-length` 和 `rns-primes` 为 0。[混合后端验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
 
-`--threads` 供 `polymult` 和标量 helper 共用。规模合适的锁步链、乘积归约和系数缩放由 helper 执行。长区间的宽位移位在预算内以交错递推连续生成 Toeplitz 核。每次卷积沿用递推状态和尚未用于下一块的逆元。日志中的 `EDS GWNUM helpers` 记录并行批次、耗时和非单位触发的串行回放次数。 [宽位性能对照](../performance/STAGE2.md#prime95-乘积树与-eds-至-500k-位)
+`--threads` 供 `polymult` 和标量 helper 共用。规模合适的锁步链、乘积归约和系数缩放由 helper 执行。长区间的宽位移位在预算内以交错递推连续生成 Toeplitz 核。每次卷积沿用递推状态和尚未用于下一块的逆元。共享求逆成功后，若当前卷积块能容纳该批输出且逆元槽位各不相同，回代、递推和核生成共用一次线程派发。EDS-GW 按计划允许的卷积长度范围估算最大的 polymult 临时区，因为较短的 FFT 可能为每个 helper 单独分配缓冲。512 路计划可写入 CPU Stage2 调优文件并在同条件下复用。日志中的 `EDS GWNUM helpers` 记录并行批次、耗时和非单位触发的串行回放次数。 [宽位性能对照](../performance/STAGE2.md#prime95-乘积树与-eds-至-500k-位)
 
 EDS 和 EDS-GW 报告 home window、giant steps 和最终 GCD。控制台用 `--log-level batches` 显示各阶段的批次、耗时和剩余时间。GUI 自动订阅批次并在 worker 详情第二行显示实际选用的 backend。EDS-GW 的运行中进度由新版 `gwnum.dll` 的 v3 入口提供。
 

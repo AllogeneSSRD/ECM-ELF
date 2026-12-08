@@ -336,7 +336,7 @@ std::string result(const Options &o,const SavedCurve &r,const mpz_t n,const mpz_
 // In queue mode the first stop drains an admitted curve, matching the GPU owner.
 int abort_queue_curve(){s2prod::poll_inherited_stop();return s2prod::stop_requests>1;}
 struct TuneObservation {
-    ecm_cpu_tune::Key key;
+    std::optional<ecm_cpu_tune::Key> key;
     ecm_cpu_tune::Candidate plan;
     double seconds = 0;
     double stage1_seconds = 0, raw_forecast = 0, adjustment = 0;
@@ -580,9 +580,9 @@ struct CurveProgress {
 };
 
 void persist_tune(const Options &o,const std::optional<TuneObservation> &pending) {
-    if(!pending)return;
+    if(!pending || !pending->key)return;
     try {
-        ecm_cpu_tune::observe(o.tune_profile,pending->key,pending->plan,pending->seconds,o.tune_sample_limit);
+        ecm_cpu_tune::observe(o.tune_profile,*pending->key,pending->plan,pending->seconds,o.tune_sample_limit);
     } catch(const std::exception &error) {
         std::cerr<<"cpu-stage2-tune: cannot save observation: "<<error.what()<<'\n';
     }
@@ -728,25 +728,32 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                 } catch(const std::exception &error) {
                     if(cancel())return false;
                     if(!observation && gw.fft_layouts.empty())throw;
-                    if(observation){tune.reject(observation->plan);observation.reset();}
+                    const auto rejected=std::move(observation);
+                    observation.reset();
+                    if(rejected)tune.reject(rejected->plan);
                     progress.plan.stage2_seconds=0;
                     progress.plan.required_bytes=0;
-                    if(!gw.fft_layouts.empty()){
+                    const bool tuned_fft=!gw.fft_layouts.empty();
+                    if(tuned_fft){
                         std::cerr<<"gwnum_fft: retrying with the default FFT: "<<error.what()<<'\n';
                         gw.fft_layouts.clear();
-                        gw.d=o.d;gw.f_tree_splits=o.f_tree_splits;
-                        if(o.round_b2){
-                            TunePlans fallback;
-                            const auto& plans=fallback.get(r,n.v,o.b2,gw,o);
-                            if(plans.empty())throw;
-                            apply_plan(plans.front());
-                        }
                     }else{
                         std::cerr<<"gwpoly-tune: D="<<gw.d<<" failed, retrying automatic D: "<<error.what()<<'\n';
-                        if(o.round_b2){
-                            if(tune.candidates.empty())throw;
-                            apply_plan(tune.candidates.front());
-                        }else {gw.d=0;gw.f_tree_splits=ecm_gwpoly::automatic_tree;}
+                    }
+                    gw.d=o.d;gw.f_tree_splits=o.f_tree_splits;
+                    if(o.round_b2){
+                        // Auto B2 preflight has its own search cache. Rebuild
+                        // alternatives for this curve if execution used its plan.
+                        TunePlans fallback;
+                        const bool fresh=tuned_fft || prepared.has_value();
+                        if(prepared)gw.tune_candidate_limit=std::max(2u,gw.tune_candidate_limit);
+                        const auto& plans=(fresh?fallback:tune).get(r,n.v,o.b2,gw,o);
+                        const auto next=std::find_if(plans.begin(),plans.end(),[&](const auto& p){
+                            return !rejected || p.d!=rejected->plan.d || p.actual_b2!=rejected->plan.actual_b2 ||
+                                p.f_tree_splits!=rejected->plan.f_tree_splits || p.fft_layout!=rejected->plan.fft_layout;
+                        });
+                        if(next==plans.end())throw;
+                        apply_plan(*next);
                     }
                     stats={};
                     progress.plan.d=gw.d;
@@ -781,18 +788,27 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
             }else if(selected.backend=="eds-gw") {
                 auto gw=arithmetic_options(o,cancel);
                 const bool eds_round=o.round_b2 && (prepared || o.backend=="eds-gw");
+                const bool use_profile=profile_available(o);
                 std::optional<TuneObservation> observation=auto_choice;
-                if(!observation && ecm_gwpoly::eds_tuning_available() && (o.round_b2 || profile_available(o))) {
+                if(!observation && ecm_gwpoly::eds_tuning_available() && (o.round_b2 || use_profile)) {
                     try {
                         const auto& plans=tune.get_eds(r,n.v,lower,o.b2,gw,o.round_b2?o.round_limit:0);
-                        const auto key=tune_key(o,n.v,lower,o.b2);
+                        std::optional<ecm_cpu_tune::Key> key;
+                        std::optional<size_t> index;
                         double measured=0;
-                        auto index=ecm_cpu_tune::select(o.tune_profile,key,plans,o.tune_min_repeats,o.tune_runtime,&measured);
+                        if(use_profile){
+                            key=tune_key(o,n.v,lower,o.b2);
+                            index=ecm_cpu_tune::select(o.tune_profile,*key,plans,o.tune_min_repeats,o.tune_runtime,&measured);
+                        }
                         if(o.round_b2 && !index) {
                             if(plans.empty())throw std::runtime_error("No admitted EDS-GW endpoint within the B2 limit");
                             index=0;
                         }
-                        if(index)observation=TuneObservation{tune_key(o,n.v,lower,plans[*index].actual_b2),plans[*index],measured};
+                        if(index){
+                            const auto& plan=plans[*index];
+                            if(key)key->b2=plan.actual_b2;
+                            observation=TuneObservation{std::move(key),plan,measured};
+                        }
                     } catch(const std::exception& error) {
                         if(cancel())return false;
                         if(o.round_b2)throw;
@@ -1475,7 +1491,9 @@ uint64_t resolve_queue_b2(const Options& cpu,s2prod::Options& task,const s2prod:
     const auto& best=selection.winner();
     if(!best.requested)throw std::runtime_error(selection.unavailable.empty()?"no admitted CPU Auto B2 plan":selection.unavailable);
     const auto lower=o.b2_min?o.b2_min:record.b1;
-    prepared=TuneObservation{tune_key(o,n.v,lower,best.plan.actual_b2),best.plan,best.seconds,
+    std::optional<ecm_cpu_tune::Key> key;
+    if(profile_available(o))key=tune_key(o,n.v,lower,best.plan.actual_b2);
+    prepared=TuneObservation{std::move(key),best.plan,best.seconds,
                              stage1,best.raw_forecast,best.adjustment};
     if(cpu.gui || stage2_log::enabled(stage2_log::curve)) {
         std::ostringstream message;

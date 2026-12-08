@@ -222,12 +222,14 @@ void store_shared_curve(const fs::path& progress,const std::string& submission,c
     const auto status=body.get("status").text();
     if((status!="NF" && status!="F") || body.get("curves").text()!="1")
         throw std::runtime_error("invalid Stage2 curve result");
+    // Deferred Stage 1 construction can find a factor before any Stage 2 work.
+    const bool stage1_factor=status=="F" && body.get("stage").text()=="1";
+    const auto lower=!stage1_factor && body.has("b2-min")?u64(body.get("b2-min").text(),"B2min"):record.b1;
+    const auto upper=stage1_factor?record.b1:u64(body.get("b2").text(),"B2");
     const auto report=body.dump();
     const ecm_io::FileLock lock(progress.u8string());
     auto ledger=ecm_handoff::Ledger::read(progress);
     auto& rows=ledger.curves[record.n];
-    const auto lower=body.has("b2-min")?u64(body.get("b2-min").text(),"B2min"):record.b1;
-    const auto upper=u64(body.get("b2").text(),"B2");
     if(!rows.emplace(record.index,ecm_handoff::CurveResult{record.hash,lower,upper,report}).second)
         throw std::runtime_error("duplicate committed Stage2 curve "+std::to_string(record.index));
     if(status=="F")
@@ -239,36 +241,44 @@ void store_shared_curve(const fs::path& progress,const std::string& submission,c
 
 std::string shared_nf(const ecm_handoff::Ledger& ledger,const std::vector<Record>& plan,
                       const EcmStage2Task& task) {
+    using ecm_results::json::Value;
     struct Aggregate {
         uint64_t lower,upper,b1,count;
-        std::string latest;
+        bool scalar;
+        Value latest;
     };
     std::vector<Aggregate> aggregates;
     for(const auto& record:plan) {
         if(ledger.cancelled(record.n,record.index))continue;
         const auto& result=ledger.curves.at(record.n).at(record.index);
-        if(ecm_results::json::parse(result.report).get("status").text()!="NF")continue;
+        auto row=ecm_results::json::parse(result.report);
+        if(row.get("status").text()!="NF")continue;
+        const bool scalar=!row.has("b2-min");
         const auto compatible=[&](const Aggregate& a) {
             return (std::max)(a.lower,result.b2_min)<(std::min)(a.upper,result.b2);
         };
         auto same=std::find_if(aggregates.begin(),aggregates.end(),compatible);
         if(same==aggregates.end())
-            aggregates.push_back({result.b2_min,result.b2,record.b1,1,result.report});
+            aggregates.push_back({result.b2_min,result.b2,record.b1,1,scalar,std::move(row)});
         else {
             same->lower=(std::max)(same->lower,result.b2_min);
             same->upper=(std::min)(same->upper,result.b2);
             ++same->count;
-            same->latest=result.report;
+            same->scalar=same->scalar && scalar;
+            same->latest=std::move(row);
         }
     }
     std::string reports;
-    for(const auto& a:aggregates) {
-        auto report=ecm_results::json::parse(a.latest);
-        report.set("b2",ecm_results::json::Value::number(std::to_string(a.upper)));
-        if(a.lower!=a.b1 || report.has("b2-min"))
-            report.set("b2-min",ecm_results::json::Value::number(std::to_string(a.lower)));
-        if(!task.aid.empty())report.set("aid",ecm_results::json::parse(json_string(task.aid)));
-        reports+=ecm_results::aggregate_nf(report.dump(),a.count)+'\n';
+    for(auto& batch:aggregates) {
+        // Scalar tasks report the last NF curve's B2 in save order.
+        // Explicit intervals still report only the common coverage.
+        if(!batch.scalar) {
+            batch.latest.set("b2",Value::number(std::to_string(batch.upper)));
+            if(batch.lower!=batch.b1 || batch.latest.has("b2-min"))
+                batch.latest.set("b2-min",Value::number(std::to_string(batch.lower)));
+        }
+        if(!task.aid.empty())batch.latest.set("aid",Value::string(task.aid));
+        reports+=ecm_results::aggregate_nf(batch.latest.dump(),batch.count)+'\n';
     }
     return reports;
 }

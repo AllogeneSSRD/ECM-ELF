@@ -98,7 +98,9 @@ curves、d、poly-size、stage2-fft-length、status、stage、user、computer、
 
 CPU、CUDA 和 OpenCL 的 worktodo 与 `--save` 使用同一发布流程。任务 ckpt 保存已完成曲线、NF 去重键、完整因子行、最终 NF 和待确认的追加状态。逐曲线 JSONL 可用于诊断，恢复使用原始 Stage1 save 和 ckpt。
 
-验证通过的因子先写入 ckpt，随后单独发布一行 F，固定 `curves=1` 并保留 σ。任务完成后，所有唯一 NF 曲线汇总成一行。标量 B2 任务使用最后计入的曲线的 B2、D、P。区间任务使用最小实际 B2 对应的曲线，汇总只声明所有已计入曲线共同覆盖的区间。队列更新 finished 和 worktodo 后清理 ckpt。`--save` 保留完成 ckpt，使相同命令重试可直接确认成功。要有意重算，指定新的 `--submission` 路径或移走该直接任务的完成 ckpt。 [Stage2 恢复与发布](../architecture/CHECKPOINT.md#73-恢复与发布)
+验证通过的因子先写入 ckpt，随后单独发布一行 F，固定 `curves=1` 并保留 σ。标量 B2 任务完成后，所有唯一 NF 曲线汇总成一行。汇总使用存档顺序中最后一条计入的 NF 曲线的实际 B2、D 和 P，逐曲线实际界限保存在回执中。显式区间汇总按共同覆盖发布。共享队列更新 finished 和 worktodo 后保留账本及发布确认。`--save` 保留完成 ckpt，使相同命令重试可直接确认成功。要有意重算，指定新的 `--submission` 路径或移走该直接任务的完成 ckpt。 [Stage2 恢复与发布](../architecture/CHECKPOINT.md#73-恢复与发布)
+
+CPU 队列读档后延迟重建曲线。如果构造曲线时找到 Stage1 因子，账本用 B1 同时记录该条曲线的两个界限，提交行依照 Stage1 格式省略 B2 字段。恢复时沿用已登记的因子结果。
 
 ### Stage1 整批发布
 

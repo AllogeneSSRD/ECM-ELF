@@ -4,6 +4,7 @@ namespace gw_eds_core {
 using mpres_t = gwnum[1];
 using eds_ref = gwnum*;
 using spv_size_t = size_t;
+constexpr size_t helper_scratch_size = 4;
 
 struct eds_modulus {
     mpz_srcptr orig_modulus;
@@ -12,13 +13,16 @@ struct eds_modulus {
     size_t final_lanes = 0;
     bool final_cache = false;
     bool compact_final_rows = false;
+    bool tile_last_home = false;
     size_t preferred_length = 0;
     std::vector<std::pair<double, int64_t>>* ranked_wheels = nullptr;
+    unsigned planned_threads = 1;
     Context* context = nullptr;
     gwhandle* arithmetic = nullptr;
     bool speculative = false;
     const void* plan = nullptr;
     gwnum scratch = nullptr, zero = nullptr;
+    gwarray helper_scratch = nullptr;
     Integer value;
     std::vector<uint32_t> binary;
     size_t parallel_chains = 0, parallel_vectors = 0, chain_replays = 0;
@@ -248,7 +252,7 @@ static int run_ranges(eds_t* parent, size_t count, size_t min_chunk, bool chains
                     modulus.zero=parent.mod->zero;
                     modulus.speculative=chains;
                     if (chains) modulus.binary.resize(parent.mod->binary.size());
-                    Array local(gw,chains?4:3);
+                    auto local=parent.mod->helper_scratch+i*helper_scratch_size;
                     if (chains) modulus.scratch=local[3];
                     eds_t worker{};
                     worker.mod=&modulus;
@@ -339,6 +343,16 @@ void validate_eds(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
         throw std::invalid_argument("Invalid GWNUM EDS input");
 }
 
+uint64_t max_polymult_scratch(pmhandle& pm,size_t cap) {
+    // A shorter transform can use a private buffer per helper while a
+    // longer transform shares a buffer. Budget the peak across lengths.
+    uint64_t peak=0;
+    for(size_t length=gw_eds_core::middle_length(1);length<=cap;
+        length=gw_eds_core::middle_length(length+1))
+        peak=std::max(peak,polymult_mem_required(&pm,length,length,POLYMULT_CIRCULAR));
+    return peak;
+}
+
 struct EdsWorkspace {
     gw_eds_core::eds_modulus mod;
     gw_eds_core::eds_plan_t plan{};
@@ -356,6 +370,7 @@ struct EdsWorkspace {
         set_u64(hi.v,upper);
         mod.preferred_length=static_cast<size_t>(o.eds_length);
         mod.ranked_wheels=wheels;
+        mod.planned_threads=o.threads;
         // The first pass bounds the coefficient FFT safety margin. Replan using
         // the library's actual coefficient and scratch sizes before allocating.
         const auto d=static_cast<long>(o.d);
@@ -368,23 +383,52 @@ struct EdsWorkspace {
         const auto phi_cap=static_cast<unsigned long>(std::min<double>(cap,
             std::max<double>(plan.phi,budget/mod.residue_bytes/7.0)));
         context=std::make_unique<Context>(n,factor,o,gwstats,cap,false,phi_cap);
-        auto& ctx=*context;
+        if (!fit_layout(*context,d,cap,phi_cap,mod.preferred_length))
+            throw std::runtime_error("GWNUM EDS has no plan within the memory budget");
+
+        // The first layout reserves capacity for other wheels that can win
+        // the memory-based replan. The selected wheel needs only its own
+        // coefficient count and polynomial FFT length.
+        const auto exact_cap=std::max(plan.l,plan.lb);
+        const auto exact_phi=static_cast<unsigned long>(plan.phi);
+        if (exact_cap<cap || exact_phi<phi_cap) {
+            Stats exact_stats{};
+            Context preflight(n,factor,o,exact_stats,exact_cap,true,exact_phi);
+            if (exact_stats.fft_length<gwstats.fft_length) {
+                const auto original_stats=gwstats;
+                auto exact=std::make_unique<Context>(n,factor,o,gwstats,exact_cap,false,exact_phi);
+                if (fit_layout(*exact,static_cast<long>(plan.D),exact_cap,exact_phi,plan.l))
+                    context=std::move(exact);
+                else
+                    gwstats=original_stats;
+            }
+        }
+        mod.plan=&plan;
+    }
+
+    bool fit_layout(Context& ctx,long d,size_t cap,unsigned long phi_cap,size_t length) {
+        gw_eds_core::eds_modulus layout{mod.orig_modulus,
+            static_cast<double>(gwnum_size(&ctx.gw))+sizeof(gwnum)};
+        layout.preferred_length=length;
+        layout.planned_threads=ctx.o.threads;
+        const int flags=ctx.pm.cpu_flags;
+        const unsigned lanes=(flags&CPU_AVX512F)?8:(flags&CPU_AVX)?4:(flags&CPU_SSE2)?2:1;
+        layout.spectrum_bytes=static_cast<double>(ctx.pm.num_lines)*lanes*2*sizeof(double);
+        const auto scratch=max_polymult_scratch(ctx.pm,cap);
+        // In 31.6 the FFT term in the scratch estimate counts doubles.
+        const auto threads=ctx.o.threads;
+        const auto overhead=static_cast<double>(gwmemused(&ctx.gw))+sizeof(double)*static_cast<double>(scratch)
+                            +(threads>1?24.0*threads*layout.residue_bytes:0.0);
+        if (overhead>=budget || eds_plan(&plan,&layout,lo.v,hi.v,d,budget-overhead,
+                                        static_cast<unsigned long>(cap),0,phi_cap,0))
+            return false;
+        fixed=overhead;
         mod.context=&ctx;
         mod.arithmetic=&ctx.gw;
         mod.binary.resize(ctx.binary.size());
-        mod.residue_bytes=static_cast<double>(gwnum_size(&ctx.gw))+sizeof(gwnum);
-        const int flags=ctx.pm.cpu_flags;
-        const unsigned lanes=(flags&CPU_AVX512F)?8:(flags&CPU_AVX)?4:(flags&CPU_SSE2)?2:1;
-        mod.spectrum_bytes=static_cast<double>(ctx.pm.num_lines)*lanes*2*sizeof(double);
-        // All middle products fit a transform of at most cap, including wrap.
-        const auto scratch=polymult_mem_required(&ctx.pm,cap,cap,POLYMULT_CIRCULAR);
-        // In 31.6 the FFT term in the scratch estimate counts doubles.
-        fixed=static_cast<double>(gwmemused(&ctx.gw))+sizeof(double)*static_cast<double>(scratch)
-                           + (o.threads>1?24.0*o.threads*mod.residue_bytes:0.0);
-        if (fixed>=budget || eds_plan(&plan,&mod,lo.v,hi.v,d,budget-fixed,
-                                      static_cast<unsigned long>(cap),0,phi_cap,0))
-            throw std::runtime_error("GWNUM EDS has no plan within the memory budget");
-        mod.plan=&plan;
+        mod.residue_bytes=layout.residue_bytes;
+        mod.spectrum_bytes=layout.spectrum_bytes;
+        return true;
     }
 
     ecm_gw_eds_tune_plan describe(uint64_t bits) const {
@@ -464,6 +508,11 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     auto& mod=execution.mod;
     auto& gwstats=execution.gwstats;
     auto values=Array(ctx.gw,5);
+    // Helper launches are synchronous. The same disjoint slots can serve
+    // each vector pass without allocating and freeing coefficient pages.
+    const auto helper_count=ctx.pm.max_num_threads;
+    Array helper_scratch(ctx.gw,helper_count>1?helper_scratch_size*helper_count:0);
+    mod.helper_scratch=helper_scratch.v;
     mod.scratch=values[3];
     mod.zero=values[4];
     u64togw(&ctx.gw,0,mod.zero);

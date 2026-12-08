@@ -341,12 +341,26 @@ inline std::string stage2_memory_text(const ecmgui::Stage2Memory& memory,bool zh
     const auto budget=memory.budget_bytes?(*memory.budget_bytes?mib(*memory.budget_bytes):"∞"):"--";
     return "  |  "+std::string(text(key,zh))+" "+used+" / "+budget+" MiB";
 }
+inline std::string stage2_estimate_line(const ecmgui::Stage2Curve& curve,bool zh) {
+    return ecmgui::format_stage2_estimate(curve)+stage2_memory_text(curve.memory,zh);
+}
+inline std::string stage2_bounds(const ecmgui::Stage2Curve& curve) {
+    const auto bound=[](unsigned long long n){return n?ecmgui::format_bound(n):std::string("--");};
+    std::string ratio="--";
+    if(curve.b1 && curve.b2) {
+        if(curve.b2%curve.b1==0)ratio=std::to_string(curve.b2/curve.b1);
+        else {
+            char value[32];
+            std::snprintf(value,sizeof(value),"%.2f",static_cast<double>(curve.b2)/curve.b1);
+            ratio=value;
+        }
+    }
+    return "B1="+bound(curve.b1)+"  B2="+ratio+"*B1="+bound(curve.b2);
+}
 inline std::string stage2_shape(const ecmgui::Stage2Curve& s) {
     if(!s.valid)return {};
     const auto value=[](unsigned long long n){return n?std::to_string(n):std::string("--");};
-    const auto bound=[](unsigned long long n){return n?ecmgui::format_bound(n):std::string("--");};
-    return "B1="+bound(s.b1)+"  B2="+bound(s.b2)+"  S="+value(s.bits)+" bits  D="+value(s.d)+"  P="+value(s.p)+
-        stage2_memory_text(s.memory,false);
+    return stage2_bounds(s)+"  S="+value(s.bits)+" bits  D="+value(s.d)+"  P="+value(s.p);
 }
 inline std::string worker_shape(const ecmgui::WorkerView& worker) {
     return worker.stage2?stage2_shape(worker.stage2_status):std::string{};
@@ -362,20 +376,14 @@ inline std::string stage2_phase_name(const ecmgui::Stage2Curve& s,bool zh){
     if(s.phase=="complete")return text("stage2.phase.ended",zh);
     return s.phase.empty()?std::string(text("waiting_for_progress",zh)):s.phase;
 }
-inline std::string stage2_construction(const ecmgui::Stage2Curve& s,unsigned long long ratio,bool zh){
+inline std::string stage2_construction(const ecmgui::Stage2Curve& s,bool zh){
     const bool mont=s.curve_model=="mont"||s.curve_model=="montgomery";
     const bool ed=s.curve_model=="ed"||s.curve_model=="edwards";
     std::string line=!s.valid?text("worker.curve_unknown",zh):mont?text("worker.curve_montgomery",zh):ed?text("worker.curve_edwards",zh):s.curve_model;
     if(s.valid&&mont&&s.param>=0)line+=" param="+std::to_string(s.param);
     const auto value=[](unsigned long long n){return n?std::to_string(n):std::string("--");};
-    line+="  B1="+(s.b1?ecmgui::format_bound(s.b1):"--")+"  B2=";
-    if(ratio&&s.b1&&s.b2&&s.b1<=std::numeric_limits<unsigned long long>::max()/ratio&&s.b1*ratio==s.b2)line+=std::to_string(ratio)+"*B1=";
-    line+=(s.b2?ecmgui::format_bound(s.b2):"--")+"  sigma="+value(s.sigma)+"  D="+value(s.d)+"  P="+value(s.p);
-    line+=stage2_memory_text(s.memory,zh);
+    line+="  "+stage2_bounds(s)+"  sigma="+value(s.sigma)+"  D="+value(s.d)+"  P="+value(s.p);
     return line;
-}
-inline std::string worker_construction(const ecmgui::WorkerView& worker,unsigned long long ratio,bool zh){
-    return stage2_construction(worker.stage2_status,ratio,zh);
 }
 inline std::string stage2_curve_label(const ecmgui::Stage2Curve& s,bool zh) {
     char label[100];std::snprintf(label,sizeof(label),text("stage2.curve_identity",zh),s.current,s.total);

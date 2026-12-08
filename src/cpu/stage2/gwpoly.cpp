@@ -172,9 +172,10 @@ struct Context {
         std::snprintf(stats.polymult_isa,sizeof(stats.polymult_isa),"%s",isa);
     }
     ~Context(){if(pmready)polymult_done(&pm);for(auto &plan:plans)std::free(plan.second);if(ready)gwdone(&gw);}
-    Context(Context &parent,mpz_t f,Stats &s):o(parent.o),stats(s),n(parent.n),factor(f){
+    Context(Context &parent,mpz_t f,Stats &s)
+        :o(parent.o),stats(s),n(parent.n),factor(f),binary(parent.binary.size()){
         if(gwclone(&gw,&parent.gw))throw std::runtime_error("Cannot clone GWNUM arithmetic context");
-        ready=true;binary.resize(parent.binary.size());
+        ready=true;
         stats.fft_length=parent.stats.fft_length;
         polymult_init(&pm,&gw);pmready=true;
         polymult_set_cpu_flags(&pm,parent.pm.cpu_flags);polymult_set_max_num_threads(&pm,1);
@@ -611,13 +612,27 @@ template<class Function> void parallel_points(Context &parent,size_t count,Funct
     try{for(size_t i=1;i<threads;++i)jobs.emplace_back(execute,i);}
     catch(...){for(auto &job:jobs)job.join();throw;}
     execute(0);for(auto &job:jobs)job.join();
+    Worker *hit=nullptr;
+    std::exception_ptr saturated,failure;
     for(auto &worker:workers){
+        // GWNUM 31.6 merges only the outer handle. In MMGW mode the maximum
+        // roundoff lives in the cyclic and negacyclic child handles.
+        if(parent.gw.GENERAL_MMGW_MOD)
+            parent.stats.max_roundoff=std::max(parent.stats.max_roundoff,gw_get_maxerr(&worker->context.gw));
         gwclone_merge_stats(&parent.gw,&worker->context.gw);
         parent.stats.polymults+=worker->stats.polymults;
         parent.giant_timing.merge(worker->context.giant_timing);
-        if(worker->error){mpz_set(parent.factor,worker->factor.v);std::rethrow_exception(worker->error);}
+        if(!worker->error)continue;
+        try{std::rethrow_exception(worker->error);}
+        catch(const Hit &){if(!hit)hit=worker.get();}
+        catch(const Saturated &){if(!saturated)saturated=worker->error;}
+        catch(...){if(!failure)failure=worker->error;}
     }
+    // A saturated lane may still have a proper divisor in a different lane.
+    if(failure)std::rethrow_exception(failure);
     parent.check("parallel worker merge");
+    if(hit){mpz_set(parent.factor,hit->factor.v);throw Hit{};}
+    if(saturated)std::rethrow_exception(saturated);
 }
 constexpr size_t batched_tree_jobs=128;
 constexpr size_t parallel_tree_min_fft=12288;
@@ -1161,13 +1176,14 @@ double wheel_cost(uint64_t d,uint64_t b1,uint64_t b2,double bytes,uint64_t budge
         return wide_wheel_cost(p,giant_range(b1,(b2+d/2)/d,d,p),plan,bytes,budget,threads);
     const double levels=std::ceil(std::log2(double(p)));
     double giants=double(b2)/d;
-    if(bytes>=512*1024 && threads>=3){
+    if(bytes>=sizeof(double)*parallel_tree_min_fft && threads>=3){
         const auto count=giant_range(b1,(b2+d/2)/d,d,p).size();
         // Wide batches pay for a GMP inverse plus fresh point seeds and folds.
         // At million-point lengths a half block needs two full-size inversions,
         // while the projective whole block needs neither.
         const auto saved_inverse_layout=packed_bytes && bytes>=8*1048576;
-        const auto block_cost=saved_inverse_layout && plan.giant_batch(p)!=p?640.0:160.0;
+        const auto block_cost=bytes<512*1024?256.0:
+            saved_inverse_layout && plan.giant_batch(p)!=p?640.0:160.0;
         giants=double(count)+block_cost*((count+p-1)/p);
     }
     return (plan.rebuild?8:6)*p*levels+(giants+p)*(levels+8);
@@ -2019,6 +2035,29 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
         catch(const Hit &){recovered=mpz_cmp_ui(f.v,1000003)==0;}
         if(!recovered)throw std::runtime_error("Shared denominator inverse lost a proper divisor");
         mpz_set_ui(f.v,0);
+
+        if(threads>=2){
+            const auto normalize_lanes=[&](bool fail_first_lane){
+                parallel_points(c,2,[&](Context &worker,size_t lo,size_t){
+                    if(lo==0 && fail_first_lane)throw std::runtime_error("selftest point worker failure");
+                    Array lane(worker.gw,2);
+                    u64togw(&worker.gw,1,lane[0]);
+                    u64togw(&worker.gw,lo==0?0:1000003,lane[1]);
+                    Points::normalize(worker,lane.v,lane.v+1,1);
+                },1);
+            };
+            recovered=false;
+            try{normalize_lanes(false);}
+            catch(const Hit &){recovered=mpz_cmp_ui(f.v,1000003)==0;}
+            if(!recovered)throw std::runtime_error("Saturated denominator lane masked a proper divisor");
+            mpz_set_ui(f.v,0);
+
+            bool worker_failed=false;
+            try{normalize_lanes(true);}
+            catch(const std::runtime_error &error){worker_failed=std::strcmp(error.what(),"selftest point worker failure")==0;}
+            if(!worker_failed || mpz_sgn(f.v)!=0)
+                throw std::runtime_error("Parallel factor recovery masked a point worker failure");
+        }
     }
     if(c.supports_deferred_h_fold() && !c.use_deferred_h_fold(509))
         throw std::runtime_error("Self-test carrier lacks margin for deferred H fold");

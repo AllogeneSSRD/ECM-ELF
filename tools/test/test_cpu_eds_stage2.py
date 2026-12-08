@@ -331,6 +331,7 @@ def main():
     assert late_ntt["giant-first"] > 2**31
     assert late_ntt["ntt-length" if args.backend == "eds" else "polymult-length"] > 0
     run("bad_d", clean, 10**6, "--d", 18, expected=1)
+    run("oversized_prime_wheel", clean, 10**6, "--d", 2_000_000_014, expected=1)
     run("forced_over_budget", clean, 10**8, "--d", 930930, "--memory-mib", 1, expected=1)
     repeated = root / "repeated.save"
     repeated.write_bytes(clean.read_bytes() * 2)

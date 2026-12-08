@@ -9,7 +9,9 @@ import subprocess
 import tomllib
 
 from test_cpu_stage2_queue import HIT, POINTS
+from test_cpu_eds_stage2 import save_point
 from test_edwards_gpu_pipeline import checksum
+from test_result_output_consistency import crc_valid
 
 
 GPU_TOML = """[profile]
@@ -216,6 +218,33 @@ def check_backend_tune(f):
     print("PASS backend isolation, auto exploration and selection at the same B2", flush=True)
 
 
+def check_wide_eds_tune(f):
+    exponent = 110503
+    save = f.workflow / "wide-eds.save"
+    profile = f.workflow / "wide-eds.toml"
+    save_point(save, (1 << exponent) - 1, 20, sigma=26)
+    flags = ("--backend", "eds-gw", "--save", save, "--exponent", exponent, "--b2", 10_751_251_510,
+             "--threads", 4, "--memory-mib", 4096, "--curves", 1,
+             "--tune-profile", profile, "--tune-min-repeats", 1, "--cpu-tune-candidates", 1)
+    train = f.start("wide_eds_train", *flags, "--tune-runtime", 1)
+    observed, = f.finish(train)
+    train_log = train[1].read_text(encoding="utf-8")
+    assert "512 interleaved lanes" in train_log
+    assert profile.exists(), train_log
+    saved, = matrix_rows(read_tune(profile)["cpu_stage2"])
+    assert (saved["backend"], saved["eds_lanes"], saved["d"]) == ("eds-gw", 512, observed["d"])
+    original = profile.read_bytes()
+    read_only = f.start("wide_eds_read_only", *flags, "--tune-runtime", 0)
+    reused, = f.finish(read_only)
+    assert observed["status"] == reused["status"] == "NF"
+    assert reused["d"] == saved["d"]
+    assert reused["stage2-engine"]["polymult-length"] == saved["eds_length"]
+    log = read_only[1].read_text(encoding="utf-8")
+    assert re.search(r"^eds-gw-tune: .* read-only", log, re.M), log
+    assert profile.read_bytes() == original
+    print("PASS 512-lane EDS tuning records are written and reused", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpu", type=Path, required=True)
@@ -223,10 +252,15 @@ def main():
     parser.add_argument("--portable-fixture", type=Path,
                         help="Compiled stage2_portable_fixture for GPU reader round-trip checks")
     parser.add_argument("--stage1", type=Path, help="Stage1 executable for cross-exponent reuse checks")
+    parser.add_argument("--wide-eds-only", action="store_true",
+                        help="Check the 512-lane EDS tuning round trip with four cores and 4096 MiB")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     f = Fixture(args.cpu.resolve(strict=True), out)
+    if args.wide_eds_only:
+        check_wide_eds_tune(f)
+        return
     check_backend_tune(f)
     original = f.tune.read_bytes()
     cold = f.start("cold_read_only", *f.save_flags(1), "--tune-runtime", 0)
@@ -471,6 +505,7 @@ def main():
     assert not rows and "available=2 completed=0 remaining=2" in log
     rows, log = lazy_run("lazy_first_run", lazy_config, lazy, expected=1)
     assert [(row["stage"], row["factors"]) for row in rows] == [(1, ["101"])]
+    assert "b2" not in rows[0] and "b2-min" not in rows[0]
     assert "curve_start: 1/2 record=1" in log and "curve_start: 2/2 record=3" in log
     assert "record=2 sigma=" not in log
     assert "degenerate Edwards curve in save record 3" in log
@@ -516,6 +551,56 @@ def main():
     clamped, = f.finish(f.start("round_inside_last_cell", *f.save_flags(1), "--d", 210, config=capped))
     assert clamped["b2"] == 41000
     print("PASS rounded per-D tune identities, queue publication, CLI override and B2 cap", flush=True)
+
+    for name, first, second, expected in (
+        ("increasing_bounds", "40000", "60000", (None, 60000)),
+        ("decreasing_bounds", "60000", "40000", (None, 40000)),
+        ("explicit_intervals", "2000-40000", "3000-60000", (3000, 40000)),
+    ):
+        mixed = out / name
+        mixed.mkdir()
+        mixed_config = mixed / "ecm.toml"
+        mixed_config.write_text(queue_config.read_text(encoding="utf-8"), encoding="utf-8")
+        (mixed / "points.save").write_text(POINTS, encoding="utf-8")
+        mixed_queue = mixed / "worktodo.txt"
+        mixed_queue.write_text(f'ECMSTAGE2PART=1,2,127,-1,"points.save",{first},0,1\n'
+                               f'ECMSTAGE2PART=1,2,127,-1,"points.save",{second},1,1\n', encoding="utf-8")
+        for bounds in (first, second):
+            rows = f.finish(f.start(name, "--once", "--tune-runtime", 0, config=mixed_config, folder=mixed))
+            assert rows[-1]["b2"] == int(bounds.split("-")[-1])
+            assert not (mixed / "public.json.txt").exists()
+        for _ in range(2):
+            mixed_queue.write_text('ECMSTAGE2=1,2,127,-1,"points.save",60000,0,2\n', encoding="utf-8")
+            f.finish(f.start(name, "--once", "--tune-runtime", 0, config=mixed_config, folder=mixed))
+            row, = read_results(mixed / "public.json.txt")
+            assert (row.get("b2-min"), row["b2"]) == expected and row["curves"] == 2 and crc_valid(row)
+            assert not mixed_queue.read_text(encoding="utf-8-sig").strip()
+    print("PASS last-curve scalar B2, explicit interval intersection and duplicate-free publication retry", flush=True)
+
+    unbound = out / "no_cpu_affinity"
+    unbound.mkdir()
+    unbound_config = unbound / "ecm.toml"
+    unbound_config.write_text(
+        queue_config.read_text(encoding="utf-8")
+        .replace("[shared]", '[shared]\ncpu_affinity = "none"')
+        .replace("[stage2]", "[stage2]\nauto_min_b2 = 100000\nauto_max_b2 = 200000"),
+        encoding="utf-8",
+    )
+    (unbound / "points.save").write_text(POINTS, encoding="utf-8")
+    (unbound / "worktodo.txt").write_text(
+        '[Worker #3]\nECMSTAGE2=1,2,127,-1,"points.save",0,0,2\n', encoding="utf-8")
+    unbound_run = f.start("unbound_auto_b2", "--worker", 3, "--once", "--gui-events",
+                          config=unbound_config, folder=unbound)
+    rows = f.finish(unbound_run)
+    assert len(rows) == 2 and all(row["status"] == "NF" and 100000 <= row["b2"] <= 200000 for row in rows)
+    assert "cpu-auto-b2: backend=gwpoly" in unbound_run[1].read_text(encoding="utf-8")
+    assert not (unbound / "tune-cpu.toml").exists()
+    eds_rounded = f.start("unbound_eds_rounded", *f.save_flags(1), "--worker", 3,
+                          "--backend", "eds-gw", "--b2-round-chain", 1, config=unbound_config)
+    row, = f.finish(eds_rounded)
+    assert row["status"] == "NF" and row["b2"] >= B2 and row["stage2-engine"]["backend"] == "eds-gw"
+    assert not (unbound / "tune-cpu.toml").exists()
+    print("PASS GWNUM Auto B2 and rounded EDS-GW without CPU affinity or tune samples", flush=True)
 
     if args.portable_fixture:
         executable = args.portable_fixture.resolve(strict=True)

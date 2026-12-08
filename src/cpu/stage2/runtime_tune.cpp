@@ -1,4 +1,5 @@
 #include "runtime_tune.h"
+#include "gwpoly.h"
 
 #include "../../common/tune/cpu_tune_section.h"
 #include "../../common/tune/tune_comments.h"
@@ -81,7 +82,7 @@ bool valid(const Row& row) {
            (plan.backend==Backend::gwpoly ? plan.d<=20000000 && plan.f_tree_splits<64 && !plan.eds_length &&
                                             !plan.eds_lanes && !plan.eds_cache :
               plan.d<=INT32_MAX && plan.d%4==2 && !plan.f_tree_splits && plan.eds_length>=4 &&
-              plan.eds_length<=(1u<<19) && plan.eds_lanes<=256 && plan.eds_cache<=1) &&
+              plan.eds_length<=(1u<<19) && plan.eds_lanes<=ecm_gwpoly::eds_max_lanes && plan.eds_cache<=1) &&
            std::isfinite(plan.planned_mib) && plan.planned_mib > 0 &&
            row.tested_min >= 2 && row.tested_min <= row.tested_max && row.tested_max <= plan.max_exponent &&
            row.repeats && row.repeats <= max_repeats && std::isfinite(row.mean_seconds) &&

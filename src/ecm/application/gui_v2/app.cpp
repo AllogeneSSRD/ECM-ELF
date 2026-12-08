@@ -167,9 +167,6 @@ void App::configure_workers() {
     task_watch_next_scan_=0;
     pause_schedule_.reset_selection();
     last_pause_minute_=-1;
-    worker_b2_ratios_.clear();
-    for(const auto& worker:controller.workers())for(const auto& entry:ecm_config::preview_entries(config.lines(),worker.index))if(entry.first=="b2_ratio")
-        worker_b2_ratios_[worker.index]=ecmgui::preview_stage2(ecm_config::Entries{entry}).b2_ratio;
     std::snprintf(stage1_input, sizeof(stage1_input), "%s", workers.worker_exe.c_str());
     std::snprintf(stage2_input, sizeof(stage2_input), "%s", workers.stage2_exe.c_str());
     worker_count_input = workers.num_workers;
@@ -985,11 +982,9 @@ std::string App::worker_summary(const ecmgui::WorkerView& worker,bool zh)const {
     if(worker.stage2){
         const auto threads=ui::worker_cpu_threads(worker);
         if(!threads.pe.empty())summary+=threads.pe+" "+threads.smt;
-        const auto ratio=worker_b2_ratios_.find(worker.index);
         for(const auto* curve:worker.stage2_status.visible_curves()){
-            const auto construction=ui::stage2_construction(*curve,ratio==worker_b2_ratios_.end()?0:ratio->second,zh);
-            summary+="\n"+construction;
-            summary+="\n"+ecmgui::format_stage2_estimate(*curve);
+            summary+="\n"+ui::stage2_construction(*curve,zh);
+            summary+="\n"+ui::stage2_estimate_line(*curve,zh);
         }
     } else {
         summary += "  |  " + ui::worker_handoff(worker, zh);
@@ -1329,8 +1324,8 @@ void App::draw_inspector(const ui::Fonts& fonts) {
         } else ImGui::TextUnformatted(heading.c_str());
         const auto task=worker->stage2?worker->task:ui::worker_backend_prefix(*worker)+worker->task;
         ImGui::TextWrapped("%s",task.c_str());
-        if(worker->stage2)
-            ImGui::TextWrapped("%s",ecmgui::format_stage2_estimate(worker->stage2_status).c_str());
+        if(worker->stage2 && !worker->stage2_status.valid)
+            ImGui::TextWrapped("%s",ui::stage2_estimate_line(worker->stage2_status,zh).c_str());
         ImGui::Separator();
         if (worker->stage2 && worker->stage2_status.valid) {
             const auto& s=worker->stage2_status;
@@ -1338,7 +1333,8 @@ void App::draw_inspector(const ui::Fonts& fonts) {
             const auto p=ui::palette(state.ui_theme=="light");
             for(const auto* curve:s.visible_curves()){
                 if(s.workers==2)ImGui::TextUnformatted(ui::stage2_curve_label(*curve,zh).c_str());
-                ImGui::TextWrapped("%s",ui::stage2_construction(*curve,0,zh).c_str());
+                ImGui::TextWrapped("%s",ui::stage2_construction(*curve,zh).c_str());
+                ImGui::TextWrapped("%s",ui::stage2_estimate_line(*curve,zh).c_str());
                 const auto phase=ui::stage2_phase_name(*curve,zh);
                 ImGui::Text(ecmgui_v2::ui::text("worker.phase_batch",zh),phase.c_str(),curve->batch,curve->batches);
                 draw_stage2_progress(*worker,*curve,p,zh,s.workers==2);
@@ -1476,7 +1472,7 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
                         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",shape.c_str());
                     }else ImGui::Dummy({0,ImGui::GetTextLineHeight()});
                 }
-                ImGui::TextWrapped("%s",ecmgui::format_stage2_estimate(*curve).c_str());
+                ImGui::TextWrapped("%s",ui::stage2_estimate_line(*curve,zh).c_str());
                 const auto name=ui::stage2_phase_name(*curve,zh);
                 char phase_line[512];std::snprintf(phase_line,sizeof(phase_line),ui::text("logs.phase_only",zh),name.c_str());
                 std::string label=paired?ui::stage2_curve_label(*curve,zh)+" | "+phase_line:phase_line;
