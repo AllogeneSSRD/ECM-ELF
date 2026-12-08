@@ -345,9 +345,10 @@ static uint32_t *set_p_2p(const mpz_t N, uint32_t curves, uint32_t sigma, uint32
     uint32_t *data = (uint32_t *)malloc(*data_size);
     uint32_t *datum = data;
 
-    mpz_t x, t;
-    mpz_init(x);
-    mpz_init(t);
+    mpz_t x, t, z_step;
+    mpz_inits(x, t, z_step, nullptr);
+    mpz_ui_pow_ui(z_step, 2, 26);
+    mpz_invert(z_step, z_step, N);  // 64 / 2^32, shared by the batch.
 
     for (uint32_t index = 0; index < curves; index++) {
         uint32_t d = sigma + index;
@@ -362,10 +363,7 @@ static uint32_t *set_p_2p(const mpz_t N, uint32_t curves, uint32_t sigma, uint32
         mpz_set_ui(x, 9);
         ecm_from_mpz(x, datum + 3 * limbs, limbs);
 
-        mpz_ui_pow_ui(t, 2, 32);
-        mpz_invert(t, t, N);
-        mpz_mul_ui(t, t, d);
-        mpz_mul_ui(t, t, 64);
+        mpz_mul_ui(t, z_step, d);
         mpz_add_ui(t, t, 8);
         mpz_mod(t, t, N);
         ecm_from_mpz(t, datum + 4 * limbs, limbs);
@@ -373,8 +371,7 @@ static uint32_t *set_p_2p(const mpz_t N, uint32_t curves, uint32_t sigma, uint32
         datum += 5 * limbs;
     }
 
-    mpz_clear(x);
-    mpz_clear(t);
+    mpz_clears(x, t, z_step, nullptr);
     return data;
 }
 

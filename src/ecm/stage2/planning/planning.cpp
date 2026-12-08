@@ -2472,7 +2472,8 @@ std::vector<Record> portable_queue_range(const fs::path &worktodo,int worker,con
         if(section!=worker || trim(line).empty() || trim(line)[0]=='#')continue;
         try {
             const auto fields=queue_fields(line);
-            const auto records_in_task=records(absolute_from(save_dir,fields.task.save_name),fields.skip,1);
+            const auto records_in_task=records(absolute_from(save_dir,fields.task.save_name),
+                fields.skip,1,stage2_backend::input_max_bits,EdwardsPreparation::ValidateOnly);
             if(!records_in_task.empty() &&
                records_in_task.front().n==queue_modulus(fields.task,&records_in_task.front()))
                 range.push_back(records_in_task.front());

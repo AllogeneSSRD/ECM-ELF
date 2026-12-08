@@ -9,9 +9,11 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <limits>
+#include <memory>
 
 extern "C" void outputf(int,const char *,...) {}
 extern "C" int test_verbose(int){return 0;}
+int ecm_ts_fprintf(FILE*,const char*,...) { return 0; }
 namespace {
 int notifications=0;
 bool accept(uint32_t lane,mpz_srcptr factor,void *) {
@@ -20,6 +22,62 @@ bool accept(uint32_t lane,mpz_srcptr factor,void *) {
 }
 bool reject(uint32_t,mpz_srcptr,void *) {return false;}
 void require(bool value,const char *message){if(!value)throw std::runtime_error(message);}
+
+void montgomery_seed_contract() {
+    using namespace ecm_cuda_mont_host;
+    using ecm_edwards::Integer;
+    constexpr uint32_t bits=384, limbs=bits/32, curves=3;
+    size_t bytes=0;
+    Integer n, sigma, u, v, x, z, d, numerator, expected, actual;
+    // Both a small composite and a modulus wider than the 64-bit sigma.
+    for(const char* modulus : {"143", "17184259529507392404900417675304294678427"}) {
+        mpz_set_str(n.v,modulus,10);
+        constexpr uint64_t sigma0=0x10000001aull;
+        std::unique_ptr<uint32_t,decltype(&std::free)> seeds(
+            set_p_2p_suyama(n.v,curves,sigma0,bits,&bytes),&std::free);
+        require(bytes==curves*7*limbs*sizeof(uint32_t),"PARAM0 seed layout size");
+        for(uint32_t i=0;i<curves;++i) {
+            const auto seed=sigma0+i;
+            mpz_import(sigma.v,1,-1,sizeof(seed),0,0,&seed);
+            mpz_mul(u.v,sigma.v,sigma.v);
+            mpz_sub_ui(u.v,u.v,5);
+            mpz_mul_ui(v.v,sigma.v,4);
+            mpz_powm_ui(x.v,u.v,3,n.v);
+            mpz_powm_ui(z.v,v.v,3,n.v);
+            mpz_sub(numerator.v,v.v,u.v);
+            mpz_pow_ui(numerator.v,numerator.v,3);
+            mpz_mul_ui(d.v,u.v,3);
+            mpz_add(d.v,d.v,v.v);
+            mpz_mul(numerator.v,numerator.v,d.v);
+            const auto lane=seeds.get()+i*7*limbs;
+            mpz_import(actual.v,limbs,-1,sizeof(uint32_t),0,0,lane+limbs);
+            mpz_mul(d.v,x.v,v.v);
+            mpz_mul_2exp(d.v,d.v,4);
+            mpz_mul(actual.v,actual.v,d.v);
+            mpz_mod(actual.v,actual.v,n.v);
+            mpz_mod(expected.v,numerator.v,n.v);
+            require(mpz_cmp(actual.v,expected.v)==0,"PARAM0 A24");
+            mpz_import(actual.v,limbs,-1,sizeof(uint32_t),0,0,lane+2*limbs);
+            mpz_mul(actual.v,actual.v,z.v);
+            mpz_mod(actual.v,actual.v,n.v);
+            require(mpz_cmp(actual.v,x.v)==0,"PARAM0 affine difference");
+        }
+        constexpr uint32_t first=UINT32_MAX-curves+1;
+        seeds.reset(set_p_2p(n.v,curves,first,bits,&bytes));
+        require(bytes==curves*5*limbs*sizeof(uint32_t),"PARAM3 seed layout size");
+        mpz_set_ui(d.v,1);
+        mpz_mul_2exp(d.v,d.v,32);
+        require(mpz_invert(d.v,d.v,n.v)!=0,"PARAM3 reference denominator");
+        for(uint32_t i=0;i<curves;++i) {
+            mpz_mul_ui(expected.v,d.v,first+i);
+            mpz_mul_ui(expected.v,expected.v,64);
+            mpz_add_ui(expected.v,expected.v,8);
+            mpz_mod(expected.v,expected.v,n.v);
+            mpz_import(actual.v,limbs,-1,sizeof(uint32_t),0,0,seeds.get()+(i*5+4)*limbs);
+            require(mpz_cmp(actual.v,expected.v)==0,"PARAM3 doubled point Z");
+        }
+    }
+}
 
 void sigma_contract() {
     using namespace ecm_stage1;
@@ -216,6 +274,7 @@ int main() {
         edwards_memory_contract();
         edwards_runtime_contract();
         sigma_contract();
+        montgomery_seed_contract();
         {
             using Result=ecm_stage1::LegacyExecutionResult;using Kind=Result::CurveKind;
             mpz_t n,value;mpz_init_set_ui(n,77);mpz_init_set_ui(value,7);
@@ -251,6 +310,10 @@ int main() {
         }
         ecm_stage1::LegacyExecutionResult result;result.allocate_curves(1);
         ConstructionResults sink{result.factors,result.array_found};size_t bytes=0;
+        mpz_mul_ui(n,prime,101*101*101);
+        std::free(set_p_2p_suyama(n,1,101,384,&bytes,&sink));
+        require(mpz_cmp_ui(result.factors[0],101)==0,"PARAM0 construction factor multiplicity");
+        result.array_found[0]=ECM_NO_FACTOR_FOUND;
         mpz_set_ui(n,101);bool degenerate=false;
         try {std::free(set_p_2p_suyama(n,1,101,384,&bytes,&sink));}
         catch(const RunError &error){degenerate=error.failure==Failure::Preparation;}

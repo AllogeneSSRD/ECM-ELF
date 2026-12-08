@@ -130,7 +130,10 @@ Record parse_record(std::string line,unsigned input_max_bits,EdwardsPreparation 
             r.factor=false;
             mpz_swap(n.z,target.z);
         }
-        if(!r.skip_stage2 && preparation==EdwardsPreparation::Construct) {
+        // A zero endpoint can still expose a factor during curve construction.
+        const bool construct=preparation==EdwardsPreparation::Construct ||
+            (preparation==EdwardsPreparation::ConstructIfZero && mpz_sgn(x.z)==0);
+        if(!r.skip_stage2 && construct) {
             Big d,px,py,a24;
             const auto setup=ecm_edwards::construct(d.z,px.z,py.z,a24.z,factor.z,r.sigma,n.z);
             if(setup==ecm_edwards::Setup::Factor){r.factor=true;mpz_set(x.z,factor.z);}

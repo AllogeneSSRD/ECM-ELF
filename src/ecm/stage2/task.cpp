@@ -996,13 +996,15 @@ int run_tasks(Options o,const TaskPaths &paths,const QueuePolicy &cfg,const Task
     TaskEngine engine;
     engine.name="Stage2";
     engine.input_max_bits=stage2_backend::input_max_bits;
+    engine.edwards_preparation=(o.dry || o.plan_only) ? EdwardsPreparation::Construct
+                                                     : EdwardsPreparation::ConstructIfZero;
     engine.begin=[&] {
         if(o.save.empty() && o.parallel!=ParallelMode::paired && !o.dry && o.short_calibration)
             calibration_range=portable_queue_range(paths.worktodo,o.worker,paths.tmp);
     };
     engine.prepare=[&](Options &task,const Record &record) {
         configure_stage2_wide_bounds(task,record);
-        if(task.parallel!=ParallelMode::paired && !task.relocation && !task.dry && !task.tune_profile.empty()) {
+        if(!record.factor && task.parallel!=ParallelMode::paired && !task.relocation && !task.dry && !task.tune_profile.empty()) {
             auto calibration=task;
             calibration.b2_min=0;
             ensure_portable_calibration(calibration,record,defaults,calibration_range);

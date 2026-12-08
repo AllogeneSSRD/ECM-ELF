@@ -91,12 +91,10 @@ int findfactor(mpz_t factor, const mpz_t N, const mpz_t x_final, const mpz_t z_f
 }
 
 
-// A failed inverse is a mathematical result, never a zero coefficient.
-static bool inverse_or_factor(mpz_ptr inverse,mpz_srcptr denominator,mpz_srcptr n,
+static void report_nonunit_denominator(mpz_ptr factor,mpz_srcptr denominator,mpz_srcptr n,
         uint32_t lane,uint64_t sigma,int param,const ConstructionResults *result) {
-    if(mpz_invert(inverse,denominator,n))return true;
-    mpz_gcd(inverse,denominator,n);
-    if(mpz_cmp_ui(inverse,1)<=0 || mpz_cmp(inverse,n)>=0) {
+    mpz_gcd(factor,denominator,n);
+    if(mpz_cmp_ui(factor,1)<=0 || mpz_cmp(factor,n)>=0) {
         if(result && result->degenerate_curve)*result->degenerate_curve=lane;
         throw ecm_cuda_stage1::RunError(ecm_cuda_stage1::Failure::Preparation,
             "degenerate construction denominator: param="+std::to_string(param)+" sigma="+std::to_string(sigma));
@@ -104,11 +102,18 @@ static bool inverse_or_factor(mpz_ptr inverse,mpz_srcptr denominator,mpz_srcptr 
     if(!result || !result->factors || !result->found)
         throw ecm_cuda_stage1::RunError(ecm_cuda_stage1::Failure::Preparation,
             "construction factor requires a per-curve result sink");
-    mpz_set(result->factors[lane],inverse);result->found[lane]=ECM_FACTOR_FOUND_STEP1;
-    if(result->publish && !result->publish(lane,inverse,result->context))
+    mpz_set(result->factors[lane],factor);result->found[lane]=ECM_FACTOR_FOUND_STEP1;
+    if(result->publish && !result->publish(lane,factor,result->context))
         throw ecm_cuda_stage1::RunError(ecm_cuda_stage1::Failure::Publication,"cannot publish construction factor");
     outputf(OUTPUT_NORMAL,"GPU: construction factor found: param=%d sigma=%llu curve=%u\n",param,
             static_cast<unsigned long long>(sigma),lane);
+}
+
+// A failed inverse is a mathematical result, never a zero coefficient.
+static bool inverse_or_factor(mpz_ptr inverse,mpz_srcptr denominator,mpz_srcptr n,
+        uint32_t lane,uint64_t sigma,int param,const ConstructionResults *result) {
+    if(mpz_invert(inverse,denominator,n))return true;
+    report_nonunit_denominator(inverse,denominator,n,lane,sigma,param,result);
     return false;
 }
 static void identity_lane(uint32_t *lane,size_t limbs,mpz_srcptr n) {
@@ -173,8 +178,10 @@ uint32_t* set_p_2p(const mpz_t N,
   if(!data)throw std::bad_alloc();
   uint32_t *datum = data;
 
-  mpz_t x;
-  mpz_init(x);
+  mpz_t x, z_step;
+  mpz_inits(x, z_step, nullptr);
+  mpz_ui_pow_ui(z_step, 2, 26);
+  mpz_invert(z_step, z_step, N);  // 64 / 2^32, shared by the batch.
   for(uint32_t index = 0; index < curves; index++) {
       // d = (sigma / 2^32) mod N BUT 2^32 handled by special_mul_ui32
       uint32_t d = sigma + index;
@@ -193,12 +200,8 @@ uint32_t* set_p_2p(const mpz_t N,
       mpz_set_ui(x, 9);
       from_mpz(x, datum + 3 * limbs_per, BITS/32);
 
-      // d = sigma * mod_inverse(2 ** 32, N)
-      mpz_ui_pow_ui(x, 2, 32);
-      mpz_invert(x, x, N);
-      mpz_mul_ui(x, x, d);
-      // P2_x = 64 * d + 8;
-      mpz_mul_ui(x, x, 64);
+      // P2_z = 64 * d / 2^32 + 8.
+      mpz_mul_ui(x, z_step, d);
       mpz_add_ui(x, x, 8);
       mpz_mod(x, x, N);
 
@@ -206,7 +209,7 @@ uint32_t* set_p_2p(const mpz_t N,
       from_mpz(x, datum + 4 * limbs_per, BITS/32);
       datum += 5 * limbs_per;
   }
-  mpz_clear(x);
+  mpz_clears(x, z_step, nullptr);
   return data;
 }
 
@@ -224,7 +227,7 @@ uint32_t* set_p_2p(const mpz_t N,
  *   xdiff = X0/Z0                            [affine x of the ladder difference]
  *   2P via one xDBL(a24)                     [second ladder point]
  *
- * Everything sigma-dependent (including the three inversions) happens HERE, on the
+ * Everything sigma-dependent (including the checked inversion) happens HERE, on the
  * host; the device kernel only sees the seven words below and needs no inversion.
  * That is why the param0 port costs nothing extra in the kernel besides giving back
  * the two shortcuts the batch parametrization enjoys (docs §19.3).
@@ -240,9 +243,9 @@ uint32_t* set_p_2p_suyama(const mpz_t N, uint32_t curves, uint64_t sigma0,
   if(!data)throw std::bad_alloc();
   uint32_t *datum = data;
 
-  mpz_t sigma, u, v, t, num, den, inv, A, a24, X0, Z0, xdiff;
+  mpz_t sigma, u, v, t, num, den, inv, a24, X0, Z0, xdiff;
   mpz_t aA, aB, AA, BB, E, X2, Z2;
-  mpz_inits(sigma, u, v, t, num, den, inv, A, a24, X0, Z0, xdiff,
+  mpz_inits(sigma, u, v, t, num, den, inv, a24, X0, Z0, xdiff,
             aA, aB, AA, BB, E, X2, Z2, NULL);
 
   try {
@@ -266,32 +269,27 @@ uint32_t* set_p_2p_suyama(const mpz_t N, uint32_t curves, uint64_t sigma0,
       mpz_mul(num, num, t);
       mpz_mod(num, num, N);
 
-      mpz_powm_ui(den, u, 3, N);                    /* u^3 */
-      mpz_mul_ui(den, den, 4);
-      mpz_mul(den, den, v);
-      mpz_mod(den, den, N);                         /* 4 u^3 v */
+      mpz_powm_ui(X0, u, 3, N);
+      mpz_mul(t, v, v);
+      mpz_mul(Z0, t, v);
+      mpz_mod(Z0, Z0, N);
+      mpz_mul_2exp(den, X0, 4);
 
-      if (!inverse_or_factor(inv,den,N,index,sg,0,results)) {
+      // Invert the common denominator 16 u^3 v^3 once.
+      mpz_mul(xdiff, den, Z0);
+      if (!mpz_invert(inv, xdiff, N)) {
+          // Keep the original 4 u^3 v GCD, including its factor multiplicities.
+          mpz_mul(den, den, v);  // A factor of 4 has no effect for odd N.
+          report_nonunit_denominator(inv,den,N,index,sg,0,results);
           identity_lane(datum,limbs_per,N);goto next_curve;
       }
-      mpz_mul(A, num, inv);
-      mpz_sub_ui(A, A, 2);
-      mpz_mod(A, A, N);                             /* A */
-
-      mpz_add_ui(a24, A, 2);
-      mpz_set_ui(t, 4);
-      mpz_invert(t, t, N);
-      mpz_mul(a24, a24, t);
+      mpz_mul(a24, num, t);                         /* v^2 times the numerator */
+      mpz_mul(a24, a24, inv);
       mpz_mod(a24, a24, N);                         /* a24 = (A+2)/4 */
 
-      mpz_powm_ui(X0, u, 3, N);
-      mpz_powm_ui(Z0, v, 3, N);
-
-      if (!inverse_or_factor(inv,Z0,N,index,sg,0,results)) {
-          identity_lane(datum,limbs_per,N);goto next_curve;
-      }
-      mpz_mul(xdiff, X0, inv);
-      mpz_mod(xdiff, xdiff, N);                     /* affine x of P */
+      mpz_mul(xdiff, den, X0);
+      mpz_mul(xdiff, xdiff, inv);
+      mpz_mod(xdiff, xdiff, N);                     /* affine x = X0/Z0 */
 
       /* 2P, i.e. one xDBL with a24 -- the identical formula the CPU ladder uses:
          A = X+Z, B = X-Z, AA = A^2, BB = B^2, E = AA-BB,
@@ -323,11 +321,11 @@ next_curve:
   }
 
   } catch(...) {
-  mpz_clears(sigma, u, v, t, num, den, inv, A, a24, X0, Z0, xdiff,
+  mpz_clears(sigma, u, v, t, num, den, inv, a24, X0, Z0, xdiff,
              aA, aB, AA, BB, E, X2, Z2, NULL);
     free(data);throw;
   }
-  mpz_clears(sigma, u, v, t, num, den, inv, A, a24, X0, Z0, xdiff,
+  mpz_clears(sigma, u, v, t, num, den, inv, a24, X0, Z0, xdiff,
              aA, aB, AA, BB, E, X2, Z2, NULL);
   return data;
 }

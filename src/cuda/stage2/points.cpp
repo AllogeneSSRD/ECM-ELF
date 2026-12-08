@@ -676,8 +676,8 @@ bool giant_chunk_chain(
 
 int suyama_curve(mpz_t a24,mpz_t px,mpz_t pz,unsigned long long sigma,const mpz_t N)
 {
-    mpz_t sig, u, v, num, den, inv, A, t;
-    mpz_inits(sig, u, v, num, den, inv, A, t, nullptr);
+    mpz_t sig, u, v, num, den, inv, x0, t;
+    mpz_inits(sig, u, v, num, den, inv, x0, t, nullptr);
     set_u64_mpz(sig, sigma);
     mpz_mul(u, sig, sig);
     mpz_sub_ui(u, u, 5);                        /* u = sigma^2 - 5 */
@@ -687,22 +687,17 @@ int suyama_curve(mpz_t a24,mpz_t px,mpz_t pz,unsigned long long sigma,const mpz_
     mpz_mul_ui(t, u, 3);
     mpz_add(t, t, v);                           /* 3u+v */
     mpz_mul(num, num, t);
-    mpz_powm_ui(den, u, 3, N);
-    mpz_mul(den, den, v);
-    mpz_mul_ui(den, den, 4);                    /* 4 u^3 v */
+    mpz_powm_ui(x0, u, 3, N);
+    mpz_mul(den, x0, v);
+    mpz_mul_2exp(den, den, 4);                  /* 16 u^3 v */
     int rc = 0;
     if (mpz_invert(inv, den, N) == 0) { rc = 1; goto done; }
-    mpz_mul(A, num, inv);
-    mpz_sub_ui(A, A, 2);                        /* A = (v-u)^3(3u+v)/(4u^3v) - 2 */
-    mpz_add_ui(t, A, 2);
-    mpz_set_ui(den, 4);
-    if (mpz_invert(inv, den, N) == 0) { rc = 1; goto done; }
-    mpz_mul(a24, t, inv);
+    mpz_mul(a24, num, inv);
     mpz_mod(a24, a24, N);                       /* a24 = (A+2)/4 */
-    mpz_powm_ui(px, u, 3, N);                   /* X0 = u^3 */
+    mpz_set(px, x0);                            /* X0 = u^3 */
     mpz_powm_ui(pz, v, 3, N);                   /* Z0 = v^3 */
 done:
-    mpz_clears(sig, u, v, num, den, inv, A, t, nullptr);
+    mpz_clears(sig, u, v, num, den, inv, x0, t, nullptr);
     return rc;
 }
 

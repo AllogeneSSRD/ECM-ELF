@@ -30,7 +30,7 @@ struct Big {
     Big(const Big &) = delete;
     Big &operator=(const Big &) = delete;
 };
-enum class EdwardsPreparation { Construct, ValidateOnly };
+enum class EdwardsPreparation { Construct, ValidateOnly, ConstructIfZero };
 struct Record {
     std::string n, x, a24;
     uint64_t sigma = 0, b1 = 0, offset = 0, hash = 0, index = 0;

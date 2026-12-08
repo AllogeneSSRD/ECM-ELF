@@ -15,7 +15,8 @@ Initialize-EcmBuildDirectory $output
 $sources=@('src/cuda/stage1/montgomery/host_math.cpp',
     'src/cuda/stage1/edwards/runtime.cpp','src/common/stage1/scalar.cpp',
     'src/common/stage1/computation.cpp','src/common/stage1/sigma.cpp',
-    'src/common/stage1/libecm_compat.cpp','tools/test/stage1_cuda_host_contract.cpp')
+    'src/common/stage1/libecm_compat.cpp','src/io/save.cpp','src/io/files.cpp',
+    'src/io/expression.cpp','tools/test/stage1_cuda_host_contract.cpp')
 $commands=@();$objects=@();$hashes=[ordered]@{}
 foreach($source in $sources){
     $object=Join-Path $output ($source.Replace('/','_')+'.obj');$objects+=('"'+$object+'"')
