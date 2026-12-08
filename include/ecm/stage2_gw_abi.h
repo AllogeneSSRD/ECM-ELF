@@ -119,3 +119,21 @@ typedef struct {
                         ecm_gw_stage2_phases*, ecm_gw_stage2_progress_fn, void*, char*, uint32_t);
     int (*search_fft_plans)(const ecm_gw_stage2_request_v6*, ecm_gw_stage2_tune_plan*, uint32_t, char*, uint32_t);
 } ecm_gw_stage2_api_v6;
+
+/* Independent component probe ABI. Prices are wall seconds. A stream price
+ * is per operation across the entire worker team, not per helper. */
+enum { ECM_GW_COST_SAMPLES = 8 };
+typedef struct {
+    uint64_t degree, circular_length;
+    double tree, truncated, fold, circular, circular_tail, circular_prepared, prepare;
+} ecm_gw_cost_sample;
+
+typedef struct {
+    double setup, serial_mul, stream_mul, inverse, gcd;
+    uint32_t samples;
+    ecm_gw_cost_sample poly[ECM_GW_COST_SAMPLES];
+} ecm_gw_stage2_costs;
+
+typedef int (*ecm_gw_stage2_measure_fn)(const ecm_gw_stage2_request_v6*,
+    const ecm_gw_stage2_tune_plan*, uint64_t eds_length, uint32_t milliseconds,
+    ecm_gw_stage2_costs*, char*, uint32_t);

@@ -21,6 +21,7 @@ struct Plugin {
     const ecm_gw_stage2_api_v5* api_v5{};
     const ecm_gw_stage2_api_v6* api_v6{};
     const ecm_gw_fft_api* fft{};
+    ecm_gw_stage2_measure_fn measure{};
     ecm_gw_eds_run_fn eds{};
     ecm_gw_eds_search_fn eds_search{};
     ecm_gw_eds_run_plan_fn eds_run_plan{};
@@ -42,6 +43,7 @@ struct Plugin {
         eds_run_progress=reinterpret_cast<ecm_gw_eds_run_progress_fn>(GetProcAddress(module,"ecm_gw_eds_run_progress_v3"));
         eds_search_lanes=reinterpret_cast<ecm_gw_eds_search_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_search_lanes_v3"));
         eds_run_lanes=reinterpret_cast<ecm_gw_eds_run_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_run_lanes_v4"));
+        measure=reinterpret_cast<ecm_gw_stage2_measure_fn>(GetProcAddress(module,"ecm_gw_stage2_measure_v1"));
         auto get = reinterpret_cast<ecm_gw_stage2_get_api_fn>(GetProcAddress(module, "ecm_gw_stage2_get_api"));
         auto table = get ? get(1) : nullptr;
         if (!table || table->abi != 1 || table->size < sizeof(*table) || !table->version ||
@@ -107,6 +109,18 @@ const char* eds_load_error() {
 bool eds_tuning_available() { return !eds_load_error() && plugin().eds_search && plugin().eds_run_plan; }
 bool eds_lane_plans_available() { return eds_tuning_available() && plugin().eds_search_lanes && plugin().eds_run_lanes; }
 bool eds_progress_available() { return !eds_load_error() && plugin().eds_run_progress; }
+
+bool measure_costs(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o,
+                   const TuneCandidate& plan,uint32_t milliseconds,ecm_gw_stage2_costs& costs) {
+    if(!plugin().measure)return false;
+    const auto words=word_count(n);
+    const auto modulus=encode(n,words);
+    const ecm_gw_stage2_request_v6 request{{{words,o.threads,0,lower,upper,plan.d,o.exponent,
+        o.memory_mib,modulus.data(),nullptr,nullptr,o.stop},static_cast<int32_t>(plan.f_tree_splits),1,0},
+        o.fft_layouts.data(),static_cast<uint32_t>(o.fft_layouts.size())};
+    char error[256]{};
+    return plugin().measure(&request,&plan,o.eds_length,milliseconds,&costs,error,sizeof(error))==0;
+}
 
 std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,const Options& o) {
     if(o.eds_lanes!=eds_lanes_auto && !eds_lane_plans_available())

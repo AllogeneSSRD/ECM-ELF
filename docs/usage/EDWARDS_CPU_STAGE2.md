@@ -174,7 +174,7 @@ Edwards CPU 队列在 `--b2`、任务 B2、配置 `b2` 和 `b2_ratio` 都为零�
 
 首次启动和断点续跑都会先校验 CPU 队列选中的全部存档记录及校验和，再恢复完成位置。每条曲线开跑前复核对应的存档行，随后才用该曲线的 sigma 构造 $A_{24}$。已完成的记录和存档中的因子记录跳过构造。如果当前曲线退化，worker 会报告存档行号并保留队列和此前已提交的进度。
 
-启用曲线级日志或 GUI 事件时，`cpu-auto-b2` 会写入 worker 日志与配置的日志文件，记录搜索范围、目标因子位数、两个后端各自的最优 B2 和预计总耗时，以及胜出方案的几何与耗时来源。`stage2_plan` 显示预检选中的 D，`stage2_execution_plan` 显示实际执行的 D 和 GWNUM 的 P 或 EDS-GW 的 L。当搜索范围为 `100×B1` 到 `1,000,000×B1` 时，`1,000×B1` 是九个对数网格点之一。
+启用曲线级日志或 GUI 事件时，`cpu-auto-b2` 会写入 worker 日志与配置的日志文件，记录搜索范围、目标因子位数、两个后端各自的最优 B2 和预计总耗时，以及胜出方案的几何与耗时来源。`stage2_source=component-probe` 表示缺少匹配的整曲线 tune，使用短测得到的组件价格估算。日志中的两个 `*_stage2_seconds` 按各自的 B2 报告每曲线秒数，`component_probe_seconds` 给出探测总耗时。`stage2_plan` 显示预检选中的 D，`stage2_execution_plan` 显示实际执行的 D 和 GWNUM 的 P 或 EDS-GW 的 L。当搜索范围为 `100×B1` 到 `1,000,000×B1` 时，`1,000×B1` 是九个对数网格点之一。
 
 换后端时，停止原 worker，保留原 worktodo、完整 save、检查点目录和提交输出，使用相同配置与 worker 编号启动另一版程序。任务身份绑定 AID、实际 N、完整 save 的 SHA-256 和 skip。检查点保存完成位置、已完成的并行槽及待发布结果；下一条曲线按接手后端自己的 D、FFT、树和内存计划计算。GPU 成本调优、显存调度与中途的多项式工作区只属于当前执行进程。[共享队列驱动](../../src/common/stage2/queue.cpp) · [检查点格式](../../src/io/stage2_checkpoint.cpp) · [双向验证](../../tools/test/test_cpu_stage2_queue.py)
 

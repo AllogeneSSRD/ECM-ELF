@@ -73,6 +73,8 @@ const char* eds_load_error();
 bool eds_tuning_available();
 bool eds_lane_plans_available();
 bool eds_progress_available();
+bool measure_costs(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options&,
+                   const TuneCandidate&,uint32_t milliseconds,ecm_gw_stage2_costs&);
 std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options&);
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr a24,
                          uint64_t lower, uint64_t upper, const Options&, ecm_gw_eds_stats&,

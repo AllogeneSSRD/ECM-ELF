@@ -2182,3 +2182,199 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
 }
 
 #include "eds_gw_core.inc"
+
+namespace ecm_gwpoly {
+bool measure_costs(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o,
+                   const TuneCandidate& plan,uint32_t milliseconds,ecm_gw_stage2_costs& costs) {
+    if(mpz_cmp_ui(n,2)<=0 || !o.threads || !milliseconds || !plan.poly_size || !plan.fft_length)
+        return false;
+    const auto begin=Clock::now();
+    const auto deadline=begin+std::chrono::milliseconds(milliseconds);
+    const auto scratch_limit=std::min<uint64_t>(256,o.memory_mib/8)*1048576;
+    const auto expired=[&]{return Clock::now()>=deadline || (o.stop && o.stop());};
+    Integer factor;
+    Stats stats{};
+    std::unique_ptr<Context> owner;
+    std::optional<EdsWorkspace> workspace;
+    if(o.eds_length) {
+        workspace.emplace(n,factor.v,lower,upper,o);
+    } else {
+        owner=std::make_unique<Context>(n,factor.v,o,stats,static_cast<size_t>(plan.poly_size));
+    }
+    auto& c=workspace?*workspace->context:*owner;
+    const auto& layout=workspace?workspace->gwstats:stats;
+    if(layout.fft_length!=plan.fft_length || std::strncmp(layout.fft_description,plan.fft_layout,256) ||
+       std::strncmp(layout.polymult_isa,plan.polymult_isa,16))return false;
+    costs={};
+    costs.setup=seconds(begin);
+    const auto slot=uint64_t(gwnum_size(&c.gw))+64;
+    const auto fixed=uint64_t(gwmemused(&c.gw))+(24ull*o.threads+16)*slot;
+    if(fixed>=scratch_limit || expired())return false;
+    const auto free_bytes=scratch_limit-fixed;
+
+    // Warm a dependent multiplication chain before pricing it. The same
+    // FFT flags are used by the Stage 2 recurrence and product accumulators.
+    {
+        auto a=c.constant(181), b=c.constant(262147);
+        const auto mul=[&]{gwmul3(&c.gw,a[0],b[0],a[0],GWMUL_FFT_S2|GWMUL_STARTNEXTFFT);};
+        mul();
+        for(unsigned trial=0;trial<3 && !expired();++trial) {
+            const auto start=Clock::now();
+            uint64_t count=0;
+            do {
+                for(unsigned i=0;i<8;++i)mul();
+                count+=8;
+            }while(seconds(start)<.006 && !expired());
+            const auto price=seconds(start)/count;
+            if(!costs.serial_mul || price<costs.serial_mul)costs.serial_mul=price;
+        }
+    }
+    if(!costs.serial_mul)return false;
+    {
+        // Every helper reads and writes disjoint coefficients. Include the
+        // output row in the working set, as in a recurrence or normalization
+        // pass; a single hot accumulator hides that traffic at wide FFTs.
+        const auto llc=uint64_t(std::max(8192,CPU_L3_CACHE_SIZE))*1024;
+        const auto slots=static_cast<size_t>(std::min(free_bytes/2,2*llc)/(3*slot));
+        if(slots>=o.threads && !expired()) {
+            Array lhs(c.gw,slots), rhs(c.gw,slots), output(c.gw,slots);
+            for(size_t i=0;i<slots;++i) {
+                if(i%128==0 && expired())return false;
+                u64togw(&c.gw,1933+i,lhs[i]);
+                u64togw(&c.gw,262147+37*i,rhs[i]);
+                u64togw(&c.gw,0,output[i]);
+                gwfft(&c.gw,lhs[i],lhs[i]);
+                gwfft(&c.gw,rhs[i],rhs[i]);
+            }
+            constexpr unsigned passes=3;
+            std::vector<double> worker_seconds(o.threads);
+            parallel_points(c,o.threads,[&](Context& worker,size_t i,size_t) {
+                const auto first=i*slots/o.threads,last=(i+1)*slots/o.threads;
+                const auto sweep=[&] {
+                    for(size_t k=first;k<last;++k){
+                        gwmul3(&worker.gw,lhs[k],rhs[k],output[k],GWMUL_STARTNEXTFFT);
+                        // The next recurrence or polynomial level consumes
+                        // this coefficient in the FFT domain.
+                        gwfft(&worker.gw,output[k],output[k]);
+                    }
+                };
+                sweep();
+                const auto start=Clock::now();
+                for(unsigned pass=0;pass<passes;++pass)sweep();
+                worker_seconds[i]=seconds(start);
+            },1);
+            // The wall time comes from the slowest slice. Context creation
+            // and helper startup are outside the per-coefficient interval.
+            costs.stream_mul=*std::max_element(worker_seconds.begin(),worker_seconds.end())/(slots*passes);
+        }
+    }
+    if(!costs.stream_mul)costs.stream_mul=costs.serial_mul;
+    {
+        Integer input,value,result;
+        gmp_randstate_t random;
+        gmp_randinit_mt(random);
+        gmp_randseed_ui(random,2026);
+        mpz_urandomm(input.v,random,n);
+        gmp_randclear(random);
+        auto residue=c.constant(0);
+        c.put(input.v,residue[0]);
+        gwfft(&c.gw,residue[0],residue[0]);
+        const auto inverse_start=Clock::now();
+        unsigned trials=0;
+        do {
+            c.get(value.v,residue[0]);
+            if(!mpz_invert(result.v,value.v,n))mpz_set_ui(result.v,1);
+            c.put(result.v,residue[0]);
+            gwfft(&c.gw,residue[0],residue[0]);
+            ++trials;
+        }while(trials<32 && seconds(inverse_start)<.008 && !expired());
+        costs.inverse=seconds(inverse_start)/trials;
+        const auto gcd_start=Clock::now();
+        trials=0;
+        do {
+            c.get(value.v,residue[0]);
+            mpz_gcd(result.v,value.v,n);
+            ++trials;
+        }while(trials<32 && seconds(gcd_start)<.008 && !expired());
+        costs.gcd=seconds(gcd_start)/trials;
+    }
+    // Keep one last shape between the regular anchors when the next anchor
+    // would cross the scratch limit. FFT interpolation uses the actual
+    // coefficient layout even at the largest admitted polynomial size.
+    const auto fits=[&](size_t degree) {
+        const size_t length=polymult_fft_size(2*degree);
+        polymult_set_num_threads(&c.pm,c.pm.max_num_threads);
+        const auto scratch=std::max(polymult_mem_required(&c.pm,length,length,POLYMULT_CIRCULAR),
+                                    polymult_mem_required(&c.pm,degree,degree,0));
+        const auto spectrum_bytes=length>=256?length*c.pm.num_lines*2.*sizeof(double)*
+            ((c.pm.cpu_flags&CPU_AVX512F)?8:(c.pm.cpu_flags&CPU_AVX)?4:2):0.;
+        return (degree+2*length+32)*double(slot)+spectrum_bytes+sizeof(double)*double(scratch)<=free_bytes;
+    };
+    size_t previous=0;
+    for(size_t anchor:{2,8,32,128,512,2048,8192,32768}) {
+        if(expired())break;
+        size_t degree=anchor;
+        if(!fits(degree)){
+            if(!previous || !fits(degree/2))break;
+            degree/=2;
+        }
+        const size_t length=polymult_fft_size(2*degree);
+        Array a(c.gw,degree), b(c.gw,length), out(c.gw,length+1);
+        for(size_t i=0;i<degree;++i)u64togw(&c.gw,113+37*i,a[i]);
+        for(size_t i=0;i<length;++i)u64togw(&c.gw,197+41*i,b[i]);
+        const auto price=[&](auto operation) {
+            if(expired())return 0.;
+            operation();
+            if(expired())return 0.;
+            const auto start=Clock::now();
+            unsigned count=0;
+            do {operation();++count;}while(count<48 && seconds(start)<.003 && !expired());
+            return seconds(start)/count;
+        };
+        // Preserve each observed operation if a later variant runs out of
+        // time. Missing variants can use earlier lengths on the same FFT.
+        auto& sample=costs.poly[costs.samples];
+        sample.degree=degree;
+        sample.circular_length=length;
+        sample.tree=price([&]{c.monic_coefficients(a.v,degree,b.v,degree,out.v,false);});
+        if(!sample.tree)break;
+        ++costs.samples;
+        sample.truncated=price([&]{c.product(a.v,degree,b.v,degree,out.v,0,degree,POLYMULT_MULLO);});
+        if(!sample.truncated || expired())break;
+        Array h(c.gw,a.v,degree), f(c.gw,b.v,degree), g(c.gw,out.v,degree+1);
+        View reciprocal(b.v+degree,b.v+2*degree);
+        u64togw(&c.gw,1,g[degree]);
+        sample.fold=price([&]{c.fold(h,g,degree,f,reciprocal,false);});
+        if(!sample.fold || expired())break;
+        const auto count=length-degree+1;
+        gwarray spectrum=nullptr;
+        size_t spectrum_length=0;
+        gw_eds_core::eds_modulus mod{n,double(slot)};
+        mod.context=&c;
+        sample.circular=price([&]{gw_eds_core::gw_middle(&mod,out.v,a.v,&spectrum,&spectrum_length,
+                                                         degree,b.v,count,length,false);});
+        if(!sample.circular || expired())break;
+        sample.circular_tail=price([&]{gw_eds_core::gw_middle(&mod,out.v,a.v,&spectrum,&spectrum_length,
+                                                              degree,b.v,std::max<size_t>(1,count/4),length,false);});
+        if(!sample.circular_tail || expired())break;
+        if(length>=256){
+            polymult_set_num_threads(&c.pm,c.pm.max_num_threads);
+            const auto start=Clock::now();
+            auto prepared=polymult_preprocess(&c.pm,a.v,degree,length,length,POLYMULT_CIRCULAR|POLYMULT_PRE_FFT);
+            if(!prepared)throw std::bad_alloc();
+            Array spectrum_owner(c.gw,prepared,degree);
+            spectrum_owner.owned=true;
+            spectrum=prepared;
+            spectrum_length=length;
+            sample.prepare=seconds(start);
+            sample.circular_prepared=price([&]{gw_eds_core::gw_middle(&mod,out.v,a.v,&spectrum,&spectrum_length,
+                                                                    degree,b.v,count,length,true);});
+            if(!sample.circular_prepared)break;
+        }
+        previous=degree;
+        if(degree!=anchor)break;
+    }
+    if(!(o.stop && o.stop()))c.check("Stage 2 component probe");
+    return costs.samples && costs.poly[0].fold && costs.poly[0].circular_tail && !(o.stop && o.stop());
+}
+}

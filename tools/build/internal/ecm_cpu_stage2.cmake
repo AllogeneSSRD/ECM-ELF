@@ -32,6 +32,7 @@ foreach(_shared
     src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
     src/common/stage1/edwards/initialize.h
     src/cpu/stage2/giant_range.h
+    src/cpu/stage2/component_cost.h
     src/cpu/stage2/runtime_tune.h
     src/cpu/stage2/runtime_tune.cpp
     src/cpu/stage2/thread_layout.h

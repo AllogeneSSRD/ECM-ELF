@@ -66,6 +66,11 @@ def check_queue_auto_b2(entry, root, n):
             expected = "gwpoly" if float(tree_et) <= float(eds_et) else "eds-gw"
             assert chosen.decode() == expected == result["stage2-engine"]["backend"], (log, result)
             assert result["b2"] == int(b2), (log, result)
+            assert b"stage2_source=component-probe" in log, log
+            prices = re.search(rb"gwpoly_stage2_seconds=([0-9.e+-]+) eds-gw_stage2_seconds=([0-9.e+-]+) "
+                               rb"component_probe_seconds=([0-9.e+-]+) component_probe_layouts=(\d+)", log)
+            assert prices and all(float(value) > 0 for value in prices.groups()[:3]), log
+            assert int(prices[4]) == 1, log  # Both plans use the same coefficient FFT layout.
         else:
             assert result["stage2-engine"]["backend"] == backend, result
         if backend != "plain":
@@ -179,8 +184,9 @@ def main():
     assert prime_product(target, u, a24, 20, 100) == 1
     rows = []
     entry = [exe, "stage2", "--target", "cpu"] if args.combined else [exe]
-    if args.combined and args.backend == "eds-gw":
+    if args.backend == "eds-gw":
         check_queue_auto_b2(entry, root, n)
+    if args.combined and args.backend == "eds-gw":
         check_time_adjustment(entry, root, n)
         check_neighboring_eds_timing(entry, root, n)
 

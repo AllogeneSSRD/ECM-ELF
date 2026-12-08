@@ -236,6 +236,24 @@ extern "C" __declspec(dllexport) int ecm_gw_eds_search_lanes_v3(
     return search_eds(request,output,count,error,capacity,lanes,length,true);
 }
 
+extern "C" __declspec(dllexport) int ecm_gw_stage2_measure_v1(
+    const ecm_gw_stage2_request_v6* r,const ecm_gw_stage2_tune_plan* plan,
+    uint64_t eds_length,uint32_t milliseconds,ecm_gw_stage2_costs* costs,
+    char* error,uint32_t capacity) noexcept {
+    return guarded(error,capacity,[&] {
+        if(!r || !plan || !costs || !r->base.base.words || !r->base.base.n)
+            throw std::invalid_argument("Invalid Stage2 component probe buffers");
+        const auto& base=r->base.base;
+        ecm_edwards::Integer n;
+        mpz_import(n.v,base.words,-1,sizeof(uint32_t),0,0,base.n);
+        auto settings=options(base);
+        settings.f_tree_splits=r->base.f_tree_splits;
+        settings.eds_length=eds_length;
+        apply_fft_preferences(settings,r);
+        return ecm_gwpoly::measure_costs(n.v,base.b1,base.b2,settings,*plan,milliseconds,*costs)?0:1;
+    });
+}
+
 extern "C" __declspec(dllexport) const ecm_gw_stage2_api* ecm_gw_stage2_get_api(uint32_t abi) noexcept {
     static const ecm_gw_stage2_api api{1, sizeof(api), ecm_gwpoly::version(),
                                        ECM_GW_BUILD, ecm_gwpoly::cpu(), run, selftest};
