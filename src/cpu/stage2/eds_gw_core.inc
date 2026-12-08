@@ -11,6 +11,7 @@ struct eds_modulus {
     double residue_bytes;
     double spectrum_bytes = 0;
     size_t final_lanes = 0;
+    int preferred_lanes = eds_lanes_auto;
     bool final_cache = false;
     bool compact_final_rows = false;
     bool tile_last_home = false;
@@ -333,12 +334,14 @@ static bool convert_point(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
 
 const char* eds_load_error() { return nullptr; }
 bool eds_tuning_available() { return true; }
+bool eds_lane_plans_available() { return true; }
 bool eds_progress_available() { return true; }
 
 namespace {
 void validate_eds(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
     if(lower<2 || lower>=upper || upper>=(uint64_t{1}<<61) || o.d>INT32_MAX || o.d==1 ||
        o.eds_length>(1u<<19) || !o.memory_mib || !o.threads || o.threads>1024 ||
+       (!valid_eds_lanes(o.eds_lanes) && o.eds_lanes!=eds_lanes_auto && o.eds_lanes!=eds_lanes_enabled) ||
        mpz_cmp_ui(n,3)<=0 || mpz_even_p(n) || o.exponent>1000000000)
         throw std::invalid_argument("Invalid GWNUM EDS input");
 }
@@ -369,6 +372,7 @@ struct EdsWorkspace {
         set_u64(lo.v,lower);
         set_u64(hi.v,upper);
         mod.preferred_length=static_cast<size_t>(o.eds_length);
+        mod.preferred_lanes=o.eds_lanes;
         mod.ranked_wheels=wheels;
         mod.planned_threads=o.threads;
         // The first pass bounds the coefficient FFT safety margin. Replan using
@@ -410,6 +414,7 @@ struct EdsWorkspace {
         gw_eds_core::eds_modulus layout{mod.orig_modulus,
             static_cast<double>(gwnum_size(&ctx.gw))+sizeof(gwnum)};
         layout.preferred_length=length;
+        layout.preferred_lanes=mod.preferred_lanes;
         layout.planned_threads=ctx.o.threads;
         const int flags=ctx.pm.cpu_flags;
         const unsigned lanes=(flags&CPU_AVX512F)?8:(flags&CPU_AVX)?4:(flags&CPU_SSE2)?2:1;
@@ -461,10 +466,19 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
         if(result.size()>=limit || stopped())return;
         try {
             auto exact=trial;
-            if(!exact.eds_length)
-                exact.eds_length=EdsWorkspace(n,factor.v,lower,upper,trial).plan.l;
-            // A forced length can change the coefficient FFT safety margin.
-            result.push_back(EdsWorkspace(n,factor.v,lower,upper,exact).describe(bits));
+            if(!exact.eds_length || (o.eds_explore_lanes && exact.eds_lanes<0)) {
+                const EdsWorkspace initial(n,factor.v,lower,upper,trial);
+                exact.d=initial.plan.D;
+                exact.eds_length=initial.plan.l;
+                if(o.eds_explore_lanes)exact.eds_lanes=static_cast<int>(initial.plan.lanes);
+            }
+            // Recheck the exact length and recurrence before emitting a candidate.
+            const auto candidate=EdsWorkspace(n,factor.v,lower,upper,exact).describe(bits);
+            if(std::none_of(result.begin(),result.end(),[&](const auto& other) {
+                return other.base.d==candidate.base.d && other.length==candidate.length &&
+                       other.lanes==candidate.lanes && other.cache==candidate.cache &&
+                       std::string_view(other.base.fft_layout)==candidate.base.fft_layout;
+            }))result.push_back(candidate);
         } catch(const std::runtime_error&) { if(stopped())throw; }
     };
     auto trial=o;
@@ -472,22 +486,50 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
     try_plan(trial);
     if(!result.empty() && limit>1) {
         const auto length=result.front().length;
-        trial.eds_length=gw_eds_core::middle_length(length+std::max<uint64_t>(1,length/4));
-        try_plan(trial);
-        trial.eds_length=0;
+        const auto lanes=result.front().lanes;
+        const auto lane_plan=[&](int width) {
+            if(width==static_cast<int>(lanes) || (width==0 && o.eds_lanes==eds_lanes_enabled))return;
+            auto alternate=o;
+            alternate.d=baseline_d;
+            alternate.eds_length=length;
+            alternate.eds_lanes=width;
+            const auto before=result.size();
+            try_plan(alternate);
+            if(result.size()==before && (alternate.d!=o.d || alternate.eds_length!=o.eds_length)) {
+                alternate.d=o.d;
+                alternate.eds_length=o.eds_length;
+                try_plan(alternate);
+            }
+        };
+        const bool compare_lanes=o.eds_explore_lanes && o.eds_lanes<0;
+        if(compare_lanes)lane_plan(lanes && o.eds_lanes==eds_lanes_auto?0:lanes==64?128:64);
+        if(!o.eds_length) {
+            trial.eds_length=gw_eds_core::middle_length(length+std::max<uint64_t>(1,length/4));
+            try_plan(trial);
+        }
+        if(compare_lanes) {
+            const auto preferred=gw_eds_core::preferred_final_lanes(mpz_sizeinbase(n,2),
+                result.front().base.poly_size,(upper-lower)/baseline_d,o.threads);
+            lane_plan(preferred && preferred!=lanes?static_cast<int>(preferred):lanes>=256?128:256);
+        }
+        trial.eds_length=o.eds_length;
         for(size_t i=0;i<wheels.size() && i<limit*3 && result.size()<limit && !stopped();++i) {
             trial.d=static_cast<uint64_t>(wheels[i].second);
             if(trial.d!=baseline_d)try_plan(trial);
         }
         trial.d=baseline_d;
-        trial.eds_length=gw_eds_core::middle_length(length*3/4);
-        if(trial.eds_length!=length)try_plan(trial);
+        if(!o.eds_length) {
+            trial.eds_length=gw_eds_core::middle_length(length*3/4);
+            if(trial.eds_length!=length)try_plan(trial);
+        }
+        if(compare_lanes)for(int width:{64,128,256,512,0})lane_plan(width);
     }
     return result;
 }
 
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
-                         uint64_t lower, uint64_t upper, const Options& o, ecm_gw_eds_stats& stats) {
+                         uint64_t lower, uint64_t upper, const Options& o, ecm_gw_eds_stats& stats,
+                         ecm_gw_eds_execution* actual) {
     using namespace gw_eds_core;
     struct OutputScope {
         bool previous;
@@ -504,6 +546,7 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     Integer x,y,a;
     if(!convert_point(factor,n,u,a24,x,y,a))return ECM_EDS_FACTOR;
     EdsWorkspace execution(n,factor,lower,upper,o);
+    if(actual)*actual={static_cast<int32_t>(execution.plan.lanes),execution.plan.cache};
     auto& ctx=*execution.context;
     auto& mod=execution.mod;
     auto& gwstats=execution.gwstats;

@@ -19,6 +19,15 @@ struct ecm_gw_eds_tune_plan {
     uint64_t length;
     uint32_t lanes, cache;
 };
+// Separate EDS entry points keep the v1-v3 result and request layouts intact.
+struct ecm_gw_eds_execution {
+    int32_t lanes = -1; // Unknown when using an older sidecar.
+    uint32_t cache = 0;
+};
+using ecm_gw_eds_search_lanes_fn = int (*)(const ecm_gw_stage2_request_v6*, int32_t,
+    uint64_t, ecm_gw_eds_tune_plan*, uint32_t, char*, uint32_t);
+using ecm_gw_eds_run_lanes_fn = int (*)(const ecm_gw_stage2_request_v6*, int32_t, uint64_t,
+    uint32_t*, ecm_gw_eds_stats*, ecm_gw_eds_execution*, ecm_gw_stage2_progress_fn, void*, char*, uint32_t);
 using ecm_gw_eds_search_fn = int (*)(const ecm_gw_stage2_request_v6*, ecm_gw_eds_tune_plan*,
                                     uint32_t, char*, uint32_t);
 using ecm_gw_eds_run_plan_fn = int (*)(const ecm_gw_stage2_request_v6*, uint64_t, uint32_t*,
@@ -30,6 +39,10 @@ namespace ecm_gwpoly {
 inline constexpr uint64_t max_b2=1000000000000000ull;
 inline constexpr uint64_t eds_default_memory_mib=4096;
 inline constexpr unsigned eds_max_lanes=512;
+inline constexpr int eds_lanes_auto=-1, eds_lanes_enabled=-2;
+inline constexpr bool valid_eds_lanes(int lanes) {
+    return lanes==0 || lanes==64 || lanes==128 || lanes==256 || lanes==512;
+}
 inline constexpr int automatic_tree=-1, segmented_tree=-2, compact_full_tree=62, compact_tree=63;
 inline constexpr unsigned max_tune_candidates=16;
 struct Options {
@@ -44,6 +57,8 @@ struct Options {
     bool dense_d=false;
     std::vector<ecm_gw_fft_layout> fft_layouts;
     uint64_t eds_length=0;
+    int eds_lanes=eds_lanes_auto;
+    bool eds_explore_lanes=true;
 };
 struct Stats : ecm_gw_stage2_stats {
     ecm_gw_stage2_phases phases{};
@@ -56,10 +71,12 @@ const char* identity();
 const char* load_error();
 const char* eds_load_error();
 bool eds_tuning_available();
+bool eds_lane_plans_available();
 bool eds_progress_available();
 std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options&);
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr a24,
-                         uint64_t lower, uint64_t upper, const Options&, ecm_gw_eds_stats&);
+                         uint64_t lower, uint64_t upper, const Options&, ecm_gw_eds_stats&,
+                         ecm_gw_eds_execution* = nullptr);
 unsigned stage2_abi();
 const ecm_gw_fft_api* fft_api();
 // x and a24 are residues modulo the actual N; they are never modified. True

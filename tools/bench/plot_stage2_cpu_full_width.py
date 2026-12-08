@@ -27,7 +27,10 @@ QUEUE = BENCH / "stage2_parallel_0620/small_b2_comparison"
 ATTACHMENTS = ROOT / "docs/performance/attachments"
 FIGURES = ROOT / "data/figures/stage2_cpu_full_0661"
 HISTORICAL_CSV = BENCH / "stage2_4060_width_07316/comparison.csv"
-CURRENT_CSV = ROOT / "data/stage2/0854/full-width-historical-b2/matrix.csv"
+LANE_TUNED = ROOT / "data/stage2/eds-lane-tuned-0857"
+CURRENT_CSV = (LANE_TUNED / "full-width-historical-b2/matrix.csv"
+               if (LANE_TUNED / "published.json").is_file()
+               else ROOT / "data/stage2/0854/full-width-historical-b2/matrix.csv")
 WIDTHS = (318, 383, 1939, 2726, 3600, 4667, 5872, 6797, 7995, 10232, 12285, 14328, 16272)
 # Device, CSV column, legend label, colour, marker, line.
 SERIES = (
@@ -154,10 +157,10 @@ def current_series(version):
 
 def current_overlay(path):
     manifest = path.with_suffix(".json")
-    version = None
-    if manifest.is_file():
-        match = re.match(r"^ECM-ELF (\d+\.\d+\.\d+)\b", read_json(manifest).get("version", ""))
-        version = match[1] if match else None
+    settings = read_json(manifest) if manifest.is_file() else {}
+    match = re.match(r"^ECM-ELF (\d+\.\d+\.\d+)\b", settings.get("version", ""))
+    version = match[1] if match else None
+    gw_version = settings.get("backend_versions", {}).get("gwpoly", version)
     with path.open(encoding="utf-8-sig", newline="") as stream:
         current_rows = list(csv.DictReader(stream))
     if (not current_rows or len({row["bits"] for row in current_rows}) != len(current_rows)
@@ -189,10 +192,10 @@ def current_overlay(path):
             values = float(raw[column])
             timing(row, key, values, values, values)
         current.append(row)
-    return history, sorted(current, key=lambda row: row["bits"]), subtitle, version
+    return history, sorted(current, key=lambda row: row["bits"]), subtitle, version, gw_version
 
 
-def plot(rows, scale, figures, version, overlay=None, overlay_subtitle=""):
+def plot(rows, scale, figures, version, overlay=None, overlay_subtitle="", overlay_gw_version=None):
     fig, (zoom, full, legend) = plt.subplots(
         1, 3, figsize=(14.5, 5.7), gridspec_kw={"width_ratios": [1.5, 2.4, 1.05]},
         layout="constrained"
@@ -207,7 +210,8 @@ def plot(rows, scale, figures, version, overlay=None, overlay_subtitle=""):
             ("RTX 4060 Laptop", "cuda4060", "0.73.16   Tuned D/P", "#b84229", "o", "-"),
         ) + series[1:] + (
             ("Ryzen AI 9 HX 370", "current_eds", f"{version or 'Current'}   EDS-GW 4T", "#1769a8", "P", "-"),
-            ("Ryzen AI 9 HX 370", "current_gw", f"{version or 'Current'}   GWNUM 4T", "#a41031", "s", "-"),
+            ("Ryzen AI 9 HX 370", "current_gw",
+             f"{overlay_gw_version or version or 'Current'}   GWNUM 4T", "#a41031", "s", "-"),
         )
     for device, key, label, color, marker, style in series:
         if device != last_device:
@@ -246,7 +250,7 @@ def plot(rows, scale, figures, version, overlay=None, overlay_subtitle=""):
         fig.suptitle("Edwards Stage 2   |   13 cofactors, small B2", fontweight="bold")
         suffix = f"-{version}" if version else ""
     else:
-        fig.suptitle(f"Edwards Stage 2   |   {version or 'Current'} CPU 4T\n" + overlay_subtitle, fontweight="bold")
+        fig.suptitle("Edwards Stage 2   |   CPU 4T\n" + overlay_subtitle, fontweight="bold")
         suffix = f"-{version.replace('.', '') if version else 'current'}-overlay"
     output = figures / f"stage2-edwards-cpu-gpu-full{suffix}-{scale}.png"
     fig.savefig(output, dpi=160)
@@ -264,11 +268,12 @@ def main():
                       help="Combine the original comparison with the paired CPU 4T curves")
     args = parser.parse_args()
     if args.overlay:
-        history, current, subtitle, version = current_overlay(args.overlay)
+        history, current, subtitle, version, gw_version = current_overlay(args.overlay)
         figures = args.overlay.parent / "figures"
         figures.mkdir(parents=True, exist_ok=True)
         for scale in ("log", "linear"):
-            plot(history, scale, figures, version, overlay=current, overlay_subtitle=subtitle)
+            plot(history, scale, figures, version, overlay=current, overlay_subtitle=subtitle,
+                 overlay_gw_version=gw_version)
         return
     rows = collect()
     version = add_current(rows, read_json(args.current)) if args.current else None

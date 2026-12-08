@@ -150,7 +150,8 @@ int selftest(uint32_t threads, char* error, uint32_t capacity) noexcept {
 static int run_eds(
     const ecm_gw_stage2_request* request, uint32_t* factor, ecm_gw_eds_stats* stats,
     char* error, uint32_t capacity,const ecm_gw_stage2_request_v6* fft,uint64_t length,
-    ecm_gw_stage2_progress_fn progress=nullptr,void* context=nullptr) noexcept {
+    ecm_gw_stage2_progress_fn progress=nullptr,void* context=nullptr,
+    int32_t lanes=ecm_gwpoly::eds_lanes_auto,ecm_gw_eds_execution* actual=nullptr) noexcept {
     return guarded(error,capacity,[&] {
         if (!request || !stats || !factor || !request->words ||
             !request->n || !request->x || !request->a24)
@@ -162,9 +163,10 @@ static int run_eds(
         auto settings=options(*request);
         apply_fft_preferences(settings,fft);
         settings.eds_length=length;
+        settings.eds_lanes=lanes;
         settings.progress=progress;
         settings.progress_context=context;
-        const auto result=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,request->b1,request->b2,settings,*stats);
+        const auto result=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,request->b1,request->b2,settings,*stats,actual);
         if (result==ECM_EDS_ERROR) throw std::runtime_error("GWNUM EDS calculation failed");
         if (result==ECM_EDS_FACTOR) {
             std::fill_n(factor,request->words,0u);
@@ -193,9 +195,16 @@ extern "C" __declspec(dllexport) int ecm_gw_eds_run_progress_v3(
     return run_eds(request?&request->base.base:nullptr,factor,stats,error,capacity,request,length,progress,context);
 }
 
-extern "C" __declspec(dllexport) int ecm_gw_eds_search_v2(
+extern "C" __declspec(dllexport) int ecm_gw_eds_run_lanes_v4(
+    const ecm_gw_stage2_request_v6* request,int32_t lanes,uint64_t length,uint32_t* factor,
+    ecm_gw_eds_stats* stats,ecm_gw_eds_execution* actual,ecm_gw_stage2_progress_fn progress,void* context,
+    char* error,uint32_t capacity) noexcept {
+    return run_eds(request?&request->base.base:nullptr,factor,stats,error,capacity,request,length,progress,context,lanes,actual);
+}
+
+static int search_eds(
     const ecm_gw_stage2_request_v6* request,ecm_gw_eds_tune_plan* output,
-    uint32_t count,char* error,uint32_t capacity) noexcept {
+    uint32_t count,char* error,uint32_t capacity,int32_t lanes,uint64_t length,bool explore_lanes) noexcept {
     return guarded(error,capacity,[&] {
         if(!request || !output || !count)throw std::invalid_argument("Invalid GWNUM EDS planning buffers");
         const auto& r=request->base.base;
@@ -204,12 +213,27 @@ extern "C" __declspec(dllexport) int ecm_gw_eds_search_v2(
         mpz_import(n.v,r.words,-1,4,0,0,r.n);
         auto settings=options(r);
         apply_fft_preferences(settings,request);
+        settings.eds_lanes=lanes;
+        settings.eds_length=length;
+        settings.eds_explore_lanes=explore_lanes;
         settings.tune_candidate_limit=std::min(count,request->base.tune_candidates);
         const auto plans=ecm_gwpoly::eds_tune_candidates(n.v,r.b1,r.b2,settings);
         const auto size=std::min<size_t>(plans.size(),count);
         std::copy_n(plans.begin(),size,output);
         return static_cast<int>(size);
     });
+}
+
+extern "C" __declspec(dllexport) int ecm_gw_eds_search_v2(
+    const ecm_gw_stage2_request_v6* request,ecm_gw_eds_tune_plan* output,
+    uint32_t count,char* error,uint32_t capacity) noexcept {
+    return search_eds(request,output,count,error,capacity,ecm_gwpoly::eds_lanes_auto,0,false);
+}
+
+extern "C" __declspec(dllexport) int ecm_gw_eds_search_lanes_v3(
+    const ecm_gw_stage2_request_v6* request,int32_t lanes,uint64_t length,ecm_gw_eds_tune_plan* output,
+    uint32_t count,char* error,uint32_t capacity) noexcept {
+    return search_eds(request,output,count,error,capacity,lanes,length,true);
 }
 
 extern "C" __declspec(dllexport) const ecm_gw_stage2_api* ecm_gw_stage2_get_api(uint32_t abi) noexcept {

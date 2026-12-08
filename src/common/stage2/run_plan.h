@@ -11,6 +11,7 @@ namespace ecm_stage2 {
 struct RunPlan {
     const char *backend = "", *curve = "", *memory_scope = "", *budget_label = "budget_mib";
     int device = -1;
+    int eds_lanes = -1;
     unsigned threads = 0, carrier = 0;
     uint64_t sigma = 0, b1 = 0, b2_min = 0, requested_b2 = 0, b2 = 0;
     uint64_t d = 0, p = 0, eds_length = 0, giant_points = 0, arithmetic_bits = 0;
@@ -33,6 +34,7 @@ void report_run_plan(const RunPlan &plan,Emit emit) {
     else out << " D=auto";
     if(plan.p)out << " P=" << plan.p;
     if(plan.eds_length)out << " L=" << plan.eds_length;
+    if(plan.eds_lanes>=0)out << " lanes=" << plan.eds_lanes;
     if(plan.giant_points)out << " giant_points=" << plan.giant_points;
     if(plan.arithmetic_bits)out << " arithmetic_bits=" << plan.arithmetic_bits;
     if(plan.carrier)out << " carrier=" << plan.carrier;

@@ -25,6 +25,8 @@ struct Plugin {
     ecm_gw_eds_search_fn eds_search{};
     ecm_gw_eds_run_plan_fn eds_run_plan{};
     ecm_gw_eds_run_progress_fn eds_run_progress{};
+    ecm_gw_eds_search_lanes_fn eds_search_lanes{};
+    ecm_gw_eds_run_lanes_fn eds_run_lanes{};
     std::string error;
 #ifdef _WIN32
     Plugin() {
@@ -38,6 +40,8 @@ struct Plugin {
         eds_search=reinterpret_cast<ecm_gw_eds_search_fn>(GetProcAddress(module,"ecm_gw_eds_search_v2"));
         eds_run_plan=reinterpret_cast<ecm_gw_eds_run_plan_fn>(GetProcAddress(module,"ecm_gw_eds_run_plan_v2"));
         eds_run_progress=reinterpret_cast<ecm_gw_eds_run_progress_fn>(GetProcAddress(module,"ecm_gw_eds_run_progress_v3"));
+        eds_search_lanes=reinterpret_cast<ecm_gw_eds_search_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_search_lanes_v3"));
+        eds_run_lanes=reinterpret_cast<ecm_gw_eds_run_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_run_lanes_v4"));
         auto get = reinterpret_cast<ecm_gw_stage2_get_api_fn>(GetProcAddress(module, "ecm_gw_stage2_get_api"));
         auto table = get ? get(1) : nullptr;
         if (!table || table->abi != 1 || table->size < sizeof(*table) || !table->version ||
@@ -101,9 +105,12 @@ const char* eds_load_error() {
     return plugin().eds ? nullptr : "gwnum.dll lacks the GWNUM EDS-BGS v1 entry point";
 }
 bool eds_tuning_available() { return !eds_load_error() && plugin().eds_search && plugin().eds_run_plan; }
+bool eds_lane_plans_available() { return eds_tuning_available() && plugin().eds_search_lanes && plugin().eds_run_lanes; }
 bool eds_progress_available() { return !eds_load_error() && plugin().eds_run_progress; }
 
 std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,const Options& o) {
+    if(o.eds_lanes!=eds_lanes_auto && !eds_lane_plans_available())
+        throw std::runtime_error("Explicit EDS-GW interleaving requires a newer gwnum.dll");
     if(!eds_tuning_available())return {};
     const auto words=word_count(n);
     auto modulus=encode(n,words);
@@ -114,7 +121,9 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t b1,u
         static_cast<uint32_t>(o.fft_layouts.size())};
     std::vector<ecm_gw_eds_tune_plan> plans(limit);
     char error[512]{};
-    const int count=plugin().eds_search(&request,plans.data(),limit,error,sizeof(error));
+    const int count=eds_lane_plans_available()?
+        plugin().eds_search_lanes(&request,o.eds_lanes,o.eds_length,plans.data(),limit,error,sizeof(error)):
+        plugin().eds_search(&request,plans.data(),limit,error,sizeof(error));
     if(count<0)throw std::runtime_error(error[0]?error:"GWNUM EDS planning failed");
     if(static_cast<unsigned>(count)>limit)throw std::runtime_error("Invalid GWNUM EDS candidate count");
     plans.resize(count);
@@ -122,8 +131,12 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t b1,u
 }
 
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr a24,
-                         uint64_t lower, uint64_t upper, const Options& o, ecm_gw_eds_stats& stats) {
+                         uint64_t lower, uint64_t upper, const Options& o, ecm_gw_eds_stats& stats,
+                         ecm_gw_eds_execution* actual) {
     if (const auto missing=eds_load_error()) throw std::runtime_error(missing);
+    if(o.eds_lanes!=eds_lanes_auto && !eds_lane_plans_available())
+        throw std::runtime_error("Explicit EDS-GW interleaving requires a newer gwnum.dll");
+    if(actual)*actual={};
     if (mpz_sgn(x)<0 || mpz_cmp(x,n)>=0 || mpz_sgn(a24)<0 || mpz_cmp(a24,n)>=0)
         throw std::invalid_argument("Invalid GWNUM EDS input");
     const auto words=word_count(n);
@@ -134,7 +147,12 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr
         o.memory_mib,modulus.data(),point.data(),curve.data(),o.stop};
     char error[512]{};
     int rc;
-    if(plugin().eds_run_progress && o.progress) {
+    if(eds_lane_plans_available()) {
+        const ecm_gw_stage2_request_v6 planned{{request,automatic_tree,0,0},o.fft_layouts.data(),
+                                               static_cast<uint32_t>(o.fft_layouts.size())};
+        rc=plugin().eds_run_lanes(&planned,o.eds_lanes,o.eds_length,output.data(),&stats,actual,
+                                 o.progress,o.progress_context,error,sizeof(error));
+    } else if(plugin().eds_run_progress && o.progress) {
         const ecm_gw_stage2_request_v6 planned{{request,automatic_tree,0,0},o.fft_layouts.data(),
                                                static_cast<uint32_t>(o.fft_layouts.size())};
         rc=plugin().eds_run_progress(&planned,o.eds_length,output.data(),&stats,o.progress,o.progress_context,

@@ -42,6 +42,7 @@ struct Candidate {
     Backend backend = Backend::gwpoly;
     uint64_t eds_length = 0;
     unsigned eds_lanes = 0, eds_cache = 0;
+    unsigned eds_lane_plan = 0; // 1 when lane count and cache are confirmed by execution.
 };
 
 inline std::string_view fft_identity(std::string_view layout) {

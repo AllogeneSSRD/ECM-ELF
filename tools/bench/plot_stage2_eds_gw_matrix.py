@@ -26,11 +26,15 @@ FULL_WIDTH_DATA = RETEST / "full-width-historical-b2"
 FOUR_WAY_DATA = WIDTH_EXTENSION / "four-way"
 PRIME95_DATA = ROOT / "data/stage2/prime95-eds-500k"
 PRIME95_RSS_DATA = WIDTH_EXTENSION / "rss-budget"
+EDS_RETESTS = WIDTH_EXTENSION / "eds-retests.json"
+LANE_TUNED = ROOT / "data/stage2/eds-lane-tuned-0857"
+LANE_TUNED_READY = LANE_TUNED / "published.json"
+GW_COMPACT = ROOT / "data/stage2/gw-compact-auto-0859"
 BACKENDS = {"eds-gw": ("EDS-GW", "#2166ac", "o"), "gwpoly": ("GWNUM", "#b2182b", "s")}
 PRIME95_BACKENDS = {"eds-gw": ("Prime95 EDS", "#2166ac", "o"),
                     "gwpoly": ("Prime95 product tree", "#b2182b", "s")}
-MATCHED_RATIO_TICKS = (0.5, 0.75, 1, 2, 4, 8)
-RSS_BUDGET_RATIO_TICKS = (0.5, 0.75, 1, 1.5, 2, 3, 4)
+PRIME95_COMPARISON_VERSION = "Prime95 31.7 b02"
+SOFTWARE_RATIO_TICKS = (0.5, 0.75, 1, 1.5, 2, 3, 4)
 
 
 def load_matrix(manifest):
@@ -75,7 +79,8 @@ def load_matrix(manifest):
             raise ValueError(f"Invalid Stage 2 result: {file}")
         outcome = (report["status"], tuple(sorted(report.get("factors", []))))
         fft_length = stats.get("fft-length", report.get("fft-length", 0))
-        samples[key].append((seconds, outcome, report["d"], fft_length))
+        samples[key].append((seconds, outcome, report["d"], fft_length,
+                             stats.get("eds-lanes"), stats.get("eds-cache"), stats.get("polymult-length")))
 
     matrix = {}
     for item in columns:
@@ -92,6 +97,9 @@ def load_matrix(manifest):
                 row[f"{column}_seconds"] = median(v[0] for v in values) if values else None
                 row[f"{column}_d"] = ";".join(str(x) for x in sorted({v[2] for v in values}))
                 row[f"{column}_fft_length"] = ";".join(str(x) for x in sorted({v[3] for v in values}))
+                if backend == "eds-gw" and settings.get("backend_versions"):
+                    for field, index in (("eds_lanes", 4), ("eds_cache", 5), ("eds_length", 6)):
+                        row[field] = ";".join(str(x) for x in sorted({v[index] for v in values if v[index] is not None}))
                 row[f"{column}_failed_runs"] = ";".join(failures[key])
                 observed = {v[1] for v in values}
                 row[f"{column}_outcome"] = ";".join(
@@ -170,6 +178,31 @@ def load_four_way(summary, *, allow_elf_failures=False):
     return settings, [columns[bits] for bits in sorted(columns)], dict(sorted(matrix.items()))
 
 
+def apply_eds_retests(matrix, manifest, mode):
+    defaults = {"fixed": DATA / "matrix.json", "shared": FOUR_WAY_DATA / "summary.json",
+                "rss": PRIME95_RSS_DATA / "summary.json"}
+    if manifest.resolve() != defaults[mode].resolve() or not EDS_RETESTS.is_file():
+        return
+    retests = json.loads(EDS_RETESTS.read_bytes())
+    for record in retests[mode]:
+        row = matrix[record["bits"], record["bound"]]
+        if mode == "fixed":
+            result = record["elf_eds"]
+            if result["b2"] != row["b2"] or row["comparison"] != "complete":
+                raise ValueError("Invalid fixed endpoint for EDS retest")
+            row.update(eds_seconds=result["seconds"], eds_samples=result["samples"], eds_d=result["d"],
+                       eds_fft_length=result["fft"], ratio_gwnum_over_eds=row["gwnum_seconds"]/result["seconds"])
+        else:
+            keys = ("elf_eds_4096", "elf_eds") if mode == "rss" else ("elf_eds",)
+            for key in keys:
+                result = record[key]
+                if (result["b2"] != row["prime95_eds"]["b2"] or result["status"] != "NF"
+                        or result["budget_mib"] != row[key]["budget_mib"]):
+                    raise ValueError("Invalid endpoint or memory budget for EDS retest")
+                row[key] = result
+        row["eds_retest"] = result["archive"]
+
+
 def merge_columns(*groups):
     by_width = {}
     for group in groups:
@@ -194,18 +227,27 @@ def bound_label(bound):
     return rf"$10^{{{exponent}}}$" if bound == 10**exponent else f"{bound:,}"
 
 
-def annotation(settings):
-    label = f'{settings["cpu"]}  |  {settings["threads"]} CPU threads  |  {settings["memory_mib"]} MiB budget'
-    version = settings.get("version", "").splitlines()
-    if version and version[0].startswith("ECM-ELF"):
-        label += "  |  " + " ".join(version[0].split()[:2])
-    elif version and version[0].startswith("Prime95"):
-        label += "  |  " + version[0]
-    return label
+def annotation(settings, reference_version="", *, show_budget=True, show_version=True):
+    fields = [settings["cpu"], f'{settings["threads"]} CPU threads']
+    if show_budget:
+        fields.append(f'{settings["memory_mib"]} MiB budget')
+    if show_version:
+        fields[:0] = [version_label(settings), reference_version]
+    return "  |  ".join(filter(None, fields))
+
+
+def version_label(settings):
+    if versions := settings.get("backend_versions"):
+        return f'ELF GWNUM {versions["gwpoly"]}  |  ELF EDS-GW {versions["eds-gw"]}'
+    version = settings.get("version", "").partition("\n")[0]
+    if version.startswith("ECM-ELF"):
+        return " ".join(version.split()[:2])
+    return version if version.startswith("Prime95") else ""
 
 
 def draw_heatmap(settings, columns, matrix, backends=BACKENDS, *, ax=None, title=None,
-                 ratio_label=None, ratio_ticks=None, bounds=None, percent_saved=False):
+                 ratio_label=None, ratio_ticks=None, bounds=None, percent_saved=False,
+                 cap_upper_color=False):
     widths = [item["bits"] for item in columns]
     if bounds is None:
         bounds = sorted({b2 for _, b2 in matrix})
@@ -223,7 +265,9 @@ def draw_heatmap(settings, columns, matrix, backends=BACKENDS, *, ax=None, title
         ticks = [math.log2(ratio) for ratio in ratio_ticks]
     norm = TwoSlopeNorm(vmin=ticks[0], vcenter=0, vmax=ticks[-1])
     lower = np.any(finite < norm.vmin)
-    upper = np.any(finite > norm.vmax)
+    upper = not cap_upper_color and np.any(finite > norm.vmax)
+    if cap_upper_color:
+        values = np.minimum(values, norm.vmax)
     extend = "both" if lower and upper else "min" if lower else "max" if upper else "neither"
     if ax is None:
         fig, ax = plt.subplots(figsize=(max(12.5, 1.02 * len(widths)), 5.3), layout="constrained")
@@ -296,16 +340,27 @@ def draw_heatmap(settings, columns, matrix, backends=BACKENDS, *, ax=None, title
     return fig
 
 
+def time_legend_labels(settings, backends):
+    versions = settings.get("backend_versions", {})
+    common_version = "" if versions else version_label(settings).removeprefix("ECM-ELF ").removeprefix("Prime95 ")
+    labels = {}
+    for backend, (label, _, _) in backends.items():
+        version = versions.get(backend, common_version)
+        labels[backend] = f"{label} {version}" if version else label
+    return labels
+
+
 def draw_times(settings, columns, matrix, backends=BACKENDS):
     bounds = sorted({b2 for _, b2 in matrix})
     all_widths = [item["bits"] for item in columns]
+    labels = time_legend_labels(settings, backends)
     ncols = min(2, len(bounds)) if backends is PRIME95_BACKENDS else 3
     nrows = math.ceil(len(bounds) / ncols)
     fig, axes = plt.subplots(nrows, ncols, sharex=True, squeeze=False,
                              figsize=(11.5, 3.1 * nrows + 1), layout="constrained")
     for ax, b2 in zip(axes.flat, bounds):
         widths = [bits for bits in all_widths if (bits, b2) in matrix]
-        for backend, (label, color, marker) in backends.items():
+        for backend, (_, color, marker) in backends.items():
             key = "eds_seconds" if backend == "eds-gw" else "gwnum_seconds"
             times = []
             for bits in widths:
@@ -315,7 +370,7 @@ def draw_times(settings, columns, matrix, backends=BACKENDS):
                 if row["comparison"] == "factor":
                     ax.annotate("†", (bits, value), xytext=(4, 3), textcoords="offset points",
                                 color=color, fontsize=9)
-            ax.plot(widths, times, color=color, marker=marker, label=label,
+            ax.plot(widths, times, color=color, marker=marker, label=labels[backend],
                     linewidth=1.8, markersize=4)
         ax.set_xscale("log")
         ax.set_ylim(bottom=0)
@@ -332,7 +387,7 @@ def draw_times(settings, columns, matrix, backends=BACKENDS):
     fig.supxlabel("Target modulus width (bits)")
     fig.supylabel("Stage 2 wall time (seconds)")
     title = "Prime95" if backends is PRIME95_BACKENDS else "CPU"
-    fig.suptitle(f"{title} Stage 2 measured wall time\n" + annotation(settings), x=.04, ha="left")
+    fig.suptitle(f"{title} Stage 2 measured wall time\n" + annotation(settings, show_version=False), x=.04, ha="left")
     return fig
 
 
@@ -343,13 +398,14 @@ def draw_full_width(settings, columns, matrix, logarithmic):
     bounds = sorted({bound for _, bound in matrix})
     widths = [item["bits"] for item in columns]
     focused = widths[:7]
+    labels = time_legend_labels(settings, BACKENDS)
     fig, axes = plt.subplots(1, 2, layout="constrained", figsize=(11.5, 4.7),
                              width_ratios=(1, 1.65))
     for ax, selected, title in zip(axes, (focused, widths), ("Lower widths", "All widths")):
-        for (label, color, marker), field in zip(BACKENDS.values(), ("eds_seconds", "gwnum_seconds")):
+        for (backend, (_, color, marker)), field in zip(BACKENDS.items(), ("eds_seconds", "gwnum_seconds")):
             values = [by_width[bits][field] if by_width[bits]["comparison"] == "complete" else np.nan
                       for bits in selected]
-            ax.plot(selected, values, color=color, marker=marker, label=label,
+            ax.plot(selected, values, color=color, marker=marker, label=labels[backend],
                     linewidth=1.8, markersize=4)
         if logarithmic:
             ax.set_yscale("log")
@@ -365,7 +421,8 @@ def draw_full_width(settings, columns, matrix, logarithmic):
     axes[0].set_ylabel("Stage 2 wall time (seconds)")
     axes[1].legend(loc="upper left")
     bound_title = " or ".join(bound_label(bound) for bound in bounds)
-    fig.suptitle(r"Edwards CPU Stage 2  |  Actual $B_2=$ " + bound_title + "\n" + annotation(settings),
+    fig.suptitle(r"Edwards CPU Stage 2  |  Actual $B_2=$ " + bound_title + "\n"
+                 + annotation(settings, show_version=False),
                  x=.04, ha="left")
     return fig
 
@@ -378,13 +435,14 @@ def save_chart(fig, path):
 
 def publish_four_way(summary, out_dir, csv_out, width_manifest):
     settings, columns, matrix = load_four_way(summary)
+    apply_eds_retests(matrix, summary, "shared")
     bounds = {b2 for _, b2 in matrix}
     if width_manifest:
         fixed_columns = json.loads(width_manifest.read_bytes())["inputs"]
         columns = merge_columns(fixed_columns, columns)
         bounds.update(b2 for item in fixed_columns for b2 in item["b2"])
     bounds = sorted(bounds)
-    prime = dict(settings["prime95"], version="Prime95 31.7 b02")
+    prime = dict(settings["prime95"], version=PRIME95_COMPARISON_VERSION)
     prime_view = comparison_view(matrix, "prime95_tree", "prime95_eds")
     name = out_dir / "stage2-prime95-eds-width-b2"
     save_chart(draw_heatmap(prime, columns, prime_view, PRIME95_BACKENDS, bounds=bounds),
@@ -400,9 +458,9 @@ def publish_four_way(summary, out_dir, csv_out, width_manifest):
     for ax, (label, rows) in zip(axes, comparisons):
         draw_heatmap(settings["elf"], columns, rows, ax=ax, title=label, bounds=bounds,
                      ratio_label="Prime95 time / ELF time\nBlue means ELF is faster",
-                     ratio_ticks=MATCHED_RATIO_TICKS)
-    fig.suptitle("Matched Stage 2 backends  |  ECM-ELF on Windows / Prime95 31.7 b02 on WSL2\n"
-                 + annotation(settings["elf"]), x=.045, ha="left")
+                     ratio_ticks=SOFTWARE_RATIO_TICKS, cap_upper_color=True)
+    fig.suptitle("Matched Stage 2 backends  |  ECM-ELF on Windows / Prime95 on WSL2\n"
+                 + annotation(settings["elf"], PRIME95_COMPARISON_VERSION), x=.045, ha="left")
     save_chart(fig, out_dir / "stage2-elf-prime95-matched-backends-ratio")
 
     rows = []
@@ -411,10 +469,14 @@ def publish_four_way(summary, out_dir, csv_out, width_manifest):
         for engine in ("elf_tree", "elf_eds", "prime95_tree", "prime95_eds"):
             for key in ("b2", "seconds"):
                 item[f"{engine}_{key}"] = row[engine][key]
+        if settings["elf"].get("backend_versions"):
+            for key in ("d", "polynomial", "fft", "lanes", "cache", "samples", "candidates", "archive"):
+                item[f"elf_eds_{key}"] = row["elf_eds"].get(key)
         item["elf_tree_over_eds"] = row["elf_tree"]["seconds"]/row["elf_eds"]["seconds"]
         item["prime95_tree_over_eds"] = row["prime95_tree"]["seconds"]/row["prime95_eds"]["seconds"]
         item["prime95_over_elf_tree"] = row["prime95_tree"]["seconds"]/row["elf_tree"]["seconds"]
         item["prime95_over_elf_eds"] = row["prime95_eds"]["seconds"]/row["elf_eds"]["seconds"]
+        item["eds_retest"] = row.get("eds_retest")
         rows.append(item)
     csv_out.parent.mkdir(parents=True, exist_ok=True)
     with csv_out.open("w", encoding="utf-8", newline="") as stream:
@@ -425,6 +487,7 @@ def publish_four_way(summary, out_dir, csv_out, width_manifest):
 
 def publish_prime95_rss(summary, out_dir, csv_out, width_manifest):
     settings, columns, matrix = load_four_way(summary, allow_elf_failures=True)
+    apply_eds_retests(matrix, summary, "rss")
     bounds = {b2 for _, b2 in matrix}
     if width_manifest:
         fixed_columns = json.loads(width_manifest.read_bytes())["inputs"]
@@ -432,13 +495,13 @@ def publish_prime95_rss(summary, out_dir, csv_out, width_manifest):
         bounds.update(b2 for item in fixed_columns for b2 in item["b2"])
     bounds = sorted(bounds)
     elf = settings["elf"]
-    version = " ".join(elf["version"].splitlines()[0].split()[:2])
-    subtitle = f'{elf["cpu"]}  |  {elf["threads"]} CPU threads  |  {version}'
+    subtitle = annotation(elf, PRIME95_COMPARISON_VERSION, show_budget=False)
     labels = {"tree": "Product tree  |  ELF GWNUM and Prime95", "eds": "EDS  |  ELF EDS-GW and Prime95"}
     software, savings = {name: {} for name in labels}, {name: {} for name in labels}
     exported = []
     for key, row in matrix.items():
         item = {name: row[name] for name in ("bits", "exponent", "b1", "sigma", "requested_b2", "archive", "sha256")}
+        item["eds_retest"] = row.get("eds_retest")
         for engine in labels:
             prime = row[f"prime95_{engine}"]
             control = row[f"elf_{engine}_4096"]
@@ -457,8 +520,7 @@ def publish_prime95_rss(summary, out_dir, csv_out, width_manifest):
             status = "complete" if tuned["status"] == "NF" else tuned["status"]
             software_ratio = prime["seconds"] / seconds if seconds else None
             budget_ratio = control["seconds"] / seconds if seconds else None
-            displayed_ratio = min(software_ratio, RSS_BUDGET_RATIO_TICKS[-1]) if software_ratio is not None else None
-            software[engine][key] = dict(ratio_gwnum_over_eds=displayed_ratio, comparison=status)
+            software[engine][key] = dict(ratio_gwnum_over_eds=software_ratio, comparison=status)
             savings[engine][key] = dict(ratio_gwnum_over_eds=budget_ratio, comparison=status)
             item.update({
                 f"{engine}_actual_b2": prime["b2"],
@@ -473,15 +535,18 @@ def publish_prime95_rss(summary, out_dir, csv_out, width_manifest):
                 f"{engine}_percent_saved": 100 * (1 - seconds / control["seconds"]) if seconds else None,
             })
             for mode, observation in (("4096", control), ("matched", tuned)):
-                for metric in ("seconds", "d", "fft", "polynomial", "planned_mib", "peak_working_set_mib",
-                               "peak_commit_mib", "archive", "reused"):
+                fields = ("seconds", "d", "fft", "polynomial", "planned_mib", "peak_working_set_mib",
+                          "peak_commit_mib", "archive", "reused")
+                if engine == "eds" and elf.get("backend_versions"):
+                    fields += ("lanes", "cache", "samples", "candidates")
+                for metric in fields:
                     item[f"{engine}_elf_{mode}_{metric}"] = observation.get(metric)
         exported.append(item)
 
     for name, views, heading, color_label, ticks, percent in (
         ("stage2-elf-prime95-rss-budget-ratio", software,
          "Matched Stage 2 backends  |  ELF budget is the larger of 4096 MiB and Prime95 peak RSS",
-         "Prime95 time / ELF time\nBlue: ELF is faster\nValues above 4 shown as 4", RSS_BUDGET_RATIO_TICKS, False),
+         "Prime95 time / ELF time\nBlue: ELF is faster", SOFTWARE_RATIO_TICKS, False),
         ("stage2-elf-prime95-rss-budget-savings", savings,
          "ELF Stage 2 time saved  |  Larger of 4096 MiB and Prime95 peak RSS vs 4096 MiB",
          "ELF time saved vs 4096 MiB\nBlue: expanded budget is faster",
@@ -492,7 +557,8 @@ def publish_prime95_rss(summary, out_dir, csv_out, width_manifest):
             if percent:
                 label = {"tree": "ELF GWNUM", "eds": "ELF EDS-GW"}[engine]
             draw_heatmap(elf, columns, views[engine], ax=ax, title=label, bounds=bounds,
-                         ratio_label=color_label, ratio_ticks=ticks, percent_saved=percent)
+                         ratio_label=color_label, ratio_ticks=ticks, percent_saved=percent,
+                         cap_upper_color=not percent)
         fig.suptitle(heading + "\n" + subtitle, x=.045, ha="left")
         save_chart(fig, out_dir / name)
 
@@ -519,14 +585,21 @@ def main():
     args = parser.parse_args()
     if args.width_manifest and not (args.four_way or args.prime95_rss_budget):
         parser.error("--width-manifest requires --four-way or --prime95-rss-budget")
+    tuned_available = LANE_TUNED_READY.is_file()
+    compact_available = (GW_COMPACT / "published.json").is_file()
+    measured = GW_COMPACT if compact_available else LANE_TUNED if tuned_available else None
+    fixed_data = measured / "eds-gw" if measured else DATA
+    four_way_data = measured / "four-way" if measured else FOUR_WAY_DATA
+    rss_data = measured / "rss-budget" if measured else PRIME95_RSS_DATA
+    full_width_data = LANE_TUNED / "full-width-historical-b2" if tuned_available else FULL_WIDTH_DATA
     if args.prime95_rss_budget:
-        data, filename = PRIME95_RSS_DATA, "summary.json"
+        data, filename = rss_data, "summary.json"
     elif args.four_way:
-        data, filename = FOUR_WAY_DATA, "summary.json"
+        data, filename = four_way_data, "summary.json"
     elif args.prime95_eds:
         data, filename = PRIME95_DATA, "settings.json"
     else:
-        data = FULL_WIDTH_DATA if args.full_width else DATA
+        data = full_width_data if args.full_width else fixed_data
         filename = "matrix.json"
     manifest = args.manifest or data / filename
     out_dir = args.out_dir or manifest.parent / "figures"
@@ -534,22 +607,26 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.prime95_rss_budget:
         width_manifest = args.width_manifest
-        if width_manifest is None and (DATA / "matrix.json").is_file():
-            width_manifest = DATA / "matrix.json"
+        if width_manifest is None and (fixed_data / "matrix.json").is_file():
+            width_manifest = fixed_data / "matrix.json"
         publish_prime95_rss(manifest, out_dir, csv_out, width_manifest)
         return
     if args.four_way:
         width_manifest = args.width_manifest
-        default_layout = DATA / "matrix.json"
+        default_layout = fixed_data / "matrix.json"
         if (width_manifest is None and default_layout.is_file()
-                and manifest.resolve() == (FOUR_WAY_DATA / "summary.json").resolve()):
+                and manifest.resolve() == (four_way_data / "summary.json").resolve()):
             width_manifest = default_layout
         publish_four_way(manifest, out_dir, csv_out, width_manifest)
         return
     load = load_prime95_matrix if args.prime95_eds else load_matrix
     backends = PRIME95_BACKENDS if args.prime95_eds else BACKENDS
     settings, columns, matrix = load(manifest)
+    if not args.prime95_eds and not args.full_width:
+        apply_eds_retests(matrix, manifest, "fixed")
     rows = list(matrix.values())
+    if any(row.get("eds_retest") for row in rows):
+        rows = [dict(row, eds_retest=row.get("eds_retest")) for row in rows]
     if args.prime95_eds:
         renamed = {"gwnum_seconds": "prime95_tree_seconds", "eds_seconds": "prime95_eds_seconds",
                    "ratio_gwnum_over_eds": "ratio_prime95_tree_over_eds"}
@@ -568,14 +645,16 @@ def main():
     prefix = "stage2-prime95-eds-width-b2" if args.prime95_eds else "stage2-eds-gw-width-b2"
     save_chart(draw_times(settings, columns, matrix, backends), out_dir / f"{prefix}-time")
     shared = args.shared_summary
-    if shared is None and not args.prime95_eds and manifest.resolve() == (DATA / "matrix.json").resolve():
-        default_shared = FOUR_WAY_DATA / "summary.json"
-        if default_shared.exists():
+    if shared is None and not args.prime95_eds:
+        default_shared = {fixed_data / "matrix.json": four_way_data / "summary.json",
+                          LANE_TUNED / "eds-gw/matrix.json": LANE_TUNED / "four-way/summary.json",
+                          DATA / "matrix.json": FOUR_WAY_DATA / "summary.json"}.get(manifest.resolve())
+        if default_shared is not None and default_shared.exists():
             shared = default_shared
     if shared:
         shared_settings, shared_columns, shared_matrix = load_four_way(shared)
-        version = shared_settings["elf"].get("version", "").split()
-        settings = dict(settings, shared_version=" ".join(version[:2]))
+        apply_eds_retests(shared_matrix, shared, "shared")
+        settings = dict(settings, shared_version=version_label(shared_settings["elf"]))
         columns = merge_columns(columns, shared_columns)
         matrix = {**matrix, **comparison_view(shared_matrix, "elf_tree", "elf_eds", shared=True)}
     save_chart(draw_heatmap(settings, columns, matrix, backends), out_dir / f"{prefix}-ratio")

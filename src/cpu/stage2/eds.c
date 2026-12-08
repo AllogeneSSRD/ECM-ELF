@@ -2113,20 +2113,18 @@ build_home (eds_t *E, home_t *H)
 
 #ifdef ECM_EDS_GW_CORE
 static size_t
-final_lanes (size_t bits, int64_t phi, int64_t shifts, double residues, unsigned threads)
+preferred_final_lanes (size_t bits, int64_t phi, int64_t shifts, unsigned threads)
 {
-  const bool short_run = bits >= 16384 && shifts <= 65536 && shifts <= 32 * phi;
-  if ((!short_run && bits < 65536) || shifts < 1024 || residues < 2688)
+  // Cold-start ordering only. Explicit plans bypass these preferences.
+  if (shifts < 1024)
     return 0;
-  if (threads >= 4 && bits >= 98304 && bits < eds_wide_bits && shifts >= 131072 && residues >= 32768)
+  if (threads == 1)
+    return 64;
+  if (threads >= 4 && bits >= 98304 && bits < eds_wide_bits && shifts >= 131072)
     return eds_max_lanes;
-  const bool wide_long = bits <= 300000 && compact_final_rows (bits, phi, shifts);
-  if ((((bits <= 150000 || wide_long) && residues >= 32768) || (bits > 450000 && residues >= 16384)) &&
-      shifts >= 8192)
+  if (bits >= 16384 && shifts >= 8192 && (bits < eds_wide_bits || shifts >= 16 * phi))
     return 256;
-  if (residues >= (bits <= 300000 ? 4736 : 16384))
-    return 128;
-  return 64;
+  return 128;
 }
 
 /* Four rows of interleaved recurrences share their inversions. Keep the
@@ -2832,6 +2830,7 @@ typedef struct
 #ifdef ECM_EDS_GW_CORE
   double spectrum_bytes; /* bytes per pretransformed coefficient */
   spv_size_t preferred_length;
+  int preferred_lanes;
   std::vector<std::pair<double, int64_t>> *ranked_wheels;
   unsigned threads;
 #endif
@@ -2844,13 +2843,36 @@ typedef struct
 
 #ifdef ECM_EDS_GW_CORE
 static double
-final_gw_residues (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
+final_gw_rows (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l, size_t lanes)
 {
   double M = MIN ((double) l - phi + 1.0, (double) K);
-  size_t lanes = final_lanes ((size_t) mo->bits, phi, K, mo->maxbytes / mo->resbytes, mo->threads);
   bool compact = compact_final_rows ((size_t) mo->bits, phi, K);
   size_t workspace = final_progression::workspace_rows (lanes, compact) * lanes;
   return lanes ? 2.0 * M + 3.0 * phi + workspace : 3.0 * M + 5.0 * phi;
+}
+
+static size_t
+final_lanes (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
+{
+  if (K == 0)
+    return 0;
+  if (mo->preferred_lanes >= 0)
+    return (size_t) mo->preferred_lanes;
+  const auto preferred = preferred_final_lanes ((size_t) mo->bits, phi, K, mo->threads);
+  const size_t order[] = {preferred, preferred >= 256 ? 256u : 64u, 128,
+                         preferred >= 256 ? 64u : 256u, 512, 0};
+  for (size_t lanes : order)
+    if ((lanes || mo->preferred_lanes == eds_lanes_auto) &&
+        (640.0 + final_gw_rows (mo, phi, K, l, lanes)) * mo->resbytes <= mo->maxbytes)
+      return lanes;
+  // Let the memory check reject this shape if a mandatory mode cannot fit.
+  return mo->preferred_lanes == eds_lanes_enabled ? 64 : 0;
+}
+
+static double
+final_gw_residues (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
+{
+  return final_gw_rows (mo, phi, K, l, final_lanes (mo, phi, K, l));
 }
 
 static double
@@ -2873,18 +2895,11 @@ can_tile_home (eds_model_t *mo, int64_t phi, int64_t K)
 }
 
 static bool
-limit_final_spectrum (eds_model_t *mo, int64_t phi, int64_t K)
-{
-  return mo->bits > 300000 || compact_final_rows ((size_t) mo->bits, phi, K);
-}
-
-static bool
 reuse_final_spectrum (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
 {
   if ((double) K < 2.0 * ((double) l - phi + 1.0))
     return false;
-  return !limit_final_spectrum (mo, phi, K) ||
-         final_gw_bytes (mo, phi, K, l) + (double) l * mo->spectrum_bytes <= mo->maxbytes;
+  return final_gw_bytes (mo, phi, K, l) + (double) l * mo->spectrum_bytes <= mo->maxbytes;
 }
 #endif
 
@@ -2914,7 +2929,11 @@ eds_final_cost (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
   // Allocation, first touch and release of the live coefficient rows are
   // paid once. They matter most when narrow coefficient arithmetic is cheap.
   double workspace = 3.0 * MIN (1.0, 32768.0 / mo->bits) * final_gw_residues (mo, phi, K, l);
-  return mo->t_mul * (workspace + 13.0 * ((double) K + 2.0 * phi)
+  const auto lanes = final_lanes (mo, phi, K, l);
+  const double terms = (double) K + 2.0 * phi;
+  const double inverse_batches = ceil (terms / (lanes ? 4.0 * lanes : 64.0));
+  const double inverse_work = inverse_batches * MIN (128.0, 16.0 + mo->bits / 1024.0);
+  return mo->t_mul * (workspace + 13.0 * terms + inverse_work
            + nb * (3.0 * phi + 2500.0 + transforms * 0.65 * (double) l * log2 ((double) l) / 4.0));
 #else
   return mo->t_mul * (EDS_CS * ((double) K + 2.0 * phi)
@@ -3163,6 +3182,10 @@ eds_total_cost (eds_model_t *mo, int64_t D, mpz_t B2min, mpz_t B2,
   K = m1 + 1 - MAX (m0, kn);
   if (K < 0)
     K = 0;
+#ifdef ECM_EDS_GW_CORE
+  if (!K && mo->preferred_lanes != eds_lanes_auto && mo->preferred_lanes != 0)
+    return 1e300;
+#endif
   l = eds_choose_l (mo, phi, K > 0 ? K : 1, lb, &cf);
   *lout = l;
   if (!l || (mo->maxbytes > 0 &&
@@ -3302,6 +3325,7 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
   mo->resbytes = modulus->residue_bytes;
   mo->spectrum_bytes = modulus->spectrum_bytes > 0 ? modulus->spectrum_bytes : mo->resbytes;
   mo->preferred_length = modulus->preferred_length;
+  mo->preferred_lanes = modulus->preferred_lanes;
   mo->ranked_wheels = modulus->ranked_wheels;
   mo->threads = modulus->planned_threads;
 #else
@@ -3352,7 +3376,7 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
   pl->lb = build_max_len (D);
   int64_t K = MAX (0, m1 + 1 - MAX (m0, pl->kn));
 #ifdef ECM_EDS_GW_CORE
-  pl->lanes = final_lanes ((size_t) mo->bits, pl->phi, K, mo->maxbytes / mo->resbytes, mo->threads);
+  pl->lanes = final_lanes (mo, pl->phi, K, l);
   pl->cache = reuse_final_spectrum (mo, pl->phi, K, l);
   const double untiled_home = home_gw_bytes (mo, pl->phi, false);
   pl->tile_last_home = can_tile_home (mo, pl->phi, K) && untiled_home > mo->maxbytes;

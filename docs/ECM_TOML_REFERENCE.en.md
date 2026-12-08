@@ -1109,6 +1109,18 @@ Type `string` · Range `[auto|gwpoly|eds-gw|ntt|plain]` · Worker override `[wor
 
 CPU arithmetic for Edwards continuation. Auto compares the GWNUM product tree and EDS-GW at the same B2 and memory budget, then uses qualified full-curve timings. It starts with the product tree when available and uses libecm when GWNUM is unavailable. Override with --backend.
 
+<a id="stage2_cpu_eds_interleave"></a>
+
+### cpu_eds_interleave
+
+```toml
+cpu_eds_interleave = "auto"
+```
+
+Type `int|string` · Range `[auto|0|1]` · Worker override `[worker.N] cpu_eds_interleave` · Level `advanced`.
+
+Final recurrence mode for CPU EDS-GW. Auto tunes both windowed and interleaved plans. 0 uses windowed plans. 1 requires interleaving and still tunes the lane count. Override with --eds-interleave.
+
 <a id="stage2_cpu_memory_mib"></a>
 
 ### cpu_memory_mib

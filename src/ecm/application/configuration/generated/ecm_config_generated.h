@@ -365,6 +365,7 @@ struct Stage2Values {
     bool ntt_counts=false;
     std::string gpu_backend="auto";
     std::string cpu_backend="auto";
+    std::string cpu_eds_interleave="auto";
     uint64_t cpu_threads=1;
     uint64_t cpu_memory_mib=512;
     uint64_t cpu_tune_candidates=5;
@@ -471,6 +472,7 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_ntt_counts",[](Stage2Values&c,const std::string&v){c.ntt_counts=boolean(v,"stage2_ntt_counts");},[](Stage2Values&c,const Stage2Values&v){c.ntt_counts=v.ntt_counts;}},
     {"stage2_backend",[](Stage2Values&c,const std::string&v){if(v!="auto"&&v!="cuda"&&v!="opencl")throw std::runtime_error("stage2_backend must be [auto|cuda|opencl]");c.gpu_backend=v;},[](Stage2Values&c,const Stage2Values&v){c.gpu_backend=v.gpu_backend;}},
     {"stage2_cpu_backend",[](Stage2Values&c,const std::string&v){if(v!="auto"&&v!="gwpoly"&&v!="eds-gw"&&v!="ntt"&&v!="plain")throw std::runtime_error("stage2_cpu_backend must be [auto|gwpoly|eds-gw|ntt|plain]");c.cpu_backend=v;},[](Stage2Values&c,const Stage2Values&v){c.cpu_backend=v.cpu_backend;}},
+    {"stage2_cpu_eds_interleave",[](Stage2Values&c,const std::string&v){if(v!="auto"&&v!="0"&&v!="1")throw std::runtime_error("stage2_cpu_eds_interleave must be [auto|0|1]");c.cpu_eds_interleave=v;},[](Stage2Values&c,const Stage2Values&v){c.cpu_eds_interleave=v.cpu_eds_interleave;}},
     {"stage2_cpu_threads",[](Stage2Values&c,const std::string&v){c.cpu_threads=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_threads",1,1024));},[](Stage2Values&c,const Stage2Values&v){c.cpu_threads=v.cpu_threads;}},
     {"stage2_cpu_memory_mib",[](Stage2Values&c,const std::string&v){c.cpu_memory_mib=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_memory_mib",1,1048576));},[](Stage2Values&c,const Stage2Values&v){c.cpu_memory_mib=v.cpu_memory_mib;}},
     {"stage2_cpu_tune_candidates",[](Stage2Values&c,const std::string&v){c.cpu_tune_candidates=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_tune_candidates",1,16));},[](Stage2Values&c,const Stage2Values&v){c.cpu_tune_candidates=v.cpu_tune_candidates;}},

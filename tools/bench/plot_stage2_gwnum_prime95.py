@@ -16,6 +16,7 @@ from matplotlib.ticker import FuncFormatter, LogLocator, NullLocator
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data/stage2/0854/prime95"
+GW_COMPACT = ROOT / "data/stage2/gw-compact-auto-0859"
 ENGINES = {"gwnum": ("GWNUM", "#2166ac", "o"), "prime95": ("Prime95", "#b2182b", "s")}
 
 
@@ -62,11 +63,15 @@ def bound_label(b2):
     return rf"$10^{{{exponent}}}$" if b2 == 10**exponent else f"{b2:,}"
 
 
-def subtitle(settings):
+def gwnum_version(settings):
+    version = settings.get("gwnum_version", "").partition("\n")[0]
+    return " ".join(version.split()[:2]) if version.startswith("ECM-ELF") else ""
+
+
+def subtitle(settings, *, show_version=True):
     label = f'{settings["cpu"]}  |  {settings["threads"]} CPU threads  |  {settings["memory_mib"]} MiB budget'
-    version = settings.get("gwnum_version", "").splitlines()
-    if version and version[0].startswith("ECM-ELF"):
-        label += "  |  " + " ".join(version[0].split()[:2])
+    if show_version and (version := gwnum_version(settings)):
+        label = version + "  |  " + label
     return label + "  |  Prime95 tray off" if settings.get("prime95_tray_icon") == 0 else label
 
 
@@ -77,14 +82,23 @@ def width_label(row):
 
 def draw_time(settings, rows):
     bounds = sorted({row["request"] for row in rows}, reverse=True)
+    versions = {"gwnum": gwnum_version(settings).removeprefix("ECM-ELF ")}
+    prime_programs = (row["prime95"].get("program", {}) for row in rows)
+    prime_builds = {(program.get("version"), program.get("build"))
+                    for program in prime_programs}
+    if len(prime_builds) == 1:
+        (version, build), = prime_builds
+        if version:
+            versions["prime95"] = f"{version} b{build:02d}" if isinstance(build, int) else version
     fig, axes = plt.subplots(1, len(bounds), sharey=True, squeeze=False,
                              figsize=(11.5, 4.4), layout="constrained")
     for ax, b2 in zip(axes[0], bounds):
         entries = [row for row in rows if row["request"] == b2]
         positions = list(range(len(entries)))
         for engine, (name, color, marker) in ENGINES.items():
+            version = versions.get(engine)
             ax.plot(positions, [row[engine]["seconds"] for row in entries],
-                    color=color, marker=marker, label=name, linewidth=1.8)
+                    color=color, marker=marker, label=f"{name} {version}" if version else name, linewidth=1.8)
         ax.set_xticks(positions, [width_label(row) for row in entries])
         ax.margins(x=.12)
         ax.set_yscale("log")
@@ -96,7 +110,7 @@ def draw_time(settings, rows):
     axes[0, 0].set_ylabel("Stage 2 wall time (seconds)")
     axes[0, -1].legend(loc="upper right")
     fig.supxlabel("Mersenne carrier and cofactor width")
-    fig.suptitle("Matched Stage 2 wall time\n" + subtitle(settings), x=.03, ha="left")
+    fig.suptitle("Matched Stage 2 wall time\n" + subtitle(settings, show_version=False), x=.03, ha="left")
     return fig
 
 
@@ -133,7 +147,8 @@ def draw_ratio(settings, rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("summary", nargs="?", type=Path, default=DATA / "summary.json",
+    data = GW_COMPACT / "prime95" if (GW_COMPACT / "published.json").is_file() else DATA
+    parser.add_argument("summary", nargs="?", type=Path, default=data / "summary.json",
                         help="summary.json alongside settings.json")
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--csv-out", type=Path)

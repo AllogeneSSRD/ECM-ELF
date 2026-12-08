@@ -1959,6 +1959,23 @@
     },
     {
       "owner": "stage2",
+      "key": "stage2_cpu_eds_interleave",
+      "toml_key": "cpu_eds_interleave",
+      "field": "cpu_eds_interleave",
+      "type": "int|string",
+      "parser": "strict",
+      "default": "auto",
+      "domain": "[auto|0|1]",
+      "fx": "CPU_Stage2",
+      "description": [
+        "Final recurrence mode for CPU EDS-GW. Auto tunes both windowed and interleaved plans. 0 uses windowed plans. 1 requires interleaving and still tunes the lane count. Override with --eds-interleave.",
+        "CPU EDS-GW 最终递推模式。auto 调优普通窗口和交错计划，0 使用普通窗口，1 要求交错并继续调优路数。命令行 --eds-interleave 可覆盖。"
+      ],
+      "values": ["auto", "0", "1"],
+      "parser_override": "enum"
+    },
+    {
+      "owner": "stage2",
       "key": "stage2_cpu_threads",
       "field": "cpu_threads",
       "type": "u64",

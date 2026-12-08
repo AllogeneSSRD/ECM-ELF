@@ -114,6 +114,7 @@
       <Item id="option_stage2_stage2_ntt_counts" name="生产 Stage2 每条曲线结束时输出 NTT 长度计数表：1 开启，0 关闭采集与输出。统计数学变换次数，每次卷积含两个正向与一个逆向；包含多项式初始化及主计算，不含 Stage1 或底层独立算术自检。Edwards/Montgomery 通用，不增加设备计数或额外同步。CLI --ntt-counts 覆盖选定 worker 的 TOML。" />
       <Item id="option_stage2_stage2_backend" name="Windows GPU 工作程序。auto 优先同目录的 CUDA 程序及所选编号可见的 CUDA 设备，其次 OpenCL。显式选择要求安装对应程序。设备编号按选中后端解释。--gpu-backend 优先。" />
       <Item id="option_stage2_stage2_cpu_backend" name="Edwards CPU 续算的算术后端。auto 在相同 B2 与内存预算下比较 GWNUM 乘积树和 EDS-GW，再按合格的整曲线计时择优。有 GWNUM 时从乘积树开始，没有 GWNUM 时使用 libecm。命令行 --backend 可覆盖。" />
+      <Item id="option_stage2_stage2_cpu_eds_interleave" name="CPU EDS-GW 最终递推模式。auto 调优普通窗口和交错计划，0 使用普通窗口，1 要求交错并继续调优路数。命令行 --eds-interleave 可覆盖。" />
       <Item id="option_stage2_stage2_cpu_threads" name="每个 CPU Stage2 worker 请求的线程数，以所选亲和性范围可用的线程数为上限。命令行 --threads 可覆盖。" />
       <Item id="option_stage2_stage2_cpu_memory_mib" name="CPU Stage2 算术内存预算，单位为 MiB。命令行 --memory-mib 可覆盖。" />
       <Item id="option_stage2_stage2_cpu_tune_candidates" name="同一条件下每个 CPU Stage2 后端最多比较的计划数。GWNUM 乘积树比较 D 和 F 树布局，EDS-GW 比较 D 和 polymult 长度。1 表示每个可用后端各保留一个计划。乘积树 ABI 4 最多提供三个 D。命令行 --cpu-tune-candidates 可覆盖。" />

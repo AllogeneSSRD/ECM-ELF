@@ -103,6 +103,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage2","stage2_ntt_counts","bool","[false|true|0|1]","stage2","ntt_length_counts","",false},
     {"stage2","stage2_backend","string","[auto|cuda|opencl]","stage2","stage2_gpu_backend","",false},
     {"stage2","stage2_cpu_backend","string","[auto|gwpoly|eds-gw|ntt|plain]","stage2","cpu_backend","",false},
+    {"stage2","stage2_cpu_eds_interleave","int|string","[auto|0|1]","stage2","cpu_eds_interleave","",false},
     {"stage2","stage2_cpu_threads","u64","[1,1024]","stage2","stage2_cpu_threads","",false},
     {"stage2","stage2_cpu_memory_mib","u64","[1,1048576]","stage2","cpu_memory_mib","",false},
     {"stage2","stage2_cpu_tune_candidates","u64","[1,16]","stage2","cpu_tune_candidates","",false},

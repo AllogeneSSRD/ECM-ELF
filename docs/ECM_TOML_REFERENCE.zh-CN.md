@@ -1109,6 +1109,18 @@ cpu_backend = "auto"
 
 Edwards CPU 续算的算术后端。auto 在相同 B2 与内存预算下比较 GWNUM 乘积树和 EDS-GW，再按合格的整曲线计时择优。有 GWNUM 时从乘积树开始，没有 GWNUM 时使用 libecm。命令行 --backend 可覆盖。
 
+<a id="stage2_cpu_eds_interleave"></a>
+
+### cpu_eds_interleave
+
+```toml
+cpu_eds_interleave = "auto"
+```
+
+类型 `int|string` · 范围 `[auto|0|1]` · Worker 覆盖 `[worker.N] cpu_eds_interleave` · 级别 `高级`。
+
+CPU EDS-GW 最终递推模式。auto 调优普通窗口和交错计划，0 使用普通窗口，1 要求交错并继续调优路数。命令行 --eds-interleave 可覆盖。
+
 <a id="stage2_cpu_memory_mib"></a>
 
 ### cpu_memory_mib

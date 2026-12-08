@@ -114,6 +114,7 @@ inline constexpr int stage2_stage2_log_level=-1;
 inline constexpr bool stage2_stage2_ntt_counts=false;
 inline constexpr char stage2_stage2_backend[]="auto";
 inline constexpr char stage2_stage2_cpu_backend[]="auto";
+inline constexpr char stage2_stage2_cpu_eds_interleave[]="auto";
 inline constexpr uint64_t stage2_stage2_cpu_threads=1;
 inline constexpr uint64_t stage2_stage2_cpu_memory_mib=512;
 inline constexpr uint64_t stage2_stage2_cpu_tune_candidates=5;

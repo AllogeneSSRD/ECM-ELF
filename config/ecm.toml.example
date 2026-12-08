@@ -695,6 +695,13 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # Edwards CPU 续算的算术后端。auto 在相同 B2 与内存预算下比较 GWNUM 乘积树和 EDS-GW，再按合格的整曲
 # 线计时择优。有 GWNUM 时从乘积树开始，没有 GWNUM 时使用 libecm。命令行 --backend 可覆盖。
 
+# cpu_eds_interleave = "auto"  # int|string: [auto|0|1]
+# Final recurrence mode for CPU EDS-GW. Auto tunes both windowed and interleaved plans. 0 uses
+# windowed plans. 1 requires interleaving and still tunes the lane count. Override with
+# --eds-interleave.
+# CPU EDS-GW 最终递推模式。auto 调优普通窗口和交错计划，0 使用普通窗口，1 要求交错并继续调优路数。命
+# 令行 --eds-interleave 可覆盖。
+
 # stage2_cpu_threads = 1  # u64: [1,1024]
 # Requested thread count per CPU Stage2 worker, capped by the selected affinity pool. Override with
 # --threads.

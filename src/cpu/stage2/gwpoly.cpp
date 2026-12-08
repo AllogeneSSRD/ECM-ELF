@@ -919,8 +919,7 @@ constexpr unsigned compact_depth=2;
 constexpr size_t compact_conversion_chunk=32;
 using PackedFTree=std::array<std::vector<uint32_t>,1u<<(compact_depth+1)>;
 size_t compact_words(const Context& c) {
-    return c.stats.fft_length>=parallel_tree_min_fft && c.supports_deferred_h_fold()
-        ? (static_cast<size_t>(c.gw.bit_length)+31)/32+8 : 0;
+    return c.supports_deferred_h_fold() ? (static_cast<size_t>(c.gw.bit_length)+31)/32+8 : 0;
 }
 std::vector<uint32_t> pack_values(Context& c,const Array& values,size_t count,size_t words) {
     const auto start=Clock::now();
@@ -1098,16 +1097,11 @@ FTreePlan ftree_plan(size_t p,double bytes,double budget,unsigned threads,int re
         const double peak=estimate(std::max({init,main,descent}));
         if(peak<=limit || (best.bytes>limit && peak<best.bytes))best={true,peak,splits};
     }
-    if(best.bytes>limit && requested<0){
-        // A wide cyclic FFT can fit a larger wheel by keeping packed F
-        // checkpoints. Try whole giant batches before trading them for space.
-        if(threads==1 || (threads==2 && bytes>=512*1024) ||
-           (threads>=3 && bytes>=sizeof(double)*parallel_tree_min_fft && bytes<512*1024)){
-            // Wide two-thread batches share one GMP inverse. A full batch
-            // avoids restarting both lanes and inverting again at the midpoint.
-            const auto compact_full=compact_plan(compact_full_tree);
-            if(compact_full.bytes<=limit)return compact_full;
-        }
+    if(best.bytes>limit && requested<0 && packed_bytes){
+        // Pack the F checkpoints for wheels whose native layouts exceed the budget.
+        // A whole G block avoids restarting point lanes and batch inversion halfway.
+        const auto compact_full=compact_plan(compact_full_tree);
+        if(compact_full.bytes<=limit)return compact_full;
         const auto compact=compact_plan(compact_tree);
         if(compact.bytes<=limit)return compact;
     }
@@ -1167,26 +1161,30 @@ double wide_wheel_cost(uint64_t p,const GiantRange &range,const FTreePlan &plan,
 bool use_wide_wheel_cost(double bytes,unsigned threads,size_t packed_bytes){
     return packed_bytes && bytes>=8*1048576 && threads>=3 && threads<=8;
 }
+double wheel_plan_cost(uint64_t d,uint64_t p,uint64_t b1,uint64_t b2,const FTreePlan &plan,
+                       double bytes,uint64_t budget,unsigned threads,bool wide){
+    if(wide)return wide_wheel_cost(p,giant_range(b1,(b2+d/2)/d,d,p),plan,bytes,budget,threads);
+    const double levels=std::ceil(std::log2(double(p)));
+    double giants=double(b2)/d;
+    if(plan.compact() || (bytes>=sizeof(double)*parallel_tree_min_fft && threads>=3)){
+        const auto count=giant_range(b1,(b2+d/2)/d,d,p).size();
+        // Wide batches pay for a GMP inverse plus fresh point seeds and folds.
+        // At million-point lengths a half block needs two full-size inversions,
+        // while the projective whole block needs neither.
+        const auto batch=plan.giant_batch(p);
+        const auto block_cost=bytes<512*1024?256.0:plan.compact() && batch!=p?640.0:160.0;
+        giants=double(count)+block_cost*((count+batch-1)/batch);
+    }
+    // Each retained checkpoint coefficient is converted once in each direction.
+    const auto conversions=plan.compact()?2.0*(compact_depth+1)*p:0.;
+    return (plan.rebuild?8:6)*p*levels+(giants+p)*(levels+8)+conversions;
+}
 double wheel_cost(uint64_t d,uint64_t b1,uint64_t b2,double bytes,uint64_t budget,unsigned threads,int splits,
                   size_t packed_bytes){
     const auto p=phi(d)/2;
     const auto plan=ftree_plan(static_cast<size_t>(p),bytes,budget,threads,splits,packed_bytes);
     if(plan.bytes>double(budget)*1048576)return std::numeric_limits<double>::infinity();
-    if(use_wide_wheel_cost(bytes,threads,packed_bytes))
-        return wide_wheel_cost(p,giant_range(b1,(b2+d/2)/d,d,p),plan,bytes,budget,threads);
-    const double levels=std::ceil(std::log2(double(p)));
-    double giants=double(b2)/d;
-    if(bytes>=sizeof(double)*parallel_tree_min_fft && threads>=3){
-        const auto count=giant_range(b1,(b2+d/2)/d,d,p).size();
-        // Wide batches pay for a GMP inverse plus fresh point seeds and folds.
-        // At million-point lengths a half block needs two full-size inversions,
-        // while the projective whole block needs neither.
-        const auto saved_inverse_layout=packed_bytes && bytes>=8*1048576;
-        const auto block_cost=bytes<512*1024?256.0:
-            saved_inverse_layout && plan.giant_batch(p)!=p?640.0:160.0;
-        giants=double(count)+block_cost*((count+p-1)/p);
-    }
-    return (plan.rebuild?8:6)*p*levels+(giants+p)*(levels+8);
+    return wheel_plan_cost(d,p,b1,b2,plan,bytes,budget,threads,use_wide_wheel_cost(bytes,threads,packed_bytes));
 }
 uint64_t choose_d(uint64_t b1,uint64_t b2,uint64_t forced,double bytes,uint64_t budget,unsigned threads,int splits,
                   size_t packed_bytes){
@@ -1345,8 +1343,8 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
             const auto range=giant_range(b1,(b2+d/2)/d,d,p);
             const auto giants=range.size();
             const auto levels=std::ceil(std::log2(double(p)));
-            const auto score=wide_rank
-                ?wide_wheel_cost(p,range,plan,bytes,o.memory_mib,o.threads)
+            const auto score=wide_rank || plan.compact()
+                ?wheel_plan_cost(d,p,b1,b2,plan,bytes,o.memory_mib,o.threads,wide_rank)
                 :(plan.rebuild?8:6)*p*levels+(double(giants)+p)*(levels+8);
             return Ranked{d,(giants+p-1)/p,score,plan.rebuild,plan.giant_batch(p)==p};
         };
@@ -1370,7 +1368,14 @@ std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,
             const auto slim=ftree_plan(baseline.poly_size,bytes,reduced,o.threads,segmented_tree);
             if(slim.bytes<=reduced*1048576)add(baseline.d,static_cast<int>(slim.splits));
         }
-        if(wide_rank && candidates.size()<o.tune_candidate_limit){
+        if(baseline.f_tree_splits==compact_tree && candidates.size()<o.tune_candidate_limit){
+            // Give the tuner a full-batch alternative to two normalization passes.
+            const auto reference=rank(baseline.d,baseline.poly_size,{true,0,baseline.f_tree_splits});
+            for(const auto &plan:ranked){
+                if(plan.score>max_score_ratio*reference.score)break;
+                if(plan.whole && add(plan.d))break;
+            }
+        }else if(wide_rank && candidates.size()<o.tune_candidate_limit){
             // Fixed cost is only an estimate. Keep one competitive whole
             // layout with fewer G blocks so a higher fixed score cannot hide it.
             const auto blocks=(giant_count(baseline.d,baseline.poly_size)+baseline.poly_size-1)/baseline.poly_size;

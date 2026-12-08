@@ -209,13 +209,90 @@ def check_backend_tune(f):
                           "--tune-min-repeats", 1, "--cpu-tune-candidates", 3, curves=3)
     eds_rows = matrix_rows(read_tune(eds_profile)["cpu_stage2"])
     assert len(eds_rows) == 3 and all(row["backend"] == "eds-gw" for row in eds_rows)
-    assert {(row["d"], row["eds_length"]) for row in eds_rows} == {
-        (row["d"], row["stage2-engine"]["polymult-length"]) for row in eds_runs}
-    assert len({row["d"] for row in eds_rows}) >= 2
-    assert any(len({row["eds_length"] for row in eds_rows if row["d"] == d}) > 1
-               for d in {row["d"] for row in eds_rows})
+    assert {(row["d"], row["eds_length"], row["eds_lanes"], row["eds_cache"]) for row in eds_rows} == {
+        (row["d"], row["stage2-engine"]["polymult-length"], row["stage2-engine"]["eds-lanes"],
+         row["stage2-engine"]["eds-cache"]) for row in eds_runs}
+    assert all(row["eds_lane_plan"] == 1 for row in eds_rows)
+    assert len({row["eds_lanes"] for row in eds_rows}) >= 2
     assert all(0 < row["planned_mib"] <= MEMORY_MIB for row in eds_rows)
     print("PASS backend isolation, auto exploration and selection at the same B2", flush=True)
+
+
+def check_eds_lane_policy(f):
+    config = f.workflow / "eds-interleave.toml"
+    config.write_text(f.config.read_text(encoding="utf-8") +
+                      'cpu_eds_interleave = 0\n[worker.3]\ncpu_eds_interleave = 1\n', encoding="utf-8")
+    fixed = ("--backend", "eds-gw", "--d", 210)
+    for name, extra, interleaved in (
+        ("config_off", (), False),
+        ("worker_on", ("--worker", 3), True),
+        ("cli_off", ("--worker", 3, "--eds-interleave", 0), False),
+    ):
+        row, = f.finish(f.start("eds_" + name, *f.save_flags(1), *fixed, *extra, "--tune-runtime", 0,
+                                "--tune-profile", "", config=config))
+        assert (row["stage2-engine"]["eds-lanes"] > 0) == interleaved
+    profile = f.workflow / "eds-lane-plans.toml"
+    flags = (*fixed, "--eds-interleave", "auto", "--tune-profile", profile, "--tune-min-repeats", 1,
+             "--cpu-tune-candidates", 4)
+    observed = f.save_run("eds_lane_trials", *flags, curves=4)
+    table = read_tune(profile)["cpu_stage2"]
+    rows = matrix_rows(table)
+    assert len(rows) == len(observed) == 4
+    plain = next(row for row in rows if row["eds_lanes"] == 0)
+    winner = next(row for row in rows if row["eds_lanes"] > 0 and row["eds_length"] == plain["eds_length"])
+    assert {row["stage2-engine"]["eds-lanes"] for row in observed} == {row["eds_lanes"] for row in rows}
+    columns, *samples = table["matrix"]
+    lane_column, length_column, time_column, policy_column = (columns.index(name) for name in
+        ("eds_lanes", "eds_length", "mean_seconds", "eds_lane_plan"))
+    for row in samples:
+        row[time_column] = 0.01 if (row[lane_column], row[length_column]) == (
+            winner["eds_lanes"], winner["eds_length"]) else 1.0
+    legacy = next(row.copy() for row in samples if row[lane_column] == 0)
+    legacy[policy_column] = 0
+    legacy[time_column] = .00001
+    profile.write_text('[cpu_stage2]\nformat = 3\ncpu = ' + json.dumps(table['cpu'], ensure_ascii=False) +
+                       '\nsupported = ' + json.dumps(table['supported']) + '\nmatrix = [\n' +
+                       ''.join(json.dumps(row) + ',\n' for row in (columns,*samples,legacy)) + ']\n', encoding='utf-8')
+    original = profile.read_bytes()
+    replayed, = f.save_run("eds_lane_replay", *flags, "--tune-runtime", 0)
+    actual = replayed["stage2-engine"]
+    assert (actual["eds-lanes"], actual["eds-cache"], actual["polymult-length"]) == (
+        winner["eds_lanes"], winner["eds_cache"], winner["eds_length"])
+    assert profile.read_bytes() == original
+    checked, = f.save_run("eds_lane_checked", *fixed, "--eds-interleave", 1, "--gw-check")
+    assert checked["stage2-engine"]["eds-lanes"] > 0 and checked["stage2-engine"]["checked-values"] > 0
+    queue = f.output / "eds_lane_autob2"
+    queue.mkdir()
+    (queue / "points.save").write_bytes(f.save.read_bytes())
+    (queue / "worktodo.txt").write_text('[Worker #3]\nECMSTAGE2N="points.save",0,0,4\n', encoding="ascii")
+    queue_config = queue / "ecm.toml"
+    queue_config.write_text('config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
+                            'finished_file = "finished.txt"\ntune_file = "lanes.toml"\n[stage2]\n'
+                            'stage2_save_dir = "."\ncpu_backend = "eds-gw"\n'
+                            'b2_round_chain = true\necm_stage2_adjust = false\nauto_max_b2 = 500000\n'
+                            'cpu_memory_mib = 512\nstage2_cpu_threads = 1\ncpu_tune_candidates = 4\n'
+                            'tune_min_repeats = 1\n', encoding="ascii")
+    rows = f.finish(f.start("eds_lane_autob2", "--worker", 3, "--once", config=queue_config, folder=queue))
+    assert len(rows) == 4 and len({row["b2"] for row in rows}) == 1
+    assert {row["stage2-engine"]["eds-lanes"] for row in rows} == {row["eds_lanes"] for row in
+        matrix_rows(read_tune(queue / "lanes.toml")["cpu_stage2"])}
+    assert len({row["stage2-engine"]["eds-lanes"] for row in rows}) > 1
+    print("PASS EDS lane config precedence, same-shape trials and verified read-only replay", flush=True)
+
+
+def check_compact_gw_tree(f):
+    exponent = 86243
+    save = f.workflow / "compact-gw.save"
+    save_point(save, (1 << exponent) - 1, 20, sigma=26)
+    started = f.start("compact_gw_check", "--save", save, "--exponent", exponent, "--b2", 7_000_000,
+                      "--curves", 1, "--d", 2310, "--f-tree-splits", "compact-full", "--gw-check",
+                      "--log-level", "curve")
+    row, = f.finish(started)
+    assert row["status"] == "NF" and row["d"] == 2310
+    assert row["stage2-engine"]["checked-values"] > 0
+    log = started[1].read_text(encoding="utf-8")
+    assert "gwpoly-plan: ftree=compact" in log, log
+    print("PASS compact F checkpoints with a short coefficient FFT and GMP verification", flush=True)
 
 
 def check_wide_eds_tune(f):
@@ -232,7 +309,7 @@ def check_wide_eds_tune(f):
     assert "512 interleaved lanes" in train_log
     assert profile.exists(), train_log
     saved, = matrix_rows(read_tune(profile)["cpu_stage2"])
-    assert (saved["backend"], saved["eds_lanes"], saved["d"]) == ("eds-gw", 512, observed["d"])
+    assert (saved["backend"], saved["eds_lanes"], saved["d"], saved["eds_lane_plan"]) == ("eds-gw", 512, observed["d"], 1)
     original = profile.read_bytes()
     read_only = f.start("wide_eds_read_only", *flags, "--tune-runtime", 0)
     reused, = f.finish(read_only)
@@ -254,6 +331,7 @@ def main():
     parser.add_argument("--stage1", type=Path, help="Stage1 executable for cross-exponent reuse checks")
     parser.add_argument("--wide-eds-only", action="store_true",
                         help="Check the 512-lane EDS tuning round trip with four cores and 4096 MiB")
+    parser.add_argument("--eds-lanes-only", action="store_true", help="Check EDS recurrence configuration and replay")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -261,7 +339,12 @@ def main():
     if args.wide_eds_only:
         check_wide_eds_tune(f)
         return
+    if args.eds_lanes_only:
+        check_eds_lane_policy(f)
+        return
     check_backend_tune(f)
+    check_eds_lane_policy(f)
+    check_compact_gw_tree(f)
     original = f.tune.read_bytes()
     cold = f.start("cold_read_only", *f.save_flags(1), "--tune-runtime", 0)
     assert len(f.finish(cold)) == 1
