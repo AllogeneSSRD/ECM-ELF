@@ -3,12 +3,12 @@
 plot_ecm.py  –  Dense bar chart of ECM progress for Mersenne exponents.
 
 Usage:
-    python plot_ecm.py [--lo 1] [--hi 20000] [--db PATH] [--date YYYYMMDD]
+    python plot_ecm.py [--lo 1] [--hi 20000] [--db PATH] [--date YYYYMMDD[..YYYYMMDD]]
                        [--color factored|level]
                        [--plots separate|merged|overlay|all|known|no_known]
                        [--xtick-gap 1000|auto] [--compress N] [--compress-agg avg|max]
                        [--ymin Y] [--ymax Y] [--fig-height INCHES] [--dpi N] [--vgrid]
-                       [--out PATH] [--csv PATH]
+                       [--out PATH] [--csv PATH] [--incremental]
 
 Environment:
     ECM_DB  –  override default DB path
@@ -19,18 +19,27 @@ from __future__ import annotations
 import argparse
 import bisect
 import csv
+import json
 import os
 import sqlite3
 import sys
+from contextlib import ExitStack, closing, contextmanager
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from time import perf_counter
+from uuid import uuid4
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.collections import PolyCollection
+from matplotlib.patches import Patch
+from PIL import Image
 
 DEFAULT_DB = Path(__file__).parent / "ecm_progress.db"
+DEFAULT_OUTPUT = Path(__file__).resolve().parent / "output"
 
 # PrimeNet "Curves to test" for Digits in factor 25..75
 CURVES_TO_TEST: dict[int, int] = {
@@ -294,12 +303,33 @@ def apply_xticks(ax, exp_reps: list[int], xtick_gap: str | int) -> list[float]:
     return tick_pos
 
 
-def draw_vgrid(ax, tick_pos: list[float]) -> None:
+def draw_vgrid(ax, tick_pos: list[float]) -> list:
     """Vertical lines at x-axis tick marks (drawn above bars)."""
-    for tx in tick_pos:
+    return [
         ax.axvline(
             tx, color="gray", linestyle=":", linewidth=0.7, alpha=0.7, zorder=10
         )
+        for tx in tick_pos
+    ]
+
+
+def bar_vertices(heights: np.ndarray, bottom: float | np.ndarray = 0) -> np.ndarray:
+    vertices = np.empty((len(heights), 4, 2))
+    vertices[:, :, 0] = np.arange(len(heights))[:, None] + (0, 1, 1, 0)
+    vertices[:, :2, 1] = np.broadcast_to(bottom, heights.shape)[:, None]
+    vertices[:, 2:, 1] = (heights + bottom)[:, None]
+    return vertices
+
+
+def add_bar_collection(
+    ax, heights, colors=None, *, bottom=0, label=None, antialiased=None,
+) -> PolyCollection:
+    collection = PolyCollection(
+        bar_vertices(np.asarray(heights), bottom),
+        facecolors=colors, linewidths=0, antialiaseds=antialiased, label=label, zorder=2,
+    )
+    ax.add_collection(collection, autolim=False)
+    return collection
 
 
 def plot_bars(
@@ -329,34 +359,32 @@ def plot_bars(
     n = len(bins)
     exp_reps = [b["exp_rep"] for b in bins]
     ys = [b["y"] for b in bins]
-    t_means = [b["t_level_mean"] for b in bins]
 
     # Width: ~1 device pixel per bar. Height: fig_height inches * dpi.
     fig_w = max(n / dpi, 4.0)
     fig_h = fig_height
     fig, ax = plt.subplots(figsize=(fig_w, fig_h), dpi=dpi)
 
-    x = np.arange(n, dtype=float)
     if color_mode == "factored":
         colors = [
             COLOR_KNOWN if b["factored_frac"] >= 0.5 else COLOR_NO_KNOWN for b in bins
         ]
-        ax.bar(x, ys, width=1.0, color=colors, align="edge", linewidth=0, zorder=2)
         if subset_label == "merged":
             ax.plot([], [], color=COLOR_NO_KNOWN, label="no known factors", linewidth=4)
             ax.plot([], [], color=COLOR_KNOWN, label="known factors", linewidth=4)
             ax.legend(loc="upper right", fontsize=8)
     else:
         cmap = level_colormap()
-        colors = [cmap[nearest_level(tm)] for tm in t_means]
-        ax.bar(x, ys, width=1.0, color=colors, align="edge", linewidth=0, zorder=2)
-        used_levels = {nearest_level(tm) for tm in t_means}
+        levels = [nearest_level(b["t_level_mean"]) for b in bins]
+        colors = [cmap[level] for level in levels]
+        used_levels = set(levels)
         handles = [
             plt.Line2D([0], [0], color=cmap[lv], linewidth=4, label=str(lv))
             for lv in LEVELS
             if lv in used_levels
         ]
         ax.legend(handles=handles, title="t-level", loc="upper right", fontsize=7, ncol=2)
+    add_bar_collection(ax, ys, colors)
 
     y_min_data = min(ys)
     y_max_data = max(ys)
@@ -410,6 +438,22 @@ def plot_bars(
     )
 
 
+def overlay_bars(data: list[Row], compress: int, agg: str) -> tuple[list[dict], list[float], int]:
+    known_rows = [row for row in data if row[3] == 1]
+    no_rows = [row for row in data if row[3] == 0]
+    known_bins = compress_rows(known_rows, compress, agg)
+    if not known_bins:
+        return [], [], len(no_rows)
+
+    exponents = [bucket["exp_rep"] for bucket in known_bins]
+    mapped = [0.0] * len(known_bins)
+    for bucket in compress_rows(no_rows, compress, agg):
+        i = nearest_index(exponents, bucket["exp_rep"])
+        mapped[i] = max(mapped[i], bucket["y"])
+    excess = [max(0.0, y - bucket["y"]) for y, bucket in zip(mapped, known_bins)]
+    return known_bins, excess, len(no_rows)
+
+
 def plot_overlay(
     data: list[Row],
     lo: int,
@@ -432,46 +476,29 @@ def plot_overlay(
     no_known maps to nearest known pixel (max y if several).
     Draw known [0, y_k]; draw no_known only excess [y_k, y_n] when y_n > y_k.
     """
-    known_rows = [r for r in data if r[3] == 1]
-    no_rows = [r for r in data if r[3] == 0]
-    if not known_rows:
+    known_bins, excess, no_count = overlay_bars(data, compress, compress_agg)
+    if not known_bins:
         print("Skip overlay: no known-factor exponents in range", file=sys.stderr)
         return
 
-    known_bins = compress_rows(known_rows, compress, compress_agg)
-    no_bins = compress_rows(no_rows, compress, compress_agg) if no_rows else []
     n = len(known_bins)
     exp_reps = [b["exp_rep"] for b in known_bins]
     y_known = [b["y"] for b in known_bins]
-    t_means = [b["t_level_mean"] for b in known_bins]
-
-    y_no = [0.0] * n
-    for b in no_bins:
-        i = nearest_index(exp_reps, b["exp_rep"])
-        if b["y"] > y_no[i]:
-            y_no[i] = b["y"]
-
-    excess = [max(0.0, yn - yk) for yn, yk in zip(y_no, y_known)]
 
     fig_w = max(n / dpi, 4.0)
     fig_h = fig_height
     fig, ax = plt.subplots(figsize=(fig_w, fig_h), dpi=dpi)
-    x = np.arange(n, dtype=float)
 
     # Foreground known (full bar), then background excess above it
     if color_mode == "level":
         cmap = level_colormap()
-        known_colors = [cmap[nearest_level(tm)] for tm in t_means]
+        known_colors = [cmap[nearest_level(b["t_level_mean"])] for b in known_bins]
     else:
         known_colors = COLOR_KNOWN
 
-    ax.bar(
-        x, y_known, width=1.0, color=known_colors, align="edge", linewidth=0,
-        label="known factors", zorder=2,
-    )
-    ax.bar(
-        x, excess, width=1.0, bottom=y_known, color=COLOR_NO_KNOWN,
-        align="edge", linewidth=0, label="no known (excess only)", zorder=2,
+    add_bar_collection(ax, y_known, known_colors, label="known factors")
+    add_bar_collection(
+        ax, excess, COLOR_NO_KNOWN, bottom=np.asarray(y_known), label="no known (excess only)",
     )
     ax.legend(loc="upper right", fontsize=8)
 
@@ -519,7 +546,7 @@ def plot_overlay(
     plt.close(fig)
     px_h = int(round(fig_h * dpi))
     print(
-        f"Wrote {out}  (overlay: {n} known bars, {len(no_rows)} no_known mapped, "
+        f"Wrote {out}  (overlay: {n} known bars, {no_count} no_known mapped, "
         f"{n_excess} excess segments, compress={compress}/{compress_agg}, "
         f"ylim=[{y_bottom}, {y_top}], fig_h={fig_h}in@{dpi}dpi≈{px_h}px)"
     )
@@ -566,6 +593,261 @@ def filter_subset(data: list[Row], kind: str) -> list[Row]:
     raise ValueError(kind)
 
 
+def parse_calendar_date(value: str) -> date:
+    if len(value) == 8 and value.isascii() and value.isdecimal():
+        return datetime.strptime(value, "%Y%m%d").date()
+    return date.fromisoformat(value)
+
+
+def daily_rows(first: date, last: date, initial: list[Row], events):
+    """Apply sparse events in order and reuse the same rows on quiet days."""
+    current = {row[0]: row for row in initial}
+    rows = initial
+    events = iter(events)
+    event = next(events, None)
+    day = first
+    while True:
+        key = f"{day:%Y%m%d}"
+        if event is not None and event[0] <= key:
+            while event is not None and event[0] <= key:
+                _, exponent, level, curves, factored = event
+                current[exponent] = (exponent, level, curves, factored)
+                event = next(events, None)
+            rows = [current[exponent] for exponent in sorted(current)]
+        yield day, rows
+        if day == last:
+            break
+        day += timedelta(days=1)
+
+
+class DailyFramePlot:
+    def __init__(
+        self, args: argparse.Namespace, kind: str, last_rows: list[Row],
+        frame_size: tuple[int, int] | None = None,
+    ):
+        self.args = args
+        self.kind = kind
+        self.overlay = kind == "overlay"
+        final_subset = filter_subset(last_rows, "known" if self.overlay else kind)
+        count = (len(final_subset) + args.compress - 1) // args.compress
+        ymin = args.ymin if args.ymin is not None else LEVELS[0] - LEVEL_GAP - 0.5
+        ymax = args.ymax if args.ymax is not None else LEVELS[-1] + 0.5
+        if ymin >= ymax:
+            raise ValueError(f"invalid y range: ymin={ymin} >= ymax={ymax}")
+
+        # Round retained canvas dimensions upward before Agg converts them to pixels.
+        figsize = (
+            np.nextafter(np.asarray(frame_size) / args.dpi, np.inf) if frame_size
+            else (max(count / args.dpi, 4.0), args.fig_height)
+        )
+        self.fig, self.ax = plt.subplots(figsize=figsize, dpi=args.dpi)
+        self.ax.set_xlim(0, max(count, 1))
+        self.ax.set_ylim(ymin, ymax)
+        self.ax.set_xticks([])
+        self.ax.set_ylabel("y = (t-level - 5) + 5*(curves / curves_to_test)")
+        baseline = "dense known / factored baseline" if self.overlay else "dense order"
+        xlabel = f"exponent ({baseline})"
+        if args.compress > 1:
+            xlabel += f", compress={args.compress}/px ({args.compress_agg})"
+        self.ax.set_xlabel(xlabel)
+        for level in LEVELS:
+            if ymin <= level <= ymax:
+                self.ax.axhline(level, color="gray", linestyle="--", linewidth=0.6, alpha=0.7, zorder=10)
+
+        self.palette = level_colormap() if args.color == "level" else None
+        self.bars = add_bar_collection(self.ax, [], antialiased=False)
+        self.excess = None
+        if self.overlay:
+            self.excess = add_bar_collection(
+                self.ax, [], COLOR_NO_KNOWN, antialiased=False,
+            )
+            known_color = self.palette[LEVELS[0]] if self.palette is not None else COLOR_KNOWN
+            self.ax.legend(handles=[
+                Patch(facecolor=known_color, label="known factors"),
+                Patch(facecolor=COLOR_NO_KNOWN, label="no known (excess only)"),
+            ], loc="upper right", fontsize=8)
+        elif self.palette is not None:
+            self.ax.legend(handles=[
+                Patch(facecolor=color, label=str(level)) for level, color in self.palette.items()
+            ], title="t-level", loc="upper right", fontsize=7, ncol=2)
+        elif kind == "merged":
+            self.ax.legend(handles=[
+                Patch(facecolor=COLOR_NO_KNOWN, label="no known factors"),
+                Patch(facecolor=COLOR_KNOWN, label="known factors"),
+            ], loc="upper right", fontsize=8)
+
+        self.exponents: list[int] = []
+        self.grid_lines: list = []
+        self.rows: list[Row] | None = None
+        self.update(last_rows)
+        self.title = self.ax.set_title(f"ECM {kind}  [{args.lo}, {args.hi}]  (0000-00-00)")
+        self.fig.tight_layout()
+
+    def update(self, rows: list[Row]) -> None:
+        if rows is self.rows:
+            return
+        self.rows = rows
+        args = self.args
+        if self.overlay:
+            bins, excess, _ = overlay_bars(rows, args.compress, args.compress_agg)
+        else:
+            bins = compress_rows(filter_subset(rows, self.kind), args.compress, args.compress_agg)
+
+        heights = np.array([bucket["y"] for bucket in bins])
+        self.bars.set_verts(bar_vertices(heights))
+        if self.palette is not None:
+            colors = [self.palette[nearest_level(bucket["t_level_mean"])] for bucket in bins]
+        elif self.overlay:
+            colors = COLOR_KNOWN
+        else:
+            colors = [
+                COLOR_KNOWN if bucket["factored_frac"] >= 0.5 else COLOR_NO_KNOWN
+                for bucket in bins
+            ]
+        self.bars.set_facecolors(colors)
+        if self.excess is not None:
+            self.excess.set_verts(bar_vertices(np.array(excess), heights))
+
+        exponents = [bucket["exp_rep"] for bucket in bins]
+        if exponents != self.exponents:
+            self.exponents = exponents
+            for line in self.grid_lines:
+                line.remove()
+            self.grid_lines = []
+            if exponents:
+                ticks = apply_xticks(self.ax, exponents, args.xtick_gap)
+                if args.vgrid:
+                    self.grid_lines = draw_vgrid(self.ax, ticks)
+            else:
+                self.ax.set_xticks([])
+
+    def save(self, day: date, path: Path) -> None:
+        suffix = "" if self.exponents else "  —  no records"
+        self.title.set_text(f"ECM {self.kind}  [{self.args.lo}, {self.args.hi}]  ({day}){suffix}")
+        temporary = path.with_suffix(".png.tmp")
+        try:
+            self.fig.savefig(temporary, format="png", dpi=self.args.dpi, pil_kwargs={"compress_level": 1})
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def lock_frame_output(root: Path):
+    """Keep concurrent generators from overwriting the same frame batch."""
+    with (root / ".frames.lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise OSError(f"could not lock frame output directory {root}: {exc}") from exc
+        yield
+
+
+def load_daily_frame_history(args: argparse.Namespace, first_key: str, last_key: str):
+    if not args.db.is_file():
+        raise ValueError(f"database not found: {args.db}")
+    with closing(sqlite3.connect(f"{args.db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+        conn.execute("BEGIN")
+        initial = load_rows(conn, args.lo, args.hi, first_key)
+        final = load_rows(conn, args.lo, args.hi, last_key)
+        events = conn.execute(
+            """
+            SELECT p.report_date, p.exponent, p.t_level, p.curves, IFNULL(e.factored, 0)
+            FROM progress_history p
+            LEFT JOIN exponents e ON e.exponent = p.exponent
+            WHERE p.exponent BETWEEN ? AND ? AND p.report_date > ? AND p.report_date <= ?
+            ORDER BY p.report_date, p.exponent
+            """,
+            (args.lo, args.hi, first_key, last_key),
+        ).fetchall()
+    if not final:
+        raise ValueError(f"no exponents in [{args.lo}, {args.hi}] with progress through {last_key}")
+    return initial, final, events
+
+
+def existing_frame_size(folder: Path, names: set[str]) -> tuple[int, int] | None:
+    for name in sorted(names):
+        try:
+            with Image.open(folder / name) as image:
+                return image.size
+        except OSError:
+            continue
+    return None
+
+
+def write_frame_manifest(folder: Path, first: date, last: date, *, generated: bool) -> None:
+    manifest = folder / "frames.json"
+    start, end = first.isoformat(), last.isoformat()
+    if not generated and manifest.is_file():
+        try:
+            previous = json.loads(manifest.read_bytes())
+        except ValueError:
+            previous = None
+        if isinstance(previous, dict) and previous.get("start") == start and previous.get("end") == end:
+            return
+    metadata = {"start": start, "end": end, "generation": uuid4().hex}
+    temporary = manifest.with_suffix(".tmp")
+    temporary.write_text(json.dumps(metadata) + "\n", encoding="utf-8")
+    temporary.replace(manifest)
+
+
+def generate_daily_frames(
+    args: argparse.Namespace, first: date, last: date, *, incremental: bool = False,
+) -> None:
+    started = perf_counter()
+    first_key, last_key = f"{first:%Y%m%d}", f"{last:%Y%m%d}"
+    root = args.out or DEFAULT_OUTPUT / f"ecm_{first_key}-{last_key}_{args.lo}-{args.hi}_{args.color}"
+    root = root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    count = (last - first).days + 1
+    names = {f"{first + timedelta(days=offset):%Y%m%d}.png" for offset in range(count)}
+    with lock_frame_output(root), ExitStack() as figures:
+        print(f"Generating frames in {root}", flush=True)
+        pending = {}
+        existing = {}
+        for kind in resolve_plot_kinds(args.plots):
+            folder = root / kind
+            folder.mkdir(exist_ok=True)
+            existing[folder] = (
+                {path.name for path in folder.iterdir() if path.name in names and path.is_file()}
+                if incremental else set()
+            )
+            pending[folder] = names - existing[folder]
+        written = sum(map(len, pending.values()))
+        skipped = count * len(pending) - written
+        if written:
+            missing_names = set().union(*pending.values())
+            missing_first = parse_calendar_date(Path(min(missing_names)).stem)
+            missing_last = parse_calendar_date(Path(max(missing_names)).stem)
+            initial, final, events = load_daily_frame_history(args, f"{missing_first:%Y%m%d}", last_key)
+            plots = {}
+            for folder, missing in pending.items():
+                if missing:
+                    plot = DailyFramePlot(args, folder.name, final, existing_frame_size(folder, existing[folder]))
+                    figures.callback(plt.close, plot.fig)
+                    plots[folder] = plot
+            for folder in plots:
+                (folder / "frames.json").unlink(missing_ok=True)
+            for day, rows in daily_rows(missing_first, missing_last, initial, events):
+                name = f"{day:%Y%m%d}.png"
+                for folder, plot in plots.items():
+                    if name in pending[folder]:
+                        plot.update(rows)
+                        plot.save(day, folder / name)
+
+        for folder, missing in pending.items():
+            write_frame_manifest(folder, first, last, generated=bool(missing))
+    print(f"Wrote {written} frame(s), skipped {skipped}, in {perf_counter() - started:.2f}s: {root}")
+
+
 def default_out_stem(
     lo: int, hi: int, report_date: str | None, color_mode: str
 ) -> Path:
@@ -604,9 +886,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--date",
-        metavar="YYYYMMDD",
+        metavar="YYYYMMDD[..YYYYMMDD]",
         help=(
-            "Optional as-of date from sparse progress_history "
+            "As-of date, or an inclusive date range to generate daily video frames "
             "(default: exponents main table / latest)"
         ),
     )
@@ -685,9 +967,10 @@ def main() -> None:
     parser.add_argument(
         "--out",
         type=Path,
-        help="Output path or stem (multi plots append _known / _no_known / _merged)",
+        help="Output path or stem for single plots; output directory for a date range",
     )
     parser.add_argument("--csv", type=Path, help="Optional summary CSV path")
+    parser.add_argument("--incremental", action="store_true", help="skip existing PNG filenames in a date-range batch")
     args = parser.parse_args()
 
     if args.lo > args.hi:
@@ -700,6 +983,20 @@ def main() -> None:
         sys.exit("ERROR: --dpi must be > 0")
     if args.ymin is not None and args.ymax is not None and args.ymin >= args.ymax:
         sys.exit("ERROR: --ymin must be < --ymax")
+    if args.date and ".." in args.date:
+        if args.csv:
+            parser.error("--csv applies to a single date")
+        try:
+            first, last = map(parse_calendar_date, args.date.split(".."))
+            if first > last:
+                raise ValueError("the start date must be on or before the end date")
+            generate_daily_frames(args, first, last, incremental=args.incremental)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            parser.exit(1, f"ERROR: {exc}\n")
+        return
+
+    if args.incremental:
+        parser.error("--incremental requires --date START..END")
     if not args.db.exists():
         sys.exit(f"ERROR: Database not found: {args.db}")
 

@@ -121,6 +121,7 @@ python plot_changes.py
 |---|---|
 | `exponents` | 主表：是否分解、**最新** `t_level` / `curves`、最近报告时间 |
 | `progress_history` | **稀疏**历史：仅在 `t_level`/`curves` 相对上次快照变化时写入一行 |
+| `ecm_report_imports` | 报告日期、原始报告时间和格式。无进度变化的报告也登记日期 |
 
 - `factored_date`：仅在观测到从「无已知因子」迁到「有已知因子」时写入  
 - 报告日取自页面 `Current time: YYYY-MM-DD … UTC` → `YYYYMMDD`  
@@ -155,20 +156,20 @@ https://www.mersenne.org/report_ecm/?txt=1&ecmnof_lo=LO&ecmnof_hi=HI&ecm_lo=LO&e
 
 ## `import_ecm.py`
 
-解析 HTML 中两个梅森 `<pre>` 段，写入 / 更新数据库。  
-`progress_history` 为稀疏存储：仅当相对上一次快照的 `t_level`/`curves` 变化时写入；导入前会压缩已有冗余行。
+解析 PrimeNet 的两个梅森数据区，支持纯文本 `<pre>` 和 Wayback 等来源的 HTML 表格。传入目录时按报告内的 UTC 日期顺序导入其中的 `*.html`，同日先处理纯文本报告。仅导入 HTML 表格时，补写空缺日期的历史，沿用已有的最新状态和同日完整报告。每个成功导入的报告日均登记在 `ecm_report_imports`，`progress_history` 只保存有进度变化的行。
 
 ```bash
-python import_ecm.py <report.html> [--db PATH] [--force]
+python import_ecm.py <report.html 或目录> [--db PATH] [--force]
+python import_ecm.py html/wayback
 ```
 
 | 参数 | 说明 |
 |---|---|
-| `html` | PrimeNet ECM Progress HTML 路径 |
+| `html` | PrimeNet ECM Progress HTML 文件或待导入的目录 |
 | `--db` | SQLite 路径（默认 `ecm_progress.db`） |
-| `--force` | 同日数据已存在时强制覆盖（非交互环境必加） |
+| `--force` | 允许纯文本报告更新已有日期 |
 
-同日冲突：TTY 下询问；非交互则退出并提示 `--force`。
+HTML 表格遇到已有日期会自动跳过。纯文本报告导入前会压缩已有的冗余进度行，同日冲突时在 TTY 下询问，非交互环境可用 `--force`。
 
 批量导入可用同目录 `import_html.bat`（按文件名排序处理 `html\*.html`；可用环境变量 `ECM_HTML_DIR` 改目录）：
 
@@ -229,6 +230,8 @@ python query_changes.py [--db PATH] [--from YYYYMMDD] [--to YYYYMMDD] [--all]
 
 密排柱状图：范围内每个库中指数占 1 像素宽（无空位）；  
 纵轴 `y = (t_level - 5) + 5 × min(1, curves / curves_to_test)`（`t_level` 为当前档）。
+
+单图和视频都用柱集合批量绘制，减少密排柱很多时创建绘图对象的开销。
 
 ```bash
 python plot_ecm.py [--lo 1] [--hi 20000] [--db PATH] [--date YYYYMMDD]
@@ -292,6 +295,27 @@ python plot_ecm.py --plots overlay --compress 4 --compress-agg max
 # Y 从 40 起，图高约 800 像素
 python plot_ecm.py --plots overlay --ymin 40 --fig-height 8 --dpi 100
 ```
+
+### 按日期范围生成 ECM 视频
+
+从仓库根目录分别生成画面和编码。日期范围包含首尾，可用 `YYYYMMDD` 或 `YYYY-MM-DD`。下面的例子沿用 overlay 图的绘图参数。
+
+```powershell
+python tools/ecm_report/plot_ecm.py --date 20261109..20261208 --plots overlay --xtick-gap 1000 --hi 20000 --vgrid --ymax 75.5
+python tools/ecm_report/render_ecm_video.py tools/ecm_report/output/ecm_20261109-20261208_1-20000_factored/overlay --fps 6
+```
+
+生成阶段按自然日写入一张 `YYYYMMDD.png`。当天没有新记录时沿用此前的进度，标题仍显示当天日期。是否已有因子沿用单日图的规则，以主表当前分类为准。日期范围内每种图各有一个帧目录，`--plots all` 可生成四种图。默认输出到脚本旁的 `output/ecm_<起止日期>_<指数范围>_<颜色模式>/`，可用 `--out` 指定批次目录。重跑同一批次会覆盖原目录里的同名 PNG，全部帧生成后更新清单。每批画布尺寸固定，Y 轴默认固定为 19.5–75.5，可用 `--ymin`、`--ymax` 覆盖。X 轴延续每日的密排顺序，新增指数时刻度位置可能移动。
+
+加上 `--incremental` 时，生成前扫描每种图的帧目录。请求范围内已有同名 PNG 的日期会跳过，只生成缺失帧。补帧时沿用同一目录内已有画面的像素尺寸。要在原目录追加日期，用 `--out` 指回同一批次目录；要按新绘图参数重绘全部帧，省略 `--incremental`。
+
+编码阶段按帧目录中的 `frames.json` 选择日期。默认在该目录旁输出同名 MP4，可用 `--out` 改路径，用 `--fps` 改播放速度。改帧率时可直接复用已有 PNG。帧生成完毕后重新编码即可更新 MP4。编码需要带 `libx264` 的 FFmpeg，可以放在 PATH 或用 `--ffmpeg PATH` 指定，生成帧的步骤可独立执行。[FFmpeg 文档](https://ffmpeg.org/ffmpeg.html)
+
+编码画质由 `--quality` 控制，切换模式时可直接复用帧目录。
+
+- `sharp` 默认优先保留细线。宽、高分别不超过 1920、1080 像素时，先在 RGB 中用最近邻放大 2 倍，再以 H.264 4:2:0、CRF 12 编码。更大的帧沿用原尺寸并按编码要求补齐奇数边。
+- `compact` 以原尺寸和 CRF 18 编码，适合希望保留原先文件大小和尺寸的情况；奇数边补齐一像素。
+- `lossless` 用 `libx264rgb` 在源尺寸做 RGB 无损编码。适合逐像素查看或留档，播放时需要播放器支持 RGB H.264。[FFmpeg 编解码器文档](https://ffmpeg.org/ffmpeg-codecs.html#libx264_002c-libx264rgb)
 
 ---
 

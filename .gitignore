@@ -63,6 +63,7 @@ AGENTS.md
 /tools/ecm_report/html/
 /tools/ecm_report/example/
 /tools/ecm_report/figures/
+/tools/ecm_report/output/
 /tools/ecm_report/img/
 /tools/ecm_report/pm1_reports/
 /tools/ecm_report/*.db*
