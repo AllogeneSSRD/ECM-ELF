@@ -133,7 +133,7 @@ Curve and task:
   -gpucurves <N>       Direct-run curve count. Queue counts come from each work line.
                        CUDA NTT: batch up to ntt_max_batch (default 512); split to fit memory.
                        NTT defaults to one curve when this option is omitted.
-  --target <cpu|gpu|npu>  Execution target (default gpu). NPU runs XDNA PARAM3.
+  --hardware <cpu|gpu|npu>  Execution hardware (default gpu). NPU runs XDNA PARAM3.
   B1 [B2]             B1 is a finite positive bound. B2 is optional, nonnegative.
                        This worker computes Stage1 and saves points for Stage2.
   N                    stdin accepts integers or expressions, e.g. (2^4423-1).
@@ -285,11 +285,11 @@ Examples:
 )"
               << "  " << name << " --config ecm.toml --worker 2\n"
               << "  echo '(2^421-1)' | " << name
-              << " --param m0 -sigma 26 --target gpu -gpucurves 32 -d 1 1e5 0\n"
+              << " --param m0 -sigma 26 --hardware gpu -gpucurves 32 -d 1 1e5 0\n"
               << "  echo '(2^8191-1)' | " << name
-              << " --param e --target gpu --gpu-algorithm ntt --naf-w 8 -gpucurves 8 1e4 0\n"
+              << " --param e --hardware gpu --gpu-algorithm ntt --naf-w 8 -gpucurves 8 1e4 0\n"
               << "  echo '(2^991-1)' | " << name
-              << " --param e --target cpu --impl simd -gpucurves 8 1e4 0\n"
+              << " --param e --hardware cpu --impl simd -gpucurves 8 1e4 0\n"
               << "  " << name << " --tune ntt --bits 16319 -d 1\n\n"
               << "Worktodo examples:\n"
               << "  ECM2=1,2,3001,-1,100000,1000000,64\n"
@@ -346,7 +346,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                                                  "--naf-w",
                                                  "--lcm",
                                                  "--curve", "--param",
-                                                 "--target",
+                                                 "--hardware", "--target",
                                                  "-gpucurves",
                                                  "--ckpt",
                                                  "-gpuckpt",
@@ -493,7 +493,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 expected = "auto|cuda|opencl";
                 if (value != "auto" && value != "cuda" && value != "opencl") reject();
                 input.gpu_backend = value;
-            } else if (key == "--target") {
+            } else if (key == "--hardware" || key == "--target") {
                 expected = "cpu|gpu|npu";
                 if (!ecm_stage1::parse_execution_target(value, selection.target))
                     reject();
@@ -636,7 +636,8 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 runtime.verify_gpu_strict = true;
             }
             // Alias spelling and source position remain available for diagnostics.
-            const auto canonical = key == "--sigma" ? "-sigma" : key == "-gpuckpt" ? "--ckpt" : key;
+            const auto canonical = key == "--sigma" ? "-sigma" : key == "-gpuckpt" ? "--ckpt" :
+                                   key == "--target" ? "--hardware" : key;
             input.explicit_options[canonical] = {argument, key, value};
         } catch (const std::exception& e) {
             std::cerr << "INPUT[cli] argv[" << argument << "] key=" << key << " value='"

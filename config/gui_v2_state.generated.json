@@ -1,10 +1,10 @@
 {
   "sha256": {
     "src/ecm/application/gui_v2/generated/ui_values.h": "6fab1c5f4a9c6402f5d8484597059d87c2a703ce0f0ba93a496b33afe41a219d",
-    "src/ecm/application/gui_v2/generated/business_options.h": "2db706e98436d4ffae2c38aebf1e52d8e9a06944672d9b2af892318d8ffe6bf0",
-    "src/ecm/application/gui_v2/localization/options.english.xml": "86fe00b7d15a8da543f2b5fe8dae876e5ca59f5007c3ec0edb75b5dc1a1c2ad3",
-    "src/ecm/application/gui_v2/localization/options.chineseSimplified.xml": "e5facb0aecb71e3453f2e5ef2c726624f32c0a129ce54a4dd9872dc2b4999f91",
-    "config/ecm_options.json": "ff0b65a5ba9b28a3dc40487058718643871a1798c676caf867a7f0a59dcdab86",
+    "src/ecm/application/gui_v2/generated/business_options.h": "007e74b30300d71644c16b664cc116d3871b96ba6df56a800efba73545f88770",
+    "src/ecm/application/gui_v2/localization/options.english.xml": "d77577ad0b43c1415fede6163ee77081137300fbb46dbd3d014371a0840d7f05",
+    "src/ecm/application/gui_v2/localization/options.chineseSimplified.xml": "ec850e5568acf01f30e9f48c8fae2745b8d89900e12a47437b6e2a4df7943fbf",
+    "config/ecm_options.json": "28b5f313076c05f42afe963d4640e71b307732d26bdd76259f1ca0e3c8de3911",
     "tools/gen/generate_gui_v2_state.py": "7e2864b6153f92128c8079e0b22e0185eec5d98244903ae12b9a20eff483982d"
   }
 }

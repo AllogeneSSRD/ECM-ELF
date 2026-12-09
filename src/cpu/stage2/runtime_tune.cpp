@@ -404,7 +404,7 @@ const Row* matching_observation(const Profile& profile, Key key, const Candidate
 MeasuredTiming measured_timing(const Row& row) {
     auto plan=row.plan;
     plan.actual_b2=row.key.b2;
-    return {std::move(plan),row.best_seconds};
+    return {std::move(plan),row.best_seconds,row.repeats};
 }
 }
 
@@ -412,24 +412,27 @@ bool MeasuredTiming::operator==(const MeasuredTiming& other) const {
     const auto fields=[](const MeasuredTiming& sample) {
         const auto& p=sample.plan;
         return std::tie(p.backend,p.actual_b2,p.d,p.poly_size,p.fft_length,p.max_exponent,p.f_tree_splits,
-                        p.planned_mib,p.fft_layout,p.isa,p.eds_length,p.eds_lanes,p.eds_cache,sample.seconds);
+                        p.planned_mib,p.fft_layout,p.isa,p.eds_length,p.eds_lanes,p.eds_cache,sample.seconds,sample.repeats);
     };
     return fields(*this)==fields(other);
 }
 
-AutoTimingProfile auto_timings(const fs::path& path) {
-    return parse_auto_timings(ecm_io::read_tune_file(path).value_or(""));
+AutoTimingProfile auto_timings(const fs::path& path,uint64_t repeat_min) {
+    return parse_auto_timings(ecm_io::read_tune_file(path).value_or(""),repeat_min);
 }
 
-AutoTimingProfile parse_auto_timings(const std::string& bytes) {
+AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t repeat_min) {
     const auto profile=std::make_shared<const Profile>(parse_profile(bytes));
     if(profile->rows.empty())return {};
     AutoTimingProfile timings;
-    timings.lookup=[profile](const Key& key,const Candidate& candidate,double budget_mib) {
+    timings.lookup=[profile,repeat_min](const Key& key,const Candidate& candidate,double budget_mib) {
         AutoTimings result;
         const auto* exact=matching_observation(*profile,key,candidate);
-        if(exact)result.exact=exact->best_seconds;
-        if(result.exact>0 || candidate.backend!=Backend::eds_gw)return result;
+        if(exact) {
+            result.exact=exact->best_seconds;
+            result.repeats=exact->repeats;
+        }
+        if(result.repeats>=repeat_min || candidate.backend!=Backend::eds_gw)return result;
 
         const auto hardware=[](const Key& k,const Candidate& p) {
             return std::tuple_cat(cpu_scope(k.cpu),std::tie(k.layout.threads,k.layout.smt_extra,
@@ -440,7 +443,7 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes) {
         const auto delta=[](uint64_t a,uint64_t b){return std::abs(std::log2(double(a)/b));};
         for(const auto& row:profile->rows) {
             const auto& p=row.plan;
-            if(row.tested_min!=key.width || p.max_exponent<candidate.fft_exponent ||
+            if(row.repeats<repeat_min || row.tested_min!=key.width || p.max_exponent<candidate.fft_exponent ||
                p.planned_mib>budget_mib || hardware(row.key,p)!=identity)continue;
             const auto b2_distance=delta(row.key.b2,candidate.actual_b2);
             const auto wheel_distance=delta(p.d,candidate.d);
@@ -474,20 +477,48 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes) {
     return timings;
 }
 
+bool SamplingPolicy::close(double a,double b)const {
+    return a>0 && b>0 && std::abs(a-b)<time_gap*std::min(a,b);
+}
+
 std::optional<std::size_t> select(const fs::path& path, const Key& key, const std::vector<Candidate>& candidates,
-                                  bool explore, double* measured_seconds) {
+                                  const SamplingPolicy& policy, bool explore, double* measured_seconds) {
     if (measured_seconds) *measured_seconds = 0;
     if (candidates.empty()) return {};
     const auto profile = path.empty()?Profile{}:parse_profile(ecm_io::read_tune_file(path).value_or(""));
+    std::vector<const Row*> measured;
+    measured.reserve(candidates.size());
     double fastest = std::numeric_limits<double>::infinity();
-    std::optional<std::size_t> winner;
+    std::optional<std::size_t> winner, trial;
+    auto fewest=policy.repeat_min;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
-        const auto* measured = matching_observation(profile, key, candidates[i]);
-        if (!measured && explore) return i;
-        if (measured && measured->best_seconds < fastest) {
-            fastest = measured->best_seconds;
+        const auto* row=matching_observation(profile,key,candidates[i]);
+        measured.push_back(row);
+        const auto repeats=row?row->repeats:0;
+        if(explore && repeats<fewest) {
+            fewest=repeats;
+            trial=i;
+        }
+        if(repeats>=policy.repeat_min && row->best_seconds<fastest) {
+            fastest=row->best_seconds;
             winner = i;
         }
+    }
+    if(trial)return trial;
+    if(explore && winner) {
+        fewest=policy.repeat_max;
+        bool competitive=false;
+        for(std::size_t i=0;i<measured.size();++i) {
+            if(i==*winner || !measured[i] || !policy.close(fastest,measured[i]->best_seconds))continue;
+            competitive=true;
+            if(measured[i]->repeats<fewest) {
+                fewest=measured[i]->repeats;
+                trial=i;
+            }
+        }
+        if(competitive && measured[*winner]->repeats<policy.repeat_max && measured[*winner]->repeats<=fewest)
+            return winner;
+        if(trial)return trial;
     }
     if (measured_seconds && winner) *measured_seconds = fastest;
     return winner;

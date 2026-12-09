@@ -79,10 +79,11 @@ Options arguments(int argc, char **argv) {
         };
         auto num = [&]() { return u64(value(), a.c_str()); };
         if (a == "--help" || a == "-h") o.help = true;
-        else if (a == "--target") {
+        else if (a == "--hardware" || a == "--target") {
             const auto target=ecm_config::lower(value());
+            if(target=="npu")throw std::runtime_error("NPU hardware is available for Stage1 only");
             if(target!="gpu" && target!="auto")
-                throw std::runtime_error("This GPU worker requires --target gpu or auto");
+                throw std::runtime_error("This GPU worker requires --hardware gpu or auto");
         }
         else if (a == "--gpu-backend") {
             o.gpu_backend=value();
@@ -148,7 +149,7 @@ Options arguments(int argc, char **argv) {
         else if (a == "--skip-curves" || a == "--skip") { o.skip = num(); o.selection = true; }
         else if (a == "--curves") { o.curves = num(); o.selection = true; }
         else if (a == "--batch-mb") { o.batch = num(); o.has_batch = true; }
-        else if (a == "--arena-mb") { o.arena = num(); o.has_arena = true; }
+        else if (a == "--gpu-workspace-mib" || a == "--arena-mb") { o.arena = num(); o.has_arena = true; }
         else if (a == "--device" || a == "--worker") {
             const auto n = num();
             if (n > INT_MAX || (a == "--worker" && !n)) throw std::runtime_error("invalid " + a);
@@ -351,7 +352,7 @@ void help() {
         "  --list-devices (OpenCL indices; not CUDA indices or UUIDs)\n"
         "  --save FILE --b2 [B2min-]B2 [--d D] [--curves N] [--skip-curves N]\n"
         "  --config ecm.toml [--worktodo FILE] [--worker N] [--once]\n"
-        "  --device N --arena-mb MB --batch-mb MB --carrier-exponent P\n"
+        "  --hardware gpu|auto --device N --gpu-workspace-mib MiB --batch-mb MB --carrier-exponent P\n"
         "  --plan-only --dry-run --results FILE --submission FILE --ntt-counts 0|1\n"
         "  --tune-runtime 0|1 --tune-min-repeats N --tune-runtime-samples N\n"
         "  TOML: opencl_point_plan=auto|device|chain|cpu, opencl_tune_file\n"
@@ -363,7 +364,7 @@ void help() {
     std::cout << "ecm_stage2 - resume normalized Suyama PARAM=0 or ECM-EDWARDS-AM Stage1 text saves\n"
         "  ecm_stage2 --save FILE --b2 B2 [--curves N] [--skip-curves N]\n"
         "  ecm_stage2 [--config ecm.toml] [--worktodo FILE] [--worker N] [--once]\n"
-        "Options: --device N --d D --batch-mb MB --arena-mb MB --results INTERNAL.jsonl\n"
+        "Options: --hardware gpu|auto --device N --d D --batch-mb MB --gpu-workspace-mib MiB --results INTERNAL.jsonl\n"
         "         --submission results.json.txt --exponent P --known-factor F (repeatable)\n"
         "         --ntt-counts 0|1 (per-curve NTT length table; TOML ntt_length_counts)\n"
         "         --relocation 0|1 (optional conservative suffix, original-range replay on hits/nonunits)\n"
@@ -386,8 +387,8 @@ void help() {
         "           B1 never gates reuse; unmeasured widths/B2 retain estimate/uncertainty labels.\n"
         "           --prediction-policy model|paired (default model); model supplies a no-tune basic prior.\n"
         "           --tune-runtime 0|1 (default 1): accumulate checked NF curves and test legal carriers first.\n"
-        "           --tune-min-repeats N (1..1000, default 2): minimum verified ECM observations.\n"
-        "           --tune-runtime-samples N (1..1000, default 10): per-condition/path observation cap.\n"
+        "           --tune-min-repeats N (1..1000): overrides cpu_tune_repeat_min.\n"
+        "           --tune-runtime-samples N (1..1000): overrides cpu_tune_repeat_max.\n"
         "           --short-calibration 0|1 --short-calibration-seconds 10\n"
         "           --short-ntt-batch-tune 0|1: experimental batch selection for lengths <=2^19 (default 0).\n"
         "           --weighted-ntt 0|1: fuse the first NTT stage into CUDA packing (weighted_ntt in TOML).\n"
@@ -421,8 +422,8 @@ void help() {
         "Queue: ECMSTAGE2=[AID,]k,b,n,c,save[,B2-or-zero][,skip][,count][,\"factors\"]\n"
         "       ECMSTAGE2N=[AID,]save[,B2-or-zero][,skip][,count][,\"factors\"]\n"
         "TOML v4: [shared] worktodo_file, finished_file, log_file;\n"
-        "     [stage2] device, stage2_gpu_device, stage2_save_dir, checkpoint_dir, b2, d,\n"
-        "     s4_batch_mib, arena_mib, pack_zero, stage2_results_file, log_level.\n"
+        "     [stage2] hardware, stage2_gpu_device, stage2_save_dir, checkpoint_dir, b2, d,\n"
+        "     s4_batch_mib, gpu_workspace_mib, pack_zero, stage2_results_file, log_level.\n"
         "     debug_log=true enables separate diagnostics (debug_log_file).\n"
         "D=0 chooses automatically; count/curves=0 means all remaining; shortages are clamped.\n"
         "Queue only: resumes completed curves. Ctrl+C finishes current curve; twice stops now.\n"
@@ -666,9 +667,9 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     if(!o.portable_cli.count("--parallel"))o.parallel=ParallelMode(s.parallel);
     o.parallel_workspace=unsigned(s.parallel_workspace);
     o.parallel_tune_curves=s.parallel_tune_curves;
-    if(!o.portable_cli.count("--tune-runtime-samples"))o.runtime_samples=s.runtime_samples;
-    if(!o.portable_cli.count("--tune-min-repeats"))o.tune_min_repeats=s.tune_min_repeats;
-    if(o.tune_min_repeats>o.runtime_samples)throw std::runtime_error("tune-min-repeats exceeds tune-runtime-samples");
+    if(!o.portable_cli.count("--tune-runtime-samples"))o.runtime_samples=s.cpu_tune_repeat_max;
+    if(!o.portable_cli.count("--tune-min-repeats"))o.tune_min_repeats=s.cpu_tune_repeat_min;
+    if(o.tune_min_repeats>o.runtime_samples)throw std::runtime_error("cpu_tune_repeat_min must not exceed cpu_tune_repeat_max");
     if(o.prediction_policy!="model" && o.prediction_policy!="paired")throw std::runtime_error("prediction-policy must be model or paired");
     if(o.tune_arithmetic!="both" && o.tune_arithmetic!="generic" && o.tune_arithmetic!="mersenne")throw std::runtime_error("tune-arithmetic must be both, generic or mersenne");
     if(!o.portable_cli.count("--tune-ignore"))o.tune_ignore=s.tune_ignore;

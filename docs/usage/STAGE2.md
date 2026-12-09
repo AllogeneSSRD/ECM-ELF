@@ -8,18 +8,18 @@
 
 ## 选择运行设备
 
-`device = "auto"` 是统一程序的默认值。每条 worktodo 任务按存档的实际模数（扣除已知因子后的 N）匹配 `stage2_algorithm`，直接使用 `--save` 时以首条选中的曲线为准。同一个 save 批次应使用相同的模数和曲线族。以下是默认规则，Worker 3 单独固定为四线程 CPU。
+`hardware = "auto"` 是统一程序的默认值。每条 worktodo 任务按存档的实际模数（扣除已知因子后的 N）匹配 `stage2_algorithm`，直接使用 `--save` 时以首条选中的曲线为准。同一个 save 批次应使用相同的模数和曲线族。以下是默认规则，Worker 3 单独固定为四线程 CPU。
 
 ```toml
 config_version = 4
 
 [stage2]
-device = "auto"
+hardware = "auto"
 stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"
 stage2_gpu_device = 1
 
 [worker.3]
-device = "cpu"
+hardware = "cpu"
 stage2_cpu_threads = 4
 ```
 
@@ -31,7 +31,7 @@ stage2_cpu_threads = 4
 
 没有可用规则时，程序报告原因并保留当前 worktodo 条目。选型结果打印为 `stage2_algorithm: bits=… selected=… device=…`，CPU 的设备编号为 `-1`。续算仍使用原有的整曲线检查点。
 
-`device = "cpu"` 和 `device = "gpu"` 固定设备，`--target cpu|gpu|auto` 可覆盖 TOML。在自动模式下，`--backend`、`--gpu-backend` 或专用诊断命令显式选择对应后端。GPU 调优示例为 `ecm_stage2.exe --target gpu --tune ntt --device 1`。独立的 CPU 或 OpenCL 程序使用其原有后端配置。
+`hardware = "cpu"` 和 `hardware = "gpu"` 固定设备，`--hardware cpu|gpu|auto` 可覆盖 TOML。在自动模式下，`--backend`、`--gpu-backend` 或专用诊断命令显式选择对应后端。GPU 调优示例为 `ecm_stage2.exe --hardware gpu --tune ntt --device 1`。独立 worker 使用自己所支持的硬件。XDNA NPU 当前仅支持 Stage1。旧配置键 `device` 和旧命令行 `--target` 仍可读取。
 
 ## Edwards 命中后续算余因子
 
@@ -59,7 +59,7 @@ Stage1 命中因子时，旧组的最终行范围截止到命中批次之前，�
 
 须提供非零 B2，可来自 CLI、worktodo、`b2` 或 `b2_ratio`。OpenCL 支持本后端的运行时点计划调优。离线 NTT/ECM tune、Auto B2、自动承载比较及 relocation 仍限定 CUDA。两个后端分别维护实测文件。OpenCL 忽略 TOML 中的 CUDA 加权 NTT 预设。显式请求 CUDA 加权 NTT 或通过 `--parallel 2` 请求双槽会报错。OpenCL 采用阻塞传输和事件等待，`low_cpu_wait` 只控制 CUDA 的主机等待方式。
 
-`arena_mib` 是整个OpenCL owned-buffer硬预算，包含F树、结果、NTT临时区和表；它与CUDA arena口径不同。0表示自动payload预算；`opencl_payload`日志记录本模块实际账本峰值，不是进程显存峰或设备空闲显存。预算不足会失败并保留队列，不自动放宽。
+`gpu_workspace_mib` 是整个OpenCL owned-buffer硬预算，包含F树、结果、NTT临时区和表；它与CUDA arena口径不同。0表示自动payload预算；`opencl_payload`日志记录本模块实际账本峰值，不是进程显存峰或设备空闲显存。预算不足会失败并保留队列，不自动放宽。
 
 NVIDIA 可由原生 OpenCL 计划选择设备点或 CPU 点；AMD目标超过512 bits使用CPU点生成，继续使用OpenCL多项式流水线。归一化和最终GCD由CPU/GMP完成。功能边界见 [OpenCL架构](../architecture/OPENCL.md#生产-stage2-入口)，构建与性能见 [OpenCL Stage2性能](../performance/OPENCL_STAGE2.md)。
 
@@ -67,7 +67,7 @@ NVIDIA 可由原生 OpenCL 计划选择设备点或 CPU 点；AMD目标超过512
 
 同一构建下的点计划对照见 [OpenCL Stage2 环境变量](ENVIRONMENT_STAGE2.md#原生-opencl-stage2)。
 
-生产 TOML 可在 `[stage2]` 设置 `opencl_point_plan="auto"`、`opencl_tune_file="stage2_opencl_tune.toml"`。打开 `tune_runtime_enabled` 后通过真实任务学习；`tune_min_repeats=1` 可快速试用，默认 2。使用独立路径可分离各 worker。非零的 `opencl_point_chunk`、`opencl_point_group`、`opencl_point_window`会锁定对应参数；设备短批次另由 `opencl_short_point_batch` 控制。完整键名、取值及默认值见[配置参考](../ECM_TOML_REFERENCE.zh-CN.md#stage2_opencl_point_plan)，CUDA 与 OpenCL 的区别见[运行时点计划](../architecture/OPENCL.md#opencl-运行时点计划)。
+生产 TOML 可在 `[stage2]` 设置 `opencl_point_plan="auto"`、`opencl_tune_file="stage2_opencl_tune.toml"`。打开 `tune_runtime_enabled` 后通过真实任务学习；`cpu_tune_repeat_min=1` 可快速试用，默认 3。使用独立路径可分离各 worker。非零的 `opencl_point_chunk`、`opencl_point_group`、`opencl_point_window`会锁定对应参数；设备短批次另由 `opencl_short_point_batch` 控制。完整键名、取值及默认值见[配置参考](../ECM_TOML_REFERENCE.zh-CN.md#stage2_opencl_point_plan)，CUDA 与 OpenCL 的区别见[运行时点计划](../architecture/OPENCL.md#opencl-运行时点计划)。
 
 在已验证的 HX 370／RTX 4060 Laptop 生产形状上，`auto` 从 GMP 点递推开始，启用调优后与设备 giant 递推对照。日志中的 `stage2_opencl.point_backend` 给出实际执行位置，`opencl_cpu_chain` 给出 CPU 递推的点数与恢复窗口数。其他形状可显式选择 `"cpu"` 做整曲线对照；多项式运算仍使用 OpenCL。[生产实测与边界](../performance/OPENCL_STAGE2.md#生产-b2-的同几何采样)
 
@@ -81,7 +81,7 @@ NVIDIA 可由原生 OpenCL 计划选择设备点或 CPU 点；AMD目标超过512
 
 ## CUDA 入口
 
-选择 GPU 和 CUDA 后，`ecm_stage2.exe` 读取完成的 Stage1 save，运行 CUDA 多项式 ECM Stage2。手动 B2 支持实际模数与显式梅森承载至 65,536 位，实际 D／P 仍受 NTT 形状和显存预算约束。16,384 位以上使用 CUDA 本身的 D 规划，默认采用请求的 B2，ECM 调优范围仍止于 16,384 位。默认自动路由优先为宽位 Edwards 选用可用的 GWNUM。要运行宽位 CUDA，可显式传入 `--target gpu --gpu-backend cuda --b2 <B2>`。设备编号是 CUDA 运行时编号，与构建的 sm 架构不同。
+选择 GPU 和 CUDA 后，`ecm_stage2.exe` 读取完成的 Stage1 save，运行 CUDA 多项式 ECM Stage2。手动 B2 支持实际模数与显式梅森承载至 65,536 位，实际 D／P 仍受 NTT 形状和显存预算约束。16,384 位以上使用 CUDA 本身的 D 规划，默认采用请求的 B2，ECM 调优范围仍止于 16,384 位。默认自动路由优先为宽位 Edwards 选用可用的 GWNUM。要运行宽位 CUDA，可显式传入 `--hardware gpu --gpu-backend cuda --b2 <B2>`。设备编号是 CUDA 运行时编号，与构建的 sm 架构不同。
 
 直接读档和队列运行启动时均输出 `ECM-ELF x.y.z (Stage2)` 版本横幅，包括 `--dry-run` 和 `--plan-only`；GUI 从这个横幅读取实际 worker 版本。只输出机器数据的内部辅助入口保持其原有格式。
 
@@ -93,12 +93,12 @@ CUDA 在 `[stage2]` 省略 `baby_backend`、`giant_backend` 或 `seed_backend` �
 config_version = 4
 
 [worker.1]
-device = "gpu"
+hardware = "gpu"
 stage2_gpu_device = 0
 tune_file = "tune_gpu0.toml"
 
 [worker.2]
-device = "gpu"
+hardware = "gpu"
 stage2_gpu_device = 1
 tune_file = "tune_gpu1.toml"
 ```
@@ -115,7 +115,7 @@ CPU gwpoly 同样读取这个开关，按自己的高位后缀补满最后一个
 
 ## 直接读档
 
-GPU 直接读档可用 `--target gpu --save <file> --b2 <integer> --device <id>`。`--skip-curves <n>` 跳过记录，`--curves <n>` 限定数量；其余参数见 `--target gpu --help`。B1、sigma 和 N 取自 save，不重新执行 Stage1。`--factor-only` 省去命中素数命名，保留叶乘积、GCD 与必需检查；`--factorize-hits` 开启共享诊断层的附加分解，优先本地 PARI DLL，备选外部 GP，不自动使用 GMP。原始因子先发布，附加诊断未完成不改变成功状态；仅完整且全部已证素才标为分解完成。内部结果保留后端、概率素性及余因子，详见[群阶模块](../architecture/GROUP_ORDER.md#共享后端选择与进程隔离)。
+GPU 直接读档可用 `--hardware gpu --save <file> --b2 <integer> --device <id>`。`--skip-curves <n>` 跳过记录，`--curves <n>` 限定数量；其余参数见 `--hardware gpu --help`。B1、sigma 和 N 取自 save，不重新执行 Stage1。`--factor-only` 省去命中素数命名，保留叶乘积、GCD 与必需检查；`--factorize-hits` 开启共享诊断层的附加分解，优先本地 PARI DLL，备选外部 GP，不自动使用 GMP。原始因子先发布，附加诊断未完成不改变成功状态；仅完整且全部已证素才标为分解完成。内部结果保留后端、概率素性及余因子，详见[群阶模块](../architecture/GROUP_ORDER.md#共享后端选择与进程隔离)。
 
 接受归一化 Suyama PARAM0 文本记录，以及 GPU Edwards 输出的 `METHOD=ECM-EDWARDS-AM` 记录。Edwards 使用生产 Stage2 引擎并要求显式 B2；存档身份和常数约定见 [输入与表示](../architecture/STAGE2.md#stage1-save-与承载资格)。CPU Edwards 的 Prime95 二进制 `.tmp` 不属于此入口。先验证选择范围中的所有记录，包括 checksum、N、B1、X 和任务匹配；文件损坏不能当作“没有足够曲线”略过。源 save 不修改。校验和通过只说明文件完整。
 
@@ -204,7 +204,7 @@ Stage2 与 Stage1 共用 `[shared]` 的 `worktodo_file`、`finished_file` 和 `l
 - `stage2_full_wall.total`：完整引擎 init+main，排除 Stage1 与自动 D 扫描。外层 result/curve_done 还含进程和发布结果等开销。
 - 运行时调优摘要只有成功补充缺失算术位宽/执行区间摘要时输出，包含位宽、算术家族、D/B2与实测/预测比值。默认采集已执行的干净完整曲线，可用`tune_runtime_enabled=false`关闭；完整规则见[运行补充](../architecture/AUTO_B2.md#正常运行补充缺失位宽)。
 
-`arena_mib` 指定 NTT 池 payload，不是全部显存。独立 giant、S4、owner、下降元数据、按次回退和驱动资源另计。组件峰值不能直接相加；详细含义见 [内存](../architecture/MEMORY.md)。普通日志和结果默认不轮转。
+`gpu_workspace_mib`（CLI `--gpu-workspace-mib`）指定 CUDA NTT 池 payload，不是全部显存。独立 giant、S4、owner、下降元数据、按次回退和驱动资源另计。组件峰值不能直接相加；详细含义见 [内存](../architecture/MEMORY.md)。普通日志和结果默认不轮转。
 
 正常离线计算不需要监听网络。Windows Compute Sanitizer 的注入通信可按目标 exe 名称触发防火墙提示；测试工具在 Windows 子进程使用 named pipes。该行为不表示 Stage2 算法需要网络权限。
 
@@ -301,7 +301,7 @@ CUDA Stage2 规划覆盖执行器支持的位宽，上限为 65,536 位。超过
 
 PARAM1 提供概率与 Stage2 几何预览，当前程序没有对应的 Stage1 执行器。PARAM2/3 可使用对应参数化的 CGBN 短测，相关记录使用 tune 格式 25。PARAM1/2/3 的 Stage2 数字来自 CUDA 几何模型，续算存档需要兼容执行器。ECM-ELF CUDA Stage2 的 Montgomery 文本存档入口仍要求 PARAM0。
 
-下半部逐档预检 Edwards AM 的 GWNUM 乘积树和 CPU EDS-GW，使用相同的线程数、内存预算和实际端点。已选 worker 配置为 CPU 时使用该 worker，否则默认查找编号最小的 CPU worker。也可用 `--cpu-worker N` 指定。CPU 表使用该 worker 的 `cpu_memory_mib`、`stage2_cpu_threads`、亲和性和 tune 文件，`--memory-mib`、`--threads` 和 `--cpu-tune-profile` 分别覆盖预算、线程数和调优文件。CPU 和 CUDA 共用一个 worker 时，`--tune-profile` 也可为两者指定同一调优文件。表头以 MiB 显示 CPU 的预算，`RAM GB GW/EDS` 用斜杠并列两种后端各自的十进制 GB 规划分配量。`B2 ratio` 用完整整数计算该行的 B2/B1。CUDA arena 由 GPU worker 或 `--arena-mb` 单独配置。
+下半部逐档预检 Edwards AM 的 GWNUM 乘积树和 CPU EDS-GW，使用相同的线程数、内存预算和实际端点。已选 worker 配置为 CPU 时使用该 worker，否则默认查找编号最小的 CPU worker。也可用 `--cpu-worker N` 指定。CPU 表使用该 worker 的 `cpu_memory_mib`、`stage2_cpu_threads`、亲和性和 tune 文件，`--memory-mib`、`--threads` 和 `--cpu-tune-profile` 分别覆盖预算、线程数和调优文件。CPU 和 CUDA 共用一个 worker 时，`--tune-profile` 也可为两者指定同一调优文件。表头以 MiB 显示 CPU 的预算，`RAM GB GW/EDS` 用斜杠并列两种后端各自的十进制 GB 规划分配量。`B2 ratio` 用完整整数计算该行的 B2/B1。CUDA arena 由 GPU worker 或 `--gpu-workspace-mib` 单独配置。
 
 CUDA 预规划沿用进程启动时的 CPU 亲和范围。计算下半部时，CPU 预检再按所选 CPU worker 的亲和配置绑核，因此两类 worker 可以使用互不重叠的逻辑 CPU。
 

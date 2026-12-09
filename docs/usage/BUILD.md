@@ -20,7 +20,7 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 
 组件对象保存在 `build_local/<组件>/objects/<profile>/`。profile 由工具链、GMP 和该后端的编译参数决定。Ninja 可用时主机及 GPU 模块使用 Ninja，其他情况使用 NMake。完整入口和子入口使用相同 profile，改变 `-Jobs`、`-VerifyJobs` 或 `-OutputInterval` 时复用对象。默认使用 8 个载荷检查线程，每检查 10 个文件输出进度。本机构建按 UTF-8 读取编译器输出，组件日志位于 `build_local/logs/`。部署的文件摘要记录于各输出目录内的 `build-manifest.json`。完整构建另写 `build_local/local-build.json`。
 
-首次部署创建 `ecm.toml` 和 `worktodo.txt`，已有工作文件继续保留。初始工作流默认使用 CPU Stage1。CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--target gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
+首次部署创建 `ecm.toml` 和 `worktodo.txt`，已有工作文件继续保留。初始工作流默认使用 CPU Stage1。CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--hardware gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
 
 独立开发和发布仍有 `build_stage1_dev.ps1/.bat`、`build_stage2_dev.ps1/.bat`、`build_stage1_release.ps1/.bat`、`build_stage2_release.ps1/.bat`。完整发布用 `build_release_cu11.8.bat`、`build_release_cu12.6.bat` 或双包入口 `build_release.ps1/.bat`。两阶段发布子入口均构建共用的 CUDA DLL。独立 worker 的构建实现位于 `tools/build/internal/`，供开发和专项诊断使用。
 
@@ -60,14 +60,14 @@ cd "$(mktemp -d)"
 printf 'config_version = 4\n' > ecm.toml
 printf '%s\n' '10007*(2^127-1)' |
     "$repo/build_local/linux/stage1-sm89/ecm_cuda" --config "$PWD/ecm.toml" \
-        --curve ed --target gpu --gpu-algorithm cgbn -d 0 \
+        --curve ed --hardware gpu --gpu-algorithm cgbn -d 0 \
         -sigma 17 -gpucurves 1 -save stage1.save 20 0
 "$repo/build_local/linux/stage2-cpu/ecm_stage2" --config ecm.toml \
     --save stage1.save --b2 40000 --backend plain \
     --results stage2.jsonl --submission stage2.json.txt
 ```
 
-Stage1 的 `ecm` 目标也可在 Linux 构建。其 OpenCL GPU 路径需要能在 WSL 枚举平台的 ICD。本机 `clinfo -l` 未枚举到平台。可用 `ecm --target cpu` 走 CPU 路径，或使用 `ecm_cuda` 走 NVIDIA CUDA 路径。
+Stage1 的 `ecm` 目标也可在 Linux 构建。其 OpenCL GPU 路径需要能在 WSL 枚举平台的 ICD。本机 `clinfo -l` 未枚举到平台。可用 `ecm --hardware cpu` 走 CPU 路径，或使用 `ecm_cuda` 走 NVIDIA CUDA 路径。
 
 ## Linux x86-64 发布
 
@@ -174,8 +174,8 @@ Jetson / ARM 平台单独选型：Orin 为 CC 8.7（`sm_87`），Jetson Thor 的
 Windows 发布与本机构建共用 CMake 后端目标。两份包均包含统一的计算主程序 `ecm.exe`、CUDA 两阶段后端 `ecm_cuda.dll`、OpenCL 两阶段后端 `ecm_opencl.dll`、GWNUM 两阶段插件 `gwnum.dll` 和 `ecm_gui_v2.exe`。CPU Stage1/Stage2 在宿主内运行，GPU 由宿主按需加载对应 DLL。GUI 自动使用同目录的统一宿主。以下命令分别进入两阶段。
 
 ```powershell
-.\ecm.exe stage1 --target gpu --gpu-backend cuda --gpu-info
-.\ecm.exe stage2 --target cpu --version
+.\ecm.exe stage1 --hardware gpu --gpu-backend cuda --gpu-info
+.\ecm.exe stage2 --hardware cpu --version
 ```
 
 运行 `tools\build\build_release_cu11.8.bat` 或 `build_release_cu12.6.bat` 可构建单包。`build_release.ps1/.bat` 默认构建双包，编译并行数默认 16。`-VerifyJobs` 控制发布组件文件并行计算摘要的线程数，默认 8。`-OpenClRoot` 指定 OpenCL 头文件和导入库，`-OpenSslRoot` 指定 GUI TLS 依赖。`build_stage1_release.ps1` 与 `build_stage2_release.ps1` 均构建包含两个阶段的 CUDA DLL，适合单独检查 GPU 后端。
@@ -215,7 +215,7 @@ Windows x64 的 `ecm.exe` 与 `ecm_cuda.exe` 默认包含 GWNUM 加载接口。�
 
 省略 `-GwNumRoot` 时使用 `.refactor/p95v3106b01.source/gwnum`。脚本优先复用已有的 `gwnum64.lib`，缺失时在上游目录执行 `nmake /f compil64 gwnum64.lib`。若上游构建还需重编汇编对象，按其 makefile 将 `uasm64` 和 `strip` 加入 PATH。
 
-将 `build_local/gwnum/gwnum.dll` 复制到 `ecm.exe` 或 `ecm_cuda.exe` 所在目录，再执行 `'2^991-1' | .\ecm.exe --target cpu --curve mont --impl gwnum -sigma 26 -gpucurves 1 1000 1000`。TOML v2 可在 `[stage1]` 设置 `target = "cpu"`、`curve = "mont"` 和 `cpu_implementation = "gwnum"`。v1 使用 `impl = "gwnum"`。GWNUM 支持 Montgomery PARAM0 的二进制 ladder。显式选择时，DLL 缺失或 ABI 不匹配会报错。自动选型仍使用 GMP 或 IFMA。
+将 `build_local/gwnum/gwnum.dll` 复制到 `ecm.exe` 或 `ecm_cuda.exe` 所在目录，再执行 `'2^991-1' | .\ecm.exe --hardware cpu --curve mont --impl gwnum -sigma 26 -gpucurves 1 1000 1000`。TOML v2 可在 `[stage1]` 设置 `target = "cpu"`、`curve = "mont"` 和 `cpu_implementation = "gwnum"`。v1 使用 `impl = "gwnum"`。GWNUM 支持 Montgomery PARAM0 的二进制 ladder。显式选择时，DLL 缺失或 ABI 不匹配会报错。自动选型仍使用 GMP 或 IFMA。
 
 该 DLL 只导出 ECM-ELF 的 `ecm_gwnum_get_api`，通过版本化接口执行 Stage1 ladder。它静态链接 GWNUM 的算术、FFT 计划和内核，链接器会拉入这些例程的传递依赖。当前 Windows x64 构建约 23 MiB，链接映射中包含上游 `gwnum64.lib` 的 68 个对象成员中的 66 个。它不链接 Stage2 所用的 `polymult64.lib`。
 
@@ -227,7 +227,7 @@ Windows x64 的 `ecm.exe` 与 `ecm_cuda.exe` 默认包含 GWNUM 加载接口。�
 
 ## 本地 GWNUM 部署
 
-Windows 本机入口自动构建带两阶段接口的 `gwnum.dll`，并放在统一 `ecm.exe` 旁。可运行 `ecm.exe stage2 --target cpu --version` 核对 GWNUM 版本和 ABI。旧 worker 和算法专项构建可继续显式使用 `tools/build/build_gwnum_local.ps1 -Stage2`。
+Windows 本机入口自动构建带两阶段接口的 `gwnum.dll`，并放在统一 `ecm.exe` 旁。可运行 `ecm.exe stage2 --hardware cpu --version` 核对 GWNUM 版本和 ABI。旧 worker 和算法专项构建可继续显式使用 `tools/build/build_gwnum_local.ps1 -Stage2`。
 
 ## GMP 与打包
 

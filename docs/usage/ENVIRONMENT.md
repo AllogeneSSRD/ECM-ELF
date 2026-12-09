@@ -44,7 +44,7 @@ try {
 | `NTT_BABY_COOP`、`NTT_GIANT_COOP`、`NTT_GIANT_SEED_COOP`、`NTT_S4_COOP_REDUCE` | `[stage2] baby_backend`、`giant_backend`、`seed_backend`、`reduce_backend`。引擎也读取这些变量，启动器按曲线选型写入有效值。 |
 | `NTT_S4_COOP_TPB`、`NTT_S4_COOP_KERNEL` | CUDA Stage2 CLI `--reduce-threads`、`--reduce-kernel`。启动器和引擎共用这两个内部参数。 |
 | `NTT_CUDA_WAIT_MODE`、`NTT_HOST_EVENT_WAIT`、`NTT_HOST_READBACK_WAIT` | `[stage2] low_cpu_wait` 选择生产等待策略。自旋、yield 和逐次回读等待仍可单独实验。 |
-| `NTT_ARENA_CAP_KB`、`NTT_FOLD_DEVICE_MAX_MB` | `[stage2] arena_mib`、`fold_resident_mib`。环境仍可直接指定引擎预算，其中 arena 环境参数以 KiB 计。 |
+| `NTT_ARENA_CAP_KB`、`NTT_FOLD_DEVICE_MAX_MB` | `[stage2] gpu_workspace_mib`、`fold_resident_mib`。环境仍可直接指定引擎预算，其中 arena 环境参数以 KiB 计。 |
 | `ECM_OPENCL_POINTS`、`ECM_OPENCL_POINT_CHUNK`、`ECM_OPENCL_POINT_GROUP`、`ECM_OPENCL_POINT_WINDOW`、`ECM_OPENCL_SHORT_POINT_BATCH` | `[stage2] opencl_point_plan`、`opencl_point_chunk`、`opencl_point_group`、`opencl_point_window`、`opencl_short_point_batch`。OpenCL 启动器与引擎通过环境传递部分设置。 |
 
 以下值由生产启动器写入。独立探针可继续按各自的接口使用环境变量。[Stage2 环境变量](ENVIRONMENT_STAGE2.md) · [CUDA NTT 环境变量](ENVIRONMENT_CUDA_NTT.md)

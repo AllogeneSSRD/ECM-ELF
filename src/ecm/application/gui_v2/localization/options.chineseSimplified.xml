@@ -44,7 +44,7 @@
       <Item id="option_stage1_verbose" name="控制普通控制台输出的详细程度。Stage2 中 true 显示阶段切换，false 保留曲线摘要；调试日志由 debug_log 独立控制。Stage1 按各计算后端的普通详细输出规则处理。" />
       <Item id="option_stage1_curve" name="param 为 auto 时可用此项指定曲线。mont 为 Montgomery，ed 为 Edwards。省略或留空时按运行模式取默认值。桌面 OpenCL 支持 1024 bit 以内的 Edwards 和 Montgomery PARAM3。" />
       <Item id="option_stage1_stage1_backend" name="Windows GPU 工作程序。auto 优先同目录的 CUDA 程序及所选编号可见的 CUDA 设备，其次 OpenCL。显式选择要求安装对应程序。设备编号按选中后端解释。--gpu-backend 优先。" />
-      <Item id="option_stage1_target" name="选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。" />
+      <Item id="option_stage1_target" name="选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。" />
       <Item id="option_stage1_impl" name="选中 CPU 时使用的 Stage1 算术策略。单值使用对应后端，auto 或空字符串按 CPU 能力与批量自动选择，实际模数超过 10240 位时要求 AVX512-IFMA。支持 simd[:6144], scalar[:4096], gwnum[4096:], auto[] 这样的切片列表。位宽按剥除已知因子后的实际模数计算。允许区间重叠，依次选择首个满足位宽且可用的后端。切片含起点、不含终点，省略起点按 1 位处理，省略终点表示无上限，[] 等同于 [:]，忽略空白。可用 auto[] 显式回退到自动选择。simd 要求 AVX512-IFMA，scalar 使用 GMP，超过 10240 位时仅支持 Edwards。gwnum 要求 Montgomery PARAM0 和 Windows x64 worker 同目录的本地 gwnum.dll。GPU worker 可继承此 TOML 策略，运行时不启用。" />
       <Item id="option_stage1_reduction" name="CPU SIMD 模约减：auto 按输入数选择；mersenne-fold 要求 N=2^p-1；montgomery 使用通用约减。显式归约要求 impl=simd，避免 auto 选中标量时悄悄忽略设置。" />
       <Item id="option_stage1_cpu_mont_chain" name="Montgomery CPU 点乘。prac 要求 target=cpu、curve=mont、impl=simd 和 B1 在 2..4294967295 之间。它与 ladder 使用相同的标量约定及最终 save 格式，各自使用不同的运行中检查点状态。" />
@@ -107,8 +107,8 @@
       <Item id="option_stage2_stage2_save_dir" name="指定 Stage2 查找任务所引用 save 的目录。留空继承共享 tmp_dir；任务给出绝对 save 路径时直接使用该路径。程序读取并验证源 save，不修改其内容。" />
       <Item id="option_stage2_stage2_debug_log" name="控制是否将 Stage2 调试细节写入独立日志。true 开启，false 关闭；verbose=true 不会自动开启调试日志，开启本选项也不把全部调试输出刷到控制台。" />
       <Item id="option_stage2_stage2_after_factored" name="Edwards Stage1 命中后，从可复用的终点生成余因子存档并交接给本地 Stage2。Pminus1 命中后也发布任务行，使用交接 B2 和原已知因子列表。所有完成的 Pminus1 任务均写 Prime95 存档。按产生存档的 worker 读取。默认关闭。" />
-      <Item id="option_stage2_stage2_execution_device" name="统一 Stage2 程序的执行设备。auto 按 stage2_algorithm 选型，cpu 和 gpu 固定设备。CPU 支持 Edwards 存档。可用 --target 覆盖。" />
-      <Item id="option_stage2_stage2_algorithm" name="统一 Stage2 在 device 为 auto 时按任务选型。按存档实际模数位宽从左到右匹配，含下界、不含上界，[] 匹配任意位宽。CPU 规则要求 Edwards。gwnum 要求 GWNUM DLL，可按 cpu_backend 使用 auto 或 eds-gw，默认计划为 gwpoly。cpu-ntt 和 cpu-plain 使用 libecm，cpu 读取 cpu_backend，gpu 读取 stage2_gpu_backend。CUDA 输入上限为 65536 位，OpenCL 为 16384 位。" />
+      <Item id="option_stage2_stage2_execution_device" name="Stage2 执行硬件。auto 按 stage2_algorithm 路由，cpu 和 gpu 明确选择硬件类型。CPU 支持 Edwards 存档。命令行使用 --hardware auto|cpu|gpu。" />
+      <Item id="option_stage2_stage2_algorithm" name="统一 Stage2 在 hardware 为 auto 时按任务选型。按存档实际模数位宽从左到右匹配，含下界、不含上界，[] 匹配任意位宽。CPU 规则要求 Edwards。gwnum 要求 GWNUM DLL，可按 cpu_backend 使用 auto 或 eds-gw，默认计划为 gwpoly。cpu-ntt 和 cpu-plain 使用 libecm，cpu 读取 cpu_backend，gpu 读取 stage2_gpu_backend。CUDA 输入上限为 65536 位，OpenCL 为 16384 位。" />
       <Item id="option_stage2_stage2_device" name="Stage2 CUDA 设备编号。-1 继承 Stage1 的 device；0 及以上显式选择 CUDA 设备。" />
       <Item id="option_stage2_stage2_log_level" name="兼容旧配置的控制台日志等级：quiet、curve、phases、batches、debug 分别对应 0..4。未配置时由 verbose 决定；debug 在生产程序中开启独立调试日志，普通控制台最高保持 batches。一般只需使用 verbose 和 debug_log。" />
       <Item id="option_stage2_stage2_ntt_counts" name="生产 Stage2 每条曲线结束时输出 NTT 长度计数表：1 开启，0 关闭采集与输出。统计数学变换次数，每次卷积含两个正向与一个逆向；包含多项式初始化及主计算，不含 Stage1 或底层独立算术自检。Edwards/Montgomery 通用，不增加设备计数或额外同步。CLI --ntt-counts 覆盖选定 worker 的 TOML。" />
@@ -118,13 +118,16 @@
       <Item id="option_stage2_stage2_cpu_threads" name="每个 CPU Stage2 worker 请求的线程数，以所选亲和性范围可用的线程数为上限。命令行 --threads 可覆盖。" />
       <Item id="option_stage2_stage2_cpu_memory_mib" name="CPU Stage2 算术内存预算，单位为 MiB。命令行 --memory-mib 可覆盖。" />
       <Item id="option_stage2_stage2_cpu_tune_candidates" name="同一条件下每个 CPU Stage2 后端最多比较的计划数。GWNUM 乘积树比较 D 和 F 树布局，EDS-GW 比较 D 和 polymult 长度。1 表示每个可用后端各保留一个计划。乘积树 ABI 4 最多提供三个 D。命令行 --cpu-tune-candidates 可覆盖。" />
+      <Item id="option_stage2_stage2_cpu_tune_repeat_min" name="Stage2 共用的最少已校验观察数。CPU 用于复用方案的最短耗时和校准估时；CUDA 用于候选选型和校准，OpenCL 用于点计划选型。不得大于 cpu_tune_repeat_max。命令行使用 --tune-min-repeats N。" />
+      <Item id="option_stage2_stage2_cpu_tune_repeat_max" name="Stage2 共用的采样上限。CPU 限制补测和每个方案的汇总统计，正常曲线的新最短耗时仍可更新 best_seconds。CUDA 和 OpenCL 用于运行时采样和候选搜索预算。命令行使用 --tune-runtime-samples N。" />
+      <Item id="option_stage2_stage2_cpu_tune_time_gap" name="CPU Stage2 候选的相对成本差小于此值时继续补测，直到差距拉开或达到采样上限。固定 B2 比较单曲线耗时，Auto B2 比较预计找因时间。设为 0 可关闭接近方案的补测。" />
       <Item id="option_stage2_stage2_cpu_tune_dense_d" name="用 ABI 5 调优 GWNUM Stage2 时枚举更细的 D 档位。关闭后使用原有轮候选。命令行 --cpu-tune-dense-d 0|1 可覆盖。" />
       <Item id="option_stage2_stage2_opencl_point_plan" name="OpenCL 点生成。auto 从已验证的默认计划起步，可用完整曲线继续调优。device 使用设备点计划（含已验证短批次）；chain 选择连续巨步种子；cpu 使用 GMP 点及 OpenCL 树。手动计划跳过运行时探索。" />
       <Item id="option_stage2_stage2_opencl_point_chunk" name="每条 OpenCL 命令的点数。0 自动；正值锁定分块并关闭运行时计划试探。" />
       <Item id="option_stage2_stage2_opencl_point_group" name="OpenCL 点工作组大小。0 使用后端默认；正值必须符合设备与内核上限。" />
       <Item id="option_stage2_stage2_opencl_point_window" name="巨步坐标暂存窗口点数。0 由后端选型；正值按预算和 G 批次边界调整。" />
       <Item id="option_stage2_stage2_opencl_short_point_batch" name="允许已验证的短设备批次。关闭后不使用该策略合并 baby 提交及配对 giant。" />
-      <Item id="option_stage2_stage2_opencl_tune_profile" name="原生 OpenCL 点计划计时文件。相对 ecm.toml，可按 worker 覆盖；空路径关闭学习。共用 tune_runtime_enabled、tune_min_repeats 和 tune_runtime_sample_limit。" />
+      <Item id="option_stage2_stage2_opencl_tune_profile" name="原生 OpenCL 点计划计时文件。相对 ecm.toml，可按 worker 覆盖；空路径关闭学习。共用 tune_runtime_enabled、cpu_tune_repeat_min 和 cpu_tune_repeat_max。" />
       <Item id="option_stage2_stage2_baby_backend" name="CUDA 默认在实际算术位宽 8193..16384 bits 且设备 baby 生成可用时使用 coop32，其他形状使用标量。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --baby-backend 覆盖 TOML。省略此键时优先使用显式 NTT_BABY_COOP。OpenCL 使用标量。" />
       <Item id="option_stage2_stage2_giant_backend" name="CUDA 默认在实际算术位宽 8193..16384 bits 且可走递推链时使用 coop32。coop16 使用固定 16384-bit 容器，coop32 按位宽分档。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --giant-backend 覆盖 TOML。省略此键时优先使用显式 NTT_GIANT_COOP。OpenCL 使用标量。" />
       <Item id="option_stage2_stage2_seed_backend" name="CUDA 默认在实际算术位宽 8193..16384 bits 且使用成对种子时，以 coop32 生成种子和设备端 [D]Q。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --seed-backend 覆盖 TOML。省略此键时优先使用显式 NTT_GIANT_SEED_COOP。OpenCL 使用标量。" />
@@ -133,12 +136,12 @@
       <Item id="option_stage2_stage2_groot_subtree" name="CUDA Stage2 G 树子树策略。0 关闭，1 对支持的原生或承载梅森算术开启四根子树，auto 或 -1 按匹配的 ECM tune 结果选择。自动模式在两种模式均有合格结果前走原路径。切片按实际余因子位宽依次匹配，含起点、不含终点。命令行 --groot-subtree 优先。其他算术路径沿用原树。" />
       <Item id="option_stage2_stage2_giant_tail_balance" name="允许完整giant区间的末两点块借整P批次，使两块均可走chain；不改变B2、容量、覆盖及块数。默认false。未实际借块时沿用原成本及缓存身份，不增加重放或同步；实际借块独立记录tune，命中或非单位时重放原区间，重放可能需要更大工作区。CLI --giant-tail-balance覆盖当前worker配置。" />
       <Item id="option_stage2_stage2_b2_round_chain" name="按候选 D 向上凑整 B2。CPU gwpoly 在确定高位后缀后补满已有的最后一个 P 点 G 块。EDS-GW 在独立规划时补满 home window 后的最后一个中间乘积块。CUDA 要求尾点块能走链。调优按实际 B2 采样，日志与内部结果记录请求和实际界限。CPU gwpoly ABI 4、具备原生计划接口的 EDS-GW 和算术位宽至多 16384 位的 CUDA 完整区间默认开启，设为 false 保留请求界限。整数、内存及启用的 Auto B2 上限仍生效。CPU libecm、旧 DLL、CUDA relocation 和标定默认使用固定界限。CUDA 启动探测使用固定界限，显式 ECM 标定要求关闭凑整。CLI --b2-round-chain 覆盖 worker 配置。" />
-      <Item id="option_stage2_stage2_giant_chain" name="每条CUDA线程链连续生成的点数，与CUDA线程块大小无关。64保留基线，32显式使用短链；auto在满足tune_min_repeats门槛的准入实测支持32前保留64，并进行有界正常曲线探测。各策略具有独立tune身份。命中或非单位时按旧64点链重放完整区间。CLI --giant-chain覆盖当前worker配置。" />
+      <Item id="option_stage2_stage2_giant_chain" name="每条CUDA线程链连续生成的点数，与CUDA线程块大小无关。64保留基线，32显式使用短链；auto在满足cpu_tune_repeat_min门槛的准入实测支持32前保留64，并进行有界正常曲线探测。各策略具有独立tune身份。命中或非单位时按旧64点链重放完整区间。CLI --giant-chain覆盖当前worker配置。" />
       <Item id="option_stage2_stage2_relocation" name="可选的生产 GPU Stage2 保守 relocation。保持 B2 和原 giant 终点，干净 NF 使用较短后缀；命中或出现目标 N 非单位（包括 GCD=N）时重放原区间。短点块按完整 G 边界重分。默认 0 保留原算法，CLI --relocation 覆盖当前 worker 的 TOML。D/AutoB2 和内存准入使用原区间估算；本模式不采集 ECM 调优样本、不执行启动 ECM 标定，并禁用显式 --tune ecm；纯 NTT 样本仍可复用。" />
       <Item id="option_stage2_stage2_b2" name="设置未在命令行或任务行给出非零 B2 时使用的 Stage2 上界。0 表示继续从其他来源选择；显式 B2 必须大于存档的 B1。增大 B2 通常增加搜索范围、运行时间及显存需求；命令行非零 B2 优先于任务行，任务行优先于此键。" />
       <Item id="option_stage2_stage2_d" name="手动指定 Stage2 算法步长 D。0 自动选形；非零值除满足偶数且不小于 6 外，还必须满足当前引擎的布局限制。D 会改变树规模、批次数和内存需求，通常保持自动。" />
       <Item id="option_stage2_stage2_batch_mb" name="设置 Stage2 S4 批次的工作缓冲预算，单位为 MiB。增大预算可能减少分批开销，但会占用更多显存；它只约束对应批次缓冲，不是整个进程的显存上限。" />
-      <Item id="option_stage2_stage2_arena_mb" name="设置 Stage2 大工作区预算，单位为 MiB，用于规划可用的 NTT 工作形状。0 由运行环境或自动规划决定，不表示不使用显存；过小可能迫使较小工作形状或使任务无法运行。表、坐标和其他模块仍可能另占显存。" />
+      <Item id="option_stage2_stage2_arena_mb" name="Stage2 GPU 工作区预算，单位为 MiB。CUDA 限制 NTT 池，单独管理的缓冲区和驱动资源还可占用显存。OpenCL 限制 Stage2 自己管理的设备缓冲区。0 表示自动或使用环境设置。命令行使用 --gpu-workspace-mib N。" />
       <Item id="option_stage2_stage2_fold_mb" name="设置 fold 累积结果驻留 GPU 的预算，单位为 MiB。0 关闭这部分驻留；所需空间超过预算时可退回分批路径，可能显著增加处理和传输开销。此预算与大工作区、批次缓冲分别控制，不是总显存限制。" />
       <Item id="option_stage2_stage2_factorize_hits" name="控制命中因子的附加分解。1 使用共享诊断层，优先本地 PARI DLL，备选外部 GP，不自动使用 GMP 算法；0 只保留 Stage2 已得到并验证的因子。仅完整且全部已证素的分解标为完成；诊断未完成仍保留原始因子与曲线成功状态。" />
       <Item id="option_stage2_stage2_factor_only" name="控制是否跳过命中结果的素数归因诊断，即查找哪些 Stage2 素数对应此次命中。1 跳过此诊断，仍执行因子提取与验证；0 使用引擎默认诊断策略。此键不表示关闭因子分解，也不改变 decompose_factors。" />
@@ -149,12 +152,10 @@
       <Item id="option_stage2_stage2_prediction_policy" name="model：优先使用精确配对实测；其他输入分别按通用、梅森算术位宽区间预测，满足双侧误差保护及当前显存准入才替换。缺调优资料时使用明确标为估算的4060 Laptop/1800MHz基础模型；未覆盖的NTT/驻留区间保留默认。paired恢复原精确位宽/B2实测收益门禁。B1不作为复用门槛。" />
       <Item id="option_stage2_stage2_tune_arithmetic" name="显式位宽网格ECM tune的算术家族：both同时测量；generic使用通用可能素数；mersenne使用去除真因子指数继承因子及小因子后的2^p-1承载算术。p为网格要求的算术位宽，实际余因子位宽另行记录。真实worktodo_file/save配对仍遵循auto_carrier；无效或产生因子的合成梅森样本跳过，不写成计时数据。" />
       <Item id="option_stage2_stage2_tune_profile" name="共享调优 TOML。CLI --tune-profile 优先，相对路径以 ecm.toml 所在目录为准。旧版配置留空时优先使用 tune.toml，若只有已有的 stage2_ecm_tune.toml 则沿用。通用与梅森算术分别按 arithmetic_bits 查询。" />
-      <Item id="option_stage2_stage2_tune_runtime" name="CUDA Stage1 NTT 在生产前补测缺失位宽，关闭时只读选型。Stage2 CUDA 按设备、环境与执行形状累计通过检查的无因子生产计时。完全相同参数合并为一条 matrix 记录，保存 repeats、平均耗时和样本标准差，包含较慢观察。行内版本与 UTC 更新时间仅记录来源，程序升级保留兼容计时。model 选型优先试跑合法梅森承载，再比较普通路径和有希望的 D。达到 tune_min_repeats 后采用实测最快均值。B1 不限制 CUDA 成本复用。CPU 在 [cpu_stage2] 分别记录乘积树和 EDS-GW 的耗时。固定 B2 时，auto 按通过检查的最快整曲线耗时比较两个后端，单次合格样本即可用于选型。乘积树在预检一致时可跨位宽和预算复用，EDS-GW 按位宽与递推方案匹配。写入使用共享锁和原子替换，缓存失败不影响已完成的曲线。false 关闭单曲线试跑、采集和写回，CPU 仍可只读复用合格记录。双槽队列由 curve_concurrency 控制。OpenCL 固定几何，在 opencl_tune_file 中学习点计划。" />
+      <Item id="option_stage2_stage2_tune_runtime" name="CUDA Stage1 NTT 在生产前补测缺失位宽，关闭时只读选型。Stage2 CUDA 按设备、环境与执行形状累计通过检查的无因子生产计时。完全相同参数合并为一条 matrix 记录，保存 repeats、平均耗时和样本标准差，包含较慢观察。行内版本与 UTC 更新时间仅记录来源，程序升级保留兼容计时。model 选型优先试跑合法梅森承载，再比较普通路径和有希望的 D。达到 cpu_tune_repeat_min 后采用实测最快均值。B1 不限制 CUDA 成本复用。CPU 在 [cpu_stage2] 分别记录乘积树和 EDS-GW 的耗时。固定 B2 时，auto 在满足 CPU 采样条件后按通过检查的最快整曲线耗时比较两个后端。乘积树在预检一致时可跨位宽和预算复用，EDS-GW 按位宽与递推方案匹配。写入使用共享锁和原子替换，缓存失败不影响已完成的曲线。false 关闭单曲线试跑、采集和写回，CPU 仍可只读复用合格记录。双槽队列由 curve_concurrency 控制。OpenCL 固定几何，在 opencl_tune_file 中学习点计划。" />
       <Item id="option_stage2_stage2_parallel" name="CUDA Stage2 曲线调度。auto 实测串行和可准入的双槽模式。默认 serial 串行执行，dual 请求双槽并检查显存准入。命令行仍使用 --parallel auto|0|1|2。" />
       <Item id="option_stage2_stage2_parallel_workspace" name="independent 为两个 CUDA Stage2 槽分别分配工作区。leased 允许下一槽先准备和计算 Baby 点，到 F 树前再租用大工作区。auto 比较两种模式，只有租约可准入时直接使用 leased。" />
       <Item id="option_stage2_stage2_parallel_tune_curves" name="CUDA Stage2 每个队列调优窗口的曲线数。2 至 4 条按整窗吞吐比较，5 条及以上还检查中段完成吞吐。" />
-      <Item id="option_stage2_stage2_tune_min_repeats" name="运行时D、布局与链长候选比较和采用所需的最少已校验观察数，同时作为ECM校准最小重复次数；--tune-repeats可要求更多。默认2；设为1用于快速筛查，但无法测得离散程度。CUDA 中不得超过 tune_runtime_sample_limit。CPU 使用此项校准估时倍率，CPU tune 选型采用最快的合格单次观察。保留已有观察。算术验证不变。CLI：--tune-min-repeats N。" />
-      <Item id="option_stage2_stage2_tune_runtime_samples" name="完全相同参数（含B1）及相同设备、环境、算术和执行形状的独立运行NF观察上限，包含较慢观察及可兼容的其他程序版本。相同参数合并repeats和均值/标准差；上限统计观察次数，不统计matrix行数；不同参数行保留。CUDA 达到 tune_min_repeats 次后可用于实测选型。CPU 上限只用于汇总统计，达到上限后更快的合格样本仍可更新 best_seconds。调低上限保留已有证据。CLI：--tune-runtime-samples N。" />
       <Item id="option_stage2_stage2_short_ntt_batch_tune" name="实验性短 NTT 批量选择：读取 stage2_tune_profile，作用于不超过 2^19 的长度。在当前分块预算内按含尾批的预计卷积总时间选型；至少需要两个实测 batch，预计收益须超过 10%。不改变内核配置。纯 NTT 收益不保证完整 Stage2 更快；完成整机验证前默认 false。" />
       <Item id="option_stage2_stage2_low_cpu_wait" name="可选低CPU策略：CUDA设备阻塞调度（4）配合事件退避轮询；同步读回保持原路径，可能增加耗时。&#10;默认false：自动调度（0）和原生事件等待。命令行--low-cpu-wait 0|1优先，FIFO回收独立生效。&#10;显式配置设置NTT_CUDA_WAIT_MODE、NTT_HOST_EVENT_WAIT，并关闭NTT_HOST_READBACK_WAIT。&#10;未配置时保留专家环境覆盖；读回前休眠可单独实验。" />
       <Item id="option_stage2_stage2_pack_zero" name="每个操作数用一个 GPU 内核完成 digit 打包和补零，覆盖连续输入、设备驻留 gather 及反向输入。其余形状使用原打包路径。命令行 --pack-zero 优先于本键。旧 .cprof 成本配置默认使用 false，显式配置时也须设为 false。" />

@@ -133,7 +133,7 @@ try {
 |---|---|
 | `ECM_OPENCL_CONFIG_PLAN` | `opencl_point_plan`，传递 `auto`、`cpu`、`device` 或 `chain`。 |
 | `ECM_OPENCL_RUNTIME_PROFILE` | `opencl_tune_file` 解析后的本机路径，仅在运行时学习启用、点计划为 `auto` 且已指定独立 TOML 文件时传递。 |
-| `ECM_OPENCL_RUNTIME_REPEATS` | `tune_min_repeats`，候选需要的实测曲线数，默认 2。内部采样器接受 1–1000。 |
-| `ECM_OPENCL_RUNTIME_BUDGET` | `tune.runtime_samples`，候选总样本预算，采样器无上游设置时取 10，接受 0–1000。预算至少容纳两组完整对照才发起采样。 |
+| `ECM_OPENCL_RUNTIME_REPEATS` | `cpu_tune_repeat_min`，候选需要的实测曲线数，默认 3。内部采样器接受 1–1000。 |
+| `ECM_OPENCL_RUNTIME_BUDGET` | `cpu_tune_repeat_max`，候选总样本预算，采样器无上游设置时取 10，接受 0–1000。预算至少容纳两组完整对照才发起采样。 |
 
 [OpenCL Stage2 用法](STAGE2.md#原生-opencl-入口) · [配置传递](../../src/ecm/stage2/cuda/main.cpp#L561) · [点计划条件](../../src/opencl/stage2/engine.cpp#L102) · [点生成及选型](../../src/opencl/stage2/engine.cpp#L193) · [多项式开关](../../src/opencl/stage2/engine.cpp#L419) · [学习预算](../../src/opencl/stage2/point_tune.h#L40)

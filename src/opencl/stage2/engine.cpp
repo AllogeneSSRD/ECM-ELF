@@ -19,6 +19,7 @@
 #include "../../common/stage2/relocation.h"
 #include "../../common/stage2/planning/d_catalog.h"
 #include "platform/compute_log.h"
+#include "platform/generated/configuration_defaults.h"
 #include <gmp.h>
 #include <algorithm>
 #include <chrono>
@@ -143,14 +144,16 @@ cls::PointTrial choose_points(const cln::DeviceInfo& device,const Shape& s,size_
        <<"_d"<<s.d<<"_i"<<s.giants<<"_c"<<carrier<<"_m"<<arena<<"_b"<<setting("NTT_S4_BATCH_MB",64)
        <<"_j"<<setting("ECM_OPENCL_CACHE_PROGRAMS",1);
     trial.key=key.str();
-    trial.repeats=static_cast<unsigned>(setting("ECM_OPENCL_RUNTIME_REPEATS",2));
+    trial.repeats=static_cast<unsigned>(setting("ECM_OPENCL_RUNTIME_REPEATS",
+        ecm_config::defaults::stage2_stage2_cpu_tune_repeat_min));
     std::vector<std::string> candidates{trial.plan,trial.plan=="cpu"?"device":"cpu"};
     if(production_hybrid)candidates[1]="chain"; // Measured device alternative at production scale.
     // On compact shapes with a qualified paired GPU plan, a separate chain trial
     // would only revert baby batching. Other devices can measure chain directly.
     if(device.vendor.find("NVIDIA")!=std::string::npos && w>8 && !hybrid_default &&
        !(qualified_device && w>128 && w<=160))candidates.push_back("chain");
-    try{trial.select(candidates,static_cast<unsigned>(setting("ECM_OPENCL_RUNTIME_BUDGET",10)));}
+    try{trial.select(candidates,static_cast<unsigned>(setting("ECM_OPENCL_RUNTIME_BUDGET",
+        ecm_config::defaults::stage2_stage2_cpu_tune_repeat_max)));}
     catch(const std::exception&e){std::cerr<<"opencl_point_tune: "<<e.what()<<'\n';}
     return trial;
 }

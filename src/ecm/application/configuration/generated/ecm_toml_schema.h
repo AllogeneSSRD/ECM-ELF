@@ -96,7 +96,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage2","stage2_save_dir","string","<dir>","stage2","stage2_save_dir","",false},
     {"stage2","stage2_debug_log","bool","[false|true|0|1]","stage2","debug_log","",false},
     {"stage2","stage2_after_factored","bool","[false|true|0|1]","stage2","stage2_after_factored","",false},
-    {"stage2","stage2_execution_device","string","[auto|cpu|gpu]","stage2","device","",false},
+    {"stage2","stage2_execution_device","string","[auto|cpu|gpu]","stage2","hardware","",false},
     {"stage2","stage2_algorithm","string","[gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list]","stage2","stage2_algorithm","",false},
     {"stage2","stage2_device","int","[-1|0..2^31-1]","stage2","stage2_gpu_device","",false},
     {"stage2","stage2_log_level","int|string","[quiet|curve|phases|batches|debug|0..4]","stage2","log_level","",false},
@@ -107,6 +107,9 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage2","stage2_cpu_threads","u64","[1,1024]","stage2","stage2_cpu_threads","",false},
     {"stage2","stage2_cpu_memory_mib","u64","[1,1048576]","stage2","cpu_memory_mib","",false},
     {"stage2","stage2_cpu_tune_candidates","u64","[1,16]","stage2","cpu_tune_candidates","",false},
+    {"stage2","stage2_cpu_tune_repeat_min","u64","[1..1000]","stage2","cpu_tune_repeat_min","",false},
+    {"stage2","stage2_cpu_tune_repeat_max","u64","[1..1000]","stage2","cpu_tune_repeat_max","",false},
+    {"stage2","stage2_cpu_tune_time_gap","double","[0..1]","stage2","cpu_tune_time_gap","",false},
     {"stage2","stage2_cpu_tune_dense_d","bool","[false|true|0|1]","stage2","cpu_tune_dense_d","",false},
     {"stage2","stage2_opencl_point_plan","string","[auto|device|chain|cpu]","stage2","opencl_point_plan","",false},
     {"stage2","stage2_opencl_point_chunk","u64","[0..4096]","stage2","opencl_point_chunk","",false},
@@ -127,7 +130,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage2","stage2_b2","u64","<x:Z,x=0|B1<x<=2^63-1-8192>","stage2","b2","",false},
     {"stage2","stage2_d","u64","<x:Z,x=0|x>=6,x%2=0>","stage2","d","",false},
     {"stage2","stage2_batch_mb","u64","<x:Z,1..2^20>","stage2","s4_batch_mib","",false},
-    {"stage2","stage2_arena_mb","u64","<x:Z,0..2^20>","stage2","arena_mib","",false},
+    {"stage2","stage2_arena_mb","u64","<x:Z,0..2^20>","stage2","gpu_workspace_mib","",false},
     {"stage2","stage2_fold_mb","u64","<x:Z,0..2^20>","stage2","fold_resident_mib","",false},
     {"stage2","stage2_factorize_hits","bool","[false|true|0|1]","stage2","decompose_factors","",false},
     {"stage2","stage2_factor_only","bool","[false|true|0|1]","stage2","skip_prime_attribution","",false},
@@ -141,8 +144,6 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage2","stage2_parallel","int|string","[0|auto|1|2]","stage2","curve_concurrency","enum:auto|serial|dual",false},
     {"stage2","stage2_parallel_workspace","int|string","[0|auto|1|2]","stage2","workspace_policy","enum:auto|independent|leased",false},
     {"stage2","stage2_parallel_tune_curves","u64","[2..16]","stage2","parallel_tune_curves","",false},
-    {"stage2","stage2_tune_min_repeats","u64","[1..1000]","stage2","tune_min_repeats","",false},
-    {"stage2","stage2_tune_runtime_samples","u64","[1..1000]","stage2","tune_runtime_sample_limit","",false},
     {"stage2","stage2_short_ntt_batch_tune","bool","[false|true|0|1]","stage2","short_ntt_batch_tune","",false},
     {"stage2","stage2_low_cpu_wait","bool","[false|true|0|1]","stage2","low_cpu_wait","",false},
     {"stage2","stage2_pack_zero","bool","[false|true|0|1]","stage2","pack_zero","",false},
@@ -242,5 +243,12 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"gui","nav_hide_tab_bar","bool","[false|true]","gui","nav_hide_tab_bar","",true},
     {"gui","workspace_hide_tab_bar","bool","[false|true]","gui","workspace_hide_tab_bar","",true},
     {"gui","right_hide_tab_bar","bool","[false|true]","gui","right_hide_tab_bar","",true},
+};
+struct TomlRenamedKey { const char *previous, *current; };
+inline constexpr TomlRenamedKey toml_renamed_keys[]={
+    {"device","hardware"},
+    {"tune_min_repeats","cpu_tune_repeat_min"},
+    {"tune_runtime_sample_limit","cpu_tune_repeat_max"},
+    {"arena_mib","gpu_workspace_mib"},
 };
 } // namespace ecm_config

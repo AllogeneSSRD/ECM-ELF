@@ -79,7 +79,7 @@ ECM-ELF 可在现有流程中按需接入第三方实现，在保留任务队列
 <a id="programs"></a>
 ## 程序与能力
 
-Windows 本机构建统一使用 `ecm.exe`。CPU 两阶段由宿主直接执行。GPU 可通过 `--target gpu --gpu-backend cuda` 或 `--target gpu --gpu-backend opencl` 选择，宿主按需加载 `ecm_cuda.dll` 或 `ecm_opencl.dll`，两个模块都包含 Stage1 和 Stage2。 [本机构建](docs/usage/BUILD.md#构建入口) · [模块架构](docs/architecture/OVERVIEW.md#windows-本机两阶段-dll)
+Windows 本机构建统一使用 `ecm.exe`。CPU 两阶段由宿主直接执行。GPU 可通过 `--hardware gpu --gpu-backend cuda` 或 `--hardware gpu --gpu-backend opencl` 选择，宿主按需加载 `ecm_cuda.dll` 或 `ecm_opencl.dll`，两个模块都包含 Stage1 和 Stage2。 [本机构建](docs/usage/BUILD.md#构建入口) · [模块架构](docs/architecture/OVERVIEW.md#windows-本机两阶段-dll)
 
 | 入口 | 支持的任务 | 输入与输出 |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ CUDA 的默认规则是 `gpu_algorithm = "ntt[8192:], cgbn[]"`。程序按剥除
 - **CUDA 一线程一曲线** 支持最高 1,024 位的 Edwards NAF，通过 `--gpu-algorithm thread` 选择。 [CUDA 线程后端](docs/usage/STAGE1.md#cuda-edwards-一线程一曲线)
 - **OpenCL** 支持 Montgomery PARAM3 和最高 1,024 位的 Edwards NAF。Edwards 每个工作项处理一条曲线，在设备上构建 NAF 字典。 [OpenCL Stage1](docs/usage/STAGE1.md#opencl-edwards) · [OpenCL 架构](docs/architecture/OPENCL.md#stage1-曲线执行)
 - **CPU** 使用 GMP 标量或 AVX-512 IFMA 运行 Edwards 和 Suyama-Montgomery。IFMA 每批处理 8 条曲线。Windows x64 的 Montgomery PARAM0 可用 `--impl gwnum` 选择 `gwnum.dll`。 [CPU Stage1](docs/usage/STAGE1.md#程序与输入)
-- **AMD XDNA 2 NPU** 在 Windows 上运行 Montgomery PARAM3 Stage1。使用 `--target npu --param m3`，并配置 IRON、Peano 和 XRT。 [NPU Stage1](docs/usage/STAGE1.md#amd-xdna-npu-montgomery-param3)
+- **AMD XDNA 2 NPU** 在 Windows 上运行 Montgomery PARAM3 Stage1。使用 `--hardware npu --param m3`，并配置 IRON、Peano 和 XRT。 [NPU Stage1](docs/usage/STAGE1.md#amd-xdna-npu-montgomery-param3)
 
 `gpucurves` 指任务请求的曲线数。GPU 实际运行批量取决于位宽、设备资源和所选内核，可用 `--gpu-info` 查看 CUDA 档位及建议批量。CPU IFMA 的并行批数最多为 `ceil(曲线数/8)`，标量路径按曲线分配任务。固定 σ 时，第 `i` 条曲线使用 `sigma+i`。
 
@@ -155,10 +155,10 @@ Stage 1 生成 `quickstart/e_m127_1000.save`，并把 `ECMSTAGE2` 任务追加�
 用标准输入传入十进制整数或整数表达式，位置参数为 B1 和可选的 B2。下面是运行单次 Stage 1 的示例。完整本机构建可用 `--gpu-backend cuda` 或 `--gpu-backend opencl` 选择 GPU 模块。 [Stage 1 命令与后端选项](docs/usage/STAGE1.md#程序与输入)
 
 ```powershell
-'(2^127-1)' | .\ecm.exe stage1 --config .\quickstart\ecm.toml --target cpu --param e -gpucurves 1 -save .\quickstart\direct.save 1000 0
+'(2^127-1)' | .\ecm.exe stage1 --config .\quickstart\ecm.toml --hardware cpu --param e -gpucurves 1 -save .\quickstart\direct.save 1000 0
 ```
 
-CUDA 可用 `ecm.exe stage1 --target gpu --gpu-backend cuda --gpu-info --bits 5240` 查询档位和建议批量。OpenCL 算子和运行时选项见 [OpenCL Stage 1](docs/usage/STAGE1.md#opencl-edwards)，微基准构建入口见 [OpenCL 工具脚本](tools/build/test/build_opencl_tools.ps1)。
+CUDA 可用 `ecm.exe stage1 --hardware gpu --gpu-backend cuda --gpu-info --bits 5240` 查询档位和建议批量。OpenCL 算子和运行时选项见 [OpenCL Stage 1](docs/usage/STAGE1.md#opencl-edwards)，微基准构建入口见 [OpenCL 工具脚本](tools/build/test/build_opencl_tools.ps1)。
 
 <a id="cpu-stage1"></a>
 ## CPU Stage1 配置教程
@@ -211,10 +211,10 @@ AID 可省略。填写时使用 32 位十六进制字符。多个已知因子用
 按队列运行时用 `ecm.exe stage2 --config FILE --worker N --once` 处理一项任务。直接读档时，可用 `--skip-curves` 和 `--curves` 选取记录。以下直接读档与快速开始里的队列续算是同一条曲线的两种入口。
 
 ```powershell
-.\ecm.exe stage2 --config .\quickstart\ecm.toml --target cpu --save .\quickstart\e_m127_1000.save --b2 40000
+.\ecm.exe stage2 --config .\quickstart\ecm.toml --hardware cpu --save .\quickstart\e_m127_1000.save --b2 40000
 ```
 
-`[stage2] device = "auto"` 按 `stage2_algorithm`、存档位宽和曲线能力选择后端。可用 `--target gpu --gpu-backend cuda` 或 `--target gpu --gpu-backend opencl` 固定 GPU 后端。CUDA 和 OpenCL 分别编号。CUDA 可用 Stage 1 的 `--gpu-info -d N` 核对设备，OpenCL 可用 `ecm.exe stage2 --target gpu --gpu-backend opencl --list-devices` 列出设备。 [设备选择](docs/usage/STAGE2.md#选择运行设备)
+`[stage2] hardware = "auto"` 按 `stage2_algorithm`、存档位宽和曲线能力选择后端。可用 `--hardware gpu --gpu-backend cuda` 或 `--hardware gpu --gpu-backend opencl` 固定 GPU 后端。CUDA 和 OpenCL 分别编号。CUDA 可用 Stage 1 的 `--gpu-info -d N` 核对设备，OpenCL 可用 `ecm.exe stage2 --hardware gpu --gpu-backend opencl --list-devices` 列出设备。 [设备选择](docs/usage/STAGE2.md#选择运行设备)
 
 B2 依次取非零的命令行值、任务值和 TOML `b2`，然后才应用 `b2_ratio`。CUDA 的 Auto B2 还要求启用自动选界，并有适用的 Stage 1 成本和 Stage 2 成本数据。CUDA 可用 `--tune ntt` 测量 NTT 算子，或用 `--tune ecm --tune-save FILE --tune-b2 B2` 测量完整 Stage 2。 [B2 优先级](docs/usage/STAGE2.md#队列语法) · [CUDA 调优](docs/usage/STAGE2.md#规划与依据) · [Auto B2](docs/architecture/AUTO_B2.md)
 

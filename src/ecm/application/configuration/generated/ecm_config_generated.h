@@ -74,6 +74,12 @@ inline constexpr int64_t stage2_stage2_cpu_memory_mib_minimum=1;
 inline constexpr int64_t stage2_stage2_cpu_memory_mib_maximum=1048576;
 inline constexpr int64_t stage2_stage2_cpu_tune_candidates_minimum=1;
 inline constexpr int64_t stage2_stage2_cpu_tune_candidates_maximum=16;
+inline constexpr int64_t stage2_stage2_cpu_tune_repeat_min_minimum=1;
+inline constexpr int64_t stage2_stage2_cpu_tune_repeat_min_maximum=1000;
+inline constexpr int64_t stage2_stage2_cpu_tune_repeat_max_minimum=1;
+inline constexpr int64_t stage2_stage2_cpu_tune_repeat_max_maximum=1000;
+inline constexpr int64_t stage2_stage2_cpu_tune_time_gap_minimum=0;
+inline constexpr int64_t stage2_stage2_cpu_tune_time_gap_maximum=1;
 inline constexpr int64_t stage2_stage2_opencl_point_chunk_minimum=0;
 inline constexpr int64_t stage2_stage2_opencl_point_chunk_maximum=4096;
 inline constexpr int64_t stage2_stage2_opencl_point_group_minimum=0;
@@ -106,10 +112,6 @@ inline constexpr int64_t stage2_stage2_parallel_workspace_minimum=0;
 inline constexpr int64_t stage2_stage2_parallel_workspace_maximum=2;
 inline constexpr int64_t stage2_stage2_parallel_tune_curves_minimum=2;
 inline constexpr int64_t stage2_stage2_parallel_tune_curves_maximum=16;
-inline constexpr int64_t stage2_stage2_tune_min_repeats_minimum=1;
-inline constexpr int64_t stage2_stage2_tune_min_repeats_maximum=1000;
-inline constexpr int64_t stage2_stage2_tune_runtime_samples_minimum=1;
-inline constexpr int64_t stage2_stage2_tune_runtime_samples_maximum=1000;
 inline constexpr int64_t stage2_stage2_auto_ratio_min_minimum=0;
 inline constexpr int64_t stage2_stage2_auto_ratio_max_minimum=0;
 inline constexpr int64_t stage2_stage2_adjust_enabled_minimum=0;
@@ -369,6 +371,9 @@ struct Stage2Values {
     uint64_t cpu_threads=1;
     uint64_t cpu_memory_mib=512;
     uint64_t cpu_tune_candidates=5;
+    uint64_t cpu_tune_repeat_min=3;
+    uint64_t cpu_tune_repeat_max=10;
+    double cpu_tune_time_gap=0.1;
     bool cpu_tune_dense_d=true;
     std::string opencl_point_plan="auto";
     uint64_t opencl_point_chunk=0;
@@ -404,8 +409,6 @@ struct Stage2Values {
     uint64_t parallel=1;
     uint64_t parallel_workspace=0;
     uint64_t parallel_tune_curves=5;
-    uint64_t tune_min_repeats=2;
-    uint64_t runtime_samples=10;
     bool short_batch_tune=false;
     bool low_cpu_wait=false;
     bool pack_zero=true;
@@ -476,6 +479,9 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_cpu_threads",[](Stage2Values&c,const std::string&v){c.cpu_threads=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_threads",1,1024));},[](Stage2Values&c,const Stage2Values&v){c.cpu_threads=v.cpu_threads;}},
     {"stage2_cpu_memory_mib",[](Stage2Values&c,const std::string&v){c.cpu_memory_mib=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_memory_mib",1,1048576));},[](Stage2Values&c,const Stage2Values&v){c.cpu_memory_mib=v.cpu_memory_mib;}},
     {"stage2_cpu_tune_candidates",[](Stage2Values&c,const std::string&v){c.cpu_tune_candidates=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_tune_candidates",1,16));},[](Stage2Values&c,const Stage2Values&v){c.cpu_tune_candidates=v.cpu_tune_candidates;}},
+    {"stage2_cpu_tune_repeat_min",[](Stage2Values&c,const std::string&v){c.cpu_tune_repeat_min=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_tune_repeat_min",1,1000));},[](Stage2Values&c,const Stage2Values&v){c.cpu_tune_repeat_min=v.cpu_tune_repeat_min;}},
+    {"stage2_cpu_tune_repeat_max",[](Stage2Values&c,const std::string&v){c.cpu_tune_repeat_max=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_tune_repeat_max",1,1000));},[](Stage2Values&c,const Stage2Values&v){c.cpu_tune_repeat_max=v.cpu_tune_repeat_max;}},
+    {"stage2_cpu_tune_time_gap",[](Stage2Values&c,const std::string&v){assign_value(c.cpu_tune_time_gap,v);if(c.cpu_tune_time_gap<0||c.cpu_tune_time_gap>1)throw std::runtime_error("stage2_cpu_tune_time_gap must be within [0,1]");},[](Stage2Values&c,const Stage2Values&v){c.cpu_tune_time_gap=v.cpu_tune_time_gap;}},
     {"stage2_cpu_tune_dense_d",[](Stage2Values&c,const std::string&v){c.cpu_tune_dense_d=boolean(v,"stage2_cpu_tune_dense_d");},[](Stage2Values&c,const Stage2Values&v){c.cpu_tune_dense_d=v.cpu_tune_dense_d;}},
     {"stage2_opencl_point_plan",[](Stage2Values&c,const std::string&v){if(v!="auto"&&v!="device"&&v!="chain"&&v!="cpu")throw std::runtime_error("stage2_opencl_point_plan must be [auto|device|chain|cpu]");c.opencl_point_plan=v;},[](Stage2Values&c,const Stage2Values&v){c.opencl_point_plan=v.opencl_point_plan;}},
     {"stage2_opencl_point_chunk",[](Stage2Values&c,const std::string&v){c.opencl_point_chunk=static_cast<uint64_t>(bounded_integer(v,"stage2_opencl_point_chunk",0,4096));},[](Stage2Values&c,const Stage2Values&v){c.opencl_point_chunk=v.opencl_point_chunk;}},
@@ -511,8 +517,6 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_parallel",[](Stage2Values&c,const std::string&v){c.parallel=v=="auto"?0:static_cast<uint64_t>(bounded_integer(v,"stage2_parallel",0,2));},[](Stage2Values&c,const Stage2Values&v){c.parallel=v.parallel;}},
     {"stage2_parallel_workspace",[](Stage2Values&c,const std::string&v){c.parallel_workspace=v=="auto"?0:static_cast<uint64_t>(bounded_integer(v,"stage2_parallel_workspace",0,2));},[](Stage2Values&c,const Stage2Values&v){c.parallel_workspace=v.parallel_workspace;}},
     {"stage2_parallel_tune_curves",[](Stage2Values&c,const std::string&v){c.parallel_tune_curves=static_cast<uint64_t>(bounded_integer(v,"stage2_parallel_tune_curves",2,16));},[](Stage2Values&c,const Stage2Values&v){c.parallel_tune_curves=v.parallel_tune_curves;}},
-    {"stage2_tune_min_repeats",[](Stage2Values&c,const std::string&v){c.tune_min_repeats=static_cast<uint64_t>(bounded_integer(v,"stage2_tune_min_repeats",1,1000));},[](Stage2Values&c,const Stage2Values&v){c.tune_min_repeats=v.tune_min_repeats;}},
-    {"stage2_tune_runtime_samples",[](Stage2Values&c,const std::string&v){c.runtime_samples=static_cast<uint64_t>(bounded_integer(v,"stage2_tune_runtime_samples",1,1000));},[](Stage2Values&c,const Stage2Values&v){c.runtime_samples=v.runtime_samples;}},
     {"stage2_short_ntt_batch_tune",[](Stage2Values&c,const std::string&v){c.short_batch_tune=boolean(v,"stage2_short_ntt_batch_tune");},[](Stage2Values&c,const Stage2Values&v){c.short_batch_tune=v.short_batch_tune;}},
     {"stage2_low_cpu_wait",[](Stage2Values&c,const std::string&v){c.low_cpu_wait=boolean(v,"stage2_low_cpu_wait");c.has_low_cpu_wait=true;},[](Stage2Values&c,const Stage2Values&v){c.low_cpu_wait=v.low_cpu_wait;c.has_low_cpu_wait=v.has_low_cpu_wait;}},
     {"stage2_pack_zero",[](Stage2Values&c,const std::string&v){c.pack_zero=boolean(v,"stage2_pack_zero");c.has_pack_zero=true;},[](Stage2Values&c,const Stage2Values&v){c.pack_zero=v.pack_zero;c.has_pack_zero=v.has_pack_zero;}},

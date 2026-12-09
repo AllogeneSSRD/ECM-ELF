@@ -150,7 +150,7 @@ def check_neighboring_eds_timing(entry, root, n):
     queue = case / "worktodo.txt"
     command = [*entry, "--config", config, "--worker", "3", "--once", "--gui-events",
                "--cpu-tune-candidates", "1"]
-    for label, upper, count in (("train", 1000000, 2), ("predict", 1020000, 1)):
+    for label, upper, count in (("train", 1000000, 3), ("predict", 1020000, 1)):
         save = f"{label}.save"
         (case / save).write_bytes((case / "point.save").read_bytes() * count)
         config.write_text(settings+f"auto_min_b2 = {upper}\nauto_max_b2 = {upper}\n", encoding="ascii")
@@ -186,6 +186,7 @@ def check_shared_auto_b2_feedback(entry, root, n):
         'tune_file = "shared.toml"\n[stage2]\nstage2_save_dir = "."\n'
         'stage2_results_file = "results.jsonl"\ncpu_backend = "gwpoly"\nb2_round_chain = false\n'
         'auto_min_b2 = 900000\nauto_max_b2 = 1133371\n'
+        'cpu_tune_repeat_min = 1\ncpu_tune_time_gap = 0\n'
         'ecm_stage2_adjust = 0\necm_stage2_adjust_ratio = 0.75\n'
         '[worker.3]\ndevice = "cpu"\nstage2_cpu_threads = 1\ncpu_memory_mib = 96\n', encoding="ascii")
     original_config = config.read_bytes()
@@ -250,6 +251,52 @@ def check_shared_auto_b2_feedback(entry, root, n):
     print("PASS shared_auto_b2_feedback", flush=True)
 
 
+def check_auto_b2_sampling(entry, root, n):
+    case = root / "auto_b2_sampling"
+    case.mkdir()
+    save = case / "point.save"
+    save_point(save, n, 1000)
+    initial, other = 1133371, 1000000
+    profile = case / "cpu.toml"
+    config = case / "ecm.toml"
+    config.write_text(
+        'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\ntune_file = "cpu.toml"\n'
+        '[stage2]\nstage2_save_dir = "."\nstage2_results_file = "results.jsonl"\n'
+        'cpu_backend = "gwpoly"\nb2_round_chain = false\n'
+        'auto_min_b2 = 900000\nauto_max_b2 = 1133371\necm_stage2_adjust = 0\n'
+        'cpu_tune_repeat_max = 5\ncpu_tune_time_gap = 0.1\n'
+        '[worker.3]\ndevice = "cpu"\nstage2_cpu_threads = 1\ncpu_memory_mib = 96\n', encoding="ascii")
+    base = [*entry, "--config", config, "--worker", "3", "--gui-events", "--cpu-tune-candidates", "1"]
+    for bound in (initial, other):
+        train = subprocess.run([*base, "--save", save, "--b2", str(bound)], cwd=case,
+                               capture_output=True, timeout=60)
+        assert train.returncode == 0, train.stdout + train.stderr
+
+    table = tomllib.loads(profile.read_text(encoding="utf-8-sig"))["cpu_stage2"]
+    columns, *samples = table["matrix"]
+    b2, best, mean, repeats = map(columns.index, ("b2", "best_seconds", "mean_seconds", "repeats"))
+    for row in samples:
+        incumbent = row[b2] == initial
+        row[best], row[mean], row[repeats] = (.00015 if incumbent else .00014), .05, (3 if incumbent else 2)
+    write_cpu_timing_matrix(profile, table, (columns, *samples))
+
+    save.write_bytes(save.read_bytes() * 7)
+    (case / "worktodo.txt").write_text('[Worker #3]\nECMSTAGE2N="point.save",0,0,7\n', encoding="ascii")
+    results = case / "results.jsonl"
+    results.unlink(missing_ok=True)
+    proc = subprocess.run([*base, "--once"], cwd=case, capture_output=True, timeout=60)
+    log = proc.stdout + proc.stderr
+    (case / "worker.log").write_bytes(log)
+    assert proc.returncode == 0, log
+    assert re.findall(rb"cpu-auto-b2-sample: .* reason=(\w+)", log) == [b"minimum", b"close", b"close"], log
+    assert len(re.findall(rb"cpu-auto-b2-feedback: .* decision=switch", log)) == 1, log
+    bounds = [json.loads(line)["b2"] for line in results.read_bytes().splitlines()]
+    assert bounds == [other, initial, other, initial, other, other, other], bounds
+    _, *samples = tomllib.loads(profile.read_text(encoding="utf-8-sig"))["cpu_stage2"]["matrix"]
+    assert {row[repeats] for row in samples} == {5}
+    print("PASS Auto B2 minimum and close trials with a single settled switch", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
@@ -276,6 +323,7 @@ def main():
         check_time_adjustment(entry, root, n)
         check_neighboring_eds_timing(entry, root, n)
         check_shared_auto_b2_feedback(entry, root, n)
+        check_auto_b2_sampling(entry, root, n)
 
     def run(name, save, b2, *extra, status="NF", expected=0, factor_value=None, event=None,
             stop_after=None):

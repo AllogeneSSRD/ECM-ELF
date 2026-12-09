@@ -466,7 +466,7 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
         }
         if (input.has("--wg"))
             cfg.cuda_thread_block_size = cfg.wg_size ? cfg.wg_size : 128;
-        if (input.has("--target"))
+        if (input.has("--hardware"))
             s.target = input.selection.target;
         if (input.has("--param") && (input.has("--curve") || input.has("--gpu-param")))
             throw std::runtime_error("--param conflicts with --curve or --gpu-param");

@@ -246,9 +246,10 @@ curve = ""  # string: [mont|ed|empty]
 
 target = "gpu"  # string: [cpu|gpu|npu]
 # Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. stage1_gpu_backend selects CUDA or desktop
-# OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime.
+# OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware
+# cpu|gpu|npu.
 # 选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU
-# 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。
+# 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。
 
 # cpu_implementation = "auto"  # string: [auto|simd|scalar|gwnum|slice list|empty]
 # Stage1 arithmetic policy when the target is CPU. A single mode forces its usual behavior; auto or
@@ -641,20 +642,20 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 行，使用交接 B2 和原已知因子列表。所有完成的 Pminus1 任务均写 Prime95 存档。按产生存档的 worker 读
 # 取。默认关闭。
 
-# device = "auto"  # string: [auto|cpu|gpu]
-# Execution device in the combined Stage2 program. Auto selects by stage2_algorithm; cpu and gpu pin
-# the device. CPU supports Edwards saves. Override with --target.
-# 统一 Stage2 程序的执行设备。auto 按 stage2_algorithm 选型，cpu 和 gpu 固定设备。CPU 支持 Edwards
-# 存档。可用 --target 覆盖。
+# hardware = "auto"  # string: [auto|cpu|gpu]
+# Stage2 execution hardware. auto routes by stage2_algorithm; cpu and gpu select a hardware class
+# explicitly. CPU supports Edwards saves. CLI: --hardware auto|cpu|gpu.
+# Stage2 执行硬件。auto 按 stage2_algorithm 路由，cpu 和 gpu 明确选择硬件类型。CPU 支持 Edwards 存
+# 档。命令行使用 --hardware auto|cpu|gpu。
 
 # stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"  # string: [gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list]
-# Algorithm for each task when device is auto in the combined Stage2 program. Rules are tried left
+# Algorithm for each task when hardware is auto in the combined Stage2 program. Rules are tried left
 # to right at the saved modulus width. Starts are inclusive, ends exclusive and [] matches any
 # width. CPU rules require Edwards. gwnum requires the GWNUM DLL and honors cpu_backend = auto or
 # eds-gw when available, with gwpoly as its default plan. cpu-ntt and cpu-plain use libecm, cpu uses
 # cpu_backend, and gpu uses stage2_gpu_backend. The CUDA input limit is 65536 bits and the OpenCL
 # limit is 16384 bits.
-# 统一 Stage2 在 device 为 auto 时按任务选型。按存档实际模数位宽从左到右匹配，含下界、不含上界，[]
+# 统一 Stage2 在 hardware 为 auto 时按任务选型。按存档实际模数位宽从左到右匹配，含下界、不含上界，[]
 # 匹配任意位宽。CPU 规则要求 Edwards。gwnum 要求 GWNUM DLL，可按 cpu_backend 使用 auto 或 eds-gw，默
 # 认计划为 gwpoly。cpu-ntt 和 cpu-plain 使用 libecm，cpu 读取 cpu_backend，gpu 读取
 # stage2_gpu_backend。CUDA 输入上限为 65536 位，OpenCL 为 16384 位。
@@ -719,6 +720,27 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # polymult 长度。1 表示每个可用后端各保留一个计划。乘积树 ABI 4 最多提供三个 D。命令行
 # --cpu-tune-candidates 可覆盖。
 
+# cpu_tune_repeat_min = 3  # u64: [1..1000]
+# Shared Stage2 minimum checked observations. CPU uses it when reusing the best plan time and
+# calibrating estimated time. CUDA uses it for candidate selection and calibration, and OpenCL for
+# point-plan selection. Must not exceed cpu_tune_repeat_max. CLI: --tune-min-repeats N.
+# Stage2 共用的最少已校验观察数。CPU 用于复用方案的最短耗时和校准估时；CUDA 用于候选选型和校准，
+# OpenCL 用于点计划选型。不得大于 cpu_tune_repeat_max。命令行使用 --tune-min-repeats N。
+
+# cpu_tune_repeat_max = 10  # u64: [1..1000]
+# Shared Stage2 sample limit. CPU caps trial observations and per-plan summary statistics; faster
+# normal curves can still improve best_seconds. CUDA and OpenCL use it for runtime sampling and
+# search budgets. CLI: --tune-runtime-samples N.
+# Stage2 共用的采样上限。CPU 限制补测和每个方案的汇总统计，正常曲线的新最短耗时仍可更新 best_seconds
+# 。CUDA 和 OpenCL 用于运行时采样和候选搜索预算。命令行使用 --tune-runtime-samples N。
+
+# cpu_tune_time_gap = 0.1  # double: [0..1]
+# Keep sampling CPU Stage2 competitors whose relative cost gap is below this value until the gap
+# opens or the sampling limit is reached. Fixed B2 compares seconds per curve. Auto B2 compares
+# expected time to find a factor. Zero disables close-call sampling.
+# CPU Stage2 候选的相对成本差小于此值时继续补测，直到差距拉开或达到采样上限。固定 B2 比较单曲线耗
+# 时，Auto B2 比较预计找因时间。设为 0 可关闭接近方案的补测。
+
 # cpu_tune_dense_d = true  # bool: [false|true|0|1]
 # Enumerate intermediate D values for GWNUM Stage2 tuning on ABI 5. Disable to search the original
 # wheels. Override with --cpu-tune-dense-d 0|1.
@@ -755,10 +777,9 @@ target = "gpu"  # string: [cpu|gpu|npu]
 
 # opencl_tune_file = "stage2_opencl_tune.toml"  # string: <path>
 # Native OpenCL point timing profile. Relative to ecm.toml, with per-worker overrides. Empty
-# disables profile learning. Uses tune_runtime_enabled, tune_min_repeats and
-# tune_runtime_sample_limit.
+# disables profile learning. Uses tune_runtime_enabled, cpu_tune_repeat_min and cpu_tune_repeat_max.
 # 原生 OpenCL 点计划计时文件。相对 ecm.toml，可按 worker 覆盖；空路径关闭学习。共用
-# tune_runtime_enabled、tune_min_repeats 和 tune_runtime_sample_limit。
+# tune_runtime_enabled、cpu_tune_repeat_min 和 cpu_tune_repeat_max。
 
 # baby_backend = "coop32"  # string: [auto|scalar|coop32]
 # CUDA defaults to coop32 for baby ladders at arithmetic widths 8193..16384 bits when device baby
@@ -853,13 +874,13 @@ target = "gpu"  # string: [cpu|gpu|npu]
 
 # giant_chain = "64"  # string: [64|32|auto]
 # Points per sequential CUDA thread chain, independent of CUDA block size. 64 preserves the
-# baseline; 32 explicitly selects shorter chains. auto retains 64 until tune_min_repeats admitted
+# baseline; 32 explicitly selects shorter chains. auto retains 64 until cpu_tune_repeat_min admitted
 # runtime observations support 32, with bounded useful-curve probes. Policies have separate tune
 # identities. Hit/nonunit replays the legacy 64-point full interval. CLI --giant-chain overrides
 # this worker TOML.
 # 每条CUDA线程链连续生成的点数，与CUDA线程块大小无关。64保留基线，32显式使用短链；auto在满足
-# tune_min_repeats门槛的准入实测支持32前保留64，并进行有界正常曲线探测。各策略具有独立tune身份。命中
-# 或非单位时按旧64点链重放完整区间。CLI --giant-chain覆盖当前worker配置。
+# cpu_tune_repeat_min门槛的准入实测支持32前保留64，并进行有界正常曲线探测。各策略具有独立tune身份。
+# 命中或非单位时按旧64点链重放完整区间。CLI --giant-chain覆盖当前worker配置。
 
 # relocation = false  # bool: [false|true|0|1]
 # Optional production GPU Stage2 conservative relocation. Keeps B2 and the original giant endpoint,
@@ -895,12 +916,13 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 设置 Stage2 S4 批次的工作缓冲预算，单位为 MiB。增大预算可能减少分批开销，但会占用更多显存；它只约
 # 束对应批次缓冲，不是整个进程的显存上限。
 
-# arena_mib = 0  # u64: <x:Z,0..2^20>
-# Stage2 large-workspace budget in MiB, used to plan available NTT shapes. 0 uses environment
-# settings or automatic planning, not zero VRAM. Too little may force smaller shapes or prevent
-# execution. Tables, coordinates, and other modules may allocate additional VRAM.
-# 设置 Stage2 大工作区预算，单位为 MiB，用于规划可用的 NTT 工作形状。0 由运行环境或自动规划决定，不
-# 表示不使用显存；过小可能迫使较小工作形状或使任务无法运行。表、坐标和其他模块仍可能另占显存。
+# gpu_workspace_mib = 0  # u64: <x:Z,0..2^20>
+# Stage2 GPU workspace budget in MiB. CUDA caps the NTT arena; separately managed buffers and driver
+# allocations can use additional VRAM. OpenCL caps Stage2-owned device buffers. 0 uses automatic or
+# environment-based budgeting. CLI: --gpu-workspace-mib N.
+# Stage2 GPU 工作区预算，单位为 MiB。CUDA 限制 NTT 池，单独管理的缓冲区和驱动资源还可占用显存。
+# OpenCL 限制 Stage2 自己管理的设备缓冲区。0 表示自动或使用环境设置。命令行使用 --gpu-workspace-mib
+# N。
 
 # fold_resident_mib = 640  # u64: <x:Z,0..2^20>
 # Budget in MiB for keeping fold accumulators on the GPU. 0 disables this residency. Exceeding the
@@ -987,10 +1009,10 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # standard deviation. Slower observations count too. Row version and UTC update time record
 # provenance only. Software upgrades retain compatible timings. Model selection tests a legal
 # Mersenne carrier first, then ordinary and promising D candidates. Candidates that reach
-# tune_min_repeats are ranked by the fastest mean. B1 does not gate CUDA cost reuse. CPU records
+# cpu_tune_repeat_min are ranked by the fastest mean. B1 does not gate CUDA cost reuse. CPU records
 # separate product-tree and EDS-GW timings in [cpu_stage2]. At fixed B2, auto compares both backends
-# by their best checked full-curve time. A single checked sample can qualify. Preflight can reuse
-# matching product-tree plans across widths and budgets, while EDS-GW matches its width and
+# by their best checked full-curve time after the CPU sampling requirements are met. Preflight can
+# reuse matching product-tree plans across widths and budgets, while EDS-GW matches its width and
 # progression layout. Writes are locked and atomic. Cache failure does not fail a completed curve.
 # false disables single-curve runtime trials, collection and writes. CPU can still read qualified
 # observations. Parallel queue decisions use curve_concurrency. OpenCL learns point plans in
@@ -998,9 +1020,9 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # CUDA Stage1 NTT 在生产前补测缺失位宽，关闭时只读选型。Stage2 CUDA 按设备、环境与执行形状累计通过检
 # 查的无因子生产计时。完全相同参数合并为一条 matrix 记录，保存 repeats、平均耗时和样本标准差，包含较
 # 慢观察。行内版本与 UTC 更新时间仅记录来源，程序升级保留兼容计时。model 选型优先试跑合法梅森承载，
-# 再比较普通路径和有希望的 D。达到 tune_min_repeats 后采用实测最快均值。B1 不限制 CUDA 成本复用。CPU
-# 在 [cpu_stage2] 分别记录乘积树和 EDS-GW 的耗时。固定 B2 时，auto 按通过检查的最快整曲线耗时比较两
-# 个后端，单次合格样本即可用于选型。乘积树在预检一致时可跨位宽和预算复用，EDS-GW 按位宽与递推方案匹
+# 再比较普通路径和有希望的 D。达到 cpu_tune_repeat_min 后采用实测最快均值。B1 不限制 CUDA 成本复用。
+# CPU 在 [cpu_stage2] 分别记录乘积树和 EDS-GW 的耗时。固定 B2 时，auto 在满足 CPU 采样条件后按通过检
+# 查的最快整曲线耗时比较两个后端。乘积树在预检一致时可跨位宽和预算复用，EDS-GW 按位宽与递推方案匹
 # 配。写入使用共享锁和原子替换，缓存失败不影响已完成的曲线。false 关闭单曲线试跑、采集和写回，CPU 仍
 # 可只读复用合格记录。双槽队列由 curve_concurrency 控制。OpenCL 固定几何，在 opencl_tune_file 中学习
 # 点计划。
@@ -1022,31 +1044,6 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # Number of curves in each CUDA Stage2 queue tuning window. Windows of 2 to 4 curves compare
 # full-window throughput. Longer windows also check steady-state completion throughput.
 # CUDA Stage2 每个队列调优窗口的曲线数。2 至 4 条按整窗吞吐比较，5 条及以上还检查中段完成吞吐。
-
-# tune_min_repeats = 2  # u64: [1..1000]
-# Minimum checked observations required before runtime D, layout and chain candidates are compared
-# or adopted. Also sets the minimum ECM calibration repeat count; --tune-repeats may request more.
-# Default 2; 1 enables faster screening with no measured dispersion. For CUDA this must not exceed
-# tune_runtime_sample_limit. CPU uses this setting for automatic time-ratio calibration; CPU tune
-# selection uses the best single checked observation. Existing observations are retained. Arithmetic
-# validation is unchanged. CLI: --tune-min-repeats N.
-# 运行时D、布局与链长候选比较和采用所需的最少已校验观察数，同时作为ECM校准最小重复次数；
-# --tune-repeats可要求更多。默认2；设为1用于快速筛查，但无法测得离散程度。CUDA 中不得超过
-# tune_runtime_sample_limit。CPU 使用此项校准估时倍率，CPU tune 选型采用最快的合格单次观察。保留已有
-# 观察。算术验证不变。CLI：--tune-min-repeats N。
-
-# tune_runtime_sample_limit = 10  # u64: [1..1000]
-# Maximum independent runtime NF observations per identical complete parameters (including B1) and
-# matching device/environment/arithmetic/path, including slower observations and compatible software
-# versions. Identical parameters merge into repeats and mean/stddev; the limit counts observations,
-# not matrix rows. Different parameter rows are retained. CUDA selection requires tune_min_repeats
-# observations. On CPU this limit applies to summary statistics; any faster checked sample can still
-# update best_seconds after the limit. Lowering this limit preserves existing evidence. CLI:
-# --tune-runtime-samples N.
-# 完全相同参数（含B1）及相同设备、环境、算术和执行形状的独立运行NF观察上限，包含较慢观察及可兼容的其
-# 他程序版本。相同参数合并repeats和均值/标准差；上限统计观察次数，不统计matrix行数；不同参数行保留。
-# CUDA 达到 tune_min_repeats 次后可用于实测选型。CPU 上限只用于汇总统计，达到上限后更快的合格样本仍
-# 可更新 best_seconds。调低上限保留已有证据。CLI：--tune-runtime-samples N。
 
 # short_ntt_batch_tune = false  # bool: [false|true|0|1]
 # Experimental short NTT batch selection from stage2_tune_profile, for lengths up to 2^19. Minimizes

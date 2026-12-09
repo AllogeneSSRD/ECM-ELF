@@ -46,7 +46,7 @@ python tools/refactor/migrate_ecm_config.py ecm.toml --gui-state old-gui-state.t
 
 ## GPU 后端与 worker
 
-统一 Stage2 入口读取当前 worker 的 TOML 快照，先用 `[stage2] device` 选择 CPU 或 GPU，再把同一快照交给对应参数解析器。默认 `auto` 使用 CPU。CPU 支持 Edwards，Montgomery 可在配置中指定 GPU。GPU 曲线子进程直接沿用父进程已确定的 GPU 路径。Stage1 仍由自己的 `target` 选择 CPU 或 GPU。
+统一 Stage2 入口读取当前 worker 的 TOML 快照，先用 `[stage2] hardware` 选择 CPU 或 GPU，再把同一快照交给对应参数解析器。默认 `auto` 按存档位宽与曲线族应用 `stage2_algorithm`。CPU 支持 Edwards，Montgomery 可在配置中指定 GPU。GPU 曲线子进程直接沿用父进程已确定的 GPU 路径。Stage1 由自己的 `target` 选择 CPU、GPU 或 NPU。两阶段可用 `--hardware` 覆盖。
 
 Windows 的 GPU 路径读取 `stage1_gpu_backend` 或 `stage2_gpu_backend`。两者均接受 `"auto"`、`"cuda"` 和 `"opencl"`，默认 `"auto"`。Stage1 程序为 `ecm_cuda.exe` 和 `ecm.exe`，Stage2 为统一的 `ecm_stage2.exe` 和 `ecm_opencl_stage2.exe`。两者同目录时，auto 优先使用对驱动可见的 CUDA 设备，否则选 OpenCL。GPU 序号依实际后端解释。可在 `[worker.2]` 写 `device = "gpu"`、`stage2_gpu_backend = "opencl"` 和 `stage2_gpu_device = 1` 仅配置该 worker。跨后端切换保留标准流、工作目录、GUI 停止句柄及退出码，由实际执行程序维护队列和结果。
 

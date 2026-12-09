@@ -883,6 +883,8 @@ Type `string` · Range `[auto|cuda|opencl]` · Worker override `[worker.N] stage
 
 Windows GPU worker. Auto prefers an installed CUDA worker with a visible CUDA device at the selected index, then OpenCL. Explicit selection requires that worker beside the executable. Device indices belong to the selected backend. Override with --gpu-backend.
 
+<a id="device"></a>
+
 ### stage1_gpu_device
 
 ```toml
@@ -937,7 +939,7 @@ target = "gpu"
 
 Type `string` · Range `[cpu|gpu|npu]` · Worker override `[worker.N] target` · Level `core`.
 
-Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime.
+Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware cpu|gpu|npu.
 
 <a id="cuda_thread_block_size"></a>
 
@@ -962,18 +964,6 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] verbose` 
 Normal console detail. In Stage2, true shows phase transitions and false keeps curve summaries; debug_log independently controls debug logging. Stage1 uses the selected backend's normal verbosity behavior.
 
 ## [stage2]
-
-<a id="stage2_arena_mb"></a>
-
-### arena_mib
-
-```toml
-arena_mib = 0
-```
-
-Type `u64` · Range `<x:Z,0..2^20>` · Worker override `[worker.N] arena_mib` · Level `advanced`.
-
-Stage2 large-workspace budget in MiB, used to plan available NTT shapes. 0 uses environment settings or automatic planning, not zero VRAM. Too little may force smaller shapes or prevent execution. Tables, coordinates, and other modules may allocate additional VRAM.
 
 <a id="stage2_auto_b2"></a>
 
@@ -1157,6 +1147,42 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] cpu_tune_
 
 Enumerate intermediate D values for GWNUM Stage2 tuning on ABI 5. Disable to search the original wheels. Override with --cpu-tune-dense-d 0|1.
 
+<a id="stage2_cpu_tune_repeat_max"></a>
+
+### cpu_tune_repeat_max
+
+```toml
+cpu_tune_repeat_max = 10
+```
+
+Type `u64` · Range `[1..1000]` · Worker override `[worker.N] cpu_tune_repeat_max` · Level `advanced`.
+
+Shared Stage2 sample limit. CPU caps trial observations and per-plan summary statistics; faster normal curves can still improve best_seconds. CUDA and OpenCL use it for runtime sampling and search budgets. CLI: --tune-runtime-samples N.
+
+<a id="stage2_cpu_tune_repeat_min"></a>
+
+### cpu_tune_repeat_min
+
+```toml
+cpu_tune_repeat_min = 3
+```
+
+Type `u64` · Range `[1..1000]` · Worker override `[worker.N] cpu_tune_repeat_min` · Level `advanced`.
+
+Shared Stage2 minimum checked observations. CPU uses it when reusing the best plan time and calibrating estimated time. CUDA uses it for candidate selection and calibration, and OpenCL for point-plan selection. Must not exceed cpu_tune_repeat_max. CLI: --tune-min-repeats N.
+
+<a id="stage2_cpu_tune_time_gap"></a>
+
+### cpu_tune_time_gap
+
+```toml
+cpu_tune_time_gap = 0.1
+```
+
+Type `double` · Range `[0..1]` · Worker override `[worker.N] cpu_tune_time_gap` · Level `advanced`.
+
+Keep sampling CPU Stage2 competitors whose relative cost gap is below this value until the gap opens or the sampling limit is reached. Fixed B2 compares seconds per curve. Auto B2 compares expected time to find a factor. Zero disables close-call sampling.
+
 <a id="stage2_parallel"></a>
 
 ### curve_concurrency
@@ -1216,18 +1242,6 @@ decompose_factors = false
 Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] decompose_factors` · Level `advanced`.
 
 Further decompose found factors: 1 uses the shared diagnostic service (local PARI DLL first, external GP second); GMP is never selected automatically. 0 keeps only factors extracted and verified by Stage2. Only complete, proven decomposition sets factorization_complete. Unfinished diagnostics preserve the original factor and successful curve status.
-
-<a id="stage2_execution_device"></a>
-
-### device
-
-```toml
-device = "auto"
-```
-
-Type `string` · Range `[auto|cpu|gpu]` · Worker override `[worker.N] device` · Level `core`.
-
-Execution device in the combined Stage2 program. Auto selects by stage2_algorithm; cpu and gpu pin the device. CPU supports Edwards saves. Override with --target.
 
 <a id="stage2_adjust_enabled"></a>
 
@@ -1327,7 +1341,7 @@ giant_chain = "64"
 
 Type `string` · Range `[64|32|auto]` · Worker override `[worker.N] giant_chain` · Level `advanced`.
 
-Points per sequential CUDA thread chain, independent of CUDA block size. 64 preserves the baseline; 32 explicitly selects shorter chains. auto retains 64 until tune_min_repeats admitted runtime observations support 32, with bounded useful-curve probes. Policies have separate tune identities. Hit/nonunit replays the legacy 64-point full interval. CLI --giant-chain overrides this worker TOML.
+Points per sequential CUDA thread chain, independent of CUDA block size. 64 preserves the baseline; 32 explicitly selects shorter chains. auto retains 64 until cpu_tune_repeat_min admitted runtime observations support 32, with bounded useful-curve probes. Policies have separate tune identities. Hit/nonunit replays the legacy 64-point full interval. CLI --giant-chain overrides this worker TOML.
 
 <a id="stage2_giant_tail_balance"></a>
 
@@ -1353,6 +1367,18 @@ Type `string` · Range `<exe>` · Worker override `[worker.N] gp` · Level `adva
 
 External PARI/GP fallback executable for optional factor decomposition. The local PARI DLL is tried first. gp.stage1_exe follows Windows executable search rules; a full path is accepted. GP failure preserves partial PARI results and never enables GMP automatically. Dataset scripts retain their separate --gp resolution rules.
 
+<a id="stage2_arena_mb"></a>
+
+### gpu_workspace_mib
+
+```toml
+gpu_workspace_mib = 0
+```
+
+Type `u64` · Range `<x:Z,0..2^20>` · Worker override `[worker.N] gpu_workspace_mib` · Level `advanced`.
+
+Stage2 GPU workspace budget in MiB. CUDA caps the NTT arena; separately managed buffers and driver allocations can use additional VRAM. OpenCL caps Stage2-owned device buffers. 0 uses automatic or environment-based budgeting. CLI: --gpu-workspace-mib N.
+
 <a id="stage2_groot_balanced"></a>
 
 ### groot_balanced
@@ -1376,6 +1402,18 @@ groot_subtree = "1[:3072], 0[8192:], auto[]"
 Type `int|string` · Range `[auto|-1|0|1|slice list]` · Worker override `[worker.N] groot_subtree` · Level `advanced`.
 
 CUDA Stage2 G-tree subtrees. 0 disables, 1 enables four-root subtrees for supported native or carrier Mersenne arithmetic, and auto or -1 uses matching ECM tune results. Auto uses the original path until both modes have qualified results. Ordered slices match the actual cofactor width, including the start and excluding the end. CLI --groot-subtree overrides this policy. Other arithmetic paths use the original tree.
+
+<a id="stage2_execution_device"></a>
+
+### hardware
+
+```toml
+hardware = "auto"
+```
+
+Type `string` · Range `[auto|cpu|gpu]` · Worker override `[worker.N] hardware` · Level `core`.
+
+Stage2 execution hardware. auto routes by stage2_algorithm; cpu and gpu select a hardware class explicitly. CPU supports Edwards saves. CLI: --hardware auto|cpu|gpu.
 
 <a id="stage2_log_level"></a>
 
@@ -1499,7 +1537,7 @@ opencl_tune_file = "stage2_opencl_tune.toml"
 
 Type `string` · Range `<path>` · Worker override `[worker.N] opencl_tune_file` · Level `advanced`.
 
-Native OpenCL point timing profile. Relative to ecm.toml, with per-worker overrides. Empty disables profile learning. Uses tune_runtime_enabled, tune_min_repeats and tune_runtime_sample_limit.
+Native OpenCL point timing profile. Relative to ecm.toml, with per-worker overrides. Empty disables profile learning. Uses tune_runtime_enabled, cpu_tune_repeat_min and cpu_tune_repeat_max.
 
 <a id="stage2_pack_zero"></a>
 
@@ -1669,7 +1707,7 @@ stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"
 
 Type `string` · Range `[gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list]` · Worker override `[worker.N] stage2_algorithm` · Level `core`.
 
-Algorithm for each task when device is auto in the combined Stage2 program. Rules are tried left to right at the saved modulus width. Starts are inclusive, ends exclusive and [] matches any width. CPU rules require Edwards. gwnum requires the GWNUM DLL and honors cpu_backend = auto or eds-gw when available, with gwpoly as its default plan. cpu-ntt and cpu-plain use libecm, cpu uses cpu_backend, and gpu uses stage2_gpu_backend. The CUDA input limit is 65536 bits and the OpenCL limit is 16384 bits.
+Algorithm for each task when hardware is auto in the combined Stage2 program. Rules are tried left to right at the saved modulus width. Starts are inclusive, ends exclusive and [] matches any width. CPU rules require Edwards. gwnum requires the GWNUM DLL and honors cpu_backend = auto or eds-gw when available, with gwpoly as its default plan. cpu-ntt and cpu-plain use libecm, cpu uses cpu_backend, and gpu uses stage2_gpu_backend. The CUDA input limit is 65536 bits and the OpenCL limit is 16384 bits.
 
 ### stage2_cpu_threads
 
@@ -1809,18 +1847,6 @@ Type `string` · Range `[gpu|driver|cuda|backend|memory|environment],...` · Wor
 
 Comma-separated conditions ignored for profile reuse. Empty enforces every condition. Memory normally matches execution path; arithmetic legality and current memory admission are always checked.
 
-<a id="stage2_tune_min_repeats"></a>
-
-### tune_min_repeats
-
-```toml
-tune_min_repeats = 2
-```
-
-Type `u64` · Range `[1..1000]` · Worker override `[worker.N] tune_min_repeats` · Level `advanced`.
-
-Minimum checked observations required before runtime D, layout and chain candidates are compared or adopted. Also sets the minimum ECM calibration repeat count; --tune-repeats may request more. Default 2; 1 enables faster screening with no measured dispersion. For CUDA this must not exceed tune_runtime_sample_limit. CPU uses this setting for automatic time-ratio calibration; CPU tune selection uses the best single checked observation. Existing observations are retained. Arithmetic validation is unchanged. CLI: --tune-min-repeats N.
-
 <a id="stage2_tune_runtime"></a>
 
 ### tune_runtime_enabled
@@ -1831,19 +1857,7 @@ tune_runtime_enabled = true
 
 Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] tune_runtime_enabled` · Level `advanced`.
 
-CUDA Stage1 NTT tunes missing widths before production and uses read-only selection when disabled. Stage2 CUDA accumulates checked no-factor production timings by device, environment and execution shape. Identical complete parameters share one matrix row with repeats, mean time and sample standard deviation. Slower observations count too. Row version and UTC update time record provenance only. Software upgrades retain compatible timings. Model selection tests a legal Mersenne carrier first, then ordinary and promising D candidates. Candidates that reach tune_min_repeats are ranked by the fastest mean. B1 does not gate CUDA cost reuse. CPU records separate product-tree and EDS-GW timings in [cpu_stage2]. At fixed B2, auto compares both backends by their best checked full-curve time. A single checked sample can qualify. Preflight can reuse matching product-tree plans across widths and budgets, while EDS-GW matches its width and progression layout. Writes are locked and atomic. Cache failure does not fail a completed curve. false disables single-curve runtime trials, collection and writes. CPU can still read qualified observations. Parallel queue decisions use curve_concurrency. OpenCL learns point plans in opencl_tune_file at fixed geometry.
-
-<a id="stage2_tune_runtime_samples"></a>
-
-### tune_runtime_sample_limit
-
-```toml
-tune_runtime_sample_limit = 10
-```
-
-Type `u64` · Range `[1..1000]` · Worker override `[worker.N] tune_runtime_sample_limit` · Level `advanced`.
-
-Maximum independent runtime NF observations per identical complete parameters (including B1) and matching device/environment/arithmetic/path, including slower observations and compatible software versions. Identical parameters merge into repeats and mean/stddev; the limit counts observations, not matrix rows. Different parameter rows are retained. CUDA selection requires tune_min_repeats observations. On CPU this limit applies to summary statistics; any faster checked sample can still update best_seconds after the limit. Lowering this limit preserves existing evidence. CLI: --tune-runtime-samples N.
+CUDA Stage1 NTT tunes missing widths before production and uses read-only selection when disabled. Stage2 CUDA accumulates checked no-factor production timings by device, environment and execution shape. Identical complete parameters share one matrix row with repeats, mean time and sample standard deviation. Slower observations count too. Row version and UTC update time record provenance only. Software upgrades retain compatible timings. Model selection tests a legal Mersenne carrier first, then ordinary and promising D candidates. Candidates that reach cpu_tune_repeat_min are ranked by the fastest mean. B1 does not gate CUDA cost reuse. CPU records separate product-tree and EDS-GW timings in [cpu_stage2]. At fixed B2, auto compares both backends by their best checked full-curve time after the CPU sampling requirements are met. Preflight can reuse matching product-tree plans across widths and budgets, while EDS-GW matches its width and progression layout. Writes are locked and atomic. Cache failure does not fail a completed curve. false disables single-curve runtime trials, collection and writes. CPU can still read qualified observations. Parallel queue decisions use curve_concurrency. OpenCL learns point plans in opencl_tune_file at fixed geometry.
 
 <a id="stage2_tune_warmup"></a>
 

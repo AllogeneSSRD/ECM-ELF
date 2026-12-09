@@ -52,8 +52,13 @@ inline std::string_view fft_identity(std::string_view layout) {
 
 // Candidates are already admitted for this modulus and budget. The static
 // planner's winner comes first and breaks ties in exploration and selection.
+struct SamplingPolicy {
+    uint64_t repeat_min = 3, repeat_max = 10;
+    double time_gap = .10;
+    bool close(double a,double b)const;
+};
 std::optional<std::size_t> select(const std::filesystem::path&, const Key&, const std::vector<Candidate>&,
-                                  bool explore, double* measured_seconds = nullptr);
+                                  const SamplingPolicy&, bool explore, double* measured_seconds = nullptr);
 struct TimingAnchor {
     Candidate plan;
     double seconds=0, distance=0;
@@ -61,10 +66,12 @@ struct TimingAnchor {
 struct MeasuredTiming {
     Candidate plan;
     double seconds = 0;
+    uint64_t repeats = 0;
     bool operator==(const MeasuredTiming&) const;
 };
 struct AutoTimings {
     double exact=0;
+    uint64_t repeats=0;
     std::array<std::optional<TimingAnchor>,2> nearby;
 };
 // Exact timings, nearby EDS-GW anchors, and measured endpoints share a snapshot.
@@ -73,8 +80,8 @@ struct AutoTimingProfile {
     std::function<std::vector<MeasuredTiming>(const Key&,Backend,double budget_mib,
                                           uint64_t minimum,uint64_t maximum)> endpoints;
 };
-AutoTimingProfile auto_timings(const std::filesystem::path&);
-AutoTimingProfile parse_auto_timings(const std::string&);
+AutoTimingProfile auto_timings(const std::filesystem::path&,uint64_t repeat_min);
+AutoTimingProfile parse_auto_timings(const std::string&,uint64_t repeat_min);
 
 void observe(const std::filesystem::path&, const Key&, const Candidate&, double seconds,
              uint64_t sample_limit);

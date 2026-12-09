@@ -69,6 +69,30 @@ static void schema_addresses() {
     }
 }
 
+static void stage2_renames(const fs::path& path) {
+    write(path,
+        "config_version=4\n[stage1]\ntarget='npu'\n"
+        "[stage2]\nhardware='gpu'\ndevice='cpu'\ngpu_workspace_mib=512\narena_mib=768\n"
+        "tune_min_repeats=2\ncpu_tune_repeat_min=4\ncpu_tune_repeat_max=8\n"
+        "[worker.2]\n'device'='cpu'\narena_mib=256\ntune_min_repeats=1\ntune_runtime_sample_limit=6\n"
+        "[worker.3]\ndevice='gpu'\nhardware='cpu'\ntune_runtime_sample_limit=1\ncpu_tune_repeat_max=5\n");
+    std::vector<ecm_config::TomlLine> lines;
+    expect(ecm_config::read_toml(path.string(), lines), "renamed Stage2 keys not read");
+    const auto base = ecm_config::read_stage2(ecm_config::cli_entries(lines, 1));
+    const auto worker = ecm_config::read_stage2(ecm_config::cli_entries(lines, 2));
+    const auto mixed = ecm_config::read_stage2(ecm_config::cli_entries(lines, 3));
+    expect(base.execution_device == "gpu" && base.arena == 512 &&
+           base.cpu_tune_repeat_min == 4 && base.cpu_tune_repeat_max == 8,
+           "canonical Stage2 keys did not win in the same table");
+    expect(worker.execution_device == "cpu" && worker.arena == 256 &&
+           worker.cpu_tune_repeat_min == 1 && worker.cpu_tune_repeat_max == 6,
+           "legacy worker keys did not override canonical global keys");
+    expect(mixed.execution_device == "cpu" && mixed.cpu_tune_repeat_max == 5,
+           "canonical worker spelling did not win");
+    expect(ecm_config::read_stage1(ecm_config::cli_entries(lines, 2)).execution_target == "npu",
+           "Stage2 hardware setting leaked into Stage1");
+}
+
 static void projection(const fs::path& path) {
     write(path,
         "config_version=4\n[shared]\nworker_count=3\nworktodo_file='queue#1.txt' # preserved\n"
@@ -224,10 +248,12 @@ int main(int argc, char** argv) {
                stage1.cuda_slice_depth == 3 && !stage1.cuda_low_cpu,
                "unexpected default Stage1 tuning policy");
         expect(stage2.execution_device == "auto" && stage2.device == -1 &&
-               stage2.groot_balanced == "auto", "unexpected default Stage2 selection");
+               stage2.groot_balanced == "auto" && stage2.cpu_tune_repeat_min == 3 &&
+               stage2.cpu_tune_repeat_max == 10, "unexpected default Stage2 selection");
         const fs::path temp = argv[2];
         versions_and_addresses(temp);
         schema_addresses();
+        stage2_renames(temp);
         projection(temp);
         consumer_isolation(temp);
         domains_and_editor(temp);

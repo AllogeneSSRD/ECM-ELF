@@ -90,12 +90,14 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
         bool child = false, help = false, version = false, once = false;
         for (int i = 1; i < argc; ++i) {
             const std::string option = argv[i];
-            if (option == "--target" || option == "--config" || option == "--worker") {
+            if (option == "--hardware" || option == "--target" || option == "--config" || option == "--worker") {
                 if (i + 1 == argc) throw std::runtime_error("missing value for " + option);
-                if (option == "--target") {
+                if (option == "--hardware" || option == "--target") {
                     target = ecm_config::lower(argv[++i]);
+                    if (target == "npu")
+                        throw std::runtime_error("NPU hardware is available for Stage1 only");
                     if (target != "cpu" && target != "gpu" && target != "auto")
-                        throw std::runtime_error("--target must be auto, cpu or gpu");
+                        throw std::runtime_error("--hardware must be auto, cpu or gpu for Stage2");
                     continue;
                 }
                 args.push_back(argv[i++]);
@@ -121,7 +123,7 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
             } else if (option == "--curve-worker") child = true;
             else if (option == "--gpu-backend" || option == "--tune" || option == "--plan-only" ||
                      option == "--check-stage1-profile" || option == "--cost-device-info" ||
-                     option == "--list-devices")
+                     option == "--list-devices" || option == "--gpu-workspace-mib" || option == "--arena-mb")
                 gpu_command = true;
             else if (option == "--backend" || option == "--threads" || option == "--memory-mib" ||
                      option == "--f-tree-splits" || option == "--cpu-tune-candidates" || option == "--cpu-tune-dense-d" ||
@@ -155,7 +157,7 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
         if (target == "auto" && (gpu_command || cpu_command))
             target = gpu_command ? "gpu" : "cpu";
         if (help)
-            std::cout << "Stage2 target: --target auto|cpu|gpu (TOML: [stage2] device; auto uses stage2_algorithm)\n";
+            std::cout << "Stage2 hardware: --hardware auto|cpu|gpu (TOML: [stage2] hardware; auto uses stage2_algorithm)\n";
         if (target != "auto" || help || version) {
             args.push_back(nullptr);
             return target == "gpu" ? gpu(count, args.data(), &launch)

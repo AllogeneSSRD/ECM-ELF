@@ -42,7 +42,7 @@ worker 写出 Stage1 存档和 `finished` 记录后，在同一个 `.add` 末尾
 
 ## 程序与输入
 
-Windows 发布包和本机构建都用 `ecm.exe stage1 [选项]` 启动。`ecm.exe stage1 --config ecm.toml --worker 1` 处理指定队列，GPU 任务可用 `--target gpu --gpu-backend cuda|opencl` 选择 DLL。下文的 `ecm_cuda` 示例也可用于独立 CUDA 开发构建。 [Windows 发布](BUILD.md#完整发布与按需加载)
+Windows 发布包和本机构建都用 `ecm.exe stage1 [选项]` 启动。`ecm.exe stage1 --config ecm.toml --worker 1` 处理指定队列，GPU 任务可用 `--hardware gpu --gpu-backend cuda|opencl` 选择 DLL。下文的 `ecm_cuda` 示例也可用于独立 CUDA 开发构建。 [Windows 发布](BUILD.md#完整发布与按需加载)
 
 正常计算/队列启动输出公共程序名和版本；`--version` 只输出版本后退出，不启动计算。`--gpu-info` 等机器查询保持原输出结构。
 
@@ -129,7 +129,7 @@ cmake --build $build --config Release --target prepare_prac_cache
 桌面 `ecm.exe` 可用 OpenCL 在奇数模数上批量运行 Edwards，最高 1024 bit。通过 `param = "e"`、`target = "gpu"` 和 `stage1_gpu_backend = "opencl"` 选择后端。直接输入示例使用 OpenCL 编号 1：
 
 ```powershell
-'(2^521-1)' | .\ecm.exe --target gpu --param e --gpu-backend opencl -d 1 --naf-w 6 -sigma 20260922 -gpucurves 256 -savea ed.save 1000 0
+'(2^521-1)' | .\ecm.exe --hardware gpu --param e --gpu-backend opencl -d 1 --naf-w 6 -sigma 20260922 -gpucurves 256 -savea ed.save 1000 0
 ```
 
 `edwards_naf_window_bits` 接受 2～12，自动从 6 开始。`edwards_doubling = 1` 用 2XY，`0` 用 HWCD。指定 `naf_memory_mb` 可压低设备预算。`opencl_workgroup_size` 为 0 时交由运行时决定。Edwards 每工作项处理一条曲线，`opencl_threads_per_integer` 作用于 OpenCL PARAM3。最终 Edwards 文本 save 可交给现有 Stage2。断点续跑沿用检查点中的窗口和倍点公式。 [设备算术与内存](../architecture/OPENCL.md#stage1-曲线执行)
@@ -151,7 +151,7 @@ opencl_kernel_sqr = "fips_ptx"
 用 `ecm_cuda.exe` 在 GPU 上运行，支持最高 1024 bit 的奇数模数。以下示例只运行 Stage1：
 
 ```powershell
-'(2^521-1)' | .\ecm_cuda.exe --target gpu --param e --gpu-algorithm thread -d 1 --wg 128 --naf-w 6 -sigma 20260922 -gpucurves 6144 -savea ed.save 1000 0
+'(2^521-1)' | .\ecm_cuda.exe --hardware gpu --param e --gpu-algorithm thread -d 1 --wg 128 --naf-w 6 -sigma 20260922 -gpucurves 6144 -savea ed.save 1000 0
 ```
 
 也可在 `[stage1]` 设置 `param = "e"`、`target = "gpu"`、`stage1_gpu_backend = "cuda"`、`gpu_algorithm = "thread"`（或 `3`）。`thread_block_size` 可取 32、64、128 或 256，默认 128，`--wg` 可覆盖。512 bit 以内使用 PTX FIPS 模乘与对称平方，更宽的容器使用 CIOS。日志的 `backend=cuda-thread` 后显示实际容器、TPB、模乘、平方、寄存器、每线程本地存储和 NAF 恢复位置。CUDA thread 检查点由同一路径恢复，完成后的 Edwards save 可交给现有 Stage2。 [设备与检查点布局](../architecture/OPENCL.md#cuda-原生一线程一曲线) · [4060 Laptop 对照](../performance/STAGE1.md#cuda-与-opencl-一线程一曲线)
@@ -176,12 +176,12 @@ GPU Edwards 用 `--param e` 和不带参数化前缀的 sigma。已知素因子�
 
 ## AMD XDNA NPU Montgomery PARAM3
 
-Windows 上可用 `--target npu --param m3`，或在 TOML 的 `[stage1]` 写入 `target = "npu"` 和 `param = "m3"`。需要 AMD XDNA 2、可用的 IRON、Peano 与 XRT，以及构建时部署到 `ecm.exe` 旁的 `xdna/` 资源。先激活 IRON，再指定它的 Python 解释器。以下命令使用本机开发环境，并把 PARAM3 存档写入 `param3.save`。
+Windows 上可用 `--hardware npu --param m3`，或在 TOML 的 `[stage1]` 写入 `target = "npu"` 和 `param = "m3"`。需要 AMD XDNA 2、可用的 IRON、Peano 与 XRT，以及构建时部署到 `ecm.exe` 旁的 `xdna/` 资源。先激活 IRON，再指定它的 Python 解释器。以下命令使用本机开发环境，并把 PARAM3 存档写入 `param3.save`。
 
 ```powershell
 . 'D:\AppData\RyzenAI-Dev\Enter-RyzenAI.ps1'
 $env:ECM_XDNA_PYTHON = (Get-Command python -CommandType Application | Select-Object -First 1).Source
-'100160063' | .\ecm.exe stage1 --target npu --param m3 -sigma 3:20261203 -save param3.save 128 0
+'100160063' | .\ecm.exe stage1 --hardware npu --param m3 -sigma 3:20261203 -save param3.save 128 0
 ```
 
 直接运行省略 `-gpucurves` 时使用 **32 tile × 32 条**，即 1,024 条曲线。队列沿用任务的曲线数。超出 1,024 条的任务按批执行，尾批均匀分配至各 tile。模数必须为不超过 2,048 位的奇数。支持标准连续 32 位 PARAM3 sigma 和宿主的 `--lcm 1|12`。

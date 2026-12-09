@@ -149,8 +149,8 @@ struct Options {
     std::string queue_tune_observation;
     std::string queue_phase_gate;
     unsigned queue_workspace_lease=0;
-    uint64_t runtime_samples=ecm_config::defaults::stage2_stage2_tune_runtime_samples;
-    uint64_t tune_min_repeats=ecm_config::defaults::stage2_stage2_tune_min_repeats;
+    uint64_t runtime_samples=ecm_config::defaults::stage2_stage2_cpu_tune_repeat_max;
+    uint64_t tune_min_repeats=ecm_config::defaults::stage2_stage2_cpu_tune_repeat_min;
     bool runtime_probe=false;
     uint64_t runtime_remaining=0; // Parent queue hint; not part of a measurement identity.
     bool runtime_prepare_cache=true; // Diagnostic A/B switch; not an arithmetic or timing-data identity.

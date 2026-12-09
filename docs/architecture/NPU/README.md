@@ -111,7 +111,7 @@ AMD 标称 HX 370 的 NPU 峰值为 **50 TOPS**。按 INT8 执行 512 MAC/周期
 
 CIOS 内部 Montgomery 基数是 `R = B^L`。512 位的 35 个 15-bit limb 给出 `R = 2^525`，而 16 个 32-bit limb 给出 `R = 2^512`。结果以同一 `R` 的参考值比较，或双方均解码到标准域后比较。曲线接口的规范坐标、GCD 和因子必须遵守仓库语义。GPU 或 CPU 的存档格式沿用既有域和编码，NPU 采用自己的 `R` 时需要在边界显式转换。[仓库曲线构造规则](../../../AGENTS.md) · [CPU GMP 参考入口](../../../tools/bench/stage1_gmp_reference.cpp) · [Stage1 与存档语义](../STAGE1.md)
 
-`src/xdna` 中的 PARAM3 Stage1 以同一 `M` 的多条 Montgomery 曲线为批，复用 SIMD CIOS，将倍点和差分加点融合到 tile 内。至 768 位用 32 lane，1,024、1,536、2,048 位容器用 16 lane。各列通过独立的 shim DMA 传输曲线块，主机在段间交接两组 `X:Z`。默认以全阵列 32 tile 执行 1,024 条曲线。Windows `ecm stage1 --target npu` 通过 IRON 子进程计算设备段，由宿主完成 GCD、归一化并发布 PARAM3 存档。ECM-ELF 的 Montgomery Stage2 需要 PARAM0，NPU 路线当前在 Stage1 收尾。[运行方式](../../usage/STAGE1.md#amd-xdna-npu-montgomery-param3) · [实现与对拍](../../development/XDNA_PARAM3_STAGE1_DRAFT.md) · [512 位多列吞吐](../../performance/STAGE1.md#xdna-2-param3-多列主循环吞吐)
+`src/xdna` 中的 PARAM3 Stage1 以同一 `M` 的多条 Montgomery 曲线为批，复用 SIMD CIOS，将倍点和差分加点融合到 tile 内。至 768 位用 32 lane，1,024、1,536、2,048 位容器用 16 lane。各列通过独立的 shim DMA 传输曲线块，主机在段间交接两组 `X:Z`。默认以全阵列 32 tile 执行 1,024 条曲线。Windows `ecm stage1 --hardware npu` 通过 IRON 子进程计算设备段，由宿主完成 GCD、归一化并发布 PARAM3 存档。ECM-ELF 的 Montgomery Stage2 需要 PARAM0，NPU 路线当前在 Stage1 收尾。[运行方式](../../usage/STAGE1.md#amd-xdna-npu-montgomery-param3) · [实现与对拍](../../development/XDNA_PARAM3_STAGE1_DRAFT.md) · [512 位多列吞吐](../../performance/STAGE1.md#xdna-2-param3-多列主循环吞吐)
 
 ## 4. NTT 的硬件映射
 

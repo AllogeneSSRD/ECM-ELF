@@ -251,11 +251,11 @@ int run(int argc,char** argv,GpuEntry gpu) {
     Target target;
     Tier anchor;
     int worker=1,device=-1,cpu_worker=0;
-    uint64_t b1=0,cpu_b2=0,memory_mib=0,threads=0;
+    uint64_t b1=0,cpu_b2=0,memory_mib=0,threads=0,min_repeats=0;
     bool use_digits=true,has_display=false;
     const std::set<std::string_view> forwarded{"--d","--auto-min-b2","--auto-max-b2","--ecm-stage2-time-ratio-min",
-        "--ecm-stage2-time-ratio-max","--ecm-stage2-adjust-ratio","--arena-mb","--batch-mb","--owner-budget-mb",
-        "--short-calibration","--short-calibration-seconds","--tune-min-repeats","--b2-round-chain","--lcm"};
+        "--ecm-stage2-time-ratio-max","--ecm-stage2-adjust-ratio","--gpu-workspace-mib","--arena-mb","--batch-mb","--owner-budget-mb",
+        "--short-calibration","--short-calibration-seconds","--tune-runtime-samples","--b2-round-chain","--lcm"};
     for(int i=1;i<argc;++i) {
         const std::string_view key=argv[i];
         if(key=="--preplan")continue;
@@ -264,7 +264,7 @@ int run(int argc,char** argv,GpuEntry gpu) {
                      <<"  [--b2 B2]  B2 override for the CPU factor tiers\n"
                      <<"  [--param auto|e|m0|m1|m2|m3]\n"
                      <<"  [--factor-digits LIST | --factor-bits LIST] [--target-factor-digits N | --target-factor-bits N]\n"
-                     <<"  [--config FILE] [--worker N] [--device N] [--cpu-worker N] [--memory-mib CPU_MiB] [--threads CPU_THREADS]\n"
+                     <<"  [--config FILE] [--worker N] [--device N] [--gpu-workspace-mib GPU_MiB] [--cpu-worker N] [--memory-mib CPU_MiB] [--threads CPU_THREADS]\n"
                      <<"  [--tune-profile FILE.toml] [--stage1-tune-file FILE.toml] [--cpu-tune-profile FILE.toml] [--eds-gpu-tune-file FILE.jsonl]\n"
                      <<"  LIST is comma-separated or FIRST:LAST:STEP. CUDA Auto B2 controls apply to the top plan.\n";
             return 0;
@@ -290,8 +290,9 @@ int run(int argc,char** argv,GpuEntry gpu) {
         if(key=="--cpu-worker") {cpu_worker=launch_worker(value);continue;}
         if(key=="--cpu-tune-profile") {cpu_tune_file=value;continue;}
         if(key=="--param") {curve_param(value);gpu_args.emplace_back(key);gpu_args.push_back(value);continue;}
-        if(key=="--target" || key=="--gpu-backend") {
-            if(value!=(key=="--target"?"gpu":"cuda") && value!="auto")throw std::invalid_argument("preplan summary requires CUDA");
+        if(key=="--hardware" || key=="--target" || key=="--gpu-backend") {
+            const auto mode=ecm_config::lower(value);
+            if(mode!=(key=="--gpu-backend"?"cuda":"gpu") && mode!="auto")throw std::invalid_argument("preplan summary requires CUDA");
             continue;
         }
         if(key=="--mersenne") {
@@ -305,6 +306,10 @@ int run(int argc,char** argv,GpuEntry gpu) {
             device=int(index);
         } else if(key=="--stage1-tune-file")stage1_file=value;
         else if(key=="--tune-profile")stage2_file=value;
+        else if(key=="--tune-min-repeats") {
+            min_repeats=integer(value);
+            if(!min_repeats || min_repeats>1000)throw std::invalid_argument("tune-min-repeats must be 1..1000");
+        }
         else if(!forwarded.count(key))throw std::invalid_argument("unsupported preplan option "+std::string(key));
         gpu_args.emplace_back(key);
         gpu_args.push_back(value);
@@ -351,7 +356,8 @@ int run(int argc,char** argv,GpuEntry gpu) {
         std::string hex(mpz_sizeinbase(n.z,16)+1,'\0');
         mpz_get_str(hex.data(),16,n.z);
         hex.pop_back();
-        compared=eds_gpu(fs::u8path(eds_file),sha256_text(hex),device_uuid(device),settings.tune_min_repeats);
+        compared=eds_gpu(fs::u8path(eds_file),sha256_text(hex),device_uuid(device),
+                         min_repeats?min_repeats:settings.cpu_tune_repeat_min);
     }
     gpu_args.insert(gpu_args.end(),{"--b1",std::to_string(cuda_b1),
         anchor.digits?"--target-factor-digits":"--target-factor-bits",std::to_string(anchor.size)});

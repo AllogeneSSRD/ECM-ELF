@@ -89,9 +89,9 @@ class Migration(unittest.TestCase):
             "stage1_gpu_device": 0, "stage1_gpu_backend": "cuda", "handoff_mode": "ecm-elf",
             "stage1_cpu_threads": 2, "gpu_init_threads": 4,
         })
-        self.assertEqual(parsed["stage2"], {"device": "gpu", "stage2_gpu_device": 1, "weighted_ntt": True})
+        self.assertEqual(parsed["stage2"], {"hardware": "gpu", "stage2_gpu_device": 1, "weighted_ntt": True})
         self.assertEqual(parsed["worker"]["3"], {
-            "tune_file": "worker3.toml", "device": "cPu", "stage2_cpu_threads": 3, "ntt_length": 1024,
+            "tune_file": "worker3.toml", "hardware": "cPu", "stage2_cpu_threads": 3, "ntt_length": 1024,
         })
         self.assertEqual(parsed["gui"], {
             "stage1_exe": "ecm_cuda.exe", "stage2_exe": "ecm_stage2.exe",
@@ -141,7 +141,7 @@ stage1.gpu.init_threads=12
 '''
         self.assertEqual(tomllib.loads(self.migrate(source)), {
             "config_version": 4, "stage2": {"weighted_ntt": True},
-            "worker": {"3": {"device": "cpu"}},
+            "worker": {"3": {"hardware": "cpu"}},
         })
 
     def test_preview_and_export_keep_original(self):

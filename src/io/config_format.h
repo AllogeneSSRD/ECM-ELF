@@ -466,6 +466,11 @@ inline TomlAddress toml_address(const std::string& table, const std::string& sou
         throw std::runtime_error("TOML keys must be flat; use the documented key with underscores");
     const int worker = toml_table_worker(table);
     TomlAddress address{toml_binding_section(worker ? "workers.1" : table, worker), path.front(), worker};
+    for (const auto& rename : toml_renamed_keys)
+        if (address.key == rename.previous) {
+            address.key = rename.current;
+            break;
+        }
     for (const auto& option : toml_options) {
         if (address.key != option.toml_key)
             continue;
@@ -511,6 +516,7 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
     constexpr int version = business_config_version;
     size_t number = 0, version_line = 0;
     std::set<std::string> tables, keys;
+    std::vector<std::pair<size_t, std::string>> renamed_entries;
     while (std::getline(in, raw)) {
         ++number;
         if (!raw.empty() && raw.back() == '\r')
@@ -588,6 +594,8 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
                 if (!option && l.worker_scope > 0)
                     throw std::runtime_error("unknown worker option: " + l.source_key);
                 l.recognized = option != nullptr;
+                if (option && parsed_key.front() != option->toml_key)
+                    renamed_entries.emplace_back(lines.size(), source_section + "." + option->toml_key);
                 const bool string_array = option && std::string_view(option->type) == "string_array";
                 if (string_array && !l.source_value.empty() && l.source_value.front() == '[') {
                     auto part = l.source_value;
@@ -653,6 +661,9 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
     if (!version_line)
         throw std::runtime_error(config_diagnostic(path, 0, 0, "config_version", "",
             "missing config_version", "config_version = 4 at the file root"));
+    // The new spelling wins in the same table. A worker still overrides its global table.
+    for (const auto& [index, current] : renamed_entries)
+        if (keys.count(current)) lines[index].recognized = false;
     if (config_version) *config_version = version;
     return !in.bad();
 }

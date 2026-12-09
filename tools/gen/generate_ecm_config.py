@@ -90,6 +90,13 @@ def load_schema():
             raise ValueError(f"invalid TOML conversion: {table}.{key}")
         if option.get("template_level", "advanced") not in ("core", "advanced", "legacy"):
             raise ValueError(f"invalid template level: {table}.{key}")
+    for option in public_options(schema):
+        previous = option.get("previous_toml_key")
+        if previous is None:
+            continue
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", previous) or previous in keys:
+            raise ValueError(f"invalid or duplicate previous TOML key: {previous}")
+        keys.add(previous)
     for entry in schema["options"]:
         description = entry.get("description")
         if not isinstance(description, list) or len(description) != 2 or any(
@@ -463,6 +470,12 @@ def toml_schema_header(schema):
                    (config_table(option), option["key"], kind, option["domain"],
                     toml_table(option), toml_key(option), option.get("toml_conversion", ""),
                     option.get("global_only", False))) + "},")
+    out.extend(["};", "struct TomlRenamedKey { const char *previous, *current; };",
+                "inline constexpr TomlRenamedKey toml_renamed_keys[]={"])
+    for option in public_options(schema):
+        if "previous_toml_key" in option:
+            out.append("    {" + ",".join(literal(x) for x in
+                       (option["previous_toml_key"], toml_key(option))) + "},")
     out.extend(["};", "} // namespace ecm_config", ""])
     return "\n".join(out)
 

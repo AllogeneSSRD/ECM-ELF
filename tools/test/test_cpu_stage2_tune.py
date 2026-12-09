@@ -103,9 +103,11 @@ def verify_tune(row, memory=MEMORY_MIB):
 class Fixture:
     def __init__(self, executable, output):
         self.command = [executable]
+        if executable.name.lower() == "ecm.exe":
+            self.command.append("stage2")
         self.version = subprocess.check_output([*self.command, "--version"], text=True, timeout=30)
         if "CPU Stage2" not in self.version:
-            self.command += ["--target", "cpu"]
+            self.command += ["--hardware", "cpu"]
             self.version = subprocess.check_output([*self.command, "--version"], text=True, timeout=30)
         self.output = output
         self.workflow = output / "workflow"
@@ -117,7 +119,8 @@ class Fixture:
             'config_version = 4\n[shared]\ntune_file = "shared-profile.toml"\n'
             '[stage2]\nb2_round_chain = false\nstage2_cpu_threads = 1\ncpu_backend = "gwpoly"\ncpu_memory_mib = 512\n'
             'cpu_tune_candidates = 3\ncpu_tune_dense_d = false\n'
-            'tune_runtime_enabled = true\ntune_min_repeats = 2\ntune_runtime_sample_limit = 2\n',
+            'cpu_tune_repeat_min = 1\ncpu_tune_time_gap = 0\n'
+            'tune_runtime_enabled = true\ncpu_tune_repeat_max = 2\n',
             encoding="utf-8",
         )
         self.save = self.workflow / "points.save"
@@ -199,7 +202,8 @@ def check_backend_tune(f):
     queue_config = queue / "ecm.toml"
     queue_config.write_text('config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
                             'finished_file = "finished.txt"\n[stage2]\nb2_round_chain = false\n'
-                            'stage2_save_dir = "."\nstage2_cpu_threads = 1\ncpu_memory_mib = 512\n')
+                            'stage2_save_dir = "."\nstage2_cpu_threads = 1\ncpu_memory_mib = 512\n'
+                            'cpu_tune_repeat_min = 1\n')
     (queue / "points.save").write_text(POINTS, encoding="utf-8")
     task = f'ECMSTAGE2=1,2,127,-1,"points.save",{B2},0,2'
     (queue / "worktodo.txt").write_text("[Worker #3]\n" + task + "\n", encoding="utf-8")
@@ -279,7 +283,7 @@ def check_eds_lane_policy(f):
                             'stage2_save_dir = "."\ncpu_backend = "eds-gw"\n'
                             'b2_round_chain = true\necm_stage2_adjust = false\nauto_max_b2 = 500000\n'
                             'cpu_memory_mib = 512\nstage2_cpu_threads = 1\ncpu_tune_candidates = 4\n'
-                            'tune_min_repeats = 1\n', encoding="ascii")
+                            'cpu_tune_repeat_min = 1\n', encoding="ascii")
     rows = f.finish(f.start("eds_lane_autob2", "--worker", 3, "--once", config=queue_config, folder=queue))
     assert len(rows) == 4 and len({row["b2"] for row in rows}) == 1
     assert {row["stage2-engine"]["eds-lanes"] for row in rows} == {row["eds_lanes"] for row in
@@ -343,6 +347,54 @@ def check_best_at_cap(f):
     print("PASS format-3 EDS migration, one-sample reuse and best update beyond the statistics cap", flush=True)
 
 
+def check_sampling_policy(f):
+    path = f.workflow / "sampling-policy.toml"
+    common = ("--backend", "auto", "--tune-profile", path, "--cpu-tune-candidates", 1)
+    f.save_run("seed_sampling_policy", *common, curves=2)
+    table = read_tune(path)["cpu_stage2"]
+    columns, *rows = table["matrix"]
+    backend, best, mean, deviation, repeats = map(columns.index,
+        ("backend", "best_seconds", "mean_seconds", "stddev_seconds", "repeats"))
+    for row in rows:
+        is_tree = row[backend] == "gwpoly"
+        row[best], row[mean], row[deviation], row[repeats] = (1e-6 if is_tree else 1.05e-6), .1, .2, (3 if is_tree else 2)
+    path.write_text('[cpu_stage2]\nformat = 4\n' +
+                    f'cpu = {json.dumps(table["cpu"])}\nsupported = {json.dumps(table["supported"])}\n' +
+                    'matrix = [\n' + ''.join(json.dumps(row) + ',\n' for row in [columns, *rows]) + ']\n',
+                    encoding="utf-8")
+    initial = path.read_bytes()
+    policy = f.workflow / "sampling.toml"
+    policy.write_text(f.config.read_text(encoding="utf-8").replace(
+        "cpu_tune_repeat_min = 1\ncpu_tune_time_gap = 0\n", "cpu_tune_time_gap = 0.10\n").replace(
+        "cpu_tune_repeat_max = 2\n", "cpu_tune_repeat_max = 5\n"), encoding="utf-8")
+    # Even when the faster historical sample belongs to EDS, read-only
+    # selection may only use plans that reached the configured minimum.
+    for row in rows:
+        if row[backend] == "eds-gw":
+            row[best] = 1e-9
+    text = initial.decode("utf-8")
+    start, _ = text.split("matrix = [", 1)
+    path.write_text(start + 'matrix = [\n' + ''.join(json.dumps(row) + ',\n' for row in [columns, *rows]) + ']\n',
+                    encoding="utf-8")
+    read_only, = f.finish(f.start("sampling_min_read_only", *f.save_flags(1), *common, "--tune-runtime", 0,
+                                  config=policy))
+    assert read_only["stage2-engine"]["backend"] == "gwpoly", read_only
+    path.write_bytes(initial)
+    override = f.workflow / "sampling-worker.toml"
+    override.write_text(policy.read_text(encoding="utf-8") +
+                        '[worker.3]\ncpu_tune_time_gap = 0\n', encoding="utf-8")
+    min_only = f.finish(f.start("sampling_worker_override", *f.save_flags(3), *common, "--worker", 3,
+                                 config=override))
+    assert [item["stage2-engine"]["backend"] for item in min_only] == ["eds-gw", "gwpoly", "gwpoly"]
+    path.write_bytes(initial)
+    sampled = f.finish(f.start("sampling_close", *f.save_flags(6), *common, config=policy))
+    assert [item["stage2-engine"]["backend"] for item in sampled] == [
+        "eds-gw", "gwpoly", "eds-gw", "gwpoly", "eds-gw", "gwpoly"]
+    final = matrix_rows(read_tune(path)["cpu_stage2"])
+    assert {row["repeats"] for row in final} == {5} and min(row["best_seconds"] for row in final) == 1e-6
+    print("PASS CPU minimum samples, close-call trials, configured cap and read-only fallback", flush=True)
+
+
 def check_wide_eds_tune(f):
     exponent = 110503
     save = f.workflow / "wide-eds.save"
@@ -393,6 +445,7 @@ def main():
     check_backend_tune(f)
     check_eds_lane_policy(f)
     check_best_at_cap(f)
+    check_sampling_policy(f)
     check_compact_gw_tree(f)
     original = f.tune.read_bytes()
     cold = f.start("cold_read_only", *f.save_flags(1), "--tune-runtime", 0)
