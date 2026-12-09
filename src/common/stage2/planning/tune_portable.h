@@ -192,15 +192,30 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     const auto crt=edwards_crt_type(s);
     const auto width=optional_uint(s,"reference_bits");
     const auto flow=optional_uint(s,"dataflow");
+    using ecm_stage1::NttUse;
+    using ecm_stage1::NttUses;
+    const auto recipe=s.count("uses") ? ecm_stage1::parse_ntt_uses(text(s,"uses")) : NttUses{};
+    const auto shared=recipe[NttUse::CrtDoubleShared];
+    const auto dual_stream=recipe[NttUse::CrtDualStream];
+    const auto async_stream=recipe[NttUse::CrtDualStreamAsync];
+    if (crt==20 || shared != NttUses::automatic || dual_stream != NttUses::automatic ||
+        async_stream != NttUses::automatic) {
+        NttUses crt_recipe;
+        crt_recipe[NttUse::CrtDoubleShared]=shared;
+        crt_recipe[NttUse::CrtDualStream]=dual_stream;
+        crt_recipe[NttUse::CrtDualStreamAsync]=async_stream;
+        if (crt!=20 || (dual_stream==1 && batch<2) ||
+            (async_stream!=NttUses::automatic && dual_stream!=1) || recipe.values!=crt_recipe.values)
+            throw std::runtime_error("invalid Type20 Stage1 NTT uses or batch");
+    }
     if (crt) {
         using namespace ecm_stage1;
         const auto packing=edwards_crt_packing(crt,unsigned(width),unsigned(n),unsigned(bpw));
         const auto cap=uint(s,"max_exp");
-        const bool shared=s.count("uses") && parse_ntt_uses(text(s,"uses"))[NttUse::CrtDoubleShared]==1;
         if (pm1 || text(s,"curve")!="edwards" || uint(s,"naf_window")<2 || uint(s,"naf_window")>12 ||
             n>UINT32_MAX || width>UINT32_MAX || bpw>31 || !packing || packing->length!=n || packing->bpw!=bpw ||
             (flow && (flow!=crt_edwards_fusion_dataflow || !packing->fused)) ||
-            (shared && (crt!=20 || flow || !edwards_crt_double_shared_eligible(unsigned(width),unsigned(n)))) ||
+            (shared==1 && (flow || !edwards_crt_double_shared_eligible(unsigned(width),unsigned(n)))) ||
             cap<width || cap>UINT32_MAX ||
             (!is_stratified_naf(s) && !is_runtime_stage1_ntt(s)))
             throw std::runtime_error("invalid Edwards CRT Stage1 NTT packing");
@@ -1029,17 +1044,13 @@ struct Profile {
     void update_stage1_ntt(Fields sample,bool observation=false,Stage1RowIndex* index=nullptr) {
         if (auto uses = sample.find("uses"); uses != sample.end()) {
             using namespace ecm_stage1;
-            const auto recipe = parse_ntt_uses(text(sample,"uses"));
-            const auto shared = recipe[NttUse::CrtDoubleShared];
-            if (shared != NttUses::automatic) {
-                NttUses crt_recipe;
-                crt_recipe[NttUse::CrtDoubleShared] = shared;
-                if (edwards_crt_type(sample) != 20 || recipe.values != crt_recipe.values)
-                    throw std::runtime_error("CRT_DOUBLE_SHARED requires a Type20 Stage1 NTT row");
-            }
-            if (recipe.empty() || shared == 0) sample.erase(uses);
+            auto recipe = parse_ntt_uses(text(sample,"uses"));
+            if (edwards_crt_type(sample) == 20 && recipe[NttUse::CrtDoubleShared] == 0)
+                recipe[NttUse::CrtDoubleShared] = NttUses::automatic;
+            if (recipe.empty()) sample.erase(uses);
             else {
-                if ((shared != 1 && text(sample,"ntt_type") != weighted_ntt_type) || text(sample,"curve") != "edwards" ||
+                if ((edwards_crt_type(sample) != 20 && text(sample,"ntt_type") != weighted_ntt_type) ||
+                    text(sample,"curve") != "edwards" ||
                     !optional_uint(sample,"naf_window"))
                     throw std::runtime_error("uses requires a weighted Edwards Stage1 NTT row");
                 uses->second = quoted(recipe.text());

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 
 namespace ecm_mersenne_ntt {
@@ -123,7 +124,7 @@ struct Stream {
 
 struct Event {
     cudaEvent_t value;
-    Event() { check(cudaEventCreateWithFlags(&value,cudaEventBlockingSync)); }
+    explicit Event(unsigned flags = cudaEventBlockingSync) { check(cudaEventCreateWithFlags(&value,flags)); }
     ~Event() { cudaEventDestroy(value); }
 };
 
@@ -134,6 +135,57 @@ struct Graph {
         if (executable) cudaGraphExecDestroy(executable);
         if (graph) cudaGraphDestroy(graph);
     }
+};
+
+struct CurveGroup {
+    cudaStream_t stream;
+    unsigned first, count;
+    std::array<Graph,65> zeros;
+};
+
+// Each stream tracks its own submitted and completed replay windows. A marker
+// covers several windows to keep the event traffic small.
+struct ReplayQueue {
+    static constexpr unsigned windows_per_marker = 4;
+    static constexpr unsigned marker_count = 4;
+    static constexpr unsigned max_lead = windows_per_marker*marker_count;
+    struct Marker {
+        Event event{cudaEventDisableTiming};
+        unsigned cursor = 0;
+    };
+    std::array<Marker,marker_count> markers;
+    unsigned submitted = 0, completed = 0;
+    unsigned head = 0, pending = 0;
+
+    bool ready(unsigned limit) const { return submitted < limit && pending < markers.size(); }
+    void advance() {
+        while (pending) {
+            const auto& marker = markers[head];
+            const auto status = cudaEventQuery(marker.event.value);
+            if (status == cudaErrorNotReady) break;
+            check(status);
+            completed = marker.cursor;
+            head = (head+1)%markers.size();
+            --pending;
+        }
+    }
+    void record(cudaStream_t stream,unsigned cursor) {
+        auto& marker = markers[(head+pending)%markers.size()];
+        marker.cursor = cursor;
+        check(cudaEventRecord(marker.event.value,stream));
+        submitted = cursor;
+        ++pending;
+    }
+    void reset(unsigned cursor) {
+        submitted = completed = cursor;
+        head = pending = 0;
+    }
+};
+
+struct ReplayTiming {
+    double device_ms = 0, wall_ms = 0;
+    unsigned completed = 0;
+    bool stopped = false;
 };
 
 // The positive odd-multiple table is shared by both signs. The two mixed
@@ -171,6 +223,9 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     using V = typename Field::value;
     constexpr unsigned threads = kernels::threads;
     const auto shape = plan.shape;
+    using SupportsDualStream = std::is_same<Field,kernels::Dual>;
+    const bool dual_stream = SupportsDualStream::value && shape.curves > 1 && options.uses[NttUse::CrtDualStream] == 1;
+    const bool async_stream = dual_stream && options.uses[NttUse::CrtDualStreamAsync] == 1;
     const size_t stride = size_t(shape.curves) * shape.words;
     const size_t plane = size_t(shape.curves) * shape.length;
     const unsigned entries = 1u << (naf.window - 2);
@@ -214,6 +269,9 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     description.max_exp = ecm_stage1::edwards_crt_max_exp(description.edwards_crt_type,shape.length,bpw_limit,plan.fused);
     description.coefficient_bound = plan.bound * (plan.fused ? 4 : 1);
     description.field_modulus = plan.modulus;
+    if (SupportsDualStream::value && options.uses[NttUse::CrtDualStream] != ecm_stage1::NttUses::automatic)
+        description.uses[NttUse::CrtDualStream] = int(dual_stream);
+    if (dual_stream) description.uses[NttUse::CrtDualStreamAsync] = options.uses[NttUse::CrtDualStreamAsync];
     if (plan.fused) description.dataflow = Edwards2XYFrequency;
     const bool lifted_path = plan.doubling != DoubleMode::Original;
     if (lifted_path) {
@@ -265,6 +323,12 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     Buffer<V> spectrum(4*plane), dictionary(4*entries*plane), bias(plan.fused || lifted_path ? shape.length : 0);
     Stream stream;
     Event start, end;
+    std::optional<Stream> side_stream;
+    std::optional<Event> side_end;
+    if (dual_stream) {
+        side_stream.emplace();
+        side_end.emplace();
+    }
     const auto q = stream.value;
     const auto forward_plain = kernels::forward<Field,false,Cubic,true,Linear,false,FixedRadix4>;
     const auto forward_indexed = kernels::forward<Field,false,Cubic,true,Linear,true,FixedRadix4>;
@@ -280,6 +344,10 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     if (smem > 45056) {
         check(cudaFuncSetAttribute(forward_indexed,
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(smem)));
+        if constexpr (SupportsDualStream::value) {
+            if (dual_stream) check(cudaFuncSetAttribute(kernels::forward<Field,false,Cubic,true,Linear,true,FixedRadix4,true>,
+                cudaFuncAttributeMaxDynamicSharedMemorySize,int(smem)));
+        }
         check(cudaFuncSetAttribute(forward_plain,
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(smem)));
     }
@@ -379,91 +447,110 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         check(cudaStreamSynchronize(q));
     }
 
-    const auto transform = [&](const uint32_t* input, unsigned count, layout::Indices indices) {
-        forward_indexed<<<count*shape.curves,forward_threads,smem,q>>>(
-            spectrum.data,input,shape,tables,indices);
-    };
+    const unsigned first_count = dual_stream ? (shape.curves+1)/2 : shape.curves;
+    std::array<CurveGroup,2> groups{{{q,0,first_count,{}},
+        {dual_stream ? side_stream->value : nullptr,first_count,shape.curves-first_count,{}}}};
+    const unsigned group_count = dual_stream ? 2 : 1;
     using SupportsReorder = std::bool_constant<std::is_same_v<Field,kernels::Dual> && !Cubic && !Linear && InverseThreads == 256>;
     const bool reorder = SupportsReorder::value && plan.fused && shape.length == 1024;
-    const auto multiply = [&](uint32_t* dst,const V* rhs,unsigned count,layout::Indices a,layout::Indices b) {
-        if constexpr (SupportsReorder::value) {
-            if (reorder) {
-                kernels::inverse<Field,false,false,false,true,false,true,false,InverseThreads,false,false,true>
-                    <<<dim3(shape.curves,count),InverseThreads,inverse_smem,q>>>(dst,spectrum.data,rhs,shape,tables,a,b);
-                return;
+    // A group starts partway through every slot. The physical slot stride is
+    // shared with dictionary preparation and checkpoint readback.
+    const auto step = [&](const CurveGroup& group,int digit) {
+        const auto queue = group.stream;
+        const size_t offset = size_t(group.first)*shape.words;
+        auto* current = state.data+offset;
+        auto* product_rows = products.data+offset;
+        auto* factors = efg.data+offset;
+        auto* frequencies = spectrum.data+size_t(group.first)*shape.length;
+        const auto transform = [&](const uint32_t* input,unsigned count,layout::Indices indices) {
+            if constexpr (SupportsDualStream::value) {
+                if (dual_stream) {
+                    kernels::forward<Field,false,Cubic,true,Linear,true,FixedRadix4,true>
+                        <<<dim3(group.count,count),forward_threads,smem,queue>>>(frequencies,input,shape,tables,indices);
+                    return;
+                }
             }
-        }
-        product_inverse<<<dim3(shape.curves,count),InverseThreads,inverse_smem,q>>>(
-            dst,spectrum.data,rhs,shape,tables,a,b,{});
-    };
-    const auto sums = [&](uint32_t* dst,const uint32_t* a,const uint32_t* b,unsigned count,
-                          layout::Indices left,layout::Indices right,unsigned subtract = 0) {
-        kernels::point_sums<<<dim3(shape.curves,count),threads,0,q>>>(dst,a,b,shape,left,right,subtract);
-    };
-    const auto finish_point = [&](unsigned count) {
-        transform(efg.data,4,{{0,1,2,3}});
-        multiply(state.data,spectrum.data,count,{{0,2,1,0}},{{1,3,2,3}});
-    };
-    const auto double_lifted = [&] {
-        if constexpr (std::is_same_v<Field,kernels::Dual>) {
-            kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,true>
-                <<<dim3(shape.curves,4),InverseThreads,inverse_smem,q>>>(efg.data,spectrum.data,bias.data,shape,tables,
-                    {},{},{state.data,diagonal.data,plan.doubling});
-            if (plan.doubling == DoubleMode::Shared) {
-                shared_double_difference<<<shape.curves,threads,0,q>>>(efg.data+stride,efg.data+2*stride,
-                    state.data+4*stride,shape);
+            forward_indexed<<<count*group.count,forward_threads,smem,queue>>>(frequencies,input,shape,tables,indices);
+        };
+        const auto multiply = [&](uint32_t* dst,const V* rhs,unsigned count,layout::Indices a,layout::Indices b) {
+            if constexpr (SupportsReorder::value) {
+                if (reorder) {
+                    kernels::inverse<Field,false,false,false,true,false,true,false,InverseThreads,false,false,true>
+                        <<<dim3(group.count,count),InverseThreads,inverse_smem,queue>>>(dst,frequencies,rhs,shape,tables,a,b);
+                    return;
+                }
             }
-        }
-    };
-    const auto double_fused = [&] {
-        if constexpr (SupportsReorder::value) {
-            if (reorder) {
-                kernels::inverse<Field,false,false,true,true,false,false,false,InverseThreads,false,false,true>
-                    <<<dim3(shape.curves,4),InverseThreads,inverse_smem,q>>>(efg.data,spectrum.data,bias.data,shape,tables);
-                return;
+            product_inverse<<<dim3(group.count,count),InverseThreads,inverse_smem,queue>>>(
+                dst,frequencies,rhs,shape,tables,a,b,{});
+        };
+        const auto sums = [&](uint32_t* dst,const uint32_t* a,const uint32_t* b,unsigned count,
+                              layout::Indices left,layout::Indices right,unsigned subtract = 0) {
+            kernels::point_sums<<<dim3(group.count,count),threads,0,queue>>>(dst,a,b,shape,left,right,subtract);
+        };
+        const auto finish_point = [&](unsigned count) {
+            transform(factors,4,{{0,1,2,3}});
+            multiply(current,frequencies,count,{{0,2,1,0}},{{1,3,2,3}});
+        };
+        const auto double_lifted = [&] {
+            if constexpr (SupportsDualStream::value) {
+                kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,true>
+                    <<<dim3(group.count,4),InverseThreads,inverse_smem,queue>>>(factors,frequencies,bias.data,shape,tables,
+                        {},{},{current,diagonal.data,plan.doubling});
+                if (plan.doubling == DoubleMode::Shared) {
+                    shared_double_difference<<<group.count,threads,0,queue>>>(factors+stride,factors+2*stride,
+                        current+4*stride,shape);
+                }
             }
-        }
-        fused_inverse<<<dim3(shape.curves,4),InverseThreads,inverse_smem,q>>>(efg.data,spectrum.data,bias.data,shape,tables,{},{},{});
-    };
-    const auto step = [&](int digit) {
-        transform(state.data,3,{{0,1,2}});
+        };
+        const auto double_fused = [&] {
+            if constexpr (SupportsReorder::value) {
+                if (reorder) {
+                    kernels::inverse<Field,false,false,true,true,false,false,false,InverseThreads,false,false,true>
+                        <<<dim3(group.count,4),InverseThreads,inverse_smem,queue>>>(factors,frequencies,bias.data,shape,tables);
+                    return;
+                }
+            }
+            fused_inverse<<<dim3(group.count,4),InverseThreads,inverse_smem,queue>>>(factors,frequencies,bias.data,shape,tables,{},{},{});
+        };
+        transform(current,3,{{0,1,2}});
         if (lifted_path) {
             double_lifted();
         } else if (plan.fused) {
             double_fused();
         } else {
-            multiply(products.data,spectrum.data,4,{{0,1,2,0}},{{0,1,2,1}});
-            sums(efg.data,products.data,products.data,4,{{3,0,0,0}},{{3,1,1,1}},8);
-            sums(state.data+4*stride,products.data,products.data,1,{{2}},{{2}});
-            sums(efg.data+stride,efg.data,state.data,1,{{1}},{{4}},1);
+            multiply(product_rows,frequencies,4,{{0,1,2,0}},{{0,1,2,1}});
+            sums(factors,product_rows,product_rows,4,{{3,0,0,0}},{{3,1,1,1}},8);
+            sums(current+4*stride,product_rows,product_rows,1,{{2}},{{2}});
+            sums(factors+stride,factors,current,1,{{1}},{{4}},1);
         }
         finish_point(digit ? 4 : 3);
         if (!digit) return;
 
         const bool negative = digit < 0;
-        sums(state.data+4*stride,state.data,state.data,1,{{1}},{{0}},unsigned(negative));
-        transform(state.data,4,{{0,1,3,4}});
+        sums(current+4*stride,current,current,1,{{1}},{{0}},unsigned(negative));
+        transform(current,4,{{0,1,3,4}});
         const unsigned index = unsigned(std::abs(digit)) / 2;
-        multiply(products.data,dictionary.data+4*plane*index,4,{{0,1,2,3}},{{0,1,2,3}});
+        multiply(product_rows,dictionary.data+4*plane*index+size_t(group.first)*shape.length,4,{{0,1,2,3}},{{0,1,2,3}});
         if (negative) {
-            negative_factors<<<dim3(shape.curves,4),threads,0,q>>>(efg.data,state.data,products.data,shape);
-            sums(efg.data,efg.data,products.data,1,{{0}},{{3}},1);
+            negative_factors<<<dim3(group.count,4),threads,0,queue>>>(factors,current,product_rows,shape);
+            sums(factors,factors,product_rows,1,{{0}},{{3}},1);
         } else {
-            sums(state.data+4*stride,products.data,products.data,1,{{3}},{{0}},1);
-            kernels::mixed_factors<<<dim3(shape.curves,4),threads,0,q>>>(efg.data,state.data,products.data,shape);
+            sums(current+4*stride,product_rows,product_rows,1,{{3}},{{0}},1);
+            kernels::mixed_factors<<<dim3(group.count,4),threads,0,queue>>>(factors,current,product_rows,shape);
         }
         finish_point(3);
     };
 
     // Cache zero runs by their length. Nonzero columns bind an affine entry
     // directly, keeping graph ownership independent of the number of entries.
-    std::array<Graph,65> zeros;
     const auto prepare_zero = [&](unsigned count) {
-        auto& graph = zeros[count];
-        if (!graph.executable) {
-            check(cudaStreamBeginCapture(q,cudaStreamCaptureModeThreadLocal));
-            for (unsigned i = 0; i < count; ++i) step(0);
-            check(cudaStreamEndCapture(q,&graph.graph));
+        for (unsigned g = 0; g < group_count; ++g) {
+            auto& group = groups[g];
+            auto& graph = group.zeros[count];
+            if (graph.executable) continue;
+            check(cudaStreamBeginCapture(group.stream,cudaStreamCaptureModeThreadLocal));
+            for (unsigned i = 0; i < count; ++i) step(group,0);
+            check(cudaStreamEndCapture(group.stream,&graph.graph));
             check(cudaGraphInstantiateWithFlags(&graph.executable,graph.graph,0));
         }
     };
@@ -494,29 +581,101 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         check(cudaMemcpy(result.points.data(),state.data,3*stride*sizeof(uint32_t),cudaMemcpyDeviceToHost));
         result.readback_seconds += std::chrono::duration<double>(Clock::now()-started).count();
     };
-    const auto replay_slice = [&](const auto& digits, unsigned first, unsigned last) {
+    const auto replay_slice = [&](const auto& digits,unsigned first,unsigned last,unsigned group_first,unsigned count) {
         for (unsigned i = first; i < last;) {
             const int digit = digits[i];
             if (digit || !graph_limit) {
-                step(digit);
+                for (unsigned g = group_first; g < group_first+count; ++g) step(groups[g],digit);
                 ++i;
             } else {
                 const auto next = zero_end(digits,i,last);
-                check(cudaGraphLaunch(zeros[next-i].executable,q));
+                for (unsigned g = group_first; g < group_first+count; ++g) {
+                    const auto& group = groups[g];
+                    check(cudaGraphLaunch(group.zeros[next-i].executable,group.stream));
+                }
                 i = next;
             }
         }
     };
-    const auto timed = [&](const auto& replay) {
-        const auto wall_started = Clock::now();
+    const auto begin_timing = [&] {
         check(cudaEventRecord(start.value,q));
-        replay();
+        if (dual_stream) check(cudaStreamWaitEvent(groups[1].stream,start.value,0));
+    };
+    const auto finish_timing = [&](Clock::time_point wall_started) {
         check(cudaGetLastError());
+        if (dual_stream) {
+            check(cudaEventRecord(side_end->value,groups[1].stream));
+            check(cudaStreamWaitEvent(q,side_end->value,0));
+        }
         check(cudaEventRecord(end.value,q));
         check(cudaEventSynchronize(end.value));
         float ms;
         check(cudaEventElapsedTime(&ms,start.value,end.value));
         return std::pair{double(ms), 1000 * std::chrono::duration<double>(Clock::now()-wall_started).count()};
+    };
+    const auto timed = [&](const auto& replay) {
+        const auto wall_started = Clock::now();
+        begin_timing();
+        replay();
+        return finish_timing(wall_started);
+    };
+    const auto replay_async = [&](unsigned windows,const auto& submit,const auto& poll,const auto& save) {
+        ReplayTiming timing;
+        if (!windows) return timing;
+        std::array<ReplayQueue,2> queues;
+        auto wall_started = Clock::now();
+        begin_timing();
+        const auto drain = [&] {
+            const auto [ms,wall_ms] = finish_timing(wall_started);
+            timing.device_ms += ms;
+            timing.wall_ms += wall_ms;
+        };
+        auto next_poll = Clock::time_point{};
+        for (;;) {
+            for (auto& queue : queues) queue.advance();
+            if (const auto now = Clock::now(); now >= next_poll) {
+                next_poll = now + std::chrono::milliseconds(1);
+                const auto action = poll(std::min(queues[0].completed,queues[1].completed));
+                if (action.save || action.stop) {
+                    // Already submitted work cannot be rewound. Bring the
+                    // trailing stream to the furthest submitted window.
+                    const unsigned frontier = std::max(queues[0].submitted,queues[1].submitted);
+                    for (unsigned g = 0; g < 2; ++g)
+                        if (queues[g].submitted < frontier) submit(queues[g].submitted,frontier,g,1);
+                    drain();
+                    if (action.save) save(frontier);
+                    timing.completed = frontier;
+                    timing.stopped = action.stop;
+                    if (action.stop || frontier == windows) return timing;
+                    for (auto& queue : queues) queue.reset(frontier);
+                    wall_started = Clock::now();
+                    begin_timing();
+                }
+            }
+            if (queues[0].submitted == windows && queues[1].submitted == windows) break;
+            const bool together = queues[0].submitted == queues[1].submitted &&
+                queues[0].ready(windows) && queues[1].ready(windows);
+            bool submitted = false;
+            for (unsigned g = 0; g < 2;) {
+                const unsigned count = together ? 2 : 1;
+                // Limit how far the faster stream can get ahead so a pause
+                // only has a bounded amount of already queued work to drain.
+                const unsigned other = queues[1-g].submitted;
+                const unsigned limit = other + std::min(windows-other,ReplayQueue::max_lead);
+                if (queues[g].ready(limit)) {
+                    const unsigned first = queues[g].submitted;
+                    const unsigned last = first + std::min(limit-first,ReplayQueue::windows_per_marker);
+                    submit(first,last,g,count);
+                    for (unsigned at = g; at < g+count; ++at) queues[at].record(groups[at].stream,last);
+                    submitted = true;
+                }
+                g += count;
+            }
+            if (!submitted) std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+        drain();
+        timing.completed = windows;
+        return timing;
     };
     if (control.sample_blocks) {
         const auto& blocks = *control.sample_blocks;
@@ -524,12 +683,39 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         const auto measure = [&](const TuneBlock& block, unsigned repeats) {
             const auto& digits = block.digits.empty() ? naf.digits : block.digits;
             check(cudaMemcpyAsync(state.data,initial.data(),initial.size()*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
+            if constexpr (SupportsDualStream::value) {
+                std::vector<std::pair<unsigned,unsigned>> slices;
+                for (unsigned first = 0; first < block.steps;) {
+                    const auto stop = block.span ? std::min(block.steps,first + block.span - first % block.span) : block.steps;
+                    const auto last = first + std::min(stop-first,slice);
+                    slices.emplace_back(first,last);
+                    first = last;
+                }
+                const unsigned windows = unsigned(slices.size())*repeats;
+                const auto submit = [&](unsigned first,unsigned last,unsigned g,unsigned count) {
+                    for (; first < last; ++first) {
+                        const auto [begin,end] = slices[first%slices.size()];
+                        replay_slice(digits,begin,end,g,count);
+                    }
+                };
+                if (async_stream) {
+                    const auto timing = replay_async(windows,submit,[](unsigned) { return Control::Action{}; },[](unsigned) {});
+                    return std::pair{timing.device_ms,timing.wall_ms};
+                }
+                double device_ms = 0, wall_ms = 0;
+                for (unsigned i = 0; i < windows; ++i) {
+                    const auto [ms,wall] = timed([&] { submit(i,i+1,0,group_count); });
+                    device_ms += ms;
+                    wall_ms += wall;
+                }
+                return std::pair{device_ms,wall_ms};
+            }
             return timed([&] {
                 for (unsigned repeat = 0; repeat < repeats; ++repeat) {
                     for (unsigned first = 0; first < block.steps;) {
                         const auto stop = block.span ? std::min(block.steps,first + block.span - first % block.span) : block.steps;
                         const auto last = first + std::min(stop - first,slice);
-                        replay_slice(digits,first,last);
+                        replay_slice(digits,first,last,0,group_count);
                         first = last;
                     }
                 }
@@ -571,6 +757,31 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     prepare(naf.digits,control.resume,columns,0);
     result.setup_seconds = std::chrono::duration<double>(Clock::now()-begin_setup).count();
     if (control.iterations_started) control.iterations_started(memory.device_budget_bytes - persistent_bytes);
+    // A checkpoint can already be at the final column. In that case there
+    // is no replay event ordering the initial upload before readback.
+    if (control.resume == columns) check(cudaStreamSynchronize(q));
+    if (async_stream) {
+        const unsigned remaining = columns-control.resume;
+        const unsigned windows = remaining/slice + (remaining%slice != 0);
+        const auto cursor = [&](unsigned i) { return i == windows ? columns : control.resume+i*slice; };
+        const auto submit = [&](unsigned first,unsigned last,unsigned g,unsigned count) {
+            for (; first < last; ++first) replay_slice(naf.digits,cursor(first),cursor(first+1),g,count);
+        };
+        const auto timing = replay_async(windows,submit,[&](unsigned i) {
+            auto action = control.poll ? control.poll(cursor(i)) : Control::Action{};
+            action.save = action.save && bool(control.checkpoint);
+            return action;
+        },[&](unsigned i) {
+            read();
+            control.checkpoint(cursor(i),result.points);
+        });
+        result.completed_bits = cursor(timing.completed);
+        result.stopped = timing.stopped;
+        if (!result.stopped) read();
+        result.device_ms.push_back(timing.device_ms);
+        result.wall_ms.push_back(timing.wall_ms);
+        return result;
+    }
     double elapsed = 0, wall = 0;
     while (result.completed_bits < columns) {
         const unsigned first = result.completed_bits;
@@ -584,7 +795,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             break;
         }
         const auto last = first + std::min(columns - first,slice);
-        const auto [ms,wall_ms] = timed([&] { replay_slice(naf.digits,first,last); });
+        const auto [ms,wall_ms] = timed([&] { replay_slice(naf.digits,first,last,0,group_count); });
         elapsed += ms;
         wall += wall_ms;
         result.completed_bits = last;

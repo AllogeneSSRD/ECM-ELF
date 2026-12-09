@@ -7,7 +7,9 @@
 
 namespace ecm_stage1 {
 
-enum class NttUse : unsigned { SharedInverse, BlockCarry, InverseThreads, ReuseCarryScratch, CrtDoubleShared };
+enum class NttUse : unsigned {
+    SharedInverse, BlockCarry, InverseThreads, ReuseCarryScratch, CrtDoubleShared, CrtDualStream, CrtDualStreamAsync
+};
 
 struct NttUseSpec {
     NttUse use;
@@ -21,6 +23,8 @@ inline constexpr NttUseSpec ntt_use_specs[] = {
     {NttUse::InverseThreads, "INVERSE_TILE_THREADS", {128,256,512}},
     {NttUse::ReuseCarryScratch, "CARRY_SCRATCH_REUSE", {0,1,-1}},
     {NttUse::CrtDoubleShared, "CRT_DOUBLE_SHARED", {0,1,-1}},
+    {NttUse::CrtDualStream, "CRT_DUAL_STREAM", {0,1,-1}},
+    {NttUse::CrtDualStreamAsync, "CRT_DUAL_STREAM_ASYNC", {0,1,-1}},
 };
 
 inline constexpr unsigned ntt_4096_segmented_min_words = 2560;
@@ -42,7 +46,7 @@ inline constexpr bool ntt_use_value_supported(NttUse use, unsigned length, int c
 
 struct NttUses {
     static constexpr int automatic = -1;
-    std::array<int,5> values{automatic,automatic,automatic,automatic,automatic};
+    std::array<int,7> values{automatic,automatic,automatic,automatic,automatic,automatic,automatic};
 
     int& operator[](NttUse use) { return values[unsigned(use)]; }
     int operator[](NttUse use) const { return values[unsigned(use)]; }

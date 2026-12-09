@@ -42,6 +42,8 @@ type13 和 type20 在最小、最大、峰值和 `find` 命中档比较分离路
 
 type20 在同长度的原四路融合上限以上可继续精调 `CRT_DOUBLE_SHARED`。只有批量和 Graph 扫描后的 `Single`（批量 1）、`Max`、`Best` 和 `find` 命中档进入这一步。更快的配方及实测吞吐写回该批量的获选行，生产读取匹配记录后应用。 [双路共享 uses](../performance/tune_NTt_uses.md#crt_double_shared)
 
+Type 20 的已选档在批量至少为 2 时还比较 `CRT_DUAL_STREAM=1`。双流获选后再比较 `CRT_DUAL_STREAM_ASYNC=1`，启用时两组仅在检查点、暂停和最终回读时汇合。省略异步字段时逐窗汇合，省略双流字段时使用单流。 [双流 uses](../performance/tune_NTt_uses.md#crt_dual_stream)
+
 CRT 类型分别记录为 `stage1_crt13`、`stage1_crt20` 和 `stage1_crt21`。生产按设备、算术指数、B1、NAF 窗口、实际批量、分派约束和当前内存预算匹配。配置 `auto` 时与 Goldilocks 的 NAF 采样吞吐比较。开启 `[stage2] tune_runtime_enabled` 且缺少匹配记录时，type13 和 type20 短测比较最短合法长度下的分离与四路融合，必要时加测首个更长的融合长度。type21 在符合门槛时才与最快的 type20 方案比较，type20 缺失的对照形状会补测。读取旧记录时也按当前指数、长度及 digit 上限检查门槛。NAF 窗口自动选择时可复用调优记录，冷启动使用 6。`stage1_ntt_selection` 给出生产选择的来源、类型与长度，`--ntt-diagnostics` 可核对实际 `dataflow`。 [选型与记录匹配](../../src/cuda/stage1/ntt/tune.cpp)
 
 <a id="pm1-stage1-tune"></a>

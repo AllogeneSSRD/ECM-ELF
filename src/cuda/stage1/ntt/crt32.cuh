@@ -467,15 +467,19 @@ static __device__ inline uint32_t read_digit(const uint32_t* row, stage1::Weight
 }
 
 template<class F, bool Warp, bool Cubic, bool Radix4 = false, bool Linear = false, bool Indexed = false,
-         bool FixedRadix4 = true>
+         bool FixedRadix4 = true, bool Grouped = false>
 __global__ void forward(typename F::value* spectrum, const uint32_t* input,
                         layout::Shape shape, Tables<F> tables, layout::Indices slots = {}) {
     using V = typename F::value;
     extern __shared__ U scratch[];
     auto* shared = reinterpret_cast<V*>(scratch);
-    auto* out = spectrum + size_t(blockIdx.x) * shape.length;
+    static_assert(!Grouped || Indexed);
+    const size_t output = Grouped ? size_t(blockIdx.y)*shape.curves + blockIdx.x : blockIdx.x;
+    auto* out = spectrum + output * shape.length;
     size_t source = blockIdx.x;
-    if constexpr (Indexed)
+    if constexpr (Grouped)
+        source = size_t(slots.x[blockIdx.y])*shape.curves + blockIdx.x;
+    else if constexpr (Indexed)
         source = size_t(slots.x[blockIdx.x / shape.curves])*shape.curves + blockIdx.x%shape.curves;
     const uint32_t* row = input + source * shape.words;
     if constexpr (Linear && Radix4 && !Cubic && !Warp) {

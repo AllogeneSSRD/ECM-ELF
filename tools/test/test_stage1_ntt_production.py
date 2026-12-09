@@ -418,7 +418,8 @@ def main():
         assert all(row["max_exp"] == 6894 and row["dataflow"] == 0 for row in rows), log
         assert "stage1_ntt_use_scan:" not in run(shared, shared_cmd + ["-tune", request, str(b1)], "warm")
         inside = run(shared, shared_cmd + ["-tune", request.replace("6653", "6637"), str(b1)], "four_way")
-        assert "stage1_ntt_use_scan:" not in inside and "stage1_ntt_crt_fusion_scan:" in inside, inside
+        assert "stage1_ntt_use_axis: key=CRT_DOUBLE_SHARED" not in inside, inside
+        assert "stage1_ntt_use_axis: key=CRT_DUAL_STREAM" in inside and "stage1_ntt_crt_fusion_scan:" in inside, inside
 
         # Pin only the recipe for dispatch verification, independent of which timing won.
         profile_text = database.read_text(encoding="utf-8")
@@ -448,6 +449,34 @@ def main():
         assert "invalid Edwards CRT Stage1 NTT packing" in log and "pipeline=crt32,double-shared" not in log, log
         assert saved_points(forced / "out.save", outside, b1, True) == saved_points_expected(outside, b1, sigma, 1)
         print("PASS Type20 double sharing use roles, winner publication, warm reuse and capacity admission", flush=True)
+
+        # An odd split must preserve the original order across every CRT slot.
+        work, cmd = fixture("crt20_dual_stream_odd", model="ed", extra=settings)
+        tune_request = f"ntt,type=20,exp={outside},naf=6,batch=3,time=0.05,repeat=1:1"
+        log = run(work, cmd + ["-tune", tune_request, str(b1)], "tune")
+        assert "stage1_ntt_use_axis: key=CRT_DUAL_STREAM" in log, log
+        dual_won = "stage1_ntt_use_axis_best: option=CRT_DUAL_STREAM=1 " in log
+        assert ("stage1_ntt_use_axis: key=CRT_DUAL_STREAM_ASYNC " in log) == dual_won, log
+        profile = work / "tune.toml"
+        prefix = profile.read_text(encoding="utf-8").split("[ntt]", 1)[0]
+        [record] = tune_rows(profile)
+        call, data = direct(work, cmd, outside, b1, sigma, 3)
+        expected = saved_points_expected(outside, b1, sigma, 3)
+        for recipe, valid in (("CRT_DUAL_STREAM=1", True),
+                              ("CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1", True),
+                              ("CRT_DUAL_STREAM_ASYNC=1", False)):
+            record["uses"] = recipe
+            matrix = [list(record), list(record.values())]
+            profile.write_text(prefix + "[ntt]\nmatrix = [\n" +
+                               "".join(f"    {json.dumps(row)},\n" for row in matrix) + "]\n", encoding="utf-8")
+            log = run(work, call, f"forced_{recipe.split(', ')[-1]}", data)
+            if valid:
+                assert f'uses="{recipe}"' in log, log
+            else:
+                assert "invalid Type20 Stage1 NTT uses or batch" in log and 'uses="CRT_DUAL_STREAM_ASYNC=1"' not in log, log
+            assert saved_points(work / "out.save", outside, b1, True) == expected
+            (work / "out.save").unlink()
+        print("PASS Type20 dual and asynchronous stream tuning, plan admission and odd batch against Python", flush=True)
         return
 
     if args.edwards_crt_only:

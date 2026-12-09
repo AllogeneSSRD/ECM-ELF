@@ -95,7 +95,8 @@ struct Control {
     unsigned warmup_iterations = 0;
     std::function<void(const Plan&)> describe;
     std::function<void(size_t)> iterations_started;
-    // Poll only when the stream is idle. Read back only when requested.
+    // Poll on the host with a completed cursor. Asynchronous CRT may still
+    // have work queued; the checkpoint callback runs after both streams drain.
     struct Action { bool save = false, stop = false; };
     std::function<Action(unsigned)> poll;
     std::function<void(unsigned, const std::vector<uint32_t>&)> checkpoint;

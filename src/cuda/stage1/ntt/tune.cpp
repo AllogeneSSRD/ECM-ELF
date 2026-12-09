@@ -1618,7 +1618,8 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
     using ecm_stage1::NttUses;
     const bool crt_shared = winner.plan.edwards_crt_type == 20 &&
         ecm_stage1::edwards_crt_double_shared_eligible(p,winner.plan.length,layout.bpw);
-    if (winner.plan.uses.empty() && !crt_shared) return;
+    const bool crt_dual_stream = winner.plan.edwards_crt_type == 20 && winner.batch > 1;
+    if (winner.plan.uses.empty() && !crt_shared && !crt_dual_stream) return;
     ecm_log_accent(EcmLogAccent::Subtitle,
         "stage1_ntt_use_scan: p=%u naf=%u batch=%u length=%u graph=%u baseline_iter_per_s=%.3f uses=\"%s\"\n",
         p,w,winner.batch,winner.plan.length,winner.plan.window,winner.rate,winner.plan.uses.text().c_str());
@@ -1626,7 +1627,11 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
     constexpr int option_width = 29;
     for (const auto& spec : ecm_stage1::ntt_use_specs) {
         const auto baseline = winner;
-        const int fallback = crt_shared && spec.use == NttUse::CrtDoubleShared ? 0 : NttUses::automatic;
+        const bool async_axis = spec.use == NttUse::CrtDualStreamAsync;
+        if (async_axis && baseline.plan.uses[NttUse::CrtDualStream] != 1) continue;
+        const bool available = (crt_shared && spec.use == NttUse::CrtDoubleShared) ||
+            (crt_dual_stream && spec.use == NttUse::CrtDualStream) || async_axis;
+        const int fallback = available ? 0 : NttUses::automatic;
         const int current = baseline.plan.uses.value_or(spec.use,fallback);
         if (current == NttUses::automatic) continue;
         const auto key = std::string(spec.key);
@@ -1645,6 +1650,8 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
             }
             options.uses = baseline.plan.uses;
             options.uses[spec.use] = choice;
+            if (spec.use == NttUse::CrtDualStream)
+                options.uses[NttUse::CrtDualStreamAsync] = choice ? 0 : NttUses::automatic;
             // Scratch belongs to block carry and is only available while it is on.
             if (spec.use == NttUse::BlockCarry && choice == 0)
                 options.uses[NttUse::ReuseCarryScratch] = NttUses::automatic;
@@ -3258,7 +3265,8 @@ struct CrtWindowSearch {
             << '/' << grid.batch.first << '/' << cap;
         const bool shared = candidate.edwards_crt_type() == 20 &&
             ecm_stage1::edwards_crt_double_shared_eligible(p,candidate.length,candidate.bpw);
-        settings << (shared ? "fusion-roles-v3/" : "fusion-roles-v2/")
+        settings << (candidate.edwards_crt_type() == 20 && cap > 1 ? "fusion-roles-v5/" :
+                      shared ? "fusion-roles-v3/" : "fusion-roles-v2/")
                  << grid.fine_repeats << '/' << grid.group_ms << '/' << grid.find_percent;
         scope = key.str();
         search = settings.str();
@@ -3358,11 +3366,8 @@ bool tune_crt_batches(CrtWindowSearch& trial, const ecm_stage1::Stage1Request& r
         const auto winner = fastest(roles);
         selection.best = winner->first;
         selection.economical = find_batch(roles,winner->second.rate).batch;
-        if (type == 20 && ecm_stage1::edwards_crt_double_shared_eligible(p,candidate.length,candidate.bpw)) {
-            std::set<unsigned> selected{maximum,selection.best,selection.economical};
-            if (minimum == 1) selected.insert(minimum);
-            for (const auto batch : selected) scan_ntt_uses(matrix,candidate,roles.at(batch),p,window);
-        }
+        if (type == 20)
+            for (auto& [batch,score] : roles) scan_ntt_uses(matrix,candidate,score,p,window);
         matrix.save_batches(trial.scope,trial.search,true,selection);
         report({{Single,roles.at(minimum)},{Capacity,roles.at(maximum)},
                 {Fastest,roles.at(selection.best)},{Economical,roles.at(selection.economical)}});
