@@ -74,6 +74,7 @@ void log_ntt_execution(const ExecutionOptions& opt, size_t modulus_bits, size_t 
                 << " ntt_plan_max_exp=" << plan.max_exp;
     if (target_bits && target_bits != modulus_bits)
         details << " target_bits=" << target_bits << " carrier_exponent=" << modulus_bits;
+    details << ecm_mersenne_ntt::ntt_uses_suffix(plan);
     log_execution_details(opt, "ntt", details.str());
 }
 

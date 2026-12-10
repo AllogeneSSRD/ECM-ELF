@@ -272,6 +272,7 @@ Pm1Progress pm1_prpll_stage1(int device,unsigned p,const std::vector<uint32_t>& 
             plan.weighted = true;
             plan.pm1_type = info.type;
             plan.prpll_fft = info.fft;
+            plan.prpll_uses = info.uses;
             plan.source = guarded ? "prpll-guarded" : "prpll";
             ready(plan);
         }

@@ -539,7 +539,8 @@ void WorkerController::tick() {
                     const auto speed=stage2_average_?sample.second:sample.first;
                     if(speed>0.0)w.hist_s_per_curve.push_back(static_cast<float>(speed));
                 }
-            }else if(w.progress.s_per_curve>0.0){
+            }else if(w.progress.s_per_curve>0.0&&
+                     (!d.stage1_ntt.sampled_s_per_curve||d.stage1_ntt_curve_time_sample)){
                 w.hist_s_per_curve.push_back(static_cast<float>(w.progress.s_per_curve));
             }
             const std::size_t cap = 600;

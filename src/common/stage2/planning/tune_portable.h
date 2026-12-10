@@ -91,6 +91,16 @@ inline std::string text(const Fields &f,const char *key) {
 }
 inline Word optional_uint(const Fields &f,const char *key,Word fallback=0){return f.count(key)?uint(f,key):fallback;}
 inline double optional_real(const Fields &f,const char *key,double fallback=0){return f.count(key)?real(f,key):fallback;}
+// Keep historical packing variants distinct for storage without requiring a bpw annotation.
+inline Word recorded_ntt_bpw(const Fields &row) {
+    const auto cell=row.find("bpw");
+    if(cell==row.end())return 0;
+    const auto& value=cell->second;
+    const auto last=value.data()+value.size();
+    Word bpw=0;
+    const auto [end,error]=std::from_chars(value.data(),last,bpw);
+    return error==std::errc{} && end==last ? bpw : 0;
+}
 inline void normalize_length(Fields& row) {
     const auto cell=row.find("length");
     if (cell==row.end() || cell->second.empty() || cell->second.front()!='"') return;
@@ -113,6 +123,8 @@ template<size_t N> inline bool matrix_row_less(const Fields &a,const Fields &b,c
             if(a.count(key.name)!=b.count(key.name))return !a.count(key.name);
         } else if(key.kind==MatrixSortKind::string || key.kind==MatrixSortKind::optional_string) {
             const auto x=text(a,key.name),y=text(b,key.name);if(x!=y)return x<y;
+        } else if(std::string_view(key.name)=="bpw") {
+            const auto x=recorded_ntt_bpw(a),y=recorded_ntt_bpw(b);if(x!=y)return x<y;
         } else {
             const auto x=key.kind==MatrixSortKind::optional_integer?optional_uint(a,key.name):uint(a,key.name);
             const auto y=key.kind==MatrixSortKind::optional_integer?optional_uint(b,key.name):uint(b,key.name);
@@ -188,7 +200,7 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     validate_provenance(s);
     const auto n=uint(s,"length"), batch=uint(s,"batch");
     const Word log=ecm_stage1::stage1_ntt_length_log(unsigned(n));
-    const auto tile=uint(s,"tile"), bpw=uint(s,"bpw"), radix=uint(s,"max_radix_bits");
+    const auto tile=uint(s,"tile"), radix=uint(s,"max_radix_bits");
     const auto crt=edwards_crt_type(s);
     const auto width=optional_uint(s,"reference_bits");
     const auto flow=optional_uint(s,"dataflow");
@@ -210,10 +222,10 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     }
     if (crt) {
         using namespace ecm_stage1;
-        const auto packing=edwards_crt_packing(crt,unsigned(width),unsigned(n),unsigned(bpw));
+        const auto packing=edwards_crt_packing(crt,unsigned(width),unsigned(n));
         const auto cap=uint(s,"max_exp");
         if (pm1 || text(s,"curve")!="edwards" || uint(s,"naf_window")<2 || uint(s,"naf_window")>12 ||
-            n>UINT32_MAX || width>UINT32_MAX || bpw>31 || !packing || packing->length!=n || packing->bpw!=bpw ||
+            n>UINT32_MAX || width>UINT32_MAX || !packing || packing->length!=n ||
             (flow && (flow!=crt_edwards_fusion_dataflow || !packing->fused)) ||
             (shared==1 && (flow || !edwards_crt_double_shared_eligible(unsigned(width),unsigned(n)))) ||
             cap<width || cap>UINT32_MAX ||
@@ -221,8 +233,10 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
             throw std::runtime_error("invalid Edwards CRT Stage1 NTT packing");
         // Weighted rows can cover a higher digit width than the measurement. The
         // advertised cap must be a whole digit-width limit or the pipeline ceiling.
-        const auto bpw_limit=is_edwards_weighted_crt(crt) ? unsigned((cap+n-1)/n) : unsigned(bpw);
-        if (cap!=edwards_crt_max_exp(crt,unsigned(n),bpw_limit,flow!=0))
+        const bool weighted=is_edwards_weighted_crt(crt);
+        const auto bpw_limit=weighted ? unsigned((cap+n-1)/n) : 0;
+        const auto max_exp=edwards_crt_max_exp(crt,unsigned(n),bpw_limit,flow!=0);
+        if (weighted ? cap!=max_exp : cap>max_exp)
             throw std::runtime_error("invalid Edwards CRT Stage1 NTT max_exp");
     }
     const bool mixed=n<=(pm1 ? ecm_stage1::pm1_ntt_mixed_limit : ecm_stage1::stage1_ntt_mixed_limit) &&
@@ -235,7 +249,9 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
         throw std::runtime_error("invalid Stage1 NTT length");
     const Word radix2_log=crt ? ecm_stage1::stage1_ntt_length_log(unsigned(n % 3 ? n : n / 3)) :
         ecm_stage1::stage1_ntt_length_log(ecm_stage1::stage1_ntt_radix2_length(unsigned(n)));
-    if(!batch || batch>ecm_stage1::stage1_ntt_max_curves || !bpw || bpw>31 || (tile==0)!=(radix2_log==0) ||
+    const auto pm1_bpw=pm1 ? uint(s,"bpw") : 0;
+    if(!batch || batch>ecm_stage1::stage1_ntt_max_curves || (pm1 && (!pm1_bpw || pm1_bpw>31)) ||
+       (tile==0)!=(radix2_log==0) ||
        tile>std::min(radix2_log,Word(12)) || (crt ? radix!=0 : !radix || radix>4) ||
        !uint(s,"passes_forward") || uint(s,"passes_forward")>radix2_log+mixed ||
        uint(s,"graph_bits")>64 || uint(s,"warp_tail")>1 || !uint(s,"repeats") ||
@@ -506,7 +522,7 @@ inline void keep_stage1_winners(std::vector<Fields>& rows) {
         const auto scope=field("batch_scope");
         const bool scoped=row.count("curve") || scope.rfind("pm1-fixed/",0)==0;
         const Key key{uint(row,"condition"),uint(row,"length"),uint(row,"max_exp"),uint(row,"batch"),
-                      type==linear_ntt_type ? uint(row,"bpw") : 0,optional_uint(row,"naf_window"),
+                      type==linear_ntt_type ? recorded_ntt_bpw(row) : 0,optional_uint(row,"naf_window"),
                       type,field("curve"),field("benchmark_kind"),
                       scoped ? scope : "",scoped ? field("batch_search") : ""};
         const auto [at,inserted]=winners.emplace(key,i);
@@ -678,6 +694,7 @@ struct Ignore {
     }
 };
 inline bool matches(const Fields &old,const Fields &current,const Ignore &ignore) {
+    if(old.empty())return false;
     auto same=[&](const char *key){auto a=old.find(key),b=current.find(key);return a!=old.end() && b!=current.end() && a->second==b->second;};
     // Actual point arithmetic is a row/Shape identity, independent of the
     // requested environment policy in legacy condition tables.
@@ -858,6 +875,7 @@ inline void hydrate(Fields &s,const Fields &condition,bool ntt=false) {
     }
 }
 struct Profile {
+    static constexpr size_t max_conditions=256;
     Fields metadata;
     TuneComments comments;
     std::map<Word,Fields> conditions;
@@ -869,7 +887,8 @@ struct Profile {
     Word condition(Fields fields) {
         fields.erase("program_version");fields.erase("updated_at");
         for(const auto &old:conditions)if(old.second==fields)return old.first;
-        if(conditions.size()>=256)throw std::runtime_error("too many portable tune conditions");
+        const bool empty_default=conditions.count(0) && conditions.at(0).empty();
+        if(conditions.size()>=max_conditions+empty_default)throw std::runtime_error("too many portable tune conditions");
         const Word id=conditions.empty()?0:conditions.rbegin()->first+1;conditions.emplace(id,fields);return id;
     }
     void update_stage1_probe(Fields row) {
@@ -1258,7 +1277,7 @@ struct Profile {
                 stage1_probe_table=section=="stage1_auto_b2";
                 if(section=="profile")table=&out.metadata;
                 else if(section.compare(0,10,"condition.")==0) {
-                    if(out.conditions.size()>=256)throw std::runtime_error("too many tune conditions");
+                    if(out.conditions.size()>max_conditions)throw std::runtime_error("too many tune conditions");
                     table=&out.conditions[cost::integer(section.substr(10))];
                 } else if(stage1_probe_table || pm1_table || parallel_table || section=="ntt" || section.compare(0,6,"width.")==0 || section.compare(0,4,"ntt.")==0) {
                     legacy_ntt=section.compare(0,4,"ntt.")==0;
@@ -1291,24 +1310,42 @@ struct Profile {
         if(retain_cpu_only && in.eof())return out;
         if(in.eof() && sections.empty())
             return out;
-        if(!in.eof() || !supported_format(uint(out.metadata,"format")) || required(out.metadata,"unit")!="\"full_stage2\"" ||
-           out.conditions.empty())
+        if(!in.eof() || !supported_format(uint(out.metadata,"format")) || required(out.metadata,"unit")!="\"full_stage2\"")
             throw std::runtime_error("invalid tune header");
+        if(out.conditions.size()>max_conditions && (!out.conditions.count(0) || !out.conditions.at(0).empty()))
+            throw std::runtime_error("too many tune conditions");
+        if(!out.conditions.count(0)) {
+            for(const auto *records:{&out.samples,&out.ntt,&out.stage1_ntt,&out.edwards_prpll,
+                                     &out.pm1_stage1,&out.parallel,&out.stage1_probes}) {
+                if(std::any_of(records->begin(),records->end(),[&](const Fields &row) {
+                    return !out.conditions.count(uint(row,"condition"));
+                })) {
+                    // Retain orphaned rows without assigning them another device's identity.
+                    out.conditions.try_emplace(0);
+                    break;
+                }
+            }
+        }
+        if(out.conditions.empty())throw std::runtime_error("invalid tune header");
+        const auto source_condition=[&](const Fields &row) {
+            const auto id=uint(row,"condition");
+            return out.conditions.count(id)?id:Word{0};
+        };
+        // Detect duplicate input scopes before conditions are remapped and merged.
         std::set<std::string> scopes;
         for(auto &s:out.samples) {
-            if(!out.conditions.count(uint(s,"condition")))throw std::runtime_error("unknown tune condition");
-            hydrate(s,out.conditions.at(uint(s,"condition")));s=compact_sample(std::move(s));
-            out.revision=std::max(out.revision,optional_uint(s,"preferred_order"));if(!out.conditions.count(uint(s,"condition")) || !scopes.insert(scope(s)).second)
-                throw std::runtime_error("duplicate/unknown tune measurement scope");
+            hydrate(s,out.conditions.at(source_condition(s)));s=compact_sample(std::move(s));
+            out.revision=std::max(out.revision,optional_uint(s,"preferred_order"));if(!scopes.insert(scope(s)).second)
+                throw std::runtime_error("duplicate tune measurement scope");
         }
         std::set<std::array<Word,8>> ntt_scopes;
         for(auto &s:out.ntt) {
-            if(!out.conditions.count(uint(s,"condition")) || optional_uint(s,"verified")!=1)throw std::runtime_error("unchecked NTT summary");
-            hydrate(s,out.conditions.at(uint(s,"condition")),true);validate_ntt_summary(s);
+            if(optional_uint(s,"verified")!=1)throw std::runtime_error("unchecked NTT summary");
+            hydrate(s,out.conditions.at(source_condition(s)),true);validate_ntt_summary(s);
             strip_ntt_auxiliary_timing(s);
             if(!ntt_scopes.insert({uint(s,"condition"),uint(s,"length"),uint(s,"batch"),ntt_option(s,"tile"),ntt_option(s,"max_radix_bits"),
                 ntt_option(s,"coop_outer"),ntt_option(s,"warp_tail"),ntt_option(s,"compact_scratch")}).second)
-                throw std::runtime_error("duplicate/unknown tune NTT scope");
+                throw std::runtime_error("duplicate tune NTT scope");
         }
         // Legacy format-8 conditions included a program version. Transfer it
         // to rows, then merge conditions that now describe the same hardware.
@@ -1318,9 +1355,12 @@ struct Profile {
         for(const auto &c:out.conditions) {auto fields=c.second;for(const char *key:{"env_giant_seed_coop","env_s4_coop_reduce","env_s4_coop_tpb","env_s4_coop_kernel"})fields.erase(key);remap[c.first]=normalized.condition(fields);}
         for (const auto& [old,current]:remap)
             normalized.comments.rename_section("[condition."+std::to_string(old)+"]","[condition."+std::to_string(current)+"]");
+        const auto remap_condition=[&](Fields &row) {
+            row["condition"]=std::to_string(remap.at(source_condition(row)));
+        };
         std::map<std::string,size_t> merged;
         for(auto s:out.samples) {
-            s["condition"]=std::to_string(remap.at(uint(s,"condition")));const auto key=scope(s);
+            remap_condition(s);const auto key=scope(s);
             const auto at=merged.find(key);
             if(at==merged.end()){merged[key]=normalized.samples.size();normalized.samples.push_back(std::move(s));}
             else {
@@ -1329,13 +1369,13 @@ struct Profile {
                 else if(!measured(old))old=std::move(s);
             }
         }
-        for(auto s:out.ntt){s["condition"]=std::to_string(remap.at(uint(s,"condition")));normalized.update_ntt(std::move(s),false);}
+        for(auto s:out.ntt){remap_condition(s);normalized.update_ntt(std::move(s),false);}
         if(!out.stage1_probes.empty() && uint(out.metadata,"format")<stage1_probe_format)
             throw std::runtime_error("Stage1 Auto B2 rows require tune format 24");
         for(auto &row:out.stage1_probes) {
             if(optional_uint(row,"montgomery_param") && uint(out.metadata,"format")<stage1_param_probe_format)
                 throw std::runtime_error("parameterized Stage1 Auto B2 rows require tune format 25");
-            row["condition"]=std::to_string(remap.at(uint(row,"condition")));
+            remap_condition(row);
             normalized.update_stage1_probe(std::move(row));
         }
         Stage1RowIndex stage1_index;
@@ -1343,15 +1383,15 @@ struct Profile {
             const auto type=optional_uint(row,"pm1_type",1);
             if ((type==71 || type==74) && (!row.count("fft") || !row.count("prpll_build_kernel")))
                 continue;
-            row["condition"]=std::to_string(remap.at(uint(row,"condition")));
+            remap_condition(row);
             normalized.update_pm1(std::move(row));
         }
         for (auto& row : out.edwards_prpll) {
-            row["condition"]=std::to_string(remap.at(uint(row,"condition")));
+            remap_condition(row);
             normalized.update_edwards_prpll(std::move(row));
         }
         for(auto& s:out.stage1_ntt) {
-            s["condition"]=std::to_string(remap.at(uint(s,"condition")));
+            remap_condition(s);
             if(uint(out.metadata,"format")<17 && s.count("sample_target_ms") && !s.count("batch_scope"))
                 s["explicit_batch"]="1";
             normalized.update_stage1_ntt(std::move(s),false,&stage1_index);
@@ -1360,7 +1400,7 @@ struct Profile {
         stage1_rows.erase(std::remove_if(stage1_rows.begin(),stage1_rows.end(),
             [](const Fields& row){return row.empty();}),stage1_rows.end());
         normalized.stage1_compacted=stage1_rows.size()!=out.stage1_ntt.size();
-        for(auto s:out.parallel){s["condition"]=std::to_string(remap.at(uint(s,"condition")));normalized.update_parallel(std::move(s),false);}
+        for(auto s:out.parallel){remap_condition(s);normalized.update_parallel(std::move(s),false);}
         normalized.revision=out.revision;return normalized;
     }
     std::string serialize(bool stage1_winners=false,bool include_comments=true)const {

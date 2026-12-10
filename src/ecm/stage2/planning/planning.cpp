@@ -2017,6 +2017,7 @@ void merge_portable_tune(const Options &o,const fs::path &destination) {
         for(auto s:source.ntt){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_ntt(std::move(s),false);}
         for(auto s:source.stage1_probes){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_stage1_probe(std::move(s));}
         for(auto s:source.stage1_ntt){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_stage1_ntt(std::move(s));}
+        for(auto s:source.edwards_prpll){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_edwards_prpll(std::move(s));}
         for(auto s:source.pm1_stage1){s["condition"]=std::to_string(combined.condition(source.conditions.at(et::uint(s,"condition"))));combined.update_pm1(std::move(s));}
     };
     for(const auto &path:o.tune_merge) {

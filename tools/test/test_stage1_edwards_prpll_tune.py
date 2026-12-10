@@ -8,6 +8,41 @@ import tomllib
 from test_pm1_unified_tune import check_prpll_use_scan
 from test_stage1_edwards_prpll import configure, run
 from test_stage1_ntt_production import ntt_executions, saved_points
+from stage2_tune_tables import ntt_matrix_lengths
+
+
+def verify_prpll_merge(exe, work, source):
+    work.mkdir()
+    config = work / "ecm.toml"
+    config.write_text("config_version = 4\n", encoding="utf-8")
+    empty = work / "empty.toml"
+    empty.write_text('[profile]\nformat = 14\nunit = "full_stage2"\n[condition.0]\n', encoding="utf-8")
+
+    def recipes(path):
+        profile = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        if "ntt" not in profile:
+            return []
+        columns, *values = ntt_matrix_lengths(profile["ntt"]["matrix"])
+        rows = [dict(zip(columns, row, strict=True)) for row in values]
+        result = []
+        for row in rows:
+            if row["ntt_type"] == "stage1_prpll":
+                condition = profile["condition"][str(row["condition"])]
+                result.append((condition["uuid_hex"], {key: value for key, value in row.items()
+                                                       if key != "condition" and value != ""}))
+        return result
+
+    expected = recipes(source)
+    assert expected
+    for name, flags in (
+        ("merge", ["--tune-merge", source]),
+        ("components", ["--tune-merge", empty, "--tune-ntt-profile", source]),
+    ):
+        target = work / f"{name}.toml"
+        log = run([exe, "stage2", "--config", config, "--tune", "ecm", *flags, "--tune-file", target], work, name)
+        assert "ecm_tune_merge_complete" in log, log
+        assert recipes(target) == expected, log
+    print("PASS Stage2 tune merge keeps Edwards PRPLL recipes and their device conditions", flush=True)
 
 
 def verify_naf_batches(exe, root, device, source, p, b1):
@@ -131,6 +166,7 @@ def main():
     columns, *rows = tomllib.loads(profile.read_text())["ntt"]["matrix"]
     mixed = {row[columns.index("ntt_type")]: dict(zip(columns, row, strict=True)) for row in rows}
     assert "stage1_weighted" in mixed and mixed["stage1_prpll"]["prpll_build_kernel"] == winner["prpll_build_kernel"]
+    verify_prpll_merge(exe, root / "merge", profile)
     verify_naf_batches(exe, root / "naf-batches", args.device, profile, p, b1)
     os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "regenerated")
     assert execute("regenerate", "prpll-3161") == reference

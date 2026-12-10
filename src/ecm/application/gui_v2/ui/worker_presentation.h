@@ -143,6 +143,19 @@ inline std::string ntt_length_text(const std::string& length) {
     return length;
 }
 
+inline std::string stage1_execution_title(const ecmgui::Stage1Execution& execution, bool zh, bool details) {
+    std::string line = std::string(!details && execution.backend=="ntt" ? "Stage1" : text("worker.stage1_execution", zh)) + " ";
+    line += text(execution.curve == "ed" ? "worker.curve_edwards" : "worker.curve_montgomery", zh);
+    if (execution.curve == "mont")
+        line += " PARAM" + execution.param.substr(1);
+    const auto& backend = execution.backend;
+    line += " | ";
+    line += backend == "cgbn" ? "CUDA/CGBN" : backend == "ntt" ? "CUDA/NTT" :
+        backend == "cuda-thread" ? "CUDA/thread" :
+        backend == "cpu" ? "CPU" : backend == "opencl" ? "OpenCL" : backend;
+    return line;
+}
+
 inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bool zh, bool details = false,
                                     const ecmgui::ProgressInfo* progress = nullptr) {
     if (!execution.valid())
@@ -158,15 +171,8 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
         }
         return line;
     }
-    std::string line = std::string(!details && execution.backend=="ntt" ? "Stage1" : text("worker.stage1_execution", zh)) + " ";
-    line += text(execution.curve == "ed" ? "worker.curve_edwards" : "worker.curve_montgomery", zh);
-    if (execution.curve == "mont")
-        line += " PARAM" + execution.param.substr(1);
+    auto line = stage1_execution_title(execution, zh, details);
     const auto& backend = execution.backend;
-    line += " | ";
-    line += backend == "cgbn" ? "CUDA/CGBN" : backend == "ntt" ? "CUDA/NTT" :
-        backend == "cuda-thread" ? "CUDA/thread" :
-        backend == "cpu" ? "CPU" : backend == "opencl" ? "OpenCL" : backend;
     const auto field = [&](const char* key) -> std::string {
         const auto found = execution.details.find(key);
         return found == execution.details.end() ? std::string{} : found->second;
@@ -254,6 +260,39 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
                 line += " | NAF " + std::to_string(naf_mb) + " MB";
         }
     }
+    return line;
+}
+
+inline std::string stage1_log_execution(const ecmgui::Stage1Execution& execution, bool zh,
+                                        const ecmgui::ProgressInfo* progress = nullptr) {
+    if (!execution.valid()) return {};
+    if (execution.backend != "ntt") return stage1_execution(execution, zh, true, progress);
+
+    const bool pm1 = execution.details.count("method") && execution.details.at("method") == "pm1";
+    auto line = pm1 ? stage1_execution(execution, zh, false, progress) : stage1_execution_title(execution, zh, true);
+    const auto append = [&](const char* key, const char* prefix, const char* suffix = "") {
+        const auto field = execution.details.find(key);
+        if (field == execution.details.end() || field->second.empty()) return false;
+        line += " | " + std::string(prefix) + field->second + suffix;
+        return true;
+    };
+    if (!pm1) {
+        append("device", "device=");
+        append("ntt_resume", "ntt_resume=");
+        append("iter_total", "iter_total=");
+        append("ntt_bits", "", " bits");
+        append("carrier_exponent", "carrier_exponent=");
+        append("target_bits", "targetbits=");
+        append("ntt_fused_max_exp", "ntt_fused_max_exp=");
+        append("ntt_max_exp", "ntt_max_exp=");
+        append("ntt_bpw_avg", "ntt_bpw_avg=");
+        append("ntt_bpw_max", "ntt_bpw_max=");
+        append("ntt_q", "ntt_q=");
+        append("ntt_u", "ntt_u=");
+    }
+    const bool has_uses = append("uses", "uses=");
+    const bool has_prpll_uses = append("prpll_uses", "prpll_uses=");
+    if (!has_uses && !has_prpll_uses) line += " | use=--";
     return line;
 }
 

@@ -25,6 +25,7 @@ struct Plan {
     std::string prpll_fft;
     ecm_stage1::NttUses uses;
     unsigned edwards_crt_type = 0;
+    std::string prpll_uses;
 };
 
 struct BudgetError : std::runtime_error { using std::runtime_error::runtime_error; };

@@ -696,9 +696,10 @@ static void stage1_ntt_progress(const fs::path& root,const fs::path& fixture) {
     assert(ecmgui_v2::ui::stage1_handoff(worker.stage1_handoff,worker.stage1_execution,false)==
            "Stage2 → ECM-ELF (Worker2)");
     const auto shown=ecmgui_v2::ui::worker_progress(worker,false);
-    assert(shown.label=="14.4%"&&shown.speed=="1.00"&&shown.eta=="856 s");
+    assert(shown.label=="14.4%"&&shown.speed=="2.50"&&shown.eta=="856 s");
+    assert(worker.hist_s_per_curve==(std::vector<float>{2.5f}));
     const auto batch=ecmgui_v2::ui::stage1_ntt_batch(worker.stage1_ntt);
-    assert(batch.visible&&batch.fraction==.5f&&batch.label=="curve 129–160  50.0%  ETA 16 s");
+    assert(batch.visible&&batch.fraction==.5f&&batch.label=="curve 129–160  50.0%  ETA 40 s");
     const auto expect_route=[&](const char* expected){
         const auto route=ecmgui_v2::ui::worker_handoff(worker,false);
         if(route!=expected)std::cerr<<"Expected "<<expected<<", got "<<route<<'\n';
@@ -786,7 +787,8 @@ static void stage1_details(const fs::path& root) {
     }
     const auto execution=ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt ntt_type=weighted "
         "B1=1024 iter_total=1500 ntt_bits=127 ntt_length=32 ntt_bpw=24 naf=0 ntt_shape=1:3:4:5:1:2,3:3,2 "
-        "ntt_forward_pass_bits=2+3 ntt_max_radix_bits=4").stage1;
+        "ntt_forward_pass_bits=2+3 ntt_max_radix_bits=4 carrier_exponent=127 "
+        "uses=\"TILE_INVERSE=1, WARP_TAIL=0\"").stage1;
     const auto compact=ecmgui_v2::ui::stage1_execution(execution,false);
     {ecmgui::WorkerView worker;
      worker.progress=ecmgui::parse_line("GPU: [bar] 50.0%  500, +100 bits (~1.20 s/curve) elapsed 1s remaining 1s iter_per_s=1000").progress;
@@ -799,6 +801,25 @@ static void stage1_details(const fs::path& root) {
     assert(legacy_details.find("NTT shape=1:4x8:0 | Graph=5")!=legacy_details.npos);
     assert(legacy_details.find("ntt_forward_pass_bits=2+3")!=legacy_details.npos &&
            legacy_details.find("ntt_max_radix_bits")==legacy_details.npos);
+    assert(execution.details.at("uses")=="TILE_INVERSE=1, WARP_TAIL=0" &&
+           !execution.details.count("WARP_TAIL"));
+    assert(ecmgui_v2::ui::stage1_log_execution(execution,false).find(
+        "CUDA/NTT | iter_total=1500 | 127 bits | carrier_exponent=127 | uses=TILE_INVERSE=1, WARP_TAIL=0")!=std::string::npos);
+    const auto without_uses = ecmgui::parse_line(
+        "Stage1 execution: curve=ed param=e backend=ntt ntt_bits=127").stage1;
+    assert(ecmgui_v2::ui::stage1_log_execution(without_uses,true)=="Stage1 执行 Edwards | CUDA/NTT | 127 bits | use=--");
+    const auto ordered = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt "
+        "B1=44000000 ntt_bits=18451 ntt_length=768 ntt_shape=20:3x256:0 ntt_graph_bits=16 "
+        "device=0 ntt_resume=1950288 iter_total=63477239 carrier_exponent=18451 target_bits=18398 "
+        "ntt_max_exp=20058 ntt_fused_max_exp=19290 ntt_plan_max_exp=20058 ntt_bpw=25 "
+        "ntt_bpw_avg=24.024740 ntt_bpw_max=25 ntt_u=453174659756590591 ntt_q=8541696466103095297 "
+        "uses=\"CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1\"").stage1;
+    assert(ecmgui_v2::ui::stage1_log_execution(ordered,true)==
+        "Stage1 执行 Edwards | CUDA/NTT | device=0 | ntt_resume=1950288 | iter_total=63477239 | 18451 bits"
+        " | carrier_exponent=18451 | targetbits=18398 | ntt_fused_max_exp=19290 | ntt_max_exp=20058"
+        " | ntt_bpw_avg=24.024740 | ntt_bpw_max=25 | ntt_q=8541696466103095297 | ntt_u=453174659756590591"
+        " | uses=CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1");
+    assert(ecmgui_v2::ui::stage1_execution(ordered,true,true).find("NTT 形状=20:3x256:0")!=std::string::npos);
     for (const std::string_view sample : {"1:5x2x4096:3", "1:12:r5+1+12:12+1+r5:3",
                                           "weighted/t12/w1/r5+1+12/12+1+r5/pfa-coalesced+outer/inv-fused"}) {
         const auto mixed = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt ntt_type=weighted "
@@ -825,11 +846,19 @@ static void stage1_details(const fs::path& root) {
     const auto prpll=ecm_stage1::prpll_shape_text(71,"1:512:3:256:202");
     assert(prpll=="71:256:3:512:202");
     const auto prpll_ed=ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt ntt_type=71 "
-        "ntt_length=786432 ntt_shape="+prpll+" ntt_graph_bits=1").stage1;
+        "ntt_length=786432 ntt_shape="+prpll+" ntt_graph_bits=1 prpll_uses=\"LAYOUT=3, INPLACE=1\"").stage1;
     assert(ecmgui_v2::ui::stage1_execution(prpll_ed,false).find("NTT: 768K 71:256:3:512:202")!=std::string::npos);
+    const auto prpll_log = ecmgui_v2::ui::stage1_log_execution(prpll_ed,false);
+    assert(prpll_log.find("prpll_uses=LAYOUT=3, INPLACE=1")!=std::string::npos &&
+           prpll_log.find("use=--")==std::string::npos);
     const auto prpll_pm1=ecmgui::parse_line("pm1_stage1_ntt: length=393216 bpw=26 shape="+
-        ecm_stage1::prpll_shape_text(74,"4:256:3:256:101")+" graph=4").stage1;
+        ecm_stage1::prpll_shape_text(74,"4:256:3:256:101")+" graph=4 prpll_uses=\"LAYOUT=3, INPLACE=1\"").stage1;
     assert(ecmgui_v2::ui::stage1_execution(prpll_pm1,false).find("length=384K | bpw=26 | shape=74:256:3:256:101")!=std::string::npos);
+    assert(ecmgui_v2::ui::stage1_log_execution(prpll_pm1,false).find("prpll_uses=LAYOUT=3, INPLACE=1")!=std::string::npos);
+    const auto pm1_without_uses = ecmgui::parse_line(
+        "pm1_stage1_ntt: length=32 bpw=20 shape=1:32:0 graph=0").stage1;
+    assert(ecmgui_v2::ui::stage1_log_execution(pm1_without_uses,false)==
+           "Stage1 CUDA/NTT | length=32 | bpw=20 | shape=1:32:0 | graph=0 | use=--");
     {
         assert(ecmgui::format_bound(0ull)=="0" && ecmgui::format_bound("999")=="999");
         assert(ecmgui::format_bound(std::numeric_limits<unsigned long long>::max())=="18,446,744,073,709,551,615");

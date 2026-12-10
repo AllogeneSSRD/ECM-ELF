@@ -64,8 +64,15 @@ matrix = [
     assert [row['length'] for row in summaries(profile, 'ntt')] == [1024, 2048]
     length_profile.write_text(compact.replace('"1K"', '"1k"'), encoding='utf-8')
     assert run('--roundtrip', length_profile) == compact
+    condition_column = columns.index('condition')
+    dangling_row = rows[0].copy()
+    dangling_row[condition_column] = 99
+    matrix = ''.join(f'    {json.dumps(row)},\n' for row in (columns, dangling_row, *rows[1:]))
+    length_profile.write_text(compact.split('[ntt]', 1)[0] + '[ntt]\nmatrix = [\n' + matrix + ']\n', encoding='utf-8')
+    recovered_ntt = summaries(tomllib.loads(run('--roundtrip', length_profile)), 'ntt')
+    assert [(row['length'], row['condition']) for row in recovered_ntt] == [(1024, 0), (2048, 0)]
     note = '    # User note\n'
-    reversed_rows = re.sub(r'(?m)^( *\[ *"1K".*\n)( *\[ *"2K".*\n)', r'\2' + note + r'\1', compact)
+    reversed_rows = re.sub(r'(?m)^( *\[.*"1K".*\n)( *\[.*"2K".*\n)', r'\2' + note + r'\1', compact)
     formatted, changed = format_rows(reversed_rows)
     assert changed == 1 and note in formatted and tomllib.loads(formatted) == profile
     for invalid in ('0K', '1.5K', '18014398509481984K'):
@@ -143,6 +150,28 @@ matrix = [
     assert run('--matches',original,other,'')=='false'
     default_ignore='gpu,driver,cuda,backend,environment'
     assert run('--matches',original,other,default_ignore)=='true'
+    dangling = out/'dangling_condition.toml'
+    dangling.write_text(base.replace('condition = 0','condition = 99'), encoding='utf-8')
+    assert summaries(tomllib.loads(run('--roundtrip', dangling))) == summaries(tomllib.loads(run('--roundtrip', original)))
+    assert run('--matches', dangling, original, '') == 'true'
+    without_default = out/'without_default_condition.toml'
+    without_default.write_text(base.replace('[condition.0]', '[condition.7]').replace('condition = 0', 'condition = 99'), encoding='utf-8')
+    recovered = tomllib.loads(run('--roundtrip', without_default))
+    assert recovered['condition']['0'] == {} and recovered['condition']['1']['uuid_hex'] == '0123456789abcdef0123456789abcdef'
+    assert summaries(recovered)[0]['condition'] == 0
+    assert run('--matches', without_default, original, default_ignore) == 'false'
+    without_conditions = out/'without_conditions.toml'
+    without_conditions.write_text(base.split('[condition.0]', 1)[0] + '[width.512]' + base.split('[width.512]', 1)[1], encoding='utf-8')
+    recovered = tomllib.loads(run('--roundtrip', without_conditions))
+    assert recovered['condition'] == {'0': {}} and summaries(recovered)[0]['condition'] == 0
+    full_conditions = out/'full_conditions.toml'
+    full_conditions.write_text(base.split('[condition.0]', 1)[0] + ''.join(
+        f'[condition.{i}]\nuuid_hex = "{i:032x}"\n' for i in range(1, 257)
+    ) + '[width.512]' + base.split('[width.512]', 1)[1], encoding='utf-8')
+    full_roundtrip = run('--roundtrip', full_conditions)
+    assert len(tomllib.loads(full_roundtrip)['condition']) == 257
+    full_conditions.write_text(full_roundtrip, encoding='utf-8')
+    assert run('--roundtrip', full_conditions) == full_roundtrip
     altered=out/'altered_environment.toml'
     altered.write_text(base.replace('13030','12060').replace('gl_fixed_mode = 3','gl_fixed_mode = 1')
                        .replace('"baseline"','"different"'),encoding='utf-8')
@@ -154,7 +183,7 @@ matrix = [
     assert summaries(tomllib.loads(run('--update', original, modeled)))[0]['mean_seconds'] == 2
     corruptions = [base+'seconds = [2,2]\n', base.replace('clean = 1','clean = 0'),
                    base.replace('p = 2880','p = 2881'), base+'validation_max_relative_error = 0\n',
-                   base.replace('condition = 0','condition = 1')]
+                   base.replace('condition = 0','condition = "invalid"')]
     for i, text in enumerate(corruptions):
         bad = out/f'bad_{i}.toml'
         bad.write_text(text, encoding='utf-8')

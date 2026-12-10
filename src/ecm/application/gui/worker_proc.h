@@ -88,6 +88,7 @@ public:
         bool stage1_replace = false; // A task start or full execution record supersedes prior metadata.
         Stage1HandoffStatus handoff;
         Stage1NttStatus stage1_ntt;
+        bool stage1_ntt_curve_time_sample=false;
         bool stage1_task_started=false;
         Stage2Status stage2;
         std::optional<Stage2CpuLayout> stage2_cpu_layout;

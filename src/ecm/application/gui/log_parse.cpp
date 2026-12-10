@@ -9,6 +9,7 @@
 #include <cstring>
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -139,12 +140,16 @@ bool parse_stage1_execution(const std::string& line, Stage1Execution& out) {
         return false;
     Stage1Execution parsed;
     std::istringstream fields(line.substr(prefix.size()));
-    for (std::string token; fields >> token;) {
-        const auto equal = token.find('=');
-        if (equal == token.npos || equal == 0 || equal + 1 == token.size())
+    while (fields >> std::ws && fields.peek() != EOF) {
+        std::string key, value;
+        for (auto ch = fields.peek(); ch != EOF && ch != '=' && !std::isspace(ch); ch = fields.peek())
+            key += static_cast<char>(fields.get());
+        if (fields.get() != '=' || fields.peek() == EOF || std::isspace(fields.peek()))
             continue;
-        const auto key = token.substr(0, equal);
-        auto value = token.substr(equal + 1);
+        if (!(fields >> std::quoted(value)))
+            break;
+        if (key.empty() || value.empty())
+            continue;
         if (key == "curve")
             parsed.curve = std::move(value);
         else if (key == "param")
@@ -188,8 +193,11 @@ bool parse_stage1_ntt(const std::string& line, Stage1NttEvent& out) {
     if (out.kind==Kind::Timing) {
         double ms=0;if(read_after(line," wall_ms=",ms))out.seconds=ms/1000.;
     } else read_after(line," elapsed=",out.seconds);
-    read_after(line," iter_per_s=",out.iter_per_s);
-    if (out.kind==Kind::Progress) read_after(line," eta=",out.batch_eta_s);
+    if (out.kind==Kind::Progress) {
+        double iter_per_s=0;
+        if(read_after(line," iter_per_s=",iter_per_s))out.iter_per_s=iter_per_s;
+        read_after(line," eta=",out.batch_eta_s);
+    }
     const bool valid=out.kind==Kind::Progress?out.units&&out.cursor<=out.units:
         out.kind==Kind::Plan?out.curves&&out.units&&out.resume<=out.units:
         out.kind==Kind::Batch?out.total&&out.curves:
@@ -411,9 +419,9 @@ void Stage1NttStatus::start(unsigned long long requested) {
 double Stage1NttStatus::batch_fraction() const {
     return units?std::clamp(double(cursor)/double(units),0.,1.):0.;
 }
-void Stage1NttStatus::apply(const Stage1NttEvent& e, double now_seconds) {
+bool Stage1NttStatus::apply(const Stage1NttEvent& e, double now_seconds) {
     using Kind=Stage1NttEvent::Kind;
-    if(e.kind==Kind::None)return;
+    if(e.kind==Kind::None)return false;
     valid=true;
     if(e.kind==Kind::Batch || e.kind==Kind::Resume) {
         batched=true;completed=e.offset;first=e.offset;curves=e.curves;
@@ -424,7 +432,8 @@ void Stage1NttStatus::apply(const Stage1NttEvent& e, double now_seconds) {
         active=true;units=e.units;cursor=resume=sample_cursor=std::min(e.resume,units);
         elapsed=0;sample_clock=-1;iter_per_s=0;batch_eta_s=-1;
     } else if(e.kind==Kind::Progress) {
-        iter_per_s=std::isfinite(e.iter_per_s)&&e.iter_per_s>0?e.iter_per_s:0;
+        const double rate=e.iter_per_s.value_or(0);
+        iter_per_s=std::isfinite(rate)&&rate>0?rate:0;
         batch_eta_s=std::isfinite(e.batch_eta_s)&&e.batch_eta_s>=0?e.batch_eta_s:-1;
         if(e.units)units=e.units;
         cursor=std::min(e.cursor,units);
@@ -435,6 +444,14 @@ void Stage1NttStatus::apply(const Stage1NttEvent& e, double now_seconds) {
             // observed scalar cursor, excluding all work before that sample.
             if(sample_clock<0){sample_clock=now_seconds;sample_cursor=cursor;}
             elapsed=std::max(0.,now_seconds-sample_clock);
+        }
+        if(e.iter_per_s && !sampled_s_per_curve)sampled_s_per_curve=0;
+        if(iter_per_s>0 && units && curves) {
+            const double seconds_per_curve=double(units)/curves/iter_per_s;
+            if(std::isfinite(seconds_per_curve)&&seconds_per_curve>0) {
+                sampled_s_per_curve=seconds_per_curve;
+                return true;
+            }
         }
     } else if(e.kind==Kind::Timing) {
         cursor=resume+std::min(e.cursor,units-resume);
@@ -448,6 +465,7 @@ void Stage1NttStatus::apply(const Stage1NttEvent& e, double now_seconds) {
         completed=e.offset;total=std::max(total,std::max(e.total,completed));
         cursor=units;active=false;batch_eta_s=0;
     }
+    return false;
 }
 ProgressInfo Stage1NttStatus::progress() const {
     ProgressInfo out;if(!valid || !total)return out;
@@ -457,7 +475,9 @@ ProgressInfo Stage1NttStatus::progress() const {
     const double work=measured_curves+(units&&elapsed>0&&cursor>=sample_cursor?double(curves)*double(cursor-sample_cursor)/double(units):0.);
     const double seconds=measured_seconds+elapsed;
     out.elapsed_s=seconds;
-    if(work>0 && seconds>0){out.s_per_curve=seconds/work;out.eta_s=(double(total)-done)*out.s_per_curve;}
+    const double task_average=work>0 && seconds>0 ? seconds/work : 0;
+    out.s_per_curve=sampled_s_per_curve.value_or(task_average);
+    if(task_average>0)out.eta_s=(double(total)-done)*task_average;
     // Only completed curves belong in the integer counter; pct includes partial batches.
     return out;
 }
@@ -713,6 +733,11 @@ ParsedLine parse_line(const std::string &line) {
         for (const auto* key:{"length","bpw","shape","graph"}) {
             std::string value;
             if (read_kv_token(p,key,value)) out.stage1.details[key]=std::move(value);
+        }
+        for (const auto* key:{"uses","prpll_uses"}) {
+            std::string value;
+            read_kv_str(p,key,value);
+            out.stage1.details[key]=std::move(value);
         }
         normalize_stage1_ntt_shape(out.stage1, "shape");
         out.kind=LogKind::Event;

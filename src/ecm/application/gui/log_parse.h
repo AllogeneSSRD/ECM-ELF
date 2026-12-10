@@ -59,7 +59,8 @@ struct Stage1NttEvent {
     enum class Kind {None, Batch, Resume, Plan, Progress, Timing, BatchComplete};
     Kind kind = Kind::None;
     unsigned long long offset=0, total=0, curves=0, cursor=0, units=0, resume=0;
-    double seconds=-1, iter_per_s=0, batch_eta_s=-1;
+    double seconds=-1, batch_eta_s=-1;
+    std::optional<double> iter_per_s;
     bool columns=false;
 };
 struct Stage1NttStatus {
@@ -67,9 +68,11 @@ struct Stage1NttStatus {
     unsigned long long total=0, completed=0, first=0, curves=0, cursor=0, units=0, resume=0;
     double measured_seconds=0, measured_curves=0;
     double elapsed=0, sample_clock=-1, iter_per_s=0, batch_eta_s=-1;
+    std::optional<double> sampled_s_per_curve; // Present once the worker reports an iteration rate.
     unsigned long long sample_cursor=0;
     void start(unsigned long long requested=0);
-    void apply(const Stage1NttEvent& event, double now_seconds=-1);
+    // Returns true when an explicit worker rate yields a new curve-time sample.
+    bool apply(const Stage1NttEvent& event, double now_seconds=-1);
     double batch_fraction() const;
     ProgressInfo progress() const;
 };

@@ -51,6 +51,22 @@ int main() {
     rate.apply(parse_line("stage1_ntt_batch: offset=8 total=16 curves=8").stage1_ntt);
     check(rate.progress().iter_per_s==0,"NTT new batch resets iteration rate");
     check(rate.batch_eta_s<0,"NTT new batch does not reuse the previous batch ETA");
+    rate.start(8);
+    rate.apply(parse_line("stage1_ntt_plan: curves=8 bits=1000 resume=0").stage1_ntt);
+    rate.apply(parse_line("stage1_ntt_progress: bits=500/1000 (50%) elapsed=4 iter_per_s=0").stage1_ntt);
+    check(rate.progress().s_per_curve==0,"NTT zero before a sample does not use the cumulative estimate");
+    check(rate.apply(parse_line("stage1_ntt_progress: bits=600/1000 (60%) elapsed=6 iter_per_s=50").stage1_ntt),
+          "NTT positive worker rate supplies a chart sample");
+    check(near(rate.progress().s_per_curve,2.5),"NTT converts the reported rate using the scalar length and active curves");
+    rate.apply(parse_line("stage1_ntt_progress: bits=700/1000 (70%) elapsed=7 iter_per_s=100").stage1_ntt);
+    check(near(rate.progress().s_per_curve,1.25),"NTT curve time follows the most recent valid sample");
+    rate.apply(parse_line("stage1_ntt_batch: offset=16 total=24 curves=8").stage1_ntt);
+    rate.apply(parse_line("stage1_ntt_plan: curves=8 bits=1000 resume=0").stage1_ntt);
+    check(!rate.apply(parse_line("stage1_ntt_progress: bits=0/1000 (0%) elapsed=0 iter_per_s=0").stage1_ntt),
+          "NTT zero rate does not add a chart sample");
+    check(near(rate.progress().s_per_curve,1.25),"NTT keeps the last curve time while a batch starts");
+    rate.start(8);
+    check(!rate.sampled_s_per_curve,"NTT clears the sampled curve time for a new task");
     {
         Stage1NttStatus status;status.start(1000);
         const auto apply=[&](const char* line,double now=-1.){status.apply(parse_line(line).stage1_ntt,now);};

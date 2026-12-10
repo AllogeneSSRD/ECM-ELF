@@ -1484,8 +1484,8 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
             }
             if(active_worker->stop_requested)ImGui::TextColored(p.warning,"%s",ui::text(paired?"stage2.stop_active":"stop_after_the_current_stage2_curve",zh));
         } else {
-            const auto execution = ui::stage1_execution(active_worker->stage1_execution, zh, true,
-                                                         &active_worker->progress);
+            const auto execution = ui::stage1_log_execution(active_worker->stage1_execution, zh,
+                                                             &active_worker->progress);
             if (!execution.empty())
                 ImGui::TextWrapped("%s", execution.c_str());
             if (pm1) {

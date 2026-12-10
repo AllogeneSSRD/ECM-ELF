@@ -349,6 +349,7 @@ void WorkerProc::drain(DrainedOutput &out) {
                 out.stage1_replace = true;
                 out.handoff = {};
                 stage1_ntt_status_.start(task_display(pl.start_line).curves);
+                out.stage1_ntt_curve_time_sample=false;
                 stage1_ntt_received=true;out.stage1_task_started=true;out.last_progress={};
             }
             if (pl.plain.rfind("pm1_stage1_ntt:",0)==0 || pl.stage1.details.count("active")) {
@@ -362,7 +363,7 @@ void WorkerProc::drain(DrainedOutput &out) {
             if (pl.handoff.bits)
                 out.handoff = pl.handoff;
             if(pl.stage1_ntt.kind!=Stage1NttEvent::Kind::None) {
-                stage1_ntt_status_.apply(pl.stage1_ntt,double(mono_ms())/1000.);
+                out.stage1_ntt_curve_time_sample |= stage1_ntt_status_.apply(pl.stage1_ntt,double(mono_ms())/1000.);
                 stage1_ntt_received=true;out.last_progress=stage1_ntt_status_.progress();
                 if(pl.kind!=LogKind::Progress)++out.progress_lines;
             }

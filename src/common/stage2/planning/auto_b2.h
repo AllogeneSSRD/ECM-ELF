@@ -55,8 +55,7 @@ inline Stage1Throughput auto_stage1_cost(const Profile &profile, std::string_vie
                (reference+8191)/8192!=(bits+8191)/8192 || optional_uint(row,"max_exp")<bits)continue;
             const auto crt=edwards_crt_type(row);
             if(crt) {
-                const auto packing=ecm_stage1::edwards_crt_packing(crt,unsigned(bits),unsigned(uint(row,"length")),
-                    unsigned(uint(row,"bpw")));
+                const auto packing=ecm_stage1::edwards_crt_packing(crt,unsigned(bits),unsigned(uint(row,"length")));
                 if(!packing || (optional_uint(row,"dataflow") && !packing->fused))continue;
             }
         }

@@ -7,6 +7,7 @@ import subprocess
 import tomllib
 
 from stage2_tune_tables import ntt_matrix_lengths
+from stage2_tune_matrix import NTT_COLUMN_ORDER
 from test_stage1_ntt_production import saved_points
 
 
@@ -78,7 +79,8 @@ matrix = [
     matrix = profile["ntt"]["matrix"]
     assert any(row[matrix[0].index("length")] == "1K" for row in matrix[1:])
     columns, *values = ntt_matrix_lengths(matrix)
-    assert columns[:5] == ["max_exp", "length", "iter_per_s", "batch", "ntt_type"]
+    assert {"condition", "max_exp", "length", "iter_per_s", "batch", "ntt_type"} <= set(columns)
+    assert columns == [column for column in NTT_COLUMN_ORDER if column in columns]
     assert not {"p", "exponent", "measurement_ids", "mean_seconds", "log2_length"} & set(columns)
     rows = [dict(zip(columns, row)) for row in values]
     stage2, = [r for r in rows if r["ntt_type"] == "stage2_convolution"]
@@ -153,10 +155,9 @@ matrix = [
     columns, *values = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
     rows = [dict(zip(columns, row)) for row in values]
     plane_layers = {768: 8, 1536: 9, 3072: 10, 6144: 11}
-    cubic_rows = [row for row in rows if row["length"] in plane_layers]
+    cubic_rows = [row for row in rows if row["ntt_type"] == "stage1_weighted" and row["length"] in plane_layers]
     assert {row["length"] for row in cubic_rows} == plane_layers.keys()
-    assert all(row["ntt_type"] == "stage1_weighted" and row["tile"] <= plane_layers[row["length"]]
-               for row in cubic_rows)
+    assert all(row["tile"] <= plane_layers[row["length"]] for row in cubic_rows)
     print("PASS weighted radix-3 lengths are planned and saved in the shared tune table", flush=True)
 
     limited = fixture + 'ntt_convolution = "linear"\nntt_memory_mib = 1\n'

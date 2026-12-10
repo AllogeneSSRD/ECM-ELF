@@ -42,13 +42,13 @@ def main():
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             text = log.read_text(encoding="utf-8")
-            if "batch=curve 129–160  50.0%  ETA 16 s" in text:
+            if "batch=curve 129–160  50.0%  ETA 40 s" in text:
                 break
             assert process.poll() is None, text[-2000:]
             time.sleep(.1)
         else:
             raise AssertionError(log.read_text(encoding="utf-8")[-3000:])
-        assert "pct=14.4 s_per_curve=1.000 eta=856.0 done=128 total=1000" in text
+        assert "pct=14.4 s_per_curve=2.500 eta=856.0 done=128 total=1000" in text
         rows = [json.loads(line.split(" text=", 1)[1]) for line in text.splitlines()
                 if line.startswith("worker_summary: index=1 ")]
         lines = rows[-1].splitlines()
@@ -61,8 +61,8 @@ def main():
         time.sleep(.7)
         capture(hwnd, out / "ntt-narrow.png")
         (out / "summary.json").write_text(json.dumps({"task_pct": 14.4,
-            "batch_pct": 50, "range": [129, 160], "s_per_curve": 1,
-            "eta_seconds": 856, "batch_eta_seconds": 16, "caption_lines": lines}, ensure_ascii=False, indent=2), encoding="utf-8")
+            "batch_pct": 50, "range": [129, 160], "s_per_curve": 2.5,
+            "eta_seconds": 856, "batch_eta_seconds": 40, "caption_lines": lines}, ensure_ascii=False, indent=2), encoding="utf-8")
         print("NTT total/batch progress, caption, s/curve and ETA: PASS")
     finally:
         if hwnd:

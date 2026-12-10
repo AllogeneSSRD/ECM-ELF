@@ -18,6 +18,7 @@ struct BatchMemory {
 };
 std::string tune_shape_descriptor(const Plan& plan);
 std::string ntt_pipeline(const Plan& plan);
+std::string ntt_uses_suffix(const Plan& plan);
 std::string ntt_dataflow_suffix(const Plan& plan, bool diagnostics);
 struct Pm1BatchPlan {
     unsigned batch = 1;

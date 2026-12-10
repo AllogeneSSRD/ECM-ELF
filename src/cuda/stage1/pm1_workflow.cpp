@@ -290,11 +290,13 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
     const auto begin = Clock::now();
     auto last_save = begin, block_start = begin;
     const auto ready = [&](const ecm_mersenne_ntt::Plan& plan) {
+        const auto suffix = options.execution.ntt_diagnostics
+            ? ecm_mersenne_ntt::ntt_dataflow_suffix(plan, true)
+            : ecm_mersenne_ntt::ntt_uses_suffix(plan);
         progress.ready(lane,"pm1_stage1_ntt: length="+std::to_string(plan.length)+" bpw="+
                        std::to_string(plan.bpw)+" shape="+ecm_mersenne_ntt::tune_shape_descriptor(plan)+
                        " graph="+std::to_string(plan.window)+" cached_powers="+std::to_string(plan.pm1_cached_powers)+
-                       " pipeline="+ecm_mersenne_ntt::ntt_pipeline(plan)+
-                       ecm_mersenne_ntt::ntt_dataflow_suffix(plan,options.execution.ntt_diagnostics));
+                        " pipeline="+ecm_mersenne_ntt::ntt_pipeline(plan)+suffix);
         block_start = Clock::now();
     };
     const auto verified = [&](const Pm1Progress& block) {
