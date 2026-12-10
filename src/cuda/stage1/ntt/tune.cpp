@@ -2095,107 +2095,107 @@ std::string ntt_dataflow_suffix(const Plan& plan, bool diagnostics) {
     return " dataflow=" + std::to_string(plan.dataflow) + ntt_uses_suffix(plan);
 }
 
-Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents, const Stage1NttOptions& base) {
+namespace {
+std::optional<Pm1BatchPlan> tuned_pm1_prpll_batch(const Device& device, const std::vector<unsigned>& exponents,
+                                               const Stage1NttOptions& base, const pt::Profile& db,
+                                               bool select_tuned_type, double minimum_rate) {
     using ecm_stage2::tune::uint;
     using ecm_stage2::tune::real;
-    const auto weighted=pm1_options(base);
-    Pm1BatchPlan selected{1,1,weighted,{}};
-    if (is_pm1_prpll(base.type_pm1)) {
-        const auto p=exponents.at(0);
-        if (!base.tune_file.empty()) {
-            try {
-                const auto db=load(base.tune_file);
-                const auto device=device_info(index,base.memory_mib);
-                // Avoid grouping an exponent with a task that can use a shorter
-                // transform class. Each compatible exponent builds its own plan.
-                const auto shortest=[weighted](unsigned exponent) {
-                    const auto recipes=prpll_recipes(weighted.type_pm1,exponent,weighted.length,weighted.bpw);
-                    return recipes.empty() ? 0u : prpll_recipe_length(recipes.front().fft);
-                };
-                const auto length_class=shortest(p);
-                struct CandidateBatch {
-                    Stage1NttOptions options;
-                    unsigned available, distance, max_exp;
-                    double rate;
-                };
-                std::map<unsigned,CandidateBatch> candidates;
-                for (const auto& row:db.pm1_stage1) {
-                    const auto batch=unsigned(uint(row,"batch"));
-                    const auto reference=unsigned(uint(row,"reference_bits"));
-                    const auto max_exp=unsigned(uint(row,"max_exp"));
-                    if (pt::optional_uint(row,"pm1_type",1)!=base.type_pm1 || batch>weighted.max_batch ||
-                        batch>exponents.size() || p>max_exp ||
-                        (base.length && uint(row,"length")!=base.length) || uint(row,"peak_bytes")>device.budget ||
-                        (weighted.window>=0 && uint(row,"graph_bits")!=unsigned(weighted.window))) continue;
-                    const auto& condition=db.conditions.at(uint(row,"condition"));
-                    if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex")!=device.uuid) continue;
-                    if (reference!=p && (!row.count("timed_steps") || shortest(reference)!=length_class)) continue;
-                    auto options=weighted;
-                    options.length=unsigned(uint(row,"length"));
-                    options.window=int(uint(row,"graph_bits"));
-                    options.prpll_fft=pt::text(row,"fft");
-                    if (row.count("prpll_uses")) options.prpll_uses=pt::text(row,"prpll_uses");
-                    options.prpll_l2=uint(row,"l2_persist")!=0;
-                    options.prpll_plan.clear();
-                    const auto incompatible=std::find_if(exponents.begin(),exponents.end(),[&](unsigned exponent) {
-                        return exponent>max_exp || shortest(exponent)!=length_class ||
-                            !prpll_recipe_accepts(options.type_pm1,exponent,options.prpll_fft,options.bpw);
-                    });
-                    const auto available=unsigned(incompatible-exponents.begin());
-                    if (available<batch) continue;
-                    const auto distance=p>reference ? p-reference : reference-p;
-                    const auto rate=real(row,"iter_per_s");
-                    const auto prior=candidates.find(batch);
-                    if (prior==candidates.end() || std::pair{distance,-rate}<std::pair{prior->second.distance,-prior->second.rate})
-                        candidates.insert_or_assign(batch,CandidateBatch{std::move(options),available,distance,max_exp,rate});
-                }
-                std::map<unsigned,BatchRate> rates;
-                for (const auto& [batch,entry]:candidates) rates.emplace(batch,BatchRate{entry.rate,1});
-                while (const auto batch=recommended_batch(rates,base.batch_target_percent)) {
-                    const auto& entry=candidates.at(batch);
-                    auto options=entry.options;
-                    options.max_batch=batch;
-                    const auto per_lane=device.budget/batch;
-                    const auto fits=[index,options,per_lane](unsigned exponent) -> std::optional<PrpllCandidate> {
-                        try {
-                            auto plan=pm1_prpll_plan(index,exponent,options);
-                            if (plan.buffer_bytes<=per_lane) return plan;
-                        } catch (const std::exception&) {}
-                        return {};
-                    };
-                    const auto first=fits(p);
-                    if (!first || !std::all_of(exponents.begin()+1,exponents.begin()+batch,
-                                                [&](unsigned exponent) { return fits(exponent).has_value(); })) {
-                        rates.erase(batch);
-                        continue;
-                    }
-                    selected.batch=batch;
-                    selected.available=entry.available;
-                    selected.ntt=std::move(options);
-                    if (batch==1) selected.ntt.prpll_plan=first->id;
-                    else selected.accepts=[shortest,length_class,options=selected.ntt,limit=entry.max_exp,fits](unsigned exponent) {
-                        return exponent<=limit && shortest(exponent)==length_class &&
-                            prpll_recipe_accepts(options.type_pm1,exponent,options.prpll_fft,options.bpw) &&
-                            fits(exponent).has_value();
-                    };
-                    ecm_ts_fprintf(stdout,"pm1_stage1_prpll_selection: p=%u type=%u length=%u plan=%s graph=%d l2=%u batch=%u\n",
-                                   p,base.type_pm1,selected.ntt.length,first->id.c_str(),selected.ntt.window,
-                                   unsigned(selected.ntt.prpll_l2),batch);
-                    return selected;
-                }
-            } catch (const std::exception& e) { ecm_ts_fprintf(stderr,"P-1 tune read: %s\n",e.what()); }
+    const auto p=exponents.front();
+    // Group exponents with the same default transform class. The measured
+    // exponent can use a different default when the tune fixed the length.
+    const auto shortest=[length=base.length,bpw=base.bpw](unsigned type,unsigned exponent) {
+        const auto recipes=prpll_recipes(type,exponent,length,bpw);
+        return recipes.empty() ? 0u : prpll_recipe_length(recipes.front().fft);
+    };
+    struct CandidateBatch {
+        Stage1NttOptions options;
+        unsigned available, distance, max_exp, length_class;
+        double rate;
+    };
+    std::map<unsigned,std::map<unsigned,CandidateBatch>> candidates;
+    for (const auto& row:db.pm1_stage1) {
+        const auto type=unsigned(pt::optional_uint(row,"pm1_type",1));
+        if (!is_pm1_prpll(type) || (!select_tuned_type && type!=base.type_pm1)) continue;
+        const auto batch=unsigned(uint(row,"batch"));
+        const auto reference=unsigned(uint(row,"reference_bits"));
+        const auto max_exp=unsigned(uint(row,"max_exp"));
+        if (batch>base.max_batch || batch>exponents.size() || p>max_exp ||
+            (base.length && uint(row,"length")!=base.length) || uint(row,"peak_bytes")>device.budget ||
+            (base.window>=0 && uint(row,"graph_bits")!=unsigned(base.window))) continue;
+        const auto& condition=db.conditions.at(uint(row,"condition"));
+        if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex")!=device.uuid) continue;
+        if (reference!=p && !row.count("timed_steps")) continue;
+        auto options=base;
+        options.type_pm1=type;
+        options.length=unsigned(uint(row,"length"));
+        options.window=int(uint(row,"graph_bits"));
+        options.prpll_fft=pt::text(row,"fft");
+        if (row.count("prpll_uses")) options.prpll_uses=pt::text(row,"prpll_uses");
+        options.prpll_l2=uint(row,"l2_persist")!=0;
+        options.prpll_plan.clear();
+        const auto length_class=shortest(type,p);
+        const auto incompatible=std::find_if(exponents.begin(),exponents.end(),[&](unsigned exponent) {
+            return exponent>max_exp || shortest(type,exponent)!=length_class ||
+                !prpll_recipe_accepts(type,exponent,options.prpll_fft,options.bpw);
+        });
+        const auto available=unsigned(incompatible-exponents.begin());
+        if (available<batch) continue;
+        const auto distance=p>reference ? p-reference : reference-p;
+        const auto rate=real(row,"iter_per_s");
+        auto& batches=candidates[type];
+        const auto prior=batches.find(batch);
+        if (prior==batches.end() || std::pair{distance,-rate}<std::pair{prior->second.distance,-prior->second.rate})
+            batches.insert_or_assign(batch,CandidateBatch{std::move(options),available,distance,max_exp,length_class,rate});
+    }
+    for (;;) {
+        unsigned type=0, batch=0;
+        double rate=minimum_rate;
+        for (const auto& [backend,batches]:candidates) {
+            std::map<unsigned,BatchRate> rates;
+            for (const auto& [count,entry]:batches) rates.emplace(count,BatchRate{entry.rate,1});
+            const auto count=recommended_batch(rates,base.batch_target_percent);
+            if (count && rates.at(count).rate>rate) {
+                type=backend;
+                batch=count;
+                rate=rates.at(count).rate;
+            }
         }
-        const auto plan=pm1_prpll_plan(index,p,weighted);
-        selected.ntt.length=plan.length;
-        selected.ntt.prpll_fft=plan.fft;
-        selected.ntt.prpll_uses=plan.uses;
-        selected.ntt.prpll_plan=plan.id;
+        if (!batch) return {};
+        const auto& entry=candidates.at(type).at(batch);
+        auto options=entry.options;
+        options.max_batch=batch;
+        const auto per_lane=device.budget/batch;
+        const auto fits=[index=device.index,options,per_lane](unsigned exponent) -> std::optional<PrpllCandidate> {
+            try {
+                auto plan=pm1_prpll_plan(index,exponent,options);
+                if (plan.buffer_bytes<=per_lane) return plan;
+            } catch (const std::exception&) {}
+            return {};
+        };
+        const auto first=fits(p);
+        if (!first || !std::all_of(exponents.begin()+1,exponents.begin()+batch,
+                                    [&](unsigned exponent) { return fits(exponent).has_value(); })) {
+            candidates.at(type).erase(batch);
+            continue;
+        }
+        Pm1BatchPlan selected{batch,entry.available,std::move(options),{}};
+        if (batch==1) selected.ntt.prpll_plan=first->id;
+        else selected.accepts=[shortest,type,length_class=entry.length_class,options=selected.ntt,limit=entry.max_exp,fits](unsigned exponent) {
+            return exponent<=limit && shortest(type,exponent)==length_class &&
+                prpll_recipe_accepts(type,exponent,options.prpll_fft,options.bpw) && fits(exponent).has_value();
+        };
+        ecm_ts_fprintf(stdout,"pm1_stage1_prpll_selection: p=%u type=%u length=%u plan=%s graph=%d l2=%u batch=%u\n",
+                       p,type,selected.ntt.length,first->id.c_str(),selected.ntt.window,unsigned(selected.ntt.prpll_l2),batch);
         return selected;
     }
-    if (base.type_pm1 == pm1_goldilocks_m61) {
-        selected.ntt.length = pm1_crt_length(exponents.at(0),base);
-        return selected;
-    }
+}
+
+Pm1BatchPlan select_pm1_goldilocks_batch(int index, const std::vector<unsigned>& exponents, const Stage1NttOptions& weighted,
+                                       const pt::Profile& db, const Device* device, double& measured_rate) {
+    using ecm_stage2::tune::uint;
+    using ecm_stage2::tune::real;
+    Pm1BatchPlan selected{1,1,weighted,{}};
     cudaDeviceProp prop{};
     if (!weighted.length) CK(cudaGetDeviceProperties(&prop,index));
     const bool wide_radix5=is_laptop_4060(prop.major,prop.minor,prop.multiProcessorCount,prop.name);
@@ -2209,20 +2209,13 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
         return normal;
     };
     selected.ntt.length=fallback(exponents.at(0));
-    pt::Profile db;
-    try { db=load(base.tune_file); }
-    catch (const std::exception& e) {
-        ecm_ts_fprintf(stderr,"P-1 tune read: %s\n",e.what());
-        return selected;
-    }
-    if (db.pm1_stage1.empty()) return selected;
-    const auto device=device_info(index,base.memory_mib);
+    if (!device) return selected;
     std::vector<Fields> rows;
-    for (auto& row:db.pm1_stage1) {
+    for (const auto& row:db.pm1_stage1) {
         const auto& condition=db.conditions.at(uint(row,"condition"));
-        if (pt::optional_uint(row,"pm1_type",1)==base.type_pm1 && pt::tested_fine(row) && uint(row,"batch")<=weighted.max_batch &&
-            uint(row,"peak_bytes")<=device.budget && condition.count("uuid_hex") &&
-            pt::text(condition,"uuid_hex")==device.uuid) rows.push_back(std::move(row));
+        if (pt::optional_uint(row,"pm1_type",1)==weighted.type_pm1 && pt::tested_fine(row) && uint(row,"batch")<=weighted.max_batch &&
+            uint(row,"peak_bytes")<=device->budget && condition.count("uuid_hex") &&
+            pt::text(condition,"uuid_hex")==device->uuid) rows.push_back(row);
     }
     if (rows.empty()) return selected;
     std::map<unsigned,BatchRate> rates;
@@ -2275,7 +2268,7 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
         if (cached->rate<=rates[batch].rate) continue;
         rates[batch]={cached->rate,unsigned(uint(row,"repeats"))};
         auto& plan=plans.insert_or_assign(batch,BatchShape{cached->options,unsigned(uint(row,"max_exp"))}).first->second;
-        plan.ntt.bpw=base.bpw;
+        plan.ntt.bpw=weighted.bpw;
         // Legacy single-bit rows still provide the launch shape and batch.
         // Use the grouped default until this shape has been measured on the
         // scaled-carry path, unless the user explicitly fixed the window.
@@ -2287,11 +2280,12 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     unsigned batch=0;
     const auto full=rates.find(selected.available);
     if (full!=rates.end() && selected.available>1) {
-        if (full->second.rate>=peak*base.batch_target_percent/100.) batch=selected.available;
+        if (full->second.rate>=peak*weighted.batch_target_percent/100.) batch=selected.available;
     }
-    if (!batch) batch=recommended_batch(rates,base.batch_target_percent);
+    if (!batch) batch=recommended_batch(rates,weighted.batch_target_percent);
     if (batch) {
         selected.batch=batch;
+        measured_rate=rates.at(batch).rate;
         selected.ntt=plans.at(batch).ntt;
     }
     if (selected.batch>1) {
@@ -2304,6 +2298,48 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
         };
     }
     return selected;
+}
+} // namespace
+
+Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents, const Stage1NttOptions& base,
+                             bool select_tuned_type) {
+    const auto weighted=pm1_options(base);
+    if (base.type_pm1==pm1_goldilocks_m61) {
+        Pm1BatchPlan selected{1,1,weighted,{}};
+        selected.ntt.length=pm1_crt_length(exponents.front(),base);
+        return selected;
+    }
+    pt::Profile db;
+    try { db=load(base.tune_file); }
+    catch (const std::exception& e) { ecm_ts_fprintf(stderr,"P-1 tune read: %s\n",e.what()); }
+    std::optional<Device> device;
+    if (!db.pm1_stage1.empty()) device=device_info(index,base.memory_mib);
+    const auto prpll=[&](double minimum_rate) -> std::optional<Pm1BatchPlan> {
+        if (device) return tuned_pm1_prpll_batch(*device,exponents,weighted,db,select_tuned_type,minimum_rate);
+        return {};
+    };
+    if (is_pm1_prpll(base.type_pm1)) {
+        if (auto tuned=prpll(0)) return std::move(*tuned);
+        const auto plan=pm1_prpll_plan(index,exponents.front(),weighted);
+        Pm1BatchPlan selected{1,1,weighted,{}};
+        selected.ntt.length=plan.length;
+        selected.ntt.prpll_fft=plan.fft;
+        selected.ntt.prpll_uses=plan.uses;
+        selected.ntt.prpll_plan=plan.id;
+        return selected;
+    }
+    double goldilocks_rate=0;
+    Pm1BatchPlan goldilocks;
+    try {
+        goldilocks=select_pm1_goldilocks_batch(index,exponents,weighted,db,device ? &*device : nullptr,goldilocks_rate);
+    } catch (const std::invalid_argument&) {
+        if (select_tuned_type)
+            if (auto tuned=prpll(0)) return std::move(*tuned);
+        throw;
+    }
+    if (select_tuned_type)
+        if (auto tuned=prpll(goldilocks_rate)) return std::move(*tuned);
+    return goldilocks;
 }
 
 namespace {

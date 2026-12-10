@@ -43,22 +43,25 @@ def configured(root, name, device, p, b1, backend):
 
 
 def check_prpll_batches(exe, root, device):
-    b1, length = 64, 131072
-    p = 22 * length - 1
-    exponents = (1310723, 1310741, 1310759)
+    b1 = 64
     uuid = subprocess.check_output(["nvidia-smi", "-i", str(device), "--query-gpu=uuid",
                                     "--format=csv,noheader"], text=True).strip().removeprefix("GPU-").replace("-", "")
     for backend in (71, 74):
+        length = 131072 if backend == 71 else 262144
+        size = f"{length // 1024}K"
+        p = 22 * length - 1
+        # The forced 256K measurement can use 128K at the reference width. The production tasks need 256K.
+        exponents = (1310723, 1310741, 1310759) if backend == 71 else (8650027, 8650039, 8650051)
         case, _, profile = configured(root, f"batch-{backend}", device, p, b1, backend)
         config = case / "ecm.toml"
         config.write_text(config.read_text().replace("ntt_length=0", f"ntt_length={length}")
                           + "\n[worker.1]\nntt_max_batch_pm1=3\n")
         # Start with a format-26 recipe to exercise upgrading a single-task profile.
-        row = dict(condition=0, ntt_type=backend, pm1_type=backend, length="128K",
-                   reference_bits=p, max_exp=4456448 if backend==71 else 6699090,
+        row = dict(condition=0, ntt_type=backend, pm1_type=backend, length=size,
+                   reference_bits=p, max_exp=4456448 if backend==71 else 13398180,
                    batch=1, b1=b1, prpll_build_kernel="fixture", graph_bits=4, l2_persist=0,
                    iter_per_s=1, peak_bytes=64*1024*1024, prpll_uses="INPLACE=1",
-                   fft=f"{1 if backend==71 else 4}:256:1:256:202", benchmark_kind="prpll-native-use-v3")
+                   fft=f"{1 if backend==71 else 4}:256:{length // 131072}:256:202", benchmark_kind="prpll-native-use-v3")
 
         def write_profile(version, matrix):
             cells = "".join(f"    {json.dumps(values)},\n" for values in matrix)
@@ -69,7 +72,7 @@ def check_prpll_batches(exe, root, device):
         write_profile(26, [list(row), list(row.values())])
         for grid in ("1-3", "3"):
             result = subprocess.run([exe, "--config", config, "-tune",
-                f"pm1,type={backend},length=128K,batch={grid},time=0.05,repeat=1:1", str(b1)],
+                f"pm1,type={backend},length={size},batch={grid},time=0.05,repeat=1:1", str(b1)],
                 cwd=case, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
             log = result.stdout.decode(errors="replace")
             (case / f"tune-{grid}.log").write_text(log, encoding="utf-8")
@@ -89,6 +92,8 @@ def check_prpll_batches(exe, root, device):
             cells[columns.index("iter_per_s")] = 100*batch
             cells[columns.index("median_ms")] = 10*record["timed_steps"]
         write_profile(27, [columns, *rows])
+        config.write_text(config.read_text().replace(f"ntt_type_pm1={backend}\n", "")
+                          .replace(f"ntt_length={length}\n", ""))
         lines = [f"Pminus1=1,2,{q},-1,{b1},{2*b1}" for q in exponents]
         (case / "worktodo.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
         log = run(exe, case)
@@ -100,7 +105,10 @@ def check_prpll_batches(exe, root, device):
         assert set((case / "prime95/worktodo.add").read_text().splitlines()) == set(lines)
         for q, line in zip(exponents, lines, strict=True):
             ref, ref_line = setup(root, f"exact-{backend}-{q}", device, q, b1, 1)
-            run(exe, ref)
+            ref_config = ref / "ecm.toml"
+            ref_config.write_text(ref_config.read_text().replace('tune_file=""', f'tune_file={json.dumps(profile.as_posix())}'))
+            ref_log = run(exe, ref)
+            assert "shape=1:" in ref_log and "pm1_stage1_prpll_selection" not in ref_log, ref_log
             name = prime95_name(q)
             saved = (case / "prime95" / name).read_bytes()
             assert saved == (case / "pm1" / f"M{q}-B1-{b1}" / name).read_bytes()

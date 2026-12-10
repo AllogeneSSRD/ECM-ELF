@@ -3,7 +3,7 @@
 ## 配置入口
 
 - 日常运行设定资源预算。用 `ntt_max_batch` 限制并行量，P−1 可用 `ntt_max_batch_pm1` 单独覆盖。`ntt_batch_target_percent` 定义达标吞吐比例，`ntt_memory_mib` 限制显存。多 GPU 可在 `[worker.N]` 分别设置。
-- 复现实验时固定约束。ECM 可用 `ntt_convolution` 限定卷积，P−1 由 `ntt_type_pm1` 选择生产后端。`ntt_length` 以点计，`ntt_bits_per_word` 在线性卷积中指定 digit 位宽，在加权卷积中限制最大 digit 位宽。长度和位宽均须通过各后端对当前指数的检查。
+- 复现实验时固定约束。ECM 可用 `ntt_convolution` 限定卷积，P−1 可用 `ntt_type_pm1` 固定生产后端。`ntt_length` 以点计，`ntt_bits_per_word` 在线性卷积中指定 digit 位宽，在加权卷积中限制最大 digit 位宽。长度和位宽均须通过各后端对当前指数的检查。
 - CUDA Edwards 可用 `ntt_convolution = "13"` 选择 KoalaBear + Teddy Bear 线性 CRT，或用 `"20"` 选择普通双素数加权 CRT。`auto` 可比较 Goldilocks 与满足系数界和内存预算的 CRT 计划。 [CRT 长度与最大指数](../architecture/NTT.md#crt-长度与最大指数)
 - 比较内核布局时，`ntt_profile=0` 允许自动选型。`1` 和 `2` 分别采用至多 12 层和 10 层的 tile 默认值。显式 `ntt_tile`、`ntt_outer_radix_limit`、`ntt_window_bits` 和 `ntt_warp_tail` 可固定对应维度。tile 和 outer 按 radix-2 层数计，窗口按每次 Graph 的迭代位数计。
 - `[shared] tune_file` 指向实测缓存。通过 `-tune` 生成结果，生产按设备、任务、约束和预算复用。选择结果从日志核对，完整分派值可用 `--ntt-diagnostics` 查看。
@@ -68,7 +68,7 @@ Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31
 
 `LOADS` 从个位到万位依次编码 FFT 主数据、进位中转、频繁复用的三角表、少量复用的三角表和仅使用一次的三角表。`STORES` 的个位和十位分别编码 FFT 主数据和进位中转。以 `LOADS=30040` 为例，`load0` 到 `load5` 编译为 `30040` 到 `30045`，保留三角表和进位中转的设置。Edwards 的零列组可以在组内融合进位，进位中转读写的专用扫描轴目前用于 P−1。 [PRPLL 编码](../../third_party/prpll/src/cl/base.cl#L907)
 
-`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。`prpll_build_kernel` 标识本次测量指数的缓存产物。含多任务 PRPLL 记录的调优文件使用格式 27，`ntt_type` 继续用整数。生产在同设备、同 FFT 长度类别和可用显存范围内使用最接近当前指数的测量，并按 `ntt_batch_target_percent` 选择达到门槛的最小批量。无适用多任务记录时使用单任务。每个指数单独核对配方范围并生成权重和调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/tune.cpp)
+`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。`prpll_build_kernel` 标识本次测量指数的缓存产物。含多任务 PRPLL 记录的调优文件使用格式 27，`ntt_type` 继续用整数。省略 `ntt_type_pm1` 时，生产比较当前 GPU 上适用的加权 Goldilocks、71 和 74 测量，并在缺少适用测量时使用加权 Goldilocks。PRPLL 以各批量最接近当前指数的兼容测量估算吞吐，再按 `ntt_batch_target_percent` 选择达到门槛的最小批量。固定长度的测量可跨参考指数复用，逐任务检查调优记录的容量、FFT 配方和显存，生成各自的权重与调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/tune.cpp)
 
 ### 采样和生产选型
 

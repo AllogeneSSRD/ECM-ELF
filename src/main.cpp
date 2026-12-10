@@ -1066,7 +1066,8 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             auto tasks = ecm_pm1::batch_prefix(worktodo_path, source_line, std::move(task), options.execution.ntt);
             std::vector<unsigned> exponents;
             for (const auto& lane : tasks) exponents.push_back(lane.p);
-            auto plan = ecm_mersenne_ntt::select_pm1_batch(opt.execution.device_index, exponents, options.execution.ntt);
+            auto plan = ecm_mersenne_ntt::select_pm1_batch(opt.execution.device_index, exponents, options.execution.ntt,
+                                                           !cfg.config_keys.count("ntt_type_pm1"));
             const auto initial = std::min(plan.batch, plan.available);
             tasks.resize(plan.batch);
             options.execution.ntt = plan.ntt;

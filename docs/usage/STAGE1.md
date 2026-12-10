@@ -14,7 +14,7 @@ Pminus1=1,2,400381,-1,500,1000
 
 连续的 `Pminus1` 可按相同 NTT 长度并发执行，任务独立交接后从队列补位。用 `ecm_cuda -tune "pm1,exp=400381,batch=1-4"` 测量本机的批量和执行形状。批量选择、补位规则、计时口径和矩阵字段见 [P−1 Stage1 调优](TUNE.md#pm1-stage1-tune)。
 
-`ntt_type_pm1 = 1` 使用默认的加权 Goldilocks，`0` 使用线性 Goldilocks，支持与本地线性 NTT 相同的长度和系数界。设置 `ntt_type_pm1 = 12` 可启用 Goldilocks + M61 CRT。类型 12 的范围为 128–20,971,520 位，支持 2 的幂和三平面长度，按精确系数界选择最短长度。它使用单任务 worker 和最多 4 位的 Graph，沿用相同的 Gerbicz 检查点、B1 扩展和交接流程。[布局与调优](TUNE.md#pm1-stage1-tune)
+省略 `ntt_type_pm1` 时，生产 worker 从适用的调优记录选择后端，加权 Goldilocks 作为缺省路径。显式设置 `ntt_type_pm1 = 1` 固定加权 Goldilocks，`0` 固定线性 Goldilocks，支持与本地线性 NTT 相同的长度和系数界。设置 `ntt_type_pm1 = 12` 可启用 Goldilocks + M61 CRT。类型 12 的范围为 128–20,971,520 位，支持 2 的幂和三平面长度，按精确系数界选择最短长度。它使用单任务 worker 和最多 4 位的 Graph，沿用相同的 Gerbicz 检查点、B1 扩展和交接流程。[布局与调优](TUNE.md#pm1-stage1-tune)
 
 可选的 CUDA 后端 `ntt_type_pm1 = 71` 和 `74` 分别使用内建 PRPLL FFT3161、FFT323161。Worker 从当前指数和已测配方生成计划，缓存缺失时在进程内编译 CUDA 内核并生成常量表。类型 71 使用保守 CRT 容量界。类型 74 使用 PRPLL 指数上限并检查 FP32 恢复的商和舍入残差。数值超限或反复 Gerbicz 失败时，该任务从最后一个已校验点切换到 Goldilocks。同一计划配方可用于符合容量界的不同指数，按兼容调优记录并发并补位。每条流独立携带余数、进位保护标志和检查点。 [调优方式](TUNE.md#pm1-stage1-tune)
 
