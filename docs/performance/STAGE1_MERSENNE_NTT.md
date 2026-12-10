@@ -22,6 +22,18 @@ AMD NPU 上另有独立的 512 位 PARAM3 SIMD CIOS 原型，按完整 Stage1 �
 
 这些是 P−1 单任务的结果。ECM 每个标量列有多次不同坐标的平方和通用乘法，其设备吞吐需单独测量。[GPU0 初筛](../../data/experiments/pm1_prpll_crossover_0793/boundary-wide-gpu0.log) · [GPU1 初筛](../../data/experiments/pm1_prpll_crossover_0793/boundary-wide-gpu1.log) · [稳态原始数据和断点](../../data/experiments/pm1_prpll_crossover_0793/steady/)
 
+## PRPLL P−1 生产队列并行
+
+RTX 4070 Ti，驱动 610.88，CUDA 0.85.19（DLL SHA-256 前缀 `97ffe992d8d2`）。Type 74 固定 384K、Graph4、L2 持久化，六个指数为 19561309、19561343、19561351、19561361、19561363 和 19561369。每任务 B1=B2=8192，共推进 11,822 位。缓存预热后每档运行三个交错的独立进程，墙钟从进程启动到队列清空，含 Gerbicz、存档、GCD、补位和队列收尾。六个指数的 Prime95 存档跨三档九次运行逐字节一致，所有末点 `errors=0`。[二进制与输入](../../data/experiments/pm1-prpll-production-batch-08519/production/identity.json) · [逐次计时和哈希](../../data/experiments/pm1-prpll-production-batch-08519/production/results.json)
+
+- Batch 1 为 2,097 已校验 iter/s，整队 33.83 秒，活跃板功耗 88.6 W（92 点）。
+- Batch 3 为 4,774 已校验 iter/s，整队 14.86 秒，活跃板功耗 190.8 W（61 点）。吞吐较 batch 1 高 127.67%。
+- Batch 4 为 4,958 已校验 iter/s，整队 14.31 秒，活跃板功耗 173.0 W（61 点）。吞吐较 batch 1 高 136.43%。
+
+功耗为每 250 ms 采样中 GPU 利用率至少 50% 的中位数，三档的 SM 时钟中位数均为 2610 MHz。Batch 3 达到 batch 4 整队中位吞吐的 96.29%，两档三次样本范围重叠。初始配方的设备调优以 batch 3 为峰值，达到 20,870 iter/s。生产日志中最后一次验证到完成通知的单任务间隔中位数为 4–5 秒，覆盖最终存档和 GCD。当前端到端数据对应这个短队列。长 B1 的稳态收益待复测。[计时和功耗汇总](../../data/experiments/pm1-prpll-production-batch-08519/production/summary.json) · [设备调优日志](../../data/experiments/pm1-prpll-production-batch-08519/production/tune/tune.log)
+
+同一设备和构建固定 M19561309、B1=8192、batch 3、FFT `4:256:3:256:202` 和 Graph4。五种寄存器配方分别比较 L2 开关，计划预热后各取三轮交错调优，每轮五组聚合 CUDA 事件计时，组目标为 100 ms，开启 L2 时各轮的组时长中位数为 35.8–95.8 ms。L2 开启时，基线 `INPLACE=1` 为 20,891 iter/s，三项分别调整时为 20,897、20,979、20,989 iter/s。联合设置 `REGMI61=40, REGMO61=40, REGCF323161=8` 后为 21,557 iter/s（+3.19%）。三轮联合组的最小值 21,414 高于基线最大值 20,983 iter/s。计时覆盖设备推进。生产另用联合配方完成 M19561309、M19561343、M19561351，三份 Prime95 存档与单任务基线相同。这组未采集连续板功耗。[逐次样本](../../data/experiments/pm1-prpll-production-batch-08519/use-ab/samples.json) · [获选调优文件](../../data/experiments/pm1-prpll-production-batch-08519/use-ab/production-tune.toml) · [生产队列日志](../../data/experiments/pm1-prpll-production-batch-08519/use-ab/production-queue/run.log)
+
 ## Edwards PRPLL FFT3161
 
 RTX 4060 Laptop GPU1、驱动 610.88，CUDA 开发构建 0.79.4（SHA-256 前缀 `4a257820d6e7ca24e`）。M5000011 固定 sigma=26、NAF w6、B1=8192、一条曲线。按 Goldilocks、71、71、Goldilocks 的顺序运行四个冷进程，两种后端均用 256K。CUDA event 计 11,800 个生产 NAF 列，计入符号加点，排除曲线构造、字典、回读和发布。四次存档中的结果一致。

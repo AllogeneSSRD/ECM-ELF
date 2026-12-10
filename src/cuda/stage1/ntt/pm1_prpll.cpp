@@ -68,6 +68,7 @@ class PrpllLane {
     std::map<std::pair<Slot,Slot>,std::unique_ptr<ecm_prpll::Graph>> products;
     std::array<std::unique_ptr<ecm_prpll::Graph>,SlotCount> loads,reads;
     std::map<unsigned,std::unique_ptr<ecm_prpll::Graph>> iterations;
+    std::unique_ptr<int64_t,decltype(&cuMemFreeHost)> transfer{nullptr,&cuMemFreeHost};
     const bool graph_iterations;
 
     using Phase = ecm_prpll::Phase;
@@ -82,7 +83,8 @@ class PrpllLane {
 
 public:
     PrpllLane(int device, const PrpllCandidate& candidate, const ecm_stage1::Stage1NttOptions& options)
-        : plan(gpu,candidate.directory,device,true,true,options.prpll_l2), graph_iterations(options.window!=0) {
+        : plan(gpu,candidate.directory,device,true,true,options.prpll_l2,std::shared_ptr<ecm_prpll::PlanAssets>{},
+               std::max(1u,options.max_batch)), graph_iterations(options.window!=0) {
         if (plan.type!=candidate.type || plan.geometry.p!=candidate.p || !plan.current.address || !plan.right.address)
             throw std::runtime_error("PRPLL plan identity does not match the P-1 task");
         slots[Current] = plan.current.address;
@@ -93,15 +95,18 @@ public:
             gpu.buffers.push_back(b);
             slots[slot] = b.address;
         }
+        void* host = nullptr;
+        ecm_prpll::cuda(cuMemAllocHost(&host,plan.input.bytes+sizeof(uint64_t)+
+                       plan.hybridFlags.size()*sizeof(uint32_t)), "allocate pinned PRPLL residue buffer");
+        transfer.reset(static_cast<int64_t*>(host));
+    }
+
+    ~PrpllLane() {
+        cuStreamSynchronize(gpu.stream);
     }
 
     bool guarded() const { return !plan.hybridFlags.empty(); }
     cudaStream_t stream() const { return reinterpret_cast<cudaStream_t>(gpu.stream); }
-    void reset_tune_cache() const {
-        if (gpu.attribute(CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE))
-            ecm_prpll::cuda(cuCtxResetPersistingL2Cache(),"reset PRPLL L2 before measuring");
-    }
-
     void upload(Slot slot,const std::vector<uint32_t>& value) {
         const auto& g = plan.geometry;
         std::vector<uint8_t> bytes(g.bytes());
@@ -110,8 +115,9 @@ public:
         auto& load = loads[slot];
         if (!load) graph(load,{phase("load")},{{plan.current.address,slots[slot]}});
         ecm_prpll::cuda(cuStreamSynchronize(gpu.stream),"finish PRPLL work before residue upload");
-        ecm_prpll::cuda(cuMemcpyHtoD(plan.input.address,words.data(),plan.input.bytes),"upload PRPLL residue");
-        ecm_prpll::cuda(cuCtxSynchronize(),"finish PRPLL residue upload");
+        std::copy(words.begin(),words.end(),transfer.get());
+        ecm_prpll::cuda(cuMemcpyHtoDAsync(plan.input.address,transfer.get(),plan.input.bytes,gpu.stream),
+                       "upload PRPLL residue");
         gpu.run(*load);
     }
 
@@ -120,13 +126,20 @@ public:
         if (!read) graph(read,{phase("decode")},{{plan.current.address,slots[slot]}});
         ecm_prpll::cuda(cuMemsetD8Async(plan.checksum.address,0,plan.checksum.bytes,gpu.stream),"reset PRPLL checksum");
         gpu.run(*read);
+        auto* checksum = transfer.get()+plan.geometry.n;
+        auto* flags = reinterpret_cast<uint32_t*>(checksum+1);
+        const auto fetch = [&](void* dest,CUdeviceptr source,size_t bytes) {
+            ecm_prpll::cuda(cuMemcpyDtoHAsync(dest,source,bytes,gpu.stream),"read PRPLL residue or check");
+        };
+        fetch(transfer.get(),plan.input.address,plan.input.bytes);
+        fetch(checksum,plan.checksum.address,sizeof(*checksum));
+        for (size_t i=0;i<plan.hybridFlags.size();++i)
+            fetch(flags+i,plan.hybridFlags[i],sizeof(*flags));
         ecm_prpll::cuda(cuStreamSynchronize(gpu.stream),"finish PRPLL residue decode");
-        plan.checkHybrid();
-        std::vector<int64_t> words(plan.geometry.n);
-        uint64_t checksum{};
-        ecm_prpll::cuda(cuMemcpyDtoH(words.data(),plan.input.address,plan.input.bytes),"read PRPLL words");
-        ecm_prpll::cuda(cuMemcpyDtoH(&checksum,plan.checksum.address,sizeof(checksum)),"read PRPLL checksum");
-        if (std::accumulate(words.begin(),words.end(),uint64_t{})!=checksum)
+        if (std::any_of(flags,flags+plan.hybridFlags.size(),[](uint32_t flag) { return flag!=0; }))
+            throw ecm_prpll::HybridRejected();
+        std::vector<int64_t> words(transfer.get(),checksum);
+        if (std::accumulate(words.begin(),words.end(),uint64_t{})!=uint64_t(*checksum))
             throw std::runtime_error("PRPLL residue checksum mismatch");
         const auto limit = int64_t{1} << (plan.geometry.maxWordBits()+1);
         if (std::any_of(words.begin(),words.end(),[=](int64_t word) { return word < -limit || word > limit; }))
@@ -195,7 +208,7 @@ std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage
 }
 
 Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& options,Plan& plan,
-                    const Pm1Probe& probe) {
+                    const Pm1Probe& probe,unsigned lane_index) {
     const auto info = pm1_prpll_plan(device,p,options);
     plan = {};
     plan.pm1_type = info.type;
@@ -211,9 +224,8 @@ Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& op
     if (!probe) return result;
 
     PrpllLane lane(device,info,options);
-    lane.reset_tune_cache();
     std::vector<uint32_t> residue((p+31)/32);
-    uint32_t word=0x85ebca6bu;
+    uint32_t word=0x85ebca6bu ^ (0x9e3779b9u*lane_index);
     for (auto& limb : residue) {
         word^=word<<13; word^=word>>17; word^=word<<5;
         limb=word;

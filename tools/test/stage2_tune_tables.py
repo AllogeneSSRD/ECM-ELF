@@ -11,8 +11,8 @@ def ntt_matrix_lengths(matrix):
 
 
 def summaries(document, kind='sample'):
-    if document.get('profile',{}).get('format') not in range(8,27):
-        raise ValueError('This reader requires portable profile format 8–26')
+    if document.get('profile',{}).get('format') not in range(8,28):
+        raise ValueError('This reader requires portable profile format 8–27')
     result=[]
     tables=document.get({'sample':'width','ntt':'ntt','parallel':'stage2_parallel'}[kind],{})
     for key, table in ([(None,tables)] if 'matrix' in tables else tables.items()):

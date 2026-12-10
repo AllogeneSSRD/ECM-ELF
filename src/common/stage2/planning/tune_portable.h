@@ -33,8 +33,9 @@ inline constexpr unsigned length_unit_format=21;
 inline constexpr unsigned stage1_probe_format=24;
 inline constexpr unsigned stage1_param_probe_format=25;
 inline constexpr unsigned numeric_ntt_type_format=26;
+inline constexpr unsigned pm1_prpll_batch_format=27;
 inline constexpr Word length_k=1024;
-inline bool supported_format(Word value){return value>=8 && value<=numeric_ntt_type_format;}
+inline bool supported_format(Word value){return value>=8 && value<=pm1_prpll_batch_format;}
 inline constexpr const char *matrix_column_order[]={
 #define ECM_STAGE2_TUNE_COLUMN(name) #name,
 #define ECM_STAGE2_TUNE_NTT_COLUMN(name)
@@ -993,16 +994,24 @@ struct Profile {
             validate_provenance(sample);
             const auto bits=uint(sample,"reference_bits"), cap=uint(sample,"max_exp");
             const auto bound=uint(sample,"b1"), peak=uint(sample,"peak_bytes");
+            const auto batch=uint(sample,"batch");
             if (bits<ecm_stage1::stage1_ntt_min_exponent || bits>cap || cap>ecm_stage1::pm1_ntt_max_exponent ||
                 uint(sample,"length")>ecm_stage1::pm1_ntt_max_length ||
                 !ecm_stage1::pm1_prpll_supported_length(unsigned(uint(sample,"length"))) ||
-                uint(sample,"batch")!=1 || uint(sample,"graph_bits")>4 || uint(sample,"l2_persist")>1 ||
+                !batch || batch>ecm_stage1::stage1_ntt_max_curves || uint(sample,"graph_bits")>4 || uint(sample,"l2_persist")>1 ||
                 bound<2 || bound>5000000000ull || !peak || text(sample,"prpll_build_kernel").empty() ||
                 !(real(sample,"iter_per_s")>0))
                 throw std::runtime_error("invalid PRPLL P-1 tune row");
+            if (batch>1 || sample.count("timed_steps")) {
+                const auto steps=uint(sample,"timed_steps"), repeats=uint(sample,"repeats");
+                const auto ms=real(sample,"median_ms");
+                if (!steps || !repeats || repeats>ecm_stage1::ntt_max_repeats || !(ms>0) ||
+                    std::abs(real(sample,"iter_per_s")*ms/(1000.*batch*steps)-1)>1e-8)
+                    throw std::runtime_error("invalid PRPLL P-1 batch timing");
+            }
             for (auto& old:pm1_stage1) {
                 if (optional_uint(old,"pm1_type",1)==type && uint(old,"condition")==uint(sample,"condition") &&
-                    uint(old,"reference_bits")==bits && uint(old,"length")==uint(sample,"length")) {
+                    uint(old,"reference_bits")==bits && uint(old,"length")==uint(sample,"length") && uint(old,"batch")==batch) {
                     old=std::move(sample);
                     return old;
                 }
@@ -1435,7 +1444,10 @@ struct Profile {
             return optional_uint(row,"montgomery_param")!=0;
         });
         const bool numeric_types = !stage1_ntt.empty() || !edwards_prpll.empty() || !pm1_stage1.empty();
-        out<<"[profile]\nformat = "<<(numeric_types ? numeric_ntt_type_format : parameterized ? stage1_param_probe_format :
+        const bool prpll_batch=std::any_of(pm1_stage1.begin(),pm1_stage1.end(),[](const Fields& row) {
+            return row.count("prpll_build_kernel") && uint(row,"batch")>1;
+        });
+        out<<"[profile]\nformat = "<<(prpll_batch ? pm1_prpll_batch_format : numeric_types ? numeric_ntt_type_format : parameterized ? stage1_param_probe_format :
             !stage1_probes.empty() ? stage1_probe_format : scaled_length ? length_unit_format : !ntt.empty() ? format :
             samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';

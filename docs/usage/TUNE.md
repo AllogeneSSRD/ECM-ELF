@@ -44,7 +44,7 @@ type20 在同长度的原四路融合上限以上可继续精调 `CRT_DOUBLE_SHA
 
 Type 20 的已选档在批量至少为 2 时还比较 `CRT_DUAL_STREAM=1`。双流获选后再比较 `CRT_DUAL_STREAM_ASYNC=1`，启用时两组仅在检查点、暂停和最终回读时汇合。省略异步字段时逐窗汇合，省略双流字段时使用单流。 [双流 uses](../performance/tune_NTt_uses.md#crt_dual_stream)
 
-CRT 类型分别记录为 `stage1_crt13`、`stage1_crt20` 和 `stage1_crt21`。生产按设备、NAF 窗口、实际批量和配置约束匹配。当前指数在记录的 `max_exp` 以内时，按当前指数重建执行形状，并核对融合方式、`uses`、显存与 NAF 字典预算。`reference_bits` 和 `b1` 记录测量来源。自动选窗、拆批和执行方案按兼容记录的吞吐选型。队列自动选窗时会比较当前批量上限以内的 CRT 子批量，再由拆批调度按所选窗口的记录和吞吐阈值决定实际批量。固定批量自动选窗时使用该批量的记录。配置 `auto` 时，CRT 和 Goldilocks 可跨 B1、跨指数比较 NAF 采样吞吐。开启 `[stage2] tune_runtime_enabled` 且缺少匹配记录时，type13 和 type20 短测比较最短合法长度下的分离与四路融合，必要时加测首个更长的融合长度。type20 的最快缓存方案为分离时，如果同长度四路融合满足当前门槛且缺少可用记录，生产会沿用分离方案的 Graph 和调度配置补测四路融合，保存测量并按吞吐选型。从检查点恢复时使用已编码的 NAF。type21 在符合门槛时才与最快的 type20 方案比较，type20 缺失的对照形状会补测。读取旧记录时也按当前指数、长度及 digit 上限检查门槛。NAF 窗口冷启动使用 6。`stage1_ntt_selection` 给出生产选择的来源、类型、长度和融合标志，`--ntt-diagnostics` 可核对实际 `dataflow`。 [选型与记录匹配](../../src/cuda/stage1/ntt/tune.cpp)
+CRT 的 `ntt_type` 分别记录为整数 `13`、`20` 和 `21`。生产按设备、NAF 窗口、实际批量和配置约束匹配。当前指数在记录的 `max_exp` 以内时，按当前指数重建执行形状，并核对融合方式、`uses`、显存与 NAF 字典预算。`reference_bits` 和 `b1` 记录测量来源。自动选窗、拆批和执行方案按兼容记录的吞吐选型。队列自动选窗时会比较当前批量上限以内的 CRT 子批量，再由拆批调度按所选窗口的记录和吞吐阈值决定实际批量。固定批量自动选窗时使用该批量的记录。配置 `auto` 时，CRT 和 Goldilocks 可跨 B1、跨指数比较 NAF 采样吞吐。开启 `[stage2] tune_runtime_enabled` 且缺少匹配记录时，type13 和 type20 短测比较最短合法长度下的分离与四路融合，必要时加测首个更长的融合长度。type20 的最快缓存方案为分离时，如果同长度四路融合满足当前门槛且缺少可用记录，生产会沿用分离方案的 Graph 和调度配置补测四路融合，保存测量并按吞吐选型。从检查点恢复时使用已编码的 NAF。type21 在符合门槛时才与最快的 type20 方案比较，type20 缺失的对照形状会补测。读取旧记录时也按当前指数、长度及 digit 上限检查门槛。NAF 窗口冷启动使用 6。`stage1_ntt_selection` 给出生产选择的来源、类型、长度和融合标志，`--ntt-diagnostics` 可核对实际 `dataflow`。 [选型与记录匹配](../../src/cuda/stage1/ntt/tune.cpp)
 
 <a id="pm1-stage1-tune"></a>
 
@@ -52,13 +52,13 @@ CRT 类型分别记录为 `stage1_crt13`、`stage1_crt20` 和 `stage1_crt21`。�
 
 `ecm_cuda -tune "pm1,length=2560,batch=1-4,time=1,repeat=2:5" 4096` 实测 P−1 的 NTT，将结果写入共享 `tune_file` 的 `[pm1.stage1]` 矩阵。也可写 `pm1,ntt`。支持下文的 `exp`、`length`、`batch`、`time`、`repeat`、`find` 和 `force`。省略 B1 时取 128。显式批量范围测试其中的每个批量，自动搜索先测试按倍数递增的批量及显存上限，`find` 在已测峰值附近补测较小批量。
 
-调优默认比较 0（线性 Goldilocks）、1（加权 Goldilocks）、71（PRPLL FFT3161）和 74（带数值保护的 FFT323161）。同一指数下按长度粗筛 FFT 形状，最快的前 20% 向上取整，至少一项进入精调。使用 `pm1,type=71`、`pm1,type=74` 或将 `ntt_type_pm1` 设置为相应的 PRPLL 类型，可将搜索限定在该后端。PRPLL 以单任务运行，显式长度、位宽和 Graph 设置继续限制选型。
+调优默认比较 0（线性 Goldilocks）、1（加权 Goldilocks）、71（PRPLL FFT3161）和 74（带数值保护的 FFT323161）。同一指数下按长度粗筛 FFT 形状，最快的前 20% 向上取整，至少一项进入精调。使用 `pm1,type=71`、`pm1,type=74` 或将 `ntt_type_pm1` 设置为相应的 PRPLL 类型，可将搜索限定在该后端。PRPLL 各批量分别实测 Graph 和 L2，显式长度、位宽和 Graph 设置继续限制选型。自动批量搜索在 1、2、3、4、6 和 8 附近测量，按显存条件、吞吐回落或用户指定范围收束。可复测相同设备、类型、参考指数、长度和 B1 的已有配方。`force` 重新扫描编译参数。
 
 ```powershell
-.\build_local\stage1\ecm_cuda.exe -tune 'pm1,type=74,exp=19561309,batch=1,time=3,repeat=2:3' 4096
+.\build_local\cuda\bin\ecm.exe -tune 'pm1,type=74,exp=19561309,batch=1-4,time=1,repeat=2:5' 8192
 ```
 
-每个入围形状先比较 Graph 和 L2，随后以 `prpll_use_scan` 逐组列出 `-use` 候选。每行显示候选名、吞吐、设备采样时间和实际编译值。`load0` 到 `load5` 改动 `LOADS` 的 FFT 主数据位，`store0` 到 `store3` 改动 `STORES` 的 FFT 主数据位。三角表按十进制位扫描。P−1 融合进位的中转读写联合扫描 `0/0`、`1/1`、`4/2`。每组固定其他编译值和 Graph、L2，`prpll_use_best` 显示获选值和传给下一组的完整配方，最后复测 Graph 和 L2。相同配方沿用本轮测量，标记 `reused`。构建或算术核验失败的候选标记 `skipped`。
+首次调优或使用 `force` 时，入围形状先比较 Graph 和 L2，再在达到吞吐目标的最小批量上以 `prpll_use_scan` 逐组测试 `-use` 候选。每行显示候选名、吞吐、设备采样时间和实际编译值。`load0` 到 `load5` 改动 `LOADS` 的 FFT 主数据位，`store0` 到 `store3` 改动 `STORES` 的 FFT 主数据位。三角表按十进制位扫描。P−1 融合进位的中转读写联合扫描 `0/0`、`1/1`、`4/2`。每组固定其他编译值和 Graph、L2，`prpll_use_best` 显示获选值和传给下一组的完整配方。最后复测 Graph 和 L2。若编译配方改进，还用该配方复测其他已采样批量，各档保留更快的测量。相同配方沿用本轮测量，标记 `reused`。构建或算术核验失败的候选标记 `skipped`。
 
 Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31`、`CMUL61WHERE` 的三个表位、`MODM31`、`UNROLL_W/H`、`ZEROHACK_W/H` 和 `L1CUDA`。宽度或高度为 256 点时比较对应的 `256RADIX8_W/H`。原地布局 `INPLACE=1–3`、`TILE32/64` 和单流 `TAIL_KERNELS=0–3` 在当前形状上实测，取消共享内存填充的方向另测 `LDSSWIZ_W/H`。FFT323161 加测 `TAIL_TRIGS32` 和 `TABMUL_CHAIN32`。P−1 使用融合进位时还比较 `NTT_WEIGHT_TABLE=0–3` 和 `WMUL=1,2,4`，只接受实际能够运行的配置。
 
@@ -66,7 +66,7 @@ Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31
 
 `LOADS` 从个位到万位依次编码 FFT 主数据、进位中转、频繁复用的三角表、少量复用的三角表和仅使用一次的三角表。`STORES` 的个位和十位分别编码 FFT 主数据和进位中转。以 `LOADS=30040` 为例，`load0` 到 `load5` 编译为 `30040` 到 `30045`，保留三角表和进位中转的设置。Edwards 的零列组可以在组内融合进位，进位中转读写的专用扫描轴目前用于 P−1。 [PRPLL 编码](../../third_party/prpll/src/cl/base.cl#L907)
 
-`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。 `prpll_build_kernel` 标识本次测量的缓存产物。生产按配置的类型和同设备、同指数的记录重建计划，缓存缺失时在 worker 内生成内核、权重表和调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/tune.cpp)
+`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。`prpll_build_kernel` 标识本次测量指数的缓存产物。含多任务 PRPLL 记录的调优文件使用格式 27，`ntt_type` 继续用整数。生产在同设备、同 FFT 长度类别和可用显存范围内使用最接近当前指数的测量，并按 `ntt_batch_target_percent` 选择达到门槛的最小批量。无适用多任务记录时使用单任务。每个指数单独核对配方范围并生成权重和调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/tune.cpp)
 
 ### 采样和生产选型
 
@@ -74,7 +74,7 @@ P−1 的 `exp` 可取 32–20,971,520，`length` 可取至 1,048,576 点。加�
 
 393,216 和 786,432 点的默认形状使用 tile10，将打包与首趟 outer 合并，并将三平面点乘与逆向 tile 合并。调优会和 tile12 对照。显式 tile、profile 和已选中的调优记录可指定其他形状。至少 262,144 点的二次幂路径可融合 pack 与首趟 outer，采用 4096 点 tile 和 warp 尾变换时还会合并普通平方的正逆 tile。有条件的多步 Graph 将中间进位直接交给下一次 pack，并在 Graph 结束时恢复规范余数。[融合范围和实测](../performance/STAGE1_MERSENNE_NTT.md#宽位-p1-局部-ntt-融合)
 
-每个任务在独立 CUDA stream 上推进指数。一个 iter 对应一个指数位。单个 Graph 可以推进多个位，计时仍按位计数。采样位来自 `2p × lcm(1,…,B1)`，长指数均匀抽取最多 512 位。调优先用 GMP 核对所选窗口的最大乘数，再预热各 stream。所有任务就绪后，以同一个 CUDA 事件为起点，到最后一个 stream 完成本组为止。`iter_per_s = 1000 × batch × timed_steps / median_ms`，其中 `timed_steps` 为每个任务每组推进的位数。建图、Gerbicz 校验、GCD 和存档 I/O 均在计时区间外。PRPLL 精测还检查 FP32 保护状态。PRPLL 行按设备、类型、精确指数及长度记录获选 FFT、编译参数、Graph、L2、吞吐和峰值显存。
+每个任务在独立 CUDA stream 上推进指数。一个 iter 对应一个指数位。单个 Graph 可以推进多个位，计时仍按位计数。采样位来自 `2p × lcm(1,…,B1)`，长指数均匀抽取最多 512 位。调优先用 GMP 核对所选窗口的最大乘数，再预热各 stream。所有任务就绪后，以同一个 CUDA 事件为起点，到最后一个 stream 完成本组为止。`iter_per_s = 1000 × batch × timed_steps / median_ms`，其中 `timed_steps` 为每个任务每组推进的位数。建图、Gerbicz 校验、GCD 和存档 I/O 均在计时区间外。PRPLL 精测还检查 FP32 保护状态。PRPLL 行按设备、类型、精确指数、长度和批量记录获选 FFT、编译参数、Graph、L2、吞吐和峰值显存。
 
 混合矩阵采用各行实际字段的并集。某行缺少的字段写作 `""`，读回时按缺省处理。数值 `0` 表示实际取值，例如 `l2_persist=0` 关闭 L2 驻留。旧加权 Goldilocks 行的 `pm1_type` 缺省为 `1`。
 

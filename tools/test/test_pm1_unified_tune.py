@@ -1,5 +1,6 @@
 """Verify the shared P-1 coarse shortlist and PRPLL production dispatch."""
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -11,6 +12,7 @@ import tempfile
 import tomllib
 
 from test_pm1_stage1_crt import endpoint, run, setup
+from test_pm1_stage1_queue import prime95_name
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "bench"))
 from run_prpll_m31m61_probe import parse_uses, use_text
@@ -38,6 +40,70 @@ def configured(root, name, device, p, b1, backend):
     profile = case / "tune.toml"
     cfg.write_text(cfg.read_text().replace('tune_file=""', f'tune_file={json.dumps(profile.as_posix())}'))
     return case, line, profile
+
+
+def check_prpll_batches(exe, root, device):
+    p, b1, length = 1310723, 64, 131072
+    exponents = (p, 1310741, 1310759)
+    uuid = subprocess.check_output(["nvidia-smi", "-i", str(device), "--query-gpu=uuid",
+                                    "--format=csv,noheader"], text=True).strip().removeprefix("GPU-").replace("-", "")
+    for backend in (71, 74):
+        case, _, profile = configured(root, f"batch-{backend}", device, p, b1, backend)
+        config = case / "ecm.toml"
+        config.write_text(config.read_text().replace("ntt_length=0", f"ntt_length={length}")
+                          + "\n[worker.1]\nntt_max_batch_pm1=3\n")
+        # Start with a format-26 recipe to exercise upgrading a single-task profile.
+        row = dict(condition=0, ntt_type=backend, pm1_type=backend, length="128K",
+                   reference_bits=p, max_exp=4456448 if backend==71 else 6699090,
+                   batch=1, b1=b1, prpll_build_kernel="fixture", graph_bits=4, l2_persist=0,
+                   iter_per_s=1, peak_bytes=64*1024*1024, prpll_uses="INPLACE=1",
+                   fft=f"{1 if backend==71 else 4}:256:1:256:202", benchmark_kind="prpll-native-use-v3")
+
+        def write_profile(version, matrix):
+            cells = "".join(f"    {json.dumps(values)},\n" for values in matrix)
+            profile.write_text(f'[profile]\nformat = {version}\nunit = "full_stage2"\n'
+                               f'[condition.0]\nuuid_hex = "{uuid}"\n[pm1.stage1]\n'
+                               f'matrix = [\n{cells}]\n', encoding="utf-8")
+
+        write_profile(26, [list(row), list(row.values())])
+        for grid in ("1-3", "3"):
+            result = subprocess.run([exe, "--config", config, "-tune",
+                f"pm1,type={backend},exp={p},batch={grid},time=0.05,repeat=1:1", str(b1)],
+                cwd=case, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+            log = result.stdout.decode(errors="replace")
+            (case / f"tune-{grid}.log").write_text(log, encoding="utf-8")
+            assert result.returncode == 0 and "pm1_stage1_prpll_recheck:" in log, log
+            doc = tomllib.loads(profile.read_text())
+            assert doc["profile"]["format"] == 27
+            columns, *rows = doc["pm1"]["stage1"]["matrix"]
+            assert {r[columns.index("batch")] for r in rows} == {1, 2, 3}, rows
+
+        # Preserve plans and use fixed rates for a deterministic 95% decision.
+        for cells in rows:
+            record = dict(zip(columns, cells, strict=True))
+            batch = record["batch"]
+            assert record["ntt_type"] == record["pm1_type"] == backend
+            assert math.isclose(record["iter_per_s"], 1000*batch*record["timed_steps"]/record["median_ms"])
+            cells[columns.index("iter_per_s")] = 100*batch
+            cells[columns.index("median_ms")] = 10*record["timed_steps"]
+        write_profile(27, [columns, *rows])
+        lines = [f"Pminus1=1,2,{q},-1,{b1},{2*b1}" for q in exponents]
+        (case / "worktodo.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        log = run(exe, case)
+        assert "batch=3 available=3" in log, log
+        assert re.search(rf"pm1_stage1_ntt: length={length} .*shape={backend}:", log), log
+        verified = re.findall(rf"P-1 verified k=(\d+)/\1 errors=0 M(\d+) B1={b1} lane=[1-3]", log)
+        assert {int(q) for _, q in verified} == set(exponents), log
+        assert not (case / "worktodo.txt").read_text().strip()
+        assert set((case / "prime95/worktodo.add").read_text().splitlines()) == set(lines)
+        for q, line in zip(exponents, lines, strict=True):
+            ref, ref_line = setup(root, f"exact-{backend}-{q}", device, q, b1, 1)
+            run(exe, ref)
+            name = prime95_name(q)
+            saved = (case / "prime95" / name).read_bytes()
+            assert saved == (case / "pm1" / f"M{q}-B1-{b1}" / name).read_bytes()
+            assert hashlib.sha256(saved).hexdigest() == endpoint(ref, q, b1, ref_line)[1], line
+        print(f"Type {backend}: format 27 preserves all batches and three distinct exponents match Goldilocks", flush=True)
 
 
 def check(exe, root, device, screen_exp, prpll_exp):
@@ -243,6 +309,7 @@ if __name__ == "__main__":
                       help="check these lengths instead of the four-backend fixture")
     mode.add_argument("--compile-case", type=length_case, metavar="LENGTH:EXP",
                       help="test fine-only compile plans for a specified PRPLL length and exponent")
+    mode.add_argument("--batch-only", action="store_true", help="check batch tuning and the PRPLL production task pool")
     parser.add_argument("--compile-type", type=int, choices=(71, 74), default=74)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -250,7 +317,9 @@ if __name__ == "__main__":
     print(case, flush=True)
     os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(case / "cache")
     exe = args.exe.resolve(strict=True)
-    if args.length_case:
+    if args.batch_only:
+        check_prpll_batches(exe, case, args.device)
+    elif args.length_case:
         check_lengths(exe, case, args.device, args.length_case)
     elif args.compile_case:
         check_compile_options(exe, case, args.device, *args.compile_case, args.compile_type)
