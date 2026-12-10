@@ -2935,7 +2935,8 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
             if (!grid.length.contains(length) || (base.length && base.length!=length)) continue;
             const auto same_length=[&](const auto& reference) { return reference.second==length; };
             if (std::any_of(reference_lengths.begin(),reference_lengths.end(),same_length)) continue;
-            workloads[std::min(ecm_stage1::pm1_ntt_max_exponent,22*length)];
+            // Use a mixed-width PRPLL workload near 22 bits per word.
+            workloads[std::min(ecm_stage1::pm1_ntt_max_exponent,22*length)-1];
         }
     }
 

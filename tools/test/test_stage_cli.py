@@ -6,6 +6,36 @@ from pathlib import Path
 import subprocess
 
 
+def check_stage1_tune_lengths(run, work, entry):
+    for i, length in enumerate(("393216", "384k", "384K", "384k-768K", "1024-1k")):
+        spec = f"pm1,length={length},type=74,time=5,repeat=1:3"
+        code, _, error = run(work, f"tune-length-{i}",
+                             [entry, "-tune", spec, "--worker", "1", "--bits", "19561309"])
+        assert code != 0 and error.strip() == b"tune conflict: --bits and exp/length", (length, error)
+    invalid = (
+        ("384kb", b"invalid tune length"), ("k", b"invalid tune length"),
+        ("0k", b"out of range: length"), ("1025k", b"out of range: length"),
+        ("18446744073709551616k", b"out of range: length"), ("385k-393216", b"reversed tune range: length"),
+    )
+    for i, (length, reason) in enumerate(invalid):
+        code, _, error = run(work, f"tune-invalid-length-{i}", [entry, "-tune", f"pm1,length={length},type=74"])
+        lines = error.splitlines()
+        assert code != 0 and len(lines) == 3, (length, error)
+        assert lines[0].startswith(b"INPUT[cli] argv[1] key=-tune value=") and length.encode() in lines[0], error
+        assert lines[1].startswith(b"  reason: " + reason) and lines[2].startswith(b"  expected: "), error
+        if reason == b"invalid tune length":
+            assert b"393216" in lines[1] and b"384K" in lines[1], error
+    code, _, error = run(work, "cli-missing-config", [entry, "--config"])
+    assert code != 0 and error.splitlines() == [
+        b"INPUT[cli] argv[1] key=--config value='<missing>'",
+        b"  reason: invalid value",
+        b"  expected: one value after --config",
+    ], error
+    code, _, error = run(work, "cli-newline", [entry, "-tune", "pm1,length=384k\nb,type=74"])
+    assert code != 0 and len(error.splitlines()) == 3, error
+    print("PASS tune length units, bounds, and three-line CLI errors", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True,
@@ -28,6 +58,7 @@ def main():
 
     work = out / "working directory with spaces"
     work.mkdir()
+    check_stage1_tune_lengths(run, work, entry)
     (work / Path(worker).name).write_text("working-directory decoy", encoding="ascii")
     for stage, executable in (("stage1", entry), ("stage2", worker)):
         for flag, check in (("--version", "version"), ("--help", "help"),

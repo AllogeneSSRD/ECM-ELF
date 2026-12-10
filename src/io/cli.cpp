@@ -4,12 +4,14 @@
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/gpu_backend.h"
 #include "ecm/stage1/ntt_length.h"
+#include <charconv>
 #include <cmath>
 #include <cctype>
 #include <cstring>
 #include <iostream>
 #include <limits>
 #include <set>
+#include <string_view>
 
 namespace ecm_stage1_app {
 namespace {
@@ -33,12 +35,21 @@ void parse_tune(std::string spec, ecm_stage1::NttTuneGrid& grid) {
         if ((eq == field.npos && key != "force") || !keys.insert(key).second)
             throw std::invalid_argument("expected unique key=value in tune");
         const auto value = eq == field.npos ? "1" : field.substr(eq + 1);
-        const auto number = [&](const std::string& s, unsigned lo, unsigned hi) {
-            if (s.empty() || s.find_first_not_of("0123456789") != s.npos)
+        const auto number = [&](std::string_view s, unsigned lo, unsigned hi) {
+            const bool scaled_length = key == "length" && !s.empty() && s.back() == 'k';
+            if (scaled_length) s.remove_suffix(1);
+            const unsigned scale = scaled_length ? 1024 : 1;
+            unsigned n = 0;
+            const auto end = s.data() + s.size();
+            const auto parsed = std::from_chars(s.data(), end, n);
+            if (parsed.ec == std::errc::invalid_argument || parsed.ptr != end) {
+                if (key == "length")
+                    throw std::invalid_argument("invalid tune length. Use 393216 points or 384K (K/k = 1024)");
                 throw std::invalid_argument("invalid tune " + key);
-            const auto n = std::stoull(s);
-            if (n < lo || n > hi) throw std::invalid_argument("out of range: " + key);
-            return unsigned(n);
+            }
+            if (parsed.ec == std::errc::result_out_of_range || n > hi / scale || n * scale < lo)
+                throw std::invalid_argument("out of range: " + key + " (" + std::to_string(lo) + ".." + std::to_string(hi) + ")");
+            return n * scale;
         };
         auto range = [&](unsigned lo, unsigned hi) {
             const auto dash = value.find('-');
@@ -193,7 +204,8 @@ GPU execution:
   -tune, --tune       Tune ECM (types 0, 1, 13, 20, 21, 71, 74), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
                        Separate selected ECM types with ':', e.g. type=1:13:20.
                      Options include exp=P or length=L, naf=W (ECM), batch=B, time=N, repeat=A:B, find=N, force.
-                       P,L,W,B accept inclusive min-max. Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).
+                       P,L,W,B accept inclusive min-max. Length accepts points or K/k (384K = 393216 points).
+                       Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).
                        Optional positional B1 defaults to 128. Use --param e --naf-w W for Edwards NAF.
                        Store and reuse measured configurations in the shared TOML tune_file.
   --tune-exact-width  With --tune ntt and --bits P, measure ECM at exactly P bits.
@@ -640,10 +652,15 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                                    key == "--target" ? "--hardware" : key;
             input.explicit_options[canonical] = {argument, key, value};
         } catch (const std::exception& e) {
-            std::cerr << "INPUT[cli] argv[" << argument << "] key=" << key << " value='"
-                      << (value.empty() && argument + 1 == argc ? "<missing>" : value)
-                      << "'; expected " << expected << "; " << e.what()
-                      << ". Correct this argument and retry.\n";
+            const auto single_line = [](std::string text) {
+                for (char& c : text)
+                    if (c == '\r' || c == '\n') c = ' ';
+                return text;
+            };
+            std::cerr << "INPUT[cli] argv[" << argument << "] key=" << single_line(key) << " value='"
+                      << single_line(value.empty() && argument + 1 == argc ? "<missing>" : value) << "'\n"
+                      << "  reason: " << single_line(e.what()) << '\n'
+                      << "  expected: " << single_line(expected) << '\n';
             return 1;
         }
     }

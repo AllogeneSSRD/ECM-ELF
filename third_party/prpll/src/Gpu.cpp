@@ -293,8 +293,11 @@ template<typename F>
 string toLiteral(F value) {
   std::ostringstream ss;
   ss << std::setprecision(numeric_limits<F>::max_digits10) << value;
-  if (sizeof(F) == 4) ss << "f";
   string s = std::move(ss).str();
+  if (sizeof(F) == 4) {
+    if (s.find_first_of(".eE") == string::npos) s += ".0";
+    s += 'f';
+  }
 
   // verify exact roundtrip
   [[maybe_unused]] F back = 0;

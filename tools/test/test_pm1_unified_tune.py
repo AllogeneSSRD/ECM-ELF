@@ -43,8 +43,9 @@ def configured(root, name, device, p, b1, backend):
 
 
 def check_prpll_batches(exe, root, device):
-    p, b1, length = 1310723, 64, 131072
-    exponents = (p, 1310741, 1310759)
+    b1, length = 64, 131072
+    p = 22 * length - 1
+    exponents = (1310723, 1310741, 1310759)
     uuid = subprocess.check_output(["nvidia-smi", "-i", str(device), "--query-gpu=uuid",
                                     "--format=csv,noheader"], text=True).strip().removeprefix("GPU-").replace("-", "")
     for backend in (71, 74):
@@ -68,7 +69,7 @@ def check_prpll_batches(exe, root, device):
         write_profile(26, [list(row), list(row.values())])
         for grid in ("1-3", "3"):
             result = subprocess.run([exe, "--config", config, "-tune",
-                f"pm1,type={backend},exp={p},batch={grid},time=0.05,repeat=1:1", str(b1)],
+                f"pm1,type={backend},length=128K,batch={grid},time=0.05,repeat=1:1", str(b1)],
                 cwd=case, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
             log = result.stdout.decode(errors="replace")
             (case / f"tune-{grid}.log").write_text(log, encoding="utf-8")
@@ -77,6 +78,7 @@ def check_prpll_batches(exe, root, device):
             assert doc["profile"]["format"] == 27
             columns, *rows = doc["pm1"]["stage1"]["matrix"]
             assert {r[columns.index("batch")] for r in rows} == {1, 2, 3}, rows
+            assert {r[columns.index("reference_bits")] for r in rows} == {p}, rows
 
         # Preserve plans and use fixed rates for a deterministic 95% decision.
         for cells in rows:
