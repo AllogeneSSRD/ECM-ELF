@@ -12,15 +12,27 @@ from time import perf_counter_ns
 import aie.iron as iron
 import numpy as np
 from aie.iron import CompileTime, ExternalFunction, In, ObjectFifo, Out, Program, Runtime, Worker
+from aie.dialects.aie import WireBundle
 from aie.iron.device import NPU2Col1
 from aie.utils.config import cxx_header_path
+from aie.utils.trace import TraceConfig
+from aie.utils.trace.events import CoreEvent, PortEvent
 
 
 MODULUS = 12289
-GENERATORS = {12289: 11, 15361: 7, 13313: 3, 18433: 5, 40961: 3, 2013265921: 31}
+GENERATORS = {12289: 11, 15361: 7, 13313: 3, 18433: 5, 40961: 3, 2013265921: 31,
+              65537: 3, 536903681: 7, 1509359617: 7, 1727594497: 11}
 LEGACY_CRT = (12289, 15361, 13313)
-LENGTHS = (256, 512, 1024, 2048, 4096, 8192)
-OPERATIONS = {"forward": 0, "inverse": 1, "convolution": 2}
+LENGTHS = (32, 64, 128, 256, 512, 768, 1024, 2048, 4096, 8192)
+OPERATIONS = {"forward": 0, "inverse": 1, "convolution": 2, "square": 3}
+FUSED_LADDER = "fused_ladder"
+MIXED_PRODUCTS = "mixed_products"
+COPY32 = "copy32"
+MUL32 = "mul32"
+SEGMENT_LADDER = "segment_ladder"
+SEGMENT_COMMON = "segment_common"
+KERNEL_OPERATIONS = {**OPERATIONS, FUSED_LADDER: 4, MIXED_PRODUCTS: 5, COPY32: 6, MUL32: 7,
+                     SEGMENT_LADDER: 8, SEGMENT_COMMON: 9}
 KERNEL = Path(__file__).with_suffix(".cc")
 
 
@@ -36,19 +48,43 @@ def supported_length(length, modulus):
     return (modulus - 1) % length == 0 and length * np.dtype(residue_type(modulus)).itemsize <= 16384
 
 
+def ntt_kernel(entry, operation, length, modulus, lanes, tile_in, tile_out, *,
+               trace=False, dense=False, pfa=False, natural_crt=False, trace_region=0, segment_ntt="standard"):
+    arg_types = [tile_in, tile_out]
+    if operation in (SEGMENT_LADDER, SEGMENT_COMMON):
+        arg_types.append(np.int32)
+    return ExternalFunction(
+        entry, source_file=KERNEL, arg_types=arg_types, include_dirs=[cxx_header_path()],
+        compile_flags=[f"-DNTT_LENGTH={length}", f"-DNTT_OPERATION={KERNEL_OPERATIONS[operation]}",
+                       f"-DNTT_MODULUS={modulus}", f"-DNTT_GENERATOR={GENERATORS[modulus]}",
+                       f"-DNTT_LANES={lanes}", f"-DNTT_ENTRY={entry}", f"-DNTT_TRACE={int(trace)}",
+                       f"-DNTT_DENSE={int(dense)}", *(["-DNTT_GOOD_THOMAS=1"] if pfa else []),
+                       *(["-DNTT_SEGMENT_NATURAL=1"] if natural_crt else []),
+                       *([f"-DNTT_TRACE_REGION={trace_region}"] if trace_region else []),
+                       *(["-DNTT_RADIX4=1"] if "radix4" in segment_ntt else []),
+                       *(["-DNTT_VECTOR_WEIGHT=1"] if "vector-weight" in segment_ntt else []),
+                       *(["-DNTT_DENSE_PLANES=1"] if "-dense" in segment_ntt else []),
+                       *(["-DNTT_SHOUP_ROOTS=1"] if segment_ntt.endswith("-shoup") else [])],
+    )
+
+
 @iron.jit
-def dispatch(source: In, target: Out, *, log_length: CompileTime[int],
+def dispatch(source: In, target: Out, *, length: CompileTime[int],
              operation: CompileTime[str], tiles: CompileTime[int], rounds: CompileTime[int],
-             modulus: CompileTime[int], lanes: CompileTime[int]):
-    block = lanes << log_length
-    input_block = block * (2 if operation == "convolution" else 1)
+             modulus: CompileTime[int], lanes: CompileTime[int],
+             dense: CompileTime[bool] = False,
+             trace_config: CompileTime[TraceConfig | None] = None):
+    block = lanes * length
+    fused = operation == FUSED_LADDER
+    input_block = block * (4 if fused else 2 if operation in ("convolution", MIXED_PRODUCTS, MUL32) else 1)
+    output_block = block * (4 if fused else 1)
     dtype = np.dtype[residue_type(modulus)]
     host_in = np.ndarray[(input_block * tiles * rounds,), dtype]
-    host_out = np.ndarray[(block * tiles * rounds,), dtype]
+    host_out = np.ndarray[(output_block * tiles * rounds,), dtype]
     tile_in = np.ndarray[(input_block,), dtype]
-    tile_out = np.ndarray[(block,), dtype]
+    tile_out = np.ndarray[(output_block,), dtype]
     ingress = ObjectFifo(np.ndarray[(input_block * tiles,), dtype], name="inputs", depth=1)
-    egress = ObjectFifo(np.ndarray[(block * tiles,), dtype], name="outputs", depth=1)
+    egress = ObjectFifo(np.ndarray[(output_block * tiles,), dtype], name="outputs", depth=1)
 
     if tiles == 1:
         inputs, outputs = [ingress], [egress]
@@ -57,15 +93,11 @@ def dispatch(source: In, target: Out, *, log_length: CompileTime[int],
             [i * input_block for i in range(tiles)], depths=[1] * tiles, obj_types=[tile_in] * tiles
         )
         outputs = egress.prod().join(
-            [i * block for i in range(tiles)], depths=[1] * tiles, obj_types=[tile_out] * tiles
+            [i * output_block for i in range(tiles)], depths=[1] * tiles, obj_types=[tile_out] * tiles
         )
 
-    kernel = ExternalFunction(
-        "ntt_prime", source_file=KERNEL, arg_types=[tile_in, tile_out],
-        include_dirs=[cxx_header_path()],
-        compile_flags=[f"-DNTT_LOG_LENGTH={log_length}", f"-DNTT_OPERATION={OPERATIONS[operation]}",
-                       f"-DNTT_MODULUS={modulus}", f"-DNTT_GENERATOR={GENERATORS[modulus]}", f"-DNTT_LANES={lanes}"],
-    )
+    kernel = ntt_kernel("ntt_prime", operation, length, modulus, lanes, tile_in, tile_out,
+                        trace=trace_config is not None, dense=dense)
 
     def compute(inbox, outbox, transform):
         src = inbox.acquire(1)
@@ -82,14 +114,22 @@ def dispatch(source: In, target: Out, *, log_length: CompileTime[int],
         consumer.drain(dst, wait=True)
 
     runtime = Runtime(transfer, [host_in, host_out, ingress.prod(), egress.cons()])
-    return Program(NPU2Col1(), runtime, workers=workers).resolve_program()
+    program = Program(NPU2Col1(), runtime, workers=workers)
+    if trace_config is not None:
+        program.enable_trace(trace_config.trace_size, workers=workers,
+                             coretile_events=[
+                                 CoreEvent.INSTR_EVENT_0, CoreEvent.INSTR_EVENT_1,
+                                 PortEvent(CoreEvent.PORT_RUNNING_0, WireBundle.DMA, 0, True),
+                                 PortEvent(CoreEvent.PORT_RUNNING_1, WireBundle.DMA, 0, False),
+                             ])
+    return program.resolve_program()
 
 
 def make_inputs(operation, batch, length, seed, modulus):
     """Use fixed patterns and deterministic random inputs, kept canonical modulo q."""
     count = 2 if operation == "convolution" else 1
     values = np.random.default_rng(seed).integers(0, modulus, (batch, count, length), dtype=residue_type(modulus))
-    if operation == "convolution":
+    if operation in ("convolution", "square"):
         # Odd rows are zero-padded for linear convolution. Even rows exercise wraparound.
         values[1::2, :, length // 2:] = 0
     if batch >= 4:
@@ -111,15 +151,16 @@ def cpu_reference(operation, values, modulus):
     split = length * (modulus - 1) ** 2 > np.iinfo(np.int64).max
     low = values[:, 0] & 0xffff if split else values[:, 0]
     high = values[:, 0] >> 16 if split else None
-    if operation == "convolution":
+    if operation in ("convolution", "square"):
         def cyclic(a, b):
             row = np.convolve(a, b)
             row[:length - 1] += row[length:]
             return row[:length] % modulus
 
-        expected = np.asarray([cyclic(a, b) for a, b in zip(low, values[:, 1], strict=True)])
+        rhs = values[:, -1]
+        expected = np.asarray([cyclic(a, b) for a, b in zip(low, rhs, strict=True)])
         if split:
-            upper = np.asarray([cyclic(a, b) for a, b in zip(high, values[:, 1], strict=True)])
+            upper = np.asarray([cyclic(a, b) for a, b in zip(high, rhs, strict=True)])
             expected = (expected + (upper << 16)) % modulus
         return expected
 
@@ -148,11 +189,12 @@ def pack(values, tiles, rounds, lanes):
     return padded.reshape(rounds, tiles, lanes, operands, length).transpose(0, 1, 3, 4, 2).flatten()
 
 
-def unpack(result, batch, length, tiles, rounds, lanes):
-    actual = result.numpy().reshape(rounds, tiles, length, lanes).transpose(0, 1, 3, 2).reshape(-1, length)
+def unpack(result, batch, length, tiles, rounds, lanes, outputs):
+    actual = (result.numpy().reshape(rounds, tiles, outputs, length, lanes)
+              .transpose(0, 1, 4, 2, 3).reshape(-1, outputs, length))
     if np.any(actual[batch:]):
         raise ValueError("NPU returned a nonzero padded lane")
-    return actual[:batch]
+    return actual[:batch, 0] if outputs == 1 else actual[:batch]
 
 
 def verify(actual, expected):
@@ -163,23 +205,30 @@ def verify(actual, expected):
 
 
 class TileBatch:
-    def __init__(self, values, operation, tiles, modulus):
+    def __init__(self, values, operation, tiles, modulus, *, simd32=False, dense=False):
         self.batch, _, self.length = values.shape
         self.tiles = tiles
         dtype = residue_type(modulus)
-        self.lanes = min(8, 8192 // self.length) if dtype != np.uint32 else 1
+        self.outputs = 4 if operation == FUSED_LADDER else 1
+        plane_lanes = 16384 // (self.length * np.dtype(dtype).itemsize)
+        self.lanes = min(8, 1 << (plane_lanes.bit_length() - 1)) if dtype != np.uint32 or simd32 else 1
+        if self.outputs == 4:
+            self.lanes = min(self.lanes, 2)
         self.rounds = (self.batch + tiles * self.lanes - 1) // (tiles * self.lanes)
         self.padded_batch = self.rounds * tiles * self.lanes
         self.source = iron.tensor(pack(values, tiles, self.rounds, self.lanes), device="npu")
-        self.target = iron.zeros(self.padded_batch * self.length, dtype=dtype, device="npu")
-        self.config = dict(log_length=self.length.bit_length() - 1, operation=operation,
-                           tiles=tiles, rounds=self.rounds, modulus=modulus, lanes=self.lanes)
+        self.target = iron.zeros(self.padded_batch * self.outputs * self.length, dtype=dtype, device="npu")
+        self.config = dict(length=self.length, operation=operation,
+                           tiles=tiles, rounds=self.rounds, modulus=modulus, lanes=self.lanes, dense=dense)
 
-    def launch(self):
-        dispatch(self.source, self.target, **self.config)
+    def launch(self, trace_config=None):
+        dispatch(self.source, self.target, **self.config, trace_config=trace_config)
+
+    def set_values(self, values):
+        np.copyto(self.source.numpy_view(), pack(values, self.tiles, self.rounds, self.lanes))
 
     def result(self):
-        return unpack(self.target, self.batch, self.length, self.tiles, self.rounds, self.lanes)
+        return unpack(self.target, self.batch, self.length, self.tiles, self.rounds, self.lanes, self.outputs)
 
 
 def measure(launch, collect, validate, samples, record, *, time_collection=False):
@@ -207,10 +256,10 @@ def measure(launch, collect, validate, samples, record, *, time_collection=False
     print(json.dumps(record), flush=True)
 
 
-def run(length, operation, tiles, batch, samples, seed, modulus):
+def run(length, operation, tiles, batch, samples, seed, modulus, *, simd32=False):
     values = make_inputs(operation, batch, length, seed, modulus)
     expected = cpu_reference(operation, values, modulus)
-    device = TileBatch(values, operation, tiles, modulus)
+    device = TileBatch(values, operation, tiles, modulus, simd32=simd32)
     record = dict(length=length, operation=operation, modulus=modulus, tiles=tiles, lanes=device.lanes,
                   batch=batch, padded_batch=device.padded_batch, seed=seed, checked=batch * length)
     measure(device.launch, device.result, lambda actual: verify(actual, expected), samples, record)
@@ -223,7 +272,7 @@ def integer_capacity(length, moduli):
                for digits in range(1, modulus.bit_length()))
 
 
-def run_integer_product(length, tiles, batch, samples, seed, moduli, bits):
+def run_integer_product(length, tiles, batch, samples, seed, moduli, bits, *, simd32=False):
     max_bits, digit_bits = integer_capacity(length, moduli)
     bits = max_bits if bits is None else bits
     if not 1 <= bits <= max_bits:
@@ -239,7 +288,7 @@ def run_integer_product(length, tiles, batch, samples, seed, moduli, bits):
         for operand, value in enumerate(pair):
             for j in range(count):
                 values[i, operand, j] = (value >> (j * digit_bits)) & mask
-    devices = [TileBatch((values % p).astype(residue_type(p)), "convolution", tiles, p) for p in moduli]
+    devices = [TileBatch((values % p).astype(residue_type(p)), "convolution", tiles, p, simd32=simd32) for p in moduli]
 
     def launch():
         for device in devices:
@@ -288,6 +337,7 @@ def main():
     field.add_argument("--crt-moduli", type=int, nargs="+", choices=GENERATORS,
                        help="choose the primes for an exact integer product")
     parser.add_argument("--bits", type=int, help="unsigned input width for integer_product, default is the guaranteed maximum")
+    parser.add_argument("--simd32", action="store_true", help="use vectorized 31-bit-field butterflies")
     parser.add_argument("--tiles", type=int, choices=(1, 2, 4), default=1)
     parser.add_argument("--batch", type=int, default=64, help="independent transforms or operand pairs")
     parser.add_argument("--samples", type=int, default=0, help="warm synchronous dispatch samples")
@@ -302,6 +352,8 @@ def main():
         parser.error("CRT requires distinct primes and a product that fits in signed 64 bits")
     if any(not supported_length(args.length, p) for p in moduli):
         parser.error(f"length {args.length} requires a root and must fit one tile's buffers for every modulus {moduli}")
+    if args.simd32 and (not any(p >= 1 << 16 for p in moduli) or args.length > 2048):
+        parser.error("--simd32 requires a 32-bit storage modulus and length at most 2048")
     if args.bits is not None:
         max_bits, _ = integer_capacity(args.length, moduli)
         if not 1 <= args.bits <= max_bits:
@@ -310,11 +362,12 @@ def main():
         raise RuntimeError("IRON did not find an attached NPU")
 
     if args.operation == "integer_product":
-        run_integer_product(args.length, args.tiles, args.batch, args.samples, args.seed, moduli, args.bits)
+        run_integer_product(args.length, args.tiles, args.batch, args.samples, args.seed, moduli, args.bits,
+                            simd32=args.simd32)
         return
-    operations = OPERATIONS if args.operation == "all" else (args.operation,)
+    operations = ("forward", "inverse", "convolution") if args.operation == "all" else (args.operation,)
     for operation in operations:
-        run(args.length, operation, args.tiles, args.batch, args.samples, args.seed, args.modulus)
+        run(args.length, operation, args.tiles, args.batch, args.samples, args.seed, args.modulus, simd32=args.simd32)
 
 
 if __name__ == "__main__":
