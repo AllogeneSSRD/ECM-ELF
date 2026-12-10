@@ -39,7 +39,9 @@ ecm_stage1::Stage1NttOptions select_tuned_plan(const ecm_stage1::Stage1Request&,
 bool reuse_tuned_plan(const ecm_stage1::Stage1Request&, unsigned p, unsigned batch, unsigned window,
                       const ecm_stage1::Stage1NttOptions&, BatchMemory&);
 ecm_stage1::Stage1NttOptions select_edwards_prpll_plan(int device, unsigned p, unsigned window, unsigned batch,
-                                                       const ecm_stage1::Stage1NttOptions&);
+                                                       const ecm_stage1::Stage1NttOptions&, size_t naf_budget = 0);
+unsigned edwards_prpll_capacity(int device, unsigned p, unsigned window, size_t columns, size_t naf_budget,
+                               size_t device_budget, const ecm_stage1::Stage1NttOptions&);
 unsigned production_window(const ecm_stage1::Stage1Request&, unsigned p, bool fixed_batch);
 bool production_batch_fits(const ecm_stage1::Stage1Request&, unsigned p, unsigned window);
 unsigned select_production_batch(const ecm_stage1::Stage1Request&, unsigned remaining);

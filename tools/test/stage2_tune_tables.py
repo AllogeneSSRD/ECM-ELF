@@ -3,12 +3,16 @@ from pathlib import Path
 import sys
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "bench"))
-from stage2_tune_matrix import ntt_matrix_lengths
+from stage2_tune_matrix import ntt_matrix_lengths as normalize_ntt_matrix
+
+
+def ntt_matrix_lengths(matrix):
+    return normalize_ntt_matrix(matrix, type_names=True)
 
 
 def summaries(document, kind='sample'):
-    if document.get('profile',{}).get('format') not in range(8,26):
-        raise ValueError('This reader requires portable profile format 8–24')
+    if document.get('profile',{}).get('format') not in range(8,27):
+        raise ValueError('This reader requires portable profile format 8–26')
     result=[]
     tables=document.get({'sample':'width','ntt':'ntt','parallel':'stage2_parallel'}[kind],{})
     for key, table in ([(None,tables)] if 'matrix' in tables else tables.items()):

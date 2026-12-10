@@ -21,7 +21,7 @@ PLAN_FIELDS = {"length": "length", "bpw": "bpw", "tile_layers": "tile",
 
 
 def best_binary(tune, batch):
-    columns, *values = ntt_matrix_lengths(tomllib.loads(tune.read_text(encoding="utf-8"))["ntt"]["matrix"])
+    columns, *values = ntt_matrix_lengths(tomllib.loads(tune.read_text(encoding="utf-8"))["ntt"]["matrix"], type_names=True)
     rows = [dict(zip(columns, row)) for row in values]
     candidates = [row for row in rows if row.get("benchmark_kind") != "stage1_runtime"
                   and row["batch"] == batch and row["length"] > 0

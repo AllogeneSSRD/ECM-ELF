@@ -175,12 +175,12 @@ def main():
         slow[key] *= 2
     for name, duplicates in (("first", [baseline, slow]), ("last", [slow, baseline])):
         database = out / f"legacy_{name}.toml"
-        header = text.split("matrix = [",1)[0].replace("format = 18","format = 16")
+        header = text.split("matrix = [",1)[0].replace("format = 26","format = 16")
         write_matrix(header,list(baseline),[list(r.values()) for r in duplicates])
         run("migrate_"+name, ["-tune","length=8,naf=6,batch=1,time=0.01","32"])
         converted = tomllib.loads(database.read_text(encoding="utf-8"))
         cols = converted["ntt"]["matrix"][0]
-        assert converted["profile"]["format"] == 18 and cols[:5] == ["max_exp","length","iter_per_s","batch","ntt_type"]
+        assert converted["profile"]["format"] == 26 and cols[:5] == ["max_exp","length","iter_per_s","batch","ntt_type"]
         assert "log2_length" not in cols and all(any(r.get(k)!="" for r in rows()) for k in cols)
         assert cols[cols.index("program_version")+1] == "updated_at" and cols.index("b1") > cols.index("updated_at")
         winner, = (r for r in rows() if r["length"] == baseline["length"])

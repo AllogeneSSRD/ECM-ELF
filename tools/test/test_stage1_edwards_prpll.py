@@ -13,6 +13,7 @@ from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process, re
 
 
 SIGMA = 26
+PRPLL_TYPES = {"prpll-3161": "71", "prpll-323161": "74"}
 
 
 def configure(case, device, convolution, graph=-1, window=6, cpu=False):
@@ -50,18 +51,18 @@ def direct(exe, case, device, p, b1, backend, graph=-1, window=6, cpu=False, naf
             f.write(f"naf_memory_mb={naf_budget}\n")
     command = [exe, "--config", config, "-gpucurves", "1", "-save", "out.save", str(b1), str(b1)]
     log = run(command, case, expression=f"2^{p}-1\n")
-    if backend == "prpll-3161":
+    if backend in PRPLL_TYPES:
         record, = ntt_executions(log)
-        assert record["ntt_type"] == "71" and record["chain"] == "naf" and record["ntt_batch"] == "1"
+        assert record["ntt_type"] == PRPLL_TYPES[backend] and record["chain"] == "naf" and record["ntt_batch"] == "1"
         assert int(record["ntt_graph_bits"]) == (graph != 0)
     return saved_points(case / "out.save", p, b1, edwards=True)
 
 
-def pause(exe, case, device, p, b1, backend):
+def pause(exe, case, device, p, b1, backend, curves=1):
     config = configure(case, device, backend)
     save = case / f"e_m{p}_{b1}.save"
     todo = case / "worktodo.txt"
-    todo.write_text(f'ECMSTAGE1=1,2,{p},-1,"{save.as_posix()}",{b1},0,1\n', encoding="utf-8")
+    todo.write_text(f'ECMSTAGE1=1,2,{p},-1,"{save.as_posix()}",{b1},0,{curves}\n', encoding="utf-8")
     checkpoint = case / f".e_s1_m{p}_{b1}.ckpt"
     output = case / "paused.log"
     command = [exe, "--config", config]
@@ -87,15 +88,15 @@ def resume(exe, source, case, p, b1, config, cursor, old, backend):
     log = run([exe, "--config", copy], case, name="resume")
     record, = ntt_executions(log)
     assert int(record["ntt_resume"]) == cursor, record
-    assert record["ntt_type"] == ("71" if backend == "prpll-3161" else "weighted")
+    assert record["ntt_type"] == PRPLL_TYPES.get(backend, "weighted")
     assert not todo.read_text().strip()
     return saved_points(case / f"e_m{p}_{b1}.save", p, b1, edwards=True)
 
 
-def cofactor(exe, case, device, backend, prefetch=True, init_mode="auto"):
+def cofactor(exe, case, device, backend, prefetch=True, init_mode="auto", max_batch=2):
     config = configure(case, device, backend)
     with config.open("a", encoding="utf-8") as stream:
-        stream.write(f'curve_prefetch={str(prefetch).lower()}\nntt_curve_init="{init_mode}"\n')
+        stream.write(f'curve_prefetch={str(prefetch).lower()}\nntt_curve_init="{init_mode}"\nntt_max_batch={max_batch}\n')
     p, known, b1 = 1310723, 2621447, 64
     modulus = ((1 << p) - 1) // known
     (case / "worktodo.txt").write_text(f'ECM2=1,2,{p},-1,{b1},{b1},2,{SIGMA},"{known}"\n')
@@ -106,9 +107,10 @@ def cofactor(exe, case, device, backend, prefetch=True, init_mode="auto"):
         assert sum(map(int, batches)) == 2
         assert re.findall(r"stage1_ntt_edwards_setup:.*\bgpu_curves=(\d+)", log) == batches
         assert len(re.findall(r"stage1_ntt_auxiliary:.*\bmap_projective_ms=.*\bmap_normalize_ms=", log)) == len(batches)
-    if backend == "prpll-3161":
-        assert [row["ntt_batch"] for row in ntt_executions(log)] == ["1", "1"]
-        assert ("stage1_ntt_prefetch: reused curves=1" in log) == prefetch
+    if backend in PRPLL_TYPES:
+        assert all(row["ntt_type"] == PRPLL_TYPES[backend] for row in ntt_executions(log))
+        assert [int(row["ntt_batch"]) for row in ntt_executions(log)] == ([2] if max_batch == 2 else [1, 1])
+        assert ("stage1_ntt_prefetch: reused curves=1" in log) == (prefetch and max_batch == 1)
         assert re.search(r"stage1_ntt_edwards_dictionary:.*root_inverse_ms=0\.000.*projective=1", log)
     points = {}
     for line in next(case.glob("*.save")).read_text().splitlines():
@@ -168,6 +170,7 @@ def main():
     for graph in (-1, 0):
         case = root / f"prpll-{graph}"
         assert direct(exe, case, device, p, b1, backends[1], graph) == reference
+        assert direct(exe, root / f"guarded-{graph}", device, p, b1, "prpll-323161", graph) == reference
         if p == 1310723:
             log = read_log(case / "run.log")
             assert re.search(r"stage1_ntt_prpll_reuse: middle=1 dictionary_spectra_bytes=[1-9]\d*", log)
@@ -178,7 +181,7 @@ def main():
     print(f"M{p}: direct and Graph FFT3161 saves match Goldilocks", flush=True)
     if p == 1310723:
         case = root / "prpll-word-dictionary"
-        assert direct(exe, case, device, p, b1, backends[1], naf_budget=80) == reference
+        assert direct(exe, case, device, p, b1, backends[1], naf_budget=84) == reference
         log = read_log(case / "run.log")
         assert "stage1_ntt_prpll_reuse: middle=1 dictionary_spectra_bytes=0" in log
         assert re.search(r"stage1_ntt_prpll_reuse: .* zero_carry_fused=0\b", log)
@@ -197,7 +200,8 @@ def main():
     if p == 1310723:
         reference = cofactor(exe, root / "cofactor-gold", device, backends[0], init_mode="gmp")
         assert cofactor(exe, root / "cofactor-prpll", device, backends[1]) == reference
-        assert cofactor(exe, root / "cofactor-prpll-sync", device, backends[1], prefetch=False) == reference
+        assert cofactor(exe, root / "cofactor-prpll-split", device, backends[1], max_batch=1) == reference
+        assert cofactor(exe, root / "cofactor-guarded", device, "prpll-323161", init_mode="gpu") == reference
         for backend in backends:
             for prefetch in (False, True):
                 case = root / f"cofactor-{backend}-device-init-{prefetch}"

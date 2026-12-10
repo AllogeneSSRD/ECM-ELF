@@ -1,5 +1,6 @@
 """Exercise Edwards FFT3161 tune, cache-only replay and recipe regeneration."""
 import argparse
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -8,7 +9,7 @@ import tomllib
 from test_pm1_unified_tune import check_prpll_use_scan
 from test_stage1_edwards_prpll import configure, run
 from test_stage1_ntt_production import ntt_executions, saved_points
-from stage2_tune_tables import ntt_matrix_lengths
+from stage2_tune_tables import normalize_ntt_matrix as ntt_matrix_lengths
 
 
 def verify_prpll_merge(exe, work, source):
@@ -26,7 +27,7 @@ def verify_prpll_merge(exe, work, source):
         rows = [dict(zip(columns, row, strict=True)) for row in values]
         result = []
         for row in rows:
-            if row["ntt_type"] == "stage1_prpll":
+            if row["ntt_type"] in (71, 74):
                 condition = profile["condition"][str(row["condition"])]
                 result.append((condition["uuid_hex"], {key: value for key, value in row.items()
                                                        if key != "condition" and value != ""}))
@@ -61,7 +62,7 @@ def verify_naf_batches(exe, root, device, source, p, b1):
         headers, *values = tomllib.loads(profile.read_text())["ntt"]["matrix"]
         decoded = (dict(zip(headers, row, strict=True)) for row in values)
         return {(row["naf_window"], row["batch"]): row for row in decoded
-                if row["ntt_type"] == "stage1_prpll" and row["reference_bits"] == p}
+                if row["ntt_type"] == 71 and row["reference_bits"] == p}
 
     case, config = setup("scan", "prpll-3161", 6)
     log = run([exe, "--config", config, "-tune", f"ntt,exp={p},batch=1-2,repeat=1:1", str(b1)], case)
@@ -89,6 +90,80 @@ def verify_naf_batches(exe, root, device, source, p, b1):
     reference = execute("gold", "weighted")
     assert len(reference) == 2 and execute("prpll", "prpll-3161") == reference
     print("w6-w8 batches 1-2 share the tuned PRPLL recipe and match both Goldilocks save points", flush=True)
+
+
+def verify_guarded_batches(exe, root, device, source, p, b1):
+    root.mkdir()
+    profile = root / "tune.toml"
+    profile.write_bytes(source.read_bytes())
+
+    def setup(name, backend):
+        case = root / name
+        config = configure(case, device, backend, window=6)
+        config.write_text(config.read_text().replace('tune_file=""', f'tune_file="{profile.as_posix()}"')
+                          + "ntt_max_batch=2\nntt_batch_target_percent=1\n")
+        return case, config
+
+    case, config = setup("tune", "auto")
+    log = run([exe, "--config", config, "-tune", f"ntt,type=71:74,exp={p},naf=6,batch=1-2,repeat=1:1", str(b1)],
+              case, timeout=1200)
+    assert "type=74" in log and "stage1_ntt_prpll_best:" in log
+    document = tomllib.loads(profile.read_text())
+    assert document["profile"]["format"] == 26
+    columns, *values = ntt_matrix_lengths(document["ntt"]["matrix"])
+    rows = {(row["ntt_type"], row["batch"]): row for row in (dict(zip(columns, r, strict=True)) for r in values)
+            if row["ntt_type"] in (71, 74) and row["reference_bits"] == p and row["naf_window"] == 6}
+    assert set(rows) == {(71, 1), (71, 2), (74, 1), (74, 2)}, rows
+    for (kind, batch), row in rows.items():
+        assert row["fft"].startswith("1:" if kind == 71 else "4:")
+        assert abs(row["iter_per_s"] * row["median_ms"] / (1000 * row["timed_steps"]) - 1) < 1e-8
+        if batch == 2:
+            assert row["ntt_memory_bytes"] < 2 * rows[kind, 1]["ntt_memory_bytes"]
+
+    reference = None
+    for backend in ("weighted", "prpll-3161", "prpll-323161"):
+        case, config = setup(backend, backend)
+        log = run([exe, "--config", config, "-gpucurves", "2", "-save", "out.save", str(b1), str(b1)],
+                  case, expression=f"2^{p}-1\n")
+        points = saved_points(case / "out.save", p, b1, edwards=True)
+        if backend == "weighted":
+            reference = points
+        else:
+            kind = 71 if backend == "prpll-3161" else 74
+            record, = ntt_executions(log)
+            assert (record["ntt_type"], record["ntt_batch"]) == (str(kind), "2")
+            assert f"plan={rows[kind, 2]['prpll_build_kernel']}" in log
+            assert len(points) == 2 and points == reference
+    verify_prpll_merge(exe, root / "merge", profile)
+    print("Types 71 and 74 coexist as numeric rows and both replay a two-curve batch", flush=True)
+
+
+def verify_runtime_batches(exe, root, device, p, b1):
+    root.mkdir()
+    profile = root / "tune.toml"
+    reference = None
+    for backend in ("weighted", "prpll-3161", "prpll-323161"):
+        kind = {"weighted": 1, "prpll-3161": 71, "prpll-323161": 74}[backend]
+        for phase in ("cold", "warm") if kind != 1 else ("reference",):
+            case = root / f"{backend}-{phase}"
+            config = configure(case, device, backend)
+            if kind != 1:
+                config.write_text(config.read_text().replace('tune_file=""', f'tune_file="{profile.as_posix()}"')
+                                  + "ntt_max_batch=2\nntt_batch_target_percent=1\n")
+            save = case / f"e_m{p}_{b1}.save"
+            (case / "worktodo.txt").write_text(f'ECMSTAGE1=1,2,{p},-1,"{save.as_posix()}",{b1},0,2\n')
+            log = run([exe, "--config", config], case)
+            points = saved_points(save, p, b1, edwards=True)
+            if kind == 1:
+                reference = points
+                continue
+            assert (f"stage1_ntt_runtime_tune: p={p} naf=6 type={kind}" in log) == (phase == "cold"), log
+            record, = ntt_executions(log)
+            assert record["ntt_type"] == str(kind) and record["ntt_batch"] == "2", record
+            assert len(points) == 2 and points == reference
+    columns, *values = tomllib.loads(profile.read_text())["ntt"]["matrix"]
+    assert {row[columns.index("ntt_type")] for row in values} == {71, 74}
+    print("Cold and warm queues use distinct PRPLL type records and preserve both reference points", flush=True)
 
 
 def main():
@@ -121,11 +196,19 @@ def main():
     winner = dict(zip(columns, row, strict=True))
     assert winner["benchmark_kind"] == "prpll-native-use-v3"
     check_prpll_use_scan(log, winner["prpll_uses"])
-    assert document["profile"]["format"] == 22 and winner["ntt_type"] == "stage1_prpll"
+    assert document["profile"]["format"] == 26 and winner["ntt_type"] == 71
     assert winner["reference_bits"] == p and winner["naf_window"] == 6 and winner["batch"] == 1
     assert winner["fft"].startswith("1:") and winner["length"].endswith("K")
     assert winner["prpll_uses"] and len(winner["prpll_build_kernel"]) == 16
 
+    # Read the legacy type-71 label and publish the same recipe in format 26.
+    legacy = profile.read_text().replace("format = 26", "format = 22")
+    column = columns.index("ntt_type")
+    cells = list(row)
+    cells[column] = "stage1_prpll"
+    lines = legacy.splitlines()
+    lines[lines.index("matrix = [") + 2] = "    " + json.dumps(cells) + ","
+    profile.write_text("\n".join(lines) + "\n")
     log = run(tune, case, "recheck")
     assert "stage1_ntt_prpll_recheck:" in log and "prpll_use_scan:" not in log
     assert f"Graph {winner['graph_bits']} L2 0" in log
@@ -165,9 +248,11 @@ def main():
     assert reference and execute("cache-only", "prpll-3161") == reference
     columns, *rows = tomllib.loads(profile.read_text())["ntt"]["matrix"]
     mixed = {row[columns.index("ntt_type")]: dict(zip(columns, row, strict=True)) for row in rows}
-    assert "stage1_weighted" in mixed and mixed["stage1_prpll"]["prpll_build_kernel"] == winner["prpll_build_kernel"]
+    assert 1 in mixed and mixed[71]["prpll_build_kernel"] == winner["prpll_build_kernel"]
     verify_prpll_merge(exe, root / "merge", profile)
     verify_naf_batches(exe, root / "naf-batches", args.device, profile, p, b1)
+    verify_guarded_batches(exe, root / "guarded-batches", args.device, profile, p, b1)
+    verify_runtime_batches(exe, root / "runtime-batches", args.device, p, b1)
     os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "regenerated")
     assert execute("regenerate", "prpll-3161") == reference
     regenerated = root / "regenerated/prpll-plans" / winner["prpll_build_kernel"]

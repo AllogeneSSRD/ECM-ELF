@@ -37,4 +37,19 @@ inline bool prpll_3161_width_supported(unsigned p, unsigned length, unsigned bpw
     return false;
 }
 
+// FFT323161 also checks each recipe's variant-specific numerical limit when
+// building the plan. Admission here only rules out impossible word widths.
+inline bool edwards_prpll_width_supported(unsigned type, unsigned p, unsigned length, unsigned bpw) {
+    if (type == 71) return prpll_3161_width_supported(p, length, bpw);
+    if (type != 74 || p > pm1_ntt_max_exponent) return false;
+    const auto fits = [=](unsigned n) {
+        const auto bounds = prpll_3161_bounds(n);
+        return bounds.min && p >= bounds.min && p <= uint64_t(n) * (bpw ? std::min(bpw,54u) : 54u);
+    };
+    if (length) return fits(length);
+    for (unsigned units : {1, 2, 3, 4, 6, 7, 8})
+        if (fits(prpll_min_length * units)) return true;
+    return false;
+}
+
 } // namespace ecm_stage1

@@ -243,13 +243,13 @@ linear 和 weighted 按各自 NTT 长度估算每条曲线的工作区和 NAF �
 
 原生 Edwards 加权计划通过四倍系数界检查时，可在频域合并 2XY 倍点的第一层。启用后，`ntt_u` 显示四倍乘积系数上界。超过此界时，原长度仍可单独计算四个乘积。`ntt_tight_weighted_bound = false` 同时关闭频域融合。 [2XY 融合与准入](../architecture/NTT.md#edwards-2xy-第一层频域融合)
 
-### Edwards PRPLL FFT3161（type 71）
+### Edwards PRPLL（type 71、74）
 
-Edwards 的 `ntt_convolution = "auto"` 在指数超过 Goldilocks 的容量，或显式长度超过 Goldilocks 上限时，选择可用的 FFT3161 形状。可以用 `ntt_convolution = "prpll-3161"` 或 `"71"` 固定该后端。最低 128K 长度的指数下限为 1,310,720。ECM 上限为 20,971,520 位，各形状按短进位下限、CRT 容量和显存条件准入。完整梅森数和已启用的梅森余因子承载沿用现有准入规则。
+Edwards 的 `ntt_convolution = "auto"` 在指数超过 Goldilocks 的容量，或显式长度超过 Goldilocks 上限时，选择可用的 FFT3161 形状。`"prpll-3161"` 或 `"71"` 固定精确 FFT3161，`"prpll-323161"` 或 `"74"` 固定带数值保护的 FFT323161。最低 128K 长度的指数下限为 1,310,720。ECM 上限为 20,971,520 位，各形状按短进位下限、算术容量和显存条件准入。两种后端均支持完整梅森数和已启用的梅森余因子承载。
 
-批量按同卡调优记录和可用显存选取，缺少合适记录时使用单曲线。GPU 生成奇数倍点、构造分母乘积树并归一化，在主机用 GMP 求逆检查根。`edwards_naf_window_bits = 0` 使用兼容的实测窗口，缺失时用 w6。`ntt_window_bits = 0` 使用直接提交。NAF 检查点可在两个后端间恢复，只要指数、窗口和批量符合接收后端的范围。x-only 活动批次继续由 Goldilocks 恢复。
+两种类型均可在独立 CUDA 流上并行推进同批多条曲线。GPU 生成奇数倍点、构造分母乘积树并归一化，在主机用 GMP 求逆检查根。`edwards_naf_window_bits = 0` 使用兼容的实测窗口，缺失时用 w6。`ntt_window_bits = 0` 使用直接提交。Type 74 在回读坐标和保存检查点前核对 FP32 保护状态，超限时从最后一次已保存的游标或批次起点改用 type 71。NAF 检查点可在两种 PRPLL 和 Goldilocks 后端之间恢复，只要指数、窗口和批量符合接收后端的范围。x-only 活动批次继续由 Goldilocks 恢复。 [批量选型和调优文件](TUNE.md#edwards-prpll-调优)
 
-Worker 可复用同设备、同 NAF 窗口且覆盖当前指数的 tune 配方。缓存缺失时由 Stage1 内建规划器按当前指数编译内核、建表并缓存，目录默认为 `cache/kernel/prpll-plans`。Windows 构建和发布目录随 worker 提供 NVRTC 及其 builtins DLL。 [调优和缓存配置](TUNE.md#edwards-fft3161-调优)
+Worker 可复用同设备、同 NAF 窗口且覆盖当前指数的 tune 配方。缓存缺失时由 Stage1 内建规划器按当前指数编译内核、建表并缓存，目录默认为 `cache/kernel/prpll-plans`。Windows 构建和发布目录随 worker 提供 NVRTC 及其 builtins DLL。 [调优和缓存配置](TUNE.md#edwards-prpll-调优)
 
 `stage1_ntt_prpll_reuse` 报告同列频谱复用、设备字典频谱的分配量和零列 Graph 分组上限。字典可按显存预算回退到整数字表示，整数字典也可使用同列频谱复用。[算术与调度](../architecture/NTT.md#edwards-fft3161-的同列频谱)
 

@@ -48,27 +48,40 @@ def matrix_row_order():
 
 ROW_ORDER=matrix_row_order()
 
+STAGE1_NTT_NAMES = {0: "stage1_linear", 1: "stage1_weighted", 13: "stage1_crt13",
+                    20: "stage1_crt20", 21: "stage1_crt21"}
+
+
+def ntt_type_name(value):
+    return STAGE1_NTT_NAMES.get(value, str(value))
+
+
 def length_in_points(value):
     if isinstance(value, str) and re.fullmatch(r"[0-9]+[Kk]", value):
         return int(value[:-1]) * 1024
     return int(value)
 
 
-def ntt_matrix_lengths(matrix):
-    """Return the matrix with lengths in points, accepting both on-disk forms."""
+def ntt_matrix_lengths(matrix, *, type_names=False):
+    """Return lengths in points and optionally translate Stage1 IDs for display."""
     columns, *rows = matrix
     index = columns.index("length")
+    type_index = columns.index("ntt_type") if type_names and "ntt_type" in columns else None
     normalized = [columns]
     for cells in rows:
         row = cells.copy()
         if row[index] != "":
             row[index] = length_in_points(row[index])
+        if type_index is not None:
+            row[type_index] = ntt_type_name(row[type_index])
         normalized.append(row)
     return normalized
 
 
 def matrix_row_key(row,section='ecm'):
-    return tuple(str(row.get(name,'')) if kind in ('string','optional_string') else
+    return tuple(ntt_type_name(min(row.get('pm1_type', 1), 1) if row.get('pm1_type') else row[name])
+                 if name == 'ntt_type' and isinstance(row.get(name), int) else
+                 str(row.get(name,'')) if kind in ('string','optional_string') else
                  int(row.get(name,0) or 0) if kind=='optional_integer' else
                  length_in_points(row[name]) if name=='length' else int(row[name])
                  for name,kind in ROW_ORDER[section])

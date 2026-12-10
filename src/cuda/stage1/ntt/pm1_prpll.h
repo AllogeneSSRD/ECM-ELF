@@ -10,6 +10,7 @@ inline constexpr bool is_pm1_prpll(unsigned type) { return type==pm1_prpll_3161 
 struct PrpllCandidate {
     unsigned p, type, length, bpw, max_exp;
     size_t buffer_bytes;
+    size_t shared_bytes;
     std::string id, fft;
     std::string uses;
     std::filesystem::path directory;

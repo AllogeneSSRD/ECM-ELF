@@ -61,7 +61,7 @@ def check(exe, root, device, screen_exp, prpll_exp):
     log = tune(exe, case, prpll_exp)
     assert "phase=fft" in log and "option=REGCF323161=" in log, log
     doc = tomllib.loads(profile.read_text())
-    assert doc["profile"]["format"] == 21
+    assert doc["profile"]["format"] == 26
     columns, row = doc["pm1"]["stage1"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
     assert winner["pm1_type"] == 74 and winner["reference_bits"] == prpll_exp and winner["batch"] == 1
@@ -179,7 +179,7 @@ def check_compile_options(exe, root, device, length, p, backend):
     assert current.startswith(introductory_note + "\n")
     document = tomllib.loads(current)
     stored_length = f"{length // 1024}K"
-    assert document["profile"]["format"] == 21
+    assert document["profile"]["format"] == 26
     columns, row = document["pm1"]["stage1"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
     options = check_prpll_use_scan(log, winner["prpll_uses"])

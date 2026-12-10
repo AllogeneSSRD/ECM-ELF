@@ -55,9 +55,9 @@ void parse_tune(std::string spec, ecm_stage1::NttTuneGrid& grid) {
             } else {
                 for (size_t start = 0;;) {
                     const auto separator = value.find(':', start);
-                    const auto type = number(value.substr(start, separator - start), 0, 71);
-                    if (type != 0 && type != 1 && type != 13 && type != 20 && type != 21 && type != 71)
-                        throw std::invalid_argument("ECM tune types are 0, 1, 13, 20, 21 and 71");
+                    const auto type = number(value.substr(start, separator - start), 0, 74);
+                    if (type != 0 && type != 1 && type != 13 && type != 20 && type != 21 && type != 71 && type != 74)
+                        throw std::invalid_argument("ECM tune types are 0, 1, 13, 20, 21, 71 and 74");
                     if (!grid.types.empty() && grid.accepts_type(type))
                         throw std::invalid_argument("duplicate ECM tune type");
                     grid.types.push_back(type);
@@ -190,7 +190,7 @@ GPU execution:
                        Honors -d, --param and --curve.
   --bits <P>          With --gpu-info, select one operand width (0 = all tiers).
                         With --tune ntt, focus the shape grid around one exponent width (0 = full grid).
-  -tune, --tune       Tune ECM (types 0, 1, 13, 20, 21, 71), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
+  -tune, --tune       Tune ECM (types 0, 1, 13, 20, 21, 71, 74), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
                        Separate selected ECM types with ':', e.g. type=1:13:20.
                      Options include exp=P or length=L, naf=W (ECM), batch=B, time=N, repeat=A:B, find=N, force.
                        P,L,W,B accept inclusive min-max. Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).
@@ -238,7 +238,7 @@ Additional TOML controls:
            up with new sigmas and includes those curves in saves and handoff.
            ntt_allow_known_factors = 1 permits full-Mersenne arithmetic for
            cofactor assignments; checks and saves use the cofactor. 0 disables it.
-           ntt_convolution = "auto"|"linear"|"weighted"|"13"|"20"|"21"|"prpll-3161" selects convolution.
+           ntt_convolution = "auto"|"linear"|"weighted"|"13"|"20"|"21"|"prpll-3161"|"prpll-323161".
            ntt_length, ntt_bits_per_word, ntt_tile, ntt_outer_radix_limit,
            ntt_window_bits, ntt_warp_tail and ntt_memory_mib control NTT plans.
            cuda_montgomery_chain = "ladder"|"prac" selects CGBN PARAM0's chain.

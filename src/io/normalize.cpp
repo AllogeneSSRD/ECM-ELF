@@ -737,7 +737,7 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
     }
 #endif
     if (opt.execution.selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Ntt) {
-        const bool prpll = opt.execution.ntt.prpll3161();
+        const auto prpll = opt.execution.ntt.edwards_prpll_type();
         const auto crt_type = opt.execution.ntt.edwards_crt_type();
         const auto length = opt.execution.ntt.length;
         if ((length == 192 || length == 384) && !ecm_stage1::is_edwards_weighted_crt(crt_type)) {
@@ -749,7 +749,7 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
             return true;
         }
         if (prpll && opt.execution.selection.curve != ecm_stage1::CurveModel::Edwards) {
-            error = "Stage1 PRPLL type 71 requires Edwards";
+            error = "Stage1 PRPLL type " + std::to_string(prpll) + " requires Edwards";
             return true;
         }
         if (opt.execution.selection.curve == ecm_stage1::CurveModel::Edwards && opt.execution.naf_w &&

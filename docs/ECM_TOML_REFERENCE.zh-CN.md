@@ -495,9 +495,9 @@ ntt_bits_per_word = 0
 ntt_convolution = "auto"
 ```
 
-类型 `string` · 范围 `[auto|linear|weighted|13|20|21|prpll-3161]` · Worker 覆盖 `[worker.N] ntt_convolution` · 级别 `高级`。
+类型 `string` · 范围 `[auto|linear|weighted|13|20|21|prpll-3161|prpll-323161]` · Worker 覆盖 `[worker.N] ntt_convolution` · 级别 `高级`。
 
-CUDA Edwards NAF 的 auto 根据调优记录比较 Goldilocks 和满足条件的 CRT 计划。超出原生 NTT 范围的合格任务使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。13 选择 KoalaBear + Teddy Bear 线性 CRT，20 选择 2143469569 + 3984986113 加权 CRT，21 选择 2683625473 + 3984986113 加权 CRT。auto 在同一长度的指数超过 type20 四路融合上限且 type21 可融合时加入 type21。CRT 指数上限取决于变换长度、digit 位宽和系数界。prpll-3161（也可写 71）固定 FFT3161 并自动生成计划，按兼容的实测记录选择批量。
+CUDA Edwards NAF 的 auto 根据调优记录比较 Goldilocks 和满足条件的 CRT 计划。超出原生 NTT 范围的合格任务使用 FFT3161。linear 或 weighted 固定 Goldilocks 卷积。13 选择 KoalaBear + Teddy Bear 线性 CRT，20 选择 2143469569 + 3984986113 加权 CRT，21 选择 2683625473 + 3984986113 加权 CRT。auto 在同一长度的指数超过 type20 四路融合上限且 type21 可融合时加入 type21。CRT 指数上限取决于变换长度、digit 位宽和系数界。prpll-3161（71）选择精确 FFT3161，prpll-323161（74）选择带数值保护的 FFT323161。两种类型均自动生成计划，并按显存预算并行运行多条 Edwards 曲线。
 
 ### ntt_curve_init
 

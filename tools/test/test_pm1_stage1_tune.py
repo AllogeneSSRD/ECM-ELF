@@ -166,7 +166,10 @@ def check(exe, root, device):
     queue.write_text("Pminus1=1,2,83,-1,17,0\nPminus1=1,2,89,-1,31,0\n")
     fixed_queue = run("fixed_layout_queue")
     assert re.search(r"pm1_stage1_ntt: length=4 bpw=\d+ shape=1:2x2:0 graph=4\b", fixed_queue)
-    limits(1,0,'ntt_max_batch_pm1=2\nhandoff_mode_pm1="prime95"\nstage2_after_factored=0')
+    # Use the two-task shape for the handoff assertion. The preceding fixed
+    # layout tune adds a length-4 result with a hardware-dependent rate.
+    limits(1,0,'ntt_max_batch_pm1=2\nntt_length=2\nhandoff_mode_pm1="prime95"\nstage2_after_factored=0')
+    set_rates(70,100)
     miss = "Pminus1=1,2,41,-1,3,1000"
     queue.write_text("Pminus1=1,2,37,-1,3,1000\n" + miss + "\n")
     assert "batch=2 available=2" in run("mixed_handoff")

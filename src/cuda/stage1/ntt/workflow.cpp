@@ -316,7 +316,7 @@ ecm_mersenne_ntt::DeviceEdwardsSeeds prepare_device_seeds(int device, unsigned p
         options.length = options.bpw = 0;
     }
     const auto started = Clock::now();
-    auto seeds = options.prpll3161() ? ecm_mersenne_ntt::edwards_prpll_init(device, p, sigmas, n, options)
+    auto seeds = options.edwards_prpll_type() ? ecm_mersenne_ntt::edwards_prpll_init(device, p, sigmas, n, options)
                                      : ecm_mersenne_ntt::edwards_gold_init(device, p, sigmas, n, options, workspace);
     ecm_ts_fprintf(stdout, "stage1_ntt_auxiliary: backend=gpu curves=%zu ms=%.3f auxiliary_ms=%.3f "
         "map_projective_ms=%.3f map_inverse_ms=%.3f map_inverse_gpu_ms=%.3f map_inverse_gpu_curves=%u map_normalize_ms=%.3f\n",
@@ -415,7 +415,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
         const bool carrier = p && mpz_scan0(N, 0) != p;
         const unsigned curves = request.curves;
         const bool edwards = opt.execution.selection.curve == CurveModel::Edwards;
-        const bool prpll = opt.execution.ntt.prpll3161();
+        const bool prpll = opt.execution.ntt.edwards_prpll_type()!=0;
         const unsigned crt_type = opt.execution.ntt.edwards_crt_type();
         const unsigned requested_window = !edwards ? 0 : (prpll || crt_type) && !opt.execution.naf_w ? 6 : unsigned(opt.execution.naf_w);
         if ((prpll || crt_type) && !edwards)
@@ -595,7 +595,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     try {
                         if (prpll) {
                             prpll_init_plan = ecm_mersenne_ntt::select_edwards_prpll_plan(opt.execution.device_index,
-                                unsigned(p), naf_window, curves, init_options);
+                                unsigned(p), naf_window, curves, init_options, budget);
                             init_options = *prpll_init_plan;
                         }
                         device = prepare_device_seeds(opt.execution.device_index, unsigned(p), N,
@@ -763,7 +763,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             if (prpll) {
                 memory.configured_mib = opt.execution.ntt.memory_mib;
                 memory.naf_budget_mb = opt.execution.naf_memory_mb;
-                memory.max_curves = 1;
+                memory.max_curves = batch;
             }
             if (crt_type) workspace.reset();
             control.resume = snapshot.cursor;
@@ -783,7 +783,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     plan.inverse_tile_threads, plan.inverse_tile_smem_bytes,
                     plan.outer_max, plan.outer_threads, unsigned(plan.warp_tail),
                     plan.window, opt.execution.ntt.profile, plan.source, control.resume, count,
-                    prpll ? "prpll-3161" : plan.weighted ? "weighted" : "linear", edwards ? "edwards" : "mont0",
+                    prpll ? plan.source : plan.weighted ? "weighted" : "linear", edwards ? "edwards" : "mont0",
                     ecm_mersenne_ntt::ntt_dataflow_suffix(plan,opt.execution.ntt_diagnostics).c_str(),
                     double(p) / plan.digits, plan.bpw, plan.coefficient_bound, plan.field_modulus,
                     ecm_mersenne_ntt::ntt_pipeline(plan).c_str());
@@ -797,7 +797,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             Clock::time_point loop_started;
             control.iterations_started = [&](size_t headroom) {
                 loop_started = Clock::now();
-                if (!prefetch || prefetch->next.empty() || next_backend != NttCurveInit::Gpu) return;
+                if (!prefetch || prefetch->pending.valid() || prefetch->next.empty() || next_backend != NttCurveInit::Gpu) return;
                 const auto budget_mib = unsigned(headroom / ecm_edwards_memory::mib);
                 if (!budget_mib) return;
                 auto options = prpll && prpll_init_plan ? *prpll_init_plan : opt.execution.ntt;
@@ -846,7 +846,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             if (plan_cache) plan_cache->reused = reuse;
             const auto selected = prpll ? (prpll_init_plan ? *prpll_init_plan :
                 ecm_mersenne_ntt::select_edwards_prpll_plan(opt.execution.device_index,
-                    unsigned(p), naf_window, batch, opt.execution.ntt)) : reuse ? plan_cache->options :
+                    unsigned(p), naf_window, batch, opt.execution.ntt, budget)) : reuse ? plan_cache->options :
                 ecm_mersenne_ntt::select_tuned_plan(request,unsigned(p),batch,opt.execution.ntt,
                     naf_window,opt.execution.ntt.observe_batch && !has_checkpoint,memory,
                     plan_cache && !has_checkpoint ? plan_cache->preferred_batch : 0,

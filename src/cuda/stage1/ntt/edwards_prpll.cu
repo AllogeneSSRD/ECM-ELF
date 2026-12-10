@@ -2,6 +2,7 @@
 #include "dictionary_roots.h"
 #include "device_edwards_map.h"
 #include "pm1_prpll.h"
+#include "tune.h"
 #include "prpll_cache.h"
 #include "prpll_plan_runtime.h"
 #include "ecm/platform/logging.h"
@@ -179,10 +180,14 @@ struct SpectralPhases {
     size_t bytes{};
 
     SpectralPhases(const ecm_prpll::Plan& plan, const Session& gpu) {
+        // The guarded plan's third spectrum makes the dictionary larger.
+        // Keep its word dictionary in the range covered by the exact CRT.
+        if (plan.type == pm1_prpll_323161 && plan.geometry.coefficientBoundBits() <= 90) return;
         const auto& mul = plan.phases.at("multiply");
         const auto& sq = plan.phases.at("single1");
         const auto forward_middle = [](const Launch& launch) {
-            return launch.symbol == "fftMiddleInGF31" || launch.symbol == "fftMiddleInGF61";
+            return launch.symbol == "fftMiddleIn" || launch.symbol == "fftMiddleInGF31" ||
+                   launch.symbol == "fftMiddleInGF61";
         };
         const auto prefix = [&](const Phase& phase, CUdeviceptr input) {
             if (phase.empty() || phase.front().symbol != "fftP" || phase.front().args.size() < 2 ||
@@ -216,9 +221,11 @@ struct SpectralPhases {
         });
         bytes = capacity;
 
+        // FFT3161 can also combine its two integer spectra before carry.
         // Both square and multiply leave the two residues in the same layout
         // after the inverse middle passes. Reuse step1's in-place carry that
         // also performs the first forward pass of the next operation.
+        if (plan.type != pm1_prpll_3161) return;
         const auto step = plan.phases.find("step1");
         if (step == plan.phases.end() || step->second.empty() || multiply.size() != 8) return;
         const auto& carry = step->second.back();
@@ -622,6 +629,7 @@ class Replay {
         cuda(cuMemsetD8Async(plan.checksum.address, 0, plan.checksum.bytes, gpu.stream), "reset PRPLL checksum");
         gpu.runDirect(point_io("decode", point));
         cuda(cuStreamSynchronize(gpu.stream), "finish Edwards PRPLL residue decode");
+        plan.checkHybrid();
         std::vector<Word> words(plan.geometry.n);
         uint64_t sum{};
         cuda(cuMemcpyDtoH(words.data(), plan.input.address, words_bytes()), "read Edwards PRPLL words");
@@ -843,13 +851,14 @@ public:
     Replay(int device, const std::filesystem::path& path, const PrpllCandidate& candidate,
            const ecm_stage1::Stage1NttOptions& options,
            const EdwardsNaf& naf, const std::vector<uint32_t>& initial, unsigned start, Run& run,
-           bool seed_only = false, bool tune_sample = false)
-        : plan(gpu, path, device, true, false, options.prpll_l2), spectral(plan, gpu),
+           bool seed_only = false, bool tune_sample = false,
+           const std::shared_ptr<ecm_prpll::PlanAssets>& assets = {}, unsigned lanes = 1)
+        : plan(gpu, path, device, true, true, options.window != 0 && options.prpll_l2, assets, lanes), spectral(plan, gpu),
           graph_mode(options.window != 0),
           projective_dictionary(run.dictionary_projective), columns(unsigned(naf.digits.size())),
           entries(1u << (naf.window - 2)) {
         const auto n = plan.geometry.n;
-        if (plan.geometry.p != candidate.p || n != candidate.length || plan.type != pm1_prpll_3161 ||
+        if (plan.geometry.p != candidate.p || n != candidate.length || plan.type != candidate.type ||
             !plan.current.address || !plan.right.address)
             throw std::runtime_error("Edwards PRPLL plan changed during selection");
         registers = allocate(gpu, (seed_only ? unsigned(map::Slots) : unsigned(register_count)) * words_bytes());
@@ -1049,6 +1058,8 @@ public:
     CUstream stream() const { return gpu.stream; }
     CUevent begin() const { return gpu.start; }
     CUevent end() const { return gpu.stop; }
+    const auto& assets() const { return gpu.assets; }
+    void check_arithmetic() const { plan.checkHybrid(); }
 
     std::vector<uint32_t> points() const {
         const unsigned limbs = (plan.geometry.p + 31) / 32;
@@ -1057,14 +1068,45 @@ public:
         return points;
     }
 };
+
+struct ReplayMemory {
+    size_t plane, workspace, other;
+
+    ReplayMemory(const PrpllCandidate& candidate, unsigned window, size_t columns)
+        : plane(size_t(1u << (window - 2)) * candidate.length * sizeof(Word)),
+          workspace(plane - size_t(candidate.length) * sizeof(Word)),
+          other(candidate.buffer_bytes - candidate.shared_bytes + workspace +
+                size_t(register_count) * candidate.length * sizeof(Word) + candidate.length * sizeof(uint32_t) +
+                columns * sizeof(int16_t) + sizeof(unsigned)) {}
+};
 } // namespace
+
+unsigned edwards_prpll_capacity(int device, unsigned p, unsigned window, size_t columns, size_t naf_budget,
+                               size_t device_budget, const ecm_stage1::Stage1NttOptions& options) {
+    PrpllCandidate candidate{};
+    edwards_prpll_plan(device, p, options, candidate);
+    if (candidate.shared_bytes >= device_budget) return 0;
+    const ReplayMemory memory(candidate, window, columns);
+    auto capacity = std::min<size_t>(options.max_batch,
+        (device_budget - candidate.shared_bytes) / (memory.other + 4 * memory.plane));
+    if (naf_budget) capacity = std::min(capacity, naf_budget / (memory.workspace + 4 * memory.plane));
+    return unsigned(capacity);
+}
 
 DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<uint64_t>& sigmas, mpz_srcptr modulus,
                                       const ecm_stage1::Stage1NttOptions& options) {
     if (sigmas.empty() || std::find(sigmas.begin(), sigmas.end(), 0) != sigmas.end())
         throw std::invalid_argument("invalid Edwards auxiliary scalar");
     PrpllCandidate candidate{};
-    const auto path = edwards_prpll_plan(device, p, options, candidate);
+    auto exact = options;
+    if (options.edwards_prpll_type() == pm1_prpll_323161) {
+        exact.convolution = ecm_stage1::NttConvolution::Prpll3161;
+        exact.length = exact.bpw = 0;
+        exact.prpll_fft.clear();
+        exact.prpll_uses.clear();
+        exact.prpll_plan.clear();
+    }
+    const auto path = edwards_prpll_plan(device, p, exact, candidate);
     runtime(cudaSetDevice(device), "select Edwards PRPLL initialization device");
     size_t free{}, capacity{};
     runtime(cudaMemGetInfo(&free, &capacity), "query Edwards PRPLL initialization memory");
@@ -1076,7 +1118,7 @@ DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<
     const std::vector<uint32_t> points;
     EdwardsNaf naf{2, digits, points};
     Run run;
-    Replay replay(device, path, candidate, options, naf, points, 0, run, true);
+    Replay replay(device, path, candidate, exact, naf, points, 0, run, true);
     if (sigmas.size() == 1) return replay.initialize_curve(sigmas.front(), modulus);
     using Seeds = DeviceEdwardsSeeds;
     const size_t words = (p + 31) / 32;
@@ -1100,13 +1142,12 @@ DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<
     return seeds;
 }
 
-Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
+static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
                       const ecm_stage1::Stage1NttOptions& options, const Control& control, unsigned samples) {
     const auto setup = Clock::now();
     const unsigned limbs = (p + 31) / 32;
     if (naf.window < 2 || naf.window > 12)
         throw std::invalid_argument("Edwards PRPLL NAF window must be between 2 and 12");
-    const unsigned entries = 1u << (naf.window - 2);
     const bool tune_sample = control.sample_target_ms != 0;
     const size_t stride = size_t(curves) * limbs;
     // Tune samples broadcast one calibration point and seed to all curves.
@@ -1121,33 +1162,36 @@ Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector
     runtime(cudaSetDevice(device), "select Edwards PRPLL device");
     size_t free{}, capacity{};
     runtime(cudaMemGetInfo(&free, &capacity), "query Edwards PRPLL memory");
-    const size_t dictionary_plane_bytes = size_t(entries) * candidate.length * sizeof(Word);
+    const ReplayMemory memory(candidate, naf.window, naf.digits.size());
+    const size_t dictionary_plane_bytes = memory.plane;
     Run result;
     result.length = candidate.length;
     result.digit_bits = candidate.bpw;
-    result.budget_bytes = memory_budget(free, options.memory_mib);
-    const size_t lane_budget = result.budget_bytes / curves;
-    const size_t dict_budget = naf.dictionary_budget ? std::max<size_t>(1, naf.dictionary_budget / curves) : 0;
-    const size_t dictionary_workspace = (entries-1ull) * candidate.length * sizeof(Word);
+    result.budget_bytes = std::min(memory_budget(free, options.memory_mib), control.device_budget.value_or(free));
+    if (result.budget_bytes < candidate.shared_bytes)
+        throw BudgetError("Edwards PRPLL constant tables exceed the device memory budget");
+    const size_t lane_budget = (result.budget_bytes - candidate.shared_bytes) / curves;
+    const size_t dict_budget = naf.dictionary_budget ? naf.dictionary_budget / curves : 0;
+    const size_t dictionary_workspace = memory.workspace;
     result.dictionary_workspace_bytes = curves * dictionary_workspace;
-    const size_t other_bytes = candidate.buffer_bytes + dictionary_workspace +
-        register_count * candidate.length * sizeof(Word) + candidate.length * sizeof(uint32_t) +
-        naf.digits.size() * sizeof(int16_t) + sizeof(unsigned);
+    const size_t other_bytes = memory.other;
     // The extra multiplication on each signed addition pays for itself on
     // short wide jobs. Keep affine throughput for long jobs and tune samples.
     const bool projective_fits = other_bytes + 5 * dictionary_plane_bytes <= lane_budget &&
-        (!dict_budget || 5 * dictionary_plane_bytes <= dict_budget);
+        (!naf.dictionary_budget || 5 * dictionary_plane_bytes + dictionary_workspace <= dict_budget);
     result.dictionary_projective = !control.sample_target_ms && p >= (1u << 20) && projective_fits &&
         std::count_if(naf.digits.begin() + control.resume, naf.digits.end(), [](auto digit) {
             return digit != 0;
         }) <= 16384;
     const size_t dictionary_bytes = (result.dictionary_projective ? 5 : 4) * dictionary_plane_bytes;
-    if (other_bytes + dictionary_bytes > lane_budget || (dict_budget && dictionary_bytes > dict_budget))
+    if (other_bytes + dictionary_bytes > lane_budget ||
+        (naf.dictionary_budget && dictionary_bytes + dictionary_workspace > dict_budget))
         throw BudgetError("Edwards PRPLL exceeds the NTT or NAF device memory budget");
     if (!tune_sample) ecm_ts_fprintf(stdout,
-                    "stage1_ntt_prpll: type=71 p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu projective=%u batch=%u\n",
-                    p, candidate.length, candidate.fft.empty() ? "-" : candidate.fft.c_str(),
-                    candidate.id.c_str(), curves * dictionary_bytes, unsigned(result.dictionary_projective), curves);
+                    "stage1_ntt_prpll: type=%u p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu projective=%u batch=%u shared_bytes=%zu\n",
+                    candidate.type, p, candidate.length, candidate.fft.empty() ? "-" : candidate.fft.c_str(),
+                    candidate.id.c_str(), curves * dictionary_bytes, unsigned(result.dictionary_projective), curves,
+                    candidate.shared_bytes);
 
     const auto unpack = [&](const auto& batch, unsigned lane, auto& point) {
         const size_t offset = tune_sample ? 0 : size_t(lane) * limbs;
@@ -1160,6 +1204,7 @@ Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector
     std::vector<std::unique_ptr<Replay>> replays;
     replays.reserve(curves);
     result.dictionary_status.resize(curves);
+    result.owned_bytes = candidate.shared_bytes;
     for (unsigned lane = 0; lane < curves; ++lane) {
         unpack(initial, lane, point);
         unpack(naf.dictionary, lane, seed);
@@ -1167,9 +1212,12 @@ Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector
         state.budget_bytes = lane_budget;
         state.owned_bytes = other_bytes + dictionary_bytes;
         state.dictionary_projective = result.dictionary_projective;
-        const EdwardsNaf lane_naf{naf.window, naf.digits, seed, dict_budget, true, {}, naf.check_modulus};
+        const EdwardsNaf lane_naf{naf.window, naf.digits, seed,
+                                  naf.dictionary_budget ? dict_budget - dictionary_workspace : 0,
+                                  true, {}, naf.check_modulus};
+        const auto assets = lane ? replays.front()->assets() : std::make_shared<ecm_prpll::PlanAssets>();
         replays.push_back(std::make_unique<Replay>(device, path, candidate, options, lane_naf, point,
-                                                   control.resume, state, false, tune_sample));
+                                                   control.resume, state, false, tune_sample, assets, curves));
         result.owned_bytes += state.owned_bytes;
         result.dictionary_built_on_gpu |= state.dictionary_built_on_gpu;
         result.dictionary_spectra_bytes += state.dictionary_spectra_bytes;
@@ -1231,9 +1279,9 @@ Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector
     description.bpw = candidate.bpw;
     description.max_exp = candidate.max_exp;
     description.window = options.window != 0;
-    description.source = "prpll-3161";
+    description.source = candidate.type == pm1_prpll_323161 ? "prpll-323161" : "prpll-3161";
     description.weighted = true;
-    description.pm1_type = pm1_prpll_3161;
+    description.pm1_type = candidate.type;
     description.prpll_fft = candidate.fft;
     description.prpll_uses = candidate.uses;
     if (control.describe) control.describe(description);
@@ -1261,6 +1309,7 @@ Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector
                 replays[lane]->reset(point, 0);
             }
             result.device_ms.push_back(measure(result.blocks_per_sample));
+            for (const auto& replay : replays) replay->check_arithmetic();
         }
         result.completed_bits = unsigned(naf.digits.size());
         return result;
@@ -1305,5 +1354,33 @@ Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector
     if (!result.stopped) result.points = points();
     result.readback_seconds = std::chrono::duration<double>(Clock::now() - readback).count();
     return result;
+}
+
+Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
+                      const ecm_stage1::Stage1NttOptions& options, const Control& control, unsigned samples) {
+    if (options.edwards_prpll_type() != pm1_prpll_323161 || control.sample_target_ms)
+        return run_prpll_batch(device,p,curves,initial,naf,options,control,samples);
+
+    auto guarded = control;
+    auto exact = control;
+    std::vector<uint32_t> verified;
+    if (control.checkpoint) guarded.checkpoint = [&](unsigned cursor,const auto& points) {
+        control.checkpoint(cursor, points);
+        exact.resume = cursor;
+        verified = points;
+    };
+    try {
+        return run_prpll_batch(device,p,curves,initial,naf,options,guarded,samples);
+    } catch (const ecm_prpll::HybridRejected& error) {
+        ecm_ts_fprintf(stdout,"stage1_ntt_prpll_retry: p=%u batch=%u resume=%u from=74 to=71 (%s)\n",
+                       p,curves,exact.resume,error.what());
+    }
+    auto fallback = options;
+    fallback.convolution = ecm_stage1::NttConvolution::Prpll3161;
+    fallback.length = fallback.bpw = 0;
+    fallback.prpll_fft.clear();
+    fallback.prpll_uses.clear();
+    fallback.prpll_plan.clear();
+    return run_prpll_batch(device,p,curves,verified.empty() ? initial : verified,naf,fallback,exact,samples);
 }
 } // namespace ecm_mersenne_ntt

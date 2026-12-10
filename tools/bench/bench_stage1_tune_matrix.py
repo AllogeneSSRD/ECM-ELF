@@ -146,7 +146,7 @@ def measure(args, folder, database, p, b1, sigma, row):
 def collect(args, report, tune):
     table = tune.read_text(encoding="utf-8-sig")
     tune_doc = tomllib.loads(table)
-    fields, *values = ntt_matrix_lengths(tune_doc["ntt"]["matrix"])
+    fields, *values = ntt_matrix_lengths(tune_doc["ntt"]["matrix"], type_names=True)
     uuid = report["gpu_uuid"].lower().removeprefix("gpu-").replace("-", "")
     conditions = tune_doc["condition"]
     rows = [dict(zip(fields, row)) for row in values if conditions[str(row[fields.index("condition")])]["uuid_hex"] == uuid]

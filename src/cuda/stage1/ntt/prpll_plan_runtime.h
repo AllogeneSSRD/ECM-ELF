@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
@@ -134,6 +135,18 @@ struct Launch {
 
 using Phase = std::vector<Launch>;
 
+// A batch can share read-only device tables. FFT3161 modules carry no
+// quotient guard state, so their functions can also be shared between streams.
+struct PlanAssets {
+    std::vector<Buffer> tables;
+    std::vector<CUmodule> modules;
+
+    ~PlanAssets() {
+        for (auto module : modules) if (module) cuModuleUnload(module);
+        for (auto table : tables) if (table.address) cuMemFree(table.address);
+    }
+};
+
 struct Graph {
     CUgraph graph{};
     CUgraphExec executable{};
@@ -154,6 +167,7 @@ struct Session {
     CUevent start{}, stop{};
     std::vector<Buffer> buffers;
     std::vector<CUmodule> modules;
+    std::shared_ptr<PlanAssets> assets;
     CUkernelNodeAttrValue l2{};
 
     void open(int ordinal, unsigned sm) {
@@ -176,7 +190,7 @@ struct Session {
         return unsigned(value);
     }
 
-    void setPersistentL2(Buffer hot) {
+    void setPersistentL2(Buffer hot, unsigned lanes) {
         const auto maxCache = attribute(CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE);
         const auto maxWindow = attribute(CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE);
         if (!maxCache || !maxWindow) return;
@@ -184,7 +198,7 @@ struct Session {
         auto& window = l2.accessPolicyWindow;
         window.base_ptr = reinterpret_cast<void*>(hot.address);
         window.num_bytes = std::min<size_t>(hot.bytes, maxWindow);
-        window.hitRatio = 1.0f;
+        window.hitRatio = std::min(1.0f, float(maxCache) / (window.num_bytes * lanes));
         window.hitProp = CU_ACCESS_PROPERTY_PERSISTING;
         window.missProp = CU_ACCESS_PROPERTY_STREAMING;
     }
@@ -243,7 +257,10 @@ struct Session {
         if (stop) cuEventDestroy(stop);
         if (stream) cuStreamDestroy(stream);
         for (auto module : modules) if (module) cuModuleUnload(module);
-        for (auto buffer : buffers) if (buffer.address) cuMemFree(buffer.address);
+        for (size_t i = 0; i < buffers.size(); ++i)
+            if (buffers[i].address && (!assets || i >= assets->tables.size() || !assets->tables[i].address))
+                cuMemFree(buffers[i].address);
+        assets.reset();
         if (ctx) cuDevicePrimaryCtxRelease(device);
     }
 };
@@ -290,7 +307,7 @@ struct Plan {
     std::vector<CUdeviceptr> hybridFlags;
 
     Plan(Session& gpu, const fs::path& directory, int ordinal, bool checkCrtBound, bool allowGuarded = false,
-         bool persistL2 = true) {
+         bool persistL2 = true, const std::shared_ptr<PlanAssets>& assets = {}, unsigned lanes = 1) {
         std::ifstream manifest(directory / "plan.txt");
         const auto header = readHeader(manifest);
         geometry = header.geometry;
@@ -300,22 +317,32 @@ struct Plan {
             throw std::runtime_error("PRPLL plan exceeds the conservative centered CRT bound");
         }
         gpu.open(ordinal, geometry.sm);
+        gpu.assets = assets;
+        if (assets && assets->tables.empty()) assets->tables.resize(header.buffers);
         gpu.buffers.resize(header.buffers);
+        bool uploaded_tables = false;
         for (size_t index = 0; index < header.buffers; ++index) {
             auto& buffer = gpu.buffers[index];
             bool initialized{};
             if (!(manifest >> buffer.bytes >> initialized) || !buffer.bytes) {
                 throw std::runtime_error("invalid 3161 buffer size");
             }
+            if (initialized && assets && assets->tables[index].address) {
+                buffer = assets->tables[index];
+                continue;
+            }
             cuda(cuMemAlloc(&buffer.address, buffer.bytes), "allocate plan buffer");
+            if (initialized && assets) assets->tables[index] = buffer;
             if (initialized) {
                 const auto bytes = readBytes(directory / ("buffer-" + std::to_string(index) + ".bin"), buffer.bytes);
                 cuda(cuMemcpyHtoD(buffer.address, bytes.data(), bytes.size()), "load constant table");
+                uploaded_tables = true;
             } else {
-                cuda(cuMemsetD8(buffer.address, 0, buffer.bytes), "clear plan buffer");
+                cuda(cuMemsetD8Async(buffer.address, 0, buffer.bytes, gpu.stream), "clear plan buffer");
             }
         }
-        cuda(cuCtxSynchronize(), "finish buffer initialization");
+        if (uploaded_tables) cuda(cuStreamSynchronize(nullptr), "finish loading PRPLL constant tables");
+        cuda(cuStreamSynchronize(gpu.stream), "finish buffer initialization");
         input = gpu.buffers.at(header.input);
         checksum = gpu.buffers.at(header.checksum);
         if (input.bytes != size_t(geometry.n) * sizeof(int64_t) || checksum.bytes != sizeof(uint64_t)) {
@@ -326,11 +353,14 @@ struct Plan {
         if (current.bytes!=input.bytes || right.bytes!=input.bytes || current.address==right.address) {
             throw std::runtime_error("invalid PRPLL multiply buffer bindings");
         }
-        if (persistL2) gpu.setPersistentL2(gpu.buffers.at(header.hot));
-        gpu.modules.resize(header.modules);
-        for (size_t index = 0; index < header.modules; ++index) {
-            auto image = readBytes(directory / ("image-" + std::to_string(index) + ".bin"));
-            cuda(cuModuleLoadData(&gpu.modules[index], image.data()), "load PRPLL kernel image");
+        if (persistL2) gpu.setPersistentL2(gpu.buffers.at(header.hot), lanes);
+        auto& modules = assets && !header.guardedMaxExp ? assets->modules : gpu.modules;
+        if (modules.empty()) {
+            modules.resize(header.modules);
+            for (size_t index = 0; index < header.modules; ++index) {
+                auto image = readBytes(directory / ("image-" + std::to_string(index) + ".bin"));
+                cuda(cuModuleLoadData(&modules[index], image.data()), "load PRPLL kernel image");
+            }
         }
         std::string kind, phase;
         size_t count{};
@@ -350,11 +380,11 @@ struct Plan {
                     throw std::runtime_error("invalid 3161 launch");
                 }
                 params.gridDimZ = params.blockDimZ = 1;
-                cuda(cuModuleGetFunction(&params.func, gpu.modules.at(module), symbol.c_str()), "find PRPLL kernel");
+                cuda(cuModuleGetFunction(&params.func, modules.at(module), symbol.c_str()), "find PRPLL kernel");
                 if (header.guardedMaxExp && (symbol=="carry" || symbol=="carryFused")) {
                     CUdeviceptr flag{};
                     size_t bytes{};
-                    cuda(cuModuleGetGlobal(&flag,&bytes,gpu.modules.at(module),"ecm_prpll_hybrid_error"),
+                    cuda(cuModuleGetGlobal(&flag,&bytes,modules.at(module),"ecm_prpll_hybrid_error"),
                          "find PRPLL quotient guard");
                     if (bytes!=sizeof(uint32_t)) throw std::runtime_error("invalid PRPLL quotient guard size");
                     if (std::find(hybridFlags.begin(),hybridFlags.end(),flag)==hybridFlags.end())

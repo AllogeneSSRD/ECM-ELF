@@ -29,15 +29,12 @@ inline constexpr const char *parallel_columns[]={
     "condition","scope","target_bits","b1","b2","d","required_free_bytes","carrier_exponent","phase_mask","workers","curves",
     "repeats","mean_wall_seconds","mean_middle_seconds","middle_stddev_seconds","program_version","updated_at"
 };
-inline constexpr unsigned pm1_format=19;
-inline constexpr unsigned pm1_backend_format=20;
 inline constexpr unsigned length_unit_format=21;
-inline constexpr unsigned edwards_prpll_format=22;
-inline constexpr unsigned edwards_crt_format=23;
 inline constexpr unsigned stage1_probe_format=24;
 inline constexpr unsigned stage1_param_probe_format=25;
+inline constexpr unsigned numeric_ntt_type_format=26;
 inline constexpr Word length_k=1024;
-inline bool supported_format(Word value){return value>=8 && value<=stage1_param_probe_format;}
+inline bool supported_format(Word value){return value>=8 && value<=numeric_ntt_type_format;}
 inline constexpr const char *matrix_column_order[]={
 #define ECM_STAGE2_TUNE_COLUMN(name) #name,
 #define ECM_STAGE2_TUNE_NTT_COLUMN(name)
@@ -178,6 +175,16 @@ inline constexpr const char *linear_ntt_type="stage1_linear";
 inline constexpr const char *weighted_ntt_type="stage1_weighted";
 inline constexpr const char *edwards_prpll_ntt_type="stage1_prpll";
 inline constexpr const char *crt13_ntt_type="stage1_crt13", *crt20_ntt_type="stage1_crt20", *crt21_ntt_type="stage1_crt21";
+inline constexpr std::array<std::pair<const char*,const char*>,5> stage1_ntt_types{{
+    {"0",linear_ntt_type},{"1",weighted_ntt_type},{"13",crt13_ntt_type},{"20",crt20_ntt_type},{"21",crt21_ntt_type}
+}};
+
+inline unsigned edwards_prpll_type(const Fields& row) {
+    const auto& type=required(row,"ntt_type");
+    if (type=="71" || type=="\"71\"" || type==quoted(edwards_prpll_ntt_type)) return 71;
+    if (type=="74" || type=="\"74\"") return 74;
+    return 0;
+}
 inline unsigned edwards_crt_type(const Fields &s) {
     const auto type=text(s,"ntt_type");
     return type==crt13_ntt_type ? 13 : type==crt20_ntt_type ? 20 : type==crt21_ntt_type ? 21 : 0;
@@ -1034,11 +1041,12 @@ struct Profile {
         const auto b1=uint(sample,"b1"), steps=uint(sample,"timed_steps");
         const auto ms=real(sample,"median_ms");
         const auto key=text(sample,"prpll_build_kernel"), fft=text(sample,"fft");
-        if (!conditions.count(condition_id) || text(sample,"ntt_type")!=edwards_prpll_ntt_type ||
+        const auto type=edwards_prpll_type(sample);
+        if (!conditions.count(condition_id) || !type ||
             text(sample,"curve")!="edwards" || !batch || batch>ecm_stage1::stage1_ntt_max_curves || window<2 || window>12 ||
             bits<ecm_stage1::prpll_short_carry_min_exponent || bits>cap || cap>ecm_stage1::pm1_ntt_max_exponent ||
             len>ecm_stage1::pm1_ntt_max_length || !ecm_stage1::pm1_prpll_supported_length(unsigned(len)) ||
-            key.size()!=16 || key.find_first_not_of("0123456789abcdef")!=key.npos || fft.rfind("1:",0)!=0 ||
+            key.size()!=16 || key.find_first_not_of("0123456789abcdef")!=key.npos || fft.rfind(type==71 ? "1:" : "4:",0)!=0 ||
             uint(sample,"graph_bits")>1 || uint(sample,"l2_persist")>1 ||
             !uint(sample,"ntt_memory_bytes") || b1<2 || b1>5000000000ull || !steps || !(ms>0) ||
             !uint(sample,"sample_target_ms") || !uint(sample,"repeats") ||
@@ -1050,9 +1058,10 @@ struct Profile {
             if (normalized.empty()) sample.erase(uses);
             else uses->second=quoted(normalized);
         }
+        sample["ntt_type"]=quoted(std::to_string(type));
         for (auto& old : edwards_prpll) {
             if (uint(old,"condition")==condition_id && uint(old,"reference_bits")==bits &&
-                uint(old,"naf_window")==window && uint(old,"batch")==batch) {
+                uint(old,"naf_window")==window && uint(old,"batch")==batch && edwards_prpll_type(old)==type) {
                 old=std::move(sample);
                 return;
             }
@@ -1246,13 +1255,23 @@ struct Profile {
                 for(size_t i=0;i<columns.size();++i)if(values[i]!="\"\"" && !record.emplace(columns[i],values[i]).second)
                     throw std::runtime_error("tune column duplicates a common field");
                 if(pm1_table || ntt_table)normalize_length(record);
+                if (pm1_table || (ntt_table && !legacy_ntt)) {
+                    auto& kind = record.at("ntt_type");
+                    if (pm1_table) {
+                        const auto type = optional_uint(record,"pm1_type",1);
+                        if (kind == std::to_string(type)) kind = quoted(type==0 ? linear_ntt_type : weighted_ntt_type);
+                    } else {
+                        for (const auto& [number,name] : stage1_ntt_types)
+                            if (kind==number) kind=quoted(name);
+                    }
+                }
                 if(stage1_probe_table)out.stage1_probes.push_back(std::move(record));
                 else if(pm1_table)out.pm1_stage1.push_back(std::move(record));
                 else if(parallel_table)out.parallel.push_back(std::move(record));
                 else if(ntt_table) {
                     if(legacy_ntt && uint(record,"condition")!=table_key)
                         throw std::runtime_error("NTT table condition/count mismatch");
-                    if(!legacy_ntt && text(record,"ntt_type")==edwards_prpll_ntt_type)
+                    if(!legacy_ntt && edwards_prpll_type(record))
                         out.edwards_prpll.push_back(std::move(record));
                     else if(!legacy_ntt && is_stage1_ntt(record))out.stage1_ntt.push_back(std::move(record));
                     else {
@@ -1406,20 +1425,19 @@ struct Profile {
     std::string serialize(bool stage1_winners=false,bool include_comments=true)const {
         if(conditions.empty() && metadata.empty() && !cpu_stage2_tables.empty())
             return include_comments ? comments.restore(cpu_stage2_tables) : cpu_stage2_tables;
-        const bool pm1_backends=std::any_of(pm1_stage1.begin(),pm1_stage1.end(),[](const Fields& row) {
-            return row.count("pm1_type")!=0;
-        });
         const auto has_scaled_length=[](const std::vector<Fields>& rows) {
             return std::any_of(rows.begin(),rows.end(),[](const Fields& row) {return length_has_k(optional_uint(row,"length"));});
         };
         const bool scaled_length=has_scaled_length(stage1_ntt) || has_scaled_length(pm1_stage1) || has_scaled_length(ntt);
         std::ostringstream out;
         if (!include_comments || comments.empty()) out<<"# Stage2 mean timings; identical parameters share one repeated measurement row.\n";
-        const bool crt=std::any_of(stage1_ntt.begin(),stage1_ntt.end(),[](const Fields& row){return edwards_crt_type(row)!=0;});
         const bool parameterized=std::any_of(stage1_probes.begin(),stage1_probes.end(),[](const Fields &row){
             return optional_uint(row,"montgomery_param")!=0;
         });
-        out<<"[profile]\nformat = "<<(parameterized ? stage1_param_probe_format : !stage1_probes.empty() ? stage1_probe_format : crt ? edwards_crt_format : !edwards_prpll.empty() ? edwards_prpll_format : scaled_length ? length_unit_format : pm1_backends ? pm1_backend_format : !pm1_stage1.empty() ? pm1_format : !stage1_ntt.empty() || !ntt.empty() ? format : samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
+        const bool numeric_types = !stage1_ntt.empty() || !edwards_prpll.empty() || !pm1_stage1.empty();
+        out<<"[profile]\nformat = "<<(numeric_types ? numeric_ntt_type_format : parameterized ? stage1_param_probe_format :
+            !stage1_probes.empty() ? stage1_probe_format : scaled_length ? length_unit_format : !ntt.empty() ? format :
+            samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
         for(const auto &c:conditions) {
             out<<"\n[condition."<<c.first<<"]\n";
@@ -1465,7 +1483,16 @@ struct Profile {
                 for(const auto &c:columns) {
                     const auto at=s.find(c);
                     if (at==s.end()) row.push_back("\"\"");
-                    else if (ntt && c=="length" && length_has_k(uint(s,"length")))
+                    else if (ntt && c=="ntt_type") {
+                        if (section=="pm1.stage1") row.push_back(std::to_string(optional_uint(s,"pm1_type",1)));
+                        else if (const auto type=edwards_prpll_type(s)) row.push_back(std::to_string(type));
+                        else {
+                            const auto name=text(s,"ntt_type");
+                            const auto known=std::find_if(stage1_ntt_types.begin(),stage1_ntt_types.end(),
+                                [&](const auto& entry) { return name==entry.second; });
+                            row.push_back(known==stage1_ntt_types.end() ? at->second : known->first);
+                        }
+                    } else if (ntt && c=="length" && length_has_k(uint(s,"length")))
                         row.push_back(quoted(std::to_string(uint(s,"length")/length_k)+"K"));
                     else row.push_back(compact_literal(at->second));
                 }

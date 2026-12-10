@@ -25,15 +25,17 @@ PrpllCandidate describe(const std::filesystem::path& directory, unsigned p,
     const auto limit = plan.guardedMaxExp ? plan.guardedMaxExp :
         uint64_t(g.n) * ((90 - (g.coefficientBoundBits() - 2 * g.maxWordBits())) / 2);
     size_t buffer_bytes = 5ull * g.n * sizeof(int64_t);
+    size_t shared_bytes = 0;
     for (size_t i = 0; i < plan.buffers; ++i) {
         size_t bytes{};
         bool initialized{};
         if (!(input >> bytes >> initialized) || !bytes || bytes > SIZE_MAX - buffer_bytes)
             throw std::runtime_error("invalid PRPLL plan buffer sizes");
         buffer_bytes += bytes;
+        if (initialized) shared_bytes += bytes;
     }
     return {p, plan.type, g.n, g.maxWordBits(),
-            unsigned(std::min<uint64_t>(limit, ecm_stage1::pm1_ntt_max_exponent)), buffer_bytes,
+            unsigned(std::min<uint64_t>(limit, ecm_stage1::pm1_ntt_max_exponent)), buffer_bytes, shared_bytes,
             directory.filename().u8string(), recipe.fft, recipe.uses, directory};
 }
 
@@ -185,7 +187,7 @@ PrpllCandidate pm1_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1Nt
 std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
                                          PrpllCandidate& candidate) {
     auto selection = options;
-    selection.type_pm1 = pm1_prpll_3161;
+    selection.type_pm1 = options.edwards_prpll_type();
     candidate = native_plan(device, p, selection, selection.prpll_plan.empty(), PrpllPlanKind::Edwards);
     // Edwards has its own working registers instead of the P-1 checkpoint slots.
     candidate.buffer_bytes -= 5ull * candidate.length * sizeof(int64_t);

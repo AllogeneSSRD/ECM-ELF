@@ -75,7 +75,7 @@ matrix = [
     mirrored = mirror.read_text(encoding="utf-8")
     assert legend in mirrored and len(best_lines) == 3 and all(line in mirrored for line in best_lines)
     profile = tomllib.loads(database.read_text(encoding="utf-8"))
-    assert profile["profile"]["format"] == 21 and set(profile["ntt"]) == {"matrix"}
+    assert profile["profile"]["format"] == 26 and set(profile["ntt"]) == {"matrix"}
     matrix = profile["ntt"]["matrix"]
     assert any(row[matrix[0].index("length")] == "1K" for row in matrix[1:])
     columns, *values = ntt_matrix_lengths(matrix)
@@ -118,7 +118,7 @@ matrix = [
     profile = tomllib.loads(database.read_text(encoding="utf-8"))
     matrix = profile["ntt"]["matrix"]
     stored_lengths = [row[matrix[0].index("length")] for row in matrix[1:]]
-    assert profile["profile"]["format"] == 21 and "4K" in stored_lengths and 2560 in stored_lengths
+    assert profile["profile"]["format"] == 26 and "4K" in stored_lengths and 2560 in stored_lengths
     columns, *values = ntt_matrix_lengths(matrix)
     rows = [dict(zip(columns, row)) for row in values]
     assert any(row["ntt_type"] == "stage2_convolution" for row in rows)
