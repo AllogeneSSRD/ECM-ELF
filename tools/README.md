@@ -31,3 +31,7 @@
 - [当前管线](../docs/architecture/STAGE2.md)、[内存合同](../docs/architecture/MEMORY.md)、[Auto B2](../docs/architecture/AUTO_B2.md)。
 
 benchmark 需保存输入、exe/DLL/源码身份、实际参数、设备状态和所有样本。性能计时与额外诊断分别执行；没有请求时构建入口不自动启动 GPU 或测试。
+
+## CUDA Stage1 硬件剖析
+
+[计时、Nsight 采集与报告](bench/stage1/cuda_profile/README.md)覆盖 Type 20 的三种流调度和 P−1 PRPLL Type 71／74 的单任务、双任务及同长度对照。
