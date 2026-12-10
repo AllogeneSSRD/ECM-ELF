@@ -1201,7 +1201,7 @@ using ecm_stage2::preplan::CpuAutoBounds;
 
 CpuAutoBounds cpu_auto_window(uint64_t b1,CpuAutoBounds configured,uint64_t engine_limit) {
     constexpr uint64_t ratio=ecm_config::limits::stage2_b2_ratio_maximum;
-    const auto cap=std::min(engine_limit,configured.maximum?configured.maximum:
+    const auto cap=std::min<uint64_t>(engine_limit,configured.maximum?configured.maximum:
         ecm_stage2::tune::portable::default_auto_b2_max);
     const auto high=b1>cap/ratio?cap:b1*ratio;
     if(b1>=high || (!configured.minimum && b1>high/100))

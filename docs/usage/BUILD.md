@@ -71,21 +71,22 @@ Stage1 的 `ecm` 目标也可在 Linux 构建。其 OpenCL GPU 路径需要能�
 
 ## Linux x86-64 发布
 
-从 Ubuntu WSL 2 或同工具链的 Linux x86-64 环境调用以下入口。除了本机构建依赖，发布还使用 Python 3.11+、GNU binutils 的 `readelf` 和 util-linux 的 `flock`。默认配置为 `sm_89` SASS、`compute_89` PTX 和 8 个并行任务。脚本检测实际安装的 Linux CUDA 工具链，通过 `--arch` 和 `--ptx-arch` 选择它支持的目标。`--ptx-arch none` 只生成 SASS。
+从 Ubuntu WSL 2 或同工具链的 Linux x86-64 环境调用以下入口。除了本机构建依赖，发布还使用 Python 3.11+、GNU binutils 的 `readelf` 和 util-linux 的 `flock`。默认配置为 `sm_75` SASS、`compute_75` PTX 和 8 个并行任务。脚本检测实际安装的 Linux CUDA 工具链，通过 `--arch` 和 `--ptx-arch` 选择它支持的目标。`--ptx-arch none` 只生成 SASS。
 
 ```bash
 bash tools/build/build_release_linux.sh
 bash tools/build/build_release_linux.sh --skip-build --skip-package
+bash tools/build/build_release_linux.sh --backends all --arch 89 --ptx-arch 89
 ```
 
-第一条命令构建并打包。第二条只对现有组件做内容验证。构建目录默认为 `build_dev/linux/<profile>/`，包目录、`.tar.gz` 和摘要默认为 `release/ecm-elf-<版本>-<profile>-linux-x64*`。使用 `--build-root`、`--out` 指定独立目录。相同名称的发布产物保留原样，重新打包使用新的输出目录。可使用 `--skip-package` 只构建和验证组件。
+第一条命令构建并打包默认的 `--backends ntt`，第二条复核该配置的现有组件，第三条构建 CUDA Stage1 全后端包。构建目录默认为 `build_dev/linux/<profile>/`，包目录、`.tar.gz` 和摘要默认为 `release/ecm-elf-<版本>-<profile>-linux-x64*`。NTT 配置的 `<profile>` 以 `-ntt` 结尾。使用 `--build-root`、`--out` 指定独立目录。相同名称的发布产物保留原样，重新打包使用新的输出目录。可使用 `--skip-package` 只构建和验证组件。
 
-- Linux 本机 Stage1 与发布共用分档模块生成器。两者均用 GNU Make 并行编译独立的曲线／param／容器单元。发布启用全档及 PARAM0 PRAC。
+- `--backends ntt` 的运行包和解包目录各只有一个可执行文件 `ecm`。将它放进有 `ecm.toml` 和 `worktodo.txt` 的工作目录即可运行 `./ecm`。它提供 CUDA NTT Stage1 和 CPU Stage1。CUDA NTT ECM 覆盖 Edwards 和 Montgomery PARAM0，保留 Edwards 初始化需要的 CGBN 辅助求逆。直接调用 CMake 可给 CUDA worker 设置 `-DECM_CUDA_STAGE1_BACKENDS=ntt`。对应源码、许可和构建清单随同名 `.sources.tar.gz` 发布。
+- `--backends all` 与 Linux 本机的全档 Stage1 共用模块生成器，使用 GNU Make 并行编译各曲线、param 和容器单元，启用 PARAM0 PRAC。全后端包包含 CUDA Stage1 `ecm_cuda`、OpenCL/CPU Stage1 `ecm`、CPU Edwards Stage2 `ecm_stage2`、OpenCL 资源、配置模板和对应源码。完整的 CUDA Stage2 worker 使用 Win32 宿主层，Linux 可用单曲线探针检查计算引擎。
 - Linux 本机脚本按 CMake/Make 依赖和时间戳增量构建。Linux 发布先按编译命令、编译器依赖文件、源码和对象的 SHA-256 核验，再交给 Make。命令或内容改变的单元重编。新增输入路径时，保守地重新验证依赖选路。各阶段构建完毕后重新核对输入，构建目录保留 `verified-build.json`。Windows 的严格 `HostOnly` 入口由 PowerShell 提供。
-- 发布包含 CUDA Stage1 `ecm_cuda`、OpenCL/CPU Stage1 `ecm`、CPU Edwards Stage2 `ecm_stage2`、随程序查找的 OpenCL 资源、配置模板、所用源码和摘要。完整的 CUDA Stage2 worker 使用 Win32 宿主层，Linux 可用单曲线探针检查计算引擎。探针与 Windows GUI 属于独立构建。
-- 打包核验 ELF、版本、最终程序及全档 Stage1 模块的 CUDA 镜像。运行依赖由目标系统提供，SONAME 和构建机 glibc 版本记录于 `release-manifest.json`。用于其他发行版或显卡时按实际依赖和运行资格验收。
+- 打包核验 ELF、版本和 CUDA 镜像。NTT 配置核对已编译源文件清单，全后端配置逐个核对分档模块的镜像。`release-manifest.json` 记录后端配置、SONAME 和构建机 glibc 版本。用于其他发行版或显卡时按实际依赖和运行资格验收。
 
-0.69.9 的 `cu12.9-sm89-ptx89` 已在 Ubuntu WSL 2 验证。完整增量重跑复用 301 个单元，三个 ELF 的 SHA-256 一致。解包搬移后，RTX 4070 Ti 和 RTX 4060 Laptop 均通过 SASS 与强制 PTX JIT 用例，CPU Stage1 也通过同一 Edwards 存档用例。包内 CPU Stage2 从这些存档得到因子 10007。记录位于 `data/experiments/linux_release_20261119/`。
+0.85.21 单文件包在 Ubuntu 24.04 WSL 2 以 CUDA 12.9 构建。镜像检查确认 `sm_75` SASS 和 `compute_75` PTX。RTX 4060 Laptop 以强制 PTX JIT 运行 `./ecm`，完成一条 M12011、B1=1000 的 Edwards NTT Stage1 队列任务并生成 `.save`。记录位于 `data/experiments/linux_release_single_ecm.log` 和 `data/experiments/linux_release_single_ecm_smoke.log`。该单文件包的 T4 原生运行待验证。
 
 ## 默认策略
 

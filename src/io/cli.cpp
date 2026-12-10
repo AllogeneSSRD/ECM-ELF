@@ -123,6 +123,11 @@ void print_usage(const char* prog) {
         name = "ecm";
     }
 
+#if defined(ECM_CUDA_STAGE1_NTT_ONLY)
+    constexpr auto gpu_algorithm_default = "ntt";
+#else
+    constexpr auto gpu_algorithm_default = ecm_config::defaults::stage1_gpu_algorithm;
+#endif
     std::cout << ecm_program::name << ' ' << ecm_program::version
               << " Stage1 (" << ecm_backend_name() << ")\n\n"
               << "Usage:\n"
@@ -189,7 +194,7 @@ GPU execution:
   --gpu-backend <MODE> auto|cuda|opencl (backend routing on Windows).
   -d <INDEX>          GPU device index (default 0).
   --gpu-algorithm <A> 1|2|3|cgbn|ntt|thread or a quoted slice list.
-                       Default: ")" << ecm_config::defaults::stage1_gpu_algorithm << R"("; ranges use actual modulus bits.
+                       Default: ")" << gpu_algorithm_default << R"("; ranges use actual modulus bits.
                        CUDA Goldilocks NTT: full 2^p-1 or a known-factor Mersenne assignment;
                        )" << ecm_stage1::stage1_ntt_min_exponent << " <= p <= "
               << ecm_stage1::stage1_ntt_max_exponent << R"(; Edwards or m0.

@@ -468,6 +468,12 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
             cfg.cuda_thread_block_size = cfg.wg_size ? cfg.wg_size : 128;
         if (input.has("--hardware"))
             s.target = input.selection.target;
+#if defined(ECM_CUDA_STAGE1_NTT_ONLY)
+        if (!input.has("--gpu-algorithm") && !cfg.config_keys.count("gpu_algorithm")) {
+            s.gpu_algorithm = ecm_stage1::GpuAlgorithm::Ntt;
+            s.gpu_algorithm_rules.clear();
+        }
+#endif
         if (input.has("--param") && (input.has("--curve") || input.has("--gpu-param")))
             throw std::runtime_error("--param conflicts with --curve or --gpu-param");
         const auto param = input.has("--param") ? input.param : cfg.param;
@@ -477,6 +483,10 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
                 s.curve = param == "e" ? ecm_stage1::CurveModel::Edwards : ecm_stage1::CurveModel::Montgomery;
             s.gpu_param = param.size() == 2 ? static_cast<unsigned>(param[1] - '0') :
                           s.target == ecm_stage1::ExecutionTarget::Cpu ? 0u : 3u;
+#if defined(ECM_CUDA_STAGE1_NTT_ONLY)
+            if (param == "auto" && s.target == ecm_stage1::ExecutionTarget::Gpu)
+                s.gpu_param = 0;
+#endif
         }
         const bool queue = input.pos.empty() && !input.show_gpu_info && !input.show_kernels && !input.tune_ntt;
         const bool configured_curve = cfg.config_keys.count("curve") && !cfg.curve_model.empty();
@@ -648,6 +658,14 @@ bool stage1_selection_error(const ecm_stage1::Selection& selection, std::string&
         error = "XDNA Stage1 requires Montgomery PARAM3 (--param m3)";
         return true;
     }
+#if defined(ECM_CUDA_STAGE1_NTT_ONLY)
+    if (selection.target == ecm_stage1::ExecutionTarget::Gpu &&
+        selection.gpu_algorithm != ecm_stage1::GpuAlgorithm::Ntt) {
+        error = std::string("CUDA Stage1 backend '") + gpu_algorithm_name(selection.gpu_algorithm) +
+                "' was not built; this worker supports GPU algorithm ntt";
+        return true;
+    }
+#endif
 #if defined(ECM_STAGE1_DLL_PILOT)
     constexpr bool cuda_thread_supported = true;
 #else
@@ -810,7 +828,7 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
     return false;
 }
 
-#if ECM_HAS_CUDA_STAGE1
+#if ECM_HAS_CUDA_STAGE1 && !defined(ECM_CUDA_STAGE1_NTT_ONLY)
 static const char* cuda_cgbn_policy_error(const ecm_stage1::Selection& selection, mpz_srcptr modulus,
                                           std::size_t bits) {
     if (selection.curve == ecm_stage1::CurveModel::Edwards) {
@@ -871,7 +889,7 @@ static bool validate_stage1_task(NormalizedStage1Task& task, std::string& error)
             selection.gpu_algorithm = rule.algorithm;
             if (validate()) {
                 const char* unavailable = nullptr;
-#if ECM_HAS_CUDA_STAGE1
+#if ECM_HAS_CUDA_STAGE1 && !defined(ECM_CUDA_STAGE1_NTT_ONLY)
                 if (rule.algorithm == GpuAlgorithm::Cgbn)
                     unavailable = cuda_cgbn_policy_error(selection, task.modulus, bits);
 #endif

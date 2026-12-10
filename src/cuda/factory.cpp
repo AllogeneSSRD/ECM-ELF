@@ -106,10 +106,17 @@ void ecm_cuda_print_ptx_version(const void *func) {
 /* ── Backend hooks ──────────────────────────────────────────────────────── */
 
 extern "C" const char *ecm_backend_name(void) {
+#if defined(ECM_CUDA_STAGE1_NTT_ONLY)
+    return "CUDA/NTT";
+#else
     return "CUDA/CGBN";
+#endif
 }
 
 extern "C" void ecm_backend_print_kernels(FILE *out) {
+#if defined(ECM_CUDA_STAGE1_NTT_ONLY)
+    fprintf(out, "CUDA Stage1: NTT (Edwards and Montgomery PARAM0)\n");
+#else
     fprintf(out, "CUDA/CGBN backend: compiled kernel sizes (bits):\n");
 #ifdef ECM_CUDA_FULL_BUILD
     fprintf(out, "  128 192 256 384 512 768 1024 1280 1536 ... 32768 (full build)\n");
@@ -119,6 +126,7 @@ extern "C" void ecm_backend_print_kernels(FILE *out) {
 #endif
     fprintf(out, "  note: --mul/--sqr/--add/--sub/--special_mult are OpenCL-only "
                  "and ignored by the CUDA backend.\n");
+#endif
     fflush(out);
 }
 
@@ -199,6 +207,12 @@ extern "C" int ecm_backend_prepare(size_t n_log2, int verbose, int device_index,
 
    Montgomery tiers/occupancy are queried from cgbn_stage1.cu. Edwards tiers
    use the same include list as its dispatch path. */
+#if defined(ECM_CUDA_STAGE1_NTT_ONLY)
+extern "C" int ecm_backend_query_gpu(int, int, int, uint32_t, ecm_backend_gpu_info*, const char** err) {
+    if (err) *err = "CUDA Stage1 NTT has no fixed CGBN tiers; use --tune ntt for NTT tuning";
+    return ECM_BACKEND_QUERY_NOT_APPLICABLE;
+}
+#else
 extern "C" int ecm_backend_query_gpu(int device_index, int gpu_param, int edwards,
                                      uint32_t want_bits,
                                      ecm_backend_gpu_info *out, const char **err) {
@@ -359,3 +373,4 @@ extern "C" int ecm_backend_stage1(void* checkpoint_context, mpz_t *factors, int 
     return ecm_cuda_stage1::execute_mont_batch(checkpoint, factors, array_found, N, s, curves, sigma,
                            checkpoint_interval_ms, gputime, verbose, gpu_param, B1, torsion).code;
 }
+#endif

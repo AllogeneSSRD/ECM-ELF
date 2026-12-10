@@ -427,10 +427,13 @@ function(ecm_configure_cuda_stage1 target)
     target_compile_definitions(${target} PRIVATE NTT_GL_FIXED_MODE=3 NTT_OUTER_UNROLL_U=0 NTT_GL_ADD_SUB_MASK=1)
     # PRAC is selected at link time so ordinary CUDA compile rules stay stable.
     target_compile_definitions(${target} PRIVATE ECM_HAS_CUDA_STAGE1=1)
-    # CGBN uses uint32_t without including stdint.h. CUDA 12.6 does not provide
-    # that transitive include; keep the compatibility fix in our tracked build.
+    if(ECM_CUDA_STAGE1_BACKENDS STREQUAL "ntt")
+        target_compile_definitions(${target} PRIVATE ECM_CUDA_STAGE1_NTT_ONLY=1)
+    else()
+        message(STATUS "ecm_cuda: Montgomery PARAM0 PRAC and resident kernels ${ECM_CUDA_ENABLE_PRAC}")
+    endif()
+    # CGBN uses uint32_t without including stdint.h, including for NTT's auxiliary inverse.
     target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--pre-include=stdint.h>)
-    message(STATUS "ecm_cuda: Montgomery PARAM0 PRAC and resident kernels ${ECM_CUDA_ENABLE_PRAC}")
 
     set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON
                                               CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
@@ -442,7 +445,7 @@ function(ecm_configure_cuda_stage1 target)
         ${CMAKE_SOURCE_DIR}/src/cuda
         ${CMAKE_BINARY_DIR}/cuda_modules/stage1
         ${CGBN_INCLUDE_DIR}
-        ${CGBN_INCLUDE_DIR}/cgbn   # the .cu uses #include <cgbn.h>
+        ${CGBN_INCLUDE_DIR}/cgbn
         ${GMP_INCLUDE_DIR}
     )
 
@@ -689,10 +692,12 @@ function(ecm_configure_cuda_stage1 target)
             COMMENT "Copying GMP DLL to ecm_cuda output dir")
     endif()
 
-    message(STATUS "ecm_cuda enabled (CUDA arch ${ECM_CUDA_ARCHITECTURES}, CGBN ${CGBN_INCLUDE_DIR})")
+    message(STATUS "ecm_cuda enabled (CUDA arch ${ECM_CUDA_ARCHITECTURES}, Stage1 backends ${ECM_CUDA_STAGE1_BACKENDS})")
 endfunction()
 
 if(ECM_ENABLE_CUDA OR ECM_BUILD_CUDA_STAGE1_MODULE)
+    set(ECM_CUDA_STAGE1_BACKENDS "all" CACHE STRING "CUDA Stage1 backends: all or ntt")
+    set_property(CACHE ECM_CUDA_STAGE1_BACKENDS PROPERTY STRINGS all ntt)
     set(CGBN_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/third_party/cgbn/include" CACHE PATH "CGBN include directory")
     if(NOT EXISTS "${CGBN_INCLUDE_DIR}/cgbn/cgbn.h")
         message(FATAL_ERROR "CGBN header not found at ${CGBN_INCLUDE_DIR}/cgbn/cgbn.h")
@@ -700,11 +705,20 @@ if(ECM_ENABLE_CUDA OR ECM_BUILD_CUDA_STAGE1_MODULE)
     option(ECM_CUDA_ENABLE_PRAC "Build Montgomery PARAM0 PRAC and resident Stage1 kernels" ON)
 
     include("${CMAKE_SOURCE_DIR}/tools/build/internal/cuda_timing.cmake")
-    if(DEFINED ECM_CUDA_ISOLATE_TIERS AND NOT ECM_CUDA_ISOLATE_TIERS)
-        message(FATAL_ERROR "Stage1 grouped layout was removed; use generated modules in a new build directory")
+    if(ECM_CUDA_STAGE1_BACKENDS STREQUAL "ntt")
+        if(ECM_BUILD_CUDA_STAGE1_MODULE)
+            message(FATAL_ERROR "The NTT-only configuration supports the standalone CUDA Stage1 worker")
+        endif()
+        set(ECM_STAGE1_CUDA_SOURCES ${ECM_STAGE1_CUDA_NTT_SOURCES})
+    elseif(ECM_CUDA_STAGE1_BACKENDS STREQUAL "all")
+        if(DEFINED ECM_CUDA_ISOLATE_TIERS AND NOT ECM_CUDA_ISOLATE_TIERS)
+            message(FATAL_ERROR "Stage1 grouped layout was removed; use generated modules in a new build directory")
+        endif()
+        include("${CMAKE_SOURCE_DIR}/tools/build/internal/cuda_modules.cmake")
+        ecm_stage1_generate_modules()
+    else()
+        message(FATAL_ERROR "ECM_CUDA_STAGE1_BACKENDS must be all or ntt")
     endif()
-    include("${CMAKE_SOURCE_DIR}/tools/build/internal/cuda_modules.cmake")
-    ecm_stage1_generate_modules()
     find_package(CUDAToolkit REQUIRED)
     add_subdirectory(third_party/prpll)
 
@@ -714,11 +728,13 @@ if(ECM_ENABLE_CUDA OR ECM_BUILD_CUDA_STAGE1_MODULE)
             ${ECM_STAGE1_CUDA_SOURCES})
         ecm_stage1_identity_sidecar(ecm_cuda)
 
-        if(ECM_CUDA_ENABLE_PRAC)
-            add_library(ecm_cuda_prac OBJECT ${ECM_STAGE1_PRAC_SOURCES})
-            target_sources(ecm_cuda PRIVATE $<TARGET_OBJECTS:ecm_cuda_prac>)
-        else()
-            target_sources(ecm_cuda PRIVATE ${ECM_STAGE1_PRAC_DISABLED_SOURCES})
+        if(ECM_CUDA_STAGE1_BACKENDS STREQUAL "all")
+            if(ECM_CUDA_ENABLE_PRAC)
+                add_library(ecm_cuda_prac OBJECT ${ECM_STAGE1_PRAC_SOURCES})
+                target_sources(ecm_cuda PRIVATE $<TARGET_OBJECTS:ecm_cuda_prac>)
+            else()
+                target_sources(ecm_cuda PRIVATE ${ECM_STAGE1_PRAC_DISABLED_SOURCES})
+            endif()
         endif()
         ecm_configure_cuda_stage1(ecm_cuda)
     endif()

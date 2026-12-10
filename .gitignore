@@ -111,3 +111,6 @@ AGENTS.md
 /docs/web
 /cache
 /tools/benchmarks/prime95_stage2
+/video_GPU
+/.codex-attachments
+/colab

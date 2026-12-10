@@ -30,25 +30,34 @@ class ReleaseIdentityTest(unittest.TestCase):
                 "set_target_properties(ecm_cpu_stage2 PROPERTIES OUTPUT_NAME ecm_stage2)\n"
                 "add_library(cgbn_opencl STATIC library.c)\n"
                 "target_link_libraries(ecm PRIVATE cgbn_opencl)\n"
+                "add_subdirectory(third_party/prpll)\n"
+                "target_link_libraries(ecm_cuda PRIVATE ecm_prpll_builder)\n"
             )
+            prpll = source / "third_party/prpll"
+            prpll.mkdir(parents=True)
+            (prpll / "CMakeLists.txt").write_text("add_library(ecm_prpll_builder STATIC nested.c)\n")
+            (prpll / "nested.c").write_text("int nested(void) { return 0; }\n")
             header = source / "value header.h"
             header.write_text("#define NUMBER 3\n")
-            (source / "first.c").write_text('#include "value header.h"\nint main(void) { return NUMBER; }\n')
+            (source / "first.c").write_text(
+                '#include "value header.h"\nint nested(void);\nint main(void) { return NUMBER + nested(); }\n')
             for name in ("second", "third", "library"):
                 (source / (name + ".c")).write_text("int main(void) { return 0; }\n")
             subprocess.run(["cmake", "-S", source, "-B", build, "-G", "Unix Makefiles",
                             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"], check=True)
             manifest = build / "verified-build.json"
             with (
-                patch.object(verified, "source_files", side_effect=lambda: set(source.iterdir())),
+                patch.object(verified, "source_files", side_effect=lambda: {
+                    path for path in source.rglob("*") if path.is_file()}),
                 patch.object(verified, "tool_inputs",
                              return_value=([], {Path("/usr/include/stdc-predef.h")})),
             ):
-                def build_or_check(skip=False):
-                    verified.verify_build(build, Path("/usr/bin/cc"), 2, [], skip)
+                def build_or_check(skip=False, backends="all"):
+                    verified.verify_build(build, Path("/usr/bin/cc"), 2, [], skip, backends)
                     return json.loads(manifest.read_text())
 
                 first = build_or_check()
+                self.assertIn("libecm_prpll_builder.a", first["products"])
                 self.assertEqual(first, build_or_check(skip=True))
                 before = header.stat()
                 header.write_text("#define NUMBER 4\n")
@@ -69,6 +78,15 @@ class ReleaseIdentityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "do not match"):
                     build_or_check(skip=True)
                 self.assertEqual(second, build_or_check())
+
+                for program in ("ecm", "ecm_stage2", "libcgbn_opencl.a"):
+                    (build / program).unlink()
+                compact = build_or_check(backends="ntt")
+                self.assertEqual(set(compact["products"]), {"ecm_cuda", "libecm_prpll_builder.a"})
+                self.assertEqual(len(compact["units"]), 2)
+                self.assertFalse((build / "ecm").exists())
+                self.assertFalse((build / "ecm_stage2").exists())
+                self.assertEqual(compact, build_or_check(skip=True, backends="ntt"))
 
 
 if __name__ == "__main__":
