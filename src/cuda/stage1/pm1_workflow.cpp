@@ -99,10 +99,7 @@ void BatchProgress::admit(size_t index) {
 
 void BatchProgress::retire(size_t index) {
     std::lock_guard<std::mutex> lock(mutex_);
-    auto& lane=lanes_.at(index);
-    if (lane.total>lane.start_cursor)
-        retired_equivalents_+=double(lane.cursor-lane.start_cursor)/double(lane.total-lane.start_cursor);
-    lane.active=false;
+    lanes_.at(index).active=false;
 }
 
 void BatchProgress::pool(size_t active, size_t head, const Pm1Task* focus, uint64_t b2) {
@@ -133,7 +130,6 @@ void BatchProgress::start(size_t index, uint64_t done, uint64_t total, uint64_t 
     std::lock_guard<std::mutex> lock(mutex_);
     if (begin_==Clock::time_point{}) begin_=Clock::now();
     auto& lane = lanes_.at(index);
-    if (!lane.phase) lane.start_cursor=done;
     lane.cursor=done;
     lane.total=total;
     lane.old_b1=old_b1;
@@ -148,24 +144,23 @@ void BatchProgress::update(size_t index, uint64_t done, double block_ms) {
     auto& lane=lanes_.at(index);
     lane.speed.add(double(done-lane.cursor),block_ms);
     lane.cursor=done;
-    report(done==lane.total);
+    const bool complete=done==lane.total;
+    report(complete,complete ? lane.speed.speed() : 0);
 }
 
-void BatchProgress::report(bool force) {
+void BatchProgress::report(bool force, double completed_speed) {
     const auto now=Clock::now();
     if (!force && now-last_<std::chrono::milliseconds(250)) return;
     uint64_t done=0, total=0;
     const auto& first=lanes_[head_];
     if (!first.active || !first.phase) return;
-    double eta=0, rate=0, task_equivalents=retired_equivalents_;
+    double eta=0, rate=0;
     bool known=true, finishing_old=false;
     for (const auto& lane:lanes_) {
         if (!lane.active) continue;
         if (!lane.phase) { known=false; continue; }
         done+=lane.cursor;
         total+=lane.total;
-        if (lane.total > lane.start_cursor)
-            task_equivalents += double(lane.cursor - lane.start_cursor) / double(lane.total - lane.start_cursor);
         finishing_old=finishing_old || std::string_view(lane.phase)=="finish_old";
         if (lane.cursor<lane.total) {
             rate+=lane.speed.speed();
@@ -176,13 +171,15 @@ void BatchProgress::report(bool force) {
     // If K is 1, the old phase reaches the final cursor before the phase change.
     if (done==total && (finishing_old || !known)) return;
     const double elapsed=std::chrono::duration<double>(now-begin_).count();
-    const double seconds_per_task = task_equivalents > 0 ? elapsed / task_equivalents : 0;
+    // On completion the last verified block supplies the sample for the now idle batch.
+    const double iter_per_s=1000.*(done==total ? completed_speed : rate);
+    const double seconds_per_task=iter_per_s>0 ? first.total/iter_per_s : 0;
     char remaining[64]="--";
     if (known) std::snprintf(remaining,sizeof(remaining),"%.1fs",eta);
     ecm_ts_fprintf(stdout,"pm1_stage1_progress: iter=%llu/%llu %.2f%% iter_per_s=%.3f elapsed=%.1fs ETA=%s"
                    " first_iter=%llu old_B1=%llu target_B1=%llu phase=%s s_per_curve=%.3f\n",
                    (unsigned long long)done,(unsigned long long)total,total ? 100.*done/total : 100.,
-                   1000.*rate,elapsed,remaining,(unsigned long long)first.total,
+                   iter_per_s,elapsed,remaining,(unsigned long long)first.total,
                    (unsigned long long)first.old_b1,(unsigned long long)first.target_b1,first.phase,seconds_per_task);
     last_=now;
 }

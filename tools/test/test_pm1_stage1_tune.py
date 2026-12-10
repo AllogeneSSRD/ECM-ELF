@@ -119,6 +119,15 @@ def check(exe, root, device):
     assert counts and max(limit for _, limit in counts) == total
     assert first in {int(value) for value in re.findall(r" first_iter=(\d+)", mixed_batch)}
     assert re.search(r"iter=(\d+)/\1 100.00% iter_per_s=[\d.]+ elapsed=[\d.]+s ETA=0.0s", mixed_batch)
+    samples = re.findall(r"pm1_stage1_progress: iter=(\d+)/(\d+) [^\n]*?iter_per_s=([\d.]+) "
+                         r"[^\n]*?first_iter=(\d+) [^\n]*?s_per_curve=([\d.]+)", log)
+    assert samples and any(done == limit for done, limit, *_ in samples), log
+    for done, limit, rate, task_iter, seconds in samples:
+        rate = float(rate)
+        if done == limit:
+            assert rate > 0, (done, limit, rate, log)
+        estimate = int(task_iter) / rate if rate else 0
+        assert math.isclose(float(seconds), estimate, abs_tol=0.000501), (rate, task_iter, seconds, estimate)
     assert re.findall(r"stage1_task_done: processed=(\d+)", log) == ["1","2","3","4","5"]
     assert "unread.save" in queue.read_text() and "1,2,53,-1" in queue.read_text()
     finished = (root / "finished.txt").read_text().splitlines()

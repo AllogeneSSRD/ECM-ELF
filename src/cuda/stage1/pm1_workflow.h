@@ -26,7 +26,6 @@ class BatchProgress {
     using Clock = std::chrono::steady_clock;
     struct Lane {
         uint64_t cursor=0, total=0, old_b1=0, target_b1=0;
-        uint64_t start_cursor=0;
         const char* phase=nullptr;
         ecm_stage1_gpu_progress::SpeedWindow speed{};
         bool active=false;
@@ -36,8 +35,7 @@ class BatchProgress {
     std::mutex mutex_;
     Clock::time_point begin_{}, last_{};
     size_t head_=0;
-    double retired_equivalents_=0;
-    void report(bool force);
+    void report(bool force, double completed_speed = 0);
 public:
     explicit BatchProgress(size_t lanes) : lanes_(lanes) {}
     void admit(size_t lane);
