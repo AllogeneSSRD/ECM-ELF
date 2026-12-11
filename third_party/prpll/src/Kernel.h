@@ -54,6 +54,7 @@ public:
   // Change number of kernels to execute.  Usually this is set by Gpu.cpp at object creation (by setting the total number of work-items in workSizeX).
   // L2 striping requires the ability to change this setting on-the-fly.  One and two dimensional kernels are supported.
   void setKernelsToExecute(size_t nX, size_t nY = 1);
+  void setBatchCount(size_t count) { workSizeY = count; }
 
   template<typename... Args> void setFixedArgs(int pos, const Args &...tail) { setArgs(pos, tail...); }
 

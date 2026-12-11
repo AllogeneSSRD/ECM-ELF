@@ -156,9 +156,9 @@ bool NttPoints::prepare_columns(const std::vector<int16_t>& columns) {
             throw std::invalid_argument("OpenCL NTT tile digit exceeds the dictionary");
     }
     try {
-        if (shape().type == 71 && batch_ == 1) {
+        if ((shape().type == 71 || shape().type == 74) && batch_ == 1) {
             prpll_point_ = PrpllEdwardsPoint::create(runtime_, field_, state_, entries_, columns,
-                                                     options_.prpll_edwards_quad);
+                                                     options_.prpll_edwards_double_group);
             return bool(prpll_point_);
         }
         if (!point_tile_) point_tile_ = PointTile::create(runtime_, field_, options_);
@@ -187,6 +187,11 @@ bool NttPoints::prepare_bits(const std::vector<uint64_t>& words, unsigned count)
 
 bool NttPoints::tile_uses_warp() const { return point_tile_ && point_tile_->uses_warp(); }
 bool NttPoints::uses_prpll_point() const { return bool(prpll_point_); }
+bool NttPoints::reuses_prpll_edwards_products() const { return prpll_point_ && prpll_point_->reuses_edwards_products(); }
+bool NttPoints::batches_prpll_middle() const { return prpll_point_ && prpll_point_->batches_middle(); }
+bool NttPoints::batches_prpll_width() const { return prpll_point_ && prpll_point_->batches_width(); }
+bool NttPoints::batches_prpll_tail() const { return prpll_point_ && prpll_point_->batches_tail(); }
+bool NttPoints::batches_prpll_carry() const { return prpll_point_ && prpll_point_->batches_carry(); }
 bool NttPoints::fuses_prpll_doubling() const { return prpll_point_ && prpll_point_->fuses_doubling(); }
 
 void NttPoints::submit_slice(unsigned first, unsigned count) {
@@ -202,6 +207,11 @@ void NttPoints::begin_arithmetic_guard() { field_.begin_guard(); }
 void NttPoints::check_arithmetic_guard() { field_.check_guard(); }
 
 void NttPoints::begin_verified_slice() {
+    if (prpll_point_) {
+        prpll_point_->save_verified_point();
+        begin_arithmetic_guard();
+        return;
+    }
     const size_t words = plane_ * state_slots();
     if (!verified_state_.words() && !verified_on_host_) {
         try {
@@ -223,6 +233,12 @@ void NttPoints::begin_verified_slice() {
 }
 
 std::vector<uint64_t> NttPoints::rejected_slice_state() {
+    if (prpll_point_) {
+        prpll_point_->export_verified_point(state_);
+        std::vector<uint64_t> points(plane_ * state_slots());
+        runtime_.download(state_, points.data(), points.size(), bank_ * plane_);
+        return points;
+    }
     if (verified_on_host_) return std::move(verified_host_);
     std::vector<uint64_t> points(plane_ * state_slots());
     runtime_.download(verified_state_, points.data(), points.size());

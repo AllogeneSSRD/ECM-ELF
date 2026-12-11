@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the production Stage1 NTT loop on one physical GPU."""
+"""Compare production Stage1 NTT endpoints and wall time on one physical GPU."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -179,7 +179,8 @@ def main():
             } if resources.is_dir() else {}
     report = dict(gpu=gpu, executable=identities, device=device, repeats=args.repeats, sigma=args.sigma,
                   acceptance_gap_percent=args.require_gap,
-                  timing="production scalar-loop wall time, excluding preparation and final readback", results=[])
+                  timing=("production scalar-loop wall time, excluding preparation and final readback, "
+                          "with possible first-use JIT inside the loop"), results=[])
     with telemetry(args.cuda_device, output / "device.csv"):
         return compare(args, works or SCREEN, exe, device, output, report)
 

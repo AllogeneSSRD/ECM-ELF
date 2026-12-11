@@ -53,6 +53,7 @@ public:
   void readAsync(cl_mem buf, size_t size, void* out, TimeInfo* tInfo);
   void copyBuf(cl_mem src, cl_mem dst, size_t size, TimeInfo* tInfo);
   void finish();
+  void setCommandLimit(int commands) { MAX_QUEUE_COUNT = commands; }
 
   EventHolder createSyncEvent() { if (!isAuxQueue && !graphRecording) queueCount++; return enqueueMarker(get()); }  // Enqueue a synchronization event.  Used to sync work among multiple queues.
   void waitForSyncEvent(EventHolder* e) { if (!isAuxQueue && !graphRecording) queueCount++; enqueueMarkerWithWaits(get(), {e->get()}); }  // Wait for a synchronization event to complete.

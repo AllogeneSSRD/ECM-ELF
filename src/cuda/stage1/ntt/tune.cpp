@@ -1,6 +1,7 @@
 #include "tune.h"
 #include "crt_edwards.h"
 #include "common/stage1/ntt/batch_timing.h"
+#include "common/stage1/ntt/naf_tune.h"
 #include "pm1_crt.h"
 #include "pm1_prpll.h"
 #include "prpll_cache.h"
@@ -293,40 +294,10 @@ struct NafSample {
     std::vector<TuneBlock> blocks;
 };
 
-// Use contiguous windows of real digits. Balance the cumulative number of adds
-// against the full pool, then prefer the window closest to each band's centre.
 void prepare_blocks(NafSample& sample) {
-    const unsigned size = unsigned(sample.digits.size());
-    const unsigned seam = sample.columns > size ? ecm_stage1::naf_tune_span : size;
-    std::vector<unsigned> adds(size + 1);
-    for (unsigned i = 0; i < size; ++i) adds[i+1] = adds[i] + (sample.digits[i] != 0);
-    const unsigned cycle = sample.nonzero ? std::max(1u, (size + sample.nonzero/2) / sample.nonzero) : 1;
-    for (unsigned steps = cycle; steps < size; steps *= 2) {
-        unsigned bands = 1;
-        while (bands < ecm_stage1::naf_tune_strata && steps / bands >= 4 * cycle) bands *= 2;
-        const unsigned span = steps / bands;
-        if (span > seam) continue;
-        TuneBlock block{steps, span, 0, {}};
-        block.digits.reserve(steps);
-        for (unsigned band = 0; band < bands; ++band) {
-            const unsigned lo = band*size/bands, hi = (band+1)*size/bands;
-            const int wanted = int(std::lround(double((band+1)*span)*sample.nonzero/size));
-            std::pair<int,int> best{INT_MAX, INT_MAX};
-            unsigned start = lo;
-            for (unsigned at = lo; at + span <= hi; ++at) {
-                if (at/seam != (at+span-1)/seam) continue;
-                const int n = int(block.nonzero + adds[at+span] - adds[at]);
-                const auto score = std::make_pair(std::abs(n-wanted), std::abs(int(2*at+span)-int(lo+hi)));
-                if (score < best) { best = score; start = at; }
-            }
-            if (best.first == INT_MAX) break;
-            block.digits.insert(block.digits.end(), sample.digits.begin()+start, sample.digits.begin()+start+span);
-            block.nonzero += adds[start+span] - adds[start];
-        }
-        if (block.digits.size() == steps && (!sample.nonzero || block.nonzero))
-            sample.blocks.push_back(std::move(block));
-    }
-    sample.blocks.push_back({size, seam, sample.nonzero, {}});
+    auto blocks = ecm_stage1::ntt_tune::naf_blocks(sample.digits, sample.columns, sample.nonzero);
+    for (auto& block : blocks)
+        sample.blocks.push_back({block.steps, block.span, block.nonzero, std::move(block.digits)});
 }
 
 // One scalar per tuning command, one immutable sample per requested window.
@@ -359,21 +330,12 @@ public:
         using namespace ecm_stage1;
         NafSample sample;
         sample.columns = encoded_ ? unsigned(encoded_->size()) : encoding->bits;
-        const unsigned bits = std::min(sample.columns, naf_tune_span * naf_tune_strata);
-        const unsigned strata = (bits + naf_tune_span - 1) / naf_tune_span;
-        sample.digits.reserve(bits);
-        for (unsigned i = 0; i < strata; ++i) {
-            // MSB-first strata. Short scalars are covered in full without overlaps.
-            const auto first = uint64_t(i) * sample.columns / strata;
-            const auto end = uint64_t(i + 1) * sample.columns / strata;
-            const unsigned size = unsigned(std::min<uint64_t>(end - first, naf_tune_span));
-            const unsigned start = unsigned(first + (end - first - size) / 2);
-            for (unsigned j = 0; j < size; ++j) {
-                const auto digit = encoded_ ? (*encoded_)[start+j] : int16_t(encoding->digit(sample.columns - 1 - start - j));
-                sample.digits.push_back(digit);
-                sample.nonzero += digit != 0;
-            }
-        }
+        sample.digits = ntt_tune::sample_naf(sample.columns, [&](unsigned i) {
+            return encoded_ ? (*encoded_)[i] : int16_t(encoding->digit(sample.columns - 1 - i));
+        });
+        const auto bits = unsigned(sample.digits.size());
+        sample.nonzero = unsigned(std::count_if(sample.digits.begin(), sample.digits.end(),
+                                                [](auto digit) { return digit != 0; }));
         prepare_blocks(sample);
         ecm_log_accent(EcmLogAccent::Subtitle,"stage1_ntt_naf_sample: b1=%llu naf=%u columns=%u sampled=%u nonzero=%u\n",
                        static_cast<unsigned long long>(b1_), window, sample.columns, bits, sample.nonzero);
@@ -3214,9 +3176,7 @@ bool tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 if (ecm_stage1_stop_requested()) throw Cancelled();
                 if (!window) window=w;
                 const auto& naf_sample=samples.get(window);
-                const auto first_big=std::upper_bound(naf_sample.blocks.begin(),naf_sample.blocks.end(),32u,
-                    [](unsigned n,const TuneBlock& block) {return n<block.steps;});
-                const auto& block=first_big==naf_sample.blocks.begin() ? naf_sample.blocks.front() : *std::prev(first_big);
+                const auto& block = ntt_tune::prpll_block(naf_sample.blocks);
                 const auto& digits=block.digits.empty() ? naf_sample.digits : block.digits;
                 const EdwardsNaf naf{window,digits,seed,dict_budget,true};
                 auto options=configured;

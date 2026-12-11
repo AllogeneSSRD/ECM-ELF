@@ -541,6 +541,7 @@ string clDefines(const Args& args, cl_device_id id, FFTConfig fft, u32 nW, u32 n
                               "WMUL",
                               "MULTI_Q",
                               "SLEEP_WAIT",
+                              "ECM_STAGE1_QUEUE_COMMANDS",
                               "PM1_JACOBI",
                               "CERT_GEC",
                               "LL_JACOBI"
@@ -774,7 +775,8 @@ string clDefines(const Args& args, cl_device_id id, FFTConfig fft, u32 nW, u32 n
   // recompile the kernels.  PTX_VERSION stays: the CUDA build reads it back from the build options (see clwrap_cuda.cpp).
   initializer_list<string> const hostOnlyKeys = {"GRAPHS", "GRAPH_BATCH", "L1CUDA", "L2PERSIST", "L2PERSISTPCT", "SLEEP_WAIT",
                                                  "SMEM_SPILL", "PM1_JACOBI", "CERT_GEC", "LL_JACOBI", "TUNE_EXP", "BIGLIT",
-                                                 "NONTEMPORAL", "PRPPM1", "PRPPM1_B1", "PRPPM1_B2"};
+                                                 "NONTEMPORAL", "PRPPM1", "PRPPM1_B1", "PRPPM1_B2",
+                                                 "ECM_STAGE1_QUEUE_COMMANDS"};
   std::erase_if(config, [&](const auto& kv) {
     return Args::isRegisterKey(kv.first) || Args::isRadixKey(kv.first) || isInList(kv.first, hostOnlyKeys);
   });

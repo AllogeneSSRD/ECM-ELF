@@ -4,6 +4,8 @@
 #include "point_tile.h"
 #include "cuda/stage1/ntt/pm1_replay.h"
 #include "common/tune/cpu_tune_section.h"
+#include "common/stage1/ntt/dictionary.h"
+#include "common/stage1/ntt/naf_tune.h"
 #include "ecm/platform/stop.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/edwards_crt_sizes.h"
@@ -32,6 +34,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
+#include <type_traits>
 
 namespace ecm_opencl_stage1 {
 namespace {
@@ -53,6 +56,9 @@ struct Sample {
     unsigned repeats = 0, group_ms = 0;
     Word bytes = 0;
     double rate = 0;
+    unsigned block_steps = 0, block_additions = 0, blocks_per_group = 0;
+    double actual_ms = 0;
+    bool device_timed = false;
 };
 using Samples = std::map<std::string, Sample>;
 
@@ -150,7 +156,8 @@ std::string device_key(const Runtime& runtime) {
     const auto& d = runtime.device();
     auto identity = d.platform + '\n' + d.vendor + '\n' + d.name + '\n' + d.driver + '\n' +
         d.version + '\n' + std::to_string(d.compute_units) + '\n' + std::to_string(d.global_bytes) +
-        '\n' + std::to_string(d.local_bytes) + '\n' + runtime.source_identity() + '\n' + ecm_program::version;
+        '\n' + std::to_string(d.local_bytes) + '\n' + runtime.source_identity() + '\n' + ecm_program::version +
+        "\nwarm scalar blocks v1";
     for (const char* name : {"mersenne.cl", "m61.clh", "point.cl", "point_tile.cl", "point_tile_mont.clh",
                             "point_warp.clh", "point_warp_mont.clh", "prpll_stage1.cl", "point_prpll.cl"}) {
         std::ifstream file(fs::u8path(NativeAccess::resource_root(runtime)) / name, std::ios::binary);
@@ -177,9 +184,12 @@ std::string sample_key(const std::string& device, const Work& work, const Mersen
         << t.split_multiply << '_' << t.radix4 << '_' << plan.tight_weighted_bound << '_'
         << plan.fused_pack << '_' << plan.fused_carry << '_' << plan.fused_product << '_' << plan.grouped_global
         << '_' << plan.fused_edwards << '_' << plan.fused_edwards_point << '_'
-        << plan.crt_double_shared << '_' << plan.point_tile << '_' << plan.radix5_pfa << '_' << plan.prpll_edwards_quad;
+        << plan.crt_double_shared << '_' << plan.point_tile << '_' << plan.radix5_pfa
+        << '_' << plan.prpll_edwards_double_group;
     if (!plan.prpll_fft.empty())
         key << '_' << std::hex << identity_hash(plan.prpll_fft + '\n' + plan.prpll_uses);
+    if (plan.type == 74 && plan.point_tile && plan.batch == 1 && work.chain == NttChain::EdwardsNaf2XY)
+        key << "_7"; // Resident Type 74 plans can batch transforms, tail operations and carry.
     return key.str();
 }
 
@@ -297,6 +307,7 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
     }
     if (!prpll.empty()) {
         std::vector<MersenneOptions> out;
+        const bool nvidia = runtime.device().vendor.find("NVIDIA") != std::string::npos;
         for (const auto& recipe : prpll) {
             option.length = recipe.length;
             option.digit_bits = recipe.digit_bits;
@@ -304,9 +315,38 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
             out.push_back(option);
             if (!layouts) break;
             if (type == 71 && batch == 1 && work.chain == NttChain::EdwardsNaf2XY) {
-                auto quad = option;
-                quad.prpll_edwards_quad = true;
-                out.push_back(quad);
+                for (unsigned group : {4u, 8u}) {
+                    auto fused = option;
+                    fused.prpll_edwards_double_group = group;
+                    out.push_back(fused);
+                }
+                if (option.prpll_uses.empty()) {
+                    auto tuned = option;
+                    tuned.prpll_edwards_double_group = 8;
+                    if (runtime.device().max_work_group >= 256) {
+                        tuned.prpll_uses = "TILE64=16";
+                        out.push_back(tuned);
+                    }
+                    if (nvidia) {
+                        tuned.prpll_uses = "ECM_STAGE1_QUEUE_COMMANDS=2000";
+                        out.push_back(tuned);
+                    }
+                }
+                auto canonical = option;
+                canonical.point_tile = false;
+                out.push_back(canonical);
+            }
+            if (type == 74 && batch == 1 && work.chain == NttChain::EdwardsNaf2XY &&
+                option.prpll_uses.empty() && nvidia) {
+                auto tuned = option;
+                if (runtime.device().max_work_group >= 256) {
+                    tuned.prpll_uses = "TILE64=16";
+                    out.push_back(tuned);
+                }
+                tuned.prpll_uses = "ECM_STAGE1_QUEUE_COMMANDS=2000";
+                out.push_back(tuned);
+            }
+            if (type == 74 && batch == 1 && work.chain == NttChain::EdwardsNaf2XY) {
                 auto canonical = option;
                 canonical.point_tile = false;
                 out.push_back(canonical);
@@ -387,6 +427,27 @@ std::vector<Word> calibration_state(const MersenneOptions& options, const Work& 
     const size_t limbs = (work.exponent + 31) / 32;
     const size_t span = options.batch * limbs;
     std::vector<Word> data((ladder ? 6 : 3 + size_t(work.entries) * 4) * span);
+    if (!ladder && (options.type == 71 || options.type == 74)) {
+        ecm_edwards::Integer modulus, value, gcd;
+        mpz_setbit(modulus.v, work.exponent);
+        mpz_sub_ui(modulus.v, modulus.v, 1);
+        std::mt19937 random(0x1f83d9abu);
+        std::vector<uint32_t> unit(limbs), dictionary(size_t(work.entries) * 4 * limbs);
+        do {
+            std::generate(unit.begin(), unit.end(), [&] { return random(); });
+            if (work.exponent % 32) unit.back() &= (1u << (work.exponent % 32)) - 1;
+            mpz_import(value.v, limbs, -1, sizeof(uint32_t), 0, 0, unit.data());
+            mpz_gcd(gcd.v, value.v, modulus.v);
+        } while (mpz_cmp_ui(gcd.v, 1) != 0);
+        ecm_edwards::ntt::order_four_calibration_dictionary(dictionary, unsigned(limbs), modulus.v);
+        for (size_t lane = 0; lane < options.batch; ++lane) {
+            for (unsigned slot : {1u, 2u})
+                std::copy(unit.begin(), unit.end(), data.begin() + slot * span + lane * limbs);
+            for (size_t slot = 0; slot < size_t(work.entries) * 4; ++slot)
+                std::copy_n(dictionary.begin() + slot * limbs, limbs, data.begin() + (3 + slot) * span + lane * limbs);
+        }
+        return data;
+    }
     std::mt19937 random(20260922);
     const Word mask = (Word(1) << ((work.exponent - 1) % 32 + 1)) - 1;
     for (size_t i = 0; i < data.size(); i += limbs) {
@@ -396,18 +457,24 @@ std::vector<Word> calibration_state(const MersenneOptions& options, const Work& 
     return data;
 }
 
-std::vector<int16_t> sample_columns(const std::vector<int16_t>& columns) {
-    if (columns.size() <= naf_tune_span) return columns;
-    std::vector<int16_t> sample;
-    constexpr unsigned width = naf_tune_span / naf_tune_strata;
-    for (unsigned stratum = 0; stratum < naf_tune_strata; ++stratum) {
-        const size_t start = (columns.size() - width) * stratum / (naf_tune_strata - 1);
-        sample.insert(sample.end(), columns.begin() + start, columns.begin() + start + width);
+struct TuneColumns {
+    std::vector<int16_t> digits;
+    unsigned total = 0;
+
+    std::vector<int16_t> short_naf() const {
+        const auto nonzero = unsigned(std::count_if(digits.begin(), digits.end(), [](int digit) { return digit != 0; }));
+        const auto blocks = ntt_tune::naf_blocks(digits, total, nonzero);
+        const auto& block = ntt_tune::prpll_block(blocks);
+        return block.digits.empty() ? digits : block.digits;
     }
-    return sample;
+};
+
+TuneColumns sample_columns(const std::vector<int16_t>& columns) {
+    const auto count = unsigned(columns.size());
+    return {ntt_tune::sample_naf(count, [&](unsigned i) { return columns[i]; }), count};
 }
 
-std::vector<int16_t> make_columns(uint64_t b1, unsigned naf_window, unsigned pm1_exponent = 0) {
+TuneColumns make_columns(uint64_t b1, unsigned naf_window, unsigned pm1_exponent = 0) {
     mpz_t exponent;
     mpz_init(exponent);
     struct Clear { mpz_ptr n; ~Clear() { mpz_clear(n); } } clear{exponent};
@@ -416,41 +483,74 @@ std::vector<int16_t> make_columns(uint64_t b1, unsigned naf_window, unsigned pm1
     if (pm1_exponent) mpz_mul_ui(exponent, exponent, 2UL * pm1_exponent);
     if (naf_window) {
         EcmEdwardsNaf naf(exponent, naf_window);
-        std::vector<int16_t> columns(naf.bits);
-        for (unsigned i = 0; i < naf.bits; ++i) columns[i] = int16_t(naf.digit(i));
-        return sample_columns(columns);
+        return {ntt_tune::sample_naf(naf.bits, [&](unsigned i) { return naf.digit(naf.bits - 1 - i); }), naf.bits};
     }
     const size_t bits = mpz_sizeinbase(exponent, 2);
     const size_t count = std::min(size_t(naf_tune_span), bits);
     std::vector<int16_t> columns(count);
     for (size_t i = 0; i < count; ++i)
         columns[i] = int16_t(mpz_tstbit(exponent, bits - 1 - i * bits / count));
-    return columns;
+    return {std::move(columns)};
 }
 
-template<class Run, class Reset, class Finish, class Bytes>
-Sample time_steps(size_t batch, unsigned repeats, unsigned group_ms, unsigned pilot_steps,
-                  Run run, Reset reset, Finish finish, Bytes bytes) {
-    reset();
-    const auto elapsed = [&](size_t n) {
-        const auto begin = Clock::now();
-        run(n);
-        finish();
-        return std::chrono::duration<double>(Clock::now() - begin).count();
+template<class Run, class Reset, class Finish, class Validate, class Bytes>
+Sample time_steps(size_t batch, unsigned repeats, unsigned group_ms, const std::vector<int16_t>& columns,
+                  cl_command_queue queue,
+                  Run run, Reset reset, Finish finish, Validate validate, Bytes bytes) {
+    struct ReleaseEvent { void operator()(cl_event event) const { clReleaseEvent(event); } };
+    using Event = std::unique_ptr<std::remove_pointer_t<cl_event>, ReleaseEvent>;
+    const auto marker = [&] {
+        cl_event event = nullptr;
+        if (queue && clEnqueueMarkerWithWaitList(queue, 0, nullptr, &event) != CL_SUCCESS)
+            throw std::runtime_error("cannot enqueue OpenCL tune timing marker");
+        return Event(event);
     };
-    const double pilot = elapsed(pilot_steps) / pilot_steps;
-    const auto estimate = std::clamp((.001 * group_ms) / (std::max)(pilot, 1e-9), 1., 512.);
-    const auto steps = size_t(estimate);
+    const auto timestamp = [](const Event& event) {
+        cl_ulong ns = 0;
+        if (clGetEventProfilingInfo(event.get(), CL_PROFILING_COMMAND_END, sizeof(ns), &ns, nullptr) != CL_SUCCESS)
+            throw std::runtime_error("cannot read OpenCL tune timing marker");
+        return ns;
+    };
+    const size_t block = columns.size();
+    reset();
+    run(block);
+    finish();
+    validate();
+    const auto elapsed = [&](size_t blocks) {
+        reset();
+        const auto start = marker();
+        const auto begin = Clock::now();
+        run(block * blocks);
+        const auto end = marker();
+        finish();
+        double seconds = std::chrono::duration<double>(Clock::now() - begin).count();
+        if (queue) {
+            const auto first = timestamp(start), last = timestamp(end);
+            if (last <= first) throw std::runtime_error("invalid OpenCL tune device timestamps");
+            seconds = double(last - first) * 1e-9;
+        }
+        validate();
+        if (!(seconds > 0)) throw std::runtime_error("invalid OpenCL tune timing interval");
+        return seconds;
+    };
+    double pilot = elapsed(1);
+    if (queue && repeats > 1) {
+        std::array<double, 3> probes{pilot, elapsed(1), elapsed(1)};
+        std::sort(probes.begin(), probes.end());
+        pilot = probes[1];
+    }
+    const auto blocks = size_t(std::clamp(std::round(.001 * group_ms / std::max(pilot, 1e-9)), 1., 1024.));
     std::vector<double> times;
     times.reserve(repeats);
     for (unsigned repeat = 0; repeat < repeats; ++repeat) {
-        reset();
-        times.push_back(elapsed(steps));
+        times.push_back(elapsed(blocks));
     }
     std::sort(times.begin(), times.end());
     const auto middle = times.size() / 2;
     const auto seconds = times.size() % 2 ? times[middle] : (times[middle] + times[middle - 1]) / 2;
-    return {repeats, group_ms, bytes(), batch * steps / seconds};
+    return {repeats, group_ms, bytes(), batch * block * blocks / seconds, unsigned(block),
+            unsigned(std::count_if(columns.begin(), columns.end(), [](int digit) { return digit != 0; })),
+            unsigned(blocks), seconds * 1000, queue != nullptr};
 }
 
 Sample measure(Runtime& runtime, const MersenneOptions& option, const Work& work,
@@ -492,10 +592,8 @@ Sample measure(Runtime& runtime, const MersenneOptions& option, const Work& work
         };
         if (owned() > runtime.memory().budget_bytes)
             throw std::runtime_error("OpenCL P-1 cached powers exceed the device budget");
-        return time_steps(option.batch, repeats, group_ms, 8,
+        return time_steps(option.batch, repeats, group_ms, columns, nullptr,
             [&](size_t n) {
-                if (option.type == 74)
-                    for (auto* lane : lanes) lane->begin_guard();
                 for (size_t i = 0; i < n;) {
                     const unsigned width = unsigned(std::min(n - i, size_t(window)));
                     unsigned pattern = 0;
@@ -505,15 +603,19 @@ Sample measure(Runtime& runtime, const MersenneOptions& option, const Work& work
                     i += width;
                 }
             },
-            [&] { for (auto* lane : lanes) lane->write(Current, base); },
             [&] {
-                if (option.type == 74) {
-                    for (auto* lane : lanes) lane->check_guard();
-                } else {
-                    runtime.finish();
-                    for (auto& context : contexts) context->finish();
+                for (auto* lane : lanes) {
+                    lane->write(Current, base);
+                    if (option.type == 74) lane->begin_guard();
                 }
+                runtime.finish();
+                for (auto& context : contexts) context->finish();
             },
+            [&] {
+                runtime.finish();
+                for (auto& context : contexts) context->finish();
+            },
+            [&] { if (option.type == 74) for (auto* lane : lanes) lane->check_guard(); },
             owned);
     }
     NttPoints points(runtime, option, work.chain, work.entries);
@@ -521,10 +623,17 @@ Sample measure(Runtime& runtime, const MersenneOptions& option, const Work& work
     points.initialize(initial);
     const std::vector<Word> state(initial.begin(), initial.begin() + points.state_slots() * points.plane_words());
     const bool tiled = points.prepare_columns(columns);
-    if (option.prpll_edwards_quad && !points.fuses_prpll_doubling())
-        throw std::invalid_argument("OpenCL PRPLL quad doubling is unavailable for this plan");
-    return time_steps(option.batch, repeats, group_ms, tiled ? 16 : 4, [&](size_t n) {
-        if (option.type == 74) points.begin_verified_slice();
+    if (option.prpll_edwards_double_group && !points.fuses_prpll_doubling())
+        throw std::invalid_argument("OpenCL PRPLL fused doubling is unavailable for this plan");
+    if (option.type == 74 && option.point_tile && option.batch == 1 && work.chain == NttChain::EdwardsNaf2XY &&
+        !points.uses_prpll_point())
+        throw std::invalid_argument("OpenCL PRPLL resident coordinates are unavailable for this plan");
+    cl_command_queue queue = NativeAccess::queue(runtime);
+    cl_command_queue_properties properties = 0;
+    if (clGetCommandQueueInfo(queue, CL_QUEUE_PROPERTIES, sizeof(properties), &properties, nullptr) != CL_SUCCESS)
+        throw std::runtime_error("cannot query OpenCL tune queue properties");
+    if (!(properties & CL_QUEUE_PROFILING_ENABLE)) queue = nullptr;
+    return time_steps(option.batch, repeats, group_ms, columns, queue, [&](size_t n) {
         for (size_t i = 0; i < n;) {
             const auto cursor = i % columns.size();
             if (tiled) {
@@ -539,11 +648,11 @@ Sample measure(Runtime& runtime, const MersenneOptions& option, const Work& work
         }
     }, [&] {
         points.restore(state);
-        if (points.uses_prpll_point()) runtime.finish();
-    }, [&] {
-        if (option.type == 74) points.check_arithmetic_guard();
-        else runtime.finish();
-    }, [&] { return runtime.memory().live_bytes; });
+        if (option.type == 74) points.begin_arithmetic_guard();
+        runtime.finish();
+    }, [&] { runtime.finish(); },
+    [&] { if (option.type == 74) points.check_arithmetic_guard(); },
+    [&] { return runtime.memory().live_bytes; });
 }
 
 void print_sample(const Work& work, const MersenneOptions& plan, const Sample& s, const char* source) {
@@ -555,13 +664,19 @@ void print_sample(const Work& work, const MersenneOptions& plan, const Sample& s
               << " fused_carry=" << plan.fused_carry
               << " fused_product=" << plan.fused_product << " grouped_global=" << plan.grouped_global
               << " point_tile=" << plan.point_tile
-              << " prpll_quad=" << plan.prpll_edwards_quad
+              << " prpll_quad=" << (plan.prpll_edwards_double_group != 0)
+              << " prpll_double_group=" << plan.prpll_edwards_double_group
               << " fused_edwards=" << plan.fused_edwards << " fused_edwards_point=" << plan.fused_edwards_point
               << " crt_double_shared=" << plan.crt_double_shared
               << " pfa5=" << plan.radix5_pfa
               << " iterations_per_s=" << s.rate
               << " bytes=" << s.bytes << " source=" << source;
     if (!plan.prpll_fft.empty()) std::cout << " fft=" << plan.prpll_fft;
+    if (!plan.prpll_uses.empty()) std::cout << " uses=\"" << plan.prpll_uses << '"';
+    if (s.block_steps)
+        std::cout << " sampled_columns=" << s.block_steps << " sampled_additions=" << s.block_additions
+                  << " blocks_per_group=" << s.blocks_per_group << " actual_ms=" << s.actual_ms << " target_ms=" << s.group_ms
+                  << " timing=" << (s.device_timed ? "device" : "host");
     std::cout << '\n';
 }
 
@@ -632,13 +747,13 @@ MersenneOptions select_ntt_plan(Runtime& runtime, const Stage1Options& opts, uns
     if (candidates.empty()) throw std::invalid_argument("no OpenCL Stage1 NTT shape fits the configured exponent and plan");
     if (chain == NttChain::Pm1 || !base.runtime_enabled || candidates.size() == 1) return candidates.front();
 
-    const auto columns = naf.empty() ? make_columns(work.b1, 0) : sample_columns(naf);
     Samples sampled;
     Choice best{candidates.front(), {}};
+    const auto schedule = naf.empty() ? make_columns(work.b1, 0).digits : sample_columns(naf).short_naf();
     for (const auto& candidate : candidates) {
         if (ecm_stage1_stop_requested()) break;
         try {
-            const auto sample = measure(runtime, candidate, work, columns, 1, 8, base.window);
+            const auto sample = measure(runtime, candidate, work, schedule, 1, 8, base.window);
             sampled.emplace(sample_key(device, work, candidate), sample);
             if (sample.rate > best.sample.rate) best = {candidate, sample};
         } catch (const std::exception& error) {
@@ -720,7 +835,9 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
         const bool edwards = !grid.pm1 && opts.execution.selection.curve == CurveModel::Edwards;
         if (!edwards && (grid.naf.first || (!grid.pm1 && opts.execution.selection.gpu_param != 0)))
             throw std::invalid_argument("OpenCL NTT tune requires Edwards or Montgomery PARAM0");
-        Runtime runtime(ntt_runtime_options(opts));
+        auto runtime_options = ntt_runtime_options(opts);
+        runtime_options.profiling = true;
+        Runtime runtime(runtime_options);
         const auto& base = opts.execution.ntt;
         const auto device = device_key(runtime);
         const auto cached = grid.force ? Samples{} : load(base.tune_file);
@@ -747,6 +864,7 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                 opts.execution.edwards_doubling.value_or(1) ? NttChain::EdwardsNaf2XY : NttChain::EdwardsNaf;
             const auto entries = window ? 1u << (window - 2) : 0;
             const auto columns = make_columns(uint64_t(b1), window);
+            const auto prpll_columns = window ? columns.short_naf() : std::vector<int16_t>{};
             std::set<std::tuple<unsigned, unsigned, unsigned>> tasks;
             for (const auto type : types(base, chain, grid)) {
                 if (grid.exp.first && grid.exp.first == grid.exp.last && !base.length && !grid.length.first)
@@ -762,8 +880,9 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
             for (const auto& [exponent, type, length] : tasks) {
                 if (stopped()) break;
                 const Work work{exponent, entries, chain, uint64_t(b1)};
-                const auto pm1_columns = grid.pm1 ? make_columns(uint64_t(b1), 0, exponent) : std::vector<int16_t>{};
-                const auto& schedule = grid.pm1 ? pm1_columns : columns;
+                const auto pm1_columns = grid.pm1 ? make_columns(uint64_t(b1), 0, exponent).digits : std::vector<int16_t>{};
+                const auto& schedule = grid.pm1 ? pm1_columns :
+                    (window && (type == 71 || type == 74)) ? prpll_columns : columns.digits;
                 std::map<unsigned, Choice> winners;
                 for (const auto batch : batches) {
                     if (stopped()) break;
@@ -779,7 +898,10 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                                 old->second.group_ms >= grid.group_ms && old->second.bytes <= runtime.memory().budget_bytes;
                             const auto sample = reused ? old->second :
                                 measure(runtime, candidate, work, schedule, repeats, grid.group_ms, base.window);
-                            if (!reused) measured[key] = sample;
+                            if (!reused) {
+                                measured[key] = sample;
+                                if (opts.execution.ntt_diagnostics) print_sample(work, candidate, sample, "candidate");
+                            }
                             if (sample.rate > best.sample.rate) best = {candidate, sample};
                         } catch (const std::exception& error) {
                             if (opts.execution.ntt_diagnostics)

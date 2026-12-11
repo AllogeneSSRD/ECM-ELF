@@ -526,6 +526,39 @@ ulong2 OVERLOAD U2(ulong a, ulong b) { return (ulong2) (a, b); }
 #define PA_HW(x) P(x)
 #define CPA_HW(x) const PA_HW(x)
 
+#define ECM_EDWARDS_PICK_PAIRS()                      \
+  const u32 batch = get_group_id(1);                   \
+  if (batch) {                                       \
+    out = batch == 1 ? out1 : batch == 2 ? out2 : out3; \
+    in = batch == 1 ? in1 : batch == 2 ? in2 : in3;    \
+  }
+#if ECM_EDWARDS_BATCH_WIDTH
+#define ECM_EDWARDS_WIDTH_ARGS(Tin) , P(T2) out1, CP(Tin) in1, P(T2) out2, CP(Tin) in2, P(T2) out3, CP(Tin) in3
+#define ECM_EDWARDS_WIDTH_PICK() ECM_EDWARDS_PICK_PAIRS()
+#else
+#define ECM_EDWARDS_WIDTH_ARGS(Tin)
+#define ECM_EDWARDS_WIDTH_PICK()
+#endif
+
+#if ECM_EDWARDS_BATCH_TAIL
+#define ECM_EDWARDS_SQUARE_ARGS , P(T2) out1, CP(T2) in1, P(T2) out2, CP(T2) in2
+#define ECM_EDWARDS_SQUARE_PICK()                     \
+  const u32 batch = get_group_id(1);                    \
+  if (batch) {                                        \
+    out = batch == 1 ? out1 : out2;                    \
+    in = batch == 1 ? in1 : in2;                       \
+  }
+#define ECM_EDWARDS_PRODUCT_ARGS , P(T2) out1, CP(T2) in1, CP(T2) a1, P(T2) out2, CP(T2) in2, CP(T2) a2, P(T2) out3, CP(T2) in3, CP(T2) a3
+#define ECM_EDWARDS_PRODUCT_PICK()                    \
+  ECM_EDWARDS_PICK_PAIRS();                             \
+  if (batch) a = batch == 1 ? a1 : batch == 2 ? a2 : a3
+#else
+#define ECM_EDWARDS_SQUARE_ARGS
+#define ECM_EDWARDS_SQUARE_PICK()
+#define ECM_EDWARDS_PRODUCT_ARGS
+#define ECM_EDWARDS_PRODUCT_PICK()
+#endif
+
 #define KERNEL(x) kernel __attribute__((reqd_work_group_size(x, 1, 1))) void
 
 // AMD only: Gpu.cpp can pass -DAMD_WAVES_PER_EU=n (ask for at least n waves per SIMD) or -DAMD_NUM_VGPR=n (explicit VGPR count), either of which caps

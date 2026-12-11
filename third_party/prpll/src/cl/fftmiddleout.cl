@@ -388,7 +388,8 @@ KERNEL_CAP((TILE64*TILE64)) fftMiddleOut(PA_MO(T2) out, PA_MO(T2) in, u32 base, 
 
 #if FFT_FP32
 
-KERNEL_CAP((TILE32*TILE32)) fftMiddleOut(PA_MO(T2) out, PA_MO(T2) in, u32 base, Trig trig) {
+KERNEL_CAP((TILE32*TILE32)) fftMiddleOut(PA_MO(T2) out, PA_MO(T2) in, u32 base, Trig trig ECM_EDWARDS_MIDDLE_ARGS) {
+  ECM_EDWARDS_MIDDLE_PICK();
   assert(out == in);
   F2 u[MIDDLE];
 
@@ -451,7 +452,8 @@ KERNEL_CAP((TILE32*TILE32)) fftMiddleOut(PA_MO(T2) out, PA_MO(T2) in, u32 base, 
 
 #if NTT_GF31
 
-KERNEL_CAP((TILE32*TILE32)) fftMiddleOutGF31(PA_MO(T2) out, PA_MO(T2) in, u32 base, Trig trig) {
+KERNEL_CAP((TILE32*TILE32)) fftMiddleOutGF31(PA_MO(T2) out, PA_MO(T2) in, u32 base, Trig trig ECM_EDWARDS_MIDDLE_ARGS) {
+  ECM_EDWARDS_MIDDLE_PICK();
   assert(out == in);
   GF31 u[MIDDLE];
 
@@ -511,7 +513,8 @@ KERNEL_CAP((TILE32*TILE32)) fftMiddleOutGF31(PA_MO(T2) out, PA_MO(T2) in, u32 ba
 
 #if NTT_GF61 && !MSPLIT_GF61
 
-KERNEL_CAP((TILE64*TILE64)) fftMiddleOutGF61(PA_MO(T2) out, PA_MO(T2) in, u32 base, Trig trig) {
+KERNEL_CAP((TILE64*TILE64)) fftMiddleOutGF61(PA_MO(T2) out, PA_MO(T2) in, u32 base, Trig trig ECM_EDWARDS_MIDDLE_ARGS) {
+  ECM_EDWARDS_MIDDLE_PICK();
   assert(out == in);
   GF61 u[MIDDLE];
 

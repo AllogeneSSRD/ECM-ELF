@@ -5,7 +5,19 @@
 #include "carryutil.cl"
 #include "weight.cl"
 
-KERNEL(G_W) carryB(P(Word2) io, CP(CarryABM) carryIn) {
+#if ECM_EDWARDS_BATCH_CARRY
+#define ECM_EDWARDS_CARRYB_ARGS , P(Word2) io1, CP(CarryABM) carry1, P(Word2) io2, CP(CarryABM) carry2, P(Word2) io3, CP(CarryABM) carry3
+#else
+#define ECM_EDWARDS_CARRYB_ARGS
+#endif
+KERNEL(G_W) carryB(P(Word2) io, CP(CarryABM) carryIn ECM_EDWARDS_CARRYB_ARGS) {
+#if ECM_EDWARDS_BATCH_CARRY
+  const u32 batch = get_group_id(1);
+  if (batch) {
+    io = batch == 1 ? io1 : batch == 2 ? io2 : io3;
+    carryIn = batch == 1 ? carry1 : batch == 2 ? carry2 : carry3;
+  }
+#endif
   u32 g  = get_group_id(0);
   u32 me = get_local_id(0);
   u32 gx = g % NW;

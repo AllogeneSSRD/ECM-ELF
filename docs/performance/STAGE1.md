@@ -24,7 +24,7 @@ CUDA Montgomery 运行时默认 ladder、TPB128、按容器选择 TPI，使用�
 
 ## RTX 4060 Laptop 的 CUDA／OpenCL Stage1 NTT 对照
 
-CUDA 0.85.20 与 OpenCL 0.86.1 在同一块 RTX 4060 Laptop（PCI `64:00.0`，驱动 610.88）上交替执行，每个案例每端三批。两端使用相同的模数、sigma 序列（从 20260922 开始）、B1、批量和标量链。Edwards 固定 NAF w6，Montgomery PARAM0 使用二进制 ladder。时间为生产标量循环 wall time 的中位数，从首段迭代计至循环完毕。初始化、JIT、字典构造、最终回读和保存的开销另计。GPU 维持默认功耗与频率管理。150 ms 遥测中 GPU 利用率至少 20% 的样本，板级功耗中位数为 11.97 W，SM 时钟中位数为 1500 MHz。进程总时间与二进制 SHA256 随证据保存。 [逐批结果](../../data/experiments/opencl-stage1-perf-4060/final-4060/summary.json) · [遥测](../../data/experiments/opencl-stage1-perf-4060/final-4060/device.csv)
+CUDA 0.85.20 与 OpenCL 0.86.1 在同一块 RTX 4060 Laptop（PCI `64:00.0`，驱动 610.88）上交替执行，每个案例每端三批。两端使用相同的模数、sigma 序列（从 20260922 开始）、B1、批量和标量链。Edwards 固定 NAF w6，Montgomery PARAM0 使用二进制 ladder。时间为生产标量循环 wall time 的中位数，从首段迭代计至循环完毕。初始化、字典构造、最终回读和保存另计，循环首次触发的驱动 JIT 可能计入。GPU 维持默认功耗与频率管理。150 ms 遥测中 GPU 利用率至少 20% 的样本，板级功耗中位数为 11.97 W，SM 时钟中位数为 1500 MHz。进程总时间与二进制 SHA256 随证据保存。 [逐批结果](../../data/experiments/opencl-stage1-perf-4060/final-4060/summary.json) · [遥测](../../data/experiments/opencl-stage1-perf-4060/final-4060/device.csv)
 
 - Edwards、加权 Goldilocks，B1=1024。M521（32 条）为 CUDA 72.865 ms、OpenCL 168.457 ms。M65537（8 条、2560 点 PFA）为 240.009 ms、414.976 ms。
 - Edwards、加权 Goldilocks，M524287（2 条、B1=512）为 233.537 ms、789.698 ms。
@@ -41,6 +41,42 @@ OpenCL 0.86.2 对 M1310723／131072 点的 PRPLL 另做配对复测，GPU、驱�
 B1=256 的类型 74 连续复跑中，OpenCL 的两批中位数分别为 2012.726 ms、2433.757 ms 和 2928.533 ms，相应 CUDA 中位数为 371.589 ms、372.891 ms 和 373.397 ms。命令跟踪确认误差标志读取由每次乘积一次缩减到每切片一次，所测用例从 2969 次降到 23 次。标量循环中的坐标组回读降到零次。 [配对样本](../../data/experiments/opencl-prpll-iteration/release-4060/summary.json) · [命令统计](../../data/experiments/opencl-prpll-iteration/trace/quad-counts-4060/type74-summary.json)
 
 OpenCL 0.86.3 在同一 4060 对 M1310723／B1=1024／131072 点／NAF w6、单曲线重新调优，选中类型 71 的 `1:256:1:256:101` 四路倍点方案。生产两批均命中字典设备对象复用，标量循环中位数为 OpenCL 1641.666 ms、CUDA 921.764 ms，端点一致，耗时比为 1.781。调优配方与上次 0.86.2 生产记录的 202 不同。复用本身的影响以固定配方的 ABBA 试验为准，标量循环由 2196.138 ms 降至 1785.101 ms，进程总耗时由 20.250 s 降至 19.644 s。 [0.86.3 配对](../../data/experiments/opencl-prpll-profile/release-4060/summary.json) · [GPU 遥测](../../data/experiments/opencl-prpll-profile/release-4060/device.csv) · [固定配方试验](../../data/experiments/opencl-prpll-profile/dictionary-reuse-abba/runs.json)
+
+### PRPLL 热态调优对照
+
+同一块 RTX 4060 Laptop 上，Edwards type 71 固定 M1310723、B1=256、131072 点、NAF w6 和单曲线。CUDA 0.85.20 与 OpenCL 0.86.0 开发构建都重放含 28 列、4 次加点的代表块。每端交替启动三轮，每轮取三组设备事件的中位数，标定目标为每组 100 ms。完整块预热、字典准备、状态恢复和校验均在计时区间外。CUDA 获选组约 98.7 ms，OpenCL 获选组约 24.8–32.8 ms。GPU 使用默认功耗和频率管理。利用率至少 20% 的 176 个 150 ms 遥测样本中，功耗中位数 8.78 W，SM 时钟中位数 1500 MHz。构建哈希、原始时长和每个候选随基准存档。 [配对脚本](../../tools/bench/compare_stage1_prpll_tune.py) · [三轮结果](../../data/experiments/opencl-stage1-warm-tune/pair-4060-type71/summary.json) · [遥测](../../data/experiments/opencl-stage1-warm-tune/pair-4060-type71/device.csv)
+
+三轮吞吐中位数为 CUDA 1701.37、OpenCL 1076.45 列/秒，OpenCL 耗时为 CUDA 的 1.581 倍。调优比较四列、八列、`TILE64=16` 和将 PRPLL 队列阈值提高至 2000 条命令的配方。本次最快配方中，`TILE64=16` 获选两轮，队列阈值变体获选一轮。CUDA 使用同一 FFT 和 USE 配方的 28 列诊断组，两次都关闭 L2 持久化，Graph 开启和关闭时分别为 1693.95、1097.54 列/秒。OpenCL 驱动未暴露 `cl_khr_command_buffer`。独立的 OpenCL 事件抽样中，FFT 中段两次估计约占标量循环的 39%，尾部及乘积、进位是其余主要开销。 [CUDA Graph 对照](../../data/experiments/opencl-stage1-warm-tune/cuda-4060-screen/worker.log) · [OpenCL 扩展查询](../../data/experiments/opencl-stage1-warm-tune/opencl-extensions.txt) · [OpenCL 事件抽样](../../data/experiments/opencl-prpll-profile/sampled71-4060/sample1-breakdown.json)
+
+最终构建使用三次单块探测的中位数标定组长。在同一输入上各测五组，CUDA 重放 6 块，组时长中位数为 98.91 ms，吞吐 1698.51 列/秒。OpenCL 选中八列倍点，重放 2 块，组时长中位数为 51.12 ms，吞吐 1095.40 列/秒。随后用获选配方运行同一条生产曲线，CUDA 与 OpenCL save 的所有计算字段一致。 [最终构建确认](../../data/experiments/opencl-stage1-warm-tune/confirm-4060-type71/summary.json) · [生产末点对拍](../../data/experiments/opencl-stage1-warm-tune/endpoints-4060/summary.json)
+
+同卡同输入的 type 74 初筛各计三组。CUDA 在同一初始 FFT 配方且关闭 L2 持久化时，Graph 开启为 1001.21 列/秒，关闭为 444.56 列/秒。OpenCL 三个 FFT 配方中最快为 287.89 列/秒，组时长中位数 97.26 ms。CUDA 初筛受命令的 75 秒调优时限约束。利用率至少 20% 的 71 个遥测样本中，功耗中位数 8.98 W，SM 时钟中位数 1500 MHz。生产端点一致。 [Type 74 初筛](../../data/experiments/opencl-stage1-warm-tune/screen-4060-type74/summary.json) · [GPU 遥测](../../data/experiments/opencl-stage1-warm-tune/screen-4060-type74/device.csv) · [生产末点对拍](../../data/experiments/opencl-stage1-warm-tune/endpoints-4060-type74/summary.json)
+
+Type 74 的五组设备事件复测，在三个 FFT 配方上分别比较默认参数、`TILE64=16` 和队列阈值 2000。阈值变体将 202 和 212 配方的吞吐分别提高 4.8% 和 4.1%，全组最快仍是默认参数的 101 配方，为 295.20 列/秒，组时长中位数 94.85 ms。利用率至少 20% 的 68 个遥测样本中，功耗中位数 10.77 W，SM 时钟中位数 1500 MHz。两个变体都通过生产末点对拍。该规范坐标构建在同输入的命令跟踪中记录了 20,975 条布局转换命令。 [候选数据](../../data/experiments/opencl-stage1-warm-tune/tuned-4060-type74/summary.json) · [GPU 遥测](../../data/experiments/opencl-stage1-warm-tune/tuned-4060-type74/device.csv) · [变体末点对拍](../../data/experiments/opencl-stage1-warm-tune/endpoints-4060-type74-variants/summary.json) · [布局命令跟踪](../../data/experiments/opencl-prpll-iteration/trace/quad-counts-4060/type74-summary.json)
+
+### Type 74 固定 FFT 热态主循环
+
+在 RTX 4060 Laptop（PCI `64:00.0`，驱动 610.88）上固定 Edwards 单曲线、M1310723、B1=256、NAF w6 和 131072 点 FFT `4:256:1:256:202`，两端均使用 `INPLACE=1`。CUDA 0.85.20 的 Graph 开启和关闭组都关闭 L2 持久化。每次启动用设备事件测量五组，每组重放含 28 列、4 次加点的代表块，标定目标为 100 ms。试跑、内核编译、字典准备、组间重置和末点校验在计时区间外。 [基线参数与二进制身份](../../data/experiments/opencl-prpll74-fixed/baseline/summary.json)
+
+原生字布局基线三轮的吞吐中位数为 OpenCL 497.16 列/秒、CUDA Graph 关闭 474.37 列/秒、CUDA Graph 开启 1004.68 列/秒。独立的事件跟踪在一个 28 列块内记录了 3680 次内核提交，其中 FFT 中段 1536 次，累计设备执行时间 38.65 ms，为最大的内核组。尾端和域乘积累计 30.60 ms，宽向 FFT 累计 29.66 ms，进位累计 12.68 ms。事件跟踪会改变队列开销，吞吐取自独立运行。 [基线逐轮结果](../../data/experiments/opencl-prpll74-fixed/baseline/summary.json) · [事件跟踪](../../data/experiments/opencl-prpll74-fixed/trace/full-summary.json)
+
+批量提交独立坐标的 FFT 中段后，OpenCL 中位数为 518.01 列/秒。将倍点的 X、Y 频谱同时用于平方和交叉乘积后为 660.18 列/秒。宽向 FFT 批量提交后为 814.98 列/秒，尾端批量提交后为 901.13 列/秒。各阶段的配对测量与二进制 SHA256 随实验保存。 [FFT 中段](../../data/experiments/opencl-prpll74-fixed/middle/summary.json) · [复用频谱](../../data/experiments/opencl-prpll74-fixed/quadratics/summary.json) · [宽向 FFT](../../data/experiments/opencl-prpll74-fixed/width/summary.json) · [尾端](../../data/experiments/opencl-prpll74-fixed/tail/summary.json)
+
+加上两步进位的批量提交后，OpenCL 0.86.0 开发构建六轮的中位数为 **1076.52 列/秒（0.929 ms/列）**，同组 CUDA 开启 Graph 为 **1003.96 列/秒（0.996 ms/列）**，关闭 Graph 为 **470.91 列/秒（2.124 ms/列）**。OpenCL 每列比开启 Graph 的 CUDA 少用 6.7% 时间，达成 10% 目标。每轮选中的组时长为 OpenCL 25.1–105.0 ms、CUDA 开 Graph 111.3–111.6 ms、CUDA 关 Graph 115.7–121.1 ms。其中两端均重放四块的首轮为 OpenCL 1066.38、CUDA 开 Graph 1004.14 列/秒。GPU 使用默认功耗和频率管理。利用率至少 20% 的 227 个 150 ms 遥测样本中，功耗中位数为 25.86 W，SM 时钟中位数为 1500 MHz。生产端点逐字段一致，日志确认启用了四个批量阶段。 [六轮结果与二进制身份](../../data/experiments/opencl-prpll74-fixed/carry/summary.json) · [GPU 遥测](../../data/experiments/opencl-prpll74-fixed/carry/device.csv) · [生产末点对拍](../../data/experiments/opencl-prpll74-fixed/carry-endpoints/summary.json)
+
+同样的 28 列事件跟踪中，优化后内核提交从 3680 次降到 1260 次（减少 65.8%），其中 FFT 中段从 1536 次降到 456 次。优化后的事件执行时间仍主要分布在 FFT 中段、尾端和宽向 FFT，分别为 14.19、13.79 和 12.76 ms。该驱动未报告 OpenCL 的 `cl_khr_command_buffer`，以上结果来自普通队列提交。 [优化后计数](../../data/experiments/opencl-prpll74-fixed/post-trace/counts/trace.csv) · [优化后事件跟踪](../../data/experiments/opencl-prpll74-fixed/post-trace/full-summary.json) · [扩展查询](../../data/experiments/opencl-stage1-warm-tune/opencl-extensions.txt)
+
+同卡的正确性复测中，M19561309、B1=16、NAF w4、单曲线使用 393216 点 PFA 配方 `4:256:3:256:202`，OpenCL 与 CUDA 的生产末点一致。OpenCL 批量提交 FFT 中段、宽向 FFT 和进位，尾端逐坐标提交。该配方也通过了批量进位商误差保护测试。 [393216 点生产末点](../../data/experiments/opencl-prpll74-fixed/pfa-endpoints/summary.json) · [商误差测试](../../data/experiments/opencl-prpll74-fixed/verification/guard-384k.log)
+
+### Type 74 原生坐标与上游对照
+
+同一 RTX 4060 Laptop 上，原版 PRPLL `6dd3d86112bc` 使用 MSVC 构建 OpenCL 和 CUDA 版本。固定 M1310723 与 `4:256:1:256:202`，固定原地 FFT 和单队列，执行 41,000 次 PRP 迭代。每个配置交替运行两次，取 10,000 至 40,000 期间每 5,000 次迭代的报告值，共 14 组。热态平方中位数为 OpenCL **170.5 µs**、CUDA 默认 Graph **101.3 µs**、CUDA 关闭 Graph **155.9 µs**。关闭 Graph 时差距为 **9.4%**。两端每个采样位置的余数一致。GPU 活跃遥测 256 个样本的功耗中位数为 21.59 W，SM 时钟中位数为 1500 MHz。二进制 SHA256、参数与逐组记录保存在实验目录。 [原版报告](../../data/experiments/opencl-prpll74-layout/stock-pair-4060/summary.json)
+
+ECM OpenCL 的 Type 74 单曲线 2XY 路径将坐标和 NAF 字典留在 PRPLL 的有符号字布局中。守卫切片以设备复制保留已验证的 XYZ，误差超限时导出这份备份，用 Type 71 重放。对于支持的 FFT 布局，E、F、G、H 的四个前向频谱供整个坐标乘积组使用。产生三个坐标时从六次前向变换降至四次，需要 T 时从八次降至四次。 [生产点路径](../../src/opencl/stage1/ntt/point_prpll.cpp) · [频谱复用](../../src/opencl/ntt/prpll_vendor.inc)
+
+同一 Type 74 热态 Edwards 用例在 4060 上各测五组。原生字常驻对照构建为 **469.47 列/秒**。频谱复用构建的两轮最佳原生配方分别为 **476.12**、**481.42 列/秒**，相对各自构建的最佳规范坐标配方提高 **64.1%**、**72.9%**。各轮获选 FFT 配方不同。最终配方相对 CUDA 的初始 Graph 测量耗时约为 **2.08 倍**。最终配方计时组中位数 116.32 ms，GPU 活跃遥测 81 个样本的功耗中位数为 12.41 W，SM 时钟中位数为 1500 MHz。 [原生字常驻](../../data/experiments/opencl-prpll74-layout/resident-4060/summary.json) · [频谱复用初测](../../data/experiments/opencl-prpll74-layout/products-4060/summary.json) · [最终配方](../../data/experiments/opencl-prpll74-layout/production-tune-4060/summary.json)
+
+Type 74 的 128K 非混合长度和 M19561309 的 384K Good–Thomas 形状均通过与 CUDA 的生产末点对拍。4060 的 128K 生产任务命中最终 tune 配方并使用原生频谱复用。四个坐标乘积用 GMP 验证。M19561309 的密集同向 digit 输入触发原生路径的延迟误差保护，随后精确运算成功。 [128K 缓存和末点](../../data/experiments/opencl-prpll74-layout/production-profile-endpoints/summary.json) · [384K 末点](../../data/experiments/opencl-prpll74-layout/products-pfa-endpoints/summary.json) · [坐标乘积](../../data/experiments/opencl-prpll74-layout/probe-products-4070-final.log) · [误差保护](../../data/experiments/opencl-prpll74-layout/probe-native-guard-4070-final.log)
 
 ## Stage1 NTT 与 CGBN 和 Prime95 对比
 

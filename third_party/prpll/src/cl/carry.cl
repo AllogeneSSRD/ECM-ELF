@@ -666,7 +666,17 @@ KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, P(u
 
 #elif FFT_TYPE == FFT323161
 
-KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, BigTabFP32 THREAD_WEIGHTS, P(uint) bufROE) {
+#if ECM_EDWARDS_BATCH_CARRY
+#define ECM_EDWARDS_CARRY_ARGS , P(Word2) out1, CP(T2) in1, P(CarryABM) carry1, P(Word2) out2, CP(T2) in2, P(CarryABM) carry2, P(Word2) out3, CP(T2) in3, P(CarryABM) carry3
+#else
+#define ECM_EDWARDS_CARRY_ARGS
+#endif
+KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, BigTabFP32 THREAD_WEIGHTS, P(uint) bufROE
+                   ECM_EDWARDS_CARRY_ARGS) {
+#if ECM_EDWARDS_BATCH_CARRY
+  ECM_EDWARDS_PICK_PAIRS();
+  if (batch) carryOut = batch == 1 ? carry1 : batch == 2 ? carry2 : carry3;
+#endif
   u32 g  = get_group_id(0);
   u32 me = get_local_id(0);
   u32 gx = g % NW;

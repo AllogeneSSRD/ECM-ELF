@@ -1,4 +1,5 @@
 #include "opencl/ntt/mersenne.h"
+#include "opencl/ntt/prpll.h"
 #include "opencl/ntt/prpll_vendor.h"
 #include <gmp.h>
 
@@ -111,6 +112,57 @@ void verify(ntt::Runtime& runtime, const ntt::MersenneOptions& options) {
         mpz_mod(x.value, x.value, modulus.value);
     }
     check_result("grouped in-place squares");
+    if (shape.type == 74) {
+        auto& native = *plan.prpll_plan();
+        if (auto scratch = native.prepare_edwards_products()) {
+            std::array<ntt::NativePrpllWordsHandle, 4> terms, outputs;
+            ntt::NativePrpllCoordinates input_words{}, output_words{};
+            std::array<std::vector<ntt::Word>, 4> samples;
+            for (size_t i = 0; i < terms.size(); ++i) {
+                terms[i] = native.bind_words(runtime.allocate(shape.length));
+                outputs[i] = native.bind_words(runtime.allocate(shape.length));
+                input_words[i] = terms[i].get();
+                output_words[i] = outputs[i].get();
+                auto& sample = samples[i];
+                sample.resize(limbs);
+                std::generate(sample.begin(), sample.end(), [&] { return random(); });
+                if (const auto top = options.exponent % 32)
+                    sample.back() &= (ntt::Word(1) << top) - 1;
+                runtime.upload(operand, sample.data(), limbs, offset);
+                native.pack_words(*terms[i], a);
+            }
+            plan.begin_guard();
+            native.edwards_products(*scratch, output_words, input_words);
+            plan.check_guard();
+            constexpr std::pair<unsigned, unsigned> factors[]{{0, 1}, {2, 3}, {1, 2}, {0, 3}};
+            for (size_t i = 0; i < outputs.size(); ++i) {
+                const auto [lhs_index, rhs_index] = factors[i];
+                mpz_import(x.value, limbs, -1, sizeof(ntt::Word), 0, nails, samples[lhs_index].data());
+                mpz_import(y.value, limbs, -1, sizeof(ntt::Word), 0, nails, samples[rhs_index].data());
+                mpz_mul(x.value, x.value, y.value);
+                mpz_mod(x.value, x.value, modulus.value);
+                native.unpack_words(out, *outputs[i]);
+                check_result("resident Edwards product " + std::to_string(i));
+            }
+            std::cout << "opencl_prpll_resident_products_verified: count=4\n";
+            if (ntt::PrpllPlan::batches_edwards_middle(*scratch)) {
+                plan.begin_guard();
+                native.edwards_quadratics(*scratch, output_words, {input_words[0], input_words[1], input_words[2]});
+                plan.check_guard();
+                constexpr std::pair<unsigned, unsigned> doubled[]{{0, 0}, {1, 1}, {2, 2}, {0, 1}};
+                for (size_t i = 0; i < outputs.size(); ++i) {
+                    const auto [lhs_index, rhs_index] = doubled[i];
+                    mpz_import(x.value, limbs, -1, sizeof(ntt::Word), 0, nails, samples[lhs_index].data());
+                    mpz_import(y.value, limbs, -1, sizeof(ntt::Word), 0, nails, samples[rhs_index].data());
+                    mpz_mul(x.value, x.value, y.value);
+                    mpz_mod(x.value, x.value, modulus.value);
+                    native.unpack_words(out, *outputs[i]);
+                    check_result("resident Edwards quadratic " + std::to_string(i));
+                }
+                std::cout << "opencl_prpll_resident_quadratics_verified: count=4\n";
+            }
+        }
+    }
     std::cout << "opencl_prpll_verified: device=\"" << runtime.device().name << "\" type=" << shape.type
               << " exponent=" << shape.exponent << " fft=" << shape.prpll_fft
               << " sample_count=5 prepared_products=2 square_group=" << square_group
@@ -142,6 +194,28 @@ void verify_guard(ntt::Runtime& runtime, const ntt::MersenneOptions& options) {
     std::vector<ntt::Word> actual(shape.limbs);
     runtime.download(output, actual.data(), actual.size());
     if (actual != sentinel) throw std::runtime_error("guarded PRPLL operation changed the output");
+
+    auto& native = *plan.prpll_plan();
+    auto native_input = native.bind_words(runtime.allocate(shape.length));
+    auto native_output = native.bind_words(runtime.allocate(shape.length));
+    native.pack_words(*native_input, {input});
+    plan.begin_guard();
+    native.square_words(*native_output, *native_input);
+    expect_rejection([&] { plan.check_guard(); });
+
+    if (auto scratch = native.prepare_edwards_products();
+        scratch && ntt::PrpllPlan::batches_edwards_carry(*scratch)) {
+        std::array<ntt::NativePrpllWordsHandle, 4> outputs;
+        ntt::NativePrpllCoordinates output_words{};
+        for (size_t i = 0; i < outputs.size(); ++i) {
+            outputs[i] = native.bind_words(runtime.allocate(shape.length));
+            output_words[i] = outputs[i].get();
+        }
+        plan.begin_guard();
+        native.edwards_quadratics(*scratch, output_words, {native_input.get(), native_input.get(), native_input.get()});
+        expect_rejection([&] { plan.check_guard(); });
+        std::cout << "opencl_prpll_batched_carry_guard_verified\n";
+    }
 
     plan.begin_guard();
     plan.square({output}, {input}, 1);

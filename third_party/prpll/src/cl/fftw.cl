@@ -35,7 +35,8 @@ KERNEL(G_W) fftW(PA_HW(T2) out, CPA_HW(T2) in, Trig smallTrig) {
 #if FFT_FP32
 
 // Do the ending fft_WIDTH after an fftMiddleOut.  This is the same as the first half of carryFused.
-KERNEL(G_W) fftW(PA_HW(T2) out, CPA_HW(T2) in, Trig smallTrig) {
+KERNEL(G_W) fftW(PA_HW(T2) out, CPA_HW(T2) in, Trig smallTrig ECM_EDWARDS_WIDTH_ARGS(T2)) {
+  ECM_EDWARDS_WIDTH_PICK();
   local F2 lds[LDS_BYTES(1) / sizeof(F2)];
   LDSinit(lds, 1);
 
@@ -64,7 +65,8 @@ KERNEL(G_W) fftW(PA_HW(T2) out, CPA_HW(T2) in, Trig smallTrig) {
 
 #if NTT_GF31
 
-KERNEL(G_W) fftWGF31(PA_HW(T2) out, CPA_HW(T2) in, Trig smallTrig) {
+KERNEL(G_W) fftWGF31(PA_HW(T2) out, CPA_HW(T2) in, Trig smallTrig ECM_EDWARDS_WIDTH_ARGS(T2)) {
+  ECM_EDWARDS_WIDTH_PICK();
   local GF31 lds[LDS_BYTES(1) / sizeof(GF31)];
   LDSinit(lds, 1);
 
@@ -93,7 +95,8 @@ KERNEL(G_W) fftWGF31(PA_HW(T2) out, CPA_HW(T2) in, Trig smallTrig) {
 
 #if NTT_GF61
 
-KERNEL(G_W) fftWGF61(PA_HW(T2) out, CPA_HW(T2) in, Trig smallTrig) {
+KERNEL(G_W) fftWGF61(PA_HW(T2) out, CPA_HW(T2) in, Trig smallTrig ECM_EDWARDS_WIDTH_ARGS(T2)) {
+  ECM_EDWARDS_WIDTH_PICK();
   local GF61 lds[LDS_BYTES(1) / sizeof(GF61)];
   LDSinit(lds, 1);
 

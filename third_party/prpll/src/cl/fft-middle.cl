@@ -3,6 +3,18 @@
 #include "math.cl"
 #include "trig.cl"
 
+#if ECM_EDWARDS_BATCH_MIDDLE
+// The Y group selects an independent in-place transform. Its X groups
+// retain the ordinary PRPLL tile geometry and twiddle tables.
+#define ECM_EDWARDS_MIDDLE_ARGS , P(T2) batch1, P(T2) batch2, P(T2) batch3
+#define ECM_EDWARDS_MIDDLE_PICK()                     \
+  const u32 batch = get_group_id(1);                   \
+  if (batch) in = out = batch == 1 ? batch1 : batch == 2 ? batch2 : batch3
+#else
+#define ECM_EDWARDS_MIDDLE_ARGS
+#define ECM_EDWARDS_MIDDLE_PICK()
+#endif
+
 #if MIDDLE == 3
 #include "fft3.cl"
 #elif MIDDLE == 4

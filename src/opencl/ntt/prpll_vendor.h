@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <stdexcept>
@@ -33,6 +34,8 @@ struct NativePrpllEdwardsScratchDeleter {
 };
 using NativePrpllEdwardsScratchHandle = std::unique_ptr<NativePrpllEdwardsScratch, NativePrpllEdwardsScratchDeleter>;
 inline constexpr std::size_t native_prpll_edwards_spectrum_count = 7;
+inline constexpr std::size_t native_prpll_edwards_product_count = 4;
+using NativePrpllCoordinates = std::array<NativePrpllWords*, native_prpll_edwards_product_count>;
 
 struct NativePrpllShape {
     unsigned type, length, maximum;
@@ -64,7 +67,18 @@ NativePrpllSpectrumHandle native_prpll_prepare_words(NativePrpll&, NativePrpllWo
 void native_prpll_multiply_prepared_words(NativePrpll&, NativePrpllWords& out, NativePrpllWords& a, NativePrpllSpectrum& b);
 void native_prpll_decode_words(NativePrpll&, NativePrpllWords& a);
 bool native_prpll_supports_edwards_double(const NativePrpll&);
+bool native_prpll_supports_edwards_products(const NativePrpll&);
+bool native_prpll_supports_batched_middle(const NativePrpll&);
+bool native_prpll_uses_batched_width(const NativePrpllEdwardsScratch&);
+bool native_prpll_uses_batched_tail(const NativePrpllEdwardsScratch&);
+bool native_prpll_uses_batched_carry(const NativePrpllEdwardsScratch&);
 NativePrpllEdwardsScratchHandle native_prpll_prepare_edwards_double(NativePrpll&);
+NativePrpllEdwardsScratchHandle native_prpll_prepare_edwards_products(NativePrpll&, bool batch_middle);
+void native_prpll_edwards_products(NativePrpll&, NativePrpllEdwardsScratch&,
+                                  const NativePrpllCoordinates& outputs, const NativePrpllCoordinates& terms);
+void native_prpll_edwards_quadratics(NativePrpll&, NativePrpllEdwardsScratch&,
+                                    const NativePrpllCoordinates& outputs,
+                                    const std::array<NativePrpllWords*, 3>& coordinates);
 void native_prpll_edwards_double_words(NativePrpll&, NativePrpllEdwardsScratch&,
                                       NativePrpllWords& x, NativePrpllWords& y, NativePrpllWords& z,
                                       NativePrpllWords* t, unsigned rounds);

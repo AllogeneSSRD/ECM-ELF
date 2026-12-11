@@ -588,7 +588,8 @@ KERNEL_CAP(G_H) tailSquare(PA_TS(T2) out, CPA_TS(T2) in, u32 base, Trig smallTri
 
 #else
 
-KERNEL_CAP(G_H * 2) tailSquare(PA_TS(T2) out, CPA_TS(T2) in, u32 base, Trig smallTrig) {
+KERNEL_CAP(G_H * 2) tailSquare(PA_TS(T2) out, CPA_TS(T2) in, u32 base, Trig smallTrig ECM_EDWARDS_SQUARE_ARGS) {
+  ECM_EDWARDS_SQUARE_PICK();
   local F2 lds[LDS_BYTES(2) / sizeof(F2)];
   LDSinit(lds, 2);
 
@@ -841,7 +842,8 @@ KERNEL_CAP(G_H) tailSquareGF31(PA_TS(T2) out, CPA_TS(T2) in, u32 base, Trig smal
 
 #else
 
-KERNEL_CAP(G_H * 2) tailSquareGF31(PA_TS(T2) out, CPA_TS(T2) in, u32 base, Trig smallTrig) {
+KERNEL_CAP(G_H * 2) tailSquareGF31(PA_TS(T2) out, CPA_TS(T2) in, u32 base, Trig smallTrig ECM_EDWARDS_SQUARE_ARGS) {
+  ECM_EDWARDS_SQUARE_PICK();
   local GF31 lds[LDS_BYTES(2) / sizeof(GF31)];
   LDSinit(lds, 2);
 
@@ -1075,7 +1077,8 @@ KERNEL_CAP(G_H) tailSquareGF61(PA_TS(T2) out, CPA_TS(T2) in, u32 base, Trig smal
 
 #else
 
-KERNEL_CAP(G_H * 2) tailSquareGF61(PA_TS(T2) out, CPA_TS(T2) in, u32 base, Trig smallTrig) {
+KERNEL_CAP(G_H * 2) tailSquareGF61(PA_TS(T2) out, CPA_TS(T2) in, u32 base, Trig smallTrig ECM_EDWARDS_SQUARE_ARGS) {
+  ECM_EDWARDS_SQUARE_PICK();
   local GF61 lds[LDS_BYTES(2) / sizeof(GF61)];
   LDSinit(lds, 2);
 

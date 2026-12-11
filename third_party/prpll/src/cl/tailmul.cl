@@ -613,7 +613,8 @@ KERNEL_CAP(G_H) tailMul(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base, Trig s
 
 // Special pairMul for double-wide line 0: both halves compute their own self-pairing (u with p),
 // there is no cross-half data since line_u == 0 and line_v == H/2 both pair with themselves.
-KERNEL_CAP(G_H * 2) tailMul(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base, Trig smallTrig) {
+KERNEL_CAP(G_H * 2) tailMul(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base, Trig smallTrig ECM_EDWARDS_PRODUCT_ARGS) {
+  ECM_EDWARDS_PRODUCT_PICK();
   local F2 lds[LDS_BYTES(2) / sizeof(F2)];
   LDSinit(lds, 2);
 
@@ -927,7 +928,8 @@ KERNEL_CAP(G_H) tailMulGF31(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base, Tr
 
 // Special pairMul for double-wide line 0: both halves compute their own self-pairing (u with p),
 // there is no cross-half data since line_u == 0 and line_v == H/2 both pair with themselves.
-KERNEL_CAP(G_H * 2) tailMulGF31(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base, Trig smallTrig) {
+KERNEL_CAP(G_H * 2) tailMulGF31(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base, Trig smallTrig ECM_EDWARDS_PRODUCT_ARGS) {
+  ECM_EDWARDS_PRODUCT_PICK();
   local GF31 lds[LDS_BYTES(2) / sizeof(GF31)];
   LDSinit(lds, 2);
 
@@ -1234,7 +1236,8 @@ KERNEL_CAP(G_H) tailMulGF61(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base, Tr
 
 // Special pairMul for double-wide line 0: both halves compute their own self-pairing (u with p),
 // there is no cross-half data since line_u == 0 and line_v == H/2 both pair with themselves.
-KERNEL_CAP(G_H * 2) tailMulGF61(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base, Trig smallTrig) {
+KERNEL_CAP(G_H * 2) tailMulGF61(PA_TM(T2) out, CPA_TM(T2) in, CP(T2) a, u32 base, Trig smallTrig ECM_EDWARDS_PRODUCT_ARGS) {
+  ECM_EDWARDS_PRODUCT_PICK();
   local GF61 lds[LDS_BYTES(2) / sizeof(GF61)];
   LDSinit(lds, 2);
 

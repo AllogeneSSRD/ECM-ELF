@@ -21,7 +21,7 @@ struct MersenneOptions {
     bool fused_edwards_point = true;
     bool crt_double_shared = true;
     bool point_tile = true;
-    bool prpll_edwards_quad = false;
+    unsigned prpll_edwards_double_group = 0;
     bool radix5_pfa = false;
     bool pm1 = false;
     std::string prpll_fft, prpll_uses;

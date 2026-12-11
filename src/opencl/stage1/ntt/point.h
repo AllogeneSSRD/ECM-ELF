@@ -30,6 +30,11 @@ public:
     bool prepare_bits(const std::vector<uint64_t>&, unsigned count);
     bool tile_uses_warp() const;
     bool uses_prpll_point() const;
+    bool reuses_prpll_edwards_products() const;
+    bool batches_prpll_middle() const;
+    bool batches_prpll_width() const;
+    bool batches_prpll_tail() const;
+    bool batches_prpll_carry() const;
     bool fuses_prpll_doubling() const;
     void submit_slice(unsigned first, unsigned count);
     void begin_arithmetic_guard();

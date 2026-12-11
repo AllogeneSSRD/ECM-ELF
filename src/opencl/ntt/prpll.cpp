@@ -227,6 +227,7 @@ struct PrpllEdwardsScratch {
     std::shared_ptr<PrpllState> owner;
     std::shared_ptr<void> allocation;
     NativePrpllEdwardsScratchHandle scratch;
+    bool batch_middle = false;
 };
 
 namespace {
@@ -347,6 +348,56 @@ std::shared_ptr<PrpllEdwardsScratch> PrpllPlan::prepare_edwards_double() {
     } catch (const std::bad_alloc&) {
         throw BudgetError("OpenCL PRPLL Edwards scratch allocation failed");
     }
+}
+
+std::shared_ptr<PrpllEdwardsScratch> PrpllPlan::prepare_edwards_products() {
+    auto& vendor = *state_->vendor;
+    if (!native_prpll_supports_edwards_products(vendor)) return {};
+    for (bool batch_middle : {true, false}) {
+        if (batch_middle && !native_prpll_supports_batched_middle(vendor)) continue;
+        try {
+            auto work = std::make_shared<PrpllEdwardsScratch>();
+            work->owner = state_;
+            work->batch_middle = batch_middle;
+            work->allocation = reserve_spectral_payload(*state_, native_prpll_edwards_product_count *
+                                                                    (batch_middle ? 2 : 1));
+            work->scratch = native_prpll_prepare_edwards_products(vendor, batch_middle);
+            if (work->scratch) return work;
+        } catch (const BudgetError&) {
+            if (!batch_middle) throw;
+        } catch (const std::bad_alloc&) {
+            if (!batch_middle) throw BudgetError("OpenCL PRPLL Edwards product scratch allocation failed");
+        }
+    }
+    return {};
+}
+
+bool PrpllPlan::batches_edwards_middle(const PrpllEdwardsScratch& work) {
+    return work.batch_middle;
+}
+
+bool PrpllPlan::batches_edwards_width(const PrpllEdwardsScratch& work) {
+    return native_prpll_uses_batched_width(*work.scratch);
+}
+
+bool PrpllPlan::batches_edwards_tail(const PrpllEdwardsScratch& work) {
+    return native_prpll_uses_batched_tail(*work.scratch);
+}
+
+bool PrpllPlan::batches_edwards_carry(const PrpllEdwardsScratch& work) {
+    return native_prpll_uses_batched_carry(*work.scratch);
+}
+
+void PrpllPlan::edwards_products(PrpllEdwardsScratch& work, const NativePrpllCoordinates& outputs,
+                                 const NativePrpllCoordinates& terms) {
+    if (work.owner != state_) throw std::invalid_argument("foreign OpenCL PRPLL Edwards work");
+    native_prpll_edwards_products(*state_->vendor, *work.scratch, outputs, terms);
+}
+
+void PrpllPlan::edwards_quadratics(PrpllEdwardsScratch& work, const NativePrpllCoordinates& outputs,
+                                   const std::array<NativePrpllWords*, 3>& coordinates) {
+    if (work.owner != state_) throw std::invalid_argument("foreign OpenCL PRPLL Edwards work");
+    native_prpll_edwards_quadratics(*state_->vendor, *work.scratch, outputs, coordinates);
 }
 
 void PrpllPlan::edwards_double_words(PrpllEdwardsScratch& work, NativePrpllWords& x, NativePrpllWords& y,

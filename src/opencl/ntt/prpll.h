@@ -36,6 +36,15 @@ public:
     void multiply_prepared_words(NativePrpllWords& out, NativePrpllWords& a, const PrpllPrepared& b);
 
     std::shared_ptr<PrpllEdwardsScratch> prepare_edwards_double();
+    std::shared_ptr<PrpllEdwardsScratch> prepare_edwards_products();
+    static bool batches_edwards_middle(const PrpllEdwardsScratch&);
+    static bool batches_edwards_width(const PrpllEdwardsScratch&);
+    static bool batches_edwards_tail(const PrpllEdwardsScratch&);
+    static bool batches_edwards_carry(const PrpllEdwardsScratch&);
+    void edwards_products(PrpllEdwardsScratch&, const NativePrpllCoordinates& outputs,
+                          const NativePrpllCoordinates& terms);
+    void edwards_quadratics(PrpllEdwardsScratch&, const NativePrpllCoordinates& outputs,
+                             const std::array<NativePrpllWords*, 3>& coordinates);
     void edwards_double_words(PrpllEdwardsScratch& scratch, NativePrpllWords& x, NativePrpllWords& y,
                              NativePrpllWords& z, NativePrpllWords* t, unsigned rounds = 1);
 };

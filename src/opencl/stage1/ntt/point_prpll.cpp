@@ -70,16 +70,19 @@ struct PrpllEdwardsPoint::State {
     PrpllPlan& plan;
     unsigned length;
     unsigned limbs;
+    unsigned double_group;
     std::vector<int16_t> columns;
     std::array<Slot, register_count> registers;
+    std::array<Slot, 3> verified;
     std::vector<std::array<Slot,4>> dictionary;
     std::shared_ptr<PrpllEdwardsScratch> double_scratch;
+    std::shared_ptr<PrpllEdwardsScratch> product_scratch;
     Buffer layout;
     Kernel sum, doubling, addition;
 
     State(Runtime& device, PrpllPlan& field, const MersenneShape& shape, unsigned entries,
-          const std::vector<int16_t>& digits)
-        : runtime(device), plan(field), length(shape.length), limbs(shape.limbs), columns(digits),
+          const std::vector<int16_t>& digits, unsigned group)
+        : runtime(device), plan(field), length(shape.length), limbs(shape.limbs), double_group(group), columns(digits),
           dictionary(entries), layout(runtime.allocate(length)) {
         const auto geometry = make_layout(shape.exponent, length, plan.word_layout());
         runtime.upload(layout, geometry.data(), geometry.size());
@@ -152,6 +155,11 @@ struct PrpllEdwardsPoint::State {
     }
 
     void products(bool extended) {
+        if (product_scratch) {
+            plan.edwards_products(*product_scratch, {&words(X), &words(Y), &words(Z), extended ? &words(T) : nullptr},
+                                   {&words(E), &words(F), &words(G), &words(H)});
+            return;
+        }
         plan.multiply_words(words(X), words(E), words(F));
         plan.multiply_words(words(Y), words(G), words(H));
         plan.multiply_words(words(Z), words(F), words(G));
@@ -164,10 +172,15 @@ struct PrpllEdwardsPoint::State {
             plan.edwards_double_words(*double_scratch, words(X), words(Y), words(Z), digit ? &words(T) : nullptr,
                                      doubles);
         } else {
-            plan.square_words(words(A), words(X));
-            plan.square_words(words(B), words(Y));
-            plan.square_words(words(C), words(Z));
-            plan.multiply_words(words(Cross), words(X), words(Y));
+            if (product_scratch && PrpllPlan::batches_edwards_middle(*product_scratch)) {
+                plan.edwards_quadratics(*product_scratch, {&words(A), &words(B), &words(C), &words(Cross)},
+                                         {&words(X), &words(Y), &words(Z)});
+            } else {
+                plan.square_words(words(A), words(X));
+                plan.square_words(words(B), words(Y));
+                plan.square_words(words(C), words(Z));
+                plan.multiply_words(words(Cross), words(X), words(Y));
+            }
             launch(doubling, memory(E), memory(F), memory(G), memory(H),
                    memory(A), memory(B), memory(C), memory(Cross), map);
             products(digit != 0);
@@ -191,14 +204,22 @@ PrpllEdwardsPoint::PrpllEdwardsPoint(std::unique_ptr<State> state) : state_(std:
 PrpllEdwardsPoint::~PrpllEdwardsPoint() = default;
 
 std::unique_ptr<PrpllEdwardsPoint> PrpllEdwardsPoint::create(Runtime& runtime, MersennePlan& field,
-        const Buffer& canonical, unsigned entries, const std::vector<int16_t>& columns, bool fuse_doubling) {
+        const Buffer& canonical, unsigned entries, const std::vector<int16_t>& columns, unsigned double_group) {
     const auto& shape = field.shape();
     auto* plan = field.prpll_plan();
-    if (!plan || shape.type != 71 || shape.length > (1u << index_bits) ||
+    if (!plan || (shape.type != 71 && shape.type != 74) || shape.length > (1u << index_bits) ||
         runtime.device().max_work_group < work_group) return {};
-    auto state = std::make_unique<State>(runtime, *plan, shape, entries, columns);
+    auto state = std::make_unique<State>(runtime, *plan, shape, entries, columns, double_group);
+    if (shape.type == 74) {
+        for (auto& slot : state->verified) slot = state->allocate();
+        try {
+            state->product_scratch = plan->prepare_edwards_products();
+        } catch (const BudgetError&) {
+            // Individual native products need less scratch memory.
+        }
+    }
     state->load_dictionary(canonical);
-    if (fuse_doubling) {
+    if (double_group) {
         try {
             state->double_scratch = plan->prepare_edwards_double();
         } catch (const BudgetError&) {
@@ -220,6 +241,21 @@ void PrpllEdwardsPoint::export_point(const Buffer& canonical) {
     for (auto slot : {X, Y, Z}) p.plan.unpack_words(p.canonical(canonical, slot), p.words(slot));
 }
 
+void PrpllEdwardsPoint::save_verified_point() {
+    auto& p = *state_;
+    const auto queue = NativeAccess::queue(p.runtime);
+    for (auto slot : {X, Y, Z})
+        check(clEnqueueCopyBuffer(queue, p.memory(slot), NativeAccess::memory(p.verified[slot].storage),
+                                  0, 0, p.length * sizeof(Word), 0, nullptr, nullptr),
+              "save verified OpenCL PRPLL coordinates");
+}
+
+void PrpllEdwardsPoint::export_verified_point(const Buffer& canonical) {
+    auto& p = *state_;
+    for (auto slot : {X, Y, Z})
+        p.plan.unpack_words(p.canonical(canonical, slot), *p.verified[slot].words);
+}
+
 void PrpllEdwardsPoint::submit(unsigned first, unsigned count) {
     auto& p = *state_;
     if (first > p.columns.size() || count > p.columns.size() - first)
@@ -228,7 +264,7 @@ void PrpllEdwardsPoint::submit(unsigned first, unsigned count) {
     for (size_t cursor = first; cursor < end;) {
         size_t last = cursor;
         if (p.double_scratch) {
-            const size_t group_end = std::min(end, cursor + 4);
+            const size_t group_end = std::min(end, cursor + p.double_group);
             while (last + 1 < group_end && p.columns[last] == 0) ++last;
         }
         p.step(p.columns[last], unsigned(last - cursor + 1));
@@ -237,5 +273,18 @@ void PrpllEdwardsPoint::submit(unsigned first, unsigned count) {
 }
 
 bool PrpllEdwardsPoint::fuses_doubling() const { return bool(state_->double_scratch); }
+bool PrpllEdwardsPoint::reuses_edwards_products() const { return bool(state_->product_scratch); }
+bool PrpllEdwardsPoint::batches_middle() const {
+    return state_->product_scratch && PrpllPlan::batches_edwards_middle(*state_->product_scratch);
+}
+bool PrpllEdwardsPoint::batches_width() const {
+    return state_->product_scratch && PrpllPlan::batches_edwards_width(*state_->product_scratch);
+}
+bool PrpllEdwardsPoint::batches_tail() const {
+    return state_->product_scratch && PrpllPlan::batches_edwards_tail(*state_->product_scratch);
+}
+bool PrpllEdwardsPoint::batches_carry() const {
+    return state_->product_scratch && PrpllPlan::batches_edwards_carry(*state_->product_scratch);
+}
 
 } // namespace ecm_opencl_stage1

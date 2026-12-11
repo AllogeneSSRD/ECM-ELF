@@ -487,7 +487,13 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     << " ntt_u=" << shape.coefficient_bound << " ntt_point_tile=" << unsigned(tiled)
                     << " ntt_point_warp=" << unsigned(points->tile_uses_warp())
                     << " ntt_point_prpll=" << unsigned(points->uses_prpll_point())
+                    << " ntt_prpll_products=" << unsigned(points->reuses_prpll_edwards_products())
+                    << " ntt_prpll_batch_middle=" << unsigned(points->batches_prpll_middle())
+                    << " ntt_prpll_batch_width=" << unsigned(points->batches_prpll_width())
+                    << " ntt_prpll_batch_tail=" << unsigned(points->batches_prpll_tail())
+                    << " ntt_prpll_batch_carry=" << unsigned(points->batches_prpll_carry())
                     << " ntt_prpll_quad=" << unsigned(points->fuses_prpll_doubling())
+                    << " ntt_prpll_double_group=" << (points->fuses_prpll_doubling() ? plan.prpll_edwards_double_group : 0)
                     << " ntt_pfa5=" << unsigned(plan.radix5_pfa)
                     << " ntt_fused_edwards_point=" << unsigned(plan.fused_edwards_point);
             if (!shape.prpll_fft.empty())
@@ -561,6 +567,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     points = std::make_unique<NttPoints>(*runtime, plan, chain, entries);
                     points->initialize(initial);
                     points->restore(verified);
+                    tiled = window && points->prepare_columns(digits);
                     Residues().swap(initial);
                     cursor = first;
                     continue;
