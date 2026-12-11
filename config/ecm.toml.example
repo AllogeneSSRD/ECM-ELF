@@ -4,26 +4,26 @@
 config_version = 4
 
 [shared]
-# worker_count = 1  # int: <x:Z,1..64>
+# worker_count = 1  # int: <x:Z,1..64> | default=1
 # Workflow worker count for GUI v2 and automatic ECM-ELF handoff within the same queue. Use worker
 # numbers 1 through this count. Automatic handoff excludes workers that queue_skip Stage2.
 # 供 GUI v2 与同队列 ECM-ELF 自动交接共用的 worker 数量，编号从 1 到该数量。自动交接排除跳过 Stage2
 # 的 worker。
 
-# log_file = "ecm.log"  # string: <path>
+# log_file = "ecm.log"  # string: <path> | default="ecm.log"
 # Shared run log. Relative paths use the configuration directory. An empty string disables file
 # logging.
 # 共用运行日志。相对路径基于配置目录。空字符串关闭文件日志。
 
-# finished_file = "worktodo.finished.txt"  # string: <path>
+# finished_file = "worktodo.finished.txt"  # string: <path> | default="worktodo.finished.txt"
 # Shared completed-work file for both stages. Relative paths use the configuration directory.
 # 两阶段共用的完成记录。相对路径基于配置目录。
 
-# log_file_max_kb = 10000  # u64: [1000..1000000]
+# log_file_max_kb = 10000  # u64: [1000..1000000] | default=10000
 # Rotate the shared run log after its size exceeds this limit. 1 KB is 1000 bytes.
 # 共享运行日志超过此上限后归档。1 KB 等于 1000 字节。
 
-# cpu_affinity = ""  # string: [none|auto|<n>,...|<a>-<b>]
+# cpu_affinity = ""  # string: [none|auto|<n>,...|<a>-<b>] | default=""
 # Logical CPUs for the worker process, including host work for GPU backends. Use zero-based indices
 # and inclusive ranges, e.g. 0,2,4-7. Empty or auto lets CPU Stage2 select one logical CPU per
 # physical core, preferring performance cores. An explicit list allows SMT if the requested thread
@@ -35,68 +35,71 @@ config_version = 4
 # 用列表内的 SMT 兄弟线程。none 由系统调度，CPU Stage2 停用调优复用和采样。其他后端遇到空值、auto 或
 # none 时沿用已有亲和性。可按 worker 同时覆盖两阶段。
 
-# tune_file = "tune.toml"  # string: <path>
+# tune_file = "tune.toml"  # string: <path> | default="tune.toml"
 # CUDA Stage1, CUDA Stage2 and CPU GWNUM Stage2 share this file. Defaults to tune.toml beside
 # ecm.toml. Workers can override the path. An explicit empty value disables automatic persistence.
 # CUDA Stage1、CUDA Stage2 和 CPU GWNUM Stage2 共用此文件，默认使用 ecm.toml 同目录的 tune.toml。
 # worker 可覆盖路径。显式留空时关闭自动持久化。
 
-worktodo_file = "worktodo.txt"  # string: <path>
+worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
 # Shared queue. ECM, ECM2 and ECMSTAGE1 select Stage1. Pminus1 selects CUDA P-1 Stage1. ECMSTAGE2,
 # ECMSTAGE2N and ECMSTAGE2PART select Stage2. One process consumes a worker queue at a time.
 # 共用队列。ECM、ECM2 和 ECMSTAGE1 交给 Stage1，Pminus1 交给 CUDA P-1 Stage1，ECMSTAGE2、ECMSTAGE2N
 # 和 ECMSTAGE2PART 交给 Stage2。同一 worker 同时由一个进程消费队列。
 
-# queue_order = "file_order"  # string: [file_order|stage1_first|stage2_first]
+# queue_order = "file_order"  # string: [file_order|stage1_first|stage2_first] | default="file_order"
 # file_order follows the queue. stage1_first or stage2_first runs the preferred stage until it has
 # no remaining tasks, then selects the other stage.
 # file_order 按文件顺序选任务。stage1_first 和 stage2_first 优先执行对应阶段，直到该阶段没有剩余任
 # 务。
 
-# queue_skip = "none"  # string: [none|stage1|stage2]
+# queue_skip = "none"  # string: [none|stage1|stage2] | default="none"
 # none allows both stages. stage1 or stage2 leaves that stage's tasks in the queue.
 # none 允许两阶段执行。stage1 和 stage2 将对应阶段的任务留在队列中。
 
-# user = ""  # string: <local-user-id>
+# user = ""  # string: <local-user-id> | default=""
 # Optional local result user identity for Stage1 and Stage2. Never put real account values in
 # committed templates or fixtures.
 # Stage1与Stage2结果的可选本地用户标识；真实账号值不得写入提交的模板或测试样本。
 
-# computer = ""  # string: <local-computer-name>
+# computer = ""  # string: <local-computer-name> | default=""
 # Optional local computer name in result output. Keep configured values and generated results
 # outside public Git commits.
 # 结果输出的可选本地计算机名；实际配置值及生成结果不得进入公共Git提交。
 
 [stage1]
-# param = "auto"  # string: [auto|e|m0|m2|m3]
+# param = "auto"  # string: [auto|e|m0|m2|m3] | default="auto"
 # Stage1 curve construction. With auto, queue tasks default to Edwards and direct input defaults to
 # m0 on CPU or m3 on GPU. The optional curve key applies with auto. A typed ECMSTAGE1 save name
 # takes precedence.
 # Stage1 曲线构造。auto 时，队列任务默认用 Edwards，直接输入在 CPU 上默认用 m0，在 GPU 上默认用 m3。
 # curve 可在 auto 时指定曲线。ECMSTAGE1 的存档类型前缀优先。
 
-# handoff_mode = "ecm-elf"  # string: [off|ecm-elf|prime95]
+# handoff_mode = "ecm-elf"  # string: [off|ecm-elf|prime95] | default="ecm-elf"
 # Send successful Stage1 tasks with usable points and no factor to ECM-ELF Stage2 by default. Append
 # the new task at the end of the source worker's queue unless a receiver is configured. Use off to
 # keep the save or prime95 to select Prime95.
 # Stage1 无因子完成且有可用保存点时，默认在原 worker 队列末尾追加 ECM-ELF Stage2 任务。可配置其他接
 # 收方。off 只保留存档，prime95 交给 Prime95。
 
-# handoff_mode_pm1 = "prime95"  # string: [off|prime95]
+# handoff_mode_pm1 = "prime95"  # string: [off|prime95] | default="prime95"
 # Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments. off keeps
 # the Prime95 Stage1 save and skips publication, even with stage2_after_factored enabled.
 # Pminus1 任务优先使用此设置。prime95 向接收端发布符合条件的 Stage2 任务。off 只保留 Prime95 Stage1
 # 存档，即使开启 stage2_after_factored 也不发布。
 
-# handoff_partial = true  # bool: [false|true|0|1]
-# Publish completed Stage1 batches to ECM-ELF Stage2 while Stage1 continues.
-# Stage1 继续运行时，将已完成的批次交接给 ECM-ELF Stage2。
+# handoff_partial = true  # bool: [false|true|0|1] | default=true
+# When handing off to ECM-ELF Stage2, publish each completed non-final Stage1 NTT batch as an
+# internal ECMSTAGE2PART queue entry. Set false to publish a single ECMSTAGE2 entry after the full
+# Stage1 task completes.
+# 交接给 ECM-ELF Stage2 时，将每个已完成的非末批 Stage1 NTT 曲线以内部队列格式 ECMSTAGE2PART 投递。
+# 设为 false 时，等整个 Stage1 任务完成后再投递一条 ECMSTAGE2。
 
-# handoff_unsupported = "ecm-elf"  # string: [ecm-elf|keep-save]
+# handoff_unsupported = "ecm-elf"  # string: [ecm-elf|keep-save] | default="ecm-elf"
 # Fallback for saves unsupported by the Prime95 protocol.
 # Prime95 协议不支持该存档时使用的后备方式。
 
-# handoff_workers = ""  # string: [<n>[slice]|<a>-<b>[slice]|comma list|auto]
+# handoff_workers = ""  # string: [<n>[slice]|<a>-<b>[slice]|comma list|auto] | default=""
 # Stage2 receiving workers: IDs and inclusive ID ranges within 1..1000000. Each comma-separated
 # entry can have an optional bit slice, e.g. 2[:4096], 3[4096:]. The actual cofactor width is
 # matched against inclusive starts and exclusive stops. Omitted brackets, [] and [:] match any
@@ -110,7 +113,7 @@ worktodo_file = "worktodo.txt"  # string: <path>
 # 读取该队列并允许 Stage2。外部队列 auto 优先采用已有分区。留空保留当前 worker。目标不可写时保留待投
 # 递记录。
 
-# handoff_worktodo_file = ""  # string: <path>
+# handoff_worktodo_file = ""  # string: <path> | default=""
 # Destination queue when auto_stage2=1. Empty inherits this worker's effective shared worktodo_file.
 # Accepts an absolute file path or a filename/relative path resolved beside ecm.toml. Save filenames
 # in delivered tasks are absolute. Stage2 finished receipts use the receiving worker's
@@ -119,46 +122,46 @@ worktodo_file = "worktodo.txt"  # string: <path>
 # 或相对 ecm.toml 所在目录的文件名/路径。投递行中的 save 使用绝对路径。完成去重读取本 TOML 中接收
 # worker 的 stage2_finished；worker 分区可覆盖。
 
-stage1_save_dir = "."  # string: <path>
+stage1_save_dir = "."  # string: <path> | default="."
 # Output directory for Stage1 curve saves. Stage2 also searches here when stage2_save_dir is unset.
 # This is not a Stage2 RAM or VRAM budget.
 # 指定 Stage1 曲线存档的输出目录。Stage2 未设置 stage2_save_dir 时也在此目录查找任务引用的 save；此
 # 键不是 Stage2 全部临时显存或内存的预算。
 
-# backup_directory_1 = ""  # string: <path>
+# backup_directory_1 = ""  # string: <path> | default=""
 # First destination for Stage1 save synchronization. Empty disables this destination; backup_mode
 # controls the files and synchronization policy. Backup only; this path never authorizes publishing
 # a Prime95 task.
 # 指定第一个 Stage1 存档同步目录。留空不启用该目标；同步范围和方式由 backup_mode 决定。 仅用于文件备
 # 份；此路径不作为 Prime95 任务发布依据。
 
-# backup_directory_2 = ""  # string: <path>
+# backup_directory_2 = ""  # string: <path> | default=""
 # Second destination for Stage1 save synchronization. Both destinations may be enabled; empty
 # disables only this destination. Backup only; this path never authorizes publishing a Prime95 task.
 # 指定第二个 Stage1 存档同步目录。可同时向两个目标同步；留空只关闭此目标，不影响第一个目标。 仅用于
 # 文件备份；此路径不作为 Prime95 任务发布依据。
 
-# backup_mode = "incremental"  # string: [incremental|full]
+# backup_mode = "incremental"  # string: [incremental|full] | default="incremental"
 # Save synchronization after a Stage1 assignment: incremental copies files updated during that
 # assignment; full copies all eligible saves. Startup always performs a full synchronization.
 # 控制 Stage1 任务完成后的存档同步。incremental 仅同步本次任务期间更新的文件；full 同步全部符合条件
 # 的存档。程序启动时仍执行一次完整同步。
 
-# prime95_save_dir = ""  # string: <path>
+# prime95_save_dir = ""  # string: <path> | default=""
 # Save destination for Prime95. Montgomery handoff requires this directory with
 # prime95_worktodo_file and extends existing saves only with complete records. Pminus1 writes its
 # native m file here, or beside the receiver queue when only that path is set.
 # Prime95 存档目录。Montgomery 交接需与 prime95_worktodo_file 同时设置，已有存档只追加完整记录。
 # Pminus1 将原生 m 文件写入此目录；若仅配置接收队列，则写入队列所在目录。
 
-# prime95_worktodo_file = ""  # string: <path>
+# prime95_worktodo_file = ""  # string: <path> | default=""
 # Receiver worktodo path for supported Montgomery and Pminus1 handoff. Montgomery also requires
 # prime95_save_dir. Pminus1 publishes a native save first and delivers the assignment using the
 # receiver's .add file. Edwards and GPU PARAM2 keep saves local.
 # Montgomery 和 Pminus1 交接使用的 Prime95 接收队列路径。Montgomery 还需配置 prime95_save_dir。
 # Pminus1 先发布原生存档，再通过接收队列对应的 .add 文件交接。Edwards 与 GPU PARAM2 保留本地存档。
 
-# prime95_workers = ""  # string: [<n>|<n>,...|<a>-<b>|auto]
+# prime95_workers = ""  # string: [<n>|<n>,...|<a>-<b>|auto] | default=""
 # Prime95 workers eligible to receive handoffs: one ID, a comma list, or ranges. The shortest
 # eligible queue is selected. auto reads NumWorkers from prime.txt in the same directory. Empty
 # omits the worker header and uses Prime95's default worker.
@@ -166,55 +169,55 @@ stage1_save_dir = "."  # string: <path>
 # 短者。auto 从同目录 prime.txt 读取 NumWorkers；留空追加时不写 worker 段头，按 Prime95 的默认
 # worker 处理。
 
-# prime95_keep_aid = true  # bool: [false|true|0|1]
+# prime95_keep_aid = true  # bool: [false|true|0|1] | default=true
 # Keep PrimeNet assignment IDs in handoffs: 1 retains IDs not known to be invalid; 0 strips all IDs.
 # IDs confirmed invalid by Prime95 logs are always removed to prevent repeated rejection.
 # 控制交接任务是否保留 PrimeNet assignment ID。1 保留未被判定失效的 AID，0 一律去掉；已在 Prime95 日
 # 志中确认失效的 AID 会去掉，以免任务再次被丢弃。
 
-# prime95_recover_lost = true  # bool: [false|true|0|1]
+# prime95_recover_lost = true  # bool: [false|true|0|1] | default=true
 # Recover handoffs deleted by Prime95 because of invalid assignment IDs. 1 checks handoff records
 # and Prime95 logs, then reposts confirmed lost assignments without an ID; 0 disables recovery. Only
 # confirmed prior handoffs qualify.
 # 控制是否补投被 Prime95 因失效 AID 删除的交接任务。1 根据交接记录和 Prime95 日志检查并去掉 AID 补
 # 投，0 关闭自动补投；只对程序能够确认的已交接任务生效。
 
-# cuda_montgomery_chain = "ladder"  # string: [ladder|prac]
+# cuda_montgomery_chain = "ladder"  # string: [ladder|prac] | default="ladder"
 # Point multiplication chain for CUDA CGBN Montgomery PARAM0. Other curve families and backends
 # ignore this setting. If omitted, the legacy ECM_GPU_STAGE1_ALGO environment override is accepted.
 # 为 CUDA CGBN Montgomery PARAM0 选择点乘链。其他曲线族与后端忽略此项。省略时允许使用旧环境变量
 # ECM_GPU_STAGE1_ALGO 覆盖。
 
-# cuda_prac_search = 7  # int: [1..50]
+# cuda_prac_search = 7  # int: [1..50] | default=7
 # Number of candidate seeds per prime for CUDA PRAC. Keep the same width when resuming a PRAC
 # checkpoint.
 # CUDA PRAC 对每个素数尝试的种子数量。恢复 PRAC 检查点时应保持相同搜索宽度。
 
-# cuda_slice_depth = 3  # int: [2|3|8]
+# cuda_slice_depth = 3  # int: [2|3|8] | default=3
 # CUDA CGBN Stage1 slice submission. Values 2 and 3 keep a rolling queue of up to that many slices.
 # Value 8 waits at the end of each group of up to eight.
 # CUDA CGBN Stage1 的切片提交方式。2 和 3 分别滚动提交至多两片和三片。8 按最多八片一组等待组尾。
 
-# cuda_low_cpu = false  # bool: [false|true|0|1]
+# cuda_low_cpu = false  # bool: [false|true|0|1] | default=false
 # Set to 1 or true to put the CUDA CGBN Stage1 host thread to sleep while waiting for GPU
 # completions, regardless of slice depth. This mode is intended to reduce host CPU use and may
 # increase wake-up latency.
 # 设为 1 或 true 后，CUDA CGBN Stage1 主机线程在等待 GPU 完成时休眠，对所有切片深度优先生效。此模式
 # 用于降低 CPU 占用，唤醒可能稍慢。
 
-# progress_color = "cyan"  # string: [none|red|green|yellow|blue|magenta|cyan|white|grey]
+# progress_color = "cyan"  # string: [none|red|green|yellow|blue|magenta|cyan|white|grey] | default="cyan"
 # Color of the Stage1 console progress bar. none disables color. This does not change ordinary file
 # logs or arithmetic.
 # 选择 Stage1 控制台进度文字颜色。none 关闭着色；此设置不改变普通文件日志内容或计算方式。
 
-# progress_log_seconds = 60  # double: <x:R,finite>
+# progress_log_seconds = 60  # double: <x:R,finite> | default=60
 # Interval in seconds between Stage1 progress entries in file logs. Positive values limit frequency;
 # 0 suppresses intermediate progress; negative values log every refresh. Completion at 100% is still
 # logged. Console refresh frequency is unchanged.
 # 控制 Stage1 进度行写入日志文件的间隔，单位为秒。正数按间隔记录，0 不记录中间进度，负数记录每次进度
 # 更新；完成时的 100% 行仍会记录。此键不限制控制台刷新频率。
 
-# progress_average_seconds = 0  # double: [0..60]
+# progress_average_seconds = 0  # double: [0..60] | default=0
 # Time window for live Stage1 CPU/CUDA s/curve and remaining-time estimates. Zero uses the latest
 # valid sample without averaging; positive values average completed work over measured sample time,
 # up to 60 seconds. CUDA samples exclude preparation and checkpoint I/O. This does not change
@@ -223,35 +226,35 @@ stage1_save_dir = "."  # string: <path>
 # 均；正值按采样时长累计已完成工作量，最多 60 秒。CUDA 采样排除准备和 checkpoint 写盘；不改变计算、
 # 切片、最终计时或日志刷新频率。
 
-verbose = true  # bool: [false|true|0|1]
+verbose = true  # bool: [false|true|0|1] | default=true
 # Normal console detail. In Stage2, true shows phase transitions and false keeps curve summaries;
 # debug_log independently controls debug logging. Stage1 uses the selected backend's normal
 # verbosity behavior.
 # 控制普通控制台输出的详细程度。Stage2 中 true 显示阶段切换，false 保留曲线摘要；调试日志由
 # debug_log 独立控制。Stage1 按各计算后端的普通详细输出规则处理。
 
-curve = ""  # string: [mont|ed|empty]
+curve = ""  # string: [mont|ed|empty] | default=""
 # Optional curve override when param is auto. Use mont for Montgomery or ed for Edwards. An omitted
 # or empty key uses the mode default. Desktop OpenCL supports Edwards through 1024 bits and
 # Montgomery PARAM3.
 # param 为 auto 时可用此项指定曲线。mont 为 Montgomery，ed 为 Edwards。省略或留空时按运行模式取默认
 # 值。桌面 OpenCL 支持 1024 bit 以内的 Edwards 和 Montgomery PARAM3。
 
-# stage1_gpu_backend = "auto"  # string: [auto|cuda|opencl]
+# stage1_gpu_backend = "auto"  # string: [auto|cuda|opencl] | default="auto"
 # Windows GPU worker. Auto prefers an installed CUDA worker with a visible CUDA device at the
 # selected index, then OpenCL. Explicit selection requires that worker beside the executable. Device
 # indices belong to the selected backend. Override with --gpu-backend.
 # Windows GPU 工作程序。auto 优先同目录的 CUDA 程序及所选编号可见的 CUDA 设备，其次 OpenCL。显式选择
 # 要求安装对应程序。设备编号按选中后端解释。--gpu-backend 优先。
 
-target = "gpu"  # string: [cpu|gpu|npu]
+target = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. stage1_gpu_backend selects CUDA or desktop
 # OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware
 # cpu|gpu|npu.
 # 选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU
 # 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。
 
-# cpu_implementation = "auto"  # string: [auto|simd|scalar|gwnum|slice list|empty]
+# cpu_implementation = "auto"  # string: [auto|simd|scalar|gwnum|slice list|empty] | default="auto"
 # Stage1 arithmetic policy when the target is CPU. A single mode forces its usual behavior; auto or
 # an empty value selects by CPU capability and batch size. Above 10240 modulus bits, auto requires
 # AVX512-IFMA. A list such as simd[:6144], scalar[:4096], gwnum[4096:], auto[] tries each candidate
@@ -270,43 +273,43 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 要求 Montgomery PARAM0 和 Windows x64 worker 同目录的本地 gwnum.dll。GPU worker 可继承此 TOML 策
 # 略，运行时不启用。
 
-# cpu_simd_reduction = "auto"  # string: [auto|montgomery|mersenne-fold]
+# cpu_simd_reduction = "auto"  # string: [auto|montgomery|mersenne-fold] | default="auto"
 # CPU SIMD modular cpu_simd_reduction. auto selects for the input; mersenne-fold requires N=2^p-1;
 # montgomery uses general cpu_simd_reduction. An explicit cpu_simd_reduction requires impl=simd, so
 # it cannot be silently ignored when auto chooses scalar.
 # CPU SIMD 模约减：auto 按输入数选择；mersenne-fold 要求 N=2^p-1；montgomery 使用通用约减。显式归约
 # 要求 impl=simd，避免 auto 选中标量时悄悄忽略设置。
 
-# cpu_montgomery_chain = "ladder"  # string: [ladder|prac]
+# cpu_montgomery_chain = "ladder"  # string: [ladder|prac] | default="ladder"
 # Montgomery CPU point multiplication. prac requires target=cpu, curve=mont, impl=simd and B1 in
 # 2..4294967295. It shares the scalar convention and final save format with ladder, with its own
 # in-flight checkpoint state.
 # Montgomery CPU 点乘。prac 要求 target=cpu、curve=mont、impl=simd 和 B1 在 2..4294967295 之间。它与
 # ladder 使用相同的标量约定及最终 save 格式，各自使用不同的运行中检查点状态。
 
-# cpu_prac_search = 7  # int: [1..50]
+# cpu_prac_search = 7  # int: [1..50] | default=7
 # Number of candidate seeds per prime for CPU IFMA PRAC. Keep the same width when resuming a PRAC
 # checkpoint.
 # CPU IFMA PRAC 对每个素数尝试的种子数量。恢复 PRAC 检查点时应保持相同搜索宽度。
 
-# stage1_cpu_threads = 0  # u32: <x:Z,0..2^32-1>
+# stage1_cpu_threads = 0  # u32: <x:Z,0..2^32-1> | default=0
 # CPU Stage1 arithmetic and preparation threads. 0 uses the backend's automatic selection. Override
 # with --cpu-threads.
 # CPU Stage1 算术与准备线程数。0 由后端自动选择。命令行 --cpu-threads 可覆盖。
 
-# gpu_init_threads = 0  # u32: <x:Z,0..2^32-1>
+# gpu_init_threads = 0  # u32: <x:Z,0..2^32-1> | default=0
 # Host curve-construction threads for Edwards CUDA CGBN, CUDA NTT and CUDA/OpenCL
 # one-thread-per-curve Stage1. 0 uses the backend's default. Work is bounded by the available CPUs,
 # curves and memory where applicable. Override with --gpu-init-threads.
 # Edwards CUDA CGBN、CUDA NTT 和 CUDA/OpenCL 一线程一曲线 Stage1 的主机构造线程数。0 由后端自动选
 # 择。实际线程受可用 CPU、曲线数和适用的内存预算限制。命令行 --gpu-init-threads 可覆盖。
 
-# curve_prefetch = true  # bool: [false|true|0|1]
+# curve_prefetch = true  # bool: [false|true|0|1] | default=true
 # Prepare Edwards curves in the background as soon as their sigmas are available. Available at any
 # operand width and batch size.
 # Edwards 曲线的 sigma 确定后即可在后台构造，适用于任意位宽和批次大小。
 
-# save_name_pattern = "{curve}_{target}_{b1}.save"  # string: <pattern>
+# save_name_pattern = "{curve}_{target}_{b1}.save"  # string: <pattern> | default="{curve}_{target}_{b1}.save"
 # Automatic Stage1 save filename pattern for CPU and GPU. {curve}=e|m0|m2|m3; {target}=m<exponent>
 # for Mersenne assignments, otherwise bit<actual_bits>; {n}=original assignment exponent when
 # available, otherwise actual bits; {b1}=compact B1. Missing curve prefixes are added. In ECMSTAGE1
@@ -318,7 +321,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # ECMSTAGE1 队列中，类型前缀覆盖 TOML 曲线/param，末尾文件名字段给出 B1；无类型前缀时沿用 TOML。完成
 # /交接行使用实际带前缀的 save；CLI 显式 save 路径保持原样。留空恢复默认。
 
-# exponent_cache_dir = ""  # string: [off|none|0|-|<dir>]
+# exponent_cache_dir = ""  # string: [off|none|0|-|<dir>] | default=""
 # Directory for Stage1 scalar and PRAC caches. Empty uses cache/ at the checkout root, or cache/
 # next to the executable for standalone installs. off, none, 0, or - disables caching. Explicit
 # relative paths use the current working directory. Small B1 values may queue_skip writing the
@@ -327,7 +330,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # cache/。off、none、0 或 - 关闭缓存。显式相对路径以进程当前工作目录为基准。较小的 B1 可能不写指数缓
 # 存。
 
-# edwards_naf_window_bits = 0  # int: [0|2..12]; CPU: [0|3..12]
+# edwards_naf_window_bits = 0  # int: [0|2..12]; CPU: [0|3..12] | default=0
 # Requested Edwards NAF window. 0 starts at 12 for CPU and 6 for CUDA CGBN and OpenCL. CUDA NTT
 # selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6
 # as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the
@@ -336,14 +339,14 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 兼容的实测窗口，Goldilocks 回退到 x-only，FFT3161 回退到 w6。2～12 固定 2XY NAF 窗口。CPU、CGBN 和
 # OpenCL 可根据内存预算为新任务自动降窗。
 
-# edwards_doubling = 1  # int: [0|1]
+# edwards_doubling = 1  # int: [0|1] | default=1
 # Doubling formula for new CUDA CGBN and OpenCL Edwards NAF batches. 0 selects HWCD, 1 selects 2XY
 # (default). Resume uses the saved formula. CUDA CGBN also accepts ECM_EDWARDS_DBL_ALGO when this
 # key is omitted.
 # 新 CUDA CGBN 与 OpenCL Edwards NAF 批次的倍点公式。0 选择 HWCD，1 选择 2XY（默认）。续跑沿用检查点
 # 中的公式。省略此键时，CUDA CGBN 还支持 ECM_EDWARDS_DBL_ALGO。
 
-# naf_memory_mb = 0  # int: [0|1..1048576]
+# naf_memory_mb = 0  # int: [0|1..1048576] | default=0
 # Edwards Stage1 memory cap in MB (1 MB = 1,000,000 bytes). Limits the CPU NAF working set, CUDA
 # CGBN or OpenCL device buffers, or CUDA NTT dictionaries and their device product tree. 0 uses the
 # backend budget. OpenCL uses half the reported global memory and also checks the maximum allocation
@@ -352,7 +355,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 冲、CUDA NTT 字典及设备乘积树。0 使用后端预算。OpenCL 以报告的全局内存一半为预算，并检查单个缓冲的
 # 最大容量。
 
-# ntt_naf_gpu_min_bits = "auto"  # int|string: [auto|0..5242881]
+# ntt_naf_gpu_min_bits = "auto"  # int|string: [auto|0..5242881] | default="auto"
 # Minimum Mersenne exponent for GPU Edwards NAF dictionary construction in CUDA NTT production and
 # tuning. Auto (or 0) uses built-in thresholds. A positive value selects the GPU at and above that
 # exponent, subject to memory limits. 5242881 selects GMP for all supported exponents. Tune prepares
@@ -361,14 +364,14 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 示指数达到该值时优先 GPU，仍受内存预算限制。5242881 表示所有支持的指数都用 GMP。调优按一条曲线准备
 # 字典。
 
-# montgomery_lcm_multiplier = "1"  # string: [1|12]
+# montgomery_lcm_multiplier = "1"  # string: [1|12] | default="1"
 # Montgomery Stage1 scalar is montgomery_lcm_multiplier(1..B1) multiplied by 1 or 12. Edwards uses
 # its fixed 48*montgomery_lcm_multiplier scalar and rejects 12. This choice changes the output point
 # and must match the Stage2 save convention.
 # Montgomery Stage1 标量是 montgomery_lcm_multiplier(1..B1) 乘 1 或 12。Edwards 固定使用
 # 48·montgomery_lcm_multiplier，不接受 12。此选择改变输出点，须与 Stage2 存档约定一致。
 
-# sigma = 0  # u64: <x:Z,0..2^64-1>
+# sigma = 0  # u64: <x:Z,0..2^64-1> | default=0
 # Initial curve sigma. 0 chooses a random value; consecutive curves use sigma+i without 64-bit
 # wraparound. CUDA PARAM0 accepts the full 64-bit range, while PARAM2/3 batches must stay below
 # 2^32. CPU runs warn if a sigma exceeds Prime95's signed reader range; this is not a Stage1 limit.
@@ -377,27 +380,27 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 位范围，PARAM2/3 批次须位于 2^32 以下。CPU 路径的 sigma 超出 Prime95 有符号读取范围时会警告，这不
 # 是 Stage1 的限制。ECM/ECM2 任务行的非零 sigma 覆盖此键。
 
-# checkpoint_backups = 3  # int: <x:Z,0..16>
+# checkpoint_backups = 3  # int: <x:Z,0..16> | default=3
 # Maximum number of rotated Stage1 checkpoint backups in addition to the primary. Zero keeps only
 # the primary. ECM cleans up its checkpoints on completion. Pminus1 retains the final GpuOwl
 # checkpoint and its backups for handoff.
 # Stage1 检查点轮换备份的最大份数，主存档另计，0 表示仅保留主存档。ECM 完成后清理检查点；Pminus1 保
 # 留 GpuOwl 终点及其备份供交接。
 
-# checkpoint_interval_seconds = 600  # double: <x:R,finite,x>=0>
+# checkpoint_interval_seconds = 600  # double: <x:R,finite,x>=0> | default=600
 # Stage1 checkpoint interval in seconds. 0 disables periodic checkpoints; negative values act as 0.
 # Normal stop or Ctrl+C can still request a checkpoint. Actual writes wait for the backend's safe
 # checkpoint boundary.
 # 设置 Stage1 定期写检查点的间隔，单位为秒。0 关闭定期检查点，负数按 0 处理；仍可通过正常停止或
 # Ctrl+C 请求保存。实际写盘时机受当前计算后端的安全检查点限制。
 
-# stage1_gpu_device = 0  # int: <x:Z,0..device_count-1>
+# stage1_gpu_device = 0  # int: <x:Z,0..device_count-1> | default=0
 # Zero-based GPU device ID for Stage1. Stage2 inherits it unless stage2_device is explicitly set.
 # IDs refer to the device list exposed by the executable's actual GPU backend.
 # 选择 GPU 设备编号，从 0 开始。用于 Stage1；Stage2 未显式指定 stage2_device 时也继承此编号。编号对
 # 应各可执行文件实际使用的 GPU 后端设备列表。
 
-# gpu_algorithm = "ntt[8192:], cgbn[]"  # int|string: [1|2|3|cgbn|ntt|thread|slice list]
+# gpu_algorithm = "ntt[8192:], cgbn[]"  # int|string: [1|2|3|cgbn|ntt|thread|slice list] | default="ntt[8192:], cgbn[]"
 # Stage1 GPU algorithm, case-insensitive. Single values 1/cgbn, 2/ntt and 3/thread explicitly select
 # an algorithm. A slice list tries compatible algorithms from left to right at the actual modulus
 # width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA and OpenCL
@@ -409,20 +412,20 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # Montgomery PARAM0，使用完整梅森数算术，可承载合格的已知因子任务。CUDA thread 支持最高 1024 bit 的
 # Edwards。OpenCL worker 的 cgbn 规则使用其原有 OpenCL 算法。
 
-# random_sigma = true  # bool: [false|true|0|1]
+# random_sigma = true  # bool: [false|true|0|1] | default=true
 # Choose per-curve random sigmas where supported when no seed is supplied. False draws one random
 # starting sigma and increments it by one per curve. Montgomery GPU batches already use consecutive
 # sigmas. An explicit sigma takes precedence.
 # 未指定 σ 时，支持的路径逐曲线随机取值。false 时随机抽取一个起点，之后每条曲线递增 1。GPU
 # Montgomery 批次本身就使用连续 σ。显式 σ 优先。
 
-# thread_block_size = 128  # int: [32|64|128|256]
+# thread_block_size = 128  # int: [32|64|128|256] | default=128
 # CUDA block size for the Edwards thread algorithm only. Use 32, 64, 128 or 256. CLI --wg overrides
 # it; --wg 0 selects 128.
 # 仅用于 CUDA Edwards thread 的线程块大小，可选 32、64、128 或 256。CLI --wg 可覆盖，--wg 0 选择 128
 # 。
 
-# ntt_convolution = "auto"  # string: [auto|linear|weighted|13|20|21|prpll-3161|prpll-323161]
+# ntt_convolution = "auto"  # string: [auto|linear|weighted|13|20|21|prpll-3161|prpll-323161] | default="auto"
 # Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements.
 # Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select
 # Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 +
@@ -438,118 +441,118 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # digit 位宽和系数界。prpll-3161（71）选择精确 FFT3161，prpll-323161（74）选择带数值保护的 FFT323161
 # 。两种类型均自动生成计划，并按显存预算并行运行多条 Edwards 曲线。
 
-# ntt_curve_init = "auto"  # string: auto|gmp|gwnum|gpu|backend[lower:upper],...
+# ntt_curve_init = "auto"  # string: auto|gmp|gwnum|gpu|backend[lower:upper],... | default="auto"
 # Edwards CUDA NTT curve initialization. auto tries gpu[512K:], gwnum[64K:], gmp in order. A list
 # skips backends outside their half-open range or unavailable for the task. K means 1024 bits. gpu
 # also uses exact device inversion for supported widths.
 # 选择 CUDA NTT 的 Edwards 曲线初始化。auto 依次尝试 gpu[512K:], gwnum[64K:], gmp。混合规则按顺序跳
 # 过区间外或不可用的后端，区间左闭右开，K 表示 1024 位。gpu 在支持的位宽上也使用设备精确求逆。
 
-# ntt_allow_known_factors = 1  # int: [0|1]
+# ntt_allow_known_factors = 1  # int: [0|1] | default=1
 # 1 allows Mersenne assignments with known factors to use NTT arithmetic modulo the full 2^p-1.
 # Construction, factor checks and published saves use the remaining cofactor. 0 excludes this
 # carrier path. Algorithm slice rules still match the cofactor bit width.
 # 1 允许带已知因子的梅森任务使用完整 2^p-1 进行 NTT 运算。曲线构造、因子检查和发布存档使用剩余余因
 # 子。0 禁用此承载路径。算法切片仍按余因子的位宽匹配。
 
-# ntt_pad_batch = 0  # int: [0|1]
+# ntt_pad_batch = 0  # int: [0|1] | default=0
 # 0 runs exactly the requested number of Stage1 NTT curves. 1 rounds the final batch up to the
 # selected size when resources permit. Each extra curve gets a new sigma and is included in the
 # results and any eligible Stage2 handoff.
 # 0 按任务请求的曲线数运行 Stage1 NTT。1 在资源允许时用真实曲线把尾批补齐到优选批量。新增曲线使用独
 # 立 sigma，计入结果和符合条件的 Stage2 交接。
 
-# ntt_tight_weighted_bound = true  # bool: [false|true|0|1]
+# ntt_tight_weighted_bound = true  # bool: [false|true|0|1] | default=true
 # Use the tighter unsigned coefficient bound for native Edwards NAF in CUDA Stage1. Automatic
 # selection benchmarks eligible shorter weighted plans alongside the other safe shapes. False uses
 # the conservative bound.
 # CUDA Stage1 的原生 Edwards NAF 使用更紧的无符号系数界。自动选型将通过该界的短加权计划与其他合法计
 # 划一同实测。false 使用保守界。
 
-# ntt_max_batch = 512  # int: [1,512]
+# ntt_max_batch = 512  # int: [1,512] | default=512
 # Maximum ECM curves or consecutive same-length Pminus1 tasks per Stage1 NTT batch in tuning and
 # production. Available memory can lower this limit.
 # Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际容量还
 # 受显存预算限制。
 
-# ntt_type_pm1 = 1  # int: 0|1|12|71|74
+# ntt_type_pm1 = 1  # int: 0|1|12|71|74 | default=1
 # P-1 Stage1 NTT type for CUDA and OpenCL. 0 and 1 select linear and weighted Goldilocks, 12 selects
 # weighted Goldilocks + M61 CRT, and 71 and 74 use native PRPLL FFT3161 and guarded FFT323161 plans.
 # CUDA 和 OpenCL 的 P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权
 # Goldilocks + M61 CRT，71 和 74 分别使用原生 PRPLL FFT3161 与带数值保护的 FFT323161 计划。
 
-# ntt_max_batch_pm1 = 0  # int: [0,512]
+# ntt_max_batch_pm1 = 0  # int: [0,512] | default=0
 # Override ntt_max_batch for Pminus1 tuning and queue batches. Zero inherits the worker's effective
 # ntt_max_batch. A positive value sets the Pminus1 limit directly.
 # Pminus1 调优与队列选批专用上限。0 继承当前 worker 生效的 ntt_max_batch，1–512 直接指定 Pminus1 上
 # 限。
 
-# ntt_batch_target_percent = 95  # int: [1,100]
+# ntt_batch_target_percent = 95  # int: [1,100] | default=95
 # Throughput threshold as a percentage of the eligible CUDA Stage1 NTT peak for ECM curves or
 # Pminus1 tasks. Prefer the full requested batch when it qualifies. When splitting, select the
 # smallest measured batch meeting the threshold relative to the eligible sub-batch peak.
 # ECM 曲线和 Pminus1 任务共用的 CUDA Stage1 NTT 选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时
 # 优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。
 
-# ntt_memory_mib = 0  # int: [0,1048576]
+# ntt_memory_mib = 0  # int: [0,1048576] | default=0
 # Total Stage1 NTT VRAM budget in MiB. Zero uses 80% of free VRAM after CUDA initialization or half
 # of reported global memory on OpenCL. A positive value further caps that budget.
 # Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%，或 OpenCL 报告的全局内存的一半。
 # 正值进一步限制该预算。
 
-# ntt_length = 0  # int: 0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)
+# ntt_length = 0  # int: 0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL) | default=0
 # Transform length. Zero derives safe lengths or uses the exported PRPLL shape. Goldilocks lengths
 # above 524288 are for P-1 only. Native radix-3 and radix-5 require weighted convolution. PRPLL
 # supports 917504-point plans.
 # 变换长度。0 推导安全长度或沿用导出的 PRPLL 形状。超过 524288 点的 Goldilocks 长度用于 P-1。原生
 # radix-3 和 radix-5 需要加权卷积。PRPLL 支持 917504 点计划。
 
-# ntt_bits_per_word = 0  # int: 0 or [16,31]
+# ntt_bits_per_word = 0  # int: 0 or [16,31] | default=0
 # Bits per digit. Zero selects the widest exact linear packing or the shortest safe weighted
 # transform. In weighted mode, an explicit value is an upper bound on the largest digit.
 # 每个数字的位数。0 选择最宽精确线性表示或最短安全加权变换。加权模式下，显式值限制最大 digit 位宽。
 
-# ntt_profile = 0  # int: [0|1|2]
+# ntt_profile = 0  # int: [0|1|2] | default=0
 # Per-length transform profile: 0 automatic, 1 full tile (up to 12 bits), 2 split tile (up to 10
 # bits). Explicit tile and outer overrides take precedence.
 # 按长度选择的变换配置：0 自动，1 大 tile（至多 12 层），2 分块 tile（至多 10 层）。显式 tile 和外层
 # 设置优先。
 
-# ntt_tile = 0  # int: [0,12]
+# ntt_tile = 0  # int: [0,12] | default=0
 # Fused tile width in radix-2 layers. Zero uses the profile.
 # 融合 tile 的 radix-2 层数。0 使用所选配置。
 
-# ntt_outer_radix_limit = 0  # int: [0,4]
+# ntt_outer_radix_limit = 0  # int: [0,4] | default=0
 # Maximum fused radix-2 layers per outer pass. Zero uses the profile.
 # 每个外部 pass 最多融合的 radix-2 层数。0 使用所选配置。
 
-# ntt_window_bits = -1  # int: [-1,64]
+# ntt_window_bits = -1  # int: [-1,64] | default=-1
 # Ladder bits per CUDA Graph replay. -1 uses the profile; 0 uses direct launches.
 # 每次 CUDA Graph 重放处理的阶梯位数。-1 使用所选配置，0 使用直接启动。
 
-# ntt_warp_tail = "auto"  # bool|string: [auto|false|true|0|1]
+# ntt_warp_tail = "auto"  # bool|string: [auto|false|true|0|1] | default="auto"
 # Enable warp shuffles for the local tail of the tile transform. Auto uses the selected profile.
 # 用 warp shuffle 处理 tile 变换的局部尾部。auto 使用所选配置。
 
-# opencl_threads_per_integer = 8  # u32: [1|2|4|8|16|32]
+# opencl_threads_per_integer = 8  # u32: [1|2|4|8|16|32] | default=8
 # OpenCL threads per integer, subject to limb-layout constraints. CUDA selects TPI by operand width
 # and ignores this key. This is not the CUDA block size.
 # 设置 OpenCL 每个大整数使用的线程数，需满足有效 TPI 与整数 limb 数的布局约束。CUDA 后端自行按位宽选
 # 择 TPI，不使用此键；不要用它调整 CUDA 的线程块大小。
 
-# opencl_workgroup_size = 0  # int: <x:Z,x>=0>
+# opencl_workgroup_size = 0  # int: <x:Z,x>=0> | default=0
 # OpenCL work-group size. 0 lets the backend select automatically; explicit values must satisfy
 # device and kernel limits. CUDA ignores this setting.
 # 设置 OpenCL 工作组大小，0 由后端自动选择。显式值必须满足当前设备和内核的限制；CUDA 后端不使用此设
 # 置。
 
-# opencl_kernel_mul = ""  # string: [auto|<id>|<alias>]
+# opencl_kernel_mul = ""  # string: [auto|<id>|<alias>] | default=""
 # OpenCL modular multiplication. PARAM3 accepts registered IDs and aliases. Edwards defaults to cios
 # and accepts fips or NVIDIA-only fips_ptx through 512-bit moduli. CUDA ignores this key.
 # 选择 OpenCL 模乘。PARAM3 接受注册的内核 ID 和别名。Edwards 默认 cios，最高 512 bit 可选 fips 或
 # NVIDIA 专用的 fips_ptx。CUDA 忽略此键。
 
-# opencl_kernel_sqr = ""  # string: [auto|<id>|<alias>]
+# opencl_kernel_sqr = ""  # string: [auto|<id>|<alias>] | default=""
 # OpenCL modular squaring. PARAM3 accepts registered IDs and aliases. Edwards auto reuses the
 # selected multiplier. Explicit cios selects CIOS, while fips and NVIDIA-only fips_ptx select
 # symmetric FIPS through 512 bits. On one Edwards task, select the same FIPS implementation for both
@@ -558,85 +561,85 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # CIOS，fips 和 NVIDIA 专用的 fips_ptx 在 512 bit 以内使用对称 FIPS。一个 Edwards 任务使用同一种
 # FIPS 实现。CUDA 忽略此键。
 
-# opencl_kernel_add = ""  # string: [auto|<id>|<alias>]
+# opencl_kernel_add = ""  # string: [auto|<id>|<alias>] | default=""
 # OpenCL modular-addition kernel ID or alias. Empty or auto lets the backend choose; automatic
 # selection is normally suitable. CUDA ignores this key.
 # 指定 OpenCL 模加内核的标识或别名。空值或 auto 由后端选择；通常保持自动，CUDA 后端忽略此键。
 
-# opencl_kernel_sub = ""  # string: [auto|<id>|<alias>]
+# opencl_kernel_sub = ""  # string: [auto|<id>|<alias>] | default=""
 # OpenCL modular-subtraction kernel ID or alias. Empty or auto lets the backend choose; automatic
 # selection is normally suitable. CUDA ignores this key.
 # 指定 OpenCL 模减内核的标识或别名。空值或 auto 由后端选择；通常保持自动，CUDA 后端忽略此键。
 
-# opencl_kernel_special_mult = ""  # string: [auto|<id>|<alias>]
+# opencl_kernel_special_mult = ""  # string: [auto|<id>|<alias>] | default=""
 # OpenCL special-multiplication kernel ID or alias. Empty or auto lets the backend choose; automatic
 # selection is normally suitable. CUDA ignores this key.
 # 指定 OpenCL 特殊乘法内核的标识或别名。空值或 auto 由后端选择；通常保持自动，CUDA 后端忽略此键。
 
-# stage1_submission_file = "results.json.txt"  # string: <path>
+# stage1_submission_file = "results.json.txt"  # string: <path> | default="results.json.txt"
 # Stage1 submission JSON: seal NF once the whole task completes (B2=B1); publish verified factors
 # immediately as individual curves. Private ledgers live under the output directory data/.
 # Stage1 提交 JSON：整条任务完成后合并 NF（B2=B1）；验证后的因子立即单曲线输出。私有账本位于输出目录
 # 的 data/ 下。
 
-# stage1_results_file = "stage1_results.jsonl"  # string: <path>
+# stage1_results_file = "stage1_results.jsonl"  # string: <path> | default="stage1_results.jsonl"
 # Canonical internal per-curve Stage1 JSONL with CRC32 and execution metadata, separate from
 # submission output.
 # 统一格式的逐曲线 Stage1 内部 JSONL，包含 CRC32 与执行元数据，与提交文件分开。
 
 [stage2]
-# b2_ratio = 0  # u64: [0|1..1000000]
+# b2_ratio = 0  # u64: [0|1..1000000] | default=0
 # Stage2 fallback when the CLI, task line and b2 setting supply no nonzero B2. A nonzero ratio uses
 # the saved B1 times this value. Applies to queues and GPU direct save runs. For Pminus1 handoff, a
 # zero task B2 becomes B1 times this ratio, including zero. Overflow is rejected.
 # 命令行、任务行和 b2 配置均未提供非零 B2 时，非零比例使用存档 B1 × ratio 作为上界。适用于队列及 GPU
 # 直接读档。Pminus1 交接时，任务 B2 为零则输出 B1 × ratio，比例为零也输出零。乘积超出范围会报错。
 
-# stage2_submission_file = "results.json.txt"  # string: <path>
+# stage2_submission_file = "results.json.txt"  # string: <path> | default="results.json.txt"
 # Submission-only ECM JSON lines, separate from the internal results JSONL. Uses a reference FFT
 # size from Prime95 mult.asm. Personal identifiers and checksums belong only in local ignored files.
 # 仅含提交字段的ECM JSON行，与内部结果JSONL分开；FFT长度参考Prime95 mult.asm。个人标识与校验值仅保存
 # 在本地忽略文件中。
 
-# stage2_results_file = ""  # string: <path>
+# stage2_results_file = ""  # string: <path> | default=""
 # Optional per-curve Stage2 JSONL for CPU and GPU queue tasks. Empty disables it for queue runs.
 # Direct save runs use the default filename. Keep the original JSONL until legacy checkpoint
 # migration completes.
 # CPU 与 GPU 队列任务的可选逐曲线 JSONL。留空时队列不写，直接运行 save 使用默认文件名。旧 checkpoint
 # 迁移完成前保留原 JSONL。
 
-# debug_log_file = ""  # string: <path>
+# debug_log_file = ""  # string: <path> | default=""
 # Separate Stage2 debug log, written only when debug_log is enabled. Empty restores the default
 # filename. Default names gain a worker suffix; explicit paths are used unchanged.
 # 指定 Stage2 独立调试日志文件，仅在 debug_log 开启时写入。留空恢复默认文件名；默认名称按 worker 加
 # 后缀，显式指定时按原路径使用。
 
-# checkpoint_legacy_file = ""  # string: <path>
+# checkpoint_legacy_file = ""  # string: <path> | default=""
 # Legacy progress path. Its parent directory is used for direct-save checkpoints when checkpoint_dir
 # is empty. Shared queue checkpoints are stored beside the save.
 # 旧进度文件路径。checkpoint_dir 为空时，直接读档断点使用该路径的父目录。队列共享断点位于存档旁。
 
-# checkpoint_dir = ""  # string: <dir>
+# checkpoint_dir = ""  # string: <dir> | default=""
 # Directory for direct-save Stage2 checkpoints. Empty uses the configured progress file directory or
 # the queue directory. Queue tasks share one checkpoint beside each save and retain the effective B2
 # of each completed curve.
 # 直接读档 Stage2 断点的目录。空值使用已配置进度路径的父目录或队列目录。队列任务共享存档旁的断点，并
 # 保留每条已完成曲线的实际 B2。
 
-# stage2_save_dir = ""  # string: <dir>
+# stage2_save_dir = ""  # string: <dir> | default=""
 # Directory searched for saves referenced by Stage2 assignments. Empty inherits tmp_dir; absolute
 # save paths in assignments are used directly. Source saves are read and validated without
 # modification.
 # 指定 Stage2 查找任务所引用 save 的目录。留空继承共享 tmp_dir；任务给出绝对 save 路径时直接使用该路
 # 径。程序读取并验证源 save，不修改其内容。
 
-# debug_log = false  # bool: [false|true|0|1]
+# debug_log = false  # bool: [false|true|0|1] | default=false
 # Write Stage2 debug details to a separate log: true enables and false disables. verbose=true does
 # not enable debug logging; enabling this option does not send all debug details to the console.
 # 控制是否将 Stage2 调试细节写入独立日志。true 开启，false 关闭；verbose=true 不会自动开启调试日志，
 # 开启本选项也不把全部调试输出刷到控制台。
 
-# stage2_after_factored = false  # bool: [false|true|0|1]
+# stage2_after_factored = false  # bool: [false|true|0|1] | default=false
 # After an Edwards Stage1 hit, generate a cofactor save and local Stage2 assignment from reusable
 # endpoints. After a Pminus1 hit, also publish the original assignment with its handoff B2 and
 # original known factors. Every completed Pminus1 task writes a Prime95 save. Read in the producing
@@ -645,13 +648,13 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 行，使用交接 B2 和原已知因子列表。所有完成的 Pminus1 任务均写 Prime95 存档。按产生存档的 worker 读
 # 取。默认关闭。
 
-# hardware = "auto"  # string: [auto|cpu|gpu]
+# hardware = "auto"  # string: [auto|cpu|gpu] | default="auto"
 # Stage2 execution hardware. auto routes by stage2_algorithm; cpu and gpu select a hardware class
 # explicitly. CPU supports Edwards saves. CLI: --hardware auto|cpu|gpu.
 # Stage2 执行硬件。auto 按 stage2_algorithm 路由，cpu 和 gpu 明确选择硬件类型。CPU 支持 Edwards 存
 # 档。命令行使用 --hardware auto|cpu|gpu。
 
-# stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"  # string: [gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list]
+# stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"  # string: [gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list] | default="gwnum[4096:], gpu[:16385], cpu[]"
 # Algorithm for each task when hardware is auto in the combined Stage2 program. Rules are tried left
 # to right at the saved modulus width. Starts are inclusive, ends exclusive and [] matches any
 # width. CPU rules require Edwards. gwnum requires the GWNUM DLL and honors cpu_backend = auto or
@@ -663,11 +666,11 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 认计划为 gwpoly。cpu-ntt 和 cpu-plain 使用 libecm，cpu 读取 cpu_backend，gpu 读取
 # stage2_gpu_backend。CUDA 输入上限为 65536 位，OpenCL 为 16384 位。
 
-# stage2_gpu_device = -1  # int: [-1|0..2^31-1]
+# stage2_gpu_device = -1  # int: [-1|0..2^31-1] | default=@device
 # Stage2 CUDA device ID. -1 inherits Stage1's device; 0 or greater selects a CUDA device explicitly.
 # Stage2 CUDA 设备编号。-1 继承 Stage1 的 device；0 及以上显式选择 CUDA 设备。
 
-# log_level = "phases"  # int|string: [quiet|curve|phases|batches|debug|0..4]
+# log_level = "phases"  # int|string: [quiet|curve|phases|batches|debug|0..4] | default=@verbose?phases:curve
 # Legacy console level: quiet, curve, phases, batches, and debug map to 0..4. Unset follows verbose.
 # In production, debug enables the separate debug log while normal console detail remains capped at
 # batches. Usually use verbose and debug_log.
@@ -675,7 +678,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 决定；debug 在生产程序中开启独立调试日志，普通控制台最高保持 batches。一般只需使用 verbose 和
 # debug_log。
 
-# ntt_length_counts = false  # bool: [false|true|0|1]
+# ntt_length_counts = false  # bool: [false|true|0|1] | default=false
 # Print a per-curve NTT length count table at the end of production Stage2: 1 enables; 0 disables
 # collection and output. Counts mathematical transforms (two forwards and one inverse per
 # convolution), including polynomial initialization and main work, excluding Stage1 and independent
@@ -685,37 +688,37 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 积含两个正向与一个逆向；包含多项式初始化及主计算，不含 Stage1 或底层独立算术自检。
 # Edwards/Montgomery 通用，不增加设备计数或额外同步。CLI --ntt-counts 覆盖选定 worker 的 TOML。
 
-# stage2_gpu_backend = "auto"  # string: [auto|cuda|opencl]
+# stage2_gpu_backend = "auto"  # string: [auto|cuda|opencl] | default="auto"
 # Windows GPU worker. Auto prefers an installed CUDA worker with a visible CUDA device at the
 # selected index, then OpenCL. Explicit selection requires that worker beside the executable. Device
 # indices belong to the selected backend. Override with --gpu-backend.
 # Windows GPU 工作程序。auto 优先同目录的 CUDA 程序及所选编号可见的 CUDA 设备，其次 OpenCL。显式选择
 # 要求安装对应程序。设备编号按选中后端解释。--gpu-backend 优先。
 
-# cpu_backend = "auto"  # string: [auto|gwpoly|eds-gw|ntt|plain]
+# cpu_backend = "auto"  # string: [auto|gwpoly|eds-gw|ntt|plain] | default="auto"
 # CPU arithmetic for Edwards continuation. Auto compares the GWNUM product tree and EDS-GW at the
 # same B2 and memory budget, then uses qualified full-curve timings. It starts with the product tree
 # when available and uses libecm when GWNUM is unavailable. Override with --backend.
 # Edwards CPU 续算的算术后端。auto 在相同 B2 与内存预算下比较 GWNUM 乘积树和 EDS-GW，再按合格的整曲
 # 线计时择优。有 GWNUM 时从乘积树开始，没有 GWNUM 时使用 libecm。命令行 --backend 可覆盖。
 
-# cpu_eds_interleave = "auto"  # int|string: [auto|0|1]
+# cpu_eds_interleave = "auto"  # int|string: [auto|0|1] | default="auto"
 # Final recurrence mode for CPU EDS-GW. Auto tunes both windowed and interleaved plans. 0 uses
 # windowed plans. 1 requires interleaving and still tunes the lane count. Override with
 # --eds-interleave.
 # CPU EDS-GW 最终递推模式。auto 调优普通窗口和交错计划，0 使用普通窗口，1 要求交错并继续调优路数。命
 # 令行 --eds-interleave 可覆盖。
 
-# stage2_cpu_threads = 1  # u64: [1,1024]
+# stage2_cpu_threads = 1  # u64: [1,1024] | default=1
 # Requested thread count per CPU Stage2 worker, capped by the selected affinity pool. Override with
 # --threads.
 # 每个 CPU Stage2 worker 请求的线程数，以所选亲和性范围可用的线程数为上限。命令行 --threads 可覆盖。
 
-# cpu_memory_mib = 512  # u64: [1,1048576]
+# cpu_memory_mib = 512  # u64: [1,1048576] | default=512
 # CPU Stage2 arithmetic memory budget in MiB. Override with --memory-mib.
 # CPU Stage2 算术内存预算，单位为 MiB。命令行 --memory-mib 可覆盖。
 
-# cpu_tune_candidates = 5  # u64: [1,16]
+# cpu_tune_candidates = 5  # u64: [1,16] | default=5
 # Maximum plans per CPU Stage2 backend for one workload. The GWNUM product tree compares D and
 # F-tree layouts, and EDS-GW compares D and polymult lengths. 1 keeps one plan per available
 # backend. Product-tree ABI 4 can return up to three D choices. Override with --cpu-tune-candidates.
@@ -723,34 +726,34 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # polymult 长度。1 表示每个可用后端各保留一个计划。乘积树 ABI 4 最多提供三个 D。命令行
 # --cpu-tune-candidates 可覆盖。
 
-# cpu_tune_repeat_min = 3  # u64: [1..1000]
+# cpu_tune_repeat_min = 3  # u64: [1..1000] | default=3
 # Shared Stage2 minimum checked observations. CPU uses it when reusing the best plan time and
 # calibrating estimated time. CUDA uses it for candidate selection and calibration, and OpenCL for
 # point-plan selection. Must not exceed cpu_tune_repeat_max. CLI: --tune-min-repeats N.
 # Stage2 共用的最少已校验观察数。CPU 用于复用方案的最短耗时和校准估时；CUDA 用于候选选型和校准，
 # OpenCL 用于点计划选型。不得大于 cpu_tune_repeat_max。命令行使用 --tune-min-repeats N。
 
-# cpu_tune_repeat_max = 10  # u64: [1..1000]
+# cpu_tune_repeat_max = 10  # u64: [1..1000] | default=10
 # Shared Stage2 sample limit. CPU caps trial observations and per-plan summary statistics; faster
 # normal curves can still improve best_seconds. CUDA and OpenCL use it for runtime sampling and
 # search budgets. CLI: --tune-runtime-samples N.
 # Stage2 共用的采样上限。CPU 限制补测和每个方案的汇总统计，正常曲线的新最短耗时仍可更新 best_seconds
 # 。CUDA 和 OpenCL 用于运行时采样和候选搜索预算。命令行使用 --tune-runtime-samples N。
 
-# cpu_tune_time_gap = 0.1  # double: [0..1]
+# cpu_tune_time_gap = 0.1  # double: [0..1] | default=0.1
 # Keep sampling CPU Stage2 competitors whose relative cost gap is below this value until the gap
 # opens or the sampling limit is reached. Fixed B2 compares seconds per curve. Auto B2 compares
 # expected time to find a factor. Zero disables close-call sampling.
 # CPU Stage2 候选的相对成本差小于此值时继续补测，直到差距拉开或达到采样上限。固定 B2 比较单曲线耗
 # 时，Auto B2 比较预计找因时间。设为 0 可关闭接近方案的补测。
 
-# cpu_tune_dense_d = true  # bool: [false|true|0|1]
+# cpu_tune_dense_d = true  # bool: [false|true|0|1] | default=true
 # Enumerate intermediate D values for GWNUM Stage2 tuning on ABI 5. Disable to search the original
 # wheels. Override with --cpu-tune-dense-d 0|1.
 # 用 ABI 5 调优 GWNUM Stage2 时枚举更细的 D 档位。关闭后使用原有轮候选。命令行 --cpu-tune-dense-d
 # 0|1 可覆盖。
 
-# opencl_point_plan = "auto"  # string: [auto|device|chain|cpu]
+# opencl_point_plan = "auto"  # string: [auto|device|chain|cpu] | default="auto"
 # OpenCL point generation. Auto starts with the qualified plan and can learn from complete curves.
 # Device selects the device ladder plan (including its qualified short batches); chain requests
 # consecutive giant seeds; cpu uses GMP points with OpenCL trees. Manual settings bypass runtime
@@ -758,33 +761,33 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # OpenCL 点生成。auto 从已验证的默认计划起步，可用完整曲线继续调优。device 使用设备点计划（含已验证
 # 短批次）；chain 选择连续巨步种子；cpu 使用 GMP 点及 OpenCL 树。手动计划跳过运行时探索。
 
-# opencl_point_chunk = 0  # u64: [0..4096]
+# opencl_point_chunk = 0  # u64: [0..4096] | default=0
 # Maximum points per OpenCL command. Zero uses automatic sizing. A positive value locks the chunk
 # and disables runtime plan trials.
 # 每条 OpenCL 命令的点数。0 自动；正值锁定分块并关闭运行时计划试探。
 
-# opencl_point_group = 0  # u64: [0..4096]
+# opencl_point_group = 0  # u64: [0..4096] | default=0
 # Local OpenCL point work-group size. Zero uses the backend default. Positive sizes must fit both
 # device and kernel limits.
 # OpenCL 点工作组大小。0 使用后端默认；正值必须符合设备与内核上限。
 
-# opencl_point_window = 0  # u64: [0..65536]
+# opencl_point_window = 0  # u64: [0..65536] | default=0
 # Giant coordinate staging window in points. Zero uses the backend plan; positive requests are
 # clipped by the budget and G batch boundaries.
 # 巨步坐标暂存窗口点数。0 由后端选型；正值按预算和 G 批次边界调整。
 
-# opencl_short_point_batch = true  # bool: [false|true|0|1]
+# opencl_short_point_batch = true  # bool: [false|true|0|1] | default=true
 # Allow qualified short device batches. False disables batched baby ladders and paired giants from
 # the short-batch policy.
 # 允许已验证的短设备批次。关闭后不使用该策略合并 baby 提交及配对 giant。
 
-# opencl_tune_file = "stage2_opencl_tune.toml"  # string: <path>
+# opencl_tune_file = "stage2_opencl_tune.toml"  # string: <path> | default="stage2_opencl_tune.toml"
 # Native OpenCL point timing profile. Relative to ecm.toml, with per-worker overrides. Empty
 # disables profile learning. Uses tune_runtime_enabled, cpu_tune_repeat_min and cpu_tune_repeat_max.
 # 原生 OpenCL 点计划计时文件。相对 ecm.toml，可按 worker 覆盖；空路径关闭学习。共用
 # tune_runtime_enabled、cpu_tune_repeat_min 和 cpu_tune_repeat_max。
 
-# baby_backend = "coop32"  # string: [auto|scalar|coop32]
+# baby_backend = "coop32"  # string: [auto|scalar|coop32] | default="coop32"
 # CUDA defaults to coop32 for baby ladders at arithmetic widths 8193..16384 bits when device baby
 # generation is available. Other shapes use scalar. Explicit auto uses checked paired tune results,
 # starting with scalar. CLI --baby-backend overrides TOML. If omitted, an explicit NTT_BABY_COOP
@@ -793,7 +796,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --baby-backend 覆盖 TOML。省略此键时优先使
 # 用显式 NTT_BABY_COOP。OpenCL 使用标量。
 
-# giant_backend = "coop32"  # string: [auto|scalar|coop16|coop32]
+# giant_backend = "coop32"  # string: [auto|scalar|coop16|coop32] | default="coop32"
 # CUDA defaults to coop32 for eligible giant chains at arithmetic widths 8193..16384 bits. coop16
 # uses a fixed 16384-bit container, while coop32 uses width-matched containers. Explicit auto uses
 # checked paired tune results, starting with scalar. CLI --giant-backend overrides TOML. If omitted,
@@ -803,7 +806,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 器，coop32 按位宽分档。显式 auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --giant-backend
 # 覆盖 TOML。省略此键时优先使用显式 NTT_GIANT_COOP。OpenCL 使用标量。
 
-# seed_backend = "coop32"  # string: [auto|scalar|coop32]
+# seed_backend = "coop32"  # string: [auto|scalar|coop32] | default="coop32"
 # CUDA defaults to coop32 for paired seeds and GPU [D]Q at arithmetic widths 8193..16384 bits when
 # the paired-seed path is used. Explicit auto uses checked paired tune results, starting with
 # scalar. CLI --seed-backend overrides TOML. If omitted, an explicit NTT_GIANT_SEED_COOP takes
@@ -812,7 +815,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # auto 从标量起步，依据通过校验的配对 tune 结果选择。CLI --seed-backend 覆盖 TOML。省略此键时优先使
 # 用显式 NTT_GIANT_SEED_COOP。OpenCL 使用标量。
 
-# reduce_backend = "auto"  # string: [auto|scalar|coop32]
+# reduce_backend = "auto"  # string: [auto|scalar|coop32] | default="auto"
 # Ordinary S4 coefficient cpu_simd_reduction: auto keeps scalar until repeated same-shape
 # comparisons qualify coop32, then uses the fastest checked total including point startup checks. At
 # fixed D/layout/chain/point backends, it adds at most one missing cooperative variant at a time
@@ -828,7 +831,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 际reduce_coop、线程块与内核身份按ECM每行独立记账，即使忽略environment也不混合，独立NTT表继续复用。
 # CLI --reduce-backend覆盖当前worker；省略时保留显式NTT_S4_COOP_REDUCE=0|32。OpenCL实际为scalar。
 
-# groot_balanced = "auto"  # bool|string: [auto|false|true|0|1]
+# groot_balanced = "auto"  # bool|string: [auto|false|true|0|1] | default="auto"
 # G-root polynomial layout. "auto" uses the qualified NTT-cliff model and measured tuning; true
 # forces the balanced tile layout, false forces the contiguous layout. Default "auto". This does not
 # rebalance giant point chunks or change B2/D/P. CUDA only; OpenCL accepts "auto". CLI
@@ -838,7 +841,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 局，默认"auto"。不改变giant点块划分或B2/D/P。仅CUDA支持强制布局，OpenCL接受"auto"。CLI
 # --groot-layout auto|true|false覆盖当前worker配置，并保留CLI 0/1别名；tune行记录实际布局0/1。
 
-# groot_subtree = "1[:3072], 0[8192:], auto[]"  # int|string: [auto|-1|0|1|slice list]
+# groot_subtree = "1[:3072], 0[8192:], auto[]"  # int|string: [auto|-1|0|1|slice list] | default="1[:3072], 0[8192:], auto[]"
 # CUDA Stage2 G-tree subtrees. 0 disables, 1 enables four-root subtrees for supported native or
 # carrier Mersenne arithmetic, and auto or -1 uses matching ECM tune results. Auto uses the original
 # path until both modes have qualified results. Ordered slices match the actual cofactor width,
@@ -848,7 +851,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # ECM tune 结果选择。自动模式在两种模式均有合格结果前走原路径。切片按实际余因子位宽依次匹配，含起
 # 点、不含终点。命令行 --groot-subtree 优先。其他算术路径沿用原树。
 
-# giant_tail_balance = false  # bool: [false|true|0|1]
+# giant_tail_balance = false  # bool: [false|true|0|1] | default=false
 # Allow the last two giant point chunks to borrow whole P batches so both can use chains. B2,
 # capacity, coverage and chunk count are unchanged. Default false. No actual borrow keeps the
 # original cost/cache identity and avoids extra replay or synchronization. Actual borrowing keeps an
@@ -858,7 +861,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 实际借块时沿用原成本及缓存身份，不增加重放或同步；实际借块独立记录tune，命中或非单位时重放原区间，
 # 重放可能需要更大工作区。CLI --giant-tail-balance覆盖当前worker配置。
 
-# b2_round_chain = true  # bool: [false|true|0|1]
+# b2_round_chain = true  # bool: [false|true|0|1] | default=true
 # Round B2 per candidate D. CPU gwpoly fills the existing last P-point G block after relocation.
 # EDS-GW fills the last middle-product block after its home window when planned independently. CUDA
 # requires a chain-capable final point chunk. Tuning measures each candidate at its actual B2. Logs
@@ -875,7 +878,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 、CUDA relocation 和标定默认使用固定界限。CUDA 启动探测使用固定界限，显式 ECM 标定要求关闭凑整。
 # CLI --b2-round-chain 覆盖 worker 配置。
 
-# giant_chain = "64"  # string: [64|32|auto]
+# giant_chain = "64"  # string: [64|32|auto] | default="64"
 # Points per sequential CUDA thread chain, independent of CUDA block size. 64 preserves the
 # baseline; 32 explicitly selects shorter chains. auto retains 64 until cpu_tune_repeat_min admitted
 # runtime observations support 32, with bounded useful-curve probes. Policies have separate tune
@@ -885,7 +888,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # cpu_tune_repeat_min门槛的准入实测支持32前保留64，并进行有界正常曲线探测。各策略具有独立tune身份。
 # 命中或非单位时按旧64点链重放完整区间。CLI --giant-chain覆盖当前worker配置。
 
-# relocation = false  # bool: [false|true|0|1]
+# relocation = false  # bool: [false|true|0|1] | default=false
 # Optional production GPU Stage2 conservative relocation. Keeps B2 and the original giant endpoint,
 # uses a shorter suffix for clean NF, and replays the original interval on any hit or target-N
 # nonunit (including GCD=N). Rebalances short point chunks on whole G boundaries. Default 0
@@ -898,7 +901,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # --relocation 覆盖当前 worker 的 TOML。D/AutoB2 和内存准入使用原区间估算；本模式不采集 ECM 调优样
 # 本、不执行启动 ECM 标定，并禁用显式 --tune ecm；纯 NTT 样本仍可复用。
 
-# b2 = 0  # u64: <x:Z,x=0|B1<x<=2^63-1-8192>
+# b2 = 0  # u64: <x:Z,x=0|B1<x<=2^63-1-8192> | default=0
 # Stage2 upper bound when neither CLI nor task supplies a nonzero B2. 0 defers to other sources.
 # Explicit B2 must exceed the save's B1. Larger B2 usually increases coverage, time, and VRAM
 # demand. Precedence: nonzero CLI B2, then task B2, then this key.
@@ -906,20 +909,20 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 存档的 B1。增大 B2 通常增加搜索范围、运行时间及显存需求；命令行非零 B2 优先于任务行，任务行优先于
 # 此键。
 
-# d = 0  # u64: <x:Z,x=0|x>=6,x%2=0>
+# d = 0  # u64: <x:Z,x=0|x>=6,x%2=0> | default=0
 # Manual Stage2 step D. 0 selects the shape automatically. Explicit values must be even, at least 6,
 # and satisfy the engine's layout constraints. D affects tree size, batch count, and memory demand;
 # automatic selection is normally suitable.
 # 手动指定 Stage2 算法步长 D。0 自动选形；非零值除满足偶数且不小于 6 外，还必须满足当前引擎的布局限
 # 制。D 会改变树规模、批次数和内存需求，通常保持自动。
 
-# s4_batch_mib = 64  # u64: <x:Z,1..2^20>
+# s4_batch_mib = 64  # u64: <x:Z,1..2^20> | default=64
 # Stage2 S4 batch-buffer budget in MiB. Larger budgets may reduce batching overhead but consume more
 # VRAM. This limits the corresponding buffers, not total process VRAM.
 # 设置 Stage2 S4 批次的工作缓冲预算，单位为 MiB。增大预算可能减少分批开销，但会占用更多显存；它只约
 # 束对应批次缓冲，不是整个进程的显存上限。
 
-# gpu_workspace_mib = 0  # u64: <x:Z,0..2^20>
+# gpu_workspace_mib = 0  # u64: <x:Z,0..2^20> | default=0
 # Stage2 GPU workspace budget in MiB. CUDA caps the NTT arena; separately managed buffers and driver
 # allocations can use additional VRAM. OpenCL caps Stage2-owned device buffers. 0 uses automatic or
 # environment-based budgeting. CLI: --gpu-workspace-mib N.
@@ -927,14 +930,14 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # OpenCL 限制 Stage2 自己管理的设备缓冲区。0 表示自动或使用环境设置。命令行使用 --gpu-workspace-mib
 # N。
 
-# fold_resident_mib = 640  # u64: <x:Z,0..2^20>
+# fold_resident_mib = 640  # u64: <x:Z,0..2^20> | default=640
 # Budget in MiB for keeping fold accumulators on the GPU. 0 disables this residency. Exceeding the
 # budget may fall back to batching, substantially increasing processing and transfer costs.
 # Independent of arena and batch budgets; not a total VRAM limit.
 # 设置 fold 累积结果驻留 GPU 的预算，单位为 MiB。0 关闭这部分驻留；所需空间超过预算时可退回分批路
 # 径，可能显著增加处理和传输开销。此预算与大工作区、批次缓冲分别控制，不是总显存限制。
 
-# decompose_factors = false  # bool: [false|true|0|1]
+# decompose_factors = false  # bool: [false|true|0|1] | default=false
 # Further decompose found factors: 1 uses the shared diagnostic service (local PARI DLL first,
 # external GP second); GMP is never selected automatically. 0 keeps only factors extracted and
 # verified by Stage2. Only complete, proven decomposition sets factorization_complete. Unfinished
@@ -943,14 +946,14 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 只保留 Stage2 已得到并验证的因子。仅完整且全部已证素的分解标为完成；诊断未完成仍保留原始因子与曲线
 # 成功状态。
 
-# skip_prime_attribution = false  # bool: [false|true|0|1]
+# skip_prime_attribution = false  # bool: [false|true|0|1] | default=false
 # Skip diagnostic prime attribution, which identifies Stage2 primes responsible for a hit. 1 skips
 # attribution while retaining factor extraction and validation; 0 follows the engine's diagnostic
 # policy. This does not disable decomposition or change decompose_factors.
 # 控制是否跳过命中结果的素数归因诊断，即查找哪些 Stage2 素数对应此次命中。1 跳过此诊断，仍执行因子提
 # 取与验证；0 使用引擎默认诊断策略。此键不表示关闭因子分解，也不改变 decompose_factors。
 
-# auto_b2 = false  # bool: [false|true|0|1]
+# auto_b2 = false  # bool: [false|true|0|1] | default=false
 # Choose B2 when every source supplies zero. 1 optimizes workflow benefit per time including Stage1
 # cost; 0 disables. Requires usable Stage2 costs and positive Stage1 s/curve. B1 never gates tune
 # reuse; tune_ignore controls other conditions. Memory and carrier divisibility are checked on the
@@ -960,7 +963,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # Stage2 成本与正的 Stage1 秒/曲线。B1 不作为 tune 复用门槛；其他条件由 tune_ignore 控制。当前输入仍
 # 检查显存及承载整除关系；估算保留不确定性标记，旧 .cprof 接口保持原资格检查。
 
-# gp = ""  # string: <exe>
+# gp = ""  # string: <exe> | default=""
 # External PARI/GP fallback executable for optional factor decomposition. The local PARI DLL is
 # tried first. gp.stage1_exe follows Windows executable search rules; a full path is accepted. GP
 # failure preserves partial PARI results and never enables GMP automatically. Dataset scripts retain
@@ -969,7 +972,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 索规则查找，也接受完整路径。GP 失败保留 PARI 部分结果，不自动使用 GMP；数据集脚本继续使用各自的
 # --gp 路径规则。
 
-# factor_timeout_seconds = 30  # u64: <x:Z,1..600>
+# factor_timeout_seconds = 30  # u64: <x:Z,1..600> | default=30
 # Timeout in seconds for each external GP fallback decomposition call. Local PARI calls have a
 # 5-second process deadline and a 10-second cumulative session budget per curve worker. Explicit GMP
 # analysis remains bounded to 2 seconds per call. These diagnostics never change the original factor
@@ -977,7 +980,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 设置备选外部 GP 分解调用的超时秒数。本地 PARI 单次进程限 5 秒、单曲线 worker 会话累计限 10 秒；显
 # 式选择 GMP 时单次限 2 秒。附加诊断不改变原始因子或 Stage2 成功状态。
 
-# auto_carrier = true  # bool: [false|true|0|1]
+# auto_carrier = true  # bool: [false|true|0|1] | default=true
 # Add M=2^p-1 for validated ECMSTAGE2=1,2,p,-1 saves when N divides M and 2<=p<=16384. Compare
 # ordinary cost at target_bits with Mersenne cost at arithmetic_bits=p, using prediction_policy.
 # Full M_p already has native Mersenne arithmetic. Explicit carrier options take process_priority; a
@@ -986,7 +989,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 、梅森成本按arithmetic_bits=p查询，并遵循prediction_policy；完整M_p已使用原生梅森算术，不重复加入
 # 相同候选。显式承载选项优先；余因子save须匹配任务才能推断p。
 
-# prediction_policy = "model"  # string: [model|paired]
+# prediction_policy = "model"  # string: [model|paired] | default="model"
 # model: prefer exact paired measurements, otherwise compare generic and Mersenne arithmetic-width
 # region estimates with two-sided uncertainty and current memory admission. Missing tune data uses
 # an explicitly estimated 4060-Laptop/1800-MHz basic model. Uncovered NTT/residency regions retain
@@ -995,7 +998,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 准入才替换。缺调优资料时使用明确标为估算的4060 Laptop/1800MHz基础模型；未覆盖的NTT/驻留区间保留默
 # 认。paired恢复原精确位宽/B2实测收益门禁。B1不作为复用门槛。
 
-# tune_arithmetic = "both"  # string: [both|generic|mersenne]
+# tune_arithmetic = "both"  # string: [both|generic|mersenne] | default="both"
 # Arithmetic families for explicit width-grid ECM tune: both, generic probable-prime N, or Mersenne
 # 2^p-1 arithmetic after stripping proper-exponent inherited factors and small target divisors. p is
 # the requested grid arithmetic width; actual cofactor width is recorded separately. Real
@@ -1005,7 +1008,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 继承因子及小因子后的2^p-1承载算术。p为网格要求的算术位宽，实际余因子位宽另行记录。真实
 # worktodo_file/save配对仍遵循auto_carrier；无效或产生因子的合成梅森样本跳过，不写成计时数据。
 
-# tune_runtime_enabled = true  # bool: [false|true|0|1]
+# tune_runtime_enabled = true  # bool: [false|true|0|1] | default=true
 # CUDA Stage1 NTT tunes missing widths before production and uses read-only selection when disabled.
 # Stage2 CUDA accumulates checked no-factor production timings by device, environment and execution
 # shape. Identical complete parameters share one matrix row with repeats, mean time and sample
@@ -1030,25 +1033,25 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 可只读复用合格记录。双槽队列由 curve_concurrency 控制。OpenCL 固定几何，在 opencl_tune_file 中学习
 # 点计划。
 
-# curve_concurrency = "serial"  # string: [auto|serial|dual]
+# curve_concurrency = "serial"  # string: [auto|serial|dual] | default="serial"
 # CUDA Stage2 curve scheduling. auto measures serial and eligible dual-slot modes. serial is the
 # default. dual requests two slots subject to device admission. CLI: --parallel auto|0|1|2.
 # CUDA Stage2 曲线调度。auto 实测串行和可准入的双槽模式。默认 serial 串行执行，dual 请求双槽并检查显
 # 存准入。命令行仍使用 --parallel auto|0|1|2。
 
-# workspace_policy = "auto"  # string: [auto|independent|leased]
+# workspace_policy = "auto"  # string: [auto|independent|leased] | default="auto"
 # independent gives each CUDA Stage2 slot a workspace. leased lets the second slot prepare and
 # compute baby points before leasing the heavy workspace at the F-tree boundary. auto compares both
 # and uses leased directly if only it fits.
 # independent 为两个 CUDA Stage2 槽分别分配工作区。leased 允许下一槽先准备和计算 Baby 点，到 F 树前
 # 再租用大工作区。auto 比较两种模式，只有租约可准入时直接使用 leased。
 
-# parallel_tune_curves = 5  # u64: [2..16]
+# parallel_tune_curves = 5  # u64: [2..16] | default=5
 # Number of curves in each CUDA Stage2 queue tuning window. Windows of 2 to 4 curves compare
 # full-window throughput. Longer windows also check steady-state completion throughput.
 # CUDA Stage2 每个队列调优窗口的曲线数。2 至 4 条按整窗吞吐比较，5 条及以上还检查中段完成吞吐。
 
-# short_ntt_batch_tune = false  # bool: [false|true|0|1]
+# short_ntt_batch_tune = false  # bool: [false|true|0|1] | default=false
 # Experimental short NTT batch selection from stage2_tune_profile, for lengths up to 2^19. Minimizes
 # estimated convolution time including the tail, within the current chunk budget; requires at least
 # two measured batch sizes and a predicted gain above 10%. Does not tune kernel configuration. Pure
@@ -1057,7 +1060,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 批的预计卷积总时间选型；至少需要两个实测 batch，预计收益须超过 10%。不改变内核配置。纯 NTT 收益不
 # 保证完整 Stage2 更快；完成整机验证前默认 false。
 
-# low_cpu_wait = false  # bool: [false|true|0|1]
+# low_cpu_wait = false  # bool: [false|true|0|1] | default=false
 # Opt-in low CPU policy: CUDA blocking device scheduling (4) and bounded event polling. Blocking
 # reads keep their native path; elapsed time may increase.
 # Default false selects auto scheduling (0) and native event waits. CLI --low-cpu-wait 0|1 overrides
@@ -1070,7 +1073,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 显式配置设置NTT_CUDA_WAIT_MODE、NTT_HOST_EVENT_WAIT，并关闭NTT_HOST_READBACK_WAIT。
 # 未配置时保留专家环境覆盖；读回前休眠可单独实验。
 
-# pack_zero = true  # bool: [false|true|0|1]
+# pack_zero = true  # bool: [false|true|0|1] | default=true
 # Fuse input digit packing and zero padding in one GPU kernel per operand. Covers contiguous,
 # resident gather and reverse inputs. Other shapes use the original packer. CLI --pack-zero
 # overrides this key. Legacy .cprof cost profiles default to false and require false when set
@@ -1079,7 +1082,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 使用原打包路径。命令行 --pack-zero 优先于本键。旧 .cprof 成本配置默认使用 false，显式配置时也须设
 # 为 false。
 
-# type20_products = false  # bool: [false|true|0|1]
+# type20_products = false  # bool: [false|true|0|1] | default=false
 # Use Type 20 weighted CRT NTT for the baby denominator tree and final leaf block products on CUDA.
 # Requires eligible exact Mersenne arithmetic at 16385..52073 bits and available workspace. Explicit
 # TOML overrides NTT_STAGE2_TYPE20. The setting is inactive on OpenCL.
@@ -1087,7 +1090,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖 NTT_STAGE2_TYPE20。此选项在 OpenCL 上不生
 # 效。
 
-# type20_ladder = false  # bool: [false|true|0|1]
+# type20_ladder = false  # bool: [false|true|0|1] | default=false
 # Use Type 20 weighted CRT NTT for independent baby and giant ladders and resident giant-chain
 # recurrence on CUDA. Requires eligible exact Mersenne arithmetic at 16385..52073 bits and available
 # workspace. Explicit TOML overrides NTT_STAGE2_TYPE20_LADDER. The setting is inactive on OpenCL.
@@ -1095,7 +1098,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 要求精确梅森算术位宽为 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖
 # NTT_STAGE2_TYPE20_LADDER。此选项在 OpenCL 上不生效。
 
-# weighted_ntt = false  # bool: [false|true|0|1]
+# weighted_ntt = false  # bool: [false|true|0|1] | default=false
 # Opt-in polynomial convolution for the production CUDA backend. Fuses the first DIF stage into
 # direct digit packing and reconstructs both halves in the final inverse stage. Requires pack_zero.
 # Calls without cached roots or direct device packing use the full-length path. The TOML preset
@@ -1104,7 +1107,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 。没有缓存根表或直接设备打包的调用使用全长路径。OpenCL 不启用该 TOML 预设。命令行 --weighted-ntt
 # 0|1 优先。
 
-# ntt_two_axis = true  # bool: [false|true|0|1]
+# ntt_two_axis = true  # bool: [false|true|0|1] | default=true
 # Enable two-axis NTT for eligible CUDA Stage2 products in the F and G trees, Newton inverse, H
 # fold, and descent. Eligibility requires a Mersenne carrier, a supported shape, and available
 # device memory. Single-axis NTT handles other products. CLI --two-axis-ntt 0|1 overrides this key.
@@ -1113,52 +1116,52 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 载、受支持的形状和可用显存。其余乘积使用单轴。命令行 --two-axis-ntt 0|1 优先。此选项在 OpenCL 上不
 # 生效。
 
-# auto_min_b2 = 0  # u64: <x:Z,0..2^63-8193>
+# auto_min_b2 = 0  # u64: <x:Z,0..2^63-8193> | default=0
 # Auto B2 lower search bound. 0 uses 100 times B1. An explicit lower bound must still keep B2
 # greater than B1. Explicit task B2 takes precedence.
 # Auto B2 搜索下界。0 使用 B1 的 100 倍。显式下界也需要保证 B2 大于 B1。显式任务 B2 优先。
 
-# auto_max_b2 = 0  # u64: <x:Z,0..2^63-8193>
+# auto_max_b2 = 0  # u64: <x:Z,0..2^63-8193> | default=0
 # Absolute Auto B2 search cap. 0 uses 1e14. The effective cap is also limited by B1 times the
 # maximum allowed b2_ratio. Explicit task B2 takes precedence.
 # Auto B2 搜索的绝对上限。0 使用 1e14。实际搜索上限同时受 B1 乘以 b2_ratio 允许最大值的约束。显式任
 # 务 B2 优先。
 
-# stage1_tune_file = ""  # string: <path>
+# stage1_tune_file = ""  # string: <path> | default=""
 # Stage1 throughput tune file for Auto B2. Empty uses the active Stage2 tune file. Relative paths
 # are resolved from the configuration directory.
 # Auto B2 的 Stage1 吞吐量调优文件，留空使用当前 Stage2 调优文件。相对路径以配置目录为基准。
 
-# ecm_stage2_time_ratio_min = 0  # double: <x:R,finite,x>=0>
+# ecm_stage2_time_ratio_min = 0  # double: <x:R,finite,x>=0> | default=0
 # Minimum predicted Stage2 to Stage1 time ratio for Auto B2. Zero disables the lower bound.
 # Auto B2 预计 Stage2／Stage1 耗时比下限，0 表示不限。
 
-# ecm_stage2_time_ratio_max = 0  # double: <x:R,finite,x>=0>
+# ecm_stage2_time_ratio_max = 0  # double: <x:R,finite,x>=0> | default=0
 # Maximum guarded Stage2 to Stage1 time ratio for Auto B2. Zero disables the upper bound.
 # Auto B2 带误差余量的 Stage2／Stage1 耗时比上限，0 表示不限。
 
-# ecm_stage2_adjust = true  # bool: [false|true|0|1]
+# ecm_stage2_adjust = true  # bool: [false|true|0|1] | default=true
 # Calibrate Auto B2 Stage2 forecasts using repeatable timings of completed no-factor curves. Save
 # accepted ratios to the current worker's configuration. Set false to use the configured ratio
 # throughout.
 # 用完整无因子曲线的稳定计时校准 Auto B2 的预计耗时。通过校验的倍率写入当前 worker 的配置。设为
 # false 时，始终使用配置的倍率。
 
-# ecm_stage2_adjust_ratio = 1  # double: <x:R,finite,x>0>
+# ecm_stage2_adjust_ratio = 1  # double: <x:R,finite,x>0> | default=1
 # Initial multiplier for the Stage2 time used by Auto B2. Above 1 raises the estimated cost and
 # usually reduces B2. Runtime calibration writes the latest accepted ratio to this key in the active
 # worker table.
 # Auto B2 的 Stage2 初始估时倍率。大于 1 会提高估时，通常使 B2 减小。运行时校准会把最新通过校验的倍
 # 率写入当前 worker 表中的此键。
 
-# tune_ignore = "gpu,driver,cuda,backend,environment"  # string: [gpu|driver|cuda|backend|memory|environment],...
+# tune_ignore = "gpu,driver,cuda,backend,environment"  # string: [gpu|driver|cuda|backend|memory|environment],... | default="gpu,driver,cuda,backend,environment"
 # Comma-separated conditions ignored for profile reuse. Empty enforces every condition. Memory
 # normally matches execution path; arithmetic legality and current memory admission are always
 # checked.
 # 逗号分隔的复用忽略项；留空核对全部条件。memory 默认匹配执行路径。算术合法性及当前显存准入始终检
 # 查。
 
-# tune_budget_seconds = 1800  # u64: <x:Z,1..86400>
+# tune_budget_seconds = 1800  # u64: <x:Z,1..86400> | default=1800
 # Tuning budget including input preparation, measurements and optional warmups. Start each width/B2
 # at the default model's D, compare neighbors, and follow only measured improvements above 2% plus
 # the MAD noise margin. Reuse completed candidates. Finish an in-flight measurement after the
@@ -1166,7 +1169,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 调优预算，包含输入准备、测量及显式开启的预热。每个位宽/B2 从默认模型的 D 开始比较邻档，仅沿超过 2%
 # 且跨过 MAD 噪声界限的实测收益移动。复用已测候选；到期完成正在运行的测量并保留有效摘要。
 
-# tune_warmup = false  # bool: [false|true|0|1]
+# tune_warmup = false  # bool: [false|true|0|1] | default=false
 # 0 starts formal ECM/NTT tuning and startup calibration without a discarded warmup. 1 runs one
 # checked warmup per shape before formal repeats; it consumes the same budget and is excluded from
 # the median/MAD. CLI --tune-warmup 0|1 overrides this key. Mandatory arithmetic checks are always
@@ -1175,35 +1178,35 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 过核验的预热，占用相同预算但不计入中位数/MAD。CLI --tune-warmup 0|1 覆盖此键；必要算术检查始终执
 # 行。
 
-# short_calibration = true  # bool: [false|true|0|1]
+# short_calibration = true  # bool: [false|true|0|1] | default=true
 # Calibrate once when no suitable ECM tune file exists, required components are missing, or the task
 # has no reusable calibrated width coverage. Partial coverage permits estimates.
 # 无合适 ECM tune 文件、必要组件缺失或任务位宽完全没有可复用校准覆盖时短校准；部分覆盖允许估算。
 
-# short_calibration_seconds = 10  # u64: <x:Z,1..600>
+# short_calibration_seconds = 10  # u64: <x:Z,1..600> | default=10
 # Short calibration measurement budget, excluding first CUDA initialization; finish the current
 # measurement before stopping.
 # 短校准测量预算，不含首次 CUDA 初始化；到期完成当前测量后停止。
 
-# tune_error_limit = 0.08  # double: <x:R,0<x<=1>
+# tune_error_limit = 0.08  # double: <x:R,0<x<=1> | default=0.08
 # Relative error limit for qualifying the nonnegative full-curve cost model by leave-one-out
 # validation. Sparse estimates keep uncertainty labels and cannot override the default D. Local
 # descent compares measured medians and MAD rather than prediction error.
 # 非负完整曲线成本模型的留一验证相对误差门限。稀疏估算保留不确定性标记，不能覆盖默认 D；局部下降比较
 # 实测中位数与 MAD，不用预测误差决定移动。
 
-# target_factor_bits = 0  # u64: <x:Z,0|2..16384>
+# target_factor_bits = 0  # u64: <x:Z,0|2..16384> | default=0
 # Target prime-factor size for Dickman semismooth success probability. 0 derives a recommendation
 # from B1; this is distinct from the full modulus size.
 # Dickman 半光滑成功概率的目标素因子位数；0 根据 B1 推荐，与完整模数位宽不同。
 
-# tune_condition_tag = ""  # string: <text>
+# tune_condition_tag = ""  # string: <text> | default=""
 # Optional measurement-condition label, e.g. a fixed clock or power setting. Distinct labels
 # preserve separate fastest summaries; ignored environment allows reuse.
 # 可选测量条件标签，例如固定频率或功耗。不同标签保留独立最快汇总；忽略 environment 时允许复用。
 
 [gui]
-# gpu_clock_ranges = ""  # string: <GPU-UUID:minMHz-maxMHz[:auto];...>
+# gpu_clock_ranges = ""  # string: <GPU-UUID:minMHz-maxMHz[:auto];...> | default=""
 # GUI v2 GPU core-clock drafts keyed by NVML GPU UUID: GPU-<UUID>:minMHz-maxMHz, separated by
 # semicolons. Optional :auto enables one startup apply, every local whole hour, and a one-shot
 # reapply after each continuous 5-second out-of-range episode. Detection reuses the monitor samples.
@@ -1215,7 +1218,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 件。保存不应用本次草稿；点击应用才启用本次范围和自动选项。恢复默认关闭本次会话自动应用，不删除保存
 # 草稿。空值不保存范围，不改变 worker 计算配置。
 
-# pause_schedule = []  # string_array: ["application, Worker, weekday, time", ...]
+# pause_schedule = []  # string_array: ["application, Worker, weekday, time", ...] | default=[]
 # GUI v2 local-time pause rules. Each item has application, Worker, weekday and time groups.
 # Example: ["foobar, [1,3-5], Mon-Fri, 08:30-17:30"]. Application names match a running program's
 # path substring regardless of case. Use * for time-only rules, or an empty array to disable
@@ -1223,54 +1226,54 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # GUI v2 暂停规则。每项依次填写应用、Worker、星期、时间。例如 ["foobar, [1,3-5], Mon-Fri,
 # 08:30-17:30"]。应用按运行程序路径的子串匹配，忽略大小写。仅按时间暂停时使用 *。空数组关闭计划。
 
-# web_autostart = false  # bool: [false|true|0|1]
+# web_autostart = false  # bool: [false|true|0|1] | default=false
 # Automatically start the Worker web service after loading the workflow. Viewing is public to
 # clients that can reach the service. Controls require a token.
 # 载入工作流后自动启动 Worker 网页服务。能够连接的设备均可查看进度，操作需要令牌。
 
-# web_bind = "0.0.0.0"  # string: <numeric IPv4 or IPv6>
+# web_bind = "0.0.0.0"  # string: <numeric IPv4 or IPv6> | default="0.0.0.0"
 # Worker web listen address. 0.0.0.0 listens on all IPv4 interfaces. Use 127.0.0.1 to restrict
 # access to this computer.
 # Worker 网页服务监听的 IP。0.0.0.0 监听所有 IPv4 接口；127.0.0.1 仅允许本机连接。
 
-# web_port = 32500  # int: <x:Z,1..65535>
+# web_port = 32500  # int: <x:Z,1..65535> | default=32500
 # TCP port of the Worker web service.
 # Worker 网页服务的 TCP 端口。
 
-# web_token = ""  # string: <6..128 ASCII letters, digits, hyphens or underscores>
+# web_token = ""  # string: <6..128 ASCII letters, digits, hyphens or underscores> | default=""
 # Worker web control token. When enabled with an empty token, the GUI generates and saves one in
 # this file. Edit it and reload the workflow to replace it.
 # Worker 网页操作令牌。服务启用且令牌为空时，GUI 会随机生成并保存到本文件。可修改后重新载入工作流来
 # 替换。
 
-# web_https = false  # bool: [false|true|0|1]
+# web_https = false  # bool: [false|true|0|1] | default=false
 # Use HTTPS for the Worker web service with the configured certificate and key. The default HTTP
 # mode sends controls and sessions in plaintext for trusted networks.
 # 使用配置的证书和私钥启用 Worker HTTPS。默认 HTTP 模式明文传输控制请求和会话，适用于可信网络。
 
-# web_tls_cert = "worker-web.crt"  # string: <PEM file>
+# web_tls_cert = "worker-web.crt"  # string: <PEM file> | default="worker-web.crt"
 # PEM certificate chain for Worker HTTPS, relative to the workflow TOML when not absolute. It must
 # cover the browser address.
 # Worker HTTPS 的 PEM 证书链。相对路径按工作流 TOML 所在目录解析，证书须匹配浏览器访问的地址。
 
-# web_tls_key = "worker-web.key"  # string: <PEM file>
+# web_tls_key = "worker-web.key"  # string: <PEM file> | default="worker-web.key"
 # Matching unencrypted PEM private key for Worker HTTPS. Relative paths resolve beside the workflow
 # TOML.
 # Worker HTTPS 对应的未加密 PEM 私钥。相对路径按工作流 TOML 所在目录解析。
 
-# results_last_copy_utc = ""  # string: <YYYY-MM-DD HH:MM:SS UTC>
+# results_last_copy_utc = ""  # string: <YYYY-MM-DD HH:MM:SS UTC> | default=""
 # Last successful JSON result copy in GUI v2, recorded in UTC. Empty means no copy time has been
 # recorded.
 # GUI v2 上次成功复制 JSON 结果的 UTC 时间。留空表示尚未记录复制时间。
 
-# stage1_exe = ""  # string: <exe>
+# stage1_exe = ""  # string: <exe> | default=""
 # Stage1 worker executable. Relative paths resolve beside the GUI; bare names can use PATH. Empty
 # searches ecm_cuda.stage1_exe then ecm.stage1_exe. The worktodo_file prefix selects this executable
 # or stage2_exe for each worker.
 # Stage1 工作程序。相对路径以 GUI 目录为基准，单独文件名也可经 PATH 查找；留空依次查找
 # ecm_cuda.stage1_exe、ecm.stage1_exe。每个 worker 根据 worktodo_file 前缀选择此程序或 stage2_exe。
 
-# stage2_exe = ""  # string: <exe>
+# stage2_exe = ""  # string: <exe> | default=""
 # Stage2 executable for CPU, CUDA or OpenCL. Empty searches ecm_stage2.stage1_exe, then legacy
 # ecm_cuda_stage2.stage1_exe, ecm_cpu_stage2.stage1_exe and ecm_opencl_stage2.stage1_exe in the
 # workflow and GUI directories. A single matching child package can also be discovered. Set an
@@ -1279,84 +1282,84 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # ecm_cuda_stage2.stage1_exe、ecm_cpu_stage2.stage1_exe 和 ecm_opencl_stage2.stage1_exe，也支持唯一
 # 匹配的子包。安装多个子包时可用路径指定后端。
 
-# language = "english"  # string: <xml-stem>
+# language = "english"  # string: <xml-stem> | default="english"
 # GUI language, specified by the language XML filename stem in localization, without .xml. Missing
 # resources or unavailable glyphs follow the GUI's display fallback rules.
 # 选择 GUI 界面语言，值为 localization 目录下语言 XML 文件的文件名主体，不带 .xml。找不到所需资源或
 # 字体不能显示该语言时，按 GUI 的回退规则使用可显示的界面。
 
-# localization_dir = ""  # string: <dir>
+# localization_dir = ""  # string: <dir> | default=""
 # Directory containing GUI language XML files. Empty uses localization beside the GUI executable.
 # Development builds also try the source-tree language resources.
 # 指定 GUI 语言 XML 文件目录。留空使用 GUI 可执行文件旁的 localization 目录；从开发构建目录运行时还
 # 会尝试源码中的语言资源目录。
 
-# font = ""  # string: <ttf|ttc>
+# font = ""  # string: <ttf|ttc> | default=""
 # GUI .ttf or .ttc font file. Empty selects a system font for the interface language. A Chinese
 # interface requires a font with Chinese glyphs.
 # 指定 GUI 使用的 .ttf 或 .ttc 字体文件。留空由程序按界面语言选择系统字体；需要中文界面时应使用包含
 # 中文字形的字体。
 
-# font_size = "auto"  # float|string: [auto|<x:R,6..96>]
+# font_size = "auto"  # float|string: [auto|<x:R,6..96>] | default="auto"
 # GUI font size in pixels; fractional values are accepted. auto or empty selects 15*DPI scale.
 # Values below 6 or nonfinite values restore auto; values above 96 clamp to 96. Manual sizes bypass
 # automatic sizing.
 # 设置 GUI 字号，单位为像素，可使用小数。auto 或空值按 15*DPI 比例自动选择；小于 6 或非有限数恢复自
 # 动，大于 96 按 96 处理。手动字号不会再按自动规则选择大小。
 
-# font_snap = true  # bool: [false|true|0|1]
+# font_snap = true  # bool: [false|true|0|1] | default=true
 # Snap glyphs to the pixel grid: 1 enables, 0 disables. Compare clarity at fractional sizes or
 # different DPI scales. off, false, and no also disable; other values enable. String matching is
 # case-sensitive.
 # 控制字体是否对齐像素网格。1 开启，0 关闭；小数字号或不同 DPI 下可比较显示清晰度。兼容 off、false、
 # no 关闭，其他值按开启处理，字符串区分大小写。
 
-# refresh_hz = 10  # int: <x:Z,1..60>
+# refresh_hz = 10  # int: <x:Z,1..60> | default=10
 # Idle GUI frame and worker-status refresh target in Hz. Input messages wake the GUI promptly;
 # higher values smooth charts and status updates at additional UI cost. GPU metrics are sampled
 # independently at gpu_poll_ms, and neither setting changes computation speed.
 # GUI 空闲时绘制帧与 worker 状态处理的目标频率，单位为 Hz。输入消息会及时唤醒界面；提高此值可使图表
 # 和状态显示更平滑，但增加界面开销。GPU 指标按 gpu_poll_ms 独立采样，两项设置均不改变计算速度。
 
-# gpu_poll_ms = 500  # int: <x:Z,100..2^31-1>
+# gpu_poll_ms = 500  # int: <x:Z,100..2^31-1> | default=500
 # GPU monitoring interval in milliseconds, at least 100. Larger values reduce NVML polling
 # frequency. Affects monitoring updates only, not compute-kernel scheduling.
 # 设置 GPU 监控查询间隔，单位为毫秒，最小为 100。增大可减少 NVML 查询频率；此键只影响监控数据更新，
 # 不控制计算 kernel 的调度。
 
-# process_priority = "below_normal"  # string: [idle|below_normal|normal|above_normal|high]
+# process_priority = "below_normal"  # string: [idle|below_normal|normal|above_normal|high] | default="below_normal"
 # Priority of worker processes launched by the GUI. below_normal is the default; lower
 # process_priority makes concurrent desktop use easier. This is not a GPU exclusivity or utilization
 # setting.
 # 设置 GUI 启动的 worker 进程优先级。below_normal 为默认，较低优先级便于同时使用电脑；此键不是 GPU
 # 独占或显卡占用率设置。
 
-# window = [120, 80, 1500, 900]  # rect: <x:Z>,<y:Z>,<w:Z>,<h:Z>
+# window = [120, 80, 1500, 900]  # rect: <x:Z>,<y:Z>,<w:Z>,<h:Z> | default=[120, 80, 1500, 900]
 # Saved main-window geometry: x,y,width,height. Updated on normal GUI exit; manual editing is
 # usually unnecessary. Width and height should be positive.
 # 保存 GUI 主窗口的位置和大小，依次为 x,y,宽,高。GUI 正常退出时会更新；通常无需手动编辑，宽和高应为
 # 正数。
 
-# dock_layout = ""  # string: <escaped_blob>
+# dock_layout = ""  # string: <escaped_blob> | default=""
 # Escaped GUI docking-layout data. Empty uses the default layout; the GUI writes it automatically.
 # Incomplete manual edits may prevent layout restoration.
 # 保存 GUI 面板停靠布局的转义数据。留空使用默认布局；由 GUI 自动写回，手动修改不完整数据可能使布局无
 # 法恢复。
 
-# dock_layout_ver = 0  # int: <x:Z,x>=0>
+# dock_layout_ver = 0  # int: <x:Z,x>=0> | default=0
 # Version of the saved docking layout, managed by the GUI. Older layouts are rebuilt using the
 # current default. This does not select a GUI feature version.
 # 保存已写入布局的版本编号，由 GUI 管理。版本早于当前默认布局时会重建布局；此键不是用户选择 GUI 功能
 # 版本的开关。
 
-# start_tab = "workers"  # string: [workers|detail|gen|prob]
+# start_tab = "workers"  # string: [workers|detail|gen|prob] | default="workers"
 # Panel initially shown by the GUI: workers opens the worker list, detail the details panel, gen the
 # task generator, and prob the ECM probability calculator. The probability panel can also be opened
 # from View. Does not change worker autostart behavior.
 # 选择 GUI 启动时优先显示的面板。workers 为 worker 列表，detail 为详情，gen 为任务生成器，prob 为ECM
 # 概率计算器；概率面板也可从查看菜单打开。不改变是否自动启动 worker。
 
-# exit_confirm = "ask"  # string: [ask|stop|kill]
+# exit_confirm = "ask"  # string: [ask|stop|kill] | default="ask"
 # Behavior when closing the GUI with active workers: ask prompts, stop requests a safe stop, kill
 # terminates immediately. Stage1 saves a checkpoint; Stage2 finishes its current curve and records
 # completed progress. Forced termination may lose the unfinished Stage1 work or current Stage2
@@ -1364,7 +1367,7 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 控制关闭GUI时如何处理运行中的worker：ask先询问，stop请求安全停止，kill立即终止。Stage1写检查点后退
 # 出；Stage2完成当前曲线、记录完成进度后退出。强制终止可能丢失未存的Stage1计算或当前Stage2曲线。
 
-# graceful_stop_ms = 300000  # i64: <x:Z,1000..3600000>
+# graceful_stop_ms = 300000  # i64: <x:Z,1000..3600000> | default=300000
 # Maximum wait in milliseconds after requesting a safe worker stop. Process exit ends the wait;
 # workers still running at the deadline are terminated. Allow enough time for Stage1 checkpoint
 # writes or the full current Stage2 curve. Stage2 curve counters are not intermediate arithmetic
@@ -1372,235 +1375,235 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 请求安全停止后等待的最长时间，单位毫秒。进程退出结束等待；到期仍运行的worker强制终止。应为Stage1检
 # 查点写入或当前Stage2整条曲线留足时间；Stage2曲线计数不是中间算术存档。
 
-# group_order_gp = ""  # string: <path-to-gp.exe|empty>
+# group_order_gp = ""  # string: <path-to-gp.exe|empty> | default=""
 # External PARI/GP fallback executable for the Group Order Factor GUI. Auto tries the local PARI DLL
 # first; empty searches gp in PATH only when GP is needed. GUI-only path setting; compute workers
 # use the same diagnostic service with independent GP paths.
 # 群阶分解界面使用的外部 PARI/GP 备选程序路径。Auto 默认先使用本地 PARI DLL；空值在需要 GP 时从 PATH
 # 查找。此路径仅供 GUI 使用，计算 worker 使用相同诊断层，但 GP 路径独立设置。
 
-# theme = "dark"  # string: [dark|light]
+# theme = "dark"  # string: [dark|light] | default="dark"
 # Appearance mode, independent of legacy GUI settings.
 # 外观模式，独立于旧 GUI 设置。
 
-# display_language = "en"  # string: [en|zh]
+# display_language = "en"  # string: [en|zh] | default="en"
 # UI language; CJK font failure falls back to English.
 # 界面语言；中文字体不可用时回退英文。
 
-# language_file = ""  # string: <string, up to 255 bytes>
+# language_file = ""  # string: <string, up to 255 bytes> | default=""
 # Interface XML filename in localization/v2 beside the executable. Empty migrates the legacy en/zh
 # selection. Companion options.*.xml files are not selectable interface files.
 # 程序旁localization/v2目录中的界面XML文件名；空值按旧en/zh选择迁移。配套options.*.xml不是可选界面文
 # 件。
 
-# scale = 0  # float: [0..4]
+# scale = 0  # float: [0..4] | default=0
 # Zero selects window DPI; positive values select a fixed interface scale.
 # 零按窗口 DPI 自动计算；正值指定界面比例。
 
-# body_font_size = 15  # int: [10..30]
+# body_font_size = 15  # int: [10..30] | default=15
 # Body and log font size in logical pixels, independently of interface DPI scale. Primary actions
 # and secondary text apply their configured offsets; headings preserve their ratio.
 # 正文与日志字号（逻辑像素），独立于界面 DPI 比例；主要操作与次要说明使用各自偏移，标题保持相对比
 # 例。
 
-# primary_font_offset = 1  # int: [0..6]
+# primary_font_offset = 1  # int: [0..6] | default=1
 # Primary action font offset from the body size, in logical pixels; secondary buttons and log text
 # keep the body size.
 # 主要操作字号相对正文的偏移（逻辑像素）；次要按钮和日志正文保持正文字号。
 
-# secondary_font_offset = -2  # int: [-6..0]
+# secondary_font_offset = -2  # int: [-6..0] | default=-2
 # Secondary text font offset from the body size, in logical pixels; the rendered role has a minimum
 # of 8 logical pixels.
 # 次要说明字号相对正文的偏移（逻辑像素）；实际字号最小为 8 逻辑像素。
 
-# worker_chart_columns = 1  # int: [1|2]
+# worker_chart_columns = 1  # int: [1|2] | default=1
 # Curve-time chart columns: 1 for list, 2 for two charts per row; narrow workspaces temporarily use
 # one column without changing the saved choice.
 # 曲线耗时图列数：1为列表，2为每行两图；工作区过窄时临时使用单列，不改变保存的选择。
 
-# gpu_history_seconds = 60  # int: [15|30|60|120]
+# gpu_history_seconds = 60  # int: [15|30|60|120] | default=60
 # GPU chart time span in seconds, shared by all devices and persisted with UI preferences. Does not
 # change the 500 ms sampling interval.
 # GPU 图表时间范围（秒），所有设备共用并随界面偏好保存；不改变 500 ms 采样间隔。
 
-# stage2_timing_source = "auto"  # string: [auto|previous|tune]
+# stage2_timing_source = "auto"  # string: [auto|previous|tune] | default="auto"
 # Stage2 segment duration source: auto overlays previous completed-curve timings on tune data;
 # previous or tune restricts the source. Missing durations are marked unknown.
 # Stage2区段时长来源：auto按上次完成曲线覆盖tune数据；previous或tune仅使用指定来源，缺项明确标为未
 # 知。
 
-# stage2_timing_profile = ""  # string: <string, up to 4096 bytes>
+# stage2_timing_profile = ""  # string: <string, up to 4096 bytes> | default=""
 # Optional read-only Stage2 tune summary path. Empty uses the workflow stage2_tune_profile, then
 # tune.toml or stage2_ecm_tune.toml next to the workflow/worker. Relative paths use the workflow
 # directory.
 # 可选的只读Stage2 tune摘要路径。空值使用工作流stage2_tune_profile，再查找工作流/worker旁的tune.toml
 # 或stage2_ecm_tune.toml；相对路径基于工作流目录。
 
-# nav_order = "01237456"  # string: <string, up to 8 bytes>
+# nav_order = "01237456"  # string: <string, up to 8 bytes> | default="01237456"
 # Stable page IDs 0..7; ID 5 opens Settings. Legacy seven-page orders append Group Order Factor
 # without resetting the layout.
 # 稳定页面编号0..7；5打开设置。旧七页排序追加群阶分解页，不重置布局。
 
-# page = 0  # int: [0..7]
+# page = 0  # int: [0..7] | default=0
 # Selected page: 0 workers, 1 results, 2 generator, 3 probability, 4 GPU, 6 components, 7 Group
 # Order Factor; 5 opens Settings.
 # 页面：0任务、1结果、2生成器、3概率、4 GPU、6组件、7群阶分解；5打开设置。
 
-# selected_worker = 1  # int: [1..1024]
+# selected_worker = 1  # int: [1..1024] | default=1
 # Selected worker partition.
 # 选中的 worker 分区。
 
-# inspector = true  # bool: [false|true]
+# inspector = true  # bool: [false|true] | default=true
 # Show the worker inspector on sufficiently wide windows.
 # 宽窗口显示 worker 检查区。
 
-# logs = true  # bool: [false|true]
+# logs = true  # bool: [false|true] | default=true
 # Enable logs in Workers management; automatic hiding on other views does not change this saved
 # preference.
 # 开启Workers管理页日志；其他视图的自动隐藏不改变此保存偏好。
 
-# follow_log = true  # bool: [false|true]
+# follow_log = true  # bool: [false|true] | default=true
 # Follow new worker output.
 # 跟随新的 worker 输出。
 
-# raw_log = false  # bool: [false|true]
+# raw_log = false  # bool: [false|true] | default=false
 # Show raw output instead of classified event lines.
 # 显示原始输出而非分类事件。
 
-# workspace_layout = ""  # string: <string, up to 524288 bytes>
+# workspace_layout = ""  # string: <string, up to 524288 bytes> | default=""
 # Hex encoded ImGui layout; stored only in this sidecar.
 # 十六进制编码的 ImGui 布局，仅存于本侧车。
 
-# window_x = -2147483648  # int: [-2147483648..2147483647]
+# window_x = -2147483648  # int: [-2147483648..2147483647] | default=-2147483648
 # Window x in physical pixels; INT_MIN selects system placement.
 # 窗口物理像素 x；INT_MIN 由系统放置。
 
-# window_y = -2147483648  # int: [-2147483648..2147483647]
+# window_y = -2147483648  # int: [-2147483648..2147483647] | default=-2147483648
 # Window y in physical pixels; INT_MIN selects system placement.
 # 窗口物理像素 y；INT_MIN 由系统放置。
 
-# window_width = 1280  # int: [480..16384]
+# window_width = 1280  # int: [480..16384] | default=1280
 # Restored window width in physical pixels.
 # 恢复窗口的物理像素宽度。
 
-# window_height = 850  # int: [360..16384]
+# window_height = 850  # int: [360..16384] | default=850
 # Restored window height in physical pixels.
 # 恢复窗口的物理像素高度。
 
-# window_title_bar = false  # bool: [false|true]
+# window_title_bar = false  # bool: [false|true] | default=false
 # Show the system title bar; hidden by default with window controls in the app top bar. Explicit
 # saved choices are retained.
 # 显示系统标题栏；默认隐藏，窗口按钮位于应用顶栏；保留显式保存的选择。
 
-# window_maximized = false  # bool: [false|true]
+# window_maximized = false  # bool: [false|true] | default=false
 # Restore the maximized state.
 # 恢复最大化状态。
 
-# pet_enabled = false  # bool: [false|true]
+# pet_enabled = false  # bool: [false|true] | default=false
 # Show the ELYTerminal-compatible edge companion.
 # 显示兼容 ELYTerminal 行为的窗口边缘宠物。
 
-# pet_animate = true  # bool: [false|true]
+# pet_animate = true  # bool: [false|true] | default=true
 # Animate at the existing GUI cadence; no extra render loop.
 # 按既有 GUI 节奏动画，不另开渲染循环。
 
-# pet_left = 72  # float: [0..16384]
+# pet_left = 72  # float: [0..16384] | default=72
 # Companion offset from the main window left edge in logical units.
 # 宠物相对主窗口左缘的逻辑单位偏移。
 
-# pet_skin = "classic"  # string: [classic|miss_pink_elf|herrscher_of_human_ego|hi_love_elf]
+# pet_skin = "classic"  # string: [classic|miss_pink_elf|herrscher_of_human_ego|hi_love_elf] | default="classic"
 # ELY appearance. Switches immediately; official battlesuit names are preserved in the selector.
 # ELY 外观，即时切换；选择项使用装甲的完整英文名称。
 
-# right_pages = 0  # int: [0..254]
+# right_pages = 0  # int: [0..254] | default=0
 # Real pages in the right dock share native horizontal tabs. Closing returns a page to navigation;
 # one real page remains central. Settings bit 5 is cleared when opening old sidecars.
 # 右侧实际页面共用横排标签，关闭后返回导航，至少保留一个实际中央页面；读取旧侧车时移除设置位5。
 
-# right_page = 4  # int: [0..7]
+# right_page = 4  # int: [0..7] | default=4
 # Last active real page in the right dock. Legacy Settings ID 5 is remapped on load.
 # 右侧停靠区最后激活的实际页面；读取旧设置编号5时改选实际页面。
 
-# right_visible = true  # bool: [false|true]
+# right_visible = true  # bool: [false|true] | default=true
 # Compatibility field retained for old sidecars. Right-side pages are always displayed; close their
 # tabs to return them to navigation.
 # 保留以读取旧侧车的兼容字段；右侧页面直接显示，关闭标签即可回到导航。
 
-# smooth_scroll = true  # bool: [false|true]
+# smooth_scroll = true  # bool: [false|true] | default=true
 # Smooth wheel scrolling in main and detached windows.
 # 主窗口与分离窗口使用平滑滚轮滚动。
 
-# toasts = true  # bool: [false|true]
+# toasts = true  # bool: [false|true] | default=true
 # Show non-activating action notifications; errors always remain visible.
 # 显示不抢焦点的操作轻提示；错误提示仍显示。
 
-# external_windows = false  # bool: [false|true]
+# external_windows = false  # bool: [false|true] | default=false
 # Allow detached native panel windows after restart; default keeps docking and floating inside the
 # main window to avoid the observed slow presentation path.
 # 重启后允许原生独立面板窗；默认在主窗口内停靠/浮动，以规避已观察到的慢呈现路径。
 
-# worker_chart_auto_y = false  # bool: [false|true]
+# worker_chart_auto_y = false  # bool: [false|true] | default=false
 # Fit curve-time Y bounds to finite samples in the current retained window; off keeps a zero
 # baseline.
 # 曲线耗时Y轴按当前保留窗口的有效样本自动缩放；关闭时从0开始。
 
-# logs_keep_visible = false  # bool: [false|true]
+# logs_keep_visible = false  # bool: [false|true] | default=false
 # Keep enabled logs visible across pages; otherwise follow visible Workers management, with a
 # temporary manual override on other views.
 # 已开启日志跨页保持可见；关闭时跟随可见的Workers管理页，其他视图可临时手动打开。
 
-# nav_collapsed = false  # bool: [false|true]
+# nav_collapsed = false  # bool: [false|true] | default=false
 # Show only icons in the navigation sidebar.
 # 将左侧导航缩为图标栏。
 
-# nav_expanded_width = 0  # int: [0..16384]
+# nav_expanded_width = 0  # int: [0..16384] | default=0
 # Previous expanded navigation width in logical pixels. Zero uses the default width.
 # 上次展开的导航宽度，以逻辑像素计。0 使用默认宽度。
 
-# nav_hide_tab_bar = true  # bool: [false|true]
+# nav_hide_tab_bar = true  # bool: [false|true] | default=true
 # The Navigation tab bar starts hidden by default. The saved choice survives restarts and layout
 # rebuilding.
 # 导航顶部标签栏默认收起，保存的选择在重启及布局重建后保留。
 
-# workspace_hide_tab_bar = true  # bool: [false|true]
+# workspace_hide_tab_bar = true  # bool: [false|true] | default=true
 # The Workspace tab bar starts hidden by default. The saved choice survives restarts and layout
 # rebuilding.
 # 工作区顶部标签栏默认收起，保存的选择在重启及布局重建后保留。
 
-# right_hide_tab_bar = false  # bool: [false|true]
+# right_hide_tab_bar = false  # bool: [false|true] | default=false
 # Remember the right dock Hide tab bar choice. Multiple native tabs remain visible; the choice
 # resumes when one remains.
 # 持久记忆右侧停靠窗Hide tab bar选择；多个原生标签保持可见，恢复单标签时恢复该选择。
 
 [worker.1]
-# name = ""  # string: <text>
+# name = ""  # string: <text> | default="Worker #{N}"
 # Worker display name in the GUI. When absent or empty, GUI v2 saves the detected CPU or GPU model
 # when opening the workflow. Worker #N is the display fallback when the device cannot be identified.
 # 设置此 worker 在 GUI 中显示的名称。未填写或内容为空时，GUI v2 打开工作流时把识别到的 CPU 或 GPU 型
 # 号写入本项。无法识别设备时显示 Worker #N。
 
-autostart = false  # bool: [false|true]
+autostart = false  # bool: [false|true] | default=false
 # Start this worker when the GUI opens. The setting applies to GUI startup.
 # 设为 true 时，GUI 打开工作流后自动启动此 worker。
 
-# extra_args = ""  # string: <argv>
+# extra_args = ""  # string: <argv> | default=""
 # Command-line arguments common to both stages of this GUI-launched worker. Use the stage-specific
 # keys for options that only one stage understands. Workflow configuration, worker number and queue
 # path are managed by the GUI.
 # 向 GUI 启动的 worker 追加两阶段共用的命令行参数。阶段专用选项使用对应的键。工作流配置、worker 编号
 # 和队列路径由 GUI 管理。
 
-# stage1_extra_args = ""  # string: <argv>
+# stage1_extra_args = ""  # string: <argv> | default=""
 # Additional Stage1 command-line arguments appended after the common extra_args. Separate arguments
 # with spaces and quote paths containing spaces.
 # Stage1 专用命令行参数，追加在共用 extra_args 之后。参数以空格分隔，含空格的路径使用双引号。
 
-# stage2_extra_args = ""  # string: <argv>
+# stage2_extra_args = ""  # string: <argv> | default=""
 # Additional Stage2 command-line arguments appended after the common extra_args. Separate arguments
 # with spaces and quote paths containing spaces.
 # Stage2 专用命令行参数，追加在共用 extra_args 之后。参数以空格分隔，含空格的路径使用双引号。
 
-# gpucurves = 0  # int: <x:Z,x>=0>
+# gpucurves = 0  # int: <x:Z,x>=0> | default=0
 # Legacy GUI curve-count display field, inheriting the global value if present. Stage1 queue curve
 # counts come from task lines; this field does not override them. The single-run -gpucurves CLI
 # option is independent.

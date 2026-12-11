@@ -1399,9 +1399,12 @@ int ecm_stage1_worker(int argc, char** argv, const ecm_stage1_module_request& re
 int main(int argc, char** argv) {
     ecm_gw_fft_tune::CommandLine tune_arguments(argc, argv);
     const std::string_view stage = argc > 1 ? argv[1] : "";
-    if (stage == "stage2") {
+    const bool refresh = argc > 2 && (stage == "-tune" || stage == "--tune") &&
+                         std::string_view(argv[2]) == "refresh";
+    if (stage == "stage2" || refresh) {
         try {
 #if defined(ECM_STAGE1_DLL_PILOT)
+            if (refresh) return ecm_stage2_module::run(argc, argv);
             argv[1] = argv[0];
             return ecm_stage2_module::run(argc - 1, argv + 1);
 #else

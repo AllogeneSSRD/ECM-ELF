@@ -233,6 +233,59 @@ def check_backend_tune(f):
     print("PASS backend isolation, auto exploration and selection at the same B2", flush=True)
 
 
+def check_refresh(f):
+    profile = f.workflow / "refresh.toml"
+    f.save_run("refresh_measure", "--backend", "auto", "--tune-profile", profile,
+               "--cpu-tune-candidates", 1, curves=2)
+    head = read_tune(profile)["cpu_stage2"]
+    columns, *rows = head["matrix"]
+    gw, eds = sorted((dict(zip(columns, row, strict=True)) for row in rows),
+                     key=lambda row: row["backend"], reverse=True)
+    generic = dict(gw, modulus_mode="general", max_exponent=4567)
+    other_host = dict(gw, max_exponent=5678)
+    stats = dict(mean_seconds=2, repeats=3, stddev_seconds=0.2, updated_at="2026-01-02")
+
+    def host(name, records):
+        cells = [columns, *([record[column] for column in columns] for record in records)]
+        return ('cpu = ' + json.dumps(name, ensure_ascii=False) + '\nsupported = ' +
+                json.dumps(head["supported"]) + '\nmatrix = [\n' +
+                ''.join(json.dumps(row) + ',\n' for row in cells) + ']\n')
+
+    trailer = '\n[cpu_gwnum_fft]\n# Preserved FFT samples\nformat = 1\n'
+    profile.write_text(GPU_TOML + '\n[cpu_stage2]\nformat = 4\n' + host(head["cpu"], [
+        dict(gw, max_exponent=1000000), dict(eds, best_seconds=0.125, max_exponent=0),
+        generic, dict(eds, best_seconds=0.25, max_exponent=127, **stats)]) + trailer +
+        '\n[cpu_stage2.host.1]\n' + host("Other CPU", [other_host]), encoding="utf-8", newline="\n")
+    args = ("--tune-profile", profile)
+    started = f.start("refresh_scan", "-tune", "refresh", *args)
+    f.finish(started)
+    assert "Scanned 5 rows, merged 1 duplicates, verified 2 plans, updated 2 ceilings (budget 512 MiB)" in \
+        started[1].read_text(encoding="utf-8")
+    refreshed = profile.read_bytes()
+    assert refreshed.startswith(GPU_TOML.encode()) and trailer.encode() in refreshed
+    refreshed_rows = matrix_rows(read_tune(profile)["cpu_stage2"])
+    actual = {(row.pop("cpu"), row["backend"], row["modulus_mode"]): row for row in refreshed_rows}
+    expected = {(head["cpu"], "gwpoly", "mersenne"): gw,
+                (head["cpu"], "eds-gw", "mersenne"): dict(eds, best_seconds=0.125, **stats),
+                (head["cpu"], "gwpoly", "general"): generic,
+                ("Other CPU", "gwpoly", "mersenne"): other_host}
+    assert actual == {key: dict(row, supported=head["supported"]) for key, row in expected.items()}, actual
+
+    # Repeat from the top-level CLI when the test is running a combined executable.
+    entry = f.command[:1] if "stage2" in f.command else f.command
+    repeated = subprocess.run([*map(str, entry), "--tune", "refresh", "--config", str(f.config),
+                               "--tune-profile", str(profile)], capture_output=True, text=True, timeout=60, check=True)
+    assert "merged 0 duplicates, verified 2 plans, updated 0 ceilings" in repeated.stdout, repeated.stdout
+    assert profile.read_bytes() == refreshed
+
+    malformed = refreshed.replace(b'"eds-gw"', b'"bad-backend"', 1)
+    assert malformed != refreshed
+    profile.write_bytes(malformed)
+    f.finish(f.start("refresh_malformed", "-tune", "refresh", *args), expected=1)
+    assert profile.read_bytes() == malformed
+    print("PASS CPU Stage2 tune refresh, duplicate observations, confirmed ceilings and safe rewrite", flush=True)
+
+
 def check_eds_lane_policy(f):
     config = f.workflow / "eds-interleave.toml"
     config.write_text(f.config.read_text(encoding="utf-8") +
@@ -253,15 +306,19 @@ def check_eds_lane_policy(f):
     table = read_tune(profile)["cpu_stage2"]
     rows = matrix_rows(table)
     assert len(rows) == len(observed) == 4
+    assert all(row["max_exponent"] > row["tested_max"] == 127 for row in rows), rows
     plain = next(row for row in rows if row["eds_lanes"] == 0)
     winner = next(row for row in rows if row["eds_lanes"] > 0 and row["eds_length"] == plain["eds_length"])
     assert {row["stage2-engine"]["eds-lanes"] for row in observed} == {row["eds_lanes"] for row in rows}
     columns, *samples = table["matrix"]
     lane_column, length_column, best_column = (columns.index(name) for name in
         ("eds_lanes", "eds_length", "best_seconds"))
+    ceiling_column = columns.index("max_exponent")
     for row in samples:
-        row[best_column] = 0.000001 if (row[lane_column], row[length_column]) == (
-            winner["eds_lanes"], winner["eds_length"]) else 0.001
+        is_winner = (row[lane_column], row[length_column]) == (winner["eds_lanes"], winner["eds_length"])
+        row[best_column] = 0.000001 if is_winner else 0.001
+        if is_winner:
+            row[ceiling_column] = winner["tested_max"]  # Legacy EDS profile.
     profile.write_text('[cpu_stage2]\nformat = 4\ncpu = ' + json.dumps(table['cpu'], ensure_ascii=False) +
                        '\nsupported = ' + json.dumps(table['supported']) + '\nmatrix = [\n' +
                        ''.join(json.dumps(row) + ',\n' for row in (columns, *samples)) + ']\n', encoding='utf-8')
@@ -271,6 +328,12 @@ def check_eds_lane_policy(f):
     assert (actual["eds-lanes"], actual["eds-cache"], actual["polymult-length"]) == (
         winner["eds_lanes"], winner["eds_cache"], winner["eds_length"])
     assert profile.read_bytes() == original
+    f.save_run("eds_ceiling_refresh_at_cap", *flags, "--tune-runtime", 1, "--tune-runtime-samples", 1)
+    updated = matrix_rows(read_tune(profile)["cpu_stage2"])
+    refreshed = next(row for row in updated if (row["eds_lanes"], row["eds_length"]) ==
+                     (winner["eds_lanes"], winner["eds_length"]))
+    assert refreshed["max_exponent"] == winner["max_exponent"], refreshed
+    assert refreshed == dict(winner, best_seconds=0.000001), refreshed
     checked, = f.save_run("eds_lane_checked", *fixed, "--eds-interleave", 1, "--gw-check")
     assert checked["stage2-engine"]["eds-lanes"] > 0 and checked["stage2-engine"]["checked-values"] > 0
     queue = f.output / "eds_lane_autob2"
@@ -432,6 +495,7 @@ def main():
     parser.add_argument("--wide-eds-only", action="store_true",
                         help="Check the 512-lane EDS tuning round trip with four cores and 4096 MiB")
     parser.add_argument("--eds-lanes-only", action="store_true", help="Check EDS recurrence configuration and replay")
+    parser.add_argument("--refresh-only", action="store_true", help="Check offline CPU Stage2 tune refresh")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -442,7 +506,11 @@ def main():
     if args.eds_lanes_only:
         check_eds_lane_policy(f)
         return
+    if args.refresh_only:
+        check_refresh(f)
+        return
     check_backend_tune(f)
+    check_refresh(f)
     check_eds_lane_policy(f)
     check_best_at_cap(f)
     check_sampling_policy(f)

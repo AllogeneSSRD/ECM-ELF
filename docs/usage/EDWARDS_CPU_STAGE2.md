@@ -129,7 +129,14 @@ CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `
 
 默认每个物理核只分配一个逻辑 CPU，先选 Windows 报告的性能核，再选能效核。相同的两组双 P 核都记为 `threads = [2, 0]`。显式 `cpu_affinity` 列表用完其中的独立物理核后，才会使用列表内的 SMT 兄弟线程。出现这类样本时，矩阵在末尾增加 `smt_extra` 列。CPU Stage2 设置 `cpu_affinity = "none"` 时由系统调度，暂停调优读写。
 
-乘积树的不同位宽或预算可以复用同一行。程序先用当前模数、D 和预算检查 FFT 布局、误差余量及 F 树方案，再按 FFT 长度、polymult 指令集、F 树方案和规划内存等条件匹配。若估算变化，运行时调优会重新测速。保存前会校验实际 FFT 描述与本次预检一致。`max_exponent` 是乘积树系数 FFT 在当前多项式余量下的规划上界，EDS-GW 记录实测位宽。`tested_min`、`tested_max` 记录已有样本的位宽，梅森承载时记录承载指数。`planned_mib` 是规划估值。
+乘积树的不同位宽或预算可以复用同一行。程序先用当前模数、D 和预算检查 FFT 布局、误差余量及 F 树方案，再按 FFT 长度、polymult 指令集、F 树方案和规划内存等条件匹配。若估算变化，运行时调优会重新测速。保存前会校验实际 FFT 描述与本次预检一致。`max_exponent` 是乘积树和 EDS-GW 各自的系数 FFT 在规划多项式余量下的指数上界。EDS-GW 使用最终工作区保留的余量计算，计时仍按实测位宽匹配。旧 EDS-GW 行在相同方案完成一次有效运行并写回调优数据时可补齐上界，即使采样次数已达上限。`tested_min`、`tested_max` 记录已有样本的位宽，梅森承载时记录承载指数。`planned_mib` 是规划估值。
+
+```powershell
+.\ecm.exe -tune refresh --config .\ecm.toml --worker 1
+.\ecm.exe stage2 --tune refresh --tune-profile .\tune.toml --memory-mib 4096
+```
+
+`refresh` 扫描 tune 文件中所有 CPU Stage2 主机表。相同方案、规划内存和实测范围的重复行取最小 `best_seconds`，保留采样次数最多的一组统计。它使用当前 GWNUM 预检重算 `max_exponent`，可以提高或降低旧值。只在 FFT 布局、D/P、树或递推形状以及规划内存都与记录相符时更新上界。非当前 CPU 或 GWNUM 版本、未记录具体模数的通用模数行，以及无法复现方案的记录会保留上界，命令输出未验证数量。预检使用选定 worker 的 `cpu_memory_mib`，未配置时使用 4096 MiB。`--memory-mib` 可覆盖预算，`--tune-profile` 可显式指定文件。命令只做预检，保留其他 tune 表。成功合并或更新后原子写回，文件若在扫描期间被其他 worker 修改则中止写回。
 
 空调优档案先试自动计划。原生宽位四线程会按最终入场布局重算候选工作量，过滤同长或更长 FFT 上超过自动计划 1.5 倍的备选，并给符合门槛且能减少 G 块的较大整块计划留一个试跑名额。低于最低重复次数的候选继续补测。B2 凑整后按实际界限重新预检，样本记入实际执行的内存方案。
 

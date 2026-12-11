@@ -85,4 +85,10 @@ AutoTimingProfile parse_auto_timings(const std::string&,uint64_t repeat_min);
 
 void observe(const std::filesystem::path&, const Key&, const Candidate&, double seconds,
              uint64_t sample_limit);
+
+struct RefreshResult {
+    std::size_t scanned = 0, merged = 0, verified = 0, updated = 0;
+    std::size_t missing_inputs = 0, unmatched_plans = 0;
+};
+RefreshResult refresh(const std::filesystem::path&, uint64_t memory_mib, int (*stop)() = nullptr);
 } // namespace ecm_cpu_tune

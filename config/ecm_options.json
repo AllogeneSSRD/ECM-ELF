@@ -186,8 +186,8 @@
       "domain": "[false|true|0|1]",
       "parser": "strict",
       "description": [
-        "Publish completed Stage1 batches to ECM-ELF Stage2 while Stage1 continues.",
-        "Stage1 继续运行时，将已完成的批次交接给 ECM-ELF Stage2。"
+        "When handing off to ECM-ELF Stage2, publish each completed non-final Stage1 NTT batch as an internal ECMSTAGE2PART queue entry. Set false to publish a single ECMSTAGE2 entry after the full Stage1 task completes.",
+        "交接给 ECM-ELF Stage2 时，将每个已完成的非末批 Stage1 NTT 曲线以内部队列格式 ECMSTAGE2PART 投递。设为 false 时，等整个 Stage1 任务完成后再投递一条 ECMSTAGE2。"
       ]
     },
     {

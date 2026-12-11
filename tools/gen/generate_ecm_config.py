@@ -344,7 +344,13 @@ def wrap_toml_comment(description, width=100):
 
 def toml_option_lines(option, assignment, languages=(0, 1), inline_comment=""):
     kind, domain = toml_description_type(option)
-    metadata = f"{kind}: {domain}"
+    if "implicit" in option:
+        default = "@" + option["implicit"]
+    elif "default_display" in option:
+        default = json.dumps(option["default_display"], ensure_ascii=False)
+    else:
+        default = toml_literal(option)
+    metadata = f"{kind}: {domain} | default={default}"
     if inline_comment:
         metadata += " | " + inline_comment
     yield f"{assignment}  # {metadata}"

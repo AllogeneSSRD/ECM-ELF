@@ -86,7 +86,7 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
         std::string save, worktodo;
         uint64_t skip = 0, stop_handle = 0;
         int device = -1;
-        bool gpu_command = false, cpu_command = false, fft_command = false;
+        bool gpu_command = false, cpu_command = false, cpu_tune = false;
         bool child = false, help = false, version = false, once = false;
         for (int i = 1; i < argc; ++i) {
             const std::string option = argv[i];
@@ -114,8 +114,9 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
                 else if (option == "--skip" || option == "--skip-curves") skip = u64(argv[i], option.c_str());
                 else stop_handle = u64(argv[i], option.c_str());
             } else if ((option == "-tune" || option == "--tune") && i+1 < argc &&
-                       (std::string_view(argv[i+1])=="gwnum" || std::string_view(argv[i+1]).substr(0,6)=="gwnum,")) {
-                fft_command = true;
+                       (std::string_view(argv[i+1])=="refresh" || std::string_view(argv[i+1])=="gwnum" ||
+                        std::string_view(argv[i+1]).substr(0,6)=="gwnum,")) {
+                cpu_tune = true;
                 args.push_back(argv[i++]);
             } else if (option == "--gui-queue-protocol") {
                 std::cout << "ECM_QUEUE_OWNER=1\n";
@@ -149,8 +150,8 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
         const auto image = executable();
         const auto launch = read_launch_config(config, worker, image);
         const auto settings = ecm_config::read_stage2(ecm_config::cli_entries(launch.lines, worker, true));
-        if (fft_command) {
-            if (target == "gpu" || gpu_command) throw std::runtime_error("GWNUM tune requires the CPU target");
+        if (cpu_tune) {
+            if (target == "gpu" || gpu_command) throw std::runtime_error("Stage2 tune command requires the CPU target");
             target = "cpu";
         }
         if (target.empty()) target = gpu_command ? "gpu" : settings.execution_device;

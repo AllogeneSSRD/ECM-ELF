@@ -437,8 +437,10 @@ struct EdsWorkspace {
     }
 
     ecm_gw_eds_tune_plan describe(uint64_t bits) const {
+        const auto& fft = context->gw;
+        const auto ceiling = std::max(bits, fft_exponent_ceiling(fft, fft.polymult_safety_margin));
         ecm_gw_eds_tune_plan candidate{{uint64_t(plan.D),uint64_t(plan.phi),gwstats.fft_length,
-            bits,bits,0,(plan.mem+fixed)/1048576.0,{},{}},plan.l,uint32_t(plan.lanes),plan.cache};
+            bits,ceiling,0,(plan.mem+fixed)/1048576.0,{},{}},plan.l,uint32_t(plan.lanes),plan.cache};
         std::snprintf(candidate.base.fft_layout,sizeof(candidate.base.fft_layout),"%s",gwstats.fft_description);
         std::snprintf(candidate.base.polymult_isa,sizeof(candidate.base.polymult_isa),"%s",gwstats.polymult_isa);
         return candidate;

@@ -12,7 +12,7 @@
       <Item id="option_stage1_param" name="Stage1 曲线构造。auto 时，队列任务默认用 Edwards，直接输入在 CPU 上默认用 m0，在 GPU 上默认用 m3。curve 可在 auto 时指定曲线。ECMSTAGE1 的存档类型前缀优先。" />
       <Item id="option_stage1_handoff_mode" name="Stage1 无因子完成且有可用保存点时，默认在原 worker 队列末尾追加 ECM-ELF Stage2 任务。可配置其他接收方。off 只保留存档，prime95 交给 Prime95。" />
       <Item id="option_stage1_handoff_mode_pm1" name="Pminus1 任务优先使用此设置。prime95 向接收端发布符合条件的 Stage2 任务。off 只保留 Prime95 Stage1 存档，即使开启 stage2_after_factored 也不发布。" />
-      <Item id="option_stage1_handoff_partial" name="Stage1 继续运行时，将已完成的批次交接给 ECM-ELF Stage2。" />
+      <Item id="option_stage1_handoff_partial" name="交接给 ECM-ELF Stage2 时，将每个已完成的非末批 Stage1 NTT 曲线以内部队列格式 ECMSTAGE2PART 投递。设为 false 时，等整个 Stage1 任务完成后再投递一条 ECMSTAGE2。" />
       <Item id="option_stage1_handoff_unsupported" name="Prime95 协议不支持该存档时使用的后备方式。" />
       <Item id="option_shared_worktodo" name="共用队列。ECM、ECM2 和 ECMSTAGE1 交给 Stage1，Pminus1 交给 CUDA P-1 Stage1，ECMSTAGE2、ECMSTAGE2N 和 ECMSTAGE2PART 交给 Stage2。同一 worker 同时由一个进程消费队列。" />
       <Item id="option_shared_b2_ratio" name="命令行、任务行和 b2 配置均未提供非零 B2 时，非零比例使用存档 B1 × ratio 作为上界。适用于队列及 GPU 直接读档。Pminus1 交接时，任务 B2 为零则输出 B1 × ratio，比例为零也输出零。乘积超出范围会报错。" />
@@ -75,7 +75,7 @@
       <Item id="option_stage1_ntt_allow_known_factors" name="1 允许带已知因子的梅森任务使用完整 2^p-1 进行 NTT 运算。曲线构造、因子检查和发布存档使用剩余余因子。0 禁用此承载路径。算法切片仍按余因子的位宽匹配。" />
       <Item id="option_stage1_ntt_pad_batch" name="0 按任务请求的曲线数运行 Stage1 NTT。1 在资源允许时用真实曲线把尾批补齐到优选批量。新增曲线使用独立 sigma，计入结果和符合条件的 Stage2 交接。" />
       <Item id="option_stage1_ntt_tight_weighted_bound" name="CUDA Stage1 的原生 Edwards NAF 使用更紧的无符号系数界。自动选型将通过该界的短加权计划与其他合法计划一同实测。false 使用保守界。" />
-      <Item id="option_stage1_ntt_tune_file" name="共享调优 TOML。Stage1 NTT 计划写入单个 [ntt] 矩阵，与 Stage2 调优数据共存。路径相对配置目录。留空关闭持久化。" />
+      <Item id="option_stage1_ntt_tune_file" name="共享调优 TOML。CUDA Stage1 NTT 使用 [ntt] 和 [pm1.stage1]。OpenCL Stage1 NTT 使用 [opencl.stage1]。路径相对配置目录。留空关闭持久化。" />
       <Item id="option_stage1_ntt_max_batch" name="Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际容量还受显存预算限制。" />
       <Item id="option_stage1_ntt_type_pm1" name="CUDA 和 OpenCL 的 P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用原生 PRPLL FFT3161 与带数值保护的 FFT323161 计划。" />
       <Item id="option_stage1_ntt_max_batch_pm1" name="Pminus1 调优与队列选批专用上限。0 继承当前 worker 生效的 ntt_max_batch，1–512 直接指定 Pminus1 上限。" />

@@ -399,7 +399,7 @@ handoff_partial = true
 
 Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] handoff_partial` · Level `advanced`.
 
-Publish completed Stage1 batches to ECM-ELF Stage2 while Stage1 continues.
+When handing off to ECM-ELF Stage2, publish each completed non-final Stage1 NTT batch as an internal ECMSTAGE2PART queue entry. Set false to publish a single ECMSTAGE2 entry after the full Stage1 task completes.
 
 ### handoff_unsupported
 

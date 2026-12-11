@@ -73,7 +73,7 @@ struct Options {
     uint64_t b2_min=0;
     std::string worktodo,log,cpu_affinity;
     fs::path tune_profile, fft_profile;
-    std::string gwnum_tune;
+    std::string tune_command;
     std::vector<ecm_gw_fft_layout> fft_layouts;
     std::optional<ecm_cpu_tune::ThreadLayout> thread_layout;
     bool tune_runtime=true,round_b2=false;
@@ -167,6 +167,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
                 "[--threads 1] [--b2-round-chain 0|1] [--results INTERNAL.jsonl] [--submission results.json.txt] [--config FILE] [--worker N]\n"
                 "[--skip N] [--curves N] [--dry-run] [--d D (gwpoly, eds, eds-gw)] [--gw-check] [--selftest-gwpoly]\n"
                 "[-tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P|A-B]]\n"
+                "[-tune refresh [--tune-profile FILE] [--memory-mib MIB]]\n"
                 "[--f-tree-splits auto|segmented|compact|compact-full|0..63 (with --d)] [--cpu-tune-candidates 1..16] [--cpu-tune-dense-d 0|1]\n"
                 "[--eds-interleave auto|0|1]\n"
                 "[--tune-runtime 0|1] [--tune-profile FILE] [--tune-min-repeats N] [--tune-runtime-samples N]\n"
@@ -234,8 +235,9 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         }
         else if(key=="--tune-profile")o.tune_profile=value.empty()?fs::path{}:s2prod::absolute_from(fs::current_path(),value);
         else if(key=="-tune" || key=="--tune"){
-            if(!o.gwnum_tune.empty() || !ecm_gw_fft_tune::is_command(value))throw std::runtime_error("Expected a single -tune gwnum command");
-            o.gwnum_tune=value;
+            if(!o.tune_command.empty() || (value!="refresh" && !ecm_gw_fft_tune::is_command(value)))
+                throw std::runtime_error("Expected a single -tune gwnum or -tune refresh command");
+            o.tune_command=value;
         }
         else if(key=="--tune-runtime"){
             const auto mode=decimal(value);
@@ -249,11 +251,15 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         else if((key=="--stop-handle" || key=="--stage2-stop-handle"))o.stop_handle=decimal(value);
         else throw std::runtime_error("unknown option: "+key);
     }
-    if(!o.gwnum_tune.empty()){
+    if(!o.tune_command.empty()){
         if(!o.save.empty() || !o.worktodo.empty() || o.b2 || o.gw_check || o.gw_selftest || o.dry)
-            throw std::runtime_error("-tune gwnum is a separate mode");
+            throw std::runtime_error("-tune is a separate CPU Stage2 mode");
         check_tune_path(o,{fs::u8path(o.ini),fs::u8path(o.results),fs::u8path(o.submission),s2prod::executable(),
                           s2prod::executable().parent_path()/"gwnum.dll"});
+        if(o.tune_command=="refresh"){
+            if(!explicit_memory)o.memory=ecm_gwpoly::eds_default_memory_mib;
+            if(!o.memory || o.memory>1048576)throw std::runtime_error("--memory-mib must be in 1..1048576");
+        }
         return o;
     }
     uint64_t max_b2=1000000000000ull;
@@ -1836,7 +1842,17 @@ int ecm_stage2::run_cpu_stage2(int argc,char **argv,const ecm_stage2::LaunchConf
             launch=&standalone;
         }
         auto o=options(argc,argv,*launch);
-        if(!o.gwnum_tune.empty())return ecm_gw_fft_tune::run(o.gwnum_tune,s2prod::executable().parent_path(),o.tune_profile,o.cpu_affinity);
+        if(o.tune_command=="refresh"){
+            const auto result=ecm_cpu_tune::refresh(o.tune_profile,o.memory,stopped);
+            std::cout<<"CPU Stage2 tune refresh | "<<o.tune_profile.u8string()<<'\n'
+                     <<"Scanned "<<result.scanned<<" rows, merged "<<result.merged<<" duplicates, verified "
+                     <<result.verified<<" plans, updated "<<result.updated<<" ceilings (budget "<<o.memory<<" MiB)\n";
+            if(result.missing_inputs || result.unmatched_plans)
+                std::cout<<"Unverified: "<<result.missing_inputs<<" without matching CPU, GWNUM or Mersenne input, "
+                         <<result.unmatched_plans<<" without matching plan within budget\n";
+            return 0;
+        }
+        if(!o.tune_command.empty())return ecm_gw_fft_tune::run(o.tune_command,s2prod::executable().parent_path(),o.tune_profile,o.cpu_affinity);
         stage2_log::level=o.log_level;
         if((o.backend=="gwpoly" || o.backend=="auto") && !ecm_gwpoly::load_error() && !o.dry &&
            !o.gw_selftest) {

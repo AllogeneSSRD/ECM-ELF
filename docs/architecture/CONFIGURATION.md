@@ -4,7 +4,7 @@
 
 [config/ecm_options.json](../../config/ecm_options.json) 定义键名、所属表、类型、默认值、取值范围和双语说明。TOML 键名与 C++ 内部绑定名独立。修改定义后，依次运行 `tools/gen/generate_ecm_config.py`、`tools/gen/generate_gui_v2_state.py` 和 `tools/gen/generate_gui_v2_localization.py`。发布构建同步生成物，`-SkipBuild` 检查现有文件。CMake 用一致性清单核对输入和生成物。[业务构建检查](../../tools/build/internal/check_ecm_config.cmake) · [GUI v2 构建检查](../../tools/build/internal/check_gui_v2_config.cmake)
 
-程序新建文件时使用[默认模板](../../config/ecm.toml.default)，其中列出常用设置。[完整示例](../../config/ecm.toml.example)列出所有配置键，高级选项默认注释。每行键值后用 `#` 标出类型和范围，下方是双语说明。取消行首注释会让该项成为显式设置。
+程序新建文件时使用[默认模板](../../config/ecm.toml.default)，其中列出常用设置。[完整示例](../../config/ecm.toml.example)列出所有配置键，高级选项默认注释。每行键值后的 `#` 注释依次标出类型、取值范围和默认值。`default=@…` 表示默认值由其他设置决定。下方是双语说明。取消行首注释会让该项成为显式设置。
 
 配置定义还用于生成 C++ 绑定、[默认值头](../../src/platform/generated/configuration_defaults.h)、一致性清单和逐键参考。[中文](../ECM_TOML_REFERENCE.zh-CN.md) · [English](../ECM_TOML_REFERENCE.en.md)
 

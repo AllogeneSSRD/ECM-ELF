@@ -4,6 +4,7 @@
 #include "../../common/tune/cpu_tune_section.h"
 #include "../../common/tune/tune_comments.h"
 #include "../../common/tune/tune_matrix_text.h"
+#include "ecm/integer.h"
 #include "ecm/io/results.h"
 #include "ecm/platform/program_version.h"
 #include "io/config_format.h"
@@ -77,7 +78,7 @@ bool matches(const Row& row, const Key& key, const Candidate& plan) {
            std::abs(row.plan.planned_mib - plan.planned_mib) <= plan.planned_mib * 1e-11;
 }
 
-bool valid(const Row& row) {
+bool valid(const Row& row, bool check_ceiling = true) {
     const auto& key = row.key;
     const auto& plan = row.plan;
     const auto& threads = key.layout.threads;
@@ -94,7 +95,8 @@ bool valid(const Row& row) {
               plan.eds_length<=(1u<<19) && ecm_gwpoly::valid_eds_lanes(plan.eds_lanes) &&
               plan.eds_cache<=1) &&
            std::isfinite(plan.planned_mib) && plan.planned_mib > 0 &&
-           row.tested_min >= 2 && row.tested_min <= row.tested_max && row.tested_max <= plan.max_exponent &&
+           row.tested_min >= 2 && row.tested_min <= row.tested_max &&
+           (!check_ceiling || row.tested_max <= plan.max_exponent) &&
            std::isfinite(row.best_seconds) && row.best_seconds > 0 &&
            row.repeats && row.repeats <= max_repeats && std::isfinite(row.mean_seconds) &&
            row.mean_seconds > 0 && std::isfinite(row.stddev_seconds) && row.stddev_seconds >= 0;
@@ -235,20 +237,29 @@ struct Profile {
     unsigned source_format = 0;
 };
 
-Profile parse_profile(const std::string& bytes) {
+Profile parse_profile(const std::string& bytes, bool strict = false) {
     Profile result;
     bool cpu_root = false, cpu = false, legacy = false, matrix = false, header = false, closed = false;
     bool with_smt = false, with_fft = false, with_backend = false, with_lane_plan = false;
     CpuIdentity cpu_model;
+    const auto check_end = [&] {
+        if (strict && cpu && (!matrix || !header || !closed))
+            throw std::runtime_error("incomplete CPU Stage2 tune matrix");
+    };
+    const auto add_row = [&](Row row) {
+        if (valid(row, !strict)) result.rows.push_back(std::move(row));
+        else if (strict) throw std::runtime_error("invalid CPU Stage2 tune row");
+    };
     for (std::size_t at = bytes.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0; at < bytes.size();) {
         const auto newline = bytes.find('\n', at);
         const auto end = newline == bytes.npos ? bytes.size() : newline + 1;
         auto line = bytes.substr(at, end - at);
         line = ecm_config::trim(line.substr(0, ecm_config::toml_comment_offset(line)));
         if (is_tune_section(line)) {
+            check_end();
             cpu_root = has_tune_header(line, cpu_section);
             cpu = cpu_root || is_cpu_host_section(line);
-            legacy = has_tune_header(line, legacy_cpu_section);
+            legacy = !strict && has_tune_header(line, legacy_cpu_section);
             if (cpu || legacy) result.sections.push_back({at, end});
             matrix = header = closed = with_smt = with_fft = with_backend = with_lane_plan = false;
             cpu_model = {};
@@ -289,8 +300,7 @@ Profile parse_profile(const std::string& bytes) {
                                     if(string(values.items[i])!=columns[i])throw std::runtime_error("invalid tune columns");
                                 header=true;
                             } else {
-                                auto row=decode(values.items,with_smt,cpu_model);
-                                if(valid(row))result.rows.push_back(std::move(row));
+                                add_row(decode(values.items,with_smt,cpu_model));
                             }
                             at=end;
                             continue;
@@ -315,18 +325,18 @@ Profile parse_profile(const std::string& bytes) {
                                     throw std::runtime_error("invalid tune columns");
                             header = true;
                         } else {
-                            auto row = decode_legacy(values.items, with_smt, with_fft, with_backend, with_lane_plan, cpu_in_row, cpu_model);
-                            if (valid(row)) result.rows.push_back(std::move(row));
+                            add_row(decode_legacy(values.items, with_smt, with_fft, with_backend, with_lane_plan, cpu_in_row, cpu_model));
                         }
                     } catch (const std::runtime_error&) {
-                        if (!header) throw;
+                        if (!header || strict) throw;
                         // A malformed observation does not invalidate the other rows.
                     }
-                }
-            }
+                } else if (strict) throw std::runtime_error("unrecognized CPU Stage2 tune matrix entry");
+            } else if (strict) throw std::runtime_error("unexpected content after CPU Stage2 tune matrix");
         }
         at = end;
     }
+    check_end();
     return result;
 }
 
@@ -387,6 +397,102 @@ std::string encode(const std::vector<Row>& rows) {
         ++host;
     }
     return out.str();
+}
+
+void write_profile(const ecm_io::TuneFileWriter& writer, std::string bytes, Profile& profile) {
+    std::stable_sort(profile.rows.begin(), profile.rows.end(), [](const Row& a, const Row& b) {
+        return scope(a.key, a.plan) < scope(b.key, b.plan);
+    });
+    const auto insertion = profile.sections.empty() ? bytes.size() : profile.sections.front().begin;
+    TuneComments comments;
+    for (const auto& section : profile.sections)
+        comments.capture(std::string_view(bytes).substr(section.begin,section.end-section.begin));
+    for (auto it = profile.sections.rbegin(); it != profile.sections.rend(); ++it)
+        bytes.erase(it->begin, it->end - it->begin);
+    auto matrix = comments.restore(encode(profile.rows));
+    if (insertion && !(insertion == 3 && bytes.compare(0, 3, "\xef\xbb\xbf") == 0)) {
+        if (bytes[insertion - 1] != '\n') matrix.insert(matrix.begin(), '\n');
+        if (insertion < 2 || bytes[insertion - 2] != '\n') matrix.insert(matrix.begin(), '\n');
+    }
+    bytes.insert(insertion, matrix);
+    writer.write(bytes);
+}
+
+std::optional<uint64_t> refresh_ceiling(const Row& row, uint64_t memory_mib, int (*stop)()) {
+    const auto& saved = row.plan;
+    const bool eds = saved.backend == Backend::eds_gw;
+    const auto threads = row.key.layout.threads[0] + row.key.layout.threads[1];
+    if (saved.planned_mib > memory_mib || row.tested_max > 1000000000 || threads > 1024 ||
+        (eds ? !ecm_gwpoly::eds_lane_plans_available() : ecm_gwpoly::stage2_abi() < 4))
+        return {};
+
+    ecm_gwpoly::Options options;
+    options.d = saved.d;
+    options.threads = threads;
+    options.stop = stop;
+    options.tune_candidate_limit = 1;
+    options.eds_length = saved.eds_length;
+    options.eds_lanes = static_cast<int>(saved.eds_lanes);
+    if (!eds && ecm_gwpoly::stage2_abi() >= 5) options.f_tree_splits = saved.f_tree_splits;
+
+    const auto identity = fft_identity(saved.fft_layout);
+    const auto* api = identity.empty() ? nullptr : ecm_gwpoly::fft_api();
+    unsigned ordinal = 0;
+    if (!identity.empty()) {
+        const auto slash = identity.rfind('/');
+        if (!api || slash == identity.npos || identity.substr(0, slash) != api->build) return {};
+        const auto end = identity.data() + identity.size();
+        const auto parsed = std::from_chars(identity.data() + slash + 1, end, ordinal);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !ordinal || ordinal > 256) return {};
+    }
+
+    const auto replay = [&](uint64_t exponent, uint64_t budget) -> std::optional<uint64_t> {
+        options.exponent = exponent;
+        options.memory_mib = budget;
+        if (api) {
+            const ecm_gw_fft_request request{saved.fft_length, exponent, ordinal, threads, 0, 0, stop};
+            ecm_gw_fft_sample sample{};
+            char error[256]{};
+            if (api->measure(&request, &sample, error, sizeof(error)) != 1) return {};
+            options.fft_layouts = {sample.layout};
+        }
+        ecm_edwards::Integer n;
+        mpz_setbit(n.v, static_cast<mp_bitcnt_t>(exponent));
+        mpz_sub_ui(n.v, n.v, 1);
+        const auto same = [&](const ecm_gw_stage2_tune_plan& plan) {
+            return plan.d == saved.d && plan.poly_size == saved.poly_size &&
+                   plan.fft_length == saved.fft_length && plan.f_tree_splits == saved.f_tree_splits &&
+                   std::abs(plan.planned_mib - saved.planned_mib) <= plan.planned_mib * 1e-11 &&
+                   saved.isa == plan.polymult_isa && fft_identity(plan.fft_layout) == identity &&
+                   plan.max_exponent >= row.tested_max;
+        };
+        try {
+            if (eds) {
+                for (const auto& plan : ecm_gwpoly::eds_tune_candidates(n.v, row.key.b1, row.key.b2, options)) {
+                    if (plan.length == saved.eds_length && plan.lanes == saved.eds_lanes &&
+                        plan.cache == saved.eds_cache && same(plan.base)) return plan.base.max_exponent;
+                }
+            } else {
+                for (const auto& plan : ecm_gwpoly::tune_candidates(n.v, row.key.b1, row.key.b2, options))
+                    if (same(plan)) return plan.max_exponent;
+            }
+        } catch (const std::runtime_error&) {
+            if (stop && stop()) throw;
+        } catch (const std::invalid_argument&) {
+            // Some historical bounds or layouts are outside the current planner's domain.
+        }
+        return {};
+    };
+    const auto check_budget = [&](uint64_t budget) -> std::optional<uint64_t> {
+        const auto upper = replay(row.tested_max, budget);
+        if (!upper || row.tested_min == row.tested_max) return upper;
+        const auto lower = replay(row.tested_min, budget);
+        return lower ? std::optional{std::min(*lower, *upper)} : std::nullopt;
+    };
+    if (const auto upper = check_budget(memory_mib)) return upper;
+    // Historical rows record the estimated allocation, not the original budget.
+    const auto minimum = static_cast<uint64_t>(std::ceil(saved.planned_mib));
+    return minimum < memory_mib ? check_budget(minimum) : std::nullopt;
 }
 } // namespace
 
@@ -565,32 +671,87 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
     } else {
         const bool faster = real_literal(seconds) != real_literal(found->best_seconds) && seconds < found->best_seconds;
         const bool changed = real_literal(found->plan.planned_mib) != real_literal(plan.planned_mib);
+        const auto ceiling = std::max(found->plan.max_exponent,plan.max_exponent);
+        const bool refresh_ceiling = plan.backend==Backend::eds_gw && ceiling>found->plan.max_exponent;
         found->plan.planned_mib = plan.planned_mib;
+        if(faster || refresh_ceiling)found->plan.max_exponent=ceiling;
         if(faster) {
             found->best_seconds=seconds;
             found->tested_min=std::min(found->tested_min,key.width);
             found->tested_max=std::max(found->tested_max,key.width);
-            found->plan.max_exponent=std::max(found->plan.max_exponent,plan.max_exponent);
             found->version=std::move(update.version);
             found->updated_at=std::move(update.updated_at);
         }
-        if (!faster && !changed && profile.rows.size() == previous_size && profile.source_format == format) return;
+        if (!faster && !changed && !refresh_ceiling && profile.rows.size() == previous_size && profile.source_format == format) return;
     }
-    std::sort(profile.rows.begin(), profile.rows.end(), [](const auto& a, const auto& b) {
-        return scope(a.key, a.plan) < scope(b.key, b.plan);
+    write_profile(writer, std::move(bytes), profile);
+}
+
+RefreshResult refresh(const std::filesystem::path& path, uint64_t memory_mib, int (*stop)()) {
+    if (path.empty()) throw std::runtime_error("CPU Stage2 tune refresh requires a tune file");
+    auto bytes = ecm_io::read_tune_file(path);
+    if (!bytes) throw std::runtime_error("CPU Stage2 tune file does not exist: " + path.u8string());
+    auto profile = parse_profile(*bytes, true);
+    RefreshResult result;
+    result.scanned = profile.rows.size();
+    if (profile.rows.empty()) return result;
+    if (const auto error = ecm_gwpoly::load_error()) throw std::runtime_error(error);
+
+    std::stable_sort(profile.rows.begin(), profile.rows.end(), [](const Row& a, const Row& b) {
+        return std::tuple{scope(a.key, a.plan), a.tested_min, a.tested_max, a.plan.planned_mib} <
+               std::tuple{scope(b.key, b.plan), b.tested_min, b.tested_max, b.plan.planned_mib};
     });
-    const auto insertion = profile.sections.empty() ? bytes.size() : profile.sections.front().begin;
-    TuneComments comments;
-    for (const auto& section : profile.sections)
-        comments.capture(std::string_view(bytes).substr(section.begin,section.end-section.begin));
-    for (auto it = profile.sections.rbegin(); it != profile.sections.rend(); ++it)
-        bytes.erase(it->begin, it->end - it->begin);
-    auto matrix = comments.restore(encode(profile.rows));
-    if (insertion && !(insertion == 3 && bytes.compare(0, 3, "\xef\xbb\xbf") == 0)) {
-        if (bytes[insertion - 1] != '\n') matrix.insert(matrix.begin(), '\n');
-        if (insertion < 2 || bytes[insertion - 2] != '\n') matrix.insert(matrix.begin(), '\n');
+    std::vector<Row> unique;
+    for (auto& row : profile.rows) {
+        row.key.width = row.tested_min;
+        if (unique.empty() || unique.back().tested_min != row.tested_min ||
+            unique.back().tested_max != row.tested_max || !matches(unique.back(), row.key, row.plan)) {
+            unique.push_back(std::move(row));
+            continue;
+        }
+        auto& kept = unique.back();
+        const auto best = std::min(kept.best_seconds, row.best_seconds);
+        const auto ceiling = std::max(kept.plan.max_exponent, row.plan.max_exponent);
+        // The repeat counts can describe overlapping snapshots of the same observations.
+        if (std::tie(row.repeats, row.updated_at) > std::tie(kept.repeats, kept.updated_at)) {
+            kept.repeats = row.repeats;
+            kept.mean_seconds = row.mean_seconds;
+            kept.stddev_seconds = row.stddev_seconds;
+            kept.version = std::move(row.version);
+            kept.updated_at = std::move(row.updated_at);
+        }
+        kept.best_seconds = best;
+        kept.plan.max_exponent = ceiling;
+        ++result.merged;
     }
-    bytes.insert(insertion, matrix);
-    writer.write(bytes);
+    profile.rows = std::move(unique);
+
+    const auto cpu = cpu_identity(ecm_gwpoly::cpu());
+    const std::string_view version = ecm_gwpoly::version();
+    for (auto& row : profile.rows) {
+        if (stop && stop()) throw std::runtime_error("CPU Stage2 tune refresh interrupted");
+        if (!row.key.mersenne || cpu_scope(row.key.cpu) != cpu_scope(cpu) || row.key.gw_version != version) {
+            ++result.missing_inputs;
+            continue;
+        }
+        const auto ceiling = refresh_ceiling(row, memory_mib, stop);
+        if (!ceiling) {
+            ++result.unmatched_plans;
+            continue;
+        }
+        ++result.verified;
+        if (*ceiling != row.plan.max_exponent) {
+            row.plan.max_exponent = *ceiling;
+            ++result.updated;
+        }
+    }
+    if (stop && stop()) throw std::runtime_error("CPU Stage2 tune refresh interrupted");
+    if (result.merged || result.updated) {
+        ecm_io::TuneFileWriter writer(path);
+        if (writer.read() != bytes)
+            throw std::runtime_error("CPU Stage2 tune file changed during refresh; run refresh again");
+        write_profile(writer, std::move(*bytes), profile);
+    }
+    return result;
 }
 } // namespace ecm_cpu_tune

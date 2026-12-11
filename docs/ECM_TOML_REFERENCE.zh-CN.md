@@ -399,7 +399,7 @@ handoff_partial = true
 
 类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] handoff_partial` · 级别 `高级`。
 
-Stage1 继续运行时，将已完成的批次交接给 ECM-ELF Stage2。
+交接给 ECM-ELF Stage2 时，将每个已完成的非末批 Stage1 NTT 曲线以内部队列格式 ECMSTAGE2PART 投递。设为 false 时，等整个 Stage1 任务完成后再投递一条 ECMSTAGE2。
 
 ### handoff_unsupported
 
