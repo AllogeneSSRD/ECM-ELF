@@ -196,6 +196,7 @@ public:
     std::string gen_path, gen_signature;
     bool gen_valid = false;
     int gen_worker = 1;
+    int gen_input_tasks = 0;
     char gen_b1[64]{}, gen_b2[64]{}, gen_pattern[512] = "{curve}_{target}_{b1}.save";
     char edit_table[128] = "stage1", edit_key[128]{}, edit_value[4096]{};
     char settings_search[256]{};
@@ -304,7 +305,7 @@ private:
     void reload_language_file();
     void draw_exit(const ui::Settings& active,const ui::Fonts& fonts);
     void draw_results(bool zh);
-    void draw_generator(bool zh);
+    void draw_generator(const ui::Fonts& fonts);
     void draw_probability(bool zh);
     void draw_gpu(bool zh);
     void draw_npu(bool zh);

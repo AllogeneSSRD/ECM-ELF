@@ -195,6 +195,9 @@
       <Item id="min_input_curves" name="输入最小曲线数" />
       <Item id="max_input_curves" name="输入最大曲线数" />
       <Item id="set_assignment_n_a" name="设置任务标识 N/A" />
+      <Item id="generator.input_tasks" name="输入任务数：%d" />
+      <Item id="generator.remove_aid" name="移除 AID" />
+      <Item id="generator.replace_aid_na" name="使用 N/A 代替" />
       <Item id="generate_preview" name="生成预览" />
       <Item id="append_to_queue" name="追加到队列" />
       <Item id="generator.preview_summary" name="%s | 读取 %d | 重复 %d" />

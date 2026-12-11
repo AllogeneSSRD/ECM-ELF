@@ -98,6 +98,8 @@ struct GenOptions {
     std::string set_b1;                 // "" = keep
     std::string set_b2;                 // "" = keep
     bool set_has_na = false;
+    bool remove_aid = false;
+    bool replace_aid_na = false;         // only effective when removing an existing AID
     long long min_n = -1, max_n = -1;              // -1 = no limit
     long long min_curves = -1, max_curves = -1;
     bool valid = false;
@@ -138,6 +140,9 @@ bool effective_bits(const std::string &k, const std::string &b, long long n,
 
 // Parses ONE ECM=/ECM2= line. Returns false with `err` (the same reasons ecm.py reports).
 bool parse_assignment(const std::string &line, int idx, GenTask &out, std::string &err);
+
+// Counts parseable ECM=/ECM2= lines before filtering and deduplication.
+int count_assignments(const std::string &input);
 
 // The whole pipeline. `gpu` may be invalid when every line uses `curves_fixed`
 // (use_recommended == false), otherwise it is required.

@@ -308,7 +308,8 @@ std::string App::generator_signature() const {
     std::ostringstream s;s<<gen_input<<'\n'<<gen_worker<<'\n'<<gen_b1<<'\n'<<gen_b2<<'\n'<<gen_pattern<<'\n'
         <<gen_options.curve_type<<' '<<gen_options.use_recommended<<' '<<gen_options.curves_fixed<<' '<<gen_options.blocks_per_sm
         <<' '<<gen_options.dedup<<' '<<gen_options.sort_by<<' '<<gen_options.sort_desc<<' '<<gen_options.sort_factors
-        <<' '<<gen_options.skip_curves<<' '<<gen_options.min_n<<' '<<gen_options.max_n<<' '<<gen_options.min_curves<<' '<<gen_options.max_curves<<' '<<gen_options.set_has_na;
+        <<' '<<gen_options.skip_curves<<' '<<gen_options.min_n<<' '<<gen_options.max_n<<' '<<gen_options.min_curves<<' '<<gen_options.max_curves
+        <<' '<<gen_options.remove_aid<<' '<<gen_options.replace_aid_na;
     return s.str();
 }
 bool App::preview_generator() {
@@ -341,9 +342,16 @@ bool App::apply_generator() {
         gen_valid=false;status="Queue appended: "+std::to_string(bytes)+" bytes";trace("generator: "+status);return true;
     }catch(const std::exception& e){status=e.what();return false;}
 }
-void App::draw_generator(bool zh) {
+void App::draw_generator(const ui::Fonts& fonts) {
+    const bool zh = fonts.chinese;
     ImGui::TextUnformatted(ecmgui_v2::ui::text("task_generator",zh));
-    ImGui::TextUnformatted("ECM / ECM2");ImGui::InputTextMultiline("##assignments",gen_input,sizeof(gen_input),ImVec2(-1,140));
+    ImGui::TextUnformatted("ECM / ECM2");
+    fonts.push(ui::FontRole::Mono);
+    const bool input_changed = ImGui::InputTextMultiline("##assignments",gen_input,sizeof(gen_input),ImVec2(-1,140));
+    ImGui::PopFont();
+    if (input_changed)
+        gen_input_tasks = ecmgui::count_assignments(gen_input);
+    ImGui::Text(ui::text("generator.input_tasks",zh),gen_input_tasks);
     int curve=0;for(const auto& preset:ui::curve_presets)if(preset.generator&&gen_options.curve_type==preset.generator)curve=preset.id;
     if(ui::curve_buttons("generator-curve",curve,true,zh,generator_curve_controls))gen_options.curve_type=ui::curve_presets[curve].generator;
     {
@@ -358,6 +366,16 @@ void App::draw_generator(bool zh) {
     }
     {ui::CompactFormAudit path_audit;ui::CompactForm form("generator-path",path_audit,false);
         form.field("pattern",ui::text("save_pattern",zh),[&]{ImGui::InputText("##value",gen_pattern,sizeof(gen_pattern));});}
+    const char* remove_aid_label = ui::text("generator.remove_aid",zh);
+    const char* replace_aid_label = ui::text("generator.replace_aid_na",zh);
+    const bool aid_options_fit = ui::checkbox_width(remove_aid_label) + ImGui::GetStyle().ItemSpacing.x
+        + ui::checkbox_width(replace_aid_label) <= ImGui::GetContentRegionAvail().x;
+    if (ui::checkbox(remove_aid_label,&gen_options.remove_aid) && !gen_options.remove_aid)
+        gen_options.replace_aid_na = false;
+    if (aid_options_fit) ImGui::SameLine();
+    ImGui::BeginDisabled(!gen_options.remove_aid);
+    ui::checkbox(replace_aid_label,&gen_options.replace_aid_na);
+    ImGui::EndDisabled();
     if(ImGui::CollapsingHeader(ui::text("filters_and_ordering",zh))) {
         ecmgui_v2::ui::checkbox(ui::text("deduplicate",zh),&gen_options.dedup);ImGui::SameLine();ecmgui_v2::ui::checkbox(ui::text("descending",zh),&gen_options.sort_desc);
         ecmgui_v2::ui::checkbox(ui::text("sort_known_factors",zh),&gen_options.sort_factors);
@@ -368,7 +386,6 @@ void App::draw_generator(bool zh) {
         form.field("n-max",ui::text("max_exponent",zh),[&]{number("##value",gen_options.max_n);});
         form.field("curves-min",ui::text("min_input_curves",zh),[&]{number("##value",gen_options.min_curves);});
         form.field("curves-max",ui::text("max_input_curves",zh),[&]{number("##value",gen_options.max_curves);});
-        form.field("assignment","AID",[]{ImGui::TextUnformatted("N/A");},ui::text("set_assignment_n_a",zh),[&]{ecmgui_v2::ui::checkbox(ui::text("set_assignment_n_a",zh),&gen_options.set_has_na);});
     }
     if(gen_valid && generator_signature()!=gen_signature)gen_valid=false;
     const auto palette=ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f);
@@ -388,8 +405,10 @@ void App::draw_generator(bool zh) {
     if(!gen_preview.text.empty()) {
         ImGui::Text(ecmgui_v2::ui::text("generator.preview_summary",zh),gen_valid?ecmgui_v2::ui::text("current_preview",zh):ecmgui_v2::ui::text("expired_preview",zh),gen_preview.read,gen_preview.duplicates);
         for(const auto& e:gen_preview.parse_errors)ImGui::TextWrapped("%s",e.c_str());for(const auto& e:gen_preview.warnings)ImGui::TextWrapped("%s",e.c_str());
+        fonts.push(ui::FontRole::Mono);
         ImGui::InputTextMultiline("##generator-output",gen_preview.text.data(),gen_preview.text.size()+1,
                                   {-1,180},ImGuiInputTextFlags_ReadOnly);
+        ImGui::PopFont();
     }
 }
 void App::draw_probability(bool zh) {

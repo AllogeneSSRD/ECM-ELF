@@ -29,6 +29,7 @@ std::string executable_path(const std::string& input, const std::string& base) {
 }
 }
 App::App(UiState& value, FILE* log) : state(value), controller(config), log_(log) {
+    gen_options.curve_type = "e";
     if(state.ui_language_file.empty())state.ui_language_file=state.ui_language=="zh"?"chineseSimplified.xml":"english.xml";
     if(ui::language_directory().empty()){std::string error;ui::load_languages(ecmgui::exe_dir()+"/localization/v2",error,state.ui_language_file);if(!error.empty())trace("localization: "+error);}
     // Settings opens outside the dock workspace.
@@ -1530,7 +1531,7 @@ void App::draw_page(const ui::Settings& active, const ui::Fonts& fonts,int page)
     switch (page<0?state.ui_page:page) {
     case 0: draw_workers(active, fonts); break;
     case 1: draw_results(fonts.chinese); break;
-    case 2: draw_generator(fonts.chinese); break;
+    case 2: draw_generator(fonts); break;
     case 3: draw_probability(fonts.chinese); break;
     case 4: draw_gpu(fonts.chinese); break;
     case 5: open_settings(); break;

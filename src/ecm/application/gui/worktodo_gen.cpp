@@ -524,6 +524,17 @@ bool parse_assignment(const std::string &line, int idx, GenTask &out, std::strin
     return true;
 }
 
+int count_assignments(const std::string &input) {
+    std::istringstream in(input);
+    std::string line, error;
+    int count = 0;
+    while (std::getline(in, line)) {
+        GenTask task;
+        if (parse_assignment(line, count, task, error)) ++count;
+    }
+    return count;
+}
+
 // ── save names ──────────────────────────────────────────────────────────────────────
 
 std::string render_save_name(const std::string &pattern, const GenTask &t,
@@ -792,6 +803,7 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
 
         Emitted e;
         e.worker = target_workers.empty() ? 0 : target_workers[rr % target_workers.size()];
+        if (opt.remove_aid && !t.aid.empty()) t.aid = opt.replace_aid_na ? "N/A" : "";
         e.line = emit_stage2(t, save, opt.skip_curves, curves);
         emitted.push_back(e);
         rr++;
