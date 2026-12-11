@@ -26,6 +26,7 @@ public:
     void initialize(const std::vector<uint64_t>&);
     void ladder(bool bit);
     void edwards(int digit);
+    void edwards(const std::vector<int16_t>& columns, unsigned first, unsigned count);
     bool prepare_columns(const std::vector<int16_t>&);
     bool prepare_bits(const std::vector<uint64_t>&, unsigned count);
     bool tile_uses_warp() const;

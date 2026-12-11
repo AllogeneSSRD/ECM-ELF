@@ -98,8 +98,10 @@ static inline void point_outer(__local ulong *values, uint packs, uint inverse, 
             c = ecm_field_mul(c, w[2]);
         }
         row[0] = ecm_field_add(a, ecm_field_add(b, c));
-        const ulong y = ecm_field_add(a, ecm_field_add(ecm_field_mul(b, roots[1]), ecm_field_mul(c, roots[2])));
-        const ulong z = ecm_field_add(a, ecm_field_add(ecm_field_mul(b, roots[2]), ecm_field_mul(c, roots[1])));
+        // The nontrivial cube roots satisfy omega^2 = -1 - omega.
+        const ulong difference = ecm_field_mul(ecm_field_sub(b, c), roots[1]);
+        const ulong y = ecm_field_add(ecm_field_sub(a, c), difference);
+        const ulong z = ecm_field_sub(ecm_field_sub(a, b), difference);
         row[POINT_WIDTH] = !inverse && j ? ecm_field_mul(y, w[1]) : y;
         row[2*POINT_WIDTH] = !inverse && j ? ecm_field_mul(z, w[2]) : z;
     }
@@ -111,13 +113,21 @@ static inline void point_transform(__local ulong *values, uint packs, uint inver
                                    __global const ulong *outer, __global const ulong *low,
                                    __global const ulong *high, uint low_bits, ulong low_count, ulong high_count) {
     if (!inverse) point_outer(values, packs, 0, outer);
-    ecm_ntt_local_planes(values, POINT_WIDTH, packs * ECM_POINT_RADIX, inverse,
+    ecm_ntt_local_planes(values, POINT_WIDTH, packs * ECM_POINT_RADIX, inverse, 0,
                           low, high, low_bits, low_count, high_count);
     if (inverse) point_outer(values, packs, 1, outer);
 }
 
 static inline ulong point_weight(uint digit, uint i, __global const ulong *weights) {
     return ecm_field_mul(ecm_field_digit(digit), weights[i]);
+}
+
+static inline ulong point_inverse_scale(ulong value, ulong scale) {
+#if ECM_POINT_SCALED_INVERSE
+    return value;
+#else
+    return ecm_field_mul(value, scale);
+#endif
 }
 
 static inline void point_collect(__local uint *out, __local ulong *field, __local ulong *sums,
@@ -143,7 +153,7 @@ static inline void point_mul(__local uint *out, __local const uint *a, __local c
     barrier(CLK_LOCAL_MEM_FENCE);
     point_transform(left, square ? 1 : 2, 0, outer, low, high, low_bits, low_count, high_count);
     for (uint i = lane; i < POINT_N; i += lanes)
-        left[i] = ecm_field_mul(ecm_field_mul(left[i], square ? left[i] : right[i]), scale);
+        left[i] = point_inverse_scale(ecm_field_mul(left[i], square ? left[i] : right[i]), scale);
     barrier(CLK_LOCAL_MEM_FENCE);
     point_transform(left, 1, 1, outer, low, high, low_bits, low_count, high_count);
     point_collect(out, left, sums, carry, inverse_weights);
@@ -174,10 +184,10 @@ static inline void point_coordinates(__local uint *x, __local uint *y, __local u
     for (uint i = lane; i < POINT_N; i += lanes) {
         const ulong ee = fields[i], ff = fields[i + POINT_N];
         const ulong gg = fields[i + 2*POINT_N], hh = fields[i + 3*POINT_N];
-        fields[i] = ecm_field_mul(ecm_field_mul(ee, ff), scale);
-        fields[i + POINT_N] = ecm_field_mul(ecm_field_mul(gg, hh), scale);
-        fields[i + 2*POINT_N] = ecm_field_mul(ecm_field_mul(ff, gg), scale);
-        if (compute_t) fields[i + 3*POINT_N] = ecm_field_mul(ecm_field_mul(ee, hh), scale);
+        fields[i] = point_inverse_scale(ecm_field_mul(ee, ff), scale);
+        fields[i + POINT_N] = point_inverse_scale(ecm_field_mul(gg, hh), scale);
+        fields[i + 2*POINT_N] = point_inverse_scale(ecm_field_mul(ff, gg), scale);
+        if (compute_t) fields[i + 3*POINT_N] = point_inverse_scale(ecm_field_mul(ee, hh), scale);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
     POINT_TRANSFORM(3 + compute_t, 1);
@@ -237,15 +247,15 @@ __kernel void ecm_edwards_tile(__global ulong *state, ulong bank, ulong batch,
 #if ECM_POINT_FUSE_DOUBLE
             const ulong sum = ecm_field_add(xx2, yy2);
             const ulong zneg = ecm_field_sub(bias[i], zz2);
-            fields[i] = ecm_field_mul(ecm_field_add(xy, xy), scale);
-            fields[i + POINT_N] = ecm_field_mul(sum, scale);
-            fields[i + 2*POINT_N] = ecm_field_mul(ecm_field_add(xx2, ecm_field_sub(bias[i], yy2)), scale);
-            fields[i + 3*POINT_N] = ecm_field_mul(ecm_field_add(sum, ecm_field_add(zneg, zneg)), scale);
+            fields[i] = point_inverse_scale(ecm_field_add(xy, xy), scale);
+            fields[i + POINT_N] = point_inverse_scale(sum, scale);
+            fields[i + 2*POINT_N] = point_inverse_scale(ecm_field_add(xx2, ecm_field_sub(bias[i], yy2)), scale);
+            fields[i + 3*POINT_N] = point_inverse_scale(ecm_field_add(sum, ecm_field_add(zneg, zneg)), scale);
 #else
-            fields[i] = ecm_field_mul(xx2, scale);
-            fields[i + POINT_N] = ecm_field_mul(yy2, scale);
-            fields[i + 2*POINT_N] = ecm_field_mul(zz2, scale);
-            fields[i + 3*POINT_N] = ecm_field_mul(xy, scale);
+            fields[i] = point_inverse_scale(xx2, scale);
+            fields[i + POINT_N] = point_inverse_scale(yy2, scale);
+            fields[i + 2*POINT_N] = point_inverse_scale(zz2, scale);
+            fields[i + 3*POINT_N] = point_inverse_scale(xy, scale);
 #endif
         }
         barrier(CLK_LOCAL_MEM_FENCE);

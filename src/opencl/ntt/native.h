@@ -10,6 +10,7 @@ struct NativeAccess {
     static cl_context context(const Runtime &);
     static cl_command_queue queue(const Runtime &);
     static cl_device_id device(const Runtime &);
+    static bool supports_warp32(const Runtime &);
     static cl_mem memory(const Buffer &);
     static bool same_owner(const Buffer &, const Buffer &);
     static void span(const Runtime &, const Buffer &, std::size_t words, std::size_t offset);

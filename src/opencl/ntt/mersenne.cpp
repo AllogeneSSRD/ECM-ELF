@@ -184,26 +184,26 @@ struct MersenneState {
     std::unique_ptr<PrpllPlan> prpll;
 #endif
     Buffer a, b, geometry, weights, inverse_weights, outer_roots, sums, headers, edwards_bias, local_spans;
-    Buffer local_inverse_weights;
+    Buffer local_inverse_weights, tile_inverse_weights;
     Buffer prime_a, prime_b, prime_root, prime_weight, prime_inverse;
     cl_program program=nullptr;
     cl_kernel pack=nullptr, outer=nullptr, cubic_product=nullptr, gather=nullptr, product_local=nullptr;
-    cl_kernel edwards_local=nullptr, product_group=nullptr, pack_group=nullptr;
+    cl_kernel edwards_local=nullptr, square_bias=nullptr, product_group=nullptr, pack_group=nullptr;
     cl_kernel normalize=nullptr, reduce_short=nullptr, reduce_segmented=nullptr, addsub=nullptr, finish_carry=nullptr;
-    cl_kernel prime_global=nullptr, prime_tile=nullptr, prime_product=nullptr;
+    cl_kernel prime_global=nullptr, prime_global4=nullptr, prime_tile=nullptr, prime_product=nullptr;
     unsigned width=0, cubic_shift=0, segments=0, tail_bits=0, coefficient_bits=0;
     unsigned prime_tile_size=0;
     unsigned fused_pack=0;
     bool lift_type20=false, fused_edwards_point=false;
-    Word inverse_gold=0;
+    Word inverse_gold=0, prime_radix3_delta=0;
     std::size_t group=0, batch=0, carry_cache=0;
 
     MersenneState(Runtime &r, MersenneShape s):runtime(r),shape(std::move(s)) {}
     ~MersenneState() {
         try {runtime.finish();} catch (...) {}
-        for (auto kernel:{pack,pack_group,outer,cubic_product,gather,product_local,product_group,edwards_local,
+        for (auto kernel:{pack,pack_group,outer,cubic_product,gather,product_local,product_group,edwards_local,square_bias,
                           normalize,reduce_short,reduce_segmented,addsub,finish_carry,
-                          prime_global,prime_tile,prime_product})
+                          prime_global,prime_global4,prime_tile,prime_product})
             if (kernel) clReleaseKernel(kernel);
         if (program) clReleaseProgram(program);
     }
@@ -243,7 +243,7 @@ struct MersenneState {
 };
 
 namespace {
-void create_weights(MersenneState &state, const TransformField &field, bool cubic) {
+void create_weights(MersenneState &state, const TransformField &field, bool cubic, bool point_tile) {
     const auto &s=state.shape;
     const Word one=field.literal(1);
     if (!s.weighted()) {
@@ -301,6 +301,15 @@ void create_weights(MersenneState &state, const TransformField &field, bool cubi
         for (auto &value:inverse) value=field.times(value,normalization);
         state.upload(state.local_inverse_weights,inverse);
     }
+    if (point_tile && s.length <= 384 && ((s.type==1 && s.radix==1) || s.type==20 || s.type==21)) {
+        if (s.type==1 && (state.product_local || state.product_group || state.edwards_local)) {
+            state.tile_inverse_weights=state.local_inverse_weights;
+        } else {
+            const auto normalization=field.inverse(field.literal(state.width));
+            for (auto &value:inverse) value=field.times(value,normalization);
+            state.upload(state.tile_inverse_weights,inverse);
+        }
+    }
 }
 
 void create_outer_roots(MersenneState &state, const TransformField &field) {
@@ -350,15 +359,28 @@ void create_outer_roots(MersenneState &state, const TransformField &field) {
 
 void create_m61_tables(MersenneState &p) {
     const auto &s=p.shape;
-    const Word one=1, scale=pow61(p.width,m61-2);
+    const auto width=p.width/2;
+    // Deweighting also normalizes the inverse half-length NTT and the PFA planes.
+    const Word one=1, scale=pow61(s.length/2,m61-2);
     p.inverse_gold=pow61(reduce61(modulus),m61-2);
+    if (s.radix==3) {
+        for (Word base=2;base<64;++base) {
+            const Word root=pow61(base,(m61-1)/3);
+            if (root==1) continue;
+            const Word difference=root+m61-mul61(root,root);
+            const Word delta=difference>=m61 ? difference-m61 : difference;
+            p.prime_radix3_delta=(delta+(delta&1)*m61)/2;
+            break;
+        }
+        if (!p.prime_radix3_delta) throw std::runtime_error("M61 radix-3 root unavailable");
+    }
     unsigned rate=0;
     while ((Word(s.length)*rate)%61!=s.exponent%61) ++rate;
     std::vector<Word> forward(s.length), inverse(s.length);
     for (unsigned j=0; j<s.length; ++j) {
         const Word position=(Word(s.exponent)*j+s.length-1)/s.length;
         const unsigned e=unsigned((position%61+61-(Word(rate)*j)%61)%61);
-        forward[j]=one<<e;
+        forward[j]=e;
         inverse[j]=mul61(scale,one<<((61-e)%61));
     }
     M61Pair generator;
@@ -367,10 +389,10 @@ void create_m61_tables(MersenneState &p) {
         if (pow61(generator,Word(1)<<60)==M61Pair{m61-1,0}) break;
         if (y==63) throw std::runtime_error("M61 norm-one root unavailable");
     }
-    const auto root=pow61(generator,(Word(1)<<61)/p.width);
+    const auto root=pow61(generator,(Word(1)<<61)/width);
     M61Pair value={1,0};
-    std::vector<Word> roots(p.width);
-    for (unsigned i=0; i<p.width/2; ++i) {
+    std::vector<Word> roots(width);
+    for (unsigned i=0; i<width/2; ++i) {
         roots[2*i]=value[0];
         roots[2*i+1]=value[1];
         value=times61(value,root);
@@ -469,14 +491,22 @@ MersennePlan::MersennePlan(Runtime &runtime, const MersenneOptions &options)
         " -DECM_MERSENNE_FUSED_CARRY="+std::to_string(p.carry_cache!=0)+
         " -DECM_NTT_HELPERS_ONLY -DECM_NTT_TILE_BITS="+std::to_string(tile_layers)+
         " -DECM_NTT_RADIX4="+std::to_string(transform.radix4)+
-        " -DECM_MERSENNE_CRT61="+std::to_string(crt61)+field.build_options();
-    p.program=NativeAccess::program(runtime,source,flags);
+        " -DECM_MERSENNE_CRT61="+std::to_string(crt61)+field.build_options(p.width);
+    if ((fused_edwards || p.carry_cache) && p.group >= 32 && NativeAccess::supports_warp32(runtime)) {
+        try {
+            p.program=NativeAccess::program(runtime,source,flags+" -DECM_MERSENNE_WARP_CARRY=1");
+        } catch (const std::runtime_error &) {
+            // Keep the portable carry if this driver rejects NVIDIA inline PTX.
+        }
+    }
+    if (!p.program) p.program=NativeAccess::program(runtime,source,flags);
     if (fused_product) {
         p.product_local=p.kernel("ecm_mersenne_product_local",true);
         p.product_group=p.kernel("ecm_mersenne_product_group",true);
     }
     if (grouped_global) p.pack_group=p.kernel("ecm_mersenne_pack_group",true);
     if (fused_edwards) p.edwards_local=p.kernel("ecm_mersenne_edwards_local",true);
+    if (p.edwards_local) p.square_bias=p.kernel("ecm_mersenne_square_bias");
     p.addsub=p.kernel("ecm_mersenne_addsub");
     if (p.segments>1) p.finish_carry=p.kernel("ecm_mersenne_finish");
 #ifdef ECM_OPENCL_PRPLL
@@ -490,12 +520,13 @@ MersennePlan::MersennePlan(Runtime &runtime, const MersenneOptions &options)
     p.a=runtime.allocate(multiply_size(s.length,p.batch));
     p.b=runtime.allocate(multiply_size(s.length,p.batch));
     if (crt61) {
-        p.prime_a=runtime.allocate(multiply_size(2*std::size_t(s.length),p.batch));
-        p.prime_b=runtime.allocate(multiply_size(2*std::size_t(s.length),p.batch));
-        p.prime_tile_size=1u<<p.transform->tile_bits();
+        p.prime_a=runtime.allocate(multiply_size(s.length,p.batch));
+        p.prime_b=runtime.allocate(multiply_size(s.length,p.batch));
+        p.prime_tile_size=std::min(p.width/2,1u<<p.transform->tile_bits());
         while (p.prime_tile_size*2*sizeof(Word)>runtime.device().local_bytes) p.prime_tile_size/=2;
         if (p.prime_tile_size<2) throw std::runtime_error("M61 transform exceeds device local memory");
         p.prime_global=p.kernel("ecm_m61_global");
+        if (transform.radix4) p.prime_global4=p.kernel("ecm_m61_global4",true);
         p.prime_tile=p.kernel("ecm_m61_tile");
         p.prime_product=p.kernel("ecm_m61_product");
         create_m61_tables(p);
@@ -518,7 +549,7 @@ MersennePlan::MersennePlan(Runtime &runtime, const MersenneOptions &options)
         p.outer=p.kernel("ecm_mersenne_outer");
         create_outer_roots(p,field);
     }
-    create_weights(p,field,cubic);
+    create_weights(p,field,cubic,options.point_tile);
     if (p.product_local || p.product_group || p.edwards_local) create_local_spans(p);
 }
 
@@ -581,18 +612,36 @@ void outer(MersenneState &p, const Buffer &data, std::size_t batch, unsigned inv
 }
 void transform61(MersenneState &p, const Buffer &data, std::size_t rows, unsigned inverse) {
     const auto values=NativeAccess::memory(data), roots=NativeAccess::memory(p.prime_root);
-    const unsigned tile=p.prime_tile_size, width=p.width;
-    auto global=[&](unsigned span) {
-        arguments(p.prime_global,values,roots,width,span,inverse);
-        p.launch(p.prime_global,width/2,rows);
+    const unsigned tile=p.prime_tile_size, width=p.width/2;
+    auto global=[&](cl_kernel kernel,unsigned span,unsigned radix) {
+        arguments(kernel,values,roots,width,span,inverse);
+        p.launch(kernel,width/radix,rows);
     };
-    if (!inverse)
-        for (unsigned span=width/2;span>=tile;span/=2) global(span);
+    if (!inverse) {
+        for (unsigned span=width/2;span>=tile;) {
+            if (p.prime_global4 && span>=2*tile) {
+                global(p.prime_global4,span/2,4);
+                span/=4;
+            } else {
+                global(p.prime_global,span,2);
+                span/=2;
+            }
+        }
+    }
     arguments(p.prime_tile,values,roots,width,tile,inverse);
     checked(clSetKernelArg(p.prime_tile,5,tile*2*sizeof(Word),nullptr),"M61 tile local memory");
     p.launch(p.prime_tile,width/tile*p.group,rows);
-    if (inverse)
-        for (unsigned span=tile;span<width;span*=2) global(span);
+    if (inverse) {
+        for (unsigned span=tile;span<width;) {
+            if (p.prime_global4 && span<=width/4) {
+                global(p.prime_global4,span,4);
+                span*=4;
+            } else {
+                global(p.prime_global,span,2);
+                span*=2;
+            }
+        }
+    }
 }
 void forward(MersenneState &p, const MersenneView &in, const Buffer &dest, const Buffer &prime, std::size_t batch) {
     const auto &s=p.shape;
@@ -612,7 +661,7 @@ void forward(MersenneState &p, const MersenneView &in, const Buffer &dest, const
         checked(clSetKernelArg(p.pack,10,sizeof(m),&m),"M61 pack output");
         checked(clSetKernelArg(p.pack,11,sizeof(w),&w),"M61 pack weights");
     }
-    p.launch(p.pack,s.length,batch);
+    p.launch(p.pack,p.prime_product ? s.length/2 : s.length,batch);
     outer(p,dest,batch,0);
     NativeAccess::forward(*p.transform,dest,rows);
     if (p.prime_product) transform61(p,prime,rows,0);
@@ -660,8 +709,9 @@ void product(MersenneState &p, const MersenneView &out, const Buffer &other, con
         NativeAccess::inverse(*p.transform,p.a,rows,&other);
     }
     if (p.prime_product) {
-        arguments(p.prime_product,NativeAccess::memory(p.prime_a),NativeAccess::memory(prime_other),p.width,unsigned(square));
-        p.launch(p.prime_product,p.width,batch);
+        arguments(p.prime_product,NativeAccess::memory(p.prime_a),NativeAccess::memory(prime_other),
+                  NativeAccess::memory(p.prime_root),p.width/2,unsigned(square),p.prime_radix3_delta);
+        p.launch(p.prime_product,p.width/4+1,batch);
         transform61(p,p.prime_a,rows,1);
     }
     outer(p,p.a,batch,1);
@@ -785,11 +835,14 @@ bool MersennePlan::supports_prepared() const {
 }
 bool MersennePlan::fuses_product() const {return state_->product_local!=nullptr;}
 bool MersennePlan::fuses_edwards() const {return state_->edwards_local!=nullptr;}
+bool MersennePlan::groups_edwards_doubling() const {
+    return fuses_edwards() && state_->fused_edwards_point && !shape().weighted();
+}
 bool MersennePlan::lifts_edwards() const {return fuses_edwards() && state_->lift_type20;}
 MersenneTileTables MersennePlan::tile_tables() const {
     const auto &p=*state_;
     if (p.shape.type==12) return {};
-    return {p.transform.get(),p.geometry,p.weights,p.inverse_weights,p.outer_roots};
+    return {p.transform.get(),p.geometry,p.weights,p.inverse_weights,p.tile_inverse_weights,p.outer_roots};
 }
 
 MersennePrepared MersennePlan::prepare(MersenneView source,std::size_t batch) {
@@ -807,7 +860,7 @@ MersennePrepared MersennePlan::prepare(MersenneView source,std::size_t batch) {
 #endif
     const auto words=multiply_size(p.shape.length,batch);
     result.spectrum_=p.runtime.allocate(words);
-    if (p.prime_product) result.prime_=p.runtime.allocate(multiply_size(2,words));
+    if (p.prime_product) result.prime_=p.runtime.allocate(words);
     forward(p,source,result.spectrum_,result.prime_,batch);
     return result;
 }
@@ -860,16 +913,18 @@ void MersennePlan::square_repeat(MersenneView out,MersenneView a,std::size_t bat
 
 bool MersennePlan::edwards_double(const std::array<MersenneView,4> &out,
                                  const std::array<MersenneView,3> &xyz,std::size_t batch) {
-    return edwards_execute(out,xyz,batch,0);
+    return edwards_execute(out,xyz,batch,0,1);
 }
 
 bool MersennePlan::edwards_point_double(const std::array<MersenneView,4> &out,
-                                       const std::array<MersenneView,3> &xyz,std::size_t batch,bool need_t) {
-    return state_->fused_edwards_point && edwards_execute(out,xyz,batch,need_t ? 4 : 3);
+                                       const std::array<MersenneView,3> &xyz,std::size_t batch,bool need_t,unsigned rounds) {
+    return state_->fused_edwards_point && rounds && (rounds == 1 || (!need_t && groups_edwards_doubling())) &&
+        edwards_execute(out,xyz,batch,need_t ? 4 : 3,rounds);
 }
 
 bool MersennePlan::edwards_execute(const std::array<MersenneView,4> &out,
-                                  const std::array<MersenneView,3> &xyz,std::size_t batch,unsigned point_outputs) {
+                                  const std::array<MersenneView,3> &xyz,std::size_t batch,unsigned point_outputs,
+                                  unsigned rounds) {
     auto &p=*state_;
     if (!p.edwards_local) return false;
     auto dest=out;
@@ -898,6 +953,8 @@ bool MersennePlan::edwards_execute(const std::array<MersenneView,4> &out,
         modulus_words.back()=(Word(1)<<p.tail_bits)-1;
         p.runtime.upload(residue,modulus_words.data(),modulus_words.size());
         forward(p,{residue,0,p.shape.limbs},bias,{},1);
+        arguments(p.square_bias,NativeAccess::memory(bias),p.shape.length);
+        p.launch(p.square_bias,p.shape.length,1);
         p.edwards_bias=std::move(bias);
     }
     const auto &s=p.shape;
@@ -916,6 +973,7 @@ bool MersennePlan::edwards_execute(const std::array<MersenneView,4> &out,
               NativeAccess::memory(p.outer ? p.outer_roots : p.geometry),NativeAccess::inverse_scale(*p.transform));
     NativeAccess::bind_roots(*p.transform,k,33);
     checked(clSetKernelArg(k,38,sizeof(point_outputs),&point_outputs),"Stage1 Edwards output selection");
+    checked(clSetKernelArg(k,39,sizeof(rounds),&rounds),"Stage1 Edwards doubling count");
     p.launch(k,p.group,batch);
     return true;
 }

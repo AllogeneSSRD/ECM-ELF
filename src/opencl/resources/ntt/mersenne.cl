@@ -34,15 +34,26 @@ __kernel void ecm_mersenne_pack(__global ulong *packed, __global const ulong *in
 #endif
 ) {
     const uint i=get_global_id(0);
+#if ECM_MERSENNE_CRT61
+    if (i>=length/2) return;
+    const uint width=length/ECM_MERSENNE_RADIX, plane=(2*i)/width, column=(2*i)%width;
+    const uint even=ECM_MERSENNE_CUBIC ? ecm_mersenne_cubic_digit(plane,column,width) : 2*i;
+    const uint odd=ECM_MERSENNE_CUBIC ? ecm_mersenne_cubic_digit(plane,column+1,width) : 2*i+1;
+    const ulong row=get_global_id(1), at=row*length+2*i;
+    const __global ulong *source=input+offset+row*stride;
+    const ulong x=ecm_mersenne_digit(source,even,digits,digit_bits,exponent,geometry);
+    const ulong y=ecm_mersenne_digit(source,odd,digits,digit_bits,exponent,geometry);
+    prime[at/2]=(ulong2)(ecm_m61_rotate(x,prime_weights[even]),ecm_m61_rotate(y,prime_weights[odd]));
+    packed[at]=ecm_mersenne_encode(x,even,digits,weights);
+    packed[at+1]=ecm_mersenne_encode(y,odd,digits,weights);
+#else
     if (i>=length) return;
     const uint j=ECM_MERSENNE_CUBIC
         ? ecm_mersenne_cubic_digit(i/(length/3),i%(length/3),length/3) : i;
     const ulong row=get_global_id(1);
     const ulong digit=ecm_mersenne_digit(input+offset+row*stride,j,digits,digit_bits,exponent,geometry);
-#if ECM_MERSENNE_CRT61
-    prime[row*length+i]=(ulong2)(ecm_m61_mul(digit,prime_weights[j]),0);
-#endif
     packed[row*length+i]=ecm_mersenne_encode(digit,j,digits,weights);
+#endif
 }
 
 #if ECM_MERSENNE_GROUPED_GLOBAL
@@ -259,7 +270,8 @@ static inline ulong2 ecm_mersenne_crt61(__global const ulong *source, __global c
     __global const ulong2 *prime, __global const ulong *prime_weights, ulong inverse_gold, uint j, uint length) {
     const uint index=ECM_MERSENNE_CUBIC ? (j%3)*(length/3)+(j&(length/3-1)) : j;
     const ulong g=ecm_mersenne_coefficient(source,weights,j,length);
-    const ulong m=ecm_m61_mul(prime[index].x,prime_weights[j]);
+    const ulong2 pair=prime[index/2];
+    const ulong m=ecm_m61_mul(index&1 ? pair.y : pair.x,prime_weights[j]);
     const ulong t=ecm_m61_mul(ecm_m61_sub(m,ecm_m61_reduce(g)),inverse_gold);
     const ulong low=ECM_GL_Q*t+g;
     return (ulong2)(low,ecm_gl_product_hi(ECM_GL_Q,t)+(low<g));
@@ -326,7 +338,7 @@ __kernel void ecm_mersenne_sums(__global ulong *sums, __global const ulong *sour
     sums[row*limbs+i]=ecm_mersenne_sum(source+row*length,geometry,weights,exponent,length,
                                     digits,digit_bits,coefficient_bits,i,0,0
 #if ECM_MERSENNE_CRT61
-                                    ,prime+row*length,prime_weights,inverse_gold
+                                    ,prime+row*(length/2),prime_weights,inverse_gold
 #endif
     );
 }
@@ -339,8 +351,31 @@ static inline ulong ecm_mersenne_transfer(ulong own, ulong previous, ulong last,
     return value+(i==0 ? tail>>tail_bits : 0);
 }
 
-static inline uint ecm_mersenne_prefix(__local uint *scan, uint own) {
+static inline uint2 ecm_mersenne_carry_sources(__local uint *scan, uint own) {
     const uint lane=get_local_id(0), lanes=get_local_size(0);
+#if ECM_MERSENNE_WARP_CARRY
+    const uint warp=lane>>5, rank=lane&31;
+    uint events, generators;
+    __asm volatile("{ .reg .pred valid, generated;"
+                   " setp.ne.u32 valid, %2, 0;"
+                   " setp.ne.u32 generated, %3, 0;"
+                   " vote.sync.ballot.b32 %0, valid, 0xffffffff;"
+                   " vote.sync.ballot.b32 %1, generated, 0xffffffff; }"
+                   : "=r"(events), "=r"(generators) : "r"(own), "r"(own&1u));
+    const uint lower=events&((1u<<rank)-1);
+    const uint prev_rank=31-clz(lower|1u), last_rank=31-clz(events|1u);
+    uint prior=lower ? 2*(32*warp+prev_rank+1)+((generators>>prev_rank)&1u) : 0;
+    uint final=events ? 2*(32*warp+last_rank+1)+((generators>>last_rank)&1u) : 0;
+#if ECM_MERSENNE_GROUP > 32
+    if (rank==31) scan[warp]=final;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint w=warp; w && !prior;) prior=scan[--w];
+    final=0;
+    for (uint w=lanes>>5; w && !final;) final=scan[--w];
+    barrier(CLK_LOCAL_MEM_FENCE);
+#endif
+    return (uint2)(prior,final);
+#else
     scan[lane]=own;
     barrier(CLK_LOCAL_MEM_FENCE);
     for (uint step=1; step<lanes; step*=2) {
@@ -350,17 +385,18 @@ static inline uint ecm_mersenne_prefix(__local uint *scan, uint own) {
         scan[lane]=own;
         barrier(CLK_LOCAL_MEM_FENCE);
     }
-    return lane ? scan[lane-1] : 0;
+    return (uint2)(lane ? scan[lane-1] : 0,scan[lanes-1]);
+#endif
 }
 
 // Last nonpropagating lane supplies the incoming one-bit carry. An
 // all-propagating ring represents the modulus, so take carry one to emit zero.
 static inline void ecm_mersenne_scan(__global ulong *out, __global ulong *headers, __local uint *scan,
     ulong value, ulong mask, uint i, uint limbs, uint segments, ulong row) {
-    const uint lane=get_local_id(0), lanes=get_local_size(0), active=i<limbs;
+    const uint lane=get_local_id(0), active=i<limbs;
     const uint own=active && value!=mask ? 2*(lane+1)+(value>mask) : 0;
-    const uint prior=ecm_mersenne_prefix(scan,own);
-    const uint last=scan[lanes-1];
+    const uint2 sources=ecm_mersenne_carry_sources(scan,own);
+    const uint prior=sources.x, last=sources.y;
     if (segments==1) {
         const uint carry=prior ? prior&1u : last ? last&1u : 1u;
         if (active) out[i]=(value+carry)&mask;
@@ -380,7 +416,7 @@ static inline ulong ecm_mersenne_local_inverse_scale(ulong v,ulong inverse_scale
 #endif
 }
 static inline void ecm_mersenne_local_outer(__local ulong *values, uint sets, uint inverse,
-    __global const ulong *roots_table) {
+    __global const ulong *roots_table,__global const ulong *inverse_weights) {
 #if ECM_MERSENNE_RADIX > 1 && !ECM_MERSENNE_CUBIC
     const uint width=ECM_NTT_TILE, radix=ECM_MERSENNE_RADIX;
 #if ECM_MERSENNE_PFA5
@@ -404,7 +440,8 @@ static inline void ecm_mersenne_local_outer(__local ulong *values, uint sets, ui
         #pragma unroll
         for (uint t=0;t<5;++t) {
             const uint at=inverse ? ecm_mersenne_radix5_plane(t,rotation) : t;
-            plane[j+at*width]=x[t];
+            const uint digit=j+at*width;
+            plane[digit]=inverse ? ecm_gl_mul(x[t],inverse_weights[digit]) : x[t];
         }
 #else
         const __global ulong *twiddles=roots+radix+j*radix;
@@ -431,11 +468,13 @@ static inline void ecm_mersenne_local_outer(__local ulong *values, uint sets, ui
 }
 
 static inline void ecm_mersenne_local_transform(__local ulong *values,uint sets,uint inverse,
-    __global const ulong *outer, __global const ulong *low, __global const ulong *high,
+    __global const ulong *outer,__global const ulong *inverse_weights,
+    __global const ulong *low, __global const ulong *high,
     uint low_bits,ulong low_count,ulong high_count) {
-    if (!inverse) ecm_mersenne_local_outer(values,sets,0,outer);
-    ecm_ntt_local_planes(values,ECM_NTT_TILE,sets*ECM_MERSENNE_RADIX,inverse,low,high,low_bits,low_count,high_count);
-    if (inverse) ecm_mersenne_local_outer(values,sets,1,outer);
+    if (!inverse) ecm_mersenne_local_outer(values,sets,0,outer,0);
+    ecm_ntt_local_planes(values,ECM_NTT_TILE,sets*ECM_MERSENNE_RADIX,inverse,
+                         !ECM_MERSENNE_WEIGHTED && inverse,low,high,low_bits,low_count,high_count);
+    if (inverse) ecm_mersenne_local_outer(values,sets,1,outer,inverse_weights);
 }
 
 static inline void ecm_mersenne_local_carry(__global ulong *out,__local ulong *local_out,
@@ -449,7 +488,8 @@ static inline void ecm_mersenne_local_carry(__global ulong *out,__local ulong *l
         const ulong value=ecm_mersenne_transfer(sums[i],i ? sums[i-1] : 0,last,before_last,i,limbs,tail_bits);
         if (value!=mask) own=2*(lane+1)+(value>mask);
     }
-    const uint prior=ecm_mersenne_prefix(scan,own), final=scan[lanes-1];
+    const uint2 sources=ecm_mersenne_carry_sources(scan,own);
+    const uint prior=sources.x, final=sources.y;
     uint carry=prior ? prior&1u : final ? final&1u : 1u;
     for (uint i=begin;i<end;++i) {
         const ulong mask=ecm_mersenne_mask(i==limbs-1 ? tail_bits : 32);
@@ -498,9 +538,9 @@ static inline void ecm_mersenne_local_reduce(__global ulong *out,__local ulong *
     barrier(CLK_LOCAL_MEM_FENCE);
     ecm_mersenne_local_carry(out,local_out,values,scan,limbs,tail_bits);
 #else
+#if ECM_MERSENNE_WEIGHTED && !ECM_MERSENNE_PFA5
     for (uint j=lane;j<ECM_MERSENNE_TILE_LEN;j+=lanes) {
-#if ECM_MERSENNE_WEIGHTED || defined(ECM_NTT_P)
-        ulong v=ecm_field_integer(ecm_field_mul(values[j],weights[ECM_MERSENNE_WEIGHTED ? j : 0]));
+        ulong v=ecm_field_integer(ecm_field_mul(values[j],weights[j]));
 #if ECM_MERSENNE_LIFT_TYPE20
         if (lift) {
             // Off-diagonal pairs in X² and Y² have even multiplicity. A
@@ -516,9 +556,9 @@ static inline void ecm_mersenne_local_reduce(__global ulong *out,__local ulong *
         }
 #endif
         values[j]=v;
-#endif
     }
     barrier(CLK_LOCAL_MEM_FENCE);
+#endif
     for (uint i=lane;i<limbs;i+=lanes)
         sums[i]=ecm_mersenne_local_sum(values,geometry,spans,exponent,digit_bits,i);
     barrier(CLK_LOCAL_MEM_FENCE);
@@ -542,7 +582,7 @@ static inline void ecm_mersenne_product_tile(__global ulong *out,
             right[j]=ecm_mersenne_load_forward(b,column,plane,ECM_NTT_TILE,digits,digit_bits,exponent,geometry,weights);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
-    ecm_mersenne_local_transform(left,mode==0 ? 2 : 1,0,outer,low,high,low_bits,low_count,high_count);
+    ecm_mersenne_local_transform(left,mode==0 ? 2 : 1,0,outer,0,low,high,low_bits,low_count,high_count);
 #if ECM_MERSENNE_CUBIC
     const uint width=ECM_NTT_TILE, shift=(3-(exponent%3)*(width%3)%3)%3;
     for (uint j=lane;j<width;j+=lanes) {
@@ -562,7 +602,7 @@ static inline void ecm_mersenne_product_tile(__global ulong *out,
     }
 #endif
     barrier(CLK_LOCAL_MEM_FENCE);
-    ecm_mersenne_local_transform(left,1,1,outer,low,high,low_bits,low_count,high_count);
+    ecm_mersenne_local_transform(left,1,1,outer,inverse_weights,low,high,low_bits,low_count,high_count);
     ecm_mersenne_local_reduce(out,0,left,right,scan,geometry,inverse_weights,spans,
                              exponent,digit_bits,limbs,tail_bits,0,0,0);
 }
@@ -626,6 +666,14 @@ static inline void ecm_mersenne_pack_local_in_place(__local ulong *words,uint di
 }
 #endif
 
+__kernel void ecm_mersenne_square_bias(__global ulong *bias, uint length) {
+    const size_t i=get_global_id(0);
+    if (i<length) {
+        const ulong value=bias[i];
+        bias[i]=ecm_field_mul(value,value);
+    }
+}
+
 __kernel void ecm_mersenne_edwards_local(
     __global ulong *e,ulong e_offset,ulong e_stride,
     __global ulong *g,ulong g_offset,ulong g_stride,
@@ -638,7 +686,7 @@ __kernel void ecm_mersenne_edwards_local(
     uint exponent,uint digits,uint digit_bits,__global const ulong *spans,uint limbs,uint tail_bits,
     __global const ulong *geometry,__global const ulong *weights,__global const ulong *inverse_weights,
     __global const ulong *outer,ulong inverse_scale,__global const ulong *low,__global const ulong *high,
-    uint low_bits,ulong low_count,ulong high_count,uint point_outputs) {
+    uint low_bits,ulong low_count,ulong high_count,uint point_outputs,uint rounds) {
     __local ulong fields[4*ECM_MERSENNE_TILE_LEN];
     __local ulong *first=fields, *second=fields+ECM_MERSENNE_TILE_LEN;
     __local ulong *third=fields+2*ECM_MERSENNE_TILE_LEN, *fourth=fields+3*ECM_MERSENNE_TILE_LEN;
@@ -654,75 +702,85 @@ __kernel void ecm_mersenne_edwards_local(
         third[j]=ecm_mersenne_load_forward(z,j,0,ECM_MERSENNE_TILE_LEN,digits,digit_bits,exponent,geometry,weights);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
-    ecm_mersenne_local_transform(first,3,0,outer,low,high,low_bits,low_count,high_count);
-    for (uint j=lane;j<ECM_MERSENNE_TILE_LEN;j+=lanes) {
-        const ulong a=first[j], b=second[j], c=third[j], m=bias[j];
-        const ulong aa=ecm_field_mul(a,a), bb=ecm_field_mul(b,b), cc=ecm_field_mul(c,c);
-        const ulong ab=ecm_field_mul(a,b), gg=ecm_field_add(aa,bb), mm=ecm_field_mul(m,m);
-        const ulong d=ecm_field_sub(mm,cc);
-        first[j]=ecm_mersenne_local_inverse_scale(ecm_field_add(ab,ab),inverse_scale);
-        second[j]=ecm_mersenne_local_inverse_scale(gg,inverse_scale);
-        third[j]=ecm_mersenne_local_inverse_scale(ecm_field_add(aa,ecm_field_sub(mm,bb)),inverse_scale);
-#if ECM_MERSENNE_SHARED_TYPE20
-        fourth[j]=ecm_mersenne_local_inverse_scale(cc,inverse_scale);
-#else
-        fourth[j]=ecm_mersenne_local_inverse_scale(ecm_field_add(gg,ecm_field_add(d,d)),inverse_scale);
-#endif
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-    ecm_mersenne_local_transform(first,4,1,outer,low,high,low_bits,low_count,high_count);
     e+=e_offset+row*e_stride; g+=g_offset+row*g_stride;
     h+=h_offset+row*h_stride; f+=f_offset+row*f_stride;
-    for (uint op=0;op<4;++op) {
-        __local ulong *values=op==0 ? first : op==1 ? second : op==2 ? third : fourth;
-        __global ulong *out=op==0 ? e : op==1 ? g : op==2 ? h : f;
-#if ECM_MERSENNE_SHARED_TYPE20
-        __local ulong *kept=op==1 ? first : op==3 ? second : 0;
-        const uint lift=ECM_MERSENNE_LIFT_TYPE20 && op<3 ? op+1 : 0;
-        if (op==3) out=0;
-#else
-        __local ulong *kept=0;
-        const uint lift=0;
-#endif
-        if (points) {
-            out=0;
-            kept=values;
+    const uint count=ECM_MERSENNE_EDWARDS_POINT && !ECM_MERSENNE_WEIGHTED ? rounds : 1;
+    for (uint round=0;round<count;++round) {
+        const bool last=round+1==count;
+#if ECM_MERSENNE_EDWARDS_POINT && !ECM_MERSENNE_WEIGHTED
+        if (round) {
+            for (uint op=0;op<3;++op)
+                ecm_mersenne_pack_local_in_place(fields+op*ECM_MERSENNE_TILE_LEN,digits,digit_bits,exponent,geometry,weights);
         }
-        ecm_mersenne_local_reduce(out,kept,values,sums,scan,geometry,inverse_weights,spans,
-                                 exponent,digit_bits,limbs,tail_bits,x,y,lift);
-    }
-#if ECM_MERSENNE_SHARED_TYPE20
-    // The transformed F uses Z² alone so every transform needs at most
-    // twice the single-product coefficient capacity. Form F in the ring.
-    for (uint i=lane;i<limbs;i+=lanes) {
-        const ulong mask=ecm_mersenne_mask(i==limbs-1 ? tail_bits : 32);
-        sums[i]=points ? second[i]+2*(mask-fourth[i]) : first[i]+2*(mask-second[i]);
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-    ecm_mersenne_local_carry(points?0:f,points?fourth:0,sums,scan,limbs,tail_bits);
 #endif
-#if ECM_MERSENNE_EDWARDS_POINT
-    if (points) {
-        for (uint op=0;op<4;++op)
-            ecm_mersenne_pack_local_in_place(fields+op*ECM_MERSENNE_TILE_LEN,digits,digit_bits,exponent,geometry,weights);
-        ecm_mersenne_local_transform(first,4,0,outer,low,high,low_bits,low_count,high_count);
+        ecm_mersenne_local_transform(first,3,0,outer,0,low,high,low_bits,low_count,high_count);
         for (uint j=lane;j<ECM_MERSENNE_TILE_LEN;j+=lanes) {
-            const ulong ej=first[j],gj=second[j],hj=third[j],fj=fourth[j];
-            first[j]=ecm_mersenne_local_inverse_scale(ecm_field_mul(ej,fj),inverse_scale);
-            second[j]=ecm_mersenne_local_inverse_scale(ecm_field_mul(gj,hj),inverse_scale);
-            third[j]=ecm_mersenne_local_inverse_scale(ecm_field_mul(fj,gj),inverse_scale);
-            if (points==4) fourth[j]=ecm_mersenne_local_inverse_scale(ecm_field_mul(ej,hj),inverse_scale);
+            const ulong a=first[j], b=second[j], c=third[j], mm=bias[j];
+            const ulong aa=ecm_field_mul(a,a), bb=ecm_field_mul(b,b), cc=ecm_field_mul(c,c);
+            const ulong ab=ecm_field_mul(a,b), gg=ecm_field_add(aa,bb);
+            const ulong d=ecm_field_sub(mm,cc);
+            first[j]=ecm_mersenne_local_inverse_scale(ecm_field_add(ab,ab),inverse_scale);
+            second[j]=ecm_mersenne_local_inverse_scale(gg,inverse_scale);
+            third[j]=ecm_mersenne_local_inverse_scale(ecm_field_add(aa,ecm_field_sub(mm,bb)),inverse_scale);
+#if ECM_MERSENNE_SHARED_TYPE20
+            fourth[j]=ecm_mersenne_local_inverse_scale(cc,inverse_scale);
+#else
+            fourth[j]=ecm_mersenne_local_inverse_scale(ecm_field_add(gg,ecm_field_add(d,d)),inverse_scale);
+#endif
         }
         barrier(CLK_LOCAL_MEM_FENCE);
-        ecm_mersenne_local_transform(first,points,1,outer,low,high,low_bits,low_count,high_count);
-        for (uint op=0;op<points;++op) {
-            __local ulong *values=fields+op*ECM_MERSENNE_TILE_LEN;
+        ecm_mersenne_local_transform(first,4,1,outer,inverse_weights,low,high,low_bits,low_count,high_count);
+        for (uint op=0;op<4;++op) {
+            __local ulong *values=op==0 ? first : op==1 ? second : op==2 ? third : fourth;
             __global ulong *out=op==0 ? e : op==1 ? g : op==2 ? h : f;
-            ecm_mersenne_local_reduce(out,0,values,sums,scan,geometry,inverse_weights,spans,
-                                     exponent,digit_bits,limbs,tail_bits,0,0,0);
-        }
-    }
+#if ECM_MERSENNE_SHARED_TYPE20
+            __local ulong *kept=op==1 ? first : op==3 ? second : 0;
+            const uint lift=ECM_MERSENNE_LIFT_TYPE20 && op<3 ? op+1 : 0;
+            if (op==3) out=0;
+#else
+            __local ulong *kept=0;
+            const uint lift=0;
 #endif
+            if (points) {
+                out=0;
+                kept=values;
+            }
+            ecm_mersenne_local_reduce(out,kept,values,sums,scan,geometry,inverse_weights,spans,
+                                     exponent,digit_bits,limbs,tail_bits,x,y,lift);
+        }
+#if ECM_MERSENNE_SHARED_TYPE20
+        // The transformed F uses Z² alone so every transform needs at most
+        // twice the single-product coefficient capacity. Form F in the ring.
+        for (uint i=lane;i<limbs;i+=lanes) {
+            const ulong mask=ecm_mersenne_mask(i==limbs-1 ? tail_bits : 32);
+            sums[i]=points ? second[i]+2*(mask-fourth[i]) : first[i]+2*(mask-second[i]);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        ecm_mersenne_local_carry(points?0:f,points?fourth:0,sums,scan,limbs,tail_bits);
+#endif
+#if ECM_MERSENNE_EDWARDS_POINT
+        if (points) {
+            for (uint op=0;op<4;++op)
+                ecm_mersenne_pack_local_in_place(fields+op*ECM_MERSENNE_TILE_LEN,digits,digit_bits,exponent,geometry,weights);
+            ecm_mersenne_local_transform(first,4,0,outer,0,low,high,low_bits,low_count,high_count);
+            for (uint j=lane;j<ECM_MERSENNE_TILE_LEN;j+=lanes) {
+                const ulong ej=first[j],gj=second[j],hj=third[j],fj=fourth[j];
+                first[j]=ecm_mersenne_local_inverse_scale(ecm_field_mul(ej,fj),inverse_scale);
+                second[j]=ecm_mersenne_local_inverse_scale(ecm_field_mul(gj,hj),inverse_scale);
+                third[j]=ecm_mersenne_local_inverse_scale(ecm_field_mul(fj,gj),inverse_scale);
+                if (points==4) fourth[j]=ecm_mersenne_local_inverse_scale(ecm_field_mul(ej,hj),inverse_scale);
+            }
+            barrier(CLK_LOCAL_MEM_FENCE);
+            ecm_mersenne_local_transform(first,points,1,outer,inverse_weights,low,high,low_bits,low_count,high_count);
+            for (uint op=0;op<points;++op) {
+                __local ulong *values=fields+op*ECM_MERSENNE_TILE_LEN;
+                __global ulong *out=op==0 ? e : op==1 ? g : op==2 ? h : f;
+                ecm_mersenne_local_reduce(last ? out : 0,last ? 0 : values,values,sums,scan,geometry,inverse_weights,spans,
+                                         exponent,digit_bits,limbs,tail_bits,0,0,0);
+            }
+        }
+#endif
+    }
 }
 #endif
 #endif
@@ -754,7 +812,7 @@ __kernel void ecm_mersenne_reduce_short(__global ulong *out, ulong offset, ulong
     if (i<limbs) sums[i]=ecm_mersenne_sum(source+row*length,geometry,weights,exponent,length,
                                          digits,digit_bits,coefficient_bits,i,0,0
 #if ECM_MERSENNE_CRT61
-                                         ,prime+row*length,prime_weights,inverse_gold
+                                         ,prime+row*(length/2),prime_weights,inverse_gold
 #endif
     );
     barrier(CLK_LOCAL_MEM_FENCE);

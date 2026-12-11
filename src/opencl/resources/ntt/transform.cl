@@ -12,9 +12,13 @@
 static inline ulong ecm_ntt_root(__global const ulong *low, __global const ulong *high,
                          ulong exponent, uint inverse, uint low_bits,
                          ulong low_count, ulong high_count) {
+#if ECM_NTT_FULL_ROOTS
+    return low[(ulong)inverse*low_count + exponent];
+#else
     const ulong a = low[(ulong)inverse*low_count + (exponent & (low_count-1))];
     const ulong index = exponent >> low_bits;
     return index ? ecm_field_mul(a,high[(ulong)inverse*high_count + index]) : a;
+#endif
 }
 
 static inline ulong2 ecm_ntt_pair(ulong u, ulong v, ulong w, uint inverse, ulong j) {
@@ -30,7 +34,7 @@ static inline ulong ecm_ntt_imaginary(ulong value, ulong n, uint inverse,
     __global const ulong *low, __global const ulong *high,
     uint low_bits, ulong low_count, ulong high_count) {
 #ifdef ECM_NTT_P
-    const ulong root=ecm_ntt_root(low,high,n/4,inverse,low_bits,low_count,high_count);
+    const ulong root=inverse ? ECM_NTT_INVERSE_QUARTER_TURN : ECM_NTT_QUARTER_TURN;
     return ecm_field_mul(value,root);
 #else
     // For every 2-power root generated from 7, its quarter-turn is 2^48.
@@ -73,39 +77,53 @@ static inline ulong4 ecm_ntt_quad(ulong4 x, ulong j, ulong n, uint inverse,
     return y;
 }
 
-static inline void ecm_ntt_local_planes(__local ulong *values, ulong n, uint planes, uint inverse,
+static inline ulong ecm_ntt_local_result(ulong value,uint decode) {
+#ifdef ECM_NTT_P
+    if (decode) return ecm_field_integer(ecm_field_mul(value,ecm_field_digit(1)));
+#endif
+    return value;
+}
+
+static inline void ecm_ntt_local_planes(__local ulong *values, ulong n, uint planes, uint inverse,uint decode,
                          __global const ulong *low, __global const ulong *high,
                          uint low_bits, ulong low_count, ulong high_count) {
     const ulong lane=get_local_id(0), lanes=get_local_size(0);
     for (uint layers=0; layers<ECM_NTT_TILE_BITS;) {
         const uint pair=ECM_NTT_RADIX4 && layers+1<ECM_NTT_TILE_BITS;
+        const uint radix_bits=pair ? 2 : 1;
+        const uint stride_bits=inverse ? layers : ECM_NTT_TILE_BITS-layers-radix_bits;
+        const ulong stride=(ulong)1<<stride_bits;
+        const ulong root_step=n>>(stride_bits+radix_bits);
+        const uint final=decode && layers+radix_bits==ECM_NTT_TILE_BITS;
         if (pair) {
-            const ulong q=(ulong)1 << (inverse ? layers : ECM_NTT_TILE_BITS-layers-2);
             for (ulong tid=lane; tid<planes*(ECM_NTT_TILE/4); tid+=lanes) {
-                const ulong j=tid & (q-1), i=4*(tid-j)+j;
-                const ulong4 x=(ulong4)(values[i],values[i+q],values[i+2*q],values[i+3*q]);
-                const ulong4 y=ecm_ntt_quad(x,j*(n/(4*q)),n,inverse,low,high,low_bits,low_count,high_count);
-                values[i]=y.x; values[i+q]=y.y; values[i+2*q]=y.z; values[i+3*q]=y.w;
+                const ulong j=tid & (stride-1), i=4*(tid-j)+j;
+                const ulong4 x=(ulong4)(values[i],values[i+stride],values[i+2*stride],values[i+3*stride]);
+                const ulong4 y=ecm_ntt_quad(x,j*root_step,n,inverse,low,high,low_bits,low_count,high_count);
+                values[i]=ecm_ntt_local_result(y.x,final);
+                values[i+stride]=ecm_ntt_local_result(y.y,final);
+                values[i+2*stride]=ecm_ntt_local_result(y.z,final);
+                values[i+3*stride]=ecm_ntt_local_result(y.w,final);
             }
         } else {
-            const ulong span_half=(ulong)1 << (inverse ? layers : ECM_NTT_TILE_BITS-layers-1);
             for (ulong tid=lane; tid<planes*(ECM_NTT_TILE/2); tid+=lanes) {
-                const ulong j=tid & (span_half-1), i=2*(tid-j)+j;
-                const ulong w=j ? ecm_ntt_root(low,high,j*(n/(2*span_half)),inverse,
+                const ulong j=tid & (stride-1), i=2*(tid-j)+j;
+                const ulong w=j ? ecm_ntt_root(low,high,j*root_step,inverse,
                                                low_bits,low_count,high_count) : 0;
-                const ulong2 y=ecm_ntt_pair(values[i],values[i+span_half],w,inverse,j);
-                values[i]=y.x; values[i+span_half]=y.y;
+                const ulong2 y=ecm_ntt_pair(values[i],values[i+stride],w,inverse,j);
+                values[i]=ecm_ntt_local_result(y.x,final);
+                values[i+stride]=ecm_ntt_local_result(y.y,final);
             }
         }
         barrier(CLK_LOCAL_MEM_FENCE);
-        layers+=pair ? 2 : 1;
+        layers+=radix_bits;
     }
 }
 
 static inline void ecm_ntt_local(__local ulong *values, ulong n, uint inverse,
                          __global const ulong *low, __global const ulong *high,
                          uint low_bits, ulong low_count, ulong high_count) {
-    ecm_ntt_local_planes(values,n,1,inverse,low,high,low_bits,low_count,high_count);
+    ecm_ntt_local_planes(values,n,1,inverse,0,low,high,low_bits,low_count,high_count);
 }
 
 #ifndef ECM_NTT_HELPERS_ONLY

@@ -546,10 +546,12 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     if (tiled) {
                         points->submit_slice(cursor, stop - cursor);
                         cursor = stop;
+                    } else if (window) {
+                        points->edwards(digits, cursor, stop - cursor);
+                        cursor = stop;
                     } else {
                         while (cursor < stop) {
-                            if (window) points->edwards(digits[cursor]);
-                            else points->ladder(mpz_tstbit(scalar.v, binary_count - cursor - 1));
+                            points->ladder(mpz_tstbit(scalar.v, binary_count - cursor - 1));
                             ++cursor;
                         }
                     }

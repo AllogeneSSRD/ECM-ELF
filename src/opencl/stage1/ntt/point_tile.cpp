@@ -4,7 +4,6 @@
 #include "opencl/ntt/field.h"
 #include "opencl/ntt/native.h"
 
-#include <CL/cl_ext.h>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -30,12 +29,6 @@ std::string read(const std::filesystem::path& path) {
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
-bool warp32(cl_device_id device) {
-    cl_uint major = 0, width = 0;
-    return clGetDeviceInfo(device, CL_DEVICE_COMPUTE_CAPABILITY_MAJOR_NV, sizeof(major), &major, nullptr) == CL_SUCCESS &&
-           clGetDeviceInfo(device, CL_DEVICE_WARP_SIZE_NV, sizeof(width), &width, nullptr) == CL_SUCCESS &&
-           major >= 7 && width == 32;
-}
 } // namespace
 
 struct PointTile::State {
@@ -82,7 +75,7 @@ std::unique_ptr<PointTile> PointTile::create(Runtime& runtime, const MersennePla
         " -DECM_POINT_COEFFICIENT_BITS=" + std::to_string(std::min(64u, shape.coefficient_bits + 2 * unsigned(fuse_double))) +
         " -DECM_NTT_SPLIT_MUL=" + std::to_string(options.transform.split_multiply) +
         " -DECM_NTT_RADIX4=" + std::to_string(options.transform.radix4) +
-        TransformField(shape.type).build_options();
+        TransformField(shape.type).build_options(shape.length / shape.radix);
     const auto make = [&](const std::string& text, const std::string& definitions, const char* kernel) {
         cl_int error = 0;
         const auto program = NativeAccess::program(runtime, text, flags + definitions);
@@ -92,7 +85,7 @@ std::unique_ptr<PointTile> PointTile::create(Runtime& runtime, const MersennePla
         return result;
     };
     const auto device = NativeAccess::device(runtime);
-    if (shape.type == 1 && shape.length == 32 && warp32(device)) {
+    if (shape.type == 1 && shape.length == 32 && NativeAccess::supports_warp32(runtime)) {
         try {
             auto warp_source = source + "\n#line 1 \"point_warp.clh\"\n" + read(root / "point_warp.clh");
             if (montgomery)
@@ -110,7 +103,9 @@ std::unique_ptr<PointTile> PointTile::create(Runtime& runtime, const MersennePla
     if (!state->kernel) {
         if (montgomery)
             source += "\n#line 1 \"point_tile_mont.clh\"\n" + read(root / "point_tile_mont.clh");
-        state->kernel = make(source, montgomery ? " -DECM_POINT_MONTGOMERY=1" : "",
+        const bool scaled = !montgomery && state->tables.scaled_inverse_weights.words();
+        state->kernel = make(source, montgomery ? " -DECM_POINT_MONTGOMERY=1" :
+            scaled ? " -DECM_POINT_SCALED_INVERSE=1" : "",
                              montgomery ? "ecm_montgomery_tile" : "ecm_edwards_tile");
     }
     size_t max_group = 0;
@@ -121,8 +116,10 @@ std::unique_ptr<PointTile> PointTile::create(Runtime& runtime, const MersennePla
                                     sizeof(local), &local, nullptr), "Stage1 point tile local memory");
     if (state->group > max_group || local > runtime.device().local_bytes) return {};
     const auto transform = state->tables.transform;
+    const auto& inverse = !montgomery && !state->warp && state->tables.scaled_inverse_weights.words()
+        ? state->tables.scaled_inverse_weights : state->tables.inverse_weights;
     bind(state->kernel, 6, NativeAccess::memory(state->tables.weights),
-         NativeAccess::memory(state->tables.inverse_weights),
+         NativeAccess::memory(inverse),
          NativeAccess::memory(shape.radix == 3 ? state->tables.outer_roots : state->tables.weights));
     NativeAccess::bind_roots(*transform, state->kernel, 9);
     bind(state->kernel, 14, NativeAccess::inverse_scale(*transform));

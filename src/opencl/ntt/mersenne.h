@@ -53,7 +53,7 @@ struct MersenneProduct {
 
 struct MersenneTileTables {
     const Plan *transform=nullptr;
-    Buffer geometry, weights, inverse_weights, outer_roots;
+    Buffer geometry, weights, inverse_weights, scaled_inverse_weights, outer_roots;
 };
 
 struct MersenneState;
@@ -73,7 +73,7 @@ public:
 class MersennePlan {
     std::shared_ptr<MersenneState> state_;
     bool edwards_execute(const std::array<MersenneView,4>&,const std::array<MersenneView,3>&,
-                         std::size_t batch,unsigned point_outputs);
+                         std::size_t batch,unsigned point_outputs,unsigned rounds);
 public:
     MersennePlan(Runtime &, const MersenneOptions &);
     const MersenneShape &shape() const;
@@ -93,6 +93,7 @@ public:
     MersennePrepared prepare(MersenneView source, std::size_t batch);
     bool fuses_product() const;
     bool fuses_edwards() const;
+    bool groups_edwards_doubling() const;
     bool lifts_edwards() const;
     MersenneTileTables tile_tables() const;
     // Output order is E=2XY, G=X²+Y², H=X²-Y² and F=X²+Y²-2Z².
@@ -100,7 +101,7 @@ public:
                         const std::array<MersenneView,3> &xyz,std::size_t batch);
     // Output complete doubled X/Y/Z and optionally the mixed-add T coordinate.
     bool edwards_point_double(const std::array<MersenneView,4> &out,
-                              const std::array<MersenneView,3> &xyz,std::size_t batch,bool need_t);
+                              const std::array<MersenneView,3> &xyz,std::size_t batch,bool need_t,unsigned rounds=1);
 };
 
 } // namespace ecm_opencl::ntt

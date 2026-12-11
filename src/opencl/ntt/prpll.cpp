@@ -227,7 +227,6 @@ struct PrpllEdwardsScratch {
     std::shared_ptr<PrpllState> owner;
     std::shared_ptr<void> allocation;
     NativePrpllEdwardsScratchHandle scratch;
-    bool batch_middle = false;
 };
 
 namespace {
@@ -358,7 +357,6 @@ std::shared_ptr<PrpllEdwardsScratch> PrpllPlan::prepare_edwards_products() {
         try {
             auto work = std::make_shared<PrpllEdwardsScratch>();
             work->owner = state_;
-            work->batch_middle = batch_middle;
             work->allocation = reserve_spectral_payload(*state_, native_prpll_edwards_product_count *
                                                                     (batch_middle ? 2 : 1));
             work->scratch = native_prpll_prepare_edwards_products(vendor, batch_middle);
@@ -373,7 +371,7 @@ std::shared_ptr<PrpllEdwardsScratch> PrpllPlan::prepare_edwards_products() {
 }
 
 bool PrpllPlan::batches_edwards_middle(const PrpllEdwardsScratch& work) {
-    return work.batch_middle;
+    return native_prpll_uses_batched_middle(*work.scratch);
 }
 
 bool PrpllPlan::batches_edwards_width(const PrpllEdwardsScratch& work) {

@@ -40,7 +40,7 @@ static inline ulong ecm_gl_mul(ulong a, ulong b) {
 #ifdef ECM_NTT_P
 static inline uint ecm_crt_add(uint a, uint b, uint p) {
     const uint sum = a+b;
-    return sum < a || sum >= p ? sum-p : sum;
+    return (p >= 0x80000000u && sum < a) || sum >= p ? sum-p : sum;
 }
 static inline uint ecm_crt_sub(uint a, uint b, uint p) {
     return a-b+(a<b?p:0u);

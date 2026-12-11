@@ -69,6 +69,7 @@ void native_prpll_decode_words(NativePrpll&, NativePrpllWords& a);
 bool native_prpll_supports_edwards_double(const NativePrpll&);
 bool native_prpll_supports_edwards_products(const NativePrpll&);
 bool native_prpll_supports_batched_middle(const NativePrpll&);
+bool native_prpll_uses_batched_middle(const NativePrpllEdwardsScratch&);
 bool native_prpll_uses_batched_width(const NativePrpllEdwardsScratch&);
 bool native_prpll_uses_batched_tail(const NativePrpllEdwardsScratch&);
 bool native_prpll_uses_batched_carry(const NativePrpllEdwardsScratch&);

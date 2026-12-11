@@ -70,7 +70,8 @@ def check(executable, root, device):
 
     queue = root / "worktodo.txt"
     p = 127
-    run("pm1_tune", ("-tune", f"pm1,exp={p},batch=1-2,time=0.01,repeat=1:1", str(b1)))
+    log = run("pm1_tune", ("-tune", f"pm1,exp={p},batch=1-2,time=0.01,repeat=1:1", str(b1)))
+    assert any("batch=1 " in line and "timing=device" in line for line in log.splitlines()), log
     for bound in (b1, b1 + 1):
         queue.write_text(f"Pminus1=1,2,{p},-1,{bound},0\n", encoding="utf-8")
         log = run(f"pm1_{bound}")
@@ -79,7 +80,17 @@ def check(executable, root, device):
             assert "P-1 Stage1 extend" in log, log
         endpoint = root / "pm1" / f"M{p}-B1-{bound}"
         assert saved_residue(endpoint, p, bound) == pow(3, 2*p*math.lcm(*range(1, bound+1)), 2**p-1)
-    print(f"PASS OpenCL ECM tune reuse, resident Montgomery, fused Edwards CRT13 and P-1 on device {device}")
+
+    for p, length in ((4093, 128), (5003, 768), (524287, 16384)):
+        crt_pm1 = root / f"pm1-crt-{length}.toml"
+        crt_pm1.write_text(config.read_text(encoding="utf-8").replace(
+            "ntt_type_pm1 = 1\n", f"ntt_type_pm1 = 12\nntt_length = {length}\n"), encoding="utf-8")
+        queue.write_text(f"Pminus1=1,2,{p},-1,{b1},0\n", encoding="utf-8")
+        log = run(f"pm1_crt_{length}", settings=crt_pm1)
+        assert f"backend=opencl type=12 length={length} " in log and "P-1 verified" in log, log
+        endpoint = root / "pm1" / f"M{p}-B1-{b1}"
+        assert saved_residue(endpoint, p, b1) == pow(3, 2*p*math.lcm(*range(1, b1+1)), 2**p-1)
+    print(f"PASS OpenCL ECM tune reuse, resident Montgomery, fused Edwards CRT13 and P-1 (including CRT12) on device {device}")
 
 
 if __name__ == "__main__":

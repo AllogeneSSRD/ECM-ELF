@@ -596,6 +596,33 @@ void NttPoints::edwards_doubling(unsigned in, unsigned out, unsigned first, bool
     }
 }
 
+void NttPoints::edwards(const std::vector<int16_t>& columns, unsigned first, unsigned count) {
+    if (first > columns.size() || count > columns.size() - first)
+        throw std::out_of_range("OpenCL NTT NAF slice exceeds the scalar");
+    auto current = columns.begin() + first;
+    const auto last = current + count;
+    if (chain_ != NttChain::EdwardsNaf2XY || !field_.groups_edwards_doubling()) {
+        for (; current != last; ++current) edwards(*current);
+        return;
+    }
+    while (current != last) {
+        const auto nonzero = std::find_if(current, last, [](int digit) { return digit != 0; });
+        const auto zeros = unsigned(nonzero - current);
+        if (zeros) {
+            const unsigned alternate = bank_ ? 0 : input_slots();
+            if (zeros > 1 && field_.edwards_point_double(
+                    {view(alternate), view(alternate + 1), view(alternate + 2), view(alternate)},
+                    {view(bank_), view(bank_ + 1), view(bank_ + 2)}, batch_, false, zeros)) {
+                bank_ = alternate;
+            } else {
+                for (unsigned i = 0; i < zeros; ++i) edwards(0);
+            }
+        }
+        current = nonzero;
+        if (current != last) edwards(*current++);
+    }
+}
+
 void NttPoints::edwards(int digit) {
     if (chain_ == NttChain::Ladder)
         throw std::logic_error("OpenCL NTT NAF requires Edwards coordinates");

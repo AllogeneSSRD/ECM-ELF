@@ -6,6 +6,8 @@
 
 namespace ecm_opencl::ntt {
 
+inline constexpr unsigned ntt_root_low_bits = 12;
+
 inline Word product_high(Word a, Word b) {
     const Word a0 = std::uint32_t(a), a1 = a >> 32;
     const Word b0 = std::uint32_t(b), b1 = b >> 32;
@@ -86,12 +88,16 @@ struct TransformField {
     Word encode(Word a) const {
         return p ? pair(unsigned((Word(low(a)) << 32) % p),unsigned((Word(high(a)) << 32) % q)) : a;
     }
-    std::string build_options() const {
-        if (!p) return {};
-        return " -DECM_NTT_P=" + std::to_string(p) + "u -DECM_NTT_Q=" + std::to_string(q) +
+    std::string build_options(Word length) const {
+        const std::string roots = length <= (Word(2) << ntt_root_low_bits) ? " -DECM_NTT_FULL_ROOTS=1" : "";
+        if (!p) return roots;
+        const auto quarter_turn = root(4);
+        return roots + " -DECM_NTT_P=" + std::to_string(p) + "u -DECM_NTT_Q=" + std::to_string(q) +
             "u -DECM_NTT_PINV=" + std::to_string(modular_inverse32(p)) +
             "u -DECM_NTT_QINV=" + std::to_string(modular_inverse32(q)) +
-            "u -DECM_NTT_CRT_INV=" +
+            "u -DECM_NTT_QUARTER_TURN=" + std::to_string(encode(quarter_turn)) + "UL" +
+            " -DECM_NTT_INVERSE_QUARTER_TURN=" + std::to_string(encode(inverse(quarter_turn))) + "UL" +
+            " -DECM_NTT_CRT_INV=" +
             std::to_string((Word(modular_power(p,q-2,q)) << 32) % q) + "u";
     }
 };

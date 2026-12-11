@@ -155,8 +155,9 @@ struct PrpllEdwardsPoint::State {
     }
 
     void products(bool extended) {
-        if (product_scratch) {
-            plan.edwards_products(*product_scratch, {&words(X), &words(Y), &words(Z), extended ? &words(T) : nullptr},
+        auto* scratch = product_scratch ? product_scratch.get() : extended ? nullptr : double_scratch.get();
+        if (scratch) {
+            plan.edwards_products(*scratch, {&words(X), &words(Y), &words(Z), extended ? &words(T) : nullptr},
                                    {&words(E), &words(F), &words(G), &words(H)});
             return;
         }
@@ -273,18 +274,22 @@ void PrpllEdwardsPoint::submit(unsigned first, unsigned count) {
 }
 
 bool PrpllEdwardsPoint::fuses_doubling() const { return bool(state_->double_scratch); }
-bool PrpllEdwardsPoint::reuses_edwards_products() const { return bool(state_->product_scratch); }
+bool PrpllEdwardsPoint::reuses_edwards_products() const { return state_->product_scratch || state_->double_scratch; }
 bool PrpllEdwardsPoint::batches_middle() const {
-    return state_->product_scratch && PrpllPlan::batches_edwards_middle(*state_->product_scratch);
+    const auto& work = state_->product_scratch ? state_->product_scratch : state_->double_scratch;
+    return work && PrpllPlan::batches_edwards_middle(*work);
 }
 bool PrpllEdwardsPoint::batches_width() const {
-    return state_->product_scratch && PrpllPlan::batches_edwards_width(*state_->product_scratch);
+    const auto& work = state_->product_scratch ? state_->product_scratch : state_->double_scratch;
+    return work && PrpllPlan::batches_edwards_width(*work);
 }
 bool PrpllEdwardsPoint::batches_tail() const {
-    return state_->product_scratch && PrpllPlan::batches_edwards_tail(*state_->product_scratch);
+    const auto& work = state_->product_scratch ? state_->product_scratch : state_->double_scratch;
+    return work && PrpllPlan::batches_edwards_tail(*work);
 }
 bool PrpllEdwardsPoint::batches_carry() const {
-    return state_->product_scratch && PrpllPlan::batches_edwards_carry(*state_->product_scratch);
+    const auto& work = state_->product_scratch ? state_->product_scratch : state_->double_scratch;
+    return work && PrpllPlan::batches_edwards_carry(*work);
 }
 
 } // namespace ecm_opencl_stage1

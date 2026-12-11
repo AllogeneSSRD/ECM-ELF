@@ -190,6 +190,12 @@ std::string sample_key(const std::string& device, const Work& work, const Mersen
         key << '_' << std::hex << identity_hash(plan.prpll_fft + '\n' + plan.prpll_uses);
     if (plan.type == 74 && plan.point_tile && plan.batch == 1 && work.chain == NttChain::EdwardsNaf2XY)
         key << "_7"; // Resident Type 74 plans can batch transforms, tail operations and carry.
+    if (plan.type == 71 && plan.prpll_edwards_double_group)
+        key << "_5"; // Fused doubling and subsequent addition share batched spectra.
+    if (work.chain == NttChain::Pm1 && plan.batch == 1)
+        key << "_1"; // Explicit single-task P-1 samples use device markers.
+    if (plan.type == 12)
+        key << "_2"; // Packed M61 transforms have half the original width.
     return key.str();
 }
 
@@ -279,10 +285,18 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
     const auto log = stage1_ntt_length_log(shape.length / shape.radix);
     auto& transform = option.transform;
     const bool crt = edwards_crt_modulus(type) != 0;
+    const bool nvidia = runtime.device().vendor.find("NVIDIA") != std::string::npos;
     const bool short_mixed = type == 1 && shape.radix == 5 &&
         Word(2) * shape.length * sizeof(Word) + 256 * sizeof(cl_uint) <= runtime.device().local_bytes;
-    const unsigned preferred_tile = base.profile == 1 ? 12 : base.profile == 2 ? 8 :
-        short_mixed ? log : crt ? 11 : log >= 10 ? 10 : 8;
+    const bool short_linear = type == 0 && shape.length <= 512 &&
+        Word(2) * shape.length * sizeof(Word) + 256 * sizeof(cl_uint) <= runtime.device().local_bytes;
+    unsigned preferred_tile = base.profile == 1 ? 12 : base.profile == 2 ? 8 :
+        (short_mixed || short_linear) ? log : crt ? 11 : log >= 10 ? 10 : 8;
+    if (type == 12 && nvidia && !base.profile && shape.radix == 1) {
+        // Use the measured Goldilocks and packed M61 tile pair at these widths.
+        const unsigned measured_tile = log == 14 ? 12 : log == 17 ? 11 : preferred_tile;
+        if ((Word(8) << measured_tile) <= runtime.device().local_bytes) preferred_tile = measured_tile;
+    }
     transform.tile_bits = base.tile ? base.tile : std::min(log, preferred_tile);
     if (short_mixed && transform.tile_bits == log &&
         base.mixed_layout == Stage1NttOptions::MixedLayout::Automatic)
@@ -290,9 +304,15 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
     if (transform.tile_bits > log || (Word(8) << transform.tile_bits) > runtime.device().local_bytes)
         return {};
     const auto max_group = std::min<std::size_t>(256, runtime.device().max_work_group);
-    transform.work_group = std::min<std::size_t>(crt && shape.length >= 512 ? 256 : 128, max_group);
+    const bool wide_pfa_tile = nvidia && short_mixed && shape.length == 2560 && transform.tile_bits == log;
+    transform.work_group = std::min<std::size_t>(
+        (crt && shape.length >= 512) || wide_pfa_tile ? 256 : 128, max_group);
     while (transform.work_group & (transform.work_group - 1)) --transform.work_group;
-    transform.work_group = std::min(transform.work_group, (std::max)(std::size_t(32), std::size_t(1) << (transform.tile_bits - 1)));
+    // The resident 192-point CRT kernel distributes its three radix-2
+    // planes across four NVIDIA warps. Larger shapes keep their usual limit.
+    const std::size_t group_floor = nvidia && crt && shape.length == 192 ? 128 : 32;
+    transform.work_group = std::min(transform.work_group,
+        std::max(group_floor, std::size_t(1) << (transform.tile_bits - 1)));
     transform.radix4 = base.outer_max != 1;
     // The complete doubling keeps five spectra in local memory. For the
     // larger shapes, start with the four-output layer and tune the full point too.
@@ -307,14 +327,18 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
     }
     if (!prpll.empty()) {
         std::vector<MersenneOptions> out;
-        const bool nvidia = runtime.device().vendor.find("NVIDIA") != std::string::npos;
+        const bool grouped_double = type == 71 && batch == 1 && work.chain == NttChain::EdwardsNaf2XY;
         for (const auto& recipe : prpll) {
             option.length = recipe.length;
             option.digit_bits = recipe.digit_bits;
             option.prpll_fft = recipe.prpll_fft;
+            if (!layouts) {
+                if (grouped_double && nvidia) option.prpll_edwards_double_group = 8;
+                out.push_back(option);
+                break;
+            }
             out.push_back(option);
-            if (!layouts) break;
-            if (type == 71 && batch == 1 && work.chain == NttChain::EdwardsNaf2XY) {
+            if (grouped_double) {
                 for (unsigned group : {4u, 8u}) {
                     auto fused = option;
                     fused.prpll_edwards_double_group = group;
@@ -356,6 +380,22 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
     }
     std::vector<MersenneOptions> out{option};
     if (!layouts || base.opencl_layout) return out;
+    if (short_linear && transform.tile_bits == log && !base.bpw && option.fused_edwards &&
+        work.chain == NttChain::EdwardsNaf2XY &&
+        Word(5) * shape.length * sizeof(Word) + transform.work_group * sizeof(cl_uint) <=
+            runtime.device().local_bytes) {
+        // Keep the same transform length while reserving coefficient headroom
+        // for the four-output frequency-domain doubling.
+        const unsigned max_digits = (shape.length - 1) / 2;
+        const unsigned digits_bits = std::max(24u, (work.exponent + max_digits - 1) / max_digits);
+        if (digits_bits < shape.digit_bits) {
+            auto narrower = option;
+            narrower.length = shape.length;
+            narrower.digit_bits = digits_bits;
+            if (mersenne_shape(narrower).coefficient_bound <= (modulus - 1) / 4)
+                out.push_back(std::move(narrower));
+        }
+    }
     std::set<std::tuple<unsigned, std::size_t, bool, bool>> seen{
         {transform.tile_bits, transform.work_group, false, transform.radix4}};
     auto add = [&](unsigned tile, std::size_t group, bool split, bool radix4) {
@@ -369,10 +409,15 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
         out.push_back(candidate);
     };
     add(transform.tile_bits, 64, false, transform.radix4);
+    add(transform.tile_bits, 128, false, transform.radix4);
+    if (crt && shape.radix == 3 && shape.length <= 384)
+        add(transform.tile_bits, 32, false, transform.radix4);
     add(transform.tile_bits, 256, false, transform.radix4);
     add(transform.tile_bits, transform.work_group, true, transform.radix4);
     add(transform.tile_bits, transform.work_group, false, false);
     if (!base.tile && !base.profile) {
+        if (type == 12)
+            for (const unsigned tile : {9, 11}) add(tile, transform.work_group, false, transform.radix4);
         for (const unsigned tile : {6, 8, 10, 12}) add(tile, transform.work_group, false, transform.radix4);
         if (short_mixed) add(log, transform.work_group, false, transform.radix4);
     }
@@ -553,6 +598,14 @@ Sample time_steps(size_t batch, unsigned repeats, unsigned group_ms, const std::
             unsigned(blocks), seconds * 1000, queue != nullptr};
 }
 
+cl_command_queue profiling_queue(Runtime& runtime) {
+    const auto queue = NativeAccess::queue(runtime);
+    cl_command_queue_properties properties = 0;
+    if (clGetCommandQueueInfo(queue, CL_QUEUE_PROPERTIES, sizeof(properties), &properties, nullptr) != CL_SUCCESS)
+        throw std::runtime_error("cannot query OpenCL tune queue properties");
+    return properties & CL_QUEUE_PROFILING_ENABLE ? queue : nullptr;
+}
+
 Sample measure(Runtime& runtime, const MersenneOptions& option, const Work& work,
                const std::vector<int16_t>& columns, unsigned repeats, unsigned group_ms, int power_window) {
     if (work.chain == NttChain::Pm1) {
@@ -592,7 +645,8 @@ Sample measure(Runtime& runtime, const MersenneOptions& option, const Work& work
         };
         if (owned() > runtime.memory().budget_bytes)
             throw std::runtime_error("OpenCL P-1 cached powers exceed the device budget");
-        return time_steps(option.batch, repeats, group_ms, columns, nullptr,
+        const auto queue = lanes.size() == 1 ? profiling_queue(runtime) : nullptr;
+        return time_steps(option.batch, repeats, group_ms, columns, queue,
             [&](size_t n) {
                 for (size_t i = 0; i < n;) {
                     const unsigned width = unsigned(std::min(n - i, size_t(window)));
@@ -628,21 +682,16 @@ Sample measure(Runtime& runtime, const MersenneOptions& option, const Work& work
     if (option.type == 74 && option.point_tile && option.batch == 1 && work.chain == NttChain::EdwardsNaf2XY &&
         !points.uses_prpll_point())
         throw std::invalid_argument("OpenCL PRPLL resident coordinates are unavailable for this plan");
-    cl_command_queue queue = NativeAccess::queue(runtime);
-    cl_command_queue_properties properties = 0;
-    if (clGetCommandQueueInfo(queue, CL_QUEUE_PROPERTIES, sizeof(properties), &properties, nullptr) != CL_SUCCESS)
-        throw std::runtime_error("cannot query OpenCL tune queue properties");
-    if (!(properties & CL_QUEUE_PROFILING_ENABLE)) queue = nullptr;
-    return time_steps(option.batch, repeats, group_ms, columns, queue, [&](size_t n) {
+    return time_steps(option.batch, repeats, group_ms, columns, profiling_queue(runtime), [&](size_t n) {
         for (size_t i = 0; i < n;) {
             const auto cursor = i % columns.size();
-            if (tiled) {
+            if (tiled || work.chain != NttChain::Ladder) {
                 const auto slice = std::min({n - i, columns.size() - cursor, size_t(64)});
-                points.submit_slice(unsigned(cursor), unsigned(slice));
+                if (tiled) points.submit_slice(unsigned(cursor), unsigned(slice));
+                else points.edwards(columns, unsigned(cursor), unsigned(slice));
                 i += slice;
             } else {
-                if (work.chain == NttChain::Ladder) points.ladder(columns[cursor] != 0);
-                else points.edwards(columns[cursor]);
+                points.ladder(columns[cursor] != 0);
                 ++i;
             }
         }

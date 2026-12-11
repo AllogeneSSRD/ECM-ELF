@@ -7,9 +7,11 @@
 .\ecm.exe stage1 --gpu-backend opencl -d 0 -tune "pm1,exp=400381,batch=1-4,time=0.25,repeat=1:3" 500
 ```
 
-OpenCL 调优使用生产的设备端模乘和曲线迭代。Edwards 按 B1 从最高位向最低位抽取 NAF 列。PRPLL 与 CUDA 共用按加点密度选取代表块的规则，以及相同的校准点和初始坐标。每个候选先完整运行一块以预热驱动和内核，之后用探测组确定每个计时组需重放的完整块数。每组从恢复后的状态开始，计时覆盖设备主循环，包括等待后续内核提交的间隔。初始化、字典上传、预热、状态恢复和结果检查在计时区间外。显式 ECM tune 用同一条 OpenCL 队列上的两个设备标记计时。生产启动时的短调优与跨独立队列的 P−1 批量使用主机时钟计至设备完成。 [测量和候选生成](../../src/opencl/stage1/ntt/tune.cpp) · [共享 NAF 采样](../../src/common/stage1/ntt/naf_tune.h)
+OpenCL 调优使用生产的设备端模乘和曲线迭代。Edwards 按 B1 从最高位向最低位抽取 NAF 列。PRPLL 与 CUDA 共用按加点密度选取代表块的规则，以及相同的校准点和初始坐标。每个候选先完整运行一块以预热驱动和内核，之后用探测组确定每个计时组需重放的完整块数。每组从恢复后的状态开始，计时覆盖设备主循环，包括等待后续内核提交的间隔。初始化、字典上传、预热、状态恢复和结果检查在计时区间外。显式 ECM 调优和单任务 P−1 调优用同一条 OpenCL 队列上的两个设备标记计时。生产启动时的短调优与跨独立队列的 P−1 批量使用主机时钟计至设备完成。 [测量和候选生成](../../src/opencl/stage1/ntt/tune.cpp) · [共享 NAF 采样](../../src/common/stage1/ntt/naf_tune.h)
 
-候选包括变换类型、长度、tile、工作组、radix-4、Goldilocks 乘法、打包与进位、宽乘积成组提交、常驻点内核、Edwards 倍点融合和 radix-5 布局。PRPLL 比较合法的 FFT 配方。类型 71 和 74 的单曲线 2XY Edwards 都比较规范坐标与原生字常驻。类型 71 另测频域倍点。类型 74 原生路径为每个已验证切片保留设备备份，复用倍点中 X、Y 的前向频谱，并按配方批量提交不同坐标的 FFT、尾端运算和进位。`--ntt-diagnostics` 中的 `ntt_prpll_batch_middle`、`ntt_prpll_batch_width`、`ntt_prpll_batch_tail`、`ntt_prpll_batch_carry` 分别报告实际启用的阶段。有些配方只启用其中一部分，例如 PFA FFT 的尾端仍逐坐标提交。规范坐标候选也适用于原生布局或暂存显存不足的任务。 [生产点路径](../../src/opencl/stage1/ntt/point.cpp) · [原生 PRPLL 点运算](../../src/opencl/stage1/ntt/point_prpll.cpp)
+候选包括变换类型、长度、tile、工作组、radix-4、Goldilocks 乘法、打包与进位、宽乘积成组提交、常驻点内核、Edwards 倍点融合和 radix-5 布局。Type 0 的短变换优先尝试完整 tile，调优可在固定长度下尝试较窄的 digit 来保留频域倍点的系数余量。PRPLL 比较合法的 FFT 配方。类型 71 和 74 的单曲线 2XY Edwards 都比较规范坐标与原生字常驻。类型 71 的频域倍点可批量变换独立坐标，并在随后的加点中复用频谱暂存区。类型 74 原生路径为每个已验证切片保留设备备份，复用倍点中 X、Y 的前向频谱，并按配方批量提交不同坐标的 FFT、尾端运算和进位。`--ntt-diagnostics` 中的 `ntt_prpll_batch_middle`、`ntt_prpll_batch_width`、`ntt_prpll_batch_tail`、`ntt_prpll_batch_carry` 分别报告实际启用的阶段。有些配方只启用其中一部分，例如 PFA FFT 的尾端仍逐坐标提交。规范坐标候选也适用于原生布局或暂存显存不足的任务。 [生产点路径](../../src/opencl/stage1/ntt/point.cpp) · [原生 PRPLL 点运算](../../src/opencl/stage1/ntt/point_prpll.cpp)
+
+P−1 Type 12 的 M61 将奇偶系数打包为半长变换。自动调优包含 9 层和 11 层 tile。在 NVIDIA 上，自动配置对单平面 16384 和 131072 点分别优先采用 12 层和 11 层 tile，所选尺寸受设备本地内存限制。 [Type 12 固定形状测量](../performance/STAGE1.md#p1-type-12-热态平方)
 
 `[shared] tune_file` 保存 `[opencl.stage1]`，记录设备驱动和内核身份、精确指数、B1、执行链、窗口、批量及计划。生产按这些条件和当前内存预算复用记录，`--ntt-diagnostics` 可查看命中的计划。没有缓存时，ECM 可在生产启动前测量合法算术类型。设 `[stage2] tune_runtime_enabled = false` 保留只读复用。P−1 缺少适用样本时逐条运行。OpenCL 的数据可与同一文件中的 CUDA 和 CPU 调优共存。 [持久化及生产选型](../../src/opencl/stage1/ntt/tune.cpp)
 

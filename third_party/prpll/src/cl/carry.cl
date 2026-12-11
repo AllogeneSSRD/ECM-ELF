@@ -6,6 +6,16 @@
 #include "carryutil.cl"
 #include "weight.cl"
 
+#if ECM_EDWARDS_BATCH_CARRY
+#define ECM_EDWARDS_CARRY_ARGS , P(Word2) out1, CP(T2) in1, P(CarryABM) carry1, P(Word2) out2, CP(T2) in2, P(CarryABM) carry2, P(Word2) out3, CP(T2) in3, P(CarryABM) carry3
+#define ECM_EDWARDS_CARRY_PICK() \
+  ECM_EDWARDS_PICK_PAIRS(); \
+  if (batch) carryOut = batch == 1 ? carry1 : batch == 2 ? carry2 : carry3
+#else
+#define ECM_EDWARDS_CARRY_ARGS
+#define ECM_EDWARDS_CARRY_PICK()
+#endif
+
 // Number of workgroups this kernel is launched with: it is enqueued with hN / CARRY_LEN work-items
 // and a workgroup of G_W, so hN / (CARRY_LEN * G_W) = BIG_HEIGHT * NW / CARRY_LEN.  updateStats needs
 // this exact count -- passing BIG_HEIGHT is only correct when NW == CARRY_LEN, which fails for WIDTH=256
@@ -567,7 +577,9 @@ KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, Big
 
 #elif FFT_TYPE == FFT3161
 
-KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, P(uint) bufROE) {
+KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, P(uint) bufROE
+                   ECM_EDWARDS_CARRY_ARGS) {
+  ECM_EDWARDS_CARRY_PICK();
   u32 g  = get_group_id(0);
   u32 me = get_local_id(0);
   u32 gx = g % NW;
@@ -666,17 +678,9 @@ KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, P(u
 
 #elif FFT_TYPE == FFT323161
 
-#if ECM_EDWARDS_BATCH_CARRY
-#define ECM_EDWARDS_CARRY_ARGS , P(Word2) out1, CP(T2) in1, P(CarryABM) carry1, P(Word2) out2, CP(T2) in2, P(CarryABM) carry2, P(Word2) out3, CP(T2) in3, P(CarryABM) carry3
-#else
-#define ECM_EDWARDS_CARRY_ARGS
-#endif
 KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, BigTabFP32 THREAD_WEIGHTS, P(uint) bufROE
                    ECM_EDWARDS_CARRY_ARGS) {
-#if ECM_EDWARDS_BATCH_CARRY
-  ECM_EDWARDS_PICK_PAIRS();
-  if (batch) carryOut = batch == 1 ? carry1 : batch == 2 ? carry2 : carry3;
-#endif
+  ECM_EDWARDS_CARRY_PICK();
   u32 g  = get_group_id(0);
   u32 me = get_local_id(0);
   u32 gx = g % NW;

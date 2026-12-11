@@ -450,7 +450,8 @@ KERNEL(G_W) fftP(P(T2) out, CP(Word2) in, Trig smallTrig, BigTabFP32 THREAD_WEIG
 #elif FFT_TYPE == FFT3161
 
 // fftPremul: weight words with IBDWT weights followed by FFT-width.
-KERNEL(G_W) fftP(P(T2) out, CP(Word2) in, Trig smallTrig) {
+KERNEL(G_W) fftP(P(T2) out, CP(Word2) in, Trig smallTrig ECM_EDWARDS_WIDTH_ARGS(Word2)) {
+  ECM_EDWARDS_WIDTH_PICK();
   local GF61 lds61[LDS_BYTES(1) / sizeof(GF61)];
   local GF31 *lds31 = (local GF31 *) lds61;
   LDSinit(lds61, 1);

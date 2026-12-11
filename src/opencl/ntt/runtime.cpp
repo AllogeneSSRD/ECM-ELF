@@ -2,6 +2,7 @@
 #define CL_TARGET_OPENCL_VERSION 120
 #endif
 #include <CL/cl.h>
+#include <CL/cl_ext.h>
 #include "runtime.h"
 #include "native.h"
 #include "field.h"
@@ -17,6 +18,14 @@
 #include <utility>
 
 namespace ecm_opencl::ntt {
+bool NativeAccess::supports_warp32(const Runtime &runtime) {
+    const auto device_id = device(runtime);
+    cl_uint major = 0, width = 0;
+    return clGetDeviceInfo(device_id, CL_DEVICE_COMPUTE_CAPABILITY_MAJOR_NV, sizeof(major), &major, nullptr) == CL_SUCCESS &&
+           clGetDeviceInfo(device_id, CL_DEVICE_WARP_SIZE_NV, sizeof(width), &width, nullptr) == CL_SUCCESS &&
+           major >= 7 && width == 32;
+}
+
 namespace {
 static_assert(sizeof(Word)==sizeof(cl_ulong));
 void checked(cl_int code,const char *operation) {
@@ -291,7 +300,7 @@ Plan::Plan(Runtime &r,const PlanOptions &o):state_(std::make_shared<PlanState>()
     const TransformField field(o.field_type);
     const std::string options="-cl-std=CL1.2 -DECM_NTT_TILE_BITS="+std::to_string(p.tile_bits)+
         " -DECM_NTT_SPLIT_MUL="+std::to_string(o.split_multiply?1:0)+
-        " -DECM_NTT_RADIX4="+std::to_string(o.radix4?1:0)+field.build_options();
+        " -DECM_NTT_RADIX4="+std::to_string(o.radix4?1:0)+field.build_options(p.n);
     cl_int code=0;p.program=NativeAccess::program(r,p.runtime->source,options);
     std::size_t log_size=0;checked(clGetProgramBuildInfo(p.program,p.runtime->id,CL_PROGRAM_BUILD_LOG,0,nullptr,&log_size),"build log size");
     std::string log(log_size,'\0');if(log_size)checked(clGetProgramBuildInfo(p.program,p.runtime->id,CL_PROGRAM_BUILD_LOG,log_size,log.data(),nullptr),"build log");
@@ -311,7 +320,7 @@ Plan::Plan(Runtime &r,const PlanOptions &o):state_(std::make_shared<PlanState>()
     p.scale=field.encode(scale);
     if(field.power(omega,p.n)!=one || field.power(omega,p.n/2)==one || field.times(width,scale)!=one)
         throw std::runtime_error("invalid NTT root or normalization");
-    p.low_bits=std::min(12u,o.log2_length-1);p.low_count=Word(1)<<p.low_bits;
+    p.low_bits=std::min(ntt_root_low_bits,o.log2_length-1);p.low_count=Word(1)<<p.low_bits;
     p.high_count=(p.n/2+p.low_count-1)/p.low_count;
     std::vector<Word> low(2*p.low_count),high(2*p.high_count);
     for(unsigned direction=0;direction<2;++direction) {
