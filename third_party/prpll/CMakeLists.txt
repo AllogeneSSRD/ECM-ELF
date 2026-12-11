@@ -1,12 +1,19 @@
+if(NOT DEFINED ECM_PRPLL_REPO_ROOT)
+    set(ECM_PRPLL_REPO_ROOT "${PROJECT_SOURCE_DIR}")
+endif()
 set(source "${CMAKE_CURRENT_SOURCE_DIR}/src")
-set(native "${PROJECT_SOURCE_DIR}/src/cuda/stage1/ntt")
+set(native "${ECM_PRPLL_REPO_ROOT}/src/cuda/stage1/ntt")
 set(bundle "${CMAKE_CURRENT_BINARY_DIR}/prpll_bundle.cpp")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 file(GLOB bundle_inputs CONFIGURE_DEPENDS "${source}/cuda/*.cuh" "${source}/cl/*.cl" "${source}/cl/gcd/*.cl")
+if(ANDROID)
+    set(bundle_options --guard-opencl-headers)
+endif()
 add_custom_command(OUTPUT "${bundle}"
-    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build/internal/bundle_prpll.py" "${bundle}" "${source}"
-    DEPENDS ${bundle_inputs} "${PROJECT_SOURCE_DIR}/tools/build/internal/bundle_prpll.py"
+    COMMAND "${Python3_EXECUTABLE}" "${ECM_PRPLL_REPO_ROOT}/tools/build/internal/bundle_prpll.py"
+        "${bundle}" "${source}" ${bundle_options}
+    DEPENDS ${bundle_inputs} "${ECM_PRPLL_REPO_ROOT}/tools/build/internal/bundle_prpll.py"
     VERBATIM)
 add_custom_target(ecm_prpll_bundle DEPENDS "${bundle}")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/version.inc" CONTENT "\"6dd3d86112bc-ecm\"\n")
@@ -33,7 +40,7 @@ endfunction()
 
 if(ECM_BUILD_OPENCL_PRPLL)
     ecm_prpll_library(ecm_opencl_prpll)
-    target_include_directories(ecm_opencl_prpll PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_include_directories(ecm_opencl_prpll PRIVATE "${ECM_PRPLL_REPO_ROOT}/src")
     target_compile_definitions(ecm_opencl_prpll PRIVATE ECM_PRPLL_OPENCL CL_TARGET_OPENCL_VERSION=120)
     target_link_libraries(ecm_opencl_prpll PRIVATE OpenCL::OpenCL)
 endif()

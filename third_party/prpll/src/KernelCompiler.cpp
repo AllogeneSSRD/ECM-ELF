@@ -4,6 +4,9 @@
 #include "log.h"
 #include "timeutil.h"
 #include "Args.h"
+#ifdef ECM_PRPLL_OPENCL
+#include "opencl/ntt/prpll_vendor.h"
+#endif
 
 #include <cassert>
 #include <cctype>
@@ -234,6 +237,12 @@ KernelCompiler::KernelCompiler(const Args& args, const Context* context, const s
   // Rusticl is detected, other drivers with the same limitation can be handled with -use NO_INT128=1
   bool const askedNoInt128 = clArgs.find("-DNO_INT128=1") != string::npos;
   if (!askedNoInt128 && isRusticl(deviceId)) { baseArgs += " -DNO_INT128=1"; }
+#if defined(__ANDROID__)
+  // Adreno's optimized compiler can silently change PRPLL arithmetic.
+  if (getDeviceName(deviceId).find("Adreno") != string::npos) {
+    baseArgs += " -DECM_PRPLL_ADRENO=1";
+  }
+#endif
 
   string const hw = getDriverVersion(deviceId) + ':' + getDeviceName(deviceId);
   if (args.verbose) { log("OpenCL: %s, args %s\n", hw.c_str(), baseArgs.c_str()); }
@@ -387,6 +396,13 @@ Program KernelCompiler::build(const string& fileName, const string& extraArgs) c
   assert(p1);
 
   string args = baseArgs + ' ' + extraArgs;
+#if defined(__ANDROID__)
+  const bool hybrid_large_kernel = baseArgs.find("-DFFT_TYPE=4") != string::npos &&
+      (fileName == "fftp.cl" || fileName == "fftw.cl" || fileName == "carry.cl");
+  if (baseArgs.find("-DECM_PRPLL_ADRENO=1") != string::npos && !hybrid_large_kernel) {
+    args += " -cl-opt-disable";
+  }
+#endif
 
 #ifdef CUDA_BACKEND
   int err = clCompileProgram(p1.get(), 1, &deviceId, args.c_str(),
@@ -403,7 +419,10 @@ Program KernelCompiler::build(const string& fileName, const string& extraArgs) c
   if (err != CL_SUCCESS) {
     log("Compiling '%s' error %s (args %s)\n", fileName.c_str(), errMes(err).c_str(), args.c_str());
 #ifdef ECM_PRPLL_OPENCL
-    throw std::runtime_error("OpenCL PRPLL compiler error in " + fileName + ": " + errMes(err) + "\n" + compileLog);
+    const auto message = "OpenCL PRPLL compiler error in " + fileName + ": " + errMes(err) + "\n" + compileLog;
+    if (baseArgs.find("-DECM_PRPLL_OPENCL_GUARD=1") != string::npos)
+      throw ecm_opencl::ntt::PrpllRejected(message);
+    throw std::runtime_error(message);
 #endif
     return {};
   }
@@ -429,6 +448,12 @@ Program KernelCompiler::build(const string& fileName, const string& extraArgs) c
     // Discard it: an unlinked/half-linked program has no executable, and returning it here would
     // make the caller fail later with a bare CL_INVALID_PROGRAM_EXECUTABLE from clCreateKernel
     // instead of the "Can't compile" path that a compile failure takes just above.
+#ifdef ECM_PRPLL_OPENCL
+    const auto message = "OpenCL PRPLL linker error in " + fileName + ": " + errMes(err);
+    if (baseArgs.find("-DECM_PRPLL_OPENCL_GUARD=1") != string::npos)
+      throw ecm_opencl::ntt::PrpllRejected(message);
+    throw std::runtime_error(message);
+#endif
     return {};
   }
 

@@ -7,6 +7,9 @@ namespace ecm_opencl_stage1 {
 
 enum class NttChain;
 
+// Uses the production reader. Other tune.toml sections are left to their owners.
+std::size_t count_ntt_tune_rows(const std::string& profile);
+
 ecm_opencl::ntt::Options ntt_runtime_options(const ecm_stage1::Stage1Options&);
 ecm_opencl::ntt::MersenneOptions select_ntt_plan(ecm_opencl::ntt::Runtime&,
     const ecm_stage1::Stage1Options&, unsigned exponent, unsigned curves, NttChain, unsigned entries,

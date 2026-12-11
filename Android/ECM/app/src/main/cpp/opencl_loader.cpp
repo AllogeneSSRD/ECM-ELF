@@ -33,15 +33,12 @@ bool load_opencl_api(OpenCLApi& api, bool& own_lib, std::ostringstream& log) {
             log << "dlopen NOLOAD OK: libOpenCL.so\n";
         }
     }
-    if (api.lib == nullptr && dlsym(nullptr, "clGetPlatformIDs") != nullptr) {
-        log << "symbols OK via RTLD_DEFAULT\n";
-    } else if (api.lib == nullptr) {
-        return false;
-    }
+    if (api.lib == nullptr) return false;
 
 #define LOAD(field, name)                                                                                              \
     if (!load_symbol(api.lib, name, reinterpret_cast<void**>(&api.field))) {                                           \
         log << "dlsym missing: " << name << "\n";                                                                      \
+        unload_opencl_api(api, own_lib);                                                                                \
         return false;                                                                                                  \
     }
 
@@ -69,6 +66,38 @@ bool load_opencl_api(OpenCLApi& api, bool& own_lib, std::ostringstream& log) {
     LOAD(clSetKernelArg, "clSetKernelArg");
     LOAD(clEnqueueNDRangeKernel, "clEnqueueNDRangeKernel");
     LOAD(clReleaseKernel, "clReleaseKernel");
+#undef LOAD
+    return true;
+}
+
+bool load_opencl_ntt_api(OpenCLApi& api, std::ostringstream& log) {
+#define LOAD(field, name) \
+    if (!load_symbol(api.lib, name, reinterpret_cast<void**>(&api.field))) { \
+        log << "OpenCL NTT requires " << name << '\n'; \
+        return false; \
+    }
+    LOAD(clRetainContext, "clRetainContext");
+    LOAD(clRetainCommandQueue, "clRetainCommandQueue");
+    LOAD(clRetainMemObject, "clRetainMemObject");
+    LOAD(clGetMemObjectInfo, "clGetMemObjectInfo");
+    LOAD(clCompileProgram, "clCompileProgram");
+    LOAD(clLinkProgram, "clLinkProgram");
+    LOAD(clEnqueueCopyBuffer, "clEnqueueCopyBuffer");
+    LOAD(clEnqueueFillBuffer, "clEnqueueFillBuffer");
+    LOAD(clEnqueueMapBuffer, "clEnqueueMapBuffer");
+    LOAD(clEnqueueUnmapMemObject, "clEnqueueUnmapMemObject");
+    LOAD(clEnqueueMarkerWithWaitList, "clEnqueueMarkerWithWaitList");
+    LOAD(clFlush, "clFlush");
+    LOAD(clGetCommandQueueInfo, "clGetCommandQueueInfo");
+    LOAD(clGetEventInfo, "clGetEventInfo");
+    LOAD(clGetEventProfilingInfo, "clGetEventProfilingInfo");
+    LOAD(clGetExtensionFunctionAddressForPlatform, "clGetExtensionFunctionAddressForPlatform");
+    LOAD(clGetKernelArgInfo, "clGetKernelArgInfo");
+    LOAD(clGetKernelInfo, "clGetKernelInfo");
+    LOAD(clGetKernelWorkGroupInfo, "clGetKernelWorkGroupInfo");
+    LOAD(clReleaseEvent, "clReleaseEvent");
+    LOAD(clRetainEvent, "clRetainEvent");
+    LOAD(clWaitForEvents, "clWaitForEvents");
 #undef LOAD
     return true;
 }

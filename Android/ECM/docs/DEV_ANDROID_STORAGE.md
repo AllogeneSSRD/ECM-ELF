@@ -16,7 +16,8 @@
 │   └── ecm_app_settings.xml    ← 设置（外观 / 日志开关）
 ├── logs/
 │   ├── ecm.log
-│   └── bench.log
+│   └── tune.log
+├── tune.toml                  ← 桌面同格式的调优档案
 ├── .ecm_ckpt_<bits>_<hex>.dat  ← GPU checkpoint 自动保存（相对工作目录）
 ├── <save_file>                 ← -save / -savea 指定的分解结果行
 └── opencl_cache/
@@ -35,6 +36,7 @@ Android 11+ 部分文件管理器需对「Android/data」授权后才可浏览�
 |------|------|----------|------|----------|------|
 | 设置 | XML 文件 | `.../config/ecm_app_settings.xml` | 保留 | **保留** | 删除 |
 | 运行日志 | 追加写入 | `.../logs/*.log` | 保留 | **保留** | 删除 |
+| Tune 档案 | native 读写 | `.../tune.toml` | 保留 | **保留** | 删除 |
 | GPU checkpoint | native 写入 | `.../.ecm_ckpt_*.dat` | 保留 | **通常保留**¹ | 删除 |
 | ECM 分解 save | native 追加 | `.../<save_file>` | 保留 | **保留** | 删除 |
 | OpenCL 磁盘缓存 | native 写入 | `.../opencl_cache/*.bin` | 保留 | **通常保留**¹ | 删除 |
@@ -68,25 +70,29 @@ Android 11+ 部分文件管理器需对「Android/data」授权后才可浏览�
 
 ---
 
-## 5. ECM 数据文件（checkpoint / -save）
+## 5. tune.toml
+
+Tune 档案保存在应用数据根目录，与 Stage 1 文件和 `opencl_cache/` 同级。通过 **Tune** 页的导入和导出按钮在手机与桌面间传递文件。OpenCL Stage 1 记录由共享解析器读取，导入时原样保存整个文件。各项设置见 [Tune 用法](../README.md#tune)。
+
+## 6. ECM 数据文件（checkpoint / -save）
 
 - **工作目录**：与 OpenCL 缓存根相同，`AppStoragePaths.openClCacheRoot()` → `/Android/data/com.example.ecm/`
 - **初始化**：`nativeInitAssets` 同时调用 `opencl_ecm_set_work_dir(root)`
 - **Checkpoint**：`opencl_ecm_checkpoint_filename()` 生成 `.ecm_ckpt_<bits>_<hex>.dat`，相对路径会解析到工作目录（Android 进程 cwd 通常不可写，故必须设置 work dir）
 - **-save / -savea**：高级选项中指定文件名；相对路径同样写入工作目录。未勾选「追加」时行为同桌面 `-save`（文件已存在则拒绝覆盖）
 
-## 6. OpenCL 编译缓存
+## 7. OpenCL 编译缓存
 
 - **初始化**：`MainActivity` → `nativeInitAssets(assets, AppStoragePaths.openClCacheRoot())`
 - **native**：`set_opencl_cache_dir(root)`，实际缓存目录为 `{root}/opencl_cache/`（见 `opencl_program_cache.cpp`）
 - **ECM 运行**：`ecm_android_run.cpp` 通过 `CGBN_OPENCL_CACHE_DIR` 指向同一目录
--  bench / probe 输出中的 `cache_dir`、`cache_key` 可直接对照文件管理器中的路径
+- OpenCL 探测输出中的 `cache_dir` 可与文件管理器中的路径对照
 
 ---
 
-## 7. 查看与清理
+## 8. 查看与清理
 
-### 7.1 文件管理器 / adb（推荐调试）
+### 8.1 文件管理器 / adb（推荐调试）
 
 ```bash
 # 设置
@@ -103,16 +109,16 @@ adb shell ls -la /sdcard/Android/data/com.example.ecm/*.txt
 adb shell ls -la /sdcard/Android/data/com.example.ecm/opencl_cache/
 ```
 
-### 7.2 系统设置
+### 8.2 系统设置
 
 | 操作 | 影响 |
 |------|------|
 | **清除数据** / 卸载 | 删除内部数据 + `Android/data/com.example.ecm/` 全部（设置、日志、OpenCL 缓存） |
-| **清除缓存** | 主要影响内部 `cache/`、`code_cache/`；**外部** `Android/data/.../config|logs|opencl_cache` 通常仍在 |
+| **清除缓存** | 主要影响内部 `cache/`、`code_cache/`；**外部** `Android/data/.../config`、`logs`、`tune.toml` 和 `opencl_cache` 通常仍在 |
 
 ---
 
-## 8. 实现索引
+## 9. 实现索引
 
 | 组件 | 文件 |
 |------|------|
@@ -126,6 +132,6 @@ adb shell ls -la /sdcard/Android/data/com.example.ecm/opencl_cache/
 
 ---
 
-## 9. 与 UI 文档
+## 10. 与 UI 文档
 
 见 [DEV_ANDROID_UI.md §3.1](DEV_ANDROID_UI.md#31-数据存储)。

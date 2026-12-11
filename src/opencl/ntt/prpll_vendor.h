@@ -15,7 +15,12 @@ struct NativePrpllSpectrum;
 struct NativePrpllWords;
 struct NativePrpllEdwardsScratch;
 struct PrpllRejected : std::runtime_error {
-    PrpllRejected() : std::runtime_error("OpenCL PRPLL FP32 quotient or roundoff exceeded the guarded range") {}
+    const char* reason;
+    PrpllRejected()
+        : std::runtime_error("OpenCL PRPLL FP32 quotient or roundoff exceeded the guarded range"),
+          reason("roundoff") {}
+    explicit PrpllRejected(const std::string& message)
+        : std::runtime_error(message), reason("build") {}
 };
 struct NativePrpllDeleter {
     void operator()(NativePrpll*) const noexcept;

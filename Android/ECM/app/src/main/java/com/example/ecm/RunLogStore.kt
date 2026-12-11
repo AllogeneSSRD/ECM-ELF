@@ -6,12 +6,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Append-only log files for ECM runs and micro-benchmarks (separate files). */
+/** Append-only log files for ECM runs and NTT tune (separate files). */
 class RunLogStore(context: Context) {
 
     enum class Channel {
         ECM,
-        BENCH,
+        TUNE,
         WORKTODO_SELFTEST,
         WORKTODO_BENCHMARK,
     }
@@ -52,7 +52,7 @@ class RunLogStore(context: Context) {
     private fun fileName(channel: Channel): String {
         return when (channel) {
             Channel.ECM -> ECM_FILE_NAME
-            Channel.BENCH -> BENCH_FILE_NAME
+            Channel.TUNE -> TUNE_FILE_NAME
             Channel.WORKTODO_SELFTEST -> "worktodo_selftest.log"
             Channel.WORKTODO_BENCHMARK -> "worktodo_benchmark.log"
         }
@@ -60,6 +60,6 @@ class RunLogStore(context: Context) {
 
     companion object {
         private const val ECM_FILE_NAME = "ecm.log"
-        private const val BENCH_FILE_NAME = "bench.log"
+        private const val TUNE_FILE_NAME = "tune.log"
     }
 }

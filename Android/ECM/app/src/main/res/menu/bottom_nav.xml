@@ -5,7 +5,7 @@
         android:icon="@drawable/ic_nav_ecm"
         android:title="@string/nav_ecm" />
     <item
-        android:id="@+id/nav_bench"
-        android:icon="@drawable/ic_nav_bench"
-        android:title="@string/nav_bench" />
+        android:id="@+id/nav_tune"
+        android:icon="@drawable/ic_nav_tune"
+        android:title="@string/nav_tune" />
 </menu>

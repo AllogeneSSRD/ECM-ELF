@@ -59,3 +59,11 @@ bool ecm_stage1_stop_requested() {
 #endif
     return false;
 }
+
+void ecm_stage1_request_stop() {
+    stop_requested.store(true, std::memory_order_relaxed);
+}
+
+void ecm_stage1_reset_stop() {
+    stop_requested.store(false, std::memory_order_relaxed);
+}

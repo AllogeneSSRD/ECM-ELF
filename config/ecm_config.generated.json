@@ -9,7 +9,7 @@
     "config/ecm.toml.example": "634442474232e66c8c5b8c98d809162fa492eb49c8961de57668a1d013b22e5a",
     "docs/ECM_TOML_REFERENCE.en.md": "7fa04ccbd31bbb76eba78e9e654610c1d88081b4437e132718a5b93bd0a113bd",
     "docs/ECM_TOML_REFERENCE.zh-CN.md": "e8d53d7a109177ced77834284fb2b1bfabdb9a7b973a8ab561367d235e7300c9",
-    "config/ecm_options.json": "0760411fb994924a50a7f9e6a854e09da197f0750e7eb5dd1c9a329d1e26599d",
+    "config/ecm_options.json": "043b642291d9386aefa0fa071d36eef89e956a029a8082939fa4a908b3128745",
     "tools/gen/generate_ecm_config.py": "3d7ecb61f9a6b959c6f5f9a9da0b5b928311b47a764a8aeb0e6a41701e9198fd"
   }
 }

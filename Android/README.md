@@ -20,11 +20,9 @@ the `.so` in the APK (16 KB alignment).
 
 Success: `RESULT: PASS (OpenCL usable)`
 
-## ECM add/sub microbench
+## ECM Stage 1 与 Tune
 
-详见 **[ECM/README.md](ECM/README.md)**（中文开发文档：用法、与 Windows 复用/独立组件、构建说明）。
-
-Gradle `syncAddsubKernels` 在构建前同步 `cgbn/backends/opencl/kernels/` 中的 addsub 内核到 APK assets。
+**ECM** 页运行 Stage 1，**Tune** 页运行 Edwards NTT 调优并导入、导出桌面同格式的 `tune.toml`。使用说明及构建入口见 [ECM Android 开发文档](ECM/README.md)。
 
 ## If OpenCL fails to load
 

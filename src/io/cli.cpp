@@ -3,7 +3,7 @@
 #include "../platform/generated/configuration_defaults.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/gpu_backend.h"
-#include "ecm/stage1/ntt_length.h"
+#include "common/stage1/ntt/tune_spec.h"
 #include <charconv>
 #include <cmath>
 #include <cctype>
@@ -14,99 +14,6 @@
 #include <string_view>
 
 namespace ecm_stage1_app {
-namespace {
-void parse_tune(std::string spec, ecm_stage1::NttTuneGrid& grid) {
-    using namespace ecm_stage1;
-    if (spec == "pm1" || spec.rfind("pm1,", 0) == 0) {
-        grid.pm1 = true;
-        spec.erase(0, 4);
-    }
-    if (spec.empty() || spec == "ntt") return;
-    if (spec.rfind("ntt,", 0) == 0) spec.erase(0, 4);
-    else if (spec.front() == ',') spec.erase(0, 1);
-    std::set<std::string> keys;
-    size_t pos = 0;
-    do {
-        const auto end = spec.find(',', pos);
-        const auto field = spec.substr(pos, end - pos);
-        const auto eq = field.find('=');
-        const auto key = field.substr(0, eq);
-        if (grid.pm1 && key == "naf") throw std::invalid_argument("naf is not a P-1 tuning parameter");
-        if ((eq == field.npos && key != "force") || !keys.insert(key).second)
-            throw std::invalid_argument("expected unique key=value in tune");
-        const auto value = eq == field.npos ? "1" : field.substr(eq + 1);
-        const auto number = [&](std::string_view s, unsigned lo, unsigned hi) {
-            const bool scaled_length = key == "length" && !s.empty() && s.back() == 'k';
-            if (scaled_length) s.remove_suffix(1);
-            const unsigned scale = scaled_length ? 1024 : 1;
-            unsigned n = 0;
-            const auto end = s.data() + s.size();
-            const auto parsed = std::from_chars(s.data(), end, n);
-            if (parsed.ec == std::errc::invalid_argument || parsed.ptr != end) {
-                if (key == "length")
-                    throw std::invalid_argument("invalid tune length. Use 393216 points or 384K (K/k = 1024)");
-                throw std::invalid_argument("invalid tune " + key);
-            }
-            if (parsed.ec == std::errc::result_out_of_range || n > hi / scale || n * scale < lo)
-                throw std::invalid_argument("out of range: " + key + " (" + std::to_string(lo) + ".." + std::to_string(hi) + ")");
-            return n * scale;
-        };
-        auto range = [&](unsigned lo, unsigned hi) {
-            const auto dash = value.find('-');
-            const unsigned first = number(value.substr(0, dash), lo, hi);
-            const unsigned last = dash == value.npos ? first : number(value.substr(dash + 1), lo, hi);
-            if (first > last) throw std::invalid_argument("reversed tune range: " + key);
-            return TuneRange{first, last};
-        };
-        if (key == "type") {
-            if (grid.pm1) {
-                const auto type = number(value, 0, 74);
-                if (type != 71 && type != 74) throw std::invalid_argument("P-1 tune type must be 71 or 74");
-                grid.prpll_type = type;
-            } else {
-                for (size_t start = 0;;) {
-                    const auto separator = value.find(':', start);
-                    const auto type = number(value.substr(start, separator - start), 0, 74);
-                    if (type != 0 && type != 1 && type != 13 && type != 20 && type != 21 && type != 71 && type != 74)
-                        throw std::invalid_argument("ECM tune types are 0, 1, 13, 20, 21, 71 and 74");
-                    if (!grid.types.empty() && grid.accepts_type(type))
-                        throw std::invalid_argument("duplicate ECM tune type");
-                    grid.types.push_back(type);
-                    if (separator == value.npos) break;
-                    start = separator + 1;
-                }
-            }
-        } else if (key == "find") grid.find_percent = number(value, 1, 99);
-        else if (key == "force") grid.force = number(value, 0, 1) != 0;
-        else if (value.empty()) {
-            if (key != "exp" && key != "length" && key != "naf" && key != "batch" && key != "time" && key != "repeat")
-                throw std::invalid_argument("unknown tune field: " + key);
-        } else if (key == "exp") grid.exp = range(stage1_ntt_min_exponent, pm1_ntt_max_exponent);
-        else if (key == "length") grid.length = range(2, pm1_ntt_max_length);
-        else if (key == "naf") grid.naf = value == "0" ? TuneRange{} : range(2, 12);
-        else if (key == "batch") {
-            grid.batch = range(1, stage1_ntt_max_curves);
-            grid.batch_explicit = true;
-        }
-        else if (key == "repeat") {
-            const auto colon = value.find(':');
-            if (colon == value.npos) throw std::invalid_argument("expected repeat=coarse:fine");
-            grid.coarse_repeats = number(value.substr(0, colon), 1, ntt_max_repeats);
-            grid.fine_repeats = number(value.substr(colon + 1), 1, ntt_max_repeats);
-        } else if (key == "time") {
-            size_t used = 0;
-            const double ms = std::round(100 * std::stod(value, &used));
-            if (value.find_first_not_of("0123456789.") != value.npos || used != value.size() ||
-                !std::isfinite(ms) || ms < 1 || ms > UINT32_MAX)
-                throw std::invalid_argument("time must give a positive representable duration in ms");
-            grid.group_ms = unsigned(ms);
-        } else throw std::invalid_argument("unknown tune field: " + key);
-        if (end == spec.npos) break;
-        pos = end + 1;
-    } while (true);
-    if (keys.count("exp") && keys.count("length")) throw std::invalid_argument("tune conflict: exp and length");
-}
-} // namespace
 
 void print_usage(const char* prog) {
     const char* name = prog;
@@ -416,7 +323,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 }
                 const auto spec = ecm_stage1::lower_ascii(value);
                 if (spec == "gwnum" || spec.rfind("gwnum,", 0) == 0) input.gwnum_tune = spec;
-                else parse_tune(spec, input.tune_grid);
+                else ecm_stage1::parse_ntt_tune_spec(spec, input.tune_grid);
             } else if (values.count(key)) {
                 expected = "one value after " + key;
                 if (i + 1 == argc)

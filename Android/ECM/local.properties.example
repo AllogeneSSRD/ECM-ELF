@@ -6,3 +6,7 @@ sdk.dir=D\:\\AppData\\Android\\Sdk
 # After: vcpkg install gmp:arm64-android
 # Point to the vcpkg installed prefix (must contain include/gmp.h and lib/libgmp.a):
 ecm.android.gmp.root=D\:\\code\\vcpkg\\installed\\arm64-android
+
+# Optional when the Khronos headers are at ../x64-windows/include relative to the GMP prefix.
+# Set this to the include directory containing CL/cl.h:
+# ecm.android.opencl.headers=D\:\\code\\vcpkg\\installed\\x64-windows\\include

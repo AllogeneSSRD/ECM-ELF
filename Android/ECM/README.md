@@ -1,12 +1,13 @@
 # ECM OpenCL Android 开发文档
 
-在真机上探测 GPU OpenCL，并运行与桌面版同源的 **ECM add/sub** 微基准（`opencl_ecm_addsub` 内核族）。
+Android 应用使用设备厂商的 OpenCL 运行 ECM Stage 1。Edwards NTT 与桌面共用 OpenCL 执行器、调优流程和 Stage 1 文件格式。
 
 ## 环境要求
 
 | 项目 | 要求 |
 |------|------|
-| Android Studio | 近期稳定版，NDK r26+ |
+| 构建 | JDK 21、Android SDK 37.0、CMake 3.22.1、ARM64 NDK、Python 3 |
+| 原生依赖 | `gmp:arm64-android` 和 Khronos OpenCL 头文件。Windows vcpkg 可用 `opencl-headers:x64-windows`，或在 `local.properties` 设置 `ecm.android.opencl.headers` 指向包含 `CL/cl.h` 的目录。 |
 | 设备 | **arm64-v8a** 真机，厂商提供 `libOpenCL.so`（常见 Adreno / Mali） |
 | minSdk | 31（`uses-native-library` 加载系统 OpenCL） |
 | 仓库位置 | 本模块位于 `MPA-OpenCl/Android/ECM`，构建时需能访问上级目录中的 OpenCL 内核与 manifest |
@@ -16,167 +17,47 @@
 1. 用 Android Studio 打开 **`Android/ECM`**（不是仓库根目录）。
 2. 确认 **`jniLibs/` 内没有** 从手机 `adb pull` 的 `libOpenCL.so`（16 KB 页设备会因对齐错误崩溃）。
 3. 连接真机，选择 **arm64-v8a** 构建并 Run。
-4. 应用启动后会自动做一次 **设备探测**；结果在底部等宽文本区。
+4. 应用启动后会做一次 **设备探测**，结果显示在 ECM 页的输出区。通过底栏切换到 **Tune**。
 
-### 界面功能
+命令行构建使用 `gradlew.bat :app:assembleDebug`，APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。GMP 前缀的本地配置见 [GMP 安装说明](docs/DEV_GMP_SETUP.md)。
 
-| 区域 | 说明 |
-|------|------|
-| **设备性能**（顶部卡片） | 独立后台线程约每 1.5s 刷新：GPU 占用/频率优先读 **高通系统属性**（`vendor.gpu.*`，不受 SELinux 限制），再回退 sysfs；显示数据源 |
-| 设备探测 | 枚举平台/设备、读写 buffer 冒烟测试 |
-| 简短测试 | GPU 名称 + buffer ping |
-| **ECM add/sub 微基准** | 32-bit limb 全路径；**24-bit limb** 仅 `fused` + `fused_unroll` |
-| **ECM mont mul/sqr** | 与 `opencl_ecm_montsqr.exe` 同源（WG mode, tpi=4）；**不含 AMD asm** |
-| Limb add-mod 微基准 | 独立的小型 16/24/32-bit 单内核测试（非 ECM 完整路径） |
+### Edwards NTT Stage 1
 
-### add/sub 四个参数
+- 在 **Stage 1 engine** 选 **Edwards NTT**，输入 `2^p-1`、B1、曲线数和可选的无前缀 64 位 sigma。Edwards 使用固定的 `48LCM` 标量。固定 sigma 批次使用连续的 sigma。
+- **NTT type** 可选 **Automatic**、**0**（Goldilocks 线性）、**1**（Goldilocks 加权）、**20**（加权 CRT）、**71**（PRPLL 3161）、**74**（带误差检查的 PRPLL 323161）。类型有各自的指数范围，PRPLL 路径从约 131 万位起。设备和计划限制由共享执行器检查。
+- **Worktodo** 可读桌面格式的 `ECM=`、`ECM2=`、`ECMSTAGE1=` 和 Android 原有的 `echo … | ecm …`。前三种按 Edwards NTT 执行，支持任务行中的已知因子。`ECMSTAGE1=` 从保存文件名读取 B1。应用按文件顺序读取任务，原文件由用户管理。
+- **Stop at next safe point** 会在下一个可保存的 NTT 切片边界停下。通过 **Stage 1 files** 导入导出 `.ckpt` 和 `.save`。迁移检查点时保留原文件名，并使用相同的目标、B1、曲线数及 sigma 设置。桌面端将文件放到任务的 `tmp_dir`。
+- Edwards 输出使用 `ECM-EDWARDS-AM` 格式。B2 大于 B1、批次没有找到因子且已保存端点时，应用同时写出 `worktodo.stage2.txt`。交接时把 `.save` 放到桌面 Stage 2 的保存目录，并把 `worktodo.stage2.txt` 设为该 worker 的队列。
+- type 74 的算术检查或编译失败时，Stage 1 从上一份已验证状态切换到 type 71。HUAWEI FOA-AL00 的 Adreno 驱动在已测 type 74 样例中触发了该回退。
 
-与 Windows 命令行一一对应：
+### Tune
 
-```text
-opencl_ecm_addsub.exe [--bits <bits>] <kernel_iterations> <instances> <launch_repeats>
-```
+底栏的 **Tune** 页运行 Edwards NTT Stage 1 调优，使用桌面的候选计划和 OpenCL 设备事件计时。
 
-| UI 字段 | 含义 | 默认（手机友好） | 桌面常见示例 |
-|---------|------|----------------|--------------|
-| bits | 模数位宽；32-bit limb 须为 32 的倍数；24-bit limb 须为 24 的倍数 | 512 / 504 | 512 / 504 |
-| kernel_iterations | 单次 launch 内核内循环次数 | 1000 | 10000 |
-| instances | 并行实例数（global size） | 64 | 128 |
-| launch_repeats | 重复 enqueue 次数 | 3 | 3 |
+- **Type** 下拉框可同时选中 **0、1、20、71、74** 中的多个类型，命令预览用冒号连接它们。
+- 选择 **exp**（梅森指数）或 **length**（变换点数）。这两个参数的切换规则与桌面相同。与 **naf** 和 **batch** 一样，它们可使用双滑块粗选，也可输入精确起止值。起止值相同时测量单个值，`length` 输入框接受 `K` 或 `k` 后缀。NAF 自动选窗时略去 `naf`，`batch` 范围按整数逐批尝试。
+- **time** 使用桌面单位，`1` 表示每组以 100 毫秒为目标。**repeat** 用两个输入框分别填写粗测和精测组数，对应 `repeat=粗测:精测`。高级选项可设置 `find` 吞吐门槛、设备序号、调优总预算。`force` 用于重新测量已有记录。
+- 底部固定按钮可开始或停止调优。运行期间，输出区实时显示命令、当前批量、候选样本和最优计划。在日志底部查看时自动跟随新输出，向上查看时可停留在当前内容。总预算到达后停止开始新测量，**停止调优**在安全边界生效，已完成的测量会写入档案。
+- 本地 `tune.toml` 与桌面 OpenCL 共用 `[ntt.opencl].matrix` 的格式和解析器。**导入**验证 OpenCL Stage 1 记录后安装整个文件。已有档案时，应用会先询问是否替换。**导出**通过 Android 文件选择器保存整个文件。CUDA、CPU 等区段也随文件保留。运行 Edwards NTT 时，应用按设备、驱动及内核身份匹配记录。字段含义见 [OpenCL Tune 格式](../../docs/usage/TUNE.md#opencl-stage1)，存储位置见 [Android 数据存储](docs/DEV_ANDROID_STORAGE.md#5-tunetoml)。
 
-总运算量：`instances × kernel_iterations × launch_repeats`。
+### 界面与诊断
 
-### mont mul/sqr
-
-对应桌面：
-
-```text
-opencl_ecm_montsqr.exe --bits 512 <kernel_iterations> <instances> <launch_repeats>
-```
-
-默认 **WG mode**、`tpi=4`（与桌面默认一致）。512-bit 会跑完整路径列表（`priv`/`priv_opt`、`unroll_only_512*`、`fips512*`、`local_only_512`、`opt2_512_local`、`unroll32/64`、`mont_*_wg` 等）；**跳过** `*_asm` 与 4096 专用路径。
-
-输出开头有 **`--- planned 512-bit mont paths ---`**（mul≈15、sqr≈14 条）；未跑的路径会打印 **`skipped (...)`** 原因（limb 不匹配、`clCreateKernel` 失败、enqueue 失败）。末尾 **`--- summary ---`** 统计 ran/skipped。
-
-首次编译 `mont_priv*.cl` 体积大，手机上可能需要 **1–3 分钟**。二次运行走 **OpenCL 二进制缓存**（与桌面 `CGBN_OPENCL_CACHE` 同算法）。
+ECM 页可运行分解，查看设备性能及 OpenCL 探测结果。设备探测枚举平台和设备并测试 buffer 读写。界面结构、设置和日志位置见 [Android 界面与设置](docs/DEV_ANDROID_UI.md)。
 
 ### OpenCL 编译缓存
 
-与 Windows `cgbn::opencl::build_program_from_source` 一致：
+Android 默认把编译缓存放在应用数据根的 `opencl_cache/` 下。缓存键包括设备名称、厂商、驱动、编译选项和源码。支持导出 OpenCL program binary 的驱动可跨进程使用磁盘缓存，同一进程也可复用已编译的程序。
 
-- 缓存目录：`/sdcard/Android/data/com.example.ecm/opencl_cache/opencl_{fnv1a64}.bin`（外部应用目录，便于文件管理器 / adb 查看）
-- 缓存键：GPU 名称/厂商/驱动版本 + `build_opts` + 完整拼接源码
-- 命中时：`clCreateProgramWithBinary` + `clBuildProgram`（通常远快于全量编译）
-- 输出含 `compile: cache hit ... ms` 与 `cache: ...` 路径
+在 ECM 页运行 OpenCL 探测可查看缓存目录。构建及缓存日志可用 `adb logcat -s ECM-OpenCL` 查看。数据位置见 [Android 数据存储](docs/DEV_ANDROID_STORAGE.md#7-opencl-编译缓存)。
 
-桌面可通过 `CGBN_OPENCL_CACHE_DIR` / `CGBN_OPENCL_CACHE_DISABLE` 控制；Android 默认启用（`nativeInitAssets` 传入 `AppStoragePaths.openClCacheRoot()`）。
+## 工程入口
 
-部分手机 GPU 驱动**不支持导出** OpenCL program binary（`CL_PROGRAM_BINARIES` 恒失败）。此时自动改用 **live program cache**：在同一 App 进程内保留已编译的 `cl_program` + 持久 `cl_context`，第二次跑相同 bench 跳过 `clBuildProgram`（**杀进程后仍需重编译**）。
+Gradle 任务 `syncEcmStage1Kernels` 在构建前将 `src/opencl/resources`、应用自带资源和诊断所需的内核同步到生成的 APK assets。修改生产内核后需重新构建 APK。Android 使用设备提供的 `libOpenCL.so`，并在构建时链接 ARM64 GMP。
 
-**检查手机上的缓存目录：**
-
-1. App 内点 **OpenCL 探测**：输出顶部有 `cache_dir:` 与 `.bin` 文件列表。
-2. 任意 bench 输出含 `cache_enabled:`、`cache_key:`、`cache save:` 或 `compile: cache hit`。
-3. adb（debug 包）：
-
-```bash
-adb shell run-as com.example.ecm ls -la code_cache/opencl_cache/
-adb logcat ECM-OpenCL:I *:S
-```
-
-启动 App 后 logcat 应立刻出现 `OpenCL cache root: /data/user/0/com.example.ecm/code_cache`；首次编译后有 `OpenCL cache save:`。
-
-输出中 **ms** 为固定小数；**ops/s ≥ 1e6** 时使用科学计数法（与 Windows `opencl_ecm_addsub` 一致，例如 `1.2224e+07 ops/s`）。
-
-**24-bit limb（Adreno）**：点「24-bit limb（fused + unroll）」；`bits` 建议 **504**（21 limb）或 **288**（12 limb，与 384@32 公平对比）。每个 `uint` 低 24 位为 limb。
-
-**为何 ECM bench 可能看不出 CLPeak 的 3× 优势：**
-
-1. **口径不同**：CLPeak 24-bit 是单元素、内核内 hot loop；ECM bench 默认每次 enqueue 从 global 重载全部 limb。
-2. **limb 数不等**：同 bit 宽度下 24-bit limb 更多（384@24=16 limb，384@32=12 limb，多约 33% 运算）。
-3. **OpenCL 无 `add24`**：仅 `mul24`/`mad24` 保证 24-bit 路径；加法依赖编译器对「值域 &lt; 2²⁴」的推断，显式 `& 0xFFFFFF` 会阻碍优化。
-
-**改进路径（已实现）**：
-
-- 24-bit：去掉 hot path mask；`fused_hot` / `fused_unroll_hot` 内核内 `inner=kernel_iterations`。
-- 32-bit：同样提供 `fused_hot`、`fused_unroll_auto_hot`（及 sub 对应 hot）；冷路径仍为每次 enqueue 重载 global。
-- 公平 limb 数：**288-bit@24** vs **384-bit@32**（12 limb）；hot 段 ops/s 可与 CLPeak 口径对照。
-
-## 与 Windows 的复用关系
-
-```text
-MPA-OpenCl/
-├── cgbn/backends/opencl/kernels/          ← 复用：OpenCL 内核源码
-│   ├── ecm_addsub_bench.cl
-│   └── mp_addsub/generated/*.cl
-├── include/opencl_ecm_addsub_manifest.h   ← 复用：内核列表与构建清单 API
-├── tools/bench/opencl_ecm_addsub_manifest.cpp ← 复用：manifest 实现（CMake 链入 libecm.so）
-└── tools/bench/opencl_ecm_addsub_bench.cpp    ← 桌面专用（GMP + cgbn::opencl），Android 不链接
-```
-
-### 从 Windows 复用的部分
-
-| 资源 | 用途 |
-|------|------|
-| `ecm_addsub_bench.cl` | 基础 add/sub/mod 内核与 bench entry（32-bit limb） |
-| `mp_addsub/limb24_addsub.cl` | 24-bit limb `fused` / `fused_unroll`（Adreno 24-bit ALU） |
-| `mp_addsub/generated/*.cl` | `fused_unroll`、`fused_unroll_auto`、priv 等展开实现 |
-| `opencl_ecm_addsub_manifest.*` | 决定编译拼接哪些 `.cl`、bench 跑哪些 kernel 名 |
-| 内核算法与路径命名 | `fused_unroll`、`fused_unroll_auto`、`legacy`、`mask` 等与桌面一致 |
-
-Gradle 任务 **`syncAddsubKernels`** 在每次 `preBuild` 时把上述内核复制到：
-
-`app/src/main/assets/kernels/cgbn/backends/opencl/kernels/`
-
-也可手动执行：
-
-```bash
-./gradlew :app:syncAddsubKernels
-```
-
-### Android 独立实现的部分
-
-| 组件 | 说明 |
-|------|------|
-| `app/src/main/cpp/opencl_loader.*` | `dlopen` 系统 `libOpenCL.so`，不依赖 Khronos 安装版 ICD |
-| `app/src/main/cpp/opencl_probe.cpp` | 探测与简短测试 |
-| `app/src/main/cpp/opencl_bench.cpp` | 16/24/32-bit limb 微基准（教学用，非 ECM manifest） |
-| `app/src/main/cpp/opencl_addsub_bench.cpp` | ECM add/sub bench 宿主逻辑：读 assets、编译、计时、输出 |
-| `app/src/main/cpp/kernel_assets.cpp` | 从 APK `AssetManager` 加载 `.cl` 文本 |
-| `MainActivity.kt` + `activity_main.xml` | UI、参数输入、后台线程调 JNI |
-| `AndroidManifest.xml` | `uses-native-library libOpenCL.so`；不打包 vendor `.so` |
-
-与桌面的主要差异：
-
-- **无 GMP**：正确性用主机端多精度 limb 例程校验 `ecm_mp_add_mod_fused`。
-- **无 AMD GPU asm 路径**：`asm_enabled=false`，不编译 `mp_addsub/asm_*.cl`（手机为 Adreno/Mali）。
-- **OpenCL 运行时**：动态加载 + 自声明 `cl_*` 常量；桌面用 `cgbn::opencl` + 链接 `OpenCL.lib`。
-- **无** `opencl_ecm_montsqr` / mont mul/sqr bench（仍在桌面 `opencl_ecm_montsqr.exe`）。
-
-## 工程结构（简要）
-
-```text
-Android/ECM/
-├── app/
-│   ├── build.gradle.kts      # syncAddsubKernels、abiFilters、禁止打包 libOpenCL
-│   ├── src/main/
-│   │   ├── AndroidManifest.xml
-│   │   ├── assets/kernels/...   # 构建时同步的内核（勿手改，会被覆盖）
-│   │   ├── cpp/
-│   │   │   ├── CMakeLists.txt   # 链接 manifest.cpp，MPA_ROOT 指仓库根
-│   │   │   ├── native-lib.cpp   # JNI
-│   │   │   └── opencl_addsub_bench.cpp
-│   │   ├── java/.../MainActivity.kt
-│   │   └── res/layout/activity_main.xml
-└── README.md                 # 本文档
-```
-
-## 构建注意
-
-- **不要** 将 `adb pull` 的 `libOpenCL.so` 放入 `jniLibs`。
-- 修改仓库内 `cgbn/.../kernels` 后需重新构建 APK（或先跑 `syncAddsubKernels`）。
-- 大位宽（如 4096-bit）首次 OpenCL 编译可能需数十秒至数分钟，属正常现象。
-- 日志：`adb logcat -s ECM-OpenCL`
+- `app/src/main/java/com/example/ecm/MainActivity.kt` 处理 Tune 参数、后台调度和文件选择器。
+- `app/src/main/res/layout/content_tune.xml` 定义 Tune 页。
+- `app/src/main/cpp/ecm_android_ntt.cpp` 接入共享 Edwards NTT Stage 1、调优执行器和档案读写。
+- `src/opencl/stage1/ntt/tune.cpp` 维护桌面和 Android 共用的 OpenCL 调优格式及逻辑。路径以仓库根目录为准。
 
 ## GPU 占用 / 频率（Adreno）
 
@@ -197,28 +78,12 @@ adb shell getprop | grep -i gpu
 adb logcat -s ECM-GPUStats
 ```
 
-## 输出示例
-
-```text
-=== ECM add/sub microbench ===
-512-bit, kernel_iterations=10000, instances=128, launch_repeats=1
-device: QUALCOMM Adreno(TM) 830
-compile: 227.663 ms
-verify ecm_mp_add_mod_fused: PASS
-
---- mp_add_mod ---
-fused_unroll: 104.709 ms, 1.2224e+07 ops/s
-...
-
-RESULT: PASS
-```
-
 ## 相关桌面工具
 
 | 可执行文件 | 作用 |
 |------------|------|
 | `build/Debug/opencl_ecm_addsub.exe` | 完整 ECM add/sub bench（GMP 校验、ASM、LPT 等） |
-| `build/Debug/opencl_ecm_montsqr.exe` | Montgomery mul/sqr bench（Android 未移植） |
+| `build/Debug/opencl_ecm_montsqr.exe` | Montgomery mul/sqr bench |
 | `build/Debug/ecm.exe` | 完整 ECM stage1 驱动 |
 
 更上层的 Android 总览见 [`../README.md`](../README.md)。

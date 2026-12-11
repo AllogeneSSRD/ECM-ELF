@@ -535,6 +535,9 @@ void unmapBuf(cl_queue q, cl_mem buf, void* ptr) { CHECK1(clEnqueueUnmapMemObjec
 
 cl_queue makeQueue(cl_device_id d, cl_context c, bool isProfile) {
   int err;
+#if defined(__ANDROID__) && !defined(CUDA_BACKEND)
+  cl_queue q = clCreateCommandQueue(c, d, isProfile ? CL_QUEUE_PROFILING_ENABLE : 0, &err);
+#else
   cl_queue_properties props[4] = {0};
   props[0] = CL_QUEUE_PROPERTIES;
   props[1] = isProfile ? CL_QUEUE_PROFILING_ENABLE : 0;
@@ -544,6 +547,7 @@ cl_queue makeQueue(cl_device_id d, cl_context c, bool isProfile) {
   cl_queue q = clCreateCommandQueueWithPropertiesAPPLE(c, d, props, &err);
 #else
   cl_queue q = clCreateCommandQueueWithProperties(c, d, props, &err);
+#endif
 #endif
   CHECK2(err, "clCreateCommandQueue");
   return q;

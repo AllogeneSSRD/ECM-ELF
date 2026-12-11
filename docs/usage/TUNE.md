@@ -13,7 +13,9 @@ OpenCL 调优使用生产的设备端模乘和曲线迭代。Edwards 按 B1 从�
 
 P−1 Type 12 的 M61 将奇偶系数打包为半长变换。自动调优包含 9 层和 11 层 tile。在 NVIDIA 上，自动配置对单平面 16384 和 131072 点分别优先采用 12 层和 11 层 tile，所选尺寸受设备本地内存限制。 [Type 12 固定形状测量](../performance/STAGE1.md#p1-type-12-热态平方)
 
-`[shared] tune_file` 保存 `[opencl.stage1]`，记录设备驱动和内核身份、精确指数、B1、执行链、窗口、批量及计划。生产按这些条件和当前内存预算复用记录，`--ntt-diagnostics` 可查看命中的计划。没有缓存时，ECM 可在生产启动前测量合法算术类型。设 `[stage2] tune_runtime_enabled = false` 保留只读复用。P−1 缺少适用样本时逐条运行。OpenCL 的数据可与同一文件中的 CUDA 和 CPU 调优共存。 [持久化及生产选型](../../src/opencl/stage1/ntt/tune.cpp)
+`[shared] tune_file` 保存独立的 `[ntt.opencl]` 表。桌面与 Android OpenCL 共用该表的 `format = 1` 和解析器。与 `[ntt].matrix` 一样，`matrix` 首行是列名，后续每行是一条计划的测量记录。同名列沿用相同含义，例如 `reference_bits`、`b1`、`length`、`bpw`、`naf_window`、`batch`、`repeats` 和 `iter_per_s`。变换长度直接写整数点数。 [持久化及生产选型](../../src/opencl/stage1/ntt/tune.cpp)
+
+OpenCL 用 `device_key` 标识设备、驱动和内核，用 `chain` 区分 Edwards NAF、Montgomery ladder 和 P−1。矩阵保留工作组大小、融合选项、计划变体，以及测量组的目标时间和实测占用字节数。`reference_bits` 是实测指数。生产按精确指数、B1、窗口、批量、计划及当前内存预算复用记录，`--ntt-diagnostics` 可查看命中。没有缓存时，ECM 可在启动前测量合法算术类型。设 `[stage2] tune_runtime_enabled = false` 保留只读复用。P−1 缺少适用样本时逐条运行。`[ntt.opencl]` 可与同一文件中的 CUDA 和 CPU 调优数据共存。
 
 ## CUDA Stage1
 

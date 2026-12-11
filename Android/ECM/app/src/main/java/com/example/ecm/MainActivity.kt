@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,10 +17,12 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.view.updatePadding
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.appbar.AppBarLayout
@@ -39,18 +42,14 @@ import java.io.InputStreamReader
 class MainActivity : AppCompatActivity() {
 
     private lateinit var outputTextEcm: TextView
-    private lateinit var outputTextBench: TextView
+    private lateinit var outputTextTune: TextView
     private lateinit var logPathEcm: TextView
-    private lateinit var logPathBench: TextView
+    private lateinit var logPathTune: TextView
     private lateinit var perfText: TextView
     private lateinit var perfUpdated: TextView
     private lateinit var progressEcm: ProgressBar
-    private lateinit var progressBench: ProgressBar
+    private lateinit var progressTune: ProgressBar
     private lateinit var scroll: NestedScrollView
-    private lateinit var inputBits: TextInputEditText
-    private lateinit var inputKernelIters: TextInputEditText
-    private lateinit var inputInstances: TextInputEditText
-    private lateinit var inputLaunchRepeats: TextInputEditText
     private lateinit var inputNExpr: TextInputEditText
     private lateinit var inputNPreset: AutoCompleteTextView
     private lateinit var inputB1: TextInputEditText
@@ -61,6 +60,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var inputSaveFile: TextInputEditText
     private lateinit var chkSaveAppend: MaterialCheckBox
     private lateinit var inputSigma: TextInputEditText
+    private lateinit var inputEngine: AutoCompleteTextView
+    private lateinit var inputNttType: AutoCompleteTextView
+    private var edwardsNtt = false
+    private var nttType = -1
+    @Volatile private var stage1StopRequested = false
+    private var activeStage1: Tab? = null
+    private var visibleTab = Tab.ECM
+    private var exportFile: File? = null
     private lateinit var inputMulPath: AutoCompleteTextView
     private lateinit var inputSqrPath: AutoCompleteTextView
     private lateinit var inputAddPath: AutoCompleteTextView
@@ -69,10 +76,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chkVerbose: MaterialCheckBox
     private lateinit var ecmAdvancedPanel: LinearLayout
     private lateinit var panelEcm: View
-    private lateinit var panelBench: View
+    private lateinit var panelTune: View
+    private lateinit var tunePanel: TunePanel
+    private lateinit var tuneProfileStatus: TextView
+    private var busy = false
+    private val stage1StopLock = Any()
     private lateinit var toolbar: MaterialToolbar
     private lateinit var logStore: RunLogStore
-    private val benchExecutor = Executors.newSingleThreadExecutor()
     private val perfExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
@@ -100,6 +110,133 @@ class MainActivity : AppCompatActivity() {
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         runWorktodo(uri)
+    }
+
+    private val importStage1File = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        transferStage1File {
+            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            require(name != null && name == File(name).name && '\\' !in name && isStage1Data(name)) {
+                "Choose a Stage 1 checkpoint, save or Stage 2 worktodo file"
+            }
+            val root = AppStoragePaths.openClCacheRoot(this)
+            val destination = File(root, name)
+            require(!destination.exists()) { "A file named $name already exists" }
+            val partial = File.createTempFile("import-", ".tmp", root)
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    partial.outputStream().use { input.copyTo(it) }
+                } ?: error("Cannot open $name")
+                require(partial.renameTo(destination)) { "Cannot import $name" }
+            } finally {
+                partial.delete()
+            }
+            name
+        }
+    }
+
+    private val exportStage1File = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val file = exportFile.also { exportFile = null } ?: return@registerForActivityResult
+        if (uri == null) return@registerForActivityResult
+        transferStage1File {
+            contentResolver.openOutputStream(uri)?.use { output ->
+                file.inputStream().use { it.copyTo(output) }
+            } ?: error("Cannot export ${file.name}")
+            file.name
+        }
+    }
+
+    private fun transferStage1File(tab: Tab = Tab.ECM, copy: () -> String) {
+        setBusy(true, tab)
+        workerExecutor.execute {
+            val result = runCatching(copy)
+            mainHandler.post {
+                if (isDestroyed) return@post
+                setBusy(false, tab)
+                if (tab == Tab.TUNE) refreshTuneProfile()
+                val message = result.fold(
+                    { getString(R.string.stage1_file_copied, it) },
+                    { it.message ?: it.javaClass.simpleName },
+                )
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val tuneFile get() = File(AppStoragePaths.openClCacheRoot(this), "tune.toml")
+
+    private val importTuneFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        if (tuneFile.exists()) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.tune_replace_title)
+                .setMessage(R.string.tune_replace_message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.tune_replace) { _, _ -> importTuneProfile(uri) }
+                .show()
+        } else {
+            importTuneProfile(uri)
+        }
+    }
+
+    private val exportTuneFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/toml")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        transferStage1File(Tab.TUNE) {
+            contentResolver.openOutputStream(uri)?.use { output ->
+                tuneFile.inputStream().use { it.copyTo(output) }
+            } ?: error(getString(R.string.tune_cannot_open))
+            tuneFile.name
+        }
+    }
+
+    private fun importTuneProfile(uri: Uri) {
+        transferStage1File(Tab.TUNE) {
+            val staging = File.createTempFile("tune-import-", ".toml", cacheDir)
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    staging.outputStream().use { output ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = 0L
+                        while (true) {
+                            val size = input.read(buffer)
+                            if (size < 0) break
+                            total += size
+                            require(total <= 64L * 1024 * 1024) { getString(R.string.tune_profile_too_large) }
+                            output.write(buffer, 0, size)
+                        }
+                    }
+                } ?: error(getString(R.string.tune_cannot_open))
+                nativeTuneProfile(staging.absolutePath)
+                tuneFile.name
+            } finally {
+                staging.delete()
+            }
+        }
+    }
+
+    private fun isStage1Data(name: String) =
+        name == "worktodo.stage2.txt" || name.endsWith(".save", true) ||
+            (name.startsWith(".") && name.contains(".ckpt") && !name.endsWith(".lock"))
+
+    private fun showStage1Files() {
+        val actions = arrayOf(getString(R.string.stage1_import), getString(R.string.stage1_export))
+        AlertDialog.Builder(this).setItems(actions) { _, action ->
+            if (action == 0) {
+                importStage1File.launch(arrayOf("*/*"))
+            } else {
+                val files = AppStoragePaths.openClCacheRoot(this).listFiles()
+                    ?.filter { it.isFile && isStage1Data(it.name) }.orEmpty().sortedBy { it.name }
+                if (files.isEmpty()) {
+                    Toast.makeText(this, R.string.stage1_no_files, Toast.LENGTH_SHORT).show()
+                } else {
+                    AlertDialog.Builder(this).setItems(files.map { it.name }.toTypedArray()) { _, index ->
+                        exportFile = files[index]
+                        exportStage1File.launch(files[index].name)
+                    }.show()
+                }
+            }
+        }.show()
     }
 
     /**
@@ -133,23 +270,19 @@ class MainActivity : AppCompatActivity() {
         toolbar = findViewById(R.id.toolbar)
         setupToolbarMenu()
         panelEcm = findViewById(R.id.panel_ecm)
-        panelBench = findViewById(R.id.panel_bench)
+        panelTune = findViewById(R.id.panel_tune)
 
         logStore = RunLogStore(applicationContext)
         outputTextEcm = findViewById(R.id.output_ecm)
-        outputTextBench = findViewById(R.id.output_bench)
+        outputTextTune = findViewById(R.id.output_tune)
         logPathEcm = findViewById(R.id.log_path_ecm)
-        logPathBench = findViewById(R.id.log_path_bench)
+        logPathTune = findViewById(R.id.log_path_tune)
         refreshLogUi()
         perfText = findViewById(R.id.perf_text)
         perfUpdated = findViewById(R.id.perf_updated)
         progressEcm = findViewById(R.id.progress_ecm)
-        progressBench = findViewById(R.id.progress_bench)
+        progressTune = findViewById(R.id.progress_tune)
         scroll = findViewById(R.id.nestedScrollView)
-        inputBits = findViewById(R.id.input_bits)
-        inputKernelIters = findViewById(R.id.input_kernel_iters)
-        inputInstances = findViewById(R.id.input_instances)
-        inputLaunchRepeats = findViewById(R.id.input_launch_repeats)
         inputNExpr = findViewById(R.id.input_n_expr)
         inputNPreset = findViewById(R.id.input_n_preset)
         inputB1 = findViewById(R.id.input_b1)
@@ -160,6 +293,8 @@ class MainActivity : AppCompatActivity() {
         inputSaveFile = findViewById(R.id.input_save_file)
         chkSaveAppend = findViewById(R.id.chk_save_append)
         inputSigma = findViewById(R.id.input_sigma)
+        inputEngine = findViewById(R.id.input_ecm_engine)
+        inputNttType = findViewById(R.id.input_ntt_type)
         inputMulPath = findViewById(R.id.input_mul_path)
         inputSqrPath = findViewById(R.id.input_sqr_path)
         inputAddPath = findViewById(R.id.input_add_path)
@@ -172,6 +307,25 @@ class MainActivity : AppCompatActivity() {
 
         setupEcmPresets()
         setupEcmPathDropdowns()
+        val engines = listOf(getString(R.string.engine_montgomery), getString(R.string.engine_edwards))
+        val types = listOf(-1, 0, 1, 20, 71, 74)
+        val typeLabels = types.map { if (it < 0) getString(R.string.ntt_type_automatic) else it.toString() }
+        inputEngine.setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, engines))
+        inputNttType.setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, typeLabels))
+        edwardsNtt = savedInstanceState?.getBoolean("edwardsNtt") ?: false
+        nttType = savedInstanceState?.getInt("nttType", -1) ?: -1
+        inputEngine.setText(engines[if (edwardsNtt) 1 else 0], false)
+        inputNttType.setText(typeLabels[types.indexOf(nttType).coerceAtLeast(0)], false)
+        showNttOptions()
+        inputEngine.setOnItemClickListener { _, _, index, _ ->
+            edwardsNtt = index == 1
+            showNttOptions()
+        }
+        inputNttType.setOnItemClickListener { _, _, index, _ -> nttType = types[index] }
+        findViewById<MaterialButton>(R.id.btn_stop_ecm).setOnClickListener {
+            requestStage1Stop()
+        }
+        findViewById<MaterialButton>(R.id.btn_stage1_files).setOnClickListener { showStage1Files() }
         findViewById<MaterialButton>(R.id.btn_toggle_advanced).setOnClickListener {
             val show = ecmAdvancedPanel.visibility != View.VISIBLE
             ecmAdvancedPanel.visibility = if (show) View.VISIBLE else View.GONE
@@ -189,30 +343,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btn_short).setOnClickListener {
             runNative(Tab.ECM, sessionHeader = "OpenCL short test") { nativeShortTest() }
         }
-        findViewById<MaterialButton>(R.id.btn_addsub_32).setOnClickListener {
-            runAddSubBench(limbBits = 32)
-        }
-        findViewById<MaterialButton>(R.id.btn_addsub_24).setOnClickListener {
-            runAddSubBench(limbBits = 24)
-        }
-        findViewById<MaterialButton>(R.id.btn_mont_32).setOnClickListener {
-            runMontSqrBench(limbBits = 32)
-        }
-        findViewById<MaterialButton>(R.id.btn_mont_24).setOnClickListener {
-            runMontSqrBench(limbBits = 24)
-        }
-        findViewById<MaterialButton>(R.id.btn_bench_16).setOnClickListener {
-            runBench(16)
-        }
-        findViewById<MaterialButton>(R.id.btn_bench_24).setOnClickListener {
-            runBench(24)
-        }
-        findViewById<MaterialButton>(R.id.btn_bench_32).setOnClickListener {
-            runBench(32)
-        }
-
+        setupTunePanel(savedInstanceState?.getBundle("tunePanel"))
         setupBottomNav()
-        showTab(Tab.ECM)
+        val initialTab = if (savedInstanceState?.getBoolean("tuneTab") == true) Tab.TUNE else Tab.ECM
+        if (initialTab == Tab.TUNE) findViewById<BottomNavigationView>(R.id.bottom_nav).selectedItemId = R.id.nav_tune
+        showTab(initialTab)
 
         ensureWorktodoTemplates()
         scroll.post { preventInitialKeyboard() }
@@ -258,14 +393,14 @@ class MainActivity : AppCompatActivity() {
     private fun outputFor(tab: Tab): TextView {
         return when (tab) {
             Tab.ECM -> outputTextEcm
-            Tab.BENCH -> outputTextBench
+            Tab.TUNE -> outputTextTune
         }
     }
 
     private fun channelFor(tab: Tab): RunLogStore.Channel {
         return when (tab) {
             Tab.ECM -> RunLogStore.Channel.ECM
-            Tab.BENCH -> RunLogStore.Channel.BENCH
+            Tab.TUNE -> RunLogStore.Channel.TUNE
         }
     }
 
@@ -291,14 +426,14 @@ class MainActivity : AppCompatActivity() {
                 R.string.log_path_label,
                 logStore.displayPath(RunLogStore.Channel.ECM),
             )
-            logPathBench.text = getString(
+            logPathTune.text = getString(
                 R.string.log_path_label,
-                logStore.displayPath(RunLogStore.Channel.BENCH),
+                logStore.displayPath(RunLogStore.Channel.TUNE),
             )
         } else {
             val disabled = getString(R.string.log_path_disabled)
             logPathEcm.text = disabled
-            logPathBench.text = disabled
+            logPathTune.text = disabled
         }
     }
 
@@ -328,13 +463,17 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, getString(R.string.log_saved_toast, path), Toast.LENGTH_SHORT).show()
     }
 
-    private fun scrollToOutput(@Suppress("UNUSED_PARAMETER") tab: Tab) {
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    private fun scrollToOutput(tab: Tab) {
+        scroll.post {
+            if (tab != visibleTab) return@post
+            if (tab == Tab.TUNE) scroll.scrollTo(0, scroll.getChildAt(0).height)
+            else scroll.fullScroll(View.FOCUS_DOWN)
+        }
     }
 
     private enum class Tab {
         ECM,
-        BENCH,
+        TUNE,
     }
 
     private fun setupBottomNav() {
@@ -345,8 +484,8 @@ class MainActivity : AppCompatActivity() {
                     showTab(Tab.ECM)
                     true
                 }
-                R.id.nav_bench -> {
-                    showTab(Tab.BENCH)
+                R.id.nav_tune -> {
+                    showTab(Tab.TUNE)
                     true
                 }
                 else -> false
@@ -355,19 +494,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTab(tab: Tab) {
+        visibleTab = tab
         when (tab) {
             Tab.ECM -> {
                 panelEcm.visibility = View.VISIBLE
-                panelBench.visibility = View.GONE
+                panelTune.visibility = View.GONE
                 toolbar.subtitle = getString(R.string.subtitle_ecm)
             }
-            Tab.BENCH -> {
+            Tab.TUNE -> {
                 panelEcm.visibility = View.GONE
-                panelBench.visibility = View.VISIBLE
-                toolbar.subtitle = getString(R.string.subtitle_bench)
+                panelTune.visibility = View.VISIBLE
+                toolbar.subtitle = getString(R.string.subtitle_tune)
             }
         }
-        scroll.post { scroll.scrollTo(0, 0) }
+        findViewById<View>(R.id.tune_actions).visibility = if (tab == Tab.TUNE) View.VISIBLE else View.GONE
+        if (tab == Tab.TUNE && activeStage1 == Tab.TUNE) scrollToOutput(tab)
+        else scroll.post { scroll.scrollTo(0, 0) }
     }
 
     override fun onResume() {
@@ -470,6 +612,116 @@ class MainActivity : AppCompatActivity() {
         return if (value > 0.0 || (allowZero && value >= 0.0)) value else null
     }
 
+    private fun beginStage1(tab: Tab = Tab.ECM) {
+        synchronized(stage1StopLock) { stage1StopRequested = false }
+        activeStage1 = tab
+        setBusy(true, tab)
+    }
+
+    private fun syncStage1Stop() = synchronized(stage1StopLock) {
+        nativeSetStop(stage1StopRequested)
+    }
+
+    private fun requestStage1Stop() {
+        synchronized(stage1StopLock) {
+            stage1StopRequested = true
+            nativeSetStop(true)
+        }
+        updateStopButtons()
+    }
+
+    private fun updateStopButtons() {
+        findViewById<View>(R.id.btn_run_tune).visibility =
+            if (activeStage1 == Tab.TUNE) View.GONE else View.VISIBLE
+        for ((id, tab) in listOf(R.id.btn_stop_ecm to Tab.ECM, R.id.btn_stop_tune to Tab.TUNE)) {
+            val stop = findViewById<View>(id)
+            stop.visibility = if (activeStage1 == tab) View.VISIBLE else View.GONE
+            stop.isEnabled = activeStage1 == tab && !stage1StopRequested
+        }
+        findViewById<MaterialButton>(R.id.btn_stop_tune).setText(
+            if (stage1StopRequested) R.string.tune_stop_pending else R.string.tune_stop,
+        )
+    }
+
+    private fun setupTunePanel(saved: Bundle?) {
+        tunePanel = TunePanel(panelTune, saved)
+        tuneProfileStatus = findViewById(R.id.tune_profile_status)
+        findViewById<View>(R.id.btn_run_tune).setOnClickListener { runTune() }
+        findViewById<View>(R.id.btn_stop_tune).setOnClickListener { requestStage1Stop() }
+        findViewById<View>(R.id.btn_import_tune).setOnClickListener { importTuneFile.launch(arrayOf("*/*")) }
+        findViewById<View>(R.id.btn_export_tune).setOnClickListener { exportTuneFile.launch(tuneFile.name) }
+        refreshTuneProfile()
+    }
+
+    private fun updateTuneExportButton() {
+        findViewById<View>(R.id.btn_export_tune).isEnabled = !busy && tuneFile.isFile
+    }
+
+    private fun refreshTuneProfile() {
+        workerExecutor.execute {
+            val message = try {
+                val rows = nativeTuneProfile(null)
+                when (rows) {
+                    -1L -> getString(R.string.tune_profile_missing)
+                    0L -> getString(R.string.tune_profile_empty)
+                    else -> getString(R.string.tune_profile_rows, rows)
+                }
+            } catch (e: IllegalArgumentException) {
+                getString(R.string.tune_profile_error, e.message.orEmpty())
+            }
+            mainHandler.post {
+                if (isDestroyed) return@post
+                tuneProfileStatus.text = message
+                updateTuneExportButton()
+            }
+        }
+    }
+
+    private fun showTuneOutput(text: String) {
+        if (isDestroyed || text.isEmpty()) return
+        val follow = visibleTab == Tab.TUNE && !scroll.canScrollVertically(1)
+        if (follow) outputTextTune.doOnNextLayout { scrollToOutput(Tab.TUNE) }
+        if (outputTextTune.length() + text.length > 64 * 1024) {
+            outputTextTune.text = (outputTextTune.text.toString() + text).takeLast(48 * 1024).substringAfter('\n')
+        } else {
+            outputTextTune.append(text)
+        }
+    }
+
+    private fun runTune() {
+        val request = tunePanel.request(showErrors = true) ?: return
+        beginStage1(Tab.TUNE)
+        preventInitialKeyboard()
+        outputTextTune.text = ""
+        scrollToOutput(Tab.TUNE)
+        val pending = StringBuilder()
+        val flush = Runnable {
+            val text = synchronized(pending) { pending.toString().also { pending.setLength(0) } }
+            showTuneOutput(text)
+        }
+        val callback = EcmLogCallback { line ->
+            synchronized(pending) {
+                if (pending.isEmpty()) mainHandler.postDelayed(flush, 40)
+                pending.append(line)
+            }
+            runCatching { appendToLog(Tab.TUNE, line) }
+        }
+        workerExecutor.execute {
+            syncStage1Stop()
+            runCatching { beginLoggedSession(Tab.TUNE) }
+            val result = nativeRunTune(request.spec, request.b1.toDouble(), request.device, request.seconds, callback)
+            runCatching { appendToLog(Tab.TUNE, result) }
+            mainHandler.post {
+                if (isDestroyed) return@post
+                mainHandler.removeCallbacks(flush)
+                flush.run()
+                showTuneOutput(result)
+                setBusy(false, Tab.TUNE)
+                refreshTuneProfile()
+            }
+        }
+    }
+
     private fun runEcm() {
         val nExpr = inputNExpr.text?.toString()?.trim().orEmpty()
         if (nExpr.isEmpty()) {
@@ -497,11 +749,12 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        setBusy(true, Tab.ECM)
+        beginStage1()
         outputTextEcm.text = ""
         val saveFile = inputSaveFile.text?.toString()?.trim().orEmpty()
         val sessionHeader = buildString {
-            append("ECM Montgomery GPU N=$nExpr B1=$b1 B2=$b2 gpucurves=$gpuCurves device=$deviceIndex")
+            val engine = if (edwardsNtt) "Edwards NTT" else "Montgomery PARAM3"
+            append("ECM $engine N=$nExpr B1=$b1 B2=$b2 gpucurves=$gpuCurves device=$deviceIndex")
             if (chkVerbose.isChecked) append(" -v")
             if (saveFile.isNotEmpty()) {
                 append(if (chkSaveAppend.isChecked) " -savea " else " -save ")
@@ -515,7 +768,8 @@ class MainActivity : AppCompatActivity() {
                 scrollToOutput(Tab.ECM)
             }
         }
-        benchExecutor.execute {
+        workerExecutor.execute {
+            syncStage1Stop()
             beginLoggedSession(Tab.ECM, sessionHeader)
             val tail = try {
                 nativeRunEcm(
@@ -534,6 +788,7 @@ class MainActivity : AppCompatActivity() {
                     pathArgForNative(selectedPathValue(inputSpecialMultPath)),
                     saveFile,
                     chkSaveAppend.isChecked,
+                    edwardsNtt, nttType, "",
                     logCallback,
                 )
             } catch (e: Exception) {
@@ -601,8 +856,12 @@ class MainActivity : AppCompatActivity() {
      */
     private fun runWorktodo(uri: Uri) {
         outputTextEcm.text = ""
-        setBusy(true, Tab.ECM)
-        benchExecutor.execute {
+        val selectedNttType = nttType
+        val device = parseNonNegativeInt(inputDeviceIndex, 0) ?: return toastInvalid()
+        val ckpt = parseDoubleField(inputGpuCkpt, 600.0, allowZero = true) ?: return toastInvalid()
+        beginStage1()
+        workerExecutor.execute {
+            syncStage1Stop()
             try {
                 val lines = contentResolver.openInputStream(uri)?.use { stream ->
                     BufferedReader(InputStreamReader(stream)).readLines()
@@ -635,18 +894,21 @@ class MainActivity : AppCompatActivity() {
                 var total = 0
 
                 var i = 0
-                while (i < lines.size) {
-                    val cur = lines[i].trim()
+                while (i < lines.size && !stage1StopRequested) {
+                    val cur = lines[i].trim().removePrefix("\uFEFF")
                     if (cur.isEmpty() || (cur.startsWith("#") && total == 0)) {
                         i++
                         continue
                     }
-                    if (!cur.startsWith("echo")) {
+                    val nativeRow = cur.startsWith("ECM=") || cur.startsWith("ECM2=") ||
+                        cur.startsWith("ECMSTAGE1=")
+                    if (!nativeRow && !cur.startsWith("echo")) {
                         i++
                         continue
                     }
                     val nextLine = if (i + 1 < lines.size) lines[i + 1].trim() else null
-                    val wl = WorktodoLine.parse(cur, nextLine) ?: run {
+                    val wl = if (nativeRow) null else WorktodoLine.parse(cur, nextLine)
+                    if (wl == null && !nativeRow) {
                         val skipMsg = "  [SKIP] $cur\n"
                         sb.append(skipMsg)
                         logStore.append(channel, skipMsg)
@@ -655,7 +917,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     total++
                     val progress = "[$total]"
-                    val detail = "$progress N=${wl.nExpr} σ=${wl.sigma} curves=${wl.gpuCurves} B1=${wl.b1}\n"
+                    val detail = if (wl == null) "$progress $cur\n"
+                        else "$progress N=${wl.nExpr} σ=${wl.sigma} curves=${wl.gpuCurves} B1=${wl.b1}\n"
                     sb.append(detail)
                     logStore.append(channel, detail)
                     runOnUiThread { outputTextEcm.text = sb.toString() }
@@ -681,10 +944,12 @@ class MainActivity : AppCompatActivity() {
                     val startTime = System.currentTimeMillis()
                     val tail = try {
                         nativeRunEcm(
-                            wl.nExpr, wl.b1, wl.b2, wl.gpuCurves, wl.deviceIndex,
-                            wl.verbose, 600.0, wl.sigma,
-                            wl.mulPath, wl.sqrPath, wl.addPath, wl.subPath, wl.specialMultPath,
-                            "", false, logCallback,
+                            wl?.nExpr.orEmpty(), wl?.b1 ?: 0.0, wl?.b2 ?: 0.0, wl?.gpuCurves ?: 0,
+                            wl?.deviceIndex ?: device, wl?.verbose ?: false, ckpt, wl?.sigma.orEmpty(),
+                            wl?.mulPath.orEmpty(), wl?.sqrPath.orEmpty(), wl?.addPath.orEmpty(),
+                            wl?.subPath.orEmpty(), wl?.specialMultPath.orEmpty(),
+                            wl?.saveFile.orEmpty(), wl?.saveAppend ?: false,
+                            wl?.edwards ?: true, selectedNttType, if (nativeRow) cur else "", logCallback,
                         )
                     } catch (e: Exception) {
                         "Error: ${e.message}"
@@ -692,21 +957,26 @@ class MainActivity : AppCompatActivity() {
                     val elapsed = (System.currentTimeMillis() - startTime) / 1000.0
 
                     val resultLine: String
-                    if (isRaw) {
-                        resultLine = "  done (${elapsed}s)\n"
-                    } else if (isBenchmark) {
+                    val expected = wl?.expectedFactor.orEmpty()
+                    if (tail.contains("RESULT: STOPPED")) {
+                        stage1StopRequested = true
+                        resultLine = "  STOPPED (${elapsed}s)\n"
+                    } else if (!tail.contains("RESULT: OK")) {
+                        fail++
+                        resultLine = "  FAIL (${elapsed}s)\n$tail"
+                    } else if (isRaw || isBenchmark) {
                         resultLine = "  done (${elapsed}s)\n"
                     } else {
                         // Selftest: nativeRunEcm returns only "RESULT: OK" when logCallback
                         // is active (full output goes to callback). Extract factor from
                         // the captured callback lines, not from tail.
                         val factorFound = extractFactor(capture.toString())
-                        if (factorFound != null && factorFound == wl.expectedFactor && wl.expectedFactor.isNotEmpty()) {
+                        if (factorFound != null && factorFound == expected && expected.isNotEmpty()) {
                             pass++
                             resultLine = "  PASS (${elapsed}s)\n"
-                        } else if (wl.expectedFactor.isNotEmpty()) {
+                        } else if (expected.isNotEmpty()) {
                             fail++
-                            resultLine = "  FAIL expected=${wl.expectedFactor} got=${factorFound ?: "(none)"} (${elapsed}s)\n"
+                            resultLine = "  FAIL expected=$expected got=${factorFound ?: "(none)"} (${elapsed}s)\n"
                         } else {
                             resultLine = "  done (${elapsed}s)\n"
                         }
@@ -754,80 +1024,8 @@ class MainActivity : AppCompatActivity() {
         return if (value > 0) value else null
     }
 
-    private fun runMontSqrBench(limbBits: Int) {
-        val defaultBits = 512
-        val bits = parsePositiveInt(inputBits, defaultBits) ?: run {
-            toastInvalid()
-            return
-        }
-        val kernelIters = parsePositiveInt(inputKernelIters, 1000) ?: run {
-            toastInvalid()
-            return
-        }
-        val instances = parsePositiveInt(inputInstances, 128) ?: run {
-            toastInvalid()
-            return
-        }
-        val launchRepeats = parsePositiveInt(inputLaunchRepeats, 1) ?: run {
-            toastInvalid()
-            return
-        }
-        if (limbBits == 24) {
-            if (bits != 512 && bits % 24 != 0) {
-                Toast.makeText(this, R.string.toast_mont_i24_bits, Toast.LENGTH_SHORT).show()
-                return
-            }
-        } else if (bits % 32 != 0) {
-            Toast.makeText(this, getString(R.string.toast_bits_multiple, 32), Toast.LENGTH_SHORT).show()
-            return
-        }
-        val useWg = limbBits == 32 && bits != 512
-        runNative(
-            Tab.BENCH,
-            sessionHeader = "Montgomery bench bits=$bits limbBits=$limbBits iters=$kernelIters inst=$instances repeats=$launchRepeats",
-        ) {
-            nativeMontSqrBench(bits, kernelIters, instances, launchRepeats, useWg, tpi = 4, limbBits)
-        }
-    }
-
-    private fun runAddSubBench(limbBits: Int) {
-        val defaultBits = if (limbBits == 24) 504 else 512
-        val bits = parsePositiveInt(inputBits, defaultBits) ?: run {
-            toastInvalid()
-            return
-        }
-        val kernelIters = parsePositiveInt(inputKernelIters, 1000) ?: run {
-            toastInvalid()
-            return
-        }
-        val instances = parsePositiveInt(inputInstances, 128) ?: run {
-            toastInvalid()
-            return
-        }
-        val launchRepeats = parsePositiveInt(inputLaunchRepeats, 1) ?: run {
-            toastInvalid()
-            return
-        }
-        if (bits % limbBits != 0) {
-            Toast.makeText(this, getString(R.string.toast_bits_multiple, limbBits), Toast.LENGTH_SHORT).show()
-            return
-        }
-        runNative(
-            Tab.BENCH,
-            sessionHeader = "AddSub bench bits=$bits limbBits=$limbBits iters=$kernelIters inst=$instances repeats=$launchRepeats",
-        ) {
-            nativeAddSubBench(bits, kernelIters, instances, launchRepeats, limbBits)
-        }
-    }
-
     private fun toastInvalid() {
         Toast.makeText(this, R.string.invalid_params, Toast.LENGTH_SHORT).show()
-    }
-
-    private fun runBench(bits: Int) {
-        runNative(Tab.BENCH, sessionHeader = "Limb add-mod bench limbBits=$bits") {
-            nativeBitBench(bits, elements = 1 shl 18, kernelIters = 64, launchRepeats = 8)
-        }
     }
 
     private fun runNative(
@@ -838,7 +1036,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         val output = outputFor(tab)
         setBusy(true, tab)
-        benchExecutor.execute {
+        workerExecutor.execute {
             beginLoggedSession(tab, sessionHeader)
             val result = try {
                 block()
@@ -861,24 +1059,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setBusy(busy: Boolean, tab: Tab) {
+        this.busy = busy
+        if (!busy) activeStage1 = null
+        updateStopButtons()
+        tunePanel.setEnabled(!busy)
+        findViewById<View>(R.id.btn_run_tune).isEnabled = !busy
+        findViewById<View>(R.id.btn_import_tune).isEnabled = !busy
+        updateTuneExportButton()
+        findViewById<View>(R.id.btn_stage1_files).isEnabled = !busy
+        findViewById<View>(R.id.btn_worktodo).isEnabled = !busy
+        inputEngine.isEnabled = !busy
+        inputNttType.isEnabled = !busy
         when (tab) {
             Tab.ECM -> progressEcm.visibility = if (busy) View.VISIBLE else View.GONE
-            Tab.BENCH -> progressBench.visibility = if (busy) View.VISIBLE else View.GONE
+            Tab.TUNE -> progressTune.visibility = if (busy) View.VISIBLE else View.GONE
         }
         findViewById<MaterialButton>(R.id.btn_probe).isEnabled = !busy
         findViewById<MaterialButton>(R.id.btn_short).isEnabled = !busy
-        findViewById<MaterialButton>(R.id.btn_addsub_32).isEnabled = !busy
-        findViewById<MaterialButton>(R.id.btn_addsub_24).isEnabled = !busy
-        findViewById<MaterialButton>(R.id.btn_mont_32).isEnabled = !busy
-        findViewById<MaterialButton>(R.id.btn_mont_24).isEnabled = !busy
-        findViewById<MaterialButton>(R.id.btn_bench_16).isEnabled = !busy
-        findViewById<MaterialButton>(R.id.btn_bench_24).isEnabled = !busy
-        findViewById<MaterialButton>(R.id.btn_bench_32).isEnabled = !busy
         findViewById<MaterialButton>(R.id.btn_run_ecm).isEnabled = !busy
-        inputBits.isEnabled = !busy
-        inputKernelIters.isEnabled = !busy
-        inputInstances.isEnabled = !busy
-        inputLaunchRepeats.isEnabled = !busy
         inputNExpr.isEnabled = !busy
         inputNPreset.isEnabled = !busy
         inputB1.isEnabled = !busy
@@ -895,9 +1093,22 @@ class MainActivity : AppCompatActivity() {
         chkVerbose.isEnabled = !busy
     }
 
+    private fun showNttOptions() {
+        val visibility = if (edwardsNtt) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.ntt_type_layout).visibility = visibility
+    }
+
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        state.putBoolean("edwardsNtt", edwardsNtt)
+        state.putInt("nttType", nttType)
+        state.putBoolean("tuneTab", visibleTab == Tab.TUNE)
+        state.putBundle("tunePanel", tunePanel.saveState())
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacks(perfRefreshRunnable)
-        benchExecutor.shutdownNow()
+        if (activeStage1 != null) requestStage1Stop()
         perfExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -913,30 +1124,6 @@ class MainActivity : AppCompatActivity() {
     private external fun nativeListAddPaths(): String
     private external fun nativeListSubPaths(): String
     private external fun nativeListSpecialMultPaths(): String
-    private external fun nativeMontSqrBench(
-        bits: Int,
-        kernelIters: Int,
-        instances: Int,
-        launchRepeats: Int,
-        useWg: Boolean,
-        tpi: Int,
-        limbBits: Int,
-    ): String
-
-    private external fun nativeAddSubBench(
-        bits: Int,
-        kernelIters: Int,
-        instances: Int,
-        launchRepeats: Int,
-        limbBits: Int,
-    ): String
-    private external fun nativeBitBench(
-        limbBits: Int,
-        elements: Int,
-        kernelIters: Int,
-        launchRepeats: Int,
-    ): String
-
     private external fun nativeRunEcm(
         nExpr: String,
         b1: Double,
@@ -953,11 +1140,20 @@ class MainActivity : AppCompatActivity() {
         specialMultPath: String,
         saveFile: String,
         saveAppend: Boolean,
+        edwardsNtt: Boolean,
+        nttType: Int,
+        worktodo: String,
         logCallback: EcmLogCallback?,
     ): String
+    private external fun nativeSetStop(stop: Boolean)
+    private external fun nativeRunTune(
+        spec: String, b1: Double, device: Int, seconds: Int, callback: EcmLogCallback?,
+    ): String
+    private external fun nativeTuneProfile(importPath: String?): Long
 
     companion object {
         private const val PERF_REFRESH_MS = 1500L
+        private val workerExecutor = Executors.newSingleThreadExecutor()
 
         @JvmField
         var openClLoadError: String? = null

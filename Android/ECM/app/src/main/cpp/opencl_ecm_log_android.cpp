@@ -13,9 +13,9 @@ namespace {
 thread_local std::string* g_capture = nullptr;
 thread_local std::string g_line_pending;
 
-JNIEnv* g_listener_env = nullptr;
-jobject g_listener = nullptr;
-jmethodID g_listener_on_line = nullptr;
+thread_local JNIEnv* g_listener_env = nullptr;
+thread_local jobject g_listener = nullptr;
+thread_local jmethodID g_listener_on_line = nullptr;
 
 void emit_listener_text(const char* text, size_t len) {
     if (g_listener == nullptr || g_listener_env == nullptr || g_listener_on_line == nullptr ||

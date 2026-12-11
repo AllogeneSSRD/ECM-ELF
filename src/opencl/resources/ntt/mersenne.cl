@@ -26,6 +26,11 @@ static inline ulong ecm_mersenne_encode(ulong digit, uint j, uint digits, __glob
     return digit;
 }
 
+// Some OpenCL 1.2 compilers only accept named components of vector arguments.
+static inline ulong ecm_mersenne_lane(ulong4 value, uint lane) {
+    return lane < 2 ? (lane == 0 ? value.x : value.y) : (lane == 2 ? value.z : value.w);
+}
+
 __kernel void ecm_mersenne_pack(__global ulong *packed, __global const ulong *input,
     ulong offset, ulong stride, uint length, uint digits, uint digit_bits, uint exponent,
     __global const ulong *geometry, __global const ulong *weights
@@ -63,14 +68,16 @@ __kernel void ecm_mersenne_pack_group(__global ulong *left,__global ulong *right
     __global const ulong *geometry,__global const ulong *weights) {
     const uint i=get_global_id(0);
     if (i>=length) return;
-    const ulong row_index=get_global_id(1), row=row_index%batch;
-    const uint op=row_index/batch;
+    const uint row_index=get_global_id(1), row=row_index%(uint)batch;
+    const uint op=row_index/(uint)batch;
     const uint j=ECM_MERSENNE_CUBIC
         ? ecm_mersenne_cubic_digit(i/(length/3),i%(length/3),length/3) : i;
-    const ulong a=ecm_mersenne_digit(state+ao[op]+row*ast[op],j,digits,digit_bits,exponent,geometry);
+    const ulong a=ecm_mersenne_digit(
+        state+ecm_mersenne_lane(ao,op)+row*ecm_mersenne_lane(ast,op),j,digits,digit_bits,exponent,geometry);
     left[row_index*length+i]=ecm_mersenne_encode(a,j,digits,weights);
     if (!square) {
-        const ulong b=ecm_mersenne_digit(state+bo[op]+row*bst[op],j,digits,digit_bits,exponent,geometry);
+        const ulong b=ecm_mersenne_digit(
+            state+ecm_mersenne_lane(bo,op)+row*ecm_mersenne_lane(bst,op),j,digits,digit_bits,exponent,geometry);
         right[row_index*length+i]=ecm_mersenne_encode(b,j,digits,weights);
     }
 }
@@ -252,7 +259,7 @@ __kernel void ecm_mersenne_cubic_product(__global ulong *data, __global const ul
 
 static inline uint ecm_mersenne_lower(uint bit, uint length, uint exponent) {
     if (bit==0) return 0;
-    return bit>=exponent ? length : (uint)((ulong)(bit-1)*length/exponent)+1;
+    return bit>=exponent ? length : ecm_ntt_div_word((ulong)(bit-1)*length,exponent)+1;
 }
 static inline ulong ecm_mersenne_mask(uint width) { return (1ul<<width)-1; }
 static inline ulong ecm_mersenne_coefficient(__global const ulong *source, __global const ulong *weights,
@@ -630,10 +637,14 @@ __kernel void ecm_mersenne_product_group(__global ulong *slab,
     uint low_bits,ulong low_count,ulong high_count) {
     __local ulong fields[2*ECM_MERSENNE_TILE_LEN];
     __local uint scan[ECM_MERSENNE_GROUP];
-    const ulong index=get_group_id(1), row=index%batch;
-    const uint op=index/batch;
-    ecm_mersenne_product_tile(slab+offsets[op]+row*strides[op],slab+ao[op]+row*as[op],slab+bo[op]+row*bs[op],
-                              modes[op],fields,fields+ECM_MERSENNE_TILE_LEN,scan,exponent,digits,digit_bits,spans,limbs,tail_bits,
+    const uint index=get_group_id(1), row=index%(uint)batch;
+    const uint op=index/(uint)batch;
+    const uint mode=op<2 ? (op==0 ? modes.x : modes.y) : (op==2 ? modes.z : modes.w);
+    ecm_mersenne_product_tile(slab+ecm_mersenne_lane(offsets,op)+row*ecm_mersenne_lane(strides,op),
+                              slab+ecm_mersenne_lane(ao,op)+row*ecm_mersenne_lane(as,op),
+                              slab+ecm_mersenne_lane(bo,op)+row*ecm_mersenne_lane(bs,op),
+                              mode,
+                              fields,fields+ECM_MERSENNE_TILE_LEN,scan,exponent,digits,digit_bits,spans,limbs,tail_bits,
                               geometry,weights,inverse_weights,outer,inverse_scale,low,high,low_bits,low_count,high_count);
 }
 

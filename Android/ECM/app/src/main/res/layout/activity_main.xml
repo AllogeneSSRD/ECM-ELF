@@ -53,13 +53,30 @@
                     android:layout_height="wrap_content" />
 
                 <include
-                    android:id="@+id/panel_bench"
-                    layout="@layout/content_bench"
+                    android:id="@+id/panel_tune"
+                    layout="@layout/content_tune"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:visibility="gone" />
             </FrameLayout>
         </androidx.core.widget.NestedScrollView>
+
+        <FrameLayout
+            android:id="@+id/tune_actions"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:background="@color/card_bg"
+            android:paddingHorizontal="16dp" android:paddingVertical="4dp"
+            android:visibility="gone">
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_run_tune"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/tune_start" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_stop_tune"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/tune_stop" android:visibility="gone" />
+        </FrameLayout>
 
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@+id/bottom_nav"

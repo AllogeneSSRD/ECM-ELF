@@ -6,6 +6,7 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 
 ## 使用
 
+- [Android](../Android/ECM/README.md) 包含 APK 构建、真机 OpenCL、Edwards NTT Stage 1、tune 和桌面文件互通。
 - [CUDA Stage1 NTT 调优](usage/TUNE.md) 包含命令、采样口径、生产选型和完整变换尺寸表。
 - [Stage1](usage/STAGE1.md)：ECM 曲线计算、指数模式、保存点和 Prime95 交接。[P−1 分解](usage/STAGE1.md#pm1-stage1)包含 CUDA worktodo 语法、GpuOwl 续算和 Prime95 原生完成存档。
 - [Stage2](usage/STAGE2.md)：读 Stage1 save、任务字段、数量不足、队列续跑、日志和结果。

@@ -169,8 +169,8 @@ KERNEL(G_W) carry(P(Word2) out, CP(GF31) in, u32 posROE, P(CarryABM) carryOut, P
   // Derive the big vs. little flags from the fractional number of bits in each word.
   // Create a 64-bit counter that tracks both weight shifts and frac_bits (adding 0xFFFFFFFF to effect the ceil operation required for weight shift).
   union { uint2 a; u64 b; } combo;
-#define frac_bits       combo.a[0]
-#define weight_shift    combo.a[1]
+#define frac_bits       combo.a.x
+#define weight_shift    combo.a.y
 #define combo_counter   combo.b
 
   const u64 combo_step = make_u64(bigword_weight_shift_minus1, FRAC_BPW_HI);
@@ -250,8 +250,8 @@ KERNEL(G_W) carry(P(Word2) out, CP(GF61) in, u32 posROE, P(CarryABM) carryOut, P
   // Derive the big vs. little flags from the fractional number of bits in each word.
   // Create a 64-bit counter that tracks both weight shifts and frac_bits (adding 0xFFFFFFFF to effect the ceil operation required for weight shift).
   union { uint2 a; u64 b; } combo;
-#define frac_bits       combo.a[0]
-#define weight_shift    combo.a[1]
+#define frac_bits       combo.a.x
+#define weight_shift    combo.a.y
 #define combo_counter   combo.b
 
   const u64 combo_step = make_u64(bigword_weight_shift_minus1, FRAC_BPW_HI);
@@ -333,8 +333,8 @@ KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, Big
   // Derive the big vs. little flags from the fractional number of bits in each word.
   // Create a 64-bit counter that tracks both weight shifts and frac_bits (adding 0xFFFFFFFF to effect the ceil operation required for weight shift).
   union { uint2 a; u64 b; } combo;
-#define frac_bits       combo.a[0]
-#define weight_shift    combo.a[1]
+#define frac_bits       combo.a.x
+#define weight_shift    combo.a.y
 #define combo_counter   combo.b
 
   const u64 combo_step = make_u64(bigword_weight_shift_minus1, FRAC_BPW_HI);
@@ -426,8 +426,8 @@ KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, Big
   // Derive the big vs. little flags from the fractional number of bits in each word.
   // Create a 64-bit counter that tracks both weight shifts and frac_bits (adding 0xFFFFFFFF to effect the ceil operation required for weight shift).
   union { uint2 a; u64 b; } combo;
-#define frac_bits       combo.a[0]
-#define weight_shift    combo.a[1]
+#define frac_bits       combo.a.x
+#define weight_shift    combo.a.y
 #define combo_counter   combo.b
 
   const u64 combo_step = make_u64(bigword_weight_shift_minus1, FRAC_BPW_HI);
@@ -519,8 +519,8 @@ KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, Big
   // Derive the big vs. little flags from the fractional number of bits in each word.
   // Create a 64-bit counter that tracks both weight shifts and frac_bits (adding 0xFFFFFFFF to effect the ceil operation required for weight shift).
   union { uint2 a; u64 b; } combo;
-#define frac_bits       combo.a[0]
-#define weight_shift    combo.a[1]
+#define frac_bits       combo.a.x
+#define weight_shift    combo.a.y
 #define combo_counter   combo.b
 
   const u64 combo_step = make_u64(bigword_weight_shift_minus1, FRAC_BPW_HI);
@@ -613,10 +613,10 @@ KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, P(u
   // Derive the big vs. little flags from the fractional number of bits in each word.
   // Create a 64-bit counter that tracks both weight shifts and frac_bits (adding 0xFFFFFFFF to effect the ceil operation required for weight shift).
   union { uint2 a; u64 b; } m31_combo, m61_combo;
-#define frac_bits           m31_combo.a[0]
-#define m31_weight_shift    m31_combo.a[1]
+#define frac_bits           m31_combo.a.x
+#define m31_weight_shift    m31_combo.a.y
 #define m31_combo_counter   m31_combo.b
-#define m61_weight_shift    m61_combo.a[1]
+#define m61_weight_shift    m61_combo.a.y
 #define m61_combo_counter   m61_combo.b
 
   const u64 m31_combo_step = make_u64(m31_bigword_weight_shift_minus1, FRAC_BPW_HI);
@@ -721,10 +721,10 @@ KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, Big
   // Derive the big vs. little flags from the fractional number of bits in each word.
   // Create a 64-bit counter that tracks both weight shifts and frac_bits (adding 0xFFFFFFFF to effect the ceil operation required for weight shift).
   union { uint2 a; u64 b; } m31_combo, m61_combo;
-#define frac_bits           m31_combo.a[0]
-#define m31_weight_shift    m31_combo.a[1]
+#define frac_bits           m31_combo.a.x
+#define m31_weight_shift    m31_combo.a.y
 #define m31_combo_counter   m31_combo.b
-#define m61_weight_shift    m61_combo.a[1]
+#define m61_weight_shift    m61_combo.a.y
 #define m61_combo_counter   m61_combo.b
 
   const u64 m31_combo_step = ((u64) m31_bigword_weight_shift_minus1 << 32) + FRAC_BPW_HI;

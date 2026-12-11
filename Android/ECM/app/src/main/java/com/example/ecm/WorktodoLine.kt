@@ -29,6 +29,9 @@ data class WorktodoLine(
     val subPath: String,
     val specialMultPath: String,
     val expectedFactor: String, // empty if no expectation
+    val edwards: Boolean,
+    val saveFile: String,
+    val saveAppend: Boolean,
 ) {
     companion object {
         /** Regex: "echo 'N' | ...exe" — adapts to any exe path. */
@@ -36,14 +39,15 @@ data class WorktodoLine(
             Regex("""^\s*echo\s+'([^']+)'\s*\|\s*\S*[Ee][Cc][Mm](?:\.exe)?\s*""")
 
         private val FLAG_DEVICE     = Regex("""-d\s+(\d+)""")
-        private val FLAG_SIGMA      = Regex("""-sigma\s+(\d+:\d+)""")
+        private val FLAG_SIGMA      = Regex("""-sigma\s+((?:\d+:)?\d+)""")
         private val FLAG_GPUCURVES  = Regex("""-gpucurves\s+(\d+)""")
         private val FLAG_MUL        = Regex("""--mul\s+(\S+)""")
         private val FLAG_SQR        = Regex("""--sqr\s+(\S+)""")
         private val FLAG_ADD        = Regex("""--add\s+(\S+)""")
         private val FLAG_SUB        = Regex("""--sub\s+(\S+)""")
         private val FLAG_SPECIAL    = Regex("""--special-mult\s+(\S+)""")
-        private val NUMERIC         = Regex("""^[\d.eE+\-]+${'$'}""")
+        private val FLAG_EDWARDS    = Regex("""(?:^|\s)--(?:curve|param)\s+(?:e|ed|edwards)(?=\s|$)""")
+        private val FLAG_SAVE       = Regex("""(?:^|\s)(-savea?)\s+(?:"([^"]+)"|'([^']+)'|(\S+))""")
 
         private fun extract(re: Regex, s: String, group: Int = 1): String =
             re.find(s)?.groups?.get(group)?.value.orEmpty()
@@ -72,6 +76,7 @@ data class WorktodoLine(
             val subPath     = extract(FLAG_SUB, tail)
             val specialMult = extract(FLAG_SPECIAL, tail)
             val verbose     = "-v" in tokens
+            val save = FLAG_SAVE.find(tail)
 
             // Expected factor from comment line
             val expected = if (nextLine != null && nextLine.trimStart().startsWith("#")) {
@@ -92,6 +97,9 @@ data class WorktodoLine(
                 subPath = subPath,
                 specialMultPath = specialMult,
                 expectedFactor = expected,
+                edwards = FLAG_EDWARDS.containsMatchIn(tail),
+                saveFile = save?.groupValues?.drop(2)?.firstOrNull { it.isNotEmpty() }.orEmpty(),
+                saveAppend = save?.groupValues?.get(1) == "-savea",
             )
         }
     }

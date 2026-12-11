@@ -20,7 +20,7 @@ class Background {
   std::mutex mut;
   std::condition_variable cond;
   bool stopRequested{false};
-  std::jthread thread;
+  std::thread thread;
 
   void run() {
     std::function<void()> task;
@@ -64,9 +64,12 @@ public:
   }
 
   ~Background() {
-    std::scoped_lock const lock(mut);
-    stopRequested = true;
-    cond.notify_all();
+    {
+      std::scoped_lock const lock(mut);
+      stopRequested = true;
+      cond.notify_all();
+    }
+    thread.join();
   }
 
   void waitEmpty() {

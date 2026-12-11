@@ -38,10 +38,14 @@ Kernel load_kernel(cl_program program, const char* name) {
 }
 
 std::string load_source(const Runtime& runtime) {
-    const auto path = std::filesystem::path(NativeAccess::resource_root(runtime)) / "prpll_stage1.cl";
-    std::ifstream file(path, std::ios::binary);
-    if (!file) throw std::runtime_error("cannot read OpenCL PRPLL resource: " + path.string());
-    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    const auto directory = std::filesystem::path(NativeAccess::resource_root(runtime));
+    const auto read = [&](const char* name) {
+        const auto path = directory / name;
+        std::ifstream file(path, std::ios::binary);
+        if (!file) throw std::runtime_error("cannot read OpenCL PRPLL resource: " + path.string());
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    return read("goldilocks.clh") + "\n#line 1 \"prpll_stage1.cl\"\n" + read("prpll_stage1.cl");
 }
 
 } // namespace

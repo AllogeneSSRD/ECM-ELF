@@ -62,6 +62,13 @@ matrix = [
     assert profile['profile']['format'] == 21
     assert [row[length_column] for row in rows] == ['1K', '2K']
     assert [row['length'] for row in summaries(profile, 'ntt')] == [1024, 2048]
+    opencl = ('[ntt.opencl]\nformat = 1\nmatrix = [\n'
+              '    ["device_key", "reference_bits", "iter_per_s"],\n'
+              '    ["a1", 521, 12.5],\n]\n')
+    length_profile.write_text(compact + '\n' + opencl, encoding='utf-8')
+    mixed = tomllib.loads(run('--roundtrip', length_profile))
+    assert mixed['ntt']['opencl'] == tomllib.loads(opencl)['ntt']['opencl']
+    assert mixed['ntt']['matrix'] == profile['ntt']['matrix']
     length_profile.write_text(compact.replace('"1K"', '"1k"'), encoding='utf-8')
     assert run('--roundtrip', length_profile) == compact
     condition_column = columns.index('condition')

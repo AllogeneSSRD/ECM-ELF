@@ -134,7 +134,7 @@ __kernel void ecm_ntt_global(__global ulong *data, ulong offset, ulong stride,
     const ulong tid = (ulong)get_global_id(0);
     if (tid >= n/2) return;
     const ulong j = tid % span_half;
-    const ulong i = (tid/span_half)*(2*span_half) + j;
+    const ulong i = 2*(tid-j) + j;
     const ulong base = offset + (ulong)get_global_id(1)*stride;
     const ulong w = j ? ecm_ntt_root(low,high,j*(n/(2*span_half)),inverse,
                                       low_bits,low_count,high_count) : 0;

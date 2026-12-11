@@ -743,27 +743,8 @@ inline bool ntt_matches(Fields old,Fields current,const Ignore &ignore) {
 }
 // Restricted TOML arrays contain scalar table cells, never trial samples.
 inline std::vector<std::string> scalar_array(const std::string &input) {
-    auto s=stage1_cost::trim(input);
-    if(s.size()<2 || s.front()!='[' || s.back()!=']')throw std::runtime_error("invalid tune cell array");
-    std::vector<std::string> result;size_t i=1;
-    while(i<s.size()-1) {
-        while(i<s.size()-1 && std::isspace(static_cast<unsigned char>(s[i])))++i;
-        if(i==s.size()-1)break;
-        const auto begin=i;
-        if(s[i]=='"') {
-            bool closed=false;++i;
-            while(i<s.size()-1) {
-                if(s[i]=='\\'){i+=2;continue;}
-                if(s[i++]=='"'){closed=true;break;}
-            }
-            if(!closed)throw std::runtime_error("unterminated tune cell");
-        } else while(i<s.size()-1 && s[i]!=',')++i;
-        auto value=stage1_cost::trim(s.substr(begin,i-begin));
-        if(value.empty() || value.front()=='[')throw std::runtime_error("nested/empty tune cell");
-        fields("{\"v\":"+value+"}");result.push_back(value);
-        while(i<s.size()-1 && std::isspace(static_cast<unsigned char>(s[i])))++i;
-        if(i<s.size()-1 && s[i++]!=',')throw std::runtime_error("invalid tune cell separator");
-    }
+    auto result=read_matrix_row(input);
+    for(const auto& value:result)fields("{\"v\":"+value+"}");
     return result;
 }
 inline std::string compact_literal(const std::string &value) {

@@ -6,6 +6,28 @@
 #define ECM_NTT_SPLIT_MUL 0
 #endif
 
+// The quotient in these transform indices fits uint. Some Adreno compilers
+// round ulong division upward, so verify the quotient before using it.
+static inline uint ecm_ntt_div_word(ulong numerator, uint divisor) {
+    if (numerator <= 0xffffffffUL) return (uint)numerator / divisor;
+    uint quotient=(uint)(numerator/divisor);
+    const ulong product=(ulong)quotient*divisor;
+    if (product > numerator) {
+        if (product-numerator <= divisor) return quotient-1;
+    } else if (numerator-product < 2UL*divisor) {
+        return quotient+(numerator-product >= divisor);
+    }
+    quotient=0;
+    for (int bit=31;bit>=0;--bit) {
+        const ulong step=(ulong)divisor<<bit;
+        if (numerator>=step) {
+            numerator-=step;
+            quotient|=1u<<bit;
+        }
+    }
+    return quotient;
+}
+
 static inline ulong ecm_gl_reduce(ulong lo, ulong hi) {
     const ulong minus = lo - (hi >> 32);
     const ulong a = minus - (minus > lo ? ECM_GL_EPSILON : (ulong)0);

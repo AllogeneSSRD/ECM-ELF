@@ -4,6 +4,7 @@
 #include "point_tile.h"
 #include "cuda/stage1/ntt/pm1_replay.h"
 #include "common/tune/cpu_tune_section.h"
+#include "common/tune/tune_matrix_text.h"
 #include "common/stage1/ntt/dictionary.h"
 #include "common/stage1/ntt/naf_tune.h"
 #include "ecm/platform/stop.h"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -29,6 +31,7 @@
 #include <locale>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <set>
 #include <sstream>
@@ -45,6 +48,8 @@ namespace fs = std::filesystem;
 using ecm_stage2::tune::has_tune_header;
 using ecm_stage2::tune::is_tune_section;
 using ecm_stage2::tune::opencl_stage1_section;
+using ecm_stage2::tune::read_matrix_row;
+using ecm_stage2::tune::write_aligned_matrix;
 
 struct Work {
     unsigned exponent, entries;
@@ -73,18 +78,100 @@ struct TuneSection {
     std::string remaining;
 };
 
-TuneSection read_section(const std::optional<std::string>& bytes) {
+constexpr std::array<std::string_view, 29> matrix_columns{
+    "device_key", "reference_bits", "b1", "chain", "naf_window", "batch",
+    "ntt_type", "length", "bpw", "tile", "work_group", "split_multiply", "radix4",
+    "tight_weighted_bound", "fused_pack", "fused_carry", "fused_product", "grouped_global",
+    "fused_edwards", "fused_edwards_point", "crt_double_shared", "point_tile",
+    "radix5_pfa", "prpll_double_group", "plan_variant",
+    "repeats", "sample_target_ms", "ntt_memory_bytes", "iter_per_s",
+};
+constexpr std::size_t key_columns = matrix_columns.size() - 4;
+constexpr std::array<std::string_view, 4> chain_names{
+    "montgomery_ladder", "edwards_naf", "edwards_naf_2xy", "pm1",
+};
+using ColumnOrder = std::array<std::size_t, matrix_columns.size()>;
+
+std::string toml_string(std::string_view value) {
+    return '"' + std::string(value) + '"';
+}
+
+std::string_view string_cell(std::string_view cell) {
+    if (cell.size() < 2 || cell.front() != '"' || cell.back() != '"')
+        throw std::runtime_error("expected a quoted OpenCL tune cell");
+    return cell.substr(1, cell.size() - 2);
+}
+
+ColumnOrder matrix_order(const std::vector<std::string>& header) {
+    if (header.size() != matrix_columns.size())
+        throw std::runtime_error("invalid OpenCL tune matrix header");
+    ColumnOrder order;
+    order.fill(header.size());
+    for (std::size_t i = 0; i < header.size(); ++i) {
+        const auto name = string_cell(header[i]);
+        const auto column = std::find(matrix_columns.begin(), matrix_columns.end(), name);
+        if (column == matrix_columns.end() || order[column - matrix_columns.begin()] != header.size())
+            throw std::runtime_error("unknown or duplicate OpenCL tune column");
+        order[column - matrix_columns.begin()] = i;
+    }
+    return order;
+}
+
+Word unsigned_cell(std::string_view cell) {
+    Word number = 0;
+    const auto result = std::from_chars(cell.data(), cell.data() + cell.size(), number);
+    if (result.ec != std::errc{} || result.ptr != cell.data() + cell.size() ||
+        (cell.size() > 1 && cell.front() == '0'))
+        throw std::runtime_error("invalid OpenCL tune integer");
+    return number;
+}
+
+void read_sample(const std::vector<std::string>& cells, const ColumnOrder& order, Samples& samples) {
+    if (cells.size() != order.size()) throw std::runtime_error("invalid OpenCL tune matrix row width");
+    const auto cell = [&](std::size_t col) -> const std::string& { return cells[order[col]]; };
+    const auto device = string_cell(cell(0));
+    const auto chain = string_cell(cell(3));
+    const auto variant = string_cell(cell(key_columns - 1));
+    if (device.empty() || device.size() > 16 || device.find_first_not_of("0123456789abcdef") != device.npos ||
+        std::find(chain_names.begin(), chain_names.end(), chain) == chain_names.end() ||
+        variant.find_first_not_of("_0123456789abcdef") != variant.npos)
+        throw std::runtime_error("invalid OpenCL tune sample identity");
+    std::string key;
+    for (std::size_t col = 0; col < key_columns; ++col) {
+        if (col != 0 && col != 3 && col != key_columns - 1) unsigned_cell(cell(col));
+        if (col) key += '/';
+        key += cell(col);
+    }
+
+    const auto repeats = unsigned_cell(cell(key_columns));
+    const auto target_ms = unsigned_cell(cell(key_columns + 1));
+    Sample sample;
+    sample.bytes = unsigned_cell(cell(key_columns + 2));
+    const auto& rate = cell(key_columns + 3);
+    std::istringstream number(rate);
+    number.imbue(std::locale::classic());
+    if (!repeats || repeats > ntt_max_repeats || !target_ms || target_ms > UINT32_MAX || !sample.bytes ||
+        rate.find_first_not_of("0123456789.eE+-") != rate.npos ||
+        !(number >> sample.rate) || !number.eof() || !std::isfinite(sample.rate) || sample.rate <= 0)
+        throw std::runtime_error("invalid OpenCL tune measurement");
+    sample.repeats = unsigned(repeats);
+    sample.group_ms = unsigned(target_ms);
+    if (!samples.emplace(std::move(key), sample).second)
+        throw std::runtime_error("duplicate OpenCL tune sample");
+}
+
+TuneSection read_section(const std::string& bytes) {
     TuneSection out;
-    if (!bytes) return out;
-    std::istringstream input(*bytes);
-    bool active = false, seen = false, format = false;
+    std::istringstream input(bytes);
+    bool active = false, seen = false, format = false, rows = false, closed = false;
+    std::optional<ColumnOrder> order;
     for (std::string line; std::getline(input, line);) {
         auto content = trim(line);
         if (content.substr(0, 3) == "\xef\xbb\xbf") content = trim(content.substr(3));
         if (is_tune_section(content)) {
             active = has_tune_header(content, opencl_stage1_section);
             if (active) {
-                if (seen) throw std::runtime_error("duplicate [opencl.stage1] tune section");
+                if (seen) throw std::runtime_error("duplicate [ntt.opencl] tune section");
                 seen = true;
                 continue;
             }
@@ -98,30 +185,29 @@ TuneSection read_section(const std::optional<std::string>& bytes) {
             format = true;
             continue;
         }
-        std::istringstream row{std::string(content)};
-        row.imbue(std::locale::classic());
-        std::string key;
-        Sample sample;
-        char eq, left, right, c1, c2, c3;
-        if (!format ||
-            !(row >> key >> eq >> left >> sample.repeats >> c1 >> sample.group_ms >> c2
-                  >> sample.bytes >> c3 >> sample.rate >> right) ||
-            !(row >> std::ws).eof() || eq != '=' || left != '[' || right != ']' ||
-            c1 != ',' || c2 != ',' || c3 != ',' || key.substr(0, 2) != "d_" ||
-            key.find_first_not_of("d_0123456789abcdef") != key.npos ||
-            !sample.repeats || sample.repeats > ntt_max_repeats || !sample.group_ms ||
-            !sample.bytes || !std::isfinite(sample.rate) || sample.rate <= 0 ||
-            !out.samples.emplace(key, sample).second)
-            throw std::runtime_error("invalid OpenCL Stage1 tune row");
+        if (format && !rows && !closed && content == "matrix = [") {
+            rows = true;
+            continue;
+        }
+        if (!rows) throw std::runtime_error("expected an OpenCL tune matrix");
+        if (content == "]") {
+            rows = false;
+            closed = true;
+            continue;
+        }
+        if (content.back() == ',') content.remove_suffix(1);
+        auto cells = read_matrix_row(content);
+        if (order) read_sample(cells, *order, out.samples);
+        else order = matrix_order(cells);
     }
-    if (seen && !format) throw std::runtime_error("invalid OpenCL Stage1 tune format");
+    if (seen && (!closed || !order)) throw std::runtime_error("incomplete OpenCL tune matrix");
     return out;
 }
 
 void persist(const std::string& path, const Samples& measured) {
     if (path.empty() || measured.empty()) return;
     ecm_io::TuneFileWriter writer(fs::u8path(path));
-    auto profile = read_section(writer.read());
+    auto profile = read_section(writer.read().value_or(""));
     for (const auto& [key, sample] : measured) {
         auto& current = profile.samples[key];
         if (std::pair{current.repeats, current.group_ms} <= std::pair{sample.repeats, sample.group_ms})
@@ -129,18 +215,31 @@ void persist(const std::string& path, const Samples& measured) {
     }
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << profile.remaining << '\n' << opencl_stage1_section << "\nformat = 1\n"
-        "# Key identifies device, source, exponent, B1, chain, batch and plan.\n"
-        "# Values are [repeats, group target ms, owned bytes, iterations/sec].\n"
-        << std::setprecision(17);
-    for (const auto& [key, sample] : profile.samples)
-        out << key << " = [" << sample.repeats << ", " << sample.group_ms << ", "
-            << sample.bytes << ", " << sample.rate << "]\n";
+    out << profile.remaining << '\n' << opencl_stage1_section << "\nformat = 1\n";
+    std::vector<std::vector<std::string>> matrix(1);
+    matrix.reserve(profile.samples.size() + 1);
+    for (const auto column : matrix_columns) matrix.front().push_back(toml_string(column));
+    for (const auto& [key, sample] : profile.samples) {
+        std::istringstream fields(key);
+        std::vector<std::string> row;
+        row.reserve(matrix_columns.size());
+        for (std::string value; std::getline(fields, value, '/');) row.push_back(std::move(value));
+        if (row.size() != key_columns) throw std::logic_error("incomplete OpenCL tune sample key");
+        std::ostringstream rate;
+        rate.imbue(std::locale::classic());
+        rate << std::setprecision(17) << sample.rate;
+        row.push_back(std::to_string(sample.repeats));
+        row.push_back(std::to_string(sample.group_ms));
+        row.push_back(std::to_string(sample.bytes));
+        row.push_back(rate.str());
+        matrix.push_back(std::move(row));
+    }
+    write_aligned_matrix(out, matrix);
     writer.write(out.str());
 }
 
 Samples load(const std::string& path) {
-    return path.empty() ? Samples{} : read_section(ecm_io::read_tune_file(fs::u8path(path))).samples;
+    return path.empty() ? Samples{} : read_section(ecm_io::read_tune_file(fs::u8path(path)).value_or("")).samples;
 }
 
 Word identity_hash(std::string_view identity) {
@@ -165,27 +264,32 @@ std::string device_key(const Runtime& runtime) {
         identity.append(std::istreambuf_iterator<char>(file), {});
     }
     std::ostringstream key;
-    key << "d_" << std::hex << identity_hash(identity);
+    key.imbue(std::locale::classic());
+    key << std::hex << identity_hash(identity);
     return key.str();
 }
 
 std::string scope_key(const std::string& device, const Work& work, unsigned batch) {
+    unsigned window = work.entries ? 2 : 0;
+    for (auto entries = work.entries; entries > 1; entries >>= 1) ++window;
     std::ostringstream key;
-    key << device << '_' << work.exponent << '_' << work.b1 << '_' << unsigned(work.chain)
-        << '_' << work.entries << '_' << batch << '_';
+    key.imbue(std::locale::classic());
+    key << toml_string(device) << '/' << work.exponent << '/' << work.b1 << '/'
+        << toml_string(chain_names[unsigned(work.chain)]) << '/' << window << '/' << batch << '/';
     return key.str();
 }
 
 std::string sample_key(const std::string& device, const Work& work, const MersenneOptions& plan) {
     const auto& t = plan.transform;
     std::ostringstream key;
-    key << scope_key(device, work, unsigned(plan.batch)) << plan.type << '_' << plan.length
-        << '_' << plan.digit_bits << '_' << t.tile_bits << '_' << t.work_group << '_'
-        << t.split_multiply << '_' << t.radix4 << '_' << plan.tight_weighted_bound << '_'
-        << plan.fused_pack << '_' << plan.fused_carry << '_' << plan.fused_product << '_' << plan.grouped_global
-        << '_' << plan.fused_edwards << '_' << plan.fused_edwards_point << '_'
-        << plan.crt_double_shared << '_' << plan.point_tile << '_' << plan.radix5_pfa
-        << '_' << plan.prpll_edwards_double_group;
+    key.imbue(std::locale::classic());
+    key << scope_key(device, work, unsigned(plan.batch)) << plan.type << '/' << plan.length
+        << '/' << plan.digit_bits << '/' << t.tile_bits << '/' << t.work_group << '/'
+        << t.split_multiply << '/' << t.radix4 << '/' << plan.tight_weighted_bound << '/'
+        << plan.fused_pack << '/' << plan.fused_carry << '/' << plan.fused_product << '/' << plan.grouped_global
+        << '/' << plan.fused_edwards << '/' << plan.fused_edwards_point << '/'
+        << plan.crt_double_shared << '/' << plan.point_tile << '/' << plan.radix5_pfa
+        << '/' << plan.prpll_edwards_double_group << "/\"";
     if (!plan.prpll_fft.empty())
         key << '_' << std::hex << identity_hash(plan.prpll_fft + '\n' + plan.prpll_uses);
     if (plan.type == 74 && plan.point_tile && plan.batch == 1 && work.chain == NttChain::EdwardsNaf2XY)
@@ -196,6 +300,7 @@ std::string sample_key(const std::string& device, const Work& work, const Mersen
         key << "_1"; // Explicit single-task P-1 samples use device markers.
     if (plan.type == 12)
         key << "_2"; // Packed M61 transforms have half the original width.
+    key << '"';
     return key.str();
 }
 
@@ -286,6 +391,9 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
     auto& transform = option.transform;
     const bool crt = edwards_crt_modulus(type) != 0;
     const bool nvidia = runtime.device().vendor.find("NVIDIA") != std::string::npos;
+    const bool qualcomm = runtime.device().vendor.find("QUALCOMM") != std::string::npos;
+    // Adreno's 64-bit mul_hi can miscompile Goldilocks arithmetic.
+    transform.split_multiply = qualcomm;
     const bool short_mixed = type == 1 && shape.radix == 5 &&
         Word(2) * shape.length * sizeof(Word) + 256 * sizeof(cl_uint) <= runtime.device().local_bytes;
     const bool short_linear = type == 0 && shape.length <= 512 &&
@@ -319,15 +427,25 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
     option.fused_edwards_point = shape.length <= 768;
     if (base.opencl_layout) {
         transform.work_group = base.opencl_layout->work_group;
-        transform.split_multiply = base.opencl_layout->split_multiply;
+        transform.split_multiply = qualcomm || base.opencl_layout->split_multiply;
         transform.radix4 = base.opencl_layout->radix4;
         option.fused_pack = base.opencl_layout->fused_pack;
         option.fused_carry = base.opencl_layout->fused_carry;
         option.fused_product = base.opencl_layout->fused_product;
     }
+    if (qualcomm && prpll.empty()) {
+        option.fused_pack = false;
+        option.fused_carry = false;
+        option.fused_product = false;
+        option.fused_edwards = false;
+        option.grouped_global = false;
+        option.point_tile = false;
+        transform.radix4 = false;
+    }
     if (!prpll.empty()) {
         std::vector<MersenneOptions> out;
-        const bool grouped_double = type == 71 && batch == 1 && work.chain == NttChain::EdwardsNaf2XY;
+        if (qualcomm) option.point_tile = false;
+        const bool grouped_double = !qualcomm && type == 71 && batch == 1 && work.chain == NttChain::EdwardsNaf2XY;
         for (const auto& recipe : prpll) {
             option.length = recipe.length;
             option.digit_bits = recipe.digit_bits;
@@ -370,7 +488,7 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
                 tuned.prpll_uses = "ECM_STAGE1_QUEUE_COMMANDS=2000";
                 out.push_back(tuned);
             }
-            if (type == 74 && batch == 1 && work.chain == NttChain::EdwardsNaf2XY) {
+            if (type == 74 && option.point_tile && batch == 1 && work.chain == NttChain::EdwardsNaf2XY) {
                 auto canonical = option;
                 canonical.point_tile = false;
                 out.push_back(canonical);
@@ -397,8 +515,9 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
         }
     }
     std::set<std::tuple<unsigned, std::size_t, bool, bool>> seen{
-        {transform.tile_bits, transform.work_group, false, transform.radix4}};
+        {transform.tile_bits, transform.work_group, transform.split_multiply, transform.radix4}};
     auto add = [&](unsigned tile, std::size_t group, bool split, bool radix4) {
+        split = qualcomm || split;
         if (tile > log || (Word(8) << tile) > runtime.device().local_bytes || group > max_group ||
             (base.outer_max == 1 && radix4) || !seen.emplace(tile, group, split, radix4).second) return;
         auto candidate = option;
@@ -757,6 +876,10 @@ Choice best_cached(const Runtime& runtime, const Stage1NttOptions& base, const W
 }
 } // namespace
 
+std::size_t count_ntt_tune_rows(const std::string& profile) {
+    return read_section(profile).samples.size();
+}
+
 ecm_opencl::ntt::Options ntt_runtime_options(const Stage1Options& opts) {
     const auto& exec = opts.execution;
     const auto devices = ecm_opencl::ntt::devices();
@@ -936,6 +1059,12 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                 for (const auto batch : batches) {
                     if (stopped()) break;
                     auto candidates = plans(runtime, base, work, batch, type, length, true);
+                    if (opts.execution.ntt_diagnostics) {
+                        std::cout << "stage1_opencl_ntt_batch: p=" << exponent << " type=" << type
+                                  << " length=" << (candidates.empty() ? length : candidates.front().length)
+                                  << " naf=" << window << " batch=" << batch
+                                  << " plans=" << candidates.size() << '\n';
+                    }
                     Choice best;
                     for (const auto& candidate : candidates) {
                         if (stopped()) break;

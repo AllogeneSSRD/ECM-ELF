@@ -557,9 +557,10 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     }
                     if (plan.type == 74) points->check_arithmetic_guard();
                     else runtime->finish();
-                } catch (const ecm_opencl::ntt::PrpllRejected&) {
+                } catch (const ecm_opencl::ntt::PrpllRejected& rejected) {
                     if (plan.type != 74) throw;
-                    ecm_ts_fprintf(stdout, "stage1_ntt_prpll_retry: cursor=%u type=71 reason=roundoff\n", first);
+                    ecm_ts_fprintf(stdout, "stage1_ntt_prpll_retry: cursor=%u type=71 reason=%s\n%s\n",
+                                   first, rejected.reason, rejected.what());
                     const auto verified = points->rejected_slice_state();
                     points.reset();
                     plan.type = 71;

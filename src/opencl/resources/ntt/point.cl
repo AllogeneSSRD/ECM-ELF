@@ -36,8 +36,8 @@ __kernel void ecm_ntt_point_linear(__global ulong *state, __global ulong *header
     __local ulong raw[ECM_POINT_GROUP];
     __local uint scan[ECM_POINT_GROUP];
     const uint local_index=get_local_id(0), lane=local_index&(lanes-1);
-    const ulong tile=get_global_id(0)/lanes;
-    const ulong row=tile/segments;
+    const uint tile=(uint)(get_global_id(0)) / lanes;
+    const uint row=tile/segments;
     const uint segment=tile%segments, word=segment*lanes+lane;
     const uint operation=row/batch;
     const ulong curve=(row%batch)*limbs, plane=(ulong)batch*limbs;
@@ -88,7 +88,7 @@ __kernel void ecm_ntt_point_linear_finish(__global ulong *state, __global const 
     uint limbs, uint tail_bits, uint batch, uint segments, uint4 a, uint4 b, uint4 c, uint4 d) {
     __local uint choices[ECM_POINT_GROUP];
     const uint lane=get_local_id(0), lanes=get_local_size(0);
-    const ulong group=get_group_id(0), row=group/segments;
+    const uint group=get_group_id(0), row=group/segments;
     const uint segment=group%segments;
     uint nearest=2*segments+1;
     for (uint delta=lane; delta<segments; delta+=lanes) {

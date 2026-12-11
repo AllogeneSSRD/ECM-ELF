@@ -73,7 +73,9 @@ cl_kernel clCreateKernel(cl_program, const char *, int *);
 int clReleaseKernel(cl_kernel);
 cl_mem clCreateBuffer(cl_context, cl_mem_flags, size_t, void *, int *);
 int clReleaseMemObject(cl_mem);
-#ifdef __APPLE__
+#ifdef __ANDROID__
+cl_command_queue clCreateCommandQueue(cl_context, cl_device_id, cl_queue_properties, int *);
+#elif defined(__APPLE__)
 cl_command_queue clCreateCommandQueueWithPropertiesAPPLE(cl_context, cl_device_id, const cl_queue_properties *, int *);
 #else
 cl_command_queue clCreateCommandQueueWithProperties(cl_context, cl_device_id, const cl_queue_properties *, int *);

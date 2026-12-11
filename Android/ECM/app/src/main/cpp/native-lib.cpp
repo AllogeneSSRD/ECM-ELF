@@ -1,9 +1,11 @@
 #include "io/files.h"
+#include "ecm/platform/stop.h"
 #include <jni.h>
 
 #include <android/asset_manager_jni.h>
 
 #include <string>
+#include <charconv>
 
 #include "ecm_android_run.h"
 #include "ecm_log_android.h"
@@ -183,36 +185,6 @@ Java_com_example_ecm_DevicePerfMonitor_nativeGpuStats(JNIEnv* env, jclass /* cla
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_example_ecm_MainActivity_nativeAddSubBench(
-        JNIEnv* env,
-        jobject /* this */,
-        jint bits,
-        jint kernel_iters,
-        jint instances,
-        jint launch_repeats,
-        jint limb_bits) {
-    return new_jstring_utf8(
-        env, run_addsub_bench(bits, kernel_iters, instances, launch_repeats, limb_bits));
-}
-
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_example_ecm_MainActivity_nativeMontSqrBench(
-        JNIEnv* env,
-        jobject /* this */,
-        jint bits,
-        jint kernel_iters,
-        jint instances,
-        jint launch_repeats,
-        jboolean use_wg,
-        jint tpi,
-        jint limb_bits) {
-    return new_jstring_utf8(
-        env,
-        run_montsqr_bench(bits, kernel_iters, instances, launch_repeats, use_wg == JNI_TRUE, tpi,
-                          limb_bits));
-}
-
-extern "C" JNIEXPORT jstring JNICALL
 Java_com_example_ecm_MainActivity_nativeRunEcm(
         JNIEnv* env,
         jobject /* this */,
@@ -231,6 +203,9 @@ Java_com_example_ecm_MainActivity_nativeRunEcm(
         jstring j_special_mult_path,
         jstring j_save_file,
         jboolean j_save_append,
+        jboolean j_edwards_ntt,
+        jint j_ntt_type,
+        jstring j_worktodo,
         jobject j_log_callback) {
     EcmAndroidRunRequest req;
     req.n_expr = jstring_to_utf8(env, j_n_expr);
@@ -240,18 +215,24 @@ Java_com_example_ecm_MainActivity_nativeRunEcm(
     req.device_index = device_index;
     req.verbose = verbose == JNI_TRUE;
     req.gpu_ckpt_sec = gpu_ckpt_sec;
+    req.edwards_ntt = j_edwards_ntt == JNI_TRUE;
+    req.ntt_type = j_ntt_type;
+    req.worktodo = jstring_to_utf8(env, j_worktodo);
 
     const std::string sigma = jstring_to_utf8(env, j_sigma);
     if (!sigma.empty()) {
-        try {
-            req.sigma_fixed = true;
-            // Desktop sigma format: "3:N" (param:value). Extract only the value.
-            auto colon = sigma.find(':');
-            std::string value_str = (colon != std::string::npos) ? sigma.substr(colon + 1) : sigma;
-            req.sigma = static_cast<uint32_t>(std::stoul(value_str));
-        } catch (...) {
-            return new_jstring_utf8(env, "Invalid sigma value");
+        const auto colon = sigma.find(':');
+        const char* begin = sigma.data();
+        if (colon != std::string::npos) {
+            if (req.edwards_ntt || sigma.substr(0, colon) != "3")
+                return new_jstring_utf8(env, "RESULT: ERROR\nEdwards takes a bare sigma. Montgomery uses PARAM3.\n");
+            begin += colon + 1;
         }
+        const auto end = sigma.data() + sigma.size();
+        const auto parsed = std::from_chars(begin, end, req.sigma);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || (!req.edwards_ntt && req.sigma > UINT32_MAX))
+            return new_jstring_utf8(env, "RESULT: ERROR\nInvalid sigma value\n");
+        req.sigma_fixed = true;
     }
 
     req.mul_path = jstring_to_utf8(env, j_mul_path);
@@ -262,19 +243,38 @@ Java_com_example_ecm_MainActivity_nativeRunEcm(
     req.save_file = jstring_to_utf8(env, j_save_file);
     req.save_append = j_save_append == JNI_TRUE;
     android_ecm_log_set_listener(env, j_log_callback);
-    const std::string result = run_ecm_android(req);
+    const std::string result = req.edwards_ntt ? run_edwards_ntt_android(req) : run_ecm_android(req);
     android_ecm_log_clear_listener(env);
     return new_jstring_utf8(env, result);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_ecm_MainActivity_nativeSetStop(JNIEnv*, jobject, jboolean stop) {
+    if (stop == JNI_TRUE) ecm_stage1_request_stop();
+    else ecm_stage1_reset_stop();
+}
+
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_example_ecm_MainActivity_nativeBitBench(
-        JNIEnv* env,
-        jobject /* this */,
-        jint limb_bits,
-        jint elements,
-        jint kernel_iters,
-        jint launch_repeats) {
-    return new_jstring_utf8(
-        env, run_bit_bench(limb_bits, elements, kernel_iters, launch_repeats));
+Java_com_example_ecm_MainActivity_nativeRunTune(
+        JNIEnv* env, jobject, jstring spec, jdouble b1, jint device, jint seconds, jobject log_callback) {
+    const EcmAndroidTuneRequest request{jstring_to_utf8(env, spec), b1, device, seconds};
+    android_ecm_log_set_listener(env, log_callback);
+    const auto result = run_edwards_tune_android(request);
+    android_ecm_log_clear_listener(env);
+    return new_jstring_utf8(env, result);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_example_ecm_MainActivity_nativeTuneProfile(JNIEnv* env, jobject, jstring source) {
+    try {
+        const auto rows = android_tune_profile(jstring_to_utf8(env, source));
+        return rows ? static_cast<jlong>(*rows) : -1;
+    } catch (const std::exception& error) {
+        jclass type = env->FindClass("java/lang/IllegalArgumentException");
+        if (type) {
+            env->ThrowNew(type, error.what());
+            env->DeleteLocalRef(type);
+        }
+        return -1;
+    }
 }

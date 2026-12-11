@@ -1,6 +1,6 @@
 # Android ECM：界面与设置开发说明
 
-本文档说明 `Android/ECM` 应用壳层的布局结构、顶栏/底栏、设置项联动，以及常见 UI 修改入口。算子与 native 逻辑见同目录下其他 `DEV_*.md`。
+本文档说明 `Android/ECM` 应用壳层的布局结构、顶栏/底栏、设置项联动，以及常见 UI 修改入口。运行参数和档案格式见 [Android 使用说明](../README.md#tune)。
 
 ---
 
@@ -11,19 +11,21 @@ activity_main.xml
 ├── AppBarLayout + MaterialToolbar     ← 标题、副标题、右上角 ⋮ 菜单
 ├── NestedScrollView
 │   ├── panel_ecm  (content_ecm.xml)   ← ECM 页（默认）
-│   └── panel_bench (content_bench.xml)← 基准页（visibility 切换）
-├── BottomNavigationView               ← ECM / 基准
+│   └── panel_tune (content_tune.xml)  ← Tune 页
+├── BottomNavigationView               ← ECM / Tune
 ```
 
 | 页面 | 布局 | 说明 |
 |------|------|------|
 | 主界面 | `activity_main.xml` | 双面板 + 底栏；日志卡片在各自 `content_*.xml` 底部 |
 | ECM | `content_ecm.xml` | 性能、分解参数、诊断、输出日志 |
-| 基准 | `content_bench.xml` | 微基准参数、算子按钮、输出日志 |
+| Tune | `content_tune.xml` | 调优档案、参数、高级选项、开始与停止、输出日志 |
 | 设置 | `activity_settings.xml` | 分组子标题 + `SwitchMaterial` 行 |
 | 关于 | `activity_about.xml` | 版本与简介 |
 
-`MainActivity.showTab()` 切换 `panel_ecm` / `panel_bench` 可见性，并更新 Toolbar 副标题（`subtitle_ecm` / `subtitle_bench`）。
+`MainActivity.showTab()` 切换 `panel_ecm` / `panel_tune` 可见性，并更新 Toolbar 副标题（`subtitle_ecm` / `subtitle_tune`）。
+
+Tune 的底部操作栏定义在 `activity_main.xml`，切换到 Tune 时显示。它在浏览日志时保持可用。`TunePanel.kt` 把表单状态生成桌面 `-tune` 参数串，JNI 使用与桌面相同的解析器。`TuneRangeInput.kt` 同步两个数字输入框与双滑块。指数、变换点数和批量滑块使用对数刻度，输入框可保留精确整数。
 
 ---
 
@@ -32,10 +34,9 @@ activity_main.xml
 ### 2.1 主标题与副标题
 
 - 主标题：`app:title="@string/app_name"`（`ECM OpenCL`）
-- 副标题：代码中 `toolbar.subtitle = getString(R.string.subtitle_ecm|subtitle_bench)`
+- 副标题：代码中 `toolbar.subtitle = getString(R.string.subtitle_ecm|subtitle_tune)`
 - 副标题样式：`app:subtitleTextAppearance="@style/TextAppearance.ECM.Toolbar.Subtitle"`（`res/values/style.xml`）
 
-`strings.xml` 中的 `subtitle`（「GPU OpenCL ECM 分解 & 微基准」）为历史遗留，**当前未绑定到界面**；实际显示的是 `subtitle_ecm` / `subtitle_bench`。
 
 ### 2.2 右上角溢出菜单（竖三点）
 
@@ -63,7 +64,7 @@ activity_main.xml
 |----|------|------|------|
 | `follow_system` | Boolean | `true` | 外观跟随系统 |
 | `dark_mode` | Boolean | `false` | 手动深色（仅在不跟随时生效） |
-| `log_to_file` | Boolean | `true` | 追加写入 `ecm.log` / `bench.log` |
+| `log_to_file` | Boolean | `true` | 追加写入 `ecm.log` / `tune.log` |
 | `log_saved_toast` | Boolean | `true` | 运行结束 Toast |
 
 应用启动时 `EcmApplication` 调用 `AppSettings.applyTheme()`，内部使用 `AppCompatDelegate.setDefaultNightMode()`。
@@ -115,9 +116,9 @@ private fun updateDarkModeEnabled() {
 
 ## 4. 日志文件
 
-`RunLogStore.kt` 写入应用专属目录（无需存储权限）。路径、持久化与清理见 [DEV_ANDROID_STORAGE.md §2.2](DEV_ANDROID_STORAGE.md#22-日志文件runlogstore)。
+`RunLogStore.kt` 写入应用专属目录（无需存储权限）。路径、持久化与清理见 [Android 数据存储](DEV_ANDROID_STORAGE.md#4-日志runlogstore)。
 
-每次运行以 `=== yyyy-MM-dd HH:mm:ss ===` 分段追加。路径显示在各自输出卡片底部 `log_path_ecm` / `log_path_bench`。
+每次运行以 `=== yyyy-MM-dd HH:mm:ss ===` 分段追加。路径显示在各自输出卡片底部 `log_path_ecm` / `log_path_tune`。
 
 ---
 
@@ -137,7 +138,7 @@ private fun updateDarkModeEnabled() {
 
 ### 改顶栏副标题文案或字号
 
-1. 文案：`res/values/strings.xml` → `subtitle_ecm` / `subtitle_bench`
+1. 文案：`res/values/strings.xml` → `subtitle_ecm` / `subtitle_tune`
 2. 字号/颜色：`res/values/style.xml` → `TextAppearance.ECM.Toolbar.Subtitle`，或 Toolbar 上 `app:subtitleTextColor`
 
 ### 增加设置项
@@ -171,7 +172,7 @@ private fun updateDarkModeEnabled() {
 | `EcmApplication.kt` | 启动时应用主题 |
 | `RunLogStore.kt` | 日志文件追加 |
 | `activity_main.xml` | 主布局 |
-| `content_ecm.xml` / `content_bench.xml` | 分页内容 |
+| `content_ecm.xml` / `content_tune.xml` | 分页内容 |
 | `activity_settings.xml` | 设置布局 |
 | `menu/toolbar_menu.xml` | 顶栏溢出菜单 |
 | `menu/bottom_nav.xml` | 底栏 |

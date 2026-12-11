@@ -21,7 +21,12 @@ def check(executable, root, device):
         'handoff_mode = "off"\n[stage2]\ntune_runtime_enabled = false\nb2_ratio = 0\n',
         encoding="utf-8")
     profile = root / "tune.toml"
-    prior = '[profile]\nformat = 14\nunit = "full_stage2"\n\n[condition.0]\n'
+    prior = (
+        '[profile]\nformat = 21\nunit = "full_stage2"\n\n[condition.0]\n'
+        '\n[ntt]\nmatrix = [\n'
+        '    ["condition", "length", "iter_per_s", "batch", "ntt_type", "repeats", "stddev_seconds"],\n'
+        '    [0, "1K", 100, 1, "stage2_convolution", 1, 0],\n]\n'
+    )
     profile.write_text(prior, encoding="utf-8")
 
     def run(label, args=(), stdin=None, settings=config):
@@ -37,8 +42,18 @@ def check(executable, root, device):
     spec = f"ntt,type=1,exp={p},naf=6,batch=2,time=0.01,repeat=1:1"
     run("ecm_tune", ("-tune", spec, str(b1)))
     database = tomllib.loads(profile.read_text(encoding="utf-8"))
-    assert database["profile"]["format"] == 14 and database["condition"] == {"0": {}}
-    assert len(database["opencl"]["stage1"]) > 1
+    original = tomllib.loads(prior)
+    assert database["profile"] == original["profile"] and database["condition"] == original["condition"]
+    assert database["ntt"]["matrix"] == original["ntt"]["matrix"]
+    opencl = database["ntt"]["opencl"]
+    assert opencl["format"] == 1
+    header, *samples = opencl["matrix"]
+    rows = [dict(zip(header, row, strict=True)) for row in samples]
+    assert rows and all(
+        (row["reference_bits"], row["b1"], row["chain"], row["naf_window"], row["batch"], row["ntt_type"]) ==
+        (p, b1, "edwards_naf_2xy", 6, 2, 1) and row["ntt_memory_bytes"] > 0 and row["iter_per_s"] > 0
+        for row in rows
+    )
     save = root / "point.save"
     log = run("ecm_reuse", ("--naf-w", "6", "-sigma", str(sigma), "-gpucurves", "2",
                           "-save", str(save), str(b1), "0"), f"2^{p}-1\n")
@@ -72,6 +87,10 @@ def check(executable, root, device):
     p = 127
     log = run("pm1_tune", ("-tune", f"pm1,exp={p},batch=1-2,time=0.01,repeat=1:1", str(b1)))
     assert any("batch=1 " in line and "timing=device" in line for line in log.splitlines()), log
+    header, *samples = tomllib.loads(profile.read_text(encoding="utf-8"))["ntt"]["opencl"]["matrix"]
+    rows = [dict(zip(header, row, strict=True)) for row in samples]
+    assert any(row["chain"] == "pm1" and row["naf_window"] == 0 for row in rows)
+    assert any(row["chain"] == "edwards_naf_2xy" for row in rows)
     for bound in (b1, b1 + 1):
         queue.write_text(f"Pminus1=1,2,{p},-1,{bound},0\n", encoding="utf-8")
         log = run(f"pm1_{bound}")

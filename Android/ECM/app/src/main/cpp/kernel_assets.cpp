@@ -1,9 +1,13 @@
 #include "kernel_assets.h"
+#include "io/files.h"
 
 #include <android/log.h>
 
 #include <algorithm>
 #include <cstring>
+#include <fstream>
+#include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -97,6 +101,29 @@ std::string load_kernel_asset(const char* rel_path) {
     __android_log_print(ANDROID_LOG_ERROR, "ECM-OpenCL", "missing asset for %s (tried: %s)",
                         rel_path == nullptr ? "(null)" : rel_path, tried.c_str());
     return {};
+}
+
+std::string materialize_ntt_kernel_assets(const std::filesystem::path& root) {
+    constexpr const char* asset_dir = "kernels/opencl/ntt";
+    if (!g_assets) throw std::runtime_error("Android kernel assets unavailable");
+    std::unique_ptr<AAssetDir, decltype(&AAssetDir_close)> assets(
+        AAssetManager_openDir(g_assets, asset_dir), AAssetDir_close);
+    if (!assets) throw std::runtime_error("Android NTT kernel assets unavailable");
+    const auto destination = root / "ntt";
+    std::filesystem::create_directories(destination);
+    while (const char* name = AAssetDir_getNextFileName(assets.get())) {
+        const std::string path = std::string(asset_dir) + '/' + name;
+        std::string source;
+        if (!read_asset_at(path, source)) throw std::runtime_error("Cannot read " + path);
+        const auto file = destination / name;
+        std::string existing;
+        {
+            std::ifstream input(file, std::ios::binary);
+            if (input) existing.assign(std::istreambuf_iterator<char>(input), {});
+        }
+        if (existing != source) ecm_io::write_atomic(file, source);
+    }
+    return root.u8string();
 }
 
 namespace cgbn {

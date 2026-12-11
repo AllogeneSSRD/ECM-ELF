@@ -10,7 +10,7 @@
 #define PRPLL_PACK_ROWS 4u
 
 static uint bit_start(uint digit) {
-    return (uint)(((ulong)digit * PRPLL_EXPONENT + PRPLL_LENGTH - 1) / PRPLL_LENGTH);
+    return ecm_ntt_div_word((ulong)digit * PRPLL_EXPONENT + PRPLL_LENGTH - 1, PRPLL_LENGTH);
 }
 
 static ulong bit_mask(uint bits) {
@@ -163,7 +163,7 @@ __kernel void prpll_unpack(__global ulong* limbs, ulong offset, __global const i
     uint bit = limb * 32;
     if (bit >= PRPLL_EXPONENT) return;
     uint end = min(bit + 32, PRPLL_EXPONENT);
-    uint digit = (uint)((ulong)bit * PRPLL_LENGTH / PRPLL_EXPONENT);
+    uint digit = ecm_ntt_div_word((ulong)bit * PRPLL_LENGTH, PRPLL_EXPONENT);
     ulong value = 0;
     while (bit < end) {
         uint first = bit_start(digit);
