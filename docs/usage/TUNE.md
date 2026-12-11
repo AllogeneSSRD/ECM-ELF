@@ -15,7 +15,9 @@ P−1 Type 12 的 M61 将奇偶系数打包为半长变换。自动调优包含 
 
 `[shared] tune_file` 保存独立的 `[ntt.opencl]` 表。桌面与 Android OpenCL 共用该表的 `format = 1` 和解析器。与 `[ntt].matrix` 一样，`matrix` 首行是列名，后续每行是一条计划的测量记录。同名列沿用相同含义，例如 `reference_bits`、`b1`、`length`、`bpw`、`naf_window`、`batch`、`repeats` 和 `iter_per_s`。变换长度直接写整数点数。 [持久化及生产选型](../../src/opencl/stage1/ntt/tune.cpp)
 
-OpenCL 用 `device_key` 标识设备、驱动和内核，用 `chain` 区分 Edwards NAF、Montgomery ladder 和 P−1。矩阵保留工作组大小、融合选项、计划变体，以及测量组的目标时间和实测占用字节数。`reference_bits` 是实测指数。生产按精确指数、B1、窗口、批量、计划及当前内存预算复用记录，`--ntt-diagnostics` 可查看命中。没有缓存时，ECM 可在启动前测量合法算术类型。设 `[stage2] tune_runtime_enabled = false` 保留只读复用。P−1 缺少适用样本时逐条运行。`[ntt.opencl]` 可与同一文件中的 CUDA 和 CPU 调优数据共存。
+OpenCL 的 `device_key` 由 OpenCL 厂商 ID、设备型号和计算单元数生成。同型号的机器可以共用调优记录，程序升级、驱动版本和机器可用内存的变化也允许复用。生产按当前设备重新枚举可运行的计划，再匹配精确指数、B1、窗口、批量和计划，并检查当前内存预算。`--ntt-diagnostics` 可查看命中。切换到设备型号键后，原来使用旧指纹的档案仍可读取，首次生成可复用的型号记录需要重新调优。
+
+矩阵的 `chain` 区分 Edwards NAF、Montgomery ladder 和 P−1。行内保留工作组大小、融合选项、计划变体、测量组的目标时间和实测占用字节数。`reference_bits` 是实测指数。没有缓存时，ECM 可在启动前测量合法算术类型。设 `[stage2] tune_runtime_enabled = false` 保留只读复用。P−1 缺少适用样本时逐条运行。`[ntt.opencl]` 可与同一文件中的 CUDA 和 CPU 调优数据共存。
 
 ## CUDA Stage1
 

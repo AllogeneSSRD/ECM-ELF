@@ -105,7 +105,7 @@ class EdwardsNttInstrumentedTest {
         setStop.invoke(activity, false)
         val log = StringBuilder()
         val spec = "ntt,type=1,exp=521,naf=6,batch=2"
-        log.append(tune.invoke(activity, "$spec,force", 16.0, 0, 60,
+        log.append(tune.invoke(activity, "$spec,force", 16.0, 0,
             EcmLogCallback { log.append(it) }))
         assertTrue(log.toString(), log.contains("RESULT: OK"))
         assertTrue(log.toString(), log.contains("target_batch=2"))
@@ -113,7 +113,7 @@ class EdwardsNttInstrumentedTest {
         assertTrue(matrix.contains("[ntt.opencl]") && matrix.contains("matrix = ["))
         assertTrue((profile.invoke(activity, null) as Long) > 0)
         log.setLength(0)
-        log.append(tune.invoke(activity, spec, 16.0, 0, 60,
+        log.append(tune.invoke(activity, spec, 16.0, 0,
             EcmLogCallback { log.append(it) }))
         assertTrue(log.toString(), log.contains("RESULT: OK"))
         assertEquals(matrix, File(root, "tune.toml").readText())
@@ -131,20 +131,30 @@ class EdwardsNttInstrumentedTest {
         val root = workspace()
         setStop.invoke(activity, false)
         val lines = mutableListOf<String>()
-        val command = "ntt,type=0:1,length=32,naf=6,batch=1,time=0.01,repeat=1:2,find=90,force"
-        val status = tune.invoke(activity, command, 16.0, 0, 60, EcmLogCallback { lines.add(it) })
+        val command = "ntt,type=0:1,length=32,naf=6,batch=1-2,time=0.01,repeat=1:2,find=90,force"
+        val status = tune.invoke(activity, command, 16.0, 0, EcmLogCallback { lines.add(it) })
         assertEquals(lines.joinToString(""), "RESULT: OK\n", status)
         assertTrue(lines.first().contains("-tune \"$command\" 16"))
+        val progress = lines.filter { it.startsWith('\r') }
+        val batchResults = lines.filter { it.startsWith("p=") && " batch=" in it }
+        val summaries = lines.filter { it.startsWith("p=") && " best_batch=" in it }
+        assertEquals(lines.joinToString(""), 4, batchResults.size)
+        assertEquals(lines.joinToString(""), 2, summaries.size)
         for (type in listOf(0, 1)) {
-            assertTrue(lines.any { it.startsWith("stage1_opencl_ntt_batch:") && "type=$type length=32" in it })
+            for (batch in 1..2) {
+                assertTrue(progress.any { "type=$type length=32 naf=6 batch=$batch  coarse" in it })
+                val result = batchResults.single { "type=$type length=32 naf=6 batch=$batch " in it }
+                assertTrue(result, "bpw=" in result && "tile=" in result && "wg=" in result && result.endsWith(" iter/s\n"))
+            }
+            assertTrue(summaries.any { "type=$type length=32" in it && "iter/s target_percent=90" in it })
         }
-        assertTrue(lines.any { it.startsWith("stage1_opencl_ntt:") && "target_ms=1" in it })
-        assertTrue(lines.any { it.startsWith("stage1_opencl_ntt_best:") && "target_percent=90" in it })
+        assertTrue(progress.any { "fine 1/1" in it })
+        assertTrue(lines.none { "source=candidate" in it || "budget" in it })
         val file = File(root, "tune.toml")
         val original = file.readText()
         val invalid = "ntt,type=1,length=32,exp=521"
         lines.clear()
-        assertEquals("RESULT: ERROR\n", tune.invoke(activity, invalid, 16.0, 0, 60,
+        assertEquals("RESULT: ERROR\n", tune.invoke(activity, invalid, 16.0, 0,
             EcmLogCallback { lines.add(it) }))
         assertTrue(lines.any { it.contains("tune conflict: exp and length") })
         assertEquals(original, file.readText())

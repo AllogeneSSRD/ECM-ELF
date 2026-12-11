@@ -2,6 +2,7 @@
 
 #include "ecm/stage1/task.h"
 #include "opencl/ntt/mersenne.h"
+#include <string>
 
 namespace ecm_opencl_stage1 {
 
@@ -18,7 +19,8 @@ unsigned select_ntt_batch(ecm_opencl::ntt::Runtime&, const ecm_stage1::Stage1Opt
     unsigned exponent, unsigned available, NttChain, unsigned entries, double b1);
 unsigned select_ntt_window(ecm_opencl::ntt::Runtime&, const ecm_stage1::Stage1Options&,
     unsigned exponent, unsigned available, double b1);
+// A compact progress sink receives transient updates. Standard output keeps a short result per batch and search.
 int tune_ntt(const ecm_stage1::Stage1Options&, double b1, const ecm_stage1::NttTuneGrid&,
-    bool exhaustive, unsigned seconds);
+    bool exhaustive, unsigned seconds, void (*compact_progress)(const std::string&) = nullptr);
 
 } // namespace ecm_opencl_stage1

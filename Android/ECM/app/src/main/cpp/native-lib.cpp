@@ -256,8 +256,8 @@ Java_com_example_ecm_MainActivity_nativeSetStop(JNIEnv*, jobject, jboolean stop)
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_example_ecm_MainActivity_nativeRunTune(
-        JNIEnv* env, jobject, jstring spec, jdouble b1, jint device, jint seconds, jobject log_callback) {
-    const EcmAndroidTuneRequest request{jstring_to_utf8(env, spec), b1, device, seconds};
+        JNIEnv* env, jobject, jstring spec, jdouble b1, jint device, jobject log_callback) {
+    const EcmAndroidTuneRequest request{jstring_to_utf8(env, spec), b1, device};
     android_ecm_log_set_listener(env, log_callback);
     const auto result = run_edwards_tune_android(request);
     android_ecm_log_clear_listener(env);

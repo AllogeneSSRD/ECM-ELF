@@ -8,6 +8,7 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 
 - [Android](../Android/ECM/README.md) 包含 APK 构建、真机 OpenCL、Edwards NTT Stage 1、tune 和桌面文件互通。
 - [CUDA Stage1 NTT 调优](usage/TUNE.md) 包含命令、采样口径、生产选型和完整变换尺寸表。
+- [CUDA Stage1 NTT 计算器](web/stage1-ntt-calculator.html) 可离线估算 Edwards、Montgomery PARAM0 的批次显存、每列逻辑读写与算术量。
 - [Stage1](usage/STAGE1.md)：ECM 曲线计算、指数模式、保存点和 Prime95 交接。[P−1 分解](usage/STAGE1.md#pm1-stage1)包含 CUDA worktodo 语法、GpuOwl 续算和 Prime95 原生完成存档。
 - [Stage2](usage/STAGE2.md)：读 Stage1 save、任务字段、数量不足、队列续跑、日志和结果。
 - [Edwards CPU Stage2](usage/EDWARDS_CPU_STAGE2.md)：统一文本存档、GW 多线程快速多项式、libecm NTT/plain 续算及大 B2 验证。
@@ -53,6 +54,11 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 - [Auto B2 / tune](architecture/AUTO_B2.md)：收益目标、profile合同、正常运行累计采样、承载优先试跑、实测波动选型与标定资格。
 - [配置维护](architecture/CONFIGURATION.md)：定义、生成物、解析器与构建一致性。
 - [OpenCL Stage1 与 Stage2](architecture/OPENCL.md)：原生NTT/多项式流水线、生产save/队列接入、CPU尾部及设备资格；[点算子实验](web/opencl-stage2-port-plan-20261027.html#points-closure)。
+
+## 硬件
+
+- [Android 测试机 HUAWEI nova 11](hardware/ANDROID_HUAWEI_NOVA_11.md) 记录 Snapdragon 778G 4G 的 CPU 调频分组、NEON 扩展、系统版本和 Adreno 642L OpenCL 驱动。
+- [NVIDIA GPU Family / Chip / SM / CUDA 速查表](hardware/NVIDIA_GPU_FAMILY.md) 汇总 GPU 芯片、计算能力、CUDA 原生目标和 Tensor Core 代际。
 
 ## 性能与后续工作
 

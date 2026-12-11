@@ -6,10 +6,12 @@
 
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <string_view>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 namespace ecm_mersenne_ntt {
 namespace {
@@ -134,6 +136,74 @@ struct Graph {
     ~Graph() {
         if (executable) cudaGraphExecDestroy(executable);
         if (graph) cudaGraphDestroy(graph);
+    }
+};
+
+// Opt-in diagnostic. Both stream groups use disjoint slices of these same
+// allocations, so reserve once for the union of their address ranges.
+struct CrtL2Experiment {
+    cudaAccessPolicyWindow window{};
+    size_t previous_limit = 0;
+    bool restore_limit = false;
+
+    ~CrtL2Experiment() {
+        if (restore_limit)
+            (void)cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize,previous_limit);
+    }
+
+    void configure(int device, cudaStream_t main, cudaStream_t secondary,
+                   void* spectrum, size_t spectrum_bytes, void* state, size_t state_bytes) {
+        const char* configured = std::getenv("ECM_EXPERIMENT_CRT20_L2");
+        const std::string_view mode = configured ? configured : "";
+        if (mode.empty() || mode == "off") return;
+        if (mode != "spectrum" && mode != "state")
+            throw std::invalid_argument("ECM_EXPERIMENT_CRT20_L2 expects off, spectrum or state");
+
+        int capacity = 0, max_window = 0;
+        check(cudaDeviceGetAttribute(&capacity,cudaDevAttrMaxPersistingL2CacheSize,device));
+        check(cudaDeviceGetAttribute(&max_window,cudaDevAttrMaxAccessPolicyWindowSize,device));
+        if (!capacity || !max_window) {
+            std::fprintf(stderr,"stage1_crt20_l2: mode=%s unavailable on this device\n",configured);
+            return;
+        }
+        const bool frequencies = mode == "spectrum";
+        window.base_ptr = frequencies ? spectrum : state;
+        window.num_bytes = std::min(frequencies ? spectrum_bytes : state_bytes,size_t(max_window));
+        check(cudaDeviceGetLimit(&previous_limit,cudaLimitPersistingL2CacheSize));
+        const size_t requested = std::min(window.num_bytes,size_t(capacity));
+        check(cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize,requested));
+        restore_limit = true;
+        size_t actual = 0;
+        check(cudaDeviceGetLimit(&actual,cudaLimitPersistingL2CacheSize));
+        window.hitRatio = std::min(1.0f,float(actual) / float(window.num_bytes));
+        window.hitProp = cudaAccessPropertyPersisting;
+        window.missProp = cudaAccessPropertyNormal;
+
+        // Signed columns are submitted directly; zero runs also get an explicit
+        // kernel-node attribute before graph instantiation.
+        cudaStreamAttrValue attribute{};
+        attribute.accessPolicyWindow = window;
+        check(cudaStreamSetAttribute(main,cudaStreamAttributeAccessPolicyWindow,&attribute));
+        if (secondary)
+            check(cudaStreamSetAttribute(secondary,cudaStreamAttributeAccessPolicyWindow,&attribute));
+        std::fprintf(stderr,"stage1_crt20_l2: mode=%s window_bytes=%zu reserve_bytes=%zu hit_ratio=%.4f streams=%u\n",
+                     configured,window.num_bytes,actual,double(window.hitRatio),secondary ? 2u : 1u);
+    }
+
+    void apply(cudaGraph_t graph) const {
+        if (!window.num_bytes) return;
+        size_t count = 0;
+        check(cudaGraphGetNodes(graph,nullptr,&count));
+        std::vector<cudaGraphNode_t> nodes(count);
+        check(cudaGraphGetNodes(graph,nodes.data(),&count));
+        cudaKernelNodeAttrValue attribute{};
+        attribute.accessPolicyWindow = window;
+        for (size_t i = 0; i < count; ++i) {
+            cudaGraphNodeType type{};
+            check(cudaGraphNodeGetType(nodes[i],&type));
+            if (type == cudaGraphNodeTypeKernel)
+                check(cudaGraphKernelNodeSetAttribute(nodes[i],cudaKernelNodeAttributeAccessPolicyWindow,&attribute));
+        }
     }
 };
 
@@ -447,6 +517,10 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         check(cudaStreamSynchronize(q));
     }
 
+    CrtL2Experiment l2_experiment;
+    if (options.edwards_crt_type() == 20)
+        l2_experiment.configure(device,q,dual_stream ? side_stream->value : nullptr,
+                                spectrum.data,4*plane*sizeof(V),state.data,5*stride*sizeof(uint32_t));
     const unsigned first_count = dual_stream ? (shape.curves+1)/2 : shape.curves;
     std::array<CurveGroup,2> groups{{{q,0,first_count,{}},
         {dual_stream ? side_stream->value : nullptr,first_count,shape.curves-first_count,{}}}};
@@ -551,6 +625,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             check(cudaStreamBeginCapture(group.stream,cudaStreamCaptureModeThreadLocal));
             for (unsigned i = 0; i < count; ++i) step(group,0);
             check(cudaStreamEndCapture(group.stream,&graph.graph));
+            l2_experiment.apply(graph.graph);
             check(cudaGraphInstantiateWithFlags(&graph.executable,graph.graph,0));
         }
     };

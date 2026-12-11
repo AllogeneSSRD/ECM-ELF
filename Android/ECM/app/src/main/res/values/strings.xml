@@ -106,7 +106,6 @@
     <string name="tune_invalid_time">请输入有效的 time（换算后至少 1 ms）</string>
     <string name="tune_repeat_coarse">粗测</string>
     <string name="tune_repeat_fine">精测</string>
-    <string name="tune_hint_seconds">调优总预算（秒）</string>
     <string name="tune_hint_device">OpenCL 设备序号</string>
     <string name="tune_naf_auto">naf · 自动选窗</string>
     <string name="tune_all_types">全部可用类型</string>

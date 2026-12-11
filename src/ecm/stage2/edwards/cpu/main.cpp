@@ -1353,18 +1353,25 @@ public:
         if(choices.empty())return candidates.emplace(key,CpuAutoChoice{}).first->second;
         CpuAutoChoice choice{b2,choices.front()};
         if(times.lookup) {
-            const auto timings=times.lookup(tune_key(o,n,lower,choice.plan.actual_b2),choice.plan,o.memory);
+            const auto tune=tune_key(o,n,lower,choice.plan.actual_b2);
+            const auto timings=times.lookup(tune,choice.plan,o.memory);
             if(timings.repeats>=o.tune_policy.repeat_min)choice.seconds=timings.exact;
             choice.measured=choice.seconds>0;
             if(!choice.measured) {
                 const auto target=work(curve,choice.plan).total();
                 double weight_sum=0;
                 for(const auto& sample:timings.nearby)if(sample) {
-                    const auto reference=work(curve,sample->plan).total();
-                    if(!(reference>0))continue;
-                    const double weight=1./(.125+sample->distance);
-                    choice.seconds+=weight*sample->seconds*target/reference;
-                    weight_sum+=weight;
+                    try {
+                        const auto confirmed=confirm_endpoint(curve,sample->plan,lower,o.round_limit);
+                        if(!confirmed)continue;
+                        const auto timing=times.lookup(tune,*confirmed,o.memory);
+                        if(timing.repeats<o.tune_policy.repeat_min || !(timing.exact>0))continue;
+                        const auto reference=work(curve,*confirmed).total();
+                        if(!(reference>0))continue;
+                        const double weight=1./(.125+sample->distance);
+                        choice.seconds+=weight*timing.exact*target/reference;
+                        weight_sum+=weight;
+                    } catch(const std::runtime_error&) {if(stopped())throw;}
                 }
                 if(weight_sum>0 && choice.seconds>0) {
                     choice.seconds/=weight_sum;
@@ -1428,11 +1435,16 @@ private:
                 exact.f_tree_splits=static_cast<int>(plan.f_tree_splits);
         }
         const auto bound=plan.actual_b2;
+        const auto round_cap=o.round_b2?limit:0;
+        const auto key=std::make_tuple(plan.backend,lower,bound,round_cap,exact.d,exact.eds_length,
+                                      exact.eds_lanes,exact.f_tree_splits,exact.fft_layouts.empty());
+        if(const auto found=confirmed_endpoints.find(key);found!=confirmed_endpoints.end())return found->second;
         TunePlans check;
-        const auto& admitted=is_eds?check.get_eds(curve,n,lower,bound,exact,o.round_b2?limit:0):
+        const auto& admitted=is_eds?check.get_eds(curve,n,lower,bound,exact,round_cap):
                                     check.get(curve,n,bound,exact,o);
-        if(admitted.empty() || admitted.front().actual_b2!=bound)return {};
-        return admitted.front();
+        std::optional<ecm_cpu_tune::Candidate> confirmed;
+        if(!admitted.empty() && admitted.front().actual_b2==bound)confirmed=admitted.front();
+        return confirmed_endpoints.emplace(key,std::move(confirmed)).first->second;
     }
 
     double component_seconds(uint64_t lower,const ecm_cpu_tune::Candidate& plan) {
@@ -1483,16 +1495,19 @@ private:
         CpuAutoChoice best;
         uint64_t nearest=0;
         double nearest_distance=std::numeric_limits<double>::infinity();
-        const auto score=[&](CpuAutoChoice& point,const CpuAutoChoice& reference,bool admitted=false) {
+        const auto score=[&](CpuAutoChoice& point,const CpuAutoChoice& reference,bool admitted=false,
+                             bool record_nearest=true) {
             if(!point.requested || point.plan.actual_b2>window.maximum)return false;
             if(!admitted && stage1>0 && (o.time_ratio_min>0 || o.time_ratio_max>0)) {
                 const auto ratio=point.seconds/stage1;
                 if(!(ratio>0) || ratio<o.time_ratio_min || (o.time_ratio_max>0 && ratio>o.time_ratio_max)) {
-                    unavailable="no admitted CPU Auto B2 plan within the Stage2/Stage1 time range";
-                    const double edge=ratio<o.time_ratio_min?o.time_ratio_min:o.time_ratio_max;
-                    if(ratio>0 && edge>0) {
-                        const auto distance=std::abs(std::log(ratio)-std::log(edge));
-                        if(distance<nearest_distance){nearest=point.requested;nearest_distance=distance;}
+                    if(record_nearest) {
+                        unavailable="no admitted CPU Auto B2 plan within the Stage2/Stage1 time range";
+                        const double edge=ratio<o.time_ratio_min?o.time_ratio_min:o.time_ratio_max;
+                        if(ratio>0 && edge>0) {
+                            const auto distance=std::abs(std::log(ratio)-std::log(edge));
+                            if(distance<nearest_distance){nearest=point.requested;nearest_distance=distance;}
+                        }
                     }
                     return false;
                 }
@@ -1543,7 +1558,7 @@ private:
                 if(running && current->fixed_plan)continue;
                 auto& reference=running?incumbent:ready?best:unqualified;
                 auto point=measured_choice(sample.plan,sample.seconds,sample.repeats);
-                if(!score(point,reference,running))continue;
+                if(!score(point,reference,running,false))continue;
                 try {
                     const auto confirmed=confirm_endpoint(curve,sample.plan,lower,window.maximum);
                     if(!confirmed)continue;
@@ -1585,6 +1600,8 @@ private:
     TunePlans plans;
     ecm_cpu_tune::AutoTimingProfile times;
     std::map<std::tuple<CpuBackend,uint64_t,uint64_t,uint64_t>,CpuAutoChoice> candidates;
+    std::map<std::tuple<CpuBackend,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,int,int,bool>,
+             std::optional<ecm_cpu_tune::Candidate>> confirmed_endpoints;
     std::map<std::pair<std::string,std::string>,ecm_gw_stage2_costs> prices;
     double calibration_seconds=0;
     std::optional<Stage1Reference> stage1_step;

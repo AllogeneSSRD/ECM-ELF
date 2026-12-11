@@ -30,7 +30,6 @@ struct EcmAndroidTuneRequest {
     std::string spec;
     double b1;
     int device_index;
-    int seconds;
 };
 
 std::string run_ecm_android(const EcmAndroidRunRequest& req);

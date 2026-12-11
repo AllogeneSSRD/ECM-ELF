@@ -321,8 +321,7 @@ std::string run_edwards_ntt_android(const EcmAndroidRunRequest& req) {
 std::string run_edwards_tune_android(const EcmAndroidTuneRequest& req) {
     return capture_ntt([&]() -> std::string {
         if (!std::isfinite(req.b1) || req.b1 < 2 || req.b1 > 5000000000. || std::floor(req.b1) != req.b1 ||
-            req.device_index < 0 ||
-            req.seconds < 1 || req.seconds > 3600)
+            req.device_index < 0)
             throw std::invalid_argument("Invalid Edwards NTT tune parameters");
 
         NttTuneGrid grid;
@@ -332,15 +331,17 @@ std::string run_edwards_tune_android(const EcmAndroidTuneRequest& req) {
 
         Stage1Options options;
         configure_ntt(options.execution, req.device_index, -1);
-        options.execution.ntt_diagnostics = true;
-        ecm_ts_fprintf(stdout, "-tune \"%s\" %.0f  (OpenCL device %d, budget %ds)\n",
-                       req.spec.c_str(), req.b1, req.device_index, req.seconds);
+        ecm_ts_fprintf(stdout, "-tune \"%s\" %.0f  (OpenCL device %d)\n",
+                       req.spec.c_str(), req.b1, req.device_index);
         const auto root = fs::u8path(ecm_io::work_dir());
         options.execution.ntt.prpll_cache_dir = (root / "opencl_cache" / "prpll").u8string();
         ecm_runtime_config().kernel_root = materialize_ntt_kernel_assets(root / "opencl_resources");
 
         OpenClSession opencl;
-        const int status = ecm_opencl_stage1::tune_ntt(options, req.b1, grid, false, unsigned(req.seconds));
+        const int status = ecm_opencl_stage1::tune_ntt(options, req.b1, grid, false, 0,
+            [](const std::string& progress) {
+                if (android_ecm_log_listener_active()) ecm_ts_fprintf(stdout, "\r%s\n", progress.c_str());
+            });
         if (ecm_stage1_stop_requested()) return "RESULT: STOPPED\n";
         return status == 0 ? "RESULT: OK\n" : "RESULT: ERROR\n";
     });

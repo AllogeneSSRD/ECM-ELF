@@ -16,7 +16,7 @@ import com.google.android.material.textfield.TextInputEditText
 import kotlin.math.floor
 
 internal class TunePanel(root: View, saved: Bundle?) {
-    data class Request(val spec: String, val b1: Long, val device: Int, val seconds: Int) {
+    data class Request(val spec: String, val b1: Long, val device: Int) {
         val command get() = "-tune \"$spec\" $b1"
     }
 
@@ -37,8 +37,7 @@ internal class TunePanel(root: View, saved: Bundle?) {
     private val fine = root.findViewById<TextInputEditText>(R.id.input_tune_fine)
     private val find = root.findViewById<TextInputEditText>(R.id.input_tune_find)
     private val device = root.findViewById<TextInputEditText>(R.id.input_tune_device)
-    private val seconds = root.findViewById<TextInputEditText>(R.id.input_tune_seconds)
-    private val fields = listOf(b1, time, coarse, fine, find, device, seconds)
+    private val fields = listOf(b1, time, coarse, fine, find, device)
     private val advanced = root.findViewById<View>(R.id.tune_advanced_panel)
     private val preview = root.findViewById<TextView>(R.id.tune_command_preview)
 
@@ -122,7 +121,6 @@ internal class TunePanel(root: View, saved: Bundle?) {
         val fineRepeats = integer(fine, 1..20, showErrors) ?: return null
         val threshold = integer(find, 1..99, showErrors) ?: return invalidAdvanced(showErrors)
         val deviceIndex = integer(device, 0..Int.MAX_VALUE, showErrors) ?: return invalidAdvanced(showErrors)
-        val budget = integer(seconds, 1..3600, showErrors) ?: return invalidAdvanced(showErrors)
         val spec = buildString {
             append("ntt,type=").append(types.filter(selectedTypes::contains).joinToString(":"))
             append(if (lengthMode) ",length=" else ",exp=").append(sizes.asArgument())
@@ -133,7 +131,7 @@ internal class TunePanel(root: View, saved: Bundle?) {
             append(",find=").append(threshold)
             if (force.isChecked) append(",force")
         }
-        return Request(spec, bound, deviceIndex, budget)
+        return Request(spec, bound, deviceIndex)
     }
 
     private fun showTypes() {

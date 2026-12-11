@@ -137,7 +137,7 @@ Windows 旧包面向 Maxwell/Pascal：sm50/52 需要 PTX50 JIT；sm61 可使用 
 
 ### GPU 型号与发布包选择
 
-Family 是微架构，Chip 是芯片代号，Compute Capability（CC）是设备计算能力。例如 RTX 4070 Ti 使用 AD104、CC 8.9，对应本机编译目标 `sm_89`；CC 数字与 CUDA Toolkit 版本号相互独立。型号、芯片及 SM 信息从本地 `.refactor/NVIDIA GPU Family_Chip_SM_CUDA速查表.html`（[上游速查表](https://jacocheung.github.io/visualization/cheatsheets/nv-gpu-family/)）提取，并于2026-10-25对照 [NVIDIA 当前 GPU 表](https://developer.nvidia.com/cuda/gpus)和[旧 GPU 表](https://developer.nvidia.com/cuda/gpus/legacy)核对。只保留构建选型需要的代表型号，移动版、OEM及同名不同芯片产品应按实际设备 CC 确认。
+通用的 GPU 微架构、芯片、计算能力（CC）和 CUDA 原生目标见 [NVIDIA GPU 速查表](../hardware/NVIDIA_GPU_FAMILY.md)。选包时以 `nvidia-smi --query-gpu=name,compute_cap --format=csv` 读取的设备 CC 为准。
 
 下表的选路由当前发布目标与 NVIDIA 镜像兼容规则推导，前提是操作系统、驱动和运行库均兼容；它不表示这些实体显卡都已完成本项目验收。已测设备、驱动与待验证范围见[发布/JIT验证](../performance/RELEASE_JIT.md#兼容性边界与待验条件)。
 

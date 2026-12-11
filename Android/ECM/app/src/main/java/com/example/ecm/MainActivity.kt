@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var outputTextEcm: TextView
     private lateinit var outputTextTune: TextView
+    private lateinit var tuneLiveProgress: TextView
     private lateinit var logPathEcm: TextView
     private lateinit var logPathTune: TextView
     private lateinit var perfText: TextView
@@ -646,6 +647,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupTunePanel(saved: Bundle?) {
         tunePanel = TunePanel(panelTune, saved)
         tuneProfileStatus = findViewById(R.id.tune_profile_status)
+        tuneLiveProgress = findViewById(R.id.tune_live_progress)
         findViewById<View>(R.id.btn_run_tune).setOnClickListener { runTune() }
         findViewById<View>(R.id.btn_stop_tune).setOnClickListener { requestStage1Stop() }
         findViewById<View>(R.id.btn_import_tune).setOnClickListener { importTuneFile.launch(arrayOf("*/*")) }
@@ -677,14 +679,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showTuneOutput(text: String) {
-        if (isDestroyed || text.isEmpty()) return
+    private fun showTuneOutput(text: String, progress: String? = null) {
+        if (isDestroyed || (text.isEmpty() && progress == null)) return
         val follow = visibleTab == Tab.TUNE && !scroll.canScrollVertically(1)
-        if (follow) outputTextTune.doOnNextLayout { scrollToOutput(Tab.TUNE) }
+        if (follow) scroll.doOnNextLayout { scrollToOutput(Tab.TUNE) }
         if (outputTextTune.length() + text.length > 64 * 1024) {
             outputTextTune.text = (outputTextTune.text.toString() + text).takeLast(48 * 1024).substringAfter('\n')
-        } else {
+        } else if (text.isNotEmpty()) {
             outputTextTune.append(text)
+        }
+        if (progress != null) {
+            tuneLiveProgress.text = progress
+            tuneLiveProgress.visibility = if (progress.isEmpty()) View.GONE else View.VISIBLE
         }
     }
 
@@ -695,27 +701,36 @@ class MainActivity : AppCompatActivity() {
         outputTextTune.text = ""
         scrollToOutput(Tab.TUNE)
         val pending = StringBuilder()
+        var pendingProgress: String? = null
         val flush = Runnable {
-            val text = synchronized(pending) { pending.toString().also { pending.setLength(0) } }
-            showTuneOutput(text)
+            val (text, progress) = synchronized(pending) {
+                (pending.toString() to pendingProgress).also {
+                    pending.setLength(0)
+                    pendingProgress = null
+                }
+            }
+            showTuneOutput(text, progress)
         }
         val callback = EcmLogCallback { line ->
+            // A carriage return marks progress that replaces the current status instead of entering the log.
+            val isProgress = line.startsWith('\r')
             synchronized(pending) {
-                if (pending.isEmpty()) mainHandler.postDelayed(flush, 40)
-                pending.append(line)
+                if (pending.isEmpty() && pendingProgress == null) mainHandler.postDelayed(flush, 40)
+                if (isProgress) pendingProgress = line.drop(1).trimEnd()
+                else pending.append(line)
             }
-            runCatching { appendToLog(Tab.TUNE, line) }
+            if (!isProgress) runCatching { appendToLog(Tab.TUNE, line) }
         }
         workerExecutor.execute {
             syncStage1Stop()
             runCatching { beginLoggedSession(Tab.TUNE) }
-            val result = nativeRunTune(request.spec, request.b1.toDouble(), request.device, request.seconds, callback)
+            val result = nativeRunTune(request.spec, request.b1.toDouble(), request.device, callback)
             runCatching { appendToLog(Tab.TUNE, result) }
             mainHandler.post {
                 if (isDestroyed) return@post
                 mainHandler.removeCallbacks(flush)
                 flush.run()
-                showTuneOutput(result)
+                showTuneOutput(result, progress = "")
                 setBusy(false, Tab.TUNE)
                 refreshTuneProfile()
             }
@@ -1147,7 +1162,7 @@ class MainActivity : AppCompatActivity() {
     ): String
     private external fun nativeSetStop(stop: Boolean)
     private external fun nativeRunTune(
-        spec: String, b1: Double, device: Int, seconds: Int, callback: EcmLogCallback?,
+        spec: String, b1: Double, device: Int, callback: EcmLogCallback?,
     ): String
     private external fun nativeTuneProfile(importPath: String?): Long
 

@@ -24,6 +24,7 @@
 #include <gmp.h>
 
 #include "ecm_edwards_cpu.h"
+#include "ecm/integer.h"
 #include "../../../common/stage1/edwards/initialize.h"
 #include "../../../cpu/arithmetic/scalar/modular_mpn.h"
 #include "../../../common/curve/edwards.h"
@@ -385,8 +386,7 @@ static void ed_add_affine_mont(ed_point_mont &r, const ed_point_mont &p, const e
 // 批量求逆 (mpz): iz[i] = z[i]^{-1} mod N, 一次 mpz_invert + O(n) 乘
 static bool mpz_batch_invert(mpz_t *iz, mpz_t *z, size_t n, const mpz_t N,mpz_ptr factor) {
     if (n == 0) return true;
-    std::vector<mpz_t> prefix(n);
-    for (size_t i = 0; i < n; i++) mpz_init(prefix[i]);
+    ecm_edwards::Array prefix(n);
     mpz_set(prefix[0], z[0]);
     for (size_t i = 1; i < n; i++) { mpz_mul(prefix[i], prefix[i - 1], z[i]); mpz_mod(prefix[i], prefix[i], N); }
     mpz_t inv;
@@ -399,7 +399,8 @@ static bool mpz_batch_invert(mpz_t *iz, mpz_t *z, size_t n, const mpz_t N,mpz_pt
                 if(mpz_cmp_ui(factor,1)>0 && mpz_cmp(factor,N)<0)break;
             }
         }
-        mpz_clear(inv);for(size_t i=0;i<n;++i)mpz_clear(prefix[i]);return false;
+        mpz_clear(inv);
+        return false;
     }
     for (size_t i = n; i-- > 0;) {
         if (i > 0) {
@@ -410,7 +411,6 @@ static bool mpz_batch_invert(mpz_t *iz, mpz_t *z, size_t n, const mpz_t N,mpz_pt
         }
     }
     mpz_clear(inv);
-    for (size_t i = 0; i < n; i++) mpz_clear(prefix[i]);
     return true;
 }
 
@@ -418,11 +418,10 @@ static bool mpz_batch_invert(mpz_t *iz, mpz_t *z, size_t n, const mpz_t N,mpz_pt
 static bool ed_to_affine_batch_mont(ed_affine_mont *aff, ed_point_mont *pts, size_t n,
                                     const mont_t *d, const mont_ctx_t *ctx,mpz_ptr factor) {
     if (n == 0) return true;
-    std::vector<mpz_t> z(n), iz(n);
-    for (size_t i = 0; i < n; i++) { mpz_init(z[i]); mpz_init(iz[i]); mont_from(z[i], &pts[i].z, ctx); }
-    if(!mpz_batch_invert(iz.data(), z.data(), n, ctx->Nz,factor)) {
-        for(size_t i=0;i<n;++i){mpz_clear(z[i]);mpz_clear(iz[i]);}return false;
-    }
+    ecm_edwards::Array z(n), iz(n);
+    for (size_t i = 0; i < n; i++) mont_from(z[i], &pts[i].z, ctx);
+    if (!mpz_batch_invert(iz.data(), z.data(), n, ctx->Nz, factor))
+        return false;
 
     mont_t izm, xy;
     for (size_t i = 0; i < n; i++) {
@@ -432,7 +431,6 @@ static bool ed_to_affine_batch_mont(ed_affine_mont *aff, ed_point_mont *pts, siz
         mont_mul(&xy, &aff[i].x, &aff[i].y, ctx);
         mont_mul(&aff[i].dxy, &xy, d, ctx);
     }
-    for (size_t i = 0; i < n; i++) { mpz_clear(z[i]); mpz_clear(iz[i]); }
     return true;
 }
 
