@@ -2,6 +2,24 @@
 
 OpenCL 实现 Stage1 曲线批处理，以及独立 `ecm_opencl_stage2.exe` 的精确多项式 Stage2。Stage2 共用现有生产 save/队列/进度/结果流程，在编译和链接时选择原生 OpenCL 引擎；默认 CUDA 程序与算术路径保持独立。两者的设备编号、内存口径、支持范围与基准分别核对。
 
+## Stage1 NTT
+
+Stage1 NTT 以完整梅森数为设备算术模数。存在已知因子时，构造曲线、求逆、GCD 和保存使用实际余因子。Edwards NAF 和 Montgomery PARAM0 共用设备端模乘、平方、加减及规范余数。坐标按槽和曲线排列，在已提交的标量块中保持驻留。共享批调度记录已完成的曲线与当前标量游标，检查点保存 32 位小端规范余数，可重新生成当前设备的频谱。 [生产入口](../../src/opencl/stage1/ntt/workflow.cpp) · [曲线计算](../../src/opencl/stage1/ntt/point.cpp) · [共享批调度](../../src/common/stage1/ntt/batches.cpp)
+
+整数卷积复用 Stage2 的 DIF／DIT 运行时。Stage1 增加不等宽 digit 权重、三平面和五平面布局、双素数 CRT、点乘与逆变换融合，以及短进位和分段进位。P−1 的 12 用 Goldilocks 和 M61，重建宽系数后做梅森回卷。类型 71／74 直接使用 PRPLL 的 OpenCL 内核。74 校验 FP32 近似商和残差，越界时从最近保存的有效状态切换 71。 [精确算术](../../src/opencl/ntt/mersenne.cpp) · [PRPLL 适配](../../src/opencl/ntt/prpll.cpp) · [P−1 校验及恢复](../../src/opencl/stage1/ntt/pm1.cpp)
+
+OpenCL 以变换 tile、工作组和可用本地内存选择内核。全局内存预算默认是设备报告值的一半，还检查单个缓冲的分配上限。设备编译、计划表和工作区都归各自的 OpenCL 上下文所有。 [Stage1 调优](../usage/TUNE.md#opencl-stage1) · [设备预算和命令队列](../../src/opencl/ntt/runtime.cpp)
+
+短位宽 Edwards 2XY 和 Montgomery PARAM0 由单个工作组执行一段标量，保持各坐标常驻。符合条件的 32 点 Goldilocks 形状可以在 NVIDIA 上用 warp shuffle 和 ballot 完成变换及回卷。其余长度使用精确卷积和设备坐标池。可在本地内存完成的 Edwards 倍点共享 E/G/H/F 的频谱，类型 20 在系数范围允许时使用奇偶提升。宽卷积合并相邻坐标槽的打包、变换和进位提交。 [坐标调度](../../src/opencl/stage1/ntt/point.cpp) · [短位宽点核](../../src/opencl/stage1/ntt/point_tile.cpp) · [卷积布局](../../src/opencl/ntt/mersenne.cpp)
+
+支持的短 radix-5 形状可在一次工作组提交内完成卷积，调优比较旋转因子和 Good–Thomas PFA。固定坐标和 P−1 连续幂可以复用频谱。PRPLL 直接将设备 digit 打包到原生转置布局，保留类型 74 的保护与回退。宽形状的阶段仍由顺序 OpenCL 队列提交。RTX 4060 Laptop 的驱动未公布 `cl_khr_command_buffer`，这些形状的实测包含主机提交和全局暂存开销。 [调优](../../src/opencl/stage1/ntt/tune.cpp) · [P−1](../../src/opencl/stage1/ntt/pm1.cpp) · [PRPLL](../../src/opencl/ntt/prpll.cpp) · [4060 实测](../performance/STAGE1.md#rtx-4060-laptop-的-cudaopencl-stage1-ntt-对照)
+
+PRPLL 71 的单曲线 Edwards 2XY 路径让坐标和字典保留在转置后的有符号 digit 缓冲区，字典乘数可复用中间谱。进入标量循环、恢复检查点和保存端点时在两种坐标表示之间转换。类型 74 在每个切片前保留一份设备坐标，切片末读取一次设备误差标志。遇到拒绝时用已验证坐标切换类型 71 并重算该切片。P−1 对连续平方沿用 PRPLL 的变换状态，并在 Gerbicz 验证边界检查 74 的误差标志。 [原生坐标与字典](../../src/opencl/stage1/ntt/point_prpll.cpp) · [ECM 切片保护与恢复](../../src/opencl/stage1/ntt/workflow.cpp) · [P−1 分组](../../src/opencl/stage1/ntt/pm1.cpp)
+
+PRPLL 71 在 GPU 生成字典后，若归一化保留了原批次的全部有效曲线，标量循环复用已经加载内核的点运算对象。归一化缩减批次时，按新批量建立设备对象。`ntt_dictionary_reuse` 记录实际分派。 [字典与标量入口](../../src/opencl/stage1/ntt/workflow.cpp)
+
+对于满足短进位条件的原位 71 配方，调优还会实测 PRPLL 的四路频域倍点内核。该路径复用 E/F/G/H 的中间谱，并可在一个切片内按至多四次倍点成组提交，让中间无加点的 XYZ 留在变换布局中。切片边界仍能导出规范坐标。生产可从有效的调优记录选用这一布局。 [原生倍点](../../src/opencl/ntt/prpll_vendor.inc) · [标量分组](../../src/opencl/stage1/ntt/point_prpll.cpp) · [调优候选](../../src/opencl/stage1/ntt/tune.cpp)
+
 ## Stage1 曲线执行
 
 Montgomery PARAM3 在小位宽走私有 limb 路径。一个工作项维护一条曲线的两组阶梯坐标，工作项间无需交换 limb。每一位调用 `double_add_v2`，其中四次平方、四次完整模乘和一次 32 位曲线常数乘法。PARAM3 固定基点差分和短系数，使该常数乘法可以按 limb 线性扫描。主机根据位宽和厂商选择模乘、平方、加减与短乘算子。手写展开、汇编、LDS 和多工作项方案各有自己的准入范围。小位宽性能主要取决于整条曲线的私有寄存器和 spill，而单独的算子微基准只覆盖依赖链的一部分。 [私有阶梯](../../src/opencl/resources/ecm_stage1.cl) · [算子注册表](../../src/opencl/arithmetic/path_registry.cpp)

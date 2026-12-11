@@ -11,9 +11,12 @@ New-Item -ItemType Directory -Force -Path $output | Out-Null
 
 . (Join-Path $PSScriptRoot '../internal/cuda_build_state.ps1')
 # Freeze project source identity for this complete CMake build.
-$sourcePaths=@(Get-ChildItem -LiteralPath (Join-Path $repo 'src'),(Join-Path $repo 'include') -Recurse -File |
-    Where-Object {$_.Extension -in @('.cpp','.c','.h','.hpp','.cu','.cuh','.inl')} |
-    ForEach-Object {Get-EcmSourceKey $repo $_.FullName})+@('CMakeLists.txt','tools/build/internal/cuda_sources.cmake')
+$sourcePaths=@(Get-ChildItem -LiteralPath (Join-Path $repo 'src'),(Join-Path $repo 'include'),
+    (Join-Path $repo 'third_party/prpll/src') -Recurse -File |
+    Where-Object {$_.Extension -in @('.cpp','.c','.h','.hpp','.cu','.cuh','.inl','.inc','.cl','.clh')} |
+    ForEach-Object {Get-EcmSourceKey $repo $_.FullName})+
+    @('CMakeLists.txt','third_party/prpll/CMakeLists.txt','tools/build/internal/cuda_sources.cmake',
+      'tools/build/internal/opencl_stage2_ops.cmake','tools/build/internal/bundle_prpll.py')
 $sourceHashes=Get-EcmSourceHashes $repo $sourcePaths
 $manifest=Get-Content -LiteralPath (Join-Path $worker 'stage1_local_manifest.json') -Raw | ConvertFrom-Json
 $sslEntry=Get-Content -LiteralPath (Join-Path $worker 'CMakeCache.txt') |

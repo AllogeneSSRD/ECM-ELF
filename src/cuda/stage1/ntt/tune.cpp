@@ -1,6 +1,6 @@
 #include "tune.h"
 #include "crt_edwards.h"
-#include "batch_timing.h"
+#include "common/stage1/ntt/batch_timing.h"
 #include "pm1_crt.h"
 #include "pm1_prpll.h"
 #include "prpll_cache.h"

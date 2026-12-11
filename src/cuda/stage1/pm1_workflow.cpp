@@ -1,8 +1,12 @@
 #include "pm1_workflow.h"
+#if defined(ECM_HAS_OPENCL_STAGE1_NTT)
+#include "opencl/stage1/ntt/pm1.h"
+#else
 #include "ntt/pm1_crt.h"
 #include "ntt/pm1_prpll.h"
 #include "ntt/tune.h"
 #include "ntt/ladder.h"
+#endif
 #include "ecm/integer.h"
 #include "ecm/stage1/scalar.h"
 #include "ecm/platform/logging.h"
@@ -270,9 +274,14 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
         state.residue.assign((task.p + 31) / 32, 0);
         state.residue.front() = 3;
     }
-    ecm_ts_fprintf(stdout, "P-1 Stage1 M%u B1=%llu B2=%llu CUDA device=%d k=%llu/%llu lane=%zu\n",
+#if defined(ECM_HAS_OPENCL_STAGE1_NTT)
+    constexpr const char* backend = "OpenCL";
+#else
+    constexpr const char* backend = "CUDA";
+#endif
+    ecm_ts_fprintf(stdout, "P-1 Stage1 M%u B1=%llu B2=%llu %s device=%d k=%llu/%llu lane=%zu\n",
                    task.p, (unsigned long long)phase.bound, (unsigned long long)b2,
-                   options.execution.device_index, (unsigned long long)state.k,
+                   backend, options.execution.device_index, (unsigned long long)state.k,
                    (unsigned long long)phase.bits, lane + 1);
     const auto start_k = state.k;
     const bool extending = old_b1 != 0;
@@ -286,6 +295,12 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
     using Clock = std::chrono::steady_clock;
     const auto begin = Clock::now();
     auto last_save = begin, block_start = begin;
+#if defined(ECM_HAS_OPENCL_STAGE1_NTT)
+    const auto ready = [&](const std::string& plan) {
+        progress.ready(lane, plan);
+        block_start = Clock::now();
+    };
+#else
     const auto ready = [&](const ecm_mersenne_ntt::Plan& plan) {
         const auto suffix = options.execution.ntt_diagnostics
             ? ecm_mersenne_ntt::ntt_dataflow_suffix(plan, true)
@@ -296,6 +311,7 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
                         " pipeline="+ecm_mersenne_ntt::ntt_pipeline(plan)+suffix);
         block_start = Clock::now();
     };
+#endif
     const auto verified = [&](const Pm1Progress& block) {
         const auto now = Clock::now();
         const bool stop = ecm_stage1_stop_requested();
@@ -326,12 +342,17 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
         return !stop;
     };
     if (state.k < phase.bits) {
+#if defined(ECM_HAS_OPENCL_STAGE1_NTT)
+        state = ecm_opencl_stage1::run_pm1(options, task.p, phase.bound, phase.exponent, std::move(state),
+                    verified, phase.extension ? &phase.extension->base : nullptr, ready);
+#else
         using namespace ecm_mersenne_ntt;
         const auto type = options.execution.ntt.type_pm1;
         const auto run = is_pm1_prpll(type) ? pm1_prpll_stage1 :
                          type==pm1_goldilocks_m61 ? pm1_crt_stage1 : pm1_stage1;
         state = run(options.execution.device_index, task.p, phase.exponent, std::move(state),
                     options.execution.ntt, verified, phase.extension ? &phase.extension->base : nullptr, ready);
+#endif
     }
     return state;
 }
@@ -341,7 +362,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
             const std::filesystem::path& owl_root, const std::filesystem::path& prime95_dir,
             BatchProgress& progress, size_t lane) {
     if (options.execution.selection.target != ecm_stage1::ExecutionTarget::Gpu)
-        throw std::runtime_error("Pminus1 requires the CUDA worker with target=gpu");
+        throw std::runtime_error("Pminus1 requires a Stage1 NTT worker with target=gpu");
     Integer target;
     std::string detail;
     if (!ecm_compute_pm1_target(task, target.v, detail))

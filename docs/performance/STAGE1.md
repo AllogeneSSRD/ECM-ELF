@@ -22,6 +22,26 @@ CUDA Montgomery 运行时默认 ladder、TPB128、按容器选择 TPI，使用�
 
 重复实验保留完整矩阵、失败样本和原始日志。CGBN 主矩阵通常每个条件测一批，PARAM0 三档复测各三批。Edwards NTT 生产复测每档测两批，0.63.17 NTT 系列每档测五批。管理员 NCU 会重放，采集时间不计作吞吐。Nsight Systems 的自身事件间隙不等于整卡空闲比例。
 
+## RTX 4060 Laptop 的 CUDA／OpenCL Stage1 NTT 对照
+
+CUDA 0.85.20 与 OpenCL 0.86.1 在同一块 RTX 4060 Laptop（PCI `64:00.0`，驱动 610.88）上交替执行，每个案例每端三批。两端使用相同的模数、sigma 序列（从 20260922 开始）、B1、批量和标量链。Edwards 固定 NAF w6，Montgomery PARAM0 使用二进制 ladder。时间为生产标量循环 wall time 的中位数，从首段迭代计至循环完毕。初始化、JIT、字典构造、最终回读和保存的开销另计。GPU 维持默认功耗与频率管理。150 ms 遥测中 GPU 利用率至少 20% 的样本，板级功耗中位数为 11.97 W，SM 时钟中位数为 1500 MHz。进程总时间与二进制 SHA256 随证据保存。 [逐批结果](../../data/experiments/opencl-stage1-perf-4060/final-4060/summary.json) · [遥测](../../data/experiments/opencl-stage1-perf-4060/final-4060/device.csv)
+
+- Edwards、加权 Goldilocks，B1=1024。M521（32 条）为 CUDA 72.865 ms、OpenCL 168.457 ms。M65537（8 条、2560 点 PFA）为 240.009 ms、414.976 ms。
+- Edwards、加权 Goldilocks，M524287（2 条、B1=512）为 233.537 ms、789.698 ms。
+- Edwards、CRT20，B1=1024，每批 32 条。M5003 为 66.232 ms、349.111 ms，M19937 为 124.293 ms、263.174 ms。
+- Montgomery PARAM0、加权 Goldilocks，B1=1024。M521（32 条）为 53.731 ms、136.096 ms，M5003（16 条）为 80.612 ms、260.090 ms。
+- Edwards、PRPLL，M1310723（1 条、B1=256、131072 点）。类型 71 为 228.684 ms、1921.851 ms，类型 74 为 373.217 ms、2849.003 ms。
+
+每组比较逐条核对除 `TIME` 外的全部 save 字段。`--require-gap 10` 用较慢端耗时除以较快端耗时判断验收，超过 1.10 时返回非零状态。九组全部超过上限，最接近的 M65537 相差 72.9%，最大差距出现在 PRPLL 71。 [配对基准入口](../../tools/bench/compare_stage1_opencl_cuda.py)
+
+M5003／CRT20 另用同卡的显式调优生成缓存，生产日志确认命中 192 点、tile 6、计划工作组 256 的记录。其他输入保持一致，两批 CUDA 和 OpenCL 的中位数分别为 63.680 ms 和 266.786 ms，端点一致。 [调优日志](../../data/experiments/opencl-stage1-perf-4060/crt20-tune-4060/tune.log) · [配对复跑](../../data/experiments/opencl-stage1-perf-4060/crt20-tuned-pair/summary.json)
+
+OpenCL 0.86.2 对 M1310723／131072 点的 PRPLL 另做配对复测，GPU、驱动、sigma 和 NAF 沿用上述条件，批量为一条，各后端每项交替两批，设备维持默认功耗与频率管理。类型 71 在 B1=1024 命中四路倍点调优记录并在中间零列保留 XYZ 的变换布局，CUDA 为 923.658 ms，OpenCL 为 2459.203 ms。相同 OpenCL 二进制走默认常驻字路径时为 3300.505 ms，同组 CUDA 为 922.976 ms。调优配对中 GPU 利用率至少 20% 的样本，板功耗中位数为 18.60 W，SM 时钟中位数为 1500 MHz。所有端点一致，调优路径的 CUDA／OpenCL 耗时差距仍超出 10%。 [调优路径](../../data/experiments/opencl-prpll-iteration/zero-runs-4060/summary.json) · [默认路径](../../data/experiments/opencl-prpll-iteration/native-long-4060/summary.json) · [遥测](../../data/experiments/opencl-prpll-iteration/zero-runs-4060/device.csv)
+
+B1=256 的类型 74 连续复跑中，OpenCL 的两批中位数分别为 2012.726 ms、2433.757 ms 和 2928.533 ms，相应 CUDA 中位数为 371.589 ms、372.891 ms 和 373.397 ms。命令跟踪确认误差标志读取由每次乘积一次缩减到每切片一次，所测用例从 2969 次降到 23 次。标量循环中的坐标组回读降到零次。 [配对样本](../../data/experiments/opencl-prpll-iteration/release-4060/summary.json) · [命令统计](../../data/experiments/opencl-prpll-iteration/trace/quad-counts-4060/type74-summary.json)
+
+OpenCL 0.86.3 在同一 4060 对 M1310723／B1=1024／131072 点／NAF w6、单曲线重新调优，选中类型 71 的 `1:256:1:256:101` 四路倍点方案。生产两批均命中字典设备对象复用，标量循环中位数为 OpenCL 1641.666 ms、CUDA 921.764 ms，端点一致，耗时比为 1.781。调优配方与上次 0.86.2 生产记录的 202 不同。复用本身的影响以固定配方的 ABBA 试验为准，标量循环由 2196.138 ms 降至 1785.101 ms，进程总耗时由 20.250 s 降至 19.644 s。 [0.86.3 配对](../../data/experiments/opencl-prpll-profile/release-4060/summary.json) · [GPU 遥测](../../data/experiments/opencl-prpll-profile/release-4060/device.csv) · [固定配方试验](../../data/experiments/opencl-prpll-profile/dictionary-reuse-abba/runs.json)
+
 ## Stage1 NTT 与 CGBN 和 Prime95 对比
 
 主图图例按 RTX 4070 Ti、RTX 4060 Laptop、Prime95 排列。4070 Ti 的 NTT 用绿色，ECM-ELF CGBN 用蓝色。4060 Laptop 的 NTT 实线用红色，历史 NTT 用渐浅的紫色虚线，ECM-ELF CGBN 用橙色。Prime95 为黑色。Edwards 图的两条 NTT 实线均为 0.76.9 生产实测，从 107 位覆盖到 5,242,877 位。Montgomery 图的 NTT 实线取自 0.63.17。两组主图共用同一组 GMP-ECM CGBN PARAM3 参考，以空心三角和点线表示。横轴为实际算术位宽，纵轴为折算到 B1=1,000,000 的秒／曲线。每张图左侧放大 16500 位以内的范围，右侧覆盖该图全部采样位宽。

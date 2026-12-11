@@ -39,6 +39,12 @@ extern "C" {
 unsigned clGetPlatformIDs(unsigned, cl_platform_id *, unsigned *);
 int clGetDeviceIDs(cl_platform_id, cl_device_type, unsigned,  cl_device_id *, unsigned *);
 cl_context clCreateContext(const intptr_t *, unsigned, const cl_device_id *, void (*)(const char *, const void *, size_t, void *), void *, int *);
+#ifdef ECM_PRPLL_OPENCL
+int clRetainContext(cl_context);
+int clRetainCommandQueue(cl_command_queue);
+int clRetainMemObject(cl_mem);
+int clGetMemObjectInfo(cl_mem, unsigned, size_t, void *, size_t *);
+#endif
 int clReleaseContext(cl_context);
 int clReleaseProgram(cl_program);
 int clReleaseCommandQueue(cl_command_queue);

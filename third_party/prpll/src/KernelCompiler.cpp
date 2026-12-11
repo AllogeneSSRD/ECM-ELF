@@ -186,7 +186,11 @@ KernelCompiler::KernelCompiler(const Args& args, const Context* context, const s
   linkArgs{},   // no compile-only options here: clLinkProgram accepts only linker options (POCL enforces it)
   baseArgs{},
   useCache{args.useCache},
+#ifdef ECM_PRPLL_OPENCL
+  useMemCache{true},
+#else
   useMemCache{args.doTune || args.doZtune || args.carryTune},
+#endif
   verbose{args.verbose},
   saveTemps{runtimeSavesTemps()},
   // main() re-execs with the compiler options set (Linux, AMD); otherwise the user may have set them (e.g. on Windows)
@@ -220,7 +224,9 @@ KernelCompiler::KernelCompiler(const Args& args, const Context* context, const s
     ldsPerCU = getLocalMemSize(deviceId);   // AMD: a workgroup can use up to the whole CU's LDS budget
   }
 #endif
-  baseArgs = "-cl-finite-math-only -cl-std=" + clStd + ' ' + clArgs;
+  baseArgs = "-cl-std=" + clStd + ' ' + clArgs;
+  if (clArgs.find("-DECM_PRPLL_OPENCL_GUARD=1") == string::npos)
+    baseArgs = "-cl-finite-math-only " + baseArgs;
   // Mesa rusticl translates the kernels to SPIR-V without optimizing 128-bit integer arithmetic away, cannot handle it, and aborts
   // the whole process ("InvalidBitWidth: Invalid bit width in input: 128").  NO_INT128 tells base.cl/math.cl to avoid their 128-bit
   // types.  (In OpenCL C long long is 128 bits:  hence no ll/ull literals in the kernels or in the host's -D values, which give
@@ -392,9 +398,13 @@ Program KernelCompiler::build(const string& fileName, const string& extraArgs) c
                              u32(clSources.size())-1, (const cl_program*) (clSources.data()+1), clSourceNames.data()+1,
                              nullptr, nullptr);
 #endif
-  if (string const mes = getBuildLog(p1.get(), deviceId); !mes.empty()) { log("%s\n", mes.c_str()); }
+  const string compileLog = getBuildLog(p1.get(), deviceId);
+  if (!compileLog.empty()) { log("%s\n", compileLog.c_str()); }
   if (err != CL_SUCCESS) {
     log("Compiling '%s' error %s (args %s)\n", fileName.c_str(), errMes(err).c_str(), args.c_str());
+#ifdef ECM_PRPLL_OPENCL
+    throw std::runtime_error("OpenCL PRPLL compiler error in " + fileName + ": " + errMes(err) + "\n" + compileLog);
+#endif
     return {};
   }
 

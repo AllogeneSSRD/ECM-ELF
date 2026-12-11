@@ -357,7 +357,7 @@ gpu_algorithm = "ntt[8192:], cgbn[]"
 
 Type `int|string` · Range `[1|2|3|cgbn|ntt|thread|slice list]` · Worker override `[worker.N] gpu_algorithm` · Level `advanced`.
 
-Stage1 GPU algorithm, case-insensitive. Single values 1/cgbn, 2/ntt and 3/thread explicitly select an algorithm. A slice list tries compatible algorithms from left to right at the actual modulus width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA NTT requires a full Mersenne modulus and Edwards or Montgomery PARAM0. CUDA thread requires Edwards up to 1024 bits. The cgbn rule uses the linked OpenCL algorithm on an OpenCL worker.
+Stage1 GPU algorithm, case-insensitive. Single values 1/cgbn, 2/ntt and 3/thread explicitly select an algorithm. A slice list tries compatible algorithms from left to right at the actual modulus width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA and OpenCL NTT support Edwards and Montgomery PARAM0 on full Mersenne arithmetic, including eligible known-factor carriers. CUDA thread requires Edwards up to 1024 bits. The cgbn rule uses the linked OpenCL algorithm on an OpenCL worker.
 
 <a id="stage1_gpu_init_threads"></a>
 
@@ -527,7 +527,7 @@ ntt_max_batch = 512
 
 Type `int` · Range `[1,512]` · Worker override `[worker.N] ntt_max_batch` · Level `advanced`.
 
-Maximum ECM curves or consecutive same-length Pminus1 tasks per CUDA Stage1 NTT batch in tuning and production. Available memory can lower this limit.
+Maximum ECM curves or consecutive same-length Pminus1 tasks per Stage1 NTT batch in tuning and production. Available memory can lower this limit.
 
 ### ntt_max_batch_pm1
 
@@ -547,7 +547,7 @@ ntt_memory_mib = 0
 
 Type `int` · Range `[0,1048576]` · Worker override `[worker.N] ntt_memory_mib` · Level `advanced`.
 
-Total Stage1 NTT VRAM budget in MiB. Zero uses 80% of free VRAM after CUDA initialization. An explicit cap is also bounded by available VRAM.
+Total Stage1 NTT VRAM budget in MiB. Zero uses 80% of free VRAM after CUDA initialization or half of reported global memory on OpenCL. A positive value further caps that budget.
 
 ### ntt_naf_gpu_min_bits
 
@@ -619,7 +619,7 @@ ntt_type_pm1 = 1
 
 Type `int` · Range `0|1|12|71|74` · Worker override `[worker.N] ntt_type_pm1` · Level `advanced`.
 
-CUDA P-1 Stage1 NTT type. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 use internally generated PRPLL FFT3161 and guarded FFT323161 plans.
+P-1 Stage1 NTT type for CUDA and OpenCL. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 use native PRPLL FFT3161 and guarded FFT323161 plans.
 
 ### ntt_warp_tail
 

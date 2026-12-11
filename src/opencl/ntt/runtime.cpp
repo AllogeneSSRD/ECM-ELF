@@ -4,6 +4,7 @@
 #include <CL/cl.h>
 #include "runtime.h"
 #include "native.h"
+#include "field.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -89,19 +90,6 @@ std::string identity(const std::string &s) {
     Word h=14695981039346656037ULL;for(unsigned char c:s){h^=c;h*=1099511628211ULL;}
     std::ostringstream out;out<<std::hex<<h;return out.str();
 }
-Word reduce(Word lo,Word hi) {
-    constexpr Word e=0xffffffffULL;
-    const Word minus=lo-(hi>>32),a=minus-(minus>lo?e:0);
-    const Word b=((hi&e)<<32)-(hi&e),sum=a+b,value=sum+(sum<a?e:0);
-    return value>=modulus?value-modulus:value;
-}
-Word multiply(Word a,Word b) {
-    const Word a0=std::uint32_t(a),a1=a>>32,b0=std::uint32_t(b),b1=b>>32;
-    const Word p00=a0*b0,p01=a0*b1,p10=a1*b0;
-    const Word mid=(p00>>32)+std::uint32_t(p01)+Word(std::uint32_t(p10));
-    return reduce(a*b,a1*b1+(p01>>32)+(p10>>32)+(mid>>32));
-}
-Word power(Word a,Word e) {Word r=1;for(;e;e>>=1,a=multiply(a,a))if(e&1)r=multiply(r,a);return r;}
 std::size_t bytes_for(std::size_t words) {
     if(words>std::numeric_limits<std::size_t>::max()/sizeof(Word))throw std::overflow_error("OpenCL buffer size overflow");
     return words*sizeof(Word);
@@ -136,12 +124,17 @@ namespace {
 std::shared_ptr<BufferState> allocate(const std::shared_ptr<RuntimeState> &r,std::size_t words) {
     const auto bytes=bytes_for(words);
     if(!bytes)throw std::invalid_argument("empty OpenCL allocation");
-    if(bytes>r->device.max_allocation_bytes)throw std::runtime_error("OpenCL allocation exceeds CL_DEVICE_MAX_MEM_ALLOC_SIZE");
+    if(bytes>r->device.max_allocation_bytes)throw BudgetError("OpenCL allocation exceeds CL_DEVICE_MAX_MEM_ALLOC_SIZE");
     if(bytes>r->memory.budget_bytes || r->memory.live_bytes>r->memory.budget_bytes-bytes)
-        throw std::runtime_error("OpenCL owned payload budget exceeded");
+        throw BudgetError("OpenCL owned payload budget exceeded");
     auto b=std::make_shared<BufferState>();b->runtime=r;b->count=words;b->bytes=bytes;
     cl_int code=0;b->memory=clCreateBuffer(r->context,CL_MEM_READ_WRITE,bytes,nullptr,&code);
-    if(code!=CL_SUCCESS){b->memory=nullptr;checked(code,"clCreateBuffer");}
+    if(code!=CL_SUCCESS){
+        b->memory=nullptr;
+        if(code==CL_MEM_OBJECT_ALLOCATION_FAILURE || code==CL_OUT_OF_RESOURCES || code==CL_OUT_OF_HOST_MEMORY)
+            throw BudgetError("OpenCL clCreateBuffer failed: "+std::to_string(code));
+        checked(code,"clCreateBuffer");
+    }
     r->memory.live_bytes+=bytes;r->memory.peak_bytes=std::max(r->memory.peak_bytes,r->memory.live_bytes);return b;
 }
 void span(const std::shared_ptr<BufferState> &b,const std::shared_ptr<RuntimeState> &r,
@@ -163,13 +156,13 @@ struct PlanState {
     std::shared_ptr<RuntimeState> runtime;
     std::shared_ptr<BufferState> low,high;
     cl_program program=nullptr;
-    cl_kernel global=nullptr,tile=nullptr;
+    cl_kernel global=nullptr,global4=nullptr,tile=nullptr;
     Word n=0,scale=0,low_count=0,high_count=0;
     unsigned low_bits=0,tile_bits=0;
     std::size_t group=0;
     std::string log;
     ~PlanState() {
-        if(global)clReleaseKernel(global);if(tile)clReleaseKernel(tile);
+        if(global)clReleaseKernel(global);if(global4)clReleaseKernel(global4);if(tile)clReleaseKernel(tile);
         if(program)clReleaseProgram(program);
     }
 };
@@ -178,9 +171,10 @@ struct CompletionState {
     std::shared_ptr<BufferState> a,b;
     cl_event first=nullptr,last=nullptr;
     bool flushed=false;
+    bool detached=false;
     ~CompletionState() {
         // Keep borrowed buffers/tables alive until actual device completion.
-        if(last){if(!flushed)(void)clFlush(plan->runtime->queue);(void)clWaitForEvents(1,&last);}
+        if(last && !detached){if(!flushed)(void)clFlush(plan->runtime->queue);(void)clWaitForEvents(1,&last);}
         if(first)clReleaseEvent(first);if(last)clReleaseEvent(last);
     }
     void wait() const {
@@ -245,6 +239,22 @@ cl_device_id NativeAccess::device(const Runtime &r){return r.state_->id;}
 cl_mem NativeAccess::memory(const Buffer &b){if(!b.state_)throw std::invalid_argument("empty native buffer");return b.state_->memory;}
 bool NativeAccess::same_owner(const Buffer &a,const Buffer &b){return a.state_==b.state_;}
 void NativeAccess::span(const Runtime &r,const Buffer &b,std::size_t n,std::size_t offset){ntt::span(b.state_,r.state_,n,offset);}
+std::shared_ptr<void> NativeAccess::reserve(const Runtime &r, std::size_t bytes) {
+    auto state = r.state_;
+    if (bytes > state->memory.budget_bytes - state->memory.live_bytes)
+        throw std::runtime_error("OpenCL owned payload budget exceeded");
+    struct Reservation {
+        std::shared_ptr<RuntimeState> state;
+        std::size_t bytes = 0;
+        ~Reservation() { state->memory.live_bytes -= bytes; }
+    };
+    auto reservation = std::make_shared<Reservation>();
+    reservation->state = state;
+    reservation->bytes = bytes;
+    state->memory.live_bytes += bytes;
+    state->memory.peak_bytes = std::max(state->memory.peak_bytes, state->memory.live_bytes);
+    return reservation;
+}
 std::string NativeAccess::resource_root(const Runtime &r){return r.state_->resource_root;}
 cl_program NativeAccess::program(const Runtime &r,const std::string &source,const std::string &options) {
     auto& state=*r.state_;const auto key=std::make_pair(source,options);
@@ -278,31 +288,36 @@ Plan::Plan(Runtime &r,const PlanOptions &o):state_(std::make_shared<PlanState>()
     if(o.work_group>sizes[0])throw std::invalid_argument("work-group exceeds first-dimension limit");
     p.n=Word(1)<<o.log2_length;p.tile_bits=std::min(o.tile_bits,o.log2_length);p.group=o.work_group;
     if((Word(8)<<p.tile_bits)>r.device().local_bytes)throw std::invalid_argument("NTT tile exceeds local memory");
+    const TransformField field(o.field_type);
     const std::string options="-cl-std=CL1.2 -DECM_NTT_TILE_BITS="+std::to_string(p.tile_bits)+
-        " -DECM_NTT_SPLIT_MUL="+std::to_string(o.split_multiply?1:0);
+        " -DECM_NTT_SPLIT_MUL="+std::to_string(o.split_multiply?1:0)+
+        " -DECM_NTT_RADIX4="+std::to_string(o.radix4?1:0)+field.build_options();
     cl_int code=0;p.program=NativeAccess::program(r,p.runtime->source,options);
     std::size_t log_size=0;checked(clGetProgramBuildInfo(p.program,p.runtime->id,CL_PROGRAM_BUILD_LOG,0,nullptr,&log_size),"build log size");
     std::string log(log_size,'\0');if(log_size)checked(clGetProgramBuildInfo(p.program,p.runtime->id,CL_PROGRAM_BUILD_LOG,log_size,log.data(),nullptr),"build log");
     while(!log.empty() && log.back()=='\0')log.pop_back();p.log=options+"\n"+log;
     p.global=clCreateKernel(p.program,"ecm_ntt_global",&code);checked(code,"global kernel");
+    if(o.radix4) {p.global4=clCreateKernel(p.program,"ecm_ntt_global4",&code);checked(code,"radix-4 kernel");}
     p.tile=clCreateKernel(p.program,"ecm_ntt_tile",&code);checked(code,"tile kernel");
-    for(auto k:{p.global,p.tile}) {
+    for(auto k:{p.global,p.global4,p.tile}) {
+        if(!k)continue;
         std::size_t max_group=0;cl_ulong local=0;
         checked(clGetKernelWorkGroupInfo(k,p.runtime->id,CL_KERNEL_WORK_GROUP_SIZE,sizeof(max_group),&max_group,nullptr),"kernel group limit");
         checked(clGetKernelWorkGroupInfo(k,p.runtime->id,CL_KERNEL_LOCAL_MEM_SIZE,sizeof(local),&local,nullptr),"kernel local memory");
         if(p.group>max_group || local>r.device().local_bytes)throw std::runtime_error("NTT kernel resource limit exceeded");
     }
-    const Word omega=power(7,(modulus-1)/p.n),inverse=power(omega,modulus-2);
-    p.scale=power(p.n,modulus-2);
-    if(power(omega,p.n)!=1 || power(omega,p.n/2)!=modulus-1 || multiply(p.n,p.scale)!=1)
-        throw std::runtime_error("invalid Goldilocks root or normalization");
+    const Word one=field.literal(1), width=field.literal(p.n);
+    const Word omega=field.root(p.n),inverse=field.inverse(omega),scale=field.inverse(width);
+    p.scale=field.encode(scale);
+    if(field.power(omega,p.n)!=one || field.power(omega,p.n/2)==one || field.times(width,scale)!=one)
+        throw std::runtime_error("invalid NTT root or normalization");
     p.low_bits=std::min(12u,o.log2_length-1);p.low_count=Word(1)<<p.low_bits;
     p.high_count=(p.n/2+p.low_count-1)/p.low_count;
     std::vector<Word> low(2*p.low_count),high(2*p.high_count);
     for(unsigned direction=0;direction<2;++direction) {
-        const Word root=direction?inverse:omega,step=power(root,p.low_count);Word value=1;
-        for(Word i=0;i<p.low_count;++i){low[direction*p.low_count+i]=value;value=multiply(value,root);}
-        value=1;for(Word i=0;i<p.high_count;++i){high[direction*p.high_count+i]=value;value=multiply(value,step);}
+        const Word root=direction?inverse:omega,step=field.power(root,p.low_count);Word value=one;
+        for(Word i=0;i<p.low_count;++i){low[direction*p.low_count+i]=field.encode(value);value=field.times(value,root);}
+        value=one;for(Word i=0;i<p.high_count;++i){high[direction*p.high_count+i]=field.encode(value);value=field.times(value,step);}
     }
     p.low=ntt::allocate(p.runtime,low.size());p.high=ntt::allocate(p.runtime,high.size());
     transfer(p.low,low.data(),low.size(),0,true);transfer(p.high,high.data(),high.size(),0,true);
@@ -323,14 +338,15 @@ void view(const std::shared_ptr<PlanState> &p,const std::shared_ptr<BufferState>
 void launch(const std::shared_ptr<CompletionState> &ticket,cl_kernel kernel,
             std::size_t x,std::size_t batch) {
     const std::size_t local[]={ticket->plan->group,1},global[]={x,batch};cl_event event=nullptr;
-    checked(clEnqueueNDRangeKernel(ticket->plan->runtime->queue,kernel,2,nullptr,global,local,0,nullptr,&event),"clEnqueueNDRangeKernel");
-    ticket->record(event);
+    checked(clEnqueueNDRangeKernel(ticket->plan->runtime->queue,kernel,2,nullptr,global,local,0,nullptr,
+                                  ticket->detached?nullptr:&event),"clEnqueueNDRangeKernel");
+    if(event)ticket->record(event);
 }
-void global_pass(const std::shared_ptr<CompletionState> &t,Word half,bool inverse,Word offset,Word stride,std::size_t batch) {
-    const auto &p=*t->plan;auto k=p.global;cl_uint direction=inverse?1:0;
-    arg(k,0,t->a->memory);arg(k,1,offset);arg(k,2,stride);arg(k,3,p.n);arg(k,4,half);arg(k,5,direction);
+void global_pass(const std::shared_ptr<CompletionState> &t,Word width,bool inverse,Word offset,Word stride,std::size_t batch,bool radix4) {
+    const auto &p=*t->plan;auto k=radix4?p.global4:p.global;cl_uint direction=inverse?1:0;
+    arg(k,0,t->a->memory);arg(k,1,offset);arg(k,2,stride);arg(k,3,p.n);arg(k,4,width);arg(k,5,direction);
     arg(k,6,p.low->memory);arg(k,7,p.high->memory);arg(k,8,p.low_bits);arg(k,9,p.low_count);arg(k,10,p.high_count);
-    const auto items=std::size_t(p.n/2),groups=(items+p.group-1)/p.group;launch(t,k,groups*p.group,batch);
+    const auto items=std::size_t(p.n/(radix4?4:2)),groups=(items+p.group-1)/p.group;launch(t,k,groups*p.group,batch);
 }
 void tile_pass(const std::shared_ptr<CompletionState> &t,bool inverse,bool product,Word offset,Word stride,std::size_t batch) {
     const auto &p=*t->plan;auto k=p.tile;cl_uint direction=inverse?1:0,mul=product?1:0;
@@ -340,14 +356,22 @@ void tile_pass(const std::shared_ptr<CompletionState> &t,bool inverse,bool produ
     arg(k,11,p.low_count);arg(k,12,p.high_count);
     const auto tiles=std::size_t(p.n>>p.tile_bits);launch(t,k,tiles*p.group,batch);
 }
-void forward_passes(const std::shared_ptr<CompletionState> &t,Word offset,Word stride,std::size_t batch) {
+void forward_passes(const std::shared_ptr<CompletionState> &t,Word offset,Word stride,std::size_t batch,unsigned skipped_layers=0) {
     const Word tile=Word(1)<<t->plan->tile_bits;
-    for(Word half=t->plan->n/2;half>=tile;half/=2)global_pass(t,half,false,offset,stride,batch);
+    for(Word half=(t->plan->n/2)>>skipped_layers;half>=tile;) {
+        const bool radix4=t->plan->global4 && half/2>=tile;
+        global_pass(t,radix4?half/2:half,false,offset,stride,batch,radix4);
+        half/=radix4?4:2;
+    }
     tile_pass(t,false,false,offset,stride,batch);
 }
 void inverse_passes(const std::shared_ptr<CompletionState> &t,bool product,Word offset,Word stride,std::size_t batch) {
     tile_pass(t,true,product,offset,stride,batch);
-    for(Word half=Word(1)<<t->plan->tile_bits;half<t->plan->n;half*=2)global_pass(t,half,true,offset,stride,batch);
+    for(Word half=Word(1)<<t->plan->tile_bits;half<t->plan->n;) {
+        const bool radix4=t->plan->global4 && 2*half<t->plan->n;
+        global_pass(t,half,true,offset,stride,batch,radix4);
+        half*=radix4?4:2;
+    }
 }
 std::shared_ptr<CompletionState> ticket(const std::shared_ptr<PlanState> &p,
     const std::shared_ptr<BufferState> &a,const std::shared_ptr<BufferState> &b,
@@ -372,4 +396,22 @@ Completion Plan::convolve(const Buffer &a,const Buffer &b,std::size_t batch,std:
     std::swap(t->a,t->b);forward_passes(t,offset,stride,batch);std::swap(t->a,t->b);
     inverse_passes(t,true,offset,stride,batch);flush(t);return Completion(std::move(t));
 }
+void NativeAccess::forward(Plan &plan,const Buffer &data,std::size_t batch,unsigned skipped_layers) {
+    const auto stride=plan.length();
+    auto submission=ticket(plan.state_,data.state_,{},batch,stride,0);
+    submission->detached=true;
+    forward_passes(submission,0,stride,batch,skipped_layers);
+}
+void NativeAccess::inverse(Plan &plan,const Buffer &data,std::size_t batch,const Buffer *product) {
+    const auto stride=plan.length();
+    auto submission=ticket(plan.state_,data.state_,product?product->state_:nullptr,batch,stride,0);
+    submission->detached=true;
+    inverse_passes(submission,product!=nullptr,0,stride,batch);
+}
+void NativeAccess::bind_roots(const Plan &plan,cl_kernel kernel,cl_uint i) {
+    const auto &p=*plan.state_;
+    arg(kernel,i++,p.low->memory);arg(kernel,i++,p.high->memory);
+    arg(kernel,i++,p.low_bits);arg(kernel,i++,p.low_count);arg(kernel,i,p.high_count);
+}
+Word NativeAccess::inverse_scale(const Plan &plan) {return plan.state_->scale;}
 } // namespace ecm_opencl::ntt

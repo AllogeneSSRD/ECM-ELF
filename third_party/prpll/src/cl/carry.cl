@@ -760,7 +760,11 @@ KERNEL(G_W) carry(P(Word2) out, CP(T2) in, u32 posROE, P(CarryABM) carryOut, Big
   }
   carryOut[G_W * g + me] = carry;
 
-#if ROE
+#if ECM_PRPLL_STAGE1_CARRY_GUARD
+  // Stage1 needs a rejection flag, not a sampled maximum. Valid work
+  // stays local, and only a guard failure updates the device flag.
+  if (!(roundMax <= 0.375f)) atomic_or(bufROE, as_uint(1.0f));
+#elif ROE
   local u32 lds[G_W];
   updateStats(lds, G_W, CARRY_GROUPS, bufROE, posROE, roundMax);
 #elif (STATS & (1 << (2 + MUL3)))

@@ -73,7 +73,7 @@ set(ECM_STAGE1_CUDA_NTT_SOURCES
     src/cuda/stage1/ntt/pm1_prpll.cpp
     src/cuda/stage1/ntt/prpll_cache.cpp
     src/cuda/stage1/ntt/edwards_prpll.cu
-    src/cuda/stage1/ntt/batches.cpp
+    src/common/stage1/ntt/batches.cpp
     src/cuda/stage1/ntt/workflow.cpp
     src/cuda/stage1/ntt/tune.cpp
     src/ecm/application/configuration/runtime.cpp

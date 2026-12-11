@@ -313,7 +313,22 @@ i128 OVERLOAD weightAndCarryOne(F uF, Z31 u31, Z61 u61, F F2_invWeight, u32 m31_
 #if CUDA_BACKEND
   ecmPrpllCheckQuotient(uF, uFint, RNDVAL);
 #endif
+#if ECM_PRPLL_OPENCL_GUARD
+  // Mark an out-of-range quotient in the existing ROE reduction and
+  // avoid feeding it to the integer reconstruction.
+#if MUL3
+  const int carryBits = EXP / NWORDS - 31;
+#else
+  const int carryBits = EXP / NWORDS - 30;
+#endif
+  const float limit = 0.875f * (1u << clamp(carryBits, 3, 20));
+  float roundoff = fabs(fma(uF, 2.0194839183061857038255724444152e-28f, RNDVAL - uFint));
+  const bool valid = fabs(uF * 2.0194839183061857038255724444152e-28f) < limit && roundoff <= 0.375f;
+  if (!valid) roundoff = 1.0f;
+  i32 nF = valid ? RNDVALfloatToInt(uFint) : 0;
+#else
   i32 nF = RNDVALfloatToInt(uFint);
+#endif
 
   // The final result will be nF * M31*M61 + n3161.  Rearranging to use as few 128-bit and 64-bit ops as possible:
   // = nF * M61 * M31 + n61 * M31 + n31
@@ -343,7 +358,9 @@ i128 OVERLOAD weightAndCarryOne(F uF, Z31 u31, Z61 u61, F F2_invWeight, u32 m31_
 #endif
 
   // Optionally calculate roundoff error
+#if !ECM_PRPLL_OPENCL_GUARD
   float roundoff = fabs(fma(uF, 2.0194839183061857038255724444152e-28f, RNDVAL - uFint));
+#endif
   *maxROE = max(*maxROE, roundoff);
 
   return v;

@@ -1,0 +1,191 @@
+#include "pm1.h"
+#include "point.h"
+#include "tune.h"
+#include "cuda/stage1/ntt/pm1_replay.h"
+#include "ecm/stage1/prpll_length.h"
+#include "opencl/ntt/native.h"
+#include "opencl/ntt/prpll_vendor.h"
+#include <iostream>
+
+namespace ecm_opencl_stage1 {
+using namespace ecm_opencl::ntt;
+using namespace ecm_mersenne_ntt::pm1_detail;
+
+NttPm1::NttPm1(Runtime& runtime, const MersenneOptions& options)
+    : runtime_(runtime), field_(runtime, options), storage_(runtime.allocate(SlotCount * shape().limbs)) {}
+
+const MersenneShape& NttPm1::shape() const { return field_.shape(); }
+void NttPm1::begin_guard() { field_.begin_guard(); }
+void NttPm1::check_guard() { field_.check_guard(); }
+
+MersenneView NttPm1::view(unsigned slot) const {
+    return {storage_, size_t(slot) * shape().limbs, shape().limbs};
+}
+
+unsigned NttPm1::prepare_powers(unsigned window) {
+    if (!field_.supports_prepared()) return 1;
+    const auto count = 1u << std::clamp(window, 1u, ecm_mersenne_ntt::pm1_max_graph_bits);
+    powers_.resize(1);
+    powers_.reserve(count);
+    try {
+        powers_.push_back(field_.prepare(view(PowerBase), 1));
+        copy(Scratch, PowerBase);
+        while (powers_.size() < count) {
+            field_.multiply(view(Scratch), view(Scratch), powers_[1], 1);
+            powers_.push_back(field_.prepare(view(Scratch), 1));
+        }
+    } catch (const BudgetError&) {
+        runtime_.finish();
+    }
+    unsigned available = 1;
+    while ((2u << available) <= powers_.size()) ++available;
+    if (powers_.size() > (1u << available)) powers_.resize(1u << available);
+    return available;
+}
+
+void NttPm1::step(unsigned pattern, unsigned width) {
+    if (pattern < powers_.size()) {
+        field_.square_repeat(view(Current), view(Current), 1, width);
+        if (pattern) field_.multiply(view(Current), view(Current), powers_[pattern], 1);
+        return;
+    }
+    while (width) {
+        unsigned squares = 1;
+        while (squares < width && !((pattern >> (width - squares)) & 1)) ++squares;
+        width -= squares;
+        field_.square_repeat(view(Current), view(Current), 1, squares);
+        if ((pattern >> width) & 1) multiply(Current, Current, PowerBase);
+    }
+}
+
+void NttPm1::copy(unsigned out, unsigned input) {
+    if (out == input) return;
+    const auto mem = NativeAccess::memory(storage_);
+    const auto bytes = size_t(shape().limbs) * sizeof(Word);
+    const auto code = clEnqueueCopyBuffer(NativeAccess::queue(runtime_), mem, mem,
+        input * bytes, out * bytes, bytes, 0, nullptr, nullptr);
+    if (code != CL_SUCCESS)
+        throw std::runtime_error("OpenCL P-1 residue copy failed: " + std::to_string(code));
+}
+
+void NttPm1::multiply(unsigned out, unsigned a, unsigned b) {
+    field_.multiply(view(out), view(a), view(b), 1);
+}
+
+std::vector<uint32_t> NttPm1::read(unsigned slot) {
+    std::vector<Word> words(shape().limbs);
+    runtime_.download(storage_, words.data(), words.size(), view(slot).offset);
+    std::vector<uint32_t> residue(words.size());
+    std::transform(words.begin(), words.end(), residue.begin(), [](Word word) {
+        if (word > UINT32_MAX) throw std::runtime_error("invalid OpenCL P-1 residue limb");
+        return uint32_t(word);
+    });
+    return residue;
+}
+
+void NttPm1::write(unsigned slot, const std::vector<uint32_t>& residue) {
+    if (residue.size() != shape().limbs) throw std::invalid_argument("invalid OpenCL P-1 residue width");
+    const std::vector<Word> words(residue.begin(), residue.end());
+    runtime_.upload(storage_, words.data(), words.size(), view(slot).offset);
+    if (slot == PowerBase) powers_.clear();
+}
+
+ecm_mersenne_ntt::Pm1Progress run_pm1(const ecm_stage1::Stage1Options& opts, unsigned p, uint64_t b1,
+        const std::vector<uint32_t>& exponent, ecm_mersenne_ntt::Pm1Progress saved,
+        const std::function<bool(const ecm_mersenne_ntt::Pm1Progress&)>& verified,
+        const std::vector<uint32_t>* extension_base, const std::function<void(const std::string&)>& ready) {
+    const auto bits = exponent_bits(exponent);
+    if (!saved.k || saved.k > bits ||
+        std::none_of(saved.residue.begin(), saved.residue.end(), [](auto word) { return word; }))
+        throw std::invalid_argument("invalid OpenCL P-1 checkpoint");
+    auto runtime_options = ntt_runtime_options(opts);
+    runtime_options.budget_bytes /= std::max(1u, opts.execution.ntt.max_batch);
+    Runtime runtime(runtime_options);
+    auto plan = select_ntt_plan(runtime, opts, p, 1, NttChain::Pm1, 0, double(b1));
+    const auto run = [&](const MersenneOptions& candidate) {
+        NttPm1 engine(runtime, candidate);
+        auto base = extension_base ? *extension_base : std::vector<uint32_t>(engine.shape().limbs);
+        if (!extension_base) base.front() = 3;
+        engine.write(PowerBase, base);
+        engine.write(Current, saved.residue);
+        const int requested = opts.execution.ntt.window;
+        engine.begin_guard();
+        const unsigned window = engine.prepare_powers(requested < 0 ? ecm_mersenne_ntt::pm1_max_graph_bits :
+            unsigned(requested));
+        engine.check_guard();
+        if (ready) ready("pm1_stage1_ntt: backend=opencl type=" + std::to_string(engine.shape().type) +
+            " length=" + std::to_string(engine.shape().length) + " bpw=" + std::to_string(engine.shape().digit_bits) +
+            " power_window=" + std::to_string(window));
+        engine.begin_guard();
+        replay(exponent, saved, verified, window,
+            [&](unsigned pattern, unsigned width) { engine.step(pattern, width); },
+            [&](unsigned out, unsigned in) { engine.copy(out, in); },
+            [&](unsigned out, unsigned a, unsigned b) { engine.multiply(out, a, b); },
+            [&](unsigned slot) {
+                if (slot == Current) {
+                    engine.check_guard();
+                    engine.begin_guard();
+                }
+                return engine.read(slot);
+            },
+            [&](const std::vector<uint32_t>& residue) { engine.write(Current, residue); });
+    };
+    try {
+        run(plan);
+    } catch (const PrpllRejected&) {
+        if (plan.type != 74) throw;
+        ++saved.errors;
+        std::cerr << "OpenCL P-1 PRPLL74 guard at verified k=" << saved.k << "; retrying with type71\n";
+        plan.type = 71;
+        plan.length = 0;
+        plan.digit_bits = opts.execution.ntt.bpw;
+        plan.prpll_fft.clear();
+        plan.prpll_uses.clear();
+        run(plan);
+    }
+    return saved;
+}
+
+Pm1BatchPlan select_opencl_pm1_batch(const ecm_stage1::Stage1Options& opts,
+        const std::vector<unsigned>& exponents, uint64_t b1, bool select_type) {
+    if (exponents.empty()) throw std::invalid_argument("OpenCL P-1 queue prefix is empty");
+    auto options = opts;
+    auto& ntt = options.execution.ntt;
+    ntt.opencl_pm1_auto = select_type;
+    Runtime runtime(ntt_runtime_options(options));
+    const auto p = exponents.front();
+    const auto select = [&](unsigned batch) {
+        return select_ntt_plan(runtime, options, p, batch, NttChain::Pm1, 0, double(b1));
+    };
+    auto selected = select(1);
+    ntt.type_pm1 = selected.type;
+    ntt.opencl_pm1_auto = false;
+    const auto permits = [selected, bpw = ntt.bpw](unsigned p) {
+        auto candidate = selected;
+        candidate.exponent = p;
+        candidate.digit_bits = bpw;
+        try {
+            return mersenne_shape(candidate).length == selected.length;
+        } catch (const std::invalid_argument&) {
+            return false;
+        }
+    };
+    const auto first_unmatched = std::find_if_not(exponents.begin(), exponents.end(), permits);
+    const auto available = unsigned(first_unmatched - exponents.begin());
+    auto shape_options = options;
+    shape_options.execution.ntt.length = selected.length;
+    const auto batch = select_ntt_batch(runtime, shape_options, p, available, NttChain::Pm1, 0, double(b1));
+    auto result = Pm1BatchPlan{batch, available, ntt, permits};
+    if (batch > 1) selected = select_ntt_plan(runtime, shape_options, p, batch, NttChain::Pm1, 0, double(b1));
+    result.ntt.length = selected.length;
+    result.ntt.tile = selected.transform.tile_bits;
+    result.ntt.opencl_layout = ecm_stage1::Stage1NttOptions::OpenClLayout{
+        unsigned(selected.transform.work_group), selected.transform.split_multiply, selected.transform.radix4,
+        selected.fused_pack, selected.fused_carry, selected.fused_product};
+    result.ntt.prpll_fft = selected.prpll_fft;
+    result.ntt.mixed_layout = selected.radix5_pfa ? ecm_stage1::Stage1NttOptions::MixedLayout::Pfa
+                                                : ecm_stage1::Stage1NttOptions::MixedLayout::Twiddle;
+    return result;
+}
+
+} // namespace ecm_opencl_stage1

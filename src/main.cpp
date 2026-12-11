@@ -76,8 +76,14 @@ using ecm_stage1_app::stage1_result_settings;
 #endif
 #if ECM_HAS_CUDA_STAGE1
 #include "cuda/stage1/ntt/tune.h"
+#endif
+#if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
 #include "cuda/stage1/pm1_workflow.h"
 #include "io/pm1_saves.h"
+#endif
+#if defined(ECM_HAS_OPENCL_STAGE1_NTT)
+#include "opencl/stage1/ntt/pm1.h"
+#include "opencl/stage1/ntt/tune.h"
 #endif
 // Application assembly still selects the CPU default NAF window.
 #include "cpu/stage1/edwards/ecm_edwards_cpu.h"
@@ -995,7 +1001,7 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             ecm_ts_fprintf(stdout, "gpu backend : %s, Stage1 algorithm policy, device %d\n",
                            ecm_backend_name(), opt.execution.device_index);
         else if (opt.execution.selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Ntt)
-            ecm_ts_fprintf(stdout, "gpu backend : CUDA/NTT, %s, device %d\n",
+            ecm_ts_fprintf(stdout, "gpu backend : %s/NTT, %s, device %d\n", ecm_backend_name(),
                            opt.execution.selection.curve == ecm_stage1::CurveModel::Edwards
                                ? "Edwards Atkin-Morain" : "Montgomery param0",
                            opt.execution.device_index);
@@ -1055,7 +1061,7 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
 
         std::string error;
         if (ecm_is_pm1_line(line)) {
-#if ECM_HAS_CUDA_STAGE1
+#if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
             Pm1Task task;
             if (!ecm_parse_pm1_line(line, task, error)) {
                 input_error(error);
@@ -1066,8 +1072,13 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             auto tasks = ecm_pm1::batch_prefix(worktodo_path, source_line, std::move(task), options.execution.ntt);
             std::vector<unsigned> exponents;
             for (const auto& lane : tasks) exponents.push_back(lane.p);
+#if ECM_HAS_CUDA_STAGE1
             auto plan = ecm_mersenne_ntt::select_pm1_batch(opt.execution.device_index, exponents, options.execution.ntt,
                                                            !cfg.config_keys.count("ntt_type_pm1"));
+#else
+            auto plan = ecm_opencl_stage1::select_opencl_pm1_batch(options, exponents, tasks.front().b1,
+                                                                  !cfg.config_keys.count("ntt_type_pm1"));
+#endif
             const auto initial = std::min(plan.batch, plan.available);
             tasks.resize(plan.batch);
             options.execution.ntt = plan.ntt;
@@ -1506,9 +1517,8 @@ int main(int argc, char** argv) {
         try {
             auto backend = input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend;
             const auto algorithm = settings.options.execution.selection.gpu_algorithm;
-            if (input.tune_ntt || algorithm == ecm_stage1::GpuAlgorithm::Ntt ||
-                algorithm == ecm_stage1::GpuAlgorithm::Thread) {
-                if (backend == "opencl") throw std::invalid_argument("The selected Stage1 algorithm requires CUDA");
+            if (algorithm == ecm_stage1::GpuAlgorithm::Thread) {
+                if (backend == "opencl") throw std::invalid_argument("The requested Stage1 mode requires CUDA");
                 backend = "cuda";
             }
             return ecm_stage1_module::run(backend, settings.options.execution.device_index,
@@ -1531,10 +1541,6 @@ int main(int argc, char** argv) {
     if (input.tune_ntt || settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu) {
         try {
             auto backend = input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend;
-            if (input.tune_ntt || settings.options.execution.selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Ntt) {
-                if (backend == "opencl") throw std::invalid_argument("Stage1 NTT requires CUDA");
-                backend = "cuda";
-            }
 #ifndef _WIN32
             if (stage == "stage1")
                 ecm_cli::route_stage1(ECM_HAS_CUDA_STAGE1 != 0, backend, argc, argv);
@@ -1593,14 +1599,19 @@ int main(int argc, char** argv) {
     };
     if (input.tune_ntt) {
         if (!open_direct_log({settings.options.execution.ntt.tune_file})) return 1;
-#if ECM_HAS_CUDA_STAGE1
         auto grid = input.tune_grid;
         if (input.has("--naf-w") && input.naf_w) grid.naf = {unsigned(input.naf_w), unsigned(input.naf_w)};
         if (input.gpu_info_bits) grid.exp = {input.gpu_info_bits, input.gpu_info_bits};
+#if ECM_HAS_CUDA_STAGE1
         return ecm_mersenne_ntt::tune_command(settings.options, input.pos.empty() ? 128 : input.b1,
             grid, input.tune_exhaustive, input.tune_seconds);
+#elif defined(ECM_HAS_OPENCL_STAGE1_NTT)
+        settings.options.execution.ntt.opencl_pm1_auto =
+            grid.pm1 && !settings.config.config_keys.count("ntt_type_pm1");
+        return ecm_opencl_stage1::tune_ntt(settings.options, input.pos.empty() ? 128 : input.b1,
+            grid, input.tune_exhaustive, input.tune_seconds);
 #else
-        std::cerr << "Stage1 NTT tune requires the CUDA worker\n";
+        std::cerr << "Stage1 NTT tune requires a GPU worker\n";
         return 1;
 #endif
     }

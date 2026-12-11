@@ -50,6 +50,13 @@ public:
   Buffer(TimeInfo *tInfo, Queue* queue, size_t size)
     : Buffer(queue->context->get(), tInfo, queue, size, CL_MEM_READ_WRITE /*| CL_MEM_HOST_NO_ACCESS*/) {}
 
+#ifdef ECM_PRPLL_OPENCL
+  // Adopt a retained Stage1-owned memory object. Its allocator accounts
+  // for the payload, so the vendor allocation tracker stays empty.
+  Buffer(TimeInfo* tInfo, Queue* queue, size_t size, cl_mem retained) noexcept
+    : ptr{retained}, size{size}, queue{queue}, tInfo{tInfo} {}
+#endif
+
   Buffer(Buffer&& rhs)  noexcept = default;
 
   Buffer& operator=(Buffer&& rhs)  noexcept {

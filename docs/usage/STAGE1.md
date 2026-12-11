@@ -4,13 +4,13 @@
 
 ## P−1 分解
 
-在 CUDA worker 的 worktodo 中加入显式上界任务，运行 `ecm_cuda --config ecm.toml`。例如：
+在 GPU worker 的 worktodo 中加入显式上界任务，运行 `ecm stage1 --gpu-backend cuda --config ecm.toml` 或用 `--gpu-backend opencl` 选择 OpenCL。例如：
 
 ```text
 Pminus1=1,2,400381,-1,500,1000
 ```
 
-完整语法为 `Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"factors"]`。p 取 32 至 20,971,520 范围内的素数，B1 取 2 至 5,000,000,000。CUDA 加权 NTT 在完整 M=2ᵖ−1 上计算 3 的 2p·lcm(1,…,B1) 次幂。CPU GMP 对 x−1 和剥离原有已知因子后的余因子求 GCD。完成记录位于 worker 的 finished 文件，包括本轮找到的真因子或 `gcd=target`。[调优和选长](TUNE.md#pm1-stage1-tune)
+完整语法为 `Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"factors"]`。p 取 32 至 20,971,520 范围内的素数，B1 取 2 至 5,000,000,000。GPU NTT 在完整 M=2ᵖ−1 上计算 3 的 2p·lcm(1,…,B1) 次幂。CPU GMP 对 x−1 和剥离原有已知因子后的余因子求 GCD。完成记录位于 worker 的 finished 文件，包括本轮找到的真因子或 `gcd=target`。 [CUDA 调优](TUNE.md#pm1-stage1-tune) · [OpenCL 调优](TUNE.md#opencl-stage1)
 
 连续的 `Pminus1` 可按相同 NTT 长度并发执行，任务独立交接后从队列补位。用 `ecm_cuda -tune "pm1,exp=400381,batch=1-4"` 测量本机的批量和执行形状。批量选择、补位规则、计时口径和矩阵字段见 [P−1 Stage1 调优](TUNE.md#pm1-stage1-tune)。
 
@@ -71,7 +71,7 @@ CPU Montgomery PARAM0 的 IFMA 路径默认使用二进制 ladder。可添加 `-
 gpu_algorithm = "ntt[8192:], cgbn[]"
 ```
 
-每条任务先构造实际模数，再从左到右选第一个位宽区间及后端能力都匹配的规则。位宽按剥除已知因子后的模数计算，区间左闭右开。`[]` 等价于 `[:]`，空边界表示不限该侧。默认从 8192 位起优先尝试 NTT，适用曲线为 Edwards 和 Montgomery PARAM0。NTT 可计算完整 `2^p−1`，也可为保留原始梅森元数据的余因子任务使用梅森承载。其他不符合条件的输入继续尝试 CGBN。CUDA CGBN 还要求当前构建含有适用的内核档。OpenCL worker 跳过 CUDA 专用的 NTT 和 thread，按原 OpenCL 路径处理 CGBN 规则命中的任务。
+每条任务先构造实际模数，再从左到右选第一个位宽区间及后端能力都匹配的规则。位宽按剥除已知因子后的模数计算，区间左闭右开。`[]` 等价于 `[:]`，空边界表示不限该侧。默认从 8192 位起优先尝试 NTT，适用曲线为 Edwards 和 Montgomery PARAM0。NTT 可计算完整 `2^p−1`，也可为保留原始梅森元数据的余因子任务使用梅森承载。其他不符合条件的输入继续尝试 CGBN。CUDA CGBN 要求当前构建含有适用的内核档。OpenCL worker 的 `cgbn` 规则选择现有 OpenCL limb 算术，`thread` 规则由 CUDA worker 提供。
 
 `[stage1] ntt_allow_known_factors = 1` 默认允许带已知因子的梅森任务。GPU 按完整梅森数选择 NTT 长度并计算，构造、求逆、因子检查、save 和结果发布使用余因子。0 禁用这条承载路径，自动规则继续尝试后续后端，强制 `ntt` 则报错。规则仍按余因子的实际位宽匹配。例如 M15919 剥除 1782929 后为 15899 位，`"ntt[14336:], cgbn[]"` 可以选用 15919 位承载。原有 CGBN 检查点继续恢复其原后端。见 [梅森承载原理](../architecture/NTT.md#stage1-已知因子与梅森承载)。
 
@@ -187,6 +187,14 @@ $env:ECM_XDNA_PYTHON = (Get-Command python -CommandType Application | Select-Obj
 直接运行省略 `-gpucurves` 时使用 **32 tile × 32 条**，即 1,024 条曲线。队列沿用任务的曲线数。超出 1,024 条的任务按批执行，尾批均匀分配至各 tile。模数必须为不超过 2,048 位的奇数。支持标准连续 32 位 PARAM3 sigma 和宿主的 `--lcm 1|12`。
 
 GMP 负责标量缓存、末点 GCD 与归一化，NPU 执行 ladder，主程序发布结果和带 `PARAM=3` 的存档。停止后保留已登记的 sigma，重试从该批的首个标量位启动。设备中间坐标的断点恢复列为后续工作。ECM-ELF 的 Montgomery Stage2 目前只接收 PARAM0，选择本机 Stage2 交接时会保留 PARAM3 存档。[实现与验证](../development/XDNA_PARAM3_STAGE1_DRAFT.md)
+
+## OpenCL 全宽 NTT
+
+```powershell
+'(2^5003-1)' | .\ecm.exe stage1 --gpu-backend opencl --gpu-algorithm ntt --param e --naf-w 6 -sigma 26 -gpucurves 4 -save ed.save 128 0
+```
+
+OpenCL NTT 支持 Edwards 和 Montgomery PARAM0，沿用各自的标量、sigma、已知因子梅森承载、批次检查点及 Stage2 save。Edwards 的 `ntt_convolution` 可选 Goldilocks 线性／加权、CRT 13／20／21 和 PRPLL 71／74。P−1 使用 worktodo 的 `Pminus1`，按已校验的游标保存和恢复，可扩展 B1。 [OpenCL 算术与工作流](../architecture/OPENCL.md#stage1-ntt) · [调优命令](TUNE.md#opencl-stage1)
 
 ## CUDA 全宽 NTT
 

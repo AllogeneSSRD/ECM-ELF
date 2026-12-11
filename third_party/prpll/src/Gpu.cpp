@@ -905,6 +905,9 @@ string clDefines(const Args& args, cl_device_id id, FFTConfig fft, u32 nW, u32 n
 
   // Send the FFT/NTT type and booleans that enable/disable code for each possible FP and NTT
   defines += toDefine("FFT_TYPE", (int) fft.shape.fft_type);
+#ifdef ECM_PRPLL_OPENCL
+  if (fft.shape.fft_type == FFT323161) defines += toDefine("ECM_PRPLL_OPENCL_GUARD", 1);
+#endif
   defines += toDefine("WordSize", fft.WordSize);
 
   // When using multiple NTT primes or hybrid FFT/NTT, each FFT/NTT prime's data buffer and trig values are combined into one buffer.
@@ -1434,7 +1437,11 @@ Gpu::Gpu(GpuCommon s, FFTConfig fft, u64 E, const vector<KeyVal>& extraConf, boo
 
   K(kfftP,                 "fftp.cl", "fftP", hN / nW, kernelDefines(KALL)),
   K(kCarryA,               "carry.cl", "carry", hN / CARRY_LEN, kernelDefines(KALL)),
+#ifdef ECM_PRPLL_OPENCL
+  K(kCarryAROE,            "carry.cl", "carry", hN / CARRY_LEN, kernelDefines(KALL) + "-DROE=1 -DECM_PRPLL_STAGE1_CARRY_GUARD=1"),
+#else
   K(kCarryAROE,            "carry.cl", "carry", hN / CARRY_LEN, kernelDefines(KALL) + "-DROE=1"),
+#endif
   K(kCarryM,               "carry.cl", "carry", hN / CARRY_LEN, kernelDefines(KALL) + "-DMUL3=1"),
   K(kCarryMROE,            "carry.cl", "carry", hN / CARRY_LEN, kernelDefines(KALL) + "-DMUL3=1 -DROE=1"),
   K(kCarryLL,              "carry.cl", "carry", hN / CARRY_LEN, kernelDefines(KALL) + "-DLL=1"),
@@ -2526,7 +2533,11 @@ vector<u32> Gpu::readData() { return readAndCompress(bufData); }
 
 // ioA := ioA * inB; inB must be the output of fftMidIn; inB is preserved
 void Gpu::mul(Buffer<Word>& ioA, Buffer<double>& inB, Buffer<double>& tmp1, bool mul3) {
-  fftP(tmp1, ioA);
+  mul(ioA, ioA, inB, tmp1, mul3);
+}
+
+void Gpu::mul(Buffer<Word>& out, Buffer<Word>& inA, Buffer<double>& inB, Buffer<double>& tmp1, bool mul3) {
+  fftP(tmp1, inA);
   fftMidIn(tmp1);
   tailMul(tmp1, inB);
   fftMidOut(tmp1);
@@ -2536,8 +2547,8 @@ void Gpu::mul(Buffer<Word>& ioA, Buffer<double>& inB, Buffer<double>& tmp1, bool
   // mulRoePos holds indices in the "+ 2" format of the raw bufROE vector, so compare in that format too.
   if (mulRoePos.empty() || mulRoePos.back() != roePos + 2) { mulRoePos.push_back(roePos + 2); }
 
-  if (mul3) { carryM(ioA, buf3); } else { carryA(ioA, buf3); }
-  carryB(ioA);
+  if (mul3) { carryM(out, buf3); } else { carryA(out, buf3); }
+  carryB(out);
 }
 
 // ioA := ioA * inB; inB will end up in buf1 in the LEAD_MIDDLE state
@@ -4972,4 +4983,8 @@ Saver<PRPState> *Gpu::getSaver() {
   return saver.get();
 }
 
+#ifdef CUDA_BACKEND
 #include "prpll_builtin.inc"
+#elif defined(ECM_PRPLL_OPENCL)
+#include "opencl/ntt/prpll_vendor.inc"
+#endif

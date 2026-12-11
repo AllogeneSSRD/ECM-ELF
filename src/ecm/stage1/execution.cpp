@@ -5,6 +5,9 @@
 #elif !defined(ECM_STAGE1_DLL_PILOT)
 #include "../../opencl/stage1/edwards/workflow.h"
 #include "../../opencl/stage1/montgomery/workflow.h"
+#if ECM_HAS_OPENCL_STAGE1_NTT
+#include "../../opencl/stage1/ntt/workflow.h"
+#endif
 #endif
 
 namespace ecm_stage1 {
@@ -29,6 +32,10 @@ Stage1Entry select_stage1_entry(const Selection& selection) {
 #elif defined(ECM_STAGE1_DLL_PILOT)
     return nullptr; // The loaded backend owns the GPU command.
 #else
+#if ECM_HAS_OPENCL_STAGE1_NTT
+    if (selection.gpu_algorithm == GpuAlgorithm::Ntt)
+        return ecm_opencl_stage1::run_ntt_stage1;
+#endif
     return selection.curve == CurveModel::Edwards ? ecm_opencl_stage1::run_edwards_stage1
                                                   : ecm_opencl_stage1::run_mont_stage1;
 #endif

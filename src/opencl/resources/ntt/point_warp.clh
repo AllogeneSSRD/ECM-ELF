@@ -1,0 +1,163 @@
+// One 32-lane NVIDIA warp holds the 32 weighted digits of a curve. Each
+// participating lane owns the same digit index throughout the scalar slice.
+static inline uint point_shuffle(uint word, uint source) {
+    uint result;
+    __asm volatile("shfl.sync.idx.b32 %0, %1, %2, 31, 0xffffffff;"
+                   : "=r"(result) : "r"(word), "r"(source));
+    return result;
+}
+
+static inline ulong point_shuffle_word(ulong word, uint source) {
+    return (ulong)point_shuffle((uint)word, source) |
+           ((ulong)point_shuffle((uint)(word >> 32), source) << 32);
+}
+
+static inline uint point_vote(uint condition) {
+    uint result;
+    __asm volatile("{ .reg .pred pred; setp.ne.u32 pred, %1, 0;"
+                   " vote.sync.ballot.b32 %0, pred, 0xffffffff; }"
+                   : "=r"(result) : "r"(condition));
+    return result;
+}
+
+static inline ulong point_warp_forward(ulong value, uint lane, __global const ulong *roots) {
+    #pragma unroll
+    for (uint half_width = 16; half_width; half_width >>= 1) {
+        const ulong other = point_shuffle_word(value, lane ^ half_width);
+        const uint j = (lane & (half_width - 1)) * (16 / half_width);
+        value = lane & half_width ? ecm_gl_sub(other, value) : ecm_gl_add(value, other);
+        if ((lane & half_width) && j) value = ecm_gl_mul(value, roots[j]);
+    }
+    return value;
+}
+
+static inline ulong point_warp_inverse(ulong value, uint lane, __global const ulong *roots) {
+    #pragma unroll
+    for (uint half_width = 1; half_width < 32; half_width <<= 1) {
+        const uint j = (lane & (half_width - 1)) * (16 / half_width);
+        if ((lane & half_width) && j) value = ecm_gl_mul(value, roots[16 + j]);
+        const ulong other = point_shuffle_word(value, lane ^ half_width);
+        value = lane & half_width ? ecm_gl_sub(other, value) : ecm_gl_add(value, other);
+    }
+    return value;
+}
+
+static inline uint point_warp_carry(uint sum, uint lane, uint width, uint mask) {
+    const uint prior = (lane + 31) & 31;
+    const uint local_value = (sum & mask) + point_shuffle(sum >> width, prior);
+    const uint barriers = ~point_vote(local_value == mask);
+    const uint generators = point_vote(local_value > mask);
+    const uint lower = barriers & ((1u << lane) - 1);
+    const uint first = lower ? lower : barriers;
+    const uint carry = first ? (generators >> (31 - clz(first))) & 1u : 0;
+    return (local_value + carry) & mask;
+}
+
+static inline uint point_warp_reduce(ulong value, uint lane, uint width, uint mask) {
+    uint sum = (uint)value & mask;
+    #pragma unroll
+    for (uint step = 1; step <= (ECM_POINT_COEFFICIENT_BITS - 1) / (ECM_POINT_BITS / 32); ++step) {
+        const uint source = (lane + 32 - step) & 31;
+        const uint shift = point_start(lane) + (lane < step ? ECM_POINT_BITS : 0) - point_start(source);
+        const ulong word = point_shuffle_word(value, source);
+        sum += shift < ECM_POINT_COEFFICIENT_BITS ? (uint)(word >> (shift & 63)) & mask : 0;
+    }
+    return point_warp_carry(sum, lane, width, mask);
+}
+
+#define WARP_FORWARD(d) point_warp_forward(ecm_gl_mul((d), weight), lane, low)
+#define WARP_COLLECT(frequency) point_warp_reduce(ecm_gl_mul( \
+    point_warp_inverse((frequency), lane, low), inverse_weight), lane, width, mask)
+#define WARP_ADD(a, b) point_warp_carry((a) + (b), lane, width, mask)
+#define WARP_SUB(a, b) point_warp_carry((a) + (mask ^ (b)), lane, width, mask)
+
+static inline void point_warp_store(__global ulong *result, uint digit, uint lane, uint mask) {
+    const uint all_ones = point_vote(digit == mask) == 0xffffffff;
+    const uint start = 32 * min(lane, (uint)POINT_LIMBS - 1);
+    uint value = 0, index = (start * 32) / ECM_POINT_BITS;
+    while (point_start(index + 1) <= start) ++index;
+    #pragma unroll
+    for (uint k = 0; k < 4; ++k) {
+        const uint offset = min(index + k, 31u);
+        const uint word = point_shuffle(digit, offset);
+        const int shift = (int)point_start(offset) - (int)start;
+        if (index + k < 32 && shift < 32)
+            value |= shift >= 0 ? word << shift : word >> -shift;
+    }
+    if (lane < POINT_LIMBS) result[lane] = all_ones ? 0 : value;
+}
+
+#ifndef ECM_POINT_MONTGOMERY
+__kernel __attribute__((reqd_work_group_size(32,1,1)))
+void ecm_edwards_warp(__global ulong *state, ulong bank, ulong batch,
+    __global const short *columns, uint first, uint count,
+    __global const ulong *weights, __global const ulong *inverse_weights,
+    __global const ulong *outer, __global const ulong *low, __global const ulong *high,
+    uint low_bits, ulong low_count, ulong high_count, ulong scale) {
+    const ulong plane = batch * POINT_LIMBS;
+    state += get_group_id(0) * POINT_LIMBS;
+    __global ulong *coords = state + bank * plane;
+    const uint lane = get_local_id(0), width = point_width(lane), mask = point_mask(lane);
+    const ulong weight = weights[lane], inverse_weight = ecm_gl_mul(inverse_weights[lane], scale);
+    uint x = point_extract(coords, lane), y = point_extract(coords + plane, lane);
+    uint z = point_extract(coords + 2 * plane, lane);
+#if ECM_POINT_FUSE_DOUBLE
+    const ulong m = WARP_FORWARD(mask);
+    const ulong m2 = ecm_gl_mul(m, m);
+#endif
+    for (uint column = first; column < first + count; ++column) {
+        const int digit = columns[column];
+        const ulong xx = WARP_FORWARD(x), yy = WARP_FORWARD(y), zz = WARP_FORWARD(z);
+        const ulong a = ecm_gl_mul(xx, xx), b = ecm_gl_mul(yy, yy), c = ecm_gl_mul(zz, zz);
+        const ulong xy = ecm_gl_mul(xx, yy);
+        uint e, f, g, h;
+#if ECM_POINT_FUSE_DOUBLE
+        const ulong zgap = ecm_gl_sub(m2, c), sum = ecm_gl_add(a, b);
+        e = WARP_COLLECT(ecm_gl_add(xy, xy));
+        g = WARP_COLLECT(sum);
+        h = WARP_COLLECT(ecm_gl_add(a, ecm_gl_sub(m2, b)));
+        f = WARP_COLLECT(ecm_gl_add(sum, ecm_gl_add(zgap, zgap)));
+#else
+        const uint aa = WARP_COLLECT(a), bb = WARP_COLLECT(b), cc = WARP_COLLECT(c), ab = WARP_COLLECT(xy);
+        e = WARP_ADD(ab, ab);
+        g = WARP_ADD(aa, bb);
+        h = WARP_SUB(aa, bb);
+        f = WARP_SUB(g, WARP_ADD(cc, cc));
+#endif
+        const ulong ee = WARP_FORWARD(e), ff = WARP_FORWARD(f), gg = WARP_FORWARD(g), hh = WARP_FORWARD(h);
+        x = WARP_COLLECT(ecm_gl_mul(ee, ff));
+        y = WARP_COLLECT(ecm_gl_mul(gg, hh));
+        z = WARP_COLLECT(ecm_gl_mul(ff, gg));
+        if (digit) {
+            const uint t = WARP_COLLECT(ecm_gl_mul(ee, hh));
+            const ulong entry = 3 + 4 * ((uint)abs(digit) / 2);
+            const __global ulong *table = state + entry * plane;
+            const uint px = point_extract(table, lane), py = point_extract(table + plane, lane);
+            const uint ptd = point_extract(table + 2 * plane, lane), pxy = point_extract(table + 3 * plane, lane);
+            const uint xy_adjusted = digit < 0 ? WARP_SUB(y, x) : WARP_ADD(x, y);
+            const uint mx = WARP_COLLECT(ecm_gl_mul(WARP_FORWARD(x), WARP_FORWARD(px)));
+            const uint my = WARP_COLLECT(ecm_gl_mul(WARP_FORWARD(y), WARP_FORWARD(py)));
+            const uint mt = WARP_COLLECT(ecm_gl_mul(WARP_FORWARD(t), WARP_FORWARD(ptd)));
+            const uint me = WARP_COLLECT(ecm_gl_mul(WARP_FORWARD(xy_adjusted), WARP_FORWARD(pxy)));
+            if (digit < 0) {
+                e = WARP_SUB(WARP_SUB(my, me), mx);
+                f = WARP_ADD(z, mt);
+                g = WARP_SUB(z, mt);
+                h = WARP_ADD(my, mx);
+            } else {
+                e = WARP_SUB(WARP_SUB(me, mx), my);
+                f = WARP_SUB(z, mt);
+                g = WARP_ADD(z, mt);
+                h = WARP_SUB(my, mx);
+            }
+            const ulong se = WARP_FORWARD(e), sf = WARP_FORWARD(f), sg = WARP_FORWARD(g), sh = WARP_FORWARD(h);
+            x = WARP_COLLECT(ecm_gl_mul(se, sf));
+            y = WARP_COLLECT(ecm_gl_mul(sg, sh));
+            z = WARP_COLLECT(ecm_gl_mul(sf, sg));
+        }
+    }
+    point_warp_store(coords, x, lane, mask);
+    point_warp_store(coords + plane, y, lane, mask);
+    point_warp_store(coords + 2 * plane, z, lane, mask);
+}
+#endif

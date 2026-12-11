@@ -10,10 +10,12 @@
 #include "ecm/io/save.h"
 #include "ecm/io/results.h"
 #include "ecm/platform/logging.h"
-#if ECM_HAS_CUDA_STAGE1
-#include "../../cuda/stage1/ntt/batches.h"
-#include "../../cuda/stage1/ntt/tune.h"
+#if ECM_HAS_CUDA_STAGE1 || ECM_HAS_OPENCL_STAGE1_NTT
+#include "ntt/batches.h"
 #include "ecm/platform/stop.h"
+#endif
+#if ECM_HAS_CUDA_STAGE1
+#include "../../cuda/stage1/ntt/tune.h"
 #endif
 #include <chrono>
 #include <filesystem>
@@ -319,7 +321,7 @@ static CheckpointIdentity checkpoint_identity(const Stage1Request& request,
     return key;
 }
 
-#if ECM_HAS_CUDA_STAGE1
+#if ECM_HAS_CUDA_STAGE1 || ECM_HAS_OPENCL_STAGE1_NTT
 static CheckpointIdentity ntt_task_identity(CheckpointIdentity key, const std::string& path, unsigned backups) {
     auto bases = key.compatible;
     bases.push_back(key.current);
@@ -455,8 +457,15 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
         bool split_ntt = false;
 #if ECM_HAS_CUDA_STAGE1
         std::optional<unsigned> direct_window;
-        if (selection.target == ExecutionTarget::Gpu && selection.gpu_algorithm == GpuAlgorithm::Ntt) {
+#endif
+#if ECM_HAS_CUDA_STAGE1 || ECM_HAS_OPENCL_STAGE1_NTT
+        const bool gpu_ntt = selection.target == ExecutionTarget::Gpu && selection.gpu_algorithm == GpuAlgorithm::Ntt;
+        if (gpu_ntt) {
+#if ECM_HAS_CUDA_STAGE1
             split_ntt = curves > opt.execution.ntt.max_batch || opt.persistence.retain_completed_checkpoint;
+#else
+            split_ntt = true;
+#endif
             if (curves <= stage1_ntt_max_curves && has_arithmetic_checkpoint()) {
                 const auto backups = opt.persistence.ckpt_backups;
                 const auto split = ntt_task_identity(identity, path, backups);
@@ -464,23 +473,27 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
                     split_ntt = true;
                 else if (ecm_stage1_checkpoint::matches(path, identity.current, curves, backups, identity.compatible))
                     split_ntt = false;
-            } else if (!split_ntt && curves > 1) {
+            }
+#if ECM_HAS_CUDA_STAGE1
+            else if (!split_ntt && curves > 1) {
                 // Native NAF can admit shorter weighted lengths than the x-only ladder.
                 const auto p = ntt_arithmetic_bits(N, opt);
                 direct_window = ecm_mersenne_ntt::production_window(request, p, true);
                 split_ntt = !ecm_mersenne_ntt::production_batch_fits(request, p, *direct_window);
             }
+#endif
         }
 #endif
         if (split_ntt) {
-#if ECM_HAS_CUDA_STAGE1
+#if ECM_HAS_CUDA_STAGE1 || ECM_HAS_OPENCL_STAGE1_NTT
             const auto split = ntt_task_identity(std::move(identity), path, opt.persistence.ckpt_backups);
             session.begin(split.current, 1, false, 0, true, split.compatible);
 #endif
         } else
             session.begin(identity.current, curves, opt.identity.sigma_fixed, opt.identity.fixed_sigma64,
-                          deps.defer_gpu_checkpoint_validation &&
-                              opt.execution.selection.target == ExecutionTarget::Gpu, identity.compatible);
+                          opt.execution.selection.target == ExecutionTarget::Gpu &&
+                              (deps.defer_gpu_checkpoint_validation || selection.gpu_algorithm == GpuAlgorithm::Ntt),
+                          identity.compatible);
         ecm_save::copy_history(opt.persistence.legacy_save_source, savefilename,
             opt.execution.selection.curve == CurveModel::Edwards ? -1 :
             (opt.execution.selection.target != ExecutionTarget::Cpu ? opt.execution.selection.gpu_param : 0));
@@ -498,13 +511,15 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
             throw std::runtime_error("Stage1 publication checkpoint must differ from output paths");
         if (!path.empty() && !has_arithmetic_checkpoint())
             ecm_results::discard_completed_stage1_publication(publication_checkpoint);
+#if ECM_HAS_CUDA_STAGE1 || ECM_HAS_OPENCL_STAGE1_NTT
+        if (gpu_ntt) {
 #if ECM_HAS_CUDA_STAGE1
-        if (selection.target == ExecutionTarget::Gpu && selection.gpu_algorithm == GpuAlgorithm::Ntt) {
             if (!split_ntt && direct_window)
                 execution.execution.naf_w = *direct_window;
             else if (split_ntt || !has_arithmetic_checkpoint())
                 execution.execution.naf_w = ecm_mersenne_ntt::production_window(request,
                     ntt_arithmetic_bits(N,opt), !split_ntt);
+#endif
             const Stage1Request resolved{N,B1,B2,curves,savefilename,saveappend,n_expr,execution};
             const auto publish_part = [&](ComputationResult& progress, bool final) {
                 if (!handoff || destination.empty()) return;
@@ -589,7 +604,7 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
             };
             if (ecm_stage1_stop_requested()) out->computation.stop();
             else if (!split_ntt) out->computation = deps.execute(resolved, execution, session);
-            else out->computation = ecm_cuda_stage1::run_ntt_batches(
+            else out->computation = run_ntt_batches(
                 resolved, deps, session,
                 [&](const CurveOutcome& factor, uint32_t index) {
                     const auto key = result_identity + "|early-factor|" + std::to_string(factor.sigma);

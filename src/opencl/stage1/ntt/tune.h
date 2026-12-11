@@ -1,0 +1,21 @@
+#pragma once
+
+#include "ecm/stage1/task.h"
+#include "opencl/ntt/mersenne.h"
+
+namespace ecm_opencl_stage1 {
+
+enum class NttChain;
+
+ecm_opencl::ntt::Options ntt_runtime_options(const ecm_stage1::Stage1Options&);
+ecm_opencl::ntt::MersenneOptions select_ntt_plan(ecm_opencl::ntt::Runtime&,
+    const ecm_stage1::Stage1Options&, unsigned exponent, unsigned curves, NttChain, unsigned entries,
+    double b1, const std::vector<int16_t>& naf = {});
+unsigned select_ntt_batch(ecm_opencl::ntt::Runtime&, const ecm_stage1::Stage1Options&,
+    unsigned exponent, unsigned available, NttChain, unsigned entries, double b1);
+unsigned select_ntt_window(ecm_opencl::ntt::Runtime&, const ecm_stage1::Stage1Options&,
+    unsigned exponent, unsigned available, double b1);
+int tune_ntt(const ecm_stage1::Stage1Options&, double b1, const ecm_stage1::NttTuneGrid&,
+    bool exhaustive, unsigned seconds);
+
+} // namespace ecm_opencl_stage1

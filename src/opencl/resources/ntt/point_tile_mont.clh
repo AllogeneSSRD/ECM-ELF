@@ -1,0 +1,120 @@
+// Montgomery xDBLADD uses the same weighted local field as the Edwards tile.
+// The ladder pair, A24 and difference X belong to the caller's point slab.
+static inline void point_mont_spectrum(__local ulong *target, __global const ulong *words,
+    __global const ulong *weights, __global const ulong *outer, __global const ulong *low,
+    __global const ulong *high, uint low_bits, ulong low_count, ulong high_count) {
+    for (uint i=get_local_id(0); i<POINT_N; i+=get_local_size(0))
+        target[i]=ecm_field_mul(ecm_field_digit(point_extract(words,i)),weights[i]);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    point_transform(target,1,0,outer,low,high,low_bits,low_count,high_count);
+}
+
+static inline void point_mont_fixed(__local uint *out, __local const uint *value,
+    __local const ulong *fixed, __local ulong *work, __local ulong *sums, __local uint *carry,
+    __global const ulong *weights, __global const ulong *inverse_weights,
+    __global const ulong *outer, __global const ulong *low, __global const ulong *high,
+    uint low_bits, ulong low_count, ulong high_count, ulong scale) {
+    const uint lane=get_local_id(0), lanes=get_local_size(0);
+    for (uint i=lane; i<POINT_N; i+=lanes)
+        work[i]=ecm_field_mul(ecm_field_digit(value[i]),weights[i]);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    point_transform(work,1,0,outer,low,high,low_bits,low_count,high_count);
+    for (uint i=lane; i<POINT_N; i+=lanes)
+        work[i]=ecm_field_mul(ecm_field_mul(work[i],fixed[i]),scale);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    point_transform(work,1,1,outer,low,high,low_bits,low_count,high_count);
+    for (uint i=lane; i<POINT_N; i+=lanes)
+        work[i]=ecm_field_integer(ecm_field_mul(work[i],inverse_weights[i]));
+    barrier(CLK_LOCAL_MEM_FENCE);
+    point_coefficients(out,work,sums,carry);
+}
+
+__kernel void ecm_montgomery_tile(__global ulong *state, ulong bank, ulong batch,
+    __global const ulong *scalar, uint first, uint count,
+    __global const ulong *weights, __global const ulong *inverse_weights,
+    __global const ulong *outer, __global const ulong *low, __global const ulong *high,
+    uint low_bits, ulong low_count, ulong high_count, ulong scale, uint binary_count) {
+    __local uint values[12*POINT_N], carry[POINT_N];
+    __local ulong fields[4*POINT_N], sums[POINT_N];
+    __local ulong a24[POINT_N], difference_x[POINT_N];
+    const ulong plane=batch*POINT_LIMBS;
+    state+=get_group_id(0)*POINT_LIMBS;
+    __global ulong *coords=state+bank*plane;
+    __local uint *x0=values, *z0=x0+POINT_N, *x1=z0+POINT_N, *z1=x1+POINT_N;
+    __local uint *a=z1+POINT_N, *b=a+POINT_N, *c=b+POINT_N, *d=c+POINT_N;
+    __local uint *aa=d+POINT_N, *bb=aa+POINT_N, *da=bb+POINT_N, *cb=da+POINT_N;
+    point_load(x0,coords);
+    point_load(z0,coords+plane);
+    point_load(x1,coords+2*plane);
+    point_load(z1,coords+3*plane);
+    point_mont_spectrum(a24,state+4*plane,weights,outer,low,high,low_bits,low_count,high_count);
+    point_mont_spectrum(difference_x,state+5*plane,weights,outer,low,high,low_bits,low_count,high_count);
+
+    for (uint column=first; column-first<count; ++column) {
+        const uint bit=binary_count-column-1, second=(scalar[bit/64]>>(bit&63))&1u;
+        __local uint *x=second ? x1 : x0, *z=second ? z1 : z0;
+        __local uint *other_x=second ? x0 : x1, *other_z=second ? z0 : z1;
+        POINT_ADD(a,x,z);
+        POINT_SUB(b,x,z);
+        POINT_ADD(c,other_x,other_z);
+        POINT_SUB(d,other_x,other_z);
+        for (uint i=get_local_id(0); i<POINT_N; i+=get_local_size(0)) {
+            fields[i]=point_weight(a[i],i,weights);
+            fields[i+POINT_N]=point_weight(b[i],i,weights);
+            fields[i+2*POINT_N]=point_weight(c[i],i,weights);
+            fields[i+3*POINT_N]=point_weight(d[i],i,weights);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        POINT_TRANSFORM(4,0);
+        for (uint i=get_local_id(0); i<POINT_N; i+=get_local_size(0)) {
+            const ulong aa_value=fields[i], bb_value=fields[i+POINT_N];
+            const ulong cc_value=fields[i+2*POINT_N], dd_value=fields[i+3*POINT_N];
+            fields[i]=ecm_field_mul(ecm_field_mul(aa_value,aa_value),scale);
+            fields[i+POINT_N]=ecm_field_mul(ecm_field_mul(bb_value,bb_value),scale);
+            fields[i+2*POINT_N]=ecm_field_mul(ecm_field_mul(dd_value,aa_value),scale);
+            fields[i+3*POINT_N]=ecm_field_mul(ecm_field_mul(cc_value,bb_value),scale);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        POINT_TRANSFORM(4,1);
+        POINT_COLLECT(aa,0);
+        POINT_COLLECT(bb,1);
+        POINT_COLLECT(da,2);
+        POINT_COLLECT(cb,3);
+        POINT_SUB(a,aa,bb);
+        POINT_ADD(c,da,cb);
+        POINT_SUB(d,da,cb);
+        point_mont_fixed(b,a,a24,fields,sums,carry,weights,inverse_weights,outer,low,high,
+                         low_bits,low_count,high_count,scale);
+        POINT_ADD(b,b,bb);
+        for (uint i=get_local_id(0); i<POINT_N; i+=get_local_size(0)) {
+            fields[i]=point_weight(aa[i],i,weights);
+            fields[i+POINT_N]=point_weight(bb[i],i,weights);
+            fields[i+2*POINT_N]=point_weight(c[i],i,weights);
+            fields[i+3*POINT_N]=point_weight(d[i],i,weights);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        POINT_TRANSFORM(4,0);
+        for (uint i=get_local_id(0); i<POINT_N; i+=get_local_size(0)) {
+            const ulong a2=fields[i], b2=fields[i+POINT_N];
+            const ulong sum=fields[i+2*POINT_N], diff=fields[i+3*POINT_N];
+            fields[i]=ecm_field_mul(ecm_field_mul(a2,b2),scale);
+            fields[i+POINT_N]=ecm_field_mul(ecm_field_mul(sum,sum),scale);
+            fields[i+2*POINT_N]=ecm_field_mul(ecm_field_mul(diff,diff),scale);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        POINT_TRANSFORM(3,1);
+        POINT_COLLECT(x,0);
+        POINT_COLLECT(other_x,1);
+        POINT_COLLECT(d,2);
+        POINT_MUL(z,a,b);
+        point_mont_fixed(other_z,d,difference_x,fields,sums,carry,weights,inverse_weights,outer,low,high,
+                         low_bits,low_count,high_count,scale);
+    }
+
+    for (uint slot=0; slot<4; ++slot) {
+        const __local uint *digits=values+slot*POINT_N;
+        uint zero=1;
+        for (uint i=0; i<POINT_N; ++i) zero&=digits[i]==point_mask(i);
+        point_store(coords+slot*plane,digits,zero);
+    }
+}

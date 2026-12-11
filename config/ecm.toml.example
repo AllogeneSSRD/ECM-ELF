@@ -400,13 +400,14 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # gpu_algorithm = "ntt[8192:], cgbn[]"  # int|string: [1|2|3|cgbn|ntt|thread|slice list]
 # Stage1 GPU algorithm, case-insensitive. Single values 1/cgbn, 2/ntt and 3/thread explicitly select
 # an algorithm. A slice list tries compatible algorithms from left to right at the actual modulus
-# width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA NTT requires
-# a full Mersenne modulus and Edwards or Montgomery PARAM0. CUDA thread requires Edwards up to 1024
-# bits. The cgbn rule uses the linked OpenCL algorithm on an OpenCL worker.
+# width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA and OpenCL
+# NTT support Edwards and Montgomery PARAM0 on full Mersenne arithmetic, including eligible
+# known-factor carriers. CUDA thread requires Edwards up to 1024 bits. The cgbn rule uses the linked
+# OpenCL algorithm on an OpenCL worker.
 # Stage1 GPU 算法，不区分大小写。单值 1/cgbn、2/ntt 和 3/thread 显式指定算法。切片列表按实际模数位宽
-# 从左到右尝试可用的算法，含下界、不含上界，空括号匹配任意位宽。CUDA NTT 要求完整梅森模数，支持
-# Edwards 和 Montgomery PARAM0。CUDA thread 支持最高 1024 bit 的 Edwards。OpenCL worker 的 cgbn 规则
-# 使用其原有 OpenCL 算法。
+# 从左到右尝试可用的算法，含下界、不含上界，空括号匹配任意位宽。CUDA 和 OpenCL NTT 支持 Edwards 和
+# Montgomery PARAM0，使用完整梅森数算术，可承载合格的已知因子任务。CUDA thread 支持最高 1024 bit 的
+# Edwards。OpenCL worker 的 cgbn 规则使用其原有 OpenCL 算法。
 
 # random_sigma = true  # bool: [false|true|0|1]
 # Choose per-curve random sigmas where supported when no seed is supplied. False draws one random
@@ -466,17 +467,16 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 划一同实测。false 使用保守界。
 
 # ntt_max_batch = 512  # int: [1,512]
-# Maximum ECM curves or consecutive same-length Pminus1 tasks per CUDA Stage1 NTT batch in tuning
-# and production. Available memory can lower this limit.
-# CUDA Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际
-# 容量还受显存预算限制。
+# Maximum ECM curves or consecutive same-length Pminus1 tasks per Stage1 NTT batch in tuning and
+# production. Available memory can lower this limit.
+# Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际容量还
+# 受显存预算限制。
 
 # ntt_type_pm1 = 1  # int: 0|1|12|71|74
-# CUDA P-1 Stage1 NTT type. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted
-# Goldilocks + M61 CRT, and 71 and 74 use internally generated PRPLL FFT3161 and guarded FFT323161
-# plans.
-# CUDA P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权 Goldilocks + M61
-# CRT，71 和 74 分别使用内建的 PRPLL FFT3161 与带数值保护的 FFT323161 计划。
+# P-1 Stage1 NTT type for CUDA and OpenCL. 0 and 1 select linear and weighted Goldilocks, 12 selects
+# weighted Goldilocks + M61 CRT, and 71 and 74 use native PRPLL FFT3161 and guarded FFT323161 plans.
+# CUDA 和 OpenCL 的 P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权
+# Goldilocks + M61 CRT，71 和 74 分别使用原生 PRPLL FFT3161 与带数值保护的 FFT323161 计划。
 
 # ntt_max_batch_pm1 = 0  # int: [0,512]
 # Override ntt_max_batch for Pminus1 tuning and queue batches. Zero inherits the worker's effective
@@ -492,9 +492,10 @@ target = "gpu"  # string: [cpu|gpu|npu]
 # 优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。
 
 # ntt_memory_mib = 0  # int: [0,1048576]
-# Total Stage1 NTT VRAM budget in MiB. Zero uses 80% of free VRAM after CUDA initialization. An
-# explicit cap is also bounded by available VRAM.
-# Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%；显式预算也受空闲显存限制。
+# Total Stage1 NTT VRAM budget in MiB. Zero uses 80% of free VRAM after CUDA initialization or half
+# of reported global memory on OpenCL. A positive value further caps that budget.
+# Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%，或 OpenCL 报告的全局内存的一半。
+# 正值进一步限制该预算。
 
 # ntt_length = 0  # int: 0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)
 # Transform length. Zero derives safe lengths or uses the exported PRPLL shape. Goldilocks lengths

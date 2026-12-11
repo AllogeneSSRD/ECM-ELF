@@ -36,6 +36,8 @@ if(Test-Path -LiteralPath $marker){
 Initialize-EcmBuildDirectory $Build
 [IO.File]::WriteAllText($marker,($profile | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
 $inputs=@('src/opencl/ntt/runtime.h','src/opencl/ntt/runtime.cpp','src/opencl/ntt/native.h',
+    'src/opencl/ntt/mersenne.h','src/opencl/ntt/mersenne.cpp','src/opencl/ntt/field.h',
+    'src/opencl/resources/ntt/mersenne.cl','src/opencl/resources/ntt/m61.clh','tools/test/opencl_mersenne_probe.cpp',
     'src/opencl/stage2/polynomial.h','src/opencl/stage2/polynomial.cpp',
     'src/opencl/stage2/arithmetic.h','src/opencl/stage2/arithmetic.cpp',
     'src/opencl/stage2/tree.h','src/opencl/stage2/tree.cpp',
@@ -56,13 +58,14 @@ foreach($relative in @('src/common/stage2','src/common/curve','src/platform','sr
         Where-Object {$_.Extension -in '.h','.cpp','.json','.def','.toml'} |
         ForEach-Object {$_.FullName.Substring($repo.Length+1).Replace('\','/')})
 }
-$inputs+=@('tools/build/internal/opencl_stage2.cmake','tools/build/internal/cuda_sources.cmake','src/common/stage1/selection.cpp')
+$inputs+=@('tools/build/internal/opencl_stage2.cmake','tools/build/internal/opencl_stage2_ops.cmake',
+    'tools/build/internal/cuda_sources.cmake','src/common/stage1/selection.cpp')
 $inputs=@($inputs | Sort-Object -Unique)
 $hashes=[ordered]@{}
 foreach($inputPath in $inputs){$hashes[$inputPath]=(Get-FileHash -LiteralPath (Join-Path $repo $inputPath)).Hash}
 $cmake=(Get-Command cmake -ErrorAction Stop).Source
 $source=Join-Path $repo 'tools/experiments/opencl/ntt'
-$targets=if($WorkerOnly){'ecm_opencl_stage2'}else{'opencl_ntt_probe opencl_s4_probe opencl_stage2_probe opencl_points_probe ecm_opencl_stage2'}
+$targets=if($WorkerOnly){'ecm_opencl_stage2'}else{'opencl_ntt_probe opencl_mersenne_probe opencl_s4_probe opencl_stage2_probe opencl_points_probe ecm_opencl_stage2'}
 $slash={param($p) $p.Replace('\','/')}
 $configure='"{0}" -S "{1}" -B "{2}" -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release -DECM_GMP_ROOT="{3}" -DOpenCL_INCLUDE_DIR="{4}/include" -DOpenCL_LIBRARY="{5}"' -f
     $cmake,(&$slash $source),(&$slash $Build),(&$slash $dependency.Root),(&$slash $OpenClRoot),(&$slash $openclLibrary)

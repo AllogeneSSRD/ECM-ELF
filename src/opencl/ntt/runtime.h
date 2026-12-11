@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,10 @@
 namespace ecm_opencl::ntt {
 using Word = std::uint64_t;
 inline constexpr Word modulus = 0xffffffff00000001ULL;
+class BudgetError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 struct DeviceInfo {
     std::size_t index = 0;
@@ -37,6 +42,8 @@ struct PlanOptions {
     unsigned tile_bits = 8;
     std::size_t work_group = 128;
     bool split_multiply = false;
+    bool radix4 = true;
+    unsigned field_type = 0;
 };
 struct MemoryInfo { Word live_bytes = 0, peak_bytes = 0, budget_bytes = 0; };
 struct ProgramInfo { Word builds=0,hits=0;double build_seconds=0; };
@@ -85,6 +92,7 @@ public:
 
 class Plan {
     std::shared_ptr<PlanState> state_;
+    friend struct NativeAccess;
 public:
     Plan(Runtime &, const PlanOptions &);
     std::size_t length() const;

@@ -1,7 +1,10 @@
-# Shared native OpenCL Stage2 operators.
+# Shared native OpenCL NTT and Stage2 operators.
 get_filename_component(_ocl_repo "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 if(NOT TARGET ecm_opencl_ntt)
-    add_library(ecm_opencl_ntt STATIC "${_ocl_repo}/src/opencl/ntt/runtime.cpp")
+    add_library(ecm_opencl_ntt STATIC
+        "${_ocl_repo}/src/opencl/ntt/runtime.cpp"
+        "${_ocl_repo}/src/opencl/ntt/mersenne.cpp")
+    target_include_directories(ecm_opencl_ntt PRIVATE "${_ocl_repo}/include")
     add_library(ecm_opencl_stage2_ops STATIC
         "${_ocl_repo}/src/opencl/stage2/polynomial.cpp"
         "${_ocl_repo}/src/opencl/stage2/arithmetic.cpp"

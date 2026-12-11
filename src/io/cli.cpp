@@ -147,7 +147,7 @@ Curve and task:
                        Optional 0:S / 2:S / 3:S prefixes select Montgomery parameters.
                        Edwards uses bare S. PARAM2/3 require S+curves <= 2^32.
   -gpucurves <N>       Direct-run curve count. Queue counts come from each work line.
-                       CUDA NTT: batch up to ntt_max_batch (default 512); split to fit memory.
+                       NTT: batch up to ntt_max_batch (default 512); split to fit memory.
                        NTT defaults to one curve when this option is omitted.
   --hardware <cpu|gpu|npu>  Execution hardware (default gpu). NPU runs XDNA PARAM3.
   B1 [B2]             B1 is a finite positive bound. B2 is optional, nonnegative.
@@ -165,7 +165,7 @@ Queue input and Stage2 handoff:
     ECM|ECM2=[AID,]k,b,n,c,B1,B2,curves[,"known-factors"]
     ECMSTAGE1=[AID,]k,b,n,c,filename,B2-or-zero,skip_curves,num_curves[,"known-factors"]
     Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"known-factors"]
-  Pminus1 uses the CUDA worker, saves a native Prime95 m file, and can resume a GpuOwl .p1.
+  Pminus1 uses the GPU NTT worker, saves a native Prime95 m file, and can resume a GpuOwl .p1.
   Supported Mersenne exponents are primes from )" << ecm_stage1::stage1_ntt_min_exponent
               << " to " << ecm_stage1::pm1_ntt_max_exponent << R"(.
   A zero B2 uses B1 times b2_ratio, including zero. stage2_after_factored enables handoff on a hit.

@@ -357,7 +357,7 @@ gpu_algorithm = "ntt[8192:], cgbn[]"
 
 类型 `int|string` · 范围 `[1|2|3|cgbn|ntt|thread|slice list]` · Worker 覆盖 `[worker.N] gpu_algorithm` · 级别 `高级`。
 
-Stage1 GPU 算法，不区分大小写。单值 1/cgbn、2/ntt 和 3/thread 显式指定算法。切片列表按实际模数位宽从左到右尝试可用的算法，含下界、不含上界，空括号匹配任意位宽。CUDA NTT 要求完整梅森模数，支持 Edwards 和 Montgomery PARAM0。CUDA thread 支持最高 1024 bit 的 Edwards。OpenCL worker 的 cgbn 规则使用其原有 OpenCL 算法。
+Stage1 GPU 算法，不区分大小写。单值 1/cgbn、2/ntt 和 3/thread 显式指定算法。切片列表按实际模数位宽从左到右尝试可用的算法，含下界、不含上界，空括号匹配任意位宽。CUDA 和 OpenCL NTT 支持 Edwards 和 Montgomery PARAM0，使用完整梅森数算术，可承载合格的已知因子任务。CUDA thread 支持最高 1024 bit 的 Edwards。OpenCL worker 的 cgbn 规则使用其原有 OpenCL 算法。
 
 <a id="stage1_gpu_init_threads"></a>
 
@@ -527,7 +527,7 @@ ntt_max_batch = 512
 
 类型 `int` · 范围 `[1,512]` · Worker 覆盖 `[worker.N] ntt_max_batch` · 级别 `高级`。
 
-CUDA Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际容量还受显存预算限制。
+Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际容量还受显存预算限制。
 
 ### ntt_max_batch_pm1
 
@@ -547,7 +547,7 @@ ntt_memory_mib = 0
 
 类型 `int` · 范围 `[0,1048576]` · Worker 覆盖 `[worker.N] ntt_memory_mib` · 级别 `高级`。
 
-Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%；显式预算也受空闲显存限制。
+Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%，或 OpenCL 报告的全局内存的一半。正值进一步限制该预算。
 
 ### ntt_naf_gpu_min_bits
 
@@ -619,7 +619,7 @@ ntt_type_pm1 = 1
 
 类型 `int` · 范围 `0|1|12|71|74` · Worker 覆盖 `[worker.N] ntt_type_pm1` · 级别 `高级`。
 
-CUDA P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用内建的 PRPLL FFT3161 与带数值保护的 FFT323161 计划。
+CUDA 和 OpenCL 的 P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用原生 PRPLL FFT3161 与带数值保护的 FFT323161 计划。
 
 ### ntt_warp_tail
 

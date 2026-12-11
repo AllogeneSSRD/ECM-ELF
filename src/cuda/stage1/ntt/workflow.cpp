@@ -1,5 +1,6 @@
 #include "workflow.h"
-#include "batch_timing.h"
+#include "common/stage1/ntt/batch_timing.h"
+#include "common/stage1/ntt/snapshot.h"
 #include "crt_edwards.h"
 #include "ecm/stage1/edwards_crt_sizes.h"
 #include "ecm/stage1/progress.h"
@@ -35,7 +36,10 @@ namespace ecm_cuda_stage1 {
 namespace {
 using namespace ecm_stage1;
 using Clock = std::chrono::steady_clock;
-using ActiveLanes = std::bitset<stage1_ntt_max_curves>;
+using ecm_stage1::ntt::ActiveLanes;
+using ecm_stage1::ntt::Snapshot;
+using ecm_stage1::ntt::read_snapshot;
+using ecm_stage1::ntt::encode_snapshot;
 
 double milliseconds_since(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -76,83 +80,6 @@ void log_ntt_execution(const ExecutionOptions& opt, size_t modulus_bits, size_t 
         details << " target_bits=" << target_bits << " carrier_exponent=" << modulus_bits;
     details << ecm_mersenne_ntt::ntt_uses_suffix(plan);
     log_execution_details(opt, "ntt", details.str());
-}
-
-struct Snapshot {
-    unsigned count = 0;
-    unsigned cursor = 0;
-    unsigned naf_window = 0;
-    ActiveLanes lanes;
-    std::vector<uint32_t> points;
-};
-
-constexpr std::string_view single_mask_snapshot = "ECMNTTS1";
-constexpr std::string_view multi_mask_snapshot = "ECMNTTS2";
-constexpr std::string_view edwards_naf_snapshot = "ECMNTTE1";
-
-bool read_snapshot(std::string_view bytes, unsigned p, unsigned curves, bool edwards, Snapshot& out) {
-    using ecm_stage1_binary::Reader;
-    Reader reader(bytes);
-    const unsigned mask_words = (curves + 31) / 32;
-    if (reader.left() < single_mask_snapshot.size() + (2 + mask_words) * 4)
-        return false;
-    const auto magic = reader.take(single_mask_snapshot.size());
-    Snapshot decoded;
-    decoded.count = reader.u32();
-    if (magic == edwards_naf_snapshot) {
-        if (!edwards || reader.left() < (2 + mask_words) * 4)
-            return false;
-        decoded.naf_window = reader.u32();
-        if (decoded.naf_window < 2 || decoded.naf_window > 12)
-            return false;
-    } else if (magic != (curves <= 32 ? single_mask_snapshot : multi_mask_snapshot)) {
-        return false;
-    }
-    decoded.cursor = reader.u32();
-    for (unsigned word = 0; word < mask_words; ++word) {
-        const auto mask = reader.u32();
-        const unsigned base = 32 * word;
-        const unsigned width = std::min(32u, curves - base);
-        if (width < 32 && (mask >> width)) return false;
-        for (unsigned bit = 0; bit < width; ++bit)
-            decoded.lanes[base + bit] = (mask >> bit) & 1u;
-    }
-    if (decoded.cursor > decoded.count || decoded.lanes.none())
-        return false;
-    const unsigned words = (p + 31) / 32;
-    const size_t size = size_t(decoded.naf_window ? 3 : 4) * words * decoded.lanes.count();
-    if (reader.left() != size * sizeof(uint32_t))
-        return false;
-    decoded.points.resize(size);
-    for (auto& word : decoded.points) word = reader.u32();
-    const unsigned top = p % 32 ? (1u << (p % 32)) - 1 : UINT32_MAX;
-    for (size_t i = 0; i < decoded.points.size(); i += words) {
-        const auto hi = decoded.points.begin() + i + words - 1;
-        if (*hi > top || (*hi == top && std::all_of(decoded.points.begin() + i, hi,
-                                                    [](auto v) { return v == UINT32_MAX; })))
-            return false;
-    }
-    out = std::move(decoded);
-    return true;
-}
-
-std::string encode_snapshot(unsigned count, unsigned cursor, unsigned curves, const ActiveLanes& lanes,
-                            unsigned naf_window, const std::vector<uint32_t>& points) {
-    using ecm_stage1_binary::u32;
-    std::string payload(naf_window ? edwards_naf_snapshot :
-                        curves <= 32 ? single_mask_snapshot : multi_mask_snapshot);
-    payload.reserve(payload.size() + (2 + (curves + 31) / 32 + points.size()) * 4);
-    u32(payload, count);
-    if (naf_window) u32(payload, naf_window);
-    u32(payload, cursor);
-    for (unsigned base = 0; base < curves; base += 32) {
-        uint32_t mask = 0;
-        for (unsigned bit = 0; bit < std::min(32u, curves - base); ++bit)
-            if (lanes[base + bit]) mask |= uint32_t(1) << bit;
-        u32(payload, mask);
-    }
-    for (auto word : points) u32(payload, word);
-    return payload;
 }
 
 // Edwards saves already use the Montgomery x coordinate (1+y)/(1-y).

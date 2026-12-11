@@ -110,7 +110,14 @@ struct Weights {
 // The PRP's verified-check interval for a block size (200, 400, 500 or 1000), without errors; throws for any other block size
 u32 baseCheckStep(u32 blockSize);
 
+#ifdef ECM_PRPLL_OPENCL
+namespace ecm_opencl::ntt { struct NativePrpll; }
+#endif
+
 class Gpu {
+#ifdef ECM_PRPLL_OPENCL
+  friend struct ecm_opencl::ntt::NativePrpll;
+#endif
   friend class Stage2Run;   // P-1 stage 2 (Stage2.cpp) drives the transform kernels directly
   friend class Pm1Prp;      // P-1 stage 1 inside the PRP test (Pm1Prp)
 
@@ -353,6 +360,7 @@ private:
   void doCarry(Buffer<double>& in, Buffer<Word>& wordBuf);
 
   void mul(Buffer<Word>& ioA, Buffer<double>& inB, Buffer<double>& tmp1, bool mul3 = false);
+  void mul(Buffer<Word>& out, Buffer<Word>& inA, Buffer<double>& inB, Buffer<double>& tmp1, bool mul3);
 
   void modMul(Buffer<Word>& ioA, Buffer<Word>& inB, bool mul3 = false);
   void modMul(Buffer<Word>& ioA, Buffer<Word>& inB, enum LEAD_TYPE leadInB, bool mul3 = false);

@@ -45,6 +45,12 @@ struct Stage1NttOptions {
     unsigned batch_target_percent = 95;
     unsigned naf_gpu_min_bits = 0;
     std::vector<NttCurveInitRule> curve_init_rules;
+    struct OpenClLayout {
+        unsigned work_group;
+        bool split_multiply, radix4, fused_pack, fused_carry, fused_product = true;
+    };
+    std::optional<OpenClLayout> opencl_layout;
+    bool opencl_pm1_auto = false;
 
     bool automatic() const { return convolution == NttConvolution::Automatic; }
     bool weighted() const { return convolution == NttConvolution::Weighted; }

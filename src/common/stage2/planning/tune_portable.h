@@ -1229,7 +1229,8 @@ struct Profile {
         while(std::getline(in,line)) {
             if(first && line.compare(0,3,"\xef\xbb\xbf")==0)line.erase(0,3);first=false;
             const auto trimmed=stage1_cost::trim(line);
-            if(!rows && (is_cpu_tune_section(trimmed) || has_tune_header(trimmed,gwnum_fft_section))) {
+            if(!rows && (is_cpu_tune_section(trimmed) || has_tune_header(trimmed,gwnum_fft_section) ||
+                         has_tune_header(trimmed,opencl_stage1_section))) {
                 finish();
                 table=nullptr;
                 cpu_table=true;

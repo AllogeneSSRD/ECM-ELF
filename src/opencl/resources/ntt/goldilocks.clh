@@ -6,7 +6,7 @@
 #define ECM_NTT_SPLIT_MUL 0
 #endif
 
-inline ulong ecm_gl_reduce(ulong lo, ulong hi) {
+static inline ulong ecm_gl_reduce(ulong lo, ulong hi) {
     const ulong minus = lo - (hi >> 32);
     const ulong a = minus - (minus > lo ? ECM_GL_EPSILON : (ulong)0);
     const ulong low = hi & ECM_GL_EPSILON;
@@ -15,14 +15,14 @@ inline ulong ecm_gl_reduce(ulong lo, ulong hi) {
     const ulong value = sum + (sum < a ? ECM_GL_EPSILON : (ulong)0);
     return value >= ECM_GL_Q ? value - ECM_GL_Q : value;
 }
-inline ulong ecm_gl_add(ulong a, ulong b) {
+static inline ulong ecm_gl_add(ulong a, ulong b) {
     const ulong sum = a + b;
     return sum < a || sum >= ECM_GL_Q ? sum - ECM_GL_Q : sum;
 }
-inline ulong ecm_gl_sub(ulong a, ulong b) {
+static inline ulong ecm_gl_sub(ulong a, ulong b) {
     return a >= b ? a - b : a + (ECM_GL_Q - b);
 }
-inline ulong ecm_gl_product_hi(ulong a, ulong b) {
+static inline ulong ecm_gl_product_hi(ulong a, ulong b) {
 #if ECM_NTT_SPLIT_MUL
     const ulong a0 = (uint)a, a1 = a >> 32;
     const ulong b0 = (uint)b, b1 = b >> 32;
@@ -33,6 +33,49 @@ inline ulong ecm_gl_product_hi(ulong a, ulong b) {
     return mul_hi(a,b);
 #endif
 }
-inline ulong ecm_gl_mul(ulong a, ulong b) {
+static inline ulong ecm_gl_mul(ulong a, ulong b) {
     return ecm_gl_reduce(a*b, ecm_gl_product_hi(a,b));
 }
+
+#ifdef ECM_NTT_P
+static inline uint ecm_crt_add(uint a, uint b, uint p) {
+    const uint sum = a+b;
+    return sum < a || sum >= p ? sum-p : sum;
+}
+static inline uint ecm_crt_sub(uint a, uint b, uint p) {
+    return a-b+(a<b?p:0u);
+}
+static inline uint ecm_crt_mul(uint a, uint b, uint p, uint inverse) {
+    const ulong product = (ulong)a*b;
+    return ecm_crt_sub((uint)(product >> 32),mul_hi((uint)product*inverse,p),p);
+}
+static inline ulong ecm_field_pair(uint a, uint b) {
+    return (ulong)a | ((ulong)b << 32);
+}
+static inline ulong ecm_field_add(ulong a, ulong b) {
+    return ecm_field_pair(ecm_crt_add((uint)a,(uint)b,ECM_NTT_P),
+                          ecm_crt_add((uint)(a>>32),(uint)(b>>32),ECM_NTT_Q));
+}
+static inline ulong ecm_field_sub(ulong a, ulong b) {
+    return ecm_field_pair(ecm_crt_sub((uint)a,(uint)b,ECM_NTT_P),
+                          ecm_crt_sub((uint)(a>>32),(uint)(b>>32),ECM_NTT_Q));
+}
+static inline ulong ecm_field_mul(ulong a, ulong b) {
+    return ecm_field_pair(ecm_crt_mul((uint)a,(uint)b,ECM_NTT_P,ECM_NTT_PINV),
+                          ecm_crt_mul((uint)(a>>32),(uint)(b>>32),ECM_NTT_Q,ECM_NTT_QINV));
+}
+static inline ulong ecm_field_digit(ulong a) {
+    return ecm_field_pair(a < ECM_NTT_P ? a : a-ECM_NTT_P, a < ECM_NTT_Q ? a : a-ECM_NTT_Q);
+}
+static inline ulong ecm_field_integer(ulong a) {
+    const uint lo = (uint)a, hi = (uint)(a >> 32);
+    return lo+(ulong)ECM_NTT_P*ecm_crt_mul(ecm_crt_sub(hi,lo,ECM_NTT_Q),
+                                           ECM_NTT_CRT_INV,ECM_NTT_Q,ECM_NTT_QINV);
+}
+#else
+#define ecm_field_add ecm_gl_add
+#define ecm_field_sub ecm_gl_sub
+#define ecm_field_mul ecm_gl_mul
+static inline ulong ecm_field_digit(ulong a) { return a; }
+static inline ulong ecm_field_integer(ulong a) { return a; }
+#endif

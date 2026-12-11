@@ -1,0 +1,72 @@
+// The same one-digit-per-lane representation drives a complete xDBLADD
+// slice. A24 and X(P) remain in the frequency domain across the slice.
+
+#if ECM_POINT_BITS <= 544
+// A triple coefficient is bounded by 4*32^2*(2^17-1)^3. Adding one
+// quadratic at 2*32*(2^17-1)^2 still stays below the Goldilocks prime.
+static inline uint point_mont_cubic(ulong frequency, uint lane, uint width, uint mask,
+    ulong inverse_weight, __global const ulong *roots) {
+    const ulong value=ecm_gl_mul(point_warp_inverse(frequency,lane,roots),inverse_weight);
+    uint sum=(uint)value&mask;
+    #pragma unroll
+    for (uint step=1; step<=63/(ECM_POINT_BITS/32); ++step) {
+        const uint source=(lane+32-step)&31;
+        const uint shift=point_start(lane)+(lane<step ? ECM_POINT_BITS : 0)-point_start(source);
+        const ulong word=point_shuffle_word(value,source);
+        sum+=shift<64 ? (uint)(word>>(shift&63))&mask : 0;
+    }
+    return point_warp_carry(sum,lane,width,mask);
+}
+#endif
+
+__kernel __attribute__((reqd_work_group_size(32,1,1)))
+void ecm_montgomery_warp(__global ulong *state, ulong bank, ulong batch,
+    __global const ulong *scalar, uint first, uint count,
+    __global const ulong *weights, __global const ulong *inverse_weights,
+    __global const ulong *outer, __global const ulong *low, __global const ulong *high,
+    uint low_bits, ulong low_count, ulong high_count, ulong scale, uint binary_count) {
+    const ulong plane=batch*POINT_LIMBS;
+    state+=get_group_id(0)*POINT_LIMBS;
+    __global ulong *coords=state+bank*plane;
+    const uint lane=get_local_id(0), width=point_width(lane), mask=point_mask(lane);
+    const ulong weight=weights[lane], inverse_weight=ecm_gl_mul(inverse_weights[lane],scale);
+    uint x0=point_extract(coords,lane), z0=point_extract(coords+plane,lane);
+    uint x1=point_extract(coords+2*plane,lane), z1=point_extract(coords+3*plane,lane);
+    const ulong a24=WARP_FORWARD(point_extract(state+4*plane,lane));
+    const ulong difference_x=WARP_FORWARD(point_extract(state+5*plane,lane));
+
+    for (uint column=first; column-first<count; ++column) {
+        const uint bit=binary_count-column-1, second=(scalar[bit/64]>>(bit&63))&1u;
+        const uint x=second ? x1 : x0, z=second ? z1 : z0;
+        const uint other_x=second ? x0 : x1, other_z=second ? z0 : z1;
+        const ulong a=WARP_FORWARD(WARP_ADD(x,z)), b=WARP_FORWARD(WARP_SUB(x,z));
+        const ulong c=WARP_FORWARD(WARP_ADD(other_x,other_z));
+        const ulong d=WARP_FORWARD(WARP_SUB(other_x,other_z));
+        const uint aa=WARP_COLLECT(ecm_gl_mul(a,a)), bb=WARP_COLLECT(ecm_gl_mul(b,b));
+        const uint da=WARP_COLLECT(ecm_gl_mul(d,a)), cb=WARP_COLLECT(ecm_gl_mul(c,b));
+        const ulong e=WARP_FORWARD(WARP_SUB(aa,bb));
+        const ulong sum=WARP_FORWARD(WARP_ADD(da,cb)), diff=WARP_FORWARD(WARP_SUB(da,cb));
+        const ulong bb_frequency=WARP_FORWARD(bb);
+        const uint xd=WARP_COLLECT(ecm_gl_mul(WARP_FORWARD(aa),bb_frequency));
+        const uint xa=WARP_COLLECT(ecm_gl_mul(sum,sum));
+#if ECM_POINT_BITS <= 544
+        const ulong dbl_factor=ecm_gl_add(bb_frequency,ecm_gl_mul(a24,e));
+        const ulong add_factor=ecm_gl_mul(difference_x,ecm_gl_mul(diff,diff));
+        const uint zd=point_mont_cubic(ecm_gl_mul(e,dbl_factor),lane,width,mask,inverse_weight,low);
+        const uint za=point_mont_cubic(add_factor,lane,width,mask,inverse_weight,low);
+#else
+        const uint scaled_e=WARP_COLLECT(ecm_gl_mul(a24,e));
+        const uint zd=WARP_COLLECT(ecm_gl_mul(e,WARP_FORWARD(WARP_ADD(bb,scaled_e))));
+        const uint diff_squared=WARP_COLLECT(ecm_gl_mul(diff,diff));
+        const uint za=WARP_COLLECT(ecm_gl_mul(difference_x,WARP_FORWARD(diff_squared)));
+#endif
+        x0=second ? xa : xd;
+        z0=second ? za : zd;
+        x1=second ? xd : xa;
+        z1=second ? zd : za;
+    }
+    point_warp_store(coords,x0,lane,mask);
+    point_warp_store(coords+plane,z0,lane,mask);
+    point_warp_store(coords+2*plane,x1,lane,mask);
+    point_warp_store(coords+3*plane,z1,lane,mask);
+}

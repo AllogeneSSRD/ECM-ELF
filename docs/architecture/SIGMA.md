@@ -30,7 +30,7 @@
 | Montgomery PARAM2 CUDA | 每批抽一次起点，连续递增。 | 2 … 2³²−C |
 | Montgomery PARAM3 CUDA、OpenCL | 每批抽一次起点，连续递增。 | 1 … 2³²−C |
 
-`random_sigma` 对 GPU Montgomery 的连续分配无影响。PARAM0 连续分配的末条可超过抽样器上界。CUDA NTT 拆批在 Edwards 默认模式下沿用同一个任务种子和全局曲线索引。启用尾批补齐时，新增曲线沿用该任务的规则。 [CPU Montgomery](../../src/cpu/stage1/montgomery/workflow.cpp#L293) · [CUDA Montgomery](../../src/cuda/stage1/montgomery/workflow.cpp#L102) · [CUDA PRAC](../../src/cuda/stage1/montgomery/prac/runtime.cu#L139) · [OpenCL Montgomery](../../src/opencl/stage1/montgomery/workflow.cpp#L104) · [NTT 单批](../../src/cuda/stage1/ntt/workflow.cpp#L499) · [NTT 拆批](../../src/cuda/stage1/ntt/batches.cpp#L181)
+`random_sigma` 对 GPU Montgomery 的连续分配无影响。PARAM0 连续分配的末条可超过抽样器上界。CUDA NTT 拆批在 Edwards 默认模式下沿用同一个任务种子和全局曲线索引。启用尾批补齐时，新增曲线沿用该任务的规则。 [CPU Montgomery](../../src/cpu/stage1/montgomery/workflow.cpp#L293) · [CUDA Montgomery](../../src/cuda/stage1/montgomery/workflow.cpp#L102) · [CUDA PRAC](../../src/cuda/stage1/montgomery/prac/runtime.cu#L139) · [OpenCL Montgomery](../../src/opencl/stage1/montgomery/workflow.cpp#L104) · [NTT 单批](../../src/cuda/stage1/ntt/workflow.cpp#L499) · [NTT 拆批](../../src/common/stage1/ntt/batches.cpp#L181)
 
 ## 采种与生成
 

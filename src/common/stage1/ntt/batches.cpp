@@ -1,19 +1,25 @@
 #include "batches.h"
 #include "batch_timing.h"
-#include "prefetch.h"
-#include "tune.h"
+#if ECM_HAS_CUDA_STAGE1
+#include "cuda/stage1/ntt/prefetch.h"
+#include "cuda/stage1/ntt/tune.h"
+#elif ECM_HAS_OPENCL_STAGE1_NTT
+#include "opencl/stage1/ntt/tune.h"
+#include "opencl/stage1/ntt/workflow.h"
+#endif
 #include "common/curve/edwards.h"
 #include "ecm/stage1/ntt_target.h"
-#include "../../../common/stage1/edwards/memory.h"
-#include "../../../common/stage1/sigma.h"
+#include "../edwards/memory.h"
+#include "../sigma.h"
 #include "../../../io/stage1_binary.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "ecm/platform/logging.h"
 #include <algorithm>
 #include <chrono>
 #include <iterator>
+#include <optional>
 
-namespace ecm_cuda_stage1 {
+namespace ecm_stage1 {
 namespace {
 using namespace ecm_stage1;
 using namespace ecm_stage1_binary;
@@ -228,9 +234,14 @@ ecm_stage1::ComputationResult run_ntt_batches(
         publish_batch(state.completed, offset >= request.curves && !state.curves);
     state.completed.curves.reserve(request.curves);
     std::string scratch((mpz_sizeinbase(request.modulus, 2) + 7) / 8, '\0');
-    CurvePrefetch prefetch;
-    BatchPlanCache plan_cache;
+#if ECM_HAS_CUDA_STAGE1
+    ecm_cuda_stage1::CurvePrefetch prefetch;
+    ecm_cuda_stage1::BatchPlanCache plan_cache;
     plan_cache.preferred_batch = state.preferred;
+#else
+    std::optional<ecm_opencl::ntt::Runtime> runtime;
+    auto execution_plan = request.options;
+#endif
     const auto& ntt = request.options.execution.ntt;
     bool batch_selected = state.preferred && state.preferred <= ntt.max_batch;
     while (offset < request.curves || state.curves) {
@@ -238,10 +249,24 @@ ecm_stage1::ComputationResult run_ntt_batches(
             failure.stop();
             return failure;
         }
+#if ECM_HAS_OPENCL_STAGE1_NTT
+        if (!runtime) {
+            runtime.emplace(ecm_opencl_stage1::ntt_runtime_options(request.options));
+            if (execution_plan.execution.selection.curve == CurveModel::Edwards)
+                execution_plan.execution.naf_w = ecm_opencl_stage1::select_ntt_window(*runtime, request.options,
+                    bits, request.curves - std::min(offset, request.curves), request.b1);
+        }
+#endif
         if (!state.curves) {
             const unsigned left = request.curves - offset;
             if (!batch_selected) {
+#if ECM_HAS_CUDA_STAGE1
                 const auto preferred = ecm_mersenne_ntt::select_production_batch(request, left);
+#else
+                const Stage1Request configured{request.modulus, request.b1, request.b2, request.curves,
+                    request.save_file, request.append_save, request.expression, execution_plan};
+                const auto preferred = ecm_opencl_stage1::select_ntt_batch(*runtime, configured, left);
+#endif
                 if (ecm_stage1_stop_requested()) {
                     failure.stop();
                     return failure;
@@ -257,12 +282,18 @@ ecm_stage1::ComputationResult run_ntt_batches(
                 rounded <= UINT32_MAX && sigma_batch_fits(state.first, uint32_t(rounded), 1, sigma_limit) &&
                 batch_host_bytes(uint32_t(rounded), bits) <= budget)
                 state.curves = state.preferred;
+#if ECM_HAS_CUDA_STAGE1
             plan_cache.preferred_batch = state.preferred;
+#endif
             save_progress("reserve");
         }
         ecm_ts_fprintf(stdout, "stage1_ntt_batch: offset=%u total=%u curves=%u capacity=%u resumed=%u\n",
                        offset, request.curves, state.curves, state.curves, unsigned(resumed));
+#if ECM_HAS_CUDA_STAGE1
         auto options = request.options;
+#else
+        auto options = execution_plan;
+#endif
         // Finish a reserved checkpoint batch at its saved width, even after a cap reduction.
         if (resumed) options.execution.ntt.max_batch = std::max(options.execution.ntt.max_batch, state.curves);
         options.identity.sigma_fixed = !state.random;
@@ -271,6 +302,7 @@ ecm_stage1::ComputationResult run_ntt_batches(
         const Stage1Request batch{request.modulus, request.b1, request.b2, state.curves, request.save_file,
                                   request.append_save, request.expression, options};
         ExecutionOptions execution(options);
+#if ECM_HAS_CUDA_STAGE1
         plan_cache.reused = false;
         execution.ntt_plan_cache = &plan_cache;
         if (options.execution.selection.curve == CurveModel::Edwards) {
@@ -283,6 +315,9 @@ ecm_stage1::ComputationResult run_ntt_batches(
                     prefetch.next.push_back(state.sigma(uint32_t(next) + i));
             }
         }
+#else
+        execution.opencl_ntt_runtime = &*runtime;
+#endif
         Context child;
         std::vector<uint64_t> sigmas(state.curves);
         for (uint32_t i = 0; i < state.curves; ++i) sigmas[i] = state.sigma(offset + i);
@@ -295,14 +330,18 @@ ecm_stage1::ComputationResult run_ntt_batches(
         child.close(false);
         const bool restored_batch = resumed;
         resumed = false;
+#if ECM_HAS_CUDA_STAGE1
         if (result.retry_smaller_ntt_batch && plan_cache.reused && !restored_batch && state.native.empty()) {
             plan_cache = {};
             ecm_ts_fprintf(stdout, "stage1_ntt_batch_retry: offset=%u curves=%u reason=cached_plan\n",
                            offset,state.curves);
             continue;
         }
+#endif
         if (result.retry_smaller_ntt_batch && !restored_batch && state.native.empty() && state.curves > 1) {
+#if ECM_HAS_CUDA_STAGE1
             plan_cache = {};
+#endif
             batch_selected = true;
             const auto left = request.curves - offset;
             state.curves = state.curves > left ? left : state.curves / 2;
@@ -344,4 +383,4 @@ ecm_stage1::ComputationResult run_ntt_batches(
         state.completed.legacy_code = ECM_NO_FACTOR_FOUND;
     return std::move(state.completed);
 }
-} // namespace ecm_cuda_stage1
+} // namespace ecm_stage1

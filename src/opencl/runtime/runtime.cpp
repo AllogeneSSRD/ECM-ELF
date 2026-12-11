@@ -361,6 +361,10 @@ static std::string ecm_stage1_kernel_root() {
     return "src/opencl/resources/";
 }
 
+std::string stage1_resource_root() {
+    return exclusive_stage1_root.empty() ? ecm_stage1_kernel_root() : exclusive_stage1_root.u8string();
+}
+
 static std::string load_kernel_at_roots(const char *rel_path) {
     if (rel_path == nullptr || *rel_path == '\0') {
         return std::string();

@@ -19,7 +19,7 @@ def read(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
 def sources():
     # Conservative repository closure also detects added/deleted source files.
-    roots=['src','include','config','tools/build/internal','tools/gen','CMakeLists.txt',
+    roots=['src','include','config','tools/build/internal','tools/gen','third_party/prpll','CMakeLists.txt',
         'tools/build/internal/build_legacy_opencl.ps1','tools/packaging/opencl_release_payload.py',
         'tools/packaging/gmp_payload.py','tools/packaging/cuda_inspection_cache.py','tools/packaging/diagnostics_runtime.py']
     names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*roots],cwd=ROOT).decode('utf-8').split('\0')
@@ -30,7 +30,7 @@ def compiler_inputs(build):
     # NMake/MSVC writes one UTF-8 header path per line, including SDK headers.
     # Freeze the actual native dependency files and their corresponding objects.
     paths=set()
-    for depfile in (build/'CMakeFiles').rglob('*.obj.d'):
+    for depfile in build.rglob('*.obj.d'):
         obj=depfile.with_suffix('')
         if not obj.is_file():raise ValueError(f'OpenCL object missing: {obj}')
         paths.update((depfile.resolve(),obj.resolve()))

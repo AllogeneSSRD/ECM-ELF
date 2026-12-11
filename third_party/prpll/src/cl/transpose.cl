@@ -62,7 +62,7 @@ void transposeWords(bool toSeq, local Word2 *lds, global const Word2 *restrict i
   for (i32 i = 0; i < 64; ++i) {
     out[OUT_POS(toSeq, i)] = lds[me * 64 + i];
   }
-  if (toSeq) { addSum(sum, (local ulong *) lds, sumOut); }
+  if (toSeq && sumOut) { addSum(sum, (local ulong *) lds, sumOut); }
 }
 
 // from transposed to sequential.
@@ -105,7 +105,7 @@ void transposeWords(bool toSeq, local Word *lds, global const Word2 *restrict in
   for (i32 i = 0; i < 64; ++i) {
     out[OUT_POS(toSeq, i)].y = lds[me * 64 + i];
   }
-  if (toSeq) { addSum(sum, (local ulong *) lds, sumOut); }
+  if (toSeq && sumOut) { addSum(sum, (local ulong *) lds, sumOut); }
 }
 
 // from transposed to sequential.
@@ -113,6 +113,13 @@ KERNEL(64) transposeOut(P(Word2) out, CP(Word2) in, global ulong *sumOut) {
   local Word lds[4096];
   transposeWords(true, lds, in, out, sumOut);
 }
+
+#if ECM_PRPLL_STAGE1_DECODE
+KERNEL(64) transposeOutStage1(P(Word2) out, CP(Word2) in) {
+  local Word lds[4096];
+  transposeWords(true, lds, in, out, 0);
+}
+#endif
 
 // from sequential to transposed.
 KERNEL(64) transposeIn(P(Word2) out, CP(Word2) in) {

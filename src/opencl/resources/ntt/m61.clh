@@ -1,0 +1,97 @@
+#define ECM_M61 ((1ul<<61)-1)
+
+static inline ulong ecm_m61_reduce(ulong a) {
+    const ulong x=(a&ECM_M61)+(a>>61);
+    return x>=ECM_M61 ? x-ECM_M61 : x;
+}
+static inline ulong ecm_m61_mul(ulong a, ulong b) {
+    const ulong lo=a*b, hi=ecm_gl_product_hi(a,b);
+    return ecm_m61_reduce((lo&ECM_M61)+(lo>>61)+(hi<<3));
+}
+static inline ulong ecm_m61_add(ulong a, ulong b) {
+    const ulong x=a+b;
+    return x>=ECM_M61 ? x-ECM_M61 : x;
+}
+static inline ulong ecm_m61_sub(ulong a, ulong b) {
+    return a-b+(a<b ? ECM_M61 : 0);
+}
+static inline ulong2 ecm_m61_pair_add(ulong2 a, ulong2 b) {
+    return (ulong2)(ecm_m61_add(a.x,b.x),ecm_m61_add(a.y,b.y));
+}
+static inline ulong2 ecm_m61_pair_sub(ulong2 a, ulong2 b) {
+    return (ulong2)(ecm_m61_sub(a.x,b.x),ecm_m61_sub(a.y,b.y));
+}
+static inline ulong2 ecm_m61_pair_mul(ulong2 a, ulong2 b) {
+    const ulong ac=ecm_m61_mul(a.x,b.x), bd=ecm_m61_mul(a.y,b.y);
+    const ulong cross=ecm_m61_mul(ecm_m61_add(a.x,a.y),ecm_m61_add(b.x,b.y));
+    return (ulong2)(ecm_m61_sub(ac,bd),ecm_m61_sub(ecm_m61_sub(cross,ac),bd));
+}
+static inline ulong2 ecm_m61_pair_square(ulong2 a) {
+    return (ulong2)(ecm_m61_mul(ecm_m61_add(a.x,a.y),ecm_m61_sub(a.x,a.y)),ecm_m61_mul(ecm_m61_add(a.x,a.x),a.y));
+}
+
+static inline ulong2 ecm_m61_root(__global const ulong2 *roots, uint index, uint inverse) {
+    const ulong2 r=roots[index];
+    return (ulong2)(r.x,inverse && r.y ? ECM_M61-r.y : r.y);
+}
+static inline void ecm_m61_butterfly(ulong2 *a, ulong2 *b, ulong2 w, uint j, uint inverse) {
+    const ulong2 x=*a, y=inverse && j ? ecm_m61_pair_mul(*b,w) : *b;
+    const ulong2 difference=ecm_m61_pair_sub(x,y);
+    *a=ecm_m61_pair_add(x,y);
+    *b=!inverse && j ? ecm_m61_pair_mul(difference,w) : difference;
+}
+
+__kernel void ecm_m61_global(__global ulong2 *values, __global const ulong2 *roots,
+                             uint width, uint span, uint inverse) {
+    const uint tid=get_global_id(0);
+    if (tid>=width/2) return;
+    const uint j=tid&(span-1);
+    const ulong i=get_global_id(1)*(ulong)width+2*(tid-j)+j;
+    const ulong2 w=ecm_m61_root(roots,j*(width/(2*span)),inverse);
+    ulong2 a=values[i], b=values[i+span];
+    ecm_m61_butterfly(&a,&b,w,j,inverse);
+    values[i]=a; values[i+span]=b;
+}
+
+__kernel void ecm_m61_tile(__global ulong2 *values, __global const ulong2 *roots,
+                           uint width, uint tile, uint inverse, __local ulong2 *local_values) {
+    const uint lane=get_local_id(0), lanes=get_local_size(0);
+    const ulong start=get_group_id(1)*(ulong)width+get_group_id(0)*tile;
+    for (uint i=lane;i<tile;i+=lanes) local_values[i]=values[start+i];
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint span=inverse?1u:tile/2; span && span<tile; span=inverse?span*2:span/2) {
+        for (uint tid=lane;tid<tile/2;tid+=lanes) {
+            const uint j=tid&(span-1), i=2*(tid-j)+j;
+            const ulong2 w=ecm_m61_root(roots,j*(width/(2*span)),inverse);
+            ulong2 a=local_values[i], b=local_values[i+span];
+            ecm_m61_butterfly(&a,&b,w,j,inverse);
+            local_values[i]=a; local_values[i+span]=b;
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    for (uint i=lane;i<tile;i+=lanes) values[start+i]=local_values[i];
+}
+
+__kernel void ecm_m61_product(__global ulong2 *left, __global const ulong2 *right,
+                              uint width, uint square) {
+    const uint j=get_global_id(0);
+    if (j>=width) return;
+    const ulong at=get_global_id(1)*((ulong)ECM_MERSENNE_RADIX*width)+j;
+#if ECM_MERSENNE_RADIX == 3
+    // The PFA planes are coefficients of Z^3-1 over the quadratic field.
+    const ulong2 a=left[at], b=left[at+width], c=left[at+2*width];
+    const ulong2 x=right[at], y=right[at+width], z=right[at+2*width];
+    const ulong2 ax=square ? ecm_m61_pair_square(a) : ecm_m61_pair_mul(a,x);
+    const ulong2 by=square ? ecm_m61_pair_square(b) : ecm_m61_pair_mul(b,y);
+    const ulong2 cz=square ? ecm_m61_pair_square(c) : ecm_m61_pair_mul(c,z);
+    const ulong2 ab=ecm_m61_pair_add(a,b), bc=ecm_m61_pair_add(b,c), ac=ecm_m61_pair_add(a,c);
+    const ulong2 xy=square ? ecm_m61_pair_square(ab) : ecm_m61_pair_mul(ab,ecm_m61_pair_add(x,y));
+    const ulong2 yz=square ? ecm_m61_pair_square(bc) : ecm_m61_pair_mul(bc,ecm_m61_pair_add(y,z));
+    const ulong2 xz=square ? ecm_m61_pair_square(ac) : ecm_m61_pair_mul(ac,ecm_m61_pair_add(x,z));
+    left[at]=ecm_m61_pair_add(ax,ecm_m61_pair_sub(ecm_m61_pair_sub(yz,by),cz));
+    left[at+width]=ecm_m61_pair_add(cz,ecm_m61_pair_sub(ecm_m61_pair_sub(xy,ax),by));
+    left[at+2*width]=ecm_m61_pair_add(by,ecm_m61_pair_sub(ecm_m61_pair_sub(xz,ax),cz));
+#else
+    left[at]=square ? ecm_m61_pair_square(left[at]) : ecm_m61_pair_mul(left[at],right[at]);
+#endif
+}

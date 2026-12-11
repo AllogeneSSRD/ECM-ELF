@@ -1,4 +1,17 @@
-# CUDA Stage1 NTT 调优
+# Stage1 NTT 调优
+
+## OpenCL Stage1
+
+```powershell
+.\ecm.exe stage1 --gpu-backend opencl --param e -d 0 -tune "ntt,type=1:20,exp=5003,naf=6,batch=1-4,time=0.25,repeat=1:3" 128
+.\ecm.exe stage1 --gpu-backend opencl -d 0 -tune "pm1,exp=400381,batch=1-4,time=0.25,repeat=1:3" 500
+```
+
+OpenCL 调优使用生产的设备端模乘和曲线迭代。ECM 按 B1 采样标量列，使用覆盖该位宽的非零输入。P−1 按生产的位组测量，批量中的各任务使用独立队列。每组从主机提交计时至设备完成，计时前完成初始化、上传和 JIT 编译。候选包括变换类型、长度、tile、工作组、radix-4、Goldilocks 乘法、打包与进位、宽乘积成组提交、常驻点内核、Edwards 倍点融合和 radix-5 布局。PRPLL 比较合法的 FFT 配方。类型 71 的单曲线 Edwards 还比较规范坐标、原生字常驻和可用的四路频域倍点，`--ntt-diagnostics` 中的 `ntt_point_prpll` 和 `ntt_prpll_quad` 分别标记生产分派。 [测量及候选生成](../../src/opencl/stage1/ntt/tune.cpp)
+
+`[shared] tune_file` 保存 `[opencl.stage1]`，记录设备驱动和内核身份、精确指数、B1、执行链、窗口、批量及计划。生产按这些条件和当前内存预算复用记录，`--ntt-diagnostics` 可查看命中的计划。没有缓存时，ECM 可在生产启动前测量合法算术类型。设 `[stage2] tune_runtime_enabled = false` 保留只读复用。P−1 缺少适用样本时逐条运行。OpenCL 的数据可与同一文件中的 CUDA 和 CPU 调优共存。 [持久化及生产选型](../../src/opencl/stage1/ntt/tune.cpp)
+
+## CUDA Stage1
 
 ## 配置入口
 

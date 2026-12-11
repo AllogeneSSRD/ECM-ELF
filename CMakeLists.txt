@@ -15,7 +15,7 @@ add_custom_target(ecm_config_check ALL
     COMMENT "Checking generated ECM configuration")
 
 # Stage1's banner, results and tune identity share the public version.
-set_property(SOURCE src/main.cpp src/io/results.cpp src/cuda/stage1/ntt/tune.cpp
+set_property(SOURCE src/main.cpp src/io/results.cpp src/cuda/stage1/ntt/tune.cpp src/opencl/stage1/ntt/tune.cpp
     APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/ecm/platform/program_version.h")
 
 # MSVC Debug CRT (MDd) has an incompatibility with GMP's custom allocator
@@ -181,6 +181,20 @@ foreach(_source include/ecm/io/results.h src/io/json.h
                 src/common/stage1/edwards/memory.h src/cuda/stage1/edwards/memory.h
                 src/cpu/stage1/edwards/ecm_edwards_cpu.h src/cpu/stage1/edwards/simd_edwards.h
                 src/opencl/stage1/montgomery/workflow.cpp
+                src/common/stage1/ntt/batches.cpp src/common/stage1/ntt/snapshot.h
+                src/opencl/stage1/ntt/workflow.cpp src/opencl/stage1/ntt/point.cpp
+                src/opencl/stage1/ntt/point_prpll.cpp src/opencl/stage1/ntt/point_prpll.h
+                src/opencl/resources/ntt/point_prpll.cl
+                src/opencl/stage1/ntt/point_tile.cpp src/opencl/resources/ntt/point_tile.cl
+                src/opencl/resources/ntt/point_tile_mont.clh src/opencl/resources/ntt/point_warp.clh
+                src/opencl/resources/ntt/point_warp_mont.clh src/opencl/resources/ntt/point.cl
+                src/opencl/stage1/ntt/tune.cpp src/opencl/stage1/ntt/pm1.cpp
+                src/opencl/ntt/runtime.cpp src/opencl/ntt/mersenne.cpp src/opencl/ntt/prpll.cpp
+                src/opencl/ntt/prpll_vendor.h src/opencl/ntt/prpll_vendor.inc
+                third_party/prpll/src/Gpu.cpp third_party/prpll/src/cl/edwardstail.cl
+                src/opencl/resources/ntt/transform.cl src/opencl/resources/ntt/mersenne.cl
+                src/opencl/resources/ntt/goldilocks.clh src/opencl/resources/ntt/m61.clh
+                src/opencl/resources/ntt/prpll_stage1.cl
                 src/xdna/arithmetic/montgomery.h src/xdna/stage1/montgomery/param3_512.cc
                 src/xdna/stage1/montgomery/param3_512.py src/xdna/stage1/montgomery/worker.py
                 src/xdna/stage1/montgomery/workflow.h
@@ -207,6 +221,15 @@ function(ecm_stage1_identity_sidecar target)
 endfunction()
 
 set(_ecm_opencl_stage1_sources
+    src/cuda/stage1/pm1_workflow.cpp
+    src/io/pm1_saves.cpp
+    src/common/stage1/ntt/batches.cpp
+    src/opencl/stage1/ntt/pm1.cpp
+    src/opencl/stage1/ntt/point.cpp
+    src/opencl/stage1/ntt/point_prpll.cpp
+    src/opencl/stage1/ntt/point_tile.cpp
+    src/opencl/stage1/ntt/tune.cpp
+    src/opencl/stage1/ntt/workflow.cpp
     src/opencl/stage1/edwards/workflow.cpp
     src/opencl/stage1/montgomery/workflow.cpp
     src/opencl/stage1/montgomery/engine.cpp
@@ -217,6 +240,25 @@ set(_ecm_opencl_stage1_sources
     src/opencl/arithmetic/path_registry.cpp
     src/opencl/diagnostics/selftest.cpp
 )
+if(NOT ECM_STAGE1_DLL_PILOT OR ECM_BUILD_OPENCL_STAGE1_MODULE)
+    include(tools/build/internal/opencl_stage2_ops.cmake)
+    set(ECM_BUILD_OPENCL_PRPLL ON)
+    target_sources(ecm_opencl_ntt PRIVATE src/opencl/ntt/prpll.cpp)
+    target_compile_definitions(ecm_opencl_ntt PRIVATE ECM_OPENCL_PRPLL=1)
+    target_compile_features(ecm_opencl_ntt PRIVATE cxx_std_20)
+    target_include_directories(ecm_opencl_ntt PRIVATE third_party/prpll/src)
+    target_link_libraries(ecm_opencl_ntt PRIVATE ecm_opencl_prpll)
+    ecm_track_nmake_host_dependencies(ecm_opencl_ntt)
+    if(ECM_BUILD_TOOLS)
+        add_executable(opencl_prpll_probe EXCLUDE_FROM_ALL tools/test/opencl_prpll_probe.cpp)
+        target_link_libraries(opencl_prpll_probe ecm_opencl_ntt)
+        ecm_target_link_gmp(opencl_prpll_probe)
+    endif()
+endif()
+function(ecm_link_opencl_stage1_ntt target)
+    target_compile_definitions(${target} PRIVATE ECM_HAS_OPENCL_STAGE1_NTT=1 CL_TARGET_OPENCL_VERSION=120)
+    target_link_libraries(${target} ecm_opencl_ntt)
+endfunction()
 add_executable(ecm ${ECM_STAGE1_COMMON_SOURCES})
 if(WIN32)
     add_custom_target(ecm_xdna_stage1_payload
@@ -243,6 +285,7 @@ if(ECM_STAGE1_DLL_PILOT)
 else()
     target_sources(ecm PRIVATE ${_ecm_opencl_stage1_sources})
     target_link_libraries(ecm OpenCL::OpenCL OpenSSL::Crypto OpenSSL::SSL cgbn_opencl)
+    ecm_link_opencl_stage1_ntt(ecm)
 endif()
 ecm_stage1_identity_sidecar(ecm)
 ecm_track_nmake_host_dependencies(ecm)
@@ -295,6 +338,7 @@ if(ECM_BUILD_OPENCL_STAGE1_MODULE)
     target_compile_options(cgbn_opencl PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     ecm_track_nmake_host_dependencies(cgbn_opencl)
     target_link_libraries(ecm_opencl_module cgbn_opencl OpenCL::OpenCL ecm_opencl_stage2_ops)
+    ecm_link_opencl_stage1_ntt(ecm_opencl_module)
     add_library(ecm_stage1_dll_wrong_abi SHARED EXCLUDE_FROM_ALL tools/test/stage1_dll_wrong_abi.cpp)
     target_include_directories(ecm_stage1_dll_wrong_abi PRIVATE include)
     target_compile_options(ecm_stage1_dll_wrong_abi PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
@@ -367,6 +411,8 @@ set(ECM_CUDA_ARCHITECTURES "80" CACHE STRING
 
 if(ECM_ENABLE_CUDA OR ECM_BUILD_CUDA_STAGE1_MODULE)
     enable_language(CUDA)
+elseif(ECM_BUILD_OPENCL_PRPLL)
+    add_subdirectory(third_party/prpll)
 endif()
 
 if(ECM_ENABLE_CUDA)

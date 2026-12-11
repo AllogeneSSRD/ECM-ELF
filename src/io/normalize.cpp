@@ -35,6 +35,9 @@
 #include "cuda/stage1/montgomery/api.h"
 #else
 #include "opencl/stage1/edwards/workflow.h"
+#if ECM_HAS_OPENCL_STAGE1_NTT
+#include "opencl/ntt/mersenne.h"
+#endif
 #endif
 namespace ecm_stage1_app {
 
@@ -683,9 +686,13 @@ bool stage1_selection_error(const ecm_stage1::Selection& selection, std::string&
         return true;
     }
     if (selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Ntt) {
-        if (!ECM_HAS_CUDA_STAGE1 || selection.target != ecm_stage1::ExecutionTarget::Gpu ||
+#if !ECM_HAS_CUDA_STAGE1 && !ECM_HAS_OPENCL_STAGE1_NTT && !defined(ECM_STAGE1_DLL_PILOT)
+        error = "Stage1 NTT was not built for this worker";
+        return true;
+#endif
+        if (selection.target != ecm_stage1::ExecutionTarget::Gpu ||
             (selection.curve == ecm_stage1::CurveModel::Montgomery && selection.gpu_param != 0)) {
-            error = "Stage1 NTT requires CUDA GPU Edwards or Montgomery param0";
+            error = "Stage1 NTT requires GPU Edwards or Montgomery param0";
             return true;
         }
     }
@@ -748,6 +755,7 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
     }
 #if !ECM_HAS_CUDA_STAGE1
     if (opt.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu &&
+        opt.execution.selection.gpu_algorithm != ecm_stage1::GpuAlgorithm::Ntt &&
         opt.execution.selection.curve == ecm_stage1::CurveModel::Edwards && modulus &&
         mpz_sizeinbase(modulus, 2) > ecm_opencl_stage1::edwards_max_bits) {
         error = "OpenCL Edwards Stage1 supports up to 1024-bit moduli";
@@ -763,7 +771,7 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
             return true;
         }
         if (crt_type && opt.execution.selection.curve != ecm_stage1::CurveModel::Edwards) {
-            error = "Stage1 CRT NTT requires CUDA Edwards NAF";
+            error = "Stage1 CRT NTT requires Edwards NAF";
             return true;
         }
         if (prpll && opt.execution.selection.curve != ecm_stage1::CurveModel::Edwards) {
@@ -846,24 +854,49 @@ static const char* cuda_cgbn_policy_error(const ecm_stage1::Selection& selection
 }
 #endif
 
+#if ECM_HAS_OPENCL_STAGE1_NTT
+static bool supports_opencl_goldilocks_stage1(unsigned exponent, const ecm_stage1::Stage1NttOptions& ntt) {
+    ecm_opencl::ntt::MersenneOptions options;
+    options.exponent = exponent;
+    options.length = ntt.length;
+    options.digit_bits = ntt.bpw;
+    options.tight_weighted_bound = ntt.tight_weighted_bound;
+    for (const auto type : {0u, 1u}) {
+        options.type = type;
+        try {
+            (void)ecm_opencl::ntt::mersenne_shape(options);
+            return true;
+        } catch (const std::invalid_argument&) {
+            continue;
+        }
+    }
+    return false;
+}
+#endif
+
 static bool validate_stage1_task(NormalizedStage1Task& task, std::string& error) {
     using namespace ecm_stage1;
     auto& selection = task.options.execution.selection;
-#if ECM_HAS_CUDA_STAGE1
+#if ECM_HAS_CUDA_STAGE1 || ECM_HAS_OPENCL_STAGE1_NTT
     auto& ntt = task.options.execution.ntt;
     const auto convolution = ntt.convolution;
 #endif
     const auto validate = [&] {
-#if ECM_HAS_CUDA_STAGE1
+#if ECM_HAS_CUDA_STAGE1 || ECM_HAS_OPENCL_STAGE1_NTT
         ntt.convolution = convolution;
         if (selection.target == ExecutionTarget::Gpu && selection.gpu_algorithm == GpuAlgorithm::Ntt &&
             selection.curve == CurveModel::Edwards && ntt.automatic()) {
             const auto& identity = task.options.identity;
             const auto bits = mpz_sizeinbase(task.modulus, 2);
             const auto p = identity.handoff_factors.empty() ? bits : identity.handoff_n;
+#if ECM_HAS_CUDA_STAGE1
+            const auto supports = ecm_mersenne_ntt::stage1_ntt_supports_edwards;
+#else
+            const auto supports = supports_opencl_goldilocks_stage1;
+#endif
             if (p <= pm1_ntt_max_exponent && prpll_3161_width_supported(unsigned(p), ntt.length, ntt.bpw) &&
                 (p > stage1_ntt_max_exponent || ntt.length > stage1_ntt_max_length ||
-                 ((ntt.length || ntt.bpw) && !ecm_mersenne_ntt::stage1_ntt_supports_edwards(unsigned(p), ntt))))
+                 ((ntt.length || ntt.bpw) && !supports(unsigned(p), ntt))))
                 ntt.convolution = NttConvolution::Prpll3161;
         }
 #endif
@@ -871,7 +904,7 @@ static bool validate_stage1_task(NormalizedStage1Task& task, std::string& error)
                !stage1_task_error(task.options, task.curves, error, task.modulus);
     };
     bool use_policy = selection.target == ExecutionTarget::Gpu && !selection.gpu_algorithm_rules.empty();
-#if ECM_HAS_CUDA_STAGE1
+#if ECM_HAS_CUDA_STAGE1 || ECM_HAS_OPENCL_STAGE1_NTT
     if (use_policy) {
         if (const auto saved = stage1_checkpoint_gpu_algorithm(task.request())) {
             selection.gpu_algorithm = *saved;
