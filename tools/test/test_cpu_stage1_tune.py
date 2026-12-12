@@ -39,7 +39,7 @@ def main():
 
     def rows():
         data = tomllib.loads(profile.read_text())
-        assert data["other"]["x"] == 42 and data["cpu_stage1"]["format"] == 2
+        assert data["other"]["x"] == 42 and data["cpu_stage1"]["format"] == 3
         matrix = data["cpu_stage1"]["matrix"]
         return [dict(zip(matrix[0], row, strict=True)) for row in matrix[1:]]
 
@@ -117,7 +117,7 @@ exponent_cache_dir="off"
     fingerprint = winner["loop_build"].encode()
     profile.write_bytes(before.replace(fingerprint, b"other-arithmetic"))
     assert production("stale_build")[:2] == (False, 10)
-    profile.write_bytes(before.replace(b"[cpu_stage1]\nformat = 2", b"[cpu_stage1]\nformat = 9"))
+    profile.write_bytes(before.replace(b"[cpu_stage1]\nformat = 3", b"[cpu_stage1]\nformat = 9"))
     invalid = profile.read_bytes()
     assert invalid != before
     run(root, "unsupported", spec, False)
@@ -133,8 +133,44 @@ exponent_cache_dir="off"
                       json.dumps(header[:26]) + ",\n" + json.dumps(first[:26]) + ",\n]\n")
     run(root, "migrate", "cpu_stage1,naf=8,iter=256,repeat=1", extra=["--tune-file", legacy])
     migrated = tomllib.loads(legacy.read_text())["cpu_stage1"]
-    assert migrated["format"] == 2 and len(migrated["matrix"]) == 3
+    assert migrated["format"] == 3 and len(migrated["matrix"]) == 3
     assert any(row[0] == "0.90.0" and row[26] == "sync" for row in migrated["matrix"])
+
+    # V2 predates segmented sampling. Keep it as a separate contiguous observation.
+    sampled = root / "segments.toml"
+    sampled.write_text("[cpu_stage1]\nformat = 2\nmatrix = [\n" +
+                       json.dumps(header[:42]) + ",\n" + json.dumps(first[:42]) + ",\n]\n")
+    for segments in (1, 5):
+        run(root, "sample_" + str(segments),
+            f"cpu_stage1,exp=12511,curve=e:m0,b1=2000,naf=8,warmup=73,iter=1027,segments={segments},repeat=1",
+            extra=["--tune-file", sampled])
+    table = tomllib.loads(sampled.read_text())["cpu_stage1"]
+    assert table["format"] == 3 and len(table["matrix"]) == 6
+    samples = [dict(zip(table["matrix"][0], r, strict=True)) for r in table["matrix"][1:]]
+    assert next(r for r in samples if r["version"] == "0.90.0")["segments"] == 1
+    # Independently construct the MSB-first schedules and the uneven segment boundaries.
+    k = math.lcm(*range(1, 2001))
+    naf = []
+    s = k * 48
+    while s:
+        digit = ((s + 128) % 256 - 128) if s & 1 else 0
+        naf.append(int(digit != 0))
+        s = (s - digit) // 2
+    for r in samples:
+        if r["b1"] != 2000:
+            continue
+        digits = naf[::-1] if r["curve"] == "e" else list(map(int, bin(k)[3:]))
+        assert r["total_iters"] == len(digits) and r["iterations"] == 1027
+        n = r["segments"]
+        tail = digits[73:]
+        weight = 0
+        for j in range(n):
+            gap = j * (len(tail) - 1027) // max(1, n - 1)
+            start = math.ceil(j * 1027 / n)
+            end = math.ceil((j + 1) * 1027 / n)
+            weight += sum(tail[start + gap:end + gap])
+        assert weight == r["nonzero"], r
+    print("PASS V2 migration, disjoint Edwards and ladder spans and digit counts", flush=True)
 
     # Short scalars force each timed stream to cross at least one boundary.
     extra = ["--tune-file", root / "refine.toml"]
@@ -164,7 +200,8 @@ exponent_cache_dir="off"
             assert r["fft_per_s"] > 0 and r["pass1"] > 0 and r["fft_ms"] == 10
     assert {r["curve"] for r in refined if r["fft_impl"]} == {"e", "m0"}
     for j, bad in enumerate(("mode=steady,iter=100", "time=1", "iter=2048:128", "fft=bad",
-                             "keep=1", "mode=steady,time=0", "fft_ms=10")):
+                             "keep=1", "mode=steady,time=0", "fft_ms=10", "segments=0", "segments=65",
+                             "mode=steady,segments=2", "iter=3,segments=4")):
         run(root, "bad_sweep" + str(j), "cpu_stage1," + bad, False)
         assert profile.read_bytes() == before
     print("PASS V1 migration, interleaving, steady streams, refinement and FFT layouts", flush=True)
@@ -191,7 +228,7 @@ exponent_cache_dir="off"
                     row["pass1"] += 1
                 cells.append([row[k] for k in matrix[0]])
             fixture = root / (model + "_" + case + ".toml")
-            fixture.write_text("[cpu_stage1]\nformat = 2\nmatrix = [\n" +
+            fixture.write_text("[cpu_stage1]\nformat = 3\nmatrix = [\n" +
                                "".join(json.dumps(row) + ",\n" for row in cells) + "]\n")
             name = model + "_" + case
             profile = fixture

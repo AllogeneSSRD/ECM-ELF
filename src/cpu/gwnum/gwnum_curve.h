@@ -27,6 +27,20 @@ struct GwnumLoopProbe {
     using Clock = std::chrono::steady_clock;
     size_t warmup = 0, iterations = 0;
     unsigned duration_ms = 0; // zero selects a fixed number of iterations
+    unsigned segments = 1;
+
+    // A fixed-size sample may splice disjoint scalar ranges. Spread the
+    // skipped columns uniformly between ranges, including both endpoints.
+    // The returned run never crosses a gap. Positions exclude ladder's MSB.
+    struct Span { size_t offset, count; };
+    Span span(size_t total, size_t offset, size_t count) const {
+        if (segments == 1 || offset < warmup) return {offset, count};
+        const size_t pos = offset - warmup;
+        const size_t part = pos * segments / iterations;
+        const size_t end = ((part + 1) * iterations + segments - 1) / segments;
+        const size_t gap = (total - warmup - iterations) * part / (segments - 1);
+        return {offset + gap, std::min(count, end - pos)};
+    }
     ecm_gw_fft_layout layout{};
     std::function<void()> synchronize;
     Clock::time_point begin{}, end{};

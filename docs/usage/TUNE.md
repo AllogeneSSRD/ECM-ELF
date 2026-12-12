@@ -29,6 +29,7 @@ Windows x64 使用同一构建的 `ecm.exe` 和 `gwnum.dll`。独立调优不消
 | `threads` | 1 | 每线程一条曲线，先选不同物理核。限单个 Windows 处理器组 |
 | `warmup` | 256 | 每条曲线先跑的列数或位数 |
 | `mode=sync`、`iter` | 4096 次 | 每线程做相同工作量，最多测到标量末尾。适合比较点公式 |
+| `segments` | 1 | 同步模式采样段数，1～64。总工作量仍由 `iter` 指定，不能超过实测迭代数 |
 | `mode=steady`、`time` | 1 秒 | 每线程独立计算到目标时长，每块最多 256 次。适合比较异构核和 SMT |
 | `repeat`、`keep` | 3、2 | 每项的重复次数、精测保留的前 K 个组合 |
 | `fft`、`fft_ms` | `default`、100 毫秒 | `fft=all` 在原生长度枚举可用实现，并单独测每个实现的正逆变换 |
@@ -38,18 +39,19 @@ Windows x64 使用同一构建的 `ecm.exe` 和 `gwnum.dll`。独立调优不消
 ### 计时和结果
 
 - 同组候选逐轮交错，第二轮反向，下一对轮换起点。每次从 sigma 20260922 开始，线程依次加一。构点、建表和预热结束后同步起跑。只计数字读取、点运算、归约和算术检查。末点导出、GCD、校验、存盘和发布在计时外。
+- `segments=1` 读取紧随预热段的连续数字。`segments=4` 把实测量分为四段，在预热后的标量上均匀留出三段空隙，覆盖首尾。按原顺序在同一个累加点上执行选中数字。跳过的数字不参与运算，结果只用于计时。建议每段至少 1024 列，避免短段改变块级公式。
 - `steady` 到标量末尾后在当前点上循环读取数字，ladder 每遍跳过最高位。它测的是计算线程连续有工作的吞吐。实际队列另有领任务、初始化、检查点和发布开销。
 - `fft=all` 先逐线程与默认计划核对前 256 次迭代的末点，短标量用全部迭代。独立 FFT 计时和点乘计时交替前后顺序。多线程 FFT 用同一 CPU 池并发处理独立系数，点乘则逐线程绑核。两者的吞吐单位不同，只比较同组排名。
 - `cpu_stage1_sample` 是逐次样本。`cpu_stage1_best` 按 `iter_per_s / total_iters` 排名，估算只算主循环时每秒能处理的曲线数。内存不足的组合打印 `cpu_stage1_skip`。构点、算术或校验失败时该组不入表。
 
-`[shared] tune_file` 或 `--tune-file` 指定输出。`[cpu_stage1].matrix` 可读 v1，写回 v2。同键重测覆盖旧值，保留其他表。`[cpu_gwnum_fft]` 独立维护。
+`[shared] tune_file` 或 `--tune-file` 指定输出。`[cpu_stage1].matrix` 可读 v1、v2，写回 v3。旧记录的 `segments` 视为 1。不同采样段数分别保存。同键重测覆盖旧值，保留其他表。`[cpu_gwnum_fft]` 独立维护。
 
 | 字段 | 如何读 |
 |---|---|
 | `version, library, loop_build, cpu, logical_cpus` | 软件版本、库和点乘指纹、CPU 型号与特性、实际逻辑 CPU 集合 |
 | `threads, p_threads, e_threads, p_smt, e_smt` | 总线程数、两类核心的线程数和额外同核线程数 |
 | `curve, reference_bits, length, b1, naf_window, entries` | 曲线、算术指数、实际 FFT 长度、B1、窗口和字典项数 |
-| `total_iters, warmup, iterations, nonzero` | 完整标量长度、预热量、同步模式每线程计时量及非零数。持续模式后两项为 0 |
+| `total_iters, warmup, segments, iterations, nonzero` | 完整标量长度、预热量、采样段数、同步模式每线程计时量及所有采样段的非零数。持续模式后两项为 0 |
 | `mode, time_ms, sum_iters, min_iters, max_iters` | 模式、目标时长、合计实测量、最慢和最快线程的完成量 |
 | `seconds, iter_per_s, us_per_iter` | 最早开始到最晚结束的秒数，合计实测量除以秒数，线程数 × 10⁶ 除以吞吐 |
 | `worker_us_per_iter` | 所有线程计算微秒之和除以合计实测量。与生产 `cpu_stage1_loop` 的 `us_per_iter` 对照 |
@@ -57,6 +59,16 @@ Windows x64 使用同一构建的 `ecm.exe` 和 `gwnum.dll`。独立调优不消
 | `fft_impl, fft_type, fft_arch, pass1, pass2, clm, fft_per_s, fft_ms` | 实现编号、类型、架构、两级长度、缓存行倍数、独立变换次数/秒及目标毫秒数。编号 0 表示不指定实现 |
 
 同步模式取用时中位数。持续模式保留吞吐最接近中位数的那次实际观测，避免拼接不同轮的计数与时间。推荐用奇数次重复。
+
+### 比较两个 CPU 构建
+
+用 [交错对照脚本](../../tools/bench/stage1/bench_cpu_stage1_pair.py) 分别启动两个构建，按 AB、BA 轮换顺序。需要 Python 3.11 或更高版本。每个程序旁保留配套的 `gwnum.dll`。输出目录须为新目录。
+
+```powershell
+python tools/bench/stage1/bench_cpu_stage1_pair.py --base .\baseline\ecm.exe --candidate .\build_local\cpu\bin\ecm.exe --pairs 7 --spec "exp=12511:32749,b1=1000000,threads=1:12,naf=10,mode=steady,time=0.4,warmup=512,repeat=1" --output data/experiments/cpu_stage1_pair
+```
+
+建议指定固定候选，避免两侧精测入围项不同。脚本检查 CPU 池、FFT 布局、工作量和采样条件，未配对时停止汇总。`inputs.json` 记录输入和程序指纹，`summary.json` 保留每对吞吐变化、中位数和绝对偏差中位数，后者以百分点计。每次原始日志和矩阵保留在独立子目录。
 
 ### 自动选型
 

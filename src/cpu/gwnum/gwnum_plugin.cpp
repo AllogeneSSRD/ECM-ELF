@@ -530,8 +530,23 @@ public:
                 if (!(slot = gwalloc(&gw))) return error.report("GWNUM Edwards prefix allocation failed");
         }
         table.resize(entries);
+        // One allocation for a medium native dictionary. The multiplier
+        // consumes dxy first, then x and y. Keep those spectra together.
+        // GWNUM owns both array and individual allocations until gwdone.
+        gwarray slots = nullptr;
+        if (exponent >= 10000 && exponent <= 65536 && entries >= prefix_block) {
+            const auto scramble = gw.scramble_arrays;
+            gw.scramble_arrays = 0;
+            slots = gwalloc_array(&gw, 3ull * entries);
+            gw.scramble_arrays = scramble;
+        }
         for (auto& q : table) {
-            q = {gwalloc(&gw), gwalloc(&gw), gwalloc(&gw)};
+            if (slots) {
+                q = {slots[1], slots[2], slots[0]};
+                slots += 3;
+            } else {
+                q = {gwalloc(&gw), gwalloc(&gw), gwalloc(&gw)};
+            }
             if (!q.x || !q.y || !q.dxy) return error.report("GWNUM Edwards dictionary allocation failed");
         }
         return true;

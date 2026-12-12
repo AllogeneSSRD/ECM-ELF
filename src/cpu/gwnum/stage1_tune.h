@@ -11,7 +11,7 @@ namespace ecm_cpu_loop {
 struct Grid {
     std::vector<unsigned> exponents{12511}, bounds{100000}, windows{8,9,10}, threads{1};
     std::vector<std::string> curves{"e"};
-    unsigned iterations = 4096, warmup = 256, repeats = 3, duration_ms = 0;
+    unsigned segments = 1, iterations = 4096, warmup = 256, repeats = 3, duration_ms = 0;
     unsigned fine_iters = 0, fine_ms = 0, fine_repeats = 0, keep = 2, fft_ms = 100;
     bool steady = false, layouts = false;
 };
@@ -44,6 +44,7 @@ inline Grid parse(const std::string& spec) {
         } else if (key == "exp") grid.exponents = numbers(64, 100000000);
         else if (key == "b1") grid.bounds = numbers(2, 2000000000);
         else if (key == "naf") grid.windows = numbers(3, 12);
+        else if (key == "segments" && parts.size() == 1) grid.segments = numbers(1, 64).front();
         else if (key == "threads") grid.threads = numbers(1, 64);
         else if (key == "mode" && parts.size() == 1 && (parts[0] == "sync" || parts[0] == "steady"))
             grid.steady = parts[0] == "steady";
@@ -72,6 +73,7 @@ inline Grid parse(const std::string& spec) {
     }
     if (keys.count("naf") && grid.curves == std::vector<std::string>{"m0"})
         throw std::runtime_error("Montgomery ladder has no NAF window");
+    if (grid.steady && keys.count("segments")) throw std::runtime_error("segments requires mode=sync");
     if (grid.steady && keys.count("iter")) throw std::runtime_error("steady mode uses time, not iter");
     if (!grid.steady && grid.duration_ms) throw std::runtime_error("time requires mode=steady");
     if (grid.steady && !grid.duration_ms) grid.duration_ms = 1000;
@@ -126,6 +128,7 @@ inline void measure(Row& row, const std::vector<unsigned>& cpus, mpz_srcptr n, c
             auto& probe = probes[i];
             probe.warmup = row.warmup;
             probe.iterations = row.iterations;
+            probe.segments = row.segments;
             probe.duration_ms = row.duration_ms;
             probe.layout = row.layout;
             probe.synchronize = [&]{ gate.wait(); };
@@ -309,15 +312,27 @@ inline std::vector<Row> tournament(const Grid& grid, const fs::path& path, const
         row.duration_ms = fine && grid.fine_ms ? grid.fine_ms : grid.duration_ms;
         row.iterations = row.duration_ms ? 0 :
             std::min(fine && grid.fine_iters ? grid.fine_iters : grid.iterations, row.total-row.warmup);
+        row.segments = grid.segments;
+        if (row.segments > 1 && row.segments > row.iterations)
+            throw std::runtime_error("segments exceeds available sample iterations");
+        GwnumLoopProbe sample;
+        sample.warmup = row.warmup;
+        sample.iterations = row.iterations;
+        sample.segments = row.segments;
         row.nonzero = 0;
-        for (size_t i=0; i<row.iterations; ++i)
-            row.nonzero += naf ? ((*naf)[row.total-1-row.warmup-i] != 0) : bits[1+row.warmup+i];
+        for (size_t i = 0; i < row.iterations;) {
+            const auto span = sample.span(row.total, row.warmup + i, row.iterations - i);
+            for (size_t j = span.offset; j < span.offset + span.count; ++j)
+                row.nonzero += naf ? ((*naf)[row.total-1-j] != 0) : bits[1+j];
+            i += span.count;
+        }
         trials.push_back({row, {}});
         if (!grid.layouts || fine) continue;
         // Compare the same deterministic prefix before timing any forced
         // implementation. Include every lane, even in a timed sweep.
         Row check = row;
         check.duration_ms = check.warmup = 0;
+        check.segments = 1;
         check.iterations = std::min(256u, row.total);
         std::vector<std::string> reference(row.threads);
         measure(check, cpus, n, target, naf.get(), bits, chunk, &reference);
@@ -360,7 +375,7 @@ inline std::vector<Row> tournament(const Grid& grid, const fs::path& path, const
                       << " naf_window=" << sample.window << " phase=" << sample.phase
                       << " mode=" << (sample.duration_ms ? "steady" : "sync") << " fft_impl=" << sample.layout.ordinal
                       << " repeat=" << rep+1 << " iterations=" << sample.iterations << " sum_iters=" << sample.sum_iters
-                      << " min_iters=" << sample.min_iters << " max_iters=" << sample.max_iters
+                      << " min_iters=" << sample.min_iters << " max_iters=" << sample.max_iters << " segments=" << sample.segments << " nonzero=" << sample.nonzero
                       << " seconds=" << numeric(sample.seconds) << " worker_us_per_iter=" << numeric(sample.worker_us)
                       << " iter_per_s=" << numeric(sample.rate()) << " fft_per_s=" << numeric(sample.fft_rate) << std::endl;
         }

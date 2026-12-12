@@ -386,9 +386,11 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
     std::array<int16_t, 4096> digits;
     LoopTimer timer(target, probe);
     while (done < naf.size()) {
-        const auto length = timer.begin(std::min({naf.size() - done, digits.size(), chunk ? size_t(chunk) : digits.size()}));
+        const auto limit = timer.begin(std::min({naf.size() - done, digits.size(), chunk ? size_t(chunk) : digits.size()}));
+        const auto [source, length] = probe ? probe->span(naf.size(), done, limit)
+                                            : GwnumLoopProbe::Span{done, limit};
         for (size_t i = 0; i < length; ++i)
-            digits[i] = static_cast<int16_t>(naf[naf.size() - 1 - done - i]);
+            digits[i] = static_cast<int16_t>(naf[naf.size() - 1 - source - i]);
         if (api->advance(plan, digits.data(), length, message, sizeof(message))) return fail();
         done += length;
         const bool sampled = timer.finish(length, plan, true);
@@ -487,8 +489,10 @@ int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_
         LoopTimer timer(target, probe);
         while (bit < nbits) {
             if (end > bit) {
-                const auto length = timer.begin(end - bit);
-                if (api->advance(context.get(), bits + bit, length, error, sizeof(error)))
+                const auto limit = timer.begin(end - bit);
+                const auto [source, length] = probe ? probe->span(nbits - 1, bit - 1, limit)
+                                                    : GwnumLoopProbe::Span{bit - 1, limit};
+                if (api->advance(context.get(), bits + 1 + source, length, error, sizeof(error)))
                     return fail(bit + length);
                 bit += length;
                 if (timer.finish(length, context.get(), false)) break;

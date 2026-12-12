@@ -45,9 +45,9 @@ inline constexpr const char* columns[] = {
     "threads", "p_threads", "e_threads", "p_smt", "e_smt", "naf_window", "entries", "total_iters", "warmup", "iterations", "nonzero",
     "repeats", "seconds", "iter_per_s", "us_per_iter", "worker_us_per_iter", "max_roundoff",
     "mode", "time_ms", "sum_iters", "min_iters", "max_iters", "mad_pct", "phase", "run",
-    "fft_impl", "fft_type", "fft_arch", "pass1", "pass2", "clm", "fft_per_s", "fft_ms"
+    "fft_impl", "fft_type", "fft_arch", "pass1", "pass2", "clm", "fft_per_s", "fft_ms", "segments"
 };
-inline constexpr size_t v1_columns = 26;
+inline constexpr size_t v1_columns = 26, v2_columns = 42;
 
 struct Row {
     std::string version, library, cpu, cpus, curve;
@@ -58,6 +58,7 @@ struct Row {
     unsigned duration_ms{}, min_iters{}, max_iters{}, fft_ms{};
     uint64_t sum_iters{}, run{};
     double mad{}, fft_rate{};
+    unsigned segments = 1;
     std::string phase = "scan";
     ecm_gw_fft_layout layout{};
 
@@ -67,7 +68,7 @@ struct Row {
     double score() const { return rate() / total; }
     auto key() const {
         return std::tie(version, library, build, cpu, cpus, curve, exponent, b1, threads, window, warmup, iterations,
-                        duration_ms, phase, layout.ordinal);
+                        duration_ms, phase, layout.ordinal, segments);
     }
     std::vector<std::string> cells() const {
         return {json::quote(version), json::quote(library), json::quote(build), json::quote(cpu), json::quote(cpus), json::quote(curve),
@@ -78,7 +79,7 @@ struct Row {
                 json::quote(duration_ms ? "steady" : "sync"), to_string(duration_ms), to_string(sum_iters),
                 to_string(min_iters), to_string(max_iters), numeric(mad), json::quote(phase), to_string(run),
                 to_string(layout.ordinal), to_string(layout.type), to_string(layout.arch), to_string(layout.pass1),
-                to_string(layout.pass2), to_string(layout.clm), numeric(fft_rate), to_string(fft_ms)};
+                to_string(layout.pass2), to_string(layout.clm), numeric(fft_rate), to_string(fft_ms), to_string(segments)};
     }
 };
 
@@ -111,6 +112,7 @@ inline Row decode(const json::Value& a) {
         r.run = fft::integer(cell('d'), INT64_MAX);
         r.layout = {r.length, u(), u(), u(), u(), u(), u()};
         r.fft_rate = fft::real(cell('d')); r.fft_ms = u();
+        if (a.items.size() > v2_columns) r.segments = u();
         if (mode != (r.duration_ms ? "steady" : "sync") || (r.phase != "scan" && r.phase != "fine") ||
             r.layout.ordinal > 256 || r.mad < 0 || r.fft_rate < 0 ||
             (r.layout.ordinal && (!r.fft_ms || !r.fft_rate || !r.layout.pass1)) ||
@@ -118,6 +120,7 @@ inline Row decode(const json::Value& a) {
             throw std::runtime_error("invalid cpu_stage1 sampling mode or layout");
     }
     if (!(r.curve == "e" ? r.window >= 3 && r.window <= 12 : r.curve == "m0" && !r.window) ||
+        !r.segments || r.segments > 64 || (r.segments > 1 && (r.duration_ms || r.segments > r.iterations)) ||
         !r.length || !r.exponent || !r.b1 || !r.threads || entries != r.entries() || !r.min_iters ||
         !r.sum_iters || uint64_t(r.min_iters)*r.threads > r.sum_iters || uint64_t(r.max_iters)*r.threads < r.sum_iters ||
         (r.duration_ms ? r.iterations != 0 || r.warmup >= r.total || r.seconds*1000.001 < r.duration_ms :
@@ -150,8 +153,9 @@ inline Profile parse_profile(const std::string& bytes) {
             p.begin = at;
             state = format;
         } else if (state != outside && !line.empty()) {
-            if (state == format && (line == "format = 1" || line == "format = 2")) {
+            if (state == format && (line == "format = 1" || line == "format = 2" || line == "format = 3")) {
                 if (line == "format = 1") width = v1_columns;
+                if (line == "format = 2") width = v2_columns;
                 state = matrix;
             }
             else if (state == matrix && line == "matrix = [") state = header;
@@ -190,7 +194,7 @@ inline void persist(const fs::path& path, const std::vector<Row>& measured) {
     for (auto name : columns) table[0].push_back(json::quote(name));
     for (const auto& row : p.rows) table.push_back(row.cells());
     std::ostringstream out;
-    out << cpu_stage1_section << "\nformat = 2\n";
+    out << cpu_stage1_section << "\nformat = 3\n";
     ecm_stage2::tune::write_aligned_matrix(out, table);
     if (p.begin == bytes.npos) bytes += (bytes.empty() ? "" : "\n\n") + out.str();
     else bytes.replace(p.begin, p.end - p.begin, out.str());
@@ -224,7 +228,7 @@ inline Decision select_plan(const std::string& path, unsigned exponent, uint64_t
         const auto build = loop_build();
         const auto p = parse_profile(*bytes);
         // Never mix separate invocations, phases, or measurement modes.
-        using Group = std::tuple<bool, bool, unsigned, unsigned, uint64_t>;
+        using Group = std::tuple<bool, bool, unsigned, unsigned, uint64_t, unsigned>;
         std::map<Group, std::vector<const Row*>> groups;
         for (const auto& r : p.rows) {
             if (r.curve != (stock ? "e" : "m0") || r.version != ecm_program::version || r.cpu != api->cpu ||
@@ -232,7 +236,7 @@ inline Decision select_plan(const std::string& path, unsigned exponent, uint64_t
                 r.threads != threads || r.cpus != pool || r.min_iters < 1024 || r.repeats < 3 || r.warmup < 64)
                 continue;
             groups[{r.phase == "fine", r.duration_ms != 0, r.duration_ms ? r.duration_ms : r.iterations,
-                    r.warmup, r.run}].push_back(&r);
+                    r.warmup, r.run, r.segments}].push_back(&r);
         }
         for (auto it = groups.rbegin(); it != groups.rend(); ++it) {
             const auto& group = it->second;
