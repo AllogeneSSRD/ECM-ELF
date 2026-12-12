@@ -337,7 +337,7 @@ bool validate_cli_mode(const ParsedCli& input, std::string& error) {
     if (!input.gwnum_tune.empty()) {
         if (!input.pos.empty() || input.show_gpu_info || input.show_kernels || input.has("--bits") ||
             input.has("-save") || input.has("-savea") || input.tune_exhaustive || input.tune_seconds) {
-            error = "-tune gwnum is a separate mode. Specify length and timing in the tune argument";
+            error = "CPU tuning is a separate mode. Specify workload and timing in the tune argument";
             return false;
         }
         return true;

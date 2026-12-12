@@ -71,6 +71,11 @@ protected:
     }
 
 public:
+    uint32_t loop_info(double* error) {
+        *error = gw_get_maxerr(&gw);
+        return gwfftlen(&gw);
+    }
+
     explicit Arithmetic(uint32_t width) : words(width) {
         // Stage1 uses CPU features, not GWNUM's clock-based time estimates.
         // Detect once before gwinit to avoid its all-core speed calibration.
@@ -829,4 +834,17 @@ extern "C" __declspec(dllexport) const ecm_gwnum_edwards_api* ecm_gwnum_edwards_
 
 extern "C" __declspec(dllexport) const ecm_gwnum_naf_api* ecm_gwnum_naf_get_api(uint32_t version) noexcept {
     return version == ECM_GWNUM_NAF_ABI_VERSION ? &naf_api : nullptr;
+}
+
+// Optional diagnostics for the worker that owns the live plan. Keep ABI 1
+// unchanged so older plugins can still run ordinary Stage1 tasks.
+extern "C" __declspec(dllexport) uint32_t ecm_gwnum_loop_info(
+    void* plan, int edwards, double* roundoff) noexcept {
+    if (!plan || !roundoff) return 0;
+    return edwards ? static_cast<EdwardsNaf*>(plan)->loop_info(roundoff)
+                   : static_cast<Ladder*>(plan)->loop_info(roundoff);
+}
+
+extern "C" __declspec(dllexport) const char* ecm_gwnum_loop_build() noexcept {
+    return ECM_GW_LOOP_BUILD;
 }

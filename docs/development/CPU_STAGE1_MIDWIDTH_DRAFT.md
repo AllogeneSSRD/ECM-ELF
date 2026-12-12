@@ -1,6 +1,6 @@
 # CPU Stage1 中等位宽优化（开发草稿）
 
-多核持续吞吐的后续工作见 [Stage1 V3 检查点草稿](STAGE1_CHECKPOINT_V3_DRAFT.md)。 桌面端 CPU GWNUM 使用浮点 FFT。整数 NTT 和独立 FFT 后端仍是研究方向。
+主循环计时和窗口选型见 [CPU Stage1 调优草稿](CPU_STAGE1_TUNE_DRAFT.md)。多核持续吞吐的后续工作见 [Stage1 V3 检查点草稿](STAGE1_CHECKPOINT_V3_DRAFT.md)。 桌面端 CPU GWNUM 使用浮点 FFT。整数 NTT 和独立 FFT 后端仍是研究方向。
 
 | 想了解什么 | 看哪里 |
 |---|---|

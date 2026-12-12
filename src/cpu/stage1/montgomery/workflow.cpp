@@ -785,6 +785,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
         for (auto& th : pool)
             th.get();
     }
+    if (use_gwnum) target.report_loop("m0", nthreads, 0);
     const double elapsed =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     progress.finish();

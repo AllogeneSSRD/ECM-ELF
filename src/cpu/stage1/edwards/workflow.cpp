@@ -11,6 +11,7 @@
 #include "io/stage1_records.h"
 #include "ecm_edwards_cpu.h"
 #include "../../gwnum/gwnum_curve.h"
+#include "../../gwnum/stage1_profile.h"
 #include "simd_edwards.h"
 #include "../../../common/stage1/edwards/memory.h"
 #include "../../../common/stage1/edwards/initialize.h"
@@ -319,9 +320,7 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
         }
 
         // FFT blocks amortize the binary conversions at progress boundaries.
-        const size_t minimum_chunk = engine && mpz_sizeinbase(N, 2) <= 65536 ? 1024 : 64;
-        const uint32_t chunk_bits = static_cast<uint32_t>(
-            std::clamp<size_t>(mpz_sizeinbase(s, 2) / 512, minimum_chunk, 4096));
+        const auto chunk_bits = edwards_chunk_bits(mpz_sizeinbase(s, 2), mpz_sizeinbase(N, 2), engine != nullptr);
         preparation.get();
         rc = edwards_stage1_curve_progress(factor_out, Qx, Qz, N, sigma, s, chunk_bits,
                                            resume.bitnum > 0 ? &resume : nullptr,
@@ -895,7 +894,7 @@ static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool
     const uint64_t limb_bytes = (uint64_t(bits) + 63) / 64 * 8;
     // Include concurrent GMP dictionary construction and a retained FFT plan
     // with three spectra per entry, allowing for general-modulus dual plans.
-    if (gwnum) return 2 * mib + (256 + 48 * entries) * (limb_bytes + 256);
+    if (gwnum) return gwnum_worker_bytes(bits, entries);
     const uint64_t gmp = wide ? 128 * limb_bytes
         : entries * (7 * (ecm_cpu::gmp_fixed_width_bits / 8) + 3 * (sizeof(mpz_t) + 2 * limb_bytes));
     const uint64_t lane_bytes = ((uint64_t(bits) + 51) / 52) * 8 * sizeof(uint64_t);
@@ -1008,8 +1007,25 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         ecm_ts_fprintf(stderr, "ERROR: invalid GWNUM Edwards modulus\n");
         return result;
     }
-    const int requested_window = opt.execution.naf_w ? opt.execution.naf_w :
-                                 use_gwnum ? gwnum_auto_window(target.exponent, B1) : 12;
+    const uint32_t worker_count = use_simd ? (curves - 1) / IFMA_LANES + 1 : curves;
+    uint32_t threads = opt.execution.stage1_threads;
+    if (!threads) {
+        threads = edwards_default_threads(curves);
+        if (opt.execution.worker_cpu_count)
+            threads = (std::min)(threads, opt.execution.worker_cpu_count);
+    }
+    const uint32_t requested_workers = (std::min)(worker_count, threads);
+    int requested_window = opt.execution.naf_w ? opt.execution.naf_w :
+                           use_gwnum ? gwnum_auto_window(target.exponent, B1) : 12;
+#ifdef _WIN64
+    if (use_gwnum && !opt.execution.naf_w && std::isfinite(B1) && B1 >= 50000 && B1 <= UINT32_MAX) {
+        if (const auto tuned = ecm_cpu_loop::select_window(opt.execution.ntt.tune_file, target.exponent,
+                                                         uint64_t(B1), requested_workers, opt.execution.affinity_cpus)) {
+            requested_window = int(tuned);
+            ecm_ts_fprintf(stdout, "cpu_stage1_tune: matched naf_window=%u threads=%u\n", tuned, requested_workers);
+        }
+    }
+#endif
     const bool large_table = use_gwnum && !opt.execution.naf_w && requested_window > 6;
     if (requested_window < 3 || requested_window > 12) {
         ecm_ts_fprintf(stderr, "ERROR: CPU Edwards NAF window must be 0 or 3..12\n");
@@ -1050,14 +1066,6 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     }
     mpz_mul_ui(s, s, 48);
 
-    const uint32_t worker_count = use_simd ? (curves - 1) / IFMA_LANES + 1 : curves;
-    uint32_t threads = opt.execution.stage1_threads;
-    if (!threads) {
-        threads = edwards_default_threads(curves);
-        if (opt.execution.worker_cpu_count)
-            threads = (std::min)(threads, opt.execution.worker_cpu_count);
-    }
-    const uint32_t requested_workers = (std::min)(worker_count, threads);
     const size_t scalar_bits = mpz_sizeinbase(s, 2);
     if (needs_naf && scalar_bits >= std::numeric_limits<uint32_t>::max()) {
         ecm_ts_fprintf(stderr, "ERROR: CPU Edwards NAF scalar exceeds the supported checkpoint cursor range\n");
@@ -1338,6 +1346,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         aborted = stopped != 0;
     }
 
+    if (use_gwnum) target.report_loop("e", nthreads, window);
     if (!aborted)
         stage1_progress_set(curves, curves);
     progress.finish();

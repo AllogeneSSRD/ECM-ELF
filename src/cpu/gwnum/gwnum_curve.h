@@ -1,13 +1,40 @@
 #pragma once
 
 #include "../stage1/montgomery/ecm_mont_cpu.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <functional>
 #include "ecm/stage1/task.h"
 #include "../../common/stage1/edwards/initialize.h"
 #include "ecm/stage1/gwnum_abi.h"
 #include "../stage1/edwards/ecm_edwards_cpu.h"
 
-// Immutable arithmetic plan input shared by all workers of a CPU batch.
+// Production and tuning must budget identical dictionaries and use the same
+// block boundaries (notably for the alternate 3K Edwards formula).
+inline uint64_t gwnum_worker_bytes(size_t bits, uint64_t entries) {
+    const auto limb_bytes = (uint64_t(bits) + 63) / 64 * 8;
+    return (2ull << 20) + (256 + 48 * entries) * (limb_bytes + 256);
+}
+
+inline uint32_t edwards_chunk_bits(size_t scalar_bits, size_t bits, bool gwnum) {
+    return uint32_t(std::clamp<size_t>(scalar_bits / 512, gwnum && bits <= 65536 ? 1024 : 64, 4096));
+}
+
+// A tuning request is worker-local. A null request runs the full scalar.
+struct GwnumLoopProbe {
+    using Clock = std::chrono::steady_clock;
+    size_t warmup, iterations;
+    std::function<void()> synchronize;
+    Clock::time_point begin{}, end{};
+    uint32_t length = 0;
+    double roundoff = 0;
+};
+
+// Immutable arithmetic input and per-batch production counters.
 struct GwnumTarget {
+    mutable std::atomic<uint64_t> iterations{0}, nanoseconds{0};
+    void report_loop(const char* curve, unsigned threads, int window) const;
     unsigned exponent = 0;
     std::vector<uint32_t> modulus;
     GwnumTarget(mpz_srcptr n, const ecm_stage1::Stage1Identity& identity, bool enabled);
@@ -24,9 +51,11 @@ class GwnumEdwards final : public EdwardsNafEngine {
     const ecm_gwnum_naf_api* api = nullptr;
     void* plan = nullptr;
     unsigned entries = 0;
+    GwnumLoopProbe* probe;
 
 public:
-    GwnumEdwards(const GwnumTarget& input, mpz_srcptr n) : target(input), auxiliary(n, input.exponent) {}
+    GwnumEdwards(const GwnumTarget& input, mpz_srcptr n, GwnumLoopProbe* sample = nullptr)
+        : target(input), auxiliary(n, input.exponent), probe(sample) {}
     GwnumEdwards(const GwnumEdwards&) = delete;
     GwnumEdwards& operator=(const GwnumEdwards&) = delete;
     ~GwnumEdwards() override { if (plan) api->destroy(plan); }
@@ -45,4 +74,4 @@ int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_
                                    uint64_t sigma, const uint8_t* bits, size_t nbits,
                                    size_t start_bit, mont_ladder_state_t* st,
                                    mont_progress_fn cb, void* cb_ctx, size_t chunk_bits,
-                                   const GwnumTarget& target);
+                                   const GwnumTarget& target, GwnumLoopProbe* probe = nullptr);

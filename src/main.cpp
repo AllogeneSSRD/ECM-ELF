@@ -20,6 +20,7 @@
 #include "io/normalize.h"
 #include "platform/cpu_affinity.h"
 #include "cpu/gwnum/gwnum_fft_tune.h"
+#include "cpu/gwnum/stage1_tune.h"
 #include "sync/backup.h"
 #include "sync/p95.h"
 using ecm_stage1_app::get_exe_dir_local;
@@ -1497,16 +1498,32 @@ int main(int argc, char** argv) {
     if (!input.gwnum_tune.empty()) {
         EcmQueueConfig config;
         project_stage1_config(parsed, input.worker_index, config);
+        const bool loop_tune = input.gwnum_tune.rfind("cpu_stage1", 0) == 0;
+        if (loop_tune && input.has("--tune-file")) {
+            const auto out = std::filesystem::u8path(paths.cwd) / std::filesystem::u8path(input.tune_file);
+            if (ecm_config::lower(out.extension().string()) != ".toml") {
+                std::cerr << "--tune-file requires a .toml file\n";
+                return 1;
+            }
+            config.shared_tune_file = out.u8string();
+        }
+        if (loop_tune && input.has("--affinity")) {
+            config.shared_cpu_affinity.clear();
+            for (auto id : input.affinity_cpus)
+                config.shared_cpu_affinity += (config.shared_cpu_affinity.empty() ? "" : ",") + std::to_string(id);
+        }
         if (config.shared_tune_file.empty()) {
-            std::cerr << "GWNUM FFT tune requires shared.tune_file\n";
+            std::cerr << "CPU tune requires shared.tune_file\n";
             return 1;
         }
         const auto path = std::filesystem::u8path(paths.config_directory) / std::filesystem::u8path(config.shared_tune_file);
         try {
             for (const auto& input_path : {std::filesystem::u8path(ini), std::filesystem::u8path(argv[0]),
                                           std::filesystem::u8path(exe) / "gwnum.dll"})
-                if (ecm_io::same_file_resource(path,input_path)) throw std::runtime_error("GWNUM FFT tune path conflicts with an input file");
+                if (ecm_io::same_file_resource(path,input_path)) throw std::runtime_error("CPU tune path conflicts with an input file");
         } catch (const std::exception& failure) { std::cerr << failure.what() << '\n'; return 1; }
+        if (loop_tune)
+            return ecm_cpu_loop::run(input.gwnum_tune, path, config.shared_cpu_affinity);
         return ecm_gw_fft_tune::run(input.gwnum_tune, std::filesystem::u8path(exe), path, config.shared_cpu_affinity);
     }
     ecm_stage1_app::Stage1Settings settings;

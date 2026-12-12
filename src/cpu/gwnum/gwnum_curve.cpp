@@ -24,7 +24,9 @@
 
 namespace {
 
+using Info = uint32_t (*)(void*, int, double*);
 struct Plugin {
+    Info info = nullptr;
     HMODULE module = nullptr;
     const ecm_gwnum_api* api = nullptr;
     const ecm_gwnum_edwards_api* edwards = nullptr;
@@ -61,6 +63,7 @@ struct Plugin {
             return;
         }
         api = table;
+        info = reinterpret_cast<Info>(GetProcAddress(module, "ecm_gwnum_loop_info"));
         const auto get_edwards = reinterpret_cast<ecm_gwnum_edwards_get_api_fn>(
             GetProcAddress(module, ECM_GWNUM_EDWARDS_GET_API_SYMBOL));
         const auto* init = get_edwards ? get_edwards(ECM_GWNUM_EDWARDS_ABI_VERSION) : nullptr;
@@ -84,6 +87,45 @@ const Plugin& gwnum_plugin() {
     static const Plugin plugin;
     return plugin;
 }
+
+using Clock = GwnumLoopProbe::Clock;
+// Time groups of columns, never individual bits. For a tune sample both
+// barriers sit outside the measured interval, including failure cancellation.
+class LoopTimer {
+    const GwnumTarget& target;
+    GwnumLoopProbe* probe;
+    size_t advanced = 0;
+    Clock::time_point start;
+public:
+    LoopTimer(const GwnumTarget& t, GwnumLoopProbe* p) : target(t), probe(p) {}
+    size_t begin(size_t count) {
+        if (probe) {
+            if (advanced < probe->warmup) return std::min(count, probe->warmup - advanced);
+            if (advanced == probe->warmup) {
+                probe->synchronize();
+                probe->begin = Clock::now();
+            }
+            return std::min(count, probe->warmup + probe->iterations - advanced);
+        }
+        start = Clock::now();
+        return count;
+    }
+    bool finish(size_t count, void* plan, bool edwards) {
+        if (probe) {
+            advanced += count;
+            if (advanced < probe->warmup + probe->iterations) return false;
+            probe->end = Clock::now();
+            probe->synchronize();
+            if (auto info = gwnum_plugin().info)
+                probe->length = info(plan, edwards, &probe->roundoff);
+            return true;
+        }
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+        target.nanoseconds.fetch_add(ns, std::memory_order_relaxed);
+        target.iterations.fetch_add(count, std::memory_order_relaxed);
+        return false;
+    }
+};
 
 using Words = std::vector<uint32_t>;
 
@@ -179,6 +221,14 @@ bool GwnumInitialization::multiply_residues(mpz_ptr out, mpz_srcptr left, mpz_sr
 } // namespace ecm_edwards
 
 #ifndef ECM_GWNUM_EDWARDS_ONLY
+void GwnumTarget::report_loop(const char* curve, unsigned threads, int window) const {
+    const auto count = iterations.load(), ns = nanoseconds.load();
+    if (!count || !ns) return;
+    ecm_ts_fprintf(stdout, "cpu_stage1_loop: backend=gwnum curve=%s exponent=%u naf_window=%d threads=%u "
+                   "iterations=%llu worker_seconds=%.9f us_per_iter=%.6f\n",
+                   curve, exponent, window, threads, (unsigned long long)count, ns * 1e-9, ns * 1e-3 / count);
+}
+
 GwnumTarget::GwnumTarget(mpz_srcptr n, const ecm_stage1::Stage1Identity& identity, bool enabled) {
     if (!enabled) return;
     const auto bits = mpz_sizeinbase(n, 2);
@@ -315,17 +365,19 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
         }
     };
     std::array<int16_t, 4096> digits;
+    LoopTimer timer(target, probe);
     while (done < naf.size()) {
-        const auto length = std::min({naf.size() - done, digits.size(), chunk ? size_t(chunk) : digits.size()});
+        const auto length = timer.begin(std::min({naf.size() - done, digits.size(), chunk ? size_t(chunk) : digits.size()}));
         for (size_t i = 0; i < length; ++i)
             digits[i] = static_cast<int16_t>(naf[naf.size() - 1 - done - i]);
         if (api->advance(plan, digits.data(), length, message, sizeof(message))) return fail();
         done += length;
-        const bool last = done == naf.size();
+        const bool last = timer.finish(length, plan, true) || done == naf.size();
         if (!last && (!chunk || !progress)) continue;
         if (api->read(plan, xyz.data(), message, sizeof(message))) return fail();
         if (last) {
             project(x, y, z);
+            break;
         } else {
             project(current.Rx, current.Ry, current.Rz);
             current.bitnum = uint32_t(done);
@@ -342,7 +394,7 @@ int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_
                                    uint64_t sigma, const uint8_t* bits, size_t nbits,
                                    size_t start_bit, mont_ladder_state_t* st,
                                    mont_progress_fn cb, void* cb_ctx, size_t chunk_bits,
-                                   const GwnumTarget& target) {
+                                   const GwnumTarget& target, GwnumLoopProbe* probe) {
 #ifdef _WIN64
     const auto* api = gwnum_plugin().api;
     if (!api || !bits || !nbits || start_bit > nbits || ((start_bit || (cb && chunk_bits)) && !st) ||
@@ -400,11 +452,16 @@ int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_
         const bool checkpoints = cb && chunk_bits;
         size_t bit = start_bit ? start_bit : 1;
         size_t end = checkpoints ? start_bit + std::min(chunk_bits, nbits - start_bit) : nbits;
+        LoopTimer timer(target, probe);
         while (bit < nbits) {
-            if (end > bit && api->advance(context.get(), bits + bit, end - bit, error, sizeof(error)))
-                return fail(end);
-            bit = end;
-            if (bit == nbits) break;
+            if (end > bit) {
+                const auto length = timer.begin(end - bit);
+                if (api->advance(context.get(), bits + bit, length, error, sizeof(error)))
+                    return fail(bit + length);
+                bit += length;
+                if (timer.finish(length, context.get(), false) || bit == nbits) break;
+                if (bit < end) continue;
+            }
             if (api->read(context.get(), x0.data(), z0.data(), x1.data(), z1.data(), error, sizeof(error)))
                 return fail(bit);
             import_words(st->X0, x0, N);
