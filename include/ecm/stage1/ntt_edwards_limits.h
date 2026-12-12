@@ -37,21 +37,15 @@ constexpr EdwardsNttLimits edwards_ntt_limits(unsigned length) {
 }
 
 constexpr unsigned edwards_ntt_terms(unsigned p, unsigned length) {
-    const auto bound = weighted_coefficient_bound(p,length,goldilocks_order);
-    if (bound && *bound <= (goldilocks_order-1)/4) return 4;
-    if (bound && *bound <= (goldilocks_order-1)/2) return 2;
-    return 1;
+    const auto limits = edwards_ntt_limits(length);
+    return p <= limits.four ? 4 : p <= limits.two ? 2 : 1;
 }
 
-// At an isolated exponent outside the continuous range the actual
-// dispatch is legal only after an exact check. Keep that sample local.
+// Short digit periods can fit outside a tier. Keep planning and dispatch
+// on the same continuous intervals, including for composite exponents.
 constexpr unsigned edwards_tune_max_exp(unsigned p, unsigned length) {
     const auto limits = edwards_ntt_limits(length);
-    if (!limits.two || p > limits.single) return limits.single;
-    const auto terms = edwards_ntt_terms(p,length);
-    if (terms == 4) return std::max(p,limits.four);
-    if (terms == 2) return std::max(p,limits.two);
-    return limits.single;
+    return p <= limits.four ? limits.four : p <= limits.two ? limits.two : limits.single;
 }
 
 } // namespace ecm_stage1

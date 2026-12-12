@@ -417,7 +417,11 @@ inline bool stage1_supersedes(const Fields& a,const Fields& b) {
     }
     return stage1_dominates(a,b);
 }
+inline bool stage1_paired(const Fields& row) {
+    return row.count("batch_scope") && text(row,"batch_scope").rfind("paired-v1/",0)==0;
+}
 inline bool separate_stage1_searches(const Fields& a,const Fields& b) {
+    if (stage1_paired(a) != stage1_paired(b)) return true;
     if (edwards_crt_type(a) && edwards_crt_type(b) &&
         (optional_uint(a,"reference_bits")!=optional_uint(b,"reference_bits") ||
          optional_uint(a,"b1")!=optional_uint(b,"b1") ||
@@ -529,7 +533,7 @@ inline void keep_stage1_winners(std::vector<Fields>& rows) {
         // Weighted digit widths follow p/length. Linear packing can be fixed
         // independently, so retain its winner at each tested digit width.
         const auto scope=field("batch_scope");
-        const bool scoped=row.count("curve") || scope.rfind("pm1-fixed/",0)==0;
+        const bool scoped=stage1_paired(row) || row.count("curve") || scope.rfind("pm1-fixed/",0)==0;
         const Key key{uint(row,"condition"),uint(row,"length"),uint(row,"max_exp"),uint(row,"batch"),
                       type==linear_ntt_type ? recorded_ntt_bpw(row) : 0,optional_uint(row,"naf_window"),
                       type,field("curve"),field("benchmark_kind"),
@@ -1106,6 +1110,16 @@ struct Profile {
             optional_uint(sample,"reference_bits")<=old_cap;
         if(!edwards_crt_type(sample) && limit!=bound && limit!=conservative && !historical) {
             const auto ref = optional_uint(sample,"reference_bits");
+            // 0.90.5 could record a short-period exception as a singleton.
+            // Discard only that obsolete sample, never widen its coverage.
+            if (weighted && native && ref == limit && ref >= n && ref <= bound &&
+                limit != ecm_stage1::edwards_tune_max_exp(unsigned(ref),n)) {
+                const auto caps = ecm_stage1::edwards_ntt_limits(n);
+                constexpr auto order = ecm_stage1::goldilocks_order;
+                const auto u = ecm_stage1::weighted_coefficient_bound(unsigned(ref),n,order);
+                if (u && ((ref > caps.four && *u <= (order-1)/4) ||
+                          (ref > caps.two && *u <= (order-1)/2))) return;
+            }
             if (!weighted || !native || ref < n || ref > limit || ref > bound ||
                 limit != ecm_stage1::edwards_tune_max_exp(unsigned(ref),n))
                 throw std::runtime_error("invalid Stage1 NTT max_exp");

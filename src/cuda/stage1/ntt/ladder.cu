@@ -1062,7 +1062,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool inverse_warp_input = warp_tile && ctx.t >= 6 && (requested & InverseWarpInput);
     const auto unsigned_bound = options.weighted() && bound != WeightedBound::Conservative &&
                                 options.tight_weighted_bound ? weighted_unsigned_bound(p, s.length) : std::nullopt;
-    const bool can_mix = naf && !export_affine && inverse_warp_input &&
+    const auto tier_terms = naf && unsigned_bound ? ecm_stage1::edwards_ntt_terms(p,s.length) : 1u;
+    const bool can_mix = tier_terms >= 2 && !export_affine && inverse_warp_input &&
                          unsigned_bound && *unsigned_bound <= (GL_P - 1) / 2;
     // The two wide lengths have a dedicated fused forward/product/inverse
     // tile for four spectra. Keep it available by default until measured.
@@ -1126,7 +1127,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool fixed_wide_inverse = naf && options.weighted() && inverse_warp_input &&
         ctx.t == 12 && s.length >= 8192 && curves >= 24 && (requested & FixedWideInverse);
     if (fixed_wide_inverse) result.dataflow |= FixedWideInverse;
-    const bool frequency_double = naf && inverse_warp_input && (requested & Edwards2XYFrequency) &&
+    const bool frequency_double = tier_terms >= 4 && inverse_warp_input && (requested & Edwards2XYFrequency) &&
         unsigned_bound && *unsigned_bound <= (GL_P - 1) / 4 &&
         modulus_bytes <= result.budget_bytes - result.owned_bytes;
     using ecm_stage1::NttUse;

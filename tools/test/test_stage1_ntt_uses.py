@@ -167,8 +167,7 @@ tune_runtime_enabled = false
             assert ("EDWARDS_MIXED_3=" in r["uses"]) == (r["max_exp"] != caps[2]), r
         if length == 1024:
             assert {r["reference_bits"] for r in tiers} == {26111, 26623, 27135}
-            # The boundary 26624 is a uniform-digit exception. The add-only
-            # sample must not override its doubling plan, even with the same cap.
+            # The add-only sample also covers the uniform-digit endpoint.
             for bits, cap in [(19937, 26112), (26597, 26624), (26999, 27136)]:
                 [r] = [r for r in tiers if r["max_exp"] == cap]
                 _, selected, _ = direct(work, f"tier_{bits}", database, length, tile, bits)
@@ -177,15 +176,15 @@ tune_runtime_enabled = false
             isolated = work / "isolated.toml"
             write_profile(isolated, profile, columns, {**two, "uses": "EDWARDS_MIXED_3=0"})
             # Strip known small factors so curve setup reaches the GPU.
-            for bits, divisor, mixed in [(26624, 1463024407874300402892286823573596149615, "1"),
-                                         (26623, 48900713, "0")]:
+            for bits, divisor in [(26624, 1463024407874300402892286823573596149615),
+                                  (26623, 48900713)]:
                 assert ((1 << bits) - 1) % divisor == 0
                 task = f'ECM2=1,2,{bits},-1,128,128,8,20260922,"{divisor}"\n'
                 trace = run(work, f"boundary_{bits}", isolated, length, tile, [], task=task)
                 [plan] = re.findall(r"stage1_ntt_plan: device=.*", trace)
                 [recipe] = re.findall(r'\buses="([^"]*)"', plan)
-                assert settings(recipe)["EDWARDS_MIXED_3"] == mixed, plan
-                assert ("EDWARDS_2XY_SHARED_INVERSE" in recipe) == (bits == 26624), plan
+                assert settings(recipe)["EDWARDS_MIXED_3"] == "0", plan
+                assert "EDWARDS_2XY_SHARED_INVERSE" not in recipe, plan
 
         override["EDWARDS_MIXED_3"] = "0"
         explicit = work / "explicit.toml"

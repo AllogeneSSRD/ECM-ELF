@@ -4,9 +4,9 @@
 
 using namespace ecm_stage1;
 
-// The same numeric cap can cover different arithmetic at a short period.
+// A uniform digit period must not extend the doubling interval.
 static_assert(edwards_tune_max_exp(26623,1024) == 26624 && edwards_ntt_terms(26623,1024) == 2);
-static_assert(edwards_tune_max_exp(26624,1024) == 26624 && edwards_ntt_terms(26624,1024) == 4);
+static_assert(edwards_tune_max_exp(26624,1024) == 26624 && edwards_ntt_terms(26624,1024) == 2);
 static_assert(edwards_tune_max_exp(26625,1024) == 27136 && edwards_ntt_terms(26625,1024) == 1);
 
 int main() {
@@ -29,7 +29,7 @@ int main() {
                 }
                 if (p > cap && fits) {
                     ++exceptions;
-                    if (edwards_tune_max_exp(p,size.length) != p) return 2;
+                    if (edwards_ntt_terms(p,size.length) >= terms) return 2;
                 }
             }
         }
