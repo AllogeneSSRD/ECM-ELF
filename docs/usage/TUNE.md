@@ -10,7 +10,7 @@
 
 Windows x64 使用同一构建的 `ecm.exe` 和 `gwnum.dll`。独立调优不消费 worktodo，不发布结果或写检查点。
 
-**比较 FFT 实现**。固定指数、曲线、窗口和 CPU 池，先看 `cpu_stage1_fft` 中的 `fft_best` 与 `loop_best`。`candidates` 至少为 2 才能比较。再看 `cpu_stage1_best`，它还包括 GWNUM 默认计划。
+**比较 FFT 实现**。固定指数、曲线、窗口和 CPU 池，先看 `cpu_stage1_fft` 中的 `fft_length, fft_best` 与 `loop_length, loop_best`。实现编号只在同一长度内可比。`candidates` 至少为 2 才能比较。再看 `cpu_stage1_best`，它还包括 GWNUM 默认计划。
 
 ```powershell
 .\ecm.exe stage1 --config .\ecm.toml --affinity 0 -tune "cpu_stage1,exp=32749,curve=e:m0,b1=1000000,naf=10,iter=4096:32768,repeat=3:7,keep=3,fft=all,fft_ms=150"
@@ -32,7 +32,7 @@ Windows x64 使用同一构建的 `ecm.exe` 和 `gwnum.dll`。独立调优不消
 | `segments` | 1 | 同步模式采样段数，1～64。总工作量仍由 `iter` 指定，不能超过实测迭代数 |
 | `mode=steady`、`time` | 1 秒 | 每线程独立计算到目标时长，每块最多 256 次。适合比较异构核和 SMT |
 | `repeat`、`keep` | 3、2 | 每项的重复次数、精测保留的前 K 个组合 |
-| `fft`、`fft_ms` | `default`、100 毫秒 | `fft=all` 在原生长度枚举可用实现，并单独测每个实现的正逆变换 |
+| `fft`、`fft_ms` | `default`、100 毫秒 | `all` 枚举原生长度的实现，`nearby` 加测相邻较长计划。两者都单独测每个实现的正逆变换 |
 
 前五个输入 `curve,exp,b1,naf,threads` 接受冒号分隔的列表。`iter` 或 `time` 取两个值时，第二个值必须更大，表示精测长度。`repeat=3:5` 指粗测 3 次、精测 5 次。每个入围窗口还会保留默认 FFT 和粗测中独立 FFT 最快的实现。若扫描过生产默认窗口，也保留它的默认计划。
 
@@ -41,16 +41,29 @@ Windows x64 使用同一构建的 `ecm.exe` 和 `gwnum.dll`。独立调优不消
 - 同组候选逐轮交错，第二轮反向，下一对轮换起点。每次从 sigma 20260922 开始，线程依次加一。构点、建表和预热结束后同步起跑。只计数字读取、点运算、归约和算术检查。末点导出、GCD、校验、存盘和发布在计时外。
 - `segments=1` 读取紧随预热段的连续数字。`segments=4` 把实测量分为四段，在预热后的标量上均匀留出三段空隙，覆盖首尾。按原顺序在同一个累加点上执行选中数字。跳过的数字不参与运算，结果只用于计时。建议每段至少 1024 列，避免短段改变块级公式。
 - `steady` 到标量末尾后在当前点上循环读取数字，ladder 每遍跳过最高位。它测的是计算线程连续有工作的吞吐。实际队列另有领任务、初始化、检查点和发布开销。
-- `fft=all` 先逐线程与默认计划核对前 256 次迭代的末点，短标量用全部迭代。独立 FFT 计时和点乘计时交替前后顺序。多线程 FFT 用同一 CPU 池并发处理独立系数，点乘则逐线程绑核。两者的吞吐单位不同，只比较同组排名。
+- `fft=all` 和 `fft=nearby` 先逐线程与默认计划核对前 256 次迭代的末点，短标量用全部迭代。独立 FFT 计时和点乘计时交替前后顺序。多线程 FFT 用同一 CPU 池并发处理独立系数，点乘则逐线程绑核。两者的吞吐单位不同，只比较同组排名。
 - `cpu_stage1_sample` 是逐次样本。`cpu_stage1_best` 按 `iter_per_s / total_iters` 排名，估算只算主循环时每秒能处理的曲线数。内存不足的组合打印 `cpu_stage1_skip`。构点、算术或校验失败时该组不入表。
 
-`[shared] tune_file` 或 `--tune-file` 指定输出。`[cpu_stage1].matrix` 可读 v1、v2，写回 v3。旧记录的 `segments` 视为 1。不同采样段数分别保存。同键重测覆盖旧值，保留其他表。`[cpu_gwnum_fft]` 独立维护。
+### 比较 FFT 长度和点公式
+
+用 `fft=nearby` 检查增加安全余量后，省下的点运算能否抵消更长的 FFT。适用于 Edwards 和 m0，要求配套 DLL 且所有算术指数在 10000～65536。只测原生循环长度及最多两个更长的可用长度，上限为原生的 1.5 倍。点公式由每个计划的安全条件决定。
+
+```powershell
+.\ecm.exe stage1 --config .\ecm.toml --affinity 0 -tune "cpu_stage1,exp=32749:33013:33377,b1=1000000,naf=10,iter=4096,warmup=512,repeat=5,fft=nearby,fft_ms=60"
+```
+
+精测保留同窗口的默认计划、独立 FFT 冠军，较长计划入围时还保留原生长度的点乘对照。遇到舍入越界，调优中止该组，避免混入另一种长度的计时。短样本通过后仍需核对完整曲线。[实测和例外](../performance/CPU_GWNUM_SCALING.md#加长-fft-能否加快点乘)
+
+### 调优矩阵
+
+`[shared] tune_file` 或 `--tune-file` 指定输出。`[cpu_stage1].matrix` 可读 v1～v4，写回 v4。v1、v2 的 `segments` 视为 1。不同采样段数分别保存。同键重测覆盖旧值，保留其他表。`[cpu_gwnum_fft]` 独立维护。
 
 | 字段 | 如何读 |
 |---|---|
 | `version, library, loop_build, cpu, logical_cpus` | 软件版本、库和点乘指纹、CPU 型号与特性、实际逻辑 CPU 集合 |
 | `threads, p_threads, e_threads, p_smt, e_smt` | 总线程数、两类核心的线程数和额外同核线程数 |
 | `curve, reference_bits, length, b1, naf_window, entries` | 曲线、算术指数、实际 FFT 长度、B1、窗口和字典项数 |
+| `formula, extra_bits, worker_bytes` | 可用的倍点或 ladder 公式、GWNUM 安全余量、单线程预算估算。缺少公式诊断时为 `unknown`，此时不解读余量。`alternate` 还要求本次至少处理 128 列 |
 | `total_iters, warmup, segments, iterations, nonzero` | 完整标量长度、预热量、采样段数、同步模式每线程计时量及所有采样段的非零数。持续模式后两项为 0 |
 | `mode, time_ms, sum_iters, min_iters, max_iters` | 模式、目标时长、合计实测量、最慢和最快线程的完成量 |
 | `seconds, iter_per_s, us_per_iter` | 最早开始到最晚结束的秒数，合计实测量除以秒数，线程数 × 10⁶ 除以吞吐 |
@@ -75,7 +88,7 @@ python tools/bench/stage1/bench_cpu_stage1_pair.py --base .\baseline\ecm.exe --c
 1. B1 ≥ 50000 时，自动窗口 Edwards 和 torsion=1 的 m0 ladder 可复用记录。版本、库、点乘代码、CPU、实际 CPU 集合、线程数、曲线、B1 和算术指数均须匹配。余因子可复用完整梅森载体的测量。
 2. 每线程至少预热 64 次、实测 1024 次，至少重复 3 次。只比较同组记录，优先精测，再优先持续模式和更长样本。窗口比较至少需要两个默认 FFT 对照。包含生产默认窗口时，收益须超过 2% 和双方 `mad_pct` 之和。
 3. 指定 FFT 实现还要求与同窗口默认计划各测至少 5 次，点乘收益同时超过 3% 和双方 `mad_pct` 之和。只测一个窗口时须为生产默认窗口。独立 FFT 分数不参与生产选择。
-4. 线程数由生产配置决定。手工窗口、断点编码和内存预算优先。未命中时按[默认规则](../architecture/NAF.md#cpu-gwnum-自动窗口)选窗。插件重新核对原生 FFT 长度和实现布局，失败则使用 GWNUM 默认计划。
+4. 线程数由生产配置决定。手工窗口、断点编码和内存预算优先。未命中时按[默认规则](../architecture/NAF.md#cpu-gwnum-自动窗口)选窗。插件重新枚举允许的长度并核对实现布局。校验失败或 Edwards 需要减少线程、缩小窗口时，放弃指定布局，按默认计划重新预算。
 
 [计时实现](../../src/cpu/gwnum/gwnum_curve.cpp) · [调优入口](../../src/cpu/gwnum/stage1_tune.h) · [矩阵和选型](../../src/cpu/gwnum/stage1_profile.h) · [回归测试](../../tools/test/test_cpu_stage1_tune.py)
 

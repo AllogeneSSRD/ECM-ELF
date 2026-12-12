@@ -158,11 +158,16 @@ def main():
     fixed_row, = rows(fixed)
     assert auto_row == fixed_row
 
-    # A 34 MB cap fits one w10 or two w9 workers. Prefer both workers
-    # for a fresh automatic plan, but preserve the same result per sigma.
+    # The native budget includes simultaneous GMP replay. The former 34 MB
+    # ceiling now fits two w10 plans. A smaller cap must still shrink to w9.
+    room = root / "e-budget-native"
+    log = queue(exe, room, "e", p, known, 100000, 26, curves=2, window=0,
+                options="stage1_cpu_threads=2\nnaf_memory_mb=34\n")
+    assert "workers=2->2 window=10->10" in log, log[-2000:]
     limited = root / "e-budget"
     log = queue(exe, limited, "e", p, known, 100000, 26, curves=2, window=0,
-                options="stage1_cpu_threads=2\nnaf_memory_mb=34\n")
+                options="stage1_cpu_threads=2\nnaf_memory_mb=25\n")
+    assert list(rows(room)) == list(rows(limited))
     assert "workers=2->2 window=10->9" in log, log[-2000:]
     first, second = rows(limited)
     assert first == fixed_row and second["SIGMA"] == "27"

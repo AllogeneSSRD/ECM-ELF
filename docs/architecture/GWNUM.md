@@ -2,7 +2,7 @@
 
 **CPU Stage1 用 GWNUM 做浮点加权 FFT。** Windows x64 插件链接 Prime95 31.6 build 1 的 `gwnum64.lib`，支持 Montgomery PARAM0 和 Edwards。CPU Stage2 的 `gwpoly` 另用 `polymult64.lib` 处理多项式。
 
-每个 handle 只用一个线程，关闭 GWNUM 的 benchmark 选型。Stage1 可按[主循环实测](../usage/TUNE.md#cpu-stage1-主循环)在原生长度内指定实现。插件核对长度、实现序号、类型、架构、Pass 分解和缓存行倍数。生产校验失败时回退到默认计划，调优校验失败则中止该组。本文的 kernel 指库内的 CPU 汇编例程。
+每个 handle 只用一个线程，关闭 GWNUM 的 benchmark 选型。Stage1 可按[主循环实测](../usage/TUNE.md#cpu-stage1-主循环)指定 FFT 长度和实现。中等位宽只允许原生长度及其后至多两档，最长为原生的 1.5 倍。其他位宽只允许原生长度。插件核对长度、实现序号、类型、架构、Pass 分解和缓存行倍数。生产校验失败时回退到默认计划，调优校验失败则中止该组。本文的 kernel 指库内的 CPU 汇编例程。
 
 [构建入口](../../tools/build/gwnum/CMakeLists.txt) · [Stage1 插件](../../src/cpu/gwnum/gwnum_plugin.cpp) · [Stage2 初始化](../../src/cpu/stage2/gwpoly.cpp#L87) · [上游 31.6 build 1](https://www.mersenne.org/download/software/v31/31.06/)
 
@@ -67,6 +67,8 @@ $$
 | 4 | FFT 长度 3072，`squareadd_safe` 和 `mulmuladd_safe` 均通过，单次 `advance` 至少 128 列 | 连续倍点使用交替坐标 |
 | 5 | 其他情况 | 强制归一化 $X^2\pm Y^2$，保留融合差乘 |
 
+调优矩阵中，表内五种路径依次记作 `explicit`、`direct`、`half`、`alternate` 和 `normalized`。记录的是计划可用的公式，短块仍受列数限制。
+
 普通融合路径零列用 14 次变换。双乘积融合可用时，非零列连同加点共 28 次。交替坐标另有块尾还原成本。
 
 **交替坐标如何保持存档一致**
@@ -87,7 +89,27 @@ $$
 
 **一个队列 worker 可并行处理同一条任务。** [线程循环](../../src/cpu/stage1/edwards/workflow.cpp) 每次领取一条 GWNUM 曲线。线程共享只读标量编码，各自复用计划和字典存储。每个计划内部仍为单线程。线程数、允许的逻辑 CPU 和内存共同限制实际并发。[多核实测](../performance/CPU_GWNUM_SCALING.md)
 
-末点采用 $(Z+Y:Z-Y)$ 映射。一般模数、短梅森数和缺少可选尾部的旧 NAF 插件使用原有 `reset` 导入宿主表。主循环出现错误标志、非有限误差、最大舍入误差超过 0.40 或转换失败时终止计算。
+末点采用 $(Z+Y:Z-Y)$ 映射。一般模数、短梅森数和缺少可选尾部的旧 NAF 插件使用原有 `reset` 导入宿主表。
+
+### 字典和线程预算
+
+算术指数 10000～65536、具有计划查询接口的 CPU GWNUM Edwards 使用下表。余因子按完整梅森载体计算。一般模数、其他位宽和旧 DLL 沿用保守估算。调优和队列使用同一个[单线程估算函数](../../src/cpu/gwnum/gwnum_curve.h)，共享标量和编码另计。
+
+| 每线程预留 | 计算依据 |
+|---|---|
+| 计划与临时量 | `gwmemused`、64 个 FFT 槽和 2 MiB 固定预留 |
+| 字典与前缀积 | 每项 3 个频谱，另加分块前缀槽。每槽按 `gwnum_size` 加 256 字节 |
+| 退化时的宿主建表 | 按 `128 + 16m` 个整数预留。每个整数按位宽向上取整到 64 位字，再加 256 字节 |
+
+预留值用于决定能否并行开工。进程占用还取决于实际走到的分支、分配器和其他缓冲区。[队列实测](../performance/CPU_GWNUM_SCALING.md#内存预算如何影响队列)
+
+### 舍入越界时的恢复
+
+生产 Edwards 在上述范围内建表或推进失败，且 GWNUM 错误标志为零、最大舍入误差有限并超过 0.40 时，每条曲线最多重试一次。下一档必须是可用的更长循环 FFT，安全余量更大，并能放入当前线程的预算。
+
+[宿主](../../src/cpu/gwnum/gwnum_curve.cpp)丢弃失败计划，从同一曲线种子重建字典，恢复到最近一次成功读出的原始坐标和游标。尚未读出时使用起点或恢复点。失败块不发布。同一线程可继续复用新计划。
+
+没有合格计划、重试失败、错误标志非零、误差非有限或末点回读失败时停止。调优、辅助算术和 Montgomery 不使用这项重试。
 
 [接口](../../include/ecm/stage1/gwnum_abi.h) · [点运算](../../src/cpu/gwnum/gwnum_plugin.cpp) · [共享宿主字典](../../src/common/stage1/ntt/dictionary.h) · [逐坐标探针](../../tools/bench/stage1/bench_gwnum_naf.py) · [队列回归](../../tools/test/test_cpu_gwnum_stage1.py)
 

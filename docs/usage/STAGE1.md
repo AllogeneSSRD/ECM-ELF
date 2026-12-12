@@ -63,7 +63,8 @@ CPU Stage1 的实际模数超过 10240 位时，`cpu_implementation = "auto"` �
 - `target_bits` 是实际目标位数。`mersenne` 是算术指数，0 表示使用通用计划。
 - 两种曲线都会为[符合条件的余因子](../architecture/GWNUM.md#哪些余因子能用完整梅森-fft)自动使用完整梅森 FFT。批次存档和结果格式不变。
 - Edwards 设 `edwards_naf_window_bits = 0` 时优先复用[CPU 主循环调优](TUNE.md#cpu-stage1-主循环)结果，未命中时[按 B1 自动选窗](../architecture/NAF.md#cpu-gwnum-自动窗口)。恢复任务沿用存档窗口。
-- 自动窗口 Edwards 和 torsion=1 的 m0 ladder 可按同一 CPU 池的点乘实测选择同长度 FFT 实现。`cpu_stage1_tune` 中 `fft_impl=0` 表示 GWNUM 默认计划。
+- 自动窗口 Edwards 和 torsion=1 的 m0 ladder 可按同一 CPU 池的点乘实测选择 FFT 长度和实现。`cpu_stage1_tune` 中 `fft_impl=0` 表示 GWNUM 默认计划。
+- 中等位宽 Edwards 在舍入误差超过 0.40 时，可能出现 `GWNUM Edwards retry`。`cursor` 是重算起点，`length` 是新 FFT 长度。内存不足或重试失败时保留未完成任务。[条件和边界](../architecture/GWNUM.md#舍入越界时的恢复)
 - `cpu_stage1_loop` 汇总本次实际点乘的迭代数、各计算线程的累计秒数和平均每次迭代耗时。多线程累计秒数不等于整批墙钟时间。
 
 [构建与运行](BUILD.md#cpu-stage1-本地-gwnum-316) · [CPU 单核测试](../performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐)

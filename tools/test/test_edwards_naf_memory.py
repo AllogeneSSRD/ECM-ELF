@@ -82,8 +82,11 @@ def checkpoint_window(path, device):
     if not payload:
         return None
     if device is None:
-        # Prime95 Edwards checkpoint after the common 52-byte header.
-        bits, done, entries = struct.unpack_from('<III', payload, 108)
+        if payload.startswith(b'EDN1'):
+            done, entries, bits = struct.unpack_from('<III', payload, 4)
+        else:
+            # Legacy Prime95 Edwards record with the common 52-byte header.
+            bits, done, entries = struct.unpack_from('<III', payload, 108)
         assert entries and entries & (entries - 1) == 0
         return (entries.bit_length() + 1, done, bits) if done else None
     assert payload.startswith((b'ECMEDB3\0', b'ECMEDB4\0'))

@@ -13,7 +13,7 @@ struct Grid {
     std::vector<std::string> curves{"e"};
     unsigned segments = 1, iterations = 4096, warmup = 256, repeats = 3, duration_ms = 0;
     unsigned fine_iters = 0, fine_ms = 0, fine_repeats = 0, keep = 2, fft_ms = 100;
-    bool steady = false, layouts = false;
+    bool steady = false, layouts = false, nearby = false;
 };
 
 inline Grid parse(const std::string& spec) {
@@ -48,8 +48,11 @@ inline Grid parse(const std::string& spec) {
         else if (key == "threads") grid.threads = numbers(1, 64);
         else if (key == "mode" && parts.size() == 1 && (parts[0] == "sync" || parts[0] == "steady"))
             grid.steady = parts[0] == "steady";
-        else if (key == "fft" && parts.size() == 1 && (parts[0] == "all" || parts[0] == "default"))
-            grid.layouts = parts[0] == "all";
+        else if (key == "fft" && parts.size() == 1 &&
+                 (parts[0] == "all" || parts[0] == "default" || parts[0] == "nearby")) {
+            grid.nearby = parts[0] == "nearby";
+            grid.layouts = parts[0] != "default";
+        }
         else if (key == "fft_ms" && parts.size() == 1) grid.fft_ms = numbers(1, 60000).front();
         else if (key == "keep" && parts.size() == 1) grid.keep = numbers(1, 256).front();
         else if ((key == "repeat" || key == "iter" || key == "time") && parts.size() <= 2) {
@@ -73,11 +76,13 @@ inline Grid parse(const std::string& spec) {
     }
     if (keys.count("naf") && grid.curves == std::vector<std::string>{"m0"})
         throw std::runtime_error("Montgomery ladder has no NAF window");
+    if (grid.nearby && !std::all_of(grid.exponents.begin(), grid.exponents.end(), gwnum_medium_exponent))
+        throw std::runtime_error("fft=nearby requires exponents in 10000..65536");
     if (grid.steady && keys.count("segments")) throw std::runtime_error("segments requires mode=sync");
     if (grid.steady && keys.count("iter")) throw std::runtime_error("steady mode uses time, not iter");
     if (!grid.steady && grid.duration_ms) throw std::runtime_error("time requires mode=steady");
     if (grid.steady && !grid.duration_ms) grid.duration_ms = 1000;
-    if (keys.count("fft_ms") && !grid.layouts) throw std::runtime_error("fft_ms requires fft=all");
+    if (keys.count("fft_ms") && !grid.layouts) throw std::runtime_error("fft_ms requires fft=all or nearby");
     if (grid.fine_iters || grid.fine_ms) {
         if (!grid.fine_repeats) grid.fine_repeats = grid.repeats;
         if (grid.fine_iters ? grid.fine_iters <= grid.iterations : grid.fine_ms <= grid.duration_ms)
@@ -263,12 +268,23 @@ inline std::vector<Row> shortlist(const std::vector<Row>& scan, unsigned keep) {
         // Retain the FFT winner too. A noisy scan can otherwise discard
         // precisely the implementation the fine pass needs to compare.
         const Row* pure = nullptr;
+        const Row* control = nullptr;
         for (const auto& r : scan) {
             if (r.window != scan[i].window) continue;
-            if (!r.layout.ordinal) add(r);
+            if (!r.layout.ordinal) control = &r;
             else if (!pure || r.fft_rate > pure->fft_rate) pure = &r;
         }
+        if (control) add(*control);
         if (pure) add(*pure);
+        // Do not discard the best explicit native implementation when
+        // a longer transform wins a noisy scan.
+        if (control && scan[i].length != control->length) {
+            for (const auto& r : scan)
+                if (r.window == control->window && r.length == control->length && r.layout.ordinal) {
+                    add(r);
+                    break;
+                }
+        }
     }
     for (const auto& r : scan) if (r.window == stock && !r.layout.ordinal) add(r);
     return result;
@@ -291,18 +307,36 @@ inline std::vector<Row> tournament(const Grid& grid, const fs::path& path, const
         naf.reset();
         if (row.window) naf = std::make_unique<EdwardsNafPlan>(scalar, row.window, packed);
     };
-    for (auto row : options) {
-        naf.reset();
-        const uint64_t memory = row.threads * gwnum_worker_bytes(row.exponent, row.entries())
+    const auto native = gwnum_plan_info(target.exponent);
+    if (grid.nearby && !native.lengths[0])
+        throw std::runtime_error("fft=nearby needs Stage1 plan diagnostics from gwnum.dll");
+    auto fits = [&](Row& row) {
+        auto plan = row.layout.ordinal ? gwnum_plan_info(row.exponent, row.layout) : native;
+        if (row.layout.ordinal && native.operand_bytes && !plan.operand_bytes)
+            throw std::runtime_error("Stage1 FFT failed plan validation");
+        if (plan.operand_bytes) {
+            row.formula = row.window ? plan.doubling : plan.ladder;
+            row.extra_bits = plan.extra_bits;
+            plan.operand_bytes = std::max(native.operand_bytes, plan.operand_bytes);
+            plan.setup_bytes = std::max(native.setup_bytes, plan.setup_bytes);
+        }
+        row.worker_bytes = gwnum_worker_bytes(row.exponent, row.entries(), plan);
+        const uint64_t memory = row.threads * row.worker_bytes
                               + (row.window ? edwards_naf_bytes(scalar_bits, packed) : 0);
         const auto available = cap_budget(usable_bytes(host_free_bytes().value_or(0), 64*mib),
                                           "ECM_EDWARDS_CPU_MEMORY_LIMIT_MIB");
         if (memory > available) {
             std::cerr << "cpu_stage1_skip: curve=" << row.curve << " exp=" << row.exponent << " b1=" << row.b1
                       << " threads=" << row.threads << " naf_window=" << row.window
-                      << " estimate_bytes=" << memory << " budget_bytes=" << available << '\n';
-            continue;
+                      << " estimate_bytes=" << memory << " budget_bytes=" << available
+                      << " length=" << (row.layout.ordinal ? row.length : native.lengths[0]) << '\n';
+            return false;
         }
+        return true;
+    };
+    for (auto row : options) {
+        naf.reset();
+        if (!fits(row)) continue;
         row.phase = fine ? "fine" : "scan";
         row.run = run;
         row.repeats = repeats;
@@ -336,17 +370,25 @@ inline std::vector<Row> tournament(const Grid& grid, const fs::path& path, const
         check.iterations = std::min(256u, row.total);
         std::vector<std::string> reference(row.threads);
         measure(check, cpus, n, target, naf.get(), bits, chunk, &reference);
-        row.length = check.length;
-        for (unsigned k=1; k<=256; ++k) {
-            if (!fft_sample(row, k, row.layout, 0)) break;
-            check.layout = row.layout;
-            std::vector<std::string> actual(row.threads);
-            measure(check, cpus, n, target, naf.get(), bits, chunk, &actual);
-            if (actual != reference) throw std::runtime_error("FFT implementation changed sample endpoint");
-            row.fft_ms = grid.fft_ms;
-            trials.push_back({row, {}});
+        const unsigned native_length = check.length;
+        if (native.lengths[0] && native_length != native.lengths[0])
+            throw std::runtime_error("inconsistent native Stage1 length");
+        for (unsigned index = 0; index < (grid.nearby ? std::size(native.lengths) : 1); ++index) {
+            row.length = index ? native.lengths[index] : native_length;
+            if (!row.length) break;
+            for (unsigned k = 1; k <= 256; ++k) {
+                if (!fft_sample(row, k, row.layout, 0)) break;
+                if (!fits(row)) continue;
+                check.layout = row.layout;
+                check.length = row.length;
+                std::vector<std::string> actual(row.threads);
+                measure(check, cpus, n, target, naf.get(), bits, chunk, &actual);
+                if (actual != reference) throw std::runtime_error("FFT implementation changed sample endpoint");
+                row.fft_ms = grid.fft_ms;
+                trials.push_back({row, {}});
+            }
         }
-        if (!row.fft_ms) throw std::runtime_error("no comparable FFT layout at native Stage1 length");
+        if (!row.fft_ms && !grid.nearby) throw std::runtime_error("no comparable FFT layout at native Stage1 length");
     }
     if (trials.empty()) return {};
     // Reverse each adjacent pair of rounds, rotating the first candidate of
@@ -376,7 +418,8 @@ inline std::vector<Row> tournament(const Grid& grid, const fs::path& path, const
                       << " mode=" << (sample.duration_ms ? "steady" : "sync") << " fft_impl=" << sample.layout.ordinal
                       << " repeat=" << rep+1 << " iterations=" << sample.iterations << " sum_iters=" << sample.sum_iters
                       << " min_iters=" << sample.min_iters << " max_iters=" << sample.max_iters << " segments=" << sample.segments << " nonzero=" << sample.nonzero
-                      << " seconds=" << numeric(sample.seconds) << " worker_us_per_iter=" << numeric(sample.worker_us)
+                      << " formula=" << sample.formula << " extra_bits=" << sample.extra_bits
+                      << " worker_bytes=" << sample.worker_bytes << " seconds=" << numeric(sample.seconds) << " worker_us_per_iter=" << numeric(sample.worker_us)
                       << " iter_per_s=" << numeric(sample.rate()) << " fft_per_s=" << numeric(sample.fft_rate) << std::endl;
         }
     }
@@ -387,6 +430,7 @@ inline std::vector<Row> tournament(const Grid& grid, const fs::path& path, const
     const auto& best = measured.front();
     std::cout << "cpu_stage1_best: curve=" << best.curve << " exp=" << best.exponent << " b1=" << best.b1
               << " threads=" << best.threads << " naf_window=" << best.window << " phase=" << best.phase
+              << " length=" << best.length << " formula=" << best.formula
               << " fft_impl=" << best.layout.ordinal << " iter_per_s=" << best.rate()
               << " us_per_iter=" << best.us() << " mad_pct=" << best.mad << '\n';
     if (grid.layouts) {
@@ -403,6 +447,7 @@ inline std::vector<Row> tournament(const Grid& grid, const fs::path& path, const
             std::cout << "cpu_stage1_fft: exp=" << fast.exponent << " curve=" << fast.curve
                       << " threads=" << fast.threads << " naf_window=" << fast.window << " phase=" << fast.phase
                       << " candidates=" << count << " fft_best=" << pure->layout.ordinal << " loop_best=" << fast.layout.ordinal
+                      << " fft_length=" << pure->length << " loop_length=" << fast.length
                       << " loop_gain_pct=" << 100*(fast.score()/pure->score()-1) << '\n';
         }
     }

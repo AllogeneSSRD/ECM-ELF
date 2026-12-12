@@ -396,8 +396,8 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
         if (const auto tuned = ecm_cpu_loop::select_plan(opt.execution.ntt.tune_file, target.exponent,
                 uint64_t(B1), nthreads, opt.execution.affinity_cpus, 0)) {
             target.layout = tuned.layout;
-            ecm_ts_fprintf(stdout, "cpu_stage1_tune: matched ladder threads=%u fft_impl=%u\n",
-                           nthreads, target.layout.ordinal);
+            ecm_ts_fprintf(stdout, "cpu_stage1_tune: matched ladder threads=%u fft_impl=%u length=%llu\n",
+                           nthreads, target.layout.ordinal, (unsigned long long)target.layout.length);
         }
     }
 #endif

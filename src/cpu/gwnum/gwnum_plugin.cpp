@@ -39,6 +39,48 @@ struct Point {
     gwnum z{};
 };
 
+// Ask Stage1 itself for admissible FFT lengths. Never apply a length from
+// a file as the lower bound of the search. Called under setup_mutex.
+void stage1_lengths(uint32_t exponent, GwnumPlanInfo& out) {
+    uint32_t minimum = 0;
+    for (auto& length : out.lengths) {
+        gwhandle probe{};
+        gwinit(&probe);
+        gwset_num_threads(&probe, 1);
+        gwclear_use_benchmarks(&probe);
+        gwset_will_error_check(&probe);
+        gwset_minimum_fftlen(&probe, minimum);
+        const bool valid = !gwinfo(&probe, 1.0, 2, exponent, -1) &&
+                           !probe.ZERO_PADDED_FFT && !probe.GENERAL_MMGW_MOD;
+        const auto actual = probe.FFTLEN;
+        gwdone(&probe);
+        if (!valid || !actual || actual < minimum ||
+            (minimum && 2ull * actual > 3ull * out.lengths[0])) break;
+        length = actual;
+        if (!gwnum_medium_exponent(exponent)) break;
+        minimum = actual + 1;
+    }
+}
+
+struct EdwardsRules {
+    bool fused, difference, direct, half, alternate;
+    EdwardsRules(gwhandle* plan, unsigned exponent)
+        : fused(mulmuladd_safe(plan, 0, 0, 0, 0)),
+          difference(exponent && addmul_safe(plan, 0, 0, 0)),
+          direct(difference && squaresquareadd_safe(plan, 0, 0, 0, 0)),
+          half(difference && !direct && mulsquareadd_safe(plan, 0, 0, 0, 0)),
+          alternate(difference && !direct && !half && fused &&
+                    gwfftlen(plan) == 3072 && squareadd_safe(plan, 0, 0, 0)) {}
+    const char* name() const {
+        return direct ? "direct" : half ? "half" : alternate ? "alternate" :
+               difference ? "normalized" : "explicit";
+    }
+};
+
+bool spectral_ladder(gwhandle* plan) {
+    return mul_safe(plan, 1, 0) && muladd_safe(plan, 0, 1, 0);
+}
+
 class Arithmetic {
 protected:
     gwhandle gw{};
@@ -69,6 +111,42 @@ protected:
     }
 
 public:
+    bool describe(uint32_t exponent, const ecm_gw_fft_layout* layout, GwnumPlanInfo& result) {
+        if (!setup_arithmetic(nullptr, exponent, {nullptr, 0}, layout)) return false;
+        const std::lock_guard<std::mutex> lock(setup_mutex);
+        stage1_lengths(exponent, result);
+        if (!result.lengths[0] || (!layout && result.lengths[0] != gw.FFTLEN) ||
+            gw.ZERO_PADDED_FFT || gw.GENERAL_MMGW_MOD) return false;
+        result.operand_bytes = gwnum_size(&gw);
+        result.setup_bytes = gwmemused(&gw);
+        result.extra_bits = gw.EXTRA_BITS;
+        result.doubling = EdwardsRules(&gw, exponent).name();
+        result.ladder = spectral_ladder(&gw) ? "ladder20" : "ladder21";
+        return result.operand_bytes && std::isfinite(result.extra_bits);
+    }
+
+    bool retry_layout(uint32_t exponent, ecm_gw_fft_layout& result) {
+        const double error = gw_get_maxerr(&gw);
+        if (gw_test_for_error(&gw) || !std::isfinite(error) || error <= 0.40) return false;
+        GwnumPlanInfo available{};
+        {
+            const std::lock_guard<std::mutex> lock(setup_mutex);
+            stage1_lengths(exponent, available);
+        }
+        for (auto length : available.lengths) {
+            if (length <= gw.FFTLEN) continue;
+            Arithmetic next(words);
+            gwset_minimum_fftlen(&next.gw, length);
+            next.gw.bench_pick_nth_fft = 1;
+            if (!next.setup_arithmetic(nullptr, exponent, {nullptr, 0}) ||
+                next.gw.bench_pick_nth_fft || next.gw.ZERO_PADDED_FFT || next.gw.GENERAL_MMGW_MOD ||
+                next.gw.FFTLEN != length || next.gw.EXTRA_BITS <= gw.EXTRA_BITS) return false;
+            result = gw_fft_layout(next.gw, 1);
+            return true;
+        }
+        return false;
+    }
+
     uint32_t loop_info(double* error) {
         *error = gw_get_maxerr(&gw);
         return gwfftlen(&gw);
@@ -101,17 +179,11 @@ public:
             if (!exponent || !layout->length || layout->length > UINT32_MAX ||
                 !layout->ordinal || layout->ordinal > 256)
                 return error.report("Invalid Stage1 FFT selection");
-            // An editable profile may select an implementation, never a
-            // different length. Check before allocating any forced plan.
             const std::lock_guard<std::mutex> lock(setup_mutex);
-            gwhandle native{};
-            gwinit(&native);
-            gwset_num_threads(&native, 1);
-            gwclear_use_benchmarks(&native);
-            gwset_will_error_check(&native);
-            const bool matches = !gwinfo(&native, 1.0, 2, exponent, -1) && native.FFTLEN == layout->length;
-            gwdone(&native);
-            if (!matches) return error.report("Stage1 FFT length changed");
+            GwnumPlanInfo allowed{};
+            stage1_lengths(exponent, allowed);
+            if (std::find(std::begin(allowed.lengths), std::end(allowed.lengths), layout->length) ==
+                std::end(allowed.lengths)) return error.report("Stage1 FFT length not available");
             gwset_minimum_fftlen(&gw, static_cast<unsigned long>(layout->length));
             gw.bench_pick_nth_fft = layout->ordinal;
         }
@@ -205,7 +277,7 @@ public:
         if (!setup_arithmetic(modulus, exponent, error, layout)) return false;
         if (square_safe(&gw, 1) && mul_safe(&gw, 1, 1))
             input_normalize = GWADD_DELAY_NORMALIZE;
-        spectral_difference = mul_safe(&gw, 1, 0) && muladd_safe(&gw, 0, 1, 0);
+        spectral_difference = spectral_ladder(&gw);
         for (gwnum* field : {&a24, &xdiff, &plus, &minus, &other_plus, &other_minus, &a, &b, &e}) {
             *field = gwalloc(&gw);
             if (!*field)
@@ -500,15 +572,12 @@ public:
         if (!setup_arithmetic(modulus, exponent, error, layout)) return false;
         modulus_words.assign(modulus, modulus + words);
         gwsetmulbyconst(&gw, 2);
-        fused = mulmuladd_safe(&gw, 0, 0, 0, 0);
-        fused_difference = exponent && addmul_safe(&gw, 0, 0, 0);
-        const bool direct = fused_difference && squaresquareadd_safe(&gw, 0, 0, 0, 0);
-        fused_double = direct || (fused_difference && mulsquareadd_safe(&gw, 0, 0, 0, 0));
-        // Only the 3K FFT without either fused square sum benefited in trials.
-        if (fused_difference && !fused_double && fused && gwfftlen(&gw) == 3072 &&
-            squareadd_safe(&gw, 0, 0, 0))
-            alternate_exponent = exponent;
-        if (alternate_exponent || (fused_double && !direct)) {
+        const EdwardsRules rules(&gw, exponent);
+        fused = rules.fused;
+        fused_difference = rules.difference;
+        fused_double = rules.direct || rules.half;
+        if (rules.alternate) alternate_exponent = exponent;
+        if (rules.alternate || rules.half) {
             half = gwalloc(&gw);
             if (!half) return error.report("GWNUM Edwards half allocation failed");
             std::vector<uint32_t> value(words);
@@ -534,7 +603,7 @@ public:
         // consumes dxy first, then x and y. Keep those spectra together.
         // GWNUM owns both array and individual allocations until gwdone.
         gwarray slots = nullptr;
-        if (exponent >= 10000 && exponent <= 65536 && entries >= prefix_block) {
+        if (gwnum_medium_exponent(exponent) && entries >= prefix_block) {
             const auto scramble = gw.scramble_arrays;
             gw.scramble_arrays = 0;
             slots = gwalloc_array(&gw, 3ull * entries);
@@ -895,4 +964,26 @@ extern "C" __declspec(dllexport) const char* ecm_gwnum_loop_build() noexcept {
 extern "C" __declspec(dllexport) const GwnumLoopLayouts* ecm_gwnum_loop_layouts(uint32_t version) noexcept {
     static const GwnumLoopLayouts layouts{create_naf_layout, create_layout};
     return version == 1 ? &layouts : nullptr;
+}
+
+extern "C" __declspec(dllexport) int ecm_gwnum_stage1_plan_v1(
+    uint32_t exponent, const ecm_gw_fft_layout* layout, GwnumPlanInfo* out) noexcept {
+    if (!out || !gwnum_medium_exponent(exponent)) return 0;
+    try {
+        *out = {};
+        Arithmetic plan((exponent + 31) / 32);
+        return plan.describe(exponent, layout, *out);
+    } catch (...) {
+        return 0;
+    }
+}
+
+extern "C" __declspec(dllexport) int ecm_gwnum_edwards_retry_v1(
+    void* plan, uint32_t exponent, ecm_gw_fft_layout* out) noexcept {
+    if (!plan || !out || !gwnum_medium_exponent(exponent)) return 0;
+    try {
+        return static_cast<EdwardsNaf*>(plan)->retry_layout(exponent, *out);
+    } catch (...) {
+        return 0;
+    }
 }

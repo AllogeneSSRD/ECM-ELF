@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 #include "gwnum_fft_tune.h"
+#include "stage1_layout.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/gwnum_abi.h"
 #include <set>
@@ -45,9 +46,10 @@ inline constexpr const char* columns[] = {
     "threads", "p_threads", "e_threads", "p_smt", "e_smt", "naf_window", "entries", "total_iters", "warmup", "iterations", "nonzero",
     "repeats", "seconds", "iter_per_s", "us_per_iter", "worker_us_per_iter", "max_roundoff",
     "mode", "time_ms", "sum_iters", "min_iters", "max_iters", "mad_pct", "phase", "run",
-    "fft_impl", "fft_type", "fft_arch", "pass1", "pass2", "clm", "fft_per_s", "fft_ms", "segments"
+    "fft_impl", "fft_type", "fft_arch", "pass1", "pass2", "clm", "fft_per_s", "fft_ms", "segments",
+    "formula", "extra_bits", "worker_bytes"
 };
-inline constexpr size_t v1_columns = 26, v2_columns = 42;
+inline constexpr size_t v1_columns = 26, v2_columns = 42, v3_columns = 43;
 
 struct Row {
     std::string version, library, cpu, cpus, curve;
@@ -61,6 +63,9 @@ struct Row {
     unsigned segments = 1;
     std::string phase = "scan";
     ecm_gw_fft_layout layout{};
+    std::string formula = "unknown";
+    double extra_bits = 0;
+    uint64_t worker_bytes = 0;
 
     unsigned entries() const { return window ? 1u << (window - 2) : 0; }
     double rate() const { return double(sum_iters) / seconds; }
@@ -68,7 +73,7 @@ struct Row {
     double score() const { return rate() / total; }
     auto key() const {
         return std::tie(version, library, build, cpu, cpus, curve, exponent, b1, threads, window, warmup, iterations,
-                        duration_ms, phase, layout.ordinal, segments);
+                        duration_ms, phase, length, layout.ordinal, segments);
     }
     std::vector<std::string> cells() const {
         return {json::quote(version), json::quote(library), json::quote(build), json::quote(cpu), json::quote(cpus), json::quote(curve),
@@ -79,7 +84,8 @@ struct Row {
                 json::quote(duration_ms ? "steady" : "sync"), to_string(duration_ms), to_string(sum_iters),
                 to_string(min_iters), to_string(max_iters), numeric(mad), json::quote(phase), to_string(run),
                 to_string(layout.ordinal), to_string(layout.type), to_string(layout.arch), to_string(layout.pass1),
-                to_string(layout.pass2), to_string(layout.clm), numeric(fft_rate), to_string(fft_ms), to_string(segments)};
+                to_string(layout.pass2), to_string(layout.clm), numeric(fft_rate), to_string(fft_ms), to_string(segments),
+                json::quote(formula), numeric(extra_bits), to_string(worker_bytes)};
     }
 };
 
@@ -113,6 +119,13 @@ inline Row decode(const json::Value& a) {
         r.layout = {r.length, u(), u(), u(), u(), u(), u()};
         r.fft_rate = fft::real(cell('d')); r.fft_ms = u();
         if (a.items.size() > v2_columns) r.segments = u();
+        if (a.items.size() > v3_columns) {
+            r.formula = cell('s');
+            r.extra_bits = fft::real(cell('d'));
+            r.worker_bytes = fft::integer(cell('d'), INT64_MAX);
+            if (!std::isfinite(r.extra_bits) || r.extra_bits < 0)
+                throw std::runtime_error("invalid cpu_stage1 FFT headroom");
+        }
         if (mode != (r.duration_ms ? "steady" : "sync") || (r.phase != "scan" && r.phase != "fine") ||
             r.layout.ordinal > 256 || r.mad < 0 || r.fft_rate < 0 ||
             (r.layout.ordinal && (!r.fft_ms || !r.fft_rate || !r.layout.pass1)) ||
@@ -153,9 +166,10 @@ inline Profile parse_profile(const std::string& bytes) {
             p.begin = at;
             state = format;
         } else if (state != outside && !line.empty()) {
-            if (state == format && (line == "format = 1" || line == "format = 2" || line == "format = 3")) {
+            if (state == format && (line == "format = 1" || line == "format = 2" || line == "format = 3" || line == "format = 4")) {
                 if (line == "format = 1") width = v1_columns;
                 if (line == "format = 2") width = v2_columns;
+                if (line == "format = 3") width = v3_columns;
                 state = matrix;
             }
             else if (state == matrix && line == "matrix = [") state = header;
@@ -194,7 +208,7 @@ inline void persist(const fs::path& path, const std::vector<Row>& measured) {
     for (auto name : columns) table[0].push_back(json::quote(name));
     for (const auto& row : p.rows) table.push_back(row.cells());
     std::ostringstream out;
-    out << cpu_stage1_section << "\nformat = 3\n";
+    out << cpu_stage1_section << "\nformat = 4\n";
     ecm_stage2::tune::write_aligned_matrix(out, table);
     if (p.begin == bytes.npos) bytes += (bytes.empty() ? "" : "\n\n") + out.str();
     else bytes.replace(p.begin, p.end - p.begin, out.str());
@@ -245,10 +259,13 @@ inline Decision select_plan(const std::string& path, unsigned exponent, uint64_t
             if (defaults.empty()) continue;
             const Row* best = nullptr;
             for (auto* r : group) {
-                if (!defaults.count(r->window) || r->length != defaults.begin()->second->length ||
-                    r->length != defaults.at(r->window)->length || r->total != defaults.at(r->window)->total) continue;
+                if (!defaults.count(r->window)) continue;
+                const auto* control = defaults.at(r->window);
+                if (control->length != defaults.begin()->second->length || r->total != control->total) continue;
                 if (r->layout.ordinal) {
-                    const auto* control = defaults.at(r->window);
+                    // The DLL independently enumerates the admissible lengths.
+                    if (r->length != control->length && (!gwnum_medium_exponent(exponent) ||
+                        r->length < control->length || 2ull*r->length > 3ull*control->length)) continue;
                     // An FFT-only win never promotes a plan. Require a complete
                     // point-loop advantage over the same window without forcing.
                     if (r->repeats < 5 || control->repeats < 5 ||

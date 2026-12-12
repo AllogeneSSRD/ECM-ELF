@@ -13,9 +13,20 @@
 
 // Production and tuning must budget identical dictionaries and use the same
 // block boundaries (notably for the alternate 3K Edwards formula).
-inline uint64_t gwnum_worker_bytes(size_t bits, uint64_t entries) {
+GwnumPlanInfo gwnum_plan_info(unsigned exponent, const ecm_gw_fft_layout& layout = {});
+
+inline uint64_t gwnum_worker_bytes(size_t bits, uint64_t entries, const GwnumPlanInfo& plan) {
     const auto limb_bytes = (uint64_t(bits) + 63) / 64 * 8;
-    return (2ull << 20) + (256 + 48 * entries) * (limb_bytes + 256);
+    constexpr uint64_t reserve = 2ull << 20;
+    if (!plan.operand_bytes || !entries)
+        return reserve + (256 + 48 * entries) * (limb_bytes + 256);
+    // A native dictionary has three spectra per entry and a blocked prefix.
+    // Budget the retained plan even during degenerate denominator replay:
+    // four packed coordinates and five GMP values with double-width capacity.
+    const auto prefix = std::min<uint64_t>(entries, 15 + entries / 16);
+    const auto fft = (64 + 3 * entries + prefix) * (uint64_t(plan.operand_bytes) + 256);
+    const auto replay = (128 + 16 * entries) * (limb_bytes + 256);
+    return reserve + plan.setup_bytes + fft + replay;
 }
 
 inline uint32_t edwards_chunk_bits(size_t scalar_bits, size_t bits, bool gwnum) {
@@ -53,6 +64,7 @@ struct GwnumTarget {
     mutable std::atomic<uint64_t> iterations{0}, nanoseconds{0};
     void report_loop(const char* curve, unsigned threads, int window) const;
     ecm_gw_fft_layout layout{};
+    uint64_t recovery_budget = 0; // per worker, including the current plan
     unsigned exponent = 0;
     std::vector<uint32_t> modulus;
     GwnumTarget(mpz_srcptr n, const ecm_stage1::Stage1Identity& identity, bool enabled);

@@ -876,7 +876,8 @@ static std::optional<uint64_t> edwards_cpu_budget() {
     return std::nullopt;
 }
 
-static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool gwnum, int window) {
+static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool gwnum, int window,
+                                         const GwnumPlanInfo& info) {
     using ecm_edwards_memory::mib;
     const uint64_t entries = uint64_t{1} << (window - 2);
     // Include thread/allocator slack, field buffers, table slots and simultaneous
@@ -884,7 +885,7 @@ static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool
     const uint64_t limb_bytes = (uint64_t(bits) + 63) / 64 * 8;
     // Include concurrent GMP dictionary construction and a retained FFT plan
     // with three spectra per entry, allowing for general-modulus dual plans.
-    if (gwnum) return gwnum_worker_bytes(bits, entries);
+    if (gwnum) return gwnum_worker_bytes(bits, entries, info);
     const uint64_t gmp = wide ? 128 * limb_bytes
         : entries * (7 * (ecm_cpu::gmp_fixed_width_bits / 8) + 3 * (sizeof(mpz_t) + 2 * limb_bytes));
     const uint64_t lane_bytes = ((uint64_t(bits) + 51) / 52) * 8 * sizeof(uint64_t);
@@ -903,13 +904,13 @@ struct EdwardsCpuPlan {
 static std::optional<EdwardsCpuPlan> choose_edwards_cpu_plan(
     uint64_t budget, uint64_t shared_bytes, size_t modulus_bits, size_t scalar_bits,
     bool simd, bool wide, bool gwnum, uint32_t workers, int window, int minimum_window,
-    const EdwardsNafPlan* cached, unsigned limit_mb, bool prefer_workers) {
+    const EdwardsNafPlan* cached, unsigned limit_mb, bool prefer_workers, const GwnumPlanInfo& info) {
     if (shared_bytes > budget)
         return std::nullopt;
     const bool needs_naf = simd || gwnum || !wide;
     const bool prefer_packed = needs_naf && edwards_naf_bytes(scalar_bits) > 64 * ecm_edwards_memory::mib;
     for (int w = window; w >= minimum_window; --w) {
-        const auto per_worker = edwards_cpu_worker_bytes(modulus_bits, simd, wide, gwnum, w);
+        const auto per_worker = edwards_cpu_worker_bytes(modulus_bits, simd, wide, gwnum, w, info);
         const bool hit = cached && w == window;
         // Free memory already excludes a live cached plan. The configured cap
         // still includes that plan when it is used by this batch.
@@ -1014,8 +1015,8 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
                                                          requested_window)) {
             requested_window = int(tuned.window);
             target.layout = tuned.layout;
-            ecm_ts_fprintf(stdout, "cpu_stage1_tune: matched naf_window=%u threads=%u fft_impl=%u\n",
-                           tuned.window, requested_workers, target.layout.ordinal);
+            ecm_ts_fprintf(stdout, "cpu_stage1_tune: matched naf_window=%u threads=%u fft_impl=%u length=%llu\n",
+                           tuned.window, requested_workers, target.layout.ordinal, (unsigned long long)target.layout.length);
         }
     }
 #endif
@@ -1082,13 +1083,28 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
             }
         }
     }
+    const auto native = gwnum_plan_info(target.exponent);
+    auto chosen = native;
+    if (target.layout.ordinal && native.operand_bytes) {
+        const auto forced = gwnum_plan_info(target.exponent, target.layout);
+        // Reserve enough even if the DLL has to fall back to its native plan.
+        chosen.setup_bytes = (std::max)(chosen.setup_bytes, forced.setup_bytes);
+        chosen.operand_bytes = (std::max)(chosen.operand_bytes, forced.operand_bytes);
+    }
     auto select_plan = [&] {
         budget = edwards_cpu_budget();
         return choose_edwards_cpu_plan(budget.value_or(0), shared_bytes, target.exponent ? target.exponent : modulus_bits, scalar_bits,
                                        use_simd, wide, use_gwnum, requested_workers, initial_window, minimum_window,
-                                       naf.get(), limit_mb, large_table);
+                                       naf.get(), limit_mb, large_table, chosen);
     };
     auto plan = select_plan();
+    // A larger FFT must not cost a worker or force a smaller dictionary.
+    if (target.layout.ordinal && (!plan || plan->workers != requested_workers ||
+        plan->window != requested_window || minimum_window == initial_window)) {
+        target.layout = {};
+        chosen = native;
+        plan = select_plan();
+    }
     if (!plan) {
         naf.reset();
         edwards_drop_cached_naf();
@@ -1132,6 +1148,11 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     const uint32_t nthreads = plan->workers;
     if (nthreads != requested_workers || window != requested_window || minimum_window == initial_window)
         target.layout = {};
+    if (native.operand_bytes) {
+        const auto cap = ecm_edwards_memory::configured_budget(budget.value_or(0), limit_mb);
+        const auto spare = cap > plan->bytes ? (cap - plan->bytes) / nthreads : 0;
+        target.recovery_budget = gwnum_worker_bytes(target.exponent, 1ull << (window - 2), chosen) + spare;
+    }
     const bool forced_packed = naf && naf->packed() && edwards_naf_bytes(scalar_bits) <= 64 * ecm_edwards_memory::mib;
     const bool downgraded = window != requested_window || nthreads != requested_workers || forced_packed;
     if (opt.execution.verbose || downgraded) {

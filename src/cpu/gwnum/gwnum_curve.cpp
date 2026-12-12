@@ -27,6 +27,8 @@ namespace {
 using Info = uint32_t (*)(void*, int, double*);
 struct Plugin {
     Info info = nullptr;
+    GetStage1Plan inspect = nullptr;
+    GetEdwardsRetry retry = nullptr;
     const GwnumLoopLayouts* layouts = nullptr;
     HMODULE module = nullptr;
     const ecm_gwnum_api* api = nullptr;
@@ -64,6 +66,8 @@ struct Plugin {
             return;
         }
         api = table;
+        retry = reinterpret_cast<GetEdwardsRetry>(GetProcAddress(module, "ecm_gwnum_edwards_retry_v1"));
+        inspect = reinterpret_cast<GetStage1Plan>(GetProcAddress(module, "ecm_gwnum_stage1_plan_v1"));
         const auto get_layouts = reinterpret_cast<GetLoopLayouts>(GetProcAddress(module, "ecm_gwnum_loop_layouts"));
         if (get_layouts) layouts = get_layouts(1);
         info = reinterpret_cast<Info>(GetProcAddress(module, "ecm_gwnum_loop_info"));
@@ -278,6 +282,20 @@ const char* edwards_stage1_gwnum_load_error() {
     return "GWNUM Edwards Stage1 requires a gwnum.dll with the Edwards NAF API";
 }
 
+GwnumPlanInfo gwnum_plan_info(unsigned exponent, const ecm_gw_fft_layout& layout) {
+#ifdef _WIN64
+    if (gwnum_medium_exponent(exponent)) {
+        const auto inspect = gwnum_plugin().inspect;
+        GwnumPlanInfo result{};
+        if (inspect && inspect(exponent, layout.ordinal ? &layout : nullptr, &result)) return result;
+    }
+#else
+    (void)exponent;
+    (void)layout;
+#endif
+    return {};
+}
+
 bool gwnum_has_native_dictionary(unsigned exponent) {
 #ifdef _WIN64
     if (exponent < 10000) return false;
@@ -337,44 +355,71 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
         }
     }
     if (!plan || count != entries) return fail();
-    bool prepared = false;
-    if (gwnum_has_native_dictionary(target.exponent)) {
-        Words packed(3ull * words);
-        auto* dest = packed.data();
-        for (auto value : {seed.x.v, seed.y.v, seed.d.v}) {
-            if (mpz_sgn(value) < 0 || mpz_cmp(value, n) >= 0) return Result::Error;
-            mpz_export(dest, nullptr, -1, sizeof(uint32_t), 0, 0, value);
-            dest += words;
+    auto initialize = [&]() -> Result {
+        bool prepared = false;
+        if (gwnum_has_native_dictionary(target.exponent)) {
+            Words packed(3ull * words);
+            auto* dest = packed.data();
+            for (auto value : {seed.x.v, seed.y.v, seed.d.v}) {
+                if (mpz_sgn(value) < 0 || mpz_cmp(value, n) >= 0) return Result::Error;
+                mpz_export(dest, nullptr, -1, sizeof(uint32_t), 0, 0, value);
+                dest += words;
+            }
+            Words product(words);
+            if (api->prepare_dictionary(plan, packed.data(), product.data(), message, sizeof(message))) return Result::Error;
+            Integer denominator, reciprocal;
+            import_words(denominator.v, product, n);
+            const auto status = inverse(reciprocal.v, denominator.v, n, factor);
+            if (status == Setup::Factor) return Result::Factor;
+            if (status == Setup::Ready) {
+                const auto inv = export_words(reciprocal.v, words);
+                if (api->reset_prepared(plan, xyz.data(), inv.data(), message, sizeof(message))) return Result::Error;
+                prepared = true;
+            }
         }
-        Words product(words);
-        if (api->prepare_dictionary(plan, packed.data(), product.data(), message, sizeof(message))) return fail();
-        Integer denominator, reciprocal;
-        import_words(denominator.v, product, n);
-        const auto status = inverse(reciprocal.v, denominator.v, n, factor);
-        if (status == Setup::Factor) return Result::Factor;
-        if (status == Setup::Ready) {
-            const auto inv = export_words(reciprocal.v, words);
-            if (api->reset_prepared(plan, xyz.data(), inv.data(), message, sizeof(message))) return fail();
-            prepared = true;
+        if (!prepared) {
+            // Share the CUDA/OpenCL host path on old DLLs, general plans and
+            // zero products (individual GCD replay on the target).
+            Words table(4ull * words * count);
+            ntt::DictionaryProduct::Accelerate product;
+            if (target.exponent >= 10000) {
+                product = [this](mpz_ptr out, mpz_srcptr a, mpz_srcptr b) {
+                    return auxiliary.multiply_residues(out, a, b);
+                };
+            }
+            const auto status = ntt::affine_dictionary(table, 1, 0, words, naf.window(),
+                                                        seed.x.v, seed.y.v, seed.d.v, n, factor, nullptr, product);
+            if (status == Setup::Factor) return Result::Factor;
+            if (status != Setup::Ready) return Result::Replay;
+            if (api->reset(plan, xyz.data(), table.data(), message, sizeof(message)))
+                return Result::Error;
         }
-    }
-    if (!prepared) {
-        // Share the CUDA/OpenCL host path on old DLLs, general plans and
-        // zero products (individual GCD replay on the target).
-        Words table(4ull * words * count);
-        ntt::DictionaryProduct::Accelerate product;
-        if (target.exponent >= 10000) {
-            product = [this](mpz_ptr out, mpz_srcptr a, mpz_srcptr b) {
-                return auxiliary.multiply_residues(out, a, b);
-            };
-        }
-        const auto status = ntt::affine_dictionary(table, 1, 0, words, naf.window(),
-                                                    seed.x.v, seed.y.v, seed.d.v, n, factor, nullptr, product);
-        if (status == Setup::Factor) return Result::Factor;
-        if (status != Setup::Ready) return Result::Replay;
-        if (api->reset(plan, xyz.data(), table.data(), message, sizeof(message)))
-            return fail();
-    }
+        return Result::Complete;
+    };
+    // Never continue from a suspect accumulator or publish a failed block.
+    // xyz is the last successful raw read (or the initial/resumed point).
+    // A production worker may rebuild once per curve, outside the timer.
+    bool retried = false;
+    auto retry = [&](size_t cursor) {
+        const auto& plugin = gwnum_plugin();
+        if (probe || retried || !target.recovery_budget || !plugin.retry || !plugin.layouts) return false;
+        ecm_gw_fft_layout next{};
+        if (!plugin.retry(plan, target.exponent, &next)) return false;
+        const auto info = gwnum_plan_info(target.exponent, next);
+        if (!info.operand_bytes || gwnum_worker_bytes(target.exponent, entries, info) > target.recovery_budget)
+            return false;
+        ecm_ts_fprintf(stderr, "GWNUM Edwards retry: %s; length=%llu cursor=%zu\n",
+                       message, (unsigned long long)next.length, cursor);
+        retried = true;
+        api->destroy(plan);
+        plan = plugin.layouts->edwards(target.modulus.data(), words, target.exponent, entries,
+                                       message, sizeof(message), &next);
+        return plan != nullptr;
+    };
+    auto status = initialize();
+    if (status == Result::Error && retry(done)) status = initialize();
+    if (status != Result::Complete) return status == Result::Error ? fail() : status;
+    size_t verified = done;
     const auto project = [&](mpz_ptr rx, mpz_ptr ry, mpz_ptr rz) {
         auto* source = xyz.data();
         for (auto dest : {rx, ry, rz}) {
@@ -391,7 +436,13 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
                                             : GwnumLoopProbe::Span{done, limit};
         for (size_t i = 0; i < length; ++i)
             digits[i] = static_cast<int16_t>(naf[naf.size() - 1 - source - i]);
-        if (api->advance(plan, digits.data(), length, message, sizeof(message))) return fail();
+        if (api->advance(plan, digits.data(), length, message, sizeof(message))) {
+            if (!retry(verified)) return fail();
+            done = verified;
+            status = initialize();
+            if (status != Result::Complete) return status == Result::Error ? fail() : status;
+            continue;
+        }
         done += length;
         const bool sampled = timer.finish(length, plan, true);
         // A timed stream reuses the digit schedule on the same accumulator.
@@ -405,6 +456,7 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
             break;
         } else {
             project(current.Rx, current.Ry, current.Rz);
+            verified = done;
             current.bitnum = uint32_t(done);
             if (!progress(ctx, &current)) return Result::Stopped;
         }
