@@ -64,7 +64,7 @@ constexpr unsigned crt_weighted_continuous_exp(unsigned type, unsigned length, u
 }
 
 struct EdwardsCrtWeightedSize {
-    unsigned length, max_exp, fused_max_exp;
+    unsigned length, max_exp, fused_max_exp, mixed_max_exp;
 };
 
 template<unsigned Type>
@@ -73,7 +73,8 @@ inline const auto crt_edwards_weighted_sizes = [] {
     std::array<EdwardsCrtWeightedSize,std::size(crt_edwards_weighted_lengths)> sizes{};
     for (std::size_t i = 0; i < sizes.size(); ++i) {
         const auto length = crt_edwards_weighted_lengths[i];
-        sizes[i] = {length,crt_weighted_continuous_exp(Type,length,1),crt_weighted_continuous_exp(Type,length,4)};
+        sizes[i] = {length,crt_weighted_continuous_exp(Type,length,1),crt_weighted_continuous_exp(Type,length,4),
+                    Type == 20 ? crt_weighted_continuous_exp(Type,length,2) : 0};
     }
     return sizes;
 }();
@@ -142,6 +143,13 @@ inline unsigned edwards_crt_max_exp(unsigned type, unsigned length, unsigned bpw
         }
     }
     return best;
+}
+
+inline unsigned crt20_mixed_max_exp(unsigned length, unsigned bpw = 0) {
+    for (const auto& size : crt_edwards_weighted_sizes<20>)
+        if (size.length == length)
+            return bpw ? std::min(std::min(bpw,31u)*length,size.mixed_max_exp) : size.mixed_max_exp;
+    return 0;
 }
 
 inline bool edwards_crt21_tune_eligible(unsigned p, unsigned length, unsigned bpw = 0) {

@@ -1,6 +1,6 @@
 # Edwards Stage1 NTT uses
 
-`[ntt].matrix` 的 `uses` 列保存加权 Goldilocks 和 type20 Edwards NAF 计划的内核配方。它使用和 `prpll_uses` 相同的逗号分隔 `KEY=VALUE` 字符串。每行绑定设备、测量位宽、长度、批量、NAF 窗口和已选形状。旧表缺少 `uses` 时按现有默认规则分派。每个未记录的 use 也沿用默认规则。
+`[ntt].matrix` 的 `uses` 列保存加权 Goldilocks 和 type20 Edwards NAF 计划的内核配方。它使用和 `prpll_uses` 相同的逗号分隔 `KEY=VALUE` 字符串。每行绑定设备、测量位宽、长度、批量、NAF 窗口和已选形状。缺省项沿用默认规则。旧 type20 记录缺少 `EDWARDS_MIXED_3` 时固定为四频谱，保留实测速率对应的执行方式。
 
 ```toml
 uses = "BLOCK_WEIGHTED_CARRY=1, INVERSE_TILE_THREADS=256, CARRY_SCRATCH_REUSE=1"
@@ -39,7 +39,7 @@ uses = "BLOCK_WEIGHTED_CARRY=1, INVERSE_TILE_THREADS=256, CARRY_SCRATCH_REUSE=1"
 
 CUDA Goldilocks 加权 Edwards 计划在选定批量上先比较这两种布局，再扫描其他内核参数。每个候选都按生产计划核对系数界与显存预算。仅一条路径可行时，跳过不可用的候选。比较的是包含零列和加点列的 NAF 主循环，未计入建表和拆批开销。
 
-`[ntt].matrix` 沿用 `uses` 列。旧行缺少此键时按当前指数和长度选择默认值。用 `--ntt-diagnostics` 查看 `stage1_ntt_plan` 的实际分派，界外计划不显示这个键。
+`[ntt].matrix` 沿用 `uses` 列。Goldilocks 旧行缺少此键时按当前指数和长度选择默认值。type20 新计划按两模乘积的连续界启用三频谱，支持 192 至 2048 点的八种长度，详见 [type20 三频谱加点](../architecture/NTT.md#type20-三频谱加点)。用 `--ntt-diagnostics` 查看 `stage1_ntt_plan` 的实际分派，界外计划不显示这个键。
 
 [调优回归](../../tools/test/test_stage1_ntt_uses.py) · [性能和容量对照](STAGE1_MERSENNE_NTT.md#三频谱字典与工作区复用)
 
@@ -69,7 +69,7 @@ RTX 4060 Laptop GPU 的 44 条精测记录覆盖 5,003、9,689、19,937、26,003
 
 循环把曲线相邻等分，奇数时第一组多一条。两条流使用各自的 Graph 和相互独立的曲线区间，共用同一份根表与 NAF 字典。默认每个 Graph 窗口后汇合，使用共同游标和原有坐标排列。恢复时可切换单流或双流。
 
-`-tune` 在确定 Type 20 形状、Graph 和批量角色后，对具有至少两条曲线的已选档比较两种提交方式。双路共享适用时先测双路共享，再固定获选算术测试双流。调优表保存获选的实测吞吐。 [生产执行](../../src/cuda/stage1/ntt/crt_edwards.cu) · [调优选择](../../src/cuda/stage1/ntt/tune.cpp)
+`-tune` 固定已选长度、批量、Graph 和倍点融合方案，再比较三种提交方式。每种方式都测试合法的三、四频谱加点和可选双路共享。`3spec+async` 表示三频谱加异步双流，`4spec+shared+dual` 表示四频谱、双路共享和同步双流。正式表保留获选组合。 [生产执行](../../src/cuda/stage1/ntt/crt_edwards.cu) · [调优选择](../../src/cuda/stage1/ntt/tune.cpp)
 
 RTX 4060 Laptop 的生产对照覆盖 4,423–44,497 位、8 种长度和 32/64/128/256/512 曲线。M19937 同时测 768 点分离和 1024 点融合，共 45 个组合。按组合中位数，32 曲线的增幅为 −11.01%，64 为 +2.55%，128 为 +7.55%，256 为 +4.34%，512 为 +3.07%。256 和 512 的全部组合分别提高 3.43%–9.51% 和 1.79%–8.29%。32 曲线在 1536 和 2048 点也有收益；128 曲线在 192 和 256 点仍有小幅回退。 [逐位宽数据和遥测](../../data/experiments/ada-stage1-dual-stream-20261209/)
 
@@ -77,7 +77,7 @@ RTX 4060 Laptop 的生产对照覆盖 4,423–44,497 位、8 种长度和 32/64/
 
 ### CRT_DUAL_STREAM_ASYNC
 
-`uses = "CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1"` 启用双流异步推进。`CRT_DUAL_STREAM_ASYNC=0` 或缺省时逐窗汇合。只有 `-tune` 先选中双流，才会继续比较异步推进与逐窗等待。
+`uses = "CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1"` 启用双流异步推进。`CRT_DUAL_STREAM_ASYNC=0` 或缺省时逐窗汇合。调优会直接比较异步双流和单流，即使逐窗同步双流更慢。
 
 两条流各自维护提交和完成位置。常规推进时，每条流保留至多 16 个已提交但尚未回收的窗口，提交位置最多领先另一条流 16 个窗口，以限制暂停时要补齐的工作量。推进期间主机查询完成事件，仍按 Graph 窗口划分算术工作。遇到定期检查点或暂停请求，主机停止新的常规提交，把落后流补到最远已提交位置，两流完成后按共同游标保存。保存后继续提交，暂停时返回。正常结束时也会汇合，以便读取最终坐标。原有检查点支持在单流、逐窗双流、异步双流间恢复。 [提交和汇合实现](../../src/cuda/stage1/ntt/crt_edwards.cu)
 

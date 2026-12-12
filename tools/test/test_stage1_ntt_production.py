@@ -209,7 +209,7 @@ def main():
             call, data = direct(work, command, p, b1, sigma, curves)
             log = run(work, call, text=data)
             assert f"stage1_ntt_naf_selection: p={p} naf={window} source=tune" in log, log
-            assert "stage1_ntt_selection: source=tune " in log and f'uses="{recipe}"' in log, log
+            assert "stage1_ntt_selection: source=tune " in log and f'uses="EDWARDS_MIXED_3=0, {recipe}"' in log, log
             assert saved_points(work / "out.save", p, b1, True) == expected
         print("PASS Stage1 NTT automatic window and CRT recipe selection across B1", flush=True)
         return
@@ -225,6 +225,7 @@ def main():
         row = dict(zip(columns, values))
         assert (row["reference_bits"], row["bpw"]) == (source, 26)
         recipe = "CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1"
+        recipe = "EDWARDS_MIXED_3=0, " + recipe
         # Pin the fused dual-stream recipe regardless of which benchmark won.
         row.update(uses=recipe, dataflow=EDWARDS_2XY_FREQUENCY, max_exp=source)
         for name, p, target_b1, extra, measured_naf_bytes, reused in (
@@ -297,7 +298,7 @@ def main():
                     [host_bytes] = re.findall(r"host_dictionary_bytes=(\d+)",log)
                     assert int(host_bytes) == 3 * 8 * ((p+31)//32) * 4, log
                 else:
-                    upload = 4 * 16 * 8 * ((p+31)//32) * 4
+                    upload = (3 if kind == 20 else 4) * 16 * 8 * ((p+31)//32) * 4
                     assert f"dictionary_workspace_bytes={upload}" in log, log
             assert points["gpu"] == points["host"] and len(points["gpu"]) == 8
             print(f"PASS Edwards CRT {kind} device-resident dictionary and host reference",flush=True)
@@ -311,7 +312,7 @@ def main():
                 auto_env = {key: value for key, value in env.items() if key != "ECM_EDWARDS_NTT_DICTIONARY"}
                 log = run(work, call, text=data, env_override=auto_env)
                 assert "backend=gpu root_inverse_ms=" in log and "building on the host" not in log, log
-                assert "dictionary_spectra_bytes=50331648 dictionary_workspace_bytes=393216" in log
+                assert "dictionary_spectra_bytes=37748736 dictionary_workspace_bytes=393216" in log
                 assert saved_points(work / "out.save", p, 32, True) == points["gpu"]
 
                 # A small table fits 1 MiB together with the host upload buffer,
@@ -365,7 +366,10 @@ def main():
             winners = {batch: w for w, batch in expected.items()}
             for section in log.split("stage1_ntt_entry: type=")[1:]:
                 screened = re.findall(r"stage1_ntt_naf_screen: .*?naf=(\d+) capacity=(\d+).*?refine=(\d+)", section)
-                assert {int(w): int(batch) for w, batch, _ in screened} == expected, section
+                capacities = expected.copy()
+                if section.startswith("20 ") and cap == 4:
+                    capacities[12] = 3  # Three 512-point spectra per entry under 40 MiB.
+                assert {int(w): int(batch) for w, batch, _ in screened} == capacities, section
                 assert {int(w) for w, _, refine in screened if refine == "1"} == set(winners.values()), section
                 assert {int(w) for w in re.findall(r"stage1_ntt_round: .*?naf=(\d+) phase=fine", section)} == set(winners.values()), section
             rows = tune_rows(screen / "tune.toml")
@@ -379,7 +383,7 @@ def main():
         assert "stage1_ntt_naf_screen:" not in log, log
         assert set(re.findall(r"stage1_ntt_round: .*?naf=(\d+) phase=fine",log)) == {"6","7","8"}, log
 
-        for limit, fused, separate in ((0, 19290, 20058), (25, 19200, 19200), (26, 19290, 19968)):
+        for limit, fused, separate in ((0, 19290, 19674), (25, 19200, 19200), (26, 19290, 19674)):
             extra = 'ntt_convolution = "20"\nntt_length = 768\nedwards_naf_window_bits = 6\n'
             if limit:
                 extra += f'ntt_bits_per_word = {limit}\n'
@@ -407,7 +411,7 @@ def main():
                 reference = saved_points(width_work / "out.save", 18959, 128, True)
                 (width_work / "out.save").unlink()
                 repaired = run(width_work, call, "separate_cache", data)
-                assert re.search(r"^.*\b2c\s+[\d.]+.*dataflow=32768 crt32,2xy\+inverse$", repaired, re.M), repaired
+                assert re.search(r"^.*\b2c\s+[\d.]+.*dataflow=32768 uses=\"EDWARDS_MIXED_3=1\" crt32,2xy\+inverse$", repaired, re.M), repaired
                 restored = tune_rows(width_profile)
                 assert {row["dataflow"] for row in restored} == {0, EDWARDS_2XY_FREQUENCY}, restored
                 winner = int(max(restored, key=lambda row: row["iter_per_s"])["dataflow"] != 0)
@@ -424,7 +428,8 @@ def main():
             log = run(work, tune, f"command_{kind}")
             assert "stage1_ntt_length_done" in log and "stage1_ntt_crt_fusion_scan:" in log, log
             assert "stage1_ntt_graph_scan:" in log and re.search(r"\bMin\s+\d+\s+\d+.*iter/s", log), log
-            assert "dataflow=32768 crt32,2xy+inverse" in log and "dataflow=0 crt32" in log, log
+            suffix = ' uses="EDWARDS_MIXED_3=1"' if kind == 20 else ""
+            assert f"dataflow=32768{suffix} crt32,2xy+inverse" in log and f"dataflow=0{suffix} crt32" in log, log
             rows = [row for row in tune_rows() if row["ntt_type"] == f"stage1_crt{kind}"]
             assert rows and len(rows) == len({row["length"] for row in rows}), rows
             assert all(row["reference_bits"] == p and row["batch"] == curves for row in rows)
@@ -462,7 +467,8 @@ def main():
         log = run(find_work, find_cmd + ["-tune", "ntt,type=20,exp=5003,naf=6,time=0.10,repeat=1:2,find=70", "256"])
         assert "stage1_ntt_graph_scan:" not in log, log
         _, search = log.split("stage1_ntt_find:",1)
-        find_samples = re.findall(measures,search.split("stage1_ntt_crt_fusion_scan:",1)[0])
+        find_samples = re.findall(measures,search.split("stage1_ntt_crt_fusion_scan:",1)[0].replace(
+            ' uses="EDWARDS_MIXED_3=1"', ''))
         assert any(int(batch) not in (1,2,4,8) for batch, _, _, _ in find_samples), log
         assert re.search(r"70%\s+192\s+\d+.*iter/s",log), log
 
@@ -517,7 +523,7 @@ def main():
         log = run(pair, pair_cmd + ["-tune", request, str(b1)])
         entries = [(int(kind), int(length), int(limit), int(exp)) for kind, length, limit, exp in re.findall(
             r"stage1_ntt_entry: type=(\d+) length=(\d+) max_exp=(\d+) p=(\d+)", log)]
-        assert entries == [(21, 256, 6676, p), (20, 256, 6894, p), (20, 384, 9838, p)], log
+        assert entries == [(21, 256, 6676, p), (20, 256, 6766, p), (20, 384, 9838, p)], log
         assert "stage1_ntt_crt_fusion_scan: type=21" not in log, log
         assert f"stage1_ntt_crt21_compare: source=command p={p} " in log, log
         rows = tune_rows(pair / "tune.toml")
@@ -583,6 +589,12 @@ def main():
 
         settings = ('ntt_convolution = "20"\nntt_length = 256\nedwards_naf_window_bits = 6\n'
                     'ntt_window_bits = 64\nntt_curve_init = "gmp"\n')
+        tiers, tier_cmd = fixture("crt20_tiers", model="ed", extra=settings)
+        grid = "ntt,type=20,length=256,naf=6,batch=1,time=0.05,repeat=1:1"
+        log = run(tiers, tier_cmd + ["-tune", grid, str(b1)])
+        assert re.findall(r"stage1_ntt_entry: type=20 length=256 max_exp=(\d+) p=(\d+)", log) == [
+            (str(cap), str(cap)) for cap in (6638, 6766, 6894)], log
+
         shared, shared_cmd = fixture("crt20_double_shared", model="ed", extra=settings)
         request = "ntt,type=20,exp=6653,naf=6,batch=1-6,find=95,time=0.04,repeat=1:1"
         log = run(shared, shared_cmd + ["-tune", request, str(b1)])
@@ -593,12 +605,14 @@ def main():
         database = shared / "tune.toml"
         rows = tune_rows(database)
         assert len(rows) == len(scans) and {str(row["batch"]): row.get("uses") or "" for row in rows} == chosen, log
-        assert all(row["max_exp"] == 6894 and row["dataflow"] == 0 for row in rows), log
+        assert all(row["max_exp"] == (6766 if "EDWARDS_MIXED_3=1" in row["uses"] else 6894)
+                   and row["dataflow"] == 0 for row in rows), log
+        assert "mixed_choices=2 double_choices=2 stream_choices=3" in log, log
         assert "stage1_ntt_use_scan:" not in run(shared, shared_cmd + ["-tune", request, str(b1)], "warm")
         profile_text = database.read_text(encoding="utf-8")
         inside = run(shared, shared_cmd + ["-tune", request.replace("6653", "6637"), str(b1)], "four_way")
-        assert "stage1_ntt_use_axis: key=CRT_DOUBLE_SHARED" not in inside, inside
-        assert "stage1_ntt_use_axis: key=CRT_DUAL_STREAM" in inside and "stage1_ntt_crt_fusion_scan:" in inside, inside
+        assert "mixed_choices=2 double_choices=1 stream_choices=3" in inside, inside
+        assert "stage1_ntt_crt_fusion_scan:" in inside, inside
 
         # Pin only the recipe for dispatch verification, independent of which timing won.
         columns, *values = ntt_matrix_lengths(tomllib.loads(profile_text)["ntt"]["matrix"])
@@ -607,6 +621,7 @@ def main():
             columns.append("uses")
             row.append("")
         row[columns.index("uses")] = "CRT_DOUBLE_SHARED=1"
+        row[columns.index("max_exp")] = 6894
 
         def write_recipe(path):
             matrix = "matrix = [\n" + "".join(f"    {json.dumps(r)},\n" for r in (columns, row)) + "]\n"
@@ -616,7 +631,7 @@ def main():
         write_recipe(forced / "tune.toml")
         call, data = direct(forced, forced_cmd, p, b1, sigma, 1)
         log = run(forced, call, text=data)
-        assert 'uses="CRT_DOUBLE_SHARED=1"' in log and "pipeline=crt32,double-shared" in log, log
+        assert 'uses="EDWARDS_MIXED_3=0, CRT_DOUBLE_SHARED=1"' in log and "pipeline=crt32,double-shared" in log, log
         assert saved_points(forced / "out.save", p, b1, True) == saved_points_expected(p, b1, sigma, 1)
 
         (forced / "out.save").unlink()
@@ -633,30 +648,49 @@ def main():
         log = run(forced, call, "reject_invalid_record", data)
         assert "invalid Edwards CRT Stage1 NTT packing" in log and "pipeline=crt32,double-shared" not in log, log
         assert saved_points(forced / "out.save", outside, b1, True) == saved_points_expected(outside, b1, sigma, 1)
+        row[columns.index("reference_bits")] = p
+        row[columns.index("uses")] = "EDWARDS_MIXED_3=1, CRT_DOUBLE_SHARED=1"
+        for cap in (6894, 6766):
+            row[columns.index("max_exp")] = cap
+            write_recipe(forced / "tune.toml")
+            (forced / "out.save").unlink()
+            call, data = direct(forced, forced_cmd, p, b1, sigma, 1)
+            log = run(forced, call, f"mixed_cap_{cap}", data)
+            assert ("invalid Edwards CRT Stage1 NTT max_exp" in log) == (cap == 6894), log
+            assert ('uses="EDWARDS_MIXED_3=1, CRT_DOUBLE_SHARED=1"' in log) == (cap == 6766), log
+            assert saved_points(forced / "out.save", p, b1, True) == saved_points_expected(p, b1, sigma, 1)
         print("PASS Type20 double sharing use roles, winner publication, warm reuse and capacity admission", flush=True)
 
         # An odd split must preserve the original order across every CRT slot.
         work, cmd = fixture("crt20_dual_stream_odd", model="ed", extra=settings)
         tune_request = f"ntt,type=20,exp={outside},naf=6,batch=3,time=0.05,repeat=1:1"
         log = run(work, cmd + ["-tune", tune_request, str(b1)], "tune")
-        assert "stage1_ntt_use_axis: key=CRT_DUAL_STREAM" in log, log
-        dual_won = "stage1_ntt_use_axis_best: option=CRT_DUAL_STREAM=1 " in log
-        assert ("stage1_ntt_use_axis: key=CRT_DUAL_STREAM_ASYNC " in log) == dual_won, log
+        assert "mixed_choices=2 double_choices=1 stream_choices=3" in log, log
+        for fields in (3, 4):
+            for streams in ("single", "dual", "async"):
+                assert f"{fields}spec+{streams}" in log, log
         profile = work / "tune.toml"
         prefix = profile.read_text(encoding="utf-8").split("[ntt]", 1)[0]
         [record] = tune_rows(profile)
         call, data = direct(work, cmd, outside, b1, sigma, 3)
         expected = saved_points_expected(outside, b1, sigma, 3)
-        for recipe, valid in (("CRT_DUAL_STREAM=1", True),
+        record.update(dataflow=EDWARDS_2XY_FREQUENCY, max_exp=6638)
+        for recipe, valid in (("EDWARDS_MIXED_3=1, CRT_DUAL_STREAM=1", True),
+                              ("EDWARDS_MIXED_3=1, CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1", True),
+                              ("CRT_DUAL_STREAM=1", True),
                               ("CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1", True),
                               ("CRT_DUAL_STREAM_ASYNC=1", False)):
             record["uses"] = recipe
             matrix = [list(record), list(record.values())]
             profile.write_text(prefix + "[ntt]\nmatrix = [\n" +
                                "".join(f"    {json.dumps(row)},\n" for row in matrix) + "]\n", encoding="utf-8")
-            log = run(work, call, f"forced_{recipe.split(', ')[-1]}", data)
+            log = run(work, call, f"forced_{recipe}", data)
             if valid:
-                assert f'uses="{recipe}"' in log, log
+                three = recipe.startswith("EDWARDS_MIXED_3=1")
+                actual = recipe if three else "EDWARDS_MIXED_3=0, " + recipe
+                assert f'uses="{actual}"' in log, log
+                size = (3 if three else 4) * 16 * 256 * 3 * 8
+                assert f"dictionary_spectra_bytes={size} " in log, log
             else:
                 assert "invalid Type20 Stage1 NTT uses or batch" in log and 'uses="CRT_DUAL_STREAM_ASYNC=1"' not in log, log
             assert saved_points(work / "out.save", outside, b1, True) == expected
@@ -691,6 +725,10 @@ def main():
             assert record["ntt_shape"] == f"{kind}:{points}:0", log
             assert record["ntt_graph_bits"] == str(graph), log
             assert ("pipeline=crt32,2xy+inverse" in log) == fused, log
+            if kind == 20:
+                cap = {192: 5112, 256: 6766, 384: 10030, 768: 19674, 2048: 51049}[length]
+                assert int(record["ntt_mixed_max_exp"]) == cap, log
+                assert ("EDWARDS_MIXED_3=1" in log) == (p <= cap), log
             if length == 4096 and kind == 13:
                 assert (record["ntt_max_exp"], record["ntt_fused_max_exp"]) == ("51200", "49152"), log
             if length == 2048 and kind == 20:

@@ -730,6 +730,10 @@ std::optional<Cached> decode_crt(const Fields& row, const Stage1NttOptions& base
     plan.window = unsigned(uint(row,"graph_bits"));
     plan.dataflow = flow;
     if (row.count("uses")) plan.uses = ecm_stage1::parse_ntt_uses(pt::text(row,"uses"));
+    // Legacy Type20 rows timed four spectra, including at smaller exponents.
+    if (type == 20 && plan.uses[ecm_stage1::NttUse::MixedThree] == ecm_stage1::NttUses::automatic &&
+        p <= ecm_stage1::crt20_mixed_max_exp(length,base.bpw))
+        plan.uses[ecm_stage1::NttUse::MixedThree] = 0;
     return Cached{fixed_plan(base,plan),ecm_stage2::tune::real(row,"iter_per_s")};
 }
 
@@ -960,13 +964,18 @@ bool same_workload(const Fields& row, const ecm_stage1::Stage1Request& request, 
 
 bool same_dispatch(const Fields& row, const Plan& plan, bool pm1 = false) {
     using ecm_stage2::tune::uint;
+    auto uses = plan.uses;
+    const auto saved = row.count("uses") ? pt::text(row,"uses") : std::string{};
+    if (plan.edwards_crt_type == 20 && uses[ecm_stage1::NttUse::MixedThree] == 0 &&
+        ecm_stage1::parse_ntt_uses(saved)[ecm_stage1::NttUse::MixedThree] == ecm_stage1::NttUses::automatic)
+        uses[ecm_stage1::NttUse::MixedThree] = ecm_stage1::NttUses::automatic;
     return uint(row,"length") == plan.length &&
            (!plan.weighted || plan.edwards_crt_type || !pt::optional_uint(row,"naf_window") ||
             pt::optional_uint(row,"max_exp") == plan.max_exp) && (!pm1 || uint(row,"bpw") == plan.bpw) &&
            pt::text(row,"ntt_type") == tune_ntt_type(plan) &&
            row.count("dataflow") &&
            uint(row,"dataflow") == plan.dataflow &&
-           (row.count("uses") ? pt::text(row,"uses") : std::string{}) == plan.uses.text() &&
+           saved == uses.text() &&
            uint(row,"tile") == plan.tile && uint(row,"max_radix_bits") == plan.outer_max &&
            uint(row,"graph_bits") == plan.window && uint(row,"warp_tail") == unsigned(plan.warp_tail) &&
            uint(row,"passes_forward") == plan.passes &&
@@ -1700,56 +1709,86 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
     ecm_log_accent(EcmLogAccent::Subtitle,
         "stage1_ntt_use_scan: p=%u naf=%u batch=%u length=%u graph=%u baseline_iter_per_s=%.3f uses=\"%s\"\n",
         p,w,winner.batch,winner.plan.length,winner.plan.window,winner.rate,winner.plan.uses.text().c_str());
-    NttUses locked;
     constexpr int option_width = 29;
-    for (const auto& spec : ecm_stage1::ntt_use_specs) {
+    if (winner.plan.edwards_crt_type == 20) {
+        // Host submission and GPU overlap change with the number of kernels per
+        // signed column. Compare all stream modes, even if synchronous dual lost.
         const auto baseline = winner;
-        const bool async_axis = spec.use == NttUse::CrtDualStreamAsync;
-        if (async_axis && baseline.plan.uses[NttUse::CrtDualStream] != 1) continue;
-        const bool available = (crt_shared && spec.use == NttUse::CrtDoubleShared) ||
-            (crt_dual_stream && spec.use == NttUse::CrtDualStream) || async_axis;
-        const int fallback = available ? 0 : NttUses::automatic;
-        const int current = baseline.plan.uses.value_or(spec.use,fallback);
-        if (current == NttUses::automatic) continue;
-        const auto key = std::string(spec.key);
-        const auto option_name = [&](int value) { return key + '=' + std::to_string(value); };
+        const bool mixed = baseline.plan.uses[NttUse::MixedThree] != NttUses::automatic;
+        const auto modes = crt_dual_stream ? 3 : 1;
         ecm_log_accent(EcmLogAccent::Subtitle,
-            "stage1_ntt_use_axis: key=%s fixed=\"%s\" baseline_iter_per_s=%.3f use=\"%s\"\n",
-            key.c_str(),locked.text().c_str(),baseline.rate,baseline.plan.uses.text().c_str());
+            "stage1_ntt_crt_joint: mixed_choices=%d double_choices=%d stream_choices=%d\n",
+            mixed ? 2 : 1,crt_shared ? 2 : 1,modes);
         use_table_header("Uses",option_width,true);
-        auto options = fixed_plan(layout,baseline.plan);
-        for (const int choice : spec.choices) {
-            if (!ecm_stage1::ntt_use_value_supported(spec.use,baseline.plan.length,choice)) continue;
-            const auto option = option_name(choice);
-            if (choice == current) {
-                use_table_row(option.c_str(),baseline.rate,baseline.group_ms,"reused",baseline.plan.uses.text(),option_width,baseline.rate);
-                continue;
+        for (int three = mixed ? 1 : 0; three >= 0; --three)
+            for (int shared = 0; shared <= int(crt_shared); ++shared)
+                for (int mode = 0; mode < modes; ++mode) {
+                    auto options = fixed_plan(layout,baseline.plan);
+                    auto& uses = options.uses;
+                    if (mixed) uses[NttUse::MixedThree] = three;
+                    if (shared) uses[NttUse::CrtDoubleShared] = 1;
+                    if (mode) {
+                        uses[NttUse::CrtDualStream] = 1;
+                        uses[NttUse::CrtDualStreamAsync] = mode-1;
+                    }
+                    const auto name = std::string(three ? "3spec" : "4spec") + (shared ? "+shared" : "") +
+                                      (mode == 2 ? "+async" : mode ? "+dual" : "+single");
+                    SampleReport report;
+                    const bool original = uses.values == baseline.plan.uses.values;
+                    const auto score = original ? baseline :
+                        matrix.sample(options,baseline.batch,SamplePhase::Fine,nullptr,0,false,&report);
+                    auto details = uses.text();
+                    if (!report.skip_reason.empty()) details += " (" + report.skip_reason + ')';
+                    use_table_row(name.c_str(),score.rate,score.group_ms,
+                                  !score.rate ? "skipped" : original || report.reused ? "reused" : "measured",
+                                  details,option_width,baseline.rate);
+                    if (score.rate > winner.rate) winner = score;
+                }
+    } else {
+        NttUses locked;
+        for (const auto& spec : ecm_stage1::ntt_use_specs) {
+            const auto baseline = winner;
+            const int fallback = NttUses::automatic;
+            const int current = baseline.plan.uses.value_or(spec.use,fallback);
+            if (current == NttUses::automatic) continue;
+            const auto key = std::string(spec.key);
+            const auto option_name = [&](int value) { return key + '=' + std::to_string(value); };
+            ecm_log_accent(EcmLogAccent::Subtitle,
+                "stage1_ntt_use_axis: key=%s fixed=\"%s\" baseline_iter_per_s=%.3f use=\"%s\"\n",
+                key.c_str(),locked.text().c_str(),baseline.rate,baseline.plan.uses.text().c_str());
+            use_table_header("Uses",option_width,true);
+            auto options = fixed_plan(layout,baseline.plan);
+            for (const int choice : spec.choices) {
+                if (!ecm_stage1::ntt_use_value_supported(spec.use,baseline.plan.length,choice)) continue;
+                const auto option = option_name(choice);
+                if (choice == current) {
+                    use_table_row(option.c_str(),baseline.rate,baseline.group_ms,"reused",baseline.plan.uses.text(),option_width,baseline.rate);
+                    continue;
+                }
+                options.uses = baseline.plan.uses;
+                options.uses[spec.use] = choice;
+                if (spec.use == NttUse::BlockCarry && choice == 2) {
+                    // A single CTA owns the inverse tile and its carry scratch.
+                    if (baseline.plan.passes != 1 || !(baseline.plan.dataflow & InverseWarpInput)) continue;
+                    for (auto use : {NttUse::SharedInverse,NttUse::InverseThreads,NttUse::ReuseCarryScratch})
+                        options.uses[use] = NttUses::automatic;
+                }
+                // Scratch belongs to block carry and is only available while it is on.
+                if (spec.use == NttUse::BlockCarry && choice == 0)
+                    options.uses[NttUse::ReuseCarryScratch] = NttUses::automatic;
+                SampleReport report;
+                const auto score = matrix.sample(options,baseline.batch,SamplePhase::Fine,nullptr,0,false,&report);
+                auto uses = score.rate > 0 ? score.plan.uses.text() : options.uses.text();
+                if (!report.skip_reason.empty()) uses += " (" + report.skip_reason + ')';
+                use_table_row(option.c_str(),score.rate,score.group_ms,
+                              score.rate > 0 ? (report.reused ? "reused" : "measured") : "skipped",uses,option_width,baseline.rate);
+                if (score.rate > winner.rate) winner = score;
             }
-            options.uses = baseline.plan.uses;
-            options.uses[spec.use] = choice;
-            if (spec.use == NttUse::CrtDualStream)
-                options.uses[NttUse::CrtDualStreamAsync] = choice ? 0 : NttUses::automatic;
-            if (spec.use == NttUse::BlockCarry && choice == 2) {
-                // A single CTA owns the inverse tile and its carry scratch.
-                if (baseline.plan.passes != 1 || !(baseline.plan.dataflow & InverseWarpInput)) continue;
-                for (auto use : {NttUse::SharedInverse,NttUse::InverseThreads,NttUse::ReuseCarryScratch})
-                    options.uses[use] = NttUses::automatic;
-            }
-            // Scratch belongs to block carry and is only available while it is on.
-            if (spec.use == NttUse::BlockCarry && choice == 0)
-                options.uses[NttUse::ReuseCarryScratch] = NttUses::automatic;
-            SampleReport report;
-            const auto score = matrix.sample(options,baseline.batch,SamplePhase::Fine,nullptr,0,false,&report);
-            auto uses = score.rate > 0 ? score.plan.uses.text() : options.uses.text();
-            if (!report.skip_reason.empty()) uses += " (" + report.skip_reason + ')';
-            use_table_row(option.c_str(),score.rate,score.group_ms,
-                          score.rate > 0 ? (report.reused ? "reused" : "measured") : "skipped",uses,option_width,baseline.rate);
-            if (score.rate > winner.rate) winner = score;
+            locked[spec.use] = winner.plan.uses.value_or(spec.use,fallback);
+            ecm_log_accent(EcmLogAccent::Report,
+                "stage1_ntt_use_axis_best: option=%s iter_per_s=%.3f uses=\"%s\"\n",
+                option_name(locked[spec.use]).c_str(),winner.rate,winner.plan.uses.text().c_str());
         }
-        locked[spec.use] = winner.plan.uses.value_or(spec.use,fallback);
-        ecm_log_accent(EcmLogAccent::Report,
-            "stage1_ntt_use_axis_best: option=%s iter_per_s=%.3f uses=\"%s\"\n",
-            option_name(locked[spec.use]).c_str(),winner.rate,winner.plan.uses.text().c_str());
     }
     ecm_log_accent(EcmLogAccent::Report,
         "stage1_ntt_use_best: batch=%u length=%u iter_per_s=%.3f uses=\"%s\"\n",
@@ -3542,10 +3581,7 @@ struct CrtWindowSearch {
         key << "crt/" << candidate.edwards_crt_type() << '/' << p << '/' << uint64_t(request.b1) << '/' << w
             << '/' << candidate.length << '/' << candidate.bpw << '/' << graph_key << '/' << grid.batch_explicit
             << '/' << grid.batch.first << '/' << cap;
-        const bool shared = candidate.edwards_crt_type() == 20 &&
-            ecm_stage1::edwards_crt_double_shared_eligible(p,candidate.length,candidate.bpw);
-        settings << (candidate.edwards_crt_type() == 20 && cap > 1 ? "fusion-roles-v5/" :
-                      shared ? "fusion-roles-v3/" : "fusion-roles-v2/")
+        settings << (candidate.edwards_crt_type() == 20 ? "fusion-roles-v6/" : "fusion-roles-v2/")
                  << grid.fine_repeats << '/' << grid.group_ms << '/' << grid.find_percent;
         scope = key.str();
         search = settings.str();
@@ -3729,7 +3765,9 @@ void append_crt_tune_lengths(std::vector<TuneSize>& plan, const Stage1NttOptions
     std::set<unsigned> type21_exponents;
     const auto add = [&](unsigned p, Stage1NttOptions options) {
         const auto type = options.edwards_crt_type();
-        const auto cap = edwards_crt_max_exp(type,options.length,base.bpw,options.crt_fusion==Fusion::FourWay);
+        auto cap = edwards_crt_max_exp(type,options.length,base.bpw,options.crt_fusion==Fusion::FourWay);
+        if (type == 20 && p <= crt20_mixed_max_exp(options.length,base.bpw))
+            cap = std::min(cap,crt20_mixed_max_exp(options.length,base.bpw));
         if (std::none_of(plan.begin(),plan.end(),[&](const auto& entry) {
             return entry.crt && entry.reference_bits == p && entry.crt->length == options.length &&
                    entry.crt->edwards_crt_type() == type;
@@ -3747,6 +3785,10 @@ void append_crt_tune_lengths(std::vector<TuneSize>& plan, const Stage1NttOptions
                 for (auto& options : crt_candidates(bits,base,type,{length,length})) add(bits,std::move(options));
             };
             add_at(p);
+            if (type == 20) {
+                const auto mixed = crt20_mixed_max_exp(length,base.bpw);
+                if (mixed < p && grid.exp.contains(mixed)) add_at(mixed);
+            }
             const auto fused_limit = edwards_crt_max_exp(type,length,base.bpw,true);
             if (fused_limit && fused_limit < p && grid.exp.contains(fused_limit)) add_at(fused_limit);
         }

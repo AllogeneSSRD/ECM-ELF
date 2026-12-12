@@ -644,6 +644,11 @@ __device__ void finish_carry(uint32_t* result, const Coefficient* coefficients, 
 
 enum class DoubleMode { Original, Parity, Shared };
 
+struct MixedInput {
+    const uint2* zero;
+    bool negative;
+};
+
 struct DoubleInput {
     uint32_t* state = nullptr;
     const uint2* square_bits = nullptr;
@@ -658,10 +663,11 @@ __device__ inline unsigned diagonal_bit(const uint32_t* words, unsigned offset) 
 
 template<class F, bool Warp, bool Cubic, bool Fused, bool Radix4 = false, bool Linear = false,
          bool Indexed = false, bool ReduceLinear = false, unsigned BlockThreads = threads, bool FuseProducts = false,
-         bool Lifted = false, bool Reorder1024 = false, bool FixedRadix4 = true>
+         bool Lifted = false, bool Reorder1024 = false, bool FixedRadix4 = true, bool Mixed = false>
 __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
                         const typename F::value* bias, layout::Shape shape, Tables<F> tables,
-                        layout::Indices left = {}, layout::Indices right = {}, DoubleInput input = {}) {
+                        layout::Indices left = {}, layout::Indices right = {},
+                        std::conditional_t<Mixed,MixedInput,DoubleInput> input = {}) {
     using V = typename F::value;
     extern __shared__ U arena[];
     using Coefficient = decltype(F::coefficient(V{}));
@@ -669,6 +675,7 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
     auto* coefficients = reinterpret_cast<Coefficient*>(arena);
     static_assert(sizeof(V) == sizeof(Coefficient));
     constexpr bool weighted_crt = !Linear && Radix4 && !Warp && is_weighted_pair<F>;
+    static_assert(!Mixed || (std::is_same_v<F,Dual> && weighted_crt && !Fused && !Indexed));
     static_assert(!FuseProducts || (weighted_crt && !Fused));
     static_assert(!Lifted || (weighted_crt && Fused));
     static_assert(!Reorder1024 || (std::is_same_v<F,Dual> && weighted_crt && !Cubic && !FuseProducts &&
@@ -681,6 +688,19 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
         y = bias + (size_t(right.x[blockIdx.y])*shape.curves + blockIdx.x)*shape.length;
     }
     const auto product = [&](unsigned j) -> V {
+        if constexpr (Mixed) {
+            // bias is the positive affine entry (x,y,dxy). The group offset
+            // is already included in both bases. Plane pitch is the full batch.
+            const auto pitch = size_t(shape.curves)*shape.length;
+            const auto* affine = bias + size_t(blockIdx.x)*shape.length;
+            if (blockIdx.y == 2) return F::mul(x[2*pitch+j],affine[2*pitch+j]);
+            const bool h = blockIdx.y == 1;
+            const auto a = F::mul(h ? y[j] : x[j],affine[pitch+j]);
+            const auto b = F::mul(h ? x[j] : y[j],affine[j]);
+            // K=(2^p-1)^2 dominates each product coefficient by coefficient.
+            // Both a+b and a+K-b lie in [0,2U].
+            return h != input.negative ? F::add(a,F::sub(input.zero[j],b)) : F::add(a,b);
+        }
         const auto a = x[j], b = y[j];
         if constexpr (!Fused) {
             return F::mul(a,b);

@@ -222,6 +222,7 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     if (crt==20 || shared != NttUses::automatic || dual_stream != NttUses::automatic ||
         async_stream != NttUses::automatic) {
         NttUses crt_recipe;
+        crt_recipe[NttUse::MixedThree]=recipe[NttUse::MixedThree];
         crt_recipe[NttUse::CrtDoubleShared]=shared;
         crt_recipe[NttUse::CrtDualStream]=dual_stream;
         crt_recipe[NttUse::CrtDualStreamAsync]=async_stream;
@@ -244,7 +245,9 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
         // advertised cap must be a whole digit-width limit or the pipeline ceiling.
         const bool weighted=is_edwards_weighted_crt(crt);
         const auto bpw_limit=weighted ? unsigned((cap+n-1)/n) : 0;
-        const auto max_exp=edwards_crt_max_exp(crt,unsigned(n),bpw_limit,flow!=0);
+        auto max_exp=edwards_crt_max_exp(crt,unsigned(n),bpw_limit,flow!=0);
+        if (crt==20 && recipe[NttUse::MixedThree]==1)
+            max_exp=std::min(max_exp,crt20_mixed_max_exp(unsigned(n),bpw_limit));
         if (weighted ? cap!=max_exp : cap>max_exp)
             throw std::runtime_error("invalid Edwards CRT Stage1 NTT max_exp");
     }

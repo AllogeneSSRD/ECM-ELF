@@ -29,6 +29,14 @@ struct CrtPacking {
     layout::Shape shape;
     U bound, modulus;
     bool fused;
+    bool three = false;
+
+    unsigned fields() const { return three ? 3 : 4; }
+    // E,H,C,F,G share the doubling workspace. Separate doubling also
+    // needs four uncombined products alongside the four factors.
+    unsigned scratch_rows() const {
+        return three && (fused || doubling != DoubleMode::Original) ? 5 : 8;
+    }
     DoubleMode doubling = DoubleMode::Original;
 
     bool lift() const {
@@ -47,6 +55,10 @@ CrtPacking packing(unsigned p, const Stage1NttOptions& options) {
         throw std::invalid_argument("Edwards CRT four-way fusion exceeds the coefficient bound");
     CrtPacking result{{p,(p+31)/32,0,plan->length,plan->bpw,plan->digits},
                        plan->bound,ecm_stage1::edwards_crt_modulus(type),plan->fused && options.crt_fusion != Fusion::Separate};
+    const bool can_mix = type == 20 && p <= ecm_stage1::crt20_mixed_max_exp(plan->length,options.bpw);
+    if (!can_mix && options.uses[NttUse::MixedThree] == 1)
+        throw std::invalid_argument("Edwards CRT mixed addition exceeds Type20 two-product capacity");
+    result.three = can_mix && options.uses.value_or(NttUse::MixedThree,1);
     if (options.uses[NttUse::CrtDoubleShared] == 1) {
         if (type != 20 || plan->fused || !ecm_stage1::edwards_crt_double_shared_eligible(p,plan->length,options.bpw))
             throw std::invalid_argument("Edwards CRT double sharing requires a Type20 packing outside four-way capacity");
@@ -85,7 +97,8 @@ Storage storage(const CrtPacking& plan, unsigned window, bool linear) {
     const size_t fixed = 7 * row + size_t(shape.length) * sizeof(WeightedDigit) +
         output_words * sizeof(WeightedLimb) + limbs + (shape.length % 3 ? 0 : 2 * sizeof(uint2)) +
         (plan.lift() ? shape.length / 2 * sizeof(uint2) : 0);
-    return {4 * entries * row, 4 * std::min<size_t>(entries,upload_entries) * limbs, fixed, 4 * row + 13 * limbs};
+    return {plan.fields() * entries * row, plan.fields() * std::min<size_t>(entries,upload_entries) * limbs,
+            fixed, 4 * row + (5 + plan.scratch_rows()) * limbs};
 }
 
 BatchMemory capacity(const Storage& sizes, unsigned naf_budget_mb, const Stage1NttOptions& options, size_t free) {
@@ -357,6 +370,14 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         if (shared) description.uses[NttUse::CrtDoubleShared] = 1;
         else description.dataflow = Edwards2XYFrequency;
     }
+    if (description.edwards_crt_type == 20) {
+        const auto cap = ecm_stage1::crt20_mixed_max_exp(shape.length,bpw_limit);
+        if (shape.p <= cap) description.uses[NttUse::MixedThree] = int(plan.three);
+        if (plan.three) {
+            description.max_exp = std::min(description.max_exp,cap);
+            description.coefficient_bound = std::max(description.coefficient_bound,2 * plan.bound);
+        }
+    }
     result.dataflow = description.dataflow;
     if (control.describe) control.describe(description);
 
@@ -392,8 +413,10 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     const Buffer<uint2> diagonal(square_bits);
     const kernels::Tables<Field> tables{fw.data,iw.data,ft.data,it.data,fc.data,ic.data,digits.data,
         {nullptr,nullptr,digits.data,limbs.data,geometry.wraps},width,log_width};
-    Buffer<uint32_t> state(5*stride), products(4*stride), efg(4*stride);
-    Buffer<V> spectrum(4*plane), dictionary(4*entries*plane), bias(plan.fused || lifted_path ? shape.length : 0);
+    const unsigned fields = plan.fields();
+    const bool need_bias = plan.fused || lifted_path || plan.three;
+    Buffer<uint32_t> state(5*stride), scratch(plan.scratch_rows()*stride);
+    Buffer<V> spectrum(4*plane), dictionary(fields*entries*plane), bias(need_bias ? shape.length : 0);
     Stream stream;
     Event start, end;
     std::optional<Stream> side_stream;
@@ -453,8 +476,8 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             producer.device_table_words = result.dictionary_spectra_bytes / sizeof(uint32_t);
             producer.device_affine_output = [&](unsigned entry,const uint32_t* input,std::array<unsigned,4> slots,
                                                cudaStream_t producer_stream) {
-                forward_indexed<<<4*shape.curves,forward_threads,smem,producer_stream>>>(
-                    dictionary.data + 4*plane*entry,input,shape,tables,{{slots[0],slots[1],slots[2],slots[3]}});
+                forward_indexed<<<fields*shape.curves,forward_threads,smem,producer_stream>>>(
+                    dictionary.data + fields*plane*entry,input,shape,tables,{{slots[0],slots[1],slots[2],slots[3]}});
                 check(cudaGetLastError());
             };
             Stage1NttOptions gold;
@@ -495,17 +518,19 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         }
         const auto dict_started = Clock::now();
         const auto& table = naf.build_dictionary ? host_table : naf.dictionary;
-        const Buffer<uint32_t> uploaded(4ull * std::min(entries,upload_entries) * stride);
+        const Buffer<uint32_t> uploaded(fields * std::min(entries,upload_entries) * stride);
         size_t free_after;
         check(cudaMemGetInfo(&free_after,&total));
         result.observed_bytes = free_before > free_after ? free_before - free_after : 0;
         check(cudaEventRecord(start.value,q));
         for (unsigned first=0; first<entries; first+=upload_entries) {
             const unsigned count = std::min(entries-first,upload_entries);
-            check(cudaMemcpyAsync(uploaded.data,table.data()+4ull*first*stride,
-                                  4ull*count*stride*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
-            forward_plain<<<4*count*shape.curves,forward_threads,smem,q>>>(
-                dictionary.data+4ull*first*plane,uploaded.data,shape,tables,{});
+            // Host tables retain the four-coordinate ABI. Skip x+y on upload.
+            const size_t packed = fields*stride*sizeof(uint32_t);
+            check(cudaMemcpy2DAsync(uploaded.data,packed,table.data()+4ull*first*stride,
+                                    4*stride*sizeof(uint32_t),packed,count,cudaMemcpyHostToDevice,q));
+            forward_plain<<<fields*count*shape.curves,forward_threads,smem,q>>>(
+                dictionary.data+fields*first*plane,uploaded.data,shape,tables,{});
             check(cudaGetLastError());
         }
         check(cudaEventRecord(end.value,q));
@@ -515,7 +540,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         result.dictionary_gpu_ms = ms;
         result.dictionary_device_wall_ms = 1000 * std::chrono::duration<double>(Clock::now()-dict_started).count();
     }
-    if (plan.fused || lifted_path) {
+    if (need_bias) {
         std::vector<uint32_t> all_max(shape.words,UINT32_MAX);
         all_max.back() >>= (32-shape.p%32)%32;
         const Buffer<uint32_t> uploaded(all_max.size());
@@ -542,8 +567,8 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         const auto queue = group.stream;
         const size_t offset = size_t(group.first)*shape.words;
         auto* current = state.data+offset;
-        auto* product_rows = products.data+offset;
-        auto* factors = efg.data+offset;
+        auto* factors = scratch.data+offset;
+        auto* product_rows = factors+4*stride;
         auto* frequencies = spectrum.data+size_t(group.first)*shape.length;
         const auto transform = [&](const uint32_t* input,unsigned count,layout::Indices indices) {
             if constexpr (SupportsDualStream::value) {
@@ -610,10 +635,31 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         if (!digit) return;
 
         const bool negative = digit < 0;
+        const unsigned index = unsigned(std::abs(digit)) / 2;
+        const auto* affine = dictionary.data + fields*plane*index + size_t(group.first)*shape.length;
+        if constexpr (SupportsDualStream::value) {
+            if (plan.three) {
+                transform(current,3,{{0,1,3}});
+                const auto mixed = [&](auto ordered) {
+                    kernels::inverse<Field,false,Cubic,false,true,false,false,false,InverseThreads,
+                                     false,false,decltype(ordered)::value,FixedRadix4,true>
+                        <<<dim3(group.count,3),InverseThreads,inverse_smem,queue>>>(
+                            factors,frequencies,affine,shape,tables,{},{},{bias.data,negative});
+                };
+                if constexpr (SupportsReorder::value) {
+                    if (reorder) mixed(std::true_type{});
+                    else mixed(std::false_type{});
+                } else mixed(std::false_type{});
+                // Slots E,H,C -> E,H,C,F,G. Both signs reuse the same entry.
+                sums(factors+3*stride,current,factors,2,{{2,2}},{{2,2}},negative ? 2 : 1);
+                transform(factors,4,{{0,3,4,1}});
+                multiply(current,frequencies,3,{{0,2,1}},{{1,3,2}});
+                return;
+            }
+        }
         sums(current+4*stride,current,current,1,{{1}},{{0}},unsigned(negative));
         transform(current,4,{{0,1,3,4}});
-        const unsigned index = unsigned(std::abs(digit)) / 2;
-        multiply(product_rows,dictionary.data+4*plane*index+size_t(group.first)*shape.length,4,{{0,1,2,3}},{{0,1,2,3}});
+        multiply(product_rows,affine,4,{{0,1,2,3}},{{0,1,2,3}});
         if (negative) {
             negative_factors<<<dim3(group.count,4),threads,0,queue>>>(factors,current,product_rows,shape);
             sums(factors,factors,product_rows,1,{{0}},{{3}},1);

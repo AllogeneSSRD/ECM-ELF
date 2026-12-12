@@ -145,7 +145,7 @@ ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽�
 
 对同一长度 $L$，type21 仅在 $p_{20,\mathrm{fused}}(L)<p\le p_{21,\mathrm{fused}}(L)$ 时参加调优。两端都应用配置的 `ntt_bits_per_word`。256 点的默认区间为 6639–6676 bit。区间搜索取落在请求范围内的最高合格指数。即使只写 `type=21,length=256`，也会在同一指数测量 type20 的最短合法方案和首个合法融合长度，后者可超出命令的 `length` 扫描范围。配置的 `ntt_length` 仍同时限制双方。`stage1_ntt_crt21_compare` 报告各自最快的方案，同吞吐时取 type20。 [容量表](../architecture/NTT.md#crt-长度与最大指数) · [候选门槛与对照](../../src/cuda/stage1/ntt/tune.cpp)
 
-同一长度可以有多个 `max_exp`。按 `length` 调优时，CRT 可分别在分离上限和四路融合上限选代表指数。对 type20 的 768 点变换，这两个上限分别是 20058 和 19290。指定指数和生产短调优同样按管线记录连续上限，并应用显式配置的 `ntt_bits_per_word`。例如 M18959 的测量保留 `reference_bits=18959` 和 `bpw=25`。自动位宽下两条管线的上限仍为 20058 和 19290，显式限制为 25 位时才同时降至 19200。`[ntt]` 的 `bpw` 记录实测位宽，读取和匹配 tune 时可以省略。执行时根据当前任务、变换长度和 `ntt_bits_per_word` 计算实际位宽。CRT 吞吐可跨指数复用，当前指数须满足 `p ≤ max_exp`，并通过当前执行形状和内存预算校验。 [候选生成与记录](../../src/cuda/stage1/ntt/tune.cpp) · [CRT 长度与最大指数](../architecture/NTT.md#crt-长度与最大指数)
+同一长度可以有多个 `max_exp`。type20 按连续上界选代表指数。以 768 点为例，普通乘积、三频谱加点、四路倍点融合的上限分别是 20058、19674、19290。记录取启用功能中最低的上限。M18959 的实测 `bpw=25`，三频谱加点配分离倍点时可复用到 19674，配四路融合时到 19290。若配置 `ntt_bits_per_word=25`，两者都降至 19200。`bpw` 是可省略的测量信息，执行时重新计算。 [各长度容量表](../architecture/NTT.md#crt-长度与最大指数)
 
 省略 `naf` 时，CRT 对每个长度和代表指数粗测 w6、w8、w10、w12，沿用最小批量、内部批量和容量端点的少量测量，使用 `repeat=A:B` 中的 `A` 组。按实测通过的最大批量分档，每档选窗口最大的 NAF，各档分别进入精调。未入选窗口只保存用于续跑和选型的代表批量粗测记录。显式 `naf` 范围或 `--tune-exhaustive` 精调所有可运行的窗口。
 
@@ -153,9 +153,9 @@ CRT 批量扫描默认采用合法的四路融合，精测使用 `repeat=A:B` �
 
 type13 和 type20 在最小、最大、峰值和 `find` 命中档比较分离路径，type21 只测四路融合。角色重合时只比较一次。每轮用与 Goldilocks 相同的结果表输出 `Single` 或 `Min`、`Max`、`Best` 和目标百分比。正式表每个角色批量只存该轮吞吐最高的一条记录，复跑可以直接复用并打印这些结果。每次精测内部仍试跑短块，以确定正式回放量。 [批量结果与发布](../../src/cuda/stage1/ntt/tune.cpp) · [短块试跑](../../src/cuda/stage1/ntt/crt_edwards.cu)
 
-type20 在同长度的原四路融合上限以上可继续精调 `CRT_DOUBLE_SHARED`。只有批量和 Graph 扫描后的 `Single`（批量 1）、`Max`、`Best` 和 `find` 命中档进入这一步。更快的配方及实测吞吐写回该批量的获选行，生产读取匹配记录后应用。 [双路共享 uses](../performance/tune_NTt_uses.md#crt_double_shared)
+type20 在已选批量上联合比较加点、倍点和提交方式。`stage1_ntt_crt_joint` 报告三个维度各自的选项数。三频谱界内比较三、四频谱，四路倍点界外还可比较 `CRT_DOUBLE_SHARED`。两条曲线起比较单流、逐窗同步双流和异步双流。每个批量最多测 12 个合法组合，复用已测基线，预算不足时跳过对应组合。
 
-Type 20 的已选档在批量至少为 2 时还比较 `CRT_DUAL_STREAM=1`。双流获选后再比较 `CRT_DUAL_STREAM_ASYNC=1`，启用时两组仅在检查点、暂停和最终回读时汇合。省略异步字段时逐窗汇合，省略双流字段时使用单流。 [双流 uses](../performance/tune_NTt_uses.md#crt_dual_stream)
+查看 `--ntt-diagnostics` 的 `uses` 确认实际组合。旧 type20 行未写 `EDWARDS_MIXED_3` 时沿用四频谱。要为大批量重新选型，可用 `-tune ntt,type=20,exp=19937,naf=6,batch=256,time=1,repeat=2:3 1024`，并在配置中固定 `ntt_length=1024`。 [调优项](../performance/tune_NTt_uses.md#crt_dual_stream) · [实测](../performance/STAGE1_MERSENNE_NTT.md#type20-大批量主循环)
 
 CRT 的 `ntt_type` 分别记录为整数 `13`、`20` 和 `21`。生产按设备、NAF 窗口、实际批量和配置约束匹配。当前指数在记录的 `max_exp` 以内时，按当前指数重建执行形状，并核对融合方式、`uses`、显存与 NAF 字典预算。`reference_bits` 和 `b1` 记录测量来源。自动选窗、拆批和执行方案按兼容记录的吞吐选型。队列自动选窗时会比较当前批量上限以内的 CRT 子批量，再由拆批调度按所选窗口的记录和吞吐阈值决定实际批量。固定批量自动选窗时使用该批量的记录。配置 `auto` 时，CRT 和 Goldilocks 可跨 B1、跨指数比较 NAF 采样吞吐。开启 `[stage2] tune_runtime_enabled` 且缺少匹配记录时，type13 和 type20 短测比较最短合法长度下的分离与四路融合，必要时加测首个更长的融合长度。type20 的最快缓存方案为分离时，如果同长度四路融合满足当前门槛且缺少可用记录，生产会沿用分离方案的 Graph 和调度配置补测四路融合，保存测量并按吞吐选型。从检查点恢复时使用已编码的 NAF。type21 在符合门槛时才与最快的 type20 方案比较，type20 缺失的对照形状会补测。读取旧记录时也按当前指数、长度及 digit 上限检查门槛。NAF 窗口冷启动使用 6。`stage1_ntt_selection` 给出生产选择的来源、类型、长度和融合标志，`--ntt-diagnostics` 可核对实际 `dataflow`。 [选型与记录匹配](../../src/cuda/stage1/ntt/tune.cpp)
 

@@ -2,17 +2,11 @@
 
 以 CUDA Stage1 GPU NTT 的长批次吞吐为主指标，同时记录单曲线延迟。第一轮用 0.63.11 作基线，主测原生 Edwards 2XY NAF。Montgomery PARAM0 x-only 用来区分通用 NTT 收益和 Edwards 公式收益。先在同一 Goldilocks 计划下减少数据移动和等待，再探索能降一档变换长度的算术后端。第一轮数据见[剖析与候选筛选](#第一轮-gpu1-剖析与候选筛选)。
 
-## 下一步优先验证 type20 三频谱加点
+## type20 大批量
 
-Goldilocks 单 tile 已打通频域读入、逆变换和块内进位。固定长度下小批量收益较大，type20 在部分大批量上仍更快。[实测](../performance/STAGE1_MERSENNE_NTT.md#逆变换与进位融合) · [实现边界](../architecture/NTT.md#逆变换与进位融合)
+三频谱加点已覆盖 type20 的八种长度。三种流模式在同一批量下独立竞争。 [算术与内存](../architecture/NTT.md#type20-三频谱加点) · [联合搜索](../usage/TUNE.md#edwards-crt-调优) · [大批量实测](../performance/STAGE1_MERSENNE_NTT.md#type20-大批量主循环)
 
-type20 已在逆向 CTA 内完成去权、CRT 和进位。更值得先处理非零 NAF 列。当前用四份字典频谱，先构造带符号的和，再做四路变换与乘积，最后还要合并加点因子。
-
-1. **先验证二次幂单 tile。** 从 M19937、1024 点、w6、8～128 条开始。按 type20 两个模数的乘积重新证明两倍界和偏置范围，分别检查正负数字。先保留四频谱回退。不能直接引用 Goldilocks 的 `max_exp`。
-2. **再减少加点中转。** 试验直接读取 $x,y,dxy$，在逆变换入口形成 $E,H,C$。检查 NTT 输入顺序、模零偏置、重建和 $Z±C$ 的进位。单独计量字典显存与加点成本。建表和主循环分开核对。
-3. **用调优后的 type20 作基线。** 同一设备和批量复测单流、双流、异步双流，保留当前可用的四路融合与双路共享。先验证 save、奇数批量和断点恢复，再比较每列吞吐及固定显存下的整批时间。三平面、type21 和新长度另测。
-
-代码入口为 [type20 主循环](../../src/cuda/stage1/ntt/crt_edwards.cu)、[逆变换与 CRT](../../src/cuda/stage1/ntt/crt32.cuh) 和 [容量计算](../../include/ecm/stage1/edwards_crt_sizes.h)。
+下一步优先分析零列倍点。固定 1024 点、256 和 512 条曲线，分开测纯倍点和完整 NAF。先看逆变换共享内存冲突、寄存器和进位等待，再决定是否扩展 1024 点重排。覆盖三平面和更多架构前，不外推双流收益。
 
 ## 0.90.4 字典与混合加点
 
@@ -22,7 +16,7 @@ type20 已在逆向 CTA 内完成去权、CRT 和进位。更值得先处理非�
 
 1. **先扩大交错复测的验证范围。** 现有实现只用连续上限，按算术档补齐相邻长度，长批次对两个接近的候选做 ABBA。继续在不同设备、窗口和批量上验证 20 秒门槛，记录首次开销和后续命中收益。[选型条件](../usage/TUNE.md#相邻长度与交错复测) · [实测](../performance/STAGE1_MERSENNE_NTT.md#相邻长度与交错复测) · [自动回归](../../tools/test/test_stage1_ntt_close.py)
 2. **再比较大长度的专用内核。** 在 32768、262144 点保持四频谱默认值，固定设备、窗口和实际批量测三频谱与专用 tile。分开记录固定批量吞吐和预算下的整批时间。
-3. **界外三频谱与 CRT 仍待验证。** 单乘积界内可尝试拆开交叉乘积，代价是更多逆变换。只有节省显存能抵消这些成本时才考虑采用。CRT 要单独检查两模重建界，先复用建表空间。
+3. **界外三频谱仍待验证。** 单乘积界内可尝试拆开交叉乘积，代价是更多逆变换。只有节省显存能抵消这些成本时才考虑采用。其他 CRT 类型仍需分别检查两模重建界。
 
 回归入口为 `tools/test/test_stage1_ntt_production.py` 的 `--edwards-layout-only`、`--edwards-naf-only`、`--edwards-crt-dictionary-only`、`--edwards-crt-only`、`--edwards-crt-tune-only` 和 `tools/test/test_stage1_ntt_uses.py`。原始证据在 `data/experiments/gpu_dict_0904/`，其中 `verified0` 到 `verified5` 为最终构建的 Compute Sanitizer 记录。
 

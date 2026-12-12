@@ -76,6 +76,8 @@ void log_ntt_execution(const ExecutionOptions& opt, size_t modulus_bits, size_t 
         details << " ntt_max_exp=" << edwards_crt_max_exp(plan.edwards_crt_type,plan.length,opt.execution.ntt.bpw)
                 << " ntt_fused_max_exp=" << edwards_crt_max_exp(plan.edwards_crt_type,plan.length,opt.execution.ntt.bpw,true)
                 << " ntt_plan_max_exp=" << plan.max_exp;
+    if (plan.edwards_crt_type == 20)
+        details << " ntt_mixed_max_exp=" << crt20_mixed_max_exp(plan.length,opt.execution.ntt.bpw);
     if (target_bits && target_bits != modulus_bits)
         details << " target_bits=" << target_bits << " carrier_exponent=" << modulus_bits;
     details << ecm_mersenne_ntt::ntt_uses_suffix(plan);
