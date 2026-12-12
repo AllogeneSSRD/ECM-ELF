@@ -428,22 +428,54 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     const auto q = stream.value;
     const auto forward_plain = kernels::forward<Field,false,Cubic,true,Linear,false,FixedRadix4>;
     const auto forward_indexed = kernels::forward<Field,false,Cubic,true,Linear,true,FixedRadix4>;
-    const auto fused_inverse = kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear,
-                                                 InverseThreads,false,false,false,FixedRadix4>;
+    auto fused_inverse = kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear,
+                                           InverseThreads,false,false,0,FixedRadix4>;
     auto product_inverse = kernels::inverse<Field,false,Cubic,false,true,Linear,true,Linear,
-                                             InverseThreads,false,false,false,FixedRadix4>;
+                                             InverseThreads,false,false,0,FixedRadix4>;
     if constexpr (!Linear) {
         if (!plan.fused)
             product_inverse = kernels::inverse<Field,false,Cubic,false,true,false,true,false,
-                                               InverseThreads,true,false,false,FixedRadix4>;
+                                               InverseThreads,true,false,0,FixedRadix4>;
+    }
+    // Bind the production kernels once, before graph capture. Dictionary
+    // exports always use the generic forward transform and natural ordering.
+    auto grouped_forward = forward_indexed;
+    bool grouped = dual_stream;
+    using MixedKernel = void (*)(uint32_t*,const V*,const V*,layout::Shape,kernels::Tables<Field>,
+                                 layout::Indices,layout::Indices,kernels::MixedInput);
+    [[maybe_unused]] MixedKernel mixed_inverse = nullptr;
+    if constexpr (SupportsDualStream::value) {
+        grouped_forward = kernels::forward<Field,false,Cubic,true,false,true,FixedRadix4,true>;
+        mixed_inverse = kernels::inverse<Field,false,Cubic,false,true,false,false,false,
+                                         InverseThreads,false,false,0,FixedRadix4,true>;
+        [[maybe_unused]] const auto bind = [&](auto length) {
+            constexpr unsigned n = decltype(length)::value;
+            if constexpr (n == 768 || n == 1024) {
+                grouped = true;
+                grouped_forward = kernels::forward<Field,false,Cubic,true,false,true,true,true,n,InverseThreads>;
+            }
+            product_inverse = kernels::inverse<Field,false,Cubic,false,true,false,true,false,InverseThreads,false,false,n>;
+            fused_inverse = kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,false,n>;
+            mixed_inverse = kernels::inverse<Field,false,Cubic,false,true,false,false,false,InverseThreads,false,false,n,true,true>;
+        };
+        if (plan.fused) {
+            if constexpr (Cubic && InverseThreads == 256) {
+                if (shape.length == 768) bind(std::integral_constant<unsigned,768>{});
+                if (shape.length == 1536) bind(std::integral_constant<unsigned,1536>{});
+            } else if constexpr (!Cubic) {
+                if (shape.length == 512) bind(std::integral_constant<unsigned,512>{});
+                if constexpr (InverseThreads == 256) {
+                    if (shape.length == 1024) bind(std::integral_constant<unsigned,1024>{});
+                    if (shape.length == 2048) bind(std::integral_constant<unsigned,2048>{});
+                }
+            }
+        }
     }
     if (smem > 45056) {
         check(cudaFuncSetAttribute(forward_indexed,
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(smem)));
-        if constexpr (SupportsDualStream::value) {
-            if (dual_stream) check(cudaFuncSetAttribute(kernels::forward<Field,false,Cubic,true,Linear,true,FixedRadix4,true>,
-                cudaFuncAttributeMaxDynamicSharedMemorySize,int(smem)));
-        }
+        if (grouped) check(cudaFuncSetAttribute(grouped_forward,
+            cudaFuncAttributeMaxDynamicSharedMemorySize,int(smem)));
         check(cudaFuncSetAttribute(forward_plain,
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(smem)));
     }
@@ -559,8 +591,6 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     std::array<CurveGroup,2> groups{{{q,0,first_count,{}},
         {dual_stream ? side_stream->value : nullptr,first_count,shape.curves-first_count,{}}}};
     const unsigned group_count = dual_stream ? 2 : 1;
-    using SupportsReorder = std::bool_constant<std::is_same_v<Field,kernels::Dual> && !Cubic && !Linear && InverseThreads == 256>;
-    const bool reorder = SupportsReorder::value && plan.fused && shape.length == 1024;
     // A group starts partway through every slot. The physical slot stride is
     // shared with dictionary preparation and checkpoint readback.
     const auto step = [&](const CurveGroup& group,int digit) {
@@ -571,30 +601,12 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         auto* product_rows = factors+4*stride;
         auto* frequencies = spectrum.data+size_t(group.first)*shape.length;
         const auto transform = [&](const uint32_t* input,unsigned count,layout::Indices indices) {
-            if constexpr (SupportsReorder::value) {
-                if (reorder) {
-                    kernels::forward<Field,false,false,true,false,true,true,true,true>
-                        <<<dim3(group.count,count),threads,smem,queue>>>(frequencies,input,shape,tables,indices);
-                    return;
-                }
-            }
-            if constexpr (SupportsDualStream::value) {
-                if (dual_stream) {
-                    kernels::forward<Field,false,Cubic,true,Linear,true,FixedRadix4,true>
-                        <<<dim3(group.count,count),forward_threads,smem,queue>>>(frequencies,input,shape,tables,indices);
-                    return;
-                }
-            }
-            forward_indexed<<<count*group.count,forward_threads,smem,queue>>>(frequencies,input,shape,tables,indices);
+            if (grouped)
+                grouped_forward<<<dim3(group.count,count),forward_threads,smem,queue>>>(frequencies,input,shape,tables,indices);
+            else
+                forward_indexed<<<count*group.count,forward_threads,smem,queue>>>(frequencies,input,shape,tables,indices);
         };
         const auto multiply = [&](uint32_t* dst,const V* rhs,unsigned count,layout::Indices a,layout::Indices b) {
-            if constexpr (SupportsReorder::value) {
-                if (reorder) {
-                    kernels::inverse<Field,false,false,false,true,false,true,false,InverseThreads,false,false,true>
-                        <<<dim3(group.count,count),InverseThreads,inverse_smem,queue>>>(dst,frequencies,rhs,shape,tables,a,b);
-                    return;
-                }
-            }
             product_inverse<<<dim3(group.count,count),InverseThreads,inverse_smem,queue>>>(
                 dst,frequencies,rhs,shape,tables,a,b,{});
         };
@@ -618,13 +630,6 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             }
         };
         const auto double_fused = [&] {
-            if constexpr (SupportsReorder::value) {
-                if (reorder) {
-                    kernels::inverse<Field,false,false,true,true,false,false,false,InverseThreads,false,false,true>
-                        <<<dim3(group.count,4),InverseThreads,inverse_smem,queue>>>(factors,frequencies,bias.data,shape,tables);
-                    return;
-                }
-            }
             fused_inverse<<<dim3(group.count,4),InverseThreads,inverse_smem,queue>>>(factors,frequencies,bias.data,shape,tables,{},{},{});
         };
         transform(current,3,{{0,1,2}});
@@ -647,16 +652,8 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         if constexpr (SupportsDualStream::value) {
             if (plan.three) {
                 transform(current,3,{{0,1,3}});
-                const auto mixed = [&](auto ordered) {
-                    kernels::inverse<Field,false,Cubic,false,true,false,false,false,InverseThreads,
-                                     false,false,decltype(ordered)::value,FixedRadix4,true>
-                        <<<dim3(group.count,3),InverseThreads,inverse_smem,queue>>>(
-                            factors,frequencies,affine,shape,tables,{},{},{bias.data,negative});
-                };
-                if constexpr (SupportsReorder::value) {
-                    if (reorder) mixed(std::true_type{});
-                    else mixed(std::false_type{});
-                } else mixed(std::false_type{});
+                mixed_inverse<<<dim3(group.count,3),InverseThreads,inverse_smem,queue>>>(
+                    factors,frequencies,affine,shape,tables,{},{},{bias.data,negative});
                 // Slots E,H,C -> E,H,C,F,G. Both signs reuse the same entry.
                 sums(factors+3*stride,current,factors,2,{{2,2}},{{2,2}},negative ? 2 : 1);
                 transform(factors,4,{{0,3,4,1}});

@@ -28,7 +28,9 @@ def main():
             return 0
         if op == "double":
             phases = ("xyz_forward", "efgh_inverse", "efgh_forward", "xyz_inverse", "double")
-            if result.returncode or not all(f"phase={phase} columns=32 us_per_column=" in result.stdout
+            threads = 128 if length == 512 and batch >= 128 else 256
+            prefix = f"length={length} threads={threads} phase="
+            if result.returncode or not all(f"{prefix}{phase} columns=32 us_per_column=" in result.stdout
                                             for phase in phases):
                 raise RuntimeError(f"failed {command}\n{result.stdout}{result.stderr}")
             return 7 * batch  # Four factors and three final coordinates checked before timing.
@@ -52,9 +54,14 @@ def main():
     # Exercise each carry width, exact multiples of 32, and the fused ceiling.
     for bits in (5000, 8192, 8193, 16384, 16385, 19937, 24576, 24577, 25524):
         checks += probe(bits, 1024, 7, "type20", "double", 29)
-    probe(25525, 1024, 7, "type20", "double", 29, reject="requires type20")
-    probe(12511, 512, 7, "type20", "double", 29, reject="requires type20")
-    rejects = 4
+    ceilings = {512: 13018, 768: 19290, 1024: 25524, 1536: 37812, 2048: 50025}
+    for length, cap in ceilings.items():
+        checks += probe(cap, length, 7, "type20", "double", 30)
+        probe(cap + 1, length, 7, "type20", "double", 30, reject="requires type20")
+    for batch in (127, 128):
+        checks += probe(12511, 512, batch, "type20", "double", 31)
+    probe(9689, 384, 7, "type20", "double", 29, reject="requires type20")
+    rejects = 3 + len(ceilings)
     if args.linear:
         for bits in (5000, 26000, 50000):
             for mode in ("gold", "baby-koala", "koala-teddy"):

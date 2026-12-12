@@ -702,7 +702,9 @@ def main():
         for kind, p, length, fused, window in (
             (13, 521, 512, True, 6), (20, 4253, 192, True, 6),
             (20, 5003, 192, True, 6), (20, 9689, 384, True, 8),
-            (20, 19937, 768, False, 6), (20, 49999, 2048, True, 6),
+            (20, 12511, 512, True, 6), (20, 18959, 768, True, 6),
+            (20, 32749, 1536, True, 6), (20, 49999, 2048, True, 6),
+            (20, 19937, 768, False, 6),
             (20, 19937, 1024, True, 6), (20, 25523, 1024, True, 8),
             (20, 26003, 1024, False, 6),
             (13, 9689, 1024, True, 6), (13, 26003, 2048, False, 6),
@@ -728,7 +730,8 @@ def main():
             assert record["ntt_graph_bits"] == str(graph), log
             assert ("pipeline=crt32,2xy+inverse" in log) == fused, log
             if kind == 20:
-                cap = {192: 5112, 256: 6766, 384: 10030, 768: 19674, 1024: 26036, 2048: 51049}[length]
+                cap = {192: 5112, 256: 6766, 384: 10030, 512: 13274,
+                       768: 19674, 1024: 26036, 1536: 38580, 2048: 51049}[length]
                 assert int(record["ntt_mixed_max_exp"]) == cap, log
                 assert ("EDWARDS_MIXED_3=1" in log) == (p <= cap), log
             if length == 4096 and kind == 13:

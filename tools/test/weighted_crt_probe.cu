@@ -106,15 +106,16 @@ void verify(layout::Shape shape, const std::vector<uint32_t>& input,
     }
 }
 
-// One zero column from the production Type20 1024-point fused path. Phase
+// One zero column from the production Type20 fused path. Phase
 // graphs replay one kernel on fixed inputs. Only the full graph chains points.
-void run_double1024(layout::Shape shape, Tables<Dual> tables, unsigned replays, unsigned seed) {
+template<unsigned Length, unsigned BlockThreads>
+void run_double(layout::Shape shape, Tables<Dual> tables, unsigned replays, unsigned seed) {
     const auto batch = shape.curves;
     const size_t stride = size_t(shape.words)*batch;
-    const size_t smem = 1024*sizeof(uint2), inverse_smem = smem + shape.words*sizeof(U);
+    const size_t smem = Length*sizeof(uint2), inverse_smem = smem + shape.words*sizeof(U);
     const auto host = make_input(shape,3*batch,seed,seed%4);
     Device<uint32_t> state(host), factors(4*stride);
-    Device<uint2> spectrum(4ull*batch*1024), bias(1024);
+    Device<uint2> spectrum(4ull*batch*Length), bias(Length);
     std::vector<uint32_t> maximum(shape.words,UINT32_MAX);
     maximum.back() >>= (32-shape.p%32)%32;
     const Device<uint32_t> all_max(maximum);
@@ -124,20 +125,21 @@ void run_double1024(layout::Shape shape, Tables<Dual> tables, unsigned replays, 
     check(cudaEventCreate(&start));
     check(cudaEventCreate(&stop));
     check(cudaStreamSynchronize(nullptr));
-    forward<Dual,false,false,true><<<1,threads,smem,stream>>>(bias.data,all_max.data,shape,tables);
-    square_bias<Dual><<<1,threads,0,stream>>>(bias.data,1024);
+    forward<Dual,false,(Length % 3 == 0),true><<<1,BlockThreads,smem,stream>>>(bias.data,all_max.data,shape,tables);
+    square_bias<Dual><<<1,threads,0,stream>>>(bias.data,Length);
     const auto step = [&](unsigned phase) {
-        const auto transform = forward<Dual,false,false,true,false,true,true,true,true>;
+        const auto transform = forward<Dual,false,(Length % 3 == 0),true,false,true,true,true,
+                                       (Length == 768 || Length == 1024 ? Length : 0),BlockThreads>;
         if (!phase || phase == 1)
-            transform<<<dim3(batch,3),threads,smem,stream>>>(spectrum.data,state.data,shape,tables,{{0,1,2}});
+            transform<<<dim3(batch,3),BlockThreads,smem,stream>>>(spectrum.data,state.data,shape,tables,{{0,1,2}});
         if (!phase || phase == 2)
-            inverse<Dual,false,false,true,true,false,false,false,threads,false,false,true>
-                <<<dim3(batch,4),threads,inverse_smem,stream>>>(factors.data,spectrum.data,bias.data,shape,tables);
+            inverse<Dual,false,(Length % 3 == 0),true,true,false,false,false,BlockThreads,false,false,Length>
+                <<<dim3(batch,4),BlockThreads,inverse_smem,stream>>>(factors.data,spectrum.data,bias.data,shape,tables);
         if (!phase || phase == 3)
-            transform<<<dim3(batch,4),threads,smem,stream>>>(spectrum.data,factors.data,shape,tables,{{0,1,2,3}});
+            transform<<<dim3(batch,4),BlockThreads,smem,stream>>>(spectrum.data,factors.data,shape,tables,{{0,1,2,3}});
         if (!phase || phase == 4)
-            inverse<Dual,false,false,false,true,false,true,false,threads,false,false,true>
-                <<<dim3(batch,3),threads,inverse_smem,stream>>>(state.data,spectrum.data,spectrum.data,shape,tables,
+            inverse<Dual,false,(Length % 3 == 0),false,true,false,true,false,BlockThreads,false,false,Length>
+                <<<dim3(batch,3),BlockThreads,inverse_smem,stream>>>(state.data,spectrum.data,spectrum.data,shape,tables,
                                                              {{0,2,1}},{{1,3,2}});
     };
     step(0);
@@ -170,8 +172,8 @@ void run_double1024(layout::Shape shape, Tables<Dual> tables, unsigned replays, 
         check(cudaEventSynchronize(stop));
         float ms;
         check(cudaEventElapsedTime(&ms,start,stop));
-        std::printf("type20 p=%u batch=%u phase=%s columns=%u us_per_column=%.6f\n",
-                    shape.p,batch,labels[phase],columns*replays,1000.0*ms/(columns*replays));
+        std::printf("type20 p=%u batch=%u length=%u threads=%u phase=%s columns=%u us_per_column=%.6f\n",
+                    shape.p,batch,Length,BlockThreads,labels[phase],columns*replays,1000.0*ms/(columns*replays));
         check(cudaGraphExecDestroy(exec));
         check(cudaGraphDestroy(graph));
     }
@@ -417,10 +419,18 @@ void run(layout::Shape shape, unsigned iterations, std::string_view mode, unsign
     const Device<stage1::WeightedLimb> limbs(geometry.limbs);
     const Tables<F> tables{fw.data,iw.data,ft.data,it.data,fc.data,ic.data,digits.data,
                           {nullptr,nullptr,digits.data,limbs.data,geometry.wraps},width,log_width};
-    if constexpr (std::is_same_v<F,Dual> && Fused && !Cubic && !Linear && Radix4) {
+    if constexpr (std::is_same_v<F,Dual> && Fused && !Linear && Radix4) {
         if (mode == "type20") {
-            run_double1024(shape,tables,iterations,seed);
-            return;
+            switch (shape.length) {
+            case 512:
+                if (shape.curves >= 128) return run_double<512,128>(shape,tables,iterations,seed);
+                return run_double<512,256>(shape,tables,iterations,seed);
+            case 768: return run_double<768,256>(shape,tables,iterations,seed);
+            case 1024: return run_double<1024,256>(shape,tables,iterations,seed);
+            case 1536: return run_double<1536,256>(shape,tables,iterations,seed);
+            case 2048: return run_double<2048,256>(shape,tables,iterations,seed);
+            default: throw std::invalid_argument("unsupported Type20 double length");
+            }
         }
     }
     if constexpr (Naf) {
@@ -558,7 +568,7 @@ int main(int argc,char** argv) try {
     const std::string_view mode(argv[5]), op(argv[6]);
     const bool cubic = length % 3 == 0;
     const unsigned width = cubic ? length / 3 : length;
-    if (p < 5000 || p > 50000 || !batch || batch > 4096 || !iterations || iterations > 100000)
+    if (p < 5000 || (op != "double" && p > 50000) || !batch || batch > 4096 || !iterations || iterations > 100000)
         throw std::invalid_argument("unsupported probe geometry");
     check(cudaSetDevice(int(number(argv[1]))));
     if (op == "linear") {
@@ -577,9 +587,10 @@ int main(int argc,char** argv) try {
         throw std::invalid_argument("unsupported probe geometry");
     const layout::Shape shape{p,(p+31)/32,batch,length,(p+length-1)/length,length};
     if (op == "double") {
-        if (mode != "type20" || length != 1024 || p > ecm_stage1::edwards_crt_max_exp(20,length,0,true))
-            throw std::invalid_argument("double requires type20 and a fused 1024-point packing");
-        run<Dual,false,false,true,true>(shape,iterations,mode,number(argv[8]));
+        if (mode != "type20" || length < 512 || length > 2048 || p > ecm_stage1::edwards_crt_max_exp(20,length,0,true))
+            throw std::invalid_argument("double requires type20 and a fused packing of 512 to 2048 points");
+        if (cubic) run<Dual,false,true,true,true>(shape,iterations,mode,number(argv[8]));
+        else run<Dual,false,false,true,true>(shape,iterations,mode,number(argv[8]));
     } else if (op == "naf") {
         const char* endpoints = argc == 10 ? argv[9] : nullptr;
         if (batch > 64 || length > 2048 || iterations > 16)
