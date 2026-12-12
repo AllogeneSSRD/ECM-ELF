@@ -106,6 +106,80 @@ void verify(layout::Shape shape, const std::vector<uint32_t>& input,
     }
 }
 
+// One zero column from the production Type20 1024-point fused path. Phase
+// graphs replay one kernel on fixed inputs. Only the full graph chains points.
+void run_double1024(layout::Shape shape, Tables<Dual> tables, unsigned replays, unsigned seed) {
+    const auto batch = shape.curves;
+    const size_t stride = size_t(shape.words)*batch;
+    const size_t smem = 1024*sizeof(uint2), inverse_smem = smem + shape.words*sizeof(U);
+    const auto host = make_input(shape,3*batch,seed,seed%4);
+    Device<uint32_t> state(host), factors(4*stride);
+    Device<uint2> spectrum(4ull*batch*1024), bias(1024);
+    std::vector<uint32_t> maximum(shape.words,UINT32_MAX);
+    maximum.back() >>= (32-shape.p%32)%32;
+    const Device<uint32_t> all_max(maximum);
+    cudaStream_t stream;
+    cudaEvent_t start,stop;
+    check(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking));
+    check(cudaEventCreate(&start));
+    check(cudaEventCreate(&stop));
+    check(cudaStreamSynchronize(nullptr));
+    forward<Dual,false,false,true><<<1,threads,smem,stream>>>(bias.data,all_max.data,shape,tables);
+    square_bias<Dual><<<1,threads,0,stream>>>(bias.data,1024);
+    const auto step = [&](unsigned phase) {
+        const auto transform = forward<Dual,false,false,true,false,true,true,true,true>;
+        if (!phase || phase == 1)
+            transform<<<dim3(batch,3),threads,smem,stream>>>(spectrum.data,state.data,shape,tables,{{0,1,2}});
+        if (!phase || phase == 2)
+            inverse<Dual,false,false,true,true,false,false,false,threads,false,false,true>
+                <<<dim3(batch,4),threads,inverse_smem,stream>>>(factors.data,spectrum.data,bias.data,shape,tables);
+        if (!phase || phase == 3)
+            transform<<<dim3(batch,4),threads,smem,stream>>>(spectrum.data,factors.data,shape,tables,{{0,1,2,3}});
+        if (!phase || phase == 4)
+            inverse<Dual,false,false,false,true,false,true,false,threads,false,false,true>
+                <<<dim3(batch,3),threads,inverse_smem,stream>>>(state.data,spectrum.data,spectrum.data,shape,tables,
+                                                             {{0,2,1}},{{1,3,2}});
+    };
+    step(0);
+    check(cudaStreamSynchronize(stream));
+    std::vector<uint32_t> first(4*stride), xyz(3*stride);
+    check(cudaMemcpy(first.data(),factors.data,first.size()*4,cudaMemcpyDeviceToHost));
+    check(cudaMemcpy(xyz.data(),state.data,xyz.size()*4,cudaMemcpyDeviceToHost));
+    verify(shape,host,first,true,false);
+    std::vector<uint32_t> pair(2*stride);
+    for (unsigned row = 0; row < 3; ++row) {
+        constexpr unsigned left[] = {0,2,1}, right[] = {1,3,2};
+        std::copy_n(first.data()+left[row]*stride,stride,pair.data());
+        std::copy_n(first.data()+right[row]*stride,stride,pair.data()+stride);
+        verify(shape,pair,{xyz.begin()+row*stride,xyz.begin()+(row+1)*stride},false,false);
+    }
+    constexpr unsigned columns = 16;
+    const char* labels[] = {"double","xyz_forward","efgh_inverse","efgh_forward","xyz_inverse"};
+    for (unsigned phase : {1u,2u,3u,4u,0u}) {
+        if (!phase) check(cudaMemcpyAsync(state.data,host.data(),host.size()*4,cudaMemcpyHostToDevice,stream));
+        cudaGraph_t graph;
+        cudaGraphExec_t exec;
+        check(cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal));
+        for (unsigned i=0; i<columns; ++i) step(phase);
+        check(cudaStreamEndCapture(stream,&graph));
+        check(cudaGraphInstantiate(&exec,graph,0));
+        check(cudaGraphLaunch(exec,stream));
+        check(cudaEventRecord(start,stream));
+        for (unsigned i=0; i<replays; ++i) check(cudaGraphLaunch(exec,stream));
+        check(cudaEventRecord(stop,stream));
+        check(cudaEventSynchronize(stop));
+        float ms;
+        check(cudaEventElapsedTime(&ms,start,stop));
+        std::printf("type20 p=%u batch=%u phase=%s columns=%u us_per_column=%.6f\n",
+                    shape.p,batch,labels[phase],columns*replays,1000.0*ms/(columns*replays));
+        check(cudaGraphExecDestroy(exec));
+        check(cudaGraphDestroy(graph));
+    }
+    check(cudaEventDestroy(start));
+    check(cudaEventDestroy(stop));
+    check(cudaStreamDestroy(stream));
+}
+
 void edwards_add(mpz_t* out,const mpz_t* p,const mpz_t* q,mpz_srcptr d,mpz_srcptr modulus) {
     Integer a,b,c,z,e,f,g,h,tmp;
     const auto mul = [&](mpz_ptr v,mpz_srcptr x,mpz_srcptr y) {
@@ -343,6 +417,12 @@ void run(layout::Shape shape, unsigned iterations, std::string_view mode, unsign
     const Device<stage1::WeightedLimb> limbs(geometry.limbs);
     const Tables<F> tables{fw.data,iw.data,ft.data,it.data,fc.data,ic.data,digits.data,
                           {nullptr,nullptr,digits.data,limbs.data,geometry.wraps},width,log_width};
+    if constexpr (std::is_same_v<F,Dual> && Fused && !Cubic && !Linear && Radix4) {
+        if (mode == "type20") {
+            run_double1024(shape,tables,iterations,seed);
+            return;
+        }
+    }
     if constexpr (Naf) {
         run_naf<F,Warp,Cubic,Radix4>(shape,tables,iterations,mode,endpoints);
         return;
@@ -472,7 +552,7 @@ void dispatch_linear(unsigned p, unsigned length, unsigned batch, unsigned itera
 
 int main(int argc,char** argv) try {
     if (argc != 9 && !(argc == 10 && std::string_view(argv[6]) == "naf")) throw std::invalid_argument(
-        "usage: probe DEVICE BITS LENGTH BATCH MODE mul|edwards|linear|naf GRAPH_REPLAYS SEED [NAF_ENDPOINTS_FILE]");
+        "usage: probe DEVICE BITS LENGTH BATCH MODE mul|edwards|linear|naf|double GRAPH_REPLAYS SEED [NAF_ENDPOINTS_FILE]");
     const unsigned p = number(argv[2]), length = number(argv[3]), batch = number(argv[4]);
     const unsigned iterations = number(argv[7]);
     const std::string_view mode(argv[5]), op(argv[6]);
@@ -496,7 +576,11 @@ int main(int argc,char** argv) try {
         length > p || p > 31*length)
         throw std::invalid_argument("unsupported probe geometry");
     const layout::Shape shape{p,(p+31)/32,batch,length,(p+length-1)/length,length};
-    if (op == "naf") {
+    if (op == "double") {
+        if (mode != "type20" || length != 1024 || p > ecm_stage1::edwards_crt_max_exp(20,length,0,true))
+            throw std::invalid_argument("double requires type20 and a fused 1024-point packing");
+        run<Dual,false,false,true,true>(shape,iterations,mode,number(argv[8]));
+    } else if (op == "naf") {
         const char* endpoints = argc == 10 ? argv[9] : nullptr;
         if (batch > 64 || length > 2048 || iterations > 16)
             throw std::invalid_argument("NAF probe supports at most 64 curves, 2048 points, and 16 replays");
@@ -507,7 +591,7 @@ int main(int argc,char** argv) try {
         } else throw std::invalid_argument("expected NAF mode gold or crt-radix4");
     } else if (op == "edwards") dispatch<true>(shape,iterations,mode,number(argv[8]),cubic);
     else if (op == "mul") dispatch<false>(shape,iterations,mode,number(argv[8]),cubic);
-    else throw std::invalid_argument("expected mul, edwards, linear or naf");
+    else throw std::invalid_argument("expected mul, edwards, linear, naf or double");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr,"%s\n",error.what());

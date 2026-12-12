@@ -703,6 +703,8 @@ def main():
             (13, 521, 512, True, 6), (20, 4253, 192, True, 6),
             (20, 5003, 192, True, 6), (20, 9689, 384, True, 8),
             (20, 19937, 768, False, 6), (20, 49999, 2048, True, 6),
+            (20, 19937, 1024, True, 6), (20, 25523, 1024, True, 8),
+            (20, 26003, 1024, False, 6),
             (13, 9689, 1024, True, 6), (13, 26003, 2048, False, 6),
             (13, 49999, 4096, False, 6), (13, 51199, 4096, False, 6),
             (20, 50023, 2048, True, 6), (20, 52069, 2048, False, 6),
@@ -711,7 +713,7 @@ def main():
             (21, 9887, 384, True, 6), (21, 50333, 2048, True, 6),
             (21, 52387, 2048, False, 6),
         ):
-            graph = 0 if kind == 13 and p == 26003 else 16
+            graph = 0 if (kind, p) in ((13, 26003), (20, 25523)) else 16
             extra = (f'ntt_convolution = "{kind}"\nntt_length = {length}\n'
                      f'edwards_naf_window_bits = {window}\nntt_window_bits = {graph}\nntt_curve_init = "gmp"\n')
             manual = kind == 21 and p == 6679
@@ -726,7 +728,7 @@ def main():
             assert record["ntt_graph_bits"] == str(graph), log
             assert ("pipeline=crt32,2xy+inverse" in log) == fused, log
             if kind == 20:
-                cap = {192: 5112, 256: 6766, 384: 10030, 768: 19674, 2048: 51049}[length]
+                cap = {192: 5112, 256: 6766, 384: 10030, 768: 19674, 1024: 26036, 2048: 51049}[length]
                 assert int(record["ntt_mixed_max_exp"]) == cap, log
                 assert ("EDWARDS_MIXED_3=1" in log) == (p <= cap), log
             if length == 4096 and kind == 13:

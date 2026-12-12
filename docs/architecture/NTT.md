@@ -31,11 +31,17 @@ CRT 后端沿用 Goldilocks 的 GPU 建表选择规则。GPU 生成正奇数倍�
 
 type20 在同长度原四路融合上限以上可读取获选的双路共享配方。逆变换输出 $2XY$、$X^2+Y^2$、$X^2+M^2-Y^2$ 和 $Z^2$，其中 $M=2^p-1$。系数越过 $Q$ 时用奇偶性在 $[0,2Q)$ 重建，最后用一次坐标组合从 $X^2+Y^2$ 减去 $2Z^2$。连续容量仍由分别归约的 $U<Q$ 约束。 [配方与调优顺序](../performance/tune_NTt_uses.md#crt_double_shared) · [CUDA 调度](../../src/cuda/stage1/ntt/crt_edwards.cu)
 
-线性 CUDA 路径把 digit 打包与第一层 radix-4 合并。输入最多占半个变换，首层直接使用两个可能含数据的四分区。逆变换后只对线性积的前 $2d-1$ 个系数去归一化并执行 CRT，limb 汇集也只读取该区间。 [打包与首层蝶形](../../src/cuda/stage1/ntt/crt32.cuh#L379) · [逆变换与重构](../../src/cuda/stage1/ntt/crt32.cuh#L551)
+线性 CUDA 路径把 digit 打包与第一层 radix-4 合并。输入最多占半个变换，首层直接使用两个可能含数据的四分区。逆变换后只对线性积的前 $2d-1$ 个系数去归一化并执行 CRT，limb 汇集也只读取该区间。 [打包与首层蝶形](../../src/cuda/stage1/ntt/crt32.cuh) · [逆变换与重构](../../src/cuda/stage1/ntt/crt32.cuh)
 
 加权 CUDA 路径在正变换首层读取并加权 digit。在逆变换尾层，每个蝶形对输出去权并做 CRT 重构，直接把整数系数写入共享内存，供后续 limb 汇集和循环进位使用。二次幂长度在 radix-4 蝶形融合，三倍长度在 radix-3 蝶形融合。分开归约的计划还将频点乘法并入逆变换首层。奇数层的二次幂部分先做 radix-2，偶数层先做 radix-4，后者首层的三个旋转因子均为 1。 [正逆变换实现](../../src/cuda/stage1/ntt/crt32.cuh)
 
-类型 20 的 1024 点、256 线程四路融合计划对频域四路组合和坐标乘积重排共享内存索引。quarter 1 和 4 用蝶形基址与各路异或偏移分散 64 位 bank 访问。quarter 16 读取重排槽位，在 warp 同步后恢复自然顺序，供后续层、末级去权与 CRT 重建及循环进位使用。双路提升倍点保留奇偶重建入口和自然共享布局。 [共享内存重排](../../src/cuda/stage1/ntt/crt32.cuh#L330) · [生产分派](../../src/cuda/stage1/ntt/crt_edwards.cu) · [4060 Laptop 实测](../performance/STAGE1_MERSENNE_NTT.md#类型-20-的-1024-点融合逆变换)
+**type20 的 1024 点四路融合**使用 256 线程专用正逆变换。仅用于 CUDA Edwards Stage1 主循环，单流、同步双流、异步双流和两种字典布局都可用。要求四路融合已选中，默认指数上限为 25524。无额外批量、B1 或 NAF 窗口门槛。分离倍点、双路共享、其他长度和建表仍用原有分派。
+
+- 正变换在 radix-4 的 quarter 16 进入重排布局，逆变换在对应层恢复自然顺序。quarter 1、4、16 的每组 64 个值都由同一组 16 个线程处理，层间只需 warp 同步。跨 warp 的层仍用整块同步。
+- quarter 1 的三项旋转因子等于 1，省去对应的双模乘法。蝶形内部的四次单位根乘法仍保留。
+- 逆变换按 `ceil(p·j/1024)` 计算第 `j` 个 digit 的起始位，减少进位汇集时的查表。每个 digit 至多 31 位，1024 个 digit 至多占 1024 个 32 位字，因此每个线程最多处理 4 个字。末字掩码和循环进位规则不变。
+
+[正逆变换和进位](../../src/cuda/stage1/ntt/crt32.cuh) · [生产分派](../../src/cuda/stage1/ntt/crt_edwards.cu) · [纯倍点与主循环](../performance/STAGE1_MERSENNE_NTT.md#type20-1024-点倍点与主循环)
 
 类型 13、20、21 的共用 CUDA 调度按二次幂部分宽度进入固定 radix-4 层序。单平面覆盖 256–4096 点的二次幂，三平面覆盖每平面 64–512 点的二次幂。正向 DIF 从大 quarter 向小 quarter，逆向 DIT 按相反顺序，两侧仍按奇偶层数放置 radix-2。已经融合的首尾蝶形保留，三平面保留外侧 radix-3。类型 13 在至少 64 条曲线、长度为 1024、2048 或 4096 点时启用固定层序。Stage 2 的类型 20 乘积复用相同层序。 [共用调度](../../src/cuda/stage1/ntt/crt32.cuh) · [Stage 1 分派](../../src/cuda/stage1/ntt/crt_edwards.cu) · [Stage 2 乘积](../../src/cuda/stage2/device/type20_baby.cu)
 

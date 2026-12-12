@@ -571,6 +571,13 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         auto* product_rows = factors+4*stride;
         auto* frequencies = spectrum.data+size_t(group.first)*shape.length;
         const auto transform = [&](const uint32_t* input,unsigned count,layout::Indices indices) {
+            if constexpr (SupportsReorder::value) {
+                if (reorder) {
+                    kernels::forward<Field,false,false,true,false,true,true,true,true>
+                        <<<dim3(group.count,count),threads,smem,queue>>>(frequencies,input,shape,tables,indices);
+                    return;
+                }
+            }
             if constexpr (SupportsDualStream::value) {
                 if (dual_stream) {
                     kernels::forward<Field,false,Cubic,true,Linear,true,FixedRadix4,true>

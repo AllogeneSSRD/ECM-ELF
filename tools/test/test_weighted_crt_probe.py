@@ -26,6 +26,12 @@ def main():
             if result.returncode == 0 or reject not in result.stderr:
                 raise RuntimeError(f"expected {reject!r} for {command}\n{result.stdout}{result.stderr}")
             return 0
+        if op == "double":
+            phases = ("xyz_forward", "efgh_inverse", "efgh_forward", "xyz_inverse", "double")
+            if result.returncode or not all(f"phase={phase} columns=32 us_per_column=" in result.stdout
+                                            for phase in phases):
+                raise RuntimeError(f"failed {command}\n{result.stdout}{result.stderr}")
+            return 7 * batch  # Four factors and three final coordinates checked before timing.
         expected = batch * {"edwards": 4, "naf": 2, "mul": 1, "linear": 1}[op]
         if result.returncode or f"gmp_outputs={expected} " not in result.stdout:
             raise RuntimeError(f"failed {command}\n{result.stdout}{result.stderr}")
@@ -43,7 +49,12 @@ def main():
     checks += probe(19937, 768, 5, "crt-radix4", "mul", 29)
     probe(19937, 768, 5, "crt-radix4", "edwards", 29, reject="coefficient bound exceeds")
     probe(49999, 1536, 5, "crt-radix4", "mul", 28, reject="unsupported probe geometry")
-    rejects = 2
+    # Exercise each carry width, exact multiples of 32, and the fused ceiling.
+    for bits in (5000, 8192, 8193, 16384, 16385, 19937, 24576, 24577, 25524):
+        checks += probe(bits, 1024, 7, "type20", "double", 29)
+    probe(25525, 1024, 7, "type20", "double", 29, reject="requires type20")
+    probe(12511, 512, 7, "type20", "double", 29, reject="requires type20")
+    rejects = 4
     if args.linear:
         for bits in (5000, 26000, 50000):
             for mode in ("gold", "baby-koala", "koala-teddy"):
