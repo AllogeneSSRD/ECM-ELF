@@ -953,8 +953,8 @@
         "dict=2^(x-2)"
       ],
       "description": [
-        "Requested Edwards NAF window. At 0, CPU GWNUM starts at 10 with a native dictionary for Mersenne exponents 10000–65536 and B1 >= 100000, otherwise 6. CUDA CGBN and OpenCL start at 6, other CPU backends at 12. CUDA NTT selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6 as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.",
-        "Edwards NAF 请求窗口。设为 0 时，CPU GWNUM 在支持原生字典、梅森指数为 10000～65536 且 B1 ≥ 100000 时从 10 开始，其余从 6 开始。CUDA CGBN 和 OpenCL 从 6 开始，其他 CPU 后端从 12 开始。CUDA NTT 为 0 时选择兼容的实测窗口，Goldilocks 回退到 x-only，FFT3161 回退到 w6。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。"
+        "Requested Edwards NAF window. At 0, CPU GWNUM starts at 6. With a native dictionary and Mersenne exponent 10000–65536, B1 thresholds 5000, 10000, 20000 and 50000 raise the starting window to 7, 8, 9 and 10 respectively. CUDA CGBN and OpenCL start at 6, other CPU backends at 12. CUDA NTT selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6 as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.",
+        "Edwards NAF 请求窗口。设为 0 时，CPU GWNUM 从 6 开始。若支持原生字典且梅森指数为 10000～65536，B1 达到 5000、10000、20000、50000 时，起始窗口依次增至 7、8、9、10。CUDA CGBN 和 OpenCL 从 6 开始，其他 CPU 后端从 12 开始。CUDA NTT 为 0 时选择兼容的实测窗口，Goldilocks 回退到 x-only，FFT3161 回退到 w6。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。"
       ]
     },
     {

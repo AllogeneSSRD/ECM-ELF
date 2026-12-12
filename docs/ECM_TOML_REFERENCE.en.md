@@ -335,7 +335,7 @@ edwards_naf_window_bits = 0
 
 Type `int` · Range `[0|2..12]; CPU: [0|3..12]` · Worker override `[worker.N] edwards_naf_window_bits` · Level `advanced`.
 
-Requested Edwards NAF window. At 0, CPU GWNUM starts at 10 with a native dictionary for Mersenne exponents 10000–65536 and B1 >= 100000, otherwise 6. CUDA CGBN and OpenCL start at 6, other CPU backends at 12. CUDA NTT selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6 as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
+Requested Edwards NAF window. At 0, CPU GWNUM starts at 6. With a native dictionary and Mersenne exponent 10000–65536, B1 thresholds 5000, 10000, 20000 and 50000 raise the starting window to 7, 8, 9 and 10 respectively. CUDA CGBN and OpenCL start at 6, other CPU backends at 12. CUDA NTT selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6 as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
 
 <a id="exp_cache"></a>
 

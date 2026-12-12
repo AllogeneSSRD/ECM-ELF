@@ -58,7 +58,13 @@ CPU Stage1 的实际模数超过 10240 位时，`cpu_implementation = "auto"` �
 
 全局默认值与当前 worker 的覆盖合并后，按最终 `target` 应用运行选项。GPU 任务保留配置中的 CPU 实现、归约及点乘链预设，CPU 任务保留 GPU 算法预设，切换目标时可复用这些配置。TOML 仍校验当前 worker 的选项值。为 GPU 任务显式指定非默认 `--impl`、`--reduction` 或 `--cpu-mont-chain` 会报错。CPU 任务拒绝显式指定的 `--gpu-algorithm` 和非自动的 `--gpu-backend`。
 
-Windows x64 worker 可通过 `--impl gwnum` 或 `[stage1]` 的 `cpu_implementation = "gwnum"` 为 CPU Montgomery PARAM0 和 Edwards 加载同目录的 `gwnum.dll`。两者均会为符合条件的余因子自动选择完整梅森 FFT。日志中 `target_bits` 为实际目标位数，`mersenne` 为算术指数，0 表示请求通用计划。该路径沿用现有批次存档和结果格式。见 [构建与运行](BUILD.md#cpu-stage1-本地-gwnum-316)。
+**Windows x64 使用 GWNUM**。将 `gwnum.dll` 放在 worker 同目录，指定 `--impl gwnum` 或在 `[stage1]` 设置 `cpu_implementation = "gwnum"`。适用于 Montgomery PARAM0 和 Edwards。
+
+- `target_bits` 是实际目标位数。`mersenne` 是算术指数，0 表示使用通用计划。
+- 两种曲线都会为[符合条件的余因子](../architecture/GWNUM.md#哪些余因子能用完整梅森-fft)自动使用完整梅森 FFT。批次存档和结果格式不变。
+- Edwards 设 `edwards_naf_window_bits = 0` 可[按 B1 自动选窗](../architecture/NAF.md#cpu-gwnum-自动窗口)。恢复任务沿用存档窗口。
+
+[构建与运行](BUILD.md#cpu-stage1-本地-gwnum-316) · [CPU 单核测试](../performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐)
 
 CPU Montgomery PARAM0 的 IFMA 路径默认使用二进制 ladder。可添加 `--cpu-mont-chain prac`，或在 `[stage1]` 设置 `cpu_montgomery_chain = "prac"`、`target = "cpu"`、`param = "m0"` 和 `cpu_implementation = "simd"`。`cpu_prac_search` 可设为 1～50，默认 7。相同 B1、标量倍数和搜索宽度共用 `exponent_cache_dir` 中的计划。末点分母与模数不互素时用 ladder 复核。构造遇到不可逆分母或奇异曲线时直接走 ladder。续跑检查点时沿用原点乘方式和搜索宽度。
 

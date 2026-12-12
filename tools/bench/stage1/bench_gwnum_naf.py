@@ -67,7 +67,10 @@ def measure(api, p, count, repeat, window):
 
     error = ct.create_string_buffer(256)
     err = (error, len(error))
-    ctx = api.create(pack([n]), words, p, entries, *err)
+    modulus = pack([n])
+    start = time.perf_counter_ns()
+    ctx = api.create(modulus, words, p, entries, *err)
+    create_ms = (time.perf_counter_ns() - start) / 1e6
     if not ctx:
         raise RuntimeError(error.value)
 
@@ -95,6 +98,21 @@ def measure(api, p, count, repeat, window):
             "sparse": (ct.c_int16*count)(*(s if i % (window+1) == 0 else 0
                                           for i, s in enumerate(signed))),
         }
+        # Splitting a run across calls must preserve even the projective
+        # representative. Single-column calls always use ordinary doubling.
+        for tail in (0, -3):
+            run = (ct.c_int16*257)(*list(columns["sparse"])[:256])
+            run[-1] = tail
+            check(api.reset(ctx, xyz, values, *err))
+            check(api.advance(ctx, run, len(run), *err))
+            check(api.read(ctx, out, *err))
+            endpoint = bytes(out)
+            check(api.reset(ctx, xyz, values, *err))
+            for digit in run:
+                check(api.advance(ctx, (ct.c_int16*1)(digit), 1, *err))
+            check(api.read(ctx, out, *err))
+            if bytes(out) != endpoint:
+                raise ValueError(f"M{p} chunk-dependent projective coordinates, tail={tail}")
         samples = {k: [] for k in columns}
         hashes = {}
         for i in range(repeat):
@@ -110,7 +128,7 @@ def measure(api, p, count, repeat, window):
         # Measure the two DLL calls alone, excluding Python's batch inverse.
         # Use a nontrivial affine seed with d chosen to satisfy Edwards.
         build = []
-        result = dict(p=p, window=window, columns=count, us=samples, dictionary_ms=build,
+        result = dict(p=p, window=window, columns=count, create_ms=create_ms, us=samples, dictionary_ms=build,
                       median_us={k: statistics.median(v) for k, v in samples.items()}, sha256=hashes)
         if p >= 10000 and api.size >= ct.sizeof(DictionaryApi):
             ext = ct.cast(ct.pointer(api), ct.POINTER(DictionaryApi)).contents

@@ -4,6 +4,12 @@
 
 CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；使用、存档身份、检查点和当前限制见 [GPU Edwards](architecture/STAGE1.md#gpu-edwards)。
 
+## 怎样查 CPU Stage1 优化
+
+- [哪些条件会启用优化](architecture/GWNUM.md#cpu-stage1-算术与结果边界) 按曲线、模数和 FFT 计划查找。
+- [自动窗口](architecture/NAF.md#cpu-gwnum-自动窗口) 按 B1、内存和存档状态选择。
+- [实测结果](performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐) 区分首次建计划和完整曲线。
+
 ## 使用
 
 - [Android](../Android/ECM/README.md) 包含 APK 构建、真机 OpenCL、Edwards NTT Stage 1、tune 和桌面文件互通。
@@ -101,6 +107,14 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 候选是否可继续精简、几何包络的局限，以及按P比例跨步与跨区间持续探索，见 [D候选压缩与搜索研究草稿](development/STAGE2_D_SEARCH_DRAFT.md)。0.39.0源码已接入有界搜索，当前验证范围与尚待完成的性能验收见草稿；运行规则以Auto B2 / tune为准。
 
 CUDA 目录与模块重构的冻结实施记录和验证证据见 [CUDA 结构重构草稿](development/GPU_CUDA_STRUCTURE_REFACTOR_DRAFT.md)；当前模块职责以 Stage1/Stage2 架构说明、构建规则以构建与发布说明为准。
+
+## 文档写法
+
+**先说结论，再给条件和证据。** 新建或更新页面时，用短段落说明读者能做什么，用表格对照适用条件，把复现细节放在后面。
+
+- **通用优化**写明适用的后端和计算阶段。
+- **有条件的优化**列出真正影响选择的参数、阈值、例外和回退。实测位宽与代码中的硬性限制分开写。
+- **性能结果**写清基线、样本和计时范围，同时报告变慢或尚未验证的场景。保留设备、功耗、版本和证据位置。
 
 ## 数据位置
 

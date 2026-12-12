@@ -335,7 +335,7 @@ edwards_naf_window_bits = 0
 
 类型 `int` · 范围 `[0|2..12]; CPU: [0|3..12]` · Worker 覆盖 `[worker.N] edwards_naf_window_bits` · 级别 `高级`。
 
-Edwards NAF 请求窗口。设为 0 时，CPU GWNUM 在支持原生字典、梅森指数为 10000～65536 且 B1 ≥ 100000 时从 10 开始，其余从 6 开始。CUDA CGBN 和 OpenCL 从 6 开始，其他 CPU 后端从 12 开始。CUDA NTT 为 0 时选择兼容的实测窗口，Goldilocks 回退到 x-only，FFT3161 回退到 w6。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。
+Edwards NAF 请求窗口。设为 0 时，CPU GWNUM 从 6 开始。若支持原生字典且梅森指数为 10000～65536，B1 达到 5000、10000、20000、50000 时，起始窗口依次增至 7、8、9、10。CUDA CGBN 和 OpenCL 从 6 开始，其他 CPU 后端从 12 开始。CUDA NTT 为 0 时选择兼容的实测窗口，Goldilocks 回退到 x-only，FFT3161 回退到 w6。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。
 
 <a id="exp_cache"></a>
 

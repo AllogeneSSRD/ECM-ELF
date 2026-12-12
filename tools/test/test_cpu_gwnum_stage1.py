@@ -128,6 +128,25 @@ def main():
         assert points[0] == points[1]
         print("PASS", model, "resumed cofactor endpoint")
 
+    # Fresh plans amortize larger tables as B1 increases. Check the first
+    # transition on both sides and the remaining bands with a cofactor.
+    for b1, expected in [(4999, 6), (5000, 7), (10000, 8), (20000, 9), (50000, 10)]:
+        work = root / f"e-auto-{b1}"
+        log = queue(exe, work, "e", p, known, b1, 26, window=0)
+        assert f"window={expected}->{expected}" in log, log[-2000:]
+    print("PASS Edwards automatic window bands")
+
+    # A 3K low-headroom plan crosses many mixed additions and block ends.
+    # Resume with the same window and compare the complete Stage2 record.
+    saved = []
+    for resume in (False, True):
+        work = root / f"e-3k-{resume}"
+        queue(exe, work, "e", 65521, 0, 10000, 26, window=0, resume=resume)
+        row, = rows(work)
+        saved.append(row)
+    assert saved[0] == saved[1]
+    print("PASS Edwards 3K resume")
+
     # On the long-chain Mersenne path, the automatic window should amortize
     # a larger precomputed table. Compare against the original small window.
     auto = root / "e-auto"

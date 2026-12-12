@@ -135,7 +135,35 @@ $$
 
 实际 GPU 预算还要计入点状态和快照缓冲。CGBN NAF 的基础设备缓冲为 $CW(14+4m)+8(\lfloor(L+32)/32\rfloor+1)+32$ B，最后的 32 B 为 CGBN 报告；CUDA 上下文、并行切片元数据和分配器消耗由空闲显存与预留覆盖。CPU 预检另为进程内其他批次状态、线程、模逆和域算术工作区留出预算。见 [设备预估](../../src/cuda/stage1/edwards/memory.h#L10) 与 [CPU 工作区预估](../../src/cpu/stage1/edwards/workflow.cpp#L790)。
 
-`edwards_naf_window_bits = 0` 在 CPU GMP 定长和 IFMA 路径从 w12 开始，CUDA CGBN 从 w6 开始。CPU [GWNUM](GWNUM.md#edwards-点运算和字典) 在插件支持原生字典、梅森指数为 10000～65536 且 $B_1\ge100000$ 时从 w10 开始，否则从 w6 开始。生产显式窗口为 CPU 3–12、CUDA CGBN 2–12。GMP 定长上限为 10240 位，显式标量宽位路径使用 GMP `mpz` 二进制点乘。`naf_memory_mb` 最小正值为 1 MB，0 表示使用空闲预算。CPU 对主内存保留 `max(20%, 64 MiB)`，CUDA 对设备空闲显存保留 `max(20%, 16 MiB)`，再与配置上限取较小值。CPU 尝试在同一窗口下使用可承受的表示和 worker 数，若连一个 worker 都放不下则缩窗。GWNUM 自动扩大窗口时，若内存不足以维持请求的并发数，会先逐级退回到 w6。断点续算保留已保存的窗口。CUDA 固定曲线数，从请求的窗口向下选能装下的最大窗口，自动算法在必要时可切换到 binary。CPU 标量构造和 CUDA 主机准备另查可用内存。配置与作用域见 [TOML 参考](../ECM_TOML_REFERENCE.zh-CN.md#naf_memory_mb)。
+### CPU GWNUM 自动窗口
+
+**先看存档，再看配置，最后看 B1。** 窗口越大，加点越少，奇数倍点表每升一级扩大一倍。
+
+1. 断点续算保留原窗口。预算不足时不能换窗解释旧游标。
+2. 新任务显式配置 `edwards_naf_window_bits` 时，CPU 接受 w3～w12。
+3. 设为 0 时，只有 [原生字典](GWNUM.md#edwards-点运算和字典) 可用且梅森指数 $10000\le p\le65536$ 才使用下表。其余 GWNUM 任务从 w6 开始。
+
+| B1 | 起始窗口 | 每条曲线的字典项数 |
+|---:|---:|---:|
+| < 5000 | w6 | 16 |
+| 5000～9999 | w7 | 32 |
+| 10000～19999 | w8 | 64 |
+| 20000～49999 | w9 | 128 |
+| ≥ 50000 | w10 | 256 |
+
+这些分界是性能策略。比如 M12511 的余因子仍按 12511 判断窗口资格。即使同为 3072 点 FFT，M65521 可以自动扩大窗口，M65537 则从 w6 开始。
+
+**内存不够时**，GWNUM 自动扩大窗口会优先保住请求的并发数，必要时逐级降至 w6。新任务若连一个 worker 都放不下，继续缩窗。实际结果见日志 `workers=` 和 `window=`。
+
+[CPU 窗口选择](../../src/cpu/stage1/edwards/workflow.cpp) · [内存设置](../ECM_TOML_REFERENCE.zh-CN.md#naf_memory_mb) · [测试结果](../performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐)
+
+### 其他路径和内存预算
+
+- CPU GMP 定长和 IFMA 自动从 w12 开始。GMP 定长上限为 10240 位，显式宽位标量使用 GMP `mpz` 二进制点乘。
+- CUDA CGBN 自动从 w6 开始，显式窗口为 w2～w12。固定曲线数后从请求窗口往下选择能装下的最大窗口，自动算法必要时可改用 binary。
+- `naf_memory_mb` 最小正值为 1 MB，0 使用空闲预算。CPU 预留 `max(20%, 64 MiB)` 主内存，CUDA 预留 `max(20%, 16 MiB)` 设备空闲显存，再与配置上限取较小值。CPU 标量构造和 CUDA 主机准备另查可用内存。
+
+### CUDA NTT 缓冲区
 
 CUDA NTT 原生 2XY NAF 使用显式窗口 2–12。主机缓存打包编码，并为提交 CUDA 工作展开一份 `int16_t` 的数字序列。批内所有曲线共享这两份序列。它们占 $8(\lfloor L/32\rfloor+2)+2L_w$ 字节。字典频谱按曲线分别存储。`naf_memory_mb` 同时约束字典频谱和构建工作区，完整 NTT 分配另走可用显存准入。自动模式可在临时缓冲超限时改用主机建表。连驻留频谱也无法容纳时，显式窗口报错。见 [字典、乘积树和两卡实测](../performance/STAGE1_MERSENNE_NTT.md#奇数倍点字典与显存)。
 

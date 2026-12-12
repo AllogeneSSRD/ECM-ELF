@@ -852,6 +852,16 @@ static std::optional<uint64_t> edwards_cpu_budget() {
     return std::nullopt;
 }
 
+// Measured starting windows for the native Mersenne dictionary. The
+// table doubles at each step, so short chains keep smaller dictionaries.
+static int gwnum_auto_window(unsigned exponent, double b1) {
+    if (b1 < 5000 || exponent > 65536 || !gwnum_has_native_dictionary(exponent)) return 6;
+    if (b1 < 10000) return 7;
+    if (b1 < 20000) return 8;
+    if (b1 < 50000) return 9;
+    return 10;
+}
+
 static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool gwnum, int window) {
     using ecm_edwards_memory::mib;
     const uint64_t entries = uint64_t{1} << (window - 2);
@@ -973,11 +983,9 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         ecm_ts_fprintf(stderr, "ERROR: invalid GWNUM Edwards modulus\n");
         return result;
     }
-    // Restrict the larger automatic table to measured medium-width chains.
-    const bool large_table = use_gwnum && !opt.execution.naf_w && B1 >= 100000 &&
-                             target.exponent <= 65536 && gwnum_has_native_dictionary(target.exponent);
-    const int default_window = use_gwnum ? (large_table ? 10 : 6) : 12;
-    const int requested_window = opt.execution.naf_w ? opt.execution.naf_w : default_window;
+    const int requested_window = opt.execution.naf_w ? opt.execution.naf_w :
+                                 use_gwnum ? gwnum_auto_window(target.exponent, B1) : 12;
+    const bool large_table = use_gwnum && !opt.execution.naf_w && requested_window > 6;
     if (requested_window < 3 || requested_window > 12) {
         ecm_ts_fprintf(stderr, "ERROR: CPU Edwards NAF window must be 0 or 3..12\n");
         return result;

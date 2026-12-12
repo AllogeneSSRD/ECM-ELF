@@ -1,6 +1,7 @@
 #include "ecm/stage1/gwnum_abi.h"
 
 extern "C" {
+#include <cpuid.h>
 #include <gwnum.h>
 }
 
@@ -71,11 +72,10 @@ protected:
 
 public:
     explicit Arithmetic(uint32_t width) : words(width) {
-        // Upstream lazily detects the CPU in the first call to gwinit.
+        // Stage1 uses CPU features, not GWNUM's clock-based time estimates.
+        // Detect once before gwinit to avoid its all-core speed calibration.
         static const bool cpu_ready = [] {
-            gwhandle first{};
-            gwinit(&first);
-            gwdone(&first);
+            guessCpuType();
             return true;
         }();
         (void)cpu_ready;
@@ -307,6 +307,7 @@ class EdwardsNaf : public Arithmetic {
     gwnum x{}, y{}, z{}, t{};
     gwnum a{}, b{}, c{}, e{}, f{}, g{}, h{};
     gwnum half{};
+    uint32_t alternate_exponent = 0;
     Affine step{};
     gwnum step_z{}, curve_d{};
     std::vector<gwnum> prefix;
@@ -365,6 +366,58 @@ class EdwardsNaf : public Arithmetic {
         std::swap(x, e);
     }
 
+    // Low-headroom cyclic FFTs: Algorithm 7, with our signs on entry.
+    // Store FFT(U=2X), V=Y+X, W=2Z across consecutive doubles. This pays
+    // the normalized X^2 +/- Y^2 pass just once per run, on entry.
+    void enter_alternate() {
+        gwsquare2(&gw, z, z, GWMUL_MULBYCONST);
+        gwsquare2(&gw, x, a, GWMUL_FFT_S1);
+        gwmul3(&gw, x, y, e, GWMUL_FFT_S2 | GWMUL_MULBYCONST);
+        gwsquare2(&gw, y, y, 0);
+        gwaddsub4o(&gw, a, y, y, a, GWADD_FORCE_NORMALIZE);
+        gwsubmul4(&gw, y, z, y, x, GWMUL_FFT_S12 | GWMUL_MULBYCONST);
+        gwsubmul4(&gw, y, z, e, e, GWMUL_MULBYCONST);
+        gwmulmuladd5(&gw, y, a, half, e, y, GWMUL_FFT_S4);
+        std::swap(z, x);
+        std::swap(e, x);
+    }
+
+    void twice_alternate(bool leave, bool extended) {
+        // a = 2V^2, y = 2V(V-U) = -2H, x = U^2-2H = 2G.
+        // z = W^2-2G = -2F on exit, twice that when staying.
+        gwsquare2(&gw, y, a, GWMUL_FFT_S1 | GWMUL_MULBYCONST);
+        gwsubmul4(&gw, y, x, y, y, GWMUL_MULBYCONST);
+        gwmuladd4(&gw, x, x, y, x, GWMUL_FFT_S3);
+        gwmulsub4(&gw, z, z, x, z, GWMUL_FFT_S3 | (leave ? 0 : GWMUL_MULBYCONST));
+        gwmul3(&gw, z, x, e, GWMUL_FFT_S1);
+        if (leave) {
+            gwsubmul4(&gw, a, x, z, z, extended ? GWMUL_FFT_S1 : 0);
+            if (extended) gwsubmul4(&gw, a, x, y, t, 0);
+            gwmul3(&gw, y, x, y, 0);
+            std::swap(x, z);
+            std::swap(e, z);
+        } else {
+            gwsubmul4(&gw, a, x, z, a, 0);
+            gwmulmuladd5(&gw, y, x, half, a, y, GWMUL_FFT_S4);
+            std::swap(x, a);
+            std::swap(z, e);
+        }
+    }
+
+    // Each alternate double introduces a common factor -4. Undo the
+    // accumulated signed power of two once per block, so even the raw XYZ
+    // exported through the original ABI are independent of chunk boundaries.
+    void remove_scale(uint32_t shift, bool negative) {
+        if (!shift && !negative) return;
+        const unsigned bit = shift ? alternate_exponent - shift : 0;
+        if (negative) std::copy_n(modulus_words.data(), words, binary.data());
+        else std::fill_n(binary.data(), words, 0u);
+        binary[bit / 32] ^= uint32_t{1} << (bit % 32);
+        put(b, binary.data());
+        gwfft(&gw, b, b);
+        for (auto coord : {x, y, z}) gwmul3(&gw, coord, b, coord, GWMUL_PRESERVE_S2);
+    }
+
     void mixed(const Affine& q, bool negative, bool extended = false) {
         // For -Q, negate xq and d*xq*yq by reversing the product signs.
         // E = X*yq +/- Y*xq, H = Y*yq -/+ X*xq, F,G = Z -/+ T*dxy.
@@ -408,15 +461,19 @@ public:
         gwsetmulbyconst(&gw, 2);
         fused = mulmuladd_safe(&gw, 0, 0, 0, 0);
         fused_difference = exponent && addmul_safe(&gw, 0, 0, 0);
-        fused_double = fused_difference && squaresquareadd_safe(&gw, 0, 0, 0, 0);
-        if (fused_difference && !fused_double && mulsquareadd_safe(&gw, 0, 0, 0, 0)) {
+        const bool direct = fused_difference && squaresquareadd_safe(&gw, 0, 0, 0, 0);
+        fused_double = direct || (fused_difference && mulsquareadd_safe(&gw, 0, 0, 0, 0));
+        // Only the 3K FFT without either fused square sum benefited in trials.
+        if (fused_difference && !fused_double && fused && gwfftlen(&gw) == 3072 &&
+            squareadd_safe(&gw, 0, 0, 0))
+            alternate_exponent = exponent;
+        if (alternate_exponent || (fused_double && !direct)) {
             half = gwalloc(&gw);
             if (!half) return error.report("GWNUM Edwards half allocation failed");
             std::vector<uint32_t> value(words);
             value.back() = uint32_t{1} << ((exponent - 1) % 32);
             put(half, value.data());
             gwfft(&gw, half, half);
-            fused_double = true;
         }
         if (mul_safe(&gw, 1, 1)) normalize = GWADD_DELAY_NORMALIZE;
         for (auto slot : {&x, &y, &z, &t, &a, &b, &c, &e, &f, &g, &h})
@@ -524,14 +581,30 @@ public:
 
     bool advance(const int16_t* digits, size_t count, ErrorBuffer error) {
         if (!ready) return error.report("GWNUM Edwards point not initialized");
+        const bool use_alternate = alternate_exponent && count >= 128;
+        bool alternate = false, negative = false;
+        uint32_t shift = 0;
         for (size_t i = 0; i < count; ++i) {
             const int digit = digits[i];
             const auto magnitude = unsigned(std::abs(digit));
             if (digit && (!(magnitude & 1) || magnitude / 2 >= table.size()))
                 return error.report("Invalid Edwards NAF digit %d", digit);
-            twice(digit != 0);
+            if (!use_alternate) {
+                twice(digit != 0);
+            } else {
+                const bool stay = !digit && i + 1 < count;
+                if (alternate) twice_alternate(!stay, digit != 0);
+                else if (stay) enter_alternate();
+                else twice(digit != 0);
+                // Doubling is homogeneous of degree four, mixed addition
+                // of degree two. Both discard the previous sign.
+                negative = alternate && !digit;
+                shift = (4 * shift + (alternate ? 2 : 0)) * (digit ? 2 : 1) % alternate_exponent;
+                alternate = stay;
+            }
             if (digit) mixed(table[magnitude / 2], digit < 0);
         }
+        remove_scale(shift, negative);
         return ok(error);
     }
 
