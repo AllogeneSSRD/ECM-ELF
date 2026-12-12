@@ -155,7 +155,7 @@ type13 和 type20 在最小、最大、峰值和 `find` 命中档比较分离路
 
 type20 在已选批量上联合比较加点、倍点和提交方式。`stage1_ntt_crt_joint` 报告三个维度各自的选项数。三频谱界内比较三、四频谱，四路倍点界外还可比较 `CRT_DOUBLE_SHARED`。两条曲线起比较单流、逐窗同步双流和异步双流。每个批量先测最多 12 个合法组合，复用已测基线，预算不足时跳过对应组合。
 
-开启 Graph 且 NAF 窗口为 2～6 时，调优再为每种流模式的最佳组合测试一次 [`CRT_SIGNED_GRAPH`](../performance/tune_NTt_uses.md#crt_signed_graph)。单流最多增加 1 个候选，双流可用时最多增加 3 个。非零列 Graph 吞吐比该批量最快的直接提交方案高出 2% 以上才选用。旧配方仍可执行，重新运行 type20 批量调优才会搜索新增选项。
+开启 Graph 时，调优再为每种流模式的最佳组合测试一次 [`CRT_SIGNED_GRAPH`](../performance/tune_NTt_uses.md#crt_signed_graph)。窗口 2～6 测整列重放（`signed+`），7～12 测分段重放（`parts+`）。单流最多增加 1 个候选，双流可用时最多增加 3 个。非零列 Graph 吞吐比该批量最快的直接提交方案高出 2% 以上才选用。旧配方仍可执行，重新运行 type20 批量调优才会搜索新增选项。
 
 查看 `--ntt-diagnostics` 的 `uses` 确认实际组合。旧 type20 行未写 `EDWARDS_MIXED_3` 时沿用四频谱。要为大批量重新选型，可用 `-tune ntt,type=20,exp=19937,naf=6,batch=256,time=1,repeat=2:3 1024`，并在配置中固定 `ntt_length=1024`。 [调优项](../performance/tune_NTt_uses.md#crt_dual_stream) · [实测](../performance/STAGE1_MERSENNE_NTT.md#type20-大批量主循环)
 
@@ -263,7 +263,7 @@ Edwards 调优从射影中性点 `(0:u:u)` 开始。u 由固定种子生成，�
 
 以试跑设备时间估算目标内能完成的列数，选择能容纳的最长档；最短档已超时就保留最短档。若选中更长档，再单独预热该档。设所选块实测为 t 毫秒，每个正式组连续执行 `max(1, round(100 × time / max(t, 0.001)))` 块，并受计步计数器上限约束。组间重置初始点，全部正式组结束后回放一块核对预热末点。每个正式组用一对 CUDA event 计时，建标量、建字典、建 Graph、短块试跑、预热、重置及末点读回均在吞吐计时区间外。
 
-例如 x-only 选中 64 步、窗口为 16 时，每块启动 4 个 Graph。若该块预热实测 0.8 ms，默认每组回放 125 块，即每曲线 8000 步。窗口是每个 Graph 的步数上限。x-only 的正数尾段可独立建图；所选块短于窗口时，测到的是该尾段。原生 NAF 的连续零列使用 1、2、4 等二次幂长度的 Graph，非零列直接执行倍点和点加。例如 186 列含 26 个非零列时，最短块约 7 列。若这 7 列耗时 160 ms，默认正式组只执行一块。100 ms 是每个正式组的软目标，调优命令的总耗时还包含初始化、试跑及核对。
+例如 x-only 选中 64 步、窗口为 16 时，每块启动 4 个 Graph。若该块预热实测 0.8 ms，默认每组回放 125 块，即每曲线 8000 步。窗口是每个 Graph 的步数上限。x-only 的正数尾段可独立建图；所选块短于窗口时，测到的是该尾段。原生 NAF 在窗口内缓存连续零列。type20 的非零列按 `CRT_SIGNED_GRAPH` 选择直接提交、整列重放或分段重放。例如 186 列含 26 个非零列时，最短块约 7 列。若这 7 列耗时 160 ms，默认正式组只执行一块。100 ms 是每个正式组的软目标，调优命令的总耗时还包含初始化、试跑及核对。
 
 调优 `iter/s` 统计整批曲线。原生 Edwards 每步对应一列 NAF，单位是曲线·列/s。x-only 每步对应一个标量位，单位是曲线·bit/s。原生 Edwards 按正式组的总列数与总设备时间计算 `iter_per_s = 1000 × batch × timed_steps × repeats / total_device_ms`。x-only 按每组步数与组时间的中位数计算 `1000 × batch × timed_steps / median_ms`。 [进度与吞吐单位](../architecture/STAGE1.md#迭代口径与算术计数) · [GPU 回放和计时](../../src/cuda/stage1/ntt/ladder.cu)
 
@@ -434,7 +434,7 @@ Edwards 的 `edwards_naf_window_bits=0` 在当前 GPU 的兼容记录中优先�
 
 `stage1_ntt_batch_probe` 记录开始短测的批量和参考 Best，`stage1_ntt_batch_probe_done` 给出实测吞吐、峰值、门槛和决定。`stage1_ntt_runtime_tune` 表示位宽补测，`stage1_ntt_naf_selection` 表示自动选窗，`stage1_ntt_batch_selection` 和 `stage1_ntt_selection` 给出批量和卷积来源。生产样本的 `curves_per_s` 包含标量准备至归一化，部分恢复批次不进入完整排名。
 
-恢复原生 Edwards NAF 批次时，保留断点中的曲线、NAF 窗口和游标。自动选型且运行时调优开启时，缺少当前批量实测的 NTT 类型可以从同设备、同窗口和适用指数的邻近批量借用形状。`stage1_ntt_resume_probe` 将这些候选和已有当前批量候选放在一起，按实际批量执行同一份 NAF 片段，两组各以 100 ms 为目标，按设备吞吐选型。测量写回当前批量，后续恢复可直接查表。 [恢复短测的组目标时间](../../src/cuda/stage1/ntt/tune.cpp#L2021) · [默认粗测组数](../../include/ecm/stage1/ntt_length.h#L19)
+恢复原生 Edwards NAF 批次时，保留断点中的曲线、NAF 窗口和游标。自动选型且运行时调优开启时，缺少当前批量实测的 NTT 类型可以从同设备、同窗口和适用指数的邻近批量借用形状。`stage1_ntt_resume_probe` 将这些候选和已有当前批量候选放在一起，按实际批量执行同一份 NAF 片段，两组各以 100 ms 为目标，按设备吞吐选型。测量写回当前批量，后续恢复可直接查表。 [恢复短测的组目标时间](../../src/cuda/stage1/ntt/tune.cpp#L4270) · [默认粗测组数](../../include/ecm/stage1/ntt_length.h#L19)
 
 以活跃批量 B、指数 p、NTT 长度 L 计，主数组需要 `88·B·L + 92·B·ceil(p/32)` 字节，此外还有标量、NTT 常量表和加权表。申请前核算显式分配，Graph 上传后及同步执行后用 `cudaMemGetInfo` 采样空闲显存差；两者较大值写为 `peak_bytes`。观测值以 CUDA 上下文就绪后的空闲显存为基准，受同设备其他进程和驱动分配粒度影响。
 

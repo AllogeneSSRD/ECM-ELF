@@ -32,14 +32,13 @@ struct CrtPacking {
     bool three = false;
 
     unsigned fields() const { return three ? 3 : 4; }
-    // E,H,C,F,G share the doubling workspace. Separate doubling also
-    // needs four uncombined products alongside the four factors.
-    unsigned scratch_rows() const {
-        return three && (fused || doubling != DoubleMode::Original) ? 5 : 8;
-    }
+    unsigned scratch_rows = 8;
     DoubleMode doubling = DoubleMode::Original;
 
+    bool direct_f = false;
+
     bool lift() const {
+        if (direct_f) return true;
         return doubling == DoubleMode::Parity ? bound > (modulus-1)/4 :
                doubling == DoubleMode::Shared && bound > (modulus-1)/2;
     }
@@ -59,10 +58,16 @@ CrtPacking packing(unsigned p, const Stage1NttOptions& options) {
     if (!can_mix && options.uses[NttUse::MixedThree] == 1)
         throw std::invalid_argument("Edwards CRT mixed addition exceeds Type20 two-product capacity");
     result.three = can_mix && options.uses.value_or(NttUse::MixedThree,1);
+    // Type20 reuses dead input coordinates for the four products.
+    // Mixed addition needs E,H,C,F,G or just E,F,G,H.
+    if (type == 20) result.scratch_rows = result.three ? 5 : 4;
     if (options.uses[NttUse::CrtDoubleShared] == 1) {
         if (type != 20 || plan->fused || !ecm_stage1::edwards_crt_double_shared_eligible(p,plan->length,options.bpw))
             throw std::invalid_argument("Edwards CRT double sharing requires a Type20 packing outside four-way capacity");
         result.doubling = DoubleMode::Shared;
+        // With 2U < Q only F=G-2C can cross Q. Its parity is determined
+        // by X^2+Y^2, so we can recover F without materializing C.
+        result.direct_f = can_mix && result.bound <= (result.modulus-1)/2;
         return result;
     }
     if (type == 20 && options.length && options.crt_fusion != Fusion::Separate) {
@@ -98,7 +103,7 @@ Storage storage(const CrtPacking& plan, unsigned window, bool linear) {
         output_words * sizeof(WeightedLimb) + limbs + (shape.length % 3 ? 0 : 2 * sizeof(uint2)) +
         (plan.lift() ? shape.length / 2 * sizeof(uint2) : 0);
     return {plan.fields() * entries * row, plan.fields() * std::min<size_t>(entries,upload_entries) * limbs,
-            fixed, 4 * row + (5 + plan.scratch_rows()) * limbs};
+            fixed, 4 * row + (5 + plan.scratch_rows) * limbs};
 }
 
 BatchMemory capacity(const Storage& sizes, unsigned naf_budget_mb, const Stage1NttOptions& options, size_t free) {
@@ -296,6 +301,77 @@ __global__ void negative_factors(uint32_t* output, const uint32_t* state, const 
     });
 }
 
+// A cyclic one-bit rotation doubles a residue modulo 2^p-1.
+__device__ inline uint32_t twice_word(const uint32_t* a, unsigned i, uint32_t mask, layout::Shape shape) {
+    const auto high = i ? a[i-1] >> 31 : a[shape.words-1] >> ((shape.p-1)%32);
+    return ((a[i] << 1) | high) & mask;
+}
+
+// Add three p-bit vectors with one carry scan. Rotate the majority
+// bits across the partial top limb to fold the carry modulo 2^p-1.
+template<class Load>
+__device__ inline void store_three(uint32_t* output, layout::Shape shape, Load load) {
+    kernels::store_carry<false>(output,shape,[=](unsigned i,uint32_t mask) {
+        const unsigned prev = i ? i-1 : shape.words-1;
+        const auto majority = [](uint3 v) { return (v.x & v.y) | ((v.x ^ v.y) & v.z); };
+        const auto v = load(i);
+        const auto in = majority(load(prev)) >> (i ? 31 : (shape.p-1)%32);
+        const auto carry = ((majority(v) << 1) | (in & 1)) & mask;
+        return U((v.x ^ v.y ^ v.z) & mask) + carry;
+    });
+}
+
+// P=Xx, Q=Yy, R=Tt, S=(Y±X)(y+x) with the dictionary sign
+// handled by the row formulas. The only live input coordinate is Z.
+__global__ void four_factors(uint32_t* factors, const uint32_t* state, layout::Shape shape, bool negative) {
+    const size_t pitch = size_t(shape.curves)*shape.words;
+    const auto* z = state + size_t(blockIdx.x)*shape.words;
+    const auto* p = z + pitch;
+    const auto* q = p + pitch;
+    const auto* t = q + pitch;
+    const auto* s = t + pitch;
+    const auto op = blockIdx.y;
+    if (op == 0) {
+        // Positive E=S-P-Q, negative E=Q-P-S.
+        store_three(factors,shape,[=](unsigned i) {
+            return make_uint3(negative ? q[i] : s[i],~p[i],~(negative ? s[i] : q[i]));
+        });
+    } else {
+        const auto* a = op == 3 ? q : z;
+        const auto* b = op == 3 ? p : t;
+        const bool subtract = negative ? op == 2 : op != 2;
+        kernels::store_carry<false>(factors,shape,[=](unsigned i,uint32_t mask) {
+            return U(a[i]) + (b[i] ^ (subtract ? mask : 0));
+        });
+    }
+}
+
+// Products A=X^2, B=Y^2, C=Z^2, D=XY are already reduced.
+// One block owns a single output row. No intermediate sum crosses blocks.
+__global__ void separate_factors(uint32_t* factors, const uint32_t* products, layout::Shape shape) {
+    const size_t pitch = size_t(shape.curves)*shape.words;
+    const auto* a = products + size_t(blockIdx.x)*shape.words;
+    const auto* b = a + pitch;
+    const auto* c = b + pitch;
+    const auto* xy = c + pitch;
+    const auto op = blockIdx.y;
+    if (op == 0) {
+        auto* out = factors + size_t(blockIdx.x)*shape.words;
+        for (unsigned i=threadIdx.x; i<shape.words; i+=blockDim.x)
+            out[i] = twice_word(xy,i,layout::limb_mask(shape,i),shape);
+        return;
+    }
+    if (op == 1) {
+        store_three(factors,shape,[=](unsigned i) {
+            return make_uint3(a[i],b[i],~twice_word(c,i,~0u,shape));
+        });
+    } else {
+        kernels::store_carry<false>(factors,shape,[=](unsigned i,uint32_t mask) {
+            return U(a[i]) + (b[i] ^ (op == 3 ? mask : 0));
+        });
+    }
+}
+
 __global__ void shared_double_difference(uint32_t* output, const uint32_t* g, const uint32_t* z_squared,
                                          layout::Shape shape) {
     const size_t row = size_t(blockIdx.x) * shape.words;
@@ -303,9 +379,7 @@ __global__ void shared_double_difference(uint32_t* output, const uint32_t* g, co
     z_squared += row;
     // Doubling a canonical residue modulo 2^p - 1 is a cyclic one-bit shift.
     kernels::store_carry<false>(output,shape,[=](unsigned i,uint32_t mask) {
-        const auto incoming = i ? z_squared[i-1] >> 31 : z_squared[shape.words-1] >> ((shape.p-1)%32);
-        const auto twice = ((z_squared[i] << 1) | incoming) & mask;
-        return U(g[i]) + (twice ^ mask);
+        return U(g[i]) + (twice_word(z_squared,i,mask,shape) ^ mask);
     });
 }
 
@@ -324,10 +398,12 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     const unsigned entries = 1u << (naf.window - 2);
     const unsigned columns = unsigned(naf.digits.size());
     const unsigned graph_limit = unsigned(options.window < 0 ? 16 : options.window);
-    const bool signed_graph = options.uses[NttUse::CrtSignedGraph] == 1;
-    if (signed_graph && (!SupportsDualStream::value ||
-        !ecm_stage1::crt_signed_graph_available(naf.window,graph_limit)))
-        throw std::invalid_argument("signed column graphs require Type20, Graph enabled and NAF window 2 to 6");
+    const int graph_mode = options.uses.value_or(NttUse::CrtSignedGraph,0);
+    const bool signed_graph = graph_mode == 1;
+    const bool split_graph = graph_mode == 2;
+    if (graph_mode && (!SupportsDualStream::value ||
+        !ecm_stage1::crt_signed_graph_available(naf.window,graph_limit,graph_mode)))
+        throw std::invalid_argument("invalid Type20 signed column graph mode, graph length or NAF window");
     const unsigned slice = graph_limit ? graph_limit : 16;
     const auto width = Cubic ? shape.length / 3 : shape.length;
     unsigned log_width = 0;
@@ -377,7 +453,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         description.source = shared ? "crt32-shared" : "crt32-parity";
         const unsigned cap = ecm_stage1::crt_weighted_continuous_exp(20,shape.length,terms/2);
         description.max_exp = bpw_limit ? std::min(cap,bpw_limit * shape.length) : cap;
-        description.coefficient_bound = terms * plan.bound;
+        description.coefficient_bound = (plan.direct_f ? 4 : terms) * plan.bound;
         if (shared) description.uses[NttUse::CrtDoubleShared] = 1;
         else description.dataflow = Edwards2XYFrequency;
     }
@@ -427,7 +503,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         {nullptr,nullptr,digits.data,limbs.data,geometry.wraps},width,log_width};
     const unsigned fields = plan.fields();
     const bool need_bias = plan.fused || lifted_path || plan.three;
-    Buffer<uint32_t> state(5*stride), scratch(plan.scratch_rows()*stride);
+    Buffer<uint32_t> state(5*stride), scratch(plan.scratch_rows*stride);
     Buffer<V> spectrum(4*plane), dictionary(fields*entries*plane), bias(need_bias ? shape.length : 0);
     Stream stream;
     Event start, end;
@@ -442,6 +518,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     const auto forward_indexed = kernels::forward<Field,false,Cubic,true,Linear,true,FixedRadix4>;
     auto fused_inverse = kernels::inverse<Field,false,Cubic,true,true,Linear,false,Linear,
                                            InverseThreads,false,false,0,FixedRadix4>;
+    [[maybe_unused]] auto lifted_inverse = fused_inverse;
     auto product_inverse = kernels::inverse<Field,false,Cubic,false,true,Linear,true,Linear,
                                              InverseThreads,false,false,0,FixedRadix4>;
     if constexpr (!Linear) {
@@ -457,6 +534,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
                                  layout::Indices,layout::Indices,kernels::MixedInput);
     [[maybe_unused]] MixedKernel mixed_inverse = nullptr;
     if constexpr (SupportsDualStream::value) {
+        lifted_inverse = kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,true>;
         grouped_forward = kernels::forward<Field,false,Cubic,true,false,true,FixedRadix4,true>;
         mixed_inverse = kernels::inverse<Field,false,Cubic,false,true,false,false,false,
                                          InverseThreads,false,false,0,FixedRadix4,true>;
@@ -468,18 +546,17 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             }
             product_inverse = kernels::inverse<Field,false,Cubic,false,true,false,true,false,InverseThreads,false,false,n>;
             fused_inverse = kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,false,n>;
+            lifted_inverse = kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,true,n>;
             mixed_inverse = kernels::inverse<Field,false,Cubic,false,true,false,false,false,InverseThreads,false,false,n,true,true>;
         };
-        if (plan.fused) {
-            if constexpr (Cubic && InverseThreads == 256) {
-                if (shape.length == 768) bind(std::integral_constant<unsigned,768>{});
-                if (shape.length == 1536) bind(std::integral_constant<unsigned,1536>{});
-            } else if constexpr (!Cubic) {
-                if (shape.length == 512) bind(std::integral_constant<unsigned,512>{});
-                if constexpr (InverseThreads == 256) {
-                    if (shape.length == 1024) bind(std::integral_constant<unsigned,1024>{});
-                    if (shape.length == 2048) bind(std::integral_constant<unsigned,2048>{});
-                }
+        if constexpr (Cubic && InverseThreads == 256) {
+            if (shape.length == 768) bind(std::integral_constant<unsigned,768>{});
+            if (shape.length == 1536) bind(std::integral_constant<unsigned,1536>{});
+        } else if constexpr (!Cubic) {
+            if (shape.length == 512) bind(std::integral_constant<unsigned,512>{});
+            if constexpr (InverseThreads == 256) {
+                if (shape.length == 1024) bind(std::integral_constant<unsigned,1024>{});
+                if (shape.length == 2048) bind(std::integral_constant<unsigned,2048>{});
             }
         }
     }
@@ -497,7 +574,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
         if constexpr (std::is_same_v<Field,kernels::Dual>) {
             if (lifted_path) check(cudaFuncSetAttribute(
-                kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,true>,
+                lifted_inverse,
                 cudaFuncAttributeMaxDynamicSharedMemorySize,int(inverse_smem)));
         }
     }
@@ -605,12 +682,20 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     const unsigned group_count = dual_stream ? 2 : 1;
     // A group starts partway through every slot. The physical slot stride is
     // shared with dictionary preparation and checkpoint readback.
-    const auto step = [&](const CurveGroup& group,int digit) {
+    const auto capture = [&](cudaStream_t queue,Graph& graph,const auto& run) {
+        if (graph.executable) return;
+        check(cudaStreamBeginCapture(queue,cudaStreamCaptureModeThreadLocal));
+        run();
+        check(cudaStreamEndCapture(queue,&graph.graph));
+        l2_experiment.apply(graph.graph);
+        check(cudaGraphInstantiateWithFlags(&graph.executable,graph.graph,0));
+    };
+    const auto step = [&](CurveGroup& group,int digit,bool prepare_parts = false) {
         const auto queue = group.stream;
         const size_t offset = size_t(group.first)*shape.words;
         auto* current = state.data+offset;
         auto* factors = scratch.data+offset;
-        auto* product_rows = factors+4*stride;
+        auto* product_rows = SupportsDualStream::value ? current : factors+4*stride;
         auto* frequencies = spectrum.data+size_t(group.first)*shape.length;
         const auto transform = [&](const uint32_t* input,unsigned count,layout::Indices indices) {
             if (grouped)
@@ -632,10 +717,9 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         };
         const auto double_lifted = [&] {
             if constexpr (SupportsDualStream::value) {
-                kernels::inverse<Field,false,Cubic,true,true,false,false,false,InverseThreads,false,true>
-                    <<<dim3(group.count,4),InverseThreads,inverse_smem,queue>>>(factors,frequencies,bias.data,shape,tables,
-                        {},{},{current,diagonal.data,plan.doubling});
-                if (plan.doubling == DoubleMode::Shared) {
+                lifted_inverse<<<dim3(group.count,4),InverseThreads,inverse_smem,queue>>>(factors,frequencies,bias.data,shape,tables,
+                        {},{},{current,diagonal.data,plan.direct_f ? DoubleMode::Parity : plan.doubling});
+                if (plan.doubling == DoubleMode::Shared && !plan.direct_f) {
                     shared_double_difference<<<group.count,threads,0,queue>>>(factors+stride,factors+2*stride,
                         current+4*stride,shape);
                 }
@@ -644,60 +728,89 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         const auto double_fused = [&] {
             fused_inverse<<<dim3(group.count,4),InverseThreads,inverse_smem,queue>>>(factors,frequencies,bias.data,shape,tables,{},{},{});
         };
-        transform(current,3,{{0,1,2}});
-        if (lifted_path) {
-            double_lifted();
-        } else if (plan.fused) {
-            double_fused();
-        } else {
-            multiply(product_rows,frequencies,4,{{0,1,2,0}},{{0,1,2,1}});
-            sums(factors,product_rows,product_rows,4,{{3,0,0,0}},{{3,1,1,1}},8);
-            sums(current+4*stride,product_rows,product_rows,1,{{2}},{{2}});
-            sums(factors+stride,factors,current,1,{{1}},{{4}},1);
-        }
-        finish_point(digit ? 4 : 3);
-        if (!digit) return;
-
         const bool negative = digit < 0;
-        const unsigned index = unsigned(std::abs(digit)) / 2;
-        const auto* affine = dictionary.data + fields*plane*index + size_t(group.first)*shape.length;
-        if constexpr (SupportsDualStream::value) {
+        // Only the product kernel needs the dictionary address. For mode 2
+        // slots 0/1 cache prefixes (one for three spectra), 2/3 the tails.
+        const auto emit = [&](unsigned slot,const auto& run) {
+            if (!digit || !split_graph) return run();
+            auto& part = group.nonzero[slot];
+            if (prepare_parts) capture(queue,part,run);
+            else check(cudaGraphLaunch(part.executable,queue));
+        };
+        emit(plan.three ? 0 : unsigned(negative),[&] {
+            transform(current,3,{{0,1,2}});
+            if (lifted_path) {
+                double_lifted();
+            } else if (plan.fused) {
+                double_fused();
+            } else {
+                multiply(product_rows,frequencies,4,{{0,1,2,0}},{{0,1,2,1}});
+                if constexpr (SupportsDualStream::value) {
+                    separate_factors<<<dim3(group.count,4),threads,0,queue>>>(factors,product_rows,shape);
+                } else {
+                    sums(factors,product_rows,product_rows,4,{{3,0,0,0}},{{3,1,1,1}},8);
+                    sums(current+4*stride,product_rows,product_rows,1,{{2}},{{2}});
+                    sums(factors+stride,factors,current,1,{{1}},{{4}},1);
+                }
+            }
+            if constexpr (SupportsDualStream::value) {
+                if (digit && !plan.three) {
+                    // Z,X,Y,T leaves four contiguous rows after Z for the
+                    // products. The final multiplication restores X,Y,Z.
+                    transform(factors,4,{{0,1,2,3}});
+                    multiply(current,frequencies,4,{{1,0,2,0}},{{2,1,3,3}});
+                    sums(current+4*stride,current,current,1,{{2}},{{1}},unsigned(negative));
+                    transform(current,4,{{1,2,3,4}});
+                    return;
+                }
+            }
+            finish_point(digit ? 4 : 3);
+            if (!digit) return;
             if (plan.three) {
                 transform(current,3,{{0,1,3}});
+            } else {
+                sums(current+4*stride,current,current,1,{{1}},{{0}},unsigned(negative));
+                transform(current,4,{{0,1,3,4}});
+            }
+        });
+        if (!digit) return;
+        if (!prepare_parts) {
+            const unsigned index = unsigned(std::abs(digit)) / 2;
+            const auto* affine = dictionary.data + fields*plane*index + size_t(group.first)*shape.length;
+            if (plan.three) {
                 mixed_inverse<<<dim3(group.count,3),InverseThreads,inverse_smem,queue>>>(
                     factors,frequencies,affine,shape,tables,{},{},{bias.data,negative});
+            } else multiply(SupportsDualStream::value ? current+stride : product_rows,affine,4,{{0,1,2,3}},{{0,1,2,3}});
+        }
+        emit(2+unsigned(negative),[&] {
+            if (plan.three) {
                 // Slots E,H,C -> E,H,C,F,G. Both signs reuse the same entry.
                 sums(factors+3*stride,current,factors,2,{{2,2}},{{2,2}},negative ? 2 : 1);
                 transform(factors,4,{{0,3,4,1}});
                 multiply(current,frequencies,3,{{0,2,1}},{{1,3,2}});
                 return;
             }
-        }
-        sums(current+4*stride,current,current,1,{{1}},{{0}},unsigned(negative));
-        transform(current,4,{{0,1,3,4}});
-        multiply(product_rows,affine,4,{{0,1,2,3}},{{0,1,2,3}});
-        if (negative) {
-            negative_factors<<<dim3(group.count,4),threads,0,queue>>>(factors,current,product_rows,shape);
-            sums(factors,factors,product_rows,1,{{0}},{{3}},1);
-        } else {
-            sums(current+4*stride,product_rows,product_rows,1,{{3}},{{0}},1);
-            kernels::mixed_factors<<<dim3(group.count,4),threads,0,queue>>>(factors,current,product_rows,shape);
-        }
-        finish_point(3);
+            if constexpr (SupportsDualStream::value) {
+                four_factors<<<dim3(group.count,4),threads,0,queue>>>(factors,current,shape,negative);
+            } else if (negative) {
+                negative_factors<<<dim3(group.count,4),threads,0,queue>>>(factors,current,product_rows,shape);
+                sums(factors,factors,product_rows,1,{{0}},{{3}},1);
+            } else {
+                sums(current+4*stride,product_rows,product_rows,1,{{3}},{{0}},1);
+                kernels::mixed_factors<<<dim3(group.count,4),threads,0,queue>>>(factors,current,product_rows,shape);
+            }
+            finish_point(3);
+        });
     };
 
     // Share the replay plan between tune samples and production. A zero run
-    // is keyed by length, a nonzero column by its signed dictionary digit.
+    // is keyed by length. Whole nonzero columns are keyed by signed digit.
     const auto prepare_graph = [&](unsigned count,int digit) {
         for (unsigned g = 0; g < group_count; ++g) {
             auto& group = groups[g];
-            auto& graph = group.replay(count,digit);
-            if (graph.executable) continue;
-            check(cudaStreamBeginCapture(group.stream,cudaStreamCaptureModeThreadLocal));
-            for (unsigned i = 0; i < count; ++i) step(group,digit);
-            check(cudaStreamEndCapture(group.stream,&graph.graph));
-            l2_experiment.apply(graph.graph);
-            check(cudaGraphInstantiateWithFlags(&graph.executable,graph.graph,0));
+            capture(group.stream,group.replay(count,digit),[&] {
+                for (unsigned i = 0; i < count; ++i) step(group,digit);
+            });
         }
     };
     const auto zero_end = [](const auto& digits, unsigned i, unsigned last) {
@@ -712,12 +825,14 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             for (unsigned i = first; i < last;) {
                 const int digit = digits[i];
                 const auto next = digit ? i+1 : zero_end(digits,i,last);
-                if (!digit || signed_graph) prepare_graph(next-i,digit);
+                if (digit && split_graph) {
+                    for (unsigned g=0; g<group_count; ++g) step(groups[g],digit,true);
+                } else if (!digit || signed_graph) prepare_graph(next-i,digit);
                 i = next;
             }
             first = last;
         }
-        if (signed_graph) {
+        if (graph_mode) {
             size_t available;
             check(cudaMemGetInfo(&available,&total));
             if (available < free_before)

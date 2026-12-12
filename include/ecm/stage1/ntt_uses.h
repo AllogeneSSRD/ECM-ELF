@@ -27,13 +27,15 @@ inline constexpr NttUseSpec ntt_use_specs[] = {
     {NttUse::CrtDoubleShared, "CRT_DOUBLE_SHARED", {0,1,-1}},
     {NttUse::CrtDualStream, "CRT_DUAL_STREAM", {0,1,-1}},
     {NttUse::CrtDualStreamAsync, "CRT_DUAL_STREAM_ASYNC", {0,1,-1}},
-    {NttUse::CrtSignedGraph, "CRT_SIGNED_GRAPH", {0,1,-1}},
+    {NttUse::CrtSignedGraph, "CRT_SIGNED_GRAPH", {0,1,2}},
 };
 
 // Each stream can retain one executable per signed odd NAF digit.
 inline constexpr unsigned crt_signed_graph_max_window = 6;
-inline constexpr bool crt_signed_graph_available(unsigned naf_window, unsigned graph_bits) {
-    return graph_bits && naf_window >= 2 && naf_window <= crt_signed_graph_max_window;
+inline constexpr bool crt_signed_graph_available(unsigned naf_window, unsigned graph_bits, int mode) {
+    // Split replay caches at most four graphs independent of dictionary size.
+    return graph_bits && naf_window >= 2 && (mode == 1 ? naf_window <= crt_signed_graph_max_window :
+                                              mode == 2 && naf_window <= 12);
 }
 
 inline constexpr unsigned ntt_4096_segmented_min_words = 2560;
@@ -47,6 +49,7 @@ inline constexpr bool ntt_carry_scratch_available(unsigned length) {
 }
 
 inline constexpr bool ntt_use_value_supported(NttUse use, unsigned length, int choice) {
+    if (use == NttUse::CrtSignedGraph && choice == 2) return true;
     if (use == NttUse::BlockCarry && choice == 2)
         return length == 512 || length == 1024 || length == 2048;
     if (use == NttUse::InverseThreads)

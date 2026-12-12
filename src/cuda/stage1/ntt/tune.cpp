@@ -1129,7 +1129,7 @@ std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::stri
         bool replay = false, shared = false;
         if (pt::edwards_crt_type(rows[j]) == 20 && rows[j].count("uses")) {
             const auto uses = ecm_stage1::parse_ntt_uses(pt::text(rows[j],"uses"));
-            replay = uses[NttUse::CrtSignedGraph] == 1;
+            replay = uses[NttUse::CrtSignedGraph] > 0;
             shared = uses[NttUse::CrtDoubleShared] == 1;
         }
         return std::make_tuple(q.first,replay ? q.second : q.second*signed_graph_min_gain,!replay,!shared);
@@ -1717,8 +1717,9 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
     const bool crt_shared = winner.plan.edwards_crt_type == 20 &&
         ecm_stage1::edwards_crt_double_shared_eligible(p,winner.plan.length,layout.bpw);
     const bool crt_dual_stream = winner.plan.edwards_crt_type == 20 && winner.batch > 1;
+    const int graph_mode = w <= ecm_stage1::crt_signed_graph_max_window ? 1 : 2;
     const bool signed_graph = winner.plan.edwards_crt_type == 20 &&
-        ecm_stage1::crt_signed_graph_available(w,winner.plan.window);
+        ecm_stage1::crt_signed_graph_available(w,winner.plan.window,graph_mode);
     if (winner.plan.uses.empty() && !crt_shared && !crt_dual_stream && !signed_graph) return;
     ecm_log_accent(EcmLogAccent::Subtitle,
         "stage1_ntt_use_scan: p=%u naf=%u batch=%u length=%u graph=%u baseline_iter_per_s=%.3f uses=\"%s\"\n",
@@ -1768,13 +1769,14 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
                 const auto& best = stream_best[mode];
                 if (!best.rate) continue;
                 auto options = fixed_plan(layout,best.plan);
-                options.uses[NttUse::CrtSignedGraph] = 1;
+                options.uses[NttUse::CrtSignedGraph] = graph_mode;
                 SampleReport report;
                 const auto score = matrix.sample(options,best.batch,SamplePhase::Fine,nullptr,0,false,&report);
-                const auto name = mode == 2 ? "signed+async" : mode ? "signed+dual" : "signed+single";
+                const auto name = std::string(graph_mode == 1 ? "signed+" : "parts+") +
+                                  (mode == 2 ? "async" : mode ? "dual" : "single");
                 auto details = options.uses.text();
                 if (!report.skip_reason.empty()) details += " (" + report.skip_reason + ')';
-                use_table_row(name,score.rate,score.group_ms,
+                use_table_row(name.c_str(),score.rate,score.group_ms,
                               !score.rate ? "skipped" : report.reused ? "reused" : "measured",
                               details,option_width,direct);
                 if (score.rate > direct*signed_graph_min_gain && score.rate > winner.rate) winner = score;
@@ -3617,7 +3619,7 @@ struct CrtWindowSearch {
         key << "crt/" << candidate.edwards_crt_type() << '/' << p << '/' << uint64_t(request.b1) << '/' << w
             << '/' << candidate.length << '/' << candidate.bpw << '/' << graph_key << '/' << grid.batch_explicit
             << '/' << grid.batch.first << '/' << cap;
-        settings << (candidate.edwards_crt_type() == 20 ? "fusion-roles-v7/" : "fusion-roles-v2/")
+        settings << (candidate.edwards_crt_type() == 20 ? "fusion-roles-v8/" : "fusion-roles-v2/")
                  << grid.fine_repeats << '/' << grid.group_ms << '/' << grid.find_percent;
         scope = key.str();
         search = settings.str();

@@ -765,7 +765,7 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
     static_assert(!FuseProducts || (weighted_crt && !Fused));
     static_assert(!Lifted || (weighted_crt && Fused));
     static_assert(!TileLength || (std::is_same_v<F,Dual> && weighted_crt && !FuseProducts &&
-                               !Lifted && Cubic == (TileLength % 3 == 0)));
+                               Cubic == (TileLength % 3 == 0)));
     auto* x = spectrum + size_t(blockIdx.x) * shape.length;
     auto* y = x + size_t(shape.curves) * shape.length;
     if constexpr (Indexed) {
@@ -851,7 +851,7 @@ __global__ void inverse(uint32_t* result, const typename F::value* spectrum,
             if constexpr (Lifted) {
                 static_assert(F::modulus <= UINT64_MAX / 2);
                 const auto op = blockIdx.y;
-                if (input.square_bits && (op != 1 || input.mode != DoubleMode::Shared)) {
+                if (input.square_bits && (input.mode == DoubleMode::Shared ? op != 1 : op == 1)) {
                     unsigned parity = 0;
                     if (op && !(j & 1)) {
                         const auto offsets = input.square_bits[j/2];

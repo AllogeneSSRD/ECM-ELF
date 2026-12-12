@@ -699,6 +699,7 @@ def main():
                               ("CRT_DUAL_STREAM=1", True),
                               ("CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1", True),
                               ("CRT_SIGNED_GRAPH=1", True),
+                              ("CRT_SIGNED_GRAPH=2", True),
                               ("EDWARDS_MIXED_3=1, CRT_DUAL_STREAM=1, CRT_SIGNED_GRAPH=1", True),
                               ("CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1, CRT_SIGNED_GRAPH=1", True),
                               ("EDWARDS_MIXED_3=1, CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1, CRT_SIGNED_GRAPH=1", True),
@@ -719,16 +720,58 @@ def main():
             assert saved_points(work / "out.save", outside, b1, True) == expected
             (work / "out.save").unlink()
         # A forced signed-column graph must not bypass either cache limit.
-        for field, value in (("graph_bits", 0), ("naf_window", 7)):
-            invalid = {**record, "uses": "CRT_SIGNED_GRAPH=1", field: value}
+        for graph_mode, field, value in ((1, "graph_bits", 0), (1, "naf_window", 7), (2, "graph_bits", 0)):
+            invalid = {**record, "uses": f"CRT_SIGNED_GRAPH={graph_mode}", field: value}
             matrix = (list(invalid), list(invalid.values()))
             profile.write_text(prefix + "[ntt]\nmatrix = [\n" +
                                "".join(f"    {json.dumps(row)},\n" for row in matrix) + "]\n", encoding="utf-8")
-            log = run(work, call, f"reject_signed_{field}", data)
+            log = run(work, call, f"reject_signed_{graph_mode}_{field}", data)
             assert "invalid Type20 Stage1 NTT uses or batch" in log, log
             assert saved_points(work / "out.save", outside, b1, True) == expected
             (work / "out.save").unlink()
         print("PASS Type20 signed graphs, stream tuning, plan admission and odd batch against Python", flush=True)
+
+        # One live bit in the last limb. M13249 permits direct parity
+        # recovery of F. M19937 needs the separate G-2C step at L=768.
+        for exponent, length, cap, mixed_cap in ((13249, 512, 13530, 13274), (19937, 768, 20058, 0)):
+            wide = settings.replace("length = 256", f"length = {length}").replace("window_bits = 6\n", "window_bits = 8\n")
+            work, cmd = fixture(f"crt20_parts_{length}", model="ed", extra=wide)
+            request = f"ntt,type=20,exp={exponent},naf=8,batch=3,time=0.05,repeat=1:1"
+            log = run(work, cmd + ["-tune", request, str(b1)], "tune")
+            for streams in ("single", "dual", "async"):
+                assert f"parts+{streams}" in log, log
+            profile = work / "tune.toml"
+            prefix = profile.read_text(encoding="utf-8").split("[ntt]", 1)[0]
+            [record] = tune_rows(profile)
+            [published] = re.findall(r'stage1_ntt_use_best: batch=3 .*?uses="([^"]*)"', log)
+            assert published == record.get("uses", "") and "CRT_SIGNED_GRAPH=1" not in published, log
+            direct_rate = max(map(float, re.findall(r"[34]spec\+(?:shared\+)?\w+\s+([\d.]+)", log)))
+            graph_rate = max(map(float, re.findall(r"parts\+\w+\s+([\d.]+)", log)))
+            if abs(graph_rate - direct_rate * 1.02) > 0.002:
+                assert ("CRT_SIGNED_GRAPH=2" in published) == (graph_rate > direct_rate * 1.02), log
+            expected = saved_points_expected(exponent, b1, sigma, 3)
+            call, data = direct(work, cmd, exponent, b1, sigma, 3)
+            for three in range(1 + bool(mixed_cap)):
+                for shared in (0, 1):
+                    uses = [f"EDWARDS_MIXED_3={three}"] if mixed_cap else []
+                    if shared:
+                        uses.append("CRT_DOUBLE_SHARED=1")
+                    uses.extend(("CRT_DUAL_STREAM=1", "CRT_DUAL_STREAM_ASYNC=1", "CRT_SIGNED_GRAPH=2"))
+                    record.update(uses=", ".join(uses), max_exp=mixed_cap if three else cap)
+                    matrix = (list(record), list(record.values()))
+                    profile.write_text(prefix + "[ntt]\nmatrix = [\n" +
+                                       "".join(f"    {json.dumps(row)},\n" for row in matrix) + "]\n", encoding="utf-8")
+                    log = run(work, call, f"parts_{three}_{shared}", data)
+                    assert f'uses="{record["uses"]}"' in log, log
+                    # Window 8 uses 64 entries, with 16 staged on upload.
+                    # The fixed parity table is shared by the whole batch.
+                    limbs = ((exponent + 31) // 32) * 4
+                    dictionary = (4 - three) * (64 * length * 8 + 16 * limbs)
+                    per_curve = dictionary + 4 * length * 8 + (5 + (5 if three else 4)) * limbs
+                    assert f"ntt_memory_per_curve_bytes={per_curve} " in log, log
+                    assert saved_points(work / "out.save", exponent, b1, True) == expected
+                    (work / "out.save").unlink()
+        print("PASS Type20 split replay, separate and shared doubling across the parity boundary", flush=True)
         return
 
     if args.edwards_crt_only:
@@ -739,7 +782,7 @@ def main():
             (20, 32749, 1536, True, 6), (20, 49999, 2048, True, 6),
             (20, 19937, 768, False, 6),
             (20, 19937, 1024, True, 6), (20, 25523, 1024, True, 8),
-            (20, 26003, 1024, False, 6),
+            (20, 26003, 1024, False, 6), (20, 39343, 1536, False, 8),
             (13, 9689, 1024, True, 6), (13, 26003, 2048, False, 6),
             (13, 49999, 4096, False, 6), (13, 51199, 4096, False, 6),
             (20, 50023, 2048, True, 6), (20, 52069, 2048, False, 6),

@@ -230,8 +230,8 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
         crt_recipe[NttUse::CrtDualStreamAsync]=async_stream;
         crt_recipe[NttUse::CrtSignedGraph]=signed_graph;
         if (crt!=20 || (dual_stream==1 && batch<2) ||
-            (signed_graph==1 && !ecm_stage1::crt_signed_graph_available(
-                unsigned(uint(s,"naf_window")),unsigned(uint(s,"graph_bits")))) ||
+            (signed_graph>0 && !ecm_stage1::crt_signed_graph_available(
+                unsigned(uint(s,"naf_window")),unsigned(uint(s,"graph_bits")),signed_graph)) ||
             (async_stream!=NttUses::automatic && dual_stream!=1) || recipe.values!=crt_recipe.values)
             throw std::runtime_error("invalid Type20 Stage1 NTT uses or batch");
     }
