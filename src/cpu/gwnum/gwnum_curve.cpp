@@ -70,7 +70,7 @@ struct Plugin {
         const auto get_naf = reinterpret_cast<ecm_gwnum_naf_get_api_fn>(
             GetProcAddress(module, ECM_GWNUM_NAF_GET_API_SYMBOL));
         const auto* loop = get_naf ? get_naf(ECM_GWNUM_NAF_ABI_VERSION) : nullptr;
-        if (loop && loop->struct_size >= sizeof(ecm_gwnum_naf_api) && loop->create && loop->reset &&
+        if (loop && loop->struct_size >= offsetof(ecm_gwnum_naf_api, prepare_dictionary) && loop->create && loop->reset &&
             loop->advance && loop->read && loop->destroy)
             naf = loop;
     }
@@ -216,6 +216,18 @@ const char* edwards_stage1_gwnum_load_error() {
     return "GWNUM Edwards Stage1 requires a gwnum.dll with the Edwards NAF API";
 }
 
+bool gwnum_has_native_dictionary(unsigned exponent) {
+#ifdef _WIN64
+    if (exponent < 10000) return false;
+    const auto* api = gwnum_plugin().naf;
+    return api && api->struct_size >= sizeof(ecm_gwnum_naf_api) &&
+           api->prepare_dictionary && api->reset_prepared;
+#else
+    (void)exponent;
+    return false;
+#endif
+}
+
 EdwardsNafEngine::Result GwnumEdwards::multiply(
     mpz_ptr x, mpz_ptr y, mpz_ptr z, mpz_ptr factor, mpz_srcptr n,
     const ecm_edwards::CurveSeed& seed, const EdwardsNafPlan& naf,
@@ -251,9 +263,35 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
     } else {
         xyz[words] = xyz[2 * words] = 1;
     }
-    {
-        // Share the CUDA/OpenCL host path, including its batch inverse and
-        // individual GCD replay. No inverse is ever computed in the carrier.
+    if (!plan) {
+        entries = count;
+        plan = api->create(target.modulus.data(), words, target.exponent, entries, message, sizeof(message));
+    }
+    if (!plan || count != entries) return fail();
+    bool prepared = false;
+    if (gwnum_has_native_dictionary(target.exponent)) {
+        Words packed(3ull * words);
+        auto* dest = packed.data();
+        for (auto value : {seed.x.v, seed.y.v, seed.d.v}) {
+            if (mpz_sgn(value) < 0 || mpz_cmp(value, n) >= 0) return Result::Error;
+            mpz_export(dest, nullptr, -1, sizeof(uint32_t), 0, 0, value);
+            dest += words;
+        }
+        Words product(words);
+        if (api->prepare_dictionary(plan, packed.data(), product.data(), message, sizeof(message))) return fail();
+        Integer denominator, reciprocal;
+        import_words(denominator.v, product, n);
+        const auto status = inverse(reciprocal.v, denominator.v, n, factor);
+        if (status == Setup::Factor) return Result::Factor;
+        if (status == Setup::Ready) {
+            const auto inv = export_words(reciprocal.v, words);
+            if (api->reset_prepared(plan, xyz.data(), inv.data(), message, sizeof(message))) return fail();
+            prepared = true;
+        }
+    }
+    if (!prepared) {
+        // Share the CUDA/OpenCL host path on old DLLs, general plans and
+        // zero products (individual GCD replay on the target).
         Words table(4ull * words * count);
         ntt::DictionaryProduct::Accelerate product;
         if (target.exponent >= 10000) {
@@ -265,11 +303,7 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
                                                     seed.x.v, seed.y.v, seed.d.v, n, factor, nullptr, product);
         if (status == Setup::Factor) return Result::Factor;
         if (status != Setup::Ready) return Result::Replay;
-        if (!plan) {
-            entries = count;
-            plan = api->create(target.modulus.data(), words, target.exponent, entries, message, sizeof(message));
-        }
-        if (!plan || count != entries || api->reset(plan, xyz.data(), table.data(), message, sizeof(message)))
+        if (api->reset(plan, xyz.data(), table.data(), message, sizeof(message)))
             return fail();
     }
     const auto project = [&](mpz_ptr rx, mpz_ptr ry, mpz_ptr rz) {

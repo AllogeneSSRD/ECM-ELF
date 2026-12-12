@@ -68,6 +68,12 @@ typedef struct ecm_gwnum_naf_api {
     int (*advance)(void*, const int16_t* digits, size_t count, char* error, uint32_t size);
     int (*read)(void*, uint32_t* xyz, char* error, uint32_t size);
     void (*destroy)(void*);
+    /* Optional tail, check struct_size before use. For a Mersenne carrier,
+     * build odd multiples from contiguous (x,y,d) and export the product
+     * of their Z coordinates. The host inverts it modulo the real target.
+     * Call reset_prepared with that inverse, or reset to abandon the table. */
+    int (*prepare_dictionary)(void*, const uint32_t* xyd, uint32_t* product, char* error, uint32_t size);
+    int (*reset_prepared)(void*, const uint32_t* xyz, const uint32_t* inverse, char* error, uint32_t size);
 } ecm_gwnum_naf_api;
 
 typedef const ecm_gwnum_naf_api* (*ecm_gwnum_naf_get_api_fn)(uint32_t abi_version);

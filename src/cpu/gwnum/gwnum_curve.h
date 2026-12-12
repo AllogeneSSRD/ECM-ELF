@@ -16,6 +16,7 @@ struct GwnumTarget {
 // Null on success. The optional DLL is loaded only on the first GWNUM request.
 const char* mont_stage1_gwnum_load_error();
 const char* edwards_stage1_gwnum_load_error();
+bool gwnum_has_native_dictionary(unsigned exponent);
 
 class GwnumEdwards final : public EdwardsNafEngine {
     const GwnumTarget& target;

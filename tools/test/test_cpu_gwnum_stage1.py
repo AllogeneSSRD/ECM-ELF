@@ -12,14 +12,14 @@ from test_stage1_ntt_task_batches import pausable_process
 from test_edwards_gpu_pipeline import checksum, mont, stage1
 
 
-def queue(exe, work, model, p, known, b1, sigma, curves=1, window=6, resume=False):
+def queue(exe, work, model, p, known, b1, sigma, curves=1, window=6, resume=False, options=""):
     work.mkdir(parents=True)
     (work / "ecm.toml").write_text(
         'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\n'
         'finished_file = "finished.txt"\nlog_file = ""\ntune_file = ""\n'
         f'[stage1]\nparam = "{model}"\ntarget = "cpu"\ncpu_implementation = "gwnum"\n'
         f'stage1_save_dir = "{work.as_posix()}"\nhandoff_mode = "ecm-elf"\n'
-        f'edwards_naf_window_bits = {window}\nexponent_cache_dir = "off"\n',
+        f'edwards_naf_window_bits = {window}\nexponent_cache_dir = "off"\n{options}',
         encoding="utf-8")
     suffix = f',"{known}"' if known else ''
     (work / "worktodo.txt").write_text(
@@ -128,7 +128,34 @@ def main():
         assert points[0] == points[1]
         print("PASS", model, "resumed cofactor endpoint")
 
-    for p, window in [(16319, 3), (32749, 9), (65521, 6)]:
+    # On the long-chain Mersenne path, the automatic window should amortize
+    # a larger precomputed table. Compare against the original small window.
+    auto = root / "e-auto"
+    log = queue(exe, auto, "e", p, known, 100000, 26, window=0)
+    assert "window=10->10" in log, log[-2000:]
+    fixed = root / "e-fixed"
+    queue(exe, fixed, "e", p, known, 100000, 26, window=6)
+    auto_row, = rows(auto)
+    fixed_row, = rows(fixed)
+    assert auto_row == fixed_row
+
+    # A 34 MB cap fits one w10 or two w9 workers. Prefer both workers
+    # for a fresh automatic plan, but preserve the same result per sigma.
+    limited = root / "e-budget"
+    log = queue(exe, limited, "e", p, known, 100000, 26, curves=2, window=0,
+                options="stage1_cpu_threads=2\nnaf_memory_mb=34\n")
+    assert "workers=2->2 window=10->9" in log, log[-2000:]
+    first, second = rows(limited)
+    assert first == fixed_row and second["SIGMA"] == "27"
+
+    # The product of odd-multiple denominators is noninvertible before
+    # the main loop. Preserve host GCD replay, including on a large window.
+    work = root / "e-dictionary-factor"
+    queue(exe, work, "e", 16319, 0, 100, 20260924, window=12)
+    assert json.loads((work / "results.json.txt").read_text())["factors"] == ["130553"]
+    print("PASS Edwards automatic window and dictionary factor")
+
+    for p, window in [(16319, 3), (32749, 9), (33013, 7), (65521, 6)]:
         work = root / f"full-{p}"
         queue(exe, work, "e", p, 0, 32, 26, window=window)
         n = (1 << p) - 1

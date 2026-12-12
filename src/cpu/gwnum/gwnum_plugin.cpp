@@ -306,6 +306,11 @@ class EdwardsNaf : public Arithmetic {
     std::vector<Affine> table;
     gwnum x{}, y{}, z{}, t{};
     gwnum a{}, b{}, c{}, e{}, f{}, g{}, h{};
+    gwnum half{};
+    Affine step{};
+    gwnum step_z{}, curve_d{};
+    std::vector<gwnum> prefix;
+    bool prepared = false;
     bool fused = false;
     bool fused_double = false;
     bool fused_difference = false;
@@ -322,37 +327,49 @@ class EdwardsNaf : public Arithmetic {
         if (extended) gwmul3(&gw, e, h, t, 0);
     }
 
+    // On the cyclic path the non-extended double visits just x,y,z,a,e.
+    // Each swap renames a dead input, keeping all FFT payloads in place.
     void twice(bool extended) {
-        gwsquare2(&gw, z, c, GWMUL_MULBYCONST);
-        gwsquare2(&gw, x, a, GWMUL_FFT_S1 | (fused_double ? GWMUL_MULBYCONST : 0));
-        gwmul3(&gw, x, y, e, GWMUL_FFT_S2 | GWMUL_MULBYCONST);
-        if (fused_double) {
-            // G=X^2+Y^2, H=2X^2-G. Keep H and F implicit in the products.
-            gwmulmuladd5(&gw, x, x, y, y, g, 0);
-            gwsubmul4(&gw, a, g, g, y, GWMUL_FFT_S123);
-        } else {
+        if (!fused_difference) {
+            gwsquare2(&gw, z, c, GWMUL_MULBYCONST);
+            gwsquare2(&gw, x, a, GWMUL_FFT_S1);
+            gwmul3(&gw, x, y, e, GWMUL_FFT_S2 | GWMUL_MULBYCONST);
             gwsquare2(&gw, y, b, 0);
             gwaddsub4o(&gw, a, b, g, h, GWADD_FORCE_NORMALIZE);
-            if (!fused_difference) {
-                gwsub3o(&gw, g, c, f, normalize);
-                finish(extended);
-                return;
-            }
-            gwmul3(&gw, h, g, y, extended ? GWMUL_FFT_S12 : GWMUL_FFT_S2);
+            gwsub3o(&gw, g, c, f, normalize);
+            finish(extended);
+            return;
         }
-        gwsubmul4(&gw, g, c, g, z, GWMUL_FFT_S2);
-        gwsubmul4(&gw, g, c, e, x, extended ? GWMUL_FFT_S3 : 0);
-        if (extended) {
-            if (fused_double) gwsubmul4(&gw, a, g, e, t, 0);
-            else gwmul3(&gw, h, e, t, 0);
+        gwsquare2(&gw, z, z, GWMUL_MULBYCONST);
+        gwsquare2(&gw, x, a, GWMUL_FFT_S1 | (fused_double ? GWMUL_MULBYCONST : 0));
+        gwmul3(&gw, x, y, e, GWMUL_FFT_S2 | GWMUL_MULBYCONST);
+        // y holds G. Overwrite a with GH unless EH still needs H.
+        if (fused_double) {
+            // H = 2X^2 - G. With intermediate headroom use G = Y^2 + (2X^2)/2.
+            if (half) gwmulmuladd5(&gw, half, a, y, y, y, GWMUL_FFT_S2);
+            else gwmulmuladd5(&gw, x, x, y, y, y, 0);
+            gwsubmul4(&gw, a, y, y, extended ? x : a, extended ? GWMUL_FFT_S123 : GWMUL_FFT_S23);
+            if (extended) gwsubmul4(&gw, a, y, e, t, GWMUL_FFT_S3);
+        } else {
+            gwsquare2(&gw, y, y, 0);
+            gwaddsub4o(&gw, a, y, y, a, GWADD_FORCE_NORMALIZE);
+            gwmul3(&gw, a, y, extended ? x : a, extended ? GWMUL_FFT_S12 : GWMUL_FFT_S2);
+            if (extended) gwmul3(&gw, a, e, t, GWMUL_FFT_S2);
         }
+        if (extended) std::swap(a, x);
+        // F = G - 2Z^2. Retain the spectrum of 2Z^2 for the second product.
+        gwsubmul4(&gw, y, z, y, x, GWMUL_FFT_S2);
+        gwsubmul4(&gw, y, z, e, e, 0);
+        std::swap(x, z);
+        std::swap(y, a);
+        std::swap(x, e);
     }
 
-    void mixed(const Affine& q, bool negative) {
+    void mixed(const Affine& q, bool negative, bool extended = false) {
         // For -Q, negate xq and d*xq*yq by reversing the product signs.
         // E = X*yq +/- Y*xq, H = Y*yq -/+ X*xq, F,G = Z -/+ T*dxy.
-        gwmul3(&gw, t, q.dxy, c, GWMUL_PRESERVE_S2);
-        gwaddsub4o(&gw, z, c, negative ? f : g, negative ? g : f, normalize);
+        gwmul3(&gw, t, q.dxy, t, GWMUL_PRESERVE_S2);
+        gwaddsub4o(&gw, z, t, negative ? f : g, negative ? g : f, normalize);
         if (fused) {
             const auto cross = negative ? gwmulmulsub5 : gwmulmuladd5;
             const auto diagonal = negative ? gwmulmuladd5 : gwmulmulsub5;
@@ -369,7 +386,17 @@ class EdwardsNaf : public Arithmetic {
             if (negative) gwadd3o(&gw, a, b, h, normalize);
             else gwsub3o(&gw, a, b, h, normalize);
         }
-        finish(false);
+        finish(extended);
+    }
+
+    bool load_point(const uint32_t* xyz, ErrorBuffer error) {
+        for (auto slot : {x, y, z}) {
+            if (!is_residue(xyz, modulus_words.data(), words))
+                return error.report("GWNUM Edwards coordinate outside modulus");
+            put(slot, xyz);
+            xyz += words;
+        }
+        return true;
     }
 
 public:
@@ -382,9 +409,28 @@ public:
         fused = mulmuladd_safe(&gw, 0, 0, 0, 0);
         fused_difference = exponent && addmul_safe(&gw, 0, 0, 0);
         fused_double = fused_difference && squaresquareadd_safe(&gw, 0, 0, 0, 0);
+        if (fused_difference && !fused_double && mulsquareadd_safe(&gw, 0, 0, 0, 0)) {
+            half = gwalloc(&gw);
+            if (!half) return error.report("GWNUM Edwards half allocation failed");
+            std::vector<uint32_t> value(words);
+            value.back() = uint32_t{1} << ((exponent - 1) % 32);
+            put(half, value.data());
+            gwfft(&gw, half, half);
+            fused_double = true;
+        }
         if (mul_safe(&gw, 1, 1)) normalize = GWADD_DELAY_NORMALIZE;
         for (auto slot : {&x, &y, &z, &t, &a, &b, &c, &e, &f, &g, &h})
             if (!(*slot = gwalloc(&gw))) return error.report("GWNUM Edwards scratch allocation failed");
+        if (exponent >= 10000) {
+            step = {gwalloc(&gw), gwalloc(&gw), gwalloc(&gw)};
+            step_z = gwalloc(&gw);
+            curve_d = gwalloc(&gw);
+            if (!step.x || !step.y || !step.dxy || !step_z || !curve_d)
+                return error.report("GWNUM Edwards step allocation failed");
+            prefix.resize(entries);
+            for (auto& slot : prefix)
+                if (!(slot = gwalloc(&gw))) return error.report("GWNUM Edwards prefix allocation failed");
+        }
         table.resize(entries);
         for (auto& q : table) {
             q = {gwalloc(&gw), gwalloc(&gw), gwalloc(&gw)};
@@ -395,12 +441,8 @@ public:
 
     bool reset(const uint32_t* xyz, const uint32_t* values, ErrorBuffer error) {
         ready = false;
-        for (size_t i = 0; i < 3; ++i)
-            if (!is_residue(xyz + i * words, modulus_words.data(), words))
-                return error.report("GWNUM Edwards coordinate outside modulus");
-        put(x, xyz);
-        put(y, xyz + words);
-        put(z, xyz + 2 * words);
+        prepared = false;
+        if (!load_point(xyz, error)) return false;
         for (auto& q : table) {
             for (auto slot : {q.x, q.y, q.dxy}) {
                 if (!is_residue(values, modulus_words.data(), words))
@@ -412,6 +454,71 @@ public:
             values += words; // shared host table's x+y slot
         }
         ready = ok(error);
+        return ready;
+    }
+
+    // Same odd multiples and Z product as ntt::affine_dictionary. Until the
+    // reverse scan, each dxy slot holds the corresponding projective Z.
+    bool prepare_dictionary(const uint32_t* xyd, uint32_t* product, ErrorBuffer error) {
+        ready = prepared = false;
+        if (prefix.empty()) return error.report("GWNUM Edwards dictionary requires a Mersenne plan >= 10000 bits");
+        for (size_t i = 0; i < 3; ++i)
+            if (!is_residue(xyd + i * words, modulus_words.data(), words))
+                return error.report("GWNUM Edwards seed outside modulus");
+        put(x, xyd);
+        put(y, xyd + words);
+        put(curve_d, xyd + 2 * words);
+        dbltogw(&gw, 1.0, z);
+        auto& first = table.front();
+        gwcopy(&gw, x, first.x);
+        gwcopy(&gw, y, first.y);
+        gwcopy(&gw, z, first.dxy);
+        gwcopy(&gw, z, prefix.front());
+
+        // Fixed projective step 2P. Fold d into its T and transform once.
+        twice(true);
+        gwfft(&gw, x, step.x);
+        gwfft(&gw, y, step.y);
+        gwfft(&gw, z, step_z);
+        gwmul3(&gw, t, curve_d, step.dxy, GWMUL_FFT_S2);
+        gwfft(&gw, step.dxy, step.dxy);
+        gwcopy(&gw, first.x, x);
+        gwcopy(&gw, first.y, y);
+        gwcopy(&gw, first.dxy, z);
+        gwmul3(&gw, x, y, t, GWMUL_FFT_S12);
+        for (size_t i = 1; i < table.size(); ++i) {
+            // Projective addition differs from mixed addition by Z *= Z(2P).
+            gwmul3(&gw, z, step_z, z, GWMUL_PRESERVE_S2);
+            mixed(step, false, true);
+            auto& q = table[i];
+            gwcopy(&gw, x, q.x);
+            gwcopy(&gw, y, q.y);
+            gwcopy(&gw, z, q.dxy);
+            gwmul3(&gw, prefix[i-1], q.dxy, prefix[i], GWMUL_FFT_S12);
+        }
+        prepared = ok(error) && get(product, prefix.back(), error) && ok(error);
+        return prepared;
+    }
+
+    bool reset_prepared(const uint32_t* xyz, const uint32_t* inverse, ErrorBuffer error) {
+        if (!prepared || !is_residue(inverse, modulus_words.data(), words))
+            return error.report("Invalid GWNUM Edwards batch inverse or unprepared dictionary");
+        prepared = false;
+        put(a, inverse);
+        for (size_t i = table.size(); i-- > 0;) {
+            auto& q = table[i];
+            if (i) {
+                gwmul3(&gw, prefix[i-1], a, b, GWMUL_FFT_S2);
+                gwmul3(&gw, a, q.dxy, a, 0);
+                gwmul3(&gw, q.x, b, q.x, GWMUL_FFT_S2);
+                gwmul3(&gw, q.y, b, q.y, 0);
+            }
+            // X and Y are affine modulo the target, including on a carrier.
+            gwmul3(&gw, q.x, q.y, c, GWMUL_FFT_S12);
+            gwmul3(&gw, c, curve_d, q.dxy, GWMUL_PRESERVE_S2);
+            gwfft(&gw, q.dxy, q.dxy);
+        }
+        ready = load_point(xyz, error) && ok(error);
         return ready;
     }
 
@@ -464,7 +571,15 @@ const ecm_gwnum_naf_api naf_api{
     [](void* ctx, uint32_t* xyz, char* msg, uint32_t size) noexcept -> int {
         return !ctx || !xyz || !static_cast<EdwardsNaf*>(ctx)->read(xyz, {msg, size});
     },
-    [](void* ctx) noexcept { delete static_cast<EdwardsNaf*>(ctx); }
+    [](void* ctx) noexcept { delete static_cast<EdwardsNaf*>(ctx); },
+    [](void* ctx, const uint32_t* seed, uint32_t* product, char* msg, uint32_t size) noexcept -> int {
+        return !ctx || !seed || !product ||
+               !static_cast<EdwardsNaf*>(ctx)->prepare_dictionary(seed, product, {msg, size});
+    },
+    [](void* ctx, const uint32_t* xyz, const uint32_t* inverse, char* msg, uint32_t size) noexcept -> int {
+        return !ctx || !xyz || !inverse ||
+               !static_cast<EdwardsNaf*>(ctx)->reset_prepared(xyz, inverse, {msg, size});
+    }
 };
 
 class EdwardsAuxiliary : public Arithmetic {

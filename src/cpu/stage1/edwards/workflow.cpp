@@ -879,7 +879,7 @@ struct EdwardsCpuPlan {
 static std::optional<EdwardsCpuPlan> choose_edwards_cpu_plan(
     uint64_t budget, uint64_t shared_bytes, size_t modulus_bits, size_t scalar_bits,
     bool simd, bool wide, bool gwnum, uint32_t workers, int window, int minimum_window,
-    const EdwardsNafPlan* cached, unsigned limit_mb) {
+    const EdwardsNafPlan* cached, unsigned limit_mb, bool prefer_workers) {
     if (shared_bytes > budget)
         return std::nullopt;
     const bool needs_naf = simd || gwnum || !wide;
@@ -900,6 +900,9 @@ static std::optional<EdwardsCpuPlan> choose_edwards_cpu_plan(
             if (active > best.workers)
                 best = {w, active, packed, bytes + active * per_worker};
         }
+        // Do not sacrifice concurrency for a wider automatic GWNUM table.
+        if (prefer_workers && w > 6 && w > minimum_window && best.workers < workers)
+            continue;
         if (best.workers)
             return best;
     }
@@ -970,7 +973,10 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         ecm_ts_fprintf(stderr, "ERROR: invalid GWNUM Edwards modulus\n");
         return result;
     }
-    const int default_window = use_gwnum ? 6 : 12;
+    // Restrict the larger automatic table to measured medium-width chains.
+    const bool large_table = use_gwnum && !opt.execution.naf_w && B1 >= 100000 &&
+                             target.exponent <= 65536 && gwnum_has_native_dictionary(target.exponent);
+    const int default_window = use_gwnum ? (large_table ? 10 : 6) : 12;
     const int requested_window = opt.execution.naf_w ? opt.execution.naf_w : default_window;
     if (requested_window < 3 || requested_window > 12) {
         ecm_ts_fprintf(stderr, "ERROR: CPU Edwards NAF window must be 0 or 3..12\n");
@@ -1046,7 +1052,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         budget = edwards_cpu_budget();
         return choose_edwards_cpu_plan(budget.value_or(0), shared_bytes, target.exponent ? target.exponent : modulus_bits, scalar_bits,
                                        use_simd, wide, use_gwnum, requested_workers, initial_window, minimum_window,
-                                       naf.get(), limit_mb);
+                                       naf.get(), limit_mb, large_table);
     };
     auto plan = select_plan();
     if (!plan) {
