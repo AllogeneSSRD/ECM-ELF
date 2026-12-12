@@ -12,6 +12,7 @@
 #include "ecm/stage1/scalar.h"
 #include "../../../common/stage1/execution.h"
 #include "ntt_dictionary.h"
+#include "dictionary_layout.h"
 #include <set>
 #include "ecm/stage1/ntt_sizes.h"
 #include "ecm/stage1/ntt_shape_text.h"
@@ -781,6 +782,9 @@ std::vector<TuneSize> plan_tune_lengths(const Stage1NttOptions& options,
     return plan;
 }
 
+Plan describe(const Device&, unsigned p, unsigned batch, const Stage1NttOptions&, unsigned window,
+              size_t dictionary_budget = 0);
+
 std::array<BatchMemory, CandidateCount> production_capacity(const ecm_stage1::Stage1Request& request,
         const Device& device, unsigned p, unsigned window, const Candidates& shapes,
         bool reserve_dictionary_workspace = true) {
@@ -797,7 +801,19 @@ std::array<BatchMemory, CandidateCount> production_capacity(const ecm_stage1::St
     for (unsigned mode = 0; mode < CandidateCount; ++mode) {
         if (!shapes[mode]) continue;
         const auto length = size_t(shapes[mode]->shape.length);
-        const auto spectra = entries * 32 * length;
+        // Reuse the real dispatcher's coefficient, tile and uses checks.
+        // One lane suffices: the field count does not depend on batch size.
+        unsigned fields = 4;
+        if (entries && shapes[mode]->options.weighted()) {
+            try {
+                const auto plan = describe(device,p,1,shapes[mode]->options,window);
+                if (plan.uses[ecm_stage1::NttUse::MixedThree] == 1) fields = 3;
+            } catch (const BudgetError&) {
+                continue;
+            }
+        }
+        const DictionaryLayout layout{entries,words,length,fields};
+        const auto spectra = layout.spectra();
         const auto ladder = 88 * length + 128 * words;
         auto per_curve = ladder + spectra;
         const auto fixed = 160 * length + 32 * words + size_t(request.b1 / 4 + 16);
@@ -809,7 +825,7 @@ std::array<BatchMemory, CandidateCount> production_capacity(const ecm_stage1::St
                 p, unsigned(cap), window, request.options.execution.ntt.naf_gpu_min_bits);
             // Only the GPU builder needs device workspace. Direct batches
             // may fall back to the host if the spectra alone fit.
-            const auto dictionary = spectra + (gpu && reserve_dictionary_workspace ? 16 * words * entries : 0);
+            const auto dictionary = spectra + (gpu && reserve_dictionary_workspace ? layout.extra() : 0);
             per_curve = ladder + dictionary;
             const size_t prep = ecm_edwards::ntt::preparation_bytes(gpu, entries, words, cap);
             if (fixed + per_curve * cap <= device.budget &&
@@ -843,7 +859,7 @@ unsigned recommended_batch(const std::map<unsigned, BatchRate>& rows, unsigned p
 // Ask the production dispatcher for its exact tile and arithmetic flags before
 // reusing timings. This path allocates no device tables and runs no ladder.
 Plan describe(const Device& device, unsigned p, unsigned batch, const Stage1NttOptions& options, unsigned window,
-              size_t dictionary_budget = 0) {
+              size_t dictionary_budget) {
     Plan plan{};
     Control control;
     control.describe_only = true;
@@ -1399,10 +1415,12 @@ public:
             return {};
         };
         try {
-            const size_t dictionary_budget = options.edwards_crt_type() ?
-                size_t(request_.options.execution.naf_memory_mb) * ecm_edwards_memory::mb : 0;
+            const size_t dictionary_budget = size_t(request_.options.execution.naf_memory_mb) * ecm_edwards_memory::mb;
             auto plan = describe(device_, p_, batch, options, window_, dictionary_budget);
             if (options.fused_radix5_forward && !(plan.dataflow & Radix5ForwardOuter)) return {};
+            const auto mixed = ecm_stage1::NttUse::MixedThree;
+            if (options.uses[mixed] != ecm_stage1::NttUses::automatic &&
+                options.uses[mixed] != plan.uses[mixed]) return skip("mixed_add_unavailable");
             using ecm_stage2::tune::uint;
             const auto lookup = [&](const std::vector<Fields>& rows, bool previous) -> Score {
                 Score best;
@@ -1727,10 +1745,10 @@ struct WindowSearch {
             search << ':' << f.options.weighted() << '/' << f.options.length << '/' << int(f.options.mixed_layout) << '/' << f.cap;
         }
         select_uses = w && std::any_of(families.begin(),families.end(),[](const Family& f) {
-            return f.options.weighted() && (f.options.length == 512 || ecm_stage1::ntt_carry_scratch_available(f.options.length));
+            return f.options.weighted();
         });
         if (select_uses) {
-            search << "/uses-v4";
+            search << "/uses-v5";
             if (grid.find_percent) search << "/find=" << grid.find_percent;
         }
         if (grid.batch_explicit) scope << ":explicit";

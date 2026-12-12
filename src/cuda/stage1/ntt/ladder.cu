@@ -3,6 +3,7 @@
 #include "pm1_probe.h"
 #include <mutex>
 #include "dictionary_roots.h"
+#include "dictionary_layout.h"
 #include "device_edwards_map.h"
 #include "device_edwards_inverse.cuh"
 #include "profiles.h"
@@ -129,6 +130,38 @@ __global__ void cubic_double(const U* spectra,U* out,const U* bias,unsigned widt
     cubic_store(out+2*stride+offset,width,sum);
     cubic_store(out+3*stride+offset,width,cubic_add(xx,cubic_sub(mod,yy)));
 }
+// First layer of the mixed add. K is the spectrum of the square of
+// the all-maximum digit vector. Adding K represents zero modulo M and
+// keeps each difference in [0,2U] after removing the weights.
+template<bool ThreePlane>
+__global__ void mixed_spectra(U* current, U* out, const U* table, const U* bias,
+                              unsigned width, unsigned shift, bool negative) {
+    const unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= width) return;
+    const unsigned length = ThreePlane ? 3 * width : width;
+    const size_t offset = size_t(blockIdx.y) * length + j;
+    const size_t plane = size_t(gridDim.y) * length;
+    auto* a = current + offset;
+    const auto* b = table + offset;
+    if constexpr (ThreePlane) {
+        const auto X = cubic_load(a,width), Y = cubic_load(a+plane,width);
+        const auto x = cubic_load(b,width), y = cubic_load(b+plane,width);
+        const auto K = cubic_load(bias+j,width);
+        const auto Xy = cubic_product(X,y,shift), Yx = cubic_product(Y,x,shift);
+        const auto Yy = cubic_product(Y,y,shift), Xx = cubic_product(X,x,shift);
+        auto* dst = out + offset;
+        cubic_store(dst,width,negative ? cubic_add(Xy,cubic_sub(K,Yx)) : cubic_add(Xy,Yx));
+        cubic_store(dst+plane,width,negative ? cubic_add(Yy,Xx) : cubic_add(Yy,cubic_sub(K,Xx)));
+        cubic_store(dst+2*plane,width,cubic_product(cubic_load(a+2*plane,width),cubic_load(b+2*plane,width),shift));
+    } else {
+        const U X = a[0], Y = a[plane], x = b[0], y = b[plane], K = bias[j];
+        const U Xy = gl_mul(X,y), Yx = gl_mul(Y,x), Yy = gl_mul(Y,y), Xx = gl_mul(X,x);
+        a[0] = negative ? gl_add_dev(Xy,gl_sub_dev(K,Yx)) : gl_add_dev(Xy,Yx);
+        a[plane] = negative ? gl_add_dev(Yy,Xx) : gl_add_dev(Yy,gl_sub_dev(K,Xx));
+        a[2*plane] = gl_mul(a[2*plane],b[2*plane]);
+    }
+}
+
 template<class T> struct Buffer {
     T* data = nullptr;
     explicit Buffer(size_t count) { if (count) CK(cudaMalloc(&data, count * sizeof(T))); }
@@ -1024,10 +1057,24 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const auto* resolved = control ? &overrides : nullptr;
     fuse_describe(ctx,width,log,omega2,inv2,true,resolved);
     // A table export needs only the five spectra for 2P and one for d.
-    unsigned fixed_planes = pm1 ? 0 : export_affine ? 6 : naf ? 4 * entries : 2;
+    const bool warp_tile = ctx.warp_tail && ctx.t >= 5;
+    const bool inverse_warp_input = warp_tile && ctx.t >= 6 && (requested & InverseWarpInput);
+    const auto unsigned_bound = options.weighted() && bound != WeightedBound::Conservative &&
+                                options.tight_weighted_bound ? weighted_unsigned_bound(p, s.length) : std::nullopt;
+    const bool can_mix = naf && !export_affine && inverse_warp_input &&
+                         unsigned_bound && *unsigned_bound <= (GL_P - 1) / 2;
+    // The two wide lengths have a dedicated fused forward/product/inverse
+    // tile for four spectra. Keep it available by default until measured.
+    const bool dictionary_tile_length = s.length == 32768 || s.length == 262144;
+    const bool three = can_mix && options.uses.value_or(ecm_stage1::NttUse::MixedThree,!dictionary_tile_length);
+    const DictionaryLayout table_layout{entries, s.words, s.length, three ? 3u : 4u};
+    unsigned fixed_planes = pm1 ? 0 : export_affine ? 6 : naf ? unsigned(table_layout.fields) * entries : 2;
     const size_t dictionary_bytes = naf ? size_t(fixed_planes) * sizeof(U) * curves * s.length : 0;
     bool gpu_dictionary = naf && naf->build_dictionary;
-    const size_t dictionary_workspace = gpu_dictionary ? 4ull * entries * stride * sizeof(uint32_t) : 0;
+    const bool overlay = gpu_dictionary && !export_affine && table_layout.overlays();
+    const bool borrow = gpu_dictionary && naf->device_affine_output && naf->device_table &&
+                        naf->device_table_words >= 4ull * entries * stride;
+    const size_t dictionary_workspace = gpu_dictionary && !overlay && !borrow ? table_layout.scratch() * curves : 0;
     result.owned_bytes = (naf || pm1 ? 9 : 11) * sizeof(U) * curves * s.length + dictionary_bytes +
         state_slots * stride * sizeof(uint32_t) +
         (std::max(size_t(1), scalar_words.size()) + 1) * sizeof(uint32_t) +
@@ -1074,14 +1121,10 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         (loose ? 2 : 1) * terms <= (GL_P - 1 - digit_max) / digit_max / digit_max;
     if (fma) result.dataflow |= FusedMultiplyAdd;
     if (!ctx.t) throw std::invalid_argument("Stage1 NTT requires an inverse tile");
-    const bool warp_tile = ctx.warp_tail && ctx.t >= 5;
-    const bool inverse_warp_input = warp_tile && ctx.t >= 6 && (requested & InverseWarpInput);
     const bool store_last_inverse = ctx.t == 12 || (ctx.t == 10 && curves >= 24);
     const bool fixed_wide_inverse = naf && options.weighted() && inverse_warp_input &&
         ctx.t == 12 && s.length >= 8192 && curves >= 24 && (requested & FixedWideInverse);
     if (fixed_wide_inverse) result.dataflow |= FixedWideInverse;
-    const auto unsigned_bound = options.weighted() && bound != WeightedBound::Conservative &&
-                                options.tight_weighted_bound ? weighted_unsigned_bound(p, s.length) : std::nullopt;
     const bool frequency_double = naf && inverse_warp_input && (requested & Edwards2XYFrequency) &&
         unsigned_bound && *unsigned_bound <= (GL_P - 1) / 4 &&
         modulus_bytes <= result.budget_bytes - result.owned_bytes;
@@ -1096,11 +1139,14 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         ((control && control->experimental_dataflow.has_value()) ||
          (!mixed && ctx.nms == 0 && s.length >= 128 && s.length <= 512) || shared_frequency);
     NttUses actual_uses;
+    if (can_mix) actual_uses[NttUse::MixedThree] = three;
     if (can_share_frequency) actual_uses[NttUse::SharedInverse] = shared_frequency;
-    if (frequency_double) {
+    if (frequency_double || three) {
+        if (modulus_bytes > result.budget_bytes - result.owned_bytes)
+            throw BudgetError("Edwards NTT bias exceeds the VRAM budget");
         result.owned_bytes += modulus_bytes;
-        result.dataflow |= Edwards2XYFrequency;
     }
+    if (frequency_double) result.dataflow |= Edwards2XYFrequency;
     if (direct_frequency) result.dataflow |= Edwards2XYInverseInput;
     if (shared_frequency) result.dataflow |= Edwards2XYSharedInverse;
     // The shared tile still wins for isolated 16-point and linear 32-point work.
@@ -1180,8 +1226,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool radix5_forward_outer = (naf || pm1_wide_mixed) && coalesced && forward_input && ctx.nms > 0 &&
         ctx.ms[0] >= 1 && ctx.ms[0] <= 3 &&
         (pm1_wide_mixed || options.fused_radix5_forward || (requested & Radix5ForwardOuter));
-    const bool dictionary_tile = naf && packed_outer && inverse_warp_input &&
-                                 (s.length == 32768 || s.length == 262144) &&
+    const bool dictionary_tile = naf && !three && packed_outer && inverse_warp_input &&
+                                 dictionary_tile_length &&
                                  ctx.t == 12 && (requested & DictionaryProductTile);
     if (dictionary_tile) result.dataflow |= DictionaryProductTile;
     if (packed_outer || pm1_cubic_outer) result.dataflow |= PackedWeightedOuter;
@@ -1193,9 +1239,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     if (deferred) result.dataflow |= DeferredPack;
     unsigned coefficient_bits = 64;
     if (naf && (cubic || s.length >= 2560) && unsigned_bound && (requested & TightCarrySpans)) {
-        // Canonical Edwards products fit U, including dictionary products.
-        // The biased 2XY combination is the only wider consumer of the table.
-        const U upper = (frequency_double ? 4 : 1) * *unsigned_bound;
+        // A biased mixed difference requires 2U even without 2XY doubling.
+        const U upper = (frequency_double ? 4 : three ? 2 : 1) * *unsigned_bound;
         coefficient_bits = 1;
         for (U high = upper >> 1; high; high >>= 1) ++coefficient_bits;
         if (coefficient_bits < 64) result.dataflow |= TightCarrySpans;
@@ -1257,7 +1302,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         plan.field_modulus = GL_P;
         plan.carry_bits = coefficient_bits;
         if (unsigned_bound)
-            plan.coefficient_bound = (frequency_double ? 4 : 1) * *unsigned_bound;
+            plan.coefficient_bound = (frequency_double ? 4 : three ? 2 : 1) * *unsigned_bound;
         else
             plan.coefficient_bound = (loose ? 2 : 1) * terms * digit_max * digit_max + (fma ? digit_max : 0);
         if (mixed) plan.forward = "r5";
@@ -1347,9 +1392,12 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         else if (loose) configure_tile(std::false_type{},std::true_type{});
         else if (fma) configure_tile(std::true_type{},std::false_type{});
     }
+    const auto combined_inverse = select_warp_inverse(std::false_type{},std::false_type{},
+        std::integral_constant<InverseInput,InverseInput::CombinedSpectrum>{});
+    if (three && !cubic) configure_inverse((const void*)combined_inverse);
     const auto frequency_inverse = direct_frequency
         ? select_warp_inverse(std::false_type{},std::false_type{},std::integral_constant<InverseInput,InverseInput::Edwards2XY>{})
-        : select_warp_inverse(std::false_type{},std::false_type{},std::integral_constant<InverseInput,InverseInput::CombinedSpectrum>{});
+        : combined_inverse;
     if (frequency_double && !cubic) configure_inverse((const void*)frequency_inverse);
     const auto shared_inverse_kernel = s.length == 1024 ? shared_edwards_inverse_tile<1024>
                                                         : shared_edwards_inverse_tile<512>;
@@ -1364,7 +1412,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     U* freq = workspace.acquire(workspace_words);
     U* inverse = freq + size_t(5)*curves*s.length;
     Buffer<U> fixed(size_t(fixed_planes)*curves*s.length);
-    Buffer<U> modulus(loose || frequency_double ? s.length : 0);
+    Buffer<U> modulus(loose || frequency_double || three ? s.length : 0);
     const size_t mixed_table_words = mixed && !pfa ? size_t(4) * width : 0;
     Buffer<U> mixed_fwd(mixed_table_words), mixed_inv(mixed_table_words);
     Radix5Constants radix5_fwd{}, radix5_inv{};
@@ -1518,7 +1566,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     if (!naf && !pm1) {
         forward_inputs(fixed.data, 2, {{A24,Base}});
     }
-    if (loose || frequency_double) {
+    if (loose || frequency_double || three) {
         Shape one = s;
         one.curves = 1;
         if (cubic)
@@ -1534,7 +1582,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             pack<true,false,true><<<(width+threads-1)/threads,threads,0,q>>>(nullptr,modulus.data,one,{},digit_table.data);
         CK(cudaGetLastError());
         forward_spectra(modulus.data,planes);
-        if (frequency_double) {
+        if (frequency_double || three) {
             if (cubic) cubic_square_bias<<<width/threads,threads,0,q>>>(modulus.data,width,cubic_shift);
             else stage1_ntt_square_spectrum<<<(s.length+threads-1)/threads,threads,0,q>>>(modulus.data,s.length);
             CK(cudaGetLastError());
@@ -1574,12 +1622,13 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             state.data,nullptr,carry_headers.data,s,ops,cursor,1);
         finish_carries(count,ops.out,{},false,pending);
     };
-    enum class ProductKind { Ordinary, EdwardsDouble, Dictionary };
+    enum class ProductKind { Ordinary, EdwardsDouble, Dictionary, MixedAdd, MixedSubtract };
     auto mul=[&](unsigned inputs, unsigned outputs, Indices in, Indices a, Indices b, Indices out,
                  bool build_e = false, bool add_bb = false, Cursor cursor = {},
                  unsigned pending_inputs = 0, unsigned pending_outputs = 0, unsigned fixed_offset = 0,
                  ProductKind kind = ProductKind::Ordinary, uint32_t output_scale = 1) {
         const bool combine_double = kind == ProductKind::EdwardsDouble;
+        const bool combine_add = kind == ProductKind::MixedAdd || kind == ProductKind::MixedSubtract;
         const bool fuse_dictionary = dictionary_tile && !pending_inputs && kind == ProductKind::Dictionary;
         const bool fuse_square = pm1_square_tile && inputs == 1 && outputs == 1 && a.x[0] == 0 && b.x[0] == 0;
         // A square owns its forward tile and the fused carry writes state
@@ -1630,10 +1679,18 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                 inverse_product_tile<false,add_bb,loose_e><<<tiles,FUSE_TILE_THREADS,tile_smem,q>>>(
                     inverse,products,s.length,ctx.t,ctx.tblI,product_scale);
         };
-        if (cubic && (combine_double || !cubic_fused_product)) {
+        if (combine_add) {
+            const auto* entry = fixed.data + size_t(fixed_offset)*plane;
+            const bool negative = kind == ProductKind::MixedSubtract;
+            if (cubic)
+                mixed_spectra<true><<<mixed_grid(1),threads,0,q>>>(freq,inverse,entry,modulus.data,width,cubic_shift,negative);
+            else
+                mixed_spectra<false><<<grid(1),threads,0,q>>>(freq,freq,entry,modulus.data,s.length,0,negative);
+        }
+        if (cubic && (combine_double || combine_add || !cubic_fused_product)) {
             if (combine_double)
                 cubic_double<<<dim3(curves,width/threads),threads,0,q>>>(freq,inverse,modulus.data,width,cubic_shift);
-            else
+            else if (!combine_add)
                 cubic_products<<<dim3((width + threads - 1) / threads,curves,outputs),threads,0,q>>>(
                     inverse,products,width,cubic_shift);
             const auto kernel=warp_tile?cubic_inverse_spectra<true>:cubic_inverse_spectra<false>;
@@ -1648,6 +1705,9 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         } else if (fuse_dictionary) {
             forward_product_inverse_tile<><<<dim3(width >> ctx.t, inputs * curves),forward_threads,tile_smem,q>>>(
                 freq, fixed.data + size_t(fixed_offset) * plane, inverse, s.length, ctx.tblF, ctx.tblI);
+        } else if (combine_add) {
+            combined_inverse<<<tiles,inverse_threads,inverse_smem,q>>>(
+                inverse,products,s.length,ctx.t,ctx.tblI,product_scale);
         } else if (combine_double && shared_frequency) {
             shared_inverse_kernel<<<curves,threads,4 * s.length * sizeof(U),q>>>(
                 inverse,freq,modulus.data,ctx.tblI);
@@ -2046,8 +2106,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         CK(cudaGetLastError());
     };
     constexpr auto x = X0, y = Z0, z = X1, t = Z1;
-    // Both the 2P setup entry and the NAF dictionary use X, Y, dT, X+Y
-    // spectra in consecutive planes, one fixed operand per variable input.
+    // The projective 2P step always uses four products. The final
+    // dictionary can instead use the three-spectrum mixed kernel.
     const auto multiply_dictionary = [&](unsigned first_plane, unsigned pending) {
         mul(4,4,{x,y,t,Sum},{0,1,2,3},{5,6,7,8},{AA,BB,C,D},
             false,false,{},pending,0,first_plane,ProductKind::Dictionary);
@@ -2072,6 +2132,15 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         if (!digit) return;
 
         const bool negative = digit < 0;
+        if (three) {
+            // E=Xy +/- Yx, H=Yy -/+ Xx, C=T*dxy. Only Z +/- C can
+            // leave a pending carry for the second layer.
+            mul(3,3,{x,y,t},{0,1,2},{0,1,2},{E,B,C},false,false,{},0,0,
+                3 * (unsigned(std::abs(digit)) / 2),negative ? ProductKind::MixedSubtract : ProductKind::MixedAdd);
+            add_inputs(std::false_type{},2,{{z,z},{C,C},{Diff,A},negative ? 2u : 1u},{},deferred ? 3 : 0);
+            mul(4,3,{E,Diff,A,B},{0,2,1},{1,3,2},{x,y,z},false,false,{},deferred ? 0b0110 : 0);
+            return;
+        }
         add_inputs(std::false_type{},1,{{y},{x},{Sum},unsigned(negative)},{},deferred ? 1 : 0);
         multiply_dictionary(4 * (unsigned(std::abs(digit)) / 2), deferred ? 0b1000 : 0);
         // Sum is consumed by the next subtraction. All other coordinates
@@ -2103,13 +2172,21 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                     throw DictionaryStopped();
             };
             poll_dictionary(0);
-            // Extra storage is transient: projective X/Y and the complete Z
-            // product tree. Each level overwrites its children with inverses.
-            Buffer<uint32_t> work(4ull * entries * stride);
+            Buffer<uint32_t> separate(dictionary_workspace / sizeof(uint32_t));
             const size_t plane = size_t(curves) * s.length;
             const unsigned curve_d = fixed_planes - 1;
-            const auto xy = [&](unsigned entry, unsigned coord) { return work.data + (2ull * entry + coord) * stride; };
-            const auto tree = [&](unsigned node) { return work.data + (2ull * entries + node) * stride; };
+            // Right-align [internal nodes][X,Y,Z]... before d. Ascending
+            // output on this stream only overwrites already consumed triples.
+            auto* work = separate.data;
+            const auto scratch_words = 4ull * entries * stride;
+            if (overlay) work = reinterpret_cast<uint32_t*>(fixed.data) + (2ull * curve_d * plane - scratch_words);
+            if (borrow) work = naf->device_table + (naf->device_table_words - scratch_words);
+            const auto xy = [&](unsigned entry, unsigned coord) {
+                return work + (entries + 3ull * entry + coord) * stride;
+            };
+            const auto tree = [&](unsigned node) {
+                return node < entries ? work + node * stride : xy(node - entries,2);
+            };
             const auto slot = [&](unsigned i) { return state.data + i * stride; };
             const size_t bytes = stride * sizeof(uint32_t);
             const auto copy = [&](uint32_t* dst, const uint32_t* src) {
@@ -2174,7 +2251,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             invert_dictionary_roots(p, s.words, curves, entries, naf->check_modulus, roots, result,
                 [&](unsigned lane, auto& leaves) {
                     CK(cudaMemcpy2DAsync(leaves.data(),s.words*sizeof(uint32_t),
-                        tree(entries)+lane*s.words,bytes,s.words*sizeof(uint32_t),entries,cudaMemcpyDeviceToHost,q));
+                        tree(entries)+lane*s.words,3*bytes,s.words*sizeof(uint32_t),entries,cudaMemcpyDeviceToHost,q));
                     CK(cudaStreamSynchronize(q));
                 });
             if (naf->affine_output && std::any_of(result.dictionary_status.begin(),result.dictionary_status.end(),
@@ -2196,7 +2273,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                 mul(3,2,{x,y,z},{0,1},{2,2},{x,y});
                 mul(2,1,{x,y},{0},{1},{t});
                 mul(1,1,{t},{0},{5},{D},false,false,{},0,0,curve_d);
-                add_inputs(std::false_type{},1,{{x},{y},{Sum},0},{});
+                if (!three) add_inputs(std::false_type{},1,{{x},{y},{Sum},0},{});
                 if (naf->affine_output) {
                     auto* out = naf->affine_output->data() + size_t(4) * entry * stride;
                     for (auto coord : {x,y,D,Sum}) {
@@ -2205,7 +2282,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                     }
                 } else if (naf->device_affine_output) {
                     naf->device_affine_output(entry,state.data,{x,y,D,Sum},q);
-                } else forward_inputs(fixed.data + size_t(4) * entry * plane, 4, {{x,y,D,Sum}});
+                } else forward_inputs(fixed.data + table_layout.fields * entry * plane, unsigned(table_layout.fields), {{x,y,D,Sum}});
             }
             CK(cudaStreamSynchronize(q));
             observe_memory();
@@ -2213,8 +2290,9 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             const auto& table = naf->build_dictionary ? fallback_table : naf->dictionary;
             for (unsigned entry=0; entry<entries; ++entry) {
                 CK(cudaMemcpyAsync(state.data + A24 * stride, table.data() + 4 * entry * stride,
-                                   4 * stride * sizeof(uint32_t), cudaMemcpyHostToDevice, q));
-                forward_inputs(fixed.data + size_t(4) * entry * curves * s.length, 4, {{A24,Base,A,B}});
+                                   table_layout.fields * stride * sizeof(uint32_t), cudaMemcpyHostToDevice, q));
+                forward_inputs(fixed.data + table_layout.fields * entry * curves * s.length,
+                               unsigned(table_layout.fields), {{A24,Base,A,B}});
             }
         }
         CK(cudaEventRecord(dictionary_end.value, q));

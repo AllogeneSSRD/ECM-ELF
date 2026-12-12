@@ -2,6 +2,18 @@
 
 以 CUDA Stage1 GPU NTT 的长批次吞吐为主指标，同时记录单曲线延迟。第一轮用 0.63.11 作基线，主测原生 Edwards 2XY NAF。Montgomery PARAM0 x-only 用来区分通用 NTT 收益和 Edwards 公式收益。先在同一 Goldilocks 计划下减少数据移动和等待，再探索能降一档变换长度的算术后端。第一轮数据见[剖析与候选筛选](#第一轮-gpu1-剖析与候选筛选)。
 
+## 0.90.4 字典与混合加点
+
+已经把建表临时区复用、加点公式和调优分开。预算按实际布局计算。三频谱独立于倍点，现有 `uses` 可以表达该选择。保留矩阵列结构，更新搜索标识。对照见[性能数据](../performance/STAGE1_MERSENNE_NTT.md#三频谱字典与工作区复用)、[复用条件](../architecture/NTT.md#字典与建表工作区复用)和[调优流程](../performance/tune_NTt_uses.md#三频谱混合加点)。
+
+后续按以下顺序验证。
+
+1. **先补有代表性的指数。** 同一长度在单乘积、两倍界和四倍界下能用的配方不同。M26597 的 1024 点实测说明，满容量样本不能代替所有指数。考虑按这三类能力选择少量补测点。先统计未命中的有效批量和调优耗时，再决定是否扩展矩阵。只复用布局时也要重新验证系数界。
+2. **再比较大长度的专用内核。** 在 32768、262144 点保持四频谱默认值，固定设备、窗口和实际批量测三频谱与专用 tile。分开记录固定批量吞吐和预算下的整批时间。
+3. **界外三频谱与 CRT 仍待验证。** 单乘积界内可尝试拆开交叉乘积，代价是更多逆变换。只有节省显存能抵消这些成本时才考虑采用。CRT 要单独检查两模重建界，先复用建表空间。
+
+回归入口为 `tools/test/test_stage1_ntt_production.py` 的 `--edwards-layout-only`、`--edwards-naf-only`、`--edwards-crt-dictionary-only`、`--edwards-crt-only`、`--edwards-crt-tune-only` 和 `tools/test/test_stage1_ntt_uses.py`。原始证据在 `data/experiments/gpu_dict_0904/`，其中 `verified0` 到 `verified5` 为最终构建的 Compute Sanitizer 记录。
+
 ## 当前证据与优先级
 
 后续 Stage1 NTT 性能对照从约 2K 位起选样。更窄的模数在生产以 CGBN 为主，NTT 低位样本用于数值边界、分派和回归验证。

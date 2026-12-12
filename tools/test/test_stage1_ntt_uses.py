@@ -22,6 +22,8 @@ def check_use_scan(log, ref, length):
     carry, scratch = "BLOCK_WEIGHTED_CARRY", "CARRY_SCRATCH_REUSE"
     inverse, shared = "INVERSE_TILE_THREADS", "EDWARDS_2XY_SHARED_INVERSE"
     expected_axes = ([shared] if length in (512, 1024) else []) + [carry]
+    if length in (512, 1024, 2048, 4096):
+        expected_axes.insert(0, "EDWARDS_MIXED_3")
     if length in (768, 1024, 1536, 2048, 4096):
         expected_axes.append(inverse)
     if length != 512 and settings(winner)[carry] == "1":
@@ -147,8 +149,11 @@ tune_runtime_enabled = false
         winner_profile = work / "winner.toml"
         write_profile(winner_profile,profile,columns,row)
         points, actual, _ = direct(work,"winner",winner_profile,length,tile,p)
-        assert actual == settings(winner), (actual,winner)
+        # An exponent with more headroom than the reference can additionally
+        # enable the mixed kernel even when its tuning row lacks the field.
+        assert actual == {"EDWARDS_MIXED_3":"1", **settings(winner)}, (actual,winner)
 
+        override["EDWARDS_MIXED_3"] = "0"
         explicit = work / "explicit.toml"
         row["uses"] = ", ".join(f"{key}={val}" for key,val in reversed(list(override.items())))
         write_profile(explicit,profile,columns,row)
@@ -158,6 +163,12 @@ tune_runtime_enabled = false
             assert "inverse_tile_threads=256 " in plan, plan
         if override.get("EDWARDS_2XY_SHARED_INVERSE") == "1":
             assert "2xy+shared-inverse" in plan, plan
+
+        mixed = work / "mixed.toml"
+        write_profile(mixed, profile, columns, {**row, "uses": row["uses"].replace(
+            "EDWARDS_MIXED_3=0", "EDWARDS_MIXED_3=1")})
+        fused, actual, _ = direct(work, "mixed", mixed, length, tile, p)
+        assert actual == {**override, "EDWARDS_MIXED_3": "1"} and fused == controlled, actual
 
         legacy = work / "legacy.toml"
         write_profile(legacy,profile,[col for col in columns if col!="uses"],row)
@@ -171,7 +182,10 @@ tune_runtime_enabled = false
         if length in (2048,4096):
             assert defaults["INVERSE_TILE_THREADS"] == "512" and defaults["CARRY_SCRATCH_REUSE"] == "1", defaults
         if length == 512:
-            _, outside, plan = direct(work,"outside_bound",explicit,length,tile,13781)
+            outside_points, outside, plan = direct(work,"outside_bound",mixed,length,tile,13781)
+            reference, _, _ = direct(work,"outside_reference",None,length,tile,13781)
+            assert outside_points == reference
+            assert "EDWARDS_MIXED_3" not in outside, plan
             assert "2xy+shared-inverse" not in plan and "EDWARDS_2XY_SHARED_INVERSE" not in outside, plan
         if length == 4096:
             _, segmented, plan = direct(work,"segmented",None,length,tile,85009,curves=32)
@@ -181,7 +195,7 @@ tune_runtime_enabled = false
         assert "stage1_ntt_recheck:" in hot and "stage1_ntt_use_scan:" not in hot, hot
         if length == 512:
             previous_search = work / "previous-search.toml"
-            previous_search.write_text(database.read_text(encoding="utf-8").replace("/uses-v4","/uses-v3"),
+            previous_search.write_text(database.read_text(encoding="utf-8").replace("/uses-v5","/uses-v4"),
                                        encoding="utf-8")
             migrated = run(work,"migrated",previous_search,length,tile,tune)
             check_use_scan(migrated,ref,length)

@@ -356,9 +356,13 @@ Stage1 行按 `max_exp`、`length` 和其余决策条件排序。条件包括 GP
 
 #### Edwards 倍点与字典乘法
 
+CUDA 加权 Goldilocks 的加点布局由 `uses` 中的 `EDWARDS_MIXED_3` 记录。`1` 表示三频谱，`0` 表示四频谱。位 15 只控制倍点。旧表缺少新键时自动按实际数值界和长度分派。
+
+例如，在配置已选 CUDA、Edwards 和 weighted 的环境中，运行 `.\ecm.exe --config .\ecm.toml --ntt-diagnostics -tune "ntt,length=512,naf=6,batch=8,time=0.1,repeat=1:2" 128`。检查 `stage1_ntt_use_axis_best` 和生产日志的 `stage1_ntt_plan`。这一短测用于核对分派。正式选型应使用目标 B1、窗口和批量。[候选与兼容性](../performance/tune_NTt_uses.md#三频谱混合加点)
+
 - **位 15 · `Edwards2XYFrequency`（32768）**　原生 Edwards NAF 默认请求。在频域组合出 2XY，要求加权卷积、位 9 开启、取得的无符号紧上界不超过 (NTT 素数 − 1) / 4，且预算可容纳 N 个 64 位模数频谱元素。
 - **位 16 · `Edwards2XYInverseInput`（65536）**　原生 Edwards NAF 默认请求。位 15 开启时可把 2XY 组合直接并入逆 tile 输入。常规计划还要求二次幂长度、没有外层 pass 且 128 ≤ N ≤ 512。
-- **位 23 · `DictionaryProductTile`（8388608）**　batch ≥ 8 时默认请求。原生 Edwards NAF 在位 9、21 均开启、tile 为 4096 点且 N 为 32768 或 262144 时，可融合正向 tile、字典频谱点乘和逆向 tile。仅对没有待处理段进位的字典乘法执行该内核。
+- **位 23 · `DictionaryProductTile`（8388608）**　batch ≥ 8 时默认请求。原生 Edwards NAF 在位 9、21 均开启、tile 为 4096 点且 N 为 32768 或 262144 时，可融合正向 tile、字典频谱点乘和逆向 tile。仅四频谱路径中没有待处理段进位的字典乘法执行该内核。
 
 **解读 radix-5 布局。** 对混合长度取 `dataflow & 384`，即只看位 7 和位 8。结果 0、128、384 分别对应 PFA 编码 `0`、`1`、`2`。前向融合的位 25 置位时显示 `3`。例如 22112、22240、22496 三条记录的其余位相同，分别对应 `0`、`1`、`2`。[编码与生产解码](../../src/cuda/stage1/ntt/tune.cpp)
 

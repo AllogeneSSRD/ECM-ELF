@@ -170,7 +170,7 @@ CPU GWNUM 的中等位宽 Edwards 按[实际 FFT 计划](GWNUM.md#字典和线�
 
 ### CUDA NTT 缓冲区
 
-CUDA NTT 原生 2XY NAF 使用显式窗口 2–12。主机缓存打包编码，并为提交 CUDA 工作展开一份 `int16_t` 的数字序列。批内所有曲线共享这两份序列。它们占 $8(\lfloor L/32\rfloor+2)+2L_w$ 字节。字典频谱按曲线分别存储。`naf_memory_mb` 同时约束字典频谱和构建工作区，完整 NTT 分配另走可用显存准入。自动模式可在临时缓冲超限时改用主机建表。连驻留频谱也无法容纳时，显式窗口报错。见 [字典、乘积树和两卡实测](../performance/STAGE1_MERSENNE_NTT.md#奇数倍点字典与显存)。
+CUDA NTT 原生 2XY NAF 使用显式窗口 2–12。主机缓存打包编码，并为提交 CUDA 工作展开一份 `int16_t` 的数字序列。批内所有曲线共享这两份序列。它们占 $8(\lfloor L/32\rfloor+2)+2L_w$ 字节。每条曲线单独存储字典。CUDA Goldilocks 加权 NTT 可用[三频谱加点和建表空间复用](NTT.md#edwards-三频谱混合加点)。`naf_memory_mb` 同时约束字典频谱和构建工作区，完整 NTT 分配另走可用显存准入。自动模式可在临时缓冲超限时改用主机建表。批量超限时可拆批，连单曲线驻留频谱也无法容纳时显式窗口报错。见 [字典、乘积树和两卡实测](../performance/STAGE1_MERSENNE_NTT.md#奇数倍点字典与显存)。
 
 CUDA NTT 的 `stage1_ntt_naf_init_parts` 将初始化墙钟分成共享编码、曲线准备、主机构点、设备字典和其余准备五段。可按 $(B_1,w)$ 估计共享编码，再按模数位宽、NTT 长度、每曲线字典项数和建表曲线数比较两种字典路径。GPU 同时推进整批曲线，选型应使用整批耗时与实际发射数。GMP 根逆包含在设备字典时间中。见 [分阶段计时与原始数据](../performance/STAGE1_MERSENNE_NTT.md#原生-edwards-ntt-窗口矩阵)。
 

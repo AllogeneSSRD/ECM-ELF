@@ -159,6 +159,10 @@ struct EdwardsNaf {
     // The consumer may enqueue work on the producer's stream. The four
     // coordinate slots are valid until the next entry on that stream.
     std::function<void(unsigned, const uint32_t*, std::array<unsigned,4>, CUstream_st*)> device_affine_output;
+    // Optional tail of the destination table, consumed in increasing entry
+    // order on the producer stream. The caller owns this device storage.
+    uint32_t* device_table = nullptr;
+    size_t device_table_words = 0;
 };
 std::vector<uint32_t> auxiliary_points(int device, unsigned p, const std::vector<uint64_t>& sigmas,
                                        const ecm_stage1::Stage1NttOptions& options, TransformWorkspace* workspace = nullptr,

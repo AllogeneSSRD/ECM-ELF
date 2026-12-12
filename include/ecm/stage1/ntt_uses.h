@@ -8,7 +8,7 @@
 namespace ecm_stage1 {
 
 enum class NttUse : unsigned {
-    SharedInverse, BlockCarry, InverseThreads, ReuseCarryScratch, CrtDoubleShared, CrtDualStream, CrtDualStreamAsync
+    SharedInverse, BlockCarry, InverseThreads, ReuseCarryScratch, CrtDoubleShared, CrtDualStream, CrtDualStreamAsync, MixedThree
 };
 
 struct NttUseSpec {
@@ -18,6 +18,7 @@ struct NttUseSpec {
 };
 
 inline constexpr NttUseSpec ntt_use_specs[] = {
+    {NttUse::MixedThree, "EDWARDS_MIXED_3", {0,1,-1}},
     {NttUse::SharedInverse, "EDWARDS_2XY_SHARED_INVERSE", {0,1,-1}},
     {NttUse::BlockCarry, "BLOCK_WEIGHTED_CARRY", {0,1,-1}},
     {NttUse::InverseThreads, "INVERSE_TILE_THREADS", {128,256,512}},
@@ -46,7 +47,7 @@ inline constexpr bool ntt_use_value_supported(NttUse use, unsigned length, int c
 
 struct NttUses {
     static constexpr int automatic = -1;
-    std::array<int,7> values{automatic,automatic,automatic,automatic,automatic,automatic,automatic};
+    std::array<int,8> values{automatic,automatic,automatic,automatic,automatic,automatic,automatic,automatic};
 
     int& operator[](NttUse use) { return values[unsigned(use)]; }
     int operator[](NttUse use) const { return values[unsigned(use)]; }

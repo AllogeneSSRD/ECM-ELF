@@ -67,6 +67,9 @@ CrtPacking packing(unsigned p, const Stage1NttOptions& options) {
     return result;
 }
 
+// The device producer borrows the tail of the CRT table. Host imports
+// use a bounded staging buffer even for the largest dictionaries.
+constexpr unsigned upload_entries = 16;
 struct Storage {
     size_t spectra_per_curve, upload_per_curve, fixed, other_per_curve;
     size_t per_curve() const { return spectra_per_curve + upload_per_curve + other_per_curve; }
@@ -82,14 +85,14 @@ Storage storage(const CrtPacking& plan, unsigned window, bool linear) {
     const size_t fixed = 7 * row + size_t(shape.length) * sizeof(WeightedDigit) +
         output_words * sizeof(WeightedLimb) + limbs + (shape.length % 3 ? 0 : 2 * sizeof(uint2)) +
         (plan.lift() ? shape.length / 2 * sizeof(uint2) : 0);
-    return {4 * entries * row, 4 * entries * limbs, fixed, 4 * row + 13 * limbs};
+    return {4 * entries * row, 4 * std::min<size_t>(entries,upload_entries) * limbs, fixed, 4 * row + 13 * limbs};
 }
 
 BatchMemory capacity(const Storage& sizes, unsigned naf_budget_mb, const Stage1NttOptions& options, size_t free) {
     const size_t budget = memory_budget(free,options.memory_mib);
     const size_t available = budget > sizes.fixed ? budget - sizes.fixed : 0;
     const auto by_device = available / sizes.per_curve();
-    // The upload table and the GPU product tree both use four words per modulus limb and entry.
+    // Reserve enough streaming upload space for the host fallback.
     // The GPU producer checks its additional scratch against the remaining budget.
     const auto dictionary_limit = size_t(naf_budget_mb) * ecm_edwards_memory::mb;
     const auto by_dictionary = dictionary_limit ? dictionary_limit /
@@ -446,6 +449,8 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             const std::vector<int16_t> no_digits;
             EdwardsNaf producer{naf.window,no_digits,naf.dictionary,dictionary_budget,true};
             producer.check_modulus = naf.check_modulus;
+            producer.device_table = reinterpret_cast<uint32_t*>(dictionary.data);
+            producer.device_table_words = result.dictionary_spectra_bytes / sizeof(uint32_t);
             producer.device_affine_output = [&](unsigned entry,const uint32_t* input,std::array<unsigned,4> slots,
                                                cudaStream_t producer_stream) {
                 forward_indexed<<<4*shape.curves,forward_threads,smem,producer_stream>>>(
@@ -490,15 +495,19 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         }
         const auto dict_started = Clock::now();
         const auto& table = naf.build_dictionary ? host_table : naf.dictionary;
-        const Buffer<uint32_t> uploaded(table.size());
-        check(cudaMemcpyAsync(uploaded.data,table.data(),table.size()*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
+        const Buffer<uint32_t> uploaded(4ull * std::min(entries,upload_entries) * stride);
         size_t free_after;
         check(cudaMemGetInfo(&free_after,&total));
         result.observed_bytes = free_before > free_after ? free_before - free_after : 0;
         check(cudaEventRecord(start.value,q));
-        forward_plain<<<4*entries*shape.curves,forward_threads,smem,q>>>(
-            dictionary.data,uploaded.data,shape,tables,{});
-        check(cudaGetLastError());
+        for (unsigned first=0; first<entries; first+=upload_entries) {
+            const unsigned count = std::min(entries-first,upload_entries);
+            check(cudaMemcpyAsync(uploaded.data,table.data()+4ull*first*stride,
+                                  4ull*count*stride*sizeof(uint32_t),cudaMemcpyHostToDevice,q));
+            forward_plain<<<4*count*shape.curves,forward_threads,smem,q>>>(
+                dictionary.data+4ull*first*plane,uploaded.data,shape,tables,{});
+            check(cudaGetLastError());
+        }
         check(cudaEventRecord(end.value,q));
         check(cudaEventSynchronize(end.value));
         float ms;

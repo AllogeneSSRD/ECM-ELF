@@ -8,6 +8,16 @@ uses = "BLOCK_WEIGHTED_CARRY=1, INVERSE_TILE_THREADS=256, CARRY_SCRATCH_REUSE=1"
 
 上面是 1024 点行的 `uses` 单元格示例。文件通过 `-tune` 生成，在 `ecm.toml` 中继续通过 `tune_file` 指定。生产通常直接使用调优结果。手动修改副本适合固定形状和批量做 A/B 对照。可用 `--ntt-diagnostics` 查看生产日志里的实际配方和 `inverse_tile_threads`。记录超出当前数值界、tile 或布局的适用条件时，生产按当前可用计划选型。
 
+## 三频谱混合加点
+
+`EDWARDS_MIXED_3=1` 选择三频谱加点，`0` 选择四频谱。它独立于倍点的 `Edwards2XYFrequency`。两者分别要求 $2U<q$ 和 $4U<q$。完整条件见[三频谱混合加点](../architecture/NTT.md#edwards-三频谱混合加点)。
+
+CUDA Goldilocks 加权 Edwards 计划在选定批量上先比较这两种布局，再扫描其他内核参数。每个候选都按生产计划核对系数界与显存预算。仅一条路径可行时，跳过不可用的候选。比较的是包含零列和加点列的 NAF 主循环，未计入建表和拆批开销。
+
+`[ntt].matrix` 仍使用原来的 `uses` 列。缺少此键的旧行按实际指数和长度重新判断默认值。显式调优用 `/uses-v5` 标识搜索范围，旧的 `/uses-v4` 搜索不会被当作已完成新轴扫描。新表命中后可复用。检查 `--ntt-diagnostics` 的 `stage1_ntt_plan`，可确认本次实际分派。界外计划不显示这个键。
+
+[调优回归](../../tools/test/test_stage1_ntt_uses.py) · [性能和容量对照](STAGE1_MERSENNE_NTT.md#三频谱字典与工作区复用)
+
 ## 类型 13 和 20 的四路融合
 
 CRT 原四路融合由 `dataflow` 的 `Edwards2XYFrequency` 位标识。命令调优先按满足 $4U<Q$ 时默认融合的规则扫描批量，再在单曲线、最大可用批量、峰值批量和 `find` 命中档比较分离路径。最短长度只能分离时，它仍可与更长的融合计划比较。CRT 由各路各自的 CTA 完成逆变换和块内 CRT 进位。 [CRT 分派](../../src/cuda/stage1/ntt/crt_edwards.cu) · [调优入口](../usage/TUNE.md#edwards-crt-调优)
@@ -100,7 +110,7 @@ CARRY_SCRATCH_REUSE=1
 
 ## 调优顺序
 
-完成形状、PFA、Graph 和批量调优后，只对已选定的 `Single`、`Best` 与 `find` 命中档运行 `stage1_ntt_use_scan`。省略 `find` 时采用默认 95% 档。同一批量担任多个角色时只扫描一次。扫描固定获选批量、形状、NAF 样本和精测条件，按四路共享逆向、块内归约、逆向块宽、共享区复用的顺序逐项比较。每轮只改当前参数，胜出设置锁定后传给下一轮。块内归约关闭后，共享区复用退出后续扫描。95% 或 `find` 档由扫描前的吞吐选定，发布时显示扫描后的实测吞吐。
+完成形状、PFA、Graph 和批量调优后，只对已选定的 `Single`、`Best` 与 `find` 命中档运行 `stage1_ntt_use_scan`。省略 `find` 时采用默认 95% 档。同一批量担任多个角色时只扫描一次。扫描固定获选批量、形状、NAF 样本和精测条件，按三频谱加点、四路共享逆向、块内归约、逆向块宽、共享区复用的顺序逐项比较。每轮只改当前参数，胜出设置锁定后传给下一轮。块内归约关闭后，共享区复用退出后续扫描。95% 或 `find` 档由扫描前的吞吐选定，发布时显示扫描后的实测吞吐。
 
 每轮的 `stage1_ntt_use_axis` 用 `fixed` 列出此前锁定的设置，并显示本轮基线。表中 `Option` 为当前参数的 `KEY=VALUE`。`iter/s` 右侧的 `vs Base` 显示相对本轮基线的吞吐增减，保留两位小数。随后列出每组 GPU 时间、状态和配方。`reused` 表示复用基线或已有测量，`measured` 表示新测量，`skipped` 表示候选未能测量。各轮由 `stage1_ntt_use_axis_best` 报告获选值，整次扫描由 `stage1_ntt_use_best` 报告最终配方。生产从匹配的批量记录读取配方，借用其他批量的布局时重新应用实际批量的默认分派。 [Stage1 调优流程](../usage/TUNE.md#ecm-stage1)
 

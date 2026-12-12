@@ -236,6 +236,8 @@ ntt_profile = 0
 
 `worktodo.txt` 中的曲线数是请求量。NTT 按 `[stage1] ntt_max_batch` 和可用内存分批，上限默认 512，可设为 1–512。直接运行时，`-gpucurves` 指定的曲线数在上限和单批预算内时一次执行，超出时自动拆批。省略 `-gpucurves` 时 NTT 运行 1 条。
 
+CUDA Edwards 的 `naf_memory_mb` 用十进制 MB。诊断日志 `stage1_ntt_naf_init` 中的 `dictionary_spectra_bytes` 是整批驻留频谱，`dictionary_workspace_bytes` 是额外建表显存。后者为零时，GPU 可能已借用目标表，实际建表后端看 `backend`。加权 Goldilocks 可自动选三频谱，CRT 保留四频谱。[适用条件与预算](../architecture/NTT.md#字典与建表工作区复用)
+
 linear 和 weighted 按各自 NTT 长度估算每条曲线的工作区和 NAF 字典，分别受显存、字典预算和主机内存限制。自动选批可在任一候选能容纳的范围内选取批量，之后只用能容纳该批量的计划查表或补测。`stage1_ntt_batch_selection` 的 `linear_capacity`、`weighted_capacity` 是各卷积模式估算可容纳的最大曲线数，`capacity` 还受剩余任务量限制。`Stage1 execution:` 记录实际选中计划的每曲线估算、配置和设备额度、NAF 字典预算，以及 `max_curves_in_memory`。
 
 自动拆批按调优表和当前容量选批。见 [生产选型](TUNE.md#生产选型)。

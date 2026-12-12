@@ -97,6 +97,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", type=int, default=1)
     parser.add_argument("--edwards-naf-only", action="store_true")
+    parser.add_argument("--edwards-layout-only", action="store_true")
     parser.add_argument("--edwards-crt-only", action="store_true")
     parser.add_argument("--edwards-crt-tune-only", action="store_true")
     parser.add_argument("--ntt-bpw-only", action="store_true")
@@ -295,19 +296,33 @@ def main():
                 if backend == "gpu":
                     [host_bytes] = re.findall(r"host_dictionary_bytes=(\d+)",log)
                     assert int(host_bytes) == 3 * 8 * ((p+31)//32) * 4, log
+                else:
+                    upload = 4 * 16 * 8 * ((p+31)//32) * 4
+                    assert f"dictionary_workspace_bytes={upload}" in log, log
             assert points["gpu"] == points["host"] and len(points["gpu"]) == 8
             print(f"PASS Edwards CRT {kind} device-resident dictionary and host reference",flush=True)
 
             if kind == 20:
-                # The upload buffer fits at 68 MiB. The extra GPU builder scratch does not.
+                # At 68 MiB the GPU producer borrows the destination CRT table.
                 work, cmd = fixture("crt_20_dictionary_budget", model="ed",
                                     extra='ntt_convolution = "20"\nntt_length = 768\nntt_curve_init = "gmp"\n'
                                           'edwards_naf_window_bits = 10\nntt_memory_mib = 68\n')
                 call, data = direct(work, cmd, p, 32, 26, 8)
                 auto_env = {key: value for key, value in env.items() if key != "ECM_EDWARDS_NTT_DICTIONARY"}
                 log = run(work, call, text=data, env_override=auto_env)
-                assert "building on the host (threads=" in log and "backend=host root_inverse_ms=" in log, log
+                assert "backend=gpu root_inverse_ms=" in log and "building on the host" not in log, log
+                assert "dictionary_spectra_bytes=50331648 dictionary_workspace_bytes=393216" in log
                 assert saved_points(work / "out.save", p, 32, True) == points["gpu"]
+
+                # A small table fits 1 MiB together with the host upload buffer,
+                # but the independent Goldilocks producer still needs more.
+                work, cmd = fixture("crt_20_dictionary_fallback", model="ed",
+                                    extra='ntt_convolution = "20"\nntt_length = 768\nntt_curve_init = "gmp"\n'
+                                          'edwards_naf_window_bits = 3\nntt_naf_gpu_min_bits = 1\nntt_memory_mib = 1\n')
+                call, data = direct(work, cmd, p, 32, 26, 7)
+                log = run(work, call, text=data, env_override=auto_env)
+                assert "building on the host (threads=" in log and "backend=host root_inverse_ms=" in log, log
+                assert saved_points(work / "out.save", p, 32, True) == {s: points["gpu"][s] for s in range(26, 33)}
 
         # Sigma 36 finds 130553 in the NAF10 dictionary of M16319. Removing
         # 2074340729 keeps it in the target; removing their product excludes it.
@@ -329,7 +344,7 @@ def main():
         (work / "worktodo.txt").write_text(f'ECM2=1,2,192,-1,32,32,2,33,"{removed}"\n', encoding="utf-8")
         log = run(work, cmd, env_override=dict(env, ECM_EDWARDS_NTT_DICTIONARY="gpu"))
         assert "backend=gpu root_inverse_ms=" in log and "x-only replay sigma=33" in log, log
-        print("PASS Edwards CRT dictionary budget fallback, cofactor checks and x-only replay",flush=True)
+        print("PASS Edwards CRT dictionary reuse, cofactor checks and x-only replay",flush=True)
         return
 
     if args.edwards_crt_tune_only:
@@ -947,6 +962,8 @@ def main():
         assert batch_points[24, 16][last_sigma] == x * pow(z, -1, n) % n
         print("PASS Edwards fixed wide forward/inverse, 23/24-curve dispatch and Graph/direct", flush=True)
 
+    if args.edwards_naf_only or args.edwards_layout_only:
+        b1, sigma = 20, 26
         # All layouts evaluate the same points. The full tile and a split
         # outer plan independently exercise the unfused path.
         p = 65521
@@ -1049,9 +1066,32 @@ def main():
         budget_save = work / "out.save"
         assert not budget_save.exists() or budget_save.stat().st_size == 0
 
-        # At 2560 points, two M65521 w6 curves need 2,621,440 bytes for
-        # spectra and 1,048,576 more for the GPU builder. A 3 MB limit
-        # admits the spectra, but only with the host dictionary builder.
+        # With the same 2560-point layout, 2U fits only for the first
+        # exponent. The three-field table is the only one that fits 2 MB.
+        for exponent, fields in ((64553, 3), (65521, 4)):
+            for builder in ("host", "gpu"):
+                extra = ('edwards_naf_window_bits = 6\nntt_convolution = "weighted"\n'
+                         'ntt_length = 2560\nnaf_memory_mb = 2\n')
+                work, cmd = fixture(f"mixed_{exponent}_{builder}", model="ed", extra=extra)
+                call, data = direct(work, cmd, exponent, 64, 26, 2)
+                log = run(work, call, text=data, env_override=dict(env, ECM_EDWARDS_NTT_DICTIONARY=builder))
+                if fields == 4:
+                    assert "EDWARDS_MIXED_3=1" not in log and log.count("ntt_batch=1 ") == 2, log
+                    assert log.count("dictionary_spectra_bytes=1310720 dictionary_workspace_bytes=0") == 2
+                else:
+                    assert "EDWARDS_MIXED_3=1" in log and log.count("ntt_batch=2 ") == 1, log
+                    assert "dictionary_spectra_bytes=1966080 dictionary_workspace_bytes=0" in log
+                result = saved_points(work / "out.save", exponent, 64, True)
+                if builder == "host":
+                    mixed_reference = result
+                    modulus = (1 << exponent) - 1
+                    _, x, z = edwards_stage1(modulus, 26, 64)
+                    assert result[26] == x * pow(z, -1, modulus) % modulus
+                assert result == mixed_reference and set(result) == {26,27}
+        print("PASS mixed addition 2U admission, tight budget and signed endpoint", flush=True)
+
+        # The projective triples fit in the final 4-field table at w6.
+        # Keep a second case with a small table that still needs separate scratch.
         automatic = {key: val for key, val in env.items() if key != "ECM_EDWARDS_NTT_DICTIONARY"}
         reference = None
         for threshold, backend in (("auto", "host"), (8192, "host"), (8191, "gpu"), (1, "gpu")):
@@ -1065,42 +1105,58 @@ def main():
             assert set(points) == {26} and (reference is None or reference == points)
             reference = points
         dictionary_config = 'edwards_naf_window_bits = 6\nntt_convolution = "weighted"\nntt_length = 2560\n'
-        expected = None
-        for limit, builder, workspace in ((0, "gpu", 1048576), (3, "host", 0)):
-            work, cmd = fixture(f"edwards_auto_dictionary_{limit}mb", model="ed",
+        for limit in (0, 3):
+            work, cmd = fixture(f"overlay_{limit}mb", model="ed",
                                 extra=dictionary_config + f"naf_memory_mb = {limit}\n")
             call, data = direct(work, cmd, 65521, 20, 26, 2)
+            log = run(work, call, text=data, env_override=dict(automatic, ECM_EDWARDS_NTT_DICTIONARY="gpu"))
+            assert "backend=gpu root_inverse_ms=" in log
+            assert "dictionary_spectra_bytes=2621440 dictionary_workspace_bytes=0" in log
+            overlay_points = saved_points(work / "out.save", 65521, 20, True)
+            assert set(overlay_points) == {26,27} and overlay_points[26] == default_points[26]
+            if not limit:
+                unlimited = overlay_points
+            assert unlimited == overlay_points
+
+        dictionary_config = dictionary_config.replace("bits = 6", "bits = 3")
+        expected = None
+        for limit, builder, workspace in ((0, "gpu", 393216), (1, "host", 0)):
+            work, cmd = fixture(f"edwards_auto_dictionary_{limit}mb", model="ed",
+                                extra=dictionary_config + f"naf_memory_mb = {limit}\n")
+            call, data = direct(work, cmd, 65521, 20, 26, 6)
             log = run(work, call, text=data, env_override=automatic)
             assert re.findall(r"stage1_ntt_edwards_dictionary: [^\r\n]*\bbackend=(\w+)", log) == [builder]
-            assert f"dictionary_spectra_bytes=2621440 dictionary_workspace_bytes={workspace}" in log
+            assert f"dictionary_spectra_bytes=983040 dictionary_workspace_bytes={workspace}" in log
             assert ("GPU dictionary workspace exceeds the VRAM budget, building on the host" in log) == bool(limit)
             points = saved_points(work / "out.save", 65521, 20, True)
-            assert set(points) == {26, 27}
+            assert set(points) == set(range(26,32))
             if expected is None:
                 expected = points
             else:
                 assert points == expected
-        # One MiB admits the GPU seed buffers but not the fallback table and scratch.
+        # At w4 the three-field table fits 2 MB but needs separate scratch.
+        # Eight GPU seeds fit 1 MiB of host memory. The fallback table does not.
         limited = dict(automatic, ECM_EDWARDS_NTT_HOST_LIMIT_MIB="1")
-        for limit in (0, 3):
+        for limit in (0, 2):
             work, cmd = fixture(f"naf_host_limit_{limit}", model="ed",
-                                extra=dictionary_config + f"naf_memory_mb = {limit}\n")
-            call, data = direct(work, cmd, 65521, 20, 26, 2)
+                                extra=dictionary_config.replace("bits = 3", "bits = 4") + f"naf_memory_mb = {limit}\n")
+            call, data = direct(work, cmd, 64553, 20, 26, 8)
             log = run(work, call, text=data, ok=not limit, env_override=limited)
             if limit:
                 assert "host fallback exceeds available host memory" in log
                 assert not (work / "out.save").exists() or not (work / "out.save").stat().st_size
             else:
-                assert saved_points(work / "out.save", 65521, 20, True) == expected
-        work, cmd = fixture("edwards_forced_gpu_dictionary_3mb", model="ed",
-                            extra=dictionary_config + "naf_memory_mb = 3\n")
-        call, data = direct(work, cmd, 65521, 20, 26, 2)
+                assert "dictionary_spectra_bytes=1966080 dictionary_workspace_bytes=1033216" in log
+                assert set(saved_points(work / "out.save", 64553, 20, True)) == set(range(26, 34))
+        work, cmd = fixture("edwards_forced_gpu_dictionary_1mb", model="ed",
+                            extra=dictionary_config + "naf_memory_mb = 1\n")
+        call, data = direct(work, cmd, 65521, 20, 26, 6)
         log = run(work, call, text=data, ok=False,
                   env_override=dict(automatic, ECM_EDWARDS_NTT_DICTIONARY="gpu"))
         assert "dictionary exceeds its VRAM budget" in log
         budget_save = work / "out.save"
         assert not budget_save.exists() or budget_save.stat().st_size == 0
-        print("PASS Edwards NTT dictionary fallback keeps the points inside a 3 MB budget", flush=True)
+        print("PASS Edwards NTT table reuse and independent small-window fallback", flush=True)
 
         class Security(ctypes.Structure):
             _fields_ = [("length", wintypes.DWORD), ("descriptor", wintypes.LPVOID),
