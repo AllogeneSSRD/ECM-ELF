@@ -379,7 +379,18 @@ def main():
             assert "stage1_ntt_naf_sample:" not in warm, warm
 
         fixed, fixed_cmd = fixture("crt_naf_explicit", model="ed", extra='ntt_length = 512\nntt_window_bits = 16\n')
-        log = run(fixed, fixed_cmd + ["-tune", "ntt,type=20,exp=5003,naf=6-8,batch=1,time=0.05,repeat=1:1", "128"])
+        tune = fixed_cmd + ["-tune", "ntt,type=20,exp=5003,naf=6-8,batch=1,time=0.05,repeat=1:1", "128"]
+        # The CUDA reader parses a locked snapshot. Report the actual source and leave bad files intact.
+        cache = fixed / "tune.toml"
+        header = ('[profile]\nformat=26\nunit="full_stage2"\n[condition.0]\nuuid_hex="fixture"\n'
+                  '[ntt]\nmatrix = [\n["condition", "ntt_type", "length", "batch"],\n')
+        cache.write_bytes(header.encode())
+        failure = run(fixed, tune, "truncated", ok=False)
+        assert "tune.toml:7 [ntt]" in failure and "missing closing" in failure, failure
+        assert cache.read_bytes() == header.encode()
+        cache.write_text(header + "]\n", encoding="utf-8")
+        log = run(fixed, tune)
+        assert tune_rows(cache)
         assert "stage1_ntt_naf_screen:" not in log, log
         assert set(re.findall(r"stage1_ntt_round: .*?naf=(\d+) phase=fine",log)) == {"6","7","8"}, log
 

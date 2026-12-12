@@ -285,6 +285,14 @@ ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径
 
 ## Tune 文件
 
+### 清空测量记录与排错
+
+**清空 `[ntt]` 时，可以保留列名和结束括号。** 删除整个 `[ntt]` 节也可以。两种做法都会清除该节中的 Stage1 NTT 和 Stage2 卷积测量。只想重测部分长度时，可用 `-tune "ntt,length=256-1024,type=1:20,force"`，保留历史记录参与选优。
+
+- 共享文件的 `[ntt]`、`[width.N]`、`[pm1.stage1]`、`[stage2_parallel]` 和 `[stage1_auto_b2]` 允许有表头、无数据。下次写回时，仍无测量的节会省略。CPU 和 OpenCL 专用节按各自格式处理。
+- 保留节名时，`matrix` 仍须包含一行非空、不重复的列名，并以单独一行 `]` 结束。缺少表头、重复列名、列数不符和文件截断仍会报错。`force` 也需要先读入有效文件。
+- 例如 `tune-4060lp.toml:808 [ntt]: incomplete tune matrix: missing closing ']'`。先核对 worker 的 `tune_file`。行号从 1 开始。缺少结束括号时定位到 `matrix` 起始行，缺少整个矩阵时定位到节名，列数不符时定位到数据行。
+
 ### Edwards PRPLL 调优
 
 `ecm --param e -tune "ntt,type=71:74,exp=19561309,naf=6,batch=1-4,time=1,repeat=2:3" 8192` 分别调优 type 71 和 74。配置已固定一种 PRPLL 后端时可省略 `type`。默认单组目标为 100 ms，`iter_per_s` 以每秒处理的 Edwards NAF 列计，字典与计划准备在计时区间外。先对每个长度筛选最快的 FFT 形状，再在排名前 20% 的长度上精调，至少精调一个长度。按 [P−1 所述的分组格式](#pm1-stage1-tune) 扫描访存、尾部三角表及寄存器参数。相同工作量复测已完成分组扫描的配方。Graph 模式分别实测 L2 持久化关闭和开启，直接提交测关闭，保存本轮最快设置。`force` 重跑形状和参数搜索。

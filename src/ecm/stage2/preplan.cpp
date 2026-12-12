@@ -86,7 +86,7 @@ std::map<uint64_t,double> edwards_stage1(const LaunchConfig& launch,const fs::pa
     if (uuid.empty()) return times;
     const auto snapshot=ecm_io::read_tune_file(path);
     if (!snapshot) return times;
-    const auto profile=pt::Profile::parse(*snapshot);
+    const auto profile=pt::Profile::parse(*snapshot,false,path);
     for (const auto& bound:bounds) {
         if(!bound.b1 || times.count(bound.b1))continue;
         const auto estimate=pt::auto_stage1_cost(profile,uuid,exponent,bound.b1,false,unsigned(stage1.ntt_max_batch),

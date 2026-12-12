@@ -177,10 +177,14 @@ int main(int argc,char **argv) {
             lm.runtime_statistics(tiled).seconds==55,"different layouts pooled their timings");
         require(p::runtime_group(layouts.samples[0])!=p::runtime_group(layouts.samples[1]),"layout absent from runtime identity");
         {std::ofstream out(path);out<<layouts.serialize();}
-        require(p::Profile::load(path).serialize()==layouts.serialize(),"layout identity lost in matrix roundtrip");
+        const auto layout_profile=p::Profile::load(path);
+        require(layout_profile.serialize()==layouts.serialize(),"layout identity lost in matrix roundtrip");
+        // Width-only profiles need not use the Stage2 NTT format.
         auto compatible=layouts.serialize();
-        const auto current_format="format = "+std::to_string(p::format);
-        compatible.replace(compatible.find(current_format),current_format.size(),"format = 8");
+        const auto current_format="format = "+std::to_string(ecm_stage2::tune::uint(layout_profile.metadata,"format"));
+        const auto format_pos=compatible.find(current_format);
+        require(format_pos!=std::string::npos,"missing layout profile format");
+        compatible.replace(format_pos,current_format.size(),"format = 8");
         {std::ofstream out(path);out<<compatible;}
         require(p::Profile::load(path).serialize()==layouts.serialize(),"format-8 migration changed measurement identity");
         auto forced=sample(202,1141140,1);forced["groot_balanced"]="2";

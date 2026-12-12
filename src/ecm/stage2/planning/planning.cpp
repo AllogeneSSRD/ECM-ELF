@@ -87,10 +87,10 @@ std::string portable_identity(const fs::path &evidence) {
 }
 pt::Profile portable_snapshot(const fs::path &path,const std::optional<std::string> &bytes) {
     if(!bytes)return {};
-    try {return pt::Profile::parse(*bytes);}
+    try {return pt::Profile::parse(*bytes,false,path);}
     catch(const pt::UnsupportedFormat &) {
         std::cout<<"tune_profile_reset: incompatible development format; calibration will regenerate "<<path.string()<<std::endl;
-        return pt::Profile::parse(*bytes,true);
+        return pt::Profile::parse(*bytes,true,path);
     }
 }
 pt::Profile portable_read(const fs::path &path) {
@@ -99,7 +99,7 @@ pt::Profile portable_read(const fs::path &path) {
 pt::Profile portable_import(const fs::path &path) {
     const auto bytes=ecm_io::read_tune_file(path);
     if(!bytes)throw std::runtime_error("missing tune input: "+path.u8string());
-    return pt::Profile::parse(*bytes);
+    return pt::Profile::parse(*bytes,false,path);
 }
 using TuneFileStamp=std::array<DWORD,7>;
 struct PreparedRuntimeProfile {

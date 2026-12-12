@@ -68,7 +68,8 @@ inline constexpr MatrixSortKey ntt_row_order[]={
 #undef ECM_STAGE2_TUNE_NTT_ROW
 };
 struct UnsupportedFormat:std::runtime_error {
-    UnsupportedFormat():std::runtime_error("unsupported tune format; regenerate this development profile"){}
+    explicit UnsupportedFormat(const std::string &location={}):
+        std::runtime_error(location+"unsupported tune format; regenerate this development profile"){}
 };
 inline std::string numeric(double x) {
     if(!std::isfinite(x) || x<0)throw std::runtime_error("invalid portable tune number");
@@ -1211,25 +1212,64 @@ struct Profile {
     }
     static Profile load(const std::filesystem::path &path,bool retain_cpu_only=false) {
         std::error_code error;const auto bytes=std::filesystem::file_size(path,error);
-        if(error || bytes>64*1048576)throw std::runtime_error("tune summary missing or exceeds 64MiB");
+        if(error || bytes>64*1048576)throw std::runtime_error(path.u8string()+": tune summary missing or exceeds 64MiB");
         std::ifstream in(path,std::ios::binary);
-        return parse(in,retain_cpu_only);
+        if(!in)throw std::runtime_error(path.u8string()+": cannot open tune summary");
+        return parse(in,retain_cpu_only,path);
     }
-    static Profile parse(const std::string &bytes,bool retain_cpu_only=false) {
+    static Profile parse(const std::string &bytes,bool retain_cpu_only=false,const std::filesystem::path &path={}) {
         std::istringstream in(bytes);
-        return parse(in,retain_cpu_only);
+        return parse(in,retain_cpu_only,path);
     }
-    static Profile parse(std::istream &in,bool retain_cpu_only=false) {
+    static Profile parse(std::istream &in,bool retain_cpu_only=false,const std::filesystem::path &path={}) {
+        size_t line_number=0;
+        std::map<size_t,std::string> headers;
+        const auto location=[&]() {
+            auto message=path.empty()?std::string("tune profile"):path.u8string();
+            if(line_number)message+=":"+std::to_string(line_number);
+            const auto next=headers.upper_bound(line_number);
+            if(next!=headers.begin())message+=" "+std::prev(next)->second;
+            return message+": ";
+        };
+        try {
+            return parse_content(in,retain_cpu_only,line_number,headers);
+        } catch(const UnsupportedFormat &) {
+            // Stage2 uses this exception type to retain CPU sections during regeneration.
+            throw UnsupportedFormat(location());
+        } catch(const std::exception &error) {
+            throw std::runtime_error(location()+error.what());
+        }
+    }
+private:
+    static Profile parse_content(std::istream &in,bool retain_cpu_only,size_t &line_number,
+                                 std::map<size_t,std::string> &headers) {
         Profile out;Fields *table=nullptr;std::string line;
         Fields common;std::vector<std::string> columns;bool parameter_table=false,ntt_table=false,parallel_table=false,legacy_ntt=false,rows=false;
-        Word table_key=0,row_count=0;std::set<std::string> sections;bool first=true,columns_seen=false,rows_seen=false;
+        Word table_key=0;std::set<std::string> sections;bool first=true;
         bool cpu_table=false,pm1_table=false,stage1_probe_table=false;
+        size_t matrix_line=0,profile_line=0;
+        // Validation after the full file is read still needs the original row location.
+        std::map<const std::vector<Fields>*,std::vector<size_t>> row_lines;
+        auto append=[&](std::vector<Fields> &records,Fields &&record) {
+            row_lines[&records].push_back(line_number);
+            records.push_back(std::move(record));
+        };
+        auto locate=[&](const std::vector<Fields> &records,const Fields &record) {
+            line_number=row_lines.at(&records).at(&record-records.data());
+        };
         auto finish=[&]() {
-            if(parameter_table && (!columns_seen || !rows_seen || !row_count || rows))
-                throw std::runtime_error("incomplete tune parameter table");
-            parameter_table=false;common.clear();columns.clear();row_count=0;columns_seen=rows_seen=false;
+            if(rows) {
+                line_number=matrix_line;
+                throw std::runtime_error("incomplete tune matrix: missing closing ']'");
+            }
+            if(parameter_table && !matrix_line) {
+                line_number=headers.rbegin()->first;
+                throw std::runtime_error("incomplete tune parameter table: missing matrix");
+            }
+            parameter_table=false;common.clear();columns.clear();matrix_line=0;
         };
         while(std::getline(in,line)) {
+            ++line_number;
             if(first && line.compare(0,3,"\xef\xbb\xbf")==0)line.erase(0,3);first=false;
             const auto trimmed=stage1_cost::trim(line);
             if(!rows && (is_cpu_tune_section(trimmed) || has_tune_header(trimmed,gwnum_fft_section) ||
@@ -1249,27 +1289,38 @@ struct Profile {
             if(retain_cpu_only)continue;
             line=trimmed;if(line.empty() || line[0]=='#')continue;
             if(rows) {
-                if(line=="]"){rows=false;continue;}
+                if(line=="]") {
+                    // A header with no measurements is a deliberately cleared cache.
+                    if(columns.empty())throw std::runtime_error("incomplete tune matrix: missing column header");
+                    rows=false;continue;
+                }
+                // A new section before the terminator belongs to the next table.
+                if(is_tune_section(line) && line.back()==']' && line.find(',')==line.npos &&
+                   line!="[true]" && line!="[false]")finish();
                 if(line.back()==',')line.pop_back();
                 auto values=scalar_array(line);
-                if(!columns_seen) {
+                if(columns.empty()) {
                     std::set<std::string> names;
                     for(const auto &atom:values) {
                         const auto name=text(Fields{{"v",atom}},"v");
                         fields("{\""+name+"\":0}");
-                        if(!names.insert(name).second)throw std::runtime_error("duplicate tune column");
+                        if(!names.insert(name).second)throw std::runtime_error("duplicate tune column: "+name);
                         columns.push_back(name);
                     }
-                    if(columns.empty() || columns.size()>256)throw std::runtime_error("invalid tune matrix header");
-                    columns_seen=true;continue;
+                    if(columns.empty() || columns.size()>256)
+                        throw std::runtime_error("invalid tune matrix header: expected 1 to 256 columns");
+                    continue;
                 }
-                if(values.size()!=columns.size())throw std::runtime_error("tune row/column size mismatch");
+                if(values.size()!=columns.size())throw std::runtime_error("tune row/column size mismatch: expected "+
+                    std::to_string(columns.size())+", got "+std::to_string(values.size()));
                 Fields record=common;
                 for(size_t i=0;i<columns.size();++i)if(values[i]!="\"\"" && !record.emplace(columns[i],values[i]).second)
-                    throw std::runtime_error("tune column duplicates a common field");
+                    throw std::runtime_error("tune column duplicates a common field: "+columns[i]);
                 if(pm1_table || ntt_table)normalize_length(record);
                 if (pm1_table || (ntt_table && !legacy_ntt)) {
-                    auto& kind = record.at("ntt_type");
+                    auto kind_it=record.find("ntt_type");
+                    if(kind_it==record.end())throw std::runtime_error("missing ECM tune field: ntt_type");
+                    auto& kind=kind_it->second;
                     if (pm1_table) {
                         const auto type = optional_uint(record,"pm1_type",1);
                         if (kind == std::to_string(type)) kind = quoted(type==0 ? linear_ntt_type : weighted_ntt_type);
@@ -1278,36 +1329,37 @@ struct Profile {
                             if (kind==number) kind=quoted(name);
                     }
                 }
-                if(stage1_probe_table)out.stage1_probes.push_back(std::move(record));
-                else if(pm1_table)out.pm1_stage1.push_back(std::move(record));
-                else if(parallel_table)out.parallel.push_back(std::move(record));
+                if(stage1_probe_table)append(out.stage1_probes,std::move(record));
+                else if(pm1_table)append(out.pm1_stage1,std::move(record));
+                else if(parallel_table)append(out.parallel,std::move(record));
                 else if(ntt_table) {
                     if(legacy_ntt && uint(record,"condition")!=table_key)
                         throw std::runtime_error("NTT table condition/count mismatch");
                     if(!legacy_ntt && edwards_prpll_type(record))
-                        out.edwards_prpll.push_back(std::move(record));
-                    else if(!legacy_ntt && is_stage1_ntt(record))out.stage1_ntt.push_back(std::move(record));
+                        append(out.edwards_prpll,std::move(record));
+                    else if(!legacy_ntt && is_stage1_ntt(record))append(out.stage1_ntt,std::move(record));
                     else {
                         if(!legacy_ntt && text(record,"ntt_type")!=stage2_ntt_type)
                             throw std::runtime_error("unknown NTT type");
                         if(!legacy_ntt)record["verified"]="1";
-                        out.ntt.push_back(std::move(record));
+                        append(out.ntt,std::move(record));
                     }
                 } else {
                     if(uint(record,"target_bits")!=table_key)
                         throw std::runtime_error("width table target/count mismatch");
-                    out.samples.push_back(std::move(record));
+                    append(out.samples,std::move(record));
                 }
-                ++row_count;continue;
+                continue;
             }
             if(line[0]=='[') {
-                finish();if(line.back()!=']')throw std::runtime_error("invalid tune table");
+                finish();headers.emplace(line_number,line);
+                if(line.back()!=']')throw std::runtime_error("invalid tune table");
                 const auto section=line.substr(1,line.size()-2);
                 if(!sections.insert(section).second)throw std::runtime_error("duplicate tune table");
                 parallel_table=section=="stage2_parallel";
                 pm1_table=section=="pm1.stage1";
                 stage1_probe_table=section=="stage1_auto_b2";
-                if(section=="profile")table=&out.metadata;
+                if(section=="profile"){profile_line=line_number;table=&out.metadata;}
                 else if(section.compare(0,10,"condition.")==0) {
                     if(out.conditions.size()>max_conditions)throw std::runtime_error("too many tune conditions");
                     table=&out.conditions[cost::integer(section.substr(10))];
@@ -1327,10 +1379,11 @@ struct Profile {
                 const auto key=stage1_cost::trim(line.substr(0,eq));
                 auto value=stage1_cost::trim(line.substr(eq+1));
                 if(parameter_table && key=="matrix") {
-                    if(rows_seen || value!="[")throw std::runtime_error("invalid tune matrix");
-                    rows=rows_seen=true;continue;
+                    if(matrix_line)throw std::runtime_error("duplicate tune matrix");
+                    if(value!="[")throw std::runtime_error("invalid tune matrix: expected '[' on its own after '='");
+                    matrix_line=line_number;rows=true;continue;
                 }
-                if(parameter_table && rows_seen)throw std::runtime_error("common field after tune rows");
+                if(parameter_table && matrix_line)throw std::runtime_error("common field after tune rows");
                 if(!value.empty() && value.front()=='[')throw std::runtime_error("sampling arrays are not tune summaries");
                 const auto parsed=fields("{\""+key+"\":"+value+"}");
                 if(!table->emplace(key,parsed.at(key)).second)throw std::runtime_error("duplicate tune field");
@@ -1342,14 +1395,18 @@ struct Profile {
         if(retain_cpu_only && in.eof())return out;
         if(in.eof() && sections.empty())
             return out;
-        if(!in.eof() || !supported_format(uint(out.metadata,"format")) || required(out.metadata,"unit")!="\"full_stage2\"")
-            throw std::runtime_error("invalid tune header");
+        line_number=profile_line;
+        if(!in.eof())throw std::runtime_error("cannot read tune profile");
+        if(!profile_line)throw std::runtime_error("missing [profile] section");
+        if(!supported_format(uint(out.metadata,"format")) || required(out.metadata,"unit")!="\"full_stage2\"")
+            throw std::runtime_error("invalid tune header: expected unit \"full_stage2\"");
         if(out.conditions.size()>max_conditions && (!out.conditions.count(0) || !out.conditions.at(0).empty()))
             throw std::runtime_error("too many tune conditions");
         if(!out.conditions.count(0)) {
             for(const auto *records:{&out.samples,&out.ntt,&out.stage1_ntt,&out.edwards_prpll,
                                      &out.pm1_stage1,&out.parallel,&out.stage1_probes}) {
                 if(std::any_of(records->begin(),records->end(),[&](const Fields &row) {
+                    locate(*records,row);
                     return !out.conditions.count(uint(row,"condition"));
                 })) {
                     // Retain orphaned rows without assigning them another device's identity.
@@ -1358,7 +1415,8 @@ struct Profile {
                 }
             }
         }
-        if(out.conditions.empty())throw std::runtime_error("invalid tune header");
+        line_number=profile_line;
+        if(out.conditions.empty())throw std::runtime_error("invalid tune header: missing condition section");
         const auto source_condition=[&](const Fields &row) {
             const auto id=uint(row,"condition");
             return out.conditions.count(id)?id:Word{0};
@@ -1366,12 +1424,14 @@ struct Profile {
         // Detect duplicate input scopes before conditions are remapped and merged.
         std::set<std::string> scopes;
         for(auto &s:out.samples) {
+            locate(out.samples,s);
             hydrate(s,out.conditions.at(source_condition(s)));s=compact_sample(std::move(s));
             out.revision=std::max(out.revision,optional_uint(s,"preferred_order"));if(!scopes.insert(scope(s)).second)
                 throw std::runtime_error("duplicate tune measurement scope");
         }
         std::set<std::array<Word,8>> ntt_scopes;
         for(auto &s:out.ntt) {
+            locate(out.ntt,s);
             if(optional_uint(s,"verified")!=1)throw std::runtime_error("unchecked NTT summary");
             hydrate(s,out.conditions.at(source_condition(s)),true);validate_ntt_summary(s);
             strip_ntt_auxiliary_timing(s);
@@ -1391,7 +1451,9 @@ struct Profile {
             row["condition"]=std::to_string(remap.at(source_condition(row)));
         };
         std::map<std::string,size_t> merged;
-        for(auto s:out.samples) {
+        for(const auto &record:out.samples) {
+            locate(out.samples,record);
+            auto s=record;
             remap_condition(s);const auto key=scope(s);
             const auto at=merged.find(key);
             if(at==merged.end()){merged[key]=normalized.samples.size();normalized.samples.push_back(std::move(s));}
@@ -1401,10 +1463,15 @@ struct Profile {
                 else if(!measured(old))old=std::move(s);
             }
         }
-        for(auto s:out.ntt){remap_condition(s);normalized.update_ntt(std::move(s),false);}
-        if(!out.stage1_probes.empty() && uint(out.metadata,"format")<stage1_probe_format)
-            throw std::runtime_error("Stage1 Auto B2 rows require tune format 24");
+        for(const auto &record:out.ntt) {
+            locate(out.ntt,record);
+            auto s=record;remap_condition(s);normalized.update_ntt(std::move(s),false);
+        }
+
         for(auto &row:out.stage1_probes) {
+            locate(out.stage1_probes,row);
+            if(uint(out.metadata,"format")<stage1_probe_format)
+                throw std::runtime_error("Stage1 Auto B2 rows require tune format 24");
             if(optional_uint(row,"montgomery_param") && uint(out.metadata,"format")<stage1_param_probe_format)
                 throw std::runtime_error("parameterized Stage1 Auto B2 rows require tune format 25");
             remap_condition(row);
@@ -1412,6 +1479,7 @@ struct Profile {
         }
         Stage1RowIndex stage1_index;
         for (auto& row : out.pm1_stage1) {
+            locate(out.pm1_stage1,row);
             const auto type=optional_uint(row,"pm1_type",1);
             if ((type==71 || type==74) && (!row.count("fft") || !row.count("prpll_build_kernel")))
                 continue;
@@ -1419,10 +1487,12 @@ struct Profile {
             normalized.update_pm1(std::move(row));
         }
         for (auto& row : out.edwards_prpll) {
+            locate(out.edwards_prpll,row);
             remap_condition(row);
             normalized.update_edwards_prpll(std::move(row));
         }
         for(auto& s:out.stage1_ntt) {
+            locate(out.stage1_ntt,s);
             remap_condition(s);
             if(uint(out.metadata,"format")<17 && s.count("sample_target_ms") && !s.count("batch_scope"))
                 s["explicit_batch"]="1";
@@ -1432,9 +1502,13 @@ struct Profile {
         stage1_rows.erase(std::remove_if(stage1_rows.begin(),stage1_rows.end(),
             [](const Fields& row){return row.empty();}),stage1_rows.end());
         normalized.stage1_compacted=stage1_rows.size()!=out.stage1_ntt.size();
-        for(auto s:out.parallel){remap_condition(s);normalized.update_parallel(std::move(s),false);}
+        for(const auto &record:out.parallel) {
+            locate(out.parallel,record);
+            auto s=record;remap_condition(s);normalized.update_parallel(std::move(s),false);
+        }
         normalized.revision=out.revision;return normalized;
     }
+public:
     std::string serialize(bool stage1_winners=false,bool include_comments=true)const {
         if(conditions.empty() && metadata.empty() && !cpu_stage2_tables.empty())
             return include_comments ? comments.restore(cpu_stage2_tables) : cpu_stage2_tables;

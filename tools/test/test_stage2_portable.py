@@ -65,6 +65,31 @@ matrix = [
     opencl = ('[ntt.opencl]\nformat = 1\nmatrix = [\n'
               '    ["device_key", "reference_bits", "iter_per_s"],\n'
               '    ["a1", 521, 12.5],\n]\n')
+    # A cleared matrix still has its column names. Leave other sections intact.
+    prefix = '[profile]\nformat = 26\nunit = "full_stage2"\n[condition.0]\nuuid_hex = "fixture"\n'
+    header = 'matrix = [\n    ' + json.dumps(columns) + ',\n'
+    empty = '[ntt]\n' + header + '# measurements cleared\n]\n'
+    length_profile.write_text(prefix + empty + opencl, encoding='utf-8-sig')
+    assert tomllib.loads(run('--roundtrip', length_profile))['ntt'] == tomllib.loads(opencl)['ntt']
+    length_profile.write_text(compact + '\n[width.512]\nmatrix = [\n["mean_seconds"],\n]\n', encoding='utf-8')
+    assert tomllib.loads(run('--roundtrip', length_profile)) == profile
+    for body, line, reason in (
+        ('[pm1.stage1]\n', 6, 'missing matrix'),
+        ('matrix = [\n]\n', 8, 'missing column header'),
+        ('matrix = [\n[],\n]\n', 8, 'invalid tune matrix header'),
+        ('matrix = [\n[""],\n]\n', 8, 'invalid tune field name'),
+        (header + ']\nmatrix = [\n', 10, 'duplicate tune matrix'),
+        (header, 7, 'missing closing'),
+        (header + '[stage2_parallel]\n', 7, 'missing closing'),
+        ('matrix = [\n["length", "length"],\n]\n', 8, 'duplicate tune column: length'),
+        ('matrix = [\n["length", "batch"],\n[1024],\n]\n', 9, 'expected 2, got 1'),
+        ('matrix = [\n["length"],\n[1024],\n]\n', 9, 'missing ECM tune field: ntt_type'),
+        (header + '[1],\n]\n', 9, f'expected {len(columns)}, got 1'),
+    ):
+        length_profile.write_text(prefix + '[ntt]\n' + body, encoding='utf-8-sig')
+        result = subprocess.run([exe, '--roundtrip', length_profile], capture_output=True, text=True)
+        assert result.returncode and f'{length_profile.name}:{line} [ntt]' in result.stderr, result.stderr
+        assert reason in result.stderr, result.stderr
     length_profile.write_text(compact + '\n' + opencl, encoding='utf-8')
     mixed = tomllib.loads(run('--roundtrip', length_profile))
     assert mixed['ntt']['opencl'] == tomllib.loads(opencl)['ntt']['opencl']
@@ -249,13 +274,27 @@ matrix = [
     assert len(summaries(tomllib.loads(many_compact)))==20
     assert set(tomllib.loads(many_compact)['width']['512'])=={'matrix'}
     assert summaries(tomllib.loads(run('--roundtrip',many_packed)))==summaries(tomllib.loads(many_compact))
+    # Older files can leave per-table constants alongside the cleared header.
+    cleared = out/'cleared.toml'
+    cleared.write_text(base.replace('    [2, 0.1],', ''), encoding='utf-8')
+    assert 'width' not in tomllib.loads(run('--roundtrip', cleared))
+    cleared.write_text(base + empty, encoding='utf-8')
+    restored = run('--roundtrip', cleared)
+    assert '# measurements cleared' in restored
+    assert tomllib.loads(restored) == tomllib.loads(run('--roundtrip', original))
+    # Validation runs after parsing and must still identify the original row.
+    invalid = base.replace('p = 2880', 'p = 2881') + empty
+    cleared.write_text(invalid, encoding='utf-8')
+    result = subprocess.run([exe, '--roundtrip', cleared], capture_output=True, text=True)
+    row_number = invalid[:invalid.index('[2, 0.1]')].count('\n') + 1
+    assert result.returncode and f'cleared.toml:{row_number} [width.512]' in result.stderr, result.stderr
     table_bad=[
         base.replace('[2, 0.1]', '[2]'),
         base.replace('"stddev_seconds"', '"mean_seconds"'),
         base.replace('[width.512]', '[width.513]'),
         base.replace('    [2, 0.1],', '    [2, 0.1],\n    [2, 0.1],'),
         base.replace('    [2, 0.1],', '    [2, [0.1]],'),
-        base.replace('    [2, 0.1],',''),
+        base.rsplit(']', 1)[0],  # truncated after a complete data row
     ]
     for i,text in enumerate(table_bad):
         damaged=out/f'bad_table_{i}.toml';damaged.write_text(text,encoding='utf-8')

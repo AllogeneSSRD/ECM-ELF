@@ -77,10 +77,10 @@ Device device_info(int index, unsigned memory_mib) {
 pt::Profile load(const std::filesystem::path& path, const ecm_io::TuneFileWriter* writer = nullptr) {
     if (path.empty()) return {};
     const auto bytes = writer ? writer->read() : ecm_io::read_tune_file(path);
-    if (bytes) return pt::Profile::parse(*bytes);
+    if (bytes) return pt::Profile::parse(*bytes,false,path);
     const auto legacy = path.parent_path() / "stage2_ecm_tune.toml";
     if (path.filename() == "tune.toml")
-        if (const auto prior = ecm_io::read_tune_file(legacy)) return pt::Profile::parse(*prior);
+        if (const auto prior = ecm_io::read_tune_file(legacy)) return pt::Profile::parse(*prior,false,legacy);
     return {};
 }
 
