@@ -1491,6 +1491,8 @@ public:
             const size_t dictionary_budget = size_t(request_.options.execution.naf_memory_mb) * ecm_edwards_memory::mb;
             auto plan = describe(device_, p_, batch, options, window_, dictionary_budget);
             if (options.fused_radix5_forward && !(plan.dataflow & Radix5ForwardOuter)) return {};
+            const auto carry = ecm_stage1::NttUse::BlockCarry;
+            if (options.uses[carry] == 2 && plan.uses[carry] != 2) return skip("inverse_carry_unavailable");
             const auto mixed = ecm_stage1::NttUse::MixedThree;
             if (options.uses[mixed] != ecm_stage1::NttUses::automatic &&
                 options.uses[mixed] != plan.uses[mixed]) return skip("mixed_add_unavailable");
@@ -1727,6 +1729,12 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
             options.uses[spec.use] = choice;
             if (spec.use == NttUse::CrtDualStream)
                 options.uses[NttUse::CrtDualStreamAsync] = choice ? 0 : NttUses::automatic;
+            if (spec.use == NttUse::BlockCarry && choice == 2) {
+                // A single CTA owns the inverse tile and its carry scratch.
+                if (baseline.plan.passes != 1 || !(baseline.plan.dataflow & InverseWarpInput)) continue;
+                for (auto use : {NttUse::SharedInverse,NttUse::InverseThreads,NttUse::ReuseCarryScratch})
+                    options.uses[use] = NttUses::automatic;
+            }
             // Scratch belongs to block carry and is only available while it is on.
             if (spec.use == NttUse::BlockCarry && choice == 0)
                 options.uses[NttUse::ReuseCarryScratch] = NttUses::automatic;
@@ -1824,7 +1832,7 @@ struct WindowSearch {
             return f.options.weighted();
         });
         if (select_uses) {
-            search << "/uses-v6";
+            search << "/uses-v7";
             if (grid.find_percent) search << "/find=" << grid.find_percent;
         }
         if (grid.batch_explicit) scope << ":explicit";

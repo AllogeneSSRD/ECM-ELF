@@ -501,7 +501,17 @@ __global__ void cubic_inverse_spectra(U* data,unsigned width,int tile,const U* t
     ntt_tile_pass<true,WarpTail>(dest,values,count,tile,twiddles);
 }
 
-enum class InverseInput { Products, CombinedSpectrum, Edwards2XY };
+__device__ __forceinline__ ulonglong2 double_pair(const ProductInputs& products, unsigned op,
+                                                  size_t offset, unsigned bias_index) {
+    switch (op) {
+        case 0: return stage1_ntt_edwards_double_pair<0>(products,offset,bias_index);
+        case 1: return stage1_ntt_edwards_double_pair<1>(products,offset,bias_index);
+        case 2: return stage1_ntt_edwards_double_pair<2>(products,offset,bias_index);
+        default: return stage1_ntt_edwards_double_pair<3>(products,offset,bias_index);
+    }
+}
+
+enum class InverseInput { Products, CombinedSpectrum, Edwards2XY, Mixed };
 
 // Form all four Edwards spectra together to reuse X^2 and Y^2. Each warp
 // unpacks a 64-word inverse tile in place, then the CTA finishes the planes.
@@ -580,12 +590,7 @@ void inverse_product_tile(U* out,
             if constexpr (Input == InverseInput::Edwards2XY) {
                 const auto offset = start + pair;
                 const auto bias_index = tile_start + pair;
-                switch (op) {
-                    case 0: values = stage1_ntt_edwards_double_pair<0>(products, offset, bias_index); break;
-                    case 1: values = stage1_ntt_edwards_double_pair<1>(products, offset, bias_index); break;
-                    case 2: values = stage1_ntt_edwards_double_pair<2>(products, offset, bias_index); break;
-                    default: values = stage1_ntt_edwards_double_pair<3>(products, offset, bias_index); break;
-                }
+                values = double_pair(products,op,offset,bias_index);
             } else if constexpr (Input == InverseInput::CombinedSpectrum) {
                 values = *reinterpret_cast<const ulonglong2*>(left + pair);
             } else {
@@ -716,20 +721,10 @@ size_t weighted_block_carry_bytes(unsigned words) {
     return sizeof(U) * (Length + words);
 }
 
-template<unsigned Length, bool CubicLayout, bool ReuseScratch>
-__global__ __launch_bounds__(threads, 3)
-void weighted_block_reduce(uint32_t* state, WeightedLimbSource source, Shape s, Indices out) {
-    extern __shared__ U scratch[];
+template<unsigned Length, bool ReuseScratch>
+__device__ __forceinline__ void finish_weighted_block(uint32_t* output, WeightedLimbSource source, Shape s, U* scratch) {
     auto* coefficients = scratch;
     auto* sums = scratch + Length;
-    const unsigned curve = blockIdx.x, op = blockIdx.y;
-    const auto* input = source.coefficients + (size_t(op) * s.curves + curve) * Length;
-    for (unsigned j = threadIdx.x; j < Length; j += threads) {
-        constexpr unsigned width = Length / 3;
-        const unsigned index=CubicLayout?(j%3)*width+j%width:j;
-        coefficients[j] = gl_mul(input[index], source.inverse_weights[j]);
-    }
-    __syncthreads();
     const auto gather = [&](unsigned i) {
         return gather_carry_limb<Length>(source, s, i,
             [coefficients](unsigned j) { return coefficients[j]; });
@@ -758,7 +753,80 @@ void weighted_block_reduce(uint32_t* state, WeightedLimbSource source, Shape s, 
     __syncthreads();
     const unsigned tail_bits = s.p - 32 * (s.words - 1);
     const auto raw = [=](unsigned i, uint32_t mask) { return weighted_limb(sums,s.words,tail_bits,i,mask); };
-    combine_limbs<true>(state + limb(s,out.x[op],curve,0),s,raw,saved_raw);
+    combine_limbs<true>(output,s,raw,saved_raw);
+}
+
+template<unsigned Length, bool CubicLayout, bool ReuseScratch>
+__global__ __launch_bounds__(threads, 3)
+void weighted_block_reduce(uint32_t* state, WeightedLimbSource source, Shape s, Indices out) {
+    extern __shared__ U scratch[];
+    auto* coefficients = scratch;
+    const unsigned curve = blockIdx.x, op = blockIdx.y;
+    const auto* input = source.coefficients + (size_t(op) * s.curves + curve) * Length;
+    for (unsigned j = threadIdx.x; j < Length; j += threads) {
+        constexpr unsigned width = Length / 3;
+        const unsigned index=CubicLayout?(j%3)*width+j%width:j;
+        coefficients[j] = gl_mul(input[index], source.inverse_weights[j]);
+    }
+    __syncthreads();
+    finish_weighted_block<Length,ReuseScratch>(state + limb(s,out.x[op],curve,0),source,s,scratch);
+}
+
+// Compute an output pair per lane, run the inverse in place, then
+// deweight and normalize before releasing the shared coefficient tile.
+template<unsigned Length, InverseInput Input>
+__global__ __launch_bounds__(threads,3)
+void edwards_inverse_carry(uint32_t* state, Shape s, Indices out, WeightedLimbSource source,
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
+        const __grid_constant__ ProductInputs products,
+#else
+        const ProductInputs products,
+#endif
+        const U* twiddles, bool negative) {
+    constexpr unsigned bits = Length == 512 ? 9 : Length == 1024 ? 10 : 11;
+    extern __shared__ U scratch[];
+    const unsigned curve = blockIdx.x, op = blockIdx.y, lane = threadIdx.x & 31;
+    const size_t start = size_t(curve)*Length;
+    for (unsigned i = (threadIdx.x >> 5)*64 + lane; i < Length; i += 2*threads) {
+        const unsigned j = i + lane;
+        const size_t at = start + j;
+        ulonglong2 values;
+        if constexpr (Input == InverseInput::Edwards2XY) {
+            values = double_pair(products,op,at,j);
+        } else if constexpr (Input == InverseInput::Mixed) {
+            const auto load = [&](const U* src) { return *reinterpret_cast<const ulonglong2*>(src+at); };
+            // E = Xy +/- Yx, H = Yy -/+ Xx. Use the bias only for the difference.
+            if (op == 2) {
+                const auto T = load(products.left[2]), dxy = load(products.right[2]);
+                values = make_ulonglong2(gl_mul(T.x,dxy.x),gl_mul(T.y,dxy.y));
+            } else {
+                const auto X = load(products.left[op]), Y = load(products.left[1-op]);
+                const auto x = load(products.right[0]), y = load(products.right[1]);
+                const auto K = *reinterpret_cast<const ulonglong2*>(products.modulus+j);
+                const auto mix = [&](U a,U b,U c,U d,U k) {
+                    const auto second = gl_mul(b,c);
+                    return gl_add_dev(gl_mul(a,d),negative != (op == 1) ? gl_sub_dev(k,second) : second);
+                };
+                values = make_ulonglong2(mix(X.x,Y.x,x.x,y.x,K.x),mix(X.y,Y.y,x.y,y.y,K.y));
+            }
+        } else {
+            values = stage1_ntt_product_pair<false,false>(products,products.left[op]+at,products.right[op]+at,
+                at,j,false,1);
+        }
+        tile_warp6_pair<true>(values.x,values.y,twiddles);
+        scratch[i] = values.x;
+        scratch[i+32] = values.y;
+    }
+    __syncthreads();
+    for (unsigned stage = 6; stage+1 < bits; stage += 2) {
+        tile_radix4_block_inv(scratch,Length,stage,twiddles);
+        __syncthreads();
+    }
+    if constexpr (bits & 1) tile_radix2_stage<true>(scratch,Length,bits-1,twiddles);
+    for (unsigned i=threadIdx.x; i<Length; i+=threads)
+        scratch[i] = gl_mul(scratch[i],source.inverse_weights[i]);
+    __syncthreads();
+    finish_weighted_block<Length,(Length != 512)>(state+limb(s,out.x[op],curve,0),source,s,scratch);
 }
 
 template<unsigned Length, bool CubicLayout>
@@ -971,8 +1039,6 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     CK(cudaFree(nullptr)); // Establish the CUDA context before measuring the worker's delta.
     TransformWorkspace local_workspace;
     auto& workspace = control && control->workspace ? *control->workspace : local_workspace;
-    const size_t workspace_words = size_t(9)*curves*s.length;
-    if (workspace.size != workspace_words) workspace.reset();
     size_t free_before = 0, total = 0;
     CK(cudaMemGetInfo(&free_before, &total));
     free_before += workspace.size*sizeof(U);
@@ -1077,7 +1143,17 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool borrow = gpu_dictionary && naf->device_affine_output && naf->device_table &&
                         naf->device_table_words >= 4ull * entries * stride;
     const size_t dictionary_workspace = gpu_dictionary && !overlay && !borrow ? table_layout.scratch() * curves : 0;
-    result.owned_bytes = (naf || pm1 ? 9 : 11) * sizeof(U) * curves * s.length + dictionary_bytes +
+    // With one complete inverse tile per CTA the four inverse planes
+    // never leave shared memory. Five forward planes still serve GPU setup.
+    using ecm_stage1::NttUse;
+    const bool inverse_carry = naf && !export_affine && options.weighted() && inverse_warp_input &&
+        ctx.nms == 0 && (requested & BlockWeightedCarry) && !(requested & SegmentedCarry) &&
+        (requested & Edwards2XYInverseInput) && s.words <= s.length &&
+        ecm_stage1::ntt_use_value_supported(NttUse::BlockCarry,s.length,2) &&
+        options.uses.value_or(NttUse::BlockCarry,2) == 2;
+    const size_t workspace_words = size_t(inverse_carry ? 5 : 9)*curves*s.length;
+    if (workspace.size != workspace_words) workspace.reset();
+    result.owned_bytes = workspace_words * sizeof(U) + (naf || pm1 ? 0 : 2 * sizeof(U) * curves * s.length) + dictionary_bytes +
         state_slots * stride * sizeof(uint32_t) +
         (std::max(size_t(1), scalar_words.size()) + 1) * sizeof(uint32_t) +
         (fuse_planned_base_words(ctx) + fuse_planned_table_words(ctx)) * sizeof(U);
@@ -1130,15 +1206,14 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool frequency_double = tier_terms >= 4 && inverse_warp_input && (requested & Edwards2XYFrequency) &&
         unsigned_bound && *unsigned_bound <= (GL_P - 1) / 4 &&
         modulus_bytes <= result.budget_bytes - result.owned_bytes;
-    using ecm_stage1::NttUse;
     using ecm_stage1::NttUses;
     const bool frequency_input = !cubic && frequency_double && (requested & Edwards2XYInverseInput);
-    const bool can_share_frequency = frequency_input && ctx.nms == 0 && !mixed &&
+    const bool can_share_frequency = !inverse_carry && frequency_input && ctx.nms == 0 && !mixed &&
                                      (s.length == 512 || s.length == 1024);
     const bool shared_frequency = can_share_frequency &&
         options.uses.value_or(NttUse::SharedInverse,s.length == 512 && curves >= 216);
     const bool direct_frequency = frequency_input &&
-        ((control && control->experimental_dataflow.has_value()) ||
+        (inverse_carry || (control && control->experimental_dataflow.has_value()) ||
          (!mixed && ctx.nms == 0 && s.length >= 128 && s.length <= 512) || shared_frequency);
     NttUses actual_uses;
     if (can_mix) actual_uses[NttUse::MixedThree] = three;
@@ -1158,7 +1233,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool short_inverse = ctx.warp_tail && (requested & ShortInverseTile) &&
                                !mixed && !cubic && ctx.nms == 0 && ctx.t <= 5 && short_shape;
     const unsigned inverse_rows = curves >= 64 ? 2 : 1;
-    const bool can_choose_inverse_threads = naf && options.weighted() && inverse_warp_input && ctx.nms == 0 &&
+    const bool can_choose_inverse_threads = !inverse_carry && naf && options.weighted() && inverse_warp_input && ctx.nms == 0 &&
         (s.length == 1024 || s.length == 2048 || s.length == 4096 || ecm_stage1::ntt_cubic_inverse_width_choice(s.length));
     const int requested_inverse_threads = options.uses[NttUse::InverseThreads];
     const unsigned default_inverse_threads = cubic ? (ctx.t >= 10 ? 256 : 128)
@@ -1168,7 +1243,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         ? unsigned(requested_inverse_threads) : default_inverse_threads;
     if (can_choose_inverse_threads) actual_uses[NttUse::InverseThreads] = int(inverse_limit);
     // Each lane loads two coefficients. Small tiles need only those warps.
-    const unsigned inverse_threads = cubic ? inverse_limit : short_inverse ? inverse_rows * (s.length / 2) : inverse_warp_input
+    const unsigned inverse_threads = inverse_carry ? threads : cubic ? inverse_limit : short_inverse ? inverse_rows * (s.length / 2) : inverse_warp_input
         ? std::min(inverse_limit, 1u << (ctx.t - 1)) : FUSE_TILE_THREADS;
     if (inverse_warp_input) result.dataflow |= InverseWarpInput;
     if (short_inverse) result.dataflow |= ShortInverseTile;
@@ -1204,11 +1279,11 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         s.words <= s.length;
     const bool block_reduce = can_choose_block_reduce ? options.uses.value_or(NttUse::BlockCarry,1) != 0
                                                      : cubic && !cubic_wide;
-    const bool can_reuse_scratch = block_reduce && ecm_stage1::ntt_carry_scratch_available(s.length);
+    const bool can_reuse_scratch = !inverse_carry && block_reduce && ecm_stage1::ntt_carry_scratch_available(s.length);
     const bool reuse_default = s.length != 768 && s.length != 1536;
     const bool reuse_carry_scratch = can_reuse_scratch && (s.length == 4096 ||
         (naf ? options.uses.value_or(NttUse::ReuseCarryScratch,reuse_default) != 0 : s.length == 3072));
-    if (can_choose_block_reduce) actual_uses[NttUse::BlockCarry] = block_reduce;
+    if (can_choose_block_reduce) actual_uses[NttUse::BlockCarry] = inverse_carry ? 2 : int(block_reduce);
     if (naf && can_reuse_scratch) actual_uses[NttUse::ReuseCarryScratch] = reuse_carry_scratch;
     if (block_reduce) result.dataflow |= BlockWeightedCarry;
     const bool cached = (requested & CachedCarry) && options.weighted() && !segmented &&
@@ -1299,6 +1374,10 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                   ctx.nms ? FUSE_OUTER_THREADS : 0u,
                   unsigned(ctx.passes_fwd) + unsigned(mixed),
                   warp_tile || short_inverse, profile.source, options.weighted(), {}, {}, result.dataflow};
+        if (inverse_carry)
+            plan.inverse_tile_smem_bytes = unsigned(s.length == 512 ? weighted_block_carry_bytes<512,false>(s.words) :
+                s.length == 1024 ? weighted_block_carry_bytes<1024,true>(s.words) :
+                                   weighted_block_carry_bytes<2048,true>(s.words));
         plan.uses = actual_uses;
         plan.max_exp = ecm_stage1::ntt_max_exp(s.length,options.weighted(),unsigned_bound.has_value(),pm1 != nullptr);
         if (naf && unsigned_bound && !export_affine)
@@ -1390,7 +1469,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             : warp_tile ? (const void*)inverse_product_tile<true,add_bb,loose_e>
                         : (const void*)inverse_product_tile<false,add_bb,loose_e>);
     };
-    if (!short_inverse && !cubic) {
+    if (!short_inverse && !cubic && !inverse_carry) {
         configure_tile(std::false_type{},std::false_type{});
         if (loose && fma) configure_tile(std::true_type{},std::true_type{});
         else if (loose) configure_tile(std::false_type{},std::true_type{});
@@ -1398,11 +1477,11 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     }
     const auto combined_inverse = select_warp_inverse(std::false_type{},std::false_type{},
         std::integral_constant<InverseInput,InverseInput::CombinedSpectrum>{});
-    if (three && !cubic) configure_inverse((const void*)combined_inverse);
+    if (three && !cubic && !inverse_carry) configure_inverse((const void*)combined_inverse);
     const auto frequency_inverse = direct_frequency
         ? select_warp_inverse(std::false_type{},std::false_type{},std::integral_constant<InverseInput,InverseInput::Edwards2XY>{})
         : combined_inverse;
-    if (frequency_double && !cubic) configure_inverse((const void*)frequency_inverse);
+    if (frequency_double && !cubic && !inverse_carry) configure_inverse((const void*)frequency_inverse);
     const auto shared_inverse_kernel = s.length == 1024 ? shared_edwards_inverse_tile<1024>
                                                         : shared_edwards_inverse_tile<512>;
     if (shared_frequency)
@@ -1414,7 +1493,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     Buffer<unsigned> start(1);
     Buffer<uint32_t> scalar(std::max(size_t(1), scalar_words.size()));
     U* freq = workspace.acquire(workspace_words);
-    U* inverse = freq + size_t(5)*curves*s.length;
+    U* inverse = inverse_carry ? nullptr : freq + size_t(5)*curves*s.length;
     Buffer<U> fixed(size_t(fixed_planes)*curves*s.length);
     Buffer<U> modulus(loose || frequency_double || three ? s.length : 0);
     const size_t mixed_table_words = mixed && !pfa ? size_t(4) * width : 0;
@@ -1683,6 +1762,26 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                 inverse_product_tile<false,add_bb,loose_e><<<tiles,FUSE_TILE_THREADS,tile_smem,q>>>(
                     inverse,products,s.length,ctx.t,ctx.tblI,product_scale);
         };
+        if (inverse_carry) {
+            if (combine_add) {
+                products.modulus = modulus.data;
+                for (unsigned i=0; i<3; ++i) products.right[i] = spectrum(5+i);
+            }
+            const WeightedLimbSource source{nullptr,inverse_weights.data,digit_table.data,limb_table.data,weights.wraps};
+            const auto launch = [&](auto size) {
+                constexpr unsigned length = decltype(size)::value;
+                const auto kernel = combine_add ? edwards_inverse_carry<length,InverseInput::Mixed> :
+                    combine_double ? edwards_inverse_carry<length,InverseInput::Edwards2XY> :
+                                     edwards_inverse_carry<length,InverseInput::Products>;
+                kernel<<<dim3(curves,outputs),threads,weighted_block_carry_bytes<length,(length != 512)>(s.words),q>>>(
+                    state.data,s,out,source,products,ctx.tblI,kind == ProductKind::MixedSubtract);
+            };
+            if (s.length == 512) launch(std::integral_constant<unsigned,512>{});
+            else if (s.length == 1024) launch(std::integral_constant<unsigned,1024>{});
+            else launch(std::integral_constant<unsigned,2048>{});
+            CK(cudaGetLastError());
+            return;
+        }
         if (combine_add) {
             const auto* entry = fixed.data + size_t(fixed_offset)*plane;
             const bool negative = kind == ProductKind::MixedSubtract;

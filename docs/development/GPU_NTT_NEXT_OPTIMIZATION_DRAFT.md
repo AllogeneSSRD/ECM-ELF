@@ -2,6 +2,18 @@
 
 以 CUDA Stage1 GPU NTT 的长批次吞吐为主指标，同时记录单曲线延迟。第一轮用 0.63.11 作基线，主测原生 Edwards 2XY NAF。Montgomery PARAM0 x-only 用来区分通用 NTT 收益和 Edwards 公式收益。先在同一 Goldilocks 计划下减少数据移动和等待，再探索能降一档变换长度的算术后端。第一轮数据见[剖析与候选筛选](#第一轮-gpu1-剖析与候选筛选)。
 
+## 下一步优先验证 type20 三频谱加点
+
+Goldilocks 单 tile 已打通频域读入、逆变换和块内进位。固定长度下小批量收益较大，type20 在部分大批量上仍更快。[实测](../performance/STAGE1_MERSENNE_NTT.md#逆变换与进位融合) · [实现边界](../architecture/NTT.md#逆变换与进位融合)
+
+type20 已在逆向 CTA 内完成去权、CRT 和进位。更值得先处理非零 NAF 列。当前用四份字典频谱，先构造带符号的和，再做四路变换与乘积，最后还要合并加点因子。
+
+1. **先验证二次幂单 tile。** 从 M19937、1024 点、w6、8～128 条开始。按 type20 两个模数的乘积重新证明两倍界和偏置范围，分别检查正负数字。先保留四频谱回退。不能直接引用 Goldilocks 的 `max_exp`。
+2. **再减少加点中转。** 试验直接读取 $x,y,dxy$，在逆变换入口形成 $E,H,C$。检查 NTT 输入顺序、模零偏置、重建和 $Z±C$ 的进位。单独计量字典显存与加点成本。建表和主循环分开核对。
+3. **用调优后的 type20 作基线。** 同一设备和批量复测单流、双流、异步双流，保留当前可用的四路融合与双路共享。先验证 save、奇数批量和断点恢复，再比较每列吞吐及固定显存下的整批时间。三平面、type21 和新长度另测。
+
+代码入口为 [type20 主循环](../../src/cuda/stage1/ntt/crt_edwards.cu)、[逆变换与 CRT](../../src/cuda/stage1/ntt/crt32.cuh) 和 [容量计算](../../include/ecm/stage1/edwards_crt_sizes.h)。
+
 ## 0.90.4 字典与混合加点
 
 已经把建表临时区复用、加点公式和调优分开。预算按实际布局计算。三频谱独立于倍点，现有 `uses` 可以表达该选择。保留矩阵列结构，更新搜索标识。对照见[性能数据](../performance/STAGE1_MERSENNE_NTT.md#三频谱字典与工作区复用)、[复用条件](../architecture/NTT.md#字典与建表工作区复用)和[调优流程](../performance/tune_NTt_uses.md#三频谱混合加点)。

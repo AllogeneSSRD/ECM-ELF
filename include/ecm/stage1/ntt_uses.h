@@ -19,8 +19,8 @@ struct NttUseSpec {
 
 inline constexpr NttUseSpec ntt_use_specs[] = {
     {NttUse::MixedThree, "EDWARDS_MIXED_3", {0,1,-1}},
+    {NttUse::BlockCarry, "BLOCK_WEIGHTED_CARRY", {0,1,2}},
     {NttUse::SharedInverse, "EDWARDS_2XY_SHARED_INVERSE", {0,1,-1}},
-    {NttUse::BlockCarry, "BLOCK_WEIGHTED_CARRY", {0,1,-1}},
     {NttUse::InverseThreads, "INVERSE_TILE_THREADS", {128,256,512}},
     {NttUse::ReuseCarryScratch, "CARRY_SCRATCH_REUSE", {0,1,-1}},
     {NttUse::CrtDoubleShared, "CRT_DOUBLE_SHARED", {0,1,-1}},
@@ -39,6 +39,8 @@ inline constexpr bool ntt_carry_scratch_available(unsigned length) {
 }
 
 inline constexpr bool ntt_use_value_supported(NttUse use, unsigned length, int choice) {
+    if (use == NttUse::BlockCarry && choice == 2)
+        return length == 512 || length == 1024 || length == 2048;
     if (use == NttUse::InverseThreads)
         return choice == 256 || choice == (ntt_cubic_inverse_width_choice(length) ? 128 : 512);
     if (use == NttUse::ReuseCarryScratch && length == 4096) return choice == 1;

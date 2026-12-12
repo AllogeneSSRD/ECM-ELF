@@ -21,9 +21,11 @@ def check_use_scan(log, ref, length):
         r'stage1_ntt_use_best: [^\n]* iter_per_s=([\d.]+) uses="([^"]*)"', log, re.S)
     carry, scratch = "BLOCK_WEIGHTED_CARRY", "CARRY_SCRATCH_REUSE"
     inverse, shared = "INVERSE_TILE_THREADS", "EDWARDS_2XY_SHARED_INVERSE"
-    expected_axes = ([shared] if length in (512, 1024) else []) + [carry]
-    expected_axes.insert(0, "EDWARDS_MIXED_3")
-    if length in (768, 1024, 1536, 2048, 4096):
+    expected_axes = ["EDWARDS_MIXED_3", carry]
+    combined = settings(winner)[carry] == "2"
+    if length in (512, 1024) and not combined:
+        expected_axes.append(shared)
+    if length in (768, 1024, 1536, 2048, 4096) and not combined:
         expected_axes.append(inverse)
     if length != 512 and settings(winner)[carry] == "1":
         expected_axes.append(scratch)
@@ -44,14 +46,27 @@ def check_use_scan(log, ref, length):
         choices = (128, 256) if length in (768, 1536) else (256, 512)
         if key != inverse:
             choices = (1,) if key == scratch and length == 4096 else (0, 1)
+        if key == carry and length in (512, 1024, 2048):
+            choices = (0, 1, 2)
         assert set(candidates) == {f"{key}={value}" for value in choices}, table
         current = candidates[f"{key}={baseline[key]}"]
         assert current[0] == float(rate) and current[2] == "reused" and current[4] == "0.00", table
         for option, (throughput, ms, _, recipe, delta) in candidates.items():
             value = option.split("=")[1]
             expected = dict(baseline, **{key: value})
-            if key == carry and value == "0":
-                expected.pop(scratch, None)
+            if key == carry:
+                if value == "2":
+                    for field in (scratch, inverse, shared):
+                        expected.pop(field, None)
+                elif baseline[carry] == "2":
+                    if length in (512, 1024):
+                        expected[shared] = "0"
+                    if length != 512:
+                        expected[inverse] = "512"
+                        if value == "1":
+                            expected[scratch] = "1"
+                elif value == "0":
+                    expected.pop(scratch, None)
             assert throughput > 0 and ms > 0 and recipe == expected, table
             assert abs(float(delta) - 100 * (throughput / float(baseline_rate) - 1)) <= 0.006, table
         best = candidates[best_option]
@@ -207,12 +222,28 @@ tune_runtime_enabled = false
         write_profile(legacy,profile,[col for col in columns if col!="uses"],row)
         original, actual, _ = direct(work,"legacy",legacy,length,tile,p)
         assert original == points and actual != override, (length,actual)
-        assert actual["BLOCK_WEIGHTED_CARRY"] == "1", (length,actual)
-        untuned, defaults, _ = direct(work,"untuned",None,length,tile,p,curves=1)
-        assert len(untuned) == 1 and defaults["BLOCK_WEIGHTED_CARRY"] == "1", (length,defaults)
+        combined = length in (512, 1024, 2048)
+        expected_carry = "2" if combined else "1"
+        assert actual["BLOCK_WEIGHTED_CARRY"] == expected_carry, (length,actual)
+        untuned, defaults, plan = direct(work,"untuned",None,length,tile,p,curves=1)
+        assert len(untuned) == 1 and defaults["BLOCK_WEIGHTED_CARRY"] == expected_carry, (length,defaults)
+        if combined:
+            assert defaults == {"BLOCK_WEIGHTED_CARRY": "2", "EDWARDS_MIXED_3": "1"}, defaults
+            assert "inverse_tile_threads=256 " in plan, plan
+            # Hold the dictionary recipe constant while varying only reduction.
+            for mode in (1, 2):
+                probe = work / f"carry{mode}.toml"
+                write_profile(probe, profile, columns, {**row, "uses":
+                    f"EDWARDS_MIXED_3=1, BLOCK_WEIGHTED_CARRY={mode}"})
+                result, recipe, _ = direct(work,f"carry{mode}",probe,length,tile,p)
+                assert result == points and recipe["BLOCK_WEIGHTED_CARRY"] == str(mode), recipe
+            def owned(mode):
+                log = (work / f"carry{mode}/run.log").read_text(encoding="utf-8")
+                return int(re.search(r"stage1_ntt_memory: owned_bytes=(\d+)", log)[1])
+            assert owned(1) - owned(2) == 4 * length * batch * 8, length
         if length in (768,1536):
             assert defaults["INVERSE_TILE_THREADS"] == "128" and defaults["CARRY_SCRATCH_REUSE"] == "0", defaults
-        if length in (2048,4096):
+        if length == 4096:
             assert defaults["INVERSE_TILE_THREADS"] == "512" and defaults["CARRY_SCRATCH_REUSE"] == "1", defaults
         if length == 512:
             outside_points, outside, plan = direct(work,"outside_bound",mixed,length,tile,13781)
@@ -228,7 +259,7 @@ tune_runtime_enabled = false
         assert "stage1_ntt_recheck:" in hot and "stage1_ntt_use_scan:" not in hot, hot
         if length == 512:
             previous_search = work / "previous-search.toml"
-            previous_search.write_text(database.read_text(encoding="utf-8").replace("/uses-v6","/uses-v5"),
+            previous_search.write_text(database.read_text(encoding="utf-8").replace("/uses-v7","/uses-v6"),
                                        encoding="utf-8")
             migrated = run(work,"migrated",previous_search,length,tile,tune)
             check_use_scan(migrated,ref,length)

@@ -813,7 +813,8 @@ def main():
                 if length in (512, 1024, 2048, 4096):
                     [flow] = re.findall(r"stage1_ntt_plan:.*\bdataflow=(\d+)", log)
                     assert bool(int(flow) & BLOCK_WEIGHTED_CARRY) == bool(kind), log
-                    assert bool(int(flow) & EDWARDS_2XY_SHARED_INVERSE) == (p == 11213 and bool(kind)), log
+                    assert not (int(flow) & EDWARDS_2XY_SHARED_INVERSE), log
+                    assert ("BLOCK_WEIGHTED_CARRY=2" in log) == (length <= 2048 and bool(kind)), log
                 if kind and p > 65:
                     assert "stage1_ntt_edwards_naf: window=" in log
                     assert any(record["ntt_bits"] == str(p) and record["ntt_type"] == mode
@@ -872,10 +873,14 @@ def main():
 
         points_by_mode = {}
         p, b1, sigma, curves = 8191, 32, 26, 30
-        for length, graph_bits, expects_direct in ((1024, 16, False), (512, 16, True), (512, 0, True)):
-            work, cmd = fixture(f"edwards_inverse_input_{length}_{graph_bits}", model="ed",
+        # A full tile goes straight from the three input spectra through
+        # the inverse and carry. Splitting 1024 into two tiles must fall back.
+        for length, graph_bits, tile in ((1024, 16, 9), (1024, 16, 10), (2048, 16, 11),
+                                         (512, 16, 9), (512, 0, 9)):
+            expects_direct = 1 << tile == length
+            work, cmd = fixture(f"edwards_inverse_input_{length}_{graph_bits}_{tile}", model="ed",
                                 extra='edwards_naf_window_bits = 8\nntt_convolution = "weighted"\n'
-                                      f'ntt_length = {length}\nntt_window_bits = {graph_bits}\n')
+                                      f'ntt_length = {length}\nntt_window_bits = {graph_bits}\nntt_tile = {tile}\n')
             call, data = direct(work, cmd, p, b1, sigma, curves)
             log = run(work, call, text=data)
             [execution] = ntt_executions(log)
@@ -885,9 +890,10 @@ def main():
             assert bool(int(dataflow) & EDWARDS_2XY_INVERSE_INPUT) == expects_direct, log
             points = saved_points(work / "out.save", p, b1, True)
             assert set(points) == set(range(sigma, sigma + curves))
-            points_by_mode[length, graph_bits] = points
-        graph_points = points_by_mode[512, 16]
-        assert graph_points == points_by_mode[512, 0] == points_by_mode[1024, 16]
+            assert ("BLOCK_WEIGHTED_CARRY=2" in log) == expects_direct, log
+            points_by_mode[length, graph_bits, tile] = points
+        graph_points = points_by_mode[512, 16, 9]
+        assert all(value == graph_points for value in points_by_mode.values())
         n = (1 << p) - 1
         _, x, z = edwards_stage1(n, sigma, b1)
         assert graph_points[sigma] == x * pow(z, -1, n) % n

@@ -239,7 +239,7 @@ P−1 调优沿用 ECM 的终端配色。蓝色的 `pm1_stage1_graph` 给出本�
 4. 若主循环 Best 使用 radix-5，`stage1_ntt_pfa_scan` 固定其 batch、tile、outer 和 Graph，比较 twiddle、pfa-direct、pfa-coalesced。符合前向融合条件时同时试测 `pfa-coalesced+outer`。若最短 digit 至少为 12 位，再对胜出路径比较五点逆变换与去权汇集的融合。已测的基线可直接参加比较。对已有完整记录的长度，使用 `force` 重新扫描。
 5. 对胜出布局比较直接提交、8 步和 32 步 Graph，复用 16 步基线。8 步胜出时再测 4 步，32 步胜出时再测 64 步。日志 `stage1_ntt_graph_scan` 标出该批量。显式 Graph 或固定 profile 直接使用指定步数。
 6. 指定 `find=N` 时，按本次精测条件复测单曲线、原 Best 批量和最大可用批量，缓存命中时也实测。同一批量只测一次，`Max` 发布最大批量的复测值。以请求范围内最快的复测结果计算门槛，并以最小的已达标端点为上界二分。中点可复用匹配的精测记录。遇到更高吞吐即更新峰值与门槛。吞吐随批量呈单调趋势时可定位最小达标批量，局部波动时可能跳过孤立的达标批量。显式范围从 2 或更大值开始时，单曲线只作参照。日志 `phase=find_anchors` 标记端点复测，`stage1_ntt_find` 标记搜索开始。
-7. 批量选定后，仅对加权 Edwards 的 `Single`、`Best` 和 `find` 命中档逐项扫描 `uses`。未指定 `find` 时使用默认 95% 档。多个角色共用一个批量时只扫描一次。固定批量、形状和 Graph，每轮只改一个参数。调优表保存获选配方和实测吞吐，发布沿用此前选定的批量。各 use 的格式、默认值与长度见 [Edwards Stage1 NTT uses](../performance/tune_NTt_uses.md)。
+7. 批量选定后，仅对加权 Edwards 的 `Single`、`Best` 和 `find` 命中档逐项扫描 `uses`。未指定 `find` 时使用默认 95% 档。多个角色共用一个批量时只扫描一次。固定批量、形状和 Graph，每轮只改一个参数。CUDA Goldilocks 的 512、1024、2048 点加权单 tile 计划可对比[逆变换与进位融合](../performance/tune_NTt_uses.md#block_weighted_carry)。旧表已指定归约方式时，重新调优可引入新候选。调优表保存获选配方和实测吞吐，发布沿用此前选定的批量。各 use 的格式、默认值与长度见 [Edwards Stage1 NTT uses](../performance/tune_NTt_uses.md)。
 
 默认搜索结束后，每个 GPU、NAF 窗口和同一组 NTT 候选为本轮最多标记四种并行数。日志中的 `Single` 是单曲线，`Max` 是当前预算下实际通过测量的最大批量，`Best` 是精测吞吐最高的批量，`95%` 是精测中达到该峰值 95% 的最小批量。多个角色落在同一批量时合并。`find=N` 命中的批量也会保留供生产选型使用。其他预算下已发布的批量仍可作为候选。
 
