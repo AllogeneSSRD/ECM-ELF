@@ -441,13 +441,13 @@ static int ed_mul_chunked(ed_point &r, const mpz_t k, const ed_point &P, const m
                            const edwards_checkpoint_t *resume,
                            edwards_progress_fn progress, void *pctx,
                            edwards_checkpoint_t *cur, mpz_ptr factor = nullptr,
-                           const EdwardsNafPlan *naf = nullptr, int window = 0) {
+                           const EdwardsNafPlan *naf = nullptr, int window = 0, bool replay = false) {
     const int w = window ? window : g_edwards_naf_w;
     if (w < 2 || w > std::numeric_limits<int>::digits - 1 || (naf && naf->window() != w))
         return -1;
     mont_ctx_t mc;
-    if (mont_init(&mc, N) != 0) {
-        // N 超固定尺寸上限 (不该发生, <10000 bit); 回退 mpz double-and-add, 无 checkpoint.
+    if (replay || mont_init(&mc, N) != 0) {
+        // Wide scalar or an unusable affine dictionary: replay without inversions.
         ed_point acc, base;
         ed_init(acc); ed_init(base);
         mpz_set_ui(acc.x, 0); mpz_set_ui(acc.y, 1); mpz_set_ui(acc.z, 1); mpz_set_ui(acc.t, 0);
@@ -691,7 +691,8 @@ int edwards_stage1_curve_progress(mpz_t factor, mpz_t Qx, mpz_t Qz,
                                   const edwards_checkpoint_t *resume,
                                   edwards_progress_fn progress, void *ctx,
                                   const EdwardsNafPlan *naf, int window,
-                                  const ecm_edwards::CurveSeed* seed) {
+                                  const ecm_edwards::CurveSeed* seed, EdwardsNafEngine* engine) {
+    if (engine && (!seed || !naf || !factor)) return -1;
     mpz_t d, g;
     mpz_inits(d, g, NULL);
     ed_point P, R;
@@ -717,8 +718,13 @@ int edwards_stage1_curve_progress(mpz_t factor, mpz_t Qx, mpz_t Qz,
 
     edwards_checkpoint_t cur;
     edwards_checkpoint_init(&cur);
-    const int completed = ed_mul_chunked(R, s, P, d, N, chunk_bits, resume, progress, ctx,
-                                         &cur, factor, naf, window);
+    using Result = EdwardsNafEngine::Result;
+    const auto status = engine ? engine->multiply(R.x, R.y, R.z, factor, N, *seed, *naf, chunk_bits,
+                                                 resume, cur, progress, ctx) : Result::Replay;
+    const int completed = status == Result::Replay
+        ? ed_mul_chunked(R, s, P, d, N, chunk_bits, resume, progress, ctx, &cur, factor, naf, window,
+                         engine != nullptr)
+        : static_cast<int>(status);
     edwards_checkpoint_clear(&cur);
 
     if (completed!=1) {

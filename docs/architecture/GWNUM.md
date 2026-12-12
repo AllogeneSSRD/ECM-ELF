@@ -1,8 +1,19 @@
 # GWNUM FFT 实现
 
-ECM-ELF 的 Windows x64 CPU 插件链接 Prime95 31.6 build 1 的 `gwnum64.lib`。Montgomery CPU Stage1 通过 GWNUM 做模算术，CPU Stage2 的 `gwpoly` 使用 GWNUM 处理整数系数，并通过 `polymult64.lib` 处理多项式。两处均将单个 GWNUM handle 配置为一线程，并关闭 GWNUM 的 benchmark 选型。本文的 kernel 指这一库中的 CPU 汇编例程。 [构建入口](../../tools/build/gwnum/CMakeLists.txt#L9) · [Stage1 插件](../../src/cpu/gwnum/gwnum_plugin.cpp#L130) · [Stage2 初始化](../../src/cpu/stage2/gwpoly.cpp#L87) · [上游 31.6 build 1](https://www.mersenne.org/download/software/v31/31.06/)
+ECM-ELF 的 Windows x64 CPU 插件链接 Prime95 31.6 build 1 的 `gwnum64.lib`。Montgomery 和 Edwards 的 CPU Stage1 可通过 GWNUM 做模算术，CPU Stage2 的 `gwpoly` 使用 GWNUM 处理整数系数，并通过 `polymult64.lib` 处理多项式。两处均将单个 GWNUM handle 配置为一线程，并关闭 GWNUM 的 benchmark 选型。本文的 kernel 指这一库中的 CPU 汇编例程。 [构建入口](../../tools/build/gwnum/CMakeLists.txt#L9) · [Stage1 插件](../../src/cpu/gwnum/gwnum_plugin.cpp#L130) · [Stage2 初始化](../../src/cpu/stage2/gwpoly.cpp#L87) · [上游 31.6 build 1](https://www.mersenne.org/download/software/v31/31.06/)
 
 同一个插件还可提供 Edwards 初始化 ABI，通过独立入口协商版本。Edwards 准备线程各自复用一个单线程 GWNUM 计划执行辅助点乘和宽位映射模乘。Windows worker 优先使用此接口，旧插件仍可按原接口执行 Montgomery 或 Stage2。 [Edwards 初始化接口](../../include/ecm/stage1/gwnum_abi.h) · [曲线构造](STAGE1.md#cuda-edwards-ntt-主机曲线初始化)
+
+## CPU Stage1 算术与结果边界
+
+Windows x64 的两个 CPU 入口均按批次建立 [GwnumTarget](../../src/cpu/gwnum/gwnum_curve.cpp)。设实际任务模数为 $N$，算术模数为 $M$。完整梅森数直接使用 $M=N$。对有已知因子的任务，[公共校验](../../include/ecm/stage1/mersenne_target.h) 要求原始表达式是 $1\cdot2^p-1$，且 $1<N<M_p$、$N\mid M_p$。CPU 还限制 $p\le\lfloor1.5\,\mathrm{bitlen}(N)\rfloor$，避免小余因子分配过大的 FFT。这个上限是保守的资源限制，最优交叉点待测。其他奇数直接用 $N$ 申请通用计划。只给余因子整数时不会推测原指数。GPU 保留各自的长度限制和 `ntt_allow_known_factors` 策略。
+
+宿主在 $N$ 上判定曲线、求逆和 GCD。因为 $N\mid M$，射影公式中加、减、乘的结果在回读时模 $N$ 即可。恢复时重新零扩展这些普通余数。CPU 和 GPU 共享曲线构造、[宿主仿射字典](../../src/common/stage1/ntt/dictionary.h) 与 [任务发布](../../src/common/stage1/task.cpp)，各自保留标量编码和检查点格式。主循环的 GWNUM 错误标志、非有限误差、最大舍入误差超过 0.40 或转换失败都使计算失败。
+
+- **Montgomery PARAM0** 沿用 Suyama 构造和原 ladder ABI。每位差分加点与倍点共用 $X\pm Z$。令 $A=(X+Z)^2$、$B=(X-Z)^2$、$E=A-B$。计算 $AB$ 时保留两侧频谱，若乘法和乘加余量允许，在频域计算 $E$，供 $E(B+A_{24}E)$ 复用。普通循环计划对应每位 20 次变换。余量不足时先归一化差值，再复用 $B,E$ 的频谱，对应 21 次。通用计划的内部变换次数另计。
+- **Edwards NAF** 通过独立的 `ecm_gwnum_naf_get_api` 入口检测。每个 worker 在本批复用辅助和主循环计划，逐曲线重置起点及字典。辅助计划在梅森指数至少 10000 时也可加速字典乘法，失败的乘法交给 GMP。字典按目标 $N$ 做批量逆，失败则查找真因子，整模退化且无法分离因子时用 GMP 二进制点乘重算。DLL 预变换 $(x_q,y_q,dx_qy_q)$，按块接收有符号数字。普通倍点用 $E=2XY$ 复用 $X,Y$ 频谱，标准循环计划对应 14 次变换。非零列补算 $T$，负数字通过调整交叉乘积和差的符号实现。融合平方和、差乘及双乘积和差分别受 GWNUM 余量约束。末点沿用 CPU 的 $(Z+Y:Z-Y)$ 映射和结果分类。
+
+[点运算实现](../../src/cpu/gwnum/gwnum_plugin.cpp) · [NAF 编码与内存](NAF.md) · [队列回归](../../tools/test/test_cpu_gwnum_stage1.py)
 
 ## FFT 类型和选型
 

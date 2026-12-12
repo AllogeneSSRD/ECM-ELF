@@ -219,7 +219,7 @@ cpu_implementation = "auto"
 
 Type `string` · Range `[auto|simd|scalar|gwnum|slice list|empty]` · Worker override `[worker.N] cpu_implementation` · Level `core`.
 
-Stage1 arithmetic policy when the target is CPU. A single mode forces its usual behavior; auto or an empty value selects by CPU capability and batch size. Above 10240 modulus bits, auto requires AVX512-IFMA. A list such as simd[:6144], scalar[:4096], gwnum[4096:], auto[] tries each candidate in order on the actual modulus after removing known factors. Overlapping slices are allowed. The first available backend whose slice contains the width is selected. Slices include the start and exclude the stop. A missing start means 1, a missing stop means unbounded, and [] is equivalent to [:]. Whitespace is ignored. Use auto[] for an explicit automatic fallback. simd requires AVX512-IFMA. scalar uses GMP and supports widths above 10240 bits only for Edwards. gwnum requires Montgomery PARAM0 and a local gwnum.dll beside the Windows x64 worker. GPU workers can inherit this TOML policy and leave it inactive.
+Stage1 arithmetic policy when the target is CPU. A single mode forces its usual behavior; auto or an empty value selects by CPU capability and batch size. Above 10240 modulus bits, auto requires AVX512-IFMA. A list such as simd[:6144], scalar[:4096], gwnum[4096:], auto[] tries each candidate in order on the actual modulus after removing known factors. Overlapping slices are allowed. The first available backend whose slice contains the width is selected. Slices include the start and exclude the stop. A missing start means 1, a missing stop means unbounded, and [] is equivalent to [:]. Whitespace is ignored. Use auto[] for an explicit automatic fallback. simd requires AVX512-IFMA. scalar uses GMP and supports widths above 10240 bits only for Edwards. gwnum supports Montgomery PARAM0 and Edwards with a compatible local gwnum.dll beside the Windows x64 worker. GPU workers can inherit this TOML policy and leave it inactive.
 
 <a id="cpu_mont_chain"></a>
 
@@ -335,7 +335,7 @@ edwards_naf_window_bits = 0
 
 Type `int` · Range `[0|2..12]; CPU: [0|3..12]` · Worker override `[worker.N] edwards_naf_window_bits` · Level `advanced`.
 
-Requested Edwards NAF window. 0 starts at 12 for CPU and 6 for CUDA CGBN and OpenCL. CUDA NTT selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6 as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
+Requested Edwards NAF window. 0 starts at 6 for CPU GWNUM, CUDA CGBN and OpenCL, and 12 for other CPU backends. CUDA NTT selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6 as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
 
 <a id="exp_cache"></a>
 

@@ -1,4 +1,6 @@
 #include "gwnum_curve.h"
+#include "ecm/stage1/mersenne_target.h"
+#include "common/stage1/ntt/dictionary.h"
 #include "../../common/stage1/edwards/initialize.h"
 
 #include "ecm/integer.h"
@@ -26,6 +28,7 @@ struct Plugin {
     HMODULE module = nullptr;
     const ecm_gwnum_api* api = nullptr;
     const ecm_gwnum_edwards_api* edwards = nullptr;
+    const ecm_gwnum_naf_api* naf = nullptr;
     std::string error;
 
     Plugin() {
@@ -64,6 +67,12 @@ struct Plugin {
         if (init && init->struct_size >= sizeof(ecm_gwnum_edwards_api) &&
             init->create && init->auxiliary_point && init->destroy && init->multiply)
             edwards = init;
+        const auto get_naf = reinterpret_cast<ecm_gwnum_naf_get_api_fn>(
+            GetProcAddress(module, ECM_GWNUM_NAF_GET_API_SYMBOL));
+        const auto* loop = get_naf ? get_naf(ECM_GWNUM_NAF_ABI_VERSION) : nullptr;
+        if (loop && loop->struct_size >= sizeof(ecm_gwnum_naf_api) && loop->create && loop->reset &&
+            loop->advance && loop->read && loop->destroy)
+            naf = loop;
     }
 
     ~Plugin() {
@@ -140,6 +149,11 @@ bool GwnumInitialization::multiply(mpz_ptr out, mpz_srcptr left, mpz_srcptr righ
     if (!plan || coordinates.size() <= (3u << 15) ||
         std::min(mpz_sizeinbase(left, 2), mpz_sizeinbase(right, 2)) < (1u << 18))
         return false;
+    return multiply_residues(out, left, right);
+}
+
+bool GwnumInitialization::multiply_residues(mpz_ptr out, mpz_srcptr left, mpz_srcptr right) {
+    if (!plan) return false;
     const size_t words = coordinates.size() / 3;
     auto* first = coordinates.data();
     auto* second = left == right ? first : first + words;
@@ -165,6 +179,26 @@ bool GwnumInitialization::multiply(mpz_ptr out, mpz_srcptr left, mpz_srcptr righ
 } // namespace ecm_edwards
 
 #ifndef ECM_GWNUM_EDWARDS_ONLY
+GwnumTarget::GwnumTarget(mpz_srcptr n, const ecm_stage1::Stage1Identity& identity, bool enabled) {
+    if (!enabled) return;
+    const auto bits = mpz_sizeinbase(n, 2);
+    static constexpr size_t max_bits = (INT32_MAX / 32) * 32u;
+    if (bits > max_bits || mpz_cmp_ui(n, 3) < 0 || mpz_even_p(n)) return;
+    // Bound padding for heavily factored inputs. Keep the general plan for a
+    // small residual target even if the original exponent is very large.
+    exponent = ecm_stage1::mersenne_arithmetic_bits(n, identity, true, [bits](size_t p) {
+        return p <= max_bits && p <= bits + bits / 2;
+    });
+    modulus.resize(((exponent ? exponent : bits) - 1) / 32 + 1);
+    if (exponent) {
+        std::fill(modulus.begin(), modulus.end(), UINT32_MAX);
+        modulus.back() >>= (32 - exponent % 32) % 32;
+    } else {
+        mpz_export(modulus.data(), nullptr, -1, sizeof(uint32_t), 0, 0, n);
+    }
+    ecm_ts_fprintf(stdout, "GWNUM Stage1: target_bits=%zu mersenne=%u\n", bits, exponent);
+}
+
 const char* mont_stage1_gwnum_load_error() {
 #ifdef _WIN64
     const auto& plugin = gwnum_plugin();
@@ -174,10 +208,107 @@ const char* mont_stage1_gwnum_load_error() {
 #endif
 }
 
+const char* edwards_stage1_gwnum_load_error() {
+    if (const auto* error = mont_stage1_gwnum_load_error()) return error;
+#ifdef _WIN64
+    if (gwnum_plugin().naf) return nullptr;
+#endif
+    return "GWNUM Edwards Stage1 requires a gwnum.dll with the Edwards NAF API";
+}
+
+EdwardsNafEngine::Result GwnumEdwards::multiply(
+    mpz_ptr x, mpz_ptr y, mpz_ptr z, mpz_ptr factor, mpz_srcptr n,
+    const ecm_edwards::CurveSeed& seed, const EdwardsNafPlan& naf,
+    uint32_t chunk, const edwards_checkpoint_t* resume,
+    edwards_checkpoint_t& current, edwards_progress_fn progress, void* ctx) {
+#ifdef _WIN64
+    using namespace ecm_edwards;
+    api = gwnum_plugin().naf;
+    const auto words = static_cast<uint32_t>(target.modulus.size());
+    if (!api || mpz_sizeinbase(n, 2) > 32ull * words || naf.window() < 3 || naf.window() > 12)
+        return Result::Error;
+    const unsigned count = 1u << (naf.window() - 2);
+    char message[256]{};
+    const auto fail = [&] {
+        ecm_ts_fprintf(stderr, "ERROR: GWNUM Edwards Stage1: %s\n", *message ? message : "DLL operation failed");
+        return Result::Error;
+    };
+    size_t done = resume ? resume->bitnum : 0;
+    if (done >= naf.size()) return Result::Error;
+    Words xyz(3ull * words);
+    if (done) {
+        Integer reduced;
+        if (!mpz_invert(reduced.v, resume->Rz, n)) {
+            mpz_gcd(factor, resume->Rz, n);
+            return mpz_cmp(factor, n) < 0 ? Result::Factor : Result::Error;
+        }
+        auto* dest = xyz.data();
+        for (auto value : {resume->Rx, resume->Ry, resume->Rz}) {
+            mpz_mod(reduced.v, value, n);
+            mpz_export(dest, nullptr, -1, sizeof(uint32_t), 0, 0, reduced.v);
+            dest += words;
+        }
+    } else {
+        xyz[words] = xyz[2 * words] = 1;
+    }
+    {
+        // Share the CUDA/OpenCL host path, including its batch inverse and
+        // individual GCD replay. No inverse is ever computed in the carrier.
+        Words table(4ull * words * count);
+        ntt::DictionaryProduct::Accelerate product;
+        if (target.exponent >= 10000) {
+            product = [this](mpz_ptr out, mpz_srcptr a, mpz_srcptr b) {
+                return auxiliary.multiply_residues(out, a, b);
+            };
+        }
+        const auto status = ntt::affine_dictionary(table, 1, 0, words, naf.window(),
+                                                    seed.x.v, seed.y.v, seed.d.v, n, factor, nullptr, product);
+        if (status == Setup::Factor) return Result::Factor;
+        if (status != Setup::Ready) return Result::Replay;
+        if (!plan) {
+            entries = count;
+            plan = api->create(target.modulus.data(), words, target.exponent, entries, message, sizeof(message));
+        }
+        if (!plan || count != entries || api->reset(plan, xyz.data(), table.data(), message, sizeof(message)))
+            return fail();
+    }
+    const auto project = [&](mpz_ptr rx, mpz_ptr ry, mpz_ptr rz) {
+        auto* source = xyz.data();
+        for (auto dest : {rx, ry, rz}) {
+            mpz_import(dest, words, -1, sizeof(uint32_t), 0, 0, source);
+            mpz_mod(dest, dest, n);
+            source += words;
+        }
+    };
+    std::array<int16_t, 4096> digits;
+    while (done < naf.size()) {
+        const auto length = std::min({naf.size() - done, digits.size(), chunk ? size_t(chunk) : digits.size()});
+        for (size_t i = 0; i < length; ++i)
+            digits[i] = static_cast<int16_t>(naf[naf.size() - 1 - done - i]);
+        if (api->advance(plan, digits.data(), length, message, sizeof(message))) return fail();
+        done += length;
+        const bool last = done == naf.size();
+        if (!last && (!chunk || !progress)) continue;
+        if (api->read(plan, xyz.data(), message, sizeof(message))) return fail();
+        if (last) {
+            project(x, y, z);
+        } else {
+            project(current.Rx, current.Ry, current.Rz);
+            current.bitnum = uint32_t(done);
+            if (!progress(ctx, &current)) return Result::Stopped;
+        }
+    }
+    return Result::Complete;
+#else
+    return Result::Error;
+#endif
+}
+
 int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_t N,
                                    uint64_t sigma, const uint8_t* bits, size_t nbits,
                                    size_t start_bit, mont_ladder_state_t* st,
-                                   mont_progress_fn cb, void* cb_ctx, size_t chunk_bits) {
+                                   mont_progress_fn cb, void* cb_ctx, size_t chunk_bits,
+                                   const GwnumTarget& target) {
 #ifdef _WIN64
     const auto* api = gwnum_plugin().api;
     if (!api || !bits || !nbits || start_bit > nbits || ((start_bit || (cb && chunk_bits)) && !st) ||
@@ -206,11 +337,10 @@ int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_
         mpz_mul(xdiff.v, X0.v, inv.v);
         mpz_mod(xdiff.v, xdiff.v, N);
 
-        const auto modulus_bits = mpz_sizeinbase(N, 2);
-        if (modulus_bits > UINT32_MAX) return MONT_LADDER_ERROR;
-        const auto count = static_cast<uint32_t>((modulus_bits - 1) / 32 + 1);
-        const auto p = mpz_scan0(N, 0) == modulus_bits ? static_cast<uint32_t>(modulus_bits) : 0u;
-        const auto modulus = export_words(N, count);
+        const auto& modulus = target.modulus;
+        const auto count = static_cast<uint32_t>(modulus.size());
+        if (mpz_sizeinbase(N, 2) > 32ull * count) return MONT_LADDER_ERROR;
+        const auto p = target.exponent;
         const auto a24_words = export_words(a24.v, count);
         const auto xdiff_words = export_words(xdiff.v, count);
         Words x1, z1;

@@ -9,6 +9,7 @@
 #include "ecm/platform/logging.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "ecm_edwards_cpu.h"
+#include "../../gwnum/gwnum_curve.h"
 #include "simd_edwards.h"
 #include "../../../common/stage1/edwards/memory.h"
 #include "../../../common/stage1/edwards/initialize.h"
@@ -235,7 +236,7 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
                                  mpz_srcptr s, const ExecutionOptions& opt, double B1, double B2,
                                  uint32_t idx, uint64_t sigma, uint32_t curves, mpz_t factor_out,
                                  const std::string& ckpt_path, CurveOutcome& outcome,
-                                 const EdwardsNafPlan* naf, int window) {
+                                 const EdwardsNafPlan* naf, int window, GwnumEdwards* engine = nullptr) {
     mpz_t Qx, Qz;
     mpz_inits(Qx, Qz, NULL);
 
@@ -248,6 +249,7 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
     {
         ecm_edwards::CurveSeed seed;
         auto preparation = ecm_edwards::background_preparation(opt.execution.curve_prefetch, [&] {
+            if (engine) return engine->prepare(seed, N, sigma);
             ecm_edwards::GwnumInitialization gwnum(N, ecm_edwards::mersenne_exponent(N));
             seed.prepare(N, sigma, gwnum);
         });
@@ -291,12 +293,14 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
             mpz_clears(rdx, rdy, rex, rey, rez, NULL);
         }
 
-        const uint32_t chunk_bits =
-            static_cast<uint32_t>(std::clamp<size_t>(mpz_sizeinbase(s, 2) / 512, 64, 4096));
+        // FFT blocks amortize the binary conversions at progress boundaries.
+        const size_t minimum_chunk = engine && mpz_sizeinbase(N, 2) <= 65536 ? 1024 : 64;
+        const uint32_t chunk_bits = static_cast<uint32_t>(
+            std::clamp<size_t>(mpz_sizeinbase(s, 2) / 512, minimum_chunk, 4096));
         preparation.get();
         rc = edwards_stage1_curve_progress(factor_out, Qx, Qz, N, sigma, s, chunk_bits,
                                            resume.bitnum > 0 ? &resume : nullptr,
-                                           edwards_checkpoint_progress_bar, &ck, naf, window, &seed);
+                                           edwards_checkpoint_progress_bar, &ck, naf, window, &seed, engine);
         edwards_checkpoint_clear(&resume);
 
         if (rc == 2) {
@@ -343,6 +347,7 @@ struct EdwardsWorkerCtx {
     /* SIMD 批量 (8 曲线/批) 相关 */
     bool use_simd = false;
     bool wide_ifma = false;
+    const GwnumTarget* gw_target = nullptr;
     std::atomic<uint32_t>* done_ctr = nullptr;
 };
 
@@ -744,6 +749,8 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
 }
 
 static void edwards_worker(EdwardsWorkerCtx* ctx) {
+    std::optional<GwnumEdwards> engine;
+    if (ctx->gw_target) engine.emplace(*ctx->gw_target, ctx->N);
     auto& checkpoint = *ctx->checkpoint;
     const bool use_simd = ctx->use_simd;
     for (;;) {
@@ -793,7 +800,7 @@ static void edwards_worker(EdwardsWorkerCtx* ctx) {
             const int rc = edwards_run_one_curve(checkpoint, ctx->N, ctx->s, *ctx->opt, ctx->B1,
                                                  ctx->B2, i, sigma, ctx->curves, ctx->factors[i],
                                                  ctx->ckpt_paths[i], ctx->outcomes[i], ctx->naf,
-                                                 ctx->window);
+                                                 ctx->window, engine ? &*engine : nullptr);
             if (rc == 1) {
                 ctx->array_found[i] = ECM_FACTOR_FOUND_STEP1;
                 if (!validate_stage1_factor(ctx->N, ctx->factors[i])) {
@@ -845,12 +852,15 @@ static std::optional<uint64_t> edwards_cpu_budget() {
     return std::nullopt;
 }
 
-static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, int window) {
+static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool gwnum, int window) {
     using ecm_edwards_memory::mib;
     const uint64_t entries = uint64_t{1} << (window - 2);
     // Include thread/allocator slack, field buffers, table slots and simultaneous
     // GMP inversion buffers. A narrow SIMD batch can fall back to GMP.
     const uint64_t limb_bytes = (uint64_t(bits) + 63) / 64 * 8;
+    // Include concurrent GMP dictionary construction and a retained FFT plan
+    // with three spectra per entry, allowing for general-modulus dual plans.
+    if (gwnum) return 2 * mib + (256 + 48 * entries) * (limb_bytes + 256);
     const uint64_t gmp = wide ? 128 * limb_bytes
         : entries * (7 * (ecm_cpu::gmp_fixed_width_bits / 8) + 3 * (sizeof(mpz_t) + 2 * limb_bytes));
     const uint64_t lane_bytes = ((uint64_t(bits) + 51) / 52) * 8 * sizeof(uint64_t);
@@ -868,14 +878,14 @@ struct EdwardsCpuPlan {
 
 static std::optional<EdwardsCpuPlan> choose_edwards_cpu_plan(
     uint64_t budget, uint64_t shared_bytes, size_t modulus_bits, size_t scalar_bits,
-    bool simd, bool wide, uint32_t workers, int window, int minimum_window,
+    bool simd, bool wide, bool gwnum, uint32_t workers, int window, int minimum_window,
     const EdwardsNafPlan* cached, unsigned limit_mb) {
     if (shared_bytes > budget)
         return std::nullopt;
-    const bool needs_naf = simd || !wide;
+    const bool needs_naf = simd || gwnum || !wide;
     const bool prefer_packed = needs_naf && edwards_naf_bytes(scalar_bits) > 64 * ecm_edwards_memory::mib;
     for (int w = window; w >= minimum_window; --w) {
-        const auto per_worker = edwards_cpu_worker_bytes(modulus_bits, simd, wide, w);
+        const auto per_worker = edwards_cpu_worker_bytes(modulus_bits, simd, wide, gwnum, w);
         const bool hit = cached && w == window;
         // Free memory already excludes a live cached plan. The configured cap
         // still includes that plan when it is used by this batch.
@@ -948,7 +958,20 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     }
     const bool use_simd = *implementation == ecm_stage1::CpuImplementation::IfmaSimd;
 
-    const int requested_window = opt.execution.naf_w ? opt.execution.naf_w : 12;
+    const bool use_gwnum = *implementation == ecm_stage1::CpuImplementation::Gwnum;
+    if (use_gwnum) {
+        if (const auto* error = edwards_stage1_gwnum_load_error()) {
+            ecm_ts_fprintf(stderr, "ERROR: %s\n", error);
+            return result;
+        }
+    }
+    const GwnumTarget target(N, opt.identity, use_gwnum);
+    if (use_gwnum && target.modulus.empty()) {
+        ecm_ts_fprintf(stderr, "ERROR: invalid GWNUM Edwards modulus\n");
+        return result;
+    }
+    const int default_window = use_gwnum ? 6 : 12;
+    const int requested_window = opt.execution.naf_w ? opt.execution.naf_w : default_window;
     if (requested_window < 3 || requested_window > 12) {
         ecm_ts_fprintf(stderr, "ERROR: CPU Edwards NAF window must be 0 or 3..12\n");
         return result;
@@ -958,7 +981,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         return result;
     }
     const uint64_t scalar_key = B1 < 2 ? 1 : uint64_t(std::floor(B1 + 0.0001));
-    const bool needs_naf = use_simd || !wide;
+    const bool needs_naf = use_simd || use_gwnum || !wide;
     auto naf = needs_naf ? edwards_cached_naf(scalar_key, requested_window) : nullptr;
     const auto limit_mb = opt.execution.naf_memory_mb;
     auto budget = edwards_cpu_budget();
@@ -1021,8 +1044,8 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     }
     auto select_plan = [&] {
         budget = edwards_cpu_budget();
-        return choose_edwards_cpu_plan(budget.value_or(0), shared_bytes, modulus_bits, scalar_bits,
-                                       use_simd, wide, requested_workers, initial_window, minimum_window,
+        return choose_edwards_cpu_plan(budget.value_or(0), shared_bytes, target.exponent ? target.exponent : modulus_bits, scalar_bits,
+                                       use_simd, wide, use_gwnum, requested_workers, initial_window, minimum_window,
                                        naf.get(), limit_mb);
     };
     auto plan = select_plan();
@@ -1140,7 +1163,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         std::cout << " [saves -> " << opt.persistence.tmp_dir << "]";
     std::cout << std::endl;
 
-    std::string execution_details = std::string("cpu_impl=") + (use_simd ? "ifma" : "scalar") +
+    std::string execution_details = std::string("cpu_impl=") + (use_simd ? "ifma" : use_gwnum ? "gwnum" : "scalar") +
         " chain=" + (naf ? "naf" : "binary") +
         " modulus_bits=" + std::to_string(modulus_bits) +
         " threads=" + std::to_string(nthreads) +
@@ -1158,7 +1181,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     stage1_progress_set(0, curves);
     bool aborted = false;
     bool failed = false;
-    if (curves == 1 && !use_simd) {
+    if (curves == 1 && !use_simd && !use_gwnum) {
         for (uint32_t i = 0; i < curves; i++) {
             const int rc = edwards_run_one_curve(checkpoint, N, s, opt, B1, B2, i, sigmas[i],
                                                  curves, factors[i], ckpt_paths[i], outcomes[i],
@@ -1194,6 +1217,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         wctx.opt = &opt;
         wctx.checkpoint = &checkpoint;
         wctx.use_simd = use_simd;
+        wctx.gw_target = use_gwnum ? &target : nullptr;
         wctx.wide_ifma = use_simd && wide;
         /* ---- backend startup information ---- */
         g_stage1_done.store(0, std::memory_order_relaxed);
@@ -1205,8 +1229,8 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
                      "simd (AVX512-IFMA: 8 curves per batch, 1 thread/batch, dict w=%d)",
                      window);
             ecm_ts_fprintf(stdout, "CPU implementation : %s\n",
-                           use_simd ? sbuf : wide ? "gmp (scalar mpz, 1 curve/thread)"
-                                                 : "gmp (scalar mpn, 1 curve/thread)");
+                           use_simd ? sbuf : use_gwnum ? "GWNUM 31.6 (Edwards NAF)"
+                           : wide ? "gmp (scalar mpz, 1 curve/thread)" : "gmp (scalar mpn, 1 curve/thread)");
             ecm_ts_fprintf(stdout, "N / s           : %zu bit N, %zu bit s\n", modulus_bits,
                            mpz_sizeinbase(s, 2));
             if (use_simd) {

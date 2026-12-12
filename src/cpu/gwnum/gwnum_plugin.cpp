@@ -127,16 +127,24 @@ class Ladder : public Arithmetic {
     gwnum a{};
     gwnum b{};
     gwnum e{};
+    int input_normalize = GWADD_FORCE_NORMALIZE;
+    bool spectral_difference = false;
 
     void add_sub(Point p, gwnum plus_dst, gwnum minus_dst) {
-        gwaddsub4o(&gw, p.x, p.z, plus_dst, minus_dst, GWADD_FORCE_NORMALIZE);
+        gwaddsub4o(&gw, p.x, p.z, plus_dst, minus_dst, input_normalize);
     }
 
     void finish_double(Point out) {
         // a = (X+Z)^2, b = (X-Z)^2, e = a-b.
-        gwsub3o(&gw, a, b, e, GWADD_FORCE_NORMALIZE);
-        gwmul3(&gw, a, b, out.x, GWMUL_PRESERVE_S2);
-        gwmuladd4(&gw, a24, e, b, a, GWMUL_PRESERVE_S1 | GWMUL_PRESERVE_S2);
+        if (spectral_difference) {
+            gwmul3(&gw, a, b, out.x, GWMUL_FFT_S12);
+            gwsub3o(&gw, a, b, e, GWADD_DELAY_NORMALIZE);
+        } else {
+            gwsub3o(&gw, a, b, e, GWADD_FORCE_NORMALIZE);
+            gwmul3(&gw, a, b, out.x, GWMUL_FFT_S2);
+        }
+        gwmuladd4(&gw, a24, e, b, a, GWMUL_PRESERVE_S1 |
+                  (spectral_difference ? GWMUL_PRESERVE_S2 : GWMUL_FFT_S2));
         gwmul3(&gw, e, a, out.z, 0);
     }
 
@@ -154,7 +162,7 @@ class Ladder : public Arithmetic {
         // xADD and xDBL share the transforms of the doubled point's X±Z.
         gwmul3(&gw, plus, other_minus, a, GWMUL_FFT_S1);
         gwmul3(&gw, minus, other_plus, b, GWMUL_FFT_S1);
-        gwaddsub4o(&gw, a, b, other_plus, other_minus, GWADD_FORCE_NORMALIZE);
+        gwaddsub4o(&gw, a, b, other_plus, other_minus, input_normalize);
         gwsquare2(&gw, other_plus, next.x, 0);
         gwsquare2(&gw, other_minus, e, 0);
         gwmul3(&gw, e, xdiff, next.z, GWMUL_PRESERVE_S2);
@@ -169,6 +177,9 @@ public:
 
     bool setup(const uint32_t* modulus, uint32_t exponent, ErrorBuffer error) {
         if (!setup_arithmetic(modulus, exponent, error)) return false;
+        if (square_safe(&gw, 1) && mul_safe(&gw, 1, 1))
+            input_normalize = GWADD_DELAY_NORMALIZE;
+        spectral_difference = mul_safe(&gw, 1, 0) && muladd_safe(&gw, 0, 1, 0);
         for (gwnum* field : {&a24, &xdiff, &plus, &minus, &other_plus, &other_minus, &a, &b, &e}) {
             *field = gwalloc(&gw);
             if (!*field)
@@ -289,6 +300,172 @@ int read(void* context, uint32_t* x0, uint32_t* z0, uint32_t* x1, uint32_t* z1,
 void destroy(void* context) noexcept {
     delete static_cast<Ladder*>(context);
 }
+
+class EdwardsNaf : public Arithmetic {
+    struct Affine { gwnum x, y, dxy; };
+    std::vector<Affine> table;
+    gwnum x{}, y{}, z{}, t{};
+    gwnum a{}, b{}, c{}, e{}, f{}, g{}, h{};
+    bool fused = false;
+    bool fused_double = false;
+    bool fused_difference = false;
+    int normalize = GWADD_FORCE_NORMALIZE;
+    bool ready = false;
+    std::vector<uint32_t> modulus_words;
+
+    // Both formulas end with (EF, GH, FG). Only a nonzero column needs T.
+    void finish(bool extended) {
+        const int keep = extended ? GWMUL_FFT_S12 : GWMUL_FFT_S2;
+        gwmul3(&gw, e, f, x, keep);
+        gwmul3(&gw, h, g, y, keep);
+        gwmul3(&gw, f, g, z, 0);
+        if (extended) gwmul3(&gw, e, h, t, 0);
+    }
+
+    void twice(bool extended) {
+        gwsquare2(&gw, z, c, GWMUL_MULBYCONST);
+        gwsquare2(&gw, x, a, GWMUL_FFT_S1 | (fused_double ? GWMUL_MULBYCONST : 0));
+        gwmul3(&gw, x, y, e, GWMUL_FFT_S2 | GWMUL_MULBYCONST);
+        if (fused_double) {
+            // G=X^2+Y^2, H=2X^2-G. Keep H and F implicit in the products.
+            gwmulmuladd5(&gw, x, x, y, y, g, 0);
+            gwsubmul4(&gw, a, g, g, y, GWMUL_FFT_S123);
+        } else {
+            gwsquare2(&gw, y, b, 0);
+            gwaddsub4o(&gw, a, b, g, h, GWADD_FORCE_NORMALIZE);
+            if (!fused_difference) {
+                gwsub3o(&gw, g, c, f, normalize);
+                finish(extended);
+                return;
+            }
+            gwmul3(&gw, h, g, y, extended ? GWMUL_FFT_S12 : GWMUL_FFT_S2);
+        }
+        gwsubmul4(&gw, g, c, g, z, GWMUL_FFT_S2);
+        gwsubmul4(&gw, g, c, e, x, extended ? GWMUL_FFT_S3 : 0);
+        if (extended) {
+            if (fused_double) gwsubmul4(&gw, a, g, e, t, 0);
+            else gwmul3(&gw, h, e, t, 0);
+        }
+    }
+
+    void mixed(const Affine& q, bool negative) {
+        // For -Q, negate xq and d*xq*yq by reversing the product signs.
+        // E = X*yq +/- Y*xq, H = Y*yq -/+ X*xq, F,G = Z -/+ T*dxy.
+        gwmul3(&gw, t, q.dxy, c, GWMUL_PRESERVE_S2);
+        gwaddsub4o(&gw, z, c, negative ? f : g, negative ? g : f, normalize);
+        if (fused) {
+            const auto cross = negative ? gwmulmulsub5 : gwmulmuladd5;
+            const auto diagonal = negative ? gwmulmuladd5 : gwmulmulsub5;
+            constexpr int preserve = GWMUL_PRESERVE_S2 | GWMUL_PRESERVE_S4;
+            cross(&gw, x, q.y, y, q.x, e, GWMUL_FFT_S13 | preserve);
+            diagonal(&gw, y, q.y, x, q.x, h, preserve);
+        } else {
+            gwmul3(&gw, x, q.y, a, GWMUL_FFT_S1 | GWMUL_PRESERVE_S2);
+            gwmul3(&gw, y, q.x, b, GWMUL_FFT_S1 | GWMUL_PRESERVE_S2);
+            if (negative) gwsub3o(&gw, a, b, e, normalize);
+            else gwadd3o(&gw, a, b, e, normalize);
+            gwmul3(&gw, y, q.y, a, GWMUL_PRESERVE_S2);
+            gwmul3(&gw, x, q.x, b, GWMUL_PRESERVE_S2);
+            if (negative) gwadd3o(&gw, a, b, h, normalize);
+            else gwsub3o(&gw, a, b, h, normalize);
+        }
+        finish(false);
+    }
+
+public:
+    explicit EdwardsNaf(uint32_t width) : Arithmetic(width) {}
+
+    bool setup(const uint32_t* modulus, uint32_t exponent, uint32_t entries, ErrorBuffer error) {
+        if (!setup_arithmetic(modulus, exponent, error)) return false;
+        modulus_words.assign(modulus, modulus + words);
+        gwsetmulbyconst(&gw, 2);
+        fused = mulmuladd_safe(&gw, 0, 0, 0, 0);
+        fused_difference = exponent && addmul_safe(&gw, 0, 0, 0);
+        fused_double = fused_difference && squaresquareadd_safe(&gw, 0, 0, 0, 0);
+        if (mul_safe(&gw, 1, 1)) normalize = GWADD_DELAY_NORMALIZE;
+        for (auto slot : {&x, &y, &z, &t, &a, &b, &c, &e, &f, &g, &h})
+            if (!(*slot = gwalloc(&gw))) return error.report("GWNUM Edwards scratch allocation failed");
+        table.resize(entries);
+        for (auto& q : table) {
+            q = {gwalloc(&gw), gwalloc(&gw), gwalloc(&gw)};
+            if (!q.x || !q.y || !q.dxy) return error.report("GWNUM Edwards dictionary allocation failed");
+        }
+        return true;
+    }
+
+    bool reset(const uint32_t* xyz, const uint32_t* values, ErrorBuffer error) {
+        ready = false;
+        for (size_t i = 0; i < 3; ++i)
+            if (!is_residue(xyz + i * words, modulus_words.data(), words))
+                return error.report("GWNUM Edwards coordinate outside modulus");
+        put(x, xyz);
+        put(y, xyz + words);
+        put(z, xyz + 2 * words);
+        for (auto& q : table) {
+            for (auto slot : {q.x, q.y, q.dxy}) {
+                if (!is_residue(values, modulus_words.data(), words))
+                    return error.report("GWNUM Edwards dictionary residue outside modulus");
+                put(slot, values);
+                gwfft(&gw, slot, slot);
+                values += words;
+            }
+            values += words; // shared host table's x+y slot
+        }
+        ready = ok(error);
+        return ready;
+    }
+
+    bool advance(const int16_t* digits, size_t count, ErrorBuffer error) {
+        if (!ready) return error.report("GWNUM Edwards point not initialized");
+        for (size_t i = 0; i < count; ++i) {
+            const int digit = digits[i];
+            const auto magnitude = unsigned(std::abs(digit));
+            if (digit && (!(magnitude & 1) || magnitude / 2 >= table.size()))
+                return error.report("Invalid Edwards NAF digit %d", digit);
+            twice(digit != 0);
+            if (digit) mixed(table[magnitude / 2], digit < 0);
+        }
+        return ok(error);
+    }
+
+    bool read(uint32_t* xyz, ErrorBuffer error) {
+        return ready && ok(error) && get(xyz, x, error) && get(xyz + words, y, error) &&
+               get(xyz + 2 * words, z, error) && ok(error);
+    }
+};
+
+void* create_naf(const uint32_t* modulus, uint32_t words, uint32_t exponent, uint32_t entries,
+                 char* message, uint32_t size) noexcept {
+    const ErrorBuffer error{message, size};
+    if (!modulus || !words || words > INT32_MAX / 32 || !modulus[words - 1] ||
+        !(modulus[0] & 1) || (words == 1 && modulus[0] < 3) ||
+        (exponent && !is_mersenne(modulus, words, exponent)) ||
+        entries < 2 || entries > 1024 || (entries & (entries - 1))) {
+        error.report("Invalid GWNUM Edwards modulus or dictionary size");
+        return nullptr;
+    }
+    try {
+        auto plan = std::make_unique<EdwardsNaf>(words);
+        if (plan->setup(modulus, exponent, entries, error)) return plan.release();
+    } catch (...) {
+        error.report("GWNUM Edwards setup failed");
+    }
+    return nullptr;
+}
+
+const ecm_gwnum_naf_api naf_api{
+    sizeof(ecm_gwnum_naf_api), create_naf,
+    [](void* ctx, const uint32_t* xyz, const uint32_t* table, char* msg, uint32_t size) noexcept -> int {
+        return !ctx || !xyz || !table || !static_cast<EdwardsNaf*>(ctx)->reset(xyz, table, {msg, size});
+    },
+    [](void* ctx, const int16_t* digits, size_t count, char* msg, uint32_t size) noexcept -> int {
+        return !ctx || !digits || !static_cast<EdwardsNaf*>(ctx)->advance(digits, count, {msg, size});
+    },
+    [](void* ctx, uint32_t* xyz, char* msg, uint32_t size) noexcept -> int {
+        return !ctx || !xyz || !static_cast<EdwardsNaf*>(ctx)->read(xyz, {msg, size});
+    },
+    [](void* ctx) noexcept { delete static_cast<EdwardsNaf*>(ctx); }
+};
 
 class EdwardsAuxiliary : public Arithmetic {
     gwnum x{}, y{}, z{};
@@ -442,4 +619,8 @@ extern "C" __declspec(dllexport) const ecm_gwnum_api* ecm_gwnum_get_api(uint32_t
 
 extern "C" __declspec(dllexport) const ecm_gwnum_edwards_api* ecm_gwnum_edwards_get_api(uint32_t version) noexcept {
     return version == ECM_GWNUM_EDWARDS_ABI_VERSION ? &edwards_api : nullptr;
+}
+
+extern "C" __declspec(dllexport) const ecm_gwnum_naf_api* ecm_gwnum_naf_get_api(uint32_t version) noexcept {
+    return version == ECM_GWNUM_NAF_ABI_VERSION ? &naf_api : nullptr;
 }

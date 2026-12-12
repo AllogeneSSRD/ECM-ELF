@@ -72,17 +72,17 @@ def main():
             + stage2, encoding="utf-8")
         return folder, cfg
 
-    def stage1(exe, folder, cfg, backend, n, mont=False):
+    def stage1(exe, folder, cfg, backend, n, mont=False, impl="scalar"):
         curve = "m0" if mont else "e"
         save = folder / "input with spaces.save"
         if backend == "cpu":
-            target = ["--target", "cpu", "--impl", "gwnum" if mont else "scalar"]
+            target = ["--target", "cpu", "--impl", "gwnum" if mont else impl]
         else:
             target = ["--target", "gpu", "--gpu-backend", backend, "-d", str(devices[backend])]
         log = run(folder, f"stage1-{backend}-{curve}", [exe, "stage1", "--config", cfg, *target,
                   "--param", curve, "-sigma", "17", "-gpucurves", "1", "-save", save, "20", "20"],
                   stdin=str(n).encode())
-        if mont:
+        if mont or impl == "gwnum":
             assert "impl=gwnum" in log or "backend=cpu-gwnum" in log, log
         elif backend != "cpu":
             internal = json.loads((folder / "internal-stage1.jsonl").read_text().splitlines()[0])
@@ -123,6 +123,10 @@ def main():
     expected = ref.read_bytes()
     assert b"STATUS=POINT" in expected
     stage2(snapshot, folder, cfg, ref, "cpu")
+    folder, cfg = case("cpu edwards gwnum")
+    fft_save = stage1(snapshot, folder, cfg, "cpu", n, impl="gwnum")
+    assert fft_save.read_bytes() == expected
+    stage2(snapshot, folder, cfg, fft_save, "cpu")
     folder, cfg = case("cpu montgomery gwnum")
     stage1(snapshot, folder, cfg, "cpu", (1 << 127) - 1, mont=True)
     if not modules:

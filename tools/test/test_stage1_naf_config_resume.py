@@ -16,7 +16,7 @@ from test_stage1_ntt_task_batches import pausable_process
 def saved_progress(path, backend):
     try:
         _, rows = batch(path)
-        if backend in ('cpu', 'cpu-simd'):
+        if backend.startswith('cpu'):
             for _, payload in rows:
                 if len(payload) >= 120 and not payload.startswith(b'ECM_EDWARDS_DONE_V1'):
                     cursor, dictionary = struct.unpack_from('<II', payload, 112)
@@ -39,7 +39,7 @@ def main():
     parser.add_argument('--stage1', type=Path, required=True)
     parser.add_argument('--previous-stage1', type=Path)
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--backend', choices=('cgbn', 'cpu', 'cpu-simd', 'thread', 'opencl'), required=True)
+    parser.add_argument('--backend', choices=('cgbn', 'cpu', 'cpu-simd', 'cpu-gwnum', 'thread', 'opencl'), required=True)
     parser.add_argument('--change', choices=('window', 'mode', 'from-binary', 'doubling'), default='window')
     parser.add_argument('--device', type=int, default=1)
     args = parser.parse_args()
@@ -60,6 +60,7 @@ def main():
     task = f'ECMSTAGE1=1,2,521,-1,"{save.as_posix()}",0,0,{count}'
     next_task = f'ECMSTAGE1=1,2,521,-1,"{next_save.as_posix()}",0,0,{count}'
     checkpoint = path / '.e_s1_m521_100000.ckpt'
+    impl = {'cpu-simd': 'simd', 'cpu-gwnum': 'gwnum'}.get(args.backend, 'scalar')
     base = (
         'config_version=4\n[shared]\nworktodo_file="worktodo.txt"\nfinished_file="finished.txt"\nlog_file=""\n'
         '[stage1]\nhandoff_mode="off"\ncheckpoint_interval_seconds=0.001\nexponent_cache_dir="off"\n'
@@ -67,7 +68,7 @@ def main():
         + (f'target="gpu"\nstage1_gpu_device={args.device}\n' +
            f'stage1_gpu_backend="{"opencl" if args.backend == "opencl" else "cuda"}"\n' +
            f'gpu_algorithm="{"thread" if args.backend == "thread" else "cgbn"}"\n' if gpu else
-           f'target="cpu"\ncpu_implementation="{"simd" if args.backend == "cpu-simd" else "scalar"}"\n'
+           f'target="cpu"\ncpu_implementation="{impl}"\n'
            'stage1_cpu_threads=1\n')
     )
 

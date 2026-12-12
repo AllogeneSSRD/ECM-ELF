@@ -18,6 +18,7 @@ public:
 
     bool auxiliary_point(uint64_t sigma, MersenneConstruction::Jacobian& point);
     bool multiply(mpz_ptr out, mpz_srcptr left, mpz_srcptr right);
+    bool multiply_residues(mpz_ptr out, mpz_srcptr left, mpz_srcptr right);
 
 private:
     mpz_srcptr modulus;

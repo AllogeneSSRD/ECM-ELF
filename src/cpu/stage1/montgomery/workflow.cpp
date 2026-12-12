@@ -184,7 +184,11 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
             return result;
         }
     }
-    const auto run_ladder = use_gwnum ? mont_stage1_curve_gwnum_bits_ex : mont_stage1_curve_bits_ex;
+    const GwnumTarget target(N, opt.identity, use_gwnum);
+    if (use_gwnum && target.modulus.empty()) {
+        ecm_ts_fprintf(stderr, "ERROR: invalid GWNUM Montgomery modulus\n");
+        return result;
+    }
     const bool use_prac = opt.execution.selection.cpu_montgomery_chain ==
                           ecm_stage1::CpuMontgomeryChain::Prac;
     if (use_prac && (!use_simd || !(B1 >= 2 && B1 <= UINT32_MAX))) {
@@ -699,8 +703,11 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                 /* autosave pause vs SIGINT: see the SIMD branch above */
                 int rc = MONT_LADDER_MISS;
                 for (;;) {
-                    rc = run_ladder(g, Qx, Qz, N, sigmas[c], bits, nbits, start, &st,
-                                    mont_progress_cb_scalar, &pc, ckpt_chunk);
+                    rc = use_gwnum
+                        ? mont_stage1_curve_gwnum_bits_ex(g, Qx, Qz, N, sigmas[c], bits, nbits, start,
+                                                         &st, mont_progress_cb_scalar, &pc, ckpt_chunk, target)
+                        : mont_stage1_curve_bits_ex(g, Qx, Qz, N, sigmas[c], bits, nbits, start,
+                                                   &st, mont_progress_cb_scalar, &pc, ckpt_chunk);
                     if (rc != MONT_LADDER_PAUSED)
                         break;
                     if (use_ckpt) {

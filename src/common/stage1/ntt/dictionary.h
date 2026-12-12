@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <functional>
 #include <string_view>
 #include <stdexcept>
 
@@ -53,18 +54,30 @@ inline void order_four_calibration_dictionary(std::vector<uint32_t>& table, unsi
     }
 }
 
+// Optional worker-local product. All returned residues, the batch inverse,
+// and individual GCDs are in the target ring even if products use a carrier.
+struct DictionaryProduct {
+    using Accelerate = std::function<bool(mpz_ptr, mpz_srcptr, mpz_srcptr)>;
+    mpz_srcptr n;
+    const Accelerate& accelerate;
+
+    void operator()(mpz_ptr r, mpz_srcptr x, mpz_srcptr y) const {
+        if (accelerate && accelerate(r, x, y)) return;
+        mpz_mul(r, x, y);
+        mpz_mod(r, r, n);
+    }
+};
+
 // Entries are packed entry / coordinate / curve / limb. A single inverse
 // normalizes all odd multiples of one curve, including device-built ones.
 template<class Limb>
 inline Setup normalize_dictionary(Limb* table, unsigned curves, unsigned lane, unsigned words,
                                   unsigned entries, Array& points, mpz_srcptr d, mpz_srcptr n,
-                                  mpz_ptr factor, void (*poll)() = nullptr) {
+                                  mpz_ptr factor, void (*poll)() = nullptr,
+                                  const DictionaryProduct::Accelerate& product = {}) {
     Array prefix(entries + 1);
     Integer a, b, c, e, inverse_z, iz;
-    const auto mul = [n](mpz_ptr r, mpz_srcptr x, mpz_srcptr y) {
-        mpz_mul(r, x, y);
-        mpz_mod(r, r, n);
-    };
+    const DictionaryProduct mul{n, product};
     mpz_set_ui(prefix[0], 1);
     for (unsigned i = 0; i < entries; ++i)
         mul(prefix[i + 1], prefix[i], points[4 * i + 2]);
@@ -106,16 +119,14 @@ inline Setup normalize_dictionary(Limb* table, unsigned curves, unsigned lane, u
 template<class Limb>
 inline Setup affine_dictionary(Limb* table, unsigned curves, unsigned lane,
                                unsigned words, unsigned window, mpz_srcptr px, mpz_srcptr py,
-                               mpz_srcptr d, mpz_srcptr n, mpz_ptr factor, void (*poll)() = nullptr) {
+                               mpz_srcptr d, mpz_srcptr n, mpz_ptr factor, void (*poll)() = nullptr,
+                               const DictionaryProduct::Accelerate& product = {}) {
     const unsigned entries = 1u << (window - 2);
     if (poll) poll();
     Array points(4 * entries);
     std::array<Integer, 4> twice;
     Integer a, b, c, e, f, g, h, sum_twice;
-    const auto mul = [n](mpz_ptr r, mpz_srcptr x, mpz_srcptr y) {
-        mpz_mul(r, x, y);
-        mpz_mod(r, r, n);
-    };
+    const DictionaryProduct mul{n, product};
     mpz_set(points[0], px);
     mpz_set(points[1], py);
     mpz_set_ui(points[2], 1);
@@ -152,13 +163,14 @@ inline Setup affine_dictionary(Limb* table, unsigned curves, unsigned lane,
         mul(points[j + 6], f.v, g.v);
         mul(points[j + 7], e.v, h.v);
     }
-    return normalize_dictionary(table, curves, lane, words, entries, points, d, n, factor, poll);
+    return normalize_dictionary(table, curves, lane, words, entries, points, d, n, factor, poll, product);
 }
 
 template<class Limb>
 inline Setup affine_dictionary(std::vector<Limb>& table, unsigned curves, unsigned lane,
                                unsigned words, unsigned window, mpz_srcptr px, mpz_srcptr py,
-                               mpz_srcptr d, mpz_srcptr n, mpz_ptr factor, void (*poll)() = nullptr) {
-    return affine_dictionary(table.data(), curves, lane, words, window, px, py, d, n, factor, poll);
+                               mpz_srcptr d, mpz_srcptr n, mpz_ptr factor, void (*poll)() = nullptr,
+                               const DictionaryProduct::Accelerate& product = {}) {
+    return affine_dictionary(table.data(), curves, lane, words, window, px, py, d, n, factor, poll, product);
 }
 } // namespace ecm_edwards::ntt

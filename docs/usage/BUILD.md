@@ -216,13 +216,9 @@ Windows x64 的 `ecm.exe` 与 `ecm_cuda.exe` 默认包含 GWNUM 加载接口。�
 
 省略 `-GwNumRoot` 时使用 `.refactor/p95v3106b01.source/gwnum`。脚本优先复用已有的 `gwnum64.lib`，缺失时在上游目录执行 `nmake /f compil64 gwnum64.lib`。若上游构建还需重编汇编对象，按其 makefile 将 `uasm64` 和 `strip` 加入 PATH。
 
-将 `build_local/gwnum/gwnum.dll` 复制到 `ecm.exe` 或 `ecm_cuda.exe` 所在目录，再执行 `'2^991-1' | .\ecm.exe --hardware cpu --curve mont --impl gwnum -sigma 26 -gpucurves 1 1000 1000`。TOML v2 可在 `[stage1]` 设置 `target = "cpu"`、`curve = "mont"` 和 `cpu_implementation = "gwnum"`。v1 使用 `impl = "gwnum"`。GWNUM 支持 Montgomery PARAM0 的二进制 ladder。显式选择时，DLL 缺失或 ABI 不匹配会报错。自动选型仍使用 GMP 或 IFMA。
+本机 CPU 构建可直接使用 `build_local/cpu/bin/ecm.exe` 和同目录的 `gwnum.dll`。如果只编译了插件，将其放在 worker 旁。TOML v4 的 `[stage1]` 使用 `target = "cpu"`、`param = "e"` 或 `"m0"`、`cpu_implementation = "gwnum"`。也可使用 `--target cpu --param e --impl gwnum`。单值 `auto` 仍按 GMP 和 IFMA 规则选择。
 
-该 DLL 只导出 ECM-ELF 的 `ecm_gwnum_get_api`，通过版本化接口执行 Stage1 ladder。它静态链接 GWNUM 的算术、FFT 计划和内核，链接器会拉入这些例程的传递依赖。当前 Windows x64 构建约 23 MiB，链接映射中包含上游 `gwnum64.lib` 的 68 个对象成员中的 66 个。它不链接 Stage2 所用的 `polymult64.lib`。
-
-0.63.0 的 Windows x64 验证覆盖缺库诊断、队列保留、36 条曲线对拍及检查点恢复。构建脚本分别验证了复用静态库和用归档内汇编对象重建静态库。记录在 `data/experiments/cpu_stage1_gwnum_0630/gwnum-rename-final/` 和 `build_dev/gwnum_rename_checks/from-source.log`。
-
-常规发布包提供加载接口，本地 DLL 由使用者从官方 GWNUM 31.6 归档构建。上游条款及公开分发组合所需的许可依据见 [GWNUM 31.6 许可与分发边界](../reference/GWNUM_LICENSE.md)。
+插件分别协商 Montgomery ladder、Edwards 初始化和 Edwards NAF 主循环接口。只提供初始化接口的旧插件无法执行 Edwards NAF。显式选择时缺库或接口不兼容会报错，位宽列表可继续尝试后续候选。见 [GWNUM 算术与 ABI](../architecture/GWNUM.md#cpu-stage1-算术与结果边界) 与 [许可及分发边界](../reference/GWNUM_LICENSE.md)。
 
 独立 CPU Stage2 的 GWNUM／polymult 构建入口见 [Edwards CPU Stage2](EDWARDS_CPU_STAGE2.md)。
 

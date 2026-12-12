@@ -104,6 +104,17 @@ void edwards_checkpoint_clear(edwards_checkpoint_t *c);
 // 返回 0 中止标量乘 (调用方可用 cur 写 checkpoint), 非 0 继续.
 typedef int (*edwards_progress_fn)(void *ctx, const edwards_checkpoint_t *cur);
 
+// Optional worker-local arithmetic. Return plain projective XYZ to the same
+// Montgomery map, factor checks and publication code used by scalar Stage1.
+struct EdwardsNafEngine {
+    enum class Result { Error = -1, Stopped, Complete, Factor, Replay };
+    virtual ~EdwardsNafEngine() = default;
+    virtual Result multiply(mpz_ptr x, mpz_ptr y, mpz_ptr z, mpz_ptr factor, mpz_srcptr n,
+                            const ecm_edwards::CurveSeed& seed, const EdwardsNafPlan& naf,
+                            uint32_t chunk, const edwards_checkpoint_t* resume,
+                            edwards_checkpoint_t& current, edwards_progress_fn progress, void* ctx) = 0;
+};
+
 // 分块 stage-1 曲线 (支持 checkpoint/resume).
 //   chunk_bits: 每块位数 (>0); 0 = 一次性跑完 (等价 edwards_stage1_curve).
 //   resume: 非 NULL 且 resume->bitnum>0 时从该累加点继续.
@@ -117,4 +128,4 @@ int edwards_stage1_curve_progress(
     const edwards_checkpoint_t *resume,
     edwards_progress_fn progress, void *ctx,
     const EdwardsNafPlan *naf = nullptr, int window = 0,
-    const ecm_edwards::CurveSeed* seed = nullptr);
+    const ecm_edwards::CurveSeed* seed = nullptr, EdwardsNafEngine* engine = nullptr);

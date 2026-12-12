@@ -55,7 +55,7 @@ def main():
     parser.add_argument('--opencl-device', type=int, default=0)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--backend', action='append',
-                        choices=('scalar', 'ifma', 'cgbn', 'cuda-thread', 'opencl', 'ntt-xonly', 'ntt-naf'))
+                        choices=('scalar', 'gwnum', 'ifma', 'cgbn', 'cuda-thread', 'opencl', 'ntt-xonly', 'ntt-naf'))
     args = parser.parse_args()
     if args.backend and 'opencl' in args.backend and not args.opencl:
         parser.error('--backend opencl requires --opencl')
@@ -72,6 +72,8 @@ def main():
         'ntt-xonly': (stage1, gpu + 'gpu_algorithm="ntt"\nedwards_naf_window_bits=0'),
         'ntt-naf': (stage1, gpu + 'gpu_algorithm="ntt"\nedwards_naf_window_bits=6'),
     }
+    if args.backend and 'gwnum' in args.backend:
+        backends['gwnum'] = (stage1, cpu + 'cpu_implementation="gwnum"')
     if args.opencl:
         backends['opencl'] = (args.opencl.resolve(), 'target="gpu"\nstage1_gpu_backend="opencl"\n'
                               f'stage1_gpu_device={args.opencl_device}\ngpu_algorithm="cgbn"')

@@ -90,8 +90,8 @@ int main() {
                 "only Edwards provides a wide GMP scalar implementation");
         selection.cpu_implementation = CpuImplementation::Gwnum;
         const auto gw = resolve_cpu_implementation(selection, 12511, 1, false);
-        require(curve == CurveModel::Montgomery ? gw == CpuImplementation::Gwnum : !gw,
-                "GWNUM must be explicit, independent of IFMA, and Montgomery-only");
+        require(gw == CpuImplementation::Gwnum,
+                "GWNUM must be explicit and independent of IFMA for both curve families");
     }
 
     selection.curve = CurveModel::Montgomery;
@@ -114,8 +114,10 @@ int main() {
             "policy must continue to the explicit automatic fallback after a missing DLL");
     require(!choose(10241), "wide automatic fallback must still require IFMA");
     selection.curve = CurveModel::Edwards;
-    require(choose(6144) == CpuImplementation::GmpScalar && decisions.find("PARAM0") != decisions.npos,
-            "policy must skip GWNUM for Edwards");
+    require(choose(6144) == CpuImplementation::GmpScalar && decisions.find("missing test DLL") != decisions.npos,
+            "policy must skip Edwards GWNUM if its DLL is unavailable");
+    caps.gwnum = []() -> const char* { return nullptr; };
+    require(choose(12511) == CpuImplementation::Gwnum, "wide Edwards GWNUM without IFMA");
     selection.curve = CurveModel::Montgomery;
     selection.simd_reduction = SimdReduction::MersenneFold;
     caps.has_ifma = true;

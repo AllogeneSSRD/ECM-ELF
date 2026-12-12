@@ -133,7 +133,7 @@ Edwards and CPU arithmetic:
   --lcm <1|12>        Montgomery scalar multiplier; default 1.
                        Edwards uses its fixed 48*lcm(1..B1) scalar.
   --impl <MODE>       CPU auto|simd|scalar|gwnum. SIMD requires AVX-512 IFMA.
-                       GWNUM requires gwnum.dll beside the worker and param m0.
+                       GWNUM requires a compatible gwnum.dll beside the worker (param m0 or e).
                        Above 10240 bits auto needs SIMD; Edwards supports explicit scalar.
   --reduction <MODE>  CPU SIMD auto|montgomery|mersenne-fold.
                        An explicit reduction requires --impl simd.

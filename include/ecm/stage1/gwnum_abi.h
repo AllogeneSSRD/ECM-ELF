@@ -54,6 +54,24 @@ typedef struct ecm_gwnum_edwards_api {
 
 typedef const ecm_gwnum_edwards_api* (*ecm_gwnum_edwards_get_api_fn)(uint32_t abi_version);
 
+/* Optional Edwards NAF engine. One handle per worker and modulus. Reset
+ * imports plain XYZ and a table of entries odd multiples (x,y,dxy,x+y),
+ * each component occupying words limbs. Advance consumes signed MSB-first
+ * digits. A failed operation invalidates the handle. */
+#define ECM_GWNUM_NAF_ABI_VERSION 1u
+#define ECM_GWNUM_NAF_GET_API_SYMBOL "ecm_gwnum_naf_get_api"
+typedef struct ecm_gwnum_naf_api {
+    uint32_t struct_size;
+    void* (*create)(const uint32_t* modulus, uint32_t words, uint32_t exponent, uint32_t entries,
+                    char* error, uint32_t size);
+    int (*reset)(void*, const uint32_t* xyz, const uint32_t* table, char* error, uint32_t size);
+    int (*advance)(void*, const int16_t* digits, size_t count, char* error, uint32_t size);
+    int (*read)(void*, uint32_t* xyz, char* error, uint32_t size);
+    void (*destroy)(void*);
+} ecm_gwnum_naf_api;
+
+typedef const ecm_gwnum_naf_api* (*ecm_gwnum_naf_get_api_fn)(uint32_t abi_version);
+
 #ifdef __cplusplus
 }
 #endif

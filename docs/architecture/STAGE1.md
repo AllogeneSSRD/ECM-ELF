@@ -28,9 +28,7 @@ CPU Edwards 的 IFMA 批次和 GMP 曲线共享只读标量编码，各曲线有
 
 Montgomery IFMA 二进制 ladder 的每一位同时执行倍点与差分加点。两者共用被倍点的 \(X+Z\) 与 \(X-Z\)，三个同时需要和与差的位置用 `addsub`，省去一对重复模加减。每位仍执行 6 次模乘和 4 次模平方。检查点继续保存两条相邻的 X:Z，恢复后重新算当前位的和差。见 [IFMA Montgomery 点运算](../../src/cpu/stage1/montgomery/simd_mont_curve.cpp)。
 
-可选 GWNUM 31.6 后端沿用 Montgomery PARAM0 的 Suyama 构造和二进制 ladder。完整梅森数使用 GWNUM 的专用模数计划，其他奇数使用通用模数计划。差分加点和倍点共用被倍点的 \(X\pm Z\) 的正向变换，两项曲线常数的频谱保留在本次 ladder 中。检查点与最终点转回普通 GMP 余数。GWNUM 错误标志、转换失败或最大舍入误差超过 0.40 都会中止该批计算。每个 ECM worker 一次算一条曲线，GWNUM 每条曲线用单线程。见 [GWNUM 点运算](../../src/cpu/gwnum/gwnum_curve.cpp)。
-
-worker 在首次显式使用 GWNUM 时，仅从可执行文件同目录加载 DLL，校验 ABI 和 GWNUM 版本。宿主负责 Suyama 构造、GCD、进度和文件写入。DLL 执行整段 ladder，双方按块传递标量位和普通余数。内存所有权留在分配它的一侧。见 [DLL 接口](../../include/ecm/stage1/gwnum_abi.h)。
+GWNUM 31.6 支持 Montgomery PARAM0 二进制 ladder 和 Edwards 分块 NAF。每个 worker 一次处理一条曲线，DLL 使用单线程 FFT。宿主按批次验证梅森载体，按实际目标模数保存检查点和发布结果。见 [CPU Stage1 算术与结果边界](GWNUM.md#cpu-stage1-算术与结果边界) 和 [DLL 接口](../../include/ecm/stage1/gwnum_abi.h)。
 
 ## 方法选择与输入校验
 

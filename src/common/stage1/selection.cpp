@@ -82,11 +82,8 @@ std::optional<CpuImplementation> resolve_implementation(
     CpuImplementation requested, CurveModel curve, std::size_t modulus_bits,
     std::uint32_t curves, bool has_ifma) {
     const bool wide = modulus_bits > ecm_cpu::gmp_fixed_width_bits;
-    if (requested == CpuImplementation::Gwnum) {
-        if (curve != CurveModel::Montgomery)
-            return std::nullopt;
+    if (requested == CpuImplementation::Gwnum)
         return CpuImplementation::Gwnum;
-    }
     if (requested == CpuImplementation::GmpScalar) {
         if (wide && curve == CurveModel::Montgomery)
             return std::nullopt;
@@ -130,8 +127,8 @@ const char* unavailable_reason(const Selection& selection, CpuImplementation imp
     }
     if (implementation == CpuImplementation::Gwnum) {
         if (!capability.odd_modulus) return "GWNUM requires an odd modulus greater than one";
-        if (modulus_bits > UINT32_MAX) return "GWNUM exceeds its supported modulus width";
-        return capability.gwnum ? capability.gwnum() : "GWNUM requires Montgomery PARAM0 and a usable DLL";
+        if (modulus_bits > (INT32_MAX / 32) * 32u) return "GWNUM exceeds its supported modulus width";
+        return capability.gwnum ? capability.gwnum() : "GWNUM requires a compatible DLL";
     }
     return nullptr;
 }
@@ -160,9 +157,7 @@ std::optional<CpuImplementation> resolve_cpu_implementation_policy(
         const auto implementation = resolve_implementation(rule.implementation, selection.curve,
                                                            modulus_bits, curves, capability.has_ifma);
         if (!implementation) {
-            if (rule.implementation == CpuImplementation::Gwnum)
-                decisions += "requires Montgomery PARAM0";
-            else if (rule.implementation == CpuImplementation::GmpScalar)
+            if (rule.implementation == CpuImplementation::GmpScalar)
                 decisions += "scalar Montgomery exceeds its supported modulus width";
             else
                 decisions += "requires AVX512-F/DQ/IFMA";

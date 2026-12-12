@@ -25,7 +25,9 @@ bool freeze_cpu_implementation_policy(const ecm_stage1::Stage1Request& request,
     const bool can_fold = odd && modulus_bits >= 64 && mpz_scan0(modulus, 0) == modulus_bits;
     const ecm_stage1::CpuImplementationCapabilities capability{
         driver_simd_isa_ok() != 0, odd, can_fold,
-        request.b1 >= 2 && request.b1 <= UINT32_MAX, mont_stage1_gwnum_load_error};
+        request.b1 >= 2 && request.b1 <= UINT32_MAX,
+        selection.curve == ecm_stage1::CurveModel::Edwards ? edwards_stage1_gwnum_load_error
+                                                          : mont_stage1_gwnum_load_error};
     std::string decisions;
     const auto implementation = ecm_stage1::resolve_cpu_implementation_policy(
         selection, modulus_bits, request.curves, capability, decisions);

@@ -1,4 +1,5 @@
 #include "ecm/stage1/scalar.h"
+#include "ecm/stage1/mersenne_target.h"
 #include "cpu/stage1/edwards/ecm_edwards_cpu.h"
 #include "../../src/common/curve/edwards.h"
 #include "../../src/cuda/stage1/edwards/edwards_slice.h"
@@ -239,10 +240,38 @@ static void check_mersenne_construction() {
                 counts[0], counts[1], counts[2]);
 }
 
+static void check_mersenne_target() {
+    ecm_stage1::Stage1Identity id;
+    ecm_edwards::Integer n;
+    const auto exponent = [&](bool allow = true) {
+        return ecm_stage1::mersenne_arithmetic_bits(n.v, id, allow, [](size_t p) { return p <= 128; });
+    };
+    mpz_set_ui(n.v, 255);
+    if (exponent(false) != 8) throw std::runtime_error("full Mersenne recognition failed");
+    mpz_set_ui(n.v, 85);
+    id.handoff_n = 8;
+    id.target_kbnc = true;
+    if (exponent()) throw std::runtime_error("inferred carrier without known factors");
+    id.handoff_factors = "3";
+    if (exponent() != 8 || exponent(false)) throw std::runtime_error("carrier policy failed");
+    id.handoff_c = 1;
+    if (exponent()) throw std::runtime_error("accepted non-Mersenne identity");
+    id.handoff_c = -1;
+    id.handoff_n = UINT32_MAX;
+    if (exponent()) throw std::runtime_error("accepted oversized carrier");
+    id.handoff_n = 8;
+    for (auto value : {0u, 1u, 83u, 255u, 257u}) {
+        mpz_set_ui(n.v, value);
+        if (exponent()) throw std::runtime_error("accepted invalid Mersenne cofactor");
+    }
+    std::puts("PASS Mersenne target identity, capability and divisibility");
+}
+
 int main() {
     try {
         slices();
         cpu_cache();
+        check_mersenne_target();
         check_mersenne_construction();
         mpz_t scalar;mpz_init(scalar);
         for(unsigned k=1;k<4096;++k){mpz_set_ui(scalar,k);check(scalar);}

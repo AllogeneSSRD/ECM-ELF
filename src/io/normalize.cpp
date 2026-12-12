@@ -387,11 +387,6 @@ static bool execution_preferences_error(const ecm_stage1::Selection& s, std::str
     if (s.target != ecm_stage1::ExecutionTarget::Cpu)
         return false;
     const bool policy = !s.cpu_implementation_rules.empty();
-    if (s.cpu_implementation == ecm_stage1::CpuImplementation::Gwnum &&
-        s.curve != ecm_stage1::CurveModel::Montgomery) {
-        error = "Stage1 GWNUM requires CPU Montgomery PARAM0";
-        return true;
-    }
     if (s.cpu_montgomery_chain == ecm_stage1::CpuMontgomeryChain::Prac &&
         !policy && s.cpu_implementation != ecm_stage1::CpuImplementation::IfmaSimd) {
         error = "Stage1 CPU Montgomery PRAC requires target=cpu, curve=mont, impl=simd";
