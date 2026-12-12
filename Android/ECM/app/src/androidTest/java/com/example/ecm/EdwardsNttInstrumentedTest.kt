@@ -117,6 +117,10 @@ class EdwardsNttInstrumentedTest {
             EcmLogCallback { log.append(it) }))
         assertTrue(log.toString(), log.contains("RESULT: OK"))
         assertEquals(matrix, File(root, "tune.toml").readText())
+        val queued = stage1(-1, worktodo = "ECM2=1,2,521,-1,16,0,2,26")
+        assertTrue(queued, queued.contains("OpenCL NTT plan: p=521 type=1") && queued.contains("source=cache"))
+        assertTrue(queued, queued.contains("RESULT: OK"))
+        assertTrue(stage1(-1, worktodo = "ECM2=broken").contains("RESULT: INVALID WORKTODO"))
         val interrupted = stage1(0, save = "restored.save", stopAfterSetup = true)
         assertTrue(interrupted, interrupted.contains("RESULT: STOPPED"))
         assertTrue(File(root, ".e_s1_m521_16.ckpt").isFile)
@@ -125,6 +129,27 @@ class EdwardsNttInstrumentedTest {
         val reference = stage1(1, save = "reference.save")
         assertTrue(reference, reference.contains("RESULT: OK"))
         assertEquals(endpoints(File(root, "reference.save")), endpoints(File(root, "restored.save")))
+    }
+
+    @Test fun managedWorktodoKeepsStoppedTasksAndAppliesPendingEdits() {
+        val queueFile = File(workspace(), "worktodo.txt")
+        val queue = WorktodoQueue.open(queueFile)
+        val running = "ECM2=1,2,521,-1,16,0,2,26"
+        val next = "ECM2=1,2,607,-1,16,0,3,27"
+        val original = "$running\nECM2=broken\n"
+        queue.save("", original)
+        val task = requireNotNull(queue.claim())
+        assertThrows(IllegalStateException::class.java) { queue.save(original, "$next\n") }
+        val edited = "$running\n$next\n"
+        queue.save(original, edited)
+        queue.finish(task, advance = false)
+        assertEquals(edited, queueFile.readText())
+        val resumed = requireNotNull(queue.claim())
+        assertEquals(running, resumed.command)
+        queue.finish(resumed, advance = true)
+        assertEquals("$next\n", queueFile.readText())
+        assertEquals(next, queue.snapshot().document.tasks.single().command)
+        assertThrows(IllegalStateException::class.java) { queue.save(edited, "") }
     }
 
     @Test fun tuneCommandSupportsLengthTypeListAndLiveProgress() {

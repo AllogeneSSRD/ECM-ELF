@@ -174,6 +174,10 @@ std::string data_filename(std::string name) {
     return name;
 }
 
+struct InvalidWorktodo : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
 void read_task(EcmAndroidRunRequest& req, mpz_ptr n, Stage1Identity& identity) {
     std::string error;
     if (req.worktodo.empty()) {
@@ -187,7 +191,7 @@ void read_task(EcmAndroidRunRequest& req, mpz_ptr n, Stage1Identity& identity) {
         if (!ecm_parse_stage1_line(req.worktodo, task, error) ||
             !ecm_extract_b1_from_save_name(task.save_name, &req.b1, error) ||
             !ecm_compute_stage2_n(task, n, error))
-            throw std::invalid_argument(error);
+            throw InvalidWorktodo(error);
         const auto leaf = data_filename(task.save_name);
         const auto prefix = lower_ascii(leaf.substr(0, leaf.find('_')));
         if (prefix == "m0" || prefix == "m2" || prefix == "m3")
@@ -200,7 +204,7 @@ void read_task(EcmAndroidRunRequest& req, mpz_ptr n, Stage1Identity& identity) {
     }
     Ecm2Task task;
     if (!ecm_parse_ecm2_line(req.worktodo, task, error) || !ecm_compute_ecm2_n(task, n, error))
-        throw std::invalid_argument(error);
+        throw InvalidWorktodo(error);
     req.b1 = task.B1;
     req.b2 = task.B2;
     req.gpu_curves = task.has_curves ? task.curves_to_run : 100;
@@ -212,7 +216,12 @@ void read_task(EcmAndroidRunRequest& req, mpz_ptr n, Stage1Identity& identity) {
 std::string run_task(EcmAndroidRunRequest req) {
     Stage1Options options;
     ecm_edwards::Integer modulus;
-    read_task(req, modulus.v, options.identity);
+    try {
+        read_task(req, modulus.v, options.identity);
+    } catch (const InvalidWorktodo& error) {
+        ecm_ts_fprintf(stderr, "Invalid Worktodo: %s\n", error.what());
+        return "RESULT: INVALID WORKTODO\n";
+    }
     if (!std::isfinite(req.b1) || req.b1 < 2 || req.b1 > 5000000000. || std::floor(req.b1) != req.b1 ||
         !std::isfinite(req.b2) || req.b2 < 0 || req.b2 >= 0x1p64 || std::floor(req.b2) != req.b2 ||
         !req.gpu_curves || req.device_index < 0 ||
@@ -226,6 +235,7 @@ std::string run_task(EcmAndroidRunRequest req) {
     configure_ntt(execution, req.device_index, req.ntt_type);
     execution.verbose = req.verbose;
     execution.ntt_diagnostics = req.verbose;
+    execution.ntt_report_selection = true;
     if (execution.ntt.edwards_prpll_type()) {
         execution.ntt.curve_init = NttCurveInit::Gmp;
         execution.ntt.naf_gpu_min_bits = UINT32_MAX;

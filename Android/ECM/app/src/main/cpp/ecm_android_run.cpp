@@ -5,6 +5,7 @@
 #include "opencl_android_shim.h"
 #include "opencl_loader.h"
 #include "ecm/platform/logging.h"
+#include "ecm/platform/stop.h"
 #include "ecm/application/configuration/runtime.h"
 #include "opencl_program_cache.h"
 
@@ -343,6 +344,7 @@ std::string run_ecm_android(const EcmAndroidRunRequest& req) {
         params->gpu_add_path[0] ? params->gpu_add_path : nullptr,
         params->gpu_sub_path[0] ? params->gpu_sub_path : nullptr,
         params->gpu_special_mult_path[0] ? params->gpu_special_mult_path : nullptr);
+    const bool stopped = ret == ECM_ERROR && ecm_stage1_stop_requested();
 
     ecm_ts_fprintf(stdout, "opencl_ecm_stage1 returned: %d gputime=%.3f ms\n", ret, gputime);
 
@@ -361,11 +363,13 @@ std::string run_ecm_android(const EcmAndroidRunRequest& req) {
         ecm_ts_fprintf(stdout, "No factor found in this batch.\n");
     }
 
+    bool saved = true;
     if (ret != ECM_ERROR && !resolved_save.empty()) {
         const std::string n_expr_save =
             ecm_save_modulus_expression(req.n_expr, N);
-        if (!opencl_ecm_append_save_lines(resolved_save, N, req.b1, firstsigma, curves, factors,
-                                          n_expr_save)) {
+        saved = opencl_ecm_append_save_lines(resolved_save, N, req.b1, firstsigma, curves, factors,
+                                           n_expr_save);
+        if (!saved) {
             ecm_ts_fprintf(stderr, "Failed to append save lines into %s\n", resolved_save.c_str());
         }
     }
@@ -384,12 +388,8 @@ std::string run_ecm_android(const EcmAndroidRunRequest& req) {
     android_ecm_log_end();
 
     std::ostringstream out;
-    if (android_ecm_log_listener_active()) {
-        out << "\nRESULT: " << (ret == ECM_ERROR ? "ERROR" : "OK") << "\n";
-    } else {
-        out << header.str() << body;
-        out << "\nRESULT: " << (ret == ECM_ERROR ? "ERROR" : "OK") << "\n";
-    }
+    if (!android_ecm_log_listener_active()) out << header.str() << body;
+    out << "\nRESULT: " << (stopped ? "STOPPED" : ret == ECM_ERROR || !saved ? "ERROR" : "OK") << "\n";
     return out.str();
 }
 

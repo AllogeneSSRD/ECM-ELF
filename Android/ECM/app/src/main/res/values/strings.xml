@@ -32,7 +32,20 @@
     <string name="hint_sub_path">--sub</string>
     <string name="hint_special_mult_path">--special-mult</string>
     <string name="btn_run_ecm">运行 ECM (GPU)</string>
-    <string name="btn_worktodo">Worktodo 批量执行</string>
+    <string name="btn_worktodo">运行队列</string>
+    <string name="worktodo_title">Worktodo · 工作队列</string>
+    <string name="worktodo_edit">编辑</string>
+    <string name="worktodo_import">追加导入</string>
+    <string name="worktodo_export">导出</string>
+    <string name="worktodo_stop">安全停止队列</string>
+    <string name="worktodo_save">保存</string>
+    <string name="worktodo_empty">Worker #1 暂无可运行任务</string>
+    <string name="worktodo_pending">等待 %1$d 项</string>
+    <string name="worktodo_active">正在运行 · 等待 %1$d 项</string>
+    <string name="worktodo_stopping">等待安全停止…</string>
+    <string name="worktodo_more">另有 %1$d 项，可在编辑器查看</string>
+    <string name="worktodo_edit_hint">粘贴 ECM=、ECM2= 或 ECMSTAGE1= 任务</string>
+    <string name="worktodo_error">Worktodo：%1$s</string>
     <string name="chk_verbose">-v 详细输出</string>
     <string name="ecm_advanced_title">高级选项</string>
     <string name="toast_ecm_invalid">请检查 N、B1、gpucurves 等参数</string>

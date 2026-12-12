@@ -871,10 +871,17 @@ MersenneOptions select_ntt_plan(Runtime& runtime, const Stage1Options& opts, uns
     const auto& base = opts.execution.ntt;
     const Work work{exponent, entries, chain, uint64_t(b1)};
     const auto device = tune_device_key(runtime.device());
+    const auto report = [&](const MersenneOptions& plan, const char* source) {
+        if (!opts.execution.ntt_report_selection) return;
+        std::cout << "OpenCL NTT plan: p=" << exponent << " type=" << plan.type
+                  << " length=" << plan.length << " batch=" << plan.batch
+                  << " source=" << source << '\n';
+    };
     try {
         auto best = best_cached(runtime, base, work, device, load(base.tune_file), curves);
         if (best.sample.rate > 0) {
             if (opts.execution.ntt_diagnostics) print_sample(work, best.plan, best.sample, "cache");
+            report(best.plan, "cache");
             return best.plan;
         }
     } catch (const std::exception& error) {
@@ -888,7 +895,10 @@ MersenneOptions select_ntt_plan(Runtime& runtime, const Stage1Options& opts, uns
         candidates.insert(candidates.end(), options.begin(), options.end());
     }
     if (candidates.empty()) throw std::invalid_argument("no OpenCL Stage1 NTT shape fits the configured exponent and plan");
-    if (chain == NttChain::Pm1 || !base.runtime_enabled || candidates.size() == 1) return candidates.front();
+    if (chain == NttChain::Pm1 || !base.runtime_enabled || candidates.size() == 1) {
+        report(candidates.front(), "default");
+        return candidates.front();
+    }
 
     Samples sampled;
     Choice best{candidates.front(), {}};
@@ -910,6 +920,7 @@ MersenneOptions select_ntt_plan(Runtime& runtime, const Stage1Options& opts, uns
     } catch (const std::exception& error) {
         std::cerr << "OpenCL Stage1 tune write: " << error.what() << '\n';
     }
+    report(best.plan, best.sample.rate > 0 ? "runtime" : "default");
     return best.plan;
 }
 

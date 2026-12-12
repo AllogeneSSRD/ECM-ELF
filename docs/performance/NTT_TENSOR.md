@@ -6,13 +6,15 @@
 
 单卡CUDA/Tensor混合并发已实测，确有GPU内核重叠；19个Graph形状均未超过相同工作量的最优纯CUDA控制。96-bit重构与寄存器约束候选N96r64减少约5–6%的函数静态指令，局部相对Tensor40有小幅改善，仍没有部署资格。具体条件与证据见[单卡并发](#单卡cuda--tensor并发与96-bit候选)。
 
+Stage 1 的 1024 点探针复用了 Type 20 双模算术。替换 DFT16、CUDA 与 Tensor 混跑和同一 grid 交错 CTA 均降低了双模吞吐。模 65537 的单域探针使用精确 FP16 MMA，较同样利用该模数特性的专用纯 CUDA 高约 2.3%。在完整 Edwards 迭代中，纯 CUDA 三素数 CRT 慢于 Type 20。保留 Type 20 并把 128、256、512 曲线等分到两个纯 CUDA 流，迭代吞吐分别提高 11.3%、6.4%、3.6%。详见 [Stage 1 双模与小模数探针](#stage-1-双模与小模数探针) 和 [纯 CUDA 三素数 CRT 与双流调度](#纯-cuda-三素数-crt-与双流调度)。
+
 较小长度更值得继续减少提交开销：相同一次CUDA卷积的Graph诊断，在2⁸/2¹⁴/2¹⁸长度观测到约29.2%/14.7%/8.0%的局部时间下降；2²²以上不足1%。这些是分开采集的算子诊断，没有完整Stage2曲线或交错native/Graph验收，不能作为生产提速承诺。
 
 生产CUDA路径的Graph缓存已有独立的[完整Stage2验证](NTT_GRAPH.md)：固定D、普通/承载、不同batch及P=155520没有显示稳定收益。它不将Tensor候选接入生产，也不改变本页独立算子的计时边界。
 
 ## 实现、输入与统计条件
 
-- 日期2026-10-15；设备GPU1 RTX4060 Laptop，24SM、8GiB，UUID`GPU-8a67b1f8-ef1c-3177-a822-813a7ac2224d`，驱动610.88。GPU0的4070Ti保持既有工作，CPU/驱动竞争未隔离。程序未修改显卡设置。
+- Goldilocks 测试日期为2026-10-15。设备GPU1 RTX4060 Laptop，24SM、8GiB，UUID`GPU-8a67b1f8-ef1c-3177-a822-813a7ac2224d`，驱动610.88。GPU0的4070Ti保持既有工作，CPU/驱动竞争未隔离。程序未修改显卡设置。
 - 用户约束是1800MHz上限与默认55W，**不是持续固定1800MHz**。六组正式扫描共170个500ms遥测样本；利用率≥50%的108个样本，SM频率1455–1800MHz、中位1665MHz，功耗14.06–55.39W、中位54.34W，温度56–67°C。原始空闲样本含590.01W异常读数，保留但不作为功耗结论；不计算能效或硬件周期。
 - 同一个sm89/CUDA13.3.73/MSVC14.51.36231/GMP Zen3探针，EXE SHA256=`ef669d8fb7558752e81b342a73012fa93464061fb5a1a9fa2bac3c736e2f6264`，固定PTX3与生产规范减法，per-thread默认流。直接包含当前生产NTT源码，没有使用旧四fold算术或naive CUDA作为对照。
 - q=2⁶⁴−2³²+1。L表示单条NTT长度，b表示batch，二者均不等于待分解N的位数。输入为确定性生成的canonical域元素；inverse使用独立乘数，卷积为两个forward加pointwise/1/L融合inverse，输出仍为域卷积，不运行Kronecker carry或S4模N归约。
@@ -167,6 +169,29 @@ L=2¹⁸、batch=1、32次迭代的CT40范围，时钟约1792MHz；整数ALU峰�
 - 正式记录：`{native,graph_single,batch,cta,graph,small_graph}/{measurements.json,summary.csv,telemetry.csv}`；汇总为`data/benchmarks/ntt_tensor_length_20261015_report_analysis.json`。
 - 本机构建脚本 `tools/build/dev/build_ntt_tensor_length_probe.ps1`（不随仓库分发）、[基准入口](../../tools/bench/benchmark_ntt_tensor_lengths.py)、[图表工具](../../tools/bench/plot_ntt_tensor_lengths.py)、[复现说明](../../tools/bench/README_NTT_TENSOR_LENGTHS.md)。
 - [完整算子计划](../../tools/bench/ntt_tensor_length_probe.cu#L43)、[GMP门禁](../../tools/bench/ntt_tensor_length_probe.cu#L90)、[计时与Graph](../../tools/bench/ntt_tensor_length_probe.cu#L120)；[signed精确累加](../../tools/experiments/cuda/ntt_tensor/goldilocks.cuh)、[真实tile](../../tools/experiments/cuda/ntt_tensor/goldilocks.cuh)。生产共用[forward](../../src/cuda/ntt/runtime.cpp)及[inverse](../../src/cuda/ntt/runtime.cpp)的outer实现。
+
+## Stage 1 双模与小模数探针
+
+2026-12-09 在同一 RTX 4060 Laptop 上测试 1024 点独立循环卷积，批量 8、32、128、256 和 512。每批含两次前向以及融合点乘和缩放的逆变换，Tensor 只替换正向尾端或逆向起始端的两个 radix-4 层。CUDA 事件包含三次 kernel 和 Graph 重放中的设备间隙。数据常驻设备，建图、初始化和校验在计时外。曲线坐标更新、加权、CRT 和进位属于完整 Stage 1 的额外工作。
+
+- Type 20 双模的 512 批纯 CUDA 为 113.72 µs。仅逆向替换为 124.16 µs，双向替换为 141.39 µs。同一 grid 交错 12.5% Tensor CTA 得到最快混合结果 121.74 µs。两流最快为 152.51 µs，其中约 80.4% 的 Tensor kernel 时间与 CUDA kernel 时间重叠。
+- 512 批采集的首个前向中，双模 Tensor 版本的 Tensor 管线活跃为 16.19%，整数 ALU 活跃从 51.95% 增至 58.96%，执行指令增加 20.7%，L2 sector 增加 1.6%。每个模数每 warp 需要 16 条 INT8 MMA。字节拆装与约简仍消耗整数指令。逆向寄存器从 35 增至 46，资源 API 的驻留上限从 6 降至 5 CTA/SM。
+- 模 65537 的 DFT16 根中心化后为带符号的二次幂。用两个有符号字节表示输入，两条 FP16 MMA 的 FP32 部分和绝对值上界为 5,592,320，低于 2²⁴。专用 CUDA 对照也用 32 位乘积折回和短层移位，512 批三次复测中位数 61.98 µs。只在前向使用 Tensor 为 60.56 µs，双向为 60.56 µs。三次复测中双向比专用 CUDA 吞吐高 2.26% 至 2.34%。
+- M19937 的 1024 点四路频域组合要求 CRT 模数乘积大于 4U = 4,365,048,545,812,476。65537、3582977、5203969 都有 1024 次单位根与 2 的 1024 次根。CPU 用这三个域重建 1024 个四路加权卷积系数，还原的模乘和与整数直接计算一致。纯 CUDA 的完整三域对照见下一节。
+
+主扫描每个场景取 9 组、每组 96 次 Graph 重放的中位数。NVML 每 150 ms 采样，利用率超过 80% 时的 18 个样本中，SM 频率中位数为 1500 MHz，板卡功耗中位数为 25.6 W。两轮探针均由 CUDA 13.3 编译为 `sm_89`。主扫描二进制 SHA-256 为 `47dde32d1d8a1c8ab0e56ceb5bdddd1931d4faa149be41eeaebbd118ffab28a3`。专用对照二进制 SHA-256 为 `956572f9db9e5adda271cf2b11db25c55b680fd90110234184f9cad0f8e385d5`，512 批另跑 3 次独立进程，每次 31 组、每组 128 次 Graph。每种形状用三个输入与 CPU 直接卷积校验，再逐项比对各 GPU 方案的全部输出。原始计时、剖析、源码和二进制在 `data/experiments/ada-stage1-tensor-20261209/`。
+
+## 纯 CUDA 三素数 CRT 与双流调度
+
+同一 RTX 4060 Laptop 上使用 M19937、1024 点、B1=512、窗口 6 的真实 Edwards 曲线，所有方案执行 745 个 NAF 列。每格 5 次独立调用并轮换顺序，取中位数。迭代时间用主机时钟覆盖回放阶段，包含提交和等待空隙。执行器总时间另含字典准备、建图和坐标回读，调用外的曲线初始化和保存文件 I/O 排除在外。
+
+- 三域实现复用 Type 20 的固定 radix-4、频域倍点和 CRT／进位融合，比较 12 B 三字与 8 B 打包布局。512 曲线迭代中位数为 Type 20 的 663.35 ms、三字的 1073.76 ms、打包的 1245.70 ms，后两者迭代吞吐分别低 38.2%、46.7%。8、32、128 和 256 曲线也由 Type 20 最快。三域的 M11213、B1=4096 另通过曲线端点核对。
+- 512 曲线的 Systems 轨迹中，倍点融合逆变换的 kernel 中位数为 286.92、454.00、511.31 µs。12 B 版为避免宽残数与 64 位重建系数互相覆盖，给系数分配独立共享内存，逆变换动态共享内存由 13,184 B 增至 25,472 B。8 B 版与 Type 20 使用相同的动态共享内存，增加了拆装位字段和第三域运算。
+- 双流试验使用两套独立的状态、字典、工作区和 Graph。128、256、512 曲线的单批为 181.89、343.69、663.68 ms，最快双流为 163.45、322.91、640.52 ms。32 曲线单批合并主机等待为 59.95 ms，双流合并等待为 60.84 ms。8 曲线的双流迭代吞吐下降约 19%。串行拆批在五个批量都低于整批吞吐。
+- 保留整批，仅把每 16 列的主机等待挪到迭代末尾，128、256、512 曲线吞吐提高 0.9%、1.6%、0.8%。原型的两组各自推进迭代，两组完成后才回读。正式的 `CRT_DUAL_STREAM` 默认逐窗汇合，`CRT_DUAL_STREAM_ASYNC=1` 将汇合移到保存、暂停或最终回读时。 [正式配方与实测](tune_NTt_uses.md#crt_dual_stream_async)
+- Systems 中，整批原方案有 47 次迭代内 event 等待，整批合并为 1 次。双流合并为每流 1 次。128 曲线与 512 曲线的双流 kernel 分别重叠 98.20 ms、104.53 ms，占 GPU 忙时并集的 59.7%、16.2%。这两个比例描述设备时间线，无法归因到单个 SM。
+
+主矩阵 200 次执行共逐曲线对照 37,440 个保存点。利用率超过 80% 的 150 ms 采样中，三模对照的 158 个点中位数为 1500 MHz、17.6 W，调度对照的 178 个点为 1500 MHz、17.5 W。实验 DLL 使用 CUDA 13.3、`sm_89`，SHA-256 为 `2ba2898b804701ea50bfba8ea99038a26dafe90d7274160db2d7c79f2d1ae5ce`。计时、端点与隔离源码在 `data/experiments/ada-stage1-crt3-20261209/`。
 
 ## 待推进
 

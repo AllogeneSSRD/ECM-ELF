@@ -233,30 +233,42 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:indeterminate="true"
-                android:visibility="gone" />
+                android:visibility="invisible" />
 
-            <TextView
-                android:id="@+id/output_tune"
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/output_scroll_tune"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="240dp"
                 android:layout_marginTop="4dp"
-                android:fontFamily="monospace"
-                android:lineSpacingExtra="2dp"
-                android:minHeight="80dp"
-                android:text="@string/output_hint_tune"
-                android:textColor="@color/text_primary"
-                android:textIsSelectable="true"
-                android:textSize="11sp" />
+                android:scrollbars="vertical">
 
-            <TextView
-                android:id="@+id/tune_live_progress"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:fontFamily="monospace"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp"
-                android:visibility="gone" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/output_tune"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:lineSpacingExtra="2dp"
+                        android:text="@string/output_hint_tune"
+                        android:textColor="@color/text_primary"
+                        android:textIsSelectable="true"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/tune_live_progress"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
 
             <TextView
                 android:id="@+id/log_path_tune"

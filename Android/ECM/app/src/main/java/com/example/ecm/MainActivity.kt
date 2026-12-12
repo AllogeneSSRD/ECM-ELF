@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -12,6 +13,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -22,7 +24,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.doOnNextLayout
+import androidx.core.view.doOnLayout
 import androidx.core.view.updatePadding
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.appbar.AppBarLayout
@@ -35,14 +37,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
-import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var outputTextEcm: TextView
     private lateinit var outputTextTune: TextView
+    private lateinit var outputScrollEcm: NestedScrollView
+    private lateinit var outputScrollTune: NestedScrollView
     private lateinit var tuneLiveProgress: TextView
     private lateinit var logPathEcm: TextView
     private lateinit var logPathTune: TextView
@@ -67,6 +69,8 @@ class MainActivity : AppCompatActivity() {
     private var nttType = -1
     @Volatile private var stage1StopRequested = false
     private var activeStage1: Tab? = null
+    private var queueRunning = false
+    private var queueProgress = ""
     private var visibleTab = Tab.ECM
     private var exportFile: File? = null
     private lateinit var inputMulPath: AutoCompleteTextView
@@ -110,7 +114,20 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        runWorktodo(uri)
+        worktodoFileAction {
+            val text = requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { it.readText() }
+            worktodoQueue.append(text)
+        }
+    }
+
+    private val exportWorktodo = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        worktodoFileAction {
+            val text = worktodoQueue.snapshot().document.text
+            requireNotNull(contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(text) }
+        }
     }
 
     private val importStage1File = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -166,6 +183,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val tuneFile get() = File(AppStoragePaths.openClCacheRoot(this), "tune.toml")
+    private val worktodoQueue by lazy {
+        WorktodoQueue.open(File(AppStoragePaths.openClCacheRoot(this), "worktodo.txt"))
+    }
+    private val worktodoWatcher by lazy {
+        object : FileObserver(
+            AppStoragePaths.openClCacheRoot(this),
+            CLOSE_WRITE or MOVED_TO or MOVED_FROM or DELETE,
+        ) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == "worktodo.txt") mainHandler.post {
+                    if (!isDestroyed) renderWorktodo()
+                }
+            }
+        }
+    }
 
     private val importTuneFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -276,6 +308,8 @@ class MainActivity : AppCompatActivity() {
         logStore = RunLogStore(applicationContext)
         outputTextEcm = findViewById(R.id.output_ecm)
         outputTextTune = findViewById(R.id.output_tune)
+        outputScrollEcm = findViewById(R.id.output_scroll_ecm)
+        outputScrollTune = findViewById(R.id.output_scroll_tune)
         logPathEcm = findViewById(R.id.log_path_ecm)
         logPathTune = findViewById(R.id.log_path_tune)
         refreshLogUi()
@@ -331,9 +365,13 @@ class MainActivity : AppCompatActivity() {
             val show = ecmAdvancedPanel.visibility != View.VISIBLE
             ecmAdvancedPanel.visibility = if (show) View.VISIBLE else View.GONE
         }
-        findViewById<MaterialButton>(R.id.btn_worktodo).setOnClickListener {
+        findViewById<View>(R.id.btn_worktodo).setOnClickListener { runWorktodo() }
+        findViewById<View>(R.id.btn_stop_worktodo).setOnClickListener { requestStage1Stop() }
+        findViewById<View>(R.id.btn_edit_worktodo).setOnClickListener { editWorktodo() }
+        findViewById<View>(R.id.btn_import_worktodo).setOnClickListener {
             worktodoFilePicker.launch(arrayOf("*/*"))
         }
+        findViewById<View>(R.id.btn_export_worktodo).setOnClickListener { exportWorktodo.launch("worktodo.txt") }
         findViewById<MaterialButton>(R.id.btn_run_ecm).setOnClickListener {
             runEcm()
         }
@@ -396,6 +434,31 @@ class MainActivity : AppCompatActivity() {
             Tab.ECM -> outputTextEcm
             Tab.TUNE -> outputTextTune
         }
+    }
+
+    private fun outputScrollFor(tab: Tab): NestedScrollView =
+        if (tab == Tab.ECM) outputScrollEcm else outputScrollTune
+
+    private fun replaceOutput(tab: Tab, text: String) {
+        outputFor(tab).text = text
+        outputScrollFor(tab).scrollTo(0, 0)
+    }
+
+    private fun appendOutput(tab: Tab, text: String, tuneProgress: String? = null) {
+        if (isDestroyed || (text.isEmpty() && tuneProgress == null)) return
+        val viewport = outputScrollFor(tab)
+        val follow = viewport.isShown && !viewport.canScrollVertically(1)
+        val output = outputFor(tab)
+        if (output.length() + text.length > 64 * 1024) {
+            output.text = (output.text.toString() + text).takeLast(48 * 1024).substringAfter('\n')
+        } else if (text.isNotEmpty()) {
+            output.append(text)
+        }
+        if (tuneProgress != null) {
+            tuneLiveProgress.text = tuneProgress
+            tuneLiveProgress.visibility = if (tuneProgress.isEmpty()) View.GONE else View.VISIBLE
+        }
+        if (follow) viewport.doOnLayout { viewport.scrollTo(0, viewport.getChildAt(0).bottom) }
     }
 
     private fun channelFor(tab: Tab): RunLogStore.Channel {
@@ -464,14 +527,6 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, getString(R.string.log_saved_toast, path), Toast.LENGTH_SHORT).show()
     }
 
-    private fun scrollToOutput(tab: Tab) {
-        scroll.post {
-            if (tab != visibleTab) return@post
-            if (tab == Tab.TUNE) scroll.scrollTo(0, scroll.getChildAt(0).height)
-            else scroll.fullScroll(View.FOCUS_DOWN)
-        }
-    }
-
     private enum class Tab {
         ECM,
         TUNE,
@@ -509,18 +564,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
         findViewById<View>(R.id.tune_actions).visibility = if (tab == Tab.TUNE) View.VISIBLE else View.GONE
-        if (tab == Tab.TUNE && activeStage1 == Tab.TUNE) scrollToOutput(tab)
-        else scroll.post { scroll.scrollTo(0, 0) }
+        scroll.post { scroll.scrollTo(0, 0) }
     }
 
     override fun onResume() {
         super.onResume()
+        worktodoWatcher.startWatching()
+        renderWorktodo()
         mainHandler.removeCallbacks(perfRefreshRunnable)
         refreshPerfStats()
         mainHandler.postDelayed(perfRefreshRunnable, PERF_REFRESH_MS)
     }
 
     override fun onPause() {
+        worktodoWatcher.stopWatching()
         mainHandler.removeCallbacks(perfRefreshRunnable)
         super.onPause()
     }
@@ -636,9 +693,14 @@ class MainActivity : AppCompatActivity() {
             if (activeStage1 == Tab.TUNE) View.GONE else View.VISIBLE
         for ((id, tab) in listOf(R.id.btn_stop_ecm to Tab.ECM, R.id.btn_stop_tune to Tab.TUNE)) {
             val stop = findViewById<View>(id)
-            stop.visibility = if (activeStage1 == tab) View.VISIBLE else View.GONE
+            stop.visibility = if (activeStage1 == tab && !(tab == Tab.ECM && queueRunning)) View.VISIBLE else View.GONE
             stop.isEnabled = activeStage1 == tab && !stage1StopRequested
         }
+        findViewById<View>(R.id.btn_stop_worktodo).apply {
+            visibility = if (queueRunning) View.VISIBLE else View.GONE
+            isEnabled = queueRunning && !stage1StopRequested
+        }
+        if (queueRunning) renderWorktodo()
         findViewById<MaterialButton>(R.id.btn_stop_tune).setText(
             if (stage1StopRequested) R.string.tune_stop_pending else R.string.tune_stop,
         )
@@ -679,27 +741,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showTuneOutput(text: String, progress: String? = null) {
-        if (isDestroyed || (text.isEmpty() && progress == null)) return
-        val follow = visibleTab == Tab.TUNE && !scroll.canScrollVertically(1)
-        if (follow) scroll.doOnNextLayout { scrollToOutput(Tab.TUNE) }
-        if (outputTextTune.length() + text.length > 64 * 1024) {
-            outputTextTune.text = (outputTextTune.text.toString() + text).takeLast(48 * 1024).substringAfter('\n')
-        } else if (text.isNotEmpty()) {
-            outputTextTune.append(text)
-        }
-        if (progress != null) {
-            tuneLiveProgress.text = progress
-            tuneLiveProgress.visibility = if (progress.isEmpty()) View.GONE else View.VISIBLE
-        }
-    }
-
     private fun runTune() {
         val request = tunePanel.request(showErrors = true) ?: return
         beginStage1(Tab.TUNE)
         preventInitialKeyboard()
-        outputTextTune.text = ""
-        scrollToOutput(Tab.TUNE)
+        replaceOutput(Tab.TUNE, "")
         val pending = StringBuilder()
         var pendingProgress: String? = null
         val flush = Runnable {
@@ -709,7 +755,7 @@ class MainActivity : AppCompatActivity() {
                     pendingProgress = null
                 }
             }
-            showTuneOutput(text, progress)
+            appendOutput(Tab.TUNE, text, progress)
         }
         val callback = EcmLogCallback { line ->
             // A carriage return marks progress that replaces the current status instead of entering the log.
@@ -730,7 +776,7 @@ class MainActivity : AppCompatActivity() {
                 if (isDestroyed) return@post
                 mainHandler.removeCallbacks(flush)
                 flush.run()
-                showTuneOutput(result, progress = "")
+                appendOutput(Tab.TUNE, result, tuneProgress = "")
                 setBusy(false, Tab.TUNE)
                 refreshTuneProfile()
             }
@@ -765,7 +811,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         beginStage1()
-        outputTextEcm.text = ""
+        replaceOutput(Tab.ECM, "")
         val saveFile = inputSaveFile.text?.toString()?.trim().orEmpty()
         val sessionHeader = buildString {
             val engine = if (edwardsNtt) "Edwards NTT" else "Montgomery PARAM3"
@@ -779,8 +825,7 @@ class MainActivity : AppCompatActivity() {
         val logCallback = EcmLogCallback { line ->
             appendToLog(Tab.ECM, line)
             mainHandler.post {
-                outputTextEcm.append(line)
-                scrollToOutput(Tab.ECM)
+                appendOutput(Tab.ECM, line)
             }
         }
         workerExecutor.execute {
@@ -811,11 +856,10 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 if (tail.isNotEmpty()) {
-                    outputTextEcm.append(tail)
+                    appendOutput(Tab.ECM, tail)
                     appendToLog(Tab.ECM, tail)
                 }
                 setBusy(false, Tab.ECM)
-                scrollToOutput(Tab.ECM)
                 if (AppSettings.isLogSavedToastEnabled(this)) {
                     notifyLogSaved(Tab.ECM)
                 }
@@ -823,211 +867,221 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Regex keywords for mode detection in first non-blank line. */
-    private val SELFTEST_KEYWORD  = Regex("""selftest""", RegexOption.IGNORE_CASE)
-    private val BENCHMARK_KEYWORD = Regex("""benchmark""", RegexOption.IGNORE_CASE)
 
-    /**
-     * Detect worktodo mode from the FIRST non-blank line only.
-     * Returns: (channel, isBenchmark, isRaw)
-     *   - Comment line with "selftest" → WORKTODO_SELFTEST, isBenchmark=false, isRaw=false
-     *   - Comment line with "benchmark" → WORKTODO_BENCHMARK, isBenchmark=true, isRaw=false
-     *   - Comment line with no keyword → ECM (raw mode, full output)
-     *   - Command line (starts with echo) → ECM (raw mode, full output)
-     */
-    private fun detectWorktodoMode(lines: List<String>): Triple<RunLogStore.Channel, Boolean, Boolean> {
-        val first = lines.firstOrNull { it.isNotBlank() }?.trim() ?: ""
-        if (first.startsWith("#")) {
-            if (SELFTEST_KEYWORD.containsMatchIn(first)) {
-                return Triple(RunLogStore.Channel.WORKTODO_SELFTEST, false, false)
-            }
-            if (BENCHMARK_KEYWORD.containsMatchIn(first)) {
-                return Triple(RunLogStore.Channel.WORKTODO_BENCHMARK, true, false)
+    private fun worktodoError(error: Throwable) {
+        Toast.makeText(this, getString(R.string.worktodo_error, error.message.orEmpty()), Toast.LENGTH_LONG).show()
+    }
+
+    private fun worktodoFileAction(action: () -> Unit) {
+        worktodoFileExecutor.execute {
+            val result = runCatching(action)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                result.onFailure(::worktodoError)
+                renderWorktodo()
             }
         }
-        // No keyword or first line is a command → raw ECM mode
-        return Triple(RunLogStore.Channel.ECM, false, true)
     }
 
-    /** Extract factor[N]=value from native output. */
-    private fun extractFactor(output: String): String? {
-        val re = Regex("""factor\[\d+\]\s*=\s*(\d+)""")
-        return re.find(output)?.groupValues?.get(1)
+    private fun renderWorktodo() {
+        val status = findViewById<TextView>(R.id.worktodo_status)
+        val preview = findViewById<TextView>(R.id.worktodo_preview)
+        val run = findViewById<View>(R.id.btn_worktodo)
+        val snapshot = runCatching { worktodoQueue.snapshot() }.getOrElse {
+            status.text = getString(R.string.worktodo_error, it.message.orEmpty())
+            preview.text = ""
+            run.isEnabled = false
+            return
+        }
+        val tasks = snapshot.document.tasks
+        val active = snapshot.active
+        val pending = if (active?.sameAssignment(tasks.firstOrNull()) == true) tasks.drop(1) else tasks
+        status.text = when {
+            queueRunning && stage1StopRequested -> getString(R.string.worktodo_stopping)
+            active != null -> getString(R.string.worktodo_active, pending.size)
+            pending.isEmpty() -> getString(R.string.worktodo_empty)
+            else -> getString(R.string.worktodo_pending, pending.size)
+        }
+        preview.text = buildString {
+            if (active != null) {
+                append("▶ ").appendLine(active.command)
+                if (queueProgress.isNotEmpty()) appendLine(queueProgress)
+            }
+            for (task in pending.take(5)) append(' ').appendLine(task.command)
+            if (pending.size > 5) append(getString(R.string.worktodo_more, pending.size - 5))
+        }.trimEnd()
+        run.visibility = if (queueRunning) View.GONE else View.VISIBLE
+        run.isEnabled = !busy && active == null && pending.isNotEmpty()
+        findViewById<View>(R.id.btn_export_worktodo).isEnabled = snapshot.document.text.isNotBlank()
     }
 
-    /** Extract gputime=xxx ms from native output. */
-    private fun extractGputime(output: String): String? {
-        val re = Regex("""gputime=([\d.]+)\s*ms""")
-        return re.find(output)?.groupValues?.get(1)
+    private fun editWorktodo() {
+        val original = runCatching { worktodoQueue.snapshot().document.text }.getOrElse {
+            worktodoError(it)
+            return
+        }
+        val editor = EditText(this).apply {
+            setText(original)
+            setHint(R.string.worktodo_edit_hint)
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            typeface = android.graphics.Typeface.MONOSPACE
+            minLines = 6
+            maxLines = 14
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.worktodo_title)
+            .setView(editor)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.worktodo_save, null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            runCatching { worktodoQueue.save(original, editor.text.toString()) }
+                .onSuccess {
+                    renderWorktodo()
+                    dialog.dismiss()
+                }
+                .onFailure(::worktodoError)
+        }
     }
 
-    /**
-     * Parse worktodo file from URI and execute each line sequentially.
-     * Mode is detected from the FIRST non-blank line:
-     *   "# selftest"   → selftest  (factor comparison, PASS/FAIL per line)
-     *   "# benchmark"  → benchmark (gputime only, no factor output)
-     *   anything else  → raw       (full output dumped to scroll window, like regular ECM)
-     * All output is written to the log system in real-time.
-     */
-    private fun runWorktodo(uri: Uri) {
-        outputTextEcm.text = ""
-        val selectedNttType = nttType
+    private fun runWorktodo() {
+        val snapshot = runCatching { worktodoQueue.snapshot() }.getOrElse {
+            worktodoError(it)
+            return
+        }
+        if (snapshot.active != null || snapshot.document.tasks.isEmpty()) return
         val device = parseNonNegativeInt(inputDeviceIndex, 0) ?: return toastInvalid()
         val ckpt = parseDoubleField(inputGpuCkpt, 600.0, allowZero = true) ?: return toastInvalid()
+        val selectedNttType = nttType
+        val verbose = chkVerbose.isChecked
+        val selftest = snapshot.document.selftest
+        val benchmark = snapshot.document.benchmark
+        val channel = when {
+            selftest -> RunLogStore.Channel.WORKTODO_SELFTEST
+            benchmark -> RunLogStore.Channel.WORKTODO_BENCHMARK
+            else -> RunLogStore.Channel.ECM
+        }
+        queueRunning = true
         beginStage1()
+        replaceOutput(Tab.ECM, "")
+        val pending = StringBuilder()
+        var progress: String? = null
+        val flush = Runnable {
+            val (text, latest) = synchronized(pending) {
+                (pending.toString() to progress).also {
+                    pending.setLength(0)
+                    progress = null
+                }
+            }
+            if (!isDestroyed) {
+                appendOutput(Tab.ECM, text)
+                if (queueRunning && latest != null) {
+                    queueProgress = latest
+                    renderWorktodo()
+                }
+            }
+        }
+        fun publish(text: String, latest: String? = null) {
+            synchronized(pending) {
+                if (pending.isEmpty() && progress == null) mainHandler.postDelayed(flush, 100)
+                pending.append(text)
+                if (latest != null) progress = latest
+            }
+            if (text.isNotEmpty() && AppSettings.isLogToFileEnabled(this)) {
+                runCatching { logStore.append(channel, text) }
+            }
+        }
         workerExecutor.execute {
             syncStage1Stop()
+            if (AppSettings.isLogToFileEnabled(this)) {
+                runCatching { logStore.beginSession(channel, "=== Worktodo: worktodo.txt · Worker #1 ===") }
+            }
+            var completed = 0
+            var rejected = 0
             try {
-                val lines = contentResolver.openInputStream(uri)?.use { stream ->
-                    BufferedReader(InputStreamReader(stream)).readLines()
-                } ?: emptyList()
-                if (lines.isEmpty()) {
-                    runOnUiThread {
-                        outputTextEcm.text = "Error: empty file"
-                        setBusy(false, Tab.ECM)
-                    }
-                    return@execute
-                }
-
-                val (channel, isBenchmark, isRaw) = detectWorktodoMode(lines)
-                val modeName = when {
-                    isRaw -> "raw"
-                    isBenchmark -> "benchmark"
-                    else -> "selftest"
-                }
-                val header = "=== Worktodo: ${uri.lastPathSegment ?: "unknown"} ($modeName) ==="
-
-                // Start log session
-                if (AppSettings.isLogToFileEnabled(this)) {
-                    logStore.beginSession(channel, header)
-                }
-
-                val sb = StringBuilder()
-                sb.appendLine(header)
-                var pass = 0
-                var fail = 0
-                var total = 0
-
-                var i = 0
-                while (i < lines.size && !stage1StopRequested) {
-                    val cur = lines[i].trim().removePrefix("\uFEFF")
-                    if (cur.isEmpty() || (cur.startsWith("#") && total == 0)) {
-                        i++
-                        continue
-                    }
-                    val nativeRow = cur.startsWith("ECM=") || cur.startsWith("ECM2=") ||
-                        cur.startsWith("ECMSTAGE1=")
-                    if (!nativeRow && !cur.startsWith("echo")) {
-                        i++
-                        continue
-                    }
-                    val nextLine = if (i + 1 < lines.size) lines[i + 1].trim() else null
-                    val wl = if (nativeRow) null else WorktodoLine.parse(cur, nextLine)
-                    if (wl == null && !nativeRow) {
-                        val skipMsg = "  [SKIP] $cur\n"
-                        sb.append(skipMsg)
-                        logStore.append(channel, skipMsg)
-                        i++
-                        continue
-                    }
-                    total++
-                    val progress = "[$total]"
-                    val detail = if (wl == null) "$progress $cur\n"
-                        else "$progress N=${wl.nExpr} σ=${wl.sigma} curves=${wl.gpuCurves} B1=${wl.b1}\n"
-                    sb.append(detail)
-                    logStore.append(channel, detail)
-                    runOnUiThread { outputTextEcm.text = sb.toString() }
-
-                    val capture = StringBuilder()
-                    val logCallback = EcmLogCallback { line ->
-                        val t = line.trim()
-                        if (isRaw) {
-                            // Raw mode: dump all output to scroll window
-                            capture.appendLine(t)
-                        } else if (isBenchmark) {
-                            if (t.contains("gputime=")) {
-                                capture.append("  ").appendLine(t)
-                            }
-                        } else {
-                            // Selftest
-                            if (t.contains("factor[") || t.contains("gputime=")) {
-                                capture.append("  ").appendLine(t)
-                            }
+                while (!stage1StopRequested) {
+                    val task = worktodoQueue.claim() ?: break
+                    var advance = false
+                    var invalid = false
+                    try {
+                        runOnUiThread {
+                            queueProgress = ""
+                            renderWorktodo()
                         }
-                    }
-
-                    val startTime = System.currentTimeMillis()
-                    val tail = try {
-                        nativeRunEcm(
-                            wl?.nExpr.orEmpty(), wl?.b1 ?: 0.0, wl?.b2 ?: 0.0, wl?.gpuCurves ?: 0,
-                            wl?.deviceIndex ?: device, wl?.verbose ?: false, ckpt, wl?.sigma.orEmpty(),
-                            wl?.mulPath.orEmpty(), wl?.sqrPath.orEmpty(), wl?.addPath.orEmpty(),
-                            wl?.subPath.orEmpty(), wl?.specialMultPath.orEmpty(),
-                            wl?.saveFile.orEmpty(), wl?.saveAppend ?: false,
-                            wl?.edwards ?: true, selectedNttType, if (nativeRow) cur else "", logCallback,
+                        publish("START: ${task.command}\n")
+                        val line = if (task.desktop) null else WorktodoLine.parse(task.command, task.expected)
+                        if (!task.desktop && line == null) {
+                            publish("# ERROR ${task.command}\n")
+                            invalid = true
+                            advance = true
+                            rejected++
+                            continue
+                        }
+                        var factor: String? = null
+                        val callback = EcmLogCallback { output ->
+                            if (selftest) {
+                                val match = WORKTODO_FACTOR.find(output)
+                                if (match != null) factor = match.groupValues[1]
+                            }
+                            val columns = output.substringAfter("stage1_ntt_progress:", "")
+                            val latest = columns.takeIf(String::isNotBlank)?.trim()
+                            val display = when {
+                                !selftest && !benchmark -> output
+                                "gputime=" in output || "ERROR" in output || (selftest && "factor[" in output) -> output
+                                else -> ""
+                            }
+                            if (display.isNotEmpty() || latest != null) publish(display, latest)
+                        }
+                        val tail = nativeRunEcm(
+                            line?.nExpr.orEmpty(), line?.b1 ?: 0.0, line?.b2 ?: 0.0, line?.gpuCurves ?: 0,
+                            line?.deviceIndex ?: device, verbose || line?.verbose == true, ckpt, line?.sigma.orEmpty(),
+                            line?.mulPath.orEmpty(), line?.sqrPath.orEmpty(), line?.addPath.orEmpty(),
+                            line?.subPath.orEmpty(), line?.specialMultPath.orEmpty(),
+                            line?.saveFile.orEmpty(), line?.saveAppend ?: false,
+                            line?.edwards ?: true, selectedNttType, if (task.desktop) task.command else "", callback,
                         )
-                    } catch (e: Exception) {
-                        "Error: ${e.message}"
-                    }
-                    val elapsed = (System.currentTimeMillis() - startTime) / 1000.0
-
-                    val resultLine: String
-                    val expected = wl?.expectedFactor.orEmpty()
-                    if (tail.contains("RESULT: STOPPED")) {
-                        stage1StopRequested = true
-                        resultLine = "  STOPPED (${elapsed}s)\n"
-                    } else if (!tail.contains("RESULT: OK")) {
-                        fail++
-                        resultLine = "  FAIL (${elapsed}s)\n$tail"
-                    } else if (isRaw || isBenchmark) {
-                        resultLine = "  done (${elapsed}s)\n"
-                    } else {
-                        // Selftest: nativeRunEcm returns only "RESULT: OK" when logCallback
-                        // is active (full output goes to callback). Extract factor from
-                        // the captured callback lines, not from tail.
-                        val factorFound = extractFactor(capture.toString())
-                        if (factorFound != null && factorFound == expected && expected.isNotEmpty()) {
-                            pass++
-                            resultLine = "  PASS (${elapsed}s)\n"
-                        } else if (expected.isNotEmpty()) {
-                            fail++
-                            resultLine = "  FAIL expected=$expected got=${factorFound ?: "(none)"} (${elapsed}s)\n"
-                        } else {
-                            resultLine = "  done (${elapsed}s)\n"
+                        publish(tail)
+                        when (tail.lineSequence().lastOrNull { it.startsWith("RESULT: ") }) {
+                            "RESULT: INVALID WORKTODO" -> {
+                                advance = true
+                                invalid = true
+                                rejected++
+                            }
+                            "RESULT: OK" -> {
+                                val expected = line?.expectedFactor.orEmpty()
+                                invalid = selftest && expected.isNotEmpty() && factor != expected
+                                if (invalid) {
+                                    publish("FAIL expected=$expected got=${factor ?: "(none)"}\n")
+                                    rejected++
+                                } else {
+                                    if (selftest && expected.isNotEmpty()) publish("PASS\n")
+                                    completed++
+                                }
+                                advance = true
+                            }
+                            else -> break
+                        }
+                    } finally {
+                        worktodoQueue.finish(task, advance, invalid)
+                        runOnUiThread {
+                            queueProgress = ""
+                            renderWorktodo()
                         }
                     }
-
-                    val blk = capture.toString() + resultLine
-                    sb.append(blk)
-                    logStore.append(channel, blk)
-
-                    runOnUiThread {
-                        outputTextEcm.text = sb.toString()
-                        scrollToOutput(Tab.ECM)
-                    }
-                    i++
                 }
-
-                val summary = "\n=== Results: $pass PASS, $fail FAIL, $total TOTAL ===\n"
-                sb.append(summary)
-                logStore.append(channel, summary)
-
-                runOnUiThread {
-                    outputTextEcm.text = sb.toString()
-                    setBusy(false, Tab.ECM)
-                    scrollToOutput(Tab.ECM)
-                    if (AppSettings.isLogSavedToastEnabled(this)) {
-                        val path = logStore.displayPath(channel)
-                        Toast.makeText(
-                            this, getString(R.string.log_saved_toast, path), Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    outputTextEcm.text = "Error reading file: ${e.message}"
-                    setBusy(false, Tab.ECM)
-                }
+            } catch (error: Exception) {
+                publish("ERROR: ${error.message}\n")
+            }
+            publish("Worktodo: $completed completed, $rejected rejected\n")
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                mainHandler.removeCallbacks(flush)
+                flush.run()
+                queueRunning = false
+                queueProgress = ""
+                setBusy(false, Tab.ECM)
             }
         }
     }
@@ -1049,7 +1103,6 @@ class MainActivity : AppCompatActivity() {
         showSavedToast: Boolean = true,
         block: () -> String,
     ) {
-        val output = outputFor(tab)
         setBusy(true, tab)
         workerExecutor.execute {
             beginLoggedSession(tab, sessionHeader)
@@ -1063,9 +1116,9 @@ class MainActivity : AppCompatActivity() {
                 appendToLog(tab, "\n")
             }
             runOnUiThread {
-                output.text = result
+                if (isDestroyed) return@runOnUiThread
+                replaceOutput(tab, result)
                 setBusy(false, tab)
-                scrollToOutput(tab)
                 if (showSavedToast && AppSettings.isLogSavedToastEnabled(this)) {
                     notifyLogSaved(tab)
                 }
@@ -1082,12 +1135,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btn_import_tune).isEnabled = !busy
         updateTuneExportButton()
         findViewById<View>(R.id.btn_stage1_files).isEnabled = !busy
-        findViewById<View>(R.id.btn_worktodo).isEnabled = !busy
+        renderWorktodo()
         inputEngine.isEnabled = !busy
         inputNttType.isEnabled = !busy
         when (tab) {
-            Tab.ECM -> progressEcm.visibility = if (busy) View.VISIBLE else View.GONE
-            Tab.TUNE -> progressTune.visibility = if (busy) View.VISIBLE else View.GONE
+            Tab.ECM -> progressEcm.visibility = if (busy) View.VISIBLE else View.INVISIBLE
+            Tab.TUNE -> progressTune.visibility = if (busy) View.VISIBLE else View.INVISIBLE
         }
         findViewById<MaterialButton>(R.id.btn_probe).isEnabled = !busy
         findViewById<MaterialButton>(R.id.btn_short).isEnabled = !busy
@@ -1169,6 +1222,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PERF_REFRESH_MS = 1500L
         private val workerExecutor = Executors.newSingleThreadExecutor()
+        private val worktodoFileExecutor = Executors.newSingleThreadExecutor()
+        private val WORKTODO_FACTOR = Regex("""factor\[\d+\]\s*=\s*(\d+)""")
 
         @JvmField
         var openClLoadError: String? = null

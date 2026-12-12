@@ -58,6 +58,8 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 ## 硬件
 
 - [Android 测试机 HUAWEI nova 11](hardware/ANDROID_HUAWEI_NOVA_11.md) 记录 Snapdragon 778G 4G 的 CPU 调频分组、NEON 扩展、系统版本和 Adreno 642L OpenCL 驱动。
+- [Android 测试机 Xiaomi 15](hardware/ANDROID_XIAOMI_15.md) 记录骁龙 8 至尊版的 Oryon CPU 拓扑、I8MM/BF16、系统版本和 Adreno 830 OpenCL 3.0 驱动。
+- [Android 测试机理论性能对照（本机 HTML）](web/android-test-device-performance.html) 对照小米 15 和华为 nova 11 的 CPU 单核与全核、GPU 算力和 DRAM 带宽。
 - [NVIDIA GPU Family / Chip / SM / CUDA 速查表](hardware/NVIDIA_GPU_FAMILY.md) 汇总 GPU 芯片、计算能力、CUDA 原生目标和 Tensor Core 代际。
 
 ## 性能与后续工作

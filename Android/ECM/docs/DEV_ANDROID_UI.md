@@ -120,6 +120,8 @@ private fun updateDarkModeEnabled() {
 
 每次运行以 `=== yyyy-MM-dd HH:mm:ss ===` 分段追加。路径显示在各自输出卡片底部 `log_path_ecm` / `log_path_tune`。
 
+ECM 和 Tune 的输出各有独立滚动区。停在输出区底部时会跟随新日志，向上翻阅时保留阅读位置。新日志和 Tune 实时进度在输出区内更新。
+
 ---
 
 ## 5. 深色模式资源

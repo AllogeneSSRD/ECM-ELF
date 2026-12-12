@@ -45,11 +45,12 @@ object DevicePerfMonitor {
 
     fun format(snapshot: Snapshot): String {
         return buildString {
-            appendLine("GPU 占用: ${snapshot.gpuBusyPercent}")
-            appendLine("GPU 频率: ${snapshot.gpuFreqMhz}")
+            append("GPU 占用: ${snapshot.gpuBusyPercent}")
             if (snapshot.gpuSourceHint.isNotEmpty()) {
-                appendLine("GPU 数据源: ${snapshot.gpuSourceHint}")
+                append(" (${snapshot.gpuSourceHint})")
             }
+            appendLine()
+            appendLine("GPU 频率: ${snapshot.gpuFreqMhz}")
             appendLine("GPU 温度: ${snapshot.gpuTempC}")
             appendLine("CPU 温度: ${snapshot.cpuTempC}")
             appendLine("机身温度: ${snapshot.skinTempC}")
@@ -103,10 +104,13 @@ object DevicePerfMonitor {
             SRC_SYSFS -> "sysfs"
             else -> null
         }
-        val parts = mutableListOf<String>()
-        label(busySrc)?.let { parts.add("占用=$it") }
-        label(freqSrc)?.let { parts.add("频率=$it") }
-        return parts.joinToString(", ")
+        val busy = label(busySrc)
+        val frequency = label(freqSrc)
+        return when {
+            frequency == null || busy == frequency -> busy.orEmpty()
+            busy == null -> "频率=$frequency"
+            else -> "$busy, 频率=$frequency"
+        }
     }
 
     private fun readGpuBusyPercentFallback(): String {

@@ -18,6 +18,7 @@
 │   ├── ecm.log
 │   └── tune.log
 ├── tune.toml                  ← 桌面同格式的调优档案
+├── worktodo.txt               ← Android 工作队列
 ├── .ecm_ckpt_<bits>_<hex>.dat  ← GPU checkpoint 自动保存（相对工作目录）
 ├── <save_file>                 ← -save / -savea 指定的分解结果行
 └── opencl_cache/
@@ -37,6 +38,7 @@ Android 11+ 部分文件管理器需对「Android/data」授权后才可浏览�
 | 设置 | XML 文件 | `.../config/ecm_app_settings.xml` | 保留 | **保留** | 删除 |
 | 运行日志 | 追加写入 | `.../logs/*.log` | 保留 | **保留** | 删除 |
 | Tune 档案 | native 读写 | `.../tune.toml` | 保留 | **保留** | 删除 |
+| Worktodo | 原子替换 | `.../worktodo.txt` | 保留 | **保留** | 删除 |
 | GPU checkpoint | native 写入 | `.../.ecm_ckpt_*.dat` | 保留 | **通常保留**¹ | 删除 |
 | ECM 分解 save | native 追加 | `.../<save_file>` | 保留 | **保留** | 删除 |
 | OpenCL 磁盘缓存 | native 写入 | `.../opencl_cache/*.bin` | 保留 | **通常保留**¹ | 删除 |

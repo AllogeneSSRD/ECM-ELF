@@ -33,6 +33,7 @@ struct Stage1ExecutionPreferences {
     bool cuda_low_cpu = false;
     int verbose=0;
     bool ntt_diagnostics = false;
+    bool ntt_report_selection = false;
     int device_index;
     std::string gpu_mul_path,gpu_sqr_path,gpu_add_path,gpu_sub_path,gpu_special_mult_path;
 };

@@ -25,7 +25,9 @@ Android 应用使用设备厂商的 OpenCL 运行 ECM Stage 1。Edwards NTT 与�
 
 - 在 **Stage 1 engine** 选 **Edwards NTT**，输入 `2^p-1`、B1、曲线数和可选的无前缀 64 位 sigma。Edwards 使用固定的 `48LCM` 标量。固定 sigma 批次使用连续的 sigma。
 - **NTT type** 可选 **Automatic**、**0**（Goldilocks 线性）、**1**（Goldilocks 加权）、**20**（加权 CRT）、**71**（PRPLL 3161）、**74**（带误差检查的 PRPLL 323161）。类型有各自的指数范围，PRPLL 路径从约 131 万位起。设备和计划限制由共享执行器检查。
-- **Worktodo** 可读桌面格式的 `ECM=`、`ECM2=`、`ECMSTAGE1=` 和 Android 原有的 `echo … | ecm …`。前三种按 Edwards NTT 执行，支持任务行中的已知因子。`ECMSTAGE1=` 从保存文件名读取 B1。应用按文件顺序读取任务，原文件由用户管理。
+- **Worktodo** 管理应用数据目录的 `worktodo.txt`。可编辑、追加导入或导出。队列预览标出当前任务和实时进度，并显示接下来的任务。运行期间可以编辑后续任务，当前任务在安全停止后可修改。应用顺序执行 Worker #1 的任务，完成后移除该行，格式错误标为 `# ERROR`，执行失败或停止保留当前行。
+- 队列读取桌面的 `ECM=`、`ECM2=`、`ECMSTAGE1=` 和 Android 原有的 `echo … | ecm …`。前三种按 Edwards NTT 执行，支持任务行中的已知因子。`ECMSTAGE1=` 从保存文件名读取 B1。无 worker 标题的任务属于 Worker #1。其他 worker 的任务、注释和 Stage 2 行保留供导出。
+- 单次运行和队列中的 Edwards NTT 会自动读取同目录 `tune.toml`，用于匹配 NAF、批量和算术计划。运行日志以 `source=cache` 标记档案命中，以 `source=default` 标记使用默认计划。
 - **Stop at next safe point** 会在下一个可保存的 NTT 切片边界停下。通过 **Stage 1 files** 导入导出 `.ckpt` 和 `.save`。迁移检查点时保留原文件名，并使用相同的目标、B1、曲线数及 sigma 设置。桌面端将文件放到任务的 `tmp_dir`。
 - Edwards 输出使用 `ECM-EDWARDS-AM` 格式。B2 大于 B1、批次没有找到因子且已保存端点时，应用同时写出 `worktodo.stage2.txt`。交接时把 `.save` 放到桌面 Stage 2 的保存目录，并把 `worktodo.stage2.txt` 设为该 worker 的队列。
 - type 74 的算术检查或编译失败时，Stage 1 从上一份已验证状态切换到 type 71。HUAWEI FOA-AL00 的 Adreno 驱动在已测 type 74 样例中触发了该回退。
@@ -37,7 +39,7 @@ Android 应用使用设备厂商的 OpenCL 运行 ECM Stage 1。Edwards NTT 与�
 - **Type** 下拉框可同时选中 **0、1、20、71、74** 中的多个类型，命令预览用冒号连接它们。
 - 选择 **exp**（梅森指数）或 **length**（变换点数）。这两个参数的切换规则与桌面相同。与 **naf** 和 **batch** 一样，它们可使用双滑块粗选，也可输入精确起止值。起止值相同时测量单个值，`length` 输入框接受 `K` 或 `k` 后缀。NAF 自动选窗时略去 `naf`，`batch` 范围按整数逐批尝试。
 - **time** 使用桌面单位，`1` 表示每组以 100 毫秒为目标。**repeat** 用两个输入框分别填写粗测和精测组数，对应 `repeat=粗测:精测`。高级选项可设置 `find` 吞吐门槛和设备序号。`force` 用于重新测量已有记录。
-- 调优会运行至搜索完成或用户点击 **停止调优**。停止在安全边界生效，已完成的测量会写入档案。输出区原地更新候选测量进度。每个批量完成后，日志保留一行基本参数和吞吐（`iter/s`）。每组搜索结束再汇总最优批量和达到 `find` 门槛的批量。在日志底部查看时自动跟随新输出，向上查看时停留在当前内容。
+- 调优会运行至搜索完成或用户点击 **停止调优**。停止在安全边界生效，已完成的测量会写入档案。输出区原地更新候选测量进度。每个批量完成后，日志保留一行基本参数和吞吐（`iter/s`）。每组搜索结束再汇总最优批量和达到 `find` 门槛的批量。
 - 本地 `tune.toml` 与桌面 OpenCL 共用 `[ntt.opencl].matrix` 的格式和解析器。**导入**验证 OpenCL Stage 1 记录后安装整个文件。已有档案时，应用会先询问是否替换。**导出**通过 Android 文件选择器保存整个文件。CUDA、CPU 等区段也随文件保留。型号相同的 GPU 可复用调优记录，应用会检查当前设备支持的计划和内存预算。字段含义见 [OpenCL Tune 格式](../../docs/usage/TUNE.md#opencl-stage1)，存储位置见 [Android 数据存储](docs/DEV_ANDROID_STORAGE.md#5-tunetoml)。
 
 ### 界面与诊断
@@ -69,7 +71,7 @@ Gradle 任务 `syncEcmStage1Kernels` 在构建前将 `src/opencl/resources`、�
 
 8 Elite (830) 上 `getprop` 无 `vendor.gpu.freq`，且 sysfs 常被 SELinux 拒绝，占用/频率可能长期为 `—`，属机型限制。
 
-面板会显示 `GPU 数据源: 占用=系统属性, 频率=系统属性` 等来源标签。
+GPU 数据源跟在占用率后面，例如 `GPU 占用: 5 % (sysfs)`。频率有单独来源时，括号内也会标出频率来源。
 
 若仍为 `—`，在电脑上查找本机属性名并反馈或自行加入 `sys_gpu_stats.cpp` 的 `kFreqProps`：
 
