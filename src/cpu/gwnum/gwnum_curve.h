@@ -8,6 +8,7 @@
 #include "ecm/stage1/task.h"
 #include "../../common/stage1/edwards/initialize.h"
 #include "ecm/stage1/gwnum_abi.h"
+#include "stage1_layout.h"
 #include "../stage1/edwards/ecm_edwards_cpu.h"
 
 // Production and tuning must budget identical dictionaries and use the same
@@ -24,7 +25,9 @@ inline uint32_t edwards_chunk_bits(size_t scalar_bits, size_t bits, bool gwnum) 
 // A tuning request is worker-local. A null request runs the full scalar.
 struct GwnumLoopProbe {
     using Clock = std::chrono::steady_clock;
-    size_t warmup, iterations;
+    size_t warmup = 0, iterations = 0;
+    unsigned duration_ms = 0; // zero selects a fixed number of iterations
+    ecm_gw_fft_layout layout{};
     std::function<void()> synchronize;
     Clock::time_point begin{}, end{};
     uint32_t length = 0;
@@ -35,6 +38,7 @@ struct GwnumLoopProbe {
 struct GwnumTarget {
     mutable std::atomic<uint64_t> iterations{0}, nanoseconds{0};
     void report_loop(const char* curve, unsigned threads, int window) const;
+    ecm_gw_fft_layout layout{};
     unsigned exponent = 0;
     std::vector<uint32_t> modulus;
     GwnumTarget(mpz_srcptr n, const ecm_stage1::Stage1Identity& identity, bool enabled);
@@ -44,6 +48,16 @@ struct GwnumTarget {
 const char* mont_stage1_gwnum_load_error();
 const char* edwards_stage1_gwnum_load_error();
 bool gwnum_has_native_dictionary(unsigned exponent);
+
+// Measured starting windows for the native Mersenne dictionary. The
+// table doubles at each step, so short chains keep smaller dictionaries.
+inline int gwnum_auto_window(unsigned exponent, double b1) {
+    if (b1 < 5000 || exponent > 65536 || !gwnum_has_native_dictionary(exponent)) return 6;
+    if (b1 < 10000) return 7;
+    if (b1 < 20000) return 8;
+    if (b1 < 50000) return 9;
+    return 10;
+}
 
 class GwnumEdwards final : public EdwardsNafEngine {
     const GwnumTarget& target;

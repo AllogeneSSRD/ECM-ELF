@@ -22,6 +22,7 @@ target_compile_definitions(ecm_gwnum PRIVATE "ECM_GW_FFT_BUILD=\"${_fft_build}\"
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ECM_GWNUM_ROOT}/gwnum64.lib")
 set(_loop_identity "${_fft_build}")
 foreach(_file "src/cpu/gwnum/gwnum_plugin.cpp" "src/cpu/gwnum/gwnum_curve.cpp"
+              "src/cpu/gwnum/stage1_layout.h" "src/cpu/gwnum/stage1_profile.h"
               "src/cpu/gwnum/gwnum_curve.h" "src/cpu/gwnum/stage1_tune.h" "src/cpu/stage1/edwards/ecm_edwards_cpu.cpp")
     file(SHA256 "${ECM_ROOT}/${_file}" _hash)
     string(APPEND _loop_identity "${_hash}")

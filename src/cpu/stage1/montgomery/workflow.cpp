@@ -12,6 +12,7 @@
 #include "checkpoint.h"
 #include "ecm_mont_cpu.h"
 #include "../../gwnum/gwnum_curve.h"
+#include "../../gwnum/stage1_profile.h"
 #include "simd_mont_curve.h"
 #include "../../../common/stage1/montgomery/prac/ecm_prac_plan.h"
 #include "ecm/io/save.h"
@@ -184,7 +185,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
             return result;
         }
     }
-    const GwnumTarget target(N, opt.identity, use_gwnum);
+    GwnumTarget target(N, opt.identity, use_gwnum);
     if (use_gwnum && target.modulus.empty()) {
         ecm_ts_fprintf(stderr, "ERROR: invalid GWNUM Montgomery modulus\n");
         return result;
@@ -390,6 +391,16 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
         nthreads = tasks;
     if (nthreads < 1)
         nthreads = 1;
+#ifdef _WIN64
+    if (use_gwnum && !use_prac && torsion == 1 && B1 >= 50000 && B1 <= UINT32_MAX) {
+        if (const auto tuned = ecm_cpu_loop::select_plan(opt.execution.ntt.tune_file, target.exponent,
+                uint64_t(B1), nthreads, opt.execution.affinity_cpus, 0)) {
+            target.layout = tuned.layout;
+            ecm_ts_fprintf(stdout, "cpu_stage1_tune: matched ladder threads=%u fft_impl=%u\n",
+                           nthreads, target.layout.ordinal);
+        }
+    }
+#endif
     std::string execution_details = std::string("cpu_impl=") + (use_simd ? "ifma" : use_gwnum ? "gwnum" : "scalar") +
         " chain=" + (use_prac ? "prac" : "ladder") +
         " modulus_bits=" + std::to_string(modulus_bits) +

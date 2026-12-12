@@ -2,7 +2,7 @@
 
 **CPU Stage1 用 GWNUM 做浮点加权 FFT。** Windows x64 插件链接 Prime95 31.6 build 1 的 `gwnum64.lib`，支持 Montgomery PARAM0 和 Edwards。CPU Stage2 的 `gwpoly` 另用 `polymult64.lib` 处理多项式。
 
-每个 handle 只用一个线程，关闭 GWNUM 的 benchmark 选型。本文的 kernel 指库内的 CPU 汇编例程。
+每个 handle 只用一个线程，关闭 GWNUM 的 benchmark 选型。Stage1 可按[主循环实测](../usage/TUNE.md#cpu-stage1-主循环)在原生长度内指定实现。插件核对长度、实现序号、类型、架构、Pass 分解和缓存行倍数。生产校验失败时回退到默认计划，调优校验失败则中止该组。本文的 kernel 指库内的 CPU 汇编例程。
 
 [构建入口](../../tools/build/gwnum/CMakeLists.txt) · [Stage1 插件](../../src/cpu/gwnum/gwnum_plugin.cpp) · [Stage2 初始化](../../src/cpu/stage2/gwpoly.cpp#L87) · [上游 31.6 build 1](https://www.mersenne.org/download/software/v31/31.06/)
 

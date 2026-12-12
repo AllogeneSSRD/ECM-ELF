@@ -1,9 +1,7 @@
 #include "ecm/stage1/gwnum_abi.h"
 
-extern "C" {
-#include <cpuid.h>
-#include <gwnum.h>
-}
+#include "gwnum_fft_layout.h"
+#include "stage1_layout.h"
 
 #include <algorithm>
 #include <array>
@@ -94,10 +92,29 @@ public:
     Arithmetic(const Arithmetic&) = delete;
     Arithmetic& operator=(const Arithmetic&) = delete;
 
-    bool setup_arithmetic(const uint32_t* modulus, uint32_t exponent, ErrorBuffer error) {
+    bool setup_arithmetic(const uint32_t* modulus, uint32_t exponent, ErrorBuffer error,
+                          const ecm_gw_fft_layout* layout = nullptr) {
         gwset_num_threads(&gw, 1);
         gwclear_use_benchmarks(&gw);
         gwset_will_error_check(&gw);
+        if (layout) {
+            if (!exponent || !layout->length || layout->length > UINT32_MAX ||
+                !layout->ordinal || layout->ordinal > 256)
+                return error.report("Invalid Stage1 FFT selection");
+            // An editable profile may select an implementation, never a
+            // different length. Check before allocating any forced plan.
+            const std::lock_guard<std::mutex> lock(setup_mutex);
+            gwhandle native{};
+            gwinit(&native);
+            gwset_num_threads(&native, 1);
+            gwclear_use_benchmarks(&native);
+            gwset_will_error_check(&native);
+            const bool matches = !gwinfo(&native, 1.0, 2, exponent, -1) && native.FFTLEN == layout->length;
+            gwdone(&native);
+            if (!matches) return error.report("Stage1 FFT length changed");
+            gwset_minimum_fftlen(&gw, static_cast<unsigned long>(layout->length));
+            gw.bench_pick_nth_fft = layout->ordinal;
+        }
 
         int result;
         {
@@ -110,6 +127,9 @@ public:
             gwerror_text(&gw, result, reason, sizeof(reason));
             return error.report("GWNUM setup failed (%d): %s", result, reason);
         }
+        if (layout && (gw.bench_pick_nth_fft || gw.ZERO_PADDED_FFT || gw.GENERAL_MMGW_MOD ||
+                       !gw_same_fft_layout(*layout, gw_fft_layout(gw, layout->ordinal))))
+            return error.report("Stage1 FFT layout not available");
         gwerror_checking(&gw, 1);
         // General plans can have an internal bit length larger than the modulus.
         binary.resize(static_cast<size_t>(gw.bit_length) / 32 + 8);
@@ -180,8 +200,9 @@ class Ladder : public Arithmetic {
 public:
     explicit Ladder(uint32_t width) : Arithmetic(width) {}
 
-    bool setup(const uint32_t* modulus, uint32_t exponent, ErrorBuffer error) {
-        if (!setup_arithmetic(modulus, exponent, error)) return false;
+    bool setup(const uint32_t* modulus, uint32_t exponent, ErrorBuffer error,
+               const ecm_gw_fft_layout* layout) {
+        if (!setup_arithmetic(modulus, exponent, error, layout)) return false;
         if (square_safe(&gw, 1) && mul_safe(&gw, 1, 1))
             input_normalize = GWADD_DELAY_NORMALIZE;
         spectral_difference = mul_safe(&gw, 1, 0) && muladd_safe(&gw, 0, 1, 0);
@@ -248,10 +269,10 @@ bool is_residue(const uint32_t* value, const uint32_t* modulus, uint32_t words) 
                                         std::make_reverse_iterator(modulus));
 }
 
-void* create(const uint32_t* modulus, uint32_t words, uint32_t mersenne_exponent,
+void* create_layout(const uint32_t* modulus, uint32_t words, uint32_t mersenne_exponent,
              const uint32_t* a24, const uint32_t* xdiff, const uint32_t* x0,
              const uint32_t* z0, const uint32_t* x1, const uint32_t* z1,
-             char* error_data, uint32_t error_size) noexcept {
+             char* error_data, uint32_t error_size, const ecm_gw_fft_layout* layout) noexcept {
     const ErrorBuffer error{error_data, error_size};
     if (!modulus || !words || words > static_cast<uint32_t>(std::numeric_limits<int>::max()) / 32 ||
         modulus[words - 1] == 0 || !(modulus[0] & 1) || (words == 1 && modulus[0] < 3) ||
@@ -271,7 +292,7 @@ void* create(const uint32_t* modulus, uint32_t words, uint32_t mersenne_exponent
     }
     try {
         auto ladder = std::make_unique<Ladder>(words);
-        if (ladder->setup(modulus, mersenne_exponent, error) &&
+        if (ladder->setup(modulus, mersenne_exponent, error, layout) &&
             ladder->initialize(a24, xdiff, x0, z0, x1, z1, error))
             return ladder.release();
     } catch (const std::exception& exception) {
@@ -474,8 +495,9 @@ class EdwardsNaf : public Arithmetic {
 public:
     explicit EdwardsNaf(uint32_t width) : Arithmetic(width) {}
 
-    bool setup(const uint32_t* modulus, uint32_t exponent, uint32_t entries, ErrorBuffer error) {
-        if (!setup_arithmetic(modulus, exponent, error)) return false;
+    bool setup(const uint32_t* modulus, uint32_t exponent, uint32_t entries, ErrorBuffer error,
+               const ecm_gw_fft_layout* layout) {
+        if (!setup_arithmetic(modulus, exponent, error, layout)) return false;
         modulus_words.assign(modulus, modulus + words);
         gwsetmulbyconst(&gw, 2);
         fused = mulmuladd_safe(&gw, 0, 0, 0, 0);
@@ -637,8 +659,8 @@ public:
     }
 };
 
-void* create_naf(const uint32_t* modulus, uint32_t words, uint32_t exponent, uint32_t entries,
-                 char* message, uint32_t size) noexcept {
+void* create_naf_layout(const uint32_t* modulus, uint32_t words, uint32_t exponent, uint32_t entries,
+                 char* message, uint32_t size, const ecm_gw_fft_layout* layout) noexcept {
     const ErrorBuffer error{message, size};
     if (!modulus || !words || words > INT32_MAX / 32 || !modulus[words - 1] ||
         !(modulus[0] & 1) || (words == 1 && modulus[0] < 3) ||
@@ -649,7 +671,7 @@ void* create_naf(const uint32_t* modulus, uint32_t words, uint32_t exponent, uin
     }
     try {
         auto plan = std::make_unique<EdwardsNaf>(words);
-        if (plan->setup(modulus, exponent, entries, error)) return plan.release();
+        if (plan->setup(modulus, exponent, entries, error, layout)) return plan.release();
     } catch (...) {
         error.report("GWNUM Edwards setup failed");
     }
@@ -657,7 +679,10 @@ void* create_naf(const uint32_t* modulus, uint32_t words, uint32_t exponent, uin
 }
 
 const ecm_gwnum_naf_api naf_api{
-    sizeof(ecm_gwnum_naf_api), create_naf,
+    sizeof(ecm_gwnum_naf_api),
+    [](const uint32_t* n, uint32_t w, uint32_t p, uint32_t entries, char* msg, uint32_t size) {
+        return create_naf_layout(n, w, p, entries, msg, size, nullptr);
+    },
     [](void* ctx, const uint32_t* xyz, const uint32_t* table, char* msg, uint32_t size) noexcept -> int {
         return !ctx || !xyz || !table || !static_cast<EdwardsNaf*>(ctx)->reset(xyz, table, {msg, size});
     },
@@ -816,7 +841,10 @@ const ecm_gwnum_api api{
     ECM_GWNUM_ABI_VERSION,
     sizeof(ecm_gwnum_api),
     GWNUM_VERSION,
-    create,
+    [](const uint32_t* n, uint32_t w, uint32_t p, const uint32_t* a, const uint32_t* x,
+       const uint32_t* x0, const uint32_t* z0, const uint32_t* x1, const uint32_t* z1, char* msg, uint32_t size) {
+        return create_layout(n, w, p, a, x, x0, z0, x1, z1, msg, size, nullptr);
+    },
     advance,
     read,
     destroy
@@ -847,4 +875,9 @@ extern "C" __declspec(dllexport) uint32_t ecm_gwnum_loop_info(
 
 extern "C" __declspec(dllexport) const char* ecm_gwnum_loop_build() noexcept {
     return ECM_GW_LOOP_BUILD;
+}
+
+extern "C" __declspec(dllexport) const GwnumLoopLayouts* ecm_gwnum_loop_layouts(uint32_t version) noexcept {
+    static const GwnumLoopLayouts layouts{create_naf_layout, create_layout};
+    return version == 1 ? &layouts : nullptr;
 }

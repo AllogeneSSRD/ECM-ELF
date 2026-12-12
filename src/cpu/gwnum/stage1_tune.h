@@ -11,7 +11,9 @@ namespace ecm_cpu_loop {
 struct Grid {
     std::vector<unsigned> exponents{12511}, bounds{100000}, windows{8,9,10}, threads{1};
     std::vector<std::string> curves{"e"};
-    unsigned iterations = 4096, warmup = 256, repeats = 3;
+    unsigned iterations = 4096, warmup = 256, repeats = 3, duration_ms = 0;
+    unsigned fine_iters = 0, fine_ms = 0, fine_repeats = 0, keep = 2, fft_ms = 100;
+    bool steady = false, layouts = false;
 };
 
 inline Grid parse(const std::string& spec) {
@@ -43,13 +45,43 @@ inline Grid parse(const std::string& spec) {
         else if (key == "b1") grid.bounds = numbers(2, 2000000000);
         else if (key == "naf") grid.windows = numbers(3, 12);
         else if (key == "threads") grid.threads = numbers(1, 64);
-        else if (parts.size() == 1 && key == "repeat") grid.repeats = numbers(1, 1000).front();
-        else if (parts.size() == 1 && key == "iter") grid.iterations = numbers(1, UINT32_MAX).front();
+        else if (key == "mode" && parts.size() == 1 && (parts[0] == "sync" || parts[0] == "steady"))
+            grid.steady = parts[0] == "steady";
+        else if (key == "fft" && parts.size() == 1 && (parts[0] == "all" || parts[0] == "default"))
+            grid.layouts = parts[0] == "all";
+        else if (key == "fft_ms" && parts.size() == 1) grid.fft_ms = numbers(1, 60000).front();
+        else if (key == "keep" && parts.size() == 1) grid.keep = numbers(1, 256).front();
+        else if ((key == "repeat" || key == "iter" || key == "time") && parts.size() <= 2) {
+            for (size_t j=0; j<parts.size(); ++j) {
+                unsigned value;
+                if (key == "time") {
+                    const auto seconds = fft::real(parts[j]);
+                    if (seconds < 0.001 || seconds > 3600) throw std::runtime_error("time outside 0.001..3600");
+                    value = unsigned(std::round(seconds * 1000));
+                    (j ? grid.fine_ms : grid.duration_ms) = value;
+                } else {
+                    value = unsigned(fft::integer(parts[j], key == "repeat" ? 1000 : UINT32_MAX));
+                    if (!value) throw std::runtime_error("zero " + key);
+                    if (key == "repeat") (j ? grid.fine_repeats : grid.repeats) = value;
+                    else (j ? grid.fine_iters : grid.iterations) = value;
+                }
+            }
+        }
         else if (parts.size() == 1 && key == "warmup") grid.warmup = numbers(0, UINT32_MAX).front();
         else throw std::runtime_error("unknown or invalid parameter: " + key);
     }
     if (keys.count("naf") && grid.curves == std::vector<std::string>{"m0"})
         throw std::runtime_error("Montgomery ladder has no NAF window");
+    if (grid.steady && keys.count("iter")) throw std::runtime_error("steady mode uses time, not iter");
+    if (!grid.steady && grid.duration_ms) throw std::runtime_error("time requires mode=steady");
+    if (grid.steady && !grid.duration_ms) grid.duration_ms = 1000;
+    if (keys.count("fft_ms") && !grid.layouts) throw std::runtime_error("fft_ms requires fft=all");
+    if (grid.fine_iters || grid.fine_ms) {
+        if (!grid.fine_repeats) grid.fine_repeats = grid.repeats;
+        if (grid.fine_iters ? grid.fine_iters <= grid.iterations : grid.fine_ms <= grid.duration_ms)
+            throw std::runtime_error("fine samples must be longer than scan samples");
+    }
+    if (keys.count("keep") && !grid.fine_repeats) throw std::runtime_error("keep requires a fine pass");
     return grid;
 }
 
@@ -81,7 +113,8 @@ public:
 };
 
 inline void measure(Row& row, const std::vector<unsigned>& cpus, mpz_srcptr n, const GwnumTarget& target,
-                    const EdwardsNafPlan* naf, const uint8_t* bits, unsigned chunk) {
+                    const EdwardsNafPlan* naf, const uint8_t* bits, unsigned chunk,
+                    std::vector<std::string>* endpoints = nullptr) {
     Gate gate(row.threads);
     std::vector<GwnumLoopProbe> probes(row.threads);
     std::vector<std::thread> tasks;
@@ -93,6 +126,8 @@ inline void measure(Row& row, const std::vector<unsigned>& cpus, mpz_srcptr n, c
             auto& probe = probes[i];
             probe.warmup = row.warmup;
             probe.iterations = row.iterations;
+            probe.duration_ms = row.duration_ms;
+            probe.layout = row.layout;
             probe.synchronize = [&]{ gate.wait(); };
             using namespace ecm_edwards;
             Integer factor;
@@ -122,6 +157,10 @@ inline void measure(Row& row, const std::vector<unsigned>& cpus, mpz_srcptr n, c
                 if (status != MONT_LADDER_HIT && status != MONT_LADDER_MISS)
                     throw std::runtime_error("Montgomery point loop failed");
             }
+            if (endpoints) {
+                auto& s = endpoints->at(i);
+                for (unsigned j = 0; j < (naf ? 3u : 2u); ++j) s += hex(point[j]) + "/";
+            }
             if (!probe.length || !std::isfinite(probe.roundoff) || probe.roundoff > 0.40)
                 throw std::runtime_error("invalid GWNUM loop diagnostics");
         } catch (...) { gate.cancel(); }
@@ -134,7 +173,14 @@ inline void measure(Row& row, const std::vector<unsigned>& cpus, mpz_srcptr n, c
     gate.check();
     auto first = probes.front().begin, last = probes.front().end;
     double sum = 0;
+    row.sum_iters = 0;
+    row.min_iters = UINT32_MAX;
+    row.max_iters = 0;
     for (const auto& sample : probes) {
+        if (!sample.iterations || sample.iterations > UINT32_MAX) throw std::runtime_error("invalid loop count");
+        row.sum_iters += sample.iterations;
+        row.min_iters = std::min(row.min_iters, unsigned(sample.iterations));
+        row.max_iters = std::max(row.max_iters, unsigned(sample.iterations));
         sum += std::chrono::duration<double>(sample.end - sample.begin).count();
         if (row.length && row.length != sample.length) throw std::runtime_error("inconsistent FFT length");
         row.length = sample.length;
@@ -143,8 +189,209 @@ inline void measure(Row& row, const std::vector<unsigned>& cpus, mpz_srcptr n, c
         last = std::max(last, sample.end);
     }
     row.seconds = std::chrono::duration<double>(last-first).count();
-    row.worker_us = sum * 1e6 / (double(row.iterations) * row.threads);
+    row.worker_us = sum * 1e6 / row.sum_iters;
     if (!(row.worker_us > 0 && row.seconds > 0)) throw std::runtime_error("empty sample");
+}
+
+inline double median(std::vector<double> values) {
+    std::sort(values.begin(), values.end());
+    return (values[(values.size()-1)/2] + values[values.size()/2])/2;
+}
+
+struct Trial {
+    Row plan;
+    std::vector<Row> samples;
+
+    Row summary() const {
+        // Use one actual observation for steady mode: durations and lane
+        // counts covary. For a fixed workload keep the V1 median of times.
+        std::vector<double> rates, seconds, worker, transforms;
+        double error = 0;
+        for (const auto& x : samples) {
+            rates.push_back(x.rate());
+            seconds.push_back(x.seconds);
+            worker.push_back(x.worker_us);
+            transforms.push_back(x.fft_rate);
+            error = std::max(error, x.error);
+        }
+        auto result = samples.front();
+        const auto mid = median(rates);
+        if (plan.duration_ms) {
+            for (const auto& x : samples)
+                if (std::abs(x.rate()-mid) < std::abs(result.rate()-mid)) result = x;
+        } else {
+            result.seconds = median(seconds);
+            result.worker_us = median(worker);
+        }
+        result.fft_rate = median(transforms);
+        result.error = error;
+        for (auto& value : rates) value = std::abs(value-mid);
+        result.mad = 100 * median(rates) / mid;
+        return result;
+    }
+};
+
+inline double fft_sample(const Row& row, unsigned ordinal, ecm_gw_fft_layout& layout, unsigned ms) {
+    ecm_gw_fft_request request{row.length, row.exponent, ordinal, row.threads,
+                               unsigned(row.threads > 1), ms * 0.001, nullptr};
+    ecm_gw_fft_sample sample{};
+    char error[256]{};
+    const auto status = device()->measure(&request, &sample, error, sizeof(error));
+    if (status < 0) throw std::runtime_error(error);
+    if (!status) return 0;
+    layout = sample.layout;
+    if (ms && (!(sample.transforms_per_second > 0) || !std::isfinite(sample.transforms_per_second)))
+        throw std::runtime_error("invalid FFT measurement");
+    return ms ? sample.transforms_per_second : 1;
+}
+
+inline std::vector<Row> shortlist(const std::vector<Row>& scan, unsigned keep) {
+    std::vector<Row> result;
+    const auto add = [&](const Row& row) {
+        if (std::none_of(result.begin(), result.end(), [&](const Row& r) { return r.key() == row.key(); }))
+            result.push_back(row);
+    };
+    // Keep the corresponding default implementation and the production
+    // window, when included in the scan, as controls in the fine pass.
+    const auto stock = scan.front().window ?
+        unsigned(gwnum_auto_window(scan.front().exponent, scan.front().b1)) : 0u;
+    for (size_t i=0; i<std::min<size_t>(keep, scan.size()); ++i) {
+        add(scan[i]);
+        // Retain the FFT winner too. A noisy scan can otherwise discard
+        // precisely the implementation the fine pass needs to compare.
+        const Row* pure = nullptr;
+        for (const auto& r : scan) {
+            if (r.window != scan[i].window) continue;
+            if (!r.layout.ordinal) add(r);
+            else if (!pure || r.fft_rate > pure->fft_rate) pure = &r;
+        }
+        if (pure) add(*pure);
+    }
+    for (const auto& r : scan) if (r.window == stock && !r.layout.ordinal) add(r);
+    return result;
+}
+
+inline std::vector<Row> tournament(const Grid& grid, const fs::path& path, const std::vector<unsigned>& cpus,
+        mpz_srcptr n, const GwnumTarget& target, mpz_srcptr scalar, const uint8_t* bits, size_t nbits,
+        unsigned chunk, const std::vector<Row>& options, bool fine) {
+    using namespace ecm_edwards_memory;
+    const auto scalar_bits = mpz_sizeinbase(scalar, 2);
+    const bool packed = edwards_naf_bytes(scalar_bits) > 64*mib;
+    const auto repeats = fine ? grid.fine_repeats : grid.repeats;
+    const auto run = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
+    std::vector<Trial> trials;
+    // Only one scalar representation is live, even for very large B1.
+    std::unique_ptr<EdwardsNafPlan> naf;
+    auto prepare = [&](const Row& row) {
+        if (naf && unsigned(naf->window()) == row.window) return;
+        naf.reset();
+        if (row.window) naf = std::make_unique<EdwardsNafPlan>(scalar, row.window, packed);
+    };
+    for (auto row : options) {
+        naf.reset();
+        const uint64_t memory = row.threads * gwnum_worker_bytes(row.exponent, row.entries())
+                              + (row.window ? edwards_naf_bytes(scalar_bits, packed) : 0);
+        const auto available = cap_budget(usable_bytes(host_free_bytes().value_or(0), 64*mib),
+                                          "ECM_EDWARDS_CPU_MEMORY_LIMIT_MIB");
+        if (memory > available) {
+            std::cerr << "cpu_stage1_skip: curve=" << row.curve << " exp=" << row.exponent << " b1=" << row.b1
+                      << " threads=" << row.threads << " naf_window=" << row.window
+                      << " estimate_bytes=" << memory << " budget_bytes=" << available << '\n';
+            continue;
+        }
+        row.phase = fine ? "fine" : "scan";
+        row.run = run;
+        row.repeats = repeats;
+        prepare(row);
+        row.total = unsigned(naf ? naf->size() : nbits-1);
+        if (row.warmup >= row.total) throw std::runtime_error("warmup consumes entire scalar");
+        row.duration_ms = fine && grid.fine_ms ? grid.fine_ms : grid.duration_ms;
+        row.iterations = row.duration_ms ? 0 :
+            std::min(fine && grid.fine_iters ? grid.fine_iters : grid.iterations, row.total-row.warmup);
+        row.nonzero = 0;
+        for (size_t i=0; i<row.iterations; ++i)
+            row.nonzero += naf ? ((*naf)[row.total-1-row.warmup-i] != 0) : bits[1+row.warmup+i];
+        trials.push_back({row, {}});
+        if (!grid.layouts || fine) continue;
+        // Compare the same deterministic prefix before timing any forced
+        // implementation. Include every lane, even in a timed sweep.
+        Row check = row;
+        check.duration_ms = check.warmup = 0;
+        check.iterations = std::min(256u, row.total);
+        std::vector<std::string> reference(row.threads);
+        measure(check, cpus, n, target, naf.get(), bits, chunk, &reference);
+        row.length = check.length;
+        for (unsigned k=1; k<=256; ++k) {
+            if (!fft_sample(row, k, row.layout, 0)) break;
+            check.layout = row.layout;
+            std::vector<std::string> actual(row.threads);
+            measure(check, cpus, n, target, naf.get(), bits, chunk, &actual);
+            if (actual != reference) throw std::runtime_error("FFT implementation changed sample endpoint");
+            row.fft_ms = grid.fft_ms;
+            trials.push_back({row, {}});
+        }
+        if (!row.fft_ms) throw std::runtime_error("no comparable FFT layout at native Stage1 length");
+    }
+    if (trials.empty()) return {};
+    // Reverse each adjacent pair of rounds, rotating the first candidate of
+    // each pair. AB/BA cancels order effects while larger grids also rotate.
+    for (unsigned rep=0; rep<repeats; ++rep) {
+        for (size_t slot=0; slot<trials.size(); ++slot) {
+            const auto i = ((rep & 1 ? trials.size()-1-slot : slot) + rep/2) % trials.size();
+            auto& trial = trials[i];
+            Row sample = trial.plan;
+            prepare(sample);
+            const auto transforms = [&] {
+                if (!sample.layout.ordinal) return;
+                ecm_gw_fft_layout observed{};
+                sample.fft_rate = fft_sample(sample, sample.layout.ordinal, observed, sample.fft_ms);
+                if (!sample.fft_rate || observed.length != sample.length || observed.type != sample.layout.type ||
+                    observed.arch != sample.layout.arch || observed.pass1 != sample.layout.pass1 ||
+                    observed.pass2 != sample.layout.pass2 || observed.clm != sample.layout.clm)
+                    throw std::runtime_error("FFT implementation changed during sampling");
+            };
+            if (!(rep & 1)) transforms();
+            measure(sample, cpus, n, target, naf.get(), bits, chunk);
+            if (rep & 1) transforms();
+            trial.samples.push_back(sample);
+            std::cout << "cpu_stage1_sample: curve=" << sample.curve << " exp=" << sample.exponent
+                      << " length=" << sample.length << " b1=" << sample.b1 << " threads=" << sample.threads
+                      << " naf_window=" << sample.window << " phase=" << sample.phase
+                      << " mode=" << (sample.duration_ms ? "steady" : "sync") << " fft_impl=" << sample.layout.ordinal
+                      << " repeat=" << rep+1 << " iterations=" << sample.iterations << " sum_iters=" << sample.sum_iters
+                      << " min_iters=" << sample.min_iters << " max_iters=" << sample.max_iters
+                      << " seconds=" << numeric(sample.seconds) << " worker_us_per_iter=" << numeric(sample.worker_us)
+                      << " iter_per_s=" << numeric(sample.rate()) << " fft_per_s=" << numeric(sample.fft_rate) << std::endl;
+        }
+    }
+    std::vector<Row> measured;
+    for (const auto& trial : trials) measured.push_back(trial.summary());
+    persist(path, measured);
+    std::stable_sort(measured.begin(), measured.end(), [](const Row& a, const Row& b) {return a.score() > b.score();});
+    const auto& best = measured.front();
+    std::cout << "cpu_stage1_best: curve=" << best.curve << " exp=" << best.exponent << " b1=" << best.b1
+              << " threads=" << best.threads << " naf_window=" << best.window << " phase=" << best.phase
+              << " fft_impl=" << best.layout.ordinal << " iter_per_s=" << best.rate()
+              << " us_per_iter=" << best.us() << " mad_pct=" << best.mad << '\n';
+    if (grid.layouts) {
+        std::set<unsigned> reported;
+        for (const auto& fast : measured) {
+            if (!fast.layout.ordinal || !reported.insert(fast.window).second) continue;
+            const auto* pure = &fast;
+            unsigned count = 0;
+            for (const auto& r : measured) {
+                if (r.window != fast.window || !r.layout.ordinal) continue;
+                ++count;
+                if (r.fft_rate > pure->fft_rate) pure = &r;
+            }
+            std::cout << "cpu_stage1_fft: exp=" << fast.exponent << " curve=" << fast.curve
+                      << " threads=" << fast.threads << " naf_window=" << fast.window << " phase=" << fast.phase
+                      << " candidates=" << count << " fft_best=" << pure->layout.ordinal << " loop_best=" << fast.layout.ordinal
+                      << " loop_gain_pct=" << 100*(fast.score()/pure->score()-1) << '\n';
+        }
+    }
+    return measured;
 }
 
 inline void sweep(const Grid& grid, const fs::path& path, const std::string& affinity) {
@@ -199,57 +446,24 @@ inline void sweep(const Grid& grid, const fs::path& path, const std::string& aff
                 }
                 const auto cpus = ecm_config::affinity_indices(bound->logical_cpus);
                 if (cpus.size() != threads) throw std::runtime_error("invalid CPU pool");
-                std::vector<Row> measured;
-                for (auto window : windows) {
-                    Row row{ecm_program::version, api->build, api->cpu, cpu_list(cpus), curve,
-                            exponent, 0, b1, threads, window};
-                    row.build = build;
-                    row.cores = bound->threads;
-                    row.smt = bound->smt_extra;
-                    const bool packed = ed && edwards_naf_bytes(scalar_bits) > 64*mib;
-                    const uint64_t memory = threads * gwnum_worker_bytes(exponent, row.entries())
-                                          + (ed ? edwards_naf_bytes(scalar_bits, packed) : 0);
-                    const auto available = budget();
-                    if (memory > available) {
-                        std::cerr << "cpu_stage1_skip: curve=" << curve << " exp=" << exponent << " b1=" << b1
-                                  << " threads=" << threads << " naf_window=" << window
-                                  << " estimate_bytes=" << memory << " budget_bytes=" << available << '\n';
-                        continue;
-                    }
-                    std::unique_ptr<EdwardsNafPlan> naf;
-                    if (ed) naf = std::make_unique<EdwardsNafPlan>(s.v, window, packed);
-                    row.total = unsigned(ed ? naf->size() : nbits-1);
-                    if (grid.warmup >= row.total) throw std::runtime_error("warmup consumes entire scalar");
-                    row.warmup = grid.warmup;
-                    row.iterations = std::min(grid.iterations, row.total - row.warmup);
-                    row.repeats = grid.repeats;
-                    for (size_t i=0; i<row.iterations; ++i)
-                        row.nonzero += ed ? ((*naf)[row.total-1-row.warmup-i] != 0) : bits.get()[1+row.warmup+i];
-                    std::vector<std::pair<double, double>> samples;
-                    for (unsigned rep=0; rep<row.repeats; ++rep) {
-                        measure(row, cpus, n.v, target, naf.get(), bits.get(), chunk);
-                        samples.emplace_back(row.seconds, row.worker_us);
-                        std::cout << "cpu_stage1_sample: curve=" << curve << " exp=" << exponent << " length=" << row.length
-                                  << " b1=" << b1 << " threads=" << threads << " naf_window=" << window
-                                  << " repeat=" << rep+1 << " iterations=" << row.iterations
-                                  << " seconds=" << numeric(row.seconds) << " worker_us_per_iter=" << numeric(row.worker_us)
-                                  << " iter_per_s=" << numeric(row.rate()) << '\n';
-                    }
-                    std::sort(samples.begin(), samples.end());
-                    const auto& a = samples[(row.repeats-1)/2];
-                    const auto& b = samples[row.repeats/2];
-                    row.seconds = (a.first + b.first)/2;
-                    row.worker_us = (a.second + b.second)/2;
-                    measured.push_back(row);
+                Row base{ecm_program::version, api->build, api->cpu, cpu_list(cpus), curve,
+                         exponent, 0, b1, threads};
+                base.build = build;
+                base.cores = bound->threads;
+                base.smt = bound->smt_extra;
+                base.warmup = grid.warmup;
+                auto run = [&](const std::vector<Row>& options, bool fine) {
+                    return tournament(grid, path, cpus, n.v, target, s.v, bits.get(), nbits, chunk, options, fine);
+                };
+                std::vector<Row> candidates;
+                for (auto w : windows) {
+                    base.window = w;
+                    candidates.push_back(base);
                 }
-                if (measured.empty()) continue;
-                persist(path, measured);
+                const auto scan = run(candidates, false);
+                if (scan.empty()) continue;
                 saved = true;
-                const auto best = std::max_element(measured.begin(), measured.end(),
-                    [](const auto& a, const auto& b) { return a.score() < b.score(); });
-                std::cout << "cpu_stage1_best: curve=" << curve << " exp=" << exponent << " b1=" << b1
-                          << " threads=" << threads << " naf_window=" << best->window
-                          << " iter_per_s=" << best->rate() << " us_per_iter=" << best->us() << '\n';
+                if (grid.fine_repeats) run(shortlist(scan, grid.keep), true);
             }
         }
     }

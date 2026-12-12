@@ -876,16 +876,6 @@ static std::optional<uint64_t> edwards_cpu_budget() {
     return std::nullopt;
 }
 
-// Measured starting windows for the native Mersenne dictionary. The
-// table doubles at each step, so short chains keep smaller dictionaries.
-static int gwnum_auto_window(unsigned exponent, double b1) {
-    if (b1 < 5000 || exponent > 65536 || !gwnum_has_native_dictionary(exponent)) return 6;
-    if (b1 < 10000) return 7;
-    if (b1 < 20000) return 8;
-    if (b1 < 50000) return 9;
-    return 10;
-}
-
 static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool gwnum, int window) {
     using ecm_edwards_memory::mib;
     const uint64_t entries = uint64_t{1} << (window - 2);
@@ -1002,7 +992,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
             return result;
         }
     }
-    const GwnumTarget target(N, opt.identity, use_gwnum);
+    GwnumTarget target(N, opt.identity, use_gwnum);
     if (use_gwnum && target.modulus.empty()) {
         ecm_ts_fprintf(stderr, "ERROR: invalid GWNUM Edwards modulus\n");
         return result;
@@ -1019,10 +1009,13 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
                            use_gwnum ? gwnum_auto_window(target.exponent, B1) : 12;
 #ifdef _WIN64
     if (use_gwnum && !opt.execution.naf_w && std::isfinite(B1) && B1 >= 50000 && B1 <= UINT32_MAX) {
-        if (const auto tuned = ecm_cpu_loop::select_window(opt.execution.ntt.tune_file, target.exponent,
-                                                         uint64_t(B1), requested_workers, opt.execution.affinity_cpus)) {
-            requested_window = int(tuned);
-            ecm_ts_fprintf(stdout, "cpu_stage1_tune: matched naf_window=%u threads=%u\n", tuned, requested_workers);
+        if (const auto tuned = ecm_cpu_loop::select_plan(opt.execution.ntt.tune_file, target.exponent,
+                                                         uint64_t(B1), requested_workers, opt.execution.affinity_cpus,
+                                                         requested_window)) {
+            requested_window = int(tuned.window);
+            target.layout = tuned.layout;
+            ecm_ts_fprintf(stdout, "cpu_stage1_tune: matched naf_window=%u threads=%u fft_impl=%u\n",
+                           tuned.window, requested_workers, target.layout.ordinal);
         }
     }
 #endif
@@ -1137,6 +1130,8 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     }
     const int window = plan->window;
     const uint32_t nthreads = plan->workers;
+    if (nthreads != requested_workers || window != requested_window || minimum_window == initial_window)
+        target.layout = {};
     const bool forced_packed = naf && naf->packed() && edwards_naf_bytes(scalar_bits) <= 64 * ecm_edwards_memory::mib;
     const bool downgraded = window != requested_window || nthreads != requested_workers || forced_packed;
     if (opt.execution.verbose || downgraded) {

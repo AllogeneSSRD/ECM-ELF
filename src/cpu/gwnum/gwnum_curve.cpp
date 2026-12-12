@@ -27,6 +27,7 @@ namespace {
 using Info = uint32_t (*)(void*, int, double*);
 struct Plugin {
     Info info = nullptr;
+    const GwnumLoopLayouts* layouts = nullptr;
     HMODULE module = nullptr;
     const ecm_gwnum_api* api = nullptr;
     const ecm_gwnum_edwards_api* edwards = nullptr;
@@ -63,6 +64,8 @@ struct Plugin {
             return;
         }
         api = table;
+        const auto get_layouts = reinterpret_cast<GetLoopLayouts>(GetProcAddress(module, "ecm_gwnum_loop_layouts"));
+        if (get_layouts) layouts = get_layouts(1);
         info = reinterpret_cast<Info>(GetProcAddress(module, "ecm_gwnum_loop_info"));
         const auto get_edwards = reinterpret_cast<ecm_gwnum_edwards_get_api_fn>(
             GetProcAddress(module, ECM_GWNUM_EDWARDS_GET_API_SYMBOL));
@@ -105,6 +108,7 @@ public:
                 probe->synchronize();
                 probe->begin = Clock::now();
             }
+            if (probe->duration_ms) return std::min<size_t>(count, 256);
             return std::min(count, probe->warmup + probe->iterations - advanced);
         }
         start = Clock::now();
@@ -113,8 +117,16 @@ public:
     bool finish(size_t count, void* plan, bool edwards) {
         if (probe) {
             advanced += count;
-            if (advanced < probe->warmup + probe->iterations) return false;
-            probe->end = Clock::now();
+            if (advanced <= probe->warmup) return false;
+            if (probe->duration_ms) {
+                const auto now = Clock::now();
+                if (now - probe->begin < std::chrono::milliseconds(probe->duration_ms)) return false;
+                probe->iterations = advanced - probe->warmup;
+                probe->end = now;
+            } else {
+                if (advanced < probe->warmup + probe->iterations) return false;
+                probe->end = Clock::now();
+            }
             probe->synchronize();
             if (auto info = gwnum_plugin().info)
                 probe->length = info(plan, edwards, &probe->roundoff);
@@ -315,7 +327,14 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
     }
     if (!plan) {
         entries = count;
-        plan = api->create(target.modulus.data(), words, target.exponent, entries, message, sizeof(message));
+        const auto& layout = probe ? probe->layout : target.layout;
+        if (layout.ordinal && gwnum_plugin().layouts)
+            plan = gwnum_plugin().layouts->edwards(target.modulus.data(), words, target.exponent, entries,
+                                                    message, sizeof(message), &layout);
+        if (!plan && (!layout.ordinal || !probe)) {
+            if (layout.ordinal) ecm_ts_fprintf(stderr, "Stage1 FFT unavailable, reverting to default\n");
+            plan = api->create(target.modulus.data(), words, target.exponent, entries, message, sizeof(message));
+        }
     }
     if (!plan || count != entries) return fail();
     bool prepared = false;
@@ -372,7 +391,11 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
             digits[i] = static_cast<int16_t>(naf[naf.size() - 1 - done - i]);
         if (api->advance(plan, digits.data(), length, message, sizeof(message))) return fail();
         done += length;
-        const bool last = timer.finish(length, plan, true) || done == naf.size();
+        const bool sampled = timer.finish(length, plan, true);
+        // A timed stream reuses the digit schedule on the same accumulator.
+        // It is never published as a mathematical Stage1 result.
+        if (probe && probe->duration_ms && !sampled && done == naf.size()) done = 0;
+        const bool last = sampled || done == naf.size();
         if (!last && (!chunk || !progress)) continue;
         if (api->read(plan, xyz.data(), message, sizeof(message))) return fail();
         if (last) {
@@ -443,10 +466,19 @@ int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_
         }
         auto x0 = export_words(X0.v, count);
         auto z0 = export_words(Z0.v, count);
-        std::unique_ptr<void, decltype(api->destroy)> context(
-            api->create(modulus.data(), count, p, a24_words.data(), xdiff_words.data(),
-                        x0.data(), z0.data(), start_bit ? x1.data() : nullptr,
-                        start_bit ? z1.data() : nullptr, error, sizeof(error)), api->destroy);
+        const auto& layout = probe ? probe->layout : target.layout;
+        void* raw = nullptr;
+        if (layout.ordinal && gwnum_plugin().layouts)
+            raw = gwnum_plugin().layouts->ladder(modulus.data(), count, p, a24_words.data(), xdiff_words.data(),
+                    x0.data(), z0.data(), start_bit ? x1.data() : nullptr, start_bit ? z1.data() : nullptr,
+                    error, sizeof(error), &layout);
+        if (!raw && (!layout.ordinal || !probe)) {
+            if (layout.ordinal) ecm_ts_fprintf(stderr, "Stage1 FFT unavailable, reverting to default\n");
+            raw = api->create(modulus.data(), count, p, a24_words.data(), xdiff_words.data(),
+                    x0.data(), z0.data(), start_bit ? x1.data() : nullptr, start_bit ? z1.data() : nullptr,
+                    error, sizeof(error));
+        }
+        std::unique_ptr<void, decltype(api->destroy)> context(raw, api->destroy);
         if (!context) return fail(start_bit);
 
         const bool checkpoints = cb && chunk_bits;
@@ -459,7 +491,9 @@ int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_
                 if (api->advance(context.get(), bits + bit, length, error, sizeof(error)))
                     return fail(bit + length);
                 bit += length;
-                if (timer.finish(length, context.get(), false) || bit == nbits) break;
+                if (timer.finish(length, context.get(), false)) break;
+                if (bit == nbits && probe && probe->duration_ms) bit = 1;
+                if (bit == nbits) break;
                 if (bit < end) continue;
             }
             if (api->read(context.get(), x0.data(), z0.data(), x1.data(), z1.data(), error, sizeof(error)))

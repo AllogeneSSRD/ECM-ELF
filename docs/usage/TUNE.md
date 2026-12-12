@@ -8,54 +8,62 @@
 
 ## CPU Stage1 主循环
 
-Windows x64，使用同一构建的 `ecm.exe` 和 `gwnum.dll`。独立调优不消费 worktodo，不写保存点、结果或检查点。
+Windows x64 使用同一构建的 `ecm.exe` 和 `gwnum.dll`。独立调优不消费 worktodo，不发布结果或写检查点。
+
+**比较 FFT 实现**。固定指数、曲线、窗口和 CPU 池，先看 `cpu_stage1_fft` 中的 `fft_best` 与 `loop_best`。`candidates` 至少为 2 才能比较。再看 `cpu_stage1_best`，它还包括 GWNUM 默认计划。
 
 ```powershell
-.\ecm.exe stage1 --config .\ecm.toml -tune "cpu_stage1,exp=12511:32749:65521,b1=100000,naf=8:9:10:11,threads=1:4,iter=8192,warmup=512,repeat=3"
+.\ecm.exe stage1 --config .\ecm.toml --affinity 0 -tune "cpu_stage1,exp=32749,curve=e:m0,b1=1000000,naf=10,iter=4096:32768,repeat=3:7,keep=3,fft=all,fft_ms=150"
 ```
 
-先用单线程比较点公式，再固定生产 CPU 池比较窗口。线程数和绑核改变后需要重新测量。希望包含 SMT 时用 `[shared] cpu_affinity` 或 `--affinity` 明确列出允许的逻辑 CPU。调优先选不同物理核，再加入显式允许的同核线程。`auto` 只选各物理核一个线程。当前限单个 Windows 处理器组。
+**比较持续吞吐**。先选生产会用的 CPU 池，再测窗口。`auto` 每个物理核用一个线程。测试 SMT 时用 `--affinity` 或 `[shared] cpu_affinity` 明确允许同核线程。下例适用于逻辑 CPU 编号为 0～23 的机器。
+
+```powershell
+.\ecm.exe stage1 --config .\ecm.toml --affinity 0-23 -tune "cpu_stage1,exp=32749,b1=1000000,naf=8:9:10:11,threads=12:16:24,mode=steady,time=0.5:3,warmup=512,repeat=3:5,keep=2"
+```
 
 | 参数 | 默认 | 含义 |
-|---|---:|---|
-| `curve` | `e` | Edwards 可用 `e`，Montgomery PARAM0 可用 `m0`，两者一起测用 `e:m0` |
-| `exp` | 12511 | 以完整梅森数 M_p 建立实际 GWNUM 计划，`length` 来自运行中的 FFT |
-| `b1` | 100000 | 按真实 B1 构造标量，Edwards 乘 48，Montgomery 使用 LCM |
-| `naf` | 8:9:10 | Edwards 窗口 3～12，字典有 2^(w−2) 项。单测 m0 时省略 |
-| `threads` | 1 | 同时运行的独立曲线数，每条曲线一个线程 |
-| `warmup` | 256 | 每条曲线先运行多少列或位，允许为 0 |
-| `iter` | 4096 | 每条曲线计时的列数或位数。超出标量剩余长度时只测剩余部分 |
-| `repeat` | 3 | 每个组合的独立采样次数，按整批用时取中位数 |
+|---|---|---|
+| `curve`、`exp`、`b1` | `e`、12511、100000 | 完整梅森数。Edwards 用 48 × LCM，`m0` 用 Montgomery PARAM0 ladder 和 LCM |
+| `naf` | `8:9:10` | Edwards 窗口 3～12，有 2^(w−2) 个字典项。单测 m0 时省略 |
+| `threads` | 1 | 每线程一条曲线，先选不同物理核。限单个 Windows 处理器组 |
+| `warmup` | 256 | 每条曲线先跑的列数或位数 |
+| `mode=sync`、`iter` | 4096 次 | 每线程做相同工作量，最多测到标量末尾。适合比较点公式 |
+| `mode=steady`、`time` | 1 秒 | 每线程独立计算到目标时长，每块最多 256 次。适合比较异构核和 SMT |
+| `repeat`、`keep` | 3、2 | 每项的重复次数、精测保留的前 K 个组合 |
+| `fft`、`fft_ms` | `default`、100 毫秒 | `fft=all` 在原生长度枚举可用实现，并单独测每个实现的正逆变换 |
 
-前五项接受冒号分隔的列表。每个组合使用相同的起始 sigma 20260922，各线程依次加一。调优与生产共用 GWNUM 字典内存估算。超出可用内存预算的窗口打印 `cpu_stage1_skip` 后跳过，不写入测量值。每次从同一段真实标量开始。若曲线或字典初始化失败、舍入越界或 Edwards 点检查失败，当前组不写入。
+前五个输入 `curve,exp,b1,naf,threads` 接受冒号分隔的列表。`iter` 或 `time` 取两个值时，第二个值必须更大，表示精测长度。`repeat=3:5` 指粗测 3 次、精测 5 次。每个入围窗口还会保留默认 FFT 和粗测中独立 FFT 最快的实现。若扫描过生产默认窗口，也保留它的默认计划。
 
-### 计时与矩阵
+### 计时和结果
 
-`cpu_stage1_sample` 输出每次原始测量。先构造曲线、标量和字典，完成预热，再让线程同时开始。计时包含数字读取、倍点、条件加点、归约和算术检查。末点导出、GCD、验证、文件同步与发布均在计时外。Montgomery 的首位用于初始点对，不计入 ladder 位数。
+- 同组候选逐轮交错，第二轮反向，下一对轮换起点。每次从 sigma 20260922 开始，线程依次加一。构点、建表和预热结束后同步起跑。只计数字读取、点运算、归约和算术检查。末点导出、GCD、校验、存盘和发布在计时外。
+- `steady` 到标量末尾后在当前点上循环读取数字，ladder 每遍跳过最高位。它测的是计算线程连续有工作的吞吐。实际队列另有领任务、初始化、检查点和发布开销。
+- `fft=all` 先逐线程与默认计划核对前 256 次迭代的末点，短标量用全部迭代。独立 FFT 计时和点乘计时交替前后顺序。多线程 FFT 用同一 CPU 池并发处理独立系数，点乘则逐线程绑核。两者的吞吐单位不同，只比较同组排名。
+- `cpu_stage1_sample` 是逐次样本。`cpu_stage1_best` 按 `iter_per_s / total_iters` 排名，估算只算主循环时每秒能处理的曲线数。内存不足的组合打印 `cpu_stage1_skip`。构点、算术或校验失败时该组不入表。
 
-结果写入 `[shared] tune_file` 的 `[cpu_stage1].matrix`，`--tune-file` 可覆盖目标。按环境、曲线、指数、B1、线程、窗口、预热量和实测量保留记录，重测覆盖同键旧值。其他表独立保留。
+`[shared] tune_file` 或 `--tune-file` 指定输出。`[cpu_stage1].matrix` 可读 v1，写回 v2。同键重测覆盖旧值，保留其他表。`[cpu_gwnum_fft]` 独立维护。
 
-| 字段 | 解释 |
+| 字段 | 如何读 |
 |---|---|
-| `version, library, loop_build, cpu` | 软件版本、GWNUM 库和点乘源码指纹、CPU 型号及特性 |
-| `logical_cpus, threads, p_threads, e_threads, p_smt, e_smt` | 实际 CPU 集合、线程分布及各类核心额外启用的同核线程 |
-| `curve, reference_bits, length, b1, naf_window, entries` | 曲线、梅森指数、实际 FFT 长度、B1、窗口和字典项数 |
-| `total_iters, warmup, iterations, nonzero` | 完整标量迭代数、预热量、实测量、实测段的非零数字数。m0 的非零位不代表加点次数 |
-| `seconds, repeats, max_roundoff` | 从最早开始到最晚结束的批次秒数中位数、重复数、各次报告的最大舍入误差 |
-| `iter_per_s` | 线程数 × 每条曲线的实测量 ÷ 批次秒数 |
-| `us_per_iter` | 批次微秒数 ÷ 每条曲线的实测量，包含快慢核差异 |
-| `worker_us_per_iter` | 同一批次各线程耗时的平均值除以每条曲线的实测量 |
+| `version, library, loop_build, cpu, logical_cpus` | 软件版本、库和点乘指纹、CPU 型号与特性、实际逻辑 CPU 集合 |
+| `threads, p_threads, e_threads, p_smt, e_smt` | 总线程数、两类核心的线程数和额外同核线程数 |
+| `curve, reference_bits, length, b1, naf_window, entries` | 曲线、算术指数、实际 FFT 长度、B1、窗口和字典项数 |
+| `total_iters, warmup, iterations, nonzero` | 完整标量长度、预热量、同步模式每线程计时量及非零数。持续模式后两项为 0 |
+| `mode, time_ms, sum_iters, min_iters, max_iters` | 模式、目标时长、合计实测量、最慢和最快线程的完成量 |
+| `seconds, iter_per_s, us_per_iter` | 最早开始到最晚结束的秒数，合计实测量除以秒数，线程数 × 10⁶ 除以吞吐 |
+| `worker_us_per_iter` | 所有线程计算微秒之和除以合计实测量。与生产 `cpu_stage1_loop` 的 `us_per_iter` 对照 |
+| `phase, run, repeats, mad_pct, max_roundoff` | 扫描或精测、分组标识、重复数、吞吐的中位绝对偏差占中位数的百分比、最大舍入误差 |
+| `fft_impl, fft_type, fft_arch, pass1, pass2, clm, fft_per_s, fft_ms` | 实现编号、类型、架构、两级长度、缓存行倍数、独立变换次数/秒及目标毫秒数。编号 0 表示不指定实现 |
 
-普通生产执行的 `cpu_stage1_loop` 只累计本次实际执行的计算块，不计存档里已完成的部分。`worker_seconds` 为各线程计算时间之和，`us_per_iter` 是按实际迭代数加权的平均值。应与矩阵的 `worker_us_per_iter` 对照。生产中的线程可分别领取下一条曲线，持续吞吐仍需长任务实测。
+同步模式取用时中位数。持续模式保留吞吐最接近中位数的那次实际观测，避免拼接不同轮的计数与时间。推荐用奇数次重复。
 
 ### 自动选型
 
-**只自动选 Edwards 窗口。** `cpu_stage1_best` 比较同一配置下的 `iter_per_s / total_iters`，这个比值估算每秒可处理多少条曲线的主循环。它没有计入初始化，不能当作实测整曲线吞吐。
-
-- 新 GWNUM 任务、自动窗口且 B1 ≥ 50000 时查询。要求版本、库、点乘实现、CPU、逻辑 CPU 集合、线程数、B1 和梅森算术指数一致。余因子可复用相同完整梅森载体的测量。
-- 生产池需可确定。例如 4 线程明确绑定 4 个逻辑 CPU。只限制线程数量而允许系统任意调度时，不套用只测了部分核心的结果。
-- 至少 2 个窗口、3 次重复、64 次预热、1024 次实测。比较预热量和实测量相同、FFT 长度一致的记录，优先选择实测量较大的组。
-- 断点编码、手工窗口、内存预算继续生效。未命中或格式不支持时按[原有规则](../architecture/NAF.md#cpu-gwnum-自动窗口)选窗。矩阵不改变线程数、FFT 实现或曲线构造。
+1. B1 ≥ 50000 时，自动窗口 Edwards 和 torsion=1 的 m0 ladder 可复用记录。版本、库、点乘代码、CPU、实际 CPU 集合、线程数、曲线、B1 和算术指数均须匹配。余因子可复用完整梅森载体的测量。
+2. 每线程至少预热 64 次、实测 1024 次，至少重复 3 次。只比较同组记录，优先精测，再优先持续模式和更长样本。窗口比较至少需要两个默认 FFT 对照。包含生产默认窗口时，收益须超过 2% 和双方 `mad_pct` 之和。
+3. 指定 FFT 实现还要求与同窗口默认计划各测至少 5 次，点乘收益同时超过 3% 和双方 `mad_pct` 之和。只测一个窗口时须为生产默认窗口。独立 FFT 分数不参与生产选择。
+4. 线程数由生产配置决定。手工窗口、断点编码和内存预算优先。未命中时按[默认规则](../architecture/NAF.md#cpu-gwnum-自动窗口)选窗。插件重新核对原生 FFT 长度和实现布局，失败则使用 GWNUM 默认计划。
 
 [计时实现](../../src/cpu/gwnum/gwnum_curve.cpp) · [调优入口](../../src/cpu/gwnum/stage1_tune.h) · [矩阵和选型](../../src/cpu/gwnum/stage1_profile.h) · [回归测试](../../tools/test/test_cpu_stage1_tune.py)
 
