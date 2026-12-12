@@ -7,11 +7,10 @@ namespace ecm_stage1 {
 
 // At output zero the exact weighted envelope is maximal. Each short/long
 // digit pair has factor 1 or 2 after removal of the weight.
-constexpr std::optional<unsigned long long> weighted_coefficient_bound(unsigned p, unsigned length,
-                                                                       unsigned long long modulus) {
+constexpr std::optional<unsigned long long> weighted_coefficient_envelope(
+        unsigned p, unsigned length, unsigned long long modulus, unsigned period_count) {
     using U = unsigned long long;
-    if (!length || !modulus || p / length > 31) return std::nullopt;
-    const unsigned period_count = std::gcd(p,length);
+    if (!length || !period_count || !modulus || p / length > 31) return std::nullopt;
     const unsigned period = length / period_count;
     const unsigned wide = (p % length) / period_count;
     const unsigned has_wide = wide != 0;
@@ -32,6 +31,11 @@ constexpr std::optional<unsigned long long> weighted_coefficient_bound(unsigned 
         !fits(U(period_count) * wide_pairs,step * step))
         return std::nullopt;
     return modulus - 1 - remaining;
+}
+
+constexpr std::optional<unsigned long long> weighted_coefficient_bound(unsigned p, unsigned length,
+                                                                    unsigned long long modulus) {
+    return weighted_coefficient_envelope(p,length,modulus,std::gcd(p,length));
 }
 
 } // namespace ecm_stage1

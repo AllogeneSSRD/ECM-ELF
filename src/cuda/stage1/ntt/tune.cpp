@@ -541,6 +541,16 @@ std::optional<Candidate> candidate(unsigned p, Stage1NttOptions options, bool pr
 
 enum class TuneMatch { Exact, LayoutHint };
 
+// max_exp alone cannot distinguish an isolated uniform-digit case from
+// the neighbouring continuous tier. This also handles pre-tier profiles.
+bool same_edwards_tier(const Fields& row, unsigned p) {
+    const auto n = unsigned(pt::optional_uint(row,"length"));
+    const auto ref = unsigned(pt::optional_uint(row,"reference_bits"));
+    if (n < 64 || !ref || ref == p || !pt::optional_uint(row,"naf_window") ||
+        pt::text(row,"ntt_type") != pt::weighted_ntt_type) return true;
+    return ecm_stage1::edwards_ntt_terms(ref,n) == ecm_stage1::edwards_ntt_terms(p,n);
+}
+
 std::optional<Cached> decode(const Fields& row, const Packing& shape, unsigned p, unsigned batch,
                             const Stage1NttOptions& base) {
     using ecm_stage2::tune::uint;
@@ -553,6 +563,7 @@ std::optional<Cached> decode(const Fields& row, const Packing& shape, unsigned p
     if ((fixed.tile && tile != unsigned(fixed.tile)) || (fixed.outer && outer != unsigned(fixed.outer)) ||
         (fixed.window >= 0 && window != fixed.window) ||
         (fixed.warp_tail == 0 && warp) || (fixed.warp_tail == 1 && tile >= 5 && !warp)) return {};
+    if (weighted && base.tight_weighted_bound && !same_edwards_tier(row,p)) return {};
     auto o = base;
     o.length = shape.length;
     o.bpw = shape.bpw;
@@ -743,24 +754,42 @@ std::vector<TuneSize> plan_tune_lengths(const Stage1NttOptions& options,
             fixed.length = size.length;
             fixed.convolution = weighted ? NttConvolution::Weighted : NttConvolution::Linear;
             const auto mode = candidate_mode(weighted, size.length);
-            auto shape = candidate(limit,fixed,mode==Mixed,grid.pm1 ? WeightedBound::Pm1 :
-                tight ? WeightedBound::UnsignedProducts : WeightedBound::Conservative);
-            if (!shape) continue;
-            TuneSize entry{capacity,limit,{}};
-            entry.shapes[mode] = std::move(shape);
-            plan.push_back(std::move(entry));
-            // Keep a second sample where capacity can suppress a use at all large batches.
-            const unsigned use_reference = size.length == 512 || size.length == 1024 ? 26 * size.length
-                : size.length == 4096 ? 32 * (ntt_4096_segmented_min_words - 1) : 0;
-            if (!grid.pm1 && native_edwards && weighted && (tight || size.length == 4096) && use_reference &&
-                limit > use_reference && grid.exp.first <= use_reference) {
-                const unsigned reference = grid.exp.last ? std::min(grid.exp.last,use_reference) : use_reference;
-                if (auto lower = candidate(reference,fixed,false,WeightedBound::UnsignedProducts)) {
-                    TuneSize shared{capacity,reference,{}};
-                    shared.shapes[mode] = std::move(lower);
-                    plan.push_back(std::move(shared));
+            const bool tiered = !grid.pm1 && tight && weighted && size.length >= 64;
+            const auto add = [&](unsigned reference) {
+                auto shape = candidate(reference,fixed,mode==Mixed,grid.pm1 ? WeightedBound::Pm1 :
+                    tight ? WeightedBound::UnsignedProducts : WeightedBound::Conservative);
+                if (!shape) return;
+                // Filter length families by physical capacity before sorting their tiers.
+                TuneSize entry{capacity,reference,{}};
+                entry.shapes[mode] = std::move(shape);
+                plan.push_back(std::move(entry));
+            };
+            if (tiered) {
+                const auto caps = edwards_ntt_limits(size.length);
+                // The expanded exp grid also includes shorter neighbours.
+                // Measure their highest tier, even below the requested interval.
+                const auto lower = std::min(grid.exp.first,limit);
+                const auto upper = grid.exp.last ? std::min(grid.exp.last,limit) : limit;
+                unsigned first = size.length;
+                for (const unsigned cap : {caps.four,caps.two,caps.single}) {
+                    const auto last = std::min(upper,cap);
+                    if (std::max(lower,first) <= last) {
+                        // Short periods can enable a stronger formula exactly
+                        // at the endpoint. Prefer a full period within this tier.
+                        auto ref = last;
+                        const auto floor = grid.exp.first > limit ? first : std::max(lower,first);
+                        while (ref > floor && std::gcd(ref,size.length) != 1) --ref;
+                        add(ref);
+                    }
+                    first = cap+1;
                 }
-            }
+            } else add(limit);
+            // Preserve the independent pre-segmentation carry sample.
+            constexpr auto carry_ref = 32 * (ntt_4096_segmented_min_words - 1);
+            if (!grid.pm1 && native_edwards && weighted && size.length == 4096 &&
+                limit > carry_ref && grid.exp.contains(carry_ref) &&
+                (!tiered || !grid.exp.last || grid.exp.last > carry_ref + 1))
+                add(carry_ref);
         }
     }
     std::stable_sort(plan.begin(),plan.end(),[](const TuneSize& a,const TuneSize& b){
@@ -778,6 +807,12 @@ std::vector<TuneSize> plan_tune_lengths(const Stage1NttOptions& options,
         plan.erase(std::remove_if(plan.begin(),plan.end(),[&](const TuneSize& entry){
             return entry.max_exp < first || entry.max_exp > last;
         }),plan.end());
+    }
+    if (!grid.pm1 && tight) {
+        for (auto& entry : plan)
+            for (const auto& shape : entry.shapes)
+                if (shape && shape->options.weighted())
+                    entry.max_exp = edwards_tune_max_exp(entry.reference_bits,shape->shape.length);
     }
     return plan;
 }
@@ -893,7 +928,9 @@ bool same_workload(const Fields& row, const ecm_stage1::Stage1Request& request, 
 
 bool same_dispatch(const Fields& row, const Plan& plan, bool pm1 = false) {
     using ecm_stage2::tune::uint;
-    return uint(row,"length") == plan.length && (!pm1 || uint(row,"bpw") == plan.bpw) &&
+    return uint(row,"length") == plan.length &&
+           (!plan.weighted || plan.edwards_crt_type || !pt::optional_uint(row,"naf_window") ||
+            pt::optional_uint(row,"max_exp") == plan.max_exp) && (!pm1 || uint(row,"bpw") == plan.bpw) &&
            pt::text(row,"ntt_type") == tune_ntt_type(plan) &&
            row.count("dataflow") &&
            uint(row,"dataflow") == plan.dataflow &&
@@ -1147,6 +1184,8 @@ public:
             const auto& condition = db.conditions.at(ecm_stage2::tune::uint(row,"condition"));
             if ((!crt && !fits_recorded_memory(row,device,request)) || !condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid ||
                 pt::is_runtime_stage1_ntt(row)) continue;
+            if (!crt && window && request.options.execution.ntt.tight_weighted_bound && !same_edwards_tier(row,p))
+                continue;
             if (same_workload(row, request, window)) history_.push_back(row);
             else if (!row.count("sample_target_ms")) legacy_.push_back(row);
         }
@@ -1736,6 +1775,8 @@ struct WindowSearch {
             try {
                 const auto base=describe(device,p,1,identity,w);
                 scope << '/' << base.bpw << '/' << base.dataflow;
+                if (w && identity.weighted() && identity.tight_weighted_bound)
+                    scope << "/max=" << base.max_exp << "/" << ecm_stage1::edwards_ntt_terms(p,identity.length);
             } catch (const BudgetError&) { scope << "/unavailable/" << p; }
         }
         for (const auto& f : families) {
@@ -1748,7 +1789,7 @@ struct WindowSearch {
             return f.options.weighted();
         });
         if (select_uses) {
-            search << "/uses-v5";
+            search << "/uses-v6";
             if (grid.find_percent) search << "/find=" << grid.find_percent;
         }
         if (grid.batch_explicit) scope << ":explicit";

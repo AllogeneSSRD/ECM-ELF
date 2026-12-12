@@ -54,7 +54,7 @@ def main():
     assert {row["length"] for row in cold} == {2048, 2560, 3072, 4096}
     mixed = [row for row in cold if row["length"] == 2560]
     assert mixed and len(mixed) == len({row["batch"] for row in mixed})
-    assert {"0", "1", "2"} <= set(re.findall(r" 2560 \d+ 1:\S+:([0-3]) \d+c ", (out/"cold/run.log").read_text()))
+    assert {"0", "1", "2"} <= set(re.findall(r" 2560 +\d+ +1:\S+:([0-3]) +\d+c ", (out/"cold/run.log").read_text()))
     for row in cold:
         assert row["sample_target_ms"] == 100 and row["repeats"] == 2
         rate = 1000 * row["batch"] * row["timed_steps"] * row["repeats"] / row["total_device_ms"]
@@ -71,6 +71,12 @@ def main():
     assert ("status=updated" in (out/"compatible/run.log").read_text()) == (snapshot != database.read_bytes())
     measured, reused = tune("same_length_grid", 63493, 6)
     assert measured == 1 and reused > 0
+    # The first length reuses its calibration. The 2560-point candidate
+    # crosses the 4U limit at 63488 and needs a new add-only measurement.
+    shifted = (out/"same_length_grid/run.log").read_text(encoding="utf-8")
+    assert "length=2560 max_exp=64768 p=63493" in shifted
+    assert re.search(r"stage1_ntt_tune: p=63493 measured=[1-9]\d* reused=0 ", shifted)
+    assert {63488, 64768} <= {r["max_exp"] for r in rows() if r["length"] == 2560}
     tune("exhaustive", p, 6, True)
     log = (out / "exhaustive/run.log").read_text(encoding="utf-8")
     caps = {int(n): int(b) for n,b in re.findall(r"length=(\d+) bpw=\d+ naf=6 capacity=(\d+)", log)}

@@ -22,8 +22,7 @@ def check_use_scan(log, ref, length):
     carry, scratch = "BLOCK_WEIGHTED_CARRY", "CARRY_SCRATCH_REUSE"
     inverse, shared = "INVERSE_TILE_THREADS", "EDWARDS_2XY_SHARED_INVERSE"
     expected_axes = ([shared] if length in (512, 1024) else []) + [carry]
-    if length in (512, 1024, 2048, 4096):
-        expected_axes.insert(0, "EDWARDS_MIXED_3")
+    expected_axes.insert(0, "EDWARDS_MIXED_3")
     if length in (768, 1024, 1536, 2048, 4096):
         expected_axes.append(inverse)
     if length != 512 and settings(winner)[carry] == "1":
@@ -75,15 +74,17 @@ def main():
     root.mkdir(parents=True)
     batch, b1, naf = 8, 128, 6
 
-    def run(work, label, database, length, tile, flags, p=None, max_batch=512):
+    def run(work, label, database, length, tile, flags, p=None, max_batch=512, task=None):
         directory = work / label
         directory.mkdir()
         config = directory / "ecm.toml"
         config.write_text(f'''config_version = 4
 [shared]
+worktodo_file = "{directory.as_posix()}/worktodo.txt"
 log_file = ""
 tune_file = "{database.as_posix() if database else ''}"
 [stage1]
+stage1_save_dir = "{directory.as_posix()}"
 target = "gpu"
 param = "e"
 stage1_gpu_backend = "cuda"
@@ -101,6 +102,8 @@ exponent_cache_dir = "off"
 [stage2]
 tune_runtime_enabled = false
 ''', encoding="utf-8")
+        if task:
+            (directory / "worktodo.txt").write_text(task, encoding="utf-8")
         process = subprocess.run([str(exe), "--config", str(config), "--ntt-diagnostics", *flags],
                                  cwd=directory, input=f"2^{p}-1\n" if p else None,
                                  text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
@@ -125,13 +128,13 @@ tune_runtime_enabled = false
                         json.dumps([row[col] for col in columns]) + '\n]\n', encoding="utf-8")
 
     for length, tile, p, ref, override in (
-        (512, 9, 11213, 13312, {"EDWARDS_2XY_SHARED_INVERSE":"1", "BLOCK_WEIGHTED_CARRY":"0"}),
-        (768, 8, 19937, 20481, {"BLOCK_WEIGHTED_CARRY":"0", "INVERSE_TILE_THREADS":"256"}),
-        (1024, 10, 19937, 26624, {"EDWARDS_2XY_SHARED_INVERSE":"1", "BLOCK_WEIGHTED_CARRY":"1",
+        (512, 9, 11213, 13311, {"EDWARDS_2XY_SHARED_INVERSE":"1", "BLOCK_WEIGHTED_CARRY":"0"}),
+        (768, 8, 19937, 20095, {"BLOCK_WEIGHTED_CARRY":"0", "INVERSE_TILE_THREADS":"256"}),
+        (1024, 10, 19937, 26111, {"EDWARDS_2XY_SHARED_INVERSE":"1", "BLOCK_WEIGHTED_CARRY":"1",
                                      "INVERSE_TILE_THREADS":"256", "CARRY_SCRATCH_REUSE":"0"}),
-        (1536, 9, 32003, 40192, {"BLOCK_WEIGHTED_CARRY":"1", "INVERSE_TILE_THREADS":"256", "CARRY_SCRATCH_REUSE":"1"}),
-        (2048, 11, 44497, 53248, {"BLOCK_WEIGHTED_CARRY":"1", "INVERSE_TILE_THREADS":"256", "CARRY_SCRATCH_REUSE":"0"}),
-        (3072, 10, 70001, 78849, {"BLOCK_WEIGHTED_CARRY":"0"}),
+        (1536, 9, 32003, 38653, {"BLOCK_WEIGHTED_CARRY":"1", "INVERSE_TILE_THREADS":"256", "CARRY_SCRATCH_REUSE":"1"}),
+        (2048, 11, 44497, 51199, {"BLOCK_WEIGHTED_CARRY":"1", "INVERSE_TILE_THREADS":"256", "CARRY_SCRATCH_REUSE":"0"}),
+        (3072, 10, 70001, 75775, {"BLOCK_WEIGHTED_CARRY":"0"}),
         (4096, 12, 70001, 81888, {"BLOCK_WEIGHTED_CARRY":"0", "INVERSE_TILE_THREADS":"256"}),
     ):
         work = root / str(length)
@@ -149,9 +152,40 @@ tune_runtime_enabled = false
         winner_profile = work / "winner.toml"
         write_profile(winner_profile,profile,columns,row)
         points, actual, _ = direct(work,"winner",winner_profile,length,tile,p)
-        # An exponent with more headroom than the reference can additionally
-        # enable the mixed kernel even when its tuning row lacks the field.
-        assert actual == {"EDWARDS_MIXED_3":"1", **settings(winner)}, (actual,winner)
+        assert actual == settings(winner), (actual, winner)
+        assert "EDWARDS_MIXED_3" in actual
+        caps = {
+            512: (13312, 13568, 13824), 768: (19713, 20097, 20481), 1024: (26112, 26624, 27136),
+            1536: (38656, 39424, 40192), 2048: (51200, 52224, 53248),
+            3072: (75777, 77313, 78849), 4096: (100352, 102400, 104448),
+        }[length]
+        tiers = [dict(zip(columns, sample)) for sample in samples]
+        assert {r["max_exp"] for r in tiers} == set(caps), tiers
+        for r in tiers:
+            assert r["reference_bits"] <= r["max_exp"]
+            assert bool(r["dataflow"] & (1 << 15)) == (r["max_exp"] == caps[0]), r
+            assert ("EDWARDS_MIXED_3=" in r["uses"]) == (r["max_exp"] != caps[2]), r
+        if length == 1024:
+            assert {r["reference_bits"] for r in tiers} == {26111, 26623, 27135}
+            # The boundary 26624 is a uniform-digit exception. The add-only
+            # sample must not override its doubling plan, even with the same cap.
+            for bits, cap in [(19937, 26112), (26597, 26624), (26999, 27136)]:
+                [r] = [r for r in tiers if r["max_exp"] == cap]
+                _, selected, _ = direct(work, f"tier_{bits}", database, length, tile, bits)
+                assert selected == settings(r["uses"]), (bits, selected, r)
+            [two] = [r for r in tiers if r["max_exp"] == 26624]
+            isolated = work / "isolated.toml"
+            write_profile(isolated, profile, columns, {**two, "uses": "EDWARDS_MIXED_3=0"})
+            # Strip known small factors so curve setup reaches the GPU.
+            for bits, divisor, mixed in [(26624, 1463024407874300402892286823573596149615, "1"),
+                                         (26623, 48900713, "0")]:
+                assert ((1 << bits) - 1) % divisor == 0
+                task = f'ECM2=1,2,{bits},-1,128,128,8,20260922,"{divisor}"\n'
+                trace = run(work, f"boundary_{bits}", isolated, length, tile, [], task=task)
+                [plan] = re.findall(r"stage1_ntt_plan: device=.*", trace)
+                [recipe] = re.findall(r'\buses="([^"]*)"', plan)
+                assert settings(recipe)["EDWARDS_MIXED_3"] == mixed, plan
+                assert ("EDWARDS_2XY_SHARED_INVERSE" in recipe) == (bits == 26624), plan
 
         override["EDWARDS_MIXED_3"] = "0"
         explicit = work / "explicit.toml"
@@ -195,7 +229,7 @@ tune_runtime_enabled = false
         assert "stage1_ntt_recheck:" in hot and "stage1_ntt_use_scan:" not in hot, hot
         if length == 512:
             previous_search = work / "previous-search.toml"
-            previous_search.write_text(database.read_text(encoding="utf-8").replace("/uses-v5","/uses-v4"),
+            previous_search.write_text(database.read_text(encoding="utf-8").replace("/uses-v6","/uses-v5"),
                                        encoding="utf-8")
             migrated = run(work,"migrated",previous_search,length,tile,tune)
             check_use_scan(migrated,ref,length)
@@ -208,29 +242,38 @@ tune_runtime_enabled = false
         if percent:
             spec += f",find={percent}"
         log = run(root,label,database,768,8,["--tune-exhaustive","-tune",spec,str(b1)],max_batch=12)
-        if percent:
-            assert log.index("stage1_ntt_find:") < log.index("stage1_ntt_use_scan:"), log
-        first_scan = log.index("stage1_ntt_use_scan:")
-        sample = r"^(?:\[[^\n]*\] +)? *768 +\d+ +1:\S+ +(\d+)c +\d+\.\d{3} +\d+ "
-        measured = re.findall(sample,log[:first_scan],re.M)
-        assert len(set(measured)) > 3, log
-        assert not re.search(sample,log[first_scan:],re.M), log
-        report_rows = r"^(?:\[[^\n]*\] +)?(Single|Max|Best|\d+%)\s+768\s+\d+\s+\S+\s+(\d+)c\b"
-        reports = {role: int(n) for role, n in re.findall(
-            report_rows,log,re.M)}
-        percentage = f"{percent or 95}%"
-        selected = {reports[role] for role in ("Single","Best",percentage)}
-        scans = [int(n) for n in re.findall(r"stage1_ntt_use_scan: .*? batch=(\d+) ",log)]
-        assert set(scans) == selected and len(scans) == len(selected), (scans,reports)
-        columns, *rows = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
-        roles = [(row[columns.index("batch_roles")],row[columns.index("batch")]) for row in rows]
-        for flag, role in ((1,"Single"),(2,"Max"),(4,"Best"),(8,percentage)):
-            assert [n for mask,n in roles if mask and mask & flag] == [reports[role]], (roles,reports)
+        def by_reference(trace):
+            parts = re.split(r"stage1_ntt_entry: type=1 length=768 max_exp=\d+ p=(\d+)", trace)
+            return {int(ref): part for ref, part in zip(parts[1::2], parts[2::2])}
+        columns, *all_rows = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
         if percent is None:
-            hot = run(root,"hot95",database,768,8,["--tune-exhaustive","-tune",spec,str(b1)],max_batch=12)
-            assert "stage1_ntt_use_scan:" not in hot and "stage1_ntt_recheck:" in hot, hot
-            assert {role:int(n) for role,n in re.findall(report_rows,hot,re.M)} == reports, hot
-        print(f"PASS {label}: USE scans limited to the published batch targets {sorted(selected)}", flush=True)
+            hot_by_ref = by_reference(run(root,"hot95",database,768,8,["--tune-exhaustive","-tune",spec,str(b1)],max_batch=12))
+        scans_by_ref = by_reference(log)
+        assert set(scans_by_ref) == {19711, 20095, 20479}
+        for ref, log in scans_by_ref.items():
+            if percent:
+                assert log.index("stage1_ntt_find:") < log.index("stage1_ntt_use_scan:"), log
+            first_scan = log.index("stage1_ntt_use_scan:")
+            sample = r"^(?:\[[^\n]*\] +)? *768 +\d+ +1:\S+ +(\d+)c +\d+\.\d{3} +\d+ "
+            measured = re.findall(sample,log[:first_scan],re.M)
+            assert len(set(measured)) > 3, log
+            assert not re.search(sample,log[first_scan:],re.M), log
+            report_rows = r"^(?:\[[^\n]*\] +)?(Single|Max|Best|\d+%)\s+768\s+\d+\s+\S+\s+(\d+)c\b"
+            reports = {role: int(n) for role, n in re.findall(
+                report_rows,log,re.M)}
+            percentage = f"{percent or 95}%"
+            selected = {reports[role] for role in ("Single","Best",percentage)}
+            scans = [int(n) for n in re.findall(r"stage1_ntt_use_scan: .*? batch=(\d+) ",log)]
+            assert set(scans) == selected and len(scans) == len(selected), (scans,reports)
+            rows = [row for row in all_rows if row[columns.index("reference_bits")] == ref]
+            roles = [(row[columns.index("batch_roles")],row[columns.index("batch")]) for row in rows]
+            for flag, role in ((1,"Single"),(2,"Max"),(4,"Best"),(8,percentage)):
+                assert [n for mask,n in roles if mask and mask & flag] == [reports[role]], (roles,reports)
+            if percent is None:
+                hot = hot_by_ref[ref]
+                assert "stage1_ntt_use_scan:" not in hot and "stage1_ntt_recheck:" in hot, hot
+                assert {role:int(n) for role,n in re.findall(report_rows,hot,re.M)} == reports, hot
+            print(f"PASS {label} p={ref}: USE scans limited to the published batch targets {sorted(selected)}", flush=True)
 
 
 if __name__ == "__main__":

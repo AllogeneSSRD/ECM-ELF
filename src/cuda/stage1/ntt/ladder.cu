@@ -9,6 +9,7 @@
 #include "profiles.h"
 #include "weighted.cuh"
 #include "ecm/stage1/ntt_sizes.h"
+#include "ecm/stage1/ntt_edwards_limits.h"
 #include "ecm/stage1/ntt_length.h"
 #include "ecm/integer.h"
 #include "ecm/platform/stop.h"
@@ -1299,6 +1300,8 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                   warp_tile || short_inverse, profile.source, options.weighted(), {}, {}, result.dataflow};
         plan.uses = actual_uses;
         plan.max_exp = ecm_stage1::ntt_max_exp(s.length,options.weighted(),unsigned_bound.has_value(),pm1 != nullptr);
+        if (naf && unsigned_bound && !export_affine)
+            plan.max_exp = ecm_stage1::edwards_tune_max_exp(p,s.length);
         plan.field_modulus = GL_P;
         plan.carry_bits = coefficient_bits;
         if (unsigned_bound)

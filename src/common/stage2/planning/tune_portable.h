@@ -18,6 +18,7 @@
 #include <tuple>
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/ntt_sizes.h"
+#include "ecm/stage1/ntt_edwards_limits.h"
 #include "ecm/stage1/edwards_crt_sizes.h"
 #include "ecm/stage1/prpll_length.h"
 #include "ecm/stage1/prpll_uses.h"
@@ -1103,8 +1104,12 @@ struct Profile {
         const auto limit=uint(sample,"max_exp");
         const bool historical=old_family && limit==old_cap &&
             optional_uint(sample,"reference_bits")<=old_cap;
-        if(!edwards_crt_type(sample) && limit!=bound && limit!=conservative && !historical)
-            throw std::runtime_error("invalid Stage1 NTT max_exp");
+        if(!edwards_crt_type(sample) && limit!=bound && limit!=conservative && !historical) {
+            const auto ref = optional_uint(sample,"reference_bits");
+            if (!weighted || !native || ref < n || ref > limit || ref > bound ||
+                limit != ecm_stage1::edwards_tune_max_exp(unsigned(ref),n))
+                throw std::runtime_error("invalid Stage1 NTT max_exp");
+        }
         // During bulk load, look only at rows sharing this decision. Empty
         // slots are removed after loading so surviving rows keep input order.
         if(index) {

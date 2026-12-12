@@ -180,7 +180,7 @@ def main():
         run("migrate_"+name, ["-tune","length=8,naf=6,batch=1,time=0.01","32"])
         converted = tomllib.loads(database.read_text(encoding="utf-8"))
         cols = converted["ntt"]["matrix"][0]
-        assert converted["profile"]["format"] == 26 and cols[:5] == ["max_exp","length","iter_per_s","batch","ntt_type"]
+        assert converted["profile"]["format"] == 26 and cols[:6] == ["condition","max_exp","length","iter_per_s","batch","ntt_type"]
         assert "log2_length" not in cols and all(any(r.get(k)!="" for r in rows()) for k in cols)
         assert cols[cols.index("program_version")+1] == "updated_at" and cols.index("b1") > cols.index("updated_at")
         winner, = (r for r in rows() if r["length"] == baseline["length"])
@@ -339,14 +339,19 @@ def main():
             row[fields.index(key)] /= scale
     write_matrix(text_before, fields, values)
     def layout_key(row):
-        return tuple(row[k] for k in ("batch","tile","max_radix_bits","graph_bits","warp_tail","dataflow"))
+        return tuple(row[k] for k in ("max_exp","batch","tile","max_radix_bits","graph_bits","warp_tail","dataflow"))
     old_rates = {layout_key(r): r["iter_per_s"] for r in rows()}
     old_peak = max(old_rates.values())
     check_scan(mixed_run("pfa_force", [flags[0], flags[1] + ",force", flags[2]]))
     assert any(r["iter_per_s"] == old_peak and r.get("batch_roles",0) & 4 for r in rows())
     assert any(layout_key(r) in old_rates and r["iter_per_s"] > old_rates[layout_key(r)] for r in rows())
-    hot = mixed_run("pfa_hot", [flags[0],flags[1].replace(",find=95",",force=0"),flags[2]])
-    assert "stage1_ntt_pfa_scan:" not in hot and "stage1_ntt_recheck:" in hot
+    # Explicit find and the default 95% role have different search keys.
+    hot = mixed_run("pfa_hot", [flags[0], flags[1]+",force=0", flags[2]])
+    assert "stage1_ntt_pfa_scan:" not in hot and "stage1_ntt_find:" in hot
+    default_pfa = [flags[0], flags[1].replace(",find=95", ",force=0"), flags[2]]
+    mixed_run("pfa_default", default_pfa)
+    hot = mixed_run("pfa_default_hot", default_pfa)
+    assert "stage1_ntt_pfa_scan:" not in hot and hot.count("stage1_ntt_recheck:") == 3
 
     database = out / "recheck_roles.toml"
     flags = ["-tune", "exp=127,naf=6,time=0.02", "32"]
@@ -583,12 +588,12 @@ def main():
     # The expanded range is ordered by continuous capacity, with independent families.
     isolated = run("isolated", ["-tune", "exp=66049-66051,naf=6,batch=1,time=0.01", "16"],
                    convolution="auto", settings="ntt_profile = 1")
-    assert planned(isolated) == [(53222, 4096, 6), (53248, 2048, 6), (66048, 2560, 6),
-                                 (78849, 3072, 6), (104448, 4096, 6)]
+    assert planned(isolated) == [(53222, 4096, 6), (53247, 2048, 6), (66047, 2560, 6),
+                                 (66049, 3072, 6), (66051, 4096, 6)]
 
     # Exact scaled thresholds are strict. 0.8*66560 = 53248 and 1.2*5950 = 7140.
     for tag, exp, mode, expected in (
-        ("strict_lower", 66560, "auto", [(66048, 2560, 6), (78849, 3072, 6), (104448, 4096, 6)]),
+        ("strict_lower", 66560, "auto", [(66047, 2560, 6), (66560, 3072, 6), (66560, 4096, 6)]),
         ("strict_upper", 5950, "linear", [(7140, 512, 6), (13797, 1024, 6)]),
     ):
         log = run(tag, ["-tune", f"exp={exp},naf=6,batch=1,time=0.01", "16"],
@@ -599,15 +604,18 @@ def main():
     # production admission plan without benchmarking a hundred matrices.
     broad = run("broad", ["-tune", "ntt,exp=2000-1000000,batch=128"],
                 convolution="auto", settings="ntt_memory_mib = 1", success=False)
-    expected = sorted([2**i for i in range(7, 17)] + [2**i for i in range(6, 17)]
-                      + [768, 1536, 2560, 3072, 5120, 6144, 10240, 12288, 20480, 24576, 40960, 49152])
+    # Linear families keep one sample. Weighted lengths spanning all
+    # three tiers add two more, plus the separate 4096 carry reference.
+    full = [2**i for i in range(7, 16)] + [768, 1536, 2560, 3072, 5120, 6144, 10240, 12288, 20480, 24576, 40960]
+    expected = sorted([2**i for i in range(7, 17)] + full * 3 + [64, 4096, 49152, 65536])
     for window in (6, 8, 10, 12):
         assert sorted(n for p, n, w in planned(broad) if w == window) == expected
     assert "stage1_ntt_reuse" not in broad and "fits the requested grid" in broad
 
     upper = run("upper_bound", ["-tune", "ntt,exp=5242880,naf=4,batch=128"],
                 convolution="auto", settings="ntt_memory_mib = 1", success=False)
-    assert sorted(planned(upper)) == [(4456449, 196608, 4), (5242880, 262144, 4),
+    assert "length=196608 max_exp=4456449 p=4456447" in upper
+    assert sorted(planned(upper)) == [(4456447, 196608, 4), (5242880, 262144, 4),
                                      (5242880, 393216, 4), (5242880, 524288, 4)]
 
     database = out / "tune.toml"
@@ -768,7 +776,7 @@ def main():
     log = run("forward_outer", ["-tune", "ntt,length=5120,naf=6,batch=3,time=0.25", "128"],
               convolution="weighted", settings="ntt_tile = 9\nntt_outer_radix_limit = 3\nntt_window_bits = 16")
     assert re.search(r" 5120 +\d+ +1:\S+:3 +3c ", log)
-    assert sum(r["length"] == 5120 for r in rows()) == 1
+    assert sorted(r["max_exp"] for r in rows() if r["length"] == 5120) == [124416, 126976, 129536]
     bare = run("bare", ["-tune", "--tune-seconds", "1"], settings="ntt_profile = 1")
     assert "stage1_ntt_plan: p=93" in bare and "status=time_limit" in bare
 
