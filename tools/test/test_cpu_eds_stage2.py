@@ -297,13 +297,53 @@ def check_auto_b2_sampling(entry, root, n):
     print("PASS Auto B2 minimum and close trials with a single settled switch", flush=True)
 
 
+def check_wide_auto_b2(entry, root):
+    # A provisional per-residue estimate used to veto the exact automatic
+    # winner on M65521 even though the actual GWNUM layout fit in 512 MiB.
+    case = root / "wide_auto_b2"
+    case.mkdir()
+    save_point(case / "point.save", (1 << 65521) - 1, 100, 26)
+    (case / "worktodo.txt").write_text('ECMSTAGE2N="point.save",0,0,1\n', encoding="ascii")
+    config = case / "ecm.toml"
+    config.write_text("""config_version = 4
+[shared]
+worktodo_file = "worktodo.txt"
+finished_file = "finished.txt"
+log_file = ""
+[stage2]
+stage2_save_dir = "."
+stage2_results_file = "results.jsonl"
+cpu_backend = "eds-gw"
+cpu_memory_mib = 512
+tune_runtime_enabled = false
+b2_round_chain = false
+auto_min_b2 = 100000000
+auto_max_b2 = 100000000
+""", encoding="ascii")
+    proc = subprocess.run([*entry, "--config", config, "--threads", "4", "--once", "--gui-events"],
+                          cwd=case, capture_output=True, timeout=120)
+    log = proc.stdout + proc.stderr
+    (case / "run.log").write_bytes(log)
+    assert proc.returncode == 0, log
+    choice = re.search(rb"cpu-auto-b2: backend=eds-gw B2=100000000 D=(\d+) L=(\d+)", log)
+    row = json.loads((case / "results.jsonl").read_bytes())
+    engine = row["stage2-engine"]
+    assert row["b2"] == 100000000 and row["factors"] == ["790298445919"], row
+    assert choice and (int(choice[1]), int(choice[2])) == (row["d"], engine["polymult-length"]), log
+    assert 0 < engine["planned-bytes"] <= 512 * 2**20, row
+    print("PASS wide_auto_b2", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--combined", action="store_true", help="Invoke the unified ecm.exe host")
     parser.add_argument("--backend", choices=("eds", "eds-gw"), default="eds")
+    parser.add_argument("--wide-auto-b2", action="store_true", help="Also test EDS-GW M65521 at 512 MiB")
     args = parser.parse_args()
+    if args.wide_auto_b2 and args.backend != "eds-gw":
+        parser.error("--wide-auto-b2 requires --backend eds-gw")
     root, exe = args.output.resolve(), args.exe.resolve(strict=True)
     root.mkdir(parents=True)
     config = root / "ecm.toml"
@@ -319,6 +359,8 @@ def main():
     rows = []
     entry = [exe, "stage2", "--target", "cpu"] if args.combined else [exe]
     if args.backend == "eds-gw":
+        if args.wide_auto_b2:
+            check_wide_auto_b2(entry, root)
         check_queue_auto_b2(entry, root, n)
         check_time_adjustment(entry, root, n)
         check_neighboring_eds_timing(entry, root, n)
@@ -433,6 +475,23 @@ def main():
         assert re.search(rb"EDS GWNUM helpers: [1-9][0-9]* chain groups", multiple), multiple
         fingerprint = re.compile(rb"EDS GWNUM accumulator ([0-9a-f]{16})")
         assert fingerprint.search(single)[1] == fingerprint.search(multiple)[1], (single, multiple)
+        # Frozen pre-alias accumulators (0.90.13). Exercise full blocks,
+        # a short final transform and retained kernel overlap in both modes.
+        m4423 = root / "m4423.save"
+        save_point(m4423, (1 << 4423) - 1, 20)
+        for point, digest in ((clean, b"b82ea79270f8aa7d"), (m4423, b"00078fdd53698dd1")):
+            for mode in (0, 1):
+                log = run(f"kernel_prefix_{point.stem}_{mode}", point, 12345678, "--d", 2310,
+                          "--threads", 4, "--gw-check", "--eds-interleave", mode,
+                          "--tune-runtime", 0, "--memory-mib", 64)
+                engine = rows[-1][1][0]["stage2-engine"]
+                first = max(engine["giant-first"], engine["phi-D"] // 2 + 1)
+                block = engine["polymult-length"] - engine["phi-D"] + 1
+                count = engine["giant-last"] - first + 1
+                assert count > block and count % block, engine
+                assert engine["checked-values"] > 0 and engine["planned-bytes"] <= 64 * 2**20, engine
+                assert bool(engine["eds-lanes"]) == bool(mode), engine
+                assert fingerprint.search(log)[1] == digest, log
         override = root / "memory.toml"
         override.write_text("config_version = 4\n[stage2]\ncpu_memory_mib = 96\n", encoding="ascii")
         for cfg, extra, expected in ((config, [], 4096), (override, [], 96),

@@ -1195,12 +1195,20 @@ ForecastWork gw_forecast_work(uint64_t d,uint64_t p,bool split,uint64_t b1,uint6
     return {(split?8.0:6.0)*p*levels+p*(levels+8),double(giants)*(levels+8)};
 }
 
-ForecastWork eds_forecast_work(uint64_t d,uint64_t phi,uint64_t length,uint64_t b1,uint64_t b2) {
+ForecastWork eds_forecast_work(const ecm_cpu_tune::Candidate& plan,uint64_t b1) {
+    const auto d=plan.d,phi=plan.poly_size,length=plan.eds_length;
     if(!d || !phi || length<phi)return {};
-    const auto giants=ecm_gwpoly::eds_shift_range(b1,b2,d,phi).size();
-    const auto block=length-phi+1;
-    const auto blocks=(giants+block-1)/block;
-    return {131.*phi,13.*giants+blocks*(3.*phi+2500.+.65*length*std::log2(double(length))/4.)};
+    const auto giants=ecm_gwpoly::eds_shift_range(b1,plan.actual_b2,d,phi).size();
+    if(!giants)return {131.*phi,0};
+    const auto block=length-phi+1,full=giants/block,tail=giants%block;
+    const auto transform=[](uint64_t n){return .65*n*std::log2(double(n))/4.;};
+    // A cached source needs one preparation and two transforms per full
+    // convolution. The partial block uses its own, shorter uncached kernel.
+    const auto spectra=plan.eds_cache && full>=2?(2.*full+1.)/3.:double(full);
+    const auto waves=plan.eds_lanes?4.*plan.eds_lanes:64.;
+    const auto sequence=13.*(giants+2.*phi)+16.*std::ceil((giants+2.*phi-1)/waves);
+    return {131.*phi,sequence+(full+(tail!=0))*(3.*phi+2500.)+
+            spectra*transform(length)+(tail?transform(phi+tail-1):0.)};
 }
 
 using ecm_stage2::preplan::CpuAutoBounds;
@@ -1476,7 +1484,7 @@ private:
     ForecastWork work(const SavedCurve& curve,const ecm_cpu_tune::Candidate& plan)const {
         const auto lower=o.b2_min?o.b2_min:curve.b1;
         return plan.backend==eds_backend?
-            eds_forecast_work(plan.d,plan.poly_size,plan.eds_length,lower,plan.actual_b2):
+            eds_forecast_work(plan,lower):
             gw_forecast_work(plan.d,plan.poly_size,plan.f_tree_splits!=0,lower,plan.actual_b2);
     }
 
@@ -1590,6 +1598,26 @@ private:
             const double offset=std::exp(span/(steps*(1<<level)));
             test(std::max(minimum,uint64_t(center/offset)));
             test(std::min(window.maximum,uint64_t(center*offset)));
+        }
+        // A log grid can land just past a convolution boundary. Try the
+        // adjacent full blocks of the leading EDS wheel. Replan both points
+        // normally: D, L, memory admission and even cache policy can change.
+        if(backend==eds_backend && best.requested && !best.measured && span>0) {
+            const auto plan=best.plan;
+            const auto range=ecm_gwpoly::eds_shift_range(lower,plan.actual_b2,plan.d,plan.poly_size);
+            const auto block=plan.eds_length-plan.poly_size+1;
+            const auto count=range.size();
+            if(count) {
+                const auto end=range.last-count%block;
+                const auto try_end=[&](uint64_t last) {
+                    if(last<range.first || last==range.last)return;
+                    const auto offset=last*plan.d+plan.d/2;
+                    if(offset>range.zmax && offset-range.zmax>=minimum && offset-range.zmax<=window.maximum)
+                        test(offset-range.zmax);
+                };
+                if(count>block)try_end(count%block?end:end-block);
+                try_end(end+block);
+            }
         }
         return best;
     }

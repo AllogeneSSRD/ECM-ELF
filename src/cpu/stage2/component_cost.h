@@ -108,6 +108,19 @@ struct EdsProgressionCost {
     const ecm_gw_stage2_costs& prices;
     unsigned threads;
 
+    // run_ranges partitions whole chunks. A small vector is serial even
+    // on a large team. Do not price it at the full streaming throughput.
+    double vector_price(uint64_t count,uint64_t chunk=256)const {
+        const auto helpers=std::min<uint64_t>(threads,count/chunk);
+        return helpers<2?prices.serial_mul:std::min(prices.serial_mul,prices.stream_mul*threads/helpers);
+    }
+
+    double prefix(uint64_t count)const {
+        const auto groups=std::min<uint64_t>(threads,count/512);
+        if(groups<3)return count*prices.serial_mul;
+        return 2.*count*vector_price(count,512)+groups*prices.serial_mul;
+    }
+
     double operator()(uint64_t length,uint64_t inverse_count,double seed)const {
         if(!length)return 0.;
         if(length<8)
@@ -154,8 +167,21 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
     // Each binary seed level can reuse part of the preceding window. The
     // exact prefix overlap depends on the indices, so weight by index depth.
     const auto seed=[&](double index){return 18.*std::log2(index+1.)*costs.serial_mul;};
+    // get_coef caches each distinct stride. A new stride evaluates
+    // psi_s, psi_2s and psi_3s, then inverts and scales once.
+    std::vector<uint64_t> strides;
+    const auto progression_cost=[&](uint64_t count,uint64_t inverses,double depth) {
+        if(count>=8) {
+            strides.push_back(d);
+            if(count>=64) {
+                const auto span=std::max<uint64_t>(16,(count+47)/48);
+                if((count+span-1)/span>=8)strides.push_back(span*d);
+            }
+        }
+        return progression(count,inverses,depth);
+    };
     const auto home_start=[](uint64_t count){return 1-static_cast<int64_t>((count+1)/2);};
-    double home=progression(phi-1,phi-1,seed(double(d)*phi))+double(phi)*costs.serial_mul;
+    double home=progression_cost(phi-1,phi-1,seed(double(d)*phi))+progression.prefix(phi);
     uint64_t n=1;
     for(const auto f:home_factors(d)){
         const bool first_level=n==1;
@@ -166,12 +192,13 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
         const auto seed_price=seed(double(d)*next);
         const auto shift_cost=[&](uint64_t count){
             if(!count)return 0.;
-            if(first_level)return progression(count,0,seed_price);
+            if(first_level)return progression_cost(count,0,seed_price);
             const auto kernel=n+count-1;
             const auto sequences=n%2
-                ?progression(kernel,kernel,seed_price)+progression(kernel,0,seed_price)
-                :progression(kernel+n,kernel,seed_price);
-            const auto products=(double(kernel)+3.*count)*costs.stream_mul;
+                ?progression_cost(kernel,kernel,seed_price)+progression_cost(kernel,0,seed_price)
+                :progression_cost(kernel+n,kernel,seed_price);
+            const auto products=kernel*progression.vector_price(kernel)+n*progression.vector_price(n)+
+                2.*count*progression.vector_price(count)+progression.prefix(count);
             return sequences+middle(kernel,false)+products;
         };
         home+=(f/2)*shift_cost(reflected)+(f%2)*shift_cost(first_level?next:centered);
@@ -184,7 +211,10 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
     double final_arithmetic=0;
     if(shifts){
         // Kernel terms after the first block reuse the final phi-1 entries.
-        final_arithmetic=(2.*shifts+4.*phi)*costs.stream_mul;
+        // Kernel entries and output products have different dispatch
+        // thresholds. A partial block can lose helpers independently.
+        final_arithmetic=(shifts+4.*phi)*costs.stream_mul+
+            full*block*progression.vector_price(block)+tail*progression.vector_price(tail);
         const auto initial=std::min(shifts,block)+2*phi-1;
         if(lanes){
             const auto row=4*lanes;
@@ -192,26 +222,32 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
             const auto depth=seed(std::max<double>(lower,double(d)*phi));
             // start() fills four rows with one progression and gets one
             // stride coefficient pair for the whole interleaved stream.
-            final_arithmetic+=progression(row,0,depth)+3.*depth+costs.inverse;
-            final_arithmetic+=(5.*std::max(0.,double(terms)-row)+3.*terms)*costs.stream_mul;
+            final_arithmetic+=progression_cost(row,0,depth);
+            strides.push_back(lanes*d);
+            final_arithmetic+=(5.*std::max(0.,double(terms)-row)+3.*terms)*progression.vector_price(lanes,16);
             final_arithmetic+=double((terms+row-1)/row)*costs.inverse;
         }else{
             const auto depth=seed(std::max<double>(lower,double(d)*phi));
-            final_arithmetic+=progression(initial,initial,depth);
+            final_arithmetic+=progression_cost(initial,initial,depth);
             const auto remaining=full?full-1:0;
             const auto far_depth=seed(double(upper));
-            if(remaining)final_arithmetic+=remaining*progression(block,block,far_depth);
-            if(full && tail)final_arithmetic+=progression(tail,tail,far_depth);
+            if(remaining)final_arithmetic+=remaining*progression_cost(block,block,far_depth);
+            if(full && tail)final_arithmetic+=progression_cost(tail,tail,far_depth);
         }
     }
-    // A tail processes fewer outputs. When the whole linear product fits,
-    // polymult also uses a shorter transform inside the admitted workspace.
+    std::sort(strides.begin(),strides.end());
+    const auto distinct=std::unique(strides.begin(),strides.end());
+    for(auto it=strides.begin();it!=distinct;++it)
+        home+=3.*seed(double(*it))+costs.inverse+3.*costs.serial_mul;
+
+    // The final partial kernel uses the shortest supported circular
+    // transform. Estimate from its minimum length before radix rounding.
     double tail_price=0;
     if(tail){
-        const auto tail_length=std::min(length,2*phi+tail-2);
+        const auto tail_length=phi+tail-1;
         const auto small=poly(costs,tail_length,&ecm_gw_cost_sample::circular_tail,true);
         const auto raw=middle(tail_length,false);
-        const auto weight=std::clamp((double(tail)/block-.25)/.75,0.,1.);
+        const auto weight=std::clamp((double(tail)/tail_length-.25)/.75,0.,1.);
         tail_price=small+(raw-small)*weight;
     }
     return costs.setup+home+final_arithmetic+prepare+full*full_price+tail_price+costs.gcd;

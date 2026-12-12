@@ -13,7 +13,6 @@ struct eds_modulus {
     size_t final_lanes = 0;
     int preferred_lanes = eds_lanes_auto;
     bool final_cache = false;
-    bool compact_final_rows = false;
     bool tile_last_home = false;
     size_t preferred_length = 0;
     std::vector<std::pair<double, int64_t>>* ranked_wheels = nullptr;
@@ -128,25 +127,29 @@ static bool gw_middle(mpmod_t m, gwarray out, gwarray source, gwarray* prepared,
         if (!*prepared) throw std::bad_alloc();
         *prepared_length=length;
     }
+    // The last progression writes its output over the dead kernel prefix.
+    // Form both GMP references while every input is still intact.
+    Integer expected[2];
+    const size_t checks=c.o.check?std::min<size_t>(2,count):0;
+    for (size_t edge=0;edge<checks;++edge) {
+        Integer a;
+        const size_t i=edge?count-1:0;
+        for (size_t j=0;j<n;++j) {
+            export_residue(m,source+j);
+            mpz_set(a.v,m->value.v);
+            export_residue(m,kernel+i+n-1-j);
+            mpz_addmul(expected[edge].v,a.v,m->value.v);
+        }
+        mpz_mod(expected[edge].v,expected[edge].v,m->orig_modulus);
+    }
     polymult2(&c.pm,full?*prepared:source,n,kernel,kernel_size,out,count,nullptr,
               circular?length:0,n-1,wrap|POLYMULT_MULMID|POLYMULT_NEXTFFT);
     ++m->poly_calls;
-    if (c.o.check) {
-        Integer expected, a;
-        for (size_t i=0; i<count; i+=std::max<size_t>(1,count-1)) {
-            mpz_set_ui(expected.v,0);
-            for (size_t j=0; j<n; ++j) {
-                export_residue(m,source+j);
-                mpz_set(a.v,m->value.v);
-                export_residue(m,kernel+i+n-1-j);
-                mpz_addmul(expected.v,a.v,m->value.v);
-            }
-            mpz_mod(expected.v,expected.v,m->orig_modulus);
-            export_residue(m,out+i);
-            if (mpz_cmp(expected.v,m->value.v)!=0)
-                throw std::runtime_error("GWNUM EDS middle coefficient disagrees with GMP");
-            ++c.stats.checked_values;
-        }
+    for (size_t edge=0;edge<checks;++edge) {
+        export_residue(m,out+(edge?count-1:0));
+        if (mpz_cmp(expected[edge].v,m->value.v)!=0)
+            throw std::runtime_error("GWNUM EDS middle coefficient disagrees with GMP");
+        ++c.stats.checked_values;
     }
     if (gw_test_for_error(&c.gw) || gw_get_maxerr(&c.gw)>0.40)
         throw std::runtime_error("GWNUM EDS polynomial arithmetic failed roundoff checking");
@@ -378,13 +381,17 @@ struct EdsWorkspace {
         // The first pass bounds the coefficient FFT safety margin. Replan using
         // the library's actual coefficient and scratch sizes before allocating.
         const auto d=static_cast<long>(o.d);
-        if (eds_plan(&plan,&mod,lo.v,hi.v,d,budget,1ul<<19,0,0,0))
+        // With both D and L pinned there is no search. The provisional
+        // bytes per residue can exceed the real allocation. Validate geometry
+        // here, then enforce the full byte limit in fit_layout below.
+        const bool pinned=d>1 && mod.preferred_length;
+        if (eds_plan(&plan,&mod,lo.v,hi.v,d,pinned?0:budget,1ul<<19,0,0,0))
             throw std::runtime_error("GWNUM EDS has no candidate within the memory budget");
         mod.ranked_wheels=nullptr;
         const auto cap=std::max(plan.l,plan.lb);
         // A Toeplitz product sums at most phi(D) terms per coefficient.
         // Bound the shorter operand separately from the transform size.
-        const auto phi_cap=static_cast<unsigned long>(std::min<double>(cap,
+        const auto phi_cap=pinned?static_cast<unsigned long>(plan.phi):static_cast<unsigned long>(std::min<double>(cap,
             std::max<double>(plan.phi,budget/mod.residue_bytes/7.0)));
         context=std::make_unique<Context>(n,factor,o,gwstats,cap,false,phi_cap);
         if (!fit_layout(*context,d,cap,phi_cap,mod.preferred_length))
@@ -456,10 +463,13 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
     if(stopped())return {};
     Integer factor;
     std::vector<std::pair<double,int64_t>> wheels;
-    uint64_t baseline_d;
+    uint64_t baseline_d, baseline_length;
+    int baseline_lanes;
     {
         EdsWorkspace baseline(n,factor.v,lower,upper,o,limit>1 && !o.d?&wheels:nullptr);
         baseline_d=baseline.plan.D;
+        baseline_length=baseline.plan.l;
+        baseline_lanes=static_cast<int>(baseline.plan.lanes);
     }
     std::sort(wheels.begin(),wheels.end());
     std::vector<ecm_gw_eds_tune_plan> result;
@@ -483,9 +493,15 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
             }))result.push_back(candidate);
         } catch(const std::runtime_error&) { if(stopped())throw; }
     };
+    // Recheck the actual automatic winner. A second search with just D
+    // pinned can select a different length and lose a feasible endpoint.
     auto trial=o;
     trial.d=baseline_d;
-    try_plan(trial);
+    auto first=trial;
+    first.eds_length=baseline_length;
+    first.eds_lanes=baseline_lanes;
+    try_plan(first);
+    if(result.empty() && !o.eds_length)try_plan(trial);
     if(!result.empty() && limit>1) {
         const auto length=result.front().length;
         const auto lanes=result.front().lanes;

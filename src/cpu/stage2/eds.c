@@ -177,6 +177,7 @@ typedef __mpmod_struct eds_modulus;
 typedef struct
 {
   uint64_t index;
+  unsigned valid;
   mpres_t v[8];              /* psi_{index-3} .. psi_{index+4} */
 } eds_seed_block;
 
@@ -209,7 +210,7 @@ typedef struct eds_s
   const char *where;
   int mode;                 /* 0 = chains, 1 = projective */
   eds_seed_block *seeds;     /* serial, one prefix per binary depth */
-  mpres_t *seed_powers;      /* six squares and the first five cubes */
+  mpres_t *seed_powers;      /* six squares and six neighbour products */
   /* cache of recurrence coefficients for a step */
   int ncoef;
   int64_t cstep[EDS_NCOEF];
@@ -632,14 +633,35 @@ batch_inv (eds_t *E, mpres_t *dst, mpres_t *src, size_t n, const char *where)
 /* ------------------------------------------------------------------ */
 /* psi at one index: block double-and-add on [psi_{k-3} .. psi_{k+4}]   */
 
-/* Evaluate the requested part of the new block. A full block uses six
-   distinct squares and five distinct cubes. */
+/* A dense block shares S_i = psi_i^2 and P_i = psi_{i-1} psi_{i+1}.
+   Odd outputs use P_{i+1} S_i - P_i S_{i+1}. Even outputs use
+   (P_{i+1} S_{i-1} - P_{i-1} S_{i+1}) / psi_2. This absorbs the
+   common psi_i into P and saves three products per full block. */
 static void
 seed_step (eds_t *E, mpres_t *dst, mpres_t *src, int b, int lo, int hi, eds_ref last)
 {
   mpres_t *sq = E->seed_powers, *cb = sq + 6;
   unsigned squares = 0, cubes = 0;
   int j;
+  if (hi - lo == 8)
+    {
+      for (j = 0; j < 6; j++)
+        {
+          SQR (E, sq[j], src[j + 1]);
+          MUL (E, cb[j], src[j], src[j + 2]);
+        }
+      for (j = 0; j < 8; j++)
+        {
+          int t = b - 3 + j;
+          int i = (t - (t & 1)) / 2 + 3;
+          int k = i - 2 + (t & 1);
+          DIFF_PROD (E, dst[j], cb[i], sq[k], cb[k], sq[i], E->t1);
+          if (!(t & 1))
+            MUL (E, dst[j], dst[j], E->ip2);
+        }
+      return;
+    }
+  /* Narrow requests use only the squares and cubes they consume. */
   for (j = lo; j < hi; j++)
     {
       int t = b - 3 + j;
@@ -675,11 +697,66 @@ seed_step (eds_t *E, mpres_t *dst, mpres_t *src, int b, int lo, int hi, eds_ref 
     }
 }
 
+/* Walk backwards from the requested output. Only the two endpoints
+   determine the required parent interval, including the extra neighbour
+   for an even index. Reuse any valid intersection with the old window. */
+static unsigned
+seed_parent_mask (int bit, int lo, int hi)
+{
+  int left = bit - 3 + lo, right = bit - 3 + hi - 1;
+  int first = (left - (left & 1)) / 2 + 1 + (left & 1);
+  int end = (right - (right & 1)) / 2 + 6;
+  return (1u << end) - (1u << first);
+}
+
+static mpres_t *
+seed_window (eds_t *E, int level, uint64_t index, unsigned need)
+{
+  eds_seed_block *block = E->seeds + level;
+  int j, lo = 0, hi = 8;
+  unsigned missing;
+  if (!block->index)
+    {
+      for (j = 0; j < 8; j++)
+        mpres_init (block->v[j], E->mod);
+    }
+  else if (index > block->index && index - block->index < 8)
+    {
+      int offset = (int) (index - block->index);
+      for (j = 0; j < 8 - offset; j++)
+        residue_swap (block->v[j], block->v[j + offset]);
+      block->valid >>= offset;
+    }
+  else if (index < block->index && block->index - index < 8)
+    {
+      int offset = (int) (block->index - index);
+      for (j = 7; j >= offset; j--)
+        residue_swap (block->v[j], block->v[j - offset]);
+      block->valid = (block->valid << offset) & 255u;
+    }
+  else if (index != block->index)
+    block->valid = 0;
+  block->index = index;
+  missing = need & ~block->valid;
+  if (missing)
+    {
+      int bit = (int) (index & 1);
+      mpres_t *parent;
+      ASSERT_ALWAYS (level > 0);
+      while (!(missing & (1u << lo))) lo++;
+      while (!(missing & (1u << (hi - 1)))) hi--;
+      parent = seed_window (E, level - 1, index >> 1, seed_parent_mask (bit, lo, hi));
+      seed_step (E, block->v, parent, bit, lo, hi, NULL);
+      block->valid |= (1u << hi) - (1u << lo);
+    }
+  return block->v;
+}
+
 static void
 psi_single (eds_t *E, mpres_t r, int64_t n)
 {
   uint64_t un = n < 0 ? -(uint64_t) n : (uint64_t) n;
-  int depth, level;
+  int depth;
   unsigned long long before = E->nmul;
   E->nsingle++;
   switch (un)
@@ -697,8 +774,9 @@ psi_single (eds_t *E, mpres_t r, int64_t n)
           int j;
           E->seeds = (eds_seed_block *) calloc (EDS_SEED_LEVELS, sizeof (*E->seeds));
           ASSERT_ALWAYS (E->seeds != NULL);
-          E->seed_powers = vec_init (11, E);
+          E->seed_powers = vec_init (12, E);
           E->seeds[0].index = 1;
+          E->seeds[0].valid = 255u;
           base = E->seeds[0].v;
           for (j = 0; j < 8; j++)
             mpres_init (base[j], E->mod);
@@ -715,48 +793,22 @@ psi_single (eds_t *E, mpres_t r, int64_t n)
       if (E->seeds[depth].index != 0)
         {
           uint64_t k = E->seeds[depth].index;
-          if (un >= k && un - k <= 4)
+          if (un >= k && un - k <= 4 && (E->seeds[depth].valid & (1u << (3 + un - k))))
             {
               mpres_set (r, E->seeds[depth].v[3 + (un - k)], E->mod);
               break;
             }
-          if (un < k && k - un <= 3)
+          if (un < k && k - un <= 3 && (E->seeds[depth].valid & (1u << (3 - (k - un)))))
             {
               mpres_set (r, E->seeds[depth].v[3 - (k - un)], E->mod);
               break;
             }
         }
-      /* A cached prefix is independent of the path that produced it. */
-      for (level = depth - 1; E->seeds[level].index != un >> (depth - level); level--);
-      for (; level + 1 < depth; level++)
-        {
-          eds_seed_block *next = &E->seeds[level + 1];
-          uint64_t index = un >> (depth - level - 1);
-          int lo = 0, hi = 8, j;
-          if (next->index == 0)
-            {
-              for (j = 0; j < 8; j++)
-                mpres_init (next->v[j], E->mod);
-            }
-          /* Reuse the intersection of neighbouring windows. Swap in the
-             direction that keeps every unread input available. */
-          else if (index > next->index && index - next->index < 8)
-            {
-              int offset = (int) (index - next->index);
-              lo = 8 - offset;
-              for (j = 0; j < lo; j++)
-                residue_swap (next->v[j], next->v[j + offset]);
-            }
-          else if (index < next->index && next->index - index < 8)
-            {
-              hi = (int) (next->index - index);
-              for (j = 7; j >= hi; j--)
-                residue_swap (next->v[j], next->v[j - hi]);
-            }
-          seed_step (E, next->v, E->seeds[level].v, (int) (index & 1), lo, hi, NULL);
-          next->index = index;
-        }
-      seed_step (E, NULL, E->seeds[level].v, (int) (un & 1), 3, 4, r);
+      {
+        int bit = (int) (un & 1);
+        mpres_t *parent = seed_window (E, depth - 1, un >> 1, seed_parent_mask (bit, 3, 4));
+        seed_step (E, NULL, parent, bit, 3, 4, r);
+      }
       break;
     }
   if (n < 0)
@@ -858,14 +910,15 @@ prog_proj_recover (eds_t *E, mpres_t *out, size_t L, eds_ref A, eds_ref B)
    so factor recovery also sees the original multiplicities. */
 static int
 prog_proj (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
-           size_t L, size_t inv_count, eds_ref A, eds_ref B)
+           size_t L, size_t inv_count, eds_ref A, eds_ref B, int seeded)
 {
   mpres_t *d = vec_init (L - 4, E), *x = vec_init (4, E);
   size_t i;
   int r;
   for (i = 0; i < 4; i++)
     {
-      psi_single (E, out[i], e + (int64_t) i * step);
+      if (!seeded)
+        psi_single (E, out[i], e + (int64_t) i * step);
       mpres_set (x[i], out[i], E->mod);
     }
   for (i = 4; i < L; i++)
@@ -1001,13 +1054,36 @@ prog_chains (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
   C = (L + Lc - 1) / Lc;
   Llast = L - (C - 1) * Lc;
   st = vec_init (C, E);
+  /* For four coarse projective progressions, visit their 4x4 seed
+     rectangle by chain. Adjacent indices then share binary prefixes.
+     Reuse the output slots before filling the rest of each progression.
+     Keep coefficient inversion and nonunit recovery in their usual order. */
+  eds_ref coarse_a = NULL, coarse_b = NULL;
+  const int seeded = C >= 8 + (Llast < 4) && C < 64;
+  if (seeded)
+    {
+      r = get_coef (E, (int64_t) Lc * step, &coarse_a, &coarse_b);
+      if (r == EDS_OK)
+        for (c = 0; c < 4; c++)
+          for (t = 0; t < 4; t++)
+            psi_single (E, out[c * Lc + t], e + (int64_t) (c * Lc + t) * step);
+    }
   /* starts: term t of chain c = psi_{e + (c Lc + t) step} */
   for (t = 0; t < 4 && t < Lc && r == EDS_OK; t++)
     {
       size_t Ct = (t < Llast) ? C : C - 1;
       if (Ct == 0)
         continue;
-      r = prog (E, st, NULL, e + (int64_t) t * step, (int64_t) Lc * step, Ct);
+      if (seeded)
+        {
+          E->nseq++;
+          E->seqterms += Ct;
+          for (c = 0; c < 4; c++)
+            residue_move (E, st[c], out[c * Lc + t]);
+          r = prog_proj (E, st, NULL, 0, 0, Ct, 0, coarse_a, coarse_b, 1);
+        }
+      else
+        r = prog (E, st, NULL, e + (int64_t) t * step, (int64_t) Lc * step, Ct);
       for (c = 0; c < Ct && r == EDS_OK; c++)
         residue_move (E, out[c * Lc + t], st[c]);
     }
@@ -1100,7 +1176,7 @@ prog_prefix (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
   if (get_coef (E, step, &A, &B) != EDS_OK)
     return E->status;
   if (E->mode == 1 || L < 64)
-    return prog_proj (E, out, inv, e, step, L, inv_count, A, B);
+    return prog_proj (E, out, inv, e, step, L, inv_count, A, B, 0);
   return prog_chains (E, out, inv, e, step, L, inv_count, A, B);
 }
 
@@ -2136,19 +2212,12 @@ struct final_progression
   size_t lanes, total, emitted = 0, used = 0, ready = 0;
   size_t shared_batches = 0;
   double shared_inverse_seconds = 0;
-  mpres_t *rows = NULL, *next = NULL, *inverse = NULL, *prefix = NULL;
+  mpres_t *rows = NULL, *next = NULL, *inverse = NULL;
   mpres_t *segment = NULL, *segment_prefix = NULL;
   eds_ref A = NULL, B = NULL;
 
-  static size_t workspace_rows (size_t lanes, bool compact)
-  {
-    return lanes == max_lanes || (lanes == 256 && compact) ? 12 : 16;
-  }
-
-  eds_ref prefix_at (size_t lo, size_t offset, size_t row)
-  {
-    return prefix ? prefix[4 * lo + offset] : next[row];
-  }
+  // Prefix products are consumed before compute_rows overwrites next.
+  static constexpr size_t workspace_rows = 12;
 
   void consume (size_t count)
   {
@@ -2164,8 +2233,6 @@ struct final_progression
     rows = vec_init (width, E);
     next = vec_init (width, E);
     inverse = vec_init (width, E);
-    if (workspace_rows (lanes, E->mod->compact_final_rows) == 16)
-      prefix = vec_init (width, E);
     const size_t bits = mpz_sizeinbase (E->N, 2);
     if ((bits >= eds_wide_bits || lanes == max_lanes) &&
         E->mod->context->pm.max_num_threads > 1)
@@ -2226,11 +2293,10 @@ struct final_progression
         {
           src[i] = rows[index[i]];
           dst[i] = inverse[index[i]];
-          if (!prefix)
-            pre[i][0] = next[index[i]][0];
+          pre[i][0] = next[index[i]][0];
         }
       // Each lane's prefix products are dead before its new rows are written.
-      int r = batch_inv_p (W, dst.data (), src.data (), size, prefix ? prefix + 4 * lo : pre.data (),
+      int r = batch_inv_p (W, dst.data (), src.data (), size, pre.data (),
                            "final interleaved progression");
       if (r == EDS_OK)
         compute_rows (W, lo, hi);
@@ -2248,7 +2314,7 @@ struct final_progression
           eds_ref product = size ? rows[index[0]] : E->one;
           for (size_t i = 1; i < size; ++i)
             {
-              eds_ref dest = prefix_at (lo, i, index[i]);
+              eds_ref dest = next[index[i]];
               MUL (W, dest, product, rows[index[i]]);
               product = dest;
             }
@@ -2272,7 +2338,7 @@ struct final_progression
                 for (size_t i = size - 1; i > 0; --i)
                   {
                     MUL (W, W->t1, W->t0, rows[index[i]]);
-                    eds_ref product = i == 1 ? rows[index[0]] : prefix_at (lo, i - 1, index[i - 1]);
+                    eds_ref product = i == 1 ? rows[index[0]] : next[index[i - 1]];
                     MUL (W, inverse[index[i]], W->t0, product);
                     residue_swap (W->t0, W->t1);
                   }
@@ -2367,7 +2433,6 @@ struct final_progression
     vec_clear (rows, 4 * lanes, E);
     vec_clear (next, 4 * lanes, E);
     vec_clear (inverse, 4 * lanes, E);
-    vec_clear (prefix, 4 * lanes, E);
     vec_clear (segment, lanes / group_min, E);
     vec_clear (segment_prefix, lanes / group_min, E);
   }
@@ -2447,17 +2512,20 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       A = IA = NULL;
       lag = vec_init (n, E);
       ker = vec_init (Mmax + n - 1, E);
-      size_t workspace = final_progression::workspace_rows (stream.lanes, E->mod->compact_final_rows) * stream.lanes;
-      E->peak_res = MAX (E->peak_res, 3 * n + 2 * Mmax - 1 + workspace);
+      size_t workspace = final_progression::workspace_rows * stream.lanes;
+      E->peak_res = MAX (E->peak_res, 3 * n + Mmax - 1 + workspace);
     }
   else
     {
       A = vec_init (W, E);
       IA = vec_init (W, E);
       ker = IA;
-      E->peak_res = MAX (E->peak_res, n + 2 * W + Mmax);
+      E->peak_res = MAX (E->peak_res, n + 2 * W);
     }
-  y = vec_init (Mmax, E);
+  // polymult2 allows input gwnums in the output. Only ker[Mb..]
+  // survives to the next block (the inverse window has the same cutoff).
+  // The first Mb coefficients are dead after this middle product.
+  y = ker;
   source.coeff = u;
   source.cache = E->mod->final_cache;
 #else
@@ -2554,7 +2622,12 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       *t_seq += elltime (st, cputime ());
       st = cputime ();
 #ifdef ECM_EDS_GW_CORE
-      middle_chunk (E, y, &source, n, ker, Mb, l);
+      /* A partial last block cannot use the full preprocessed source.
+         Wrap affects only the discarded n-1 low coefficients even with
+         the shortest supported transform covering this kernel. */
+      if (L < l)
+        source.cache = 0;
+      middle_chunk (E, y, &source, n, ker, Mb, middle_length (L));
 #else
       if (Kv == NULL)
         {
@@ -2608,8 +2681,8 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
   vec_clear (IA, W, E);
 #ifndef ECM_EDS_GW_CORE
   vec_clear (ker, Mmax + n - 1, E);
-#endif
   vec_clear (y, Mmax, E);
+#endif
   return r == EDS_OK ? E->status : r;
 }
 
@@ -2753,7 +2826,7 @@ eds_clear (eds_t *E)
               mpres_clear (E->seeds[i].v[j], m);
           }
       free (E->seeds);
-      vec_clear (E->seed_powers, 11, E);
+      vec_clear (E->seed_powers, 12, E);
     }
   mpz_clear (E->dead->found);
   mpz_clear (E->dead->R);
@@ -2843,12 +2916,11 @@ typedef struct
 
 #ifdef ECM_EDS_GW_CORE
 static double
-final_gw_rows (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l, size_t lanes)
+final_gw_rows (eds_model_t *, int64_t phi, int64_t K, spv_size_t l, size_t lanes)
 {
   double M = MIN ((double) l - phi + 1.0, (double) K);
-  bool compact = compact_final_rows ((size_t) mo->bits, phi, K);
-  size_t workspace = final_progression::workspace_rows (lanes, compact) * lanes;
-  return lanes ? 2.0 * M + 3.0 * phi + workspace : 3.0 * M + 5.0 * phi;
+  size_t workspace = final_progression::workspace_rows * lanes;
+  return lanes ? M + 3.0 * phi + workspace : 2.0 * M + 5.0 * phi;
 }
 
 static size_t
@@ -3014,7 +3086,7 @@ eds_mem (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l, spv_size_t lb, i
   double nv = 2.0;
   double fin, bld, primes, dit, dif, fixed;
   double seeds = EDS_SEED_LEVELS * sizeof (eds_seed_block)
-                 + (8.0 * EDS_SEED_LEVELS + 15.0) * mo->resbytes;
+                 + (8.0 * EDS_SEED_LEVELS + 16.0) * mo->resbytes;
   spv_size_t longest = MAX (l, lb);
   if (direct)
     return seeds + mo->resbytes * MAX (4.0 * Mmax + 8.0 * phi, 10.0 * phi);
@@ -3416,8 +3488,6 @@ eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
   modulus->final_lanes = pl->lanes;
   modulus->final_cache = pl->cache;
   modulus->tile_last_home = pl->tile_last_home;
-  modulus->compact_final_rows = compact_final_rows (mpz_sizeinbase (modulus->orig_modulus, 2),
-                                                   pl->phi, MAX (0, pl->m1 + 1 - MAX (pl->m0, pl->kn)));
   (void) Dopt;
   (void) maxmem;
 #else
@@ -3442,8 +3512,13 @@ eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
   l = (spv_size_t) pl->l;
   m0 = pl->m0;
   m1 = pl->m1;
+#ifdef ECM_EDS_GW_CORE
+  outputf (OUTPUT_VERBOSE, "EDS GWNUM: planned memory %.2f MiB including fixed workspace\n",
+           (pl->mem + fixed_bytes) / 1048576.);
+#else
   outputf (OUTPUT_VERBOSE, "EDS: modelled mulmod %.1fns, modelled stage 2 time %.2fs, "
            "memory %.0fMB\n", pl->t_mul * 1e9, pl->cost, pl->mem / 1048576.);
+#endif
 #ifdef ECM_EDS_GW_CORE
   // The GW context and pointer tables own the other allocations on exceptions.
   struct GmpCleanup {
