@@ -8,6 +8,7 @@
 #include "cpu/arithmetic/scalar/modular_mpn_limits.h"
 #include "ecm/platform/logging.h"
 #include "../../../io/stage1_checkpoint.h"
+#include "io/stage1_records.h"
 #include "ecm_edwards_cpu.h"
 #include "../../gwnum/gwnum_curve.h"
 #include "simd_edwards.h"
@@ -159,20 +160,46 @@ static int edwards_checkpoint_progress(void* ctx, const edwards_checkpoint_t* cu
 // ---------------------------------------------------------------------------
 //
 // 线程安全约定: N 与 s 只读共享 (GMP 允许同一 mpz_t 的并发只读访问);
-// 输出 (factor_out / Qx,Qz / checkpoint 文件) 均按曲线索引独立, 无共享写.
+// 各曲线独立写 factor_out 和 Qx、Qz，检查点由管理器合并提交。
 // 返回: 1=因子, 0=无因子, -1=错误, 2=被 SIGINT 中止(已写 checkpoint).
 /* 已完成曲线数 (文件作用域, 让"曲线内"的进度回调也能读到) */
 
 /* 定义在后面 (需要 g_stage1_bar / stage1_progress_set), 这里先声明给调用点用 */
 static int edwards_checkpoint_progress_bar(void* ctx, const edwards_checkpoint_t* cur);
 
-// Keep DONE_V1 byte compatibility. Decode only at the recovery seam.
+// Write RES1 and accept legacy DONE_V1 during recovery.
 static bool edwards_completed_read(ecm_stage1_checkpoint::Context& checkpoint, uint32_t curve,
                                    uint64_t sigma, mpz_srcptr n, uint64_t b1, mpz_ptr factor,
                                    int& rc, CurveOutcome& outcome) {
     std::string bytes;
     if (!checkpoint.read_blob(ecm_stage1_curve_record(curve), bytes))
         return false;
+    namespace codec = ecm_stage1_checkpoint::record;
+    if (std::string_view(bytes).substr(0, 4) == codec::done) {
+        try {
+            const auto kind = codec::result(bytes, n, outcome.value, &outcome.endpoint.x, &outcome.endpoint.z);
+            outcome.sigma = sigma;
+            rc = 0;
+            switch (kind) {
+            case codec::Result::Point: outcome.kind = CurveKind::Stage2Point; break;
+            case codec::Result::Identity: outcome.kind = CurveKind::CompletedWithoutPoint; break;
+            case codec::Result::Factor:
+                outcome.kind = CurveKind::Factor;
+                mpz_set(factor, outcome.value);
+                rc = 1;
+                break;
+            case codec::Result::Degenerate: {
+                ecm_edwards::Integer d, x, y, a24, gcd;
+                const auto setup = ecm_edwards::construct(d.v, x.v, y.v, a24.v, gcd.v, sigma, n);
+                if (!ecm_edwards::construction_is_degenerate(setup, gcd.v, n)) return false;
+                outcome.kind = CurveKind::Degenerate;
+                rc = edwards_curve_degenerate;
+                break;
+            }
+            }
+            return true;
+        } catch (const std::runtime_error&) { return false; }
+    }
     std::istringstream in(bytes);
     std::string tag, value, extra, line;
     uint64_t saved_sigma;
@@ -217,19 +244,17 @@ static bool edwards_completed_read(ecm_stage1_checkpoint::Context& checkpoint, u
 }
 
 static bool edwards_completed_write(ecm_stage1_checkpoint::Context& checkpoint, uint32_t curve,
-                                    uint64_t sigma, mpz_srcptr n, uint64_t b1,
                                     const CurveOutcome& outcome) {
-    const bool hit = outcome.kind == CurveKind::Factor;
-    const bool degenerate = outcome.kind == CurveKind::Degenerate;
-    const auto line = degenerate ? std::string{} :
-        ecm_edwards::save_line(n, outcome.value, sigma, b1, hit, outcome.endpoint,
-                              outcome.kind == CurveKind::CompletedWithoutPoint);
-    std::ostringstream out;
-    out << "ECM_EDWARDS_DONE_V1\n"
-        << sigma << ' ' << (degenerate ? edwards_curve_degenerate : int(hit)) << ' '
-        << (hit ? ecm_edwards::hex(outcome.value) : "0") << ' '
-        << std::quoted(line) << '\n';
-    return checkpoint.write_blob(ecm_stage1_curve_record(curve), out.str());
+    namespace codec = ecm_stage1_checkpoint::record;
+    codec::Result kind;
+    switch (outcome.kind) {
+    case CurveKind::Stage2Point: kind = codec::Result::Point; break;
+    case CurveKind::Factor: kind = codec::Result::Factor; break;
+    case CurveKind::CompletedWithoutPoint: kind = codec::Result::Identity; break;
+    case CurveKind::Degenerate: kind = codec::Result::Degenerate; break;
+    default: return false;
+    }
+    return checkpoint.write_curve(curve, codec::result(kind, outcome.value, outcome.endpoint.x, outcome.endpoint.z));
 }
 
 static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz_srcptr N,
@@ -318,7 +343,7 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
         rc = 0;
     }
     if (rc >= 0 && !ckpt_path.empty() &&
-        !edwards_completed_write(checkpoint, idx, sigma, N, uint64_t(B1), outcome))
+        !edwards_completed_write(checkpoint, idx, outcome))
         rc = ECM_ERROR;
     mpz_clears(Qx, Qz, NULL);
     return rc;
@@ -525,13 +550,13 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
             array_found[i] = ECM_FACTOR_FOUND_STEP1;
             inactive[k] = true;
             if (!opt.persistence.tmp_dir.empty() &&
-                !edwards_completed_write(checkpoint, i, sigmas[i], N, uint64_t(B1), outcomes[i]))
+                !edwards_completed_write(checkpoint, i, outcomes[i]))
                 return ECM_ERROR;
         } else if (ecm_edwards::construction_is_degenerate(setup, f.v, N)) {
             skip_edwards_degenerate(outcomes[i], i, sigmas[i]);
             inactive[k] = true;
             if (!opt.persistence.tmp_dir.empty() &&
-                !edwards_completed_write(checkpoint, i, sigmas[i], N, uint64_t(B1), outcomes[i]))
+                !edwards_completed_write(checkpoint, i, outcomes[i]))
                 return ECM_ERROR;
         } else {
             exceptional = true;
@@ -732,7 +757,7 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
                                       array_found[i] == ECM_FACTOR_FOUND_STEP1))
             rc = ECM_ERROR;
         if (rc == 0 && !opt.persistence.tmp_dir.empty() &&
-            !edwards_completed_write(checkpoint, i, sigmas[i], N, uint64_t(B1), outcomes[i]))
+            !edwards_completed_write(checkpoint, i, outcomes[i]))
             rc = ECM_ERROR;
     }
     for (int k = 0; k < 8; k++)
@@ -1157,7 +1182,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
             }
             mpz_clears(dx, dy, rx, ry, rz, NULL);
         }
-        sigmas[i] = checkpoint.sigma(i, selection.next(saved, i));
+        sigmas[i] = selection.next(checkpoint, saved, i);
     }
     const uint64_t firstsigma = sigmas[0];
 

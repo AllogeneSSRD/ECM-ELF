@@ -302,6 +302,7 @@ static int run_mont_runtime(ecm_stage1_checkpoint::Context& checkpoint, mpz_t *f
    if(!ecm_stage1::montgomery_sigma_batch_fits(sigma64,curves,gpu_param))
       throw RunError(Failure::Preparation,"CUDA sigma range overflow");
   *sigma_ptr=sigma64;sigma32=uint32_t(sigma64);
+  if (sigma64 && !ckpt_loaded) checkpoint.set_seed(1, sigma64);
   for(uint32_t i=0;i<curves;++i)
       if(checkpoint.sigma(i,sigma64+i)!=sigma64+i)
           throw RunError(Failure::Preparation,"nonconsecutive Montgomery checkpoint sigmas");

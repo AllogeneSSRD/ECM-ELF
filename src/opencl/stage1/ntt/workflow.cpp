@@ -287,11 +287,12 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             checkpoint.saved_sigma(0, initial_sigma);
             initial_sigma = select_batch_sigma(initial_sigma, options.identity.sigma_fixed,
                 options.identity.fixed_sigma64, count, 0);
+            if (initial_sigma) checkpoint.set_seed(1, initial_sigma);
         }
         for (unsigned lane = 0; lane < count; ++lane) {
             uint64_t saved = 0;
             checkpoint.saved_sigma(lane, saved);
-            sigmas[lane] = checkpoint.sigma(lane, edwards ? sigma_selector.next(saved, lane) : initial_sigma + lane);
+            sigmas[lane] = edwards ? sigma_selector.next(checkpoint, saved, lane) : checkpoint.sigma(lane, initial_sigma + lane);
         }
 
         phase = FailureSource::Preparation;

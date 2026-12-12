@@ -1,7 +1,18 @@
 """Independent decoder for the Stage1 batch checkpoint used by regression gates."""
+def random_sigma(first, index):
+    mask = (1 << 53) - 1
+    value = (first - 6 + index) % (mask - 5) + 6
+    while True:
+        value = ((value ^ (value >> 30)) * 0xbf58476d1ce4e5b9) & mask
+        value = ((value ^ (value >> 27)) * 0x94d049bb133111eb) & mask
+        value ^= value >> 31
+        if value >= 6:
+            return value
+
+
 def batch(path):
     raw = path.read_bytes()
-    if raw.startswith(b'ECMS1B2\0'):
+    if raw.startswith((b'ECMS1B2\0', b'ECMS1B3\0')):
         import struct
         table=[]
         for i in range(256):
@@ -12,6 +23,51 @@ def batch(path):
             c=0xffffffff
             for x in data:c=table[(c^x)&255]^(c>>8)
             return c^0xffffffff
+        if raw.startswith(b'ECMS1B3\0'):
+            version, count, size, mode, seed = struct.unpack_from('<IIQIQ', raw, 8)
+            assert version == 3 and 0 < count <= len(raw)//24 and mode in (0, 1, 2, 3, 4)
+            assert bool(mode) == bool(seed)
+            at = 36+size
+            identity = raw[36:at].decode()
+            assert crc(raw[:at]) == struct.unpack_from('<I', raw, at)[0]
+            at += 4
+            rows = [(0, b'')]*count
+            revision = 0
+            while at < len(raw):
+                assert b'TXN3'.startswith(raw[at:at+4])
+                if len(raw)-at < 28:
+                    break
+                seq, n, length, check = struct.unpack_from('<QIQI', raw, at+4)
+                assert crc(raw[at:at+24]) == check and seq == revision+1
+                assert 0 < n <= count and (revision or n == count) and length >= n*24
+                at += 28
+                end = at+length
+                if end+12 > len(raw):
+                    break
+                assert struct.unpack_from('<Q4s', raw, end) == (seq, b'END3')
+                previous = -1
+                for _ in range(n):
+                    i, sigma, size = struct.unpack_from('<IQQ', raw, at)
+                    assert previous < i < count and rows[i][0] in (0, sigma)
+                    stop = at+20+size
+                    assert stop+4 <= end and crc(raw[at:stop]) == struct.unpack_from('<I', raw, stop)[0]
+                    rows[i] = sigma, raw[at+20:stop]
+                    previous, at = i, stop+4
+                assert at == end
+                revision, at = seq, end+12
+            assert revision
+            offset = int(mode >= 3)
+            for i, (sigma, _) in enumerate(rows[offset:]):
+                if mode and (offset or sigma):
+                    assert sigma == (random_sigma(seed, i) if mode in (2, 4) else seed+i)
+            if offset:
+                descriptor = rows[0][1]
+                assert rows[0][0] == 0 and descriptor.startswith(b'NTT-TASK-3' if mode == 4 else b'NTT-TASK-2')
+                first, _, active, _, completed, size = struct.unpack_from('<QIIIIQ', descriptor, 10)
+                assert first == seed and 42+size == len(descriptor) and completed+active < count
+                assert all(bool(data) == (i < completed) for i, (_, data) in enumerate(rows[1:]))
+                rows = [(0, b''.join(data for _, data in rows))]
+            return identity, rows
         body=raw[:-4];assert crc(body)==struct.unpack('<I',raw[-4:])[0]
         version,count,size=struct.unpack_from('<IIQ',body,8);assert version==2
         at=24;identity=body[at:at+size].decode();at+=size;rows=[]
@@ -46,7 +102,9 @@ def batch(path):
 def progressed(rows):
     import re
     for _, payload in rows:
-        if payload.startswith(b'MPA-MONT-CKPT '):
+        if payload.startswith(b'MNT1'):
+            if int.from_bytes(payload[4:12], 'little'): return True
+        elif payload.startswith(b'MPA-MONT-CKPT '):
             at=re.search(rb'(?m)^BITNUM=(\d+)$',payload)
             if b'STATUS=DONE\n' in payload or (at and int(at[1])>0):return True
         elif payload:
@@ -67,15 +125,6 @@ def ntt_inflight(path):
     start = len(magic) + struct.calcsize("<QIIIIQ")
     assert len(rows) == 1 and curves <= capacity <= preferred <= 512
     assert start + size <= len(payload)
-    def random_sigma(index):
-        mask = (1 << 53) - 1
-        value = (first - 6 + index) % (mask - 5) + 6
-        while True:
-            value = ((value ^ (value >> 30)) * 0xbf58476d1ce4e5b9) & mask
-            value = ((value ^ (value >> 27)) * 0x94d049bb133111eb) & mask
-            value ^= value >> 31
-            if value >= 6:
-                return value
     indices = range(completed, completed + curves)
-    sigmas = [random_sigma(i) if magic == b"NTT-TASK-3" else first + i for i in indices]
+    sigmas = [random_sigma(first, i) if magic == b"NTT-TASK-3" else first + i for i in indices]
     return sigmas, payload[start:start + size]

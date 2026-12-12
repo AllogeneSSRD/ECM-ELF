@@ -107,18 +107,6 @@ uint64_t edwards_task_seed(uint32_t worker) {
     return 6 + mix_seed(uint64_t(time) ^ mixed_worker ^ mix_seed(nonce)) % edwards_sigma_count;
 }
 
-uint64_t edwards_curve_sigma(uint64_t seed, uint32_t index) noexcept {
-    uint64_t value = (seed - 6 + index) % edwards_sigma_count + 6;
-    // Cycle-walk the original NTT permutation to exclude values 0 through 5.
-    // Existing NTT checkpoint seeds depend on this exact mapping.
-    do {
-        value = ((value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ull) & edwards_sigma_mask;
-        value = ((value ^ (value >> 27)) * 0x94d049bb133111ebull) & edwards_sigma_mask;
-        value ^= value >> 31;
-    } while (value < 6);
-    return value;
-}
-
 uint64_t select_curve_sigma(uint64_t saved, bool fixed, uint64_t first, uint32_t index) {
     if (saved)
         return saved;

@@ -173,7 +173,7 @@ CUDA NTT 的 `stage1_ntt_naf_init_parts` 将初始化墙钟分成共享编码、
 
 ## 检查点与 Stage2 交接
 
-检查点记录的是点状态和当前编码的游标。CPU 保存已处理的 NAF 列数和实际字典项数。CUDA 保存实际窗口、进度、倍点算法、sigma 和普通整数点状态。显式请求因内存缩窗时，CUDA V4 还保存原请求。续跑按记录中的实际窗口重建所需编码和字典。当前预算若容纳不了该窗口，任务和检查点留待重试。快照在安全边界导出。见 [检查点格式与恢复](CHECKPOINT.md#42-gpu-edwards-v3v4) 和 [CUDA Edwards 运行时](STAGE1.md#gpu-edwards)。
+检查点记录的是点状态和当前编码的游标。CPU 保存已处理的 NAF 列数和实际字典项数。CUDA 保存实际窗口、进度、倍点算法、sigma 和普通整数点状态。显式请求因内存缩窗时，CUDA V4 还保存原请求。续跑按记录中的实际窗口重建所需编码和字典。当前预算若容纳不了该窗口，任务和检查点留待重试。快照在安全边界导出。见 [检查点格式与恢复](CHECKPOINT_FORMAT.md#42-gpu-edwards-v3v4) 和 [CUDA Edwards 运行时](STAGE1.md#gpu-edwards)。
 
 最终 Edwards 坐标 $(X:Y:Z)$ 映射到 Montgomery $(Z+Y):(Z-Y)$。$\gcd(Z-Y,N)$ 为 1 时写归一化 Stage2 点，得到真因子时单独记录。GCD 等于 $N$ 的恒等结果可完成曲线但无可交给 Stage2 的点。窗口及编码表示属于 Stage1 执行参数，完成的 save 仍按曲线、sigma、模数、$B_1$ 和点或因子识别。见 [Edwards save](SAVE.md#5-edwards-save-version1)。
 

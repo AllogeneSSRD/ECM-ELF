@@ -331,7 +331,7 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
         for (uint32_t i = 0; i < count; ++i) {
             uint64_t sigma = 0;
             checkpoint.saved_sigma(i, sigma);
-            sigmas[i] = checkpoint.sigma(i, selection.next(sigma, i));
+            sigmas[i] = selection.next(checkpoint, sigma, i);
         }
         auto preparation = ecm_edwards::background_preparation(opt.execution.curve_prefetch, [&] {
             prepare_curves(result, n, limbs, sigmas, constants, base, workers);

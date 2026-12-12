@@ -455,12 +455,13 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             for (unsigned i = 0; i < curves; ++i) {
                 uint64_t saved = 0;
                 checkpoint.saved_sigma(i, saved);
-                sigmas[i] = selection.next(saved, i);
+                sigmas[i] = selection.next(checkpoint, saved, i);
             }
         } else {
             const uint64_t first = select_batch_sigma(saved_sigma, opt.identity.sigma_fixed,
                                                         opt.identity.fixed_sigma64, curves, 0);
-            for (unsigned i = 0; i < curves; ++i) sigmas[i] = first + i;
+            if (first) checkpoint.set_seed(1, first);
+            for (unsigned i = 0; i < curves; ++i) sigmas[i] = checkpoint.sigma(i, first + i);
         }
         phase = FailureSource::Preparation;
         result.curves.resize(curves);

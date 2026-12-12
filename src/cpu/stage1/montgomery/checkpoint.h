@@ -7,13 +7,9 @@
  *   * INTERNAL format.  Only this program writes and reads it; the artifact that
  *     has to interoperate with gmp-ecm / Prime95 stays the .save file produced
  *     at the END of stage 1, which this module does not touch at all.
- *   * One text record per curve inside the process-owned batch container.
- *     The standalone codec API can also read/write an independent file, for
- *     focused codec tests; the Stage1 driver never creates per-curve files.
- *   * Text rather than binary because it is written by several worker threads at
- *     unpredictable moments (interval timer, Ctrl+C) and it is the artifact a human
- *     stares at after a crash: key=value lines stay readable and greppable.  A
- *     truncated write is detected by the CHECKSUM/END pair at the end of the file.
+ *   * The Stage1 driver submits binary MNT1 or RES1 records to the shared
+ *     checkpoint manager. It also accepts legacy text records on recovery.
+ *   * The standalone codec retains the CHECKSUM/END text format for tests.
  *
  * Why so little has to be saved: the ladder invariant is
  *     p0 = [k]P, p1 = [k+1]P       (k = exponent bits consumed)

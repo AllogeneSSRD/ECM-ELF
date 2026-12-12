@@ -65,13 +65,22 @@ public:
     const std::string& path();
     void begin(const std::string& identity, uint32_t curves, bool fixed, uint64_t first_sigma,
                bool defer_payload_validation = false,
-               const std::vector<std::string>& compatible_identities = {});
+               const std::vector<std::string>& compatible_identities = {},
+               bool extend_curves = false);
     // A child batch has no physical file or lock of its own. Snapshots are
     // committed together with the task's completed prefix by the parent.
     void begin_nested(const std::string& parent_path, std::vector<uint64_t> sigmas,
                       const std::string& snapshot, std::function<bool(const std::string&)> writer);
     bool pending();
     void validate_pending(const EcmStage1PayloadValidator& validate);
+    // 0: explicit list, 1: consecutive, 2: Edwards permutation v1.
+    void set_seed(uint32_t generator, uint64_t seed);
+    uint64_t seed(uint32_t generator) const;
+    bool write_curve(uint32_t index, const std::string& bytes);
+    // Split jobs have a shared active snapshot and a growing completed
+    // prefix. Rows[0] is the descriptor and rows[i+1] belongs to curve i.
+    bool write_group(uint64_t seed, bool permuted, uint32_t count,
+                     std::vector<std::string>& rows, uint32_t completed);
     bool saved_sigma(uint32_t curve, uint64_t& sigma);
     uint64_t sigma(uint32_t curve, uint64_t proposed);
     BlobRead read_checkpoint_blob(const std::string& path, std::string& bytes);

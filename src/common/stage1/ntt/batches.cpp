@@ -33,7 +33,8 @@ constexpr std::string_view random_magic = "NTT-TASK-3";
 struct TaskProgress {
     uint64_t first = 0;
     unsigned preferred = 0, curves = 0;
-    std::string native, completed_bytes;
+    std::string native;
+    std::vector<std::string> rows{1};
     ComputationResult completed;
     bool random = false;
 
@@ -50,7 +51,6 @@ struct TaskProgress {
         u32(bytes, uint32_t(completed.curves.size()));
         u64(bytes, native.size());
         bytes += native;
-        bytes += completed_bytes;
         return bytes;
     }
 };
@@ -86,12 +86,13 @@ bool restore(std::string_view bytes, const Stage1Request& request, TaskProgress&
             native_size > 6ull * saved.curves * (arithmetic_bytes + 3) + 256)
             return false;
         saved.native = reader.take(native_size);
-        const auto results_start = reader.at;
+        saved.rows.resize(1);
         if (completed > reader.left() / 5)
             return false;
         saved.completed.curves.resize(completed);
         bool factor = false;
         for (uint32_t i = 0; i < completed; ++i) {
+            const auto start = reader.at;
             auto& curve = saved.completed.curves[i];
             const auto kind = uint8_t(reader.take(1).front());
             const bool degenerate = kind == unsigned(CurveKind::Degenerate);
@@ -123,6 +124,7 @@ bool restore(std::string_view bytes, const Stage1Request& request, TaskProgress&
                 }
                 if (curve.endpoint.x.empty() != curve.endpoint.z.empty()) return false;
             }
+            if (format != legacy_magic) saved.rows.emplace_back(bytes.substr(start, reader.at - start));
             factor |= curve.kind == CurveKind::Factor;
         }
         if (reader.left())
@@ -134,8 +136,8 @@ bool restore(std::string_view bytes, const Stage1Request& request, TaskProgress&
         if (format == legacy_magic) {
             std::string scratch(modulus_bytes, '\0');
             for (const auto& curve : saved.completed.curves)
-                append_result(saved.completed_bytes, curve, scratch);
-        } else saved.completed_bytes = bytes.substr(results_start);
+                append_result(saved.rows.emplace_back(), curve, scratch);
+        }
         state = std::move(saved);
         return true;
     } catch (const std::runtime_error&) {
@@ -196,8 +198,11 @@ ecm_stage1::ComputationResult run_ntt_batches(
         request.options.execution.selection.curve == CurveModel::Montgomery &&
         sigma_batch_fits(state.first, request.curves, 1, INT64_MAX) ? uint64_t(INT64_MAX) : UINT64_MAX;
     const auto persist = [&]() {
-        return session.path().empty() ||
-            session.write_blob(ecm_stage1_curve_record(0), state.snapshot());
+        if (session.path().empty()) return true;
+        state.rows.front() = state.snapshot();
+        const auto completed = uint32_t(state.completed.curves.size());
+        return session.write_group(state.first, state.random,
+            std::max(request.curves, completed + state.curves), state.rows, completed);
     };
     const auto save_progress = [&](const char* reason) {
         if (session.path().empty()) return;
@@ -359,7 +364,9 @@ ecm_stage1::ComputationResult run_ntt_batches(
         for (uint32_t i = 0; i < state.curves; ++i) {
             if (result.curves[i].sigma != state.sigma(offset + i))
                 throw std::runtime_error("NTT Stage1 batch result has the wrong sigma");
-            append_result(state.completed_bytes, result.curves[i], scratch);
+            const auto row = size_t(offset) + i + 1;
+            if (state.rows.size() <= row) state.rows.resize(row + 1);
+            append_result(state.rows[row], result.curves[i], scratch);
         }
         const auto previous = offset;
         offset += state.curves;

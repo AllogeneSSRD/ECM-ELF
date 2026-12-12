@@ -212,7 +212,7 @@ Edwards 的本地 Stage2 队列交接由 `edwards_stage2_transfer` 独立控制�
 现行 CPU/CUDA Edwards Stage1 输出第 5 节的文本 save。Prime95 version 6 的
 MIDSTAGE 读写与独立 feeder 仅保存在 [工具备份](../../tools/p95feeder/README.md)，
 不属于正常构建和发布。CPU Edwards 中途恢复仍使用
-[Stage1 checkpoint](CHECKPOINT.md#44-cpu-edwards-二进制记录和完成记录)。
+[Stage1 checkpoint](CHECKPOINT_FORMAT.md#44-cpu-edwards-二进制记录和完成记录)。
 
 ## 9. 验证入口与 TODO
 

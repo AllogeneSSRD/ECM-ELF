@@ -2,6 +2,7 @@
 #include "cpu/stage1/montgomery/checkpoint.h"
 #include "../../../io/stage1_checkpoint.h"
 
+#include "io/stage1_records.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -95,6 +96,20 @@ static void w_mpz(std::ostream &f, uint64_t *sum, const char *key, const mpz_t z
 
 int mont_ckpt_write(ecm_stage1_checkpoint::Context& checkpoint, const std::string &path, const mpz_t N, const mont_ckpt_t *ck)
 {
+    if (ecm_stage1_is_curve_record(path)) {
+        using namespace ecm_stage1_checkpoint::record;
+        if (ck->status == MONT_CKPT_DONE)
+            return checkpoint.write_curve(ck->curve, result(ck->hit ? Result::Factor : Result::Point,
+                                          ck->hit ? ck->factor : ck->xout)) ? 0 : -1;
+        std::string bytes(mont);
+        u64(bytes, ck->bitnum);
+        u64(bytes, ck->sbits);
+        u32(bytes, uint32_t(ck->torsion));
+        u32(bytes, uint32_t(std::strlen(ck->field)));
+        bytes += ck->field;
+        for (auto v : {ck->X0, ck->Z0, ck->X1, ck->Z1}) integer(bytes, v);
+        return checkpoint.write_curve(ck->curve, bytes) ? 0 : -1;
+    }
     std::ostringstream f;
     uint64_t sum = CK_FNV_OFFSET;
 
@@ -149,6 +164,34 @@ static int mont_ckpt_read_one(ecm_stage1_checkpoint::Context& checkpoint, const 
 {
     std::string bytes;
     if (!checkpoint.read_blob(path,bytes)) return 0;
+    namespace codec = ecm_stage1_checkpoint::record;
+    const auto tag = std::string_view(bytes).substr(0, 4);
+    if (ecm_stage1_is_curve_record(path) && (tag == codec::done || tag == codec::mont)) {
+        try {
+            const auto index = uint32_t(std::stoul(path.substr(path.find(':') + 1)));
+            uint64_t sigma;
+            if (!checkpoint.saved_sigma(index, sigma)) return 0;
+            mont_ckpt_ident(ck, index, sigma, B1, torsion, sbits, "");
+            if (tag == codec::done) {
+                const auto kind = codec::result(bytes, N, ck->xout);
+                if (kind != codec::Result::Factor && kind != codec::Result::Point) return 0;
+                ck->hit = kind == codec::Result::Factor;
+                if (ck->hit) mpz_set(ck->factor, ck->xout);
+                ck->status = MONT_CKPT_DONE;
+                return 1;
+            }
+            codec::Reader reader(bytes);
+            reader.take(4);
+            ck->bitnum = reader.u64();
+            if (reader.u64() != sbits || reader.u32() != uint32_t(torsion) || ck->bitnum > sbits) return 0;
+            const auto field = reader.take(reader.u32());
+            if (field.size() >= sizeof(ck->field)) return 0;
+            memcpy(ck->field, field.data(), field.size());
+            ck->field[field.size()] = 0;
+            for (auto v : {ck->X0, ck->Z0, ck->X1, ck->Z1}) codec::integer(reader, v);
+            return !reader.left();
+        } catch (const std::runtime_error&) { return 0; }
+    }
     std::istringstream in(bytes);
 
     uint64_t sum = CK_FNV_OFFSET;

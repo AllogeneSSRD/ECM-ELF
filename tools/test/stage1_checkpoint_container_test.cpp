@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <thread>
+#include <atomic>
 #include <iterator>
 #include <sstream>
 
@@ -43,6 +45,66 @@ static void identity_aliases(ecm_stage1_checkpoint::Context& checkpoint,const fs
     check(ecm_stage1_checkpoint::find_identity_aliases(path,1,0,[&](auto){return true;}).empty(),"corrupt identity alias accepted");
     std::cout<<"checkpoint_identity_aliases=PASS\n";
 }
+static void journal_cases(const fs::path& dir) {
+    using namespace ecm_stage1_checkpoint;
+    fs::create_directories(dir);
+    Context c;
+    const auto path = (dir/"journal.ckpt").string();
+    const auto start = [&]() {
+        c.set_path(path);
+        c.set_backup_limit(0);
+        c.begin("target|ed|1000", 16, true, 26);
+    };
+    start();
+    for (uint32_t i=0;i<16;++i) check(c.sigma(i,26+i)==26+i,"journal sigma");
+    check(c.write_curve(5, "partial"), "journal first");
+    const auto first = read(path);
+    check(c.write_curve(12, "done"), "journal second");
+    const auto full = read(path);
+    check(full.substr(0,first.size())==first && full.size()-first.size()==68,"not incremental");
+    c.close(false);
+    for (size_t n=first.size()+1;n<full.size();++n) {
+        write(path,full.substr(0,n));
+        start();
+        std::string s;
+        check(c.read_blob(ecm_stage1_curve_record(5),s) && s=="partial","torn append lost base");
+        check(!c.read_blob(ecm_stage1_curve_record(12),s),"uncommitted append visible");
+        c.close(false);
+    }
+    start();
+    check(c.write_curve(12,"repaired"),"write after torn tail");
+    c.close(false);
+    start();
+    std::string s;
+    check(c.read_blob(ecm_stage1_curve_record(12),s) && s=="repaired","append behind torn tail");
+    c.close(false);
+    for (auto at : {size_t(28),first.size()+4,first.size()+28,full.size()-16,full.size()-1}) {
+        auto corrupt = full;
+        corrupt[at]^=1;
+        write(path,corrupt);
+        bool rejected=false;
+        try {start();} catch(const Error& e) {rejected=e.state==RestoreState::Corrupt;}
+        c.close(false);
+        check(rejected,"committed corruption accepted");
+    }
+    write(path,full);
+    start();
+    std::atomic<bool> ok{true};
+    std::vector<std::thread> workers;
+    for (uint32_t i=0;i<16;++i)
+        workers.emplace_back([&,i]{
+            for (unsigned j=1;j<=4;++j)
+                if (!c.write_curve(i,std::to_string(100*i+j))) ok=false;
+        });
+    for (auto& t:workers) t.join();
+    check(ok,"group write");
+    c.close(false);
+    start();
+    for (uint32_t i=0;i<16;++i)
+        check(c.read_blob(ecm_stage1_curve_record(i),s) && s==std::to_string(100*i+4),"group lost update");
+    c.close(true);
+    std::cout<<"journal_checks=PASS\n";
+}
 static void container(ecm_stage1_checkpoint::Context& checkpoint, const fs::path &dir) {
     check(ecm_stage1_binary::crc32c("123456789")==0xe3069283u,"CRC32C reference vector");
     fs::create_directories(dir);const auto p=(dir/".m0_s1_m347_1000.ckpt").string();
@@ -76,10 +138,10 @@ static void container(ecm_stage1_checkpoint::Context& checkpoint, const fs::path
         if(kind==0)malformed.resize(malformed.size()-3);
         else {
             ecm_stage1_binary::Reader layout(std::string_view(malformed).substr(16));const auto identity_size=layout.u64();
-            const auto at=kind==1?size_t(16):kind==2?size_t(24+identity_size+8):size_t(24+identity_size+16);
-            if(kind<3)for(unsigned i=0;i<8;++i)malformed[at+i]=char(255);
-            else malformed[at]^=1; // Bad record CRC with a valid whole-file CRC.
-            malformed.resize(malformed.size()-4);ecm_stage1_binary::u32(malformed,ecm_stage1_binary::crc32c(malformed));
+            const auto row = size_t(40 + identity_size + 28);
+            const auto at = kind == 1 ? size_t(16) : kind == 2 ? row + 12 : row + 20 + a.size();
+            if (kind < 3) for (unsigned i = 0; i < 8; ++i) malformed[at+i] = char(255);
+            else malformed[at] ^= 1; // per-record CRC, no whole-file checksum
         }
         const auto bad=(dir/("malformed_"+std::to_string(kind)+".ckpt")).string();write(bad,malformed);
         bool rejected=false;checkpoint.set_path(bad);
@@ -272,6 +334,7 @@ int main(int argc,char **argv) {
     try {
         check(argc>=2,"output required");const fs::path out=argv[1];
         check(!fs::exists(out),"use a fresh test directory");fs::create_directories(out);
+        journal_cases(out/"journal");
         identity_aliases(checkpoint,out/"aliases");container(checkpoint, out/"container");edwards(checkpoint, out/"ed_small",{});edwards(checkpoint, out/"ed_binary",{},false);deferred_restore(checkpoint, out/"deferred");construction_publication(checkpoint, out/"construction");
         if(argc==5){edwards(checkpoint, out/"ed_audit",argv[2]);legacy(checkpoint, out/"mont_audit",argv[3],argv[4]);}
         std::cout<<"checkpoint_container_checks=PASS\n";return 0;

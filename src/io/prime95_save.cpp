@@ -1,3 +1,4 @@
+#include "io/stage1_records.h"
 #include "io/prime95_save.h"
 #include "io/stage1_checkpoint.h"
 
@@ -212,6 +213,17 @@ bool ecm_edwards_write_stage1(ecm_stage1_checkpoint::Context& checkpoint, const 
                               uint32_t exp_buffer_size, uint32_t bitnum, uint32_t dict_size,
                               const mpz_t dict_x, const mpz_t dict_y, const mpz_t e_x,
                               const mpz_t e_y, const mpz_t e_z) {
+    if (ecm_stage1_is_curve_record(path)) {
+        using namespace ecm_stage1_checkpoint::record;
+        std::string bytes(ed);
+        u32(bytes, bitnum);
+        u32(bytes, dict_size);
+        u32(bytes, exp_buffer_size);
+        u64(bytes, cm.B1);
+        u64(bytes, stage1_start_prime);
+        for (auto v : {e_x, e_y, e_z}) integer(bytes, v);
+        return checkpoint.write_blob(path, bytes);
+    }
     std::ostringstream o(std::ios::binary | std::ios::out);
     if (!o)
         return false;
@@ -250,6 +262,25 @@ static bool ecm_edwards_read_stage1_one(ecm_stage1_checkpoint::Context& checkpoi
     std::string bytes;
     if (!checkpoint.read_blob(path, bytes))
         return false;
+    if (ecm_stage1_is_curve_record(path) && std::string_view(bytes).substr(0, 4) ==
+        ecm_stage1_checkpoint::record::ed) {
+        using namespace ecm_stage1_checkpoint::record;
+        try {
+            Reader reader(bytes);
+            reader.take(4);
+            *bitnum = reader.u32();
+            *dict_size = reader.u32();
+            *exp_buffer_size = reader.u32();
+            cm.B1 = reader.u64();
+            *stage1_start_prime = reader.u64();
+            for (auto v : {e_x, e_y, e_z}) integer(reader, v);
+            // The CPU reconstructs the dictionary from sigma and N.
+            mpz_set_ui(dict_x, 0);
+            mpz_set_ui(dict_y, 0);
+            const auto index = uint32_t(std::stoul(path.substr(path.find(':') + 1)));
+            return !reader.left() && checkpoint.saved_sigma(index, cm.sigma);
+        } catch (const std::runtime_error&) { return false; }
+    }
     std::istringstream in(bytes, std::ios::binary | std::ios::in);
     if (!get_header(in, cm))
         return false;

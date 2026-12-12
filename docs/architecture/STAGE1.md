@@ -124,7 +124,7 @@ AM 有一条待接入 CUDA NTT 的 2-同源路线。先用原 σ 构造曲线与
 
 ### NTT 任务拆批与恢复
 
-NTT 按调优数据和显存预算将一条 worktodo 任务拆成多个子批。所有子批共用一个检查点，恢复时保留已完成结果并继续当前子批。任务身份不绑定请求曲线数；恢复采用 worktodo 的新上限，先完整执行已保存的当前批，再决定直接发布或按新上限规划后续批。没有当前批且已完成数量足够时直接发布。实际完成曲线不会因缩小上限被删除，后续新批仍受当前批量配置、预算和尾批补齐规则约束。见 [拆批、载荷与恢复示例](CHECKPOINT.md#47-ntt-拆批任务载荷)、[Stage1 NTT 批量调优](../usage/TUNE.md#生产选型)。
+NTT 按调优数据和显存预算将一条 worktodo 任务拆成多个子批。所有子批共用一个检查点，恢复时保留已完成结果并继续当前子批。任务身份不绑定请求曲线数；恢复采用 worktodo 的新上限，先完整执行已保存的当前批，再决定直接发布或按新上限规划后续批。没有当前批且已完成数量足够时直接发布。实际完成曲线不会因缩小上限被删除，后续新批仍受当前批量配置、预算和尾批补齐规则约束。见 [拆批、载荷与恢复示例](CHECKPOINT_FORMAT.md#47-ntt-拆批任务载荷)、[Stage1 NTT 批量调优](../usage/TUNE.md#生产选型)。
 
 ### CUDA Edwards NTT 主机曲线初始化
 
@@ -212,7 +212,7 @@ CUDA CGBN Edwards NAF 主循环默认使用 2XY。用 `[stage1] edwards_doubling
 
 末点检查 `XY=ZT` 与 Edwards 方程，用 `(Z+Y):(Z−Y)` 转到 Montgomery，检查分母 GCD 后归一化。真因子单独标记。有效曲线在点乘后得到恒等点时写入 `IDENTITY`，表示该曲线已经算完且没有可用的 Stage2 点。
 
-[worker 接入](../../src/cuda/stage1/edwards/workflow.cpp)支持 CLI 和队列、周期及安全停止检查点。已完成的普通坐标状态通过主机校验后直接补发布。未完成状态使用保存的进度和算法，按 N 选择容器。完整字段、兼容读取和恢复资格见 [Checkpoint](CHECKPOINT.md#42-gpu-edwards-v3v4)。
+[worker 接入](../../src/cuda/stage1/edwards/workflow.cpp)支持 CLI 和队列、周期及安全停止检查点。已完成的普通坐标状态通过主机校验后直接补发布。未完成状态使用保存的进度和算法，按 N 选择容器。完整字段、兼容读取和恢复资格见 [Checkpoint](CHECKPOINT_FORMAT.md#42-gpu-edwards-v3v4)。
 
 CPU/GPU Edwards 共用完成点文本，可由 CUDA Stage2 和 [CPU Stage2](../usage/EDWARDS_CPU_STAGE2.md) 消费；sigma 不能按 Suyama PARAM0 解释。字段、状态、校验及外部程序能力统一见 [Save](SAVE.md#5-edwards-save-version1)。
 
@@ -268,7 +268,7 @@ PRAC 可显式比较替代 TPI、寄存器 cap 和切片目标时长。强制 TP
 
 Suyama CUDA 主状态每曲线包含 N、a24、差点和两相邻点，共 7ℓ 个 32-bit 字，即 28ℓC bytes。其他曲线族的布局由自身入口定义。指数和计划由批量共享，存档/检查点及主机对象另计。一次上传/读回量应按实际切片路线统计，不能把逻辑字节当作全部 PCIe 流量。
 
-checkpoint 外壳、各后端载荷大小、备份和整批重写开销见 [Checkpoint 存储](CHECKPOINT.md#8-存储写入成本和边界)；完成点文本及追加合并成本见 [Save 成本](SAVE.md#63-成本和体积)。指数重建、缓存、NAF 计划和设备字典另计，不能以磁盘文件大小代替进程内存或显存。
+checkpoint 外壳、各后端载荷大小、备份和增量写入开销见 [Checkpoint 存储](CHECKPOINT.md#8-存储写入成本和边界)；完成点文本及追加合并成本见 [Save 成本](SAVE.md#63-成本和体积)。指数重建、缓存、NAF 计划和设备字典另计，不能以磁盘文件大小代替进程内存或显存。
 
 ## 正确性与持久化
 

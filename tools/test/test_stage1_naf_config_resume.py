@@ -18,7 +18,11 @@ def saved_progress(path, backend):
         _, rows = batch(path)
         if backend.startswith('cpu'):
             for _, payload in rows:
-                if len(payload) >= 120 and not payload.startswith(b'ECM_EDWARDS_DONE_V1'):
+                if payload.startswith(b'EDN1'):
+                    cursor, dictionary = struct.unpack_from('<II', payload, 4)
+                    if cursor and dictionary in (64, 8):
+                        return cursor
+                elif len(payload) >= 120 and not payload.startswith((b'ECM_EDWARDS_DONE_V1', b'RES1')):
                     cursor, dictionary = struct.unpack_from('<II', payload, 112)
                     if cursor and dictionary in (64, 8):
                         return cursor

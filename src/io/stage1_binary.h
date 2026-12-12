@@ -73,7 +73,12 @@ struct Reader {
 
 inline constexpr char batch_magic[8] = {'E', 'C', 'M', 'S', '1', 'B', '2', '\0'};
 
-inline bool is_batch(std::string_view bytes) {
+inline constexpr std::string_view journal_magic("ECMS1B3\0", 8);
+
+inline bool is_batch_v2(std::string_view bytes) {
     return bytes.size() >= 8 && !std::memcmp(bytes.data(), batch_magic, 8);
+}
+inline bool is_batch(std::string_view bytes) {
+    return is_batch_v2(bytes) || bytes.substr(0, 8) == journal_magic;
 }
 } // namespace ecm_stage1_binary

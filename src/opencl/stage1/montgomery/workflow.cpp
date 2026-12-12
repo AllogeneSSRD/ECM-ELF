@@ -104,9 +104,10 @@ ecm_stage1::ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request &r
     uint64_t firstsigma64 = 0;
     try {
         checkpoint.saved_sigma(0, firstsigma64);
-        firstsigma64 = checkpoint.sigma(
-            0, select_batch_sigma(firstsigma64, opt.identity.sigma_fixed,
-                                  opt.identity.fixed_sigma64, curves, 3));
+        firstsigma64 = select_batch_sigma(firstsigma64, opt.identity.sigma_fixed,
+                                          opt.identity.fixed_sigma64, curves, 3);
+        checkpoint.set_seed(1, firstsigma64);
+        firstsigma64 = checkpoint.sigma(0, firstsigma64);
     } catch (const std::invalid_argument& error) {
         std::cerr << error.what() << std::endl;
         for (uint32_t i = 0; i < curves; i++) mpz_clear(factors[i]);

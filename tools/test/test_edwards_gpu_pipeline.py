@@ -97,7 +97,7 @@ def records(path):
 def checkpoint(path):
     """Decode both GPU formats without using production C++ checkpoint code."""
     raw=path.read_bytes()
-    if raw.startswith((b'ECM_STAGE1_BATCH_V1\n',b'ECMS1B2\0')):
+    if raw.startswith((b'ECM_STAGE1_BATCH_V1\n',b'ECMS1B2\0',b'ECMS1B3\0')):
         _,rows=checkpoint_batch(path);raw=rows[0][1]
     binary=raw.startswith((b'ECMEDB3\0', b'ECMEDB4\0'))
     requested_window = 0

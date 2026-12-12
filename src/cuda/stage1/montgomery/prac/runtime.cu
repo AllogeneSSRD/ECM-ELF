@@ -138,6 +138,7 @@ int ecm_cuda_stage1::run_mont_resident(ecm_stage1_checkpoint::Context& checkpoin
             if(checkpoint.saved_sigma(0,saved))*sigma=saved;
             else if(generate_sigma)*sigma=generate_sigma(curves,0);
             h.sigma=*sigma;
+            if (*sigma) checkpoint.set_seed(1, *sigma);
         }
         if(!ecm_stage1::montgomery_sigma_batch_fits(*sigma,curves,0))
             throw RunError(Failure::Preparation,"resident sigma range overflow");

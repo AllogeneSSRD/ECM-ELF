@@ -368,7 +368,7 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
             for (uint32_t i = 0; i < curves; ++i) {
                 uint64_t sigma = 0;
                 checkpoint.saved_sigma(i, sigma);
-                batch.sigmas[i] = checkpoint.sigma(i, selection.next(sigma, i));
+                batch.sigmas[i] = selection.next(checkpoint, sigma, i);
             }
             const auto available = opt.execution.worker_cpu_count ? opt.execution.worker_cpu_count :
                 std::max(1u, std::thread::hardware_concurrency());

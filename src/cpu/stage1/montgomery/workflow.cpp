@@ -335,25 +335,8 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
         }
         uint64_t saved = adopted ? sigmas[i] : 0;
         if (!adopted) checkpoint.saved_sigma(i, saved);
-        const auto selected = selection.next(saved, i);
-        if (!adopted) {
-            sigmas[i] = checkpoint.sigma(i, selected);
-            if (use_ckpt) {
-                /* Seed record: pins the sigma before any ladder work happens, so a
-                   run that is killed while this curve is still queued resumes the
-                   SAME curve later instead of substituting a new random one. */
-                mont_ckpt_t ck;
-                mont_ckpt_init(&ck);
-                ck.status = MONT_CKPT_INFLIGHT;
-                ck.bitnum = 0;
-                mont_ckpt_ident(&ck, i, sigmas[i], B1, torsion, work_total, field.c_str());
-                if (mont_ckpt_write(checkpoint, mont_ckpt_path(checkpoint, ckpt_stem, i), N, &ck) !=
-                    0)
-                    checkpoint_failed.store(1);
-                mont_ckpt_clear(&ck);
-                n_seeded++;
-            }
-        }
+        sigmas[i] = selection.next(checkpoint, saved, i);
+        if (!adopted && use_ckpt) ++n_seeded;
     }
     if (opt.identity.sigma_fixed &&
         fixed_sigma_batch_exceeds_prime95_range(opt.identity.fixed_sigma64, curves)) {

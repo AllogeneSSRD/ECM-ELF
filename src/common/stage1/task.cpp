@@ -297,6 +297,15 @@ static CheckpointIdentity checkpoint_identity(const Stage1Request& request,
         }
         if (!edwards && selection.cpu_montgomery_chain == CpuMontgomeryChain::Prac)
             identity += "|prac-v1";
+        else if (selection.cpu_implementation == CpuImplementation::Gwnum ||
+                 selection.cpu_implementation == CpuImplementation::GmpScalar) {
+            // Both scalar engines use the same ordinary-domain CPU ladder
+            // or the same Edwards NAF sequence and saved window.
+            const auto other = selection.cpu_implementation == CpuImplementation::Gwnum
+                ? CpuImplementation::GmpScalar : CpuImplementation::Gwnum;
+            key.compatible.push_back(identity.substr(0, identity.size() - implementation.size()) +
+                                     "|" + std::to_string(int(other)));
+        }
     } else if (selection.gpu_algorithm == GpuAlgorithm::Ntt) {
         const auto p = ntt_arithmetic_bits(request.modulus, request.options);
         const auto carrier = p && mpz_scan0(request.modulus, 0) != p
@@ -493,7 +502,7 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
             session.begin(identity.current, curves, opt.identity.sigma_fixed, opt.identity.fixed_sigma64,
                           opt.execution.selection.target == ExecutionTarget::Gpu &&
                               (deps.defer_gpu_checkpoint_validation || selection.gpu_algorithm == GpuAlgorithm::Ntt),
-                          identity.compatible);
+                          identity.compatible, selection.target == ExecutionTarget::Cpu);
         ecm_save::copy_history(opt.persistence.legacy_save_source, savefilename,
             opt.execution.selection.curve == CurveModel::Edwards ? -1 :
             (opt.execution.selection.target != ExecutionTarget::Cpu ? opt.execution.selection.gpu_param : 0));

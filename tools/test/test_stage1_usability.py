@@ -226,7 +226,7 @@ def main():
             _,saved=batch(primary)
             assert len(saved)==4 and all(payload for _,payload in saved)
             if model=='ed':
-                assert all(payload.startswith(b'ECM_EDWARDS_DONE_V1') for _,payload in saved)
+                assert all(payload.startswith((b'ECM_EDWARDS_DONE_V1', b'RES1')) for _,payload in saved)
             blocked.rename(work/'blocked_evidence')
             call(name+'_retry',[exe,'--config',ini],work)
             assert not queue.read_text().strip() and not primary.exists()

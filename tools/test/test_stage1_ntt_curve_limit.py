@@ -38,6 +38,8 @@ def write_batch(path, identity, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exe', type=Path, required=True)
+    parser.add_argument('--opencl-exe', type=Path, help='Also resume the active CUDA NTT batch on OpenCL')
+    parser.add_argument('--opencl-device', type=int, default=0)
     parser.add_argument('--seed-exe', type=Path, help='Optional older worker to create the checkpoint')
     parser.add_argument('--seed-directory', type=Path, help='Clone a paused fixture from an earlier run')
     parser.add_argument('--output', type=Path, required=True)
@@ -55,12 +57,13 @@ def main():
     original_limit = 65
     env = {k: v for k, v in os.environ.items() if not k.startswith(('ECM_', 'NTT_'))}
 
-    def config(work, maximum=16, algorithm='ntt'):
+    def config(work, maximum=16, algorithm='ntt', backend='cuda'):
+        device = args.opencl_device if backend == 'opencl' else args.device
         (work / 'ecm.toml').write_text(
             'config_version=4\n[shared]\nworktodo_file="worktodo.txt"\nfinished_file="finished.txt"\n'
             f'log_file=""\ntune_file="{work.as_posix()}/tune.toml"\n[stage1]\n'
-            f'param="e"\ntarget="gpu"\nstage1_gpu_device={args.device}\n'
-            f'stage1_save_dir="{work.as_posix()}"\nhandoff_mode="ecm-elf"\n'
+            f'param="e"\ntarget="gpu"\nstage1_gpu_backend="{backend}"\nstage1_gpu_device={device}\n'
+            f'stage1_save_dir="{work.as_posix()}"\nhandoff_mode="ecm-elf"\nhandoff_partial=false\n'
             f'edwards_naf_window_bits=6\nexponent_cache_dir="off"\ncheckpoint_interval_seconds=0.01\n'
             f'ntt_max_batch={maximum}\nntt_pad_batch=0\ngpu_algorithm="{algorithm}"\n', encoding='utf-8')
 
@@ -141,6 +144,22 @@ def main():
         report['checks'].append(dict(name=name, requested=limit, published=expected, launches=launches))
         (out / 'summary.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
         print('PASS', name, flush=True)
+
+    if args.opencl_exe:
+        work = out / 'cuda_to_opencl'
+        shutil.copytree(seed, work)
+        config(work, fresh_cap, backend='opencl')
+        todo(work, original_limit)
+        run = subprocess.run([args.opencl_exe.resolve(), '--config', work / 'ecm.toml'], cwd=work,
+                             env=env, capture_output=True, timeout=240)
+        log = (run.stdout + run.stderr).decode('utf-8', errors='replace')
+        (work / 'resume.log').write_text(log, encoding='utf-8')
+        assert run.returncode == 0 and 'platform=opencl' in log, log[-2000:]
+        assert int(ntt_executions(log)[0]['ntt_resume']) == cursor
+        save, _ = assert_finished(work, original_limit)
+        assert save.read_bytes() == (out / 'unchanged_limit' / save.name).read_bytes()
+        report['checks'].append(dict(name='cuda_to_opencl', cursor=cursor))
+        print('PASS cuda_to_opencl', flush=True)
 
     # Changing scheduling limits does not relax the mathematical sigma identity.
     work = out / 'changed_sigma'

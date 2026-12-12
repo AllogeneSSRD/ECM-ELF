@@ -208,7 +208,7 @@ OpenCL NTT 支持 Edwards 和 Montgomery PARAM0，沿用各自的标量、sigma�
 
 Edwards NTT 的 `edwards_naf_window_bits = 0` 按调优表选择吞吐最高的可用 NAF 窗口，2～12 选择原生 2XY NAF 窗口。生产和调优共用 `[stage1] ntt_naf_gpu_min_bits = "auto"`。默认按梅森指数 p、NAF 窗口和曲线数选择 GMP 或 GPU；调优按一条曲线计算。也可填写整数，例如 `ntt_naf_gpu_min_bits = 20000` 表示 p ≥ 20000 优先用 GPU，否则用 GMP。0 等同 auto，1 让所有位宽优先用 GPU，5242881 让所有支持的位宽用 GMP。若仅 GPU 建表的临时缓冲超出显存预算，可自动改用主机。若驻留频谱也放不下，可为新批次减小窗口或批量。两条路径生成同格式的 Edwards save。见 [字典计算和显存口径](../performance/STAGE1_MERSENNE_NTT.md#奇数倍点字典与显存)。
 
-暂停后可以修改 `edwards_naf_window_bits`。已有算术快照的子批次以保存的模式、窗口和游标继续，随后开始的子批次使用新设置。日志 `stage1_ntt_naf_resume` 在窗口不同时列出保存值、配置值和恢复位置，`0` 表示 x-only。已有快照仍需为原窗口提供足够内存。见 [NTT 快照格式](../architecture/CHECKPOINT.md#46-cuda-ntt-单批算术快照)。
+暂停后可以修改 `edwards_naf_window_bits`。已有算术快照的子批次以保存的模式、窗口和游标继续，随后开始的子批次使用新设置。日志 `stage1_ntt_naf_resume` 在窗口不同时列出保存值、配置值和恢复位置，`0` 表示 x-only。已有快照仍需为原窗口提供足够内存。见 [NTT 快照格式](../architecture/CHECKPOINT_FORMAT.md#46-cuda-ntt-单批算术快照)。
 
 `[stage1] ntt_curve_init` 选择 CUDA Edwards NTT 的曲线构造方式。默认 `"auto"` 等价于 `"gpu[512K:], gwnum[64K:], gmp"`，从前到后跳过指数区间不匹配或当前任务无法使用的后端。区间左闭右开，`K` 为 1024 位，省略边界表示该侧无限制。无括号的后端名匹配全区间。可用 `"gpu"`、`"gwnum"` 或 `"gmp"` 单独指定后端。`gwnum` 需要可执行文件同目录的 `gwnum.dll`。`gpu` 支持 Goldilocks 和 FFT3161 上的辅助点与参数映射。Stage1 主循环由 `ntt_convolution` 选择。 [GWNUM 插件](../architecture/GWNUM.md) · [曲线构造与计时](../architecture/STAGE1.md#cuda-edwards-ntt-主机曲线初始化)
 

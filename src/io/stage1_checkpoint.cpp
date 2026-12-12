@@ -1,7 +1,8 @@
 #include "stage1_checkpoint.h"
 #include "stage1_checkpoint_identity.h"
 #include "io/files.h"
-#include "stage1_binary.h"
+#include "stage1_journal.h"
+#include <chrono>
 
 #include <algorithm>
 #include <atomic>
@@ -32,12 +33,7 @@
 namespace {
 constexpr char record_prefix[] = "ecm-batch-record:";
 
-struct DecodedBatch {
-    std::string identity;
-    std::vector<std::string> records;
-    std::vector<uint64_t> sigmas;
-    bool binary = false;
-};
+using DecodedBatch = ecm_stage1_checkpoint::journal::Image;
 enum class Decode { Valid, Corrupt, Incompatible };
 
 bool replace_file(const std::string& source, const std::string& target) {
@@ -65,13 +61,29 @@ bool sync_checkpoint_file(const std::filesystem::path& path) {
 
 Decode decode_batch(const std::string& bytes, const std::string& identity, uint32_t curves,
                     const std::vector<std::string>& compatible_identities, DecodedBatch& decoded,
-                    const std::function<bool(std::string_view)>& compatible = {}) {
+                    const std::function<bool(std::string_view)>& compatible = {}, bool extend_curves = false) {
     const auto identity_matches = [&](const std::string& saved) {
         return saved == identity || std::find(compatible_identities.begin(), compatible_identities.end(),
                                               saved) != compatible_identities.end() ||
                (compatible && compatible(saved));
     };
-    if (ecm_stage1_binary::is_batch(bytes)) {
+    if (std::string_view(bytes).substr(0, 8) == ecm_stage1_binary::journal_magic) {
+        try {
+            if (!ecm_stage1_checkpoint::journal::decode(bytes, decoded)) return Decode::Corrupt;
+        } catch (const std::runtime_error&) { return Decode::Corrupt; }
+        if (!identity_matches(decoded.identity)) return Decode::Incompatible;
+        if (decoded.records.size() != curves) {
+            if (!extend_curves || !decoded.generator || decoded.records.size() > curves ||
+                (decoded.generator == 1 && decoded.seed > UINT64_MAX - (curves - 1)))
+                return Decode::Incompatible;
+            // Keep the original sigma prefix. The caller materializes and
+            // persists the new suffix in one snapshot before executing it.
+            decoded.records.resize(curves);
+            decoded.sigmas.resize(curves);
+        }
+        return Decode::Valid;
+    }
+    if (ecm_stage1_binary::is_batch_v2(bytes)) {
         using namespace ecm_stage1_binary;
         std::vector<std::string> records;
         std::vector<uint64_t> sigmas;
@@ -233,6 +245,21 @@ struct Context::State {
     bool active = false;
     std::atomic<unsigned> backup_count{3};
     std::mutex bad_primary_mutex, batch_mutex;
+    // Submissions can queue during a disk sync. Each submitting thread waits
+    // on batch_mutex until its own transaction has either synced or rolled back.
+    struct Submission {
+        uint32_t index;
+        std::string bytes;
+        bool done = false, ok = false;
+    };
+    std::mutex queue_mutex;
+    std::vector<Submission*> queued;
+    uint64_t seed = 0, revision = 0, base_bytes = 0, file_bytes = 0;
+    uint32_t generator = 0;
+    bool seed_snapshot = false;
+    uint32_t group_completed = 0;
+    std::chrono::steady_clock::time_point snapshot_at{};
+    bool write_curve(uint32_t index, const std::string& bytes);
     std::unordered_set<std::string> bad_primaries;
     std::string batch_path, batch_identity;
     std::vector<std::string> batch_compatible_identities;
@@ -259,7 +286,8 @@ struct Context::State {
     void set_path(const std::string& path);
     const std::string& path();
     void begin(const std::string& identity, uint32_t curves, bool fixed, uint64_t first_sigma,
-               bool defer_payload_validation, const std::vector<std::string>& compatible_identities);
+               bool defer_payload_validation, const std::vector<std::string>& compatible_identities,
+               bool extend_curves = false);
     bool pending();
     void validate_pending(const EcmStage1PayloadValidator& validate);
     bool saved_sigma(uint32_t curve, uint64_t& sigma);
@@ -270,7 +298,7 @@ struct Context::State {
     bool import_payload(const std::string& bytes, uint64_t first_sigma);
     bool import_payload(const std::string& bytes, const std::vector<uint64_t>& sigmas);
     void close(bool completed, const std::function<void()>& after_cleanup = {});
-    bool flush_batch();
+    bool flush_batch(const std::vector<uint32_t>* changes = nullptr);
     size_t record_index(const std::string& path);
     bool sigma_matches(const std::vector<uint64_t>& sigmas);
     void accept_batch(DecodedBatch& decoded, const std::string& path);
@@ -373,7 +401,7 @@ const std::string& Context::State::path() {
 
 void Context::State::begin(const std::string& identity, uint32_t curves, bool fixed,
                            uint64_t first_sigma, bool defer_payload_validation,
-                           const std::vector<std::string>& compatible_identities) {
+                           const std::vector<std::string>& compatible_identities, bool extend_curves) {
     std::lock_guard<std::mutex> lock(batch_mutex);
     if (active)
         throw std::logic_error("checkpoint Context already active");
@@ -382,6 +410,11 @@ void Context::State::begin(const std::string& identity, uint32_t curves, bool fi
     pending_path.clear();
     pending_older.clear();
     payload_validation_pending = false;
+    seed = fixed ? first_sigma : 0;
+    generator = seed ? 1 : 0;
+    revision = base_bytes = file_bytes = 0;
+    seed_snapshot = false;
+    group_completed = 0;
     batch_fixed = fixed;
     batch_requested_sigma = first_sigma;
     if (fixed && curves && first_sigma > UINT64_MAX - (curves - 1ull))
@@ -426,14 +459,15 @@ void Context::State::begin(const std::string& identity, uint32_t curves, bool fi
             continue;
         }
         auto decoded = std::make_unique<DecodedBatch>();
-        const auto result = decode_batch(bytes, identity, curves, batch_compatible_identities, *decoded);
+        const auto result = decode_batch(bytes, identity, curves, batch_compatible_identities, *decoded, {}, extend_curves);
         if (result == Decode::Corrupt)
             continue;
         if (result == Decode::Incompatible)
             throw Error(RestoreState::Incompatible,
                         "batch checkpoint belongs to different target/parameters/curve count/CPU "
                         "algorithm; select another checkpoint directory");
-        if (!sigma_matches(decoded->sigmas))
+        if ((fixed && decoded->generator && (decoded->generator != 1 || decoded->seed != first_sigma)) ||
+            !sigma_matches(decoded->sigmas))
             throw Error(RestoreState::Incompatible,
                         "batch checkpoint sigma differs from requested sigma");
         if (defer_payload_validation) {
@@ -526,6 +560,8 @@ uint64_t Context::State::sigma(uint32_t curve, uint64_t proposed) {
         return proposed;
     if (batch_sigmas[curve])
         return batch_sigmas[curve];
+    if (generator == 1) proposed = seed + curve;
+    if (generator == 2) proposed = ecm_stage1::edwards_curve_sigma(seed, curve);
     batch_sigmas[curve] = proposed;
     // Every lane is seeded before arithmetic. Persist once at the end of that
     // pass; CPU codecs may additionally persist seed/state records along it.
@@ -570,25 +606,49 @@ bool Context::State::read_blob(const std::string& path, std::string& bytes) {
     return this->read_checkpoint_blob(path, bytes) == ecm_stage1_checkpoint::BlobRead::Read;
 }
 
-bool Context::State::write_blob(const std::string& path, const std::string& bytes) {
-    if (ecm_stage1_is_curve_record(path)) {
-        std::lock_guard<std::mutex> lock(batch_mutex);
-        if (payload_validation_pending)
-            throw ecm_stage1_checkpoint::Error(ecm_stage1_checkpoint::RestoreState::Incompatible,
-                                               "native checkpoint write before validation");
-        std::string staged(bytes);
-        auto& record = batch_records.at(record_index(path));
-        record.swap(staged);
-        try {
-            if (flush_batch())
-                return true;
-        } catch (...) {
-            record.swap(staged);
-            throw;
-        }
-        record.swap(staged);
-        return false;
+bool Context::State::write_curve(uint32_t index, const std::string& bytes) {
+    Submission request{index, bytes};
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex);
+        queued.push_back(&request);
     }
+    std::lock_guard<std::mutex> lock(batch_mutex);
+    if (request.done) return request.ok;
+    std::vector<Submission*> group;
+    {
+        std::lock_guard<std::mutex> qlock(queue_mutex);
+        group.swap(queued);
+    }
+    for (auto* entry : group) entry->done = true;
+    if (payload_validation_pending || batch_path.empty()) return false;
+    std::vector<uint32_t> changed;
+    changed.reserve(group.size());
+    for (auto* entry : group) {
+        if (entry->index >= batch_records.size()) return false;
+        changed.push_back(entry->index);
+    }
+    std::sort(changed.begin(), changed.end());
+    changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
+    for (auto* entry : group) entry->bytes.swap(batch_records[entry->index]);
+    bool ok = false;
+    try {
+        ok = flush_batch(&changed);
+    } catch (...) {
+        for (auto it = group.rbegin(); it != group.rend(); ++it)
+            (*it)->bytes.swap(batch_records[(*it)->index]);
+        throw;
+    }
+    if (!ok) {
+        for (auto it = group.rbegin(); it != group.rend(); ++it)
+            (*it)->bytes.swap(batch_records[(*it)->index]);
+    }
+    for (auto* entry : group) entry->ok = ok;
+    return ok;
+}
+
+bool Context::State::write_blob(const std::string& path, const std::string& bytes) {
+    if (ecm_stage1_is_curve_record(path))
+        return write_curve(uint32_t(record_index(path)), bytes);
     const auto temp = ecm_stage1_checkpoint_temp_path(path);
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -660,28 +720,49 @@ void Context::State::close(bool completed, const std::function<void()>& after_cl
 #endif
 }
 
-bool Context::State::flush_batch() {
-    if (nested_writer)
-        return nested_writer(batch_records.front());
-    using namespace ecm_stage1_binary;
-    std::string body(batch_magic, 8);
-    u32(body, 2);
-    u32(body, uint32_t(batch_records.size()));
-    u64(body, batch_identity.size());
-    body += batch_identity;
-    for (size_t i = 0; i < batch_records.size(); ++i) {
-        u64(body, batch_sigmas[i]);
-        u64(body, batch_records[i].size());
-        u32(body, crc32c(batch_records[i]));
-        u32(body, 0);
-        body += batch_records[i];
+bool Context::State::flush_batch(const std::vector<uint32_t>* changes) {
+    if (nested_writer) return nested_writer(batch_records.front());
+    const auto now = std::chrono::steady_clock::now();
+    // A physical backup is a complete previous generation, not a delta.
+    // Compact after a doubling of the journal, a minute of activity, or
+    // when replacing at least half the batch. Keep one early seed backup.
+    const bool append = changes && revision && changes->size() * 2 < batch_records.size() &&
+        !seed_snapshot &&
+        file_bytes - base_bytes < (std::max)(base_bytes, uint64_t{1} << 20) &&
+        now - snapshot_at < std::chrono::minutes(1);
+    std::string body;
+    if (append) {
+        journal::frame(body, revision + 1, batch_sigmas, batch_records, changes);
+        std::error_code ec;
+        if (std::filesystem::file_size(batch_path, ec) != file_bytes || ec) return false;
+        std::ofstream file(batch_path, std::ios::binary | std::ios::app);
+        if (!file) return false;
+        file.write(body.data(), static_cast<std::streamsize>(body.size()));
+        file.close();
+        if (!file || !sync_checkpoint_file(batch_path)) {
+            std::filesystem::resize_file(batch_path, file_bytes, ec);
+            if (ec || !sync_checkpoint_file(batch_path)) {
+                revision = 0;
+                mark_bad_primary(batch_path);
+            }
+            return false;
+        }
+        ++revision;
+        file_bytes += body.size();
+        return true;
     }
-    u32(body, crc32c(body));
+    journal::header(body, batch_identity, uint32_t(batch_records.size()), generator, seed);
+    journal::frame(body, 1, batch_sigmas, batch_records, nullptr);
     const auto temp = ecm_stage1_checkpoint_temp_path(batch_path);
     std::ofstream file(temp, std::ios::binary | std::ios::trunc);
     file.write(body.data(), static_cast<std::streamsize>(body.size()));
     file.close();
-    return bool(file) && this->commit(batch_path, temp);
+    if (!file || !commit(batch_path, temp)) return false;
+    revision = 1;
+    base_bytes = file_bytes = body.size();
+    snapshot_at = now;
+    seed_snapshot = !changes && backup_limit();
+    return true;
 }
 
 size_t Context::State::record_index(const std::string& path) {
@@ -703,13 +784,23 @@ bool Context::State::sigma_matches(const std::vector<uint64_t>& sigmas) {
 }
 
 void Context::State::accept_batch(DecodedBatch& decoded, const std::string& path) {
+    if (decoded.revision) {
+        seed = decoded.seed;
+        generator = decoded.generator;
+        if (decoded.torn_tail) {
+            std::cout << "Stage1 checkpoint: ignored incomplete trailing transaction\n";
+            mark_bad_primary(path);
+        }
+    }
+    // First post-resume commit creates a fresh snapshot. Never append behind
+    // an ignored tail, a foreign identity alias or a rejected generation.
     batch_records.swap(decoded.records);
     batch_sigmas.swap(decoded.sigmas);
     if (nested_writer) return;
     if (path != batch_path)
         this->mark_bad_primary(batch_path);
     std::cout << "Stage1 batch resume: path=" << path << " curves=" << batch_records.size()
-              << (decoded.binary ? " format=binary-v2" : "") << '\n';
+              << (decoded.revision ? " format=binary-v3" : decoded.binary ? " format=binary-v2" : "") << '\n';
 }
 
 Context::Context() : state_(std::make_unique<State>()) {
@@ -752,8 +843,9 @@ const std::string& Context::path() {
 }
 
 void Context::begin(const std::string& identity, uint32_t curves, bool fixed, uint64_t first_sigma,
-                    bool defer_payload_validation, const std::vector<std::string>& compatible_identities) {
-    state_->begin(identity, curves, fixed, first_sigma, defer_payload_validation, compatible_identities);
+                    bool defer_payload_validation, const std::vector<std::string>& compatible_identities,
+                    bool extend_curves) {
+    state_->begin(identity, curves, fixed, first_sigma, defer_payload_validation, compatible_identities, extend_curves);
 }
 
 void Context::begin_nested(const std::string& parent_path, std::vector<uint64_t> sigmas,
@@ -780,6 +872,57 @@ bool Context::pending() {
 
 void Context::validate_pending(const EcmStage1PayloadValidator& validate) {
     state_->validate_pending(validate);
+}
+
+void Context::set_seed(uint32_t generator, uint64_t seed) {
+    if (!seed || generator < 1 || generator > 2) throw std::invalid_argument("invalid checkpoint seed");
+    if (state_->nested_writer || state_->batch_path.empty()) return;
+    if (state_->payload_validation_pending || state_->revision ||
+        (state_->seed && (state_->seed != seed || state_->generator != generator)))
+        throw Error(RestoreState::Incompatible, "checkpoint seed mismatch");
+    state_->seed = seed;
+    state_->generator = generator;
+}
+
+uint64_t Context::seed(uint32_t generator) const {
+    return !state_->payload_validation_pending && state_->generator == generator ? state_->seed : 0;
+}
+
+bool Context::write_curve(uint32_t index, const std::string& bytes) {
+    return state_->write_curve(index, bytes);
+}
+
+bool Context::write_group(uint64_t seed, bool permuted, uint32_t count,
+                          std::vector<std::string>& rows, uint32_t completed) {
+    auto& s = *state_;
+    std::lock_guard<std::mutex> lock(s.batch_mutex);
+    if (s.payload_validation_pending || s.batch_path.empty() || !seed || !count ||
+        count == UINT32_MAX || completed > count || rows.size() < size_t(completed) + 1 ||
+        completed < s.group_completed || seed > UINT64_MAX - (count - 1) ||
+        (permuted && (seed < 6 || seed >= (uint64_t{1} << 53)))) return false;
+    const uint32_t mode = permuted ? 4 : 3;
+    const bool reset = !s.revision || s.batch_sigmas.size() != size_t(count) + 1;
+    if (s.revision && (s.seed != seed || s.generator != mode)) return false;
+    rows.resize(size_t(count) + 1);
+    if (reset) {
+        s.revision = 0;
+        s.seed = seed;
+        s.generator = mode;
+        s.batch_sigmas.resize(rows.size());
+        s.batch_sigmas[0] = 0;
+        for (uint32_t i = 0; i < count; ++i)
+            s.batch_sigmas[i+1] = permuted ? ecm_stage1::edwards_curve_sigma(seed, i) : seed + i;
+    }
+    std::vector<uint32_t> changes{0};
+    for (uint32_t i = s.group_completed; i < completed; ++i) changes.push_back(i + 1);
+    // Borrow the immutable completed rows for this synchronous commit.
+    s.batch_records.swap(rows);
+    bool ok;
+    try { ok = s.flush_batch(&changes); }
+    catch (...) { s.batch_records.swap(rows); throw; }
+    s.batch_records.swap(rows);
+    if (ok) s.group_completed = completed;
+    return ok;
 }
 
 bool Context::saved_sigma(uint32_t curve, uint64_t& sigma) {

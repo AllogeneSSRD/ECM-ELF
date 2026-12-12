@@ -151,8 +151,8 @@ def pausable_process(command, work, env, log_path):
 def checkpoint_cursor(path):
     # The task checkpoint embeds the production Edwards NAF payload unchanged.
     try:
-        data = path.read_bytes()
-    except (FileNotFoundError, PermissionError):
+        _, data = ntt_inflight(path)
+    except (OSError, AssertionError, ValueError, struct.error):
         return 0
     marker = b"ECMNTTE1"
     start = data.find(marker)
@@ -185,7 +185,7 @@ def stop_inside_later_batch(work, command, env, timeout, *, extended_tail=False)
                 cursor = checkpoint_cursor(checkpoint)
                 assert stopped_batch["offset"] and cursor, read_log(log_path)[-4000:]
                 return stopped_batch, cursor
-            time.sleep(0.01)
+            time.sleep(0.002)
         raise AssertionError(f"could not interrupt a later batch: {read_log(log_path)[-4000:]}")
 
 
