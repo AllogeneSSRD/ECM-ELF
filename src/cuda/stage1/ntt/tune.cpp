@@ -1110,6 +1110,10 @@ SamplePhase sample_phase(const Fields& row) {
     return static_cast<SamplePhase>(pt::optional_uint(row,"sample_phase",legacy));
 }
 
+// Extra graph instantiation is outside the timed loop. Prefer direct
+// launches for close rates, both in live reporting and in the saved recipe.
+constexpr double signed_graph_min_gain = 1.02;
+
 std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::string& search, BatchSelection selection) {
     using ecm_stage2::tune::uint;
     // Compare fine measurements when available. Coarse-only families still
@@ -1117,16 +1121,24 @@ std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::stri
     const auto quality = [&](size_t j) {
         return std::make_pair(pt::tested_fine(rows[j]),ecm_stage2::tune::real(rows[j],"iter_per_s"));
     };
-    const auto double_shared = [&](size_t j) {
-        return pt::edwards_crt_type(rows[j]) == 20 && rows[j].count("uses") &&
-            ecm_stage1::parse_ntt_uses(pt::text(rows[j],"uses"))[ecm_stage1::NttUse::CrtDoubleShared] == 1;
+    // Apply the margin only between recipes of the same batch. Keep the
+    // measured rate for comparisons across batches and for publication.
+    const auto recipe_rank = [&](size_t j) {
+        using ecm_stage1::NttUse;
+        const auto q = quality(j);
+        bool replay = false, shared = false;
+        if (pt::edwards_crt_type(rows[j]) == 20 && rows[j].count("uses")) {
+            const auto uses = ecm_stage1::parse_ntt_uses(pt::text(rows[j],"uses"));
+            replay = uses[NttUse::CrtSignedGraph] == 1;
+            shared = uses[NttUse::CrtDoubleShared] == 1;
+        }
+        return std::make_tuple(q.first,replay ? q.second : q.second*signed_graph_min_gain,!replay,!shared);
     };
     std::map<unsigned,size_t> winners;
     for (size_t i=0; i<rows.size(); ++i) {
         const auto b = unsigned(uint(rows[i],"batch"));
         auto [at,inserted] = winners.try_emplace(b,i);
-        if (!inserted && (quality(i) > quality(at->second) ||
-            (quality(i) == quality(at->second) && !double_shared(i) && double_shared(at->second)))) at->second=i;
+        if (!inserted && recipe_rank(i) > recipe_rank(at->second)) at->second=i;
     }
     const auto best = std::max_element(winners.begin(),winners.end(),[&](const auto& a,const auto& b){
         return quality(a.second)<quality(b.second);
@@ -1705,7 +1717,9 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
     const bool crt_shared = winner.plan.edwards_crt_type == 20 &&
         ecm_stage1::edwards_crt_double_shared_eligible(p,winner.plan.length,layout.bpw);
     const bool crt_dual_stream = winner.plan.edwards_crt_type == 20 && winner.batch > 1;
-    if (winner.plan.uses.empty() && !crt_shared && !crt_dual_stream) return;
+    const bool signed_graph = winner.plan.edwards_crt_type == 20 &&
+        ecm_stage1::crt_signed_graph_available(w,winner.plan.window);
+    if (winner.plan.uses.empty() && !crt_shared && !crt_dual_stream && !signed_graph) return;
     ecm_log_accent(EcmLogAccent::Subtitle,
         "stage1_ntt_use_scan: p=%u naf=%u batch=%u length=%u graph=%u baseline_iter_per_s=%.3f uses=\"%s\"\n",
         p,w,winner.batch,winner.plan.length,winner.plan.window,winner.rate,winner.plan.uses.text().c_str());
@@ -1716,6 +1730,7 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
         const auto baseline = winner;
         const bool mixed = baseline.plan.uses[NttUse::MixedThree] != NttUses::automatic;
         const auto modes = crt_dual_stream ? 3 : 1;
+        std::array<Score,3> stream_best{};
         ecm_log_accent(EcmLogAccent::Subtitle,
             "stage1_ntt_crt_joint: mixed_choices=%d double_choices=%d stream_choices=%d\n",
             mixed ? 2 : 1,crt_shared ? 2 : 1,modes);
@@ -1742,8 +1757,29 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
                     use_table_row(name.c_str(),score.rate,score.group_ms,
                                   !score.rate ? "skipped" : original || report.reused ? "reused" : "measured",
                                   details,option_width,baseline.rate);
+                    if (score.rate > stream_best[mode].rate) stream_best[mode] = score;
                     if (score.rate > winner.rate) winner = score;
                 }
+        // Replaying signed columns changes the host work per stream. Give
+        // each stream mode one extra measurement, even if it lost above.
+        if (signed_graph) {
+            const auto direct = winner.rate;
+            for (int mode = 0; mode < modes; ++mode) {
+                const auto& best = stream_best[mode];
+                if (!best.rate) continue;
+                auto options = fixed_plan(layout,best.plan);
+                options.uses[NttUse::CrtSignedGraph] = 1;
+                SampleReport report;
+                const auto score = matrix.sample(options,best.batch,SamplePhase::Fine,nullptr,0,false,&report);
+                const auto name = mode == 2 ? "signed+async" : mode ? "signed+dual" : "signed+single";
+                auto details = options.uses.text();
+                if (!report.skip_reason.empty()) details += " (" + report.skip_reason + ')';
+                use_table_row(name,score.rate,score.group_ms,
+                              !score.rate ? "skipped" : report.reused ? "reused" : "measured",
+                              details,option_width,direct);
+                if (score.rate > direct*signed_graph_min_gain && score.rate > winner.rate) winner = score;
+            }
+        }
     } else {
         NttUses locked;
         for (const auto& spec : ecm_stage1::ntt_use_specs) {
@@ -3581,7 +3617,7 @@ struct CrtWindowSearch {
         key << "crt/" << candidate.edwards_crt_type() << '/' << p << '/' << uint64_t(request.b1) << '/' << w
             << '/' << candidate.length << '/' << candidate.bpw << '/' << graph_key << '/' << grid.batch_explicit
             << '/' << grid.batch.first << '/' << cap;
-        settings << (candidate.edwards_crt_type() == 20 ? "fusion-roles-v6/" : "fusion-roles-v2/")
+        settings << (candidate.edwards_crt_type() == 20 ? "fusion-roles-v7/" : "fusion-roles-v2/")
                  << grid.fine_repeats << '/' << grid.group_ms << '/' << grid.find_percent;
         scope = key.str();
         search = settings.str();

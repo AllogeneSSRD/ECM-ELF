@@ -153,7 +153,9 @@ CRT 批量扫描默认采用合法的四路融合，精测使用 `repeat=A:B` �
 
 type13 和 type20 在最小、最大、峰值和 `find` 命中档比较分离路径，type21 只测四路融合。角色重合时只比较一次。每轮用与 Goldilocks 相同的结果表输出 `Single` 或 `Min`、`Max`、`Best` 和目标百分比。正式表每个角色批量只存该轮吞吐最高的一条记录，复跑可以直接复用并打印这些结果。每次精测内部仍试跑短块，以确定正式回放量。 [批量结果与发布](../../src/cuda/stage1/ntt/tune.cpp) · [短块试跑](../../src/cuda/stage1/ntt/crt_edwards.cu)
 
-type20 在已选批量上联合比较加点、倍点和提交方式。`stage1_ntt_crt_joint` 报告三个维度各自的选项数。三频谱界内比较三、四频谱，四路倍点界外还可比较 `CRT_DOUBLE_SHARED`。两条曲线起比较单流、逐窗同步双流和异步双流。每个批量最多测 12 个合法组合，复用已测基线，预算不足时跳过对应组合。
+type20 在已选批量上联合比较加点、倍点和提交方式。`stage1_ntt_crt_joint` 报告三个维度各自的选项数。三频谱界内比较三、四频谱，四路倍点界外还可比较 `CRT_DOUBLE_SHARED`。两条曲线起比较单流、逐窗同步双流和异步双流。每个批量先测最多 12 个合法组合，复用已测基线，预算不足时跳过对应组合。
+
+开启 Graph 且 NAF 窗口为 2～6 时，调优再为每种流模式的最佳组合测试一次 [`CRT_SIGNED_GRAPH`](../performance/tune_NTt_uses.md#crt_signed_graph)。单流最多增加 1 个候选，双流可用时最多增加 3 个。非零列 Graph 吞吐比该批量最快的直接提交方案高出 2% 以上才选用。旧配方仍可执行，重新运行 type20 批量调优才会搜索新增选项。
 
 查看 `--ntt-diagnostics` 的 `uses` 确认实际组合。旧 type20 行未写 `EDWARDS_MIXED_3` 时沿用四频谱。要为大批量重新选型，可用 `-tune ntt,type=20,exp=19937,naf=6,batch=256,time=1,repeat=2:3 1024`，并在配置中固定 `ntt_length=1024`。 [调优项](../performance/tune_NTt_uses.md#crt_dual_stream) · [实测](../performance/STAGE1_MERSENNE_NTT.md#type20-大批量主循环)
 

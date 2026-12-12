@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -8,7 +9,7 @@
 namespace ecm_stage1 {
 
 enum class NttUse : unsigned {
-    SharedInverse, BlockCarry, InverseThreads, ReuseCarryScratch, CrtDoubleShared, CrtDualStream, CrtDualStreamAsync, MixedThree
+    SharedInverse, BlockCarry, InverseThreads, ReuseCarryScratch, CrtDoubleShared, CrtDualStream, CrtDualStreamAsync, MixedThree, CrtSignedGraph
 };
 
 struct NttUseSpec {
@@ -26,7 +27,14 @@ inline constexpr NttUseSpec ntt_use_specs[] = {
     {NttUse::CrtDoubleShared, "CRT_DOUBLE_SHARED", {0,1,-1}},
     {NttUse::CrtDualStream, "CRT_DUAL_STREAM", {0,1,-1}},
     {NttUse::CrtDualStreamAsync, "CRT_DUAL_STREAM_ASYNC", {0,1,-1}},
+    {NttUse::CrtSignedGraph, "CRT_SIGNED_GRAPH", {0,1,-1}},
 };
+
+// Each stream can retain one executable per signed odd NAF digit.
+inline constexpr unsigned crt_signed_graph_max_window = 6;
+inline constexpr bool crt_signed_graph_available(unsigned naf_window, unsigned graph_bits) {
+    return graph_bits && naf_window >= 2 && naf_window <= crt_signed_graph_max_window;
+}
 
 inline constexpr unsigned ntt_4096_segmented_min_words = 2560;
 
@@ -49,7 +57,11 @@ inline constexpr bool ntt_use_value_supported(NttUse use, unsigned length, int c
 
 struct NttUses {
     static constexpr int automatic = -1;
-    std::array<int,8> values{automatic,automatic,automatic,automatic,automatic,automatic,automatic,automatic};
+    std::array<int,std::size(ntt_use_specs)> values = [] {
+        std::array<int,std::size(ntt_use_specs)> initial{};
+        initial.fill(automatic);
+        return initial;
+    }();
 
     int& operator[](NttUse use) { return values[unsigned(use)]; }
     int operator[](NttUse use) const { return values[unsigned(use)]; }

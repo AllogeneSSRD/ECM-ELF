@@ -677,12 +677,20 @@ def main():
         tune_request = f"ntt,type=20,exp={outside},naf=6,batch=3,time=0.05,repeat=1:1"
         log = run(work, cmd + ["-tune", tune_request, str(b1)], "tune")
         assert "mixed_choices=2 double_choices=1 stream_choices=3" in log, log
-        for fields in (3, 4):
-            for streams in ("single", "dual", "async"):
+        for streams in ("single", "dual", "async"):
+            for fields in (3, 4):
                 assert f"{fields}spec+{streams}" in log, log
+            assert f"signed+{streams}" in log, log
         profile = work / "tune.toml"
         prefix = profile.read_text(encoding="utf-8").split("[ntt]", 1)[0]
         [record] = tune_rows(profile)
+        [published] = re.findall(r'stage1_ntt_use_best: batch=3 .*?uses="([^"]*)"', log)
+        assert published == record["uses"], log
+        direct_rate = max(map(float, re.findall(r"[34]spec\+\w+\s+([\d.]+)", log)))
+        graph_rate = max(map(float, re.findall(r"signed\+\w+\s+([\d.]+)", log)))
+        # The table rounds rates to three decimals.
+        if abs(graph_rate - direct_rate * 1.02) > 0.002:
+            assert ("CRT_SIGNED_GRAPH=1" in published) == (graph_rate > direct_rate * 1.02), log
         call, data = direct(work, cmd, outside, b1, sigma, 3)
         expected = saved_points_expected(outside, b1, sigma, 3)
         record.update(dataflow=EDWARDS_2XY_FREQUENCY, max_exp=6638)
@@ -690,6 +698,10 @@ def main():
                               ("EDWARDS_MIXED_3=1, CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1", True),
                               ("CRT_DUAL_STREAM=1", True),
                               ("CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1", True),
+                              ("CRT_SIGNED_GRAPH=1", True),
+                              ("EDWARDS_MIXED_3=1, CRT_DUAL_STREAM=1, CRT_SIGNED_GRAPH=1", True),
+                              ("CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1, CRT_SIGNED_GRAPH=1", True),
+                              ("EDWARDS_MIXED_3=1, CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1, CRT_SIGNED_GRAPH=1", True),
                               ("CRT_DUAL_STREAM_ASYNC=1", False)):
             record["uses"] = recipe
             matrix = [list(record), list(record.values())]
@@ -706,7 +718,17 @@ def main():
                 assert "invalid Type20 Stage1 NTT uses or batch" in log and 'uses="CRT_DUAL_STREAM_ASYNC=1"' not in log, log
             assert saved_points(work / "out.save", outside, b1, True) == expected
             (work / "out.save").unlink()
-        print("PASS Type20 dual and asynchronous stream tuning, plan admission and odd batch against Python", flush=True)
+        # A forced signed-column graph must not bypass either cache limit.
+        for field, value in (("graph_bits", 0), ("naf_window", 7)):
+            invalid = {**record, "uses": "CRT_SIGNED_GRAPH=1", field: value}
+            matrix = (list(invalid), list(invalid.values()))
+            profile.write_text(prefix + "[ntt]\nmatrix = [\n" +
+                               "".join(f"    {json.dumps(row)},\n" for row in matrix) + "]\n", encoding="utf-8")
+            log = run(work, call, f"reject_signed_{field}", data)
+            assert "invalid Type20 Stage1 NTT uses or batch" in log, log
+            assert saved_points(work / "out.save", outside, b1, True) == expected
+            (work / "out.save").unlink()
+        print("PASS Type20 signed graphs, stream tuning, plan admission and odd batch against Python", flush=True)
         return
 
     if args.edwards_crt_only:

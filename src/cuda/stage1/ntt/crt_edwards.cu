@@ -227,6 +227,13 @@ struct CurveGroup {
     cudaStream_t stream;
     unsigned first, count;
     std::array<Graph,65> zeros;
+    std::array<Graph,1u << (ecm_stage1::crt_signed_graph_max_window-1)> nonzero{};
+
+    Graph& replay(unsigned count, int digit) {
+        // Positive and negative digits bind the same affine entry with
+        // different signs. A captured column also owns this group's offsets.
+        return digit ? nonzero.at(unsigned(std::abs(digit))-1 + unsigned(digit<0)) : zeros[count];
+    }
 };
 
 // Each stream tracks its own submitted and completed replay windows. A marker
@@ -317,6 +324,10 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     const unsigned entries = 1u << (naf.window - 2);
     const unsigned columns = unsigned(naf.digits.size());
     const unsigned graph_limit = unsigned(options.window < 0 ? 16 : options.window);
+    const bool signed_graph = options.uses[NttUse::CrtSignedGraph] == 1;
+    if (signed_graph && (!SupportsDualStream::value ||
+        !ecm_stage1::crt_signed_graph_available(naf.window,graph_limit)))
+        throw std::invalid_argument("signed column graphs require Type20, Graph enabled and NAF window 2 to 6");
     const unsigned slice = graph_limit ? graph_limit : 16;
     const auto width = Cubic ? shape.length / 3 : shape.length;
     unsigned log_width = 0;
@@ -371,6 +382,7 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         else description.dataflow = Edwards2XYFrequency;
     }
     if (description.edwards_crt_type == 20) {
+        description.uses[NttUse::CrtSignedGraph] = options.uses[NttUse::CrtSignedGraph];
         const auto cap = ecm_stage1::crt20_mixed_max_exp(shape.length,bpw_limit);
         if (shape.p <= cap) description.uses[NttUse::MixedThree] = int(plan.three);
         if (plan.three) {
@@ -674,15 +686,15 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
         finish_point(3);
     };
 
-    // Cache zero runs by their length. Nonzero columns bind an affine entry
-    // directly, keeping graph ownership independent of the number of entries.
-    const auto prepare_zero = [&](unsigned count) {
+    // Share the replay plan between tune samples and production. A zero run
+    // is keyed by length, a nonzero column by its signed dictionary digit.
+    const auto prepare_graph = [&](unsigned count,int digit) {
         for (unsigned g = 0; g < group_count; ++g) {
             auto& group = groups[g];
-            auto& graph = group.zeros[count];
+            auto& graph = group.replay(count,digit);
             if (graph.executable) continue;
             check(cudaStreamBeginCapture(group.stream,cudaStreamCaptureModeThreadLocal));
-            for (unsigned i = 0; i < count; ++i) step(group,0);
+            for (unsigned i = 0; i < count; ++i) step(group,digit);
             check(cudaStreamEndCapture(group.stream,&graph.graph));
             l2_experiment.apply(graph.graph);
             check(cudaGraphInstantiateWithFlags(&graph.executable,graph.graph,0));
@@ -698,14 +710,18 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
             const auto stop = seam ? std::min(count,first + seam - first % seam) : count;
             const auto last = first + std::min(stop - first,slice);
             for (unsigned i = first; i < last;) {
-                if (digits[i]) ++i;
-                else {
-                    const auto next = zero_end(digits,i,last);
-                    prepare_zero(next-i);
-                    i = next;
-                }
+                const int digit = digits[i];
+                const auto next = digit ? i+1 : zero_end(digits,i,last);
+                if (!digit || signed_graph) prepare_graph(next-i,digit);
+                i = next;
             }
             first = last;
+        }
+        if (signed_graph) {
+            size_t available;
+            check(cudaMemGetInfo(&available,&total));
+            if (available < free_before)
+                result.observed_bytes = std::max(result.observed_bytes,free_before-available);
         }
     };
     result.setup_seconds = std::chrono::duration<double>(Clock::now()-begin_setup).count();
@@ -718,14 +734,14 @@ Run execute(int device, CrtPacking plan, const std::vector<uint32_t>& initial, c
     const auto replay_slice = [&](const auto& digits,unsigned first,unsigned last,unsigned group_first,unsigned count) {
         for (unsigned i = first; i < last;) {
             const int digit = digits[i];
-            if (digit || !graph_limit) {
+            if (!graph_limit || (digit && !signed_graph)) {
                 for (unsigned g = group_first; g < group_first+count; ++g) step(groups[g],digit);
                 ++i;
             } else {
-                const auto next = zero_end(digits,i,last);
+                const auto next = digit ? i+1 : zero_end(digits,i,last);
                 for (unsigned g = group_first; g < group_first+count; ++g) {
-                    const auto& group = groups[g];
-                    check(cudaGraphLaunch(group.zeros[next-i].executable,group.stream));
+                    auto& group = groups[g];
+                    check(cudaGraphLaunch(group.replay(next-i,digit).executable,group.stream));
                 }
                 i = next;
             }

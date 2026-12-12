@@ -220,14 +220,18 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     const auto shared=recipe[NttUse::CrtDoubleShared];
     const auto dual_stream=recipe[NttUse::CrtDualStream];
     const auto async_stream=recipe[NttUse::CrtDualStreamAsync];
-    if (crt==20 || shared != NttUses::automatic || dual_stream != NttUses::automatic ||
+    const auto signed_graph=recipe[NttUse::CrtSignedGraph];
+    if (crt==20 || signed_graph != NttUses::automatic || shared != NttUses::automatic || dual_stream != NttUses::automatic ||
         async_stream != NttUses::automatic) {
         NttUses crt_recipe;
         crt_recipe[NttUse::MixedThree]=recipe[NttUse::MixedThree];
         crt_recipe[NttUse::CrtDoubleShared]=shared;
         crt_recipe[NttUse::CrtDualStream]=dual_stream;
         crt_recipe[NttUse::CrtDualStreamAsync]=async_stream;
+        crt_recipe[NttUse::CrtSignedGraph]=signed_graph;
         if (crt!=20 || (dual_stream==1 && batch<2) ||
+            (signed_graph==1 && !ecm_stage1::crt_signed_graph_available(
+                unsigned(uint(s,"naf_window")),unsigned(uint(s,"graph_bits")))) ||
             (async_stream!=NttUses::automatic && dual_stream!=1) || recipe.values!=crt_recipe.values)
             throw std::runtime_error("invalid Type20 Stage1 NTT uses or batch");
     }
