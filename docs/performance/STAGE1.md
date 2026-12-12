@@ -879,6 +879,8 @@ TPB128，批量 `C=2×SM数×(TPB/TPI)`：4070 Ti（60 SM）为 3840/1920/960/48
 
 ### CPU GWNUM Edwards 单核吞吐
 
+多核、SMT、字典项数和进程内存见 [CPU GWNUM 多核与字典实测](CPU_GWNUM_SCALING.md)。
+
 **0.88.2 在 M32749 和 M65521 的五组配对中均快于 0.88.1。** 长链收益约 1%。短链的提升更明显，因为首次建计划耗时下降。
 
 [优化适用条件](../architecture/GWNUM.md#cpu-stage1-算术与结果边界) · [B1 与自动窗口](../architecture/NAF.md#cpu-gwnum-自动窗口) · [开发记录](../development/CPU_STAGE1_MIDWIDTH_DRAFT.md)

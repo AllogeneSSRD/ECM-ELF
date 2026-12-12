@@ -153,6 +153,8 @@ $$
 
 这些分界是性能策略。比如 M12511 的余因子仍按 12511 判断窗口资格。即使同为 3072 点 FFT，M65521 可以自动扩大窗口，M65537 则从 w6 开始。
 
+**非二次幂字典仅供 DLL 调用和实验**。新版 `create` 接受 2～1024 项。调用者给出 $m$ 和高位在前的数字，每列为 0 或绝对值不超过 $2m-1$ 的奇数。旧 DLL 可能拒绝非二次幂。队列、缓存和检查点仍用窗口 $w$ 表示 $2^{w-2}$ 项，不能用同一个 $w$ 解释另一套数字和游标。[编码与耗时](../performance/CPU_GWNUM_SCALING.md#非二次幂字典)
+
 **内存不够时**，GWNUM 自动扩大窗口会优先保住请求的并发数，必要时逐级降至 w6。新任务若连一个 worker 都放不下，继续缩窗。实际结果见日志 `workers=` 和 `window=`。
 
 [CPU 窗口选择](../../src/cpu/stage1/edwards/workflow.cpp) · [内存设置](../ECM_TOML_REFERENCE.zh-CN.md#naf_memory_mb) · [测试结果](../performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐)

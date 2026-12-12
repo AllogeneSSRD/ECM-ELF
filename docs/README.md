@@ -8,7 +8,8 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 
 - [哪些条件会启用优化](architecture/GWNUM.md#cpu-stage1-算术与结果边界) 按曲线、模数和 FFT 计划查找。
 - [自动窗口](architecture/NAF.md#cpu-gwnum-自动窗口) 按 B1、内存和存档状态选择。
-- [实测结果](performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐) 区分首次建计划和完整曲线。
+- [单核实测](performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐) 区分首次建计划和完整曲线。
+- [多核与字典实测](performance/CPU_GWNUM_SCALING.md) 比较 SMT、同线程双曲线、峰值内存和非二次幂字典。
 
 ## 使用
 

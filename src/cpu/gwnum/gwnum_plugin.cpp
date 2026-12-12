@@ -310,7 +310,21 @@ class EdwardsNaf : public Arithmetic {
     uint32_t alternate_exponent = 0;
     Affine step{};
     gwnum step_z{}, curve_d{};
+    // Keep every block's final prefix and reuse the other slots across
+    // blocks. During the reverse scan the last block is already resident.
+    static constexpr size_t prefix_block = 16;
     std::vector<gwnum> prefix;
+
+    gwnum prefix_at(size_t i) const {
+        const size_t offset = i % prefix_block;
+        return prefix[offset == prefix_block - 1 ? offset + i / prefix_block : offset];
+    }
+
+    void extend_prefix(size_t i) {
+        if (i == 0) gwcopy(&gw, table.front().dxy, prefix_at(0));
+        else gwmul3(&gw, prefix_at(i - 1), table[i].dxy, prefix_at(i), GWMUL_FFT_S12);
+    }
+
     bool prepared = false;
     bool fused = false;
     bool fused_double = false;
@@ -484,7 +498,7 @@ public:
             curve_d = gwalloc(&gw);
             if (!step.x || !step.y || !step.dxy || !step_z || !curve_d)
                 return error.report("GWNUM Edwards step allocation failed");
-            prefix.resize(entries);
+            prefix.resize((std::min)(size_t(entries), prefix_block - 1 + entries / prefix_block));
             for (auto& slot : prefix)
                 if (!(slot = gwalloc(&gw))) return error.report("GWNUM Edwards prefix allocation failed");
         }
@@ -530,7 +544,7 @@ public:
         gwcopy(&gw, x, first.x);
         gwcopy(&gw, y, first.y);
         gwcopy(&gw, z, first.dxy);
-        gwcopy(&gw, z, prefix.front());
+        extend_prefix(0);
 
         // Fixed projective step 2P. Fold d into its T and transform once.
         twice(true);
@@ -551,9 +565,9 @@ public:
             gwcopy(&gw, x, q.x);
             gwcopy(&gw, y, q.y);
             gwcopy(&gw, z, q.dxy);
-            gwmul3(&gw, prefix[i-1], q.dxy, prefix[i], GWMUL_FFT_S12);
+            extend_prefix(i);
         }
-        prepared = ok(error) && get(product, prefix.back(), error) && ok(error);
+        prepared = ok(error) && get(product, prefix_at(table.size() - 1), error) && ok(error);
         return prepared;
     }
 
@@ -565,7 +579,11 @@ public:
         for (size_t i = table.size(); i-- > 0;) {
             auto& q = table[i];
             if (i) {
-                gwmul3(&gw, prefix[i-1], a, b, GWMUL_FFT_S2);
+                // Earlier blocks still contain their original projective Zs.
+                if ((i + 1) % prefix_block == 0 && i + 1 < table.size()) {
+                    for (size_t j = i + 1 - prefix_block; j < i; ++j) extend_prefix(j);
+                }
+                gwmul3(&gw, prefix_at(i - 1), a, b, GWMUL_FFT_S2);
                 gwmul3(&gw, a, q.dxy, a, 0);
                 gwmul3(&gw, q.x, b, q.x, GWMUL_FFT_S2);
                 gwmul3(&gw, q.y, b, q.y, 0);
@@ -620,7 +638,7 @@ void* create_naf(const uint32_t* modulus, uint32_t words, uint32_t exponent, uin
     if (!modulus || !words || words > INT32_MAX / 32 || !modulus[words - 1] ||
         !(modulus[0] & 1) || (words == 1 && modulus[0] < 3) ||
         (exponent && !is_mersenne(modulus, words, exponent)) ||
-        entries < 2 || entries > 1024 || (entries & (entries - 1))) {
+        entries < 2 || entries > 1024) {
         error.report("Invalid GWNUM Edwards modulus or dictionary size");
         return nullptr;
     }
