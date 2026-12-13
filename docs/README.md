@@ -101,6 +101,8 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 - [OpenCL Stage2性能](performance/OPENCL_STAGE2.md)：13位宽普通／承载与CUDA快速矩阵、0.54.4默认宽位反馈、显式巨步递推的固定D及固定提交对照、阶段成本和未覆盖范围。
 - [算法参考](reference/ECM_ALGORITHMS.md)：论文、Prime95、PrMers 和开源 NTT 的适配要点。
 - [固定数学与第三方源码资料](reference/README.md)：保留完整推导、引用代码、伪代码及研究条件，独立于本仓库实现状态。
+- [ECM 有理曲线与梅森专用参数化研究](reference/ECM_MERSENNE_PARAMETERIZATION.md)汇总曲线与起点构造、命中率对照、适用边界和研究优先级。
+- [低成本 ECM 曲线研究](reference/ECM_LOW_COST_CURVES.md)包含 [PARAM3 点公式和计算成本](reference/ECM_LOW_COST_CURVES.md#param3-点公式和计算成本)、AM 基线和二次扭转曲线的实验对照。
 - [TODO](TODO.md)：尚未完成或需要重新验证的工作。
 
 1094项共享D候选表和跨NTT区间tune已接入源码，当前规则见 [Auto B2 / tune](architecture/AUTO_B2.md)。冻结实验、有限预算查询、379419项参考枚举及未完成边界见 [D候选表草稿](development/STAGE2_D_CATALOG_DRAFT.md)。

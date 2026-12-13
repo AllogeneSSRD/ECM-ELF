@@ -4,9 +4,12 @@
 
 ## ECM 数学
 
+- [低成本 ECM 曲线研究](ECM_LOW_COST_CURVES.md)给出二次扭转、平移二同源倍点、换基搜索、加权 NTT 校验和命中率对照。
+- [PARAM3 点公式和计算成本](ECM_LOW_COST_CURVES.md#param3-点公式和计算成本)详解 XZ 阶梯、单字特乘、CGBN 与 AM 对照、16 和 17 次变换方案及固定 sigma 的命中相关性。
+- [ECM 有理曲线与梅森专用参数化研究](ECM_MERSENNE_PARAMETERIZATION.md)汇总指数匹配、群阶整除性、起点生成限制、真实因子验证与下一步试验。
 - [GPU Stage1 数学流程](ECM_STAGE1_GPU_MATH.md)：输入、ladder、因子提取、并行和成本；来自 `ECM_GPU_FLOW.md`。
 - [Montgomery / Suyama / Lucas / PRAC](ECM_MONTGOMERY_MATH.md)：差分公式、标量、链复用与 Prime95/GMP-ECM 入口。
-- [Edwards 构造与公式](ECM_EDWARDS_MATH.md)：Atkin–Morain、扩展坐标、NAF、坐标转换及 Prime95 v6 格式；来自 `ECM_EDWARDS_STAGE1.md`。
+- [Edwards 构造与公式](ECM_EDWARDS_MATH.md) 涵盖 Atkin–Morain、扩展坐标、NAF、坐标转换及 Prime95 v6 格式。各倍点分支及配置见 [Prime95 倍点算法](ECM_EDWARDS_MATH.md#21-prime95-倍点算法编号与-fft-条件)。
 - [梅森因子同余与曲线命中率](ECM_EDWARDS_MATH.md#42-按梅森因子允许的同余类筛选曲线族)收录随机曲线对照图、2018 年因子快照分析及历史比例重加权。
 - [参数化与成功率](../architecture/ECM_PARAMETERIZATIONS.md)：sigma、挠子群、有效除子、Dickman 模型；来自 `ECM_PARAMETERIZATION_ANALYSIS.md`。
 - [X-only 标量乘研究](ECM_XONLY_SCALAR.md)：差分信息限制、成本枚举、伪代码与不确定性。

@@ -91,7 +91,7 @@ GMP-ECM 的 param 0–3 按 `parametrizations.c` 比较；本仓库 Edwards 按�
 
 | 参数化 | 生成成本 | 说明 |
 |---|---|---|
-| **param 3** | ≈ 1 次常数逆(2³²，可预计算) + 1 M | `A=4·(σ/2³²)−2`。**x0=2 固定**，故 P、2P 可**符号预计算** |
+| **param 3** | CUDA CGBN 每批共享一次常数逆，每条乘一个 32 位字、加 8 并取模 | `A=4·(σ/2³²)−2`。**x0=2 固定**，故 P、2P 可**符号预计算** |
 | **param 1** | ≈ 1 次常数逆(2⁶⁴) + 2 M | `A=4·(σ²/2⁶⁴)−2`，x0=2 固定 |
 | **param 0 (Suyama)** | ≈ 10 M/S + **1 I** + gcd 检查 | 需对 `b·z` 求逆做归一化（`parametrizations.c:204-220`）；比 batch param 1/3 贵 |
 | **param 2** | **完整标量乘** σ·(−3:3:1)（O(log σ) 次倍点+加点）+ **2 I** | `addchain_param` 递归加法链 + 两次 `mpres_invert` |
@@ -99,14 +99,14 @@ GMP-ECM 的 param 0–3 按 `parametrizations.c` 比较；本仓库 Edwards 按�
 | **ECM-ELF Edwards / Atkin–Morain** | 一次 64 位 σ 的辅助曲线标量乘；成功构造路径调用 7 次模逆，并作单位性及点校验 | 在主机上逐条求 `[σ](12,40)`，再计算 `d`、`P`、`a24`；模逆失败可在构造时发现因子，不能按“直接给小 d”计价 |
 | **GKL17 family (iv)** | 论文未给出可与上述 Montgomery 构造直接比较的统一成本 | 从辅助曲线 `mQ`、有理函数与非挠起点构造；具体实现还须处理分母不可逆、退化和取样 |
 
-### 关键工程洞察：param 3 为何"几乎零成本"建曲线
+### param 3 的建曲线成本
 
 对 `A=4d−2`，Montgomery 倍点公式里的常数 `a24=(A+2)/4 = d`（`EFD dbl-1987-m-3`）。于是：
 
-1. **起点固定** `x0=2` ⇒ `P=(2:1)` 与 `2P` 可符号算出（见 `cgbn_stage1.cu` 的 `set_p_2p`）：
+1. **起点固定** `x0=2`，[set_p_2p](../../src/cuda/stage1/montgomery/host_math.cpp#L163) 可直接写入 `P=(2:1)` 与 `2P`。
    `X_P=2, Z_P=1, X_2P=(x²−1)²=9, Z_2P=4x(x²+Ax+1)=64d+8`。
-   曲线建立**零曲线级算术**。
-2. **"乘以 a24"退化为"乘以 32-bit 标量"**（`special_mult_ui32`），比满模乘便宜一个量级。这正是 workspace `ECM_OPERATOR_ANALYSIS.md` 里 `double_add_v2` 出现 `special_mult_ui32×1` 的原因。
+   每批求一次 $2^{-26}\bmod N$，每条曲线计算 $8+\sigma 2^{-26}\bmod N$，另计装填和传输。
+2. 主循环中 [special_mult_ui32](../../src/cuda/stage1/montgomery/arithmetic.cuh#L372) 实现乘 $a_{24}$，包含两次大整数乘单字和单字 Montgomery 约减中的移位、进位与归一化。详见 [PARAM3 点公式和变换成本](../reference/ECM_LOW_COST_CURVES.md#param3-点公式和计算成本)。
 
 上述 Montgomery 构造可按其公式讨论生成开销；Edwards 族的选点、模逆与退化处理不同，不能据“小 `d`”把 GKL17 family (iv) 插入同一个总成本排序。实际比较应同时计入构造、点运算和成功率。
 
@@ -123,14 +123,14 @@ GMP-ECM 的 param 0–3 按 `parametrizations.c` 比较；本仓库 Edwards 按�
 
 | 运算 | 条件 | 成本 |
 |---|---|---|
-| 倍点 DBL | `a24=(a+2)/4` 预计算 | **2M+2S** |
-| 倍点 DBL | 一般 | 3M+5S |
+| 倍点 DBL | `a24=(a+2)/4` 预计算 | **2M+2S**，另乘一次 a24 |
+| 倍点 DBL | 输入 Z=1 | **1M+2S**，另乘一次 a24 |
 | 差分加 diffADD | — | **4M+2S**（Z1=1 时 3M+2S） |
 | **融合梯形（每比特）** | `a24` 预计算 | **6M+4S**（Z1=1 时 5M+4S） |
 
-- 每比特融合梯形 ≈ **6M+4S ≈ 8.7–9.2 M**（含 a24 常数乘）。
-- 只能做**差分加法**（需要 P、Q、P−Q 三者），故只能用"加法链"（如 PRAC）而非任意窗口法。
-- workspace 实测（`ECM_OPERATOR_ANALYSIS.md`）：`double_add_v2` = 4 `mont_mul` + 4 `mont_sqr` + 4 add + 4 sub + 1 `special_mult_ui32` + 1 shift，与 6M+4S 结构一致（常数乘单列）。
+- 表中 EFD 计数将乘 $a_{24}$ 单列。差点为投影坐标时每位 $6M+4S$，差点为仿射时 $5M+4S$。若 $a_{24}$ 是全宽系数，两者各另计一次 $M$。
+- XZ 差分加法需要已知差点，常规 Edwards 窗口字典不能直接套用。PARAM3 二进制阶梯始终保持差点为 $\pm P$，横坐标恒为 2。
+- [CUDA PARAM3 主循环](../../src/cuda/stage1/montgomery/arithmetic.cuh#L421) 每位用 $4M+4S$、一次单字特乘、4 加、4 减和一次模倍增，另有归一化和交换。
 
 ### 4.2 Twisted Edwards a=−1，扩展坐标 (X:Y:T:Z)（"Revisiting ECM on GPUs" 所用）
 

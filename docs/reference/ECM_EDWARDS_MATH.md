@@ -49,13 +49,34 @@ Prime95 `choose_atkin_morain`（`ecm.cpp:4256`），参考论文 §7（ePrint 20
 
 ### 2.1 Prime95 倍点算法编号与 FFT 条件
 
-研究版本为 `.refactor/p95v3106b01.source`。`undoc.txt:367` 列出 `EdDblAlgo5`、`EdDblAlgo6`，但同版 `ecm.cpp:2143` 明确说算法 6 已废弃；`ed_dbl` 实际按安全余量选择 5、5a、7 或 4。旧配置说明不能证明源码还执行算法 6。
+**Prime95 的算法 4、5、5a、7 都计算同一个 Edwards 倍点。** 区别主要在 GWNUM 如何安排平方、频域复合乘法、归一化和下一次 FFT 的首轮计算。固定曲线、σ 与 B₁ 时，这些倍点实现得到相同的群元素。`MontgSigma` 控制曲线构造，`MontgStage1` 控制是否改用 Montgomery Stage 1。以下分派依据 Prime95 提交 `1753796` 的 `ed_dbl`，旧版 31.06b01 也采用相同顺序。 [倍点源码](https://github.com/gwoltman/prime95/blob/17537963b3cbdc5722ee6ae775c929a6238474df/ecm.cpp#L2189-L2421) · [Stage 1 配置](https://github.com/gwoltman/prime95/blob/17537963b3cbdc5722ee6ae775c929a6238474df/ecm.cpp#L9520-L9538)
 
-源码中的算法 4 和 5 都用 `E=2XY`；5 通过 `gwmulmuladd5` 合并计算 `X²+Y²`，依赖 FFT 复合运算及额外安全位。将多项式展开为独立模运算时，可取 `A=X², B=Y², C=2Z², E=2XY, G=A+B, F=G−C, H=A−B`，再按上面的四个输出乘积计算；这与 HWCD 的 `E=(X+Y)²−A−B` 相等，但完整扩展倍点由 4M+4S 变成 5M+3S。两者投影尺度可以选成相同，不能从 FFT 的变换次数直接推出 limb/CGBN 的速度。
+#### 分派顺序与开关
 
-当下一步只读取 X/Y/Z 做倍点时，可以不计算当前输出的 T；加法前和完整扩展坐标边界仍须满足 XY=ZT。这分别减少一次乘法，不能省略恢复或外部交接所需的坐标不变量。
+Prime95 按 **5 → 5a → 7 → 4** 逐次判断，使用第一个满足条件的分支。`prime.txt` 中三个 `EdDblAlgo*` 开关的源码默认值均为 `1`，表示允许参与分派。三个开关都设为 `0` 时固定使用算法 4。
 
-本文只保留第三方版本与代数依据，不声明当前 GPU 采用哪个窗口或倍点实现。
+| 算法 | 进入条件 | 主要区别 |
+|---|---|---|
+| **5** | `EdDblAlgo5=1`，`squaresquareadd_safe` 通过。阈值约为 `EXTRA_BITS ≥ 1.3421`。 | 用一次频域复合乘法得到 $G=Y^2+aX^2$。另得 $2aX^2$，在输出乘积中用 $G-2aX^2$ 构成 $H$。减少显式中间量写回，依赖较充足的舍入余量。 |
+| **5a** | 5 未选中，`EdDblAlgo5a=1`，`squaremuladd_safe` 通过。阈值约为 `EXTRA_BITS ≥ 0.8150`。 | 预先保存 $mathrm{FFT}(1/2)$，复用归一化后的 $2aX^2$，以 $Y^2+(1/2)(2aX^2)$ 得到 $G$。将两个平方的复合运算改为平方加普通乘积，所需安全余量更小。 |
+| **7** | 5 和 5a 均未选中，`EdDblAlgo7=1`，`squareadd_safe` 通过。要求 $a=1$、显式 $Z$，且当前已在替代格式中或下一点允许使用替代格式。 | 连续倍点使用 $(mathrm{FFT}(2X),Y+X,2Z)$。中间步骤可用 `GWMUL_STARTNEXTFFT` 提前启动下一次前向 FFT。进入和退出时要转换表示。 |
+| **4** | 其余情况。 | 分别计算 $aX^2$、$Y^2$，再成对求和差 $G,H$。`mul_safe(2,1)` 允许延迟归一化时保留该优化，余量较少时先归一化后继续。可处理标准或 twisted Edwards，也可处理隐式 $Z=1$ 的字典点。 |
+
+`EXTRA_BITS` 是当前 GWNUM FFT 方案的舍入余量。表中的数值由安全宏及其常量展开得到。算法 7 的 `squareadd_safe` 在 `FFT1_is_simple` 为真时要求约 `0.5271`，在其他形状下约为 `0.8150`。原生循环梅森 FFT 满足 `FFT1_is_simple`。`squareadd_safe` 是实际准入条件，源码注释中关于算法 7 余量的描述可结合这个宏理解。 [GWNUM 安全宏](https://github.com/gwoltman/prime95/blob/17537963b3cbdc5722ee6ae775c929a6238474df/gwnum/gwnum.h#L648-L672) · [余量常量](https://github.com/gwoltman/prime95/blob/17537963b3cbdc5722ee6ae775c929a6238474df/gwnum/gwnum.h#L758-L772)
+
+#### 公式和替代坐标
+
+用 Prime95 的符号，`A=aX²`、`B=Y²`、`C=2Z²`、`E=2XY`，然后取 `G=A+B`、`H=B−A`、`F=C−G`。输出为 $(EF,GH,FG,EH)$。这里的 $F$ 与 $H$ 同时取了上节 HWCD 公式的相反数，因此四个坐标只差一个共同尺度。对 $a=1$ 的算法 4，按独立模运算计数，使用 $E=2XY$ 的完整倍点为 `5M+3S`，用 $(X+Y)^2-X^2-Y^2$ 得到 $E$ 的版本为 `4M+4S`。比较 FFT 实现时，还要计入复合运算、归一化、已变换输入和读写。Prime95 的 5 和 5a 也包含 $a\ne1$ 的分支。 [Atnashev–Woltman §4.1](https://opencryptology.org/2021/1061/versions/20240114T061328Z.pdf#page=7) · [Prime95 倍点实现](https://github.com/gwoltman/prime95/blob/17537963b3cbdc5722ee6ae775c929a6238474df/ecm.cpp#L2224-L2417)
+
+算法 7 进入时利用算法 4 的中间量生成替代坐标。连续倍点时由 $Y+X$ 与 $2X$ 直接得到 $2H=2(Y+X)((Y+X)-2X)$，再求 $2G=2H+(2X)^2$、$2E=2(Y+X)^2-2G$ 和 $2F=(2Z)^2-2G$。留在替代格式时输出 $(\mathrm{FFT}(8X_3),4(Y_3+X_3),8Z_3)$，相当于把下一点的投影坐标统一乘以 4 后再编码。退出时输出按统一尺度缩放的标准坐标，并在加点前提供 $T$。 [算法 7 的进入、递推与退出](https://github.com/gwoltman/prime95/blob/17537963b3cbdc5722ee6ae775c929a6238474df/ecm.cpp#L2295-L2384)
+
+NAF 的零列通常只需 $X,Y,Z$，可以省掉 $T$ 的输出乘积。非零列先取得带 $T$ 的倍点结果，再调用同一个 `ed_add` 做字典加减。每个指数块结束时回到标准坐标。源码以 7 的 18 读、12 写和 4 的 15 读、13 写来解释两种数据流，并把 7 的主要收益归于提前启动下一次前向 FFT。整条 Stage 1 的收益还取决于零列连续长度、进入和退出成本、FFT 工作集及建表开销。 [源码读写计数](https://github.com/gwoltman/prime95/blob/17537963b3cbdc5722ee6ae775c929a6238474df/ecm.cpp#L2295-L2297) · [NAF 调用点](https://github.com/gwoltman/prime95/blob/17537963b3cbdc5722ee6ae775c929a6238474df/ecm.cpp#L9705-L9734) · [论文的独立倍点测试 §5.2](https://opencryptology.org/2021/1061/versions/20240114T061328Z.pdf#page=14)
+
+#### 旧算法 6
+
+算法 6 曾由 `EdDblAlgo6` 控制。它先计算 $A=aX^2$，融合求 $G=Y^2+A$，然后延迟归一化地求 $2A=A+A$，供输出阶段使用 $H=G-2A$。旧实现用 `mul_safe(2,0)` 准入。提交 `7da3764` 删除了这条分支并引入 5a 和 7。31.06b01 以及 `1753796` 的 `undoc.txt` 仍列出 `EdDblAlgo6`，也仍把 `EdDblAlgo5` 的默认值写为 `0`。上述分派和默认值以相应版本的 `ed_dbl` 为准。 [算法 6 的原始实现](https://github.com/gwoltman/prime95/commit/092e9421beec3dcb9326403dbb076e2cfa1d09ba) · [移除算法 6 的提交](https://github.com/gwoltman/prime95/commit/7da37641560033ec1df4ae8c75ab017838dfac44) · [随附配置说明](https://github.com/gwoltman/prime95/blob/17537963b3cbdc5722ee6ae775c929a6238474df/prime95/undoc.txt#L384-L393)
+
+论文另有一套编号。论文的 Algorithm 6 是 `ed_add` 所用的加减点公式，其 Algorithm 7 是只用 $(Y:Z)$ 的倍点。查询 Prime95 配置时应按 `ed_dbl` 内的编号解释。 [论文 §4.2–4.3](https://opencryptology.org/2021/1061/versions/20240114T061328Z.pdf#page=10)
 
 ### 2.2 用 2-同源计算原 AM 曲线的末点
 
