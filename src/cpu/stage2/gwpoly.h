@@ -37,6 +37,18 @@ using ecm_gw_eds_run_progress_fn = int (*)(const ecm_gw_stage2_request_v6*, uint
                                           ecm_gw_eds_stats*, ecm_gw_stage2_progress_fn, void*, char*, uint32_t);
 
 namespace ecm_gwpoly {
+// Once the source is pretransformed, its coefficient array can become
+// the inverse ring if even the last block uses the same transform.
+inline bool reuse_source_rows(uint64_t phi,uint64_t shifts,uint64_t length,unsigned lanes) {
+    if(!lanes || length<49152 || length<=phi || phi<2)return false;
+    const auto block=length-phi+1,tail=shifts%block;
+    // Avoid replacing a cheap short tail with another long transform.
+    // Keep the padded portion below 1/8 of a block, or amortize at
+    // most one extra block over twelve complete ones.
+    const auto full=shifts/block;
+    return full>=2 && (!tail || tail*8>=block*7 || full>=12);
+}
+
 inline constexpr uint64_t max_b2=1000000000000000ull;
 inline constexpr uint64_t eds_default_memory_mib=4096;
 inline constexpr unsigned eds_max_lanes=512;

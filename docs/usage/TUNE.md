@@ -628,8 +628,20 @@ $job = "cpu_polymult,bits=17807,known=42681080757353:16604805228353603082215113,
 **如何选用。** CPU、实际逻辑核及 P/E 和 SMT 分布、DLL 构建、模数类型和位宽、系数 FFT 布局、ISA、操作和尺寸均须匹配。正常执行只读矩阵。缺表、旧 DLL 或不相容时保留默认路径。手动 B2、D 和预算仍有效。
 
 - `toggle_writes` 比较直接写和经缓冲区写回。`shared_fft` 只在至少两线程、单边次数至少 8192、原本按行分工的大树节点比较协作双遍 FFT。替代项须快过默认至少 5%，且自身最慢一次不超过最快一次的 1.25 倍。复用项比较两次满块的摊销成本。
-- EDS 只在预算已允许缓存时比较两种做法。若全程按原始卷积最慢值计算仍比一次准备加各满块最快复用值便宜 5% 以上，就放弃缓存。尾块不计复用。乘积树只替换匹配的等长节点和普通整块归约，非等长、射影、预处理或延迟归一化走原路径。
+- EDS 只在预算已允许缓存时比较两种做法。若全程按原始卷积最慢值计算仍比一次准备加各满块最快复用值便宜 5% 以上，就放弃缓存。该门限只比较满块。执行时，[固定输入谱路径](EDWARDS_CPU_STAGE2.md)也可复用尾块。乘积树只替换匹配的等长节点和普通整块归约，非等长、射影、预处理或延迟归一化走原路径。
 - `cpu-auto-b2` 的 `polymult_hits` 是胜出计划在组件模型里的报价命中数。`probe_overrides` 是短测切换次数。`kernel_overrides` 统计执行期间的切换次数，排除短测。报价命中可以保留默认内核。详见 [Auto B2](../architecture/AUTO_B2.md) 和[性能实测](../performance/STAGE2.md#大型-polymult-调优)。
+
+### EDS-GW 连续工作负载
+
+要比较缓存和卷积长度，使用 `[cpu_stage2]` 的整曲线调优。`cpu_polymult` 只测卷积组件，自动预检仍按每个端点的默认计划生成。整曲线调优在预算内可另选较短的缓存候选，比较包含递推、核生成和归约的实际运行时间。详见[候选和内存条件](EDWARDS_CPU_STAGE2.md)。
+
+用[配对脚本](../../tools/bench/bench_cpu_eds_pairs.py)复测同一个保存点。`--base-plan` 和 `--candidate-plan` 各接受一个 `D:L`，可以只固定一边。指定计划时不支持 `--forecast`。脚本核对实际 D 和 L，按 A/B、B/A 交替顺序采样。
+
+```powershell
+python tools/bench/bench_cpu_eds_pairs.py --base .\ecm.exe --candidate .\ecm.exe --case .\point.save 1000000000000 4 4060 --base-plan 510510:262144 --candidate-plan 510510:196608 --pairs 2 --output data/experiments/eds_fixed_pair
+```
+
+梅森余因子任务还需传 `--exponent` 和每个 `--known-factor`。如需固定核心，用 `--affinity`。`steady_ns_per_term` 只计连续满块，每项耗时不能代替整曲线秒数。只有首块或短尾时不会生成该字段。
 
 ## GWNUM 系数 FFT 调优
 

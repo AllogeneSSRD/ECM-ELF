@@ -18,7 +18,7 @@ def digest(path):
 
 
 def measure(exe, save, b2, threads, memory, affinity, folder, forecast, exponent, factors,
-            backend="eds-gw", profile=None):
+            backend="eds-gw", profile=None, plan=None):
     folder.mkdir()
     config = folder / "ecm.toml"
     if profile is not None:
@@ -57,6 +57,8 @@ tune_runtime_enabled=false
             cmd += ["--exponent", str(exponent)]
             for factor in factors:
                 cmd += ["--known-factor", factor]
+    if plan:
+        cmd += ["--d", str(plan[0]), "--eds-length", str(plan[1])]
     config.write_text(text, encoding="utf-8")
     log = folder / "run.log"
     peak = 0
@@ -83,6 +85,8 @@ tune_runtime_enabled=false
     if row["b2"] != b2 or engine["backend"] != backend or (
             backend == "eds-gw" and engine["planned-bytes"] > memory * 2**20):
         raise ValueError(f"unexpected execution plan in {folder}")
+    if plan and (row["d"], engine["polymult-length"]) != plan:
+        raise ValueError(f"requested and actual plan differ in {folder}")
     if exponent and row.get("exponent") != exponent:
         raise ValueError(f"wrong carrier in {folder}")
     result = dict(folder=folder.name, status=row["status"], factors=sorted(row.get("factors", [])),
@@ -91,6 +95,12 @@ tune_runtime_enabled=false
     log_text = log.read_text(errors="replace")
     phases = re.search(r"final shift took (\d+)ms .*? (\d+)ms, polymult (\d+)ms", log_text)
     if phases:
+        blocks = re.search(r"EDS GWNUM blocks: first_ms=(\d+) steady_count=(\d+) steady_ms=(\d+) tail_ms=(\d+)", log_text)
+        if blocks:
+            result.update(zip(("first_ms", "steady_count", "steady_ms", "tail_ms"), map(int, blocks.groups())))
+            if result["steady_count"]:
+                terms = result["steady_count"] * (engine["polymult-length"] - engine["phi-D"] + 1)
+                result["steady_ns_per_term"] = 1e6 * result["steady_ms"] / terms
         stream = re.search(r"(\d+) streamed final inversion batches", log_text)
         result["streamed_batches"] = int(stream[1]) if stream else 0
         result.update(zip(("shift_ms", "sequence_product_ms", "polymult_ms"), map(int, phases.groups())))
@@ -131,7 +141,14 @@ def main():
     p.add_argument("--candidate-tune", type=Path, help="Optional isolated candidate tune file")
     p.add_argument("--exponent", type=int, help="Mersenne carrier exponent shared by all cases")
     p.add_argument("--known-factor", action="append", default=[], help="Known factor of the carrier (repeatable)")
+    p.add_argument("--base-plan", help="Pin D:L on the baseline, direct EDS-GW runs only")
+    p.add_argument("--candidate-plan", help="Pin D:L on the candidate, direct EDS-GW runs only")
     args = p.parse_args()
+    plans = []
+    for spec in (args.base_plan, args.candidate_plan):
+        if spec is not None and (args.forecast or args.backend != "eds-gw" or not re.fullmatch("[1-9][0-9]*:[1-9][0-9]*", spec)):
+            p.error("fixed plans require D:L, --backend eds-gw and no --forecast")
+        plans.append(tuple(map(int, spec.split(":"))) if spec else None)
     if args.known_factor and not args.exponent:
         p.error("--known-factor requires --exponent")
     if args.exponent is not None and args.exponent < 2:
@@ -147,7 +164,7 @@ def main():
     out.mkdir(parents=True)
     meta = dict(builds=[(str(f), digest(f), digest(f.with_name("gwnum.dll"))) for f in builds],
                 cases=[(str(s), digest(s), b, t, m) for s, b, t, m in cases],
-                affinity=args.affinity, pairs=args.pairs, forecast=args.forecast, backend=args.backend,
+                affinity=args.affinity, plans=plans, pairs=args.pairs, forecast=args.forecast, backend=args.backend,
                 profiles=[(str(f), digest(f)) if f else None for f in profiles],
                 exponent=args.exponent, known_factors=args.known_factor)
     (out / "inputs.json").write_text(json.dumps(meta, indent=2))
@@ -158,7 +175,7 @@ def main():
                 pair = {}
                 for v in ((0, 1) if (i+j) % 2 == 0 else (1, 0)):
                     row = measure(builds[v], *case, args.affinity, out / f"case{j}_pair{i}_v{v}",
-                                  args.forecast, args.exponent, args.known_factor, args.backend, profiles[v])
+                                  args.forecast, args.exponent, args.known_factor, args.backend, profiles[v], plans[v])
                     pair[v] = row
                     print(json.dumps(dict(pair=i, case=j, build=v, **row)), file=samples, flush=True)
                 if any(pair[0][k] != pair[1][k] for k in ("status", "factors", "sigma", "b1", "b2")):

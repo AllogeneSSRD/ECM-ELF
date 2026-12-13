@@ -279,7 +279,8 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
     // The final partial kernel uses the shortest supported circular
     // transform. Estimate from its minimum length before radix rounding.
     double tail_price=0;
-    if(tail){
+    if(tail && cache && reuse_source_rows(phi,shifts,length,lanes))tail_price=full_price;
+    else if(tail){
         const auto tail_length=phi+tail-1;
         const auto small=poly(costs,tail_length,&ecm_gw_cost_sample::circular_tail,true);
         const auto tail_raw=middle(tail_length,false);

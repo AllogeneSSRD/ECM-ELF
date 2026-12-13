@@ -132,7 +132,7 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t b1,u
     auto modulus=encode(n,words);
     const unsigned limit=o.tune_candidate_limit?o.tune_candidate_limit:3;
     if(limit>max_tune_candidates)throw std::invalid_argument("Invalid GWNUM EDS candidate limit");
-    const ecm_gw_stage2_request_v6 request{{{words,o.threads,0,b1,b2,o.d,o.exponent,o.memory_mib,
+    const ecm_gw_stage2_request_v6 request{{{words,o.threads,unsigned(o.check),b1,b2,o.d,o.exponent,o.memory_mib,
         modulus.data(),nullptr,nullptr,o.stop},automatic_tree,limit,0},o.fft_layouts.data(),
         static_cast<uint32_t>(o.fft_layouts.size())};
     std::vector<ecm_gw_eds_tune_plan> plans(limit);

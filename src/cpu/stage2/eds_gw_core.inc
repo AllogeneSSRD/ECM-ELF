@@ -112,9 +112,12 @@ static void gcd_cofactor(mpmod_t m, mpz_ptr out, eds_ref a, mpz_srcptr live) {
 // The circular wrap at length L can affect only the n-1 discarded low coefficients.
 static bool gw_middle(mpmod_t m, gwarray out, gwarray source, gwarray* prepared,
                       size_t* prepared_length, size_t n, gwarray kernel,
-                      size_t count, size_t length, bool cache) {
+                      size_t count, size_t length, bool cache, bool fixed_spectrum=false) {
     auto& c=*m->context;
-    const auto kernel_size=n+count-1;
+    if(fixed_spectrum && (!cache || !*prepared || *prepared_length!=length ||
+                          n+count-1>length || (c.o.check && !source)))
+        throw std::logic_error("Invalid EDS fixed spectrum");
+    const auto kernel_size=fixed_spectrum?length:n+count-1;
     const bool circular=n+kernel_size-1>length;
     const int wrap=circular?POLYMULT_CIRCULAR:0;
     const bool full=cache && circular && kernel_size==length && length>=256;
@@ -460,6 +463,32 @@ struct EdsWorkspace {
         return true;
     }
 
+    // Offer one cached challenger at the same D and lane count. The
+    // transform estimate orders trials only. The existing whole-curve
+    // selector compares elapsed time including recurrence and reduction.
+    uint64_t cached_challenger() const {
+        using namespace gw_eds_core;
+        if(plan.cache || !plan.lanes || plan.l<49152 || context->o.check)return 0;
+        const auto terms=plan.m1+1-std::max(plan.m0,plan.kn);
+        const auto phi=uint64_t(plan.phi);
+        if(terms<2*int64_t(plan.l-phi+1))return 0;
+        const auto shifts=uint64_t(terms);
+        const auto work=[&](uint64_t length,bool cached){
+            const auto block=length-phi+1,blocks=(shifts+block-1)/block;
+            return (cached?2.*blocks+1.:3.*blocks)*length*std::log2(double(length));
+        };
+        double best=work(plan.l,false);
+        uint64_t winner=0;
+        for(auto length=middle_length(2*phi);length<plan.l;length=middle_length(length+1)){
+            if(!reuse_source_rows(phi,shifts,length,unsigned(plan.lanes)))continue;
+            const double rows=640.+length+phi+1.+final_progression::workspace_rows*plan.lanes;
+            if(fixed+rows*mod.residue_bytes+length*mod.spectrum_bytes>budget)continue;
+            const auto score=work(length,true);
+            if(score<best){best=score;winner=length;}
+        }
+        return winner;
+    }
+
     ecm_gw_eds_tune_plan describe(uint64_t bits) const {
         const auto& fft = context->gw;
         const auto ceiling = std::max(bits, fft_exponent_ceiling(fft, fft.polymult_safety_margin));
@@ -480,10 +509,11 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
     if(stopped())return {};
     Integer factor;
     std::vector<std::pair<double,int64_t>> wheels;
-    uint64_t baseline_d, baseline_length;
+    uint64_t baseline_d, baseline_length, challenger=0;
     int baseline_lanes;
     {
         EdsWorkspace baseline(n,factor.v,lower,upper,o,limit>1 && !o.d?&wheels:nullptr);
+        if(limit>1 && !o.eds_length)challenger=baseline.cached_challenger();
         baseline_d=baseline.plan.D;
         baseline_length=baseline.plan.l;
         baseline_lanes=static_cast<int>(baseline.plan.lanes);
@@ -491,7 +521,7 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
     std::sort(wheels.begin(),wheels.end());
     std::vector<ecm_gw_eds_tune_plan> result;
     const uint64_t bits=o.exponent?o.exponent:mpz_sizeinbase(n,2);
-    const auto try_plan=[&](const Options& trial) {
+    const auto try_plan=[&](const Options& trial,bool require_cache=false) {
         if(result.size()>=limit || stopped())return;
         try {
             auto exact=trial;
@@ -503,6 +533,7 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
             }
             // Recheck the exact length and recurrence before emitting a candidate.
             const auto candidate=EdsWorkspace(n,factor.v,lower,upper,exact).describe(bits);
+            if(require_cache && !candidate.cache)return;
             if(std::none_of(result.begin(),result.end(),[&](const auto& other) {
                 return other.base.d==candidate.base.d && other.length==candidate.length &&
                        other.lanes==candidate.lanes && other.cache==candidate.cache &&
@@ -522,6 +553,11 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
     if(!result.empty() && limit>1) {
         const auto length=result.front().length;
         const auto lanes=result.front().lanes;
+        if(challenger && !result.front().cache && length==baseline_length){
+            auto alternate=first;
+            alternate.eds_length=challenger;
+            try_plan(alternate,true);
+        }
         const auto lane_plan=[&](int width) {
             if(width==static_cast<int>(lanes) || (width==0 && o.eds_lanes==eds_lanes_enabled))return;
             auto alternate=o;

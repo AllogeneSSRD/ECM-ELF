@@ -639,6 +639,41 @@ def main():
             assert engine["polymult-length"] > 49152 and engine["checked-values"] > 0, engine
             assert engine["planned-bytes"] <= 1024 * 2**20, engine
             assert fingerprint.search(log)[1] == b"aaf2a0f586562b7a", log
+            fixed = run("fixed_spectrum", m4423, 10**11, "--d", 163590, "--memory-mib", 1024,
+                        "--eds-length", 73728, "--eds-interleave", 1, *flags)
+            engine = rows[-1][1][0]["stage2-engine"]
+            assert engine["polymult-length"] == 73728 and engine["checked-values"], engine
+            assert fingerprint.search(fixed)[1] == fingerprint.search(log)[1], fixed
+            assert b"steady_count=14 " in fixed and b"tail_ms=" in fixed, fixed
+            if engine["eds-cache"]:
+                assert b"fixed spectrum: rows_reused=0 " in fixed, fixed
+            run("bad_length", m4423, 10**11, "--d", 163590, "--eds-length", 102401,
+                *flags, expected=1)
+            run("length_without_wheel", m4423, 10**11, "--eds-length", 102400, *flags, expected=1)
+            run("length_with_rounding", m4423, 10**11, "--d", 163590, "--eds-length", 102400,
+                "--b2-round-chain", 1, *flags, expected=1)
+            if engine["fft-description"] == "AVX-512 FFT length 256":
+                # At this cap the model selects a larger raw transform.
+                # Its second whole-curve trial must compare a shorter
+                # spectrum with the same lanes and actual endpoint.
+                pair = root / "joint.save"
+                pair.write_bytes(m4423.read_bytes() * 2)
+                profile = root / "joint.toml"
+                joint = run("joint", pair, 10**11, "--d", 163590, "--memory-mib", 440,
+                            "--threads", 4, "--exponent", 4423, "--tune-profile", profile,
+                            "--tune-min-repeats", 1, "--cpu-tune-candidates", 2, "--tune-runtime", 1)
+                raw, cached = (row["stage2-engine"] for row in rows[-1][1])
+                assert not raw["eds-cache"] and cached["eds-cache"], joint
+                assert raw["eds-lanes"] == cached["eds-lanes"] and cached["spectrum-reuses"], joint
+                assert raw["polymult-length"] > cached["polymult-length"], joint
+                assert max(raw["planned-bytes"], cached["planned-bytes"]) <= 440 * 2**20, joint
+                assert b"fixed spectrum: rows_reused=34560 " in joint, joint
+                assert len(tomllib.loads(profile.read_text(encoding="utf-8-sig"))["cpu_stage2"]["matrix"]) == 3
+                before = profile.read_bytes()
+                pinned = run("joint_pinned", m4423, 10**11, "--d", 163590, "--memory-mib", 440,
+                             "--threads", 4, "--exponent", 4423, "--tune-profile", profile,
+                             "--eds-length", cached["polymult-length"], "--tune-runtime", 1)
+                assert b"fixed spectrum: rows_reused=34560 " in pinned and profile.read_bytes() == before
         override = root / "memory.toml"
         override.write_text("config_version = 4\n[stage2]\ncpu_memory_mib = 96\n", encoding="ascii")
         for cfg, extra, expected in ((config, [], 4096), (override, [], 96),

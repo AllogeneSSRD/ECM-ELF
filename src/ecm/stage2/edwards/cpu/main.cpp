@@ -87,6 +87,7 @@ struct Options {
     ecm_cpu_tune::SamplingPolicy tune_policy;
     unsigned tune_candidate_limit=5;
     int eds_lanes=ecm_gwpoly::eds_lanes_auto;
+    uint64_t fixed_eds_length=0;
     bool tune_dense_d=true;
     int f_tree_splits=ecm_gwpoly::automatic_tree;
     int log_level=-1;
@@ -209,7 +210,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         if(key=="--help" || key=="-h") {
             std::cout<<"CPU Edwards Stage2\n[--hardware cpu|auto] [--config FILE] [--worker N] [--worktodo FILE] [--once] [--stage2-stop-handle HANDLE]\n--save FILE --b2 [B2min-]B2 [--backend auto|ntt|plain|gwpoly|eds|eds-gw] [--memory-mib MIB]\n"
                 "[--threads 1] [--b2-round-chain 0|1] [--results INTERNAL.jsonl] [--submission results.json.txt] [--config FILE] [--worker N]\n"
-                "[--skip N] [--curves N] [--dry-run] [--d D (gwpoly, eds, eds-gw)] [--gw-check] [--selftest-gwpoly]\n"
+                "[--skip N] [--curves N] [--dry-run] [--d D (gwpoly, eds, eds-gw)] [--eds-length L (eds-gw with --save --d --b2)] [--gw-check] [--selftest-gwpoly]\n"
                 "[-tune cpu_polymult[,bits=17807][,threads=4][,b1=44000000,b2=100000000000-1000000000000,preview=1 | ,eds=102400x34560,tree=16384][,repeat=3][,memory_mib=4060]]\n"
                 "[-tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P|A-B]]\n"
                 "[-tune refresh [--tune-profile FILE] [--memory-mib MIB]]\n"
@@ -257,6 +258,11 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         }
         else if(key=="--d")o.d=decimal(value);
         else if(key=="--eds-interleave")o.eds_lanes=eds_interleave(value);
+        else if(key=="--eds-length"){
+            o.fixed_eds_length=decimal(value);
+            if(!o.fixed_eds_length || o.fixed_eds_length>(1u<<19))
+                throw std::runtime_error("Invalid --eds-length");
+        }
         else if(key=="--f-tree-splits"){
             if(value=="auto")o.f_tree_splits=ecm_gwpoly::automatic_tree;
             else if(value=="segmented")o.f_tree_splits=ecm_gwpoly::segmented_tree;
@@ -295,6 +301,12 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         else if(key=="--user")o.user=value;else if(key=="--computer")o.computer=value;else if(key=="--aid")o.aid=value;
         else if((key=="--stop-handle" || key=="--stage2-stop-handle"))o.stop_handle=decimal(value);
         else throw std::runtime_error("unknown option: "+key);
+    }
+    if(o.fixed_eds_length){
+        if(o.backend!="eds-gw" || !o.d || o.save.empty() || !o.b2 || !o.tune_command.empty() ||
+           o.dry || o.gw_selftest || (o.round_b2 && explicit_rounding))
+            throw std::runtime_error("--eds-length requires --backend eds-gw, --save, --b2, --d and no rounding");
+        o.round_b2=false;
     }
     if(!o.tune_command.empty()){
         if(!o.save.empty() || !o.worktodo.empty() || o.b2 || o.gw_check || o.gw_selftest || o.dry)
@@ -559,6 +571,7 @@ ecm_gwpoly::Options arithmetic_options(const Options& o,int (*cancel)()) {
     gw.fft_layouts=o.fft_layouts;gw.f_tree_splits=o.f_tree_splits;
     gw.tune_candidate_limit=o.tune_candidate_limit;gw.dense_d=o.tune_dense_d;
     gw.eds_lanes=o.eds_lanes;
+    gw.eds_length=o.fixed_eds_length;
     return gw;
 }
 
@@ -885,7 +898,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
             }else if(selected.backend=="eds-gw") {
                 auto gw=arithmetic_options(o,cancel);
                 const bool eds_round=o.round_b2 && (prepared || o.backend=="eds-gw");
-                const bool use_profile=profile_available(o);
+                const bool use_profile=!o.fixed_eds_length && profile_available(o);
                 std::optional<TuneObservation> observation=auto_choice;
                 const bool tune_prepared=prepared && !prepared->fixed_plan && use_profile;
                 if((!observation || tune_prepared) && ecm_gwpoly::eds_lane_plans_available() && (o.round_b2 || use_profile)) {
@@ -951,6 +964,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                                    " FFT="+std::to_string(plan.fft_length)+" lanes="+std::to_string(plan.eds_lanes)+
                                    (o.tune_runtime?" runtime":" read-only"),false);
                 }
+                if(o.fixed_eds_length)run_plan.eds_length=o.fixed_eds_length;
                 run_plan.b2=selected.b2;
                 run_plan.arithmetic_bits=gw.exponent?gw.exponent:bits;
                 ecm_gw_eds_stats stats{};
@@ -1252,13 +1266,15 @@ ForecastWork eds_forecast_work(const ecm_cpu_tune::Candidate& plan,uint64_t b1) 
     if(!giants)return {131.*phi,0};
     const auto block=length-phi+1,full=giants/block,tail=giants%block;
     const auto transform=[](uint64_t n){return .65*n*std::log2(double(n))/4.;};
-    // A cached source needs one preparation and two transforms per full
-    // convolution. The partial block uses its own, shorter uncached kernel.
-    const auto spectra=plan.eds_cache && full>=2?(2.*full+1.)/3.:double(full);
+    // A fixed spectrum prices the partial block as another prepared
+    // transform. Other tails use the shorter unprepared convolution.
+    const bool fixed_tail=tail && plan.eds_cache &&
+        ecm_gwpoly::reuse_source_rows(phi,giants,length,plan.eds_lanes);
+    const auto spectra=plan.eds_cache && full>=2?(2.*(full+fixed_tail)+1.)/3.:double(full);
     const auto waves=plan.eds_lanes?4.*plan.eds_lanes:64.;
     const auto sequence=13.*(giants+2.*phi)+16.*std::ceil((giants+2.*phi-1)/waves);
     return {131.*phi,sequence+(full+(tail!=0))*(3.*phi+2500.)+
-            spectra*transform(length)+(tail?transform(phi+tail-1):0.)};
+            spectra*transform(length)+(tail && !fixed_tail?transform(phi+tail-1):0.)};
 }
 
 using ecm_stage2::preplan::CpuAutoBounds;

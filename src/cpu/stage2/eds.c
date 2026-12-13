@@ -1225,8 +1225,16 @@ norm_vec (eds_t *E, mpres_t *v, size_t n)
 /* r = prod p[i] (r must not be one of the p[i]) */
 #endif
 
+#ifdef ECM_EDS_GW_CORE
+// GWNUM's contiguous rows and the indirect home tables support the same
+// indexing. Reduce the former directly instead of rebuilding a pointer list.
+template<class Rows>
+static void
+prod_p (eds_t *E, mpres_t r, Rows p, size_t n)
+#else
 static void
 prod_p (eds_t *E, mpres_t r, eds_ref *p, size_t n)
+#endif
 {
   size_t i;
   if (n == 0)
@@ -1285,12 +1293,16 @@ prod_p (eds_t *E, mpres_t r, eds_ref *p, size_t n)
 static void
 prod_vec (eds_t *E, mpres_t r, mpres_t *v, size_t n)
 {
+#ifdef ECM_EDS_GW_CORE
+  prod_p (E, r, v, n);
+#else
   eds_ref *p = (eds_ref *) malloc ((n ? n : 1) * sizeof (eds_ref));
   size_t i;
   for (i = 0; i < n; i++)
     p[i] = v[i];
   prod_p (E, r, p, n);
   free (p);
+#endif
 }
 
 /* in place: v[i] <- v[0] * ... * v[i] */
@@ -1526,6 +1538,8 @@ typedef struct
   spv_size_t length;
   int cache;
   bool reuse_home;
+  bool fixed_spectrum;
+  bool first_prepared;
 } middle_source;
 
 static void
@@ -1540,9 +1554,11 @@ static void
 middle_chunk (eds_t *E, mpres_t *out, middle_source *source, size_t n,
               mpres_t *kernel, size_t count, size_t length)
 {
-  E->source_reuses += gw_middle (E->mod, reinterpret_cast<gwarray> (out),
+  const bool reused = gw_middle (E->mod, reinterpret_cast<gwarray> (out),
       reinterpret_cast<gwarray> (source->coeff), &source->spectrum,
-      &source->length, n, reinterpret_cast<gwarray> (kernel), count, length, source->cache);
+      &source->length, n, reinterpret_cast<gwarray> (kernel), count, length, source->cache, source->fixed_spectrum);
+  E->source_reuses += reused && !source->first_prepared;
+  source->first_prepared = false;
   E->nconv++;
   E->convlen += length;
 }
@@ -2555,6 +2571,10 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
 #ifdef ECM_EDS_GW_CORE
   middle_source source = {};
   size_t shifts = (size_t) (me - ms);
+  long block_start = 0;
+  double full_ms = 0, first_ms = 0, tail_ms = 0;
+  size_t full_count = 0;
+  long prepare_ms = 0;
   final_progression stream{E->mod->final_lanes, shifts + 2 * n - 1};
   mpres_t *lag = NULL;
   long st;
@@ -2614,10 +2634,31 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       outputf (OUTPUT_VERBOSE, "EDS GWNUM: final progression with %u interleaved lanes\n",
                (unsigned int) stream.lanes);
       A = IA = NULL;
-      lag = vec_init (n, E);
+      if (E->mod->final_cache && reuse_source_rows (n, shifts, l, (unsigned) stream.lanes))
+        {
+          auto &ctx = *E->mod->context;
+          const auto started = cputime ();
+          polymult_set_num_threads (&ctx.pm, ctx.pm.max_num_threads);
+          source.spectrum = polymult_preprocess (&ctx.pm, reinterpret_cast<gwarray> (u), n, l, l,
+                                                 POLYMULT_CIRCULAR | POLYMULT_PRE_FFT);
+          if (!source.spectrum)
+            throw std::bad_alloc ();
+          source.length = l;
+          source.fixed_spectrum = source.first_prepared = true;
+          prepare_ms = elltime (started, cputime ());
+          *t_conv += prepare_ms;
+          // GMP edge checks still need the original coefficients.
+          if (!ctx.o.check)
+            {
+              lag = u;
+              u = NULL;
+            }
+        }
+      if (!lag)
+        lag = vec_init (n, E);
       ker = vec_init (Mmax + n - 1, E);
       size_t workspace = final_progression::workspace_rows * stream.lanes;
-      E->peak_res = MAX (E->peak_res, 3 * n + Mmax - 1 + workspace);
+      E->peak_res = MAX (E->peak_res, (u ? 3 : 2) * n + Mmax - 1 + workspace);
     }
   else
     {
@@ -2653,6 +2694,9 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       size_t kernel_start = 0;
       if (stop_requested (E))
         break;
+#ifdef ECM_EDS_GW_CORE
+      block_start = cputime ();
+#endif
       Mb = MIN (Mmax, (size_t) (me - s0));
       L = n + Mb - 1;
       jbase = s0 - H->k0 - (int64_t) n + 1;
@@ -2726,12 +2770,18 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       *t_seq += elltime (st, cputime ());
       st = cputime ();
 #ifdef ECM_EDS_GW_CORE
-      /* A partial last block cannot use the full preprocessed source.
-         Wrap affects only the discarded n-1 low coefficients even with
-         the shortest supported transform covering this kernel. */
+      // Only the last block is short. Preserve the original circular
+      // shape for the prepared operand, without rewriting any residue
+      // data. The suffix is read-only and its slots are never used again.
       if (L < l)
-        source.cache = 0;
-      middle_chunk (E, y, &source, n, ker, Mb, middle_length (L));
+        {
+          if (source.fixed_spectrum)
+            for (size_t j = L; j < l; ++j)
+              ker[j][0] = E->mod->zero;
+          else
+            source.cache = 0;
+        }
+      middle_chunk (E, y, &source, n, ker, Mb, source.fixed_spectrum ? l : middle_length (L));
 #else
       if (Kv == NULL)
         {
@@ -2761,10 +2811,28 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
         for (i = 0; i < Mb; i++)
           mpres_set (yout[s0 - ms + (int64_t) i], y[i], E->mod);
       *t_seq += elltime (st, cputime ());
+#ifdef ECM_EDS_GW_CORE
+      const auto elapsed = elltime (block_start, cputime ());
+      if (L < l)
+        tail_ms += elapsed;
+      else if (s0 == ms)
+        first_ms = elapsed + prepare_ms;
+      else
+        {
+          full_ms += elapsed;
+          ++full_count;
+        }
+#endif
       eds_progress (E, ECM_GW_BATCH, (uint64_t) (s0 - ms) / Mmax + 1,
                     ((uint64_t) (me - ms) + Mmax - 1) / Mmax);
     }
 #ifdef ECM_EDS_GW_CORE
+  if (r == EDS_OK)
+    outputf (OUTPUT_VERBOSE, "EDS GWNUM blocks: first_ms=%.0f steady_count=%zu steady_ms=%.0f tail_ms=%.0f\n",
+             first_ms, full_count, full_ms, tail_ms);
+  if (source.fixed_spectrum)
+    outputf (OUTPUT_VERBOSE, "EDS GWNUM fixed spectrum: rows_reused=%zu prepare_ms=%ld\n",
+             u ? size_t (0) : n, prepare_ms);
   if (stream.shared_batches)
     outputf (OUTPUT_VERBOSE, "EDS GWNUM: %zu shared final inversion batches in %.6fs\n",
              stream.shared_batches, stream.shared_inverse_seconds);
@@ -3008,6 +3076,7 @@ typedef struct
   double resbytes;     /* bytes per residue */
 #ifdef ECM_EDS_GW_CORE
   double spectrum_bytes; /* bytes per pretransformed coefficient */
+  bool share_source_rows;
   spv_size_t preferred_length;
   int preferred_lanes;
   std::vector<std::pair<double, int64_t>> *ranked_wheels;
@@ -3075,12 +3144,20 @@ can_tile_home (eds_model_t *mo, int64_t phi, int64_t K)
   return mo->bits >= 4096 && K >= 16 * phi && split_home_shift ((size_t) phi);
 }
 
+static double
+cached_final_bytes (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
+{
+  const bool share = mo->share_source_rows && reuse_source_rows (phi, K, l, (unsigned) final_lanes (mo, phi, K, l));
+  return final_gw_bytes (mo, phi, K, l) + (double) l * mo->spectrum_bytes -
+         (share ? (double) phi * mo->resbytes : 0.0);
+}
+
 static bool
 reuse_final_spectrum (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
 {
   if ((double) K < 2.0 * ((double) l - phi + 1.0))
     return false;
-  return final_gw_bytes (mo, phi, K, l) + (double) l * mo->spectrum_bytes <= mo->maxbytes;
+  return cached_final_bytes (mo, phi, K, l) <= mo->maxbytes;
 }
 #endif
 
@@ -3182,11 +3259,12 @@ eds_mem (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l, spv_size_t lb, i
   /* The last home level has one shift of at most phi+2 terms, with
      n=phi/2. An odd n needs three separate sequences. An even n
      shares the kernel with the shifted row (see home_gw_bytes). */
-  double spectrum = reuse_final_spectrum (mo, phi, K, l) ? (double) l * mo->spectrum_bytes : 0.0;
+  double final_bytes = reuse_final_spectrum (mo, phi, K, l) ? cached_final_bytes (mo, phi, K, l) :
+                       final_gw_bytes (mo, phi, K, l);
   // Rank plans by the minimum workspace they require. The chosen plan
   // can spend spare memory on an untiled shift without changing D or L.
   double build = home_gw_bytes (mo, phi, can_tile_home (mo, phi, K));
-  return MAX (final_gw_bytes (mo, phi, K, l) + spectrum, build);
+  return MAX (final_bytes, build);
 #else
   (void) K;
   double Mmax = (double) l - (double) phi + 1.0;
@@ -3502,6 +3580,9 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
   mo->bits = (double) mpz_sizeinbase (modulus->orig_modulus, 2);
 #ifdef ECM_EDS_GW_CORE
   mo->resbytes = modulus->residue_bytes;
+  // Rank cold plans conservatively. Fitting another cached length is
+  // not enough evidence that its extra blocks improve curve throughput.
+  mo->share_source_rows = false;
   mo->spectrum_bytes = modulus->spectrum_bytes > 0 ? modulus->spectrum_bytes : mo->resbytes;
   mo->preferred_length = modulus->preferred_length;
   mo->preferred_lanes = modulus->preferred_lanes;
@@ -3555,6 +3636,9 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
   pl->lb = build_max_len (D);
   int64_t K = MAX (0, m1 + 1 - MAX (m0, pl->kn));
 #ifdef ECM_EDS_GW_CORE
+  // Charge the exact live set after choosing a geometry. This also
+  // applies when confirming a compact challenger from whole-curve tune.
+  mo->share_source_rows = modulus->context && !modulus->context->o.check;
   pl->lanes = final_lanes (mo, pl->phi, K, l);
   pl->cache = reuse_final_spectrum (mo, pl->phi, K, l);
   const double untiled_home = home_gw_bytes (mo, pl->phi, false);
