@@ -1,4 +1,4 @@
-"""Compare EDS-GW builds on identical saved curves, with optional cold Auto B2 forecasts."""
+"""Compare CPU Stage2 builds or tune matrices on identical saved curves, optionally forecasting Auto B2."""
 
 import argparse
 import ctypes as ct
@@ -17,20 +17,23 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def measure(exe, save, b2, threads, memory, affinity, folder, forecast, exponent, factors):
+def measure(exe, save, b2, threads, memory, affinity, folder, forecast, exponent, factors,
+            backend="eds-gw", profile=None):
     folder.mkdir()
     config = folder / "ecm.toml"
+    if profile is not None:
+        shutil.copyfile(profile, folder / "local.toml")
     text = f"""config_version=4
 [shared]
 worktodo_file="worktodo.txt"
 finished_file="finished.txt"
 log_file=""
 cpu_affinity={json.dumps(affinity)}
-tune_file="empty.toml"
+tune_file="local.toml"
 [stage2]
 stage2_save_dir="."
 stage2_results_file="result.jsonl"
-cpu_backend="eds-gw"
+cpu_backend="{backend}"
 cpu_memory_mib={memory}
 b2_round_chain=false
 tune_runtime_enabled=false
@@ -77,7 +80,8 @@ tune_runtime_enabled=false
     engine = row["stage2-engine"]
     if row["status"] not in ("NF", "F") or engine["seconds"] <= 0 or row["errors"]["invariant"]:
         raise ValueError(f"unsuccessful curve in {folder}")
-    if row["b2"] != b2 or engine["backend"] != "eds-gw" or engine["planned-bytes"] > memory * 2**20:
+    if row["b2"] != b2 or engine["backend"] != backend or (
+            backend == "eds-gw" and engine["planned-bytes"] > memory * 2**20):
         raise ValueError(f"unexpected execution plan in {folder}")
     if exponent and row.get("exponent") != exponent:
         raise ValueError(f"wrong carrier in {folder}")
@@ -88,10 +92,19 @@ tune_runtime_enabled=false
     phases = re.search(r"final shift took (\d+)ms .*? (\d+)ms, polymult (\d+)ms", log_text)
     if phases:
         result.update(zip(("shift_ms", "sequence_product_ms", "polymult_ms"), map(int, phases.groups())))
+    if backend == "gwpoly":
+        result["poly_size"] = row["poly-size"]
+        phases = re.search(r"gwpoly-phases: .*? fold=([\d.]+)", log_text)
+        if phases:
+            result["fold_seconds"] = float(phases[1])
+    overrides = re.search(r"cpu-polymult: kernel_overrides=(\d+)", log_text)
+    result["kernel_overrides"] = int(overrides[1]) if overrides else 0
     if forecast:
         choice = next(line for line in log_text.splitlines() if "cpu-auto-b2:" in line)
         fields = dict(re.findall(r"([\w-]+)=(\S+)", choice))
-        if (int(fields["D"]), int(fields["L"])) != (row["d"], engine["polymult-length"]):
+        result["polymult_hits"] = int(fields.get("polymult_hits", 0))
+        key, size = ("L", engine["polymult-length"]) if backend == "eds-gw" else ("P", row["poly-size"])
+        if (int(fields["D"]), int(fields[key])) != (row["d"], size):
             raise ValueError(f"forecast and execution differ in {folder}")
         result["forecast"] = float(fields["stage2_seconds"])
         result["probe"] = float(fields["component_probe_seconds"])
@@ -110,6 +123,9 @@ def main():
     p.add_argument("--affinity", default="auto")
     p.add_argument("--pairs", type=int, default=5)
     p.add_argument("--forecast", action="store_true")
+    p.add_argument("--backend", choices=("eds-gw", "gwpoly"), default="eds-gw")
+    p.add_argument("--base-tune", type=Path, help="Optional isolated baseline tune file")
+    p.add_argument("--candidate-tune", type=Path, help="Optional isolated candidate tune file")
     p.add_argument("--exponent", type=int, help="Mersenne carrier exponent shared by all cases")
     p.add_argument("--known-factor", action="append", default=[], help="Known factor of the carrier (repeatable)")
     args = p.parse_args()
@@ -123,11 +139,13 @@ def main():
         p.error("at least one pair is required")
     out = args.output.resolve()
     builds = [path.resolve(strict=True) for path in (args.base, args.candidate)]
+    profiles = [path.resolve(strict=True) if path else None for path in (args.base_tune, args.candidate_tune)]
     cases = [(Path(path).resolve(strict=True), int(b), int(t), int(m)) for path, b, t, m in args.case]
     out.mkdir(parents=True)
     meta = dict(builds=[(str(f), digest(f), digest(f.with_name("gwnum.dll"))) for f in builds],
                 cases=[(str(s), digest(s), b, t, m) for s, b, t, m in cases],
-                affinity=args.affinity, pairs=args.pairs, forecast=args.forecast,
+                affinity=args.affinity, pairs=args.pairs, forecast=args.forecast, backend=args.backend,
+                profiles=[(str(f), digest(f)) if f else None for f in profiles],
                 exponent=args.exponent, known_factors=args.known_factor)
     (out / "inputs.json").write_text(json.dumps(meta, indent=2))
     results = [[] for case in cases]
@@ -137,7 +155,7 @@ def main():
                 pair = {}
                 for v in ((0, 1) if (i+j) % 2 == 0 else (1, 0)):
                     row = measure(builds[v], *case, args.affinity, out / f"case{j}_pair{i}_v{v}",
-                                  args.forecast, args.exponent, args.known_factor)
+                                  args.forecast, args.exponent, args.known_factor, args.backend, profiles[v])
                     pair[v] = row
                     print(json.dumps(dict(pair=i, case=j, build=v, **row)), file=samples, flush=True)
                 if any(pair[0][k] != pair[1][k] for k in ("status", "factors", "sigma", "b1", "b2")):
@@ -145,7 +163,8 @@ def main():
                 results[j].append(pair)
     for j, rows in enumerate(results):
         for v in (0, 1):
-            summary = {k: median(r[v][k] for r in rows) for k in ("seconds", "planned-bytes", "mulmods", "seed-mulmods")}
+            keys = ("planned-bytes", "mulmods", "seed-mulmods") if args.backend == "eds-gw" else ("poly_size",)
+            summary = {k: median(r[v][k] for r in rows) for k in ("seconds", "kernel_overrides", *keys)}
             if all(r[v]["peak_ws"] for r in rows):
                 summary["peak_ws"] = median(r[v]["peak_ws"] for r in rows)
             if args.forecast:

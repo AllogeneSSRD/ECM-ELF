@@ -4,6 +4,7 @@
 |---|---|---|
 | [CPU GWNUM 点乘](#cpu-stage1-主循环) | `[cpu_stage1]` | NAF 列/秒或 ladder 位/秒 |
 | [GWNUM 系数 FFT](#gwnum-系数-fft-调优) | `[cpu_gwnum_fft]` | 正逆变换次数/秒 |
+| [CPU Stage2 大型卷积](#cpu-stage2-大型卷积) | `[cpu_polymult]` | 秒/次，预处理单列 |
 | GPU Stage1 | `[ntt]`、`[ntt.opencl]` | 设备点乘迭代/秒 |
 | [CUDA Stage2](STAGE2.md) | `[ntt]`、`[width.*]`、`[stage2_parallel]` | 域卷积/秒、阶段耗时或并行观测 |
 
@@ -580,6 +581,34 @@ RTX 4070 Ti 的两列实测峰值按 tune 记录的卷积类型（`stage1_linear
 线性卷积从 31 到 16 选择最大可用 digit 位宽 `b`，令 `c = ceil(p/b)`，要求 `c·(2^b−1)² < q`，再取覆盖 `2c+1` 的最小二次幂。加权卷积依次检查二次幂与表中的七个混合长度，要求 `N ≤ p`、`b = ceil(p/N) ≤ 31`。保守界为 `2N·(2^b−1)² < q`，原生 Edwards 还能使用规范乘积的 `U(p,N) < q`。这里 `q = 2^64−2^32+1`。长短 digit 的周期随 `gcd(p,N)` 变化，因此个别超出连续上限的指数仍可单独通过系数界。涉及 2XY 频域组合时另查 `4U < q`。[整数系数判定](../../src/cuda/ntt/shape.cpp#L2) · [2XY 融合条件](../architecture/NTT.md#edwards-2xy-第一层频域融合)
 
 `ntt_convolution="auto"` 通常还会比较线性、加权二次幂及能缩短变换的加权混合候选。原生 NAF 的最短档若依赖收紧界，仍与其余合法计划按 NAF 列吞吐比较。混合长度均可采用 radix-5 分解，PFA 是同一长度的互素分解实现；可比较传统 twiddle 与 PFA 的置换成本。显式长度、digit 位宽或 tile 会改变准入条件。[生产候选](../../src/cuda/stage1/ntt/tune.cpp) · [radix-5 实现](../../kernels/cuda/stage1_ntt_radix5.cuh)
+
+## CPU Stage2 大型卷积
+
+先按实际任务跑一次，记下 CPU 池、线程数、位宽和计划。EDS-GW 取结果里的 `polymult-length` 和 `phi-D`。乘积树取 `poly-size`，可加上树内常见的二次幂次数。只需调自己的工作集。
+
+```powershell
+.\ecm.exe -tune "cpu_polymult,bits=17807,threads=4,eds=102400x34560,tree=8192:16384:31680,repeat=5,memory_mib=4060"
+.\ecm.exe stage2 --target cpu -tune "cpu_polymult,bits=17807,threads=4,eds=262144x92160,cache=0" --tune-profile .\tune.toml
+```
+
+| 参数 | 含义和默认值 |
+|---|---|
+| `bits`、`modulus` | 默认 `17807`、`mersenne`。梅森余因子填完整承载指数。`general` 用指定位宽的确定性奇数，实际任务须匹配系数 FFT 布局。 |
+| `threads` | 默认 4。按实际绑核测，线程不足时跳过该档。`bits` 和 `threads` 均支持冒号列表。 |
+| `eds` | `Lxφ`，多个形状用冒号分隔。L 须为库支持的循环长度。`cache=0` 只测原始卷积，默认还测准备和复用。 |
+| `tree` | 单个操作数的次数，用冒号分隔。测两个同阶首一多项式的乘法、低截断乘法、一次完整非射影归约。 |
+| `repeat` | 默认 3，允许 3 到 31 的奇数。预热后交替正反顺序，保存中位数、最小和最大时间。 |
+| `memory_mib` | 默认 4060。按单个探测工作区估算，含操作数、辅助线程、频谱和临时空间。超预算时停止，已完成的组仍保留。 |
+
+不指定 `eds` 和 `tree` 时测 `102400x34560` 和 `16384`。只给一项就只测该后端。Windows x64 需要配套的 Stage2 版 `gwnum.dll`。顶层命令用 `shared.tune_file` 或 `--tune-file`，Stage2 入口用 Stage2 调优路径或 `--tune-profile`。
+
+**计时边界。** 直接调用生产运算。EDS 原地覆盖核前缀，准备一次频谱的时间单列。乘积树复用计划。生成输入、分配操作数、恢复被覆盖的系数和 GMP 校验都在计时外。每次检查首、中、末三个系数和 GWNUM 错误标志，舍入误差上限 0.40。按操作原子替换同键的一组结果，保留其他表。
+
+**如何选用。** CPU、实际逻辑核及 P/E 和 SMT 分布、DLL 构建、模数类型和位宽、系数 FFT 布局、ISA、操作和尺寸均须匹配。正常执行只读矩阵。缺表、旧 DLL 或不相容时保留默认路径。手动 B2、D 和预算仍有效。
+
+- `toggle_writes` 比较直接写和经缓冲区写回。`shared_fft` 只在至少两线程、单边次数至少 8192、原本按行分工的大树节点比较协作双遍 FFT。替代项须快过默认至少 5%，且自身最慢一次不超过最快一次的 1.25 倍。复用项比较两次满块的摊销成本。
+- EDS 只在预算已允许缓存时比较两种做法。若全程按原始卷积最慢值计算仍比一次准备加各满块最快复用值便宜 5% 以上，就放弃缓存。尾块不计复用。乘积树只替换匹配的等长节点和普通整块归约，非等长、射影、预处理或延迟归一化走原路径。
+- `cpu-auto-b2` 的 `polymult_hits` 是胜出计划在组件模型里的报价命中数。`kernel_overrides` 统计实际切换内核的次数。报价命中可以保留默认内核。详见 [Auto B2](../architecture/AUTO_B2.md) 和[性能实测](../performance/STAGE2.md#大型-polymult-调优)。
 
 ## GWNUM 系数 FFT 调优
 

@@ -21,6 +21,7 @@ struct Plugin {
     const ecm_gw_stage2_api_v5* api_v5{};
     const ecm_gw_stage2_api_v6* api_v6{};
     const ecm_gw_fft_api* fft{};
+    ecm_pm::Exchange exchange{};
     ecm_gw_stage2_measure_fn measure{};
     ecm_gw_eds_run_fn eds{};
     ecm_gw_eds_search_fn eds_search{};
@@ -43,6 +44,7 @@ struct Plugin {
         eds_run_progress=reinterpret_cast<ecm_gw_eds_run_progress_fn>(GetProcAddress(module,"ecm_gw_eds_run_progress_v3"));
         eds_search_lanes=reinterpret_cast<ecm_gw_eds_search_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_search_lanes_v3"));
         eds_run_lanes=reinterpret_cast<ecm_gw_eds_run_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_run_lanes_v4"));
+        exchange=reinterpret_cast<ecm_pm::Exchange>(GetProcAddress(module,"ecm_gw_polymult_exchange_v1"));
         measure=reinterpret_cast<ecm_gw_stage2_measure_fn>(GetProcAddress(module,"ecm_gw_stage2_measure_v1"));
         auto get = reinterpret_cast<ecm_gw_stage2_get_api_fn>(GetProcAddress(module, "ecm_gw_stage2_get_api"));
         auto table = get ? get(1) : nullptr;
@@ -184,6 +186,7 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr
     if (rc>ECM_EDS_STOPPED) throw std::runtime_error("Invalid GWNUM EDS result");
     return static_cast<ecm_eds_result>(rc);
 }
+ecm_pm::Exchange polymult_exchange(){return plugin().exchange;}
 unsigned stage2_abi() { return plugin().api_v6 ? 6 : plugin().api_v5 ? 5 : plugin().api_v4 ? 4 : plugin().api_v3 ? 3 : plugin().api_v2 ? 2 : plugin().api ? 1 : 0; }
 const ecm_gw_fft_api* fft_api() { return plugin().fft; }
 const char* version() { return api().version; }

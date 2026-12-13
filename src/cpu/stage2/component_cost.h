@@ -3,6 +3,7 @@
 #include "gwpoly.h"
 #include "giant_range.h"
 #include <cmath>
+#include <string_view>
 
 namespace ecm_gwpoly {
 namespace component_cost {
@@ -30,8 +31,32 @@ inline double poly(const ecm_gw_stage2_costs& costs,uint64_t size,
     return previous->*member*(size/width)*std::log2(double(size)+1)/std::log2(width+1);
 }
 
+// Large bench samples are absolute prices, in seconds. Only price the
+// measured operation at its exact shape. Keep the small-probe curve intact
+// on either side, especially across a GWNUM pass or threading transition.
+struct Matrix {
+    const std::vector<ecm_pm::Sample>* rows=nullptr;
+    uint64_t bits=0,fft=0;
+    bool native=false;
+    std::string_view layout,isa;
+    unsigned* hits=nullptr;
+
+    const ecm_pm::Sample* find(ecm_pm::Kind kind,uint64_t size,uint64_t source)const {
+        if(!rows || size<1024)return nullptr;
+        for(const auto& row:*rows){
+            const auto& s=row.shape;
+            if(s.kind==kind && s.size==size && s.source==source && bool(s.mersenne)==native &&
+               s.bits==bits && row.fft_length==fft && s.layout==layout && s.isa==isa){
+                if(hits)++*hits;
+                return &row;
+            }
+        }
+        return nullptr;
+    }
+};
+
 inline double tree(const ecm_gw_stage2_costs& costs,uint64_t size,uint64_t fft,unsigned threads,
-                   bool projective=false,bool descent=false) {
+                   bool projective=false,bool descent=false,const Matrix& matrix={}) {
     double estimate=0;
     const auto parallel=std::clamp(costs.serial_mul/costs.stream_mul,1.,double(threads));
     for(uint64_t width=1;width<size;width*=2){
@@ -46,30 +71,39 @@ inline double tree(const ecm_gw_stage2_costs& costs,uint64_t size,uint64_t fft,u
             estimate+=jobs*(descent?2.:projective?3.:1.5)*costs.serial_mul/lanes;
         }else{
             const auto kind=descent?&ecm_gw_cost_sample::truncated:&ecm_gw_cost_sample::tree;
-            const double shape=poly(costs,width,kind);
+            const auto sample=matrix.find(descent?ecm_pm::low:ecm_pm::monic,width,width);
+            // Unbalanced merges and paired descent products cannot replay
+            // a balanced monic (or single low-product) kernel.
+            const double base=sample?sample->baseline:poly(costs,width,kind);
+            const double shape=sample && !descent && !projective?sample->seconds:base;
             const double tail=remainder>width?double(remainder)/(2*width):0;
-            estimate+=(pairs+tail)*shape*(descent?2.:projective?1.18:1.)/lanes;
+            estimate+=(pairs*shape+tail*base)*(descent?2.:projective?1.18:1.)/lanes;
         }
     }
     return estimate;
 }
 
 inline double gw(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper,
-                 const TuneCandidate& plan,unsigned threads,uint64_t memory_mib) {
+                 const TuneCandidate& plan,unsigned threads,uint64_t memory_mib,const Matrix& matrix={}) {
     const auto d=plan.d,p=plan.poly_size,fft=plan.fft_length;
     const auto giants=giant_range(lower,(upper+d/2)/d,d,p).size();
     const auto full=giants/p, tail=giants%p;
     const bool compact=plan.f_tree_splits==compact_tree || plan.f_tree_splits==compact_full_tree;
     const bool projective=fft>=1048576 && plan.fft_exponent && plan.f_tree_splits!=compact_tree &&
                           plan.planned_mib<memory_mib;
-    const auto f_tree=tree(costs,p,fft,threads);
-    const auto g_tree=[&](uint64_t count){return tree(costs,count,fft,threads,projective);};
-    const auto low=[&](uint64_t size){return poly(costs,size,&ecm_gw_cost_sample::truncated);};
+    const auto f_tree=tree(costs,p,fft,threads,false,false,matrix);
+    const auto g_tree=[&](uint64_t count){return tree(costs,count,fft,threads,projective,false,matrix);};
+    const auto low=[&](uint64_t size,bool exact=false){
+        if(auto sample=matrix.find(ecm_pm::low,size,size))return exact?sample->seconds:sample->baseline;
+        return poly(costs,size,&ecm_gw_cost_sample::truncated);
+    };
     double reciprocal=0;
     for(uint64_t known=1;known<p;known*=2)reciprocal+=low(known)+low(std::min(known,p-known));
     const auto fold=[&](uint64_t count){
         if(!count)return 0.;
-        const auto full=poly(costs,p,&ecm_gw_cost_sample::fold);
+        const auto sample=matrix.find(ecm_pm::fold,p,p);
+        const bool replay=count==p && !projective && threads>1 && fft<15360;
+        const auto full=sample?(replay?sample->seconds:sample->baseline):poly(costs,p,&ecm_gw_cost_sample::fold);
         return full*(.5+.5*double(count)/p);
     };
     const auto folded=full?double(full-1)*fold(p)+fold(tail):0.;
@@ -80,7 +114,7 @@ inline double gw(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper,
         10.*std::log2(double(d)+1)*batches*costs.serial_mul+inversions*costs.inverse;
     const auto rebuild=compact?f_tree:plan.f_tree_splits?f_tree*.85:0.;
     return costs.setup+baby+f_tree+reciprocal+giant+full*g_tree(p)+g_tree(tail)+folded+
-           p*costs.stream_mul+low(p)+tree(costs,p,fft,threads,false,true)+rebuild+costs.gcd;
+           p*costs.stream_mul+low(p,true)+tree(costs,p,fft,threads,false,true,matrix)+rebuild+costs.gcd;
 }
 
 // For each odd prime in the squarefree EDS wheel, the home decomposition
@@ -151,17 +185,19 @@ struct EdsProgressionCost {
 };
 
 inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper,
-                  uint64_t d,uint64_t phi,uint64_t length,unsigned lanes,bool cache,unsigned threads) {
+                  uint64_t d,uint64_t phi,uint64_t length,unsigned lanes,bool cache,unsigned threads,const Matrix& matrix={}) {
     const auto middle=[&](uint64_t l,bool reuse){
         return poly(costs,l,reuse?&ecm_gw_cost_sample::circular_prepared:&ecm_gw_cost_sample::circular,true);
     };
     const auto shifts=eds_shift_range(lower,upper,d,phi).size();
     const auto block=length-phi+1,full=shifts/block,tail=shifts%block;
-    const auto reused=cache && full>=2?middle(length,true):0.;
-    const auto prepare=reused?poly(costs,length,&ecm_gw_cost_sample::prepare,true):0.;
+    const auto prepared=cache && full>=2?matrix.find(ecm_pm::prepared,length,phi):nullptr;
+    const auto raw=full && !(cache && full>=2)?matrix.find(ecm_pm::raw,length,phi):nullptr;
+    const auto reused=prepared?prepared->seconds:cache && full>=2?middle(length,true):0.;
+    const auto prepare=prepared?prepared->prepare:reused?poly(costs,length,&ecm_gw_cost_sample::prepare,true):0.;
     // Without a prepared measurement, price complete blocks at their raw
     // cost so a missing sample cannot exclude an admitted execution plan.
-    const auto full_price=full?(prepare?reused:middle(length,false)):0.;
+    const auto full_price=full?(prepare?reused:raw?raw->seconds:middle(length,false)):0.;
 
     const EdsProgressionCost progression{costs,threads};
     // Each binary seed level can reuse part of the preceding window. The
@@ -246,9 +282,9 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
     if(tail){
         const auto tail_length=phi+tail-1;
         const auto small=poly(costs,tail_length,&ecm_gw_cost_sample::circular_tail,true);
-        const auto raw=middle(tail_length,false);
+        const auto tail_raw=middle(tail_length,false);
         const auto weight=std::clamp((double(tail)/tail_length-.25)/.75,0.,1.);
-        tail_price=small+(raw-small)*weight;
+        tail_price=small+(tail_raw-small)*weight;
     }
     return costs.setup+home+final_arithmetic+prepare+full*full_price+tail_price+costs.gcd;
 }

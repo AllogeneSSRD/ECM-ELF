@@ -119,6 +119,11 @@ static bool gw_middle(mpmod_t m, gwarray out, gwarray source, gwarray* prepared,
     const int wrap=circular?POLYMULT_CIRCULAR:0;
     const bool full=cache && circular && kernel_size==length && length>=256;
     polymult_set_num_threads(&c.pm,length>=256?c.pm.max_num_threads:1);
+    std::optional<PolymultScope> scope;
+    if(length>=1024 && kernel_size==length){
+        const auto choice=c.policy(full?ecm_pm::prepared:ecm_pm::raw,length,n);
+        if(choice!=ecm_pm::standard)scope.emplace(c.pm,choice,length);
+    }
     const bool reuse=full && *prepared && *prepared_length==length;
     if (full && !reuse) {
         gwfree_array(&c.gw,*prepared);
@@ -430,6 +435,7 @@ struct EdsWorkspace {
     bool fit_layout(Context& ctx,long d,size_t cap,unsigned long phi_cap,size_t length) {
         gw_eds_core::eds_modulus layout{mod.orig_modulus,
             static_cast<double>(gwnum_size(&ctx.gw))+sizeof(gwnum)};
+        layout.context=&ctx;
         layout.preferred_length=length;
         layout.preferred_lanes=mod.preferred_lanes;
         layout.planned_threads=ctx.o.threads;

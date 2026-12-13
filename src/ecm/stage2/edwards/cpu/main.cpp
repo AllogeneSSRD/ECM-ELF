@@ -39,6 +39,7 @@
 #include "../../../../platform/compute_log.h"
 #include "ecm/platform/fingerprint.h"
 #include "../../../../cpu/stage2/thread_layout.h"
+#include "../../../../cpu/stage2/polymult_tune.h"
 #include "../../../../cpu/gwnum/gwnum_fft_tune.h"
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -75,6 +76,7 @@ struct Options {
     std::string worktodo,log,cpu_affinity;
     fs::path tune_profile, fft_profile;
     std::string tune_command;
+    std::vector<ecm_pm::Sample> polymult;
     std::vector<ecm_gw_fft_layout> fft_layouts;
     std::optional<ecm_cpu_tune::ThreadLayout> thread_layout;
     bool tune_runtime=true,round_b2=false;
@@ -91,6 +93,45 @@ struct Options {
     bool gui=false,once=false,explicit_results=false;
     bool dry=false,gw_selftest=false,gw_check=false;uint64_t d=0;uintptr_t stop_handle=0;int worker=1;
 };
+// Rules belong to the worker, not to the process or a later queue task.
+// Keep the caller's view alive until the last synchronous DLL call returns.
+class PolymultSession {
+    ecm_pm::Exchange exchange=nullptr;
+    ecm_pm::Rules previous{};
+    uint64_t applied=0;
+public:
+    explicit PolymultSession(Options& o) {
+        if(!o.thread_layout || o.fft_profile.empty() || ecm_gwpoly::load_error())return;
+        const auto install=ecm_gwpoly::polymult_exchange();
+        if(!install)return;
+        try {
+            o.polymult=ecm_pm_tune::select(o.fft_profile,ecm_gwpoly::identity(),ecm_gwpoly::cpu(),*o.thread_layout);
+        } catch(const std::exception& e){std::cerr<<"cpu-polymult: using defaults: "<<e.what()<<'\n';}
+        exchange=install;
+        previous=exchange({o.polymult.data(),uint32_t(o.polymult.size()),&applied});
+    }
+    PolymultSession(const PolymultSession&)=delete;
+    ~PolymultSession(){
+        if(exchange)exchange(previous);
+        if(applied)std::cout<<"cpu-polymult: kernel_overrides="<<applied<<'\n';
+    }
+};
+
+// Keep whole-curve measurements and component probes isolated when the
+// selected kernels change. Timing-only rows do not invalidate observations.
+std::string arithmetic_version(const Options& o,mpz_srcptr n){
+    std::string version=ecm_gwpoly::version();
+    std::ostringstream choices;
+    for(const auto& row:o.polymult){
+        const auto& k=row.shape;
+        if(row.policy!=ecm_pm::standard && bool(k.mersenne)==bool(o.exponent) &&
+           k.bits==(o.exponent?o.exponent:mpz_sizeinbase(n,2)))
+            choices<<k.bits<<'/'<<k.kind<<'/'<<k.size<<'/'<<k.source<<'/'<<k.layout<<'/'<<k.isa<<'/'<<row.policy<<'\n';
+    }
+    if(choices.tellp()>0)version+="/pm-"+ecm_stage2::sha256_text(choices.str()).substr(0,16);
+    return version;
+}
+
 bool is_eds(const std::string& backend) {return backend=="eds" || backend=="eds-gw";}
 
 int eds_interleave(std::string_view value) {
@@ -169,6 +210,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
             std::cout<<"CPU Edwards Stage2\n[--hardware cpu|auto] [--config FILE] [--worker N] [--worktodo FILE] [--once] [--stage2-stop-handle HANDLE]\n--save FILE --b2 [B2min-]B2 [--backend auto|ntt|plain|gwpoly|eds|eds-gw] [--memory-mib MIB]\n"
                 "[--threads 1] [--b2-round-chain 0|1] [--results INTERNAL.jsonl] [--submission results.json.txt] [--config FILE] [--worker N]\n"
                 "[--skip N] [--curves N] [--dry-run] [--d D (gwpoly, eds, eds-gw)] [--gw-check] [--selftest-gwpoly]\n"
+                "[-tune cpu_polymult[,bits=17807][,threads=4][,eds=102400x34560][,tree=16384][,repeat=3][,memory_mib=4060]]\n"
                 "[-tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P|A-B]]\n"
                 "[-tune refresh [--tune-profile FILE] [--memory-mib MIB]]\n"
                 "[--f-tree-splits auto|segmented|compact|compact-full|0..63 (with --d)] [--cpu-tune-candidates 1..16] [--cpu-tune-dense-d 0|1]\n"
@@ -238,8 +280,8 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         }
         else if(key=="--tune-profile")o.tune_profile=value.empty()?fs::path{}:s2prod::absolute_from(fs::current_path(),value);
         else if(key=="-tune" || key=="--tune"){
-            if(!o.tune_command.empty() || (value!="refresh" && !ecm_gw_fft_tune::is_command(value)))
-                throw std::runtime_error("Expected a single -tune gwnum or -tune refresh command");
+            if(!o.tune_command.empty() || (value!="refresh" && !ecm_pm_tune::is_command(value) && !ecm_gw_fft_tune::is_command(value)))
+                throw std::runtime_error("Expected a single -tune gwnum, cpu_polymult or refresh command");
             o.tune_command=value;
         }
         else if(key=="--tune-runtime"){
@@ -527,7 +569,7 @@ bool profile_available(const Options& o) {
 }
 
 ecm_cpu_tune::Key tune_key(const Options& o,mpz_srcptr n,uint64_t lower,uint64_t bound) {
-    return {ecm_cpu_tune::cpu_identity(ecm_gwpoly::cpu()),ecm_gwpoly::version(),*o.thread_layout,
+    return {ecm_cpu_tune::cpu_identity(ecm_gwpoly::cpu()),arithmetic_version(o,n),*o.thread_layout,
             o.exponent!=0,o.exponent?o.exponent:mpz_sizeinbase(n,2),lower,bound};
 }
 
@@ -1311,6 +1353,7 @@ struct CpuAutoChoice {
     double seconds=0, expected_total=0, score=-1, raw_forecast=0, adjustment=1;
     bool measured=false, anchored=false;
     uint64_t repeats=0;
+    unsigned polymult_hits=0;
 };
 
 struct CpuAutoSelection {
@@ -1396,7 +1439,7 @@ public:
                 }
             }
         }
-        if(!(choice.seconds>0))choice.seconds=component_seconds(lower,choice.plan);
+        if(!(choice.seconds>0))choice.seconds=component_seconds(lower,choice.plan,choice.polymult_hits);
         apply_time_multiplier(choice);
         return candidates.emplace(key,std::move(choice)).first->second;
     }
@@ -1480,7 +1523,7 @@ private:
         return confirmed_endpoints.emplace(key,std::move(confirmed)).first->second;
     }
 
-    double component_seconds(uint64_t lower,const ecm_cpu_tune::Candidate& plan) {
+    double component_seconds(uint64_t lower,const ecm_cpu_tune::Candidate& plan,unsigned& hits) {
         using namespace ecm_gwpoly;
         const auto key=std::make_pair(plan.fft_layout,plan.isa);
         auto [position,inserted]=prices.try_emplace(key);
@@ -1506,7 +1549,7 @@ private:
                 std::ostringstream slot,workload;
                 slot<<"v1/"<<ecm_gwpoly::cpu()<<'/'<<ecm_gwpoly::identity()<<'/'
                     <<layout.threads[0]<<'/'<<layout.threads[1]<<'/'<<layout.smt_extra[0]<<'/'
-                    <<layout.smt_extra[1]<<'/'<<plan.fft_length<<'/'<<plan.fft_layout<<'/'<<plan.isa;
+                    <<layout.smt_extra[1]<<'/'<<arithmetic_version(o,n)<<'/'<<plan.fft_length<<'/'<<plan.fft_layout<<'/'<<plan.isa;
                 workload<<o.exponent<<'/'<<mpz_sizeinbase(n,2)<<'/'<<lower<<'/'<<plan.actual_b2
                         <<'/'<<plan.d<<'/'<<plan.poly_size<<'/'<<plan.f_tree_splits<<'/'<<plan.eds_length;
                 if(ecm_cpu_tune::component_cache::get(o.tune_profile,slot.str(),workload.str(),
@@ -1514,10 +1557,12 @@ private:
             } else measure();
         }
         if(!costs.samples)return 0.;
+        const component_cost::Matrix matrix{&o.polymult,o.exponent?o.exponent:mpz_sizeinbase(n,2),
+            plan.fft_length,bool(o.exponent),plan.fft_layout,plan.isa,&hits};
         if(plan.backend==eds_backend)
             return component_cost::eds(costs,lower,plan.actual_b2,plan.d,plan.poly_size,
-                                       plan.eds_length,plan.eds_lanes,plan.eds_cache!=0,eds.threads);
-        return component_cost::gw(costs,lower,plan.actual_b2,geometry,gw.threads,gw.memory_mib);
+                                       plan.eds_length,plan.eds_lanes,plan.eds_cache!=0,eds.threads,matrix);
+        return component_cost::gw(costs,lower,plan.actual_b2,geometry,gw.threads,gw.memory_mib,matrix);
     }
 
     ForecastWork work(const SavedCurve& curve,const ecm_cpu_tune::Candidate& plan)const {
@@ -1809,7 +1854,7 @@ uint64_t resolve_queue_b2(const Options& cpu,s2prod::Options& task,const s2prod:
                <<" gwpoly_stage2_seconds="<<(best.plan.backend==tree_backend?best.seconds:selection.tree.seconds)
                <<" eds-gw_stage2_seconds="<<(best.plan.backend==eds_backend?best.seconds:selection.eds.seconds)
                <<" component_probe_seconds="<<planner.probe_seconds()<<" component_probe_layouts="<<planner.probe_layouts()
-               <<" component_cache_hits="<<planner.cache_hits()
+               <<" component_cache_hits="<<planner.cache_hits()<<" polymult_hits="<<best.polymult_hits
                <<" stage1_seconds="<<stage1<<" stage1_source="<<stage1_source<<" gwpoly_ET_seconds="
                <<(best.plan.backend==tree_backend?best.expected_total:selection.tree.expected_total)
                <<" eds-gw_ET_seconds="<<(best.plan.backend==eds_backend?best.expected_total:selection.eds.expected_total);
@@ -1827,7 +1872,7 @@ ecm_stage2::preplan::CpuForecast ecm_stage2::preplan::forecast_gw(
     auto o=options(1,nullptr,launch);
     if(memory_mib)o.memory=memory_mib;
     if(threads)o.threads=threads;
-    if(!tune_file.empty())o.tune_profile=tune_file;
+    if(!tune_file.empty())o.fft_profile=o.tune_profile=tune_file;
     o.b2_min=0;
     o.exponent=exponent;
     const char* unavailable=ecm_gwpoly::load_error();
@@ -1842,6 +1887,7 @@ ecm_stage2::preplan::CpuForecast ecm_stage2::preplan::forecast_gw(
                 catch(const std::exception& error) {std::cerr<<"preplan GWNUM FFT: "<<error.what()<<'\n';}
             }
     }
+    PolymultSession session(o);
     const bool can_eds=ecm_gwpoly::eds_lane_plans_available();
     CpuAutoPlanner planner(o,n,true);
     SavedCurve curve; // The local plan cache only sees this one modulus.
@@ -1943,6 +1989,7 @@ int ecm_stage2::run_cpu_stage2(int argc,char **argv,const ecm_stage2::LaunchConf
                          <<result.unmatched_plans<<" without matching plan within budget\n";
             return 0;
         }
+        if(ecm_pm_tune::is_command(o.tune_command))return ecm_pm_tune::run(o.tune_command,s2prod::executable().parent_path(),o.tune_profile,o.cpu_affinity);
         if(!o.tune_command.empty())return ecm_gw_fft_tune::run(o.tune_command,s2prod::executable().parent_path(),o.tune_profile,o.cpu_affinity);
         stage2_log::level=o.log_level;
         if((o.backend=="gwpoly" || o.backend=="auto") && !ecm_gwpoly::load_error() && !o.dry &&
@@ -1967,6 +2014,7 @@ int ecm_stage2::run_cpu_stage2(int argc,char **argv,const ecm_stage2::LaunchConf
         }
         if(o.gw_selftest){ecm_gwpoly::selftest(static_cast<unsigned>(o.threads));return 0;}
         omp_set_num_threads(static_cast<int>(o.threads));
+        PolymultSession session(o);
         return run_tasks(o,*launch);
     }catch(const std::exception &e){std::cerr<<"CPU Stage2: "<<e.what()<<'\n';try{s2prod::append_fatal_log(e.what());}catch(...){}return 1;}
 }

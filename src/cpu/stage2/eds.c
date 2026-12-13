@@ -3478,6 +3478,13 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
   pl->direct = !mo->gpu && direct_middle (pl->phi, K);
   pl->mem = eds_mem (mo, pl->phi, K, l, pl->lb, pl->direct);
 #ifdef ECM_EDS_GW_CORE
+  if (pl->cache && modulus->context &&
+      modulus->context->prefer_uncached (l, pl->phi, K / (l - pl->phi + 1)))
+    {
+      pl->cache = false;
+      pl->mem = MAX (final_gw_bytes (mo, pl->phi, K, l),
+                     home_gw_bytes (mo, pl->phi, pl->tile_last_home));
+    }
   if (!pl->tile_last_home)
     pl->mem = MAX (pl->mem, untiled_home);
 #endif

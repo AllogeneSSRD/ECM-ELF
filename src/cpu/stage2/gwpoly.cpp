@@ -74,13 +74,32 @@ View reverse(const Array &a){View v=view(a);std::reverse(v.begin(),v.end());retu
 struct PreparedFold {
     Array f,reciprocal;
 };
+// The owning worker installs an immutable view for the synchronous call.
+// Child contexts on independent tree jobs deliberately keep the stock plan.
+thread_local ecm_pm::Rules pm_rules{};
+extern "C" __declspec(dllexport) ecm_pm::Rules ecm_gw_polymult_exchange_v1(ecm_pm::Rules next) noexcept {
+    return std::exchange(pm_rules,next);
+}
+
+struct PolymultScope {
+    pmhandle& pm;
+    uint32_t two;
+    uint64_t team, writes;
+    PolymultScope(pmhandle& handle,ecm_pm::Policy policy,size_t length)
+        :pm(handle),two(pm.two_pass_start),team(pm.mt_ffts_start),writes(pm.strided_writes_end) {
+        if(policy==ecm_pm::toggle_writes)pm.strided_writes_end=length<writes?0:UINT64_MAX;
+        if(policy==ecm_pm::shared_fft){pm.two_pass_start=0;pm.mt_ffts_start=1;}
+    }
+    ~PolymultScope(){pm.two_pass_start=two;pm.mt_ffts_start=team;pm.strided_writes_end=writes;}
+};
+
 struct Context {
     gwhandle gw{};pmhandle pm{};bool ready=false,pmready=false;
     const Options &o;Stats &stats;mpz_srcptr n;mpz_ptr factor;
     std::vector<uint32_t> binary;
     double pack_seconds=0,unpack_seconds=0;
     GiantTimings giant_timing;
-    using PlanKey=std::tuple<size_t,size_t,size_t,size_t,int,unsigned,bool>;
+    using PlanKey=std::tuple<size_t,size_t,size_t,size_t,int,unsigned,bool,ecm_pm::Policy>;
     std::map<PlanKey,void *> plans;
     Context(const mpz_t modulus,mpz_t f,const Options &opt,Stats &s,size_t max_poly,
             bool preflight=false,size_t max_short_poly=0)
@@ -210,9 +229,40 @@ struct Context {
         check("prepare fixed fold polynomial");
         return result;
     }
+    const ecm_pm::Sample* sample(ecm_pm::Kind kind,size_t size,size_t source)const {
+        for(uint32_t i=0;i<pm_rules.count;++i){
+            const auto& row=pm_rules.rows[i];
+            const auto& k=row.shape;
+            if(k.kind==kind && k.size==size && k.source==source && k.threads==o.threads &&
+               bool(k.mersenne)==bool(o.exponent) && k.bits==(o.exponent?o.exponent:mpz_sizeinbase(n,2)) &&
+               row.fft_length==stats.fft_length && !std::strncmp(k.layout,stats.fft_description,256) &&
+               !std::strncmp(k.isa,stats.polymult_isa,16))return &row;
+        }
+        return nullptr;
+    }
+    ecm_pm::Policy policy(ecm_pm::Kind kind,size_t size,size_t source)const {
+        using namespace ecm_pm;
+        if(!pm_rules.count || pm.num_threads!=o.threads)return standard;
+        const auto* row=sample(kind,size,source);
+        if(!row || row->policy==standard)return standard;
+        // Shared FFTs replace private line buffers. Check the largest
+        // possible monic transform, including both implicit coefficients.
+        if(row->policy==shared_fft && (kind<monic || size<8192 || o.threads<2 ||
+           polymult_fft_size(2*size+2)>=std::min(pm.mt_ffts_start,pm.mt_ffts_end)))return standard;
+        if(pm_rules.applied)++*pm_rules.applied;
+        return row->policy;
+    }
+    bool prefer_uncached(size_t length,size_t phi,uint64_t blocks)const {
+        const auto* raw=sample(ecm_pm::raw,length,phi);
+        const auto* cached=sample(ecm_pm::prepared,length,phi);
+        // A tail cannot use this spectrum. Require non-overlapping timings
+        // with a 5% lead before relinquishing an admitted cache.
+        return raw && cached && blocks>=2 &&
+               blocks*raw->max_seconds<.95*(cached->prepare+blocks*cached->min_seconds);
+    }
     void product(gwnum *a,size_t a_size,gwnum *b,size_t b_size,gwnum *out,
                  size_t first,size_t count,int operation,gwnum *subtract_from=nullptr,bool prepared_first=false,
-                 bool line_parallel=false){
+                 bool line_parallel=false,ecm_pm::Policy fold_policy=ecm_pm::standard){
         ++stats.polymults;
         polymult_set_num_threads(&pm,a_size+b_size<64 && !line_parallel?1:pm.max_num_threads);
         // GWNUM 31.6's SIMD FMA writer reads the zero-padding words even on
@@ -223,7 +273,12 @@ struct Context {
             (!gw.ZERO_PADDED_FFT && (gw.k!=1.0 || count*sizeof(gwnum)<GW_LARGE_HEADER_SIZE)));
         if(separate_subtract)operation &= ~POLYMULT_FNMADD;
         const int base_options=(operation & POLYMULT_NO_UNFFT) ? operation : operation|POLYMULT_NEXTFFT;
-        auto &plan=plans[{a_size,b_size,count,first,base_options,pm.num_threads,prepared_first}];
+        const auto choice=a_size>=1024 && a_size==b_size && !first && count==a_size &&
+            operation==POLYMULT_MULLO && !prepared_first && !subtract_from?
+            policy(ecm_pm::low,a_size,a_size):fold_policy;
+        std::optional<PolymultScope> scope;
+        if(choice!=ecm_pm::standard)scope.emplace(pm,choice,2*a_size);
+        auto &plan=plans[{a_size,b_size,count,first,base_options,pm.num_threads,prepared_first,choice}];
         int options=base_options|POLYMULT_SAVE_PLAN;
         if(plan){pm.plan=plan;options|=POLYMULT_USE_PLAN;}
         polymult2(&pm,a,a_size,b,b_size,out,count,separate_subtract?nullptr:subtract_from,0,first,options);
@@ -250,7 +305,11 @@ struct Context {
         const int monic=negate_monic?POLYMULT_INVEC1_MONIC_NEGATE|POLYMULT_INVEC2_MONIC_NEGATE:
             POLYMULT_INVEC1_MONIC|POLYMULT_INVEC2_MONIC;
         const int base_options=monic|(defer?POLYMULT_NO_UNFFT:POLYMULT_NEXTFFT);
-        auto &plan=plans[{a_degree,b_degree,degree,0,base_options,static_cast<unsigned>(pm.num_threads),false}];
+        const auto choice=a_degree>=1024 && a_degree==b_degree && !defer && !negate_monic?
+            policy(ecm_pm::monic,a_degree,a_degree):ecm_pm::standard;
+        std::optional<PolymultScope> scope;
+        if(choice!=ecm_pm::standard)scope.emplace(pm,choice,degree);
+        auto &plan=plans[{a_degree,b_degree,degree,0,base_options,static_cast<unsigned>(pm.num_threads),false,choice}];
         int options=base_options|POLYMULT_SAVE_PLAN;
         if(plan){pm.plan=plan;options|=POLYMULT_USE_PLAN;}
         polymult(&pm,a,a_degree,b,b_degree,out,degree,options);
@@ -290,7 +349,7 @@ struct Context {
                               {left.v,a,parent.v+a,b,nullptr,parent.size,0,child}};
         polymult_set_num_threads(&pm,parent.size+std::max(a,b)<64?1:pm.max_num_threads);
         // Negative tag distinguishes these two-product plans from product().
-        auto &plan=plans[{a,b,parent.size,0,-1,pm.num_threads,false}];
+        auto &plan=plans[{a,b,parent.size,0,-1,pm.num_threads,false,ecm_pm::standard}];
         int options=POLYMULT_NEXTFFT|POLYMULT_SAVE_PLAN;
         if(plan){pm.plan=plan;options|=POLYMULT_USE_PLAN;}
         polymult_several(&pm,parent.v,parent.size,args,2,options);
@@ -350,6 +409,11 @@ struct Context {
             return;
         }
 
+        auto fold_policy=ecm_pm::standard;
+        if(degree>=1024 && pm_rules.count && !projective && !defer_low && !prepared && g_degree==degree){
+            polymult_set_num_threads(&pm,pm.max_num_threads);
+            fold_policy=policy(ecm_pm::fold,degree,degree);
+        }
         // Use the two existing buffers for the low and high parts of H*G.
         // Even for a short G block, workspace has degree+1 allocated slots.
         View coefficients(degree+g_degree);
@@ -360,7 +424,7 @@ struct Context {
         // enough headroom to subtract two sums of coefficient products.
         if(o.check)std::printf("gwpoly-fold: deferred_low=%d\n",defer_low);
         product(g,g_degree+unsigned(projective!=nullptr),h.v,degree,coefficients.data(),0,degree+g_degree,
-                     (projective?0:POLYMULT_INVEC1_MONIC)|(defer_low?POLYMULT_NO_UNFFT:0));
+                     (projective?0:POLYMULT_INVEC1_MONIC)|(defer_low?POLYMULT_NO_UNFFT:0),nullptr,false,false,fold_policy);
         if(defer_low){
             poly_unfft_fft_coefficients(&pm,h.v,g_degree);
             check("polynomial quotient input normalization");
@@ -375,7 +439,7 @@ struct Context {
                     h.v,0,degree,POLYMULT_INVEC1_MONIC|POLYMULT_MULHI,nullptr,true);
         else if(g_degree>1)
             product(h.v,g_degree,reciprocal.data()+degree-g_degree,g_degree-1,
-                         h.v,0,g_degree,POLYMULT_INVEC2_MONIC|POLYMULT_MULHI);
+                         h.v,0,g_degree,POLYMULT_INVEC2_MONIC|POLYMULT_MULHI,nullptr,false,false,fold_policy);
         // Only the low coefficients of F can contribute here. Keep the
         // low H*G block intact as the FMA input and overwrite the quotient.
         if(prepared_block)
@@ -383,7 +447,7 @@ struct Context {
                     POLYMULT_MULLO|POLYMULT_FNMADD,workspace.v,true);
         else
             product(h.v,g_degree,f.v,degree,h.v,0,degree,
-                    POLYMULT_MULLO|POLYMULT_FNMADD,workspace.v);
+                    POLYMULT_MULLO|POLYMULT_FNMADD,workspace.v,false,false,fold_policy);
     }
     void divisor(gwnum z){
         Integer v;get(v.v,z);mpz_gcd(factor,v.v,n);
@@ -2182,6 +2246,7 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
 }
 
 #include "eds_gw_core.inc"
+#include "polymult_probe.inc"
 
 namespace ecm_gwpoly {
 bool measure_costs(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o,

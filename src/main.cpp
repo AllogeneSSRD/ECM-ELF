@@ -20,6 +20,7 @@
 #include "io/normalize.h"
 #include "platform/cpu_affinity.h"
 #include "cpu/gwnum/gwnum_fft_tune.h"
+#include "cpu/stage2/polymult_tune.h"
 #include "cpu/gwnum/stage1_tune.h"
 #include "sync/backup.h"
 #include "sync/p95.h"
@@ -1497,8 +1498,9 @@ int main(int argc, char** argv) {
     if (!input.gwnum_tune.empty()) {
         EcmQueueConfig config;
         project_stage1_config(parsed, input.worker_index, config);
+        const bool pm_tune = ecm_pm_tune::is_command(input.gwnum_tune);
         const bool loop_tune = input.gwnum_tune.rfind("cpu_stage1", 0) == 0;
-        if (loop_tune && input.has("--tune-file")) {
+        if ((loop_tune || pm_tune) && input.has("--tune-file")) {
             const auto out = std::filesystem::u8path(paths.cwd) / std::filesystem::u8path(input.tune_file);
             if (ecm_config::lower(out.extension().string()) != ".toml") {
                 std::cerr << "--tune-file requires a .toml file\n";
@@ -1506,7 +1508,7 @@ int main(int argc, char** argv) {
             }
             config.shared_tune_file = out.u8string();
         }
-        if (loop_tune && input.has("--affinity")) {
+        if ((loop_tune || pm_tune) && input.has("--affinity")) {
             config.shared_cpu_affinity.clear();
             for (auto id : input.affinity_cpus)
                 config.shared_cpu_affinity += (config.shared_cpu_affinity.empty() ? "" : ",") + std::to_string(id);
@@ -1521,6 +1523,8 @@ int main(int argc, char** argv) {
                                           std::filesystem::u8path(exe) / "gwnum.dll"})
                 if (ecm_io::same_file_resource(path,input_path)) throw std::runtime_error("CPU tune path conflicts with an input file");
         } catch (const std::exception& failure) { std::cerr << failure.what() << '\n'; return 1; }
+        if (pm_tune)
+            return ecm_pm_tune::run(input.gwnum_tune, std::filesystem::u8path(exe), path, config.shared_cpu_affinity);
         if (loop_tune)
             return ecm_cpu_loop::run(input.gwnum_tune, path, config.shared_cpu_affinity);
         return ecm_gw_fft_tune::run(input.gwnum_tune, std::filesystem::u8path(exe), path, config.shared_cpu_affinity);

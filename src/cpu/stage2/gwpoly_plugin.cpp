@@ -236,6 +236,14 @@ extern "C" __declspec(dllexport) int ecm_gw_eds_search_lanes_v3(
     return search_eds(request,output,count,error,capacity,lanes,length,true);
 }
 
+extern "C" __declspec(dllexport) int ecm_gw_polymult_measure_v1(
+    const ecm_pm::Request* request, ecm_pm::Sample* samples, uint32_t count, char* error, uint32_t capacity) noexcept {
+    return guarded(error,capacity,[&]{
+        if(!request || !samples)throw std::invalid_argument("Invalid polymult buffers");
+        return ecm_gwpoly::benchmark_polymult(*request,samples,count);
+    });
+}
+
 extern "C" __declspec(dllexport) int ecm_gw_stage2_measure_v1(
     const ecm_gw_stage2_request_v6* r,const ecm_gw_stage2_tune_plan* plan,
     uint64_t eds_length,uint32_t milliseconds,ecm_gw_stage2_costs* costs,

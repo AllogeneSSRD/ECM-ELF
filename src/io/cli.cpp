@@ -44,6 +44,7 @@ void print_usage(const char* prog) {
               << "  " << name << " -tune [ntt][,type=T[:T...]][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune pm1[,ntt][,type=71|74][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune cpu_stage1[,curve=e:m0][,exp=12511:32749][,b1=100000][,naf=8:9:10][,threads=1:4][,iter=4096:32768,segments=4 | ,mode=steady,time=1:5][,warmup=256][,repeat=3:7][,keep=2][,fft=all|nearby,fft_ms=100]\n"
+              << "  " << name << " -tune cpu_polymult[,bits=17807][,threads=4][,eds=102400x34560][,tree=16384][,repeat=3][,memory_mib=4060]\n"
               << "  " << name << " -tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P|A-B]\n"
               << R"(
 Curve and task:
@@ -315,7 +316,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
         try {
             const auto reject = [] { throw std::runtime_error("invalid value"); };
             if (key == "-tune" || key == "--tune") {
-                expected = "ntt, pm1, cpu_stage1 or gwnum with optional comma-separated tuning parameters";
+                expected = "ntt, pm1, cpu_stage1, cpu_polymult or gwnum with optional comma-separated tuning parameters";
                 if (input.tune_ntt || !input.gwnum_tune.empty()) throw std::invalid_argument("duplicate tune option");
                 if (i + 1 < argc) {
                     const std::string next = argv[i + 1];
@@ -324,7 +325,8 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                         value = argv[++i];
                 }
                 const auto spec = ecm_stage1::lower_ascii(value);
-                if (spec == "gwnum" || spec.rfind("gwnum,", 0) == 0 ||
+                if (spec == "cpu_polymult" || spec.rfind("cpu_polymult,", 0) == 0 ||
+                    spec == "gwnum" || spec.rfind("gwnum,", 0) == 0 ||
                     spec == "cpu_stage1" || spec.rfind("cpu_stage1,", 0) == 0) input.gwnum_tune = spec;
                 else ecm_stage1::parse_ntt_tune_spec(spec, input.tune_grid);
             } else if (values.count(key)) {
