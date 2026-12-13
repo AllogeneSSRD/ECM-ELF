@@ -701,7 +701,6 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
        hours would otherwise write a progress line into screen.log every 200 ms. The pipe
        keeps its cadence, and the 100% line always lands in the file. */
     ecm_log_set_progress_log_seconds(cfg.progress_log_seconds);
-    ecm_stage1_gpu_progress::set_average_seconds(cfg.progress_average_seconds);
 
     const auto& log_name = shared_output ? cfg.shared_log_file : cfg.log_file;
     const auto logpath = resolve_rel_local(shared_output ? ini_dir : exe_dir, log_name);
@@ -1635,6 +1634,7 @@ int main(int argc, char** argv) {
         return 1;
 #endif
     }
+    ecm_stage1_gpu_progress::set_average_seconds(settings.config.progress_average_seconds);
     if (queue) {
         // No positional B1/B2 → queue-manager mode (reads ecm.toml + worktodo).
         return ecm_stage1_app::run_worktodo(input, settings, parsed, paths, ini);

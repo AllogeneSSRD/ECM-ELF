@@ -79,9 +79,20 @@ def main():
                 first_measurement = False
         return result.stdout
 
-    def rows():
-        fields, *values = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
+    def measurements():
+        local = database.parent / "cache/tune" / (database.stem + ".history.toml")
+        return local if local.exists() else database
+
+    def read_ntt_rows(path):
+        fields, *values = ntt_matrix_lengths(tomllib.loads(path.read_text(encoding="utf-8"))["ntt"]["matrix"])
         return [dict(zip(fields, row)) for row in values]
+
+    def rows():
+        raw = measurements()
+        result = read_ntt_rows(raw)
+        if raw != database:
+            result.extend(r for r in read_ntt_rows(database) if not r.get("quality"))
+        return result
 
     def coverage(row):
         tested = {(row["sample_phase"], row["repeats"]): row["sample_target_ms"]}
@@ -92,7 +103,7 @@ def main():
 
     def write_matrix(header, fields, values):
         matrix = "".join(json.dumps(row) + ",\n" for row in [fields, *values])
-        database.write_text(header.split("matrix = [", 1)[0] + "matrix = [\n" + matrix + "]\n", encoding="utf-8")
+        measurements().write_text(header.split("matrix = [", 1)[0] + "matrix = [\n" + matrix + "]\n", encoding="utf-8")
 
     for index, spec in enumerate(("force=2", "force,force=0", "exp=61,length=8", "naf=12-6", "batch=0", "batch=513",
                                   "exp=31", "time=0", "ntt,naf=6,naf=7", "typo=1",
@@ -117,7 +128,7 @@ def main():
         settings = "ntt_max_batch = 1\nntt_profile = 1"
         run(f"recheck_{mode}_seed", flags, settings=settings)
         for scale, status in ((1e-5, "updated"), (1e5, "kept")):
-            text = database.read_text(encoding="utf-8")
+            text = measurements().read_text(encoding="utf-8")
             fields, *values = ntt_matrix_lengths(tomllib.loads(text)["ntt"]["matrix"])
             fine, = values
             assert coverage(dict(zip(fields, fine))) == {(1, 2): 4, (2, 2): 4}
@@ -125,13 +136,13 @@ def main():
             for key in ("total_device_ms", "median_ms", "stddev_seconds"):
                 fine[fields.index(key)] /= scale
             write_matrix(text, fields, values)
-            previous = database.read_bytes()
+            previous = measurements().read_bytes()
             shorter = [flag.replace("time=0.04", "time=0.01") for flag in flags]
             if mode == "explicit" and status == "kept":
                 shorter.insert(0, "--no-log-timestamp")
             log = run(f"recheck_{mode}_{status}", shorter, settings=settings)
             assert "measured=1 " in log and log.count("stage1_ntt_recheck:") == 1
-            assert f"status={status}" in log and (previous != database.read_bytes()) == (status == "updated")
+            assert f"status={status}" in log and (previous != measurements().read_bytes()) == (status == "updated")
             comparison = re.search(r"stage1_ntt_recheck: p=\d+ naf=6 length=\d+ batch=1 graph=\d+\n"
                                    r"(?:\[[^\n]+?\] )?(\S+) vs (\S+) \(old\)  ([+-][\d.]+)%, status="
                                    + status + r"$", log, re.M)
@@ -158,10 +169,10 @@ def main():
 
     # Import duplicate old decisions in either order. The winning provenance
     # stays with the original rate even if the slower record is newer.
-    source = tomllib.loads(database.read_text(encoding="utf-8"))
+    source = tomllib.loads(measurements().read_text(encoding="utf-8"))
     modern, best = ntt_matrix_lengths(source["ntt"]["matrix"])
     baseline = dict(zip(modern, best))
-    for key in ("max_exp", "explicit_batch", "tested_groups", "budget_limit_bytes", "naf_memory_mb"):
+    for key in ("min_exp", "max_exp", "explicit_batch", "tested_groups", "budget_limit_bytes", "naf_memory_mb"):
         baseline.pop(key, None)
     baseline["owned_bytes"] = baseline.pop("ntt_memory_bytes")
     baseline.pop("naf_memory_bytes", None)
@@ -175,12 +186,12 @@ def main():
         slow[key] *= 2
     for name, duplicates in (("first", [baseline, slow]), ("last", [slow, baseline])):
         database = out / f"legacy_{name}.toml"
-        header = text.split("matrix = [",1)[0].replace("format = 26","format = 16")
+        header = text.split("matrix = [",1)[0].replace("format = 29","format = 16")
         write_matrix(header,list(baseline),[list(r.values()) for r in duplicates])
         run("migrate_"+name, ["-tune","length=8,naf=6,batch=1,time=0.01","32"])
-        converted = tomllib.loads(database.read_text(encoding="utf-8"))
+        converted = tomllib.loads(measurements().read_text(encoding="utf-8"))
         cols = converted["ntt"]["matrix"][0]
-        assert converted["profile"]["format"] == 26 and cols[:6] == ["condition","max_exp","length","iter_per_s","batch","ntt_type"]
+        assert converted["profile"]["format"] == 29 and cols[:7] == ["condition","min_exp","max_exp","length","iter_per_s","batch","ntt_type"]
         assert "log2_length" not in cols and all(any(r.get(k)!="" for r in rows()) for k in cols)
         assert cols[cols.index("program_version")+1] == "updated_at" and cols.index("b1") > cols.index("updated_at")
         winner, = (r for r in rows() if r["length"] == baseline["length"])
@@ -197,7 +208,7 @@ def main():
     mib = 1024**2
     timed = dict(zip(modern, best))
     runtime = {k: v for k, v in timed.items() if k not in
-               ("sample_target_ms", "sample_phase", "batch_scope", "batch_roles", "batch_search",
+               ("min_exp", "sample_target_ms", "sample_phase", "batch_scope", "batch_roles", "batch_search",
                 "tested_groups", "explicit_batch", "sample_pool_steps", "naf_columns", "sample_nonzero",
                 "median_ms", "timed_steps", "block_steps", "total_device_ms", "reference_bits")}
     runtime.update(benchmark_kind="stage1_runtime", arithmetic_bits=127, target_bits=127,
@@ -251,8 +262,12 @@ def main():
         run(f"release_footprint_{label}", ["-tune", "length=32,naf=6,batch=1,time=0.01", "32"],
             settings="ntt_profile = 1")
         stored = [r for r in rows() if r["length"] == timed["length"]]
-        assert len(stored) == 1 and stored[0]["program_version"] == "0.73.10"
-        assert stored[0]["iter_per_s"] == 400
+        # The new release supplies both a throughput winner and a smaller fallback.
+        assert len(stored) == 2 and {r["program_version"] for r in stored} == {"0.73.10"}
+        assert {r["iter_per_s"] for r in stored} == {300, 400}
+        published = tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"]
+        assert {r[published[0].index("iter_per_s")] for r in published[1:]
+                if r[published[0].index("length")] == timed["length"]} == {300, 400}
 
     # A finished search keeps its best launch plan and merges batch roles.
     # A separately imposed Graph setting keeps its own search result.
@@ -272,9 +287,12 @@ def main():
     write_matrix(text, fields, [[r.get(k, "") for k in fields] for r in records])
     run("graph_compaction", ["-tune", "length=32,naf=6,batch=1,time=0.01", "32"], settings="ntt_profile = 1")
     stored = [r for r in rows() if r["length"] == timed["length"]]
-    assert {r["graph_bits"] for r in stored} == {2, 16}
+    assert {r["graph_bits"] for r in stored} == {2, 4, 16, 32, 64}
     [auto_winner] = [r for r in stored if r["graph_bits"] == 16]
-    assert auto_winner["batch_roles"] == 15 and auto_winner["explicit_batch"] == 1
+    assert auto_winner["batch_roles"] == 15
+    assert next(r for r in stored if r["graph_bits"] == 64)["explicit_batch"] == 1
+    cols, *decisions = tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"]
+    assert {r[cols.index("graph_bits")] for r in decisions if r[cols.index("length")] == timed["length"]} == {2, 16, 32}
 
     # The 1M release capped these three families, including forced 131072-point
     # weighted transforms. Loading a wide search must preserve their old scope.
@@ -290,7 +308,7 @@ def main():
         wide_rows.append(row)
     for version in (16, 17):
         database = out / f"legacy_1m_v{version}.toml"
-        columns = [k for k in modern if version == 17 or k != "max_exp"]
+        columns = [k for k in modern if k != "min_exp" and (version == 17 or k != "max_exp")]
         write_matrix(re.sub(r"(?m)^format = \d+$", f"format = {version}", text, count=1), columns,
                      [[r[k] for k in columns] for r in wide_rows])
         run(f"legacy_1m_load_{version}", ["-tune", "length=8,naf=6,batch=1,time=0.01", "32"])
@@ -303,7 +321,8 @@ def main():
                          ("outside_old_range", {"reference_bits": 1048577, "segments": 129})):
         database = out / f"bad_1m_{tag}.toml"
         damaged = dict(wide_rows[0], **changes)
-        write_matrix(text, modern, [[damaged[k] for k in modern]])
+        columns = [k for k in modern if k != "min_exp"]
+        write_matrix(text, columns, [[damaged[k] for k in columns]])
         assert "invalid Stage1 NTT max_exp" in run("reject_1m_" + tag,
             ["-tune", "ntt,exp=3000000,time=1"], success=False)
 
@@ -330,7 +349,7 @@ def main():
         assert re.search(r"measured=[1-9]\d* reused=0 ", log)
 
     check_scan(mixed_run("pfa_cold", flags))
-    text_before = database.read_text(encoding="utf-8")
+    text_before = measurements().read_text(encoding="utf-8")
     fields, *values = ntt_matrix_lengths(tomllib.loads(text_before)["ntt"]["matrix"])
     for row in values:
         scale = 10000 if row[fields.index("batch_roles")] & 4 else 0.00001
@@ -357,7 +376,7 @@ def main():
     flags = ["-tune", "exp=127,naf=6,time=0.02", "32"]
     limits = "ntt_max_batch = 2\nntt_profile = 1"
     run("roles_seed", flags, settings=limits)
-    text = database.read_text(encoding="utf-8")
+    text = measurements().read_text(encoding="utf-8")
     fields, *values = ntt_matrix_lengths(tomllib.loads(text)["ntt"]["matrix"])
     for row in values:
         if (2, 2) in coverage(dict(zip(fields, row))):
@@ -512,7 +531,7 @@ def main():
     timed = ["-tune", "ntt,length=512,naf=6,time=1", "--tune-exhaustive"]
     stopped = run("compact_stop", [*timed, "--tune-seconds", "2", "16"], settings=settings)
     assert "status=time_limit" in stopped and not database.exists()
-    checkpoints = list(out.glob("interrupted.toml.*.partial"))
+    checkpoints = list((out / "cache/tune").glob("interrupted.toml.*.partial"))
     assert len(checkpoints) == 1
     resumed = run("compact_resume", [*timed, "16"], settings=settings)
     counts = re.search(r"measured=(\d+) reused=(\d+)", resumed)
@@ -622,7 +641,9 @@ def main():
     spec = "ntt,exp=61-62,naf=6-7,batch=1-2"
     grid_log = run("grid", ["-tune", spec, "16"])
     assert grid_log.count("stage1_ntt_naf_sample:") == 2
-    data = rows()
+    data = [r for r in rows() if r.get("batch_roles")]
+    cols, *published = tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"]
+    assert len(published) == 4 and "batch_scope" not in cols
     assert {r["naf_window"] for r in data} == {6, 7}
     assert {r["batch"] for r in data} == {1, 2}
     assert len(data) == 4 and all((2, 2) in coverage(r) for r in data)
@@ -660,10 +681,11 @@ def main():
     assert database.read_bytes() == snapshot
 
     # B1 is measurement provenance, including for archived middle-slice samples.
-    header = database.read_text(encoding="utf-8").split("matrix = [", 1)[0]
+    header = measurements().read_text(encoding="utf-8").split("matrix = [", 1)[0]
     old = rows()
     for row in old:
         row.pop("tested_groups", None)
+        row.pop("min_exp", None)
         row["repeats"] = 3 if row.pop("sample_phase") == 1 else 5
         for column in ("naf_columns", "sample_nonzero", "total_device_ms", "sample_pool_steps"):
             del row[column]
@@ -769,14 +791,16 @@ def main():
     layouts = set(re.findall(r" 40960 +\d+ +1:\S+:([0-3]) +\d+c ", wide))
     assert {"0", "1", "2"} <= layouts <= {"0", "1", "2", "3"}
     assert "Best " in wide
-    candidates = [r for r in rows() if r["reference_bits"] >= 720001]
+    candidates = [r for r in read_ntt_rows(database) if r["reference_bits"] >= 720001]
     assert {r["length"] for r in candidates} == {32768, 40960, 49152, 65536}
-    assert sum(r["length"] == 40960 for r in candidates) == 1
+    mixed = sorted((r for r in candidates if r["length"] == 40960), key=lambda r: r["ntt_memory_bytes"])
+    assert mixed and len({r["ntt_memory_bytes"] for r in mixed}) == len(mixed)
+    assert all(a["iter_per_s"] < b["iter_per_s"] for a, b in zip(mixed, mixed[1:]))
     database = out / "forward_outer.toml"
     log = run("forward_outer", ["-tune", "ntt,length=5120,naf=6,batch=3,time=0.25", "128"],
               convolution="weighted", settings="ntt_tile = 9\nntt_outer_radix_limit = 3\nntt_window_bits = 16")
     assert re.search(r" 5120 +\d+ +1:\S+:3 +3c ", log)
-    assert sorted(r["max_exp"] for r in rows() if r["length"] == 5120) == [124416, 126976, 129536]
+    assert sorted({r["max_exp"] for r in read_ntt_rows(database) if r["length"] == 5120}) == [124416, 126976, 129536]
     bare = run("bare", ["-tune", "--tune-seconds", "1"], settings="ntt_profile = 1")
     assert "stage1_ntt_plan: p=93" in bare and "status=time_limit" in bare
 
@@ -791,9 +815,8 @@ def main():
     for row in samples:
         scale = 100 if row[columns.index("batch")] == 3 else 1
         row[columns.index("iter_per_s")] *= scale
-        for key in ("median_ms", "stddev_seconds", "total_device_ms"):
-            row[columns.index(key)] /= scale
-    write_matrix(tail_text, columns, samples)
+    database.write_text(tail_text.split("matrix = [",1)[0] + "matrix = [\n" +
+                        "".join(f"    {json.dumps(r)},\n" for r in (columns, *samples)) + "]\n", encoding="utf-8")
     tail = run("tail_shape", ["--param", "e", "-sigma", "26", "-gpucurves", "5", "-save", "out.save", "32", "32"],
                stdin="2^57097-1\n", settings=seed + "\nntt_pad_batch = 0\nedwards_naf_window_bits = 6", convolution="auto")
     assert [(row["ntt_length"], row["ntt_batch"]) for row in ntt_executions(tail)] == [("2560", "3"), ("2560", "2")]

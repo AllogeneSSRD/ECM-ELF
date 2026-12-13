@@ -150,7 +150,7 @@ et::Fields portable_condition(const Options &o) {
         {"batch_mb",std::to_string(o.batch)},{"arena_mb",std::to_string(o.arena)},{"fold_mb",std::to_string(o.owner_mb)},
         {"env_condition_tag",json_string(o.condition_tag)}};
     for(const auto &e:tune_environment())if(e.first!="giant_seed_coop" && e.first!="s4_coop_reduce" && e.first!="s4_coop_tpb" && e.first!="s4_coop_kernel")f["env_"+e.first]=e.second;
-    return f;
+    return pt::compact_condition(std::move(f));
 }
 void configure_short_ntt_batches(const Options &o) {
     // Matching ignores only the dimensions explicitly allowed by tune-ignore;
@@ -2419,12 +2419,17 @@ void portable_ntt(Options o,pt::Calibration &updates,ecm_stage2::Word condition,
     const std::vector<std::pair<unsigned,uint64_t>> &grid,unsigned repeats) {
     struct Sink {pt::Calibration &updates;ecm_stage2::Word condition;unsigned repeats;fs::path evidence;bool skipped=false;};
     const auto &profile=updates.profile;
+    // Explicit calibration requires local evidence even if the estimator
+    // may borrow another GPU's measurements through tune_ignore.
+    condition=updates.profile.condition(pt::convolution_condition(profile.conditions.at(condition)));
     Sink sink{updates,condition,repeats,evidence};
+    unsigned reused=0;
     for(auto item:grid) {
         if(budget.expired() || stop_requests)break;
-        bool exists=false;for(const auto &s:profile.ntt)if(et::uint(s,"condition")==condition && et::uint(s,"length")==1ull<<item.first &&
+        bool exists=false;for(const auto &s:profile.ntt)if(et::uint(s,"length")==1ull<<item.first &&
+            et::uint(s,"condition")==condition &&
             et::uint(s,"batch")==item.second && et::uint(s,"repeats")>=repeats){exists=true;break;}
-        if(exists)continue;
+        if(exists){++reused;continue;}
         sink.skipped=false;
         const auto callback=[](const char *json,void *ctx) {
             auto &sink=*static_cast<Sink*>(ctx);append(sink.evidence/"ntt.jsonl",json);
@@ -2446,6 +2451,8 @@ void portable_ntt(Options o,pt::Calibration &updates,ecm_stage2::Word condition,
             o.tune_memory_mb*1048576,&slices,1,callback,&sink,o.tune_warmup) && !sink.skipped)
             throw std::runtime_error("NTT calibration failed or shape did not fit; inspect evidence");
     }
+    std::cout<<"stage2_ntt_tune: requested="<<grid.size()<<" reused="<<reused
+             <<" s4_batch_mib="<<o.batch<<std::endl;
 }
 void run_portable_ntt(const Options &o,const fs::path &destination) {
     PortableQuiet quiet;

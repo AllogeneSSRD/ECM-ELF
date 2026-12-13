@@ -1,5 +1,6 @@
 #pragma once
 #include "tune_ecm.h"
+#include "tune_condition.h"
 #include "../../tune/cpu_tune_section.h"
 #include "../../tune/tune_comments.h"
 #include "../../tune/tune_matrix_text.h"
@@ -35,8 +36,10 @@ inline constexpr unsigned stage1_probe_format=24;
 inline constexpr unsigned stage1_param_probe_format=25;
 inline constexpr unsigned numeric_ntt_type_format=26;
 inline constexpr unsigned pm1_prpll_batch_format=27;
+inline constexpr unsigned crt_interval_format=28;
+inline constexpr unsigned edwards_interval_format=29;
 inline constexpr Word length_k=1024;
-inline bool supported_format(Word value){return value>=8 && value<=pm1_prpll_batch_format;}
+inline bool supported_format(Word value){return value>=8 && value<=edwards_interval_format;}
 inline constexpr const char *matrix_column_order[]={
 #define ECM_STAGE2_TUNE_COLUMN(name) #name,
 #define ECM_STAGE2_TUNE_NTT_COLUMN(name)
@@ -206,12 +209,40 @@ inline bool is_stage1_ntt(const Fields &s) {
     const auto type=text(s,"ntt_type");
     return type==linear_ntt_type || type==weighted_ntt_type || edwards_crt_type(s);
 }
+inline unsigned crt_min_exp(const Fields& row) {
+    using namespace ecm_stage1;
+    const unsigned type=edwards_crt_type(row), length=unsigned(uint(row,"length"));
+    const bool shared=type==20 && row.count("uses") &&
+        parse_ntt_uses(text(row,"uses"))[NttUse::CrtDoubleShared]==1;
+    const unsigned lower=edwards_crt_min_exp(type,length);
+    return shared || type==21 ? std::max(lower,edwards_crt_max_exp(20,length,0,true)+1) : lower;
+}
+
+// The continuous lower bound of the measured Edwards arithmetic tier.
+// Shape, packing, radix and memory checks still run at dispatch.
+inline unsigned stage1_min_exp(const Fields& row) {
+    using namespace ecm_stage1;
+    if (edwards_crt_type(row)) return crt_min_exp(row);
+    if (text(row,"ntt_type")==linear_ntt_type) return stage1_ntt_min_exponent;
+    const auto n=unsigned(uint(row,"length")), p=unsigned(uint(row,"reference_bits"));
+    const auto base=std::max(stage1_ntt_min_exponent,n);
+    if (n<64 || !optional_uint(row,"naf_window")) return base;
+    const auto limits=edwards_ntt_limits(n);
+    return p<=limits.four ? base : p<=limits.two ? limits.four+1 : limits.two+1;
+}
+
 inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
     validate_provenance(s);
     const auto n=uint(s,"length"), batch=uint(s,"batch");
     const Word log=ecm_stage1::stage1_ntt_length_log(unsigned(n));
     const auto tile=uint(s,"tile"), radix=uint(s,"max_radix_bits");
     const auto crt=edwards_crt_type(s);
+    const bool published=s.count("quality")!=0;
+    if (s.count("origin")!=s.count("quality") ||
+        (!crt && (published || s.count("min_exp")) && (pm1 || !is_stratified_naf(s))) ||
+        (s.count("history_candidate") && (uint(s,"history_candidate")!=1 || published ||
+            !s.count("batch_scope") || s.count("batch_search") || s.count("batch_roles") || !s.count("sample_target_ms"))))
+        throw std::runtime_error("invalid Stage1 CRT record kind");
     const auto width=optional_uint(s,"reference_bits");
     const auto flow=optional_uint(s,"dataflow");
     using ecm_stage1::NttUse;
@@ -246,6 +277,24 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
             cap<width || cap>UINT32_MAX ||
             (!is_stratified_naf(s) && !is_runtime_stage1_ntt(s)))
             throw std::runtime_error("invalid Edwards CRT Stage1 NTT packing");
+    }
+    if (published || s.count("min_exp")) {
+        if (!n || n>ecm_stage1::stage1_ntt_max_length || width>UINT32_MAX ||
+            !s.count("min_exp") || uint(s,"min_exp")!=stage1_min_exp(s) ||
+            width<uint(s,"min_exp") || width>uint(s,"max_exp"))
+            throw std::runtime_error("invalid Edwards Stage1 NTT min_exp");
+        if (published && (!is_stratified_naf(s) || text(s,"curve")!="edwards" ||
+            uint(s,"naf_window")<2 || uint(s,"naf_window")>12 ||
+            optional_uint(s,"peak_bytes",uint(s,"ntt_memory_bytes"))<uint(s,"ntt_memory_bytes") ||
+            (text(s,"quality")!="coarse" && text(s,"quality")!="fine") ||
+            (text(s,"origin")!="probe" && text(s,"origin")!="search" && text(s,"origin")!="fixed") ||
+            uint(s,"b1")<2 || uint(s,"b1")>5000000000ull || s.count("sample_target_ms") ||
+            s.count("batch_scope") || s.count("batch_search") || s.count("batch_roles")))
+            throw std::runtime_error("invalid Edwards production record");
+    }
+    if (crt) {
+        using namespace ecm_stage1;
+        const auto cap=uint(s,"max_exp");
         // Weighted rows can cover a higher digit width than the measurement. The
         // advertised cap must be a whole digit-width limit or the pipeline ceiling.
         const bool weighted=is_edwards_weighted_crt(crt);
@@ -271,10 +320,10 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
        (tile==0)!=(radix2_log==0) ||
        tile>std::min(radix2_log,Word(12)) || (crt ? radix!=0 : !radix || radix>4) ||
        !uint(s,"passes_forward") || uint(s,"passes_forward")>radix2_log+mixed ||
-       uint(s,"graph_bits")>64 || uint(s,"warp_tail")>1 || !uint(s,"repeats") ||
+       uint(s,"graph_bits")>64 || uint(s,"warp_tail")>1 || (!published && !uint(s,"repeats")) ||
        !(real(s,"iter_per_s")>0) || !uint(s,"ntt_memory_bytes") ||
        optional_uint(s,"naf_memory_bytes")>uint(s,"ntt_memory_bytes") ||
-       uint(s,"ntt_memory_bytes")>uint(s,"peak_bytes") || uint(s,"peak_bytes")>uint(s,"budget_bytes") ||
+       (!published && (uint(s,"ntt_memory_bytes")>uint(s,"peak_bytes") || uint(s,"peak_bytes")>uint(s,"budget_bytes"))) ||
        text(s,"forward").empty() || text(s,"inverse").empty())
         throw std::runtime_error("invalid Stage1 NTT measurement");
     if(is_runtime_stage1_ntt(s)) {
@@ -430,6 +479,10 @@ inline bool stage1_paired(const Fields& row) {
 }
 inline bool separate_stage1_searches(const Fields& a,const Fields& b) {
     if (stage1_paired(a) != stage1_paired(b)) return true;
+    if (a.count("quality") || b.count("quality")) return a!=b;
+    if (a.count("history_candidate")!=b.count("history_candidate")) return true;
+    if (a.count("history_candidate") && (a.at("batch_scope")!=b.at("batch_scope") ||
+        optional_uint(a,"sample_phase")!=optional_uint(b,"sample_phase"))) return true;
     if (edwards_crt_type(a) && edwards_crt_type(b) &&
         (optional_uint(a,"reference_bits")!=optional_uint(b,"reference_bits") ||
          optional_uint(a,"b1")!=optional_uint(b,"b1") ||
@@ -535,7 +588,7 @@ inline void keep_stage1_winners(std::vector<Fields>& rows) {
     };
     for(size_t i=0;i<rows.size();++i) {
         auto& row=rows[i];
-        if(is_runtime_stage1_ntt(row) || row.count("prpll_build_kernel") || edwards_crt_type(row))continue;
+        if(is_runtime_stage1_ntt(row) || row.count("quality") || row.count("prpll_build_kernel") || edwards_crt_type(row))continue;
         const auto type=text(row,"ntt_type");
         const auto field=[&](const char* key) { return row.count(key) ? text(row,key) : std::string{}; };
         // Weighted digit widths follow p/length. Linear packing can be fixed
@@ -748,11 +801,8 @@ inline bool matches(const Fields &old,const Fields &current,const Ignore &ignore
     // not raw batch/arena/fold budget numbers stored in the condition.
     return true;
 }
-inline bool ntt_matches(Fields old,Fields current,const Ignore &ignore) {
-    // S4 scheduling changes do not change the standalone field benchmark.
-    for(const char *key:{"env_s4_short_batch_tune","env_s4_short_batch_hash","env_giant_seed_coop","env_s4_coop_reduce","env_s4_coop_tpb","env_s4_coop_kernel",
-        "env_s4_oracle_pin_kb","env_s4_oracle_pin_pool","env_carry_residual_mode","env_s4_weighted","env_s4_half_inverse"}) {old.erase(key);current.erase(key);}
-    return matches(old,current,ignore);
+inline bool ntt_matches(const Fields& old,const Fields& current,const Ignore &ignore) {
+    return matches(convolution_condition(old),convolution_condition(current),ignore);
 }
 // Restricted TOML arrays contain scalar table cells, never trial samples.
 inline std::vector<std::string> scalar_array(const std::string &input) {
@@ -887,7 +937,7 @@ struct Profile {
     std::string cpu_stage2_tables;
     Word revision=0;
     Word condition(Fields fields) {
-        fields.erase("program_version");fields.erase("updated_at");
+        fields=compact_condition(std::move(fields));
         for(const auto &old:conditions)if(old.second==fields)return old.first;
         const bool empty_default=conditions.count(0) && conditions.at(0).empty();
         if(conditions.size()>=max_conditions+empty_default)throw std::runtime_error("too many portable tune conditions");
@@ -934,7 +984,9 @@ struct Profile {
         validate_ntt_summary(sample);
         strip_ntt_auxiliary_timing(sample);
         if(!conditions.count(uint(sample,"condition")))throw std::runtime_error("unknown NTT measurement condition");
-        hydrate(sample,conditions.at(uint(sample,"condition")),true);
+        const auto& context=conditions.at(uint(sample,"condition"));
+        hydrate(sample,context,true);
+        sample["condition"]=std::to_string(condition(convolution_condition(context)));
         sample["verified"]="1";
         sample["ntt_type"]=quoted(stage2_ntt_type);
         for(auto &old:ntt)if(uint(old,"condition")==uint(sample,"condition") &&
@@ -1448,9 +1500,30 @@ private:
         Profile normalized;normalized.metadata=out.metadata;std::map<Word,Word> remap;
         normalized.comments=std::move(out.comments);
         normalized.cpu_stage2_tables=std::move(out.cpu_stage2_tables);
-        for(const auto &c:out.conditions) {auto fields=c.second;for(const char *key:{"env_giant_seed_coop","env_s4_coop_reduce","env_s4_coop_tpb","env_s4_coop_kernel"})fields.erase(key);remap[c.first]=normalized.condition(fields);}
-        for (const auto& [old,current]:remap)
-            normalized.comments.rename_section("[condition."+std::to_string(old)+"]","[condition."+std::to_string(current)+"]");
+        // Project before interning. Even a full legacy table can contain
+        // hundreds of policies that collapse to just one GPU or NTT key.
+        std::set<Word> full,field,stage1;
+        for (const auto* table:{&out.samples,&out.parallel})
+            for (const auto& row:*table) full.insert(source_condition(row));
+        for (const auto& row:out.ntt) field.insert(source_condition(row));
+        for (const auto* table:{&out.stage1_ntt,&out.stage1_probes,&out.pm1_stage1,&out.edwards_prpll})
+            for (const auto& row:*table) stage1.insert(source_condition(row));
+        std::map<Word,Word> field_ids,stage1_ids;
+        for (const auto& [id,fields]:out.conditions) {
+            if (full.count(id)) remap[id]=normalized.condition(fields);
+            if (field.count(id)) field_ids[id]=normalized.condition(convolution_condition(fields));
+            if (stage1.count(id)) {
+                // A missing device must never inherit a known GPU's identity.
+                const bool known=fields.count("uuid_hex") && !text(fields,"uuid_hex").empty();
+                stage1_ids[id]=normalized.condition(known ? Fields{{"uuid_hex",fields.at("uuid_hex")}} : fields);
+            }
+            if (!full.count(id) && !field.count(id) && !stage1.count(id)) {
+                if (full.empty() && field.empty() && stage1.empty()) normalized.condition(fields);
+                continue;
+            }
+            const auto current=full.count(id) ? remap.at(id) : field.count(id) ? field_ids.at(id) : stage1_ids.at(id);
+            normalized.comments.rename_section("[condition."+std::to_string(id)+"]","[condition."+std::to_string(current)+"]");
+        }
         const auto remap_condition=[&](Fields &row) {
             row["condition"]=std::to_string(remap.at(source_condition(row)));
         };
@@ -1469,16 +1542,20 @@ private:
         }
         for(const auto &record:out.ntt) {
             locate(out.ntt,record);
-            auto s=record;remap_condition(s);normalized.update_ntt(std::move(s),false);
+            auto s=record;
+            s["condition"]=std::to_string(field_ids.at(source_condition(s)));
+            normalized.update_ntt(std::move(s),false);
         }
-
+        const auto remap_stage1=[&](Fields& row) {
+            row["condition"]=std::to_string(stage1_ids.at(source_condition(row)));
+        };
         for(auto &row:out.stage1_probes) {
             locate(out.stage1_probes,row);
             if(uint(out.metadata,"format")<stage1_probe_format)
                 throw std::runtime_error("Stage1 Auto B2 rows require tune format 24");
             if(optional_uint(row,"montgomery_param") && uint(out.metadata,"format")<stage1_param_probe_format)
                 throw std::runtime_error("parameterized Stage1 Auto B2 rows require tune format 25");
-            remap_condition(row);
+            remap_stage1(row);
             normalized.update_stage1_probe(std::move(row));
         }
         Stage1RowIndex stage1_index;
@@ -1487,17 +1564,17 @@ private:
             const auto type=optional_uint(row,"pm1_type",1);
             if ((type==71 || type==74) && (!row.count("fft") || !row.count("prpll_build_kernel")))
                 continue;
-            remap_condition(row);
+            remap_stage1(row);
             normalized.update_pm1(std::move(row));
         }
         for (auto& row : out.edwards_prpll) {
             locate(out.edwards_prpll,row);
-            remap_condition(row);
+            remap_stage1(row);
             normalized.update_edwards_prpll(std::move(row));
         }
         for(auto& s:out.stage1_ntt) {
             locate(out.stage1_ntt,s);
-            remap_condition(s);
+            remap_stage1(s);
             if(uint(out.metadata,"format")<17 && s.count("sample_target_ms") && !s.count("batch_scope"))
                 s["explicit_batch"]="1";
             normalized.update_stage1_ntt(std::move(s),false,&stage1_index);
@@ -1529,10 +1606,33 @@ public:
         const bool prpll_batch=std::any_of(pm1_stage1.begin(),pm1_stage1.end(),[](const Fields& row) {
             return row.count("prpll_build_kernel") && uint(row,"batch")>1;
         });
-        out<<"[profile]\nformat = "<<(prpll_batch ? pm1_prpll_batch_format : numeric_types ? numeric_ntt_type_format : parameterized ? stage1_param_probe_format :
+        const bool intervals=std::any_of(stage1_ntt.begin(),stage1_ntt.end(),[](const Fields& row) {
+            return row.count("min_exp") || row.count("history_candidate");
+        });
+        const bool gold_intervals=intervals && std::any_of(stage1_ntt.begin(),stage1_ntt.end(),[](const Fields& row) {
+            return row.count("min_exp") && !edwards_crt_type(row);
+        });
+        out<<"[profile]\nformat = "<<(gold_intervals ? edwards_interval_format : intervals ? crt_interval_format : prpll_batch ? pm1_prpll_batch_format : numeric_types ? numeric_ntt_type_format : parameterized ? stage1_param_probe_format :
             !stage1_probes.empty() ? stage1_probe_format : scaled_length ? length_unit_format : !ntt.empty() ? format :
             samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
+        std::set<Word> used;
+        for (const auto *table:{&samples,&ntt,&stage1_ntt,&edwards_prpll,&pm1_stage1,&parallel,&stage1_probes})
+            for (const auto& row:*table) used.insert(uint(row,"condition"));
+        if (!used.empty() && used.size()<conditions.size()) {
+            Profile compact=*this;
+            compact.conditions.clear();
+            std::map<Word,Word> ids;
+            for (const auto id:used) {
+                const auto key=compact.condition(conditions.at(id));
+                ids[id]=key;
+                compact.comments.rename_section("[condition."+std::to_string(id)+"]","[condition."+std::to_string(key)+"]");
+            }
+            for (auto *table:{&compact.samples,&compact.ntt,&compact.stage1_ntt,&compact.edwards_prpll,
+                              &compact.pm1_stage1,&compact.parallel,&compact.stage1_probes})
+                for (auto& row:*table) row["condition"]=std::to_string(ids.at(uint(row,"condition")));
+            return compact.serialize(stage1_winners,include_comments);
+        }
         for(const auto &c:conditions) {
             out<<"\n[condition."<<c.first<<"]\n";
             for(const auto &f:c.second)if(f.first!="program_version" && f.first!="updated_at")out<<f.first<<" = "<<compact_literal(f.second)<<'\n';
@@ -1593,7 +1693,11 @@ public:
                 matrix.push_back(std::move(row));
             }
             out<<"\n["<<section<<"]\n";
-            write_aligned_matrix(out,matrix);
+            // Mixed profiles have many backend-specific columns. Keep the
+            // decision columns aligned, without padding the sparse tail.
+            if (intervals && section=="ntt")
+                write_aligned_matrix(out,matrix,std::find(columns.begin(),columns.end(),"uses")-columns.begin());
+            else write_aligned_matrix(out,matrix);
         };
         std::map<Word,std::vector<Fields>> groups;
         for(const auto &s:samples){auto row=compact_sample(s);groups[uint(s,"target_bits")].push_back(std::move(row));}

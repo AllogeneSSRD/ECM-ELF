@@ -161,8 +161,14 @@ tune_runtime_enabled = false
         profile = tomllib.loads(database.read_text(encoding="utf-8"))
         columns, *samples = ntt_matrix_lengths(profile["ntt"]["matrix"])
         [row] = [dict(zip(columns,sample)) for sample in samples if sample[columns.index("reference_bits")] == ref]
-        assert settings(row["uses"]) == settings(winner) and row["sample_phase"] == 2, row
-        assert abs(winner_ms - row["total_device_ms"] / row["repeats"]) <= 0.0005, row
+        assert settings(row["uses"]) == settings(winner) and row["quality"] == "fine", row
+        assert "batch_search" not in columns and "total_device_ms" not in columns
+        history = work / "cache/tune/tune.history.toml"
+        raw, *measurements = ntt_matrix_lengths(tomllib.loads(history.read_text(encoding="utf-8"))["ntt"]["matrix"])
+        [result] = [dict(zip(raw, r)) for r in measurements if r[raw.index("reference_bits")] == ref
+                    and r[raw.index("batch_roles")] and r[raw.index("batch_roles")] & 4]
+        assert result["sample_phase"] == 2 and settings(result["uses"]) == settings(winner)
+        assert abs(winner_ms - result["total_device_ms"] / result["repeats"]) <= 0.0005, result
 
         winner_profile = work / "winner.toml"
         write_profile(winner_profile,profile,columns,row)
@@ -259,7 +265,7 @@ tune_runtime_enabled = false
         assert "stage1_ntt_recheck:" in hot and "stage1_ntt_use_scan:" not in hot, hot
         if length == 512:
             previous_search = work / "previous-search.toml"
-            previous_search.write_text(database.read_text(encoding="utf-8").replace("/uses-v7","/uses-v6"),
+            previous_search.write_text(history.read_text(encoding="utf-8").replace("/uses-v7","/uses-v6"),
                                        encoding="utf-8")
             migrated = run(work,"migrated",previous_search,length,tile,tune)
             check_use_scan(migrated,ref,length)
@@ -275,7 +281,8 @@ tune_runtime_enabled = false
         def by_reference(trace):
             parts = re.split(r"stage1_ntt_entry: type=1 length=768 max_exp=\d+ p=(\d+)", trace)
             return {int(ref): part for ref, part in zip(parts[1::2], parts[2::2])}
-        columns, *all_rows = ntt_matrix_lengths(tomllib.loads(database.read_text(encoding="utf-8"))["ntt"]["matrix"])
+        history = root / "cache/tune" / f"{label}.history.toml"
+        columns, *all_rows = ntt_matrix_lengths(tomllib.loads(history.read_text(encoding="utf-8"))["ntt"]["matrix"])
         if percent is None:
             hot_by_ref = by_reference(run(root,"hot95",database,768,8,["--tune-exhaustive","-tune",spec,str(b1)],max_batch=12))
         scans_by_ref = by_reference(log)

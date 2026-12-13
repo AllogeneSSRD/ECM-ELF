@@ -47,7 +47,8 @@ inline Stage1Throughput auto_stage1_cost(const Profile &profile, std::string_vie
         if (!condition.count("uuid_hex") || text(condition,"uuid_hex")!=uuid ||
             !row.count("curve") || text(row,"curve")!=(edwards?"edwards":"mont0") ||
             (!edwards && optional_uint(row,"naf_window")) ||
-            batch>max_batch || (memory_bytes && uint(row,"peak_bytes")>memory_bytes)) continue;
+            row.count("history_candidate") || batch>max_batch || optional_uint(row,"min_exp")>bits ||
+            (memory_bytes && optional_uint(row,"peak_bytes",optional_uint(row,"ntt_memory_bytes"))>memory_bytes)) continue;
         if(reference!=bits) {
             // Only down-project nearby, wider measurements in the same carry segment
             // regime. The measured packing and memory then cover the target.

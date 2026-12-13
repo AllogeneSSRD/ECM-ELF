@@ -182,6 +182,26 @@ matrix = [
     assert run('--matches',original,other,'')=='false'
     default_ignore='gpu,driver,cuda,backend,environment'
     assert run('--matches',original,other,default_ignore)=='true'
+    # Arena/owner limits and inactive defaults do not describe a measured
+    # execution path. Strict matching must still distinguish S4 arithmetic.
+    changed = out/'changed_limits.toml'
+    def with_policy(values):
+        changed.write_text(base.replace('[width.512]', values + '\n[width.512]'), encoding='utf-8')
+    with_policy('arena_mb = 6400\nenv_arena_cap_kb = 6553600\nfold_mb = 960\n'
+                'env_fold_device_max_mb = 960\nbatch_mb = 64\nenv_s4_batch_mb = 64\n'
+                'env_giant_chain_block = 64\nenv_host_event_wait = 0\nenv_s4_timing_fifo = 1')
+    assert run('--matches',original,changed,'')=='true'
+    reduced = tomllib.loads(run('--merge',original,changed))
+    assert len(reduced['condition']) == len(summaries(reduced)) == 1
+    assert 'arena_mb' not in reduced['condition']['0'] and 'env_s4_batch_mb' not in reduced['condition']['0']
+    with_policy('batch_mb = 128\nenv_s4_batch_mb = 128')
+    adjusted = tomllib.loads(run('--merge',original,changed))
+    assert len(adjusted['condition']) == len(summaries(adjusted)) == 2
+    assert adjusted['condition']['1']['env_s4_batch_mb'] == 128 and 'batch_mb' not in adjusted['condition']['1']
+    with_policy('env_s4_weighted = 1')
+    assert run('--matches',original,changed,default_ignore)=='false'
+    with_policy('env_unrecognized_experiment = 1')
+    assert run('--matches',original,changed,'')=='false'
     dangling = out/'dangling_condition.toml'
     dangling.write_text(base.replace('condition = 0','condition = 99'), encoding='utf-8')
     assert summaries(tomllib.loads(run('--roundtrip', dangling))) == summaries(tomllib.loads(run('--roundtrip', original)))
@@ -189,7 +209,8 @@ matrix = [
     without_default = out/'without_default_condition.toml'
     without_default.write_text(base.replace('[condition.0]', '[condition.7]').replace('condition = 0', 'condition = 99'), encoding='utf-8')
     recovered = tomllib.loads(run('--roundtrip', without_default))
-    assert recovered['condition']['0'] == {} and recovered['condition']['1']['uuid_hex'] == '0123456789abcdef0123456789abcdef'
+    # The dangling row keeps its anonymous identity. Unreferenced GPU entries are pruned.
+    assert recovered['condition'] == {'0': {}}
     assert summaries(recovered)[0]['condition'] == 0
     assert run('--matches', without_default, original, default_ignore) == 'false'
     without_conditions = out/'without_conditions.toml'
@@ -201,7 +222,7 @@ matrix = [
         f'[condition.{i}]\nuuid_hex = "{i:032x}"\n' for i in range(1, 257)
     ) + '[width.512]' + base.split('[width.512]', 1)[1], encoding='utf-8')
     full_roundtrip = run('--roundtrip', full_conditions)
-    assert len(tomllib.loads(full_roundtrip)['condition']) == 257
+    assert tomllib.loads(full_roundtrip)['condition'] == {'0': {}}
     full_conditions.write_text(full_roundtrip, encoding='utf-8')
     assert run('--roundtrip', full_conditions) == full_roundtrip
     altered=out/'altered_environment.toml'

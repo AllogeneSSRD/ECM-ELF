@@ -255,7 +255,7 @@ CUDA 会按算术位宽和设备驻留条件决定短尾能否直接递推。合
 
 `--tune-d`、`--tune-b2`、`--tune-exponents`使用逗号列表，其中exponents表示实际位数；显式D表限定搜索范围。格式8每个位宽一个`matrix`，首行为列名，后续行与表头对齐；同参数重复执行合并repeats、均值和样本标准差，不同参数保留多行。行内保存来源程序版本与UTC更新时间，版本不影响匹配或累计，普通/承载通过`carrier_exponent`和`modulus_kind`独立记录，算术位宽自动恢复，详见[算术路径字段](../architecture/AUTO_B2.md#toml-中的算术路径)。不产生`[sample.*]`或未访问的模型网格。兼容其他程序版本的format 8，并将旧条件级版本迁入行内；format 8以前的不兼容结构须重新生成，失败不覆盖原文件；队列进度和Stage1 save不受影响。控制台保留`ecm_tune_progress`等进度，内部诊断保存在证据日志。
 
-`--tune ntt`可用`--length-log2 a:b`与`--tune-slices s,...`测指定长度和批量，或用等级1…10预设。输出分别记录每秒域卷积数和每秒批调用数；它们不是ECM曲线吞吐。计时边界、预算跳过和格式见[NTT tune](../architecture/AUTO_B2.md#ntt-tune)。
+`--tune ntt`可用`--length-log2 a:b`与`--tune-slices s,...`测指定长度和批量，或用等级1…10预设。修改 S4 分块或树预算后可继续调优，`stage2_ntt_tune` 报告本轮复用数。见[预算与条件复用](TUNE.md#预算与条件复用)。输出分别记录每秒域卷积数和每秒批调用数；它们不是ECM曲线吞吐。计时边界、预算跳过和格式见[NTT tune](../architecture/AUTO_B2.md#ntt-tune)。
 
 用 `--tune ecm --tune-merge A.toml --tune-merge B.toml --tune-file combined.toml` 汇集合格摘要，再让 `tune_file` 指向结果。同形状的实测摘要优先保留样本数较多的一行，次数相同时采用较新的记录。不同形状各自保留。可用 `--tune-ntt-profile NTT.toml` 导入组件。该命令不运行 GPU 测试，输出应使用独立文件。[合并规则](../architecture/AUTO_B2.md#汇集预计算结果)。
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 SHAPE = ('condition', 'target_bits', 'arithmetic_bits', 'carrier_exponent', 'modulus_kind',
-         'b1', 'b2', 'd', 'groot_balanced', 'fold_resident', 'frontier_resident', 'execution_path',
+         'b1', 'b2', 'd', 'groot_balanced', 'groot_subtree', 'fold_resident', 'frontier_resident', 'execution_path',
          'giant_chunk_points', 'giant_chain_min', 'giant_force_ladder', 'giant_tail_balance', 'giant_chain_block', 'baby_coop', 'giant_coop', 'seed_coop', 'reduce_coop', 'reduce_threads', 'reduce_kernel')
 PHASES = ('shape', 'setup', 'baby', 'ftree', 'main_setup', 'inverse_setup',
           'giant_loop', 'descent', 'accum', 'finalize')
@@ -146,6 +146,7 @@ def aggregate(samples, *, fresh=True):
     for original in samples:
         row = {k:v for k,v in original.items() if k in KEEP}
         row['groot_balanced'] = sample_groot_layout(original)
+        row.setdefault('groot_subtree', 0)
         row['giant_tail_balance'] = int(original.get('giant_tail_balance',0))
         row['giant_chain_block'] = int(original.get('giant_chain_block',64))
         row['baby_coop']=int(original.get('baby_coop',0))

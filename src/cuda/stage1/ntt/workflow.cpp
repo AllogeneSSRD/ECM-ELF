@@ -721,7 +721,8 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             auto last_save = Clock::now(), last_progress = last_save;
             auto progress_started = last_save;
             bool first_poll = true;
-            auto rate_clock=last_save;unsigned rate_cursor=control.resume;
+            auto rate_clock = last_save;
+            unsigned rate_cursor = control.resume;
             ecm_stage1_gpu_progress::SpeedWindow iter_speed;
             if (workspace.size) control.workspace = &workspace;
             Clock::time_point loop_started;
@@ -735,10 +736,20 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 start_curve_prefetch(*prefetch, N, unsigned(p), carrier, words, prefetch_host_headroom,
                                      next_backend, opt.execution.device_index, options);
             };
+            const auto sample_progress = [&](unsigned cursor, Clock::time_point now) {
+                if (first_poll) {
+                    progress_started = now;
+                } else {
+                    // Async streams can poll the same completed window many times.
+                    // Charge the whole interval to the next cursor advance.
+                    if (cursor <= rate_cursor) return;
+                    iter_speed.add(cursor - rate_cursor, std::chrono::duration<double,std::milli>(now - rate_clock).count());
+                }
+                rate_clock = now;
+                rate_cursor = cursor;
+            };
             const auto report_progress = [&](unsigned cursor, Clock::time_point now, bool stop) {
-                if (first_poll)progress_started=now;
-                else if(cursor>=rate_cursor)iter_speed.add(cursor-rate_cursor, std::chrono::duration<double,std::milli>(now-rate_clock).count());
-                rate_clock=now;rate_cursor=cursor;
+                sample_progress(cursor, now);
                 if (first_poll || cursor == count || stop || now - last_progress >= std::chrono::seconds(2)) {
                     const double eta = cursor == count ? 0 : iter_speed.speed() > 0 ? iter_speed.remaining(count, cursor) : -1;
                     ecm_ts_fprintf(stdout, "stage1_ntt_progress: %s=%u/%u (%.1f%%) elapsed=%.3f iter_per_s=%.3f eta=%.3f\n",
@@ -757,6 +768,9 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 return ecm_mersenne_ntt::Control::Action{!checkpoint.path().empty() && (stop || due), stop};
             };
             control.checkpoint = [&](unsigned cursor, const auto& points) {
+                // Draining queued work for a checkpoint can advance both streams
+                // past the last poll. Account for that work before excluding I/O.
+                sample_progress(cursor, Clock::now());
                 const auto payload = encode_snapshot(count, cursor, curves, lanes, naf_window, points);
                 const bool ok = has_checkpoint ? checkpoint.write_blob(ecm_stage1_curve_record(0), payload)
                                                : checkpoint.import_payload(payload, sigmas);
@@ -764,7 +778,8 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                     throw ecm_stage1_checkpoint::Error(ecm_stage1_checkpoint::RestoreState::IoFailure,
                                                        "cannot persist NTT Stage1 checkpoint");
                 has_checkpoint = true;
-                last_save = Clock::now();rate_clock=last_save;
+                last_save = Clock::now();
+                rate_clock = last_save;
             };
 
             phase = FailureSource::Device;

@@ -17,6 +17,10 @@ inline void parse_ntt_tune_spec(std::string spec, NttTuneGrid& grid) {
         grid.pm1 = true;
         spec.erase(0, 4);
     }
+    if (!grid.pm1 && spec == "ntt,reselect") {
+        grid.reselect = true;
+        return;
+    }
     if (spec.empty() || spec == "ntt") return;
     if (spec.rfind("ntt,", 0) == 0) spec.erase(0, 4);
     else if (spec.front() == ',') spec.erase(0, 1);

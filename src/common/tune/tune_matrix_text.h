@@ -52,10 +52,11 @@ inline std::vector<std::string> read_matrix_row(std::string_view line) {
 }
 
 // The first row contains column names. Every cell is already a TOML literal.
-inline void write_aligned_matrix(std::ostream& out, const std::vector<std::vector<std::string>>& matrix) {
+inline void write_aligned_matrix(std::ostream& out, const std::vector<std::vector<std::string>>& matrix,
+                                 std::size_t aligned_columns = std::size_t(-1)) {
     std::vector<std::size_t> widths(matrix.front().size());
     for (const auto& row : matrix)
-        for (std::size_t i = 0; i < row.size(); ++i)
+        for (std::size_t i = 0; i < row.size() && i < aligned_columns; ++i)
             widths[i] = (std::max)(widths[i], row[i].size());
 
     out << "matrix = [\n";

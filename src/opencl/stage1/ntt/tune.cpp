@@ -985,6 +985,7 @@ unsigned select_ntt_window(Runtime& runtime, const Stage1Options& opts, unsigned
 int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool exhaustive, unsigned seconds,
         void (*compact_progress)(const std::string&)) {
     try {
+        if (grid.reselect) throw std::invalid_argument("ntt,reselect requires CUDA");
         if (!std::isfinite(b1) || b1 < 2 || b1 > 5000000000.)
             throw std::invalid_argument("OpenCL Stage1 tune B1 must be in 2..5000000000");
         const bool edwards = !grid.pm1 && opts.execution.selection.curve == CurveModel::Edwards;

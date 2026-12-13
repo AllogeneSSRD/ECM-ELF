@@ -193,13 +193,12 @@ def main():
             columns.append("uses")
             faster.append("")
         faster[columns.index("uses")] = recipe
-        # Give the same-B1 row a lower rate while preserving timing consistency.
+        # Production decisions retain the measured rate, not the sample timings.
         slower = faster.copy()
         slower[columns.index("b1")] = b1
         slower[columns.index("uses")] = ""
         slower[columns.index("iter_per_s")] /= 2
-        for field in ("median_ms", "total_device_ms", "stddev_seconds"):
-            slower[columns.index(field)] *= 2
+        assert "median_ms" not in columns
         expected = saved_points_expected(p, b1, sigma, curves)
         for name, rows in (("cross_b1_only", [faster]), ("cross_b1_faster", [faster, slower])):
             work, command = fixture(name, model="ed", extra=settings)
@@ -224,8 +223,87 @@ def main():
         columns, values = ntt_matrix_lengths(tomllib.loads(profile)["ntt"]["matrix"])
         row = dict(zip(columns, values))
         assert (row["reference_bits"], row["bpw"]) == (source, 26)
-        recipe = "CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1"
-        recipe = "EDWARDS_MIXED_3=0, " + recipe
+        # Recreate a legacy profile with two overlapping probes, a pinned
+        # Graph and three complementary automatic plans. No GPU timing
+        # differences can change the expected coverage or the winners.
+        assert row["min_exp"] == 768 and row["origin"] == "fixed"
+        history = seed / "cache/tune/tune.history.toml"
+        raw = tomllib.loads(history.read_text(encoding="utf-8"))["ntt"]["matrix"]
+        [winner] = [dict(zip(raw[0], r)) for r in raw[1:] if r[raw[0].index("batch_search")]]
+        for field in ("history_candidate", "min_exp", "batch_scope", "batch_search", "batch_roles",
+                      "capacity_iter_per_s", "tested_groups"):
+            winner.pop(field, None)
+
+        def measurement(bits, cap, divisor, fused=False, uses="EDWARDS_MIXED_3=1", fixed=False):
+            graph = 8 if fixed else (16 if bits == 17669 else 64)
+            result = dict(winner, reference_bits=bits, max_exp=cap, graph_bits=graph,
+                          b1=44000000 if bits == 17669 else 128, uses=uses,
+                          bpw=(bits + 767) // 768, dataflow=EDWARDS_2XY_FREQUENCY if fused else 0,
+                          iter_per_s=winner["iter_per_s"] / divisor,
+                          median_ms=winner["median_ms"] * divisor,
+                          total_device_ms=winner["total_device_ms"] * divisor)
+            if fixed or bits != 17669:
+                result.update(batch_scope=f"crt/20/{bits}/128/8/768/0/{8 if fixed else -1}/1/3/3",
+                              batch_search="fixture", batch_roles=14)
+            return result
+
+        legacy = [measurement(17669, 19290, 5, True), measurement(17669, 19674, 6),
+                  measurement(19290, 19290, 1, True), measurement(19290, 19290, 7, True, fixed=True),
+                  measurement(19674, 19674, 2, uses="EDWARDS_MIXED_3=1, CRT_DOUBLE_SHARED=1"),
+                  measurement(20058, 20058, 3, uses="")]
+        names = list(dict.fromkeys(k for r in legacy for k in r))
+        matrix = [names] + [[r.get(key, "") for key in names] for r in legacy]
+        head = profile.split("[ntt]", 1)[0].replace("format = 28", "format = 26")
+        work, command = fixture("crt_publish", model="ed", extra=settings)
+        production = work / "tune.toml"
+        production.write_text(head + "[ntt]\nmatrix = [\n" +
+                              "".join(f"    {json.dumps(r)},\n" for r in matrix) + "]\n", encoding="utf-8")
+        before = production.read_bytes()
+        reselect = command + ["-tune", "ntt,reselect"]
+        log = run(work, reselect, "migrate")
+        assert "edwards_rows=6->4" in log and "stage1_ntt_naf_sample:" not in log, log
+        cache = work / "cache/tune"
+        assert (cache / "tune.toml.legacy").read_bytes() == before
+        local = cache / "tune.history.toml"
+        assert len(tomllib.loads(local.read_text(encoding="utf-8"))["ntt"]["matrix"]) == 7
+        published = production.read_bytes()
+        doc = tomllib.loads(published.decode())
+        assert doc["profile"]["format"] == 28
+        cols, *plans = doc["ntt"]["matrix"]
+        assert not {"batch_scope", "sample_phase", "tested_groups", "median_ms"}.intersection(cols)
+        assert {tuple(r[cols.index(k)] for k in ("min_exp", "max_exp", "graph_bits")) for r in plans} == {
+            (768, 19290, 64), (768, 19290, 8), (19291, 19674, 64), (768, 20058, 64)}
+        for label in ("repeat", "rebuild"):
+            if label == "rebuild":
+                production.rename(work / "saved.toml")
+            run(work, reselect, label)
+            assert production.read_bytes() == published
+        local.write_bytes(b"[profile]\nformat=28\n[ntt]\nmatrix = [\n")
+        failure = run(work, reselect, "corrupt", ok=False)
+        assert "tune.history.toml" in failure and production.read_bytes() == published, failure
+        print("PASS legacy CRT migration, interval union, pinned Graph, offline rebuild and damaged history", flush=True)
+
+        # Force a role change independently of GPU timing. A full search
+        # never scans signed-column replay on the separate baseline here.
+        prior = next(r for r in raw[1:] if r[raw[0].index("batch_search")])
+        for key, value in {"dataflow": 0, "max_exp": 19674, "uses": "EDWARDS_MIXED_3=1, CRT_SIGNED_GRAPH=2",
+                           "iter_per_s": winner["iter_per_s"] / 1000, "median_ms": winner["median_ms"] * 1000,
+                           "total_device_ms": winner["total_device_ms"] * 1000}.items():
+            prior[raw[0].index(key)] = value
+        header = history.read_text(encoding="utf-8").split("[ntt]", 1)[0]
+        history.write_text(header + "[ntt]\nmatrix = [\n" +
+                           "".join(f"    {json.dumps(r)},\n" for r in raw) + "]\n", encoding="utf-8")
+        seed_command = [str(exe), "--config", str(seed / "ecm.toml"), "--ntt-diagnostics"]
+        run(seed, seed_command + ["-tune", tune + ",force", str(b1)], "force")
+        after = tomllib.loads(history.read_text(encoding="utf-8"))["ntt"]["matrix"]
+        records = [dict(zip(after[0], r)) for r in after[1:]]
+        assert sum(bool(r.get("batch_search")) for r in records) == 1, records
+        assert any(r.get("history_candidate") and not r.get("batch_roles") and r["dataflow"] == 0
+                   and "CRT_SIGNED_GRAPH=2" in r["uses"] for r in records), records
+        warm = run(seed, seed_command + ["-tune", tune, str(b1)], "reuse")
+        assert "stage1_ntt_reuse:" in warm and "stage1_ntt_naf_sample:" not in warm, warm
+        print("PASS force retires the prior CRT role and reuses the new result", flush=True)
+        recipe = "EDWARDS_MIXED_3=0, CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1"
         # Pin the fused dual-stream recipe regardless of which benchmark won.
         row.update(uses=recipe, dataflow=EDWARDS_2XY_FREQUENCY, max_exp=source)
         for name, p, target_b1, extra, measured_naf_bytes, reused in (
@@ -256,6 +334,50 @@ def main():
                 assert (execution["ntt_bits"], execution["ntt_bpw"], execution["ntt_plan_max_exp"]) == (str(p), "25", str(source)), log
             assert saved_points(work / "out.save", p, target_b1, True) == saved_points_expected(p, target_b1, sigma, curves)
         print("PASS Stage1 NTT cross-exponent reuse, max_exp and live NAF budget", flush=True)
+
+        # With no checkpoints and the whole run inside the averaging window,
+        # the rate must include polls that saw no newly completed GPU marker.
+        work, command = fixture("crt_async_progress", model="ed",
+                                extra=settings + "progress_average_seconds = 60\n")
+        (work / "tune.toml").write_bytes((out / "below_cap" / "tune.toml").read_bytes())
+        call, data = direct(work, command, 18451, 8192, sigma, curves)
+        log = run(work, call, text=data)
+        assert f'uses="{recipe}"' in log, log
+        samples = re.findall(r"stage1_ntt_progress: columns=(\d+)/(\d+) .*?elapsed=([\d.]+) iter_per_s=([\d.]+)", log)
+        assert samples and samples[0][0] == "0" and samples[-1][0] == samples[-1][1], log
+        for done, _, elapsed, rate in samples[1:]:
+            elapsed, rate = float(elapsed), float(rate)
+            assert 0 < elapsed < 60 and rate > 0, log
+            # Both logged quantities are rounded to three decimal places.
+            assert abs(rate * elapsed - int(done)) <= (rate + elapsed) * 0.0005 + 1e-6, log
+        print("PASS async CRT progress includes time between GPU completions", flush=True)
+
+        # Two measurements share the same ceiling and batch. The faster
+        # four-spectrum plan can be excluded by a Graph pin or a live budget.
+        slow = dict(row, reference_bits=18451, bpw=25, b1=256, graph_bits=16,
+                    uses="EDWARDS_MIXED_3=1", iter_per_s=row["iter_per_s"] / 2)
+        records = (list(row), list(slow.values()), list(row.values()))
+        matrix = "".join(f"    {json.dumps(r)},\n" for r in records)
+        combined = profile.split("[ntt]", 1)[0] + "[ntt]\nmatrix = [\n" + matrix + "]\n"
+        for name, constraints, graph, checked in (
+            ("ranked", "", 64, 1),
+            ("fallback", "naf_memory_mb = 4\n", 16, 2),
+            ("pinned", "ntt_window_bits = 16\n", 16, None),
+        ):
+            work, command = fixture(f"crt_cache_{name}", model="ed",
+                                    extra='ntt_convolution = "20"\nntt_length = 768\n' + constraints)
+            cache = work / "tune.toml"
+            cache.write_text(combined, encoding="utf-8")
+            call, data = direct(work, command, 18451, 256, sigma, curves)
+            log = run(work, call, text=data)
+            assert "stage1_ntt_selection: source=tune " in log, log
+            execution, = ntt_executions(log)
+            assert execution["ntt_graph_bits"] == str(graph), log
+            if checked:
+                assert f"candidates=2 checked={checked} length=768 max_exp=19290 graph={graph} " in log, log
+            assert cache.read_text(encoding="utf-8") == combined
+            assert saved_points(work / "out.save", 18451, 256, True) == saved_points_expected(18451, 256, sigma, curves)
+        print("PASS CRT cache ranks compatible measurements and retains constrained fallbacks", flush=True)
 
         p = 18451
         total = 2 * curves
@@ -373,7 +495,7 @@ def main():
                 assert {int(w) for w, _, refine in screened if refine == "1"} == set(winners.values()), section
                 assert {int(w) for w in re.findall(r"stage1_ntt_round: .*?naf=(\d+) phase=fine", section)} == set(winners.values()), section
             rows = tune_rows(screen / "tune.toml")
-            assert {row["naf_window"] for row in rows if row["sample_phase"] == 2} == set(winners.values()), rows
+            assert {row["naf_window"] for row in rows if row["quality"] == "fine"} == set(winners.values()), rows
             warm = run(screen, tune, "warm")
             assert warm.count("stage1_ntt_reuse: type=") == 2 * len(winners) and "phase=coarse" in warm, warm
             assert "stage1_ntt_naf_sample:" not in warm, warm
@@ -444,7 +566,12 @@ def main():
             rows = [row for row in tune_rows() if row["ntt_type"] == f"stage1_crt{kind}"]
             assert rows and len(rows) == len({row["length"] for row in rows}), rows
             assert all(row["reference_bits"] == p and row["batch"] == curves for row in rows)
-            assert all(row["sample_phase"] == 2 and row["repeats"] == 2 and
+            assert all(row["quality"] == "fine" and "batch_scope" not in row and
+                       "sample_phase" not in row and row["min_exp"] <= p <= row["max_exp"] for row in rows)
+            history = tune_rows(work / "cache/tune/tune.history.toml")
+            assert any(row.get("history_candidate") for row in history), history
+            rows = [row for row in history if row["ntt_type"] == f"stage1_crt{kind}" and row.get("batch_search")]
+            assert rows and all(row["sample_phase"] == 2 and row["repeats"] == 2 and
                        not row.get("tested_groups") for row in rows), rows
             reused = run(work, tune, f"command_reuse_{kind}")
             assert "stage1_ntt_reuse:" in reused and "stage1_ntt_naf_sample:" not in reused, reused
@@ -546,8 +673,10 @@ def main():
         profile_text = (pair / "tune.toml").read_text(encoding="utf-8")
         edge = run(pair, pair_cmd + ["-tune", request.replace(f"exp={p}", "exp=6638-6677"), str(b1)], "edge")
         assert "type=21 length=256 max_exp=6676 p=6676" in edge, edge
-        assert all(row["reference_bits"] == p for row in tune_rows(pair / "tune.toml")
-                   if row["ntt_type"] == "stage1_crt21"), edge
+        assert {row["reference_bits"] for row in tune_rows(pair / "cache/tune/tune.history.toml")
+                if row["ntt_type"] == "stage1_crt21"} == {p, 6676}, edge
+        [chosen] = [row for row in tune_rows(pair / "tune.toml") if row["ntt_type"] == "stage1_crt21"]
+        assert (chosen["min_exp"], chosen["max_exp"]) == (6639, 6676), chosen
         length_only = run(pair, pair_cmd + ["-tune", request.replace(f"exp={p}", "length=256"), str(b1)], "length_only")
         assert "type=21 length=256 max_exp=6676 p=6676" in length_only and "type=20 length=384" in length_only, length_only
         for outside in (6638, 6677):
@@ -584,10 +713,8 @@ def main():
         columns, *values = ntt_matrix_lengths(tomllib.loads(profile_text)["ntt"]["matrix"])
         [row] = [row for row in values if row[columns.index("ntt_type")] == "stage1_crt21"
                  and row[columns.index("reference_bits")] == p]
-        row[columns.index("reference_bits")] = outside
+        assert row[columns.index("min_exp")] > outside
         row[columns.index("iter_per_s")] *= 10
-        for field in ("median_ms", "total_device_ms", "stddev_seconds"):
-            row[columns.index(field)] /= 10
         matrix = "matrix = [\n" + "".join(f"    {json.dumps(record)},\n" for record in (columns, row)) + "]\n"
         (stale / "tune.toml").write_text(profile_text.split("[ntt]", 1)[0] +
                                         "[ntt]\n" + matrix, encoding="utf-8")
@@ -632,6 +759,7 @@ def main():
             columns.append("uses")
             row.append("")
         row[columns.index("uses")] = "CRT_DOUBLE_SHARED=1"
+        row[columns.index("min_exp")] = 6639
         row[columns.index("max_exp")] = 6894
 
         def write_recipe(path):
@@ -672,6 +800,23 @@ def main():
             assert saved_points(forced / "out.save", p, b1, True) == saved_points_expected(p, b1, sigma, 1)
         print("PASS Type20 double sharing use roles, winner publication, warm reuse and capacity admission", flush=True)
 
+        def check_graph_table(log, mode, published):
+            kind = "signed" if mode == 1 else "parts"
+            direct, graph = log.split(f"stage1_ntt_crt_graph: mode={kind} ")
+            header = r"Option\s+iter/s\s+vs Base\s+GPU ms\s+Status\s+Uses"
+            title = re.match(r"base=(\S+) baseline_iter_per_s=([\d.]+)\n[^\n]*" + header, graph)
+            assert re.search(header, direct) and title, log
+            rows = dict(re.findall(r"([34]spec\+(?:shared\+)?\w+)\s+([\d.]+)", direct))
+            base, rate = title.groups()
+            direct_rate = max(map(float, rows.values()))
+            assert rows[base] == rate and float(rate) == direct_rate, log
+            for streams in ("single", "dual", "async"):
+                assert re.search(rf"[34]spec\+(?:shared\+)?{kind}\+{streams}\s+", graph), log
+            graph_rate = max(map(float, re.findall(rf"{kind}\+\w+\s+([\d.]+)", graph)))
+            # The table rounds rates to three decimals.
+            if abs(graph_rate - direct_rate * 1.02) > 0.002:
+                assert (f"CRT_SIGNED_GRAPH={mode}" in published) == (graph_rate > direct_rate * 1.02), log
+
         # An odd split must preserve the original order across every CRT slot.
         work, cmd = fixture("crt20_dual_stream_odd", model="ed", extra=settings)
         tune_request = f"ntt,type=20,exp={outside},naf=6,batch=3,time=0.05,repeat=1:1"
@@ -680,17 +825,12 @@ def main():
         for streams in ("single", "dual", "async"):
             for fields in (3, 4):
                 assert f"{fields}spec+{streams}" in log, log
-            assert f"signed+{streams}" in log, log
         profile = work / "tune.toml"
         prefix = profile.read_text(encoding="utf-8").split("[ntt]", 1)[0]
         [record] = tune_rows(profile)
         [published] = re.findall(r'stage1_ntt_use_best: batch=3 .*?uses="([^"]*)"', log)
         assert published == record["uses"], log
-        direct_rate = max(map(float, re.findall(r"[34]spec\+\w+\s+([\d.]+)", log)))
-        graph_rate = max(map(float, re.findall(r"signed\+\w+\s+([\d.]+)", log)))
-        # The table rounds rates to three decimals.
-        if abs(graph_rate - direct_rate * 1.02) > 0.002:
-            assert ("CRT_SIGNED_GRAPH=1" in published) == (graph_rate > direct_rate * 1.02), log
+        check_graph_table(log, 1, published)
         call, data = direct(work, cmd, outside, b1, sigma, 3)
         expected = saved_points_expected(outside, b1, sigma, 3)
         record.update(dataflow=EDWARDS_2XY_FREQUENCY, max_exp=6638)
@@ -738,17 +878,12 @@ def main():
             work, cmd = fixture(f"crt20_parts_{length}", model="ed", extra=wide)
             request = f"ntt,type=20,exp={exponent},naf=8,batch=3,time=0.05,repeat=1:1"
             log = run(work, cmd + ["-tune", request, str(b1)], "tune")
-            for streams in ("single", "dual", "async"):
-                assert f"parts+{streams}" in log, log
             profile = work / "tune.toml"
             prefix = profile.read_text(encoding="utf-8").split("[ntt]", 1)[0]
             [record] = tune_rows(profile)
             [published] = re.findall(r'stage1_ntt_use_best: batch=3 .*?uses="([^"]*)"', log)
             assert published == record.get("uses", "") and "CRT_SIGNED_GRAPH=1" not in published, log
-            direct_rate = max(map(float, re.findall(r"[34]spec\+(?:shared\+)?\w+\s+([\d.]+)", log)))
-            graph_rate = max(map(float, re.findall(r"parts\+\w+\s+([\d.]+)", log)))
-            if abs(graph_rate - direct_rate * 1.02) > 0.002:
-                assert ("CRT_SIGNED_GRAPH=2" in published) == (graph_rate > direct_rate * 1.02), log
+            check_graph_table(log, 2, published)
             expected = saved_points_expected(exponent, b1, sigma, 3)
             call, data = direct(work, cmd, exponent, b1, sigma, 3)
             for three in range(1 + bool(mixed_cap)):
@@ -757,7 +892,8 @@ def main():
                     if shared:
                         uses.append("CRT_DOUBLE_SHARED=1")
                     uses.extend(("CRT_DUAL_STREAM=1", "CRT_DUAL_STREAM_ASYNC=1", "CRT_SIGNED_GRAPH=2"))
-                    record.update(uses=", ".join(uses), max_exp=mixed_cap if three else cap)
+                    lower = {512: 13019, 768: 19291}[length] if shared else length
+                    record.update(uses=", ".join(uses), min_exp=lower, max_exp=mixed_cap if three else cap)
                     matrix = (list(record), list(record.values()))
                     profile.write_text(prefix + "[ntt]\nmatrix = [\n" +
                                        "".join(f"    {json.dumps(row)},\n" for row in matrix) + "]\n", encoding="utf-8")
@@ -1153,7 +1289,7 @@ def main():
             assert "stage1_ntt_runtime_tune: p=65521 batch=1-1" in log
             columns, *values = ntt_matrix_lengths(tomllib.loads((work / "tune.toml").read_text(encoding="utf-8"))["ntt"]["matrix"])
             rows = [dict(zip(columns,row)) for row in values]
-            fine = [r for r in rows if r["sample_phase"] == 2 and r["naf_window"] == 6 and r["batch"] == 1]
+            fine = [r for r in rows if (r.get("quality") == "fine" or r.get("sample_phase") == 2) and r["naf_window"] == 6 and r["batch"] == 1]
             if mode == "default":
                 assert "stage1_ntt_selection: source=tune" in log
                 assert any(r["length"] == 2560 and r["naf_window"] == 6 for r in rows)

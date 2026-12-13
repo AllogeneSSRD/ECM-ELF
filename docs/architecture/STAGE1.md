@@ -80,7 +80,9 @@ task 的默认构造从 [生成默认值](../../src/platform/generated/configura
 
 [scalar.h](../../include/ecm/stage1/scalar.h)统一声明 LCM 标量与主机 NAF 位图；构造、位读取和 digit 方法全部在现有 [ecm_stage1_exp.cpp](../../src/common/stage1/scalar.cpp)，没有新增标量转发层或第二个实现 TU。NAF 的字段、布局、窗口范围和编码保持，设备只消费已有位图/数据合同。
 
-[progress.h](../../include/ecm/stage1/progress.h)声明共享 screen 格式和实时速度窗口，实现在 [progress.cpp](../../src/common/stage1/progress.cpp)。应用在 worker 配置归一化后设置 `progress_average_seconds`：默认0，以最近一次有效采样估计 s/curve 和剩余时间；正值为实际采样时长的滚动窗口，范围0–60秒，按已完成工作量／采样时长计算，最旧片段跨越边界时按比例截取。CPU 与 CUDA 复用同一个统计实现。无进度、零时长和非有限采样不进入窗口；恢复的既有进度不作为新工作。CUDA 采样保持排除准备和 checkpoint I/O，stdout 文本协议、刷新频率、最终任务计时保持。配置定义、默认与双语说明只在 [配置定义](../../config/ecm_options.json)维护。
+[Stage1 速度窗口](../../src/common/stage1/progress.cpp)按新增工作量除以采样时长计算。CPU 与 CUDA 共用窗口。`progress_average_seconds` 默认为 0，取最近一次有效采样。正值最多 60 秒，按实际时长滚动平均，最旧片段跨越边界时按比例截取。窗口忽略无进度、零时长和非有限样本。恢复前完成的工作不计入当前速度。
+
+[CUDA NTT](../../src/cuda/stage1/ntt/workflow.cpp) 从主循环首次轮询开始计时。异步双流以两条流都完成的游标为准。重复轮询同一游标时，等待时间累积到下次推进。保存检查点前，先计入两条流追平时完成的工作，再排除序列化和写盘时间。`stage1_ntt_progress` 的 `iter_per_s` 按每条曲线报告，调优表的 `iter_per_s` 按整批报告。
 
 共享选择、主机准备、CPU/GPU host workflow、Montgomery 构造/codec 和结果发布已提取；队列读写已集中于主机读写 Module；Montgomery 环境策略、私有执行合同和应用 PARI 已收口。实际设备同步、回读、资源管理继续依赖 CUDA。独立主机构建的真实依赖记录同时覆盖 task、标量与进度实现，不包含 CUDA SDK 头。
 

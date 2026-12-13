@@ -140,6 +140,26 @@ int main(int argc,char **argv) {
         auto current=profile.conditions.at(0),different=current;different["program_version"]="\"0.0.1\"";
         require(p::matches(current,different,p::Ignore::parse("")),"provenance version became a measurement condition");
         require(profile.condition(different)==0,"version-only difference created a new condition");
+        // A change to an unrelated memory limit or S4 tuning switch must
+        // not force new standalone NTT measurements.
+        auto policy=current;
+        policy["arena_mb"]="6400";policy["env_arena_cap_kb"]="6553600";
+        policy["batch_mb"]=policy["env_s4_batch_mb"]="64";
+        policy["env_fold_device_max_mb"]="960";policy["env_host_event_wait"]="0";
+        policy["env_giant_chain_block"]="64";policy["env_s4_timing_fifo"]="1";
+        p::Profile compact;
+        require(compact.condition(current)==compact.condition(policy),"budget split the GPU identity");
+        policy["env_s4_batch_mb"]="128";policy["batch_mb"]="128";
+        auto changed=compact.condition(policy);
+        require(changed!=0 && compact.conditions.at(changed).count("env_s4_batch_mb") &&
+            !compact.conditions.at(changed).count("batch_mb"),"S4 batch schedule lost or duplicated");
+        policy["env_s4_weighted"]="1";
+        require(!p::matches(current,policy,p::Ignore{}),"different S4 arithmetic was pooled");
+        require(p::ntt_matches(current,policy,p::Ignore::parse("")),"S4 setting split convolution calibration");
+        auto foreign_policy=policy;foreign_policy["uuid_hex"]=p::quoted("another-device");
+        require(!p::ntt_matches(current,foreign_policy,p::Ignore::parse("")),"strict NTT device isolation lost");
+        auto tagged=policy;tagged["env_condition_tag"]=p::quoted("test");
+        require(!p::ntt_matches(current,tagged,p::Ignore::parse("")),"explicit environment tag ignored");
         p::Profile field;field.condition(current);
         auto ntt=[](double time,unsigned tile) {
             Fields f={{"coop_outer","false"},{"warp_tail","true"},{"compact_scratch","true"},{"condition","0"},{"length","8"},{"log2_length","3"},{"batch","1"},{"tile",std::to_string(tile)},
@@ -151,6 +171,10 @@ int main(int argc,char **argv) {
         require(field.update_ntt(ntt(1,3)) && field.update_ntt(ntt(3,3)),"NTT repeat accumulation failed");
         require(field.ntt.size()==1 && ecm_stage2::tune::uint(field.ntt.front(),"repeats")==2 &&
             std::abs(ecm_stage2::tune::real(field.ntt.front(),"mean_seconds")-2)<1e-12,"NTT mean is not weighted by repeats");
+        auto borrowed=ntt(2,3);
+        borrowed["condition"]=std::to_string(field.condition(policy));
+        require(field.update_ntt(borrowed) && field.ntt.size()==1 &&
+            p::optional_uint(field.ntt.front(),"repeats")==3,"duplicate field calibration under another S4 policy");
         require(field.update_ntt(ntt(2,4)) && field.ntt.size()==2,"different NTT parameters were discarded");
         {std::ofstream out(path);out<<field.serialize();}
         require(p::Profile::load(path).serialize()==field.serialize(),"NTT matrix roundtrip changed statistics");

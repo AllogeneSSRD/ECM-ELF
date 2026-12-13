@@ -1,5 +1,6 @@
 #include "tune.h"
 #include "crt_edwards.h"
+#include "edwards_tune_store.h"
 #include "common/stage1/ntt/batch_timing.h"
 #include "common/stage1/ntt/naf_tune.h"
 #include "pm1_crt.h"
@@ -202,7 +203,6 @@ Fields encode(const Measurement& m, unsigned iterations) {
 struct BatchSelection {
     unsigned best = 0, economical = 0, find_target = 0;
     unsigned crt_batch_first = 0; // Publish only one row per selected batch role.
-    bool crt_screen = false;
 };
 
 std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::string& search, BatchSelection selection = {});
@@ -213,7 +213,51 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
              const std::string& forced_search = {}, const ecm_stage1::Stage1Request* request = nullptr, BatchSelection selection = {}) {
     if (path.empty() || rows.empty()) return;
     ecm_io::TuneFileWriter writer{std::filesystem::path(path)};
-    auto db = load(std::filesystem::path(path), &writer);
+    auto production = load(std::filesystem::path(path), &writer);
+    // Goldilocks searches keep their batch/Graph search state in the same
+    // device-local history as CRT. Paired decisions stay in production.
+    const bool gold_search = !partial && !replace_scope.empty() && !selection.crt_batch_first &&
+        edwards_store::managed(rows.front());
+    pt::Profile gold_history;
+    if (gold_search) gold_history=edwards_store::history(path);
+    const bool gold_imported=gold_search && edwards_store::import_legacy(gold_history,production);
+    auto& db=gold_search ? gold_history : production;
+    // Short probes can flush both Goldilocks and CRT samples together.
+    const auto split=partial || gold_search ? rows.end() : std::stable_partition(rows.begin(),rows.end(),
+        [](const Fields& r){return !edwards_store::managed(r);});
+    if (split!=rows.end()) {
+        auto history=edwards_store::history(path);
+        const bool imported=edwards_store::import_legacy(history,db);
+        const auto id=std::to_string(history.condition({{"uuid_hex",pt::quoted(device.uuid)}}));
+        std::vector<Fields> samples(std::make_move_iterator(split),std::make_move_iterator(rows.end()));
+        rows.erase(split,rows.end());
+        for (auto& row:samples) row["condition"]=id;
+        if (selection.crt_batch_first) {
+            pt::Profile merged;
+            merged.conditions=history.conditions;
+            auto& prior=history.stage1_ntt;
+            for (auto& old:prior) {
+                if (old.at("condition")!=id || !old.count("batch_search") ||
+                    pt::text(old,"batch_scope")!=replace_scope) continue;
+                if (request && pt::text(old,"batch_search")==forced_search && fits_recorded_memory(old,device,*request)) {
+                    merged.update_stage1_ntt(std::move(old));
+                    old.clear();
+                } else edwards_store::retire(old);
+            }
+            prior.erase(std::remove_if(prior.begin(),prior.end(),[](const Fields& row){return row.empty();}),prior.end());
+            for (auto& sample:samples) merged.update_stage1_ntt(std::move(sample));
+            samples=compact_batch_rows(std::move(merged.stage1_ntt),forced_search,selection);
+        }
+        for (auto& sample:samples) history.update_stage1_ntt(std::move(sample));
+        for (auto& row:rows) {
+            row["condition"]=std::to_string(db.condition({{"uuid_hex",pt::quoted(device.uuid)}}));
+            db.update_stage1_ntt(std::move(row),observation);
+        }
+        edwards_store::publish(path,writer,db,history,imported);
+        return;
+    }
+    for (auto& row:rows)
+        if (pt::edwards_crt_type(row)) row["min_exp"]=std::to_string(pt::crt_min_exp(row));
     const auto condition = std::to_string(db.condition({{"uuid_hex", pt::quoted(device.uuid)}}));
     for (auto& row : rows) row["condition"] = condition;
     if (!replace_scope.empty()) {
@@ -238,27 +282,6 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
                     merged.update_stage1_ntt(old);
             for (auto& row : rows) merged.update_stage1_ntt(std::move(row));
             rows = compact_batch_rows(std::move(merged.stage1_ntt),forced_search,selection);
-        }
-        if (selection.crt_batch_first) {
-            using ecm_stage2::tune::uint;
-            const auto last = uint(*std::max_element(rows.begin(),rows.end(),[](const Fields& a,const Fields& b) {
-                return uint(a,"batch") < uint(b,"batch");
-            }),"batch");
-            const auto& current = rows.front();
-            db.stage1_ntt.erase(std::remove_if(db.stage1_ntt.begin(),db.stage1_ntt.end(),[&](const Fields& old) {
-                if (belongs(old)) return true;
-                if (selection.crt_screen || old.at("condition") != condition || old.count("batch_scope") || !pt::is_stratified_naf(old) ||
-                    pt::text(old,"ntt_type") != pt::text(current,"ntt_type")) return false;
-                // Replace older unscoped CRT sweeps only within this workload and batch range.
-                const auto batch = uint(old,"batch");
-                if (batch < selection.crt_batch_first || batch > last) return false;
-                for (const char* field : {"length","reference_bits","b1","naf_window","graph_bits"})
-                    if (uint(old,field) != uint(current,field)) return false;
-                return true;
-            }),db.stage1_ntt.end());
-            for (auto& row : rows) db.update_stage1_ntt(std::move(row));
-            writer.write(db.serialize(true));
-            return;
         }
         // An unselected batch normally stays out of a compact search. Keep
         // measuring published decisions, and retain new memory/rate tradeoffs.
@@ -289,7 +312,8 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
                 for (const char* key : {"batch_scope","batch_search","batch_roles","capacity_iter_per_s"}) old.erase(key);
     }
     for (auto& row : rows) db.update_stage1_ntt(std::move(row),observation);
-    writer.write(db.serialize(!partial && !observation));
+    if (gold_search) edwards_store::publish(path,writer,production,db,gold_imported);
+    else writer.write(db.serialize(!partial && !observation));
 }
 
 struct Cancelled : std::runtime_error { Cancelled() : std::runtime_error("Stage1 NTT tune stopped") {} };
@@ -569,7 +593,8 @@ std::optional<Cached> decode(const Fields& row, const Packing& shape, unsigned p
     if ((fixed.tile && tile != unsigned(fixed.tile)) || (fixed.outer && outer != unsigned(fixed.outer)) ||
         (fixed.window >= 0 && window != fixed.window) ||
         (fixed.warp_tail == 0 && warp) || (fixed.warp_tail == 1 && tile >= 5 && !warp)) return {};
-    if (weighted && base.tight_weighted_bound && !same_edwards_tier(row,p)) return {};
+    if (weighted && base.tight_weighted_bound &&
+        (p < pt::optional_uint(row,"min_exp") || !same_edwards_tier(row,p))) return {};
     auto o = base;
     o.length = shape.length;
     o.bpw = shape.bpw;
@@ -712,6 +737,7 @@ std::optional<Cached> decode_crt(const Fields& row, const Stage1NttOptions& base
     using ecm_stage1::edwards_crt_packing;
     const auto type = pt::edwards_crt_type(row);
     if (!type || (!pt::is_stratified_naf(row) && !(observations && pt::is_runtime_stage1_ntt(row))) ||
+        p < (row.count("min_exp") ? uint(row,"min_exp") : pt::crt_min_exp(row)) ||
         p > uint(row,"max_exp") || uint(row,"batch") != batch ||
         uint(row,"naf_window") != window ||
         (base.edwards_crt_type() && base.edwards_crt_type() != type) ||
@@ -947,7 +973,7 @@ Plan describe(const Device& device, unsigned p, unsigned batch, const Stage1NttO
 
 bool compatible_workload(const Fields& row, const ecm_stage1::Stage1Request& request, unsigned window) {
     using ecm_stage2::tune::uint;
-    return row.count("sample_target_ms") && pt::text(row,"curve") == curve_name(request) &&
+    return (row.count("sample_target_ms") || row.count("quality")) && pt::text(row,"curve") == curve_name(request) &&
            uint(row,"naf_window") == window;
 }
 
@@ -1172,7 +1198,11 @@ std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::stri
     for (size_t i=0; i<rows.size(); ++i) {
         auto& row=rows[i];
         const auto b=unsigned(uint(row,"batch"));
-        if (selection.crt_batch_first && (!roles.count(b) || winners.at(b)!=i)) continue;
+        if (selection.crt_batch_first && (!roles.count(b) || winners.at(b)!=i)) {
+            edwards_store::retire(row);
+            retained.push_back(std::move(row));
+            continue;
+        }
         if (!roles.count(b)) {
             for (const char* key : {"batch_scope","batch_search","batch_roles","capacity_iter_per_s"}) row.erase(key);
             retained.push_back(std::move(row));
@@ -1232,8 +1262,10 @@ public:
         : device_(device), request_(request), p_(p), window_(window), grid_(grid), deadline_(deadline),
           naf_samples_(naf_samples) {
         for (const auto& row : db.stage1_ntt) {
-            if (pt::stage1_paired(row)) continue;
+            if (pt::stage1_paired(row) || row.count("quality")) continue;
             const auto crt = pt::edwards_crt_type(row);
+            if (crt && (ecm_stage2::tune::uint(row,"reference_bits")!=p ||
+                ecm_stage2::tune::uint(row,"b1")!=uint64_t(request.b1))) continue;
             if (crt && !include_crt && !request.options.execution.ntt.edwards_crt_type()) continue;
             const auto& condition = db.conditions.at(ecm_stage2::tune::uint(row,"condition"));
             if ((!crt && !fits_recorded_memory(row,device,request)) || !condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid ||
@@ -1260,7 +1292,10 @@ public:
         const auto& path = request_.options.execution.ntt.tune_file;
         if (path.empty()) return;
         const auto key = device_.uuid + "/" + scope + "/" + search + "/" + std::to_string(grid_.group_ms);
-        checkpoint_ = path + "." + std::to_string(ecm_io::fingerprint(key)) + ".partial";
+        const auto suffix = "." + std::to_string(ecm_io::fingerprint(key)) + ".partial";
+        checkpoint_ = edwards_store::cache(path).string() + suffix;
+        if (!std::filesystem::exists(checkpoint_) && std::filesystem::exists(path+suffix))
+            checkpoint_ = path+suffix;
         if (grid_.force) return;
         for (const auto& row : load(checkpoint_).stage1_ntt)
             if (fits_recorded_memory(row,device_,request_) && row.count("batch_scope") && pt::text(row,"batch_scope")==scope && same_workload(row,request_,window_))
@@ -1301,7 +1336,10 @@ public:
         if (test.rate > 0) {
             // Another process may have raised the record or changed this search while the GPU ran.
             ecm_io::TuneFileWriter writer{std::filesystem::path(path)};
-            auto db = load(std::filesystem::path(path), &writer);
+            auto production=load(std::filesystem::path(path),&writer);
+            pt::Profile history;
+            if (window_) history=edwards_store::history(path);
+            auto& db=window_ ? history : production;
             const auto belongs = [&](const Fields& row) {
                 const auto& condition = db.conditions.at(uint(row,"condition"));
                 if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex")!=device_.uuid) return false;
@@ -1346,7 +1384,8 @@ public:
                     db.stage1_ntt.insert(db.stage1_ntt.end(),retained.begin(),retained.end());
                     history_ = std::move(retained);
                 }
-                writer.write(db.serialize(true));
+                if (window_) edwards_store::publish(path,writer,production,db,false);
+                else writer.write(db.serialize(true));
                 if (newer || test.rate > previous) best = test;
                 status = newer || test.rate > previous ? "updated" : "retained";
                 accent = EcmLogAccent::Improved;
@@ -1480,6 +1519,7 @@ public:
         if (rows.empty()) return;
         for (auto& row : rows) {
             row["batch_scope"]=pt::quoted(scope);
+            row.erase("history_candidate");
             if (selection.crt_batch_first) row.erase("explicit_batch");
             else if (grid_.batch_explicit) row["explicit_batch"]="1";
             row.erase("batch_search");
@@ -1489,8 +1529,9 @@ public:
             if (!checkpoint_.empty()) persist(checkpoint_,device_,std::move(rows),{},true);
             return;
         }
-        if (grid_.force)
-            persist(request_.options.execution.ntt.tune_file,device_,std::move(rows),scope,false,false,search,&request_,selection);
+        if (grid_.force || selection.crt_batch_first)
+            persist(request_.options.execution.ntt.tune_file,device_,std::move(rows),scope,false,false,search,
+                    grid_.force ? &request_ : nullptr,selection);
         else {
             auto retained = compact_batch_rows(std::move(rows),search,selection);
             persist(request_.options.execution.ntt.tune_file,device_,std::move(retained),scope,false,false,{},nullptr,selection);
@@ -1732,6 +1773,15 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
         const bool mixed = baseline.plan.uses[NttUse::MixedThree] != NttUses::automatic;
         const auto modes = crt_dual_stream ? 3 : 1;
         std::array<Score,3> stream_best{};
+        const auto option_name = [](const NttUses& uses) {
+            std::string name = uses[NttUse::MixedThree] == 1 ? "3spec" : "4spec";
+            if (uses[NttUse::CrtDoubleShared] == 1) name += "+shared";
+            if (uses[NttUse::CrtSignedGraph] == 1) name += "+signed";
+            if (uses[NttUse::CrtSignedGraph] == 2) name += "+parts";
+            name += uses[NttUse::CrtDualStream] != 1 ? "+single" :
+                    uses[NttUse::CrtDualStreamAsync] == 1 ? "+async" : "+dual";
+            return name;
+        };
         ecm_log_accent(EcmLogAccent::Subtitle,
             "stage1_ntt_crt_joint: mixed_choices=%d double_choices=%d stream_choices=%d\n",
             mixed ? 2 : 1,crt_shared ? 2 : 1,modes);
@@ -1747,8 +1797,7 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
                         uses[NttUse::CrtDualStream] = 1;
                         uses[NttUse::CrtDualStreamAsync] = mode-1;
                     }
-                    const auto name = std::string(three ? "3spec" : "4spec") + (shared ? "+shared" : "") +
-                                      (mode == 2 ? "+async" : mode ? "+dual" : "+single");
+                    const auto name = option_name(uses);
                     SampleReport report;
                     const bool original = uses.values == baseline.plan.uses.values;
                     const auto score = original ? baseline :
@@ -1765,6 +1814,10 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
         // each stream mode one extra measurement, even if it lost above.
         if (signed_graph) {
             const auto direct = winner.rate;
+            ecm_log_accent(EcmLogAccent::Subtitle,
+                "stage1_ntt_crt_graph: mode=%s base=%s baseline_iter_per_s=%.3f\n",
+                graph_mode == 1 ? "signed" : "parts",option_name(winner.plan.uses).c_str(),direct);
+            use_table_header("Uses",option_width,true);
             for (int mode = 0; mode < modes; ++mode) {
                 const auto& best = stream_best[mode];
                 if (!best.rate) continue;
@@ -1772,8 +1825,7 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
                 options.uses[NttUse::CrtSignedGraph] = graph_mode;
                 SampleReport report;
                 const auto score = matrix.sample(options,best.batch,SamplePhase::Fine,nullptr,0,false,&report);
-                const auto name = std::string(graph_mode == 1 ? "signed+" : "parts+") +
-                                  (mode == 2 ? "async" : mode ? "dual" : "single");
+                const auto name = option_name(options.uses);
                 auto details = options.uses.text();
                 if (!report.skip_reason.empty()) details += " (" + report.skip_reason + ')';
                 use_table_row(name.c_str(),score.rate,score.group_ms,
@@ -2135,7 +2187,9 @@ bool tune_windows(const Device& device, const ecm_stage1::Stage1Request& request
                   const Candidates& shapes, const ecm_stage1::NttTuneGrid& grid, TuneNafSamples& naf_samples,
                   const std::vector<unsigned>& windows, bool compete, bool exhaustive, double deadline,
                   bool recheck_cached = false) {
-    const auto db = grid.force ? pt::Profile{} : load(request.options.execution.ntt.tune_file);
+    const auto& path=request.options.execution.ntt.tune_file;
+    const auto db = grid.force ? pt::Profile{} :
+        (!windows.empty() && windows.front() ? edwards_store::history(path) : load(path));
     std::deque<WindowSearch> searches;
     std::map<unsigned,WindowSearch*> leaders;
     bool finished = false;
@@ -3744,7 +3798,6 @@ bool tune_crt_windows(const Device& device, const ecm_stage1::Stage1Request& req
     std::map<unsigned,unsigned> leaders;
     BatchSelection selection;
     selection.crt_batch_first = grid.batch.first;
-    selection.crt_screen = true;
     try {
         for (unsigned w : windows) {
             const auto memory = edwards_crt_capacity(device.index,p,w,request.options.execution.naf_memory_mb,candidate);
@@ -3856,6 +3909,15 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
                  bool exhaustive, unsigned seconds) {
     using namespace ecm_stage1;
     try {
+        if (grid.reselect) {
+            const auto& path=task.execution.ntt.tune_file;
+            ecm_io::TuneFileWriter writer{std::filesystem::path(path)};
+            auto profile=load(path,&writer);
+            auto history=edwards_store::history(path);
+            const bool imported=edwards_store::import_legacy(history,profile);
+            edwards_store::publish(path,writer,profile,history,imported,true);
+            return 0;
+        }
         if (!(b1 >= 2 && b1 <= 5000000000.0)) throw std::invalid_argument("invalid tune B1");
         if(grid.exact_width && grid.pm1)
             throw std::invalid_argument("exact-width NTT tune requires ECM");
@@ -3904,15 +3966,25 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
         if (grid.batch.first > task.execution.ntt.max_batch)
             throw std::invalid_argument("requested batch exceeds [stage1] ntt_max_batch");
         const auto& path=task.execution.ntt.tune_file;
-        if (!path.empty() && std::filesystem::is_regular_file(path)) {
+        if (!path.empty() && (std::filesystem::is_regular_file(path) ||
+                (edwards && std::filesystem::is_regular_file(edwards_store::history_path(path))))) {
             ecm_io::TuneFileWriter writer{std::filesystem::path(path)};
             auto profile=load(std::filesystem::path(path),&writer);
+            if (edwards && (crt || gold)) {
+                auto history=edwards_store::history(path);
+                const bool imported=edwards_store::import_legacy(history,profile);
+                if (imported || (!history.stage1_ntt.empty() &&
+                    std::none_of(profile.stage1_ntt.begin(),profile.stage1_ntt.end(),edwards_store::managed)))
+                    edwards_store::publish(path,writer,profile,history,imported,true);
+            }
             const bool graph_compacted=pt::compact_stage1_graphs(profile.stage1_ntt);
             if (!profile.stage1_ntt.empty() && (graph_compacted || profile.stage1_compacted ||
                     pt::optional_uint(profile.metadata,"format")<pt::format))
                 writer.write(profile.serialize(true));
         }
         const auto device = device_info(task.execution.device_index, task.execution.ntt.memory_mib);
+        ecm_ts_fprintf(stdout,"stage1_ntt_memory: ntt_memory_mib=%u available_budget_mib=%.1f naf_memory_mb=%u\n",
+            ntt.memory_mib,double(device.budget)/1048576.0,task.execution.naf_memory_mb);
         ecm_ts_fprintf(stdout,"ntt_shape = type:forward_points:pfa or PRPLL_type:H:M:W:variant\n");
         ecm_ts_fprintf(stdout,"convolution 0=linear 1=weighted 13=KoalaBear+TeddyBear 20=weighted CRT 21=weighted CRT (fusion windows)\n");
         std::vector<unsigned> windows;
@@ -3936,7 +4008,7 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
                         windows.size()>1,exhaustive,deadline,true);
             }
             if(!measured && crt) {
-                const auto db=grid.force?pt::Profile{}:load(ntt.tune_file);
+                const auto db=grid.force?pt::Profile{}:edwards_store::history(ntt.tune_file);
                 for(const unsigned type:{20u,13u,21u}) {
                     if(!grid.accepts_type(type) || (ntt.edwards_crt_type() && ntt.edwards_crt_type()!=type))continue;
                     for(const auto& options:short_crt_candidates(p,ntt,type,false)) {
@@ -3953,7 +4025,7 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
         auto plan = gold && !wide_grid ? plan_tune_lengths(ntt,grid,edwards) : std::vector<TuneSize>{};
         if (crt) append_crt_tune_lengths(plan,ntt,grid);
         for (const auto type : prpll_types) append_prpll_tune_lengths(plan,ntt,grid,type);
-        const auto crt_db = !grid.force && crt ? load(ntt.tune_file) : pt::Profile{};
+        const auto crt_db = !grid.force && crt ? edwards_store::history(ntt.tune_file) : pt::Profile{};
         std::stable_sort(plan.begin(),plan.end(),[](const auto& a,const auto& b) { return a.max_exp < b.max_exp; });
         std::map<unsigned,std::array<Score,2>> crt_comparisons;
         for (const auto& entry : plan)
@@ -4033,21 +4105,53 @@ std::optional<Cached> best_crt_plan(const ecm_stage1::Stage1Request& request, co
         std::optional<Cached> saved;
         BatchMemory saved_memory{};
         bool fresh = false;
+        // Different reference exponents, B1s and Graph lengths can compete
+        // for this request. Keep the original rows for other requests.
+        struct Entry { const Fields* row; Cached plan; };
+        std::vector<Entry> ranked;
         for (const auto& row : db.stage1_ntt) {
             if (pt::edwards_crt_type(row) != type) continue;
             const auto& condition = db.conditions.at(uint(row,"condition"));
             if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid) continue;
-            const auto plan = decode_crt(row,options,p,batch,window);
-            if (!plan || !(plan->rate > 0) || (type != 20 && saved && plan->rate <= saved->rate)) continue;
-            const auto memory = reusable_crt_memory(row,device,p,batch,window,naf_budget_mb,plan->options);
+            auto plan = decode_crt(row,options,p,batch,window);
+            if (plan && plan->rate > 0) ranked.push_back({&row,std::move(*plan)});
+        }
+        std::stable_sort(ranked.begin(),ranked.end(),[](const Entry& a,const Entry& b) {
+            return a.plan.rate > b.plan.rate;
+        });
+        const bool probe = options.runtime_enabled && request.b1 >= 2;
+        unsigned checked = 0;
+        const Fields* selected = nullptr;
+        for (const auto& entry : ranked) {
+            const auto& plan = entry.plan;
+            const auto key = std::make_pair(plan.options.length,plan.options.crt_fusion);
+            // Only runtime probes need to know about slower, already covered
+            // shapes. Never mark a shape covered before checking admission.
+            if (saved) {
+                if (!probe || type != 20) break;
+                if (!fill_reference) {
+                    if (saved->options.crt_fusion == Fusion::FourWay) break;
+                    if (key.first != saved->options.length || key.second != Fusion::FourWay) continue;
+                }
+                if (covered.count(key)) continue;
+            }
+            ++checked;
+            const auto memory = reusable_crt_memory(*entry.row,device,p,batch,window,naf_budget_mb,plan.options);
             if (!memory) continue;
-            if (type == 20) covered.emplace(plan->options.length,plan->options.crt_fusion);
-            if (!saved || plan->rate > saved->rate) {
+            if (type == 20) covered.insert(key);
+            if (!saved) {
                 saved = plan;
                 saved_memory = *memory;
+                selected = entry.row;
             }
         }
-        if (options.runtime_enabled && request.b1 >= 2) {
+        if (request.options.execution.ntt_diagnostics && selected && ranked.size() > 1)
+            ecm_ts_fprintf(stdout,"stage1_ntt_crt_cache: type=%u p=%u batch=%u naf=%u candidates=%zu checked=%u "
+                "length=%u max_exp=%u graph=%u reference_bits=%u b1=%llu iter_per_s=%.3f\n",
+                type,p,batch,window,ranked.size(),checked,saved->options.length,unsigned(uint(*selected,"max_exp")),
+                unsigned(saved->options.window),unsigned(pt::optional_uint(*selected,"reference_bits")),
+                static_cast<unsigned long long>(pt::optional_uint(*selected,"b1")),saved->rate);
+        if (probe) {
             const auto sample = [&](const Stage1NttOptions& candidate) {
                 const auto key = std::make_pair(candidate.length,candidate.crt_fusion);
                 if (covered.count(key)) return;
@@ -4403,7 +4507,7 @@ unsigned production_window(const ecm_stage1::Stage1Request& request, unsigned p,
             const auto crt_row = pt::edwards_crt_type(row);
             if (!crt_row && !fits_recorded_memory(row,device,request)) continue;
             const bool runtime = pt::is_runtime_stage1_ntt(row);
-            if (!runtime && !row.count("sample_target_ms")) continue;
+            if (!runtime && !row.count("sample_target_ms") && !row.count("quality")) continue;
             const auto w = unsigned(uint(row,"naf_window")), batch = unsigned(uint(row,"batch"));
             if ((configured && w != configured) || (!edwards && w) || (edwards && !w && !configured) ||
                 (fixed_batch && batch != limit)) continue;
@@ -4600,7 +4704,7 @@ unsigned select_production_batch(const ecm_stage1::Stage1Request& request, unsig
             if (crt && !crt_cap) continue;
             const bool weighted = pt::text(row,"ntt_type") == pt::weighted_ntt_type;
             if (p > pt::optional_uint(row,"max_exp")) continue;
-            const bool modern = row.count("sample_target_ms") != 0;
+            const bool modern = row.count("sample_target_ms") || row.count("quality");
             if (modern && !compatible_workload(row,request,window)) continue;
             if (!modern && window && !pt::is_runtime_stage1_ntt(row)) continue;
             const bool runtime = pt::is_runtime_stage1_ntt(row);
