@@ -91,6 +91,8 @@ tune_runtime_enabled=false
     log_text = log.read_text(errors="replace")
     phases = re.search(r"final shift took (\d+)ms .*? (\d+)ms, polymult (\d+)ms", log_text)
     if phases:
+        stream = re.search(r"(\d+) streamed final inversion batches", log_text)
+        result["streamed_batches"] = int(stream[1]) if stream else 0
         result.update(zip(("shift_ms", "sequence_product_ms", "polymult_ms"), map(int, phases.groups())))
     if backend == "gwpoly":
         result["poly_size"] = row["poly-size"]
@@ -103,6 +105,7 @@ tune_runtime_enabled=false
         choice = next(line for line in log_text.splitlines() if "cpu-auto-b2:" in line)
         fields = dict(re.findall(r"([\w-]+)=(\S+)", choice))
         result["polymult_hits"] = int(fields.get("polymult_hits", 0))
+        result["probe_overrides"] = int(fields.get("probe_overrides", 0))
         key, size = ("L", engine["polymult-length"]) if backend == "eds-gw" else ("P", row["poly-size"])
         if (int(fields["D"]), int(fields[key])) != (row["d"], size):
             raise ValueError(f"forecast and execution differ in {folder}")

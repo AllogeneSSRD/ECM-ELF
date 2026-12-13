@@ -68,7 +68,8 @@ using TuneCandidate = ecm_gw_stage2_tune_plan;
 // Baseline first, followed by admitted D and F-tree alternatives.
 std::vector<TuneCandidate> tune_candidates(mpz_srcptr n,uint64_t b1,uint64_t b2,const Options&);
 ecm_pm::Exchange polymult_exchange();
-int benchmark_polymult(const ecm_pm::Request&,ecm_pm::Sample*,uint32_t);
+int benchmark_polymult(const ecm_pm::Request&,ecm_pm::Sample*,uint32_t,
+                       const ecm_pm::Bounds* =nullptr,ecm_pm::Geometry* =nullptr);
 const char* cpu();
 const char* identity();
 const char* load_error();

@@ -26,6 +26,19 @@ struct Sample {
     double baseline; // Paired default price for model terms that cannot replay the winner.
 };
 struct Rules { const Sample* rows; uint32_t count; uint64_t* applied; };
+// Optional automatic planning entry. A null output sample buffer performs
+// preflight only. Measurement reconstructs the same coefficient FFT context.
+struct Bounds {
+    uint64_t b1,b2,d;
+    const char* known; // colon-separated decimal factors, or null
+};
+struct Geometry {
+    uint64_t d,degree,length,terms;
+    uint32_t fft_length,lanes,cache;
+    double planned_mib;
+    char layout[256],isa[16];
+};
+using Automatic = int (*)(const Request*,const Bounds*,Geometry*,Sample*,uint32_t,char*,uint32_t);
 using Exchange = Rules (*)(Rules);
 using Measure = int (*)(const Request*, Sample*, uint32_t, char*, uint32_t);
 }

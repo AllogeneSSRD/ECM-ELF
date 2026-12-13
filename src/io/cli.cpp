@@ -44,7 +44,7 @@ void print_usage(const char* prog) {
               << "  " << name << " -tune [ntt][,type=T[:T...]][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune pm1[,ntt][,type=71|74][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune cpu_stage1[,curve=e:m0][,exp=12511:32749][,b1=100000][,naf=8:9:10][,threads=1:4][,iter=4096:32768,segments=4 | ,mode=steady,time=1:5][,warmup=256][,repeat=3:7][,keep=2][,fft=all|nearby,fft_ms=100]\n"
-              << "  " << name << " -tune cpu_polymult[,bits=17807][,threads=4][,eds=102400x34560][,tree=16384][,repeat=3][,memory_mib=4060]\n"
+              << "  " << name << " -tune cpu_polymult[,bits=17807][,threads=4][,b1=44000000,b2=100000000000-1000000000000,preview=1 | ,eds=102400x34560,tree=16384][,repeat=3][,memory_mib=4060]\n"
               << "  " << name << " -tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P|A-B]\n"
               << R"(
 Curve and task:

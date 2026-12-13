@@ -1,34 +1,92 @@
 // Included by gwpoly.cpp. Exercise the production operations and their
 // normal safety margins. Only the explicit CPU tune command enters here.
 namespace ecm_gwpoly {
-int benchmark_polymult(const ecm_pm::Request& r,ecm_pm::Sample* out,uint32_t capacity) {
+int benchmark_polymult(const ecm_pm::Request& r,ecm_pm::Sample* out,uint32_t capacity,
+                       const ecm_pm::Bounds* bounds,ecm_pm::Geometry* plan) {
     using namespace ecm_pm;
     const bool eds=r.kind==raw || r.kind==prepared;
     const size_t s=r.size,h=r.source;
-    if(capacity<3 || r.bits<1024 || r.bits>1048576 || !r.threads || r.threads>256 ||
+    if(r.bits<1024 || r.bits>1048576 || !r.threads || r.threads>256 ||
        r.repeats<3 || r.repeats>31 || !(r.repeats&1) || !r.memory_mib || r.memory_mib>1048576 ||
-       r.kind>fold || r.mersenne>1 || s<1024 || s>4194304 || !h || h>s ||
-       (eds?(h<2 || polymult_fft_size(s)!=s):h!=s) || (r.layout_count && !r.layouts))
+       r.kind>fold || r.mersenne>1 || (r.layout_count && !r.layouts) ||
+       (bounds && (bounds->b1<2 || bounds->b2<=bounds->b1 || bounds->b2>max_b2)))
+        throw std::invalid_argument("Invalid CPU polymult workload");
+    if(out && (capacity<3 || s<1024 || s>4194304 || !h || h>s ||
+       (eds?(h<2 || polymult_fft_size(s)!=s):h!=s)))
         throw std::invalid_argument("Invalid CPU polymult shape or unsupported circular length");
     Options o;
     o.exponent=r.mersenne?r.bits:0;
     o.threads=r.threads;
     o.memory_mib=r.memory_mib;
     if(r.layout_count)o.fft_layouts.assign(r.layouts,r.layouts+r.layout_count);
-    Integer n,factor,a[256],b[256],constant;
-    gmp_randstate_t rng;
-    gmp_randinit_mt(rng);
-    gmp_randseed_ui(rng,202612);
-    if(r.mersenne){mpz_setbit(n.v,r.bits);mpz_sub_ui(n.v,n.v,1);}
-    else{mpz_urandomb(n.v,rng,r.bits);mpz_setbit(n.v,r.bits-1);mpz_setbit(n.v,0);}
-    for(auto& x:a)mpz_urandomm(x.v,rng,n.v);
-    for(auto& x:b)mpz_urandomm(x.v,rng,n.v);
-    mpz_urandomm(constant.v,rng,n.v);
-    gmp_randclear(rng);
+    Integer n,factor;
+    if(r.mersenne){
+        mpz_setbit(n.v,r.bits);mpz_sub_ui(n.v,n.v,1);
+        if(bounds && bounds->known){
+            const char* start=bounds->known;
+            for(;;){
+                auto end=std::strchr(start,':');
+                auto text=std::string(start,end?size_t(end-start):std::strlen(start));
+                if(text.empty() || text.find_first_not_of("0123456789")!=std::string::npos ||
+                   mpz_set_str(factor.v,text.c_str(),10) || mpz_cmp_ui(factor.v,2)<0 ||
+                   !mpz_divisible_p(n.v,factor.v))
+                    throw std::invalid_argument("Invalid known Mersenne factor");
+                mpz_divexact(n.v,n.v,factor.v);
+                if(!end)break;
+                start=end+1;
+            }
+            if(mpz_cmp_ui(n.v,2)<=0)throw std::invalid_argument("Invalid Mersenne cofactor");
+            mpz_set_ui(factor.v,0);
+        }
+    }else{
+        gmp_randstate_t random;
+        gmp_randinit_mt(random);gmp_randseed_ui(random,202612);
+        mpz_urandomb(n.v,random,r.bits);mpz_setbit(n.v,r.bits-1);mpz_setbit(n.v,0);
+        gmp_randclear(random);
+    }
 
-    Stats stats{};
-    Context c(n.v,factor.v,o,stats,s,false,h);
-    if(eds)tune_eds_polymult(c.pm);
+    Stats tree_stats{};
+    FTreePlan tree{};
+    std::optional<EdsWorkspace> workspace;
+    std::unique_ptr<Context> owner;
+    if(bounds){
+        o.d=bounds->d;
+        if(eds){
+            validate_eds(n.v,bounds->b1,bounds->b2,o);
+            // Recheck the pinned winner with the same safety margin as
+            // the production candidate, including its actual FFT layout.
+            {
+                const EdsWorkspace initial(n.v,factor.v,bounds->b1,bounds->b2,o);
+                o.d=initial.plan.D;
+                o.eds_length=initial.plan.l;
+                o.eds_lanes=static_cast<int>(initial.plan.lanes);
+            }
+            workspace.emplace(n.v,factor.v,bounds->b1,bounds->b2,o);
+            const auto& p=workspace->plan;
+            const auto terms=std::max<int64_t>(0,p.m1+1-std::max(p.m0,p.kn));
+            *plan={uint64_t(p.D),uint64_t(p.phi),p.l,uint64_t(terms),0,uint32_t(p.lanes),
+                   uint32_t(p.cache),(p.mem+workspace->fixed)/1048576.};
+            if(out && (p.l!=s || uint64_t(p.phi)!=h))
+                throw std::runtime_error("EDS geometry changed after preflight");
+        }else{
+            owner=prepare_plan(n.v,factor.v,bounds->b1,bounds->b2,o,tree_stats,tree,!out);
+            const auto d=tree_stats.d,p=tree_stats.poly_size;
+            const auto terms=giant_range(bounds->b1,(bounds->b2+d/2)/d,d,p).size();
+            *plan={d,p,0,terms,0,0,0,tree_stats.estimated_memory_mib};
+            if(out && s>p)throw std::runtime_error("Tree degree exceeds production plan");
+        }
+    }else{
+        owner=std::make_unique<Context>(n.v,factor.v,o,tree_stats,s,false,h);
+        if(eds)tune_eds_polymult(owner->pm);
+    }
+    auto& c=workspace?*workspace->context:*owner;
+    auto& stats=c.stats;
+    if(plan){
+        plan->fft_length=uint32_t(stats.fft_length);
+        std::snprintf(plan->layout,sizeof(plan->layout),"%s",stats.fft_description);
+        std::snprintf(plan->isa,sizeof(plan->isa),"%s",stats.polymult_isa);
+    }
+    if(!out)return 0;
     polymult_set_num_threads(&c.pm,r.threads);
     const uint64_t slot=gwnum_size(&c.gw)+64;
     const auto scratch=eds?polymult_mem_required(&c.pm,s,s,POLYMULT_CIRCULAR):
@@ -41,6 +99,17 @@ int benchmark_polymult(const ecm_pm::Request& r,ecm_pm::Sample* out,uint32_t cap
     if(bytes>r.memory_mib*1048576.)
         throw std::runtime_error("CPU polymult exceeds memory_mib, estimated MiB="+
                                  std::to_string(uint64_t(std::ceil(bytes/1048576.))));
+
+    // Carrier arithmetic must exercise full-width residues even for a cofactor.
+    Integer a[256],b[256],constant,carrier;
+    if(o.exponent){mpz_setbit(carrier.v,o.exponent);mpz_sub_ui(carrier.v,carrier.v,1);}
+    else mpz_set(carrier.v,n.v);
+    gmp_randstate_t rng;
+    gmp_randinit_mt(rng);gmp_randseed_ui(rng,202612);
+    for(auto& x:a)mpz_urandomm(x.v,rng,carrier.v);
+    for(auto& x:b)mpz_urandomm(x.v,rng,carrier.v);
+    mpz_urandomm(constant.v,rng,carrier.v);
+    gmp_randclear(rng);
 
     Array x(c.gw,h),y(c.gw,s+1),z(c.gw,eds?0:r.kind==low?s:2*s),seeds(c.gw,512);
     for(unsigned i=0;i<512;++i){

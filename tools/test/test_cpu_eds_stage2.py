@@ -591,6 +591,37 @@ def main():
                 assert bool(engine["eds-lanes"]) == bool(mode), engine
                 assert fingerprint.search(log)[1] == digest, log
         if args.large_polymult:
+            # Frozen 0.92.0 accumulator. The production carrier admits
+            # 256 lanes, full waves, block boundaries and a partial tail.
+            point = root / "m17807.save"
+            factors = (42681080757353, 16604805228353603082215113)
+            save_point(point, ((1 << 17807) - 1) // math.prod(factors), 20)
+            log = run("streamed_inverse", point, 3100000000, "--d", 30030, "--memory-mib", 640,
+                      "--threads", 4, "--exponent", 17807, "--known-factor", factors[0],
+                      "--known-factor", factors[1], "--gw-check", "--eds-interleave", 1, "--tune-runtime", 0)
+            engine = rows[-1][1][0]["stage2-engine"]
+            assert engine["checked-values"] > 0 and engine["planned-bytes"] <= 640 * 2**20, engine
+            assert fingerprint.search(log)[1] == b"9d0dceceaed2ae44", log
+            if engine["fft-length"] == 1024 and engine["polymult-isa"] == "AVX-512" and engine["eds-lanes"] == 256:
+                assert re.search(rb"[1-9][0-9]* streamed final inversion batches", log), log
+            else:
+                assert b"streamed final inversion batches" not in log, log
+
+            # 17 divides 17867. Modulo 2^17-1 the Stage1 point has order
+            # 8167, so a final-shift inverse fails after several good waves.
+            # Compare both the recovered factor and the continued product.
+            nonunit = root / "m17867.save"
+            save_point(nonunit, (1 << 17867) - 1, 20, 26)
+            log = run("streamed_replay", nonunit, 78254229, "--d", 4830, "--memory-mib", 640,
+                      "--threads", 4, "--exponent", 17867, "--gw-check", "--eds-interleave", 1,
+                      "--tune-runtime", 0, status="F", factor_value=468644753713)
+            assert b"131071 revealed by an inversion (final interleaved progression)" in log, log
+            assert re.search(rb", [1-9][0-9]* serial replays", log), log
+            assert fingerprint.search(log)[1] == b"c87bac6bdb6863b1", log
+            engine = rows[-1][1][0]["stage2-engine"]
+            if engine["fft-length"] == 1024 and engine["polymult-isa"] == "AVX-512" and engine["eds-lanes"] == 256:
+                assert b"streamed final inversion batches" in log, log
+
             # Compare with frozen accumulators from 0.91.2. The compact
             # plan admits a wheel which previously needed a larger budget.
             flags = ("--exponent", 4423, "--threads", 4, "--gw-check", "--tune-runtime", 0)

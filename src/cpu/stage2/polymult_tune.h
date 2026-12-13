@@ -2,6 +2,7 @@
 #include "../gwnum/gwnum_fft_tune.h"
 #include "ecm/polymult_abi.h"
 
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <set>
@@ -184,6 +185,150 @@ inline std::vector<Sample> select(const fs::path& path,const char* build,const c
     return result;
 }
 
+struct PlanOptions {
+    uint64_t b1=0,d=0;
+    std::set<uint64_t> endpoints;
+    std::string backend="both",known;
+    bool preview=false,resume=true;
+    double seconds=0;
+
+    void bounds(const std::string& value){
+        constexpr uint64_t cap=1000000000000000ull;
+        for(const auto& item:fft::fields(value,':')){
+            const auto parts=fft::fields(item,'-');
+            const auto first=fft::integer(parts.front(),cap),last=fft::integer(parts.back(),cap);
+            if(parts.size()>2 || !first || last<first)throw std::runtime_error("Expected b2=N[:N...] or b2=low-high");
+            endpoints.insert(first);endpoints.insert(last);
+            // Same initial log grid as Auto B2. Keep integer endpoints exact.
+            if(first<last)for(int i=1;i<8;++i)
+                endpoints.insert(uint64_t(std::llround(first*std::pow(double(last)/first,i/8.))));
+        }
+    }
+};
+
+struct Job {
+    Row row;
+    Bounds bounds{};
+    std::vector<ecm_gw_fft_layout> layouts;
+    double work=0;
+    unsigned plans=0;
+};
+
+// Accumulate expected convolution work, not seconds. No extrapolated price
+// or planning-only row can enter the persistent, measured matrix.
+class Jobs {
+    std::map<decltype(Row{}.key()),Job> jobs;
+public:
+    void add(Row base,const Geometry& p,Bounds bounds,const std::vector<ecm_gw_fft_layout>& layouts,bool cache){
+        auto& m=base.sample;
+        auto& k=m.shape;
+        m.fft_length=p.fft_length;
+        std::memcpy(k.layout,p.layout,sizeof(k.layout));
+        std::memcpy(k.isa,p.isa,sizeof(k.isa));
+        const auto include=[&](Kind kind,uint64_t size,uint64_t source,double calls){
+            if(size<1024 || size>4194304 || calls<=0)return;
+            k.kind=kind;k.size=uint32_t(size);k.source=uint32_t(source);
+            auto [it,inserted]=jobs.try_emplace(base.key());
+            auto& job=it->second;
+            if(inserted){job.row=base;job.bounds=bounds;job.layouts=layouts;}
+            const double length=kind<=prepared?double(size):2.*size;
+            job.work+=calls*length*std::log2(length)*(kind==fold?3.:1.);
+            ++job.plans;
+        };
+        if(p.length){
+            const auto full=p.terms/(p.length-p.degree+1);
+            const bool reuse=cache && p.cache && full>=2;
+            // Keep an uncached comparison even for a cached production plan.
+            include(raw,p.length,p.degree,reuse?1.:double(full));
+            if(reuse)include(prepared,p.length,p.degree,double(full));
+        }else{
+            const auto full=p.terms/p.degree,tail=p.terms%p.degree;
+            const auto merges=[&](uint64_t width){return double(full+1)*(p.degree/(2*width))+tail/(2*width);};
+            // The first full G block initializes H without a polynomial fold.
+            include(fold,p.degree,p.degree,full?double(full-1)+double(tail!=0):0.);
+            include(low,p.degree,p.degree,1);
+            for(uint64_t w=1024;w<p.degree;w*=2){
+                include(monic,w,w,merges(w)+(p.degree%(2*w)>w?double(full+1)*.5:0.));
+                include(low,w,w,1.+(p.degree-w>=w)+2.*(p.degree/(2*w)));
+            }
+        }
+    }
+    std::vector<Job> ordered()const {
+        std::vector<Job> result;
+        for(const auto& item:jobs)result.push_back(item.second);
+        std::stable_sort(result.begin(),result.end(),[](const Job& a,const Job& b){return a.work>b.work;});
+        return result;
+    }
+};
+
+inline void publish(const fs::path& path,const Row& base,Sample* results,int n){
+    std::vector<Row> batch;
+    for(int i=0;i<n;++i){
+        auto& row=batch.emplace_back(base);
+        const auto& m=row.sample=results[i];
+        const auto& s=m.shape;
+        std::cout<<"cpu_polymult: bits="<<s.bits<<" threads="<<s.threads<<" "<<kinds[s.kind]<<" "<<s.size<<"x"<<s.source
+                 <<" "<<policies[m.policy]<<" seconds="<<m.seconds<<" prepare="<<m.prepare
+                 <<" MiB="<<m.planned_mib<<" maxerr="<<m.roundoff<<std::endl;
+    }
+    persist(path,batch);
+}
+
+#ifdef _WIN32
+inline int execute_jobs(const PlanOptions& options,const Jobs& jobs,Automatic automatic,const fs::path& path,
+                        const std::string& affinity,fft::AffinityRestore& restore,unsigned memory){
+    auto order=jobs.ordered();
+    if(order.empty())throw std::runtime_error("No large polymult operations in admitted plans");
+    std::set<decltype(Row{}.key())> complete;
+    if(options.resume)for(const auto& row:parse(ecm_io::read_tune_file(path).value_or("")).rows)
+        if(row.sample.policy==standard && row.repeats>=order.front().row.repeats)complete.insert(row.key());
+    unsigned rank=0,done=0,reused=0,skipped=0;
+    for(const auto& job:order){
+        const auto& k=job.row.sample.shape;
+        reused+=unsigned(complete.count(job.row.key()));
+        std::cout<<"polymult_job: rank="<<++rank<<" bits="<<k.bits<<" threads="<<k.threads<<" op="<<kinds[k.kind]
+                 <<" size="<<k.size<<" source="<<k.source<<" fft="<<job.row.sample.fft_length
+                 <<" plans="<<job.plans<<" work="<<job.work<<" reuse="<<complete.count(job.row.key())<<'\n';
+    }
+    if(options.preview)return 0;
+    const auto start=std::chrono::steady_clock::now();
+    unsigned bound=0;
+    for(const auto& job:order){
+        if(complete.count(job.row.key()))continue;
+        if((done || skipped) && options.seconds>0 &&
+           std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()>=options.seconds)break;
+        const auto& row=job.row;
+        const auto& k=row.sample.shape;
+        if(bound!=k.threads){
+            if(!restore.restore())throw std::runtime_error("Cannot restore CPU affinity");
+            uint64_t actual=k.threads;
+            const auto layout=ecm_cpu_tune::bind_worker(affinity,actual,false);
+            if(!layout || actual!=k.threads || layout->logical_cpus!=row.layout.logical_cpus)
+                throw std::runtime_error("CPU affinity changed after polymult preflight");
+            bound=k.threads;
+        }
+        const Request request{k.bits,k.mersenne,k.threads,row.repeats,memory,k.kind,k.size,k.source,
+                              job.layouts.data(),uint32_t(job.layouts.size())};
+        Geometry plan{};
+        Sample results[3]{};
+        char error[512]{};
+        int n=automatic(&request,&job.bounds,&plan,results,3,error,sizeof(error));
+        if(n<0 && std::string_view(error).find("CPU polymult exceeds memory_mib")==0){
+            std::cout<<"polymult_skip: "<<kinds[k.kind]<<" "<<k.size<<" "<<error<<'\n';
+            ++skipped;continue;
+        }
+        if(n<=0 || n>3)throw std::runtime_error(std::string(kinds[k.kind])+" size="+std::to_string(k.size)+" "+error);
+        Row check=row;check.sample=results[0];
+        if(check.key()!=row.key())throw std::runtime_error("CPU polymult FFT changed after preflight");
+        publish(path,row,results,n);
+        ++done;
+    }
+    std::cout<<"polymult_summary: jobs="<<rank<<" measured="<<done<<" reused="<<reused
+             <<" skipped="<<skipped<<" pending="<<(rank-done-reused-skipped)<<'\n';
+    return done || reused?0:1;
+}
+#endif
+
 inline int run(const std::string& spec,const fs::path& directory,const fs::path& path,const std::string& affinity){
 #ifdef _WIN32
     try{
@@ -192,6 +337,7 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
         std::vector<unsigned> bits{17807},threads{4};
         std::vector<std::tuple<Kind,unsigned,unsigned>> shapes;
         unsigned repeats=3,memory=4060,native=1,cache=1;
+        PlanOptions options;
         std::set<std::string> seen;
         const auto number=[](const std::string& value,unsigned lo,unsigned hi){
             const auto n=fft::integer(value,hi);
@@ -212,6 +358,16 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
             }else if(key=="repeat"){
                 repeats=number(value,3,31);
                 if(!(repeats%2))throw std::runtime_error("CPU polymult repeat must be odd");
+            }else if(key=="b1")options.b1=fft::integer(value,1000000000000000ull);
+            else if(key=="b2")options.bounds(value);
+            else if(key=="d")options.d=fft::integer(value,20000000);
+            else if(key=="known")options.known=value;
+            else if(key=="backend" && (value=="both" || value=="gwpoly" || value=="eds-gw"))options.backend=value;
+            else if(key=="preview")options.preview=number(value,0,1)!=0;
+            else if(key=="resume")options.resume=number(value,0,1)!=0;
+            else if(key=="time"){
+                options.seconds=fft::real(value);
+                if(options.seconds<=0)throw std::runtime_error("CPU polymult time must be positive");
             }else if(key=="memory_mib")memory=number(value,1,1048576);
             else if(key=="cache")cache=number(value,0,1);
             else if(key=="modulus" && (value=="mersenne" || value=="general"))native=value=="mersenne";
@@ -229,7 +385,12 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
                 }
             }else throw std::runtime_error("Invalid cpu_polymult option: "+args[i]);
         }
-        if(shapes.empty())shapes={{raw,102400,34560},{prepared,102400,34560},
+        const bool automatic_mode=seen.count("b1") || seen.count("b2") || seen.count("d") || seen.count("known") ||
+            seen.count("backend") || seen.count("preview") || seen.count("resume") || seen.count("time");
+        if(automatic_mode && (options.b1<2 || options.endpoints.empty() || *options.endpoints.begin()<=options.b1 ||
+            !shapes.empty() || (!options.known.empty() && (!native || bits.size()!=1))))
+            throw std::runtime_error("Automatic cpu_polymult requires b1 and b2>b1, no explicit eds/tree, known requires one Mersenne width");
+        if(shapes.empty() && !automatic_mode)shapes={{raw,102400,34560},{prepared,102400,34560},
             {monic,16384,16384},{low,16384,16384},{fold,16384,16384}};
         const auto dll=fs::absolute(directory/L"gwnum.dll");
         const auto module=LoadLibraryExW(dll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -242,6 +403,9 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
             throw std::runtime_error("Adjacent gwnum.dll lacks the CPU polymult benchmark API");
         parse(ecm_io::read_tune_file(path).value_or(""));
         fft::AffinityRestore restore;
+        Jobs jobs;
+        const auto automatic=reinterpret_cast<Automatic>(GetProcAddress(module,"ecm_gw_polymult_auto_v1"));
+        if(automatic_mode && !automatic)throw std::runtime_error("Adjacent gwnum.dll lacks polymult planning support");
         bool saved=false;
         for(auto t:threads){
             if(!restore.restore())throw std::runtime_error("Cannot restore CPU affinity");
@@ -250,6 +414,29 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
             if(!layout || actual!=t)continue;
             std::vector<ecm_gw_fft_layout> layouts;
             if(native)if(const auto fft_api=fft::plugin_api(module))layouts=fft::select(path,*fft_api,*layout,t);
+            Row base{api->build,api->cpu,*layout,repeats,{}};
+            if(automatic_mode)for(auto width:bits)for(auto b2:options.endpoints)for(auto kind:{raw,monic}){
+                const bool eds=kind==raw;
+                const auto* backend=eds?"eds-gw":"gwpoly";
+                if(options.backend!="both" && options.backend!=backend)continue;
+                Request request{width,native,t,repeats,memory,kind,0,0,layouts.data(),uint32_t(layouts.size())};
+                const Bounds bounds{options.b1,b2,options.d,options.known.empty()?nullptr:options.known.c_str()};
+                Geometry plan{};
+                char error[512]{};
+                const auto status=automatic(&request,&bounds,&plan,nullptr,0,error,sizeof(error));
+                if(status<0){
+                    if(std::string_view(error).find("memory budget")==std::string_view::npos)
+                        throw std::runtime_error(error);
+                    std::cout<<"polymult_skip: "<<backend<<" bits="<<width<<" B2="<<b2<<" "<<error<<'\n';
+                    continue;
+                }
+                std::cout<<"polymult_plan: backend="<<backend<<" bits="<<width<<" threads="<<t<<" B1="<<options.b1
+                         <<" B2="<<b2<<" D="<<plan.d<<(eds?" phi=":" P=")<<plan.degree<<" L="<<plan.length
+                         <<" lanes="<<plan.lanes<<" cache="<<plan.cache<<" terms="<<plan.terms
+                         <<" fft="<<plan.fft_length<<" MiB="<<plan.planned_mib<<'\n';
+                base.sample.shape={width,native,t,kind,0,0};
+                jobs.add(base,plan,bounds,layouts,cache!=0);
+            }
             for(auto width:bits)for(const auto& [kind,s,h]:shapes){
                 if(kind==prepared && !cache)continue;
                 Request request{width,native,t,repeats,memory,kind,s,h,layouts.data(),uint32_t(layouts.size())};
@@ -257,18 +444,11 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
                 Sample results[3]{};
                 const int n=measure(&request,results,3,error,sizeof(error));
                 if(n<=0 || n>3)throw std::runtime_error(std::string(kinds[kind])+" size="+std::to_string(s)+" "+error);
-                std::vector<Row> batch;
-                for(int i=0;i<n;++i){
-                    const auto& m=results[i];
-                    batch.push_back({api->build,api->cpu,*layout,repeats,m});
-                    std::cout<<"cpu_polymult: bits="<<width<<" threads="<<t<<" "<<kinds[kind]<<" "<<s<<"x"<<h
-                             <<" "<<policies[m.policy]<<" seconds="<<m.seconds<<" prepare="<<m.prepare
-                             <<" MiB="<<m.planned_mib<<" maxerr="<<m.roundoff<<std::endl;
-                }
-                persist(path,batch);
+                publish(path,base,results,n);
                 saved=true;
             }
         }
+        if(automatic_mode)return execute_jobs(options,jobs,automatic,path,affinity,restore,memory);
         if(!saved)throw std::runtime_error("No requested CPU polymult thread count is available");
         return 0;
     }catch(const std::exception& e){std::cerr<<"CPU polymult: "<<e.what()<<'\n';return 1;}

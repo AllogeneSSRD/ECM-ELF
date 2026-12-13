@@ -236,6 +236,15 @@ extern "C" __declspec(dllexport) int ecm_gw_eds_search_lanes_v3(
     return search_eds(request,output,count,error,capacity,lanes,length,true);
 }
 
+extern "C" __declspec(dllexport) int ecm_gw_polymult_auto_v1(
+    const ecm_pm::Request* request,const ecm_pm::Bounds* bounds,ecm_pm::Geometry* plan,
+    ecm_pm::Sample* samples,uint32_t count,char* error,uint32_t capacity) noexcept {
+    return guarded(error,capacity,[&]{
+        if(!request || !bounds || !plan)throw std::invalid_argument("Invalid polymult planning buffers");
+        return ecm_gwpoly::benchmark_polymult(*request,samples,count,bounds,plan);
+    });
+}
+
 extern "C" __declspec(dllexport) int ecm_gw_polymult_measure_v1(
     const ecm_pm::Request* request, ecm_pm::Sample* samples, uint32_t count, char* error, uint32_t capacity) noexcept {
     return guarded(error,capacity,[&]{

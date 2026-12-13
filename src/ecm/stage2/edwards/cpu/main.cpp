@@ -210,7 +210,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
             std::cout<<"CPU Edwards Stage2\n[--hardware cpu|auto] [--config FILE] [--worker N] [--worktodo FILE] [--once] [--stage2-stop-handle HANDLE]\n--save FILE --b2 [B2min-]B2 [--backend auto|ntt|plain|gwpoly|eds|eds-gw] [--memory-mib MIB]\n"
                 "[--threads 1] [--b2-round-chain 0|1] [--results INTERNAL.jsonl] [--submission results.json.txt] [--config FILE] [--worker N]\n"
                 "[--skip N] [--curves N] [--dry-run] [--d D (gwpoly, eds, eds-gw)] [--gw-check] [--selftest-gwpoly]\n"
-                "[-tune cpu_polymult[,bits=17807][,threads=4][,eds=102400x34560][,tree=16384][,repeat=3][,memory_mib=4060]]\n"
+                "[-tune cpu_polymult[,bits=17807][,threads=4][,b1=44000000,b2=100000000000-1000000000000,preview=1 | ,eds=102400x34560,tree=16384][,repeat=3][,memory_mib=4060]]\n"
                 "[-tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P|A-B]]\n"
                 "[-tune refresh [--tune-profile FILE] [--memory-mib MIB]]\n"
                 "[--f-tree-splits auto|segmented|compact|compact-full|0..63 (with --d)] [--cpu-tune-candidates 1..16] [--cpu-tune-dense-d 0|1]\n"
@@ -1471,6 +1471,7 @@ public:
 
     double probe_seconds()const {return calibration_seconds;}
     unsigned cache_hits()const {return cached_layouts;}
+    uint64_t probe_overrides()const {return calibration_overrides;}
     unsigned probe_layouts()const {
         return static_cast<unsigned>(std::count_if(prices.begin(),prices.end(),
             [](const auto& entry){return entry.second.samples!=0;}))-cached_layouts;
@@ -1539,6 +1540,16 @@ private:
             probe.eds_length=plan.eds_length;
             const auto measure=[&] {
                 if(stopped())return;
+                // Calibration runs both backends' small kernels even for
+                // an EDS-only job. Count those separately from curve work.
+                struct ProbeScope {
+                    ecm_pm::Exchange install;
+                    ecm_pm::Rules previous;
+                    ~ProbeScope(){if(install)install(previous);}
+                };
+                const auto install=o.polymult.empty()?nullptr:polymult_exchange();
+                ProbeScope scope{install,install?install({o.polymult.data(),uint32_t(o.polymult.size()),
+                                                          &calibration_overrides}):ecm_pm::Rules{}};
                 const auto start=ForecastClock::now();
                 if(!measure_costs(n,lower,plan.actual_b2,probe,geometry,static_cast<uint32_t>(remaining),costs))
                     costs={};
@@ -1719,6 +1730,7 @@ private:
              std::optional<ecm_cpu_tune::Candidate>> confirmed_endpoints;
     std::map<std::pair<std::string,std::string>,ecm_gw_stage2_costs> prices;
     double calibration_seconds=0;
+    uint64_t calibration_overrides=0;
     unsigned cached_layouts=0;
     std::optional<Stage1Reference> stage1_step;
 };
@@ -1855,6 +1867,7 @@ uint64_t resolve_queue_b2(const Options& cpu,s2prod::Options& task,const s2prod:
                <<" eds-gw_stage2_seconds="<<(best.plan.backend==eds_backend?best.seconds:selection.eds.seconds)
                <<" component_probe_seconds="<<planner.probe_seconds()<<" component_probe_layouts="<<planner.probe_layouts()
                <<" component_cache_hits="<<planner.cache_hits()<<" polymult_hits="<<best.polymult_hits
+               <<" probe_overrides="<<planner.probe_overrides()
                <<" stage1_seconds="<<stage1<<" stage1_source="<<stage1_source<<" gwpoly_ET_seconds="
                <<(best.plan.backend==tree_backend?best.expected_total:selection.tree.expected_total)
                <<" eds-gw_ET_seconds="<<(best.plan.backend==eds_backend?best.expected_total:selection.eds.expected_total);

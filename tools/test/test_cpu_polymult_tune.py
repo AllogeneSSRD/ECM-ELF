@@ -1,6 +1,7 @@
 """Exercise the optional Windows GWNUM polymult matrix with the real DLL."""
 import argparse
 import json
+import re
 from pathlib import Path
 import subprocess
 import tomllib
@@ -67,6 +68,31 @@ def main():
         run("tree=1024", f"corrupt-{i}", fail=True)
         assert path.read_bytes() == malformed
     path.write_bytes(before)
+    auto = "b1=4000,b2=3100000000:3100000000:3100000001,d=30030,backend=eds-gw,memory_mib=256"
+    run(auto + ",preview=1", "preview")
+    preview = (out / "preview.log").read_text()
+    assert path.read_bytes() == before
+    assert preview.count("polymult_plan:") == 2 and "D=30030 phi=5760" in preview
+    assert preview.count("polymult_job:") == 2 and "plans=2" in preview
+    run(auto + ",time=0.001", "limited")
+    assert "measured=1 reused=0 skipped=0 pending=1" in (out / "limited.log").read_text()
+    run(auto, "continue", stage2=True)
+    assert "measured=1 reused=1 skipped=0 pending=0" in (out / "continue.log").read_text()
+    complete = path.read_bytes()
+    run(auto, "reuse")
+    assert "measured=0 reused=2" in (out / "reuse.log").read_text() and path.read_bytes() == complete
+    run(auto + ",resume=0", "force", stage2=True)
+    assert "measured=2 reused=0" in (out / "force.log").read_text()
+    run("b1=4000,b2=3100000000-3200000000,backend=gwpoly,preview=1", "grid")
+    grid = (out / "grid.log").read_text()
+    assert grid.count("polymult_plan:") == 9 and "op=monic" in grid and "op=low" in grid
+    run("b1=4000,b2=3100000000,backend=gwpoly,modulus=general,time=0.001", "auto_general")
+    assert "measured=1" in (out / "auto_general.log").read_text()
+    complete = path.read_bytes()
+    for i, spec in enumerate(("b1=4000", "b2=3100000000", "b1=4000,b2=3999", "b1=1,b2=3100000000",
+                              auto + ",tree=2048", auto + ",known=2", auto + ",time=0")):
+        run(spec, f"bad-auto-{i}", fail=True)
+        assert path.read_bytes() == complete
     check_replay(exe, out, config)
     print("CPU polymult matrix, both moduli, CLI paths, replacement, budgets and malformed profiles passed")
 
@@ -102,6 +128,18 @@ def check_replay(exe, out, config):
         for name in ("min_seconds", "seconds", "max_seconds"):
             row[columns.index(name)] = (0.01 if alternate else 0.02) if raw else 0.1
 
+    # Exercise the tree kernels inside the component probe. They must
+    # never be counted as EDS execution overrides on the same worker.
+    # At 256 MiB the probe may halve its 2048 anchor to fit the
+    # 32 MiB scratch limit. Cover both shapes with the same policy.
+    for row in matrix[1:]:
+        if row[columns.index("operation")] == "raw":
+            for degree in (1024, 2048):
+                trial = row.copy()
+                trial[columns.index("operation")] = "monic"
+                trial[columns.index("size")] = trial[columns.index("source")] = degree
+                matrix.append(trial)
+
     def publish():
         path.write_text("[cpu_polymult]\nformat = 1\nmatrix = [\n" +
                         "".join(json.dumps(row) + ",\n" for row in matrix) + "]\n", encoding="utf-8")
@@ -130,6 +168,9 @@ def check_replay(exe, out, config):
     assert result.returncode == 0 and b"polymult_hits=1 " in result.stdout, result.stdout
     curve = json.loads((out / "queue.jsonl").read_text(encoding="utf-8"))
     assert curve["b2"] == 3100000000 and not curve["stage2-engine"]["eds-cache"]
+    assert re.search(rb"probe_overrides=[1-9][0-9]*\b", result.stdout), result.stdout
+    count = re.compile(rb"cpu-polymult: kernel_overrides=(\d+)")
+    assert count.search(log)[1] == count.search(result.stdout)[1], result.stdout
     assert path.read_bytes() == before
     for row in matrix[1:]:
         row[columns.index("library")] += "-stale"

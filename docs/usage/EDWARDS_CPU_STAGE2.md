@@ -281,6 +281,10 @@ GW 后端直接使用保存的 x 和 a24；libecm 设置 A、保存的 x 和 `B1
 
 `--backend eds-gw` 使用同一个 EDS 轮筛，在 GWNUM 工作区完成种子、递推与 `polymult`。同目录的 Windows x64 `gwnum.dll` 提供 EDS-BGS v1 计算入口及 v2 调优入口，可用 `tools/build/build_gwnum_local.ps1 -Stage2` 构建。显式 EDS-GW 的默认预算为 **4096 MiB**，可用 `cpu_memory_mib` 或 `--memory-mib` 指定。它支持 CPU 队列，显式 `--save` 运行保留内部对照输出。`--gw-check` 用 GMP 核对每个中间乘积的保留系数样本。JSONL 记录 `polymult-length`、`fft-length`、`fft-count`、`spectrum-reuses`、`max-roundoff` 与预算估算。该后端的 `ntt-length` 和 `rns-primes` 为 0。[混合后端验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
 
+**递推与内存访问。** 梅森载体、AVX-512、系数 FFT 长度 1024、4 线程、256 路交错同时满足时，EDS-GW 对连续的完整四行批次尝试反向累积。各线程按递推顺序回代，随即生成下一行和本块核系数，复用已读完的临时槽。所有线程成功后才更新延迟环。日志 `streamed final inversion batches` 记录命中的批次数。
+
+跨块、短尾、延迟槽不足或已记录非单位时走普通路径。遇到不可逆元时按原顺序串行回放。共享求逆和普通窗口维持各自的策略。此优化减少额外遍历，不降低工作区预算。[实测范围](../performance/STAGE2.md#生产计划与递推)
+
 `--threads` 供 `polymult` 和标量 helper 共用。规模合适的锁步链、乘积归约和系数缩放由 helper 执行。长区间的宽位移位在预算内以交错递推连续生成 Toeplitz 核。每次卷积沿用递推状态和尚未用于下一块的逆元。共享求逆成功后，若当前卷积块能容纳该批输出且逆元槽位各不相同，回代、递推和核生成共用一次线程派发。EDS-GW 按计划允许的卷积长度范围估算最大的 polymult 临时区，因为较短的 FFT 可能为每个 helper 单独分配缓冲。512 路计划可写入 CPU Stage2 调优文件并在同条件下复用。日志中的 `EDS GWNUM helpers` 记录并行批次、耗时和非单位触发的串行回放次数。 [宽位性能对照](../performance/STAGE2.md#prime95-乘积树与-eds-至-500k-位)
 
 EDS 和 EDS-GW 报告 home window、giant steps 和最终 GCD。控制台用 `--log-level batches` 显示各阶段的批次、耗时和剩余时间。GUI 自动订阅批次并在 worker 详情第二行显示实际选用的 backend。EDS-GW 的运行中进度由新版 `gwnum.dll` 的 v3 入口提供。

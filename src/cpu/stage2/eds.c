@@ -2231,7 +2231,9 @@ struct final_progression
 {
   static constexpr size_t group_min = 16, max_lanes = eds_max_lanes;
   size_t lanes, total, emitted = 0, used = 0, ready = 0;
-  size_t shared_batches = 0;
+  size_t shared_batches = 0, streamed_batches = 0;
+  mpres_t *coefficients = NULL;
+  static constexpr size_t stream_groups = 4;
   double shared_inverse_seconds = 0;
   mpres_t *rows = NULL, *next = NULL, *inverse = NULL;
   mpres_t *segment = NULL, *segment_prefix = NULL;
@@ -2262,7 +2264,23 @@ struct final_progression
         segment_prefix = vec_init (lanes / group_min, E);
       }
     int r = prog (E, rows, NULL, e, D, width);
-    return r == EDS_OK ? get_coef (E, (int64_t) lanes * D, &A, &B) : r;
+    if (r == EDS_OK)
+      r = get_coef (E, (int64_t) lanes * D, &A, &B);
+    // Restrict the locality trade-off to the measured working set.
+    const auto &ctx = *E->mod->context;
+    if (r == EDS_OK && !segment && lanes == 256 && ctx.o.exponent &&
+        ctx.stats.fft_length == 1024 && (ctx.pm.cpu_flags & CPU_AVX512F) &&
+        ctx.pm.max_num_threads == stream_groups)
+      {
+        // Each chunk owns its pair even if a different helper runs it.
+        coefficients = vec_init (2 * stream_groups, E);
+        for (size_t j = 0; j < stream_groups; ++j)
+          {
+            mpres_set (coefficients[2 * j], A, E->mod);
+            mpres_set (coefficients[2 * j + 1], B, E->mod);
+          }
+      }
+    return r;
   }
 
   int prepare (eds_t *E, mpres_t *out, size_t capacity, mpres_t *lag,
@@ -2381,6 +2399,70 @@ struct final_progression
           });
         consumed = r == EDS_OK && fuse_kernel;
       }
+    else if (E->dead->n == 0 && coefficients && fuse_kernel &&
+             count == width && following == width)
+      {
+        auto slot = [&] (size_t i) {
+          const size_t pos = lag_start + i;
+          return pos < delay ? pos : pos - delay;
+        };
+        r = run_ranges (E, lanes, group_min, true, [&] (eds_t *W, size_t lo, size_t hi, size_t group) {
+          // Reverse the prefix traversal. The batch inverse then visits
+          // each lane in recurrence order. next[i] is dead as a prefix
+          // before that row is computed, even if another group retries.
+          eds_ref product = NULL;
+          for (size_t lane = hi; lane-- > lo;)
+            for (size_t row = 4; row-- > 0;)
+              {
+                const size_t i = lane + row * lanes;
+                if (product)
+                  MUL (W, next[i], product, rows[i]);
+                else
+                  mpres_set (next[i], rows[i], W->mod);
+                product = next[i];
+              }
+          W->ninv++;
+          if (!mpres_invert (W->t0, product, W->mod))
+            return int (EDS_RETRY);
+          auto pair = coefficients + 2 * group;
+          for (size_t lane = lo; lane < hi; ++lane)
+            {
+              eds_ref a = rows[lane + lanes], b = rows[lane + 2 * lanes];
+              eds_ref c = rows[lane + 3 * lanes];
+              for (size_t i = lane; i < width; i += lanes)
+                {
+                  const size_t j = i + lanes < width ? i + lanes : lane + 1;
+                  if (i + lanes < width || j < hi)
+                    {
+                      MUL (W, W->t1, W->t0, rows[i]);
+                      MUL (W, inverse[i], W->t0, next[j]);
+                      residue_swap (W->t0, W->t1);
+                    }
+                  else
+                    mpres_set (inverse[i], W->t0, W->mod);
+                  MUL (W, next[i], c, a);
+                  SQR (W, W->t1, b);
+                  DIFF_PROD (W, W->t2, next[i], pair[0], W->t1, pair[1], W->t1);
+                  MUL (W, next[i], W->t2, inverse[i]);
+                  if (i >= warmup)
+                    MUL (W, out[i - warmup], rows[i], lag[slot (i)]);
+                  a = b;
+                  b = c;
+                  c = next[i];
+                }
+            }
+          return int (EDS_OK);
+        });
+        // On a nonunit replay, advance still needs the original rows
+        // and lag. Only publish new inverses once every chunk succeeded.
+        if (r == EDS_OK)
+          {
+            for (size_t i = 0; i < count; ++i)
+              residue_swap (lag[slot (i)], inverse[i]);
+            consumed = true;
+            ++streamed_batches;
+          }
+      }
     else if (E->dead->n == 0)
       r = run_ranges (E, lanes, group_min, true, advance);
     if (r == EDS_RETRY)
@@ -2456,6 +2538,7 @@ struct final_progression
     vec_clear (inverse, 4 * lanes, E);
     vec_clear (segment, lanes / group_min, E);
     vec_clear (segment_prefix, lanes / group_min, E);
+    vec_clear (coefficients, 2 * stream_groups, E);
   }
 };
 #endif
@@ -2685,6 +2768,8 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
   if (stream.shared_batches)
     outputf (OUTPUT_VERBOSE, "EDS GWNUM: %zu shared final inversion batches in %.6fs\n",
              stream.shared_batches, stream.shared_inverse_seconds);
+  if (stream.streamed_batches)
+    outputf (OUTPUT_VERBOSE, "EDS GWNUM: %zu streamed final inversion batches\n", stream.streamed_batches);
   stream.clear (E);
   vec_clear (lag, n, E);
   if (stream.lanes)
