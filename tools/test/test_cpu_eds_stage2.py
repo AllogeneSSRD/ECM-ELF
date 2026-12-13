@@ -434,7 +434,11 @@ def main():
     parser.add_argument("--combined", action="store_true", help="Invoke the unified ecm.exe host")
     parser.add_argument("--backend", choices=("eds", "eds-gw"), default="eds")
     parser.add_argument("--wide-auto-b2", action="store_true", help="Also test EDS-GW M65521 at 512 MiB")
+    parser.add_argument("--large-polymult", action="store_true",
+                        help="Exercise EDS-GW home tiling and a production-sized convolution (1 GiB budget)")
     args = parser.parse_args()
+    if args.large_polymult and args.backend != "eds-gw":
+        parser.error("--large-polymult requires --backend eds-gw")
     if args.wide_auto_b2 and args.backend != "eds-gw":
         parser.error("--wide-auto-b2 requires --backend eds-gw")
     root, exe = args.output.resolve(), args.exe.resolve(strict=True)
@@ -586,6 +590,24 @@ def main():
                 assert engine["checked-values"] > 0 and engine["planned-bytes"] <= 64 * 2**20, engine
                 assert bool(engine["eds-lanes"]) == bool(mode), engine
                 assert fingerprint.search(log)[1] == digest, log
+        if args.large_polymult:
+            # Compare with frozen accumulators from 0.91.2. The compact
+            # plan admits a wheel which previously needed a larger budget.
+            flags = ("--exponent", 4423, "--threads", 4, "--gw-check", "--tune-runtime", 0)
+            log = run("home_ratio_kernel", m4423, 3100000000, "--d", 30030, "--memory-mib", 160, *flags)
+            assert fingerprint.search(log)[1] == b"860eee43ac68ecfc", log
+            layout = rows[-1][1][0]["stage2-engine"]
+            if layout["fft-description"] == "AVX-512 FFT length 256":
+                tiled = run("home_ratio_tiled", m4423, 3100000000, "--d", 30030, "--memory-mib", 78, *flags)
+                engine = rows[-1][1][0]["stage2-engine"]
+                assert engine["planned-bytes"] <= 78 * 2**20 and engine["checked-values"], engine
+                assert b"last home shift in two tiles" in tiled, tiled
+                assert fingerprint.search(tiled)[1] == fingerprint.search(log)[1], tiled
+            log = run("large_polymult", m4423, 10**11, "--d", 163590, "--memory-mib", 1024, *flags)
+            engine = rows[-1][1][0]["stage2-engine"]
+            assert engine["polymult-length"] > 49152 and engine["checked-values"] > 0, engine
+            assert engine["planned-bytes"] <= 1024 * 2**20, engine
+            assert fingerprint.search(log)[1] == b"aaf2a0f586562b7a", log
         override = root / "memory.toml"
         override.write_text("config_version = 4\n[stage2]\ncpu_memory_mib = 96\n", encoding="ascii")
         for cfg, extra, expected in ((config, [], 4096), (override, [], 96),

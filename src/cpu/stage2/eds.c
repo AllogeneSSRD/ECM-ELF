@@ -1655,6 +1655,9 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
   int64_t c, delta, D = E->D;
   size_t L = n + M - 1, Ls, inverse_count, i, k;
   mpres_t *seq, *sinv, *bseq = NULL, *ker;
+#ifdef ECM_EDS_GW_CORE
+  mpres_t *kernel_tail = NULL;
+#endif
   eds_ref *a, *b;
   int r;
 
@@ -1703,10 +1706,28 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
       seq = vec_init (Ls, E);
 #ifdef ECM_EDS_GW_CORE
       inverse_count = L;
+      // For the even home window, b[i] = a[i+n]. The first M-1
+      // kernel entries are also the successive output product ratios.
+      // Put their inverses straight in out[1..M), then replace them
+      // with the ratios. Only the n trailing kernel entries need storage.
+      if (off == (int64_t) n)
+        {
+          kernel_tail = vec_init (n, E);
+          // Reserve the GWNUM array header for the library's spectrum
+          // check. The view owns only pointers, never the residues.
+          auto *header = (gwarray_header *) calloc (1, sizeof (gwarray_header) + L * sizeof (mpres_t));
+          sinv = reinterpret_cast<mpres_t *> (header + 1);
+          for (i = 0; i < M - 1; ++i)
+            *sinv[i] = *out[i + 1];
+          for (i = 0; i < n; ++i)
+            *sinv[M - 1 + i] = *kernel_tail[i];
+        }
+      else
+        sinv = vec_init (inverse_count, E);
 #else
       inverse_count = Ls;
-#endif
       sinv = vec_init (inverse_count, E);
+#endif
       long st = cputime ();
       E->nmul_seqb -= E->nmul;
       r = prog_prefix (E, seq, sinv, delta - (int64_t) (n - 1) * D, D, Ls, inverse_count);
@@ -1773,20 +1794,19 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
 #endif
     }
 #ifdef ECM_EDS_GW_CORE
-  /* Keep the product ratios before replacing the inverse sequence with
-     the Toeplitz kernel. Only the first L entries are read by polymult. */
   prod_p (E, out[0], a, n);
-  run_ranges (E, M - 1, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
-    for (size_t i = lo + 1; i <= hi; i++)
-      MUL (W, out[i], a[i + n - 1], sinv[i - 1]);
-    return EDS_OK;
-  });
+  if (!kernel_tail)
+    run_ranges (E, M - 1, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+      for (size_t i = lo + 1; i <= hi; i++)
+        MUL (W, out[i], a[i + n - 1], sinv[i - 1]);
+      return EDS_OK;
+    });
   run_ranges (E, L, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
     for (size_t i = lo; i < hi; i++)
       MUL (W, sinv[i], b[i], sinv[i]);
     return EDS_OK;
   });
-  E->peak_res = MAX (E->peak_res, Ls + inverse_count + (bseq ? L : 0) + n + M);
+  E->peak_res = MAX (E->peak_res, Ls + (kernel_tail ? n : inverse_count) + (bseq ? L : 0) + n + M);
   vec_clear (bseq, L, E);
   bseq = NULL;
   middle_product (E, seq, source, n, sinv, M);
@@ -1839,7 +1859,15 @@ shift (eds_t *E, mpres_t *out, mpres_t *T, size_t n, int64_t v0, int64_t w0,
   (void) k;
 done:
   vec_clear (seq, Ls, E);
-  vec_clear (sinv, inverse_count, E);
+#ifdef ECM_EDS_GW_CORE
+  if (kernel_tail)
+    {
+      free (reinterpret_cast<gwarray_header *> (sinv) - 1);
+      vec_clear (kernel_tail, n, E);
+    }
+  else
+#endif
+    vec_clear (sinv, inverse_count, E);
   if (bseq != NULL)
     vec_clear (bseq, L, E);
   free (a);
@@ -1955,13 +1983,6 @@ typedef struct
 
 #ifdef ECM_EDS_GW_CORE
 static constexpr size_t eds_wide_bits = 196608;
-
-static bool
-compact_final_rows (size_t bits, int64_t phi, int64_t shifts)
-{
-  // Long runs amortize the extra home-window work or a different FFT layout.
-  return bits >= eds_wide_bits && shifts >= 16 * phi;
-}
 
 static bool
 split_home_shift (size_t phi)
@@ -2956,14 +2977,17 @@ final_gw_bytes (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
 static double
 home_gw_bytes (eds_model_t *mo, int64_t phi, bool tiled)
 {
-  double rows = ((phi % 4 == 0) ? 6.0 : 7.0) * phi + 32.0;
-  return (640.0 + rows - (tiled ? phi : 0)) * mo->resbytes;
+  // Even last source: IF + source + reflected output + sequence
+  // + kernel tail = (1 + 1/2 + 1 + 2 + 1/2) phi. Tiling halves
+  // only the target portion of the sequence, saving another phi/2.
+  double rows = ((phi % 4 == 0) ? 5.0 : 7.0) * phi + 32.0;
+  return (640.0 + rows - (tiled ? 0.5 * phi : 0)) * mo->resbytes;
 }
 
 static bool
 can_tile_home (eds_model_t *mo, int64_t phi, int64_t K)
 {
-  return compact_final_rows ((size_t) mo->bits, phi, K) && split_home_shift ((size_t) phi);
+  return mo->bits >= 4096 && K >= 16 * phi && split_home_shift ((size_t) phi);
 }
 
 static bool
@@ -3071,10 +3095,8 @@ eds_mem (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l, spv_size_t lb, i
   (void) direct;
   (void) lb;
   /* The last home level has one shift of at most phi+2 terms, with
-     n=phi/2. It keeps at most 3*(n+M-1) sequence terms or
-     3*n+2*M-2 with overlap, plus IF, the source and the shifted row.
-     The split last level still owns phi+2 outputs but uses overlap work
-     for only phi/2+1 targets at a time. All earlier levels are smaller. */
+     n=phi/2. An odd n needs three separate sequences. An even n
+     shares the kernel with the shifted row (see home_gw_bytes). */
   double spectrum = reuse_final_spectrum (mo, phi, K, l) ? (double) l * mo->spectrum_bytes : 0.0;
   // Rank plans by the minimum workspace they require. The chosen plan
   // can spend spare memory on an untiled shift without changing D or L.

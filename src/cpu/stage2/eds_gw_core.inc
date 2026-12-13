@@ -349,6 +349,16 @@ void validate_eds(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
         throw std::invalid_argument("Invalid GWNUM EDS input");
 }
 
+// GWNUM 31.6 derives its FFT cutoffs from a vector size in doubles
+// and cache capacities in bytes. Keep small transforms on the stock
+// path. For large AVX-512 convolutions compare like units instead.
+static void tune_eds_polymult(pmhandle& pm) {
+    if (!(pm.cpu_flags & CPU_AVX512F)) return;
+    constexpr uint32_t floor = 49152;
+    pm.two_pass_start=std::min(pm.two_pass_start,std::max<uint32_t>(floor,pm.two_pass_start/sizeof(double)));
+    pm.mt_ffts_start=std::min(pm.mt_ffts_start,std::max<uint64_t>(floor+1,pm.mt_ffts_start/sizeof(double)));
+}
+
 uint64_t max_polymult_scratch(pmhandle& pm,size_t cap) {
     // A shorter transform can use a private buffer per helper while a
     // longer transform shares a buffer. Budget the peak across lengths.
@@ -426,6 +436,7 @@ struct EdsWorkspace {
         const int flags=ctx.pm.cpu_flags;
         const unsigned lanes=(flags&CPU_AVX512F)?8:(flags&CPU_AVX)?4:(flags&CPU_SSE2)?2:1;
         layout.spectrum_bytes=static_cast<double>(ctx.pm.num_lines)*lanes*2*sizeof(double);
+        tune_eds_polymult(ctx.pm);
         const auto scratch=max_polymult_scratch(ctx.pm,cap);
         // In 31.6 the FFT term in the scratch estimate counts doubles.
         const auto threads=ctx.o.threads;

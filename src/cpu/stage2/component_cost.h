@@ -198,7 +198,7 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
                 ?progression_cost(kernel,kernel,seed_price)+progression_cost(kernel,0,seed_price)
                 :progression_cost(kernel+n,kernel,seed_price);
             const auto products=kernel*progression.vector_price(kernel)+n*progression.vector_price(n)+
-                2.*count*progression.vector_price(count)+progression.prefix(count);
+                (n%2?2.:1.)*count*progression.vector_price(count)+progression.prefix(count);
             return sequences+middle(kernel,false)+products;
         };
         home+=(f/2)*shift_cost(reflected)+(f%2)*shift_cost(first_level?next:centered);

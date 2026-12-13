@@ -17,7 +17,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def measure(exe, save, b2, threads, memory, affinity, folder, forecast):
+def measure(exe, save, b2, threads, memory, affinity, folder, forecast, exponent, factors):
     folder.mkdir()
     config = folder / "ecm.toml"
     text = f"""config_version=4
@@ -41,10 +41,19 @@ tune_runtime_enabled=false
         # it on previous timings. Always operate on an isolated save copy.
         text += f"auto_min_b2={b2}\nauto_max_b2={b2}\n"
         shutil.copyfile(save, folder / "point.save")
-        (folder / "worktodo.txt").write_text('ECMSTAGE2N="point.save",0,0,1\n')
+        task = 'ECMSTAGE2N="point.save",0,0,1'
+        if exponent:
+            task = f'ECMSTAGE2PART=1,2,{exponent},-1,"point.save",0,0,1'
+            if factors:
+                task += f',"{",".join(factors)}"'
+        (folder / "worktodo.txt").write_text(task + "\n", encoding="ascii")
         cmd += ["--once", "--gui-events"]
     else:
         cmd += ["--save", save, "--b2", str(b2), "--curves", "1", "--results", "result.jsonl"]
+        if exponent:
+            cmd += ["--exponent", str(exponent)]
+            for factor in factors:
+                cmd += ["--known-factor", factor]
     config.write_text(text, encoding="utf-8")
     log = folder / "run.log"
     peak = 0
@@ -70,11 +79,17 @@ tune_runtime_enabled=false
         raise ValueError(f"unsuccessful curve in {folder}")
     if row["b2"] != b2 or engine["backend"] != "eds-gw" or engine["planned-bytes"] > memory * 2**20:
         raise ValueError(f"unexpected execution plan in {folder}")
+    if exponent and row.get("exponent") != exponent:
+        raise ValueError(f"wrong carrier in {folder}")
     result = dict(folder=folder.name, status=row["status"], factors=sorted(row.get("factors", [])),
                   sigma=row["Edwards"]["sigma"], b1=row["b1"], b2=b2, d=row["d"],
                   peak_ws=peak or None, **engine)
+    log_text = log.read_text(errors="replace")
+    phases = re.search(r"final shift took (\d+)ms .*? (\d+)ms, polymult (\d+)ms", log_text)
+    if phases:
+        result.update(zip(("shift_ms", "sequence_product_ms", "polymult_ms"), map(int, phases.groups())))
     if forecast:
-        choice = next(line for line in log.read_text(errors="replace").splitlines() if "cpu-auto-b2:" in line)
+        choice = next(line for line in log_text.splitlines() if "cpu-auto-b2:" in line)
         fields = dict(re.findall(r"([\w-]+)=(\S+)", choice))
         if (int(fields["D"]), int(fields["L"])) != (row["d"], engine["polymult-length"]):
             raise ValueError(f"forecast and execution differ in {folder}")
@@ -95,7 +110,15 @@ def main():
     p.add_argument("--affinity", default="auto")
     p.add_argument("--pairs", type=int, default=5)
     p.add_argument("--forecast", action="store_true")
+    p.add_argument("--exponent", type=int, help="Mersenne carrier exponent shared by all cases")
+    p.add_argument("--known-factor", action="append", default=[], help="Known factor of the carrier (repeatable)")
     args = p.parse_args()
+    if args.known_factor and not args.exponent:
+        p.error("--known-factor requires --exponent")
+    if args.exponent is not None and args.exponent < 2:
+        p.error("--exponent must be at least 2")
+    if any(not re.fullmatch("[0-9]+", f) or int(f) < 2 for f in args.known_factor):
+        p.error("--known-factor expects an integer greater than 1")
     if args.pairs < 1:
         p.error("at least one pair is required")
     out = args.output.resolve()
@@ -104,7 +127,8 @@ def main():
     out.mkdir(parents=True)
     meta = dict(builds=[(str(f), digest(f), digest(f.with_name("gwnum.dll"))) for f in builds],
                 cases=[(str(s), digest(s), b, t, m) for s, b, t, m in cases],
-                affinity=args.affinity, pairs=args.pairs, forecast=args.forecast)
+                affinity=args.affinity, pairs=args.pairs, forecast=args.forecast,
+                exponent=args.exponent, known_factors=args.known_factor)
     (out / "inputs.json").write_text(json.dumps(meta, indent=2))
     results = [[] for case in cases]
     with (out / "samples.jsonl").open("w") as samples:
@@ -112,7 +136,8 @@ def main():
             for j, case in enumerate(cases):
                 pair = {}
                 for v in ((0, 1) if (i+j) % 2 == 0 else (1, 0)):
-                    row = measure(builds[v], *case, args.affinity, out / f"case{j}_pair{i}_v{v}", args.forecast)
+                    row = measure(builds[v], *case, args.affinity, out / f"case{j}_pair{i}_v{v}",
+                                  args.forecast, args.exponent, args.known_factor)
                     pair[v] = row
                     print(json.dumps(dict(pair=i, case=j, build=v, **row)), file=samples, flush=True)
                 if any(pair[0][k] != pair[1][k] for k in ("status", "factors", "sigma", "b1", "b2")):
