@@ -1275,7 +1275,8 @@ ForecastWork eds_forecast_work(const ecm_cpu_tune::Candidate& plan,uint64_t b1) 
     const auto waves=plan.eds_lanes?4.*plan.eds_lanes:64.;
     const auto skip=ecm_gwpoly::eds_table_skip(phi,plan.eds_lanes,range.first==phi/2+1);
     const auto terms=giants+2.*phi-skip;
-    const auto sequence=13.*terms+16.*std::ceil((terms-1)/waves)+(skip?4.*(phi-1):0.);
+    const auto copied=ecm_gwpoly::eds_table_copies(phi,skip,plan.eds_cache);
+    const auto sequence=13.*terms+16.*std::ceil((terms-1)/waves)+(skip?4.*(phi-1-copied):0.);
     return {131.*phi,sequence+(full+(tail!=0))*(3.*phi+2500.)+
             spectra*transform(length)+(tail && !fixed_tail?transform(phi+tail-1):0.)};
 }

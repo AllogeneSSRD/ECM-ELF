@@ -93,6 +93,12 @@ tune_runtime_enabled=false
                   sigma=row["Edwards"]["sigma"], b1=row["b1"], b2=b2, d=row["d"],
                   peak_ws=peak or None, **engine)
     log_text = log.read_text(errors="replace")
+    built = re.search(r"building Theta_Z on the home window took (\d+)ms", log_text)
+    if built:
+        result["home_build_ms"] = int(built[1])
+    home = re.search(r"EDS GWNUM home product: terms=(\d+) elapsed_ms=(\d+)", log_text)
+    if home:
+        result["home_terms"], result["home_product_ms"] = map(int, home.groups())
     phases = re.search(r"final shift took (\d+)ms .*? (\d+)ms, polymult (\d+)ms", log_text)
     if phases:
         blocks = re.search(r"EDS GWNUM blocks: first_ms=(\d+) steady_count=(\d+) steady_ms=(\d+) tail_ms=(\d+)", log_text)
@@ -104,6 +110,9 @@ tune_runtime_enabled=false
         seed = re.search(r"EDS GWNUM table seed: skipped=(\d+) rows=(\d+) saved=([01])", log_text)
         if seed:
             result.update(zip(("skipped_terms", "seed_rows", "saved_lag"), map(int, seed.groups())))
+            copied = re.search(r"table seed: .* copied=(\d+)", log_text)
+            if copied:
+                result["copied_inverses"] = int(copied[1])
         reduction = re.search(r"EDS GWNUM reduction: fused_terms=(\d+) product_ms=(\d+)", log_text)
         if reduction:
             result["fused_terms"], result["product_ms"] = map(int, reduction.groups())

@@ -42,6 +42,12 @@ namespace ecm_gwpoly {
 inline uint64_t eds_table_skip(uint64_t phi,uint64_t lanes,bool starts_at_home) {
     return starts_at_home && lanes && phi>=4096 && phi>8*lanes ? phi-1-4*lanes : 0;
 }
+// Home needs only IF[0..phi/2). In an uncached plan the ring can
+// coexist with the source, so copy remaining inverse terms before
+// finishing the prefix. The four raw seed rows still need recovery.
+inline uint64_t eds_table_copies(uint64_t phi,uint64_t skip,bool cache) {
+    return !cache && skip && skip+1>phi/2 ? skip+1-phi/2 : 0;
+}
 inline constexpr unsigned eds_table_batch=512;
 
 // Once the source is pretransformed, its coefficient array can become

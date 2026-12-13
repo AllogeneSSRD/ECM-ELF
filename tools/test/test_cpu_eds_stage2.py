@@ -610,7 +610,7 @@ def main():
                 if engine["eds-cache"]:
                     assert re.search(rb"reduction: fused_terms=[1-9][0-9]* product_ms=", log), log
                 if engine["polymult-length"] == 18432 and engine["eds-cache"]:
-                    assert seed[3] == b"1", log
+                    assert seed[3] == b"1" and b"saved=1 copied=0" in log, log
             else:
                 assert b"streamed final inversion batches" not in log, log
 
@@ -640,16 +640,40 @@ def main():
             if engine["fft-length"] == 1024 and engine["polymult-isa"] == "AVX-512":
                 assert engine["eds-cache"] and b"reduction: fused_terms=17103 " in production, production
 
+            # A nonunit during construction disables the table seed, but
+            # the deferred prefix must still be completed before scaling.
+            split = run("table_nonunit", nonunit, 200000000, "--d", 30030, "--memory-mib", 640,
+                        "--eds-length", 8192, "--eds-interleave", 1, "--threads", 4,
+                        "--exponent", 17867, "--gw-check", "--tune-runtime", 0,
+                        status="F", factor_value=468644753713)
+            assert b"131071 revealed by an inversion" in split and b"table seed:" not in split, split
+            assert fingerprint.search(split)[1] == b"c8ef58df0e6409fe", split
+
             flags = ("--exponent", 4423, "--threads", 4, "--gw-check", "--tune-runtime", 0)
+            # A negative first giant and a partial window. No final shift
+            # follows this reduction. Fingerprint from 0.93.2.
+            home = run("home_product", m4423, 70000000, "--d", 30030, "--memory-mib", 160, *flags)
+            assert b"home product: terms=2339 " in home and b"EDS GWNUM blocks:" not in home, home
+            assert fingerprint.search(home)[1] == b"4c4c280353379309", home
             # Same wheel and length, two different first giant steps.
             # The first run has no spare table. The second starts too
             # late for a complete seed. Accumulators come from 0.93.1.
             geometry = ("--d", 30030, "--memory-mib", 160, "--eds-length", 8192,
                         "--eds-interleave", 1, *flags)
             recovered = run("table_recover", m4423, 200000000, *geometry)
-            assert re.search(rb"table seed: skipped=\d+ rows=\d+ saved=0", recovered), recovered
+            engine = rows[-1][1][0]["stage2-engine"]
+            assert not engine["eds-cache"], engine
+            copied = engine["phi-D"] // 2 - 4 * engine["eds-lanes"]
+            seed = re.search(rb"table seed: skipped=\d+ rows=\d+ saved=0 copied=(\d+)", recovered)
+            assert seed and int(seed[1]) == copied > 0, recovered
+            assert b"home product: terms=2885 " in recovered, recovered
             assert b"reduction: fused_terms=0 " in recovered, recovered
             assert fingerprint.search(recovered)[1] == b"27e1e21c6c585f66", recovered
+            serial = run("table_serial", m4423, 200000000, "--d", 30030, "--memory-mib", 160,
+                         "--eds-length", 8192, "--eds-interleave", 1, "--threads", 1,
+                         "--exponent", 4423, "--gw-check", "--tune-runtime", 0)
+            assert b"saved=0 copied=2624" in serial, serial
+            assert fingerprint.search(serial)[1] == fingerprint.search(recovered)[1], serial
             late = run("table_late", m4423, "150000000-210000000", *geometry)
             assert b"table seed:" not in late, late
             assert fingerprint.search(late)[1] == b"c9ef948a66e966b5", late

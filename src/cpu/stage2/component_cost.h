@@ -245,6 +245,16 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
         n=next;
     }
 
+    // The first requested giant can be negative. Mirror the floor
+    // division and the left boundary of the home window in eds_total_cost.
+    const auto offset=range.zmax+d/2;
+    const auto first=std::max(home_start(phi),lower>=offset?int64_t((lower-offset)/d)
+                                                         :-int64_t((offset-lower+d-1)/d));
+    const auto last=int64_t(std::min(range.last,phi/2));
+    if(last>first){
+        const auto count=uint64_t(last-first+1);
+        home+=(count-1)*progression.vector_price(count);
+    }
     double final_arithmetic=0;
     if(shifts){
         // Kernel terms after the first block reuse the final phi-1 entries.
@@ -260,9 +270,12 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
             // The portable plan has no live byte count. Price recovery
             // conservatively even when the original rows may fit.
             if(skip){
-                const auto workers=std::max<uint64_t>(1,std::min<uint64_t>(threads,(phi-1)/eds_table_batch));
-                final_arithmetic+=4.*(phi-1)*progression.vector_price(phi-1,eds_table_batch)
-                    +std::ceil(double(phi-1)/(eds_table_batch*workers))*costs.inverse;
+                const auto copied=eds_table_copies(phi,skip,cache);
+                if(copied)home+=progression.prefix(phi/2)+progression.prefix(phi-phi/2+1)-progression.prefix(phi);
+                const auto recovered=phi-1-copied;
+                const auto workers=std::max<uint64_t>(1,std::min<uint64_t>(threads,recovered/eds_table_batch));
+                final_arithmetic+=4.*recovered*progression.vector_price(recovered,eds_table_batch)
+                    +std::ceil(double(recovered)/(eds_table_batch*workers))*costs.inverse;
             }else{
                 final_arithmetic+=progression_cost(row,0,seed(std::max<double>(lower,double(d)*phi)));
             }
