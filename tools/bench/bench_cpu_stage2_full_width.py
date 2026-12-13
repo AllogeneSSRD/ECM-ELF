@@ -41,7 +41,9 @@ def save_fields(path):
     return dict(field.strip().split("=", 1) for field in lines[0].strip(";").split(";"))
 
 
-def cpu_version(exe):
+def cpu_version(exe, combined=False):
+    if combined:
+        return subprocess.check_output([exe, "stage2", "--target", "cpu", "--version"], text=True)
     result = subprocess.run([exe, "--target", "cpu", "--version"], capture_output=True, text=True)
     if result.returncode == 0:
         return result.stdout
@@ -115,6 +117,7 @@ def sample(folder, inputs, version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--combined", action="store_true", help="Run the unified ecm stage2 --target cpu entry point")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--matrix", choices=("full", "wide", "extension"), default="full")
     parser.add_argument("--manifest", type=Path, help="Extension input JSON with bits, e, b2, save and factors")
@@ -135,7 +138,7 @@ def main():
         cases = [case for case in cases if case["bits"] in widths]
     exe = args.exe.resolve(strict=True)
     files = [exe, exe.with_name("gwnum.dll"), exe.with_name("gmp-10.dll")]
-    version = cpu_version(exe)
+    version = cpu_version(exe, args.combined)
     identity = dict(matrix=args.matrix, version=version, repeats=repeats, memory_mib=args.memory_mib,
                     binary={file.name: sha256(file) for file in files}, cases=cases)
     out = args.output.resolve()
@@ -151,6 +154,8 @@ def main():
             for threads in ((1, 4) if rep % 2 else (4, 1)):
                 cpus = list(AFFINITY[threads])
                 inputs = dict(case, exe=str(exe), cpus=cpus, memory=args.memory_mib, d=0, arm="exact", check=False)
+                if args.combined:
+                    inputs["combined"] = True
                 folder = out / f"m{case['bits']}_t{threads}_r{rep}"
                 measured = sample(folder, inputs, version)
                 report["runs"].append(dict(measured, bits=case["bits"], exponent=case["e"], b1=case["b1"],

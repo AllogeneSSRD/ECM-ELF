@@ -148,6 +148,9 @@ def draw_ratio(settings, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     data = GW_COMPACT / "prime95" if (GW_COMPACT / "published.json").is_file() else DATA
+    replay = ROOT / "data/benchmarks/stage2_cpu_0933"
+    if (replay / "published.json").is_file():
+        data = replay / "prime95"
     parser.add_argument("summary", nargs="?", type=Path, default=data / "summary.json",
                         help="summary.json alongside settings.json")
     parser.add_argument("--out-dir", type=Path)

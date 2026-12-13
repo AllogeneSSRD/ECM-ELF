@@ -30,6 +30,7 @@ EDS_RETESTS = WIDTH_EXTENSION / "eds-retests.json"
 LANE_TUNED = ROOT / "data/stage2/eds-lane-tuned-0857"
 LANE_TUNED_READY = LANE_TUNED / "published.json"
 GW_COMPACT = ROOT / "data/stage2/gw-compact-auto-0859"
+CPU_REPLAY = ROOT / "data/benchmarks/stage2_cpu_0933"
 BACKENDS = {"eds-gw": ("EDS-GW", "#2166ac", "o"), "gwpoly": ("GWNUM", "#b2182b", "s")}
 PRIME95_BACKENDS = {"eds-gw": ("Prime95 EDS", "#2166ac", "o"),
                     "gwpoly": ("Prime95 product tree", "#b2182b", "s")}
@@ -588,10 +589,14 @@ def main():
     tuned_available = LANE_TUNED_READY.is_file()
     compact_available = (GW_COMPACT / "published.json").is_file()
     measured = GW_COMPACT if compact_available else LANE_TUNED if tuned_available else None
+    if (CPU_REPLAY / "published.json").is_file():
+        measured = CPU_REPLAY
     fixed_data = measured / "eds-gw" if measured else DATA
     four_way_data = measured / "four-way" if measured else FOUR_WAY_DATA
     rss_data = measured / "rss-budget" if measured else PRIME95_RSS_DATA
     full_width_data = LANE_TUNED / "full-width-historical-b2" if tuned_available else FULL_WIDTH_DATA
+    if measured == CPU_REPLAY:
+        full_width_data = CPU_REPLAY / "full-width-historical-b2"
     if args.prime95_rss_budget:
         data, filename = rss_data, "summary.json"
     elif args.four_way:
@@ -647,6 +652,7 @@ def main():
     shared = args.shared_summary
     if shared is None and not args.prime95_eds:
         default_shared = {fixed_data / "matrix.json": four_way_data / "summary.json",
+                          GW_COMPACT / "eds-gw/matrix.json": GW_COMPACT / "four-way/summary.json",
                           LANE_TUNED / "eds-gw/matrix.json": LANE_TUNED / "four-way/summary.json",
                           DATA / "matrix.json": FOUR_WAY_DATA / "summary.json"}.get(manifest.resolve())
         if default_shared is not None and default_shared.exists():

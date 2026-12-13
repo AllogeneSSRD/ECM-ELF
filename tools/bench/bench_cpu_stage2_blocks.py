@@ -24,7 +24,10 @@ def measure(folder):
     case = json.loads((folder / 'input.json').read_bytes())
     affinity = ','.join(map(str, case['cpus']))
     (folder / 'ecm.toml').write_text(f'config_version=4\n[shared]\ncpu_affinity="{affinity}"\n[stage2]\nb2_round_chain=false\n')
-    command = [case['exe'], '--config', 'ecm.toml', '--save', case['save'], '--exponent', case['e'],
+    entry = [case['exe']]
+    if case.get('combined'):
+        entry.extend(['stage2', '--target', 'cpu'])
+    command = [*entry, '--config', 'ecm.toml', '--save', case['save'], '--exponent', case['e'],
                '--curves', 1, '--backend', 'gwpoly',
                '--d', case['d'], '--b2', case['requested'], '--threads', len(case['cpus']),
                '--memory-mib', case['memory'], '--results', 'result.jsonl', '--submission', 'public.txt',

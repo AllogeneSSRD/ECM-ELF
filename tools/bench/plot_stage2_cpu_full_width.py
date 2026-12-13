@@ -31,6 +31,9 @@ LANE_TUNED = ROOT / "data/stage2/eds-lane-tuned-0857"
 CURRENT_CSV = (LANE_TUNED / "full-width-historical-b2/matrix.csv"
                if (LANE_TUNED / "published.json").is_file()
                else ROOT / "data/stage2/0854/full-width-historical-b2/matrix.csv")
+CPU_REPLAY = ROOT / "data/benchmarks/stage2_cpu_0933"
+if (CPU_REPLAY / "published.json").is_file():
+    CURRENT_CSV = CPU_REPLAY / "full-width-historical-b2/matrix.csv"
 WIDTHS = (318, 383, 1939, 2726, 3600, 4667, 5872, 6797, 7995, 10232, 12285, 14328, 16272)
 # Device, CSV column, legend label, colour, marker, line.
 SERIES = (
