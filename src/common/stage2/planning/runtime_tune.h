@@ -34,7 +34,7 @@ inline PointBackendChoice qualified_baby_backend(const Estimator &engine,const S
     const auto cap=optional_uint(engine.condition,"env_ladder_cap",8192);
     const auto bucket=point_batch_bucket(d_catalog::degree(reference.d),cap);
     for(const auto &row:engine.profile.samples)if(measured(row) && uint(row,"repeats")>=minimum &&
-        matches(engine.profile.conditions.at(uint(row,"condition")),engine.condition,Ignore::parse(""))) {
+        engine.profile.accepts(row,engine.condition,Ignore::parse(""))) {
         auto s=engine.shape(row);
         if(s.target_bits!=reference.target_bits || s.arithmetic_bits!=reference.arithmetic_bits || s.carrier!=reference.carrier ||
            !s.same_reduce_backend(reference) || s.mersenne!=reference.mersenne || s.b2!=reference.b2 || s.giant_coop!=reference.giant_coop || s.seed_coop!=reference.seed_coop ||
@@ -70,7 +70,7 @@ inline PointBackendChoice qualified_giant_backend(const Estimator &engine,const 
     const auto bucket=giant_backend_bucket(reference);if(!bucket)return {};
     std::map<Shape::Key,std::array<const Fields*,3>> pairs;
     for(const auto &row:engine.profile.samples)if(measured(row) && uint(row,"repeats")>=minimum &&
-        matches(engine.profile.conditions.at(uint(row,"condition")),engine.condition,Ignore::parse(""))) {
+        engine.profile.accepts(row,engine.condition,Ignore::parse(""))) {
         auto s=engine.shape(row);
         if(s.target_bits!=reference.target_bits || s.arithmetic_bits!=reference.arithmetic_bits || s.carrier!=reference.carrier ||
            !s.same_reduce_backend(reference) || s.mersenne!=reference.mersenne || s.b2!=reference.b2 || s.baby_coop!=reference.baby_coop || s.seed_coop!=reference.seed_coop ||
@@ -101,7 +101,7 @@ inline PointBackendChoice qualified_seed_backend(const Estimator &engine,const S
     const auto bucket=giant_backend_bucket(reference);if(!bucket)return {};
     std::map<Shape::Key,std::array<const Fields*,2>> pairs;
     for(const auto &row:engine.profile.samples)if(measured(row) && uint(row,"repeats")>=minimum &&
-        matches(engine.profile.conditions.at(uint(row,"condition")),engine.condition,Ignore::parse(""))) {
+        engine.profile.accepts(row,engine.condition,Ignore::parse(""))) {
         auto s=engine.shape(row);
         if(s.target_bits!=reference.target_bits || s.arithmetic_bits!=reference.arithmetic_bits || s.carrier!=reference.carrier ||
            !s.same_reduce_backend(reference) || s.mersenne!=reference.mersenne || s.b2!=reference.b2 || s.baby_coop!=reference.baby_coop ||
@@ -138,7 +138,7 @@ inline ReduceBackendChoice qualified_reduce_backend(const Estimator &engine,cons
     Work rw;if(!engine.query || !engine.cached_work(reference,rw))return {};
     std::map<Shape::Key,std::array<const Fields*,3>> pairs;
     for(const auto &row:engine.profile.samples)if(measured(row) && uint(row,"repeats")>=minimum &&
-        matches(engine.profile.conditions.at(uint(row,"condition")),engine.condition,Ignore::parse(""))) {
+        engine.profile.accepts(row,engine.condition,Ignore::parse(""))) {
         auto s=engine.shape(row);
         if(s.target_bits!=reference.target_bits || s.arithmetic_bits!=reference.arithmetic_bits || s.carrier!=reference.carrier ||
            s.mersenne!=reference.mersenne || s.b2!=reference.b2 || !s.same_point_backend(reference) ||

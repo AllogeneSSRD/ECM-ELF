@@ -184,7 +184,7 @@ type20 在已选批量上联合比较加点、倍点和提交方式。`stage1_nt
 
 1. 正常运行可直接读取旧表。首次调优上述 Edwards 后端时自动迁移。只做迁移或按已有结果重新选优，运行 `ecm.exe stage1 --config ecm.toml -tune ntt,reselect`。该命令处理文件内所有设备，无需重新计时。只有 GPU 生产记录时也能精简条件。
 2. 继续调优时沿用原命令。加 `,force` 可冷测。历史库按实测指数、B1 和采样条件检查能否复用，同一候选的重复测量会合并。`reselect` 对有历史记录的组重建生产决策，只比较历史库内的搜索结果和短测记录。发布先写历史库，再原子替换生产文件。两次写入之间中断可用 `reselect` 重建 Edwards 决策。
-3. 部署时只复制生产文件。需要在另一台机器继续调优时一并复制对应历史库。生产文件丢失时，`reselect` 只能恢复历史库覆盖的 Edwards 部分。旧版程序可能无法读取格式 28 或 29，回退时使用备份。
+3. 部署时只复制生产文件。需要在另一台机器继续调优时一并复制对应历史库。生产文件丢失时，`reselect` 只能恢复历史库覆盖的 Edwards 部分。0.91.0 及更早的程序不能读取格式 30。需要回退时，先保存原始生产文件和历史库。
 
 **发布规则**
 
@@ -231,7 +231,7 @@ Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31
 
 `LOADS` 从个位到万位依次编码 FFT 主数据、进位中转、频繁复用的三角表、少量复用的三角表和仅使用一次的三角表。`STORES` 的个位和十位分别编码 FFT 主数据和进位中转。以 `LOADS=30040` 为例，`load0` 到 `load5` 编译为 `30040` 到 `30045`，保留三角表和进位中转的设置。Edwards 的零列组可以在组内融合进位，进位中转读写的专用扫描轴目前用于 P−1。 [PRPLL 编码](../../third_party/prpll/src/cl/base.cl#L907)
 
-`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。`prpll_build_kernel` 标识本次测量指数的缓存产物。含多任务 PRPLL 记录的调优文件使用格式 27，`ntt_type` 继续用整数。省略 `ntt_type_pm1` 时，生产比较当前 GPU 上适用的加权 Goldilocks、71 和 74 测量，并在缺少适用测量时使用加权 Goldilocks。PRPLL 以各批量最接近当前指数的兼容测量估算吞吐，再按 `ntt_batch_target_percent` 选择达到门槛的最小批量。固定长度的测量可跨参考指数复用，逐任务检查调优记录的容量、FFT 配方和显存，生成各自的权重与调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/tune.cpp)
+`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。`prpll_build_kernel` 标识本次测量指数的缓存产物。多任务 PRPLL 记录支持旧格式 27 和按型号发布的格式 30，`ntt_type` 使用整数。省略 `ntt_type_pm1` 时，生产比较当前 GPU 上适用的加权 Goldilocks、71 和 74 测量，并在缺少适用测量时使用加权 Goldilocks。PRPLL 以各批量最接近当前指数的兼容测量估算吞吐，再按 `ntt_batch_target_percent` 选择达到门槛的最小批量。固定长度的测量可跨参考指数复用，逐任务检查调优记录的容量、FFT 配方和显存，生成各自的权重与调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/tune.cpp)
 
 ### 采样和生产选型
 
@@ -357,13 +357,13 @@ Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或
 
 Stage1 内建规划器用 NVRTC 编译内核，并按任务指数生成权重和执行序列。V4 计划按设备、指数、FFT 形状和完整编译配方缓存。缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。PRPLL 实测按设备、`ntt_type`、测量指数、`naf_window` 和 `batch` 独立保存。每行记录获选的 `fft`、`prpll_uses`、`graph_bits` 和 `l2_persist`。测量指数参与生产选型的邻近排序。后端核对配方的指数范围，按当前指数重新生成常量表。
 
-含 Goldilocks 指数区间的文件使用格式 29，仅含 CRT 指数区间的文件使用格式 28。其他 Stage1 NTT 文件按记录类型使用格式 26 或 27。`[ntt].matrix` 的 Edwards 和 Montgomery 行以整数写入 `ntt_type`。`[pm1.stage1].matrix` 同样写入整数，与 `pm1_type` 一致。读取旧档时，`stage1_prpll` 对应 71，Goldilocks 和 CRT 的文字名称对应各自的数值。Stage2 的卷积汇总仍用 `stage2_convolution` 标识。
+CUDA 生产表按 GPU 型号写成格式 30，旧档和本机历史库继续支持格式 8～29。`[ntt].matrix` 的 Edwards 和 Montgomery 行以整数写入 `ntt_type`。`[pm1.stage1].matrix` 同样写入整数，与 `pm1_type` 一致。读取旧档时，`stage1_prpll` 对应 71，Goldilocks 和 CRT 的文字名称对应各自的数值。Stage2 的卷积汇总仍用 `stage2_convolution` 标识。
 
 共享调优文件的 `[ntt].matrix` 和 `[pm1.stage1].matrix` 用点数表示 `length`。从格式 21 起，点数是 1024 的整数倍时写成 TOML 字符串，例如 `"128K"` 表示 131,072 点。`2560` 等其他长度仍写为整数。读取接受旧表的整数和小写 `k`。排序和选型统一按点数。配置 `ntt_length` 填整数点数。
 
 Stage1 行按 `max_exp`、`length` 和其余决策条件排序。条件包括 GPU、批量、卷积与执行形状、曲线、NAF 窗口和数据流。`iter_per_s` 记录吞吐。完全相同的决策条件下，显存用量完整的记录优先保留最新数字版本的测量，旧版本的显存和采样覆盖随旧记录一起失效。同版本的测量仍按吞吐、NTT 总显存和 NAF 显存比较。更快但需要更多显存的记录可以与较省显存的记录共存。吞吐与两项用量均相等时沿用先前的测量。
 
-`ntt_memory_bytes` 是该次 NTT 自有设备缓冲总字节数，`naf_memory_bytes` 是其中字典频谱与建表设备工作区的字节数。普通 NTT 复用时分别对照当前 NTT 有效预算和显式配置的 NAF 预算。CRT 的预算准入按当前任务重算容量。`ntt_memory_mib` 每单位为 1,048,576 字节，`naf_memory_mb` 每单位为 1,000,000 字节。选型仍按当前指数检查形状和容量，实际分配超出预算时可缩小批量重试。旧表的总量取自 `owned_bytes`。旧行缺失的字典用量保持未知，与已知用量的行分别保留。生产与调优统一以 `reference_bits` 记录实测算术位宽，已发布的 Edwards 配方要求 `min_exp ≤ p ≤ max_exp`，其余后端分别检查上限和形状。`benchmark_kind` 随胜出测量写在环境列中，不参与决策键或排序。B1、版本和计时也随胜出的测量更新。显式续测仍检查采样协议、已测组数和目标时间。
+`ntt_memory_bytes` 是该次 NTT 自有设备缓冲总字节数，`naf_memory_bytes` 是其中字典频谱与建表设备工作区的字节数。普通 NTT 复用时分别对照当前 NTT 有效预算和显式配置的 NAF 预算。CRT 的预算准入按当前任务重算容量。`ntt_memory_mib` 每单位为 1,048,576 字节，`naf_memory_mb` 每单位为 1,000,000 字节。选型仍按当前指数检查形状和容量，实际分配超出预算时可缩小批量重试。旧表的总量取自 `owned_bytes`。旧行缺失的字典用量保持未知，与已知用量的行分别保留。生产与调优统一以 `reference_bits` 记录实测算术位宽，已发布的 Edwards 配方要求 `min_exp ≤ p ≤ max_exp`，其余后端分别检查上限和形状。`benchmark_kind` 标识测量方法，不参与决策键或排序。B1、版本和计时也随胜出的测量更新。显式续测仍检查采样协议、已测组数和目标时间。
 
 ### 预算与条件复用
 
@@ -375,17 +375,42 @@ Stage1 设置 `ntt_memory_mib = 8000` 时，旧表里的 `batch_mb = 64` 是 Sta
 | `stage2_ntt_tune` | `s4_batch_mib` 是 S4 分块设置。`requested` 和 `reused` 分别表示独立卷积请求数和复用数 |
 | `tune.toml` 和历史库 | 单文件读写上限各为 64 MiB，与设备显存无关 |
 
-`[condition.N]` 是文件内的条件索引。程序读旧表时先还原实测路径，再合并等价条件。写回时省略已知默认值、重复设置和无人引用的条件。编号可能变化，复制记录时要带上对应的条件节。
+### 同型号 GPU 共享
 
-| 使用场景 | 可以复用 | 仍需区分 |
-|---|---|---|
-| CUDA Stage1，含 P−1、PRPLL 和 Auto B2 探测 | 同一 GPU 可跨 Stage2 设置复用，条件只记录 UUID | 每个后端仍检查行内参数及当前任务限制 |
-| Stage2 独立 NTT 调优 | 改 S4 分块、点运算或树的内存预算后，沿用同一卷积测量 | 设备、驱动、运行库、卷积后端、显式标签、长度、批量及足够的重复次数 |
-| Stage2 完整阶段、并行观测 | 预算值变化且执行路径相同时，可复用相同观测 | 实际布局、驻留、点后端、归约策略、算术模式等。S4 分块偏离默认 64 MiB 时保留 `env_s4_batch_mb` |
+一个 CUDA 生产文件对应一个型号。复制生产表到另一台机器即可使用。同型号、同 SM 的 GPU 可以跨 UUID、驱动和 CUDA 运行库复用配方。不同型号即使 SM 相同也要分开保存。笔记本和桌面版按各自的型号匹配。
 
-Stage2 估算允许按 [`tune_ignore`](../architecture/AUTO_B2.md#目标与生产入口) 借用其他条件的数据。显式独立卷积调优仍需本机记录。完整阶段保留用于估算的样本和统计量。等价旧快照优先保留重复次数较多、时间较新的记录，避免把同一批测量重复计数。
+```toml
+[profile]
+format = 30
+unit = "full_stage2"
+device = "NVIDIA GeForce RTX 4060 Laptop GPU"
+sm = 89
+```
 
-找不到行引用的条件时回退到 `condition=0`。若条件 0 也不存在，读取器补空条件，设备匹配跳过这些记录。[条件精简](../../src/common/stage2/planning/tune_condition.h) · [读取与合并](../../src/common/stage2/planning/tune_portable.h)
+**矩阵记录执行需要满足的条件。** GPU 型号只写在文件头。矩阵省略 `condition` 列，整个文件省略 `[condition.N]`。内存中生产行统一指向 0。`[ntt]` 从首列到末列全部对齐，包含 `uses` 右侧的稀疏列。列顺序见[矩阵列定义](../../src/common/stage2/planning/tune_columns.def)。
+
+| 矩阵 | 每次选型检查 |
+|---|---|
+| CUDA Stage1、P−1、PRPLL、Auto B2 探测 | 算术区间、曲线、长度、窗口、批量、配方能力和当前容量。固定参数继续生效 |
+| Stage2 独立 NTT | 变换长度、批量和卷积配方。续测检查重复次数。S4、点运算和树预算变化不分裂独立卷积表 |
+| Stage2 完整阶段 | 实际布局、驻留、点与归约后端、S4 算术和分块。资源准入按当前任务重算 |
+| Stage2 并行观测 | 工作负载、流水线、工作区共享方式、实际分块、并行度和所需显存。兼容旧的 `scope` |
+
+`point_square` 和 `resident_products` 表示点平方路径和乘积驻留路径。主机回退时省略不适用的乘积驻留条件。`s4_mode` 缺省表示普通算术，1 为加权，2 为加权并使用半长逆变换。`s4_slices` 仅记录偏离标准分块的请求序号和每批切片数。标准分块采用 64 MiB、三缓冲的确定性规划。设置不同但规划结果相同的任务可共用一条记录。无法还原的分块标为 `unknown`，不作精确实测使用。
+
+旧表缺少点平方或乘积驻留证据时，允许在缺少更合适样本、且 `tune_ignore` 含 `environment` 时辅助估算。显式调优和精确命中仍要求执行路径匹配。格式 30 的型号和 SM 检查始终生效。不同功耗、频率或散热条件下，旧表吞吐仅作参考。
+
+**旧表迁移**
+
+1. 只读查询不改文件。用 `-tune ntt,reselect` 可以离线整理现有文件。建议在原机器上整理后再复制。
+2. 读取器先还原旧行依赖的执行信息，再根据本机可见 GPU 的 UUID 查询型号。多个 UUID 指向同一型号时可归并。无法确认型号或混有不同型号时，保留旧结构，避免误认设备。
+3. 完整阶段的等价快照按重复次数和更新时间选取，保留较大的显存要求。相同表的不同执行路径仍分开。CPU 与 OpenCL 的独立表保持原格式。
+
+Stage1 NTT 未完成的搜索保存在本机 `.partial` 文件中，保留设备标识和原始预算供续测校验。Goldilocks 断点恢复比较多个长度时，其他指数的精测结果不能单独覆盖其中一侧。恢复时优先使用当前指数的短测结果，常规选型仍按指数区间复用。
+
+`cache/tune/<文件名>.history.toml` 保留本机 Edwards 搜索历史。`cache/tune/<文件名>.stage2.sources` 记录本机 Stage2 测量时间和设备来源。常规选型只读生产表。缺少来源证明或换卡后，首次新实测独立开始统计，后续同设备观测再累计。部署时只需带上生产表。
+
+[型号与执行条件](../../src/common/stage2/planning/tune_device.h) · [分块规划](../../src/cuda/tune_device.h) · [矩阵读取与发布](../../src/common/stage2/planning/tune_portable.h)
 
 各列仅在表中有值时输出，`log2_length` 由点数推导。旧文件加载时按长度表补齐上限并合并重复决策条件。显式调优在文件锁内原子写回转换结果，生产只读查表在内存中转换。Stage2 卷积与 CPU、并行等独立表保留各自的测量语义。旧版程序需要使用旧文件副本。
 

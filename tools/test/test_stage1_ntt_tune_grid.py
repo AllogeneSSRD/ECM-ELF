@@ -9,6 +9,7 @@ import time
 import tomllib
 
 from stage2_tune_tables import ntt_matrix_lengths
+from stage2_tune_matrix import NTT_COLUMN_ORDER
 from test_stage1_ntt_production import edwards_stage1, ntt_executions, saved_points
 from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process
 
@@ -191,7 +192,9 @@ def main():
         run("migrate_"+name, ["-tune","length=8,naf=6,batch=1,time=0.01","32"])
         converted = tomllib.loads(measurements().read_text(encoding="utf-8"))
         cols = converted["ntt"]["matrix"][0]
-        assert converted["profile"]["format"] == 29 and cols[:7] == ["condition","min_exp","max_exp","length","iter_per_s","batch","ntt_type"]
+        assert converted["profile"]["format"] == 29
+        assert set(cols[:7]) == {"condition","min_exp","max_exp","length","iter_per_s","batch","ntt_type"}
+        assert cols == [field for field in NTT_COLUMN_ORDER if field in cols]
         assert "log2_length" not in cols and all(any(r.get(k)!="" for r in rows()) for k in cols)
         assert cols[cols.index("program_version")+1] == "updated_at" and cols.index("b1") > cols.index("updated_at")
         winner, = (r for r in rows() if r["length"] == baseline["length"])
@@ -533,6 +536,8 @@ def main():
     assert "status=time_limit" in stopped and not database.exists()
     checkpoints = list((out / "cache/tune").glob("interrupted.toml.*.partial"))
     assert len(checkpoints) == 1
+    partial = tomllib.loads(checkpoints[0].read_text(encoding="utf-8"))
+    assert partial["condition"]["0"]["uuid_hex"] and "budget_bytes" in partial["ntt"]["matrix"][0]
     resumed = run("compact_resume", [*timed, "16"], settings=settings)
     counts = re.search(r"measured=(\d+) reused=(\d+)", resumed)
     assert counts and all(int(n) > 0 for n in counts.groups())

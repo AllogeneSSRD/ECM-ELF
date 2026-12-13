@@ -6,6 +6,7 @@
 #include <windows.h>
 #ifndef ECM_STAGE2_OPENCL
 #include <cuda_runtime_api.h>
+#include "../../../cuda/tune_device.h"
 #endif
 #include "../../../common/stage2/api.h"
 #include "../cuda/host_policy.h"
@@ -85,9 +86,26 @@ std::string portable_identity(const fs::path &evidence) {
     if(fs::is_regular_file(manifest))fs::copy_file(manifest,evidence/"build_manifest.json",fs::copy_options::none);
     return hash;
 }
+static fs::path source_receipts(const fs::path& path) {
+    return path.parent_path()/"cache"/"tune"/(path.stem().u8string()+".stage2.sources");
+}
 pt::Profile portable_snapshot(const fs::path &path,const std::optional<std::string> &bytes) {
+#ifndef ECM_STAGE2_OPENCL
+    pt::discover_devices();
+#endif
     if(!bytes)return {};
-    try {return pt::Profile::parse(*bytes,false,path);}
+    try {
+        auto profile=pt::Profile::parse(*bytes,false,path);
+        if (profile.model_file()) {
+            if (const auto bytes=ecm_io::read_tune_file(source_receipts(path))) {
+                std::istringstream input(*bytes);
+                std::string stamp,id;
+                while (input>>stamp>>id)
+                    if(stamp.size()==30 && id.size()==32)profile.sources.emplace(stamp,id);
+            }
+        } else profile.to_model();
+        return profile;
+    }
     catch(const pt::UnsupportedFormat &) {
         std::cout<<"tune_profile_reset: incompatible development format; calibration will regenerate "<<path.string()<<std::endl;
         return pt::Profile::parse(*bytes,true,path);
@@ -99,7 +117,9 @@ pt::Profile portable_read(const fs::path &path) {
 pt::Profile portable_import(const fs::path &path) {
     const auto bytes=ecm_io::read_tune_file(path);
     if(!bytes)throw std::runtime_error("missing tune input: "+path.u8string());
-    return pt::Profile::parse(*bytes,false,path);
+    auto profile=pt::Profile::parse(*bytes,false,path);
+    profile.to_model();
+    return profile;
 }
 using TuneFileStamp=std::array<DWORD,7>;
 struct PreparedRuntimeProfile {
@@ -142,6 +162,9 @@ static pt::Profile read_runtime_profile(const Options &o) {
     return profile;
 }
 et::Fields portable_condition(const Options &o) {
+#ifndef ECM_STAGE2_OPENCL
+    pt::discover_devices();
+#endif
     EcmStage2DeviceInfo info;if(ecm_cuda_stage2_device_info(o.device,&info))throw std::runtime_error("cannot query tuning device");
     et::Fields f={{"uuid_hex",json_string(info.uuid_hex)},{"sm_major",std::to_string(info.major)},
         {"sm_minor",std::to_string(info.minor)},{"cuda_runtime",std::to_string(info.runtime)},
@@ -171,6 +194,10 @@ void configure_short_ntt_batches(const Options &o) {
         }
         if(samples.empty())hash=0;
     }
+#ifndef ECM_STAGE2_OPENCL
+    pt::local_batches={};pt::local_batches_hash=hash;
+    for(const auto& [length,batch,seconds]:samples)pt::local_batches.observe(length,batch,seconds);
+#endif
     if(ecm_cuda_stage2_set_short_ntt_batches(samples.data(),samples.size()))
         throw std::runtime_error("short NTT batch policy is unsupported or invalid");
     _putenv_s("NTT_S4_SHORT_BATCH_HASH",o.short_batch_tune?std::to_string(hash).c_str():"");
@@ -183,17 +210,29 @@ void portable_prediction_fields(et::Fields &sample,const pt::WidthEstimate &pred
     sample["measured_model_ratio"]=pt::numeric(et::real(sample,"mean_seconds")/prediction.seconds);
     sample["prediction_model"]=pt::quoted(prediction.model);sample["prediction_basis"]=pt::quoted(basis);
 }
-void portable_publish(const ecm_io::TuneFileWriter &writer,const pt::Profile &profile) {
+void portable_publish(const ecm_io::TuneFileWriter &writer,pt::Profile &profile,const fs::path& path) {
+    profile.to_model();
     const auto bytes=profile.serialize();
-    pt::Profile::parse(bytes);
+    const auto published=pt::Profile::parse(bytes);
     writer.write(bytes);
+    if (profile.model_file() && !profile.sources.empty()) {
+        // Only retain receipts still referenced by the published snapshot.
+        std::ostringstream rows;
+        for (const auto* table:{&published.samples,&published.ntt,&published.parallel})
+            for (const auto& row:*table) {
+                const auto it=profile.sources.find(pt::updated_at(row));
+                if (it!=profile.sources.end())rows<<it->first<<' '<<it->second<<'\n';
+            }
+        try {ecm_io::TuneFileWriter(source_receipts(path)).write(rows.str());}
+        catch(const std::exception& e){std::cerr<<"stage2_tune_sources: "<<e.what()<<'\n';}
+    }
 }
 
 void publish_calibration(const fs::path &path,pt::Calibration &updates) {
     ecm_io::TuneFileWriter writer(path);
     auto latest=portable_snapshot(path,writer.read());
     updates.merge_into(latest);
-    portable_publish(writer,latest);
+    portable_publish(writer,latest,path);
     updates.clear_pending();
 }
 bool portable_query(ecm_stage2::Word m,int bits,ecm_stage2::Word *n,ecm_stage2::Word *slots) {
@@ -599,7 +638,7 @@ void publish_runtime_tune(const Options &o,const RuntimeTuneObservation &observa
     auto profile=portable_snapshot(path,writer.read());
     auto sample=observation.sample;sample["condition"]=std::to_string(profile.condition(observation.condition));
     if(!profile.update(std::move(sample),o.runtime_samples))return;
-    portable_publish(writer,profile);
+    portable_publish(writer,profile,path);
     stage2_log::print(stage2_log::phases,"stage2_tune_runtime: arithmetic_bits=%u kind=%s D=%llu B2=%llu ratio=%.3f profile=%s\n",
         observation.shape.arithmetic_bits,observation.shape.mersenne?"mersenne":"generic",
         (unsigned long long)observation.shape.d,(unsigned long long)observation.shape.b2,
@@ -822,7 +861,7 @@ std::string portable_runtime_select(Options &o,const Record &r,pt::Estimator &en
         unsigned preferred_reduce=original.reduce_coop,preferred_reduce_threads=original.reduce_threads,preferred_reduce_kernel=original.reduce_kernel;
         double preferred_seconds=std::numeric_limits<double>::infinity();
         for(const auto &sample:engine.profile.samples)if(pt::measured(sample) &&
-            pt::matches(engine.profile.conditions.at(et::uint(sample,"condition")),engine.condition,engine.ignore)) {
+            engine.profile.accepts(sample,engine.condition,engine.ignore)) {
             const auto shape=engine.shape(sample);
             if(shape.baby_coop==ecm_stage2::point_backend_unknown || shape.giant_coop==ecm_stage2::point_backend_unknown || shape.seed_coop==ecm_stage2::point_backend_unknown || shape.reduce_coop==ecm_stage2::point_backend_unknown ||
                (o.baby_backend!="auto" && shape.baby_coop!=original.baby_coop) ||
@@ -1277,7 +1316,7 @@ static void short_auto_stage1_cgbn(const Options &o,const Record &r,unsigned bit
         row["condition"]=id;
         profile.update_stage1_probe(std::move(row));
     }
-    writer.write(profile.serialize());
+    writer.write(profile.production_bytes());
 }
 
 static pt::Stage1Throughput auto_stage1_throughput(const Options &o,const Record &r,mpz_srcptr n,
@@ -1553,7 +1592,7 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
                 e.rank=e.seconds+2*e.stddev;e.exact=true;e.model="paired_measured_d_v1";
                 e.anchor=trial;e.anchors=1;
                 e.validated=pt::optional_uint(*trial,"validation_count")>0 &&
-                    pt::matches(profile.conditions.at(et::uint(*trial,"condition")),condition,pt::Ignore{});
+                    profile.accepts(*trial,condition,pt::Ignore{});
                 e.relative_error=e.validated?pt::optional_real(*trial,"validation_max_relative_error"):.25;
             } else {
                 pt::WidthEstimate reusable;
@@ -1887,7 +1926,7 @@ std::vector<ParallelRoute> prepare_parallel_alternatives(const ParallelRoute &pr
     // requirement only filters; current native admission still decides.
     std::map<std::pair<uint64_t,bool>,double> measured;
     for(const auto &row:profile.samples){
-        if(!pt::measured(row)||profile.conditions.at(et::uint(row,"condition"))!=primary.condition)continue;
+        if(!pt::measured(row)||!profile.accepts(row,primary.condition,pt::Ignore{}))continue;
         const auto shape=model.shape(row);
         if(shape.arithmetic_bits!=primary.shape.arithmetic_bits || shape.carrier!=primary.shape.carrier ||
            shape.b2<requested_b2 || !shape.same_point_backend(primary.shape) ||
@@ -1956,20 +1995,45 @@ std::optional<uint64_t> parallel_free_memory(int device) {
     return memory.free;
 }
 
-static std::string parallel_scope(const ParallelRoute &route) {
+static std::string legacy_parallel_scope(const ParallelRoute &route) {
     if(!route.options.queue_workspace_lease)return ecm_stage2::sha256_text(route.scope_key);
     const auto shape=route.scope_key.rfind('\n')+1;
     return ecm_stage2::sha256_text(route.scope_key.substr(0,shape)+"workspace_lease 3\n"+
         route.scope_key.substr(shape));
 }
 
+static std::string parallel_scope(const ParallelRoute& route) {
+    // Keep the workload, queue pipeline and lease. Logging flags and raw
+    // workspace limits influence neither arithmetic nor admitted slice counts.
+    std::istringstream input(route.scope_key);
+    std::string tag,curve,modulus,factor,hits;
+    if (!(input>>tag>>curve>>modulus>>factor>>hits)) return legacy_parallel_scope(route);
+    const auto& shape=route.shape;
+    et::Fields row={{"d",std::to_string(shape.d)},{"b2",std::to_string(shape.b2)},
+        {"b2_min",std::to_string(shape.b2_min)},{"arithmetic_bits",std::to_string(shape.arithmetic_bits)},
+        {"groot_balanced",shape.groot_balanced?"1":"0"}};
+    const auto chunks=pt::slice_plan?pt::slice_plan(row,route.condition):"unknown";
+    if (chunks=="unknown") return legacy_parallel_scope(route);
+    const auto first=route.scope_key.find('\n'),last=route.scope_key.rfind('\n');
+    if(first==std::string::npos)return legacy_parallel_scope(route);
+    auto plan=shape;
+    plan.batch_bytes=plan.chunk_max=plan.short_batch_hash=0;
+    plan.buffers=0; plan.physical=plan.short_batch_tune=false;
+    std::ostringstream key;
+    key<<"stage2-parallel-v2 "<<curve<<' '<<modulus<<' '<<factor<<' '<<hits<<' '
+       <<route.options.queue_workspace_lease<<route.scope_key.substr(first,last-first+1);
+    for(auto field:plan.key())key<<field<<' ';
+    key<<chunks;
+    return ecm_stage2::sha256_text(key.str());
+}
+
 ParallelEvidence read_parallel_evidence(const ParallelRoute &route,unsigned mask,uint64_t preferred_curves) {
     if(route.options.tune_profile.empty())return {preferred_curves};
     const auto profile=portable_read(route.options.tune_profile);
-    const auto scope=parallel_scope(route);
+    const auto scope=parallel_scope(route),legacy=legacy_parallel_scope(route);
     std::map<uint64_t,ParallelEvidence> windows;
     for(const auto &row:profile.parallel) {
-        if(pt::text(row,"scope")!=scope || profile.conditions.at(et::uint(row,"condition"))!=route.condition)
+        if((pt::text(row,"scope")!=scope && pt::text(row,"scope")!=legacy) || !profile.accepts(row,route.condition,pt::Ignore{},true))
             continue;
         const auto size=et::uint(row,"curves");
         if(size!=preferred_curves)continue;
@@ -2004,7 +2068,7 @@ void record_parallel_window(const ParallelRoute &route,unsigned mask,unsigned wo
         {"middle_stddev_seconds","0"}};
     pt::stamp_provenance(row);
     profile.update_parallel(std::move(row),true);
-    portable_publish(writer,profile);
+    portable_publish(writer,profile,destination);
 }
 
 struct PortableInput {fs::path save;Record record;std::string kind;};
@@ -2027,7 +2091,7 @@ void merge_portable_tune(const Options &o,const fs::path &destination) {
         merge_ntt(source);
     }
     for(const auto &path:o.tune_ntt_profiles)merge_ntt(portable_import(absolute_from(fs::current_path(),path)));
-    portable_publish(writer,combined);
+    portable_publish(writer,combined,destination);
     std::cout<<"ecm_tune_merge_complete: summaries="<<combined.samples.size()<<" ntt="<<combined.ntt.size()
         <<" profile="<<destination.string()<<std::endl;
 }
@@ -2419,15 +2483,15 @@ void portable_ntt(Options o,pt::Calibration &updates,ecm_stage2::Word condition,
     const std::vector<std::pair<unsigned,uint64_t>> &grid,unsigned repeats) {
     struct Sink {pt::Calibration &updates;ecm_stage2::Word condition;unsigned repeats;fs::path evidence;bool skipped=false;};
     const auto &profile=updates.profile;
-    // Explicit calibration requires local evidence even if the estimator
-    // may borrow another GPU's measurements through tune_ignore.
+    // The file model gates reused field measurements. Keep the producer's
+    // device identity only for local aggregation of newly timed rows.
     condition=updates.profile.condition(pt::convolution_condition(profile.conditions.at(condition)));
     Sink sink{updates,condition,repeats,evidence};
     unsigned reused=0;
     for(auto item:grid) {
         if(budget.expired() || stop_requests)break;
         bool exists=false;for(const auto &s:profile.ntt)if(et::uint(s,"length")==1ull<<item.first &&
-            et::uint(s,"condition")==condition &&
+            et::uint(s,"condition")== (profile.model_file()?0:condition) &&
             et::uint(s,"batch")==item.second && et::uint(s,"repeats")>=repeats){exists=true;break;}
         if(exists){++reused;continue;}
         sink.skipped=false;
@@ -2501,7 +2565,7 @@ void ensure_portable_calibration(Options &o,const Record &r,const TaskDefaults &
     unsigned low=16385,high=0;double ordinary_distance=100,carrier_distance=100;
     bool components=false,ordinary=false,carrier_covered=!needed_carrier;
     const auto path=portable_shape(o,r,std::min(r.b1,uint64_t(20))+42000,210,0);
-    for(const auto &s:profile.samples)if(pt::measured(s) && pt::matches(profile.conditions.at(et::uint(s,"condition")),current,ignore)) {
+    for(const auto &s:profile.samples)if(pt::measured(s) && profile.accepts(s,current,ignore)) {
         if(!ignore.memory && (bool(et::uint(s,"fold_resident"))!=path.fold || bool(et::uint(s,"frontier_resident"))!=path.frontier))continue;
         if((pt::text(s,"modulus_kind")=="mersenne")==ordinary_kind) {
             const auto width=unsigned(et::uint(s,"arithmetic_bits"));
@@ -2511,11 +2575,11 @@ void ensure_portable_calibration(Options &o,const Record &r,const TaskDefaults &
         if(needed_carrier && pt::text(s,"modulus_kind")=="mersenne")
             carrier_distance=std::min(carrier_distance,std::abs(std::log2(double(needed_carrier)/et::uint(s,"arithmetic_bits"))));
     }
-    for(const auto &s:profile.ntt)if(pt::matches(profile.conditions.at(et::uint(s,"condition")),current,ignore))components=true;
+    for(const auto &s:profile.ntt)if(pt::ntt_matches(profile.conditions.at(et::uint(s,"condition")),current,ignore))components=true;
     bool width_covered=(low<=bits && bits<=high) || (o.prediction_policy=="model" && ordinary_distance<=std::log2(1.25));
     if(o.prediction_policy=="model")carrier_covered|=carrier_distance<=std::log2(1.25);
     else for(const auto &sample:profile.samples)if(pt::measured(sample) && et::uint(sample,"carrier_exponent")==needed_carrier &&
-            pt::matches(profile.conditions.at(et::uint(sample,"condition")),current,ignore))carrier_covered=true;
+            profile.accepts(sample,current,ignore))carrier_covered=true;
     for(const auto &future:range) {
         Big target,next;mpz_set_str(target.z,future.n.c_str(),16);mpz_add_ui(next.z,target.z,1);
         const auto width=mpz_sizeinbase(target.z,2);

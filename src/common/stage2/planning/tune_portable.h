@@ -1,6 +1,7 @@
 #pragma once
 #include "tune_ecm.h"
 #include "tune_condition.h"
+#include "tune_device.h"
 #include "../../tune/cpu_tune_section.h"
 #include "../../tune/tune_comments.h"
 #include "../../tune/tune_matrix_text.h"
@@ -38,8 +39,9 @@ inline constexpr unsigned numeric_ntt_type_format=26;
 inline constexpr unsigned pm1_prpll_batch_format=27;
 inline constexpr unsigned crt_interval_format=28;
 inline constexpr unsigned edwards_interval_format=29;
+inline constexpr unsigned model_format=30;
 inline constexpr Word length_k=1024;
-inline bool supported_format(Word value){return value>=8 && value<=edwards_interval_format;}
+inline bool supported_format(Word value){return value>=8 && value<=model_format;}
 inline constexpr const char *matrix_column_order[]={
 #define ECM_STAGE2_TUNE_COLUMN(name) #name,
 #define ECM_STAGE2_TUNE_NTT_COLUMN(name)
@@ -231,7 +233,7 @@ inline unsigned stage1_min_exp(const Fields& row) {
     return p<=limits.four ? base : p<=limits.two ? limits.four+1 : limits.two+1;
 }
 
-inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
+inline void validate_stage1_ntt(const Fields &s, bool pm1=false, bool model_row=false) {
     validate_provenance(s);
     const auto n=uint(s,"length"), batch=uint(s,"batch");
     const Word log=ecm_stage1::stage1_ntt_length_log(unsigned(n));
@@ -323,7 +325,8 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false) {
        uint(s,"graph_bits")>64 || uint(s,"warp_tail")>1 || (!published && !uint(s,"repeats")) ||
        !(real(s,"iter_per_s")>0) || !uint(s,"ntt_memory_bytes") ||
        optional_uint(s,"naf_memory_bytes")>uint(s,"ntt_memory_bytes") ||
-       (!published && (uint(s,"ntt_memory_bytes")>uint(s,"peak_bytes") || uint(s,"peak_bytes")>uint(s,"budget_bytes"))) ||
+       (!published && (uint(s,"ntt_memory_bytes")>uint(s,"peak_bytes") ||
+           ((!model_row || s.count("budget_bytes")) && uint(s,"peak_bytes")>uint(s,"budget_bytes")))) ||
        text(s,"forward").empty() || text(s,"inverse").empty())
         throw std::runtime_error("invalid Stage1 NTT measurement");
     if(is_runtime_stage1_ntt(s)) {
@@ -667,7 +670,7 @@ inline bool sample_groot_layout(const Fields &s) {
     return legacy_groot_layout((bits+63)/64,uint(s,"b2")/d+2,cost::phi(d)/2);
 }
 inline std::string runtime_group(const Fields &s) {
-    std::string key;
+    std::string key=path_key(s);
     for(const char *field:{"condition","target_bits","arithmetic_bits","carrier_exponent","modulus_kind",
                           "b1","b2","d","fold_resident","frontier_resident","execution_path"})
         key+=std::string(field)+'='+required(s,field)+';';
@@ -683,7 +686,7 @@ inline std::string runtime_group(const Fields &s) {
 inline std::string scope(const Fields &s) {
     // Formal calibration and production timing remain distinct populations.
     if(runtime_observation(s))return "runtime;"+runtime_group(s);
-    std::string key="formal;";
+    std::string key="formal;"+path_key(s);
     if(s.count("b2_min"))key+="b2_min="+std::to_string(optional_uint(s,"b2_min"))+';';
     for(const char *field:{"condition","target_bits","arithmetic_bits","carrier_exponent","modulus_kind",
                           "b1","b2","d","fold_resident","frontier_resident","execution_path"}) {
@@ -769,6 +772,10 @@ struct Ignore {
 };
 inline bool matches(const Fields &old,const Fields &current,const Ignore &ignore) {
     if(old.empty())return false;
+    if(old.count("device") || current.count("device")) {
+        const auto model=device_model(old);
+        return !model.empty() && model==device_model(current);
+    }
     auto same=[&](const char *key){auto a=old.find(key),b=current.find(key);return a!=old.end() && b!=current.end() && a->second==b->second;};
     // Actual point arithmetic is a row/Shape identity, independent of the
     // requested environment policy in legacy condition tables.
@@ -830,6 +837,7 @@ inline Fields compact_sample(Fields s) {
         if(!optional_uint(s,"runtime_probe",1))s["preferred_order"]=std::to_string(optional_uint(s,"runtime_completed_ns"));
     }
     static const std::set<std::string> keep={
+        "point_square","resident_products","s4_mode","s4_slices",
         "condition","target_bits","arithmetic_bits","carrier_exponent","modulus_kind","b1","b2","b2_min","d","p",
         "fold_resident","frontier_resident","execution_path","giant_chunk_points","giant_chain_min","giant_force_ladder","groot_balanced","groot_subtree","giant_tail_balance","giant_chain_block","baby_coop","giant_coop","seed_coop","reduce_coop","reduce_threads","reduce_kernel",
         "source","benchmark_kind","program_version","updated_at","verified","repeats","mean_seconds","stddev_seconds",
@@ -936,8 +944,47 @@ struct Profile {
     // The CPU Stage2 worker owns these rows. CUDA never uses them as evidence.
     std::string cpu_stage2_tables;
     Word revision=0;
+    // Local receipts are never part of the portable matrix. Without a receipt
+    // a copied timing is useful for selection, not for pooling sample variance.
+    std::map<std::string,std::string> sources;
+    void note_source(const Fields& row) {
+        const auto& f=conditions.at(uint(row,"condition"));
+        if (!f.count("uuid_hex") || !row.count("updated_at")) return;
+        const auto stamp=updated_at(row);
+        if (!stamp.empty()) sources[stamp]=text(f,"uuid_hex");
+    }
+    bool same_source(const Fields& a,const Fields& b) const {
+        if (!model_file()) return true;
+        const auto x=sources.find(updated_at(a)),y=sources.find(updated_at(b));
+        return x!=sources.end() && y!=sources.end() && x->second==y->second;
+    }
+    bool model_file() const { return metadata.count("device") && metadata.count("sm"); }
+    bool model_row(const Fields& row) const {
+        // An import can stage model rows before the destination gets its header.
+        return model_file() || conditions.at(uint(row,"condition")).count("device");
+    }
+    bool accepts(const Fields& row,const Fields& current,const Ignore& ignore,bool pair=false) const {
+        const auto& identity=conditions.at(uint(row,"condition"));
+        return matches(identity,current,ignore) && (!model_file() || path_matches(row,current,pair));
+    }
+    // Live calibration may temporarily intern request settings, but all stored
+    // rows reference the sole model. Never serialize those transient handles.
+    void bind_path(Fields& row,bool pair=false) const {
+        if (!model_file()) return;
+        const auto& context=conditions.at(uint(row,"condition"));
+        if (!context.count("device")) {
+            auto path=execution_path(row,context,pair);
+            row.insert(path.begin(),path.end());
+        }
+        row["condition"]="0";
+    }
     Word condition(Fields fields) {
         fields=compact_condition(std::move(fields));
+        if (model_file()) {
+            if (device_model(fields)!=conditions.at(0))
+                throw std::runtime_error("GPU model differs from tune profile; choose a separate tune file");
+            if (fields.count("device") || fields.size()==1) return 0;
+        }
         for(const auto &old:conditions)if(old.second==fields)return old.first;
         const bool empty_default=conditions.count(0) && conditions.at(0).empty();
         if(conditions.size()>=max_conditions+empty_default)throw std::runtime_error("too many portable tune conditions");
@@ -964,6 +1011,8 @@ struct Profile {
     bool update(Fields sample,Word runtime_limit=10,bool fresh=true) {
         if(!conditions.count(uint(sample,"condition")))throw std::runtime_error("unknown measurement condition");
         hydrate(sample,conditions.at(uint(sample,"condition")));
+        if (fresh && measured(sample)) note_source(sample);
+        bind_path(sample);
         sample=compact_sample(std::move(sample));
         const auto key=scope(sample);
         if(runtime_observation(sample)) {
@@ -973,7 +1022,10 @@ struct Profile {
             if(measured(old) && !measured(sample))return false;
             if(measured(old) && measured(sample)) {
                 const Word limit=runtime_observation(sample)?std::max(runtime_limit,uint(old,"repeats")):1000000000;
-                if(fresh?!combine(old,sample,limit):!prefer_snapshot(old,sample))return false;
+                if (fresh && !same_source(old,sample)) {
+                    if (uint(sample,"repeats")>limit) return false;
+                    old=std::move(sample);
+                } else if(fresh?!combine(old,sample,limit):!prefer_snapshot(old,sample))return false;
             } else {if(old==sample)return false;old=std::move(sample);}
             ++revision;return true;
         }
@@ -984,9 +1036,10 @@ struct Profile {
         validate_ntt_summary(sample);
         strip_ntt_auxiliary_timing(sample);
         if(!conditions.count(uint(sample,"condition")))throw std::runtime_error("unknown NTT measurement condition");
+        if (fresh) note_source(sample);
         const auto& context=conditions.at(uint(sample,"condition"));
         hydrate(sample,context,true);
-        sample["condition"]=std::to_string(condition(convolution_condition(context)));
+        sample["condition"]=model_file()?"0":std::to_string(condition(convolution_condition(context)));
         sample["verified"]="1";
         sample["ntt_type"]=quoted(stage2_ntt_type);
         for(auto &old:ntt)if(uint(old,"condition")==uint(sample,"condition") &&
@@ -996,6 +1049,9 @@ struct Profile {
                 if(ntt_option(old,k)!=ntt_option(sample,k))same=false;
             if(!same)continue;
             if(old==sample)return false;
+            if (fresh && !same_source(old,sample)) {
+                old=std::move(sample);++revision;return true;
+            }
             const auto n=uint(old,"repeats"),m=uint(sample,"repeats");
             if(fresh) {
                 if(n+m>1000000000)return false;
@@ -1066,7 +1122,7 @@ struct Profile {
             return pm1_stage1.back();
         }
         if (type>1) throw std::runtime_error("invalid P-1 tuning backend");
-        validate_stage1_ntt(sample,true);
+        validate_stage1_ntt(sample,true,model_row(sample));
         if(sample.count("tested_groups")) group_coverage(sample);
         if(previous_best) *previous_best=0;
         for(auto& old:pm1_stage1) {
@@ -1146,7 +1202,7 @@ struct Profile {
         sample.erase("naf_memory_mb");
         if(is_runtime_stage1_ntt(sample) && sample.count("arithmetic_bits"))
             sample["reference_bits"]=sample.at("arithmetic_bits");
-        validate_stage1_ntt(sample);
+        validate_stage1_ntt(sample,false,model_row(sample));
         for(const char* field:{"arithmetic_bits","target_bits","lcm_multiplier","valid_curves"})
             sample.erase(field);
         if(!conditions.count(uint(sample,"condition")))throw std::runtime_error("unknown Stage1 NTT condition");
@@ -1240,7 +1296,10 @@ struct Profile {
            !n || n>1000000000 || !(middle>0 && wall>=middle && sd>=0))
             throw std::runtime_error("invalid Stage2 parallel measurement");
         validate_provenance(sample);
+        if(fresh) note_source(sample);
+        bind_path(sample,true);
         const auto same=[&](const Fields &old) {
+            if (path_key(old)!=path_key(sample)) return false;
             for(const char *k:{"condition","scope","workers","phase_mask","curves"})
                 if(required(old,k)!=required(sample,k))return false;
             return true;
@@ -1252,6 +1311,7 @@ struct Profile {
             prefer_snapshot(old,sample);
             return;
         }
+        if(!same_source(old,sample)){old=std::move(sample);return;}
         const auto m=uint(old,"repeats");
         if(m+n>1000000000)return;
         if(sample.count("required_free_bytes"))
@@ -1265,6 +1325,68 @@ struct Profile {
         old["mean_wall_seconds"]=numeric(previous_wall+(wall-previous_wall)*double(n)/(m+n));
         old["repeats"]=std::to_string(m+n);
         merge_provenance(old,sample);
+    }
+    // Only migrate unambiguous, locally identified GPU data. Keep mixed
+    // or unresolved legacy profiles readable without claiming their origin.
+    std::set<Word> referenced_conditions() const {
+        std::set<Word> used;
+        for (const auto* table:{&samples,&ntt,&stage1_ntt,&edwards_prpll,&pm1_stage1,&parallel,&stage1_probes})
+            for (const auto& row:*table) used.insert(uint(row,"condition"));
+        return used;
+    }
+    bool to_model() {
+        if (model_file()) return true;
+        const auto used=referenced_conditions();
+        const bool imported_model=std::any_of(used.begin(),used.end(),[&](Word id) {
+            return conditions.at(id).count("device");
+        });
+        Fields identity;
+        for (const auto& [id,context]:conditions) {
+            if (!used.empty() && !used.count(id)) continue;
+            const auto model=device_model(context);
+            if (model.empty() || (!identity.empty() && identity!=model)) {
+                if (imported_model) throw std::runtime_error("cannot merge different or unresolved GPU models");
+                return false;
+            }
+            identity=model;
+        }
+        if (identity.empty()) return false;
+        Profile out;
+        out.metadata=metadata;
+        out.metadata["format"]=std::to_string(model_format);
+        out.metadata["device"]=identity.at("device"); out.metadata["sm"]=identity.at("sm");
+        out.conditions[0]=identity;
+        out.comments=comments;out.cpu_stage2_tables=cpu_stage2_tables;out.revision=revision;
+        out.stage1_compacted=stage1_compacted;
+        for(const auto* table:{&samples,&ntt,&parallel})
+            for(const auto& r:*table) note_source(r);
+        out.sources=sources;
+        auto project=[&](Fields row,bool engine=false,bool pair=false) {
+            if (engine || pair) {
+                const auto path=execution_path(row,conditions.at(uint(row,"condition")),pair);
+                row.insert(path.begin(),path.end());
+            }
+            row["condition"]="0";
+            return row;
+        };
+        for (const auto& r:samples) out.update(project(r,true),10,false);
+        for (const auto& r:parallel) out.update_parallel(project(r,false,true),false);
+        for (const auto& r:ntt) out.update_ntt(project(r),false);
+        for (const auto& r:stage1_probes) out.update_stage1_probe(project(r));
+        for (const auto& r:pm1_stage1) out.update_pm1(project(r));
+        for (const auto& r:edwards_prpll) out.update_edwards_prpll(project(r));
+        Stage1RowIndex index;
+        for (const auto& r:stage1_ntt) out.update_stage1_ntt(project(r),false,&index);
+        auto& rows=out.stage1_ntt;
+        rows.erase(std::remove_if(rows.begin(),rows.end(),[](const Fields& r){return r.empty();}),rows.end());
+        *this=std::move(out);
+        return true;
+    }
+    std::string production_bytes(bool winners=false) const {
+        if (model_file()) return serialize(winners);
+        auto copy=*this;
+        copy.to_model();
+        return copy.serialize(winners);
     }
     static Profile load(const std::filesystem::path &path,bool retain_cpu_only=false) {
         std::error_code error;const auto bytes=std::filesystem::file_size(path,error);
@@ -1456,6 +1578,25 @@ private:
         if(!profile_line)throw std::runtime_error("missing [profile] section");
         if(!supported_format(uint(out.metadata,"format")) || required(out.metadata,"unit")!="\"full_stage2\"")
             throw std::runtime_error("invalid tune header: expected unit \"full_stage2\"");
+        if (uint(out.metadata,"format")==model_format) {
+            if (!out.conditions.empty()) throw std::runtime_error("format 30 forbids condition tables");
+            const auto name=model_name(text(out.metadata,"device"));
+            const auto sm=uint(out.metadata,"sm");
+            if (sm<10 || sm>999) throw std::runtime_error("invalid tune SM");
+            out.metadata["device"]=ecm_stage2::tune::portable::quoted(name);
+            out.conditions[0]=device_model(out.metadata);
+            for (auto* rows:{&out.samples,&out.parallel,&out.ntt,&out.stage1_ntt,&out.stage1_probes,
+                            &out.edwards_prpll,&out.pm1_stage1}) for (auto& row:*rows) {
+                if (!row.emplace("condition","0").second)
+                    throw std::runtime_error("format 30 forbids condition columns");
+                if (rows!=&out.samples && rows!=&out.parallel && !path_key(row).empty())
+                    throw std::runtime_error("Stage2 path on unrelated tune row");
+                if (optional_uint(row,"point_square")>1 || optional_uint(row,"resident_products")>1 ||
+                    optional_uint(row,"s4_mode")>2) throw std::runtime_error("invalid Stage2 arithmetic path");
+                if (row.count("s4_slices")) text(row,"s4_slices");
+            }
+        } else if (out.metadata.count("device") || out.metadata.count("sm"))
+            throw std::runtime_error("GPU model header requires tune format 30");
         if(out.conditions.size()>max_conditions && (!out.conditions.count(0) || !out.conditions.at(0).empty()))
             throw std::runtime_error("too many tune conditions");
         if(!out.conditions.count(0)) {
@@ -1498,6 +1639,7 @@ private:
         // Legacy format-8 conditions included a program version. Transfer it
         // to rows, then merge conditions that now describe the same hardware.
         Profile normalized;normalized.metadata=out.metadata;std::map<Word,Word> remap;
+        if (out.model_file()) normalized.conditions[0]=out.conditions.at(0);
         normalized.comments=std::move(out.comments);
         normalized.cpu_stage2_tables=std::move(out.cpu_stage2_tables);
         // Project before interning. Even a full legacy table can contain
@@ -1612,14 +1754,13 @@ public:
         const bool gold_intervals=intervals && std::any_of(stage1_ntt.begin(),stage1_ntt.end(),[](const Fields& row) {
             return row.count("min_exp") && !edwards_crt_type(row);
         });
-        out<<"[profile]\nformat = "<<(gold_intervals ? edwards_interval_format : intervals ? crt_interval_format : prpll_batch ? pm1_prpll_batch_format : numeric_types ? numeric_ntt_type_format : parameterized ? stage1_param_probe_format :
+        out<<"[profile]\nformat = "<<(model_file() ? model_format : gold_intervals ? edwards_interval_format : intervals ? crt_interval_format : prpll_batch ? pm1_prpll_batch_format : numeric_types ? numeric_ntt_type_format : parameterized ? stage1_param_probe_format :
             !stage1_probes.empty() ? stage1_probe_format : scaled_length ? length_unit_format : !ntt.empty() ? format :
             samples.empty() && parallel.empty() ? 14 : 16)<<"\nunit = \"full_stage2\"\n";
+        if(model_file())out<<"device = "<<metadata.at("device")<<'\n'<<"sm = "<<metadata.at("sm")<<'\n';
         if(metadata.count("error_limit"))out<<"error_limit = "<<compact_literal(metadata.at("error_limit"))<<'\n';
-        std::set<Word> used;
-        for (const auto *table:{&samples,&ntt,&stage1_ntt,&edwards_prpll,&pm1_stage1,&parallel,&stage1_probes})
-            for (const auto& row:*table) used.insert(uint(row,"condition"));
-        if (!used.empty() && used.size()<conditions.size()) {
+        const auto used=referenced_conditions();
+        if (!model_file() && !used.empty() && used.size()<conditions.size()) {
             Profile compact=*this;
             compact.conditions.clear();
             std::map<Word,Word> ids;
@@ -1633,7 +1774,7 @@ public:
                 for (auto& row:*table) row["condition"]=std::to_string(ids.at(uint(row,"condition")));
             return compact.serialize(stage1_winners,include_comments);
         }
-        for(const auto &c:conditions) {
+        if (!model_file()) for(const auto &c:conditions) {
             out<<"\n[condition."<<c.first<<"]\n";
             for(const auto &f:c.second)if(f.first!="program_version" && f.first!="updated_at")out<<f.first<<" = "<<compact_literal(f.second)<<'\n';
         }
@@ -1647,6 +1788,7 @@ public:
             std::vector<std::string> columns;
             if(pair) {
                 columns.assign(std::begin(parallel_columns),std::end(parallel_columns));
+                for(const auto* key:path_columns)if(names.count(key))columns.emplace_back(key);
                 names.clear();
             } else if(ntt) {
                 for(const char* column:ntt_matrix_column_order)
@@ -1655,6 +1797,13 @@ public:
                 names.clear();
             } else for(const char *k:matrix_column_order)if(names.erase(k))columns.push_back(k);
             columns.insert(columns.end(),names.begin(),names.end());
+            if (model_file()) {
+                // A recorded ceiling is not the memory needed by the plan.
+                for(const auto key:{"condition","budget_bytes"})
+                    columns.erase(std::remove(columns.begin(),columns.end(),key),columns.end());
+                for(const auto& r:rows) if(uint(r,"condition")!=0)
+                    throw std::runtime_error("unresolved tune row in model profile");
+            }
             std::stable_sort(rows.begin(),rows.end(),[&](const Fields &a,const Fields &b){
                 if(stage1_probe) {
                     if(optional_uint(a,"montgomery_param")!=optional_uint(b,"montgomery_param"))
@@ -1693,11 +1842,7 @@ public:
                 matrix.push_back(std::move(row));
             }
             out<<"\n["<<section<<"]\n";
-            // Mixed profiles have many backend-specific columns. Keep the
-            // decision columns aligned, without padding the sparse tail.
-            if (intervals && section=="ntt")
-                write_aligned_matrix(out,matrix,std::find(columns.begin(),columns.end(),"uses")-columns.begin());
-            else write_aligned_matrix(out,matrix);
+            write_aligned_matrix(out,matrix);
         };
         std::map<Word,std::vector<Fields>> groups;
         for(const auto &s:samples){auto row=compact_sample(s);groups[uint(s,"target_bits")].push_back(std::move(row));}

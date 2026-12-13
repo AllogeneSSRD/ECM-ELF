@@ -56,3 +56,22 @@ RTX 4060 Laptop 用 `tools/test/test_stage2_tune_conditions.py`，设备编号 1
 验证时使用标记为 0.92.0 的临时 sm89 构建，提交版本为 0.91.0。临时构建的 `ecm_cuda.dll` SHA-256 为 `6D5E2C2B1F150A41D35E581618154F17B63E0B776B3A7BE891CB2D913056486B`。证据在 `data/experiments/tune_conditions_092/` 的 `migration_final/`、`probe8000/absolute.log`、`conditions1/`、`port4.log`、`prov4.log`、`runtime4.log`、`grid7.log`、`crt1.log` 和 `range2.log`。本轮验证数据复用与执行正确性，未测功耗或持续吞吐。
 
 提交版 0.91.0 在 sm89 重新构建，`ecm_cuda.dll` SHA-256 为 `9FB53541D611C624FE410E9A292CE2609C43A1BECA9E2B0605F5BF6DC58289ED`。同一证据目录的 `migration091/` 记录两份生产副本的重复迁移，行数与上表一致。`conditions091.log` 验证 Stage2 复用，`range091.log` 验证区间选型和异步进度计时，`crt091.log` 记录 CRT 调优与 Graph 分表检查。
+
+## 0.91.1 型号复用与矩阵对齐
+
+以下回归使用标记为 0.92.0 的开发构建。提交时版本号定为 0.91.1，测试日志和二进制指纹保留原值。
+
+两份生产副本共 795 条 `[ntt]` 记录。重选前后逐条核对长度、批量、窗口、配方和实测吞吐，结果一致。所有行的分隔符与表头对齐，检查时跳过字符串内部的逗号。使用规则见[同型号 GPU 共享](../usage/TUNE.md#同型号-gpu-共享)。
+
+| 副本 | 旧条件节 → 新条件节 | NTT 行 × 列 | Stage2 完整阶段行 | 文件大小，字节 |
+|---|---|---|---|---|
+| 4060 Laptop | 8 → 0 | 37 × 29 | 273 → 253 | 294,057 → 273,718 |
+| 4070 Ti | 3 → 0 | 758 × 39 | 218 → 218 | 516,651 → 796,335 |
+
+4060 Laptop 的等价快照在 5055、5064、5700 位分别合并了 9、9、2 行。4070 Ti 混合了多种后端，为对齐稀疏列增加了空格。每份副本分别在有、无本机历史库时执行两次 `-tune ntt,reselect`。各组第二次输出与第一次逐字节一致。有历史库时，4060 Laptop 的 35 条 CRT 行还补齐了 `peak_bytes` 和 `naf_columns`。
+
+在 RTX 4060 Laptop GPU 上用 `tune_ignore=""`，S4 预算由 64 提到 128 MiB，设备预算由 960 降到 720 MiB。独立卷积复用 4/4，完整阶段在 512 位、D=210、B2=60000 时复用 2/2。模拟设备验证同型号换卡、驱动变化、不同型号拒绝与新观测独立统计。尚未做两台同型号实机的交叉测试。
+
+Stage1 在 M57097、B1=8192、NAF=6 的两曲线尾批恢复中，实测与缓存都选中 4096 点，五条曲线末点一致。另用 4070 Ti 副本跑整表和组件两种导入，15 条 Edwards PRPLL 与 13 条 P−1 配方保持一致。没有重新测量 PRPLL 吞吐。
+
+本地 sm89 构建 `ecm_cuda.dll` SHA-256 为 `E9495187E86C675FD64138628E04837CFDAA46BD5C4A0AE3B8377E101D5C78A3`。证据在 `data/experiments/tune_model_092/` 的 `build4.log`、`migration4.log`、`alignment4.json`、`migrate4/`、`nohistory4/`、`merge4/`、`runtime6.log`、`conditions4/`、`range4.log` 和 `grid4/`。本轮验证复用与正确性，未测功耗或持续吞吐。

@@ -59,11 +59,18 @@ std::string device_uuid(int index) {
     Uuid value{};
     int device;
     const bool ok=initialize && get && uuid && !initialize(0) && !get(&device,index) && !uuid(&value,device);
+    char model[256]{};
+    int major=0,minor=0;
+    const auto name=reinterpret_cast<int (WINAPI*)(char*,int,int)>(GetProcAddress(dll,"cuDeviceGetName"));
+    const auto capability=reinterpret_cast<int (WINAPI*)(int*,int*,int)>(GetProcAddress(dll,"cuDeviceComputeCapability"));
+    const bool identified=ok && name && capability && !name(model,sizeof(model),device) &&
+        !capability(&major,&minor,device);
     FreeLibrary(dll);
     if(ok) {
         std::string text;
         constexpr std::string_view hex="0123456789abcdef";
         for(auto byte:value.bytes){text+=hex[byte>>4];text+=hex[byte&15];}
+        if(identified)pt::register_gpu(text,model,10*major+minor);
         return text;
     }
 #endif

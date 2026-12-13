@@ -83,6 +83,10 @@ inline unsigned spectra(const Fields& row) {
 // The runtime still admits each plan against its exact scratch and fixed costs.
 inline bool covers(const Fields& winner,const Fields& other) {
     if (!pt::edwards_crt_type(winner)) {
+        // Resume probes compare lengths on the same short tail. A search
+        // at another exponent cannot replace just one side of that comparison.
+        if (pt::text(other,"origin")=="probe" && pt::text(winner,"origin")!="probe" &&
+            uint(winner,"reference_bits")!=uint(other,"reference_bits")) return false;
         // Goldilocks admissions use both measured footprints. A lower-memory
         // recipe remains useful even if a larger plan won on this GPU.
         if (uint(winner,"ntt_memory_bytes")>uint(other,"ntt_memory_bytes") ||
@@ -190,7 +194,7 @@ inline void publish(const fs::path& path, const ecm_io::TuneFileWriter& writer, 
                 production.edwards_prpll.empty() && production.stage1_probes.empty())
                 throw std::runtime_error("no GPU tune records to compact or reselect");
             backup_legacy(path,writer);
-            writer.write(production.serialize(false));
+            writer.write(production.production_bytes(false));
             ecm_ts_fprintf(stdout,"gpu_tune_compact: stage2_samples=%zu stage2_ntt=%zu parallel=%zu\n",
                 production.samples.size(),production.ntt.size(),production.parallel.size());
         }
@@ -215,7 +219,7 @@ inline void publish(const fs::path& path, const ecm_io::TuneFileWriter& writer, 
     auto selected=select(std::move(choices));
     if (selected.empty()) throw std::runtime_error("no publishable Edwards NTT results");
     rows.insert(rows.end(),selected.begin(),selected.end());
-    const auto output=production.serialize(false);
+    const auto output=production.production_bytes(false);
     const auto file=history_path(path);
     if (imported) backup_legacy(path,writer);
     if (!reselect || imported) ecm_io::TuneFileWriter(file).write(db.serialize(false));

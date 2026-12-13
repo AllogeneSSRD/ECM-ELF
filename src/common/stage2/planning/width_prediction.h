@@ -47,7 +47,7 @@ class WidthPredictor {
            a.shape.groot_balanced!=s.groot_balanced || a.shape.groot_subtree!=s.groot_subtree || a.shape.fold!=s.fold || a.shape.frontier!=s.frontier ||
            a.shape.batch_bytes!=s.batch_bytes || a.shape.chunk_max!=s.chunk_max ||
            a.work.p*2<w.p || w.p*2<a.work.p || a.work.points*2<w.points || w.points*2<a.work.points ||
-           !matches(engine.profile.conditions.at(uint(*a.sample,"condition")),engine.condition,Ignore::parse("")))return false;
+           !engine.profile.accepts(*a.sample,engine.condition,Ignore::parse("")))return false;
         double sum=0;
         for(const auto name:timing::names) {
             const auto key=std::string("phase_")+name+"_seconds";
@@ -140,7 +140,7 @@ private:
             out.seconds=real(*measured,"mean_seconds");out.stddev=real(*measured,"stddev_seconds");
             out.anchor=measured;out.anchors=1;out.exact=true;out.region_covered=true;
             out.arithmetic_low=out.arithmetic_high=s.arithmetic_bits;out.model="exact_shape_measurement_v1";
-            const bool same=matches(engine.profile.conditions.at(uint(*measured,"condition")),engine.condition,
+            const bool same=engine.profile.accepts(*measured,engine.condition,
                                     Ignore::parse("environment,memory"));
             out.relative_error=same?0:.15;out.uncertainty=same?"sample_stddev":"changed_hardware_prior";
             out.rank=out.seconds*(1+out.relative_error)+2*out.stddev;return true;
@@ -204,9 +204,9 @@ private:
             out.stddev=std::max(real(*a->sample,"stddev_seconds")/real(*a->sample,"mean_seconds"),
                              real(*b->sample,"stddev_seconds")/real(*b->sample,"mean_seconds"))*out.seconds;
             out.uncertainty="width_distance_and_anchor_dispersion";
-            if(!matches(engine.profile.conditions.at(uint(*a->sample,"condition")),engine.condition,
+            if(!engine.profile.accepts(*a->sample,engine.condition,
                         Ignore::parse("environment,memory")) ||
-               !matches(engine.profile.conditions.at(uint(*b->sample,"condition")),engine.condition,
+               !engine.profile.accepts(*b->sample,engine.condition,
                         Ignore::parse("environment,memory")))out.relative_error=std::min(.8,out.relative_error+.15);
         }
         const Anchor *phases=nullptr;

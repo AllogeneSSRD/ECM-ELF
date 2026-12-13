@@ -44,7 +44,7 @@ inline Stage1Throughput auto_stage1_cost(const Profile &profile, std::string_vie
         const auto &condition=profile.conditions.at(uint(row,"condition"));
         const auto batch=uint(row,"batch");
         const auto reference=optional_uint(row,"reference_bits");
-        if (!condition.count("uuid_hex") || text(condition,"uuid_hex")!=uuid ||
+        if (!device_matches(condition,uuid) ||
             !row.count("curve") || text(row,"curve")!=(edwards?"edwards":"mont0") ||
             (!edwards && optional_uint(row,"naf_window")) ||
             row.count("history_candidate") || batch>max_batch || optional_uint(row,"min_exp")>bits ||
@@ -101,7 +101,7 @@ inline Stage1Throughput auto_stage1_probe_cost(const Profile &profile, std::stri
     for (const auto &row:profile.stage1_probes) {
         const auto &condition=profile.conditions.at(uint(row,"condition"));
         const auto batch=uint(row,"batch");
-        if (!condition.count("uuid_hex") || text(condition,"uuid_hex")!=uuid ||
+        if (!device_matches(condition,uuid) ||
             uint(row,"operand_bits")!=bits || batch>max_batch ||
             optional_uint(row,"montgomery_param")!=param ||
             uint(row,"scalar_multiplier")!=(times12?12:1)) continue;

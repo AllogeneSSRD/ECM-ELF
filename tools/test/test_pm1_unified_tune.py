@@ -78,7 +78,7 @@ def check_prpll_batches(exe, root, device):
             (case / f"tune-{grid}.log").write_text(log, encoding="utf-8")
             assert result.returncode == 0 and "pm1_stage1_prpll_recheck:" in log, log
             doc = tomllib.loads(profile.read_text())
-            assert doc["profile"]["format"] == 27
+            assert doc["profile"]["format"] == 30
             columns, *rows = doc["pm1"]["stage1"]["matrix"]
             assert {r[columns.index("batch")] for r in rows} == {1, 2, 3}, rows
             assert {r[columns.index("reference_bits")] for r in rows} == {p}, rows
@@ -91,7 +91,8 @@ def check_prpll_batches(exe, root, device):
             assert math.isclose(record["iter_per_s"], 1000*batch*record["timed_steps"]/record["median_ms"])
             cells[columns.index("iter_per_s")] = 100*batch
             cells[columns.index("median_ms")] = 10*record["timed_steps"]
-        write_profile(27, [columns, *rows])
+        assert "condition" not in columns and "condition" not in doc
+        write_profile(27, [["condition", *columns], *([0, *cells] for cells in rows)])
         config.write_text(config.read_text().replace(f"ntt_type_pm1={backend}\n", "")
                           .replace(f"ntt_length={length}\n", ""))
         lines = [f"Pminus1=1,2,{q},-1,{b1},{2*b1}" for q in exponents]
@@ -113,7 +114,7 @@ def check_prpll_batches(exe, root, device):
             saved = (case / "prime95" / name).read_bytes()
             assert saved == (case / "pm1" / f"M{q}-B1-{b1}" / name).read_bytes()
             assert hashlib.sha256(saved).hexdigest() == endpoint(ref, q, b1, ref_line)[1], line
-        print(f"Type {backend}: format 27 preserves all batches and three distinct exponents match Goldilocks", flush=True)
+        print(f"Type {backend}: format 30 preserves all batches and three distinct exponents match Goldilocks", flush=True)
 
 
 def check(exe, root, device, screen_exp, prpll_exp):
@@ -137,7 +138,7 @@ def check(exe, root, device, screen_exp, prpll_exp):
     log = tune(exe, case, prpll_exp)
     assert "phase=fft" in log and "option=REGCF323161=" in log, log
     doc = tomllib.loads(profile.read_text())
-    assert doc["profile"]["format"] == 26
+    assert doc["profile"]["format"] == 30
     columns, row = doc["pm1"]["stage1"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
     assert winner["pm1_type"] == 74 and winner["reference_bits"] == prpll_exp and winner["batch"] == 1
@@ -255,7 +256,7 @@ def check_compile_options(exe, root, device, length, p, backend):
     assert current.startswith(introductory_note + "\n")
     document = tomllib.loads(current)
     stored_length = f"{length // 1024}K"
-    assert document["profile"]["format"] == 26
+    assert document["profile"]["format"] == 30
     columns, row = document["pm1"]["stage1"]["matrix"]
     winner = dict(zip(columns, row, strict=True))
     options = check_prpll_use_scan(log, winner["prpll_uses"])

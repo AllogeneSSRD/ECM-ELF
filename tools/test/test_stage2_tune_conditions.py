@@ -54,17 +54,28 @@ tune_ignore=""
     snapshot = ntt.read_bytes()
     assert "requested=4 reused=4" in tune("ntt_reuse", "ntt", 128, 720)
     assert ntt.read_bytes() == snapshot
-    device = tomllib.loads(snapshot.decode())["condition"]["0"]
-    assert "batch_mb" not in device and "env_s4_batch_mb" not in device
+    receipts = root / "cache/tune/ntt.stage2.sources"
+    assert len(receipts.read_text().splitlines()) == 4
+    doc = tomllib.loads(snapshot.decode())
+    device = doc["profile"]
+    assert device["format"] == 30 and device["device"] and device["sm"]
+    assert "condition" not in doc and "condition" not in doc["ntt"]["matrix"][0]
+    assert not any(x in snapshot for x in (b"uuid_hex", b"batch_mb", b"cuda_driver", b"env_"))
     run("offline", "stage1", "-tune", "ntt,reselect")
     assert ntt.read_bytes() == snapshot
     assert (root / "cache/tune/ntt.toml.legacy").read_bytes() == snapshot
-    # Simulate a copied profile. Estimator borrowing must never count as a local timing.
-    ntt.write_bytes(snapshot.replace(device["uuid_hex"].encode(), b"0" * 32))
+    # Even with the same SM, the wrong model cannot publish into this file.
+    foreign = snapshot.replace(device["device"].encode(), b"Other GPU")
+    ntt.write_bytes(foreign)
     cfg.write_text(cfg.read_text().replace('tune_ignore=""', 'tune_ignore="gpu"'), encoding="utf-8")
-    assert "requested=4 reused=0" in tune("ntt_other_gpu", "ntt", 64, 960)
-    assert len(tomllib.loads(ntt.read_text())["condition"]) == 2
-
+    try:
+        tune("ntt_other_gpu", "ntt", 64, 960)
+    except AssertionError as error:
+        assert "GPU model differs" in str(error), error
+    else:
+        raise AssertionError("mismatched GPU model accepted")
+    assert ntt.read_bytes() == foreign
+    ntt.write_bytes(snapshot)
     cfg.write_text(cfg.read_text().replace('tune_ignore="gpu"', 'tune_ignore=""'), encoding="utf-8")
     ecm = root / "ecm.toml"
     tune("ecm_first", "ecm", 64, 960)
@@ -72,6 +83,10 @@ tune_ignore=""
     assert original
     assert "ecm_tune_complete: measured=0 " in tune("ecm_reuse", "ecm", 64, 720)
     assert measured(ecm) == original
+    assert "ecm_tune_complete: measured=0 " in tune("ecm_equivalent_slices", "ecm", 128, 720)
+    assert measured(ecm) == original
+    content = ecm.read_text(encoding="utf-8")
+    assert not any(k in content for k in ("[condition.", "uuid_hex", "batch_mb", "env_", "cuda_driver"))
     print("PASS Stage2 convolution and ECM reuse, offline compaction and device isolation")
 
 

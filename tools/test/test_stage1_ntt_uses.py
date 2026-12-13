@@ -137,8 +137,11 @@ tune_runtime_enabled = false
 
     def write_profile(path, profile, columns, row):
         header = '[profile]\nformat = ' + str(profile['profile']['format']) + '\nunit = "full_stage2"\n'
-        uid = profile['condition'][str(row['condition'])]['uuid_hex']
-        header += f'\n[condition.{row["condition"]}]\nuuid_hex = {json.dumps(uid)}\n'
+        if profile['profile']['format'] == 30:
+            header += 'device = ' + json.dumps(profile['profile']['device']) + '\nsm = ' + str(profile['profile']['sm']) + '\n'
+        else:
+            uid = profile['condition'][str(row['condition'])]['uuid_hex']
+            header += f'\n[condition.{row["condition"]}]\nuuid_hex = {json.dumps(uid)}\n'
         path.write_text(header + '\n[ntt]\nmatrix = [\n' + json.dumps(columns) + ',\n' +
                         json.dumps([row[col] for col in columns]) + '\n]\n', encoding="utf-8")
 

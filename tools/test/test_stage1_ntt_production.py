@@ -253,7 +253,7 @@ def main():
                   measurement(20058, 20058, 3, uses="")]
         names = list(dict.fromkeys(k for r in legacy for k in r))
         matrix = [names] + [[r.get(key, "") for key in names] for r in legacy]
-        head = profile.split("[ntt]", 1)[0].replace("format = 28", "format = 26")
+        head = history.read_text(encoding="utf-8").split("[ntt]", 1)[0].replace("format = 28", "format = 26")
         work, command = fixture("crt_publish", model="ed", extra=settings)
         production = work / "tune.toml"
         production.write_text(head + "[ntt]\nmatrix = [\n" +
@@ -268,7 +268,13 @@ def main():
         assert len(tomllib.loads(local.read_text(encoding="utf-8"))["ntt"]["matrix"]) == 7
         published = production.read_bytes()
         doc = tomllib.loads(published.decode())
-        assert doc["profile"]["format"] == 28
+        assert doc["profile"]["format"] == 30 and doc["profile"]["device"]
+        # Skip commas inside quoted uses. Check every separator to the right of uses too.
+        raw_rows = published.decode().split("[ntt]\n", 1)[1].split("\n]")[0].splitlines()[1:]
+        offsets = {tuple(m.start() for m in re.finditer(r'"(?:[^"\\]|\\.)*"|,', line) if m[0] == ',')
+                   for line in raw_rows}
+        assert len(offsets) == 1 and len(raw_rows) == 5
+        assert "condition" not in doc and "condition" not in doc["ntt"]["matrix"][0]
         cols, *plans = doc["ntt"]["matrix"]
         assert not {"batch_scope", "sample_phase", "tested_groups", "median_ms"}.intersection(cols)
         assert {tuple(r[cols.index(k)] for k in ("min_exp", "max_exp", "graph_bits")) for r in plans} == {

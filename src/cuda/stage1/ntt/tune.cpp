@@ -1,4 +1,5 @@
 #include "tune.h"
+#include "../../tune_device.h"
 #include "crt_edwards.h"
 #include "edwards_tune_store.h"
 #include "common/stage1/ntt/batch_timing.h"
@@ -60,6 +61,7 @@ struct Device {
 };
 
 Device device_info(int index, unsigned memory_mib) {
+    pt::discover_devices();
     CK(cudaSetDevice(index));
     CK(cudaFree(nullptr));
     cudaDeviceProp prop{};
@@ -77,6 +79,7 @@ Device device_info(int index, unsigned memory_mib) {
 
 pt::Profile load(const std::filesystem::path& path, const ecm_io::TuneFileWriter* writer = nullptr) {
     if (path.empty()) return {};
+    pt::discover_devices();
     const auto bytes = writer ? writer->read() : ecm_io::read_tune_file(path);
     if (bytes) return pt::Profile::parse(*bytes,false,path);
     const auto legacy = path.parent_path() / "stage2_ecm_tune.toml";
@@ -268,7 +271,7 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
         if (pt::stage1_paired(rows.front())) {
             db.stage1_ntt.erase(std::remove_if(db.stage1_ntt.begin(),db.stage1_ntt.end(),belongs),db.stage1_ntt.end());
             db.update_stage1_ntt(std::move(rows.front()));
-            writer.write(db.serialize(true));
+            writer.write(db.production_bytes(true));
             return;
         }
         // Force searches run cold. Compare with the latest completed search only
@@ -313,7 +316,9 @@ void persist(const std::string& path, const Device& device, std::vector<Fields> 
     }
     for (auto& row : rows) db.update_stage1_ntt(std::move(row),observation);
     if (gold_search) edwards_store::publish(path,writer,production,db,gold_imported);
-    else writer.write(db.serialize(!partial && !observation));
+    // A partial search resumes into UUID-local history, including the
+    // original budget validation. Project only completed production rows.
+    else writer.write(partial ? db.serialize(false) : db.production_bytes(!observation));
 }
 
 struct Cancelled : std::runtime_error { Cancelled() : std::runtime_error("Stage1 NTT tune stopped") {} };
@@ -1268,7 +1273,7 @@ public:
                 ecm_stage2::tune::uint(row,"b1")!=uint64_t(request.b1))) continue;
             if (crt && !include_crt && !request.options.execution.ntt.edwards_crt_type()) continue;
             const auto& condition = db.conditions.at(ecm_stage2::tune::uint(row,"condition"));
-            if ((!crt && !fits_recorded_memory(row,device,request)) || !condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid ||
+            if ((!crt && !fits_recorded_memory(row,device,request)) || !pt::device_matches(condition,device.uuid) ||
                 pt::is_runtime_stage1_ntt(row)) continue;
             if (!crt && window && request.options.execution.ntt.tight_weighted_bound && !same_edwards_tier(row,p))
                 continue;
@@ -1342,7 +1347,7 @@ public:
             auto& db=window_ ? history : production;
             const auto belongs = [&](const Fields& row) {
                 const auto& condition = db.conditions.at(uint(row,"condition"));
-                if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex")!=device_.uuid) return false;
+                if (!pt::device_matches(condition,device_.uuid)) return false;
                 if (!fits_recorded_memory(row,device_,request_)) return false;
                 if (scope.empty()) return true;
                 return row.count("batch_scope") && pt::text(row,"batch_scope")==scope &&
@@ -1385,7 +1390,7 @@ public:
                     history_ = std::move(retained);
                 }
                 if (window_) edwards_store::publish(path,writer,production,db,false);
-                else writer.write(db.serialize(true));
+                else writer.write(db.production_bytes(true));
                 if (newer || test.rate > previous) best = test;
                 status = newer || test.rate > previous ? "updated" : "retained";
                 accent = EcmLogAccent::Improved;
@@ -2319,7 +2324,7 @@ std::optional<Pm1BatchPlan> tuned_pm1_prpll_batch(const Device& device, const st
             (base.length && uint(row,"length")!=base.length) || uint(row,"peak_bytes")>device.budget ||
             (base.window>=0 && uint(row,"graph_bits")!=unsigned(base.window))) continue;
         const auto& condition=db.conditions.at(uint(row,"condition"));
-        if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex")!=device.uuid) continue;
+        if (!pt::device_matches(condition,device.uuid)) continue;
         if (reference!=p && !row.count("timed_steps")) continue;
         auto options=base;
         options.type_pm1=type;
@@ -2409,8 +2414,7 @@ Pm1BatchPlan select_pm1_goldilocks_batch(int index, const std::vector<unsigned>&
     for (const auto& row:db.pm1_stage1) {
         const auto& condition=db.conditions.at(uint(row,"condition"));
         if (pt::optional_uint(row,"pm1_type",1)==weighted.type_pm1 && pt::tested_fine(row) && uint(row,"batch")<=weighted.max_batch &&
-            uint(row,"peak_bytes")<=device->budget && condition.count("uuid_hex") &&
-            pt::text(condition,"uuid_hex")==device->uuid) rows.push_back(row);
+            uint(row,"peak_bytes")<=device->budget && pt::device_matches(condition,device->uuid)) rows.push_back(row);
     }
     if (rows.empty()) return selected;
     std::map<unsigned,BatchRate> rates;
@@ -2846,7 +2850,7 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
             row["batch_scope"]=pt::quoted(scope);
             latest.update_pm1(std::move(row));
         }
-        writer.write(latest.serialize(true));
+        writer.write(latest.production_bytes(true));
     }
     const auto selected=recommended_batch(rates,percent);
     ecm_log_accent(EcmLogAccent::Report,
@@ -2968,7 +2972,7 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
                 (configured.window>=0 && uint(row,"graph_bits")!=unsigned(configured.window))) continue;
             const auto& condition=db.conditions.at(uint(row,"condition"));
             const auto benchmark=row.count("benchmark_kind") ? pt::text(row,"benchmark_kind") : "";
-            if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex")!=device.uuid ||
+            if (!pt::device_matches(condition,device.uuid) ||
                 (benchmark!=batch_benchmark && benchmark!=prpll_use_benchmark)) continue;
             const auto fft=pt::text(row,"fft");
             if (!prpll_recipe_accepts(configured.type_pm1,p,fft,configured.bpw)) continue;
@@ -3111,7 +3115,7 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
             pt::stamp_provenance(row);
             db.update_pm1(std::move(row));
         }
-        writer.write(db.serialize(true));
+        writer.write(db.production_bytes(true));
     }
     const auto batch=choose();
     const auto& entry=samples.at(batch);
@@ -3271,7 +3275,7 @@ EdwardsPrpllRows edwards_prpll_rows(const pt::Profile& db, const Device& device,
         const auto length=unsigned(uint(row,"length"));
         const auto batch=unsigned(uint(row,"batch"));
         if (pt::edwards_prpll_type(row)!=options.edwards_prpll_type() ||
-            !condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid ||
+            !pt::device_matches(condition,device.uuid) ||
             (exact && distance(row)) || (window && uint(row,"naf_window") != window) ||
             batch>options.max_batch || p>uint(row,"max_exp") ||
             (options.length && length != options.length) ||
@@ -3581,7 +3585,7 @@ bool tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                         {"naf_memory_bytes",std::to_string(pick.sample.naf_memory)}};
                     pt::stamp_provenance(row);
                     profile.update_edwards_prpll(std::move(row));
-                    writer.write(profile.serialize(true));
+                    writer.write(profile.production_bytes(true));
                 }
                 ecm_log_accent(EcmLogAccent::Report,"stage1_ntt_prpll_best: p=%u naf=%u type=%u length=%u fft=%s use=\"%s\" graph=%d l2=%u iter_per_s=%.3f actual_ms=%.3f target_ms=%u batch=%u\n",
                                p,window,type,pick.options.length,pick.options.prpll_fft.c_str(),pick.options.prpll_uses.c_str(),pick.options.window,
@@ -3980,7 +3984,7 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
             const bool graph_compacted=pt::compact_stage1_graphs(profile.stage1_ntt);
             if (!profile.stage1_ntt.empty() && (graph_compacted || profile.stage1_compacted ||
                     pt::optional_uint(profile.metadata,"format")<pt::format))
-                writer.write(profile.serialize(true));
+                writer.write(profile.production_bytes(true));
         }
         const auto device = device_info(task.execution.device_index, task.execution.ntt.memory_mib);
         ecm_ts_fprintf(stdout,"stage1_ntt_memory: ntt_memory_mib=%u available_budget_mib=%.1f naf_memory_mb=%u\n",
@@ -4112,7 +4116,7 @@ std::optional<Cached> best_crt_plan(const ecm_stage1::Stage1Request& request, co
         for (const auto& row : db.stage1_ntt) {
             if (pt::edwards_crt_type(row) != type) continue;
             const auto& condition = db.conditions.at(uint(row,"condition"));
-            if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid) continue;
+            if (!pt::device_matches(condition,device.uuid)) continue;
             auto plan = decode_crt(row,options,p,batch,window);
             if (plan && plan->rate > 0) ranked.push_back({&row,std::move(*plan)});
         }
@@ -4243,7 +4247,7 @@ unsigned paired_selection(const ecm_stage1::Stage1Request& request, const Device
         if (!pt::stage1_paired(row) || pt::text(row,"batch_scope") != scope || !row.count("batch_search") ||
             pt::text(row,"batch_search") != search || !fits_recorded_memory(row,device,request)) continue;
         const auto& condition = db.conditions.at(uint(row,"condition"));
-        if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid) continue;
+        if (!pt::device_matches(condition,device.uuid)) continue;
         for (unsigned i=0; i<2; ++i) {
             if (!same_dispatch(row,plans[i])) continue;
             source = "paired_cache";
@@ -4326,7 +4330,7 @@ Stage1NttOptions select_tuned_plan(const ecm_stage1::Stage1Request& request, uns
             pt::text(row,"curve")==curve_name(request) && uint(row,"naf_window")==window);
         if (!current && (shrinking || resume_hint || row.count("benchmark_kind") || window)) continue;
         const auto& condition = db.conditions.at(uint(row,"condition"));
-        if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid) continue;
+        if (!pt::device_matches(condition,device.uuid)) continue;
         const bool weighted = pt::text(row,"ntt_type") == pt::weighted_ntt_type;
         for (unsigned mode=0; mode<CandidateCount; ++mode) {
             const auto& plan = candidates[mode];
@@ -4513,7 +4517,7 @@ unsigned production_window(const ecm_stage1::Stage1Request& request, unsigned p,
                 (fixed_batch && batch != limit)) continue;
             if (p > pt::optional_uint(row,"max_exp") || pt::text(row,"curve") != curve_name(request)) continue;
             const auto& condition = db.conditions.at(uint(row,"condition"));
-            if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid) continue;
+            if (!pt::device_matches(condition,device.uuid)) continue;
             if (crt_row) {
                 // The queue can run a measured sub-batch at this window.
                 if (!crt || batch > limit) continue;
@@ -4699,7 +4703,7 @@ unsigned select_production_batch(const ecm_stage1::Stage1Request& request, unsig
             if (!crt && !fits_recorded_memory(row,device,request)) continue;
             const auto& condition = db.conditions.at(uint(row,"condition"));
             const auto batch = unsigned(uint(row,"batch"));
-            if (!condition.count("uuid_hex") || pt::text(condition,"uuid_hex") != device.uuid)
+            if (!pt::device_matches(condition,device.uuid))
                 continue;
             if (crt && !crt_cap) continue;
             const bool weighted = pt::text(row,"ntt_type") == pt::weighted_ntt_type;

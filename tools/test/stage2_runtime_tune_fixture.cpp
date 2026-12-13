@@ -322,6 +322,85 @@ int main(int argc,char **argv) {
         require(p::runtime_choice(families).index==1,"equal-priority layout probe did not prefer carrier");
         families[0].statistics.count=1;
         require(p::runtime_choice(families).index==0,"partial ordinary pair was abandoned");
+        // Registration simulates two boards of one model and a different
+        // model with the same SM. This test does not require a CUDA device.
+        p::register_gpu("fixture-device","NVIDIA  Example GPU",89);
+        p::register_gpu("replacement","NVIDIA Example GPU",89);
+        p::register_gpu("other","NVIDIA Example GPU Ti",89);
+        auto replacement=current;
+        replacement["uuid_hex"]=p::quoted("replacement");
+        replacement["cuda_driver"]="14000";replacement["cuda_runtime"]="14000";
+        auto by_model=p::Profile::parse(field.production_bytes());
+        require(by_model.model_file() && by_model.ntt.size()==2,"format 30 did not retain NTT records");
+        require(by_model.serialize().find("condition")==std::string::npos &&
+            by_model.serialize().find("uuid_hex")==std::string::npos,"condition leaked into format 30");
+        require(p::device_matches(by_model.conditions.at(0),"replacement") &&
+            p::ntt_matches(by_model.conditions.at(0),replacement,p::Ignore{}),"same model on a new driver rejected");
+        require(!p::device_matches(by_model.conditions.at(0),"other"),"different SKU with same SM accepted");
+        require(!p::device_matches(by_model.conditions.at(0),"unidentified"),"unresolved GPU accepted");
+        auto candidate=current;candidate["uuid_hex"]=p::quoted("other");
+        require(!p::matches(by_model.conditions.at(0),candidate,p::Ignore::parse("gpu,driver,cuda,backend,environment")),
+            "tune_ignore crossed the device boundary");
+        p::Profile paths;
+        paths.condition(current);paths.update(sample(500,690690,5));
+        auto weighted=current;weighted["env_s4_weighted"]="1";weighted["env_s4_half_inverse"]="1";
+        auto weighted_sample=sample(501,690690,7);
+        weighted_sample["condition"]=std::to_string(paths.condition(weighted));
+        paths.update(weighted_sample);
+        const auto published=paths.production_bytes();
+        const auto projected=p::Profile::parse(published);
+        require(projected.samples.size()==2 && projected.conditions.size()==1 &&
+            projected.serialize()==published,"different execution paths lost in migration");
+        unsigned exact=0;
+        for(const auto& r:projected.samples) {
+            require(r.at("condition")=="0","nonzero model condition");
+            exact+=projected.accepts(r,replacement,p::Ignore{});
+        }
+        require(exact==1,"incorrect S4 policy crossed the eligibility boundary");
+        // One calibration may serve two budgets, but never a different split.
+        auto sliced=current;
+        sliced["env_s4_batch_mb"]="8";
+        const auto original_plan=p::slice_plan;
+        p::slice_plan=[](const Fields&,const Fields& c)->std::string {
+            return c.at("env_s4_batch_mb")=="32" ? "3=2,5=1" : "3=4,5=1";
+        };
+        p::Profile splits;
+        splits.condition(sliced);splits.update(sample(505,690690,6));
+        const auto saved=p::Profile::parse(splits.production_bytes());
+        sliced["env_s4_batch_mb"]="16";
+        require(saved.accepts(saved.samples.front(),sliced,p::Ignore{}),"equivalent split rejected");
+        sliced["env_s4_batch_mb"]="32";
+        require(!saved.accepts(saved.samples.front(),sliced,p::Ignore::parse("environment")),
+            "different S4 split accepted");
+        p::slice_plan=nullptr;
+        require(!saved.accepts(saved.samples.front(),sliced,p::Ignore{}),"missing split reconstruction accepted");
+        p::slice_plan=original_plan;
+        auto local=projected;
+        auto local_sample=sample(502,690690,12);
+        local_sample["condition"]=std::to_string(local.condition(replacement));
+        require(local.update(local_sample),"could not refresh copied timing");
+        auto local_next=sample(503,690690,14);
+        local_next["condition"]=local_sample.at("condition");
+        require(local.update(local_next),"local timing rejected");
+        const auto local_row=std::find_if(local.samples.begin(),local.samples.end(),
+            [](const auto& r){return !r.count("s4_mode");});
+        require(local_row!=local.samples.end() && local_row->at("repeats")=="2" &&
+            ecm_stage2::tune::real(*local_row,"mean_seconds")==13,"pooled foreign timing or lost local variance");
+        auto swapped=sample(504,690690,20);
+        swapped["condition"]=std::to_string(local.condition(current));
+        require(local.update(swapped) && local_row->at("repeats")=="1","changed GPU statistics pooled");
+        auto other_sm=replacement;
+        other_sm["sm_minor"]="6";
+        require(!p::matches(by_model.conditions.at(0),other_sm,p::Ignore{}),"wrong SM accepted");
+        auto broken=published;
+        broken.insert(broken.find("[width."),"[condition.0]\n");
+        bool rejected=false;
+        try {p::Profile::parse(broken);} catch(const std::exception&){rejected=true;}
+        require(rejected,"format 30 silently accepted a legacy condition table");
+        p::Profile unknown;unknown.condition({{"uuid_hex",p::quoted("unknown")}});
+        require(!unknown.to_model(),"claimed a legacy profile from an unknown device");
+        p::Profile mixed;mixed.condition(current);mixed.condition(candidate);
+        require(!mixed.to_model(),"mixed legacy profile was relabelled");
         std::cout<<"{\"layout_identity\":true,\"ntt_cliff_selection\":true,\"carrier_allocation\":true,\"complete\":true,\"retains_slower_samples\":true,\"cap\":10,\"independent_samples\":12,"
             "\"observed_D_win\":true,\"fastest_mean\":true,\"carrier_first\":true,\"deduplication\":true,"
             "\"cross_version_reuse\":true,\"matrix_roundtrip\":true,\"mean_variance_reference\":true,"

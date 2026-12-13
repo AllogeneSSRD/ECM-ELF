@@ -148,7 +148,7 @@ public:
     mutable std::map<Shape::Key,std::pair<bool,Work>> work_cache;
     std::set<const Fields*> profile_samples;
     mutable std::map<const Fields*,Shape> sample_shapes;
-    mutable std::map<Word,bool> matching_conditions;
+    mutable std::map<const Fields*,bool> compatible_rows;
     const bool memoize_costs;
     const Word minimum_repeats;
     mutable Word ntt_cost_evaluations=0,ntt_cost_hits=0;
@@ -162,7 +162,7 @@ public:
         for(const auto &s:p.samples) {
             profile_samples.insert(&s);
             if(runtime_observation(s) && measured(s) &&
-                matches(p.conditions.at(uint(s,"condition")),condition,Ignore::parse("")))runtime_samples.push_back(&s);
+                p.accepts(s,condition,Ignore::parse("")))runtime_samples.push_back(&s);
         }
         for(const auto &s:p.ntt)if(ntt_matches(p.conditions.at(uint(s,"condition")),condition,ignore)) {
             const auto key=ntt_scope(s);const double v=real(s,"mean_seconds");
@@ -215,7 +215,7 @@ public:
         x.groot_subtree=optional_uint(s,"groot_subtree")!=0;
         x.reduce_coop=unsigned(optional_uint(s,"reduce_coop"));x.reduce_threads=unsigned(optional_uint(s,"reduce_threads"));x.reduce_kernel=unsigned(optional_uint(s,"reduce_kernel"));
         x.baby_coop=unsigned(optional_uint(s,"baby_coop"));x.giant_coop=unsigned(optional_uint(s,"giant_coop"));x.seed_coop=unsigned(optional_uint(s,"seed_coop"));
-        const auto &c=profile.conditions.at(uint(s,"condition"));
+        const auto &c=profile.model_file()?condition:profile.conditions.at(uint(s,"condition"));
         x.batch_bytes=optional_uint(c,"env_s4_batch_mb",64)*1048576;
         x.buffers=optional_uint(c,"env_workspace_reuse_bq")?2:3;
         x.physical=optional_uint(c,"env_s4_workspace_budget")!=0;x.chunk_max=optional_uint(c,"env_s4_chunk_max");
@@ -230,14 +230,22 @@ public:
         return x.reduce_coop==32 && !x.mersenne && x.arithmetic_bits>8192?
             ((x.arithmetic_bits+63)/64+1+31)/32:0;
     }
-    bool eligible(const Fields &s,const Shape &x)const {
+    bool eligible(const Fields &s,const Shape &x,bool allow_unknown=false)const {
         if(optional_uint(s,"b2_min")!=x.b2_min)return false;
         if(optional_uint(s,"baby_coop")!=x.baby_coop || optional_uint(s,"giant_coop")!=x.giant_coop || optional_uint(s,"seed_coop")!=x.seed_coop)return false;
         if(optional_uint(s,"giant_tail_balance")!=Word(x.tail_balance) || optional_uint(s,"giant_chain_block",64)!=x.chain_block)return false;
         if(!measured(s))return false;
-        const auto id=uint(s,"condition");auto at=matching_conditions.find(id);
-        if(at==matching_conditions.end())at=matching_conditions.emplace(id,matches(profile.conditions.at(id),condition,ignore)).first;
-        if(!at->second)return false;
+        auto at=compatible_rows.find(&s);
+        if (at==compatible_rows.end()) at=compatible_rows.emplace(&s,profile.accepts(s,condition,ignore)).first;
+        if (!at->second) {
+            // Legacy rows with missing point/product evidence can anchor a
+            // rough estimate, never an observation or a calibrated fit.
+            if (!allow_unknown || !profile.model_file() || !ignore.environment) return false;
+            auto known=condition;
+            if (!s.count("point_square")) known.erase("env_point_square");
+            if (!s.count("resident_products")) known.erase("env_stage2_resident_products");
+            if (!profile.accepts(s,known,ignore)) return false;
+        }
         const auto a=shape(s);
         if(!a.same_reduce_backend(x) || a.mersenne!=x.mersenne || s4_coop_tiles(a)!=s4_coop_tiles(x))return false;
         if(point_backend_capacity(a.arithmetic_bits,a.baby_coop)!=point_backend_capacity(x.arithmetic_bits,x.baby_coop) ||
@@ -355,6 +363,16 @@ public:
             ++out.anchors;
             if(distance<nearest) {nearest=distance;out.anchor=&s;}
         }
+        if(!out.anchor && profile.model_file() && ignore.environment) {
+            for(const auto& row:profile.samples) if(&row!=omit && eligible(row,x,true)) {
+                const auto a=shape(row);
+                const double distance=2*std::abs(std::log2(double(x.arithmetic_bits)/a.arithmetic_bits))+
+                    std::abs(std::log2(double(w.p)/d_catalog::degree(a.d)))+
+                    .25*std::abs(std::log2(double(x.b2)/a.b2));
+                ++out.anchors;
+                if(distance<nearest){nearest=distance;out.anchor=&row;}
+            }
+        }
         if(!out.anchor)return false;
         const auto &a=*out.anchor;const auto sh=shape(a);
         out.exact=!runtime_observation(a) && uint(a,"repeats")>=minimum_repeats && x.target_bits==sh.target_bits && x.arithmetic_bits==sh.arithmetic_bits && x.d==sh.d &&
@@ -363,7 +381,7 @@ public:
             x.chain_min==sh.chain_min && x.force_ladder==sh.force_ladder && x.groot_balanced==sh.groot_balanced && x.groot_subtree==sh.groot_subtree && x.tail_balance==sh.tail_balance && x.chain_block==sh.chain_block &&
             x.fold==sh.fold && x.frontier==sh.frontier &&
             x.short_batch_tune==sh.short_batch_tune && x.short_batch_hash==sh.short_batch_hash &&
-            matches(profile.conditions.at(uint(a,"condition")),condition,Ignore::parse(""));
+            profile.accepts(a,condition,Ignore::parse(""));
         out.seconds=out.exact?real(a,"mean_seconds"):scaled(a,x,w);
         double fit_error=0,fit_seconds=0;bool fit=false;
         if(!out.exact && fitted(x,w,fit_seconds,fit_error,omit)) {

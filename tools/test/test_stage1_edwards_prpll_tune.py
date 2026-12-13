@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import tomllib
@@ -28,8 +29,10 @@ def verify_prpll_merge(exe, work, source):
         result = []
         for row in rows:
             if row["ntt_type"] in (71, 74):
-                condition = profile["condition"][str(row["condition"])]
-                result.append((condition["uuid_hex"], {key: value for key, value in row.items()
+                assert "condition" not in profile and "condition" not in row
+                identity = profile["profile"]
+                assert identity["format"] == 30
+                result.append(((identity["device"], identity["sm"]), {key: value for key, value in row.items()
                                                        if key != "condition" and value != ""}))
         return result
 
@@ -109,7 +112,7 @@ def verify_guarded_batches(exe, root, device, source, p, b1):
               case, timeout=1200)
     assert "type=74" in log and "stage1_ntt_prpll_best:" in log
     document = tomllib.loads(profile.read_text())
-    assert document["profile"]["format"] == 26
+    assert document["profile"]["format"] == 30
     columns, *values = ntt_matrix_lengths(document["ntt"]["matrix"])
     rows = {(row["ntt_type"], row["batch"]): row for row in (dict(zip(columns, r, strict=True)) for r in values)
             if row["ntt_type"] in (71, 74) and row["reference_bits"] == p and row["naf_window"] == 6}
@@ -196,19 +199,19 @@ def main():
     winner = dict(zip(columns, row, strict=True))
     assert winner["benchmark_kind"] == "prpll-native-use-v3"
     check_prpll_use_scan(log, winner["prpll_uses"])
-    assert document["profile"]["format"] == 26 and winner["ntt_type"] == 71
+    assert document["profile"]["format"] == 30 and winner["ntt_type"] == 71
     assert winner["reference_bits"] == p and winner["naf_window"] == 6 and winner["batch"] == 1
     assert winner["fft"].startswith("1:") and winner["length"].endswith("K")
     assert winner["prpll_uses"] and len(winner["prpll_build_kernel"]) == 16
 
-    # Read the legacy type-71 label and publish the same recipe in format 26.
-    legacy = profile.read_text().replace("format = 26", "format = 22")
-    column = columns.index("ntt_type")
+    # Reconstruct the UUID-based format 22, including the old type label.
+    uuid = subprocess.check_output(["nvidia-smi", "-i", str(args.device), "--query-gpu=uuid",
+                                    "--format=csv,noheader"], text=True).strip().removeprefix("GPU-").replace("-", "")
     cells = list(row)
-    cells[column] = "stage1_prpll"
-    lines = legacy.splitlines()
-    lines[lines.index("matrix = [") + 2] = "    " + json.dumps(cells) + ","
-    profile.write_text("\n".join(lines) + "\n")
+    cells[columns.index("ntt_type")] = "stage1_prpll"
+    header = ["condition", *columns]
+    profile.write_text(f'[profile]\nformat = 22\nunit = "full_stage2"\n[condition.0]\nuuid_hex = "{uuid}"\n'
+                       f'[ntt]\nmatrix = [\n    {json.dumps(header)},\n    {json.dumps([0, *cells])},\n]\n')
     log = run(tune, case, "recheck")
     assert "stage1_ntt_prpll_recheck:" in log and "prpll_use_scan:" not in log
     assert f"Graph {winner['graph_bits']} L2 0" in log

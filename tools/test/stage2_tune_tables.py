@@ -11,8 +11,8 @@ def ntt_matrix_lengths(matrix):
 
 
 def summaries(document, kind='sample'):
-    if document.get('profile',{}).get('format') not in range(8,30):
-        raise ValueError('This reader requires portable profile format 8–29')
+    if document.get('profile',{}).get('format') not in range(8,31):
+        raise ValueError('This reader requires portable profile format 8–30')
     result=[]
     tables=document.get({'sample':'width','ntt':'ntt','parallel':'stage2_parallel'}[kind],{})
     for key, table in ([(None,tables)] if 'matrix' in tables else tables.items()):
@@ -33,7 +33,10 @@ def summaries(document, kind='sample'):
                 if row.get('ntt_type','stage2_convolution')=='stage2_convolution' and 'mean_seconds' not in row:
                     row['mean_seconds']=row['batch']/row['iter_per_s']
                     row['batch_iter_per_s']=1/row['mean_seconds']
-            if 'program_version' not in row and document['condition'][str(row['condition'])].get('program_version'):
+            if document['profile']['format']==30:
+                assert 'condition' not in row and 'condition' not in document
+                row['condition']=0
+            elif 'program_version' not in row and document['condition'][str(row['condition'])].get('program_version'):
                 row['program_version']=document['condition'][str(row['condition'])]['program_version']
             result.append(row)
     return result
