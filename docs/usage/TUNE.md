@@ -637,6 +637,8 @@ $job = "cpu_polymult,bits=17807,known=42681080757353:16604805228353603082215113,
 
 用[配对脚本](../../tools/bench/bench_cpu_eds_pairs.py)复测同一个保存点。`--base-plan` 和 `--candidate-plan` 各接受一个 `D:L`，可以只固定一边。指定计划时不支持 `--forecast`。脚本核对实际 D 和 L，按 A/B、B/A 交替顺序采样。
 
+`samples.jsonl` 的 `kernel_ms` 是最终移位中的递推与核准备耗时，`polymult_product_ms` 合并卷积和乘积归约。融合开关会改变输出归一化的计时归属，跨版本请优先比较后一个合计和整曲线 `seconds`。`fused_terms` 记录融合项数。命中建表复用时另有 `skipped_terms`、`seed_rows`、`saved_lag`。旧版日志缺少的字段留空。[触发条件](EDWARDS_CPU_STAGE2.md)
+
 ```powershell
 python tools/bench/bench_cpu_eds_pairs.py --base .\ecm.exe --candidate .\ecm.exe --case .\point.save 1000000000000 4 4060 --base-plan 510510:262144 --candidate-plan 510510:196608 --pairs 2 --output data/experiments/eds_fixed_pair
 ```

@@ -189,7 +189,8 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
     const auto middle=[&](uint64_t l,bool reuse){
         return poly(costs,l,reuse?&ecm_gw_cost_sample::circular_prepared:&ecm_gw_cost_sample::circular,true);
     };
-    const auto shifts=eds_shift_range(lower,upper,d,phi).size();
+    const auto range=eds_shift_range(lower,upper,d,phi);
+    const auto shifts=range.size();
     const auto block=length-phi+1,full=shifts/block,tail=shifts%block;
     const auto prepared=cache && full>=2?matrix.find(ecm_pm::prepared,length,phi):nullptr;
     const auto raw=full && !(cache && full>=2)?matrix.find(ecm_pm::raw,length,phi):nullptr;
@@ -254,11 +255,17 @@ inline double eds(const ecm_gw_stage2_costs& costs,uint64_t lower,uint64_t upper
         const auto initial=std::min(shifts,block)+2*phi-1;
         if(lanes){
             const auto row=4*lanes;
-            const auto terms=shifts+2*phi-1;
-            const auto depth=seed(std::max<double>(lower,double(d)*phi));
-            // start() fills four rows with one progression and gets one
-            // stride coefficient pair for the whole interleaved stream.
-            final_arithmetic+=progression_cost(row,0,depth);
+            const auto skip=eds_table_skip(phi,lanes,range.first==phi/2+1);
+            const auto terms=shifts+2*phi-1-skip;
+            // The portable plan has no live byte count. Price recovery
+            // conservatively even when the original rows may fit.
+            if(skip){
+                const auto workers=std::max<uint64_t>(1,std::min<uint64_t>(threads,(phi-1)/eds_table_batch));
+                final_arithmetic+=4.*(phi-1)*progression.vector_price(phi-1,eds_table_batch)
+                    +std::ceil(double(phi-1)/(eds_table_batch*workers))*costs.inverse;
+            }else{
+                final_arithmetic+=progression_cost(row,0,seed(std::max<double>(lower,double(d)*phi)));
+            }
             strides.push_back(lanes*d);
             final_arithmetic+=(5.*std::max(0.,double(terms)-row)+3.*terms)*progression.vector_price(lanes,16);
             final_arithmetic+=double((terms+row-1)/row)*costs.inverse;

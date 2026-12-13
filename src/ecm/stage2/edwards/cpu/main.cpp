@@ -1262,7 +1262,8 @@ ForecastWork gw_forecast_work(uint64_t d,uint64_t p,bool split,uint64_t b1,uint6
 ForecastWork eds_forecast_work(const ecm_cpu_tune::Candidate& plan,uint64_t b1) {
     const auto d=plan.d,phi=plan.poly_size,length=plan.eds_length;
     if(!d || !phi || length<phi)return {};
-    const auto giants=ecm_gwpoly::eds_shift_range(b1,plan.actual_b2,d,phi).size();
+    const auto range=ecm_gwpoly::eds_shift_range(b1,plan.actual_b2,d,phi);
+    const auto giants=range.size();
     if(!giants)return {131.*phi,0};
     const auto block=length-phi+1,full=giants/block,tail=giants%block;
     const auto transform=[](uint64_t n){return .65*n*std::log2(double(n))/4.;};
@@ -1272,7 +1273,9 @@ ForecastWork eds_forecast_work(const ecm_cpu_tune::Candidate& plan,uint64_t b1) 
         ecm_gwpoly::reuse_source_rows(phi,giants,length,plan.eds_lanes);
     const auto spectra=plan.eds_cache && full>=2?(2.*(full+fixed_tail)+1.)/3.:double(full);
     const auto waves=plan.eds_lanes?4.*plan.eds_lanes:64.;
-    const auto sequence=13.*(giants+2.*phi)+16.*std::ceil((giants+2.*phi-1)/waves);
+    const auto skip=ecm_gwpoly::eds_table_skip(phi,plan.eds_lanes,range.first==phi/2+1);
+    const auto terms=giants+2.*phi-skip;
+    const auto sequence=13.*terms+16.*std::ceil((terms-1)/waves)+(skip?4.*(phi-1):0.);
     return {131.*phi,sequence+(full+(tail!=0))*(3.*phi+2500.)+
             spectra*transform(length)+(tail && !fixed_tail?transform(phi+tail-1):0.)};
 }

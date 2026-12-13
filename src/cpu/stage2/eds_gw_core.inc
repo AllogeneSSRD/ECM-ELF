@@ -112,7 +112,7 @@ static void gcd_cofactor(mpmod_t m, mpz_ptr out, eds_ref a, mpz_srcptr live) {
 // The circular wrap at length L can affect only the n-1 discarded low coefficients.
 static bool gw_middle(mpmod_t m, gwarray out, gwarray source, gwarray* prepared,
                       size_t* prepared_length, size_t n, gwarray kernel,
-                      size_t count, size_t length, bool cache, bool fixed_spectrum=false) {
+                      size_t count, size_t length, bool cache, bool fixed_spectrum=false, bool defer_unfft=false) {
     auto& c=*m->context;
     if(fixed_spectrum && (!cache || !*prepared || *prepared_length!=length ||
                           n+count-1>length || (c.o.check && !source)))
@@ -151,10 +151,12 @@ static bool gw_middle(mpmod_t m, gwarray out, gwarray source, gwarray* prepared,
         mpz_mod(expected[edge].v,expected[edge].v,m->orig_modulus);
     }
     polymult2(&c.pm,full?*prepared:source,n,kernel,kernel_size,out,count,nullptr,
-              circular?length:0,n-1,wrap|POLYMULT_MULMID|POLYMULT_NEXTFFT);
+              circular?length:0,n-1,wrap|POLYMULT_MULMID|(defer_unfft?POLYMULT_NO_UNFFT:POLYMULT_NEXTFFT));
     ++m->poly_calls;
     for (size_t edge=0;edge<checks;++edge) {
-        export_residue(m,out+(edge?count-1:0));
+        const auto i=edge?count-1:0;
+        if (defer_unfft) gwunfft(&c.gw,out[i],out[i]);
+        export_residue(m,out+i);
         if (mpz_cmp(expected[edge].v,m->value.v)!=0)
             throw std::runtime_error("GWNUM EDS middle coefficient disagrees with GMP");
         ++c.stats.checked_values;

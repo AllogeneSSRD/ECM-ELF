@@ -108,6 +108,8 @@ ecm_stage2.exe --save ed.save --backend gwpoly --threads 4 --memory-mib 4096 --b
 
 **EDS-GW 的内存预算**覆盖引擎工作区。`planned-bytes` 包含固定开销和 home、最终移位两阶段的较大峰值。进程还会加载程序和库，工作集可能超过这个数。固定 D 和 L 回放时，先核对几何条件，再用实际 FFT 布局检查字节预算。超预算的计划不能执行。
 
+所有进入最终移位的 EDS-GW 计划都会将 home 输出原地缩放为卷积源系数。此时窗口内各项已计入乘积，反射配对由同一线程读写。可以省去一次整行分配，峰值仍由最大阶段决定。
+
 设 $h=\varphi(D)$，有 $K$ 个最终移位目标，卷积长度为 $L$，则每块最多输出 $M=\min(K,L-h+1)$ 项。下表只列最终移位的主要残基槽，固定开销、频谱和临时区另计。
 
 | 递推 | 残基槽估算 | 复用方式 |
@@ -118,9 +120,9 @@ ecm_stage2.exe --save ed.save --backend gwpoly --threads 4 --memory-mib 4096 --b
 
 有至少两个满块且预算允许时，满块可共用输入谱。通常尾块按实际卷积核所需最短长度独立计算。
 
-**源数组复用。** 交错递推、缓存输入谱、$L\ge49152$ 且至少两个满块时，若无尾块、尾块至少占满块的 7/8，或已有至少 12 个满块，就固定使用相同长度的输入谱。尾块缺少的系数指向只读零值，只输出实际需要的中间项。`--gw-check` 保留原数组用于 GMP 校验，按较大工作区重新预检。home 决定峰值时，最终移位省下的内存可能不改变进程峰值。[实测与复现](../performance/STAGE2.md#eds-gw-连续卷积和内存复用)
+**源数组复用。** 交错递推、缓存输入谱、$L\ge49152$ 且至少两个满块时，若无尾块、尾块至少占满块的 7/8，或已有至少 12 个满块，就固定使用相同长度的输入谱。预处理后释放源数组或用它保存逆元。尾块缺少的系数指向只读零值，只输出实际需要的中间项。`--gw-check` 保留原数组用于 GMP 校验，按较大工作区重新预检。home 决定峰值时，最终移位省下的内存可能不改变进程峰值。[实测与复现](../performance/STAGE2.md#eds-gw-连续卷积和内存复用)
 
-`EDS GWNUM blocks` 显示首个满块、后续满块总时间和尾块时间。每块包括递推、卷积、乘积归约。首个满块含一次频谱准备，只有短尾时首块时间为零。`fixed spectrum` 中的 `prepare_ms` 已计入首块，`rows_reused` 是复用的残基数。
+`EDS GWNUM blocks` 显示首个满块、后续满块总时间和尾块时间。每块包括递推、卷积、乘积归约。首个满块含一次频谱准备和递推种子恢复。若只有短尾，种子恢复计入尾块。直接保留逆元时，复制开销已在建表阶段计入。`fixed spectrum` 中的 `prepare_ms` 已计入首块，`rows_reused` 是预处理后省下的源残基数。
 
 **home 窗口。** 源窗口长度 $n$ 为偶数时，同一递推序列错开 $n$ 项。第 $i$ 个卷积核系数正好等于第 $i+1$ 个输出需要的乘积比。前 $M_{home}-1$ 个系数借用输出行，只为末尾 $n$ 项分配残基。奇数长度仍单独生成两列。
 
@@ -293,6 +295,16 @@ GW 后端直接使用保存的 x 和 a24；libecm 设置 A、保存的 x 和 `B1
 使用 `ecm.exe stage2 --hardware cpu --backend eds --save ed.save --b2 100000000 --threads 1 --memory-mib 512 --results eds.jsonl` 对已完成的 Edwards 点执行 EDS-BGS。该入口通过 CLI 显式选择，接收直接存档，逐曲线写内部 JSONL。输出用于本地比较，跳过生产队列、checkpoint 和 Prime95 提交。`--d` 可以固定满足 `D=2×奇数平方自由整数` 的轮，省略时在预算内自动规划。JSONL 中的 `eds-padded-wheel` 表示请求端点和 EDS 实际计算范围可能不同。每条完成规划的结果记录所用 D、giant 下标、最大 wheel 偏移、NTT 长度及 RNS 素数数目。短轮直接求精确中间乘积时，NTT 长度和 RNS 素数数目为 0。对照 GWNUM 时对两侧明确传入同一 save、`--b2`、线程数及预算，并对 GWNUM 使用 `--b2-round-chain 0`。 [原理](../reference/GMP_ECM_GPU_STAGE1_EDS_STAGE2.md) · [实测与验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
 
 `--backend eds-gw` 使用同一个 EDS 轮筛，在 GWNUM 工作区完成种子、递推与 `polymult`。同目录的 Windows x64 `gwnum.dll` 提供 EDS-BGS v1 计算入口及 v2 调优入口，可用 `tools/build/build_gwnum_local.ps1 -Stage2` 构建。显式 EDS-GW 的默认预算为 **4096 MiB**，可用 `cpu_memory_mib` 或 `--memory-mib` 指定。它支持 CPU 队列，显式 `--save` 运行保留内部对照输出。`--gw-check` 用 GMP 核对每个中间乘积的保留系数样本。JSONL 记录 `polymult-length`、`fft-length`、`fft-count`、`spectrum-reuses`、`max-roundoff` 与预算估算。该后端的 `ntt-length` 和 `rns-primes` 为 0。[混合后端验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
+
+**复用建表结果。** EDS-GW 在交错递推前用同一条曲线的建表结果填好逆元环和四行起点。设 $h=\varphi(D)$、路数为 $r$。日志 `table seed` 中的 `skipped` 是免去的 $h-1-4r$ 个预热项，`rows` 是直接填入的 $4r$ 个种子项。
+
+- 适用于最终移位紧接 home 窗口、$h\ge4096$ 且 $h>8r$ 的交错计划。不限系数 FFT 长度、指令集或 B1。起点偏晚的区间和普通窗口仍从原序列启动。
+- `saved=1` 表示计划峰值能容纳未分块 home 再加 $h$ 个残基。直接保留建表时的原始值，无需扩大预算或改变 D、L。
+- `saved=0` 表示用相邻前缀积还原，直接借逆元环做批逆。若已发现非单位或无法还原，沿用常规启动和因子恢复。
+
+**卷积输出归约。** 最终移位可以把每项输出归一化到线程临时区，立即乘入局部积。仅对原生梅森载体、AVX-512、系数 FFT 1024、4 线程、启用输入谱缓存且本块输出至少 1024 项的计划开放。计数门限是选型策略。短块、需保留输出的调用及其他布局仍独立归约。`--gw-check` 保留首尾系数核对。两条路径均检查算术错误和 0.40 舍入误差上限。
+
+`EDS GWNUM reduction` 记录融合项数 `fused_terms` 和全体块归约耗时 `product_ms`。归约已计入 `sequences and products`。比较卷积效率时应看 `polymult + product_ms`，融合路径把输出归一化计入后者。[生产实测](../performance/STAGE2.md#eds-gw-建表复用与输出归约)
 
 **递推与内存访问。** 梅森载体、AVX-512、系数 FFT 长度 1024、4 线程、256 路交错同时满足时，EDS-GW 对连续的完整四行批次尝试反向累积。各线程按递推顺序回代，随即生成下一行和本块核系数，复用已读完的临时槽。所有线程成功后才更新延迟环。日志 `streamed final inversion batches` 记录命中的批次数。
 

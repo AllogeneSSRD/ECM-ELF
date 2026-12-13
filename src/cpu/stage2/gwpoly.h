@@ -37,6 +37,13 @@ using ecm_gw_eds_run_progress_fn = int (*)(const ecm_gw_stage2_request_v6*, uint
                                           ecm_gw_eds_stats*, ecm_gw_stage2_progress_fn, void*, char*, uint32_t);
 
 namespace ecm_gwpoly {
+// The IF table covers psi[D] through psi[(phi-1)D]. Leave four rows
+// for seeds and amortize recovery over at least one more full wave.
+inline uint64_t eds_table_skip(uint64_t phi,uint64_t lanes,bool starts_at_home) {
+    return starts_at_home && lanes && phi>=4096 && phi>8*lanes ? phi-1-4*lanes : 0;
+}
+inline constexpr unsigned eds_table_batch=512;
+
 // Once the source is pretransformed, its coefficient array can become
 // the inverse ring if even the last block uses the same transform.
 inline bool reuse_source_rows(uint64_t phi,uint64_t shifts,uint64_t length,unsigned lanes) {

@@ -602,8 +602,15 @@ def main():
             engine = rows[-1][1][0]["stage2-engine"]
             assert engine["checked-values"] > 0 and engine["planned-bytes"] <= 640 * 2**20, engine
             assert fingerprint.search(log)[1] == b"9d0dceceaed2ae44", log
+            seed = re.search(rb"table seed: skipped=(\d+) rows=(\d+) saved=([01])", log)
+            assert seed and int(seed[1]) + int(seed[2]) == engine["phi-D"] - 1, log
+            assert int(seed[2]) == 4 * engine["eds-lanes"], log
             if engine["fft-length"] == 1024 and engine["polymult-isa"] == "AVX-512" and engine["eds-lanes"] == 256:
                 assert re.search(rb"[1-9][0-9]* streamed final inversion batches", log), log
+                if engine["eds-cache"]:
+                    assert re.search(rb"reduction: fused_terms=[1-9][0-9]* product_ms=", log), log
+                if engine["polymult-length"] == 18432 and engine["eds-cache"]:
+                    assert seed[3] == b"1", log
             else:
                 assert b"streamed final inversion batches" not in log, log
 
@@ -622,9 +629,33 @@ def main():
             if engine["fft-length"] == 1024 and engine["polymult-isa"] == "AVX-512" and engine["eds-lanes"] == 256:
                 assert b"streamed final inversion batches" in log, log
 
+            # With a larger wheel the same nonunit is found during home.
+            # Exercise production reduction without prechecking either edge.
+            production = run("fused_factor", nonunit, 600000000, "--d", 30030,
+                             "--eds-length", 10240, "--threads", 4, "--exponent", 17867,
+                             "--memory-mib", 640, "--eds-interleave", 1, "--tune-runtime", 0,
+                             status="F", factor_value=468644753713)
+            engine = rows[-1][1][0]["stage2-engine"]
+            assert not engine["checked-values"] and b"table seed:" not in production, production
+            if engine["fft-length"] == 1024 and engine["polymult-isa"] == "AVX-512":
+                assert engine["eds-cache"] and b"reduction: fused_terms=17103 " in production, production
+
+            flags = ("--exponent", 4423, "--threads", 4, "--gw-check", "--tune-runtime", 0)
+            # Same wheel and length, two different first giant steps.
+            # The first run has no spare table. The second starts too
+            # late for a complete seed. Accumulators come from 0.93.1.
+            geometry = ("--d", 30030, "--memory-mib", 160, "--eds-length", 8192,
+                        "--eds-interleave", 1, *flags)
+            recovered = run("table_recover", m4423, 200000000, *geometry)
+            assert re.search(rb"table seed: skipped=\d+ rows=\d+ saved=0", recovered), recovered
+            assert b"reduction: fused_terms=0 " in recovered, recovered
+            assert fingerprint.search(recovered)[1] == b"27e1e21c6c585f66", recovered
+            late = run("table_late", m4423, "150000000-210000000", *geometry)
+            assert b"table seed:" not in late, late
+            assert fingerprint.search(late)[1] == b"c9ef948a66e966b5", late
+
             # Compare with frozen accumulators from 0.91.2. The compact
             # plan admits a wheel which previously needed a larger budget.
-            flags = ("--exponent", 4423, "--threads", 4, "--gw-check", "--tune-runtime", 0)
             log = run("home_ratio_kernel", m4423, 3100000000, "--d", 30030, "--memory-mib", 160, *flags)
             assert fingerprint.search(log)[1] == b"860eee43ac68ecfc", log
             layout = rows[-1][1][0]["stage2-engine"]

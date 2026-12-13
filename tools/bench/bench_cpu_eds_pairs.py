@@ -101,6 +101,14 @@ tune_runtime_enabled=false
             if result["steady_count"]:
                 terms = result["steady_count"] * (engine["polymult-length"] - engine["phi-D"] + 1)
                 result["steady_ns_per_term"] = 1e6 * result["steady_ms"] / terms
+        seed = re.search(r"EDS GWNUM table seed: skipped=(\d+) rows=(\d+) saved=([01])", log_text)
+        if seed:
+            result.update(zip(("skipped_terms", "seed_rows", "saved_lag"), map(int, seed.groups())))
+        reduction = re.search(r"EDS GWNUM reduction: fused_terms=(\d+) product_ms=(\d+)", log_text)
+        if reduction:
+            result["fused_terms"], result["product_ms"] = map(int, reduction.groups())
+            result["kernel_ms"] = int(phases[2]) - result["product_ms"]
+            result["polymult_product_ms"] = int(phases[3]) + result["product_ms"]
         stream = re.search(r"(\d+) streamed final inversion batches", log_text)
         result["streamed_batches"] = int(stream[1]) if stream else 0
         result.update(zip(("shift_ms", "sequence_product_ms", "polymult_ms"), map(int, phases.groups())))
