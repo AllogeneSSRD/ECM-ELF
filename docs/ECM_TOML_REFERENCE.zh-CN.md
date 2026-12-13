@@ -1123,6 +1123,18 @@ cpu_memory_mib = 512
 
 CPU Stage2 算术内存预算，单位为 MiB。命令行 --memory-mib 可覆盖。
 
+<a id="stage2_cpu_cost_weight"></a>
+
+### cpu_stage2_cost_weight
+
+```toml
+cpu_stage2_cost_weight = 0
+```
+
+类型 `double` · 范围 `<x:R,finite,x>=0>` · Worker 覆盖 `[worker.N] cpu_stage2_cost_weight` · 级别 `高级`。
+
+CPU Auto B2 排名时给 Stage2 成本的权重。填 0 时按 1 计算。设为 0.5 倾向让 CPU 多承担工作，不影响预测耗时和时间限制。
+
 <a id="stage2_cpu_tune_candidates"></a>
 
 ### cpu_tune_candidates
@@ -1253,7 +1265,7 @@ ecm_stage2_adjust = true
 
 类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] ecm_stage2_adjust` · 级别 `高级`。
 
-用完整无因子曲线的稳定计时校准 Auto B2 的预计耗时。通过校验的倍率写入当前 worker 的配置。设为 false 时，始终使用配置的倍率。
+用完整无因子曲线的稳定计时校准 Auto B2 的预计耗时。通过校验的倍率写入当前 worker 的配置。设为 false 时停止学习。CPU 权重见 cpu_stage2_cost_weight。
 
 <a id="stage2_ratio_adjust"></a>
 
@@ -1265,7 +1277,7 @@ ecm_stage2_adjust_ratio = 1
 
 类型 `double` · 范围 `<x:R,finite,x>0>` · Worker 覆盖 `[worker.N] ecm_stage2_adjust_ratio` · 级别 `高级`。
 
-Auto B2 的 Stage2 初始估时倍率。大于 1 会提高估时，通常使 B2 减小。运行时校准会把最新通过校验的倍率写入当前 worker 表中的此键。
+Auto B2 的 Stage2 预测耗时倍率。关闭自动校正时，设为 0.5 会将预测耗时减半，包括根据实测得到的预测。开启时，worker 根据实际耗时校正模型预测并保存倍率。
 
 <a id="stage2_auto_ratio_max"></a>
 

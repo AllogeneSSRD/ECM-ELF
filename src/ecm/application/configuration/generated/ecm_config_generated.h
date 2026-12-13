@@ -112,6 +112,7 @@ inline constexpr int64_t stage2_stage2_parallel_workspace_minimum=0;
 inline constexpr int64_t stage2_stage2_parallel_workspace_maximum=2;
 inline constexpr int64_t stage2_stage2_parallel_tune_curves_minimum=2;
 inline constexpr int64_t stage2_stage2_parallel_tune_curves_maximum=16;
+inline constexpr int64_t stage2_stage2_cpu_cost_weight_minimum=0;
 inline constexpr int64_t stage2_stage2_auto_ratio_min_minimum=0;
 inline constexpr int64_t stage2_stage2_auto_ratio_max_minimum=0;
 inline constexpr int64_t stage2_stage2_adjust_enabled_minimum=0;
@@ -419,6 +420,7 @@ struct Stage2Values {
     uint64_t auto_min=0;
     uint64_t auto_max=0;
     std::string stage1_tune_file="";
+    double cpu_cost_weight=0;
     double auto_ratio_min=0;
     double auto_ratio_max=0;
     bool adjust_enabled=true;
@@ -527,6 +529,7 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_auto_min_b2",[](Stage2Values&c,const std::string&v){c.auto_min=static_cast<uint64_t>(bounded_integer(v,"stage2_auto_min_b2",0,UINT64_MAX));},[](Stage2Values&c,const Stage2Values&v){c.auto_min=v.auto_min;}},
     {"stage2_auto_max_b2",[](Stage2Values&c,const std::string&v){c.auto_max=static_cast<uint64_t>(bounded_integer(v,"stage2_auto_max_b2",0,UINT64_MAX));},[](Stage2Values&c,const Stage2Values&v){c.auto_max=v.auto_max;}},
     {"stage2_stage1_tune_file",[](Stage2Values&c,const std::string&v){c.stage1_tune_file=v;},[](Stage2Values&c,const Stage2Values&v){c.stage1_tune_file=v.stage1_tune_file;}},
+    {"stage2_cpu_cost_weight",[](Stage2Values&c,const std::string&v){assign_value(c.cpu_cost_weight,v);if(c.cpu_cost_weight<0)throw std::runtime_error("stage2_cpu_cost_weight must be at least 0");},[](Stage2Values&c,const Stage2Values&v){c.cpu_cost_weight=v.cpu_cost_weight;}},
     {"stage2_auto_ratio_min",[](Stage2Values&c,const std::string&v){assign_value(c.auto_ratio_min,v);if(c.auto_ratio_min<0)throw std::runtime_error("stage2_auto_ratio_min must be at least 0");},[](Stage2Values&c,const Stage2Values&v){c.auto_ratio_min=v.auto_ratio_min;}},
     {"stage2_auto_ratio_max",[](Stage2Values&c,const std::string&v){assign_value(c.auto_ratio_max,v);if(c.auto_ratio_max<0)throw std::runtime_error("stage2_auto_ratio_max must be at least 0");},[](Stage2Values&c,const Stage2Values&v){c.auto_ratio_max=v.auto_ratio_max;}},
     {"stage2_adjust_enabled",[](Stage2Values&c,const std::string&v){c.adjust_enabled=boolean(v,"stage2_adjust_enabled");},[](Stage2Values&c,const Stage2Values&v){c.adjust_enabled=v.adjust_enabled;}},

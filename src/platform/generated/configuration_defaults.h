@@ -166,6 +166,7 @@ inline constexpr bool stage2_stage2_ntt_two_axis=true;
 inline constexpr uint64_t stage2_stage2_auto_min_b2=0;
 inline constexpr uint64_t stage2_stage2_auto_max_b2=0;
 inline constexpr char stage2_stage2_stage1_tune_file[]="";
+inline constexpr double stage2_stage2_cpu_cost_weight=0;
 inline constexpr double stage2_stage2_auto_ratio_min=0;
 inline constexpr double stage2_stage2_auto_ratio_max=0;
 inline constexpr bool stage2_stage2_adjust_enabled=true;

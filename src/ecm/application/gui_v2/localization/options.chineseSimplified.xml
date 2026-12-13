@@ -166,10 +166,11 @@
       <Item id="option_stage2_stage2_auto_min_b2" name="Auto B2 搜索下界。0 使用 B1 的 100 倍。显式下界也需要保证 B2 大于 B1。显式任务 B2 优先。" />
       <Item id="option_stage2_stage2_auto_max_b2" name="Auto B2 搜索的绝对上限。0 使用 1e14。实际搜索上限同时受 B1 乘以 b2_ratio 允许最大值的约束。显式任务 B2 优先。" />
       <Item id="option_stage2_stage2_stage1_tune_file" name="Auto B2 的 Stage1 吞吐量调优文件，留空使用当前 Stage2 调优文件。相对路径以配置目录为基准。" />
+      <Item id="option_stage2_stage2_cpu_cost_weight" name="CPU Auto B2 排名时给 Stage2 成本的权重。填 0 时按 1 计算。设为 0.5 倾向让 CPU 多承担工作，不影响预测耗时和时间限制。" />
       <Item id="option_stage2_stage2_auto_ratio_min" name="Auto B2 预计 Stage2／Stage1 耗时比下限，0 表示不限。" />
       <Item id="option_stage2_stage2_auto_ratio_max" name="Auto B2 带误差余量的 Stage2／Stage1 耗时比上限，0 表示不限。" />
-      <Item id="option_stage2_stage2_adjust_enabled" name="用完整无因子曲线的稳定计时校准 Auto B2 的预计耗时。通过校验的倍率写入当前 worker 的配置。设为 false 时，始终使用配置的倍率。" />
-      <Item id="option_stage2_stage2_ratio_adjust" name="Auto B2 的 Stage2 初始估时倍率。大于 1 会提高估时，通常使 B2 减小。运行时校准会把最新通过校验的倍率写入当前 worker 表中的此键。" />
+      <Item id="option_stage2_stage2_adjust_enabled" name="用完整无因子曲线的稳定计时校准 Auto B2 的预计耗时。通过校验的倍率写入当前 worker 的配置。设为 false 时停止学习。CPU 权重见 cpu_stage2_cost_weight。" />
+      <Item id="option_stage2_stage2_ratio_adjust" name="Auto B2 的 Stage2 预测耗时倍率。关闭自动校正时，设为 0.5 会将预测耗时减半，包括根据实测得到的预测。开启时，worker 根据实际耗时校正模型预测并保存倍率。" />
       <Item id="option_workers.1_name" name="设置此 worker 在 GUI 中显示的名称。未填写或内容为空时，GUI v2 打开工作流时把识别到的 CPU 或 GPU 型号写入本项。无法识别设备时显示 Worker #N。" />
       <Item id="option_workers.1_autostart" name="设为 true 时，GUI 打开工作流后自动启动此 worker。" />
       <Item id="option_workers.1_extra_args" name="向 GUI 启动的 worker 追加两阶段共用的命令行参数。阶段专用选项使用对应的键。工作流配置、worker 编号和队列路径由 GUI 管理。" />

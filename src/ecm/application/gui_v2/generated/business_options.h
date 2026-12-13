@@ -166,6 +166,7 @@ inline constexpr BusinessOption business_options[]={
     {"stage2","stage2_auto_min_b2","<x:Z,0..2^63-8193>","option_stage2_stage2_auto_min_b2","u64",false,false,0,0},
     {"stage2","stage2_auto_max_b2","<x:Z,0..2^63-8193>","option_stage2_stage2_auto_max_b2","u64",false,false,0,0},
     {"stage2","stage2_stage1_tune_file","<path>","option_stage2_stage2_stage1_tune_file","string",false,false,0,0},
+    {"stage2","stage2_cpu_cost_weight","<x:R,finite,x>=0>","option_stage2_stage2_cpu_cost_weight","double",true,false,0,0},
     {"stage2","stage2_auto_ratio_min","<x:R,finite,x>=0>","option_stage2_stage2_auto_ratio_min","double",true,false,0,0},
     {"stage2","stage2_auto_ratio_max","<x:R,finite,x>=0>","option_stage2_stage2_auto_ratio_max","double",true,false,0,0},
     {"stage2","stage2_adjust_enabled","[false|true|0|1]","option_stage2_stage2_adjust_enabled","bool",true,true,0,1},

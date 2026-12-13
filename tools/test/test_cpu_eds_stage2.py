@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import tomllib
 
 from test_edwards_gpu_pipeline import checksum, stage1, mont
@@ -136,6 +137,50 @@ def check_time_adjustment(entry, root, n):
     print("PASS runtime_time_adjustment", flush=True)
 
 
+def check_component_reuse(entry, root, n):
+    folder = root / "component_cache"
+    folder.mkdir()
+    profile = folder / "prices.toml"
+
+    def launch(label, writable, extra=""):
+        case = folder / label
+        case.mkdir()
+        save_point(case / "point.save", n, 1000)
+        config = case / "ecm.toml"
+        config.write_text(
+            'config_version = 4\n[shared]\nworktodo_file = "worktodo.txt"\nfinished_file = "finished.txt"\n'
+            '[stage2]\ncpu_backend = "eds-gw"\nstage2_save_dir = "."\nstage2_results_file = "results.jsonl"\n'
+            'auto_min_b2 = 1000000\nauto_max_b2 = 1000000\ncpu_tune_repeat_min = 5\n'
+            'b2_round_chain = false\n[worker.3]\ndevice = "cpu"\nstage2_cpu_threads = 1\n'
+            f'tune_file = "{profile.as_posix()}"\ncpu_memory_mib = 96\n{extra}', encoding="utf-8")
+        (case / "worktodo.txt").write_text('[Worker #3]\nECMSTAGE2N="point.save",0,0,1\n', encoding="ascii")
+        return subprocess.Popen([*entry, "--config", config, "--worker", "3", "--once", "--gui-events",
+                                 "--tune-runtime", str(writable)], cwd=case,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def finish(worker):
+        log = worker.communicate(timeout=60)[0]
+        assert worker.returncode == 0 and b"stage2_source=component-probe" in log, log
+        line = next(line for line in log.splitlines() if b"cpu-auto-b2:" in line)
+        return dict(re.findall(rb"([\w-]+)=([^ ]+)", line))
+
+    first, second = launch("a", 1), launch("b", 1)
+    a, b = finish(first), finish(second)
+    assert sorted([a[b"component_cache_hits"], b[b"component_cache_hits"]]) == [b"0", b"1"], (a,b)
+    assert a[b"stage2_seconds"] == b[b"stage2_seconds"]
+    half = finish(launch("half", 0, "ecm_stage2_adjust = 0\necm_stage2_adjust_ratio = 0.5\n"))
+    assert half[b"component_cache_hits"] == b"1" and float(half[b"cost_weight"]) == 1
+    assert math.isclose(2 * float(half[b"stage2_seconds"]), float(a[b"stage2_seconds"]), rel_tol=1e-5)
+    cache, = (folder / "cache/tune").glob("prices.cpu-components.*.cache")
+    cache.write_bytes(b"truncated")
+    before = profile.read_bytes()
+    assert finish(launch("readonly", 0))[b"component_cache_hits"] == b"0"
+    assert cache.read_bytes() == b"truncated" and profile.read_bytes() == before
+    assert finish(launch("repair", 1))[b"component_cache_hits"] == b"0"
+    assert finish(launch("reuse", 0))[b"component_cache_hits"] == b"1"
+    print("PASS concurrent component reuse and corrupt cache recovery", flush=True)
+
+
 def check_neighboring_eds_timing(entry, root, n):
     case = root / "neighboring_eds_timing"
     case.mkdir()
@@ -161,6 +206,40 @@ def check_neighboring_eds_timing(entry, root, n):
         (case / f"{label}.log").write_bytes(log)
         assert proc.returncode == 0, log
     assert b"B2=1020000" in log and b"stage2_source=tune-nearby" in log, log
+    nearby = float(re.search(rb"stage2_seconds=(\S+)", log)[1])
+    # Preserve raw timings when workspace shrinks. Only manual calibration
+    # scales empirical forecasts, independently of the CPU ranking weight.
+    table = tomllib.loads((case / "cpu.toml").read_text(encoding="utf-8"))["cpu_stage2"]
+    columns, *rows = table["matrix"]
+    for row in rows:
+        row[columns.index("planned_mib")] = 120
+    write_cpu_timing_matrix(case / "cpu.toml", table, [columns, *rows])
+    before = (case / "cpu.toml").read_bytes()
+    best = min(r[columns.index("best_seconds")] for r in rows)
+    for label, upper, enabled, weight in (("fixed", 1000000, 0, 0), ("explicit", 1000000, 0, 0.25),
+                                          ("auto", 1000000, 1, 0), ("neighbor", 1020000, 0, 0)):
+        extra = f"cpu_stage2_cost_weight = {weight}\n" if weight else ""
+        config.write_text(settings + f"auto_min_b2 = {upper}\nauto_max_b2 = {upper}\n"
+                          f"ecm_stage2_adjust = {enabled}\necm_stage2_adjust_ratio = 0.5\n" + extra, encoding="ascii")
+        save = f"{label}.save"
+        (case / save).write_bytes((case / "point.save").read_bytes())
+        queue.write_text(f'[Worker #3]\nECMSTAGE2N="{save}",0,0,1\n', encoding="ascii")
+        proc = subprocess.run(command+["--tune-runtime","0"], cwd=case, capture_output=True, timeout=60)
+        log = proc.stdout + proc.stderr
+        (case / f"{label}.log").write_bytes(log)
+        assert proc.returncode == 0, log
+        line = next(line for line in log.splitlines() if b"cpu-auto-b2:" in line)
+        values = dict(re.findall(rb"([\w-]+)=([^ ]+)", line))
+        anchored = upper == 1020000
+        assert values[b"stage2_source"] == (b"tune-nearby" if anchored else b"measured"), line
+        ratio = 1 if enabled else 0.5
+        expected = (nearby if anchored else best) * ratio
+        assert float(values[b"cost_weight"]) == (weight or 1) and float(values[b"adjustment_ratio"]) == ratio, line
+        assert int(values[b"component_probe_layouts"]) == 0
+        assert math.isclose(float(values[b"stage2_seconds"]), expected, rel_tol=1e-5), line
+        gui = re.search(rb"stage2_execution_estimate: .*?stage2_s_per_curve=(\S+) adjustment_ratio=(\S+)", log)
+        assert gui and math.isclose(float(gui[1]), expected, rel_tol=1e-5) and float(gui[2]) == ratio, log
+        assert (case / "cpu.toml").read_bytes() == before
     print("PASS neighboring_eds_timing", flush=True)
 
 
@@ -170,7 +249,16 @@ def write_cpu_timing_matrix(profile, table, rows):
         f'[cpu_stage2]\nformat = {table["format"]}\ncpu = ' + json.dumps(table["cpu"], ensure_ascii=False) +
         '\nsupported = ' + json.dumps(table["supported"]) + '\nmatrix = [\n' +
         ''.join(json.dumps(row) + ',\n' for row in rows) + ']\n', encoding="utf-8")
-    staging.replace(profile)
+    # Match ecm_replace_file when a Windows reader still holds the old snapshot.
+    deadline = time.monotonic() + 0.5
+    while True:
+        try:
+            staging.replace(profile)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or time.monotonic() >= deadline:
+                raise
+            time.sleep(.005)
 
 
 def check_shared_auto_b2_feedback(entry, root, n):
@@ -245,6 +333,11 @@ def check_shared_auto_b2_feedback(entry, root, n):
     (case / "worker.log").write_bytes(log)
     bounds = [json.loads(line)["b2"] for line in results.read_bytes().splitlines()]
     assert bounds == [initial, initial, other, other, other, initial, initial], bounds
+    estimates = re.findall(rb"stage2_execution_estimate: .*?stage2_s_per_curve=(\S+) adjustment_ratio=(\S+)", log)
+    raw = [.00015] * 2 + [.00005] * 3 + [.000012] * 2
+    assert len(estimates) == len(raw) and all(
+        float(scale) == .75 and math.isclose(float(seconds), .75 * timing, rel_tol=1e-5)
+        for (seconds, scale), timing in zip(estimates, raw)), estimates
     assert len(re.findall(rb"cpu-auto-b2-feedback:.* decision=switch", log)) == 2, log
     assert len(re.findall(rb"cpu-auto-b2-feedback:.* decision=keep", log)) == 1, log
     assert config.read_bytes() == original_config
@@ -364,6 +457,7 @@ def main():
         check_queue_auto_b2(entry, root, n)
         check_time_adjustment(entry, root, n)
         check_neighboring_eds_timing(entry, root, n)
+        check_component_reuse(entry, root, n)
         check_shared_auto_b2_feedback(entry, root, n)
         check_auto_b2_sampling(entry, root, n)
 

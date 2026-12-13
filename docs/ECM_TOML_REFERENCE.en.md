@@ -1123,6 +1123,18 @@ Type `u64` · Range `[1,1048576]` · Worker override `[worker.N] cpu_memory_mib`
 
 CPU Stage2 arithmetic memory budget in MiB. Override with --memory-mib.
 
+<a id="stage2_cpu_cost_weight"></a>
+
+### cpu_stage2_cost_weight
+
+```toml
+cpu_stage2_cost_weight = 0
+```
+
+Type `double` · Range `<x:R,finite,x>=0>` · Worker override `[worker.N] cpu_stage2_cost_weight` · Level `advanced`.
+
+CPU Auto B2 ranking weight for Stage2 cost. Zero uses 1. A weight of 0.5 favors more CPU work without changing predicted times or time limits.
+
 <a id="stage2_cpu_tune_candidates"></a>
 
 ### cpu_tune_candidates
@@ -1253,7 +1265,7 @@ ecm_stage2_adjust = true
 
 Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] ecm_stage2_adjust` · Level `advanced`.
 
-Calibrate Auto B2 Stage2 forecasts using repeatable timings of completed no-factor curves. Save accepted ratios to the current worker's configuration. Set false to use the configured ratio throughout.
+Calibrate Auto B2 Stage2 forecasts using repeatable timings of completed no-factor curves. Save accepted ratios to the current worker's configuration. Set false to disable learning. For CPU weighting see cpu_stage2_cost_weight.
 
 <a id="stage2_ratio_adjust"></a>
 
@@ -1265,7 +1277,7 @@ ecm_stage2_adjust_ratio = 1
 
 Type `double` · Range `<x:R,finite,x>0>` · Worker override `[worker.N] ecm_stage2_adjust_ratio` · Level `advanced`.
 
-Initial multiplier for the Stage2 time used by Auto B2. Above 1 raises the estimated cost and usually reduces B2. Runtime calibration writes the latest accepted ratio to this key in the active worker table.
+Auto B2 Stage2 forecast multiplier. With automatic adjustment off, 0.5 halves the forecast, including estimates from measured timings. With it on, the worker calibrates model forecasts against actual times and saves the multiplier.
 
 <a id="stage2_auto_ratio_max"></a>
 

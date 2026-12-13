@@ -70,11 +70,15 @@ auto scope(const Key& key, const Candidate& plan) {
                     plan.eds_lanes, plan.eds_cache),std::make_tuple(fft_identity(plan.fft_layout)));
 }
 
+// The exact plan has already passed current budget and arithmetic checks.
+// A larger workspace may imply a different layout. Do not borrow its timing.
+bool fits_recorded_workspace(double current, double recorded) {
+    return current>0 && std::isfinite(current) && current <= recorded + current * 1e-11;
+}
+
 bool matches(const Row& row, const Key& key, const Candidate& plan) {
-    // The preflight memory estimate also distinguishes different allocation
-    // geometries at one FFT length. Allow roundoff from the stored decimal.
-    return scope(row.key, row.plan) == scope(key, plan) &&
-           std::abs(row.plan.planned_mib - plan.planned_mib) <= plan.planned_mib * 1e-11;
+    return scope(row.key,row.plan)==scope(key,plan) &&
+           fits_recorded_workspace(plan.planned_mib,row.plan.planned_mib);
 }
 
 bool has_tested_range(const Row& row) {
@@ -434,11 +438,32 @@ void write_profile(const ecm_io::TuneFileWriter& writer, std::string bytes, Prof
     writer.write(bytes);
 }
 
-std::optional<uint64_t> refresh_ceiling(const Row& row, uint64_t memory_mib, int (*stop)()) {
+// Versions of the same observation can overlap. Never sum their counts.
+void merge_snapshot(Row& kept, Row& row) {
+    const auto memory=std::min(kept.plan.planned_mib,row.plan.planned_mib);
+    const auto best = std::min(kept.best_seconds, row.best_seconds);
+    const auto ceiling = std::max(kept.plan.max_exponent, row.plan.max_exponent);
+    include_tested_range(kept, row);
+    // The repeat counts can describe overlapping snapshots of the same observations.
+    if (std::tie(row.repeats, row.updated_at) > std::tie(kept.repeats, kept.updated_at)) {
+        kept.repeats = row.repeats;
+        kept.mean_seconds = row.mean_seconds;
+        kept.stddev_seconds = row.stddev_seconds;
+        kept.version = std::move(row.version);
+        kept.updated_at = std::move(row.updated_at);
+    }
+    kept.best_seconds = best;
+    kept.plan.max_exponent = ceiling;
+    kept.plan.planned_mib=memory;
+}
+
+struct VerifiedPlan { uint64_t ceiling; double mib; };
+
+std::optional<VerifiedPlan> refresh_plan(const Row& row, uint64_t memory_mib, int (*stop)()) {
     const auto& saved = row.plan;
     const bool eds = saved.backend == Backend::eds_gw;
     const auto threads = row.key.layout.threads[0] + row.key.layout.threads[1];
-    if (saved.planned_mib > memory_mib || row.tested_max > 1000000000 || threads > 1024 ||
+    if (row.tested_max > 1000000000 || threads > 1024 ||
         (eds ? !ecm_gwpoly::eds_lane_plans_available() : ecm_gwpoly::stage2_abi() < 4))
         return {};
 
@@ -462,7 +487,7 @@ std::optional<uint64_t> refresh_ceiling(const Row& row, uint64_t memory_mib, int
         if (parsed.ec != std::errc{} || parsed.ptr != end || !ordinal || ordinal > 256) return {};
     }
 
-    const auto replay = [&](uint64_t exponent, uint64_t budget) -> std::optional<uint64_t> {
+    const auto replay = [&](uint64_t exponent, uint64_t budget) -> std::optional<VerifiedPlan> {
         options.exponent = exponent;
         options.memory_mib = budget;
         if (api) {
@@ -478,7 +503,7 @@ std::optional<uint64_t> refresh_ceiling(const Row& row, uint64_t memory_mib, int
         const auto same = [&](const ecm_gw_stage2_tune_plan& plan) {
             return plan.d == saved.d && plan.poly_size == saved.poly_size &&
                    plan.fft_length == saved.fft_length && plan.f_tree_splits == saved.f_tree_splits &&
-                   std::abs(plan.planned_mib - saved.planned_mib) <= plan.planned_mib * 1e-11 &&
+                   fits_recorded_workspace(plan.planned_mib,saved.planned_mib) && plan.planned_mib<=budget &&
                    saved.isa == plan.polymult_isa && fft_identity(plan.fft_layout) == identity &&
                    plan.max_exponent >= row.tested_max;
         };
@@ -486,11 +511,11 @@ std::optional<uint64_t> refresh_ceiling(const Row& row, uint64_t memory_mib, int
             if (eds) {
                 for (const auto& plan : ecm_gwpoly::eds_tune_candidates(n.v, row.key.b1, row.key.b2, options)) {
                     if (plan.length == saved.eds_length && plan.lanes == saved.eds_lanes &&
-                        plan.cache == saved.eds_cache && same(plan.base)) return plan.base.max_exponent;
+                        plan.cache == saved.eds_cache && same(plan.base)) return VerifiedPlan{plan.base.max_exponent,plan.base.planned_mib};
                 }
             } else {
                 for (const auto& plan : ecm_gwpoly::tune_candidates(n.v, row.key.b1, row.key.b2, options))
-                    if (same(plan)) return plan.max_exponent;
+                    if (same(plan)) return VerifiedPlan{plan.max_exponent,plan.planned_mib};
             }
         } catch (const std::runtime_error&) {
             if (stop && stop()) throw;
@@ -499,26 +524,31 @@ std::optional<uint64_t> refresh_ceiling(const Row& row, uint64_t memory_mib, int
         }
         return {};
     };
-    const auto check_budget = [&](uint64_t budget) -> std::optional<uint64_t> {
+    const auto check_budget = [&](uint64_t budget) -> std::optional<VerifiedPlan> {
         const auto upper = replay(row.tested_max, budget);
         if (!upper || row.tested_min == row.tested_max) return upper;
         const auto lower = replay(row.tested_min, budget);
-        return lower ? std::optional{std::min(*lower, *upper)} : std::nullopt;
+        if (!lower) return {};
+        return VerifiedPlan{std::min(lower->ceiling,upper->ceiling),std::max(lower->mib,upper->mib)};
     };
     if (const auto upper = check_budget(memory_mib)) return upper;
     // Historical rows record the estimated allocation, not the original budget.
+    if(saved.planned_mib>=memory_mib)return {};
     const auto minimum = static_cast<uint64_t>(std::ceil(saved.planned_mib));
     return minimum < memory_mib ? check_budget(minimum) : std::nullopt;
 }
 } // namespace
 
 namespace {
-const Row* matching_observation(const Profile& profile, Key key, const Candidate& candidate) {
+const Row* matching_observation(const Profile& profile, Key key, const Candidate& candidate, uint64_t minimum) {
     key.b2 = candidate.actual_b2;
     const Row* best = nullptr;
+    const auto rank=[minimum](const Row& r) {
+        return std::pair{r.repeats<minimum,r.best_seconds};
+    };
     for (const auto& row : profile.rows)
         if (candidate.fft_exponent <= row.plan.max_exponent && matches(row, key, candidate) &&
-            (!best || row.best_seconds < best->best_seconds))
+            (!best || rank(row)<rank(*best)))
             best = &row;
     return best;
 }
@@ -549,7 +579,8 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t repeat_mi
     AutoTimingProfile timings;
     timings.lookup=[profile,repeat_min](const Key& key,const Candidate& candidate,double budget_mib) {
         AutoTimings result;
-        const auto* exact=matching_observation(*profile,key,candidate);
+        if(candidate.planned_mib>budget_mib)return result;
+        const auto* exact=matching_observation(*profile,key,candidate,repeat_min);
         if(exact) {
             result.exact=exact->best_seconds;
             result.repeats=exact->repeats;
@@ -566,23 +597,24 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t repeat_mi
         for(const auto& row:profile->rows) {
             const auto& p=row.plan;
             if(row.repeats<repeat_min || p.max_exponent<candidate.fft_exponent ||
-               p.planned_mib>budget_mib || hardware(row.key,p)!=identity)continue;
+               hardware(row.key,p)!=identity)continue;
             const auto b2_distance=delta(row.key.b2,candidate.actual_b2);
             const auto wheel_distance=delta(p.d,candidate.d);
             const auto degree_distance=delta(p.poly_size,candidate.poly_size);
             const auto length_distance=delta(p.eds_length,candidate.eds_length);
             if(std::max({b2_distance,wheel_distance,degree_distance,length_distance})>1.)continue;
             const double distance=b2_distance+wheel_distance+degree_distance+length_distance;
-            auto& best=result.nearby[row.key.b2>candidate.actual_b2];
-            if(!best || distance<best->distance || (distance==best->distance && row.best_seconds<best->seconds)) {
-                best=TimingAnchor{p,row.best_seconds,distance};
-                best->plan.actual_b2=row.key.b2;
-            }
+            auto& side=result.nearby[row.key.b2>candidate.actual_b2];
+            side.push_back({p,row.best_seconds,distance});
+            side.back().plan.actual_b2=row.key.b2;
         }
+        for(auto& side:result.nearby)
+            std::stable_sort(side.begin(),side.end(),[](const auto& a,const auto& b) {
+                return std::tie(a.distance,a.seconds)<std::tie(b.distance,b.seconds);
+            });
         return result;
     };
-    timings.endpoints=[profile](const Key& key,Backend backend,double budget_mib,
-                                                     uint64_t minimum,uint64_t maximum) {
+    timings.endpoints=[profile](const Key& key,Backend backend,uint64_t minimum,uint64_t maximum) {
         const auto host=[](const Key& k) {
             return std::tuple_cat(cpu_scope(k.cpu),std::tie(k.layout.threads,k.layout.smt_extra,
                                   k.gw_version,k.mersenne,k.b1));
@@ -591,7 +623,7 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t repeat_mi
         for(const auto& row:profile->rows) {
             if(row.plan.backend!=backend || row.key.b2<minimum || row.key.b2>maximum ||
                key.width>row.plan.max_exponent ||
-               row.plan.planned_mib>budget_mib || host(row.key)!=host(key))continue;
+               host(row.key)!=host(key))continue;
             endpoints.push_back(measured_timing(row));
         }
         return endpoints;
@@ -614,7 +646,7 @@ std::optional<std::size_t> select(const fs::path& path, const Key& key, const st
     std::optional<std::size_t> winner, trial;
     auto fewest=policy.repeat_min;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
-        const auto* row=matching_observation(profile,key,candidates[i]);
+        const auto* row=matching_observation(profile,key,candidates[i],policy.repeat_min);
         measured.push_back(row);
         const auto repeats=row?row->repeats:0;
         if(explore && repeats<fewest) {
@@ -657,8 +689,14 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
     auto bytes = writer.read().value_or("");
     auto profile = parse_profile(bytes);
     auto found=profile.rows.end();
-    for(auto it=profile.rows.begin();it!=profile.rows.end();++it)
-        if(matches(*it,key,plan) && (found==profile.rows.end() || it->best_seconds<found->best_seconds))found=it;
+    bool merged=false;
+    for(auto it=profile.rows.begin();it!=profile.rows.end();) {
+        if(!matches(*it,key,plan)) { ++it;continue; }
+        if(found==profile.rows.end()) { found=it++;continue; }
+        merge_snapshot(*found,*it);
+        it=profile.rows.erase(it);
+        merged=true;
+    }
     if (found == profile.rows.end()) {
         profile.rows.push_back(std::move(update));
     } else if (found->repeats < sample_limit) {
@@ -688,7 +726,7 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
             found->version=std::move(update.version);
             found->updated_at=std::move(update.updated_at);
         }
-        if (!faster && !changed && !refresh_ceiling && !range_changed && profile.source_format == format) return;
+        if (!merged && !faster && !changed && !refresh_ceiling && !range_changed && profile.source_format == format) return;
     }
     write_profile(writer, std::move(bytes), profile);
 }
@@ -703,33 +741,24 @@ RefreshResult refresh(const std::filesystem::path& path, uint64_t memory_mib, in
     if (profile.rows.empty()) return result;
     if (const auto error = ecm_gwpoly::load_error()) throw std::runtime_error(error);
 
-    std::stable_sort(profile.rows.begin(), profile.rows.end(), [](const Row& a, const Row& b) {
-        return std::tuple{scope(a.key, a.plan), a.plan.planned_mib} <
-               std::tuple{scope(b.key, b.plan), b.plan.planned_mib};
-    });
-    std::vector<Row> unique;
-    for (auto& row : profile.rows) {
-        if (unique.empty() || !matches(unique.back(), row.key, row.plan)) {
-            unique.push_back(std::move(row));
-            continue;
+    const auto collapse_snapshots=[&] {
+        std::stable_sort(profile.rows.begin(), profile.rows.end(), [](const Row& a, const Row& b) {
+            return std::tuple{scope(a.key, a.plan), a.plan.planned_mib} <
+                   std::tuple{scope(b.key, b.plan), b.plan.planned_mib};
+        });
+        std::vector<Row> unique;
+        for (auto& row : profile.rows) {
+            if (unique.empty() || !matches(unique.back(), row.key, row.plan) ||
+                !fits_recorded_workspace(unique.back().plan.planned_mib,row.plan.planned_mib)) {
+                unique.push_back(std::move(row));
+                continue;
+            }
+            merge_snapshot(unique.back(),row);
+            ++result.merged;
         }
-        auto& kept = unique.back();
-        const auto best = std::min(kept.best_seconds, row.best_seconds);
-        const auto ceiling = std::max(kept.plan.max_exponent, row.plan.max_exponent);
-        include_tested_range(kept, row);
-        // The repeat counts can describe overlapping snapshots of the same observations.
-        if (std::tie(row.repeats, row.updated_at) > std::tie(kept.repeats, kept.updated_at)) {
-            kept.repeats = row.repeats;
-            kept.mean_seconds = row.mean_seconds;
-            kept.stddev_seconds = row.stddev_seconds;
-            kept.version = std::move(row.version);
-            kept.updated_at = std::move(row.updated_at);
-        }
-        kept.best_seconds = best;
-        kept.plan.max_exponent = ceiling;
-        ++result.merged;
-    }
-    profile.rows = std::move(unique);
+        profile.rows = std::move(unique);
+    };
+    collapse_snapshots();
 
     const auto cpu = cpu_identity(ecm_gwpoly::cpu());
     const std::string_view version = ecm_gwpoly::version();
@@ -740,19 +769,25 @@ RefreshResult refresh(const std::filesystem::path& path, uint64_t memory_mib, in
             ++result.missing_inputs;
             continue;
         }
-        const auto ceiling = refresh_ceiling(row, memory_mib, stop);
-        if (!ceiling) {
+        const auto verified = refresh_plan(row, memory_mib, stop);
+        if (!verified) {
             ++result.unmatched_plans;
             continue;
         }
         ++result.verified;
-        if (*ceiling != row.plan.max_exponent) {
-            row.plan.max_exponent = *ceiling;
+        if (real_literal(verified->mib)!=real_literal(row.plan.planned_mib)) {
+            row.plan.planned_mib=verified->mib;
+            ++result.memory_updated;
+        }
+        if (verified->ceiling != row.plan.max_exponent) {
+            row.plan.max_exponent = verified->ceiling;
             ++result.updated;
         }
     }
     if (stop && stop()) throw std::runtime_error("CPU Stage2 tune refresh interrupted");
-    if (result.merged || result.updated) {
+    // Formerly distinct estimates may now describe the same verified plan.
+    if (result.memory_updated) collapse_snapshots();
+    if (result.merged || result.updated || result.memory_updated) {
         ecm_io::TuneFileWriter writer(path);
         if (writer.read() != bytes)
             throw std::runtime_error("CPU Stage2 tune file changed during refresh; run refresh again");

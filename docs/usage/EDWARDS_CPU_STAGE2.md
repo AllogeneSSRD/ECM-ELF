@@ -140,14 +140,24 @@ CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `
 
 默认每个物理核只分配一个逻辑 CPU，先选 Windows 报告的性能核，再选能效核。相同的两组双 P 核都记为 `threads = [2, 0]`。显式 `cpu_affinity` 列表用完其中的独立物理核后，才会使用列表内的 SMT 兄弟线程。出现这类样本时，矩阵在末尾增加 `smt_extra` 列。CPU Stage2 设置 `cpu_affinity = "none"` 时由系统调度，暂停调优读写。
 
-乘积树与 EDS-GW 都可在不同位宽或预算下复用同一行。程序用当前模数和内存预算预检方案，检查当前 FFT 指数是否在 `max_exponent` 内，再按 FFT 布局、polymult 指令集、D/P、F 树或递推形状以及规划内存匹配计时。Auto B2 使用相同的复用条件，邻近 B2 的样本也须先复现该样本的方案。`max_exponent` 由系数 FFT 与多项式误差余量决定。EDS-GW 使用最终工作区保留的余量计算。相同方案的新观测可更新上界和实测范围，即使采样次数已达上限。`tested_min`、`tested_max` 仅记录实测范围，供 `refresh` 重放预检使用。梅森承载时记录承载指数。`planned_mib` 是规划估值。
+**同一执行方案更省内存时，可以直接复用旧计时。** 程序先按当前模数和预算重新预检。FFT 实现、polymult 指令集、线程拓扑、D/P、F 树或 EDS 的 L、路数、谱缓存等必须匹配，当前 FFT 指数不能超过记录的 `max_exponent`。梅森承载时按承载指数检查。
+
+| 当前预检结果 | 是否复用 |
+|---|---|
+| 用量不超过记录的 `planned_mib`，且满足当前预算 | 可以。即使旧记录大于当前预算也适用 |
+| 用量增加，执行几何改变，或超过 FFT 上限 | 不能沿用这条计时 |
+| 超过当前预算 | 不执行该方案 |
+
+`planned_mib` 是规划估值。只读选型不改文件。运行时记录合格的无因子曲线时，即使样本数达到上限，也可写回较小的用量和更新实测范围。`tested_min`、`tested_max` 用于离线预检。Auto B2 对相邻端点也逐一复核，最近的样本失效时会继续检查同侧其他样本。
 
 ```powershell
 .\ecm.exe -tune refresh --config .\ecm.toml --worker 1
 .\ecm.exe stage2 --tune refresh --tune-profile .\tune.toml --memory-mib 4096
 ```
 
-`refresh` 扫描 tune 文件中所有 CPU Stage2 主机表。相同方案和规划内存的行可跨实测范围合并，取最小 `best_seconds`、最小 `tested_min` 和最大 `tested_max`，保留采样次数最多的一组统计。它使用当前 GWNUM 预检重算 `max_exponent`，可以提高或降低旧值。只在 FFT 布局、D/P、树或递推形状以及规划内存都与记录相符时更新上界。非当前 CPU 或 GWNUM 版本、未记录具体模数的通用模数行，以及无法复现方案的记录会保留上界，命令输出未验证数量。预检使用选定 worker 的 `cpu_memory_mib`，未配置时使用 4096 MiB。`--memory-mib` 可覆盖预算，`--tune-profile` 可显式指定文件。命令只做预检，保留其他 tune 表。成功合并或更新后原子写回，文件若在扫描期间被其他 worker 修改则中止写回。
+`refresh` 只做预检。它用当前 GWNUM 重放相同 CPU、库版本和梅森模式下的实测范围两端，取两个安全上限的较小值、两个内存用量的较大值。确认方案一致且内存不增加时，更新 `max_exponent` 和 `planned_mib`。未通过验证的行保留原值。
+
+相同方案和用量的重复记录合并，保留最佳耗时、实测范围和样本数最多的一组统计。命令使用所选 worker 的 `cpu_memory_mib`，可用 `--memory-mib` 覆盖。其他调优表保持原样。写回前若发现文件已被其他 worker 修改，会中止本次写回。
 
 空调优档案先试自动计划。原生宽位四线程会按最终入场布局重算候选工作量，过滤同长或更长 FFT 上超过自动计划 1.5 倍的备选，并给符合门槛且能减少 G 块的较大整块计划留一个试跑名额。低于最低重复次数的候选继续补测。B2 凑整后按实际界限重新预检，样本记入实际执行的内存方案。
 
@@ -187,15 +197,53 @@ stage2_cpu_threads = 2
 
 ### CPU Auto B2
 
-Edwards CPU 队列在 `--b2`、任务 B2、配置 `b2` 和 `b2_ratio` 都为零或缺省时，按任务存档中的 B1 自动规划，日志显示 `B2_source=auto`。默认范围是 `100×B1` 到 `min(1e14, 1,000,000×B1, 后端上限)`，可在当前 worker 的配置中用 `auto_min_b2` 和 `auto_max_b2` 调整。CPU `backend=auto` 分别搜索 GWNUM 和 EDS-GW 的端点，用同一目标因子和 Stage 1 成本比较预计总耗时。目标因子大小按存档 B1 和模数位宽推算。联合程序优先用当前 worker 生效的 Edwards Stage 1 吞吐记录，缺样时采用 CPU 短测投影。显式指定后端时只搜索该后端，libecm 或缺少预检接口时采用区间下限。队列以选中的后端和已准入的几何继续算实际存档。直接 `--save` 的 B2 来源仍是 CLI 或配置。 [逐档预规划算法](../architecture/AUTO_B2.md#曲线开始前预规划)
+CPU 队列在命令行、任务和配置都没指定 B2 或倍率时自动规划。`B2_source=auto` 表示已启用。直接 `--save` 仍使用命令行或配置的 B2。
+
+1. 先比较已启用后端的合格整曲线实测。只要有可用端点，就不启动组件短测。
+2. 缺少合格端点时再搜索网格。EDS-GW 优先用相邻实测推算，仍缺数据时使用算术组件短测。
+3. 默认搜索 `100×B1` 到 `min(1e14, 1,000,000×B1, 后端上限)`。`auto_min_b2` 和 `auto_max_b2` 可以限定绝对范围。Stage1 优先读 Edwards 吞吐记录，缺样时使用 CPU 短测。
+
+#### 预测耗时与成本权重
+
+自动校正让预测尽量接近实际耗时。手动倍率直接缩放预测。若原预测准确，手动设为 0.5 后，实际耗时约为显示值的两倍。
+
+| 配置 | 组件模型 | 整曲线实测和相邻估算 |
+|---|---|---|
+| `ecm_stage2_adjust = 1` | 用配置倍率起步，按实测校正 | 直接使用计时或据此推算 |
+| `ecm_stage2_adjust = 0` | 乘固定倍率 | 乘同一固定倍率 |
+
+例如让 worker 3 使用固定倍率。原本估计 30 秒的方案将显示 15 秒，时间比限制也按 15 秒检查。调优表仍保存真实计时。
+
+```toml
+[worker.3]
+ecm_stage2_adjust = 0
+ecm_stage2_adjust_ratio = 0.5
+```
+
+#### 让 CPU 承担更多 Stage2 工作
+
+想让 CPU 多承担工作且保持正常估时，可单独调低排名权重。
+
+```toml
+[worker.3]
+ecm_stage2_adjust = 1
+ecm_stage2_adjust_ratio = 1.0
+cpu_stage2_cost_weight = 0.5
+```
+
+`cpu_stage2_cost_weight` 省略或填 0 时按 1 计算。设为 0.5 时，排名只计入预测耗时的一半，GUI 和时间比限制仍使用预测值。两项都手动设为 0.5 时，30 秒的基础估时显示为 15 秒，排名计入 7.5 秒。候选离散，限制绝对范围请使用 B2 上下限。
+
+权重仅影响 CPU Auto B2。CUDA、手动 B2 和固定 B2 下的后端选择不使用这项权重。
 
 `cpu_affinity = "none"` 或无法取得线程拓扑时，Auto B2、B2 取整和实测耗时校正仍可运行。按具体 CPU 拓扑匹配的整曲线调优记录仅在线程拓扑可用时读写。
 
-当前任务的共享 tune 出现新合格实测后，Auto B2 会在曲线之间复选。`cpu-auto-b2-feedback` 记录首次按实测确认的端点和后续切换，并给出两边的预计找因时间及切换所需收益。Auto B2 按预计找因时间判断候选是否接近。补测仅影响当前曲线，确认切换后才改变后续端点。确认切换须比当前预计找因时间低超过 1%。`ecm_stage2_adjust = 0` 固定配置中的估时倍率，共享实测仍可触发复选。[实测比较与准入](../architecture/AUTO_B2.md#收益比例与搜索)
+共享表出现新数据时，程序在曲线之间复选。`cpu-auto-b2-sample` 表示单条补测，`cpu-auto-b2-feedback` 的 `decision=switch` 才表示切换后续任务。切换要求加权预计找因成本下降超过 1%。关闭耗时校正不会禁用实测复选。[实测比较与准入](../architecture/AUTO_B2.md#收益比例与搜索)
 
 首次启动和断点续跑都会先校验 CPU 队列选中的全部存档记录及校验和，再恢复完成位置。每条曲线开跑前复核对应的存档行，随后才用该曲线的 sigma 构造 $A_{24}$。已完成的记录和存档中的因子记录跳过构造。如果当前曲线退化，worker 会报告存档行号并保留队列和此前已提交的进度。
 
-启用曲线级日志或 GUI 事件时，`cpu-auto-b2` 会写入 worker 日志与配置的日志文件，记录搜索范围、目标因子位数、两个后端各自的最优 B2 和预计总耗时，以及胜出方案的几何与耗时来源。`stage2_source=component-probe` 表示缺少匹配的整曲线 tune，使用短测得到的组件价格估算。日志中的两个 `*_stage2_seconds` 按各自的 B2 报告每曲线秒数，`component_probe_seconds` 给出探测总耗时。`stage2_plan` 显示预检选中的 D，`stage2_execution_plan` 显示实际执行的 D 和 GWNUM 的 P 或 EDS-GW 的 L。当搜索范围为 `100×B1` 到 `1,000,000×B1` 时，`1,000×B1` 是九个对数网格点之一。
+`cpu-auto-b2` 会记录 `cost_weight`、`adjustment_ratio` 和估时来源。`measured` 表示整曲线实测，`tune-nearby` 表示相邻估算，`component-probe` 表示组件模型。某后端未参与本次估价时，对应字段为 0。`stage2_execution_plan` 给出实际 D 及 P 或 L。
+
+同一调优文件下，CPU 型号、线程拓扑、GWNUM 构建、FFT 实现、指令集和探测任务相同的 worker 可在 5 分钟内共享组件价格。文件在 `cache/tune/*.cpu-components.*.cache`。`component_cache_hits` 表示命中数，`component_probe_layouts` 表示本次新测的布局数。只读模式可读缓存但不写入。缓存失效或不可写时允许本地短测。该缓存不保存 B2 选择，也不增加完整曲线的样本数。
 
 换后端时，停止原 worker，保留原 worktodo、完整 save、检查点目录和提交输出，使用相同配置与 worker 编号启动另一版程序。任务身份绑定 AID、实际 N、完整 save 的 SHA-256 和 skip。检查点保存完成位置、已完成的并行槽及待发布结果；下一条曲线按接手后端自己的 D、FFT、树和内存计划计算。GPU 成本调优、显存调度与中途的多项式工作区只属于当前执行进程。[共享队列驱动](../../src/common/stage2/queue.cpp) · [检查点格式](../../src/io/stage2_checkpoint.cpp) · [双向验证](../../tools/test/test_cpu_stage2_queue.py)
 

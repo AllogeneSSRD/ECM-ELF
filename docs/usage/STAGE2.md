@@ -279,7 +279,7 @@ ecm_stage2_adjust_ratio = 1.0
 
 比例上下限对应 `--ecm-stage2-time-ratio-min`、`--ecm-stage2-time-ratio-max`。0 表示不限。上例将预计 Stage2 耗时限制在 Stage1 每曲线估算的 0.5 至 1 倍范围内，上限检查计入 Stage2 误差余量。Auto B2 默认从 `100×B1` 起搜，绝对上限默认 `1e14`，实际 B2 同时不能超过 `1,000,000×B1`。`--auto-min-b2` 覆盖默认下限，`--auto-max-b2` 覆盖绝对上限。无可行计划时会保留未完成的队列任务。
 
-模型预估 20 秒而同一方案的稳定实测为 30 秒时，worker 可将外推倍率校准为 1.5，并重新规划下一条曲线。通过校验的倍率写入 `ecm.toml` 的 `[worker.N]`，日志 `stage2_time_adjust_saved` 确认写入。`ecm_stage2_adjust = 0` 使用配置给定的固定倍率。worker 详情第三行显示当前方案估计的 Stage1、Stage2 每曲线秒数和预计耗时比（Stage2 ÷ Stage1）。实际应用的校准倍率见日志中的 `adjustment_ratio`。
+模型预估 20 秒而同一方案的稳定实测为 30 秒时，worker 可将外推倍率校准为 1.5，并重新规划下一条曲线。通过校验的倍率写入 `ecm.toml` 的 `[worker.N]`，日志 `stage2_time_adjust_saved` 确认写入。设为 `ecm_stage2_adjust = 0` 时，`ecm_stage2_adjust_ratio` 直接缩放预测耗时。若原预测准确，固定倍率 0.5 会让实际耗时约为预测值的两倍。CPU 还可单独设置[排名权重](EDWARDS_CPU_STAGE2.md#cpu-auto-b2)。worker 详情第三行显示当前方案估计的 Stage1、Stage2 每曲线秒数和预计耗时比（Stage2 ÷ Stage1）。实际应用的校准倍率见日志中的 `adjustment_ratio`。
 
 从旧配置迁移时，删除 `tune_legacy_cost_profile`、`tune_stage1_seconds_per_curve`、`tune_stage1_batch`、`tune_stage1_cost_csv`、`tune_stage1_cost_mhz` 和 `tune_stage1_cost_file`，改用调优数据库路径。使用 `--plan-only` 可查看请求 B2、实际覆盖 B2、比例和成本来源。运行时学习开启后，合格的执行计时会参与以后曲线的 B2 选型。 [Auto B2 模型和边界](../architecture/AUTO_B2.md)
 

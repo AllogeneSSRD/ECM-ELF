@@ -253,14 +253,15 @@ def check_refresh(f):
 
     trailer = '\n[cpu_gwnum_fft]\n# Preserved FFT samples\nformat = 1\n'
     profile.write_text(GPU_TOML + '\n[cpu_stage2]\nformat = 4\n' + host(head["cpu"], [
-        dict(gw, max_exponent=1000000), dict(eds, best_seconds=0.125, max_exponent=0),
+        dict(gw, max_exponent=1000000, planned_mib=1024), dict(eds, best_seconds=0.125, max_exponent=0, planned_mib=1024),
         generic, dict(eds, best_seconds=0.25, max_exponent=127, tested_min=107, tested_max=107, **stats)]) + trailer +
         '\n[cpu_stage2.host.1]\n' + host("Other CPU", [other_host]), encoding="utf-8", newline="\n")
     args = ("--tune-profile", profile)
     started = f.start("refresh_scan", "-tune", "refresh", *args)
     f.finish(started)
-    assert "Scanned 5 rows, merged 1 duplicates, verified 2 plans, updated 2 ceilings (budget 512 MiB)" in \
+    assert "Scanned 5 rows, merged 1 duplicates, verified 3 plans, updated 3 ceilings (budget 512 MiB)" in \
         started[1].read_text(encoding="utf-8")
+    assert "Updated 2 CPU workspace estimates" in started[1].read_text(encoding="utf-8")
     refreshed = profile.read_bytes()
     assert refreshed.startswith(GPU_TOML.encode()) and trailer.encode() in refreshed
     refreshed_rows = matrix_rows(read_tune(profile)["cpu_stage2"])
@@ -312,7 +313,8 @@ def check_tested_range_metadata(f):
             ("above_ceiling", dict(tested_max=plan["max_exponent"] + 1), True),
             ("unknown_width", dict(tested_min="unknown", tested_max=0), True),
             ("ceiling", dict(max_exponent=126), False),
-            ("geometry", dict(planned_mib=plan["planned_mib"] + 1), False),
+            ("smaller_workspace", dict(planned_mib=1024), True),
+            ("larger_workspace", dict(planned_mib=plan["planned_mib"] * .5), False),
         ):
             write(plan, **changes)
             before = profile.read_bytes()
@@ -323,10 +325,11 @@ def check_tested_range_metadata(f):
             log = started[1].read_text(encoding="utf-8")
             assert bool(re.search(rf"^{backend}-tune: .*read-only", log, re.M)) == reuse, log
             assert profile.read_bytes() == before
-        write(plan, tested_min=128, tested_max=128)
+        write(plan, tested_min=128, tested_max=128, planned_mib=1024)
         f.finish(f.start(f"range_observe_{backend}", *flags, *command, "--backend", backend,
                          "--curves", 1, "--tune-runtime-samples", 1))
         recorded, = matrix_rows(read_tune(profile)["cpu_stage2"])
+        assert recorded["planned_mib"] == plan["planned_mib"]
         assert (recorded["tested_min"], recorded["tested_max"], recorded["best_seconds"], recorded["repeats"]) == (
             127, 128, 0.000001, 1), recorded
 
@@ -347,9 +350,10 @@ def check_tested_range_metadata(f):
 
     for backend, plan in plans.items():
         window = (100000, 200000) if backend == "gwpoly" else (measured_b2, measured_b2)
-        write(plan, tested_min=128, tested_max=128)
+        write(plan, tested_min=128, tested_max=128, planned_mib=1024)
         bound, log = auto(f"range_auto_{backend}", backend, *window)
         assert bound == measured_b2 and "stage2_source=measured" in log, log
+        assert "component_probe_layouts=0" in log, log
         write(plan, tested_min=128, tested_max=128, max_exponent=126)
         _, log = auto(f"range_auto_no_ceiling_{backend}", backend, *window)
         assert "stage2_source=measured" not in log and "stage2_source=tune-nearby" not in log, log
@@ -358,9 +362,20 @@ def check_tested_range_metadata(f):
     write(plan, tested_min=128, tested_max=128)
     _, log = auto("range_auto_anchor", "eds-gw", 140000, 140000)
     assert "stage2_source=tune-nearby" in log, log
-    write(plan, tested_min=127, tested_max=127, planned_mib=plan["planned_mib"] + 1)
+    write(plan, tested_min=127, tested_max=127, planned_mib=1024)
+    _, log = auto("range_auto_smaller_anchor", "eds-gw", 140000, 140000)
+    assert "stage2_source=tune-nearby" in log, log
+    write(plan, tested_min=127, tested_max=127, planned_mib=plan["planned_mib"] * .5)
     _, log = auto("range_auto_bad_anchor", "eds-gw", 140000, 140000)
     assert "stage2_source=tune-nearby" not in log, log
+    # A closer sample that fails preflight must not mask the next valid anchor.
+    invalid = dict(plan, b2=139999, planned_mib=plan["planned_mib"] * .5)
+    extra = [invalid[k] for k in columns]
+    write(plan, planned_mib=1024)
+    text = profile.read_text(encoding="utf-8")
+    profile.write_text(text[:text.rindex("]")] + json.dumps(extra) + ",\n]\n", encoding="utf-8")
+    _, log = auto("range_auto_second_anchor", "eds-gw", 140000, 140000)
+    assert "stage2_source=tune-nearby" in log, log
     print("PASS tested ranges are metadata, with ceiling and preflight guards for tune and Auto B2", flush=True)
 
 
@@ -667,23 +682,32 @@ def main():
     before = old_budget.read_bytes()
     stale = f.start("old_budget_read_only", *f.save_flags(1), "--tune-profile", old_budget, "--tune-runtime", 0)
     assert len(f.finish(stale)) == 1
-    assert "gwpoly-tune: D=" not in stale[1].read_text(encoding="utf-8")
+    assert "gwpoly-tune: D=" in stale[1].read_text(encoding="utf-8")
     assert old_budget.read_bytes() == before
-    assert len(f.save_run("refresh_old_budgets", "--tune-profile", old_budget, curves=len(rows))) == len(rows)
+    observed_rows = f.save_run("refresh_old_budgets", "--tune-profile", old_budget, curves=len(rows))
+    assert len(observed_rows) == len(rows)
+    log = (out / "refresh_old_budgets" / "run.log").read_text(encoding="utf-8")
+    splits = map(int, re.findall(r"retained_splits=(\d+)", log))
+    sampled = {(r["d"], split) for r, split in zip(observed_rows, splits, strict=True)}
+    current_memory = {(r["d"], r["f_tree_splits"]): r["planned_mib"] for r in tuned}
+    for row in matrix_rows(read_tune(old_budget)["cpu_stage2"]):
+        key = row["d"], row["f_tree_splits"]
+        expected = current_memory[key] * (1 if key in sampled else 1.5)
+        assert math.isclose(row["planned_mib"], expected, rel_tol=1e-11)
+    # Offline refresh revalidates unselected candidates too.
+    f.finish(f.start("refresh_unselected", "-tune", "refresh", "--tune-profile", old_budget))
     refreshed = read_tune(old_budget)
     refreshed_rows = matrix_rows(refreshed.pop("cpu_stage2"))
-    kept, = [row for row in refreshed_rows if row["tested_min"] == 126]
-    assert math.isclose(kept["planned_mib"], other_width[budget_index], rel_tol=1e-11)
-    assert kept["version"] == "0.80.2"
-    assert sum(row["version"] == "0.80.2" for row in refreshed_rows) == len(old_rows) + 1
-    current = {(row["d"], row["f_tree_splits"]): row["planned_mib"] for row in tuned}
-    new_rows = [row for row in refreshed_rows if row["version"] != "0.80.2"]
-    assert len(new_rows) == len(current)
-    for row in new_rows:
-        assert row["planned_mib"] == current[(row["d"], row["f_tree_splits"])]
-        assert row["tested_min"] == row["tested_max"] == 127 and row["repeats"] == 1
+    current = {(row["d"], row["f_tree_splits"]): row for row in tuned}
+    assert len(refreshed_rows) == len(current)
+    for row in refreshed_rows:
+        original = current[row["d"], row["f_tree_splits"]]
+        assert row["planned_mib"] == original["planned_mib"]
+        assert row["best_seconds"] <= original["best_seconds"]
+        assert row["repeats"] >= original["repeats"]
+    assert min(row["tested_min"] for row in refreshed_rows) == 126
     assert refreshed == tomllib.loads(GPU_TOML)
-    print("PASS different allocation plans are retained and only the admitted plan is sampled", flush=True)
+    print("PASS eligible historical timings reused and smaller verified workspace written back", flush=True)
 
     if "ABI=1/2/3/4/5" in f.version or "static gwpoly" in f.version:
         for mode, splits in [(0, 0), (2, 2)]:

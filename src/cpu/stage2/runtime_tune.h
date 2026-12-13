@@ -72,13 +72,14 @@ struct MeasuredTiming {
 struct AutoTimings {
     double exact=0;
     uint64_t repeats=0;
-    std::array<std::optional<TimingAnchor>,2> nearby;
+    // Sorted by distance. The closest historical entry may fail revalidation.
+    std::array<std::vector<TimingAnchor>,2> nearby;
 };
 // Exact timings, nearby EDS-GW anchors, and measured endpoints share a snapshot.
 struct AutoTimingProfile {
     std::function<AutoTimings(const Key&,const Candidate&,double budget_mib)> lookup;
-    std::function<std::vector<MeasuredTiming>(const Key&,Backend,double budget_mib,
-                                          uint64_t minimum,uint64_t maximum)> endpoints;
+    // Raw candidates only. Reconstruct each plan under the current budget before use.
+    std::function<std::vector<MeasuredTiming>(const Key&,Backend,uint64_t minimum,uint64_t maximum)> endpoints;
 };
 AutoTimingProfile auto_timings(const std::filesystem::path&,uint64_t repeat_min);
 AutoTimingProfile parse_auto_timings(const std::string&,uint64_t repeat_min);
@@ -87,7 +88,7 @@ void observe(const std::filesystem::path&, const Key&, const Candidate&, double 
              uint64_t sample_limit);
 
 struct RefreshResult {
-    std::size_t scanned = 0, merged = 0, verified = 0, updated = 0;
+    std::size_t scanned = 0, merged = 0, verified = 0, updated = 0, memory_updated = 0;
     std::size_t missing_inputs = 0, unmatched_plans = 0;
 };
 RefreshResult refresh(const std::filesystem::path&, uint64_t memory_mib, int (*stop)() = nullptr);

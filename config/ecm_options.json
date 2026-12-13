@@ -2878,6 +2878,24 @@
     },
     {
       "owner": "stage2",
+      "key": "stage2_cpu_cost_weight",
+      "toml_key": "cpu_stage2_cost_weight",
+      "field": "cpu_cost_weight",
+      "type": "double",
+      "default": 0,
+      "domain": "<x:R,finite,x>=0>",
+      "fx": "AutoB2",
+      "parser": "bounded_real",
+      "template_comment": true,
+      "description": [
+        "CPU Auto B2 ranking weight for Stage2 cost. Zero uses 1. A weight of 0.5 favors more CPU work without changing predicted times or time limits.",
+        "CPU Auto B2 排名时给 Stage2 成本的权重。填 0 时按 1 计算。设为 0.5 倾向让 CPU 多承担工作，不影响预测耗时和时间限制。"
+      ],
+      "minimum": 0,
+      "unit": "ratio"
+    },
+    {
+      "owner": "stage2",
       "key": "stage2_auto_ratio_min",
       "toml_key": "ecm_stage2_time_ratio_min",
       "field": "auto_ratio_min",
@@ -2926,8 +2944,8 @@
       "minimum": 0,
       "maximum": 1,
       "description": [
-        "Calibrate Auto B2 Stage2 forecasts using repeatable timings of completed no-factor curves. Save accepted ratios to the current worker's configuration. Set false to use the configured ratio throughout.",
-        "用完整无因子曲线的稳定计时校准 Auto B2 的预计耗时。通过校验的倍率写入当前 worker 的配置。设为 false 时，始终使用配置的倍率。"
+        "Calibrate Auto B2 Stage2 forecasts using repeatable timings of completed no-factor curves. Save accepted ratios to the current worker's configuration. Set false to disable learning. For CPU weighting see cpu_stage2_cost_weight.",
+        "用完整无因子曲线的稳定计时校准 Auto B2 的预计耗时。通过校验的倍率写入当前 worker 的配置。设为 false 时停止学习。CPU 权重见 cpu_stage2_cost_weight。"
       ]
     },
     {
@@ -2945,8 +2963,8 @@
         "T2_model=x*(engine+cold)"
       ],
       "description": [
-        "Initial multiplier for the Stage2 time used by Auto B2. Above 1 raises the estimated cost and usually reduces B2. Runtime calibration writes the latest accepted ratio to this key in the active worker table.",
-        "Auto B2 的 Stage2 初始估时倍率。大于 1 会提高估时，通常使 B2 减小。运行时校准会把最新通过校验的倍率写入当前 worker 表中的此键。"
+        "Auto B2 Stage2 forecast multiplier. With automatic adjustment off, 0.5 halves the forecast, including estimates from measured timings. With it on, the worker calibrates model forecasts against actual times and saves the multiplier.",
+        "Auto B2 的 Stage2 预测耗时倍率。关闭自动校正时，设为 0.5 会将预测耗时减半，包括根据实测得到的预测。开启时，worker 根据实际耗时校正模型预测并保存倍率。"
       ]
     },
     {
