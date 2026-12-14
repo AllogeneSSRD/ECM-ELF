@@ -101,7 +101,7 @@ python tools/bench/stage1/bench_cpu_stage1_pair.py --base .\baseline\ecm.exe --c
 
 ### PARAM3 私有阶梯
 
-Montgomery PARAM3 的 OpenCL `cgbn` 路径使用共享调优文件中的 `[param3.opencl]` 表。选型依据是生产阶梯主循环耗时。先测实际会使用的模数位宽和单批曲线数，生产任务使用相同的 `[shared] tune_file` 即可复用。首次编译、加载、预热、GCD 和保存时间不参与排名。
+Montgomery PARAM3 的 OpenCL `param3` 路径及兼容入口 `cgbn`使用共享调优文件中的 `[param3.opencl]` 表。选型依据是生产阶梯主循环耗时。先测实际会使用的模数位宽和单批曲线数，生产任务使用相同的 `[shared] tune_file` 即可复用。首次编译、加载、预热、GCD 和保存时间不参与排名。
 
 ```powershell
 .\ecm.exe stage1 --hardware gpu --gpu-backend opencl --param m3 -d 1 -tune "param3,bits=224:378:506:521,batch=1024:4096,wg=0:64,repeat=3" 5000
@@ -115,13 +115,15 @@ Montgomery PARAM3 的 OpenCL `cgbn` 路径使用共享调优文件中的 `[param
 | `wg` | 工作组大小，默认比较 `0:64`。0 交给驱动，另可指定 1 至 1024。受设备和内核上限约束 |
 | `repeat` | 每个候选完成一次预热后计时的次数，取 1 至 21 的奇数，默认 3 |
 | `force` | 裸选项，强制重测指定范围。默认复用身份匹配且重复次数足够的记录 |
-| 位置参数 B1 | 默认 2000，使用 1 倍 LCM。独立调优不读取工作队列，不写曲线存档或任务断点 |
+| 位置参数 B1 | 默认 2000，标量倍数取 Stage1 的 `lcm` 配置，命令行 `--lcm 1` 或 `--lcm 12` 可以覆盖。独立调优不读取工作队列，不写曲线存档或任务断点 |
 
 `bits`、`batch`、`wg` 的冒号列表按笛卡尔积测量。每个工作量完成后合并写入；中断后可用原命令续测。用 `--tune-file path.toml` 可指定本次调优的输出文件。生产使用时在全局或 worker 里选择对应的 `tune_file`。显式调优固定使用 PARAM3，不接受手动算子、`--local`、`--force-normalize` 或 NTT 专用搜索参数。
 
 候选包括固定 CIOS 的两种加减范围、通用 FIOS、FIOS 搭配专用对称平方、便携 FIPS 和桌面 NVIDIA 的全 PTX FIPS、CIOS 配 PTX 平方、FIOS 配 PTX 平方。按[位宽与设备限制](STAGE1.md#opencl-param3-低位宽乘法)枚举。每组摘要的 `best` 只比较本次指定范围。
 
-生产仅在自动选型时读取。设备、驱动、容器和批量必须匹配，按 B1 比值选择最近的一组，复核内核身份，再按每个标量位的热循环耗时排序。命中日志显示 `PARAM3 tune hit`、参考 B1、实际算子、工作组和 `wide_inputs`。缺项、过期或无法使用的记录会跳过，整表损坏时告警并按注册表回退。生产不会自动发起 PARAM3 测量。手动指定非自动算子、工作组、LDS 或规范化策略时直接按请求执行。
+每条曲线每推进一个标量位计一次迭代。调优的 `iter_per_s` 和生产摘要的整批 IPS 等于曲线数 × 实际推进位数 × 10⁹ / `active_ns`。新曲线的推进位数等于标量位数减一，最高位已用于初始化。使用主机从提交到等待完成的累计时间，排除读回、输出和断点。调优按各次 `active_ns` 的中位数排名，`spread_pct` 是极差相对中位数的百分比，单样本省略。比较不同算法时应确认一次迭代的工作相同，NAF 列与二进制阶梯位不能直接等同。
+
+生产仅在自动选型时读取。设备、驱动、容器、标量倍数和批量必须匹配，按 B1 比值选择最近的一组，复核内核身份，再按每个标量位的热循环耗时排序。旧格式 1 缺少独立主循环计时，需要重测。命中日志显示 `PARAM3 tune hit`、参考 B1、实际算子、工作组和 `wide_inputs`。缺项、过期或无法使用的记录会跳过，整表损坏时告警并按注册表回退。生产不会自动发起 PARAM3 测量。手动指定非自动算子、工作组、LDS 或规范化策略时直接按请求执行。
 
 [矩阵结构与验证](../architecture/OPENCL.md#param3-调优矩阵) · [4060 Laptop 实测](../performance/STAGE1.md#opencl-param3-算子调优)
 

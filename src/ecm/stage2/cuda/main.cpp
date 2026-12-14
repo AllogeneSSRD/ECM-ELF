@@ -361,7 +361,7 @@ void help() {
         "Explicit B2 required; CUDA tune/Auto B2/relocation/Graph policies are not consumed.\n"
         "CPU batch normalization/GCD; guarded wide AMD points use CPU with OpenCL polynomials.\n";
 #else
-    std::cout << "ecm_stage2 - resume normalized Suyama PARAM=0 or ECM-EDWARDS-AM Stage1 text saves\n"
+    std::cout << "ecm_stage2 - resume normalized Montgomery PARAM=0/3 or ECM-EDWARDS-AM Stage1 text saves\n"
         "  ecm_stage2 --save FILE --b2 B2 [--curves N] [--skip-curves N]\n"
         "  ecm_stage2 [--config ecm.toml] [--worktodo FILE] [--worker N] [--once]\n"
         "Options: --hardware gpu|auto --device N --d D --batch-mb MB --gpu-workspace-mib MiB --results INTERNAL.jsonl\n"

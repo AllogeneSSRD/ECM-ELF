@@ -117,7 +117,7 @@ CPU gwpoly 同样读取这个开关，按自己的高位后缀补满最后一个
 
 GPU 直接读档可用 `--hardware gpu --save <file> --b2 <integer> --device <id>`。`--skip-curves <n>` 跳过记录，`--curves <n>` 限定数量；其余参数见 `--hardware gpu --help`。B1、sigma 和 N 取自 save，不重新执行 Stage1。`--factor-only` 省去命中素数命名，保留叶乘积、GCD 与必需检查；`--factorize-hits` 开启共享诊断层的附加分解，优先本地 PARI DLL，备选外部 GP，不自动使用 GMP。原始因子先发布，附加诊断未完成不改变成功状态；仅完整且全部已证素才标为分解完成。内部结果保留后端、概率素性及余因子，详见[群阶模块](../architecture/GROUP_ORDER.md#共享后端选择与进程隔离)。
 
-接受归一化 Suyama PARAM0 文本记录，以及 GPU Edwards 输出的 `METHOD=ECM-EDWARDS-AM` 记录。Edwards 使用生产 Stage2 引擎并要求显式 B2；存档身份和常数约定见 [输入与表示](../architecture/STAGE2.md#stage1-save-与承载资格)。CPU Edwards 的 Prime95 二进制 `.tmp` 不属于此入口。先验证选择范围中的所有记录，包括 checksum、N、B1、X 和任务匹配；文件损坏不能当作“没有足够曲线”略过。源 save 不修改。校验和通过只说明文件完整。
+GPU 入口接受归一化的 Montgomery PARAM0 和 PARAM3 文本记录，以及 `METHOD=ECM-EDWARDS-AM` 记录。PARAM3 和 Edwards 均需给出有效的非零 B2。PARAM3 的保存记录要写明 `PARAM=3`，同一次处理的记录范围不能混入其他参数化。Stage1 使用 `handoff_mode = "ecm-elf"` 时，本地队列自动传递保存路径、B2 和曲线范围。CPU Stage2 仍只接收 Edwards。存档身份和常数约定见 [输入与表示](../architecture/STAGE2.md#stage1-save-与承载资格)。CPU Edwards 的 Prime95 二进制 `.tmp` 不属于此入口。先验证选择范围中的所有记录，包括 checksum、N、B1、X 和任务匹配；文件损坏不能当作“没有足够曲线”略过。源 save 不修改。校验和通过只说明文件完整。
 
 直接多记录执行不使用队列自动续跑。每条曲线在独立子进程计算，结束后释放 CUDA 上下文与临时资源。
 

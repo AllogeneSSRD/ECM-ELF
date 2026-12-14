@@ -45,7 +45,11 @@ NTT 主机规划、运行时、Graph 和校验位于 `src/cuda/ntt/`，设备变
 
 ### Stage1 save 与承载资格
 
-save提供目标N、sigma、B1和归一化X，不自动推断承载指数。Suyama记录支持PARAM=0、Z=1或省略Z，X须在[0,N)；存在checksum时必须通过校验。Edwards记录要求方法、版本、48LCM标量约定、状态及校验齐全，禁止PARAM字段；格式统一见 [Stage1 Edwards](STAGE1.md#gpu-edwards)。Edwards在目标N上重构曲线，使用 `(A+2)/4=1/(1-d)` 作为统一 baby/giant 点生成常数；Prime95 的 Ad4 是其倒数。该路径直接复用 NTT 多项式计算，不重跑 Stage1。Edwards当前要求显式B2，实验Stage2引擎不消费这种存档。
+save 提供目标 N、sigma、B1 和归一化 X，不自动推断承载指数。Montgomery 支持 Suyama PARAM0 和 PARAM3。省略 PARAM 时按 0 处理，Z 必须为 1 或省略，X 须在 [0,N) 内。存在校验和时按 [Montgomery 保存格式](../../src/io/montgomery_checksum.h) 核对 B1 × sigma × N × X × (param + 1) 对 4294967291 的余数。
+
+[读取器](../../src/common/stage2/input.cpp)从 PARAM3 的 1 至 2³²−1 范围内的 sigma 直接重建 A24 = sigma × (2³²)⁻¹ mod N。沿用 Stage1 阶梯的退化判定，拒绝模 N 下 A24 为 0、1 或 8A24+1 为 0 的记录。GPU 点生成器接收归一化 X 和显式 A24。PARAM3 使用独立的记录哈希与无因子回执键，内部结果保留 param 和 sigma，发布使用 `GMP-ECM-param3`。必须给出非零 B2，自动 B2 的 PARAM0 吞吐不用于 PARAM3。
+
+Edwards记录要求方法、版本、48LCM标量约定、状态及校验齐全，禁止PARAM字段；格式统一见 [Stage1 Edwards](STAGE1.md#gpu-edwards)。Edwards在目标N上重构曲线，使用 `(A+2)/4=1/(1-d)` 作为统一 baby/giant 点生成常数；Prime95 的 Ad4 是其倒数。该路径直接复用 NTT 多项式计算，不重跑 Stage1。Edwards当前要求显式B2，实验Stage2引擎不消费这种存档。
 
 承载要求 N 为大于 3 的奇数，CUDA 满足 bit_length(N) ≤ p ≤ 65,536，OpenCL 的上限是 16,384。实际验证 N∣2ᵖ−1，显式 `--carrier-exponent p` 不满足条件时报错。p 可以是合数。自动承载成本比较使用 ECM 调优覆盖的宽度。
 

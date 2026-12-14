@@ -11,6 +11,7 @@
 #include "ecm/platform/program_version.h"
 
 #include <cmath>
+#include <iomanip>
 #include <iostream>
 #include <set>
 
@@ -120,16 +121,32 @@ bool automatic(Operators ops) {
     return !cfg.gpu_local && !cfg.wg_size && cfg.stage1_force_normalize < 0;
 }
 
+unsigned scalar_multiplier(const Stage1Options& options) {
+    return options.execution.selection.scalar_construction ==
+           ecm_stage1::ScalarConstruction::PrimePowerLcmTimes12 ? 12u : 1u;
+}
+
+std::string timing(const Row& row) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(10) << " scalar_multiplier=" << row.multiplier
+        << " steps=" << row.scalar_bits - 1 << " active_ns=" << row.active_ns
+        << " iter_per_s=" << iterations_per_second(row.batch,row.scalar_bits-1,row.active_ns)
+        << " repeats=" << row.repeats;
+    if (row.repeats > 1) out << " spread_pct=" << 100.0 * row.spread_ns / row.active_ns;
+    return out.str();
+}
+
 bool choose(Program& program, const Rows& rows, size_t bits, unsigned batch,
-            double b1, int verbose, Plan& plan) {
+            double b1, unsigned multiplier, int verbose, Plan& plan) {
     if (rows.empty()) return false;
     const auto id = identify(program.context().device);
     std::vector<const Row*> ranked;
     for (const auto& [key,r] : rows)
         if (r.device == id.device && r.driver == id.driver && r.batch == batch &&
-            r.width == plan.build.limbs*32) ranked.push_back(&r);
+            r.active_ns && r.multiplier == multiplier && r.width == plan.build.limbs*32) ranked.push_back(&r);
     auto rank = [b1](const Row* r) {
-        return std::make_pair(std::abs(std::log(double(r->b1)/b1)), double(r->loop_ns)/(r->scalar_bits-1));
+        return std::make_pair(std::abs(std::log(double(r->b1)/b1)), double(r->active_ns)/(r->scalar_bits-1));
     };
     std::stable_sort(ranked.begin(),ranked.end(),[&](auto a,auto b){ return rank(a)<rank(b); });
     for (auto r : ranked) {
@@ -137,10 +154,13 @@ bool choose(Program& program, const Rows& rows, size_t bits, unsigned batch,
         if (!candidate(program,bits,r->mul.c_str(),r->sqr.c_str(),r->wg,r->wide,p) ||
             p.build.limbs != plan.build.limbs || kernel_key(p) != r->kernel) continue;
         if (!program.prepare(p,verbose)) continue;
+        // A noisy or single measurement cannot safely size the first dispatch.
+        if (r->repeats >= 3 && r->spread_ns <= 0.1 * r->active_ns)
+            p.ns_per_step = double(r->active_ns) / double(r->scalar_bits - 1);
         plan = p;
         std::cout << "PARAM3 tune hit: container=" << r->width << " batch=" << batch
                   << " B1=" << r->b1 << " mul=" << r->mul << " sqr=" << r->sqr
-                  << " wg=" << r->wg << " wide_inputs=" << r->wide << " loop_ns=" << r->loop_ns << '\n';
+                  << " wg=" << r->wg << " wide_inputs=" << r->wide << " loop_ns=" << r->loop_ns << timing(*r) << '\n';
         return true;
     }
     return false;
@@ -154,7 +174,7 @@ bool prepare(const Stage1Options& options, size_t bits, unsigned batch, double b
         !program.select(exec.device_index,bits,ops,plan)) return false;
     if (automatic(ops) && plan.build.limbs <= 32 && !exec.ntt.tune_file.empty()) {
         try {
-            if (choose(program,profile::load(exec.ntt.tune_file),bits,batch,b1,exec.verbose,plan)) return true;
+            if (choose(program,profile::load(exec.ntt.tune_file),bits,batch,b1,scalar_multiplier(options),exec.verbose,plan)) return true;
         } catch (const std::exception& e) {
             std::cerr << "PARAM3 tune ignored: " << e.what() << '\n';
         }
@@ -184,38 +204,38 @@ void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsi
     mpz_setbit(modulus.v,bits);
     mpz_sub_ui(modulus.v,modulus.v,159);
     ecm_stage1_checkpoint::Context checkpoint;
-    std::vector<uint32_t> reference, actual;
-    const auto run = [&](const Plan& p, std::vector<uint32_t>& data) {
+    Trial reference, actual;
+    const auto run = [&](const Plan& p, Trial& data) {
         if (ecm_stage1_stop_requested()) throw std::runtime_error("interrupted");
         uint32_t sigma = first_sigma;
         ecm_stage1::ComputationResult result;
         float ms = 0;
         if (execute(checkpoint,result,modulus.v,scalar,batch,sigma,0,ms,0,{},&p,&data) == ECM_ERROR ||
-            !(ms > 0) || !std::isfinite(ms)) throw std::runtime_error("incomplete PARAM3 trial");
-        return uint64_t(std::llround(double(ms)*1e6));
+            !data.active_ns || data.wall_ns < data.active_ns) throw std::runtime_error("incomplete PARAM3 trial");
+        return std::make_pair(data.active_ns,data.wall_ns);
     };
     Rows measured;
     unsigned reused = 0;
     Row best{};
     auto consider = [&](const Row& row) {
-        if (!best.loop_ns || std::tie(row.loop_ns,row.mul,row.sqr,row.wg,row.wide) <
-                             std::tie(best.loop_ns,best.mul,best.sqr,best.wg,best.wide)) best = row;
+        if (!best.active_ns || std::tie(row.active_ns,row.mul,row.sqr,row.wg,row.wide) <
+                             std::tie(best.active_ns,best.mul,best.sqr,best.wg,best.wide)) best = row;
     };
     const auto trial = [&](const char* mul, const char* sqr, unsigned wg, bool wide) {
         Plan p;
         if (!candidate(program,bits,mul,sqr,wg,wide,p)) return;
         const auto& b = p.build;
         Row row{id.device,id.driver,kernel_key(p),width,bits,batch,b1,steps,b.mul->id,b.sqr->id,
-                wg,unsigned(wide),grid.repeats,0};
+                wg,unsigned(wide),grid.repeats,0,scalar_multiplier(options)};
         const auto key = row.key();
         auto previous = cached.find(key);
         if (!grid.force && previous != cached.end() && previous->second.kernel == row.kernel &&
-            previous->second.repeats >= grid.repeats) {
+            previous->second.active_ns && previous->second.scalar_bits == steps && previous->second.repeats >= grid.repeats) {
             consider(previous->second);
             ++reused;
             return;
         }
-        if (reference.empty()) {
+        if (reference.rows.empty()) {
             base.build.stage1_force_normalize = 1;
             base.build.wide_inputs = false;
             run(base,reference);
@@ -224,21 +244,22 @@ void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsi
             std::cerr << "PARAM3 tune skipped unavailable " << row.mul << '/' << row.sqr << " wg=" << wg << '\n';
             return;
         }
-        std::vector<uint64_t> times;
+        std::vector<std::pair<uint64_t,uint64_t>> times;
         for (unsigned i=0; i<=grid.repeats; ++i) {
             const auto ns = run(p,actual);
-            if (actual != reference)
+            if (actual.rows != reference.rows)
                 throw std::runtime_error("PARAM3 endpoint mismatch: " + row.mul + "/" + row.sqr);
             if (i) times.push_back(ns); // exclude the complete warmup run
         }
         std::sort(times.begin(),times.end());
-        row.loop_ns = times[times.size()/2];
+        std::tie(row.active_ns,row.loop_ns) = times[times.size()/2];
+        row.spread_ns = times.back().first - times.front().first;
         measured.emplace(key,row);
         consider(row);
         std::cout << "PARAM3 tune: container=" << width << " batch=" << batch << " mul=" << row.mul
                   << " sqr=" << row.sqr << " wg=" << wg << " wide_inputs=" << wide
                   << " loop_ms=" << row.loop_ns/1e6 << " ns_per_curve_bit="
-                  << double(row.loop_ns)/batch/(steps-1) << std::endl;
+                  << double(row.active_ns)/batch/(steps-1) << timing(row) << std::endl;
     };
     for (auto wg : grid.groups) {
         trial("auto","auto",wg,true);
@@ -258,7 +279,7 @@ void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsi
     std::cout << "PARAM3 tune complete: bits=" << bits << " batch=" << batch
               << " measured=" << measured.size() << " reused=" << reused
               << " best=" << best.mul << '/' << best.sqr << " wg=" << best.wg
-              << " wide_inputs=" << best.wide << " loop_ms=" << best.loop_ns/1e6 << std::endl;
+              << " wide_inputs=" << best.wide << " loop_ms=" << best.loop_ns/1e6 << timing(best) << std::endl;
 }
 } // namespace
 
@@ -272,7 +293,7 @@ int tune(const Stage1Options& options, const string& spec, unsigned bits, double
         const auto cached = profile::load(exec.ntt.tune_file);
         if (!configureOpenclDeviceIndex(exec.device_index,true)) throw std::runtime_error("invalid device");
         ecm_edwards::Integer scalar;
-        if (!ecm_stage1::compute_batch_s(scalar.v,b1,1,options.persistence.exponent_cache_dir))
+        if (!ecm_stage1::compute_batch_s(scalar.v,b1,scalar_multiplier(options),options.persistence.exponent_cache_dir))
             throw std::runtime_error("failed to build LCM");
         for (auto n : grid.bits)
             for (auto batch : grid.batches) measure(options,grid,n,batch,uint64_t(b1),scalar.v,cached);

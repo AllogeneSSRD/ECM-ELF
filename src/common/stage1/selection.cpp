@@ -197,6 +197,7 @@ bool parse_gpu_algorithm(std::string_view value, GpuAlgorithm& out) {
     if (v == "1" || v == "+1" || v == "cgbn") out = GpuAlgorithm::Cgbn;
     else if (v == "2" || v == "+2" || v == "ntt") out = GpuAlgorithm::Ntt;
     else if (v == "3" || v == "+3" || v == "thread") out = GpuAlgorithm::Thread;
+    else if (v == "4" || v == "+4" || v == "param3") out = GpuAlgorithm::Param3;
     else return false;
     return true;
 }
@@ -218,6 +219,7 @@ const char* gpu_algorithm_name(GpuAlgorithm algorithm) {
     case GpuAlgorithm::Cgbn: return "cgbn";
     case GpuAlgorithm::Ntt: return "ntt";
     case GpuAlgorithm::Thread: return "thread";
+    case GpuAlgorithm::Param3: return "param3";
     }
     return "unknown";
 }

@@ -70,10 +70,13 @@ matrix = [
     header = 'matrix = [\n    ' + json.dumps(columns) + ',\n'
     empty = '[ntt]\n' + header + '# measurements cleared\n]\n'
     param3 = '[param3.opencl]\nformat = 1\nmatrix = [\n    ["kernel_key"],\n    ["abc"],\n]\n'
-    length_profile.write_text(prefix + empty + opencl + param3, encoding='utf-8-sig')
-    kept = tomllib.loads(run('--roundtrip', length_profile))
-    assert kept['ntt'] == tomllib.loads(opencl)['ntt']
-    assert kept['param3'] == tomllib.loads(param3)['param3']
+    for section in (param3, param3.replace('format = 1', 'format = 2').replace(
+            '["kernel_key"]', '["kernel_key", "scalar_multiplier", "active_ns", "spread_ns"]').replace(
+            '["abc"]', '["abc", 12, 1000, 15]')):
+        length_profile.write_text(prefix + empty + opencl + section, encoding='utf-8-sig')
+        kept = tomllib.loads(run('--roundtrip', length_profile))
+        assert kept['ntt'] == tomllib.loads(opencl)['ntt']
+        assert kept['param3'] == tomllib.loads(section)['param3']
     length_profile.write_text(compact + '\n[width.512]\nmatrix = [\n["mean_seconds"],\n]\n', encoding='utf-8')
     assert tomllib.loads(run('--roundtrip', length_profile)) == profile
     for body, line, reason in (

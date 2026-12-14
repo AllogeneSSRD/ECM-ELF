@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import statistics
@@ -45,9 +46,13 @@ def run(root, label, binary, kernels, bits, curves, sample, args, operators, nor
     work = root / f"{bits}-{curves}-{sample}-{label}"
     work.mkdir()
     cfg = work / "ecm.toml"
-    cfg.write_text('config_version = 4\n[shared]\nlog_file = ""\n[stage1]\n'
+    tune = args.after_tune if label == "after" else None
+    if tune:
+        (work / "matrix.toml").write_bytes(tune.read_bytes())
+    algorithm = "param3" if tune else "cgbn"
+    cfg.write_text('config_version = 4\n[shared]\nlog_file = ""\ntune_file = "matrix.toml"\n[stage1]\n'
                    'param = "m3"\nhardware = "gpu"\nstage1_gpu_backend = "opencl"\n'
-                   f'gpu_algorithm = "cgbn"\nstage1_gpu_device = {args.device}\n'
+                   f'gpu_algorithm = "{algorithm}"\nstage1_gpu_device = {args.device}\n'
                    'handoff_mode = "off"\nexponent_cache_dir = "off"\n', encoding="ascii")
     saved = work / "point.save"
     command = [str(binary), "stage1", "--config", str(cfg), "--tmp-dir", str(work),
@@ -55,6 +60,8 @@ def run(root, label, binary, kernels, bits, curves, sample, args, operators, nor
                "--kernel-root", str(kernels), "--kernel-cache-dir", str(root / (label + "-cache")),
                "--kernel-cache-verbose", "--compile-verbose", "--profile-ops",
                "--profile-ops-file", str(work / "ops.csv"), str(args.b1), "0"]
+    if label == "before" and args.before_wg is not None:
+        command.extend(["--wg", str(args.before_wg)])
     if operators:
         command.extend(["--mul", operators[0], "--sqr", operators[1]])
     if normalize is not None:
@@ -74,6 +81,19 @@ def run(root, label, binary, kernels, bits, curves, sample, args, operators, nor
     profile = re.search(r"ECM_PROFILE_OPS: curves=(\d+) s_bits=(\d+) kernel_bits=(\d+) batches=(\d+) gputime_ms=([\d.]+)", log)
     if not profile or int(profile[1]) != curves or int(profile[2]) != int(profile[3]) + 1:
         raise RuntimeError(f"incomplete profile in {work}")
+    active_ms = ips = None
+    stats = re.search(r"stage1_param3_timing: (.*)", log)
+    work_items = curves * int(profile[3])
+    if stats:
+        fields = dict(field.split("=") for field in stats[1].split())
+        active_ms = int(fields["active_ns"]) / 1e6
+        ips = work_items * 1000 / active_ms
+        if (int(fields["steps"]) != int(profile[3]) or int(fields["curves"]) != curves or
+                not math.isclose(ips, float(fields["iter_per_s"]), abs_tol=.001)):
+            raise RuntimeError(f"incorrect ladder throughput in {work}")
+    if tune and (not stats or "PARAM3 tune hit:" not in log or
+                 (work / "matrix.toml").read_bytes() != tune.read_bytes()):
+        raise RuntimeError(f"expected read-only PARAM3 profile hit in {work}")
     times = [float(x) for x in re.findall(r"OpenCL (?:clBuildProgram|cache load\+build): ([\d.]+) ms", log)]
     event = re.search(r"device_kernel_ms=([\d.]+)", log)
     chosen = re.search(r"stage1 operators: mul=(\w+), sqr=(\w+),", log)
@@ -96,6 +116,7 @@ def run(root, label, binary, kernels, bits, curves, sample, args, operators, nor
                 wide_inputs=int(policy[2]) if policy else None,
                 started=started, device_kernel_ms=float(event[1]) if event else None,
                 scalar_bits=int(profile[2]), batches=int(profile[4]), loop_ms=float(profile[5]),
+                active_ms=active_ms, iter_per_s=ips, process_iter_per_s=1000*work_items/elapsed,
                 wall_ms=elapsed, build_ms=times, hits=log.count("OpenCL cache hit:"),
                 endpoints=endpoints(saved, curves), command=command)
 
@@ -118,7 +139,11 @@ def main():
     parser.add_argument("--samples", type=int, default=3, help="measured pairs following one warmup pair")
     parser.add_argument("--smi", type=int, help="sample this NVIDIA GPU index every 200 ms")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--before-wg", type=int, help="pin the baseline work group for identical-operator comparisons")
+    parser.add_argument("--after-tune", type=Path, help="require a matching read-only profile on the after side")
     a = parser.parse_args()
+    if a.after_tune and (not a.after or a.after_ops or a.after_normalize is not None):
+        parser.error("--after-tune requires --after with automatic operators")
     if a.samples < 1 or min(a.curves) < 1 or a.b1 < 2:
         parser.error("invalid workload")
     if not a.after and (not a.candidate or a.after_ops or a.after_normalize is not None):
@@ -138,6 +163,9 @@ def main():
     root = a.out.resolve()
     root.mkdir(parents=True)
     meta = {label: identity(binary, kernels) for label, (binary, kernels) in builds.items()}
+    if a.after_tune:
+        (root / "profile.toml").write_bytes(a.after_tune.read_bytes())
+        a.after_tune = root / "profile.toml"
     (root / "builds.json").write_text(json.dumps(meta, indent=2), encoding="utf8")
     if a.smi is None:
         measure(a, root, builds, meta)
@@ -184,6 +212,10 @@ def measure(a, root, builds, meta):
                 for label in builds:
                     result[label + "_" + key] = statistics.median(t[label][key] for t in times)
             for label in builds:
+                for key in ("active_ms", "iter_per_s", "process_iter_per_s"):
+                    values = [t[label][key] for t in times]
+                    if None not in values:
+                        result[label + "_" + key] = statistics.median(values)
                 events = [t[label]["device_kernel_ms"] for t in times]
                 if None not in events:
                     result[label + "_device_kernel_ms"] = statistics.median(events)
@@ -194,6 +226,8 @@ def measure(a, root, builds, meta):
                 if label != "before":
                     result["speedup" if label == "after" else label + "_speedup"] = (
                         result["before_loop_ms"] / result[label + "_loop_ms"])
+            if "after_iter_per_s" in result and "before_iter_per_s" in result:
+                result["ips_ratio"] = result["after_iter_per_s"] / result["before_iter_per_s"]
             result["fastest_loop"] = min(builds, key=lambda k: result[k + "_loop_ms"])
             summary.append(result)
             print(result, flush=True)

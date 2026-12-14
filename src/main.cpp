@@ -1537,14 +1537,21 @@ int main(int argc, char** argv) {
         std::cerr << error << "\n";
         return 1;
     }
+    const bool requires_opencl = !input.param3_tune.empty() ||
+        (!input.tune_gpu && settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu &&
+         settings.options.execution.selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Param3);
+    if (requires_opencl && (input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend) == "cuda") {
+        std::cerr << "Stage1 param3 requires the OpenCL backend\n";
+        return 1;
+    }
 #if defined(ECM_STAGE1_DLL_PILOT)
     if (input.tune_gpu || input.show_gpu_info ||
         settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu) {
         try {
             auto backend = input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend;
-            if (!input.param3_tune.empty() && (backend.empty() || backend == "auto")) backend = "opencl";
+            if (requires_opencl) backend = "opencl";
             const auto algorithm = settings.options.execution.selection.gpu_algorithm;
-            if (algorithm == ecm_stage1::GpuAlgorithm::Thread) {
+            if (!requires_opencl && algorithm == ecm_stage1::GpuAlgorithm::Thread) {
                 if (backend == "opencl") throw std::invalid_argument("The requested Stage1 mode requires CUDA");
                 backend = "cuda";
             }
@@ -1568,7 +1575,7 @@ int main(int argc, char** argv) {
     if (input.tune_gpu || settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu) {
         try {
             auto backend = input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend;
-            if (!input.param3_tune.empty() && (backend.empty() || backend == "auto")) backend = "opencl";
+            if (requires_opencl) backend = "opencl";
 #ifndef _WIN32
             if (stage == "stage1")
                 ecm_cli::route_stage1(ECM_HAS_CUDA_STAGE1 != 0, backend, argc, argv);

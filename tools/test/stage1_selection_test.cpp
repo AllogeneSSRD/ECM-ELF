@@ -160,6 +160,13 @@ int main() {
                 selection.gpu_algorithm == GpuAlgorithm::Ntt && selection.gpu_algorithm_rules.empty(),
             "single GPU algorithm must clear a previously selected policy");
 
+    require(parse_gpu_algorithm_policy("PARAM3[:1019], cgbn[]", selection) &&
+                selection.gpu_algorithm_rules.size() == 2 &&
+                selection.gpu_algorithm_rules[0].algorithm == GpuAlgorithm::Param3 &&
+                selection.gpu_algorithm_rules[0].end_bit == 1019 &&
+                parse_gpu_algorithm_policy("4", selection) && selection.gpu_algorithm == GpuAlgorithm::Param3 &&
+                std::string(gpu_algorithm_name(selection.gpu_algorithm)) == "param3",
+            "OpenCL PARAM3 policy and explicit algorithm");
     int param = -1;
     require(resolve_gpu_param(3, false, 0, param) && param == 0,
             "sigma prefix must select PARAM0");

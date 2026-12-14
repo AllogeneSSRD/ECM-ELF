@@ -355,9 +355,9 @@ Directory for Stage1 scalar and PRAC caches. Empty uses cache/ at the checkout r
 gpu_algorithm = "ntt[8192:], cgbn[]"
 ```
 
-Type `int|string` · Range `[1|2|3|cgbn|ntt|thread|slice list]` · Worker override `[worker.N] gpu_algorithm` · Level `advanced`.
+Type `int|string` · Range `[1|2|3|4|cgbn|ntt|thread|param3|slice list]` · Worker override `[worker.N] gpu_algorithm` · Level `advanced`.
 
-Stage1 GPU algorithm, case-insensitive. Single values 1/cgbn, 2/ntt and 3/thread explicitly select an algorithm. A slice list tries compatible algorithms from left to right at the actual modulus width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA and OpenCL NTT support Edwards and Montgomery PARAM0 on full Mersenne arithmetic, including eligible known-factor carriers. CUDA thread requires Edwards up to 1024 bits. The cgbn rule uses the linked OpenCL algorithm on an OpenCL worker.
+Stage1 GPU algorithm, case-insensitive. Single values 1/cgbn, 2/ntt, 3/thread and 4/param3 explicitly select an algorithm. param3 requires OpenCL Montgomery m3. A single param3 routes an automatic backend to OpenCL. Lists run on the selected backend. A slice list tries compatible algorithms from left to right at the actual modulus width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA and OpenCL NTT support Edwards and Montgomery PARAM0 on full Mersenne arithmetic, including eligible known-factor carriers. CUDA thread requires Edwards up to 1024 bits. The cgbn rule uses the linked OpenCL algorithm on an OpenCL worker.
 
 <a id="stage1_gpu_init_threads"></a>
 

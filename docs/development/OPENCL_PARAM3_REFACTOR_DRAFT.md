@@ -167,8 +167,35 @@
 - `ntt_check/shared.toml` 是实测矩阵的副本。在副本上执行 Edwards NTT 调优（p=5003，type=1，NAF=6，batch=1，B1=128）后，`[param3.opencl]` 的 188 行仍逐项相同。再通过 `--bits 224` 和 `--tune-file` 指定同一副本，默认组的 16 个候选全部命中，未重测。
 - 本机复用副本位于 [data/benchmarks](../../data/benchmarks/tune-param3-4060lp-0.94.0.toml)，SHA-256 前缀 `f141bb5c376e`，采用驱动 610.88 的设备身份。未修改生产配置。此副本和原始证据均由 Git 忽略。
 
+## 阶段 6 · 正式 Stage1 路由和 IPS · 0.96.0
+
+基于 `cc805dce`。计划将 OpenCL Montgomery PARAM3 作为可显式选择的 GPU 算法，保持旧 cgbn 入口和检查点兼容。统一生产、调优和进度的主循环吞吐，独立统计完整墙钟和设备事件。验证两种标量、手动算子、热表、队列、断点和错误参数。在 4060 Laptop 上用相同输入比较生产和调优。证据目录为 [param3_stage1_cc805dce](../../data/experiments/param3_stage1_cc805dce/)。
+
+### 阶段 6 实现
+
+- 独立程序和模块宿主识别 `gpu_algorithm = "param3"` 及 `4`。显式单值可自动选 OpenCL，位宽列表在所选后端内检查。兼容入口仍使用原来的 Montgomery m3 阶梯。配置和 GUI 选项都从源定义生成。
+- 将主机每次提交至等待完成的累计纳秒与含最终读回的墙钟分开。进度走共享 SpeedWindow，保持单曲线位速。调优和生产摘要报告各曲线总位速。使用实际游标差，忽略填充线程、最高位和已保存的进度。
+- 调优格式 2 记录完整标量位数、LCM 倍数、有效时间和样本极差。按有效时间取中位轮，连同该轮的墙钟一起保留。格式 1 可以读入，未重新测量的行保留为缺少有效时间。手动指定算子或禁用调优时仍按注册表执行。
+- 根据同设备、驱动、容器、批量、标量倍数和相同程序内核的有效记录估计首段位数，保持原有自适应切片和停止点。具体门槛和上限见[执行器](../architecture/OPENCL.md#montgomery-param3)。
+
+### 阶段 6 验证
+
+- `build3.log`、`module.log` 为 MSVC Release 独立程序与模块构建。独立程序 SHA-256 前缀 `c1a3e5c819f3`。首次构建在修改试测接口过程中遇到调用端类型不匹配，统一为 Trial 后重建通过。选择器单测及三项生成检查通过。
+- `probe.log` 覆盖 27 组共 7520 项 GMP 对拍。`verify1/summary.json` 共 44 项，39 个正例共 283 条曲线和 5 个预期拒绝。覆盖 1 倍与 12 倍 LCM、因子、工作组填充、sigma 边界、算子混用、缓存、从 cgbn 中段断点切到 param3 和损坏主档后恢复。核对实际步数、IPS 分子及末点。另通过四任务队列。
+- `tune1.log` 记录 33 项调优和生产检查。包含单值、位宽切片、数字编号、旧入口、错误硬件及曲线、格式升级、缓存复用、标量隔离、损坏的表与手动覆盖。`portable.log` 核对 Stage2 读写共享文件时保留两种 PARAM3 格式。
+- `gui2.log` 的 GUI v2 应用测试核对执行详情、工作组和进度 IPS。首次从目标子目录启动缺少运行时 DLL，移至运行时所在的构建目录复测通过。无界面测试有 ImGui 字体图集告警，尚未验证真实窗口。Android 离线构建 Debug 应用和仪器测试包通过，`resources.log` 核对 228 个资源路径和 APK 内容。未做 Android 真机测试。
+- `matrix/` 使用旧实验二进制内核缓存的副本，不复用旧版计时。每个候选一次预热、三次热测，156 行均对照完整投影状态。第二次同命令全部命中且原文件字节不变。11 行的极差超过中位数的 10%，保留原记录。具体命令、输入及校验见 `run_matrix.py`、`matrix/meta.json`、`audit.py` 和[性能数据](../performance/STAGE1.md#opencl-param3-生产-ips)。
+
+### 阶段 6 接力验证
+
+- `dll/handoff` 复现接收端只接受 PARAM0，`dll2/handoff` 复现遗漏校验和中的 param + 1。Stage1 发布、批次校验与 Stage2 读取统一使用 [Montgomery 校验和](../../src/io/montgomery_checksum.h)。Stage2 从 sigma 恢复 A24，参数化进入记录哈希、无因子回执、执行日志和结果。接收 PARAM3 需要非零 B2，混合参数化须分开选择记录范围。
+- `dll3` 在修改共享 Record 布局后增量构建，处理相同参数化时报告混合范围并发生堆异常。保留失败构建和日志。新目录全量构建 `module4.log` 生成宿主 `0a803a80ac69` 和 OpenCL 模块 `623053f8c491`。最终独立程序 `3bdbe22a4b2d` 从 0.95.1 的检查点恢复通过，见 `standalone/`。最终模块使用独立程序中段断点，主档、备份和算子切换通过，见 `dll4/summary.json`。
+- `dll4/handoff/` 记录 2¹²⁷−1、B1=64、B2=2000、起始 sigma 20261203 的三条曲线。Stage1 完成后再启动一次，队列仍只有一份接力任务。OpenCL Stage2 核对并消费记录 1 至 3，每条保持 param=3 和原 sigma。另用 11131 × (2¹⁰⁷−1) 与相同起始 sigma，独立整数阶梯确认 B1=64 时未命中，标量追加素数 101 后命中 11131。实际 OpenCL Stage2 在 B2=300、D=30 找到该因子。损坏校验和、参数前缀冲突、sigma 溢出及 PARAM2 均被拒绝。复现用 [整曲线测试](../../tools/test/test_opencl_param3.py) 的 `--queue --consume`，需要包含 OpenCL Stage2 的宿主。
+- `final.py` 和 `final/` 使用最终 DLL 在 127 位、1024 条曲线、B1=2000 的生产任务复用实测矩阵，保存点与配对测试逐条相同，调优文件不变。Stage2 另核对 PARAM0 sigma=26 和 PARAM3 sigma=1 的完整续算，拒绝将两种参数化放在同一执行范围。
+- 本机 0.96.0 调优表副本位于 [data/benchmarks](../../data/benchmarks/tune-param3-4060lp-0.96.0.toml)，SHA-256 前缀 `14e2b68cde76`。程序版本、设备和驱动必须匹配。未改动生产配置。
+
 ## 后续工作
 
-1. 把 PARAM3 算子调优接入跨算法选择，补测同一设备的 B1、曲线批量与常驻队列吞吐。保持曲线模型、参数化、sigma 和标量规则不变。
+1. 评估相同 m3 构造下的跨实现成本选型，补测同一设备的 B1、曲线批量与常驻队列吞吐。保持曲线模型、参数化、sigma 和标量规则不变。
 2. 对 1024 位对称平方测试分块展开，测量寄存器与本地存储，验证能否超过现有 FIOS。针对相近候选增加重复测量与波动评估。
-3. 补充 Linux、Android 真机、Intel／Qualcomm 实机、宽容器与协作内核、真实中断和更多跨设备恢复样本。尚未验证完整 Stage2 接力、最小 B1/B2 等价或正式发布包。
+3. 补充 Linux、Android 真机、Intel／Qualcomm 实机、宽容器与协作内核、真实中断和更多跨设备恢复样本。继续验证 CUDA Stage2 接力、不同 B1/B2 的因子等价性、跨进程停止重启和正式发布包。

@@ -70,7 +70,7 @@ Queue input and Stage2 handoff:
   --worker <N>        Select [worker.N] settings and [Worker #N] in worktodo.
                        N is 1-based; default 1.
   Queue curve/param/count are configured in TOML or the work line. --param,
-  --curve, --lcm, -gpucurves and -save/-savea are direct-run options.
+  --curve, -gpucurves and -save/-savea are direct-run options. --lcm also applies to PARAM3 tune.
   Stage1 worktodo formats:
     ECM|ECM2=[AID,]k,b,n,c,B1,B2,curves[,"known-factors"]
     ECMSTAGE1=[AID,]k,b,n,c,filename,B2-or-zero,skip_curves,num_curves[,"known-factors"]
@@ -103,7 +103,8 @@ Queue input and Stage2 handoff:
 GPU execution:
   --gpu-backend <MODE> auto|cuda|opencl (backend routing on Windows).
   -d <INDEX>          GPU device index (default 0).
-  --gpu-algorithm <A> 1|2|3|cgbn|ntt|thread or a quoted slice list.
+  --gpu-algorithm <A> 1|2|3|4|cgbn|ntt|thread|param3 or a quoted slice list.
+                       param3 requires OpenCL Montgomery --param m3.
                        Default: ")" << gpu_algorithm_default << R"("; ranges use actual modulus bits.
                        CUDA Goldilocks NTT: full 2^p-1 or a known-factor Mersenne assignment;
                        )" << ecm_stage1::stage1_ntt_min_exponent << " <= p <= "
@@ -420,7 +421,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 if (!ecm_stage1::parse_curve_model(value, selection.curve))
                     reject();
             } else if (key == "--gpu-algorithm") {
-                expected = "1|2|3|cgbn|ntt|thread or slice list";
+                expected = "1|2|3|4|cgbn|ntt|thread|param3 or slice list";
                 if (!ecm_stage1::parse_gpu_algorithm_policy(value, selection))
                     reject();
             } else if (key == "--gpu-backend") {

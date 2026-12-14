@@ -353,7 +353,7 @@ bool validate_cli_mode(const ParsedCli& input, std::string& error) {
         return false;
     }
     if (!input.param3_tune.empty() && (input.tune_exhaustive || input.tune_seconds ||
-        input.tune_grid.exact_width || input.has("--naf-w") || input.has("--lcm") ||
+        input.tune_grid.exact_width || input.has("--naf-w") ||
         input.has("--wg") || input.has("--local") || input.has("--force-normalize") ||
         input.has("--mul") || input.has("--sqr") || input.has("--add") || input.has("--sub") ||
         input.has("--special-mult"))) {
@@ -479,6 +479,10 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
             s.gpu_algorithm = input.selection.gpu_algorithm;
             s.gpu_algorithm_rules = input.selection.gpu_algorithm_rules;
         }
+        if (!input.param3_tune.empty() && input.has("--gpu-algorithm") &&
+            (!s.gpu_algorithm_rules.empty() || (s.gpu_algorithm != ecm_stage1::GpuAlgorithm::Param3 &&
+                                               s.gpu_algorithm != ecm_stage1::GpuAlgorithm::Cgbn)))
+            throw std::runtime_error("PARAM3 tune requires the OpenCL PARAM3 algorithm");
         if (input.has("--wg"))
             cfg.cuda_thread_block_size = cfg.wg_size ? cfg.wg_size : 128;
         if (input.has("--hardware"))
@@ -686,6 +690,14 @@ bool stage1_selection_error(const ecm_stage1::Selection& selection, std::string&
 #else
     constexpr bool cuda_thread_supported = ECM_HAS_CUDA_STAGE1 != 0;
 #endif
+    if (selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Param3) {
+        if (selection.target != ecm_stage1::ExecutionTarget::Gpu ||
+            selection.curve != ecm_stage1::CurveModel::Montgomery || selection.gpu_param != 3 ||
+            ECM_HAS_CUDA_STAGE1) {
+            error = "Stage1 param3 requires OpenCL GPU Montgomery --param m3";
+            return true;
+        }
+    }
     if (selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Thread &&
         (!cuda_thread_supported || selection.target != ecm_stage1::ExecutionTarget::Gpu ||
          selection.curve != ecm_stage1::CurveModel::Edwards)) {

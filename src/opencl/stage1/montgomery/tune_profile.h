@@ -30,26 +30,29 @@ struct Row {
     uint64_t b1, scalar_bits;
     string mul, sqr;
     unsigned wg, wide, repeats;
-    uint64_t loop_ns;
+    uint64_t loop_ns; // Wall time of the median active-time run, including final readback.
+    unsigned multiplier = 1;
+    uint64_t active_ns = 0, spread_ns = 0; // Zero active_ns identifies a migrated format-1 row.
 
     auto key() const {
-        return std::make_tuple(device, driver, width, batch, b1, bits, mul, sqr, wg, wide);
+        return std::make_tuple(device, driver, width, batch, b1, bits, mul, sqr, wg, wide, multiplier);
     }
     Cells cells() const {
         return {'"'+device+'"', '"'+driver+'"', '"'+kernel+'"', to_string(width), to_string(bits),
             to_string(batch), to_string(b1), to_string(scalar_bits), '"'+mul+'"', '"'+sqr+'"',
-            to_string(wg), to_string(wide), to_string(repeats), to_string(loop_ns)};
+            to_string(wg), to_string(wide), to_string(repeats), to_string(loop_ns),
+            to_string(multiplier), to_string(active_ns), to_string(spread_ns)};
     }
 };
 using Rows = std::map<decltype(Row{}.key()), Row>;
 inline const Cells header = {
     "\"device_key\"", "\"driver_key\"", "\"kernel_key\"", "\"container_bits\"", "\"reference_bits\"",
     "\"batch\"", "\"b1\"", "\"scalar_bits\"", "\"mul\"", "\"sqr\"", "\"work_group\"",
-    "\"wide_inputs\"", "\"repeats\"", "\"loop_ns\""
+    "\"wide_inputs\"", "\"repeats\"", "\"loop_ns\"", "\"scalar_multiplier\"", "\"active_ns\"", "\"spread_ns\""
 };
 
-inline Row parse(const Cells& c) {
-    if (c.size() != header.size()) throw std::runtime_error("invalid PARAM3 matrix row width");
+inline Row parse(const Cells& c, bool legacy) {
+    if (c.size() != header.size() - (legacy ? 3 : 0)) throw std::runtime_error("invalid PARAM3 matrix row width");
     const auto id = [](const string& v) {
         if (v.size() < 3 || v.size() > 66 || v.front() != '"' || v.back() != '"' ||
             v.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_", 1) != v.size()-1)
@@ -60,6 +63,14 @@ inline Row parse(const Cells& c) {
     Row r{id(c[0]),id(c[1]),id(c[2]),u(3,192,1024),u(4,32,1018),u(5,1,UINT32_MAX),
           number(c[6],2,5000000000ull),number(c[7],2,INT64_MAX),id(c[8]),id(c[9]),
           u(10,0,1024),u(11,0,1),u(12,1,21),number(c[13],1,INT64_MAX)};
+    if (!legacy) {
+        r.multiplier = u(14,1,12);
+        r.active_ns = number(c[15],0,r.loop_ns);
+        r.spread_ns = number(c[16],0,INT64_MAX);
+        if ((r.multiplier != 1 && r.multiplier != 12) ||
+            (!r.active_ns && (r.multiplier != 1 || r.spread_ns)) || (r.repeats == 1 && r.spread_ns))
+            throw std::runtime_error("invalid PARAM3 timing");
+    }
     if (r.bits + 6 > r.width || !(r.repeats & 1)) throw std::runtime_error("invalid PARAM3 matrix bounds");
     return r;
 }
@@ -73,7 +84,7 @@ inline Section read(const string& bytes, bool keep_other) {
     Section result;
     enum class State { Other, Format, Matrix, Header, Data, Done };
     State state = State::Other;
-    bool seen = false;
+    bool seen = false, legacy = false;
     std::istringstream in(bytes);
     for (string line; std::getline(in,line);) {
         std::string_view s(line);
@@ -96,17 +107,20 @@ inline Section read(const string& bytes, bool keep_other) {
             continue;
         }
         if (s.empty() || s.front() == '#') continue;
-        if (state == State::Format && s == "format = 1") state = State::Matrix;
+        if (state == State::Format && (s == "format = 1" || s == "format = 2")) {
+            legacy = s == "format = 1";
+            state = State::Matrix;
+        }
         else if (state == State::Matrix && s == "matrix = [") state = State::Header;
         else if (state == State::Data && s == "]") state = State::Done;
         else if (state == State::Header || state == State::Data) {
             if (s.back() == ',') s.remove_suffix(1);
             const auto cells = read_matrix_row(s);
             if (state == State::Header) {
-                if (cells != header) throw std::runtime_error("invalid PARAM3 matrix header");
+                if (legacy ? cells != Cells(header.begin(),header.end()-3) : cells != header) throw std::runtime_error("invalid PARAM3 matrix header");
                 state = State::Data;
             } else {
-                const auto r = parse(cells);
+                const auto r = parse(cells,legacy);
                 if (!result.rows.emplace(r.key(),r).second) throw std::runtime_error("duplicate PARAM3 row");
             }
         } else throw std::runtime_error("unexpected [param3.opencl] content");
@@ -129,13 +143,13 @@ inline void publish(const string& path, const Rows& measured, bool force) {
     for (const auto& [key,row] : measured) {
         auto it = section.rows.find(key);
         if (!force && it != section.rows.end() && it->second.kernel == row.kernel &&
-            it->second.repeats > row.repeats) continue;
+            it->second.active_ns && it->second.repeats > row.repeats) continue;
         section.rows[key] = row;
     }
     std::vector<Cells> matrix{header};
     for (const auto& entry : section.rows) matrix.push_back(entry.second.cells());
     std::ostringstream out;
-    out << section.other << opencl_param3_section << "\nformat = 1\n";
+    out << section.other << opencl_param3_section << "\nformat = 2\n";
     write_aligned_matrix(out, matrix);
     writer.write(out.str());
 }

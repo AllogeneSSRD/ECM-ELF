@@ -67,7 +67,7 @@ inline constexpr BusinessOption business_options[]={
     {"stage1","ckpt_seconds","<x:R,finite,x>=0>","option_stage1_ckpt_seconds","double",false,false,0,0},
     {"stage1","device","<x:Z,0..device_count-1>","option_stage1_device","int",false,false,0,0},
     {"stage1","gpu_param","[0|2|3]","option_stage1_gpu_param","int",false,false,0,0},
-    {"stage1","gpu_algorithm","[1|2|3|cgbn|ntt|thread|slice list]","option_stage1_gpu_algorithm","int|string",false,false,0,0},
+    {"stage1","gpu_algorithm","[1|2|3|4|cgbn|ntt|thread|param3|slice list]","option_stage1_gpu_algorithm","int|string",false,false,0,0},
     {"stage1","stage1_random_sigma","[false|true|0|1]","option_stage1_stage1_random_sigma","bool",false,false,0,0},
     {"stage1","cuda_thread_block_size","[32|64|128|256]","option_stage1_cuda_thread_block_size","int",false,false,0,0},
     {"stage1","ntt_convolution","[auto|linear|weighted|13|20|21|prpll-3161|prpll-323161]","option_stage1_ntt_convolution","string",false,false,0,0},

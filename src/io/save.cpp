@@ -1,4 +1,5 @@
 #include "ecm/io/save.h"
+#include "montgomery_checksum.h"
 
 #include "ecm/platform/program_version.h"
 #include "ecm/platform/logging.h"
@@ -36,8 +37,6 @@
 #endif
 
 namespace {
-
-constexpr unsigned long CHKSUMMOD = 4294967291UL;
 
 std::string mpz_to_dec_string(const mpz_t v) {
     char* s = mpz_get_str(nullptr, 10, v);
@@ -118,28 +117,20 @@ std::string ecm_encode_mont_save(mpz_srcptr n, double b1, int param,
                                  const std::vector<EcmSavePoint>& points,
                                  const std::string& expression) {
     std::ostringstream out;
-    ecm_edwards::Integer sigma, checksum;
+    const auto bound = std::llround(b1);
     const auto now = std::time(nullptr);
     char timebuf[128] = {0};
     if (const auto* local = std::localtime(&now))
         std::strftime(timebuf, sizeof(timebuf), "%a %b %d %H:%M:%S %Y", local);
     const auto who = build_who_field();
     for (const auto& point : points) {
-        // unsigned long is only 32 bits on Windows; retain the full sigma.
-        mpz_set_ui(sigma.v, static_cast<unsigned long>(point.sigma >> 32));
-        mpz_mul_2exp(sigma.v, sigma.v, 32);
-        mpz_add_ui(sigma.v, sigma.v, static_cast<unsigned long>(point.sigma & 0xffffffffull));
-        mpz_set_d(checksum.v, b1);
-        mpz_mul_ui(checksum.v, checksum.v, mpz_fdiv_ui(sigma.v, CHKSUMMOD));
-        mpz_mul_ui(checksum.v, checksum.v, mpz_fdiv_ui(n, CHKSUMMOD));
-        mpz_mul_ui(checksum.v, checksum.v, mpz_fdiv_ui(point.value, CHKSUMMOD));
-        mpz_mul_ui(checksum.v, checksum.v, static_cast<unsigned long>(param + 1) % CHKSUMMOD);
+        const auto checksum = ecm_save::montgomery_checksum(n, point.value, bound, point.sigma, param);
         out << "METHOD=ECM";
         if (param)
             out << "; PARAM=" << param;
-        out << "; SIGMA=" << mpz_to_dec_string(sigma.v) << "; B1=" << std::llround(b1)
+        out << "; SIGMA=" << point.sigma << "; B1=" << bound
             << "; N=" << expression << "; X=0x" << ecm_edwards::hex(point.value)
-            << "; CHECKSUM=" << mpz_fdiv_ui(checksum.v, CHKSUMMOD)
+            << "; CHECKSUM=" << checksum
             << "; PROGRAM=" << ecm_program::name << "; X0=0x0; Y0=0x0;"
             << (who.empty() ? "" : " WHO=" + who + ";") << " TIME=" << timebuf << ";\n";
     }
@@ -678,11 +669,7 @@ void validate_batch(const Range& range, mpz_srcptr expected, uint64_t expected_b
             const auto actual_param = fields.count("PARAM") ? integer("PARAM") : 0;
             if (fields.at("METHOD") != "ECM" || actual_param != uint64_t(param))
                 throw std::runtime_error("save curve/param differs from completed batch");
-            constexpr uint64_t prime = 4294967291ull;
-            checksum = (b1 % prime) * (sigma % prime) % prime;
-            checksum = checksum * mpz_fdiv_ui(n.v, static_cast<unsigned long>(prime)) % prime;
-            checksum = checksum * mpz_fdiv_ui(x.v, static_cast<unsigned long>(prime)) % prime;
-            checksum = checksum * (uint64_t(param) + 1) % prime;
+            checksum = ecm_save::montgomery_checksum(n.v, x.v, b1, sigma, param);
         }
         const auto actual_checksum = integer("CHECKSUM");
         if (actual_checksum != checksum)

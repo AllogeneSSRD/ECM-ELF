@@ -1152,12 +1152,12 @@
       "field": "gpu_algorithm",
       "type": "int|string",
       "default": "ntt[8192:], cgbn[]",
-      "domain": "[1|2|3|cgbn|ntt|thread|slice list]",
-      "fx": "algorithm(S1 CUDA)",
+      "domain": "[1|2|3|4|cgbn|ntt|thread|param3|slice list]",
+      "fx": "algorithm(S1 GPU)",
       "parser": "legacy",
       "description": [
-        "Stage1 GPU algorithm, case-insensitive. Single values 1/cgbn, 2/ntt and 3/thread explicitly select an algorithm. A slice list tries compatible algorithms from left to right at the actual modulus width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA and OpenCL NTT support Edwards and Montgomery PARAM0 on full Mersenne arithmetic, including eligible known-factor carriers. CUDA thread requires Edwards up to 1024 bits. The cgbn rule uses the linked OpenCL algorithm on an OpenCL worker.",
-        "Stage1 GPU 算法，不区分大小写。单值 1/cgbn、2/ntt 和 3/thread 显式指定算法。切片列表按实际模数位宽从左到右尝试可用的算法，含下界、不含上界，空括号匹配任意位宽。CUDA 和 OpenCL NTT 支持 Edwards 和 Montgomery PARAM0，使用完整梅森数算术，可承载合格的已知因子任务。CUDA thread 支持最高 1024 bit 的 Edwards。OpenCL worker 的 cgbn 规则使用其原有 OpenCL 算法。"
+        "Stage1 GPU algorithm, case-insensitive. Single values 1/cgbn, 2/ntt, 3/thread and 4/param3 explicitly select an algorithm. param3 requires OpenCL Montgomery m3. A single param3 routes an automatic backend to OpenCL. Lists run on the selected backend. A slice list tries compatible algorithms from left to right at the actual modulus width, with inclusive starts and exclusive ends. Empty brackets match any width. CUDA and OpenCL NTT support Edwards and Montgomery PARAM0 on full Mersenne arithmetic, including eligible known-factor carriers. CUDA thread requires Edwards up to 1024 bits. The cgbn rule uses the linked OpenCL algorithm on an OpenCL worker.",
+        "Stage1 GPU 算法，不区分大小写。单值 1/cgbn、2/ntt、3/thread 和 4/param3 显式指定算法。param3 仅支持 OpenCL Montgomery m3，单独指定时自动后端选择 OpenCL。列表在已选后端内匹配。切片列表按实际模数位宽从左到右尝试可用的算法，含下界、不含上界，空括号匹配任意位宽。CUDA 和 OpenCL NTT 支持 Edwards 和 Montgomery PARAM0，使用完整梅森数算术，可承载合格的已知因子任务。CUDA thread 支持最高 1024 bit 的 Edwards。OpenCL worker 的 cgbn 规则使用其原有 OpenCL 算法。"
       ]
     },
     {

@@ -6,6 +6,7 @@
 #include "../../io/files.h"
 #include "modulus.h"
 #include "ecm/io/save.h"
+#include "../../io/montgomery_checksum.h"
 #include "common/curve/edwards.h"
 #include <algorithm>
 #include <cctype>
@@ -25,11 +26,6 @@ std::string number(const mpz_t z, int base) {
     std::vector<char> buf(mpz_sizeinbase(z, base) + 3);
     mpz_get_str(buf.data(), base, z);
     return buf.data();
-}
-void set64(mpz_t z, uint64_t n) {
-    mpz_set_ui(z, static_cast<unsigned long>(n >> 32));
-    mpz_mul_2exp(z, z, 32);
-    mpz_add_ui(z, z, static_cast<unsigned long>(n & 0xffffffffu));
 }
 uint64_t u64(std::string s,const char *label) {
     return ecm_config::unsigned_integer(std::move(s),label);
@@ -76,16 +72,21 @@ Record parse_record(std::string line,unsigned input_max_bits,EdwardsPreparation 
                    (fields["STATUS"]!="POINT" && fields["STATUS"]!="FACTOR" && fields["STATUS"]!="IDENTITY") ||
                    !fields.count("CHECKSUM")))
         throw std::runtime_error("invalid Edwards save identity (VERSION=1, SCALAR=48LCM, STATUS and CHECKSUM required; PARAM forbidden)");
-    if (fields.count("PARAM") && u64(fields["PARAM"], "PARAM") != 0)
-        throw std::runtime_error("only Suyama PARAM=0 text saves are supported");
+    const auto param = fields.count("PARAM") ? u64(fields["PARAM"], "PARAM") : 0;
+    if (param != 0 && param != 3)
+        throw std::runtime_error("Montgomery Stage2 supports PARAM=0 or PARAM=3");
     std::string sigma = fields["SIGMA"];
-    if (sigma.compare(0, 2, "0:") == 0) sigma.erase(0, 2);
+    if (sigma.size() > 1 && sigma[1] == ':') {
+        if (sigma[0] != char('0' + param)) throw std::runtime_error("SIGMA prefix conflicts with PARAM");
+        sigma.erase(0, 2);
+    }
     Record r;
+    r.param = unsigned(param);
     r.edwards=edwards;
     r.sigma = u64(sigma, "SIGMA");
     r.b1 = u64(fields["B1"], "B1");
-    if (r.sigma < (edwards?1u:6u) || r.b1 < 2) throw std::runtime_error("invalid SIGMA or B1");
-    Big n, x, z, chk, factor;
+    if (r.sigma < (edwards || param == 3 ? 1u : 6u) || (param == 3 && r.sigma > UINT32_MAX) || r.b1 < 2) throw std::runtime_error("invalid SIGMA or B1");
+    Big n, x, z, factor;
     std::string err;
     if (!ecm_parse_expression(fields["N"], n.z, &err)) throw std::runtime_error("N: " + err);
     if (mpz_cmp_ui(n.z, 3) <= 0 || !mpz_odd_p(n.z) ||
@@ -143,19 +144,28 @@ Record parse_record(std::string line,unsigned input_max_bits,EdwardsPreparation 
     } else if(!projection_target.empty()) {
         throw std::runtime_error("cofactor projection requires Edwards records");
     } else if (fields.count("CHECKSUM")) {
-        set64(chk.z, r.b1);
-        set64(factor.z, r.sigma);
-        mpz_mul(chk.z, chk.z, factor.z);
-        mpz_mul(chk.z, chk.z, n.z);
-        mpz_mul(chk.z, chk.z, x.z);
-        const uint64_t expected = mpz_fdiv_ui(chk.z, 4294967291UL);
+        const auto expected = ecm_save::montgomery_checksum(n.z, x.z, r.b1, r.sigma, r.param);
         if (u64(fields["CHECKSUM"], "CHECKSUM") != expected)
             throw std::runtime_error("save CHECKSUM mismatch");
         r.checksum = true;
     }
+    if (param == 3) {
+        // The Stage1 endpoint is already affine. Only its ladder coefficient
+        // needs reconstruction. Odd N guarantees that 2^32 is invertible.
+        Big scale, inv, a24;
+        mpz_setbit(scale.z, 32);
+        if (!mpz_invert(inv.z, scale.z, n.z)) throw std::runtime_error("invalid PARAM3 modulus");
+        mpz_mul_ui(a24.z, inv.z, static_cast<unsigned long>(r.sigma));
+        mpz_mod(a24.z, a24.z, n.z);
+        mpz_mul_2exp(z.z, a24.z, 3);
+        mpz_add_ui(z.z, z.z, 1);
+        if (mpz_cmp_ui(a24.z, 1) <= 0 || mpz_divisible_p(z.z, n.z))
+            throw std::runtime_error("degenerate PARAM3 curve in save");
+        r.a24 = number(a24.z);
+    }
     if (!edwards)
         r.hash = fingerprint(saved_n + '|' + saved_x + '|' + std::to_string(r.sigma) +
-                             '|' + std::to_string(r.b1));
+                             '|' + std::to_string(r.b1) + (param == 3 ? "|mont3" : ""));
     r.n = r.projected ? projection_target : saved_n;
     r.x = r.projected || (r.factor && !r.skip_stage2) ? number(x.z) : saved_x;
     return r;

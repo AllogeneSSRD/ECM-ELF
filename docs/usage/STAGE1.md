@@ -84,7 +84,7 @@ gpu_algorithm = "ntt[8192:], cgbn[]"
 
 `[stage1] ntt_allow_known_factors = 1` 默认允许带已知因子的梅森任务。GPU 按完整梅森数选择 NTT 长度并计算，构造、求逆、因子检查、save 和结果发布使用余因子。0 禁用这条承载路径，自动规则继续尝试后续后端，强制 `ntt` 则报错。规则仍按余因子的实际位宽匹配。例如 M15919 剥除 1782929 后为 15899 位，`"ntt[14336:], cgbn[]"` 可以选用 15919 位承载。原有 CGBN 检查点继续恢复其原后端。见 [梅森承载原理](../architecture/NTT.md#stage1-已知因子与梅森承载)。
 
-若要固定算法，可写单值 `"cgbn"`、`"ntt"`、`"thread"`（也可用 `1`、`2`、`3`）。算法名不区分大小写。单值按指定算法校验，资格不符时报错。CLI `--gpu-algorithm` 可以覆盖单值或规则列表。使用列表恢复任务时，匹配的检查点锁定原来的 GPU 算法。NTT 的调优选择只影响当前后端的计划和批量。
+若要固定算法，可写单值 `"cgbn"`、`"ntt"`、`"thread"`、`"param3"`（也可用 `1`、`2`、`3`、`4`）。算法名不区分大小写。单值按指定算法校验，资格不符时报错。CLI `--gpu-algorithm` 可以覆盖单值或规则列表。使用列表恢复任务时，匹配的检查点锁定原来的 GPU 算法。NTT 的调优选择只影响当前后端的计划和批量。
 
 ## 进度前的执行详情
 
@@ -135,14 +135,25 @@ cmake --build $build --config Release --target prepare_prac_cache
 
 ### OpenCL PARAM3 低位宽乘法
 
-Montgomery PARAM3 选择 OpenCL 的 `cgbn` 算法时，可分别指定模乘和模平方。默认按注册表选择。192、256、384、512 位容器可手动选便携 `fips`，桌面 NVIDIA 还可用 `fips_ptx`。这两种 FIPS 支持的模数最多 506 位。便携 `fios` 还支持 768 和 1024 位容器，模数最多 1018 位。各档容器均须为阶梯保留 6 位余量。
+在桌面版用 `gpu_algorithm = "param3"` 选择 OpenCL 阶梯，同时指定 `hardware = "gpu"`、`param = "m3"`。单独指定该算法时，自动后端路由到 OpenCL。显式指定 CUDA、Edwards、m0 或 m2 会报错。算法列表在当前后端内匹配，建议指定 `stage1_gpu_backend = "opencl"`。例如 `"param3[:1019], cgbn[]"` 会让低位宽 m3 使用 PARAM3，其他任务继续检查兼容规则。OpenCL 的旧 `cgbn` 入口在 m3 上使用相同的阶梯、保存格式和检查点。
+
+先按实际批量[调优](TUNE.md#param3-私有阶梯)，再用同一配置运行。以下例子在设备 1 上直接计算 1024 条曲线。队列任务由工作文件指定 B1、曲线数和保存位置，使用 `m3_` 文件名前缀选择相同的构造方式。
+
+```powershell
+.\ecm.exe stage1 --hardware gpu --param m3 --gpu-algorithm param3 -d 1 -tune "param3,bits=127,batch=1024,repeat=3" 2000
+'2^127-1' | .\ecm.exe stage1 --hardware gpu --param m3 --gpu-algorithm param3 -d 1 -sigma 3:20261203 -gpucurves 1024 -save m3_m127.save 2000 0
+```
+
+GUI 和 `GPU: [ ... ]` 进度的 `iter_per_s` 表示单条曲线的标量推进速度，按 `progress_average_seconds` 平滑。生产完成后查看 `stage1_param3_timing`，其中 `iter_per_s` 表示整批 IPS，按[调优计时口径](TUNE.md#param3-私有阶梯)计算。`steps` 是每条曲线在本次执行中推进的位数，恢复时只计剩余位。若断点已完成阶梯，新增步数与 IPS 都为零。工作组填充线程不计入曲线数。
+
+可分别指定模乘和模平方。未命中调优表时按注册表选择。192、256、384、512 位容器可手动选便携 `fips`，桌面 NVIDIA 还可用 `fips_ptx`。这两种 FIPS 支持的模数最多 506 位。便携 `fios` 还支持 768 和 1024 位容器，模数最多 1018 位。各档容器均须为阶梯保留 6 位余量。
 
 ```toml
 [stage1]
 param = "m3"
 hardware = "gpu"
 stage1_gpu_backend = "opencl"
-gpu_algorithm = "cgbn"
+gpu_algorithm = "param3"
 opencl_kernel_mul = "fips_ptx"
 opencl_kernel_sqr = "fips_ptx"
 ```

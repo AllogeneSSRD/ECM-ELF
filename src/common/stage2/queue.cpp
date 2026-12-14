@@ -168,7 +168,7 @@ void append_fatal_log(const std::string& message) {
 namespace {
 std::string checkpoint_nf_key(const Record& r, const std::string& b2) {
     return ecm_stage2::sha256_text(r.n+"|"+std::to_string(r.sigma)+"|"+
-        std::to_string(r.b1)+"|"+b2+(r.edwards?"|ed":"|mont0"));
+        std::to_string(r.b1)+"|"+b2+(r.edwards?"|ed":r.param==3?"|mont3":"|mont0"));
 }
 
 void publish_outcomes(stage2_queue::State& state, const fs::path& progress, bool final = false) {
@@ -532,7 +532,11 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                     throw TaskInputError(fields.task.modulus_from_save ?
                         "ECMSTAGE2N selected save records must have the same N" : "worktodo N differs from save N");
                 if(queue&&r.b1!=plan.front().b1)throw TaskInputError("queue saves must have the same B1");
+                if(r.param!=plan.front().param)
+                    throw TaskInputError("select a separate save range for Montgomery PARAM3");
                 if(close_only || r.skip_stage2)continue;
+                if(r.param==3 && !b2)
+                    throw std::runtime_error("Montgomery PARAM3 Stage2 requires an explicit B2");
                 if(engine.validate)engine.validate(r,b2);
                 if(!b2 && engine.resolve_b2) {
                     b2=engine.resolve_b2(o,r,report);
@@ -797,7 +801,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
             if(stage2_log::enabled(stage2_log::curve)||o.dry)
                 report("curve_start: "+std::to_string(i+1)+"/"+std::to_string(plan.size())+" record="+std::to_string(r.index)+
                        " sigma="+std::to_string(r.sigma)+" B1="+std::to_string(r.b1)+" checksum="+(r.checksum?"verified":"absent")+
-                       " curve_model="+(r.edwards?std::string("ed"):std::string("mont"))+(r.edwards?"":" param=0"));
+                       " curve_model="+(r.edwards?std::string("ed"):std::string("mont"))+(r.edwards?"":" param="+std::to_string(r.param)));
             if(o.dry)continue;
             if(o.plan_only) {
                 engine.plan(o,r,b2,d);

@@ -34,8 +34,7 @@
 
 #include <ctime>
 
-// Progress bar (indicators header-only library)
-#include "../../../../include/indicators/indicators.hpp"
+#include "ecm/stage1/progress.h"
 
 namespace param3 = ecm_opencl_stage1::param3;
 param3::Program& param3::worker_program() {
@@ -232,7 +231,8 @@ extern "C" int gpu_prepare_opencl(size_t n_log2, int verbose, const char *gpu_mu
 int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::ComputationResult& result,
                     mpz_srcptr N, mpz_srcptr s, uint32_t curves, uint32_t& first,
                     unsigned long checkpoint_interval_ms, float& elapsed_ms, int verbose, Operators ops,
-                    const Plan* selected, std::vector<uint32_t>* tune_rows) {
+                    const Plan* selected, Trial* trial) {
+    auto* tune_rows = trial ? &trial->rows : nullptr;
     if (mpz_cmp_ui(N, 1) <= 0 || mpz_even_p(N)) return ECM_ERROR;
     uint32_t sigma = first;
     if (!ecm_stage1::montgomery_sigma_batch_fits(sigma, curves, 3)) {
@@ -363,11 +363,12 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
 
         opencl_dump_begin(dump, verbose);
         ecm_stage1::log_execution_details(ecm_stage1::CurveModel::Montgomery, 3, "opencl",
-            "kernel_weight=" + std::to_string(BITS) +
+            "algorithm=param3 field_mul=" + std::string(build.mul->id) + " field_sqr=" + build.sqr->id +
+            " kernel_weight=" + std::to_string(BITS) +
             " tpi=" + std::to_string(tpi) +
             " kernel=" + (build.local ? "local" : "global") +
             " workgroup=" + (local_ptr ? std::to_string(local_wg) : "auto") +
-            " chain=ladder modulus_bits=" + std::to_string(n_log2) +
+            " chain=ladder iter_total=" + std::to_string(s_num_bits - 1) + " modulus_bits=" + std::to_string(n_log2) +
             " device=" + std::to_string(device_index) +
             " curves=" + std::to_string(curves) +
             " ckpt_ms=" + std::to_string(checkpoint_interval_ms) +
@@ -375,26 +376,16 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     }
     const bool sync_each_batch = !tune_rows && (dump.enabled || ecm_runtime_config().sync_each_batch);
 
+    if (!sync_each_batch && plan.ns_per_step > 0) {
+        const double target_ms = checkpoint_interval_ms ? std::min(5.0, double(checkpoint_interval_ms)) : 5.0;
+        batch_size = uint64_t(std::clamp(target_ms * 1e6 / plan.ns_per_step, 1.0, 1024.0));
+    }
     const auto checkpoint_epoch = steady_clock::now();
     auto last_checkpoint_wall = checkpoint_epoch;
 
-    // ── Progress bar ──────────────────────────────────────────────────────
-    indicators::ProgressBar bar{
-        indicators::option::BarWidth{40},
-        indicators::option::Start{"["},
-        indicators::option::Fill{"="},
-        indicators::option::Lead{">"},
-        indicators::option::Remainder{" "},
-        indicators::option::End{"]"},
-        indicators::option::PrefixText{"GPU: "},
-        indicators::option::PostfixText{""},
-        indicators::option::ShowElapsedTime{true},
-        indicators::option::ShowRemainingTime{true},
-        indicators::option::ForegroundColor{indicators::Color::cyan},
-        indicators::option::FontStyles{
-            std::vector<indicators::FontStyle>{indicators::FontStyle::bold}}
-    };
-    // ──────────────────────────────────────────────────────────────────────
+    ecm_stage1_gpu_progress::SpeedWindow speed;
+    auto last_report = checkpoint_epoch;
+    uint64_t active_ns = 0;
     const auto initial_batches = batches_complete;
     const auto initial_cursor = s_partial;
     auto save_progress = [&]() {
@@ -448,6 +439,8 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
             break;
         }
         err = clFinish(ctx.queue);
+        const auto finished = steady_clock::now();
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(finished - t0).count();
         if (event) {
             cl_ulong begin = 0, end = 0;
             auto stamp = [&](cl_profiling_info field, cl_ulong& ns) {
@@ -463,6 +456,7 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
             break;
         }
 
+        active_ns += ns;
         if (sync_each_batch) {
             err = clEnqueueReadBuffer(ctx.queue, gpu_data, CL_TRUE, 0, data_size, data, 0,
                                       nullptr, nullptr);
@@ -496,28 +490,22 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
                 last_checkpoint_wall = now_wall;
         }
 
-        // ── Update progress bar (every batch) ────────────────────────────────
-        if (!tune_rows) {
-            double pct =
-                (s_num_bits > 0u) ? (100.0 * (double)s_partial / (double)s_num_bits) : 0.0;
-            if (pct > 100.0) pct = 100.0;
-            bar.set_progress(static_cast<float>(pct));
-
-            double per_curve_ms = (curves > 0u) ? (batch_ms / (double)curves) : 0.0;
-            char postfix[160];
-            snprintf(postfix, sizeof(postfix), "%.1f%%  %llu, +%llu bits (~%.1f ms/curve)",
-                     pct,
-                     (unsigned long long)s_partial, (unsigned long long)this_batch,
-                     per_curve_ms);
-            bar.set_option(indicators::option::PostfixText{postfix});
+        if (!trial) {
+            speed.add(double(this_batch), double(ns) / 1e6);
+            if (s_partial == s_num_bits || finished - last_report >= std::chrono::seconds(1)) {
+                const auto text = ecm_stage1_gpu_progress::line(
+                    100.0 * double(s_partial - 1) / double(s_num_bits - 1), s_partial - 1, this_batch, "bits",
+                    speed.per_curve(s_num_bits - 1, curves), elapsed_ms / 1000.0,
+                    speed.remaining(s_num_bits, s_partial), speed.speed() * 1000);
+                ecm_ts_fprintf(stdout, "%s\n", text.c_str());
+                std::fflush(stdout);
+                last_report = finished;
+            }
         }
 
         // ── Ctrl+C → break early ─────────────────────────────────────
         if (ecm_stage1_stop_requested()) break;
     }
-
-    // ── Mark progress bar complete ──────────────────────────────────────
-    if (!tune_rows) bar.mark_as_completed();
 
     // ── Ctrl+C: save checkpoint before normal exit ─────────────────────
     if (ecm_stage1_stop_requested()) {
@@ -553,12 +541,23 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     // Tune compares all five canonical slots outside the timed interval.
     if (tune_rows) {
         if (err != CL_SUCCESS) return ECM_ERROR;
+        trial->active_ns = active_ns;
+        trial->wall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t_global_end - t_global_start).count();
         tune_rows->assign(data, data + data_size / sizeof(uint32_t));
         return ECM_NO_FACTOR_FOUND;
     }
     opencl_dump_end(dump);
     first = sigma;
-    return err == CL_SUCCESS ? process_results(result, N, data, limbs, curves, sigma) : ECM_ERROR;
+    if (err != CL_SUCCESS) return ECM_ERROR;
+    const auto status = process_results(result, N, data, limbs, curves, sigma);
+    if (status != ECM_ERROR) {
+        ecm_ts_fprintf(stdout, "stage1_param3_timing: curves=%u scalar_bits=%llu steps=%llu dispatches=%d"
+                       " active_ns=%llu wall_ms=%.6f iter_per_s=%.3f resume=%d\n",
+                       curves, (unsigned long long)s_num_bits, (unsigned long long)kernel_bits_processed,
+                       batches_complete - initial_batches, (unsigned long long)active_ns, double(elapsed_ms),
+                       iterations_per_second(curves, kernel_bits_processed, active_ns), int(ckpt_loaded));
+    }
+    return status;
 }
 
 // Compatibility entry for callers using the old factor/flag arrays.

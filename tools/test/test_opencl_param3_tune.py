@@ -23,7 +23,7 @@ def main():
     profile.write_text(other, encoding="ascii")
     config = root / "ecm.toml"
     config.write_text('config_version = 4\n[shared]\nlog_file = ""\ntune_file = "mixed.toml"\n'
-                      '[stage1]\nhardware = "gpu"\nparam = "m3"\ngpu_algorithm = "cgbn"\n'
+                      '[stage1]\nhardware = "gpu"\nparam = "m3"\ngpu_algorithm = "param3"\n'
                       'stage1_gpu_backend = "opencl"\nhandoff_mode = "off"\n', encoding="ascii")
     base = [exe, "stage1", "--config", config, "-d", str(a.device), "--kernel-cache-dir", root/"cache"]
     spec = "param3,bits=127,batch=3,repeat=1"
@@ -42,7 +42,11 @@ def main():
     run("conflict", "-tune", spec, "--param", "e", reject=True)
     run("manual-conflict", "-tune", spec, "--mul", "fios", reject=True)
     assert profile.read_text() == other
-    run("measure", "-tune", spec, "128")
+    for name, flags in (("edwards", ["--param", "e"]), ("param0", ["--param", "m0"]),
+                        ("cuda", ["--gpu-backend", "cuda"])):
+        run(name, *flags, "-gpucurves", "1", "64", "0", n=2**107-1, reject=True)
+    run("wrong-algo", "--gpu-algorithm", "ntt", "-tune", spec, reject=True)
+    measured = run("measure", "-tune", spec, "128")
     raw = profile.read_text()
     assert raw.startswith(other)
     matrix = tomllib.loads(raw)["param3"]["opencl"]["matrix"]
@@ -54,20 +58,31 @@ def main():
     assert f"measured=0 reused={len(rows)}" in run("cached", "-tune", spec, "128")
     assert "best=" in (root / "cached.log").read_text(errors="replace")
     assert raw == profile.read_text()
-    best = min(rows, key=lambda r: r["loop_ns"])
+    assert tomllib.loads(raw)["param3"]["opencl"]["format"] == 2
+    assert all(0 < r["active_ns"] <= r["loop_ns"] and r["scalar_multiplier"] == 1 for r in rows)
+    best = min(rows, key=lambda r: r["active_ns"])
+    steps = lcm(*range(1,129)).bit_length()-1
+    for log in (measured, (root / "cached.log").read_text(errors="replace")):
+        line = next(line for line in log.splitlines() if "PARAM3 tune complete:" in line)
+        rate = float(re.search(r"iter_per_s=(\S+)", line)[1])
+        assert abs(rate * best["active_ns"] / (steps * 3e9) - 1) < 1e-8
 
-    def check(name, *args, batch=3, hit=False):
+    def check(name, *args, batch=3, hit=False, multiplier=1):
         n = (1 << 107)-1
         out = root / (name+".save")
-        log = run(name, "-sigma", "3:20261203", "-gpucurves", str(batch), "-save", out, *args, "64", "0", n=n)
+        log = run(name, "-sigma", "3:20261203", "-gpucurves", str(batch), "-save", out, *args, "--lcm", str(multiplier), "64", "0", n=n)
         assert ("PARAM3 tune hit:" in log) == hit, log[-1500:]
         if hit:
             assert f"loop_ns={best['loop_ns']}" in log
             assert f"mul={best['mul']}, sqr={best['sqr']}," in log
             assert f"extra_normalize=0 wide_inputs={best['wide_inputs']}" in log
-        assert saved(out) == {s: reference(n,s,lcm(*range(1,65))) for s in range(20261203,20261203+batch)}
+        assert saved(out) == {s: reference(n,s,multiplier*lcm(*range(1,65))) for s in range(20261203,20261203+batch)}
 
     check("auto", hit=True)
+    check("legacy", "--gpu-algorithm", "cgbn", hit=True)
+    check("slice", "--gpu-algorithm", "ntt[], param3[:1019]", hit=True)
+    check("numeric", "--gpu-algorithm", "4", "--gpu-backend", "auto", hit=True)
+    check("no12", multiplier=12)
     check("manual", "--sqr", "fios_sym")
     check("force", "--force-normalize", "1")
     check("workgroup", "--wg", "16")
@@ -87,6 +102,22 @@ def main():
     log = run("refresh", "-tune", spec+",force", "128")
     assert re.search(r"measured=[1-9]\d* reused=0", log)
     assert len(tomllib.loads(profile.read_text())["param3"]["opencl"]["matrix"]) == len(matrix)
+    # Format 1 includes readback. Do not re-label it as active time.
+    import json
+    old = other + "[param3.opencl]\nformat = 1\nmatrix = [\n" + "".join(
+        json.dumps(row[:-3]) + ",\n" for row in matrix) + "]\n"
+    profile.write_text(old, encoding="ascii")
+    check("old")
+    assert "reused=0" in run("upgrade", "-tune", spec, "128")
+    upgraded = profile.read_text()
+    assert upgraded.startswith(other)
+    assert "scalar_multiplier=12" in run("times12", "--lcm", "12", "-tune", spec, "128")
+    matrix12 = tomllib.loads(profile.read_text())["param3"]["opencl"]["matrix"]
+    twins = [dict(zip(matrix12[0], r, strict=True)) for r in matrix12[1:]]
+    assert len(twins) == 2*len(rows)
+    best = min((r for r in twins if r["scalar_multiplier"] == 12), key=lambda r: r["active_ns"])
+    assert best["scalar_bits"] == (12*lcm(*range(1,129))).bit_length()
+    check("auto12", hit=True, multiplier=12)
     assert not list(root.glob("*.ckpt"))
 
 

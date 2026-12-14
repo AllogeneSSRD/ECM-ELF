@@ -183,6 +183,8 @@ int curve_worker(Options o) {
     const auto line=saved_record_line(o.save, o.offset, o.index, o.hash);
     const Record r = parse_record(line,stage2_backend::input_max_bits,EdwardsPreparation::Construct,o.projection_target);
     if(r.skip_stage2)throw std::runtime_error("save record has no usable Stage2 point");
+    if(r.param==3 && !o.b2)
+        throw std::runtime_error("Montgomery PARAM3 Stage2 requires an explicit B2");
     if(r.edwards && !o.b2 && o.auto_b2)
         throw std::runtime_error("Edwards Stage2 currently requires an explicit B2");
     if(o.carrier_exponent) {
@@ -283,7 +285,7 @@ int curve_worker(Options o) {
         },gpu_done.value};
         ecm_stage2::RunPlan plan;
         plan.backend=stage2_backend::name;
-        plan.curve=r.edwards?"edwards-am":"montgomery-param0";
+        plan.curve=r.edwards?"edwards-am":r.param==3?"montgomery-param3":"montgomery-param0";
         plan.memory_scope=stage2_backend::opencl?"opencl_payload":"cuda_vram";
         plan.budget_label=stage2_backend::opencl?"budget_mib":"arena_cap_mib";
         plan.sigma=r.sigma;plan.b1=r.b1;plan.b2_min=o.b2_min;plan.b2=o.b2;
@@ -370,7 +372,7 @@ int curve_worker(Options o) {
     const double lock_wait_seconds=std::chrono::duration<double>(lock_wait).count();
     const double seconds=std::chrono::duration<double>(publish_start-start-lock_wait).count();
     double factor_seconds = 0;
-    ecm_results::Submission submission;submission.edwards=r.edwards;submission.exponent=o.submission_exponent;
+    ecm_results::Submission submission;submission.edwards=r.edwards;submission.param=r.param;submission.exponent=o.submission_exponent;
     submission.when=ecm_results::utc_timestamp();
     submission.known=o.submission_known;submission.aid=o.submission_aid;
     submission.sigma=r.sigma;submission.b1=r.b1;submission.b2=o.b2;
@@ -469,7 +471,7 @@ int curve_worker(Options o) {
               << " factorization_seconds=" << factor_seconds
               << " sigma=" << r.sigma << " B1=" << r.b1
               << " curve_model=" << (r.edwards?"ed":"mont")
-              << (r.edwards?"":" param=0") << " save=" << json_string(o.save)
+              << (r.edwards?"":" param="+std::to_string(r.param)) << " save=" << json_string(o.save)
               << " " << result << std::endl;
     return 0;
 }
@@ -585,7 +587,7 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
         if(events)
             queue.report(std::string(event)+": "+std::to_string(queue.ordinal(slot.position))+"/"+std::to_string(queue.task_total)+
                 " record="+std::to_string(r.index)+" sigma="+std::to_string(r.sigma)+" B1="+std::to_string(r.b1)+
-                " checksum="+(r.checksum?"verified":"absent")+" curve_model="+(r.edwards?"ed":"mont param=0"),false);
+                " checksum="+(r.checksum?"verified":"absent")+" curve_model="+(r.edwards?"ed":"mont param="+std::to_string(r.param)),false);
     };
     const auto admit_worker=[&](Active &slot) {
         report_start(slot,"curve_start");

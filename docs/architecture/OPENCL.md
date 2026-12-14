@@ -24,7 +24,7 @@ PRPLL 71 在 GPU 生成字典后，若归一化保留了原批次的全部有效
 
 ### Montgomery PARAM3
 
-低位宽 Montgomery PARAM3 通过 OpenCL 的 `cgbn` 入口运行私有 32 位 limb 阶梯。每个工作项维护一条曲线的两组坐标。每位调用 `double_add_v2`，执行四次平方、四次完整模乘和一次 32 位短乘。基点为 (2:1)，A24 为 sigma 除以 2³² 的模值。标量沿用任务指定的 LCM 或 12 倍 LCM。[私有阶梯](../../src/opencl/resources/ecm_stage1.cl) · [工作流](../../src/opencl/stage1/montgomery/workflow.cpp)
+低位宽 Montgomery PARAM3 通过 OpenCL 的 `param3` 或兼容 `cgbn` 入口运行私有 32 位 limb 阶梯。每个工作项维护一条曲线的两组坐标。每位调用 `double_add_v2`，执行四次平方、四次完整模乘和一次 32 位短乘。基点为 (2:1)，A24 为 sigma 除以 2³² 的模值。标量沿用任务指定的 LCM 或 12 倍 LCM。[私有阶梯](../../src/opencl/resources/ecm_stage1.cl) · [工作流](../../src/opencl/stage1/montgomery/workflow.cpp)
 
 [计划解析](../../src/opencl/stage1/montgomery/plan.cpp)不需要 OpenCL 上下文。请求包括模数位数、系统、厂商、五个算子及执行参数。预编译和运行均按同一规则取得最终容器、算子描述符、入口及工作组。
 
@@ -56,24 +56,25 @@ PRPLL 71 在 GPU 生成字典后，若归一化保留了原批次的全部有效
 
 [执行器](../../src/opencl/stage1/montgomery/engine.cpp)让坐标驻留设备。每条曲线按 N、X、Z、相邻点 X、相邻点 Z 排列。新批次直接在 Montgomery 域初始化。前三个坐标相同，第四个按连续 sigma 递增加上 R/2²⁶ 模 N。恢复批次直接上传已验证的域内载荷。奇模数下 R 可逆，终点的 X/Z 和 gcd(Z,N) 都可直接用域内坐标计算。只有坐标转储需要把读回副本转换成规范坐标。共享任务层负责检查点轮换和最终发布。构造退化时跳过该曲线，终点分母与 N 的最大公因数等于 N 时按无端点保存零值，只有真因子进入因子结果。
 
-[切片调度](../../src/opencl/stage1/montgomery/batches.h)从 10 个标量位起步，以实测时间估算下一次提交的位数。目标为 50 ms，启用更短的检查点间隔时按该间隔缩短。目标上下 20% 内保持步长，单次增长最多四倍，范围为 1 至 65,536 位，最后一段按剩余位数截断。时间目标不保证实际调用时长。每次完成后处理停止和保存。同步诊断和坐标转储保留原有步长策略。
+[切片调度](../../src/opencl/stage1/montgomery/batches.h)默认从 10 个标量位起步。生产命中至少 3 次热测且极差不超过中位数 10% 的调优行时，首段按每步耗时估算 5 ms 的步数，限制在 1～1024 位。更短的断点间隔会缩小该时间目标。后续以实测时间估算下一次提交的位数。目标为 50 ms，启用更短的检查点间隔时按该间隔缩短。目标上下 20% 内保持步长，单次增长最多四倍，范围为 1 至 65,536 位，最后一段按剩余位数截断。时间目标不保证实际调用时长。每次完成后处理停止和保存。同步诊断和坐标转储保留原有步长策略。
 
 `--profile-ops` 会开启 OpenCL 队列计时。设备能提供有效事件时间戳时，日志中的 `device_kernel_ms` 累计内核开始至结束的时间。`gputime_ms` 仍是主机观察的执行循环耗时，含提交、等待和最终读回。两者重叠，不可相加。
 
 ### PARAM3 调优矩阵
 
-桌面 OpenCL Stage1 的 Montgomery PARAM3 通过 [tune.cpp](../../src/opencl/stage1/montgomery/tune.cpp) 读写共享文件中的 `[param3.opencl]`，格式 1。其他阶段沿用自己的表。[文件读写](../../src/opencl/stage1/montgomery/tune_profile.h)使用共享原子发布机制。锁内重读并合并每个已完成工作量，不在测量时持锁。同一设备、驱动、工作量和方案重测时替换旧内核行。默认优先保留同一内核重复次数更多的记录。
+桌面 OpenCL Stage1 的 Montgomery PARAM3 通过 [tune.cpp](../../src/opencl/stage1/montgomery/tune.cpp) 读写共享文件中的 `[param3.opencl]`，格式 2。能读格式 1 并保留未重测行，其 `active_ns` 为 0，不能用于选型。其他阶段沿用自己的表。[文件读写](../../src/opencl/stage1/montgomery/tune_profile.h)使用共享原子发布机制。锁内重读并合并每个已完成工作量，不在测量时持锁。同一设备、驱动、工作量和方案重测时替换旧内核行。默认优先保留同一内核重复次数更多的记录。
 
 | 列 | 作用 |
 |---|---|
 | `device_key`、`driver_key` | 厂商、型号及计算单元数的摘要，驱动及设备 OpenCL 版本的摘要 |
 | `kernel_key` | 程序版本、计划编译选项及实际拼接的内核源码摘要。生产重新解析算子后核对 |
 | `container_bits`、`reference_bits`、`batch` | 实际容器位宽、实测模数位宽、曲线数。生产精确匹配容器和曲线数 |
-| `b1`、`scalar_bits` | 采样 B1 和完整标量位数。先按 B1 比值接近程度排序，再比较 `loop_ns / (scalar_bits − 1)` |
+| `b1`、`scalar_bits`、`scalar_multiplier` | 采样 B1、完整标量位数、LCM 倍数。倍数必须一致。先按 B1 比值接近程度排序，再比较 `active_ns / (scalar_bits − 1)` |
 | `mul`、`sqr`、`work_group`、`wide_inputs` | 实选注册 ID、工作组和范围策略。0 工作组由驱动决定。全部候选均省略额外规范化检查 |
-| `repeats`、`loop_ns` | 不含预热的奇数样本数，生产阶梯单批主循环中位耗时，单位 ns |
+| `repeats`、`loop_ns` | 不含预热的奇数样本数、获选轮包含读回的墙钟时间，单位 ns |
+| `active_ns`、`spread_ns` | 各轮提交至完成的累计时间中位数与极差，单位 ns。与墙钟时间重叠 |
 
-显式调优使用 $N=2^b-159$、固定起始 sigma 20261203 和 1 倍 LCM。执行器按生产切片策略运行，不启用转储、进度条、断点和结果发布。每个候选先完成一次预热，然后对每次运行的五个槽位逐字与强制规范化的固定 CIOS 对照。完整读回在计时区间内，数据比较在计时区间外。校验失败或中断不发布当前工作量。生产预检和实际执行传递同一份有效计划，不更改曲线、sigma、标量或断点身份。其他算子回退和手动优先级见[调优入口](../usage/TUNE.md#param3-私有阶梯)。
+显式调优使用 $N=2^b-159$、固定起始 sigma 20261203 和任务指定的 1 或 12 倍 LCM。执行器按生产切片策略运行，不启用转储、进度条、断点和结果发布。每个候选先完成一次预热，然后对每次运行的五个槽位逐字与强制规范化的固定 CIOS 对照。完整读回仅计入墙钟，数据比较在两个计时区间外。校验失败或中断不发布当前工作量。生产预检和实际执行传递同一份有效计划，不更改曲线、sigma、标量或断点身份。其他算子回退和手动优先级见[调优入口](../usage/TUNE.md#param3-私有阶梯)。
 
 ### Edwards
 

@@ -37,6 +37,7 @@ struct Record {
     bool checksum = false, edwards = false, factor = false;
     bool skip_stage2 = false;
     bool projected = false;
+    unsigned param = 0; // Montgomery parameterization. Edwards records do not use it.
 };
 struct PreparedRuntimeProfile;
 struct Options {

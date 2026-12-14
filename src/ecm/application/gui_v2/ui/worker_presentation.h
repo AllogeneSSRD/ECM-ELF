@@ -208,6 +208,12 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
             append_field("kernel_weight", text("worker.stage1_kernel_bits", zh));
             append_field("tpi", "TPI");
         }
+        if (!details && backend == "opencl" && field("algorithm") == "param3") {
+            append_field("field_mul", "mul");
+            append_field("field_sqr", "sqr");
+            append_field("workgroup", "WG");
+            append_field("iter_total", "iter");
+        }
         if (backend == "cuda-thread")
             append_field("tpb", "TPB");
     } else if (backend == "ntt") {

@@ -355,9 +355,9 @@ exponent_cache_dir = ""
 gpu_algorithm = "ntt[8192:], cgbn[]"
 ```
 
-类型 `int|string` · 范围 `[1|2|3|cgbn|ntt|thread|slice list]` · Worker 覆盖 `[worker.N] gpu_algorithm` · 级别 `高级`。
+类型 `int|string` · 范围 `[1|2|3|4|cgbn|ntt|thread|param3|slice list]` · Worker 覆盖 `[worker.N] gpu_algorithm` · 级别 `高级`。
 
-Stage1 GPU 算法，不区分大小写。单值 1/cgbn、2/ntt 和 3/thread 显式指定算法。切片列表按实际模数位宽从左到右尝试可用的算法，含下界、不含上界，空括号匹配任意位宽。CUDA 和 OpenCL NTT 支持 Edwards 和 Montgomery PARAM0，使用完整梅森数算术，可承载合格的已知因子任务。CUDA thread 支持最高 1024 bit 的 Edwards。OpenCL worker 的 cgbn 规则使用其原有 OpenCL 算法。
+Stage1 GPU 算法，不区分大小写。单值 1/cgbn、2/ntt、3/thread 和 4/param3 显式指定算法。param3 仅支持 OpenCL Montgomery m3，单独指定时自动后端选择 OpenCL。列表在已选后端内匹配。切片列表按实际模数位宽从左到右尝试可用的算法，含下界、不含上界，空括号匹配任意位宽。CUDA 和 OpenCL NTT 支持 Edwards 和 Montgomery PARAM0，使用完整梅森数算术，可承载合格的已知因子任务。CUDA thread 支持最高 1024 bit 的 Edwards。OpenCL worker 的 cgbn 规则使用其原有 OpenCL 算法。
 
 <a id="stage1_gpu_init_threads"></a>
 

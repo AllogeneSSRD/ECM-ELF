@@ -1186,6 +1186,16 @@ int main(int argc,char** argv){
     }
     pause_schedule_rules();
     std::string localization_error;assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",localization_error));
+    {
+        ecmgui::WorkerView worker;
+        worker.stage1_execution = ecmgui::parse_line("Stage1 execution: curve=mont param=m3 backend=opencl "
+            "algorithm=param3 field_mul=fios field_sqr=fios_sym workgroup=64 iter_total=89").stage1;
+        const auto display = ecmgui_v2::ui::stage1_execution(worker.stage1_execution,false);
+        assert(display.find("mul=fios | sqr=fios_sym | WG=64 | iter=89") != std::string::npos);
+        worker.progress = ecmgui::parse_line("GPU: [===] 100.0%  89, +39 bits (~0.00 s/curve)  "
+            "elapsed 0.0s  remaining 0.0s iter_per_s=129139.073").progress;
+        assert(ecmgui_v2::ui::worker_progress(worker,false).iterations == "129139");
+    }
     if(argc==4&&std::string_view(argv[1])=="--pm1-batch") {
         const auto root=fs::absolute(fs::u8path(argv[2]));assert(!fs::exists(root));
         pm1_batch_progress(root,fs::absolute(fs::u8path(argv[3])));

@@ -15,14 +15,15 @@ from stage1_checkpoint_decode import batch
 from param3_reference import reference, saved
 
 
-def check_queue(exe, folder, device):
+def check_queue(exe, folder, device, baseline):
     """Run two moduli of one width, switch container size and switch back."""
     folder.mkdir(parents=True)
     config = folder / "ecm.toml"
+    algorithm = "cgbn" if baseline else "param3"
     config.write_text(
         'config_version = 4\n[shared]\nlog_file = ""\nworktodo_file = "worktodo.txt"\n'
         'finished_file = "finished.txt"\n[stage1]\nparam = "m3"\nsigma = 20261203\n'
-        'hardware = "gpu"\nstage1_gpu_backend = "opencl"\ngpu_algorithm = "cgbn"\n'
+        f'hardware = "gpu"\nstage1_gpu_backend = "opencl"\ngpu_algorithm = "{algorithm}"\n'
         f'stage1_gpu_device = {device}\nhandoff_mode = "off"\n', encoding="ascii")
     cases = [(127, 16), (107, 32), (521, 32), (127, 64)]
     queue = folder / "worktodo.txt"
@@ -34,6 +35,8 @@ def check_queue(exe, folder, device):
                         "--kernel-cache-verbose", "--compile-verbose"], cwd=folder,
                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
     logs = (folder / "run.log").read_text(encoding="utf8", errors="replace")
+    if not baseline:
+        assert logs.count("stage1_param3_timing:") == 4
     assert logs.count("OpenCL clBuildProgram:") + logs.count("OpenCL cache load+build:") == 6, logs[-1800:]
     assert "self-test failed" not in logs
     assert "ECMSTAGE" not in queue.read_text(encoding="utf8")
@@ -43,6 +46,89 @@ def check_queue(exe, folder, device):
         assert saved(file) == {20261203: reference((1 << p) - 1, 20261203, lcm(*range(1, b1 + 1)))}
     assert not list(folder.glob("*.ckpt"))
     print("PASS queue and program switches", flush=True)
+
+
+def check_handoff(exe, folder, device, consume=False):
+    """Exercise the normal local Stage2 handoff, including an empty Stage1 restart."""
+    folder.mkdir()
+    config = folder / "ecm.toml"
+    config.write_text('config_version=4\n[shared]\nlog_file=""\nworktodo_file="worktodo.txt"\n'
+                      'finished_file="finished.txt"\n[stage1]\nhardware="gpu"\nparam="m3"\n'
+                      'gpu_algorithm="param3"\nstage1_gpu_backend="auto"\nhandoff_mode="ecm-elf"\n'
+                      f'stage1_gpu_device={device}\nsigma=20261203\nstage1_save_dir="{folder.as_posix()}"\n',
+                      encoding="utf8")
+    if consume:
+        with config.open("a", encoding="utf8") as f:
+            f.write('[stage2]\nhardware="gpu"\nstage2_gpu_backend="opencl"\n'
+                    f'stage2_gpu_device={device}\nd=30\ntune_runtime_enabled=false\n'
+                    'stage2_results_file="stage2.jsonl"\n')
+    path = folder / "m3_m127_64.save"
+    queue = folder / "worktodo.txt"
+    queue.write_text(f'ECMSTAGE1=1,2,127,-1,"{path.as_posix()}",2000,0,3\n', encoding="utf8")
+    for attempt in (1, 2):
+        with (folder / f"stage1-{attempt}.log").open("wb") as log:
+            subprocess.run([exe, "stage1", "--config", config, "--tmp-dir", folder], cwd=folder,
+                           stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+        pending = queue.read_text(encoding="utf-8-sig")
+        assert "ECMSTAGE1=" not in pending
+        task, = [line for line in pending.splitlines() if line.startswith("ECMSTAGE2=")]
+        fields = next(csv.reader([task.split("=", 1)[1]]))
+        assert fields[:4] == ["1", "2", "127", "-1"] and Path(fields[4]) == path, task
+        assert fields[5:] == ["2000", "0", "3"], task
+        assert saved(path) == {s: reference(2**127-1, s, lcm(*range(1, 65))) for s in range(20261203, 20261206)}
+        assert len(path.read_text(encoding="utf8").splitlines()) == 3
+        assert (folder / "finished.txt").read_text(encoding="utf8").count(path.name) == 1
+    print("PASS PARAM3 local handoff and restart", flush=True)
+    if consume:
+        with (folder / "stage2.log").open("wb") as log:
+            subprocess.run([exe, "stage2", "--config", config, "--worker", "1", "--once"], cwd=folder,
+                           stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
+        assert "ECMSTAGE2=" not in queue.read_text(encoding="utf-8-sig")
+        rows = [json.loads(line) for line in (folder / "stage2.jsonl").read_text(encoding="utf-8-sig").splitlines()]
+        assert sorted(r["stage2-engine"]["record"] for r in rows) == [1, 2, 3]
+        assert all(Path(r["stage2-engine"]["save"]) == path for r in rows)
+        assert sorted((r["param"], r["sigma"]) for r in rows) == [(3, s) for s in range(20261203, 20261206)]
+        print("PASS OpenCL Stage2 consumed the three PARAM3 points", flush=True)
+        check_stage2_factor(exe, folder, config)
+
+
+def check_stage2_factor(exe, folder, config):
+    # The 11131 component survives B1=64 but is killed by the additional prime 101.
+    n, sigma = 11131 * (2**107 - 1), 20261203
+    scalar = lcm(*range(1, 65))
+    hits = {}
+    x = reference(n, sigma, scalar, hits)
+    assert not hits and x
+    reference(n, sigma, scalar * 101, hits)
+    assert hits == {sigma: 11131}
+    point = folder / "m3_factor_64.save"
+    with (folder / "prepare.log").open("wb") as log:
+        subprocess.run([exe, "stage1", "--config", config, "-save", point, "-sigma", str(sigma),
+                        "-gpucurves", "1", "64", "0"], input=f"{n}\n".encode(), cwd=folder, stdout=log,
+                       stderr=subprocess.STDOUT, check=True, timeout=180)
+    assert saved(point) == {sigma: x}
+    data = point.read_text(encoding="utf8")
+    checksum = 4*64*sigma*n*x % 4294967291
+    assert f"CHECKSUM={checksum};" in data
+    cases = {"wrong-checksum": (data.replace(f"CHECKSUM={checksum};", "CHECKSUM=0;"), "CHECKSUM"),
+             "wrong-prefix": (data.replace("SIGMA=", "SIGMA=0:"), "prefix"),
+             "overflow": (data.replace(str(sigma), str(2**32)), "SIGMA"),
+             "wrong-param": (data.replace("PARAM=3", "PARAM=2"), "PARAM")}
+    for name, (line, expected) in cases.items():
+        path = folder / f"{name}.save"
+        path.write_text(line, encoding="utf8")
+        result = subprocess.run([exe, "stage2", "--config", config, "--save", path, "--b2", "300", "--plan-only"],
+                                cwd=folder, capture_output=True, timeout=90)
+        output = result.stdout + result.stderr
+        (folder / (name + ".log")).write_bytes(output)
+        assert result.returncode and expected.encode() in output, output[-1200:]
+    with (folder / "factor.log").open("wb") as log:
+        subprocess.run([exe, "stage2", "--config", config, "--save", point, "--b2", "300"], cwd=folder,
+                       stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
+    result = json.loads((folder / "stage2.jsonl").read_text(encoding="utf-8-sig").splitlines()[-1])
+    assert result["param"] == 3 and result["sigma"] == sigma and result["stage"] == 2, result
+    assert "11131" in result["factors"], result
+    print("PASS PARAM3 Stage2 factor, checksum and identity", flush=True)
 
 
 def main():
@@ -57,7 +143,10 @@ def main():
     parser.add_argument("--fips-ptx", action="store_true", help="also require NVIDIA PTX FIPS")
     parser.add_argument("--queue", action="store_true", help="also run four worktodo items in one worker")
     parser.add_argument("--cache", action="store_true", help="require disk binary reuse across processes")
+    parser.add_argument("--consume", action="store_true", help="also consume the handoff with a combined OpenCL worker")
     args = parser.parse_args()
+    if args.consume and (not args.queue or args.baseline):
+        parser.error("--consume requires --queue and a modern worker")
     exe = args.exe.resolve(strict=True)
     root = args.out.resolve()
     root.mkdir(parents=True)
@@ -66,16 +155,19 @@ def main():
         summary[dll.name] = hashlib.sha256(dll.read_bytes()).hexdigest()
 
     if args.queue:
-        check_queue(exe, root / "queue", args.device)
+        check_queue(exe, root / "queue", args.device, args.baseline)
+        if not args.baseline:
+            check_handoff(exe, root / "handoff", args.device, args.consume)
 
     def run(name, n, count, *options, b1=64, sigma=20261203, multiplier=1, reject=None,
             capture=False, restore=None, backup=False, binary=exe):
         folder = root / name
         folder.mkdir()
         config = folder / "ecm.toml"
+        algorithm = "cgbn" if capture or args.baseline else "param3"
         config.write_text(
             'config_version = 4\n[shared]\nlog_file = ""\n[stage1]\nparam = "m3"\n'
-            'hardware = "gpu"\nstage1_gpu_backend = "opencl"\ngpu_algorithm = "cgbn"\n'
+            f'hardware = "gpu"\nstage1_gpu_backend = "opencl"\ngpu_algorithm = "{algorithm}"\n'
             f'stage1_gpu_device = {args.device}\nhandoff_mode = "off"\n', encoding="ascii")
         if capture:
             with config.open("a", encoding="ascii") as f:
@@ -133,6 +225,16 @@ def main():
         else:
             assert result.returncode == 0 and "GPU: stage1 operators:" in log, (name, log[-1800:])
             scalar = multiplier * lcm(*range(1, b1 + 1))
+            if not args.baseline and binary == exe:
+                timing = re.search(r"stage1_param3_timing: (.*)", log)
+                assert timing, log[-1600:]
+                fields = dict(x.split("=") for x in timing[1].split())
+                steps = scalar.bit_length() - (cursor if restore else 1)
+                assert int(fields["steps"]) == steps and int(fields["curves"]) == count
+                assert int(fields["scalar_bits"]) == scalar.bit_length()
+                if steps:
+                    assert abs(float(fields["iter_per_s"]) - count * steps * 1e9 / int(fields["active_ns"])) < .001
+                    assert re.search(r"GPU: \[.*\] 100.0% .* iter_per_s=", log)
             hits = {}
             expected = {s: x for s in range(sigma, sigma + count)
                         if (x := reference(n, s, scalar, hits)) is not None}
