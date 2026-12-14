@@ -5,7 +5,7 @@
 | [CPU GWNUM 点乘](#cpu-stage1-主循环) | `[cpu_stage1]` | NAF 列/秒或 ladder 位/秒 |
 | [GWNUM 系数 FFT](#gwnum-系数-fft-调优) | `[cpu_gwnum_fft]` | 正逆变换次数/秒 |
 | [CPU Stage2 大型卷积](#cpu-stage2-大型卷积) | `[cpu_polymult]` | 秒/次，预处理单列 |
-| [OpenCL PARAM3 私有阶梯](#param3-私有阶梯) | `[param3.opencl]` | 单批热循环耗时（ns） |
+| [OpenCL PARAM3 私有阶梯](#param3-私有阶梯) | `[param3.opencl]` | 整批曲线阶梯位／秒 |
 | GPU Stage1 NTT | `[ntt]`、`[ntt.opencl]` | 设备点乘迭代/秒 |
 | [CUDA Stage2](STAGE2.md) | `[ntt]`、`[width.*]`、`[stage2_parallel]` | 域卷积/秒、阶段耗时或并行观测 |
 
@@ -101,21 +101,24 @@ python tools/bench/stage1/bench_cpu_stage1_pair.py --base .\baseline\ecm.exe --c
 
 ### PARAM3 私有阶梯
 
-Montgomery PARAM3 的 OpenCL `param3` 路径及兼容入口 `cgbn`使用共享调优文件中的 `[param3.opencl]` 表。选型依据是生产阶梯主循环耗时。先测实际会使用的模数位宽和单批曲线数，生产任务使用相同的 `[shared] tune_file` 即可复用。首次编译、加载、预热、GCD 和保存时间不参与排名。
+OpenCL 的 `param3` 和兼容入口 `cgbn` 在 m3 上共用 `[param3.opencl]`。先用 `batch=auto` 测量设备的批量曲线，再让生产 worker 读取同一份 `[shared] tune_file`。下例第一条自动扫描，第二条在指定批量逐一比较所有可用算子。首次编译、加载、预热、GCD 和保存时间均不参与评分。
 
 ```powershell
-.\ecm.exe stage1 --hardware gpu --gpu-backend opencl --param m3 -d 1 -tune "param3,bits=224:378:506:521,batch=1024:4096,wg=0:64,repeat=3" 5000
+.\ecm.exe stage1 --hardware gpu --gpu-backend opencl --param m3 -d 1 -tune "param3,bits=224:378:506:521,batch=auto,policy=balanced,penalty=0.1,repeat=3" 5000
 .\ecm.exe stage1 --hardware gpu --gpu-backend opencl -d 1 -tune "param3,bits=224:506,batch=1024:4096,wg=64:128,repeat=3" 5000
 ```
 
 | 选项 | 含义 |
 |---|---|
 | `bits` | 实际模数位数，32 至 1018。默认 127、224、378、506、521、1018。也可用 `--bits` 指定单值，不与 `bits` 重复 |
-| `batch` | 每批曲线数，默认 1024。以实际设备和索引容量为限 |
+| `batch` | 默认 `auto`。也可列出正整数批量，受设备和索引容量限制 |
+| `policy`、`penalty`、`latency`、`find` | 本次调优摘要的[评分策略](#ntt-自动选批)、联合评分指数、相对延迟上限和 target 百分比。不会写入 worker 的配置 |
 | `wg` | 工作组大小，默认比较 `0:64`。0 交给驱动，另可指定 1 至 1024。受设备和内核上限约束 |
 | `repeat` | 每个候选完成一次预热后计时的次数，取 1 至 21 的奇数，默认 3 |
 | `force` | 裸选项，强制重测指定范围。默认复用身份匹配且重复次数足够的记录 |
 | 位置参数 B1 | 默认 2000，标量倍数取 Stage1 的 `lcm` 配置，命令行 `--lcm 1` 或 `--lcm 12` 可以覆盖。独立调优不读取工作队列，不写曲线存档或任务断点 |
+
+自动扫描在 4096 条曲线上比较算子和工作组，固定最快组合后测量其余各档。完整矩阵包含 1、32、64、128、256、512、1024、2048、3072、4096、6144、8192、12288、16384、24576、32768、49152、65536 条。超过设备单次分配上限的自动档跳过。不同批量的最快算子可能不同，关键档可另用显式列表复核。
 
 `bits`、`batch`、`wg` 的冒号列表按笛卡尔积测量。每个工作量完成后合并写入；中断后可用原命令续测。用 `--tune-file path.toml` 可指定本次调优的输出文件。生产使用时在全局或 worker 里选择对应的 `tune_file`。显式调优固定使用 PARAM3，不接受手动算子、`--local`、`--force-normalize` 或 NTT 专用搜索参数。
 
@@ -123,7 +126,12 @@ Montgomery PARAM3 的 OpenCL `param3` 路径及兼容入口 `cgbn`使用共享�
 
 每条曲线每推进一个标量位计一次迭代。调优的 `iter_per_s` 和生产摘要的整批 IPS 等于曲线数 × 实际推进位数 × 10⁹ / `active_ns`。新曲线的推进位数等于标量位数减一，最高位已用于初始化。使用主机从提交到等待完成的累计时间，排除读回、输出和断点。调优按各次 `active_ns` 的中位数排名，`spread_pct` 是极差相对中位数的百分比，单样本省略。比较不同算法时应确认一次迭代的工作相同，NAF 列与二进制阶梯位不能直接等同。
 
-生产仅在自动选型时读取。设备、驱动、容器、标量倍数和批量必须匹配，按 B1 比值选择最近的一组，复核内核身份，再按每个标量位的热循环耗时排序。旧格式 1 缺少独立主循环计时，需要重测。命中日志显示 `PARAM3 tune hit`、参考 B1、实际算子、工作组和 `wide_inputs`。缺项、过期或无法使用的记录会跳过，整表损坏时告警并按注册表回退。生产不会自动发起 PARAM3 测量。手动指定非自动算子、工作组、LDS 或规范化策略时直接按请求执行。
+表格前四列为 `length`（容器位数）、`max_exp`（最大模数位数）、`iter/s`（整批 IPS）和 `batch`（真实曲线数）。`reference_bits` 是实测位数。读取格式 1、2、3，新增测量后按格式 3 写出。格式 1 缺少主循环计时，需要重测。更新程序版本后需重新调优以匹配内核身份。
+
+生产使用 [NTT 的四种策略和延迟上限](#ntt-自动选批)，沿用 `ntt_batch_*` 键。PARAM3 不使用 NTT 的 512 条上限、填充或运行时短测。设备、驱动、容器、标量倍数和内核须兼容。按 B1 比值选最近的一组，同一批量保留每步耗时最短的组合，只评分能放入剩余曲线数的档位。命中日志 `PARAM3 tune hit` 给出算子和参考计时，`stage1_param3_batch_selection` 给出选批理由。缺失或损坏的表按注册表回退。手动指定算子、工作组、LDS 或规范化策略时使用请求的整批和算子。
+
+- 默认 `target` 无延迟上限时，若仅有一个小于任务的可用档位，维持整批。无上限的 `throughput` 和 `balanced` 仅剩单路样本时也整批运行，避免逐条串行。无可用数据且启用延迟上限时，自动选批回退到 1。
+- 先重复选中的批量，剩余曲线放不下时重新评分。尾批无匹配记录时沿用当前内核，重新估算切片步数。逐批计算，完成整个任务后统一发布。延迟倍数约束的是整批推进一位的实测时间，不能保证端到端交付时间。
 
 [矩阵结构与验证](../architecture/OPENCL.md#param3-调优矩阵) · [4060 Laptop 实测](../performance/STAGE1.md#opencl-param3-算子调优)
 
@@ -148,7 +156,7 @@ OpenCL 的 `device_key` 由 OpenCL 厂商 ID、设备型号和计算单元数生
 
 ## NTT 自动选批
 
-生产默认沿用 `target`。希望保留大部分吞吐并缩短等待时间时，可以先试 `balanced`，再按实际批量和输出调整指数。以下设置适用于 CUDA、OpenCL 的 Stage1 NTT 曲线和 P−1 任务，三个键都能在 `[worker.N]` 覆盖。
+生产默认沿用 `target`。希望保留大部分吞吐并缩短等待时间时，可以先试 `balanced`，再按实际批量和输出调整指数。以下设置适用于 CUDA、OpenCL 的 Stage1 NTT 曲线和 P−1 任务，也适用于 OpenCL PARAM3，三个键都能在 `[worker.N]` 覆盖。
 
 ```toml
 [stage1]

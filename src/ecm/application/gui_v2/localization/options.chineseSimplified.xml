@@ -79,10 +79,10 @@
       <Item id="option_stage1_ntt_max_batch" name="Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际容量还受显存预算限制。" />
       <Item id="option_stage1_ntt_type_pm1" name="CUDA 和 OpenCL 的 P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用原生 PRPLL FFT3161 与带数值保护的 FFT323161 计划。" />
       <Item id="option_stage1_ntt_max_batch_pm1" name="Pminus1 调优与队列选批专用上限。0 继承当前 worker 生效的 ntt_max_batch，1–512 直接指定 Pminus1 上限。" />
-      <Item id="option_stage1_ntt_batch_policy" name="ECM 和 Pminus1 的 Stage1 NTT 选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。" />
+      <Item id="option_stage1_ntt_batch_policy" name="Stage1 NTT（ECM 与 Pminus1）和 OpenCL PARAM3 共用的选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。" />
       <Item id="option_stage1_ntt_batch_penalty" name="balanced 联合评分的批量指数。0 偏向最高吞吐，1 偏向最低延迟。取 0.1 时，批量翻倍需要约 7.18% 的吞吐增益。" />
       <Item id="option_stage1_ntt_batch_max_latency_factor" name="整批每步用时相对单曲线或单任务的倍数上限。0 关闭，启用时须至少为 1。先过滤再评分，缺少单路基准时回退到批量 1。" />
-      <Item id="option_stage1_ntt_batch_target_percent" name="仅 target 使用。ECM 曲线和 Pminus1 任务共用的 Stage1 NTT 选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。" />
+      <Item id="option_stage1_ntt_batch_target_percent" name="仅 target 使用。Stage1 NTT 和 OpenCL PARAM3 共用的选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。" />
       <Item id="option_stage1_ntt_memory_mib" name="Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%，或 OpenCL 报告的全局内存的一半。正值进一步限制该预算。" />
       <Item id="option_stage1_ntt_length" name="变换长度。0 推导安全长度或沿用导出的 PRPLL 形状。超过 524288 点的 Goldilocks 长度用于 P-1。原生 radix-3 和 radix-5 需要加权卷积。PRPLL 支持 917504 点计划。" />
       <Item id="option_stage1_ntt_bpw" name="每个数字的位数。0 选择最宽精确线性表示或最短安全加权变换。加权模式下，显式值限制最大 digit 位宽。" />

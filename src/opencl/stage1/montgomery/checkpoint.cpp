@@ -45,7 +45,8 @@ int opencl_ecm_checkpoint_load(ecm_stage1_checkpoint::Context& checkpoint, const
     opencl_ecm_checkpoint_header_t temp_header{};
     if(bytes.size()<sizeof(temp_header)+sizeof(uint64_t))return -1;
     memcpy(&temp_header,bytes.data(),sizeof(temp_header));
-    if(temp_header.magic!=OPENCL_ECM_CHECKPOINT_MAGIC || temp_header.version!=OPENCL_ECM_CHECKPOINT_VERSION || !temp_header.data_size ||
+    if(temp_header.magic!=OPENCL_ECM_CHECKPOINT_MAGIC || (temp_header.version!=OPENCL_ECM_CHECKPOINT_VERSION &&
+       temp_header.version!=OPENCL_ECM_SPLIT_CHECKPOINT_VERSION) || !temp_header.data_size ||
        temp_header.data_size>bytes.size()-sizeof(temp_header)-sizeof(uint64_t) ||
        bytes.size()!=sizeof(temp_header)+temp_header.data_size+sizeof(uint64_t))return -1;
     uint64_t sum;memcpy(&sum,bytes.data()+bytes.size()-sizeof(sum),sizeof(sum));

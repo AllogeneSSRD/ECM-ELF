@@ -55,7 +55,7 @@ def check_handoff(exe, folder, device, consume=False):
     config.write_text('config_version=4\n[shared]\nlog_file=""\nworktodo_file="worktodo.txt"\n'
                       'finished_file="finished.txt"\n[stage1]\nhardware="gpu"\nparam="m3"\n'
                       'gpu_algorithm="param3"\nstage1_gpu_backend="auto"\nhandoff_mode="ecm-elf"\n'
-                      f'stage1_gpu_device={device}\nsigma=20261203\nstage1_save_dir="{folder.as_posix()}"\n',
+                      f'stage1_gpu_device={device}\nntt_batch_max_latency_factor=1.5\nsigma=20261203\nstage1_save_dir="{folder.as_posix()}"\n',
                       encoding="utf8")
     if consume:
         with config.open("a", encoding="utf8") as f:
@@ -69,6 +69,9 @@ def check_handoff(exe, folder, device, consume=False):
         with (folder / f"stage1-{attempt}.log").open("wb") as log:
             subprocess.run([exe, "stage1", "--config", config, "--tmp-dir", folder], cwd=folder,
                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+        if attempt == 1:
+            first = (folder / "stage1-1.log").read_text(errors="replace")
+            assert "reason=missing_single" in first and "batches=3 iterations=267" in first
         pending = queue.read_text(encoding="utf-8-sig")
         assert "ECMSTAGE1=" not in pending
         task, = [line for line in pending.splitlines() if line.startswith("ECMSTAGE2=")]
@@ -160,7 +163,7 @@ def main():
             check_handoff(exe, root / "handoff", args.device, args.consume)
 
     def run(name, n, count, *options, b1=64, sigma=20261203, multiplier=1, reject=None,
-            capture=False, restore=None, backup=False, binary=exe):
+            capture=False, restore=None, backup=False, binary=exe, split=False):
         folder = root / name
         folder.mkdir()
         config = folder / "ecm.toml"
@@ -172,6 +175,9 @@ def main():
         if capture:
             with config.open("a", encoding="ascii") as f:
                 f.write("checkpoint_interval_seconds = 0.01\n")
+                if split:
+                    # No single-lane timing is available. A hard cap forces one curve per batch.
+                    f.write("ntt_batch_max_latency_factor = 1.1\n")
         if restore:
             target = folder / restore.name
             if backup:
@@ -196,11 +202,13 @@ def main():
                                 if current.name.endswith(".bak.ckpt"):
                                     continue
                                 try:
-                                    snapshot = root / current.name
+                                    snapshot = (root / "split_ckpt" if split else root) / current.name
                                     snapshot.write_bytes(current.read_bytes())
                                     payload = batch(snapshot)[1][0][1]
                                     magic, version, cursor, size = struct.unpack_from("<IIQQ", payload)
-                                    captured = magic == 0x45555047 and version == 4 and 1 < cursor < size
+                                    captured = magic == 0x45555047 and 1 < cursor < size
+                                    completed, = struct.unpack_from("<I", payload, 52)
+                                    captured &= (version == 6 and completed == 1) if split else version == 4
                                 except (OSError, ValueError, AssertionError, struct.error, IndexError):
                                     continue
                                 if captured:
@@ -230,10 +238,15 @@ def main():
                 assert timing, log[-1600:]
                 fields = dict(x.split("=") for x in timing[1].split())
                 steps = scalar.bit_length() - (cursor if restore else 1)
-                assert int(fields["steps"]) == steps and int(fields["curves"]) == count
+                iterations = count * steps
+                if split and restore:
+                    iterations = steps + (count-2) * (scalar.bit_length()-1)
+                    assert "source=checkpoint remaining=3 batch=1" in log and fields["batches"] == "2"
+                assert int(fields["iterations"]) == iterations
+                assert int(fields["steps"]) == iterations // count and int(fields["curves"]) == count
                 assert int(fields["scalar_bits"]) == scalar.bit_length()
                 if steps:
-                    assert abs(float(fields["iter_per_s"]) - count * steps * 1e9 / int(fields["active_ns"])) < .001
+                    assert abs(float(fields["iter_per_s"]) - iterations * 1e9 / int(fields["active_ns"])) < .001
                     assert re.search(r"GPU: \[.*\] 100.0% .* iter_per_s=", log)
             hits = {}
             expected = {s: x for s in range(sigma, sigma + count)
@@ -266,6 +279,12 @@ def main():
                           b1=20000, restore=snapshot)
                 assert f"mul={op}, sqr={op}," in log
                 assert saved(root / name / "point.save") == saved(root / "full/point.save")
+        if not args.baseline:
+            (root / "split_ckpt").mkdir()
+            run("split", (1 << 127) - 1, 4, b1=20000, capture=True, split=True)
+            checkpoint, = (root / "split_ckpt").glob("*.ckpt")
+            run("resume-split", (1 << 127) - 1, 4, b1=20000, restore=checkpoint, split=True)
+            assert saved(root / "split/point.save") == saved(root / "resume-split/point.save")
         if args.resume_only:
             return
 

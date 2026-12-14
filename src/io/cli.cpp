@@ -120,9 +120,10 @@ GPU execution:
   -tune, --tune       Tune ECM (types 0, 1, 13, 20, 21, 71, 74), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
                        OpenCL PARAM3: -tune "param3,bits=224:506,batch=1024:4096,wg=0:64,repeat=3" 2000
                        Colon lists specify modulus bits, curves and work-group sizes (0=auto, default 0:64). Add force to refresh.
+                       PARAM3 batch=auto (default) races recipes at 4096 then sweeps 1..65536. Default B1=2000.
                        Separate selected ECM types with ':', e.g. type=1:13:20.
                      Options include exp=P or length=L, naf=W (ECM), batch=B, time=N, repeat=A:B, find=N, force.
-                       NTT policy=target|throughput|balanced|latency, penalty=0..1 (implies balanced),
+                       NTT/PARAM3 policy=target|throughput|balanced|latency, penalty=0..1 (implies balanced),
                        latency=0 or >=1 (max step time vs one lane). Tune overrides do not change worker settings.
                        P,L,W,B accept inclusive min-max. Length accepts points or K/k (384K = 393216 points).
                        Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).

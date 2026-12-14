@@ -37,7 +37,8 @@ def main():
         print("PASS", name, flush=True)
         return log
 
-    for i, bad in enumerate(("bits=1019", "batch=0", "repeat=2", "wg=1:1", "type=1", "bits=127,bits=224")):
+    for i, bad in enumerate(("bits=1019", "batch=0", "repeat=2", "wg=1:1", "type=1", "bits=127,bits=224",
+                            "policy=other", "penalty=2", "latency=0.3", "policy=latency,penalty=0.2")):
         run(f"reject{i}", "-tune", "param3,"+bad, reject=True)
     run("conflict", "-tune", spec, "--param", "e", reject=True)
     run("manual-conflict", "-tune", spec, "--mul", "fios", reject=True)
@@ -51,14 +52,16 @@ def main():
     assert raw.startswith(other)
     matrix = tomllib.loads(raw)["param3"]["opencl"]["matrix"]
     rows = [dict(zip(matrix[0], r, strict=True)) for r in matrix[1:]]
-    assert all(r["batch"] == 3 and r["container_bits"] == 192 and r["loop_ns"] > 0 for r in rows)
+    assert matrix[0][:4] == ["length", "max_exp", "iter/s", "batch"]
+    assert all(r["batch"] == 3 and r["length"] == 192 and r["max_exp"] == 186 and r["loop_ns"] > 0 for r in rows)
+    assert all(abs(r["iter/s"] - 3e9*(r["scalar_bits"]-1)/r["active_ns"]) < .00051 for r in rows)
     assert {r["work_group"] for r in rows} == {0, 64}
     assert {r["wide_inputs"] for r in rows} == {0, 1}
     assert any(r["sqr"] == "fios_sym" for r in rows)
     assert f"measured=0 reused={len(rows)}" in run("cached", "-tune", spec, "128")
     assert "best=" in (root / "cached.log").read_text(errors="replace")
     assert raw == profile.read_text()
-    assert tomllib.loads(raw)["param3"]["opencl"]["format"] == 2
+    assert tomllib.loads(raw)["param3"]["opencl"]["format"] == 3
     assert all(0 < r["active_ns"] <= r["loop_ns"] and r["scalar_multiplier"] == 1 for r in rows)
     best = min(rows, key=lambda r: r["active_ns"])
     steps = lcm(*range(1,129)).bit_length()-1
@@ -104,8 +107,19 @@ def main():
     assert len(tomllib.loads(profile.read_text())["param3"]["opencl"]["matrix"]) == len(matrix)
     # Format 1 includes readback. Do not re-label it as active time.
     import json
-    old = other + "[param3.opencl]\nformat = 1\nmatrix = [\n" + "".join(
-        json.dumps(row[:-3]) + ",\n" for row in matrix) + "]\n"
+    v2_keys = "device_key driver_key kernel_key length reference_bits batch b1 scalar_bits mul sqr work_group wide_inputs repeats loop_ns scalar_multiplier active_ns spread_ns".split()
+    def previous(version, data):
+        keys = v2_keys if version == 2 else v2_keys[:-3]
+        table = [["container_bits" if k == "length" else k for k in keys]]
+        table.extend([[row[k] for k in keys] for row in data])
+        return other + f"[param3.opencl]\nformat = {version}\nmatrix = [\n" + "".join(
+            json.dumps(row) + ",\n" for row in table) + "]\n"
+
+    profile.write_text(previous(2, rows), encoding="ascii")
+    check("v2", hit=True)
+    assert "measured=0" in run("reuse-v2", "-tune", spec, "128")
+    assert "format = 2" in profile.read_text()
+    old = previous(1, rows)
     profile.write_text(old, encoding="ascii")
     check("old")
     assert "reused=0" in run("upgrade", "-tune", spec, "128")
@@ -118,6 +132,49 @@ def main():
     best = min((r for r in twins if r["scalar_multiplier"] == 12), key=lambda r: r["active_ns"])
     assert best["scalar_bits"] == (12*lcm(*range(1,129))).bit_length()
     check("auto12", hit=True, multiplier=12)
+    # Deterministic timing fixture using an actual, compatible kernel. 3 curves
+    # are within 95% of peak. 5 win throughput but lose the joint score.
+    fixture = [dict(rows[0], batch=b, active_ns=t, loop_ns=t+1000, spread_ns=0)
+               for b,t in ((1,1000000),(3,1020000),(5,1660000))]
+    profile.write_text(previous(2, fixture), encoding="ascii")
+    original = config.read_text()
+    for policy, limit, selected, batches in (("target",0,5,1), ("balanced",0,3,2),
+                                             ("throughput",0,5,1), ("latency",0,1,5),
+                                             ("throughput",1.1,3,3)):
+        name = f"score-{policy}-{limit}"
+        config.write_text(original + f'ntt_batch_policy = "{policy}"\nntt_batch_max_latency_factor = {limit}\n')
+        out = root / (name+".save")
+        log = run(name, "-sigma", "3:20261203", "-gpucurves", "5", "-save", out, "64", "0", n=2**107-1)
+        assert f"remaining=5 batch={selected} policy={policy}" in log, log
+        assert f"batches={batches} iterations={5*(lcm(*range(1,65)).bit_length()-1)}" in log
+        assert saved(out) == {s: reference(2**107-1,s,lcm(*range(1,65))) for s in range(20261203,20261208)}
+    profile.write_text(previous(2, fixture[1:]), encoding="ascii")
+    log = run("missing-one", "-sigma", "3:20261203", "-gpucurves", "5", "64", "0", n=2**107-1)
+    assert "batch=1 policy=throughput reason=missing_single" in log and "batches=5 " in log
+    config.write_text(original)
+    spec_auto = "param3,bits=127,wg=64,repeat=1,policy=balanced,penalty=0.1,latency=1.5"
+    log = run("sweep", "-tune", spec_auto, "64")
+    sweep = profile.read_text()
+    grid = tomllib.loads(sweep)["param3"]["opencl"]["matrix"]
+    rates = {}
+    for row in grid[1:]:
+        item = dict(zip(grid[0], row, strict=True))
+        if item["b1"] == 64:
+            b = item["batch"]
+            rates[b] = max(rates.get(b, 0), b * (item["scalar_bits"]-1) * 1e9 / item["active_ns"])
+    assert len(rates) == 18 and min(rates) == 1 and max(rates) == 65536
+    allowed = [b for b,rate in rates.items() if b*rates[1]/rate <= 1.5]
+    pick = max(allowed, key=lambda b: (rates[b]/b**.1, rates[b]))
+    assert f"bits=127 batch={pick} policy=balanced" in log and "latency_factor=" in log
+    assert run("sweep-cached", "-tune", spec_auto, "64").count("measured=0 reused=") == 18
+    assert profile.read_text() == sweep
+    for name, column in (("max-exp", "max_exp"), ("speed", "iter/s")):
+        bad = grid[1].copy()
+        bad[grid[0].index(column)] = 0
+        profile.write_text("[param3.opencl]\nformat = 3\nmatrix = [\n" + json.dumps(grid[0]) +
+                           ",\n" + json.dumps(bad) + ",\n]\n")
+        assert "max_exp or iter/s" in run("corrupt-"+name, "-tune", spec_auto, "64", reject=True)
+    profile.write_text(sweep)
     assert not list(root.glob("*.ckpt"))
 
 

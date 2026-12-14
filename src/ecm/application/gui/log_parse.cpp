@@ -688,10 +688,11 @@ ParsedLine parse_line(const std::string &line) {
             if (read_kv_token(p,key,value)) out.stage1.details[std::string("selection_")+key]=std::move(value);
         }
     };
-    if (starts_with(p,"stage1_ntt_batch_selection:")) {
+    const bool param3_selection=starts_with(p,"stage1_param3_batch_selection:");
+    if (param3_selection || starts_with(p,"stage1_ntt_batch_selection:")) {
         batch_selection();
         if (!out.stage1.details.empty()) {
-            out.stage1.backend="ntt";
+            out.stage1.backend=param3_selection ? "opencl" : "ntt";
             out.kind=LogKind::Event;
         }
         return out;

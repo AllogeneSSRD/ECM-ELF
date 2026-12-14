@@ -1192,6 +1192,13 @@ int main(int argc,char** argv){
             "algorithm=param3 field_mul=fios field_sqr=fios_sym workgroup=64 iter_total=89").stage1;
         const auto display = ecmgui_v2::ui::stage1_execution(worker.stage1_execution,false);
         assert(display.find("mul=fios | sqr=fios_sym | WG=64 | iter=89") != std::string::npos);
+        const auto pick = ecmgui::parse_line("stage1_param3_batch_selection: source=tune remaining=9000 "
+            "batch=8192 policy=balanced penalty=0.1 latency_factor=1.7 score=1345").stage1;
+        assert(pick.backend=="opencl" && pick.details.at("selection_batch")=="8192");
+        worker.stage1_execution.details.insert(pick.details.begin(),pick.details.end());
+        const auto summary = ecmgui_v2::ui::stage1_log_execution(worker.stage1_execution,false);
+        for (const auto token : {"balanced","8192","1.7","1345","fios_sym"})
+            assert(summary.find(token)!=std::string::npos);
         worker.progress = ecmgui::parse_line("GPU: [===] 100.0%  89, +39 bits (~0.00 s/curve)  "
             "elapsed 0.0s  remaining 0.0s iter_per_s=129139.073").progress;
         assert(ecmgui_v2::ui::worker_progress(worker,false).iterations == "129139");

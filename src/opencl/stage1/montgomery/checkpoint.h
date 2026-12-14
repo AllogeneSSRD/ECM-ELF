@@ -17,6 +17,9 @@
    the same 53-bit generator the CPU path uses.  Old checkpoints are invalidated
    on purpose: the header layout changed. */
 #define OPENCL_ECM_CHECKPOINT_VERSION 4
+// Split payload: reserved counts finished curves. The payload stores their
+// endpoints followed by the rows of exactly one in-flight batch. V5 belongs to CUDA.
+#define OPENCL_ECM_SPLIT_CHECKPOINT_VERSION 6
 
 struct opencl_ecm_checkpoint_header_t {
     uint32_t magic;

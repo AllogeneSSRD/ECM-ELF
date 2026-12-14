@@ -1,5 +1,7 @@
 #include "tune.h"
 #include "tune_profile.h"
+#include "common/stage1/ntt/batch_policy.h"
+#include "common/stage1/ntt/tune_spec.h"
 #include "engine.h"
 #include "program.h"
 #include "opencl/runtime/device.h"
@@ -24,7 +26,9 @@ using std::to_string;
 using ecm_stage1::Stage1Options;
 
 struct Grid {
-    std::vector<unsigned> bits, batches{1024}, groups{0,64};
+    std::vector<unsigned> bits, batches, groups{0,64};
+    ecm_stage1::NttTuneGrid scoring;
+    bool sweep = true;
     unsigned repeats = 3;
     bool force = false;
 };
@@ -32,6 +36,7 @@ struct Grid {
 Grid parse_grid(const string& spec, unsigned bits) {
     Grid grid;
     std::set<string> seen;
+    string scoring = "ntt";
     if (bits) {
         grid.bits = {bits};
         seen.insert("bits");
@@ -60,11 +65,21 @@ Grid parse_grid(const string& spec, unsigned bits) {
         if (eq == string::npos) throw std::invalid_argument("expected key=value");
         const auto value = part.substr(eq+1);
         if (key == "bits") grid.bits = list(value,32,1018);
-        else if (key == "batch") grid.batches = list(value,1,UINT32_MAX);
+        else if (key == "batch") {
+            if (value != "auto") {
+                grid.batches = list(value,1,UINT32_MAX);
+                grid.sweep = false;
+            }
+        }
+        else if (key == "policy" || key == "penalty" || key == "latency" || key == "find")
+            scoring += "," + part;
         else if (key == "wg") grid.groups = list(value,0,1024);
         else if (key == "repeat") grid.repeats = unsigned(profile::number(value,1,21));
         else throw std::invalid_argument("unknown PARAM3 option " + key);
     }
+    ecm_stage1::parse_ntt_tune_spec(scoring, grid.scoring);
+    if (grid.sweep)
+        grid.batches = {4096,1,32,64,128,256,512,1024,2048,3072,6144,8192,12288,16384,24576,32768,49152,65536};
     if (!(grid.repeats & 1)) throw std::invalid_argument("repeat must be odd");
     if (grid.bits.empty()) grid.bits = {127,224,378,506,521,1018};
     if (bits && (bits < 32 || bits > 1018)) throw std::invalid_argument("expected 32..1018 modulus bits");
@@ -137,55 +152,108 @@ std::string timing(const Row& row) {
     return out.str();
 }
 
-bool choose(Program& program, const Rows& rows, size_t bits, unsigned batch,
-            double b1, unsigned multiplier, int verbose, Plan& plan) {
-    if (rows.empty()) return false;
+void collect(Program& program, const Rows& rows, size_t bits, unsigned total,
+             double b1, unsigned multiplier, Schedule& schedule) {
+    if (rows.empty()) return;
     const auto id = identify(program.context().device);
+    const auto limbs = schedule.base.build.limbs;
+    cl_ulong max_alloc = 0;
+    if (clGetDeviceInfo(program.context().device,CL_DEVICE_MAX_MEM_ALLOC_SIZE,sizeof(max_alloc),&max_alloc,nullptr))
+        throw std::runtime_error("cannot query allocation limit");
     std::vector<const Row*> ranked;
     for (const auto& [key,r] : rows)
-        if (r.device == id.device && r.driver == id.driver && r.batch == batch &&
-            r.active_ns && r.multiplier == multiplier && r.width == plan.build.limbs*32) ranked.push_back(&r);
-    auto rank = [b1](const Row* r) {
-        return std::make_pair(std::abs(std::log(double(r->b1)/b1)), double(r->active_ns)/(r->scalar_bits-1));
+        if (r.device == id.device && r.driver == id.driver && r.batch <= total &&
+            r.active_ns && r.multiplier == multiplier && r.width == limbs*32 &&
+            uint64_t(r.batch)*5*limbs*sizeof(uint32_t) <= max_alloc) ranked.push_back(&r);
+    const auto rank = [b1](const Row* r) {
+        return std::make_tuple(std::abs(std::log(double(r->b1)/b1)), r->b1,
+                               double(r->active_ns)/(r->scalar_bits-1));
     };
     std::stable_sort(ranked.begin(),ranked.end(),[&](auto a,auto b){ return rank(a)<rank(b); });
+    // Compare batches from one scalar length only. Hash each recipe once per task.
+    std::map<std::tuple<string,string,unsigned,unsigned>,string> keys;
+    uint64_t bound = 0;
     for (auto r : ranked) {
+        if (bound && bound != r->b1) break;
+        if (schedule.samples.count(r->batch)) continue;
         Plan p;
         if (!candidate(program,bits,r->mul.c_str(),r->sqr.c_str(),r->wg,r->wide,p) ||
-            p.build.limbs != plan.build.limbs || kernel_key(p) != r->kernel) continue;
-        if (!program.prepare(p,verbose)) continue;
-        // A noisy or single measurement cannot safely size the first dispatch.
+            p.build.limbs != limbs) continue;
+        auto& hash = keys[{r->mul,r->sqr,r->wg,r->wide}];
+        if (hash.empty()) hash = kernel_key(p);
+        if (hash != r->kernel) continue;
+        bound = r->b1;
         if (r->repeats >= 3 && r->spread_ns <= 0.1 * r->active_ns)
             p.ns_per_step = double(r->active_ns) / double(r->scalar_bits - 1);
-        plan = p;
-        std::cout << "PARAM3 tune hit: container=" << r->width << " batch=" << batch
-                  << " B1=" << r->b1 << " mul=" << r->mul << " sqr=" << r->sqr
-                  << " wg=" << r->wg << " wide_inputs=" << r->wide << " loop_ns=" << r->loop_ns << timing(*r) << '\n';
-        return true;
+        std::ostringstream hit;
+        hit << "PARAM3 tune hit: container=" << r->width << " batch=" << r->batch
+            << " B1=" << r->b1 << " mul=" << r->mul << " sqr=" << r->sqr
+            << " wg=" << r->wg << " wide_inputs=" << r->wide << " loop_ns=" << r->loop_ns << timing(*r);
+        schedule.samples[r->batch] = {p, iterations_per_second(r->batch,r->scalar_bits-1,r->active_ns),hit.str()};
     }
-    return false;
 }
 } // namespace
 
-bool prepare(const Stage1Options& options, size_t bits, unsigned batch, double b1, Operators ops, Plan& plan) {
+bool prepare(const Stage1Options& options, size_t bits, unsigned total, double b1, Operators ops, Schedule& schedule) {
     const auto& exec = options.execution;
     auto& program = worker_program();
     if (!configureOpenclDeviceIndex(exec.device_index,true) ||
-        !program.select(exec.device_index,bits,ops,plan)) return false;
-    if (automatic(ops) && plan.build.limbs <= 32 && !exec.ntt.tune_file.empty()) {
-        try {
-            if (choose(program,profile::load(exec.ntt.tune_file),bits,batch,b1,scalar_multiplier(options),exec.verbose,plan)) return true;
+        !program.select(exec.device_index,bits,ops,schedule.base)) return false;
+    if (automatic(ops) && schedule.base.build.limbs <= 32) {
+        schedule.total = total;
+        schedule.settings = &exec.ntt;
+        if (!exec.ntt.tune_file.empty()) try {
+            collect(program,profile::load(exec.ntt.tune_file),bits,total,b1,scalar_multiplier(options),schedule);
         } catch (const std::exception& e) {
+            schedule.samples.clear();
             std::cerr << "PARAM3 tune ignored: " << e.what() << '\n';
         }
     }
-    return program.prepare(plan,exec.verbose);
+    return true;
+}
+
+unsigned Schedule::select(unsigned remaining, unsigned restored, int verbose, Plan& plan) {
+    auto& program = worker_program();
+    // A short tail can reuse the running kernel, but never its timing estimate.
+    if (remaining == total || restored || !settings) plan = base;
+    plan.ns_per_step = 0;
+    if (!settings) return program.prepare(plan,verbose) ? (restored ? restored : remaining) : 0;
+    for (;;) {
+        ecm_stage1::NttBatchRates rates;
+        for (const auto& [batch,sample] : samples)
+            if (batch <= remaining) rates.add(batch,sample.rate);
+        // A lone calibration point is not a throughput curve. Keep the original
+        // whole-task fallback for target and avoid serializing unmeasured tails.
+        const auto& policy = settings->batch_policy;
+        if (rates.rows.size() == 1 && !rates.rows.count(remaining) &&
+            (policy.legacy() || (!policy.max_latency_factor && rates.single() &&
+                                policy.mode != ecm_stage1::NttBatchPolicy::Latency)))
+            rates.rows.clear();
+        auto pick = ecm_stage1::choose_ntt_batch(rates,*settings,remaining);
+        const unsigned batch = restored ? restored : (pick.batch ? pick.batch : remaining);
+        if (restored) {
+            pick = {};
+            pick.reason = "checkpoint";
+        }
+        auto it = samples.find(batch);
+        if (it != samples.end()) {
+            if (!program.prepare(it->second.plan,verbose)) {
+                samples.erase(it);
+                continue;
+            }
+            plan = it->second.plan;
+            std::cout << it->second.message << '\n';
+        } else if (!program.prepare(plan,verbose)) return 0;
+        std::cout << "stage1_param3_batch_selection: source=" << (restored ? "checkpoint" : pick.rate ? "tune" : remaining < total ? "tail" : "default")
+                  << " remaining=" << remaining << " batch=" << batch << pick.details(*settings) << std::endl;
+        return batch;
+    }
 }
 
 namespace {
 constexpr unsigned first_sigma = 20261203;
-void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsigned batch,
-             uint64_t b1, mpz_srcptr scalar, const Rows& cached) {
+Row measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsigned batch,
+             uint64_t b1, mpz_srcptr scalar, const Rows& cached, const Row* recipe, Trial& reference) {
     auto& program = worker_program();
     const auto& exec = options.execution;
     Plan base;
@@ -194,8 +262,13 @@ void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsi
     const unsigned width = base.build.limbs*32;
     const auto steps = mpz_sizeinbase(scalar,2);
     cl_ulong max_alloc = 0;
-    if (clGetDeviceInfo(program.context().device,CL_DEVICE_MAX_MEM_ALLOC_SIZE,sizeof(max_alloc),&max_alloc,nullptr) ||
-        batch > UINT32_MAX-first_sigma || batch > UINT32_MAX/(5*base.build.limbs) ||
+    if (clGetDeviceInfo(program.context().device,CL_DEVICE_MAX_MEM_ALLOC_SIZE,sizeof(max_alloc),&max_alloc,nullptr))
+        throw std::runtime_error("cannot query allocation limit");
+    if (grid.sweep && uint64_t(batch)*5*base.build.limbs*4 > max_alloc) {
+        std::cerr << "PARAM3 tune skipped batch=" << batch << " above device allocation limit\n";
+        return {};
+    }
+    if (batch > UINT32_MAX-first_sigma || batch > UINT32_MAX/(5*base.build.limbs) ||
         uint64_t(batch)*5*base.build.limbs*4 > max_alloc) throw std::invalid_argument("batch too large");
 
     // A fixed odd N near the top of the requested width exercises the same carry
@@ -204,13 +277,13 @@ void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsi
     mpz_setbit(modulus.v,bits);
     mpz_sub_ui(modulus.v,modulus.v,159);
     ecm_stage1_checkpoint::Context checkpoint;
-    Trial reference, actual;
-    const auto run = [&](const Plan& p, Trial& data) {
+    Trial actual;
+    const auto run = [&](const Plan& p, Trial& data, unsigned count) {
         if (ecm_stage1_stop_requested()) throw std::runtime_error("interrupted");
         uint32_t sigma = first_sigma;
         ecm_stage1::ComputationResult result;
         float ms = 0;
-        if (execute(checkpoint,result,modulus.v,scalar,batch,sigma,0,ms,0,{},&p,&data) == ECM_ERROR ||
+        if (execute(checkpoint,result,modulus.v,scalar,count,sigma,0,ms,0,{},&p,&data) == ECM_ERROR ||
             !data.active_ns || data.wall_ns < data.active_ns) throw std::runtime_error("incomplete PARAM3 trial");
         return std::make_pair(data.active_ns,data.wall_ns);
     };
@@ -235,10 +308,15 @@ void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsi
             ++reused;
             return;
         }
-        if (reference.rows.empty()) {
+        // All sweep batches start at the same sigma. A single full reference
+        // checks every prefix and keeps the candidate kernel resident while sweeping.
+        const auto words = size_t(batch) * 5 * width / 32;
+        if (reference.rows.size() < words) {
             base.build.stage1_force_normalize = 1;
             base.build.wide_inputs = false;
-            run(base,reference);
+            const unsigned count = grid.sweep && uint64_t(grid.batches.back())*5*base.build.limbs*4 <= max_alloc
+                ? grid.batches.back() : batch;
+            run(base,reference,count);
         }
         if (!program.prepare(p,0)) {
             std::cerr << "PARAM3 tune skipped unavailable " << row.mul << '/' << row.sqr << " wg=" << wg << '\n';
@@ -246,8 +324,8 @@ void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsi
         }
         std::vector<std::pair<uint64_t,uint64_t>> times;
         for (unsigned i=0; i<=grid.repeats; ++i) {
-            const auto ns = run(p,actual);
-            if (actual.rows != reference.rows)
+            const auto ns = run(p,actual,batch);
+            if (actual.rows.size() != words || !std::equal(actual.rows.begin(),actual.rows.end(),reference.rows.begin()))
                 throw std::runtime_error("PARAM3 endpoint mismatch: " + row.mul + "/" + row.sqr);
             if (i) times.push_back(ns); // exclude the complete warmup run
         }
@@ -261,7 +339,9 @@ void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsi
                   << " loop_ms=" << row.loop_ns/1e6 << " ns_per_curve_bit="
                   << double(row.active_ns)/batch/(steps-1) << timing(row) << std::endl;
     };
-    for (auto wg : grid.groups) {
+    // Automatic sweep isolates the effect of parallelism. An explicit grid races all recipes.
+    if (recipe) trial(recipe->mul.c_str(),recipe->sqr.c_str(),recipe->wg,recipe->wide != 0);
+    else for (auto wg : grid.groups) {
         trial("auto","auto",wg,true);
         trial("auto","auto",wg,false);
         trial("fios","fios",wg,true);
@@ -276,10 +356,12 @@ void measure(const Stage1Options& options, const Grid& grid, unsigned bits, unsi
     if (measured.empty() && !reused) throw std::runtime_error("no supported PARAM3 candidates");
     if (ecm_stage1_stop_requested()) throw std::runtime_error("interrupted");
     profile::publish(exec.ntt.tune_file,measured,grid.force);
-    std::cout << "PARAM3 tune complete: bits=" << bits << " batch=" << batch
+    std::cout << "PARAM3 tune complete: length=" << width << " max_exp=" << width-ECM_STAGE1_MONT_CARRY_BITS
+              << " bits=" << bits << " batch=" << batch
               << " measured=" << measured.size() << " reused=" << reused
               << " best=" << best.mul << '/' << best.sqr << " wg=" << best.wg
               << " wide_inputs=" << best.wide << " loop_ms=" << best.loop_ns/1e6 << timing(best) << std::endl;
+    return best;
 }
 } // namespace
 
@@ -295,8 +377,25 @@ int tune(const Stage1Options& options, const string& spec, unsigned bits, double
         ecm_edwards::Integer scalar;
         if (!ecm_stage1::compute_batch_s(scalar.v,b1,scalar_multiplier(options),options.persistence.exponent_cache_dir))
             throw std::runtime_error("failed to build LCM");
-        for (auto n : grid.bits)
-            for (auto batch : grid.batches) measure(options,grid,n,batch,uint64_t(b1),scalar.v,cached);
+        auto settings = exec.ntt;
+        settings.batch_policy.apply(grid.scoring);
+        if (grid.scoring.find_percent) settings.batch_target_percent = grid.scoring.find_percent;
+        for (auto n : grid.bits) {
+            ecm_stage1::NttBatchRates rates;
+            Row anchor{};
+            Trial reference;
+            for (auto batch : grid.batches) {
+                const auto row = measure(options,grid,n,batch,uint64_t(b1),scalar.v,cached,
+                                         grid.sweep && anchor.active_ns ? &anchor : nullptr,reference);
+                if (!row.active_ns) continue;
+                if (!anchor.active_ns) anchor = row;
+                rates.add(batch,iterations_per_second(batch,row.scalar_bits-1,row.active_ns));
+            }
+            if (rates.rows.empty()) throw std::runtime_error("no feasible batch");
+            const auto pick = ecm_stage1::choose_ntt_batch(rates,settings);
+            std::cout << "stage1_param3_batch_selection: source=tune bits=" << n << " batch=" << pick.batch
+                      << pick.details(settings) << std::endl;
+        }
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "OpenCL PARAM3 tune: " << e.what() << '\n';

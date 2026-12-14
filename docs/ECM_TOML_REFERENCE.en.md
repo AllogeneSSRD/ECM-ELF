@@ -509,7 +509,7 @@ ntt_batch_policy = "target"
 
 Type `string` · Range `[target|throughput|balanced|latency]` · Worker override `[worker.N] ntt_batch_policy` · Level `advanced`.
 
-Stage1 NTT batch selection for ECM and Pminus1. target keeps the throughput threshold and full-batch preference, throughput maximizes aggregate iter/s, balanced maximizes iter/s divided by batch^penalty, latency minimizes batch time per step.
+Stage1 batch selection for NTT (ECM and Pminus1) and OpenCL PARAM3. target keeps the throughput threshold and full-batch preference, throughput maximizes aggregate iter/s, balanced maximizes iter/s divided by batch^penalty, latency minimizes batch time per step.
 
 ### ntt_batch_target_percent
 
@@ -519,7 +519,7 @@ ntt_batch_target_percent = 95
 
 Type `int` · Range `[1,100]` · Worker override `[worker.N] ntt_batch_target_percent` · Level `advanced`.
 
-For target only. Throughput threshold as a percentage of the eligible Stage1 NTT peak for ECM curves or Pminus1 tasks. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.
+For target only. Throughput threshold as a percentage of the eligible Stage1 peak for NTT or OpenCL PARAM3. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.
 
 <a id="ntt_bpw"></a>
 

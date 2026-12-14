@@ -78,9 +78,11 @@ def run(root, label, binary, kernels, bits, curves, sample, args, operators, nor
     device = re.search(r"GPU: will use device (\d+): (.+)", log)
     if not device or int(device[1]) != args.device or args.expect not in device[2]:
         raise RuntimeError(f"unexpected device in {work}")
-    profile = re.search(r"ECM_PROFILE_OPS: curves=(\d+) s_bits=(\d+) kernel_bits=(\d+) batches=(\d+) gputime_ms=([\d.]+)", log)
-    if not profile or int(profile[1]) != curves or int(profile[2]) != int(profile[3]) + 1:
+    profiles = list(re.finditer(r"ECM_PROFILE_OPS: curves=(\d+) s_bits=(\d+) kernel_bits=(\d+) batches=(\d+) gputime_ms=([\d.]+)", log))
+    if (not profiles or sum(int(p[1]) for p in profiles) != curves or
+            any(int(p[2]) != int(profiles[0][2]) or int(p[2]) != int(p[3]) + 1 for p in profiles)):
         raise RuntimeError(f"incomplete profile in {work}")
+    profile = profiles[0]
     active_ms = ips = None
     stats = re.search(r"stage1_param3_timing: (.*)", log)
     work_items = curves * int(profile[3])
@@ -95,13 +97,13 @@ def run(root, label, binary, kernels, bits, curves, sample, args, operators, nor
                  (work / "matrix.toml").read_bytes() != tune.read_bytes()):
         raise RuntimeError(f"expected read-only PARAM3 profile hit in {work}")
     times = [float(x) for x in re.findall(r"OpenCL (?:clBuildProgram|cache load\+build): ([\d.]+) ms", log)]
-    event = re.search(r"device_kernel_ms=([\d.]+)", log)
+    events = [float(x) for x in re.findall(r"device_kernel_ms=([\d.]+)", log)]
     chosen = re.search(r"stage1 operators: mul=(\w+), sqr=(\w+),", log)
     if operators and (not chosen or any(wanted != "auto" and wanted != actual
                                         for wanted, actual in zip(operators, chosen.groups()))):
         raise RuntimeError(f"requested operators {operators} were not selected in {work}")
-    calls = re.search(r"mont_normalize=(\d+)", log)
-    reductions = int(calls[1]) if calls else None
+    calls = re.findall(r"mont_normalize=(\d+)", log)
+    reductions = sum(map(int,calls)) if len(calls) == len(profiles) else None
     policy = re.search(r"extra_normalize=([01]) wide_inputs=([01])", log)
     if policy and reductions != int(policy[1]) * 8 * curves * int(profile[3]):
         raise RuntimeError(f"normalization profile disagrees with the plan in {work}")
@@ -114,8 +116,8 @@ def run(root, label, binary, kernels, bits, curves, sample, args, operators, nor
     return dict(label=label, sample=sample, bits=bits, curves=curves, device=device[2],
                 operators=chosen.groups() if chosen else None, normalize=normalize, reductions=reductions,
                 wide_inputs=int(policy[2]) if policy else None,
-                started=started, device_kernel_ms=float(event[1]) if event else None,
-                scalar_bits=int(profile[2]), batches=int(profile[4]), loop_ms=float(profile[5]),
+                started=started, device_kernel_ms=sum(events) if len(events) == len(profiles) else None,
+                scalar_bits=int(profile[2]), batches=sum(int(p[4]) for p in profiles), loop_ms=sum(float(p[5]) for p in profiles),
                 active_ms=active_ms, iter_per_s=ips, process_iter_per_s=1000*work_items/elapsed,
                 wall_ms=elapsed, build_ms=times, hits=log.count("OpenCL cache hit:"),
                 endpoints=endpoints(saved, curves), command=command)

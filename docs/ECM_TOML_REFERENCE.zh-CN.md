@@ -509,7 +509,7 @@ ntt_batch_policy = "target"
 
 类型 `string` · 范围 `[target|throughput|balanced|latency]` · Worker 覆盖 `[worker.N] ntt_batch_policy` · 级别 `高级`。
 
-ECM 和 Pminus1 的 Stage1 NTT 选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。
+Stage1 NTT（ECM 与 Pminus1）和 OpenCL PARAM3 共用的选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。
 
 ### ntt_batch_target_percent
 
@@ -519,7 +519,7 @@ ntt_batch_target_percent = 95
 
 类型 `int` · 范围 `[1,100]` · Worker 覆盖 `[worker.N] ntt_batch_target_percent` · 级别 `高级`。
 
-仅 target 使用。ECM 曲线和 Pminus1 任务共用的 Stage1 NTT 选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。
+仅 target 使用。Stage1 NTT 和 OpenCL PARAM3 共用的选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。
 
 <a id="ntt_bpw"></a>
 

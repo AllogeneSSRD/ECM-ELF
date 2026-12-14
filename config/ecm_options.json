@@ -1334,8 +1334,8 @@
       "parser": "enum",
       "values": ["target", "throughput", "balanced", "latency"],
       "description": [
-        "Stage1 NTT batch selection for ECM and Pminus1. target keeps the throughput threshold and full-batch preference, throughput maximizes aggregate iter/s, balanced maximizes iter/s divided by batch^penalty, latency minimizes batch time per step.",
-        "ECM 和 Pminus1 的 Stage1 NTT 选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。"
+        "Stage1 batch selection for NTT (ECM and Pminus1) and OpenCL PARAM3. target keeps the throughput threshold and full-batch preference, throughput maximizes aggregate iter/s, balanced maximizes iter/s divided by batch^penalty, latency minimizes batch time per step.",
+        "Stage1 NTT（ECM 与 Pminus1）和 OpenCL PARAM3 共用的选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。"
       ]
     },
     {
@@ -1380,8 +1380,8 @@
       "minimum": 1,
       "maximum": 100,
       "description": [
-        "For target only. Throughput threshold as a percentage of the eligible Stage1 NTT peak for ECM curves or Pminus1 tasks. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.",
-        "仅 target 使用。ECM 曲线和 Pminus1 任务共用的 Stage1 NTT 选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。"
+        "For target only. Throughput threshold as a percentage of the eligible Stage1 peak for NTT or OpenCL PARAM3. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.",
+        "仅 target 使用。Stage1 NTT 和 OpenCL PARAM3 共用的选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。"
       ]
     },
     {

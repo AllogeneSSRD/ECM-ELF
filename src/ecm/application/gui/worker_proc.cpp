@@ -364,7 +364,8 @@ void WorkerProc::drain(DrainedOutput &out) {
                     batch_selection_.clear();
                     for (const auto& [key,value] : pl.stage1.details)
                         if (key.rfind("selection_",0)==0) batch_selection_[key]=value;
-                } else if (pl.stage1.backend=="ntt") {
+                } else if (pl.stage1.backend=="ntt" ||
+                           (pl.stage1.details.count("algorithm") && pl.stage1.details.at("algorithm")=="param3")) {
                     out.stage1.details.insert(batch_selection_.begin(),batch_selection_.end());
                 }
                 out.stage1_replace = true;

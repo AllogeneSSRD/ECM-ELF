@@ -228,109 +228,69 @@ extern "C" int gpu_prepare_opencl(size_t n_log2, int verbose, const char *gpu_mu
             && program.prepare(plan, verbose) ? ECM_NO_FACTOR_FOUND : ECM_ERROR;
 }
 
-int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::ComputationResult& result,
-                    mpz_srcptr N, mpz_srcptr s, uint32_t curves, uint32_t& first,
-                    unsigned long checkpoint_interval_ms, float& elapsed_ms, int verbose, Operators ops,
-                    const Plan* selected, Trial* trial) {
-    auto* tune_rows = trial ? &trial->rows : nullptr;
-    if (mpz_cmp_ui(N, 1) <= 0 || mpz_even_p(N)) return ECM_ERROR;
-    uint32_t sigma = first;
-    if (!ecm_stage1::montgomery_sigma_batch_fits(sigma, curves, 3)) {
-        ecm_ts_fprintf(stderr, "Invalid sigma/curves range\n");
-        return ECM_ERROR;
-    }
+namespace {
+using Buffer = std::unique_ptr<std::remove_pointer_t<cl_mem>, decltype(&clReleaseMemObject)>;
+using std::chrono::steady_clock;
 
-    const size_t n_log2 = mpz_sizeinbase(N, 2);
+// Host rows are a contiguous prefix of finished endpoints and one active batch.
+// Device memory, the kernel's lane count and the sigma argument cover only that batch.
+struct LadderTask {
+    ecm_stage1_checkpoint::Context& checkpoint;
+    const char* filename;
+    mpz_srcptr modulus;
+    cl_mem scalar;
+    uint32_t* rows;
+    uint32_t total, first, np0;
+    uint64_t scalar_bits;
+    unsigned long checkpoint_ms;
+    int verbose;
+    bool tuning;
+    steady_clock::time_point start = steady_clock::now(), last_checkpoint = start, last_report = start;
+    uint64_t active_ns = 0, wall_ns = 0, iterations = 0, dispatches = 0;
+    unsigned speed_width = 0;
+    ecm_stage1_gpu_progress::SpeedWindow speed{};
+    opencl_dump_ctx_t dump{};
 
-    const int device_index = ecm_runtime_config().device_index;
+    int run(const param3::Plan& plan, unsigned offset, unsigned curves, uint64_t s_partial,
+            int batches_complete, bool ckpt_loaded, bool announce);
+};
+
+int LadderTask::run(const param3::Plan& plan, unsigned offset, unsigned curves, uint64_t s_partial,
+                    int batches_complete, bool ckpt_loaded, bool announce) {
     auto& program = param3::worker_program();
-    param3::Plan plan;
-    if (selected) plan = *selected;
-    else if (!program.select(device_index, n_log2, ops, plan)) return ECM_ERROR;
     auto& ctx = program.context();
     const auto& build = plan.build;
     const auto limbs = build.limbs;
     const auto BITS = limbs * 32u;
-    if (!curves || curves > UINT32_MAX / (5u * limbs) || mpz_sgn(s) <= 0)
-        return ECM_ERROR; // The kernel indexes the five slots with 32-bit offsets.
-    const size_t data_size = size_t(curves) * 5 * limbs * sizeof(uint32_t);
-    const uint64_t s_num_bits = mpz_sizeinbase(s, 2);
-    std::vector<uint32_t> scalar((s_num_bits + 31) / 32);
-    mpz_export(scalar.data(), nullptr, -1, sizeof(uint32_t), 0, 0, s);
-
-    const auto ckpt_filename_storage = tune_rows ? std::string{} : opencl_ecm_checkpoint_filename(checkpoint, N);
-    const char* ckpt_filename = ckpt_filename_storage.c_str();
-    using Rows = std::unique_ptr<uint32_t, decltype(&std::free)>;
-    Rows rows(nullptr, &std::free);
-    uint64_t s_partial = 1;
-    int batches_complete = 0;
-    for (const auto& candidate : tune_rows ? std::vector<std::string>{} : checkpoint.candidates(ckpt_filename)) {
-        opencl_ecm_checkpoint_header_t h{};
-        uint32_t* raw = nullptr;
-        size_t bytes = 0;
-        if (opencl_ecm_checkpoint_load(checkpoint, candidate.c_str(), &h, &raw, &bytes)
-                != ECM_NO_FACTOR_FOUND) continue;
-        Rows saved(raw, &std::free);
-        if (h.curves != curves || h.s_num_bits != s_num_bits || !h.s_partial ||
-            h.s_partial > s_num_bits || h.batches_complete < 0 ||
-            h.gpu_param != 3 || !ecm_stage1::montgomery_sigma_batch_fits(h.sigma, curves, 3) ||
-            h.BITS != BITS || bytes != data_size || !param3::valid_tpi(limbs, h.TPI)) {
-            ocl_log_verbose(verbose, "Checkpoint parameters mismatch, skipping %s\n", candidate.c_str());
-            continue;
-        }
-        // Check the embedded modulus before committing any restored identity or cursor.
-        std::vector<uint32_t> modulus(limbs);
-        ecm_from_mpz(N, modulus.data(), limbs);
-        bool match = true;
-        for (size_t i = 0; i < curves && match; ++i)
-            match = std::equal(modulus.begin(), modulus.end(), raw + i * 5 * limbs);
-        if (!match) continue;
-        rows = std::move(saved);
-        sigma = static_cast<uint32_t>(h.sigma);
-        s_partial = h.s_partial;
-        batches_complete = h.batches_complete;
-        plan.build.tpi = h.TPI;
-        if (candidate != ckpt_filename) {
-            checkpoint.mark_bad_primary(ckpt_filename);
-            ecm_ts_fprintf(stderr, "Restored Stage1 backup: %s\n", candidate.c_str());
-        }
-        ecm_ts_fprintf(stderr, "Resuming from checkpoint: s_partial=%llu/%llu\n",
-                       (unsigned long long)s_partial, (unsigned long long)s_num_bits);
-        break;
-    }
-    if (!program.prepare(plan, verbose)) return ECM_ERROR;
-    const bool ckpt_loaded = bool(rows);
     const auto tpi = build.tpi;
-    const uint32_t np0 = ecm_find_np0(N);
-    if (!ckpt_loaded) {
-        if (!tune_rows && opencl_ecm_selftest_montgomery(N, BITS) != 0) return ECM_ERROR;
-        if (!tune_rows && !program.check_multiply(N, np0))
-            ecm_ts_fprintf(stderr, "GPU: warning: mont.cl mul self-test failed\n");
-        rows.reset(static_cast<uint32_t*>(std::malloc(data_size)));
-        if (!rows) return ECM_ERROR;
-        initialize_rows(rows.get(), N, curves, sigma, limbs);
+    const size_t data_size = size_t(curves) * 5 * limbs * sizeof(uint32_t);
+    auto* data = rows + size_t(offset) * 5 * limbs;
+    const auto sigma = first + offset;
+    const auto N = modulus;
+    const auto n_log2 = mpz_sizeinbase(N,2);
+    const int device_index = ecm_runtime_config().device_index;
+    const auto s_num_bits = scalar_bits;
+    const auto checkpoint_interval_ms = checkpoint_ms;
+    if (!ckpt_loaded) initialize_rows(data,N,curves,sigma,limbs);
+    if (!tuning && speed_width != curves) {
+        // Per-lane progress cannot divide an earlier, wider sample by the new tail width.
+        if (speed_width) speed = ecm_stage1_gpu_progress::SpeedWindow{};
+        speed_width = curves;
     }
-    uint32_t* data = rows.get();
     cl_int err = CL_SUCCESS;
-    using Buffer = std::unique_ptr<std::remove_pointer_t<cl_mem>, decltype(&clReleaseMemObject)>;
-    Buffer scalar_buffer(clCreateBuffer(ctx.ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-        scalar.size() * sizeof(uint32_t), scalar.data(), &err), clReleaseMemObject);
-    if (!scalar_buffer || err != CL_SUCCESS) return ECM_ERROR;
     Buffer rows_buffer(clCreateBuffer(ctx.ctx, CL_MEM_READ_WRITE | CL_MEM_COPY_HOST_PTR,
         data_size, data, &err), clReleaseMemObject);
     if (!rows_buffer || err != CL_SUCCESS) return ECM_ERROR;
-    const cl_mem gpu_s_bits = scalar_buffer.get(), gpu_data = rows_buffer.get();
-    using steady_clock = std::chrono::steady_clock;
+    const cl_mem gpu_s_bits = scalar, gpu_data = rows_buffer.get();
     const auto t_global_start = steady_clock::now();
     uint64_t batch_size = 10;
     const auto active_kernel = program.kernel();
-    const bool profile = !tune_rows && ecm_runtime_config().profile_ops;
+    const bool profile = !tuning && ecm_runtime_config().profile_ops;
     bool timing_valid = profile;
     cl_ulong kernel_ns = 0;
-    const cl_ulong scalar_bits = s_num_bits;
     const cl_uint count_arg = curves, sigma_arg = sigma, np0_arg = np0, limbs_arg = limbs;
     err = clSetKernelArg(active_kernel, 0, sizeof(cl_mem), &gpu_s_bits);
-    err |= clSetKernelArg(active_kernel, 1, sizeof(cl_ulong), &scalar_bits);
+    err |= clSetKernelArg(active_kernel, 1, sizeof(cl_ulong), &s_num_bits);
     err |= clSetKernelArg(active_kernel, 4, sizeof(cl_mem), &gpu_data);
     err |= clSetKernelArg(active_kernel, 5, sizeof(cl_uint), &count_arg);
     err |= clSetKernelArg(active_kernel, 6, sizeof(cl_uint), &sigma_arg);
@@ -342,8 +302,7 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     }
     const size_t local_wg = plan.group_size(), global = plan.global_size(curves);
     const size_t* local_ptr = local_wg ? &local_wg : nullptr;
-    opencl_dump_ctx_t dump;
-    if (!tune_rows) {
+    if (!tuning && announce) {
         ecm_ts_fprintf(stdout, "GPU: sigma=%u (param %d, %u curves)%s\n",
                        sigma, ECM_PARAM_BATCH_32BITS_D, curves,
                        ckpt_loaded ? " [restored from checkpoint]" : " [computed]");
@@ -361,7 +320,6 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         }
         fflush(stdout);
 
-        opencl_dump_begin(dump, verbose);
         ecm_stage1::log_execution_details(ecm_stage1::CurveModel::Montgomery, 3, "opencl",
             "algorithm=param3 field_mul=" + std::string(build.mul->id) + " field_sqr=" + build.sqr->id +
             " kernel_weight=" + std::to_string(BITS) +
@@ -374,23 +332,17 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
             " ckpt_ms=" + std::to_string(checkpoint_interval_ms) +
             " resume=" + std::to_string(ckpt_loaded));
     }
-    const bool sync_each_batch = !tune_rows && (dump.enabled || ecm_runtime_config().sync_each_batch);
+    const bool sync_each_batch = !tuning && (dump.enabled || ecm_runtime_config().sync_each_batch);
 
     if (!sync_each_batch && plan.ns_per_step > 0) {
         const double target_ms = checkpoint_interval_ms ? std::min(5.0, double(checkpoint_interval_ms)) : 5.0;
         batch_size = uint64_t(std::clamp(target_ms * 1e6 / plan.ns_per_step, 1.0, 1024.0));
     }
-    const auto checkpoint_epoch = steady_clock::now();
-    auto last_checkpoint_wall = checkpoint_epoch;
-
-    ecm_stage1_gpu_progress::SpeedWindow speed;
-    auto last_report = checkpoint_epoch;
-    uint64_t active_ns = 0;
+    const auto active_start = active_ns;
     const auto initial_batches = batches_complete;
     const auto initial_cursor = s_partial;
     auto save_progress = [&]() {
-        std::vector<uint32_t> saved(data_size / sizeof(uint32_t));
-        const auto status = clEnqueueReadBuffer(ctx.queue, gpu_data, CL_TRUE, 0, data_size, saved.data(),
+        const auto status = clEnqueueReadBuffer(ctx.queue, gpu_data, CL_TRUE, 0, data_size, data,
                                                  0, nullptr, nullptr);
         if (status != CL_SUCCESS) {
             ecm_ts_fprintf(stderr, "Warning: checkpoint GPU readback failed (%d)\n", status);
@@ -398,18 +350,19 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         }
         opencl_ecm_checkpoint_header_t header{};
         header.magic = OPENCL_ECM_CHECKPOINT_MAGIC;
-        header.version = OPENCL_ECM_CHECKPOINT_VERSION;
+        header.version = curves == total ? OPENCL_ECM_CHECKPOINT_VERSION : OPENCL_ECM_SPLIT_CHECKPOINT_VERSION;
+        header.reserved = offset;
         header.s_partial = s_partial;
         header.s_num_bits = s_num_bits;
         header.batches_complete = batches_complete;
-        header.curves = curves;
-        header.sigma = sigma;
+        header.curves = total;
+        header.sigma = first;
         header.BITS = BITS;
         header.TPI = tpi;
         header.gpu_param = 3;
-        header.data_size = data_size;
+        header.data_size = size_t(offset + curves) * 5 * limbs * sizeof(uint32_t);
         header.timestamp = time(nullptr);
-        return opencl_ecm_checkpoint_save(checkpoint, ckpt_filename, &header, saved.data(), data_size)
+        return opencl_ecm_checkpoint_save(checkpoint, filename, &header, rows, header.data_size)
                == ECM_NO_FACTOR_FOUND;
     };
     auto dump_state = [&](const char* phase, int batch, uint64_t cursor, uint64_t count) {
@@ -466,10 +419,6 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
 
         auto t1 = steady_clock::now();
         const double batch_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        const float current_gputime =
-            (float)std::chrono::duration<double, std::milli>(t1 - t_global_start).count();
-        elapsed_ms = current_gputime;
-
         if (!sync_each_batch) {
             batch_size = param3::next_batch_bits(this_batch, batch_ms, checkpoint_interval_ms);
         } else {
@@ -479,24 +428,28 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         }
 
         s_partial += this_batch;
-        batches_complete++;
+        if (batches_complete < INT32_MAX) ++batches_complete;
+        ++dispatches;
 
         if (checkpoint_interval_ms > 0) {
             const auto now_wall = steady_clock::now();
             const auto since_last_ckpt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                now_wall - last_checkpoint_wall)
+                                                now_wall - last_checkpoint)
                                                 .count();
             if (since_last_ckpt_ms >= (long long)checkpoint_interval_ms && save_progress())
-                last_checkpoint_wall = now_wall;
+                last_checkpoint = now_wall;
         }
 
-        if (!trial) {
-            speed.add(double(this_batch), double(ns) / 1e6);
-            if (s_partial == s_num_bits || finished - last_report >= std::chrono::seconds(1)) {
+        if (!tuning) {
+            speed.add(double(this_batch) * curves, double(ns) / 1e6);
+            const auto steps = s_num_bits - 1;
+            const auto done = steps * offset + (s_partial - 1) * curves;
+            if (done == steps * total || finished - last_report >= std::chrono::seconds(1)) {
+                const auto delta = done / total - (done - this_batch * curves) / total;
                 const auto text = ecm_stage1_gpu_progress::line(
-                    100.0 * double(s_partial - 1) / double(s_num_bits - 1), s_partial - 1, this_batch, "bits",
-                    speed.per_curve(s_num_bits - 1, curves), elapsed_ms / 1000.0,
-                    speed.remaining(s_num_bits, s_partial), speed.speed() * 1000);
+                    100.0 * double(done) / double(steps * total), done / total, delta, "bits",
+                    speed.per_curve(steps,1), std::chrono::duration<double>(finished-start).count(),
+                    speed.remaining(steps * total,done), speed.speed() * 1000 / curves);
                 ecm_ts_fprintf(stdout, "%s\n", text.c_str());
                 std::fflush(stdout);
                 last_report = finished;
@@ -509,13 +462,11 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
 
     // ── Ctrl+C: save checkpoint before normal exit ─────────────────────
     if (ecm_stage1_stop_requested()) {
-        if (tune_rows) return ECM_ERROR;
+        if (tuning) return ECM_ERROR;
         ecm_ts_fprintf(stderr, "\nInterrupted — saving checkpoint before exit...\n");
         fflush(stderr);
         if (err == CL_SUCCESS && !save_progress())
             ecm_ts_fprintf(stderr, "OpenCL: interrupted checkpoint save failed\n");
-        first = sigma;
-        opencl_dump_end(dump);
         return ECM_ERROR;
     }
 
@@ -528,7 +479,8 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     }
 
     auto t_global_end = steady_clock::now();
-    elapsed_ms = std::chrono::duration<float, std::milli>(t_global_end - t_global_start).count();
+    const auto elapsed_ms = std::chrono::duration<float, std::milli>(t_global_end - t_global_start).count();
+    wall_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t_global_end - t_global_start).count();
     const uint64_t kernel_bits_processed = s_partial - initial_cursor;
     if (profile) {
         if (timing_valid)
@@ -538,24 +490,147 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         emit_ops_profile(counts, curves, s_num_bits, batches_complete - initial_batches, elapsed_ms, verbose);
     }
 
-    // Tune compares all five canonical slots outside the timed interval.
-    if (tune_rows) {
-        if (err != CL_SUCCESS) return ECM_ERROR;
-        trial->active_ns = active_ns;
-        trial->wall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t_global_end - t_global_start).count();
-        tune_rows->assign(data, data + data_size / sizeof(uint32_t));
+    if (err != CL_SUCCESS) return ECM_ERROR;
+    iterations += curves * kernel_bits_processed;
+    if (!tuning && total != curves && (announce || offset + curves == total))
+        ecm_ts_fprintf(stdout, "stage1_param3_batch_complete: completed=%u total=%u curves=%u active_ns=%llu wall_ms=%.6f\n",
+                       offset+curves,total,curves,(unsigned long long)(active_ns-active_start),double(elapsed_ms));
+    return ECM_NO_FACTOR_FOUND;
+}
+} // namespace
+
+int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::ComputationResult& result,
+                    mpz_srcptr N, mpz_srcptr s, uint32_t curves, uint32_t& first,
+                    unsigned long checkpoint_interval_ms, float& elapsed_ms, int verbose, Operators ops,
+                    const Plan* selected, Trial* trial, const BatchSelector& select) {
+    if (mpz_cmp_ui(N, 1) <= 0 || mpz_even_p(N)) return ECM_ERROR;
+    uint32_t sigma = first;
+    if (!ecm_stage1::montgomery_sigma_batch_fits(sigma, curves, 3)) {
+        ecm_ts_fprintf(stderr, "Invalid sigma/curves range\n");
+        return ECM_ERROR;
+    }
+
+    const size_t n_log2 = mpz_sizeinbase(N, 2);
+
+    const int device_index = ecm_runtime_config().device_index;
+    auto& program = param3::worker_program();
+    param3::Plan plan;
+    if (selected) plan = *selected;
+    else if (!program.select(device_index, n_log2, ops, plan)) return ECM_ERROR;
+    auto& ctx = program.context();
+    const auto limbs = plan.build.limbs;
+    const auto BITS = limbs * 32u;
+    if (!curves || curves > UINT32_MAX / (5u * limbs) || mpz_sgn(s) <= 0)
+        return ECM_ERROR; // The kernel indexes the five slots with 32-bit offsets.
+    const size_t data_size = size_t(curves) * 5 * limbs * sizeof(uint32_t);
+    const uint64_t s_num_bits = mpz_sizeinbase(s, 2);
+    std::vector<uint32_t> scalar((s_num_bits + 31) / 32);
+    mpz_export(scalar.data(), nullptr, -1, sizeof(uint32_t), 0, 0, s);
+
+    const auto ckpt_filename_storage = trial ? std::string{} : opencl_ecm_checkpoint_filename(checkpoint, N);
+    const char* ckpt_filename = ckpt_filename_storage.c_str();
+    using Rows = std::unique_ptr<uint32_t, decltype(&std::free)>;
+    Rows rows(nullptr, &std::free);
+    uint64_t s_partial = 1;
+    int batches_complete = 0;
+    unsigned offset = 0, restored = 0;
+    const size_t stride = data_size / curves;
+    for (const auto& candidate : trial ? std::vector<std::string>{} : checkpoint.candidates(ckpt_filename)) {
+        opencl_ecm_checkpoint_header_t h{};
+        uint32_t* raw = nullptr;
+        size_t bytes = 0;
+        if (opencl_ecm_checkpoint_load(checkpoint, candidate.c_str(), &h, &raw, &bytes)
+                != ECM_NO_FACTOR_FOUND) continue;
+        Rows saved(raw, &std::free);
+        const bool split = h.version == OPENCL_ECM_SPLIT_CHECKPOINT_VERSION;
+        const unsigned completed = split ? h.reserved : 0;
+        const size_t stored = bytes / stride;
+        if (h.curves != curves || h.s_num_bits != s_num_bits || !h.s_partial ||
+            h.s_partial > s_num_bits || h.batches_complete < 0 ||
+            h.gpu_param != 3 || !ecm_stage1::montgomery_sigma_batch_fits(h.sigma, curves, 3) ||
+            h.BITS != BITS || bytes % stride || stored <= completed || stored > curves ||
+            (!split && stored != curves) || !param3::valid_tpi(limbs, h.TPI)) {
+            ocl_log_verbose(verbose, "Checkpoint parameters mismatch, skipping %s\n", candidate.c_str());
+            continue;
+        }
+        // Check the embedded modulus before committing any restored identity or cursor.
+        std::vector<uint32_t> modulus(limbs);
+        ecm_from_mpz(N, modulus.data(), limbs);
+        bool match = true;
+        for (size_t i = 0; i < stored && match; ++i)
+            match = std::equal(modulus.begin(), modulus.end(), raw + i * 5 * limbs);
+        if (!match) continue;
+        if (bytes == data_size) rows = std::move(saved);
+        else {
+            rows.reset(static_cast<uint32_t*>(std::malloc(data_size)));
+            if (!rows) return ECM_ERROR;
+            std::memcpy(rows.get(),raw,bytes);
+        }
+        offset = completed;
+        restored = unsigned(stored) - completed;
+        sigma = static_cast<uint32_t>(h.sigma);
+        s_partial = h.s_partial;
+        batches_complete = h.batches_complete;
+        if (!select) plan.build.tpi = h.TPI;
+        if (candidate != ckpt_filename) {
+            checkpoint.mark_bad_primary(ckpt_filename);
+            ecm_ts_fprintf(stderr, "Restored Stage1 backup: %s\n", candidate.c_str());
+        }
+        ecm_ts_fprintf(stderr, "Resuming from checkpoint: s_partial=%llu/%llu\n",
+                       (unsigned long long)s_partial, (unsigned long long)s_num_bits);
+        break;
+    }
+    unsigned width = select ? select(curves-offset,restored,plan) : (restored ? restored : curves);
+    if (!width || !program.prepare(plan,verbose)) return ECM_ERROR;
+    const bool ckpt_loaded = bool(rows);
+    const uint32_t np0 = ecm_find_np0(N);
+    if (!ckpt_loaded) {
+        if (!trial && opencl_ecm_selftest_montgomery(N, BITS) != 0) return ECM_ERROR;
+        if (!trial && !program.check_multiply(N, np0))
+            ecm_ts_fprintf(stderr, "GPU: warning: mont.cl mul self-test failed\n");
+        rows.reset(static_cast<uint32_t*>(std::malloc(data_size)));
+        if (!rows) return ECM_ERROR;
+    }
+    uint32_t* data = rows.get();
+    cl_int err = CL_SUCCESS;
+    Buffer scalar_buffer(clCreateBuffer(ctx.ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+        scalar.size() * sizeof(uint32_t), scalar.data(), &err), clReleaseMemObject);
+    if (!scalar_buffer || err != CL_SUCCESS) return ECM_ERROR;
+    LadderTask task{checkpoint,ckpt_filename,N,scalar_buffer.get(),data,curves,sigma,np0,s_num_bits,
+                    checkpoint_interval_ms,verbose,trial != nullptr};
+    if (!trial) opencl_dump_begin(task.dump,verbose);
+    unsigned batches = 0;
+    bool announce = true;
+    while (offset < curves) {
+        if (!width || width > curves-offset || plan.build.limbs != limbs) return ECM_ERROR;
+        if (task.run(plan,offset,width,s_partial,batches_complete,restored != 0,announce) == ECM_ERROR)
+            return ECM_ERROR;
+        offset += width;
+        ++batches;
+        if (offset == curves) break;
+        s_partial = 1;
+        batches_complete = 0;
+        announce = restored || curves-offset < width;
+        restored = 0;
+        if (announce) width = select ? select(curves-offset,0,plan) : curves-offset;
+    }
+    opencl_dump_end(task.dump);
+    elapsed_ms = float(double(task.wall_ns) / 1e6);
+    if (trial) {
+        trial->active_ns = task.active_ns;
+        trial->wall_ns = task.wall_ns;
+        trial->rows.assign(data, data + data_size / sizeof(uint32_t));
         return ECM_NO_FACTOR_FOUND;
     }
-    opencl_dump_end(dump);
     first = sigma;
-    if (err != CL_SUCCESS) return ECM_ERROR;
-    const auto status = process_results(result, N, data, limbs, curves, sigma);
+    const auto status = process_results(result,N,data,limbs,curves,sigma);
     if (status != ECM_ERROR) {
-        ecm_ts_fprintf(stdout, "stage1_param3_timing: curves=%u scalar_bits=%llu steps=%llu dispatches=%d"
-                       " active_ns=%llu wall_ms=%.6f iter_per_s=%.3f resume=%d\n",
-                       curves, (unsigned long long)s_num_bits, (unsigned long long)kernel_bits_processed,
-                       batches_complete - initial_batches, (unsigned long long)active_ns, double(elapsed_ms),
-                       iterations_per_second(curves, kernel_bits_processed, active_ns), int(ckpt_loaded));
+        const double rate = task.active_ns ? double(task.iterations)*1e9/task.active_ns : 0;
+        ecm_ts_fprintf(stdout, "stage1_param3_timing: curves=%u scalar_bits=%llu steps=%llu dispatches=%llu"
+                       " active_ns=%llu wall_ms=%.6f iter_per_s=%.3f resume=%d batches=%u iterations=%llu\n",
+                       curves, (unsigned long long)s_num_bits, (unsigned long long)(task.iterations/curves),
+                       (unsigned long long)task.dispatches, (unsigned long long)task.active_ns, double(elapsed_ms),
+                       rate, int(ckpt_loaded), batches, (unsigned long long)task.iterations);
     }
     return status;
 }

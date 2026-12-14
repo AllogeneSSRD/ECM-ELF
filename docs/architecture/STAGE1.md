@@ -200,7 +200,7 @@ local/dev/release 共用构建生成的实例排布，由 `tools/build/internal/
 
 Montgomery 默认 ladder 按 s 的比特进行差分加法和倍点，状态由相邻点及固定差点组成。GPU 以切片推进，避免一个超长 kernel 占用整段 B1。每曲线的末点先解码、检查，求 Z 与 N 的 GCD；可逆时归一化 X=X/Z mod N，再输出 save。
 
-桌面 OpenCL 在 `gpu_algorithm = "param3"` 时只接收 Montgomery m3，使用与旧 `cgbn` 入口相同的阶梯任务和断点身份。显式单值会让自动后端选择 OpenCL。位宽规则在已加载的后端内部执行，不改变曲线构造和 sigma。生产阶段只读算子调优记录，见 [OpenCL 阶梯、计时和矩阵](OPENCL.md#montgomery-param3)。
+桌面 OpenCL 在 `gpu_algorithm = "param3"` 时只接收 Montgomery m3，使用与旧 `cgbn` 入口相同的阶梯任务和断点身份。显式单值会让自动后端选择 OpenCL。位宽规则在已加载的后端内部执行，不改变曲线构造和 sigma。生产阶段只读算子与批量调优记录，见 [OpenCL 阶梯、计时和矩阵](OPENCL.md#montgomery-param3)。
 
 ### GPU Edwards
 

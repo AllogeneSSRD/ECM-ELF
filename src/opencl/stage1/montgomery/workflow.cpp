@@ -36,8 +36,8 @@ ComputationResult run_mont_stage1(const Stage1Request& request, ExecutionOptions
     const param3::Operators ops{exec.gpu_mul_path.c_str(), exec.gpu_sqr_path.c_str(),
                                 exec.gpu_add_path.c_str(), exec.gpu_sub_path.c_str(),
                                 exec.gpu_special_mult_path.c_str()};
-    param3::Plan plan;
-    if (!param3::prepare(opt, mpz_sizeinbase(n, 2), curves, request.b1, ops, plan)) {
+    param3::Schedule schedule;
+    if (!param3::prepare(opt, mpz_sizeinbase(n, 2), curves, request.b1, ops, schedule)) {
         std::cerr << "GPU: backend prepare failed\n";
         return result;
     }
@@ -61,8 +61,11 @@ ComputationResult run_mont_stage1(const Stage1Request& request, ExecutionOptions
               << " (" << curves << " curves, " << ecm_backend_name() << ")" << std::endl;
     float gputime = 0;
     auto sigma = static_cast<uint32_t>(first);
+    const auto select = [&](unsigned remaining, unsigned restored, param3::Plan& plan) {
+        return schedule.select(remaining,restored,exec.verbose,plan);
+    };
     const int status = param3::execute(checkpoint, result, n, scalar.v, curves, sigma,
-                                       opt.persistence.ckpt_ms, gputime, exec.verbose, ops, &plan);
+                                       opt.persistence.ckpt_ms, gputime, exec.verbose, ops, &schedule.base, nullptr, select);
     std::cout << "GPU stage1 returned: " << status << " gputime=" << gputime << " ms\n";
     if (status == ECM_ERROR) {
         if (ecm_stage1_stop_requested()) result.stop();

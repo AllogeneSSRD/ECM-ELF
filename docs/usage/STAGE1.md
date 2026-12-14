@@ -137,14 +137,16 @@ cmake --build $build --config Release --target prepare_prac_cache
 
 在桌面版用 `gpu_algorithm = "param3"` 选择 OpenCL 阶梯，同时指定 `hardware = "gpu"`、`param = "m3"`。单独指定该算法时，自动后端路由到 OpenCL。显式指定 CUDA、Edwards、m0 或 m2 会报错。算法列表在当前后端内匹配，建议指定 `stage1_gpu_backend = "opencl"`。例如 `"param3[:1019], cgbn[]"` 会让低位宽 m3 使用 PARAM3，其他任务继续检查兼容规则。OpenCL 的旧 `cgbn` 入口在 m3 上使用相同的阶梯、保存格式和检查点。
 
-先按实际批量[调优](TUNE.md#param3-私有阶梯)，再用同一配置运行。以下例子在设备 1 上直接计算 1024 条曲线。队列任务由工作文件指定 B1、曲线数和保存位置，使用 `m3_` 文件名前缀选择相同的构造方式。
+先用自动批量矩阵[调优](TUNE.md#param3-私有阶梯)，再用同一配置运行。以下例子在设备 1 上直接计算 1024 条曲线。队列任务由工作文件指定 B1、曲线数和保存位置，使用 `m3_` 文件名前缀选择相同的构造方式。
 
 ```powershell
-.\ecm.exe stage1 --hardware gpu --param m3 --gpu-algorithm param3 -d 1 -tune "param3,bits=127,batch=1024,repeat=3" 2000
+.\ecm.exe stage1 --hardware gpu --param m3 --gpu-algorithm param3 -d 1 -tune "param3,bits=127,batch=auto,repeat=3" 2000
 '2^127-1' | .\ecm.exe stage1 --hardware gpu --param m3 --gpu-algorithm param3 -d 1 -sigma 3:20261203 -gpucurves 1024 -save m3_m127.save 2000 0
 ```
 
-GUI 和 `GPU: [ ... ]` 进度的 `iter_per_s` 表示单条曲线的标量推进速度，按 `progress_average_seconds` 平滑。生产完成后查看 `stage1_param3_timing`，其中 `iter_per_s` 表示整批 IPS，按[调优计时口径](TUNE.md#param3-私有阶梯)计算。`steps` 是每条曲线在本次执行中推进的位数，恢复时只计剩余位。若断点已完成阶梯，新增步数与 IPS 都为零。工作组填充线程不计入曲线数。
+任务行和 `-gpucurves` 指定总曲线数。设备批量按[共享策略](TUNE.md#param3-私有阶梯)选择，默认 `target`。希望同时考虑吞吐与等待时间时，在 `[stage1]` 设置 `ntt_batch_policy = "balanced"`，可另设 `ntt_batch_penalty = 0.1` 和 `ntt_batch_max_latency_factor = 1.5`。启用倍数上限前先测单曲线，否则自动选批只用一条。拆批保持连续 sigma，断点恢复先完成原来的活动批次。Stage2 接力在整个任务完成后发出。
+
+GUI 和 `GPU: [ ... ]` 显示单条曲线的推进速度，按 `progress_average_seconds` 平滑。生产完成后查看 `stage1_param3_timing`。其中 `batches` 是本次实际执行的曲线批次数，`dispatches` 是内核提交数，`iterations` 是本次真实推进的曲线位数总和。`iter_per_s` 为 `iterations × 10⁹ / active_ns`。工作组填充和断点前已完成的工作不计入。`steps` 为每条曲线平均推进位数向下取整。拆批恢复时应以 `iterations` 为准。
 
 可分别指定模乘和模平方。未命中调优表时按注册表选择。192、256、384、512 位容器可手动选便携 `fips`，桌面 NVIDIA 还可用 `fips_ptx`。这两种 FIPS 支持的模数最多 506 位。便携 `fios` 还支持 768 和 1024 位容器，模数最多 1018 位。各档容器均须为阶梯保留 6 位余量。
 
@@ -226,7 +228,7 @@ $env:ECM_XDNA_PYTHON = (Get-Command python -CommandType Application | Select-Obj
 
 直接运行省略 `-gpucurves` 时使用 **32 tile × 32 条**，即 1,024 条曲线。队列沿用任务的曲线数。超出 1,024 条的任务按批执行，尾批均匀分配至各 tile。模数必须为不超过 2,048 位的奇数。支持标准连续 32 位 PARAM3 sigma 和宿主的 `--lcm 1|12`。
 
-GMP 负责标量缓存、末点 GCD 与归一化，NPU 执行 ladder，主程序发布结果和带 `PARAM=3` 的存档。停止后保留已登记的 sigma，重试从该批的首个标量位启动。设备中间坐标的断点恢复列为后续工作。ECM-ELF 的 Montgomery Stage2 目前只接收 PARAM0，选择本机 Stage2 交接时会保留 PARAM3 存档。[实现与验证](../development/XDNA_PARAM3_STAGE1_DRAFT.md)
+GMP 负责标量缓存、末点 GCD 与归一化，NPU 执行 ladder，主程序发布结果和带 `PARAM=3` 的存档。停止后保留已登记的 sigma，重试从该批的首个标量位启动。设备中间坐标的断点恢复列为后续工作。GPU Stage2 接收带有效非零 B2 的 [PARAM3 存档](STAGE2.md)。[实现与验证](../development/XDNA_PARAM3_STAGE1_DRAFT.md)
 
 ## OpenCL 全宽 NTT
 

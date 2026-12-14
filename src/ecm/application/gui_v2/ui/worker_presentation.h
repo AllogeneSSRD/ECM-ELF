@@ -280,10 +280,12 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
 inline std::string stage1_log_execution(const ecmgui::Stage1Execution& execution, bool zh,
                                         const ecmgui::ProgressInfo* progress = nullptr) {
     if (!execution.valid()) return {};
-    if (execution.backend != "ntt") return stage1_execution(execution, zh, true, progress);
+    const bool param3 = execution.details.count("algorithm") && execution.details.at("algorithm") == "param3";
+    if (!param3 && execution.backend != "ntt") return stage1_execution(execution, zh, true, progress);
 
     const bool pm1 = execution.details.count("method") && execution.details.at("method") == "pm1";
-    auto line = pm1 ? stage1_execution(execution, zh, false, progress) : stage1_execution_title(execution, zh, true);
+    auto line = param3 ? stage1_execution(execution, zh, true, progress) :
+        pm1 ? stage1_execution(execution, zh, false, progress) : stage1_execution_title(execution, zh, true);
     const auto append = [&](const char* key, const char* prefix, const char* suffix = "") {
         const auto field = execution.details.find(key);
         if (field == execution.details.end() || field->second.empty()) return false;
@@ -305,6 +307,7 @@ inline std::string stage1_log_execution(const ecmgui::Stage1Execution& execution
         append("selection_score",text("worker.batch_score",zh));
         append("selection_reason",text("worker.batch_reason",zh));
     }
+    if (param3) return line;
     if (!pm1) {
         append("device", "device=");
         append("ntt_resume", "ntt_resume=");
