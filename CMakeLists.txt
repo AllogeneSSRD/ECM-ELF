@@ -233,6 +233,8 @@ set(_ecm_opencl_stage1_sources
     src/opencl/stage1/edwards/workflow.cpp
     src/opencl/stage1/montgomery/workflow.cpp
     src/opencl/stage1/montgomery/engine.cpp
+    src/opencl/stage1/montgomery/plan.cpp
+    src/opencl/stage1/montgomery/program.cpp
     src/opencl/factory.cpp
     src/opencl/runtime/device.cpp
     src/opencl/stage1/montgomery/debug_utils.cpp
@@ -847,10 +849,21 @@ if(ECM_BUILD_TOOLS)
     add_subdirectory(tools/bench)
     add_subdirectory(tools/test)
     add_subdirectory(tools/disasm)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(_bench_generated "${CMAKE_BINARY_DIR}/opencl_resources/bench/mp_addsub/generated")
+    set(_bench_unroll "${_bench_generated}/add_fused_unroll_manual.cl"
+                      "${_bench_generated}/sub_fused_unroll_manual.cl")
+    add_custom_command(OUTPUT ${_bench_unroll}
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tools/gen/generate_opencl.py"
+                --bench --output "${CMAKE_BINARY_DIR}/opencl_resources"
+        DEPENDS tools/gen/generate_opencl.py tools/gen/gen_mp_add_mod_unroll.py
+                tools/gen/gen_mp_sub_mod_unroll.py
+        VERBATIM)
     add_custom_target(ecm_opencl_tool_resources
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/kernels/opencl/bench"
             "${CMAKE_BINARY_DIR}/opencl_resources/bench"
+        DEPENDS ${_bench_unroll}
         COMMENT "Syncing OpenCL tool resources")
     foreach(_tool opencl_ecm_addsub opencl_ecm_montsqr main
                   opencl_asm_selftest opencl_mont_isa_export opencl_addsub_isa_export)

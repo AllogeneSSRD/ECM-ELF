@@ -1,7 +1,7 @@
 # Build relocated OpenCL tools without configuring or compiling CUDA targets.
 param([string]$WorkerBuild='build_local/stage1',
       [Parameter(Mandatory=$true)][string]$Build,
-      [string[]]$Targets=@('main','sliced_cios_test','sliced_cios_8192_test','opencl_ecm_addsub',
+      [string[]]$Targets=@('main','opencl_param3_check','sliced_cios_test','sliced_cios_8192_test','opencl_ecm_addsub',
           'opencl_ecm_montsqr','opencl_asm_selftest','opencl_mont_isa_export','opencl_addsub_isa_export'))
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))

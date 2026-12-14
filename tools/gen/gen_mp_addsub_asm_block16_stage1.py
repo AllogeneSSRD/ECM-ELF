@@ -5,9 +5,9 @@ from pathlib import Path
 
 from mp_asm_block_gen import emit_add_block, emit_c_fix_add
 
-ROOT = Path(__file__).resolve().parents[2]
-OUT_ADD = ROOT / "src/ecm/backend/opencl/resources/add_mod/asm_512b.cl"
-OUT_SUB = ROOT / "src/ecm/backend/opencl/resources/sub_mod/asm_512b.cl"
+ROOT = Path(__file__).resolve().parents[2] / "data/experiments/legacy_opencl_asm"
+OUT_ADD = ROOT / "add_mod/asm_512b.cl"
+OUT_SUB = ROOT / "sub_mod/asm_512b.cl"
 
 
 def main() -> None:
@@ -24,6 +24,8 @@ def main() -> None:
         "}\n",
         "#endif\n",
     ]
+    OUT_ADD.parent.mkdir(parents=True, exist_ok=True)
+    OUT_SUB.parent.mkdir(parents=True, exist_ok=True)
     OUT_ADD.write_text(
         "".join(asm_body)
         + (

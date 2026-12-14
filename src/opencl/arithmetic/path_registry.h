@@ -63,6 +63,7 @@ struct EcmMontPathDescriptor {
     bool fixed_width;
     uint8_t coop_work_group_size;
     uint16_t local_scratch_u32;
+    bool has_local_variant = false;
 };
 
 struct EcmAddSubPathDescriptor {
@@ -146,7 +147,7 @@ bool opencl_ecm_path_is_auto(const char *path);
 int ecm_addsub_descriptor_kernel_path(const EcmAddSubPathDescriptor *desc);
 int ecm_special_mult_descriptor_kernel_path(const EcmSpecialMultPathDescriptor *desc);
 int ecm_coop_kernel_path_from_desc(const EcmMontPathDescriptor *desc);
-std::vector<const char *> opencl_ecm_stage1_kernel_source_paths(const EcmStage1KernelBuildPlan &plan);
+std::vector<std::string> opencl_ecm_stage1_kernel_source_paths(const EcmStage1KernelBuildPlan &plan);
 std::string opencl_ecm_stage1_assemble_kernel_source(
     const EcmStage1KernelBuildPlan &plan,
     const std::function<std::string(const char *rel_path)> &load_file);
@@ -180,9 +181,6 @@ EcmStage1KernelBuildPlan opencl_ecm_stage1_make_build_plan(
 std::string opencl_ecm_stage1_generate_build_options(const EcmStage1KernelBuildPlan &plan);
 bool opencl_ecm_stage1_build_plan_equal(const EcmStage1KernelBuildPlan &a,
                                         const EcmStage1KernelBuildPlan &b);
-const EcmMontPathDescriptor *opencl_ecm_stage1_compatible_mont_fallback(size_t n_bit_size, uint32_t limbs);
-const EcmMontPathDescriptor *mont_auto_fallback(const EcmMontPathDescriptor *registry, size_t count,
-                                                uint32_t limbs, uint32_t runtime_mask);
 const char *opencl_ecm_special_mult_cl_name(const EcmSpecialMultPathDescriptor *desc,
                                              const char *fallback_cl_name);
 int opencl_ecm_parse_addsub_path(const char *path);

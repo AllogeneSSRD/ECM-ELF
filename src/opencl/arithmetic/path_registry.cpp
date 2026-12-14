@@ -10,54 +10,33 @@
 
 namespace {
 
-constexpr uint32_t kMontNoMinLimbs = 0;
-constexpr uint32_t kMontNoMaxLimbs = 0;
+// Keep the historical aliases (including the missing "b" through 512 bits).
+#define ECM_MONT_ALIASES(side, bits)                                                  \
+    static const char *const kMontAliases_##side##_unroll_##bits##b[] = {             \
+        "unroll_" #bits "b", "unroll_" #bits,                                         \
+        bits <= 512 ? "mont_" #side "_priv_unroll_only_" #bits                        \
+                    : "mont_" #side "_priv_unroll_only_" #bits "b", nullptr};
 
-constexpr uint32_t kAddSubNoMinLimbs = 0;
-constexpr uint32_t kAddSubNoMaxLimbs = 0;
+#define ECM_ADD_SUB_ALIASES(side, prefix, bits)                                       \
+    static const char *const k##side##Aliases_asm_##bits##b[] = {                      \
+        "asm_" #bits "b", prefix "_asm_" #bits "b", nullptr};                         \
+    static const char *const k##side##Aliases_unroll_##bits##b[] = {                   \
+        "unroll_" #bits "b", prefix "_unroll_" #bits "b", nullptr};
 
+#define ECM_ADD_SUB_WIDTH(bits)                                                       \
+    ECM_ADD_SUB_ALIASES(Add, "add_mod", bits)                                         \
+    ECM_ADD_SUB_ALIASES(Sub, "sub_mod", bits)
+ECM_ADD_SUB_WIDTH(128)
+#define ECM_WIDTH(bits, mont, add, sm)                                                \
+    ECM_MONT_ALIASES(mul, bits)                                                       \
+    ECM_MONT_ALIASES(sqr, bits)                                                       \
+    ECM_ADD_SUB_WIDTH(bits)                                                           \
+    static const char *const kSpecialMultAliases_unroll_##bits##b[] = {                \
+        "unroll_" #bits "b", nullptr};
+#include "widths.def"
+#undef ECM_WIDTH
 
-#define ECM_MONT_ALIAS_TABLE(side, S)                                                             \
-    static const char *const kMontAliases_##side##_unroll_192b[] = {                              \
-        "unroll_192b", "unroll_192", "mont_" S "_priv_unroll_only_192", nullptr};            \
-    static const char *const kMontAliases_##side##_unroll_256b[] = {                              \
-        "unroll_256b", "unroll_256", "mont_" S "_priv_unroll_only_256", nullptr};            \
-    static const char *const kMontAliases_##side##_unroll_384b[] = {                              \
-        "unroll_384b", "unroll_384", "mont_" S "_priv_unroll_only_384", nullptr};            \
-    static const char *const kMontAliases_##side##_unroll_512b[] = {                              \
-        "unroll_512b", "unroll_512", "mont_" S "_priv_unroll_only_512", nullptr};            \
-    static const char *const kMontAliases_##side##_unroll_768b[] = {                              \
-        "unroll_768b", "unroll_768", "mont_" S "_priv_unroll_only_768b", nullptr};          \
-    static const char *const kMontAliases_##side##_unroll_1024b[] = {                             \
-        "unroll_1024b", "unroll_1024", "mont_" S "_priv_unroll_only_1024b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_1536b[] = {                             \
-        "unroll_1536b", "unroll_1536", "mont_" S "_priv_unroll_only_1536b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_2048b[] = {                             \
-        "unroll_2048b", "unroll_2048", "mont_" S "_priv_unroll_only_2048b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_2560b[] = {                             \
-        "unroll_2560b", "unroll_2560", "mont_" S "_priv_unroll_only_2560b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_3072b[] = {                             \
-        "unroll_3072b", "unroll_3072", "mont_" S "_priv_unroll_only_3072b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_3584b[] = {                             \
-        "unroll_3584b", "unroll_3584", "mont_" S "_priv_unroll_only_3584b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_4096b[] = {                             \
-        "unroll_4096b", "unroll_4096", "mont_" S "_priv_unroll_only_4096b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_4608b[] = {                             \
-        "unroll_4608b", "unroll_4608", "mont_" S "_priv_unroll_only_4608b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_5120b[] = {                             \
-        "unroll_5120b", "unroll_5120", "mont_" S "_priv_unroll_only_5120b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_5632b[] = {                             \
-        "unroll_5632b", "unroll_5632", "mont_" S "_priv_unroll_only_5632b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_6144b[] = {                             \
-        "unroll_6144b", "unroll_6144", "mont_" S "_priv_unroll_only_6144b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_6656b[] = {                             \
-        "unroll_6656b", "unroll_6656", "mont_" S "_priv_unroll_only_6656b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_7168b[] = {                             \
-        "unroll_7168b", "unroll_7168", "mont_" S "_priv_unroll_only_7168b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_7680b[] = {                             \
-        "unroll_7680b", "unroll_7680", "mont_" S "_priv_unroll_only_7680b", nullptr};       \
-    static const char *const kMontAliases_##side##_unroll_8192b[] = {                             \
-        "unroll_8192b", "unroll_8192", "mont_" S "_priv_unroll_only_8192b", nullptr};       \
+#define ECM_MONT_ALIAS_TABLE(side, S)                                                 \
     static const char *const kMontAliases_##side##_unroll64_4096[] = {"unroll64_4096", nullptr};  \
     static const char *const kMontAliases_##side##_fips4096[] = {"fips4096", nullptr};            \
     static const char *const kMontAliases_##side##_karatsuba_2048b[] = {"karatsuba_2048b", nullptr}; \
@@ -80,68 +59,14 @@ constexpr uint32_t kAddSubNoMaxLimbs = 0;
     static const char *const kMontAliases_##side##_unroll_manual_768b[] = {                       \
         "unroll_manual_768b", "unroll_manual_768", "mont_" S "_priv_unroll_manual_768b", nullptr};      \
     static const char *const kMontAliases_##side##_unroll_manual_1024b[] = {                      \
-        "unroll_manual_1024b", "unroll_manual_1024", "mont_" S "_priv_unroll_manual_1024b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_1536b[] = {                      \
-    //     "unroll_manual_1536b", "unroll_manual_1536", "mont_" S "_priv_unroll_manual_1536b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_2048b[] = {                      \
-    //     "unroll_manual_2048b", "unroll_manual_2048", "mont_" S "_priv_unroll_manual_2048b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_2560b[] = {                      \
-    //     "unroll_manual_2560b", "unroll_manual_2560", "mont_" S "_priv_unroll_manual_2560b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_3072b[] = {                      \
-    //     "unroll_manual_3072b", "unroll_manual_3072", "mont_" S "_priv_unroll_manual_3072b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_3584b[] = {                      \
-    //     "unroll_manual_3584b", "unroll_manual_3584", "mont_" S "_priv_unroll_manual_3584b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_4096b[] = {                      \
-    //     "unroll_manual_4096b", "unroll_manual_4096", "mont_" S "_priv_unroll_manual_4096b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_4608b[] = {                      \
-    //     "unroll_manual_4608b", "unroll_manual_4608", "mont_" S "_priv_unroll_manual_4608b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_5120b[] = {                      \
-    //     "unroll_manual_5120b", "unroll_manual_5120", "mont_" S "_priv_unroll_manual_5120b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_5632b[] = {                      \
-    //     "unroll_manual_5632b", "unroll_manual_5632", "mont_" S "_priv_unroll_manual_5632b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_6144b[] = {                      \
-    //     "unroll_manual_6144b", "unroll_manual_6144", "mont_" S "_priv_unroll_manual_6144b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_6656b[] = {                      \
-    //     "unroll_manual_6656b", "unroll_manual_6656", "mont_" S "_priv_unroll_manual_6656b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_7168b[] = {                      \
-    //     "unroll_manual_7168b", "unroll_manual_7168", "mont_" S "_priv_unroll_manual_7168b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_7680b[] = {                      \
-    //     "unroll_manual_7680b", "unroll_manual_7680", "mont_" S "_priv_unroll_manual_7680b", nullptr};   \
-    // static const char *const kMontAliases_##side##_unroll_manual_8192b[] = {                      \
-    //     "unroll_manual_8192b", "unroll_manual_8192", "mont_" S "_priv_unroll_manual_8192b", nullptr};
+        "unroll_manual_1024b", "unroll_manual_1024", "mont_" S "_priv_unroll_manual_1024b", nullptr};
 
 ECM_MONT_ALIAS_TABLE(mul, "mul")
 ECM_MONT_ALIAS_TABLE(sqr, "sqr")
 
-// Each unrolled width has TWO variants with distinct ids:
-//   auto   (#pragma unroll loop)        -> excluded on Android (gpu_vendor_exclude=OS_ANDROID)
-//   manual (constant-index straight)    -> Android only (os_mask=OS_ANDROID)
-// Both share the "unroll_*b" alias so that explicit --mul unroll_768b resolves to
-// whichever variant fits the platform (auto on desktop, manual on Android).
-// Both appear in Android dropdowns for manual testing; auto only on desktop.
-#define ECM_MONT_OPERATORS(X)                                                           \
-    X(unroll_192b,   unroll_192b,    6,   0,   6,   6, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_256b,   unroll_256b,    8,   0,   8,   8, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_384b,   unroll_384b,   10,   0,  12,  12, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_512b,   unroll_512b,   20,   0,  16,  16, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_768b,   unroll_768b,   22,   0,  24,  24, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_1024b,  unroll_1024b,  24,   0,  32,  32, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_1536b,  unroll_1536b,  25,   0,  48,  48, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_2048b,  unroll_2048b,  26,   0,  64,  64, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_2560b,  unroll_2560b,  27,   0,  80,  80, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_3072b,  unroll_3072b,  28,   0,  96,  96, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_3584b,  unroll_3584b,  29,   0, 112, 112, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_4096b,  unroll_4096b,  30,   0, 128, 128, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_4608b,  unroll_4608b,  31,   0, 144, 144, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_5120b,  unroll_5120b,  32,   0, 160, 160, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_5632b,  unroll_5632b,  33,   0, 176, 176, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_6144b,  unroll_6144b,  34,   0, 192, 192, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_6656b,  unroll_6656b,  35,   0, 208, 208, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_7168b,  unroll_7168b,  36,   0, 224, 224, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_7680b,  unroll_7680b,  37,   0, 240, 240, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_8192b,  unroll_8192b,  38,   0, 256, 256, OS_ANY, GPU_ANY, true, 1, 0)  \
-\
-    X(unroll64_4096, unroll_4096b,  23,  96, 128, 128, OS_ANY, GPU_ANY, true, 1, 0)     \
+// Manual straight-line variants are available by explicit request on all platforms.
+#define ECM_MONT_EXTRAS(X) \
+    X(unroll64_4096, unroll_4096b,  23,  96, 128, 128, OS_ANY, GPU_ANY, true, 1, 0, true)     \
     X(fips4096, fips_4096b,         27,  96, 128, 128, OS_ANY, GPU_ANY, true, 1, 0)     \
     X(karatsuba_2048b, karatsuba_2048b, -1,  48,  64,  64, OS_ANY, GPU_ANY, true, 1, 0)  \
     X(karatsuba_2048b_mt4, karatsuba_2048b, -1,  48,  64,  64, OS_ANY, GPU_ANY, true, 4, 320)  \
@@ -156,189 +81,67 @@ ECM_MONT_ALIAS_TABLE(sqr, "sqr")
     X(unroll_manual_384b,   unroll_manual_384b,  -1,   0,  12,  12, OS_ANY, GPU_ANY, true, 1, 0)  \
     X(unroll_manual_512b,   unroll_manual_512b,  -1,   0,  16,  16, OS_ANY, GPU_ANY, true, 1, 0)  \
     X(unroll_manual_768b,   unroll_manual_768b,  -1,   0,  24,  24, OS_ANY, GPU_ANY, true, 1, 0)  \
-    X(unroll_manual_1024b,  unroll_manual_1024b, -1,   0,  32,  32, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_1536b,  unroll_manual_1536b, -1,   0,  48,  48, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_2048b,  unroll_manual_2048b, -1,   0,  64,  64, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_2560b,  unroll_manual_2560b, -1,   0,  80,  80, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_3072b,  unroll_manual_3072b, -1,   0,  96,  96, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_3584b,  unroll_manual_3584b, -1,   0, 112, 112, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_4096b,  unroll_manual_4096b, -1,   0, 128, 128, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_4608b,  unroll_manual_4608b, -1,   0, 144, 144, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_5120b,  unroll_manual_5120b, -1,   0, 160, 160, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_5632b,  unroll_manual_5632b, -1,   0, 176, 176, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_6144b,  unroll_manual_6144b, -1,   0, 192, 192, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_6656b,  unroll_manual_6656b, -1,   0, 208, 208, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_7168b,  unroll_manual_7168b, -1,   0, 224, 224, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_7680b,  unroll_manual_7680b, -1,   0, 240, 240, OS_ANY, GPU_ANY, true, 1, 0)  \
-    // X(unroll_manual_8192b,  unroll_manual_8192b, -1,   0, 256, 256, OS_ANY, GPU_ANY, true, 1, 0)
+    X(unroll_manual_1024b,  unroll_manual_1024b, -1,   0,  32,  32, OS_ANY, GPU_ANY, true, 1, 0)
 
 #define ECM_MONT_MUL_ROW(idt, path, ...)                                                       \
     {#idt, "mont_mul_" #path, kMontAliases_mul_##idt, "mont_mul/mont_mul_" #path ".cl", __VA_ARGS__},
 #define ECM_MONT_SQR_ROW(idt, path, ...)                                                       \
     {#idt, "mont_sqr_" #path, kMontAliases_sqr_##idt, "mont_mul/mont_mul_" #path ".cl", __VA_ARGS__},
 
-constexpr EcmMontPathDescriptor kMontMulRegistry[] = {ECM_MONT_OPERATORS(ECM_MONT_MUL_ROW)};
-constexpr EcmMontPathDescriptor kMontSqrRegistry[] = {ECM_MONT_OPERATORS(ECM_MONT_SQR_ROW)};
+constexpr EcmMontPathDescriptor kMontMulRegistry[] = {
+#define ECM_WIDTH(bits, mont, add, sm) ECM_MONT_MUL_ROW(unroll_##bits##b, unroll_##bits##b, \
+    mont, 0, bits/32, bits/32, OS_ANY, GPU_ANY, true, 1, 0, true)
+#include "widths.def"
+#undef ECM_WIDTH
+    ECM_MONT_EXTRAS(ECM_MONT_MUL_ROW)
+};
+constexpr EcmMontPathDescriptor kMontSqrRegistry[] = {
+#define ECM_WIDTH(bits, mont, add, sm) ECM_MONT_SQR_ROW(unroll_##bits##b, unroll_##bits##b, \
+    mont, 0, bits/32, bits/32, OS_ANY, GPU_ANY, true, 1, 0, true)
+#include "widths.def"
+#undef ECM_WIDTH
+    ECM_MONT_EXTRAS(ECM_MONT_SQR_ROW)
+};
 
+#define ECM_ADDSUB_ROW(side, prefix, id, priority, limbs, os, gpu)                    \
+    {#id, prefix "_" #id, k##side##Aliases_##id, prefix "/" prefix "_" #id ".cl",    \
+     priority, 0, limbs, limbs, os, gpu},
+#define ECM_ADDSUB_WIDTH(side, prefix, bits, priority)                                \
+    ECM_ADDSUB_ROW(side, prefix, asm_##bits##b, priority, bits/32, OS_DESKTOP, GPU_AMD) \
+    ECM_ADDSUB_ROW(side, prefix, unroll_##bits##b, priority+1, bits/32, OS_ANY, GPU_ANY)
+#define ECM_FUSED_ALIASES(side, prefix)                                               \
+    static const char *const k##side##Aliases_fused[] = {"fused", prefix "_fused", nullptr}; \
+    static const char *const k##side##Aliases_fused_unroll[] = {"fused_unroll", prefix "_fused_unroll", nullptr};
+#define ECM_FUSED_ROWS(side, prefix)                                                  \
+    ECM_ADDSUB_ROW(side, prefix, fused, 1000, 0, OS_ANY, GPU_ANY)                      \
+    ECM_ADDSUB_ROW(side, prefix, fused_unroll, 1001, 0, OS_ANY, GPU_ANY)
+ECM_FUSED_ALIASES(Add, "add_mod")
+ECM_FUSED_ALIASES(Sub, "sub_mod")
+constexpr EcmAddSubPathDescriptor kAddModRegistry[] = {
+    ECM_ADDSUB_WIDTH(Add, "add_mod", 128, 4)
+#define ECM_WIDTH(bits, mont, add, sm) ECM_ADDSUB_WIDTH(Add, "add_mod", bits, add)
+#include "widths.def"
+#undef ECM_WIDTH
+    ECM_FUSED_ROWS(Add, "add_mod")
+};
+constexpr EcmAddSubPathDescriptor kSubModRegistry[] = {
+    ECM_ADDSUB_WIDTH(Sub, "sub_mod", 128, 4)
+#define ECM_WIDTH(bits, mont, add, sm) ECM_ADDSUB_WIDTH(Sub, "sub_mod", bits, add)
+#include "widths.def"
+#undef ECM_WIDTH
+    ECM_FUSED_ROWS(Sub, "sub_mod")
+};
 
-// ── ADDSUB alias table (mirrors ECM_MONT_ALIAS_TABLE pattern) ────────────
-// Each width gets two variants: asm (AMD-specific, assembly-optimised) and
-// unroll (generic, portable #pragma unroll).
-// side ∈ {Add, Sub}  →  generates kAddAliases_* or kSubAliases_*
-// S    ∈ {"add_mod", "sub_mod"}  →  full CL function prefix
-#define ECM_ADDSUB_ALIAS_TABLE(side, S)                                                           \
-    static const char *const k##side##Aliases_asm_128b[] = {"asm_128b", S "_asm_128b", nullptr};  \
-    static const char *const k##side##Aliases_asm_192b[] = {"asm_192b", S "_asm_192b", nullptr};  \
-    static const char *const k##side##Aliases_asm_256b[] = {"asm_256b", S "_asm_256b", nullptr};  \
-    static const char *const k##side##Aliases_asm_384b[] = {"asm_384b", S "_asm_384b", nullptr};  \
-    static const char *const k##side##Aliases_asm_512b[] = {"asm_512b", S "_asm_512b", nullptr};  \
-    static const char *const k##side##Aliases_asm_768b[] = {"asm_768b", S "_asm_768b", nullptr};  \
-    static const char *const k##side##Aliases_asm_1024b[] = {"asm_1024b", S "_asm_1024b", nullptr}; \
-    static const char *const k##side##Aliases_asm_1536b[] = {"asm_1536b", S "_asm_1536b", nullptr}; \
-    static const char *const k##side##Aliases_asm_2048b[] = {"asm_2048b", S "_asm_2048b", nullptr}; \
-    static const char *const k##side##Aliases_asm_2560b[] = {"asm_2560b", S "_asm_2560b", nullptr}; \
-    static const char *const k##side##Aliases_asm_3072b[] = {"asm_3072b", S "_asm_3072b", nullptr}; \
-    static const char *const k##side##Aliases_asm_3584b[] = {"asm_3584b", S "_asm_3584b", nullptr}; \
-    static const char *const k##side##Aliases_asm_4096b[] = {"asm_4096b", S "_asm_4096b", nullptr}; \
-    static const char *const k##side##Aliases_asm_4608b[] = {"asm_4608b", S "_asm_4608b", nullptr}; \
-    static const char *const k##side##Aliases_asm_5120b[] = {"asm_5120b", S "_asm_5120b", nullptr}; \
-    static const char *const k##side##Aliases_asm_5632b[] = {"asm_5632b", S "_asm_5632b", nullptr}; \
-    static const char *const k##side##Aliases_asm_6144b[] = {"asm_6144b", S "_asm_6144b", nullptr}; \
-    static const char *const k##side##Aliases_asm_6656b[] = {"asm_6656b", S "_asm_6656b", nullptr}; \
-    static const char *const k##side##Aliases_asm_7168b[] = {"asm_7168b", S "_asm_7168b", nullptr}; \
-    static const char *const k##side##Aliases_asm_7680b[] = {"asm_7680b", S "_asm_7680b", nullptr}; \
-    static const char *const k##side##Aliases_asm_8192b[] = {"asm_8192b", S "_asm_8192b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_128b[] = {"unroll_128b", S "_unroll_128b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_192b[] = {"unroll_192b", S "_unroll_192b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_256b[] = {"unroll_256b", S "_unroll_256b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_384b[] = {"unroll_384b", S "_unroll_384b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_512b[] = {"unroll_512b", S "_unroll_512b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_768b[] = {"unroll_768b", S "_unroll_768b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_1024b[] = {"unroll_1024b", S "_unroll_1024b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_1536b[] = {"unroll_1536b", S "_unroll_1536b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_2048b[] = {"unroll_2048b", S "_unroll_2048b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_2560b[] = {"unroll_2560b", S "_unroll_2560b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_3072b[] = {"unroll_3072b", S "_unroll_3072b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_3584b[] = {"unroll_3584b", S "_unroll_3584b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_4096b[] = {"unroll_4096b", S "_unroll_4096b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_4608b[] = {"unroll_4608b", S "_unroll_4608b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_5120b[] = {"unroll_5120b", S "_unroll_5120b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_5632b[] = {"unroll_5632b", S "_unroll_5632b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_6144b[] = {"unroll_6144b", S "_unroll_6144b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_6656b[] = {"unroll_6656b", S "_unroll_6656b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_7168b[] = {"unroll_7168b", S "_unroll_7168b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_7680b[] = {"unroll_7680b", S "_unroll_7680b", nullptr}; \
-    static const char *const k##side##Aliases_unroll_8192b[] = {"unroll_8192b", S "_unroll_8192b", nullptr}; \
-    static const char *const k##side##Aliases_fused[] = {"fused", S "_fused", nullptr};           \
-    static const char *const k##side##Aliases_fused_unroll[] = {"fused_unroll", S "_fused_unroll", nullptr};
-
-ECM_ADDSUB_ALIAS_TABLE(Add, "add_mod")
-ECM_ADDSUB_ALIAS_TABLE(Sub, "sub_mod")
-
-#define ECM_ADDSUB_OPERATORS(X)                                     \
-    X(asm_128b,         4,   0,   4,   4, OS_DESKTOP, GPU_AMD) \
-    X(unroll_128b,      5,   0,   4,   4, OS_ANY, GPU_ANY) \
-    X(asm_192b,         6,   0,   6,   6, OS_DESKTOP, GPU_AMD) \
-    X(unroll_192b,      7,   0,   6,   6, OS_ANY, GPU_ANY) \
-    X(asm_256b,         8,   0,   8,   8, OS_DESKTOP, GPU_AMD) \
-    X(unroll_256b,      9,   0,   8,   8, OS_ANY, GPU_ANY) \
-    X(asm_384b,        12,   0,  12,  12, OS_DESKTOP, GPU_AMD) \
-    X(unroll_384b,     13,   0,  12,  12, OS_ANY, GPU_ANY) \
-    X(asm_512b,        16,   0,  16,  16, OS_DESKTOP, GPU_AMD) \
-    X(unroll_512b,     17,   0,  16,  16, OS_ANY, GPU_ANY) \
-    X(asm_768b,        18,   0,  24,  24, OS_DESKTOP, GPU_AMD) \
-    X(unroll_768b,     19,   0,  24,  24, OS_ANY, GPU_ANY) \
-    X(asm_1024b,       20,   0,  32,  32, OS_DESKTOP, GPU_AMD) \
-    X(unroll_1024b,    21,   0,  32,  32, OS_ANY, GPU_ANY) \
-    X(asm_1536b,       22,   0,  48,  48, OS_DESKTOP, GPU_AMD) \
-    X(unroll_1536b,    23,   0,  48,  48, OS_ANY, GPU_ANY) \
-    X(asm_2048b,       24,   0,  64,  64, OS_DESKTOP, GPU_AMD) \
-    X(unroll_2048b,    25,   0,  64,  64, OS_ANY, GPU_ANY) \
-    X(asm_2560b,       26,   0,  80,  80, OS_DESKTOP, GPU_AMD) \
-    X(unroll_2560b,    27,   0,  80,  80, OS_ANY, GPU_ANY) \
-    X(asm_3072b,       28,   0,  96,  96, OS_DESKTOP, GPU_AMD) \
-    X(unroll_3072b,    29,   0,  96,  96, OS_ANY, GPU_ANY) \
-    X(asm_3584b,       30,   0, 112, 112, OS_DESKTOP, GPU_AMD) \
-    X(unroll_3584b,    31,   0, 112, 112, OS_ANY, GPU_ANY) \
-    X(asm_4096b,       32,   0, 128, 128, OS_DESKTOP, GPU_AMD) \
-    X(unroll_4096b,    33,   0, 128, 128, OS_ANY, GPU_ANY) \
-    X(asm_4608b,       34,   0, 144, 144, OS_DESKTOP, GPU_AMD) \
-    X(unroll_4608b,    35,   0, 144, 144, OS_ANY, GPU_ANY) \
-    X(asm_5120b,       36,   0, 160, 160, OS_DESKTOP, GPU_AMD) \
-    X(unroll_5120b,    37,   0, 160, 160, OS_ANY, GPU_ANY) \
-    X(asm_5632b,       38,   0, 176, 176, OS_DESKTOP, GPU_AMD) \
-    X(unroll_5632b,    39,   0, 176, 176, OS_ANY, GPU_ANY) \
-    X(asm_6144b,       40,   0, 192, 192, OS_DESKTOP, GPU_AMD) \
-    X(unroll_6144b,    41,   0, 192, 192, OS_ANY, GPU_ANY) \
-    X(asm_6656b,       42,   0, 208, 208, OS_DESKTOP, GPU_AMD) \
-    X(unroll_6656b,    43,   0, 208, 208, OS_ANY, GPU_ANY) \
-    X(asm_7168b,       44,   0, 224, 224, OS_DESKTOP, GPU_AMD) \
-    X(unroll_7168b,    45,   0, 224, 224, OS_ANY, GPU_ANY) \
-    X(asm_7680b,       46,   0, 240, 240, OS_DESKTOP, GPU_AMD) \
-    X(unroll_7680b,    47,   0, 240, 240, OS_ANY, GPU_ANY) \
-    X(asm_8192b,       48,   0, 256, 256, OS_DESKTOP, GPU_AMD) \
-    X(unroll_8192b,    49,   0, 256, 256, OS_ANY, GPU_ANY) \
-    X(fused,         1000,   0,   0,   0, OS_ANY, GPU_ANY) \
-    X(fused_unroll,  1001,   0,   0,   0, OS_ANY, GPU_ANY)
-
-#define ECM_ADD_ROW(idt, ...)  \
-    {#idt, "add_mod_" #idt, kAddAliases_##idt, "add_mod/add_mod_" #idt ".cl", __VA_ARGS__},
-#define ECM_SUB_ROW(idt, ...)  \
-    {#idt, "sub_mod_" #idt, kSubAliases_##idt, "sub_mod/sub_mod_" #idt ".cl", __VA_ARGS__},
-
-constexpr EcmAddSubPathDescriptor kAddModRegistry[] = {ECM_ADDSUB_OPERATORS(ECM_ADD_ROW)};
-constexpr EcmAddSubPathDescriptor kSubModRegistry[] = {ECM_ADDSUB_OPERATORS(ECM_SUB_ROW)};
-
-static const char *const kSpecialMultAliases_unroll_192b[]  = {"unroll_192b", nullptr};
-static const char *const kSpecialMultAliases_unroll_256b[]  = {"unroll_256b", nullptr};
-static const char *const kSpecialMultAliases_unroll_384b[]  = {"unroll_384b", nullptr};
-static const char *const kSpecialMultAliases_unroll_512b[]  = {"unroll_512b", nullptr};
-static const char *const kSpecialMultAliases_unroll_768b[]  = {"unroll_768b", nullptr};
-static const char *const kSpecialMultAliases_unroll_1024b[] = {"unroll_1024b", nullptr};
-static const char *const kSpecialMultAliases_unroll_1536b[] = {"unroll_1536b", nullptr};
-static const char *const kSpecialMultAliases_unroll_2048b[] = {"unroll_2048b", nullptr};
-static const char *const kSpecialMultAliases_unroll_2560b[] = {"unroll_2560b", nullptr};
-static const char *const kSpecialMultAliases_unroll_3072b[] = {"unroll_3072b", nullptr};
-static const char *const kSpecialMultAliases_unroll_3584b[] = {"unroll_3584b", nullptr};
-static const char *const kSpecialMultAliases_unroll_4096b[] = {"unroll_4096b", nullptr};
-static const char *const kSpecialMultAliases_unroll_4608b[] = {"unroll_4608b", nullptr};
-static const char *const kSpecialMultAliases_unroll_5120b[] = {"unroll_5120b", nullptr};
-static const char *const kSpecialMultAliases_unroll_5632b[] = {"unroll_5632b", nullptr};
-static const char *const kSpecialMultAliases_unroll_6144b[] = {"unroll_6144b", nullptr};
-static const char *const kSpecialMultAliases_unroll_6656b[] = {"unroll_6656b", nullptr};
-static const char *const kSpecialMultAliases_unroll_7168b[] = {"unroll_7168b", nullptr};
-static const char *const kSpecialMultAliases_unroll_7680b[] = {"unroll_7680b", nullptr};
-static const char *const kSpecialMultAliases_unroll_8192b[] = {"unroll_8192b", nullptr};
 static const char *const kSpecialMultAliases_generic[] = {"generic", nullptr};
-
-#define ECM_SPECIAL_MULT_OPERATORS(X) \
-    X(unroll_192b,    5,   6,   6, OS_ANY, GPU_ANY)    \
-    X(unroll_256b,    6,   8,   8, OS_ANY, GPU_ANY)    \
-    X(unroll_384b,    7,  12,  12, OS_ANY, GPU_ANY)   \
-    X(unroll_512b,   10,  16,  16, OS_ANY, GPU_ANY)   \
-    X(unroll_768b,   11,  24,  24, OS_ANY, GPU_ANY)   \
-    X(unroll_1024b,  12,  32,  32, OS_ANY, GPU_ANY)   \
-    X(unroll_1536b,  13,  48,  48, OS_ANY, GPU_ANY)   \
-    X(unroll_2048b,  14,  64,  64, OS_ANY, GPU_ANY)   \
-    X(unroll_2560b,  15,  80,  80, OS_ANY, GPU_ANY)   \
-    X(unroll_3072b,  16,  96,  96, OS_ANY, GPU_ANY)   \
-    X(unroll_3584b,  17, 112, 112, OS_ANY, GPU_ANY)   \
-    X(unroll_4096b,  18, 128, 128, OS_ANY, GPU_ANY)   \
-    X(unroll_4608b,  19, 144, 144, OS_ANY, GPU_ANY)   \
-    X(unroll_5120b,  20, 160, 160, OS_ANY, GPU_ANY)   \
-    X(unroll_5632b,  21, 176, 176, OS_ANY, GPU_ANY)   \
-    X(unroll_6144b,  22, 192, 192, OS_ANY, GPU_ANY)   \
-    X(unroll_6656b,  23, 208, 208, OS_ANY, GPU_ANY)   \
-    X(unroll_7168b,  24, 224, 224, OS_ANY, GPU_ANY)   \
-    X(unroll_7680b,  25, 240, 240, OS_ANY, GPU_ANY)   \
-    X(unroll_8192b,  26, 256, 256, OS_ANY, GPU_ANY)   \
-    X(generic,     1000,   0,   0, OS_ANY, GPU_ANY)
-
-#define ECM_SPECIAL_MULT_ROW(idt, prio, ...) \
-    {#idt, "special_mult_ui32_" #idt, kSpecialMultAliases_##idt, "special_mult/special_mult_" #idt ".cl", prio, __VA_ARGS__},
-
 constexpr EcmSpecialMultPathDescriptor kSpecialMultRegistry[] = {
-    ECM_SPECIAL_MULT_OPERATORS(ECM_SPECIAL_MULT_ROW)
+#define ECM_WIDTH(bits, mont, add, sm)                                                \
+    {"unroll_" #bits "b", "special_mult_ui32_unroll_" #bits "b",                     \
+     kSpecialMultAliases_unroll_##bits##b, "special_mult/special_mult_unroll_" #bits "b.cl", \
+     sm, bits/32, bits/32, OS_ANY, GPU_ANY},
+#include "widths.def"
+#undef ECM_WIDTH
+    {"generic", "special_mult_ui32_generic", kSpecialMultAliases_generic,
+     "special_mult/special_mult_generic.cl", 1000, 0, 0, OS_ANY, GPU_ANY}
 };
 
 bool ecm_path_mask_fits(uint32_t required_mask, uint32_t runtime_mask) {
@@ -370,8 +173,6 @@ std::string mont_kernel_path_local(const EcmMontPathDescriptor *desc) {
     }
     return s;
 }
-static constexpr const char *kEcmStage1Sliced = "ecm_stage1_sliced.cl";
-static constexpr const char *kEcmStage1SlicedT16x2 = "ecm_stage1_sliced_t16x2.cl";
 static constexpr const char *kMontFips4096Kernel = "mont_mul/mont_mul_fips_4096b.cl";
 
 bool mont_kernel_path_needs_fips4096(const char *kernel_path) {
@@ -398,16 +199,9 @@ int stage1_coop_wg_for_plan(const EcmStage1KernelBuildPlan &plan) {
     return coop_wg;
 }
 
-void append_unique_kernel_path(std::vector<const char *> &paths, const char *kernel_path) {
-    if (kernel_path == nullptr || kernel_path[0] == '\0') {
-        return;
-    }
-    for (const char *existing : paths) {
-        if (strcmp(existing, kernel_path) == 0) {
-            return;
-        }
-    }
-    paths.push_back(kernel_path);
+void append_unique_kernel_path(std::vector<std::string>& paths, const std::string& path) {
+    if (!path.empty() && std::find(paths.begin(), paths.end(), path) == paths.end())
+        paths.push_back(path);
 }
 
 void append_impl_macro(std::string &out, const char *name, const char *symbol) {
@@ -492,21 +286,14 @@ const D *resolve_operator_path(const D *reg, size_t count, const char *path, uin
         *unknown_path = false;
     }
     auto first_fitting_by_priority = [&]() -> const D * {
-        std::vector<const D *> ordered;
-        ordered.reserve(count);
+        const D* best = nullptr;
         for (size_t i = 0; i < count; ++i) {
-            if (reg[i].auto_priority >= 0) {
-                ordered.push_back(&reg[i]);
-            }
+            const auto& op = reg[i];
+            if (op.auto_priority >= 0 && (!best || op.auto_priority < best->auto_priority)
+                && fits(&op, limbs, runtime_mask))
+                best = &op;
         }
-        std::stable_sort(ordered.begin(), ordered.end(),
-                         [](const D *a, const D *b) { return a->auto_priority < b->auto_priority; });
-        for (const D *d : ordered) {
-            if (fits(d, limbs, runtime_mask)) {
-                return d;
-            }
-        }
-        return nullptr;
+        return best;
     };
 
     if (opencl_ecm_path_is_auto(path)) {
@@ -565,31 +352,6 @@ int mont_kernel_path_for_plan(const EcmMontPathDescriptor *desc, uint32_t plan_l
 }
 
 } // namespace
-
-// Auto-fallback for mont mul/sqr: first-fitting descriptor in priority order.
-// Used by stage1_clamp_mont_desc when the selected operator doesn't fit this
-// limb size / container / platform.  Equivalent to auto-resolution with a null
-// path — no hardcoded id strings.
-const EcmMontPathDescriptor *mont_auto_fallback(const EcmMontPathDescriptor *registry, size_t count,
-                                                uint32_t limbs, uint32_t runtime_mask) {
-    std::vector<const EcmMontPathDescriptor *> ordered;
-    ordered.reserve(count);
-    for (size_t i = 0; i < count; ++i) {
-        if (registry[i].auto_priority >= 0) {
-            ordered.push_back(&registry[i]);
-        }
-    }
-    std::stable_sort(ordered.begin(), ordered.end(),
-                     [](const EcmMontPathDescriptor *a, const EcmMontPathDescriptor *b) {
-                         return a->auto_priority < b->auto_priority;
-                     });
-    for (const EcmMontPathDescriptor *d : ordered) {
-        if (ecm_mont_path_fits(d, limbs, runtime_mask)) {
-            return d;
-        }
-    }
-    return nullptr;
-}
 
 bool ecm_path_limbs_fits(uint32_t min_limbs, uint32_t max_limbs, uint32_t limbs) {
     if (min_limbs > 0 && limbs < min_limbs) {
@@ -728,35 +490,17 @@ int ecm_coop_kernel_path_from_desc(const EcmMontPathDescriptor *desc) {
     return EcmCoopKernelPath_None;
 }
 
-std::vector<const char *> opencl_ecm_stage1_kernel_source_paths(
+std::vector<std::string> opencl_ecm_stage1_kernel_source_paths(
     const EcmStage1KernelBuildPlan &plan) {
-    std::vector<const char *> paths;
-    // Keep dynamically-constructed strings alive beyond function return.
-    static std::vector<std::string> local_strings;
-    local_strings.clear();
+    std::vector<std::string> paths;
     append_unique_kernel_path(paths, kEcmStage1CommonConfig);
     append_unique_kernel_path(paths, kEcmStage1CommonMpPriv);
     append_unique_kernel_path(paths, kEcmStage1LadderHelpers);
     if (plan_needs_asm_common(plan)) {
         append_unique_kernel_path(paths, kEcmStage1AsmCommon);
     }
-    if (plan.mul != nullptr) {
-        if (plan.local) {
-            local_strings.push_back(mont_kernel_path_local(plan.mul));
-            const std::string &s = local_strings.back();
-            if (!s.empty()) append_unique_kernel_path(paths, s.c_str());
-        } else {
-            append_unique_kernel_path(paths, plan.mul->kernel_path);
-        }
-    }
-    if (plan.sqr != nullptr) {
-        if (plan.local) {
-            local_strings.push_back(mont_kernel_path_local(plan.sqr));
-            const std::string &s = local_strings.back();
-            if (!s.empty()) append_unique_kernel_path(paths, s.c_str());
-        } else {
-            append_unique_kernel_path(paths, plan.sqr->kernel_path);
-        }
+    for (const auto* op : {plan.mul, plan.sqr}) {
+        if (op) append_unique_kernel_path(paths, plan.local ? mont_kernel_path_local(op) : op->kernel_path);
     }
     if (plan.add != nullptr) {
         append_unique_kernel_path(paths, plan.add->kernel_path);
@@ -774,21 +518,6 @@ std::vector<const char *> opencl_ecm_stage1_kernel_source_paths(
         }
     }
     append_unique_kernel_path(paths, plan.local ? kEcmStage1EntryLocal : kEcmStage1Entry);
-    if (!plan.local) {
-        append_unique_kernel_path(paths, kEcmStage1Entry);
-    }
-    // Sliced kernels hard-reference 1024b fixed-width operators; ensure their
-    // definitions are included regardless of which operators are selected.
-    append_unique_kernel_path(paths, "mont_mul/mont_mul_unroll_1024b.cl");
-    append_unique_kernel_path(paths, "add_mod/add_mod_asm_1024b.cl");
-    append_unique_kernel_path(paths, "sub_mod/sub_mod_asm_1024b.cl");
-    append_unique_kernel_path(paths, "special_mult/special_mult_unroll_1024b.cl");
-    if (!plan.local) {
-        append_unique_kernel_path(paths, kEcmStage1Entry);
-    }
-    // Always include sliced — it has NVIDIA stubs for the AMD intrinsics
-    append_unique_kernel_path(paths, kEcmStage1Sliced);
-    append_unique_kernel_path(paths, kEcmStage1SlicedT16x2);
     return paths;
 }
 
@@ -818,9 +547,8 @@ std::string opencl_ecm_stage1_assemble_kernel_source(
     append_impl_macro(source, "ECM_STAGE1_SPECIAL_MULT_IMPL", plan.special_mult->cl_name);
     source += "\n";
 
-    const std::vector<const char *> paths = opencl_ecm_stage1_kernel_source_paths(plan);
-    for (const char *rel_path : paths) {
-        const std::string chunk = load_file(rel_path);
+    for (const auto& path : opencl_ecm_stage1_kernel_source_paths(plan)) {
+        const std::string chunk = load_file(path.c_str());
         if (chunk.empty()) {
             return std::string();
         }
@@ -1019,13 +747,6 @@ std::string opencl_ecm_stage1_generate_build_options(const EcmStage1KernelBuildP
     }
 
     return opts;
-}
-
-const EcmMontPathDescriptor *opencl_ecm_stage1_compatible_mont_fallback(size_t n_bit_size, uint32_t limbs) {
-    EcmPathContext ctx{};
-    ctx.limbs = limbs;
-    ctx.n_bit_size = n_bit_size;
-    return opencl_ecm_resolve_mont_mul(nullptr, ctx, nullptr);
 }
 
 const char *opencl_ecm_special_mult_cl_name(const EcmSpecialMultPathDescriptor *desc,

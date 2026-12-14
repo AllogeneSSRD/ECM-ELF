@@ -47,3 +47,15 @@ GUI v2 本机入口 `build_gui_v2_local.bat` 生成 `build_local/gui-v2/bin/ecm_
 共享 PARI 诊断的构建入口为 `test/build_diagnostics.ps1`；正式 Stage1/Stage2 和 GUI v2 自动附带同一助手目标及完整依赖，默认 DLL → GP，GMP 仅显式选择。构建前后的源码/依赖冻结及分发要求见[共享 PARI 诊断依赖](../../docs/usage/BUILD.md#共享-pari-诊断依赖)。
 
 GUI v2 的 `-OpenSslRoot` 接受 vcpkg x64-windows OpenSSL 3 安装前缀。构建和打包保留 Worker HTTPS 所需的两个 DLL 及许可。完整发布入口为 GUI 和 OpenCL 使用同一前缀，并在打包时校验负载一致。
+
+## OpenCL PARAM3 验证
+
+启用 `ECM_BUILD_TOOLS` 时 CMake 需要 Python 3。桌面工具在构建目录的 `opencl_resources/bench/mp_addsub/generated` 生成两份手工展开的加减基准。关闭工具时生产程序仍直接使用 `src/opencl/resources`。固定宽度定义由 [widths.def](../../src/opencl/arithmetic/widths.def) 维护。
+
+在仓库根目录执行以下检查。示例中的 `<build>` 指启用了工具的构建目录，`<device>` 是 OpenCL 设备编号，整曲线检查每次使用新的输出目录。
+
+- `python -B tools/gen/generate_opencl.py --check` 在临时目录重建生产展开文件并检查完整性。更新生成物时去掉 `--check`。旧的 `gen_all.py` 只维护独立加减汇编基准。
+- `cmake --build <build> --target opencl_param3_check opencl_ecm_addsub ecm` 构建算子验证、基准和程序。
+- `python -B tools/test/test_opencl_param3_resources.py --build <build>` 同时检查生产文件、异常清单和桌面生成物。可加 `--apk <新包> --baseline-apk <基线包>` 逐项比对资源。
+- `<build>/opencl_param3_check` 在主机检查选型和源码。追加设备编号时执行 GMP 对照。运行 `<build>/opencl_ecm_addsub -d <device> 256 3 17 2 --fixed` 验证固定加减，成功返回 0，无该位宽返回 77，执行失败返回 1。
+- `python -B tools/test/test_opencl_param3.py --exe <build>/ecm.exe --device <device> --out data/experiments/<新目录> --resume --cache --queue` 验证整曲线、主备恢复、跨进程缓存与队列切换。缓存检查要求驱动可导出二进制。

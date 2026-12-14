@@ -181,7 +181,7 @@ OpenCL operators and diagnostics:
                             OpenCL Montgomery operator paths.
   --force-normalize <0|1>    OpenCL Montgomery normalization mode.
   --addsub-fused-unroll <1|2> OpenCL Montgomery add/sub unrolling.
-  --sliced / --sliced-t16    OpenCL Montgomery sliced kernels.
+  --sliced / --sliced-t16    Experimental kernels, unavailable in Stage1.
   --local                   OpenCL Montgomery local-memory kernel.
   --kernel-root <DIR>       OpenCL kernel source root.
   --kernel-cache-dir <DIR>  OpenCL binary cache.
@@ -526,11 +526,10 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 runtime.stage1_force_normalize = int(integer(0, 1));
             else if (key == "--addsub-fused-unroll")
                 runtime.add_mod_fused_unroll = int(integer(1, 2));
-            else if (key == "--sliced")
-                runtime.gpu_sliced = true;
-            else if (key == "--sliced-t16")
-                runtime.gpu_sliced_t16 = true;
-            else if (key == "--local")
+            else if (key == "--sliced" || key == "--sliced-t16") {
+                expected = "a validated Stage1 kernel (experimental sliced kernels are disabled)";
+                reject();
+            } else if (key == "--local")
                 runtime.gpu_local = true;
             else if (key == "--wg")
                 runtime.wg_size = int(integer(0, INT32_MAX));

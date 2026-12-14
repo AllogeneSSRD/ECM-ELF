@@ -2,16 +2,15 @@
 """Generate stage1 Montgomery mul/sqr unrolled kernels (auto loop + manual straight-line).
 
 For each width: A active 32-bit limbs inside a C-limb container (zero-fill A..C-1).
- - auto:   #pragma unroll loops  -> mont_mul/mont_mul_unroll_<W>b.cl        (desktop/non-Android)
- - manual: constant-index form   -> mont_mul/mont_mul_unroll_manual_<W>b.cl (Android; Adreno reg-promotes)
+ - auto:   #pragma unroll loops  -> mont_mul/mont_mul_unroll_<W>b.cl        (auto)
+ - manual: constant-index form   -> mont_mul/mont_mul_unroll_manual_<W>b.cl (explicit)
 Both are CIOS Montgomery multiply, bit-exact (verified against a bignum reference).
 """
-import os, sys
-WIDTHS = [(192,6,6),(256,8,8),(384,12,12),(512,16,16),(768,24,24),(1024,32,32),
-         (1536,48,48),(2048,64,64),(2560,80,80),(3072,96,96),(3584,112,112),
-         (4096,128,128),(4608,144,144),(5120,160,160),(5632,176,176),
-         (6144,192,192),(6656,208,208),(7168,224,224),(7680,240,240),(8192,256,256)]
-ROOT = sys.argv[1] if len(sys.argv)>1 else "src/ecm/backend/opencl/resources/mont_mul"
+import sys
+from pathlib import Path
+
+from opencl_widths import RESOURCES, WIDTHS
+
 
 def body(stem, A, C, manual):
     mul = f"mont_mul_{stem}"; sqr = f"mont_sqr_{stem}"
@@ -186,11 +185,18 @@ def body_local(stem, A, C):
     L.append("}")
     return "\n".join(L) + "\n"
 
-os.makedirs(ROOT, exist_ok=True)
-# Widths not in SKIP_AUTO have hand-crafted non-_local kernels managed manually.
-SKIP_AUTO = {4096}
-for (W,A,C) in WIDTHS:
-    if W not in SKIP_AUTO:
-        open(os.path.join(ROOT,f"mont_mul_unroll_{W}b.cl"),"w").write(body(f"unroll_{W}b",A,C,manual=False))
-    open(os.path.join(ROOT,f"mont_mul_unroll_{W}b_local.cl"),"w").write(body_local(f"unroll_{W}b",A,C))
-    print(f"wrote {W}b auto{'' if W in SKIP_AUTO else '+local'} (A={A},C={C})")
+def generate(directory: Path):
+    directory.mkdir(parents=True, exist_ok=True)
+    for bits in WIDTHS:
+        limbs = bits // 32
+        stem = f"unroll_{bits}b"
+        if bits != 4096:  # Hand-written unroll64 variant.
+            (directory / f"mont_mul_{stem}.cl").write_text(body(stem, limbs, limbs, False), encoding="utf8")
+        (directory / f"mont_mul_{stem}_local.cl").write_text(body_local(stem, limbs, limbs), encoding="utf8")
+        if bits <= 1024:
+            manual = f"unroll_manual_{bits}b"
+            (directory / f"mont_mul_{manual}.cl").write_text(body(manual, limbs, limbs, True), encoding="utf8")
+
+
+if __name__ == "__main__":
+    generate(Path(sys.argv[1]) if len(sys.argv) > 1 else RESOURCES / "mont_mul")

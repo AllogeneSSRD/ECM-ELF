@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 """Generate stage1 FIPS Montgomery mul/sqr kernels for fixed bit-widths.
 
-FIPS (Finely Integrated Product Scanning) uses 3 carry accumulators (t,u,v)
-instead of a full limb array, eliminating register spill at large bit-widths.
-Suitable for >=1024-bit where CIOS unroll overflows GPU VGPR limits.
-
-Generates:
-  src/ecm/backend/opencl/resources/mont_mul/mont_mul_fips_<W>b.cl
+The 4096-bit variant is maintained separately.
 """
-import os, sys
+import sys
+from pathlib import Path
 
-ROOT = sys.argv[1] if len(sys.argv) > 1 else "src/ecm/backend/opencl/resources/mont_mul"
+from opencl_widths import RESOURCES
+
 WIDTHS = [(1024, 32), (2048, 64)]  # (bit-width, limbs)
 
 def emit_fips(limbs: int, bits: int) -> str:
@@ -112,9 +109,11 @@ def emit_fips(limbs: int, bits: int) -> str:
 
     return "\n".join(out)
 
-os.makedirs(ROOT, exist_ok=True)
-for bits, limbs in WIDTHS:
-    path = os.path.join(ROOT, f"mont_mul_fips_{bits}b.cl")
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(emit_fips(limbs, bits))
-    print(f"Wrote {path}")
+def generate(directory: Path):
+    directory.mkdir(parents=True, exist_ok=True)
+    for bits, limbs in WIDTHS:
+        (directory / f"mont_mul_fips_{bits}b.cl").write_text(emit_fips(limbs, bits), encoding="utf8")
+
+
+if __name__ == "__main__":
+    generate(Path(sys.argv[1]) if len(sys.argv) > 1 else RESOURCES / "mont_mul")

@@ -73,6 +73,14 @@ if(MSVC)
 endif()
 ecm_tool_output_root(stage2_transfer_test)
 
+add_executable(opencl_param3_check opencl_param3_check.cpp
+    ${CMAKE_SOURCE_DIR}/src/opencl/arithmetic/path_registry.cpp
+    ${CMAKE_SOURCE_DIR}/src/opencl/stage1/montgomery/plan.cpp)
+target_include_directories(opencl_param3_check PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(opencl_param3_check cgbn_opencl OpenCL::OpenCL)
+ecm_target_link_gmp(opencl_param3_check)
+ecm_tool_output_root(opencl_param3_check)
+
 add_executable(main
     ${CMAKE_SOURCE_DIR}/src/opencl/runtime/device.cpp
     ${CMAKE_SOURCE_DIR}/tools/test/main_test.cpp

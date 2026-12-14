@@ -88,10 +88,22 @@ val mpaRoot = rootProject.projectDir.parentFile.parentFile
 val stagedAssets = layout.buildDirectory.dir("generated/ecm-assets")
 android.sourceSets.getByName("main").assets.setSrcDirs(listOf(stagedAssets))
 
+val generatedBench = layout.buildDirectory.dir("generated/opencl-bench")
+val generateBench by tasks.registering(Exec::class) {
+    val generator = mpaRoot.resolve("tools/gen/generate_opencl.py")
+    inputs.files(generator, mpaRoot.resolve("tools/gen/gen_mp_add_mod_unroll.py"),
+        mpaRoot.resolve("tools/gen/gen_mp_sub_mod_unroll.py"))
+    outputs.dir(generatedBench)
+    val python = providers.gradleProperty("ecm.python").getOrElse(
+        if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3")
+    commandLine(python, "-B", generator, "--bench", "--output", generatedBench.get().asFile)
+}
+
 // Production Stage1 resources have one source owner under src/opencl. Android keeps
 // its existing logical asset root; standalone benchmark inputs remain tools data.
 tasks.register<Sync>("syncEcmStage1Kernels") {
-    duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    dependsOn(generateBench)
+    duplicatesStrategy = DuplicatesStrategy.FAIL
     from(layout.projectDirectory.dir("src/main/assets"))
     from(mpaRoot.resolve("src/opencl/resources")) {
         into("kernels/opencl")
@@ -100,6 +112,7 @@ tasks.register<Sync>("syncEcmStage1Kernels") {
         include("bench/**")
         into("kernels/opencl")
     }
+    from(generatedBench) { into("kernels/opencl") }
     into(stagedAssets)
 }
 

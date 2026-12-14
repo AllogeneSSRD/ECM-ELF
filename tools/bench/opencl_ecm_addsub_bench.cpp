@@ -6,6 +6,9 @@
 #include <gmp.h>
 
 #include <chrono>
+#include <algorithm>
+#include <limits>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -173,8 +176,9 @@ bool runOpenClEcmAddSubBenchmark(int bits, int kernel_iterations, int instances,
         }
         std::string part = cgbn::opencl::load_kernel_file(rel.c_str());
         if (part.empty()) {
-            std::cerr << "Warning: missing " << rel << " (run python tools/mp_addsub/gen_all.py)\n";
-            continue;
+            std::cerr << "Missing " << rel << " (rebuild OpenCL tool resources)\n";
+            cgbn::opencl::destroy_context(ctx);
+            return false;
         }
         src += "\n" + part;
     }
@@ -1165,16 +1169,20 @@ bool runOpenClEcmAddSubBenchmark(int bits, int kernel_iterations, int instances,
 }
 
 // ── Width-specific Stage-1 operator bench ────────────────────────────
-static bool run_width_specific_addsub_bench(int bits, int kernel_iterations,
-                                            int instances, int launch_repeats,
-                                            bool verbose, bool no_overflow) {
-    if (bits <= 0 || bits % 32 != 0) return false;
+enum class FixedResult { pass, skip, fail };
 
-    static const int kWidths[] = {128,192,256,384,512,768,1024,1536,2048,2560,3072,3584,4096};
-    int bench_width = 0;
-    for (int w : kWidths) { if (bits == w) { bench_width = w; break; } }
-    if (bench_width == 0) return true;
-
+static FixedResult run_width_specific_addsub_bench(int bits, int kernel_iterations,
+                                                   int instances, int launch_repeats,
+                                                   bool verbose, bool no_overflow) {
+    static const int widths[] = {
+        128, // standalone add/sub only
+#define ECM_WIDTH(bits, mont, add, sm) bits,
+#include "opencl/arithmetic/widths.def"
+#undef ECM_WIDTH
+    };
+    if (std::find(std::begin(widths), std::end(widths), bits) == std::end(widths))
+        return FixedResult::skip;
+    const int bench_width = bits;
     const std::string W  = std::to_string(bench_width);
     const uint32_t WORDS = (uint32_t)bits / 32u;
     const std::string UL = std::to_string(WORDS);
@@ -1187,11 +1195,14 @@ static bool run_width_specific_addsub_bench(int bits, int kernel_iterations,
 
     bool have_asm = !add_asm_src.empty() && !sub_asm_src.empty() && !asm_common_src.empty();
     bool have_unroll = !add_unroll_src.empty() && !sub_unroll_src.empty();
-    if (!have_asm && !have_unroll) return true;
+    if (!have_unroll || static_cast<size_t>(instances) > UINT32_MAX / WORDS) {
+        std::cerr << "Missing fixed-width sources or oversized instance buffer\n";
+        return FixedResult::fail;
+    }
 
     cgbn::opencl::context_t ctx;
     cl_int err = cgbn::opencl::create_context(ctx);
-    if (err != CL_SUCCESS) { std::cerr << "width bench: context failed " << err << "\n"; return false; }
+    if (err != CL_SUCCESS) { std::cerr << "width bench: context failed " << err << "\n"; return FixedResult::fail; }
 
     // Detect GPU vendor: ASM paths only valid on AMD (asm_common.h.cl macros)
     char vendor_str[256] = {};
@@ -1200,9 +1211,13 @@ static bool run_width_specific_addsub_bench(int bits, int kernel_iterations,
                          std::strstr(vendor_str, "Advanced Micro Devices") != nullptr);
 
     // ASM program: include asm_common.h.cl + asm wrappers, AMD only, honour --no-asm
-    bool asm_disabled = ecm_runtime_config().addsub_asm_disable;
+    const bool use_asm = is_amd && !ecm_runtime_config().addsub_asm_disable;
+    if (use_asm && !have_asm) {
+        cgbn::opencl::destroy_context(ctx);
+        return FixedResult::fail;
+    }
     cl_program prog_asm = nullptr;
-    if (have_asm && is_amd && !asm_disabled) {
+    if (use_asm) {
         const std::string kiters = std::to_string(kernel_iterations);
         std::string src_asm = asm_common_src + "\n" + add_asm_src + "\n" + sub_asm_src;
         src_asm +=
@@ -1264,6 +1279,7 @@ static bool run_width_specific_addsub_bench(int bits, int kernel_iterations,
 
     size_t totalWords = (size_t)instances * WORDS;
     std::vector<uint32_t> host_a(totalWords), host_b(totalWords), host_n(WORDS);
+    std::vector<uint32_t> expected_add(WORDS), expected_sub(WORDS);
 
     // Fill with random GMP data (same seed scheme as main bench, case-sensitive)
     {
@@ -1297,7 +1313,17 @@ static bool run_width_specific_addsub_bench(int bits, int kernel_iterations,
                 host_n[j] = nw[j];
             }
         }
-        mpz_clear(a); mpz_clear(b); mpz_clear(N);
+        // Each launch starts with the same inputs. Compare the full dependency chain.
+        mpz_t delta, expected;
+        mpz_inits(delta, expected, nullptr);
+        mpz_mul_ui(delta, b, kernel_iterations);
+        mpz_add(expected, a, delta);
+        mpz_mod(expected, expected, N);
+        fill_from_gmp(expected, expected_add.data(), WORDS);
+        mpz_sub(expected, a, delta);
+        mpz_mod(expected, expected, N);
+        fill_from_gmp(expected, expected_sub.data(), WORDS);
+        mpz_clears(delta, expected, a, b, N, nullptr);
         gmp_randclear(rng);
     }
 
@@ -1309,54 +1335,57 @@ static bool run_width_specific_addsub_bench(int bits, int kernel_iterations,
     cl_uint limbs = WORDS;
     size_t global = (size_t)instances;
 
-    auto wrun = [&](cl_program prog, const char *kname, bool is_add, double &ms) -> bool {
-        if (prog == nullptr) return false;
-        cl_int kerr; cl_kernel k = clCreateKernel(prog, kname, &kerr);
-        if (kerr != CL_SUCCESS) return false;
-        clSetKernelArg(k, 0, sizeof(cl_mem), &bufA);
-        if (is_add) {clSetKernelArg(k,1,sizeof(cl_mem),&bufB);clSetKernelArg(k,2,sizeof(cl_mem),&bufN);clSetKernelArg(k,3,sizeof(cl_mem),&bufO);clSetKernelArg(k,4,sizeof(cl_uint),&limbs);}
-        else        {clSetKernelArg(k,1,sizeof(cl_mem),&bufB);clSetKernelArg(k,2,sizeof(cl_mem),&bufN);clSetKernelArg(k,3,sizeof(cl_mem),&bufO);clSetKernelArg(k,4,sizeof(cl_uint),&limbs);}
-        int total = launch_repeats;  // kernel_iterations now inside the bench wrapper loop
-        auto t0 = std::chrono::high_resolution_clock::now();
-        for (int i = 0; i < total; ++i)
-            if (clEnqueueNDRangeKernel(ctx.queue, k, 1, nullptr, &global, nullptr, 0, nullptr, nullptr) != CL_SUCCESS)
-                { clReleaseKernel(k); return false; }
-        clFinish(ctx.queue);
-        auto t1 = std::chrono::high_resolution_clock::now();
-        ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    std::vector<uint32_t> result(totalWords);
+    auto check = [&](cl_program program, const std::string& op, bool add) {
+        if (!program || !bufA || !bufB || !bufN || !bufO) return false;
+        const std::string name = "ecm_" + op + "_" + W + "b_bench";
+        cl_int status;
+        cl_kernel kernel = clCreateKernel(program, name.c_str(), &status);
+        if (!kernel || status != CL_SUCCESS) return false;
+        const cl_mem buffers[] = {bufA, bufB, bufN, bufO};
+        for (cl_uint i = 0; i < 4 && status == CL_SUCCESS; ++i)
+            status = clSetKernelArg(kernel, i, sizeof(cl_mem), &buffers[i]);
+        if (status == CL_SUCCESS)
+            status = clSetKernelArg(kernel, 4, sizeof(limbs), &limbs);
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < launch_repeats && status == CL_SUCCESS; ++i)
+            status = clEnqueueNDRangeKernel(ctx.queue, kernel, 1, nullptr, &global, nullptr, 0, nullptr, nullptr);
+        if (status == CL_SUCCESS) status = clFinish(ctx.queue);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         if (verbose) {
             size_t pb=0,lb=0,pr=0,wg=0;
-            query_kernel_resources(k, ctx.device, pb, lb, pr, wg);
-            std::cout << "  [" << kname << "] priv=" << pb << "B loc=" << lb << "B pref=" << pr << " wg=" << wg << "\n";
+            query_kernel_resources(kernel, ctx.device, pb, lb, pr, wg);
+            std::cout << name << " priv=" << pb << "B loc=" << lb << "B pref=" << pr << " wg=" << wg << "\n";
         }
-        clReleaseKernel(k);
+        clReleaseKernel(kernel);
+        if (status == CL_SUCCESS)
+            status = clEnqueueReadBuffer(ctx.queue, bufO, CL_TRUE, 0, totalWords * sizeof(uint32_t),
+                                         result.data(), 0, nullptr, nullptr);
+        if (status != CL_SUCCESS) {
+            std::cerr << name << " OpenCL error " << status << "\n";
+            return false;
+        }
+        const auto& expected = add ? expected_add : expected_sub;
+        for (size_t i = 0; i < totalWords; i += WORDS) {
+            if (!std::equal(expected.begin(), expected.end(), result.begin() + i)) {
+                std::cerr << name << " GMP mismatch at instance " << i / WORDS << "\n";
+                return false;
+            }
+        }
+        const double ops = double(instances) * kernel_iterations * launch_repeats / (ms / 1000.0);
+        std::cout << "PASS " << name << " " << ms << " ms, " << ops << " ops/s\n";
         return true;
     };
 
-    std::cout << "\n-- Stage-1 fixed-width -- " << bench_width << "b --\n";
-    double ta=0,tu=0,tsa=0,tsu=0;
-    if (wrun(prog_asm, ("ecm_add_asm_"+W+"b_bench").c_str(), true, ta)) {
-        double ops = (double)instances*kernel_iterations*launch_repeats/(ta/1000.0);
-        std::cout << "  add_mod_asm_" << W << "b:     " << ta << " ms, " << ops << " ops/s\n";
-    }
-    if (wrun(prog_unroll, ("ecm_add_unroll_"+W+"b_bench").c_str(), true, tu)) {
-        double ops = (double)instances*kernel_iterations*launch_repeats/(tu/1000.0);
-        std::cout << "  add_mod_unroll_" << W << "b:  " << tu << " ms, " << ops << " ops/s\n";
-    }
-    if (wrun(prog_asm, ("ecm_sub_asm_"+W+"b_bench").c_str(), false, tsa)) {
-        double ops = (double)instances*kernel_iterations*launch_repeats/(tsa/1000.0);
-        std::cout << "  sub_mod_asm_" << W << "b:     " << tsa << " ms, " << ops << " ops/s\n";
-    }
-    if (wrun(prog_unroll, ("ecm_sub_unroll_"+W+"b_bench").c_str(), false, tsu)) {
-        double ops = (double)instances*kernel_iterations*launch_repeats/(tsu/1000.0);
-        std::cout << "  sub_mod_unroll_" << W << "b:  " << tsu << " ms, " << ops << " ops/s\n";
-    }
-
-    clReleaseMemObject(bufA); clReleaseMemObject(bufB); clReleaseMemObject(bufN); clReleaseMemObject(bufO);
+    bool ok = check(prog_unroll, "add_unroll", true) && check(prog_unroll, "sub_unroll", false);
+    if (use_asm)
+        ok = ok && check(prog_asm, "add_asm", true) && check(prog_asm, "sub_asm", false);
+    for (cl_mem buffer : {bufA, bufB, bufN, bufO})
+        if (buffer) clReleaseMemObject(buffer);
     if (prog_asm) clReleaseProgram(prog_asm);
     if (prog_unroll) clReleaseProgram(prog_unroll);
     cgbn::opencl::destroy_context(ctx);
-    return true;
+    return ok ? FixedResult::pass : FixedResult::fail;
 }
 
 #ifdef BUILD_OPENCL_ECM_ADDSUB_MAIN
@@ -1434,7 +1463,13 @@ int main(int argc, char **argv) {
     }
     if (device_index >= 0) { ecm_runtime_config().device_index = device_index; }
     auto parse_count = [&](const std::string &s, const char *label, int &out) {
-        try { double d = std::stod(s); out = (int)(d + 0.5); } catch (...) {
+        try {
+            size_t used = 0;
+            double d = std::stod(s, &used);
+            if (used != s.size() || !std::isfinite(d) || d < 1 || d > std::numeric_limits<int>::max())
+                return false;
+            out = static_cast<int>(d + 0.5);
+        } catch (...) {
             std::cerr << "Invalid " << label << ": " << s << std::endl; return false; }
         return true;
     };
@@ -1448,8 +1483,16 @@ int main(int argc, char **argv) {
         ok = runOpenClEcmAddSubBenchmark(bits, kernel_iterations, instances, launch_repeats,
                                          bench_unroll_only, verbose, no_overflow);
     }
-    if (ok || fixed_width_only) {
-        run_width_specific_addsub_bench(bits, kernel_iterations, instances, launch_repeats, verbose, no_overflow);
+    if (ok) {
+        const auto result = run_width_specific_addsub_bench(bits, kernel_iterations, instances,
+                                                            launch_repeats, verbose, no_overflow);
+        if (result == FixedResult::skip) {
+            std::cout << "SKIP unsupported fixed width " << bits << "\n";
+            if (fixed_width_only) return 77;
+        } else if (result == FixedResult::fail) {
+            std::cerr << "FAIL fixed-width add/sub " << bits << "\n";
+            return EXIT_FAILURE;
+        }
     }
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

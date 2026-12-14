@@ -7,6 +7,7 @@ Android 应用使用设备厂商的 OpenCL 运行 ECM Stage 1。Edwards NTT 与�
 | 项目 | 要求 |
 |------|------|
 | 构建 | JDK 21、Android SDK 37.0、CMake 3.22.1、ARM64 NDK、Python 3 |
+| 资源生成 | Python 3，Windows 默认使用 `python`，其他平台使用 `python3`。可传 `-Pecm.python=<解释器路径>`。 |
 | 原生依赖 | `gmp:arm64-android` 和 Khronos OpenCL 头文件。Windows vcpkg 可用 `opencl-headers:x64-windows`，或在 `local.properties` 设置 `ecm.android.opencl.headers` 指向包含 `CL/cl.h` 的目录。 |
 | 设备 | **arm64-v8a** 真机，厂商提供 `libOpenCL.so`（常见 Adreno / Mali） |
 | minSdk | 31（`uses-native-library` 加载系统 OpenCL） |
@@ -54,7 +55,7 @@ Android 默认把编译缓存放在应用数据根的 `opencl_cache/` 下。缓�
 
 ## 工程入口
 
-Gradle 任务 `syncEcmStage1Kernels` 在构建前将 `src/opencl/resources`、应用自带资源和诊断所需的内核同步到生成的 APK assets。修改生产内核后需重新构建 APK。Android 使用设备提供的 `libOpenCL.so`，并在构建时链接 ARM64 GMP。
+Gradle 的 `generateBench` 在构建目录生成两份手工展开的加减基准。`syncEcmStage1Kernels` 将它们与 `src/opencl/resources`、`kernels/opencl/bench` 和应用自带资源合并到 APK 的 `assets/kernels/opencl/`，同名文件会使构建失败。生产内核只在仓库的 `src/opencl/resources` 维护。修改生产内核后需重新构建 APK。Android 使用设备提供的 `libOpenCL.so`，并在构建时链接 ARM64 GMP。
 
 - `app/src/main/java/com/example/ecm/MainActivity.kt` 处理 Tune 参数、后台调度和文件选择器。
 - `app/src/main/res/layout/content_tune.xml` 定义 Tune 页。

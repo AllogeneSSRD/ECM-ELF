@@ -60,6 +60,8 @@ if(ECM_ANDROID_GMP_ROOT AND EXISTS "${_ECM_GMP_HEADER}" AND EXISTS "${_ECM_GMP_L
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
             "${MPA_ROOT}/src/io/expression.cpp"
             "${MPA_ROOT}/src/opencl/stage1/montgomery/engine.cpp"
+            "${MPA_ROOT}/src/opencl/stage1/montgomery/plan.cpp"
+            "${MPA_ROOT}/src/opencl/stage1/montgomery/program.cpp"
             "${MPA_ROOT}/src/common/stage1/sigma.cpp"
             "${MPA_ROOT}/src/common/stage1/selection.cpp"
             "${MPA_ROOT}/src/common/stage1/libecm_compat.cpp"

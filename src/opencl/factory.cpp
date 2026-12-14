@@ -1,4 +1,3 @@
-#include "../io/stage1_checkpoint.h"
 /* opencl_backend_glue.cpp — OpenCL implementation of the ECM backend seam.
 
    Linked only into the `ecm` executable. Each hook forwards to the pre-existing
@@ -10,7 +9,7 @@
 
 #include "stage1/montgomery/api.h"            /* gpu_prepare_opencl */
 #include "runtime/device.h"              /* configureOpenclDeviceIndex */
-#include "stage1/montgomery/api.h"       /* opencl_ecm_stage1 */
+#include "../common/stage1/sigma.h"
 #include "arithmetic/path_registry.h" /* opencl_ecm_print_available_kernels */
 #include "../../include/ecm/platform/logging.h"         /* ecm_ts_fprintf */
 
@@ -65,7 +64,6 @@ extern "C" int ecm_backend_stage1(void* checkpoint_context, mpz_t *factors, int 
                                   const char *gpu_add_path, const char *gpu_sub_path,
                                   const char *gpu_special_mult_path) {
     if (!checkpoint_context) return -1;
-    auto& checkpoint = *static_cast<ecm_stage1_checkpoint::Context*>(checkpoint_context);
 
     /* gpu_param = 0 (Suyama param0) and 2 (param2 batch-2 / 6-torsion) exist for the
        CUDA/CGBN kernels only: the OpenCL .cl kernels still bake in the batch
@@ -73,15 +71,12 @@ extern "C" int ecm_backend_stage1(void* checkpoint_context, mpz_t *factors, int 
        Refuse loudly instead of silently running a different curve family than the user
        asked for -- docs §20.5. */
     (void)B1; (void)torsion;
-    if (gpu_param == 0 || gpu_param == 2) {
-        ecm_ts_fprintf(stderr,
-                       "ERROR: gpu_param = %d (%s) is not implemented for the OpenCL backend.\n"
-                       "       Use gpu_param = 3 here, or the ecm_cuda build for param0/param2.\n",
-                       gpu_param, gpu_param == 0 ? "Suyama param0" : "param2 batch-2");
+    if (const auto* reason = ecm_backend_stage1_param_error(gpu_param)) {
+        ecm_ts_fprintf(stderr, "ERROR: %s\n", reason);
         return ECM_ERROR;
     }
     /* The batch parametrization carries d = sigma/2^32 as a 32-bit kernel value. */
-    if (sigma == nullptr || *sigma + (uint64_t)curves > 0x100000000ull) {
+    if (sigma == nullptr || !ecm_stage1::montgomery_sigma_batch_fits(*sigma, curves, 3)) {
         ecm_ts_fprintf(stderr,
                        "ERROR: the OpenCL batch path needs sigma + curves <= 2^32.\n");
         return ECM_ERROR;

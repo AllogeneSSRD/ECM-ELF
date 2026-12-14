@@ -49,8 +49,6 @@ struct EcmRuntimeConfig {
     std::string bench_csv;              // was ECM_BENCH_CSV             / CLI: --csv
     int mont_wg_impl = -1;              // was ECM_MONT_WG_IMPL          / CLI: --wg-impl (-1 = unset)
     int mont_wg_impl4_unroll = -1;      // was ECM_MONT_WG_IMPL4_UNROLL  / CLI: --wg-impl4-unroll (-1 = unset)
-    bool gpu_sliced = false;            // CLI: --sliced  → use sliced shuffle kernel (PoC, 32T)
-    bool gpu_sliced_t16 = false;        // CLI: --sliced-t16 → 16 lanes × 2 limbs (PoC, lower VGPR)
     bool gpu_local = false;             // CLI: --local  → LDS-based kernel (avoid scratch spill at large bits)
     int wg_size = 0;                    // CLI: --wg <N>  → explicit work-group size (0=auto, 1,4,8,16,32)
 };

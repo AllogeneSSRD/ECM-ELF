@@ -22,7 +22,26 @@ PRPLL 71 在 GPU 生成字典后，若归一化保留了原批次的全部有效
 
 ## Stage1 曲线执行
 
-Montgomery PARAM3 在小位宽走私有 limb 路径。一个工作项维护一条曲线的两组阶梯坐标，工作项间无需交换 limb。每一位调用 `double_add_v2`，其中四次平方、四次完整模乘和一次 32 位曲线常数乘法。PARAM3 固定基点差分和短系数，使该常数乘法可以按 limb 线性扫描。主机根据位宽和厂商选择模乘、平方、加减与短乘算子。手写展开、汇编、LDS 和多工作项方案各有自己的准入范围。小位宽性能主要取决于整条曲线的私有寄存器和 spill，而单独的算子微基准只覆盖依赖链的一部分。 [私有阶梯](../../src/opencl/resources/ecm_stage1.cl) · [算子注册表](../../src/opencl/arithmetic/path_registry.cpp)
+### Montgomery PARAM3
+
+低位宽 Montgomery PARAM3 通过 OpenCL 的 `cgbn` 入口运行私有 32 位 limb 阶梯。每个工作项维护一条曲线的两组坐标。每位调用 `double_add_v2`，执行四次平方、四次完整模乘和一次 32 位短乘。基点为 (2:1)，A24 为 sigma 除以 2³² 的模值。标量沿用任务指定的 LCM 或 12 倍 LCM。[私有阶梯](../../src/opencl/resources/ecm_stage1.cl) · [工作流](../../src/opencl/stage1/montgomery/workflow.cpp)
+
+[计划解析](../../src/opencl/stage1/montgomery/plan.cpp)不需要 OpenCL 上下文。请求包括模数位数、系统、厂商、五个算子及执行参数。预编译和运行均按同一规则取得最终容器、算子描述符、入口及工作组。
+
+| 条件 | 行为 |
+|---|---|
+| 模数和曲线身份 | 奇模数大于 1，容器预留 6 位。最小容器 192 位，最大容器 9216 位。连续 sigma 必须全部落在 1 到 2³²−1 |
+| 算子 | 注册表按适用范围和优先级选择。已知但不适配的别名按同族自动规则回退，未知名称报错。加减算子扩大容器后重新解析所有算子 |
+| 固定展开 | [位宽表](../../src/opencl/arithmetic/widths.def)覆盖 192 至 8192 位的 20 档。128 位仅有独立加减测试。自动加减可将 1280 和 1792 位容器分别提升到 1536 和 2048 位。超出固定档的 8704 和 9216 位使用通用路径 |
+| 工作组 | 指定工作组时补齐尾部并由入口检查曲线下标。`--local` 要求乘法和平方都有 LDS 版本。校验设备及编译后内核上限。实验选项 `--sliced` 和 `--sliced-t16` 在解析阶段拒绝 |
+
+[算子注册表](../../src/opencl/arithmetic/path_registry.cpp)按计划去重拼接源码。[程序管理](../../src/opencl/stage1/montgomery/program.cpp)在当前线程按设备、资源根和有效计划复用已编译内核。磁盘缓存仍由共享运行时按设备、驱动、编译参数和源码管理。进程内替换同一路径的源码后应重启进程。
+
+[执行器](../../src/opencl/stage1/montgomery/engine.cpp)让坐标驻留设备。每条曲线按 N、X、Z、相邻点 X、相邻点 Z 排列。新批次转换一次 Montgomery 域，恢复批次直接上传已验证的域内载荷。同步诊断只转换读回副本。共享任务层负责检查点轮换和最终发布。构造退化时跳过该曲线，终点分母与 N 的最大公因数等于 N 时按无端点保存零值，只有真因子进入因子结果。
+
+此路径按注册表选型，未接入 NTT 的自动 tune。微基准仅验证算子，整曲线选型还需计入寄存器占用、溢出、编译和批次成本。
+
+### Edwards
 
 Edwards 在 [共享主机流程](../../src/common/stage1/edwards/thread_workflow.h) 构造 Atkin–Morain 曲线，为整批生成同一份 `48·lcm(1…B1)` 的 NAF 编码。批次先按队列顺序确定 sigma，再分段并行构造曲线。每个主机线程拥有独立的 GMP 工作区，完整梅森数的构造还会在段内复用相邻 sigma 的公共前缀。结果按原曲线下标写入同一份交错缓冲。OpenCL 的 [设备层](../../src/opencl/stage1/edwards/device.h) 管理 JIT、命令队列和缓冲。设备代码分三层：
 
