@@ -43,9 +43,23 @@ static std::vector<r::Stage1BatchRecord> batch(mpz_srcptr n, const std::vector<u
     return out;
 }
 
+static void check_json_encoding() {
+    std::string controls;
+    for (int c = 0; c < 32; ++c)
+        controls.push_back(char(c));
+    const std::string encoded = R"("\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f")";
+    check(r::json::quote(controls) == encoded, "control character escapes changed");
+    const std::string nested = R"({"键\"":[[],{},null,true,false,1.20e-3,18446744073709551617,"\\尾"]})";
+    auto value = r::json::parse(nested);
+    std::string appended = "previous\n";
+    value.append_to(appended);
+    check(appended == "previous\n" + nested && value.dump() == nested, "JSONL byte layout changed");
+}
+
 int main(int argc, char** argv) {
     try {
         check(argc == 2, "output directory required");
+        check_json_encoding();
         const fs::path dir = argv[1];
         check(!fs::exists(dir), "fresh directory required");
         fs::create_directories(dir);

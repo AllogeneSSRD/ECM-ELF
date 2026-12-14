@@ -54,6 +54,7 @@ def main():
     parser.add_argument("--resume", action="store_true", help="capture and replay a live intermediate checkpoint")
     parser.add_argument("--resume-source", type=Path, help="use a previous executable to create the live checkpoint")
     parser.add_argument("--resume-only", action="store_true", help="run only the live capture and replay tests")
+    parser.add_argument("--fips-ptx", action="store_true", help="also require NVIDIA PTX FIPS")
     parser.add_argument("--queue", action="store_true", help="also run four worktodo items in one worker")
     parser.add_argument("--cache", action="store_true", help="require disk binary reuse across processes")
     args = parser.parse_args()
@@ -156,6 +157,13 @@ def main():
         run("resume", (1 << 127) - 1, 3, "--sync-each-batch", b1=20000, restore=snapshot)
         run("backup", (1 << 127) - 1, 3, b1=20000, restore=snapshot, backup=True)
         assert saved(root / "full/point.save") == saved(root / "resume/point.save") == saved(root / "backup/point.save")
+        if args.fips_ptx:
+            for op in ("fips", "fips_ptx"):
+                name = "resume-" + op
+                log = run(name, (1 << 127) - 1, 3, "--mul", op, "--sqr", op,
+                          b1=20000, restore=snapshot)
+                assert f"mul={op}, sqr={op}," in log
+                assert saved(root / name / "point.save") == saved(root / "full/point.save")
         if args.resume_only:
             return
 
@@ -193,6 +201,22 @@ def main():
         assert "mul=priv_opt, sqr=priv_opt, add=add_mod_fused, sub=sub_mod_fused, special_mult=special_mult_ui32_generic" in generic
         manual = run("manual", n, 3, "--mul", "unroll_manual_256b", "--sqr", "unroll_manual_256b")
         assert "mul=unroll_manual_256b, sqr=unroll_manual_256b" in manual
+        portable = run("fips", n, 17, "--mul", "fips", "--sqr", "fips", "--wg", "16")
+        assert "mul=fips, sqr=fips," in portable
+        mixed = run("fips-square", n, 3, "--sqr", "fips")
+        assert "mul=unroll_256b, sqr=fips," in mixed
+        raw = run("fips-normalize-off", n, 17, "--mul", "fips", "--sqr", "fips",
+                  "--force-normalize", "0", "--profile-ops", "--profile-ops-file", str(root / "raw.csv"))
+        assert "mont_normalize=0," in raw and "mul=fips, sqr=fips," in raw
+        assert saved(root / "fips-normalize-off/point.save") == saved(root / "fips/point.save")
+        run("fips-factor", 65537 * ((1 << 199) - 31), 32, "--mul", "fips", "--sqr", "fips", b1=128)
+        wide = run("fips-wide", (1 << 521) - 1, 3, "--mul", "fips", "--sqr", "fips")
+        assert "mul=unroll_768b, sqr=unroll_768b," in wide
+        run("fips-local", n, 1, "--local", "--mul", "fips", reject="local")
+        if args.fips_ptx:
+            for mul, sqr in (("fips_ptx", "fips_ptx"), ("fips_ptx", "fips"), ("fips", "fips_ptx")):
+                log = run(f"{mul}-{sqr}", n, 3, "--mul", mul, "--sqr", sqr)
+                assert f"mul={mul}, sqr={sqr}," in log
         local = run("local", n, 17, "--local", "--wg", "16")
         assert "kernel=local workgroup=16" in local and "8 limbs, 32 WI" in local
         if args.cache:

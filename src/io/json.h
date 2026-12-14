@@ -12,20 +12,35 @@
 // ECM moduli must never pass through a floating point representation.
 namespace ecm_results {
 namespace json {
-inline std::string quote(const std::string& s) {
-    std::ostringstream out;
-    out << '"';
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\')
-            out << '\\' << c;
-        else if (c < 32)
-            out << "\\u" << std::hex << std::setw(4) << std::setfill('0') << unsigned(c)
-                << std::dec;
-        else
-            out << c;
+// Append directly to the caller's buffer. Checkpoints can contain a whole
+// JSONL batch as one string, so copy contiguous unescaped spans together.
+inline void append_quoted(std::string& out, const std::string& s) {
+    static constexpr char hex[] = "0123456789abcdef";
+    out.push_back('"');
+    size_t start = 0;
+    for (size_t i = 0; i < s.size(); ++i) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        if (c >= 32 && c != '"' && c != '\\')
+            continue;
+        out.append(s, start, i - start);
+        if (c < 32) {
+            out += "\\u00";
+            out.push_back(hex[c >> 4]);
+            out.push_back(hex[c & 15]);
+        } else {
+            out.push_back('\\');
+            out.push_back(s[i]);
+        }
+        start = i + 1;
     }
-    out << '"';
-    return out.str();
+    out.append(s, start, s.size() - start);
+    out.push_back('"');
+}
+
+inline std::string quote(const std::string& s) {
+    std::string out;
+    append_quoted(out, s);
+    return out;
 }
 
 struct Value {
@@ -76,28 +91,34 @@ struct Value {
         members.emplace_back(key, std::move(value));
     }
 
+    void append_to(std::string& out) const {
+        if (type == 's') {
+            append_quoted(out, scalar);
+        } else if (type == 'o') {
+            out.push_back('{');
+            for (size_t i = 0; i < members.size(); ++i) {
+                if (i) out.push_back(',');
+                append_quoted(out, members[i].first);
+                out.push_back(':');
+                members[i].second.append_to(out);
+            }
+            out.push_back('}');
+        } else if (type == 'a') {
+            out.push_back('[');
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (i) out.push_back(',');
+                items[i].append_to(out);
+            }
+            out.push_back(']');
+        } else {
+            out += scalar;
+        }
+    }
+
     std::string dump() const {
-        if (type == 's')
-            return quote(scalar);
-        if (type == 'o') {
-            std::string s = "{";
-            for (const auto& p : members) {
-                if (s.size() > 1)
-                    s += ',';
-                s += quote(p.first) + ':' + p.second.dump();
-            }
-            return s + '}';
-        }
-        if (type == 'a') {
-            std::string s = "[";
-            for (const auto& v : items) {
-                if (s.size() > 1)
-                    s += ',';
-                s += v.dump();
-            }
-            return s + ']';
-        }
-        return scalar;
+        std::string out;
+        append_to(out);
+        return out;
     }
 };
 

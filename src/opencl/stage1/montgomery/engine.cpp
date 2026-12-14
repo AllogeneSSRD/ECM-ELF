@@ -53,7 +53,7 @@ struct ecm_ops_profile_counts_t {
 };
 
 static ecm_ops_profile_counts_t compute_ops_profile_counts(uint64_t kernel_bits_processed,
-                                                           uint32_t curves) {
+                                                           uint32_t curves, bool normalize) {
     const uint64_t calls = kernel_bits_processed * (uint64_t)curves;
     ecm_ops_profile_counts_t c;
     c.kernel_bits_processed = kernel_bits_processed;
@@ -62,7 +62,7 @@ static ecm_ops_profile_counts_t compute_ops_profile_counts(uint64_t kernel_bits_
     c.mp_sub_mod = calls * 4ull;
     c.mont_mul_priv = calls * 4ull;
     c.mont_sqr_priv = calls * 4ull;
-    c.mont_normalize = calls * 8ull;
+    c.mont_normalize = normalize ? calls * 8ull : 0;
     c.special_mult_ui32 = calls;
     c.mp_shift_left_1_mod = calls;
     return c;
@@ -532,7 +532,7 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         if (timing_valid)
             ecm_ts_fprintf(stdout, "ECM_PROFILE_OPS: device_kernel_ms=%.6f\n", double(kernel_ns) / 1e6);
         const ecm_ops_profile_counts_t counts =
-            compute_ops_profile_counts(kernel_bits_processed, curves);
+            compute_ops_profile_counts(kernel_bits_processed, curves, build.stage1_force_normalize != 0);
         emit_ops_profile(counts, curves, s_num_bits, batches_complete - initial_batches, elapsed_ms, verbose);
     }
 

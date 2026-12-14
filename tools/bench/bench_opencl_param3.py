@@ -55,6 +55,12 @@ def run(root, label, binary, kernels, bits, curves, sample, args):
                "--kernel-root", str(kernels), "--kernel-cache-dir", str(root / (label + "-cache")),
                "--kernel-cache-verbose", "--compile-verbose", "--profile-ops",
                "--profile-ops-file", str(work / "ops.csv"), str(args.b1), "0"]
+    operators = getattr(args, label + "_ops")
+    if operators:
+        command.extend(["--mul", operators[0], "--sqr", operators[1]])
+    normalize = getattr(args, label + "_normalize")
+    if normalize is not None:
+        command.extend(["--force-normalize", str(normalize)])
     n = (1 << bits) - OFFSETS[bits]
     (work / "input.txt").write_text(f"{n}\n", encoding="ascii")
     started = time.time()
@@ -72,9 +78,20 @@ def run(root, label, binary, kernels, bits, curves, sample, args):
         raise RuntimeError(f"incomplete profile in {work}")
     times = [float(x) for x in re.findall(r"OpenCL (?:clBuildProgram|cache load\+build): ([\d.]+) ms", log)]
     event = re.search(r"device_kernel_ms=([\d.]+)", log)
+    chosen = re.search(r"stage1 operators: mul=(\w+), sqr=(\w+),", log)
+    if operators and (not chosen or any(wanted != "auto" and wanted != actual
+                                        for wanted, actual in zip(operators, chosen.groups()))):
+        raise RuntimeError(f"requested operators {operators} were not selected in {work}")
+    if normalize is not None:
+        calls = re.search(r"mont_normalize=(\d+)", log)
+        if not calls or int(calls[1]) != normalize * 8 * curves * int(profile[3]):
+            raise RuntimeError(f"unexpected normalization count in {work}")
+    if "self-test failed" in log:
+        raise RuntimeError(f"self-test failed in {work}")
     if "factor[" in log:
         raise RuntimeError(f"unexpected factor in {work}")
     return dict(label=label, sample=sample, bits=bits, curves=curves, device=device[2],
+                operators=chosen.groups() if chosen else None, normalize=normalize,
                 started=started, device_kernel_ms=float(event[1]) if event else None,
                 scalar_bits=int(profile[2]), batches=int(profile[4]), loop_ms=float(profile[5]),
                 wall_ms=elapsed, build_ms=times, hits=log.count("OpenCL cache hit:"),
@@ -85,6 +102,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for label in ("before", "after"):
         parser.add_argument("--" + label, type=Path, required=True, nargs=2, metavar=("EXE", "KERNEL_ROOT"))
+        parser.add_argument("--" + label + "-ops", nargs=2, metavar=("MUL", "SQR"),
+                            help="force two registry IDs (or auto), rejecting unexpected fallback")
+        parser.add_argument("--" + label + "-normalize", type=int, choices=(0, 1),
+                            help="override and check the extra normalization pass")
     parser.add_argument("--device", type=int, required=True)
     parser.add_argument("--expect", default="", help="device name substring")
     parser.add_argument("--bits", type=int, nargs="+", choices=tuple(OFFSETS), default=[127, 224, 378, 506, 521, 1018])
@@ -149,7 +170,6 @@ def measure(a, root, builds, meta):
             summary.append(result)
             print(result, flush=True)
             (root / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf8")
-
 
     for label, (binary, kernels) in builds.items():
         if meta[label] != identity(binary, kernels):

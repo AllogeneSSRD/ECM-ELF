@@ -133,6 +133,22 @@ cmake --build $build --config Release --target prepare_prac_cache
 
 `exponent_cache_dir` 留空时，Stage1 从工作目录及可执行文件目录向上查找 ECM-ELF 仓库，使用仓库根的 `cache/`。独立部署使用可执行文件同级的 `cache/`。可用 `--exp-cache <目录>` 指定，CUDA PRAC 还可用 `ECM_PRAC_PLAN_CACHE` 指定计划目录。文件大小、读取方式和迁移身份见 [PRAC 计划存储](../architecture/PRAC.md#计划存储与复用)。
 
+### OpenCL PARAM3 低位宽乘法
+
+Montgomery PARAM3 选择 OpenCL 的 `cgbn` 算法时，可分别指定模乘和模平方。默认按注册表选择。192、256、384、512 位容器可手动选便携 `fips`，桌面 NVIDIA 还可用 `fips_ptx`。实际模数最多 506 位，必须给阶梯保留 6 位余量。
+
+```toml
+[stage1]
+param = "m3"
+target = "gpu"
+stage1_gpu_backend = "opencl"
+gpu_algorithm = "cgbn"
+opencl_kernel_mul = "fips_ptx"
+opencl_kernel_sqr = "fips_ptx"
+```
+
+命令行可用 `--mul fips_ptx --sqr fips_ptx` 覆盖配置。两项独立选择，只给 `--sqr fips` 可保留默认模乘并启用对称平方。若配置已指定模乘，另给 `--mul auto` 恢复自动模乘。非 NVIDIA 上的 PTX 请求、超出范围的位宽按相应算子自动回退。以日志 `GPU: stage1 operators` 中的实际 ID 为准。选中低位宽 FIPS 后不支持 `--local`。首次编译和加载开销见[实测对照](../performance/STAGE1.md#opencl-param3-fips)。
+
 ### OpenCL Edwards
 
 桌面 `ecm.exe` 可用 OpenCL 在奇数模数上批量运行 Edwards，最高 1024 bit。通过 `param = "e"`、`target = "gpu"` 和 `stage1_gpu_backend = "opencl"` 选择后端。直接输入示例使用 OpenCL 编号 1：

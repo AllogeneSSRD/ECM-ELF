@@ -70,3 +70,7 @@ python -B tools/bench/bench_opencl_param3.py --device 1 --expect "4060 Laptop" -
 ```
 
 每档先分别启动一次，再交替运行配对样本。程序记录可执行文件和内核 SHA-256、命令、缓存命中数、编译或加载时间、设备事件、主循环和进程耗时，检查每条曲线的 sigma 和 X。省略 `--smi` 可以在没有 NVIDIA 工具的设备上运行。比较热缓存时先核实每次实测的命中数，口径见 [低位宽性能](../../docs/performance/STAGE1.md#opencl-param3-低位宽性能)。
+
+比较算子时，两侧可以使用同一独立程序和同一内核目录。将上例的模数和批量改为 `--bits 127 224 378 506 --curves 4096`，再加 `--before-ops auto auto --after-ops fips_ptx fips_ptx`。两个参数依次为模乘和模平方的注册 ID，显式 ID 与实际执行不符时基准会报错，避免把回退路径当成候选。便携版改用 `--after-ops fips fips`，仅换 NVIDIA 对称平方用 `--after-ops auto fips_ptx`。每组输出到新目录。整曲线回归在桌面 NVIDIA 可加 `--fips-ptx --resume` 验证混合选型和从默认路径切换到 FIPS 续跑。
+
+只比较附加归一化时，两侧指定相同算子，追加 `--before-normalize 1 --after-normalize 0`。脚本还会核对每个标量位实际启用的附加归一化次数。比较大批量结果写出时，用两个独立构建，指定 `--before-ops fips_ptx fips_ptx --after-ops fips_ptx fips_ptx --bits 224 --curves 32768`，保持附加归一化默认值。

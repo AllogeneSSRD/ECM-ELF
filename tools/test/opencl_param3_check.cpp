@@ -90,6 +90,37 @@ static void check_host() {
     require(selected(r).build.limbs == 48, "promote 1280 to 1536");
     r.modulus_bits = 1531;
     require(selected(r).build.limbs == 64, "promote 1792 to 2048");
+    for (const char* id : {"fips", "fips_ptx"}) {
+        Request f{506, {id, id}, OS_WINDOWS, GPU_NVIDIA};
+        const auto fp = selected(f);
+        const auto& fb = fp.build;
+        require(!strcmp(fb.mul->id, id) && !strcmp(fb.sqr->id, id), "FIPS selection");
+        const auto paths = opencl_ecm_stage1_kernel_source_paths(fb);
+        require(std::count(paths.begin(), paths.end(), "mont_mul/mont_mul_fips.cl") == 1, "FIPS source");
+        source(fp);
+        const auto options = opencl_ecm_stage1_generate_build_options(fb);
+        const bool ptx = !strcmp(id, "fips_ptx");
+        require((options.find("ECM_FIPS_MUL_PTX=1") != std::string::npos) == ptx &&
+                (options.find("ECM_FIPS_SQR_PTX=1") != std::string::npos) == ptx, "FIPS build flags");
+        Request mixed = f;
+        mixed.operators = {id, nullptr};
+        const auto mp = selected(mixed);
+        const auto mo = opencl_ecm_stage1_generate_build_options(mp.build);
+        require(!opencl_ecm_stage1_build_plan_equal(fb, mp.build) && mp.build.compact_cios &&
+                mo.find("ECM_FIPS_SQR_PTX") == std::string::npos &&
+                !strcmp(mp.build.sqr->id, "unroll_512b"), "independent FIPS/CIOS selection");
+        f.local = true;
+        Plan invalid;
+        std::string reason;
+        require(!resolve(f, invalid, reason), "no FIPS LDS");
+        f.local = false;
+        f.modulus_bits = 507;
+        require(!strcmp(selected(f).build.mul->id, "unroll_768b"), "FIPS width fallback");
+        f.modulus_bits = 127;
+        f.vendor = GPU_INTEL;
+        require(!strcmp(selected(f).build.mul->id, !strcmp(id,"fips") ? id : "unroll_192b"),
+                "FIPS vendor policy");
+    }
     r.modulus_bits = 8187;
     require(selected(r).build.limbs == 272, "generic 8704");
     r.modulus_bits = 9210;
@@ -191,7 +222,7 @@ static void check_gpu(cl::context_t& ctx, const Request& request) {
     for (size_t i=0; i<actual.size(); ++i)
         if (actual[i] != rows[i]) throw std::runtime_error(std::string(b.mul->id) +
             " GMP mismatch row " + std::to_string(i/words/8) + " slot " + std::to_string(i/words%8));
-    std::cout << "PASS " << b.mul->id << " " << b.add->id << " 160 GMP comparisons\n";
+    std::cout << "PASS " << words*32 << " " << b.mul->id << " " << b.sqr->id << " " << b.add->id << " 160 GMP comparisons\n";
 }
 
 int main(int argc, char** argv) {
@@ -208,6 +239,15 @@ int main(int argc, char** argv) {
         for (unsigned width : {192,256,384,512,768,1024}) {
             r.modulus_bits = width - 6;
             check_gpu(ctx, r);
+        }
+        for (unsigned width : {192,256,384,512}) {
+            r.modulus_bits = width - 6;
+            r.operators = {"fips","fips"};
+            check_gpu(ctx, r);
+            if (r.vendor == GPU_NVIDIA && (r.os & OS_DESKTOP)) {
+                r.operators = {"fips_ptx","fips_ptx"};
+                check_gpu(ctx, r);
+            }
         }
         r.modulus_bits = 250;
         r.operators = {"priv_opt","priv_opt","fused","fused","generic"};

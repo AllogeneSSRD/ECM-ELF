@@ -744,13 +744,14 @@ void publish_stage1_batch(const fs::path& internal, const fs::path& submission,
                 throw std::runtime_error("invalid Stage1 batch identity");
             if (state.early_factors.count(r.sigma))
                 continue;
-            const auto row = json::parse(record.internal);
+            auto row = json::parse(record.internal);
             const auto report = submission_json(r, n);
             if (!row.has("stage1-engine") || result_sigma(row) != r.sigma ||
                 !stage1_work_matches(row, r, n) ||
                 row.get("factors").dump() != json::parse(report).get("factors").dump())
                 throw std::runtime_error("Stage1 internal record differs from submission");
-            state.internal += with_result_checksum(row.dump()) + '\n';
+            result_with_checksum(std::move(row)).append_to(state.internal);
+            state.internal.push_back('\n');
             if (r.factors.empty()) {
                 nf = r;
                 ++nf_count;
