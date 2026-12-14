@@ -16,6 +16,34 @@ struct NttCurveInitRule {
     std::optional<std::size_t> end_bit;
 };
 
+struct NttBatchPolicy {
+    enum Mode { Target, Throughput, Balanced, Latency };
+    Mode mode = Target;
+    double penalty = 0.1;
+    double max_latency_factor = 0;
+    bool legacy() const { return mode == Target && !max_latency_factor; }
+    static std::optional<Mode> parse(std::string_view name) {
+        if (name == "target") return Target;
+        if (name == "throughput") return Throughput;
+        if (name == "balanced") return Balanced;
+        if (name == "latency") return Latency;
+        return {};
+    }
+    void apply(const NttTuneGrid& grid) {
+        if (!grid.batch_policy.empty()) mode = parse(grid.batch_policy).value();
+        if (grid.penalty >= 0) penalty = grid.penalty;
+        if (grid.latency >= 0) max_latency_factor = grid.latency;
+    }
+    const char* name() const {
+        switch (mode) {
+            case Throughput: return "throughput";
+            case Balanced: return "balanced";
+            case Latency: return "latency";
+            default: return "target";
+        }
+    }
+};
+
 struct Stage1NttOptions {
     unsigned length = 0, bpw = 0, tile = 0, outer_max = 0;
     unsigned profile = 0;
@@ -43,6 +71,7 @@ struct Stage1NttOptions {
     std::string prpll_fft, prpll_uses, prpll_cache_dir;
     bool prpll_l2 = true;
     unsigned batch_target_percent = 95;
+    NttBatchPolicy batch_policy;
     unsigned naf_gpu_min_bits = 0;
     std::vector<NttCurveInitRule> curve_init_rules;
     struct OpenClLayout {

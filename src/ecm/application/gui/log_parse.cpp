@@ -680,6 +680,22 @@ ParsedLine parse_line(const std::string &line) {
     out.text = strip_ansi(line);
     split_timestamp(out.text, out.timestamp, out.plain);
     const std::string &p = out.plain;
+    const auto batch_selection = [&] {
+        if (p.find(" policy=")==p.npos) return;
+        for (const auto* key:{"policy","batch","reason","penalty","max_latency_factor","peak_pct","threshold_pct","rejected",
+                              "step_us","effective_lanes","efficiency_pct","latency_factor","score","iter_per_s"}) {
+            std::string value;
+            if (read_kv_token(p,key,value)) out.stage1.details[std::string("selection_")+key]=std::move(value);
+        }
+    };
+    if (starts_with(p,"stage1_ntt_batch_selection:")) {
+        batch_selection();
+        if (!out.stage1.details.empty()) {
+            out.stage1.backend="ntt";
+            out.kind=LogKind::Event;
+        }
+        return out;
+    }
     const bool pm1_pool=starts_with(p,"pm1_stage1_pool:");
     if (pm1_pool || starts_with(p,"pm1_stage1_batch:")) {
         long long length=0,batch=0,active=0;
@@ -695,6 +711,7 @@ ParsedLine parse_line(const std::string &line) {
             } else {
                 out.stage1.details["method"]="pm1";
                 out.stage1.details["length"]=std::to_string(length);
+                batch_selection();
             }
             const auto pos=p.find(" B2=");
             if (pos!=p.npos) {
@@ -730,6 +747,8 @@ ParsedLine parse_line(const std::string &line) {
     if (starts_with(p,"pm1_stage1_ntt:")) {
         out.stage1.backend="ntt";
         out.stage1.details["method"]="pm1";
+        std::string platform;
+        if (read_kv_token(p,"backend",platform)) out.stage1.details["platform"]=platform;
         for (const auto* key:{"length","bpw","shape","graph"}) {
             std::string value;
             if (read_kv_token(p,key,value)) out.stage1.details[key]=std::move(value);

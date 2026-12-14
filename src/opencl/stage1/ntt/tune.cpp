@@ -1,4 +1,6 @@
 #include "tune.h"
+#include "common/stage1/ntt/batch_policy.h"
+#include "ecm/platform/logging.h"
 #include "tune_device.h"
 #include "pm1.h"
 #include "point.h"
@@ -925,30 +927,29 @@ MersenneOptions select_ntt_plan(Runtime& runtime, const Stage1Options& opts, uns
 }
 
 unsigned select_ntt_batch(Runtime& runtime, const Stage1Options& opts, unsigned exponent,
-        unsigned available, NttChain chain, unsigned entries, double b1) {
+        unsigned available, NttChain chain, unsigned entries, double b1, std::string* selection) {
     const auto& base = opts.execution.ntt;
     const bool pm1 = chain == NttChain::Pm1;
     const unsigned limit = std::min(pm1 ? base.pm1_batch_limit() : base.max_batch, available);
     const unsigned fallback = pm1 ? std::min(limit, 1u) : limit;
-    if (limit <= 1 || base.tune_file.empty()) return fallback;
-    const Work work{exponent, entries, chain, uint64_t(b1)};
-    const auto device = tune_device_key(runtime.device());
-    try {
+    if (!limit) return 0;
+    NttBatchRates rates;
+    if ((limit > 1 || !base.batch_policy.legacy()) && !base.tune_file.empty()) try {
+        const Work work{exponent, entries, chain, uint64_t(b1)};
+        const auto device = tune_device_key(runtime.device());
         const auto samples = load(base.tune_file);
-        if (samples.empty()) return fallback;
-        std::vector<double> rates(limit + 1);
-        for (unsigned batch = 1; batch <= limit; ++batch)
-            rates[batch] = best_cached(runtime, base, work, device, samples, batch).sample.rate;
-        const double peak = *std::max_element(rates.begin(), rates.end());
-        if (peak <= 0) return fallback;
-        const double target = peak * base.batch_target_percent / 100;
-        if (rates[limit] >= target) return limit;
-        for (unsigned batch = 1; batch < limit; ++batch)
-            if (rates[batch] >= target) return batch;
+        if (!samples.empty())
+            for (unsigned batch = 1; batch <= limit; ++batch)
+                rates.add(batch,best_cached(runtime,base,work,device,samples,batch).sample.rate);
     } catch (const std::exception& error) {
         std::cerr << "OpenCL Stage1 batch tune read: " << error.what() << '\n';
     }
-    return fallback;
+    const auto choice = choose_ntt_batch(rates,base,limit);
+    const auto batch = choice.batch ? choice.batch : fallback;
+    if (selection) *selection = choice.details(base);
+    else ecm_ts_fprintf(stdout,"stage1_ntt_batch_selection: source=%s p=%u remaining=%u batch=%u capacity=%u%s\n",
+        choice.rate ? "tune" : "default",exponent,available,batch,limit,choice.details(base).c_str());
+    return batch;
 }
 
 unsigned select_ntt_window(Runtime& runtime, const Stage1Options& opts, unsigned p, unsigned available, double b1) {
@@ -962,6 +963,8 @@ unsigned select_ntt_window(Runtime& runtime, const Stage1Options& opts, unsigned
         const auto device = tune_device_key(runtime.device());
         const auto chain = exec.edwards_doubling.value_or(1) ? NttChain::EdwardsNaf2XY : NttChain::EdwardsNaf;
         const auto limit = std::min(available, ntt.max_batch);
+        NttBatchRates rates;
+        std::map<unsigned,unsigned> windows;
         double peak = 0;
         unsigned chosen = fallback;
         for (unsigned window = 2; window <= 12; ++window) {
@@ -970,10 +973,18 @@ unsigned select_ntt_window(Runtime& runtime, const Stage1Options& opts, unsigned
             const Work work{p, 1u << (window - 2), chain, uint64_t(b1)};
             for (unsigned batch = 1; batch <= limit; ++batch) {
                 const auto candidate = best_cached(runtime, ntt, work, device, samples, batch);
+                if (candidate.sample.rate > 0 && (!rates.rows.count(batch) || candidate.sample.rate > rates.rows.at(batch))) {
+                    rates.add(batch,candidate.sample.rate);
+                    windows[batch] = window;
+                }
                 if (candidate.sample.rate <= peak) continue;
                 peak = candidate.sample.rate;
                 chosen = window;
             }
+        }
+        if (!ntt.batch_policy.legacy()) {
+            const auto choice = choose_ntt_batch(rates,ntt,limit);
+            if (choice.rate) return windows.at(choice.batch);
         }
         return chosen;
     } catch (const std::exception& error) {
@@ -1121,6 +1132,11 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                 const auto selected = std::find_if(winners.begin(), winners.end(), [&](const auto& item) {
                     return item.second.sample.rate >= best->second.sample.rate * percent / 100;
                 });
+                NttBatchRates rates;
+                for (const auto& [width,entry] : winners) rates.add(width,entry.sample.rate);
+                auto settings = base;
+                if (grid.find_percent) settings.batch_target_percent = grid.find_percent;
+                const auto choice = choose_ntt_batch(rates,settings);
                 std::ostringstream summary;
                 summary << (compact_progress ? "" : "stage1_opencl_ntt_best: ")
                         << "p=" << exponent << " type=" << type
@@ -1128,7 +1144,8 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                         << " best_batch=" << best->first;
                 if (compact_progress)
                     summary << "  " << std::fixed << std::setprecision(1) << best->second.sample.rate << " iter/s";
-                summary << " target_percent=" << percent << " target_batch=" << selected->first << '\n';
+                summary << " target_percent=" << percent << " target_batch=" << selected->first
+                        << " selected_batch=" << choice.batch << choice.details(settings) << '\n';
                 std::cout << summary.str();
                 persist(base.tune_file, measured);
                 measured.clear();

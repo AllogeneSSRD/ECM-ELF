@@ -242,6 +242,7 @@ bool WorkerProc::spawn_locked(std::string &err) {
     task_factors_.clear();
     stage2_status_=Stage2Status{};
     stage1_ntt_status_={};
+    batch_selection_.clear();
     reader_stop_ = false;
     reader_ = std::thread(&WorkerProc::reader_main, this);
     ResumeThread(pi.hThread);
@@ -348,6 +349,7 @@ void WorkerProc::drain(DrainedOutput &out) {
                 out.stage1 = {};
                 out.stage1_replace = true;
                 out.handoff = {};
+                batch_selection_.clear();
                 stage1_ntt_status_.start(task_display(pl.start_line).curves);
                 out.stage1_ntt_curve_time_sample=false;
                 stage1_ntt_received=true;out.stage1_task_started=true;out.last_progress={};
@@ -358,6 +360,13 @@ void WorkerProc::drain(DrainedOutput &out) {
                 out.stage1.backend=pl.stage1.backend;
             } else if (pl.stage1.valid()) {
                 out.stage1 = pl.stage1;
+                if (pl.stage1.details.count("selection_policy")) {
+                    batch_selection_.clear();
+                    for (const auto& [key,value] : pl.stage1.details)
+                        if (key.rfind("selection_",0)==0) batch_selection_[key]=value;
+                } else if (pl.stage1.backend=="ntt") {
+                    out.stage1.details.insert(batch_selection_.begin(),batch_selection_.end());
+                }
                 out.stage1_replace = true;
             }
             if (pl.handoff.bits)

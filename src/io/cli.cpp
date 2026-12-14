@@ -121,6 +121,8 @@ GPU execution:
                        Colon lists specify modulus bits, curves and work-group sizes (0=auto, default 0:64). Add force to refresh.
                        Separate selected ECM types with ':', e.g. type=1:13:20.
                      Options include exp=P or length=L, naf=W (ECM), batch=B, time=N, repeat=A:B, find=N, force.
+                       NTT policy=target|throughput|balanced|latency, penalty=0..1 (implies balanced),
+                       latency=0 or >=1 (max step time vs one lane). Tune overrides do not change worker settings.
                        P,L,W,B accept inclusive min-max. Length accepts points or K/k (384K = 393216 points).
                        Groups target 100*N ms. A:B sets coarse:fine groups (default 2:2; each 1..20).
                        Optional positional B1 defaults to 128. Use --param e --naf-w W for Edwards NAF.

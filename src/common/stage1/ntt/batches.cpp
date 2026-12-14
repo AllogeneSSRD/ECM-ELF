@@ -248,7 +248,9 @@ ecm_stage1::ComputationResult run_ntt_batches(
     auto execution_plan = request.options;
 #endif
     const auto& ntt = request.options.execution.ntt;
-    bool batch_selected = state.preferred && state.preferred <= ntt.max_batch;
+    // A reservation is immutable. Re-evaluate subsequent work because an
+    // older checkpoint carries no batch policy or sample identity.
+    bool batch_selected = ntt.batch_policy.legacy() && state.preferred && state.preferred <= ntt.max_batch;
     while (offset < request.curves || state.curves) {
         if (ecm_stage1_stop_requested()) {
             failure.stop();
@@ -264,8 +266,17 @@ ecm_stage1::ComputationResult run_ntt_batches(
 #endif
         if (!state.curves) {
             const unsigned left = request.curves - offset;
+            const auto can_pad = [&] {
+                const uint64_t rounded = uint64_t(offset) + state.preferred;
+                return ntt.pad_batch && rounded <= UINT32_MAX &&
+                    sigma_batch_fits(state.first, uint32_t(rounded), 1, sigma_limit) &&
+                    batch_host_bytes(uint32_t(rounded), bits) <= budget;
+            };
+            if (batch_selected && ntt.batch_policy.max_latency_factor && left < state.preferred && !can_pad())
+                batch_selected = false;
             if (!batch_selected) {
 #if ECM_HAS_CUDA_STAGE1
+                if (!ntt.batch_policy.legacy()) plan_cache = {};
                 const auto preferred = ecm_mersenne_ntt::select_production_batch(request, left);
 #else
                 const Stage1Request configured{request.modulus, request.b1, request.b2, request.curves,
@@ -282,10 +293,7 @@ ecm_stage1::ComputationResult run_ntt_batches(
             if (!state.preferred || state.preferred > stage1_ntt_max_curves)
                 throw std::logic_error("invalid NTT Stage1 scheduler batch size");
             state.curves = std::min(state.preferred, left);
-            const uint64_t rounded = uint64_t(offset) + state.preferred;
-            if (left < state.preferred && request.options.execution.ntt.pad_batch &&
-                rounded <= UINT32_MAX && sigma_batch_fits(state.first, uint32_t(rounded), 1, sigma_limit) &&
-                batch_host_bytes(uint32_t(rounded), bits) <= budget)
+            if (left < state.preferred && can_pad())
                 state.curves = state.preferred;
 #if ECM_HAS_CUDA_STAGE1
             plan_cache.preferred_batch = state.preferred;
@@ -349,7 +357,9 @@ ecm_stage1::ComputationResult run_ntt_batches(
 #endif
             batch_selected = true;
             const auto left = request.curves - offset;
-            state.curves = state.curves > left ? left : state.curves / 2;
+            // A budget retry has no timing evidence at the halved width.
+            state.curves = ntt.batch_policy.max_latency_factor ? 1u :
+                           state.curves > left ? left : state.curves / 2;
             state.preferred = state.curves;
             ecm_ts_fprintf(stdout, "stage1_ntt_batch_retry: offset=%u curves=%u reason=budget\n",
                            offset, state.curves);

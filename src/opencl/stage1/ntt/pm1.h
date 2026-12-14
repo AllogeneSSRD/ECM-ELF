@@ -36,6 +36,7 @@ struct Pm1BatchPlan {
     unsigned available = 1;
     ecm_stage1::Stage1NttOptions ntt;
     std::function<bool(unsigned)> accepts;
+    std::string selection;
 };
 Pm1BatchPlan select_opencl_pm1_batch(const ecm_stage1::Stage1Options&,
     const std::vector<unsigned>& exponents, uint64_t b1, bool select_type);

@@ -111,6 +111,15 @@
     <string name="tune_param_batch">batch · 曲线批量</string>
     <string name="tune_param_time">time</string>
     <string name="tune_param_repeat">repeat · 采样组数</string>
+    <string name="ntt_batch_policy">NTT 自动选批</string>
+    <string-array name="ntt_batch_modes">
+        <item>吞吐门槛 · target</item>
+        <item>最高吞吐 · throughput</item>
+        <item>联合评分 · balanced</item>
+        <item>最低延迟 · latency</item>
+    </string-array>
+    <string name="ntt_batch_penalty">批量指数（0 至 1）</string>
+    <string name="ntt_batch_limit">延迟倍数上限（0 关闭，启用时 ≥ 1）</string>
     <string name="tune_param_find">find · 吞吐门槛（%）</string>
     <string name="tune_range_min">起点</string>
     <string name="tune_range_max">终点</string>

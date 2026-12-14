@@ -233,6 +233,9 @@ std::string run_task(EcmAndroidRunRequest req) {
 
     auto& execution = options.execution;
     configure_ntt(execution, req.device_index, req.ntt_type);
+    NttTuneGrid policy;
+    parse_ntt_tune_spec(req.batch_options, policy);
+    execution.ntt.batch_policy.apply(policy);
     execution.verbose = req.verbose;
     execution.ntt_diagnostics = req.verbose;
     execution.ntt_report_selection = true;
@@ -341,6 +344,7 @@ std::string run_edwards_tune_android(const EcmAndroidTuneRequest& req) {
 
         Stage1Options options;
         configure_ntt(options.execution, req.device_index, -1);
+        options.execution.ntt.batch_policy.apply(grid);
         ecm_ts_fprintf(stdout, "-tune \"%s\" %.0f  (OpenCL device %d)\n",
                        req.spec.c_str(), req.b1, req.device_index);
         const auto root = fs::u8path(ecm_io::work_dir());

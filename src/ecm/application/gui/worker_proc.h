@@ -138,6 +138,7 @@ private:
     std::set<std::string> pm1_hits_;
     Stage2Status stage2_status_;
     Stage1NttStatus stage1_ntt_status_;
+    std::map<std::string,std::string> batch_selection_;
     unsigned long long restart_at_ms_ = 0;
     std::vector<unsigned long long> crash_times_ms_;
 };

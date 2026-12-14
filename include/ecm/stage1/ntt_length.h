@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include <string>
 
 namespace ecm_stage1 {
 
@@ -32,6 +33,8 @@ struct NttTuneGrid {
     TuneRange batch{1, stage1_ntt_max_curves};
     bool batch_explicit = false;
     unsigned find_percent = 0;
+    std::string batch_policy;
+    double penalty = -1, latency = -1; // Negative means inherit worker settings.
     bool force = false, reselect = false;
     unsigned group_ms = 100;
     unsigned coarse_repeats = ntt_default_repeats, fine_repeats = ntt_default_repeats;

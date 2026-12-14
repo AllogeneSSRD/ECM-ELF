@@ -144,6 +144,56 @@ OpenCL 的 `device_key` 由 OpenCL 厂商 ID、设备型号和计算单元数生
 
 矩阵的 `chain` 区分 Edwards NAF、Montgomery ladder 和 P−1。行内保留工作组大小、融合选项、计划变体、测量组的目标时间和实测占用字节数。`reference_bits` 是实测指数。没有缓存时，ECM 可在启动前测量合法算术类型。设 `[stage2] tune_runtime_enabled = false` 保留只读复用。P−1 缺少适用样本时逐条运行。`[ntt.opencl]` 可与同一文件中的 CUDA 和 CPU 调优数据共存。
 
+## NTT 自动选批
+
+生产默认沿用 `target`。希望保留大部分吞吐并缩短等待时间时，可以先试 `balanced`，再按实际批量和输出调整指数。以下设置适用于 CUDA、OpenCL 的 Stage1 NTT 曲线和 P−1 任务，三个键都能在 `[worker.N]` 覆盖。
+
+```toml
+[stage1]
+hardware = "gpu"
+ntt_batch_policy = "balanced"
+ntt_batch_penalty = 0.1
+ntt_batch_max_latency_factor = 1.5
+```
+
+设批量为 C，P 为这 C 路合计的主循环 iter/s，P₁ 为单路的可用吞吐。整批同时前进一步约需 C/P 秒。先按设备、算术、布局、任务和内存预算筛选，再比较同批量可用的配方。
+
+| `ntt_batch_policy` | 选择方法 |
+|---|---|
+| `target` | 使用 `ntt_batch_target_percent`，默认 95。生产保留对应后端的整批优先规则，拆批时取达标的最小档 |
+| `throughput` | 最大化 P。并列时取较小批量 |
+| `balanced` | 最大化 P / C^β。β 取 `ntt_batch_penalty`，范围 0–1，默认 0.1。批量翻倍需增加约 7.18% 的吞吐才划算 |
+| `latency` | 最小化 C/P。并列时取吞吐更高的批量 |
+
+β 取 0 和 1 分别对应最高吞吐和最低延迟。四种策略都可以加延迟上限。`ntt_batch_max_latency_factor = 0` 关闭限制，启用时须至少为 1。先剔除 C × P₁ / P 超出上限的批次，再在剩余候选中执行策略。恰好达到上限仍可选。没有单路记录时，启用上限会回退到 1，原因是 `missing_single`。关闭上限时评分不依赖 P₁。没有可用记录时遵循后端原有短测或默认批量规则。
+
+### 调优与复用
+
+```text
+ecm --param e -tune "ntt,type=1,exp=8191,naf=6,batch=1-16,policy=balanced,penalty=0.1,latency=1.5" 5000
+ecm -tune "pm1,length=256,batch=1-8,policy=latency" 5000
+```
+
+- `policy`、`penalty`、`latency` 仅覆盖本次调优。单写 `penalty` 会选择 `balanced`，单写 `latency` 会沿用当前策略并设置倍数上限。`policy=latency` 则直接按每步用时排序。
+- `find=N` 保留吞吐门槛搜索。与联合评分一起使用时，门槛只影响原搜索及对照档，最终推荐仍按策略和上限选。OpenCL 从已测批次报告门槛档。建议包含批量 1。CUDA 的常规 NTT 搜索即使指定批量区间也可能只采样部分档位。需要逐档比较时，加 `--tune-exhaustive` 并用 `batch=1-128` 等区间限制成本。
+- CUDA 使用新策略调优时，额外保留随批量增加而刷新吞吐最高值的精测档。常规 Goldilocks 搜索还会检查评分赢家附近的批量。旧表可直接读取，调权会重新比较现有记录。表中缺失的批次需另行测量。不同 NAF、类型或长度的调优摘要只代表各自的候选集。
+- 生产使用当前可行的候选。启用上限时，尾批无法补齐就按剩余数量重新选择。预算不足重试时退回单路。恢复检查点时先完成已经保留的批次，后续工作再应用新策略。固定卷积、窗口或长度会缩小候选集。短测、跨指数或跨 B1 复用都会影响排名，尤其是单路样本。正式选型建议在 GPU 稳定负载下增加组时长和重复数。这里的延迟上限约束实测主循环估计值，无法保证整条曲线、排队、检查点或文件发布的耗时。
+
+### 阅读选型输出
+
+CUDA 调优看 `stage1_ntt_recommendation`，OpenCL 调优看 `stage1_opencl_ntt_best` 的 `selected_batch`。生产看 `stage1_ntt_batch_selection` 或 `pm1_stage1_batch`。原来的 `Best`、`target_batch`、`95%` 等仍可用来对照。GUI v2 的 worker 日志详情显示本次选择依据。
+
+| 字段 | 含义 |
+|---|---|
+| `iter_per_s`、`peak_pct` | 推荐档总吞吐及其占本组延迟过滤前峰值的百分比 |
+| `step_us`、`latency_factor` | 整批每步微秒数及其相对单路的倍数。没有单路基准时倍数为 `na` |
+| `effective_lanes`、`efficiency_pct` | 等效并行数 P/P₁ 和并行效率 100 × P/(C × P₁)。允许超过 100%，可据此检查单路基准和计时波动 |
+| `score`、`rejected`、`reason` | 联合评分、被上限过滤的档位数和最终选择原因。只显示适用的字段 |
+
+例如单路 1,000 iter/s、512 路合计 300,000 iter/s，相当于 300 路理想并行，效率 58.59%，每步约 1,707 微秒，延迟为单路的 1.707 倍。上限 1.5 会过滤这一档。此处为算例。
+
+[选批实现](../../src/common/stage1/ntt/batch_policy.h) · [拆批、尾批与恢复](STAGE1.md#任务曲线数与设备批量)
+
 ## CUDA Stage1
 
 ## 配置入口
@@ -261,7 +311,7 @@ Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31
 
 `LOADS` 从个位到万位依次编码 FFT 主数据、进位中转、频繁复用的三角表、少量复用的三角表和仅使用一次的三角表。`STORES` 的个位和十位分别编码 FFT 主数据和进位中转。以 `LOADS=30040` 为例，`load0` 到 `load5` 编译为 `30040` 到 `30045`，保留三角表和进位中转的设置。Edwards 的零列组可以在组内融合进位，进位中转读写的专用扫描轴目前用于 P−1。 [PRPLL 编码](../../third_party/prpll/src/cl/base.cl#L907)
 
-`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。`prpll_build_kernel` 标识本次测量指数的缓存产物。多任务 PRPLL 记录支持旧格式 27 和按型号发布的格式 30，`ntt_type` 使用整数。省略 `ntt_type_pm1` 时，生产比较当前 GPU 上适用的加权 Goldilocks、71 和 74 测量，并在缺少适用测量时使用加权 Goldilocks。PRPLL 以各批量最接近当前指数的兼容测量估算吞吐，再按 `ntt_batch_target_percent` 选择达到门槛的最小批量。固定长度的测量可跨参考指数复用，逐任务检查调优记录的容量、FFT 配方和显存，生成各自的权重与调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/tune.cpp)
+`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。`prpll_build_kernel` 标识本次测量指数的缓存产物。多任务 PRPLL 记录支持旧格式 27 和按型号发布的格式 30，`ntt_type` 使用整数。省略 `ntt_type_pm1` 时，生产比较当前 GPU 上适用的加权 Goldilocks、71 和 74 测量，并在缺少适用测量时使用加权 Goldilocks。PRPLL 以各批量最接近当前指数的兼容测量估算吞吐，再按[自动选批策略](#ntt-自动选批)选择并行宽度。固定长度的测量可跨参考指数复用，逐任务检查调优记录的容量、FFT 配方和显存，生成各自的权重与调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/tune.cpp)
 
 ### 采样和生产选型
 
@@ -277,7 +327,7 @@ P−1 的 `exp` 可取 32–20,971,520，`length` 可取至 1,048,576 点。加�
 
 `[pm1.stage1]` 的 Goldilocks 行按设备、指数容量、长度和实测批量保留赢家，固定布局约束的实验单独比较。精测优先，取最高实测 iter/s，平手时取较低显存用量。计时和 `tested_groups` 都属于获选计划。完成一个长度后原子写回，限时结束时保留已经完成的长度。
 
-生产 worker 从当前任务开始检查本 worker 连续的 `Pminus1`。不同 NTT 长度、其他任务、worker 分区或批内重复的 p 会截断候选范围。同一 p 的多条任务按队列顺序执行，后续任务可复用较小 B1 的端点。同长度的不同 p 可有各自的 B1 和断点。选批读取本 GPU、当前执行设置和显存预算允许且经过精测的配置。`[stage1]` 的 `ntt_max_batch_pm1` 可单独设置 P−1 调优和生产批量上限（1–512）。省略或设为 0 时继承当前 worker 的 `ntt_max_batch`，两个键都可在 `[worker.N]` 覆盖。当前连续前缀能填满一个达标的实测批量时优先使用该批量，否则选择达到 `ntt_batch_target_percent` 的最小实测批量。启动时按队列提供的任务数填充。缺少合适的实测记录时执行一条。
+生产 worker 从当前任务开始检查本 worker 连续的 `Pminus1`。不同 NTT 长度、其他任务、worker 分区或批内重复的 p 会截断候选范围。同一 p 的多条任务按队列顺序执行，后续任务可复用较小 B1 的端点。同长度的不同 p 可有各自的 B1 和断点。选批读取本 GPU、当前执行设置和显存预算允许且经过精测的配置。`[stage1]` 的 `ntt_max_batch_pm1` 可单独设置 P−1 调优和生产批量上限（1–512）。省略或设为 0 时继承当前 worker 的 `ntt_max_batch`，两个键都可在 `[worker.N]` 覆盖。默认门槛策略下，当前连续前缀能填满一个达标的实测批量时优先使用该批量，否则选择达到 `ntt_batch_target_percent` 的最小实测批量。启动时按队列提供的任务数填充。缺少合适的实测记录时执行一条。
 
 每条任务独立校验、保存、求 GCD 和交接。启动时填充空位，交接更新队列后立即尝试补位。仍有活跃任务和空位时，沿用 GUI 任务监听的节奏，每秒查看一次 worktodo 的修改时间和大小，发现变更时重读队列，另每 5 分钟兜底重读一次。新任务沿用该流水线的 NTT 配置，指数须在该配置的实测容量内。安全停止后暂停补位。`pm1_stage1_pool` 和 GUI 显示当前运行数与目标批量，iter 与 ETA 随已进入流水线的任务更新。
 
@@ -379,7 +429,7 @@ ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径
 
 完成 FFT、USE、Graph 和 L2 精调后，复用获选配方扫描 NAF 和批量。默认测 w6、w7、w8 及配置窗口。可用 `naf=8` 测单一窗口，或用 `naf=6-8` 指定范围。默认从单曲线起按 2、4、8 递增测试，受 `ntt_max_batch`、显存和实测吞吐限制。用 `batch=2` 或 `batch=2-4` 可指定发布的批量，单曲线仍用于精调及余数对照。每组的分子是全批曲线处理的 NAF 列总数，分母是所有 stream 完成该组的设备时间。
 
-队列按设备、类型、算术位宽和显存匹配调优记录，并用 `ntt_batch_target_percent` 选择并行条数。启用运行时调优且配置了调优文件时，缺少适用测量的批量可短测并写回。没有可用测量时按当前 NTT 和 NAF 显存预算选取批量。固定的 NAF 窗口继续生效，断点续算沿用存档窗口和批量。
+队列按设备、类型、算术位宽和显存匹配调优记录，并用[自动选批策略](#ntt-自动选批)选择并行条数。启用运行时调优且配置了调优文件时，缺少适用测量的批量可短测并写回。没有可用测量时按当前 NTT 和 NAF 显存预算选取批量。固定的 NAF 窗口继续生效，断点续算沿用存档窗口和批量。
 
 Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=19150000,time=3"`。队列和直接计算超过 Goldilocks 容量时也能自动选择该后端。
 
@@ -551,11 +601,11 @@ Edwards 的 `edwards_naf_window_bits=0` 在当前 GPU 的兼容记录中优先�
 
 生产选批按当前预算和 NAF 窗口筛选调优与生产实测的 `iter_per_s`。建表在主机执行时，显存估算计入常驻频谱，GPU 建表工作区仅在走设备建表时计入。
 
-请求曲线数在容量内时，优先判断能否一次完成。即使历史 Best 的批量大于请求值，只要该记录仍满足当前预算，就可作为峰值参考。若请求批量有兼容记录，直接用其实测吞吐判断。缺少记录且开启运行时调优时，每个可行 NTT 类型沿用吞吐最高的已测形状，按请求曲线数短测两组，单组目标 100 ms。原生 Edwards 使用同一组 NAF 样本，计时统计设备迭代，记录写回调优文件供下次使用。
+默认 `target` 策略且未启用延迟限制时，请求曲线数在容量内会优先判断能否一次完成。即使历史 Best 的批量大于请求值，只要该记录仍满足当前预算，就可作为峰值参考。若请求批量有兼容记录，直接用其实测吞吐判断。缺少记录且开启运行时调优时，每个可行 NTT 类型沿用吞吐最高的已测形状，按请求曲线数短测两组，单组目标 100 ms。原生 Edwards 使用同一组 NAF 样本，计时统计设备迭代，记录写回调优文件供下次使用。
 
-请求批量的吞吐达到可行峰值的 `[stage1] ntt_batch_target_percent`（1–100，默认 95）时，按请求曲线数执行。需要拆批时，在可执行的实测子批中，以子批峰值为基准，取达到相同比例的最小批量。查表无可用记录、已配置调优文件、运行时学习开启且剩余曲线数超过容量时，按当前容量试跑一个真实子批，其完成曲线计入任务。
+默认策略下，请求批量的吞吐达到可行峰值的 `[stage1] ntt_batch_target_percent`（1–100，默认 95）时，按请求曲线数执行。需要拆批时，在可执行的实测子批中，以子批峰值为基准，取达到相同比例的最小批量。查表无可用记录、已配置调优文件、运行时学习开启且剩余曲线数超过容量时，按当前容量试跑一个真实子批，其完成曲线计入任务。
 
-`stage1_ntt_batch_probe` 记录开始短测的批量和参考 Best，`stage1_ntt_batch_probe_done` 给出实测吞吐、峰值、门槛和决定。`stage1_ntt_runtime_tune` 表示位宽补测，`stage1_ntt_naf_selection` 表示自动选窗，`stage1_ntt_batch_selection` 和 `stage1_ntt_selection` 给出批量和卷积来源。生产样本的 `curves_per_s` 包含标量准备至归一化，部分恢复批次不进入完整排名。
+`stage1_ntt_batch_probe` 记录开始短测的批量和参考 Best，`stage1_ntt_batch_probe_done` 给出实测吞吐。默认策略还报告峰值、门槛和决定。其他策略把短测结果和其余候选一起评分。`stage1_ntt_runtime_tune` 表示位宽补测，`stage1_ntt_naf_selection` 表示自动选窗，`stage1_ntt_batch_selection` 和 `stage1_ntt_selection` 给出批量和卷积来源。生产样本的 `curves_per_s` 包含标量准备至归一化，部分恢复批次不进入完整排名。
 
 恢复原生 Edwards NAF 批次时，保留断点中的曲线、NAF 窗口和游标。自动选型且运行时调优开启时，缺少当前批量实测的 NTT 类型可以从同设备、同窗口和适用指数的邻近批量借用形状。`stage1_ntt_resume_probe` 将这些候选和已有当前批量候选放在一起，按实际批量执行同一份 NAF 片段，两组各以 100 ms 为目标，按设备吞吐选型。测量写回当前批量，后续恢复可直接查表。 [恢复短测的组目标时间](../../src/cuda/stage1/ntt/tune.cpp#L4270) · [默认粗测组数](../../include/ecm/stage1/ntt_length.h#L19)
 

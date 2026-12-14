@@ -1092,9 +1092,11 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                         parsed_config.lines, worker, {"b2_ratio"}, ini)).b2_ratio;
                 return pm1_effective_b2(lane,ratio.value_or(0));
             };
-            ecm_ts_fprintf(stdout,"pm1_stage1_batch: length=%u batch=%u available=%u target=%u%% B2=%llu\n",
-                           plan.ntt.length,plan.batch,plan.available,plan.ntt.batch_target_percent,
-                           (unsigned long long)effective_b2(tasks.front()));
+            const auto target = plan.ntt.batch_policy.mode == ecm_stage1::NttBatchPolicy::Target
+                ? " target=" + std::to_string(plan.ntt.batch_target_percent) + "%" : std::string{};
+            ecm_ts_fprintf(stdout,"pm1_stage1_batch: length=%u batch=%u available=%u%s B2=%llu%s\n",
+                           plan.ntt.length,plan.batch,plan.available,target.c_str(),
+                           (unsigned long long)effective_b2(tasks.front()),plan.selection.c_str());
             ecm_pm1::BatchProgress progress(tasks.size());
             const auto compute = [&](size_t lane, uint64_t b2) -> std::optional<CompletedWorktodo> {
                 const auto& task=tasks[lane];
@@ -1635,6 +1637,7 @@ int main(int argc, char** argv) {
 #endif
         }
         auto grid = input.tune_grid;
+        settings.options.execution.ntt.batch_policy.apply(grid);
         if (input.has("--naf-w") && input.naf_w) grid.naf = {unsigned(input.naf_w), unsigned(input.naf_w)};
         if (input.gpu_info_bits) grid.exp = {input.gpu_info_bits, input.gpu_info_bits};
 #if ECM_HAS_CUDA_STAGE1

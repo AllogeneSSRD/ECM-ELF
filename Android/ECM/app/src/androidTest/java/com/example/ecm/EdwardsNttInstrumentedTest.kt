@@ -47,6 +47,7 @@ class EdwardsNttInstrumentedTest {
         b2: Double = 0.0,
         curves: Int = 2,
         stopAfterSetup: Boolean = false,
+        batchOptions: String = "",
     ): String {
         val output = StringBuilder()
         val callback = EcmLogCallback {
@@ -57,7 +58,7 @@ class EdwardsNttInstrumentedTest {
         setStop.invoke(activity, false)
         output.append(run.invoke(
             activity, "2^$p-1", b1, b2, curves, 0, false, 0.0, "26",
-            "", "", "", "", "", save, false, true, type, worktodo, callback,
+            "", "", "", "", "", save, false, true, type, batchOptions, worktodo, callback,
         ))
         return output.toString()
     }
@@ -113,10 +114,14 @@ class EdwardsNttInstrumentedTest {
         assertTrue(matrix.contains("[ntt.opencl]") && matrix.contains("matrix = ["))
         assertTrue((profile.invoke(activity, null) as Long) > 0)
         log.setLength(0)
-        log.append(tune.invoke(activity, spec, 16.0, 0,
+        log.append(tune.invoke(activity, "$spec,penalty=0.15,latency=1.5", 16.0, 0,
             EcmLogCallback { log.append(it) }))
         assertTrue(log.toString(), log.contains("RESULT: OK"))
+        assertTrue(log.toString(), log.contains("policy=balanced reason=missing_single"))
         assertEquals(matrix, File(root, "tune.toml").readText())
+        val limited = stage1(1, batchOptions = "policy=throughput,latency=1.5")
+        assertTrue(limited, limited.contains("policy=throughput reason=missing_single"))
+        assertTrue(limited, limited.contains("RESULT: OK"))
         val queued = stage1(-1, worktodo = "ECM2=1,2,521,-1,16,0,2,26")
         assertTrue(queued, queued.contains("OpenCL NTT plan: p=521 type=1") && queued.contains("source=cache"))
         assertTrue(queued, queued.contains("RESULT: OK"))

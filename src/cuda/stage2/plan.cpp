@@ -425,14 +425,6 @@ int query_stage2_plan(const char *n_str,unsigned long long sigma,unsigned long l
     return prepare_stage2_plan(L,L.W,sigma,B1,B2,D_in,D_in==0,1,true,&result,planning,b2_min);
 }
 
-bool ecm_cuda_stage2_shape_query(uint64_t p,int bits,uint64_t *length,uint64_t *output_slots)
-{
-    if(!p || p>(1ull<<28) || bits<2 || bits>ecm_stage2::max_input_bits)return false;
-    unsigned long long n=0,out=0;
-    if(!ntt_shape_query(p,bits,&n,nullptr,nullptr,nullptr,nullptr,&out))return false;
-    if(length)*length=n;if(output_slots)*output_slots=out;return true;
-}
-
 int ecm_cuda_stage2_device_info(int device,EcmStage2DeviceInfo *info,const char *expected_uuid)
 {
     if(!info || device<0)return 2;

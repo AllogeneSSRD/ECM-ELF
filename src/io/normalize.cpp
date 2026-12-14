@@ -306,6 +306,8 @@ static ecm_stage1::Stage1Options normalize_options(const EcmQueueConfig& cfg,
     ntt.runtime_enabled = cfg.ntt_tune_runtime;
     ntt.naf_gpu_min_bits = unsigned(cfg.ntt_naf_gpu_min_bits);
     ntt.batch_target_percent = unsigned(cfg.ntt_batch_target_percent);
+    ntt.batch_policy = {ecm_stage1::NttBatchPolicy::parse(cfg.ntt_batch_policy).value(),
+                        cfg.ntt_batch_penalty, cfg.ntt_batch_max_latency_factor};
     ntt.max_batch = unsigned(cfg.ntt_max_batch);
     ntt.max_batch_pm1 = unsigned(cfg.ntt_max_batch_pm1);
     ntt.type_pm1 = unsigned(cfg.ntt_type_pm1);

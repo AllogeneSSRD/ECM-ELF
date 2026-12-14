@@ -25,6 +25,8 @@ activity_main.xml
 
 `MainActivity.showTab()` 切换 `panel_ecm` / `panel_tune` 可见性，并更新 Toolbar 副标题（`subtitle_ecm` / `subtitle_tune`）。
 
+ECM 页的 Edwards NTT 选项和 Tune 页的高级选项各自维护[自动选批策略](../../../docs/usage/TUNE.md#ntt-自动选批)。两处都支持吞吐门槛、吞吐峰值、联合评分和最低延迟。联合评分显示批量指数。延迟上限填 0 可关闭。ECM 页设置用于直接运行和 worktodo 中的 Edwards 任务，Tune 页设置只影响调优推荐与命令预览。
+
 Tune 的底部操作栏定义在 `activity_main.xml`，切换到 Tune 时显示。它在浏览日志时保持可用。`TunePanel.kt` 把表单状态生成桌面 `-tune` 参数串，JNI 使用与桌面相同的解析器。`TuneRangeInput.kt` 同步两个数字输入框与双滑块。指数、变换点数和批量滑块使用对数刻度，输入框可保留精确整数。
 
 ---

@@ -481,6 +481,36 @@ Type `int` · Range `[0|1]` · Worker override `[worker.N] ntt_allow_known_facto
 
 1 allows Mersenne assignments with known factors to use NTT arithmetic modulo the full 2^p-1. Construction, factor checks and published saves use the remaining cofactor. 0 excludes this carrier path. Algorithm slice rules still match the cofactor bit width.
 
+### ntt_batch_max_latency_factor
+
+```toml
+ntt_batch_max_latency_factor = 0
+```
+
+Type `double` · Range `<x:R,finite,x=0 or x>=1>` · Worker override `[worker.N] ntt_batch_max_latency_factor` · Level `advanced`.
+
+Limit measured batch time per step relative to one lane. 0 disables the limit. Values of 1 or more apply before selection. A missing single-lane sample forces batch 1.
+
+### ntt_batch_penalty
+
+```toml
+ntt_batch_penalty = 0.1
+```
+
+Type `double` · Range `[0,1]` · Worker override `[worker.N] ntt_batch_penalty` · Level `advanced`.
+
+Batch exponent for balanced selection. 0 favors throughput and 1 favors latency. At 0.1, doubling the batch requires about 7.18% more throughput.
+
+### ntt_batch_policy
+
+```toml
+ntt_batch_policy = "target"
+```
+
+Type `string` · Range `[target|throughput|balanced|latency]` · Worker override `[worker.N] ntt_batch_policy` · Level `advanced`.
+
+Stage1 NTT batch selection for ECM and Pminus1. target keeps the throughput threshold and full-batch preference, throughput maximizes aggregate iter/s, balanced maximizes iter/s divided by batch^penalty, latency minimizes batch time per step.
+
 ### ntt_batch_target_percent
 
 ```toml
@@ -489,7 +519,7 @@ ntt_batch_target_percent = 95
 
 Type `int` · Range `[1,100]` · Worker override `[worker.N] ntt_batch_target_percent` · Level `advanced`.
 
-Throughput threshold as a percentage of the eligible CUDA Stage1 NTT peak for ECM curves or Pminus1 tasks. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.
+For target only. Throughput threshold as a percentage of the eligible Stage1 NTT peak for ECM curves or Pminus1 tasks. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.
 
 <a id="ntt_bpw"></a>
 

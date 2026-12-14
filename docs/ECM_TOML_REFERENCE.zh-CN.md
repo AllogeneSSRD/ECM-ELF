@@ -481,6 +481,36 @@ ntt_allow_known_factors = 1
 
 1 允许带已知因子的梅森任务使用完整 2^p-1 进行 NTT 运算。曲线构造、因子检查和发布存档使用剩余余因子。0 禁用此承载路径。算法切片仍按余因子的位宽匹配。
 
+### ntt_batch_max_latency_factor
+
+```toml
+ntt_batch_max_latency_factor = 0
+```
+
+类型 `double` · 范围 `<x:R,finite,x=0 or x>=1>` · Worker 覆盖 `[worker.N] ntt_batch_max_latency_factor` · 级别 `高级`。
+
+整批每步用时相对单曲线或单任务的倍数上限。0 关闭，启用时须至少为 1。先过滤再评分，缺少单路基准时回退到批量 1。
+
+### ntt_batch_penalty
+
+```toml
+ntt_batch_penalty = 0.1
+```
+
+类型 `double` · 范围 `[0,1]` · Worker 覆盖 `[worker.N] ntt_batch_penalty` · 级别 `高级`。
+
+balanced 联合评分的批量指数。0 偏向最高吞吐，1 偏向最低延迟。取 0.1 时，批量翻倍需要约 7.18% 的吞吐增益。
+
+### ntt_batch_policy
+
+```toml
+ntt_batch_policy = "target"
+```
+
+类型 `string` · 范围 `[target|throughput|balanced|latency]` · Worker 覆盖 `[worker.N] ntt_batch_policy` · 级别 `高级`。
+
+ECM 和 Pminus1 的 Stage1 NTT 选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。
+
 ### ntt_batch_target_percent
 
 ```toml
@@ -489,7 +519,7 @@ ntt_batch_target_percent = 95
 
 类型 `int` · 范围 `[1,100]` · Worker 覆盖 `[worker.N] ntt_batch_target_percent` · 级别 `高级`。
 
-ECM 曲线和 Pminus1 任务共用的 CUDA Stage1 NTT 选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。
+仅 target 使用。ECM 曲线和 Pminus1 任务共用的 Stage1 NTT 选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。
 
 <a id="ntt_bpw"></a>
 

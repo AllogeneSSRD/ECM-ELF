@@ -143,14 +143,22 @@ inline std::string ntt_length_text(const std::string& length) {
     return length;
 }
 
+inline const char* ntt_platform(const ecmgui::Stage1Execution& execution) {
+    const auto platform=execution.details.find("platform");
+    if (platform!=execution.details.end() && platform->second=="opencl") return "OpenCL/NTT";
+    return execution.curve.empty() && execution.details.count("selection_policy") &&
+           !execution.details.count("method") ? "NTT" : "CUDA/NTT";
+}
+
 inline std::string stage1_execution_title(const ecmgui::Stage1Execution& execution, bool zh, bool details) {
     std::string line = std::string(!details && execution.backend=="ntt" ? "Stage1" : text("worker.stage1_execution", zh)) + " ";
+    if (execution.curve.empty() && execution.backend=="ntt") return line+ntt_platform(execution);
     line += text(execution.curve == "ed" ? "worker.curve_edwards" : "worker.curve_montgomery", zh);
     if (execution.curve == "mont")
         line += " PARAM" + execution.param.substr(1);
     const auto& backend = execution.backend;
     line += " | ";
-    line += backend == "cgbn" ? "CUDA/CGBN" : backend == "ntt" ? "CUDA/NTT" :
+    line += backend == "cgbn" ? "CUDA/CGBN" : backend == "ntt" ? ntt_platform(execution) :
         backend == "cuda-thread" ? "CUDA/thread" :
         backend == "cpu" ? "CPU" : backend == "opencl" ? "OpenCL" : backend;
     return line;
@@ -161,7 +169,7 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
     if (!execution.valid())
         return {};
     if (execution.details.count("method") && execution.details.at("method")=="pm1") {
-        std::string line="Stage1 CUDA/NTT";
+        std::string line=std::string("Stage1 ")+ntt_platform(execution);
         if (progress && progress->pm1_first_known)
             line+=" | iter="+std::to_string(progress->pm1_first_total);
         line+=" | length="+ntt_length_text(execution.details.at("length"));
@@ -276,6 +284,21 @@ inline std::string stage1_log_execution(const ecmgui::Stage1Execution& execution
         line += " | " + std::string(prefix) + field->second + suffix;
         return true;
     };
+    if (append("selection_policy",text("worker.batch_policy",zh))) {
+        append("selection_batch",text("worker.batch_selected",zh));
+        append("selection_threshold_pct",text("worker.batch_target",zh),"%");
+        append("selection_penalty",text("worker.batch_penalty",zh));
+        append("selection_max_latency_factor",text("worker.batch_limit",zh),"x");
+        append("selection_rejected",text("worker.batch_rejected",zh));
+        append("selection_iter_per_s",""," iter/s");
+        append("selection_peak_pct",text("worker.batch_peak",zh),"%");
+        append("selection_step_us",""," us/step");
+        append("selection_latency_factor",text("worker.batch_latency",zh));
+        append("selection_effective_lanes",text("worker.batch_effective",zh));
+        append("selection_efficiency_pct",text("worker.batch_efficiency",zh),"%");
+        append("selection_score",text("worker.batch_score",zh));
+        append("selection_reason",text("worker.batch_reason",zh));
+    }
     if (!pm1) {
         append("device", "device=");
         append("ntt_resume", "ntt_resume=");

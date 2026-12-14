@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:paddingTop="8dp">
+    <com.google.android.material.textfield.TextInputLayout
+        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="@string/ntt_batch_policy">
+        <AutoCompleteTextView android:id="@+id/batch_policy"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:saveEnabled="false" android:inputType="none" />
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/batch_penalty_layout"
+        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="@string/ntt_batch_penalty">
+        <com.google.android.material.textfield.TextInputEditText android:id="@+id/batch_penalty"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:saveEnabled="false" android:inputType="numberDecimal" android:singleLine="true" />
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.textfield.TextInputLayout
+        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="@string/ntt_batch_limit">
+        <com.google.android.material.textfield.TextInputEditText android:id="@+id/batch_limit"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:saveEnabled="false" android:inputType="numberDecimal" android:singleLine="true" />
+    </com.google.android.material.textfield.TextInputLayout>
+</LinearLayout>

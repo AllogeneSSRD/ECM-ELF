@@ -133,7 +133,13 @@ def assignment(o, key=None):
     elif kind == "positive":
         code = f"{dst}=positive(v,{literal(key)});"
     elif kind == "bounded_real":
-        if "maximum" in o:
+        if "minimum_nonzero" in o:
+            if o.get("minimum") != 0 or "maximum" in o:
+                raise ValueError(f"expected a zero or lower-bounded real: {key}")
+            lower = o["minimum_nonzero"]
+            condition = f"{dst}!=0&&{dst}<{lower}"
+            message = f"{key} must be zero or at least {lower}"
+        elif "maximum" in o:
             condition = f"{dst}<{lo}||{dst}>{hi}"
             message = f"{key} must be within [{lo},{hi}]"
         else:

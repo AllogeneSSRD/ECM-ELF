@@ -174,8 +174,9 @@ Pm1BatchPlan select_opencl_pm1_batch(const ecm_stage1::Stage1Options& opts,
     const auto available = unsigned(first_unmatched - exponents.begin());
     auto shape_options = options;
     shape_options.execution.ntt.length = selected.length;
-    const auto batch = select_ntt_batch(runtime, shape_options, p, available, NttChain::Pm1, 0, double(b1));
-    auto result = Pm1BatchPlan{batch, available, ntt, permits};
+    std::string selection;
+    const auto batch = select_ntt_batch(runtime, shape_options, p, available, NttChain::Pm1, 0, double(b1), &selection);
+    auto result = Pm1BatchPlan{batch, available, ntt, permits, std::move(selection)};
     if (batch > 1) selected = select_ntt_plan(runtime, shape_options, p, batch, NttChain::Pm1, 0, double(b1));
     result.ntt.length = selected.length;
     result.ntt.tile = selected.transform.tile_bits;

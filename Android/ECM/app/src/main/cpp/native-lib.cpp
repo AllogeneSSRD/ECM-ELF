@@ -205,6 +205,7 @@ Java_com_example_ecm_MainActivity_nativeRunEcm(
         jboolean j_save_append,
         jboolean j_edwards_ntt,
         jint j_ntt_type,
+        jstring j_batch_options,
         jstring j_worktodo,
         jobject j_log_callback) {
     EcmAndroidRunRequest req;
@@ -217,6 +218,7 @@ Java_com_example_ecm_MainActivity_nativeRunEcm(
     req.gpu_ckpt_sec = gpu_ckpt_sec;
     req.edwards_ntt = j_edwards_ntt == JNI_TRUE;
     req.ntt_type = j_ntt_type;
+    req.batch_options = jstring_to_utf8(env, j_batch_options);
     req.worktodo = jstring_to_utf8(env, j_worktodo);
 
     const std::string sigma = jstring_to_utf8(env, j_sigma);

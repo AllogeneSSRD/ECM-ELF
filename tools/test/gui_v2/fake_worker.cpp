@@ -91,6 +91,7 @@ int main(int argc, char** argv) {
             out("ECM-ELF 0.64.5 (Stage1 fixture)\n");
             out("START: ECM2=1,2,15919,-1,44000000,4400000000,1000,\"1782929\"\n");
             out("stage1_handoff: bits=15899 worker=0\n");
+            out("stage1_ntt_batch_selection: source=tune p=15919 remaining=872 batch=32 capacity=64 policy=balanced penalty=0.1 latency_factor=1.25\n");
             out("stage1_ntt_batch_resume: completed=128 total=1000\n");
             out("stage1_ntt_batch: offset=128 total=1000 curves=32 capacity=32 resumed=1\n");
             out("Stage1 execution: curve=ed param=e backend=ntt ntt_bits=15919 ntt_type=weighted ntt_length=1024 ntt_bpw=16 naf=12 "

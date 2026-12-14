@@ -16,6 +16,7 @@ struct EcmAndroidRunRequest {
     uint64_t sigma = 0;
     bool edwards_ntt = false;
     int ntt_type = -1; // Automatic
+    std::string batch_options;
     std::string worktodo;
     std::string mul_path;
     std::string sqr_path;

@@ -49,6 +49,11 @@ def check(exe, root, device):
     def decisions(matrix):
         keys = ("condition", "max_exp", "length", "batch", "ntt_type", "bpw", "tile", "max_radix_bits",
                 "passes_forward", "forward", "inverse", "graph_bits", "warp_tail", "dataflow", "ntt_memory_bytes")
+        if "condition" not in matrix[0]:
+            # A single model is represented once in the format 30 profile.
+            identity = tomllib.loads(profile.read_text())["profile"]
+            assert identity["format"] >= 30 and identity["device"] and identity["sm"] > 0
+            keys = keys[1:]
         return [tuple(row[matrix[0].index(k)] for k in keys) for row in matrix[1:]]
 
     records = [dict(zip(columns, row)) for row in rows]
@@ -161,6 +166,16 @@ def check(exe, root, device):
         queue.write_text("Pminus1=1,2,37,-1,17,0\nPminus1=1,2,41,-1,31,0\n")
         return run(name)
     set_rates(70,100)
+    for name, policy, expected in (
+            ("score", 'ntt_batch_policy="balanced"\nntt_batch_penalty=0.1', 2),
+            ("latency", 'ntt_batch_policy="latency"', 1),
+            ("limit", 'ntt_batch_policy="throughput"\nntt_batch_max_latency_factor=1.3', 1),
+            ("boundary", 'ntt_batch_policy="throughput"\nntt_batch_max_latency_factor=1.4', 2)):
+        limits(2, 0, policy)
+        first = next(line for line in run_two(name).splitlines() if "pm1_stage1_batch:" in line)
+        assert f"batch={expected} available=2" in first and "policy=" in first, first
+        assert f"latency_factor={1.4 if expected == 2 else 1:g}" in first, first
+    cfg.write_text(initial_config)
     check_batch_completion(exe, root / "batch_completion", profile, device)
     check_pipeline(exe, root / "pipeline", profile, device)
     limits(2,0,"ntt_max_batch_pm1=1")

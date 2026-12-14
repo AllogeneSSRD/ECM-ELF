@@ -201,7 +201,7 @@ std::vector<int16_t> naf_digits(mpz_srcptr scalar, uint64_t b1, unsigned window)
 unsigned select_ntt_batch(Runtime& runtime, const Stage1Request& request, unsigned available) {
     const auto window = configured_window(request.options);
     return select_ntt_batch(runtime, request.options, ntt_arithmetic_bits(request.modulus, request.options),
-                            available, chain_for(request.options, window), window ? 1u << (window - 2) : 0u, request.b1);
+                            available, chain_for(request.options, window), window ? 1u << (window - 2) : 0u, request.b1, nullptr);
 }
 
 ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions& options,

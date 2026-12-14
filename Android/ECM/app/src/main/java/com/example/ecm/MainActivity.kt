@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chkSaveAppend: MaterialCheckBox
     private lateinit var inputSigma: TextInputEditText
     private lateinit var inputEngine: AutoCompleteTextView
+    private lateinit var batchOptions: NttBatchOptions
     private lateinit var inputNttType: AutoCompleteTextView
     private var edwardsNtt = false
     private var nttType = -1
@@ -330,6 +331,7 @@ class MainActivity : AppCompatActivity() {
         inputSigma = findViewById(R.id.input_sigma)
         inputEngine = findViewById(R.id.input_ecm_engine)
         inputNttType = findViewById(R.id.input_ntt_type)
+        batchOptions = NttBatchOptions(findViewById(R.id.ecm_batch_options), savedInstanceState?.getBundle("batchOptions"))
         inputMulPath = findViewById(R.id.input_mul_path)
         inputSqrPath = findViewById(R.id.input_sqr_path)
         inputAddPath = findViewById(R.id.input_add_path)
@@ -810,6 +812,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val batchArgs = if (edwardsNtt) batchOptions.arguments(true) ?: return else ""
         beginStage1()
         replaceOutput(Tab.ECM, "")
         val saveFile = inputSaveFile.text?.toString()?.trim().orEmpty()
@@ -848,7 +851,7 @@ class MainActivity : AppCompatActivity() {
                     pathArgForNative(selectedPathValue(inputSpecialMultPath)),
                     saveFile,
                     chkSaveAppend.isChecked,
-                    edwardsNtt, nttType, "",
+                    edwardsNtt, nttType, batchArgs, "",
                     logCallback,
                 )
             } catch (e: Exception) {
@@ -955,6 +958,10 @@ class MainActivity : AppCompatActivity() {
         val device = parseNonNegativeInt(inputDeviceIndex, 0) ?: return toastInvalid()
         val ckpt = parseDoubleField(inputGpuCkpt, 600.0, allowZero = true) ?: return toastInvalid()
         val selectedNttType = nttType
+        val needsNtt = snapshot.document.tasks.any {
+            it.desktop || WorktodoLine.parse(it.command, it.expected)?.edwards == true
+        }
+        val batchArgs = if (needsNtt) batchOptions.arguments(true) ?: return toastInvalid() else ""
         val verbose = chkVerbose.isChecked
         val selftest = snapshot.document.selftest
         val benchmark = snapshot.document.benchmark
@@ -1040,7 +1047,7 @@ class MainActivity : AppCompatActivity() {
                             line?.mulPath.orEmpty(), line?.sqrPath.orEmpty(), line?.addPath.orEmpty(),
                             line?.subPath.orEmpty(), line?.specialMultPath.orEmpty(),
                             line?.saveFile.orEmpty(), line?.saveAppend ?: false,
-                            line?.edwards ?: true, selectedNttType, if (task.desktop) task.command else "", callback,
+                            line?.edwards ?: true, selectedNttType, batchArgs, if (task.desktop) task.command else "", callback,
                         )
                         publish(tail)
                         when (tail.lineSequence().lastOrNull { it.startsWith("RESULT: ") }) {
@@ -1137,6 +1144,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btn_stage1_files).isEnabled = !busy
         renderWorktodo()
         inputEngine.isEnabled = !busy
+        batchOptions.setEnabled(!busy)
         inputNttType.isEnabled = !busy
         when (tab) {
             Tab.ECM -> progressEcm.visibility = if (busy) View.VISIBLE else View.INVISIBLE
@@ -1163,12 +1171,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun showNttOptions() {
         val visibility = if (edwardsNtt) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.ecm_batch_options).visibility = visibility
         findViewById<View>(R.id.ntt_type_layout).visibility = visibility
     }
 
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
         state.putBoolean("edwardsNtt", edwardsNtt)
+        state.putBundle("batchOptions", batchOptions.saveState())
         state.putInt("nttType", nttType)
         state.putBoolean("tuneTab", visibleTab == Tab.TUNE)
         state.putBundle("tunePanel", tunePanel.saveState())
@@ -1210,6 +1220,7 @@ class MainActivity : AppCompatActivity() {
         saveAppend: Boolean,
         edwardsNtt: Boolean,
         nttType: Int,
+        batchOptions: String,
         worktodo: String,
         logCallback: EcmLogCallback?,
     ): String

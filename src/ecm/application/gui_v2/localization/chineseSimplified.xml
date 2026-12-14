@@ -459,6 +459,18 @@
       <Item id="worker.curve_edwards" name="Edwards" />
       <Item id="worker.stage1_execution" name="Stage1 执行" />
       <Item id="worker.stage1_kernel_bits" name="内核位宽" />
+      <Item id="worker.batch_policy" name="选批策略=" />
+      <Item id="worker.batch_selected" name="推荐批量=" />
+      <Item id="worker.batch_target" name="吞吐门槛=" />
+      <Item id="worker.batch_penalty" name="批量指数=" />
+      <Item id="worker.batch_limit" name="延迟上限=" />
+      <Item id="worker.batch_rejected" name="已过滤=" />
+      <Item id="worker.batch_peak" name="峰值占比=" />
+      <Item id="worker.batch_latency" name="延迟倍数=" />
+      <Item id="worker.batch_effective" name="等效并行=" />
+      <Item id="worker.batch_efficiency" name="并行效率=" />
+      <Item id="worker.batch_score" name="联合评分=" />
+      <Item id="worker.batch_reason" name="选批原因=" />
       <Item id="worker.stage1_ntt_type" name="NTT 类型" />
       <Item id="worker.stage1_ntt_shape" name="NTT 形状" />
       <Item id="worker.stage1_ntt_memory" name="NTT 内存预估 %.2f MiB/曲线 | 上限（设置 / 设备）%s / %.0f MiB | 最多 %llu 条" />

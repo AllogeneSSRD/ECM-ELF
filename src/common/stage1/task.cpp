@@ -471,7 +471,8 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
         const bool gpu_ntt = selection.target == ExecutionTarget::Gpu && selection.gpu_algorithm == GpuAlgorithm::Ntt;
         if (gpu_ntt) {
 #if ECM_HAS_CUDA_STAGE1
-            split_ntt = curves > opt.execution.ntt.max_batch || opt.persistence.retain_completed_checkpoint;
+            split_ntt = curves > opt.execution.ntt.max_batch || opt.persistence.retain_completed_checkpoint ||
+                        (curves > 1 && !opt.execution.ntt.batch_policy.legacy());
 #else
             split_ntt = true;
 #endif

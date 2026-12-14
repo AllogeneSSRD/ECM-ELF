@@ -41,6 +41,9 @@ internal class TunePanel(root: View, saved: Bundle?) {
     private val advanced = root.findViewById<View>(R.id.tune_advanced_panel)
     private val preview = root.findViewById<TextView>(R.id.tune_command_preview)
 
+    private val options = NttBatchOptions(root.findViewById(R.id.tune_batch_options),
+        saved?.getBundle("batchOptions"), ::updatePreview)
+
     init {
         exp.bind(R.string.tune_param_exp, 32..20_971_520, 521..521, saved?.getStringArray("exp"),
             logarithmic = true, onChange = ::updatePreview)
@@ -77,6 +80,7 @@ internal class TunePanel(root: View, saved: Bundle?) {
 
     fun saveState() = Bundle().apply {
         putIntegerArrayList("types", ArrayList(selectedTypes))
+        putBundle("batchOptions", options.saveState())
         putBoolean("byLength", byLength())
         putBoolean("autoNaf", autoNaf.isChecked)
         putBoolean("force", force.isChecked)
@@ -89,6 +93,7 @@ internal class TunePanel(root: View, saved: Bundle?) {
     }
 
     fun setEnabled(enabled: Boolean) {
+        options.setEnabled(enabled)
         typeButton.isEnabled = enabled
         mode.isEnabled = enabled
         autoNaf.isEnabled = enabled
@@ -121,6 +126,7 @@ internal class TunePanel(root: View, saved: Bundle?) {
         val fineRepeats = integer(fine, 1..20, showErrors) ?: return null
         val threshold = integer(find, 1..99, showErrors) ?: return invalidAdvanced(showErrors)
         val deviceIndex = integer(device, 0..Int.MAX_VALUE, showErrors) ?: return invalidAdvanced(showErrors)
+        val selection = options.arguments(showErrors) ?: return invalidAdvanced(showErrors)
         val spec = buildString {
             append("ntt,type=").append(types.filter(selectedTypes::contains).joinToString(":"))
             append(if (lengthMode) ",length=" else ",exp=").append(sizes.asArgument())
@@ -129,6 +135,7 @@ internal class TunePanel(root: View, saved: Bundle?) {
             append(",time=").append(groupTime)
             append(",repeat=").append(coarseRepeats).append(':').append(fineRepeats)
             append(",find=").append(threshold)
+            if (selection.isNotEmpty()) append(",").append(selection)
             if (force.isChecked) append(",force")
         }
         return Request(spec, bound, deviceIndex)

@@ -13,6 +13,10 @@ add_executable(stage1_selection_test stage1_selection_test.cpp
 target_include_directories(stage1_selection_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
 ecm_tool_output_root(stage1_selection_test)
 
+add_executable(ntt_batch_policy_test ntt_batch_policy_test.cpp)
+target_include_directories(ntt_batch_policy_test PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src)
+ecm_tool_output_root(ntt_batch_policy_test)
+
 set(_ifma_arithmetic ${CMAKE_SOURCE_DIR}/src/cpu/arithmetic/ifma/modular_ifma.cpp)
 add_executable(cpu_stage1_field_check cpu_stage1_field_check.cpp ${_ifma_arithmetic})
 target_include_directories(cpu_stage1_field_check PRIVATE ${CMAKE_SOURCE_DIR}/src)

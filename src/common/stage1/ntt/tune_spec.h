@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ecm/stage1/ntt_length.h"
+#include "ecm/stage1/ntt_options.h"
 
 #include <charconv>
 #include <cmath>
@@ -77,7 +77,21 @@ inline void parse_ntt_tune_spec(std::string spec, NttTuneGrid& grid) {
                 }
             }
         } else if (key == "find") grid.find_percent = number(value, 1, 99);
-        else if (key == "force") grid.force = number(value, 0, 1) != 0;
+        else if (key == "policy") {
+            if (!NttBatchPolicy::parse(value)) throw std::invalid_argument("invalid tune policy");
+            grid.batch_policy = value;
+        } else if (key == "penalty" || key == "latency") {
+            size_t used = 0;
+            double n = 0;
+            try { n = std::stod(value, &used); }
+            catch (const std::exception&) { throw std::invalid_argument("invalid tune " + key); }
+            if (value.find_first_not_of("0123456789.eE+-") != value.npos ||
+                used != value.size() || !std::isfinite(n) || n < 0 ||
+                (key == "penalty" ? n > 1 : n != 0 && n < 1))
+                throw std::invalid_argument("invalid tune " + key);
+            if (key == "penalty") grid.penalty = n;
+            else grid.latency = n;
+        } else if (key == "force") grid.force = number(value, 0, 1) != 0;
         else if (value.empty()) {
             if (key != "exp" && key != "length" && key != "naf" && key != "batch" && key != "time" && key != "repeat")
                 throw std::invalid_argument("unknown tune field: " + key);
@@ -104,6 +118,10 @@ inline void parse_ntt_tune_spec(std::string spec, NttTuneGrid& grid) {
         if (end == spec.npos) break;
         pos = end + 1;
     } while (true);
+    if (grid.penalty >= 0) {
+        if (grid.batch_policy.empty()) grid.batch_policy = "balanced";
+        if (grid.batch_policy != "balanced") throw std::invalid_argument("penalty requires policy=balanced");
+    }
     if (keys.count("exp") && keys.count("length")) throw std::invalid_argument("tune conflict: exp and length");
 }
 

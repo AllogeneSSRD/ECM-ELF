@@ -346,6 +346,8 @@
                     android:inputType="none" />
             </com.google.android.material.textfield.TextInputLayout>
 
+            <include android:id="@+id/ecm_batch_options" layout="@layout/ntt_batch_options" />
+
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_run_ecm"
                 style="@style/Widget.MaterialComponents.Button"

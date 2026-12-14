@@ -194,6 +194,7 @@
                             android:inputType="number" android:singleLine="true" android:text="0" />
                     </com.google.android.material.textfield.TextInputLayout>
                 </LinearLayout>
+                <include android:id="@+id/tune_batch_options" layout="@layout/ntt_batch_options" />
             </LinearLayout>
 
             <com.google.android.material.checkbox.MaterialCheckBox

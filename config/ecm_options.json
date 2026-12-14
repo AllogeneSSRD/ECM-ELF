@@ -1326,6 +1326,50 @@
     },
     {
       "owner": "stage1",
+      "key": "ntt_batch_policy",
+      "field": "ntt_batch_policy",
+      "type": "string",
+      "default": "target",
+      "domain": "[target|throughput|balanced|latency]",
+      "parser": "enum",
+      "values": ["target", "throughput", "balanced", "latency"],
+      "description": [
+        "Stage1 NTT batch selection for ECM and Pminus1. target keeps the throughput threshold and full-batch preference, throughput maximizes aggregate iter/s, balanced maximizes iter/s divided by batch^penalty, latency minimizes batch time per step.",
+        "ECM 和 Pminus1 的 Stage1 NTT 选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。"
+      ]
+    },
+    {
+      "owner": "stage1",
+      "key": "ntt_batch_penalty",
+      "field": "ntt_batch_penalty",
+      "type": "double",
+      "default": 0.1,
+      "domain": "[0,1]",
+      "parser": "bounded_real",
+      "minimum": 0,
+      "maximum": 1,
+      "description": [
+        "Batch exponent for balanced selection. 0 favors throughput and 1 favors latency. At 0.1, doubling the batch requires about 7.18% more throughput.",
+        "balanced 联合评分的批量指数。0 偏向最高吞吐，1 偏向最低延迟。取 0.1 时，批量翻倍需要约 7.18% 的吞吐增益。"
+      ]
+    },
+    {
+      "owner": "stage1",
+      "key": "ntt_batch_max_latency_factor",
+      "field": "ntt_batch_max_latency_factor",
+      "type": "double",
+      "default": 0,
+      "domain": "<x:R,finite,x=0 or x>=1>",
+      "parser": "bounded_real",
+      "minimum_nonzero": 1,
+      "minimum": 0,
+      "description": [
+        "Limit measured batch time per step relative to one lane. 0 disables the limit. Values of 1 or more apply before selection. A missing single-lane sample forces batch 1.",
+        "整批每步用时相对单曲线或单任务的倍数上限。0 关闭，启用时须至少为 1。先过滤再评分，缺少单路基准时回退到批量 1。"
+      ]
+    },
+    {
+      "owner": "stage1",
       "key": "ntt_batch_target_percent",
       "field": "ntt_batch_target_percent",
       "type": "int",
@@ -1336,8 +1380,8 @@
       "minimum": 1,
       "maximum": 100,
       "description": [
-        "Throughput threshold as a percentage of the eligible CUDA Stage1 NTT peak for ECM curves or Pminus1 tasks. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.",
-        "ECM 曲线和 Pminus1 任务共用的 CUDA Stage1 NTT 选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。"
+        "For target only. Throughput threshold as a percentage of the eligible Stage1 NTT peak for ECM curves or Pminus1 tasks. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.",
+        "仅 target 使用。ECM 曲线和 Pminus1 任务共用的 Stage1 NTT 选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。"
       ]
     },
     {

@@ -25,6 +25,7 @@ struct Pm1BatchPlan {
     unsigned available = 1;
     ecm_stage1::Stage1NttOptions ntt;
     std::function<bool(unsigned)> accepts;
+    std::string selection;
 };
 Pm1BatchPlan select_pm1_batch(int device, const std::vector<unsigned>& exponents,
                               const ecm_stage1::Stage1NttOptions&, bool select_tuned_type);

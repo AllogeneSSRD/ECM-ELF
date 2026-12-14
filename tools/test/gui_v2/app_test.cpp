@@ -698,6 +698,10 @@ static void stage1_ntt_progress(const fs::path& root,const fs::path& fixture) {
     const auto shown=ecmgui_v2::ui::worker_progress(worker,false);
     assert(shown.label=="14.4%"&&shown.speed=="2.50"&&shown.eta=="856 s");
     assert(worker.hist_s_per_curve==(std::vector<float>{2.5f}));
+    const auto selection=ecmgui_v2::ui::stage1_log_execution(worker.stage1_execution,false);
+    const auto opencl=ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt platform=opencl");
+    assert(ecmgui_v2::ui::stage1_execution(opencl.stage1,false,true).find("OpenCL/NTT")!=selection.npos);
+    assert(selection.find("policy=balanced")!=selection.npos && selection.find("latency=1.25")!=selection.npos);
     const auto batch=ecmgui_v2::ui::stage1_ntt_batch(worker.stage1_ntt);
     assert(batch.visible&&batch.fraction==.5f&&batch.label=="curve 129–160  50.0%  ETA 40 s");
     const auto expect_route=[&](const char* expected){
@@ -768,6 +772,9 @@ static void stage1_details(const fs::path& root) {
     {
         std::string error;
         assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",error,"chineseSimplified.xml"));
+        const auto pm1selection=ecmgui::parse_line("pm1_stage1_batch: length=32 batch=4 available=4 B2=0 policy=latency reason=optimum");
+        const auto pm1details=ecmgui_v2::ui::stage1_log_execution(pm1selection.stage1,true);
+        assert(pm1details.find("选批策略=latency")!=std::string::npos);
         ecmgui::WorkerView worker;worker.task="ECM2=1,2,15919,-1,44000000,4400000000,1000,\"1782929\"";
         assert(ecmgui_v2::ui::worker_task(worker,true)=="M15919 / 已知因子  curves = 1000");
         worker.task="ECMSTAGE1=1,2,5351,-1,\"e_m5351_260e6.save\",0,0,300";
@@ -1480,6 +1487,12 @@ int main(int argc,char** argv){
         ecmgui_v2::App v4(preferences, stdout);
         assert(v4.load_config(v4_path.u8string()));
         assert(v4.edit_business("shared", "queue_order", "stage1_first"));
+        assert(v4.edit_business("stage1", "ntt_batch_policy", "balanced"));
+        assert(v4.edit_business("stage1", "ntt_batch_penalty", "0.15"));
+        assert(v4.edit_business("worker.2", "ntt_batch_max_latency_factor", "1.5"));
+        assert(!v4.edit_business("stage1", "ntt_batch_policy", "fastest"));
+        assert(!v4.edit_business("stage1", "ntt_batch_penalty", "1.5"));
+        assert(!v4.edit_business("worker.2", "ntt_batch_max_latency_factor", "0.5"));
         assert(v4.edit_business("worker.2", "stage2_gpu_device", "3"));
         assert(v4.edit_business("worker.2", "autostart", "true"));
         assert(!v4.edit_business("shared", "queue_order", "unknown"));
@@ -1491,6 +1504,8 @@ int main(int argc,char** argv){
         const auto first = ecmgui::preview_stage1(ecm_config::preview_entries(v4.config.lines(), 2));
         const auto second = ecmgui::preview_stage2(ecm_config::preview_entries(v4.config.lines(), 2));
         assert(first.device == 0 && second.device == 3);
+        assert(first.ntt_batch_policy=="balanced" && first.ntt_batch_penalty==0.15 &&
+               first.ntt_batch_max_latency_factor==1.5);
     }
     using namespace ecmgui::probability_ui;Request request;const auto forward=calculate(request);assert(forward.error.empty());
     auto inverse=request;inverse.solve=Solve::Curves;inverse.target=.75;const auto solved=calculate(inverse);assert(solved.error.empty());assert(cumulative(solved.probability.selected,solved.parameters.curves)>=.75);

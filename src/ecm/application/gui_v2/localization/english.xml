@@ -459,6 +459,18 @@
       <Item id="worker.curve_edwards" name="Edwards" />
       <Item id="worker.stage1_execution" name="Stage1 execution" />
       <Item id="worker.stage1_kernel_bits" name="Kernel bits" />
+      <Item id="worker.batch_policy" name="policy=" />
+      <Item id="worker.batch_selected" name="selected=" />
+      <Item id="worker.batch_target" name="target=" />
+      <Item id="worker.batch_penalty" name="penalty=" />
+      <Item id="worker.batch_limit" name="limit=" />
+      <Item id="worker.batch_rejected" name="rejected=" />
+      <Item id="worker.batch_peak" name="peak=" />
+      <Item id="worker.batch_latency" name="latency=" />
+      <Item id="worker.batch_effective" name="effective=" />
+      <Item id="worker.batch_efficiency" name="efficiency=" />
+      <Item id="worker.batch_score" name="score=" />
+      <Item id="worker.batch_reason" name="reason=" />
       <Item id="worker.stage1_ntt_type" name="NTT type" />
       <Item id="worker.stage1_ntt_shape" name="NTT shape" />
       <Item id="worker.stage1_ntt_memory" name="NTT memory estimate %.2f MiB/curve | Limit (config / device) %s / %.0f MiB | Max %llu curves" />
