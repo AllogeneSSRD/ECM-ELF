@@ -11,7 +11,7 @@
 - `[shared]` 存放两阶段共用的设置。
 - `[stage1]` 和 `[stage2]` 各自存放本阶段的设置。
 - `[gui]` 存放 GUI 全局设置，worker 无法覆盖。
-- `[worker.N]` 存放第 N 个 worker 的设置，N 为 1–1000000。覆盖项使用与全局分区完全相同的键名。
+- `[worker.N]` 存放第 N 个 worker 的设置，N 为 1–1000000。按各项标注的 worker 键名覆盖。硬件选择分别使用 `target`（Stage1）和 `hardware`（Stage2）。
 
 程序依次应用内置默认值、全局分区、对应 worker 分区和命令行参数，后者优先。重复键或表、未知分区、缺失值及未闭合字符串会报错。`worktodo.txt` 使用独立的 `[Worker #N]` 分区。程序不读取 INI 文件。
 
@@ -231,7 +231,7 @@ cpu_montgomery_chain = "ladder"
 
 类型 `string` · 范围 `[ladder|prac]` · Worker 覆盖 `[worker.N] cpu_montgomery_chain` · 级别 `高级`。
 
-Montgomery CPU 点乘。prac 要求 target=cpu、curve=mont、impl=simd 和 B1 在 2..4294967295 之间。它与 ladder 使用相同的标量约定及最终 save 格式，各自使用不同的运行中检查点状态。
+Montgomery CPU 点乘。prac 要求 hardware=cpu、curve=mont、impl=simd 和 B1 在 2..4294967295 之间。它与 ladder 使用相同的标量约定及最终 save 格式，各自使用不同的运行中检查点状态。
 
 ### cpu_prac_search
 
@@ -434,6 +434,20 @@ handoff_worktodo_file = ""
 类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] handoff_worktodo_file` · 级别 `高级`。
 
 auto_stage2=1 时的目标队列。留空使用当前 worker 生效的 shared worktodo_file；可填写绝对文件路径，或相对 ecm.toml 所在目录的文件名/路径。投递行中的 save 使用绝对路径。完成去重读取本 TOML 中接收 worker 的 stage2_finished；worker 分区可覆盖。
+
+<a id="target"></a>
+
+<a id="stage1-hardware"></a>
+
+### hardware
+
+```toml
+hardware = "gpu"
+```
+
+类型 `string` · 范围 `[cpu|gpu|npu]` · Worker 覆盖 `[worker.N] target` · 级别 `常用`。
+
+选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。扁平 worker 覆盖仍用 target。未指定 hardware 时兼容 [stage1] 下的旧键 target。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。
 
 <a id="lcm"></a>
 
@@ -931,16 +945,6 @@ stage1_submission_file = "results.json.txt"
 
 Stage1 提交 JSON：整条任务完成后合并 NF（B2=B1）；验证后的因子立即单曲线输出。私有账本位于输出目录的 data/ 下。
 
-### target
-
-```toml
-target = "gpu"
-```
-
-类型 `string` · 范围 `[cpu|gpu|npu]` · Worker 覆盖 `[worker.N] target` · 级别 `常用`。
-
-选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。
-
 <a id="cuda_thread_block_size"></a>
 
 ### thread_block_size
@@ -1416,6 +1420,8 @@ groot_subtree = "1[:3072], 0[8192:], auto[]"
 CUDA Stage2 G 树子树策略。0 关闭，1 对支持的原生或承载梅森算术开启四根子树，auto 或 -1 按匹配的 ECM tune 结果选择。自动模式在两种模式均有合格结果前走原路径。切片按实际余因子位宽依次匹配，含起点、不含终点。命令行 --groot-subtree 优先。其他算术路径沿用原树。
 
 <a id="stage2_execution_device"></a>
+
+<a id="stage2-hardware"></a>
 
 ### hardware
 

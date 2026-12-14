@@ -23,7 +23,7 @@ struct EcmRuntimeConfig {
     // --- device / kernel build (main solver) ---
     int device_index = 0;               // was CGBN_OPENCL_DEVICE_INDEX   / CLI: -d
     uint32_t tpi = 8u;                  // was ECM_OPENCL_TPI             / CLI: --tpi (1..32)
-    int stage1_force_normalize = 1;     // was ECM_STAGE1_FORCE_NORMALIZE / CLI: --force-normalize
+    int stage1_force_normalize = -1;    // -1: operator contract; --force-normalize 0|1 overrides
     int add_mod_fused_unroll = 2;       // was ECM_MP_ADD_MOD_FUSED_UNROLL / CLI: --addsub-fused-unroll (1|2)
 
     // --- OpenCL backend (impl_opencl.cpp) ---

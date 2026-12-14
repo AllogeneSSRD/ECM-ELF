@@ -41,12 +41,12 @@ def endpoints(path, curves):
     return hashlib.sha256(json.dumps(points, sort_keys=True).encode()).hexdigest()
 
 
-def run(root, label, binary, kernels, bits, curves, sample, args):
+def run(root, label, binary, kernels, bits, curves, sample, args, operators, normalize):
     work = root / f"{bits}-{curves}-{sample}-{label}"
     work.mkdir()
     cfg = work / "ecm.toml"
     cfg.write_text('config_version = 4\n[shared]\nlog_file = ""\n[stage1]\n'
-                   'param = "m3"\ntarget = "gpu"\nstage1_gpu_backend = "opencl"\n'
+                   'param = "m3"\nhardware = "gpu"\nstage1_gpu_backend = "opencl"\n'
                    f'gpu_algorithm = "cgbn"\nstage1_gpu_device = {args.device}\n'
                    'handoff_mode = "off"\nexponent_cache_dir = "off"\n', encoding="ascii")
     saved = work / "point.save"
@@ -55,10 +55,8 @@ def run(root, label, binary, kernels, bits, curves, sample, args):
                "--kernel-root", str(kernels), "--kernel-cache-dir", str(root / (label + "-cache")),
                "--kernel-cache-verbose", "--compile-verbose", "--profile-ops",
                "--profile-ops-file", str(work / "ops.csv"), str(args.b1), "0"]
-    operators = getattr(args, label + "_ops")
     if operators:
         command.extend(["--mul", operators[0], "--sqr", operators[1]])
-    normalize = getattr(args, label + "_normalize")
     if normalize is not None:
         command.extend(["--force-normalize", str(normalize)])
     n = (1 << bits) - OFFSETS[bits]
@@ -82,16 +80,20 @@ def run(root, label, binary, kernels, bits, curves, sample, args):
     if operators and (not chosen or any(wanted != "auto" and wanted != actual
                                         for wanted, actual in zip(operators, chosen.groups()))):
         raise RuntimeError(f"requested operators {operators} were not selected in {work}")
-    if normalize is not None:
-        calls = re.search(r"mont_normalize=(\d+)", log)
-        if not calls or int(calls[1]) != normalize * 8 * curves * int(profile[3]):
-            raise RuntimeError(f"unexpected normalization count in {work}")
+    calls = re.search(r"mont_normalize=(\d+)", log)
+    reductions = int(calls[1]) if calls else None
+    policy = re.search(r"extra_normalize=([01]) wide_inputs=([01])", log)
+    if policy and reductions != int(policy[1]) * 8 * curves * int(profile[3]):
+        raise RuntimeError(f"normalization profile disagrees with the plan in {work}")
+    if normalize is not None and reductions != normalize * 8 * curves * int(profile[3]):
+        raise RuntimeError(f"unexpected normalization count in {work}")
     if "self-test failed" in log:
         raise RuntimeError(f"self-test failed in {work}")
     if "factor[" in log:
         raise RuntimeError(f"unexpected factor in {work}")
     return dict(label=label, sample=sample, bits=bits, curves=curves, device=device[2],
-                operators=chosen.groups() if chosen else None, normalize=normalize,
+                operators=chosen.groups() if chosen else None, normalize=normalize, reductions=reductions,
+                wide_inputs=int(policy[2]) if policy else None,
                 started=started, device_kernel_ms=float(event[1]) if event else None,
                 scalar_bits=int(profile[2]), batches=int(profile[4]), loop_ms=float(profile[5]),
                 wall_ms=elapsed, build_ms=times, hits=log.count("OpenCL cache hit:"),
@@ -101,11 +103,13 @@ def run(root, label, binary, kernels, bits, curves, sample, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for label in ("before", "after"):
-        parser.add_argument("--" + label, type=Path, required=True, nargs=2, metavar=("EXE", "KERNEL_ROOT"))
+        parser.add_argument("--" + label, type=Path, required=label == "before", nargs=2, metavar=("EXE", "KERNEL_ROOT"))
         parser.add_argument("--" + label + "-ops", nargs=2, metavar=("MUL", "SQR"),
                             help="force two registry IDs (or auto), rejecting unexpected fallback")
         parser.add_argument("--" + label + "-normalize", type=int, choices=(0, 1),
                             help="override and check the extra normalization pass")
+    parser.add_argument("--candidate", action="append", nargs=3, metavar=("NAME", "MUL", "SQR"),
+                        help="repeat to compare additional operator IDs on the before binary using automatic normalization")
     parser.add_argument("--device", type=int, required=True)
     parser.add_argument("--expect", default="", help="device name substring")
     parser.add_argument("--bits", type=int, nargs="+", choices=tuple(OFFSETS), default=[127, 224, 378, 506, 521, 1018])
@@ -117,11 +121,23 @@ def main():
     a = parser.parse_args()
     if a.samples < 1 or min(a.curves) < 1 or a.b1 < 2:
         parser.error("invalid workload")
+    if not a.after and (not a.candidate or a.after_ops or a.after_normalize is not None):
+        parser.error("supply --after or compare --candidate entries on --before")
+    builds = {}
+    a.settings = {}
+    for label in ("before", "after"):
+        paths = getattr(a, label)
+        if paths:
+            builds[label] = tuple(p.resolve(strict=True) for p in paths)
+            a.settings[label] = (getattr(a, label + "_ops"), getattr(a, label + "_normalize"))
+    for label, mul, sqr in a.candidate or []:
+        if not re.fullmatch("[a-z][a-z0-9_]*", label) or label in builds or label == "after":
+            parser.error(f"invalid or duplicate candidate name {label}")
+        builds[label] = builds["before"]
+        a.settings[label] = ((mul, sqr), None)
     root = a.out.resolve()
     root.mkdir(parents=True)
-    builds = {label: tuple(p.resolve(strict=True) for p in getattr(a, label)) for label in ("before", "after")}
-    meta = {label: identity(binary, kernels)
-            for label, (binary, kernels) in builds.items()}
+    meta = {label: identity(binary, kernels) for label, (binary, kernels) in builds.items()}
     (root / "builds.json").write_text(json.dumps(meta, indent=2), encoding="utf8")
     if a.smi is None:
         measure(a, root, builds, meta)
@@ -145,8 +161,14 @@ def measure(a, root, builds, meta):
             times = []
             for sample in range(a.samples + 1):
                 pair = {}
-                for label in (["before", "after"] if sample % 2 == 0 else ["after", "before"]):
-                    row = run(root, label, *builds[label], bits, curves, sample, a)
+                order = list(builds)
+                if len(order) > 2:
+                    shift = sample % len(order)
+                    order = order[shift:] + order[:shift]
+                elif sample % 2:
+                    order.reverse()
+                for label in order:
+                    row = run(root, label, *builds[label], bits, curves, sample, a, *a.settings[label])
                     with (root / "runs.jsonl").open("a", encoding="utf8") as output:
                         print(json.dumps(row), file=output)
                     if reference is None:
@@ -166,7 +188,13 @@ def measure(a, root, builds, meta):
                 if None not in events:
                     result[label + "_device_kernel_ms"] = statistics.median(events)
                 result[label + "_cache_hits"] = [t[label]["hits"] for t in times]
-            result["speedup"] = result["before_loop_ms"] / result["after_loop_ms"]
+                result[label + "_operators"] = times[0][label]["operators"]
+                result[label + "_wide_inputs"] = times[0][label]["wide_inputs"]
+                result[label + "_reductions"] = times[0][label]["reductions"]
+                if label != "before":
+                    result["speedup" if label == "after" else label + "_speedup"] = (
+                        result["before_loop_ms"] / result[label + "_loop_ms"])
+            result["fastest_loop"] = min(builds, key=lambda k: result[k + "_loop_ms"])
             summary.append(result)
             print(result, flush=True)
             (root / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf8")

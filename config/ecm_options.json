@@ -725,6 +725,7 @@
     {
       "owner": "stage1",
       "key": "target",
+      "global_toml_key": "hardware",
       "template_level": "core",
       "field": "execution_target",
       "type": "string",
@@ -733,8 +734,8 @@
       "fx": "execution_target(S1)",
       "parser": "legacy",
       "description": [
-        "Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware cpu|gpu|npu.",
-        "选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。"
+        "Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. The flat worker override remains target. The old [stage1] target key is accepted when hardware is absent. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware cpu|gpu|npu.",
+        "选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。扁平 worker 覆盖仍用 target。未指定 hardware 时兼容 [stage1] 下的旧键 target。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。"
       ]
     },
     {
@@ -788,8 +789,8 @@
       "parser": "legacy",
       "empty": "default",
       "description": [
-        "Montgomery CPU point multiplication. prac requires target=cpu, curve=mont, impl=simd and B1 in 2..4294967295. It shares the scalar convention and final save format with ladder, with its own in-flight checkpoint state.",
-        "Montgomery CPU 点乘。prac 要求 target=cpu、curve=mont、impl=simd 和 B1 在 2..4294967295 之间。它与 ladder 使用相同的标量约定及最终 save 格式，各自使用不同的运行中检查点状态。"
+        "Montgomery CPU point multiplication. prac requires hardware=cpu, curve=mont, impl=simd and B1 in 2..4294967295. It shares the scalar convention and final save format with ladder, with its own in-flight checkpoint state.",
+        "Montgomery CPU 点乘。prac 要求 hardware=cpu、curve=mont、impl=simd 和 B1 在 2..4294967295 之间。它与 ladder 使用相同的标量约定及最终 save 格式，各自使用不同的运行中检查点状态。"
       ]
     },
     {

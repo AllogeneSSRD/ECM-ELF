@@ -30,7 +30,8 @@ def current_options(schema):
     for item in schema["options"]:
         owner = item["owner"]
         table = "worker.1" if owner == "worker" else "shared" if item.get("shared_with") else owner
-        options[owner, item["key"]] = (item.get("toml_table", table), item.get("toml_key", item["key"]))
+        key = item.get("toml_key", item["key"])
+        options[owner, item["key"]] = (item.get("toml_table", table), key, item.get("global_toml_key", key))
     return options
 
 
@@ -103,7 +104,8 @@ def destination(section, source_key, v3_keys, options):
         return [(worker_table or "shared", "cpu_affinity", False)]
     if bind == ("gui", "NumWorkers"):
         return [("shared", "worker_count", False)]
-    new_table, new_key = options.get(bind, ("", ""))
+    new_table, flat_key, global_key = options.get(bind, ("", "", ""))
+    new_key = flat_key if worker_table else global_key
     if not new_key:
         raise ValueError(f"no v4 equivalent for {full}")
     return [(worker_table or new_table, new_key, True)]
@@ -192,7 +194,7 @@ def migrate(source, schema, path, *, gui_state=None):
 
     if gui_state:
         state_path, state_source = gui_state
-        supported_keys = {key for table, key in options.values() if table in ("gui", "shared")}
+        supported_keys = {key for table, _, key in options.values() if table in ("gui", "shared")}
         supported_keys.update(field["key"] for field in schema["gui_preferences"]["fields"])
         for table, key, value in sidecar_entries(state_source, state_path, supported_keys):
             target = (table, key)

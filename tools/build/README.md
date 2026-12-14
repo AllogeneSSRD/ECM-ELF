@@ -60,7 +60,7 @@ GUI v2 的 `-OpenSslRoot` 接受 vcpkg x64-windows OpenSSL 3 安装前缀。构�
 - `<build>/opencl_param3_check` 在主机检查选型和源码。追加设备编号时执行 GMP 对照。运行 `<build>/opencl_ecm_addsub -d <device> 256 3 17 2 --fixed` 验证固定加减，成功返回 0，无该位宽返回 77，执行失败返回 1。
 - `python -B tools/test/test_opencl_param3.py --exe <build>/ecm.exe --device <device> --out data/experiments/<新目录> --resume --cache --queue` 验证整曲线、主备恢复、跨进程缓存与队列切换。缓存检查要求驱动可导出二进制。将 `--resume --cache --queue` 换成 `--resume-only --resume-source <旧版程序>` 可单独复测旧版生成的中间检查点。
 
-[PARAM3 配对基准](../bench/bench_opencl_param3.py)需要两个独立程序和各自的生产内核目录。为避免 DLL 资源根覆盖命令行选择，基准会拒绝旁边存在 `ecm_opencl.dll` 的宿主。下面的例子使用 4060 Laptop，运行前按本机枚举核实编号。OpenCL 设备编号与 NVIDIA 遥测编号可以不同。
+[PARAM3 配对基准](../bench/bench_opencl_param3.py)可比较两个独立程序及各自的生产内核目录，也可在一个程序内比较多组算子。为避免 DLL 资源根覆盖命令行选择，基准会拒绝旁边存在 `ecm_opencl.dll` 的宿主。下面的例子使用 4060 Laptop，运行前按本机枚举核实编号。OpenCL 设备编号与 NVIDIA 遥测编号可以不同。
 
 ```powershell
 python -B tools/bench/bench_opencl_param3.py --device 1 --expect "4060 Laptop" --smi 1 `
@@ -71,6 +71,15 @@ python -B tools/bench/bench_opencl_param3.py --device 1 --expect "4060 Laptop" -
 
 每档先分别启动一次，再交替运行配对样本。程序记录可执行文件和内核 SHA-256、命令、缓存命中数、编译或加载时间、设备事件、主循环和进程耗时，检查每条曲线的 sigma 和 X。省略 `--smi` 可以在没有 NVIDIA 工具的设备上运行。比较热缓存时先核实每次实测的命中数，口径见 [低位宽性能](../../docs/performance/STAGE1.md#opencl-param3-低位宽性能)。
 
-比较算子时，两侧可以使用同一独立程序和同一内核目录。将上例的模数和批量改为 `--bits 127 224 378 506 --curves 4096`，再加 `--before-ops auto auto --after-ops fips_ptx fips_ptx`。两个参数依次为模乘和模平方的注册 ID，显式 ID 与实际执行不符时基准会报错，避免把回退路径当成候选。便携版改用 `--after-ops fips fips`，仅换 NVIDIA 对称平方用 `--after-ops auto fips_ptx`。每组输出到新目录。整曲线回归在桌面 NVIDIA 可加 `--fips-ptx --resume` 验证混合选型和从默认路径切换到 FIPS 续跑。
+比较算子时，两侧可以使用同一独立程序和同一内核目录。将上例的模数和批量改为 `--bits 127 224 378 506 --curves 4096`，再加 `--before-ops auto auto --after-ops fips_ptx fips_ptx`。两个参数依次为模乘和模平方的注册 ID，显式 ID 与实际执行不符时基准会报错，避免把回退路径当成候选。便携版改用 `--after-ops fips fips`，仅换 NVIDIA 对称平方用 `--after-ops auto fips_ptx`。每组输出到新目录。整曲线回归在桌面 NVIDIA 可加 `--fips-ptx --resume` 验证混合选型和从默认路径切换到 FIOS、FIPS 续跑。
+
+长标量对照可将同一独立程序和内核目录传给 `--before` 和 `--after`，再使用以下参数。基准使用逐次模加减和额外规范化检查作对照，`--after-normalize 0` 只去掉额外检查。也可省略 `--after` 及其相关选项。每个 `--candidate 名称 模乘 平方` 使用自动范围策略。多组候选轮换运行顺序，`fastest_loop` 按预热后的主循环中位数选择。检查 `*_operators`、`*_reductions` 和 `*_wide_inputs` 确认实际执行路径。跨版本比较时，旧程序需要能读取 `[stage1] hardware`。
+
+```powershell
+--bits 127 224 378 506 --curves 1024 --b1 20000 --samples 3 `
+    --before-ops auto auto --before-normalize 1 --after-ops auto auto --after-normalize 0 `
+    --candidate cios auto auto `
+    --candidate hybrid fios fips_ptx --candidate ptx fips_ptx fips_ptx --candidate fios fios fios
+```
 
 只比较附加归一化时，两侧指定相同算子，追加 `--before-normalize 1 --after-normalize 0`。脚本还会核对每个标量位实际启用的附加归一化次数。比较大批量结果写出时，用两个独立构建，指定 `--before-ops fips_ptx fips_ptx --after-ops fips_ptx fips_ptx --bits 224 --curves 32768`，保持附加归一化默认值。

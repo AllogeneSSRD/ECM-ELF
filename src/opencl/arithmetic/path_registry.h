@@ -64,6 +64,9 @@ struct EcmMontPathDescriptor {
     uint8_t coop_work_group_size;
     uint16_t local_scratch_u32;
     bool has_local_variant = false;
+    // Private mul/sqr contract: inputs in [0,2N) produce a result in [0,N)
+    // under the PARAM3 headroom rule. No such claim for the LDS variant.
+    bool canonical_from_2n = false;
 };
 
 struct EcmAddSubPathDescriptor {
@@ -135,6 +138,7 @@ struct EcmStage1KernelBuildPlan {
     bool local;
     int wg_size;
     bool compact_cios = false;
+    bool wide_inputs = false;
 };
 
 bool ecm_path_limbs_fits(uint32_t min_limbs, uint32_t max_limbs, uint32_t limbs);

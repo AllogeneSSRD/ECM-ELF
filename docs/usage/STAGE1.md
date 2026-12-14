@@ -56,7 +56,7 @@ CPU Stage1 的实际模数超过 10240 位时，`cpu_implementation = "auto"` �
 
 也可用 `cpu_implementation = "simd[:6144], scalar[:4096], gwnum[4096:], auto[]"`。规则按顺序检查剥除已知因子后的实际模数位宽和后端能力。区间左闭右开，省略边界表示最小值或无上限。`[]` 等价于 `[:]`，空字符串等价于 `auto`。
 
-全局默认值与当前 worker 的覆盖合并后，按最终 `target` 应用运行选项。GPU 任务保留配置中的 CPU 实现、归约及点乘链预设，CPU 任务保留 GPU 算法预设，切换目标时可复用这些配置。TOML 仍校验当前 worker 的选项值。为 GPU 任务显式指定非默认 `--impl`、`--reduction` 或 `--cpu-mont-chain` 会报错。CPU 任务拒绝显式指定的 `--gpu-algorithm` 和非自动的 `--gpu-backend`。
+全局默认值与当前 worker 的覆盖合并后，按最终硬件选择应用运行选项。`[stage1]` 使用 `hardware`，兼容旧名 `target`，同时出现时以 `hardware` 为准。扁平 `[worker.N]` 仍用 `target` 覆盖 Stage1，`hardware` 覆盖 Stage2。GPU 任务保留配置中的 CPU 实现、归约及点乘链预设，CPU 任务保留 GPU 算法预设，切换目标时可复用这些配置。TOML 仍校验当前 worker 的选项值。为 GPU 任务显式指定非默认 `--impl`、`--reduction` 或 `--cpu-mont-chain` 会报错。CPU 任务拒绝显式指定的 `--gpu-algorithm` 和非自动的 `--gpu-backend`。
 
 **Windows x64 使用 GWNUM**。将 `gwnum.dll` 放在 worker 同目录，指定 `--impl gwnum` 或在 `[stage1]` 设置 `cpu_implementation = "gwnum"`。适用于 Montgomery PARAM0 和 Edwards。
 
@@ -69,7 +69,7 @@ CPU Stage1 的实际模数超过 10240 位时，`cpu_implementation = "auto"` �
 
 [构建与运行](BUILD.md#cpu-stage1-本地-gwnum-316) · [CPU 单核测试](../performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐)
 
-CPU Montgomery PARAM0 的 IFMA 路径默认使用二进制 ladder。可添加 `--cpu-mont-chain prac`，或在 `[stage1]` 设置 `cpu_montgomery_chain = "prac"`、`target = "cpu"`、`param = "m0"` 和 `cpu_implementation = "simd"`。`cpu_prac_search` 可设为 1～50，默认 7。相同 B1、标量倍数和搜索宽度共用 `exponent_cache_dir` 中的计划。末点分母与模数不互素时用 ladder 复核。构造遇到不可逆分母或奇异曲线时直接走 ladder。续跑检查点时沿用原点乘方式和搜索宽度。
+CPU Montgomery PARAM0 的 IFMA 路径默认使用二进制 ladder。可添加 `--cpu-mont-chain prac`，或在 `[stage1]` 设置 `cpu_montgomery_chain = "prac"`、`hardware = "cpu"`、`param = "m0"` 和 `cpu_implementation = "simd"`。`cpu_prac_search` 可设为 1～50，默认 7。相同 B1、标量倍数和搜索宽度共用 `exponent_cache_dir` 中的计划。末点分母与模数不互素时用 ladder 复核。构造遇到不可逆分母或奇异曲线时直接走 ladder。续跑检查点时沿用原点乘方式和搜索宽度。
 
 ## GPU 算法选择
 
@@ -104,7 +104,7 @@ CUDA Stage1 本机和发布构建都包含 PARAM0 PRAC。默认点乘链为 ladd
 
 ```toml
 [stage1]
-target = "gpu"
+hardware = "gpu"
 stage1_gpu_backend = "cuda"
 gpu_algorithm = "cgbn"
 param = "m0"
@@ -135,23 +135,25 @@ cmake --build $build --config Release --target prepare_prac_cache
 
 ### OpenCL PARAM3 低位宽乘法
 
-Montgomery PARAM3 选择 OpenCL 的 `cgbn` 算法时，可分别指定模乘和模平方。默认按注册表选择。192、256、384、512 位容器可手动选便携 `fips`，桌面 NVIDIA 还可用 `fips_ptx`。实际模数最多 506 位，必须给阶梯保留 6 位余量。
+Montgomery PARAM3 选择 OpenCL 的 `cgbn` 算法时，可分别指定模乘和模平方。默认按注册表选择。192、256、384、512 位容器可手动选便携 `fips`，桌面 NVIDIA 还可用 `fips_ptx`。这两种 FIPS 支持的模数最多 506 位。便携 `fios` 还支持 768 和 1024 位容器，模数最多 1018 位。各档容器均须为阶梯保留 6 位余量。
 
 ```toml
 [stage1]
 param = "m3"
-target = "gpu"
+hardware = "gpu"
 stage1_gpu_backend = "opencl"
 gpu_algorithm = "cgbn"
 opencl_kernel_mul = "fips_ptx"
 opencl_kernel_sqr = "fips_ptx"
 ```
 
-命令行可用 `--mul fips_ptx --sqr fips_ptx` 覆盖配置。两项独立选择，只给 `--sqr fips` 可保留默认模乘并启用对称平方。若配置已指定模乘，另给 `--mul auto` 恢复自动模乘。非 NVIDIA 上的 PTX 请求、超出范围的位宽按相应算子自动回退。以日志 `GPU: stage1 operators` 中的实际 ID 为准。选中低位宽 FIPS 后不支持 `--local`。首次编译和加载开销见[实测对照](../performance/STAGE1.md#opencl-param3-fips)。
+命令行可用 `--mul fips_ptx --sqr fips_ptx` 覆盖配置。两项独立选择，只给 `--sqr fips` 可保留默认模乘并启用对称平方。若配置已指定模乘，另给 `--mul auto` 恢复自动模乘。非 NVIDIA 上的 PTX 请求、超出范围的位宽按相应算子自动回退。以日志 `GPU: stage1 operators` 中的实际 ID 为准。FIOS 与低位宽 FIPS 均不支持 `--local`。
+
+长任务可对照 `--mul fios --sqr fips_ptx` 和上面的全 PTX 组合。[主循环实测](../performance/STAGE1.md#opencl-param3-长标量主循环)按位宽列出差异。默认保留自动模乘和平方选型，满足范围条件时每位省去八次额外规范化检查，允许部分加减结果直接参与乘法。日志显示 `extra_normalize=0 wide_inputs=1`。显式指定加、减或短乘实现时保留逐次模加减。诊断用 `--force-normalize 0` 保留逐次模加减并跳过额外检查，`--force-normalize 1` 同时恢复额外检查。生产运行建议省略此参数。
 
 ### OpenCL Edwards
 
-桌面 `ecm.exe` 可用 OpenCL 在奇数模数上批量运行 Edwards，最高 1024 bit。通过 `param = "e"`、`target = "gpu"` 和 `stage1_gpu_backend = "opencl"` 选择后端。直接输入示例使用 OpenCL 编号 1：
+桌面 `ecm.exe` 可用 OpenCL 在奇数模数上批量运行 Edwards，最高 1024 bit。通过 `param = "e"`、`hardware = "gpu"` 和 `stage1_gpu_backend = "opencl"` 选择后端。直接输入示例使用 OpenCL 编号 1：
 
 ```powershell
 '(2^521-1)' | .\ecm.exe --hardware gpu --param e --gpu-backend opencl -d 1 --naf-w 6 -sigma 20260922 -gpucurves 256 -savea ed.save 1000 0
@@ -179,7 +181,7 @@ opencl_kernel_sqr = "fips_ptx"
 '(2^521-1)' | .\ecm_cuda.exe --hardware gpu --param e --gpu-algorithm thread -d 1 --wg 128 --naf-w 6 -sigma 20260922 -gpucurves 6144 -savea ed.save 1000 0
 ```
 
-也可在 `[stage1]` 设置 `param = "e"`、`target = "gpu"`、`stage1_gpu_backend = "cuda"`、`gpu_algorithm = "thread"`（或 `3`）。`thread_block_size` 可取 32、64、128 或 256，默认 128，`--wg` 可覆盖。512 bit 以内使用 PTX FIPS 模乘与对称平方，更宽的容器使用 CIOS。日志的 `backend=cuda-thread` 后显示实际容器、TPB、模乘、平方、寄存器、每线程本地存储和 NAF 恢复位置。CUDA thread 检查点由同一路径恢复，完成后的 Edwards save 可交给现有 Stage2。 [设备与检查点布局](../architecture/OPENCL.md#cuda-原生一线程一曲线) · [4060 Laptop 对照](../performance/STAGE1.md#cuda-与-opencl-一线程一曲线)
+也可在 `[stage1]` 设置 `param = "e"`、`hardware = "gpu"`、`stage1_gpu_backend = "cuda"`、`gpu_algorithm = "thread"`（或 `3`）。`thread_block_size` 可取 32、64、128 或 256，默认 128，`--wg` 可覆盖。512 bit 以内使用 PTX FIPS 模乘与对称平方，更宽的容器使用 CIOS。日志的 `backend=cuda-thread` 后显示实际容器、TPB、模乘、平方、寄存器、每线程本地存储和 NAF 恢复位置。CUDA thread 检查点由同一路径恢复，完成后的 Edwards save 可交给现有 Stage2。 [设备与检查点布局](../architecture/OPENCL.md#cuda-原生一线程一曲线) · [4060 Laptop 对照](../performance/STAGE1.md#cuda-与-opencl-一线程一曲线)
 
 ### 队列与交接
 
@@ -201,7 +203,7 @@ GPU Edwards 用 `--param e` 和不带参数化前缀的 sigma。已知素因子�
 
 ## AMD XDNA NPU Montgomery PARAM3
 
-Windows 上可用 `--hardware npu --param m3`，或在 TOML 的 `[stage1]` 写入 `target = "npu"` 和 `param = "m3"`。需要 AMD XDNA 2、可用的 IRON、Peano 与 XRT，以及构建时部署到 `ecm.exe` 旁的 `xdna/` 资源。先激活 IRON，再指定它的 Python 解释器。以下命令使用本机开发环境，并把 PARAM3 存档写入 `param3.save`。
+Windows 上可用 `--hardware npu --param m3`，或在 TOML 的 `[stage1]` 写入 `hardware = "npu"` 和 `param = "m3"`。需要 AMD XDNA 2、可用的 IRON、Peano 与 XRT，以及构建时部署到 `ecm.exe` 旁的 `xdna/` 资源。先激活 IRON，再指定它的 Python 解释器。以下命令使用本机开发环境，并把 PARAM3 存档写入 `param3.save`。
 
 ```powershell
 . 'D:\AppData\RyzenAI-Dev\Enter-RyzenAI.ps1'
@@ -237,7 +239,7 @@ Edwards NTT 的 `edwards_naf_window_bits = 0` 按调优表选择吞吐最高的�
 config_version = 4
 
 [stage1]
-target = "gpu"
+hardware = "gpu"
 param = "m0"
 gpu_algorithm = "NTT"
 stage1_gpu_device = 1

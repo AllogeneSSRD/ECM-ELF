@@ -1,15 +1,36 @@
 // ECM stage1 ladder — operator-free; implementations bound via ECM_STAGE1_*_IMPL macros.
 
+// Inputs to a pair are canonical. For the selected Montgomery operators,
+// [0,2N) intermediates are safe until the immediately following product.
+// Read both words before either write: the first two pairs alias x and diff.
+static inline void ladder_pair(uint *sum, uint *diff, const uint *x, const uint *y,
+                               const uint *n, uint limbs) {
+#if ECM_STAGE1_WIDE_INPUTS
+    ulong plus = 0, minus = 1;
+    #pragma unroll
+    for (uint j = 0; j < MAX_LIMBS; ++j) {
+        const uint a = x[j], b = y[j];
+        plus += (ulong)a + b;
+        // x + N + ~y + 1 modulo R equals x + N - y in [1,2N).
+        minus += (ulong)a + n[j] + (~b);
+        sum[j] = (uint)plus;
+        diff[j] = (uint)minus;
+        plus >>= 32;
+        minus >>= 32;
+    }
+#else
+    add_mod(sum, x, y, n, limbs);
+    (void)sub_mod(diff, x, y, n, limbs);
+#endif
+}
+
 static inline void double_add_v2(uint *q, uint *u, uint *w, uint *v, uint d, const uint *N,
                                  uint np0, uint limbs) {
     uint t[MAX_LIMBS], CB[MAX_LIMBS], DA[MAX_LIMBS], AA[MAX_LIMBS], BB[MAX_LIMBS];
     uint K[MAX_LIMBS], dK[MAX_LIMBS];
 
-    add_mod(t, v, w, N, limbs);
-    (void)sub_mod(v, v, w, N, limbs);
-
-    add_mod(w, u, q, N, limbs);
-    (void)sub_mod(u, u, q, N, limbs);
+    ladder_pair(t, v, v, w, N, limbs);
+    ladder_pair(w, u, u, q, N, limbs);
 
     mont_mul(CB, t, u, N, np0, limbs);
     maybe_mont_normalize(CB, N, limbs);
@@ -29,12 +50,16 @@ static inline void double_add_v2(uint *q, uint *u, uint *w, uint *v, uint d, con
     mp_copy(dK, K, limbs);
     special_mult(dK, d, N, np0, limbs);
 
+#if ECM_STAGE1_WIDE_INPUTS
+    // K stays canonical for the single-limb reduction above.
+    (void)mp_add_n(u, BB, dK, MAX_LIMBS);
+#else
     add_mod(u, BB, dK, N, limbs);
+#endif
     mont_mul(u, K, u, N, np0, limbs);
     maybe_mont_normalize(u, N, limbs);
 
-    add_mod(w, DA, CB, N, limbs);
-    (void)sub_mod(v, DA, CB, N, limbs);
+    ladder_pair(w, v, DA, CB, N, limbs);
 
     mont_sqr(w, w, N, np0, limbs);
     maybe_mont_normalize(w, N, limbs);

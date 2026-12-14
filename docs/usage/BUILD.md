@@ -216,7 +216,7 @@ Windows x64 的 `ecm.exe` 与 `ecm_cuda.exe` 默认包含 GWNUM 加载接口。�
 
 省略 `-GwNumRoot` 时使用 `.refactor/p95v3106b01.source/gwnum`。脚本优先复用已有的 `gwnum64.lib`，缺失时在上游目录执行 `nmake /f compil64 gwnum64.lib`。若上游构建还需重编汇编对象，按其 makefile 将 `uasm64` 和 `strip` 加入 PATH。
 
-本机 CPU 构建可直接使用 `build_local/cpu/bin/ecm.exe` 和同目录的 `gwnum.dll`。如果只编译了插件，将其放在 worker 旁。TOML v4 的 `[stage1]` 使用 `target = "cpu"`、`param = "e"` 或 `"m0"`、`cpu_implementation = "gwnum"`。也可使用 `--target cpu --param e --impl gwnum`。单值 `auto` 仍按 GMP 和 IFMA 规则选择。
+本机 CPU 构建可直接使用 `build_local/cpu/bin/ecm.exe` 和同目录的 `gwnum.dll`。如果只编译了插件，将其放在 worker 旁。TOML v4 的 `[stage1]` 使用 `hardware = "cpu"`、`param = "e"` 或 `"m0"`、`cpu_implementation = "gwnum"`。也可使用 `--target cpu --param e --impl gwnum`。单值 `auto` 仍按 GMP 和 IFMA 规则选择。
 
 插件分别协商 Montgomery ladder、Edwards 初始化和 Edwards NAF 主循环接口。只提供初始化接口的旧插件无法执行 Edwards NAF。显式选择时缺库或接口不兼容会报错，位宽列表可继续尝试后续候选。见 [GWNUM 算术与 ABI](../architecture/GWNUM.md#cpu-stage1-算术与结果边界) 与 [许可及分发边界](../reference/GWNUM_LICENSE.md)。
 

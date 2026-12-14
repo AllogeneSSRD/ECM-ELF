@@ -16,7 +16,7 @@ struct Request {
     uint32_t tpi = 8;
     bool local = false;
     int work_group = 0;
-    int normalize = 1;
+    int normalize = -1;
     int fused_unroll = 2;
 };
 

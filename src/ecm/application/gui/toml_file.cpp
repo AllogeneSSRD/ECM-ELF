@@ -146,7 +146,7 @@ std::pair<std::string, std::string> TomlFile::display_path(const std::string &se
         return {};
     const int worker = ecm_config::toml_worker(section);
     if (!worker)
-        return {option->toml_table, option->toml_key};
+        return {option->toml_table, ecm_config::toml_public_key(*option, false)};
     if (option->global_only)
         return {};
     return {"worker." + std::to_string(worker), option->toml_key};

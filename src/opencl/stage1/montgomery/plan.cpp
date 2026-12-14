@@ -59,6 +59,11 @@ bool resolve(const Request& r, Plan& plan, std::string& error) {
     if (!wg && r.local) wg = limbs <= 128 ? 16 : 8;
     plan.build = opencl_ecm_stage1_make_build_plan(limbs, tpi, mul, sqr, add, sub, sm,
         r.normalize, r.fused_unroll == 1 ? 1 : 2, r.local, wg);
+    // Keep explicit operator tests and normalization overrides on the
+    // canonical ladder. Automatic elision already checked both contracts.
+    plan.build.wide_inputs = r.normalize < 0 && !plan.build.stage1_force_normalize &&
+        opencl_ecm_path_is_auto(ops.add) && opencl_ecm_path_is_auto(ops.sub) &&
+        opencl_ecm_path_is_auto(ops.short_mul);
     // Cap the outer loop only for measured fixed CIOS families. The inner
     // loop remains unrolled for scalar promotion.
     auto fixed_cios = [](const EcmMontPathDescriptor* op) {

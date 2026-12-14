@@ -11,7 +11,7 @@ Put the required `config_version = 4` before the first table. See [configuration
 - `[shared]` contains settings used by both stages.
 - `[stage1]` and `[stage2]` contain settings specific to each stage.
 - `[gui]` contains GUI-wide settings. Workers cannot override them.
-- `[worker.N]` configures worker N (1–1000000). Use the same flat key as in its global table.
+- `[worker.N]` configures worker N (1–1000000). Use the worker key listed for each option. For hardware overrides, use `target` for Stage1 and `hardware` for Stage2.
 
 From lowest to highest priority, the program applies built-in defaults, the global table, the matching worker table and CLI arguments. Duplicate keys or tables, unknown tables, missing values and unclosed strings cause errors. `worktodo.txt` uses separate `[Worker #N]` sections. The program does not read INI files.
 
@@ -231,7 +231,7 @@ cpu_montgomery_chain = "ladder"
 
 Type `string` · Range `[ladder|prac]` · Worker override `[worker.N] cpu_montgomery_chain` · Level `advanced`.
 
-Montgomery CPU point multiplication. prac requires target=cpu, curve=mont, impl=simd and B1 in 2..4294967295. It shares the scalar convention and final save format with ladder, with its own in-flight checkpoint state.
+Montgomery CPU point multiplication. prac requires hardware=cpu, curve=mont, impl=simd and B1 in 2..4294967295. It shares the scalar convention and final save format with ladder, with its own in-flight checkpoint state.
 
 ### cpu_prac_search
 
@@ -434,6 +434,20 @@ handoff_worktodo_file = ""
 Type `string` · Range `<path>` · Worker override `[worker.N] handoff_worktodo_file` · Level `advanced`.
 
 Destination queue when auto_stage2=1. Empty inherits this worker's effective shared worktodo_file. Accepts an absolute file path or a filename/relative path resolved beside ecm.toml. Save filenames in delivered tasks are absolute. Stage2 finished receipts use the receiving worker's stage2_finished setting from this TOML. Worker sections can override this setting.
+
+<a id="target"></a>
+
+<a id="stage1-hardware"></a>
+
+### hardware
+
+```toml
+hardware = "gpu"
+```
+
+Type `string` · Range `[cpu|gpu|npu]` · Worker override `[worker.N] target` · Level `core`.
+
+Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. The flat worker override remains target. The old [stage1] target key is accepted when hardware is absent. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware cpu|gpu|npu.
 
 <a id="lcm"></a>
 
@@ -931,16 +945,6 @@ Writing this key explicitly can override implicit worker suffixes, paths or envi
 
 Stage1 submission JSON: seal NF once the whole task completes (B2=B1); publish verified factors immediately as individual curves. Private ledgers live under the output directory data/.
 
-### target
-
-```toml
-target = "gpu"
-```
-
-Type `string` · Range `[cpu|gpu|npu]` · Worker override `[worker.N] target` · Level `core`.
-
-Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware cpu|gpu|npu.
-
 <a id="cuda_thread_block_size"></a>
 
 ### thread_block_size
@@ -1416,6 +1420,8 @@ Type `int|string` · Range `[auto|-1|0|1|slice list]` · Worker override `[worke
 CUDA Stage2 G-tree subtrees. 0 disables, 1 enables four-root subtrees for supported native or carrier Mersenne arithmetic, and auto or -1 uses matching ECM tune results. Auto uses the original path until both modes have qualified results. Ordered slices match the actual cofactor width, including the start and excluding the end. CLI --groot-subtree overrides this policy. Other arithmetic paths use the original tree.
 
 <a id="stage2_execution_device"></a>
+
+<a id="stage2-hardware"></a>
 
 ### hardware
 

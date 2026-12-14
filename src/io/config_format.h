@@ -460,12 +460,27 @@ inline std::string toml_binding_section(const std::string& table, int worker) {
     return section;
 }
 
+// Flat worker keys must remain unique across both stages.
+inline const char* toml_public_key(const TomlOptionMeta& option, bool worker) {
+    if (!worker) {
+        for (const auto& key : toml_scoped_keys)
+            if (std::string_view(option.toml_table) == key.table && std::string_view(option.toml_key) == key.flat)
+                return key.global;
+    }
+    return option.toml_key;
+}
+
 inline TomlAddress toml_address(const std::string& table, const std::string& source_key) {
     const auto path = toml_path(source_key);
     if (path.size() != 1 || path.front().find('.') != std::string::npos)
         throw std::runtime_error("TOML keys must be flat; use the documented key with underscores");
     const int worker = toml_table_worker(table);
     TomlAddress address{toml_binding_section(worker ? "workers.1" : table, worker), path.front(), worker};
+    if (!worker) {
+        for (const auto& key : toml_scoped_keys)
+            if (table == key.table && address.key == key.global)
+                address.key = key.flat;
+    }
     for (const auto& rename : toml_renamed_keys)
         if (address.key == rename.previous) {
             address.key = rename.current;
@@ -594,8 +609,8 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
                 if (!option && l.worker_scope > 0)
                     throw std::runtime_error("unknown worker option: " + l.source_key);
                 l.recognized = option != nullptr;
-                if (option && parsed_key.front() != option->toml_key)
-                    renamed_entries.emplace_back(lines.size(), source_section + "." + option->toml_key);
+                if (option && parsed_key.front() != toml_public_key(*option, l.worker_scope != 0))
+                    renamed_entries.emplace_back(lines.size(), source_section + "." + toml_public_key(*option, l.worker_scope != 0));
                 const bool string_array = option && std::string_view(option->type) == "string_array";
                 if (string_array && !l.source_value.empty() && l.source_value.front() == '[') {
                     auto part = l.source_value;

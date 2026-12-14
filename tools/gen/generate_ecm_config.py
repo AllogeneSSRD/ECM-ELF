@@ -7,6 +7,7 @@ Generated files are committed; building/running the C++ programs needs no Python
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -79,11 +80,16 @@ def load_schema():
     if schema.get("aliases"):
         raise ValueError("legacy configuration aliases are not supported")
     keys = set()
+    global_keys = set()
     for option in public_options(schema):
         table, key = toml_table(option), toml_key(option)
         if not re.fullmatch(r"[a-z][a-z0-9_]*", key) or key in keys:
             raise ValueError(f"invalid or duplicate TOML key: {table}.{key}")
         keys.add(key)
+        public = global_toml_key(option)
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", public) or (table, public) in global_keys:
+            raise ValueError(f"invalid or duplicate global TOML key: {table}.{public}")
+        global_keys.add((table, public))
         conversion = option.get("toml_conversion", "")
         if conversion not in ("", "bool01", "nonzero_bool") and not re.fullmatch(
                 r"enum:[a-z][a-z0-9_]*(?:\|[a-z][a-z0-9_]*)+", conversion):
@@ -269,6 +275,10 @@ def toml_table(option):
     return option.get("toml_table", "worker.1" if option["owner"] == "worker" else config_table(option))
 
 
+def global_toml_key(option):
+    return option.get("global_toml_key", toml_key(option))
+
+
 def toml_key(option):
     return option.get("toml_key", option["key"])
 
@@ -371,7 +381,7 @@ def toml_template(schema, example):
                        (example or o.get("template_level") == "core")):
             # Direct Stage1 uses different defaults when tmp_dir or verbose is absent.
             active = option["key"] in ("worktodo", "curve", "target", "tmp_dir", "verbose", "autostart")
-            assignment = ("" if active else "# ") + f"{toml_key(option)} = {toml_literal(option, example=True)}"
+            assignment = ("" if active else "# ") + f"{global_toml_key(option)} = {toml_literal(option, example=True)}"
             out.extend(toml_option_lines(option, assignment))
             out.append("")
     if example:
@@ -394,7 +404,7 @@ REFERENCE_TEXT = {
             "- `[shared]` contains settings used by both stages.",
             "- `[stage1]` and `[stage2]` contain settings specific to each stage.",
             "- `[gui]` contains GUI-wide settings. Workers cannot override them.",
-            "- `[worker.N]` configures worker N (1–1000000). Use the same flat key as in its global table.", "",
+            "- `[worker.N]` configures worker N (1–1000000). Use the worker key listed for each option. For hardware overrides, use `target` for Stage1 and `hardware` for Stage2.", "",
             "From lowest to highest priority, the program applies built-in defaults, the global table, the matching worker table and CLI arguments. Duplicate keys or tables, unknown tables, missing values and unclosed strings cause errors. `worktodo.txt` uses separate `[Worker #N]` sections. The program does not read INI files.", "",
             "Each worker validates shared settings and its own stage. The GUI validates shared, GUI and worker settings and previews recognized compute options. See [configuration ownership](architecture/CONFIGURATION.md#按程序职责读取).", "",
             "The shared worktodo path and Stage2 relative paths use the TOML directory. Stage1 usually resolves its paths from the executable directory. See [runtime paths](architecture/CONFIGURATION.md#运行时限制) for details.",
@@ -416,7 +426,7 @@ REFERENCE_TEXT = {
             "- `[shared]` 存放两阶段共用的设置。",
             "- `[stage1]` 和 `[stage2]` 各自存放本阶段的设置。",
             "- `[gui]` 存放 GUI 全局设置，worker 无法覆盖。",
-            "- `[worker.N]` 存放第 N 个 worker 的设置，N 为 1–1000000。覆盖项使用与全局分区完全相同的键名。", "",
+            "- `[worker.N]` 存放第 N 个 worker 的设置，N 为 1–1000000。按各项标注的 worker 键名覆盖。硬件选择分别使用 `target`（Stage1）和 `hardware`（Stage2）。", "",
             "程序依次应用内置默认值、全局分区、对应 worker 分区和命令行参数，后者优先。重复键或表、未知分区、缺失值及未闭合字符串会报错。`worktodo.txt` 使用独立的 `[Worker #N]` 分区。程序不读取 INI 文件。", "",
             "worker 校验共享和本阶段设置。GUI 校验共享、GUI 和 worker 设置，并预览能识别的计算参数。见[配置读取职责](architecture/CONFIGURATION.md#按程序职责读取)。", "",
             "共用 worktodo 与 Stage2 的相对路径基于 TOML 所在目录，其他 Stage1 路径通常基于可执行文件目录。具体规则见[运行时限制](architecture/CONFIGURATION.md#运行时限制)。",
@@ -436,19 +446,22 @@ def toml_reference(schema, language):
     out = [f"# {labels['title']}", "", "<!-- Generated from config/ecm_options.json. -->", "",
            labels["other_language"], "", *labels["intro"], ""]
     originals = list(public_options(schema))
-    occupied_anchors = {toml_key(option).lower() for option in originals}
+    key_counts = Counter(global_toml_key(option) for option in originals)
+    occupied_anchors = set(key_counts)
     for table in ("shared", "stage1", "stage2", "gui", "worker.1"):
         out.extend([f"## [{table}]", ""])
-        for option in sorted((o for o in originals if toml_table(o) == table), key=toml_key):
+        for option in sorted((o for o in originals if toml_table(o) == table), key=global_toml_key):
             worker = table in ("shared", "stage1", "stage2") and not option.get("global_only")
-            key = toml_key(option)
-            override = f"[worker.N] {key}" if worker else labels["no_override"]
+            key = global_toml_key(option)
+            override = f"[worker.N] {toml_key(option)}" if worker else labels["no_override"]
             kind, domain = toml_description_type(option)
             legacy_anchor = option["key"].lower()
             if legacy_anchor not in occupied_anchors:
                 occupied_anchors.add(legacy_anchor)
                 out.extend([f'<a id="{legacy_anchor}"></a>', ""])
             level = labels["levels"][option.get("template_level", "advanced")]
+            if key_counts[key] > 1:
+                out.extend([f'<a id="{table}-{key}"></a>', ""])
             out.extend([f"### {key}", "",
                         "```toml", f"{key} = {toml_literal(option)}", "```", "",
                         labels["metadata"].format(kind=kind, domain=domain, override=override, level=level), ""])
@@ -476,6 +489,12 @@ def toml_schema_header(schema):
                    (config_table(option), option["key"], kind, option["domain"],
                     toml_table(option), toml_key(option), option.get("toml_conversion", ""),
                     option.get("global_only", False))) + "},")
+    out.extend(["};", "struct TomlScopedKey { const char *table, *flat, *global; };",
+                "inline constexpr TomlScopedKey toml_scoped_keys[]={"])
+    for option in public_options(schema):
+        if "global_toml_key" in option:
+            out.append("    {" + ",".join(literal(x) for x in
+                       (toml_table(option), toml_key(option), global_toml_key(option))) + "},")
     out.extend(["};", "struct TomlRenamedKey { const char *previous, *current; };",
                 "inline constexpr TomlRenamedKey toml_renamed_keys[]={"])
     for option in public_options(schema):

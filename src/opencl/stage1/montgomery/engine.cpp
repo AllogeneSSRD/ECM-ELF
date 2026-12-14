@@ -58,6 +58,8 @@ static ecm_ops_profile_counts_t compute_ops_profile_counts(uint64_t kernel_bits_
     ecm_ops_profile_counts_t c;
     c.kernel_bits_processed = kernel_bits_processed;
     c.double_add_calls = calls;
+    // Logical ladder counts include fused sum/difference pairs. The operator
+    // log separately records whether those pairs were reduced before use.
     c.mp_add_mod = calls * 4ull;
     c.mp_sub_mod = calls * 4ull;
     c.mont_mul_priv = calls * 4ull;
@@ -338,8 +340,10 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
                    ckpt_loaded ? " [restored from checkpoint]" : " [computed]");
     ecm_ts_fprintf(stdout, "GPU: OpenCL<%u limbs, %zu WI> kernel, %zu-bit N, s=%llu bits, np0=0x%08x\n",
                    limbs, global, n_log2, (unsigned long long)s_num_bits, np0);
-    ecm_ts_fprintf(stdout, "GPU: stage1 operators: mul=%s, sqr=%s, add=%s, sub=%s, special_mult=%s\n",
-                   build.mul->id, build.sqr->id, build.add->cl_name, build.sub->cl_name, build.special_mult->cl_name);
+    ecm_ts_fprintf(stdout, "GPU: stage1 operators: mul=%s, sqr=%s, add=%s, sub=%s, special_mult=%s "
+                   "extra_normalize=%d wide_inputs=%d\n",
+                   build.mul->id, build.sqr->id, build.add->cl_name, build.sub->cl_name, build.special_mult->cl_name,
+                   build.stage1_force_normalize, int(build.wide_inputs));
     if (checkpoint_interval_ms > 0) {
         ecm_ts_fprintf(stderr, "Checkpoint autosave interval: %.0f seconds\n",
                        checkpoint_interval_ms / 1000.0);

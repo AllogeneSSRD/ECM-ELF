@@ -245,6 +245,10 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"gui","workspace_hide_tab_bar","bool","[false|true]","gui","workspace_hide_tab_bar","",true},
     {"gui","right_hide_tab_bar","bool","[false|true]","gui","right_hide_tab_bar","",true},
 };
+struct TomlScopedKey { const char *table, *flat, *global; };
+inline constexpr TomlScopedKey toml_scoped_keys[]={
+    {"stage1","target","hardware"},
+};
 struct TomlRenamedKey { const char *previous, *current; };
 inline constexpr TomlRenamedKey toml_renamed_keys[]={
     {"device","hardware"},

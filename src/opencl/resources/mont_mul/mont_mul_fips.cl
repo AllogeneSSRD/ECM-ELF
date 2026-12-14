@@ -59,7 +59,7 @@ static inline void param3_fips(uint *out, const uint *a, const uint *b,
         }
         carry = s.hi + (s.lo >> 32);
     }
-    // a,b < n and n < R/64 imply REDC(a*b) < 2n < R. One subtraction
+    // a,b < 2n and n < R/64 imply REDC(a*b) < 2n < R. One subtraction
     // suffices. Defer all writes until the last input read (in-place calls).
     uint d[MAX_LIMBS];
     ulong borrow = 0;

@@ -102,12 +102,14 @@ verbose = true  # bool: [false|true|0|1] | default=true
 # Windows GPU 工作程序。auto 优先同目录的 CUDA 程序及所选编号可见的 CUDA 设备，其次 OpenCL。显式选择
 # 要求安装对应程序。设备编号按选中后端解释。--gpu-backend 优先。
 
-target = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
-# Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. stage1_gpu_backend selects CUDA or desktop
-# OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware
-# cpu|gpu|npu.
-# 选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU
-# 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。
+hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
+# Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. The flat worker override remains target. The
+# old [stage1] target key is accepted when hardware is absent. stage1_gpu_backend selects CUDA or
+# desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI:
+# --hardware cpu|gpu|npu.
+# 选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。扁平 worker 覆盖仍用 target。未指定 hardware 时
+# 兼容 [stage1] 下的旧键 target。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery
+# PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。
 
 # cpu_implementation = "auto"  # string: [auto|simd|scalar|gwnum|slice list|empty] | default="auto"
 # Stage1 arithmetic policy when the target is CPU. A single mode forces its usual behavior; auto or

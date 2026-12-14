@@ -35,7 +35,7 @@ python tools/refactor/migrate_ecm_config.py ecm.toml --gui-state old-gui-state.t
 
 - `[shared]` 供两阶段共用，`[stage1]` 和 `[stage2]` 各自管理本阶段的设置。
 - `[gui]` 存放界面偏好、布局和计算程序路径。`[worker.N]` 存放第 N 个 worker 的启动设置和覆盖值，N 为 1…1000000。
-- 每个键名在整个配置定义中唯一。覆盖时把同一个键写在 `[worker.N]`，例如用 `handoff_mode = "off"` 覆盖 `[stage1]` 的同名设置。点号只用于写表头中的 worker 编号。
+- 键名在所属表中唯一。扁平 `[worker.N]` 通常沿用全局键名，例如 `handoff_mode = "off"`。两个阶段的全局硬件键均为 `hardware`，worker 中分别用 `target` 覆盖 [Stage1](../ECM_TOML_REFERENCE.zh-CN.md#stage1-hardware)、`hardware` 覆盖 [Stage2](../ECM_TOML_REFERENCE.zh-CN.md#stage2-hardware)。`[stage1]` 未写 `hardware` 时仍接受旧名 `target`。点号只用于写表头中的 worker 编号。
 - `[shared]` 的队列、跳过规则和调优文件可按 worker 覆盖，同时作用于两个阶段。工作流 worker 数量、共享日志、滚动上限和完成记录是全局配置。
 
 键名和表名区分大小写。键只能放在所属表及允许的 worker 表。运行选项依次合并内置默认值、全局表、当前 worker 覆盖和允许的命令行选项。曲线构造等任务字段采用任务及存档规则，Stage2 的 [B2 优先级](../usage/STAGE2.md) 单独定义。`worktodo.txt` 中的任务仍按 `[Worker #N]` 分区。

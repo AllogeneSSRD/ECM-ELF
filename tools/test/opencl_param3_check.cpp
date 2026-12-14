@@ -58,10 +58,12 @@ static void check_host() {
             require((std::string(b.add->id).find("asm_") == 0) == (vendor == GPU_AMD), "ASM selection");
             require(b.compact_cios == (vendor == GPU_NVIDIA && (width == 384 || width == 512)),
                     "CIOS outer unroll policy");
+            require(b.stage1_force_normalize == int(width > 1024), "CIOS normalization policy");
             const auto text = source(p);
             if (width < 1024) require(text.find("mont_mul_unroll_1024b") == std::string::npos, "wide dependency");
             r.local = true;
             const auto local = selected(r);
+            require(local.build.stage1_force_normalize == 1, "LDS canonical range not assumed");
             require(!local.build.compact_cios, "local CIOS unroll policy");
             const auto paths = opencl_ecm_stage1_kernel_source_paths(local.build);
             source(local);
@@ -121,6 +123,31 @@ static void check_host() {
         require(!strcmp(selected(f).build.mul->id, !strcmp(id,"fips") ? id : "unroll_192b"),
                 "FIPS vendor policy");
     }
+    Request mixed_range{250, {"fios", "fips"}, OS_WINDOWS, GPU_NVIDIA};
+    auto canonical = selected(mixed_range);
+    require(canonical.build.wide_inputs && !canonical.build.stage1_force_normalize, "automatic canonical combination");
+    mixed_range.normalize = 0;
+    auto narrow = selected(mixed_range);
+    require(!narrow.build.wide_inputs && !narrow.build.stage1_force_normalize &&
+            !opencl_ecm_stage1_build_plan_equal(canonical.build, narrow.build), "wide input plan identity");
+    mixed_range.normalize = -1;
+    mixed_range.operators.add = "fused";
+    require(!selected(mixed_range).build.wide_inputs, "explicit add must be exercised");
+    mixed_range.operators.add = nullptr;
+    mixed_range.normalize = 1;
+    auto forced = selected(mixed_range);
+    require(forced.build.stage1_force_normalize &&
+            !opencl_ecm_stage1_build_plan_equal(forced.build, canonical.build), "forced normalization");
+    mixed_range.normalize = -1;
+    mixed_range.operators.sqr = "priv_opt";
+    require(selected(mixed_range).build.stage1_force_normalize == 1, "unverified square range");
+    mixed_range.operators = {"priv_opt", "fios"};
+    require(selected(mixed_range).build.stage1_force_normalize == 1, "unverified multiplier range");
+    mixed_range.normalize = 0;
+    require(!selected(mixed_range).build.stage1_force_normalize, "disabled normalization");
+    mixed_range.modulus_bits = 1019;
+    mixed_range.operators = {"fios", "fios"};
+    require(!strcmp(selected(mixed_range).build.mul->id, "unroll_1536b"), "FIOS width fallback");
     r.modulus_bits = 8187;
     require(selected(r).build.limbs == 272, "generic 8704");
     r.modulus_bits = 9210;
@@ -143,7 +170,12 @@ static void check_host() {
 // In-place operands exercise the same aliasing as the ladder.
 static const char* probe = R"cl(
 __kernel void probe(__global uint *rows, uint np0) {
-    uint j = get_global_id(0), k = j * 8 * MAX_LIMBS;
+#if ECM_STAGE1_WIDE_INPUTS
+    const uint slots = 12;
+#else
+    const uint slots = 8;
+#endif
+    uint j = get_global_id(0), k = j * slots * MAX_LIMBS;
     uint n[MAX_LIMBS], a[MAX_LIMBS], b[MAX_LIMBS], t[MAX_LIMBS];
     for (uint i=0;i<MAX_LIMBS;i++) {
         n[i]=rows[k+i]; a[i]=rows[k+MAX_LIMBS+i]; b[i]=rows[k+2*MAX_LIMBS+i];
@@ -155,6 +187,16 @@ __kernel void probe(__global uint *rows, uint np0) {
     RESET; add_mod(t,t,b,n,MAX_LIMBS); STORE(5);
     RESET; sub_mod(t,t,b,n,MAX_LIMBS); STORE(6);
     RESET; special_mult(t,0xffffffffu-j,n,np0,MAX_LIMBS); STORE(7);
+#if ECM_STAGE1_WIDE_INPUTS
+    uint s[MAX_LIMBS];
+    RESET; ladder_pair(s,t,t,b,n,MAX_LIMBS); STORE(8);
+    mp_copy(t,s,MAX_LIMBS); STORE(9);
+    // Add N to both inputs, including the N-1 cases. REDC must return
+    // the same canonical words, even for a = b = 2N-1.
+    mp_add_n(t,a,n,MAX_LIMBS); mp_add_n(s,b,n,MAX_LIMBS);
+    mont_mul(t,t,s,n,np0,MAX_LIMBS); STORE(10);
+    mp_add_n(t,a,n,MAX_LIMBS); mont_sqr(t,t,n,np0,MAX_LIMBS); STORE(11);
+#endif
 }
 )cl";
 
@@ -164,7 +206,7 @@ using Handle = std::unique_ptr<std::remove_pointer_t<T>, decltype(release)>;
 static void check_gpu(cl::context_t& ctx, const Request& request) {
     const auto p = selected(request);
     const auto& b = p.build;
-    const size_t count = 32, words = b.limbs;
+    const size_t count = 32, words = b.limbs, slots = b.wide_inputs ? 12 : 8;
     auto text = source(p) + probe;
     auto options = opencl_ecm_stage1_generate_build_options(b);
     cl_int err;
@@ -173,7 +215,7 @@ static void check_gpu(cl::context_t& ctx, const Request& request) {
     require(program && err == CL_SUCCESS, "device build");
     Handle<cl_kernel, clReleaseKernel> kernel(clCreateKernel(program.get(), "probe", &err), clReleaseKernel);
     require(kernel && !err, "create probe");
-    std::vector<uint32_t> rows(count * words * 8);
+    std::vector<uint32_t> rows(count * words * slots);
     std::mt19937 random(20261213);
     mpz_t n, a, v, x, ri, inv32;
     mpz_inits(n, a, v, x, ri, inv32, nullptr);
@@ -198,7 +240,7 @@ static void check_gpu(cl::context_t& ctx, const Request& request) {
         operand(a, j < 9 ? j / 3 : 3);
         operand(v, j < 9 ? j % 3 : 3);
         auto store = [&](size_t slot, mpz_srcptr value) {
-            mpz_export(rows.data() + (8*j + slot)*words, nullptr, -1, 4, 0, 0, value);
+            mpz_export(rows.data() + (slots*j + slot)*words, nullptr, -1, 4, 0, 0, value);
         };
         store(0,n); store(1,a); store(2,v);
         mpz_mul(x,a,v); mpz_mul(x,x,ri); mpz_mod(x,x,n); store(3,x);
@@ -206,11 +248,17 @@ static void check_gpu(cl::context_t& ctx, const Request& request) {
         mpz_add(x,a,v); mpz_mod(x,x,n); store(5,x);
         mpz_sub(x,a,v); mpz_mod(x,x,n); store(6,x);
         mpz_mul_ui(x,a,UINT32_MAX-j); mpz_mul(x,x,inv32); mpz_mod(x,x,n); store(7,x);
+        if (b.wide_inputs) {
+            mpz_add(x,a,n); mpz_sub(x,x,v); store(8,x);
+            mpz_add(x,a,v); store(9,x);
+            const auto* product = rows.data() + (slots*j+3)*words;
+            std::copy_n(product, 2*words, rows.data() + (slots*j+10)*words);
+        }
     }
     mpz_clears(n, a, v, x, ri, inv32, nullptr);
     auto actual = rows;
     for (size_t j=0; j<count; ++j)
-        std::fill_n(actual.data()+(8*j+3)*words, 5*words, 0xdeadbeefu);
+        std::fill_n(actual.data()+(slots*j+3)*words, (slots-3)*words, 0xdeadbeefu);
     const size_t bytes = actual.size()*4;
     Handle<cl_mem, clReleaseMemObject> data(clCreateBuffer(ctx.ctx, CL_MEM_READ_WRITE | CL_MEM_COPY_HOST_PTR,
         bytes, actual.data(), &err), clReleaseMemObject);
@@ -221,8 +269,8 @@ static void check_gpu(cl::context_t& ctx, const Request& request) {
             !clEnqueueReadBuffer(ctx.queue,raw,CL_TRUE,0,bytes,actual.data(),0,nullptr,nullptr), "probe run");
     for (size_t i=0; i<actual.size(); ++i)
         if (actual[i] != rows[i]) throw std::runtime_error(std::string(b.mul->id) +
-            " GMP mismatch row " + std::to_string(i/words/8) + " slot " + std::to_string(i/words%8));
-    std::cout << "PASS " << words*32 << " " << b.mul->id << " " << b.sqr->id << " " << b.add->id << " 160 GMP comparisons\n";
+            " GMP mismatch row " + std::to_string(i/words/slots) + " slot " + std::to_string(i/words%slots));
+    std::cout << "PASS " << words*32 << " " << b.mul->id << " " << b.sqr->id << " " << b.add->id << " " << (slots-3)*count << " GMP comparisons\n";
 }
 
 int main(int argc, char** argv) {
@@ -248,6 +296,14 @@ int main(int argc, char** argv) {
                 r.operators = {"fips_ptx","fips_ptx"};
                 check_gpu(ctx, r);
             }
+        }
+        for (unsigned width : {192,256,384,512,768,1024}) {
+            r.modulus_bits = width - 6;
+            r.operators = {"fios","fios"};
+            const auto fios = selected(r);
+            require(!strcmp(fios.build.mul->id, "fios") && !strcmp(fios.build.sqr->id, "fios"),
+                    "FIOS selected");
+            check_gpu(ctx, r);
         }
         r.modulus_bits = 250;
         r.operators = {"priv_opt","priv_opt","fused","fused","generic"};

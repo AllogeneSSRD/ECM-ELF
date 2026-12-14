@@ -179,7 +179,7 @@ OpenCL operators and diagnostics:
                             size 32|64|128|256 (0=128).
   --mul/--sqr/--add/--sub/--special-mult <PATH>
                             OpenCL Montgomery operator paths.
-  --force-normalize <0|1>    OpenCL Montgomery normalization mode.
+  --force-normalize <0|1>    Canonical ladder with extra Montgomery reduction off/on (default: auto).
   --addsub-fused-unroll <1|2> OpenCL Montgomery add/sub unrolling.
   --sliced / --sliced-t16    Experimental kernels, unavailable in Stage1.
   --local                   OpenCL Montgomery local-memory kernel.

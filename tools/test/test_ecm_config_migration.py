@@ -78,6 +78,14 @@ class Migration(unittest.TestCase):
     def migrate(self, source, *, gui_state=None):
         return migration.migrate(source, SCHEMA, "ecm.toml", gui_state=gui_state)
 
+    def test_stage_hardware_keys(self):
+        source = ('config_version=3\n[stage1]\ntarget="gpu"\n[stage2]\ndevice="cpu"\n'
+                  '[worker.2]\nstage1.target="cpu"\nstage2.device="gpu"\n')
+        parsed = tomllib.loads(self.migrate(source))
+        self.assertEqual(parsed["stage1"]["hardware"], "gpu")
+        self.assertEqual(parsed["stage2"]["hardware"], "cpu")
+        self.assertEqual(parsed["worker"]["2"], {"target": "cpu", "hardware": "gpu"})
+
     def test_business_and_gui_settings(self):
         output = self.migrate(V3, gui_state=("ui.toml", SIDECAR))
         parsed = tomllib.loads(output)

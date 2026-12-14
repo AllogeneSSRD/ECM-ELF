@@ -22,7 +22,7 @@ def check_queue(exe, folder, device):
     config.write_text(
         'config_version = 4\n[shared]\nlog_file = ""\nworktodo_file = "worktodo.txt"\n'
         'finished_file = "finished.txt"\n[stage1]\nparam = "m3"\nsigma = 20261203\n'
-        'target = "gpu"\nstage1_gpu_backend = "opencl"\ngpu_algorithm = "cgbn"\n'
+        'hardware = "gpu"\nstage1_gpu_backend = "opencl"\ngpu_algorithm = "cgbn"\n'
         f'stage1_gpu_device = {device}\nhandoff_mode = "off"\n', encoding="ascii")
     cases = [(127, 16), (107, 32), (521, 32), (127, 64)]
     queue = folder / "worktodo.txt"
@@ -75,7 +75,7 @@ def main():
         config = folder / "ecm.toml"
         config.write_text(
             'config_version = 4\n[shared]\nlog_file = ""\n[stage1]\nparam = "m3"\n'
-            'target = "gpu"\nstage1_gpu_backend = "opencl"\ngpu_algorithm = "cgbn"\n'
+            'hardware = "gpu"\nstage1_gpu_backend = "opencl"\ngpu_algorithm = "cgbn"\n'
             f'stage1_gpu_device = {args.device}\nhandoff_mode = "off"\n', encoding="ascii")
         if capture:
             with config.open("a", encoding="ascii") as f:
@@ -152,13 +152,13 @@ def main():
     if args.resume or args.resume_only or args.resume_source:
         producer = args.resume_source.resolve(strict=True) if args.resume_source else exe
         summary["producer"] = hashlib.sha256(producer.read_bytes()).hexdigest()
-        run("full", (1 << 127) - 1, 3, b1=20000, capture=True, binary=producer)
+        run("full", (1 << 127) - 1, 3, "--force-normalize", "1", b1=20000, capture=True, binary=producer)
         snapshot, = root.glob("*.ckpt")
         run("resume", (1 << 127) - 1, 3, "--sync-each-batch", b1=20000, restore=snapshot)
         run("backup", (1 << 127) - 1, 3, b1=20000, restore=snapshot, backup=True)
         assert saved(root / "full/point.save") == saved(root / "resume/point.save") == saved(root / "backup/point.save")
         if args.fips_ptx:
-            for op in ("fips", "fips_ptx"):
+            for op in ("fios", "fips", "fips_ptx"):
                 name = "resume-" + op
                 log = run(name, (1 << 127) - 1, 3, "--mul", op, "--sqr", op,
                           b1=20000, restore=snapshot)
@@ -196,9 +196,21 @@ def main():
         assert {20261203 + lane: x * pow(z, -1, mod) % mod
                 for lane, (_, x, z, _, _) in states.items()} == saved(root / "dump/point.save")
         n = (1 << 224) - (1 << 96) + 1
+        fios = run("fios", n, 17, "--mul", "fios", "--sqr", "fios", "--wg", "16",
+                   "--profile-ops", "--profile-ops-file", str(root / "fios.csv"))
+        assert "mul=fios, sqr=fios," in fios and "extra_normalize=0 wide_inputs=1" in fios
+        assert "mont_normalize=0," in fios
+        forced = run("fios-forced", n, 17, "--mul", "fios", "--sqr", "fios", "--force-normalize", "1")
+        assert "extra_normalize=1 wide_inputs=0" in forced
+        assert saved(root / "fios/point.save") == saved(root / "fios-forced/point.save")
+        run("fios-limit", (1 << 127) - 1, 2, "--mul", "fios", "--sqr", "fios", sigma=(1 << 32) - 2)
+        for sqr in (("fips", "fips_ptx") if args.fips_ptx else ("fips",)):
+            hybrid = run("fios-" + sqr, (1 << 378) - 417, 3, "--mul", "fios", "--sqr", sqr)
+            assert f"mul=fios, sqr={sqr}," in hybrid and "extra_normalize=0 wide_inputs=1" in hybrid
         generic = run("generic", n, 3, "--mul", "priv_opt", "--sqr", "priv_opt",
             "--add", "fused", "--sub", "fused", "--special-mult", "generic")
         assert "mul=priv_opt, sqr=priv_opt, add=add_mod_fused, sub=sub_mod_fused, special_mult=special_mult_ui32_generic" in generic
+        assert "extra_normalize=1 wide_inputs=0" in generic
         manual = run("manual", n, 3, "--mul", "unroll_manual_256b", "--sqr", "unroll_manual_256b")
         assert "mul=unroll_manual_256b, sqr=unroll_manual_256b" in manual
         portable = run("fips", n, 17, "--mul", "fips", "--sqr", "fips", "--wg", "16")
@@ -208,6 +220,7 @@ def main():
         raw = run("fips-normalize-off", n, 17, "--mul", "fips", "--sqr", "fips",
                   "--force-normalize", "0", "--profile-ops", "--profile-ops-file", str(root / "raw.csv"))
         assert "mont_normalize=0," in raw and "mul=fips, sqr=fips," in raw
+        assert "extra_normalize=0 wide_inputs=0" in raw
         assert saved(root / "fips-normalize-off/point.save") == saved(root / "fips/point.save")
         run("fips-factor", 65537 * ((1 << 199) - 31), 32, "--mul", "fips", "--sqr", "fips", b1=128)
         wide = run("fips-wide", (1 << 521) - 1, 3, "--mul", "fips", "--sqr", "fips")
@@ -219,6 +232,7 @@ def main():
                 assert f"mul={mul}, sqr={sqr}," in log
         local = run("local", n, 17, "--local", "--wg", "16")
         assert "kernel=local workgroup=16" in local and "8 limbs, 32 WI" in local
+        assert "extra_normalize=1 wide_inputs=0" in local
         if args.cache:
             opts = ("--kernel-cache-dir", str(root / "cache"), "--kernel-cache-verbose")
             cold = run("cold", n, 1, *opts)

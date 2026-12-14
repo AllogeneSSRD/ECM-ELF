@@ -59,7 +59,7 @@ static void schema_addresses() {
         expect(key.find('.') == key.npos && keys.insert(key).second,
                "public TOML key is dotted or repeated");
         if (owner != "worker.1")
-            expect(ecm_config::toml_address(owner, key).option == &option,
+            expect(ecm_config::toml_address(owner, ecm_config::toml_public_key(option, false)).option == &option,
                    "option missing from global owner");
         if (owner != "gui" && !option.global_only) {
             const auto address = ecm_config::toml_address("worker.2", key);
@@ -67,6 +67,23 @@ static void schema_addresses() {
                    "same key does not resolve under a worker");
         }
     }
+}
+
+static void stage1_hardware(const fs::path& path) {
+    for (const auto* keys : {"hardware='cpu'\n", "target='cpu'\n",
+                             "target='gpu'\nhardware='cpu'\n", "hardware='cpu'\ntarget='gpu'\n"}) {
+        write(path, std::string("config_version=4\n[stage1]\n") + keys +
+                    "[stage2]\nhardware='gpu'\n[worker.2]\ntarget='npu'\nhardware='cpu'\n");
+        std::vector<ecm_config::TomlLine> lines;
+        expect(ecm_config::read_toml(path.string(), lines), "hardware TOML");
+        auto global = ecm_config::cli_entries(lines, 1);
+        auto worker = ecm_config::cli_entries(lines, 2);
+        expect(ecm_config::read_stage1(global).execution_target == "cpu" &&
+               ecm_config::read_stage2(global).execution_device == "gpu", "hardware table isolation");
+        expect(ecm_config::read_stage1(worker).execution_target == "npu" &&
+               ecm_config::read_stage2(worker).execution_device == "cpu", "hardware worker isolation");
+    }
+    rejected(path, "config_version=4\n[stage1]\nhardware='gpu'\nhardware='cpu'\n");
 }
 
 static void stage2_renames(const fs::path& path) {
@@ -214,6 +231,8 @@ static void domains_and_editor(const fs::path& path) {
     expect(editor.load(path.string(), error), "GUI editor rejected v4");
     expect(editor.get("stage2", "stage2_giant_tail_balance") == "true",
            "GUI loaded 1 as false");
+    editor.set("stage1", "target", "npu");
+    editor.set("workers.2.stage1", "target", "cpu");
     for (const auto* value : {"true", "false", "1", "0", "auto"}) {
         editor.set("stage2", "stage2_groot_balanced", value);
         editor.set("workers.2.stage2", "stage2_device", "3");
@@ -222,6 +241,12 @@ static void domains_and_editor(const fs::path& path) {
         std::vector<ecm_config::TomlLine> lines;
         expect(ecm_config::read_toml(path.string(), lines), "GUI wrote invalid v4");
         expect(lines.front().raw == "# retain this comment", "GUI changed an unrelated source line");
+        bool wrote_hardware = false, wrote_target = false;
+        for (const auto& line : lines) {
+            if (line.source_section == "stage1" && line.source_key == "hardware") wrote_hardware = true;
+            if (line.source_section == "worker.2" && line.source_key == "target") wrote_target = true;
+        }
+        expect(wrote_hardware && wrote_target, "editor confused global and worker hardware keys");
         const auto stage2_global = ecm_config::read_stage2(ecm_config::cli_entries(lines, 1));
         const auto stage2_worker = ecm_config::read_stage2(ecm_config::cli_entries(lines, 2));
         expect(stage2_global.groot_balanced == canonical && stage2_worker.groot_balanced == "false" &&
@@ -253,6 +278,7 @@ int main(int argc, char** argv) {
         const fs::path temp = argv[2];
         versions_and_addresses(temp);
         schema_addresses();
+        stage1_hardware(temp);
         stage2_renames(temp);
         projection(temp);
         consumer_isolation(temp);

@@ -38,6 +38,7 @@ ECM_ADD_SUB_WIDTH(128)
 
 #define ECM_MONT_ALIAS_TABLE(side, S)                                                 \
     static const char *const kMontAliases_##side##_unroll64_4096[] = {"unroll64_4096", nullptr};  \
+    static const char *const kMontAliases_##side##_fios[] = {"fios", nullptr};                    \
     static const char *const kMontAliases_##side##_fips[] = {"fips", nullptr};                    \
     static const char *const kMontAliases_##side##_fips_ptx[] = {"fips_ptx", nullptr};            \
     static const char *const kMontAliases_##side##_fips4096[] = {"fips4096", nullptr};            \
@@ -69,8 +70,9 @@ ECM_MONT_ALIAS_TABLE(sqr, "sqr")
 // Manual straight-line variants are available by explicit request on all platforms.
 #define ECM_MONT_EXTRAS(X) \
     X(unroll64_4096, unroll_4096b,  23,  96, 128, 128, OS_ANY, GPU_ANY, true, 1, 0, true)     \
-    X(fips, fips,                  -1,   6,  16,  16, OS_ANY, GPU_ANY, false, 1, 0)     \
-    X(fips_ptx, fips,              -1,   6,  16,  16, OS_DESKTOP, GPU_NVIDIA, false, 1, 0) \
+    X(fios, fios,                  -1,   6,  32,  32, OS_ANY, GPU_ANY, false, 1, 0, false, true) \
+    X(fips, fips,                  -1,   6,  16,  16, OS_ANY, GPU_ANY, false, 1, 0, false, true)     \
+    X(fips_ptx, fips,              -1,   6,  16,  16, OS_DESKTOP, GPU_NVIDIA, false, 1, 0, false, true) \
     X(fips4096, fips_4096b,         27,  96, 128, 128, OS_ANY, GPU_ANY, true, 1, 0)     \
     X(karatsuba_2048b, karatsuba_2048b, -1,  48,  64,  64, OS_ANY, GPU_ANY, true, 1, 0)  \
     X(karatsuba_2048b_mt4, karatsuba_2048b, -1,  48,  64,  64, OS_ANY, GPU_ANY, true, 4, 320)  \
@@ -94,14 +96,14 @@ ECM_MONT_ALIAS_TABLE(sqr, "sqr")
 
 constexpr EcmMontPathDescriptor kMontMulRegistry[] = {
 #define ECM_WIDTH(bits, mont, add, sm) ECM_MONT_MUL_ROW(unroll_##bits##b, unroll_##bits##b, \
-    mont, 0, bits/32, bits/32, OS_ANY, GPU_ANY, true, 1, 0, true)
+    mont, 0, bits/32, bits/32, OS_ANY, GPU_ANY, true, 1, 0, true, bits <= 1024)
 #include "widths.def"
 #undef ECM_WIDTH
     ECM_MONT_EXTRAS(ECM_MONT_MUL_ROW)
 };
 constexpr EcmMontPathDescriptor kMontSqrRegistry[] = {
 #define ECM_WIDTH(bits, mont, add, sm) ECM_MONT_SQR_ROW(unroll_##bits##b, unroll_##bits##b, \
-    mont, 0, bits/32, bits/32, OS_ANY, GPU_ANY, true, 1, 0, true)
+    mont, 0, bits/32, bits/32, OS_ANY, GPU_ANY, true, 1, 0, true, bits <= 1024)
 #include "widths.def"
 #undef ECM_WIDTH
     ECM_MONT_EXTRAS(ECM_MONT_SQR_ROW)
@@ -684,7 +686,9 @@ EcmStage1KernelBuildPlan opencl_ecm_stage1_make_build_plan(
     EcmStage1KernelBuildPlan plan{};
     plan.limbs = limbs;
     plan.tpi = tpi;
-    plan.stage1_force_normalize = stage1_force_normalize;
+    plan.stage1_force_normalize = stage1_force_normalize < 0
+        ? int(local || !mul || !sqr || !mul->canonical_from_2n || !sqr->canonical_from_2n)
+        : stage1_force_normalize;
     plan.add_mod_fused_unroll = add_mod_fused_unroll;
     plan.mul = mul;
     plan.sqr = sqr;
@@ -702,7 +706,8 @@ bool opencl_ecm_stage1_build_plan_equal(const EcmStage1KernelBuildPlan &a,
            a.stage1_force_normalize == b.stage1_force_normalize &&
            a.add_mod_fused_unroll == b.add_mod_fused_unroll && a.mul == b.mul && a.sqr == b.sqr &&
            a.add == b.add && a.sub == b.sub && a.special_mult == b.special_mult &&
-           a.local == b.local && a.wg_size == b.wg_size && a.compact_cios == b.compact_cios;
+           a.local == b.local && a.wg_size == b.wg_size && a.compact_cios == b.compact_cios &&
+           a.wide_inputs == b.wide_inputs;
 }
 
 std::string opencl_ecm_stage1_generate_build_options(const EcmStage1KernelBuildPlan &plan) {
@@ -716,6 +721,7 @@ std::string opencl_ecm_stage1_generate_build_options(const EcmStage1KernelBuildP
     append_define(opts, "MP_ADD_MOD_FUSED_UNROLL", plan.add_mod_fused_unroll);
     append_define(opts, "ECM_STAGE1_KERNEL_REV", 14);
     append_define(opts, "MP_LIMB_BITS", 32);
+    if (plan.wide_inputs) append_define(opts, "ECM_STAGE1_WIDE_INPUTS", 1);
     if (plan.compact_cios) append_define(opts, "ECM_STAGE1_COMPACT_CIOS", 1);
 
     if (plan.mul && strcmp(plan.mul->id, "fips_ptx") == 0) append_define(opts, "ECM_FIPS_MUL_PTX", 1);
