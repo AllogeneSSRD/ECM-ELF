@@ -162,11 +162,11 @@ void collect(Program& program, const Rows& rows, size_t bits, unsigned total,
         throw std::runtime_error("cannot query allocation limit");
     std::vector<const Row*> ranked;
     for (const auto& [key,r] : rows)
-        if (r.device == id.device && r.driver == id.driver && r.batch <= total &&
+        if (r.device == id.device && r.driver == id.driver &&
             r.active_ns && r.multiplier == multiplier && r.width == limbs*32 &&
             uint64_t(r.batch)*5*limbs*sizeof(uint32_t) <= max_alloc) ranked.push_back(&r);
-    const auto rank = [b1](const Row* r) {
-        return std::make_tuple(std::abs(std::log(double(r->b1)/b1)), r->b1,
+    const auto rank = [b1,total](const Row* r) {
+        return std::make_tuple(std::abs(std::log(double(r->b1)/b1)), r->b1, r->batch > total,
                                double(r->active_ns)/(r->scalar_bits-1));
     };
     std::stable_sort(ranked.begin(),ranked.end(),[&](auto a,auto b){ return rank(a)<rank(b); });
@@ -175,6 +175,8 @@ void collect(Program& program, const Rows& rows, size_t bits, unsigned total,
     uint64_t bound = 0;
     for (auto r : ranked) {
         if (bound && bound != r->b1) break;
+        // Oversized rows can price a tail but must never choose the B1 cohort.
+        if (!bound && r->batch > total) continue;
         if (schedule.samples.count(r->batch)) continue;
         Plan p;
         if (!candidate(program,bits,r->mul.c_str(),r->sqr.c_str(),r->wg,r->wide,p) ||
@@ -191,6 +193,43 @@ void collect(Program& program, const Rows& rows, size_t bits, unsigned total,
             << " wg=" << r->wg << " wide_inputs=" << r->wide << " loop_ns=" << r->loop_ns << timing(*r);
         schedule.samples[r->batch] = {p, iterations_per_second(r->batch,r->scalar_bits-1,r->active_ns),hit.str()};
     }
+}
+
+// Compare only the last full batch plus its remainder. The prefix retains
+// the shared NTT policy, including its preference for smaller measured batches.
+// Charge the next larger measurement in full: GPU time can jump by a wave
+// for a single extra curve. This is a forecast, never proof of a latency cap.
+unsigned tail_quote(const Schedule& schedule, const ecm_stage1::NttBatchDecision& pick,
+                    unsigned remaining) {
+    using namespace ecm_stage1;
+    const auto& policy = schedule.settings->batch_policy;
+    if (!pick.rate || !pick.single || policy.max_latency_factor ||
+        policy.mode == NttBatchPolicy::Latency ||
+        (policy.mode == NttBatchPolicy::Balanced && policy.penalty == 1)) return 0;
+    const unsigned width = pick.batch, tail = remaining % width;
+    if (!tail) return 0;
+    const unsigned merged = width + tail;
+    const auto& samples = schedule.samples;
+    const auto upper = samples.lower_bound(merged);
+    if (upper == samples.end() || upper->first == merged) return 0;
+    const auto& lead = samples.at(width).plan;
+    const auto& quote = upper->second.plan;
+    // Only infer across consistent, repeated measurements of the same kernel.
+    if (!lead.ns_per_step || !quote.ns_per_step ||
+        !opencl_ecm_stage1_build_plan_equal(lead.build,quote.build)) return 0;
+
+    // The residual may use a different recipe. When unmeasured, charge
+    // only a single curve, without assuming any extra kernel-switch cost.
+    auto residual = samples.find(tail);
+    if (residual == samples.end()) residual = samples.find(1);
+    if (!residual->second.plan.ns_per_step) return 0;
+    const double tail_time = residual->first / residual->second.rate;
+    const double split = width / pick.rate + tail_time;
+    const double joined = std::max(width / pick.rate, upper->first / upper->second.rate);
+    const auto score = [&](unsigned largest, double seconds) {
+        return ntt_batch_score(policy,largest,merged / seconds);
+    };
+    return score(merged,joined) > score(width,split) ? upper->first : 0;
 }
 } // namespace
 
@@ -212,12 +251,12 @@ bool prepare(const Stage1Options& options, size_t bits, unsigned total, double b
     return true;
 }
 
-unsigned Schedule::select(unsigned remaining, unsigned restored, int verbose, Plan& plan) {
+BatchRun Schedule::select(unsigned remaining, unsigned restored, int verbose, Plan& plan) {
     auto& program = worker_program();
     // A short tail can reuse the running kernel, but never its timing estimate.
     if (remaining == total || restored || !settings) plan = base;
     plan.ns_per_step = 0;
-    if (!settings) return program.prepare(plan,verbose) ? (restored ? restored : remaining) : 0;
+    if (!settings) return program.prepare(plan,verbose) ? BatchRun{restored ? restored : remaining} : BatchRun{};
     for (;;) {
         ecm_stage1::NttBatchRates rates;
         for (const auto& [batch,sample] : samples)
@@ -231,6 +270,12 @@ unsigned Schedule::select(unsigned remaining, unsigned restored, int verbose, Pl
             rates.rows.clear();
         auto pick = ecm_stage1::choose_ntt_batch(rates,*settings,remaining);
         const unsigned batch = restored ? restored : (pick.batch ? pick.batch : remaining);
+        BatchRun run{batch,restored ? 1u : remaining / batch};
+        const unsigned quote = restored ? 0 : tail_quote(*this,pick,remaining);
+        if (quote) {
+            if (run.repeats > 1) --run.repeats; // Re-evaluate before the final full batch.
+            else run.width = remaining;
+        }
         if (restored) {
             pick = {};
             pick.reason = "checkpoint";
@@ -243,10 +288,21 @@ unsigned Schedule::select(unsigned remaining, unsigned restored, int verbose, Pl
             }
             plan = it->second.plan;
             std::cout << it->second.message << '\n';
-        } else if (!program.prepare(plan,verbose)) return 0;
-        std::cout << "stage1_param3_batch_selection: source=" << (restored ? "checkpoint" : pick.rate ? "tune" : remaining < total ? "tail" : "default")
-                  << " remaining=" << remaining << " batch=" << batch << pick.details(*settings) << std::endl;
-        return batch;
+        } else if (!program.prepare(plan,verbose)) return {};
+        const bool merged = run.width != batch;
+        if (merged) {
+            // Do not report a measured rate or prime dispatches from a different width.
+            plan.ns_per_step = 0;
+            pick = {};
+            pick.reason = "merge_tail";
+        }
+        const auto source = restored ? "checkpoint" : merged ? "estimate" : pick.rate ? "tune" :
+                            remaining < total ? "tail" : "default";
+        std::cout << "stage1_param3_batch_selection: source=" << source
+                  << " remaining=" << remaining << " batch=" << run.width << pick.details(*settings);
+        if (merged) std::cout << " base_batch=" << batch << " upper_batch=" << quote;
+        std::cout << std::endl;
+        return run;
     }
 }
 

@@ -300,7 +300,7 @@ int LadderTask::run(const param3::Plan& plan, unsigned offset, unsigned curves, 
         ecm_ts_fprintf(stderr, "OpenCL PARAM3: cannot bind batch inputs (%d)\n", err);
         return ECM_ERROR;
     }
-    const size_t local_wg = plan.group_size(), global = plan.global_size(curves);
+    const size_t local_wg = plan.group_size(), global = plan.global_size(curves,program.preferred_multiple());
     const size_t* local_ptr = local_wg ? &local_wg : nullptr;
     if (!tuning && announce) {
         ecm_ts_fprintf(stdout, "GPU: sigma=%u (param %d, %u curves)%s\n",
@@ -580,8 +580,12 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
                        (unsigned long long)s_partial, (unsigned long long)s_num_bits);
         break;
     }
-    unsigned width = select ? select(curves-offset,restored,plan) : (restored ? restored : curves);
-    if (!width || !program.prepare(plan,verbose)) return ECM_ERROR;
+    const auto next_run = [&]() {
+        if (select) return select(curves-offset,restored,plan);
+        return BatchRun{restored ? restored : curves-offset};
+    };
+    auto run = next_run();
+    if (!run.width || !program.prepare(plan,verbose)) return ECM_ERROR;
     const bool ckpt_loaded = bool(rows);
     const uint32_t np0 = ecm_find_np0(N);
     if (!ckpt_loaded) {
@@ -602,7 +606,8 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     unsigned batches = 0;
     bool announce = true;
     while (offset < curves) {
-        if (!width || width > curves-offset || plan.build.limbs != limbs) return ECM_ERROR;
+        const auto width = run.width;
+        if (!width || !run.repeats || run.repeats > (curves-offset)/width || plan.build.limbs != limbs) return ECM_ERROR;
         if (task.run(plan,offset,width,s_partial,batches_complete,restored != 0,announce) == ECM_ERROR)
             return ECM_ERROR;
         offset += width;
@@ -610,9 +615,9 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         if (offset == curves) break;
         s_partial = 1;
         batches_complete = 0;
-        announce = restored || curves-offset < width;
         restored = 0;
-        if (announce) width = select ? select(curves-offset,0,plan) : curves-offset;
+        announce = --run.repeats == 0;
+        if (announce) run = next_run();
     }
     opencl_dump_end(task.dump);
     elapsed_ms = float(double(task.wall_ns) / 1e6);

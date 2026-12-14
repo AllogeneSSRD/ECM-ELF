@@ -13,7 +13,11 @@ inline double iterations_per_second(uint32_t curves, uint64_t steps, uint64_t ac
 }
 
 // Optional desktop policy. Portable/Android callers only need the ladder.
-using BatchSelector = std::function<unsigned(unsigned remaining, unsigned restored, Plan&)>;
+struct BatchRun {
+    unsigned width = 0;
+    unsigned repeats = 1; // Consecutive batches before consulting the selector again.
+};
+using BatchSelector = std::function<BatchRun(unsigned remaining, unsigned restored, Plan&)>;
 struct Trial {
     std::vector<uint32_t> rows;
     uint64_t active_ns = 0;

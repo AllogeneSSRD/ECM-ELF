@@ -79,9 +79,12 @@ size_t Plan::group_size() const {
     return coop > 1 ? coop : build.wg_size;
 }
 
-size_t Plan::global_size(uint32_t curves) const {
+size_t Plan::global_size(uint32_t curves, size_t preferred_multiple) const {
     // Both entry points map get_global_id(0) to a curve and guard the padded tail.
-    const size_t wg = group_size();
+    // A prime global size can force the driver's automatic local size down to
+    // one. Leave local size automatic, but give the driver a full SIMD group.
+    size_t wg = group_size();
+    if (!wg && curves > 1) wg = preferred_multiple;
     return wg ? ((size_t(curves) + wg - 1) / wg) * wg : curves;
 }
 } // namespace ecm_opencl_stage1::param3

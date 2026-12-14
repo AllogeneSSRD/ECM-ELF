@@ -24,7 +24,7 @@ struct Plan {
     EcmStage1KernelBuildPlan build{};
     double ns_per_step = 0; // Optional same-device estimate for the first dispatch only.
     const char* entry() const { return build.local ? "kernel_double_add_local" : "kernel_double_add"; }
-    size_t global_size(uint32_t curves) const;
+    size_t global_size(uint32_t curves, size_t preferred_multiple = 1) const;
     size_t group_size() const;
 };
 

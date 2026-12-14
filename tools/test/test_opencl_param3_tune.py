@@ -151,6 +151,46 @@ def main():
     profile.write_text(previous(2, fixture[1:]), encoding="ascii")
     log = run("missing-one", "-sigma", "3:20261203", "-gpucurves", "5", "64", "0", n=2**107-1)
     assert "batch=1 policy=throughput reason=missing_single" in log and "batches=5 " in log
+    before_tail = profile.read_bytes()
+    # A 3+1 tail can be covered by the measurement at 5. The estimated
+    # four-lane run must never become a measured row or bypass a hard cap.
+    def tail(name, count, expected, policy="balanced", limit=0, upper=1940000,
+             noisy=None, change=False, extra=()):
+        data = [dict(rows[0], batch=b, active_ns=t, loop_ns=t+1000, repeats=3, spread_ns=0)
+                for b,t in ((1,1000000),(3,1100000),(5,upper))]
+        if change:
+            other_op = next(r for r in rows if r["mul"] != rows[0]["mul"])
+            data[-1].update({k:other_op[k] for k in ("mul","sqr","work_group","wide_inputs","kernel_key")})
+        if noisy is not None:
+            data[noisy]["spread_ns"] = data[noisy]["active_ns"]//2
+        profile.write_text(previous(2, data + list(extra)), encoding="ascii")
+        digest = profile.read_bytes()
+        config.write_text(original + f'ntt_batch_policy = "{policy}"\nntt_batch_max_latency_factor = {limit}\n')
+        out = root / (name+".save")
+        n = 2**107-1
+        log = run(name, "-sigma", "3:20261203", "-gpucurves", str(count), "-save", out, "64", "0", n=n)
+        picks = re.findall(r"stage1_param3_batch_selection: (.*)", log)
+        assert [int(re.search(r" batch=(\d+)", p)[1]) for p in picks] == expected, picks
+        assert ("reason=merge_tail" in log) == (4 in expected)
+        if 4 in expected:
+            assert "source=estimate" in picks[-1] and "base_batch=3 upper_batch=5" in picks[-1]
+            assert "iter_per_s=" not in picks[-1]
+        assert profile.read_bytes() == digest
+        assert saved(out) == {s: reference(n,s,lcm(*range(1,65))) for s in range(20261203,20261203+count)}
+
+    tail("join", 4, [4])
+    tail("join-prefix", 10, [3,4], policy="throughput")
+    tail("join-target", 7, [3,4], policy="target")
+    tail("no-join-cap", 4, [3,1], limit=1.5)
+    tail("no-join-latency", 4, [1], policy="latency")
+    tail("no-join-slow", 4, [3,1], upper=2200000)
+    tail("no-join-penalty", 4, [3,1], upper=2080000)
+    tail("no-join-noisy", 4, [3,1], noisy=-1)
+    tail("no-join-single-noisy", 4, [3,1], noisy=0)
+    tail("no-join-recipe", 4, [3,1], change=True)
+    tail("join-other-bound", 4, [4], extra=[dict(rows[0], b1=64, batch=8,
+         scalar_bits=lcm(*range(1,65)).bit_length())])
+    profile.write_bytes(before_tail)
     config.write_text(original)
     spec_auto = "param3,bits=127,wg=64,repeat=1,policy=balanced,penalty=0.1,latency=1.5"
     log = run("sweep", "-tune", spec_auto, "64")

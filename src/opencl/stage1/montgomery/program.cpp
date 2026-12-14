@@ -97,6 +97,10 @@ bool Program::prepare(const Plan& plan, int verbose) {
     }
     if (kernel_) clReleaseKernel(kernel_);
     kernel_ = kernel;
+    size_t multiple = 0;
+    const auto info = clGetKernelWorkGroupInfo(kernel,context_.device,CL_KERNEL_PREFERRED_WORK_GROUP_SIZE_MULTIPLE,
+                                                sizeof(multiple),&multiple,nullptr);
+    preferred_multiple_ = !info && multiple && multiple <= max_group ? multiple : 1;
     if (check_kernel_ && (loaded_.limbs != build.limbs || root_ != root)) {
         clReleaseKernel(check_kernel_);
         check_kernel_ = nullptr;

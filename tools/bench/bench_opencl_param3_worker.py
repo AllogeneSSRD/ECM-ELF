@@ -1,4 +1,4 @@
-"""Compare a resident Stage1 worker with a full-batch control on identical queue items."""
+"""Compare a resident Stage1 worker with a full batch, another tune file or a previous build on identical queue items."""
 import argparse
 import json
 import math
@@ -36,7 +36,8 @@ def worker(a, label, full):
         tune.write_text("[param3.opencl]\nformat = 3\nmatrix = [\n" + json.dumps(header) +
                         ",\n" + "\n".join(rows) + "\n]\n")
     else:
-        tune.write_bytes(a.tune.read_bytes())
+        source = a.before_tune if label == "before" and a.before_tune else a.tune
+        tune.write_bytes(source.read_bytes())
     digest = sha(tune)
     config = path / "ecm.toml"
     policy = "target" if full else a.policy
@@ -51,7 +52,8 @@ def worker(a, label, full):
     files = [path / f"m3_sample{i}_{a.b1}.save" for i in range(a.samples+1)]
     queue.write_text("".join(f'ECMSTAGE1=1,2,{a.bits},-{OFFSETS[a.bits]},"{file.as_posix()}",0,0,{a.curves}\n'
                              for file in files), encoding="utf8")
-    cmd = [str(a.exe), "stage1", "--config", str(config), "--tmp-dir", str(path),
+    binary = a.before_exe if label == "before" and a.before_exe else a.exe
+    cmd = [str(binary), "stage1", "--config", str(config), "--tmp-dir", str(path),
            "--kernel-cache-dir", str(a.out / "cache"), "--kernel-cache-verbose", "--compile-verbose"]
     start = last = time.perf_counter()
     tasks = []
@@ -98,6 +100,9 @@ def worker(a, label, full):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--before-exe", type=Path,
+                        help="compare the same tune file and policy against a compatible previous build")
+    parser.add_argument("--before-tune", type=Path, help="use a separate measured profile for the control")
     parser.add_argument("--tune", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", type=int, required=True)
@@ -117,7 +122,16 @@ def main():
     a.exe = a.exe.resolve(strict=True)
     a.out = a.out.resolve()
     a.out.mkdir(parents=True)
-    binaries = {p.name: sha(p) for p in (a.exe, a.exe.with_name("ecm_opencl.dll")) if p.exists()}
+
+    def identity(exe):
+        return {p.name: sha(p) for p in (exe, exe.with_name("ecm_opencl.dll")) if p.exists()}
+
+    binaries = identity(a.exe)
+    if a.before_tune:
+        a.before_tune = a.before_tune.resolve(strict=True)
+    if a.before_exe:
+        a.before_exe = a.before_exe.resolve(strict=True)
+        binaries["before"] = identity(a.before_exe)
     (a.out / "meta.json").write_text(json.dumps(dict(args=vars(a), binaries=binaries, tune=sha(a.tune)),
                                                 default=str, indent=2))
     with (a.out / "gpu.csv").open("wb") as power:
@@ -127,7 +141,8 @@ def main():
                                     "--query-gpu=timestamp,name,driver_version,power.draw,power.limit,temperature.gpu,clocks.sm,utilization.gpu"],
                                    stdout=power)
         try:
-            order = [("full", True), ("auto", False)]
+            control = ("before", False) if a.before_exe or a.before_tune else ("full", True)
+            order = [control, ("auto", False)]
             results = {name: worker(a,name,full) for name,full in (order[::-1] if a.reverse else order)}
         finally:
             if smi:

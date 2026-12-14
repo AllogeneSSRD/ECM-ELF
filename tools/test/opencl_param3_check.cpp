@@ -81,6 +81,10 @@ static void check_host() {
     require(std::string(p.build.mul->id) == "unroll_256b" &&
             std::string(p.build.sqr->id) == "unroll_manual_256b", "legacy aliases");
     require(p.global_size(17) == 32 && p.global_size(16) == 16 && p.global_size(1) == 16, "tail");
+    require(p.global_size(17,64) == 32, "explicit group takes precedence");
+    const auto automatic = selected({127,{},OS_WINDOWS,GPU_NVIDIA});
+    require(automatic.global_size(12289,32) == 12320 && automatic.global_size(6144,32) == 6144 &&
+            automatic.global_size(1,32) == 1 && automatic.global_size(17) == 17, "automatic group alignment");
     auto other = selected(r);
     require(opencl_ecm_stage1_build_plan_equal(p.build, other.build), "unstable build plan");
     ++other.build.wg_size;
