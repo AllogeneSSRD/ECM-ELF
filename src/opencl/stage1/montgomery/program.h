@@ -13,6 +13,7 @@ public:
     Program& operator=(const Program&) = delete;
 
     bool select(int index, size_t bits, Operators ops, Plan& plan);
+    uint32_t vendor() const { return vendor_; }
     bool prepare(const Plan& plan, int verbose);
     bool check_multiply(mpz_srcptr modulus, uint32_t np0);
     cgbn::opencl::context_t& context() { return context_; }
@@ -28,4 +29,5 @@ private:
     std::string root_;
     void release();
 };
+Program& worker_program();
 } // namespace ecm_opencl_stage1::param3

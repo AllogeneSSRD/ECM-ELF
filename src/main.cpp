@@ -86,6 +86,7 @@ using ecm_stage1_app::stage1_result_settings;
 #if defined(ECM_HAS_OPENCL_STAGE1_NTT)
 #include "opencl/stage1/ntt/pm1.h"
 #include "opencl/stage1/ntt/tune.h"
+#include "opencl/stage1/montgomery/tune.h"
 #endif
 // Application assembly still selects the CPU default NAF window.
 #include "cpu/stage1/edwards/ecm_edwards_cpu.h"
@@ -1468,7 +1469,7 @@ int main(int argc, char** argv) {
                                             : resolve_rel_local(exe, input.ini_path);
     const ecm_stage1_app::InputPaths paths{exe, std::filesystem::path(ini).parent_path().string(),
                                            std::filesystem::current_path().string()};
-    const bool queue = input.pos.empty() && !input.show_gpu_info && !input.tune_ntt && input.gwnum_tune.empty();
+    const bool queue = input.pos.empty() && !input.show_gpu_info && !input.tune_gpu && input.gwnum_tune.empty();
     ParsedConfig parsed;
     parsed.path = ini;
 #if defined(ECM_STAGE1_MODULE_WORKER)
@@ -1535,10 +1536,11 @@ int main(int argc, char** argv) {
         return 1;
     }
 #if defined(ECM_STAGE1_DLL_PILOT)
-    if (input.tune_ntt || input.show_gpu_info ||
+    if (input.tune_gpu || input.show_gpu_info ||
         settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu) {
         try {
             auto backend = input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend;
+            if (!input.param3_tune.empty() && (backend.empty() || backend == "auto")) backend = "opencl";
             const auto algorithm = settings.options.execution.selection.gpu_algorithm;
             if (algorithm == ecm_stage1::GpuAlgorithm::Thread) {
                 if (backend == "opencl") throw std::invalid_argument("The requested Stage1 mode requires CUDA");
@@ -1561,9 +1563,10 @@ int main(int argc, char** argv) {
         return 1;
     }
 #if !defined(ECM_STAGE1_DLL_PILOT) && !defined(ECM_STAGE1_MODULE_WORKER)
-    if (input.tune_ntt || settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu) {
+    if (input.tune_gpu || settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Gpu) {
         try {
             auto backend = input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend;
+            if (!input.param3_tune.empty() && (backend.empty() || backend == "auto")) backend = "opencl";
 #ifndef _WIN32
             if (stage == "stage1")
                 ecm_cli::route_stage1(ECM_HAS_CUDA_STAGE1 != 0, backend, argc, argv);
@@ -1620,8 +1623,17 @@ int main(int argc, char** argv) {
         ecm_ts_fprintf(stderr, "FATAL: cannot open Stage1 log file %s\n", log_path.c_str());
         return false;
     };
-    if (input.tune_ntt) {
+    if (input.tune_gpu) {
         if (!open_direct_log({settings.options.execution.ntt.tune_file})) return 1;
+        if (!input.param3_tune.empty()) {
+#if defined(ECM_HAS_OPENCL_STAGE1_NTT)
+            return ecm_opencl_stage1::param3::tune(settings.options, input.param3_tune,
+                input.gpu_info_bits, input.pos.empty() ? 2000 : input.b1);
+#else
+            std::cerr << "PARAM3 tune requires the OpenCL worker\n";
+            return 1;
+#endif
+        }
         auto grid = input.tune_grid;
         if (input.has("--naf-w") && input.naf_w) grid.naf = {unsigned(input.naf_w), unsigned(input.naf_w)};
         if (input.gpu_info_bits) grid.exp = {input.gpu_info_bits, input.gpu_info_bits};

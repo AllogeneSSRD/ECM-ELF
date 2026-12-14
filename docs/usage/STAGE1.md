@@ -147,9 +147,11 @@ opencl_kernel_mul = "fips_ptx"
 opencl_kernel_sqr = "fips_ptx"
 ```
 
-命令行可用 `--mul fips_ptx --sqr fips_ptx` 覆盖配置。两项独立选择，只给 `--sqr fips` 可保留默认模乘并启用对称平方。若配置已指定模乘，另给 `--mul auto` 恢复自动模乘。非 NVIDIA 上的 PTX 请求、超出范围的位宽按相应算子自动回退。以日志 `GPU: stage1 operators` 中的实际 ID 为准。FIOS 与低位宽 FIPS 均不支持 `--local`。
+命令行可用 `--mul fips_ptx --sqr fips_ptx` 覆盖配置。两项独立选择，只给 `--sqr fips` 可保留默认模乘并启用对称平方。若配置已指定模乘，另给 `--mul auto` 恢复自动模乘。非 NVIDIA 上的 PTX 请求、超出范围的位宽按相应算子自动回退。以日志 `GPU: stage1 operators` 中的实际 ID 为准。`--sqr fios_sym` 使用对称平方，允许 192、256、384、512 和 768 位容器，模数最多 762 位。它只注册为平方算子。FIOS 与低位宽 FIPS 均不支持 `--local`。
 
-长任务可对照 `--mul fios --sqr fips_ptx` 和上面的全 PTX 组合。[主循环实测](../performance/STAGE1.md#opencl-param3-长标量主循环)按位宽列出差异。默认保留自动模乘和平方选型，满足范围条件时每位省去八次额外规范化检查，允许部分加减结果直接参与乘法。日志显示 `extra_normalize=0 wide_inputs=1`。显式指定加、减或短乘实现时保留逐次模加减。诊断用 `--force-normalize 0` 保留逐次模加减并跳过额外检查，`--force-normalize 1` 同时恢复额外检查。生产运行建议省略此参数。
+长任务可先用 [PARAM3 tune](TUNE.md#param3-私有阶梯) 测量实际批量。自动选择时优先读取共享调优文件中符合条件的记录，缺失时按注册表选择。可手动比较 `--mul fios --sqr fios_sym`、`--mul fios --sqr fips_ptx` 和上面的全 PTX 组合。[实测矩阵](../performance/STAGE1.md#opencl-param3-算子调优)按位宽列出差异。
+
+满足范围条件时每位省去八次额外规范化检查，允许部分加减结果直接参与乘法。日志显示 `extra_normalize=0 wide_inputs=1`。显式指定加、减或短乘实现时保留逐次模加减。诊断用 `--force-normalize 0` 保留逐次模加减并跳过额外检查，`--force-normalize 1` 同时恢复额外检查。生产运行建议省略此参数。
 
 ### OpenCL Edwards
 

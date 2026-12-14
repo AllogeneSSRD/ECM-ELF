@@ -235,6 +235,7 @@ set(_ecm_opencl_stage1_sources
     src/opencl/stage1/montgomery/engine.cpp
     src/opencl/stage1/montgomery/plan.cpp
     src/opencl/stage1/montgomery/program.cpp
+    src/opencl/stage1/montgomery/tune.cpp
     src/opencl/factory.cpp
     src/opencl/runtime/device.cpp
     src/opencl/stage1/montgomery/debug_utils.cpp

@@ -38,7 +38,10 @@
 #include "../../../../include/indicators/indicators.hpp"
 
 namespace param3 = ecm_opencl_stage1::param3;
-static thread_local param3::Program program;
+param3::Program& param3::worker_program() {
+    static thread_local Program instance;
+    return instance;
+}
 
 struct ecm_ops_profile_counts_t {
     uint64_t kernel_bits_processed = 0;   // bits processed by kernel loop only
@@ -219,6 +222,7 @@ extern "C" int gpu_prepare_opencl(size_t n_log2, int verbose, const char *gpu_mu
                                   const char *gpu_sqr_path, const char *gpu_add_path,
                                   const char *gpu_sub_path,
                                   const char *gpu_special_mult_path) {
+    auto& program = param3::worker_program();
     param3::Plan plan;
     const param3::Operators ops{gpu_mul_path, gpu_sqr_path, gpu_add_path, gpu_sub_path, gpu_special_mult_path};
     return program.select(ecm_runtime_config().device_index, n_log2, ops, plan)
@@ -227,7 +231,8 @@ extern "C" int gpu_prepare_opencl(size_t n_log2, int verbose, const char *gpu_mu
 
 int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::ComputationResult& result,
                     mpz_srcptr N, mpz_srcptr s, uint32_t curves, uint32_t& first,
-                    unsigned long checkpoint_interval_ms, float& elapsed_ms, int verbose, Operators ops) {
+                    unsigned long checkpoint_interval_ms, float& elapsed_ms, int verbose, Operators ops,
+                    const Plan* selected, std::vector<uint32_t>* tune_rows) {
     if (mpz_cmp_ui(N, 1) <= 0 || mpz_even_p(N)) return ECM_ERROR;
     uint32_t sigma = first;
     if (!ecm_stage1::montgomery_sigma_batch_fits(sigma, curves, 3)) {
@@ -238,8 +243,10 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     const size_t n_log2 = mpz_sizeinbase(N, 2);
 
     const int device_index = ecm_runtime_config().device_index;
+    auto& program = param3::worker_program();
     param3::Plan plan;
-    if (!program.select(device_index, n_log2, ops, plan)) return ECM_ERROR;
+    if (selected) plan = *selected;
+    else if (!program.select(device_index, n_log2, ops, plan)) return ECM_ERROR;
     auto& ctx = program.context();
     const auto& build = plan.build;
     const auto limbs = build.limbs;
@@ -251,13 +258,13 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     std::vector<uint32_t> scalar((s_num_bits + 31) / 32);
     mpz_export(scalar.data(), nullptr, -1, sizeof(uint32_t), 0, 0, s);
 
-    const auto ckpt_filename_storage = opencl_ecm_checkpoint_filename(checkpoint, N);
+    const auto ckpt_filename_storage = tune_rows ? std::string{} : opencl_ecm_checkpoint_filename(checkpoint, N);
     const char* ckpt_filename = ckpt_filename_storage.c_str();
     using Rows = std::unique_ptr<uint32_t, decltype(&std::free)>;
     Rows rows(nullptr, &std::free);
     uint64_t s_partial = 1;
     int batches_complete = 0;
-    for (const auto& candidate : checkpoint.candidates(ckpt_filename)) {
+    for (const auto& candidate : tune_rows ? std::vector<std::string>{} : checkpoint.candidates(ckpt_filename)) {
         opencl_ecm_checkpoint_header_t h{};
         uint32_t* raw = nullptr;
         size_t bytes = 0;
@@ -296,8 +303,8 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     const auto tpi = build.tpi;
     const uint32_t np0 = ecm_find_np0(N);
     if (!ckpt_loaded) {
-        if (opencl_ecm_selftest_montgomery(N, BITS) != 0) return ECM_ERROR;
-        if (!program.check_multiply(N, np0))
+        if (!tune_rows && opencl_ecm_selftest_montgomery(N, BITS) != 0) return ECM_ERROR;
+        if (!tune_rows && !program.check_multiply(N, np0))
             ecm_ts_fprintf(stderr, "GPU: warning: mont.cl mul self-test failed\n");
         rows.reset(static_cast<uint32_t*>(std::malloc(data_size)));
         if (!rows) return ECM_ERROR;
@@ -317,7 +324,7 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     const auto t_global_start = steady_clock::now();
     uint64_t batch_size = 10;
     const auto active_kernel = program.kernel();
-    const bool profile = ecm_runtime_config().profile_ops;
+    const bool profile = !tune_rows && ecm_runtime_config().profile_ops;
     bool timing_valid = profile;
     cl_ulong kernel_ns = 0;
     const cl_ulong scalar_bits = s_num_bits;
@@ -335,36 +342,38 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     }
     const size_t local_wg = plan.group_size(), global = plan.global_size(curves);
     const size_t* local_ptr = local_wg ? &local_wg : nullptr;
-    ecm_ts_fprintf(stdout, "GPU: sigma=%u (param %d, %u curves)%s\n",
-                   sigma, ECM_PARAM_BATCH_32BITS_D, curves,
-                   ckpt_loaded ? " [restored from checkpoint]" : " [computed]");
-    ecm_ts_fprintf(stdout, "GPU: OpenCL<%u limbs, %zu WI> kernel, %zu-bit N, s=%llu bits, np0=0x%08x\n",
-                   limbs, global, n_log2, (unsigned long long)s_num_bits, np0);
-    ecm_ts_fprintf(stdout, "GPU: stage1 operators: mul=%s, sqr=%s, add=%s, sub=%s, special_mult=%s "
-                   "extra_normalize=%d wide_inputs=%d\n",
-                   build.mul->id, build.sqr->id, build.add->cl_name, build.sub->cl_name, build.special_mult->cl_name,
-                   build.stage1_force_normalize, int(build.wide_inputs));
-    if (checkpoint_interval_ms > 0) {
-        ecm_ts_fprintf(stderr, "Checkpoint autosave interval: %.0f seconds\n",
-                       checkpoint_interval_ms / 1000.0);
-    } else {
-        ecm_ts_fprintf(stderr, "Checkpoint autosave disabled\n");
-    }
-    fflush(stdout);
-
     opencl_dump_ctx_t dump;
-    opencl_dump_begin(dump, verbose);
-    const bool sync_each_batch = dump.enabled || ecm_runtime_config().sync_each_batch;
-    ecm_stage1::log_execution_details(ecm_stage1::CurveModel::Montgomery, 3, "opencl",
-        "kernel_weight=" + std::to_string(BITS) +
-        " tpi=" + std::to_string(tpi) +
-        " kernel=" + (build.local ? "local" : "global") +
-        " workgroup=" + (local_ptr ? std::to_string(local_wg) : "auto") +
-        " chain=ladder modulus_bits=" + std::to_string(n_log2) +
-        " device=" + std::to_string(device_index) +
-        " curves=" + std::to_string(curves) +
-        " ckpt_ms=" + std::to_string(checkpoint_interval_ms) +
-        " resume=" + std::to_string(ckpt_loaded));
+    if (!tune_rows) {
+        ecm_ts_fprintf(stdout, "GPU: sigma=%u (param %d, %u curves)%s\n",
+                       sigma, ECM_PARAM_BATCH_32BITS_D, curves,
+                       ckpt_loaded ? " [restored from checkpoint]" : " [computed]");
+        ecm_ts_fprintf(stdout, "GPU: OpenCL<%u limbs, %zu WI> kernel, %zu-bit N, s=%llu bits, np0=0x%08x\n",
+                       limbs, global, n_log2, (unsigned long long)s_num_bits, np0);
+        ecm_ts_fprintf(stdout, "GPU: stage1 operators: mul=%s, sqr=%s, add=%s, sub=%s, special_mult=%s "
+                       "extra_normalize=%d wide_inputs=%d\n",
+                       build.mul->id, build.sqr->id, build.add->cl_name, build.sub->cl_name, build.special_mult->cl_name,
+                       build.stage1_force_normalize, int(build.wide_inputs));
+        if (checkpoint_interval_ms > 0) {
+            ecm_ts_fprintf(stderr, "Checkpoint autosave interval: %.0f seconds\n",
+                           checkpoint_interval_ms / 1000.0);
+        } else {
+            ecm_ts_fprintf(stderr, "Checkpoint autosave disabled\n");
+        }
+        fflush(stdout);
+
+        opencl_dump_begin(dump, verbose);
+        ecm_stage1::log_execution_details(ecm_stage1::CurveModel::Montgomery, 3, "opencl",
+            "kernel_weight=" + std::to_string(BITS) +
+            " tpi=" + std::to_string(tpi) +
+            " kernel=" + (build.local ? "local" : "global") +
+            " workgroup=" + (local_ptr ? std::to_string(local_wg) : "auto") +
+            " chain=ladder modulus_bits=" + std::to_string(n_log2) +
+            " device=" + std::to_string(device_index) +
+            " curves=" + std::to_string(curves) +
+            " ckpt_ms=" + std::to_string(checkpoint_interval_ms) +
+            " resume=" + std::to_string(ckpt_loaded));
+    }
+    const bool sync_each_batch = !tune_rows && (dump.enabled || ecm_runtime_config().sync_each_batch);
 
     const auto checkpoint_epoch = steady_clock::now();
     auto last_checkpoint_wall = checkpoint_epoch;
@@ -488,7 +497,7 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         }
 
         // ── Update progress bar (every batch) ────────────────────────────────
-        {
+        if (!tune_rows) {
             double pct =
                 (s_num_bits > 0u) ? (100.0 * (double)s_partial / (double)s_num_bits) : 0.0;
             if (pct > 100.0) pct = 100.0;
@@ -508,10 +517,11 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     }
 
     // ── Mark progress bar complete ──────────────────────────────────────
-    bar.mark_as_completed();
+    if (!tune_rows) bar.mark_as_completed();
 
     // ── Ctrl+C: save checkpoint before normal exit ─────────────────────
     if (ecm_stage1_stop_requested()) {
+        if (tune_rows) return ECM_ERROR;
         ecm_ts_fprintf(stderr, "\nInterrupted — saving checkpoint before exit...\n");
         fflush(stderr);
         if (err == CL_SUCCESS && !save_progress())
@@ -540,6 +550,12 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         emit_ops_profile(counts, curves, s_num_bits, batches_complete - initial_batches, elapsed_ms, verbose);
     }
 
+    // Tune compares all five canonical slots outside the timed interval.
+    if (tune_rows) {
+        if (err != CL_SUCCESS) return ECM_ERROR;
+        tune_rows->assign(data, data + data_size / sizeof(uint32_t));
+        return ECM_NO_FACTOR_FOUND;
+    }
     opencl_dump_end(dump);
     first = sigma;
     return err == CL_SUCCESS ? process_results(result, N, data, limbs, curves, sigma) : ECM_ERROR;

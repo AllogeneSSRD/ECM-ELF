@@ -117,6 +117,8 @@ GPU execution:
   --bits <P>          With --gpu-info, select one operand width (0 = all tiers).
                         With --tune ntt, focus the shape grid around one exponent width (0 = full grid).
   -tune, --tune       Tune ECM (types 0, 1, 13, 20, 21, 71, 74), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
+                       OpenCL PARAM3: -tune "param3,bits=224:506,batch=1024:4096,wg=0:64,repeat=3" 2000
+                       Colon lists specify modulus bits, curves and work-group sizes (0=auto, default 0:64). Add force to refresh.
                        Separate selected ECM types with ':', e.g. type=1:13:20.
                      Options include exp=P or length=L, naf=W (ECM), batch=B, time=N, repeat=A:B, find=N, force.
                        P,L,W,B accept inclusive min-max. Length accepts points or K/k (384K = 393216 points).
@@ -316,8 +318,8 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
         try {
             const auto reject = [] { throw std::runtime_error("invalid value"); };
             if (key == "-tune" || key == "--tune") {
-                expected = "ntt, pm1, cpu_stage1, cpu_polymult or gwnum with optional comma-separated tuning parameters";
-                if (input.tune_ntt || !input.gwnum_tune.empty()) throw std::invalid_argument("duplicate tune option");
+                expected = "ntt, pm1, param3, cpu_stage1, cpu_polymult or gwnum with optional comma-separated tuning parameters";
+                if (input.tune_gpu || !input.gwnum_tune.empty()) throw std::invalid_argument("duplicate tune option");
                 if (i + 1 < argc) {
                     const std::string next = argv[i + 1];
                     if (next.empty() || (next.front() != '-' &&
@@ -328,6 +330,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 if (spec == "cpu_polymult" || spec.rfind("cpu_polymult,", 0) == 0 ||
                     spec == "gwnum" || spec.rfind("gwnum,", 0) == 0 ||
                     spec == "cpu_stage1" || spec.rfind("cpu_stage1,", 0) == 0) input.gwnum_tune = spec;
+                else if (spec == "param3" || spec.rfind("param3,", 0) == 0) input.param3_tune = spec;
                 else ecm_stage1::parse_ntt_tune_spec(spec, input.tune_grid);
             } else if (values.count(key)) {
                 expected = "one value after " + key;
@@ -497,7 +500,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
             else if (key == "--special-mult")
                 input.gpu_special_mult_path = value;
             else if (key == "-tune" || key == "--tune") {
-                input.tune_ntt = input.gwnum_tune.empty();
+                input.tune_gpu = input.gwnum_tune.empty();
             } else if (key == "--tune-exhaustive")
                 input.tune_exhaustive = true;
             else if (key == "--tune-exact-width")

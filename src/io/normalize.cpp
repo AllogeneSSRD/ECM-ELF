@@ -342,12 +342,27 @@ bool validate_cli_mode(const ParsedCli& input, std::string& error) {
         }
         return true;
     }
-    const bool queue = input.pos.empty() && !input.show_gpu_info && !input.show_kernels && !input.tune_ntt;
-    if (input.tune_ntt && input.has("--bits") && (input.tune_grid.exp.first || input.tune_grid.length.first)) {
+    const bool queue = input.pos.empty() && !input.show_gpu_info && !input.show_kernels && !input.tune_gpu;
+    if (!input.param3_tune.empty() && ((input.has("--param") && input.param != "m3" && input.param != "auto") ||
+        (input.has("--gpu-param") && input.gpu_param_cli != 3) || input.gpu_backend == "cuda" ||
+        input.has("-sigma") || (input.has("--curve") && input.selection.curve != ecm_stage1::CurveModel::Montgomery) ||
+        input.has("--sliced") || input.has("--sliced-t16"))) {
+        error = "PARAM3 tune requires OpenCL Montgomery PARAM3 and generates its own sigma sequence";
+        return false;
+    }
+    if (!input.param3_tune.empty() && (input.tune_exhaustive || input.tune_seconds ||
+        input.tune_grid.exact_width || input.has("--naf-w") || input.has("--lcm") ||
+        input.has("--wg") || input.has("--local") || input.has("--force-normalize") ||
+        input.has("--mul") || input.has("--sqr") || input.has("--add") || input.has("--sub") ||
+        input.has("--special-mult"))) {
+        error = "PARAM3 tune selects its own operators and ladder. Use wg= inside the tune specification.";
+        return false;
+    }
+    if (input.tune_gpu && input.has("--bits") && (input.tune_grid.exp.first || input.tune_grid.length.first)) {
         error = "tune conflict: --bits and exp/length";
         return false;
     }
-    if (input.tune_grid.exact_width && (!input.tune_ntt || !input.gpu_info_bits)) {
+    if (input.tune_grid.exact_width && (!input.tune_gpu || !input.gpu_info_bits)) {
         error = "--tune-exact-width requires --tune ntt and a nonzero --bits";
         return false;
     }
@@ -355,10 +370,10 @@ bool validate_cli_mode(const ParsedCli& input, std::string& error) {
         error = "tune conflict: naf and --naf-w";
         return false;
     }
-    if (((input.tune_exhaustive || input.tune_seconds || input.has("--tune-file")) && !input.tune_ntt) ||
-        (input.tune_ntt && (input.pos.size() > 1 || input.show_gpu_info || input.show_kernels ||
+    if (((input.tune_exhaustive || input.tune_seconds || input.has("--tune-file")) && !input.tune_gpu) ||
+        (input.tune_gpu && (input.pos.size() > 1 || input.show_gpu_info || input.show_kernels ||
                            input.has("-gpucurves") || input.has("-save") || input.has("-savea")))) {
-        error = "--tune ntt is a separate mode; use --bits to select a width";
+        error = "GPU tune is a separate mode; use --bits to select a width";
         return false;
     }
     const std::vector<std::string> forbidden = {
@@ -486,9 +501,9 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
                 s.gpu_param = 0;
 #endif
         }
-        const bool queue = input.pos.empty() && !input.show_gpu_info && !input.show_kernels && !input.tune_ntt;
+        const bool queue = input.pos.empty() && !input.show_gpu_info && !input.show_kernels && !input.tune_gpu;
         const bool configured_curve = cfg.config_keys.count("curve") && !cfg.curve_model.empty();
-        if ((queue || input.tune_ntt) && !s.strict_param && !configured_curve &&
+        if ((queue || input.tune_gpu) && !s.strict_param && !configured_curve &&
             s.target != ecm_stage1::ExecutionTarget::Npu)
             s.curve = ecm_stage1::CurveModel::Edwards;
         if (input.has("--curve"))
@@ -506,7 +521,7 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
         if (input.has("--gpu-param"))
             s.gpu_param = input.gpu_param_cli;
         if (s.target == ecm_stage1::ExecutionTarget::Npu) {
-            if (input.tune_ntt || input.show_gpu_info || input.show_kernels || input.has("--gpu-algorithm") ||
+            if (input.tune_gpu || input.show_gpu_info || input.show_kernels || input.has("--gpu-algorithm") ||
                 (input.has("--gpu-backend") && input.gpu_backend != "auto"))
                 throw std::runtime_error("GPU tuning, introspection and backend options require target=gpu");
             s.gpu_algorithm = ecm_stage1::GpuAlgorithm::Cgbn;
@@ -531,7 +546,7 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
                                                            input.sigma_param_claim, s.gpu_param))
                 throw std::runtime_error("conflict between -sigma parametrization and --gpu-param");
         }
-        if (!input.show_gpu_info && !input.show_kernels && !input.tune_ntt) {
+        if (!input.show_gpu_info && !input.show_kernels && !input.tune_gpu) {
             if (s.target == ecm_stage1::ExecutionTarget::Cpu) {
                 if (input.has("--gpu-algorithm"))
                     throw std::runtime_error("--gpu-algorithm requires --target gpu");

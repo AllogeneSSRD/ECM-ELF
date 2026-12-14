@@ -200,6 +200,10 @@ def main():
                    "--profile-ops", "--profile-ops-file", str(root / "fios.csv"))
         assert "mul=fios, sqr=fios," in fios and "extra_normalize=0 wide_inputs=1" in fios
         assert "mont_normalize=0," in fios
+        sym = run("fios-sym", n, 17, "--mul", "fios", "--sqr", "fios_sym", "--wg", "16")
+        assert "mul=fios, sqr=fios_sym," in sym and "wide_inputs=1" in sym
+        assert saved(root / "fios/point.save") == saved(root / "fios-sym/point.save")
+        run("fios-sym-wide", (1 << 521) - 1, 3, "--mul", "fios", "--sqr", "fios_sym")
         forced = run("fios-forced", n, 17, "--mul", "fios", "--sqr", "fios", "--force-normalize", "1")
         assert "extra_normalize=1 wide_inputs=0" in forced
         assert saved(root / "fios/point.save") == saved(root / "fios-forced/point.save")

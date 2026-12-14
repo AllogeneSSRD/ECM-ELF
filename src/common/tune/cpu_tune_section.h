@@ -9,6 +9,7 @@ inline constexpr std::string_view legacy_cpu_section = "[[cpu_stage2]]";
 inline constexpr std::string_view cpu_stage1_section = "[cpu_stage1]";
 inline constexpr std::string_view polymult_section = "[cpu_polymult]";
 inline constexpr std::string_view gwnum_fft_section = "[cpu_gwnum_fft]";
+inline constexpr std::string_view opencl_param3_section = "[param3.opencl]";
 inline constexpr std::string_view opencl_stage1_section = "[ntt.opencl]";
 
 inline bool has_tune_header(std::string_view line, std::string_view header) {

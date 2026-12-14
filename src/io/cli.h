@@ -36,8 +36,8 @@ struct ParsedCli {
     std::string gpu_sub_path;
     std::string gpu_special_mult_path;
     bool show_kernels = false;
-    bool tune_ntt = false, tune_exhaustive = false;
-    std::string gwnum_tune, tune_file;
+    bool tune_gpu = false, tune_exhaustive = false;
+    std::string param3_tune, gwnum_tune, tune_file;
     ecm_stage1::NttTuneGrid tune_grid;
     unsigned tune_seconds = 0;
     bool show_gpu_info = false; // --gpu-info: report tiers/occupancy and exit

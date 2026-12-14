@@ -69,8 +69,11 @@ matrix = [
     prefix = '[profile]\nformat = 26\nunit = "full_stage2"\n[condition.0]\nuuid_hex = "fixture"\n'
     header = 'matrix = [\n    ' + json.dumps(columns) + ',\n'
     empty = '[ntt]\n' + header + '# measurements cleared\n]\n'
-    length_profile.write_text(prefix + empty + opencl, encoding='utf-8-sig')
-    assert tomllib.loads(run('--roundtrip', length_profile))['ntt'] == tomllib.loads(opencl)['ntt']
+    param3 = '[param3.opencl]\nformat = 1\nmatrix = [\n    ["kernel_key"],\n    ["abc"],\n]\n'
+    length_profile.write_text(prefix + empty + opencl + param3, encoding='utf-8-sig')
+    kept = tomllib.loads(run('--roundtrip', length_profile))
+    assert kept['ntt'] == tomllib.loads(opencl)['ntt']
+    assert kept['param3'] == tomllib.loads(param3)['param3']
     length_profile.write_text(compact + '\n[width.512]\nmatrix = [\n["mean_seconds"],\n]\n', encoding='utf-8')
     assert tomllib.loads(run('--roundtrip', length_profile)) == profile
     for body, line, reason in (

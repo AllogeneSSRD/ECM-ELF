@@ -304,6 +304,13 @@ int main(int argc, char** argv) {
             require(!strcmp(fios.build.mul->id, "fios") && !strcmp(fios.build.sqr->id, "fios"),
                     "FIOS selected");
             check_gpu(ctx, r);
+            r.operators.sqr = "fios_sym";
+            if (width > 768) {
+                require(!strcmp(selected(r).build.sqr->id, "unroll_1024b"), "symmetric FIOS fallback");
+                continue;
+            }
+            require(!strcmp(selected(r).build.sqr->id, "fios_sym"), "symmetric FIOS selected");
+            check_gpu(ctx, r);
         }
         r.modulus_bits = 250;
         r.operators = {"priv_opt","priv_opt","fused","fused","generic"};

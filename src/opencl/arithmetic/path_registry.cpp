@@ -101,7 +101,9 @@ constexpr EcmMontPathDescriptor kMontMulRegistry[] = {
 #undef ECM_WIDTH
     ECM_MONT_EXTRAS(ECM_MONT_MUL_ROW)
 };
+static const char *const kMontAliases_sqr_fios_sym[] = {"fios_sym", nullptr};
 constexpr EcmMontPathDescriptor kMontSqrRegistry[] = {
+    ECM_MONT_SQR_ROW(fios_sym, fios_sym, -1, 6, 24, 24, OS_ANY, GPU_ANY, false, 1, 0, false, true)
 #define ECM_WIDTH(bits, mont, add, sm) ECM_MONT_SQR_ROW(unroll_##bits##b, unroll_##bits##b, \
     mont, 0, bits/32, bits/32, OS_ANY, GPU_ANY, true, 1, 0, true, bits <= 1024)
 #include "widths.def"

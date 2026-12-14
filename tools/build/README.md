@@ -60,6 +60,12 @@ GUI v2 的 `-OpenSslRoot` 接受 vcpkg x64-windows OpenSSL 3 安装前缀。构�
 - `<build>/opencl_param3_check` 在主机检查选型和源码。追加设备编号时执行 GMP 对照。运行 `<build>/opencl_ecm_addsub -d <device> 256 3 17 2 --fixed` 验证固定加减，成功返回 0，无该位宽返回 77，执行失败返回 1。
 - `python -B tools/test/test_opencl_param3.py --exe <build>/ecm.exe --device <device> --out data/experiments/<新目录> --resume --cache --queue` 验证整曲线、主备恢复、跨进程缓存与队列切换。缓存检查要求驱动可导出二进制。将 `--resume --cache --queue` 换成 `--resume-only --resume-source <旧版程序>` 可单独复测旧版生成的中间检查点。
 
+[PARAM3 调优回归](../test/test_opencl_param3_tune.py)需要 Python 3.11 或更高版本。在空闲设备上运行，输出目录应为新目录。覆盖网格检查、保留其他表、复用与强制重测、生产读取、显式覆盖、批量隔离、身份失配和损坏文件拒绝。独立程序和 DLL 宿主可使用同一命令。
+
+```powershell
+python -B tools/test/test_opencl_param3_tune.py --exe <ecm.exe> --device 1 --out data/experiments/<新目录>
+```
+
 [PARAM3 配对基准](../bench/bench_opencl_param3.py)可比较两个独立程序及各自的生产内核目录，也可在一个程序内比较多组算子。为避免 DLL 资源根覆盖命令行选择，基准会拒绝旁边存在 `ecm_opencl.dll` 的宿主。下面的例子使用 4060 Laptop，运行前按本机枚举核实编号。OpenCL 设备编号与 NVIDIA 遥测编号可以不同。
 
 ```powershell
