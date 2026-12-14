@@ -1,5 +1,5 @@
 #include "tune.h"
-#include "common/stage1/ntt/batch_policy.h"
+#include "common/stage1/ntt/adaptive_tune.h"
 #include "../../tune_device.h"
 #include "crt_edwards.h"
 #include "edwards_tune_store.h"
@@ -967,7 +967,7 @@ unsigned recommended_batch(const std::map<unsigned, BatchRate>& rows, unsigned p
 void report_policy(unsigned p, unsigned window, const NttBatchRates& rates, const Stage1NttOptions& options) {
     const auto selected = choose_ntt_batch(rates,options);
     ecm_ts_fprintf(stdout,"stage1_ntt_recommendation: p=%u naf=%u selected_batch=%u%s\n",
-        p,window,selected.batch,selected.details(options).c_str());
+        p,window,selected.batch,(selected.details(options)+rates.evidence(selected.batch)).c_str());
 }
 
 // Ask the production dispatcher for its exact tile and arithmetic flags before
@@ -1067,6 +1067,8 @@ struct Score {
     double rate = 0;
     double relative_sd = 0;
     double group_ms = 0;
+    unsigned groups = 0;
+    double run_spread = -1;
 };
 
 double stored_group_ms(const Fields& row) {
@@ -1200,17 +1202,11 @@ std::vector<Fields> compact_batch_rows(std::vector<Fields> rows, const std::stri
     // Keep the requested target available to production alongside the
     // standard cached roles, even when fresh anchor rates differ from history.
     if (selection.find_target) roles.try_emplace(selection.find_target,0);
-    // A wider batch with no throughput gain cannot win any score or latency
-    // cap. Retain the other fine widths so a new penalty needs no re-timing.
-    if (selection.keep_frontier) {
-        double highest = 0;
-        for (const auto& [batch,index] : winners) {
-            const auto q = quality(index);
-            if (!q.first || q.second <= highest) continue;
-            highest = q.second;
-            roles.try_emplace(batch,0);
-        }
-    }
+    // A dominated point can still bracket a crossing. Remember its search
+    // membership so a warm run does not have to rediscover a rejected width.
+    if (selection.keep_frontier)
+        for (const auto& [batch,index] : winners)
+            if (quality(index).first) roles.try_emplace(batch,0);
     for (const auto& row : rows)
         if (pt::optional_uint(row,"explicit_batch")) roles.try_emplace(unsigned(uint(row,"batch")),0);
     const auto capacity=winners.rbegin()->first;
@@ -1267,14 +1263,19 @@ class TuneMatrix {
     std::map<unsigned,std::pair<SamplePhase,Score>> length_bests_;
 
     NttBatchRates policy_rates_;
+    std::map<unsigned,Score> policy_scores_;
     Score observe(SamplePhase phase, const Score& score) {
-        if (phase == SamplePhase::Fine) policy_rates_.add(score.batch,score.rate);
+        if (phase == SamplePhase::Fine && score.rate > 0) {
+            policy_rates_.add(score.batch,score.rate,{score.groups,score.relative_sd,score.run_spread});
+            if (score.rate > policy_scores_[score.batch].rate) policy_scores_[score.batch] = score;
+        }
         auto& best = length_bests_[score.plan.length];
         if (phase > best.first || (phase == best.first && score.rate > best.second.rate))
             best = {phase,score};
         return score;
     }
 public:
+    const auto& fine_scores() const { return policy_scores_; }
     void report_selection() const {
         if (policy_rates_.rows.empty()) return;
         auto options=request_.options.execution.ntt;
@@ -1425,7 +1426,7 @@ public:
                 else writer.write(db.production_bytes(true));
                 if (newer || test.rate > previous) {
                     best = test;
-                    policy_rates_.add(test.batch,test.rate);
+                    policy_rates_.add(test.batch,test.rate,{test.groups,test.relative_sd,test.run_spread});
                 }
                 status = newer || test.rate > previous ? "updated" : "retained";
                 accent = EcmLogAccent::Improved;
@@ -1476,6 +1477,7 @@ public:
             const unsigned batch = unsigned(uint(row,"batch"));
             if (batch < grid_.batch.first || batch > cap || p_ > uint(row,"max_exp") || uint(row,"length") != base.length ||
                 (pt::text(row,"ntt_type")==pt::weighted_ntt_type) != base.weighted() ||
+                sample_phase(row)!=SamplePhase::Fine ||
                 pt::tested_ms(row,2,grid_.fine_repeats) < grid_.group_ms) continue;
             auto hit = decode(row,shape->shape,p_,batch,base);
             if (!hit || (base.mixed_layout != Stage1NttOptions::MixedLayout::Automatic &&
@@ -1483,7 +1485,9 @@ public:
             try {
                 auto plan = describe(device_,p_,batch,hit->options,window_);
                 if (!same_dispatch(row,plan)) continue;
-                const Score score{batch,plan,hit->rate,0,stored_group_ms(row)};
+                const auto ms = stored_group_ms(row);
+                const Score score{batch,plan,hit->rate,1000*ecm_stage2::tune::real(row,"stddev_seconds")/ms,
+                                  ms,unsigned(uint(row,"repeats"))};
                 if (mode != FineHistory::Snapshot) hits_.insert(i);
                 if (score.rate > finals[batch].rate)
                     finals[batch] = mode == FineHistory::Snapshot ? score : observe(SamplePhase::Fine,score);
@@ -1502,12 +1506,16 @@ public:
         std::map<BatchRole,Score> selected;
         double capacity_rate=0;
         std::set<size_t> matches;
+        std::vector<std::pair<SamplePhase,Score>> restored;
         for (size_t i=0; i<history_.size(); ++i) {
             const auto& row = history_[i];
             if (!row.count("batch_scope") || pt::text(row,"batch_scope") != scope ||
                 !row.count("batch_search") || pt::text(row,"batch_search") != search) continue;
             if (p_ > uint(row,"max_exp")) return false;
             const auto fine_ms = pt::tested_ms(row,2,grid_.fine_repeats);
+            // Recover the actual fine timing before publishing the restored scope.
+            // Coverage alone does not prove which observation supplied the rate.
+            if (!coarse_only && fine_ms && sample_phase(row)==SamplePhase::Coarse) return false;
             const auto coarse_ms = pt::tested_ms(row,1,grid_.coarse_repeats);
             if ((coarse_only ? coarse_ms : crt ? fine_ms : std::max(coarse_ms,fine_ms)) < grid_.group_ms) return false;
             const unsigned batch = unsigned(uint(row,"batch"));
@@ -1526,7 +1534,10 @@ public:
                 const size_t dictionary_budget = crt ? size_t(request_.options.execution.naf_memory_mb) * ecm_edwards_memory::mb : 0;
                 const auto plan = describe(device_,p_,batch,decoded->options,window_,dictionary_budget);
                 if (!same_dispatch(row,plan)) return false;
-                observe(sample_phase(row),{batch,plan,decoded->rate});
+                const auto ms = stored_group_ms(row);
+                restored.emplace_back(sample_phase(row),
+                    Score{batch,plan,decoded->rate,1000*ecm_stage2::tune::real(row,"stddev_seconds")/ms,
+                          ms,unsigned(uint(row,"repeats"))});
                 if (crt && (!minimum.rate || batch < minimum.batch)) minimum = {batch,plan,decoded->rate};
                 if (coarse_ms >= grid_.group_ms &&
                     (batch > coarse.batch || (batch == coarse.batch && decoded->rate > coarse.rate)))
@@ -1543,6 +1554,8 @@ public:
         }
         if (!selected.count(Capacity) || !selected.count(Fastest) || !selected.count(Economical)) return false;
         if (expected_cap && selected.at(Capacity).batch != expected_cap) return false;
+        // Failed or incomplete cache matches must not contribute to the next search.
+        for (const auto& [phase,score] : restored) observe(phase,score);
         endpoint=selected.at(Capacity);
         if (capacity_rate>0) endpoint.rate=capacity_rate;
         else if (coarse.batch==endpoint.batch) endpoint=coarse;
@@ -1608,6 +1621,7 @@ public:
                     if (uint(row,"length") != plan.length ||
                         pt::text(row,"ntt_type") != tune_ntt_type(plan) ||
                         p_ > uint(row,"max_exp") ||
+                        (phase==SamplePhase::Fine && sample_phase(row)!=SamplePhase::Fine) ||
                         pt::tested_ms(row,unsigned(phase),groups) < target || uint(row,"batch") != batch ||
                         !same_dispatch(row,plan)) continue;
                     // An explicit search owns its existing unscoped rows. Scoped
@@ -1618,7 +1632,7 @@ public:
                     if (rate <= best.rate) continue;
                     selected = i;
                     const auto ms = stored_group_ms(row);
-                    best = {batch,plan,rate,1000 * ecm_stage2::tune::real(row,"stddev_seconds") / ms,ms};
+                    best = {batch,plan,rate,1000 * ecm_stage2::tune::real(row,"stddev_seconds") / ms,ms,unsigned(uint(row,"repeats"))};
                 }
                 if (previous && best.rate && hits_.insert(selected).second && !report)
                     ecm_ts_fprintf(stdout,"stage1_ntt_reuse: length=%u batch=%u ntt_shape=%s "
@@ -1639,8 +1653,21 @@ public:
                     size_t(request_.options.execution.naf_memory_mb) * ecm_edwards_memory::mb,options);
                 calibration_.emplace(std::move(prepared));
             }
-            const auto m = calibration_->measure(batch, options, groups, target,
-                paired_steps ? paired_steps : naf_samples_.fixed_block() ? 64u : 0u);
+            const auto measure = [&] {
+                return calibration_->measure(batch, options, groups, target,
+                    paired_steps ? paired_steps : naf_samples_.fixed_block() ? 64u : 0u);
+            };
+            auto m = measure();
+            double spread = -1;
+            if (phase == SamplePhase::Fine && !paired_steps) {
+                const auto extra = ecm_stage1::stabilize_ntt_sample(m,batch,options.batch_policy,
+                    {groups,pt::deviation(m.ms)/m.group_ms()},measure,
+                    [](const Measurement& run) { return run.throughput()*run.steps; },
+                    [&] { return ecm_stage1_stop_requested() || (deadline_ && now_s() >= deadline_); },&spread);
+                measured += extra;
+                if (extra == 2) ecm_ts_fprintf(stdout,"stage1_ntt_stability: batch=%u groups=%u extra_runs=2 "
+                    "run_spread_pct=%.4g rel_sd_pct=%.4g\n",batch,groups,100*spread,100*pt::deviation(m.ms)/m.group_ms());
+            }
             auto row = encode(m, m.steps);
             row["benchmark_kind"] = pt::quoted(window_ ? pt::stratified_naf_kind : pt::stage1_graph_ntt_kind);
             if (window_) {
@@ -1674,7 +1701,7 @@ public:
                 print_measurement(m, diagnostics);
             }
             const auto ms = m.group_ms();
-            Score score{batch,m.plan,m.throughput()*m.steps,pt::deviation(m.ms)/ms,ms};
+            Score score{batch,m.plan,m.throughput()*m.steps,pt::deviation(m.ms)/ms,ms,groups,spread};
             if (phase == SamplePhase::Fine && score.rate > measured_fine_[batch].rate)
                 measured_fine_[batch] = score;
             return observe(phase,score);
@@ -2027,8 +2054,41 @@ struct WindowSearch {
         }
     }
 
+    void adaptive(bool warm) {
+        const auto& settings = families.front().options;
+        if (settings.batch_policy.legacy()) return;
+        ecm_stage1::NttBatchSearch searcher;
+        NttBatchRates rates;
+        for (const auto& [batch,score] : finals) rates.add(batch,score.rate);
+        while (const auto batch = searcher.next(rates,settings)) {
+            ecm_ts_fprintf(stdout,"stage1_ntt_adaptive: p=%u naf=%u batch=%u cached=%u\n",p,w,batch,unsigned(warm));
+            for (auto& f : families)
+                if (batch <= f.cap && (warm || !f.best.empty())) refine_batch(matrix,f,batch,finals,false);
+            const auto it = finals.find(batch);
+            if (it != finals.end()) rates.add(batch,it->second.rate);
+        }
+    }
+
     bool refine(bool exhaustive) {
-        if (cached_fine) return true;
+        if (cached_fine) {
+            if (!exhaustive && !families.front().options.batch_policy.legacy()) {
+                finals = matrix.fine_scores();
+                std::set<unsigned> known;
+                for (const auto& [batch,score] : finals) known.insert(batch);
+                adaptive(true);
+                if (finals.size() > known.size()) {
+                    if (select_uses) {
+                        NttBatchRates rates;
+                        for (const auto& [b,s] : finals) rates.add(b,s.rate);
+                        const auto pick = choose_ntt_batch(rates,families.front().options);
+                        if (pick.rate && !known.count(pick.batch) && !finals.at(pick.batch).plan.uses.empty())
+                            scan_ntt_uses(matrix,families.front().options,finals.at(pick.batch),p,w);
+                    }
+                    cached = refined_batches();
+                }
+            }
+            return true;
+        }
         if (!cached.empty()) coarse(); // Rebuild per-family anchors if a screened window now advances.
         std::map<unsigned,std::vector<Family*>> rounds;
         for (auto& f : families) {
@@ -2062,6 +2122,7 @@ struct WindowSearch {
             reverse = !reverse;
         }
         if (!exhaustive) {
+            adaptive(false);
             const auto& settings=families.front().options;
             NttBatchRates ratings;
             if (!settings.batch_policy.legacy())
@@ -2282,7 +2343,7 @@ bool tune_windows(const Device& device, const ecm_stage1::Stage1Request& request
             finished |= refined;
             if (refined && grid.find_percent) trial.find_target();
             if (refined) trial.tune_selected_uses();
-            if (trial.cached.empty() || (refined && (!trial.cached_fine || grid.find_percent)))
+            if (trial.cached.empty() || (refined && (!trial.cached_fine || grid.find_percent || trial.matrix.measured)))
                 trial.save(!advance || refined,refined);
             else trial.matrix.finish_checkpoint();
             trial.persisted = true;
@@ -2705,6 +2766,7 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
            << base.window << '/' << base.warp_tail << '/' << base.bpw << '/' << base.tight_weighted_bound;
     const auto scope=search.str();
     const auto enough=[&](const Fields& row,unsigned phase,unsigned repeats) {
+        if (phase==2 && uint(row,"sample_phase")!=2) return false;
         const auto coverage=pt::group_coverage(row);
         return std::any_of(coverage.begin(),coverage.end(),[&](const auto& tested) {
             return tested.first.first==phase && tested.first.second>=repeats && tested.second>=grid.group_ms;
@@ -2734,7 +2796,13 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
             last_batch=batch;
             last_round=round;
         }
-        auto m=measure_pm1(device,p,candidate,batch,repeats,grid.group_ms,bits);
+        const auto measure = [&] { return measure_pm1(device,p,candidate,batch,repeats,grid.group_ms,bits); };
+        auto m=measure();
+        if (phase == 2)
+            measured_count += ecm_stage1::stabilize_ntt_sample(m,batch,base.batch_policy,
+                {repeats,pt::deviation(m.ms)/m.group_ms()},measure,
+                [](const Measurement& run) { return run.throughput()*run.steps; },
+                [&] { return ecm_stage1_stop_requested() || (deadline && now_s() >= deadline); });
         if (round==Round::Fine) cached_fine.erase(batch);
         ++measured_count;
         print_measurement(m,task.execution.ntt_diagnostics,"");
@@ -2749,6 +2817,7 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
         row["sample_target_ms"]=std::to_string(grid.group_ms);
         row["timed_steps"]=std::to_string(m.steps);
         row["median_ms"]=pt::numeric(m.time());
+        row["stddev_seconds"]=pt::numeric(pt::deviation(m.ms)/1000);
         double previous=0;
         const auto& local=db.update_pm1(std::move(row),&previous);
         if (previous>0 && round==Round::Recheck) {
@@ -2880,6 +2949,10 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
             scan(fastest()->first,true);
     }
     if (rates.empty()) return false;
+    if (!exhaustive && !grid.batch_explicit) {
+        ecm_stage1::NttBatchSearch search;
+        while (const auto batch = search.next(batch_rates(rates),base)) scan(batch,false);
+    }
     const auto percent=grid.find_percent ? grid.find_percent : base.batch_target_percent;
     if (grid.find_percent) {
         unsigned high=recommended_batch(rates,percent), low=grid.batch.first;
@@ -2932,7 +3005,15 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
     report_batch_rows(roles,percent,"",task.execution.ntt_diagnostics);
     auto settings=base;
     settings.batch_target_percent=percent;
-    report_policy(p,0,batch_rates(rates),settings);
+    auto measured_rates=batch_rates(rates);
+    for (const auto& row:db.pm1_stage1) {
+        const auto batch=unsigned(uint(row,"batch"));
+        if (!fine_scores.count(batch) || real(row,"iter_per_s")!=fine_scores.at(batch).rate ||
+            !same_dispatch(row,fine_scores.at(batch).plan,true) || uint(row,"condition")!=id) continue;
+        measured_rates.timings[batch]={unsigned(uint(row,"repeats")),row.count("stddev_seconds") ?
+            real(row,"stddev_seconds")*1000/real(row,"median_ms") : -1};
+    }
+    report_policy(p,0,measured_rates,settings);
     ecm_log_accent(EcmLogAccent::Report,"pm1_stage1_tune: length=%u target=%u%% batch=%u measured=%u reused=%u\n",
                    plan.length,percent,selected,measured_count,reused_count);
     ecm_ts_fprintf(stdout,"============================================================\n");
@@ -3072,7 +3153,12 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
     const auto sample = [&](unsigned batch,const Stage1NttOptions& candidate,bool report_runtime) -> std::optional<PrpllUseTiming> {
         check_pm1_tune_time(deadline);
         try {
-            auto measurement=measure_pm1(device,p,candidate,batch,grid.fine_repeats,grid.group_ms,bits);
+            const auto measure = [&] { return measure_pm1(device,p,candidate,batch,grid.fine_repeats,grid.group_ms,bits); };
+            auto measurement=measure();
+            ecm_stage1::stabilize_ntt_sample(measurement,batch,configured.batch_policy,
+                {grid.fine_repeats,pt::deviation(measurement.ms)/measurement.group_ms()},measure,
+                [](const Measurement& run) { return prpll_use_timing(run).rate; },
+                [&] { return ecm_stage1_stop_requested() || (deadline && now_s() >= deadline); });
             const auto timing=prpll_use_timing(measurement);
             if (report_runtime) ecm_ts_fprintf(stdout,
                 "  Batch %u Graph %d L2 %u %12.3f iter/s %9.3f ms\n",
@@ -3109,7 +3195,9 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
     settings.batch_target_percent=percent;
     const auto measured_rates=[&] {
         NttBatchRates rates;
-        for (const auto& [batch,entry]:samples) rates.add(batch,entry.rate());
+        for (const auto& [batch,entry]:samples)
+            rates.add(batch,entry.rate(),{unsigned(entry.measurement.ms.size()),
+                      pt::deviation(entry.measurement.ms)/entry.measurement.group_ms()});
         return rates;
     };
     const auto choose=[&] {
@@ -3163,6 +3251,10 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
         anchor=settled;
     }
 
+    if (!every_batch) {
+        ecm_stage1::NttBatchSearch search;
+        while (const auto batch = search.next(measured_rates(),settings)) scan_runtime(batch,anchor,false);
+    }
     if (grid.find_percent && !every_batch) {
         auto target_settings=settings;
         target_settings.batch_policy={};
@@ -3708,6 +3800,21 @@ bool tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                     if (batch==last_batch) break;
                     batch=grid.batch_explicit ? batch+1 : std::min(last_batch,batch*2);
                 }
+                if (!grid.batch_explicit) {
+                    NttBatchRates ratings;
+                    for (const auto& [b,r] : rates) if (grid.batch.contains(b)) ratings.add(b,r);
+                    ecm_stage1::NttBatchSearch search;
+                    while (const auto b = search.next(ratings,configured)) {
+                        try {
+                            if (const auto point=replay(window,b)) {
+                                publish(window,*point);
+                                ratings.add(b,point->rate());
+                                rates.emplace(b,point->rate());
+                                if (point->rate()>peak) { peak=point->rate(); peak_batch=b; }
+                            }
+                        } catch (const BudgetError&) {}
+                    }
+                }
                 const auto recommend=[&] {
                     NttBatchRates measured;
                     for (const auto& [batch,rate]:rates)
@@ -3800,8 +3907,10 @@ bool tune_crt_batches(CrtWindowSearch& trial, const ecm_stage1::Stage1Request& r
     if (trial.cached_fine) {
         ecm_ts_fprintf(stdout,"stage1_ntt_reuse: type=%u p=%u naf=%u length=%u capacity=%u\n",
             type,p,window,candidate.length,trial.endpoint.batch);
-        report(trial.cached);
-        return true;
+        if (grid.batch_explicit || candidate.batch_policy.legacy()) {
+            report(trial.cached);
+            return true;
+        }
     }
     const auto fastest = [](const BatchScores& scores) {
         return std::max_element(scores.begin(),scores.end(),[](const auto& a,const auto& b) {
@@ -3828,9 +3937,26 @@ bool tune_crt_batches(CrtWindowSearch& trial, const ecm_stage1::Stage1Request& r
             }
             return at == baseline.end() ? Score{} : at->second;
         };
-        for (unsigned batch = grid.batch.first; batch < last; batch = grid.batch_explicit ? batch + 1 : batch * 2)
-            sample_batch(batch,candidate);
-        sample_batch(last,candidate);
+        if (trial.cached_fine) baseline = matrix.fine_scores();
+        else {
+            for (unsigned batch = grid.batch.first; batch < last; batch = grid.batch_explicit ? batch + 1 : batch * 2)
+                sample_batch(batch,candidate);
+            sample_batch(last,candidate);
+        }
+        if (!grid.batch_explicit) {
+            NttBatchRates rates;
+            for (const auto& [batch,score] : baseline) rates.add(batch,score.rate);
+            ecm_stage1::NttBatchSearch search;
+            const auto count = baseline.size();
+            while (const auto batch = search.next(rates,candidate)) {
+                const auto score = sample_batch(batch,candidate);
+                rates.add(batch,score.rate);
+            }
+            if (trial.cached_fine && count == baseline.size()) {
+                report(trial.cached);
+                return true;
+            }
+        }
         if (baseline.empty()) return false;
 
         auto peak = fastest(baseline)->second;

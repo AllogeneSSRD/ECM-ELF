@@ -468,8 +468,9 @@ inline int stage1_release_order(const Fields& a,const Fields& b) {
 }
 inline bool stage1_supersedes(const Fields& a,const Fields& b) {
     if(const int order=stage1_release_order(a,b))return order>0;
-    if(((a.count("uses") && b.count("uses")) || edwards_crt_type(a)) &&
-       a.count("sample_phase") && b.count("sample_phase")) {
+    // Search coverage survives merging, but the published rate must come
+    // from the fine run even when the recipe has no explicit USE settings.
+    if(a.count("sample_phase") && b.count("sample_phase")) {
         const auto left = uint(a,"sample_phase"), right = uint(b,"sample_phase");
         if(left != right)
             return left > right && uint(a,"ntt_memory_bytes") <= uint(b,"ntt_memory_bytes") &&
@@ -1133,9 +1134,8 @@ struct Profile {
             if(previous_best) *previous_best=old_rate;
             const bool same_work=uint(old,"reference_bits")==uint(sample,"reference_bits") &&
                                  uint(old,"b1")==uint(sample,"b1");
-            // Coverage belongs to the sampled exponent. Across workloads keep a
-            // fine-tested decision eligible for production when merging a coarse probe.
-            const bool prefer=(!same_work && tested_fine(old)!=tested_fine(sample)) ? tested_fine(sample) :
+            const bool fine_old=uint(old,"sample_phase")==2, fine_sample=uint(sample,"sample_phase")==2;
+            const bool prefer=fine_old!=fine_sample ? fine_sample :
                 rate>old_rate || (rate==old_rate && uint(sample,"peak_bytes")<uint(old,"peak_bytes"));
             if(prefer) old.swap(sample);
             if(same_work) merge_stage1_history(old,sample,false);

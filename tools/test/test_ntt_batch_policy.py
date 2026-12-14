@@ -32,6 +32,7 @@ def check(exe, root, backend, device):
     spec = "ntt,type=1,naf=6,batch=1-4,time=0.02,repeat=1:1,penalty=0.15,latency=1.5"
     log = run("tune", "", ["-tune", spec, "--bits", str(p), "--tune-exact-width", str(b1)])
     assert "policy=balanced" in log and "penalty=0.15" in log and "max_latency_factor=1.5" in log, log[-1500:]
+    assert "groups=1 confidence=single" in log, log[-1200:]
     before = profile.read_bytes()
     ntt = tomllib.loads(before.decode())["ntt"]
     header, *samples = (ntt["opencl"] if backend == "opencl" else ntt)["matrix"]
@@ -86,7 +87,36 @@ def check(exe, root, backend, device):
                                  'ntt_batch_max_latency_factor=0.1', 'ntt_batch_penalty=-0.01']):
         log = run(f"invalid{i}", invalid, ["-tune", spec], success=False)
         assert invalid.split("=")[0] in log, log
-    print("PASS", backend, "batch policies, profile reuse, endpoints and validation")
+    # Use a fresh, sparse sweep to exercise baseline verification and a hot policy change.
+    sample_file = "adaptive.toml"
+    policy = 'ntt_batch_policy="balanced"\nntt_batch_penalty=0.2\nntt_batch_max_latency_factor=1.5'
+    def adaptive(label, cap):
+        spec = f"ntt,type=1,naf=6,time=0.05,repeat=1:3,penalty=0.2,latency={cap}"
+        log = run(label, policy, ["-tune", spec, "--bits", str(p), "--tune-exact-width", str(b1)],
+                  tune_file=sample_file)
+        line = next(line for line in log.splitlines() if "selected_batch=" in line and "policy=balanced" in line)
+        assert " groups=3 confidence=" in line, line
+        if "selected_batch=1 " not in line:
+            assert " single_groups=3 single_confidence=" in line, line
+        probes = re.findall(r"ntt_adaptive: .*?batch=(\d+)", log)
+        assert len(probes) == len(set(probes)) <= 12, probes
+        if label == "adaptive":
+            assert re.search(r"ntt_stability: batch=1 .*?extra_runs=2 run_spread_pct=", log), log[-1500:]
+            assert "run_spread_pct=" in line, line
+        return int(re.search(r"selected_batch=(\d+)", line)[1]), float(re.search(r"single_iter_per_s=([\d.eE+-]+)", line)[1])
+
+    adaptive("adaptive", 0)
+    pick, single = adaptive("adaptive_warm", 1.5)
+    adaptive_save = root / "adaptive.save"
+    original = (root / sample_file).read_bytes()
+    log = run("adaptive_prod", policy, ["-gpucurves", "4", "-sigma", str(sigma),
+              "-save", str(adaptive_save), str(b1), "0"], f"2^{p}-1\n", tune_file=sample_file)
+    choice = next(line for line in log.splitlines() if "stage1_ntt_batch_selection:" in line)
+    assert f" batch={pick} " in choice, choice
+    assert math.isclose(float(re.search(r"single_iter_per_s=([\d.eE+-]+)", choice)[1]), single, rel_tol=1e-5), choice
+    assert (root / sample_file).read_bytes() == original
+    assert saved_points(adaptive_save, p, b1, True) == saved_points_expected(p, b1, sigma, 4)
+    print("PASS", backend, "batch policies, adaptive search, profile reuse, endpoints and validation")
 
 
 if __name__ == "__main__":

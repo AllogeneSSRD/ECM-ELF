@@ -62,7 +62,8 @@ inline void retire(Fields& row) {
 
 inline Fields summary(Fields row) {
     if (row.count("quality")) return row;
-    row["quality"]=pt::quoted(pt::tested_fine(row) ? "fine" : "coarse");
+    const bool fine=row.count("sample_phase") ? uint(row,"sample_phase")==2 : pt::tested_fine(row);
+    row["quality"]=pt::quoted(fine ? "fine" : "coarse");
     row["origin"]=pt::quoted(origin(row));
     for (const char* name : {"sample_target_ms","sample_phase","repeats","median_ms","total_device_ms",
             "stddev_seconds","timed_steps","block_steps","sample_pool_steps","sample_nonzero",
@@ -164,7 +165,20 @@ inline pt::Profile history(const fs::path& path) {
 
 // Caller holds the production writer lock throughout read, merge and
 // publication. Replaying a migration after an interrupted write is idempotent.
-inline bool import_legacy(pt::Profile& db,const pt::Profile& production) {
+inline bool import_legacy(pt::Profile& db,pt::Profile& production) {
+    // Older writers labelled a fast pilot as fine when they merged the
+    // coverage of a slower fine run. Correct only exact, locally provable
+    // matches before merging new timings. Leave unrelated copied rows alone.
+    std::set<Fields> pilots;
+    for (const auto& row:db.stage1_ntt) {
+        if (pt::optional_uint(row,"sample_phase")!=1 || !pt::tested_fine(row)) continue;
+        auto prior=summary(remap(row,db,production));
+        prior["quality"]=pt::quoted("fine");
+        pilots.insert(std::move(prior));
+    }
+    if (!pilots.empty())
+        for (auto& row:production.stage1_ntt)
+            if (pilots.count(row)) row["quality"]=pt::quoted("coarse");
     bool imported=false;
     for (const auto& row:production.stage1_ntt) {
         if (!managed(row) || row.count("quality")) continue;

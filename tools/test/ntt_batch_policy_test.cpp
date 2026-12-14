@@ -1,4 +1,4 @@
-#include "common/stage1/ntt/batch_policy.h"
+#include "common/stage1/ntt/adaptive_tune.h"
 #include "common/stage1/ntt/tune_spec.h"
 #include <iostream>
 #include <limits>
@@ -6,7 +6,29 @@
 
 using namespace ecm_stage1;
 
-int main() {
+// Read a complete batch/rate table on stdin to compare sparse and full selection.
+static int replay(double beta, double cap) {
+    NttBatchRates all, sparse;
+    Stage1NttOptions settings;
+    settings.batch_policy={NttBatchPolicy::Balanced,beta,cap};
+    unsigned b;
+    double r;
+    while (std::cin >> b >> r) all.add(b,r);
+    if (all.rows.empty() || all.rows.size()>stage1_ntt_max_curves || all.rows.size()!=all.rows.rbegin()->first) return 2;
+    const unsigned n=unsigned(all.rows.size());
+    for (b=1;b<n;b*=2) sparse.add(b,all.rows.at(b));
+    sparse.add(n,all.rows.at(n));
+    const auto before=choose_ntt_batch(sparse,settings);
+    NttBatchSearch search;
+    while ((b=search.next(sparse,settings))) sparse.add(b,all.rows.at(b));
+    const auto after=choose_ntt_batch(sparse,settings), best=choose_ntt_batch(all,settings);
+    std::cout << "anchors=" << before.batch << " adaptive=" << after.batch << " best=" << best.batch
+              << " widths=" << sparse.rows.size() << " score_pct=" << 100*after.score/best.score << '\n';
+    return 0;
+}
+
+int main(int argc,char** argv) {
+    if (argc==3) return replay(std::stod(argv[1]),std::stod(argv[2]));
     unsigned checks = 0;
     auto check = [&](bool ok) {
         if (!ok) throw std::runtime_error("failed check " + std::to_string(checks+1));
@@ -62,6 +84,80 @@ int main() {
     policy.mode=NttBatchPolicy::Throughput;
     policy.max_latency_factor=1;
     check(pick().batch==4);
+    NttBatchRates measured;
+    measured.add(1,1000,{3,0.01});
+    measured.add(16,13000,{1,0});
+    measured.add(32,19000,{3,0.12});
+    measured.add(64,36000,{2,0.01});
+    measured.add(128,40000,{3,0.03});
+    check(measured.evidence(16).find("confidence=single ")!=info.npos);
+    check(measured.evidence(32).find("confidence=noisy ")!=info.npos);
+    check(measured.evidence(64).find("confidence=limited ")!=info.npos);
+    check(measured.evidence(128).find("single_confidence=stable")!=info.npos);
+    measured.add(128,10000,{1,0});
+    check(measured.evidence(128).find("confidence=stable")!=info.npos);
+    policy.mode=NttBatchPolicy::Balanced;
+    policy.penalty=0.1;
+    policy.max_latency_factor=1.5;
+    NttBatchSearch search;
+    check(search.next(measured,ntt)==24);
+    measured.add(24,16400);
+    check(search.next(measured,ntt)==28);
+    measured.add(28,18000);
+    check(search.next(measured,ntt)==26);
+    measured.add(26,17000);
+    check(search.next(measured,ntt)==25);
+    measured.add(25,16500);
+    check(choose_ntt_batch(measured,ntt).batch==24);
+    // Disconnected feasible regions: below-cap again at a larger width.
+    measured.add(64,50000);
+    NttBatchSearch disconnected;
+    check(disconnected.next(measured,ntt)==96);
+    check(disconnected.next(measured,ntt)==48); // 96 was unavailable.
+    measured.rows.erase(1);
+    check(!disconnected.next(measured,ntt));
+    policy.max_latency_factor=0;
+    policy.mode=NttBatchPolicy::Target;
+    check(!disconnected.next(measured,ntt));
+    policy.mode=NttBatchPolicy::Balanced;
+    NttBatchRates endpoints;
+    endpoints.add(1,1000);
+    endpoints.add(512,300000);
+    NttBatchSearch bounded;
+    unsigned count=0;
+    while (auto b=bounded.next(endpoints,ntt)) {
+        check(!endpoints.rows.count(b) && b>1 && b<512);
+        ++count;
+        endpoints.add(b,600*b);
+    }
+    check(count>0 && count<=NttBatchSearch::max_probes);
+    double sample=900;
+    unsigned calls=0;
+    const auto stabilize=[&](unsigned b,NttTiming t,bool stop=false) {
+        return stabilize_ntt_sample(sample,b,policy,t,[&] { return ++calls==1 ? 100. : 110.; },
+                                    [](double r) { return r; },[&] { return stop; });
+    };
+    check(stabilize(16,{3,0.05})==0);
+    check(stabilize(16,{3,0.06})==2 && sample==110);
+    check(stabilize(16,{3,0.06},true)==0);
+    policy.max_latency_factor=1.5;
+    check(stabilize(1,{1,0})==0);
+    check(stabilize(1,{3,0.001})==2);
+    // Relative gap: the current winner already has two neighboring samples.
+    policy.max_latency_factor=0;
+    policy.penalty=1;
+    NttBatchRates tiny;
+    for (auto b : {1u,2u,4u,5u,6u}) tiny.add(b,(b==5 ? 1000 : 980)*b);
+    NttBatchSearch local;
+    check(local.next(tiny,ntt)==3);
+    unsigned repeats=0;
+    double spread=0;
+    sample=40;
+    check(stabilize_ntt_sample(sample,1,policy,{3,0.01},[&]{return ++repeats==1 ? 100. : 105.;},
+        [](double r){return r;},[]{return false;},&spread)==2);
+    check(sample==100 && std::abs(spread-0.65)<1e-10);
+    check(NttTiming{3,-1}.confidence()==std::string("unknown"));
+    check(NttTiming{3,0.001,spread}.confidence()==std::string("noisy"));
     NttTuneGrid grid;
     parse_ntt_tune_spec("ntt,penalty=0.15,latency=1.5,find=95",grid);
     check(grid.batch_policy=="balanced" && grid.penalty==0.15 && grid.latency==1.5 && grid.find_percent==95);

@@ -1,5 +1,5 @@
 #include "tune.h"
-#include "common/stage1/ntt/batch_policy.h"
+#include "common/stage1/ntt/adaptive_tune.h"
 #include "ecm/platform/logging.h"
 #include "tune_device.h"
 #include "pm1.h"
@@ -64,6 +64,13 @@ struct Sample {
     unsigned block_steps = 0, block_additions = 0, blocks_per_group = 0;
     double actual_ms = 0;
     bool device_timed = false;
+    double relative_sd = -1, run_spread = -1;
+    NttTiming timing() const { return {repeats,relative_sd,run_spread}; }
+
+    // One coarse outlier must not displace a repeated measurement on replay.
+    bool better_than(const Sample& old) const {
+        return std::pair{repeats > 1,rate} > std::pair{old.repeats > 1,old.rate};
+    }
 };
 using Samples = std::map<std::string, Sample>;
 
@@ -685,9 +692,17 @@ Sample time_steps(size_t batch, unsigned repeats, unsigned group_ms, const std::
     std::sort(times.begin(), times.end());
     const auto middle = times.size() / 2;
     const auto seconds = times.size() % 2 ? times[middle] : (times[middle] + times[middle - 1]) / 2;
+    double mean = 0, m2 = 0;
+    unsigned count = 0;
+    for (const auto t : times) {
+        const double delta = t - mean;
+        mean += delta / ++count;
+        m2 += delta * (t - mean);
+    }
+    const double relative_sd = count > 1 ? std::sqrt(std::max(0.,m2/(count-1))) / seconds : -1;
     return {repeats, group_ms, bytes(), batch * block * blocks / seconds, unsigned(block),
             unsigned(std::count_if(columns.begin(), columns.end(), [](int digit) { return digit != 0; })),
-            unsigned(blocks), seconds * 1000, queue != nullptr};
+            unsigned(blocks), seconds * 1000, queue != nullptr, relative_sd};
 }
 
 cl_command_queue profiling_queue(Runtime& runtime) {
@@ -840,7 +855,7 @@ Choice best_cached(const Runtime& runtime, const Stage1NttOptions& base, const W
             for (const auto& plan : plans(runtime, base, work, batch, type, length, true)) {
                 const auto it = samples.find(sample_key(device, work, plan));
                 if (it != samples.end() && it->second.bytes <= runtime.memory().budget_bytes &&
-                    it->second.rate > best.sample.rate)
+                    it->second.better_than(best.sample))
                     best = {plan, it->second};
             }
         }
@@ -939,16 +954,19 @@ unsigned select_ntt_batch(Runtime& runtime, const Stage1Options& opts, unsigned 
         const auto device = tune_device_key(runtime.device());
         const auto samples = load(base.tune_file);
         if (!samples.empty())
-            for (unsigned batch = 1; batch <= limit; ++batch)
-                rates.add(batch,best_cached(runtime,base,work,device,samples,batch).sample.rate);
+            for (unsigned batch = 1; batch <= limit; ++batch) {
+                const auto sample = best_cached(runtime,base,work,device,samples,batch).sample;
+                rates.add(batch,sample.rate,sample.timing());
+            }
     } catch (const std::exception& error) {
         std::cerr << "OpenCL Stage1 batch tune read: " << error.what() << '\n';
     }
     const auto choice = choose_ntt_batch(rates,base,limit);
     const auto batch = choice.batch ? choice.batch : fallback;
-    if (selection) *selection = choice.details(base);
+    const auto details = choice.details(base) + rates.evidence(batch);
+    if (selection) *selection = details;
     else ecm_ts_fprintf(stdout,"stage1_ntt_batch_selection: source=%s p=%u remaining=%u batch=%u capacity=%u%s\n",
-        choice.rate ? "tune" : "default",exponent,available,batch,limit,choice.details(base).c_str());
+        choice.rate ? "tune" : "default",exponent,available,batch,limit,details.c_str());
     return batch;
 }
 
@@ -1052,8 +1070,68 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                 const auto& schedule = grid.pm1 ? pm1_columns :
                     (window && (type == 71 || type == 74)) ? prpll_columns : columns.digits;
                 std::map<unsigned, Choice> winners;
-                for (const auto batch : batches) {
-                    if (stopped()) break;
+                auto settings = base;
+                if (grid.find_percent) settings.batch_target_percent = grid.find_percent;
+                NttBatchRates rates;
+                NttBatchSearch search;
+                // A policy change can move the boundary past a previously tested
+                // island. Keep its fine samples even if this run never probes it.
+                if (!settings.batch_policy.legacy() && !grid.batch_explicit && !exhaustive && !cached.empty()) {
+                    for (unsigned b = grid.batch.first; b <= limit && !stopped(); ++b) {
+                        if (std::binary_search(batches.begin(),batches.end(),b)) continue;
+                        const auto prefix = scope_key(device,work,b);
+                        const auto first = cached.lower_bound(prefix);
+                        if (first == cached.end() || first->first.compare(0,prefix.size(),prefix)) continue;
+                        Choice best;
+                        for (const auto& plan : plans(runtime,base,work,b,type,length,true)) {
+                            const auto old = cached.find(sample_key(device,work,plan));
+                            if (old == cached.end()) continue;
+                            const auto& sample = old->second;
+                            if (sample.repeats >= grid.fine_repeats && sample.group_ms >= grid.group_ms &&
+                                sample.bytes <= runtime.memory().budget_bytes && sample.better_than(best.sample))
+                                best = {plan,sample};
+                        }
+                        if (best.sample.rate > 0) {
+                            rates.add(b,best.sample.rate,best.sample.timing());
+                            winners.emplace(b,std::move(best));
+                        }
+                    }
+                }
+                const auto verify = [&](Choice& best) {
+                    const auto batch = best.plan.batch;
+                    double spread = 0;
+                    const auto extra = stabilize_ntt_sample(best.sample,batch,settings.batch_policy,
+                        best.sample.timing(),[&] {
+                            return measure(runtime,best.plan,work,schedule,best.sample.repeats,grid.group_ms,base.window);
+                        },[](const Sample& s) { return s.rate; },stopped,&spread);
+                    if (extra == 2) {
+                        best.sample.run_spread = spread;
+                        measured[sample_key(device,work,best.plan)] = best.sample;
+                        std::cout << "stage1_opencl_ntt_stability: batch=" << batch << " extra_runs=2 run_spread_pct="
+                                  << 100*spread << " iter_per_s=" << best.sample.rate << '\n';
+                    }
+                };
+                std::optional<Choice> baseline_alternative;
+                std::size_t anchor = 0;
+                while (!stopped()) {
+                    const bool refining = anchor == batches.size();
+                    // Compare the cold baseline with two post-sweep runs before using it
+                    // as the denominator. Short OpenCL probes can precede the clock ramp.
+                    if (refining && baseline_alternative) {
+                        auto& single = winners.at(1);
+                        verify(single);
+                        if (baseline_alternative->sample.better_than(single.sample)) single = *baseline_alternative;
+                        rates.rows.erase(1);
+                        rates.add(1,single.sample.rate,single.sample.timing());
+                        baseline_alternative.reset();
+                        if (stopped()) break;
+                    }
+                    if (refining && (grid.batch_explicit || exhaustive)) break;
+                    const auto batch = refining ? search.next(rates,settings) : batches[anchor++];
+                    if (!batch) break;
+                    if (refining)
+                        std::cout << "stage1_opencl_ntt_adaptive: p=" << exponent << " naf=" << window
+                                  << " batch=" << batch << '\n';
                     auto candidates = plans(runtime, base, work, batch, type, length, true);
                     if (opts.execution.ntt_diagnostics) {
                         std::cout << "stage1_opencl_ntt_batch: p=" << exponent << " type=" << type
@@ -1061,7 +1139,8 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                                   << " naf=" << window << " batch=" << batch
                                   << " plans=" << candidates.size() << '\n';
                     }
-                    Choice best;
+                    Choice best, runner_up;
+                    bool best_reused = false;
                     auto last_update = Clock::time_point::min();
                     const auto report_progress = [&](const MersenneOptions& plan, const char* phase, size_t index, size_t count) {
                         std::ostringstream progress;
@@ -1091,7 +1170,11 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                                 measured[key] = sample;
                                 if (opts.execution.ntt_diagnostics) print_sample(work, candidate, sample, "candidate");
                             }
-                            if (sample.rate > best.sample.rate) best = {candidate, sample};
+                            if (sample.better_than(best.sample)) {
+                                runner_up = best;
+                                best = {candidate, sample};
+                                best_reused = reused;
+                            } else if (sample.better_than(runner_up.sample)) runner_up = {candidate,sample};
                         } catch (const std::exception& error) {
                             if (opts.execution.ntt_diagnostics)
                                 std::cerr << "OpenCL Stage1 tune candidate: " << error.what() << '\n';
@@ -1103,15 +1186,27 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                         const auto key = sample_key(device, work, best.plan);
                         const auto old = cached.find(key);
                         if (old != cached.end() && old->second.repeats >= grid.fine_repeats &&
-                            old->second.group_ms >= grid.group_ms && old->second.bytes <= runtime.memory().budget_bytes)
+                            old->second.group_ms >= grid.group_ms && old->second.bytes <= runtime.memory().budget_bytes) {
                             best.sample = old->second;
-                        else {
+                            best_reused = true;
+                        } else {
                             if (compact_progress) report_progress(best.plan, "fine", 1, 1);
                             best.sample = measure(runtime, best.plan, work, schedule, grid.fine_repeats, grid.group_ms,
                                                   base.window);
+                            best_reused = false;
                             measured[key] = best.sample;
                         }
                     }
+                    // A fine measurement may be slower than its pilot. Re-rank the
+                    // stored rates just like the production reader.
+                    if (!best_reused && best.sample.repeats >= grid.fine_repeats &&
+                        best.sample.repeats > 1 && !settings.batch_policy.legacy()) {
+                        if (batch == 1) baseline_alternative = runner_up;
+                        else verify(best);
+                    }
+                    if (!(batch == 1 && baseline_alternative) && runner_up.sample.better_than(best.sample))
+                        best = runner_up;
+                    rates.add(batch,best.sample.rate,best.sample.timing());
                     if (compact_progress) {
                         std::ostringstream result;
                         result << "p=" << exponent << " type=" << type << " length=" << best.plan.length
@@ -1132,10 +1227,6 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                 const auto selected = std::find_if(winners.begin(), winners.end(), [&](const auto& item) {
                     return item.second.sample.rate >= best->second.sample.rate * percent / 100;
                 });
-                NttBatchRates rates;
-                for (const auto& [width,entry] : winners) rates.add(width,entry.sample.rate);
-                auto settings = base;
-                if (grid.find_percent) settings.batch_target_percent = grid.find_percent;
                 const auto choice = choose_ntt_batch(rates,settings);
                 std::ostringstream summary;
                 summary << (compact_progress ? "" : "stage1_opencl_ntt_best: ")
@@ -1145,7 +1236,7 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                 if (compact_progress)
                     summary << "  " << std::fixed << std::setprecision(1) << best->second.sample.rate << " iter/s";
                 summary << " target_percent=" << percent << " target_batch=" << selected->first
-                        << " selected_batch=" << choice.batch << choice.details(settings) << '\n';
+                        << " selected_batch=" << choice.batch << choice.details(settings) << rates.evidence(choice.batch) << '\n';
                 std::cout << summary.str();
                 persist(base.tune_file, measured);
                 measured.clear();

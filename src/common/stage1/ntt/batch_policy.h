@@ -10,13 +10,49 @@
 
 namespace ecm_stage1 {
 
+// Dispersion of the timed groups, relative to the time used for throughput.
+// A single observation or an old row without dispersion cannot prove stability.
+struct NttTiming {
+    unsigned groups = 0;
+    double relative_sd = -1;
+    double run_spread = -1;
+    bool noisy() const { return groups >= 2 && (relative_sd > 0.05 || run_spread > 0.10); }
+    const char* confidence() const {
+        if (groups == 1) return "single";
+        if (!groups || !(relative_sd >= 0) || !std::isfinite(relative_sd)) return "unknown";
+        if (noisy()) return "noisy";
+        return groups < 3 ? "limited" : "stable";
+    }
+};
+
 // Rates already include all lanes. Callers must check compatibility and memory
 // before admitting a sample, and retain the matching recipe for each width.
 struct NttBatchRates {
     std::map<unsigned,double> rows;
-    void add(unsigned batch, double rate) {
-        if (batch && std::isfinite(rate) && rate > 0)
-            rows[batch] = std::max(rows[batch],rate);
+    std::map<unsigned,NttTiming> timings;
+    void add(unsigned batch, double rate, NttTiming timing = {}) {
+        if (batch && std::isfinite(rate) && rate > 0 && rate > rows[batch]) {
+            rows[batch] = rate;
+            if (timing.groups) timings[batch] = timing;
+            else timings.erase(batch);
+        }
+    }
+    std::string evidence(unsigned batch) const {
+        if (!batch || timings.empty()) return {};
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        const auto append = [&](unsigned b, const char* prefix) {
+            const auto it = timings.find(b);
+            if (it == timings.end()) return;
+            const auto& t = it->second;
+            out << " " << prefix << "groups=" << t.groups << " " << prefix << "confidence=" << t.confidence();
+            if (t.groups > 1 && t.relative_sd >= 0)
+                out << " " << prefix << "rel_sd_pct=" << 100*t.relative_sd;
+            if (t.run_spread >= 0) out << " " << prefix << "run_spread_pct=" << 100*t.run_spread;
+        };
+        append(batch,"");
+        if (batch != 1) append(1,"single_");
+        return out.str();
     }
     double single() const {
         const auto it = rows.find(1);
@@ -53,6 +89,12 @@ struct NttBatchDecision {
     }
 };
 
+inline double ntt_batch_score(const NttBatchPolicy& policy, unsigned batch, double rate) {
+    if (policy.mode == NttBatchPolicy::Latency) return rate / batch;
+    if (policy.mode == NttBatchPolicy::Balanced) return rate / std::pow(double(batch),policy.penalty);
+    return rate;
+}
+
 // A full-batch preference is meaningful only for the target policy in production.
 inline NttBatchDecision choose_ntt_batch(const NttBatchRates& rates, const Stage1NttOptions& ntt,
                                          unsigned full = 0) {
@@ -77,13 +119,11 @@ inline NttBatchDecision choose_ntt_batch(const NttBatchRates& rates, const Stage
     if (!eligible_peak) return result;
     for (const auto& [batch,rate] : rates.rows) {
         if (!allowed(batch,rate)) continue;
-        double score = rate;
+        const auto score = ntt_batch_score(policy,batch,rate);
         if (policy.mode == NttBatchPolicy::Target) {
             if (rate < eligible_peak * (ntt.batch_target_percent/100.0)) continue;
             if (result.batch && batch != full) continue;
         } else {
-            if (policy.mode == NttBatchPolicy::Latency) score /= batch;
-            if (policy.mode == NttBatchPolicy::Balanced) score /= std::pow(double(batch),policy.penalty);
             // Equal latency favors more work. Equal throughput favors fewer lanes.
             if (result.batch && (score < result.score || (score == result.score && rate <= result.rate))) continue;
         }
