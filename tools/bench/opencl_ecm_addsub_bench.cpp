@@ -221,7 +221,7 @@ bool runOpenClEcmAddSubBenchmark(int bits, int kernel_iterations, int instances,
               << std::flush;
     const auto compile_t0 = std::chrono::steady_clock::now();
     cl_program program = cgbn::opencl::build_program_from_source(
-        ctx, src.c_str(), build_opts, buildErr);
+        ctx, src.c_str(), build_opts, buildErr, "bench_addsub");
     const auto compile_ms = std::chrono::duration<double, std::milli>(
                                 std::chrono::steady_clock::now() - compile_t0)
                                 .count();
@@ -1243,7 +1243,7 @@ static FixedResult run_width_specific_addsub_bench(int bits, int kernel_iteratio
             " for(uint i=0;i<limbs;++i)out[base+i]=lout[i];\n}\n";
         cl_int berr = CL_SUCCESS;
         prog_asm = cgbn::opencl::build_program_from_source(ctx, src_asm.c_str(),
-            ("-DMAX_LIMBS=" + std::to_string(WORDS)).c_str(), berr);
+            ("-DMAX_LIMBS=" + std::to_string(WORDS)).c_str(), berr, "bench_addsub_asm-" + W + "b");
     }
 
     // Unroll program — inline-loop uses kernel_iterations to amortise global↔private copy
@@ -1274,7 +1274,7 @@ static FixedResult run_width_specific_addsub_bench(int bits, int kernel_iteratio
             " for(uint i=0;i<limbs;++i)out[base+i]=lout[i];\n}\n";
         cl_int berr = CL_SUCCESS;
         prog_unroll = cgbn::opencl::build_program_from_source(ctx, src_unroll.c_str(),
-            ("-DMAX_LIMBS=" + std::to_string(WORDS)).c_str(), berr);
+            ("-DMAX_LIMBS=" + std::to_string(WORDS)).c_str(), berr, "bench_addsub_unroll-" + W + "b");
     }
 
     size_t totalWords = (size_t)instances * WORDS;

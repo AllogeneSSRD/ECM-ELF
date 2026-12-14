@@ -2,6 +2,7 @@
 
 #include "api.h"
 #include "engine.h"
+#include "batches.h"
 #include "ecm/integer.h"
 #include "program.h"
 #include <memory>
@@ -107,42 +108,32 @@ static void emit_ops_profile(const ecm_ops_profile_counts_t &c, uint32_t curves,
 }
 
 
-// P=(2:1), 2P=(9:64*d+8) before entering the Montgomery domain.
-static uint32_t *set_p_2p(const mpz_t N, uint32_t curves, uint32_t sigma, uint32_t limbs,
-                          size_t *data_size) {
-    *data_size = 5ull * curves * limbs * sizeof(uint32_t);
-    uint32_t *data = (uint32_t *)malloc(*data_size);
-    if (!data) return nullptr;
-    uint32_t *datum = data;
-
-    mpz_t x, t, z_step;
-    mpz_inits(x, t, z_step, nullptr);
-    mpz_ui_pow_ui(z_step, 2, 26);
-    mpz_invert(z_step, z_step, N);  // 64 / 2^32, shared by the batch.
-
-    for (uint32_t index = 0; index < curves; index++) {
-        uint32_t d = sigma + index;
-
-        ecm_from_mpz(N, datum + 0 * limbs, limbs);
-
-        mpz_set_ui(x, 2);
-        ecm_from_mpz(x, datum + 1 * limbs, limbs);
-        mpz_set_ui(x, 1);
-        ecm_from_mpz(x, datum + 2 * limbs, limbs);
-
-        mpz_set_ui(x, 9);
-        ecm_from_mpz(x, datum + 3 * limbs, limbs);
-
-        mpz_mul_ui(t, z_step, d);
-        mpz_add_ui(t, t, 8);
-        mpz_mod(t, t, N);
-        ecm_from_mpz(t, datum + 4 * limbs, limbs);
-
-        datum += 5 * limbs;
+// Store P=(2:1), 2P=(9:8+sigma/2^26) directly in the Montgomery domain.
+// Consecutive seeds differ by the same reduced increment R/2^26.
+static void initialize_rows(uint32_t* data, mpz_srcptr n, uint32_t curves,
+                            uint32_t sigma, uint32_t limbs) {
+    const auto bits = limbs * 32u;
+    ecm_edwards::Integer value, step, z;
+    ecm_from_mpz(n, data, limbs);
+    const uint32_t fixed[] = {2, 1, 9};
+    for (unsigned i = 0; i < 3; ++i) {
+        mpz_set_ui(value.v, fixed[i]);
+        ecm_to_montgomery(data + (i + 1) * limbs, value.v, n, bits, limbs);
     }
-
-    mpz_clears(x, t, z_step, nullptr);
-    return data;
+    mpz_setbit(step.v, bits - 26);
+    mpz_mod(step.v, step.v, n);
+    mpz_setbit(z.v, bits + 3);
+    mpz_addmul_ui(z.v, step.v, sigma);
+    mpz_mod(z.v, z.v, n);
+    for (uint32_t i = 0; i < curves; ++i) {
+        auto* row = data + 5ull * i * limbs;
+        if (i) {
+            std::copy_n(data, 4 * limbs, row);
+            mpz_add(z.v, z.v, step.v);
+            if (mpz_cmp(z.v, n) >= 0) mpz_sub(z.v, z.v, n);
+        }
+        ecm_from_mpz(z.v, row + 4 * limbs, limbs);
+    }
 }
 
 // A24 = sigma / 2^32. For odd N test the three singular cases after
@@ -164,7 +155,13 @@ static bool degenerate_param3(mpz_srcptr n, uint32_t sigma) {
 static int process_results(ecm_stage1::ComputationResult& result, mpz_srcptr n,
                            const uint32_t* data, uint32_t limbs, uint32_t curves, uint32_t sigma) {
     using ecm_stage1::CurveKind;
-    ecm_edwards::Integer x, z, divisor;
+    // R is a unit modulo odd n. X*R / (Z*R) and gcd(Z*R, n) therefore give
+    // the canonical point and factor without four per-curve REDC conversions.
+    ecm_edwards::Integer x, z, divisor, initial_x, initial_z;
+    mpz_setbit(initial_z.v, 32u * limbs);
+    mpz_mod(initial_z.v, initial_z.v, n);
+    mpz_mul_ui(initial_x.v, initial_z.v, 2);
+    mpz_mod(initial_x.v, initial_x.v, n);
     const auto& config = ecm_runtime_config();
     int status = ECM_NO_FACTOR_FOUND;
     unsigned unchanged = 0, invalid = 0;
@@ -183,7 +180,7 @@ static int process_results(ecm_stage1::ComputationResult& result, mpz_srcptr n,
         }
         ecm_to_mpz(x.v, row + limbs, limbs);
         ecm_to_mpz(z.v, row + 2 * limbs, limbs);
-        if (mpz_cmp_ui(x.v, 2) == 0 && mpz_cmp_ui(z.v, 1) == 0 && ++unchanged < 10)
+        if (mpz_cmp(x.v, initial_x.v) == 0 && mpz_cmp(z.v, initial_z.v) == 0 && ++unchanged < 10)
             ecm_ts_fprintf(stderr, "GPU: curve %u may not have computed (still at initial point)\n", i);
 
         auto& curve = result.curves[i];
@@ -298,12 +295,11 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     const uint32_t np0 = ecm_find_np0(N);
     if (!ckpt_loaded) {
         if (opencl_ecm_selftest_montgomery(N, BITS) != 0) return ECM_ERROR;
-        if (opencl_ecm_selftest_mont_mul(ctx, N, BITS, np0) != 0)
+        if (!program.check_multiply(N, np0))
             ecm_ts_fprintf(stderr, "GPU: warning: mont.cl mul self-test failed\n");
-        size_t bytes = 0;
-        rows.reset(set_p_2p(N, curves, sigma, limbs, &bytes));
-        if (!rows || bytes != data_size) return ECM_ERROR;
-        ecm_curves_to_montgomery(rows.get(), curves, limbs, N, BITS);
+        rows.reset(static_cast<uint32_t*>(std::malloc(data_size)));
+        if (!rows) return ECM_ERROR;
+        initialize_rows(rows.get(), N, curves, sigma, limbs);
     }
     uint32_t* data = rows.get();
     cl_int err = CL_SUCCESS;
@@ -315,9 +311,26 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         data_size, data, &err), clReleaseMemObject);
     if (!rows_buffer || err != CL_SUCCESS) return ECM_ERROR;
     const cl_mem gpu_s_bits = scalar_buffer.get(), gpu_data = rows_buffer.get();
-    const auto t_global_start = std::chrono::high_resolution_clock::now();
+    using steady_clock = std::chrono::steady_clock;
+    const auto t_global_start = steady_clock::now();
     uint64_t batch_size = 10;
     const auto active_kernel = program.kernel();
+    const bool profile = ecm_runtime_config().profile_ops;
+    bool timing_valid = profile;
+    cl_ulong kernel_ns = 0;
+    const cl_ulong scalar_bits = s_num_bits;
+    const cl_uint count_arg = curves, sigma_arg = sigma, np0_arg = np0, limbs_arg = limbs;
+    err = clSetKernelArg(active_kernel, 0, sizeof(cl_mem), &gpu_s_bits);
+    err |= clSetKernelArg(active_kernel, 1, sizeof(cl_ulong), &scalar_bits);
+    err |= clSetKernelArg(active_kernel, 4, sizeof(cl_mem), &gpu_data);
+    err |= clSetKernelArg(active_kernel, 5, sizeof(cl_uint), &count_arg);
+    err |= clSetKernelArg(active_kernel, 6, sizeof(cl_uint), &sigma_arg);
+    err |= clSetKernelArg(active_kernel, 7, sizeof(cl_uint), &np0_arg);
+    err |= clSetKernelArg(active_kernel, 8, sizeof(cl_uint), &limbs_arg);
+    if (err != CL_SUCCESS) {
+        ecm_ts_fprintf(stderr, "OpenCL PARAM3: cannot bind batch inputs (%d)\n", err);
+        return ECM_ERROR;
+    }
     const size_t local_wg = plan.group_size(), global = plan.global_size(curves);
     const size_t* local_ptr = local_wg ? &local_wg : nullptr;
     ecm_ts_fprintf(stdout, "GPU: sigma=%u (param %d, %u curves)%s\n",
@@ -349,7 +362,6 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         " ckpt_ms=" + std::to_string(checkpoint_interval_ms) +
         " resume=" + std::to_string(ckpt_loaded));
 
-    using steady_clock = std::chrono::steady_clock;
     const auto checkpoint_epoch = steady_clock::now();
     auto last_checkpoint_wall = checkpoint_epoch;
 
@@ -396,47 +408,43 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         return opencl_ecm_checkpoint_save(checkpoint, ckpt_filename, &header, saved.data(), data_size)
                == ECM_NO_FACTOR_FOUND;
     };
+    auto dump_state = [&](const char* phase, int batch, uint64_t cursor, uint64_t count) {
+        std::vector<uint32_t> copy(data, data + data_size / sizeof(uint32_t));
+        ecm_curves_from_montgomery(copy.data(), curves, limbs, N, np0);
+        dump_opencl_state_rows(dump, phase, batch, cursor, count, sigma, curves, BITS,
+                               tpi, copy.data(), limbs);
+    };
     while (s_partial < s_num_bits) {
-        uint64_t this_batch = std::min(batch_size, s_num_bits - s_partial);
-        if (dump.enabled) {
-            size_t words_total = data_size / sizeof(uint32_t);
-            std::vector<uint32_t> dump_rows(data, data + words_total);
-            if (batches_complete == initial_batches)
-                ecm_curves_from_montgomery(dump_rows.data(), curves, limbs, N, np0);
-            dump_opencl_state_rows(dump, "begin", batches_complete, s_partial, this_batch,
-                                   sigma, curves, BITS, tpi, dump_rows.data(), limbs);
-        }
+        const uint64_t this_batch = std::min(batch_size, s_num_bits - s_partial);
+        if (dump.enabled) dump_state("begin", batches_complete, s_partial, this_batch);
 
-        cl_ulong s_num_bits_arg = (cl_ulong)s_num_bits;
-        cl_ulong s_start_arg = (cl_ulong)s_partial;
-        cl_ulong s_interval_arg = (cl_ulong)this_batch;
-        cl_uint count_arg = curves;
-        cl_uint sigma_arg = sigma;
-        cl_uint np0_arg = np0;
-        cl_uint limbs_arg = limbs;
-
-        err = clSetKernelArg(active_kernel, 0, sizeof(cl_mem), &gpu_s_bits);
-        err |= clSetKernelArg(active_kernel, 1, sizeof(cl_ulong), &s_num_bits_arg);
-        err |= clSetKernelArg(active_kernel, 2, sizeof(cl_ulong), &s_start_arg);
-        err |= clSetKernelArg(active_kernel, 3, sizeof(cl_ulong), &s_interval_arg);
-        err |= clSetKernelArg(active_kernel, 4, sizeof(cl_mem), &gpu_data);
-        err |= clSetKernelArg(active_kernel, 5, sizeof(cl_uint), &count_arg);
-        err |= clSetKernelArg(active_kernel, 6, sizeof(cl_uint), &sigma_arg);
-        err |= clSetKernelArg(active_kernel, 7, sizeof(cl_uint), &np0_arg);
-        err |= clSetKernelArg(active_kernel, 8, sizeof(cl_uint), &limbs_arg);
+        const cl_ulong start_bit = s_partial, bit_count = this_batch;
+        err = clSetKernelArg(active_kernel, 2, sizeof(cl_ulong), &start_bit);
+        err |= clSetKernelArg(active_kernel, 3, sizeof(cl_ulong), &bit_count);
         if (err != CL_SUCCESS) {
             ecm_ts_fprintf(stderr, "clSetKernelArg failed\n");
             break;
         }
 
-        auto t0 = std::chrono::high_resolution_clock::now();
+        cl_event event = nullptr;
+        auto t0 = steady_clock::now();
         err = clEnqueueNDRangeKernel(ctx.queue, active_kernel, 1, nullptr, &global, local_ptr, 0,
-                                     nullptr, nullptr);
+                                     nullptr, timing_valid ? &event : nullptr);
         if (err != CL_SUCCESS) {
             ecm_ts_fprintf(stderr, "kernel enqueue failed (%d)\n", err);
             break;
         }
         err = clFinish(ctx.queue);
+        if (event) {
+            cl_ulong begin = 0, end = 0;
+            auto stamp = [&](cl_profiling_info field, cl_ulong& ns) {
+                return clGetEventProfilingInfo(event, field, sizeof(ns), &ns, nullptr) == CL_SUCCESS;
+            };
+            timing_valid = stamp(CL_PROFILING_COMMAND_START, begin) &&
+                           stamp(CL_PROFILING_COMMAND_END, end) && end >= begin;
+            if (timing_valid) kernel_ns += end - begin;
+            clReleaseEvent(event);
+        }
         if (err != CL_SUCCESS) {
             ecm_ts_fprintf(stderr, "kernel wait failed (%d)\n", err);
             break;
@@ -445,26 +453,22 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         if (sync_each_batch) {
             err = clEnqueueReadBuffer(ctx.queue, gpu_data, CL_TRUE, 0, data_size, data, 0,
                                       nullptr, nullptr);
-            if (err == CL_SUCCESS) {
-                ecm_curves_from_montgomery(data, curves, limbs, N, np0);
-                dump_opencl_state_rows(dump, "end", batches_complete + 1,
-                                       s_partial + this_batch, this_batch, sigma, curves, BITS,
-                                       tpi, data, limbs);
-            } else {
-                break;
-            }
+            if (err != CL_SUCCESS) break;
+            if (dump.enabled) dump_state("end", batches_complete + 1, s_partial + this_batch, this_batch);
         }
 
-        auto t1 = std::chrono::high_resolution_clock::now();
+        auto t1 = steady_clock::now();
         const double batch_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         const float current_gputime =
             (float)std::chrono::duration<double, std::milli>(t1 - t_global_start).count();
         elapsed_ms = current_gputime;
 
-        if (batch_ms < 80.0) {
-            batch_size = 11 * batch_size / 10;
-        } else if (batch_ms > 120.0) {
-            batch_size = std::max<uint64_t>(10, 9 * batch_size / 10);
+        if (!sync_each_batch) {
+            batch_size = param3::next_batch_bits(this_batch, batch_ms, checkpoint_interval_ms);
+        } else {
+            // Preserve diagnostic sampling cadence for state dumps and synchronized replay.
+            if (batch_ms < 80.0) batch_size = 11 * batch_size / 10;
+            else if (batch_ms > 120.0) batch_size = std::max<uint64_t>(10, 9 * batch_size / 10);
         }
 
         s_partial += this_batch;
@@ -516,17 +520,17 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     if (err == CL_SUCCESS && (!sync_each_batch || s_partial == initial_cursor)) {
         err = clEnqueueReadBuffer(ctx.queue, gpu_data, CL_TRUE, 0, data_size, data, 0,
                                   nullptr, nullptr);
-        if (err == CL_SUCCESS) {
-            ecm_curves_from_montgomery(data, curves, limbs, N, np0);
-        } else {
+        if (err != CL_SUCCESS) {
             ecm_ts_fprintf(stderr, "final GPU readback failed (%d)\n", err);
         }
     }
 
-    auto t_global_end = std::chrono::high_resolution_clock::now();
+    auto t_global_end = steady_clock::now();
     elapsed_ms = std::chrono::duration<float, std::milli>(t_global_end - t_global_start).count();
     const uint64_t kernel_bits_processed = s_partial - initial_cursor;
-    if (ecm_runtime_config().profile_ops) {
+    if (profile) {
+        if (timing_valid)
+            ecm_ts_fprintf(stdout, "ECM_PROFILE_OPS: device_kernel_ms=%.6f\n", double(kernel_ns) / 1e6);
         const ecm_ops_profile_counts_t counts =
             compute_ops_profile_counts(kernel_bits_processed, curves);
         emit_ops_profile(counts, curves, s_num_bits, batches_complete - initial_batches, elapsed_ms, verbose);

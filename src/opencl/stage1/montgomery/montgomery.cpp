@@ -63,21 +63,6 @@ void ecm_from_montgomery(mpz_t out, const mpz_t mont, const mpz_t N, uint32_t np
     mpz_clear(add);
 }
 
-void ecm_curves_to_montgomery(uint32_t *data, uint32_t curves, uint32_t limbs, const mpz_t N,
-                              uint32_t bits) {
-    const uint32_t stride = 5u * limbs;
-    mpz_t t;
-    mpz_init(t);
-    for (uint32_t c = 0; c < curves; c++) {
-        uint32_t *datum = data + c * stride;
-        for (uint32_t slot = 1; slot <= 4; slot++) {
-            ecm_to_mpz(t, datum + slot * limbs, limbs);
-            ecm_to_montgomery(datum + slot * limbs, t, N, bits, limbs);
-        }
-    }
-    mpz_clear(t);
-}
-
 void ecm_curves_from_montgomery(uint32_t *data, uint32_t curves, uint32_t limbs, const mpz_t N,
                                 uint32_t np0) {
     const uint32_t stride = 5u * limbs;

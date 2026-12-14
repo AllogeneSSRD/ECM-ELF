@@ -364,7 +364,7 @@ bool runOpenClEcmMontSqrBenchmark(int bits, int kernel_iterations, int instances
               << std::endl;
     std::cout.flush();
     cl_program program = cgbn::opencl::build_program_from_source(
-        ctx, src.c_str(), build_opts, buildErr);
+        ctx, src.c_str(), build_opts, buildErr, "bench_montsqr");
     if (program == nullptr || buildErr != CL_SUCCESS) {
         std::cerr << "Failed to build ecm_addsub_bench.cl: " << buildErr << std::endl;
         return false;

@@ -22,7 +22,8 @@ cl_int destroy_context(context_t &ctx);
 
 // Build a program from source in-memory. The returned program must be released
 // with clReleaseProgram().
-cl_program build_program_from_source(context_t &ctx, const char *source, const char *options, cl_int &errcode);
+cl_program build_program_from_source(context_t &ctx, const char *source, const char *options, cl_int &errcode,
+                                     const std::string& cache_tag);
 
 // Helper: load a text resource from disk (returns empty string on failure)
 std::string load_text_file(const char *path);

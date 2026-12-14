@@ -134,6 +134,7 @@ struct EcmStage1KernelBuildPlan {
     const EcmSpecialMultPathDescriptor *special_mult;
     bool local;
     int wg_size;
+    bool compact_cios = false;
 };
 
 bool ecm_path_limbs_fits(uint32_t min_limbs, uint32_t max_limbs, uint32_t limbs);

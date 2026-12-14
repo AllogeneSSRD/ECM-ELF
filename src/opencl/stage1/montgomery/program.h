@@ -14,13 +14,16 @@ public:
 
     bool select(int index, size_t bits, Operators ops, Plan& plan);
     bool prepare(const Plan& plan, int verbose);
+    bool check_multiply(mpz_srcptr modulus, uint32_t np0);
     cgbn::opencl::context_t& context() { return context_; }
     cl_kernel kernel() const { return kernel_; }
 private:
     cgbn::opencl::context_t context_{};
     int index_ = -1;
+    bool profiling_ = false;
     uint32_t vendor_ = 0;
     cl_kernel kernel_ = nullptr;
+    cl_kernel check_kernel_ = nullptr;
     EcmStage1KernelBuildPlan loaded_{};
     std::string root_;
     void release();

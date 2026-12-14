@@ -136,7 +136,7 @@ int main(int argc, char **argv) {
     }
     cl_int buildErr = CL_SUCCESS;
     const char *opts = "-DSELFTEST_DISABLE_MAD_U64=1 -DSELFTEST_ENABLE_MAD_U64=0";
-    cl_program prog = cgbn::opencl::build_program_from_source(ctx, src.c_str(), opts, buildErr);
+    cl_program prog = cgbn::opencl::build_program_from_source(ctx, src.c_str(), opts, buildErr, "testLatency");
     if (prog == nullptr || buildErr != CL_SUCCESS) {
         std::cerr << "Failed to build selftest.cl: " << buildErr << std::endl;
         cgbn::opencl::destroy_context(ctx);

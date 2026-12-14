@@ -15,7 +15,5 @@ void ecm_to_montgomery(uint32_t *out, const mpz_t bn, const mpz_t N, uint32_t bi
                        uint32_t limbs);
 void ecm_from_montgomery(mpz_t out, const mpz_t mont, const mpz_t N, uint32_t np0,
                          uint32_t limbs);
-void ecm_curves_to_montgomery(uint32_t *data, uint32_t curves, uint32_t limbs, const mpz_t N,
-                              uint32_t bits);
 void ecm_curves_from_montgomery(uint32_t *data, uint32_t curves, uint32_t limbs, const mpz_t N,
                                 uint32_t np0);

@@ -1,4 +1,5 @@
 #include "opencl_program_cache.h"
+#include "opencl/runtime/cache_path.h"
 
 #include "jni_utf8.h"
 
@@ -73,7 +74,8 @@ std::string cache_dir_path() {
     return dir;
 }
 
-std::string make_cache_path(
+cgbn::opencl::ProgramCachePaths make_cache_paths(
+        const std::string& tag,
         OpenCLApi& api,
         cl_device_id dev,
         const char* source,
@@ -95,11 +97,7 @@ std::string make_cache_path(
 
     std::ostringstream oss;
     oss << std::hex << std::setfill('0') << std::setw(16) << h;
-    std::string dir = cache_dir_path();
-    if (!dir.empty() && dir.back() != '/') {
-        dir += '/';
-    }
-    return dir + "opencl_" + oss.str() + ".bin";
+    return cgbn::opencl::program_cache_paths(cache_dir_path(), tag, oss.str());
 }
 
 bool load_program_binary(const std::string& path, std::vector<unsigned char>& bytes) {
@@ -429,6 +427,7 @@ void store_live_program_cache(OpenCLApi& api, const std::string& cache_key, cl_p
 }
 
 cl_program build_opencl_program_cached(
+        const std::string& tag,
         OpenCLApi& api,
         cl_context ctx,
         cl_device_id dev,
@@ -445,7 +444,8 @@ cl_program build_opencl_program_cached(
     }
 
     const char* opts = build_opts ? build_opts : "";
-    const std::string cache_path = make_cache_path(api, dev, source, source_len, opts);
+    const auto paths = make_cache_paths(tag, api, dev, source, source_len, opts);
+    const auto& cache_path = paths.named;
     const std::string cache_dir = cache_dir_path();
 
     log << "cache_enabled: " << (cache_enabled() ? "yes" : "no") << "\n";
@@ -489,7 +489,8 @@ cl_program build_opencl_program_cached(
         }
 
         std::vector<unsigned char> bin;
-        if (load_program_binary(cache_path, bin) && !bin.empty()) {
+        const bool named = load_program_binary(cache_path, bin);
+        if ((named || load_program_binary(paths.legacy, bin)) && !bin.empty()) {
             cl_program program = nullptr;
             if (try_load_cached_program(api, ctx, dev, opts, bin, log, program)) {
                 compile_ms = std::chrono::duration<double, std::milli>(
@@ -498,7 +499,7 @@ cl_program build_opencl_program_cached(
                 cache_hit = true;
                 log << "compile: cache hit (disk) " << compile_ms << " ms (bin_kib="
                     << (bin.size() / 1024u) << ")\n";
-                LOGI("OpenCL cache hit (disk): %s (%zu bytes, %.1f ms)", cache_path.c_str(),
+                LOGI("OpenCL cache hit (disk): %s (%zu bytes, %.1f ms)", (named ? cache_path : paths.legacy).c_str(),
                      bin.size(), compile_ms);
                 g_ram_bin_cache[cache_path] = std::move(bin);
                 return program;

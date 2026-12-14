@@ -698,7 +698,7 @@ bool opencl_ecm_stage1_build_plan_equal(const EcmStage1KernelBuildPlan &a,
            a.stage1_force_normalize == b.stage1_force_normalize &&
            a.add_mod_fused_unroll == b.add_mod_fused_unroll && a.mul == b.mul && a.sqr == b.sqr &&
            a.add == b.add && a.sub == b.sub && a.special_mult == b.special_mult &&
-           a.local == b.local && a.wg_size == b.wg_size;
+           a.local == b.local && a.wg_size == b.wg_size && a.compact_cios == b.compact_cios;
 }
 
 std::string opencl_ecm_stage1_generate_build_options(const EcmStage1KernelBuildPlan &plan) {
@@ -712,6 +712,7 @@ std::string opencl_ecm_stage1_generate_build_options(const EcmStage1KernelBuildP
     append_define(opts, "MP_ADD_MOD_FUSED_UNROLL", plan.add_mod_fused_unroll);
     append_define(opts, "ECM_STAGE1_KERNEL_REV", 14);
     append_define(opts, "MP_LIMB_BITS", 32);
+    if (plan.compact_cios) append_define(opts, "ECM_STAGE1_COMPACT_CIOS", 1);
 
     append_define(opts, "ECM_STAGE1_MUL_PATH", mont_kernel_path_for_plan(plan.mul, plan.limbs));
     append_define(opts, "ECM_STAGE1_SQR_PATH", mont_kernel_path_for_plan(plan.sqr, plan.limbs));

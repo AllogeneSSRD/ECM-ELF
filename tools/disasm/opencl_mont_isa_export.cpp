@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
     char build_opts[128];
     snprintf(build_opts, sizeof(build_opts), "-DMAX_LIMBS=%u -DTPI=%d", limbs, tpi);
     cl_int buildErr = CL_SUCCESS;
-    cl_program program = cgbn::opencl::build_program_from_source(ctx, src.c_str(), build_opts, buildErr);
+    cl_program program = cgbn::opencl::build_program_from_source(ctx, src.c_str(), build_opts, buildErr, "isa_mont");
     if (program == nullptr || buildErr != CL_SUCCESS) {
         std::cerr << "Failed to build mont ISA export program: " << buildErr << std::endl;
         cgbn::opencl::destroy_context(ctx);

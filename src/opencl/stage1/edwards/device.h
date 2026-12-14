@@ -151,7 +151,8 @@ public:
             " -DEDWARDS_FIPS_PTX=" + std::to_string(field_.ptx);
         cl_int status = 0;
         const auto program = cgbn::opencl::build_program_from_source(context_, source.c_str(),
-                                                                    options.c_str(), status);
+                                                                    options.c_str(), status,
+                                                                    "edwards_slice-" + std::to_string(32 * limbs_) + "b");
         check(status, "build Edwards kernels");
         return Program(program);
     }

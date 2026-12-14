@@ -72,6 +72,8 @@ def body(stem, A, C, manual):
         L.append(pu+f"    for (uint i = 0u; i < {A}u + 2u; ++i) t[i] = 0u;")
         L.append(f"    uint B[{C}u];")
         L.append(pu+f"    for (uint j = 0u; j <{C}u; ++j) B[j] = b[j];")
+        if A in (12, 16):
+            L.extend(["#if defined(ECM_STAGE1_COMPACT_CIOS)", "    #pragma unroll 1", "#endif"])
         L.append(f"    for (uint i = 0u; i <{A}u; ++i) {{")
         L.append("        uint ai = a[i]; ulong carry = 0ul, uv;")
         L.append(pu+f"        for (uint j = 0u; j < {A}u; ++j) {{\n\

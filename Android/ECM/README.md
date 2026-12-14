@@ -49,7 +49,7 @@ ECM 页可运行分解，查看设备性能及 OpenCL 探测结果。设备探�
 
 ### OpenCL 编译缓存
 
-Android 默认把编译缓存放在应用数据根的 `opencl_cache/` 下。缓存键包括设备名称、厂商、驱动、编译选项和源码。支持导出 OpenCL program binary 的驱动可跨进程使用磁盘缓存，同一进程也可复用已编译的程序。
+Android 默认把编译缓存放在应用数据根的 `opencl_cache/` 下。缓存文件以入口或程序用途开头，保留设备、驱动、编译选项和源码的组合编码。可继续读取同编码的旧文件。示例与规则见 [OpenCL 架构说明](../../docs/architecture/OPENCL.md#montgomery-param3)。支持导出 OpenCL program binary 的驱动可跨进程使用磁盘缓存，同一进程也可复用已编译的程序。
 
 在 ECM 页运行 OpenCL 探测可查看缓存目录。构建及缓存日志可用 `adb logcat -s ECM-OpenCL` 查看。数据位置见 [Android 数据存储](docs/DEV_ANDROID_STORAGE.md#7-opencl-编译缓存)。
 

@@ -1,4 +1,5 @@
 #include "cgbn_opencl.h"
+#include "cache_path.h"
 #include "../../../include/ecm/application/configuration/runtime.h"
 #include <chrono>
 #include <cstring>
@@ -53,7 +54,7 @@ static uint64_t fnv1a64_update(uint64_t h, const void *data, size_t n) {
     return h;
 }
 
-static uint64_t fnv1a64_string(uint64_t h, const std::string &s) {
+static uint64_t fnv1a64_string(uint64_t h, std::string_view s) {
     h = fnv1a64_update(h, s.data(), s.size());
     const char sep = '\n';
     h = fnv1a64_update(h, &sep, 1);
@@ -88,13 +89,13 @@ static bool ensure_cache_dir_exists(const std::string &dir) {
     return false;
 }
 
-static std::string make_cache_path(context_t &ctx, const char *source, const char *options) {
+static ProgramCachePaths make_cache_paths(context_t &ctx, const char *source, const char *options,
+                                          const std::string& tag) {
     const std::string dev_name = query_device_string(ctx.device, CL_DEVICE_NAME);
     const std::string dev_vendor = query_device_string(ctx.device, CL_DEVICE_VENDOR);
     const std::string dev_ver = query_device_string(ctx.device, CL_DEVICE_VERSION);
     const std::string drv_ver = query_device_string(ctx.device, CL_DRIVER_VERSION);
-    const std::string opts = options ? options : "";
-    const std::string src = source ? source : "";
+    const std::string_view opts = options ? options : "";
 
     uint64_t h = 1469598103934665603ull;
     h = fnv1a64_string(h, dev_name);
@@ -102,15 +103,11 @@ static std::string make_cache_path(context_t &ctx, const char *source, const cha
     h = fnv1a64_string(h, dev_ver);
     h = fnv1a64_string(h, drv_ver);
     h = fnv1a64_string(h, opts);
-    h = fnv1a64_string(h, src);
+    h = fnv1a64_string(h, source);
 
     std::ostringstream oss;
     oss << std::hex << std::setfill('0') << std::setw(16) << h;
-    std::string dir = cache_root_dir();
-    if (!dir.empty() && dir.back() != '/' && dir.back() != '\\') {
-        dir += "/";
-    }
-    return dir + "opencl_" + oss.str() + ".bin";
+    return program_cache_paths(cache_root_dir(), tag, oss.str());
 }
 
 static bool load_program_binary(const std::string &path, std::vector<unsigned char> &bytes) {
@@ -207,22 +204,25 @@ cl_int destroy_context(context_t &c) {
     return err;
 }
 
-cl_program build_program_from_source(context_t &ctx, const char *source, const char *options, cl_int &errcode) {
+cl_program build_program_from_source(context_t &ctx, const char *source, const char *options, cl_int &errcode,
+                                     const std::string& cache_tag) {
     if (source == nullptr) {
         errcode = CL_INVALID_VALUE;
         return nullptr;
     }
-    const std::string cache_path = make_cache_path(ctx, source, options);
-    const std::string cache_dir = cache_root_dir();
+    ProgramCachePaths paths;
     const bool use_cache = cache_enabled();
     const bool verbose = cache_verbose();
     const bool compile_log = compile_verbose();
 
     if (use_cache) {
         const auto cache_t0 = std::chrono::steady_clock::now();
-        ensure_cache_dir_exists(cache_dir);
+        paths = make_cache_paths(ctx, source, options, cache_tag);
+        ensure_cache_dir_exists(cache_root_dir());
         std::vector<unsigned char> bin;
-        if (load_program_binary(cache_path, bin) && !bin.empty()) {
+        const bool named = load_program_binary(paths.named, bin);
+        if ((named || load_program_binary(paths.legacy, bin)) && !bin.empty()) {
+            const auto& cache_path = named ? paths.named : paths.legacy;
             size_t bin_size = bin.size();
             const unsigned char *bin_ptr = bin.data();
             cl_int err = CL_SUCCESS;
@@ -284,10 +284,10 @@ cl_program build_program_from_source(context_t &ctx, const char *source, const c
     }
 
     if (use_cache) {
-        if (!save_program_binary(ctx, program, cache_path) && verbose) {
-            std::cerr << "OpenCL cache save failed: " << cache_path << std::endl;
+        if (!save_program_binary(ctx, program, paths.named) && verbose) {
+            std::cerr << "OpenCL cache save failed: " << paths.named << std::endl;
         } else if (verbose) {
-            std::cerr << "OpenCL cache save: " << cache_path << std::endl;
+            std::cerr << "OpenCL cache save: " << paths.named << std::endl;
         }
     }
     errcode = CL_SUCCESS;

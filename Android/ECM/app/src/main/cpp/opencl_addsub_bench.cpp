@@ -321,6 +321,7 @@ std::string run_addsub_bench(int bits, int kernel_iterations, int instances, int
     double compile_ms = 0.0;
     bool cache_hit = false;
     cl_program program = build_opencl_program_cached(
+        "bench_addsub",
         api, ctx, dev, src.c_str(), src.size(), build_opts, out, compile_ms, cache_hit);
     if (!program) {
         maybe_unload_opencl_api(api, own_lib);

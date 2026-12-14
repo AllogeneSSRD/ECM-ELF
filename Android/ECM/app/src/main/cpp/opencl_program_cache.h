@@ -30,6 +30,7 @@ void maybe_unload_opencl_api(OpenCLApi& api, bool own_lib);
 // On cache hit, compile_ms is load+clBuildProgram time; cache_hit=true.
 // When the driver cannot export program binaries, a live cl_program is kept for the app session.
 cl_program build_opencl_program_cached(
+        const std::string& tag,
         OpenCLApi& api,
         cl_context ctx,
         cl_device_id dev,

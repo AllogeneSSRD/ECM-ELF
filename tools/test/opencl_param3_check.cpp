@@ -1,6 +1,8 @@
 // Validate PARAM3 dispatch without a device, optionally run the selected operators against GMP.
 #include "opencl/stage1/montgomery/plan.h"
 #include "opencl/runtime/cgbn_opencl.h"
+#include "opencl/runtime/cache_path.h"
+#include "opencl/stage1/montgomery/batches.h"
 #include <algorithm>
 #include <gmp.h>
 #include <cctype>
@@ -34,6 +36,14 @@ static std::string source(const Plan& plan) {
 }
 
 static void check_host() {
+    require(next_batch_bits(10, 0, 0) == 40 && next_batch_bits(10, 45, 0) == 10 &&
+            next_batch_bits(10, 100, 0) == 5 && next_batch_bits(10, 50, 10) == 2 &&
+            next_batch_bits(1, 100, 0) == 1 && next_batch_bits(65536, 0.01, 0) == 65536,
+            "adaptive batch guardrails");
+    const auto cache = cl::program_cache_paths("cache/", "../foo", "0123456789abcdef");
+    require(cache.named == "cache/___foo-0123456789abcdef.bin" &&
+            cache.legacy == "cache/opencl_0123456789abcdef.bin", "cache path");
+
     for (auto vendor : {GPU_NVIDIA, GPU_AMD, GPU_INTEL, GPU_QUALCOMM}) {
         Request r{2, {}, vendor == GPU_QUALCOMM ? OS_ANDROID : OS_WINDOWS, vendor};
         for (unsigned width : {192,256,384,512,768,1024,1536,2048,2560,3072,3584,4096,
@@ -46,10 +56,13 @@ static void check_host() {
             require(std::string(b.mul->id) == (width == 4096 ? "unroll64_4096" :
                     "unroll_" + std::to_string(width) + "b"), "auto multiply priority");
             require((std::string(b.add->id).find("asm_") == 0) == (vendor == GPU_AMD), "ASM selection");
+            require(b.compact_cios == (vendor == GPU_NVIDIA && (width == 384 || width == 512)),
+                    "CIOS outer unroll policy");
             const auto text = source(p);
             if (width < 1024) require(text.find("mont_mul_unroll_1024b") == std::string::npos, "wide dependency");
             r.local = true;
             const auto local = selected(r);
+            require(!local.build.compact_cios, "local CIOS unroll policy");
             const auto paths = opencl_ecm_stage1_kernel_source_paths(local.build);
             source(local);
             require(paths == opencl_ecm_stage1_kernel_source_paths(local.build), "unstable paths");
@@ -125,7 +138,7 @@ static void check_gpu(cl::context_t& ctx, const Request& request) {
     auto options = opencl_ecm_stage1_generate_build_options(b);
     cl_int err;
     Handle<cl_program, clReleaseProgram> program(
-        cl::build_program_from_source(ctx, text.c_str(), options.c_str(), err), clReleaseProgram);
+        cl::build_program_from_source(ctx, text.c_str(), options.c_str(), err, "param3_probe"), clReleaseProgram);
     require(program && err == CL_SUCCESS, "device build");
     Handle<cl_kernel, clReleaseKernel> kernel(clCreateKernel(program.get(), "probe", &err), clReleaseKernel);
     require(kernel && !err, "create probe");

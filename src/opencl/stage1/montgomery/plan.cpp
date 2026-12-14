@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <string_view>
 
 namespace ecm_opencl_stage1::param3 {
 namespace {
@@ -58,6 +59,13 @@ bool resolve(const Request& r, Plan& plan, std::string& error) {
     if (!wg && r.local) wg = limbs <= 128 ? 16 : 8;
     plan.build = opencl_ecm_stage1_make_build_plan(limbs, tpi, mul, sqr, add, sub, sm,
         r.normalize, r.fused_unroll == 1 ? 1 : 2, r.local, wg);
+    // Cap the outer loop only for measured fixed CIOS families. The inner
+    // loop remains unrolled for scalar promotion.
+    auto fixed_cios = [](const EcmMontPathDescriptor* op) {
+        return std::string_view(op->id) == "unroll_384b" || std::string_view(op->id) == "unroll_512b";
+    };
+    plan.build.compact_cios = r.os == OS_WINDOWS && r.vendor == GPU_NVIDIA && !r.local &&
+        (fixed_cios(mul) || fixed_cios(sqr));
     return true;
 }
 

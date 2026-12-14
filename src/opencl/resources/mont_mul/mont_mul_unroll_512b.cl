@@ -8,6 +8,9 @@ static inline void mont_mul_unroll_512b(uint *out, const uint *a, const uint *b,
     uint B[16u];
     #pragma unroll
     for (uint j = 0u; j <16u; ++j) B[j] = b[j];
+#if defined(ECM_STAGE1_COMPACT_CIOS)
+    #pragma unroll 1
+#endif
     for (uint i = 0u; i <16u; ++i) {
         uint ai = a[i]; ulong carry = 0ul, uv;
     #pragma unroll

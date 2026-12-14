@@ -58,4 +58,15 @@ GUI v2 的 `-OpenSslRoot` 接受 vcpkg x64-windows OpenSSL 3 安装前缀。构�
 - `cmake --build <build> --target opencl_param3_check opencl_ecm_addsub ecm` 构建算子验证、基准和程序。
 - `python -B tools/test/test_opencl_param3_resources.py --build <build>` 同时检查生产文件、异常清单和桌面生成物。可加 `--apk <新包> --baseline-apk <基线包>` 逐项比对资源。
 - `<build>/opencl_param3_check` 在主机检查选型和源码。追加设备编号时执行 GMP 对照。运行 `<build>/opencl_ecm_addsub -d <device> 256 3 17 2 --fixed` 验证固定加减，成功返回 0，无该位宽返回 77，执行失败返回 1。
-- `python -B tools/test/test_opencl_param3.py --exe <build>/ecm.exe --device <device> --out data/experiments/<新目录> --resume --cache --queue` 验证整曲线、主备恢复、跨进程缓存与队列切换。缓存检查要求驱动可导出二进制。
+- `python -B tools/test/test_opencl_param3.py --exe <build>/ecm.exe --device <device> --out data/experiments/<新目录> --resume --cache --queue` 验证整曲线、主备恢复、跨进程缓存与队列切换。缓存检查要求驱动可导出二进制。将 `--resume --cache --queue` 换成 `--resume-only --resume-source <旧版程序>` 可单独复测旧版生成的中间检查点。
+
+[PARAM3 配对基准](../bench/bench_opencl_param3.py)需要两个独立程序和各自的生产内核目录。为避免 DLL 资源根覆盖命令行选择，基准会拒绝旁边存在 `ecm_opencl.dll` 的宿主。下面的例子使用 4060 Laptop，运行前按本机枚举核实编号。OpenCL 设备编号与 NVIDIA 遥测编号可以不同。
+
+```powershell
+python -B tools/bench/bench_opencl_param3.py --device 1 --expect "4060 Laptop" --smi 1 `
+    --before <旧版程序> <旧版内核目录> --after <新版程序> src/opencl/resources `
+    --bits 127 224 378 506 521 1018 1530 2042 --curves 1024 --b1 2000 --samples 3 `
+    --out data/experiments/<新目录>
+```
+
+每档先分别启动一次，再交替运行配对样本。程序记录可执行文件和内核 SHA-256、命令、缓存命中数、编译或加载时间、设备事件、主循环和进程耗时，检查每条曲线的 sigma 和 X。省略 `--smi` 可以在没有 NVIDIA 工具的设备上运行。比较热缓存时先核实每次实测的命中数，口径见 [低位宽性能](../../docs/performance/STAGE1.md#opencl-param3-低位宽性能)。

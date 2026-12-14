@@ -654,7 +654,7 @@ bool runOpenClLowRiskOperatorTests() {
 
     std::string source = loadKernelSource();
     cl_int buildErr = CL_SUCCESS;
-    cl_program program = cgbn::opencl::build_program_from_source(ctx, source.c_str(), "", buildErr);
+    cl_program program = cgbn::opencl::build_program_from_source(ctx, source.c_str(), "", buildErr, "opencl_low_risk");
     if (program == nullptr || buildErr != CL_SUCCESS) {
         std::cerr << "Failed to build OpenCL kernel program: " << buildErr << std::endl;
         cgbn::opencl::destroy_context(ctx);

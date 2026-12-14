@@ -482,6 +482,7 @@ std::string montsqr_bench_i24(int bits, int kernel_iterations, int instances, in
     double compile_ms = 0.0;
     bool cache_hit = false;
     cl_program program = build_opencl_program_cached(
+        "bench_montsqr",
         api, ctx, dev, src.c_str(), src.size(), build_opts, out, compile_ms, cache_hit);
     if (!program) {
         maybe_unload_opencl_api(api, own_lib);
@@ -693,6 +694,7 @@ std::string run_montsqr_bench(int bits, int kernel_iterations, int instances, in
     double compile_ms = 0.0;
     bool cache_hit = false;
     cl_program program = build_opencl_program_cached(
+        "bench_montsqr",
         api, ctx, dev, src.c_str(), src.size(), build_opts, out, compile_ms, cache_hit);
     if (!program) {
         maybe_unload_opencl_api(api, own_lib);
