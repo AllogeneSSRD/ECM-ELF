@@ -10,6 +10,8 @@
 
 核心数据、替换规则和源码位置见 [数据集说明](../../docs/usage/DATASET.md)。这些工具尚不负责自动选择生产 B2。
 
+已知因子或持有生产 result 时，用 [多核 sigma 搜索](../../docs/usage/DATASET.md#多核-sigma-搜索)遍历或随机抽样。支持 Edwards AM 和 Montgomery PARAM0～3，输出可续跑的独立结果目录。
+
 Atkin-Morain Edwards群阶/点阶由独立 `edwards_order.py` / `edwards_order.gp` 计算，支持完整uint64 sigma及17组mersenne.ca校验输入，输出带模型身份的证据，不写入PARAM0数据库。命令、数学口径及两处参考数据差异统一见[Edwards说明](../../docs/usage/DATASET.md#edwards群阶与点阶)。
 
 ## 1. 环境与文件位置
@@ -31,6 +33,7 @@ Atkin-Morain Edwards群阶/点阶由独立 `edwards_order.py` / `edwards_order.g
 | `fixtures/edwards_mersenne_ca.json` | 用户提供的17组原始输入，保留已识别的两处差异 |
 | `prepare_dataset.py` | 按指数、因子位数、sigma 批量计算阶，准备实验候选 |
 | `scan_sigma.py` | 对指定exponent/sigma闭区间扫描目录因子，只保存最优sigma |
+| `search_sigma.py` / `sigma_inputs.py` / `search_sigma.gp` | 读取因子或生产结果，按模型并行计算群阶、点阶与 B1/B2 前沿 |
 | `run_production_dataset.py` | 先准备实验计划，再运行实际 Stage1/Stage2 并记录生产证据 |
 | `export_dataset.py` | 只读导出两张核心表、因子 CSV 和指纹清单 |
 

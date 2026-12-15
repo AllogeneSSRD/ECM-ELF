@@ -1,6 +1,8 @@
 """Small exact database/parser/bound regressions; no GPU or GP required."""
 import importlib.util
+import itertools
 import json
+import math
 from pathlib import Path
 import tempfile
 import threading
@@ -14,6 +16,23 @@ d=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(d)
 
 
 class DatasetTests(unittest.TestCase):
+    def test_bounds_against_direct_stage1_scalars(self):
+        primes = (7, 2, 5, 3)
+        for exps in itertools.product(range(3), repeat=len(primes)):
+            parts = [(p, e) for p, e in zip(primes, exps) if e]
+            order = d.product(parts)
+            for m in (1, 12):
+                pairs = []
+                for b1 in range(2, 50):
+                    scalar = m * math.lcm(*range(1, b1+1))
+                    left = order // math.gcd(order, scalar)
+                    if left == 1:
+                        pairs.append((b1, 0))
+                        break
+                    if left in primes and left > b1 and not pairs:
+                        pairs.append((b1, left))
+                self.assertEqual(d.bounds(parts, m), (b1, pairs), (parts, m))
+
     def test_prime_powers_and_torsion(self):
         self.assertEqual(d.bounds([(2,5),(3,2),(7,1),(11,1)],1),(32,[(32,0)]))
         self.assertEqual(d.bounds([(2,5),(3,2),(7,1),(11,1)],12),(11,[(8,11),(11,0)]))
@@ -108,18 +127,21 @@ class DatasetTests(unittest.TestCase):
             self.assertTrue(d.store_best(db,11,23,result(6,(41,2441)),scan_policy='normal'))
             self.assertFalse(d.store_best(db,11,23,result(7,(29,590137)),scan_policy='normal'))
             self.assertFalse(d.store_best(db,11,23,result(8,(43,492761)),scan_policy='normal'))
-            self.assertTrue(d.store_best(db,11,23,result(9,(43,1637)),scan_policy='normal'))
-            self.assertEqual(db.execute('SELECT sigma FROM factors').fetchone()[0],'9')
+            # The B2 saving of 804 cannot offset two extra B1 units at weight 5000.
+            self.assertFalse(d.store_best(db,11,23,result(9,(43,1637)),scan_policy='normal'))
+            self.assertTrue(d.store_best(db,11,23,result(10,(37,10009)),scan_policy='normal'))
+            self.assertEqual(db.execute('SELECT sigma FROM factors').fetchone()[0],'10')
             db.close()
         with tempfile.TemporaryDirectory() as td:
             db=d.connect(Path(td)/'d.sqlite');d.ensure_factor(db,11,23)
             stage1_only=result(6,(2,))
             stage1_only['point_factorization']='[["2",7]]'
             self.assertTrue(d.store_best(db,11,23,stage1_only,scan_policy='normal'))
-            self.assertEqual(d.bound_score((128,0)),16384)
-            self.assertFalse(d.store_best(db,11,23,result(7,(41,2441)),scan_policy='normal'))
-            self.assertTrue(d.store_best(db,11,23,result(8,(2,1000)),scan_policy='normal'))
-            self.assertEqual(db.execute('SELECT sigma FROM factors').fetchone()[0],'8')
+            self.assertEqual(d.bound_score((128,0)),640128)
+            self.assertFalse(d.store_best(db,11,23,result(7,(41,590137)),scan_policy='normal'))
+            self.assertTrue(d.store_best(db,11,23,result(8,(41,2441)),scan_policy='normal'))
+            self.assertTrue(d.store_best(db,11,23,result(9,(2,1009)),scan_policy='normal'))
+            self.assertEqual(db.execute('SELECT sigma FROM factors').fetchone()[0],'9')
             db.close()
 
     def test_integer_exponent_inference(self):

@@ -27,7 +27,7 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 - [NPU 性能监控](architecture/NPU/TELEMETRY.md) 记录 GUI v2 的 AMD NPU 图表、本机实测与复现命令。
 - [Release 改造草稿](development/RELEASE_BUILD_REDESIGN_DRAFT.md)：双 CUDA 完整包、GUI v2、统一 vcpkg GMP、nvcc 计时和按需 JIT 的需求与实施验收记录；当前使用方式见[构建与发布](usage/BUILD.md)。
 - [ptxas 沙箱编译诊断草稿](development/PTXAS_SANDBOX_DIAGNOSIS_DRAFT.md)：CUDA 13.3.73 单文件并行与严格句柄检查的最小复现、因果对照及已验证的串行编译处理。
-- [因子数据集](usage/DATASET.md)：PARAM0数据库、最优sigma、扫描与生产验证，以及Edwards独立群阶/点阶分析。
+- [因子数据集](usage/DATASET.md)介绍 PARAM0 数据库和生产验证。已知因子或持有生产 result 时，可用[多核 sigma 搜索](usage/DATASET.md#多核-sigma-搜索)比较 Edwards 和 Montgomery 的群阶、点阶与 B1/B2。
 - [ECM 报告工具](../tools/ecm_report/README.md)：PrimeNet 进度导入、两日变化图和按日期及指数范围统计的增长热度图。
 - [配置 v4 与迁移](architecture/CONFIGURATION.md)：GUI 与 worker 共用一份 TOML，worker 覆盖沿用全局键名。逐键参考由配置定义生成。[中文](ECM_TOML_REFERENCE.zh-CN.md) · [English](ECM_TOML_REFERENCE.en.md)
 

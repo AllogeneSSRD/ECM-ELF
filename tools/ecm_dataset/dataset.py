@@ -131,18 +131,23 @@ def bounds(parts, torsion=1):
     one residual prime. Extra 2/3 valuations from choose12 are counted exactly.
     """
     if torsion not in (1, 12): raise ValueError('torsion must be 1 or 12')
-    adjusted = []
+    # A Stage2 prime must exceed every power left in Stage1, including
+    # its own remaining power. Only a unique largest power q^1 can qualify.
+    stage1 = runner_up = 2
+    single = False
     for p, e in parts:
         extra = 2 if torsion == 12 and p == 2 else 1 if torsion == 12 and p == 3 else 0
-        adjusted.append((p, max(0, e-extra)))
-    stage1 = max([2] + [p**e for p, e in adjusted if e])
-    candidates = [(stage1, 0)]  # B2=0 in this dataset means Stage1 alone is sufficient.
-    for left, eleft in adjusted:
-        if not eleft: continue
-        b1 = max([2] + [p**(e-(p == left)) for p, e in adjusted if e-(p == left)>0])
-        if left > b1: candidates.append((b1, left))
-    frontier = [a for a in sorted(set(candidates)) if not any(
-        b != a and b[0] <= a[0] and b[1] <= a[1] for b in candidates)]
+        if e <= extra:
+            continue
+        power = p**(e-extra)
+        if power > stage1:
+            runner_up, stage1 = stage1, power
+            single = e-extra == 1
+        elif power > runner_up:
+            runner_up = power
+    frontier = [(stage1, 0)]
+    if single and runner_up < stage1:
+        frontier.insert(0, (runner_up, stage1))
     return stage1, frontier
 
 
