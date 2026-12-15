@@ -148,7 +148,7 @@ cmake --build $build --config Release --target prepare_prac_cache
 
 GUI 和 `GPU: [ ... ]` 显示单条曲线的推进速度，按 `progress_average_seconds` 平滑。生产完成后查看 `stage1_param3_timing`。其中 `batches` 是本次实际执行的曲线批次数，`dispatches` 是内核提交数，`iterations` 是本次真实推进的曲线位数总和。`iter_per_s` 为 `iterations × 10⁹ / active_ns`。工作组填充和断点前已完成的工作不计入。`steps` 为每条曲线平均推进位数向下取整。拆批恢复时应以 `iterations` 为准。
 
-可分别指定模乘和模平方。未命中调优表时按注册表选择。192、256、384、512 位容器可手动选便携 `fips`，桌面 NVIDIA 还可用 `fips_ptx`。这两种 FIPS 支持的模数最多 506 位。便携 `fios` 还支持 768 和 1024 位容器，模数最多 1018 位。各档容器均须为阶梯保留 6 位余量。
+可分别指定模乘和模平方。未命中调优表时按注册表选择。模数至多 122 位时默认使用 128 位容器。128、192、256、384、512 位容器可手动选便携 `fips`，桌面 NVIDIA 还可用 `fips_ptx`。这两种 FIPS 支持的模数最多 506 位。便携 `fios` 还支持 768 和 1024 位容器，模数最多 1018 位。各档容器均须为阶梯保留 6 位余量。
 
 ```toml
 [stage1]
@@ -160,7 +160,7 @@ opencl_kernel_mul = "fips_ptx"
 opencl_kernel_sqr = "fips_ptx"
 ```
 
-命令行可用 `--mul fips_ptx --sqr fips_ptx` 覆盖配置。两项独立选择，只给 `--sqr fips` 可保留默认模乘并启用对称平方。若配置已指定模乘，另给 `--mul auto` 恢复自动模乘。非 NVIDIA 上的 PTX 请求、超出范围的位宽按相应算子自动回退。以日志 `GPU: stage1 operators` 中的实际 ID 为准。`--sqr fios_sym` 使用对称平方，允许 192、256、384、512 和 768 位容器，模数最多 762 位。它只注册为平方算子。FIOS 与低位宽 FIPS 均不支持 `--local`。
+命令行可用 `--mul fips_ptx --sqr fips_ptx` 覆盖配置。两项独立选择，只给 `--sqr fips` 可保留默认模乘并启用对称平方。若配置已指定模乘，另给 `--mul auto` 恢复自动模乘。非 NVIDIA 上的 PTX 请求、超出范围的位宽按相应算子自动回退。以日志 `GPU: stage1 operators` 中的实际 ID 为准。`--sqr fios_sym` 使用对称平方，允许 128、192、256、384、512 和 768 位容器，模数最多 762 位。它只注册为平方算子。FIOS 与低位宽 FIPS 均不支持 `--local`。
 
 长任务可先用 [PARAM3 tune](TUNE.md#param3-私有阶梯) 测量实际批量。自动选择时优先读取共享调优文件中符合条件的记录，缺失时按注册表选择。可手动比较 `--mul fios --sqr fios_sym`、`--mul fios --sqr fips_ptx` 和上面的全 PTX 组合。[实测矩阵](../performance/STAGE1.md#opencl-param3-算子调优)按位宽列出差异。
 

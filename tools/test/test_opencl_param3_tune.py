@@ -71,7 +71,7 @@ def main():
         assert abs(rate * best["active_ns"] / (steps * 3e9) - 1) < 1e-8
 
     def check(name, *args, batch=3, hit=False, multiplier=1):
-        n = (1 << 107)-1
+        n = (1 << 127)-1
         out = root / (name+".save")
         log = run(name, "-sigma", "3:20261203", "-gpucurves", str(batch), "-save", out, *args, "--lcm", str(multiplier), "64", "0", n=n)
         assert ("PARAM3 tune hit:" in log) == hit, log[-1500:]
@@ -144,12 +144,12 @@ def main():
         name = f"score-{policy}-{limit}"
         config.write_text(original + f'ntt_batch_policy = "{policy}"\nntt_batch_max_latency_factor = {limit}\n')
         out = root / (name+".save")
-        log = run(name, "-sigma", "3:20261203", "-gpucurves", "5", "-save", out, "64", "0", n=2**107-1)
+        log = run(name, "-sigma", "3:20261203", "-gpucurves", "5", "-save", out, "64", "0", n=2**127-1)
         assert f"remaining=5 batch={selected} policy={policy}" in log, log
         assert f"batches={batches} iterations={5*(lcm(*range(1,65)).bit_length()-1)}" in log
-        assert saved(out) == {s: reference(2**107-1,s,lcm(*range(1,65))) for s in range(20261203,20261208)}
+        assert saved(out) == {s: reference(2**127-1,s,lcm(*range(1,65))) for s in range(20261203,20261208)}
     profile.write_text(previous(2, fixture[1:]), encoding="ascii")
-    log = run("missing-one", "-sigma", "3:20261203", "-gpucurves", "5", "64", "0", n=2**107-1)
+    log = run("missing-one", "-sigma", "3:20261203", "-gpucurves", "5", "64", "0", n=2**127-1)
     assert "batch=1 policy=throughput reason=missing_single" in log and "batches=5 " in log
     before_tail = profile.read_bytes()
     # A 3+1 tail can be covered by the measurement at 5. The estimated
@@ -167,7 +167,7 @@ def main():
         digest = profile.read_bytes()
         config.write_text(original + f'ntt_batch_policy = "{policy}"\nntt_batch_max_latency_factor = {limit}\n')
         out = root / (name+".save")
-        n = 2**107-1
+        n = 2**127-1
         log = run(name, "-sigma", "3:20261203", "-gpucurves", str(count), "-save", out, "64", "0", n=n)
         picks = re.findall(r"stage1_param3_batch_selection: (.*)", log)
         assert [int(re.search(r" batch=(\d+)", p)[1]) for p in picks] == expected, picks
@@ -215,6 +215,13 @@ def main():
                            ",\n" + json.dumps(bad) + ",\n]\n")
         assert "max_exp or iter/s" in run("corrupt-"+name, "-tune", spec_auto, "64", reject=True)
     profile.write_text(sweep)
+    run("narrow-measure", "-tune", "param3,bits=122,batch=3,repeat=1,wg=64", "64")
+    narrow = tomllib.loads(profile.read_text())["param3"]["opencl"]["matrix"]
+    assert any(r[:2] == [128,122] for r in narrow[1:])
+    out = root / "narrow.save"
+    log = run("narrow", "-sigma", "3:20261203", "-gpucurves", "3", "-save", out, "64", "0", n=2**107-1)
+    assert "PARAM3 tune hit: container=128 batch=3" in log
+    assert saved(out) == {s:reference(2**107-1,s,lcm(*range(1,65))) for s in range(20261203,20261206)}
     assert not list(root.glob("*.ckpt"))
 
 

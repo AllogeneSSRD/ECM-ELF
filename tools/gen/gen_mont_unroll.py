@@ -195,7 +195,7 @@ def generate(directory: Path):
         if bits != 4096:  # Hand-written unroll64 variant.
             (directory / f"mont_mul_{stem}.cl").write_text(body(stem, limbs, limbs, False), encoding="utf8")
         (directory / f"mont_mul_{stem}_local.cl").write_text(body_local(stem, limbs, limbs), encoding="utf8")
-        if bits <= 1024:
+        if 192 <= bits <= 1024:
             manual = f"unroll_manual_{bits}b"
             (directory / f"mont_mul_{manual}.cl").write_text(body(manual, limbs, limbs, True), encoding="utf8")
 

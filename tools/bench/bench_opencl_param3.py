@@ -11,7 +11,8 @@ import time
 
 SIGMA = 20261203
 # Fixed probable-prime fixtures keep factor reporting out of the timings.
-OFFSETS = {127: 1, 224: 63, 378: 417, 506: 45, 521: 1, 1018: 57, 1530: 1203, 2042: 1011}
+OFFSETS = {122: 3, 127: 1, 186: 371, 224: 63, 250: 207, 378: 417, 506: 45, 521: 1,
+           762: 143, 1018: 57, 1274: 825, 1530: 1203, 1786: 1751, 2042: 1011}
 
 
 def sha(path):

@@ -76,7 +76,7 @@ inline Row parse(const Cells& cells, unsigned format) {
     const auto u = [&](int i, unsigned lo, unsigned hi) { return unsigned(number(c[i],lo,hi)); };
     Row r{};
     if (format == 3) {
-        r = {id(c[16]),id(c[17]),id(c[18]),u(0,192,1024),u(8,32,1018),u(3,1,UINT32_MAX),
+        r = {id(c[16]),id(c[17]),id(c[18]),u(0,128,1024),u(8,32,1018),u(3,1,UINT32_MAX),
              number(c[9],2,5000000000ull),number(c[11],2,INT64_MAX),id(c[4]),id(c[5]),
              u(6,0,1024),u(7,0,1),u(12,1,21),number(c[15],1,INT64_MAX),u(10,1,12),
              number(c[13],0,INT64_MAX),number(c[14],0,INT64_MAX)};

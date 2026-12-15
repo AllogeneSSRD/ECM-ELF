@@ -81,7 +81,7 @@ Grid parse_grid(const string& spec, unsigned bits) {
     if (grid.sweep)
         grid.batches = {4096,1,32,64,128,256,512,1024,2048,3072,6144,8192,12288,16384,24576,32768,49152,65536};
     if (!(grid.repeats & 1)) throw std::invalid_argument("repeat must be odd");
-    if (grid.bits.empty()) grid.bits = {127,224,378,506,521,1018};
+    if (grid.bits.empty()) grid.bits = {122,127,224,378,506,521,1018};
     if (bits && (bits < 32 || bits > 1018)) throw std::invalid_argument("expected 32..1018 modulus bits");
     return grid;
 }

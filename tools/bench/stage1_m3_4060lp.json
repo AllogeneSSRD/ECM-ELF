@@ -1,0 +1,12 @@
+{
+  "122": ["unroll_128b", "unroll_128b", 0],
+  "127": ["fips_ptx", "fips_ptx", 0],
+  "186": ["fips_ptx", "fips_ptx", 0],
+  "224": ["fips_ptx", "fips_ptx", 0],
+  "250": ["fips_ptx", "fips_ptx", 0],
+  "378": ["fios", "fios_sym", 64],
+  "506": ["fios", "fios_sym", 64],
+  "521": ["fios", "fios_sym", 64],
+  "762": ["fios", "fios_sym", 64],
+  "1018": ["fios", "fios", 64]
+}

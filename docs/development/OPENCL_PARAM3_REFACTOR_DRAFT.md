@@ -247,6 +247,33 @@
 - `final_matrix.py race 127:224 12288:24576 2000 0:64` 实测 64 行，缓存重复运行全部命中。用 `race_check.py` 在同一轮内对比 4096 所选组合与各档最快组合。四档均为 PTX FIPS 胜出。两种工作组在 127 位、12288 条时极差均超过 25%，不据此排固定优先级。
 - [队列脚本](../../tools/bench/bench_opencl_param3_worker.py)可通过 `--before-tune` 在同一程序上比较两张表。`workgroup` 使用 `production/tune.toml` 和 `race/tune.toml` 分别选择 64 和自动工作组。`confirm` 用最终独立程序反向复查 6145 条任务。见[复测结果](../performance/STAGE1.md#高分档的工作组复测)。
 
+## 阶段 9　对照 CUDA CGBN 和缩小低位宽容器
+
+主要问题是同一 m3 任务在什么批量、位宽下使用 OpenCL 更快。OpenCL 的 `cgbn` 兼容入口走同一套阶梯，所以对照使用单独构建的 CUDA CGBN。基线代码为 `bc3fc079`，证据保留在 [param3_cgbn_bc3fc079](../../data/experiments/param3_cgbn_bc3fc079/)。[设备吞吐和复现条件](../performance/STAGE1.md#opencl-param3-与-cuda-cgbn)
+
+### 测量计划
+
+- 两端使用生产队列、相同固定模数、Montgomery param 3、起始 sigma 20261203 和单倍 LCM，关闭接力和指数磁盘缓存。每条输入的 sigma、保存的 X 摘要和实际执行计划保留在每组的 `samples.json`。对照脚本为 [bench_stage1_m3.py](../../tools/bench/bench_stage1_m3.py)，另用本机 `report.py` 复算各位宽首尾点。
+- 使用 CUDA 13.3、SM 89、TPB 128。构建时选择完整 Montgomery 档位 128、192、256、384、512、768、1024、1280、1536、1792 和 2048，关闭参数 2。独立 OpenCL 通过真实注册表指定算子和工作组，确认每组只跑一批。热循环取设备事件时间，不把预检、初始化和结果发布算入。两套后端事件边界存在差异，临界样本另看完整队列。
+- 初探 `opencl/` 和 `matrix/` 与编译有重叠，保留数据用于挑选候选。早期 `probe/` 在队列模式中重复指定 LCM，被参数校验拒绝。`grid/` 首次运行时预热文件被宿主补上 m3 前缀，脚本找不到原文件。均已修复。正式配对组重新测量。
+- 短任务的保存间隔使 GPU 降频。额外插入 512 条预热仍无法消除部分波动。保留 `paired/` 全部记录，在 `steady/` 交换两端次序、延长标量并取消额外小任务。按批量区分结论。
+
+### 128 位容器
+
+- 将首档从六个字缩至四个字，余量仍为 6 位。上限为实际模数 122 位。123 位起沿用原有容器映射。位宽表统一驱动加减、短乘和 CIOS 生成，开放对应 FIOS、对称平方及 FIPS 注册，保留原有手工展开档。重新生成的 153 个文件与资源目录逐一按文本核对一致。
+- 调优默认网格增加 122 位，格式 3 接受 128 位容器。已有 192 位调优回归改用 M127，新增 M107 验证 128 位命中与宽度隔离。按真实容器验证旧断点，转换四个 Montgomery 坐标，保留 sigma、前缀和标量进度。
+- 初次拆批恢复夹具手动指定了 192 位加法，触发手动整批逻辑，因而没有产生 v6 断点。保留 `resume.log`，改用 0.96.2 生产拆批断点，手动指定仅用于 v4 测试。
+
+- 队列回归的同档样本 M127 和 M107 落到不同容器，见 `queue-cache.log`。改为 M107、M89 后切到 M521，再切回 M107，检查容器顺序和原有的六次程序编译或加载。
+
+### 验证记录
+
+- [调优](../../data/experiments/param3_cgbn_bc3fc079/narrow/)在本机 4060 Laptop、OpenCL 0.96.3 `d4bdd6b784b0`、122 位、B1=2000、LCM 倍数 1 下测量 18 个批量。工作组取自动和 64，每格取三次中位数，共保留 33 行。再次启动全部命中。功耗 118 点，2.80～31.50 W。设备主循环按每次推进 2877 步计，49152 条时最高为每秒 16.90 亿步，balanced 选择 12288 条，每秒 15.44 亿步。这组使用调优输入和 active_ns，不能与配对队列的设备事件直接合并。
+- `opencl_param3_check 1` 的宿主规划检查和 8960 次 GPU 对 GMP 比较全部通过。`test_opencl_param3.py --resume --fips-ptx --legacy-split-source build_tail/ecm.exe` 通过 52 项，其中包含整批、拆批、备份、转换恢复和因子。调优回归通过 62 项。见同目录 `arithmetic.log`、`regression.log`、`tune.log`。
+- `test_opencl_param3.py --queue --cache --fips-ptx` 通过 47 项，含 128 位 LDS 工作组 16 的 17 条曲线、常驻程序复用、接力与重启，以及新旧缓存文件名。见 `queue-fixed.log`。本轮没有执行 Stage2 消费。
+- 七组配对实验 `steady`、`paired`、`old122`、`long`、`wide`、`edge` 和 `m521` 共核对两端 2,531,328 条曲线输出，含重复与整批预热，不计插入的 512 条小批。每组的首档批量另用独立阶梯验证首尾 sigma。512 位容器的 OpenCL 主循环在较大批量领先，768 位容器只在部分批量追平。实测数据、计时边界和复现条件见[性能对照](../performance/STAGE1.md#opencl-param3-与-cuda-cgbn)。
+- Windows 独立 OpenCL、CUDA 和算术检查程序构建通过。Android 离线构建 `:app:assembleDebug` 和 `:app:assembleDebugAndroidTest` 通过，未做真机测试。
+
 ## 后续工作
 
 1. 评估同一 m3 构造的跨实现成本选型。对多个主批候选比较整个任务的成本，计入更换内核和不同波动水平的代价。保持曲线模型、参数化、sigma 和标量规则不变。

@@ -26,7 +26,6 @@ namespace {
 #define ECM_ADD_SUB_WIDTH(bits)                                                       \
     ECM_ADD_SUB_ALIASES(Add, "add_mod", bits)                                         \
     ECM_ADD_SUB_ALIASES(Sub, "sub_mod", bits)
-ECM_ADD_SUB_WIDTH(128)
 #define ECM_WIDTH(bits, mont, add, sm)                                                \
     ECM_MONT_ALIASES(mul, bits)                                                       \
     ECM_MONT_ALIASES(sqr, bits)                                                       \
@@ -70,9 +69,9 @@ ECM_MONT_ALIAS_TABLE(sqr, "sqr")
 // Manual straight-line variants are available by explicit request on all platforms.
 #define ECM_MONT_EXTRAS(X) \
     X(unroll64_4096, unroll_4096b,  23,  96, 128, 128, OS_ANY, GPU_ANY, true, 1, 0, true)     \
-    X(fios, fios,                  -1,   6,  32,  32, OS_ANY, GPU_ANY, false, 1, 0, false, true) \
-    X(fips, fips,                  -1,   6,  16,  16, OS_ANY, GPU_ANY, false, 1, 0, false, true)     \
-    X(fips_ptx, fips,              -1,   6,  16,  16, OS_DESKTOP, GPU_NVIDIA, false, 1, 0, false, true) \
+    X(fios, fios,                  -1,   4,  32,  32, OS_ANY, GPU_ANY, false, 1, 0, false, true) \
+    X(fips, fips,                  -1,   4,  16,  16, OS_ANY, GPU_ANY, false, 1, 0, false, true)     \
+    X(fips_ptx, fips,              -1,   4,  16,  16, OS_DESKTOP, GPU_NVIDIA, false, 1, 0, false, true) \
     X(fips4096, fips_4096b,         27,  96, 128, 128, OS_ANY, GPU_ANY, true, 1, 0)     \
     X(karatsuba_2048b, karatsuba_2048b, -1,  48,  64,  64, OS_ANY, GPU_ANY, true, 1, 0)  \
     X(karatsuba_2048b_mt4, karatsuba_2048b, -1,  48,  64,  64, OS_ANY, GPU_ANY, true, 4, 320)  \
@@ -103,7 +102,7 @@ constexpr EcmMontPathDescriptor kMontMulRegistry[] = {
 };
 static const char *const kMontAliases_sqr_fios_sym[] = {"fios_sym", nullptr};
 constexpr EcmMontPathDescriptor kMontSqrRegistry[] = {
-    ECM_MONT_SQR_ROW(fios_sym, fios_sym, -1, 6, 24, 24, OS_ANY, GPU_ANY, false, 1, 0, false, true)
+    ECM_MONT_SQR_ROW(fios_sym, fios_sym, -1, 4, 24, 24, OS_ANY, GPU_ANY, false, 1, 0, false, true)
 #define ECM_WIDTH(bits, mont, add, sm) ECM_MONT_SQR_ROW(unroll_##bits##b, unroll_##bits##b, \
     mont, 0, bits/32, bits/32, OS_ANY, GPU_ANY, true, 1, 0, true, bits <= 1024)
 #include "widths.def"
@@ -126,14 +125,12 @@ constexpr EcmMontPathDescriptor kMontSqrRegistry[] = {
 ECM_FUSED_ALIASES(Add, "add_mod")
 ECM_FUSED_ALIASES(Sub, "sub_mod")
 constexpr EcmAddSubPathDescriptor kAddModRegistry[] = {
-    ECM_ADDSUB_WIDTH(Add, "add_mod", 128, 4)
 #define ECM_WIDTH(bits, mont, add, sm) ECM_ADDSUB_WIDTH(Add, "add_mod", bits, add)
 #include "widths.def"
 #undef ECM_WIDTH
     ECM_FUSED_ROWS(Add, "add_mod")
 };
 constexpr EcmAddSubPathDescriptor kSubModRegistry[] = {
-    ECM_ADDSUB_WIDTH(Sub, "sub_mod", 128, 4)
 #define ECM_WIDTH(bits, mont, add, sm) ECM_ADDSUB_WIDTH(Sub, "sub_mod", bits, add)
 #include "widths.def"
 #undef ECM_WIDTH

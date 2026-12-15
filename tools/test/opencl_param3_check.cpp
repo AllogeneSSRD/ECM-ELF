@@ -46,7 +46,7 @@ static void check_host() {
 
     for (auto vendor : {GPU_NVIDIA, GPU_AMD, GPU_INTEL, GPU_QUALCOMM}) {
         Request r{2, {}, vendor == GPU_QUALCOMM ? OS_ANDROID : OS_WINDOWS, vendor};
-        for (unsigned width : {192,256,384,512,768,1024,1536,2048,2560,3072,3584,4096,
+        for (unsigned width : {128,192,256,384,512,768,1024,1536,2048,2560,3072,3584,4096,
                                4608,5120,5632,6144,6656,7168,7680,8192}) {
             r.modulus_bits = width - 6;
             r.local = false;
@@ -288,11 +288,11 @@ int main(int argc, char** argv) {
         require(!clGetDeviceInfo(ctx.device, CL_DEVICE_VENDOR, sizeof(vendor), vendor, nullptr), "vendor");
         for (char& c : vendor) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         Request r{0, {}, ecm_path_host_os_mask(), ecm_path_gpu_vendor_from_cl_vendor_string(vendor)};
-        for (unsigned width : {192,256,384,512,768,1024}) {
+        for (unsigned width : {128,192,256,384,512,768,1024}) {
             r.modulus_bits = width - 6;
             check_gpu(ctx, r);
         }
-        for (unsigned width : {192,256,384,512}) {
+        for (unsigned width : {128,192,256,384,512}) {
             r.modulus_bits = width - 6;
             r.operators = {"fips","fips"};
             check_gpu(ctx, r);
@@ -301,7 +301,7 @@ int main(int argc, char** argv) {
                 check_gpu(ctx, r);
             }
         }
-        for (unsigned width : {192,256,384,512,768,1024}) {
+        for (unsigned width : {128,192,256,384,512,768,1024}) {
             r.modulus_bits = width - 6;
             r.operators = {"fios","fios"};
             const auto fios = selected(r);

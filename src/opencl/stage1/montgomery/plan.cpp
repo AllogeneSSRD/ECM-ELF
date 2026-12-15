@@ -8,7 +8,7 @@ namespace ecm_opencl_stage1::param3 {
 namespace {
 uint32_t container(size_t bits) {
     // Include intermediate and generic containers even where no fixed operator exists.
-    constexpr uint32_t widths[] = {192, 256, 384, 512, 768, 1024, 1280, 1536, 1792, 2048,
+    constexpr uint32_t widths[] = {128, 192, 256, 384, 512, 768, 1024, 1280, 1536, 1792, 2048,
         2560, 3072, 3584, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192, 8704, 9216};
     for (auto width : widths)
         if (bits <= width - ECM_STAGE1_MONT_CARRY_BITS) return width / 32;

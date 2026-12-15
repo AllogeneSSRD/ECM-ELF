@@ -232,6 +232,24 @@ namespace {
 using Buffer = std::unique_ptr<std::remove_pointer_t<cl_mem>, decltype(&clReleaseMemObject)>;
 using std::chrono::steady_clock;
 
+// Before the four-limb tier existed, small moduli used R = 2^192.
+// Restore both the completed prefix and the active pair in R = 2^128.
+// N is odd. Multiplication by 2^-64 preserves each affine point and gcd.
+void narrow_checkpoint(uint32_t* dst, const uint32_t* src, size_t count, mpz_srcptr n) {
+    ecm_edwards::Integer scale, x;
+    mpz_setbit(scale.v,64);
+    mpz_invert(scale.v,scale.v,n);
+    for (size_t i = 0; i < count; ++i, dst += 20, src += 30) {
+        std::copy_n(src,4,dst);
+        for (unsigned slot = 1; slot < 5; ++slot) {
+            ecm_to_mpz(x.v,src + slot*6,6);
+            mpz_mul(x.v,x.v,scale.v);
+            mpz_mod(x.v,x.v,n);
+            ecm_from_mpz(x.v,dst + slot*4,4);
+        }
+    }
+}
+
 // Host rows are a contiguous prefix of finished endpoints and one active batch.
 // Device memory, the kernel's lane count and the sigma argument cover only that batch.
 struct LadderTask {
@@ -534,7 +552,6 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
     uint64_t s_partial = 1;
     int batches_complete = 0;
     unsigned offset = 0, restored = 0;
-    const size_t stride = data_size / curves;
     for (const auto& candidate : trial ? std::vector<std::string>{} : checkpoint.candidates(ckpt_filename)) {
         opencl_ecm_checkpoint_header_t h{};
         uint32_t* raw = nullptr;
@@ -544,34 +561,38 @@ int param3::execute(ecm_stage1_checkpoint::Context& checkpoint, ecm_stage1::Comp
         Rows saved(raw, &std::free);
         const bool split = h.version == OPENCL_ECM_SPLIT_CHECKPOINT_VERSION;
         const unsigned completed = split ? h.reserved : 0;
+        const bool narrow = h.BITS == 192 && BITS == 128;
+        const auto saved_limbs = narrow ? 6u : limbs;
+        const size_t stride = 5 * saved_limbs * sizeof(uint32_t);
         const size_t stored = bytes / stride;
         if (h.curves != curves || h.s_num_bits != s_num_bits || !h.s_partial ||
             h.s_partial > s_num_bits || h.batches_complete < 0 ||
             h.gpu_param != 3 || !ecm_stage1::montgomery_sigma_batch_fits(h.sigma, curves, 3) ||
-            h.BITS != BITS || bytes % stride || stored <= completed || stored > curves ||
-            (!split && stored != curves) || !param3::valid_tpi(limbs, h.TPI)) {
+            h.BITS != saved_limbs * 32 || bytes % stride || stored <= completed || stored > curves ||
+            (!split && stored != curves) || !param3::valid_tpi(saved_limbs, h.TPI)) {
             ocl_log_verbose(verbose, "Checkpoint parameters mismatch, skipping %s\n", candidate.c_str());
             continue;
         }
         // Check the embedded modulus before committing any restored identity or cursor.
-        std::vector<uint32_t> modulus(limbs);
-        ecm_from_mpz(N, modulus.data(), limbs);
+        std::vector<uint32_t> modulus(saved_limbs);
+        ecm_from_mpz(N, modulus.data(), saved_limbs);
         bool match = true;
         for (size_t i = 0; i < stored && match; ++i)
-            match = std::equal(modulus.begin(), modulus.end(), raw + i * 5 * limbs);
+            match = std::equal(modulus.begin(), modulus.end(), raw + i * 5 * saved_limbs);
         if (!match) continue;
-        if (bytes == data_size) rows = std::move(saved);
+        if (!narrow && bytes == data_size) rows = std::move(saved);
         else {
             rows.reset(static_cast<uint32_t*>(std::malloc(data_size)));
             if (!rows) return ECM_ERROR;
-            std::memcpy(rows.get(),raw,bytes);
+            if (narrow) narrow_checkpoint(rows.get(),raw,stored,N);
+            else std::memcpy(rows.get(),raw,bytes);
         }
         offset = completed;
         restored = unsigned(stored) - completed;
         sigma = static_cast<uint32_t>(h.sigma);
         s_partial = h.s_partial;
         batches_complete = h.batches_complete;
-        if (!select) plan.build.tpi = h.TPI;
+        if (!select && !narrow) plan.build.tpi = h.TPI;
         if (candidate != ckpt_filename) {
             checkpoint.mark_bad_primary(ckpt_filename);
             ecm_ts_fprintf(stderr, "Restored Stage1 backup: %s\n", candidate.c_str());

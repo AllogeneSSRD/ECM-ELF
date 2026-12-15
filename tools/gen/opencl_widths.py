@@ -15,7 +15,7 @@ def load_widths():
         if not match:
             raise ValueError(f"Unexpected operator definition: {line}")
         bits = int(match[1])
-        if bits <= 128 or bits % 32 or (widths and bits <= widths[-1]):
+        if bits < 128 or bits % 32 or (widths and bits <= widths[-1]):
             raise ValueError(f"Invalid or unordered operator width: {bits}")
         widths.append(bits)
     if not widths:

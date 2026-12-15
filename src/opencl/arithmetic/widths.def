@@ -1,4 +1,5 @@
 // Container bits, Montgomery priority, add/sub ASM priority (portable +1), short multiply priority.
+ECM_WIDTH(128, 4, 4, 4)
 ECM_WIDTH(192, 6, 6, 5)
 ECM_WIDTH(256, 8, 8, 6)
 ECM_WIDTH(384, 10, 12, 7)

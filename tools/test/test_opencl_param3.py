@@ -25,7 +25,7 @@ def check_queue(exe, folder, device, baseline):
         'finished_file = "finished.txt"\n[stage1]\nparam = "m3"\nsigma = 20261203\n'
         f'hardware = "gpu"\nstage1_gpu_backend = "opencl"\ngpu_algorithm = "{algorithm}"\n'
         f'stage1_gpu_device = {device}\nhandoff_mode = "off"\n', encoding="ascii")
-    cases = [(127, 16), (107, 32), (521, 32), (127, 64)]
+    cases = [(107, 16), (89, 32), (521, 32), (107, 64)]
     queue = folder / "worktodo.txt"
     files = [folder / f"m3_m{p}_{b1}.save" for p, b1 in cases]
     queue.write_text("".join(f'ECMSTAGE1=1,2,{p},-1,"{file.as_posix()}",2000,0,1\n'
@@ -37,6 +37,7 @@ def check_queue(exe, folder, device, baseline):
     logs = (folder / "run.log").read_text(encoding="utf8", errors="replace")
     if not baseline:
         assert logs.count("stage1_param3_timing:") == 4
+        assert re.findall(r"Stage1 execution: .*?kernel_weight=(\d+)", logs) == ["128", "128", "768", "128"]
     assert logs.count("OpenCL clBuildProgram:") + logs.count("OpenCL cache load+build:") == 6, logs[-1800:]
     assert "self-test failed" not in logs
     assert "ECMSTAGE" not in queue.read_text(encoding="utf8")
@@ -142,6 +143,7 @@ def main():
     parser.add_argument("--baseline", action="store_true", help="omit new admission and layout checks")
     parser.add_argument("--resume", action="store_true", help="capture and replay a live intermediate checkpoint")
     parser.add_argument("--resume-source", type=Path, help="use a previous executable to create the live checkpoint")
+    parser.add_argument("--legacy-split-source", type=Path, help="192-bit minimum build with v6 support (0.96.1/2)")
     parser.add_argument("--resume-only", action="store_true", help="run only the live capture and replay tests")
     parser.add_argument("--fips-ptx", action="store_true", help="also require NVIDIA PTX FIPS")
     parser.add_argument("--queue", action="store_true", help="also run four worktodo items in one worker")
@@ -264,7 +266,7 @@ def main():
         print("PASS", name, flush=True)
         return log
 
-    if args.resume or args.resume_only or args.resume_source:
+    if args.resume or args.resume_only or args.resume_source or args.legacy_split_source:
         producer = args.resume_source.resolve(strict=True) if args.resume_source else exe
         summary["producer"] = hashlib.sha256(producer.read_bytes()).hexdigest()
         run("full", (1 << 127) - 1, 3, "--force-normalize", "1", b1=20000, capture=True, binary=producer)
@@ -285,11 +287,38 @@ def main():
             checkpoint, = (root / "split_ckpt").glob("*.ckpt")
             run("resume-split", (1 << 127) - 1, 4, b1=20000, restore=checkpoint, split=True)
             assert saved(root / "split/point.save") == saved(root / "resume-split/point.save")
+            # Pin the producer to the old six-limb domain. Both completed
+            # endpoints and an in-progress ladder must survive the conversion.
+            for split in ((False, True) if args.legacy_split_source else (False,)):
+                name = "narrow-split" if split else "narrow-full"
+                snapshots = root / "split_ckpt" if split else root
+                prior = set(snapshots.glob("*.ckpt"))
+                n = (1 << 122) - 3
+                if split:
+                    # Manual operators intentionally bypass automatic curve splitting.
+                    legacy = args.legacy_split_source.resolve(strict=True)
+                    summary["legacy_split"] = hashlib.sha256(legacy.read_bytes()).hexdigest()
+                    log = run(name, n, 4, b1=20000, capture=True, split=True, binary=legacy)
+                else:
+                    log = run(name, n, 4, "--add", "unroll_192b", b1=20000, capture=True)
+                assert "kernel_weight=192" in log
+                source, = set(snapshots.glob("*.ckpt")) - prior
+                log = run(name+"-resume", n, 4, b1=20000, restore=source, split=split)
+                assert "kernel_weight=128" in log
+                assert saved(root/name/"point.save") == saved(root/(name+"-resume")/"point.save")
         if args.resume_only:
             return
 
-    for bits, count in [(127, 1), (187, 2), (251, 3), (506, 17), (507, 7), (1018, 3)]:
+    for bits, count in [(122, 7), (123, 3), (127, 1), (187, 2), (251, 3), (506, 17), (507, 7), (1018, 3)]:
         run(f"bits-{bits}", (1 << bits) - (1 if bits == 127 else 159), count)
+    if not args.baseline:
+        n = (1 << 122) - 3
+        for op in ["fios", "fips"] + (["fips_ptx"] if args.fips_ptx else []):
+            log = run("narrow-"+op, n, 33, "--mul", op, "--sqr", op, "--wg", "64", multiplier=12)
+            assert "kernel_weight=128" in log and f"mul={op}, sqr={op}," in log
+        local = run("narrow-local", n, 17, "--local", "--wg", "16")
+        assert "kernel_weight=128" in local and "kernel=local workgroup=16" in local
+        run("narrow-factor", 65537 * ((1 << 103) - 31), 32, b1=128)
     run("factor", 65537 * ((1 << 479) - 31), 32, b1=128)
     run("tail", (1 << 127) - 1, 17, "--wg", "16", "--sync-each-batch", multiplier=12)
     run("limit", (1 << 127) - 1, 2, sigma=(1 << 32) - 2)
