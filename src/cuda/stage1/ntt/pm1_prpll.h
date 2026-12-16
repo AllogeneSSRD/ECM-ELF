@@ -19,7 +19,8 @@ struct PrpllCandidate {
 std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions&,
                                          PrpllCandidate&);
 PrpllCandidate pm1_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions&);
-Run pm1_prpll_probe(int device, unsigned p, const ecm_stage1::Stage1NttOptions&, Plan&, const Pm1Probe&, unsigned lane);
+Run pm1_prpll_probe(int device, unsigned p, const ecm_stage1::Stage1NttOptions&, Plan&, const Pm1Probe&, unsigned lane,
+                    std::vector<uint32_t>* reference);
 
 Pm1Progress pm1_prpll_stage1(int device,unsigned p,const std::vector<uint32_t>& exponent,
                             Pm1Progress start,const ecm_stage1::Stage1NttOptions& options,

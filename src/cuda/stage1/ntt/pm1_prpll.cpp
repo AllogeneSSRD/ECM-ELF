@@ -84,7 +84,7 @@ class PrpllLane {
 public:
     PrpllLane(int device, const PrpllCandidate& candidate, const ecm_stage1::Stage1NttOptions& options)
         : plan(gpu,candidate.directory,device,true,true,options.prpll_l2,std::shared_ptr<ecm_prpll::PlanAssets>{},
-               std::max(1u,options.max_batch)), graph_iterations(options.window!=0) {
+               std::max(1u,options.max_batch),candidate.type==pm1_prpll_323161), graph_iterations(options.window!=0) {
         if (plan.type!=candidate.type || plan.geometry.p!=candidate.p || !plan.current.address || !plan.right.address)
             throw std::runtime_error("PRPLL plan identity does not match the P-1 task");
         slots[Current] = plan.current.address;
@@ -247,7 +247,7 @@ std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage
 }
 
 Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& options,Plan& plan,
-                    const Pm1Probe& probe,unsigned lane_index) {
+                    const Pm1Probe& probe,unsigned lane_index,std::vector<uint32_t>* reference) {
     const auto info = pm1_prpll_plan(device,p,options);
     plan = {};
     plan.pm1_type = info.type;
@@ -277,16 +277,22 @@ Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& op
         lane.step(1,1,false,{true,false});
         lane.step((power>>1)-1,width-1,false,{false,true});
     } else lane.step(power-1,width,false);
-    ecm_edwards::Integer expected,modulus,actual;
-    mpz_import(expected.v,residue.size(),-1,4,0,0,residue.data());
-    mpz_setbit(modulus.v,p);
-    mpz_sub_ui(modulus.v,modulus.v,1);
-    mpz_powm_ui(expected.v,expected.v,power,modulus.v);
-    for (unsigned i=1; i<power; ++i) mpz_mul_ui(expected.v,expected.v,3);
-    mpz_mod(expected.v,expected.v,modulus.v);
-    const auto check = lane.download(Current);
-    mpz_import(actual.v,check.size(),-1,4,0,0,check.data());
-    if (mpz_cmp(actual.v,expected.v)!=0) throw std::runtime_error("PRPLL tune residue mismatch");
+    // Only the exponent, deterministic lane seed and width determine the
+    // reference. Every candidate still decodes and compares its full residue.
+    std::vector<uint32_t> temporary;
+    auto& expected = reference ? *reference : temporary;
+    if (expected.empty()) {
+        ecm_edwards::Integer power_value,modulus;
+        mpz_import(power_value.v,residue.size(),-1,4,0,0,residue.data());
+        mpz_setbit(modulus.v,p);
+        mpz_sub_ui(modulus.v,modulus.v,1);
+        mpz_powm_ui(power_value.v,power_value.v,power,modulus.v);
+        for (unsigned i=1; i<power; ++i) mpz_mul_ui(power_value.v,power_value.v,3);
+        mpz_mod(power_value.v,power_value.v,modulus.v);
+        expected.resize(residue.size());
+        mpz_export(expected.data(),nullptr,-1,4,0,0,power_value.v);
+    }
+    if (lane.download(Current)!=expected) throw std::runtime_error("PRPLL tune residue mismatch");
     // Materialize each small graph before GPU-event sampling starts.
     lane.prepare_iterations(plan.window);
     lane.upload(Current,residue);

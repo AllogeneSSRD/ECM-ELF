@@ -2676,20 +2676,32 @@ namespace {
 struct Pm1Sample {
     std::vector<uint8_t> bits;
     unsigned chunk;
+    // One workload (p, B1) at a time. Resize before starting the lanes,
+    // which each populate only their own entry. Bound the host cache at 64 MiB.
+    using References = std::vector<std::vector<uint32_t>>;
+    std::array<References,pm1_max_graph_bits> checks{};
 };
 
 Measurement measure_pm1(const Device& device, unsigned p, const Stage1NttOptions& options,
-                        unsigned batch, unsigned repeats, unsigned target_ms, const Pm1Sample& sample) {
+                        unsigned batch, unsigned repeats, unsigned target_ms, Pm1Sample& sample) {
     Measurement m;
     m.batch=batch;
     m.budget=device.budget;
     auto probe_options=options;
     probe_options.max_batch=batch;
+    Pm1Sample::References* references=nullptr;
     const auto probe_lane=[&](Plan& plan,const Pm1Probe& probe,unsigned lane) {
-        return is_pm1_prpll(options.type_pm1) ? pm1_prpll_probe(device.index,p,probe_options,plan,probe,lane)
-                                             : pm1_probe_lane(device.index,p,options,plan,probe);
+        if (!is_pm1_prpll(options.type_pm1)) return pm1_probe_lane(device.index,p,options,plan,probe);
+        auto* check=references && lane<references->size() ? &(*references)[lane] : nullptr;
+        return pm1_prpll_probe(device.index,p,probe_options,plan,probe,lane,check);
     };
     const auto dry=probe_lane(m.plan,{},0);
+    if (is_pm1_prpll(options.type_pm1)) {
+        references=&sample.checks.at(std::max(1u,m.plan.window)-1);
+        constexpr size_t budget = (64u<<20)/pm1_max_graph_bits;
+        const auto count=std::min<size_t>(batch,budget/(((p+31)/32)*sizeof(uint32_t)));
+        if (references->size()<count) references->resize(count);
+    }
     if (dry.owned_bytes>device.budget/batch) throw BudgetError("P-1 batch exceeds VRAM budget");
     size_t initial_free,total;
     CK(cudaMemGetInfo(&initial_free,&total));
@@ -2739,7 +2751,7 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
     const auto shape=std::find_if(entry.shapes.begin(),entry.shapes.end(),[](const auto& c){return bool(c);});
     if (shape==entry.shapes.end()) return false;
     const auto p=entry.reference_bits;
-    const auto bits=pm1_sample_bits(lcm,p);
+    auto bits=pm1_sample_bits(lcm,p);
     auto options=shape->value().options;
     options.window=base.window<0 ? 1 : base.window;
     Plan plan;
@@ -3050,7 +3062,8 @@ PrpllUseTiming prpll_use_timing(const Measurement& sample) {
 template<class Current, class Measure>
 void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage1NttOptions& runtime,bool edwards,
                      Current current,Measure measure) {
-    const bool fused_carry = !edwards && runtime.window > 1;
+    const bool fused_carry = !edwards && (runtime.window>1 ||
+        (runtime.type_pm1==pm1_prpll_323161 && runtime.window==1));
     std::map<std::string,std::optional<PrpllUseTiming>> measurements;
     bool measured=false;
     const auto scan=[&](const PrpllUseAxis& axis) {
@@ -3116,16 +3129,15 @@ void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage
 }
 
 bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1::NttTuneGrid& grid,
-                    double deadline,const Pm1Sample& bits,const Pm1ScreenCandidate& screen,
+                    double deadline,Pm1Sample& bits,const Pm1ScreenCandidate& screen,
                     bool diagnostics,bool exhaustive) {
     using ecm_stage2::tune::uint;
     constexpr auto batch_benchmark = "prpll-native-batch-v1";
     const auto& configured=screen.options;
     auto anchor=configured;
-    bool reuse=false;
+    std::map<unsigned,PrpllRecipe> recipes;
     if (!grid.force && !configured.tune_file.empty()) {
         const auto db=load(configured.tune_file);
-        unsigned distance=UINT_MAX;
         for (const auto& row:db.pm1_stage1) {
             if (pt::optional_uint(row,"pm1_type",1)!=configured.type_pm1 || uint(row,"reference_bits")!=p ||
                 uint(row,"length")!=configured.length || uint(row,"b1")!=b1 ||
@@ -3137,19 +3149,20 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
             const auto fft=pt::text(row,"fft");
             if (!prpll_recipe_accepts(configured.type_pm1,p,fft,configured.bpw)) continue;
             const auto batch=unsigned(uint(row,"batch"));
-            const auto gap=batch>grid.batch.first ? batch-grid.batch.first : grid.batch.first-batch;
-            if (gap>=distance) continue;
-            distance=gap;
-            anchor.prpll_fft=fft;
-            anchor.prpll_uses=row.count("prpll_uses") ? pt::text(row,"prpll_uses") : "";
-            reuse=true;
+            recipes.emplace(batch,PrpllRecipe{fft,row.count("prpll_uses") ? pt::text(row,"prpll_uses") : ""});
         }
     }
+    const bool reuse=!recipes.empty();
     if (reuse)
-        ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_prpll_recheck: p=%u type=%u fft=%s b1=%llu\n",
-                      p,anchor.type_pm1,anchor.prpll_fft.c_str(),static_cast<unsigned long long>(b1));
-    const auto initial=pm1_prpll_plan(device.index,p,anchor);
-    const auto cap=unsigned(std::min<size_t>({configured.max_batch,grid.batch.last,device.budget/initial.buffer_bytes}));
+        ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_prpll_recheck: p=%u type=%u recipes=%zu b1=%llu\n",
+                      p,anchor.type_pm1,recipes.size(),static_cast<unsigned long long>(b1));
+    // Rechecks may mix memory footprints. measure_pm1 checks the actual
+    // plan against the budget before launching any lanes.
+    auto cap=std::min(configured.max_batch,grid.batch.last);
+    if (!reuse) {
+        const auto initial=pm1_prpll_plan(device.index,p,anchor);
+        cap=unsigned(std::min<size_t>(cap,device.budget/initial.buffer_bytes));
+    }
     struct Sample {
         Stage1NttOptions options;
         Measurement measurement;
@@ -3216,7 +3229,21 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
     // Include the intermediate widths around the Ada saturation point before
     // expanding to larger batches. Explicit ranges are always measured in full.
     for (unsigned batch=grid.batch.first;batch<=cap;) {
-        scan_runtime(batch,anchor,false);
+        if (reuse) {
+            // Preserve each batch's own FFT and compiled options. Only missing
+            // batches borrow the closest recipe, preferring the smaller on ties.
+            auto source=recipes.lower_bound(batch);
+            if (source==recipes.end() || (source!=recipes.begin() &&
+                batch-std::prev(source)->first<=source->first-batch)) --source;
+            auto candidate=configured;
+            candidate.prpll_fft=source->second.fft;
+            candidate.prpll_uses=source->second.uses;
+            ecm_ts_fprintf(stdout,"pm1_stage1_recipe: batch=%u source_batch=%u\n",batch,source->first);
+            scan_runtime(batch,candidate,false);
+            if (!samples.count(batch) && (candidate.prpll_fft!=configured.prpll_fft ||
+                                         candidate.prpll_uses!=configured.prpll_uses))
+                scan_runtime(batch,configured,false);
+        } else scan_runtime(batch,anchor,false);
         const auto measured=samples.find(batch);
         if (measured==samples.end()) {
             if (!every_batch) break;
@@ -3226,7 +3253,8 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
             peak=std::max(peak,rate);
         }
         if (batch==cap) break;
-        const unsigned next=every_batch || batch<4 ? batch+1 : batch<8 ? batch+2 : batch*2;
+        const bool dense=every_batch || batch<4 || (configured.type_pm1==pm1_prpll_323161 && batch<6);
+        const unsigned next=dense ? batch+1 : batch<8 ? batch+2 : batch*2;
         batch=std::min(cap,next);
     }
     if (samples.empty()) return false;
@@ -3246,9 +3274,10 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
             const auto winner=samples.at(batch).options;
             scan_runtime(batch,winner,true);
         };
-        const bool started_fused=samples.at(batch).options.window>1;
+        const int fused_min=configured.type_pm1==pm1_prpll_323161 ? 1 : 2;
+        const bool started_fused=samples.at(batch).options.window>=fused_min;
         tune_uses();
-        if (!started_fused && samples.at(batch).options.window>1) tune_uses();
+        if (!started_fused && samples.at(batch).options.window>=fused_min) tune_uses();
         const auto settled=samples.at(batch).options;
         if (settled.prpll_uses!=anchor.prpll_uses) {
             for (const auto& [other,entry]:samples)

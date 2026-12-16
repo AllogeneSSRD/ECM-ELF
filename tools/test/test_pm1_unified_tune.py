@@ -70,7 +70,13 @@ def check_prpll_batches(exe, root, device):
                                f'matrix = [\n{cells}]\n', encoding="utf-8")
 
         write_profile(26, [list(row), list(row.values())])
-        for grid in ("1-3", "3"):
+        for grid in ("1-3", "2-3", "3"):
+            if grid == "2-3":
+                # Missing batch 2 ties on distance. Batch 3 has a distinct
+                # compiled recipe which must survive the multi-batch recheck.
+                by_batch = {cells[columns.index("batch")]: cells for cells in rows}
+                by_batch[3][columns.index("prpll_uses")] = "INPLACE=1, LOADS=1"
+                write_profile(27, [["condition", *columns], [0, *by_batch[1]], [0, *by_batch[3]]])
             result = subprocess.run([exe, "--config", config, "-tune",
                 f"pm1,type={backend},length={size},batch={grid},time=0.05,repeat=1:1", str(b1)],
                 cwd=case, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
@@ -82,6 +88,12 @@ def check_prpll_batches(exe, root, device):
             columns, *rows = doc["pm1"]["stage1"]["matrix"]
             assert {r[columns.index("batch")] for r in rows} == {1, 2, 3}, rows
             assert {r[columns.index("reference_bits")] for r in rows} == {p}, rows
+            if grid == "2-3":
+                assert "pm1_stage1_recipe: batch=2 source_batch=1" in log, log
+                assert "pm1_stage1_recipe: batch=3 source_batch=3" in log, log
+            if grid != "1-3":
+                recipes = {r[columns.index("batch")]: r[columns.index("prpll_uses")] for r in rows}
+                assert recipes[1] == recipes[2] and "LOADS=1" in recipes[3] and recipes[3] != recipes[2], recipes
 
         # Preserve plans and use fixed rates for a deterministic 95% decision.
         for cells in rows:

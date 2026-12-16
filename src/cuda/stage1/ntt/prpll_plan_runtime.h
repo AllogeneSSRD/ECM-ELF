@@ -13,6 +13,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
@@ -147,6 +148,38 @@ struct PlanAssets {
     }
 };
 
+// P-1 lanes may have different exponents even with the same FFT shape.
+// Only compare initialized, read-only tables. Keep no device allocations
+// alive after the last session using them has synchronized its stream.
+struct ConstantTable {
+    CUdeviceptr address{};
+    std::vector<uint8_t> bytes;
+    ~ConstantTable() { if (address) cuMemFree(address); }
+};
+
+inline std::shared_ptr<ConstantTable> shareConstant(CUcontext context, std::vector<uint8_t> bytes) {
+    static std::mutex mutex;
+    static std::vector<std::pair<CUcontext,std::weak_ptr<ConstantTable>>> pool;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (auto it=pool.begin(); it!=pool.end();) {
+        if (it->second.expired()) {
+            it=pool.erase(it);
+            continue;
+        }
+        if (it->first==context) {
+            if (auto table=it->second.lock(); table && table->bytes==bytes) return table;
+        }
+        ++it;
+    }
+    auto table=std::make_shared<ConstantTable>();
+    table->bytes=std::move(bytes);
+    cuda(cuMemAlloc(&table->address,table->bytes.size()), "allocate shared PRPLL table");
+    cuda(cuMemcpyHtoD(table->address,table->bytes.data(),table->bytes.size()), "load shared PRPLL table");
+    cuda(cuStreamSynchronize(nullptr), "publish shared PRPLL table");
+    pool.emplace_back(context,table);
+    return table;
+}
+
 struct Graph {
     CUgraph graph{};
     CUgraphExec executable{};
@@ -168,6 +201,7 @@ struct Session {
     std::vector<Buffer> buffers;
     std::vector<CUmodule> modules;
     std::shared_ptr<PlanAssets> assets;
+    std::vector<std::shared_ptr<ConstantTable>> constants;
     CUkernelNodeAttrValue l2{};
 
     void open(int ordinal, unsigned sm) {
@@ -258,8 +292,10 @@ struct Session {
         if (stream) cuStreamDestroy(stream);
         for (auto module : modules) if (module) cuModuleUnload(module);
         for (size_t i = 0; i < buffers.size(); ++i)
-            if (buffers[i].address && (!assets || i >= assets->tables.size() || !assets->tables[i].address))
+            if (buffers[i].address && (i>=constants.size() || !constants[i]) &&
+                (!assets || i >= assets->tables.size() || !assets->tables[i].address))
                 cuMemFree(buffers[i].address);
+        constants.clear();
         assets.reset();
         if (ctx) cuDevicePrimaryCtxRelease(device);
     }
@@ -307,7 +343,8 @@ struct Plan {
     std::vector<CUdeviceptr> hybridFlags;
 
     Plan(Session& gpu, const fs::path& directory, int ordinal, bool checkCrtBound, bool allowGuarded = false,
-         bool persistL2 = true, const std::shared_ptr<PlanAssets>& assets = {}, unsigned lanes = 1) {
+         bool persistL2 = true, const std::shared_ptr<PlanAssets>& assets = {}, unsigned lanes = 1,
+         bool shareTables = false) {
         std::ifstream manifest(directory / "plan.txt");
         const auto header = readHeader(manifest);
         geometry = header.geometry;
@@ -329,6 +366,13 @@ struct Plan {
             }
             if (initialized && assets && assets->tables[index].address) {
                 buffer = assets->tables[index];
+                continue;
+            }
+            if (initialized && shareTables && !assets && lanes>1 && buffer.bytes>=32768) {
+                if (gpu.constants.empty()) gpu.constants.resize(header.buffers);
+                auto bytes = readBytes(directory / ("buffer-" + std::to_string(index) + ".bin"), buffer.bytes);
+                gpu.constants[index] = shareConstant(gpu.ctx,std::move(bytes));
+                buffer.address = gpu.constants[index]->address;
                 continue;
             }
             cuda(cuMemAlloc(&buffer.address, buffer.bytes), "allocate plan buffer");

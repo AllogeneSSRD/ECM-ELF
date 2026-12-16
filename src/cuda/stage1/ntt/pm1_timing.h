@@ -61,12 +61,26 @@ public:
             rendezvous([&] {
                 const auto ms = *std::max_element(elapsed.begin(),elapsed.end());
                 if (!(ms>0)) throw std::runtime_error("invalid P-1 device timing");
-                // An eight-step pilot can mostly measure queue startup. Refine
-                // at most twice before accepting the first sample. All retained
-                // samples must use the same step count across every lane.
-                if (!group || (group<=2 && times.empty() && ms<0.9*target_ms && steps<UINT32_MAX))
-                    steps = unsigned(std::clamp(std::ceil(steps*double(target_ms)/ms),1.,double(UINT32_MAX)));
-                else times.push_back(ms);
+                // A cold pilot and even the first sample can include launch
+                // latency. Check the first three samples together before keeping
+                // a short run. Never mix different step counts in one result.
+                const auto calibrate=[&](double duration) {
+                    steps=unsigned(std::clamp(std::ceil(steps*double(target_ms)/duration),1.,double(UINT32_MAX)));
+                };
+                if (!group) {
+                    calibrate(ms);
+                    return;
+                }
+                times.push_back(ms);
+                if (times.size()!=std::min(3u,repeats) || refinements>=2 || steps==UINT32_MAX) return;
+                auto sample=times;
+                std::sort(sample.begin(),sample.end());
+                const double median=0.5*(sample[(sample.size()-1)/2]+sample[sample.size()/2]);
+                if (median<0.9*target_ms) {
+                    ++refinements;
+                    calibrate(median);
+                    times.clear();
+                }
             });
             // No lane can change times again before the next start barrier.
             if (times.size()==repeats) break;
@@ -77,7 +91,7 @@ private:
     cudaEvent_t start{};
     std::mutex mutex;
     std::condition_variable ready;
-    unsigned waiting=0, generation=0;
+    unsigned waiting=0, generation=0, refinements=0;
     std::exception_ptr error;
 
     template<class F> void rendezvous(F last) {
