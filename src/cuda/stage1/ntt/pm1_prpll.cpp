@@ -167,7 +167,7 @@ public:
         gpu.run(*product);
     }
 
-    void step(unsigned pattern,unsigned width,bool extension) {
+    void step(unsigned pattern,unsigned width,bool extension,Pm1Boundary boundary={}) {
         if (extension) {
             while (width) {
                 step(0,1,false);
@@ -179,16 +179,55 @@ public:
             gpu.runDirect(*phase(pattern ? "single3" : "single1"));
             return;
         }
-        auto& chain = iterations[(1u << width)|pattern];
+        if (plan.type!=pm1_prpll_323161 || (boundary.first && boundary.last)) {
+            gpu.run(iteration(pattern,width,{}));
+            return;
+        }
+        // Keep the fused carry output in the FFT input buffers across graph launches.
+        // Share all interior graphs and add only two entry and two exit graphs.
+        if (boundary.first) {
+            --width;
+            gpu.run(iteration(pattern >> width,1,{true,false}));
+            pattern &= (1u << width)-1;
+        }
+        if (boundary.last) {
+            if (width>1) gpu.run(iteration(pattern >> 1,width-1,{false,false}));
+            gpu.run(iteration(pattern&1u,1,{false,true}));
+        } else if (width) {
+            gpu.run(iteration(pattern,width,{false,false}));
+        }
+    }
+
+    void prepare_iterations(unsigned window) {
+        for (unsigned bits=1; bits<=window; ++bits) {
+            for (unsigned pattern=0; pattern<(1u<<bits); ++pattern) {
+                iteration(pattern,bits,{});
+                if (plan.type!=pm1_prpll_323161) continue;
+                iteration(pattern,bits,{false,false});
+                if (bits==1) {
+                    iteration(pattern,1,{true,false});
+                    iteration(pattern,1,{false,true});
+                }
+            }
+        }
+    }
+
+private:
+    const ecm_prpll::Graph& iteration(unsigned pattern,unsigned width,Pm1Boundary boundary) {
+        const unsigned key = (1u<<width) | pattern;
+        const unsigned ends = unsigned(boundary.first) | (unsigned(boundary.last)<<1);
+        auto& chain = iterations[(key<<2) | ends];
         if (!chain) {
             std::vector<const Phase*> phases;
             for (unsigned i=0; i<width; ++i) {
-                const char* name = width==1 ? "single" : !i ? "first" : i+1==width ? "last" : "step";
+                const bool first = boundary.first && i==0;
+                const bool last = boundary.last && i+1==width;
+                const char* name = first ? (last ? "single" : "first") : last ? "last" : "step";
                 phases.push_back(phase(std::string(name)+(((pattern >> (width-i-1))&1) ? '3' : '1')));
             }
             graph(chain,phases);
         }
-        gpu.run(*chain);
+        return *chain;
     }
 };
 }
@@ -234,7 +273,10 @@ Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& op
     residue.front()&=~2u;
     lane.upload(Current,residue);
     const auto width = std::max(1u,plan.window), power = 1u << width;
-    lane.step(power-1,width,false);
+    if (plan.window && info.type==pm1_prpll_323161 && width>=2) {
+        lane.step(1,1,false,{true,false});
+        lane.step((power>>1)-1,width-1,false,{false,true});
+    } else lane.step(power-1,width,false);
     ecm_edwards::Integer expected,modulus,actual;
     mpz_import(expected.v,residue.size(),-1,4,0,0,residue.data());
     mpz_setbit(modulus.v,p);
@@ -246,10 +288,9 @@ Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& op
     mpz_import(actual.v,check.size(),-1,4,0,0,check.data());
     if (mpz_cmp(actual.v,expected.v)!=0) throw std::runtime_error("PRPLL tune residue mismatch");
     // Materialize each small graph before GPU-event sampling starts.
-    if (plan.window) for (unsigned bits=1; bits<=plan.window; ++bits)
-        for (unsigned pattern=0; pattern<(1u<<bits); ++pattern) lane.step(pattern,bits,false);
+    lane.prepare_iterations(plan.window);
     lane.upload(Current,residue);
-    probe(lane.stream(),[&](unsigned pattern,unsigned bits) { lane.step(pattern,bits,false); });
+    probe(lane.stream(),[&](unsigned pattern,unsigned bits,Pm1Boundary boundary) { lane.step(pattern,bits,false,boundary); });
     (void)lane.download(Current);
     return result;
 }
@@ -291,7 +332,9 @@ Pm1Progress pm1_prpll_stage1(int device,unsigned p,const std::vector<uint32_t>& 
             ready(plan);
         }
         replay(exponent,start,verified,std::max(1u,graph_bits),
-               [&](unsigned pattern,unsigned width) { lane.step(pattern,width,extension_base!=nullptr); },
+               [&](unsigned pattern,unsigned width,Pm1Boundary boundary) {
+                   lane.step(pattern,width,extension_base!=nullptr,boundary);
+               },
                [&](Slot dest,Slot source) { lane.copy(dest,source); },
                [&](Slot dest,Slot left,Slot right) { lane.multiply(dest,left,right); },
                [&](Slot source) { return lane.download(source); },

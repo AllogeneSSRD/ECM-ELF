@@ -6,6 +6,22 @@
 int main() {
     using namespace ecm_mersenne_ntt;
     using namespace pm1_detail;
+    // Cover short tails, a single window and intervening full windows.
+    for (unsigned group=1; group<=pm1_max_graph_bits; ++group) {
+        for (unsigned length=0; length<=256; ++length) {
+            unsigned remaining=length;
+            advance_bits(length,group,[](unsigned i){ return i%2; },
+                [&](unsigned pattern,unsigned width,Pm1Boundary boundary) {
+                    if (width!=std::min(group,remaining) || boundary.first!=(remaining==length) ||
+                        boundary.last!=(remaining==width))
+                        throw std::runtime_error("incorrect P-1 window boundary");
+                    while (width)
+                        if (((pattern >> --width)&1u)!=(--remaining%2))
+                            throw std::runtime_error("incorrect P-1 bit order");
+                });
+            if (remaining) return 1;
+        }
+    }
     constexpr uint64_t modulus = (1ull << 31) - 1;
     const std::vector<uint32_t> exponent{0, ~0u, 0x7201ABEF, ~0u, 0, ~0u, ~0u, 0x7fff};
     std::array<uint64_t,SlotCount> registers{};
@@ -37,7 +53,7 @@ int main() {
         ++verified_count;
         return true;
     };
-    replay(exponent,saved,verified,4,[&](unsigned pattern,unsigned width) {
+    replay(exponent,saved,verified,4,[&](unsigned pattern,unsigned width,Pm1Boundary) {
         while (width) step((pattern >> --width) & 1);
     },copy,mul,read,restore);
     if (saved.k != bits || saved.errors != 2 || verified_count < 2) return 1;

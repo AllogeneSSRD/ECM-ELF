@@ -2011,7 +2011,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             CK(cudaStreamSynchronize(q));
         }
         observe_memory();
-        const auto advance = [&](unsigned pattern,unsigned width) {
+        const auto advance = [&](unsigned pattern,unsigned width,Pm1Boundary) {
             if (window > 1 && width == window)
                 CK(cudaGraphLaunch(groups[pattern].exec,q));
             else if (window)
@@ -2024,7 +2024,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             // Check the maximum window multiplier against GMP before timing.
             const auto width = std::max(window,1u);
             const auto power = 1u << width;
-            advance(power-1,width);
+            advance(power-1,width,{});
             ecm_edwards::Integer expected,modulus,actual;
             mpz_import(expected.v,initial.size(),-1,4,0,0,initial.data());
             mpz_setbit(modulus.v,p);

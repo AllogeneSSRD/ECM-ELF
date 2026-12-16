@@ -1,5 +1,6 @@
 #pragma once
 #include "pm1_probe.h"
+#include "pm1_replay.h"
 #include "../../../cuda/ntt/runtime.h"
 #include <condition_variable>
 #include <future>
@@ -25,26 +26,25 @@ public:
 
     void measure(unsigned lane, cudaStream_t stream, const Pm1Advance& step, unsigned group_bits,
                  unsigned repeats, unsigned target_ms, size_t initial_free,
-                 const std::vector<uint8_t>& exponent_bits) {
+                 const std::vector<uint8_t>& exponent_bits, unsigned chunk) {
         cudaEvent_t end;
         CK(cudaEventCreate(&end));
         struct EndEvent { cudaEvent_t value; ~EndEvent() { cudaEventDestroy(value); } } cleanup{end};
         size_t cursor = size_t(lane)*exponent_bits.size()/elapsed.size();
         const auto iterate = [&](unsigned count) {
             while (count) {
-                const unsigned width = std::min(count, group_bits);
-                unsigned pattern = 0;
-                for (unsigned i = 0; i < width; ++i) {
-                    pattern = 2 * pattern + exponent_bits[cursor];
+                const auto length = std::min(count, chunk);
+                pm1_detail::advance_bits(length, group_bits, [&](unsigned) {
+                    const auto bit = exponent_bits[cursor];
                     if (++cursor == exponent_bits.size()) cursor = 0;
-                }
-                step(pattern, width);
-                count -= width;
+                    return bit;
+                }, step);
+                count -= length;
             }
         };
         iterate(8);
         CK(cudaStreamSynchronize(stream));
-        for (unsigned group=0;group<=repeats;++group) {
+        for (unsigned group=0; ;++group) {
             rendezvous([&] {
                 if (!group) {
                     size_t free,total;
@@ -61,9 +61,15 @@ public:
             rendezvous([&] {
                 const auto ms = *std::max_element(elapsed.begin(),elapsed.end());
                 if (!(ms>0)) throw std::runtime_error("invalid P-1 device timing");
-                if (group) times.push_back(ms);
-                else steps = unsigned(std::clamp(std::ceil(steps*double(target_ms)/ms),1.,double(UINT32_MAX)));
+                // An eight-step pilot can mostly measure queue startup. Refine
+                // at most twice before accepting the first sample. All retained
+                // samples must use the same step count across every lane.
+                if (!group || (group<=2 && times.empty() && ms<0.9*target_ms && steps<UINT32_MAX))
+                    steps = unsigned(std::clamp(std::ceil(steps*double(target_ms)/ms),1.,double(UINT32_MAX)));
+                else times.push_back(ms);
             });
+            // No lane can change times again before the next start barrier.
+            if (times.size()==repeats) break;
         }
     }
 private:

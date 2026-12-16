@@ -327,8 +327,14 @@ type20 在已选批量上联合比较加点、倍点和提交方式。`stage1_nt
 只指定 PRPLL 长度时，调优使用接近 22 位每字的代表指数，并受指数上限约束。例如 `length=384K` 的代表指数是 8,650,751。测量实际任务时可用 `exp` 指定指数，并在配置中用 `ntt_length` 固定长度。
 
 ```powershell
-.\build_local\cuda\bin\ecm.exe -tune 'pm1,type=74,exp=19561309,batch=1-4,time=1,repeat=2:5' 8192
+.\build_local\cuda\bin\ecm.exe -tune 'pm1,type=74,exp=19590839,batch=1-6,time=2,repeat=2:5' 3000000
 ```
+
+CUDA type 74 的 `graph_bits` 限制一次 Graph 提交的位数。同一个 Gerbicz 子块内，相邻 Graph 可以直接沿用融合进位输出。子块长度由完整指数的位数决定，最多 256 位。B1 越小，子块通常越短。单个 Graph 就能覆盖的子块、直接提交和 B1 扩展没有跨 Graph 收益。
+
+调优按请求的指数和 B1 计算子块长度，每个计时组独立收尾。
+
+CUDA P−1 调优先用 8 位估算每组步数。首个样本若短于目标时长的 90%，会按实测时间调整步数，最多再校准两次。正式采样的各路和各组使用相同步数。校准不计入 `repeat`，实际时长以 `median_ms` 为准。`iter_per_s` 只覆盖迭代，不含 Gerbicz 校验、存档和 GCD。旧配方仍可使用。希望按新路径选择批量时，用生产指数和 B1 复测，比较各档的 `iter_per_s` 与生产日志的 `pm1_stage1_progress`。[19.5M 实测与占用评估](../performance/STAGE1_MERSENNE_NTT.md#pm1-195m)
 
 首次调优或使用 `force` 时，入围形状先比较 Graph 和 L2，再在达到吞吐目标的最小批量上以 `prpll_use_scan` 逐组测试 `-use` 候选。每行显示候选名、吞吐、设备采样时间和实际编译值。`load0` 到 `load5` 改动 `LOADS` 的 FFT 主数据位，`store0` 到 `store3` 改动 `STORES` 的 FFT 主数据位。三角表按十进制位扫描。P−1 融合进位的中转读写联合扫描 `0/0`、`1/1`、`4/2`。每组固定其他编译值和 Graph、L2，`prpll_use_best` 显示获选值和传给下一组的完整配方。最后复测 Graph 和 L2。若编译配方改进，还用该配方复测其他已采样批量，各档保留更快的测量。相同配方沿用本轮测量，标记 `reused`。构建或算术核验失败的候选标记 `skipped`。
 

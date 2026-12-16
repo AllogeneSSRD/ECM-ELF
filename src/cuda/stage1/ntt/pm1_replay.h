@@ -30,17 +30,23 @@ inline void add_chunk(mpz_ptr sum, mpz_ptr scratch, const std::vector<uint32_t>&
     mpz_add(sum, sum, scratch);
 }
 
+inline unsigned chunk_length(uint64_t bits) {
+    return std::clamp(unsigned(std::sqrt(double(bits) / 20)), 2u, 256u);
+}
+
 // For subblock endpoints u_j and chunks c_j:
 // u_0 * P^(2^L) * base^(sum c_j) = P * u_m, where P = product(u_0 ... u_(m-1)).
 // Each group consumes high-to-low exponent bits within one Gerbicz chunk.
 template<class Bit, class Step>
 void advance_bits(unsigned count, unsigned group_bits, Bit bit, Step step) {
+    const auto length = count;
     while (count) {
+        const bool first = count == length;
         const auto width = std::min(count, group_bits);
         unsigned pattern = 0;
         for (unsigned i = 0; i < width; ++i)
             pattern = 2 * pattern + unsigned(bit(--count));
-        step(pattern, width);
+        step(pattern, width, Pm1Boundary{first, count == 0});
     }
 }
 
@@ -50,7 +56,7 @@ void replay(const std::vector<uint32_t>& exponent, Pm1Progress& saved,
             Step step, Copy copy, Mul mul, Read read, Restore restore) {
     const uint64_t bits = exponent_bits(exponent);
     // Bound the delay to the next verified checkpoint even for long assignments.
-    const auto full_length = std::clamp(unsigned(std::sqrt(double(bits) / 20)), 2u, 256u);
+    const auto full_length = chunk_length(bits);
     unsigned length_limit = full_length;
     unsigned consecutive_errors = 0;
     ecm_edwards::Integer sum, chunk;

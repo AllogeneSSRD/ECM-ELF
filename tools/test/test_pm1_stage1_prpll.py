@@ -41,6 +41,14 @@ def check_guarded(exe, root, device, p, b1, expect_fallback=False):
             assert "length=393216" in log and "pipeline=prpll-fft323161-guarded" in log, log
             assert ("switching from guarded FFT323161" in log) == expect_fallback, log
             assert endpoint(case, p, b1, line) == expected
+    # Width 1 exercises single-bit entry and exit. Width 3 also leaves a
+    # partial window for common Gerbicz chunk lengths.
+    if not expect_fallback:
+        for graph in (1, 3):
+            case, line = setup(root, f"guarded-graph-{graph}", device, p, b1, 74, length, graph)
+            log = run(exe, case)
+            assert f"graph={graph} " in log and "switching from guarded FFT323161" not in log, log
+            assert endpoint(case, p, b1, line) == expected
     print(f"M{p} guarded 384K agrees with the exact P-1 backend", flush=True)
 
     # All positive balanced digits maximize the wrapped coefficient and stress

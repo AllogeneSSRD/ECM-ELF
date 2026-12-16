@@ -2673,8 +2673,13 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
 }
 
 namespace {
+struct Pm1Sample {
+    std::vector<uint8_t> bits;
+    unsigned chunk;
+};
+
 Measurement measure_pm1(const Device& device, unsigned p, const Stage1NttOptions& options,
-                        unsigned batch, unsigned repeats, unsigned target_ms, const std::vector<uint8_t>& bits) {
+                        unsigned batch, unsigned repeats, unsigned target_ms, const Pm1Sample& sample) {
     Measurement m;
     m.batch=batch;
     m.budget=device.budget;
@@ -2696,7 +2701,8 @@ Measurement measure_pm1(const Device& device, unsigned p, const Stage1NttOptions
                 try {
                     Plan plan;
                     return probe_lane(plan,[&](auto stream,const auto& step) {
-                        group.measure(lane,stream,step,std::max(1u,plan.window),repeats,target_ms,initial_free,bits);
+                        group.measure(lane,stream,step,std::max(1u,plan.window),repeats,target_ms,initial_free,
+                                      sample.bits,options.type_pm1==pm1_prpll_323161 ? sample.chunk : UINT_MAX);
                     },lane);
                 } catch (...) { group.cancel(std::current_exception()); throw; }
             }));
@@ -2710,7 +2716,7 @@ Measurement measure_pm1(const Device& device, unsigned p, const Stage1NttOptions
     return m;
 }
 
-std::vector<uint8_t> pm1_sample_bits(mpz_srcptr lcm,unsigned p) {
+Pm1Sample pm1_sample_bits(mpz_srcptr lcm,unsigned p) {
     ecm_edwards::Integer exponent;
     mpz_mul_ui(exponent.v,lcm,2ul*p);
     const auto count=mpz_sizeinbase(exponent.v,2)-1;
@@ -2719,7 +2725,7 @@ std::vector<uint8_t> pm1_sample_bits(mpz_srcptr lcm,unsigned p) {
         const auto bit=count-1-uint64_t(i)*count/bits.size();
         bits[i]=uint8_t((mpz_getlimbn(exponent.v,mp_size_t(bit/GMP_NUMB_BITS))>>(bit%GMP_NUMB_BITS))&1);
     }
-    return bits;
+    return {std::move(bits),pm1_detail::chunk_length(count+1)};
 }
 
 bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1::NttTuneGrid& grid,
@@ -3110,7 +3116,7 @@ void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage
 }
 
 bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1::NttTuneGrid& grid,
-                    double deadline,const std::vector<uint8_t>& bits,const Pm1ScreenCandidate& screen,
+                    double deadline,const Pm1Sample& bits,const Pm1ScreenCandidate& screen,
                     bool diagnostics,bool exhaustive) {
     using ecm_stage2::tune::uint;
     constexpr auto batch_benchmark = "prpll-native-batch-v1";

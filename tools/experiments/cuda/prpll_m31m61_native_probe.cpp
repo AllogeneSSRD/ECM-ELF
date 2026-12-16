@@ -14,12 +14,50 @@ unsigned number(std::string_view arg, unsigned min, unsigned max) {
     return result;
 }
 
+// Inspect compiled functions with their actual block size and dynamic shared
+// memory. This is a residency limit, not a measurement of achieved occupancy.
+void occupancy(const fs::path& directory, unsigned ordinal) {
+    Session gpu;
+    const Plan plan(gpu, directory, ordinal, true, true, false);
+    const auto sms = gpu.attribute(CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT);
+    const auto warp = gpu.attribute(CU_DEVICE_ATTRIBUTE_WARP_SIZE);
+    const auto maxWarps = gpu.attribute(CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR) / warp;
+    std::cout << "phase,kernel,blocks,threads,registers,shared_bytes,local_bytes_per_thread,"
+                 "blocks_per_sm,warps_per_sm,occupancy_pct,grid_waves\n";
+    for (const auto& [phase, launches] : plan.phases) {
+        for (const auto& launch : launches) {
+            const auto& p = launch.params;
+            const auto attribute = [&](CUfunction_attribute key) {
+                int value{};
+                cuda(cuFuncGetAttribute(&value, key, p.func), "query PRPLL kernel resources");
+                return value;
+            };
+            const auto threads = p.blockDimX * p.blockDimY * p.blockDimZ;
+            const auto blocks = uint64_t(p.gridDimX) * p.gridDimY * p.gridDimZ;
+            int active{};
+            cuda(cuOccupancyMaxActiveBlocksPerMultiprocessor(&active, p.func, threads, p.sharedMemBytes),
+                 "estimate PRPLL kernel occupancy");
+            if (!active) throw std::runtime_error("no resident blocks for " + launch.symbol);
+            const auto warps = active * ((threads + warp - 1) / warp);
+            std::cout << phase << ',' << launch.symbol << ',' << blocks << ',' << threads << ','
+                      << attribute(CU_FUNC_ATTRIBUTE_NUM_REGS) << ','
+                      << attribute(CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES) + p.sharedMemBytes << ','
+                      << attribute(CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES) << ',' << active << ',' << warps
+                      << ',' << 100.0 * warps / maxWarps << ',' << double(blocks) / (active * sms) << '\n';
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) try {
+    if (argc==4 && std::string_view(argv[1])=="--occupancy") {
+        occupancy(argv[2], number(argv[3], 0, 63));
+        return 0;
+    }
     const bool checkCrtBound = argc==9 && std::string_view(argv[8])=="--check-crt-bound";
     if (argc!=8 && !checkCrtBound) {
-        throw std::runtime_error("usage: prpll_m31m61_native_probe PLAN INPUT OUTPUT DEVICE STEPS SCALE_PATTERN BATCH [--check-crt-bound]");
+        throw std::runtime_error("usage: prpll_m31m61_native_probe PLAN INPUT OUTPUT DEVICE STEPS SCALE_PATTERN BATCH [--check-crt-bound] or --occupancy PLAN DEVICE");
     }
     const auto ordinal = number(argv[4], 0, 63);
     const auto steps = number(argv[5], 1, 10000000);

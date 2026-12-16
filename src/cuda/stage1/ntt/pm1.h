@@ -9,6 +9,13 @@ inline constexpr unsigned pm1_grouped_graph_min_length = 16384;
 inline constexpr unsigned pm1_scaled_min_digit_bits = 11;
 inline constexpr unsigned pm1_wide_cubic_min_length = 393216;
 
+// A chain may keep a transformed residue only between adjacent windows
+// within a single call to advance_bits. Both ends must be ordinary residues.
+struct Pm1Boundary {
+    bool first = true;
+    bool last = true;
+};
+
 // k includes the leading bit. Residues use ceil(p/32) little-endian words.
 struct Pm1Progress {
     uint64_t k = 1;

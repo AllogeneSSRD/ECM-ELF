@@ -616,7 +616,7 @@ Pm1Progress pm1_crt_stage1(int device,unsigned p,const std::vector<uint32_t>& ex
         ready(plan);
     }
     replay(exponent,start,verified,std::max(1u,graph_bits),
-           [&](unsigned pattern,unsigned width) {
+           [&](unsigned pattern,unsigned width,Pm1Boundary) {
                if (graph_bits && width == graph_bits) CK(cudaGraphLaunch(groups[pattern].exec,stream));
                else emit(pattern,width);
            },

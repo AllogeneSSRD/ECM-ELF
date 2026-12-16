@@ -118,7 +118,7 @@ ecm_mersenne_ntt::Pm1Progress run_pm1(const ecm_stage1::Stage1Options& opts, uns
             " power_window=" + std::to_string(window));
         engine.begin_guard();
         replay(exponent, saved, verified, window,
-            [&](unsigned pattern, unsigned width) { engine.step(pattern, width); },
+            [&](unsigned pattern, unsigned width, ecm_mersenne_ntt::Pm1Boundary) { engine.step(pattern, width); },
             [&](unsigned out, unsigned in) { engine.copy(out, in); },
             [&](unsigned out, unsigned a, unsigned b) { engine.multiply(out, a, b); },
             [&](unsigned slot) {
