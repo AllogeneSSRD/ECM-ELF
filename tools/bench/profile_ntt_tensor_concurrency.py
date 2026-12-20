@@ -7,6 +7,8 @@ import re
 import sqlite3
 import subprocess
 
+import nsys_runner
+
 from benchmark_ntt_tensor_concurrency import fields
 from profile_stage2_graph import NSYS, NCU, safe, sha, systems_summary
 
@@ -42,7 +44,7 @@ def collect(out):
         raise ValueError('Allocation leak')
     if meta['kind'] == 'systems':
         with (out / 'export.log').open('wb') as f:
-            subprocess.run([str(NSYS), 'export', '--type=sqlite', '--force-overwrite=true', '--output', str(out / 'trace.sqlite'), str(out / 'trace.nsys-rep')], stdout=f, stderr=subprocess.STDOUT, check=True, timeout=120)
+            nsys_runner.run([str(NSYS), 'export', '--type=sqlite', '--force-overwrite=true', '--output', str(out / 'trace.sqlite'), str(out / 'trace.nsys-rep')], stdout=f, stderr=subprocess.STDOUT, check=True, timeout=120)
         summary = systems_summary(out / 'trace.sqlite', meta['device'])
         c = sqlite3.connect(out / 'trace.sqlite')
         rows = c.execute('select k.start,k.end,s.value from CUPTI_ACTIVITY_KIND_KERNEL k join StringIds s on s.id=k.demangledName where k.deviceId=?', (meta['device'],)).fetchall()
@@ -117,6 +119,8 @@ def main():
                   '--replay-mode', a.replay,
                   '--section', 'SpeedOfLight', '--section', 'ComputeWorkloadAnalysis', '--section', 'MemoryWorkloadAnalysis', '--export', str(out / 'trace')]
     command = prefix + ['C:/Windows/System32/cmd.exe', '/d', '/c', str(wrapper)]
+    if a.kind == 'systems':
+        command = nsys_runner.wrapped(command, 600)
     profile = out / 'profile.cmd'
     profile.write_text('@echo off\n' + safe(command) + ' > "' + str(out / 'run.log') + '" 2>&1\nexit /b %errorlevel%\n')
     ps = "$tensorProfile = Start-Process -FilePath 'C:/Windows/System32/cmd.exe' -ArgumentList @('/d','/c','\"" + str(profile) + "\"') -Verb RunAs -WindowStyle Hidden -PassThru\n"
@@ -126,7 +130,7 @@ def main():
     (out / 'command.json').write_text(json.dumps(dict(app=app, shape=shape, device=a.device, scene=a.scene, kind=a.kind,
         execution=a.execution, replay=a.replay, append_application_passes=a.kind == 'compute', binary_sha256=sha(exe), manifest=manifest, command=command, collector_sha256=sha(__file__)), indent=2))
     if a.run_admin:
-        subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(out / 'admin.ps1')], check=True, timeout=600)
+        subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(out / 'admin.ps1')], check=True, timeout=630 if a.kind == 'systems' else 600)
         collect(out)
     else:
         print(out / 'admin.ps1')

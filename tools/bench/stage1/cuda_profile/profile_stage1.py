@@ -15,13 +15,19 @@ import sys
 import counters
 from workloads import (HERE, REPO, freeze, json_file, make_command, prepare_pm1, prepare_type20, result, sha, steady_kernels)
 
+sys.path.insert(0, str(HERE.parents[1]))
+import nsys_runner
+
 PHASES = ('timing','nsys','ncu')
 CMD = Path(os.environ.get('SystemRoot', r'C:\Windows'))/'System32/cmd.exe'
 
 
-def call(command, work, log, *, stdin=b'', timeout=180):
+def call(command, work, log, *, stdin=b'', timeout=180, systems=False):
     with (work/log).open('wb') as target:
-        done = subprocess.run(list(map(str,command)),cwd=work,input=stdin,stdout=target,stderr=subprocess.STDOUT,timeout=timeout)
+        if systems:
+            done = nsys_runner.run(command, cwd=work, stdout=target, stderr=subprocess.STDOUT, timeout=timeout)
+        else:
+            done = subprocess.run(list(map(str,command)),cwd=work,input=stdin,stdout=target,stderr=subprocess.STDOUT,timeout=timeout)
     if done.returncode:
         raise RuntimeError(f'{command[0]} exited {done.returncode}; see {work/log}')
 
@@ -59,6 +65,7 @@ def prepare(args):
         cases, extra = prepare_pm1(root,settings,devices,args.probe,call)
     version = (root/'version.txt').read_text(encoding='utf-8').strip()
     sources = [p for p in HERE.iterdir() if p.suffix in ('.py','.cpp','.ps1')]
+    sources.append(nsys_runner.RUNNER)
     sources.append(REPO/'src/cuda/stage1/ntt/prpll_plan_runtime.h')
     json_file(root/'experiment.json',dict(schema=1,workload=args.workload,settings=settings,devices=devices,cases=cases,
                                          binaries_and_inputs=frozen|extra,version=version,cuda_device_order='PCI_BUS_ID',
@@ -152,14 +159,15 @@ def phase_job(root, spec, case, phase, job, tool, selectors=None, metric_id=None
     json_file(work/'command.json',dict(command=list(map(str,command)), app=list(map(str,app)), phase=phase, case=case['id'],
                                        target=selectors, recorded_at=datetime.now().astimezone().isoformat()))
     started = datetime.now().astimezone()
-    call(command,work,'app.log' if phase=='timing' else 'profiler.log',stdin=stdin if phase=='timing' else b'',timeout=timeout)
+    call(command,work,'app.log' if phase=='timing' else 'profiler.log',stdin=stdin if phase=='timing' else b'',
+         timeout=timeout, systems=phase=='nsys')
     finished = datetime.now().astimezone()
     measured = result(work,spec,case,phase)
     if phase=='timing':
         measured['aggregate_iter_s'] = 1000*measured['steps']*case['batch']/measured['device_ms']
         measured['started_at'], measured['finished_at'] = started.isoformat(),finished.isoformat()
     elif phase=='nsys':
-        call([tool,'export','--type','sqlite','--output=trace.sqlite','trace.nsys-rep'],work,'export.log')
+        call([tool,'export','--type','sqlite','--output=trace.sqlite','trace.nsys-rep'],work,'export.log',systems=True)
         measured['counters'] = counters.sys_capture(work/'trace.sqlite',spec['workload'],case)
     else:
         for file, flags in [('metrics.csv',['--page','raw']),('sass.csv',['--page','source','--print-source','sass'])]:
@@ -217,7 +225,11 @@ def execute(args):
     for phase in phases:
         tool = None if phase=='timing' else find_nvidia_tool(phase,getattr(args,phase))
         if tool:
-            profile_version = subprocess.check_output([str(tool),'--version'],input=b'').decode(errors='replace')
+            if phase=='nsys':
+                version = nsys_runner.run([tool,'--version'],stdout=subprocess.PIPE,check=True,timeout=args.timeout).stdout
+            else:
+                version = subprocess.check_output([str(tool),'--version'],input=b'')
+            profile_version = version.decode(errors='replace')
             identity = dict(path=str(tool), version=profile_version.strip())
             marker = root/f'{phase}-tool.json'
             if marker.exists() and json.loads(marker.read_text(encoding='utf-8'))!=identity:
@@ -226,7 +238,8 @@ def execute(args):
                 json_file(marker,identity)
         system_ids = {}
         if phase=='nsys':
-            inventory = subprocess.check_output([str(tool),'profile','--gpu-metrics-devices=help'],input=b'').decode(errors='replace')
+            inventory = nsys_runner.run([tool,'profile','--gpu-metrics-devices=help'],stdout=subprocess.PIPE,
+                                        check=True,timeout=args.timeout).stdout.decode(errors='replace')
             for dev in spec['devices']:
                 line = next((line for line in inventory.lower().splitlines() if dev['pci'] in line), '')
                 match = re.match(r'\s*(\d+)\s*:',line)

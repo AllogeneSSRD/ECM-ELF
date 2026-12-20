@@ -9,6 +9,8 @@ import sqlite3
 import subprocess
 import sys
 
+import nsys_runner
+
 if hasattr(sys, 'set_int_max_str_digits'):
     sys.set_int_max_str_digits(0)  # Bounded 16384-bit native factor records.
 
@@ -130,7 +132,7 @@ def main():
     if a.cuda_event_trace:profile.insert(2,'--cuda-event-trace=true')
     if not a.analyze_existing:
         with (out/'profile.log').open('wb') as log:
-            subprocess.run(profile, cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
+            nsys_runner.run(profile, cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
     else: assert trace.with_suffix('.nsys-rep').is_file()
     verify()
     text = (out/'engine.log').read_text(encoding='utf-8',errors='replace')
@@ -174,7 +176,7 @@ def main():
     export = [str(a.nsys), 'export', '--type=sqlite', '--force-overwrite=true', '--output', str(trace)+'.sqlite', str(trace)+'.nsys-rep']
     if not a.analyze_existing or not trace.with_suffix('.sqlite').is_file():
         with (out/'export.log').open('wb') as log:
-            subprocess.run(export, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
+            nsys_runner.run(export, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
     manifest = dict(exe=str(exe), sha256=exe_sha, save=str(save), save_sha256=save_sha, sources=sources,source_root=str(source_root),frozen_manifest_sha256=manifest_sha,collector_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), command=command, env={k:v for k,v in env.items() if k.startswith('NTT_')}, profile=profile, export=export, Q_sha256=hashlib.sha256(q.encode()).hexdigest(), leaf=re.search(r'descent_values: (.*)',text)[1], full_wall=re.search(r'stage2_full_wall: (.*)',text)[1], oracle=re.search(r's4_oracle_stats: (.*)',text)[1])
     if ini_sha:manifest.update(ini=str(a.ini.resolve()),ini_sha256=ini_sha)
     if a.add_sub_mask is not None:manifest['compiled_add_sub_mask']=a.add_sub_mask

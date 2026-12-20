@@ -9,6 +9,7 @@ skills-lock.json
 logs/
 .tmp*
 /.bench_tmp
+/nsys/
 
 # Build folders use an internal .gitignore containing "*" (including itself).
 

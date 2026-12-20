@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import nsys_runner
+
 
 def collect(root, tool, ncu, exit_code=None):
     report = root / ('trace.ncu-rep' if tool == 'ncu' else 'trace.nsys-rep')
@@ -100,6 +102,8 @@ def main():
     else:
         prefix = [str(a.nsys), 'profile', '--trace=cuda', '--sample=none', '--cpuctxsw=none',
                   '--output', str(root / 'trace')]
+        if a.prepare_only:
+            prefix = nsys_runner.wrapped(prefix, 180)
         report = root / 'trace.nsys-rep'
     # Nsight Systems does not reliably forward its piped stdin to the child.
     # Give the actual application its own file redirection and log instead.
@@ -126,7 +130,8 @@ def main():
         (root / 'admin.ps1').write_text(ps, encoding='utf-8')
         print(root/'admin.ps1', flush=True); return
     with (root / 'run.log').open('wb') as log:
-        proc = subprocess.run(command, cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180)
+        run = nsys_runner.run if a.tool == 'nsys' else subprocess.run
+        proc = run(command, cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180)
     collect(root, a.tool, a.ncu, proc.returncode)
 
 

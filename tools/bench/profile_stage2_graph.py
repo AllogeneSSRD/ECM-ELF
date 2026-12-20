@@ -12,6 +12,7 @@ import re
 import sqlite3
 import subprocess
 
+import nsys_runner
 from benchmark_stage2_short_ntt import parse, fields
 from stage2_log import read_stage2_log
 
@@ -139,7 +140,7 @@ def collect(out):
         exported = out / 'trace.sqlite'
         if not exported.exists():
             with (out / 'export.log').open('wb') as f:
-                subprocess.run([str(NSYS), 'export', '--type=sqlite', '--force-overwrite=true', '--output', str(exported),
+                nsys_runner.run([str(NSYS), 'export', '--type=sqlite', '--force-overwrite=true', '--output', str(exported),
                                 str(out / 'trace.nsys-rep')], stdout=f, stderr=subprocess.STDOUT, check=True, timeout=120)
         summary = systems_summary(exported, meta['device'])
         if meta.get('host_trace'):
@@ -249,6 +250,8 @@ def main():
         prefix += ['--export', str(out / 'trace')]
     profile = out / 'profile.cmd'
     command = prefix + ['C:/Windows/System32/cmd.exe', '/d', '/c', str(wrapper)]
+    if a.kind == 'systems':
+        command = nsys_runner.wrapped(command, 600)
     profile.write_text('@echo off\n' + safe(command) + ' > "' + str(out / 'run.log') +
                        '" 2>&1\nexit /b %errorlevel%\n', encoding='utf-8')
     ps = "$stage2Profile = Start-Process -FilePath 'C:/Windows/System32/cmd.exe' -ArgumentList @('/d','/c','\"" + str(profile) + "\"') -Verb RunAs -WindowStyle Hidden -PassThru\n"
@@ -265,7 +268,7 @@ def main():
     (out / 'command.json').write_text(json.dumps(meta, indent=2), encoding='utf-8')
     if a.run_admin:
         subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(out / 'admin.ps1')],
-                       check=True, timeout=600)
+                       check=True, timeout=630 if a.kind == 'systems' else 600)
         collect(out)
     else:
         print(out / 'admin.ps1')

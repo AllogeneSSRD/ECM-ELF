@@ -32,6 +32,8 @@ python $tool run $run --phase timing --repeats 3
 
 ## 采集与汇总
 
+Nsight Systems 临时文件写入仓库根目录的 `nsys/run-*/`，退出时清理。正式报告留在实验目录。参见[手动采集与清理规则](../../README_NSYS.md)。
+
 无插桩计时完成后，在管理员 PowerShell 中对同一个实验目录运行以下命令。若本机的 NVIDIA 计数器权限已开放，可直接在当前 PowerShell 采集。
 
 ```powershell

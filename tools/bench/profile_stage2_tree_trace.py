@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+import nsys_runner
 from bench_stage2_n_scaling import fields
 from bench_stage2_point_routes import sha
 from bench_stage2_runtime_matrix import completed_records
@@ -54,6 +55,7 @@ def main():
     profile=[str(NSYS),'profile','--trace=cuda,nvtx','--sample=none','--cpuctxsw=none','--cuda-graph-trace=node',
         '--cuda-trace-all-apis=true','--force-overwrite=false','--output',str(out/'trace'),
         'C:/Windows/System32/cmd.exe','/d','/c',str(out/'app.cmd')]
+    profile = nsys_runner.wrapped(profile, 900)
     (out/'profile.cmd').write_text('@echo off\n'+quoted(profile)+' > "'+str(out/'run.log')+'" 2>&1\nexit /b %errorlevel%\n')
     admin=out/'admin.ps1';admin.write_text("$treeProfile = Start-Process -FilePath 'C:/Windows/System32/cmd.exe' -ArgumentList @('/d','/c','\""+str(out/'profile.cmd')+"\"') -Verb RunAs -WindowStyle Hidden -PassThru\n$treeProfile.WaitForExit()\n$treeProfile.ExitCode | Set-Content -LiteralPath '"+str(out/'exit.txt')+"'\nexit $treeProfile.ExitCode\n")
     meta=dict(complete=False,diagnostic=True,app=cmd,profile=profile,device=device,inputs=inputs,
@@ -63,7 +65,7 @@ def main():
     try:
         if a.background_snapshot and monitor.identity['uuid']!=background['uuid']:raise ValueError('Background UUID differs')
         check_gpu_processes(monitor.monitor,out,out/'before.json',allowed=allowed)
-        r=subprocess.run(['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(admin)],capture_output=True,text=True,timeout=900)
+        r=subprocess.run(['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(admin)],capture_output=True,text=True,timeout=930)
         (out/'launcher.log').write_text(r.stdout+r.stderr)
         check_gpu_processes(monitor.monitor,out,out/'after.json',allowed=allowed)
     finally:monitor.close()
@@ -88,7 +90,7 @@ def main():
     if sha(a.exe)!=meta['exe_sha256'] or any(sha(out/name)!=digest for name,digest in inputs.items()):
         raise ValueError('Diagnostic inputs changed')
     with (out/'export.log').open('wb') as log:
-        subprocess.run([str(NSYS),'export','--type=sqlite','--output',str(out/'trace.sqlite'),str(out/'trace.nsys-rep')],
+        nsys_runner.run([str(NSYS),'export','--type=sqlite','--output',str(out/'trace.sqlite'),str(out/'trace.nsys-rep')],
                        stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
     meta.update(complete=True,trace_sha256=sha(out/'trace.sqlite'),work=work[1]);write(out/'summary.json',meta)
     print('Checked tree trace:',out,flush=True)

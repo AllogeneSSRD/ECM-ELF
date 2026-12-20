@@ -2,6 +2,8 @@
 
 此组工具测试实际 Stage2 中的主机提交融合。生产内核、pack、carry、S4、检查和分块保持原路径；默认关闭 Graph。当前结果与限制见 [性能说明](../../docs/performance/NTT_GRAPH.md)。
 
+Nsight Systems 管理员采集和导出的临时文件写入仓库根目录的 `nsys/run-*/`。参见[手动采集与清理规则](README_NSYS.md)。
+
 ## 构建与正确性
 
 - 完整程序：`tools/build/internal/build_legacy_stage2.ps1 -Engine production -Build <独立目录> -Arch sm_89 -SplitCompile 8`。

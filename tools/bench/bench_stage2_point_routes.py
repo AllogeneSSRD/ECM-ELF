@@ -14,6 +14,8 @@ import statistics
 import subprocess
 import time
 
+import nsys_runner
+
 from bench_stage2_version import load, write, stamp, shape_fields, check_gpu_processes
 from bench_stage2_n_scaling import fields, number
 from gpu_telemetry import TelemetryRecorder
@@ -147,7 +149,8 @@ def main():
         try:
             check_gpu_processes(monitor.monitor, out, folder/'before.json', allowed=plan['allowed_processes'])
             with (folder/'console.log').open('wb') as log:
-                process = subprocess.run(invocation, cwd=folder, env=env | variants[mode],
+                run = nsys_runner.run if a.nsys else subprocess.run
+                process = run(invocation, cwd=folder, env=env | variants[mode],
                     stdout=log, stderr=subprocess.STDOUT, timeout=600)
             check_gpu_processes(monitor.monitor, out, folder/'after.json', allowed=plan['allowed_processes'])
         finally:
@@ -156,7 +159,7 @@ def main():
             raise ValueError('Worker failed; raw evidence retained')
         if a.nsys:
             with (folder/'export.log').open('wb') as log:
-                subprocess.run([str(a.nsys.resolve()), 'export', '--type=sqlite', '--output',
+                nsys_runner.run([str(a.nsys.resolve()), 'export', '--type=sqlite', '--output',
                     str(folder/'capture.sqlite'), str(folder/'capture.nsys-rep')],
                     stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
         raw = load(prefix.with_suffix('.jsonl')); receipt = normalize_result(raw)
