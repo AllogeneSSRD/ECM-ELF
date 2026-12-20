@@ -5,6 +5,8 @@
 #include <vector>
 namespace ecmgui_v2 {
 namespace go_json=ecm_results::json;
+inline constexpr int elkies_backend = 3;
+inline constexpr ULONGLONG elkies_deadline_ms = 180000;
 struct OrderInput {std::string factor,sigma,gp;int profile=0,backend=0;};
 inline unsigned order_sigma_minimum(int profile){return profile==0?6u:1u;}
 bool valid_order_input(const OrderInput&,std::string& error);

@@ -29,8 +29,10 @@ inline std::string order_input_factorization(const ecm_results::json::Value& res
     return order_factorization(input,false);
 }
 inline bool order_native_limited(const ecm_results::json::Value& result){
-    if((result.get("backend").text()=="native"||result.get("backend").text()=="pari"||result.get("backend").text()=="gmp")&&result.get("status").text()=="resource_limit")return true;
+    const auto backend=result.get("backend").text();
+    const bool local=backend=="native"||backend=="pari"||backend=="elkies"||backend=="gmp";
+    if(local&&result.get("status").text()=="resource_limit")return true;
     for(const auto& component:result.get("components").items)if(order_native_limited(component))return true;
-    return (result.get("backend").text()=="native"||result.get("backend").text()=="pari"||result.get("backend").text()=="gmp")&&result.has("input_cofactor")&&result.get("input_cofactor").text()!="1";
+    return local&&result.has("input_cofactor")&&result.get("input_cofactor").text()!="1";
 }
 }

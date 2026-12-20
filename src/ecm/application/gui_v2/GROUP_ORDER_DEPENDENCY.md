@@ -65,7 +65,13 @@ modular-polynomial tables are credited to David R. Kohel in the included
 The DLL remains separate and replaceable by an ABI-compatible Win64 2.17.3
 build. No PARI executable is included. Missing or incompatible optional files
 return an explicit diagnostic in PARI-only mode; Auto may try external GP.
-The bounded GMP engine is available only when explicitly selected.
+The explicit Elkies option embeds the same prime-field counter as elkies_count.
+It reads pari-data/seadata beside the GUI executable and uses the public GMP
+interface. It does not load libpari.dll, launch GP, or need elkies_count.exe.
+Provide gmp-10.dll and the complete table directory including its README.
+Without the tables the option reports an unavailable local resource.
+The existing bounded GMP operations handle input splitting, group-order
+factorization and point-order verification after counting.
 
 The default GUI-v2 build requires the prepared runtime. A deliberate build without PARI
  can use `-WithoutLocalPari` with the test builder in a fresh directory, or
@@ -73,5 +79,5 @@ The default GUI-v2 build requires the prepared runtime. A deliberate build witho
 part of that build switch; never reuse a directory containing retained PARI
 files to claim a no-PARI qualification. Stage1, Stage2 and GUI now share
 `service/diagnostics/` and the same DLL-first policy; a no-PARI build never
-enables GMP automatically. Shared host dependencies, source archives and
+selects Elkies automatically. Shared host dependencies, source archives and
 frozen identities are produced by `tools/packaging/diagnostics_runtime.py`.

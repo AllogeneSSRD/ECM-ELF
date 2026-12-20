@@ -12,6 +12,8 @@
 
 已知因子或持有生产 result 时，用 [多核 sigma 搜索](../../docs/usage/DATASET.md#多核-sigma-搜索)遍历或随机抽样。支持 Edwards AM 和 Montgomery PARAM0～3，输出可续跑的独立结果目录。
 
+单独计算至多 512 bit 素因子上的曲线群阶，可用 [Elkies 群阶工具](../../docs/architecture/GROUP_ORDER.md#独立-elkies-群阶工具)。这个实验工具只依赖 GMP 和仓库内的模方程数据，允许多个线程协作求一条曲线的群阶。现有 sigma 搜索和点阶分析仍使用 GP。
+
 Atkin-Morain Edwards群阶/点阶由独立 `edwards_order.py` / `edwards_order.gp` 计算，支持完整uint64 sigma及17组mersenne.ca校验输入，输出带模型身份的证据，不写入PARAM0数据库。命令、数学口径及两处参考数据差异统一见[Edwards说明](../../docs/usage/DATASET.md#edwards群阶与点阶)。
 
 ## 1. 环境与文件位置

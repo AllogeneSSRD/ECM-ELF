@@ -61,7 +61,7 @@ void App::draw_group_order(bool zh){
     {ui::CompactForm form("go-fields",group_order_form);
         form.field("factor",ui::text("go.factor",zh),[&]{edit("##factor",group_order_input.factor,1235);});
         form.field("sigma","sigma",[&]{edit("##sigma",group_order_input.sigma,21,ui::text(group_order_input.profile==0?"go.sigma.suyama_range":"go.sigma.range",zh));if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",ui::text("go.sigma.hint",zh));});}
-    const char*backends[]{ui::text("go.auto",zh),"PARI/GP",ui::text("go.native",zh),"GMP"};
+    const char*backends[]{ui::text("go.auto",zh),"PARI/GP",ui::text("go.native",zh),"Elkies"};
     const float available=ImGui::GetContentRegionAvail().x,row_height=24*scale;
     float combo_width=0;for(auto name:backends)combo_width=std::max(combo_width,ImGui::CalcTextSize(name).x);
     combo_width=std::min(combo_width+ImGui::CalcTextSize(ui::text("go.algorithm",zh)).x+50*scale,available*.4f);

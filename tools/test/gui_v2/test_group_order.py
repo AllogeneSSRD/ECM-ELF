@@ -37,8 +37,10 @@ def main():
         assert not (portable/'ecm_group_order_ui.exe').exists() and not (portable/'gmp-10.dll').exists()
     user.SetThreadDpiAwarenessContext.argtypes=[c.c_void_p];user.SetThreadDpiAwarenessContext.restype=c.c_void_p;user.SetThreadDpiAwarenessContext(c.c_void_p(-4))
     for language,font in [('en',15),('zh',15),('zh',24)]:
-        folder=out/f'{language}{font}';folder.mkdir();cfg=folder/'ecm.toml';state=folder/'ui.toml';log=folder/'ui.log'
-        cfg.write_text('# retain this comment\n[shared]\nb2_ratio=10\n[gui]\nNumWorkers=1\n[workers.1]\nautostart=0\n',encoding='utf-8')
+        folder=out/f'{language}{font}';folder.mkdir();cfg=folder/'ecm.toml';log=folder/'ui.log'
+        cfg.write_text('# retain this comment\nconfig_version=4\n[shared]\nworktodo_file="worktodo.txt"\nworker_count=1\n[gui]\n'
+                       f'page=7\nlogs=false\ninspector=false\nscale=1\nbody_font_size={font}\ndisplay_language="{language}"\n'
+                       '[worker.1]\nautostart=false\n',encoding='utf-8')
         files=[folder/'results.json.txt',folder/'results.json_2.txt']
         for index,path in enumerate(files):
             row=dict(status='F',worktype='ECM',factors=['1009'],exponent=5237)
@@ -46,10 +48,9 @@ def main():
             else:row.update(sigma=26,param=1)
             path.write_text(json.dumps(row)+'\n',encoding='utf-8')
         originals=[path.read_bytes() for path in files]
-        state.write_text(f'[ui]\npage=7\nlogs=false\ninspector=false\nscale=1\nfont_size={font}\nlanguage="{language}"\n')
         si=subprocess.STARTUPINFO();si.dwFlags=subprocess.STARTF_USESHOWWINDOW;si.wShowWindow=0
         env=os.environ.copy();env['PATH']=str(gp.parent)+os.pathsep+env.get('PATH','')
-        proc=subprocess.Popen([str(exe),'--config',str(cfg),'--ui-state',str(state),'--diagnostics',str(log),'--audit-app','--no-nvml','--no-pet'],cwd=folder,startupinfo=si,env=env)
+        proc=subprocess.Popen([str(exe),'--config',str(cfg),'--diagnostics',str(log),'--audit-app','--no-nvml','--no-pet'],cwd=folder,startupinfo=si,env=env)
         hwnd=window(proc.pid,'ecm_gui_v2');user.SetWindowPos(hwnd,None,20,20,1920,1400,0x14);user.ShowWindow(hwnd,4)
         def samples():
             content=log.read_text(encoding='utf-8');cut=content.rfind('\ninteraction_sample:');content=content[:cut] if cut>=0 else ''
@@ -97,7 +98,7 @@ def main():
             click('sigma');type_text('26')
             wait(lambda r:r.get('input_factor')=='1009' and r.get('input_sigma')=='26')
             row_geometry();click('save');time.sleep(.2)
-            saved=tomllib.loads(cfg.read_text(encoding='utf-8'));assert saved['gui']['group_order_gp']==str(gp) and saved['shared']['b2_ratio']==10 and saved['workers']['1']['autostart']==0
+            saved=tomllib.loads(cfg.read_text(encoding='utf-8'));assert saved['gui']['group_order_gp']==str(gp) and saved['shared']['worker_count']==1 and saved['worker']['1']['autostart'] is False
             assert cfg.read_text(encoding='utf-8').startswith('# retain this comment')
             if not a.gp_only:backend(2)
             click('calculate');r=wait(lambda r:r.get('status')=='complete' and r['busy']=='0');assert int(r['group'])%int(r['point'])==0
@@ -142,6 +143,12 @@ def main():
                 assert r['native_engine']=='pari' and r['all_proven']=='1'
                 assert r['success']=='1' and r['toast_error']=='0'
                 capture(hwnd,folder/'large-native-result.png')
+                backend(3);click('calculate')
+                r=wait(lambda r:int(r['completions'])==completed+2 and r['busy']=='0')
+                assert r['backend']=='3' and r['native_engine']=='elkies' and r['status']=='complete',r
+                assert r['group']=='3436193553215760556775100' and r['point']=='286349462767980046397925'
+                assert r['all_proven']=='0' and r['success']=='1' and r['toast_error']=='0'
+                capture(hwnd,folder/'elkies-result.png')
             # The two real result-file shapes restore parameterization, sigma and p.
             imported=[]
             for index in range(2):

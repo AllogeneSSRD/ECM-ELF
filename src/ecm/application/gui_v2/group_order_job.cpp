@@ -138,7 +138,7 @@ bool GroupOrderJob::gp_failed(const std::string&reason){
 bool GroupOrderJob::native_interrupted(const std::string&reason){
     if(process_){TerminateJobObject(job_,124);WaitForSingleObject(process_,1000);}
     try{result=go_json::parse(read(output_));if(result.get("protocol").text()!="1")throw std::runtime_error("Invalid checkpoint");}
-    catch(...){result=order_gp::failure("native",reason);}
+    catch(...){result=order_gp::failure(snapshot.backend==elkies_backend?"elkies":"native",reason);}
     if(result.get("status").text()!="complete"){
         result.set("status",go_json::Value::string(result.has("components")?"partial":"resource_limit"));
         result.set("all_proven",order_gp::flag(false));
@@ -150,9 +150,16 @@ bool GroupOrderJob::poll(){
     if(!process_)return false;
     try{
         if(fs::file_size(output_)>2*1024*1024)throw std::runtime_error(gp_phase_?"gp_output_limit":"Analysis output exceeds limit");
-        if(GetTickCount64()-started_>45000)throw std::runtime_error("Analysis exceeded 45 second deadline");
+        if(snapshot.backend!=elkies_backend&&GetTickCount64()-started_>45000)throw std::runtime_error("Analysis exceeded 45 second deadline");
         const auto wait=WaitForSingleObject(process_,0);if(wait==WAIT_FAILED)throw std::runtime_error("Cannot wait for analysis process");
-        if(wait==WAIT_TIMEOUT){if(gp_phase_&&GetTickCount64()-started_>=30000)throw std::runtime_error("gp_timeout");if(!gp_phase_&&(snapshot.backend==2||snapshot.backend==3)&&GetTickCount64()-phase_started_>=7000)return native_interrupted("native five-second budget plus coordinator cleanup exceeded");return false;}
+        if(wait==WAIT_TIMEOUT){
+            if(gp_phase_&&GetTickCount64()-started_>=30000)throw std::runtime_error("gp_timeout");
+            if(snapshot.backend==elkies_backend&&GetTickCount64()-started_>=elkies_deadline_ms)
+                return native_interrupted("Elkies analysis exceeded the 180 second deadline");
+            if(!gp_phase_&&snapshot.backend==2&&GetTickCount64()-phase_started_>=7000)
+                return native_interrupted("native five-second budget plus coordinator cleanup exceeded");
+            return false;
+        }
         DWORD code=0;GetExitCodeProcess(process_,&code);
         if(gp_phase_){if(code)throw std::runtime_error("gp_exit_failed");result=order_gp::parse(read(output_),snapshot);cleanup();return true;}
         if(code==124)return native_interrupted("native five-second budget exhausted");

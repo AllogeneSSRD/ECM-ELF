@@ -37,6 +37,7 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 - [NPU 架构与精确整数计算](architecture/NPU/README.md) 介绍各厂商的硬件路线、本机 XDNA 2，以及批量大整数乘法和 NTT 的原型设计与验证口径。
 - [GWNUM FFT 实现](architecture/GWNUM.md)：FFT 选型、Pass1/Pass2、汇编 kernel 和静态及动态指令计数。
 - [群阶与点阶模块](architecture/GROUP_ORDER.md)：整数分解、BSGS/Mestre、点阶、资源与证明边界，以及 PARI DLL 优先、GP 回退的诊断策略。
+- [elkies_count 单线程性能](performance/ELKIES_SINGLE_THREAD.md) 比较已知素域上的曲线点计数与 PARI/GP，列出分阶段计时和复测方法。
 - [Application 重构开发草稿](development/APPLICATION_REFACTOR_DRAFT.md)：群阶、Android 标量、Stage2 配置快照、源码包与旧 feeder 的实施和验收记录。
 - [目录精简规划草稿](development/DIRECTORY_LAYOUT_SIMPLIFICATION_DRAFT.md)：方案 A 已完成，版本 0.45.28；31 个路径调整、14 个公开头保留，GUI 单一 BAT/local 短默认目录与零 CU 验证通过。[网页阅读版](web/directory-layout-plan-20261021.html)。
 - [主流程重构方案草稿](development/MAIN_FLOW_REFACTOR_ANALYSIS_DRAFT.md)：P0–P7已完成，源码/local版本0.45.24；保留设计、分阶段记录和证据，当前目录与职责以正式架构为准。[网页阅读版](web/architecture-review-20261021-ecm-main-flow.html)同步实施状态与源码依据，不替代当前架构与构建规范。

@@ -33,7 +33,64 @@ Stage1、Stage2 与 GUI v2 助手共享 `src/common/group_order/`。`group_order
 
 预算检查是协作式的，不会中断一次 GMP 操作；小量超时偏差属于当前行为。整数分解返回 `partial` 和余因子；高层计数或点阶阶段达到上限返回 `resource_limit`。结果中已经完成的字段可以保留，必须先检查 status 再使用最终点阶。
 
-38～49 位十进制 Edwards 参考未采用本地完整群阶计数，当前 BSGS 表预算会明确拒绝。纯GMP核心没有SEA、p−1/ECM/QS整数分解补充后端、大整数素性证明或成功Stage2剩余阶恢复入口。共享层的本地PARI库是独立扩展路线，见下节；不改变本核心的算法或证明资格。
+38～49 位十进制 Edwards 参考未采用本地 BSGS 完整群阶计数，当前 BSGS 表预算会明确拒绝。生产 GMP 后端没有 SEA、p−1/ECM/QS 整数分解补充后端、大整数素性证明或成功 Stage2 剩余阶恢复入口。下节的独立工具用于研究较大素域的点计数，不参与生产调度。
+
+## 独立 Elkies 群阶工具
+
+已知素因子和曲线身份时，可用 [elkies_count](../../tools/ecm_dataset/elkies_count.cpp) 直接计算群阶。输入支持至多 512 bit 的素数。工具使用 C++17、GMP 和仓库自带的 [Kohel 模多项式数据](../../third_party/pari-2.17.3/data/seadata/README)，运行不调用 PARI。它只求群阶，不分解群阶或计算点阶与 B1/B2。[GUI 的 Elkies 选项](#gui-v2-分析入口)与本工具共用计数核心。Stage1、Stage2 和 `search_sigma.py` 保持各自的后端策略。
+
+### 运行
+
+在 Windows 仓库根目录使用 MSVC x64 和本仓库的 GMP 构建。以下示例计算 M18959 的已知 157 bit 素因子在 Edwards AM 曲线上的群阶。
+
+```powershell
+./tools/build/test/build_elkies_count.ps1
+$exe = './build_dev/build_elkies_count/elkies_count.exe'
+& $exe --prime 147873006145633188015956264988502440298017742577 --model am --sigma 2561 --threads 1 --profile
+```
+
+| 选项 | 行为 |
+| --- | --- |
+| `--prime`、`--sigma` | 必需。十进制素数 p > 3 和非零起始 sigma |
+| `--model` | 默认 `am`。另支持 `param0`～`param3`，曲线构造复用 [construct_curve](../../src/common/group_order/group_order.cpp)。AM 和 PARAM0 使用 uint64，PARAM0 从 6 开始。PARAM1～3 使用 uint32，PARAM2 从 2 开始 |
+| `--count` | 默认 1。连续 sigma 顺序处理，共用已解析的模方程。构造异常会中止批次 |
+| `--threads` | 默认 1，范围 1～64。并行处理同一条曲线的不同辅助素数，按素数升序合并 |
+| `--limit` | 最大辅助素数上限，3～499，默认 499。降低后可能无法完成 |
+| `--baby` | 区间搜索预算 B，最大 32768。允许在剩余候选数不超过 B² 时启动 BSGS。设为 0 时一般分支仅靠 CRT 唯一确定群阶。省略时见下表 |
+| `--data` | 默认 `third_party/pari-2.17.3/data/seadata`，从其他工作目录运行需指定路径 |
+| `--verbose` | 将各辅助素数的模方程根数、特征值、迹余数和累计时间写到标准错误 |
+| `--profile` | 限单线程，增加 `profile_ms`，输出代入、首个 Frobenius 模幂、GCD 与分裂、特征值阶段的分项耗时 |
+
+单线程的默认预算按输入位宽选择。较早切换到 BSGS 可以省去部分大辅助素数，但也可能增加点加法成本。下列分档是本机测试后的经验选择，不能保证每条曲线都更快。显式 `--baby` 始终优先。JSON 的 `baby_limit` 为选择的预算，`baby_steps` 为最终使用的表项数。
+
+| 输入条件 | 默认 B |
+| --- | ---: |
+| 单线程 122～128 bit | 4096 |
+| 单线程 129～160 bit | 8192 |
+| 单线程 161～192 bit | 16384 |
+| 单线程 193～256 bit | 32768 |
+| 其他位宽或多线程 | 2048 |
+
+标准输出每行一个 JSON。`status=complete` 表示在素域前提下得到了唯一群阶，`group_order` 为十进制字符串。超过 64 bit 的输入通过 GMP 筛选后仍标记 `primality=probable`。需要形式证明时须另行证素。`residues` 各行依次为辅助素数、找到的有理根个数、特征值、迹余数。特征值为 0 表示该项没有参与 CRT。退出码 0 表示全部完成，2 表示至少一项 `insufficient` 且对应群阶为空，1 表示参数、构造、数据或计算错误。
+
+### 算法和适用范围
+
+1. 24 bit 以内调用已有的 GMP 小域分析。特殊 j 值 0 和 1728 在较大域上走零迹判据或 Cornacchia 候选验证。
+2. 一般情形用 [有限域多项式](../../src/common/group_order/elkies/polynomial.h) 的 Kronecker 代入和倒数多项式约减求模方程有理根。通过 [导数和幂和递推](../../src/common/group_order/elkies/isogeny.h) 构造候选同源核。
+3. [特征值计算](../../src/common/group_order/elkies/eigen.h) 先验证核整除相应除法多项式，再核对 Frobenius 的横坐标与符号。核次数为奇数时用范数求符号。
+4. [群阶恢复](../../src/common/group_order/elkies/count.h) 利用这些模型的群阶可被 4 整除，叠加 CRT 约束。剩余候选足够少时在 Hasse 区间中对原始基点做小步大步搜索。以每块中心为 giant step，查询正负两种符号，m 个 baby 表项覆盖每块 2m−1 个索引。尾块排除越界索引，遇多解继续增加约束。数学推导见[用 Elkies 素数确定群阶](../reference/ECM_ELKIES_POINT_COUNT.md)。
+
+### 单线程算术和测量
+
+MSVC x64 使用 64 bit GMP 字时，工具支持的 1～8 字素数（至多 512 bit）均可走 [打包 Montgomery 模幂](../../src/common/group_order/elkies/packed_power.h)。[分派入口](../../src/common/group_order/elkies/polynomial.h) 对各线程数和曲线模型使用相同条件。Frobenius 在商环模多项式次数大于 1 时把乘 X 合并进平方，普通模幂在底数已约减且指数至少 24 bit 时用四位滑动窗口。其他情况保留通用多项式路径。Montgomery 在这里指系数约减方式，对 Edwards AM 和 Montgomery 曲线均适用。
+
+模幂期间复用乘积、商和约减缓冲区。设素数位数为 b，占 N 个 64 位字。次数 d 在 1～1024 时，保护位数为 ⌈log₂(2d)⌉，范围 1～11。打包步长为 ⌈(2b + ⌈log₂(2d)⌉) / 64⌉，只可能取 2N−1、2N、2N+1。打包对象在构造时校验这个范围。系数约减按实际步长选择三种固定长度复制，末尾系数不会多读相邻字。
+
+两条算术路径的 Kronecker 打包均按多项式次数 d 留出足以容纳 2d 个系数乘积的进位空间。倒数多项式和模多项式校正只需要乘积低半部分。构建脚本核对仓库 GMP DLL 的 SHA256，仅在已核对的版本上使用其内部 `__gmpn_mullo_n` 接口。其他版本使用公开的 `mpn_mul_n` 完整乘法。请将生成的程序与构建时复制的 DLL 配套使用。
+
+`profile_ms` 的四个字段互不重叠。`specialize` 包括 j 不变量及模方程代入，`frobenius` 包括首个商环初始化与 X 的 p 次幂，`gcd_split` 统计其后的求根，`eigen` 包括目标曲线求根、核恢复、验证和特征值搜索。这四项均包含在 `elapsed_ms` 中。其余时间还包括曲线构造、模方程加载、CRT 和 BSGS。实测与复现见[单线程性能与 GP 对照](../performance/ELKIES_SINGLE_THREAD.md)。
+
+512 bit 是输入上限。有限的模方程表不能保证每条曲线都有足够多可用的 Elkies 素数。一般分支跳过无根、分裂失败、根数超过 32、导数奇异或未能确认特征值的情形。未利用 Atkin 素数的迹集合，也没有完整 Schoof 回退。运行没有强制墙钟上限。构建、性能样本与待验证范围见[本地群阶草稿](../development/LOCAL_GROUP_ORDER_DRAFT.md#独立-elkies-工具验收)。
 
 ## 共享后端选择与进程隔离
 
@@ -57,9 +114,15 @@ Stage2 的 `decompose_factors` / `--factorize-hits` 开启后使用相同 Auto �
 
 ## GUI v2 分析入口
 
-GUI 的 Auto 和本地模式由 `ecm_gui_v2.exe --group-order` 子进程调用同一个 `Session`，PARI 请求由 `ecm_gui_v2.exe --pari-host` 子进程执行，与 worker 共用 DLL 引擎、后端策略和验证。两种模式都在界面初始化前分派。GMP 使用延迟加载，主界面只在分析子进程中执行数学运算。显式 PARI/GP 可直接启动外部 GP，因此 GP-only 部署可只放置 GUI 和语言文件。Auto 在本地运行时缺失但 GP 可用时也允许直接尝试 GP。显式 GMP 在自身分析子进程中运行原数学核心。计算程序继续使用共用的 `ecm_diagnostics_host.exe`。
+GUI v2 的“群阶分解”提供 Auto、PARI/GP、本地 PARI DLL 和 Elkies。Auto 与显式本地 PARI 仍用共享 `Session`，PARI 请求由自身的 `--pari-host` 子进程执行。显式 PARI/GP 可直接启动外部 GP。计算程序继续使用共用的 `ecm_diagnostics_host.exe`，命令行的 `gmp` 选项独立于 GUI。
 
-合数输入先做有界分解，再按每个不同素因子分析同一曲线身份；幂次只表示输入中重复次数，不声明得到模合数环或扩域的群阶。便宜分解得到的小素分量优先分析，避免难余因子阻塞已有结果；保留各分量完成状态、证明资格及余因子。底层 `Session::group` 仍要求素数模数 >3，特征 2/3 或退化构造只影响对应分量。
+显式 Elkies 在 GUI 的 `--group-order` 分析子进程中直接使用[共享计数核心](../../src/common/group_order/elkies/counter.h)。[协调入口](../../src/ecm/application/gui_v2/group_order_runner.cpp)按曲线身份构造一次，使用单线程默认预算，每个请求复用一份模方程缓存。表路径固定为可执行文件旁的 `pari-data/seadata/`，支持中文路径。需要 GMP DLL 和模方程数据，无需 `elkies_count.exe`、PARI DLL 或 GP。GUI 使用 GMP 公开乘法接口，不依赖独立工具对特定 DLL 启用的私有低半乘积符号。
+
+只有计数核心返回的非零群阶才标为本地计算的 `group_order`。后续调用 `analyze_curve` 的已知倍数模式，沿用 GMP 的有界分解、点阶剥离和最小性验证。整数分解未完成时保留群阶和余因子，不显示未验证的点阶。超过 64 位的概率素数仍标记为 probable。缺表或余数不足返回资源限制，不切换 GP。超过 512 位的素域返回输入错误。
+
+[GUI 任务管理](../../src/ecm/application/gui_v2/group_order_job.cpp)对显式 Elkies 设置整次请求 180 秒和 512 MiB 进程限制，可手动取消。计数后的每次 GMP 分析沿用 2 秒协作预算。其他后端的原有截止时间不变。
+
+合数输入先做有界分解，再按每个不同素因子分析同一曲线身份；幂次只表示输入中重复次数，不声明得到模合数环或扩域的群阶。便宜分解得到的小素分量优先分析，避免难余因子阻塞已有结果；保留各分量完成状态、证明资格及余因子。各后端均要求素数模数 >3，特征 2/3 或退化构造只影响对应分量。
 
 GUI 对本地分析设置累计 5 秒预算，对整个 Auto 异步请求设置 45 秒截止，取消/退出回收整棵子进程。界面与交付文件见[GUI使用说明](../usage/GUI_V2.md#群阶分解--group-order-factor)。当前共享层的 ≤192 bit 验证、实际 worker 身份及限制在[共享接入草稿](../development/SHARED_PARI_DIAGNOSTICS_DRAFT.md)记录；下列旧样本只对应明确冻结的二进制，不能直接充当重构后性能数据。
 

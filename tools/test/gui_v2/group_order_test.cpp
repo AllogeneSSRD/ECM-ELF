@@ -69,7 +69,7 @@ int main(int argc,char**argv){
     SetEnvironmentVariableA("ECM_TEST_GP_MODE",nullptr);input.gp=gp;
     for(int profile:{0,1,3,4,5})for(const auto modulus:{"1022117","1018081","2018","15"}){
         go_json::Value native;
-        for(int backend:{2,1}){
+        for(int backend:{2,1,elkies_backend}){
             input.factor=modulus;input.profile=profile;input.backend=backend;assert(job.start(input,backend==1?missing:helper));wait(job);
             const auto batch=job.result;assert(batch.has("components")&&batch.get("modulus_primality").text()=="composite");
             assert(!batch.has("group_order")&&!batch.has("point_order")&&batch.get("input_cofactor").text()=="1");
@@ -78,7 +78,12 @@ int main(int argc,char**argv){
             assert(product==std::stoull(modulus));
             for(const auto& component:batch.get("components").items){
                 auto prime=input;prime.factor=component.get("prime").text();assert(job.start(prime,helper));wait(job);
-                for(const auto key:{"status","group_order","point_order","group_factors","point_factors"})assert(component.get(key).dump()==job.result.get(key).dump());
+                for(const auto key:{"status","group_order","point_order","group_factors","point_factors"}){
+                    if(component.get(key).dump()!=job.result.get(key).dump())
+                        std::cerr<<"backend="<<backend<<" profile="<<profile<<" n="<<modulus<<" p="<<prime.factor
+                                 <<" "<<key<<": "<<component.get(key).dump()<<" vs "<<job.result.get(key).dump()<<std::endl;
+                    assert(component.get(key).dump()==job.result.get(key).dump());
+                }
             }
             if(backend==2)native=batch;
             else{
@@ -115,10 +120,17 @@ int main(int argc,char**argv){
         input={"3436193553215096358758503","1955774944",gp,0,2};
     }
     {const auto local=root/"gmp-only";fs::create_directories(local);fs::copy_file(helper,local/"ecm_gui_v2.exe");fs::copy_file(fs::u8path(helper).parent_path()/"gmp-10.dll",local/"gmp-10.dll");
+     for(const auto* dll:{"libssl-3-x64.dll","libcrypto-3-x64.dll"})fs::copy_file(fs::u8path(helper).parent_path()/dll,local/dll);
      assert(job.start(input,(local/"ecm_gui_v2.exe").u8string()));wait(job);
      assert(job.result.get("native_engine").text()=="pari"&&!job.result.get("native_failure").text().empty());
      assert(job.result.get("status").text()=="resource_limit"&&ui::order_native_limited(job.result));
-     input.backend=3;assert(job.start(input,(local/"ecm_gui_v2.exe").u8string()));wait(job);assert(job.result.get("native_engine").text()=="gmp"&&job.result.get("status").text()=="resource_limit");}
+     input.backend=elkies_backend;assert(job.start(input,(local/"ecm_gui_v2.exe").u8string()));wait(job);
+     assert(job.result.get("native_engine").text()=="elkies"&&job.result.get("status").text()=="resource_limit");
+     assert(job.result.get("reason").text().find("sea0")!=std::string::npos&&ui::order_native_limited(job.result));
+     assert(job.start(input,helper));wait(job);
+     assert(job.result.get("backend").text()=="elkies"&&job.result.get("status").text()=="complete");
+     assert(job.result.get("group_order").text()=="3436193553215760556775100"&&job.result.get("point_order").text()=="286349462767980046397925");
+     assert(job.result.get("point_minimality").scalar=="true"&&job.result.get("all_proven").scalar=="false");}
     input.backend=0;assert(job.start(input,missing));wait(job);
     assert(job.result.get("status").text()=="complete"&&!ui::order_native_limited(job.result)&&job.result.get("all_proven").scalar=="true");
     assert(job.result.get("group_order").text()=="3436193553215760556775100"&&job.result.get("point_order").text()=="286349462767980046397925");
@@ -128,5 +140,5 @@ int main(int argc,char**argv){
     assert(job.start(input,missing));const auto pid=job.pid();const auto deadline=GetTickCount64()+5000;while(!fs::exists(counter)&&GetTickCount64()<deadline)Sleep(10);assert(fs::exists(counter));HANDLE running=OpenProcess(SYNCHRONIZE,FALSE,pid);assert(running&&WaitForSingleObject(running,0)==WAIT_TIMEOUT);
     const auto start=GetTickCount64();job.cancel();assert(!job.busy()&&GetTickCount64()-start<2000);assert(WaitForSingleObject(running,1000)==WAIT_OBJECT_0);CloseHandle(running);assert(!child_alive(pid));
     SetEnvironmentVariableA("ECM_TEST_GP_COUNTER",nullptr);SetEnvironmentVariableA("ECM_TEST_GP_MODE",nullptr);
-    assert(read(first)==original_first&&read(second)==original_second);std::cout<<"PASS: prime and 20 composite GP/native pairs, large user input GP completion, component identity, partial input products, protocol rejection, GP without helper, PATH discovery, DLL-first and explicit GMP, uint64, read-only import and cancellation\n";
+    assert(read(first)==original_first&&read(second)==original_second);std::cout<<"PASS: prime and 20 composite GP/native pairs, large user input GP completion, component identity, partial input products, protocol rejection, GP without helper, PATH discovery, DLL-first and explicit Elkies, uint64, read-only import and cancellation\n";
 }
