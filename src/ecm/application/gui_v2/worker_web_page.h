@@ -82,7 +82,7 @@ const translations = {
   'Progress':'进度','Completed / hits':'完成 / 命中','Actions':'操作','Start':'开始','Safe stop':'安全停止',
   'Rate':'速度','Task watch on':'任务监听已开启','Task watch off':'任务监听已关闭',
   'Light mode':'浅色模式','Dark mode':'深色模式','Curve time':'曲线耗时','Iteration rate':'迭代速度',
-  'Samples':'样本','Waiting for samples':'等待采样',
+  'Samples':'样本','Waiting for samples':'等待采样','Show tasks':'展开任务','Collapse tasks':'收起任务',
   'Connection failed':'连接失败','Invalid token':'口令无效','Command queued':'指令已入队',
   'Command unavailable':'当前无法提交指令','No workers':'没有可用 Worker'
 };
@@ -137,6 +137,15 @@ function createWorker(id) {
   const wide=detail.insertCell(); wide.colSpan=cells.length;
   const grid=element(wide,'div','detail-grid'), task=element(grid,'div','task');
   const batchList=element(task,'div','batches'), taskText=document.createElement('div'); task.prepend(taskText);
+  const toggle=element(task,'button'); toggle.style.float='right'; toggle.hidden=true; task.prepend(toggle);
+  const showTasks=()=>{
+    toggle.hidden=lanes.length<2;
+    toggle.textContent=tr(expanded?'Collapse tasks':'Show tasks');
+    toggle.setAttribute('aria-expanded',String(expanded));
+    taskText.textContent=lanes.length?lanes.slice(0,expanded?lanes.length:1).join('\n'):summary;
+  };
+  let expanded=false,lanes=[],summary='';
+  toggle.onclick=()=>{expanded=!expanded;showTasks();};
   const chart=element(grid,'figure','chart');
   const caption=element(chart,'figcaption');
   const title=element(caption,'span'), latest=element(caption,'span','chart-value');
@@ -148,6 +157,7 @@ function createWorker(id) {
   line.setAttribute('vector-effect','non-scaling-stroke'); svg.append(line);
   const scale=element(chart,'div','chart-scale');
   return {row,detail,cells,badge,progressText,progressBar,taskText,batchList,
+    updateTasks:worker=>{lanes=worker.lanes||[];summary=worker.task;showTasks();progressBar.hidden=lanes.length>0;},
     title,latest,svg,line,scale,chartKey:null};
 }
 function renderChart(view, unit, history) {
@@ -187,7 +197,7 @@ function render(data) {
     view.row.dataset.stage=view.detail.dataset.stage=worker.stage||'stage1';
     c[0].textContent=id; c[1].textContent=worker.device;
     view.badge.textContent=worker.state; view.badge.dataset.mark=worker.state_mark||'idle';
-    view.taskText.textContent=worker.task;
+    view.updateTasks(worker);
     view.progressText.textContent=worker.progress; view.progressBar.value=worker.fraction;
     view.batchList.replaceChildren();
     for(const batch of worker.batches) {
@@ -196,7 +206,7 @@ function render(data) {
       progress(entry).value=batch.fraction;
     }
     const unit=worker.rate_unit||'s/curve', rate=worker.rate??worker.speed;
-    c[4].textContent=rate==='--'?rate:rate+' '+unit;
+    c[4].textContent=(rate==='--'?rate:rate+' '+unit)+(worker.lanes?.length && worker.speed!=='--'?' · '+worker.speed+' s/curve':'');
     c[5].textContent=worker.eta; c[6].textContent=worker.done+' / '+worker.hits;
     c[7].children[0].disabled=!worker.can_start; c[7].children[1].disabled=!worker.can_stop;
     renderChart(view,unit,worker.history||[]);

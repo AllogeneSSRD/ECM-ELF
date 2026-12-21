@@ -79,13 +79,35 @@ void run_cpu(Chain&);
 // A proof holds one lane across all levels. Its lifetime ends before the
 // independent Gerbicz verification chain acquires device memory.
 using FoldMul = std::function<Words(const Words&, uint64_t, const Words&)>;
-using FoldWork = std::function<void(const FoldMul&, const char*)>;
+using VerifiedBits = std::function<bool(const Progress&)>;
+using Power3 = std::function<Words(const Words&, const VerifiedBits&)>;
+using FoldWork = std::function<void(const FoldMul&, const Power3&, const char*)>;
+using Prepare = std::function<void(const Power3&, const char*)>;
 void with_gpu_fold(unsigned p, const GpuOptions&, const FoldWork&);
 
-template<class Write, class Engine, class Square, class Read>
+template<class Write, class Engine, class Step, class Read>
 void device_fold(const FoldWork& work, const char* backend, Write write, Engine& engine,
-                 Square square, Read read) {
+                 Step step, Read read, unsigned p) {
     using namespace ecm_mersenne_ntt::pm1_detail;
+    // Compute 3^(F-1) on the same guarded Mersenne lane as the proof. Replay
+    // verifies whole blocks before exposing progress. The exponent can span
+    // many words, unlike the 64-bit challenges used during folding.
+    const Power3 power = [&](const Words& exponent, const VerifiedBits& verified) {
+        Progress state{1, Words((p + 31) / 32), 0};
+        state.residue[0] = 3;
+        write(PowerBase, state.residue);
+        const auto restore = [&](const Words& value) { write(Current, value); };
+        restore(state.residue);
+        const auto bits = exponent_bits(exponent);
+        const auto block = next_block(unsigned(bits - 1));
+        replay(exponent, state, verified, 1,
+               [&](unsigned bit, unsigned, Boundary) { step(bit); },
+               [&](Slot dest, Slot src) { engine.copy(dest, src); },
+               [&](Slot dest, Slot x, Slot y) { engine.multiply(dest, x, y); },
+               read, restore, block.length);
+        if (state.k != bits) throw std::runtime_error("incomplete PRP cofactor check");
+        return state.residue;
+    };
     work([&](const Words& a, uint64_t h, const Words& b) -> Words {
         if (!h) return b;
         write(PowerBase, a);
@@ -96,11 +118,11 @@ void device_fold(const FoldWork& work, const char* backend, Write write, Engine&
         uint64_t bit = uint64_t{1} << 63;
         while (!(h & bit)) bit >>= 1;
         while ((bit >>= 1) != 0) {
-            square();
+            step(0);
             if (h & bit) engine.multiply(Current, Current, PowerBase);
         }
         engine.multiply(Current, Current, BlockStart);
         return read(Current);
-    }, backend);
+    }, power, backend);
 }
 }

@@ -169,6 +169,8 @@ public:
     float log_scroll=0;
     std::vector<std::pair<ImVec2,ImVec2>> worker_summary_rects;
     std::map<int,std::string> worker_summary_texts;
+    std::set<int> expanded_iterations;
+    std::map<int,ImVec2> iteration_toggle_controls;
     float log_line_pitch=0,log_font_height=0,log_view_height=0;
     float worker_table_scroll_max_y=0,worker_table_height=0,worker_table_content_height=0;
     float worker_table_required_height=0,worker_table_data_height=0;
@@ -303,6 +305,7 @@ private:
     void draw_workers(const ui::Settings& active, const ui::Fonts& fonts);
     void draw_worker_speed(const ui::Fonts& fonts);
     std::string worker_summary(const ecmgui::WorkerView& worker,bool zh)const;
+    void iteration_toggle(const ecmgui::WorkerView& worker,bool zh);
     bool select_language_file(const std::string& file);
     void reload_language_file();
     void draw_exit(const ui::Settings& active,const ui::Fonts& fonts);

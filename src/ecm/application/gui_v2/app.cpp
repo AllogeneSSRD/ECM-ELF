@@ -283,7 +283,12 @@ void App::tick_worker_web(unsigned long long now){
         row.set("id",Value::number(std::to_string(worker.index)));
         row.set("device",Value::string(ui::worker_device_name(worker)));
         row.set("state",Value::string(worker.stop_requested?ui::text("status.stopping",zh):ui::message(ecmgui::state_name(run_state),zh)));
-        row.set("task",Value::string(worker_summary(worker,zh)));
+        row.set("task",Value::string(worker.iteration_lanes.empty()?worker_summary(worker,zh):
+                                     ui::iteration_details(worker,zh,false)));
+        Value lanes;lanes.type='a';
+        for (const auto& lane:worker.iteration_lanes)
+            lanes.items.push_back(Value::string(ui::iteration_detail(lane,zh)));
+        row.set("lanes",std::move(lanes));
         row.set("progress",Value::string(progress.label));
         row.set("fraction",Value::number(std::to_string(progress.fraction)));
         row.set("speed",Value::string(progress.speed));
@@ -988,6 +993,8 @@ static void draw_worker_detail_text(ImDrawList* draw,ImVec2 pos,float wrap,const
 }
 
 std::string App::worker_summary(const ecmgui::WorkerView& worker,bool zh)const {
+    if (!worker.iteration_lanes.empty())
+        return ui::iteration_details(worker,zh,expanded_iterations.count(worker.index)!=0);
     const auto task=ui::worker_task(worker,zh);
     std::string summary=std::string(ui::text("worker.task_label",zh))+task;
     if(worker.stage2){
@@ -998,7 +1005,8 @@ std::string App::worker_summary(const ecmgui::WorkerView& worker,bool zh)const {
             summary+="\n"+ui::stage2_estimate_line(*curve,zh);
         }
     } else {
-        summary += "  |  " + ui::worker_handoff(worker, zh);
+        const auto handoff=ui::worker_handoff(worker,zh);
+        if (!handoff.empty()) summary += "  |  " + handoff;
         const auto execution = ui::stage1_execution(worker.stage1_execution, zh, false, &worker.progress);
         if (!execution.empty())
             summary += "\n" + execution;
@@ -1076,7 +1084,13 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
     float preferred_width=18*cell_pad;for(float width:widths)preferred_width+=width*scale;
     const bool compress_columns=visible_width<preferred_width;
     worker_table_scroll_max_x=0;worker_field_overflow=0;worker_table_columns=0;
-    worker_summary_rects.clear();worker_summary_texts.clear();
+    worker_summary_rects.clear();worker_summary_texts.clear();iteration_toggle_controls.clear();
+    const float arrow_width=ImGui::GetFrameHeight()+2*cell_pad+6*scale;
+    const auto summary_height=[&](const ecmgui::WorkerView& worker,const std::string& summary,float width){
+        const bool toggle=worker.iteration_lanes.size()>1;
+        return std::max(toggle?ImGui::GetFrameHeight():0.f,ImGui::CalcTextSize(summary.c_str(),nullptr,false,
+                        std::max(1.f,width-(toggle?arrow_width:0.f))).y);
+    };
     const float curve_bar_pitch=std::max(8*scale,ImGui::GetTextLineHeight());
     const auto show_curve_bars=[](const ecmgui::WorkerView& worker){
         return worker.stage2&&worker.stage2_status.workers==2&&worker.running()&&!worker.stage2_status.curves.empty();
@@ -1087,7 +1101,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
         const auto summary=worker_summary(worker,zh);
         // Selectable's baseline follows the button's FramePadding.y in each row.
         content_height+=control_height+padding+ImGui::GetStyle().FramePadding.y;
-        content_height+=ImGui::CalcTextSize(summary.c_str(),nullptr,false,std::max(1.f,visible_width-24*scale)).y+padding;
+        content_height+=summary_height(worker,summary,visible_width-24*scale)+padding;
         if(show_curve_bars(worker))content_height+=curve_bar_pitch*worker.stage2_status.visible_curves().size();
         if(ntt_bar(worker).visible)content_height+=curve_bar_pitch;
     }
@@ -1158,14 +1172,20 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
                 if(worker.breaker_tripped())ImGui::TextUnformatted(ui::text("worker.retry_paused",zh));
                 ImGui::EndTooltip();
             }
-            ImGui::TableSetColumnIndex(4);ImGui::PushStyleColor(ImGuiCol_PlotHistogram,worker.stage2?p.stage2:p.stage1);
-            const auto progress_shown=ui::fitted_label(progress.label.c_str(),ImGui::GetContentRegionAvail().x-8*scale);
-            ImGui::ProgressBar(progress.fraction,{-1,control_height},progress_shown.c_str());ImGui::PopStyleColor();
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",progress.label.c_str());
+            ImGui::TableSetColumnIndex(4);
+            if (!worker.iteration_lanes.empty()) value_cell(progress.label,p.stage1);
+            else {
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram,worker.stage2?p.stage2:p.stage1);
+                const auto progress_shown=ui::fitted_label(progress.label.c_str(),ImGui::GetContentRegionAvail().x-8*scale);
+                ImGui::ProgressBar(progress.fraction,{-1,control_height},progress_shown.c_str());ImGui::PopStyleColor();
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",progress.label.c_str());
+            }
             ImGui::TableSetColumnIndex(5);
             value_cell(has_pm1 && !ecmgui::task_display(worker.task).iterations() && progress.iterations!="--" ?
                        progress.iterations+" /c" : progress.iterations,p.fg);
             ImGui::TableSetColumnIndex(6);value_cell(progress.speed,p.fg);
+            if (!worker.iteration_lanes.empty() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s",ui::text("worker.lanes_speed",zh));
             ImGui::TableSetColumnIndex(7);value_cell(progress.eta,p.fg);
             ImGui::TableSetColumnIndex(8);value_cell(std::to_string(worker.tasks_done)+" / "+std::to_string(worker.hits),p.fg);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",ui::text("worker.completed_hits_hint",zh));
@@ -1173,15 +1193,25 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
             const auto row=ImGui::GetCursorScreenPos();worker_row_height=row.y-main_row_top;
             const ImVec2 pos{std::max(left.x+12*scale,row.x),row.y};const float right=left.x+visible_width-12*scale;
-            const float wrap=std::max(1.f,right-pos.x),text_height=ImGui::CalcTextSize(summary.c_str(),nullptr,false,wrap).y;
+            const bool toggle=worker.iteration_lanes.size()>1;
+            const float wrap=std::max(1.f,right-pos.x-(toggle?arrow_width:0.f));
+            const float text_height=summary_height(worker,summary,right-pos.x);
             std::vector<std::pair<std::string,float>> curves;
             if(show_curve_bars(worker))
                 for(const auto* curve:worker.stage2_status.visible_curves())curves.emplace_back("#"+std::to_string(curve->current),stage2_visual(worker,*curve).high_water);
             if(const auto batch=ntt_bar(worker);batch.visible)curves.emplace_back(batch.label,batch.fraction);
             const float height=text_height+curve_bar_pitch*curves.size();
             ImGui::Dummy({1,height});
-            summaries.push_back({{table_clip_min.x,row.y-ImGui::GetStyle().CellPadding.y},{table_clip_max.x,row.y+height+ImGui::GetStyle().CellPadding.y},pos,wrap,text_height,summary,std::move(curves),worker.stage2,ui::worker_cpu_threads(worker).smt_active});
-            if(ImGui::IsWindowHovered()&&ImGui::IsMouseHoveringRect(pos,{right,pos.y+height})&&!worker.task.empty())ImGui::SetTooltip("%s",worker.task.c_str());
+            float paint_right=table_clip_max.x;
+            if (toggle) {
+                ImGui::TableSetColumnIndex(8);
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-ImGui::GetFrameHeight()));
+                paint_right=ImGui::GetCursorScreenPos().x-cell_pad;
+                iteration_toggle(worker,zh);
+                iteration_toggle_controls[worker.index]=center();
+            }
+            summaries.push_back({{table_clip_min.x,row.y-ImGui::GetStyle().CellPadding.y},{paint_right,row.y+height+ImGui::GetStyle().CellPadding.y},pos,wrap,text_height,summary,std::move(curves),worker.stage2,ui::worker_cpu_threads(worker).smt_active});
+            if(worker.iteration_lanes.empty()&&ImGui::IsWindowHovered()&&ImGui::IsMouseHoveringRect(pos,{right,pos.y+height})&&!worker.task.empty())ImGui::SetTooltip("%s",worker.task.c_str());
             ImGui::PopID();
         }
         worker_table_required_height=summaries.empty()?0:summaries.back().max.y-table_origin.y;
@@ -1449,6 +1479,15 @@ void App::draw_stage2_progress(const ecmgui::WorkerView& worker,const ecmgui::St
     log_stage2_fraction=view.high_water;log_stage2_width=hi.x-lo.x;log_stage2_phase=ui::stage2_phase_index(s.phase);log_stage2_sources.clear();
     for(int source:view.timing.sources)log_stage2_sources+=char('0'+source);
 }
+void App::iteration_toggle(const ecmgui::WorkerView& worker,bool zh) {
+    const bool open=expanded_iterations.count(worker.index)!=0;
+    if (ImGui::ArrowButton("##iteration-tasks",open?ImGuiDir_Up:ImGuiDir_Down)) {
+        if (open) expanded_iterations.erase(worker.index);
+        else expanded_iterations.insert(worker.index);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",ui::text(open?"worker.lanes_hide":"worker.lanes_show",zh));
+}
+
 void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_worker) {
     const bool zh=fonts.chinese;
     const auto p=ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f);const float scale=ImGui::GetFontSize()/15.f;
@@ -1461,7 +1500,18 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
         const auto displayed=ecmgui::task_display(active_worker->task);
         const bool pm1=displayed.iterations();
         ImGui::PushTextWrapPos(0);
-        if (!active_worker->progress.proof_phase.empty()) {
+        const bool parallel=!active_worker->iteration_lanes.empty();
+        if (parallel) {
+            const bool toggle=active_worker->iteration_lanes.size()>1;
+            const float right=ImGui::GetCursorPosX()+ImGui::GetContentRegionAvail().x-ImGui::GetFrameHeight();
+            if (toggle) ImGui::PushTextWrapPos(right-ImGui::GetStyle().ItemSpacing.x);
+            ImGui::TextColored(p.stage1,"%s",worker_summary(*active_worker,zh).c_str());
+            if (toggle) {
+                ImGui::PopTextWrapPos();
+                ImGui::SameLine(right);
+                iteration_toggle(*active_worker,zh);
+            }
+        } else if (!active_worker->progress.proof_phase.empty()) {
             ImGui::TextColored(p.stage1,"M%u | %s | ETA %s",active_worker->progress.proof_exponent,
                 progress.label.c_str(),progress.eta_detail.c_str());
         } else if (displayed.prp) {
@@ -1477,7 +1527,7 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
                 progress.speed.c_str(),progress.eta_detail.c_str());
         }
         ImGui::PopTextWrapPos();
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s\n%s",active_worker->task.c_str(),ui::worker_phase(*active_worker,zh).c_str());
+        if(!parallel && ImGui::IsItemHovered())ImGui::SetTooltip("%s\n%s",active_worker->task.c_str(),ui::worker_phase(*active_worker,zh).c_str());
         if(active_worker->stage2){
             const auto& stage2_status=active_worker->stage2_status;
             const bool paired=stage2_status.workers==2;
@@ -1506,11 +1556,12 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
                                                              &active_worker->progress);
             if (!execution.empty())
                 ImGui::TextWrapped("%s", execution.c_str());
-            if (pm1) {
+            if (pm1 && !parallel) {
                 const auto batch=ui::pm1_batch(*active_worker,zh);
                 if (batch.visible) ImGui::ProgressBar(batch.fraction,{-1,0},batch.label.c_str());
             }
-            ImGui::TextWrapped("%s", ui::worker_handoff(*active_worker, zh, true).c_str());
+            const auto handoff=ui::worker_handoff(*active_worker,zh,true);
+            if (!handoff.empty()) ImGui::TextWrapped("%s",handoff.c_str());
         }
     }
     auto found=log_views_.find(log_id);if(found==log_views_.end())found=log_views_.emplace(log_id,LogView{state.ui_raw_log,state.ui_follow_log,true}).first;

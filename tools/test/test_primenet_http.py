@@ -581,6 +581,60 @@ class WireTest(unittest.TestCase):
         self.assertEqual([r["e"] for r in self.calls("ap")], ["22", "14"])
         self.run_cli([reply("ga", 40)])
 
+    def test_prp_individual_rates_are_not_divided_by_width(self):
+        self.configure("work_preference=160\nauto_fetch=false\n[stage1]\nntt_max_batch_pm1=2")
+        self.queue.write_text(f'PRP={AID},1,2,29,-1,99,0,"233"\nPRP={OTHER},1,2,37,-1,99,0,"223"\n')
+        self.checkpoint(29, 7)
+        self.checkpoint(37, 9)
+        (self.root / "ecm.log").write_text(
+            "[Worker #1] prp_progress: iter=7/29 iter_per_s=1 elapsed=10 ETA=22 batch=2 p=29 lane=1 throughput=3\n"
+            "[Worker #1] prp_progress: iter=9/37 iter_per_s=2 elapsed=10 ETA=14 batch=2 p=37 lane=2 throughput=3\n"
+            "[Worker #1] prp_progress: iter=16/66 iter_per_s=3 elapsed=11 ETA=22 batch=2 p=29 lane=1 throughput=3\n")
+        state = self.run_cli(register()+[reply("ap"), reply("ap")], "progress", "--worker", "1",
+                             "--include-existing", "prpcf")
+        self.assertEqual([(j["iter_per_s"], j["eta"]) for j in state["jobs"]], [(1, 22), (2, 14)])
+        self.assertEqual(state["workers"][0]["prp_seconds"], 22)
+
+    def test_prepare_scales_test_only_and_uses_live_bit_progress(self):
+        self.configure("work_preference=160\nauto_fetch=false\n[stage1]\nprp_cf_power=2")
+        self.queue.write_text(f'PRP={AID},1,2,29,-1,99,0,"233,1103"\n')
+        self.checkpoint(29, 29)
+        stamp = int(time.time())
+        log = self.root / "ecm.log"
+        # Same modulus, old factor list. Keep setup at 3s, scale the 7s test
+        # by the 17 remaining bits, and do not reuse the old "complete" state.
+        log.write_text("[Worker #1] prp_proof: phase=complete done=8/8 p=29 power=2 batch=1 elapsed=5 "
+                       f"ETA=0 backend=cpu prep=10 fold=20 at={stamp-15} factor_bits=8 test=7\n")
+        state = self.run_cli(register()+[reply("ap")], "progress", "--worker", "1", "--include-existing", "prpcf")
+        j = state["jobs"][0]
+        self.assertEqual(j["factor_bits"], (233 * 1103 - 1).bit_length())
+        self.assertEqual((j["prepare_ms"], j["proof_seconds"], j["eta"]), (20000, 45, 45))
+        with log.open("a") as out:
+            out.write("[Worker #1] prp_proof: phase=prepare done=12/18 p=29 power=2 batch=1 elapsed=13 "
+                      f"ETA=-1 backend=cpu prep=0 fold=0 at={stamp} factor_bits=18 test=0 prep_eta=4\n")
+        j = self.run_cli([])["jobs"][0]
+        self.assertEqual((j["proof_phase"], j["proof_done"], j["proof_total"]), ("prepare", 12, 18))
+        self.assertEqual((j["prepare_ms"], j["proof_seconds"], j["eta"]), (4000, 29, 29))
+
+    def test_prepare_prefers_matching_batch_and_chain_history(self):
+        self.configure("work_preference=160\nauto_fetch=false\n[stage1]\nprp_cf_power=2\nntt_max_batch_pm1=2")
+        self.queue.write_text(f'PRP={AID},1,2,29,-1,99,0,"233"\n')
+        self.checkpoint(29,9)
+        self.write_log([(1,2,10,2,29,9)])
+        stamp = int(time.time())
+        with (self.root/"ecm.log").open("a") as log:
+            for age, batch, chain, prep in [(50,2,1,3), (40,1,1,8), (30,2,0,15)]:
+                log.write(f"[Worker #1] prp_proof: phase=complete done=8/8 p=29 power=2 batch={batch} elapsed=5 "
+                          f"ETA=0 backend=cpu prep={prep} fold=20 at={stamp-age} factor_bits=8 test=1 prep_eta=-1 chain={chain}\n")
+        state = self.run_cli(register()+[reply("ap")], "progress", "--worker", "1", "--include-existing","prpcf")
+        self.assertEqual((state["jobs"][0]["prepare_ms"],state["jobs"][0]["proof_seconds"]), (3000,28))
+        self.checkpoint(29,29)
+        with (self.root/"ecm.log").open("a") as log:
+            log.write("[Worker #1] prp_proof: phase=prepare done=0/8 p=29 power=2 batch=2 elapsed=0 "
+                      f"ETA=-1 backend=pending prep=0 fold=0 at={stamp} factor_bits=8 test=0 prep_eta=-1 chain=0\n")
+        j = self.run_cli([])["jobs"][0]
+        self.assertEqual((j["prepare_ms"],j["proof_seconds"]), (15000,40))
+
     def proof_progress(self, phase, done, total, eta, *, p=29, power=2, age=0, worker=1, elapsed=10, fold=0, batch=1):
         with (self.root / "ecm.log").open("a") as log:
             log.write(f"[Worker #{worker}] prp_proof: phase={phase} done={done}/{total} p={p} power={power} "

@@ -119,18 +119,23 @@ def check(exe, root, device):
     mixed_batch = log.split("pm1_stage1_batch:", 2)[1]
     counts = [(int(done), int(total)) for done, total in re.findall(
         r"pm1_stage1_progress: iter=(\d+)/(\d+)", mixed_batch)]
-    total = sum((2*p*math.lcm(*range(1, b1+1))).bit_length()-1 for p,b1 in tasks[:2])
+    totals = {(2*p*math.lcm(*range(1, b1+1))).bit_length()-1 for p,b1 in tasks[:2]}
     first = (2*tasks[0][0]*math.lcm(*range(1, tasks[0][1]+1))).bit_length()-1
-    assert counts and max(limit for _, limit in counts) == total
+    assert {limit for _, limit in counts} == totals
+    assert {limit for step, limit in counts if step==limit} == totals
     assert first in {int(value) for value in re.findall(r" first_iter=(\d+)", mixed_batch)}
     assert re.search(r"iter=(\d+)/\1 100.00% iter_per_s=[\d.]+ elapsed=[\d.]+s ETA=0.0s", mixed_batch)
     samples = re.findall(r"pm1_stage1_progress: iter=(\d+)/(\d+) [^\n]*?iter_per_s=([\d.]+) "
-                         r"[^\n]*?first_iter=(\d+) [^\n]*?s_per_curve=([\d.]+)", log)
+                         r"[^\n]*?first_iter=(\d+) [^\n]*?s_per_curve=([\d.]+) "
+                         r"batch=\d+ p=(\d+) lane=(\d+) throughput=([\d.]+)", log)
     assert samples and any(done == limit for done, limit, *_ in samples), log
-    for done, limit, rate, task_iter, seconds in samples:
+    for done, limit, speed, task_iter, seconds, p, lane, rate in samples:
+        assert task_iter == limit and int(lane) >= 1
+        assert int(limit) == (2*int(p)*math.lcm(*range(1, dict(tasks)[int(p)]+1))).bit_length()-1
         rate = float(rate)
+        assert rate >= float(speed)
         if done == limit:
-            assert rate > 0, (done, limit, rate, log)
+            assert float(speed) > 0, (done, limit, speed, log)
         estimate = int(task_iter) / rate if rate else 0
         assert math.isclose(float(seconds), estimate, abs_tol=0.000501), (rate, task_iter, seconds, estimate)
     assert re.findall(r"stage1_task_done: processed=(\d+)", log) == ["1","2","3","4","5"]

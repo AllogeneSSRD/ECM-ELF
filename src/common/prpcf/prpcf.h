@@ -6,6 +6,7 @@
 #include "io/files.h"
 #include "io/stage1_binary.h"
 #include <filesystem>
+#include <chrono>
 
 namespace ecm_prpcf {
 namespace fs = std::filesystem;
@@ -19,7 +20,9 @@ struct Options {
     std::vector<std::string> factors;
     std::string backend;
     bool cpu = false, cert = false;
-    double chain_rate = 0, preparation_seconds = 0;
+    double chain_rate = 0, test_seconds = 0;
+    std::chrono::steady_clock::time_point preparation_start{};
+    unsigned factor_bits = 0;
     std::function<bool()> stopped;
     std::string aid, user, computer;
     std::function<bool(unsigned)> progress;
@@ -65,5 +68,5 @@ struct Store {
 };
 
 std::string load_proof(const Options&, const Store&, mpz_ptr x, bool hit);
-std::string proof(const Options&, const Store&, const std::string& endpoint, std::string data);
+std::string proof(const Options&, const Store&, const std::string& endpoint, std::string data, const Prepare&);
 }

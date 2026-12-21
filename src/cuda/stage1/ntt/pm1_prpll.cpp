@@ -299,7 +299,7 @@ void ecm_prpcf::with_gpu_fold(unsigned p, const GpuOptions& config, const FoldWo
     using namespace ecm_mersenne_ntt::pm1_detail;
     with_prp_lane(p, config, [&](auto& lane, unsigned, unsigned) {
         device_fold(work, "cuda", [&](Slot s, const Words& w) { lane.upload(s, w); }, lane,
-                    [&] { lane.step(0, 1, false); }, [&](Slot s) { return lane.download(s); });
+                    [&](unsigned bit) { lane.step(bit, 1, false); }, [&](Slot s) { return lane.download(s); }, p);
     });
 }
 

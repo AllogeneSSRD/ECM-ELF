@@ -659,23 +659,48 @@ static void pm1_batch_progress(const fs::path& root,const fs::path& fixture) {
         while(!ready()&&GetTickCount64()<deadline){app.tick();Sleep(10);}
         assert(ready());
     };
-    const auto expect_batch=[&](const char* expected){
-        const auto batch=ecmgui_v2::ui::worker_stage1_batch(worker);
-        if(batch.label!=expected)std::cerr<<"Expected "<<expected<<", got "<<batch.label<<'\n';
-        assert(batch.visible&&batch.label==expected);
-    };
-    wait([&]{return worker.progress.pm1&&worker.progress.pm1_total==283500;});
-    expect_batch("Pminus1 6 / 6  0 / 283500 iter");
+    wait([&]{return worker.progress.pm1&&worker.progress.pm1_total==47250;});
+    assert(worker.iteration_lanes.size()==2);
+    assert(!ecmgui_v2::ui::worker_stage1_batch(worker).visible);
     write(dir/"show-ntt", "");
-    wait([&]{return worker.progress.pm1_done==6912;});
-    expect_batch("Pminus1 6 / 6  6912 / 283500 iter");
+    wait([&]{return worker.iteration_lanes.back().pm1_done==10000;});
+    assert(worker.progress.pm1_done==6912);
+    const auto shown=ecmgui_v2::ui::worker_progress(worker,false);
+    assert(shown.iterations=="300" && shown.speed=="157.50" && shown.eta=="403 s");
+    auto* context=ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;
+    io.DisplaySize={1270,850};io.DeltaTime=1.f/60;
+    ecmgui_v2::ui::Settings style;ecmgui_v2::ui::Fonts fonts;
+    fonts.body=fonts.mono=io.Fonts->AddFontDefault();io.Fonts->Build();
+    const auto frame=[&]{
+        ImGui::NewFrame();ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("parallel");app.draw_page(style,fonts,0);ImGui::End();ImGui::Render();
+    };
+    const auto toggle=[&]{
+        const auto button=app.iteration_toggle_controls.at(1);
+        io.AddMousePosEvent(button.x,button.y);frame();
+        io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();frame();
+    };
+    frame();frame();
+    assert(app.worker_summary_texts.at(1).find("M1242271")!=std::string::npos);
+    assert(app.worker_summary_texts.at(1).find("M1242299")==std::string::npos);
+    toggle();
+    assert(app.worker_summary_texts.at(1).find("ETA 403 s")!=std::string::npos);
+    assert(app.worker_summary_texts.at(1).find("M1242299")!=std::string::npos);
+    assert(app.worker_summary_texts.at(1).find("ETA 100 s")!=std::string::npos);
+    io.DisplaySize.x=660;frame();frame();
+    assert(app.worker_field_overflow<1 && app.worker_table_scroll_max_x<1);
+    toggle();
+    assert(app.worker_summary_texts.at(1).find("M1242299")==std::string::npos);
+    ImGui::DestroyContext(context);
     assert(worker.stage1_execution.details.at("graph")=="4"&&worker.stage1_execution.details.at("B2")=="10000000000");
     write(dir/"retire-lanes", "");
-    wait([&]{return worker.progress.pm1_done==10000;});
-    expect_batch("Pminus1 4 / 6  10000 / 189000 iter");
+    wait([&]{return worker.iteration_lanes.size()==2 && worker.iteration_lanes.back().pm1_total==60000;});
+    assert(worker.progress.pm1_done==10000 && worker.progress.proof_exponent==1242299);
+    assert(worker.iteration_lanes.back().proof_exponent==1242331 && worker.iteration_lanes.back().eta_s<0);
+    assert(ecmgui_v2::ui::worker_progress(worker,false).speed=="150.00");
     assert(worker.stage1_execution.details.at("graph")=="4");
     app.stop_worker(1);wait([&]{return !app.controller.busy();});
-    std::cout<<"P-1 batch count survives the first NTT update and tracks active lanes\n";
+    std::cout<<"P-1 task rows, independent ETA, expansion, collapse and refill passed\n";
 }
 static void stage1_ntt_progress(const fs::path& root,const fs::path& fixture) {
     const auto dir=root/"stage1-ntt";fs::create_directories(dir);
@@ -1244,6 +1269,23 @@ int main(int argc,char** argv){
         assert(ecmgui_v2::ui::worker_progress(worker,false).label.find("Verify")!=std::string::npos);
         assert(ecmgui_v2::ui::worker_stage1_batch(worker).label.find("M37")!=std::string::npos);
         assert(!ecmgui::parse_line("prp_proof: phase=fold done=5/4 p=37").progress.valid);
+        auto& lanes=worker.iteration_lanes;
+        auto event=[&](const char* line){ecmgui::apply_iteration_event(lanes,ecmgui::parse_line(line).progress);};
+        event("iteration_lane: start lane=1 batch=2 p=29 kind=prp");
+        event("iteration_lane: start lane=2 batch=2 p=37 kind=prpdc cf=1");
+        event("prp_progress: iter=9/29 iter_per_s=2 elapsed=5 ETA=10 batch=2 p=29 lane=1 throughput=5");
+        event("prp_progress: iter=13/37 iter_per_s=3 elapsed=5 ETA=8 batch=2 p=37 lane=2 throughput=5");
+        assert(lanes.size()==2 && lanes.front().s_per_curve==29./5 && lanes.back().s_per_curve==37./5);
+        assert(ecmgui_v2::ui::iteration_details(worker,false,false).find("ETA 10 s")!=std::string::npos);
+        assert(ecmgui_v2::ui::iteration_details(worker,false,true).find("PRP-CF DC M37")!=std::string::npos);
+        event("prp_proof: phase=prepare done=4/8 p=29 power=2 batch=2 elapsed=2 ETA=-1 backend=cpu prep=0 fold=0 at=10 factor_bits=8 test=0 prep_eta=2");
+        assert(lanes.front().factor_bits==8 && lanes.front().prepare_eta==2 && lanes.back().eta_s==8);
+        event("prp_proof: phase=fold done=2/5 p=29 power=2 batch=2 elapsed=2 ETA=12 backend=cpu");
+        assert(lanes.front().eta_s==12 && lanes.back().s_per_curve==37./3 && lanes.back().prp_dc);
+        event("iteration_lane: end lane=1 batch=2 p=29");
+        assert(lanes.size()==1 && lanes.front().proof_exponent==37);
+        event("iteration_lane: end lane=2 batch=2 p=37");
+        assert(lanes.empty());
         worker.task="Pminus1=0123456789abcdef0123456789abcdef,1,2,37,-1,17,0,60,0,\"223\"";
         worker.stage1_execution=ecmgui::parse_line("pm1_stage1_batch: length=2 batch=2 available=2 target=95% B2=1700").stage1;
         assert(ecmgui_v2::ui::worker_task(worker,false)=="P-1 M37 / Known factors  B1=17  B2=1,700");

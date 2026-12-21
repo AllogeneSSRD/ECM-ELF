@@ -42,9 +42,10 @@ struct ProofProgress {
     void report(const char* phase, unsigned pos, unsigned count, double elapsed, double eta) {
         auto* stream = o.progress ? stdout : stderr;
         ecm_ts_fprintf(stream, "prp_proof: phase=%s done=%u/%u p=%u power=%u batch=%u elapsed=%.6f ETA=%.3f "
-                               "backend=%s prep=%.6f fold=%.6f at=%llu\n",
+                               "backend=%s prep=%.6f fold=%.6f at=%llu factor_bits=%u test=%.6f prep_eta=-1 chain=%d\n",
                        phase, pos, count, o.p, o.power, o.gpu.batch, elapsed, eta, backend,
-                       o.preparation_seconds + setup, folding, static_cast<unsigned long long>(std::time(nullptr)));
+                       setup, folding, static_cast<unsigned long long>(std::time(nullptr)),
+                       o.factor_bits, o.test_seconds, int(o.chain_rate>0));
         std::fflush(stream);
     }
     void advance() {
@@ -106,7 +107,7 @@ static void middle(ProofProgress& progress, const Store& store, const std::vecto
 }
 
 static std::string fold(const Options& o, const Store& store, const std::string& endpoint,
-                        std::string_view supplied = {}) {
+                        std::string_view supplied, const Prepare& prepare = {}) {
     auto indices = points(o.p, o.power);
     ProofProgress progress{o, supplied.empty() ? (1u << o.power) - 1 + o.power : 2 * o.power};
     Integer a, b, mid;
@@ -116,11 +117,12 @@ static std::string fold(const Options& o, const Store& store, const std::string&
     auto digest = sha3(endpoint);
     std::vector<uint64_t> hashes;
     std::string body = endpoint;
-    const auto reduce = [&](const FoldMul& operation, const char* backend) {
+    const auto reduce = [&](const FoldMul& operation, const Power3& power, const char* backend) {
+        if (prepare) prepare(power, backend);
         progress.backend = backend;
         progress.multiply = operation;
         const auto ready = ProofProgress::Clock::now();
-        progress.setup = std::chrono::duration<double>(ready - progress.start).count();
+        progress.setup = std::chrono::duration<double>(ready - (prepare ? o.preparation_start : progress.start)).count();
         progress.last = progress.start = ready;
         progress.report("fold", 0, progress.total, 0, -1);
         for (unsigned level = 0; level < o.power; ++level) {
@@ -152,7 +154,7 @@ static std::string fold(const Options& o, const Store& store, const std::string&
         with_gpu_fold(o.p, o.gpu, reduce);
     else
 #endif
-        reduce({}, "cpu");
+        reduce({}, {}, "cpu");
     ecm_ts_fprintf(stderr, "verifying proof: %u squarings (M%u)\n", unsigned(span), o.p);
     const auto now = ProofProgress::Clock::now();
     progress.folding = std::chrono::duration<double>(now - progress.start).count();
@@ -209,13 +211,14 @@ std::string load_proof(const Options& o, const Store& store, mpz_ptr x, bool hit
     return data;
 }
 
-std::string proof(const Options& o, const Store& store, const std::string& endpoint, std::string data) {
+std::string proof(const Options& o, const Store& store, const std::string& endpoint, std::string data,
+                  const Prepare& prepare) {
     const auto id = "M" + std::to_string(o.p);
     const auto n = endpoint.size();
     const auto length = (o.power+1)*n;
     const bool cached = !data.empty() && o.import_proof.empty();
     if (data.empty()) {
-        data = fold(o, store, endpoint);
+        data = fold(o, store, endpoint, {}, prepare);
         store.save("fold-" + std::to_string(o.power), data);
     }
     const auto dest = o.out / (id + ".proof");

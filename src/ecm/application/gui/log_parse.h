@@ -46,15 +46,21 @@ struct ProgressInfo {
     unsigned long long curves_total = 0; // only in the stage1: form
     unsigned long long bits = 0;         // "+789 bits"
     unsigned long long columns = 0;      // "+256 columns" (GPU Edwards NAF)
-    unsigned long long pm1_done = 0, pm1_total = 0; // Verified exponent iterations across the batch.
+    unsigned long long pm1_done = 0, pm1_total = 0; // Verified iterations of this task or proof phase.
     bool prp = false;
-    unsigned proof_exponent = 0;
+    unsigned proof_exponent = 0, lane = 0, batch = 0, factor_bits = 0;
+    double throughput = 0, prepare_eta = -1;
+    bool prp_dc = false, prp_cf = false, retired = false;
     std::string proof_phase;
     bool pm1 = false;                               // Zero-iteration endpoints also report progress.
     bool pm1_first_known = false;
     unsigned long long pm1_first_total = 0, pm1_old_b1 = 0, pm1_target_b1 = 0;
     std::string pm1_phase;
 };
+
+// In admission order. A P-1 refill may reuse a slot before its neighbours
+// finish. Proof events identify a task by exponent after its chain stops.
+void apply_iteration_event(std::vector<ProgressInfo>& active, const ProgressInfo& event);
 
 // NTT Stage1 reports scalar columns/bits within a curve batch. Keep the two
 // coordinates separate: a scalar cursor is never a task-level curve counter.

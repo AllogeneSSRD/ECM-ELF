@@ -62,14 +62,14 @@ inline const char* proof_phase_name(const std::string& phase, bool zh) {
 inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker,bool zh=false) {
     Stage2Batch out;
     const auto& progress=worker.progress;
-    if (!progress.pm1 && !progress.prp) return out;
+    if ((!progress.pm1 && !progress.prp) || !worker.iteration_lanes.empty()) return out;
     const auto count=worker.stage1_execution.details.find("batch");
     const auto active=worker.stage1_execution.details.find("active");
     out.visible=true;
     out.fraction=static_cast<float>(std::clamp(progress.pct/100.,0.,1.));
     if (!progress.proof_phase.empty()) {
         out.label="M"+std::to_string(progress.proof_exponent)+"  "+proof_phase_name(progress.proof_phase,zh);
-        if (progress.proof_phase!="prepare")
+        if (progress.proof_phase!="prepare" || progress.factor_bits)
             out.label+="  "+std::to_string(progress.pm1_done)+" / "+std::to_string(progress.pm1_total);
         return out;
     }
@@ -85,10 +85,53 @@ inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker,bool zh=false) {
 inline Stage2Batch worker_stage1_batch(const ecmgui::WorkerView& worker) {
     return (worker.progress.pm1 || worker.progress.prp)?pm1_batch(worker):stage1_ntt_batch(worker.stage1_ntt);
 }
+inline std::string task_eta(const ecmgui::ProgressInfo& p, bool detail=false) {
+    const auto eta=p.proof_phase=="prepare" && p.prepare_eta>=0 ? p.prepare_eta : p.eta_s;
+    if (eta>0 && eta<1) return "<1 s";
+    return eta_text(eta,detail);
+}
+
+inline std::string iteration_detail(const ecmgui::ProgressInfo& p,bool zh) {
+    std::string line=p.pm1?"P−1":p.prp_cf?"PRP-CF":"PRP";
+    if (p.prp_dc) line+=" DC";
+    line+=" M"+std::to_string(p.proof_exponent);
+    if (!p.valid) return line+"  |  "+text("waiting_for_progress",zh)+"  |  ETA --";
+    if (p.pm1 && p.pm1_target_b1) {
+        line+="  B1=";
+        if (p.pm1_old_b1) line+=ecmgui::format_bound(p.pm1_old_b1)+" → ";
+        line+=ecmgui::format_bound(p.pm1_target_b1);
+        if (p.pm1_old_b1) line+="  |  "+std::string(text(p.pm1_phase=="finish_old"?"pm1.finish_old":"pm1.extend",zh));
+    }
+    if (!p.proof_phase.empty()) line+="  |  "+std::string(proof_phase_name(p.proof_phase,zh));
+    if (p.proof_phase!="prepare" || p.factor_bits) {
+        char counts[112];
+        const auto unit=p.proof_phase=="prepare"?" bit":p.proof_phase=="fold"?"":" iter";
+        std::snprintf(counts,sizeof(counts),"  |  %llu / %llu%s  %.1f%%",p.pm1_done,p.pm1_total,unit,p.pct);
+        line+=counts;
+    }
+    if (p.proof_phase.empty() && std::isfinite(p.iter_per_s) && p.iter_per_s>0) {
+        char rate[64];
+        std::snprintf(rate,sizeof(rate),"  |  %.0f iter/s",p.iter_per_s);
+        line+=rate;
+    }
+    return line+"  |  ETA "+task_eta(p,true);
+}
+
+inline std::string iteration_details(const ecmgui::WorkerView& worker,bool zh,bool all) {
+    std::string lines;
+    for (const auto& row:worker.iteration_lanes) {
+        if (!lines.empty()) lines+='\n';
+        lines+=iteration_detail(row,zh);
+        if (!all) break;
+    }
+    return lines;
+}
+
 inline WorkerProgress worker_progress(const ecmgui::WorkerView& worker,bool zh) {
     WorkerProgress out;const auto p=worker.stage2?worker.stage2_status.progress(false):worker.stage1_ntt.valid?worker.stage1_ntt.progress():worker.progress;
     char text[128];
-    if(!worker.stage2&&std::isfinite(p.iter_per_s)&&p.iter_per_s>0){std::snprintf(text,sizeof(text),"%.0f",p.iter_per_s);out.iterations=text;}
+    const auto rate=worker.iteration_lanes.empty()?p.iter_per_s:p.throughput;
+    if(!worker.stage2&&std::isfinite(rate)&&rate>0){std::snprintf(text,sizeof(text),"%.0f",rate);out.iterations=text;}
     if(p.valid&&std::isfinite(p.pct)) {
         const double pct=std::clamp(p.pct,0.,100.);out.fraction=static_cast<float>(pct/100.);
         if(p.curves_total&&(worker.stage2||!worker.stage1_ntt.valid))std::snprintf(text,sizeof(text),"%llu / %llu  (%.1f%%)",p.curves_done,p.curves_total,pct);
@@ -96,19 +139,33 @@ inline WorkerProgress worker_progress(const ecmgui::WorkerView& worker,bool zh) 
         out.label=text;
         if(!p.proof_phase.empty()) {
             out.label=proof_phase_name(p.proof_phase,zh);
-            if(p.proof_phase!="prepare")out.label+=std::string(" ")+text;
+            if(p.proof_phase!="prepare" || p.factor_bits)out.label+=std::string(" ")+text;
         }
         if(std::isfinite(p.s_per_curve)&&p.s_per_curve>0){
-            std::snprintf(text,sizeof(text),"%.2f",p.s_per_curve);out.speed=text;
+            std::snprintf(text,sizeof(text),"%.2f",p.s_per_curve);out.speed=(p.pm1||p.prp)&&p.s_per_curve<.01?"<0.01":text;
         }
-        if((worker.stage2&&worker.stage2_status.queue_events?!worker.stop_requested:(p.pm1 || p.prp || p.s_per_curve>0))&&
-            std::isfinite(p.eta_s)&&p.eta_s>=0){
+        if ((p.prp || p.pm1) && !worker.stage2) {
+            out.eta=task_eta(p);
+            out.eta_detail=task_eta(p,true);
+        } else if ((worker.stage2&&worker.stage2_status.queue_events?!worker.stop_requested:p.s_per_curve>0)&&
+                   std::isfinite(p.eta_s)&&p.eta_s>=0) {
             out.eta=eta_text(p.eta_s);out.eta_detail=eta_text(p.eta_s,true);
         }
     } else if(std::isfinite(worker.resume_pct)&&worker.resume_pct>=0) {
         const double pct=std::clamp(worker.resume_pct,0.,100.);out.fraction=static_cast<float>(pct/100.);
         std::snprintf(text,sizeof(text),ecmgui_v2::ui::text("worker.resumed_percent",zh),pct);out.label=text;
     } else if(worker.running()||worker.state()==ecmgui::WorkerRunState::Restarting)out.label=ecmgui_v2::ui::text("waiting_for_progress",zh);
+    if(!worker.iteration_lanes.empty()) {
+        const auto& rows=worker.iteration_lanes;
+        out.label=std::to_string(rows.size())+" / "+std::to_string(rows.front().batch)+" "+
+                  ecmgui_v2::ui::text("worker.lanes_active",zh);
+        // A proof may occupy the oldest slot while sibling chains still run.
+        for (const auto& row:rows) if (row.s_per_curve>0 && row.pm1_done<row.pm1_total) {
+            std::snprintf(text,sizeof(text),"%.2f",row.s_per_curve);
+            out.speed=row.s_per_curve<.01?"<0.01":text;
+            break;
+        }
+    }
     return out;
 }
 
@@ -188,7 +245,7 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
         return {};
     if (execution.details.count("method") && execution.details.at("method")=="pm1") {
         std::string line=std::string("Stage1 ")+ntt_platform(execution);
-        if (progress && progress->pm1_first_known)
+        if (progress && progress->pm1_first_known && progress->batch<=1)
             line+=" | iter="+std::to_string(progress->pm1_first_total);
         line+=" | length="+ntt_length_text(execution.details.at("length"));
         for (const auto* key:{"bpw","shape","graph"}) {

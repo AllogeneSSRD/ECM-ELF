@@ -2,6 +2,8 @@
 import argparse
 import hashlib
 import json
+import math
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -128,6 +130,20 @@ def exercise(exe, root):
     assert second["status"] == "P" and second["squarings"] == 0 and second["proof"]["cache-hit"]
     assert payload == check_proof(root, second)
     assert run(29, 1103, 233)["status"] == "P"
+    # The Type 5 comparison is different from the full Fermat res64.
+    # Independently verify both sides with Python's modular arithmetic.
+    for p, factors in [(11,[23]), (29,[233]), (29,[233,1103]), (7331,[458072843161])]:
+        job = subprocess.run([exe, "prpcf", str(p), *map(str, factors), "--power", "0", "--timings",
+                              "--cache", root/"check", "--out", root/"check"], cwd=root,
+                             capture_output=True, text=True, check=True, timeout=60)
+        result = json.loads(job.stdout)
+        f, m = math.prod(factors), (1 << p) - 1
+        expected = pow(3, f-1, m//f)
+        v = pow(3, m-1, m)
+        assert f"factor_bits={(f-1).bit_length()} " in job.stderr
+        assert int(re.search(r"compare64=([0-9A-F]{16})", job.stderr)[1],16) == expected % (1<<64)
+        assert result["status"] == ("P" if v % (m//f) == expected else "C")
+        assert int(result["res2048"],16) == v % (1<<2048)
     for args in [(29, 0), (29, 1), (29, 233, 233), (29, 233, 1103, 2089),
                  (11, 7), (9, 7), (29, 233, "--power", 16), (29, "233.0")]:
         run(*args, code=1)
@@ -206,12 +222,21 @@ def refold(exe, root, backend, reference, kind):
         shutil.copyfile(point, cache / point.name)
     assert sum(1 for _ in cache.glob("X-*.bin")) >= 1 << power
     cmd = [exe, "prpcf", target, *factors, "--power", str(power), "--cert", "--cache", cache.parent,
-           "--out", cache, "--gpu-backend", backend, "--type", kind]
+           "--out", cache, "--gpu-backend", backend, "--type", kind, "--timings"]
     run = subprocess.run(cmd, cwd=root, text=True, capture_output=True, timeout=300)
     assert run.returncode == 0, run.stderr[-1000:]
     row = json.loads(run.stdout)
     assert not row["squarings"] and not row["proof"]["cache-hit"]
     assert f"backend={backend}" in run.stderr and "prp_proof: phase=complete" in run.stderr
+    bits = (math.prod(map(int, factors))-1).bit_length()
+    assert f"prp_prepare: p={target} backend={backend} factor_bits={bits} " in run.stderr
+    assert f"phase=prepare done=1/{bits} " in run.stderr
+    cpu = subprocess.run([exe, "prpcf", target, *factors, "--power", "0", "--cache",cache.parent,
+                          "--out",root/"compare","--timings"],cwd=root,text=True,capture_output=True,
+                         check=True,timeout=300)
+    ref = json.loads(cpu.stdout)
+    assert all(row[k] == ref[k] for k in ("status","res64","res2048","cofactor-bits"))
+    assert re.search(r"compare64=\w+",cpu.stderr)[0] == re.search(r"compare64=\w+",run.stderr)[0]
     assert proof.read_bytes() == (cache / proof.name).read_bytes()
     cert = proof.with_suffix(".cert")
     if cert.exists():

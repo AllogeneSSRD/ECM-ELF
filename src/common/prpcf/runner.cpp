@@ -3,6 +3,8 @@
 #include "io/prp_assignment.h"
 #include "io/json.h"
 #include "ecm/io/results.h"
+#include "ecm/stage1/prp_proof_progress.h"
+#include <mutex>
 #include <climits>
 #include <chrono>
 #include <ctime>
@@ -264,6 +266,73 @@ static std::string submission_line(const Options& o, const std::string& result) 
 
 using Clock = std::chrono::steady_clock;
 
+// A worker stays alive across batches. A new main chain has already opened
+// its device plan. An endpoint-only restart may still have to compile one.
+// Keep those observations separate, including in offline mode without PrimeNet.
+struct PreviousPreparation {
+    unsigned p=0, bits=0, batch=0, device=0, type=0;
+    PreparationCost cost;
+};
+static std::mutex preparation_lock;
+static PreviousPreparation previous_preparation[3]; // CPU, GPU endpoint, GPU after chain
+
+static double prepare_estimate(const Options& o, const PreparationCost* measured=nullptr) {
+    std::lock_guard<std::mutex> lock(preparation_lock);
+    auto& s=previous_preparation[o.cpu ? 0 : o.chain_rate>0 ? 2 : 1];
+    if (measured) {
+        s={o.p,o.factor_bits,o.gpu.batch,o.gpu.device,o.gpu.type,*measured};
+    } else if (s.p && s.batch==o.gpu.batch && s.device==o.gpu.device && s.type==o.gpu.type &&
+               o.p>=s.p*.5 && o.p<=s.p*2. && s.bits && o.factor_bits) {
+        return s.cost.seconds(o.factor_bits,s.bits,prp_cost(o.p)/prp_cost(s.p));
+    }
+    return -1;
+}
+
+// For odd p, M is coprime to 9. Add at most eight multiples of M before
+// exact division. The resulting value is already in [0,M).
+static void divide_by_nine(mpz_ptr v, mpz_srcptr x, mpz_srcptr m) {
+    const auto a = mpz_fdiv_ui(x, 9), b = mpz_fdiv_ui(m, 9);
+    for (unsigned k = 0; k < 9; ++k) {
+        if ((a + k * b) % 9) continue;
+        mpz_set(v, x);
+        mpz_addmul_ui(v, m, k);
+        mpz_divexact_ui(v, v, 9);
+        return;
+    }
+    throw std::runtime_error("noninvertible base");
+}
+
+// The Type 5 comparison is modulo C=M/F. Because C divides M exactly,
+// both backends can do the costly exponentiation modulo M first.
+static void compare_power(const Options& o, mpz_ptr right, mpz_srcptr exponent, mpz_srcptr m,
+                          const Power3& power, const std::function<void(unsigned)>& progress) {
+    if (!o.factor_bits) { mpz_set_ui(right, 1); return; }
+    if (power) {
+        const auto value = power(words(exponent, o.factor_bits), [&](const Progress& state) {
+            progress(unsigned(state.k));
+            return true;
+        });
+        unpack(right, value);
+        if (mpz_sgn(right) <= 0 || mpz_cmp(right, m) >= 0)
+            throw std::runtime_error("invalid GPU cofactor residue");
+        return;
+    }
+    Integer hi;
+    mpz_set_ui(right, 3);
+    for (unsigned i = o.factor_bits - 1; i; --i) {
+        mpz_mul(right, right, right);
+        if (mpz_tstbit(exponent, i - 1)) mpz_mul_ui(right, right, 3);
+        if (mpz_sizeinbase(right, 2) >= o.p) {
+            mpz_fdiv_q_2exp(hi.v, right, o.p);
+            mpz_fdiv_r_2exp(right, right, o.p);
+            mpz_add(right, right, hi.v);
+            // The pre-reduction value is at most 3*(M-1)^2.
+            while (mpz_cmp(right, m) >= 0) mpz_sub(right, right, m);
+        }
+        progress(o.factor_bits - i + 1);
+    }
+}
+
 // Benchmark verified square chains only. Never publish test residues or
 // reinterpret PRP timings as measurements of a P-1 workload.
 static unsigned tune_type(const Options& o, const Progress& start) {
@@ -301,7 +370,7 @@ static unsigned tune_type(const Options& o, const Progress& start) {
 
 int run(const Options& input, std::string* summary, std::string* submission) try {
     auto o = input;
-    Integer m, f, q, c, x, v, left, right;
+    Integer m, f, c, x, v, left, right;
     const auto factors = target(o,m,f,c);
     const auto id = "M" + std::to_string(o.p);
     auto ends = points(o.p, o.power);
@@ -390,29 +459,75 @@ int run(const Options& input, std::string* summary, std::string* submission) try
         }
     }
     if (!done && o.progress && !o.progress(o.p)) return 3;
-    const auto prepare = Clock::now();
-    if (o.power && folded.empty()) {
-        auto* stream = o.progress ? stdout : stderr;
-        ecm_ts_fprintf(stream, "prp_proof: phase=prepare done=0/1 p=%u power=%u batch=%u elapsed=0 ETA=-1 "
-                               "backend=pending prep=0 fold=0 at=%llu\n",
-                       o.p, o.power, o.gpu.batch, static_cast<unsigned long long>(std::time(nullptr)));
-        std::fflush(stream);
-    }
-    if (!store.point(o.p, x.v)) throw std::runtime_error("missing final residue");
-    mpz_set_ui(q.v, 9);
-    if (!mpz_invert(q.v, q.v, m.v)) throw std::runtime_error("noninvertible base");
-    mpz_mul(v.v, x.v, q.v);
-    mpz_mod(v.v, v.v, m.v);
-    mpz_mod(left.v, v.v, c.v);
+    const auto begin = o.preparation_start = Clock::now();
     mpz_sub_ui(f.v, f.v, 1);
-    mpz_set_ui(q.v, 3);
-    mpz_powm(right.v, q.v, f.v, c.v);
-    const bool passed = mpz_cmp(left.v, right.v) == 0;
+    o.factor_bits = mpz_sgn(f.v) ? unsigned(mpz_sizeinbase(f.v, 2)) : 0;
+    const bool generating = o.power && folded.empty();
+    auto last = begin;
+    const auto report = [&](unsigned done, const char* backend, double eta) {
+        if (!generating) return;
+        last = Clock::now();
+        auto* stream = o.progress ? stdout : stderr;
+        ecm_ts_fprintf(stream, "prp_proof: phase=prepare done=%u/%u p=%u power=%u batch=%u elapsed=%.6f ETA=-1 "
+                               "backend=%s prep=0 fold=0 at=%llu factor_bits=%u test=0 prep_eta=%.6f chain=%d\n",
+                       done, std::max(1u, o.factor_bits), o.p, o.power, o.gpu.batch,
+                       std::chrono::duration<double>(last - begin).count(), backend,
+                       static_cast<unsigned long long>(std::time(nullptr)), o.factor_bits, eta, int(o.chain_rate>0));
+        std::fflush(stream);
+    };
+    const double estimate = generating ? prepare_estimate(o) : -1;
+    report(0, "pending", estimate);
+    if (!store.point(o.p, x.v)) throw std::runtime_error("missing final residue");
+    const auto loaded = Clock::now();
+    divide_by_nine(v.v, x.v, m.v);
+    mpz_mod(left.v, v.v, c.v);
     if (o.stopped && o.stopped()) return 3;
     ecm_queue::OwnerLease out_lock((o.out / id).u8string(), 0, ".result.lock");
     std::string extra;
-    o.preparation_seconds = std::chrono::duration<double>(Clock::now() - prepare).count();
-    if (o.power) extra = proof(o, store, encode(x.v, o.p), std::move(folded));
+    const auto ready = Clock::now();
+    PreparationCost measured;
+    const Prepare check = [&](const Power3& power, const char* backend) {
+        if (o.stopped && o.stopped()) throw Interrupted{};
+        const auto setup=std::chrono::duration<double>(Clock::now()-begin).count();
+        if (generating && o.factor_bits) {
+            const auto fallback=o.chain_rate>0 ? (o.factor_bits-1)/o.chain_rate : -1;
+            report(1,backend,estimate>setup ? estimate-setup : fallback);
+        }
+        const auto start = Clock::now();
+        compare_power(o, right.v, f.v, m.v, power, [&](unsigned done) {
+            if (o.stopped && o.stopped()) throw Interrupted{};
+            const auto now = Clock::now();
+            if (done > 1 && done < o.factor_bits && now - last >= std::chrono::milliseconds(500)) {
+                const double elapsed = std::chrono::duration<double>(now - start).count();
+                report(done, backend, elapsed * (o.factor_bits - done) / (done-1));
+            }
+        });
+        o.test_seconds = std::chrono::duration<double>(Clock::now() - start).count();
+        mpz_mod(right.v, right.v, c.v);
+        measured={std::chrono::duration<double>(Clock::now()-begin).count()-o.test_seconds,o.test_seconds};
+        if (o.gpu.timings)
+            ecm_ts_fprintf(stderr, "prp_prepare: p=%u backend=%s factor_bits=%u read=%.6f divide=%.6f "
+                           "setup=%.6f test=%.6f total=%.6f compare64=%s\n", o.p, backend, o.factor_bits,
+                           std::chrono::duration<double>(loaded - begin).count(),
+                           std::chrono::duration<double>(ready - loaded).count(),
+                           std::chrono::duration<double>(start - ready).count(), o.test_seconds,
+                           std::chrono::duration<double>(Clock::now() - begin).count(), low(right.v, 64).c_str());
+        if (o.stopped && o.stopped()) throw Interrupted{};
+    };
+    if (!generating) {
+        // A complete proof cache hit remains usable without a device plan.
+#if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
+        if (!o.cpu && !o.power && o.factor_bits)
+            with_gpu_fold(o.p, o.gpu, [&](const FoldMul&, const Power3& power, const char* backend) {
+                check(power, backend);
+            });
+        else
+#endif
+            check({}, "cpu");
+    }
+    if (o.power) extra = proof(o, store, encode(x.v, o.p), std::move(folded), check);
+    if (generating && o.factor_bits) prepare_estimate(o,&measured);
+    const bool passed = mpz_cmp(left.v, right.v) == 0;
     std::ostringstream result;
     result << "{\"program\":{\"name\":\"" << ecm_program::name << "\",\"version\":\"" << ecm_program::version << "\"},";
     if (!o.aid.empty()) result << "\"aid\":\"" << o.aid << "\",";

@@ -676,6 +676,36 @@ void split_timestamp(const std::string &s, std::string &timestamp, std::string &
     plain = rest.substr(p);
 }
 
+void apply_iteration_event(std::vector<ProgressInfo>& active, const ProgressInfo& event) {
+    if (event.batch<2 || !event.proof_exponent) return;
+    const auto match = std::find_if(active.begin(),active.end(),[&](const auto& row) {
+        return event.lane ? row.lane==event.lane : row.proof_exponent==event.proof_exponent;
+    });
+    if (event.retired) {
+        if (match!=active.end() && match->proof_exponent==event.proof_exponent) active.erase(match);
+    } else if (!event.valid && event.lane) {
+        if (match!=active.end()) active.erase(match);
+        active.push_back(event);
+    } else if (match!=active.end() && match->proof_exponent==event.proof_exponent &&
+               match->batch==event.batch && match->prp==event.prp) {
+        auto current=event;
+        current.lane=match->lane;
+        current.prp_dc=match->prp_dc;
+        current.prp_cf=match->prp_cf;
+        *match=std::move(current);
+    }
+    // Use a common throughput for every active task, including the instant
+    // another slot moves from the main chain into proof generation or leaves.
+    double throughput=0;
+    for (const auto& row:active)
+        if (row.pm1_done<row.pm1_total && row.proof_phase.empty() && std::isfinite(row.iter_per_s))
+            throughput+=std::max(0.,row.iter_per_s);
+    for (auto& row:active) {
+        row.throughput=throughput;
+        row.s_per_curve=throughput>0 && row.proof_phase.empty() ? row.pm1_total/throughput : 0;
+    }
+}
+
 ParsedLine parse_line(const std::string &line) {
     ParsedLine out;
     out.text = strip_ansi(line);
@@ -724,6 +754,28 @@ ParsedLine parse_line(const std::string &line) {
         }
         return out;
     }
+    if (starts_with(p,"iteration_lane:")) {
+        char state[8]{},kind[8]{};
+        unsigned lane=0,batch=0,exponent=0;
+        const int fields=std::sscanf(p.c_str(),"iteration_lane: %7s lane=%u batch=%u p=%u kind=%7s",
+                                     state,&lane,&batch,&exponent,kind);
+        if (fields<4 || !lane || lane>batch || batch>512 || exponent<3) return out;
+        const bool end=std::strcmp(state,"end")==0;
+        if (!end && (fields!=5 || std::strcmp(state,"start") ||
+            (std::strcmp(kind,"pm1") && std::strcmp(kind,"prp") && std::strcmp(kind,"prpdc")))) return out;
+        auto& pr=out.progress;
+        pr.proof_exponent=exponent;
+        pr.lane=lane;
+        pr.batch=batch;
+        pr.retired=end;
+        pr.pm1=std::strcmp(kind,"pm1")==0;
+        pr.prp=!end && !pr.pm1;
+        pr.prp_dc=std::strcmp(kind,"prpdc")==0;
+        long long cf=0;
+        pr.prp_cf=pr.prp && read_kv_int(p,"cf",cf) && cf==1;
+        pr.eta_s=-1;
+        return out;
+    }
     if (starts_with(p,"PRP M") || starts_with(p,"verifying proof:")) {
         out.kind=LogKind::Event;
         return out;
@@ -735,6 +787,9 @@ ParsedLine parse_line(const std::string &line) {
         pr.valid=pr.prp=true;
         pr.gpu=sample.backend=="cuda" || sample.backend=="opencl";
         pr.proof_exponent=sample.p;
+        pr.batch=sample.batch;
+        pr.factor_bits=sample.factor_bits;
+        pr.prepare_eta=sample.prep_eta;
         pr.proof_phase=sample.phase;
         pr.pm1_done=sample.done;
         pr.pm1_total=sample.total;
@@ -762,6 +817,19 @@ ParsedLine parse_line(const std::string &line) {
         read_kv_token(p,"phase",pr.pm1_phase);
         read_after(p," iter_per_s=",pr.iter_per_s);
         read_after(p," s_per_curve=",pr.s_per_curve);
+        long long lane=0,batch=0,exponent=0;
+        if (read_kv_int(p,"lane",lane)) {
+            if (!read_kv_int(p,"batch",batch) || !read_kv_int(p,"p",exponent) ||
+                lane<1 || lane>batch || batch>512 || exponent<3 || exponent>INT32_MAX ||
+                (pr.prp && pr.pm1_total!=static_cast<unsigned>(exponent))) {
+                pr={};
+                return out;
+            }
+            pr.lane=unsigned(lane);
+            pr.batch=unsigned(batch);
+            pr.proof_exponent=unsigned(exponent);
+            read_after(p," throughput=",pr.throughput);
+        }
         read_after(p," elapsed=",pr.elapsed_s);
         if (!read_after(p," ETA=",pr.eta_s)) pr.eta_s=-1;
         out.kind=LogKind::Progress;

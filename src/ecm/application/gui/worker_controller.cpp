@@ -302,7 +302,7 @@ bool WorkerController::start(int index,bool detailed_trace,WorkerStart origin) {
             w.stage2_cpu_layout.reset();
             w.stage1_handoff.use_reported_worker=true;
             update_local_handoff(w);
-            w.stage1_ntt={};w.progress={};w.resume_pct=-1;w.last_traced_pct=-1;
+            w.stage1_ntt={};w.progress={};w.iteration_lanes.clear();w.resume_pct=-1;w.last_traced_pct=-1;
             trace("worker "+std::to_string(w.index)+": started pid="+std::to_string(w.proc->pid())+
                   (detailed_trace?" cmd="+w.proc->command_line():""));return true;
         }
@@ -502,7 +502,7 @@ void WorkerController::tick() {
             w.stage1_execution = {};
             w.stage2_cpu_layout.reset();
             update_local_handoff(w);
-            w.stage1_ntt={};w.progress={};w.resume_pct=-1;w.last_traced_pct=-1;
+            w.stage1_ntt={};w.progress={};w.iteration_lanes.clear();w.resume_pct=-1;w.last_traced_pct=-1;
         }
         WorkerProc::DrainedOutput d;
         w.proc->drain(d);
@@ -525,12 +525,17 @@ void WorkerController::tick() {
         if(!d.application_version.empty())w.application_version=d.application_version;
         w.progress_lines += d.progress_lines;
         if(d.stage1_task_started) {
-            w.progress={};w.resume_pct=-1;w.last_traced_pct=-1;
+            w.progress={};w.iteration_lanes.clear();w.resume_pct=-1;w.last_traced_pct=-1;
             w.hist_s_per_curve.clear();w.pm1_iter_history.clear();w.stage1_ntt={};
         }
         if(d.stage1_ntt.valid)w.stage1_ntt=d.stage1_ntt;
-        if (d.last_progress.valid) {
-            w.progress = !stage2_average_&&w.stage2&&d.stage2.valid?d.stage2.progress(false):d.last_progress;
+        for (const auto& event:d.iteration_events) apply_iteration_event(w.iteration_lanes,event);
+        const bool retired_batch=!d.iteration_events.empty() && w.iteration_lanes.empty();
+        if (!d.iteration_events.empty())
+            w.progress=retired_batch?ProgressInfo{}:w.iteration_lanes.front();
+        if (d.last_progress.valid && !retired_batch) {
+            if (w.iteration_lanes.empty())
+                w.progress = !stage2_average_&&w.stage2&&d.stage2.valid?d.stage2.progress(false):d.last_progress;
             // Sample for the chart. The driver emits progress lines at a decaying rate, so
             // every line is worth keeping when it carries new information. The series holds
             // SECONDS PER CURVE (see WorkerView::hist_s_per_curve).
@@ -544,8 +549,9 @@ void WorkerController::tick() {
                 w.hist_s_per_curve.push_back(static_cast<float>(w.progress.s_per_curve));
             }
             const std::size_t cap = 600;
-            if((w.progress.pm1 || w.progress.prp) && w.progress.iter_per_s>0) {
-                w.pm1_iter_history.push_back(static_cast<float>(w.progress.iter_per_s));
+            const auto rate=d.last_progress.throughput>0 ? d.last_progress.throughput : d.last_progress.iter_per_s;
+            if((w.progress.pm1 || w.progress.prp) && rate>0) {
+                w.pm1_iter_history.push_back(static_cast<float>(rate));
                 if(w.pm1_iter_history.size()>cap) w.pm1_iter_history.erase(w.pm1_iter_history.begin());
             }
             if (w.hist_s_per_curve.size() > cap) {

@@ -30,6 +30,10 @@
       <Item id="pn.work_cache_hours" name="Cache hours" />
       <Item id="pn.stage2_backlog_hours" name="Stage2 backlog hours" />
       <Item id="prp.prepare" name="Prepare proof" />
+      <Item id="worker.lanes_active" name="active" />
+      <Item id="worker.lanes_show" name="Show all active tasks" />
+      <Item id="worker.lanes_hide" name="Show the first active task" />
+      <Item id="worker.lanes_speed" name="Task iterations divided by total throughput. ETA uses each task’s own rate." />
       <Item id="prp.fold" name="Fold proof" />
       <Item id="prp.verify" name="Verify proof" />
       <Item id="prp.complete" name="Proof verified" />

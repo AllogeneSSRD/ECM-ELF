@@ -75,15 +75,20 @@ int main(int argc, char** argv) {
                 return std::filesystem::exists(marker);
             };
             out("START: Pminus1=1,2,1242271,-1,32768,10000000000\n");
-            out("pm1_stage1_batch: length=65536 batch=6 available=6 target=95%% B2=10000000000\n");
-            out("pm1_stage1_pool: active=6 batch=6 B2=10000000000 task=Pminus1=1,2,1242271,-1,32768,10000000000\n");
-            out("pm1_stage1_progress: iter=0/283500 0.00%%\n");
+            out("pm1_stage1_batch: length=65536 batch=2 available=2 target=95%% B2=10000000000\n");
+            out("iteration_lane: start lane=1 batch=2 p=1242271 kind=pm1\n");
+            out("iteration_lane: start lane=2 batch=2 p=1242299 kind=pm1\n");
+            out("pm1_stage1_pool: active=2 batch=2 B2=10000000000 task=Pminus1=1,2,1242271,-1,32768,10000000000\n");
+            out("pm1_stage1_progress: iter=0/47250 iter_per_s=0 ETA=-- batch=2 p=1242271 lane=1\n");
             if(!wait("show-ntt"))return 5;
             out("pm1_stage1_ntt: length=65536 bpw=19 shape=1:4x4x4096:0 graph=4 cached_powers=0\n");
-            out("pm1_stage1_progress: iter=6912/283500 2.44%%\n");
+            out("pm1_stage1_progress: iter=6912/47250 iter_per_s=100 ETA=403.38 batch=2 p=1242271 lane=1\n");
+            out("pm1_stage1_progress: iter=10000/30000 iter_per_s=200 ETA=100 batch=2 p=1242299 lane=2\n");
             if(!wait("retire-lanes"))return 5;
-            out("pm1_stage1_pool: active=4 batch=6\n");
-            out("pm1_stage1_progress: iter=10000/189000 5.29%%\n");
+            out("iteration_lane: end lane=1 batch=2 p=1242271\n");
+            out("pm1_stage1_pool: active=1 batch=2 B2=10000000000 task=Pminus1=1,2,1242299,-1,32768,10000000000\n");
+            out("iteration_lane: start lane=1 batch=2 p=1242331 kind=pm1\n");
+            out("pm1_stage1_progress: iter=0/60000 iter_per_s=0 ETA=-- batch=2 p=1242331 lane=1\n");
             HANDLE stop=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(std::strtoull(arg_value("--stage1-stop-handle").c_str(),nullptr,10)));
             return stop&&WaitForSingleObject(stop,10000)==WAIT_OBJECT_0?1:5;
         }

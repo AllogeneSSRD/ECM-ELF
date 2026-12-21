@@ -65,8 +65,11 @@ set_property(SOURCE ${_gui_config_sources} ${_gui_model_sources}
     "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/config_identity_test.cpp"
     "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/gpu_clock_test.cpp"
     APPEND PROPERTY OBJECT_DEPENDS "${_old}/log_parse.h"
+        "${_old}/worker_proc.h" "${_old}/worker_controller.h"
         "${ECM_GUI_V2_ROOT}/include/ecm/stage1/prp_proof_progress.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/ui/worker_presentation.h")
+set_property(SOURCE worker_web.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/worker_web_page.h")
 # These sources share the App layout. Keep the dependency visible to NMake
 # when the localized MSVC include scan misses headers.
 set_property(SOURCE app.cpp main_win32.cpp views/pages.cpp views/settings_window.cpp

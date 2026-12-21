@@ -172,6 +172,7 @@ foreach(_source IN LISTS ECM_STAGE1_COMMON_SOURCES)
 endforeach()
 foreach(_source include/ecm/io/results.h src/io/json.h src/io/prp_assignment.h
                 src/common/prpcf/chain.h src/common/prpcf/prpcf.h include/ecm/stage1/prp_power.h
+                include/ecm/stage1/prp_proof_progress.h src/cuda/stage1/pm1_workflow.h
                 src/application/cli/stages.h include/ecm/platform/gpu_worker.h
                 include/ecm/platform/worker_process.h
                 src/common/group_order/group_order.h src/common/group_order/backends.h

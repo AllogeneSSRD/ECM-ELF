@@ -766,6 +766,8 @@ class Cycle {
                 info.set("rate_source", str(p.rate_source));
                 info.set("remaining", num(p.remaining));
                 info.set("proof_seconds", num(p.proof_seconds));
+                info.set("factor_bits", num(p.factor_bits));
+                info.set("prepare_ms", num(p.prepare_ms));
                 if (!p.proof_phase.empty()) {
                     info.set("proof_phase", str(p.proof_phase));
                     info.set("proof_done", num(p.proof_done));

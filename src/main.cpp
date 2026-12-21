@@ -1089,7 +1089,9 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             struct Lane {
                 std::string ticket, summary;
                 ecm_prpcf::Assignment task;
-                unsigned first = 0, current = 0;
+                unsigned current = 0;
+                double elapsed = 0;
+                ecm_stage1_gpu_progress::SpeedWindow speed{};
                 bool started = false;
             };
             std::vector<Lane> lanes(1);
@@ -1184,7 +1186,6 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             const auto base = completion_receipt(paths);
             std::vector<ecm_prpcf::Options> jobs(count);
             std::vector<std::string> receipts(count, base);
-            uint64_t total = 0;
             for (size_t i = 0; i < count; ++i) {
                 const auto& task = lanes[i].task;
                 auto& job = jobs[i];
@@ -1195,6 +1196,7 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                 job.factors = task.factors;
                 job.cpu = cpu;
                 job.gpu = gpu;
+                job.gpu.batch = unsigned(count);
                 job.checkpoint_ms = opt.persistence.ckpt_ms;
                 job.stopped = ecm_stage1_stop_requested;
                 if (cfg.prp_cf_proof) {
@@ -1212,10 +1214,13 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                     if (same_path(destination, job.out / ("M"+std::to_string(job.p)+suffix)))
                         throw std::invalid_argument("PRP submission conflicts with a local artifact");
                 }
-                total += job.p;
             }
 
             ecm_ts_fprintf(stdout, "prp_batch: batch=%zu available=%zu limit=%u\n", count, exponents.size(), limit);
+            for (size_t i = 0; i < count; ++i)
+                ecm_ts_fprintf(stdout, "iteration_lane: start lane=%zu batch=%zu p=%u kind=%s cf=%u\n",
+                               i + 1, count, jobs[i].p, lanes[i].task.dc ? "prpdc" : "prp",
+                               unsigned(!jobs[i].factors.empty()));
             std::mutex progress_lock;
             const auto start = Clock::now();
             const auto compute = [&](size_t index) -> std::optional<CompletedWorktodo> {
@@ -1225,15 +1230,22 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                                job.p, lane.task.residue_type, job.power, job.out.u8string().c_str());
                 job.progress = [&](unsigned position) {
                     std::lock_guard<std::mutex> lock(progress_lock);
-                    if (!lane.started) { lane.first = position; lane.started = true; }
-                    lane.current = position;
-                    uint64_t current = 0, first = 0;
-                    for (const auto& item : lanes) { current += item.current; first += item.first; }
                     const double seconds = std::chrono::duration<double>(Clock::now()-start).count();
-                    const double rate = seconds > 0 ? (current-first)/seconds : 0;
-                    ecm_ts_fprintf(stdout,"prp_progress: iter=%llu/%llu iter_per_s=%.3f elapsed=%.3f ETA=%.3f batch=%zu p=%u lane_iter=%u\n",
-                        (unsigned long long)current, (unsigned long long)total, rate, seconds,
-                        rate > 0 ? (total-current)/rate : -1., count, job.p, position);
+                    if (lane.started && position > lane.current)
+                        lane.speed.add(position - lane.current, 1000. * (seconds - lane.elapsed));
+                    lane.current = position;
+                    lane.started = true;
+                    lane.elapsed = seconds;
+                    const double rate = 1000. * lane.speed.speed();
+                    double throughput = 0;
+                    for (size_t i = 0; i < count; ++i)
+                        if (i == index || lanes[i].current < jobs[i].p)
+                            throughput += 1000. * lanes[i].speed.speed();
+                    const double eta = position == job.p ? 0. : rate > 0 ? (job.p-position)/rate : -1.;
+                    ecm_ts_fprintf(stdout,"prp_progress: iter=%u/%u iter_per_s=%.3f elapsed=%.3f ETA=%.3f "
+                        "batch=%zu p=%u lane=%zu throughput=%.3f s_per_curve=%.6f\n",
+                        position, job.p, rate, seconds, eta, count, job.p, index+1, throughput,
+                        throughput > 0 ? job.p/throughput : 0.);
                     std::fflush(stdout);
                     return true;
                 };
@@ -1259,6 +1271,11 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                         continue;
                     --left;
                     advanced = true;
+                    ecm_ts_fprintf(stdout, "iteration_lane: end lane=%zu batch=%zu p=%u\n", i + 1, count, jobs[i].p);
+                    {
+                        std::lock_guard<std::mutex> lock(progress_lock);
+                        lanes[i].current = jobs[i].p;
+                    }
                     try {
                         auto done = future.get();
                         if (!done) { failed = true; continue; }
@@ -1364,7 +1381,7 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             size_t running=0, serial=0, focused=0;
             const auto prepare_lane = [&](size_t lane) {
                 bounds[lane]=effective_b2(tasks[lane]);
-                progress.admit(lane);
+                progress.admit(lane, tasks[lane].p);
                 admitted[lane]=++serial;
                 ++running;
             };

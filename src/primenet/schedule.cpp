@@ -1,4 +1,5 @@
 #include "client.h"
+#include "ecm/integer.h"
 #include "io/stage2_handoff.h"
 #include "io/stage1_binary.h"
 #include "sync/stage2.h"
@@ -7,6 +8,21 @@
 
 namespace primenet {
 namespace {
+// Use the bit length of the actual Type 5 exponent. Adding the individual
+// lengths overcounts multi-factor assignments.
+unsigned factor_bits(const ecm_prpcf::Assignment &task) {
+    ecm_edwards::Integer product, factor;
+    mpz_set_ui(product.v, 1);
+    for (const auto &s : task.factors) {
+        if (s.size() > task.p || mpz_set_str(factor.v, s.c_str(), 10) || mpz_cmp_ui(factor.v, 2) < 0)
+            return 0;
+        mpz_mul(product.v, product.v, factor.v);
+        if (mpz_sizeinbase(product.v, 2) > task.p) return 0;
+    }
+    mpz_sub_ui(product.v, product.v, 1);
+    return unsigned(mpz_sizeinbase(product.v, 2));
+}
+
 struct Load {
     uint64_t first = 0, second = 0, open = 0, s1 = 0, s2 = 0;
     bool busy = false, blocked = false;
@@ -168,7 +184,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                     const auto rank = w.s1.worktodo_priority.rank(a.dc ? ecm_config::QueueKind::PrpDC
                                                                        : ecm_config::QueueKind::Prp);
                     prps[worker].push_back({jobs.has(a.aid) ? a.aid : std::string{}, unsigned(a.p), int(rank),
-                                            positions[worker]});
+                                            positions[worker], factor_bits(a)});
                 }
                 if (!parsed || !jobs.has(a.aid)) {
                     if (!done) {

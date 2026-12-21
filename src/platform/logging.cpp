@@ -11,6 +11,7 @@ bool ecm_visit_log_lines(const std::string &path,const std::function<void(const 
 #include "ecm/application/configuration/runtime.h"
 
 #include <chrono>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <cstdlib>
@@ -53,6 +54,7 @@ std::string g_stdio_pending;
 // a task. See docs/usage/GUI.md
 double g_progress_log_seconds = 60.0;
 double g_last_progress_log_s = -1.0e18;
+std::array<double,512> g_pm1_progress_log_s{};
 
 // Wall-clock seconds for the file gate. Monotonic (steady_clock) on purpose: a system
 // clock jump (NTP, DST) must not silence the log for an hour or unlock a burst of lines.
@@ -90,13 +92,25 @@ ProgressLine classify_progress_line(const char* text) {
 }
 
 // Does the file get this progress line? Updates the gate when it says yes.
-bool file_wants_progress(ProgressLine line) {
+bool file_wants_progress(const char* text) {
+    const auto line=classify_progress_line(text);
     if (line != ProgressLine::Intermediate) return true;
     if (g_progress_log_seconds < 0.0) return true;          // every line
     if (g_progress_log_seconds == 0.0) return false;        // never
     const double now = now_seconds_monotonic();
-    if (now - g_last_progress_log_s < g_progress_log_seconds) return false;
-    g_last_progress_log_s = now;
+    // One frequently reporting P-1 task must not use up every sibling's
+    // file-log interval. The console and native GUI still receive all rows.
+    auto* last=&g_last_progress_log_s;
+    const std::string_view message(text);
+    if (message.rfind("pm1_stage1_progress:",0)==0) {
+        const auto pos=message.find(" lane=");
+        if (pos!=message.npos) {
+            const auto slot=std::strtoul(text+pos+6,nullptr,10);
+            if (slot && slot<=g_pm1_progress_log_s.size()) last=&g_pm1_progress_log_s[slot-1];
+        }
+    }
+    if (now - *last < g_progress_log_seconds) return false;
+    *last = now;
     return true;
 }
 
@@ -444,6 +458,7 @@ void ecm_log_set_progress_log_seconds(double seconds) {
     std::lock_guard<std::mutex> lk(g_log_mutex);
     g_progress_log_seconds = seconds;
     g_last_progress_log_s = now_seconds_monotonic();   // the next window starts now
+    g_pm1_progress_log_s.fill(g_last_progress_log_s);
 }
 
 double ecm_log_progress_log_seconds() {
@@ -489,7 +504,7 @@ static int write_timestamped(FILE *stream, const char *fmt, va_list ap, const ch
         va_copy(apc, ap);
         const int n = std::vsnprintf(buf, sizeof(buf), fmt, apc);
         va_end(apc);
-        if (n >= 0 && file_wants_progress(classify_progress_line(buf))) {
+        if (n >= 0 && file_wants_progress(buf)) {
             if (static_cast<size_t>(n) < sizeof(buf)) {
                 append_mirror(g_stdio_pending, std::string_view(buf, n));
             } else {

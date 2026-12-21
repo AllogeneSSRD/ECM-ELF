@@ -45,6 +45,7 @@ struct WorkerView {
 
     // Live state (M2).
     ProgressInfo progress;
+    std::vector<ProgressInfo> iteration_lanes;
     long long progress_lines = 0;
     long long tasks_done = 0;         // Completed queue rows observed by this GUI's current Worker record.
     long long hits = 0;               // Distinct factors per task, accumulated across that record.

@@ -76,6 +76,7 @@ public:
         long long progress_lines = 0;
         long long tasks_done = 0;          // Newly confirmed queue rows, excluding queue-summary duplicates.
         ProgressInfo last_progress;
+        std::vector<ProgressInfo> iteration_events;
         std::string last_start_line;       // newest START or P-1 pipeline focus
         std::string application_version;    // version reported by the running executable
         std::vector<HitInfo> hits;         // New distinct factors within the current task.

@@ -139,13 +139,14 @@ const std::string &tail(const Config &c, const Worker &w) {
     return data;
 }
 
-// iter_per_s is the SUM across the batch. Prefer the slope of lane_iter in
-// the same run, which also works when another lane finishes or stalls.
+// New logs carry per-task iter and iter_per_s. In older logs only lane_iter
+// was per-task. Never divide the new rate by the batch width a second time.
 void from_log(const Config &c, const Worker &w, unsigned p, PrpReading &out) {
     const auto &data = tail(c, w);
     const auto tag = "[Worker #" + std::to_string(w.number) + "]";
     double beginning = 0, last = 0, average = 0;
     unsigned first = 0, step = 0, batch = 0;
+    bool individual = false;
     size_t pos = 0;
     while ((pos = data.find("prp_progress:", pos)) != data.npos) {
         const auto start = data.rfind('\n', pos) + 1;
@@ -157,21 +158,26 @@ void from_log(const Config &c, const Worker &w, unsigned p, PrpReading &out) {
         pos = end + 1;
         if (prefix.find(tag) == prefix.npos && (w.number != 1 || prefix.find("[Worker #") != prefix.npos))
             continue;
-        unsigned n = 0, lane = 0, width = 0;
+        unsigned n = 0, lane = 0, width = 0, total = 0, slot = 0;
         double rate = 0, elapsed = 0;
-        if (std::sscanf(
+        const bool current = std::sscanf(line,
+            "prp_progress: iter=%u/%u iter_per_s=%lf elapsed=%lf ETA=%*s batch=%u p=%u lane=%u",
+            &lane, &total, &rate, &elapsed, &width, &n, &slot) == 7;
+        if (current && (!slot || slot > width || total != n)) continue;
+        if ((!current && std::sscanf(
                 line, "prp_progress: iter=%*s iter_per_s=%lf elapsed=%lf ETA=%*s batch=%u p=%u lane_iter=%u",
-                &rate, &elapsed, &width, &n, &lane) != 5 ||
+                &rate, &elapsed, &width, &n, &lane) != 5) ||
             n != p || !width || width > 512 || lane > n || !std::isfinite(elapsed) || elapsed < 0)
             continue;
-        if (!batch || width != batch || elapsed < last || lane < step || elapsed - beginning > 180) {
+        if (!batch || current != individual || width != batch || elapsed < last || lane < step || elapsed - beginning > 180) {
             beginning = elapsed;
             first = lane;
         }
         step = lane;
         last = elapsed;
         batch = width;
-        average = rate / width;
+        individual = current;
+        average = current ? rate : rate / width;
     }
     if (!batch || last < 5 || !step)
         return;
@@ -187,11 +193,11 @@ void from_log(const Config &c, const Worker &w, unsigned p, PrpReading &out) {
             return;
         out.sample_age = age(stamp);
         out.rate = rate;
-        out.source = slope > 0 ? "lane_log" : "batch_log";
+        out.source = slope > 0 || individual ? "lane_log" : "batch_log";
     }
 }
 
-double cost(double p) { return p * std::log2(p) * std::log2(std::log2(p)); }
+double cost(double p) { return ecm_prpcf::prp_cost(p); }
 uint64_t seconds(double value) { return uint64_t(std::ceil(std::clamp(value, 1., double(INT32_MAX)))); }
 
 using ProofSample = ecm_prpcf::ProofSample;
@@ -202,6 +208,10 @@ unsigned proof_power(const Worker &w, unsigned exponent) {
 
 bool cpu_proof(const Worker &w, unsigned exponent) {
     return w.s1.execution_target == "cpu" || exponent < ecm_stage1::prpll_short_carry_min_exponent;
+}
+
+std::string timing_group(unsigned power, unsigned batch, bool chain) {
+    return std::to_string(power) + (chain ? "-chain-" : "-endpoint-") + std::to_string(batch);
 }
 
 // A worker can finish and publish a proof between two syncs. Retain that
@@ -228,27 +238,34 @@ std::map<unsigned, ProofSample> proof_samples(const Config &c, const Worker &w, 
             v.power != proof_power(w, v.p))
             continue;
         const auto span = (v.p + (1u << v.power) - 1) >> v.power;
-        if (v.phase == "prepare") {
-            if (v.total != 1 || v.done) continue;
-        } else {
+        if (v.phase != "prepare" || v.backend != "pending") {
             if (v.backend != "cpu" && v.backend != "cuda" && v.backend != "opencl") continue;
             if (cpu_proof(w, v.p) != (v.backend == "cpu")) continue;
             if (v.backend != "cpu" && (w.s1.gpu_backend == "cuda" || w.s1.gpu_backend == "opencl") &&
                 v.backend != w.s1.gpu_backend) continue;
-            if (v.total != (v.phase == "fold" ? (1u << v.power) - 1 + v.power : span)) continue;
         }
+        if (v.phase == "prepare") {
+            if (v.total != std::max(1u, v.factor_bits) || v.done > v.factor_bits) continue;
+        } else if (v.total != (v.phase == "fold" ? (1u << v.power) - 1 + v.power : span)) continue;
         if (v.phase == "complete") {
-            if (v.done != span || v.fold <= 0 || v.elapsed <= 0) continue;
-            auto &saved = field(field(latch, "proof_timing"), std::to_string(v.power));
-            if (count(saved, "at") < v.at && v.prep + v.fold + v.elapsed < 7 * 86400) {
+            if (v.done != span || v.fold <= 0 || v.elapsed <= 0 || v.prep + v.fold + v.elapsed >= 7 * 86400)
+                continue;
+            auto &history = field(latch, "proof_timing");
+            const auto remember = [&](Json &saved) {
+                if (count(saved, "at") >= v.at) return;
                 saved.set("at", num(v.at));
                 saved.set("profile", str(profile));
                 saved.set("exponent", num(v.p));
                 saved.set("batch", num(v.batch));
                 saved.set("prep_ms", num(uint64_t(std::ceil(v.prep * 1000))));
+                saved.set("factor_bits", num(v.factor_bits));
+                saved.set("test_us", num(uint64_t(std::round(v.test * 1e6))));
                 saved.set("fold_ms", num(uint64_t(std::ceil(v.fold * 1000))));
                 saved.set("verify_ms", num(uint64_t(std::ceil(v.elapsed * 1000))));
-            }
+            };
+            remember(field(history, std::to_string(v.power)));
+            if (v.ran_chain>=0)
+                remember(field(history, timing_group(v.power,v.batch,v.ran_chain!=0)));
         }
         if (now - v.at <= 1800 && v.at >= latest[v.p].at)
             latest[v.p] = v;
@@ -256,20 +273,29 @@ std::map<unsigned, ProofSample> proof_samples(const Config &c, const Worker &w, 
     return latest;
 }
 
-uint64_t proof_time(const Worker &w, const Json &latch, const std::string &profile, unsigned exponent, unsigned power,
-                    uint64_t now, const ProofSample &v, double rate) {
+uint64_t proof_time(const Worker &w, const Json &latch, const std::string &profile, const PrpLane &lane, unsigned power,
+                    uint64_t now, const ProofSample &v, double rate, unsigned width, uint64_t &prepare_ms) {
+    const auto exponent = lane.exponent;
     if (!power) return 0;
     if (v.phase == "complete") return 1;
     if (v.eta > 0) return seconds(v.eta);
-    const auto &sample = latch.get("proof_timing").get(std::to_string(power));
+    const auto &history = latch.get("proof_timing");
+    const auto &matching = history.get(timing_group(power, v.batch ? v.batch : width, v.ran_chain!=0));
+    const auto usable = [&](const Json &sample) {
+        const auto ref = count(sample, "exponent"), at = count(sample, "at");
+        return sample.get("profile").text() == profile && at <= now && now - at <= 7 * 86400 &&
+               ref >= 3 && ref <= INT32_MAX && cpu_proof(w, exponent) == cpu_proof(w, unsigned(ref)) &&
+               exponent >= .5 * ref && exponent <= 2. * ref;
+    };
+    const auto &sample = usable(matching) ? matching : history.get(std::to_string(power));
     const auto ref = count(sample, "exponent");
-    const auto at = count(sample, "at");
     double prep = 0, fold = 0, verify = 0;
-    if (sample.get("profile").text() == profile && at <= now && now - at <= 7 * 86400 &&
-        ref >= 3 && ref <= INT32_MAX && cpu_proof(w, exponent) == cpu_proof(w, unsigned(ref)) &&
-        exponent >= .5 * ref && exponent <= 2. * ref) {
+    if (usable(sample)) {
         const double scale = cost(exponent) / cost(double(ref));
-        prep = count(sample, "prep_ms") * .001 * scale;
+        const auto bits = count(sample, "factor_bits");
+        const double test = count(sample, "test_us") * .000001;
+        const double duration = count(sample, "prep_ms") * .001;
+        prep = ecm_prpcf::PreparationCost{duration-test,test}.seconds(lane.factor_bits, bits<=ref?bits:0, scale);
         fold = count(sample, "fold_ms") * .001 * scale;
         verify = count(sample, "verify_ms") * .001 * scale;
     }
@@ -279,6 +305,13 @@ uint64_t proof_time(const Worker &w, const Json &latch, const std::string &profi
             return seconds(v.elapsed * (span - v.done) / v.done);
         if (!verify && usable_rate(rate)) verify = span / rate;
         return verify ? seconds(verify) : 0;
+    }
+    if (v.phase.empty() || v.phase == "prepare") {
+        if (v.phase == "prepare") {
+            if (v.prep_eta >= 0) prep = v.prep_eta;
+            else if (prep) prep = std::max(0., prep - v.elapsed);
+        }
+        if (prep > 0) prepare_ms = uint64_t(std::ceil(std::min(prep, double(INT32_MAX)) * 1000));
     }
     if (!fold) return 0;
     if (v.phase == "fold")
@@ -386,8 +419,10 @@ PrpLoad measure_prp(const Config &c, const Worker &w, std::vector<PrpLane> &lane
         const auto power = proof_power(w, lane.exponent);
         const auto sample = proofs.find(lane.exponent);
         const ProofSample empty;
-        const auto &proof = endpoint && sample != proofs.end() ? sample->second : empty;
-        const auto extra = proof_time(w, latch, profile, lane.exponent, power, now, proof, rate);
+        const auto &proof = endpoint && sample != proofs.end() &&
+            (!sample->second.factor_bits || sample->second.factor_bits == lane.factor_bits) ? sample->second : empty;
+        uint64_t prepare_ms = 0;
+        const auto extra = proof_time(w, latch, profile, lane, power, now, proof, rate, width, prepare_ms);
         uint64_t work = 0;
         if (endpoint)
             work = power ? extra : 1;
@@ -409,6 +444,8 @@ PrpLoad measure_prp(const Config &c, const Worker &w, std::vector<PrpLane> &lane
         p.proof_done = proof.done;
         p.proof_total = proof.total;
         p.proof_seconds = extra;
+        p.prepare_ms = prepare_ms;
+        p.factor_bits = lane.factor_bits;
         p.remaining = work;
         p.eta = work && !unknown_before ? std::min<uint64_t>(INT32_MAX, load.seconds + work) : 0;
         p.error = v.error;

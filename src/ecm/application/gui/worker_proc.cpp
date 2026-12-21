@@ -353,7 +353,10 @@ void WorkerProc::drain(DrainedOutput &out) {
                 stage1_ntt_status_.start(task_display(pl.start_line).curves);
                 out.stage1_ntt_curve_time_sample=false;
                 stage1_ntt_received=true;out.stage1_task_started=true;out.last_progress={};
+                out.iteration_events.clear();
             }
+            if (pl.progress.batch>1 && pl.progress.proof_exponent)
+                out.iteration_events.push_back(pl.progress);
             if (pl.plain.rfind("pm1_stage1_ntt:",0)==0 || pl.stage1.details.count("active")) {
                 for (const auto& [key,value]:pl.stage1.details)
                     out.stage1.details[key]=value;

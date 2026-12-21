@@ -28,17 +28,19 @@ class BatchProgress {
         uint64_t cursor=0, total=0, old_b1=0, target_b1=0;
         const char* phase=nullptr;
         ecm_stage1_gpu_progress::SpeedWindow speed{};
+        unsigned p=0;
+        Clock::time_point last{};
         bool active=false;
         std::string ntt;
     };
     std::vector<Lane> lanes_;
     std::mutex mutex_;
-    Clock::time_point begin_{}, last_{};
+    Clock::time_point begin_{};
     size_t head_=0;
-    void report(bool force, double completed_speed = 0);
+    void report(size_t index, bool force);
 public:
     explicit BatchProgress(size_t lanes) : lanes_(lanes) {}
-    void admit(size_t lane);
+    void admit(size_t lane, unsigned p);
     void retire(size_t lane);
     void pool(size_t active, size_t head, const Pm1Task* focus, uint64_t b2);
     void ready(size_t lane, std::string ntt);

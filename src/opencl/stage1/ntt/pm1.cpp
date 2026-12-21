@@ -169,12 +169,12 @@ void ecm_prpcf::with_gpu_fold(unsigned p, const GpuOptions& config, const FoldWo
     with_prp_lane(p, config, [&](auto& engine, auto&) {
         engine.begin_guard();
         device_fold(work, "opencl", [&](unsigned s, const Words& w) { engine.write(s, w); }, engine,
-                    [&] { engine.step(0, 1); }, [&](unsigned s) {
+                    [&](unsigned bit) { engine.step(bit, 1); }, [&](unsigned s) {
                         engine.check_guard();
                         auto value = engine.read(s);
                         engine.begin_guard();
                         return value;
-                    });
+                    }, p);
     });
 }
 

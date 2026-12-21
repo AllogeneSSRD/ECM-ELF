@@ -180,7 +180,8 @@ struct TaskProgress {
     uint64_t remaining = 0;
     std::string rate_source, error, proof_phase;
     unsigned proof_done = 0, proof_total = 0;
-    uint64_t proof_seconds = 0;
+    uint64_t proof_seconds = 0, prepare_ms = 0;
+    unsigned factor_bits = 0;
     bool active = false, finished = false, source_present = false, blocked = false;
     bool source_done = false, cofactor = false, handoff_pending = false, cancelled_prefix = false;
     std::map<int, uint64_t> assigned;
@@ -190,6 +191,7 @@ struct PrpLane {
     unsigned exponent;
     int rank;
     size_t position;
+    unsigned factor_bits;
 };
 struct PrpLoad {
     uint64_t seconds = 0, tasks = 0;

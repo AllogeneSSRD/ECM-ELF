@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -184,6 +185,18 @@ ntt_max_batch_pm1={limit}
         (work / "stage1.log").write_bytes(result.stdout)
         assert bool(result.returncode) == (bad in rows), result.stdout[-1100:]
         assert (b"prp_batch: batch=2" in result.stdout) == (name in ("parallel", "failure", "inherit"))
+        if name == "parallel":
+            samples = re.findall(rb"prp_progress: iter=(\d+)/(\d+) iter_per_s=([\d.]+) elapsed=[\d.]+ "
+                                 rb"ETA=([-\d.]+) batch=2 p=(\d+) lane=(\d+) throughput=([\d.]+) s_per_curve=([\d.]+)",
+                                 result.stdout)
+            assert {int(p) for *_, p, lane, rate, seconds in samples} == {29, 31}
+            for step, total, speed, eta, p, lane, rate, seconds in samples:
+                assert total == p and int(step) <= int(p) and int(lane) == (1 if p == b"29" else 2)
+                if float(rate):
+                    assert abs(float(seconds) - int(total) / float(rate)) < 0.00001
+                if step == total:
+                    assert float(eta) == 0
+            assert b"lane_iter=" not in result.stdout and b"iter=60/60" not in result.stdout
         assert "PRP=1,2,17,-1" in queue.read_text()
         assert not (work / "cache/prpcf").exists()
         assert all((r in queue.read_text()) == (r == bad) for r in rows)
