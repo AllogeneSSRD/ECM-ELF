@@ -72,6 +72,9 @@ Queue input and Stage2 handoff:
   Queue curve/param/count are configured in TOML or the work line. --param,
   --curve, -gpucurves and -save/-savea are direct-run options. --lcm also applies to PARAM3 tune.
   Stage1 worktodo formats:
+    PRP[DC]=[AID,]1,2,p,-1[,depth,tests_saved[,3,type]][,"factor,..."]
+    PRP-CF uses type 5 with known factors. Plain PRP uses type 1.
+    stage1.prp_cf_auto queues a local test on a new factor. See stage1.prp_cf_proof.
     ECM|ECM2=[AID,]k,b,n,c,B1,B2,curves[,"known-factors"]
     ECMSTAGE1=[AID,]k,b,n,c,filename,B2-or-zero,skip_curves,num_curves[,"known-factors"]
     Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"known-factors"]

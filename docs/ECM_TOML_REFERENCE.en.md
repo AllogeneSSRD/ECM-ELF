@@ -871,6 +871,66 @@ Type `double` · Range `<x:R,finite>` · Worker override `[worker.N] progress_lo
 
 Interval in seconds between Stage1 progress entries in file logs. Positive values limit frequency; 0 suppresses intermediate progress; negative values log every refresh. Completion at 100% is still logged. Console refresh frequency is unchanged.
 
+### prp_cf_auto
+
+```toml
+prp_cf_auto = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] prp_cf_auto` · Level `core`.
+
+Queue a local PRP-CF after a new Mersenne factor from ECM or P-1. The Stage1 worker runs it in queue order.
+
+### prp_cf_cache
+
+```toml
+prp_cf_cache = "cache/prpcf"
+```
+
+Type `string` · Range `<path>` · Worker override `[worker.N] prp_cf_cache` · Level `core`.
+
+Full base-3 residues, proof data and resume files, relative to ecm.toml.
+
+### prp_cf_cert
+
+```toml
+prp_cf_cert = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] prp_cf_cert` · Level `core`.
+
+Export a local Cert file and JSON verification data when proof is enabled.
+
+### prp_cf_output
+
+```toml
+prp_cf_output = "prpcf"
+```
+
+Type `string` · Range `<path>` · Worker override `[worker.N] prp_cf_output` · Level `core`.
+
+Local PRP results and proof directory, relative to ecm.toml.
+
+### prp_cf_power
+
+```toml
+prp_cf_power = "auto"
+```
+
+Type `int|string` · Range `[auto|1..10|+0..+9|-0..-9]` · Worker override `[worker.N] prp_cf_power` · Level `core`.
+
+Use Prime95 exponent thresholds (19.5M selects 8), a fixed power or a signed offset such as +1 or -1. Adjusted powers stay within 1..10. Tiny exponents may use fewer levels.
+
+### prp_cf_proof
+
+```toml
+prp_cf_proof = true
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] prp_cf_proof` · Level `core`.
+
+Generate PRP proof files. Missing proof points can require replay.
+
 <a id="stage1_random_sigma"></a>
 
 ### random_sigma
@@ -973,7 +1033,7 @@ Type `string` · Range `<path>` · Worker override `[worker.N] stage1_submission
 
 Writing this key explicitly can override implicit worker suffixes, paths or environment settings even when its value equals the built-in default.
 
-Stage1 submission JSON: seal NF once the whole task completes (B2=B1); publish verified factors immediately as individual curves. Private ledgers live under the output directory data/.
+Stage1 submission JSON includes one PRP-3 line per completed PRP or PRPDC task. ECM seals NF at task completion (B2=B1) and publishes verified factors per curve. Private ledgers live under the output directory data/.
 
 <a id="cuda_thread_block_size"></a>
 

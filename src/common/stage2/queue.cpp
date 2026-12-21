@@ -786,6 +786,17 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
             if(queue) {
                 const auto submission=ecm_io::file_identity(fs::u8path(o.submission));
                 commit_shared=[&,submission](const Record& record,const std::string& outcome) {
+                    if (cfg.prp_cf_auto && o.submission_exponent) {
+                        const auto body=ecm_results::json::parse(outcome).get("report");
+                        if (body.get("status").text()=="F") {
+                            std::vector<std::string> found;
+                            for (const auto& f : body.get("factors").items) found.push_back(f.text());
+                            std::string error;
+                            if (!ecm_queue_prpcf(worktodo.u8string(),finished.u8string(),o.worker,
+                                                  o.submission_exponent,o.submission_known,found,error))
+                                throw std::runtime_error("PRP-CF queue: "+error);
+                        }
+                    }
                     store_shared_curve(progress,submission,record,outcome);
                 };
             }

@@ -18,6 +18,28 @@ static void put(const fs::path &p,const std::string &s){ecm_io::write_atomic(p,s
 static std::string get(const fs::path &p){return ecm_io::read_file(p);}
 static std::string point(unsigned sigma){return "METHOD=ECM; SIGMA="+std::to_string(sigma)+"; B1=100; N=127; X=0x1; CHECKSUM="+std::to_string(12700ull*sigma)+"; PROGRAM=fixture;\n";}
 
+static void test_prp_queue(const fs::path& dir) {
+    fs::create_directories(dir);
+    const auto queue=dir/"worktodo.txt", finished=dir/"finished.txt";
+    const std::string row="PRP=N/A,1,2,29,-1,99,0,3,5,\"233,1103\"";
+    std::string error;
+    const auto publish=[&] {
+        check(ecm_queue_prpcf(queue.string(),finished.string(),2,29,{"233"},{"1103","1103"},error),
+              "publish local PRP");
+    };
+    publish();
+    publish();
+    const auto active=get(queue);
+    check(active.find("[Worker #2]")!=active.npos && active.find(row)!=active.npos &&
+          active.find(row)==active.rfind(row),"duplicate PRP event");
+    put(queue,"[Worker #2]\n");
+    put(finished,row+" # PRP P res64=0000000003E258D9 squarings=0 proof=2\n");
+    publish();
+    check(ecm_queue_prpcf(queue.string(),finished.string(),2,29,{"233","1103"},{"2089"},error),
+          "exhausted target");
+    check(get(queue)=="[Worker #2]\n","completed or exhausted PRP requeued");
+}
+
 static void test_pm1_queue(const fs::path& dir) {
     fs::create_directories(dir);
     Pm1Task task;
@@ -100,6 +122,7 @@ int main(int argc,char **argv)try {
     const bool pm1_only = argc == 3 && std::string(argv[2]) == "--pm1-only";
     check(argc==2 || pm1_only,"supply a fresh evidence directory [--pm1-only]");const auto root=fs::absolute(fs::u8path(argv[1]));
     check(!fs::exists(root),"evidence directory must be fresh");fs::create_directories(root);
+    test_prp_queue(root/"prp-queue");
     test_pm1_queue(root/"pm1-queue");
     if (pm1_only) { std::cout << "pm1_queue_contract=passed\n"; return 0; }
     std::string error,line;Ecm2Task ecm;EcmStage2Task task;

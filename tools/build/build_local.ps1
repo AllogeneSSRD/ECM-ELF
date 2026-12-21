@@ -177,6 +177,11 @@ try {
     $assemblyFiles = @($assemblyFiles | ForEach-Object { $_.Replace('\','/') } | Sort-Object -Unique)
 
     Assert-LocalVersion $staging 'ecm.exe' @('stage1','--version')
+    # Read-only PRP preflight goes through the staged host, without a GPU or a queue owner.
+    $prpCheck = 'PRP=1,2,29,-1,99,0,"233,1103"' | & (Join-Path $staging 'ecm.exe') prpcf --check
+    if ($LASTEXITCODE -ne 0 -or $prpCheck -notmatch '^PRP-CF M29 type=5 factors=2 ') {
+        throw "Local PRP-CF preflight failed ($LASTEXITCODE): $prpCheck"
+    }
     Assert-LocalVersion $staging 'ecm.exe' @('stage2','--target','cpu','--version')
     if ($components.Contains('gui_v2')) { Assert-LocalVersion $staging 'ecm_gui_v2.exe' @('--version') }
     $plan = Join-Path $staging 'payload-files.json'
@@ -226,7 +231,7 @@ try {
         Copy-LocalFile $examplePath (Join-Path $bin 'ecm.toml')
     }
     $queue = Join-Path $bin 'worktodo.txt'
-    if (-not [IO.File]::Exists($queue)) { [IO.File]::WriteAllText($queue, "# Add ECM or ECMSTAGE2 tasks here.`r`n") }
+    if (-not [IO.File]::Exists($queue)) { [IO.File]::WriteAllText($queue, "# Add ECM, ECMSTAGE2, Pminus1, PRP or PRPDC tasks here.`r`n") }
     $receipt.complete = $true
     $receipt.Remove('retired_payload_sha256')
     Write-LocalJson $receiptPath $receipt

@@ -1,0 +1,150 @@
+"""Offline PRP-CF checks. Only use a local, pre-existing Prime95 reference directory."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def check_proof(directory, result):
+    """Reconstruct all challenges and the Cert start independently of the C++ code."""
+    p = result["exponent"]
+    size = (p + 7) // 8
+    m = (1 << p) - 1
+    power = result["proof"]["power"]
+    number = f"M{p}/" + "/".join(result["known-factors"])
+    header = f"PRP PROOF\nVERSION=2\nHASHSIZE=64\nPOWER={power}\nNUMBER={number}\n".encode()
+    raw = (directory / f"M{p}.proof").read_bytes()
+    assert raw.startswith(header)
+    assert result["proof"]["md5"] == hashlib.md5(raw).hexdigest()
+    payload = raw[len(header):]
+    assert len(payload) == size * (power + 1)
+    a, span = 3, p
+    b = int.from_bytes(payload[:size], "little")
+    assert 0 < b < m
+    v = b * pow(9, -1, m) % m
+    assert int(result["res64"], 16) == v % (1 << 64)
+    assert int(result["res2048"], 16) == v % (1 << 2048)
+    digest = hashlib.sha3_256(payload[:size]).digest()
+    for pos in range(size, len(payload), size):
+        mid = payload[pos:pos + size]
+        digest = hashlib.sha3_256(digest + mid).digest()
+        h = int.from_bytes(digest[:8], "little")
+        w = int.from_bytes(mid, "little")
+        assert 0 < w < m
+        a = pow(a, h, m) * w % m
+        b = pow(w, h, m) * pow(b, 1 + span % 2, m) % m
+        span = (span + 1) // 2
+    assert (directory / f"M{p}.cert").read_bytes() == a.to_bytes(size, "little")
+    assert result["cert"]["squarings"] == span
+    assert result["cert"]["sha3-hash"] == hashlib.sha3_256(b.to_bytes(size, "little")).digest()[::-1].hex().upper()
+    assert pow(a, 1 << span, m) == b
+    return payload
+
+
+def compare_prime95(directory, reference, p):
+    result = json.loads((directory / f"M{p}.json").read_text())
+    rows = [json.loads(line) for line in (reference / "results.json.txt").read_text().splitlines() if line.strip()]
+    expected, = [r for r in rows if r.get("exponent") == p and r.get("worktype") == "PRP-3"
+                 and r.get("known-factors") == result["known-factors"]]
+    assert expected["status"] == result["status"]
+    for key in ("res64", "res2048", "residue-type"):
+        if key in expected:
+            assert result[key] == expected[key], key
+    if "proof" in expected:
+        supplied, = reference.glob("*.proof")
+        assert (directory / f"M{p}.proof").read_bytes() == supplied.read_bytes()
+    print(f"M{p} matched Prime95 {expected['status']}, proof compared: {'proof' in expected}")
+
+
+def exercise(exe, root):
+    def run(*args, code=0, output=root):
+        cache = [] if "--cache" in args else ["--cache", root / "cache"]
+        job = subprocess.run([exe, "prpcf", *map(str, args), "--out", output, *cache],
+                             cwd=root, capture_output=True, text=True, timeout=60)
+        assert job.returncode == code, (args, job.stdout, job.stderr)
+        if code == 0:
+            return json.loads(job.stdout)
+        return job.stderr
+
+    for params in [("--gpu-backend", "bad"), ("--device", "0"),
+                   ("--power", "3", "--power", "2"), ("--cache", "--power", "0")]:
+        run(29, 233, *params, code=1)
+    for bad in ["+", "-", "++1", "+10", "-10", "auto+1", "1.5", "01"]:
+        run(29, 233, "--power", bad, code=1)
+    run(29, 233, "--power", 0, "--cert", code=1)
+    run(29, 233, "--cert", "--cert", code=1)
+    # Default proof generation must not publish a Cert or prevent a later export.
+    bare = root / "proof-only"
+    default = run(7331, 458072843161, "--cache", bare / "cache", output=bare)
+    assert default["proof"]["power"] == 5 and (bare / "M7331.proof").is_file()
+    assert "cert" not in default and not (bare / "M7331.cert").exists()
+    original = (bare / "M7331.proof").read_bytes()
+    again = run(7331, 458072843161, "--cache", bare / "cache", "--power", "auto", "--cert", output=bare)
+    assert again["squarings"] == 0 and again["proof"]["cache-hit"]
+    check_proof(bare, again)
+    assert original == (bare / "M7331.proof").read_bytes()
+    disabled = root / "disabled"
+    row = run(7331, 458072843161, "--cache", bare / "cache", "--power", 0, output=disabled)
+    assert row["squarings"] == 0 and "proof" not in row and "cert" not in row
+    assert not (disabled / "M7331.proof").exists() and not (disabled / "M7331.cert").exists()
+    for setting, selected in [("+1", 6), ("-1", 4)]:
+        dest = root / ("adjusted" + setting)
+        row = run(7331, 458072843161, "--power", setting, "--cache", bare / "cache", output=dest)
+        assert row["proof"]["power"] == selected and "cert" not in row
+        assert not (dest / "M7331.cert").exists()
+    first = run(29, 233, "--power", 2, "--cert")
+    assert first["status"] == "C" and first["squarings"] == 29
+    payload = check_proof(root, first)
+    second = run(29, 233, 1103, "--power", 2, "--cert")
+    assert second["status"] == "P" and second["squarings"] == 0 and second["proof"]["cache-hit"]
+    assert payload == check_proof(root, second)
+    assert run(29, 1103, 233)["status"] == "P"
+    for args in [(29, 0), (29, 1), (29, 233, 233), (29, 233, 1103, 2089),
+                 (11, 7), (9, 7), (29, 233, "--power", 16), (29, "233.0")]:
+        run(*args, code=1)
+
+    def damage(file):
+        data = bytearray(file.read_bytes())
+        data[-5] ^= 1
+        file.write_bytes(data)
+
+    path = root / "cache" / "M29-3"
+    damage(path / "fold-2")
+    rebuilt = run(29, 233, "--power", 2, "--cert")
+    assert not rebuilt["proof"]["cache-hit"] and rebuilt["squarings"] == 0
+    assert payload == check_proof(root, rebuilt)
+    damage(path / "X-29.bin")
+    repaired = run(29, 233, "--power", 2, "--cert")
+    assert not repaired["cache-hit"] and 0 < repaired["squarings"] < 29
+    assert payload == check_proof(root, repaired)
+
+    params = (7331, 458072843161, "--power", 5, "--cert")
+    assert "paused" in run(*params, "--stop-after", 1000, code=3)
+    assert not (root / "M7331.json").exists()
+    damage(root / "cache" / "M7331-3" / "resume")
+    resumed = run(*params)
+    assert 0 < resumed["squarings"] < 7331 and resumed["status"] == "P"
+    assert resumed["res64"] == "4093DF30A098C4AB"
+    check_proof(root, resumed)
+    source = root / "source.proof"
+    source.write_bytes((root / "M7331.proof").read_bytes())
+    imported = run(*params, "--import-proof", source, "--cache", root / "imported")
+    assert imported["proof"]["imported"] and imported["squarings"] == 0
+    assert imported["cert"] == resumed["cert"]
+    damage(source)
+    assert "verification failed" in run(*params, "--import-proof", source, code=1)
+    assert run(*params)["proof"]["cache-hit"]
+    print("CPU, Type 5, cache, proof, Cert, pause, corruption and recovery checks passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("--compare", nargs=3, action="append", metavar=("OUTPUT", "P95", "P"))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="prpcf-") as tmp:
+        exercise(args.exe.resolve(strict=True), Path(tmp))
+    for output, p95, exponent in args.compare or []:
+        compare_prime95(Path(output), Path(p95), int(exponent))

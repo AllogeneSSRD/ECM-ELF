@@ -56,7 +56,7 @@ inline Stage2Batch stage1_ntt_batch(const ecmgui::Stage1NttStatus& s) {
 inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker) {
     Stage2Batch out;
     const auto& progress=worker.progress;
-    if (!progress.pm1) return out;
+    if (!progress.pm1 && !progress.prp) return out;
     const auto count=worker.stage1_execution.details.find("batch");
     const auto active=worker.stage1_execution.details.find("active");
     out.visible=true;
@@ -66,11 +66,12 @@ inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker) {
         out.label="Pminus1 "+active->second+" / "+count->second;
     else if (count!=worker.stage1_execution.details.end() && count->second!="1")
         out.label+="–"+count->second;
+    if (progress.prp) out.label=ecmgui::task_display(worker.task).prp_name();
     out.label+="  "+std::to_string(progress.pm1_done)+" / "+std::to_string(progress.pm1_total)+" iter";
     return out;
 }
 inline Stage2Batch worker_stage1_batch(const ecmgui::WorkerView& worker) {
-    return worker.progress.pm1?pm1_batch(worker):stage1_ntt_batch(worker.stage1_ntt);
+    return (worker.progress.pm1 || worker.progress.prp)?pm1_batch(worker):stage1_ntt_batch(worker.stage1_ntt);
 }
 inline WorkerProgress worker_progress(const ecmgui::WorkerView& worker,bool zh) {
     WorkerProgress out;const auto p=worker.stage2?worker.stage2_status.progress(false):worker.stage1_ntt.valid?worker.stage1_ntt.progress():worker.progress;
@@ -84,7 +85,7 @@ inline WorkerProgress worker_progress(const ecmgui::WorkerView& worker,bool zh) 
         if(std::isfinite(p.s_per_curve)&&p.s_per_curve>0){
             std::snprintf(text,sizeof(text),"%.2f",p.s_per_curve);out.speed=text;
         }
-        if((worker.stage2&&worker.stage2_status.queue_events?!worker.stop_requested:(p.pm1 || p.s_per_curve>0))&&
+        if((worker.stage2&&worker.stage2_status.queue_events?!worker.stop_requested:(p.pm1 || p.prp || p.s_per_curve>0))&&
             std::isfinite(p.eta_s)&&p.eta_s>=0){
             out.eta=eta_text(p.eta_s);out.eta_detail=eta_text(p.eta_s,true);
         }
@@ -116,9 +117,10 @@ inline WorkerCpuThreads worker_cpu_threads(const ecmgui::WorkerView& worker) {
 inline std::string worker_task(const ecmgui::WorkerView& worker,bool zh) {
     const auto task=ecmgui::task_display(worker.task);
     if(!task.valid)return text("worker.no_task",zh);
-    std::string line=task.pm1?"P-1 "+task.number:task.number;
+    std::string line=task.prp?task.prp_name()+" "+task.number:task.pm1?"P-1 "+task.number:task.number;
     if(task.from_save)line+=" (Stage1 save)";
     if(task.has_factors)line+=" / "+std::string(text("worker.known_factors",zh));
+    if(task.prp) return line;
     if(task.pm1) {
         const auto b2=worker.stage1_execution.details.find("B2");
         const auto bound2=ecmgui::format_bound(b2==worker.stage1_execution.details.end()?task.b2:b2->second);
@@ -395,6 +397,7 @@ inline std::string stage1_handoff(const ecmgui::Stage1HandoffPlan& plan,
 }
 
 inline std::string worker_handoff(const ecmgui::WorkerView& worker,bool zh,bool details=false) {
+    if(ecmgui::task_display(worker.task).prp) return {};
     if(ecmgui::task_display(worker.task).pm1)
         return std::string("Stage2 → ")+(worker.stage1_handoff.pm1_prime95?"Prime95":text("worker.stage1_handoff_off",zh));
     return stage1_handoff(worker.stage1_handoff,worker.stage1_execution,zh,details);

@@ -40,8 +40,26 @@ std::uint64_t number(const json::Value &value) {
 ResultRecord parse(const std::string &raw,std::size_t source,std::size_t line,const std::string &path) {
     const auto value=json::parse(raw);
     ResultRecord row;row.status=value.get("status").text();
+    row.timestamp=value.get("timestamp").text();row.raw=raw;row.source=source;row.line=line;
+    row.id=path+'\n'+std::to_string(line)+'\n'+raw;
+    if(value.get("worktype").text()=="PRP-3") {
+        const auto& program=value.get("program");
+        const auto residue=value.get("res64").text();
+        if ((row.status!="C" && row.status!="P") || number(value.get("exponent"))<3 ||
+            program.get("name").text().empty() || program.get("version").text().empty() ||
+            (row.status=="C" && (residue.size()!=16 ||
+                residue.find_first_not_of("0123456789abcdefABCDEF")!=residue.npos ||
+                !value.has("residue-type"))))
+            throw std::runtime_error("incomplete PRP submission row");
+        row.target="M"+value.get("exponent").text();
+        const auto& known=value.get("known-factors");
+        row.model=known.items.empty()?"PRP-3":"PRP-CF";
+        row.factors=json::joined(known);
+        row.stage=1;
+        return row;
+    }
     if(value.type!='o' || (row.status!="F" && row.status!="NF") || value.get("worktype").text()!="ECM")
-        throw std::runtime_error("expected an ECM F/NF submission row");
+        throw std::runtime_error("expected an ECM or PRP-3 submission row");
     const auto b1=number(value.get("b1"));
     if(b1<2 || number(value.get("curves"))==0 || value.get("program").get("name").text().empty() ||
        value.get("program").get("version").text().empty() || value.get("timestamp").text().empty())
@@ -75,8 +93,6 @@ ResultRecord parse(const std::string &raw,std::size_t source,std::size_t line,co
     row.b1=value.get("b1").text();row.b2=value.get("b2").text();row.curves=value.get("curves").text();
     row.model=value.has("Edwards")?"Edwards":value.has("GMP-ECM-param3")?"Montgomery param3":"Montgomery";
     if(!value.has("Edwards") && value.has("param"))row.model+=" param"+value.get("param").text();
-    row.timestamp=value.get("timestamp").text();row.raw=raw;row.source=source;row.line=line;
-    row.id=path+'\n'+std::to_string(line)+'\n'+raw;
     return row;
 }
 }

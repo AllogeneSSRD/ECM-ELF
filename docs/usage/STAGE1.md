@@ -1,5 +1,9 @@
 # Stage1 使用
 
+## 梅森余因子检验
+
+Stage1 可直接执行 `PRP=` 或 `PRPDC=`。设置 `[stage1].prp_cf_auto = true` 后，ECM 或 P−1 报告新因子时还会追加本地任务。输入、缓存复算和 proof 配置见 [PRP-CF](PRP_CF.md)。
+
 <a id="pm1-stage1"></a>
 
 ## P−1 分解

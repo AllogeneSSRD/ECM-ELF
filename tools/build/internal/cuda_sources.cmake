@@ -21,6 +21,8 @@ set(ECM_STAGE1_COMMON_SOURCES
     src/sync/p95.cpp
     src/io/save.cpp
     src/main.cpp
+    src/common/prpcf/runner.cpp src/common/prpcf/proof.cpp
+    third_party/prpll/src/sha3.cpp third_party/prpll/src/md5.cpp
     src/common/stage1/libecm_compat.cpp
     src/opencl/stage1/montgomery/checkpoint.cpp
     src/io/stage1_checkpoint.cpp src/platform/stop.cpp

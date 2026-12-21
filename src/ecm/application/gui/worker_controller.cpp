@@ -544,7 +544,7 @@ void WorkerController::tick() {
                 w.hist_s_per_curve.push_back(static_cast<float>(w.progress.s_per_curve));
             }
             const std::size_t cap = 600;
-            if(w.progress.pm1 && w.progress.iter_per_s>0) {
+            if((w.progress.pm1 || w.progress.prp) && w.progress.iter_per_s>0) {
                 w.pm1_iter_history.push_back(static_cast<float>(w.progress.iter_per_s));
                 if(w.pm1_iter_history.size()>cap) w.pm1_iter_history.erase(w.pm1_iter_history.begin());
             }
@@ -559,9 +559,9 @@ void WorkerController::tick() {
             if (w.progress.pct - w.last_traced_pct >= 1.0 || w.last_traced_pct < 0.0) {
                 w.last_traced_pct = w.progress.pct;
                 char buf[220];
-                if(w.progress.pm1)
-                    std::snprintf(buf,sizeof(buf),"P-1 progress pct=%.1f iter=%llu/%llu iter_per_s=%.3f eta=%.1f s_per_curve=%.3f",
-                                  w.progress.pct,w.progress.pm1_done,w.progress.pm1_total,w.progress.iter_per_s,w.progress.eta_s,
+                if(w.progress.pm1 || w.progress.prp)
+                    std::snprintf(buf,sizeof(buf),"%s progress pct=%.1f iter=%llu/%llu iter_per_s=%.3f eta=%.1f s_per_curve=%.3f",
+                                  w.progress.prp?"PRP":"P-1",w.progress.pct,w.progress.pm1_done,w.progress.pm1_total,w.progress.iter_per_s,w.progress.eta_s,
                                   w.progress.s_per_curve);
                 else std::snprintf(buf, sizeof(buf),
                               "progress pct=%.1f s_per_curve=%.3f eta=%.1f done=%llu total=%llu bits=%llu gpu=%d",
@@ -688,7 +688,7 @@ std::string WorkerController::effective_config_text(const WorkerView& worker) co
     const int worker_index=worker.index;
     const auto section="workers."+std::to_string(worker_index);
     std::ostringstream out;
-    out<<"next task = "<<(worker.stage2?"ECMSTAGE2":task_display(worker.task).pm1?"Pminus1":"ECMSTAGE1")<<"\n"
+    out<<"next task = "<<(worker.stage2?"ECMSTAGE2":task_display(worker.task).prp?"PRP":task_display(worker.task).pm1?"Pminus1":"ECMSTAGE1")<<"\n"
        <<"exe = "<<worker.exe<<"\n";
     std::set<std::string> keys;
     for(const auto &binding:ecm_config::stage1_bindings)keys.insert(binding.key);

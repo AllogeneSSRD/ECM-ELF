@@ -13,6 +13,7 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 
 ## 使用
 
+- [梅森余因子 PRP-CF](usage/PRP_CF.md) 支持 worktodo 和 GUI v2、命中后自动入队、完整余数缓存、Prime95 proof 与离线 Cert。
 - [Android](../Android/ECM/README.md) 包含 APK 构建、真机 OpenCL、Edwards NTT Stage 1、tune 和桌面文件互通。
 - [Stage1 调优](usage/TUNE.md) 包含 CPU GWNUM 点乘、FFT 和 GPU NTT 的采样与生产选型。
 - [CUDA Stage1 NTT 计算器](web/stage1-ntt-calculator.html) 可离线估算 Edwards、Montgomery PARAM0 的批次显存、每列逻辑读写与算术量。

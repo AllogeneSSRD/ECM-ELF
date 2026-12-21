@@ -12,6 +12,7 @@ struct QueuePolicy {
     int worktodo_priority,worktodo_skip;
     std::string finished;
     bool shared_finished = false;
+    bool prp_cf_auto = false;
 };
 using QueueReport=std::function<void(const std::string &,bool)>;
 struct CurveQueue {

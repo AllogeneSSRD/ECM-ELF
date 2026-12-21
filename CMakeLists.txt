@@ -170,7 +170,8 @@ foreach(_source IN LISTS ECM_STAGE1_COMMON_SOURCES)
     string(APPEND _stage1_identity "${_stage1_hash}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/${_source}")
 endforeach()
-foreach(_source include/ecm/io/results.h src/io/json.h
+foreach(_source include/ecm/io/results.h src/io/json.h src/io/prp_assignment.h
+                src/common/prpcf/chain.h src/common/prpcf/prpcf.h include/ecm/stage1/prp_power.h
                 src/application/cli/stages.h include/ecm/platform/gpu_worker.h
                 include/ecm/platform/worker_process.h
                 src/common/group_order/group_order.h src/common/group_order/backends.h

@@ -82,6 +82,33 @@ worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
 # Stage1 无因子完成且有可用保存点时，默认在原 worker 队列末尾追加 ECM-ELF Stage2 任务。可配置其他接
 # 收方。off 只保留存档，prime95 交给 Prime95。
 
+# prp_cf_auto = false  # bool: [false|true|0|1] | default=false
+# Queue a local PRP-CF after a new Mersenne factor from ECM or P-1. The Stage1 worker runs it in
+# queue order.
+# ECM 或 P-1 找到梅森数新因子后，自动追加本地 PRP-CF，由 Stage1 worker 按队列顺序执行。
+
+# prp_cf_proof = true  # bool: [false|true|0|1] | default=true
+# Generate PRP proof files. Missing proof points can require replay.
+# 生成 PRP proof 文件。缺少证明点时可能需要重算。
+
+# prp_cf_cert = false  # bool: [false|true|0|1] | default=false
+# Export a local Cert file and JSON verification data when proof is enabled.
+# 启用 proof 时额外导出本地 Cert 文件和 JSON 验证信息。
+
+# prp_cf_power = "auto"  # int|string: [auto|1..10|+0..+9|-0..-9] | default="auto"
+# Use Prime95 exponent thresholds (19.5M selects 8), a fixed power or a signed offset such as +1 or
+# -1. Adjusted powers stay within 1..10. Tiny exponents may use fewer levels.
+# auto 按 Prime95 指数分档，19.5M 取 8。可指定固定值或用 +1、-1 等相对偏移。调整后限制在 1 到 10，极
+# 小指数按可用采样点降低。
+
+# prp_cf_cache = "cache/prpcf"  # string: <path> | default="cache/prpcf"
+# Full base-3 residues, proof data and resume files, relative to ecm.toml.
+# 底数 3 的完整余数、证明数据和存档目录，相对 ecm.toml。
+
+# prp_cf_output = "prpcf"  # string: <path> | default="prpcf"
+# Local PRP results and proof directory, relative to ecm.toml.
+# 本地 PRP 结果和证明目录，相对 ecm.toml。
+
 # handoff_mode_pm1 = "prime95"  # string: [off|prime95] | default="prime95"
 # Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments. off keeps
 # the Prime95 Stage1 save and skips publication, even with stage2_after_factored enabled.
@@ -603,10 +630,11 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # 指定 OpenCL 特殊乘法内核的标识或别名。空值或 auto 由后端选择；通常保持自动，CUDA 后端忽略此键。
 
 # stage1_submission_file = "results.json.txt"  # string: <path> | default="results.json.txt"
-# Stage1 submission JSON: seal NF once the whole task completes (B2=B1); publish verified factors
-# immediately as individual curves. Private ledgers live under the output directory data/.
-# Stage1 提交 JSON：整条任务完成后合并 NF（B2=B1）；验证后的因子立即单曲线输出。私有账本位于输出目录
-# 的 data/ 下。
+# Stage1 submission JSON includes one PRP-3 line per completed PRP or PRPDC task. ECM seals NF at
+# task completion (B2=B1) and publishes verified factors per curve. Private ledgers live under the
+# output directory data/.
+# Stage1 提交文件每个已完成的 PRP 或 PRPDC 任务写一行 PRP-3 JSON。ECM 整条任务完成后合并
+# NF（B2=B1），验证后的因子立即单曲线输出。私有账本位于输出目录的 data/ 下。
 
 # stage1_results_file = "stage1_results.jsonl"  # string: <path> | default="stage1_results.jsonl"
 # Canonical internal per-curve Stage1 JSONL with CRC32 and execution metadata, separate from

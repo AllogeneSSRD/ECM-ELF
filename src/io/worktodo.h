@@ -66,6 +66,11 @@ struct Pm1Task {
     size_t b2_begin = 0, b2_end = 0;
 };
 
+// Queue only a proper remaining Mersenne cofactor. Local tests never inherit the source AID.
+bool ecm_queue_prpcf(const std::string& path, const std::string& finished, int worker,
+                     uint64_t p, const std::vector<std::string>& known,
+                     const std::vector<std::string>& found, std::string& error);
+
 bool ecm_is_pm1_line(const std::string& line);
 bool ecm_parse_pm1_line(const std::string& line, Pm1Task& task, std::string& err);
 uint64_t pm1_effective_b2(const Pm1Task& task, uint64_t ratio);
@@ -180,6 +185,7 @@ struct CompletedWorktodo {
     uint64_t pm1_save_hash = 0;
     bool pm1_superseded = false; // Transient result of rechecking the live queue.
     bool queue_advance_started = false; // Keep queue edits serialized until this receipt is acknowledged.
+    std::string prp_submission, prp_json; // One immutable JSON line, including the original timestamp.
 };
 
 // Durable completion responsibility. Leave the receipt until checkpoint cleanup

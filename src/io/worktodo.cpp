@@ -1,4 +1,5 @@
 #include "io/worktodo.h"
+#include "io/prp_assignment.h"
 #include "io/files.h"
 #include "stage2_bounds.h"
 #include "ecm/stage1/ntt_length.h"
@@ -730,6 +731,36 @@ bool ecm_compute_pm1_target(const Pm1Task& task, mpz_t target, std::string& err)
     return true;
 }
 
+bool ecm_queue_prpcf(const std::string& path, const std::string& finished, int worker,
+                     uint64_t p, const std::vector<std::string>& known,
+                     const std::vector<std::string>& found, std::string& error) {
+    if (found.empty() || p<3 || !(p&1) || p>ecm_stage1::pm1_ntt_max_exponent) return true;
+    for (unsigned i=3; i<=p/i; i+=2) if (p%i==0) return true;
+    struct Number {
+        mpz_t v;
+        Number() { mpz_init(v); }
+        ~Number() { mpz_clear(v); }
+    } remaining, divisor;
+    mpz_setbit(remaining.v, static_cast<unsigned>(p));
+    mpz_sub_ui(remaining.v, remaining.v, 1);
+    std::string list;
+    auto consume = [&](const std::string& factor) {
+        if (factor.empty() || factor.front()=='0' || factor.find_first_not_of("0123456789")!=factor.npos ||
+            mpz_set_str(divisor.v, factor.c_str(), 10) || mpz_cmp_ui(divisor.v,1)<=0 ||
+            !mpz_divisible_p(remaining.v, divisor.v)) return false;
+        mpz_divexact(remaining.v, remaining.v, divisor.v);
+        if (!list.empty()) list+=',';
+        list+=factor;
+        return true;
+    };
+    for (const auto& f : known) if (!consume(f)) return true;
+    bool added=false;
+    for (const auto& f : found) if (consume(f)) added=true;
+    if (!added || mpz_cmp_ui(remaining.v,1)<=0) return true;
+    const auto row = "PRP=N/A,1,2," + std::to_string(p) + ",-1,99,0,3,5,\"" + list + "\"";
+    return ecm_worktodo_append_unique(path,finished,worker,row,error);
+}
+
 bool ecm_parse_pm1_line(const std::string& line, Pm1Task& task, std::string& err) {
     task = {};
     err.clear();
@@ -1150,6 +1181,7 @@ bool ecm_worktodo_append_unique(const std::string& path, const std::string& fini
         std::string value = raw;
         strip_bom(value);
         trim(value);
+        if (line.rfind("PRP=",0)==0 && value.rfind(line+" # PRP ",0)==0) return true;
         return value == "# " + line; // Stage2 invalid-input receipt
     };
     if (std::any_of(lines.begin(), lines.end(), same) ||
@@ -1221,6 +1253,14 @@ bool ecm_append_text_line_unique(const std::string& path, const std::string& lin
     }
 }
 
+static bool valid_prp_delivery(const CompletedWorktodo& c) {
+    return ecm_prpcf::is_assignment(c.ticket) && !c.prp_submission.empty() &&
+           std::filesystem::u8path(c.prp_submission).is_absolute() &&
+           !c.prp_json.empty() && c.prp_json.front() == '{' && c.prp_json.back() == '}' &&
+           c.prp_json.find_first_of("\r\n") == std::string::npos &&
+           c.pm1_add_file.empty() && c.replacement.empty() && c.checkpoint.empty() && !c.append_replacement;
+}
+
 bool ecm_worktodo_store_completion(const std::string& receipt, const CompletedWorktodo& c,
                                    std::string& err) {
     try {
@@ -1230,13 +1270,18 @@ bool ecm_worktodo_store_completion(const std::string& receipt, const CompletedWo
             (pm1 && (!ecm_is_pm1_line(c.pm1_line) ||
             c.pm1_line.find_first_of("\r\n") != std::string::npos || !c.replacement.empty())))
             throw std::runtime_error("invalid Pminus1 delivery in Stage1 completion");
-        out << (pm1 ? "ECM-STAGE1-COMPLETED 3\n" :
+        const bool prp = !c.prp_submission.empty() || !c.prp_json.empty();
+        if (prp && !valid_prp_delivery(c))
+            throw std::runtime_error("invalid PRP delivery in Stage1 completion");
+        out << (prp ? "ECM-STAGE1-COMPLETED 4\n" : pm1 ? "ECM-STAGE1-COMPLETED 3\n" :
                 c.append_replacement ? "ECM-STAGE1-COMPLETED 2\n" : "ECM-STAGE1-COMPLETED 1\n")
             << std::quoted(c.ticket) << '\n'
             << std::quoted(c.record) << '\n'
             << std::quoted(c.replacement) << '\n'
             << std::quoted(c.finished) << '\n'
             << std::quoted(c.checkpoint) << '\n';
+        if (prp)
+            out << std::quoted(c.prp_submission) << '\n' << std::quoted(c.prp_json) << '\n';
         if (pm1)
             out << std::quoted(std::filesystem::absolute(std::filesystem::u8path(c.pm1_add_file)).u8string())
                 << '\n' << std::quoted(c.pm1_line) << '\n'
@@ -1336,10 +1381,18 @@ bool ecm_worktodo_commit_completion(const std::string& receipt, const std::strin
         c = CompletedWorktodo{};
         c.append_replacement = magic == "ECM-STAGE1-COMPLETED 2";
         const bool pm1 = magic == "ECM-STAGE1-COMPLETED 3";
-        if ((magic != "ECM-STAGE1-COMPLETED 1" && !c.append_replacement && !pm1) ||
+        const bool prp = magic == "ECM-STAGE1-COMPLETED 4";
+        if ((magic != "ECM-STAGE1-COMPLETED 1" && !c.append_replacement && !pm1 && !prp) ||
             !(in >> std::quoted(c.ticket) >> std::quoted(c.record) >> std::quoted(c.replacement) >>
               std::quoted(c.finished) >> std::quoted(c.checkpoint)))
             throw std::runtime_error("invalid Stage1 completion receipt: " + receipt);
+        if (prp) {
+            if (!(in >> std::quoted(c.prp_submission) >> std::quoted(c.prp_json)) || !valid_prp_delivery(c))
+                throw std::runtime_error("invalid PRP completion receipt: " + receipt);
+            for (const auto& path : {queue, receipt, c.finished})
+                if (ecm_io::same_file_resource(std::filesystem::u8path(path), std::filesystem::u8path(c.prp_submission)))
+                    throw std::runtime_error("conflicting PRP submission path: " + c.prp_submission);
+        }
         if (pm1 && (!(in >> std::quoted(c.pm1_add_file) >> std::quoted(c.pm1_line) >>
                       std::quoted(c.pm1_save_path) >> c.pm1_save_hash) ||
                     c.pm1_add_file.empty() || c.pm1_save_path.empty() || !ecm_is_pm1_line(c.pm1_line) ||
@@ -1382,6 +1435,14 @@ bool ecm_worktodo_commit_completion(const std::string& receipt, const std::strin
             }
             c.pm1_superseded = true;
             return true;
+        }
+        if (prp) {
+            // The same publication lock as ECM. Replay the frozen row on restart
+            // so a failed finished-file write cannot duplicate a timestamped result.
+            const auto file = std::filesystem::u8path(c.prp_submission);
+            std::filesystem::create_directories(file.parent_path());
+            ecm_io::FileLock writer(c.prp_submission);
+            append_unique_locked(file, c.prp_json);
         }
         if (!ecm_append_text_line_unique(c.finished, c.record))
             throw std::runtime_error("cannot publish finished record: " + c.finished);

@@ -127,7 +127,7 @@ public:
     size_t result_uncopied_count=0;
     ImVec2 result_copy_controls[2]{};
     ImVec2 result_order_control{};
-    ImVec2 result_chips[3]{},result_wheel{},start_control{},stop_control{};
+    ImVec2 result_chips[5]{},result_wheel{},start_control{},stop_control{};
     ImVec2 nav_items[8]{},right_items[8]{},nav_drop{},nav_return{},language_items[2]{},save_ui_control{},calculate_control{};
     ImVec2 nav_toggle{};
     ImVec2 language_control{};

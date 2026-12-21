@@ -2,6 +2,7 @@
 
 #include "ecm/platform/worker_process.h"
 #include <filesystem>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -77,8 +78,12 @@ inline void route_stage1(bool current_cuda, const std::string& backend, int argc
     std::vector<char*> args(argv + 1, argv + argc);
     char flag[] = "--gpu-backend";
     auto pinned = backend;
-    args.push_back(flag);
-    args.push_back(pinned.data());
+    if (std::find_if(args.begin(), args.end(), [](const char* arg) {
+            return std::string_view(arg) == "--gpu-backend";
+        }) == args.end()) {
+        args.push_back(flag);
+        args.push_back(pinned.data());
+    }
     replace_worker(peer, std::move(args));
 }
 #endif

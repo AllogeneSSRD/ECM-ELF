@@ -6,6 +6,9 @@
 #include "opencl/ntt/native.h"
 #include "opencl/ntt/prpll_vendor.h"
 #include <iostream>
+#include <filesystem>
+#include "common/prpcf/chain.h"
+#include "opencl/runtime/cgbn_opencl.h"
 
 namespace ecm_opencl_stage1 {
 using namespace ecm_opencl::ntt;
@@ -44,7 +47,7 @@ unsigned NttPm1::prepare_powers(unsigned window) {
 }
 
 void NttPm1::step(unsigned pattern, unsigned width) {
-    if (pattern < powers_.size()) {
+    if (!pattern || pattern < powers_.size()) {
         field_.square_repeat(view(Current), view(Current), 1, width);
         if (pattern) field_.multiply(view(Current), view(Current), powers_[pattern], 1);
         return;
@@ -90,6 +93,37 @@ void NttPm1::write(unsigned slot, const std::vector<uint32_t>& residue) {
     if (slot == PowerBase) powers_.clear();
 }
 
+} // namespace ecm_opencl_stage1
+
+void ecm_prpcf::run_gpu(Chain& chain, unsigned device, unsigned type) {
+    using namespace ecm_opencl::ntt;
+    using namespace ecm_mersenne_ntt::pm1_detail;
+    Options opts;
+    opts.resource_root = (std::filesystem::u8path(cgbn::opencl::stage1_resource_root()) / "ntt").u8string();
+    opts.device = device;
+    Runtime runtime(opts);
+    MersenneOptions plan;
+    plan.exponent = chain.p;
+    plan.type = type;
+    plan.pm1 = true;
+    ecm_opencl_stage1::NttPm1 engine(runtime, plan);
+    std::cerr << "OpenCL device=" << device << " PRPLL " << engine.shape().prpll_fft << '\n';
+    auto restore = [&](const Words& value) { engine.write(Current, value); };
+    restore(chain.state.residue);
+    engine.begin_guard();
+    run_segments(chain, 256,
+        [&](unsigned, unsigned count, Boundary) { engine.step(0, count); },
+        [&](Slot dest, Slot source) { engine.copy(dest, source); },
+        [&](Slot dest, Slot left, Slot right) { engine.multiply(dest, left, right); },
+        [&](Slot slot) {
+            if (slot == Current) {
+                engine.check_guard();
+                engine.begin_guard();
+            }
+            return engine.read(slot);
+        }, restore);
+}
+namespace ecm_opencl_stage1 {
 ecm_mersenne_ntt::Pm1Progress run_pm1(const ecm_stage1::Stage1Options& opts, unsigned p, uint64_t b1,
         const std::vector<uint32_t>& exponent, ecm_mersenne_ntt::Pm1Progress saved,
         const std::function<bool(const ecm_mersenne_ntt::Pm1Progress&)>& verified,

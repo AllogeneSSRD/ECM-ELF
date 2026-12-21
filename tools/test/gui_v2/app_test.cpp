@@ -1030,6 +1030,22 @@ static void result_table_contract(const fs::path& root){
             "\"program\":{\"name\":\"ECM-ELF\",\"version\":\"fixture\"},\"checksum\":{\"version\":1,\"checksum\":\"1234ABCD\"}"+
             (factored?",\"stage\":1,\"Edwards\":{\"sigma\":26},\"factors\":[\"233\"]":"")+"}\n";
     };
+    {
+        const auto mixed=root/"mixed-prp.txt";
+        const std::string common=R"(,"worktype":"PRP-3","program":{"name":"ECM-ELF","version":"0.97.0"}})";
+        const std::string prp=R"({"status":"C","exponent":29,"res64":"0000000003E258D9","residue-type":5,"known-factors":["233"])"+common;
+        const std::string prime=R"({"status":"P","exponent":31)"+common;
+        write(mixed,row(100,100,2)+prp+"\n"+prime+"\n");
+        ecmgui::ResultStore store;
+        store.set_paths({mixed.u8string()});
+        assert(store.refresh() && store.files().front().invalid_lines==0 && store.rows().size()==3);
+        ecmgui::ResultFilter filter;
+        filter.status="C";
+        assert(store.rows()[1].model=="PRP-CF" && store.rows()[1].factors=="233");
+        assert(store.copy_text(store.filtered(filter))==prp+"\n");
+        filter.status="P";
+        assert(store.copy_text(store.filtered(filter))==prime+"\n");
+    }
     const auto a=root/"sort-first.txt",b=root/"sort-second.txt";
     const auto first=row(100,100,2)+row(10,10,3,true)+row(2,2,1);
     const auto second=row(20,20,4);
@@ -1042,7 +1058,9 @@ static void result_table_contract(const fs::path& root){
     app.results.set_paths({a.u8string(),b.u8string()});assert(app.results.refresh());
     auto* context=ImGui::CreateContext();auto& io=ImGui::GetIO();
     io.IniFilename=nullptr;io.DisplaySize={1600,900};io.DeltaTime=1.f/60;
-    io.Fonts->AddFontDefault();unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
+    // Match the generator fixture when switching pages with dynamic font sizes.
+    io.BackendFlags|=ImGuiBackendFlags_RendererHasTextures;
+    io.Fonts->AddFontDefault();
     static std::string clipboard;
     static bool allow_clipboard=false;
     auto& platform=ImGui::GetPlatformIO();
@@ -1210,6 +1228,12 @@ int main(int argc,char** argv){
     }
     {
         ecmgui::WorkerView worker;
+        worker.task="PRP=0123456789abcdef0123456789abcdef,1,2,29,-1,99,0,\"233,1103\"";
+        worker.progress=ecmgui::parse_line("prp_progress: iter=12/29 iter_per_s=2.0 elapsed=6 ETA=8.5").progress;
+        assert(ecmgui_v2::ui::worker_task(worker,false)=="PRP-CF M29 / Known factors");
+        assert(ecmgui_v2::ui::worker_handoff(worker,false).empty());
+        assert(ecmgui_v2::ui::worker_stage1_batch(worker).label=="PRP-CF  12 / 29 iter");
+        assert(ecmgui_v2::ui::worker_progress(worker,false).iterations=="2");
         worker.task="Pminus1=0123456789abcdef0123456789abcdef,1,2,37,-1,17,0,60,0,\"223\"";
         worker.stage1_execution=ecmgui::parse_line("pm1_stage1_batch: length=2 batch=2 available=2 target=95% B2=1700").stage1;
         assert(ecmgui_v2::ui::worker_task(worker,false)=="P-1 M37 / Known factors  B1=17  B2=1,700");
@@ -1491,6 +1515,16 @@ int main(int argc,char** argv){
     assert(!app.edit_business("gui","font_size","20"));assert(!app.edit_business("stage1","not_known","4"));
     assert(app.edit_business("stage2","b2_ratio","20"));assert(!app.start(1));
     assert(app.preview_generator());assert(app.apply_generator());
+    const char* prp="PRP=0123456789abcdef0123456789abcdef,1,2,29,-1,99,0,\"233,1103\"";
+    std::strcpy(app.gen_input,prp);
+    app.gen_options.use_recommended=true;
+    app.gen_options.remove_aid=true;
+    assert(app.preview_generator() && app.gen_preview.segments.front().lines.at(0)==prp);
+    const auto imported=ecmgui::preview_prp(std::string(prp)+"\\\n"+prp,2);
+    assert(imported.ok && imported.duplicates==1 && imported.segments.front().lines.at(0)==prp);
+    assert(!ecmgui::preview_prp(std::string(prp)+"\nECM=1,2,29,-1,100,0,1",2).ok);
+    assert(app.apply_generator() && read(queue).find(prp)!=std::string::npos);
+    assert(read(queue).find(prp)>read(queue).find("[Worker #2]"));
     assert(app.config.dirty()&&read(cfg)==original);assert(app.save_business());
     assert(read(cfg).find("# preserve comment")!=std::string::npos&&read(cfg).find("font_size=\"auto\"")!=std::string::npos);
     assert(app.edit_business("stage2","b2_ratio","30"));write(cfg,read(cfg)+"# changed externally\n");assert(!app.save_business());assert(app.load_config(cfg.u8string()));
@@ -1503,6 +1537,16 @@ int main(int argc,char** argv){
         ecmgui_v2::UiState preferences;
         ecmgui_v2::App v4(preferences, stdout);
         assert(v4.load_config(v4_path.u8string()));
+        assert(!v4.edit_business("shared", "prp_cf_auto", "true"));
+        assert(v4.edit_business("stage1", "prp_cf_auto", "true"));
+        assert(v4.edit_business("stage1", "prp_cf_proof", "false"));
+        assert(v4.edit_business("stage1", "prp_cf_power", "5"));
+        assert(!v4.edit_business("stage1", "prp_cf_power", "11"));
+        assert(!v4.edit_business("stage1", "prp_cf_power", "++1"));
+        assert(v4.edit_business("stage1", "prp_cf_power", "auto"));
+        assert(v4.edit_business("worker.2", "prp_cf_power", "-1"));
+        assert(v4.edit_business("worker.2", "prp_cf_power", "+1"));
+        assert(v4.edit_business("stage1", "prp_cf_cert", "true"));
         assert(v4.edit_business("shared", "queue_order", "stage1_first"));
         assert(v4.edit_business("stage1", "ntt_batch_policy", "balanced"));
         assert(v4.edit_business("stage1", "ntt_batch_penalty", "0.15"));
@@ -1515,6 +1559,11 @@ int main(int argc,char** argv){
         assert(!v4.edit_business("shared", "queue_order", "unknown"));
         assert(v4.save_business());
         const auto saved = read(v4_path);
+        assert(saved.find("prp_cf_auto = true") > saved.find("[stage1]") &&
+               saved.find("prp_cf_auto = true") < saved.find("[stage2]"));
+        assert(saved.find("prp_cf_power = \"+1\"") != saved.npos &&
+               saved.find("prp_cf_power = \"auto\"") != saved.npos &&
+               saved.find("prp_cf_cert = true") != saved.npos);
         assert(saved.find("queue_order = \"stage1_first\"") != saved.npos &&
                saved.find("stage2_gpu_device = 3") != saved.npos &&
                saved.find("autostart = true") != saved.npos);
@@ -1673,6 +1722,9 @@ int main(int argc,char** argv){
         io.AddKeyEvent(ImGuiKey_Delete,true);frame();
         io.AddKeyEvent(ImGuiKey_Delete,false);frame();
         assert(generator->gen_input_tasks==0);
+        io.AddInputCharactersUTF8("PRP=1,2,29,-1,99,0,\"233,1103\"\n");frame();
+        assert(generator->gen_input_tasks==1);
+        frame();
         const auto y=lo.y+ImGui::GetStyle().FramePadding.y+ImGui::GetFontSize()*.5f;
         io.AddMousePosEvent(lo.x+ImGui::GetStyle().FramePadding.x+1,y);frame();
         io.AddMouseButtonEvent(0,true);frame();

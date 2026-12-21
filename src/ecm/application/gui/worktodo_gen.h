@@ -141,7 +141,11 @@ bool effective_bits(const std::string &k, const std::string &b, long long n,
 // Parses ONE ECM=/ECM2= line. Returns false with `err` (the same reasons ecm.py reports).
 bool parse_assignment(const std::string &line, int idx, GenTask &out, std::string &err);
 
-// Counts parseable ECM=/ECM2= lines before filtering and deduplication.
+// PRP imports preserve assignment IDs and bypass ECM parameter rewriting.
+bool contains_prp(const std::string& input);
+GenResult preview_prp(const std::string& input, int worker);
+
+// Counts parseable ECM and PRP lines before filtering and deduplication.
 int count_assignments(const std::string &input);
 
 // The whole pipeline. `gpu` may be invalid when every line uses `curves_fixed`

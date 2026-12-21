@@ -723,12 +723,17 @@ ParsedLine parse_line(const std::string &line) {
         }
         return out;
     }
-    if (starts_with(p,"pm1_stage1_progress:")) {
+    if (starts_with(p,"PRP M") || starts_with(p,"verifying proof:")) {
+        out.kind=LogKind::Event;
+        return out;
+    }
+    if (starts_with(p,"pm1_stage1_progress:") || starts_with(p,"prp_progress:")) {
         auto& pr=out.progress;
-        if (std::sscanf(p.c_str(),"pm1_stage1_progress: iter=%llu/%llu",&pr.pm1_done,&pr.pm1_total)!=2 ||
+        pr.prp=starts_with(p,"prp_progress:");
+        if (std::sscanf(p.c_str()+p.find(':')+1," iter=%llu/%llu",&pr.pm1_done,&pr.pm1_total)!=2 ||
             pr.pm1_done>pr.pm1_total) return out;
         pr.valid=pr.gpu=true;
-        pr.pm1=true;
+        pr.pm1=!pr.prp;
         pr.pct=pr.pm1_total ? 100.*pr.pm1_done/pr.pm1_total : 100.;
         long long value=0;
         if (read_kv_int(p,"first_iter",value) && value>=0) {

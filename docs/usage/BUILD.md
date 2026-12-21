@@ -20,6 +20,8 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 
 组件对象保存在 `build_local/<组件>/objects/<profile>/`。profile 由工具链、GMP 和该后端的编译参数决定。Ninja 可用时主机及 GPU 模块使用 Ninja，其他情况使用 NMake。完整入口和子入口使用相同 profile，改变 `-Jobs`、`-VerifyJobs` 或 `-OutputInterval` 时复用对象。默认使用 8 个载荷检查线程，每检查 10 个文件输出进度。本机构建按 UTF-8 读取编译器输出，组件日志位于 `build_local/logs/`。部署的文件摘要记录于各输出目录内的 `build-manifest.json`。完整构建另写 `build_local/local-build.json`。
 
+[PRP-CF](PRP_CF.md) 随 Stage1 构建。各 local 入口部署前都用暂存的 `ecm.exe prpcf --check` 预检固定的 Type 5 任务。开发验证直接使用同一目录下的宿主、后端模块和运行时资源。
+
 首次部署创建 `ecm.toml` 和 `worktodo.txt`，已有工作文件继续保留。初始工作流默认使用 CPU Stage1。CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--hardware gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
 
 独立开发和发布仍有 `build_stage1_dev.ps1/.bat`、`build_stage2_dev.ps1/.bat`、`build_stage1_release.ps1/.bat`、`build_stage2_release.ps1/.bat`。完整发布用 `build_release_cu11.8.bat`、`build_release_cu12.6.bat` 或双包入口 `build_release.ps1/.bat`。两阶段发布子入口均构建共用的 CUDA DLL。独立 worker 的构建实现位于 `tools/build/internal/`，供开发和专项诊断使用。

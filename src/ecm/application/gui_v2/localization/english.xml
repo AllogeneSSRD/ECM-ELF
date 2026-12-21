@@ -195,6 +195,7 @@
       <Item id="min_input_curves" name="Min input curves" />
       <Item id="max_input_curves" name="Max input curves" />
       <Item id="set_assignment_n_a" name="Set assignment N/A" />
+      <Item id="generator.prp_import" name="PRP assignments keep their AIDs and factors. Import ECM separately." />
       <Item id="generator.input_tasks" name="Input tasks: %d" />
       <Item id="generator.remove_aid" name="Remove AID" />
       <Item id="generator.replace_aid_na" name="Replace with N/A" />

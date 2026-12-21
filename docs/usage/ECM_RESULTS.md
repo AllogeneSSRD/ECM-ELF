@@ -1,6 +1,6 @@
 # ECM 结果输出
 
-默认提交文件为 `results.json.txt`，每行一条可供手工提交的 ECM 结果。Stage1 同时写入内部 JSONL，Stage2 队列可选写入逐曲线诊断 JSONL。Stage2 队列将已完成曲线、因子和待发布的 NF 保存在任务 ckpt。程序本地生成结果，由用户决定何时提交。
+默认提交文件为 `results.json.txt`，每行一条结果，可包含 ECM 和 [PRP-3 提交行](PRP_CF.md#手工提交用的-json)。下文说明 ECM 字段和发布方式。Stage1 同时写入内部 JSONL，Stage2 队列可选写入逐曲线诊断 JSONL。Stage2 队列将已完成曲线、因子和待发布的 NF 保存在任务 ckpt。程序本地生成结果，由用户决定何时提交。
 
 ## 共用发布接口与实现
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "bound_display.h"
+#include "../../../io/prp_assignment.h"
 #include <cctype>
 #include <limits>
 #include <string>
@@ -12,12 +13,28 @@ struct TaskDisplay {
     unsigned long long curves=0;
     unsigned long long mersenne_bits=0;
     std::string number;
-    bool pm1=false;
+    bool pm1=false,prp=false,dc=false;
+    bool iterations() const { return pm1 || prp; }
+    std::string prp_name() const {
+        return std::string(has_factors?"PRP-CF":"PRP")+(dc?" DC":"");
+    }
     std::string b1,b2;
 };
 // Presentation only: never return the raw assignment, AID, factor values or path.
 inline TaskDisplay task_display(const std::string &line) {
     TaskDisplay out;
+    if (ecm_prpcf::is_assignment(line)) {
+        ecm_prpcf::Assignment a;
+        std::string error;
+        if (!ecm_prpcf::parse_assignment(line,a,error)) return out;
+        out.valid=out.prp=true;
+        out.dc=a.dc;
+        out.has_aid=!a.aid.empty();
+        out.has_factors=!a.factors.empty();
+        out.mersenne_bits=a.p;
+        out.number="M"+std::to_string(a.p);
+        return out;
+    }
     const auto eq=line.find('=');if(eq==line.npos)return out;
     auto trim=[](std::string s) {
         const auto a=s.find_first_not_of(" \t\r\n"),b=s.find_last_not_of(" \t\r\n");
@@ -106,7 +123,7 @@ inline TaskDisplay task_display(const std::string &line) {
 inline std::string task_caption(const std::string &line,const std::string &factor_label,
                                const std::string &aid_label,const std::string &unavailable) {
     const auto d=task_display(line);if(!d.valid)return unavailable;
-    const auto number=d.pm1?"P-1 "+d.number+"  B1="+format_bound(d.b1)+"  B2="+format_bound(d.b2):d.number;
+    const auto number=d.prp?d.prp_name()+" "+d.number:d.pm1?"P-1 "+d.number+"  B1="+format_bound(d.b1)+"  B2="+format_bound(d.b2):d.number;
     return number+(d.has_factors?" / "+factor_label:"")+(d.has_aid?"  |  "+aid_label:"");
 }
 } // namespace ecmgui

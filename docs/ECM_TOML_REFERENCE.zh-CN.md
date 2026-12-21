@@ -871,6 +871,66 @@ progress_log_seconds = 60
 
 控制 Stage1 进度行写入日志文件的间隔，单位为秒。正数按间隔记录，0 不记录中间进度，负数记录每次进度更新；完成时的 100% 行仍会记录。此键不限制控制台刷新频率。
 
+### prp_cf_auto
+
+```toml
+prp_cf_auto = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] prp_cf_auto` · 级别 `常用`。
+
+ECM 或 P-1 找到梅森数新因子后，自动追加本地 PRP-CF，由 Stage1 worker 按队列顺序执行。
+
+### prp_cf_cache
+
+```toml
+prp_cf_cache = "cache/prpcf"
+```
+
+类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] prp_cf_cache` · 级别 `常用`。
+
+底数 3 的完整余数、证明数据和存档目录，相对 ecm.toml。
+
+### prp_cf_cert
+
+```toml
+prp_cf_cert = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] prp_cf_cert` · 级别 `常用`。
+
+启用 proof 时额外导出本地 Cert 文件和 JSON 验证信息。
+
+### prp_cf_output
+
+```toml
+prp_cf_output = "prpcf"
+```
+
+类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] prp_cf_output` · 级别 `常用`。
+
+本地 PRP 结果和证明目录，相对 ecm.toml。
+
+### prp_cf_power
+
+```toml
+prp_cf_power = "auto"
+```
+
+类型 `int|string` · 范围 `[auto|1..10|+0..+9|-0..-9]` · Worker 覆盖 `[worker.N] prp_cf_power` · 级别 `常用`。
+
+auto 按 Prime95 指数分档，19.5M 取 8。可指定固定值或用 +1、-1 等相对偏移。调整后限制在 1 到 10，极小指数按可用采样点降低。
+
+### prp_cf_proof
+
+```toml
+prp_cf_proof = true
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] prp_cf_proof` · 级别 `常用`。
+
+生成 PRP proof 文件。缺少证明点时可能需要重算。
+
 <a id="stage1_random_sigma"></a>
 
 ### random_sigma
@@ -973,7 +1033,7 @@ stage1_submission_file = "results.json.txt"
 
 显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
 
-Stage1 提交 JSON：整条任务完成后合并 NF（B2=B1）；验证后的因子立即单曲线输出。私有账本位于输出目录的 data/ 下。
+Stage1 提交文件每个已完成的 PRP 或 PRPDC 任务写一行 PRP-3 JSON。ECM 整条任务完成后合并 NF（B2=B1），验证后的因子立即单曲线输出。私有账本位于输出目录的 data/ 下。
 
 <a id="cuda_thread_block_size"></a>
 

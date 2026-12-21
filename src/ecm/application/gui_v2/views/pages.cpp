@@ -102,8 +102,10 @@ void draw_t_level_batch(const ecmgui::probability_ui::Parameters& batch,bool zh)
 void App::draw_results(bool zh) {
     if(result_filter.source>=static_cast<int>(results.files().size()))result_filter.source=-1;
     ImGui::TextUnformatted(ecmgui_v2::ui::text("published_results",zh));
-    const char* statuses[]{"All","F","NF"}; int status_index=result_filter.status=="F"?1:result_filter.status=="NF"?2:0;
-    if (chips("result-status",status_index,{ecmgui_v2::ui::text("all_statuses",zh),"F","NF"},result_chips)) result_filter.status=status_index?statuses[status_index]:"";
+    const char* statuses[]{"All","F","NF","C","P"};
+    int status_index=0;
+    for (int i=1;i<5;++i) if(result_filter.status==statuses[i])status_index=i;
+    if (chips("result-status",status_index,{ecmgui_v2::ui::text("all_statuses",zh),"F","NF","C","P"},result_chips)) result_filter.status=status_index?statuses[status_index]:"";
     chips("result-stage",result_filter.stage,{ecmgui_v2::ui::text("all_stages",zh),"Stage 1","Stage 2"});
     ImGui::InputText(ecmgui_v2::ui::text("search",zh),result_search,sizeof(result_search)); result_filter.search=result_search;
     if (ImGui::BeginCombo(ecmgui_v2::ui::text("source",zh),result_filter.source<0?ecmgui_v2::ui::text("all",zh):results.files()[static_cast<size_t>(result_filter.source)].path.c_str())) {
@@ -316,19 +318,20 @@ bool App::preview_generator() {
     gen_valid=false; if(!ready){status="Open a workflow TOML to manage workers.";return false;}
     const ecmgui::WorkerView* target=nullptr;for(const auto& w:controller.workers())if(w.index==gen_worker)target=&w;
     if(!target){status="Select a valid target worker.";return false;}
-    if(target->stage1_target=="cpu" && (gen_options.use_recommended||gen_options.curve_type=="m2"||gen_options.curve_type=="m3")) {
+    const bool prp=ecmgui::contains_prp(gen_input);
+    if(!prp && target->stage1_target=="cpu" && (gen_options.use_recommended||gen_options.curve_type=="m2"||gen_options.curve_type=="m3")) {
         status="CPU supports e/m0 with explicit curve count; GPU recommendation and m2/m3 are unavailable.";return false;
     }
     gen_options.valid=true;gen_options.set_b1=gen_b1;gen_options.set_b2=gen_b2;gen_options.save_pattern=gen_pattern;
     gen_options.target_device=target->stage1_device;gen_options.worker_devices={{gen_worker,target->stage1_device}};
     gen_path=target->worktodo;
-    if(gen_options.use_recommended) {
+    if(!prp && gen_options.use_recommended) {
         std::string cmd='"'+controller.resolve_stage1_exe()+"\" --config \""+config_path+"\" --worker "+std::to_string(gen_worker)+" --gpu-info -d "+std::to_string(target->stage1_device)+" --curve "+(gen_options.curve_type=="e"?"ed":"mont");
         if(gen_options.curve_type!="e")cmd+=" --gpu-param "+gen_options.curve_type.substr(1);
         std::string output,error;int code=-1;
         if(!ecmgui::run_capture(cmd,output,code,20000)||code||!ecmgui::parse_gpu_info(output,gen_gpu,error)) {status="GPU profile unavailable: "+error;return false;}
     }
-    gen_preview=ecmgui::generate(gen_input,gen_gpu,gen_options);
+    gen_preview=prp ? ecmgui::preview_prp(gen_input,gen_worker) : ecmgui::generate(gen_input,gen_gpu,gen_options);
     if(!gen_preview.ok){status=gen_preview.error;return false;}
     if(!ecmgui::stamp_file(gen_path,gen_stamp)&&gen_stamp.exists){status="Cannot read target queue";return false;}
     gen_signature=generator_signature();gen_valid=true;status="Preview ready: "+gen_path;trace("generator: preview ready");return true;
@@ -345,13 +348,17 @@ bool App::apply_generator() {
 void App::draw_generator(const ui::Fonts& fonts) {
     const bool zh = fonts.chinese;
     ImGui::TextUnformatted(ecmgui_v2::ui::text("task_generator",zh));
-    ImGui::TextUnformatted("ECM / ECM2");
+    ImGui::TextUnformatted("ECM / ECM2   |   PRP / PRPDC");
     fonts.push(ui::FontRole::Mono);
     const bool input_changed = ImGui::InputTextMultiline("##assignments",gen_input,sizeof(gen_input),ImVec2(-1,140));
     ImGui::PopFont();
     if (input_changed)
         gen_input_tasks = ecmgui::count_assignments(gen_input);
     ImGui::Text(ui::text("generator.input_tasks",zh),gen_input_tasks);
+    if (ecmgui::contains_prp(gen_input)) {
+        ImGui::InputInt(ui::text("target_worker",zh),&gen_worker,0,0);
+        ImGui::TextWrapped("%s",ui::text("generator.prp_import",zh));
+    } else {
     int curve=0;for(const auto& preset:ui::curve_presets)if(preset.generator&&gen_options.curve_type==preset.generator)curve=preset.id;
     if(ui::curve_buttons("generator-curve",curve,true,zh,generator_curve_controls))gen_options.curve_type=ui::curve_presets[curve].generator;
     {
@@ -386,6 +393,7 @@ void App::draw_generator(const ui::Fonts& fonts) {
         form.field("n-max",ui::text("max_exponent",zh),[&]{number("##value",gen_options.max_n);});
         form.field("curves-min",ui::text("min_input_curves",zh),[&]{number("##value",gen_options.min_curves);});
         form.field("curves-max",ui::text("max_input_curves",zh),[&]{number("##value",gen_options.max_curves);});
+    }
     }
     if(gen_valid && generator_signature()!=gen_signature)gen_valid=false;
     const auto palette=ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f);
@@ -1095,7 +1103,9 @@ void App::draw_settings(bool zh) {
         chips("settings-group",settings_group,{ecmgui_v2::ui::text("all",zh),ecmgui_v2::ui::text("shared",zh),"Stage1","Stage2",ecmgui_v2::ui::text("worker",zh)});
         const char* groups[]{"","shared","stage1","stage2","workers.1"};
         const auto visible=[&](const std::string& table,const std::string& path,const BusinessOption* option){
-            const auto base=option_table(table);
+            // Group global settings by their public TOML table, including cross-stage options.
+            const auto base=option && !ecm_config::toml_worker(table)
+                ?config.display_path(option->table,option->key).first:option_table(table);
             return (!settings_group||base==groups[settings_group])&&matches(path+" "+(option?ui::text(option->description_key,zh):""),settings_search);
         };
         auto select_field=[&](const std::string& table,const std::string& key,const std::string& value){

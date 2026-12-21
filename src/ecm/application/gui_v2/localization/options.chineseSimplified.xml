@@ -11,6 +11,12 @@
       <Item id="option_shared_shared_tune_file" name="CUDA Stage1、CUDA Stage2 和 CPU GWNUM Stage2 共用此文件，默认使用 ecm.toml 同目录的 tune.toml。worker 可覆盖路径。显式留空时关闭自动持久化。" />
       <Item id="option_stage1_param" name="Stage1 曲线构造。auto 时，队列任务默认用 Edwards，直接输入在 CPU 上默认用 m0，在 GPU 上默认用 m3。curve 可在 auto 时指定曲线。ECMSTAGE1 的存档类型前缀优先。" />
       <Item id="option_stage1_handoff_mode" name="Stage1 无因子完成且有可用保存点时，默认在原 worker 队列末尾追加 ECM-ELF Stage2 任务。可配置其他接收方。off 只保留存档，prime95 交给 Prime95。" />
+      <Item id="option_shared_prp_cf_auto" name="ECM 或 P-1 找到梅森数新因子后，自动追加本地 PRP-CF，由 Stage1 worker 按队列顺序执行。" />
+      <Item id="option_stage1_prp_cf_proof" name="生成 PRP proof 文件。缺少证明点时可能需要重算。" />
+      <Item id="option_stage1_prp_cf_cert" name="启用 proof 时额外导出本地 Cert 文件和 JSON 验证信息。" />
+      <Item id="option_stage1_prp_cf_power" name="auto 按 Prime95 指数分档，19.5M 取 8。可指定固定值或用 +1、-1 等相对偏移。调整后限制在 1 到 10，极小指数按可用采样点降低。" />
+      <Item id="option_stage1_prp_cf_cache" name="底数 3 的完整余数、证明数据和存档目录，相对 ecm.toml。" />
+      <Item id="option_stage1_prp_cf_output" name="本地 PRP 结果和证明目录，相对 ecm.toml。" />
       <Item id="option_stage1_handoff_mode_pm1" name="Pminus1 任务优先使用此设置。prime95 向接收端发布符合条件的 Stage2 任务。off 只保留 Prime95 Stage1 存档，即使开启 stage2_after_factored 也不发布。" />
       <Item id="option_stage1_handoff_partial" name="交接给 ECM-ELF Stage2 时，将每个已完成的非末批 Stage1 NTT 曲线以内部队列格式 ECMSTAGE2PART 投递。设为 false 时，等整个 Stage1 任务完成后再投递一条 ECMSTAGE2。" />
       <Item id="option_stage1_handoff_unsupported" name="Prime95 协议不支持该存档时使用的后备方式。" />
@@ -188,7 +194,7 @@
       <Item id="option_stage2_stage2_tune_error_limit" name="非负完整曲线成本模型的留一验证相对误差门限。稀疏估算保留不确定性标记，不能覆盖默认 D；局部下降比较实测中位数与 MAD，不用预测误差决定移动。" />
       <Item id="option_stage2_stage2_target_factor_bits" name="Dickman 半光滑成功概率的目标素因子位数；0 根据 B1 推荐，与完整模数位宽不同。" />
       <Item id="option_stage2_stage2_tune_condition_tag" name="可选测量条件标签，例如固定频率或功耗。不同标签保留独立最快汇总；忽略 environment 时允许复用。" />
-      <Item id="option_stage1_stage1_submission_file" name="Stage1 提交 JSON：整条任务完成后合并 NF（B2=B1）；验证后的因子立即单曲线输出。私有账本位于输出目录的 data/ 下。" />
+      <Item id="option_stage1_stage1_submission_file" name="Stage1 提交文件每个已完成的 PRP 或 PRPDC 任务写一行 PRP-3 JSON。ECM 整条任务完成后合并 NF（B2=B1），验证后的因子立即单曲线输出。私有账本位于输出目录的 data/ 下。" />
       <Item id="option_stage1_stage1_results_file" name="统一格式的逐曲线 Stage1 内部 JSONL，包含 CRC32 与执行元数据，与提交文件分开。" />
     </Panel>
   </Native-Langue>

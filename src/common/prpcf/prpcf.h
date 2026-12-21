@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "chain.h"
+#include "ecm/stage1/prp_power.h"
+#include "io/files.h"
+#include "io/stage1_binary.h"
+#include <filesystem>
+
+namespace ecm_prpcf {
+namespace fs = std::filesystem;
+using ecm_edwards::Integer;
+struct Options {
+    unsigned p = 0, power = 0, device = 0, type = 71, stop_after = 0;
+    fs::path cache = "cache/prpcf", out = "prpcf", import_proof;
+    std::vector<std::string> factors;
+    std::string backend;
+    bool cpu = false, cert = false;
+    std::function<bool()> stopped;
+    std::string aid, user, computer;
+    std::function<bool(unsigned)> progress;
+    void execute(Chain& chain) const;
+};
+
+struct Interrupted {};
+Options parse(int argc, char** argv);
+int check_assignments(std::istream& in, std::string_view power);
+std::string task_key(std::string_view line);
+int run(const Options&, std::string* summary = nullptr, std::string* submission = nullptr);
+
+inline void import(mpz_ptr x, std::string_view s) {
+    mpz_import(x, s.size(), -1, 1, 0, 0, s.data());
+}
+inline std::string encode(mpz_srcptr x, unsigned p) {
+    if (mpz_sgn(x) <= 0 || mpz_sizeinbase(x, 2) > p)
+        throw std::runtime_error("invalid residue");
+    std::string bytes((p + 7) / 8, '\0');
+    mpz_export(bytes.data(), nullptr, -1, 1, 0, 0, x);
+    return bytes;
+}
+inline Words words(mpz_srcptr x, unsigned p) {
+    Words w((p + 31) / 32);
+    if (mpz_sgn(x) <= 0 || mpz_sizeinbase(x, 2) > p)
+        throw std::runtime_error("invalid checkpoint value");
+    mpz_export(w.data(), nullptr, -1, 4, 0, 0, x);
+    return w;
+}
+inline void unpack(mpz_ptr x, const Words& w) {
+    mpz_import(x, w.size(), -1, 4, 0, 0, w.data());
+}
+
+struct Store {
+    fs::path dir;
+    unsigned p;
+    mpz_srcptr modulus;
+    std::string load(const std::string& name, size_t size) const;
+    void save(const std::string& name, const std::string& body) const;
+    bool point(unsigned i, mpz_ptr x) const;
+    void checkpoint(const Progress& s, bool permanent) const;
+    Progress resume(unsigned limit) const;
+};
+
+std::vector<unsigned> points(unsigned p, unsigned power);
+std::string load_proof(const Options&, const Store&, mpz_ptr x, bool hit);
+std::string proof(const Options&, const Store&, const std::string& endpoint, std::string data);
+}

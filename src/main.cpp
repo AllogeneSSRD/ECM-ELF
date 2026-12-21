@@ -16,6 +16,9 @@
 #include "ecm/io/save.h"
 #include "ecm/platform/log_file.h"
 #include "io/cli.h"
+#include "io/prp_assignment.h"
+#include "ecm/stage1/prpll_length.h"
+#include "common/prpcf/prpcf.h"
 #include "io/files.h"
 #include "io/normalize.h"
 #include "platform/cpu_affinity.h"
@@ -285,6 +288,7 @@ struct QueuePaths {
     std::string worktodo, finished, exe_dir, sync1, sync2;
     int worker = 1;
     bool full_sync = false;
+    bool prp_cf_auto = false;
 };
 
 struct QueueItem : WorktodoStage1Task {
@@ -475,6 +479,7 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
     }
 
     bool found_factor = false;
+    std::vector<std::string> prp_factors;
     /* D3 (docs/usage/GUI.md): the hit line carries everything a consumer needs to
        build a results record, because each back-end prints its own, mutually
        incompatible hit line ("curve i sigma=M -> factor found" from the CPU paths,
@@ -499,6 +504,7 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
                                       : 0);
                 std::cout << " curve_model=" << curve_token << " execution_target=" << target_token
                           << " save=" << save_name << "\n";
+                if (paths.prp_cf_auto && fs) prp_factors.emplace_back(fs);
                 free(fs);
                 found_factor = true;
             }
@@ -519,6 +525,17 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
         return false;
     }
 
+    const auto& id = opt.identity;
+    if (!prp_factors.empty() && id.target_kbnc && id.handoff_k_str=="1" &&
+        id.handoff_b==2 && id.handoff_c==-1) {
+        std::vector<std::string> known;
+        std::string error;
+        if ((id.handoff_factors.empty() || ecm_prpcf::split_factors(id.handoff_factors,known)) &&
+            !ecm_queue_prpcf(worktodo_path,finished_path,worker,id.handoff_n,known,prp_factors,error)) {
+            ecm_ts_fprintf(stderr,"PRP-CF queue: %s\n",error.c_str());
+            return false;
+        }
+    }
     bool deliver_stage2 = !found_factor;
     try {
         const auto& range = result.save_range();
@@ -1024,7 +1041,7 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
         ecm_sync::backup_saves(opt.persistence.tmp_dir, sync1, sync2, /*full=*/true, 0);
 
     const auto receipt_paths = QueuePaths{worktodo_path, finished_path, exe_dir, sync1, sync2,
-                                         worker, cfg.sync_mode == "full"};
+                                         worker, cfg.sync_mode == "full", cfg.prp_cf_auto};
     if (!recover_completion_receipts(receipt_paths))
         return 1;
 
@@ -1062,6 +1079,79 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
         };
 
         std::string error;
+        if (ecm_prpcf::is_assignment(line)) {
+            namespace fs = std::filesystem;
+            ecm_prpcf::Assignment task;
+            if (!ecm_prpcf::parse_assignment(line,task,error)) {
+                input_error(error);
+                return QueueReadStatus::Error;
+            }
+            if (cfg.prp_cf_cache.empty() || cfg.prp_cf_output.empty())
+                throw std::invalid_argument("PRP cache and output directories must be nonempty");
+            ecm_prpcf::Options job;
+            job.p = task.p;
+            job.aid = task.aid;
+            job.user = opt.identity.result_user;
+            job.computer = opt.identity.result_computer;
+            job.factors = task.factors;
+            job.cpu = opt.execution.selection.target != ecm_stage1::ExecutionTarget::Gpu || task.p < ecm_stage1::prpll_short_carry_min_exponent;
+            job.device = opt.execution.device_index;
+            job.type = cfg.ntt_type_pm1 == 74 ? 74 : 71;
+            if (cfg.prp_cf_proof) {
+                job.power = ecm_prpcf::proof_power(job.p, cfg.prp_cf_power, true);
+                job.cert = cfg.prp_cf_cert;
+            }
+            job.cache = fs::u8path(resolve_rel_local(ini_dir,cfg.prp_cf_cache));
+            const auto key = task.aid.empty() ? ecm_prpcf::task_key(line) : task.aid;
+            job.out = fs::u8path(resolve_rel_local(ini_dir,cfg.prp_cf_output)) /
+                      ("M"+std::to_string(task.p)+"-"+key+"-p"+std::to_string(job.power));
+            CompletedWorktodo done;
+            const auto destination = fs::u8path(opt.persistence.submission_file);
+            if (cfg.submission.empty() || destination.empty())
+                throw std::invalid_argument("PRP requires a Stage1 submission file");
+            for (const auto& path : {ini, worktodo_path, finished_path, logpath, stage2_pending,
+                                     completion_receipt(paths), opt.persistence.results_file}) {
+                if (!path.empty() && same_path(destination, fs::u8path(path)))
+                    throw std::invalid_argument("PRP submission conflicts with another workflow file");
+            }
+            for (const auto suffix : {".json", ".proof", ".cert"}) {
+                if (same_path(destination, job.out / ("M"+std::to_string(job.p)+suffix)))
+                    throw std::invalid_argument("PRP submission conflicts with a local artifact");
+            }
+            done.prp_submission = fs::absolute(destination).u8string();
+            ecm_ts_fprintf(stdout,"PRP M%u base=3 type=%u proof=%u output=%s\n",
+                           task.p,task.residue_type,job.power,job.out.u8string().c_str());
+            using Clock = std::chrono::steady_clock;
+            auto start = Clock::now();
+            unsigned first = 0;
+            bool started = false;
+            job.stopped = ecm_stage1_stop_requested;
+            job.progress = [&](unsigned i) {
+                if (!started) { first=i; start=Clock::now(); started=true; }
+                const double seconds = std::chrono::duration<double>(Clock::now()-start).count();
+                const double rate = seconds>0 ? (i-first)/seconds : 0;
+                ecm_ts_fprintf(stdout,"prp_progress: iter=%u/%u iter_per_s=%.3f elapsed=%.3f ETA=%.3f\n",
+                               i,task.p,rate,seconds,rate>0 ? (task.p-i)/rate : -1.);
+                std::fflush(stdout);
+                return true;
+            };
+            std::string summary;
+            try {
+                if (ecm_prpcf::run(job,&summary,&done.prp_json) || ecm_stage1_stop_requested())
+                    return QueueReadStatus::Error;
+            } catch (const char* message) {
+                throw std::runtime_error(message);
+            }
+            done.ticket=line;
+            done.finished=finished_path;
+            done.record=line+" # PRP "+summary;
+            if (!ecm_worktodo_store_completion(completion_receipt(paths),done,error))
+                throw std::runtime_error(error);
+            if (!finish_record(paths)) return QueueReadStatus::Error;
+            ecm_ts_fprintf(stdout,"PRP M%u %s\n",task.p,summary.c_str());
+            ecm_ts_fprintf(stdout,"stage1_task_done: processed=%d\n",++processed);
+            return QueueReadStatus::Completed;
+        }
         if (ecm_is_pm1_line(line)) {
 #if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
             Pm1Task task;
@@ -1098,6 +1188,7 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                            plan.ntt.length,plan.batch,plan.available,target.c_str(),
                            (unsigned long long)effective_b2(tasks.front()),plan.selection.c_str());
             ecm_pm1::BatchProgress progress(tasks.size());
+            std::vector<std::string> prp_hits(tasks.size());
             const auto compute = [&](size_t lane, uint64_t b2) -> std::optional<CompletedWorktodo> {
                 const auto& task=tasks[lane];
                 const auto root = fs::u8path(ini_dir) / "pm1" /
@@ -1117,6 +1208,7 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                 const auto outcome = ecm_pm1::run(task, b2, options, root, save_dir,progress,lane);
                 if (!outcome.completed)
                     return {};
+                prp_hits[lane] = outcome.whole_target ? std::string{} : outcome.factor;
                 CompletedWorktodo done;
                 done.ticket = task.raw_line;
                 done.finished = finished_path;
@@ -1175,6 +1267,10 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                 const auto receipt = tasks.size() == 1 ? base : base + ".pm1-" + std::to_string(tasks[lane].p);
                 if (tasks.size() > 1 && conflicts_with_output(receipt))
                     throw std::runtime_error("P-1 completion receipt conflicts with an output path");
+                if (cfg.prp_cf_auto && !prp_hits[lane].empty() &&
+                    !ecm_queue_prpcf(worktodo_path,finished_path,worker,tasks[lane].p,
+                                      tasks[lane].factors,{prp_hits[lane]},error))
+                    throw std::runtime_error("PRP-CF queue: "+error);
                 if (!ecm_worktodo_store_completion(receipt, *done, error)) throw std::runtime_error(error);
                 bool superseded = false;
                 if (!finish_record(paths, receipt, &superseded, queue_uncertain)) {
@@ -1428,6 +1524,51 @@ int main(int argc, char** argv) {
 #if ECM_HAS_CUDA_STAGE1
     ecm_cuda_default_module_loading();
 #endif
+    if (argc > 1 && std::string_view(argv[1]) == "prpcf") try {
+        const std::string_view mode = argc > 2 ? argv[2] : "";
+        if (mode == "--help" || mode == "-h") {
+            std::cout << "ecm prpcf p factor [factor ...] [--cache dir] [--out dir] [--power auto|0..10|+N|-N] [--cert]\n"
+                         "           [--gpu-backend cuda|opencl|auto] [--device n] [--type 71|74]\n"
+                         "           [--stop-after n] [--import-proof file]\n"
+                         "ecm prpcf --check [worktodo.txt] [--power auto|0..10|+N|-N]  Validate rows (default stdin).\n"
+                         "Default: automatic proof power, no Cert export. Use --power 0 to disable proof.\n";
+            return 0;
+        }
+        if (mode == "--check") {
+            std::string_view power = "auto";
+            if (argc >= 5 && std::string_view(argv[argc-2]) == "--power") {
+                power = argv[argc-1];
+                argc -= 2;
+            }
+            if (argc == 3) return ecm_prpcf::check_assignments(std::cin, power);
+            if (argc != 4 || std::string_view(argv[3]).substr(0,2) == "--")
+                throw std::invalid_argument("--check accepts one worktodo path and optional --power");
+            std::ifstream rows(std::filesystem::u8path(argv[3]));
+            if (!rows) throw std::runtime_error("cannot open PRP worktodo file");
+            return ecm_prpcf::check_assignments(rows, power);
+        }
+        auto job = ecm_prpcf::parse(argc-1,argv+1);
+#if defined(ECM_STAGE1_DLL_PILOT)
+        if (!job.cpu)
+            return ecm_stage1_module::run(job.backend,static_cast<int>(job.device),argc,argv,nullptr);
+#elif !defined(ECM_STAGE1_MODULE_WORKER)
+#ifndef _WIN32
+        if (!job.cpu) ecm_cli::route_stage1(ECM_HAS_CUDA_STAGE1 != 0,job.backend,argc,argv);
+#else
+        if (!job.cpu && job.backend != "auto" && (job.backend=="cuda") != (ECM_HAS_CUDA_STAGE1 != 0))
+            throw std::invalid_argument("requested PRP backend unavailable in this worker");
+#endif
+#endif
+        ecm_stage1_install_stop_handler();
+        job.stopped = ecm_stage1_stop_requested;
+        return ecm_prpcf::run(job);
+    } catch (const std::exception& e) {
+        std::cerr << "PRP-CF: " << e.what() << '\n';
+        return 1;
+    } catch (const char* e) {
+        std::cerr << "PRP-CF: " << e << '\n';
+        return 1;
+    }
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--gui-queue-protocol") {
             std::puts("ECM_QUEUE_OWNER=1");
@@ -1435,7 +1576,7 @@ int main(int argc, char** argv) {
         }
     if (ecm_stage1_app::wants_usage(argc, argv)) {
         ecm_stage1_app::print_usage(argv[0]);
-        std::cout << "\nStage commands: ecm stage1 [options] | ecm stage2 [options]\n";
+        std::cout << "\nStage commands: ecm stage1 [options] | ecm stage2 [options] | ecm prpcf --help\n";
         return 0;
     }
 

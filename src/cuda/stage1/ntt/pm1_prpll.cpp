@@ -9,6 +9,8 @@
 #include <array>
 #include <cstring>
 #include <memory>
+#include "common/prpcf/chain.h"
+#include <iostream>
 
 namespace ecm_mersenne_ntt {
 namespace {
@@ -236,6 +238,25 @@ PrpllCandidate pm1_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1Nt
     return native_plan(device, p, options, false, PrpllPlanKind::Pm1);
 }
 
+} // namespace ecm_mersenne_ntt
+
+void ecm_prpcf::run_gpu(Chain& chain, unsigned device, unsigned type) {
+    using namespace ecm_mersenne_ntt;
+    using namespace pm1_detail;
+    ecm_stage1::Stage1NttOptions options;
+    options.type_pm1 = type;
+    const auto info = pm1_prpll_plan(device, chain.p, options);
+    PrpllLane lane(device, info, options);
+    std::cerr << "CUDA device=" << device << " PRPLL " << info.fft << '\n';
+    auto restore = [&](const Words& value) { lane.upload(Current, value); };
+    restore(chain.state.residue);
+    run_segments(chain, pm1_max_graph_bits,
+        [&](unsigned pattern, unsigned width, Boundary boundary) { lane.step(pattern, width, false, boundary); },
+        [&](Slot dest, Slot source) { lane.copy(dest, source); },
+        [&](Slot dest, Slot left, Slot right) { lane.multiply(dest, left, right); },
+        [&](Slot slot) { return lane.download(slot); }, restore);
+}
+namespace ecm_mersenne_ntt {
 std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
                                          PrpllCandidate& candidate) {
     auto selection = options;

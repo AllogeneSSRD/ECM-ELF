@@ -1,11 +1,20 @@
-param([string]$WorkerBuild='build_local/stage1',[Parameter(Mandatory=$true)][string]$Build)
+param([string]$WorkerBuild='', [Parameter(Mandatory=$true)][string]$Build)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 Set-Location $repo
-$m=Get-Content -LiteralPath (Join-Path $WorkerBuild 'stage1_local_manifest.json') -Raw|ConvertFrom-Json
+. (Join-Path $PSScriptRoot '../internal/build_directory.ps1')
+if ($WorkerBuild) {
+    # Keep explicit legacy worker profiles available for historical contract checks.
+    $m=Get-Content -LiteralPath (Join-Path $WorkerBuild 'stage1_local_manifest.json') -Raw|ConvertFrom-Json
+} else {
+    . (Join-Path $PSScriptRoot '../internal/local_backend.ps1')
+    . (Join-Path $PSScriptRoot '../internal/gmp_dependency.ps1')
+    $vc=Get-EcmLocalVc ''
+    $gmp=Resolve-EcmGmp $repo ''
+    $m=[pscustomobject]@{host_compiler=$vc.Compiler;compile_setup=$vc.Setup;gmp_root=$gmp.Root}
+}
 $output=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Build)
-New-Item -ItemType Directory -Force -Path $output|Out-Null
-[IO.File]::WriteAllText((Join-Path $output '.gitignore'),"*`n")
+Initialize-EcmBuildDirectory $output
 $sources=@('src/io/worktodo.cpp','src/io/files.cpp','src/io/results.cpp','src/sync/p95.cpp','src/sync/backup.cpp',
     'src/io/save.cpp','src/io/expression.cpp',
     'src/io/prime95.cpp','src/platform/logging.cpp',

@@ -11,6 +11,7 @@ Ubuntu WSL 2 入口为 `build_stage1_wsl_local.sh` 和 `build_stage2_wsl_local.s
 ## Windows 本机构建
 
 - `build_local.bat` 编译统一 `ecm.exe`、GWNUM、OpenCL、CUDA 和 GUI v2，部署到 `build_local/bin/`。GPU DLL 与 `ecm.exe` 同目录。
+- PRP-CF 使用同一个 `ecm.exe`。`ecm prpcf --check worktodo.txt` 只读检查任务，`ecm prpcf --help` 列出直接计算选项。local 部署前使用宿主检查固定的 Type 5 输入。计算和队列回归见 [PRP-CF](../../docs/usage/PRP_CF.md#测试)。
 - `build_cpu_local.bat`、`build_opencl_local.bat`、`build_cuda_local.bat`、`build_gui_v2_local.bat` 各自生成 `build_local/<组件>/bin/`。每个包都含 CPU 两阶段宿主和 GWNUM，并按入口加入对应模块或 GUI。
 - BAT 共用 `build_local.ps1`。对象按工具链和编译参数保存在 `build_local/<组件>/objects/<profile>/`，完整构建和子入口复用同一缓存。`-Jobs` 默认 8，`-VerifyJobs` 默认 8，`-OutputInterval` 默认每 10 个检查文件。部署前后核对载荷，保留已有配置和队列。 [本地构建用法](../../docs/usage/BUILD.md#构建入口)
 

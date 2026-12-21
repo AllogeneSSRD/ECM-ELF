@@ -1,5 +1,6 @@
 #include "worktodo_gen.h"
 #include "../../../io/config_format.h"
+#include "../../../io/prp_assignment.h"
 #include "../../../io/files.h"
 #include "../../../io/worktodo_selection.h"
 #include <memory>
@@ -524,13 +525,55 @@ bool parse_assignment(const std::string &line, int idx, GenTask &out, std::strin
     return true;
 }
 
+bool contains_prp(const std::string& input) {
+    std::istringstream lines(input);
+    for (std::string line; std::getline(lines,line);)
+        if (ecm_prpcf::is_assignment(line)) return true;
+    return false;
+}
+
+GenResult preview_prp(const std::string& input, int worker) {
+    GenResult result;
+    GenSegment batch{worker,{}};
+    std::set<std::string> seen;
+    std::istringstream lines(input);
+    int index=0;
+    for (std::string raw; std::getline(lines,raw);) {
+        ++index;
+        if (ecm_queue::classify_line(raw,nullptr,nullptr)!=ecm_queue::LineKind::Task) continue;
+        auto line=ecm_queue::task_text(raw);
+        ecm_prpcf::Assignment a;
+        std::string error;
+        if (!ecm_prpcf::parse_assignment(line,a,error)) {
+            result.error="PRP line "+std::to_string(index)+": "+error+" (import ECM separately)";
+            return result;
+        }
+        // A pasted continuation marker isn't part of the PrimeNet assignment.
+        if (line.back()=='\\') line=ecm_queue::task_text(line.substr(0,line.size()-1));
+        ++result.read;
+        if (seen.insert(line).second) batch.lines.push_back(line);
+        else ++result.duplicates;
+    }
+    if (worker<1 || batch.lines.empty()) {
+        result.error="Select a worker and paste PRP assignments.";
+        return result;
+    }
+    result.text="[Worker #"+std::to_string(worker)+"]\r\n";
+    for (const auto& row : batch.lines) result.text+=row+"\r\n";
+    result.segments.push_back(std::move(batch));
+    result.ok=true;
+    return result;
+}
+
 int count_assignments(const std::string &input) {
     std::istringstream in(input);
     std::string line, error;
     int count = 0;
     while (std::getline(in, line)) {
         GenTask task;
-        if (parse_assignment(line, count, task, error)) ++count;
+        ecm_prpcf::Assignment prp;
+        if (ecm_prpcf::is_assignment(line) ? ecm_prpcf::parse_assignment(line,prp,error) :
+            parse_assignment(line, count, task, error)) ++count;
     }
     return count;
 }

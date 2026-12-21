@@ -269,7 +269,7 @@ void App::tick_worker_web(unsigned long long now){
         Value row;row.type='o';
         const auto progress=ui::worker_progress(worker,zh);
         const auto run_state=worker.state();
-        const bool pm1=ecmgui::task_display(worker.task).pm1;
+        const bool pm1=ecmgui::task_display(worker.task).iterations();
         const bool busy=worker.running()||run_state==ecmgui::WorkerRunState::Restarting||run_state==ecmgui::WorkerRunState::Starting;
         row.set("id",Value::number(std::to_string(worker.index)));
         row.set("device",Value::string(ui::worker_device_name(worker)));
@@ -1096,7 +1096,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
         const auto table_clip_min=ImGui::GetWindowDrawList()->GetClipRectMin(),table_clip_max=ImGui::GetWindowDrawList()->GetClipRectMax();
         float body_top=table_clip_min.y;
         const bool has_pm1=std::any_of(controller.workers().begin(),controller.workers().end(),
-            [](const auto& worker){return ecmgui::task_display(worker.task).pm1;});
+            [](const auto& worker){return ecmgui::task_display(worker.task).iterations();});
         const char* labels[]{"#",ecmgui_v2::ui::text("worker.action",zh),ecmgui_v2::ui::text("worker.device",zh),ecmgui_v2::ui::text("worker.state",zh),ecmgui_v2::ui::text("worker.progress",zh),has_pm1?"iter/s":ecmgui_v2::ui::text("metrics.iterations_per_second",zh),ecmgui_v2::ui::text("metrics.seconds_per_curve",zh),"ETA",ecmgui_v2::ui::text("worker.completed_hits",zh)};
         for(int i=0;i<9;++i){const bool stretch=i!=0&&(compress_columns||i==4);
             ImGui::TableSetupColumn(labels[i],stretch?ImGuiTableColumnFlags_WidthStretch:ImGuiTableColumnFlags_WidthFixed,stretch?widths[i]:widths[i]*scale);}
@@ -1153,7 +1153,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             ImGui::ProgressBar(progress.fraction,{-1,control_height},progress_shown.c_str());ImGui::PopStyleColor();
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",progress.label.c_str());
             ImGui::TableSetColumnIndex(5);
-            value_cell(has_pm1 && !ecmgui::task_display(worker.task).pm1 && progress.iterations!="--" ?
+            value_cell(has_pm1 && !ecmgui::task_display(worker.task).iterations() && progress.iterations!="--" ?
                        progress.iterations+" /c" : progress.iterations,p.fg);
             ImGui::TableSetColumnIndex(6);value_cell(progress.speed,p.fg);
             ImGui::TableSetColumnIndex(7);value_cell(progress.eta,p.fg);
@@ -1231,7 +1231,7 @@ void App::draw_worker_speed(const ui::Fonts& fonts) {
         const auto title=worker.name+" / "+(worker.stage2?"Stage2":"Stage1");
         const auto shown=ui::fitted_label(title.c_str(),ImGui::GetContentRegionAvail().x);
         ImGui::TextUnformatted(shown.c_str());if(ImGui::IsItemHovered())ImGui::SetTooltip("#%d %s",worker.index,title.c_str());
-        const bool pm1=ecmgui::task_display(worker.task).pm1;
+        const bool pm1=ecmgui::task_display(worker.task).iterations();
         const auto& samples=pm1?worker.pm1_iter_history:worker.hist_s_per_curve;
         worker_speed_samples+=samples.size();ui::ChartMetrics metrics;
         if(!samples.empty()){
@@ -1448,9 +1448,13 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
     if(active_worker){
         const auto progress=ui::worker_progress(*active_worker,zh);
         const auto task=ui::worker_task(*active_worker,zh);
-        const bool pm1=ecmgui::task_display(active_worker->task).pm1;
+        const auto displayed=ecmgui::task_display(active_worker->task);
+        const bool pm1=displayed.iterations();
         ImGui::PushTextWrapPos(0);
-        if (pm1) {
+        if (displayed.prp) {
+            ImGui::TextColored(p.stage1,"%s | %s | %s iter/s | ETA %s",task.c_str(),
+                progress.label.c_str(),progress.iterations.c_str(),progress.eta_detail.c_str());
+        } else if (pm1) {
             ImGui::TextColored(p.stage1,"Stage 1 | %s | %s | %s iter/s | %s s/curve | ETA %s | %s %lld / %lld",
                 task.c_str(),progress.label.c_str(),progress.iterations.c_str(),progress.speed.c_str(),
                 progress.eta_detail.c_str(),ui::text("worker.completed_hits",zh),active_worker->tasks_done,active_worker->hits);

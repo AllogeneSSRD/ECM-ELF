@@ -11,6 +11,12 @@
       <Item id="option_shared_shared_tune_file" name="CUDA Stage1, CUDA Stage2 and CPU GWNUM Stage2 share this file. Defaults to tune.toml beside ecm.toml. Workers can override the path. An explicit empty value disables automatic persistence." />
       <Item id="option_stage1_param" name="Stage1 curve construction. With auto, queue tasks default to Edwards and direct input defaults to m0 on CPU or m3 on GPU. The optional curve key applies with auto. A typed ECMSTAGE1 save name takes precedence." />
       <Item id="option_stage1_handoff_mode" name="Send successful Stage1 tasks with usable points and no factor to ECM-ELF Stage2 by default. Append the new task at the end of the source worker's queue unless a receiver is configured. Use off to keep the save or prime95 to select Prime95." />
+      <Item id="option_shared_prp_cf_auto" name="Queue a local PRP-CF after a new Mersenne factor from ECM or P-1. The Stage1 worker runs it in queue order." />
+      <Item id="option_stage1_prp_cf_proof" name="Generate PRP proof files. Missing proof points can require replay." />
+      <Item id="option_stage1_prp_cf_cert" name="Export a local Cert file and JSON verification data when proof is enabled." />
+      <Item id="option_stage1_prp_cf_power" name="Use Prime95 exponent thresholds (19.5M selects 8), a fixed power or a signed offset such as +1 or -1. Adjusted powers stay within 1..10. Tiny exponents may use fewer levels." />
+      <Item id="option_stage1_prp_cf_cache" name="Full base-3 residues, proof data and resume files, relative to ecm.toml." />
+      <Item id="option_stage1_prp_cf_output" name="Local PRP results and proof directory, relative to ecm.toml." />
       <Item id="option_stage1_handoff_mode_pm1" name="Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments. off keeps the Prime95 Stage1 save and skips publication, even with stage2_after_factored enabled." />
       <Item id="option_stage1_handoff_partial" name="When handing off to ECM-ELF Stage2, publish each completed non-final Stage1 NTT batch as an internal ECMSTAGE2PART queue entry. Set false to publish a single ECMSTAGE2 entry after the full Stage1 task completes." />
       <Item id="option_stage1_handoff_unsupported" name="Fallback for saves unsupported by the Prime95 protocol." />
@@ -188,7 +194,7 @@
       <Item id="option_stage2_stage2_tune_error_limit" name="Relative error limit for qualifying the nonnegative full-curve cost model by leave-one-out validation. Sparse estimates keep uncertainty labels and cannot override the default D. Local descent compares measured medians and MAD rather than prediction error." />
       <Item id="option_stage2_stage2_target_factor_bits" name="Target prime-factor size for Dickman semismooth success probability. 0 derives a recommendation from B1; this is distinct from the full modulus size." />
       <Item id="option_stage2_stage2_tune_condition_tag" name="Optional measurement-condition label, e.g. a fixed clock or power setting. Distinct labels preserve separate fastest summaries; ignored environment allows reuse." />
-      <Item id="option_stage1_stage1_submission_file" name="Stage1 submission JSON: seal NF once the whole task completes (B2=B1); publish verified factors immediately as individual curves. Private ledgers live under the output directory data/." />
+      <Item id="option_stage1_stage1_submission_file" name="Stage1 submission JSON includes one PRP-3 line per completed PRP or PRPDC task. ECM seals NF at task completion (B2=B1) and publishes verified factors per curve. Private ledgers live under the output directory data/." />
       <Item id="option_stage1_stage1_results_file" name="Canonical internal per-curve Stage1 JSONL with CRC32 and execution metadata, separate from submission output." />
     </Panel>
   </Native-Langue>
