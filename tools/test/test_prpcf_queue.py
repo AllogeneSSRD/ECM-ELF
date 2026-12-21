@@ -95,6 +95,9 @@ def exercise(exe, root):
     first = json.loads(path.read_text())
     assert first["status"] == "C" and first["aid"] == AID and first["squarings"] == 29
     body = check_proof(path.parent, first)
+    cache = root / "cache/M29-3"
+    assert {p.name for p in cache.glob("X-*.bin")} == {"X-29.bin"}
+    assert (cache / "fold-2").is_file() and (cache / "fft-length").is_file()
     run(work, 2, False)
     plain, = work.glob("out/*/M31.json")
     assert json.loads(plain.read_text())["residue-type"] == 1 and not plain.with_suffix(".proof").exists()
@@ -143,6 +146,95 @@ def exercise(exe, root):
     print("PRP assignment, progress events, worker isolation, updated factors, proof, cache and retention checks passed")
 
 
+def history(exe, root):
+    """Keep a real completed queue, then maintain it using separate cache/output roots."""
+    work = root / "old queue"
+    work.mkdir()
+    cfg = work / "ecm.toml"
+    cfg.write_text('config_version=4\n[shared]\nworktodo_file="worktodo.txt"\nfinished_file="finished.txt"\n'
+                   '[stage1]\nhardware="cpu"\nprp_cf_power=2\nprp_cf_cache="cache"\nprp_cf_output="out"\n'
+                   'prp_cf_cert=true\n[worker.2]\nprp_cf_keep_points=true\n')
+    (work / "worktodo.txt").write_text('[Worker #2]\nPRP=1,2,29,-1,"233"\n')
+    subprocess.run([exe, "--config", cfg, "--worker", "2"], cwd=work, capture_output=True, check=True, timeout=40)
+    cache = work / "cache/M29-3"
+    out = work / "out/M29-3"
+    result, proof = out / "M29.json", out / "M29.proof"
+    points = set(cache.glob("X-*.bin")) - {cache / "X-29.bin"}
+    assert len(points) == 3 and result.is_file() and proof.is_file()
+    old = result.stat().st_mtime - 60
+    total = sum(p.stat().st_size for p in points)
+    command = [exe, "prpcf", "--cleanup", "--cache", cache.parent, "--out", out.parent]
+
+    def cleanup(*args, code=0):
+        r = subprocess.run([*command, *args], cwd=work, capture_output=True, text=True, timeout=30)
+        assert r.returncode == code, (r.stdout, r.stderr)
+        return r.stdout
+
+    def snapshot():
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in work.rglob("*") if p.is_file()}
+
+    def skipped():
+        before = snapshot()
+        assert "Removed files=0 bytes=0" in cleanup("--apply")
+        assert snapshot() == before
+
+    cleanup("--apply", "--apply", code=1)
+    cleanup("--apply", "--unknown", code=1)
+    for bad in [[], ["0"], ["029"], ["29x"], ["29", "--exponent", "29"]]:
+        cleanup("--apply", "--exponent", *bad, code=1)
+    assert "Removed files=0 bytes=0 errors=0" in cleanup("--exponent", "31", "--apply")
+    for owner in (cache, out):
+        before = snapshot()
+        with (owner / "chain.owner.lock").open("r+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB, 1)
+            assert "Removed files=0 bytes=0 errors=1" in cleanup("--apply", code=1)
+        assert snapshot() == before
+    for path in [result, proof, cache / "fold-2", cache / "X-29.bin"]:
+        data = path.read_bytes()
+        if path == result:
+            path.write_text('{"status":"P"}')
+        else:
+            path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        os.utime(path, (old, old))
+        skipped()
+        path.write_bytes(data)
+        if path != result:
+            os.utime(path, (old, old))
+    pending = cache / "fold-3.level-1"
+    pending.write_bytes(b"still folding")
+    skipped()
+    pending.unlink()
+    fresh = next(iter(points))
+    newer = result.stat().st_mtime + 60
+    os.utime(fresh, (newer, newer))
+    skipped()
+    os.utime(fresh, (old, old))
+    # An unrelated file and even a CRC-valid point renamed to a foreign index survive.
+    (cache / "notes.txt").write_text("keep")
+    unrelated = cache / "X-99.bin"
+    unrelated.write_bytes(fresh.read_bytes())
+    os.utime(unrelated, (old, old))
+    original = fresh.read_bytes()
+    fresh.write_bytes(b"?" * len(original))
+    os.utime(fresh, (old, old))
+    assert "Preview files=2 " in cleanup()
+    fresh.write_bytes(original)
+    os.utime(fresh, (old, old))
+    before = snapshot()
+    assert f"Preview files=3 bytes={total} errors=0" in cleanup()
+    assert snapshot() == before
+    assert f"Removed files=3 bytes={total} errors=0" in cleanup("--exponent", "31", "--exponent", "29", "--apply")
+    assert snapshot() == {p: v for p, v in before.items() if p not in points}
+    skipped()
+    check_proof(out, json.loads(result.read_bytes()))
+    print("Worker retention, read-only preview, safe cleanup, split roots and repeat cleanup passed")
+
+
 def parallel(exe, root):
     """Only distinct exponents in the selected worker may share a batch."""
     a = f'PRP={AID},1,2,29,-1,99,0,"233"'
@@ -179,6 +271,8 @@ ntt_max_batch_pm1={limit}
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50)
             assert failed.returncode and a in queue.read_text() and b in queue.read_text()
             assert len(list(work.glob("*.stage1_completed_worker1.prp-*"))) == 2
+            for p in (29, 31):
+                assert len(list((work / f"prpcf/M{p}-3").glob("X-*.bin"))) == 4
             (work / "publish").rename(work / "publish.blocked")
         result = subprocess.run([exe, "--config", config, "--worker", "1"], cwd=work,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50)
@@ -207,6 +301,9 @@ ntt_max_batch_pm1={limit}
         assert sum(r.get("aid") == AID for r in published) == 1
         subdir = work / "prpcf/M29-3"
         assert (subdir / "X-29.bin").exists() and (subdir / "M29.proof").exists()
+        assert len(list(subdir.glob("X-*.bin"))) == 1
+        if b in rows:
+            assert len(list((work / "prpcf/M31-3").glob("X-*.bin"))) == 1
         assert not any(AID in d.name for d in subdir.parent.iterdir())
         if c in rows:
             row = json.loads((subdir / "M29.json").read_text())
@@ -353,6 +450,7 @@ if __name__ == "__main__":
         if args.output:
             root.mkdir(parents=True)
         exercise(args.exe.resolve(), root)
+        history(args.exe.resolve(), root)
         parallel(args.exe.resolve(), root)
         if args.cuda_stage1:
             stage1_replay(args.exe.resolve(), root)

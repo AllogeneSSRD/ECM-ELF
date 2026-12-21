@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "prpcf.h"
+#include "cache.h"
 #include "io/prp_assignment.h"
 #include "io/json.h"
 #include "ecm/io/results.h"
@@ -9,11 +10,6 @@
 #include <chrono>
 #include <ctime>
 #include <future>
-#include <fstream>
-#if defined(_MSC_VER) && defined(_M_X64)
-#include <intrin.h>
-#include <nmmintrin.h>
-#endif
 #include <set>
 #include "ecm/platform/program_version.h"
 #include "ecm/platform/logging.h"
@@ -52,62 +48,17 @@ void run_cpu(Chain& chain) {
         [&](Slot x) { return words(a[x], chain.p); }, restore);
 }
 
-// Bind the file name (point index or proof power), exponent and base to
-// the payload CRC. The final point is X_p, before modular division by 9.
-static std::string header(unsigned p, const std::string& name) {
-    return "ECM-PRPCF/1 M" + std::to_string(p) + " base=3 " + name + "\n";
-}
-
-// Large proof caches are scanned on restart and read again in tree order.
-// Keep the exact Stage1 CRC32C format even on CPUs without SSE4.2.
-static uint32_t cache_crc(std::string_view bytes) {
-#if defined(_MSC_VER) && defined(_M_X64)
-    static const bool hardware = [] {
-        int regs[4]{};
-        __cpuid(regs, 1);
-        return (regs[2] & (1 << 20)) != 0;
-    }();
-    if (hardware) {
-        uint32_t crc = ~0u;
-        while (bytes.size() >= 8) {
-            uint64_t word;
-            std::memcpy(&word, bytes.data(), sizeof(word));
-            crc = uint32_t(_mm_crc32_u64(crc, word));
-            bytes.remove_prefix(sizeof(word));
-        }
-        for (unsigned char b : bytes) crc = _mm_crc32_u8(crc, b);
-        return ~crc;
-    }
-#endif
-    return bin::crc32c(bytes);
-}
-
 std::string Store::load(const std::string& name, size_t size) const {
-    const auto file = dir / name;
-    if (!fs::exists(file)) return {};
-    const auto prefix = header(p, name);
-    const auto length = prefix.size() + size + 4;
-    if (fs::file_size(file) == length) {
-        std::ifstream in(file, std::ios::binary);
-        std::string bytes(length, '\0');
-        if (!in.read(bytes.data(), std::streamsize(length)) || in.peek() != std::char_traits<char>::eof() || in.bad())
-            throw std::runtime_error("incomplete PRP cache read: " + file.u8string());
-        bin::Reader r(bytes);
-        if (r.take(prefix.size()) == prefix && r.left() == size + 4) {
-            auto payload = r.take(size);
-            if (r.u32() == cache_crc(std::string_view(bytes).substr(0, bytes.size()-4)))
-                return std::string(payload);
-        }
-    }
-    ecm_ts_fprintf(stderr, "Ignoring damaged PRP-CF cache file %s (M%u)\n", name.c_str(), p);
-    return {};
+    auto data = read_record(dir, p, name, size);
+    if (data.empty() && fs::exists(dir/name))
+        ecm_ts_fprintf(stderr, "Ignoring damaged PRP-CF cache file %s (M%u)\n", name.c_str(), p);
+    return data;
 }
 void Store::save(const std::string& name, const std::string& body) const {
-    auto bytes = header(p, name) + body;
+    auto bytes = cache_header(p, name) + body;
     bin::u32(bytes, cache_crc(bytes));
     ecm_io::write_atomic(dir / name, bytes);
 }
-static std::string point_name(unsigned i) { return "X-" + std::to_string(i) + ".bin"; }
 bool Store::point(unsigned i, mpz_ptr x) const {
     const auto data = load(point_name(i), (p + 7) / 8);
     import(x, data);
@@ -153,10 +104,11 @@ static unsigned number(std::string_view text) {
         throw std::invalid_argument("expected an unsigned decimal integer");
     return x;
 }
+
 Options parse(int argc, char** argv) {
     if (argc < 3) throw std::invalid_argument(
         "usage: ecm prpcf p factor [factor ...] [--cache dir] [--out dir] "
-        "[--power auto|0..10|+N|-N] [--cert] [--gpu-backend cuda|opencl|auto] [--device n] [--type auto|71|74] [--tune-file path] [--tune] [--timings] [--stop-after squarings] [--stop-after-level n] [--import-proof file]");
+        "[--power auto|0..10|+N|-N] [--cert] [--gpu-backend cuda|opencl|auto] [--device n] [--type auto|71|74] [--tune-file path] [--tune] [--timings] [--stop-after squarings] [--stop-after-level n] [--keep-points] [--import-proof file]");
     Options o;
     o.p = number(argv[1]);
     std::string_view power = "auto";
@@ -171,6 +123,7 @@ Options parse(int argc, char** argv) {
         }
         if (!seen.insert(arg).second) throw std::invalid_argument("duplicate option " + arg);
         if (arg == "--cert") { o.cert = true; continue; }
+        if (arg == "--keep-points") { o.keep_points = true; continue; }
         if (arg == "--tune") { o.tune = true; continue; }
         if (arg == "--timings") { o.gpu.timings = true; continue; }
         if (++i == argc || !*argv[i] || std::string_view(argv[i]).substr(0,2) == "--") throw std::invalid_argument("missing value for " + arg);
@@ -577,6 +530,7 @@ int run(const Options& input, std::string* summary, std::string* submission) try
            << extra << "}\n";
     if (submission) *submission = submission_line(o, result.str());
     ecm_io::write_atomic(o.out / (id + ".json"), result.str());
+    if (!submission) cleanup_standalone(o, store.dir);
     if (summary) *summary = std::string(passed ? "P" : "C") + " res64=" + low(v.v,64) +
         " squarings=" + std::to_string(done) + " proof=" + std::to_string(o.power);
     if (submission) ecm_ts_fprintf(stdout, "%s", result.str().c_str());

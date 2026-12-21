@@ -664,6 +664,20 @@
     },
     {
       "owner": "stage1",
+      "key": "prp_cf_keep_points",
+      "template_level": "core",
+      "field": "prp_cf_keep_points",
+      "type": "bool",
+      "default": false,
+      "domain": "[false|true|0|1]",
+      "parser": "strict",
+      "description": [
+        "Keep intermediate PRP proof points and rotating checkpoints after queue completion. By default only the endpoint, verified proof cache and result files are retained.",
+        "队列任务完成后保留 PRP 中间证明点和轮换存档。默认仅保留终点、已验证证明缓存和结果文件。"
+      ]
+    },
+    {
+      "owner": "stage1",
       "key": "prp_cf_cache",
       "template_level": "core",
       "field": "prp_cf_cache",

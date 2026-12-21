@@ -42,6 +42,7 @@
       <Item id="option_stage1_prp_cf_proof" name="Generate PRP proof files. Missing proof points can require replay." />
       <Item id="option_stage1_prp_cf_cert" name="Export a local Cert file and JSON verification data when proof is enabled." />
       <Item id="option_stage1_prp_cf_power" name="Use Prime95 exponent thresholds (19.5M selects 8), a fixed power or a signed offset such as +1 or -1. Adjusted powers stay within 1..10. Tiny exponents may use fewer levels." />
+      <Item id="option_stage1_prp_cf_keep_points" name="Keep intermediate PRP proof points and rotating checkpoints after queue completion. By default only the endpoint, verified proof cache and result files are retained." />
       <Item id="option_stage1_prp_cf_cache" name="Full residues, proof data and checkpoints. Defaults to the PRP output root beside the executable. Custom relative paths use the TOML directory." />
       <Item id="option_stage1_prp_cf_output" name="PRP result and proof root. Default is prpcf beside the executable, one M&lt;p&gt;-3 directory per exponent. Custom relative paths use the TOML directory." />
       <Item id="option_stage1_handoff_mode_pm1" name="Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments. off keeps the Prime95 Stage1 save and skips publication, even with stage2_after_factored enabled." />

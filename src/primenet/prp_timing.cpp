@@ -3,7 +3,7 @@
 #include "ecm/stage1/prp_power.h"
 #include "ecm/stage1/prpll_length.h"
 #include "ecm/stage1/prp_proof_progress.h"
-#include "io/stage1_binary.h"
+#include "common/prpcf/cache.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -28,19 +28,14 @@ struct Snapshot {
 // Read an atomic file once. A proof point binds its absolute iteration in the
 // filename AND the CRC-protected header. Rotating checkpoints encode it in the body.
 std::optional<Snapshot> read_point(const fs::path &dir, unsigned p, const std::string &name, unsigned step,
-                                   bool rotating) {
+                                   bool rotating, std::string *endpoint = nullptr) {
     const auto path = dir / name;
-    const auto prefix = "ECM-PRPCF/1 M" + std::to_string(p) + " base=3 " + name + "\n";
     const size_t bytes = (p + 7) / 8;
-    const auto size = prefix.size() + bytes + (rotating ? 8 : 0) + 4;
     const auto stamp = fs::last_write_time(path);
-    if (fs::file_size(path) != size)
-        return {};
-    auto data = ecm_io::read_file(path);
-    if (data.size() != size || data.compare(0, prefix.size(), prefix) || fs::last_write_time(path) != stamp)
+    auto data = ecm_prpcf::read_record(dir, p, name, bytes + (rotating ? 8 : 0));
+    if (data.empty() || fs::last_write_time(path) != stamp)
         return {};
     ecm_stage1_binary::Reader in(data);
-    in.take(prefix.size());
     if (rotating) {
         step = in.u32();
         in.u32();
@@ -49,9 +44,9 @@ std::optional<Snapshot> read_point(const fs::path &dir, unsigned p, const std::s
     const unsigned mask = 255u >> ((8 - p % 8) % 8);
     if (step > p || x.find_first_not_of('\0') == x.npos || static_cast<unsigned char>(x.back()) > mask ||
         (static_cast<unsigned char>(x.back()) == mask &&
-         x.substr(0, bytes - 1).find_first_not_of(char(255)) == x.npos) ||
-        in.u32() != ecm_stage1_binary::crc32c(std::string_view(data).substr(0, data.size() - 4)))
+         x.substr(0, bytes - 1).find_first_not_of(char(255)) == x.npos))
         return {};
+    if (endpoint) *endpoint = std::move(data);
     return Snapshot{step, stamp};
 }
 
@@ -67,17 +62,32 @@ PrpReading checkpoint(const Worker &w, unsigned p) {
     // Only contiguous points for the current power qualify. Validate the
     // leading edge, avoiding a reread of gigabytes of residues on each poll.
     size_t contiguous = 0;
-    auto name = [](unsigned i) { return "X-" + std::to_string(i) + ".bin"; };
+    using ecm_prpcf::point_name;
     for (auto i : ends) {
-        const auto f = dir / name(i);
+        const auto f = dir / point_name(i);
         if (!fs::is_regular_file(f))
             break;
         ++contiguous;
     }
     const bool points_present = contiguous != 0;
+    // Completed chains can discard intermediate points. Match load_proof:
+    // a lone endpoint cannot substitute for a checked fold of this power.
+    const auto key = "fold-" + std::to_string(power);
+    if (power && contiguous < ends.size() && fs::is_regular_file(dir / key) &&
+        fs::is_regular_file(dir / point_name(p))) {
+        std::string endpoint;
+        if (auto last = read_point(dir, p, point_name(p), p, false, &endpoint)) {
+            const auto fold = ecm_prpcf::read_record(dir, p, key, (power + 3) * endpoint.size());
+            if (fold.compare(0, endpoint.size(), endpoint) == 0) {
+                result.iteration = p;
+                result.sample_age = age(last->stamp);
+                return result;
+            }
+        }
+    }
     while (contiguous && samples.size() < 3) {
         auto i = ends[--contiguous];
-        auto v = read_point(dir, p, name(i), i, false);
+        auto v = read_point(dir, p, point_name(i), i, false);
         if (v)
             samples.push_back(*v);
         else

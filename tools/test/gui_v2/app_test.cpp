@@ -1737,6 +1737,7 @@ int main(int argc,char** argv){
         assert(v4.edit_business("worker.2", "prp_cf_power", "-1"));
         assert(v4.edit_business("worker.2", "prp_cf_power", "+1"));
         assert(v4.edit_business("stage1", "prp_cf_cert", "true"));
+        assert(v4.edit_business("worker.2", "prp_cf_keep_points", "true"));
         assert(v4.edit_business("shared", "queue_order", "stage1_first"));
         assert(v4.edit_business("stage1", "ntt_batch_policy", "balanced"));
         assert(v4.edit_business("stage1", "ntt_batch_penalty", "0.15"));
@@ -1755,7 +1756,8 @@ int main(int argc,char** argv){
                saved.find("prp_cf_auto = true") < saved.find("[stage2]"));
         assert(saved.find("prp_cf_power = \"+1\"") != saved.npos &&
                saved.find("prp_cf_power = \"auto\"") != saved.npos &&
-               saved.find("prp_cf_cert = true") != saved.npos);
+               saved.find("prp_cf_cert = true") != saved.npos &&
+               saved.find("prp_cf_keep_points = true") != saved.npos);
         assert(saved.find("queue_order = \"stage1_first\"") != saved.npos &&
                saved.find("stage2_gpu_device = 3") != saved.npos &&
                saved.find("autostart = true") != saved.npos);

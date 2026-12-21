@@ -43,6 +43,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage1","prp_cf_proof","bool","[false|true|0|1]","stage1","prp_cf_proof","",false},
     {"stage1","prp_cf_cert","bool","[false|true|0|1]","stage1","prp_cf_cert","",false},
     {"stage1","prp_cf_power","int|string","[auto|1..10|+0..+9|-0..-9]","stage1","prp_cf_power","",false},
+    {"stage1","prp_cf_keep_points","bool","[false|true|0|1]","stage1","prp_cf_keep_points","",false},
     {"stage1","prp_cf_cache","string","<path>","stage1","prp_cf_cache","",false},
     {"stage1","prp_cf_output","string","<path>","stage1","prp_cf_output","",false},
     {"stage1","handoff_mode_pm1","string","[off|prime95]","stage1","handoff_mode_pm1","",false},

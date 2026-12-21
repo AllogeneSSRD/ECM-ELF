@@ -19,7 +19,7 @@ struct Options {
     fs::path cache, out, import_proof;
     std::vector<std::string> factors;
     std::string backend;
-    bool cpu = false, cert = false;
+    bool cpu = false, cert = false, keep_points = false;
     double chain_rate = 0, test_seconds = 0;
     std::chrono::steady_clock::time_point preparation_start{};
     unsigned factor_bits = 0;
@@ -34,6 +34,9 @@ Options parse(int argc, char** argv);
 int check_assignments(std::istream& in, std::string_view power);
 inline std::string directory(unsigned p) { return "M" + std::to_string(p) + "-3"; }
 int run(const Options&, std::string* summary = nullptr, std::string* submission = nullptr);
+void cleanup_standalone(const Options&, const fs::path& dir) noexcept;
+void cleanup_delivered(const fs::path& cache, const fs::path& output, const std::string& submission) noexcept;
+int cleanup_command(int argc, char** argv, const fs::path& default_root);
 
 inline void import(mpz_ptr x, std::string_view s) {
     mpz_import(x, s.size(), -1, 1, 0, 0, s.data());

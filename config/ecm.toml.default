@@ -85,6 +85,11 @@ worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
 # auto 按 Prime95 指数分档，19.5M 取 8。可指定固定值或用 +1、-1 等相对偏移。调整后限制在 1 到 10，极
 # 小指数按可用采样点降低。
 
+# prp_cf_keep_points = false  # bool: [false|true|0|1] | default=false
+# Keep intermediate PRP proof points and rotating checkpoints after queue completion. By default
+# only the endpoint, verified proof cache and result files are retained.
+# 队列任务完成后保留 PRP 中间证明点和轮换存档。默认仅保留终点、已验证证明缓存和结果文件。
+
 # prp_cf_cache = "prpcf"  # string: <path> | default="prpcf"
 # Full residues, proof data and checkpoints. Defaults to the PRP output root beside the executable.
 # Custom relative paths use the TOML directory.

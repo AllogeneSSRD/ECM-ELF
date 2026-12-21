@@ -42,6 +42,7 @@ inline constexpr BusinessOption business_options[]={
     {"stage1","prp_cf_proof","[false|true|0|1]","option_stage1_prp_cf_proof","bool",false,false,0,0},
     {"stage1","prp_cf_cert","[false|true|0|1]","option_stage1_prp_cf_cert","bool",false,false,0,0},
     {"stage1","prp_cf_power","[auto|1..10|+0..+9|-0..-9]","option_stage1_prp_cf_power","int|string",false,false,0,0},
+    {"stage1","prp_cf_keep_points","[false|true|0|1]","option_stage1_prp_cf_keep_points","bool",false,false,0,0},
     {"stage1","prp_cf_cache","<path>","option_stage1_prp_cf_cache","string",false,false,0,0},
     {"stage1","prp_cf_output","<path>","option_stage1_prp_cf_output","string",false,false,0,0},
     {"stage1","handoff_mode_pm1","[off|prime95]","option_stage1_handoff_mode_pm1","string",false,false,0,0},

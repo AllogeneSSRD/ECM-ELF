@@ -42,6 +42,7 @@ inline constexpr bool stage1_prp_cf_auto=false;
 inline constexpr bool stage1_prp_cf_proof=true;
 inline constexpr bool stage1_prp_cf_cert=false;
 inline constexpr char stage1_prp_cf_power[]="auto";
+inline constexpr bool stage1_prp_cf_keep_points=false;
 inline constexpr char stage1_prp_cf_cache[]="prpcf";
 inline constexpr char stage1_prp_cf_output[]="prpcf";
 inline constexpr char stage1_handoff_mode_pm1[]="prime95";

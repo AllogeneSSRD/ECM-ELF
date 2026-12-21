@@ -902,6 +902,16 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] prp_cf_ce
 
 Export a local Cert file and JSON verification data when proof is enabled.
 
+### prp_cf_keep_points
+
+```toml
+prp_cf_keep_points = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] prp_cf_keep_points` · Level `core`.
+
+Keep intermediate PRP proof points and rotating checkpoints after queue completion. By default only the endpoint, verified proof cache and result files are retained.
+
 ### prp_cf_output
 
 ```toml

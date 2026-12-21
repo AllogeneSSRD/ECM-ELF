@@ -290,6 +290,8 @@ struct QueuePaths {
     int worker = 1;
     bool full_sync = false;
     bool prp_cf_auto = false;
+    std::filesystem::path prp_cache, prp_output;
+    bool prp_keep_points = false;
 };
 
 struct QueueItem : WorktodoStage1Task {
@@ -344,6 +346,10 @@ static bool finish_record(const QueuePaths& paths, const std::string& receipt,
     } else if (record_only) {
         return true;
     }
+    // Also runs on replay of a durable receipt. Never discard points while
+    // delivery, the finished record or the queue edit is still pending.
+    if (!completed.prp_json.empty() && !paths.prp_keep_points)
+        ecm_prpcf::cleanup_delivered(paths.prp_cache, paths.prp_output, completed.prp_json);
     if (!completed.checkpoint.empty()) {
         ecm_stage1_checkpoint::Context cleanup;
         cleanup.remove(completed.checkpoint);
@@ -1044,8 +1050,15 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
     if (!opt.persistence.tmp_dir.empty() && opt.persistence.tmp_dir != exe_dir)
         ecm_sync::backup_saves(opt.persistence.tmp_dir, sync1, sync2, /*full=*/true, 0);
 
+    const auto prp_root = [&](const std::string& path) {
+        return path.empty() ? std::filesystem::path{} :
+               std::filesystem::u8path(resolve_rel_local(path == "prpcf" ? exe_dir : ini_dir, path));
+    };
+    const auto prp_output = prp_root(cfg.prp_cf_output);
     const auto receipt_paths = QueuePaths{worktodo_path, finished_path, exe_dir, sync1, sync2,
-                                         worker, cfg.sync_mode == "full", cfg.prp_cf_auto};
+        worker, cfg.sync_mode == "full", cfg.prp_cf_auto,
+        cfg.config_keys.count("prp_cf_cache") ? prp_root(cfg.prp_cf_cache) : prp_output,
+        prp_output, cfg.prp_cf_keep_points};
     if (!recover_completion_receipts(receipt_paths))
         return 1;
 
@@ -1102,11 +1115,8 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             }
             if (cfg.prp_cf_cache.empty() || cfg.prp_cf_output.empty())
                 throw std::invalid_argument("PRP cache and output directories must be nonempty");
-            const auto root = [&](const std::string& path) {
-                return fs::u8path(resolve_rel_local(path == "prpcf" ? exe_dir : ini_dir, path));
-            };
-            const auto output = root(cfg.prp_cf_output);
-            const auto cache = cfg.config_keys.count("prp_cf_cache") ? root(cfg.prp_cf_cache) : output;
+            const auto& output = paths.prp_output;
+            const auto& cache = paths.prp_cache;
             const auto destination = fs::u8path(opt.persistence.submission_file);
             if (cfg.submission.empty() || destination.empty())
                 throw std::invalid_argument("PRP requires a Stage1 submission file");
@@ -1678,10 +1688,14 @@ int main(int argc, char** argv) {
 #endif
     if (argc > 1 && std::string_view(argv[1]) == "prpcf") try {
         const std::string_view mode = argc > 2 ? argv[2] : "";
+        const auto root = std::filesystem::u8path(get_exe_dir_local()) / "prpcf";
+        if (mode == "--cleanup") return ecm_prpcf::cleanup_command(argc-3, argv+3, root);
         if (mode == "--help" || mode == "-h") {
             std::cout << "ecm prpcf p factor [factor ...] [--cache dir] [--out dir] [--power auto|0..10|+N|-N] [--cert]\n"
                          "           [--gpu-backend cuda|opencl|auto] [--device n] [--type auto|71|74] [--tune-file path] [--tune] [--timings]\n"
-                         "           [--stop-after n] [--stop-after-level n] [--import-proof file]\n"
+                         "           [--stop-after n] [--stop-after-level n] [--import-proof file] [--keep-points]\n"
+                         "ecm prpcf --cleanup [--cache root] [--out root] [--exponent p]... [--apply]\n"
+                         "           Preview completed proof points. Use --apply to remove them.\n"
                          "ecm prpcf --check [worktodo.txt] [--power auto|0..10|+N|-N]  Validate rows (default stdin).\n"
                          "Default: automatic proof power, no Cert export. Use --power 0 to disable proof.\n";
             return 0;
@@ -1700,7 +1714,6 @@ int main(int argc, char** argv) {
             return ecm_prpcf::check_assignments(rows, power);
         }
         auto job = ecm_prpcf::parse(argc-1,argv+1);
-        const auto root = std::filesystem::u8path(get_exe_dir_local()) / "prpcf";
         if (job.cache.empty()) job.cache = root;
         if (job.out.empty()) job.out = root / ecm_prpcf::directory(job.p);
 #if defined(ECM_STAGE1_DLL_PILOT)

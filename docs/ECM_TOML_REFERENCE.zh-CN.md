@@ -902,6 +902,16 @@ prp_cf_cert = false
 
 启用 proof 时额外导出本地 Cert 文件和 JSON 验证信息。
 
+### prp_cf_keep_points
+
+```toml
+prp_cf_keep_points = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] prp_cf_keep_points` · 级别 `常用`。
+
+队列任务完成后保留 PRP 中间证明点和轮换存档。默认仅保留终点、已验证证明缓存和结果文件。
+
 ### prp_cf_output
 
 ```toml

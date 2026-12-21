@@ -42,6 +42,7 @@
       <Item id="option_stage1_prp_cf_proof" name="生成 PRP proof 文件。缺少证明点时可能需要重算。" />
       <Item id="option_stage1_prp_cf_cert" name="启用 proof 时额外导出本地 Cert 文件和 JSON 验证信息。" />
       <Item id="option_stage1_prp_cf_power" name="auto 按 Prime95 指数分档，19.5M 取 8。可指定固定值或用 +1、-1 等相对偏移。调整后限制在 1 到 10，极小指数按可用采样点降低。" />
+      <Item id="option_stage1_prp_cf_keep_points" name="队列任务完成后保留 PRP 中间证明点和轮换存档。默认仅保留终点、已验证证明缓存和结果文件。" />
       <Item id="option_stage1_prp_cf_cache" name="完整余数、证明数据和存档。默认跟随程序旁的 PRP 输出根目录，自定义相对路径以 TOML 所在目录为准。" />
       <Item id="option_stage1_prp_cf_output" name="PRP 结果和证明根目录，默认在程序旁的 prpcf，每个指数使用一个 M&lt;p&gt;-3 目录。自定义相对路径以 TOML 所在目录为准。" />
       <Item id="option_stage1_handoff_mode_pm1" name="Pminus1 任务优先使用此设置。prime95 向接收端发布符合条件的 Stage2 任务。off 只保留 Prime95 Stage1 存档，即使开启 stage2_after_factored 也不发布。" />

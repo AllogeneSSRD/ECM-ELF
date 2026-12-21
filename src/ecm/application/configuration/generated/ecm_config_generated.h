@@ -187,6 +187,7 @@ struct Stage1Values {
     bool prp_cf_proof=true;
     bool prp_cf_cert=false;
     std::string prp_cf_power="auto";
+    bool prp_cf_keep_points=false;
     std::string prp_cf_cache="prpcf";
     std::string prp_cf_output="prpcf";
     std::string handoff_mode_pm1="prime95";
@@ -297,6 +298,7 @@ inline const Binding<Stage1Values> stage1_bindings[]={
     {"prp_cf_proof",[](Stage1Values&c,const std::string&v){c.prp_cf_proof=boolean(v,"prp_cf_proof");},[](Stage1Values&c,const Stage1Values&v){c.prp_cf_proof=v.prp_cf_proof;}},
     {"prp_cf_cert",[](Stage1Values&c,const std::string&v){c.prp_cf_cert=boolean(v,"prp_cf_cert");},[](Stage1Values&c,const Stage1Values&v){c.prp_cf_cert=v.prp_cf_cert;}},
     {"prp_cf_power",[](Stage1Values&c,const std::string&v){ecm_prpcf::validate_power(v);c.prp_cf_power=v;},[](Stage1Values&c,const Stage1Values&v){c.prp_cf_power=v.prp_cf_power;}},
+    {"prp_cf_keep_points",[](Stage1Values&c,const std::string&v){c.prp_cf_keep_points=boolean(v,"prp_cf_keep_points");},[](Stage1Values&c,const Stage1Values&v){c.prp_cf_keep_points=v.prp_cf_keep_points;}},
     {"prp_cf_cache",[](Stage1Values&c,const std::string&v){c.prp_cf_cache=v;},[](Stage1Values&c,const Stage1Values&v){c.prp_cf_cache=v.prp_cf_cache;}},
     {"prp_cf_output",[](Stage1Values&c,const std::string&v){c.prp_cf_output=v;},[](Stage1Values&c,const Stage1Values&v){c.prp_cf_output=v.prp_cf_output;}},
     {"handoff_mode_pm1",[](Stage1Values&c,const std::string&v){if(v!="off"&&v!="prime95")throw std::runtime_error("handoff_mode_pm1 must be [off|prime95]");c.handoff_mode_pm1=v;},[](Stage1Values&c,const Stage1Values&v){c.handoff_mode_pm1=v.handoff_mode_pm1;}},

@@ -103,7 +103,7 @@ def exercise(exe, root):
 
     # Normal verified points are durable without also rotating resume/backup.
     regular = root / "regular"
-    run(7331, 458072843161, "--power", 5, "--cache", regular, output=regular)
+    run(7331, 458072843161, "--power", 5, "--cache", regular, "--keep-points", output=regular)
     chain = regular / "M7331-3"
     assert len(list(chain.glob("X-*.bin"))) == 32
     assert not (chain / "resume").exists() and not (chain / "backup").exists()
@@ -113,10 +113,12 @@ def exercise(exe, root):
     log = run(*args, "--timings", "--stop-after", 1, code=3, output=paused)
     assert "point=0 resume=1" in log and (paused / "M7331-3" / "resume").is_file()
     assert 0 < run(*args, output=paused)["squarings"] < 7331
+    assert not (paused / "M7331-3" / "resume").exists()
     # Default proof generation must not publish a Cert or prevent a later export.
     bare = root / "proof-only"
     default = run(7331, 458072843161, "--cache", bare / "cache", output=bare)
     assert default["proof"]["power"] == 5 and (bare / "M7331.proof").is_file()
+    assert [f.name for f in (bare / "cache/M7331-3").glob("X-*.bin")] == ["X-7331.bin"]
     assert "cert" not in default and not (bare / "M7331.cert").exists()
     original = (bare / "M7331.proof").read_bytes()
     again = run(7331, 458072843161, "--cache", bare / "cache", "--power", "auto", "--cert", output=bare)
@@ -131,14 +133,16 @@ def exercise(exe, root):
         dest = root / ("adjusted" + setting)
         row = run(7331, 458072843161, "--power", setting, "--cache", bare / "cache", output=dest)
         assert row["proof"]["power"] == selected and "cert" not in row
+        assert row["squarings"] == 7331
         assert not (dest / "M7331.cert").exists()
-    first = run(29, 233, "--power", 2, "--cert")
+    # Retain the full chain while exercising partial rebuilds from damaged caches.
+    first = run(29, 233, "--power", 2, "--cert", "--keep-points")
     assert first["status"] == "C" and first["squarings"] == 29
     payload = check_proof(root, first)
-    second = run(29, 233, 1103, "--power", 2, "--cert")
+    second = run(29, 233, 1103, "--power", 2, "--cert", "--keep-points")
     assert second["status"] == "P" and second["squarings"] == 0 and second["proof"]["cache-hit"]
     assert payload == check_proof(root, second)
-    assert run(29, 1103, 233)["status"] == "P"
+    assert run(29, 1103, 233, "--keep-points")["status"] == "P"
     # The Type 5 comparison is different from the full Fermat res64.
     # Independently verify both sides with Python's modular arithmetic.
     for p, factors in [(11,[23]), (29,[233]), (29,[233,1103]), (7331,[458072843161])]:
@@ -200,11 +204,12 @@ def exercise(exe, root):
     assert restored["squarings"] == 0 and not restored["proof"]["cache-hit"]
     assert (partial / "M7331.proof").read_bytes() == original
     assert not list(pending.glob("fold-5.level-*"))
+    assert list(pending.glob("X-*.bin")) == [pending / "X-7331.bin"]
     check_proof(partial, restored)
 
     path = root / "cache" / "M29-3"
     damage(path / "fold-2")
-    rebuilt = run(29, 233, "--power", 2, "--cert")
+    rebuilt = run(29, 233, "--power", 2, "--cert", "--keep-points")
     assert not rebuilt["proof"]["cache-hit"] and rebuilt["squarings"] == 0
     assert payload == check_proof(root, rebuilt)
     damage(path / "X-29.bin")
@@ -219,6 +224,7 @@ def exercise(exe, root):
     resumed = run(*params)
     assert 0 < resumed["squarings"] < 7331 and resumed["status"] == "P"
     assert resumed["res64"] == "4093DF30A098C4AB"
+    assert not any((root / "cache/M7331-3" / f).exists() for f in ("resume", "backup"))
     check_proof(root, resumed)
     source = root / "source.proof"
     source.write_bytes((root / "M7331.proof").read_bytes())
@@ -272,7 +278,7 @@ def refold(exe, root, backend, reference, kind, device):
     assert sum(1 for _ in cache.glob("X-*.bin")) >= 1 << power
     cmd = [exe, "prpcf", target, *factors, "--power", str(power), "--cert", "--cache", cache.parent,
            "--out", cache, "--gpu-backend", backend, "--type", kind, "--device", device, "--timings"]
-    run = subprocess.run(cmd, cwd=root, text=True, capture_output=True, timeout=300)
+    run = subprocess.run([*cmd, "--keep-points"], cwd=root, text=True, capture_output=True, timeout=300)
     assert run.returncode == 0, run.stderr[-1000:]
     row = json.loads(run.stdout)
     assert not row["squarings"] and not row["proof"]["cache-hit"]
@@ -306,6 +312,7 @@ def refold(exe, root, backend, reference, kind, device):
         assert f"uploads={(1 << (power-1)) + power + 1} downloads=3 spills=0" in again.stderr
         assert "phase=verify " in again.stderr and "phase=complete " in again.stderr
         assert json.loads(again.stdout)["proof"] == row["proof"]
+        assert list(cache.glob("X-*.bin")) == [cache / f"X-{target}.bin"]
         assert proof.read_bytes() == (cache / proof.name).read_bytes()
         if cert.exists():
             assert cert.read_bytes() == (cache / cert.name).read_bytes()

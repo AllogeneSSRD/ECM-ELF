@@ -158,6 +158,9 @@ class WireTest(unittest.TestCase):
                                 capture_output=True, encoding="utf8", errors="replace", timeout=45)
         self.assertEqual(worker.returncode, 0, worker.stdout + worker.stderr)
         path = self.root/"output"/"M29-3"/"M29.proof"
+        cache = self.root/"cache"/"M29-3"
+        self.assertEqual(list(cache.glob("X-*.bin")), [cache/"X-29.bin"])
+        self.assertTrue((cache/"fold-2").is_file())
         content = path.read_bytes()
         state = self.run_cli([reply("ar"), reply("ga", 40), self.need({"0": len(content)-1}),
                               self.proof_reply("proof_chunk", FileUploaded=1)])
@@ -502,13 +505,13 @@ class WireTest(unittest.TestCase):
         self.config.write_text(self.config.read_text().replace(GUID, "D" * 32))
         self.assertIn("computer_guid", self.run_cli([], "sync", failed=True)["error"])
 
-    def checkpoint(self, p, step, name="resume", damaged=False):
+    def checkpoint(self, p, step, name="resume", damaged=False, payload=None):
         folder = self.root / "prpcf" / f"M{p}-3"
         folder.mkdir(parents=True, exist_ok=True)
         body = f"ECM-PRPCF/1 M{p} base=3 {name}\n".encode()
         if name in ("resume", "backup"):
             body += struct.pack("<II", step, 0)
-        body += (3).to_bytes((p + 7) // 8, "little")
+        body += payload if payload is not None else (3).to_bytes((p + 7) // 8, "little")
         crc = 0xffffffff
         for ch in body:
             crc ^= ch
@@ -761,6 +764,17 @@ class WireTest(unittest.TestCase):
         self.checkpoint(29, 12, "X-12.bin")
         self.checkpoint(29, 8, "X-8.bin")
         self.assertEqual(self.run_cli([reply("ap")], *args)["jobs"][0]["iterations"], 12)
+
+    def test_prp_compact_cache_requires_matching_verified_fold(self):
+        self.configure("work_preference=160\nauto_fetch=false\n[stage1]\nprp_cf_power=2")
+        self.queue.write_text(f'PRP={AID},1,2,29,-1,99,0,"233"\n')
+        args = ("progress", "--worker", "1", "--include-existing", "prpcf")
+        self.checkpoint(29, 29, "X-29.bin")
+        self.assertEqual(self.run_cli(register()+[reply("ap")], *args)["jobs"][0]["iterations"], 0)
+        for residue, damaged, expected in [(3, True, 0), (4, False, 0), (3, False, 29)]:
+            self.checkpoint(29, 29, "fold-2", damaged, residue.to_bytes(4, "little") * 5)
+            self.age_reports(4000)
+            self.assertEqual(self.run_cli([reply("ap")], *args)["jobs"][0]["iterations"], expected)
 
     def test_prp_count_only_and_stale_timing(self):
         self.configure("work_preference=160\nmax_assignments=2\nwork_cache_hours=0")
