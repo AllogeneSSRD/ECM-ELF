@@ -200,7 +200,6 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                     continue;
                 auto &p = progress[a.aid];
                 if (a.p != count(job, "exponent") || job.get("prp").text() != (a.dc ? "PRPCF-DC" : "PRPCF") ||
-                    (!done && worker != count(job, "worker")) ||
                     a.factors.size() != job.get("known").items.size() ||
                     !std::equal(a.factors.begin(), a.factors.end(), job.get("known").items.begin(),
                                 [](const auto &value, const auto &item) { return value == item.text(); }))
@@ -208,8 +207,13 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                 if (done)
                     p.finished = p.source_done = true;
                 else {
-                    if (p.active || !eligible)
+                    if (p.active || !eligible) {
                         p.blocked = true;
+                        load[worker].blocked = true;
+                        if (p.queue_worker)
+                            load[p.queue_worker].blocked = true;
+                    }
+                    p.queue_worker = worker;
                     p.active = p.source_present = true;
                 }
                 continue;
@@ -306,6 +310,13 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             if (!p.active)
                 continue;
             job.set("phase", str("queued"));
+        }
+        if (is_prp(job) && p.queue_worker && p.queue_worker != n) {
+            // Until PrimeNet confirms the transfer, neither queue may refill
+            // on the assumption that the other worker owns this assignment.
+            x.blocked = load[p.queue_worker].blocked = true;
+            if (job.get("phase").text() != "queued" || p.finished)
+                p.blocked = true;
         }
         ++x.open;
         if (is_prp(job)) {
@@ -406,6 +417,9 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         else if (x.second * x.s2 >= cap)
             latch.set("full", num(1));
     }
+    // Older journals only stored the comma-separated, fully acknowledged list.
+    std::istringstream previous(state.get("preferences").text());
+    const auto retry_from = count(state, "preference_retry_from");
     for (auto &w : c.workers) {
         int n = w.number;
         const auto &o = w.options;
@@ -417,7 +431,9 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         else if (x.local() >= target)
             latch.set("refill", num(0));
         std::string why;
-        if (!o.auto_fetch)
+        if (count(state, "preference_mismatch"))
+            why = "review";
+        else if (!o.auto_fetch)
             why = "paused";
         else if (w.s1.worktodo_skip == 1)
             why = "stage2_only";
@@ -451,6 +467,17 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         }
         auto row = object();
         row.set("worker", num(n));
+        std::string legacy;
+        std::getline(previous, legacy, ',');
+        const bool unverified = count(latch, "preference_unverified") != 0;
+        const auto prior = latch.get("last_preference").text(unverified ? "" : legacy);
+        row.set("work_preference", num(o.work_preference));
+        if (!prior.empty())
+            row.set("last_preference", num(integer(prior, "last_preference")));
+        const auto last_sent = unverified ? latch.get("sent_preference").text() : prior;
+        const bool sent = count(state, "registered") && (!retry_from || uint64_t(n) < retry_from) &&
+                          last_sent == std::to_string(o.work_preference);
+        row.set("preference_status", str(!sent ? "pending" : unverified ? "sent" : "synced"));
         row.set("open", num(x.open));
         row.set("stage1", num(x.first));
         row.set("stage2", num(x.second));

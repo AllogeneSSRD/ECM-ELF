@@ -70,7 +70,7 @@ struct PrpReading {
 };
 struct Config {
     ecmgui::TomlFile toml;
-    fs::path path, dir;
+    fs::path path, dir, program_directory;
     fs::file_time_type loaded_at;
     std::function<bool()> stop_requested;
     std::string user, computer;
@@ -175,6 +175,7 @@ class Server {
 };
 
 struct TaskProgress {
+    int queue_worker = 0;
     uint64_t first = 0, second = 0, eta = 0, iterations = 0;
     double percent = 0, rate = 0;
     uint64_t remaining = 0;
@@ -211,7 +212,12 @@ struct Range {
     std::string from, to, confirmation;
 };
 Json history(Config &, const Range &);
+struct Communication {
+    bool routine = false, computer = false, preferences = false, progress = false, reconcile = false;
+};
 enum class Operation {
+    background,
+    communicate,
     sync,
     recover,
     registration,
@@ -223,6 +229,6 @@ enum class Operation {
     retry_prp
 };
 Json synchronize(Config &, Operation = Operation::sync, int worker = 0, unsigned exponent = 0,
-                 unsigned fft_length = 0);
+                 unsigned fft_length = 0, Communication actions = {});
 Json status(const Config &);
 } // namespace primenet

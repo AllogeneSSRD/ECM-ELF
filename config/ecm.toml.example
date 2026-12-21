@@ -1285,6 +1285,16 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # simulation 仅使用本地文件。启用同步并选择 https 后会向 PrimeNet 注册、领取任务、报告进度和提交所选
 # 结果。测试与真实工作请使用独立工作流。
 
+# communication_mode = "auto"  # string: [auto|manual] | default="auto"
+# auto schedules background communication. manual keeps collecting local results and contacts
+# PrimeNet only on explicit requests.
+# auto 允许后台通信。manual 继续在本地收集结果，仅在用户主动操作时连接 PrimeNet。
+
+# computer_update_hours = 24  # int: [1..168] | default=24
+# Hours between successful computer profile updates, shared by all workers. Manual mode waits for an
+# explicit request.
+# 所有 Worker 共用的电脑资料更新间隔，单位为小时。仅手动通信时等待用户主动操作。
+
 # user_id = ""  # string: <string> | default=""
 # PrimeNet login ID for registration. Leave empty to use [shared].user. Result JSON keeps the
 # configured result name. Store real IDs in the local workflow only.
@@ -1309,7 +1319,7 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # Maximum proof upload chunk size in MiB.
 # 每个 proof 上传分块的大小上限，单位为 MiB。
 
-# prp_checkin_minutes = 15  # int: [5..1440] | default=15
+# prp_checkin_minutes = 60  # int: [5..1440] | default=60
 # Report advancing PRPCF work at this interval in minutes, never less often than checkin_hours. Idle
 # work uses checkin_hours.
 # PRPCF 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。

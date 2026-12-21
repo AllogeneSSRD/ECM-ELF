@@ -26,7 +26,7 @@ def reply(transaction, code=0, **fields):
 
 def register():
     return [reply("uc", g=GUID, u="Fixture", cn="Mock", od=1, un="Public name"),
-            reply("po"), reply("po")]
+            reply("po")]
 
 
 def assignment(**values):
@@ -89,20 +89,334 @@ class WireTest(unittest.TestCase):
         with self.results.open("a", encoding="utf8") as out:
             print(json.dumps(result(**fields), ensure_ascii=False), file=out)
 
+    def test_force_preferences_only_and_combined(self):
+        self.configure('communication_mode="manual"')
+        before = self.run_cli(register(), "register")
+        self.assertEqual(before["workers"][0]["preference_status"], "synced")
+        self.add(status="F", stage=1, curves=1, factors=["233"])
+        state = self.run_cli([reply("po")], "communicate", "--actions", "preferences")
+        self.assertEqual(state["summary"]["preferences"], 1)
+        self.assertTrue(state["activity"]["last_preferences_utc"].endswith("Z"))
+        self.assertEqual([x["t"] for x in self.calls()], ["uc", "po", "po"])
+        self.assertEqual(self.calls("po")[-1]["g"], GUID)
+        self.configure("auto_fetch=false\nauto_upload=false")
+        self.run_cli(register(), "communicate", "--actions", "sync,computer,preferences")
+        self.run_cli([])
+
+    def multi_worker(self, preferences):
+        self.configure("auto_fetch=false\nwork_preference=" + str(preferences[0]) + "".join(
+            f"\n[worker.{n}]\nwork_preference={pref}" for n, pref in enumerate(preferences[1:], 2)))
+        self.config.write_text(self.config.read_text().replace("[shared]", f"[shared]\nworker_count={len(preferences)}"))
+        return [reply("po", c=i, nw=len(preferences), w=pref, od=15) for i, pref in enumerate(preferences)]
+
+    def test_multiple_workers_always_send_count_including_retries(self):
+        updates = self.multi_worker([8, 161, 8, 8, 8])
+        state = self.run_cli([register()[0], reply("po", nw=1)] + updates)
+        writes = [(p["c"], p["nw"], p["w"]) for p in self.calls("po")]
+        self.assertEqual(writes, [("0", "5", "8"), ("0", "5", "8"), ("1", "5", "161"),
+                                  ("2", "5", "8"), ("3", "5", "8"), ("4", "5", "8")])
+        self.assertEqual(state["workers"][1]["preference_status"], "synced")
+        self.run_cli([])
+        state = self.run_cli([updates[0], reply("po", w=8), reply("po", w=8)],
+                             "communicate", "--actions", "preferences")
+        self.assertIn("Worker 2", state["preference_error"])
+        self.assertEqual([(p["c"], p["nw"], p["w"]) for p in self.calls("po")[-2:]],
+                         [("1", "5", "161")] * 2)
+        self.assertEqual(state["workers"][1]["preference_status"], "pending")
+        self.run_cli([])
+        bad_count = [reply("po", nw=1), reply("po", nw=1)]
+        state = self.run_cli(bad_count, "communicate", "--actions", "preferences")
+        self.assertIn("expected 5", state["preference_error"])
+        self.assertNotIn("preference_error", self.run_cli(updates, "communicate", "--actions", "preferences"))
+
+    def test_upgrade_split_preferences_once(self):
+        updates = self.multi_worker([8, 161])
+        self.run_cli([register()[0]] + updates)
+        journal = self.data / "state.json"
+        saved = json.loads(journal.read_text())
+        saved.pop("combined_worker_options")
+        journal.write_text(json.dumps(saved))
+        self.run_cli(updates)
+        self.run_cli([])
+        self.assertEqual([(p["c"], p["nw"], p["w"]) for p in self.calls("po")],
+                         [("0", "2", "8"), ("1", "2", "161")] * 2)
+
+    def test_options_counter_only_does_not_confirm_or_block_five_workers(self):
+        updates = self.multi_worker([8, 161, 8, 8, 8])
+        # Every po must preserve the worker count, even the final request.
+        replies = [reply("po", od=i) for i in range(52, 57)]
+        state = self.run_cli([register()[0]] + replies)
+        self.assertNotIn("preference_error", state)
+        self.assertEqual(state["worker_count_unconfirmed"], 1)
+        self.assertEqual(state["summary"]["preferences_sent"], 5)
+        self.assertNotIn("preferences", state["summary"])
+        self.assertTrue(all(w["preference_status"] == "sent" and "last_preference" not in w
+                            and w["status"] == "paused" for w in state["workers"]))
+        calls = self.calls("po")
+        self.assertEqual([(p["c"], p["nw"], p["w"]) for p in calls],
+                         [("0", "5", "8"), ("1", "5", "161"), ("2", "5", "8"),
+                          ("3", "5", "8"), ("4", "5", "8")])
+        self.assertIn("&c=1&nw=5&w=161&ss=", (self.root / "captured.txt").read_text())
+        journal = self.data / "state.json"
+        saved = json.loads(journal.read_text())
+        self.assertEqual(saved["options_counter"], 56)
+        self.assertFalse(saved["verified_preferences"])
+        self.run_cli([])
+        self.run_cli([reply("uc", g=GUID, u="Fixture", cn="Mock", od=56)],
+                     "communicate", "--actions", "sync,computer")
+        self.assertEqual(len(self.calls("po")), 5)
+        confirmed = self.run_cli(updates, "communicate", "--actions", "preferences")
+        self.assertNotIn("worker_count_unconfirmed", confirmed)
+        self.assertEqual(confirmed["workers"][1]["last_preference"], 161)
+        self.assertEqual(confirmed["workers"][1]["preference_status"], "synced")
+
+    def test_unverified_worker_refill_and_configuration_mismatch_recovery(self):
+        updates = self.multi_worker([160, 161])
+        self.config.write_text(self.config.read_text().replace("auto_fetch=false", "auto_fetch=true"))
+        receipts = [reply("po", od=i) for i in range(6, 8)]
+        self.run_cli([register()[0]] + receipts + [reply("ga", 40), reply("ga", 34)], failed=True)
+        self.assertEqual([p["c"] for p in self.calls("ga")], ["0", "1"])
+        self.assertFalse(self.run_cli([], "status")["registered"])
+        # A configuration error invalidates registration and the previous po list.
+        # An unchanged options counter must not suppress the repair.
+        renewed = reply("uc", g=GUID, u="Fixture", cn="Mock", od=7)
+        job = reply("ga", k=AID, w=150, dc=1, A=1, b=2, n=29, c=-1, kf="233")
+        state = self.run_cli([renewed] + updates + [job, reply("ap")])
+        self.assertEqual(self.calls("po")[-2]["nw"], "2")
+        self.assertEqual(self.calls("po")[-1]["w"], "161")
+        self.assertEqual(self.calls("ga")[-1]["c"], "1")
+        self.assertEqual(self.calls("ap")[-1]["c"], "1")
+        self.assertEqual(state["workers"][1]["preference_status"], "synced")
+        self.assertEqual(state["jobs"][0]["prp"], "PRPCF-DC")
+        self.assertEqual(state["jobs"][0]["worker"], 2)
+
+    def test_missing_count_legacy_cooldown_and_partial_echo(self):
+        updates = self.multi_worker([8, 161])
+        self.run_cli([register()[0]] + updates)
+        journal = self.data / "state.json"
+        saved = json.loads(journal.read_text())
+        saved.update(preference_mismatch=1, preference_retry_from=1, verified_preferences="",
+                     attempted_preferences="8,161,", preference_retry_at=int(time.time()) + 3600,
+                     preference_error="PrimeNet worker count: expected 2, received no nw")
+        saved.pop("preference_conflict", None)
+        journal.write_text(json.dumps(saved))
+        updates = [reply("po", w=8, od=51), reply("po", w=161, od=52)]
+        state = self.run_cli(updates)
+        self.assertNotIn("preference_error", state)
+        self.assertEqual(state["worker_count_unconfirmed"], 1)
+        self.assertEqual(state["summary"]["preferences"], 2)
+        self.run_cli([])
+        self.multi_worker([8, 160])
+        state = self.run_cli([reply("po", c=0, w=8, nw=2), reply("po", od=61)])
+        self.assertNotIn("worker_count_unconfirmed", state)
+        self.assertEqual([(w["work_preference"], w["last_preference"], w["preference_status"])
+                          for w in state["workers"]], [(8, 8, "synced"), (160, 161, "sent")])
+        self.run_cli([])
+
+    def test_missing_options_do_not_clear_an_explicit_conflict(self):
+        updates = self.multi_worker([8, 161])
+        updates[-1] = reply("po", w=8)
+        state = self.run_cli([register()[0]] + updates + [reply("po")])
+        self.assertIn("Worker 2", state["preference_error"])
+        self.assertTrue(all(w["status"] == "review" for w in state["workers"]))
+        self.run_cli([])
+        state = self.run_cli([reply("po", od=60)] * 2, "communicate", "--actions", "preferences")
+        self.assertIn("Worker 2", state["preference_error"])
+        updates[-1] = reply("po", w=161)
+        state = self.run_cli(updates, "communicate", "--actions", "preferences")
+        self.assertNotIn("preference_error", state)
+        state = self.run_cli([reply("po", nw=1), reply("po")],
+                             "communicate", "--actions", "preferences")
+        self.assertIn("expected 2", state["preference_error"])
+        state = self.run_cli([reply("po", w=8), reply("po", w=161)], "communicate", "--actions", "preferences")
+        self.assertIn("expected 2", state["preference_error"])
+
+    def test_wrong_worker_echo_is_not_a_valid_receipt(self):
+        updates = self.multi_worker([8, 161])
+        updates[-1] = reply("po", c=0, w=161)
+        state = self.run_cli([register()[0]] + updates)
+        self.assertIn("another worker", state["preference_error"])
+        self.assertEqual(state["workers"][1]["preference_status"], "pending")
+
+    def test_prp_move_uses_actual_worker_and_verifies_before_commit(self):
+        updates = self.multi_worker([160, 161])
+        self.config.write_text(self.config.read_text().replace("auto_fetch=false", "auto_fetch=true"))
+        first = reply("ga", k=AID, w=150, A=1, b=2, n=29, c=-1, kf="233")
+        self.run_cli([register()[0]] + updates + [first, reply("ap")], "fetch", "--worker", "1")
+        line = next(s for s in self.queue.read_text().splitlines() if s.startswith("PRP="))
+        moved = "[Worker #1]\n[Worker #2]\n" + line + "\n"
+        self.queue.write_text(moved)
+        updates = self.multi_worker([8, 161])
+        state = self.run_cli(updates + [reply("ap"), reply("ga", a=0)])
+        self.assertEqual(self.calls("ap")[-1]["c"], "1")
+        self.assertEqual(state["jobs"][0]["worker"], 1)
+        self.assertEqual(state["jobs"][0]["queue_worker"], 2)
+        self.assertEqual(state["summary"]["unconfirmed_moves"], 1)
+        both = [reply("ap"), reply("ga", a=1), first, reply("ga", a=1), first]
+        state = self.run_cli(both)
+        self.assertEqual(state["jobs"][0]["worker"], 1)
+        self.assertEqual(state["summary"]["unconfirmed_moves"], 1)
+        state = self.run_cli([reply("ap"), reply("ga", a=1), first, reply("ga", a=0)])
+        self.assertEqual(state["jobs"][0]["worker"], 2)
+        self.assertEqual(state["jobs"][0]["prp"], "PRPCF")
+        self.assertEqual([q["c"] for q in self.calls("ga")[-3:]], ["1", "1", "0"])
+        self.assertEqual(self.queue.read_text(), moved)
+        self.run_cli([])
+        self.assertEqual(len(self.calls("ap")), 4)
+
+    def test_worker_preferences_partial_receipts_and_retry(self):
+        self.configure("auto_fetch=false\nwork_preference=160\n[worker.2]\nwork_preference=161")
+        self.config.write_text(self.config.read_text().replace("[shared]", "[shared]\nworker_count=2"))
+        full = [register()[0], reply("po", nw=2, w=160), reply("po", nw=2, w=161)]
+        self.run_cli(full, "register")
+        full[-2] = reply("po", w=8)
+        self.config.write_text(self.config.read_text().replace("=160", "=8"))
+        # The first combined write is confirmed, the second write fails.
+        self.run_cli(full[1:-1] + [reply("po", 7)],
+                     "communicate", "--actions", "preferences", failed=True)
+        current = self.run_cli([], "status")
+        self.assertEqual([(w["work_preference"], w["last_preference"], w["preference_status"])
+                          for w in current["workers"]], [(8, 8, "synced"), (161, 161, "pending")])
+        self.assertEqual(current["summary"]["preferences"], 1)
+        self.assertEqual(json.loads((self.data / "state.json").read_text())["preferences"], "160,161,")
+        self.assertEqual([(p["c"], p["w"]) for p in self.calls("po") if "w" in p][-2:], [("0", "8"), ("1", "161")])
+        state = self.run_cli(full[1:])
+        self.assertTrue(all(w["preference_status"] == "synced" for w in state["workers"]))
+        self.run_cli([])
+        self.run_cli([reply("po", 7)], "communicate", "--actions", "preferences", failed=True)
+        self.run_cli(full[1:])
+        self.run_cli([])
+
+    def test_preference_legacy_receipt_and_counter_invalidation(self):
+        self.run_cli(register(), "register")
+        journal = self.data / "state.json"
+        saved = json.loads(journal.read_text())
+        saved["scheduler"]["1"].pop("last_preference")
+        saved.pop("preference_retry_from")
+        journal.write_text(json.dumps(saved))
+        current = self.run_cli([])["workers"][0]
+        self.assertEqual((current["last_preference"], current["preference_status"]), (8, "synced"))
+        state = self.run_cli([reply("uc", g=GUID, u="Fixture", cn="Mock", od=2)],
+                             "communicate", "--actions", "computer")
+        self.assertEqual(state["workers"][0]["last_preference"], 8)
+        self.assertEqual(state["workers"][0]["preference_status"], "pending")
+        self.run_cli([reply("po")])
+
+    def test_changed_work_preference_syncs_without_profile_refresh(self):
+        self.run_cli(register(), "register")
+        self.configure('auto_fetch=false\ncommunication_mode="manual"\nwork_preference=160')
+        self.run_cli([register()[0]], "communicate", "--actions", "computer")
+        self.run_cli([reply("po")], "register")
+        self.run_cli([], "register")
+        self.configure("auto_fetch=false\nwork_preference=161")
+        self.run_cli([reply("po")], "sync")
+        self.run_cli([])
+        self.assertEqual([p["w"] for p in self.calls("po") if "w" in p], ["8", "160", "161"])
+        self.assertEqual(len(self.calls("uc")), 2)
+
+    def test_first_computer_only_then_preference_sync(self):
+        self.configure('communication_mode="manual"\nauto_fetch=false')
+        state = self.run_cli([register()[0]], "communicate", "--actions", "computer")
+        self.assertEqual(state["registered"], 1)
+        self.run_cli([reply("po")])
+        self.run_cli([])
+        self.assertEqual(len(self.calls("uc")), 1)
+
+    def test_combined_actions_share_registration_and_progress(self):
+        self.configure("max_assignments=1")
+        self.run_cli(register() + [assignment(), reply("ap")])
+        state = self.run_cli([register()[0], reply("ga", a=1), assignment(), reply("ap")],
+                             "communicate", "--actions", "sync,computer,progress,reconcile")
+        self.assertEqual(state["summary"]["matched"], 1)
+        self.assertEqual(state["summary"]["progress"], 1)
+        self.assertEqual(state["summary"]["computer"], 1)
+        self.run_cli([])
+
+    def test_manual_actions_are_scoped_and_keep_identity(self):
+        self.configure("max_assignments=2")
+        self.run_cli(register(), "register")
+        self.add(status="F", stage=1, curves=1, factors=["233"])
+        update = register()[0]
+        state = self.run_cli([update], "communicate", "--actions", "computer")
+        self.assertEqual(self.calls("uc")[-1]["g"], GUID)
+        self.assertEqual(state["summary"]["computer"], 1)
+        self.assertTrue(state["activity"]["last_computer_update_utc"].endswith("Z"))
+        state = self.run_cli([reply("ga", a=1), assignment(), reply("ap")],
+                             "communicate", "--actions", "reconcile")
+        self.assertEqual(state["summary"]["recovered"], 1)
+        self.assertIn(AID, self.queue.read_text())
+        self.assertTrue(state["activity"]["last_reconcile_utc"].endswith("Z"))
+        state = self.run_cli([update, reply("ap")], "communicate", "--actions", "computer,progress")
+        self.assertEqual(state["summary"]["progress"], 1)
+        self.assertEqual(len(self.calls("po")), 1)
+        self.assertFalse(self.calls("ar"))
+        state = self.run_cli([reply("ga", a=1), assignment()], "communicate", "--actions", "reconcile")
+        self.assertEqual(state["summary"]["matched"], 1)
+        self.assertEqual(self.queue.read_text().count(AID), 1)
+
+    def test_profile_due_migration_and_failed_progress(self):
+        self.configure("max_assignments=1")
+        self.run_cli(register() + [assignment(), reply("ap")])
+        journal = self.data / "state.json"
+        saved = json.loads(journal.read_text())
+        del saved["activity"]
+        journal.write_text(json.dumps(saved))
+        self.run_cli([register()[0]])
+        self.run_cli([])
+        saved = json.loads(journal.read_text())
+        saved["activity"]["last_computer_update_utc"] = FROM
+        journal.write_text(json.dumps(saved))
+        self.run_cli([register()[0], reply("ap", 7)], "communicate", "--actions", "progress", failed=True)
+        a = json.loads(journal.read_text())["activity"]
+        self.assertGreater(a["last_computer_update_utc"], FROM)
+        self.assertNotIn("last_progress_utc", a)
+        self.assertIn("error", a["latest"])
+        self.run_cli([])
+        self.assertEqual(len(self.calls("po")), 1)
+        saved = json.loads(journal.read_text())
+        saved["activity"]["last_computer_update_utc"] = FROM
+        journal.write_text(json.dumps(saved))
+        self.run_cli([register()[0]])
+        self.run_cli([])
+        self.assertEqual(len(self.calls("uc")), 4)
+
+    def test_default_hourly_prp_and_earlier_promise(self):
+        self.configure("work_preference=160\nmax_assignments=1")
+        request = reply("ga", k=AID, w=150, A=1, b=2, n=29, c=-1, kf="233")
+        self.run_cli(register() + [request, reply("ap")])
+        self.assertEqual(self.calls("ap")[-1]["d"], "3600")
+        self.checkpoint(29, 9)
+        self.write_log([(1, 1, 10, 1, 29, 9)])
+        self.age_reports(310)
+        self.run_cli([reply("ap")])
+        self.age_reports(1000)
+        self.checkpoint(29, 12)
+        self.run_cli([])
+        journal = self.data / "state.json"
+        saved = json.loads(journal.read_text())
+        saved["jobs"][AID.upper()]["report_interval"] = 900
+        journal.write_text(json.dumps(saved))
+        self.run_cli([reply("ap")])
+        self.assertEqual(self.calls("ap")[-1]["d"], "3600")
+
+    def test_invalid_manual_action_cannot_trigger_sync(self):
+        for actions in ("", "sync,bad", "computer,"):
+            self.run_cli([], "communicate", "--actions", actions, failed=True)
+
     def test_connect_fetch_ack_progress_and_detached_factor(self):
         self.configure("min_exponent=120\nmax_exponent=140\nmax_assignments=1")
         self.add(n=89)
         state = self.run_cli(register() + [assignment(), reply("ap")])
         self.assertEqual(state["mode"], "https")
         self.assertIn(AID, self.queue.read_text())
-        uc, nw, po, ga, ap = self.calls()
+        uc, po, ga, ap = self.calls()
         self.assertTrue(uc["a"].split(",")[1] == "ECM-ELF")
         self.assertEqual((uc["u"], uc["cn"]), ("Fixture", "Mock"))
         for name in ("g", "hg"):
             self.assertRegex(uc[name], "^[a-fA-F0-9]{32}$")
         for name in ("np", "hp", "s", "m", "L1", "L2", "r", "h"):
             self.assertTrue(uc[name].isdigit())
-        self.assertEqual((nw["nw"], po["c"], po["w"]), ("1", "0", "8"))
+        self.assertEqual((po["nw"], po["c"], po["w"]), ("1", "0", "8"))
         self.assertEqual((ga["g"], ga["min"], ga["max"]), (GUID, "120", "140"))
         self.assertEqual((ap["k"], ap["c"], float(ap["p"])), (AID, "0", 0))
         self.add(status="F", stage=1, curves=1, factors=["233"], aid=AID, user="测试 + 100% & x=y")
@@ -190,6 +504,9 @@ class WireTest(unittest.TestCase):
         state = self.run_cli([self.need({"13": len(data)-1}), self.proof_reply("proof_chunk", FileUploaded=1)], "proofs")
         self.assertEqual(state["proofs"][0]["state"], "uploaded")
         self.assertEqual(state["proofs"][0]["received"], len(data))
+        self.assertTrue(state["activity"]["last_proof_upload_utc"].endswith("Z"))
+        self.assertTrue(state["activity"]["last_result_utc"].endswith("Z"))
+        self.assertEqual(state["summary"]["proofs"], 1)
         self.assertEqual(path.read_bytes(), data)
         self.run_cli([], "proofs")
         self.run_cli([])
@@ -349,7 +666,7 @@ class WireTest(unittest.TestCase):
     def test_login_is_separate_from_the_result_name(self):
         self.configure("auto_fetch=false")
         registered = reply("uc", g=GUID, u="sample-login", un="Fixture", cn="Mock", od=1)
-        self.run_cli([registered, reply("po"), reply("po")], "setup", "--transport", "https",
+        self.run_cli([registered, reply("po")], "setup", "--transport", "https",
                      "--user", "Fixture", "--computer", "Mock", "--user-id", "Sample-Login")
         self.assertEqual(self.calls("uc")[0]["u"], "Sample-Login")
         config = self.config.read_text()
@@ -374,7 +691,7 @@ class WireTest(unittest.TestCase):
         self.configure('user_id="Member"\nauto_fetch=false')
         self.config.write_text(self.config.read_text().replace("Mock", "Updated"))
         registered = reply("uc", g=before["guid"], u="Member", un="Fixture", cn="Updated", od=1)
-        self.run_cli([registered, reply("po"), reply("po")], "register")
+        self.run_cli([registered, reply("po")], "register")
         first, second = self.calls("uc")
         self.assertEqual([first["u"], second["u"]], ["Fixture", "Member"])
         self.assertEqual([first["cn"], second["cn"]], ["Mock", "Updated"])
@@ -411,7 +728,7 @@ class WireTest(unittest.TestCase):
         self.run_cli(register())
         requests = self.calls("uc")
         self.assertEqual(len({(r["g"], r["hg"]) for r in requests}), 1)
-        self.assertEqual(len(self.calls("po")), 2)
+        self.assertEqual(len(self.calls("po")), 1)
 
     def test_anonymous_uc_stops_before_preferences_and_existing_assignments(self):
         self.configure("work_preference=160")
@@ -430,7 +747,7 @@ class WireTest(unittest.TestCase):
         # A later account confirmation must reuse the installation and the
         # original history cutoff. Registration itself never sends results.
         confirmed = reply("uc", g=journal["guid"], u="fixture", cn="Mock", od=1)
-        self.run_cli([confirmed, reply("po"), reply("po")], "register")
+        self.run_cli([confirmed, reply("po")], "register")
         self.assertIn(f'computer_guid = "{journal["guid"]}"', self.config.read_text())
         self.assertEqual({q["g"] for q in self.calls("uc")}, {journal["guid"]})
         self.assertEqual(json.loads((self.data / "state.json").read_text())["baseline"], journal["baseline"])
@@ -499,7 +816,7 @@ class WireTest(unittest.TestCase):
         self.run_cli([register()[0], reply("po", 3)], "register", failed=True)
         self.assertIn(f'computer_guid = "{GUID}"', self.config.read_text())
         self.assertEqual(json.loads((self.data / "state.json").read_text())["guid"], GUID)
-        self.run_cli([reply("po"), reply("po")], "register")
+        self.run_cli([reply("po")], "register")
         self.run_cli([], "register")
         self.assertFalse(self.calls("ga"))
         self.config.write_text(self.config.read_text().replace(GUID, "D" * 32))

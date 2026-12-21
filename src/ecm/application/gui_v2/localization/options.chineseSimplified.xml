@@ -5,6 +5,8 @@
     <Panel id="ui">
       <Item id="option_primenet_enabled" name="启用 PrimeNet 同步。默认使用本地模拟，联网须显式选择 https。" />
       <Item id="option_primenet_transport" name="simulation 仅使用本地文件。启用同步并选择 https 后会向 PrimeNet 注册、领取任务、报告进度和提交所选结果。测试与真实工作请使用独立工作流。" />
+      <Item id="option_primenet_communication_mode" name="auto 允许后台通信。manual 继续在本地收集结果，仅在用户主动操作时连接 PrimeNet。" />
+      <Item id="option_primenet_computer_update_hours" name="所有 Worker 共用的电脑资料更新间隔，单位为小时。仅手动通信时等待用户主动操作。" />
       <Item id="option_primenet_user_id" name="PrimeNet 注册用的登录 ID。留空时沿用 [shared].user。结果 JSON 保留原署名。真实 ID 只填入本地工作流配置。" />
       <Item id="option_primenet_auto_fetch" name="允许 Stage1 worker 自动领取任务。" />
       <Item id="option_primenet_auto_upload" name="按选定的通信方式提交符合条件的新 JSON 结果。" />

@@ -223,6 +223,7 @@ bool upload_proofs(const Config &c, Json &state, uint64_t now, bool retry, const
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
     bool exchanged = false;
     std::set<std::string> completed, attempted;
+    auto &activity = field(state, "activity");
     auto &outbox = field(state, "outbox");
     auto identity = [](const Json &p) { return p.get("exponent").text() + "/" + p.get("md5").text(); };
     for (const auto &[key, r] : outbox.members)
@@ -253,6 +254,7 @@ bool upload_proofs(const Config &c, Json &state, uint64_t now, bool retry, const
                                                                   {"FileMD5", hash}});
                     check();
                     auto response = exchange({"www.mersenne.org", path, {}, {}}, true);
+                    activity.set("last_contact_utc", str(utc(ecm_results::utc_timestamp())));
                     exchanged = true;
                     if (response.type == 'o') {
                         auto target = endpoint(response.get("URLToUse").text());
@@ -274,11 +276,14 @@ bool upload_proofs(const Config &c, Json &state, uint64_t now, bool retry, const
                             check();
                             --budget;
                             response = exchange(request, false);
+                            activity.set("last_contact_utc", str(utc(ecm_results::utc_timestamp())));
                             floor = range.start + n;
                         }
                     }
                 } else
                     exchanged = true; // file-checked, offline simulator receipt
+                activity.set("last_proof_upload_utc", str(utc(ecm_results::utc_timestamp())));
+                activity.set("proof_uploads", num(count(activity, "proof_uploads") + 1));
                 completed.insert(id);
             }
             p.set("received", num(count(p, "bytes")));

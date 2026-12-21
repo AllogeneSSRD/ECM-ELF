@@ -1,8 +1,8 @@
 {
   "sha256": {
     "config/gui_v2_localization_aliases.json": "ddee3039933fb7c9dd26109314912d931b0bfa80f775c51b9848c56aa6560aab",
-    "src/ecm/application/gui_v2/localization/english.xml": "d181f37e7415b8f1f7fe86ee25a87e6ffc7c944d9a4c8efb5bd697a046b31a3f",
-    "src/ecm/application/gui_v2/localization/chineseSimplified.xml": "9cb4725ab585644dd1dbdc7b95767f52e409978a8369340c383678500fb9ce17",
+    "src/ecm/application/gui_v2/localization/english.xml": "76ad819fd2e7ddf9477f8b1d9a763d3e26696f5fb78ee6598caec97adce28195",
+    "src/ecm/application/gui_v2/localization/chineseSimplified.xml": "0c39f42d3083b1e82c4a5eb340169d194387eef13c904f00bd755a49c565bcda",
     "tools/gen/generate_gui_v2_localization.py": "29bc53d7350241e351819d16aeaf34d0b3c547ee497403d1c56925b4fe15d693",
     "src/ecm/application/gui_v2/generated/localization_aliases.h": "6aa1accd91fafa29c4eb5ca1948f5155f14418f165dad05ade13ffb7675ea25b"
   }

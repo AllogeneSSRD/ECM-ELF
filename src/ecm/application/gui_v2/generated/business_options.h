@@ -5,6 +5,8 @@ struct BusinessOption { const char *table,*key,*domain,*description_key,*type; b
 inline constexpr BusinessOption business_options[]={
     {"primenet","enabled","[false|true|0|1]","option_primenet_enabled","bool",false,false,0,0},
     {"primenet","transport","[simulation|https]","option_primenet_transport","string",false,false,0,0},
+    {"primenet","communication_mode","[auto|manual]","option_primenet_communication_mode","string",false,false,0,0},
+    {"primenet","computer_update_hours","[1..168]","option_primenet_computer_update_hours","int",true,true,1,168},
     {"primenet","user_id","<string>","option_primenet_user_id","string",false,false,0,0},
     {"primenet","auto_fetch","[false|true|0|1]","option_primenet_auto_fetch","bool",false,false,0,0},
     {"primenet","auto_upload","[false|true|0|1]","option_primenet_auto_upload","bool",false,false,0,0},

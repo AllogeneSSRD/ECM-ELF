@@ -2084,6 +2084,16 @@ Type `int` · Range `[1..24]` · Worker override `not supported` · Level `advan
 
 Progress reporting interval in hours.
 
+### communication_mode
+
+```toml
+communication_mode = "auto"
+```
+
+Type `string` · Range `[auto|manual]` · Worker override `not supported` · Level `core`.
+
+auto schedules background communication. manual keeps collecting local results and contacts PrimeNet only on explicit requests.
+
 ### computer_guid
 
 ```toml
@@ -2093,6 +2103,16 @@ computer_guid = ""
 Type `string` · Range `<string>` · Worker override `not supported` · Level `advanced`.
 
 Computer GUID confirmed by PrimeNet after HTTPS registration. Managed by the client. Keep the GUID and the matching state directory private.
+
+### computer_update_hours
+
+```toml
+computer_update_hours = 24
+```
+
+Type `int` · Range `[1..168]` · Worker override `not supported` · Level `advanced`.
+
+Hours between successful computer profile updates, shared by all workers. Manual mode waits for an explicit request.
 
 ### ecm_b1_fallback
 
@@ -2251,7 +2271,7 @@ Maximum proof upload chunk size in MiB.
 ### prp_checkin_minutes
 
 ```toml
-prp_checkin_minutes = 15
+prp_checkin_minutes = 60
 ```
 
 Type `int` · Range `[5..1440]` · Worker override `not supported` · Level `advanced`.

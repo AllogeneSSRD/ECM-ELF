@@ -47,7 +47,7 @@ static void apply_options(Options &options, const ecmgui::TomlFile &file, int wo
 }
 
 Config::Config(const fs::path &in, const fs::path &program_dir)
-    : path(fs::weakly_canonical(fs::absolute(in))), dir(path) {
+    : path(fs::weakly_canonical(fs::absolute(in))), dir(path), program_directory(program_dir) {
     std::string err;
     std::error_code stamp_error;
     loaded_at = fs::last_write_time(path, stamp_error);

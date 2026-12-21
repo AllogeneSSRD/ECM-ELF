@@ -31,6 +31,7 @@ const std::pair<const char *, std::string> defaults[] = {
     {"stage2_backlog_hours", std::to_string(initial.stage2_backlog_hours)},
     {"proof_chunk_mib", std::to_string(initial.proof_chunk_mib)},
     {"prp_checkin_minutes", std::to_string(initial.prp_checkin_minutes)},
+    {"computer_update_hours", std::to_string(initial.computer_update_hours)},
     {"checkin_hours", std::to_string(initial.checkin_hours)}};
 bool truth(const std::string &value) { return value == "true" || value == "1"; }
 void read_settings(PrimeNetPanel &p, const ecmgui::TomlFile &file) {
@@ -41,6 +42,7 @@ void read_settings(PrimeNetPanel &p, const ecmgui::TomlFile &file) {
     p.user_id = file.get("primenet", "user_id");
     p.computer = file.get("shared", "computer");
     p.enabled = truth(file.get("primenet", "enabled"));
+    p.manual = file.get("primenet", "communication_mode") == "manual";
     p.keep = truth(file.get("primenet", "keep_running"));
     p.proofs =
         truth(file.get("primenet", "auto_upload_proofs", initial.auto_upload_proofs ? "true" : "false"));
@@ -76,6 +78,7 @@ void settings(PrimeNetPanel &p, ecmgui::TomlFile &file, bool zh) {
     file.set("primenet", "transport", p.live ? "https" : "simulation");
     ::primenet::check_registration(file);
     file.set("primenet", "enabled", "true");
+    file.set("primenet", "communication_mode", p.manual ? "manual" : "auto");
     file.set("primenet", "keep_running", p.keep ? "true" : "false");
     file.set("primenet", "auto_upload_proofs", p.proofs ? "true" : "false");
     file.set("primenet", "auto_upload", p.upload ? "true" : "false");
@@ -140,6 +143,8 @@ void App::start_primenet(const std::string &action) {
                             fs::u8path(action == "confirm" ? "history" : action).wstring() + L" --config " +
                             quoted_path(fs::u8path(config_path));
         args += live ? L" --transport https" : L" --transport simulation";
+        if (action == "communicate")
+            args += L" --actions " + fs::u8path(p.actions()).wstring();
         if (background) {
             if (!truth(config.get("primenet", "keep_running")))
                 args += L" --parent-pid " + std::to_wstring(GetCurrentProcessId());
@@ -232,6 +237,8 @@ void App::tick_primenet(unsigned long long now) {
             fs::remove(path, ignored);
             if (data.has("error"))
                 p.error = data.get("error").text();
+            else if (data.has("summary"))
+                p.summary = data.get("summary");
             else if (p.action == "preview")
                 p.plans = std::move(data);
             else if (p.action == "history") {
@@ -346,6 +353,7 @@ void App::draw_primenet(bool zh) {
             p.options["auto_fetch"] = fetch ? "true" : "false";
         ui::checkbox(tr("pn.submit"), &p.upload);
         ui::checkbox(tr("pn.stay"), &p.keep);
+        ui::checkbox(tr("pn.manual_only"), &p.manual);
         ImGui::TextUnformatted(tr("pn.scope"));
         for (size_t i = 0; i < std::size(types); ++i) {
             if (i && ImGui::GetContentRegionAvail().x > 420)
@@ -426,7 +434,7 @@ void App::draw_primenet(bool zh) {
         ImGui::BeginDisabled(ecm_config::trim(p.user).empty() || ecm_config::trim(p.computer).empty() ||
                              (p.step == 3 && p.live && !p.acknowledged));
         if (p.step == 3) {
-            if (button(p.enabled ? "pn.save" : p.live ? "pn.connect" : "pn.activate"))
+            if (button(p.enabled ? "pn.save" : !p.live ? "pn.activate" : p.manual ? "pn.save_mode" : "pn.connect"))
                 save(true);
         } else if (p.step && button("pn.next")) {
             try {
@@ -452,6 +460,41 @@ void App::draw_primenet(bool zh) {
         ImGui::TextWrapped("%s  •  %s / %s", tr(p.runner ? "pn.running" : "pn.idle"), p.user.c_str(),
                            p.computer.c_str());
         ImGui::TextWrapped("%s   %s", tr("pn.last"), p.status.get("last_sync_utc").text("—").c_str());
+        constexpr auto zero = "0";
+        const auto &activity = p.status.get("activity");
+        ImGui::TextWrapped("%s   •   %s", tr(p.manual ? "pn.manual_only" : "pn.automatic"),
+                           tr(p.status.get("registered").text() == "1" ? "pn.registered" : "pn.unconfirmed"));
+        ImGui::TextWrapped("%s   %s", tr("pn.last_computer_update_utc"),
+                           activity.get("last_computer_update_utc").text("—").c_str());
+        if (ImGui::CollapsingHeader(tr("pn.timestamps"))) {
+            for (const auto key : {"last_contact_utc", "last_preferences_utc", "last_progress_utc", "last_result_utc",
+                                   "last_proof_upload_utc", "last_reconcile_utc"})
+                ImGui::TextWrapped("%s   %s", tr((std::string("pn.") + key).c_str()),
+                                   activity.get(key).text("—").c_str());
+        }
+        if (p.command)
+            note("pn.inflight");
+        const auto &latest = activity.get("latest");
+        const auto &summary = p.summary.get("time").text() >= latest.get("time").text() ? p.summary : latest;
+        if (summary.has("time")) {
+            ImGui::TextWrapped("%s   %s", tr("pn.summary"), summary.get("time").text().c_str());
+            if (summary.has("error") && !p.status.has("error") && p.error.empty())
+                ImGui::TextWrapped("%s", summary.get("error").text().c_str());
+            if (!summary.has("error") && summary.get("contacted").text() == "0")
+                note("pn.no_contact");
+            for (const auto key : {"computer", "preferences", "preferences_sent", "unconfirmed_preferences",
+                                   "moved", "unconfirmed_moves", "progress", "results", "proofs", "fetched",
+                                   "matched", "recovered", "blocked", "skipped"}) {
+                if (!summary.has(key) || summary.get(key).text() == "0")
+                    continue;
+                ImGui::TextWrapped("  %s   %s", tr((std::string("pn.count_") + key).c_str()),
+                                   summary.get(key).text().c_str());
+            }
+        }
+        if (p.status.has("worker_count_unconfirmed"))
+            note("pn.worker_count_unconfirmed");
+        if (p.status.has("preference_error"))
+            ImGui::TextWrapped("%s", p.status.get("preference_error").text().c_str());
         if (p.status.has("error"))
             ImGui::TextWrapped("%s", p.status.get("error").text().c_str());
         ImGui::BeginDisabled(p.command);
@@ -462,9 +505,23 @@ void App::draw_primenet(bool zh) {
         }
         if (button("pn.sync"))
             start_primenet("sync");
+        ImGui::SetItemTooltip("%s", tr("pn.sync_hint"));
+        auto open = [&](bool reconcile) {
+            p.draft_manual = p.manual;
+            p.contact = true;
+            p.routine = !reconcile;
+            p.reconcile = reconcile;
+            p.computer_update = p.update_preferences = p.force_progress = false;
+            ImGui::OpenPopup(tr("pn.communication"));
+        };
+        ImGui::SameLine(0, 1);
+        if (ImGui::ArrowButton("##communication", ImGuiDir_Down))
+            open(false);
+        ImGui::SetItemTooltip("%s", tr("pn.communication"));
         ImGui::SameLine();
         if (button("pn.recover"))
-            start_primenet("recover");
+            open(true);
+        ImGui::SetItemTooltip("%s", tr("pn.reconcile_hint"));
         if (p.upload && p.types[2] && p.proofs &&
             std::any_of(p.status.get("proofs").items.begin(), p.status.get("proofs").items.end(),
                         [](const auto &item) { return item.get("state").text() != "uploaded"; })) {
@@ -480,17 +537,108 @@ void App::draw_primenet(bool zh) {
         if (button("pn.disable"))
             save(false);
         ImGui::EndDisabled();
+        const float width = std::min(ImGui::GetFontSize() * 32.f, ImGui::GetIO().DisplaySize.x * 0.94f);
+        ImGui::SetNextWindowSize(ImVec2(width, 0), ImGuiCond_Always);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(width, ImGui::GetIO().DisplaySize.y * 0.94f));
+        if (ImGui::BeginPopupModal(tr("pn.communication"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::SeparatorText(tr("pn.policy"));
+            if (ImGui::RadioButton(tr("pn.automatic"), !p.draft_manual))
+                p.draft_manual = false;
+            ImGui::SameLine();
+            if (ImGui::RadioButton(tr("pn.manual_only"), p.draft_manual))
+                p.draft_manual = true;
+            note("pn.manual_help");
+            ImGui::SeparatorText(tr("pn.once"));
+            ui::checkbox(tr("pn.contact"), &p.contact);
+            ImGui::BeginDisabled(!p.contact);
+            ImGui::Indent();
+            ui::checkbox(tr("pn.routine"), &p.routine);
+            bool computer = p.computer_update || p.force_progress;
+            ImGui::BeginDisabled(p.force_progress);
+            if (ui::checkbox(tr("pn.update_computer"), &computer))
+                p.computer_update = computer;
+            ImGui::EndDisabled();
+            ui::checkbox(tr("pn.update_preferences"), &p.update_preferences);
+            ImGui::SetItemTooltip("%s", tr("pn.preferences_hint"));
+            ui::checkbox(tr("pn.send_progress"), &p.force_progress);
+            ui::checkbox(tr("pn.recover"), &p.reconcile);
+            ImGui::Unindent();
+            ImGui::EndDisabled();
+            ImGui::Separator();
+            if (p.live)
+                note("pn.online");
+            else
+                note("pn.intro");
+            const auto &proofs = p.status.get("proofs").items;
+            const auto pending = std::count_if(proofs.begin(), proofs.end(), [](const auto &item) {
+                return item.get("state").text() != "uploaded";
+            });
+            ImGui::TextWrapped("%s %s    %s %d    %s %d", tr("pn.pending_results"),
+                               p.status.get("outbox").get("ready").text(zero).c_str(),
+                               tr("pn.pending_proofs"), int(pending), tr("pn.assigned"),
+                               int(p.status.get("jobs").items.size()));
+            if (p.contact && p.routine) {
+                ImGui::TextWrapped("%s %s   %s %s", tr("pn.fetch"), p.options["auto_fetch"].c_str(),
+                                   tr("pn.submit"), p.upload ? "true" : "false");
+            }
+            if (p.contact && p.reconcile)
+                note("pn.reconcile_hint");
+            if (!p.error.empty())
+                ImGui::TextWrapped("%s", p.error.c_str());
+            if (button("pn.cancel"))
+                ImGui::CloseCurrentPopup();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(p.command || (p.contact && p.actions().empty()));
+            if (button(p.contact ? "pn.send_now" : "pn.save_mode")) {
+                try {
+                    if (p.draft_manual != p.manual) {
+                        if (config.dirty())
+                            throw std::runtime_error(tr("pn.busy"));
+                        auto next = config;
+                        next.set("primenet", "communication_mode", p.draft_manual ? "manual" : "auto");
+                        std::string error;
+                        if (!next.save(error))
+                            throw std::runtime_error(error);
+                        config = std::move(next);
+                        ecmgui::stamp_file(config_path, config_stamp);
+                        p.manual = p.draft_manual;
+                        p.error.clear();
+                        toast(tr("pn.saved"));
+                    }
+                    if (p.contact)
+                        start_primenet("communicate");
+                    ImGui::CloseCurrentPopup();
+                } catch (const std::exception &e) {
+                    p.error = e.what();
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::EndPopup();
+        }
         ImGui::SeparatorText(tr("pn.workers"));
-        if (ImGui::BeginTable("##pn.workers", 6,
+        if (ImGui::BeginTable("##pn.workers", 9,
                               ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX,
                               ImVec2(0, ImGui::GetTextLineHeightWithSpacing() *
                                             std::min(10, int(p.status.get("workers").items.size() + 2))))) {
-            for (auto col : {"pn.worker", "pn.open_jobs", "pn.s1", "pn.s2", "pn.duration", "pn.state"})
+            ImGui::TableSetupScrollFreeze(1, 1);
+            for (auto col : {"pn.worker", "pn.local_pref", "pn.last_pref", "pn.pref_status",
+                             "pn.open_jobs", "pn.s1", "pn.s2", "pn.duration", "pn.state"})
                 ImGui::TableSetupColumn(tr(col));
             ImGui::TableHeadersRow();
             for (auto &w : p.status.get("workers").items) {
                 ImGui::TableNextRow();
-                for (auto key : {"worker", "open", "stage1", "stage2"}) {
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(w.get("worker").text().c_str());
+                for (auto key : {"work_preference", "last_preference"}) {
+                    ImGui::TableNextColumn();
+                    const auto pref = w.get(key).text();
+                    ImGui::TextUnformatted(pref.empty() ? "—" : tr(("pn.pref" + pref).c_str()));
+                }
+                ImGui::TableNextColumn();
+                const auto pref_status = w.get("preference_status").text();
+                ImGui::TextUnformatted(pref_status.empty() ? "—" : tr(("pn.pref_" + pref_status).c_str()));
+                ImGui::SetItemTooltip("%s", tr("pn.pref_status_hint"));
+                for (auto key : {"open", "stage1", "stage2"}) {
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted(w.get(key).text().c_str());
                 }
@@ -517,6 +665,8 @@ void App::draw_primenet(bool zh) {
                     ImGui::TextWrapped("#%s  M%s  •  %s  •  %s   %.4f%%", v("worker").c_str(),
                                        v("exponent").c_str(), v("prp").c_str(), v("phase").c_str(),
                                        std::atof(v("percent").c_str()));
+                    if (row.has("queue_worker"))
+                        ImGui::TextWrapped("%s  #%s", tr("pn.move_pending"), v("queue_worker").c_str());
                     const auto eta = std::atoll(v("eta").c_str());
                     if (row.has("proof_phase")) {
                         const auto phase = v("proof_phase");
@@ -562,7 +712,6 @@ void App::draw_primenet(bool zh) {
             }
         }
         ImGui::SeparatorText(tr("pn.results"));
-        constexpr auto zero = "0";
         auto &counts = p.status.get("outbox");
         ImGui::TextWrapped("%s %s    %s %s    %s %s    %s %s", tr("pn.accepted"),
                            counts.get("accepted").text(zero).c_str(), tr("pn.pending_results"),

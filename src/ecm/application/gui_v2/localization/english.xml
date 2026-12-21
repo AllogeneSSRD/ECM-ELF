@@ -93,6 +93,61 @@
       <Item id="pn.running" name="Sync process running" />
       <Item id="pn.idle" name="Sync process stopped" />
       <Item id="pn.start" name="Start sync process" />
+      <Item id="pn.communication" name="Manual PrimeNet communication" />
+      <Item id="pn.policy" name="Communication policy" />
+      <Item id="pn.manual_only" name="Manual only" />
+      <Item id="pn.automatic" name="Automatic" />
+      <Item id="pn.manual_help" name="Manual mode keeps computing and saving results locally. Automatic mode resumes scheduled requests." />
+      <Item id="pn.once" name="This request" />
+      <Item id="pn.contact" name="Contact PrimeNet now" />
+      <Item id="pn.routine" name="Run normal sync with current settings" />
+      <Item id="pn.update_computer" name="Update computer and application info" />
+      <Item id="pn.send_progress" name="Resend progress and completion estimates" />
+      <Item id="pn.send_now" name="Communicate now" />
+      <Item id="pn.save_mode" name="Save" />
+      <Item id="pn.registered" name="Registered" />
+      <Item id="pn.unconfirmed" name="Registration unconfirmed" />
+      <Item id="pn.timestamps" name="Communication times (UTC)" />
+      <Item id="pn.last_contact_utc" name="Last server response" />
+      <Item id="pn.last_progress_utc" name="Progress reported" />
+      <Item id="pn.last_computer_update_utc" name="Computer updated (UTC)" />
+      <Item id="pn.last_result_utc" name="Result accepted" />
+      <Item id="pn.last_proof_upload_utc" name="Proof uploaded" />
+      <Item id="pn.last_reconcile_utc" name="Assignments reconciled" />
+      <Item id="pn.computer_update_hours" name="Computer update interval (hours)" />
+      <Item id="pn.inflight" name="Command queued or running…" />
+      <Item id="pn.summary" name="Latest operation (UTC)" />
+      <Item id="pn.no_contact" name="No requests needed." />
+      <Item id="pn.count_computer" name="Computer updates" />
+      <Item id="pn.count_progress" name="Progress reports" />
+      <Item id="pn.count_results" name="Results accepted" />
+      <Item id="pn.count_proofs" name="Proofs uploaded" />
+      <Item id="pn.count_fetched" name="New assignments" />
+      <Item id="pn.count_matched" name="Assignments matched" />
+      <Item id="pn.count_recovered" name="Assignments restored to journal" />
+      <Item id="pn.count_blocked" name="Need review" />
+      <Item id="pn.reconcile_hint" name="Check each worker and restore missing assignments. Reconciliation alone skips new work and uploads." />
+      <Item id="pn.pending_proofs" name="Pending proofs" />
+      <Item id="pn.assigned" name="Assignments" />
+      <Item id="pn.count_skipped" name="Skipped due to conflicts or uncertain receipts" />
+      <Item id="pn.sync_hint" name="Check results, proofs, progress and refill according to policy. Progress intervals still apply." />
+      <Item id="pn.update_preferences" name="Update worker preferences" />
+      <Item id="pn.preferences_hint" name="Resend all effective worker preferences. This action alone skips fetching, progress, results and proofs." />
+      <Item id="pn.count_preferences" name="Worker preferences confirmed" />
+      <Item id="pn.last_preferences_utc" name="All preferences sent" />
+      <Item id="pn.local_pref" name="Local preference" />
+      <Item id="pn.last_pref" name="Last confirmed" />
+      <Item id="pn.pref_status" name="Preference status" />
+      <Item id="pn.pref_pending" name="Pending" />
+      <Item id="pn.pref_synced" name="Synced" />
+      <Item id="pn.pref_status_hint" name="For multiple workers, unverified means the server returned success without the preference value. Last confirmed may differ from the website." />
+      <Item id="pn.count_moved" name="Verified worker transfers" />
+      <Item id="pn.count_unconfirmed_moves" name="Worker transfers awaiting confirmation" />
+      <Item id="pn.count_unconfirmed_preferences" name="Preferences not confirmed, refill paused" />
+      <Item id="pn.move_pending" name="Local worker awaiting confirmation" />
+      <Item id="pn.pref_sent" name="Sent, unverified" />
+      <Item id="pn.count_preferences_sent" name="Worker preferences sent without readback" />
+      <Item id="pn.worker_count_unconfirmed" name="PrimeNet did not return the worker count. Check the number shown on the website." />
       <Item id="pn.sync" name="Sync now" />
       <Item id="pn.recover" name="Reconcile assignments" />
       <Item id="pn.last" name="Last successful sync (UTC)" />

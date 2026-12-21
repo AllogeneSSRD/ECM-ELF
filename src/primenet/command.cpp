@@ -19,7 +19,7 @@ constexpr const char help[] =
 ecm primenet <command> [--config ecm.toml] [--output FILE]
   setup [--user USER --computer COMPUTER] [--user-id LOGIN] [--transport simulation|https]
        --user names results. --user-id selects the PrimeNet login (defaults to --user).
-       Enable and take an initial snapshot. HTTPS registers this computer and can fetch work.
+       Enable and take an initial snapshot. Automatic HTTPS mode can register and fetch work.
   preview [--worker 1] [--input FILE]       read ECM2, PRP or PRPDC assignments from file or stdin
   register                                 register and synchronize preferences only
   fetch --worker N                         request at most one assignment, no result upload
@@ -31,8 +31,10 @@ ecm primenet <command> [--config ecm.toml] [--output FILE]
   proofs                                   retry pending proof files only, even during backoff
   assignments --worker N                   list server assignments without fetching new work
   sync                                     one cycle
-  run [--interval 60]                      periodic sync with retry/backoff
-  recover                                 enumerate outstanding assignments
+  communicate --actions sync,computer,preferences,progress,reconcile
+                                           run only the selected comma-separated actions
+  run [--interval 60]                      periodic sync (local scans only in manual mode)
+  recover                                 reconcile assignments and run normal sync
   status                                  last local status
   history --from UTC --to UTC [--confirm TOKEN]
        Preview first. Historic submissions are discouraged. UTC format YYYY-MM-DDTHH:MM:SSZ.
@@ -107,7 +109,7 @@ void run(const fs::path &path, unsigned interval, unsigned parent, const std::st
                 for (const auto &w : c.workers)
                     queues.insert(w.queue);
             auto queue_stamps = stamps(queues);
-            auto summary = synchronize(c);
+            auto summary = synchronize(c, Operation::background);
             if (count(summary.get("outbox"), "ready")) {
                 files.insert(queues.begin(), queues.end());
                 before.insert(queue_stamps.begin(), queue_stamps.end());
@@ -178,7 +180,7 @@ Json setup(const fs::path &path, Fields &args, const fs::path &program_dir) {
     if (!file.save(err))
         throw Failure(err);
     Config c(path, program_dir);
-    return synchronize(c);
+    return synchronize(c, Operation::background);
 }
 } // namespace
 } // namespace primenet
@@ -211,7 +213,7 @@ int ecm_primenet_main(int argc, char **argv, const std::string &directory) {
             static const std::set<std::string> known = {
                 "config",    "output",           "user",       "user-id",   "computer", "input",
                 "worker",    "interval",         "parent-pid", "from",      "to",       "confirm",
-                "transport", "include-existing", "exponent",   "fft-length"};
+                "transport", "include-existing", "exponent",   "fft-length", "actions"};
             require(known.count(name) && !args.count(name), "unknown or duplicate option: " + name);
 #ifdef _WIN32
             args[name] = fs::path(wide.get()[i + 1]).u8string();
@@ -229,6 +231,8 @@ int ecm_primenet_main(int argc, char **argv, const std::string &directory) {
         const auto path =
             args.count("config") ? fs::u8path(args["config"]) : fs::u8path(directory) / "ecm.toml";
         const auto program_dir = fs::u8path(directory);
+        require((cmd == "communicate") == bool(args.count("actions")),
+                "communicate requires --actions and only communicate accepts it");
         if (args.count("user-id"))
             require(cmd == "setup", "--user-id is only supported by setup");
         if (args.count("fft-length"))
@@ -247,7 +251,27 @@ int ecm_primenet_main(int argc, char **argv, const std::string &directory) {
             Config c(path, program_dir);
             require(!args.count("transport") || c.options.transport == args.at("transport"),
                     "PrimeNet transport changed; reload settings");
-            if (cmd == "status")
+            if (cmd == "communicate") {
+                const auto &list = args.at("actions");
+                require(!list.empty() && list.back() != ',', "missing communication action");
+                Communication actions;
+                std::istringstream input(list);
+                for (std::string item; std::getline(input, item, ',');) {
+                    if (item == "sync")
+                        actions.routine = true;
+                    else if (item == "computer")
+                        actions.computer = true;
+                    else if (item == "preferences")
+                        actions.preferences = true;
+                    else if (item == "progress")
+                        actions.progress = true;
+                    else if (item == "reconcile")
+                        actions.reconcile = true;
+                    else
+                        throw Failure("unknown communication action");
+                }
+                emit(synchronize(c, Operation::communicate, 0, 0, 0, actions));
+            } else if (cmd == "status")
                 emit(status(c));
             else if (cmd == "preview") {
                 auto &w = c.worker(number("worker", 1));

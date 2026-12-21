@@ -6,6 +6,8 @@ struct TomlOptionMeta { const char *table, *key, *type, *domain, *toml_table, *t
 inline constexpr TomlOptionMeta toml_options[]={
     {"primenet","enabled","bool","[false|true|0|1]","primenet","enabled","",true},
     {"primenet","transport","string","[simulation|https]","primenet","transport","",true},
+    {"primenet","communication_mode","string","[auto|manual]","primenet","communication_mode","",true},
+    {"primenet","computer_update_hours","int","[1..168]","primenet","computer_update_hours","",true},
     {"primenet","user_id","string","<string>","primenet","user_id","",true},
     {"primenet","auto_fetch","bool","[false|true|0|1]","primenet","auto_fetch","",false},
     {"primenet","auto_upload","bool","[false|true|0|1]","primenet","auto_upload","",true},

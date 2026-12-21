@@ -93,6 +93,61 @@
       <Item id="pn.running" name="同步进程运行中" />
       <Item id="pn.idle" name="同步进程已停止" />
       <Item id="pn.start" name="启动同步进程" />
+      <Item id="pn.communication" name="手动 PrimeNet 通信" />
+      <Item id="pn.policy" name="通信策略" />
+      <Item id="pn.manual_only" name="仅手动通信" />
+      <Item id="pn.automatic" name="自动通信" />
+      <Item id="pn.manual_help" name="仅手动通信时继续计算并在本地保存结果。恢复自动通信后后台会按配置联网。" />
+      <Item id="pn.once" name="本次通信" />
+      <Item id="pn.contact" name="立即连接 PrimeNet 服务器" />
+      <Item id="pn.routine" name="按当前配置执行常规同步" />
+      <Item id="pn.update_computer" name="更新电脑及应用程序信息" />
+      <Item id="pn.send_progress" name="重新上报任务进度和预计完成时间" />
+      <Item id="pn.send_now" name="立即通信" />
+      <Item id="pn.save_mode" name="保存" />
+      <Item id="pn.registered" name="已注册" />
+      <Item id="pn.unconfirmed" name="尚未确认注册" />
+      <Item id="pn.timestamps" name="通信时间（UTC）" />
+      <Item id="pn.last_contact_utc" name="最近服务器响应" />
+      <Item id="pn.last_progress_utc" name="进度上报" />
+      <Item id="pn.last_computer_update_utc" name="电脑信息更新（UTC）" />
+      <Item id="pn.last_result_utc" name="结果提交" />
+      <Item id="pn.last_proof_upload_utc" name="证明上传" />
+      <Item id="pn.last_reconcile_utc" name="任务核对" />
+      <Item id="pn.computer_update_hours" name="电脑信息更新间隔（小时）" />
+      <Item id="pn.inflight" name="正在等待或执行命令…" />
+      <Item id="pn.summary" name="最近一次操作（UTC）" />
+      <Item id="pn.no_contact" name="没有需要发送的请求。" />
+      <Item id="pn.count_computer" name="电脑信息已更新" />
+      <Item id="pn.count_progress" name="进度已上报" />
+      <Item id="pn.count_results" name="结果已接受" />
+      <Item id="pn.count_proofs" name="证明已上传" />
+      <Item id="pn.count_fetched" name="新领取" />
+      <Item id="pn.count_matched" name="任务已匹配" />
+      <Item id="pn.count_recovered" name="任务已恢复到账本" />
+      <Item id="pn.count_blocked" name="需要核对" />
+      <Item id="pn.reconcile_hint" name="核对本机各 Worker 的服务器分配，恢复遗漏任务。单独核对时不补领新任务或上传结果。" />
+      <Item id="pn.pending_proofs" name="待上传证明" />
+      <Item id="pn.assigned" name="已领任务" />
+      <Item id="pn.count_skipped" name="因冲突或回执不明跳过" />
+      <Item id="pn.sync_hint" name="按当前配置检查结果、证明、进度和补领。未到期的进度不会强制重发。" />
+      <Item id="pn.update_preferences" name="更新 Worker 工作偏好" />
+      <Item id="pn.preferences_hint" name="强制重发所有 Worker 的有效偏好。单独执行时不领取任务、不上报进度、不上传结果或证明。" />
+      <Item id="pn.count_preferences" name="已确认工作偏好的 Worker 数" />
+      <Item id="pn.last_preferences_utc" name="全部工作偏好发送" />
+      <Item id="pn.local_pref" name="当前偏好" />
+      <Item id="pn.last_pref" name="上次确认偏好" />
+      <Item id="pn.pref_status" name="偏好同步" />
+      <Item id="pn.pref_pending" name="待同步" />
+      <Item id="pn.pref_synced" name="已同步" />
+      <Item id="pn.pref_status_hint" name="多 Worker 模式下，已发送但未回读表示服务器返回成功，未提供该偏好值。上次确认偏好可能与网页当前值不同。" />
+      <Item id="pn.count_moved" name="已核实转移的任务" />
+      <Item id="pn.count_unconfirmed_moves" name="服务器尚未确认归属的任务" />
+      <Item id="pn.count_unconfirmed_preferences" name="工作偏好核对失败，已暂停补领" />
+      <Item id="pn.move_pending" name="本地队列所在 Worker，待服务器确认" />
+      <Item id="pn.pref_sent" name="已发送，未回读" />
+      <Item id="pn.count_preferences_sent" name="已发送但未回读偏好的 Worker 数" />
+      <Item id="pn.worker_count_unconfirmed" name="PrimeNet 未返回 Worker 总数，无法确认网页显示的数量。" />
       <Item id="pn.sync" name="立即同步" />
       <Item id="pn.recover" name="核对已领任务" />
       <Item id="pn.last" name="上次成功同步（UTC）" />

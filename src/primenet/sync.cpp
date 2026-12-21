@@ -84,6 +84,27 @@ class Cycle {
     uint64_t now = std::time(nullptr);
     const std::string started = timestamp();
     bool exchanged = false;
+    Json summary = object();
+    uint64_t uploads_before = 0;
+    // Allocate this child before iterating jobs/outbox. Growing the root object
+    // during a request would invalidate references into those collections.
+    Json &activity() { return field(state, "activity"); }
+    void add(const std::string &key, uint64_t n = 1) { summary.set(key, num(count(summary, key) + n)); }
+    bool computer_due() {
+        const auto last = activity().get("last_computer_update_utc").text();
+        if (last.empty() || last > started)
+            return true;
+        std::time_t cutoff = now - 3600ull * c.options.computer_update_hours;
+        std::tm tm{};
+#ifdef _WIN32
+        gmtime_s(&tm, &cutoff);
+#else
+        gmtime_r(&cutoff, &tm);
+#endif
+        std::ostringstream out;
+        out << std::put_time(&tm, "%Y-%m-%dT%H:%M:%SZ");
+        return utc(last) <= out.str();
+    }
     std::map<std::string, std::string> by_identity;
     Json &jobs() { return field(state, "jobs"); }
     Json &outbox() { return field(state, "outbox"); }
@@ -93,20 +114,21 @@ class Cycle {
             throw Failure("PrimeNet synchronization stopped");
         // GUI and CLI can change the policy while the previous request is in flight.
         // Record the receipt first, then reload the configuration before sending more.
-        if (c.live()) {
-            std::error_code error;
-            const auto stamp = fs::last_write_time(c.path, error);
-            if (error || stamp != c.loaded_at)
-                throw Failure("PrimeNet settings changed during synchronization");
-        }
+        std::error_code error;
+        const auto stamp = fs::last_write_time(c.path, error);
+        if (error || stamp != c.loaded_at)
+            throw Failure("PrimeNet settings changed during synchronization");
     }
     Fields request(Fields p) {
         check_active();
         p["g"] = state.get("guid").text();
         exchanged = true;
         try {
-            return server.send(std::move(p));
+            auto reply = server.send(std::move(p));
+            activity().set("last_contact_utc", str(timestamp()));
+            return reply;
         } catch (const Denied &e) {
+            activity().set("last_contact_utc", str(timestamp()));
             if (e.registration_expired()) {
                 state.set("registered", num(0));
                 persist();
@@ -131,13 +153,14 @@ class Cycle {
                     before.items.push_back(str(identity));
             state.set("baseline", std::move(before));
         }
+        uploads_before = count(activity(), "proof_uploads");
         // A crash between the intent write and a durable acknowledgement
         // must never cause a speculative replay of an ar transaction.
         for (auto &[_, item] : outbox().members)
             if (item.get("state").text() == "sending")
                 item.set("state", str("unknown"));
     }
-    void register_client() {
+    void register_client(bool force = false, bool routine = true, bool force_preferences = false) {
         // Retain installation IDs before the first exchange. A lost uc reply
         // must not create a second computer on the next synchronization.
         Fields info = c.live() ? registration(c, state)
@@ -150,8 +173,9 @@ class Cycle {
         auto stable = info;
         stable.erase("s");
         const auto profile = id(encode(stable));
-        if (!count(state, "registered") ||
-            (c.live() && state.get("registration_profile").text() != profile)) {
+        const bool registering = !count(state, "registered");
+        const bool changed = c.live() && state.get("registration_profile").text() != profile;
+        if (registering || changed || force || (routine && computer_due())) {
             persist();
             auto answer = request(std::move(info));
             // A successful uc alone does not prove that this machine belongs
@@ -169,13 +193,16 @@ class Cycle {
                 throw AccountMismatch("PrimeNet account mismatch: check the configured login ID");
             }
             require(answer.count("cn") && !answer.at("cn").empty(), "missing PrimeNet computer name");
-            if (c.live()) {
-                require(answer.count("od") != 0, "missing PrimeNet options counter");
-                state.set("options_counter", num(integer(answer.at("od"), "options counter", true)));
-            }
             if (state.has("application") || !jobs().members.empty())
                 require(ecm_config::lower(answer.at("g")) == ecm_config::lower(state.get("guid").text()),
                         "registered computer GUID changed");
+            if (c.live()) {
+                require(answer.count("od") != 0, "missing PrimeNet options counter");
+                const auto counter = integer(answer.at("od"), "options counter", true);
+                if (counter != count(state, "options_counter"))
+                    state.set("preference_retry_from", num(1));
+                state.set("options_counter", num(counter));
+            }
             state.set("guid", str(answer.at("g")));
             state.set("computer", str(c.computer));
             state.set("account_fingerprint", str(account_fingerprint(state, c.login_id())));
@@ -184,7 +211,10 @@ class Cycle {
             if (c.live())
                 state.set("registration_profile", str(profile));
             state.set("registered", num(1));
-            state.set("preferences", str(""));
+            if (registering)
+                state.set("preference_retry_from", num(1));
+            activity().set("last_computer_update_utc", str(timestamp()));
+            add("computer");
             persist();
         }
         // Publish the server-confirmed ID before po, even if preferences fail.
@@ -198,18 +228,110 @@ class Cycle {
             c.loaded_at = fs::last_write_time(c.path);
             c.options.computer_guid = state.get("guid").text();
         }
+        if (routine || force_preferences)
+            sync_preferences(force_preferences);
+    }
+    void sync_preferences(bool force) {
         std::string prefs;
-        for (auto &w : c.workers)
+        for (const auto &w : c.workers)
             prefs += std::to_string(w.options.work_preference) + ",";
-        if (state.get("preferences").text() != prefs) {
-            request({{"t", "po"}, {"nw", std::to_string(c.workers.size())}});
-            for (auto &w : c.workers)
-                request({{"t", "po"},
-                         {"c", std::to_string(w.number - 1)},
-                         {"w", std::to_string(w.options.work_preference)}});
-            state.set("preferences", str(prefs));
+        const bool verify = c.live() && c.workers.size() > 1;
+        // Upgrade split-write journals once, even when the local list is unchanged.
+        const bool complete = !verify || count(state, "combined_worker_options");
+        if (!force && complete && !count(state, "preference_retry_from") &&
+            state.get("preferences").text() == prefs)
+            return;
+        // Older journals treated a missing field as a conflict. Recheck those once.
+        const auto conflict = state.get("attempted_preferences").text() == prefs
+                                  ? state.get("preference_conflict").text()
+                                  : std::string{};
+        if (!force && !conflict.empty() && now < count(state, "preference_retry_at"))
+            return;
+
+        const auto size = std::to_string(c.workers.size());
+        auto mismatch = [&](const std::string &key, const std::string &detail) {
+            state.set("preference_mismatch", num(1));
+            state.set("preference_conflict", str(key));
+            state.set("preference_error", str(detail));
+            state.set("attempted_preferences", str(prefs));
+            state.set("preference_retry_at", num(now + 3600));
+            state.set("preference_retry_from", num(1));
+            state.set("verified_preferences", str(""));
+            state.set("sent_preferences", str(""));
+            add("unconfirmed_preferences");
             persist();
+        };
+        // Keep the last complete list for change detection. A failed forced resend
+        // must remain pending even if that list already matches the local settings.
+        state.set("preference_retry_from", num(1));
+        state.set("worker_count_unconfirmed", num(0));
+        persist();
+        bool all_confirmed = true;
+        auto record = [&](const Worker &w, bool confirmed) {
+            auto &slot = field(field(state, "scheduler"), std::to_string(w.number));
+            if (confirmed)
+                slot.set("last_preference", num(w.options.work_preference));
+            slot.set("sent_preference", num(w.options.work_preference));
+            slot.set("preference_unverified", num(!confirmed));
+            all_confirmed &= confirmed;
+            state.set("preference_retry_from", num(w.number + 1));
+            add(confirmed ? "preferences" : "preferences_sent");
+            persist();
+        };
+        // Omitting nw on a subsequent po can collapse the web listing back to
+        // one worker. Send the count on every write, including retries. A
+        // settings-free po can also advance od, so never use it as a readback.
+        bool count_confirmed = false;
+        for (const auto &w : c.workers) {
+            const auto index = std::to_string(w.number);
+            const auto cpu = std::to_string(w.number - 1);
+            const auto expected = std::to_string(w.options.work_preference);
+            const Fields params{{"t", "po"}, {"c", cpu}, {"nw", size}, {"w", expected}};
+            Fields echoed;
+            for (int attempt = 0; ; ++attempt) {
+                const auto reply = request(params);
+                if (reply.count("od"))
+                    state.set("options_counter", num(integer(reply.at("od"), "options counter", true)));
+                if (reply.count("c") && reply.at("c") != cpu)
+                    return mismatch(index, "PrimeNet returned another worker for Worker " + index);
+                // A counter-only retry cannot resolve an explicit contradiction.
+                for (const auto key : {"nw", "w"})
+                    if (reply.count(key))
+                        echoed[key] = reply.at(key);
+                const bool bad_count = echoed.count("nw") && echoed.at("nw") != size;
+                const bool bad_pref = echoed.count("w") && echoed.at("w") != expected;
+                if (!bad_count && !bad_pref)
+                    break;
+                if (verify && attempt == 0)
+                    continue;
+                if (bad_count)
+                    return mismatch("nw", "PrimeNet worker count: expected " + size +
+                                              ", received " + echoed.at("nw"));
+                return mismatch(index, "PrimeNet Worker " + index + ": expected " + expected +
+                                           ", received " + echoed.at("w"));
+            }
+            count_confirmed |= echoed.count("nw") != 0;
+            const bool confirmed = !verify || echoed.count("w") != 0;
+            if (!confirmed && conflict == index)
+                return mismatch(index, "PrimeNet did not confirm the correction for Worker " + index);
+            record(w, confirmed);
         }
+        if (verify && !count_confirmed) {
+            if (conflict == "nw")
+                return mismatch("nw", "PrimeNet worker count: expected " + size + ", received no nw");
+            state.set("worker_count_unconfirmed", num(1));
+            all_confirmed = false;
+        }
+        state.set("combined_worker_options", num(1));
+        state.set("preference_mismatch", num(0));
+        state.set("preference_conflict", str(""));
+        state.set("preference_error", str(""));
+        state.set("verified_preferences", str(all_confirmed ? prefs : ""));
+        state.set("sent_preferences", str(all_confirmed ? "" : prefs));
+        state.set("preferences", str(prefs));
+        state.set("preference_retry_from", num(0));
+        activity().set("last_preferences_utc", str(timestamp()));
+        persist();
     }
     void remember(const Worker &w, const Fields &a) {
         require(a.count("k") && hex(a.at("k"), 32), "PrimeNet returned a missing or invalid AID");
@@ -314,9 +436,13 @@ class Cycle {
                     "invalid assignment list entry");
             const auto key = reply.at("w") == "150" ? ecm_prpcf::upper(reply.at("k")) : reply.at("k");
             require(found.insert(key).second, "duplicate entry in assignment recovery");
-            if (restore || key == verify_aid)
+            if (restore || key == verify_aid) {
+                const bool known = jobs().has(key);
                 remember(w, reply);
-            else {
+                if (restore)
+                    add(jobs().get(key).get("phase").text() == "blocked" ? "blocked" :
+                        known ? "matched" : "recovered");
+            } else {
                 auto item = object();
                 item.set("aid", str(key));
                 item.set("worktype", str(reply.at("w")));
@@ -339,8 +465,8 @@ class Cycle {
         persist();
         return remote;
     }
-    void progress(const std::string &aid, Json &job, TaskProgress p, bool force = false) {
-        const int index = int(count(job, "worker"));
+    void progress(const std::string &aid, Json &job, TaskProgress p, bool force = false, int transfer = 0) {
+        const int index = transfer ? transfer : int(count(job, "worker"));
         const auto &w = c.worker(index);
         const auto phase = job.get("phase").text();
         if (phase == "blocked" || phase == "accepted" || phase == "factored")
@@ -351,7 +477,10 @@ class Cycle {
             persist();
             return;
         }
-        require(w.queue == job.get("queue").text() && w.finished == job.get("finished").text(),
+        if (is_prp(job) && phase == "queued" && (p.blocked || (p.queue_worker && p.queue_worker != index)))
+            return;
+        const auto &source = c.worker(int(count(job, "worker")));
+        require(source.queue == job.get("queue").text() && source.finished == job.get("finished").text(),
                 "queue path changed for open assignment " + aid);
         uint64_t interval = 3600ull * w.options.checkin_hours;
         const bool prp = is_prp(job);
@@ -386,6 +515,8 @@ class Cycle {
                      {"d", std::to_string(next)},
                      {"e", std::to_string(estimate)},
                      {"p", std::to_string(percent)}});
+            activity().set("last_progress_utc", str(timestamp()));
+            add("progress");
             job.set("checked", num(now));
             job.set("reported_percent", Json::number(std::to_string(percent)));
             if (prp) {
@@ -408,6 +539,80 @@ class Cycle {
             job.set("queued_at", num(now));
             persist();
         }
+    }
+    // A queue edit changes the reporting worker, never the AID or test type.
+    // ap may succeed without moving the assignment. Check the target's indexed
+    // and source lists before changing the durable owner. Share reads by worker.
+    std::set<std::string> transfer_prp(int selected, bool force) {
+        std::set<std::string> moved;
+        if (std::none_of(jobs().members.begin(), jobs().members.end(), [](const auto &entry) {
+                return is_prp(entry.second) && entry.second.get("phase").text() == "queued";
+            }))
+            return moved;
+        Schedule schedule(c, state, now);
+        std::map<int, std::vector<std::string>> targets;
+        for (auto &[aid, job] : jobs().members) {
+            if (!is_prp(job) || job.get("phase").text() != "queued")
+                continue;
+            const auto &p = schedule.progress[aid];
+            const int dest = p.queue_worker;
+            if (!dest || (selected && selected != dest) || dest == int(count(job, "worker")) ||
+                !p.active || p.finished || p.blocked || !p.error.empty())
+                continue;
+            if (std::any_of(outbox().members.begin(), outbox().members.end(), [&](const auto &entry) {
+                    return entry.second.get("aid").text() == aid &&
+                           entry.second.get("state").text() != "accepted";
+                }))
+                continue;
+            if (!force && count(job, "move_target") == uint64_t(dest) && now < count(job, "move_retry"))
+                continue;
+            targets[dest].push_back(aid);
+        }
+        for (const auto &[dest, aids] : targets) {
+            for (const auto &aid : aids) {
+                auto &job = field(jobs(), aid);
+                job.set("move_target", num(dest));
+                job.set("move_retry", num(now + 3600));
+                progress(aid, job, schedule.progress.at(aid), true, dest);
+            }
+        }
+        std::map<int, Json> lists;
+        auto remote = [&](int worker) -> const Json & {
+            auto [it, fresh] = lists.try_emplace(worker);
+            if (fresh)
+                it->second = enumerate(c.worker(worker), false);
+            return it->second;
+        };
+        for (const auto &[dest, aids] : targets) {
+            const auto &w = c.worker(dest);
+            const auto &list = remote(dest);
+            for (const auto &aid : aids) {
+                auto &job = field(jobs(), aid);
+                const bool confirmed = std::any_of(list.items.begin(), list.items.end(), [&](const Json &item) {
+                    return item.get("aid").text() == aid && item.get("worktype").text() == "150" &&
+                           count(item, "exponent") == count(job, "exponent");
+                });
+                const auto still_on_source = [&] {
+                    const auto &old = remote(int(count(job, "worker")));
+                    return std::any_of(old.items.begin(), old.items.end(), [&](const Json &item) {
+                        return item.get("aid").text() == aid;
+                    });
+                };
+                if (!confirmed || still_on_source()) {
+                    add("unconfirmed_moves");
+                    continue;
+                }
+                job.set("move_target", num(0));
+                job.set("move_retry", num(0));
+                job.set("worker", num(dest));
+                job.set("queue", str(w.queue));
+                job.set("finished", str(w.finished));
+                moved.insert(aid);
+                add("moved");
+                persist();
+            }
+        }
+        return moved;
     }
     void refill(int selected = 0) {
         auto order = selected ? std::vector<int>{selected} : Schedule(c, state, now).ready;
@@ -455,6 +660,7 @@ class Cycle {
                 continue;
             }
             remember(w, answer);
+            add("fetched");
             slot.set("pending", num(0));
             persist();
             const auto key = answer.count("w") && answer.at("w") == "150" ? ecm_prpcf::upper(answer.at("k"))
@@ -596,6 +802,8 @@ class Cycle {
         }
         record.set("state", str("accepted"));
         record.set("when", str(timestamp()));
+        activity().set("last_result_utc", record.get("when"));
+        add("results");
         if (close && jobs().has(r.aid))
             field(jobs(), r.aid).set("phase", str("accepted"));
         persist();
@@ -739,6 +947,23 @@ class Cycle {
             result.set("computer", state.get("server_computer"));
         result.set("time", str(timestamp()));
         result.set("last_sync_utc", state.get("last_sync_utc"));
+        add("proofs", count(activity(), "proof_uploads") - uploads_before);
+        summary.set("contacted", num(exchanged));
+        summary.set("time", str(timestamp()));
+        if (!error.empty())
+            summary.set("error", str(error));
+        if (exchanged || !error.empty()) {
+            activity().set("latest", summary);
+            persist();
+        }
+        result.set("activity", activity());
+        result.set("registered", num(count(state, "registered")));
+        result.set("communication_mode", str(c.options.communication_mode));
+        if (count(state, "preference_mismatch"))
+            result.set("preference_error", state.get("preference_error"));
+        if (count(state, "worker_count_unconfirmed"))
+            result.set("worker_count_unconfirmed", num(1));
+        result.set("summary", summary);
         result.set("workers", schedule.view);
         result.set("invalid", num(scan.invalid));
         result.set("excluded", num(scan.excluded));
@@ -755,6 +980,10 @@ class Cycle {
                 if (v.has(key))
                     info.set(key, v.get(key));
             auto &p = schedule.progress[aid];
+            if (p.queue_worker && !p.blocked && p.queue_worker != int(count(v, "worker")))
+                info.set("queue_worker", num(p.queue_worker));
+            if (p.blocked && is_prp(v))
+                info.set("error", str("Duplicate AID or conflicting PRP assignment in local queues"));
             info.set("in_queue", num(p.source_present && !p.blocked));
             info.set("stage1", num(p.first));
             info.set("stage2", num(p.second));
@@ -838,9 +1067,13 @@ class Cycle {
             }
         }
     }
-    Json run(Operation operation, int worker, unsigned exponent, unsigned fft_length) {
-        const bool recover = operation == Operation::recover;
-        const bool routine = recover || operation == Operation::sync;
+    Json run(Operation operation, int worker, unsigned exponent, unsigned fft_length,
+             Communication actions) {
+        const bool background = operation == Operation::background;
+        const bool local = background && c.options.communication_mode == "manual";
+        const bool recover = operation == Operation::recover || actions.reconcile;
+        const bool routine = background || operation == Operation::sync || operation == Operation::recover ||
+                             actions.routine;
         Scan scan(c);
         start(scan);
         if (routine && c.options.auto_upload) {
@@ -854,12 +1087,16 @@ class Cycle {
         }
         persist();
         try {
+            if (local)
+                return view(scan);
             if (server.offline())
                 throw Failure("simulated offline");
             if (operation == Operation::proofs || operation == Operation::retry_prp)
                 require(count(state, "registered") != 0, "register before retrying submissions");
-            else
-                register_client();
+            else {
+                const bool scoped = operation == Operation::communicate && !routine;
+                register_client(actions.computer || actions.progress, !scoped, actions.preferences);
+            }
             Json remote;
             if (operation == Operation::retry_prp) {
                 retry_prp(c.worker(worker), exponent, fft_length, scan);
@@ -881,27 +1118,46 @@ class Cycle {
                 }
                 if (!resumed)
                     refill(worker);
-            } else if (routine || operation == Operation::progress || operation == Operation::adopt_prp) {
+            } else if (routine || recover || actions.progress || operation == Operation::progress ||
+                       operation == Operation::adopt_prp) {
                 if (recover && !c.live())
                     recover_receipts();
-                if (routine) {
+                const auto moved = transfer_prp(routine || recover || actions.progress ? 0 : worker,
+                                                !background);
+                if (routine || recover) {
                     for (auto &w : c.workers)
                         if (recover || count(state.get("scheduler").get(std::to_string(w.number)), "pending"))
                             enumerate(w, true);
-                    if (c.options.auto_upload)
+                    if (recover) {
+                        activity().set("last_reconcile_utc", str(timestamp()));
+                        persist();
+                    }
+                    if (routine && c.options.auto_upload)
                         send_results();
                 }
                 auto schedule = Schedule(c, state, now);
                 for (auto &[aid, job] : jobs().members) {
-                    if (!routine && (count(job, "worker") != worker || job.get("phase").text() != "queued"))
+                    const auto phase = job.get("phase").text();
+                    if (moved.count(aid))
                         continue;
+                    if (!routine && !actions.progress) {
+                        // Reconciliation alone only confirms newly restored assignments.
+                        if (recover ? (phase != "new" && phase != "confirmed")
+                                    : (count(job, "worker") != worker || phase != "queued"))
+                            continue;
+                    }
                     bool unknown =
                         std::any_of(outbox().members.begin(), outbox().members.end(), [&](const auto &entry) {
                             return entry.second.get("aid").text() == aid &&
                                    entry.second.get("state").text() == "unknown";
                         });
-                    if (!unknown)
-                        progress(aid, job, schedule.progress[aid]);
+                    auto &current = schedule.progress[aid];
+                    if (unknown || (actions.progress && (!current.error.empty() || current.blocked))) {
+                        if (actions.progress)
+                            add("skipped");
+                        continue;
+                    }
+                    progress(aid, job, current, actions.progress);
                 }
                 if (operation == Operation::adopt_prp)
                     adopt_prp(c.worker(worker), schedule.local_prp[worker]);
@@ -923,10 +1179,10 @@ class Cycle {
                 if (!c.toml.save(err))
                     throw Failure(err);
             }
-            auto summary = view(scan);
+            auto result = view(scan);
             if (remote.type == 'a')
-                summary.set("remote", std::move(remote));
-            return summary;
+                result.set("remote", std::move(remote));
+            return result;
         } catch (const std::exception &e) {
             view(scan, e.what());
             throw;
@@ -988,12 +1244,24 @@ class Cycle {
 ecm_io::FileLock lock_cycle(const Config &c) {
     c.check_enabled();
     fs::create_directories(c.dir);
-    return ecm_io::FileLock((c.dir / "cycle").u8string());
+    return ecm_io::FileLock((c.dir / "cycle").u8string(), ecm_io::FileLockDomain::Publication, 120000);
 }
 } // namespace
-Json synchronize(Config &c, Operation operation, int worker, unsigned exponent, unsigned fft_length) {
+Json synchronize(Config &c, Operation operation, int worker, unsigned exponent, unsigned fft_length,
+                 Communication actions) {
     auto lock = lock_cycle(c);
-    return Cycle(c).run(operation, worker, exponent, fft_length);
+    // A preceding cycle may have stored its receipt in TOML while we waited.
+    // Never start a queued command against an outdated transport or identity.
+    if (fs::last_write_time(c.path) != c.loaded_at) {
+        Config latest(c.path, c.program_directory);
+        latest.check_enabled();
+        require(latest.dir == c.dir && latest.login_id() == c.login_id() &&
+                    latest.computer == c.computer,
+                "PrimeNet profile changed while waiting");
+        latest.stop_requested = c.stop_requested;
+        c = std::move(latest);
+    }
+    return Cycle(c).run(operation, worker, exponent, fft_length, actions);
 }
 Json history(Config &c, const Range &range) {
     auto lock = lock_cycle(c);

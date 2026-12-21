@@ -71,6 +71,77 @@ class Simulation(unittest.TestCase):
             for row in rows:
                 stream.write((row if isinstance(row, str) else json.dumps(row)) + "\n")
 
+    def test_profile_refresh_once_per_computer_and_custom_interval(self):
+        self.configure("auto_fetch=false\ncomputer_update_hours=48", "worker_count=3\n")
+        self.execute("sync")
+        journal = self.data / "state.json"
+        saved = json.loads(journal.read_text())
+        original = saved["guid"]
+        self.assertEqual(len(self.trace("po")), 3)
+        for age, expected in ((25, 1), (49, 2)):
+            saved = json.loads(journal.read_text())
+            saved["activity"]["last_computer_update_utc"] = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - age*3600))
+            journal.write_text(json.dumps(saved))
+            self.execute("sync")
+            self.execute("sync")
+            self.assertEqual(len(self.trace("uc")), expected)
+            self.assertEqual(len(self.trace("po")), 3)
+            self.assertEqual(json.loads(journal.read_text())["guid"], original)
+
+    def test_communication_policy_validation(self):
+        for value in ('communication_mode="invalid"', 'computer_update_hours=0',
+                      'computer_update_hours=169'):
+            self.configure(value)
+            self.execute("sync", fail=True)
+        self.assertFalse((self.data / "requests.jsonl").exists())
+
+    def test_manual_mode_collects_offline_and_survives_restart(self):
+        self.configure('communication_mode="manual"\nauto_fetch=false')
+        self.mock(offline=True)
+        def local():
+            return self.execute("setup", "--user", "Fixture", "--computer", "Mock")
+        self.add(result(89))
+        self.assertEqual(local()["registered"], 0)
+        self.add(result(127))
+        self.assertEqual(local()["outbox"], {"ready": 1})
+        self.assertFalse((self.data / "requests.jsonl").exists())
+        self.mock()
+        state = self.execute("sync")
+        self.assertEqual(state["outbox"], {"accepted": 1})
+        self.assertEqual(len(self.trace("ar")), 1)
+        self.assertTrue(state["activity"]["last_result_utc"].endswith("Z"))
+        self.add(result(131))
+        self.assertEqual(local()["outbox"]["ready"], 1)
+        self.assertEqual(len(self.trace("ar")), 1)
+
+    def test_background_manual_mode_never_contacts_server(self):
+        self.configure('communication_mode="manual"')
+        proc = subprocess.Popen([EXE, "primenet", "run", "--config", self.conf, "--interval", "1"],
+                                cwd=self.base)
+        try:
+            for _ in range(100):
+                if (self.data / "status.json").exists():
+                    break
+                time.sleep(.05)
+            self.assertEqual(self.execute("status")["communication_mode"], "manual")
+            self.add(result(127))
+            for _ in range(100):
+                if self.execute("status")["outbox"].get("ready") == 1:
+                    break
+                time.sleep(.05)
+            self.assertEqual(self.execute("status")["outbox"], {"ready": 1})
+            self.assertFalse((self.data / "requests.jsonl").exists())
+            self.configure("auto_fetch=false")
+            for _ in range(100):
+                if self.execute("status")["outbox"].get("accepted") == 1:
+                    break
+                time.sleep(.05)
+            self.assertEqual(len(self.trace("ar")), 1)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
     def test_setup_and_mapping(self):
         self.conf.unlink()
         self.execute("setup", "--user", "fixture", "--computer", "mock")
@@ -510,6 +581,29 @@ queue_skip="stage1"
         self.assertEqual(len(self.trace("ar")), 1)
         self.assertEqual(path.read_bytes(), data)
 
+    def test_prpcf_duplicate_then_two_moves(self):
+        self.configure("work_preference=160\nmax_assignments=3\n[worker.2]\nwork_preference=161",
+                       'worker_count=2\n[stage1]\nhandoff_mode="off"\n')
+        first = f'PRP={AID.upper()},1,2,29,-1,99,0,3,5,"233"'
+        second = f'PRP={OTHER.upper()},1,2,37,-1,99,0,3,5,"223"'
+        self.mock(assignments=[first, second])
+        for _ in range(2):
+            self.execute("fetch", "--worker", "1")
+        pair = first + "\n" + second + "\n"
+        self.queue.write_text("[Worker #1]\n" + pair + "[Worker #2]\n" + pair)
+        state = self.execute("communicate", "--actions", "progress")
+        self.assertEqual(state["summary"]["skipped"], 2)
+        self.assertEqual(len(self.trace("ap")), 2)
+        self.assertTrue(all("Duplicate" in j["error"] for j in state["jobs"]))
+        self.queue.write_text("[Worker #1]\n[Worker #2]\n" + pair)
+        state = self.execute("communicate", "--actions", "progress")
+        self.assertEqual(state["summary"]["moved"], 2)
+        self.assertEqual([i["worker"] for i in state["jobs"]], [2, 2])
+        self.assertEqual([r["c"] for r in self.trace("ap")], ["0", "0", "1", "1"])
+        self.execute("recover")
+        self.assertEqual(self.queue.read_text().count("PRP="), 2)
+        self.assertEqual(len(self.trace("ap")), 4)
+
     def test_prpcf_and_dc(self):
         self.configure("work_preference=160\n[worker.2]\nwork_preference=161",
                        'worker_count=2\n[stage1]\nhandoff_mode="off"\n')
@@ -521,8 +615,8 @@ queue_skip="stage1"
         self.mock(assignments=[second, first])
         state = self.execute("sync")
         self.assertEqual([j["prp"] for j in state["jobs"]], ["PRPCF", "PRPCF-DC"])
-        self.assertEqual(self.trace("po")[0]["nw"], "2")
-        self.assertEqual([r["w"] for r in self.trace("po") if "c" in r], ["160", "161"])
+        self.assertEqual([(r["c"], r["nw"], r["w"]) for r in self.trace("po")],
+                         [("0", "2", "160"), ("1", "2", "161")])
         self.assertEqual([w["stage2"] for w in state["workers"]], [0, 0])
         queued = self.queue.read_text()
         self.assertIn(first, queued)

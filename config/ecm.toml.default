@@ -296,6 +296,11 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # simulation 仅使用本地文件。启用同步并选择 https 后会向 PrimeNet 注册、领取任务、报告进度和提交所选
 # 结果。测试与真实工作请使用独立工作流。
 
+# communication_mode = "auto"  # string: [auto|manual] | default="auto"
+# auto schedules background communication. manual keeps collecting local results and contacts
+# PrimeNet only on explicit requests.
+# auto 允许后台通信。manual 继续在本地收集结果，仅在用户主动操作时连接 PrimeNet。
+
 # user_id = ""  # string: <string> | default=""
 # PrimeNet login ID for registration. Leave empty to use [shared].user. Result JSON keeps the
 # configured result name. Store real IDs in the local workflow only.

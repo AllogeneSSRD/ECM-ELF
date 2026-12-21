@@ -1537,7 +1537,59 @@ int main(int argc,char** argv){
             for(int i=0;i<100&&!fs::exists(simulator/"status.json");++i)Sleep(50);
             const auto status=ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
             assert(status.get("mode").text()=="simulation");
-            panel->tick();frame("pn.disable");frame(nullptr);
+            panel->tick();
+            frame("pn.recover");frame(nullptr);frame(nullptr);
+            const auto modalAction = [&](const char* key, bool checkbox = false) {
+                const auto* title = ecmgui_v2::ui::text("pn.communication", fonts.chinese);
+                auto* popup = ImGui::FindWindowByName(title);
+                assert(popup && popup->Active);
+                const auto id = popup->GetID(ecmgui_v2::ui::text(key, fonts.chinese));
+                ImGui::ActivateItemByID(checkbox ? ImHashStr("###check", 0, id) : id);
+                frame(nullptr);
+                frame(nullptr);
+            };
+            modalAction("pn.manual_only");
+            modalAction("pn.contact", true);
+            modalAction("pn.save_mode");
+            assert(panel->config.get("primenet", "communication_mode") == "manual");
+            frame("pn.recover");frame(nullptr);frame(nullptr);
+            modalAction("pn.send_now");
+            for (int i=0; i<100; ++i) {
+                Sleep(50);
+                panel->tick();
+                auto update = ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
+                if (update.get("activity").has("last_reconcile_utc")) break;
+            }
+            assert(read(simulator/"state.json").find("last_reconcile_utc") != std::string::npos);
+            assert(panel->config.get("primenet", "communication_mode") == "manual");
+            Sleep(100);panel->tick();
+            const auto requests = simulator/"requests.jsonl";
+            const auto offset = read(requests).size();
+            frame("pn.recover");frame(nullptr);frame(nullptr);
+            modalAction("pn.recover", true);
+            modalAction("pn.update_preferences", true);
+            modalAction("pn.send_now");
+            for (int i=0; i<100; ++i) {
+                Sleep(50);
+                panel->tick();
+                const auto latest = ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
+                if (latest.get("activity").get("latest").get("preferences").text() == "1") break;
+            }
+            std::istringstream sent(read(requests).substr(offset));
+            std::string line;
+            int calls = 0;
+            while (std::getline(sent, line)) {
+                const auto po = ecm_results::json::parse(line);
+                assert(po.get("t").text() == "po" && po.get("c").text() == "0");
+                assert(po.get("nw").text() == "1" && po.get("w").text() == "8");
+                ++calls;
+            }
+            assert(calls == 1);
+            const auto latest = ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
+            const auto& row = latest.get("workers").items.at(0);
+            assert(row.get("work_preference").text() == "8" && row.get("last_preference").text() == "8");
+            assert(row.get("preference_status").text() == "synced");
+            Sleep(100);panel->tick();frame("pn.disable");frame(nullptr);
             assert(panel->config.get("primenet","enabled")=="false");
             assert(!panel->config.get("primenet","last_sync_utc").empty());
         }

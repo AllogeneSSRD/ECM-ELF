@@ -9,6 +9,8 @@
 namespace ecm_config {
 inline constexpr int layout_version=8;
 namespace limits {
+inline constexpr int64_t primenet_computer_update_hours_minimum=1;
+inline constexpr int64_t primenet_computer_update_hours_maximum=168;
 inline constexpr int64_t primenet_proof_chunk_mib_minimum=1;
 inline constexpr int64_t primenet_proof_chunk_mib_maximum=8;
 inline constexpr int64_t primenet_prp_checkin_minutes_minimum=5;
@@ -683,12 +685,14 @@ inline WorkerValues read_worker(const Entries &entries){WorkerValues c;apply(c,e
 struct PrimeNetValues {
     bool enabled=false;
     std::string transport="simulation";
+    std::string communication_mode="auto";
+    int computer_update_hours=24;
     std::string user_id="";
     bool auto_fetch=true;
     bool auto_upload=true;
     bool auto_upload_proofs=true;
     int proof_chunk_mib=7;
-    int prp_checkin_minutes=15;
+    int prp_checkin_minutes=60;
     std::string upload_types="[\"F\",\"NF\",\"PRP\"]";
     std::string computer_guid="";
     std::string last_sync_utc="";
@@ -714,6 +718,8 @@ struct PrimeNetValues {
 inline const Binding<PrimeNetValues> primenet_bindings[]={
     {"enabled",[](PrimeNetValues&c,const std::string&v){c.enabled=boolean(v,"enabled");},[](PrimeNetValues&c,const PrimeNetValues&v){c.enabled=v.enabled;}},
     {"transport",[](PrimeNetValues&c,const std::string&v){if(v!="simulation"&&v!="https")throw std::runtime_error("transport must be [simulation|https]");c.transport=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.transport=v.transport;}},
+    {"communication_mode",[](PrimeNetValues&c,const std::string&v){if(v!="auto"&&v!="manual")throw std::runtime_error("communication_mode must be [auto|manual]");c.communication_mode=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.communication_mode=v.communication_mode;}},
+    {"computer_update_hours",[](PrimeNetValues&c,const std::string&v){c.computer_update_hours=static_cast<int>(bounded_integer(v,"computer_update_hours",1,168));},[](PrimeNetValues&c,const PrimeNetValues&v){c.computer_update_hours=v.computer_update_hours;}},
     {"user_id",[](PrimeNetValues&c,const std::string&v){c.user_id=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.user_id=v.user_id;}},
     {"auto_fetch",[](PrimeNetValues&c,const std::string&v){c.auto_fetch=boolean(v,"auto_fetch");},[](PrimeNetValues&c,const PrimeNetValues&v){c.auto_fetch=v.auto_fetch;}},
     {"auto_upload",[](PrimeNetValues&c,const std::string&v){c.auto_upload=boolean(v,"auto_upload");},[](PrimeNetValues&c,const PrimeNetValues&v){c.auto_upload=v.auto_upload;}},

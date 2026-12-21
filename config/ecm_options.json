@@ -45,6 +45,40 @@
     },
     {
       "owner": "primenet",
+      "key": "communication_mode",
+      "field": "communication_mode",
+      "type": "string",
+      "default": "auto",
+      "parser": "enum",
+      "domain": "[auto|manual]",
+      "fx": "primenet",
+      "description": [
+        "auto schedules background communication. manual keeps collecting local results and contacts PrimeNet only on explicit requests.",
+        "auto 允许后台通信。manual 继续在本地收集结果，仅在用户主动操作时连接 PrimeNet。"
+      ],
+      "values": ["auto", "manual"],
+      "template_level": "core",
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "computer_update_hours",
+      "field": "computer_update_hours",
+      "type": "int",
+      "default": 24,
+      "parser": "strict",
+      "domain": "[1..168]",
+      "fx": "primenet",
+      "description": [
+        "Hours between successful computer profile updates, shared by all workers. Manual mode waits for an explicit request.",
+        "所有 Worker 共用的电脑资料更新间隔，单位为小时。仅手动通信时等待用户主动操作。"
+      ],
+      "global_only": true,
+      "minimum": 1,
+      "maximum": 168
+    },
+    {
+      "owner": "primenet",
       "key": "user_id",
       "field": "user_id",
       "type": "string",
@@ -127,7 +161,7 @@
       "key": "prp_checkin_minutes",
       "field": "prp_checkin_minutes",
       "type": "int",
-      "default": 15,
+      "default": 60,
       "parser": "strict",
       "domain": "[5..1440]",
       "fx": "primenet",

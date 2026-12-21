@@ -5,12 +5,14 @@
 namespace ecm_config { namespace defaults {
 inline constexpr bool primenet_enabled=false;
 inline constexpr char primenet_transport[]="simulation";
+inline constexpr char primenet_communication_mode[]="auto";
+inline constexpr int primenet_computer_update_hours=24;
 inline constexpr char primenet_user_id[]="";
 inline constexpr bool primenet_auto_fetch=true;
 inline constexpr bool primenet_auto_upload=true;
 inline constexpr bool primenet_auto_upload_proofs=true;
 inline constexpr int primenet_proof_chunk_mib=7;
-inline constexpr int primenet_prp_checkin_minutes=15;
+inline constexpr int primenet_prp_checkin_minutes=60;
 inline constexpr char primenet_upload_types[]="[\"F\",\"NF\",\"PRP\"]";
 inline constexpr char primenet_computer_guid[]="";
 inline constexpr char primenet_last_sync_utc[]="";

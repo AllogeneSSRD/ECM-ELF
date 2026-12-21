@@ -353,7 +353,16 @@ Fields Server::send(Fields p) {
     // and Mlucas. These fixed placeholders must be last. They are not a
     // signature. Always identify as ECM-ELF and stop on access denial.
     constexpr char open_client_fields[] = "&ss=19191919&sh=ABCDABCDABCDABCDABCDABCDABCDABCD";
-    auto path = "/v5server/?px=GIMPS&v=0.95&t=" + type + "&" + encode(p) + open_client_fields;
+    // Match Prime95's g,c,... ordering for worker-scoped transactions.
+    auto query = p;
+    std::string identity;
+    if (type == "po" || type == "ap" || type == "ga") {
+        identity = encode({{"g", query.at("g")}});
+        query.erase("g");
+        if (!query.empty())
+            identity += "&";
+    }
+    auto path = "/v5server/?px=GIMPS&v=0.95&t=" + type + "&" + identity + encode(query) + open_client_fields;
     if (path.size() > 8192)
         throw Failure("PrimeNet request exceeds 8192 bytes");
     const auto reply = https_get(path);
@@ -434,8 +443,10 @@ Fields Simulator::handle(const Fields &p) {
     if (type == "uc")
         return {{"g", p.at("g")}, {"u", p.at("u")}, {"cn", p.at("cn")}};
     if (type == "po") {
-        if (p.count("w"))
-            field(remote, "preferences").set(p.at("c"), str(p.at("w")));
+        if (!p.count("c") || !p.count("nw") || !p.count("w"))
+            throw Denied(7);
+        remote.set("worker_count", str(p.at("nw")));
+        field(remote, "preferences").set(p.at("c"), str(p.at("w")));
         return {};
     }
     if (type == "ps")
@@ -482,6 +493,8 @@ Fields Simulator::handle(const Fields &p) {
         if (issued.has(key)) {
             if (issued.get(key).has("closed"))
                 throw Denied(43);
+            if (type == "ap")
+                field(issued, key).set("cpu", str(p.at("c")));
             if (type == "au" || (type == "ar" && p.at("d") == "1"))
                 field(issued, key).set("closed", num(1));
         } else if (type != "ar")

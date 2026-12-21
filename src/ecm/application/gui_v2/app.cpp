@@ -117,6 +117,8 @@ bool App::load_config(const std::string& input, bool load_preferences) {
             config.get("primenet","keep_running")!=candidate.get("primenet","keep_running")))){
             stop_primenet(false);primenet={};
         }
+        if (primenet.loaded && !primenet.step)
+            primenet.manual = candidate.get("primenet", "communication_mode") == "manual";
         config = std::move(candidate); config_path = path; workflow_worker_count = worker_count;
         config_stamp = loaded_stamp;
         leases_.clear();log_views_.clear();log_last_worker_=-1;

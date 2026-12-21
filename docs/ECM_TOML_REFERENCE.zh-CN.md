@@ -2085,6 +2085,16 @@ checkin_hours = 1
 
 进度上报间隔，单位为小时。
 
+### communication_mode
+
+```toml
+communication_mode = "auto"
+```
+
+类型 `string` · 范围 `[auto|manual]` · Worker 覆盖 `不支持` · 级别 `常用`。
+
+auto 允许后台通信。manual 继续在本地收集结果，仅在用户主动操作时连接 PrimeNet。
+
 ### computer_guid
 
 ```toml
@@ -2094,6 +2104,16 @@ computer_guid = ""
 类型 `string` · 范围 `<string>` · Worker 覆盖 `不支持` · 级别 `高级`。
 
 HTTPS 注册成功后由客户端记录 PrimeNet 确认的电脑 GUID。请勿分享此标识及配套状态目录。
+
+### computer_update_hours
+
+```toml
+computer_update_hours = 24
+```
+
+类型 `int` · 范围 `[1..168]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+所有 Worker 共用的电脑资料更新间隔，单位为小时。仅手动通信时等待用户主动操作。
 
 ### ecm_b1_fallback
 
@@ -2252,7 +2272,7 @@ proof_chunk_mib = 7
 ### prp_checkin_minutes
 
 ```toml
-prp_checkin_minutes = 15
+prp_checkin_minutes = 60
 ```
 
 类型 `int` · 范围 `[5..1440]` · Worker 覆盖 `不支持` · 级别 `高级`。

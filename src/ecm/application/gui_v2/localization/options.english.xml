@@ -5,6 +5,8 @@
     <Panel id="ui">
       <Item id="option_primenet_enabled" name="Enable PrimeNet synchronization using the selected transport. Defaults to local simulation." />
       <Item id="option_primenet_transport" name="simulation uses local files only. With enabled=true, https contacts PrimeNet for registration, assignments, progress and selected results. Use separate workflows for tests and real work." />
+      <Item id="option_primenet_communication_mode" name="auto schedules background communication. manual keeps collecting local results and contacts PrimeNet only on explicit requests." />
+      <Item id="option_primenet_computer_update_hours" name="Hours between successful computer profile updates, shared by all workers. Manual mode waits for an explicit request." />
       <Item id="option_primenet_user_id" name="PrimeNet login ID for registration. Leave empty to use [shared].user. Result JSON keeps the configured result name. Store real IDs in the local workflow only." />
       <Item id="option_primenet_auto_fetch" name="Allow a Stage1 worker to accept assignments." />
       <Item id="option_primenet_auto_upload" name="Report new eligible JSON results over the selected transport." />
