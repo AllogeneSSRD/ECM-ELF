@@ -42,6 +42,7 @@ using ecm_stage1_app::stage1_result_settings;
 #include <ctime>
 #include <fstream>
 #include <future>
+#include <mutex>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -373,7 +374,11 @@ static bool finish_record(const QueuePaths& paths) {
 static bool recover_completion_receipts(const QueuePaths& paths) try {
     namespace fs = std::filesystem;
     const auto base = fs::u8path(completion_receipt(paths));
-    const auto prefix = base.filename().u8string() + ".pm1-";
+    const auto is_lane_receipt = [&](const std::string& name, const char* kind) {
+        const auto prefix = base.filename().u8string() + kind;
+        return name.size() > prefix.size() && name.compare(0, prefix.size(), prefix) == 0 &&
+               name.find_first_not_of("0123456789", prefix.size()) == name.npos;
+    };
     std::vector<std::pair<bool, std::string>> receipts;
     const auto collect = [&](const fs::path& receipt) {
         auto path = receipt.u8string();
@@ -384,8 +389,7 @@ static bool recover_completion_receipts(const QueuePaths& paths) try {
     if (fs::exists(base)) collect(base);
     for (const auto& entry : fs::directory_iterator(base.parent_path())) {
         const auto name = entry.path().filename().u8string();
-        if (name.compare(0, prefix.size(), prefix) == 0 && name.size() > prefix.size() &&
-            name.find_first_not_of("0123456789", prefix.size()) == name.npos &&
+        if ((is_lane_receipt(name, ".pm1-") || is_lane_receipt(name, ".prp-")) &&
             fs::is_regular_file(entry.symlink_status()))
             collect(entry.path());
     }
@@ -1081,31 +1085,26 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
         std::string error;
         if (ecm_prpcf::is_assignment(line)) {
             namespace fs = std::filesystem;
-            ecm_prpcf::Assignment task;
-            if (!ecm_prpcf::parse_assignment(line,task,error)) {
+            using Clock = std::chrono::steady_clock;
+            struct Lane {
+                std::string ticket, summary;
+                ecm_prpcf::Assignment task;
+                unsigned first = 0, current = 0;
+                bool started = false;
+            };
+            std::vector<Lane> lanes(1);
+            lanes.front().ticket = line;
+            if (!ecm_prpcf::parse_assignment(line, lanes.front().task, error)) {
                 input_error(error);
                 return QueueReadStatus::Error;
             }
             if (cfg.prp_cf_cache.empty() || cfg.prp_cf_output.empty())
                 throw std::invalid_argument("PRP cache and output directories must be nonempty");
-            ecm_prpcf::Options job;
-            job.p = task.p;
-            job.aid = task.aid;
-            job.user = opt.identity.result_user;
-            job.computer = opt.identity.result_computer;
-            job.factors = task.factors;
-            job.cpu = opt.execution.selection.target != ecm_stage1::ExecutionTarget::Gpu || task.p < ecm_stage1::prpll_short_carry_min_exponent;
-            job.device = opt.execution.device_index;
-            job.type = cfg.ntt_type_pm1 == 74 ? 74 : 71;
-            if (cfg.prp_cf_proof) {
-                job.power = ecm_prpcf::proof_power(job.p, cfg.prp_cf_power, true);
-                job.cert = cfg.prp_cf_cert;
-            }
-            job.cache = fs::u8path(resolve_rel_local(ini_dir,cfg.prp_cf_cache));
-            const auto key = task.aid.empty() ? ecm_prpcf::task_key(line) : task.aid;
-            job.out = fs::u8path(resolve_rel_local(ini_dir,cfg.prp_cf_output)) /
-                      ("M"+std::to_string(task.p)+"-"+key+"-p"+std::to_string(job.power));
-            CompletedWorktodo done;
+            const auto root = [&](const std::string& path) {
+                return fs::u8path(resolve_rel_local(path == "prpcf" ? exe_dir : ini_dir, path));
+            };
+            const auto output = root(cfg.prp_cf_output);
+            const auto cache = cfg.config_keys.count("prp_cf_cache") ? root(cfg.prp_cf_cache) : output;
             const auto destination = fs::u8path(opt.persistence.submission_file);
             if (cfg.submission.empty() || destination.empty())
                 throw std::invalid_argument("PRP requires a Stage1 submission file");
@@ -1114,43 +1113,171 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                 if (!path.empty() && same_path(destination, fs::u8path(path)))
                     throw std::invalid_argument("PRP submission conflicts with another workflow file");
             }
-            for (const auto suffix : {".json", ".proof", ".cert"}) {
-                if (same_path(destination, job.out / ("M"+std::to_string(job.p)+suffix)))
-                    throw std::invalid_argument("PRP submission conflicts with a local artifact");
-            }
-            done.prp_submission = fs::absolute(destination).u8string();
-            ecm_ts_fprintf(stdout,"PRP M%u base=3 type=%u proof=%u output=%s\n",
-                           task.p,task.residue_type,job.power,job.out.u8string().c_str());
-            using Clock = std::chrono::steady_clock;
-            auto start = Clock::now();
-            unsigned first = 0;
-            bool started = false;
-            job.stopped = ecm_stage1_stop_requested;
-            job.progress = [&](unsigned i) {
-                if (!started) { first=i; start=Clock::now(); started=true; }
-                const double seconds = std::chrono::duration<double>(Clock::now()-start).count();
-                const double rate = seconds>0 ? (i-first)/seconds : 0;
-                ecm_ts_fprintf(stdout,"prp_progress: iter=%u/%u iter_per_s=%.3f elapsed=%.3f ETA=%.3f\n",
-                               i,task.p,rate,seconds,rate>0 ? (task.p-i)/rate : -1.);
-                std::fflush(stdout);
-                return true;
+
+            const auto cpu_task = [&](unsigned p) {
+                return opt.execution.selection.target != ecm_stage1::ExecutionTarget::Gpu ||
+                       p < ecm_stage1::prpll_short_carry_min_exponent;
             };
-            std::string summary;
-            try {
-                if (ecm_prpcf::run(job,&summary,&done.prp_json) || ecm_stage1_stop_requested())
-                    return QueueReadStatus::Error;
-            } catch (const char* message) {
-                throw std::runtime_error(message);
+            const auto& ntt = opt.execution.ntt;
+            const bool cpu = cpu_task(lanes.front().task.p);
+            auto limit = ntt.pm1_batch_limit();
+            const bool explicit_limit = ntt.max_batch_pm1 || cfg.config_keys.count("ntt_max_batch");
+            if (cpu) limit = explicit_limit ? std::min(limit, std::max(1u, std::thread::hardware_concurrency())) : 1u;
+
+            // A completed chain should not require any device plan to be usable.
+            const auto cached = [&](unsigned p) {
+                return fs::is_regular_file(cache / ecm_prpcf::directory(p) / ("X-" + std::to_string(p) + ".bin"));
+            };
+            std::vector<unsigned> exponents{lanes.front().task.p};
+            if (limit > 1 && (cpu || !cached(exponents.front()))) {
+                std::ifstream in(fs::u8path(worktodo_path));
+                std::string raw;
+                int section = 1;
+                for (size_t n = 0; n < source_line && std::getline(in, raw); ++n)
+                    ecm_queue::classify_line(raw, &section, nullptr);
+                if (in && ecm_queue::worker_matches(section, worker) && ecm_queue::task_text(raw) == line) {
+                    while (lanes.size() < limit && std::getline(in, raw)) {
+                        const auto kind = ecm_queue::classify_line(raw, nullptr, nullptr);
+                        if (kind == ecm_queue::LineKind::Comment) continue;
+                        if (kind != ecm_queue::LineKind::Task) break;
+                        Lane next;
+                        next.ticket = ecm_queue::task_text(raw);
+                        std::string detail;
+                        if (!ecm_prpcf::is_assignment(next.ticket) ||
+                            !ecm_prpcf::parse_assignment(next.ticket, next.task, detail)) break;
+                        const unsigned p = next.task.p;
+                        if (cpu_task(p) != cpu || (!cpu && cached(p)) ||
+                            std::find(exponents.begin(), exponents.end(), p) != exponents.end()) break;
+                        exponents.push_back(p);
+                        lanes.push_back(std::move(next));
+                    }
+                }
+                if (in.bad()) throw std::runtime_error("cannot read PRP queue prefix");
             }
-            done.ticket=line;
-            done.finished=finished_path;
-            done.record=line+" # PRP "+summary;
-            if (!ecm_worktodo_store_completion(completion_receipt(paths),done,error))
-                throw std::runtime_error(error);
-            if (!finish_record(paths)) return QueueReadStatus::Error;
-            ecm_ts_fprintf(stdout,"PRP M%u %s\n",task.p,summary.c_str());
-            ecm_ts_fprintf(stdout,"stage1_task_done: processed=%d\n",++processed);
-            return QueueReadStatus::Completed;
+
+            ecm_prpcf::GpuOptions gpu;
+            gpu.device = opt.execution.device_index;
+            gpu.type = cfg.ntt_type_pm1 == 71 || cfg.ntt_type_pm1 == 74 ? unsigned(cfg.ntt_type_pm1) : 0;
+            gpu.ntt.tune_file = ntt.tune_file;
+            gpu.ntt.memory_mib = ntt.memory_mib;
+            gpu.ntt.prpll_cache_dir = ntt.prpll_cache_dir;
+            gpu.ntt.max_batch = ntt.max_batch;
+            // Keep the inherited ceiling for measured batches. Only an
+            // explicit cap enables a parallel fallback without measurements.
+            gpu.ntt.max_batch_pm1 = explicit_limit ? limit : 0;
+            gpu.ntt.batch_policy = ntt.batch_policy;
+            gpu.ntt.batch_target_percent = ntt.batch_target_percent;
+            gpu.timings = opt.execution.ntt_diagnostics;
+#if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
+            if (!cpu && lanes.size() > 1) {
+                try { ecm_prpcf::select_gpu_batch(gpu, exponents); }
+                catch (const std::exception& e) {
+                    ecm_ts_fprintf(stderr, "PRP batch unavailable, trying head only: %s\n", e.what());
+                    gpu.batch = 1;
+                }
+                lanes.resize(gpu.batch);
+            }
+#endif
+            const auto count = lanes.size();
+            const auto base = completion_receipt(paths);
+            std::vector<ecm_prpcf::Options> jobs(count);
+            std::vector<std::string> receipts(count, base);
+            uint64_t total = 0;
+            for (size_t i = 0; i < count; ++i) {
+                const auto& task = lanes[i].task;
+                auto& job = jobs[i];
+                job.p = task.p;
+                job.aid = task.aid;
+                job.user = opt.identity.result_user;
+                job.computer = opt.identity.result_computer;
+                job.factors = task.factors;
+                job.cpu = cpu;
+                job.gpu = gpu;
+                job.checkpoint_ms = opt.persistence.ckpt_ms;
+                job.stopped = ecm_stage1_stop_requested;
+                if (cfg.prp_cf_proof) {
+                    job.power = ecm_prpcf::proof_power(job.p, cfg.prp_cf_power, true);
+                    job.cert = cfg.prp_cf_cert;
+                }
+                job.cache = cache;
+                job.out = output / ecm_prpcf::directory(job.p);
+                if (count > 1) {
+                    receipts[i] += ".prp-" + std::to_string(job.p);
+                    if (conflicts_with_output(receipts[i]) || same_path(destination, fs::u8path(receipts[i])))
+                        throw std::invalid_argument("PRP completion receipt conflicts with an output path");
+                }
+                for (const auto suffix : {".json", ".proof", ".cert"}) {
+                    if (same_path(destination, job.out / ("M"+std::to_string(job.p)+suffix)))
+                        throw std::invalid_argument("PRP submission conflicts with a local artifact");
+                }
+                total += job.p;
+            }
+
+            ecm_ts_fprintf(stdout, "prp_batch: batch=%zu available=%zu limit=%u\n", count, exponents.size(), limit);
+            std::mutex progress_lock;
+            const auto start = Clock::now();
+            const auto compute = [&](size_t index) -> std::optional<CompletedWorktodo> {
+                auto& job = jobs[index];
+                auto& lane = lanes[index];
+                ecm_ts_fprintf(stdout, "PRP M%u base=3 type=%u proof=%u output=%s\n",
+                               job.p, lane.task.residue_type, job.power, job.out.u8string().c_str());
+                job.progress = [&](unsigned position) {
+                    std::lock_guard<std::mutex> lock(progress_lock);
+                    if (!lane.started) { lane.first = position; lane.started = true; }
+                    lane.current = position;
+                    uint64_t current = 0, first = 0;
+                    for (const auto& item : lanes) { current += item.current; first += item.first; }
+                    const double seconds = std::chrono::duration<double>(Clock::now()-start).count();
+                    const double rate = seconds > 0 ? (current-first)/seconds : 0;
+                    ecm_ts_fprintf(stdout,"prp_progress: iter=%llu/%llu iter_per_s=%.3f elapsed=%.3f ETA=%.3f batch=%zu p=%u lane_iter=%u\n",
+                        (unsigned long long)current, (unsigned long long)total, rate, seconds,
+                        rate > 0 ? (total-current)/rate : -1., count, job.p, position);
+                    std::fflush(stdout);
+                    return true;
+                };
+                CompletedWorktodo done;
+                if (ecm_prpcf::run(job, &lane.summary, &done.prp_json)) return {};
+                done.prp_submission = fs::absolute(destination).u8string();
+                done.ticket = lane.ticket;
+                done.finished = finished_path;
+                done.record = lane.ticket + " # PRP " + lane.summary;
+                return done;
+            };
+            // Only this thread publishes results and advances the queue. A
+            // failed lane cannot discard an already completed sibling.
+            std::vector<std::future<std::optional<CompletedWorktodo>>> pending;
+            for (size_t i = 0; i < count; ++i)
+                pending.push_back(std::async(count == 1 ? std::launch::deferred : std::launch::async, compute, i));
+            bool failed = false, queue_uncertain = false;
+            for (size_t left = count; left;) {
+                bool advanced = false;
+                for (size_t i = 0; i < count; ++i) {
+                    auto& future = pending[i];
+                    if (!future.valid() || future.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout)
+                        continue;
+                    --left;
+                    advanced = true;
+                    try {
+                        auto done = future.get();
+                        if (!done) { failed = true; continue; }
+                        if (!ecm_worktodo_store_completion(receipts[i], *done, error)) throw std::runtime_error(error);
+                        if (!finish_record(paths, receipts[i], nullptr, queue_uncertain) || queue_uncertain) {
+                            failed = true;
+                            continue;
+                        }
+                        ecm_ts_fprintf(stdout,"PRP M%u %s\n", jobs[i].p, lanes[i].summary.c_str());
+                        ecm_ts_fprintf(stdout,"stage1_task_done: processed=%d\n", ++processed);
+                    } catch (const std::exception& e) {
+                        ecm_ts_fprintf(stderr,"PRP M%u failed: %s\n",jobs[i].p,e.what());
+                        failed = true;
+                    } catch (const char* message) {
+                        ecm_ts_fprintf(stderr,"PRP M%u failed: %s\n",jobs[i].p,message);
+                        failed = true;
+                    }
+                }
+                if (!advanced) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return failed || ecm_stage1_stop_requested() ? QueueReadStatus::Error : QueueReadStatus::Completed;
         }
         if (ecm_is_pm1_line(line)) {
 #if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
@@ -1528,7 +1655,7 @@ int main(int argc, char** argv) {
         const std::string_view mode = argc > 2 ? argv[2] : "";
         if (mode == "--help" || mode == "-h") {
             std::cout << "ecm prpcf p factor [factor ...] [--cache dir] [--out dir] [--power auto|0..10|+N|-N] [--cert]\n"
-                         "           [--gpu-backend cuda|opencl|auto] [--device n] [--type 71|74]\n"
+                         "           [--gpu-backend cuda|opencl|auto] [--device n] [--type auto|71|74] [--tune-file path] [--tune] [--timings]\n"
                          "           [--stop-after n] [--import-proof file]\n"
                          "ecm prpcf --check [worktodo.txt] [--power auto|0..10|+N|-N]  Validate rows (default stdin).\n"
                          "Default: automatic proof power, no Cert export. Use --power 0 to disable proof.\n";
@@ -1548,9 +1675,12 @@ int main(int argc, char** argv) {
             return ecm_prpcf::check_assignments(rows, power);
         }
         auto job = ecm_prpcf::parse(argc-1,argv+1);
+        const auto root = std::filesystem::u8path(get_exe_dir_local()) / "prpcf";
+        if (job.cache.empty()) job.cache = root;
+        if (job.out.empty()) job.out = root / ecm_prpcf::directory(job.p);
 #if defined(ECM_STAGE1_DLL_PILOT)
         if (!job.cpu)
-            return ecm_stage1_module::run(job.backend,static_cast<int>(job.device),argc,argv,nullptr);
+            return ecm_stage1_module::run(job.backend,static_cast<int>(job.gpu.device),argc,argv,nullptr);
 #elif !defined(ECM_STAGE1_MODULE_WORKER)
 #ifndef _WIN32
         if (!job.cpu) ecm_cli::route_stage1(ECM_HAS_CUDA_STAGE1 != 0,job.backend,argc,argv);

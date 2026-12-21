@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "prpcf.h"
+#include "ecm/platform/logging.h"
 #include "../../../third_party/prpll/src/sha3.h"
 #include "../../../third_party/prpll/src/MD5.h"
 #include <iostream>
@@ -24,18 +25,6 @@ static std::string sha3(std::string_view bytes) {
     SHA3Init(&ctx, 256);
     SHA3Update(&ctx, reinterpret_cast<const unsigned char*>(bytes.data()), unsigned(bytes.size()));
     return std::string(reinterpret_cast<const char*>(SHA3Final(&ctx)), 32);
-}
-
-std::string task_key(std::string_view line) {
-    const auto digest = sha3(line);
-    constexpr char digits[] = "0123456789abcdef";
-    std::string result;
-    for (unsigned i=0; i<12; ++i) {
-        const auto byte = static_cast<unsigned char>(digest[i]);
-        result += digits[byte >> 4];
-        result += digits[byte & 15];
-    }
-    return result;
 }
 
 static std::string cert_hash(const std::string& end) {
@@ -108,7 +97,7 @@ static std::string fold(const Options& o, const Store& store, const std::string&
         combine(a.v, a.v, h, mid.v, store.modulus);
         span = (span + 1)/2;
     }
-    std::cerr << "verifying proof: " << span << " squarings\n";
+    ecm_ts_fprintf(stderr, "verifying proof: %u squarings (M%u)\n", unsigned(span), o.p);
     Chain check{o.p, {1, words(a.v, o.p), 0}, {span}, [&](const Progress&) { return !o.stopped || !o.stopped(); }};
     o.execute(check);
     if (o.stopped && o.stopped()) throw Interrupted{};
@@ -152,7 +141,7 @@ std::string load_proof(const Options& o, const Store& store, mpz_ptr x, bool hit
         throw std::runtime_error("noncanonical proof endpoint");
     auto data = fold(o, store, endpoint, payload);
     store.save(key, data);
-    store.checkpoint({o.p+1, words(x, o.p), 0}, true);
+    store.checkpoint({o.p+1, words(x, o.p), 0}, true, false);
     return data;
 }
 

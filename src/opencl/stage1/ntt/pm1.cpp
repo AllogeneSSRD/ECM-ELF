@@ -8,6 +8,8 @@
 #include <iostream>
 #include <filesystem>
 #include "common/prpcf/chain.h"
+#include "ecm/platform/logging.h"
+#include <chrono>
 #include "opencl/runtime/cgbn_opencl.h"
 
 namespace ecm_opencl_stage1 {
@@ -95,19 +97,70 @@ void NttPm1::write(unsigned slot, const std::vector<uint32_t>& residue) {
 
 } // namespace ecm_opencl_stage1
 
-void ecm_prpcf::run_gpu(Chain& chain, unsigned device, unsigned type) {
+void ecm_prpcf::select_gpu_batch(GpuOptions& config, const std::vector<unsigned>& exponents) {
+    using namespace ecm_opencl::ntt;
+    ecm_stage1::Stage1Options opts{};
+    opts.execution.device_index = int(config.device);
+    opts.execution.ntt = config.ntt;
+    Runtime runtime(ecm_opencl_stage1::ntt_runtime_options(opts));
+    const auto cached = ecm_opencl_stage1::cached_prp_plan(runtime, config.ntt, exponents.front(),
+                                                         config.type, unsigned(exponents.size()));
+    MersenneOptions plan;
+    plan.exponent = exponents.front();
+    plan.type = config.type ? config.type : 71;
+    plan.pm1 = true;
+    if (cached) plan = *cached;
+    unsigned limit = cached ? unsigned(plan.batch) : config.ntt.max_batch_pm1;
+    if (limit <= 1) return;
+    plan.batch = 1;
+    ecm_opencl_stage1::NttPm1 first(runtime, plan);
+    const auto memory = runtime.memory();
+    limit = std::min(limit, unsigned(exponents.size()));
+    while (limit > 1 && memory.live_bytes > memory.budget_bytes / limit) --limit;
+    plan.length = first.shape().length;
+    plan.prpll_fft = first.shape().prpll_fft;
+    for (unsigned i = 1; i < limit; ++i) {
+        plan.exponent = exponents[i];
+        try {
+            if (mersenne_shape(plan).length != plan.length) break;
+        } catch (const std::invalid_argument&) { break; }
+        config.batch = i + 1;
+    }
+    if (config.batch > 1) {
+        config.type = plan.type;
+        config.ntt.length = plan.length;
+        config.ntt.prpll_fft = plan.prpll_fft;
+        config.ntt.prpll_uses = plan.prpll_uses;
+        config.ntt.window = cached ? 0 : -1;
+    }
+}
+
+void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
     using namespace ecm_opencl::ntt;
     using namespace ecm_mersenne_ntt::pm1_detail;
-    Options opts;
-    opts.resource_root = (std::filesystem::u8path(cgbn::opencl::stage1_resource_root()) / "ntt").u8string();
-    opts.device = device;
-    Runtime runtime(opts);
+    ecm_stage1::Stage1Options opts{};
+    opts.execution.device_index = int(config.device);
+    opts.execution.ntt = config.ntt;
+    auto runtime_options = ecm_opencl_stage1::ntt_runtime_options(opts);
+    runtime_options.budget_bytes /= config.batch;
+    Runtime runtime(runtime_options);
+    const auto cached = config.batch == 1
+        ? ecm_opencl_stage1::cached_prp_plan(runtime, config.ntt, chain.p, config.type) : std::nullopt;
     MersenneOptions plan;
     plan.exponent = chain.p;
-    plan.type = type;
+    plan.type = config.type ? config.type : 71;
     plan.pm1 = true;
+    if (cached) plan = *cached;
+    if (config.batch > 1) {
+        plan.length = config.ntt.length;
+        plan.prpll_fft = config.ntt.prpll_fft;
+        plan.prpll_uses = config.ntt.prpll_uses;
+    }
     ecm_opencl_stage1::NttPm1 engine(runtime, plan);
-    std::cerr << "OpenCL device=" << device << " PRPLL " << engine.shape().prpll_fft << '\n';
+    ecm_ts_fprintf(stderr, "OpenCL device=%u PRPLL %s type=%u source=%s p=%u batch=%u\n",
+                   config.device, engine.shape().prpll_fft.c_str(), plan.type,
+                   cached || config.ntt.window >= 0 ? "pm1" : "default", chain.p, config.batch);
+    double read_ms = 0;
     auto restore = [&](const Words& value) { engine.write(Current, value); };
     restore(chain.state.residue);
     engine.begin_guard();
@@ -116,11 +169,22 @@ void ecm_prpcf::run_gpu(Chain& chain, unsigned device, unsigned type) {
         [&](Slot dest, Slot source) { engine.copy(dest, source); },
         [&](Slot dest, Slot left, Slot right) { engine.multiply(dest, left, right); },
         [&](Slot slot) {
+            using Clock = std::chrono::steady_clock;
+            Clock::time_point start;
+            if (config.timings) { runtime.finish(); start = Clock::now(); }
             if (slot == Current) {
                 engine.check_guard();
                 engine.begin_guard();
             }
-            return engine.read(slot);
+            auto value = engine.read(slot);
+            if (config.timings) {
+                read_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                if (slot == BlockEnd) {
+                    ecm_ts_fprintf(stderr, "PRP read_ms=%.4f p=%u\n", read_ms, chain.p);
+                    read_ms = 0;
+                }
+            }
+            return value;
         }, restore);
 }
 namespace ecm_opencl_stage1 {

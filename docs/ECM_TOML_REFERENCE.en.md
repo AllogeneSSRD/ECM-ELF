@@ -581,7 +581,7 @@ ntt_max_batch_pm1 = 0
 
 Type `int` · Range `[0,512]` · Worker override `[worker.N] ntt_max_batch_pm1` · Level `advanced`.
 
-Override ntt_max_batch for Pminus1 tuning and queue batches. Zero inherits the worker's effective ntt_max_batch. A positive value sets the Pminus1 limit directly.
+Batch limit for Pminus1 tuning and Pminus1 or PRP queue tasks. Zero inherits the worker's ntt_max_batch. One disables parallel tasks.
 
 ### ntt_memory_mib
 
@@ -884,12 +884,12 @@ Queue a local PRP-CF after a new Mersenne factor from ECM or P-1. The Stage1 wor
 ### prp_cf_cache
 
 ```toml
-prp_cf_cache = "cache/prpcf"
+prp_cf_cache = "prpcf"
 ```
 
 Type `string` · Range `<path>` · Worker override `[worker.N] prp_cf_cache` · Level `core`.
 
-Full base-3 residues, proof data and resume files, relative to ecm.toml.
+Full residues, proof data and checkpoints. Defaults to the PRP output root beside the executable. Custom relative paths use the TOML directory.
 
 ### prp_cf_cert
 
@@ -909,7 +909,7 @@ prp_cf_output = "prpcf"
 
 Type `string` · Range `<path>` · Worker override `[worker.N] prp_cf_output` · Level `core`.
 
-Local PRP results and proof directory, relative to ecm.toml.
+PRP result and proof root. Default is prpcf beside the executable, one M<p>-3 directory per exponent. Custom relative paths use the TOML directory.
 
 ### prp_cf_power
 

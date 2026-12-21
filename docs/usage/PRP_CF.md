@@ -22,8 +22,7 @@ prp_cf_auto = false
 prp_cf_proof = true
 prp_cf_power = "auto"
 prp_cf_cert = false
-prp_cf_cache = "cache/prpcf"
-prp_cf_output = "prpcf"
+ntt_max_batch_pm1 = 6
 ```
 
 ```powershell
@@ -33,12 +32,45 @@ prp_cf_output = "prpcf"
 - 将 `[stage1].prp_cf_auto` 设为 `true` 后，队列中 ECM Stage1、ECM Stage2 或本机 P−1 Stage1 的命中会触发检查。程序按原任务的已知因子和本次有效新因子逐项整除，仍有余因子时向原 worker 追加 `PRP=N/A`。不继承源 AID，不扫描历史结果，也不监视外部 Prime95。不能还原梅森表达式的存档任务不触发。完全相同的本地任务在队列或完成记录中已有时跳过。
 - 自动任务按既有优先级执行。Stage2 负责投递，Stage1 负责计算。只运行 Stage2 或跳过 Stage1 时任务留在队列。原 ECM、P−1 交接配置独立生效。
 - `[stage1].prp_cf_proof` 同时控制独立任务和自动任务。关闭时只做判定，优先读取完整余数。开启时先找同一 power 的折叠缓存。缺少证明点时即使已有终点也可能重算。power 范围为 1 到 10，极小指数自动降低到采样点不重叠的值。以上设置可按 worker 覆盖。
-- 路径相对工作流 TOML。队列结果写入 `prp_cf_output/M<p>-<AID 或任务摘要>-p<power>/`。JSON 包含可用的 AID、判定、余数、缓存命中和主链步数。默认生成 proof 文件和 MD5。仅在启用 proof 并设置 `prp_cf_cert = true` 时额外导出本地 `.cert` 和 JSON 的 `cert` 字段。完成记录保留任务行、判定和 RES64。失败时保留原任务。程序不自动上传或领取任务。
-- CPU 走 GMP。GPU worker 使用 Stage1 设备及对应的 CUDA 或 OpenCL PRPLL。设置 `ntt_type_pm1 = 74` 选择 74，其余设置使用 71。指数低于 1310720 时队列改用 CPU。GPU 计划失败保留原任务。不同后端可读取同一缓存，同一指数只允许一个写入者。
+- 队列和独立命令默认共用程序旁的 `prpcf/M<p>-3/`。文件夹名包含指数和底数，AID 仍写入任务结果和提交记录。JSON 包含判定、余数、缓存命中和主链步数。默认生成 proof 文件和 MD5。仅在启用 proof 并设置 `prp_cf_cert = true` 时额外导出本地 `.cert` 和 JSON 的 `cert` 字段。完成记录保留任务行、判定和 RES64。失败时保留原任务。程序不自动上传或领取任务。
+- CPU 走 GMP。GPU worker 使用 Stage1 设备及对应的 CUDA 或 OpenCL PRPLL。`ntt_type_pm1` 为 71 或 74 时固定 PRPLL 类型，其他值允许从该 worker 的 `tune_file` 自动选择，未命中时用 71。指数低于 1310720 时队列改用 CPU。GPU 计划失败保留原任务。不同后端可读取同一缓存，同一指数只允许一个写入者。
+
+### 目录和重算
+
+例如 M19600003 的默认目录如下。只有主动导出 Cert 才会生成 `.cert`。
+
+```text
+prpcf/
+  M19600003-3/
+    X-76563.bin
+    X-153126.bin
+    ...
+    X-19600003.bin
+    resume
+    backup
+    fold-8
+    M19600003.json
+    M19600003.proof
+    M19600003.cert
+```
+
+- 默认根目录以可执行文件的位置为准。队列可通过 `prp_cf_output` 修改整个根目录，另设 `prp_cf_cache` 可将余数、折叠数据和存档单独存放。默认值 `prpcf` 指程序旁的目录，自定义相对路径以 TOML 所在目录为准。如需指定配置文件旁的同名目录，写作 `./prpcf`。
+- 同一指数新增因子、换 AID 或更改 power 后仍使用同一目录。新生成的同名结果会替换旧文件，未要求生成的 proof 或 Cert 不会清除以前的文件。以本次 JSON 和 proof MD5 为准。若需保留多个提交版本，应指定不同的输出根目录。
+- 已有余数目录可直接使用。停止相关 worker 后，把原有的 `M<p>-3` 目录复制到新的根目录，或显式设置 `prp_cf_cache` 指向其父目录。程序不会自动搬移或删除历史文件。
+
+### 同一 worker 并行
+
+`ntt_max_batch_pm1` 同时限制 P−1 和 PRP 队列。1 强制串行，0 继承 `ntt_max_batch`。例如 6 表示最多并行六个指数。日志 `prp_batch` 中的 `batch` 是实际并行数，`available` 是候选数，`limit` 是本轮上限。
+
+- 按文件顺序选择同一 worker 中连续的 PRP 或 PRPDC。跳过注释和空行，遇到另一 worker、非 PRP 行、相同指数或 CPU/GPU 边界时结束选批。已经有完整主链终值的 GPU 任务先单独检查缓存，避免仅为复用余数而编译 GPU 计划。
+- GPU 根据 P−1 表、选批策略、变换条件和可用显存决定批量。没有匹配记录时，显式指定的批量上限允许在检查计划和内存后并行。未显式指定时回退到单任务。CPU 默认串行，显式设置上限时最多使用硬件线程数。
+- 每条链独立校验、保存及恢复。并行任务分别产生完成回执，主线程逐条写提交文件、完成记录并更新队列。单条失败不会撤销其他已完成的任务。当前批次结束后重新读取队列。进度行中的 `iter` 为全批累计步数，`p` 和 `lane_iter` 对应此次更新的指数和步数。
 
 ### 手工提交用的 JSON
 
 **只从 `stage1_submission_file` 或 GUI v2 结果页复制完整的一行 JSON。** 队列中的 PRP 和 PRPDC 由 Stage1 写入同一类 `PRP-3` 结果。默认 worker 1 写 `results.json.txt`，worker 2 写 `results.json_2.txt`。显式配置的文件名不自动加后缀，相对路径从 TOML 目录计算。单次命令 `ecm prpcf p factor ...` 只产生本地文件。
+
+[PrimeNet 本地模拟](PRIMENET.md#提交与历史记录)通过 `upload_types` 中的 `PRP` 选择两种原生状态。提交文件的 `worktype`、`status` 和证明元数据保持不变。
 
 - 核对 `exponent`、`known-factors`、可用的 `aid` 和身份字段。自动投递的本地任务不继承 ECM、P−1 的 AID。没有 AID 的记录不代表已取得服务器授权。
 - `C` 行包含 `res64`、`res2048` 和 `residue-type`。有因子时类型为 5，普通 PRP 为 1。`P` 行按 Prime95 的可能素数结果格式省略这三个字段。因子以十进制字符串数组保留，普通 PRP 省略该数组。
@@ -123,15 +155,33 @@ $dir = "data/experiments/prpcf/example-gpu"
 | `p factor [factor ...]` | 标准梅森数，奇素数指数，底 3，Type 5。已知因子用空格分隔的十进制整数，每项大于 1，无前导零，依次精确整除，余因子大于 1 |
 | `--gpu-backend` | 可选 `cuda`、`opencl` 或 `auto`。指定 `--device` 或 `--type` 时必须选择 GPU 后端 |
 | `--device` | GPU 模块的设备序号，默认 0。两个运行时的编号可能不同 |
-| `--type` | GPU 默认 71，即 FFT3161。74 为带 guard 的 FFT323161。失败时可更换类型从已验证点恢复 |
+| `--type` | 默认 `auto`。可固定 71（FFT3161）或 74（带 guard 的 FFT323161）。固定类型时仅匹配同类型记录 |
+| `--tune-file` | 指定只读调优表。独立命令省略此参数时使用内置计划。队列自动读取 worker 的表 |
+| `--tune` | 在 GPU 主链开始或恢复时对 71、74 做一次短程实测。仅与自动选型同用，不用于导入 proof。完整缓存命中时跳过 |
+| `--timings` | 在标准错误输出每块的回读和存档计时。回读前会同步设备，仅用于诊断 |
 | `--power` | 默认 `auto`，也支持 `+1`、`-1` 等偏移。固定值 1 到 10 要求采样位置互异且不越界。0 关闭 proof |
 | `--cert` | 额外导出本地 Cert 和 JSON 验证信息，默认关闭。不能与 `--power 0` 同用 |
-| `--cache` | 默认 `cache/prpcf`。每个指数和底单独加锁。缓存仅用于受信任的本地数据 |
-| `--out` | 默认 `prpcf`。同目录同指数的同名产物会被替换。需保留不同因子集的输出时分目录 |
+| `--cache` | 默认在可执行文件旁的 `prpcf` 下按 `M<p>-3` 保存。每个指数和底单独加锁。缓存仅用于受信任的本地数据 |
+| `--out` | 默认在可执行文件旁的 `prpcf/M<p>-3`，显式指定时直接写入指定目录。同目录同指数的同名产物会被替换。需保留不同因子集的输出时分目录 |
 | `--stop-after` | 达到指定的绝对平方数后，在下一个已验证点暂停。0 表示不中断。已完成时正常输出 |
 | `--import-proof` | 校验已有单段 v2 proof 后导入。所选 power 必须与文件一致且非零，不可与暂停请求混用 |
 
 当前程序的指数上限为 20971520。PRPLL 还受 [短进位与变换长度条件](../../include/ecm/stage1/prpll_length.h) 限制，最小候选指数为 1310720，实际可用范围取决于具体计划与设备。小输入用 CPU。退出码 0 包括 `P` 和 `C`，1 表示输入、计划、I/O 或计算失败，3 表示已暂停。失败和暂停不发布新结论。旧目录中可能有上次的文件，先检查本次退出码和 JSON 任务身份。
+
+## GPU 调优
+
+生产队列可直接复用 P−1 表。日志中 `source=pm1` 表示使用表内记录，`source=default` 表示按内置规则选型。查表不会改写原始测量，也不会启动 P−1。两种后端分别读取本后端的 PRPLL 记录。独立命令只匹配单任务数据，队列可复用多任务记录。
+
+- CUDA 用设备标识、指数上限、显存预算及变换条件筛选，再用当前指数验证具体计划。复用 FFT、内核选项、图宽和 L2 设置。跨指数复用要求有实测步数。即使同一设备上多任务的吞吐更高，也不作为单链候选。
+- OpenCL 只用同一设备和指数的 OpenCL Stage1 表，核对计划变体、批量和内存，忽略与连续平方无关的 B1。无匹配时采用所选类型的默认计划。
+- P−1 表的速度不能直接代表连续平方速度。独立命令可加 `--tune`，对每种可用类型从同一份余数预热 1,024 步，再计时 8,192 步，含 Gerbicz 校验和回读。两个候选都成功时要求完整终值一致。测试链不写入缓存，选型只对本次执行有效。需要复测某一类型时用 `--type`。短程测试有计划初始化开销。
+- `read_ms` 包括每块的三次规范余数回读和主机处理，排除读取前等待设备完成计算的时间。`blocking_ms` 是主线程等待上次写入、安排本次快照或执行同步存档的耗时。后台写入时间与计算重叠。
+
+以下命令在独立目录测试。首次达到指定步数后的校验点会暂停，退出码为 3。复测各方案时使用不同的空缓存目录。
+
+```powershell
+& $ecm prpcf 19600003 3265870099879 27873281866319 --gpu-backend cuda --device 0 --tune-file .\tune-4070ti.toml --tune --timings --power 8 --stop-after 76563 --cache .\trial-cache --out .\trial-result
+```
 
 ## 从 Prime95 proof 生成 Cert
 
@@ -154,7 +204,9 @@ $dir = "data/experiments/prpcf"
 
 [主机代码](../../src/common/prpcf/runner.cpp) 与 [平方链](../../src/common/prpcf/chain.h) 共享 P−1 的 Gerbicz 回放、标准字数组、原子替换、互斥和 CRC32C 基础设施。独立缓存目录 `M<p>-3` 与 P−1 的 OWL、Prime95 存档隔离。记录包含版本、指数、底和文件身份，校验覆盖头及载荷。
 
-- `resume` 和 `backup` 保存最近两个检查点。损坏时回退至有效记录或已验证的完整采样点。
+- 每块最多 65,536 步，按距下一采样点的步数分块。每个采样点和终点均通过完整 Gerbicz 校验。失败时仍回退到上次通过校验的余数并缩短分块。
+- 队列按 `[stage1].checkpoint_interval_seconds` 控制额外的 `resume` 和 `backup` 轮换，独立命令使用 600 秒。0 关闭定时轮换。已保存的采样点重置计时，正常暂停强制保存。进程异常退出时从最后有效记录或连续的完整采样点恢复。无 proof 时，定时轮换决定异常中断后可能损失的进度。
+- GPU 主链在计算下一块时可后台写入一份快照，下一次校验结束时检查写入结果。暂停和最终保存同步完成，写入失败不发布结果。
 - `X-i.bin` 保存第 $i$ 步的完整规范余数。$i=p$ 即主余数，可无损得到 $V=X_p/9\bmod M$。
 - `fold-k` 保存通过验证的 proof 主体、Cert 起点和终点。相同 power 下可复用并更新因子头。更换 power 或从无 proof 的任务补做 proof 时，缺少中点可能需要从较早位置重新平方。
 - 完整生成 power 为 $k$ 的 proof 需保留 $2^k$ 个采样点，空间约 $2^k\lceil p/8\rceil$ 字节，另计检查点及证明文件。中点折叠使用 CPU GMP，较大 power 会显著增加时间和存储。
@@ -169,6 +221,8 @@ python -B tools/test/test_prpcf_submission.py $ecm
 python -B tools/test/test_prpcf.py $ecm
 python -B tools/test/test_prpcf.py $ecm --compare "$dir/import-example" "$dir/p95-1310723" 1310723
 ```
+
+GPU 回归可选。在有设备的环境中运行 `python -B tools/test/test_prpcf.py $ecm --gpu-checkpoints cuda`，或把最后一项换成 `opencl`。测试使用设备 0，在临时目录阻止第一个 proof 点的临时文件创建，确认异步写入失败会终止任务，再解除阻塞并检查暂停和余数保存。
 
 提交格式测试读取本地 `.refactor/AutoPrimeNet/autoprimenet.py`，仅提取解析和参数构造部分，不执行通知和网络传输。提供 `--reference` 指向 Prime95 的 M1310723 结果目录并提供 `--cache` 指向已验证的 power 5 缓存子目录 `M1310723-3`，可额外对拍关键字段和 proof 文件。
 

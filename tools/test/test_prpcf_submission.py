@@ -112,6 +112,7 @@ computer="test"
 log_file=""
 [stage1]
 prp_cf_auto=false
+prp_cf_output="./prpcf"
 hardware="cpu"
 stage1_submission_file="published/results.json.txt"
 prp_cf_power={power}
@@ -167,7 +168,7 @@ computer="worker-2"
 
     if reference:
         work = setup("reference", f'PRP={AID},1,2,1310723,-1,99,0,"2621447"', power=5)
-        target = work / "cache/prpcf/M1310723-3"
+        target = work / "prpcf/M1310723-3"
         target.mkdir(parents=True)
         for filename in ("X-1310723.bin", "fold-5"):
             shutil.copyfile(cache / filename, target / filename)

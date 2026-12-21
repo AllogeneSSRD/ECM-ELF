@@ -28,7 +28,7 @@ struct Pm1BatchPlan {
     std::string selection;
 };
 Pm1BatchPlan select_pm1_batch(int device, const std::vector<unsigned>& exponents,
-                              const ecm_stage1::Stage1NttOptions&, bool select_tuned_type);
+                              const ecm_stage1::Stage1NttOptions&, bool select_tuned_type, bool report_selection = true);
 
 int tune_command(const ecm_stage1::Stage1Options&, double b1, const ecm_stage1::NttTuneGrid&, bool exhaustive, unsigned seconds);
 bool stage1_ntt_supports_edwards(unsigned p, const ecm_stage1::Stage1NttOptions&);

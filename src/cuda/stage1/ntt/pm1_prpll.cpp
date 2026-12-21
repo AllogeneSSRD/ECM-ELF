@@ -10,6 +10,9 @@
 #include <cstring>
 #include <memory>
 #include "common/prpcf/chain.h"
+#include "tune.h"
+#include <cuda_runtime_api.h>
+#include <chrono>
 #include <iostream>
 
 namespace ecm_mersenne_ntt {
@@ -240,21 +243,73 @@ PrpllCandidate pm1_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1Nt
 
 } // namespace ecm_mersenne_ntt
 
-void ecm_prpcf::run_gpu(Chain& chain, unsigned device, unsigned type) {
+void ecm_prpcf::select_gpu_batch(GpuOptions& config, const std::vector<unsigned>& exponents) {
+    using namespace ecm_mersenne_ntt;
+    auto base = config.ntt;
+    base.type_pm1 = config.type ? config.type : 71;
+    auto selected = select_pm1_batch(config.device, exponents, base, !config.type, false);
+    auto& options = selected.ntt;
+    if (options.window < 0 && base.max_batch_pm1 > 1) {
+        // An explicit limit also permits untuned parallelism. Check each
+        // exponent with the first lane's recipe, never reuse its plan ID.
+        size_t free = 0, total = 0;
+        if (cudaSetDevice(config.device) != cudaSuccess || cudaMemGetInfo(&free, &total) != cudaSuccess) return;
+        const auto budget = memory_budget(free, base.memory_mib);
+        options.prpll_plan.clear();
+        size_t largest = 0;
+        for (size_t i = 0; i < exponents.size(); ++i) {
+            const unsigned p = exponents[i];
+            if (!prpll_recipe_accepts(options.type_pm1, p, options.prpll_fft, options.bpw)) break;
+            const auto plan = pm1_prpll_plan(config.device, p, options);
+            largest = std::max(largest, plan.buffer_bytes);
+            if (largest > budget / (i + 1)) break;
+            selected.batch = unsigned(i + 1);
+        }
+    }
+    if (selected.batch > 1) {
+        config.batch = selected.batch;
+        config.type = options.type_pm1;
+        options.max_batch = options.max_batch_pm1 = selected.batch;
+        config.ntt = std::move(options);
+    }
+}
+
+void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
     using namespace ecm_mersenne_ntt;
     using namespace pm1_detail;
-    ecm_stage1::Stage1NttOptions options;
-    options.type_pm1 = type;
+    const auto device = config.device;
+    auto options = config.ntt;
+    options.type_pm1 = config.type ? config.type : 71;
+    options.max_batch = options.max_batch_pm1 = config.batch;
+    if (config.batch == 1 && !options.tune_file.empty())
+        options = select_pm1_batch(device, {chain.p}, options, !config.type, false).ntt;
+    const unsigned graph = options.window < 0 ? pm1_max_graph_bits : unsigned(options.window);
+    if (graph > pm1_max_graph_bits) throw std::invalid_argument("invalid PRP graph width");
     const auto info = pm1_prpll_plan(device, chain.p, options);
     PrpllLane lane(device, info, options);
-    std::cerr << "CUDA device=" << device << " PRPLL " << info.fft << '\n';
+    ecm_ts_fprintf(stderr, "CUDA device=%u PRPLL %s type=%u source=%s graph=%u l2=%d p=%u batch=%u\n",
+                   device, info.fft.c_str(), options.type_pm1, options.window >= 0 ? "pm1" : "default",
+                   graph, options.prpll_l2, chain.p, config.batch);
+    double read_ms = 0;
     auto restore = [&](const Words& value) { lane.upload(Current, value); };
     restore(chain.state.residue);
-    run_segments(chain, pm1_max_graph_bits,
+    run_segments(chain, std::max(graph, 1u),
         [&](unsigned pattern, unsigned width, Boundary boundary) { lane.step(pattern, width, false, boundary); },
         [&](Slot dest, Slot source) { lane.copy(dest, source); },
         [&](Slot dest, Slot left, Slot right) { lane.multiply(dest, left, right); },
-        [&](Slot slot) { return lane.download(slot); }, restore);
+        [&](Slot slot) {
+            if (!config.timings) return lane.download(slot);
+            using Clock = std::chrono::steady_clock;
+            ecm_prpll::cuda(cuStreamSynchronize(reinterpret_cast<CUstream>(lane.stream())), "time PRP reads");
+            const auto start = Clock::now();
+            auto value = lane.download(slot);
+            read_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            if (slot == BlockEnd) {
+                ecm_ts_fprintf(stderr, "PRP read_ms=%.4f p=%u\n", read_ms, chain.p);
+                read_ms = 0;
+            }
+            return value;
+        }, restore);
 }
 namespace ecm_mersenne_ntt {
 std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,

@@ -53,10 +53,10 @@ void advance_bits(unsigned count, unsigned group_bits, Bit bit, Step step) {
 template<class Step, class Copy, class Mul, class Read, class Restore>
 void replay(const std::vector<uint32_t>& exponent, Pm1Progress& saved,
             const std::function<bool(const Pm1Progress&)>& verified, unsigned group_bits,
-            Step step, Copy copy, Mul mul, Read read, Restore restore) {
+            Step step, Copy copy, Mul mul, Read read, Restore restore, unsigned requested_length = 0) {
     const uint64_t bits = exponent_bits(exponent);
     // Bound the delay to the next verified checkpoint even for long assignments.
-    const auto full_length = chunk_length(bits);
+    const auto full_length = requested_length ? std::min(requested_length, 256u) : chunk_length(bits);
     unsigned length_limit = full_length;
     unsigned consecutive_errors = 0;
     ecm_edwards::Integer sum, chunk;

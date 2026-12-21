@@ -13,6 +13,40 @@ struct Chain {
     std::function<bool(const Progress&)> verified;
 };
 
+struct GpuOptions {
+    unsigned device = 0, type = 0; // Automatic selection is restricted to PRPLL.
+    ecm_stage1::Stage1NttOptions ntt;
+    unsigned batch = 1;
+    bool timings = false;
+};
+
+struct Block { unsigned steps, length; };
+
+// A Gerbicz block has at most L chunks of L steps. Prefer one exact block,
+// then two balanced rectangles a*L + b*(L+1), avoiding a tiny third check
+// at the proof boundary. Long intervals keep the 256^2 checkpoint bound.
+inline Block next_block(unsigned n) {
+    if (n >= 98304) return {65536, 256};
+    Block best{0, 0};
+    unsigned gap = n;
+    for (unsigned l = 1; l <= 256; ++l) {
+        const unsigned q = n / l, b = n % l;
+        if (!b && q <= l && (l <= 4 || l <= 2 * q)) return {n, l};
+        if (l == 256 || l * l > n || q <= b || q - b > l) continue;
+        const unsigned first = (q - b) * l, second = n - first;
+        const unsigned diff = std::max(first, second) - std::min(first, second);
+        if (diff < gap) {
+            gap = diff;
+            best = {first, l};
+        }
+    }
+    if (!best.steps) {
+        const unsigned l = std::min(256u, unsigned(std::sqrt(n)));
+        return {l * std::min(n / l, l), l};
+    }
+    return best;
+}
+
 // Splitting at a proof point makes every retained residue a verified block
 // endpoint. Keep the lane alive across segments. The leading bit is consumed.
 template<class Step, class Copy, class Mul, class Read, class Restore>
@@ -23,20 +57,21 @@ void run_segments(Chain& chain, unsigned width, Step step, Copy copy, Mul mul, R
         stopped = chain.verified && !chain.verified(s);
         return !stopped;
     };
-    for (const auto end : chain.ends) {
-        if (end < chain.state.k) continue;
+    for (const auto point : chain.ends) while (chain.state.k <= point) {
+        const auto block = next_block(unsigned(point + 1 - chain.state.k));
+        const auto end = unsigned(chain.state.k - 1) + block.steps;
         exponent.assign(end / 32 + 1, 0);
         exponent.back() = 1u << (end % 32);
         ecm_mersenne_ntt::pm1_detail::replay(exponent, chain.state, verified, width,
-                                             step, copy, mul, read, restore);
+                                             step, copy, mul, read, restore, block.length);
         // The callback can stop exactly at a segment boundary too.
         if (stopped) return;
         if (chain.state.k != end + 1) throw std::runtime_error("incomplete square chain");
-        // Start each next segment from the same canonical words used on resume.
-        if (end != chain.ends.back()) restore(chain.state.residue);
+        // Successful replay already restored Current from the verified BlockEnd.
     }
 }
 
-void run_gpu(Chain&, unsigned device, unsigned type);
+void select_gpu_batch(GpuOptions&, const std::vector<unsigned>& exponents);
+void run_gpu(Chain&, const GpuOptions&);
 void run_cpu(Chain&);
 }

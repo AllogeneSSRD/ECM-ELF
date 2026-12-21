@@ -165,7 +165,7 @@ struct Stage1Values {
     bool prp_cf_proof=true;
     bool prp_cf_cert=false;
     std::string prp_cf_power="auto";
-    std::string prp_cf_cache="cache/prpcf";
+    std::string prp_cf_cache="prpcf";
     std::string prp_cf_output="prpcf";
     std::string handoff_mode_pm1="prime95";
     bool handoff_partial=true;

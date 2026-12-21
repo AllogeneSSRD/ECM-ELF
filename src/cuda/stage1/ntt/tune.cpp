@@ -2415,7 +2415,8 @@ namespace {
 std::optional<Pm1BatchPlan> tuned_pm1_prpll_batch(const Device& device, const std::vector<unsigned>& exponents,
                                                const Stage1NttOptions& base, const pt::Profile& db,
                                                bool select_tuned_type, NttBatchDecision& choice,
-                                               const NttBatchRates& gold = {}, unsigned full = 0) {
+                                               const NttBatchRates& gold = {}, unsigned full = 0,
+                                               bool report_selection = true) {
     using ecm_stage2::tune::uint;
     using ecm_stage2::tune::real;
     const auto p=exponents.front();
@@ -2521,7 +2522,7 @@ std::optional<Pm1BatchPlan> tuned_pm1_prpll_batch(const Device& device, const st
             return exponent<=limit && shortest(type,exponent)==length_class &&
                 prpll_recipe_accepts(type,exponent,options.prpll_fft,options.bpw) && fits(exponent).has_value();
         };
-        ecm_ts_fprintf(stdout,"pm1_stage1_prpll_selection: p=%u type=%u length=%u plan=%s graph=%d l2=%u batch=%u\n",
+        if (report_selection) ecm_ts_fprintf(stdout,"pm1_stage1_prpll_selection: p=%u type=%u length=%u plan=%s graph=%d l2=%u batch=%u\n",
                        p,type,selected.ntt.length,first->id.c_str(),selected.ntt.window,unsigned(selected.ntt.prpll_l2),batch);
         return selected;
     }
@@ -2634,7 +2635,7 @@ Pm1BatchPlan select_pm1_goldilocks_batch(int index, const std::vector<unsigned>&
 } // namespace
 
 Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents, const Stage1NttOptions& base,
-                             bool select_tuned_type) {
+                             bool select_tuned_type, bool report_selection) {
     const auto weighted=pm1_options(base);
     if (base.type_pm1==pm1_goldilocks_m61) {
         Pm1BatchPlan selected{1,1,weighted,{}};
@@ -2649,7 +2650,7 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     if (!db.pm1_stage1.empty()) device=device_info(index,base.memory_mib);
     auto choice=choose_ntt_batch({},weighted);
     const auto prpll=[&]() -> std::optional<Pm1BatchPlan> {
-        if (device) return tuned_pm1_prpll_batch(*device,exponents,weighted,db,select_tuned_type,choice);
+        if (device) return tuned_pm1_prpll_batch(*device,exponents,weighted,db,select_tuned_type,choice,{},0,report_selection);
         return {};
     };
     if (is_pm1_prpll(base.type_pm1)) {

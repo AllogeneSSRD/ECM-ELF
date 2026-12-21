@@ -90,7 +90,7 @@ def exercise(exe, root):
     assert "prp_progress:" in run(work)
     assert "PRP=1,2,31,-1" in queue.read_text() and ticket not in queue.read_text()
     assert ticket+" # PRP C" in (work / "finished.txt").read_text()
-    path, = work.glob("out/*/M29.json")
+    path = work / "out/M29-3/M29.json"
     first = json.loads(path.read_text())
     assert first["status"] == "C" and first["aid"] == AID and first["squarings"] == 29
     body = check_proof(path.parent, first)
@@ -108,11 +108,13 @@ def exercise(exe, root):
     assert "aid" not in second and second["status"] == "P" and second["squarings"] == 0
     assert second["cache-hit"] and second["proof"]["cache-hit"] and check_proof(path.parent, second) == body
 
+    saved_cert = (work / "out/M29-3/M29.cert").read_bytes()
     queue.write_text('PRPDC=1,2,29,-1,99,0,3,5,"233,1103"\n')
     run(work, proof=False)
-    plain, = work.glob("out/*-p0/M29.json")
+    plain = work / "out/M29-3/M29.json"
     data = json.loads(plain.read_text())
-    assert data["cache-hit"] and "proof" not in data and not plain.with_suffix(".cert").exists()
+    assert data["cache-hit"] and "proof" not in data and "cert" not in data
+    assert plain.with_suffix(".cert").read_bytes() == saved_cert
     for bad in ('PRP=1,2,29,-1,99,0,3,5,"233,233"', 'PRP=1,2,29,-1,99,0,7,5,"233"'):
         queue.write_text(bad + "\n")
         before = queue.read_bytes()
@@ -127,17 +129,76 @@ def exercise(exe, root):
         cfg = case / "ecm.toml"
         cfg.write_text('config_version=4\n[shared]\nworktodo_file="worktodo.txt"\n'
                        'finished_file="finished.txt"\n[stage1]\nhardware="cpu"\n'
-                       'prp_cf_cache="../shared-cache"\n[worker.2]\n' +
+                       'prp_cf_cache="../shared-cache"\nprp_cf_output="./prpcf"\n[worker.2]\n' +
                        (f"prp_cf_power={setting}\n" if setting else ""))
         (case / "worktodo.txt").write_text('[Worker #2]\nPRP=1,2,7331,-1,"458072843161"\n')
         r = subprocess.run([exe, "--config", cfg, "--worker", "2"], cwd=case,
                            capture_output=True, timeout=40)
         assert not r.returncode, (name, r.stderr, r.stdout)
-        path, = case.glob(f"prpcf/*-p{selected}/M7331.json")
+        path = case / "prpcf/M7331-3/M7331.json"
         data = json.loads(path.read_bytes())
         assert data["proof"]["power"] == selected and path.with_suffix(".proof").is_file()
         assert "cert" not in data and not path.with_suffix(".cert").exists()
     print("PRP assignment, progress events, worker isolation, updated factors, proof, cache and retention checks passed")
+
+
+def parallel(exe, root):
+    """Only distinct exponents in the selected worker may share a batch."""
+    a = f'PRP={AID},1,2,29,-1,99,0,"233"'
+    b = 'PRPDC=1,2,31,-1'
+    c = 'PRP=1,2,29,-1,"233,1103"'
+    bad = 'PRP=1,2,37,-1,"5"'
+    for name, limit, rows in [("parallel", 2, [a, b, c]), ("serial", 1, [a, b]), ("inherit", 0, [a, b]),
+                              ("recover", 2, [a, b]),
+                              ("same", 2, [a, c]), ("failure", 2, [bad, a])]:
+        work = root / name
+        work.mkdir()
+        config = work / "ecm.toml"
+        config.write_text(f'''config_version=4
+[shared]
+log_file=""
+worktodo_file="worktodo.txt"
+finished_file="finished.txt"
+[stage1]
+hardware="cpu"
+ntt_max_batch=2
+ntt_max_batch_pm1=1
+prp_cf_output="./prpcf"
+prp_cf_power=2
+stage1_submission_file="submission.txt"
+[worker.1]
+ntt_max_batch_pm1={limit}
+''')
+        queue = work / "worktodo.txt"
+        queue.write_text("[Worker #1]\n" + "\n# next\n".join(rows) + "\n[Worker #2]\nPRP=1,2,17,-1\n")
+        if name == "recover":
+            config.write_text(config.read_text().replace('"submission.txt"', '"publish/submission.txt"'))
+            (work / "publish").write_text("blocked")
+            failed = subprocess.run([exe, "--config", config, "--worker", "1"], cwd=work,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50)
+            assert failed.returncode and a in queue.read_text() and b in queue.read_text()
+            assert len(list(work.glob("*.stage1_completed_worker1.prp-*"))) == 2
+            (work / "publish").rename(work / "publish.blocked")
+        result = subprocess.run([exe, "--config", config, "--worker", "1"], cwd=work,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50)
+        (work / "stage1.log").write_bytes(result.stdout)
+        assert bool(result.returncode) == (bad in rows), result.stdout[-1100:]
+        assert (b"prp_batch: batch=2" in result.stdout) == (name in ("parallel", "failure", "inherit"))
+        assert "PRP=1,2,17,-1" in queue.read_text()
+        assert not (work / "cache/prpcf").exists()
+        assert all((r in queue.read_text()) == (r == bad) for r in rows)
+        assert not list(work.glob("*.stage1_completed_worker1.prp-*"))
+        dest = work / ("publish/submission.txt" if name == "recover" else "submission.txt")
+        published = [json.loads(s) for s in dest.read_text().splitlines()]
+        assert len(published) == len(rows) - int(bad in rows)
+        assert sum(r.get("aid") == AID for r in published) == 1
+        subdir = work / "prpcf/M29-3"
+        assert (subdir / "X-29.bin").exists() and (subdir / "M29.proof").exists()
+        assert not any(AID in d.name for d in subdir.parent.iterdir())
+        if c in rows:
+            row = json.loads((subdir / "M29.json").read_text())
+            assert row["squarings"] == 0 and row["status"] == "P"
+    print("PRP batch limits, worker isolation, shared residue directory and independent failures passed")
 
 
 def stage1_replay(exe, root):
@@ -168,6 +229,7 @@ b2_ratio=2
 tune_runtime_enabled=false
 [stage1]
 prp_cf_auto={global_auto}
+prp_cf_output="./prpcf"
 target="gpu"
 stage1_gpu_backend="cuda"
 gpu_algorithm=2
@@ -227,6 +289,7 @@ finished_file = "finished.txt"
 log_file = ""
 [stage1]
 prp_cf_auto = true
+prp_cf_output = "./prpcf"
 hardware = "cpu"
 stage1_save_dir = "."
 prp_cf_proof = false
@@ -277,6 +340,7 @@ if __name__ == "__main__":
         if args.output:
             root.mkdir(parents=True)
         exercise(args.exe.resolve(), root)
+        parallel(args.exe.resolve(), root)
         if args.cuda_stage1:
             stage1_replay(args.exe.resolve(), root)
         if args.stage2_snapshot:

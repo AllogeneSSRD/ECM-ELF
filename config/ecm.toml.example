@@ -101,13 +101,16 @@ worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
 # auto 按 Prime95 指数分档，19.5M 取 8。可指定固定值或用 +1、-1 等相对偏移。调整后限制在 1 到 10，极
 # 小指数按可用采样点降低。
 
-# prp_cf_cache = "cache/prpcf"  # string: <path> | default="cache/prpcf"
-# Full base-3 residues, proof data and resume files, relative to ecm.toml.
-# 底数 3 的完整余数、证明数据和存档目录，相对 ecm.toml。
+# prp_cf_cache = "prpcf"  # string: <path> | default="prpcf"
+# Full residues, proof data and checkpoints. Defaults to the PRP output root beside the executable.
+# Custom relative paths use the TOML directory.
+# 完整余数、证明数据和存档。默认跟随程序旁的 PRP 输出根目录，自定义相对路径以 TOML 所在目录为准。
 
 # prp_cf_output = "prpcf"  # string: <path> | default="prpcf"
-# Local PRP results and proof directory, relative to ecm.toml.
-# 本地 PRP 结果和证明目录，相对 ecm.toml。
+# PRP result and proof root. Default is prpcf beside the executable, one M<p>-3 directory per
+# exponent. Custom relative paths use the TOML directory.
+# PRP 结果和证明根目录，默认在程序旁的 prpcf，每个指数使用一个 M<p>-3 目录。自定义相对路径以 TOML 所
+# 在目录为准。
 
 # handoff_mode_pm1 = "prime95"  # string: [off|prime95] | default="prime95"
 # Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments. off keeps
@@ -516,10 +519,9 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # Goldilocks + M61 CRT，71 和 74 分别使用原生 PRPLL FFT3161 与带数值保护的 FFT323161 计划。
 
 # ntt_max_batch_pm1 = 0  # int: [0,512] | default=0
-# Override ntt_max_batch for Pminus1 tuning and queue batches. Zero inherits the worker's effective
-# ntt_max_batch. A positive value sets the Pminus1 limit directly.
-# Pminus1 调优与队列选批专用上限。0 继承当前 worker 生效的 ntt_max_batch，1–512 直接指定 Pminus1 上
-# 限。
+# Batch limit for Pminus1 tuning and Pminus1 or PRP queue tasks. Zero inherits the worker's
+# ntt_max_batch. One disables parallel tasks.
+# Pminus1 调优及 Pminus1、PRP 队列的批量上限。0 继承当前 worker 的 ntt_max_batch，1 禁用任务并行。
 
 # ntt_batch_policy = "target"  # string: [target|throughput|balanced|latency] | default="target"
 # Stage1 batch selection for NTT (ECM and Pminus1) and OpenCL PARAM3. target keeps the throughput

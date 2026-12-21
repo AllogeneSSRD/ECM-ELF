@@ -223,12 +223,12 @@
       "template_level": "core",
       "field": "prp_cf_cache",
       "type": "string",
-      "default": "cache/prpcf",
+      "default": "prpcf",
       "domain": "<path>",
       "parser": "strict",
       "description": [
-        "Full base-3 residues, proof data and resume files, relative to ecm.toml.",
-        "底数 3 的完整余数、证明数据和存档目录，相对 ecm.toml。"
+        "Full residues, proof data and checkpoints. Defaults to the PRP output root beside the executable. Custom relative paths use the TOML directory.",
+        "完整余数、证明数据和存档。默认跟随程序旁的 PRP 输出根目录，自定义相对路径以 TOML 所在目录为准。"
       ]
     },
     {
@@ -241,8 +241,8 @@
       "domain": "<path>",
       "parser": "strict",
       "description": [
-        "Local PRP results and proof directory, relative to ecm.toml.",
-        "本地 PRP 结果和证明目录，相对 ecm.toml。"
+        "PRP result and proof root. Default is prpcf beside the executable, one M<p>-3 directory per exponent. Custom relative paths use the TOML directory.",
+        "PRP 结果和证明根目录，默认在程序旁的 prpcf，每个指数使用一个 M<p>-3 目录。自定义相对路径以 TOML 所在目录为准。"
       ]
     },
     {
@@ -1406,8 +1406,8 @@
       "minimum": 0,
       "maximum": 512,
       "description": [
-        "Override ntt_max_batch for Pminus1 tuning and queue batches. Zero inherits the worker's effective ntt_max_batch. A positive value sets the Pminus1 limit directly.",
-        "Pminus1 调优与队列选批专用上限。0 继承当前 worker 生效的 ntt_max_batch，1–512 直接指定 Pminus1 上限。"
+        "Batch limit for Pminus1 tuning and Pminus1 or PRP queue tasks. Zero inherits the worker's ntt_max_batch. One disables parallel tasks.",
+        "Pminus1 调优及 Pminus1、PRP 队列的批量上限。0 继承当前 worker 的 ntt_max_batch，1 禁用任务并行。"
       ]
     },
     {

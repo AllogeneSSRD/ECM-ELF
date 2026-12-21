@@ -75,6 +75,23 @@ def exercise(exe, root):
         run(29, 233, "--power", bad, code=1)
     run(29, 233, "--power", 0, "--cert", code=1)
     run(29, 233, "--cert", "--cert", code=1)
+    for args in [("--tune",), ("--tune-file", "test.toml"),
+                 ("--gpu-backend", "cuda", "--tune", "--type", "74"),
+                 ("--gpu-backend", "cuda", "--type", "0")]:
+        run(29, 233, *args, code=1)
+
+    # Normal verified points are durable without also rotating resume/backup.
+    regular = root / "regular"
+    run(7331, 458072843161, "--power", 5, "--cache", regular, output=regular)
+    chain = regular / "M7331-3"
+    assert len(list(chain.glob("X-*.bin"))) == 32
+    assert not (chain / "resume").exists() and not (chain / "backup").exists()
+    # An explicit pause still rotates the checkpoint even with no proof points.
+    paused = root / "paused"
+    args = (7331, 458072843161, "--power", 0, "--cache", paused)
+    log = run(*args, "--timings", "--stop-after", 1, code=3, output=paused)
+    assert "point=0 resume=1" in log and (paused / "M7331-3" / "resume").is_file()
+    assert 0 < run(*args, output=paused)["squarings"] < 7331
     # Default proof generation must not publish a Cert or prevent a later export.
     bare = root / "proof-only"
     default = run(7331, 458072843161, "--cache", bare / "cache", output=bare)
@@ -139,12 +156,41 @@ def exercise(exe, root):
     print("CPU, Type 5, cache, proof, Cert, pause, corruption and recovery checks passed")
 
 
+def gpu_checkpoints(exe, root, backend):
+    # Force the first async snapshot to fail without modifying a real cache.
+    cache = root / "gpu-cache"
+    chain = cache / "M1310723-3"
+    blocked = chain / "X-40961.bin.publish.tmp"
+    blocked.mkdir(parents=True)
+    command = [exe, "prpcf", "1310723", "2621447", "--power", "5",
+               "--gpu-backend", backend, "--device", "0", "--type", "71",
+               "--timings", "--stop-after", "40962", "--cache", cache, "--out", root]
+
+    def attempt(code):
+        job = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=240)
+        assert job.returncode == code, (job.stdout, job.stderr)
+        assert "point=1 resume=0 background=1" in job.stderr
+        assert not (root / "M1310723.json").exists()
+        return job.stderr
+
+    assert "cannot create temporary file" in attempt(1)
+    assert not (chain / "X-40961.bin").exists()
+    blocked.rmdir()
+    assert "paused at verified squaring" in attempt(3)
+    assert (chain / "X-40961.bin").is_file() and (chain / "resume").is_file()
+    assert not (chain / "backup").exists()
+    print(backend, "background checkpoint failure, retry and pause passed")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--compare", nargs=3, action="append", metavar=("OUTPUT", "P95", "P"))
+    parser.add_argument("--gpu-checkpoints", choices=["cuda", "opencl"])
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="prpcf-") as tmp:
         exercise(args.exe.resolve(strict=True), Path(tmp))
+        if args.gpu_checkpoints:
+            gpu_checkpoints(args.exe.resolve(strict=True), Path(tmp), args.gpu_checkpoints)
     for output, p95, exponent in args.compare or []:
         compare_prime95(Path(output), Path(p95), int(exponent))

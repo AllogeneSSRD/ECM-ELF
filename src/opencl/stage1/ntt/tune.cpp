@@ -864,6 +864,49 @@ Choice best_cached(const Runtime& runtime, const Stage1NttOptions& base, const W
 }
 } // namespace
 
+std::optional<MersenneOptions> cached_prp_plan(const Runtime& runtime, const Stage1NttOptions& options,
+        unsigned exponent, unsigned type, unsigned limit) try {
+    if (options.tune_file.empty()) return {};
+    const auto device = tune_device_key(runtime.device());
+    const Work work{exponent, 0, NttChain::Pm1, 0};
+    // A PRP square has no B1. Normalize only this field in validated keys,
+    // retaining the exact device, exponent, chain, batch and variant.
+    const auto prefix = toml_string(device) + '/' + std::to_string(exponent) + '/';
+    Samples matches;
+    for (const auto& [key, sample] : load(options.tune_file)) {
+        if (key.compare(0, prefix.size(), prefix)) continue;
+        const auto suffix = key.find('/', prefix.size());
+        constexpr std::string_view pm1 = "/\"pm1\"/0/";
+        if (key.compare(suffix, pm1.size(), pm1)) continue;
+        auto& prior = matches[prefix + '0' + key.substr(suffix)];
+        if (sample.better_than(prior)) prior = sample;
+    }
+    if (matches.empty()) return {};
+    auto base = options;
+    base.opencl_pm1_auto = false;
+    std::map<unsigned, Choice> choices;
+    NttBatchRates rates;
+    for (unsigned batch = 1; batch <= limit; ++batch) {
+        Choice best;
+        for (unsigned candidate : {71u, 74u}) {
+            if (type && type != candidate) continue;
+            base.type_pm1 = candidate;
+            const auto choice = best_cached(runtime, base, work, device, matches, batch);
+            if (choice.sample.better_than(best.sample)) best = choice;
+        }
+        if (best.sample.rate > 0) {
+            rates.add(batch, best.sample.rate, best.sample.timing());
+            choices.emplace(batch, std::move(best));
+        }
+    }
+    const auto choice = choose_ntt_batch(rates, base, limit);
+    if (choices.count(choice.batch)) return choices.at(choice.batch).plan;
+    return {};
+} catch (const std::exception& e) {
+    std::cerr << "OpenCL PRP tune read: " << e.what() << '\n';
+    return {};
+}
+
 std::size_t count_ntt_tune_rows(const std::string& profile) {
     return read_section(profile).samples.size();
 }

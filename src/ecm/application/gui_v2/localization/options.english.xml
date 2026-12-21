@@ -15,8 +15,8 @@
       <Item id="option_stage1_prp_cf_proof" name="Generate PRP proof files. Missing proof points can require replay." />
       <Item id="option_stage1_prp_cf_cert" name="Export a local Cert file and JSON verification data when proof is enabled." />
       <Item id="option_stage1_prp_cf_power" name="Use Prime95 exponent thresholds (19.5M selects 8), a fixed power or a signed offset such as +1 or -1. Adjusted powers stay within 1..10. Tiny exponents may use fewer levels." />
-      <Item id="option_stage1_prp_cf_cache" name="Full base-3 residues, proof data and resume files, relative to ecm.toml." />
-      <Item id="option_stage1_prp_cf_output" name="Local PRP results and proof directory, relative to ecm.toml." />
+      <Item id="option_stage1_prp_cf_cache" name="Full residues, proof data and checkpoints. Defaults to the PRP output root beside the executable. Custom relative paths use the TOML directory." />
+      <Item id="option_stage1_prp_cf_output" name="PRP result and proof root. Default is prpcf beside the executable, one M&lt;p&gt;-3 directory per exponent. Custom relative paths use the TOML directory." />
       <Item id="option_stage1_handoff_mode_pm1" name="Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments. off keeps the Prime95 Stage1 save and skips publication, even with stage2_after_factored enabled." />
       <Item id="option_stage1_handoff_partial" name="When handing off to ECM-ELF Stage2, publish each completed non-final Stage1 NTT batch as an internal ECMSTAGE2PART queue entry. Set false to publish a single ECMSTAGE2 entry after the full Stage1 task completes." />
       <Item id="option_stage1_handoff_unsupported" name="Fallback for saves unsupported by the Prime95 protocol." />
@@ -84,7 +84,7 @@
       <Item id="option_stage1_ntt_tune_file" name="Shared tune TOML. CUDA Stage1 NTT uses [ntt] and [pm1.stage1]. OpenCL Stage1 NTT uses [ntt.opencl]. Relative to the configuration directory. Empty disables persistence." />
       <Item id="option_stage1_ntt_max_batch" name="Maximum ECM curves or consecutive same-length Pminus1 tasks per Stage1 NTT batch in tuning and production. Available memory can lower this limit." />
       <Item id="option_stage1_ntt_type_pm1" name="P-1 Stage1 NTT type for CUDA and OpenCL. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 use native PRPLL FFT3161 and guarded FFT323161 plans." />
-      <Item id="option_stage1_ntt_max_batch_pm1" name="Override ntt_max_batch for Pminus1 tuning and queue batches. Zero inherits the worker's effective ntt_max_batch. A positive value sets the Pminus1 limit directly." />
+      <Item id="option_stage1_ntt_max_batch_pm1" name="Batch limit for Pminus1 tuning and Pminus1 or PRP queue tasks. Zero inherits the worker's ntt_max_batch. One disables parallel tasks." />
       <Item id="option_stage1_ntt_batch_policy" name="Stage1 batch selection for NTT (ECM and Pminus1) and OpenCL PARAM3. target keeps the throughput threshold and full-batch preference, throughput maximizes aggregate iter/s, balanced maximizes iter/s divided by batch^penalty, latency minimizes batch time per step." />
       <Item id="option_stage1_ntt_batch_penalty" name="Batch exponent for balanced selection. 0 favors throughput and 1 favors latency. At 0.1, doubling the batch requires about 7.18% more throughput." />
       <Item id="option_stage1_ntt_batch_max_latency_factor" name="Limit measured batch time per step relative to one lane. 0 disables the limit. Values of 1 or more apply before selection. A missing single-lane sample forces batch 1." />

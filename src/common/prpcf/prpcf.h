@@ -10,8 +10,11 @@ namespace ecm_prpcf {
 namespace fs = std::filesystem;
 using ecm_edwards::Integer;
 struct Options {
-    unsigned p = 0, power = 0, device = 0, type = 71, stop_after = 0;
-    fs::path cache = "cache/prpcf", out = "prpcf", import_proof;
+    unsigned p = 0, power = 0, stop_after = 0;
+    unsigned long checkpoint_ms = 600000;
+    GpuOptions gpu;
+    bool tune = false;
+    fs::path cache, out, import_proof;
     std::vector<std::string> factors;
     std::string backend;
     bool cpu = false, cert = false;
@@ -24,7 +27,7 @@ struct Options {
 struct Interrupted {};
 Options parse(int argc, char** argv);
 int check_assignments(std::istream& in, std::string_view power);
-std::string task_key(std::string_view line);
+inline std::string directory(unsigned p) { return "M" + std::to_string(p) + "-3"; }
 int run(const Options&, std::string* summary = nullptr, std::string* submission = nullptr);
 
 inline void import(mpz_ptr x, std::string_view s) {
@@ -55,7 +58,7 @@ struct Store {
     std::string load(const std::string& name, size_t size) const;
     void save(const std::string& name, const std::string& body) const;
     bool point(unsigned i, mpz_ptr x) const;
-    void checkpoint(const Progress& s, bool permanent) const;
+    void checkpoint(const Progress& s, bool permanent, bool rotating) const;
     Progress resume(unsigned limit) const;
 };
 

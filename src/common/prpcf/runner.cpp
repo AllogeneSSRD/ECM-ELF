@@ -4,8 +4,11 @@
 #include "io/json.h"
 #include "ecm/io/results.h"
 #include <climits>
+#include <chrono>
+#include <future>
 #include <set>
 #include "ecm/platform/program_version.h"
+#include "ecm/platform/logging.h"
 #include <charconv>
 #include <iostream>
 #include <sstream>
@@ -15,7 +18,7 @@ namespace bin = ecm_stage1_binary;
 
 void Options::execute(Chain& chain) const {
 #if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
-    if (!cpu) return run_gpu(chain, device, type);
+    if (!cpu) return run_gpu(chain, gpu);
 #endif
     run_cpu(chain);
 }
@@ -59,7 +62,7 @@ std::string Store::load(const std::string& name, size_t size) const {
                 return std::string(payload);
         }
     }
-    std::cerr << "Ignoring damaged PRP-CF cache file " << name << '\n';
+    ecm_ts_fprintf(stderr, "Ignoring damaged PRP-CF cache file %s (M%u)\n", name.c_str(), p);
     return {};
 }
 void Store::save(const std::string& name, const std::string& body) const {
@@ -73,13 +76,14 @@ bool Store::point(unsigned i, mpz_ptr x) const {
     import(x, data);
     return mpz_sgn(x) > 0 && mpz_cmp(x, modulus) < 0;
 }
-void Store::checkpoint(const Progress& s, bool permanent) const {
+void Store::checkpoint(const Progress& s, bool permanent, bool rotating) const {
     Integer x;
     unpack(x.v, s.residue);
     if (mpz_cmp(x.v, modulus) >= 0) throw std::runtime_error("noncanonical PRP checkpoint");
     std::string data = encode(x.v, p);
     const auto i = unsigned(s.k - 1);
     if (permanent) save(point_name(i), data);
+    if (!rotating) return;
     std::string record;
     bin::u32(record, i);
     bin::u32(record, s.errors);
@@ -115,7 +119,7 @@ static unsigned number(std::string_view text) {
 Options parse(int argc, char** argv) {
     if (argc < 3) throw std::invalid_argument(
         "usage: ecm prpcf p factor [factor ...] [--cache dir] [--out dir] "
-        "[--power auto|0..10|+N|-N] [--cert] [--gpu-backend cuda|opencl|auto] [--device n] [--type 71|74] [--stop-after squarings] [--import-proof file]");
+        "[--power auto|0..10|+N|-N] [--cert] [--gpu-backend cuda|opencl|auto] [--device n] [--type auto|71|74] [--tune-file path] [--tune] [--timings] [--stop-after squarings] [--import-proof file]");
     Options o;
     o.p = number(argv[1]);
     std::string_view power = "auto";
@@ -130,6 +134,8 @@ Options parse(int argc, char** argv) {
         }
         if (!seen.insert(arg).second) throw std::invalid_argument("duplicate option " + arg);
         if (arg == "--cert") { o.cert = true; continue; }
+        if (arg == "--tune") { o.tune = true; continue; }
+        if (arg == "--timings") { o.gpu.timings = true; continue; }
         if (++i == argc || !*argv[i] || std::string_view(argv[i]).substr(0,2) == "--") throw std::invalid_argument("missing value for " + arg);
         if (arg == "--out") o.out = fs::u8path(argv[i]);
         else if (arg == "--cache") o.cache = fs::u8path(argv[i]);
@@ -137,19 +143,25 @@ Options parse(int argc, char** argv) {
         else if (arg == "--power") power = argv[i];
         else if (arg == "--stop-after") o.stop_after = number(argv[i]);
         else if (arg == "--gpu-backend") o.backend = argv[i];
-        else if (arg == "--device") o.device = number(argv[i]);
-        else if (arg == "--type") o.type = number(argv[i]);
-        else throw std::invalid_argument("unknown option " + arg);
+        else if (arg == "--device") o.gpu.device = number(argv[i]);
+        else if (arg == "--tune-file") o.gpu.ntt.tune_file = argv[i];
+        else if (arg == "--type") {
+            if (std::string_view(argv[i]) == "auto") continue;
+            o.gpu.type = number(argv[i]);
+            if (o.gpu.type != 71 && o.gpu.type != 74) throw std::invalid_argument("expected auto, 71 or 74");
+        } else throw std::invalid_argument("unknown option " + arg);
     }
     o.power = power == "0" ? 0 : proof_power(o.p, power);
     if (o.cert && !o.power) throw std::invalid_argument("--cert requires proof generation");
     o.cpu = o.backend.empty();
     if (!o.cpu && o.backend != "cuda" && o.backend != "opencl" && o.backend != "auto")
         throw std::invalid_argument("--gpu-backend must be auto, cuda or opencl");
-    if (o.cpu && (seen.count("--device") || seen.count("--type")))
-        throw std::invalid_argument("--device and --type require --gpu-backend");
-    if (o.device > unsigned(INT_MAX)) throw std::invalid_argument("invalid GPU device");
-    if (o.factors.empty() || (o.type != 71 && o.type != 74) || o.power > 10 ||
+    if (o.cpu && (seen.count("--device") || seen.count("--type") || seen.count("--tune-file") || o.tune))
+        throw std::invalid_argument("device, type and tuning require --gpu-backend");
+    if (o.tune && (o.gpu.type || !o.import_proof.empty()))
+        throw std::invalid_argument("--tune requires a main chain and automatic type selection");
+    if (o.gpu.device > unsigned(INT_MAX)) throw std::invalid_argument("invalid GPU device");
+    if (o.factors.empty() || o.power > 10 ||
         (!o.import_proof.empty() && (!o.power || o.stop_after)))
         throw std::invalid_argument("invalid factors, PRPLL type or proof power for this exponent");
     return o;
@@ -249,7 +261,45 @@ static std::string submission_line(const Options& o, const std::string& result) 
     return row.dump();
 }
 
-int run(const Options& o, std::string* summary, std::string* submission) try {
+using Clock = std::chrono::steady_clock;
+
+// Benchmark verified square chains only. Never publish test residues or
+// reinterpret PRP timings as measurements of a P-1 workload.
+static unsigned tune_type(const Options& o, const Progress& start) {
+    Words reference;
+    unsigned selected = 0;
+    double best = 0;
+    for (unsigned type : {71u, 74u}) {
+        auto candidate = o;
+        candidate.gpu.type = type;
+        Clock::time_point warm, finish;
+        Chain trial{o.p, {1, start.residue, 0}, {1024, 5120, 9216}, [&](const Progress& s) {
+            if (s.k == 1025) warm = Clock::now();
+            if (s.k == 9217) finish = Clock::now();
+            return !o.stopped || !o.stopped();
+        }};
+        try {
+            candidate.execute(trial);
+        } catch (const std::exception& e) {
+            std::cerr << "PRP tune type=" << type << " unavailable: " << e.what() << '\n';
+            continue;
+        }
+        if (o.stopped && o.stopped()) throw Interrupted{};
+        if (trial.state.k != 9217 || trial.state.errors) throw std::runtime_error("PRP tuning verification failed");
+        if (!reference.empty() && reference != trial.state.residue)
+            throw std::runtime_error("PRP tuning residue mismatch");
+        reference = std::move(trial.state.residue);
+        const double rate = 8192 / std::chrono::duration<double>(finish - warm).count();
+        std::cerr << "PRP tune type=" << type << " verified_iter_per_s=" << rate << '\n';
+        if (rate > best) { best = rate; selected = type; }
+    }
+    if (!selected) throw std::runtime_error("no usable PRPLL plan for PRP tuning");
+    std::cerr << "PRP tune selected type=" << selected << '\n';
+    return selected;
+}
+
+int run(const Options& input, std::string* summary, std::string* submission) try {
+    auto o = input;
     Integer m, f, q, c, x, v, left, right;
     const auto factors = target(o,m,f,c);
     const auto id = "M" + std::to_string(o.p);
@@ -257,9 +307,13 @@ int run(const Options& o, std::string* summary, std::string* submission) try {
     fs::create_directories(o.out);
     if (fs::is_directory(o.out / (id + ".json")))
         throw std::invalid_argument("PRP result path is a directory");
-    Store store{o.cache / (id + "-3"), o.p, m.v};
+    Store store{o.cache / directory(o.p), o.p, m.v};
     fs::create_directories(store.dir);
     ecm_queue::OwnerLease lease((store.dir / "chain").u8string(), 0);
+    // Separate residue roots can still publish to the same exponent directory.
+    ecm_queue::OwnerLease output;
+    if (!fs::equivalent(store.dir, o.out))
+        output.acquire((o.out / (o.out.filename() == directory(o.p) ? "chain" : id)).u8string(), 0);
     const bool hit = store.point(o.p, x.v);
     unsigned done = 0;
     // Only a complete, CRC-checked proof package can replace earlier proof points.
@@ -279,18 +333,43 @@ int run(const Options& o, std::string* summary, std::string* submission) try {
                 state = {prev + 1, words(x.v, o.p), 0};
             }
             const auto start = unsigned(state.k - 1);
-            std::cerr << id << " starting at " << start << "/" << o.p << '\n';
+            ecm_ts_fprintf(stderr, "M%u starting at %u/%u\n", o.p, start, o.p);
             if (o.progress && !o.progress(start)) return 3;
+            if (o.tune) o.gpu.type = tune_type(o, state);
+            // At most one owned snapshot may overlap GPU work. The next
+            // boundary propagates I/O errors before any subsequent save.
+            std::future<void> pending;
+            auto last_save = Clock::now();
             Chain chain{o.p, std::move(state), ends, [&](const Progress& s) {
                 const auto i = unsigned(s.k - 1);
                 const bool point = std::binary_search(ends.begin(), ends.end(), i);
-                store.checkpoint(s, point);
-                if (point) std::cerr << "verified " << i << "/" << o.p << " errors=" << s.errors << '\n';
-                return (!o.stopped || !o.stopped()) && (!o.progress || o.progress(i)) && (!o.stop_after || i < o.stop_after);
+                const bool pause = (o.stopped && o.stopped()) || (o.progress && !o.progress(i)) ||
+                                   (o.stop_after && i >= o.stop_after);
+                const auto now = Clock::now();
+                if (pending.valid()) pending.get();
+                const bool due = o.checkpoint_ms && now - last_save >= std::chrono::milliseconds(o.checkpoint_ms);
+                const bool rotating = pause || (due && !point);
+                const bool background = !o.cpu && !pause && i < o.p && (point || due);
+                if (point || rotating) {
+                    if (background) {
+                        pending = std::async(std::launch::async, [&store, snapshot = s, point, rotating] {
+                            store.checkpoint(snapshot, point, rotating);
+                        });
+                    } else store.checkpoint(s, point, rotating);
+                    last_save = Clock::now();
+                }
+                if (o.gpu.timings) {
+                    const auto ms = std::chrono::duration<double, std::milli>(Clock::now() - now).count();
+                    ecm_ts_fprintf(stderr, "PRP verified=%u point=%d resume=%d background=%d blocking_ms=%.4f p=%u\n",
+                                   i, point, rotating, background, ms, o.p);
+                }
+                if (point) ecm_ts_fprintf(stderr, "verified %u/%u errors=%u\n", i, o.p, s.errors);
+                return !pause;
             }};
             o.execute(chain);
+            if (pending.valid()) pending.get();
             if (chain.state.k != o.p + 1 || (o.stopped && o.stopped())) {
-                std::cerr << "paused at verified squaring " << chain.state.k-1 << '\n';
+                ecm_ts_fprintf(stderr, "M%u paused at verified squaring %u\n", o.p, unsigned(chain.state.k - 1));
                 return 3;
             }
             done = o.p - start;
@@ -324,7 +403,8 @@ int run(const Options& o, std::string* summary, std::string* submission) try {
     ecm_io::write_atomic(o.out / (id + ".json"), result.str());
     if (summary) *summary = std::string(passed ? "P" : "C") + " res64=" + low(v.v,64) +
         " squarings=" + std::to_string(done) + " proof=" + std::to_string(o.power);
-    std::cout << result.str();
+    if (submission) ecm_ts_fprintf(stdout, "%s", result.str().c_str());
+    else std::cout << result.str();
     return 0;
 } catch (const Interrupted&) {
     return 3;

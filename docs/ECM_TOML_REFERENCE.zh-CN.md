@@ -581,7 +581,7 @@ ntt_max_batch_pm1 = 0
 
 类型 `int` · 范围 `[0,512]` · Worker 覆盖 `[worker.N] ntt_max_batch_pm1` · 级别 `高级`。
 
-Pminus1 调优与队列选批专用上限。0 继承当前 worker 生效的 ntt_max_batch，1–512 直接指定 Pminus1 上限。
+Pminus1 调优及 Pminus1、PRP 队列的批量上限。0 继承当前 worker 的 ntt_max_batch，1 禁用任务并行。
 
 ### ntt_memory_mib
 
@@ -884,12 +884,12 @@ ECM 或 P-1 找到梅森数新因子后，自动追加本地 PRP-CF，由 Stage1
 ### prp_cf_cache
 
 ```toml
-prp_cf_cache = "cache/prpcf"
+prp_cf_cache = "prpcf"
 ```
 
 类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] prp_cf_cache` · 级别 `常用`。
 
-底数 3 的完整余数、证明数据和存档目录，相对 ecm.toml。
+完整余数、证明数据和存档。默认跟随程序旁的 PRP 输出根目录，自定义相对路径以 TOML 所在目录为准。
 
 ### prp_cf_cert
 
@@ -909,7 +909,7 @@ prp_cf_output = "prpcf"
 
 类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] prp_cf_output` · 级别 `常用`。
 
-本地 PRP 结果和证明目录，相对 ecm.toml。
+PRP 结果和证明根目录，默认在程序旁的 prpcf，每个指数使用一个 M<p>-3 目录。自定义相对路径以 TOML 所在目录为准。
 
 ### prp_cf_power
 
