@@ -261,7 +261,7 @@ void WorkerController::configure(const WorkerSettings &settings) {
     priority_=settings.priority;exit_confirm_=settings.exit_confirm;num_workers_=settings.num_workers;
     graceful_stop_ms_=settings.graceful_stop_ms;stage2_average_=settings.stage2_average;
     live_handoff_preview_=settings.live_handoff_preview;
-    workers_.clear();resolved_stage2_exe_.clear();
+    workers_.clear();task_log_.clear();resolved_stage2_exe_.clear();
     for(int i=1;i<=num_workers_;++i)workers_.push_back(make_worker(i));
     refresh_device_warnings();
 }
@@ -506,6 +506,10 @@ void WorkerController::tick() {
         }
         WorkerProc::DrainedOutput d;
         w.proc->drain(d);
+        for (auto& entry : d.task_events) {
+            if (task_log_.size() == 4000) task_log_.pop_front();
+            task_log_.push_back(std::move(entry));
+        }
         if(d.stage2_cpu_layout)w.stage2_cpu_layout=d.stage2_cpu_layout;
         if(w.stage2) for(const auto& line:d.raw) {
             int device=0;char selected[32]{};

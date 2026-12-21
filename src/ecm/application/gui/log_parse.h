@@ -190,6 +190,14 @@ struct Stage1HandoffStatus {
     int worker = 0;
 };
 
+// Manager history contains queue tasks only. A zero count marks a start.
+struct TaskLogEntry {
+    int worker;
+    std::string timestamp;
+    std::string task;
+    long long completed;
+};
+
 struct ParsedLine {
     LogKind kind = LogKind::Raw;
     std::string text;        // the line as received, ANSI codes removed

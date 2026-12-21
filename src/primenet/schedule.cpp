@@ -478,6 +478,9 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         const bool sent = count(state, "registered") && (!retry_from || uint64_t(n) < retry_from) &&
                           last_sent == std::to_string(o.work_preference);
         row.set("preference_status", str(!sent ? "pending" : unverified ? "sent" : "synced"));
+        // positions advances once per queue row, never for finished work,
+        // pending handoffs or projected Stage2 load on candidate receivers.
+        row.set("worktodo_tasks", num(positions[n]));
         row.set("open", num(x.open));
         row.set("stage1", num(x.first));
         row.set("stage2", num(x.second));

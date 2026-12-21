@@ -643,7 +643,31 @@ static void stage2_paired_views(const fs::path& root,const fs::path& fixture){
     wait([&]{return !app.controller.busy();});
     assert(worker().hist_s_per_curve==(std::vector<float>{8,12,5,3}));
     assert(status.done==5&&status.progress().eta_s==0&&status.curves.empty());
+    const auto& log=app.controller.task_log();
+    assert(log.size()==2 && !log.front().completed && log.back().completed==1);
     std::cout<<"{\"stage2_parallel_views\":true,\"pipeline_hidden\":true,\"serial_fallback\":true,\"all_curve_samples\":true}\n";
+}
+static void manager_task_log(const fs::path& root,const fs::path& fixture) {
+    const auto dir=root/"manager-log";fs::create_directories(dir);
+    const auto cfg=dir/"ecm.toml";
+    write(dir/"worktodo.txt","[Worker #1]\nECMSTAGE1=1,2,127,-1,100,1\n");
+    write(cfg,"config_version=4\n[shared]\nworktodo_file='worktodo.txt'\n[gui]\nstage1_exe='"+fixture.generic_u8string()+
+        "'\n[worker.1]\nautostart=false\nextra_args='--scenario v2-manager-log'\n");
+    ecmgui_v2::UiState state;
+    ecmgui_v2::App app(state,stdout);app.initialize(cfg.u8string(),true);assert(app.start(1));
+    const auto deadline=GetTickCount64()+5000;
+    while(app.controller.busy()&&GetTickCount64()<deadline){app.tick();Sleep(10);}
+    assert(!app.controller.busy());
+    const auto& log=app.controller.task_log();
+    assert(log.size()==4 && log[0].timestamp=="2026-01-01 10:00:00");
+    assert(log[0].task=="ECM Stage1 M127" && log[2].task=="PRP-CF M29");
+    for(size_t i=0;i<4;++i) {
+        assert(log[i].worker==1 && log[i].completed==static_cast<long long>(i%2));
+        assert(log[i].task==log[i/2*2].task);
+    }
+    const auto& worker=app.controller.workers().front();
+    assert(worker.tasks_done==2 && worker.progress_lines>=29 && worker.raw.size()>29);
+    std::cout<<"manager task starts and completions only, worker output preserved\n";
 }
 static void pm1_batch_progress(const fs::path& root,const fs::path& fixture) {
     const auto dir=root/"pm1-batch";fs::create_directories(dir);
@@ -665,6 +689,8 @@ static void pm1_batch_progress(const fs::path& root,const fs::path& fixture) {
     write(dir/"show-ntt", "");
     wait([&]{return worker.iteration_lanes.back().pm1_done==10000;});
     assert(worker.progress.pm1_done==6912);
+    const auto& log=app.controller.task_log();
+    assert(log.size()==2 && log[0].task=="P-1 M1242271" && log[1].task=="P-1 M1242299");
     const auto shown=ecmgui_v2::ui::worker_progress(worker,false);
     assert(shown.iterations=="300" && shown.speed=="157.50" && shown.eta=="403 s");
     auto* context=ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;
@@ -696,6 +722,7 @@ static void pm1_batch_progress(const fs::path& root,const fs::path& fixture) {
     write(dir/"retire-lanes", "");
     wait([&]{return worker.iteration_lanes.size()==2 && worker.iteration_lanes.back().pm1_total==60000;});
     assert(worker.progress.pm1_done==10000 && worker.progress.proof_exponent==1242299);
+    assert(log.size()==3 && !log.back().completed && log.back().task=="P-1 M1242331");
     assert(worker.iteration_lanes.back().proof_exponent==1242331 && worker.iteration_lanes.back().eta_s<0);
     assert(ecmgui_v2::ui::worker_progress(worker,false).speed=="150.00");
     assert(worker.stage1_execution.details.at("graph")=="4");
@@ -1247,6 +1274,14 @@ int main(int argc,char** argv){
             "elapsed 0.0s  remaining 0.0s iter_per_s=129139.073").progress;
         assert(ecmgui_v2::ui::worker_progress(worker,false).iterations == "129139");
     }
+    if(argc==4&&std::string_view(argv[1])=="--manager-log") {
+        const auto root=fs::absolute(fs::u8path(argv[2]));assert(!fs::exists(root));
+        const auto fixture=fs::absolute(fs::u8path(argv[3]));
+        manager_task_log(root,fixture);
+        pm1_batch_progress(root,fixture);
+        stage2_paired_views(root,fixture);
+        return 0;
+    }
     if(argc==4&&std::string_view(argv[1])=="--pm1-batch") {
         const auto root=fs::absolute(fs::u8path(argv[2]));assert(!fs::exists(root));
         pm1_batch_progress(root,fs::absolute(fs::u8path(argv[3])));
@@ -1587,6 +1622,7 @@ int main(int argc,char** argv){
             assert(calls == 1);
             const auto latest = ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
             const auto& row = latest.get("workers").items.at(0);
+            assert(row.has("worktodo_tasks"));
             assert(row.get("work_preference").text() == "8" && row.get("last_preference").text() == "8");
             assert(row.get("preference_status").text() == "synced");
             Sleep(100);panel->tick();frame("pn.disable");frame(nullptr);
@@ -1641,6 +1677,7 @@ int main(int argc,char** argv){
     stage1_details(root);
     if(argc>2){
         const auto fixture=fs::absolute(fs::u8path(argv[2]));
+        manager_task_log(root,fixture);
         pm1_batch_progress(root,fixture);
         worker_web_contract(root,fixture);
         generator_while_running(root,fixture);

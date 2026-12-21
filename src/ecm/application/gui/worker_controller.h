@@ -3,6 +3,7 @@
 #include "log_parse.h"
 #include "platform.h"
 #include "sync/stage2_worker_policy.h"
+#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -120,6 +121,7 @@ public:
     enum class ExitPhase {Idle,Confirm,Stopping};
     explicit WorkerController(const TomlFile &config):ini_(config){}
     const std::vector<WorkerView> &workers() const{return workers_;}
+    const std::deque<TaskLogEntry>& task_log() const { return task_log_; }
     void set_sinks(std::function<void(const std::string &)> trace,std::function<void(const WorkerNotice &)> notice);
     // Reject active/restarting workers before changing any settings or ownership.
     void configure(const WorkerSettings &settings);
@@ -149,6 +151,7 @@ private:
     void notify(const WorkerNotice &notice) const {if(notice_)notice_(notice);}
     const TomlFile &ini_;
     std::vector<WorkerView> workers_;
+    std::deque<TaskLogEntry> task_log_;
     std::string ini_path_,worker_exe_,stage2_exe_,priority_,exit_confirm_;
     mutable std::string resolved_stage2_exe_;
     int num_workers_=ecm_config::defaults::gui_NumWorkers;

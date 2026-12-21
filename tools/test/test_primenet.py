@@ -618,6 +618,7 @@ queue_skip="stage1"
         self.assertEqual([(r["c"], r["nw"], r["w"]) for r in self.trace("po")],
                          [("0", "2", "160"), ("1", "2", "161")])
         self.assertEqual([w["stage2"] for w in state["workers"]], [0, 0])
+        self.assertEqual([w["worktodo_tasks"] for w in state["workers"]], [1, 1])
         queued = self.queue.read_text()
         self.assertIn(first, queued)
         self.assertIn(second, queued)
@@ -677,6 +678,20 @@ queue_skip="stage1"
         self.assertEqual(len([x for x in self.trace("ga") if "a" not in x]), 1)
         self.assertEqual(self.trace("ga")[0]["min"], "120")
 
+    def test_worktodo_rows_exclude_projected_stage2_and_finished_tasks(self):
+        self.configure("auto_fetch=false", 'worker_count=5\n[stage1]\nhandoff_workers="2-5"\n')
+        self.queue.write_text("# comment\n" + task(curves=4352) + "\n\n[Worker #2]\n; comment\n"
+                              + task(OTHER, 131, curves=7680) + "\n[Worker #4]\n# no tasks\n")
+        (self.base / "worktodo.finished.txt").write_text("[Worker #3]\n" + task() + "\n")
+        workers = self.execute("sync")["workers"]
+        self.assertEqual([w["worktodo_tasks"] for w in workers], [1, 1, 0, 0, 0])
+        self.assertEqual([w["stage1"] for w in workers], [4352, 7680, 0, 0, 0])
+        self.assertEqual([w["stage2"] for w in workers], [0, 12032, 12032, 12032, 12032])
+        self.queue.write_text("[Worker #3]\nPminus1=1,2,127,-1,50000,5000000\n")
+        # Status is the last snapshot. The next scan reflects changes on disk.
+        self.assertEqual([w["worktodo_tasks"] for w in self.execute("status")["workers"]], [1, 1, 0, 0, 0])
+        self.assertEqual([w["worktodo_tasks"] for w in self.execute("sync")["workers"]], [0, 0, 1, 0, 0])
+
     def test_shared_receiver_progress_and_closure(self):
         self.configure("stage2_backlog_hours=1", """worker_count=3
 [stage1]
@@ -702,6 +717,7 @@ queue_skip="stage1"
         statefile.write_text(json.dumps(state))
         s = self.execute("sync")
         self.assertEqual(s["workers"][2]["stage2"], 3)
+        self.assertEqual(s["workers"][2]["worktodo_tasks"], 2)
         self.assertEqual(s["jobs"][0]["stage1"], 4)
         self.assertEqual(s["jobs"][0]["stage2"], 1)
         self.assertEqual(self.trace("ap")[-1]["c"], "0")

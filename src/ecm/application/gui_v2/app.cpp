@@ -1568,18 +1568,23 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
     }
     auto found=log_views_.find(log_id);if(found==log_views_.end())found=log_views_.emplace(log_id,LogView{state.ui_raw_log,state.ui_follow_log,true}).first;
     auto& view=found->second;ImGui::PushID(log_id);
-    if(ui::button("raw",ecmgui_v2::ui::text("raw_output",zh),view.raw?ui::ButtonKind::Selected:ui::ButtonKind::Secondary,p,scale)){view.raw=!view.raw;state.ui_raw_log=view.raw;view.jump=true;}
-    log_raw_control={(ImGui::GetItemRectMin().x+ImGui::GetItemRectMax().x)*.5f,(ImGui::GetItemRectMin().y+ImGui::GetItemRectMax().y)*.5f};
-    ImGui::SameLine();if(ui::button("follow",ecmgui_v2::ui::text("follow",zh),view.follow?ui::ButtonKind::Selected:ui::ButtonKind::Secondary,p,scale)){view.follow=!view.follow;state.ui_follow_log=view.follow;view.jump=view.follow;}
+    if (active_worker) {
+        if (ui::button("raw",ui::text("raw_output",zh),view.raw?ui::ButtonKind::Selected:ui::ButtonKind::Secondary,p,scale)) {
+            view.raw=!view.raw;state.ui_raw_log=view.raw;view.jump=true;
+        }
+        log_raw_control={(ImGui::GetItemRectMin().x+ImGui::GetItemRectMax().x)*.5f,(ImGui::GetItemRectMin().y+ImGui::GetItemRectMax().y)*.5f};
+        ImGui::SameLine();
+    }
+    if(ui::button("follow",ecmgui_v2::ui::text("follow",zh),view.follow?ui::ButtonKind::Selected:ui::ButtonKind::Secondary,p,scale)){view.follow=!view.follow;state.ui_follow_log=view.follow;view.jump=view.follow;}
     log_follow_control={(ImGui::GetItemRectMin().x+ImGui::GetItemRectMax().x)*.5f,(ImGui::GetItemRectMin().y+ImGui::GetItemRectMax().y)*.5f};
     if(active_worker){
         ImGui::SameLine();if(ui::button("log-folder",ecmgui_v2::ui::text("open_log_folder",zh),ui::ButtonKind::Secondary,p,scale))ecmgui::open_in_explorer(ecmgui::path_dir(active_worker->log_file));
         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",active_worker->log_file.c_str());
         if(ImGui::GetContentRegionAvail().x>ImGui::CalcTextSize(ecmgui::file_name(active_worker->log_file).c_str()).x+16*scale){ImGui::SameLine();ImGui::TextDisabled("%s",ecmgui::file_name(active_worker->log_file).c_str());if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",active_worker->log_file.c_str());}
     }
-    log_current_raw=view.raw;log_current_follow=view.follow;
+    log_current_raw=active_worker && view.raw;log_current_follow=view.follow;
     log_speed_samples=0;
-    ImGui::BeginChild(view.raw?"raw-output":"event-output",{0,0},false,ImGuiWindowFlags_HorizontalScrollbar);
+    ImGui::BeginChild(log_current_raw?"raw-output":"event-output",{0,0},false,ImGuiWindowFlags_HorizontalScrollbar);
     log_view_height=ImGui::GetWindowSize().y;
     const bool follow=view.follow&&(view.jump||ImGui::GetScrollY()>=ImGui::GetScrollMaxY()-1.f);
     fonts.push(ui::FontRole::Body);
@@ -1587,11 +1592,30 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{ImGui::GetStyle().ItemSpacing.x,2*scale});
     log_font_height=ImGui::GetTextLineHeight();log_line_pitch=ImGui::GetTextLineHeightWithSpacing();
     const auto* lines=active_worker?(view.raw?&active_worker->raw:&active_worker->events):nullptr;
-    const size_t count=lines?lines->size():messages.size();
+    const auto& tasks=controller.task_log();
+    const size_t count=lines?lines->size():tasks.size();
     if(!count)ImGui::TextDisabled("%s",ecmgui_v2::ui::text("no_output_yet",zh));
     ImGuiListClipper clip;clip.Begin(static_cast<int>(count),log_line_pitch);
-    while(clip.Step())for(int i=clip.DisplayStart;i<clip.DisplayEnd;++i){const auto& line=lines?(*lines)[static_cast<size_t>(i)]:messages[static_cast<size_t>(i)];
-        ui::log_line(line,p);}
+    while(clip.Step())for(int i=clip.DisplayStart;i<clip.DisplayEnd;++i){
+        if (lines) {
+            ui::log_line((*lines)[static_cast<size_t>(i)],p);
+            continue;
+        }
+        const auto& entry=tasks[static_cast<size_t>(i)];
+        if (!entry.timestamp.empty()) {
+            ImGui::TextColored(p.muted,"[%s]",entry.timestamp.c_str());
+            ImGui::SameLine();
+        }
+        ImGui::TextColored(entry.completed?p.success:p.info,"#%d  %s",entry.worker,
+                           ui::text(entry.completed?"logs.task_done":"logs.task_start",zh));
+        if (!entry.task.empty()) {
+            ImGui::SameLine();
+            ImGui::TextUnformatted(entry.task.c_str());
+        } else if (entry.completed>1) {
+            ImGui::SameLine();
+            ImGui::Text("×%lld",entry.completed);
+        }
+    }
     if(follow)ImGui::SetScrollHereY(1);view.jump=false;log_scroll=ImGui::GetScrollY();
     ImGui::PopStyleVar();ImGui::PopFont();ImGui::EndChild();
     ImGui::PopID();ImGui::PopStyleVar();ImGui::PopFont();

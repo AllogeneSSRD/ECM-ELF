@@ -616,13 +616,13 @@ void App::draw_primenet(bool zh) {
             ImGui::EndPopup();
         }
         ImGui::SeparatorText(tr("pn.workers"));
-        if (ImGui::BeginTable("##pn.workers", 9,
+        if (ImGui::BeginTable("##pn.workers", 7,
                               ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX,
                               ImVec2(0, ImGui::GetTextLineHeightWithSpacing() *
                                             std::min(10, int(p.status.get("workers").items.size() + 2))))) {
             ImGui::TableSetupScrollFreeze(1, 1);
             for (auto col : {"pn.worker", "pn.local_pref", "pn.last_pref", "pn.pref_status",
-                             "pn.open_jobs", "pn.s1", "pn.s2", "pn.duration", "pn.state"})
+                             "pn.worktodo_tasks", "pn.duration", "pn.state"})
                 ImGui::TableSetupColumn(tr(col));
             ImGui::TableHeadersRow();
             for (auto &w : p.status.get("workers").items) {
@@ -638,16 +638,16 @@ void App::draw_primenet(bool zh) {
                 const auto pref_status = w.get("preference_status").text();
                 ImGui::TextUnformatted(pref_status.empty() ? "—" : tr(("pn.pref_" + pref_status).c_str()));
                 ImGui::SetItemTooltip("%s", tr("pn.pref_status_hint"));
-                for (auto key : {"open", "stage1", "stage2"}) {
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(w.get(key).text().c_str());
-                }
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(w.get("worktodo_tasks").text("—").c_str());
+                ImGui::SetItemTooltip("%s", tr("pn.worktodo_tasks_hint"));
                 ImGui::TableNextColumn();
                 auto seconds = std::atof(w.get("seconds").text().c_str());
                 if (seconds)
                     ImGui::Text("%.2f", seconds / 3600);
                 else
                     ImGui::TextUnformatted("—");
+                ImGui::SetItemTooltip("%s", tr("pn.duration_hint"));
                 ImGui::TableNextColumn();
                 auto reason = w.get("status").text();
                 if (reason == "unknown_duration" && w.has("timing_wait"))

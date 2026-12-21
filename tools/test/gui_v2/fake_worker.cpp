@@ -66,6 +66,21 @@ int main(int argc, char** argv) {
             if(!std::filesystem::exists(marker))return 5;
             out("===== queue done, 1 task(s) processed =====\n");return 0;
         }
+        if(arg_value("--scenario")=="v2-manager-log"){
+            std::printf("[2026-01-01 10:00:00] START: ECMSTAGE1=1,2,127,-1,100,1\n");
+            out("Resuming from checkpoint: 10.0%% complete\n");
+            out("Checkpoint saved: test\n");
+            out("stage1_task_done: processed=1\n");
+            out("START: PRP=1,2,29,-1,99,0,3,5,\"233,1103\"\n");
+            out("iteration_lane: start lane=1 batch=1 p=29 kind=prp cf=1\n");
+            for(int i=1;i<=29;++i)
+                out("prp_progress: iter=%d/29 iter_per_s=2.0 elapsed=6 ETA=8.5\n",i);
+            out("prp_proof: phase=fold done=40/100 p=29 power=5 batch=2 elapsed=8.0 ETA=13.5 backend=cuda\n");
+            out("iteration_lane: end lane=1 batch=1 p=29\n");
+            out("stage1_task_done: processed=2\n");
+            out("===== queue done, 2 task(s) processed =====\n");
+            return 0;
+        }
         if(arg_value("--scenario")=="v2-pm1-batch"){
             const auto dir=std::filesystem::u8path(arg_value("--marker"));
             const auto wait=[&](const char* name){

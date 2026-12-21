@@ -239,6 +239,8 @@ bool WorkerProc::spawn_locked(std::string &err) {
     running_ = true;
     saw_queue_done_ = false;
     completed_tasks_=0;
+    task_label_.clear();
+    start_reported_=false;
     task_factors_.clear();
     stage2_status_=Stage2Status{};
     stage1_ntt_status_={};
@@ -336,11 +338,46 @@ void WorkerProc::drain(DrainedOutput &out) {
         // GUI window is just noise). Events keep the timestamp, raw does not (the
         // timestamp column is drawn by the UI).
         const ParsedLine pl = parse_line(l);
+        // Preserve every task boundary in pipe order, even when one UI tick
+        // drains several tasks. Progress and factor hits are not completions.
+        const auto started = [&](const std::string& label) {
+            out.task_events.push_back({spawn_.worker_index, pl.timestamp, label, 0});
+        };
+        if (!pl.start_line.empty()) {
+            const auto task = task_display(pl.start_line);
+            task_label_ = task.prp ? task.prp_name() : task.pm1 ? "P-1" : spawn_.stage2 ? "ECM Stage2" : "ECM Stage1";
+            if (!task.number.empty()) task_label_ += " " + task.number;
+            started(task_label_);
+            start_reported_ = true;
+        } else if (pl.stage2.kind == Stage2Event::Kind::Plan && spawn_.stage2) {
+            if (!start_reported_) {
+                task_label_ = "ECM Stage2";
+                started(task_label_);
+            }
+            start_reported_ = false;
+        } else if (pl.progress.lane && pl.plain.rfind("iteration_lane:", 0) == 0 && !pl.progress.retired) {
+            // START covers the first lane. Refills, including reuse of lane 1,
+            // get their own start. Parallel tasks can finish out of order.
+            if (!start_reported_ || pl.progress.lane != 1) {
+                const auto& lane = pl.progress;
+                std::string label = lane.pm1 ? "P-1" : lane.prp_cf ? "PRP-CF" : "PRP";
+                if (lane.prp_dc) label += " DC";
+                started(label + " M" + std::to_string(lane.proof_exponent));
+            }
+            start_reported_ = false;
+            if (pl.progress.batch > 1) task_label_.clear();
+        }
         if(!pl.start_line.empty() || pl.stage2.kind==Stage2Event::Kind::Plan) task_factors_.clear();
         if(pl.task_completed || (pl.queue_done && pl.tasks_processed>=0)) {
             const auto completed=pl.tasks_processed>=0?pl.tasks_processed:completed_tasks_+1;
-            out.tasks_done+=(std::max)(0LL,completed-completed_tasks_);
-            completed_tasks_=(std::max)(completed_tasks_,completed);
+            if (completed > completed_tasks_) {
+                const auto delta = completed - completed_tasks_;
+                out.task_events.push_back({spawn_.worker_index, pl.timestamp, delta == 1 ? task_label_ : "", delta});
+                out.tasks_done += delta;
+                completed_tasks_ = completed;
+                task_label_.clear();
+                start_reported_ = false;
+            }
         }
         if(!pl.application_version.empty())out.application_version=pl.application_version;
         if(spawn_.stage2 && pl.stage2_cpu_layout)out.stage2_cpu_layout=pl.stage2_cpu_layout;

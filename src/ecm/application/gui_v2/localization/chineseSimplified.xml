@@ -153,10 +153,10 @@
       <Item id="pn.last" name="上次成功同步（UTC）" />
       <Item id="pn.workers" name="任务调度" />
       <Item id="pn.worker" name="Worker" />
-      <Item id="pn.open_jobs" name="未结" />
-      <Item id="pn.s1" name="Stage1 剩余" />
-      <Item id="pn.s2" name="Stage2 积压" />
-      <Item id="pn.duration" name="预计小时" />
+      <Item id="pn.worktodo_tasks" name="Worktodo 剩余任务（个）" />
+      <Item id="pn.worktodo_tasks_hint" name="按本 Worker 的 Worktodo 分区统计，每行任务计 1 个。仍在队列中的运行中任务也计入。" />
+      <Item id="pn.duration" name="调度估时（小时）" />
+      <Item id="pn.duration_hint" name="包含预计接收的 Stage2 工作量，可能超出当前队列的耗时。" />
       <Item id="pn.state" name="补领状态" />
       <Item id="pn.jobs" name="未结任务" />
       <Item id="pn.results" name="结果" />
@@ -215,6 +215,8 @@
       <Item id="navigation.reorder_hint" name="长按拖动排序；关闭右侧标签后自动返回。" />
       <Item id="workspace.title" name="工作区###v2.workspace" />
       <Item id="inspector.title" name="检查区###v2.inspector" />
+      <Item id="logs.task_start" name="任务开始" />
+      <Item id="logs.task_done" name="任务完成" />
       <Item id="logs.title" name="管理器###v2.logs" />
       <Item id="worker.open_workflow_hint" name="请在设置中打开工作流。" />
       <Item id="worker.known_factors" name="已知因子" />

@@ -73,6 +73,7 @@ public:
     struct DrainedOutput {
         std::vector<std::string> events;   // event layer (timestamped, ANSI-free)
         std::vector<std::string> raw;      // unclassified lines, ANSI-free
+        std::vector<TaskLogEntry> task_events;
         long long progress_lines = 0;
         long long tasks_done = 0;          // Newly confirmed queue rows, excluding queue-summary duplicates.
         ProgressInfo last_progress;
@@ -135,6 +136,8 @@ private:
     bool want_running_ = false;
     bool saw_queue_done_ = false;
     long long completed_tasks_=0;
+    std::string task_label_;
+    bool start_reported_=false;
     std::set<std::string> task_factors_;
     std::set<std::string> pm1_hits_;
     Stage2Status stage2_status_;

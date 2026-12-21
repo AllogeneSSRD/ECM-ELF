@@ -153,10 +153,10 @@
       <Item id="pn.last" name="Last successful sync (UTC)" />
       <Item id="pn.workers" name="Scheduling" />
       <Item id="pn.worker" name="Worker" />
-      <Item id="pn.open_jobs" name="Open" />
-      <Item id="pn.s1" name="Stage1 left" />
-      <Item id="pn.s2" name="Stage2 left" />
-      <Item id="pn.duration" name="Hours" />
+      <Item id="pn.worktodo_tasks" name="Remaining Worktodo tasks" />
+      <Item id="pn.worktodo_tasks_hint" name="Each task row in this worker’s Worktodo section counts once, including running tasks still listed." />
+      <Item id="pn.duration" name="Load estimate (h)" />
+      <Item id="pn.duration_hint" name="Includes projected Stage 2 work, which can increase the estimate beyond the current queue." />
       <Item id="pn.state" name="Fetch status" />
       <Item id="pn.jobs" name="Active assignments" />
       <Item id="pn.results" name="Results" />
@@ -215,6 +215,8 @@
       <Item id="navigation.reorder_hint" name="Hold and drag to reorder. Close a right tab to return it here." />
       <Item id="workspace.title" name="Workspace###v2.workspace" />
       <Item id="inspector.title" name="Inspector###v2.inspector" />
+      <Item id="logs.task_start" name="Task started" />
+      <Item id="logs.task_done" name="Task completed" />
       <Item id="logs.title" name="Manager###v2.logs" />
       <Item id="worker.open_workflow_hint" name="Open a workflow in Settings." />
       <Item id="worker.known_factors" name="Known factors" />
