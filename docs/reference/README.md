@@ -20,6 +20,7 @@
 ## 第三方实现
 
 - [梅森余因子 PRP-CF](MERSENNE_PRP_CF.md)推导 Type 5 判据，对照 Prime95、PRPLL、PrMers 和 Mlucas，附离线复算与本地接入方案。
+- [素性证明工具与 Windows 部署](PRIMALITY_PROVING_WINDOWS.md)比较 Primo、CM fastECPP、PARI/GP 和 FLINT，附 WSL2 构建、续算及证书交叉验证样例。
 - [avx-ecm AVX-512](AVX_ECM.md)：Suyama PARAM0、PRAC、52/32 位向量算术和梅森归约分派。
 - [BOINC 图形与屏保机制](BOINC_GRAPHICS.html)：独立图形进程、状态通信、按需采样及 SETI/Rosetta/Einstein 的画面语义；固定第三方参考，不表示本项目已实现。
 - [ELYTerminal 桌宠行为](ELY_PET_BEHAVIOR.md)：固定版本的情绪、微动作时间表、点击及睡眠条件，区分上游矢量动作与图集适配。
@@ -28,7 +29,7 @@
 - [GPUOWL / PRPLL OpenCL队列](GPUOWL_OPENCL_QUEUE.md)：异步有序提交、两窗口marker背压、查询后休眠、辅助队列、CPU后台任务及驱动边界。
 - [GPUOWL CUDA FFT](GPUOWL_FFT.md)：共享内核、浮点/整数/混合路径和权重布局。
 - [Prime95 Poly Stage2](PRIME95_STAGE2.md)：D/B2/内存、F/G/倒数、截断 fold、共享变换、scaled 下降与源码行号。
-- [ECM Stage 2 的 Brent–Suyama 扩展](ECM_STAGE2_BRENT_SUYAMA.md) 比较 Prime95 的线性覆盖与 GMP-ECM 的 Dickson 扩展，并记录概率复算和同存档耗时。
+- [Stage 1 中途 GCD](ECM_LOW_COST_CURVES.md#stage-1-中途-gcd-与额外命中)与 [Stage 2 的 Brent–Suyama 扩展](ECM_STAGE2_BRENT_SUYAMA.md)给出前缀命中、点阶碰撞、宽模数同存档计时和开发取舍。
 - [GMP-ECM CUDA Stage 1 与 EDS-BGS Stage 2](GMP_ECM_GPU_STAGE1_EDS_STAGE2.md) 记录上游移除 CGBN 的整数算术与内核布局、传统多项式和 EDS-BGS 的区别，以及 ECM-ELF 存档与后端的适配条件。
 - [PrMers ECM](PRMERS_ECM.md)：prime plan、所需 baby residue、giant 流、交叉乘积、GCD/恢复及访存。
 - [ECM 结果 JSON 与校验](ECM_RESULT_JSON.md)：Prime95 SEC5、PRPLL-NTT 与 PrMers CRC32 的源码事实及离线解析边界。
