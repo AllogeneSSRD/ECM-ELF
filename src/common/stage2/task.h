@@ -1,5 +1,6 @@
 #pragma once
 #include "geometry.h"
+#include "io/config_format.h"
 #include "types.h"
 #include "ecm/io/stage2_checkpoint.h"
 namespace s2prod {
@@ -9,7 +10,8 @@ struct TaskPaths {
 };
 struct QueuePolicy {
     uint64_t b2_ratio;
-    int worktodo_priority,worktodo_skip;
+    ecm_config::QueueOrder worktodo_priority;
+    int worktodo_skip;
     std::string finished;
     bool shared_finished = false;
     bool prp_cf_auto = false;

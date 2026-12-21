@@ -3,6 +3,33 @@
 <EcmGui>
   <Native-Langue name="english">
     <Panel id="ui">
+      <Item id="option_primenet_enabled" name="Enable PrimeNet synchronization using the selected transport. Defaults to local simulation." />
+      <Item id="option_primenet_transport" name="simulation uses local files only. With enabled=true, https contacts PrimeNet for registration, assignments, progress and selected results. Use separate workflows for tests and real work." />
+      <Item id="option_primenet_user_id" name="PrimeNet login ID for registration. Leave empty to use [shared].user. Result JSON keeps the configured result name. Store real IDs in the local workflow only." />
+      <Item id="option_primenet_auto_fetch" name="Allow a Stage1 worker to accept assignments." />
+      <Item id="option_primenet_auto_upload" name="Report new eligible JSON results over the selected transport." />
+      <Item id="option_primenet_auto_upload_proofs" name="Upload verified PRP proof files after the corresponding JSON result is accepted. Requires auto_upload and PRP. Keep local files after upload." />
+      <Item id="option_primenet_proof_chunk_mib" name="Maximum proof upload chunk size in MiB." />
+      <Item id="option_primenet_prp_checkin_minutes" name="Report advancing PRPCF work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours." />
+      <Item id="option_primenet_upload_types" name="F reports factors from either stage. NF reports Stage2 only. PRP includes C and P. Add S1-NF for Stage1 no-factor results. An empty array disables all types." />
+      <Item id="option_primenet_computer_guid" name="Computer GUID confirmed by PrimeNet after HTTPS registration. Managed by the client. Keep the GUID and the matching state directory private." />
+      <Item id="option_primenet_last_sync_utc" name="Last successful synchronization in UTC, maintained by the client." />
+      <Item id="option_primenet_keep_running" name="Leave synchronization running after closing the GUI." />
+      <Item id="option_primenet_work_preference" name="5 and 8 select ECM on small Mersennes and cofactors. 160 selects PRPCF, 161 selects PRPCF-DC." />
+      <Item id="option_primenet_min_exponent" name="Lower exponent limit for new assignments, zero omits it." />
+      <Item id="option_primenet_max_exponent" name="Upper exponent limit for new assignments, zero omits it." />
+      <Item id="option_primenet_ecm_bounds_multiplier" name="Multiply assigned B1 before mapping. Up to three decimal places. B2 is delegated to Stage2." />
+      <Item id="option_primenet_ecm_b1_map" name="Nearest standard B1, custom table, or multiplier only." />
+      <Item id="option_primenet_ecm_b1_levels" name="Strictly increasing custom B1 values. An empty list restores the standard table." />
+      <Item id="option_primenet_ecm_b1_min_ratio" name="Minimum custom level divided by scaled B1. Up to three decimal places." />
+      <Item id="option_primenet_ecm_b1_max_ratio" name="Maximum custom level divided by scaled B1. Up to three decimal places." />
+      <Item id="option_primenet_ecm_b1_fallback" name="When custom levels miss, try standard levels within the same limits or keep scaled B1." />
+      <Item id="option_primenet_ecm_min_curves" name="Minimum curves per assignment, zero disables." />
+      <Item id="option_primenet_ecm_max_curves" name="Maximum curves per assignment, zero disables." />
+      <Item id="option_primenet_max_assignments" name="Maximum outstanding assignments including Stage2 and pending results." />
+      <Item id="option_primenet_work_cache_hours" name="Local work target in hours. Refill below half. Zero uses only the count limit." />
+      <Item id="option_primenet_stage2_backlog_hours" name="Pause fetching at this many Stage2 hours per receiver. Resume at half." />
+      <Item id="option_primenet_checkin_hours" name="Progress reporting interval in hours." />
       <Item id="option_shared_workflow_worker_count" name="Workflow worker count for GUI v2 and automatic ECM-ELF handoff within the same queue. Use worker numbers 1 through this count. Automatic handoff excludes workers that queue_skip Stage2." />
       <Item id="option_shared_shared_log_file" name="Shared run log. Relative paths use the configuration directory. An empty string disables file logging." />
       <Item id="option_shared_shared_finished_file" name="Shared completed-work file for both stages. Relative paths use the configuration directory." />
@@ -25,7 +52,7 @@
       <Item id="option_stage1_auto_stage2" name="On successful Stage1 completion without a factor, write the finished record and create an ECMSTAGE2 task. With the same queue and no receiver list, replace the source row in place. Otherwise use handoff_worktodo_file and handoff_workers." />
       <Item id="option_stage1_auto_stage2_workers" name="Stage2 receiving workers: IDs and inclusive ID ranges within 1..1000000. Each comma-separated entry can have an optional bit slice, e.g. 2[:4096], 3[4096:]. The actual cofactor width is matched against inclusive starts and exclusive stops. Omitted brackets, [] and [:] match any width. Select the shortest eligible queue, breaking ties by lowest ID. If no slice matches, retain the source task. Auto uses worker_count or existing sections for the same queue and considers workers that read it and allow Stage2. For external queues, auto prefers existing sections. Empty keeps the current worker. Unwritable destinations remain pending for retry." />
       <Item id="option_stage1_auto_stage2_worktodo" name="Destination queue when auto_stage2=1. Empty inherits this worker's effective shared worktodo_file. Accepts an absolute file path or a filename/relative path resolved beside ecm.toml. Save filenames in delivered tasks are absolute. Stage2 finished receipts use the receiving worker's stage2_finished setting from this TOML. Worker sections can override this setting." />
-      <Item id="option_shared_priority" name="file_order follows the queue. stage1_first or stage2_first runs the preferred stage until it has no remaining tasks, then selects the other stage." />
+      <Item id="option_shared_priority" name="Keep file_order, stage1_first or stage2_first, or supply an ordered array such as [&quot;prpdc&quot;, &quot;prp&quot;, &quot;pminus1&quot;, &quot;stage1&quot;, &quot;stage2&quot;]. In a list, stage1 means ECM Stage1. Ties and omitted types keep file order. Each type may occur once." />
       <Item id="option_shared_skip" name="none allows both stages. stage1 or stage2 leaves that stage's tasks in the queue." />
       <Item id="option_stage1_finished" name="Stage1 completed-task record, containing original assignments and results. This is not an intermediate curve checkpoint." />
       <Item id="option_stage1_log_file" name="Append normal Stage1 output to this file. Empty disables file logging. When no filename is explicitly set, workers add a numeric suffix, such as screen_2.log." />

@@ -331,7 +331,31 @@ Stage1 与 Stage2 共用 `ecm.toml` 和 `worktodo.txt`。新版 TOML 在首个�
 
 `finished_file`、`log_file` 和 `worktodo_file` 在 `[shared]` 设置，以 TOML 所在目录解析。`stage1_save_dir` 仍相对程序目录解析。
 
-`ECM=`、`ECM2=` 和 `ECMSTAGE1=` 交给 Stage1，`ECMSTAGE2=` 和 `ECMSTAGE2N=` 交给 Stage2。队列的 Stage1 默认 Edwards，`curve` 或 `param` 可覆盖，`ECMSTAGE1` 的存档类型前缀优先。GUI 根据下一个可运行任务启动对应程序，CLI 只领取本阶段任务。`[shared]` 的 `queue_order` 可选 `"file_order"`、`"stage1_first"` 或 `"stage2_first"`。优先阶段无任务时运行另一阶段。`queue_skip` 可选 `"none"`、`"stage1"` 或 `"stage2"`。不同 worker 可以共用队列文件，每个 worker 同时由一个程序处理。
+`ECM=`、`ECM2=` 和 `ECMSTAGE1=` 交给 Stage1，`ECMSTAGE2=` 和 `ECMSTAGE2N=` 交给 Stage2。队列的 Stage1 默认 Edwards，`curve` 或 `param` 可覆盖，`ECMSTAGE1` 的存档类型前缀优先。GUI 根据下一个可运行任务启动对应程序，CLI 只领取本阶段任务。不同 worker 可以共用队列文件，每个 worker 同时由一个程序处理。
+
+### 队列优先级
+
+`queue_order` 设置下一个取出的任务。默认 `"file_order"` 按文件顺序，`"stage1_first"` 和 `"stage2_first"` 优先运行指定阶段，优先阶段无任务时运行另一阶段。若需要在同一阶段内区分任务，可写成字符串数组，越靠前优先级越高。
+
+```toml
+[shared]
+queue_order = ["prpdc", "prp", "pminus1", "stage2", "stage1"]
+
+[worker.2]
+queue_order = ["stage2", "prp"]
+```
+
+| 数组项 | 匹配的任务 |
+| --- | --- |
+| `prp` | `PRP=` 首测 |
+| `prpdc` | `PRPDC=` 复核 |
+| `pminus1` | `Pminus1=` |
+| `stage1` | ECM Stage1，包括 `ECM=`、`ECM2=` 和 `ECMSTAGE1=` |
+| `stage2` | `ECMSTAGE2=`、`ECMSTAGE2N=` 和 `ECMSTAGE2PART=` |
+
+数组至少列一项，名称忽略大小写，重复或未知名称报错。同类任务保持文件顺序，未列出的任务一起按文件顺序排在末尾。示例中 worker 2 优先执行 Stage2，其次是 PRP，剩余任务按文件顺序处理。PRP 与 PRPDC 排在不同优先级时不会合并到同一批次。
+
+先按 worker 和 `queue_skip` 过滤，再应用优先级。`queue_skip` 可选 `"none"`、`"stage1"` 或 `"stage2"`。跳过 Stage1 时同时跳过 PRP、PRPDC、P−1 和 ECM Stage1。优先级只控制取队列的顺序，不会打断正在运行的任务，也不会更改 [PrimeNet 领取偏好](PRIMENET.md#领取与进度)。
 
 当前程序无符合阶段、优先级和跳过条件的任务时正常结束；队列不存在或读取失败时报错。Stage2 从命令行、任务和配置均未取得非零 B2 时，可用 `[stage2] b2_ratio` 按存档 B1 × ratio 计算上界。结果须满足 B2 > B1。[Stage2 B2 优先级](STAGE2.md#队列语法)
 

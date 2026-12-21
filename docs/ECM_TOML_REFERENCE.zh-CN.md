@@ -10,6 +10,7 @@
 
 - `[shared]` 存放两阶段共用的设置。
 - `[stage1]` 和 `[stage2]` 各自存放本阶段的设置。
+- [primenet] 管理通信方式、同步与任务策略。
 - `[gui]` 存放 GUI 全局设置，worker 无法覆盖。
 - `[worker.N]` 存放第 N 个 worker 的设置，N 为 1–1000000。按各项标注的 worker 键名覆盖。硬件选择分别使用 `target`（Stage1）和 `hardware`（Stage2）。
 
@@ -85,9 +86,9 @@ log_file_max_kb = 10000
 queue_order = "file_order"
 ```
 
-类型 `string` · 范围 `[file_order|stage1_first|stage2_first]` · Worker 覆盖 `[worker.N] queue_order` · 级别 `常用`。
+类型 `string|string_array` · 范围 `file_order | stage1_first | stage2_first | [prp, prpdc, pminus1, stage1, stage2]` · Worker 覆盖 `[worker.N] queue_order` · 级别 `常用`。
 
-file_order 按文件顺序选任务。stage1_first 和 stage2_first 优先执行对应阶段，直到该阶段没有剩余任务。
+支持 file_order、stage1_first、stage2_first，也可按优先顺序填写字符串数组，如 ["prpdc", "prp", "pminus1", "stage1", "stage2"]。数组中的 stage1 指 ECM Stage1。同类按文件顺序，未列出的任务按文件顺序排在末尾。类型不可重复。
 
 <a id="skip"></a>
 
@@ -2032,6 +2033,282 @@ workspace_policy = "auto"
 
 independent 为两个 CUDA Stage2 槽分别分配工作区。leased 允许下一槽先准备和计算 Baby 点，到 F 树前再租用大工作区。auto 比较两种模式，只有租约可准入时直接使用 leased。
 
+## [primenet]
+
+### auto_fetch
+
+```toml
+auto_fetch = true
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] auto_fetch` · 级别 `常用`。
+
+允许 Stage1 worker 自动领取任务。
+
+### auto_upload
+
+```toml
+auto_upload = true
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `不支持` · 级别 `常用`。
+
+按选定的通信方式提交符合条件的新 JSON 结果。
+
+### auto_upload_proofs
+
+```toml
+auto_upload_proofs = true
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+PRP 结果收到成功回执后自动上传校验通过的 proof，需同时开启 auto_upload 并选择 PRP。上传后保留本地文件。
+
+### checkin_hours
+
+```toml
+checkin_hours = 1
+```
+
+类型 `int` · 范围 `[1..24]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+进度上报间隔，单位为小时。
+
+### computer_guid
+
+```toml
+computer_guid = ""
+```
+
+类型 `string` · 范围 `<string>` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+HTTPS 注册成功后由客户端记录 PrimeNet 确认的电脑 GUID。请勿分享此标识及配套状态目录。
+
+### ecm_b1_fallback
+
+```toml
+ecm_b1_fallback = "builtin"
+```
+
+类型 `string` · 范围 `[builtin|keep]` · Worker 覆盖 `[worker.N] ecm_b1_fallback` · 级别 `高级`。
+
+手动表未命中时，在相同限制下尝试内置表或保留倍率后的 B1。
+
+### ecm_b1_levels
+
+```toml
+ecm_b1_levels = []
+```
+
+类型 `u64_array` · 范围 `<positive integers>` · Worker 覆盖 `[worker.N] ecm_b1_levels` · 级别 `高级`。
+
+显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
+
+严格递增的自定义 B1 表。空数组恢复内置档位。
+
+### ecm_b1_map
+
+```toml
+ecm_b1_map = "builtin"
+```
+
+类型 `string` · 范围 `[builtin|custom|off]` · Worker 覆盖 `[worker.N] ecm_b1_map` · 级别 `高级`。
+
+显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
+
+就近映射至标准档位、自定义档位或只应用倍率。
+
+### ecm_b1_max_ratio
+
+```toml
+ecm_b1_max_ratio = 2.0
+```
+
+类型 `double` · 范围 `[1..1000]` · Worker 覆盖 `[worker.N] ecm_b1_max_ratio` · 级别 `高级`。
+
+手动档位与倍率后 B1 的最大比值，最多三位小数。
+
+### ecm_b1_min_ratio
+
+```toml
+ecm_b1_min_ratio = 0.5
+```
+
+类型 `double` · 范围 `[0.001..1]` · Worker 覆盖 `[worker.N] ecm_b1_min_ratio` · 级别 `高级`。
+
+手动档位与倍率后 B1 的最小比值，最多三位小数。
+
+### ecm_bounds_multiplier
+
+```toml
+ecm_bounds_multiplier = 1.0
+```
+
+类型 `double` · 范围 `[1..20]` · Worker 覆盖 `[worker.N] ecm_bounds_multiplier` · 级别 `高级`。
+
+在映射前乘以此倍率，最多三位小数。任务 B2 写 0，沿用 Stage2 设置。
+
+### ecm_max_curves
+
+```toml
+ecm_max_curves = 0
+```
+
+类型 `u32` · 范围 `[0..4294967295]` · Worker 覆盖 `[worker.N] ecm_max_curves` · 级别 `高级`。
+
+每份分配曲线数上限，0 表示不限。
+
+### ecm_min_curves
+
+```toml
+ecm_min_curves = 0
+```
+
+类型 `u32` · 范围 `[0..4294967295]` · Worker 覆盖 `[worker.N] ecm_min_curves` · 级别 `高级`。
+
+每份分配曲线数下限，0 表示不限。
+
+### enabled
+
+```toml
+enabled = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `不支持` · 级别 `常用`。
+
+启用 PrimeNet 同步。默认使用本地模拟，联网须显式选择 https。
+
+### keep_running
+
+```toml
+keep_running = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+退出 GUI 后保留同步进程。
+
+### last_sync_utc
+
+```toml
+last_sync_utc = ""
+```
+
+类型 `string` · 范围 `<string>` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+客户端维护的上次同步成功时间，使用 UTC。
+
+### max_assignments
+
+```toml
+max_assignments = 2
+```
+
+类型 `int` · 范围 `[1..1000]` · Worker 覆盖 `[worker.N] max_assignments` · 级别 `高级`。
+
+每个领取 worker 的未结任务上限，包括 Stage2 和待提交结果。
+
+### max_exponent
+
+```toml
+max_exponent = 0
+```
+
+类型 `int` · 范围 `[0..2147483647]` · Worker 覆盖 `[worker.N] max_exponent` · 级别 `高级`。
+
+新任务指数上限，0 表示不限。
+
+### min_exponent
+
+```toml
+min_exponent = 0
+```
+
+类型 `int` · 范围 `[0..2147483647]` · Worker 覆盖 `[worker.N] min_exponent` · 级别 `高级`。
+
+新任务指数下限，0 表示不限。
+
+### proof_chunk_mib
+
+```toml
+proof_chunk_mib = 7
+```
+
+类型 `int` · 范围 `[1..8]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+每个 proof 上传分块的大小上限，单位为 MiB。
+
+### prp_checkin_minutes
+
+```toml
+prp_checkin_minutes = 15
+```
+
+类型 `int` · 范围 `[5..1440]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+PRPCF 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。
+
+### stage2_backlog_hours
+
+```toml
+stage2_backlog_hours = 24
+```
+
+类型 `int` · 范围 `[1..4320]` · Worker 覆盖 `[worker.N] stage2_backlog_hours` · 级别 `高级`。
+
+接收者的 Stage2 积压工时达到该值时暂停补领，降至一半恢复。
+
+### transport
+
+```toml
+transport = "simulation"
+```
+
+类型 `string` · 范围 `[simulation|https]` · Worker 覆盖 `不支持` · 级别 `常用`。
+
+simulation 仅使用本地文件。启用同步并选择 https 后会向 PrimeNet 注册、领取任务、报告进度和提交所选结果。测试与真实工作请使用独立工作流。
+
+### upload_types
+
+```toml
+upload_types = ["F", "NF", "PRP"]
+```
+
+类型 `string_array` · 范围 `[F,NF,PRP,S1-NF]` · Worker 覆盖 `不支持` · 级别 `常用`。
+
+F 提交两个阶段的因子，NF 仅提交 Stage2 无因子结果，PRP 包括 C 和 P。可选 S1-NF 提交 Stage1 无因子结果。空数组关闭全部类型。
+
+### user_id
+
+```toml
+user_id = ""
+```
+
+类型 `string` · 范围 `<string>` · Worker 覆盖 `不支持` · 级别 `常用`。
+
+PrimeNet 注册用的登录 ID。留空时沿用 [shared].user。结果 JSON 保留原署名。真实 ID 只填入本地工作流配置。
+
+### work_cache_hours
+
+```toml
+work_cache_hours = 12
+```
+
+类型 `int` · 范围 `[0..4320]` · Worker 覆盖 `[worker.N] work_cache_hours` · 级别 `高级`。
+
+缓存工时目标，降至一半补领。0 仅按份数补领。
+
+### work_preference
+
+```toml
+work_preference = 8
+```
+
+类型 `int` · 范围 `[5|8|160|161]` · Worker 覆盖 `[worker.N] work_preference` · 级别 `高级`。
+
+5、8 分别领取小梅森数和余因子 ECM。160 领取 PRPCF 首测，161 领取 PRPCF-DC 复核。
+
 ## [gui]
 
 ### body_font_size
@@ -2277,12 +2554,12 @@ nav_hide_tab_bar = true
 ### nav_order
 
 ```toml
-nav_order = "01237456"
+nav_order = "012374568"
 ```
 
-类型 `string` · 范围 `<string, up to 8 bytes>` · Worker 覆盖 `不支持` · 级别 `高级`。
+类型 `string` · 范围 `<string, up to 9 bytes>` · Worker 覆盖 `不支持` · 级别 `高级`。
 
-稳定页面编号0..7；5打开设置。旧七页排序追加群阶分解页，不重置布局。
+稳定页面编号0..8；5打开设置。旧排序追加新页面（含 PrimeNet），不重置布局。
 
 ### page
 
@@ -2290,9 +2567,9 @@ nav_order = "01237456"
 page = 0
 ```
 
-类型 `int` · 范围 `[0..7]` · Worker 覆盖 `不支持` · 级别 `高级`。
+类型 `int` · 范围 `[0..8]` · Worker 覆盖 `不支持` · 级别 `高级`。
 
-页面：0任务、1结果、2生成器、3概率、4 GPU、6组件、7群阶分解；5打开设置。
+页面：0任务、1结果、2生成器、3概率、4 GPU、6组件、7群阶分解、8 PrimeNet；5打开设置。
 
 ### pause_schedule
 
@@ -2410,7 +2687,7 @@ right_hide_tab_bar = false
 right_page = 4
 ```
 
-类型 `int` · 范围 `[0..7]` · Worker 覆盖 `不支持` · 级别 `高级`。
+类型 `int` · 范围 `[0..8]` · Worker 覆盖 `不支持` · 级别 `高级`。
 
 右侧停靠区最后激活的实际页面；读取旧设置编号5时改选实际页面。
 
@@ -2420,7 +2697,7 @@ right_page = 4
 right_pages = 0
 ```
 
-类型 `int` · 范围 `[0..254]` · Worker 覆盖 `不支持` · 级别 `高级`。
+类型 `int` · 范围 `[0..510]` · Worker 覆盖 `不支持` · 级别 `高级`。
 
 右侧实际页面共用横排标签，关闭后返回导航，至少保留一个实际中央页面；读取旧侧车时移除设置位5。
 

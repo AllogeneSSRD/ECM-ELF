@@ -1,0 +1,997 @@
+#include "client.h"
+#include "registration.h"
+#include "ecm/platform/program_version.h"
+#include <fstream>
+#include <iomanip>
+#include <random>
+#include <ctime>
+
+namespace primenet {
+namespace {
+std::string timestamp() { return utc(ecm_results::utc_timestamp()); }
+
+std::string guid() {
+    std::random_device random;
+    std::ostringstream out;
+    for (int i = 0; i < 4; i++)
+        out << std::hex << std::setw(8) << std::setfill('0') << uint32_t(random());
+    return out.str();
+}
+
+struct Scan {
+    unsigned invalid = 0, excluded = 0;
+    std::vector<Result> rows;
+    explicit Scan(const Config &c) {
+        std::set<std::string> unique;
+        for (auto &path : c.files) {
+            if (!fs::exists(fs::u8path(path)))
+                continue;
+            std::ifstream file(fs::u8path(path), std::ios::binary);
+            require(bool(file), "cannot read submission file " + path);
+            std::string line;
+            while (std::getline(file, line)) {
+                // A publisher may still be appending the final line.
+                if (file.eof())
+                    break;
+                if (line.rfind("\xef\xbb\xbf", 0) == 0)
+                    line.erase(0, 3);
+                line = trim(line);
+                if (line.empty())
+                    continue;
+                try {
+                    auto row = decode(line);
+                    row.submission = path;
+                    if (!unique.insert(row.key).second)
+                        continue;
+                    if (!c.types.count(row.kind))
+                        ++excluded;
+                    rows.push_back(std::move(row));
+                } catch (const std::exception &) {
+                    ++invalid;
+                }
+            }
+            require(file.eof() && !file.bad(), "submission read interrupted");
+        }
+        std::stable_sort(rows.begin(), rows.end(), [](auto &a, auto &b) { return a.time < b.time; });
+    }
+};
+
+Json read_state(const Config &c) {
+    auto path = c.dir / "state.json";
+    auto state = fs::exists(path) ? parse(ecm_io::read_file(path)) : object();
+    if (fs::exists(path)) {
+        require(count(state, "version") == 1 && hex(state.get("guid").text(), 32) &&
+                    state.get("baseline").type == 'a' && state.get("jobs").type == 'o' &&
+                    state.get("outbox").type == 'o',
+                "invalid PrimeNet state");
+        require(state.get("transport").text("simulation") == c.options.transport,
+                "PrimeNet transport and journal do not match");
+        check_identity(state, c.user, c.computer, c.login_id());
+    }
+    if (c.live() && !c.options.computer_guid.empty()) {
+        require(state.has("application") &&
+                    ecm_config::lower(state.get("guid").text()) == ecm_config::lower(c.options.computer_guid),
+                "PrimeNet computer_guid does not match the local registration. Restore the matching state "
+                "directory.");
+    }
+    return state;
+}
+
+class Cycle {
+    Config &c;
+    Json state;
+    Server server;
+    uint64_t now = std::time(nullptr);
+    const std::string started = timestamp();
+    bool exchanged = false;
+    std::map<std::string, std::string> by_identity;
+    Json &jobs() { return field(state, "jobs"); }
+    Json &outbox() { return field(state, "outbox"); }
+    void persist() { save(c.dir / "state.json", state); }
+    void check_active() const {
+        if (c.stop_requested && c.stop_requested())
+            throw Failure("PrimeNet synchronization stopped");
+        // GUI and CLI can change the policy while the previous request is in flight.
+        // Record the receipt first, then reload the configuration before sending more.
+        if (c.live()) {
+            std::error_code error;
+            const auto stamp = fs::last_write_time(c.path, error);
+            if (error || stamp != c.loaded_at)
+                throw Failure("PrimeNet settings changed during synchronization");
+        }
+    }
+    Fields request(Fields p) {
+        check_active();
+        p["g"] = state.get("guid").text();
+        exchanged = true;
+        try {
+            return server.send(std::move(p));
+        } catch (const Denied &e) {
+            if (e.registration_expired()) {
+                state.set("registered", num(0));
+                persist();
+            }
+            throw;
+        }
+    }
+    void start(const Scan &results) {
+        if (!state.has("version")) {
+            state.set("version", num(1));
+            state.set("transport", str(c.options.transport));
+            state.set("guid", str(guid()));
+            state.set("user", str(c.user));
+            state.set("computer", str(c.computer));
+            state.set("activation", str(started));
+            state.set("scheduler", object());
+            state.set("jobs", object());
+            state.set("outbox", object());
+            auto before = array();
+            for (auto &r : results.rows)
+                for (auto &identity : r.identities)
+                    before.items.push_back(str(identity));
+            state.set("baseline", std::move(before));
+        }
+        // A crash between the intent write and a durable acknowledgement
+        // must never cause a speculative replay of an ar transaction.
+        for (auto &[_, item] : outbox().members)
+            if (item.get("state").text() == "sending")
+                item.set("state", str("unknown"));
+    }
+    void register_client() {
+        // Retain installation IDs before the first exchange. A lost uc reply
+        // must not create a second computer on the next synchronization.
+        Fields info = c.live() ? registration(c, state)
+                               : Fields{{"t", "uc"},
+                                        {"u", c.login_id()},
+                                        {"cn", c.computer},
+                                        {"a", std::string(ecm_program::name) + "/" + ecm_program::version}};
+        auto version = info.at("a");
+        // A change in the current clock speed alone is not a hardware change.
+        auto stable = info;
+        stable.erase("s");
+        const auto profile = id(encode(stable));
+        if (!count(state, "registered") ||
+            (c.live() && state.get("registration_profile").text() != profile)) {
+            persist();
+            auto answer = request(std::move(info));
+            // A successful uc alone does not prove that this machine belongs
+            // to the requested account. Never print the returned identifiers.
+            require(answer.count("g") && hex(answer.at("g"), 32), "missing or invalid registration GUID");
+            require(answer.count("u") && !answer.at("u").empty(), "missing PrimeNet account ID");
+            const auto owner = ecm_config::lower(answer.at("u"));
+            const auto requested = ecm_config::lower(c.login_id());
+            if (owner != requested) {
+                if (owner == "anonymous" || owner == "admin_user_anon")
+                    throw AccountMismatch("PrimeNet account mismatch: server returned an anonymous owner");
+                if (answer.count("un") && ecm_config::lower(answer.at("un")) == requested)
+                    throw AccountMismatch(
+                        "PrimeNet account mismatch: public name supplied instead of login ID");
+                throw AccountMismatch("PrimeNet account mismatch: check the configured login ID");
+            }
+            require(answer.count("cn") && !answer.at("cn").empty(), "missing PrimeNet computer name");
+            if (c.live()) {
+                require(answer.count("od") != 0, "missing PrimeNet options counter");
+                state.set("options_counter", num(integer(answer.at("od"), "options counter", true)));
+            }
+            if (state.has("application") || !jobs().members.empty())
+                require(ecm_config::lower(answer.at("g")) == ecm_config::lower(state.get("guid").text()),
+                        "registered computer GUID changed");
+            state.set("guid", str(answer.at("g")));
+            state.set("computer", str(c.computer));
+            state.set("account_fingerprint", str(account_fingerprint(state, c.login_id())));
+            state.set("server_computer", str(answer.at("cn")));
+            state.set("application", str(version));
+            if (c.live())
+                state.set("registration_profile", str(profile));
+            state.set("registered", num(1));
+            state.set("preferences", str(""));
+            persist();
+        }
+        // Publish the server-confirmed ID before po, even if preferences fail.
+        // A lost uc response must leave the provisional ID in the journal only.
+        if (c.live() && c.options.computer_guid.empty()) {
+            check_active();
+            c.toml.set("primenet", "computer_guid", state.get("guid").text());
+            std::string error;
+            if (!c.toml.save(error))
+                throw Failure(error);
+            c.loaded_at = fs::last_write_time(c.path);
+            c.options.computer_guid = state.get("guid").text();
+        }
+        std::string prefs;
+        for (auto &w : c.workers)
+            prefs += std::to_string(w.options.work_preference) + ",";
+        if (state.get("preferences").text() != prefs) {
+            request({{"t", "po"}, {"nw", std::to_string(c.workers.size())}});
+            for (auto &w : c.workers)
+                request({{"t", "po"},
+                         {"c", std::to_string(w.number - 1)},
+                         {"w", std::to_string(w.options.work_preference)}});
+            state.set("preferences", str(prefs));
+            persist();
+        }
+    }
+    void remember(const Worker &w, const Fields &a) {
+        require(a.count("k") && hex(a.at("k"), 32), "PrimeNet returned a missing or invalid AID");
+        const bool prp = a.count("w") && a.at("w") == "150";
+        const auto key = prp ? ecm_prpcf::upper(a.at("k")) : a.at("k");
+        std::string raw;
+        Json v;
+        try {
+            raw = assignment_line(a, key);
+            if (jobs().has(key)) {
+                const auto &known = jobs().get(key);
+                bool same = known.get("original").text() == raw;
+                if (!same && prp && is_prp(known)) {
+                    // A web assignment may omit the default PRP base and residue type.
+                    ecm_prpcf::Assignment first, second;
+                    std::string error;
+                    same = ecm_prpcf::parse_assignment(known.get("original").text(), first, error) &&
+                           ecm_prpcf::parse_assignment(raw, second, error) && first.p == second.p &&
+                           first.dc == second.dc && first.factors == second.factors;
+                }
+                require(count(known, "worker") == w.number && same, "conflicting duplicate AID");
+                return;
+            }
+            v = assignment_plan(w, raw);
+            v.set("phase", str("new"));
+        } catch (const std::exception &e) {
+            if (jobs().has(key)) {
+                if (jobs().get(key).get("phase").text() == "blocked" &&
+                    count(jobs().get(key), "worker") == w.number)
+                    return;
+                throw;
+            }
+            // The server has already allocated the key. Keep it visible,
+            // stop refilling its worker and never append unvalidated input.
+            v = object();
+            v.set("phase", str("blocked"));
+            v.set("error", str(e.what()));
+            auto fields = object();
+            for (const auto &[name, value] : a)
+                if (name != "pnErrorDetail")
+                    fields.set(name, str(value));
+            v.set("response", std::move(fields));
+        }
+        v.set("original", str(raw));
+        v.set("worker", num(w.number));
+        v.set("queue", str(w.queue));
+        v.set("finished", str(w.finished));
+        jobs().set(key, std::move(v));
+        persist();
+    }
+    static std::string assignment_line(const Fields &a, const std::string &key) {
+        const auto get = [&](const std::string &name, std::string fallback = {}) {
+            auto it = a.find(name);
+            if (it != a.end())
+                return it->second;
+            require(!fallback.empty(), "assignment missing field " + name);
+            return fallback;
+        };
+        auto type = get("w");
+        require(type == "5" || type == "150", "unsupported PrimeNet work type");
+        require(get("A") == "1" && get("b") == "2" && get("c") == "-1", "invalid Mersenne assignment");
+        auto n = get("n");
+        require(integer(n, "assignment exponent") <= 2147483647, "invalid assignment exponent");
+        auto target = key + ",1,2," + n + ",-1,";
+        std::string known;
+        if (a.count("kf") && !a.at("kf").empty()) {
+            auto &factors = a.at("kf");
+            require(factors.find_first_not_of("0123456789,") == factors.npos && factors.front() != ',' &&
+                        factors.back() != ',' && factors.find(",,") == factors.npos,
+                    "invalid assignment factors");
+            known = ",\"" + factors + "\"";
+        }
+        if (type == "150") {
+            require(!known.empty(), "PRPCF requires known factors");
+            auto sf = get("sf", "0"), saved = get("saved", "0");
+            for (auto &value : {sf, saved})
+                require(!value.empty() && value.find_first_not_of("0123456789.") == value.npos,
+                        "invalid PRP sieve parameters");
+            require(get("base", "3") == "3" && get("rt", "5") == "5", "unsupported PRP base or residue type");
+            const auto dc = get("dc", "0");
+            require(dc == "0" || dc == "1" || dc.empty(), "invalid PRP double-check flag");
+            return (dc == "0" ? "PRP=" : "PRPDC=") + target + sf + "," + saved + ",3,5" + known;
+        }
+        auto b1 = get("B1"), b2 = get("B2", "0"), curves = get("CR");
+        integer(b1, "B1");
+        integer(b2, "B2", true);
+        require(integer(curves, "CR") <= UINT32_MAX, "invalid ECM curves");
+        return "ECM2=" + target + b1 + "," + b2 + "," + curves + known;
+    }
+    Json enumerate(const Worker &w, bool restore, const std::string &verify_aid = {}) {
+        auto remote = array();
+        auto cpu = std::to_string(w.number - 1);
+        auto list = [&](size_t index) {
+            return request({{"t", "ga"}, {"c", cpu}, {"a", std::to_string(index)}});
+        };
+        auto total = integer(list(0).at("a"), "assignment count", true);
+        require(total <= 100000, "unexpected assignment count");
+        std::set<std::string> found;
+        for (size_t i = 1; i <= total; ++i) {
+            auto reply = list(i);
+            require(reply.count("k") && hex(reply.at("k"), 32) && reply.count("w"),
+                    "invalid assignment list entry");
+            const auto key = reply.at("w") == "150" ? ecm_prpcf::upper(reply.at("k")) : reply.at("k");
+            require(found.insert(key).second, "duplicate entry in assignment recovery");
+            if (restore || key == verify_aid)
+                remember(w, reply);
+            else {
+                auto item = object();
+                item.set("aid", str(key));
+                item.set("worktype", str(reply.at("w")));
+                if (reply.count("n"))
+                    item.set("exponent", num(integer(reply.at("n"), "exponent")));
+                item.set("tracked", num(jobs().has(key)));
+                remote.items.push_back(std::move(item));
+            }
+        }
+        require(verify_aid.empty() || found.count(verify_aid),
+                "PRPCF assignment is no longer listed for this worker");
+        if (!restore)
+            return remote;
+        // A missing entry alone is never permission to remove work or replay a result.
+        for (auto &[aid, v] : jobs().members)
+            if (count(v, "worker") == w.number && v.get("phase").text() != "accepted" &&
+                v.get("phase").text() != "factored" && !found.count(aid))
+                throw Failure("incomplete assignment list for worker " + std::to_string(w.number));
+        field(field(state, "scheduler"), std::to_string(w.number)).set("pending", num(0));
+        persist();
+        return remote;
+    }
+    void progress(const std::string &aid, Json &job, TaskProgress p, bool force = false) {
+        const int index = int(count(job, "worker"));
+        const auto &w = c.worker(index);
+        const auto phase = job.get("phase").text();
+        if (phase == "blocked" || phase == "accepted" || phase == "factored")
+            return;
+        if (p.blocked && phase != "queued") {
+            job.set("phase", str("blocked"));
+            job.set("error", str("assignment conflicts with existing work"));
+            persist();
+            return;
+        }
+        require(w.queue == job.get("queue").text() && w.finished == job.get("finished").text(),
+                "queue path changed for open assignment " + aid);
+        uint64_t interval = 3600ull * w.options.checkin_hours;
+        const bool prp = is_prp(job);
+        if (prp && !p.error.empty()) {
+            if (force)
+                throw Failure(p.error);
+            return;
+        }
+        const auto checked = count(job, "checked");
+        const bool proof_advanced = !p.proof_phase.empty() &&
+            (p.proof_phase != job.get("reported_proof_phase").text() ||
+             p.proof_done > count(job, "reported_proof_done"));
+        const bool advanced = prp && (p.iterations > count(job, "reported_iterations") || proof_advanced);
+        const auto cadence = std::min<uint64_t>(interval, 60ull * w.options.prp_checkin_minutes);
+        const bool acquired = prp && p.eta && !count(job, "reported_eta");
+        const bool update = (advanced && now >= checked + cadence) || (acquired && now >= checked + 300);
+        const auto promised = count(job, "report_interval");
+        if (phase == "new" || force || update ||
+            now >= checked + (promised ? std::min(interval, promised) : interval)) {
+            if (is_prp(job) && phase == "queued" && !p.active)
+                return;
+            if (is_prp(job) && p.active) {
+                require(!p.blocked, "ambiguous PRP assignment in the local queue");
+                require(p.iterations >= count(job, "reported_iterations"), "PRP progress regressed");
+            }
+            double percent = phase == "new" && !p.active ? 0. : std::min(99.9999, p.percent);
+            const auto next = prp && (advanced || !checked) ? cadence : interval;
+            const auto estimate = (!prp && phase == "new") || !p.eta ? 7ull * 86400 : p.eta;
+            request({{"t", "ap"},
+                     {"k", aid},
+                     {"c", std::to_string(index - 1)},
+                     {"d", std::to_string(next)},
+                     {"e", std::to_string(estimate)},
+                     {"p", std::to_string(percent)}});
+            job.set("checked", num(now));
+            job.set("reported_percent", Json::number(std::to_string(percent)));
+            if (prp) {
+                job.set("reported_iterations", num(phase == "new" && !p.active ? 0 : p.iterations));
+                job.set("reported_proof_phase", str(p.proof_phase));
+                job.set("reported_proof_done", num(p.proof_done));
+                job.set("reported_eta", num(p.eta));
+                job.set("report_interval", num(next));
+            }
+            if (phase == "new")
+                job.set("phase", str("confirmed"));
+            persist();
+        }
+        if (job.get("phase").text() == "confirmed") {
+            std::string err;
+            if (!p.active && !p.finished && !p.first &&
+                !ecm_worktodo_append_unique(w.queue, w.finished, index, job.get("line").text(), err))
+                throw Failure(err);
+            job.set("phase", str("queued"));
+            job.set("queued_at", num(now));
+            persist();
+        }
+    }
+    void refill(int selected = 0) {
+        auto order = selected ? std::vector<int>{selected} : Schedule(c, state, now).ready;
+        for (int n : order) {
+            auto current = Schedule(c, state, now);
+            auto &w = c.worker(n);
+            if (selected) {
+                const auto &row = current.view.items.at(n - 1);
+                auto reason = row.get("status").text();
+                // Explicit single fetch can admit one PRPCF job despite a cold
+                // ETA. Count assigned work already present in the queue too.
+                require(count(row, "open") + current.local_prp[n].size() <
+                            uint64_t(w.options.max_assignments),
+                        "worker assignment limit reached");
+                require(reason == "ready" || ((reason == "unknown_duration" || reason == "prp_sampling") &&
+                                              prp_preference(w.options.work_preference)),
+                        "worker cannot fetch: " + reason);
+                require(now >= count(state.get("scheduler").get(std::to_string(n)), "retry"),
+                        "worker waiting after no work");
+            } else if (std::find(current.ready.begin(), current.ready.end(), n) == current.ready.end())
+                continue;
+            Fields p = {{"t", "ga"}, {"c", std::to_string(n - 1)}};
+            if (w.options.min_exponent)
+                p["min"] = std::to_string(w.options.min_exponent);
+            if (w.options.max_exponent)
+                p["max"] = std::to_string(w.options.max_exponent);
+            auto &scheduler = field(state, "scheduler");
+            const auto turn = count(scheduler, "sequence") + 1;
+            scheduler.set("sequence", num(turn));
+            auto &slot = field(scheduler, std::to_string(n));
+            slot.set("pending", num(1));
+            slot.set("turn", num(turn));
+            persist();
+            Fields answer;
+            try {
+                answer = request(std::move(p));
+            } catch (const Denied &e) {
+                slot.set("pending", num(0));
+                if (e.code != 40) {
+                    persist();
+                    throw;
+                }
+                slot.set("retry", num(now + 300));
+                persist();
+                continue;
+            }
+            remember(w, answer);
+            slot.set("pending", num(0));
+            persist();
+            const auto key = answer.count("w") && answer.at("w") == "150" ? ecm_prpcf::upper(answer.at("k"))
+                                                                          : answer.at("k");
+            auto actual = Schedule(c, state, now);
+            progress(key, field(jobs(), key), actual.progress[key]);
+        }
+    }
+    // This opt-in path is the only way a manually assigned PRP enters the
+    // journal. Reporting progress can transfer the AID within a PrimeNet account.
+    void adopt_prp(const Worker &w, const std::vector<std::string> &lines) {
+        std::map<std::string, Json> candidates;
+        auto probe = state;
+        for (const auto &line : lines) {
+            auto job = assignment_plan(w, line);
+            const auto key = job.get("aid").text();
+            require(is_prp(job) && hex(key, 32) && !jobs().has(key) && !candidates.count(key),
+                    "duplicate or invalid existing PRPCF assignment");
+            job.set("original", str(line));
+            job.set("worker", num(w.number));
+            job.set("queue", str(w.queue));
+            job.set("finished", str(w.finished));
+            job.set("phase", str("queued"));
+            job.set("origin", str("worktodo"));
+            field(probe, "jobs").set(key, job);
+            candidates.emplace(key, std::move(job));
+        }
+        if (candidates.empty())
+            return;
+        auto checked = Schedule(c, probe, now);
+        for (auto &[key, job] : candidates) {
+            auto &p = checked.progress[key];
+            require(p.active && !p.finished && !p.blocked,
+                    "existing PRPCF assignment changed or conflicts with local work");
+            progress(key, job, p, true);
+            jobs().set(key, std::move(job));
+            persist();
+        }
+    }
+    void stage(const Result &r, bool manual, const std::set<std::string> &baseline = {}) {
+        if (outbox().has(r.key))
+            return;
+        auto selected = array();
+        for (auto &identity : r.identities) {
+            if (baseline.count(identity))
+                continue;
+            const auto [it, inserted] = by_identity.emplace(identity, r.key);
+            if (inserted)
+                selected.items.push_back(str(identity));
+            else if (it->second != r.key && r.kind == "F" && jobs().has(r.aid) &&
+                     matches(jobs().get(r.aid), r)) {
+                auto &original = field(outbox(), it->second);
+                if (original.get("aid").text() != r.aid)
+                    field(original, "also_found").set(r.aid, num(1));
+            }
+        }
+        if (selected.items.empty())
+            return;
+        auto v = object();
+        v.set("kind", str(r.kind));
+        v.set("identities", std::move(selected));
+        v.set("aid", str(r.aid));
+        v.set("payload", str(r.raw));
+        v.set("state", str("ready"));
+        if (manual)
+            v.set("manual", num(1));
+        else
+            queue_proof(c, jobs(), v, r);
+        outbox().set(r.key, std::move(v));
+    }
+    // Only the simulator has a direct receipt ledger. Explicit recovery can
+    // adopt a positive receipt, but absence never authorizes resubmission.
+    void recover_receipts() {
+        for (auto &[key, v] : outbox().members) {
+            if (v.get("state").text() != "unknown" || !server.received(v.get("receipt_key").text(key)))
+                continue;
+            const auto aid = v.get("aid").text();
+            v.set("state", str("accepted"));
+            v.set("when", str(timestamp()));
+            if (count(v, "done") && jobs().has(aid))
+                field(jobs(), aid).set("phase", str("accepted"));
+        }
+        persist();
+    }
+    static bool matches(const Json &job, const Result &r) {
+        if (is_prp(job) != (r.kind == "PRP") || r.params.at("n") != job.get("exponent").text() ||
+            r.params.at("A") != "1" || r.params.at("b") != "2" || r.params.at("c") != "-1")
+            return false;
+        if (!is_prp(job))
+            return r.params.at("B1") == job.get("b1").text() &&
+                   integer(r.params.at("CR"), "curves") <= count(job, "curves");
+        auto sorted = [](const Json &factors) {
+            std::vector<std::string> values;
+            for (auto &f : factors.items)
+                values.push_back(f.text());
+            std::sort(values.begin(), values.end());
+            return values;
+        };
+        auto row = parse(r.raw);
+        return r.params.at("base") == "3" && (!row.has("residue-type") || count(row, "residue-type") == 5) &&
+               sorted(row.get("known-factors")) == sorted(job.get("known"));
+    }
+
+    void send_one(Result &r, bool close) {
+        auto &record = field(outbox(), r.key);
+        if (record.has("recovered_fft_length")) {
+            auto message = parse(r.raw);
+            const auto length = count(record, "recovered_fft_length");
+            require(length && length <= INT32_MAX && r.kind == "PRP" && !message.has("fft-length") &&
+                        !message.has("checksum"),
+                    "invalid PRP length recovery");
+            message.set("fft-length", num(length));
+            r.params["m"] = message.dump();
+            r.params["fftlen"] = std::to_string(length);
+        }
+        r.params["d"] = close ? "1" : "0";
+        record.set("state", str("sending"));
+        record.set("done", num(close));
+        record.set("receipt_key", str(id(r.params.at("m"))));
+        persist();
+        try {
+            request(r.params);
+        } catch (const Denied &e) {
+            record.set("state", str(e.retryable() || e.stop() ? "ready" : "denied"));
+            if (!e.retryable() && !e.stop()) {
+                record.set("error", num(e.code));
+                record.set("detail", str(e.what()));
+            }
+            persist();
+            throw;
+        } catch (const Uncertain &) {
+            record.set("state", str("unknown"));
+            persist();
+            throw;
+        } catch (const Failure &) {
+            record.set("state", str("ready"));
+            persist();
+            throw;
+        }
+        record.set("state", str("accepted"));
+        record.set("when", str(timestamp()));
+        if (close && jobs().has(r.aid))
+            field(jobs(), r.aid).set("phase", str("accepted"));
+        persist();
+    }
+
+    // Only an explicit request may retry a confirmed parameter rejection.
+    // Never reclassify an unknown, accepted, historical or unrelated record.
+    void retry_prp(const Worker &w, unsigned exponent, unsigned fft_length, const Scan &scan) {
+        require(c.options.auto_upload && c.types.count("PRP"), "enable automatic PRP submissions first");
+        const Result *selected = nullptr;
+        for (const auto &r : scan.rows) {
+            if (r.kind != "PRP" || r.aid.empty() || r.params.at("n") != std::to_string(exponent))
+                continue;
+            const auto &v = outbox().get(r.key);
+            const auto &job = jobs().get(r.aid);
+            if (v.get("state").text() != "denied" || v.get("error").text() != "7" || v.has("manual") ||
+                count(job, "worker") != w.number)
+                continue;
+            require(!selected && v.get("aid").text() == r.aid && v.get("payload").text() == r.raw &&
+                        count(v, "done") == 1 && job.get("phase").text() == "queued" && matches(job, r) &&
+                        r.submission == w.submission,
+                    "ambiguous or mismatched rejected PRPCF result");
+            selected = &r;
+        }
+        require(selected, "no matching PRPCF parameter rejection");
+        auto result = *selected;
+        auto schedule = Schedule(c, state, now);
+        const auto &progress = schedule.progress[result.aid];
+        require(progress.finished && !progress.active && !progress.blocked,
+                "PRPCF has no unambiguous local completion");
+        enumerate(w, false, result.aid);
+        auto &receipt = field(outbox(), result.key);
+        if (fft_length) {
+            require(!result.params.count("fftlen") && fft_length <= INT32_MAX &&
+                        (!receipt.has("recovered_fft_length") ||
+                         count(receipt, "recovered_fft_length") == fft_length),
+                    "cannot override an existing FFT length");
+            receipt.set("recovered_fft_length", num(fft_length));
+        }
+        if (!receipt.has("proof"))
+            queue_proof(c, jobs(), receipt, result);
+        auto &fields = receipt.members;
+        fields.erase(std::remove_if(fields.begin(), fields.end(),
+                                    [](const auto &f) { return f.first == "error" || f.first == "detail"; }),
+                     fields.end());
+        send_one(result, true);
+    }
+
+    void send_results(const std::set<std::string> *selection = nullptr) {
+        std::map<std::string, std::vector<Result>> groups;
+        std::set<std::string> hold;
+        std::vector<Result> hits;
+        for (auto &[key, v] : outbox().members) {
+            const auto tag = v.get("state").text(), aid = v.get("aid").text();
+            if (tag == "accepted")
+                continue;
+            if (tag != "ready" || !c.types.count(v.get("kind").text()) ||
+                (selection ? !selection->count(key) : v.has("manual"))) {
+                if (!aid.empty() && tag != "ready")
+                    hold.insert(aid);
+                continue;
+            }
+            auto r = decode(v.get("payload").text());
+            require(r.key == key && r.aid == aid, "outbox identity mismatch");
+            if (jobs().has(aid)) {
+                auto &job = jobs().get(aid);
+                auto phase = job.get("phase").text();
+                if (phase == "new" || phase == "confirmed")
+                    continue;
+                if (phase == "blocked" || (phase == "accepted" && r.kind != "F") || !matches(job, r)) {
+                    v.set("state", str("review"));
+                    v.set("error", str("assignment/result mismatch"));
+                    hold.insert(aid);
+                    continue;
+                }
+            }
+            if (r.kind == "F") {
+                try {
+                    r.select_factors(v.get("identities"));
+                } catch (const std::exception &error) {
+                    v.set("state", str("review"));
+                    v.set("error", str(error.what()));
+                    if (!aid.empty())
+                        hold.insert(aid);
+                    continue;
+                }
+                hits.push_back(std::move(r));
+            } else
+                groups[aid].push_back(std::move(r));
+        }
+        // A discovery is independent of any completion or progress report.
+        // In particular a cofactor handoff must not delay a Stage1 hit.
+        for (auto &r : hits)
+            send_one(r, false);
+        auto schedule = Schedule(c, state, now);
+        for (auto &[aid, rows] : groups) {
+            if (hold.count(aid))
+                continue;
+            const bool managed = jobs().has(aid);
+            auto &p = schedule.progress[aid];
+            std::stable_partition(rows.begin(), rows.end(), [](const auto &r) { return r.kind == "S1-NF"; });
+            for (auto &r : rows) {
+                const bool final = r.kind != "S1-NF";
+                if (managed && final && (p.active || p.blocked || (r.kind == "NF" && !p.finished)))
+                    continue;
+                send_one(r, final && (aid.empty() || &r == &rows.back()));
+            }
+        }
+        // A local factor-only finish frees the worker but neither closes nor
+        // returns the AID. A later real Stage2 NF can still close it.
+        std::set<std::string> reported, pending;
+        for (const auto &[key, item] : outbox().members) {
+            const auto record = [&](const std::string &aid) {
+                if (aid.empty())
+                    return;
+                if (item.get("state").text() != "accepted")
+                    pending.insert(aid);
+                else if (item.get("kind").text() == "F")
+                    reported.insert(aid);
+            };
+            record(item.get("aid").text());
+            for (const auto &other : item.get("also_found").members)
+                record(other.first);
+        }
+        for (const auto &aid : reported) {
+            if (!jobs().has(aid) || pending.count(aid))
+                continue;
+            auto &job = field(jobs(), aid);
+            auto &p = schedule.progress[aid];
+            if (job.get("phase").text() == "queued" && !p.active && !p.blocked &&
+                (p.finished || p.source_done))
+                job.set("phase", str("factored"));
+        }
+        persist();
+    }
+    Json view(const Scan &scan, const std::string &error = {}) {
+        Schedule schedule(c, state, now);
+        auto result = object();
+        result.set("mode", str(c.options.transport));
+        if (state.has("server_computer"))
+            result.set("computer", state.get("server_computer"));
+        result.set("time", str(timestamp()));
+        result.set("last_sync_utc", state.get("last_sync_utc"));
+        result.set("workers", schedule.view);
+        result.set("invalid", num(scan.invalid));
+        result.set("excluded", num(scan.excluded));
+        if (!error.empty())
+            result.set("error", str(error));
+        auto assignments = array(), counts = object(), issues = array();
+        for (auto &[aid, v] : jobs().members) {
+            if (v.get("phase").text() == "accepted")
+                continue;
+            auto info = object();
+            info.set("aid", str(aid));
+            for (auto key : {"worker", "phase", "exponent", "curves", "b1", "error", "checked", "prp",
+                             "reported_percent", "reported_iterations", "reported_eta", "report_interval"})
+                if (v.has(key))
+                    info.set(key, v.get(key));
+            auto &p = schedule.progress[aid];
+            info.set("in_queue", num(p.source_present && !p.blocked));
+            info.set("stage1", num(p.first));
+            info.set("stage2", num(p.second));
+            info.set("eta", num(p.eta));
+            if (is_prp(v)) {
+                info.set("iterations", num(p.iterations));
+                info.set("percent", Json::number(std::to_string(p.percent)));
+                info.set("iter_per_s", Json::number(std::to_string(p.rate)));
+                info.set("rate_source", str(p.rate_source));
+                info.set("remaining", num(p.remaining));
+                info.set("proof_seconds", num(p.proof_seconds));
+                if (!p.proof_phase.empty()) {
+                    info.set("proof_phase", str(p.proof_phase));
+                    info.set("proof_done", num(p.proof_done));
+                    info.set("proof_total", num(p.proof_total));
+                }
+                if (!p.error.empty())
+                    info.set("error", str(p.error));
+            }
+            assignments.items.push_back(std::move(info));
+        }
+        for (auto &[id, v] : outbox().members) {
+            auto tag = v.get("state").text();
+            counts.set(tag, num(count(counts, tag) + 1));
+            if (tag != "accepted" && tag != "ready") {
+                auto issue = object();
+                issue.set("id", str(id));
+                issue.set("aid", v.get("aid"));
+                issue.set("state", str(tag));
+                if (v.has("error"))
+                    issue.set("error", v.get("error"));
+                if (v.has("detail"))
+                    issue.set("detail", v.get("detail"));
+                issues.items.push_back(std::move(issue));
+            }
+        }
+        result.set("jobs", std::move(assignments));
+        result.set("outbox", std::move(counts));
+        result.set("issues", std::move(issues));
+        result.set("proofs", proof_status(state));
+        save(c.dir / "status.json", result);
+        return result;
+    }
+
+  public:
+    explicit Cycle(Config &config) : c(config), state(read_state(config)), server(config) {
+        if (!state.has("version"))
+            return;
+        for (auto &[key, item] : outbox().members) {
+            // Migrate saved simulation journals without replaying accepted or uncertain requests.
+            if (item.get("kind").text() == "S1-F")
+                item.set("kind", str("F"));
+            if (!item.has("identities")) {
+                auto list = array();
+                if (item.get("kind").text() == "F") {
+                    const auto r = decode(item.get("payload").text());
+                    for (auto &identity : r.identities)
+                        list.items.push_back(str(identity));
+                } else
+                    list.items.push_back(str(key));
+                item.set("identities", std::move(list));
+            }
+            for (const auto &identity : item.get("identities").items)
+                by_identity.emplace(identity.text(), key);
+            if (item.get("state").text() == "review" && item.get("kind").text() == "NF" &&
+                item.get("error").text() == "B2 exceeds per-curve coverage") {
+                item.set("state", str("ready"));
+                auto &fields = item.members;
+                fields.erase(
+                    std::remove_if(fields.begin(), fields.end(), [](auto &f) { return f.first == "error"; }),
+                    fields.end());
+            }
+        }
+    }
+    Json run(Operation operation, int worker, unsigned exponent, unsigned fft_length) {
+        const bool recover = operation == Operation::recover;
+        const bool routine = recover || operation == Operation::sync;
+        Scan scan(c);
+        start(scan);
+        if (routine && c.options.auto_upload) {
+            std::set<std::string> excluded;
+            for (auto &key : state.get("baseline").items)
+                excluded.insert(key.text());
+            for (auto &row : scan.rows)
+                if (c.types.count(row.kind) && !excluded.count(row.key) &&
+                    row.time >= state.get("activation").text())
+                    stage(row, false, excluded);
+        }
+        persist();
+        try {
+            if (server.offline())
+                throw Failure("simulated offline");
+            if (operation == Operation::proofs || operation == Operation::retry_prp)
+                require(count(state, "registered") != 0, "register before retrying submissions");
+            else
+                register_client();
+            Json remote;
+            if (operation == Operation::retry_prp) {
+                retry_prp(c.worker(worker), exponent, fft_length, scan);
+            } else if (operation == Operation::assignments) {
+                remote = enumerate(c.worker(worker), false);
+            } else if (operation == Operation::fetch) {
+                // After a lost ga or ap response finish the previous request first.
+                const auto &w = c.worker(worker);
+                bool resumed = count(state.get("scheduler").get(std::to_string(worker)), "pending") != 0;
+                if (resumed)
+                    enumerate(w, true);
+                auto schedule = Schedule(c, state, now);
+                for (auto &[aid, job] : jobs().members) {
+                    const auto phase = job.get("phase").text();
+                    if (count(job, "worker") == worker && (phase == "new" || phase == "confirmed")) {
+                        progress(aid, job, schedule.progress[aid]);
+                        resumed = true;
+                    }
+                }
+                if (!resumed)
+                    refill(worker);
+            } else if (routine || operation == Operation::progress || operation == Operation::adopt_prp) {
+                if (recover && !c.live())
+                    recover_receipts();
+                if (routine) {
+                    for (auto &w : c.workers)
+                        if (recover || count(state.get("scheduler").get(std::to_string(w.number)), "pending"))
+                            enumerate(w, true);
+                    if (c.options.auto_upload)
+                        send_results();
+                }
+                auto schedule = Schedule(c, state, now);
+                for (auto &[aid, job] : jobs().members) {
+                    if (!routine && (count(job, "worker") != worker || job.get("phase").text() != "queued"))
+                        continue;
+                    bool unknown =
+                        std::any_of(outbox().members.begin(), outbox().members.end(), [&](const auto &entry) {
+                            return entry.second.get("aid").text() == aid &&
+                                   entry.second.get("state").text() == "unknown";
+                        });
+                    if (!unknown)
+                        progress(aid, job, schedule.progress[aid]);
+                }
+                if (operation == Operation::adopt_prp)
+                    adopt_prp(c.worker(worker), schedule.local_prp[worker]);
+                if (routine)
+                    refill();
+            }
+            if (routine || operation == Operation::proofs)
+                exchanged |= upload_proofs(
+                    c, state, now, operation == Operation::proofs, [&] { check_active(); },
+                    [&] { persist(); });
+            if (exchanged)
+                state.set("last_sync_utc", str(timestamp()));
+            persist();
+            auto last = state.get("last_sync_utc").text();
+            if (!last.empty() && c.options.last_sync_utc != last) {
+                check_active();
+                c.toml.set("primenet", "last_sync_utc", last);
+                std::string err;
+                if (!c.toml.save(err))
+                    throw Failure(err);
+            }
+            auto summary = view(scan);
+            if (remote.type == 'a')
+                summary.set("remote", std::move(remote));
+            return summary;
+        } catch (const std::exception &e) {
+            view(scan, e.what());
+            throw;
+        }
+    }
+    Json manual(const Range &range) {
+        auto from = utc(range.from), to = utc(range.to);
+        require(from <= to, "history range is reversed");
+        Scan scan(c);
+        auto result = object(), rows = array();
+        auto fingerprint = c.path.u8string() + "\n" + c.options.transport + "\n" + c.login_id() + "\n" +
+                           c.user + "\n" + c.computer + "\n" + from + to + c.options.upload_types;
+        std::set<std::string> selected;
+        auto listed = by_identity;
+        for (auto &r : scan.rows) {
+            const auto &v = state.get("outbox").get(r.key);
+            if (!c.types.count(r.kind) || r.time < from || r.time > to ||
+                (v.has("state") && v.get("state").text() != "ready"))
+                continue;
+            bool include = false;
+            for (auto &identity : r.identities)
+                if (listed.emplace(identity, r.key).first->second == r.key) {
+                    include = true;
+                    fingerprint += "|" + identity;
+                }
+            if (!include)
+                continue;
+            auto row = object();
+            row.set("time", str(r.time));
+            row.set("kind", str(r.kind));
+            row.set("aid", str(r.aid));
+            row.set("exponent", str(r.params.at("n")));
+            rows.items.push_back(std::move(row));
+            fingerprint += "\n" + r.key;
+            selected.insert(r.key);
+        }
+        result.set("count", num(rows.items.size()));
+        result.set("rows", std::move(rows));
+        result.set("token", str(id(fingerprint)));
+        if (range.confirmation.empty())
+            return result;
+        require(!selected.empty() && range.confirmation == id(fingerprint),
+                "selection changed or no results: preview the range again");
+        start(scan);
+        for (auto &r : scan.rows)
+            if (selected.count(r.key))
+                stage(r, true);
+        persist();
+        try {
+            register_client();
+            send_results(&selected);
+        } catch (const std::exception &e) {
+            view(scan, e.what());
+            throw;
+        }
+        return view(scan);
+    }
+};
+ecm_io::FileLock lock_cycle(const Config &c) {
+    c.check_enabled();
+    fs::create_directories(c.dir);
+    return ecm_io::FileLock((c.dir / "cycle").u8string());
+}
+} // namespace
+Json synchronize(Config &c, Operation operation, int worker, unsigned exponent, unsigned fft_length) {
+    auto lock = lock_cycle(c);
+    return Cycle(c).run(operation, worker, exponent, fft_length);
+}
+Json history(Config &c, const Range &range) {
+    auto lock = lock_cycle(c);
+    return Cycle(c).manual(range);
+}
+Json status(const Config &c) {
+    auto path = c.dir / "status.json";
+    return fs::exists(path) ? parse(ecm_io::read_file(path)) : object();
+}
+} // namespace primenet

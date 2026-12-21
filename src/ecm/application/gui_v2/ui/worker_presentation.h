@@ -53,7 +53,13 @@ inline Stage2Batch stage1_ntt_batch(const ecmgui::Stage1NttStatus& s) {
         out.label+="  ETA "+eta_text(s.batch_eta_s);
     return out;
 }
-inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker) {
+inline const char* proof_phase_name(const std::string& phase, bool zh) {
+    if (phase=="prepare") return text("prp.prepare",zh);
+    if (phase=="fold") return text("prp.fold",zh);
+    if (phase=="verify") return text("prp.verify",zh);
+    return text("prp.complete",zh);
+}
+inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker,bool zh=false) {
     Stage2Batch out;
     const auto& progress=worker.progress;
     if (!progress.pm1 && !progress.prp) return out;
@@ -61,6 +67,12 @@ inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker) {
     const auto active=worker.stage1_execution.details.find("active");
     out.visible=true;
     out.fraction=static_cast<float>(std::clamp(progress.pct/100.,0.,1.));
+    if (!progress.proof_phase.empty()) {
+        out.label="M"+std::to_string(progress.proof_exponent)+"  "+proof_phase_name(progress.proof_phase,zh);
+        if (progress.proof_phase!="prepare")
+            out.label+="  "+std::to_string(progress.pm1_done)+" / "+std::to_string(progress.pm1_total);
+        return out;
+    }
     out.label="Pminus1 1";
     if (active!=worker.stage1_execution.details.end() && count!=worker.stage1_execution.details.end() && count->second!="1")
         out.label="Pminus1 "+active->second+" / "+count->second;
@@ -82,6 +94,10 @@ inline WorkerProgress worker_progress(const ecmgui::WorkerView& worker,bool zh) 
         if(p.curves_total&&(worker.stage2||!worker.stage1_ntt.valid))std::snprintf(text,sizeof(text),"%llu / %llu  (%.1f%%)",p.curves_done,p.curves_total,pct);
         else std::snprintf(text,sizeof(text),"%.1f%%",pct);
         out.label=text;
+        if(!p.proof_phase.empty()) {
+            out.label=proof_phase_name(p.proof_phase,zh);
+            if(p.proof_phase!="prepare")out.label+=std::string(" ")+text;
+        }
         if(std::isfinite(p.s_per_curve)&&p.s_per_curve>0){
             std::snprintf(text,sizeof(text),"%.2f",p.s_per_curve);out.speed=text;
         }

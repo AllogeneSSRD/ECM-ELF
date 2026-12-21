@@ -4,6 +4,7 @@
 #include "../generated/business_options.h"
 #include "../ui/probability_presets.h"
 #include "../ui/curve_selector.h"
+#include "../ui/queue_order.h"
 #include "../ui/chart.h"
 #include "../ui/navigation.h"
 #include "../ui/i18n.h"
@@ -738,7 +739,9 @@ bool App::edit_business(const std::string& table,const std::string& key,const st
                 throw std::runtime_error("Value outside schema range: " + std::string(field->domain));
         }
         if (type == "bool") ecm_config::boolean(binding, key.c_str());
-        if (type == "int") { int n = 0; ecm_config::assign_value(n, binding); }
+        if (type == "int" && !ecm_config::queue_order_array(*address.option,binding)) {
+            int n = 0; ecm_config::assign_value(n, binding);
+        }
         if (type == "u32") { uint32_t n = 0; ecm_config::assign_value(n, binding); }
         if (type == "u64") ecm_config::unsigned_integer(binding, key.c_str());
         if (type == "float" || type == "double") { double n = 0; ecm_config::assign_value(n, binding); }
@@ -968,7 +971,7 @@ void App::draw_settings(bool zh) {
     {
         ImGui::SeparatorText(ecmgui_v2::ui::text("navigation_and_right_tabs",zh));
         ImGui::TextWrapped("%s",ecmgui_v2::ui::text("settings.navigation_hint",zh));
-        for(int i=0;i<8;++i){if(i==5)continue;ImGui::PushID(i);bool right=ui::pinned(state.ui_right_pages,i);
+        for(int i=0;i<9;++i){if(i==5)continue;ImGui::PushID(i);bool right=ui::pinned(state.ui_right_pages,i);
             if(ecmgui_v2::ui::checkbox(ui::page_name(i,zh),&right))move_page(i,right);ImGui::PopID();}
         if(ImGui::Button(ecmgui_v2::ui::text("restore_default_layout",zh))){state.ui_right_pages=0;state.ui_right_visible=true;state.ui_inspector=true;state.ui_logs=true;reset_layout=true;}
         if(ImGui::Button(ecmgui_v2::ui::text("save_layout",zh)))save_preferences();
@@ -1142,16 +1145,18 @@ void App::draw_settings(bool zh) {
         const std::string_view conversion=address.option?address.option->conversion:"";
         const bool converted_enum=conversion.substr(0,5)=="enum:";
         const bool converted_bool=!conversion.empty()&&!converted_enum;
+        const bool order=address.option&&std::string_view(address.option->toml_key)=="queue_order";
         if(option){
-            const std::string domain=converted_enum?"["+std::string(conversion.substr(5))+"]":
+            const std::string domain=order?option->domain:converted_enum?"["+std::string(conversion.substr(5))+"]":
                 converted_bool?"[false|true]":option->domain;
             ImGui::TextWrapped("%s\n%s: %s | %s",ui::text(option->description_key,zh),ecmgui_v2::ui::text("type",zh),
-                converted_enum?"string":converted_bool?"bool":option->type,domain.c_str());
+                order?"string | string[]":converted_enum?"string":converted_bool?"bool":option->type,domain.c_str());
         }
         const bool boolean=option&&(converted_bool||std::string_view(option->type)=="bool");
         const bool toggle=option&&(boolean||(!converted_enum&&std::string_view(option->domain)=="[0|1]"));
         if(toggle){settings_bool=std::string(edit_value)=="true"||std::string(edit_value)=="1";if(ecmgui_v2::ui::checkbox(ecmgui_v2::ui::text("enabled",zh),&settings_bool))std::snprintf(edit_value,sizeof(edit_value),"%s",boolean?(settings_bool?"true":"false"):(settings_bool?"1":"0"));}
         else ImGui::InputText(ecmgui_v2::ui::text("value",zh),edit_value,sizeof(edit_value));
+        if(order)ui::queue_order_editor(edit_value,sizeof(edit_value),address.option->conversion,zh);
         if(ImGui::Button(ecmgui_v2::ui::text("stage_edit",zh))&&!edit_business(edit_table,edit_key,edit_value))toast(status,true);ImGui::SameLine();if(ui::button("save-workflow",ecmgui_v2::ui::text("save_workflow",zh),ui::ButtonKind::Primary,ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f),ImGui::GetStyle().FontScaleDpi)&&!save_business())toast(status,true);
         ImGui::SameLine();if(ImGui::Button(ecmgui_v2::ui::text("reload_discard_edits",zh)))load_config(config_path);
         if(config.dirty())ImGui::TextUnformatted(ecmgui_v2::ui::text("unsaved_workflow_changes",zh));

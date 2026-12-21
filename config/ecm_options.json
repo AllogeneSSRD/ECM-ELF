@@ -6,9 +6,454 @@
     "stage1": "Stage1Values",
     "stage2": "Stage2Values",
     "gui": "GuiValues",
-    "worker": "WorkerValues"
+    "worker": "WorkerValues",
+    "primenet": "PrimeNetValues"
   },
   "options": [
+    {
+      "owner": "primenet",
+      "key": "enabled",
+      "field": "enabled",
+      "type": "bool",
+      "default": false,
+      "parser": "strict",
+      "domain": "[false|true|0|1]",
+      "fx": "primenet",
+      "description": [
+        "Enable PrimeNet synchronization using the selected transport. Defaults to local simulation.",
+        "启用 PrimeNet 同步。默认使用本地模拟，联网须显式选择 https。"
+      ],
+      "template_level": "core",
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "transport",
+      "field": "transport",
+      "type": "string",
+      "default": "simulation",
+      "parser": "enum",
+      "domain": "[simulation|https]",
+      "fx": "primenet",
+      "description": [
+        "simulation uses local files only. With enabled=true, https contacts PrimeNet for registration, assignments, progress and selected results. Use separate workflows for tests and real work.",
+        "simulation 仅使用本地文件。启用同步并选择 https 后会向 PrimeNet 注册、领取任务、报告进度和提交所选结果。测试与真实工作请使用独立工作流。"
+      ],
+      "values": ["simulation", "https"],
+      "template_level": "core",
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "user_id",
+      "field": "user_id",
+      "type": "string",
+      "default": "",
+      "parser": "strict",
+      "domain": "<string>",
+      "fx": "primenet",
+      "description": [
+        "PrimeNet login ID for registration. Leave empty to use [shared].user. Result JSON keeps the configured result name. Store real IDs in the local workflow only.",
+        "PrimeNet 注册用的登录 ID。留空时沿用 [shared].user。结果 JSON 保留原署名。真实 ID 只填入本地工作流配置。"
+      ],
+      "template_level": "core",
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "auto_fetch",
+      "field": "auto_fetch",
+      "type": "bool",
+      "default": true,
+      "parser": "strict",
+      "domain": "[false|true|0|1]",
+      "fx": "primenet",
+      "description": [
+        "Allow a Stage1 worker to accept assignments.",
+        "允许 Stage1 worker 自动领取任务。"
+      ],
+      "template_level": "core"
+    },
+    {
+      "owner": "primenet",
+      "key": "auto_upload",
+      "field": "auto_upload",
+      "type": "bool",
+      "default": true,
+      "parser": "strict",
+      "domain": "[false|true|0|1]",
+      "fx": "primenet",
+      "description": [
+        "Report new eligible JSON results over the selected transport.",
+        "按选定的通信方式提交符合条件的新 JSON 结果。"
+      ],
+      "template_level": "core",
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "auto_upload_proofs",
+      "field": "auto_upload_proofs",
+      "type": "bool",
+      "default": true,
+      "parser": "strict",
+      "domain": "[false|true|0|1]",
+      "fx": "primenet",
+      "description": [
+        "Upload verified PRP proof files after the corresponding JSON result is accepted. Requires auto_upload and PRP. Keep local files after upload.",
+        "PRP 结果收到成功回执后自动上传校验通过的 proof，需同时开启 auto_upload 并选择 PRP。上传后保留本地文件。"
+      ],
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "proof_chunk_mib",
+      "field": "proof_chunk_mib",
+      "type": "int",
+      "default": 7,
+      "parser": "strict",
+      "domain": "[1..8]",
+      "fx": "primenet",
+      "description": [
+        "Maximum proof upload chunk size in MiB.",
+        "每个 proof 上传分块的大小上限，单位为 MiB。"
+      ],
+      "global_only": true,
+      "minimum": 1,
+      "maximum": 8
+    },
+    {
+      "owner": "primenet",
+      "key": "prp_checkin_minutes",
+      "field": "prp_checkin_minutes",
+      "type": "int",
+      "default": 15,
+      "parser": "strict",
+      "domain": "[5..1440]",
+      "fx": "primenet",
+      "description": [
+        "Report advancing PRPCF work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours.",
+        "PRPCF 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。"
+      ],
+      "global_only": true,
+      "minimum": 5,
+      "maximum": 1440
+    },
+    {
+      "owner": "primenet",
+      "key": "upload_types",
+      "field": "upload_types",
+      "type": "string_array",
+      "default": [
+        "F",
+        "NF",
+        "PRP"
+      ],
+      "parser": "legacy",
+      "domain": "[F,NF,PRP,S1-NF]",
+      "fx": "primenet",
+      "description": [
+        "F reports factors from either stage. NF reports Stage2 only. PRP includes C and P. Add S1-NF for Stage1 no-factor results. An empty array disables all types.",
+        "F 提交两个阶段的因子，NF 仅提交 Stage2 无因子结果，PRP 包括 C 和 P。可选 S1-NF 提交 Stage1 无因子结果。空数组关闭全部类型。"
+      ],
+      "template_level": "core",
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "computer_guid",
+      "field": "computer_guid",
+      "type": "string",
+      "default": "",
+      "parser": "strict",
+      "domain": "<string>",
+      "fx": "primenet",
+      "description": [
+        "Computer GUID confirmed by PrimeNet after HTTPS registration. Managed by the client. Keep the GUID and the matching state directory private.",
+        "HTTPS 注册成功后由客户端记录 PrimeNet 确认的电脑 GUID。请勿分享此标识及配套状态目录。"
+      ],
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "last_sync_utc",
+      "field": "last_sync_utc",
+      "type": "string",
+      "default": "",
+      "parser": "strict",
+      "domain": "<string>",
+      "fx": "primenet",
+      "description": [
+        "Last successful synchronization in UTC, maintained by the client.",
+        "客户端维护的上次同步成功时间，使用 UTC。"
+      ],
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "keep_running",
+      "field": "keep_running",
+      "type": "bool",
+      "default": false,
+      "parser": "strict",
+      "domain": "[false|true|0|1]",
+      "fx": "primenet",
+      "description": [
+        "Leave synchronization running after closing the GUI.",
+        "退出 GUI 后保留同步进程。"
+      ],
+      "global_only": true
+    },
+    {
+      "owner": "primenet",
+      "key": "work_preference",
+      "field": "work_preference",
+      "type": "int",
+      "default": 8,
+      "parser": "enum",
+      "domain": "[5|8|160|161]",
+      "fx": "primenet",
+      "description": [
+        "5 and 8 select ECM on small Mersennes and cofactors. 160 selects PRPCF, 161 selects PRPCF-DC.",
+        "5、8 分别领取小梅森数和余因子 ECM。160 领取 PRPCF 首测，161 领取 PRPCF-DC 复核。"
+      ],
+      "values": [
+        5,
+        8,
+        160,
+        161
+      ]
+    },
+    {
+      "owner": "primenet",
+      "key": "min_exponent",
+      "field": "min_exponent",
+      "type": "int",
+      "default": 0,
+      "parser": "strict",
+      "domain": "[0..2147483647]",
+      "fx": "primenet",
+      "description": [
+        "Lower exponent limit for new assignments, zero omits it.",
+        "新任务指数下限，0 表示不限。"
+      ],
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    {
+      "owner": "primenet",
+      "key": "max_exponent",
+      "field": "max_exponent",
+      "type": "int",
+      "default": 0,
+      "parser": "strict",
+      "domain": "[0..2147483647]",
+      "fx": "primenet",
+      "description": [
+        "Upper exponent limit for new assignments, zero omits it.",
+        "新任务指数上限，0 表示不限。"
+      ],
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    {
+      "owner": "primenet",
+      "key": "ecm_bounds_multiplier",
+      "field": "ecm_bounds_multiplier",
+      "type": "double",
+      "default": 1.0,
+      "parser": "bounded_real",
+      "domain": "[1..20]",
+      "fx": "primenet",
+      "description": [
+        "Multiply assigned B1 before mapping. Up to three decimal places. B2 is delegated to Stage2.",
+        "在映射前乘以此倍率，最多三位小数。任务 B2 写 0，沿用 Stage2 设置。"
+      ],
+      "minimum": 1,
+      "maximum": 20
+    },
+    {
+      "owner": "primenet",
+      "key": "ecm_b1_map",
+      "field": "ecm_b1_map",
+      "type": "string",
+      "default": "builtin",
+      "parser": "enum",
+      "domain": "[builtin|custom|off]",
+      "fx": "primenet",
+      "description": [
+        "Nearest standard B1, custom table, or multiplier only.",
+        "就近映射至标准档位、自定义档位或只应用倍率。"
+      ],
+      "present": "has_map",
+      "values": [
+        "builtin",
+        "custom",
+        "off"
+      ]
+    },
+    {
+      "owner": "primenet",
+      "key": "ecm_b1_levels",
+      "field": "ecm_b1_levels",
+      "type": "u64_array",
+      "default": [],
+      "parser": "legacy",
+      "domain": "<positive integers>",
+      "fx": "primenet",
+      "description": [
+        "Strictly increasing custom B1 values. An empty list restores the standard table.",
+        "严格递增的自定义 B1 表。空数组恢复内置档位。"
+      ],
+      "present": "has_levels"
+    },
+    {
+      "owner": "primenet",
+      "key": "ecm_b1_min_ratio",
+      "field": "ecm_b1_min_ratio",
+      "type": "double",
+      "default": 0.5,
+      "parser": "bounded_real",
+      "domain": "[0.001..1]",
+      "fx": "primenet",
+      "description": [
+        "Minimum custom level divided by scaled B1. Up to three decimal places.",
+        "手动档位与倍率后 B1 的最小比值，最多三位小数。"
+      ],
+      "minimum": 0.001,
+      "maximum": 1
+    },
+    {
+      "owner": "primenet",
+      "key": "ecm_b1_max_ratio",
+      "field": "ecm_b1_max_ratio",
+      "type": "double",
+      "default": 2.0,
+      "parser": "bounded_real",
+      "domain": "[1..1000]",
+      "fx": "primenet",
+      "description": [
+        "Maximum custom level divided by scaled B1. Up to three decimal places.",
+        "手动档位与倍率后 B1 的最大比值，最多三位小数。"
+      ],
+      "minimum": 1,
+      "maximum": 1000
+    },
+    {
+      "owner": "primenet",
+      "key": "ecm_b1_fallback",
+      "field": "ecm_b1_fallback",
+      "type": "string",
+      "default": "builtin",
+      "parser": "enum",
+      "domain": "[builtin|keep]",
+      "fx": "primenet",
+      "description": [
+        "When custom levels miss, try standard levels within the same limits or keep scaled B1.",
+        "手动表未命中时，在相同限制下尝试内置表或保留倍率后的 B1。"
+      ],
+      "values": [
+        "builtin",
+        "keep"
+      ]
+    },
+    {
+      "owner": "primenet",
+      "key": "ecm_min_curves",
+      "field": "ecm_min_curves",
+      "type": "u32",
+      "default": 0,
+      "parser": "strict",
+      "domain": "[0..4294967295]",
+      "fx": "primenet",
+      "description": [
+        "Minimum curves per assignment, zero disables.",
+        "每份分配曲线数下限，0 表示不限。"
+      ],
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    {
+      "owner": "primenet",
+      "key": "ecm_max_curves",
+      "field": "ecm_max_curves",
+      "type": "u32",
+      "default": 0,
+      "parser": "strict",
+      "domain": "[0..4294967295]",
+      "fx": "primenet",
+      "description": [
+        "Maximum curves per assignment, zero disables.",
+        "每份分配曲线数上限，0 表示不限。"
+      ],
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    {
+      "owner": "primenet",
+      "key": "max_assignments",
+      "field": "max_assignments",
+      "type": "int",
+      "default": 2,
+      "parser": "strict",
+      "domain": "[1..1000]",
+      "fx": "primenet",
+      "description": [
+        "Maximum outstanding assignments including Stage2 and pending results.",
+        "每个领取 worker 的未结任务上限，包括 Stage2 和待提交结果。"
+      ],
+      "minimum": 1,
+      "maximum": 1000
+    },
+    {
+      "owner": "primenet",
+      "key": "work_cache_hours",
+      "field": "work_cache_hours",
+      "type": "int",
+      "default": 12,
+      "parser": "strict",
+      "domain": "[0..4320]",
+      "fx": "primenet",
+      "description": [
+        "Local work target in hours. Refill below half. Zero uses only the count limit.",
+        "缓存工时目标，降至一半补领。0 仅按份数补领。"
+      ],
+      "minimum": 0,
+      "maximum": 4320
+    },
+    {
+      "owner": "primenet",
+      "key": "stage2_backlog_hours",
+      "field": "stage2_backlog_hours",
+      "type": "int",
+      "default": 24,
+      "parser": "strict",
+      "domain": "[1..4320]",
+      "fx": "primenet",
+      "description": [
+        "Pause fetching at this many Stage2 hours per receiver. Resume at half.",
+        "接收者的 Stage2 积压工时达到该值时暂停补领，降至一半恢复。"
+      ],
+      "minimum": 1,
+      "maximum": 4320
+    },
+    {
+      "owner": "primenet",
+      "key": "checkin_hours",
+      "field": "checkin_hours",
+      "type": "int",
+      "default": 1,
+      "parser": "strict",
+      "domain": "[1..24]",
+      "fx": "primenet",
+      "description": [
+        "Progress reporting interval in hours.",
+        "进度上报间隔，单位为小时。"
+      ],
+      "global_only": true,
+      "minimum": 1,
+      "maximum": 24
+    },
     {
       "owner": "stage1",
       "key": "workflow_worker_count",
@@ -392,16 +837,14 @@
       "field": "worktodo_priority",
       "type": "int",
       "default": 0,
-      "minimum": 0,
-      "maximum": 2,
-      "domain": "[0|1|2]",
+      "domain": "file_order | stage1_first | stage2_first | [prp, prpdc, pminus1, stage1, stage2]",
       "fx": "queue_order",
-      "parser": "optional_integer",
+      "parser": "queue_order",
       "shared_with": ["stage2"],
       "empty": "0",
       "description": [
-        "file_order follows the queue. stage1_first or stage2_first runs the preferred stage until it has no remaining tasks, then selects the other stage.",
-        "file_order 按文件顺序选任务。stage1_first 和 stage2_first 优先执行对应阶段，直到该阶段没有剩余任务。"
+        "Keep file_order, stage1_first or stage2_first, or supply an ordered array such as [\"prpdc\", \"prp\", \"pminus1\", \"stage1\", \"stage2\"]. In a list, stage1 means ECM Stage1. Ties and omitted types keep file order. Each type may occur once.",
+        "支持 file_order、stage1_first、stage2_first，也可按优先顺序填写字符串数组，如 [\"prpdc\", \"prp\", \"pminus1\", \"stage1\", \"stage2\"]。数组中的 stage1 指 ECM Stage1。同类按文件顺序，未列出的任务按文件顺序排在末尾。类型不可重复。"
       ]
     },
     {
@@ -3984,12 +4427,12 @@
         "key": "nav_order",
         "field": "ui_nav_order",
         "type": "string",
-        "default": "01237456",
-        "max_length": 8,
-        "permutation_of": "01234567",
+        "default": "012374568",
+        "max_length": 9,
+        "permutation_of": "012345678",
         "description": [
-          "Stable page IDs 0..7; ID 5 opens Settings. Legacy seven-page orders append Group Order Factor without resetting the layout.",
-          "稳定页面编号0..7；5打开设置。旧七页排序追加群阶分解页，不重置布局。"
+          "Stable page IDs 0..8; ID 5 opens Settings. Older orders append new pages including PrimeNet without resetting the layout.",
+          "稳定页面编号0..8；5打开设置。旧排序追加新页面（含 PrimeNet），不重置布局。"
         ]
       },
       {
@@ -3999,11 +4442,11 @@
         "type": "int",
         "default": 0,
         "description": [
-          "Selected page: 0 workers, 1 results, 2 generator, 3 probability, 4 GPU, 6 components, 7 Group Order Factor; 5 opens Settings.",
-          "页面：0任务、1结果、2生成器、3概率、4 GPU、6组件、7群阶分解；5打开设置。"
+          "Selected page: 0 workers, 1 results, 2 generator, 3 probability, 4 GPU, 6 components, 7 Group Order Factor, 8 PrimeNet; 5 opens Settings.",
+          "页面：0任务、1结果、2生成器、3概率、4 GPU、6组件、7群阶分解、8 PrimeNet；5打开设置。"
         ],
         "minimum": 0,
-        "maximum": 7
+        "maximum": 8
       },
       {
         "table": "gui",
@@ -4211,7 +4654,7 @@
           "右侧实际页面共用横排标签，关闭后返回导航，至少保留一个实际中央页面；读取旧侧车时移除设置位5。"
         ],
         "minimum": 0,
-        "maximum": 254
+        "maximum": 510
       },
       {
         "table": "gui",
@@ -4224,7 +4667,7 @@
           "右侧停靠区最后激活的实际页面；读取旧设置编号5时改选实际页面。"
         ],
         "minimum": 0,
-        "maximum": 7
+        "maximum": 8
       },
       {
         "table": "gui",

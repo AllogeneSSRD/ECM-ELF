@@ -274,7 +274,8 @@ void ecm_prpcf::select_gpu_batch(GpuOptions& config, const std::vector<unsigned>
     }
 }
 
-void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
+template<class Fn>
+static void with_prp_lane(unsigned p, const ecm_prpcf::GpuOptions& config, Fn use) {
     using namespace ecm_mersenne_ntt;
     using namespace pm1_detail;
     const auto device = config.device;
@@ -282,34 +283,51 @@ void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
     options.type_pm1 = config.type ? config.type : 71;
     options.max_batch = options.max_batch_pm1 = config.batch;
     if (config.batch == 1 && !options.tune_file.empty())
-        options = select_pm1_batch(device, {chain.p}, options, !config.type, false).ntt;
+        options = select_pm1_batch(device, {p}, options, !config.type, false).ntt;
     const unsigned graph = options.window < 0 ? pm1_max_graph_bits : unsigned(options.window);
     if (graph > pm1_max_graph_bits) throw std::invalid_argument("invalid PRP graph width");
-    const auto info = pm1_prpll_plan(device, chain.p, options);
+    const auto info = pm1_prpll_plan(device, p, options);
     PrpllLane lane(device, info, options);
     ecm_ts_fprintf(stderr, "CUDA device=%u PRPLL %s type=%u source=%s graph=%u l2=%d p=%u batch=%u\n",
                    device, info.fft.c_str(), options.type_pm1, options.window >= 0 ? "pm1" : "default",
-                   graph, options.prpll_l2, chain.p, config.batch);
-    double read_ms = 0;
-    auto restore = [&](const Words& value) { lane.upload(Current, value); };
-    restore(chain.state.residue);
-    run_segments(chain, std::max(graph, 1u),
-        [&](unsigned pattern, unsigned width, Boundary boundary) { lane.step(pattern, width, false, boundary); },
-        [&](Slot dest, Slot source) { lane.copy(dest, source); },
-        [&](Slot dest, Slot left, Slot right) { lane.multiply(dest, left, right); },
-        [&](Slot slot) {
-            if (!config.timings) return lane.download(slot);
-            using Clock = std::chrono::steady_clock;
-            ecm_prpll::cuda(cuStreamSynchronize(reinterpret_cast<CUstream>(lane.stream())), "time PRP reads");
-            const auto start = Clock::now();
-            auto value = lane.download(slot);
-            read_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-            if (slot == BlockEnd) {
-                ecm_ts_fprintf(stderr, "PRP read_ms=%.4f p=%u\n", read_ms, chain.p);
-                read_ms = 0;
-            }
-            return value;
-        }, restore);
+                   graph, options.prpll_l2, p, config.batch);
+
+    use(lane, info.length, graph);
+}
+
+void ecm_prpcf::with_gpu_fold(unsigned p, const GpuOptions& config, const FoldWork& work) {
+    using namespace ecm_mersenne_ntt::pm1_detail;
+    with_prp_lane(p, config, [&](auto& lane, unsigned, unsigned) {
+        device_fold(work, "cuda", [&](Slot s, const Words& w) { lane.upload(s, w); }, lane,
+                    [&] { lane.step(0, 1, false); }, [&](Slot s) { return lane.download(s); });
+    });
+}
+
+void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
+    using namespace ecm_mersenne_ntt::pm1_detail;
+    with_prp_lane(chain.p, config, [&](auto& lane, unsigned length, unsigned graph) {
+        chain.fft_length = length;
+        double read_ms = 0;
+        auto restore = [&](const Words& value) { lane.upload(Current, value); };
+        restore(chain.state.residue);
+        run_segments(chain, std::max(graph, 1u),
+            [&](unsigned pattern, unsigned width, Boundary boundary) { lane.step(pattern, width, false, boundary); },
+            [&](Slot dest, Slot source) { lane.copy(dest, source); },
+            [&](Slot dest, Slot left, Slot right) { lane.multiply(dest, left, right); },
+            [&](Slot slot) {
+                if (!config.timings) return lane.download(slot);
+                using Clock = std::chrono::steady_clock;
+                ecm_prpll::cuda(cuStreamSynchronize(reinterpret_cast<CUstream>(lane.stream())), "time PRP reads");
+                const auto start = Clock::now();
+                auto value = lane.download(slot);
+                read_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                if (slot == BlockEnd) {
+                    ecm_ts_fprintf(stderr, "PRP read_ms=%.4f p=%u\n", read_ms, chain.p);
+                    read_ms = 0;
+                }
+                return value;
+            }, restore);
+    });
 }
 namespace ecm_mersenne_ntt {
 std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,

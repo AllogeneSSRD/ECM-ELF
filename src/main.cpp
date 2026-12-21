@@ -1145,6 +1145,8 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                         std::string detail;
                         if (!ecm_prpcf::is_assignment(next.ticket) ||
                             !ecm_prpcf::parse_assignment(next.ticket, next.task, detail)) break;
+                        if (cfg.worktodo_priority.rank(ecm_queue::task_kind(next.ticket)) !=
+                            cfg.worktodo_priority.rank(ecm_queue::task_kind(line))) break;
                         const unsigned p = next.task.p;
                         if (cpu_task(p) != cpu || (!cpu && cached(p)) ||
                             std::find(exponents.begin(), exponents.end(), p) != exponents.end()) break;
@@ -1624,6 +1626,12 @@ extern "C" __declspec(dllexport) void ecm_combined_stage2_worker() {}
 int ecm_stage1_worker(int argc, char** argv, const ecm_stage1_module_request& request) {
 #else
 int main(int argc, char** argv) {
+#ifdef ECM_PRIMENET
+    if (argc > 1 && std::string_view(argv[1]) == "primenet") {
+        extern int ecm_primenet_main(int, char**, const std::string&);
+        return ecm_primenet_main(argc, argv, get_exe_dir_local());
+    }
+#endif
     ecm_gw_fft_tune::CommandLine tune_arguments(argc, argv);
     const std::string_view stage = argc > 1 ? argv[1] : "";
     const bool refresh = argc > 2 && (stage == "-tune" || stage == "--tune") &&
@@ -1707,6 +1715,9 @@ int main(int argc, char** argv) {
     if (ecm_stage1_app::wants_usage(argc, argv)) {
         ecm_stage1_app::print_usage(argv[0]);
         std::cout << "\nStage commands: ecm stage1 [options] | ecm stage2 [options] | ecm prpcf --help\n";
+#ifdef ECM_PRIMENET
+        std::cout << "PrimeNet: ecm primenet --help\n";
+#endif
         return 0;
     }
 

@@ -139,7 +139,7 @@ inline int toml_worker(const std::string& section) {
     }
     if (end != section.npos) {
         const auto tail = section.substr(end + 1);
-        if (tail != "shared" && tail != "stage1" && tail != "stage2")
+        if (tail != "shared" && tail != "stage1" && tail != "stage2" && tail != "primenet")
             return 0;
     }
     return value;
@@ -256,7 +256,7 @@ inline std::string toml_value(const std::string& source, char& kind) {
             result += c;
     return result;
 }
-inline std::vector<std::string> toml_string_array(const std::string& source) {
+inline std::vector<std::string> toml_string_array(const std::string& source, bool integers = false) {
     std::istringstream lines(source);
     std::string line, value;
     while (std::getline(lines, line)) {
@@ -275,7 +275,10 @@ inline std::vector<std::string> toml_string_array(const std::string& source) {
         if (item.empty() && stop == end) break;
         char kind = 0;
         auto decoded = toml_value(item, kind);
-        if (kind != 's') throw std::runtime_error("TOML array requires string items");
+        if (integers) {
+            if (kind != 'i' || decoded.find_first_not_of("0123456789") != decoded.npos)
+                throw std::runtime_error("expected an array of nonnegative integers");
+        } else if (kind != 's') throw std::runtime_error("TOML array requires string items");
         items.push_back(std::move(decoded));
         pos = stop + 1;
     }
@@ -293,6 +296,12 @@ inline std::string encode_toml_string_array(const std::vector<std::string>& item
 
 // Only the consuming executable enforces a key's schema type.
 inline std::string checked_toml_value(const std::string& source, const TomlOptionMeta& option) {
+    if (std::string_view(option.type) == "u64_array") {
+        auto array = ecm_results::json::parse("[]");
+        for (const auto& item : toml_string_array(source, true))
+            array.items.push_back(ecm_results::json::Value::number(item));
+        return array.dump();
+    }
     if (std::string_view(option.type) == "string_array")
         return encode_toml_string_array(toml_string_array(source));
     char kind = 0;
@@ -331,6 +340,48 @@ inline std::string toml_source_rhs(const TomlLine& line) {
     return offset == line.raw.npos ? std::string{} : trim(line.raw.substr(offset + 1));
 }
 
+// The three presets still use the existing integer binding. Lists remain
+// human-readable through the GUI and are compiled into ranks once per worker.
+enum class QueueKind : size_t { Prp, PrpDC, Pminus1, Stage1, Stage2, Other };
+
+struct QueueOrder {
+    static constexpr std::array<std::string_view, 5> types{"prp", "prpdc", "pminus1", "stage1", "stage2"};
+    static constexpr unsigned last = types.size();
+    std::array<unsigned, last + 1> ranks{};
+    constexpr QueueOrder(int preset = 0) {
+        if (preset == 1) ranks[size_t(QueueKind::Stage2)] = last;
+        else if (preset == 2) {
+            for (auto& rank : ranks) rank = last;
+            ranks[size_t(QueueKind::Stage2)] = 0;
+        }
+    }
+    unsigned rank(QueueKind kind) const { return ranks[size_t(kind)]; }
+};
+
+inline QueueOrder parse_queue_order(const std::string& value) {
+    if (value.empty() || value == "0") return {};
+    if (value == "1" || value == "2") return value[0] - '0';
+    const auto names = toml_string_array(value);
+    const auto& types = QueueOrder::types;
+    QueueOrder order;
+    order.ranks.fill(QueueOrder::last);
+    if (names.empty()) throw std::runtime_error("queue_order requires at least one task type");
+    unsigned rank = 0;
+    for (const auto& token : names) {
+        const auto name = lower(token);
+        const auto it = std::find(types.begin(), types.end(), name);
+        if (it == types.end()) throw std::runtime_error("unknown queue_order type: " + token);
+        auto& slot = order.ranks[it - types.begin()];
+        if (slot != QueueOrder::last) throw std::runtime_error("duplicate queue_order type: " + token);
+        slot = rank++;
+    }
+    return order;
+}
+
+inline bool queue_order_array(const TomlOptionMeta& option, const std::string& value) {
+    return std::string_view(option.toml_key) == "queue_order" && !value.empty() && value.front() == '[';
+}
+
 inline std::vector<std::string> toml_enum_names(const std::string& conversion) {
     std::vector<std::string> names;
     size_t start = 5; // enum:
@@ -346,6 +397,11 @@ inline std::vector<std::string> toml_enum_names(const std::string& conversion) {
 inline std::string toml_binding_value(const TomlLine& line, const TomlOptionMeta& option) {
     const auto source = toml_source_rhs(line);
     const std::string conversion = option.conversion;
+    if (queue_order_array(option, source)) {
+        const auto canonical = encode_toml_string_array(toml_string_array(source));
+        (void)parse_queue_order(canonical);
+        return canonical;
+    }
     if (conversion.empty()) {
         auto value = checked_toml_value(source, option);
         if (std::string_view(option.key) == "shared_cpu_affinity")
@@ -372,6 +428,10 @@ inline std::string toml_binding_value(const TomlLine& line, const TomlOptionMeta
 // Convert a decoded runtime binding value to a lexical TOML value.
 inline std::string toml_binding_text(const std::string& value, const TomlOptionMeta& option) {
     const std::string conversion = option.conversion;
+    if (queue_order_array(option, value)) {
+        (void)parse_queue_order(value);
+        return encode_toml_string_array(toml_string_array(value));
+    }
     if (!conversion.empty()) {
         long long index = 0;
         if (!value.empty() && value != "auto") {
@@ -441,7 +501,7 @@ struct TomlAddress {
 };
 
 inline int toml_table_worker(const std::string& table) {
-    if (table == "shared" || table == "stage1" || table == "stage2" || table == "gui")
+    if (table == "shared" || table == "stage1" || table == "stage2" || table == "primenet" || table == "gui")
         return 0;
     if (table.compare(0, 7, "worker.") == 0) {
         const int worker = toml_worker("workers." + table.substr(7));
@@ -611,7 +671,7 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
                 l.recognized = option != nullptr;
                 if (option && parsed_key.front() != toml_public_key(*option, l.worker_scope != 0))
                     renamed_entries.emplace_back(lines.size(), source_section + "." + toml_public_key(*option, l.worker_scope != 0));
-                const bool string_array = option && std::string_view(option->type) == "string_array";
+                const bool string_array = option && (std::string_view(option->type) == "string_array" || std::string_view(option->type) == "u64_array" || queue_order_array(*option, l.source_value));
                 if (string_array && !l.source_value.empty() && l.source_value.front() == '[') {
                     auto part = l.source_value;
                     while (toml_unquoted_offset(part.substr(0, toml_comment_offset(part)), ']') == part.npos) {
@@ -713,6 +773,7 @@ inline Entries cli_entries(const std::vector<TomlLine>& lines, int worker,
             const auto allowed = [&](const std::string& section) {
                 return section == "shared" || section == "stage1" || section == "stage2";
             };
+            if (l.section == "primenet" || l.section.find(".primenet") != l.section.npos) continue;
             if (pass == 0 && !allowed(l.section))
                 continue;
             if (pass == 1 && (worker <= 0 || l.worker_scope != worker ||

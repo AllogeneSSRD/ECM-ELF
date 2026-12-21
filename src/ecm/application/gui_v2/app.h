@@ -1,5 +1,6 @@
 #pragma once
 #include "ui_state.h"
+#include "primenet_panel.h"
 #include "group_order_job.h"
 #include "gpu_details.h"
 #include "gpu_clocks.h"
@@ -128,7 +129,7 @@ public:
     ImVec2 result_copy_controls[2]{};
     ImVec2 result_order_control{};
     ImVec2 result_chips[5]{},result_wheel{},start_control{},stop_control{};
-    ImVec2 nav_items[8]{},right_items[8]{},nav_drop{},nav_return{},language_items[2]{},save_ui_control{},calculate_control{};
+    ImVec2 nav_items[9]{},right_items[9]{},nav_drop{},nav_return{},language_items[2]{},save_ui_control{},calculate_control{};
     ImVec2 nav_toggle{};
     ImVec2 language_control{};
     ImVec2 view_control{},view_logs_control{},view_keep_logs_control{},view_save_control{};
@@ -252,6 +253,7 @@ private:
     unsigned long long task_watch_next_poll_=0,task_watch_next_scan_=0;
     std::map<std::string,std::pair<std::filesystem::file_time_type,std::uintmax_t>> task_watch_files_;
     std::set<int> task_watch_paused_workers_;
+    std::set<int> primenet_resumable_;
     PauseSchedule pause_schedule_;
     PauseScheduleError pause_schedule_error_;
     std::string pause_schedule_draft_;
@@ -305,6 +307,11 @@ private:
     void reload_language_file();
     void draw_exit(const ui::Settings& active,const ui::Fonts& fonts);
     void draw_results(bool zh);
+    PrimeNetPanel primenet;
+    void draw_primenet(bool zh);
+    void tick_primenet(unsigned long long now);
+    void stop_primenet(bool exiting);
+    void start_primenet(const std::string& action);
     void draw_generator(const ui::Fonts& fonts);
     void draw_probability(bool zh);
     void draw_gpu(bool zh);

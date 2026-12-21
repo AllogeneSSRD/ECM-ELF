@@ -155,7 +155,7 @@ std::pair<std::string, std::string> TomlFile::display_path(const std::string &se
 std::string TomlFile::display_value(const std::string &section, const std::string &key) const {
     const auto value = get(section, key);
     const auto* option = ecm_config::toml_option(section, key);
-    if (!option || !*option->conversion || value.empty())
+    if (!option || !*option->conversion || value.empty() || ecm_config::queue_order_array(*option, value))
         return value;
     try {
         char kind = 0;
@@ -172,9 +172,10 @@ std::string TomlFile::binding_value(const std::string &section, const std::strin
         return value;
     Line line;
     line.config_version = config_version_;
-    line.source_value = std::string_view(option->conversion).substr(0, 5) == "enum:"
-                            ? ecm_results::json::quote(value)
-                            : value;
+    const auto input = std::string_view(option->toml_key) == "queue_order" ? ecm_config::trim(value) : value;
+    const bool quote = std::string_view(option->conversion).substr(0, 5) == "enum:" &&
+                       !ecm_config::queue_order_array(*option, input);
+    line.source_value = quote ? ecm_results::json::quote(input) : input;
     return ecm_config::toml_binding_value(line, *option);
 }
 
@@ -198,7 +199,9 @@ void TomlFile::set(const std::string &section, const std::string &key,
     for (auto &l : lines_) {
         if (l.kind == Line::Kind::KeyValue && l.recognized && l.section == section && l.key == key) {
             if (l.value == nl.value) return;
-            if(std::string_view(option->type)=="string_array") replace_string_array(l, encoded);
+            if(std::string_view(option->type)=="string_array" || std::string_view(option->type)=="u64_array" ||
+               ecm_config::queue_order_array(*option, l.source_value))
+                replace_string_array(l, encoded);
             else replace_source_value(l, encoded);
             l.value = nl.value;
             edits_[{section,key}]=value;

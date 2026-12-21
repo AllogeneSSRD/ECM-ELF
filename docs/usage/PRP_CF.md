@@ -32,7 +32,7 @@ ntt_max_batch_pm1 = 6
 - 将 `[stage1].prp_cf_auto` 设为 `true` 后，队列中 ECM Stage1、ECM Stage2 或本机 P−1 Stage1 的命中会触发检查。程序按原任务的已知因子和本次有效新因子逐项整除，仍有余因子时向原 worker 追加 `PRP=N/A`。不继承源 AID，不扫描历史结果，也不监视外部 Prime95。不能还原梅森表达式的存档任务不触发。完全相同的本地任务在队列或完成记录中已有时跳过。
 - 自动任务按既有优先级执行。Stage2 负责投递，Stage1 负责计算。只运行 Stage2 或跳过 Stage1 时任务留在队列。原 ECM、P−1 交接配置独立生效。
 - `[stage1].prp_cf_proof` 同时控制独立任务和自动任务。关闭时只做判定，优先读取完整余数。开启时先找同一 power 的折叠缓存。缺少证明点时即使已有终点也可能重算。power 范围为 1 到 10，极小指数自动降低到采样点不重叠的值。以上设置可按 worker 覆盖。
-- 队列和独立命令默认共用程序旁的 `prpcf/M<p>-3/`。文件夹名包含指数和底数，AID 仍写入任务结果和提交记录。JSON 包含判定、余数、缓存命中和主链步数。默认生成 proof 文件和 MD5。仅在启用 proof 并设置 `prp_cf_cert = true` 时额外导出本地 `.cert` 和 JSON 的 `cert` 字段。完成记录保留任务行、判定和 RES64。失败时保留原任务。程序不自动上传或领取任务。
+- 队列和独立命令默认共用程序旁的 `prpcf/M<p>-3/`。文件夹名包含指数和底数，AID 仍写入任务结果和提交记录。JSON 包含判定、余数、缓存命中和主链步数。默认生成 proof 文件和 MD5。仅在启用 proof 并设置 `prp_cf_cert = true` 时额外导出本地 `.cert` 和 JSON 的 `cert` 字段。完成记录保留任务行、判定和 RES64。失败时保留原任务。计算 worker 只读写本地任务和结果。选配的 [PrimeNet 同步器](PRIMENET.md)负责自动领取与提交。
 - CPU 走 GMP。GPU worker 使用 Stage1 设备及对应的 CUDA 或 OpenCL PRPLL。`ntt_type_pm1` 为 71 或 74 时固定 PRPLL 类型，其他值允许从该 worker 的 `tune_file` 自动选择，未命中时用 71。指数低于 1310720 时队列改用 CPU。GPU 计划失败保留原任务。不同后端可读取同一缓存，同一指数只允许一个写入者。
 
 ### 目录和重算
@@ -64,20 +64,21 @@ prpcf/
 
 - 按文件顺序选择同一 worker 中连续的 PRP 或 PRPDC。跳过注释和空行，遇到另一 worker、非 PRP 行、相同指数或 CPU/GPU 边界时结束选批。已经有完整主链终值的 GPU 任务先单独检查缓存，避免仅为复用余数而编译 GPU 计划。
 - GPU 根据 P−1 表、选批策略、变换条件和可用显存决定批量。没有匹配记录时，显式指定的批量上限允许在检查计划和内存后并行。未显式指定时回退到单任务。CPU 默认串行，显式设置上限时最多使用硬件线程数。
-- 每条链独立校验、保存及恢复。并行任务分别产生完成回执，主线程逐条写提交文件、完成记录并更新队列。单条失败不会撤销其他已完成的任务。当前批次结束后重新读取队列。进度行中的 `iter` 为全批累计步数，`p` 和 `lane_iter` 对应此次更新的指数和步数。
+- 每条链独立校验、保存及恢复。并行任务分别产生完成回执，主线程逐条写提交文件、完成记录并更新队列。单条失败不会撤销其他已完成的任务。当前批次结束后重新读取队列。进度行中的 `iter` 为全批累计步数，`p` 和 `lane_iter` 对应此次更新的指数和步数。[PrimeNet 估时](PRIMENET.md#prpcf-估时与补领)使用单路速度和已校验的保存点，避免将整批吞吐量当成单条速度。
 
 ### 手工提交用的 JSON
 
 **只从 `stage1_submission_file` 或 GUI v2 结果页复制完整的一行 JSON。** 队列中的 PRP 和 PRPDC 由 Stage1 写入同一类 `PRP-3` 结果。默认 worker 1 写 `results.json.txt`，worker 2 写 `results.json_2.txt`。显式配置的文件名不自动加后缀，相对路径从 TOML 目录计算。单次命令 `ecm prpcf p factor ...` 只产生本地文件。
 
-[PrimeNet 本地模拟](PRIMENET.md#提交与历史记录)通过 `upload_types` 中的 `PRP` 选择两种原生状态。提交文件的 `worktype`、`status` 和证明元数据保持不变。
+[PrimeNet 同步器](PRIMENET.md#提交与历史记录)通过 `upload_types` 中的 `PRP` 选择两种原生状态。提交文件的 `worktype`、`status` 和证明元数据保持不变。启用 HTTPS 并打开自动提交后，同步器会发送符合条件的新增结果。PRP-3 结果获接收后，同步器会按[上传设置](PRIMENET.md#自动上传-proof)校验并分块发送对应的 proof 文件。
 
 - 核对 `exponent`、`known-factors`、可用的 `aid` 和身份字段。自动投递的本地任务不继承 ECM、P−1 的 AID。没有 AID 的记录不代表已取得服务器授权。
 - `C` 行包含 `res64`、`res2048` 和 `residue-type`。有因子时类型为 5，普通 PRP 为 1。`P` 行按 Prime95 的可能素数结果格式省略这三个字段。因子以十进制字符串数组保留，普通 PRP 省略该数组。
+- `fft-length` 取主链实际使用的 CUDA 或 OpenCL 方案长度，提交参数为 `fftlen`。完成时保存到同名缓存记录，后续缓存命中可复用。GMP 路径没有固定变换长度，旧缓存或外部导入也可能没有长度记录，均写为 0。服务器拒绝旧结果时按[单份恢复说明](PRIMENET.md#恢复被拒绝的-prpcf)核对日志。
 - 开启证明时保留 `proof.version`、`power`、`hashsize`、`md5`。提交行只含证明元数据，需另存对应的 `.proof` 文件。请勿粘贴任务目录的本地 JSON 或 Cert。缓存命中、耗时和本地验证信息不进入提交行。
-- 结果、时间戳和目标路径先存入完成回执，写入提交文件成功后再完成队列行。异常重启会按原文去重恢复。ECM-ELF 不联网提交。若另有自动提交工具监视该文件，请使用独立的输出路径来保留手工控制。
+- 结果、时间戳和目标路径先存入完成回执，写入提交文件成功后再完成队列行。异常重启会按原文去重恢复。计算 worker 只写本地文件，联网提交由独立的 PrimeNet 同步进程负责。若另有自动提交工具监视该文件，请使用独立的输出路径来保留手工控制。
 
-本地 AutoPrimeNet 验证只覆盖结果解析和请求参数构造。网页的实际受理、账号与分配绑定、重复结果判定及证明上传需由服务器确认。
+本地 AutoPrimeNet 验证覆盖结果解析和请求参数构造。内置同步器已在线确认带 AID 的 PRPCF 合数结果及其证明文件可被接收。各类型验收范围见[联网前须知](PRIMENET.md#联网前须知)。
 
 ### 选择 proof power
 
@@ -103,6 +104,21 @@ prpcf/
 | 6700000 < p ≤ 20971520 | 8 |
 
 Proof 自校验始终保留。关闭 Cert 导出时不写新 Cert，已有文件保留。需要补导出时，使用相同的缓存和 power 并开启 `prp_cf_cert` 或传入 `--cert`。已验证的折叠缓存可以直接复用。
+
+### Proof 生成与进度
+
+**GPU 队列会用选定的 CUDA 或 OpenCL 设备生成 proof。** 沿用主链的设备、类型限制和调优配置，无需新增开关。独立命令仍须用 `--gpu-backend` 选择 GPU。CPU 任务以及低于 PRPLL 短进位最小指数的队列任务用 GMP。主链结束后进度条按以下阶段分别计数。
+
+| 阶段 | 进度含义 |
+| --- | --- |
+| 准备证明 `prepare` | 读取终值、计算余因子判定并准备设备。没有速度样本时 ETA 留空 |
+| 折叠证明点 `fold` | 已完成的幂乘次数除以总次数。power 为 $k$ 时共 $2^k-1+k$ 次，导入现有 proof 只需 $2k$ 次 |
+| 校验证明 `verify` | 已校验的短链平方数除以 $\lceil p/2^k\rceil$ |
+| 证明已校验 `complete` | 短链终值比对通过。结果提交和文件上传另有[独立回执](PRIMENET.md#自动上传-proof) |
+
+日志 `prp_proof` 包含指数、power、并行数、当前阶段、计数和预计剩余秒数。折叠速度按本阶段的已完成工作估算，启动设备的时间单独计入准备阶段。多路并行时以日志中的指数区分各路。完整折叠缓存命中时直接复用，无须重新折叠或校验短链。
+
+[折叠实现](../../src/common/prpcf/proof.cpp)在同一设备实例上复用 PRPLL 寄存器执行幂乘。主机仍负责文件读取、余数转换、挑战哈希、余因子判定和结果发布。释放折叠资源后使用独立的 Gerbicz 短链验证。设备计划、算术检查或终值比对失败时不发布新结果。折叠中断后保留有效的主链保存点，再启动时从头折叠。
 
 ### PrimeNet 任务格式
 
@@ -209,7 +225,7 @@ $dir = "data/experiments/prpcf"
 - GPU 主链在计算下一块时可后台写入一份快照，下一次校验结束时检查写入结果。暂停和最终保存同步完成，写入失败不发布结果。
 - `X-i.bin` 保存第 $i$ 步的完整规范余数。$i=p$ 即主余数，可无损得到 $V=X_p/9\bmod M$。
 - `fold-k` 保存通过验证的 proof 主体、Cert 起点和终点。相同 power 下可复用并更新因子头。更换 power 或从无 proof 的任务补做 proof 时，缺少中点可能需要从较早位置重新平方。
-- 完整生成 power 为 $k$ 的 proof 需保留 $2^k$ 个采样点，空间约 $2^k\lceil p/8\rceil$ 字节，另计检查点及证明文件。中点折叠使用 CPU GMP，较大 power 会显著增加时间和存储。
+- 完整生成 power 为 $k$ 的 proof 需保留 $2^k$ 个采样点，空间约 $2^k\lceil p/8\rceil$ 字节，另计检查点及证明文件。增大 power 会加重[折叠](#proof-生成与进度)和存储开销，但会缩短验证链。
 
 ## 测试
 
@@ -221,6 +237,8 @@ python -B tools/test/test_prpcf_submission.py $ecm
 python -B tools/test/test_prpcf.py $ecm
 python -B tools/test/test_prpcf.py $ecm --compare "$dir/import-example" "$dir/p95-1310723" 1310723
 ```
+
+可选的 `python -B tools/test/test_prpcf.py $ecm --refold cuda <参考目录> 74` 只把参考目录内的 `X-*.bin` 复制到独立临时缓存，再将新生成的文件与同目录唯一的 `M*.proof` 逐字节比较。存在同名 Cert 时也比较 Cert。后端可选 `cuda` 或 `opencl`，类型可选 71 或 74。请使用完整的同一指数、同一 power 保存点。
 
 GPU 回归可选。在有设备的环境中运行 `python -B tools/test/test_prpcf.py $ecm --gpu-checkpoints cuda`，或把最后一项换成 `opencl`。测试使用设备 0，在临时目录阻止第一个 proof 点的临时文件创建，确认异步写入失败会终止任务，再解除阻塞并检查暂停和余数保存。
 

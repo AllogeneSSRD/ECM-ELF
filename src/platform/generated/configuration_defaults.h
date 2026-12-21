@@ -3,6 +3,33 @@
 #include <cstdint>
 #include <array>
 namespace ecm_config { namespace defaults {
+inline constexpr bool primenet_enabled=false;
+inline constexpr char primenet_transport[]="simulation";
+inline constexpr char primenet_user_id[]="";
+inline constexpr bool primenet_auto_fetch=true;
+inline constexpr bool primenet_auto_upload=true;
+inline constexpr bool primenet_auto_upload_proofs=true;
+inline constexpr int primenet_proof_chunk_mib=7;
+inline constexpr int primenet_prp_checkin_minutes=15;
+inline constexpr char primenet_upload_types[]="[\"F\",\"NF\",\"PRP\"]";
+inline constexpr char primenet_computer_guid[]="";
+inline constexpr char primenet_last_sync_utc[]="";
+inline constexpr bool primenet_keep_running=false;
+inline constexpr int primenet_work_preference=8;
+inline constexpr int primenet_min_exponent=0;
+inline constexpr int primenet_max_exponent=0;
+inline constexpr double primenet_ecm_bounds_multiplier=1.0;
+inline constexpr char primenet_ecm_b1_map[]="builtin";
+inline constexpr char primenet_ecm_b1_levels[]="[]";
+inline constexpr double primenet_ecm_b1_min_ratio=0.5;
+inline constexpr double primenet_ecm_b1_max_ratio=2.0;
+inline constexpr char primenet_ecm_b1_fallback[]="builtin";
+inline constexpr uint32_t primenet_ecm_min_curves=0;
+inline constexpr uint32_t primenet_ecm_max_curves=0;
+inline constexpr int primenet_max_assignments=2;
+inline constexpr int primenet_work_cache_hours=12;
+inline constexpr int primenet_stage2_backlog_hours=24;
+inline constexpr int primenet_checkin_hours=1;
 inline constexpr int stage1_workflow_worker_count=1;
 inline constexpr char stage1_shared_log_file[]="ecm.log";
 inline constexpr char stage1_shared_finished_file[]="worktodo.finished.txt";

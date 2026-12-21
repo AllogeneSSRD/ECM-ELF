@@ -122,7 +122,7 @@ std::string adjacent_stage2_exe(const std::string &config_dir) {
     }
     return names[0];
 }
-std::string queue_task(const std::string &path,int worker,int priority=0,int skip=0) {
+std::string queue_task(const std::string &path,int worker,ecm_config::QueueOrder priority={},int skip=0) {
     std::ifstream in(std::filesystem::u8path(path));
     std::string task;
     if (in)

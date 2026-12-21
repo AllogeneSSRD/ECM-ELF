@@ -30,7 +30,7 @@ int main(int argc, char** argv) {
     assert(!ecmgui_v2::pet::find_skin("../../arbitrary-image"));
     assert(!state.ui_external_windows);state.ui_external_windows=true;
     assert(!state.window_title_bar);state.window_title_bar=true;
-    assert(state.ui_nav_order=="01237456");state.ui_nav_order="40123567";
+    assert(state.ui_nav_order=="012374568");state.ui_nav_order="401235678";
     assert(state.ui_font_size==15);state.ui_font_size=24;
     assert(state.ui_primary_font_offset==1&&state.ui_secondary_font_offset==-2);state.ui_primary_font_offset=4;state.ui_secondary_font_offset=-4;
     assert(state.ui_gpu_history_seconds==60);state.ui_gpu_history_seconds=120;
@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
     assert(copy.ui_theme == "light" && copy.ui_language == "zh" && copy.pet_enabled && copy.pet_left == 126.5f);
     assert(config.get("gui","exe")=="C:/中文/worker.exe"&&copy.layout()==state.layout());
     assert(copy.ui_external_windows);
-    assert(copy.window_title_bar&&copy.ui_nav_order=="40123567");
+    assert(copy.window_title_bar&&copy.ui_nav_order=="401235678");
     assert(copy.ui_font_size==24);
     assert(copy.ui_primary_font_offset==4&&copy.ui_secondary_font_offset==-4);
     assert(copy.ui_gpu_history_seconds==120);
@@ -59,6 +59,11 @@ int main(int argc, char** argv) {
     assert(copy.dock_tab_saved[0]&&copy.dock_tab_saved[1]&&copy.dock_tab_saved[2]);
     assert(copy.pet_skin=="hi_love_elf");
     assert(copy.ui_right_pages==24&&copy.ui_right_page==3&&!copy.ui_right_visible&&!copy.ui_smooth_scroll&&!copy.ui_toasts);
+    const auto migrated = dir / "previous-nav.toml";
+    {std::ofstream out(migrated);out<<"config_version=4\n[gui]\nnav_order='40123567'\n";}
+    ecmgui::TomlFile old;
+    assert(old.load(migrated.u8string(),error));
+    ecmgui_v2::UiState upgraded;assert(upgraded.load(old)&&upgraded.ui_nav_order=="401235678");
     const auto invalid = dir / "invalid.toml";
     for(const auto option:{"nav_order='0012345'","nav_order='012345'","nav_order='0123457'",
                            "gpu_history_seconds=61","worker_chart_columns=0","worker_chart_columns=3",

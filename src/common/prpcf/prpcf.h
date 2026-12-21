@@ -2,6 +2,7 @@
 #pragma once
 #include "chain.h"
 #include "ecm/stage1/prp_power.h"
+#include "ecm/stage1/prp_points.h"
 #include "io/files.h"
 #include "io/stage1_binary.h"
 #include <filesystem>
@@ -18,6 +19,7 @@ struct Options {
     std::vector<std::string> factors;
     std::string backend;
     bool cpu = false, cert = false;
+    double chain_rate = 0, preparation_seconds = 0;
     std::function<bool()> stopped;
     std::string aid, user, computer;
     std::function<bool(unsigned)> progress;
@@ -62,7 +64,6 @@ struct Store {
     Progress resume(unsigned limit) const;
 };
 
-std::vector<unsigned> points(unsigned p, unsigned power);
 std::string load_proof(const Options&, const Store&, mpz_ptr x, bool hit);
 std::string proof(const Options&, const Store&, const std::string& endpoint, std::string data);
 }

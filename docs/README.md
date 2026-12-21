@@ -21,6 +21,7 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 - [Stage2](usage/STAGE2.md)：读 Stage1 save、任务字段、数量不足、队列续跑、日志和结果。
 - [Edwards CPU Stage2](usage/EDWARDS_CPU_STAGE2.md)：统一文本存档、GW 多线程快速多项式、libecm NTT/plain 续算及大 B2 验证。
 - [ECM 结果输出](usage/ECM_RESULTS.md)：内部 JSONL、Prime95 结构提交文件、TOML 身份、参考 FFT 长度、批次去重与本地恢复。
+- [PrimeNet 任务领取与结果提交](usage/PRIMENET.md)介绍本地模拟、HTTPS 联网、首次启用、B1 预览、跨 worker 调度、JSON 上报和断网恢复。[开发草稿](development/PRIMENET_DRAFT.md)保留协议分析与验收计划。
 - [GUI](usage/GUI.md)：worker、队列生成、监控及结果。
 - [GUI v2 候选](usage/GUI_V2.md)：默认DX11、可迁移侧栏、独立分组设置/语言、交互图表、群阶/点阶分解与结果文件导入、[图标图鉴](web/gui-v2-icons.html)、Ely宠物与[三款装甲皮肤预览](web/ely-skins-20261022.html)；Vulkan显式诊断路径及验收限制；[草稿与进度](development/GUI_MODERNIZATION_DRAFT.md)、[HTML 阅读版](web/gui-v2-vulkan-plan-20261021.html)。
 - [构建与发布](usage/BUILD.md)：双 CUDA 完整发布入口、分阶段构建、[GPU 型号 / SM 与选包速查](usage/BUILD.md#gpu-型号与发布包选择)、工具链/PTX兼容边界、CUDA/GMP 依赖和发布内容。

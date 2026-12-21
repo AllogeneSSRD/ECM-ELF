@@ -3,6 +3,8 @@
 #include "../../../src/ecm/application/gui_v2/generated/business_options.h"
 #include "../../../src/ecm/application/gui/toml_file.h"
 #include "../../../src/ecm/application/configuration/generated/ecm_config_generated.h"
+#include "../../../src/io/worktodo_selection.h"
+#include <sstream>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -57,6 +59,47 @@ int main(int argc,char** argv) {
                 "Stage2 options changed during GUI edit/save/reload");
         require(first.shared_tune_file=="profiles/gpu0.toml" && second.shared_tune_file=="profiles/gpu1.toml","shared worker profile overrides lost");
 
+        const auto order_path = out / "queue-order.toml";
+        {std::ofstream f(order_path);f<<
+            "config_version = 4\n[shared]\nworker_count=2\nqueue_order = [\n"
+            "  \"prpdc\", # keep priority comment\n  \"prp\", \"pminus1\", \"stage2\", \"stage1\",\n]\n"
+            "[worker.2]\nqueue_order = [\"stage2\"]\n";}
+        ecmgui::TomlFile order;
+        if(!order.load(order_path.u8string(),error))throw std::runtime_error(error);
+        const auto shared_order=ecm_config::read_stage1(ecm_config::preview_entries(order.lines(),1)).worktodo_priority;
+        const auto receiver_order=ecm_config::read_stage2(ecm_config::preview_entries(order.lines(),2)).worktodo_priority;
+        auto pick=[](const std::string& lines,ecm_config::QueueOrder priority,int worker=1,int skip=0,
+                     WorktodoStage consumer=WorktodoStage::Any){
+            std::istringstream input(lines); std::string text; size_t source=0;
+            auto result=ecm_queue::read_next_task(input,worker,{priority,skip},consumer,text,&source);
+            return result==WorktodoReadResult::Task ? source : size_t(0);
+        };
+        const std::string lines="ECM2=a\nECMSTAGE2PART=b\nPminus1=c\nPRP=d\nB1=100;PRPDC=e\nPRPDC=f\n"
+                                "[Worker #2]\nPRP=x\nECMSTAGE2N=y\n";
+        require(pick(lines,shared_order)==5 && pick(lines,receiver_order,2)==9 &&
+                pick(lines,shared_order,1,1)==2 && pick(lines,receiver_order,2,2)==8 &&
+                pick(lines,shared_order,1,0,WorktodoStage::Stage2)==0 &&
+                pick(lines,receiver_order,2,0,WorktodoStage::Stage1)==0,"queue worker/consumer or skip mismatch");
+        require(pick(lines,0)==1 && pick(lines,2)==2 && pick("ECMSTAGE2=a\nPRPDC=b\n",1)==2,
+                "queue presets changed");
+        require(pick(lines,ecm_config::parse_queue_order("[\"Pminus1\"]"))==3 &&
+                pick(lines,ecm_config::parse_queue_order("[\"prp\"]"))==4 &&
+                pick("PRP=a\nECMSTAGE1=b\n",ecm_config::parse_queue_order("[\"stage1\"]"))==2 &&
+                pick("PRPDC=a\nECM2=b\n",receiver_order)==1,"task classification or omitted order mismatch");
+        for(const auto* bad:{"[]","[\"prp\",\"PRP\"]","[\"invalid\"]","[1]"}){
+            bool rejected=false;
+            try { (void)order.binding_value("shared","priority",bad); } catch(const std::exception&) {rejected=true;}
+            require(rejected,"accepted invalid queue_order");
+        }
+        order.set("shared","priority",order.binding_value("shared","priority","stage2_first"));
+        if(!order.save(error)||!order.load(order_path.u8string(),error))throw std::runtime_error(error);
+        require(read_text(order_path).find("# keep priority comment")!=std::string::npos &&
+                order.display_value("shared","priority")=="stage2_first","lost preset or comment");
+        order.set("shared","priority",order.binding_value("shared","priority","[\"prp\",\"stage1\"]"));
+        if(!order.save(error)||!order.load(order_path.u8string(),error))throw std::runtime_error(error);
+        require(pick(lines,ecm_config::read_stage2(ecm_config::preview_entries(order.lines(),1)).worktodo_priority)==4,
+                "GUI array edit lost on reload");
+
         const auto mixed = out / "v4-editor.toml";
         const std::string original =
             "# Retain configuration format and comments\nconfig_version = 4\n"
@@ -107,7 +150,8 @@ int main(int argc,char** argv) {
         require(rejected,"Stage1 must reject a misplaced key in its own table");
         require(loaded.load(future.u8string(),error),"future config reload failed");
         const auto preview=ecmgui::preview_stage2(ecm_config::preview_entries(loaded.lines(),2));
-        require(preview.giant_backend=="auto","unsupported compute enum blocked GUI preview");
+        require(!preview.has_giant_backend && preview.giant_backend==ecm_config::Stage2Values{}.giant_backend,
+                "invalid compute enum did not leave the generated default for GUI preview");
         loaded.set_int("shared","workflow_worker_count",3);require(loaded.save(error),"GUI save failed");
         std::ifstream saved(future);const std::string body((std::istreambuf_iterator<char>(saved)),{});
         require(body.find("future_stage1=true")!=body.npos && body.find("giant_backend=\"future\"")!=body.npos &&

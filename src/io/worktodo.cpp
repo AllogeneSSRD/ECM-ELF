@@ -1181,7 +1181,7 @@ bool ecm_worktodo_append_unique(const std::string& path, const std::string& fini
         std::string value = raw;
         strip_bom(value);
         trim(value);
-        if (line.rfind("PRP=",0)==0 && value.rfind(line+" # PRP ",0)==0) return true;
+        if (ecm_prpcf::is_assignment(line) && value.rfind(line+" # PRP ",0)==0) return true;
         return value == "# " + line; // Stage2 invalid-input receipt
     };
     if (std::any_of(lines.begin(), lines.end(), same) ||

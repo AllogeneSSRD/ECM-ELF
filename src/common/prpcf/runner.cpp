@@ -5,6 +5,7 @@
 #include "ecm/io/results.h"
 #include <climits>
 #include <chrono>
+#include <ctime>
 #include <future>
 #include <set>
 #include "ecm/platform/program_version.h"
@@ -236,7 +237,7 @@ static std::string submission_line(const Options& o, const std::string& result) 
     const auto local = ecm_results::json::parse(result);
     Value row;
     row.type = 'o';
-    for (const auto key : {"status", "exponent", "worktype"})
+    for (const auto key : {"status", "exponent", "worktype", "fft-length"})
         row.set(key, local.get(key));
     if (local.get("status").text() == "C")
         for (const auto key : {"res64", "residue-type", "res2048"})
@@ -315,7 +316,13 @@ int run(const Options& input, std::string* summary, std::string* submission) try
     if (!fs::equivalent(store.dir, o.out))
         output.acquire((o.out / (o.out.filename() == directory(o.p) ? "chain" : id)).u8string(), 0);
     const bool hit = store.point(o.p, x.v);
-    unsigned done = 0;
+    unsigned done = 0, fft_length = 0;
+    // Carry the main chain's actual length through cache hits. A proof check
+    // or a tuning trial may use a different plan.
+    if (hit && o.import_proof.empty()) {
+        const auto meta = store.load("fft-length", 4);
+        if (!meta.empty()) fft_length = bin::Reader(meta).u32();
+    }
     // Only a complete, CRC-checked proof package can replace earlier proof points.
     std::string folded;
     if (o.power) folded = load_proof(o, store, x.v, hit);
@@ -366,6 +373,7 @@ int run(const Options& input, std::string* summary, std::string* submission) try
                 if (point) ecm_ts_fprintf(stderr, "verified %u/%u errors=%u\n", i, o.p, s.errors);
                 return !pause;
             }};
+            const auto chain_start = Clock::now();
             o.execute(chain);
             if (pending.valid()) pending.get();
             if (chain.state.k != o.p + 1 || (o.stopped && o.stopped())) {
@@ -373,9 +381,23 @@ int run(const Options& input, std::string* summary, std::string* submission) try
                 return 3;
             }
             done = o.p - start;
+            const double elapsed = std::chrono::duration<double>(Clock::now() - chain_start).count();
+            if (elapsed > 0) o.chain_rate = done / elapsed;
+            fft_length = chain.fft_length;
+            std::string meta;
+            bin::u32(meta, fft_length);
+            store.save("fft-length", meta);
         }
     }
     if (!done && o.progress && !o.progress(o.p)) return 3;
+    const auto prepare = Clock::now();
+    if (o.power && folded.empty()) {
+        auto* stream = o.progress ? stdout : stderr;
+        ecm_ts_fprintf(stream, "prp_proof: phase=prepare done=0/1 p=%u power=%u batch=%u elapsed=0 ETA=-1 "
+                               "backend=pending prep=0 fold=0 at=%llu\n",
+                       o.p, o.power, o.gpu.batch, static_cast<unsigned long long>(std::time(nullptr)));
+        std::fflush(stream);
+    }
     if (!store.point(o.p, x.v)) throw std::runtime_error("missing final residue");
     mpz_set_ui(q.v, 9);
     if (!mpz_invert(q.v, q.v, m.v)) throw std::runtime_error("noninvertible base");
@@ -389,6 +411,7 @@ int run(const Options& input, std::string* summary, std::string* submission) try
     if (o.stopped && o.stopped()) return 3;
     ecm_queue::OwnerLease out_lock((o.out / id).u8string(), 0, ".result.lock");
     std::string extra;
+    o.preparation_seconds = std::chrono::duration<double>(Clock::now() - prepare).count();
     if (o.power) extra = proof(o, store, encode(x.v, o.p), std::move(folded));
     std::ostringstream result;
     result << "{\"program\":{\"name\":\"" << ecm_program::name << "\",\"version\":\"" << ecm_program::version << "\"},";
@@ -396,7 +419,7 @@ int run(const Options& input, std::string* summary, std::string* submission) try
     result << "\"exponent\":" << o.p << ",\"known-factors\":[" << factors
            << "],\"worktype\":\"PRP-3\",\"residue-type\":" << (o.factors.empty() ? 1 : 5) << ",\"status\":\"" << (passed ? "P" : "C")
            << "\",\"res64\":\"" << low(v.v,64) << "\",\"res2048\":\"" << low(v.v,2048)
-           << "\",\"cofactor-bits\":" << mpz_sizeinbase(c.v,2)
+           << "\",\"fft-length\":" << fft_length << ",\"cofactor-bits\":" << mpz_sizeinbase(c.v,2)
            << ",\"squarings\":" << done << ",\"cache-hit\":" << (hit && !done && o.import_proof.empty() ? "true" : "false")
            << extra << "}\n";
     if (submission) *submission = submission_line(o, result.str());

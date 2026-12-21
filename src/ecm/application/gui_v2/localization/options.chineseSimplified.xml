@@ -3,6 +3,33 @@
 <EcmGui>
   <Native-Langue name="chineseSimplified">
     <Panel id="ui">
+      <Item id="option_primenet_enabled" name="启用 PrimeNet 同步。默认使用本地模拟，联网须显式选择 https。" />
+      <Item id="option_primenet_transport" name="simulation 仅使用本地文件。启用同步并选择 https 后会向 PrimeNet 注册、领取任务、报告进度和提交所选结果。测试与真实工作请使用独立工作流。" />
+      <Item id="option_primenet_user_id" name="PrimeNet 注册用的登录 ID。留空时沿用 [shared].user。结果 JSON 保留原署名。真实 ID 只填入本地工作流配置。" />
+      <Item id="option_primenet_auto_fetch" name="允许 Stage1 worker 自动领取任务。" />
+      <Item id="option_primenet_auto_upload" name="按选定的通信方式提交符合条件的新 JSON 结果。" />
+      <Item id="option_primenet_auto_upload_proofs" name="PRP 结果收到成功回执后自动上传校验通过的 proof，需同时开启 auto_upload 并选择 PRP。上传后保留本地文件。" />
+      <Item id="option_primenet_proof_chunk_mib" name="每个 proof 上传分块的大小上限，单位为 MiB。" />
+      <Item id="option_primenet_prp_checkin_minutes" name="PRPCF 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。" />
+      <Item id="option_primenet_upload_types" name="F 提交两个阶段的因子，NF 仅提交 Stage2 无因子结果，PRP 包括 C 和 P。可选 S1-NF 提交 Stage1 无因子结果。空数组关闭全部类型。" />
+      <Item id="option_primenet_computer_guid" name="HTTPS 注册成功后由客户端记录 PrimeNet 确认的电脑 GUID。请勿分享此标识及配套状态目录。" />
+      <Item id="option_primenet_last_sync_utc" name="客户端维护的上次同步成功时间，使用 UTC。" />
+      <Item id="option_primenet_keep_running" name="退出 GUI 后保留同步进程。" />
+      <Item id="option_primenet_work_preference" name="5、8 分别领取小梅森数和余因子 ECM。160 领取 PRPCF 首测，161 领取 PRPCF-DC 复核。" />
+      <Item id="option_primenet_min_exponent" name="新任务指数下限，0 表示不限。" />
+      <Item id="option_primenet_max_exponent" name="新任务指数上限，0 表示不限。" />
+      <Item id="option_primenet_ecm_bounds_multiplier" name="在映射前乘以此倍率，最多三位小数。任务 B2 写 0，沿用 Stage2 设置。" />
+      <Item id="option_primenet_ecm_b1_map" name="就近映射至标准档位、自定义档位或只应用倍率。" />
+      <Item id="option_primenet_ecm_b1_levels" name="严格递增的自定义 B1 表。空数组恢复内置档位。" />
+      <Item id="option_primenet_ecm_b1_min_ratio" name="手动档位与倍率后 B1 的最小比值，最多三位小数。" />
+      <Item id="option_primenet_ecm_b1_max_ratio" name="手动档位与倍率后 B1 的最大比值，最多三位小数。" />
+      <Item id="option_primenet_ecm_b1_fallback" name="手动表未命中时，在相同限制下尝试内置表或保留倍率后的 B1。" />
+      <Item id="option_primenet_ecm_min_curves" name="每份分配曲线数下限，0 表示不限。" />
+      <Item id="option_primenet_ecm_max_curves" name="每份分配曲线数上限，0 表示不限。" />
+      <Item id="option_primenet_max_assignments" name="每个领取 worker 的未结任务上限，包括 Stage2 和待提交结果。" />
+      <Item id="option_primenet_work_cache_hours" name="缓存工时目标，降至一半补领。0 仅按份数补领。" />
+      <Item id="option_primenet_stage2_backlog_hours" name="接收者的 Stage2 积压工时达到该值时暂停补领，降至一半恢复。" />
+      <Item id="option_primenet_checkin_hours" name="进度上报间隔，单位为小时。" />
       <Item id="option_shared_workflow_worker_count" name="供 GUI v2 与同队列 ECM-ELF 自动交接共用的 worker 数量，编号从 1 到该数量。自动交接排除跳过 Stage2 的 worker。" />
       <Item id="option_shared_shared_log_file" name="共用运行日志。相对路径基于配置目录。空字符串关闭文件日志。" />
       <Item id="option_shared_shared_finished_file" name="两阶段共用的完成记录。相对路径基于配置目录。" />
@@ -25,7 +52,7 @@
       <Item id="option_stage1_auto_stage2" name="Stage1 无因子完成后写入完成记录并生成 ECMSTAGE2 任务。目标为同一队列且未指定接收 worker 时，原位替换任务行。其他情况按 handoff_worktodo_file 和 handoff_workers 投递。" />
       <Item id="option_stage1_auto_stage2_workers" name="Stage2 接收 worker，可填 1..1000000 内的编号或闭区间。逗号分隔的每项可加位宽切片，如 2[:4096], 3[4096:]。按实际余因子位宽匹配，包含起点、排除终点。省略方括号、[]、[:] 都匹配任意位宽。选匹配候选中任务最少者，并列取较小编号。无匹配时保留源任务。同队列 auto 使用 worker_count 或已有分区，候选须读取该队列并允许 Stage2。外部队列 auto 优先采用已有分区。留空保留当前 worker。目标不可写时保留待投递记录。" />
       <Item id="option_stage1_auto_stage2_worktodo" name="auto_stage2=1 时的目标队列。留空使用当前 worker 生效的 shared worktodo_file；可填写绝对文件路径，或相对 ecm.toml 所在目录的文件名/路径。投递行中的 save 使用绝对路径。完成去重读取本 TOML 中接收 worker 的 stage2_finished；worker 分区可覆盖。" />
-      <Item id="option_shared_priority" name="file_order 按文件顺序选任务。stage1_first 和 stage2_first 优先执行对应阶段，直到该阶段没有剩余任务。" />
+      <Item id="option_shared_priority" name="支持 file_order、stage1_first、stage2_first，也可按优先顺序填写字符串数组，如 [&quot;prpdc&quot;, &quot;prp&quot;, &quot;pminus1&quot;, &quot;stage1&quot;, &quot;stage2&quot;]。数组中的 stage1 指 ECM Stage1。同类按文件顺序，未列出的任务按文件顺序排在末尾。类型不可重复。" />
       <Item id="option_shared_skip" name="none 允许两阶段执行。stage1 和 stage2 将对应阶段的任务留在队列中。" />
       <Item id="option_stage1_finished" name="指定 Stage1 已完成任务的记录文件。用于保留原任务行和处理结果，不是曲线计算的中间存档。" />
       <Item id="option_stage1_log_file" name="指定 Stage1 普通运行日志，程序追加写入。留空关闭文件日志；未显式指定文件名时，worker 2 等自动使用 screen_2.log 这类带编号的文件名。" />

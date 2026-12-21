@@ -1,4 +1,5 @@
 #include "log_parse.h"
+#include "ecm/stage1/prp_proof_progress.h"
 #include "ecm/stage1/ntt_shape_text.h"
 
 #include <array>
@@ -725,6 +726,22 @@ ParsedLine parse_line(const std::string &line) {
     }
     if (starts_with(p,"PRP M") || starts_with(p,"verifying proof:")) {
         out.kind=LogKind::Event;
+        return out;
+    }
+    if (starts_with(p,"prp_proof:")) {
+        ecm_prpcf::ProofSample sample;
+        if (!sample.parse(p.c_str())) return out;
+        auto& pr=out.progress;
+        pr.valid=pr.prp=true;
+        pr.gpu=sample.backend=="cuda" || sample.backend=="opencl";
+        pr.proof_exponent=sample.p;
+        pr.proof_phase=sample.phase;
+        pr.pm1_done=sample.done;
+        pr.pm1_total=sample.total;
+        pr.pct=100.*sample.done/sample.total;
+        pr.elapsed_s=sample.elapsed;
+        pr.eta_s=sample.eta;
+        out.kind=LogKind::Progress;
         return out;
     }
     if (starts_with(p,"pm1_stage1_progress:") || starts_with(p,"prp_progress:")) {

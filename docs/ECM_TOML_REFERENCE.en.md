@@ -10,6 +10,7 @@ Put the required `config_version = 4` before the first table. See [configuration
 
 - `[shared]` contains settings used by both stages.
 - `[stage1]` and `[stage2]` contain settings specific to each stage.
+- [primenet] controls the transport, synchronization and worker policies.
 - `[gui]` contains GUI-wide settings. Workers cannot override them.
 - `[worker.N]` configures worker N (1–1000000). Use the worker key listed for each option. For hardware overrides, use `target` for Stage1 and `hardware` for Stage2.
 
@@ -85,9 +86,9 @@ Rotate the shared run log after its size exceeds this limit. 1 KB is 1000 bytes.
 queue_order = "file_order"
 ```
 
-Type `string` · Range `[file_order|stage1_first|stage2_first]` · Worker override `[worker.N] queue_order` · Level `core`.
+Type `string|string_array` · Range `file_order | stage1_first | stage2_first | [prp, prpdc, pminus1, stage1, stage2]` · Worker override `[worker.N] queue_order` · Level `core`.
 
-file_order follows the queue. stage1_first or stage2_first runs the preferred stage until it has no remaining tasks, then selects the other stage.
+Keep file_order, stage1_first or stage2_first, or supply an ordered array such as ["prpdc", "prp", "pminus1", "stage1", "stage2"]. In a list, stage1 means ECM Stage1. Ties and omitted types keep file order. Each type may occur once.
 
 <a id="skip"></a>
 
@@ -2031,6 +2032,282 @@ Type `string` · Range `[auto|independent|leased]` · Worker override `[worker.N
 
 independent gives each CUDA Stage2 slot a workspace. leased lets the second slot prepare and compute baby points before leasing the heavy workspace at the F-tree boundary. auto compares both and uses leased directly if only it fits.
 
+## [primenet]
+
+### auto_fetch
+
+```toml
+auto_fetch = true
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] auto_fetch` · Level `core`.
+
+Allow a Stage1 worker to accept assignments.
+
+### auto_upload
+
+```toml
+auto_upload = true
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `not supported` · Level `core`.
+
+Report new eligible JSON results over the selected transport.
+
+### auto_upload_proofs
+
+```toml
+auto_upload_proofs = true
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `not supported` · Level `advanced`.
+
+Upload verified PRP proof files after the corresponding JSON result is accepted. Requires auto_upload and PRP. Keep local files after upload.
+
+### checkin_hours
+
+```toml
+checkin_hours = 1
+```
+
+Type `int` · Range `[1..24]` · Worker override `not supported` · Level `advanced`.
+
+Progress reporting interval in hours.
+
+### computer_guid
+
+```toml
+computer_guid = ""
+```
+
+Type `string` · Range `<string>` · Worker override `not supported` · Level `advanced`.
+
+Computer GUID confirmed by PrimeNet after HTTPS registration. Managed by the client. Keep the GUID and the matching state directory private.
+
+### ecm_b1_fallback
+
+```toml
+ecm_b1_fallback = "builtin"
+```
+
+Type `string` · Range `[builtin|keep]` · Worker override `[worker.N] ecm_b1_fallback` · Level `advanced`.
+
+When custom levels miss, try standard levels within the same limits or keep scaled B1.
+
+### ecm_b1_levels
+
+```toml
+ecm_b1_levels = []
+```
+
+Type `u64_array` · Range `<positive integers>` · Worker override `[worker.N] ecm_b1_levels` · Level `advanced`.
+
+Writing this key explicitly can override implicit worker suffixes, paths or environment settings even when its value equals the built-in default.
+
+Strictly increasing custom B1 values. An empty list restores the standard table.
+
+### ecm_b1_map
+
+```toml
+ecm_b1_map = "builtin"
+```
+
+Type `string` · Range `[builtin|custom|off]` · Worker override `[worker.N] ecm_b1_map` · Level `advanced`.
+
+Writing this key explicitly can override implicit worker suffixes, paths or environment settings even when its value equals the built-in default.
+
+Nearest standard B1, custom table, or multiplier only.
+
+### ecm_b1_max_ratio
+
+```toml
+ecm_b1_max_ratio = 2.0
+```
+
+Type `double` · Range `[1..1000]` · Worker override `[worker.N] ecm_b1_max_ratio` · Level `advanced`.
+
+Maximum custom level divided by scaled B1. Up to three decimal places.
+
+### ecm_b1_min_ratio
+
+```toml
+ecm_b1_min_ratio = 0.5
+```
+
+Type `double` · Range `[0.001..1]` · Worker override `[worker.N] ecm_b1_min_ratio` · Level `advanced`.
+
+Minimum custom level divided by scaled B1. Up to three decimal places.
+
+### ecm_bounds_multiplier
+
+```toml
+ecm_bounds_multiplier = 1.0
+```
+
+Type `double` · Range `[1..20]` · Worker override `[worker.N] ecm_bounds_multiplier` · Level `advanced`.
+
+Multiply assigned B1 before mapping. Up to three decimal places. B2 is delegated to Stage2.
+
+### ecm_max_curves
+
+```toml
+ecm_max_curves = 0
+```
+
+Type `u32` · Range `[0..4294967295]` · Worker override `[worker.N] ecm_max_curves` · Level `advanced`.
+
+Maximum curves per assignment, zero disables.
+
+### ecm_min_curves
+
+```toml
+ecm_min_curves = 0
+```
+
+Type `u32` · Range `[0..4294967295]` · Worker override `[worker.N] ecm_min_curves` · Level `advanced`.
+
+Minimum curves per assignment, zero disables.
+
+### enabled
+
+```toml
+enabled = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `not supported` · Level `core`.
+
+Enable PrimeNet synchronization using the selected transport. Defaults to local simulation.
+
+### keep_running
+
+```toml
+keep_running = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `not supported` · Level `advanced`.
+
+Leave synchronization running after closing the GUI.
+
+### last_sync_utc
+
+```toml
+last_sync_utc = ""
+```
+
+Type `string` · Range `<string>` · Worker override `not supported` · Level `advanced`.
+
+Last successful synchronization in UTC, maintained by the client.
+
+### max_assignments
+
+```toml
+max_assignments = 2
+```
+
+Type `int` · Range `[1..1000]` · Worker override `[worker.N] max_assignments` · Level `advanced`.
+
+Maximum outstanding assignments including Stage2 and pending results.
+
+### max_exponent
+
+```toml
+max_exponent = 0
+```
+
+Type `int` · Range `[0..2147483647]` · Worker override `[worker.N] max_exponent` · Level `advanced`.
+
+Upper exponent limit for new assignments, zero omits it.
+
+### min_exponent
+
+```toml
+min_exponent = 0
+```
+
+Type `int` · Range `[0..2147483647]` · Worker override `[worker.N] min_exponent` · Level `advanced`.
+
+Lower exponent limit for new assignments, zero omits it.
+
+### proof_chunk_mib
+
+```toml
+proof_chunk_mib = 7
+```
+
+Type `int` · Range `[1..8]` · Worker override `not supported` · Level `advanced`.
+
+Maximum proof upload chunk size in MiB.
+
+### prp_checkin_minutes
+
+```toml
+prp_checkin_minutes = 15
+```
+
+Type `int` · Range `[5..1440]` · Worker override `not supported` · Level `advanced`.
+
+Report advancing PRPCF work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours.
+
+### stage2_backlog_hours
+
+```toml
+stage2_backlog_hours = 24
+```
+
+Type `int` · Range `[1..4320]` · Worker override `[worker.N] stage2_backlog_hours` · Level `advanced`.
+
+Pause fetching at this many Stage2 hours per receiver. Resume at half.
+
+### transport
+
+```toml
+transport = "simulation"
+```
+
+Type `string` · Range `[simulation|https]` · Worker override `not supported` · Level `core`.
+
+simulation uses local files only. With enabled=true, https contacts PrimeNet for registration, assignments, progress and selected results. Use separate workflows for tests and real work.
+
+### upload_types
+
+```toml
+upload_types = ["F", "NF", "PRP"]
+```
+
+Type `string_array` · Range `[F,NF,PRP,S1-NF]` · Worker override `not supported` · Level `core`.
+
+F reports factors from either stage. NF reports Stage2 only. PRP includes C and P. Add S1-NF for Stage1 no-factor results. An empty array disables all types.
+
+### user_id
+
+```toml
+user_id = ""
+```
+
+Type `string` · Range `<string>` · Worker override `not supported` · Level `core`.
+
+PrimeNet login ID for registration. Leave empty to use [shared].user. Result JSON keeps the configured result name. Store real IDs in the local workflow only.
+
+### work_cache_hours
+
+```toml
+work_cache_hours = 12
+```
+
+Type `int` · Range `[0..4320]` · Worker override `[worker.N] work_cache_hours` · Level `advanced`.
+
+Local work target in hours. Refill below half. Zero uses only the count limit.
+
+### work_preference
+
+```toml
+work_preference = 8
+```
+
+Type `int` · Range `[5|8|160|161]` · Worker override `[worker.N] work_preference` · Level `advanced`.
+
+5 and 8 select ECM on small Mersennes and cofactors. 160 selects PRPCF, 161 selects PRPCF-DC.
+
 ## [gui]
 
 ### body_font_size
@@ -2276,12 +2553,12 @@ The Navigation tab bar starts hidden by default. The saved choice survives resta
 ### nav_order
 
 ```toml
-nav_order = "01237456"
+nav_order = "012374568"
 ```
 
-Type `string` · Range `<string, up to 8 bytes>` · Worker override `not supported` · Level `advanced`.
+Type `string` · Range `<string, up to 9 bytes>` · Worker override `not supported` · Level `advanced`.
 
-Stable page IDs 0..7; ID 5 opens Settings. Legacy seven-page orders append Group Order Factor without resetting the layout.
+Stable page IDs 0..8; ID 5 opens Settings. Older orders append new pages including PrimeNet without resetting the layout.
 
 ### page
 
@@ -2289,9 +2566,9 @@ Stable page IDs 0..7; ID 5 opens Settings. Legacy seven-page orders append Group
 page = 0
 ```
 
-Type `int` · Range `[0..7]` · Worker override `not supported` · Level `advanced`.
+Type `int` · Range `[0..8]` · Worker override `not supported` · Level `advanced`.
 
-Selected page: 0 workers, 1 results, 2 generator, 3 probability, 4 GPU, 6 components, 7 Group Order Factor; 5 opens Settings.
+Selected page: 0 workers, 1 results, 2 generator, 3 probability, 4 GPU, 6 components, 7 Group Order Factor, 8 PrimeNet; 5 opens Settings.
 
 ### pause_schedule
 
@@ -2409,7 +2686,7 @@ Remember the right dock Hide tab bar choice. Multiple native tabs remain visible
 right_page = 4
 ```
 
-Type `int` · Range `[0..7]` · Worker override `not supported` · Level `advanced`.
+Type `int` · Range `[0..8]` · Worker override `not supported` · Level `advanced`.
 
 Last active real page in the right dock. Legacy Settings ID 5 is remapped on load.
 
@@ -2419,7 +2696,7 @@ Last active real page in the right dock. Legacy Settings ID 5 is remapped on loa
 right_pages = 0
 ```
 
-Type `int` · Range `[0..254]` · Worker override `not supported` · Level `advanced`.
+Type `int` · Range `[0..510]` · Worker override `not supported` · Level `advanced`.
 
 Real pages in the right dock share native horizontal tabs. Closing returns a page to navigation; one real page remains central. Settings bit 5 is cleared when opening old sidecars.
 

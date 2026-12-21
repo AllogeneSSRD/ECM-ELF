@@ -1,0 +1,634 @@
+"""End-to-end PrimeNet simulator checks. No network, live accounts or worker processes."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import tomllib
+import unittest
+import zlib
+from urllib.parse import parse_qs
+
+ROOT = Path(__file__).resolve().parents[2]
+EXE = ROOT / "build_local/bin/ecm.exe"
+AID = "a" * 32
+OTHER = "b" * 32
+BASE = """config_version = 4
+[shared]
+user = "Fixture"
+computer = "Mock"
+"""
+FROM = "2000-01-01T00:00:00Z"
+TO = "2099-12-31T23:59:59Z"
+
+
+def task(aid=AID, n=127, b1=50000, curves=4):
+    return f"ECM2={aid},1,2,{n},-1,{b1},5000000,{curves}"
+
+
+def result(n=127, when=TO, **extras):
+    row = {"exponent": n, "timestamp": when, "program": {"name": "Fixture", "version": "1"}}
+    if extras.get("worktype") == "PRP-3":
+        row.update(status="P")
+    else:
+        row.update(status="NF", worktype="ECM", b1=50000, b2=5000000, curves=4)
+    row.update(extras)
+    return row
+
+
+class Simulation(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="primenet-")
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.conf = self.base / "测试 workflow.toml"
+        self.data = Path(str(self.conf) + ".primenet-sim")
+        self.data.mkdir()
+        self.queue = self.base / "worktodo.txt"
+        self.results = self.base / "results.json.txt"
+        self.configure("auto_fetch=false")
+
+    def configure(self, options="", prefix=""):
+        self.conf.write_text(BASE + prefix + "\n[primenet]\nenabled=true\n" + options + "\n", encoding="utf8")
+
+    def mock(self, **data):
+        (self.data / "mock.json").write_text(json.dumps(data), encoding="utf8")
+
+    def execute(self, *args, stdin="", fail=False):
+        proc = subprocess.run([EXE, "primenet", *args, "--config", self.conf],
+                              cwd=self.base, input=stdin, capture_output=True, encoding="utf8", timeout=20)
+        self.assertEqual(proc.returncode, int(fail), proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def trace(self, kind):
+        rows = (self.data / "requests.jsonl").read_text(encoding="utf8").splitlines()
+        return [obj for obj in map(json.loads, rows) if obj["t"] == kind]
+
+    def add(self, *rows):
+        with self.results.open("a", encoding="utf8") as stream:
+            for row in rows:
+                stream.write((row if isinstance(row, str) else json.dumps(row)) + "\n")
+
+    def test_setup_and_mapping(self):
+        self.conf.unlink()
+        self.execute("setup", "--user", "fixture", "--computer", "mock")
+        cfg = tomllib.loads(self.conf.read_text(encoding="utf8"))
+        self.assertTrue(cfg["primenet"]["last_sync_utc"].endswith("Z"))
+        self.assertEqual(cfg["shared"], {"user": "fixture", "computer": "mock"})
+        saved = self.conf.read_bytes()
+        self.execute("setup", "--user", "different", "--computer", "mock", fail=True)
+        self.assertEqual(saved, self.conf.read_bytes())
+        lines = [task(b1=n) for n in (49999, 50000, 150000, 7199999999, 7200000001)]
+        plans = self.execute("preview", stdin="\n".join(lines))
+        self.assertEqual([p["b1"] for p in plans], [49999, 50000, 250000, 7200000000, 7200000001])
+        self.assertFalse(self.queue.exists())
+
+    def test_policy(self):
+        self.configure("""ecm_bounds_multiplier=1.25
+ecm_min_curves=10
+ecm_max_curves=20
+[worker.2]
+ecm_b1_levels=[
+  50000, # custom
+  55000000,
+  9000000000,
+]
+ecm_b1_min_ratio=0.8
+ecm_b1_max_ratio=1.25
+min_exponent=100
+max_exponent=200
+[worker.3]
+ecm_b1_map="off"
+""", "worker_count=3\n")
+        plan = self.execute("preview", stdin=task(b1=50000000))[0]
+        self.assertEqual((plan["scaled"], plan["b1"], plan["curves"], plan["b2"]), (62500000, 44000000, 10, 0))
+        inputs = [task(n=n, b1=b1, curves=55) for n, b1 in
+                  [(100, 40000000), (200, 200000000), (127, 8200000), (201, 50000), (99, 50000)]]
+        items = self.execute("preview", "--worker", "2", stdin="\n".join(inputs))
+        self.assertEqual([x["source"] for x in items[:3]], ["custom", "builtin", "builtin"])
+        self.assertEqual([x["b1"] for x in items[:3]], [55000000, 260000000, 11000000])
+        self.assertEqual(items[0]["curves"], 20)
+        self.assertTrue(all("error" in x for x in items[-2:]))
+        self.assertEqual(self.execute("preview", "--worker", "3", stdin=task(b1=50001))[0]["b1"], 62502)
+        self.assertEqual(self.execute("preview", "--worker", "2", stdin=task(b1=6000000))[0]["source"], "keep")
+        for invalid in ("ecm_b1_levels=[50000,50000]", "ecm_b1_levels=[1.1]", "ecm_b1_levels=[-4]",
+                        "ecm_b1_min_ratio=0", "ecm_min_curves=10\necm_max_curves=9",
+                        "min_exponent=100\nmax_exponent=100", 'upload_types=["PRP-P"]'):
+            with self.subTest(invalid=invalid):
+                self.configure(invalid)
+                self.assertIn("error", self.execute("sync", fail=True))
+        self.assertFalse((self.data / "requests.jsonl").exists())
+
+    def test_native_checksum_and_identity(self):
+        self.execute("sync")
+        row = result(program={"name": "ECM-ELF", "version": "0.98.0"},
+                     os={"os": "Windows", "architecture": "x86_64"}, user="x + y & z",
+                     errors={"invariant": 0}, Edwards={}, **{"fft-length": 4096})
+        slots = ["127", "ECM", "", "", "50000", "5000000", "E", "4096", "invariant:0",
+                 "ECM-ELF", "0.98.0", "", "", "Windows", "x86_64", TO]
+        checksum = zlib.crc32(";".join(slots).encode())
+        row["checksum"] = {"version": 1, "checksum": f"{checksum:08X}"}
+        self.add(row, {**row, "b1": 60000}, {**row, "aid": ""})
+        status = self.execute("sync")
+        self.assertEqual(status["invalid"], 2)
+        sent = self.trace("ar")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(json.loads(parse_qs(sent[0]["query"])["m"][0]), row)
+
+    def test_mismatching_factor_blocks_whole_batch(self):
+        self.configure()
+        self.mock(assignments=[task()])
+        self.execute("sync")
+        self.queue.write_text("")
+        (self.base / "worktodo.finished.txt").write_text(
+            f'ECMSTAGE2={AID},1,2,127,-1,"group.save",0,0,4\n')
+        self.add(result(n=131, aid=AID, status="F", stage=2, curves=1, factors=["7"]), result(aid=AID))
+        status = self.execute("sync")
+        self.assertEqual(status["outbox"], {"review": 1, "ready": 1})
+        self.execute("sync")
+        self.assertFalse(self.trace("ar"))
+
+    def test_conflicting_aid_does_not_replace_or_append(self):
+        self.configure()
+        existing = task(b1=250000) + "\n"
+        self.queue.write_text(existing)
+        self.mock(assignments=[task()], timings={"1": {"stage1_seconds": 1, "stage2_seconds": 2}})
+        state = self.execute("sync")
+        self.assertEqual(state["jobs"][0]["phase"], "blocked")
+        self.assertEqual(self.queue.read_text(), existing)
+        self.assertFalse(self.trace("ap"))
+
+    def test_activation_json_and_manual_history(self):
+        self.add(result(17, FROM), result(19))
+        baseline = self.execute("sync")
+        self.assertEqual(self.trace("ar"), [])
+        when = baseline["last_sync_utc"]
+        prp = result(31, when, worktype="PRP-3", status="C", res64="0000000000000011",
+                     **{"residue-type": 5, "known-factors": ["233"], "res2048": "0" * 510 + "11"})
+        f = result(29, when, status="F", aid=OTHER, stage=2, factors=["233"])
+        self.add(result(23, when), result(23, when), f, prp, result(37, when, worktype="PRP-3"),
+                 result(41, when, b2=50000), result(43, when, status="F", stage=1, factors=["7"]),
+                 "legacy factor text", result(45, when, **{"stage1-engine": {}}))
+        status = self.execute("sync")
+        self.assertEqual((status["invalid"], status["excluded"]), (2, 1))
+        sent = self.trace("ar")
+        self.assertEqual(sorted(int(x["r"]) for x in sent), [3, 3, 6, 150, 151])
+        for x in sent:
+            body = json.loads(x["m"])
+            self.assertEqual(parse_qs(x["query"])["m"][0], x["m"])
+            self.assertEqual(x["k"], body.get("aid", "0"))
+            if x["r"] == "3":
+                self.assertEqual((x["k"], x["d"]), ("0", "0"))
+                self.assertNotIn("aid", body)
+                self.assertEqual(x["stage"], str(body["stage"]))
+            if x["r"] == "150":
+                self.assertEqual(body, prp)
+                self.assertEqual(x["base"], "3")
+        self.execute("sync")
+        args = ("history", "--from", FROM, "--to", TO)
+        selected = self.execute(*args)
+        self.assertEqual(selected["count"], 2)
+        self.assertEqual(len(self.trace("ar")), 5)
+        self.add(result(61, FROM))
+        self.execute(*args, "--confirm", selected["token"], fail=True)
+        self.assertEqual(len(self.trace("ar")), 5)
+        new = self.execute(*args)
+        self.execute(*args, "--confirm", new["token"])
+        self.assertEqual(len(self.trace("ar")), 8)
+        self.assertEqual(self.execute(*args)["count"], 0)
+        self.execute("sync")
+        self.assertEqual(len(self.trace("ar")), 8)
+        self.configure('auto_fetch=false\nupload_types=["S1-NF"]')
+        self.execute("sync")
+        self.assertEqual([r["d"] for r in self.trace("ar")[8:]], ["0"])
+
+    def test_incomplete_line_offline_and_unknown(self):
+        self.execute("sync")
+        self.results.write_text(json.dumps(result()), encoding="utf8")
+        self.execute("sync")
+        self.assertFalse(self.trace("ar"))
+        self.add("")
+        self.mock(offline=True)
+        before = self.execute("status")["last_sync_utc"]
+        self.execute("sync", fail=True)
+        self.assertEqual(self.execute("status")["last_sync_utc"], before)
+        self.assertEqual(self.execute("status")["outbox"], {"ready": 1})
+        self.results.rename(self.base / "rotated")
+        self.mock(drop_after="ar")
+        self.execute("sync", fail=True)
+        self.mock()
+        self.assertEqual(self.execute("sync")["outbox"], {"unknown": 1})
+        self.assertEqual(len(self.trace("ar")), 1)
+
+        self.assertEqual(self.execute("recover")["outbox"], {"accepted": 1})
+        self.assertEqual(len(self.trace("ar")), 1)
+
+    def test_offline_baseline_and_explicit_paths(self):
+        self.configure("auto_fetch=false", """worker_count=2
+[stage1]
+stage1_submission_file="combined.txt"
+[stage2]
+stage2_submission_file="combined.txt"
+[worker.2]
+user="Other"
+computer="Ignored"
+""")
+        self.results = self.base / "combined.txt"
+        self.add(result(13))
+        self.mock(offline=True)
+        self.execute("sync", fail=True)
+        self.assertNotIn("last_sync_utc", self.conf.read_text(encoding="utf8"))
+        self.add(result(19))
+        self.mock()
+        self.assertEqual(self.execute("sync")["outbox"], {"accepted": 1})
+        self.assertEqual(self.trace("ar")[0]["n"], "19")
+        self.assertEqual(self.trace("uc")[0]["u"], "Fixture")
+        self.assertEqual(self.trace("uc")[0]["cn"], "Mock")
+
+    def test_mixed_b2_uses_published_bounds(self):
+        self.configure()
+        self.mock(assignments=[task(curves=2)])
+        self.execute("sync")
+        self.queue.write_text("")
+        (self.base / "worktodo.finished.txt").write_text(
+            f'ECMSTAGE2={AID},1,2,127,-1,"range.save",0,0,2\n')
+        report = json.dumps(json.dumps({"status": "NF", "aid": AID}))
+        (self.base / "range.save.stage2.ckpt").write_text(
+            'ECMSTAGE2SHARED1 0 1 0\n"target" 2\n'
+            f'1 123 50000 2000000 {report}\n2 456 50000 5000000 {report}\n')
+        self.add(result(aid=AID, curves=2))
+        state = self.execute("sync")
+        self.assertEqual(state["outbox"], {"accepted": 1})
+        self.assertFalse(state["issues"])
+        self.execute("sync")
+        self.assertEqual([(r["k"], r["B2"], r["d"]) for r in self.trace("ar")], [(AID, "5000000", "1")])
+
+    def first_hit(self, after):
+        self.configure("", f"""worker_count=2
+[stage1]
+handoff_workers="2"
+[worker.1]
+stage2_after_factored={after}
+[worker.2]
+queue_skip="stage1"
+""")
+        self.mock(assignments=[task()])
+        self.assertEqual(self.execute("preview", stdin=task())[0]["stage2_after_factored"], after)
+        self.execute("sync")
+        initial = self.queue.read_text()
+        self.assertIn(AID, initial)
+        early = result(aid=AID, status="F", stage=1, curves=1, factors=["233"], Edwards={"sigma": 42})
+        del early["b2"]
+        self.add(early)
+        status = self.execute("sync")
+        self.assertEqual(status["jobs"][0]["phase"], "queued")
+        self.assertEqual(self.queue.read_text(), initial)
+        sent, = self.trace("ar")
+        self.assertEqual((sent["r"], sent["k"], sent["d"], sent["stage"], sent["f"]), ("3", "0", "0", "1", "233"))
+        self.assertNotIn("B2", sent)
+        self.assertEqual(json.loads(sent["m"]), {k: v for k, v in early.items() if k != "aid"})
+        # A retry, a second worker and a later batch can publish the same discovery.
+        self.add(dict(early, timestamp="2099-12-31T23:59:58Z", Edwards={"sigma": 43}),
+                 result(status="F", stage=2, curves=1, factors=["233"]))
+        self.execute("sync")
+        self.assertEqual(len(self.trace("ar")), 1)
+        self.queue.write_text("")
+        done = self.base / "worktodo.finished.txt"
+        done.write_text(initial)
+        return done
+
+    def test_after_factored_off_keeps_aid(self):
+        self.first_hit(0)
+        status = self.execute("sync")
+        self.assertEqual(status["jobs"][0]["phase"], "factored")
+        self.assertEqual(status["workers"][0]["open"], 0)
+        self.assertEqual(status["workers"][1]["stage2"], 0)
+        self.execute("recover")
+        self.assertNotIn("closed", json.loads((self.data / "server.json").read_text())["issued"][AID])
+        self.assertFalse(self.trace("au"))
+        self.assertEqual(len(self.trace("ar")), 1)
+        self.assertNotIn(AID, self.queue.read_text())
+
+    def test_after_factored_on_parked_cofactor_and_nf(self):
+        done = self.first_hit(1)
+        line = f'ECMSTAGE2={AID},1,2,127,-1,"proj.save",0,0,3,project=cofactor,"233"'
+        pending = self.base / "worktodo.txt.stage2_pending_worker1"
+        pending.write_text('"worktodo.txt" "worktodo.finished.txt" 2 ' + json.dumps(line) + "\n")
+        self.assertEqual(self.execute("sync")["jobs"][0]["phase"], "queued")
+        self.queue.write_text("[Worker #2]\n" + line + "\n")
+        pending.write_text("")
+        self.add(result(aid=AID, status="F", stage=2, curves=1, factors=["1103"], **{"known-factors": ["233"]}),
+                 result(aid=AID, curves=2, **{"known-factors": ["233"]}))
+        active = self.execute("sync")
+        self.assertEqual(active["workers"][1]["stage2"], 3)
+        self.assertEqual(active["outbox"], {"accepted": 2, "ready": 1})
+        self.assertEqual([(x["k"], x["d"], x["f"]) for x in self.trace("ar")],
+                         [("0", "0", "233"), ("0", "0", "1103")])
+        self.queue.write_text("")
+        done.write_text(done.read_text() + line + "\n")
+        self.assertFalse(self.execute("sync")["jobs"])
+        self.execute("recover")
+        self.assertEqual([(x["k"], x["d"]) for x in self.trace("ar")],
+                         [("0", "0"), ("0", "0"), (AID, "1")])
+        self.assertFalse(self.trace("au"))
+
+    def test_after_factored_zero_prefix_is_not_stage2_work(self):
+        done = self.first_hit(0)
+        closure = f'ECMSTAGE2={AID},1,2,127,-1,"first.save",0,0,0,group={OTHER}'
+        self.queue.write_text("[Worker #2]\n" + closure + "\n")
+        running = self.execute("sync")
+        self.assertEqual(running["jobs"][0]["phase"], "queued")
+        self.assertEqual(running["workers"][1]["stage2"], 0)
+        self.queue.write_text("")
+        done.write_text(done.read_text() + closure + "\n")
+        job, = self.execute("sync")["jobs"]
+        self.assertEqual((job["phase"], job["stage2"]), ("factored", 0))
+        self.assertEqual(len(self.trace("ar")), 1)
+
+    def test_after_factored_cancelled_partial_is_not_a_completed_curve(self):
+        done = self.first_hit(1)
+        final = f'ECMSTAGE2={AID},1,2,127,-1,"part.save",0,0,1,group={OTHER}'
+        part = final.replace("ECMSTAGE2=", "ECMSTAGE2PART=")
+        cofactor = f'ECMSTAGE2={AID},1,2,127,-1,"part.save",0,0,2,project=cofactor,"233"'
+        (self.base / "part.save.stage2.ckpt").write_text(
+            f'ECMSTAGE2SHARED1 1 0 0\n{OTHER} 2 "target" 4 0 4 1 0 0 1\n')
+        done.write_text(done.read_text() + part + "\n" + final + "\n")
+        self.queue.write_text("[Worker #2]\n" + cofactor + "\n")
+        state = self.execute("sync")
+        self.assertEqual(state["jobs"][0]["stage2"], 0)
+        self.assertEqual(state["workers"][1]["stage2"], 2)
+        self.queue.write_text("")
+        done.write_text(done.read_text() + cofactor + "\n")
+        self.add(result(aid=AID, curves=2, **{"known-factors": ["233"]}))
+        self.assertFalse(self.execute("sync")["jobs"])
+        self.assertEqual([(r["k"], r["d"]) for r in self.trace("ar")], [("0", "0"), (AID, "1")])
+
+    def test_after_factored_on_no_usable_endpoints(self):
+        self.first_hit(1)
+        self.assertEqual(self.execute("sync")["jobs"][0]["phase"], "factored")
+        self.assertEqual(len(self.trace("ar")), 1)
+        self.assertFalse(self.trace("au"))
+
+    def test_stage2_only_factor_and_lost_receipt(self):
+        self.configure()
+        self.mock(assignments=[task()])
+        self.execute("sync")
+        self.queue.write_text("")
+        (self.base / "worktodo.finished.txt").write_text(
+            f'ECMSTAGE2={AID},1,2,127,-1,"full.save",0,0,4\n')
+        self.add(result(aid=AID, status="F", stage=2, factors=["7", "233"]))
+        self.mock(drop_after="ar")
+        self.execute("sync", fail=True)
+        self.mock()
+        self.results.rename(self.base / "rotated")
+        self.add(result(status="F", stage=1, factors=["233", "7"]))
+        self.assertEqual(self.execute("sync")["outbox"], {"unknown": 1})
+        recovered = self.execute("recover")
+        self.assertEqual(recovered["outbox"], {"accepted": 1})
+        self.assertEqual(recovered["jobs"][0]["phase"], "factored")
+        self.assertEqual(self.execute("history", "--from", FROM, "--to", TO)["count"], 0)
+        self.assertEqual(len(self.trace("ar")), 1)
+        self.assertFalse(self.trace("au"))
+
+    def test_native_factor_checksum_and_detached_receipt(self):
+        self.execute("sync")
+
+        def native(factors):
+            row = result(29, status="F", stage=1, factors=factors, curves=1, aid=AID,
+                         program={"name": "ECM-ELF", "version": "0.98.0"},
+                         os={"os": "Windows", "architecture": "x86_64"}, Edwards={"sigma": 42},
+                         errors={"invariant": 0}, **{"fft-length": 4096})
+            del row["b2"]
+            values = ["29", "ECM", ",".join(factors), "", "50000", "", "E42", "4096", "invariant:0",
+                      "ECM-ELF", "0.98.0", "", "", "Windows", "x86_64", TO]
+            checksum = zlib.crc32(";".join(values).encode())
+            row["checksum"] = {"version": 1, "checksum": f"{checksum:08X}"}
+            return row
+
+        self.add(native(["233"]), native(["233", "1103"]))
+        original = self.results.read_bytes()
+        self.execute("sync")
+        self.execute("sync")
+        self.assertEqual(self.results.read_bytes(), original)
+        requests = self.trace("ar")
+        self.assertEqual([r["f"] for r in requests], ["233", "1103"])
+        for r in requests:
+            expected = native([r["f"]])
+            del expected["aid"]
+            self.assertEqual(json.loads(r["m"]), expected)
+            self.assertEqual((r["d"], r["k"]), ("0", "0"))
+
+    def test_factor_precedes_failed_progress(self):
+        self.configure()
+        self.mock(assignments=[task()])
+        self.execute("sync")
+        path = self.data / "state.json"
+        state = json.loads(path.read_text())
+        state["jobs"][AID]["checked"] = 0
+        path.write_text(json.dumps(state))
+        self.add(result(aid=AID, stage=1, status="F", factors=["233"]))
+        self.mock(errors={"ap": 30})
+        self.execute("sync", fail=True)
+        self.assertEqual(self.execute("status")["outbox"], {"accepted": 1})
+        self.mock()
+        self.execute("recover")
+        self.assertEqual(len(self.trace("ar")), 1)
+        self.assertEqual(self.trace("ar")[0]["k"], "0")
+
+    def test_overlapping_factor_sets_and_baseline(self):
+        self.add(result(status="F", stage=1, factors=["7"]))
+        self.execute("sync")
+        self.add(result(status="F", stage=1, aid=AID, factors=["7", "233", "233"]))
+        self.execute("sync")
+        self.results.rename(self.base / "older")
+        self.add(result(status="F", stage=2, aid=OTHER, factors=["233", "1103"]),
+                 result(status="F", stage=2, factors=["1103"]))
+        self.execute("sync")
+        self.execute("recover")
+        sent = self.trace("ar")
+        self.assertEqual([r["f"] for r in sent], ["233", "1103"])
+        self.assertEqual([json.loads(r["m"])["factors"] for r in sent], [["233"], ["1103"]])
+        self.assertEqual(self.execute("history", "--from", FROM, "--to", TO)["count"], 0)
+
+    def test_migrate_only_coverage_review(self):
+        self.execute("sync")
+        self.mock(offline=True)
+        self.add(result(19), result(23))
+        self.execute("sync", fail=True)
+        path = self.data / "state.json"
+        previous = json.loads(path.read_text())
+        for item, reason in zip(previous["outbox"].values(),
+                                ("B2 exceeds per-curve coverage", "assignment/result mismatch")):
+            item.pop("identities")
+            item.update(state="review", error=reason)
+        path.write_text(json.dumps(previous))
+        self.mock()
+        state = self.execute("sync")
+        self.assertEqual(state["outbox"], {"accepted": 1, "review": 1})
+        self.assertEqual(state["issues"][0]["error"], "assignment/result mismatch")
+        self.assertEqual([r["n"] for r in self.trace("ar")], ["19"])
+
+    def test_same_factor_two_assignments(self):
+        self.configure("max_assignments=1")
+        self.mock(assignments=[task(), task(OTHER)])
+        self.execute("sync")
+        finished = self.base / "worktodo.finished.txt"
+        for aid in (AID, OTHER):
+            initial = self.queue.read_text()
+            self.assertIn(aid, initial)
+            self.queue.write_text("")
+            with finished.open("a") as stream:
+                stream.write(initial)
+            self.add(result(aid=aid, status="F", stage=1, factors=["233"]))
+            self.execute("sync")
+        state = self.execute("recover")
+        self.assertEqual([job["phase"] for job in state["jobs"]], ["factored", "factored"])
+        self.assertEqual(len(self.trace("ar")), 1)
+        self.assertFalse(self.trace("au"))
+
+    def test_proof_simulation_recovers_after_lost_result_ack(self):
+        self.configure("auto_fetch=false", '[stage1]\nprp_cf_output="test-output"\n')
+        self.execute("sync")
+        path = self.base/"test-output"/"M29-3"/"M29.proof"
+        path.parent.mkdir(parents=True)
+        data = b"PRP PROOF\nVERSION=2\nHASHSIZE=64\nPOWER=2\nNUMBER=M29/233\n" + bytes(12)
+        path.write_bytes(data)
+        self.mock(drop_after="ar")
+        self.add(result(29, worktype="PRP-3", status="C", res64="0000000000000011",
+                        **{"residue-type": 5, "known-factors": ["233"]},
+                        proof={"power": 2, "hashsize": 64, "version": 2, "md5": hashlib.md5(data).hexdigest()}))
+        self.execute("sync", fail=True)
+        self.assertFalse(self.execute("status")["proofs"])
+        self.mock()
+        recovered = self.execute("recover")
+        self.assertEqual(recovered["outbox"], {"accepted": 1})
+        self.assertEqual(recovered["proofs"][0]["state"], "uploaded")
+        self.assertEqual(recovered["proofs"][0]["received"], len(data))
+        self.execute("proofs")
+        self.assertEqual(len(self.trace("ar")), 1)
+        self.assertEqual(path.read_bytes(), data)
+
+    def test_prpcf_and_dc(self):
+        self.configure("work_preference=160\n[worker.2]\nwork_preference=161",
+                       'worker_count=2\n[stage1]\nhandoff_mode="off"\n')
+        first = f'PRP={AID.upper()},1,2,29,-1,99,0,3,5,"233,1103"'
+        second = f'PRPDC={OTHER.upper()},1,2,37,-1,78.5,0,3,5,"223"'
+        plans = self.execute("preview", stdin=first + "\n" + second)
+        self.assertEqual([plan["prp"] for plan in plans], ["PRPCF", "PRPCF-DC"])
+        self.assertTrue(all("b1" not in plan and "curves" not in plan for plan in plans))
+        self.mock(assignments=[second, first])
+        state = self.execute("sync")
+        self.assertEqual([j["prp"] for j in state["jobs"]], ["PRPCF", "PRPCF-DC"])
+        self.assertEqual(self.trace("po")[0]["nw"], "2")
+        self.assertEqual([r["w"] for r in self.trace("po") if "c" in r], ["160", "161"])
+        self.assertEqual([w["stage2"] for w in state["workers"]], [0, 0])
+        queued = self.queue.read_text()
+        self.assertIn(first, queued)
+        self.assertIn(second, queued)
+        self.execute("recover")
+        self.assertEqual(self.queue.read_text(), queued)
+        self.queue.write_text("")
+        (self.base / "worktodo.finished.txt").write_text(first + " # PRP C\n" + second + " # PRP P\n")
+        composite = result(29, aid=AID.upper(), worktype="PRP-3", status="C", res64="0000000000000011",
+                           **{"residue-type": 5, "known-factors": ["1103", "233"]})
+        probable = result(37, aid=OTHER.upper(), worktype="PRP-3", status="P",
+                          proof={"power": 2, "md5": "1" * 32}, **{"known-factors": ["223"]})
+        self.add(composite, probable)
+        self.assertFalse(self.execute("sync")["jobs"])
+        self.execute("recover")
+        sent = self.trace("ar")
+        self.assertEqual([(r["k"], r["r"], r["d"]) for r in sent],
+                         [(AID.upper(), "150", "1"), (OTHER.upper(), "151", "1")])
+        self.assertEqual([json.loads(r["m"]) for r in sent], [composite, probable])
+        self.assertEqual(sent[1]["ph"], "1" * 32)
+
+    def test_daemon_single_owner(self):
+        args = [EXE, "primenet", "run", "--config", self.conf, "--interval", "60"]
+        with subprocess.Popen(args, cwd=self.base, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            try:
+                limit = time.monotonic() + 8
+                while time.monotonic() < limit and not (self.data / "status.json").exists():
+                    self.assertIsNone(process.poll())
+                    time.sleep(0.05)
+                self.assertTrue((self.data / "status.json").exists())
+                self.execute("run", "--interval", "1", fail=True)
+                self.add(result(89, status="F", stage=1, factors=["7"]))
+                while time.monotonic() < limit and self.execute("status").get("outbox") != {"accepted": 1}:
+                    time.sleep(0.05)
+                self.assertEqual(self.execute("status")["outbox"], {"accepted": 1})
+                self.assertEqual(len(self.trace("ar")), 1)
+                self.conf.write_text(BASE + "[primenet]\nenabled=false\n", encoding="utf8")
+                self.assertEqual(process.wait(timeout=6), 0)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+
+    def test_recover_lost_fetch_then_confirm(self):
+        self.configure("min_exponent=120\nmax_exponent=128\necm_max_curves=3")
+        self.mock(assignments=[task(OTHER, 131), task()], drop_after="ga")
+        self.execute("sync", fail=True)
+        self.assertFalse(self.queue.exists())
+        self.mock(errors={"ap": 30})
+        self.execute("sync", fail=True)
+        self.assertFalse(self.queue.exists())
+        self.mock()
+        self.execute("sync")
+        self.assertEqual(self.queue.read_text().strip(), task(curves=3).replace(",5000000,", ",0,"))
+        self.configure("auto_fetch=false\necm_min_curves=9")
+        self.execute("recover")
+        self.assertEqual(self.queue.read_text().count(AID), 1)
+        self.assertEqual(self.trace("ap")[0]["p"], "0.000000")
+        self.assertEqual(len([x for x in self.trace("ga") if "a" not in x]), 1)
+        self.assertEqual(self.trace("ga")[0]["min"], "120")
+
+    def test_shared_receiver_progress_and_closure(self):
+        self.configure("stage2_backlog_hours=1", """worker_count=3
+[stage1]
+handoff_workers="3"
+[worker.3]
+queue_skip="stage1"
+""")
+        timing = {"1": {"stage1_seconds": 45}, "2": {"stage1_seconds": 45}, "3": {"stage2_seconds": 1000}}
+        self.mock(assignments=[task(), task(OTHER, 131)], timings=timing)
+        first = self.execute("sync")
+        self.assertEqual([w["open"] for w in first["workers"]], [1, 0, 0])
+        self.assertEqual(first["workers"][1]["status"], "stage2_backlog")
+        self.assertEqual(first["workers"][2]["stage2"], 4)
+        self.assertEqual(first["workers"][2]["status"], "stage2_only")
+        self.assertEqual(self.trace("ap")[0]["c"], "0")
+        part = f'ECMSTAGE2PART={AID},1,2,127,-1,"test.save",0,0,2'
+        final = f'ECMSTAGE2={AID},1,2,127,-1,"test.save",0,0,4'
+        self.queue.write_text(f"[Worker #3]\n{part}\n{final}\n", encoding="utf8")
+        (self.base / "test.save.stage2.ckpt").write_text('ECMSTAGE2SHARED1 0 1 0\n"target" 1\n1 123 50000 5000000 "{}"\n')
+        statefile = self.data / "state.json"
+        state = json.loads(statefile.read_text())
+        state["jobs"][AID]["checked"] = 0
+        statefile.write_text(json.dumps(state))
+        s = self.execute("sync")
+        self.assertEqual(s["workers"][2]["stage2"], 3)
+        self.assertEqual(s["jobs"][0]["stage1"], 4)
+        self.assertEqual(s["jobs"][0]["stage2"], 1)
+        self.assertEqual(self.trace("ap")[-1]["c"], "0")
+        self.assertGreater(float(self.trace("ap")[-1]["p"]), 0)
+        self.add(result(aid=AID, b2=50000), result(aid=AID, status="F", stage=2, curves=1, factors=["7"]))
+        self.execute("sync")
+        self.assertEqual([(r["stage"], r["d"], r["k"]) for r in self.trace("ar")], [("2", "0", "0")])
+        self.queue.write_text("[Worker #3]\n")
+        (self.base / "worktodo.finished.txt").write_text(final + "\n")
+        self.add(result(aid=AID, curves=3))
+        s = self.execute("sync")
+        self.assertEqual([r["d"] for r in self.trace("ar")], ["0", "1"])
+        self.assertEqual(s["jobs"][0]["aid"], OTHER)
+        self.assertEqual(s["jobs"][0]["worker"], 2)
+        self.execute("sync")
+        self.assertEqual(len(self.trace("ar")), 2)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--exe", type=Path, default=EXE)
+    args, remaining = cli.parse_known_args()
+    EXE = args.exe.resolve(strict=True)
+    unittest.main(argv=[__file__, *remaining])

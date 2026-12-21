@@ -41,6 +41,9 @@ bool UiState::load(const ecmgui::TomlFile& config) {
         visit_ui_fields([&](const char* key, auto member) {
             if (config.has("gui", key)) parse(config.get("gui", key), candidate.*member);
         });
+        // Preserve custom ordering when an older layout gains a page.
+        if (candidate.ui_nav_order.size() == 7) candidate.ui_nav_order += '7';
+        if (candidate.ui_nav_order.size() == 8) candidate.ui_nav_order += '8';
         validate_ui(candidate);
         if (candidate.ui_dock.size() % 2 ||
             candidate.ui_dock.find_first_not_of("0123456789abcdef") != std::string::npos)

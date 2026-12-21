@@ -66,6 +66,7 @@ def verify(line, decode, artifact):
     known = row.get("known-factors", [])
     assert all(isinstance(f, str) and f.isdecimal() for f in known)
     params = decode(line)
+    assert params["fftlen"] == row["fft-length"] >= 0
     assert params["r"] == (150 if row["status"] == "C" else 151)
     assert params["k"] == row.get("aid", 0) and params["n"] == p
     assert (params["A"], params["b"], params["c"], params["base"]) == (1, 2, -1, "3")

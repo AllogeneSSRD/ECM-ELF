@@ -35,13 +35,13 @@ App::App(UiState& value, FILE* log) : state(value), controller(config), log_(log
     // Settings opens outside the dock workspace.
     if(state.ui_page==5){state.ui_page=0;open_settings();}
     if(state.ui_right_pages&(1<<5)){state.ui_right_pages&=~(1<<5);reset_layout=true;}
-    if((state.ui_right_pages&223)==223){state.ui_right_pages&=~1;reset_layout=true;}
-    if(state.ui_right_page==5)for(int i:{4,3,2,1,0,6,7})if(ui::pinned(state.ui_right_pages,i)){state.ui_right_page=i;break;}
+    if((state.ui_right_pages&479)==479){state.ui_right_pages&=~1;reset_layout=true;}
+    if(state.ui_right_page==5)for(int i:{4,3,2,1,0,6,7,8})if(ui::pinned(state.ui_right_pages,i)){state.ui_right_page=i;break;}
     if(state.ui_right_pages){
         if(!state.ui_right_visible||state.layout().find("v2.tools")!=std::string::npos)reset_layout=true;
         state.ui_right_visible=true;
     }
-    if(ui::pinned(state.ui_right_pages,state.ui_page))for(int i=0;i<8;++i)if(i!=5&&!ui::pinned(state.ui_right_pages,i)){state.ui_page=i;break;}
+    if(ui::pinned(state.ui_right_pages,state.ui_page))for(int i=0;i<9;++i)if(i!=5&&!ui::pinned(state.ui_right_pages,i)){state.ui_page=i;break;}
     tab_known_=state.dock_tab_saved;
     const bool hidden[]{state.ui_nav_hide_tab_bar,state.ui_workspace_hide_tab_bar,state.ui_right_hide_tab_bar};
     for(int i=0;i<3;++i)tab_known_[i]=tab_known_[i]||hidden[i];
@@ -51,7 +51,7 @@ App::App(UiState& value, FILE* log) : state(value), controller(config), log_(log
         if (!notice.text.empty()) {status = notice.text;toast(notice.text,notice.kind==ecmgui::WorkerNotice::Kind::Error);}
     });
 }
-App::~App() { worker_web_.stop();shutdown_workers(); }
+App::~App() { stop_primenet(true);worker_web_.stop();shutdown_workers(); }
 void App::toast(const std::string& text,bool error,bool repeat) {
     if(text.empty())return;
     if(!repeat&&!toasts.empty()&&toasts.back().text==text){toasts.back().until=GetTickCount64()+4000;toasts.back().error|=error;return;}
@@ -98,6 +98,7 @@ bool App::load_config(const std::string& input, bool load_preferences) {
         group_order_job.cancel();
         group_order_loaded=false;
         if(config_path!=path) {
+            primenet_resumable_.clear();
             set_task_watch(false);
             scheduled_paused_.clear();
             scheduled_resume_.clear();
@@ -110,6 +111,11 @@ bool App::load_config(const std::string& input, bool load_preferences) {
                     (state.ui_language=="zh"?"chineseSimplified.xml":"english.xml"):state.ui_language_file;
                 if(language_file!=ui::selected_language_file())select_language_file(language_file);
             }
+        }
+        if(config_path!=path || (primenet.loaded && (config.get("primenet","enabled")!=candidate.get("primenet","enabled")||
+            config.get("primenet","transport")!=candidate.get("primenet","transport")||
+            config.get("primenet","keep_running")!=candidate.get("primenet","keep_running")))){
+            stop_primenet(false);primenet={};
         }
         config = std::move(candidate); config_path = path; workflow_worker_count = worker_count;
         config_stamp = loaded_stamp;
@@ -190,6 +196,7 @@ bool App::start(int index,ecmgui::WorkerStart origin) {
             { ecm_queue::OwnerLease probe(worker.worktodo, index); }
             if (!controller.start(index,true,origin)) return false;
             if(origin==ecmgui::WorkerStart::Manual) task_watch_paused_workers_.erase(index);
+            if(worker.autostart) primenet_resumable_.insert(index);
             leases_[index] = std::move(lease); toast((ecmgui_v2::ui::text("worker_started",state.ui_language=="zh"))+std::to_string(index)); return true;
         }
     } catch (const std::exception& error) { status = error.what(); trace(status); }
@@ -200,6 +207,7 @@ void App::start_all() {
         if(!start(worker.index))toast(status,true);
 }
 void App::stop_all() {
+    primenet_resumable_.clear();
     set_task_watch(false);
     autostart_pending=false;
     scheduled_autostart_.clear();
@@ -207,6 +215,7 @@ void App::stop_all() {
     controller.stop_all();
 }
 void App::stop_worker(int index) {
+    primenet_resumable_.erase(index);
     if(task_watch_enabled_) task_watch_paused_workers_.insert(index);
     scheduled_autostart_.erase(index);
     scheduled_resume_.erase(index);
@@ -493,6 +502,7 @@ void App::tick(const SYSTEMTIME& local_time) {
         }
     }
     tick_worker_web(now);
+    tick_primenet(now);
 }
 int App::running_count() const { int count = 0; for (const auto& worker : controller.workers()) count += worker.running(); return count; }
 const ecmgui::WorkerView* App::selected() const {
@@ -662,7 +672,7 @@ void App::update_logs_visibility(){
 void App::sync_dock_tabs(){
     std::array<ImGuiWindow*,3> windows{ImGui::FindWindowByName("Navigation###v2.navigation"),ImGui::FindWindowByName("Workspace###v2.workspace"),nullptr};
     if(state.ui_right_pages){windows[2]=ImGui::FindWindowByName(ui::right_window(state.ui_right_page,false).c_str());
-        if(!windows[2])for(int page=0;page<8;++page)if(ui::pinned(state.ui_right_pages,page)){windows[2]=ImGui::FindWindowByName(ui::right_window(page,false).c_str());if(windows[2])break;}}
+        if(!windows[2])for(int page=0;page<9;++page)if(ui::pinned(state.ui_right_pages,page)){windows[2]=ImGui::FindWindowByName(ui::right_window(page,false).c_str());if(windows[2])break;}}
     bool* preferences[]{&state.ui_nav_hide_tab_bar,&state.ui_workspace_hide_tab_bar,&state.ui_right_hide_tab_bar};
     for(int i=0;i<3;++i){
         auto* node=windows[i]?windows[i]->DockNode:nullptr;
@@ -841,7 +851,7 @@ void App::draw(ui::Settings& pending, const ui::Settings& active, const ui::Font
     nav_draw->AddLine({nav_toggle.x-8*nav_scale,separator_y},{nav_toggle.x+8*nav_scale,separator_y},ImGui::GetColorU32(nav_palette.strong));
     if(hovered)ImGui::SetTooltip("%s",ui::text(collapsed?"navigation.expand":"navigation.collapse",zh));
     nav_rounding=8*nav_scale;nav_item_height=std::max(40*nav_scale,ImGui::GetTextLineHeight()+16*nav_scale);nav_item_gap=8*nav_scale;
-    size_t nav_count=1;for(int i=0;i<8;++i)if(i!=5&&!ui::pinned(state.ui_right_pages,i))++nav_count;
+    size_t nav_count=1;for(int i=0;i<9;++i)if(i!=5&&!ui::pinned(state.ui_right_pages,i))++nav_count;
     const float nav_top=ImGui::GetCursorPosY(),nav_bottom=ImGui::GetWindowSize().y-ImGui::GetStyle().WindowPadding.y;
     const float available_height=nav_bottom-nav_top,drop_height=ImGui::GetFrameHeight()+8*nav_scale,row_count=static_cast<float>(nav_count);
     const bool short_nav=available_height<row_count*(nav_item_height+nav_item_gap)+drop_height+60*nav_scale;
@@ -1451,7 +1461,10 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
         const auto displayed=ecmgui::task_display(active_worker->task);
         const bool pm1=displayed.iterations();
         ImGui::PushTextWrapPos(0);
-        if (displayed.prp) {
+        if (!active_worker->progress.proof_phase.empty()) {
+            ImGui::TextColored(p.stage1,"M%u | %s | ETA %s",active_worker->progress.proof_exponent,
+                progress.label.c_str(),progress.eta_detail.c_str());
+        } else if (displayed.prp) {
             ImGui::TextColored(p.stage1,"%s | %s | %s iter/s | ETA %s",task.c_str(),
                 progress.label.c_str(),progress.iterations.c_str(),progress.eta_detail.c_str());
         } else if (pm1) {
@@ -1494,7 +1507,7 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
             if (!execution.empty())
                 ImGui::TextWrapped("%s", execution.c_str());
             if (pm1) {
-                const auto batch=ui::pm1_batch(*active_worker);
+                const auto batch=ui::pm1_batch(*active_worker,zh);
                 if (batch.visible) ImGui::ProgressBar(batch.fraction,{-1,0},batch.label.c_str());
             }
             ImGui::TextWrapped("%s", ui::worker_handoff(*active_worker, zh, true).c_str());
@@ -1540,6 +1553,7 @@ void App::draw_page(const ui::Settings& active, const ui::Fonts& fonts,int page)
     case 4: draw_gpu(fonts.chinese); break;
     case 5: open_settings(); break;
     case 7: draw_group_order(fonts.chinese); break;
+    case 8: draw_primenet(fonts.chinese); break;
     case 6: ui::state_strip(ui::palette(active.light),active.scale,fonts.chinese); break;
     }
 }

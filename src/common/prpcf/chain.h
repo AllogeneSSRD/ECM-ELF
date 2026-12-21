@@ -11,6 +11,7 @@ struct Chain {
     Progress state;
     std::vector<unsigned> ends;  // Absolute squaring numbers, not exponent bit counts.
     std::function<bool(const Progress&)> verified;
+    unsigned fft_length = 0; // Actual transform selected by the backend. The GMP path has no fixed FFT.
 };
 
 struct GpuOptions {
@@ -74,4 +75,32 @@ void run_segments(Chain& chain, unsigned width, Step step, Copy copy, Mul mul, R
 void select_gpu_batch(GpuOptions&, const std::vector<unsigned>& exponents);
 void run_gpu(Chain&, const GpuOptions&);
 void run_cpu(Chain&);
+
+// A proof holds one lane across all levels. Its lifetime ends before the
+// independent Gerbicz verification chain acquires device memory.
+using FoldMul = std::function<Words(const Words&, uint64_t, const Words&)>;
+using FoldWork = std::function<void(const FoldMul&, const char*)>;
+void with_gpu_fold(unsigned p, const GpuOptions&, const FoldWork&);
+
+template<class Write, class Engine, class Square, class Read>
+void device_fold(const FoldWork& work, const char* backend, Write write, Engine& engine,
+                 Square square, Read read) {
+    using namespace ecm_mersenne_ntt::pm1_detail;
+    work([&](const Words& a, uint64_t h, const Words& b) -> Words {
+        if (!h) return b;
+        write(PowerBase, a);
+        write(BlockStart, b);
+        engine.copy(Current, PowerBase);
+        // Each square ends with a normal residue. Multiplication by an
+        // arbitrary proof point cannot use the main chain's times-3 step.
+        uint64_t bit = uint64_t{1} << 63;
+        while (!(h & bit)) bit >>= 1;
+        while ((bit >>= 1) != 0) {
+            square();
+            if (h & bit) engine.multiply(Current, Current, PowerBase);
+        }
+        engine.multiply(Current, Current, BlockStart);
+        return read(Current);
+    }, backend);
+}
 }

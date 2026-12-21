@@ -1,0 +1,650 @@
+#include "../app.h"
+#include "primenet/registration.h"
+#include "../ui/i18n.h"
+#include "../ui/presentation.h"
+#include "../ui/worker_presentation.h"
+#include <filesystem>
+#include <cmath>
+#include <stdexcept>
+#include <windows.h>
+
+namespace ecmgui_v2 {
+namespace {
+namespace fs = std::filesystem;
+using Json = ecm_results::json::Value;
+const char *types[] = {"F", "NF", "PRP", "S1-NF"};
+const ecm_config::PrimeNetValues initial;
+const std::pair<const char *, std::string> defaults[] = {
+    {"work_preference", std::to_string(initial.work_preference)},
+    {"min_exponent", std::to_string(initial.min_exponent)},
+    {"max_exponent", std::to_string(initial.max_exponent)},
+    {"ecm_bounds_multiplier", std::to_string(initial.ecm_bounds_multiplier)},
+    {"ecm_b1_map", initial.ecm_b1_map},
+    {"ecm_b1_levels", initial.ecm_b1_levels},
+    {"ecm_b1_min_ratio", std::to_string(initial.ecm_b1_min_ratio)},
+    {"ecm_b1_max_ratio", std::to_string(initial.ecm_b1_max_ratio)},
+    {"ecm_b1_fallback", initial.ecm_b1_fallback},
+    {"ecm_min_curves", std::to_string(initial.ecm_min_curves)},
+    {"ecm_max_curves", std::to_string(initial.ecm_max_curves)},
+    {"max_assignments", std::to_string(initial.max_assignments)},
+    {"work_cache_hours", std::to_string(initial.work_cache_hours)},
+    {"stage2_backlog_hours", std::to_string(initial.stage2_backlog_hours)},
+    {"proof_chunk_mib", std::to_string(initial.proof_chunk_mib)},
+    {"prp_checkin_minutes", std::to_string(initial.prp_checkin_minutes)},
+    {"checkin_hours", std::to_string(initial.checkin_hours)}};
+bool truth(const std::string &value) { return value == "true" || value == "1"; }
+void read_settings(PrimeNetPanel &p, const ecmgui::TomlFile &file) {
+    p.loaded = true;
+    p.live = file.get("primenet", "transport") == "https";
+    p.acknowledged = false;
+    p.user = file.get("shared", "user");
+    p.user_id = file.get("primenet", "user_id");
+    p.computer = file.get("shared", "computer");
+    p.enabled = truth(file.get("primenet", "enabled"));
+    p.keep = truth(file.get("primenet", "keep_running"));
+    p.proofs =
+        truth(file.get("primenet", "auto_upload_proofs", initial.auto_upload_proofs ? "true" : "false"));
+    p.upload = truth(file.get("primenet", "auto_upload", initial.auto_upload ? "true" : "false"));
+    p.options["auto_fetch"] = file.get("primenet", "auto_fetch", initial.auto_fetch ? "true" : "false");
+    for (auto &[name, def] : defaults)
+        p.options[name] = file.get("primenet", name, def);
+    if (!file.has("primenet", "ecm_b1_map") && p.options["ecm_b1_levels"] != "[]")
+        p.options["ecm_b1_map"] = "custom";
+    auto list = ecm_config::toml_string_array(
+        file.get("primenet", "upload_types", ecm_config::PrimeNetValues{}.upload_types));
+    for (size_t i = 0; i < std::size(types); ++i)
+        p.types[i] = std::find(list.begin(), list.end(), types[i]) != list.end();
+}
+
+std::vector<std::string> selected_types(const PrimeNetPanel &p) {
+    std::vector<std::string> list;
+    for (size_t i = 0; i < std::size(types); ++i)
+        if (p.types[i])
+            list.emplace_back(types[i]);
+    return list;
+}
+
+void settings(PrimeNetPanel &p, ecmgui::TomlFile &file, bool zh) {
+    auto text = [&](const char *key) { return ui::text(key, zh); };
+    if (file.dirty())
+        throw std::runtime_error(text("pn.busy"));
+    file.set("shared", "user", ecm_config::trim(p.user));
+    file.set("primenet", "user_id", ecm_config::trim(p.user_id));
+    file.set("shared", "computer", ecm_config::trim(p.computer));
+    if (p.live != (file.get("primenet", "transport") == "https"))
+        file.set("primenet", "last_sync_utc", "");
+    file.set("primenet", "transport", p.live ? "https" : "simulation");
+    ::primenet::check_registration(file);
+    file.set("primenet", "enabled", "true");
+    file.set("primenet", "keep_running", p.keep ? "true" : "false");
+    file.set("primenet", "auto_upload_proofs", p.proofs ? "true" : "false");
+    file.set("primenet", "auto_upload", p.upload ? "true" : "false");
+    file.set("primenet", "upload_types", ecm_config::encode_toml_string_array(selected_types(p)));
+    ecm_config::PrimeNetValues checked;
+    for (auto &[name, value] : p.options) {
+        if (name != "ecm_b1_map" && !file.has("primenet", name) &&
+            std::any_of(std::begin(defaults), std::end(defaults),
+                        [&](auto &entry) { return name == entry.first && value == entry.second; }))
+            continue;
+        file.set("primenet", name, value);
+        ecm_config::apply(checked, {{name, file.get("primenet", name)}}, ecm_config::primenet_bindings);
+    }
+    if ((checked.max_exponent && checked.min_exponent >= checked.max_exponent) ||
+        (checked.ecm_max_curves && checked.ecm_min_curves > checked.ecm_max_curves) ||
+        (checked.ecm_b1_map == "custom" && checked.ecm_b1_levels == "[]"))
+        throw std::runtime_error(text("pn.invalid_settings"));
+    for (double v : {checked.ecm_bounds_multiplier, checked.ecm_b1_min_ratio, checked.ecm_b1_max_ratio})
+        if (!std::isfinite(v) || std::abs(v * 1000 - std::round(v * 1000)) > 1e-7)
+            throw std::runtime_error(text("pn.decimals"));
+    uint64_t last = 0;
+    for (auto &level : ecm_config::toml_string_array(checked.ecm_b1_levels, true)) {
+        auto next = std::stoull(level);
+        if (next <= last || next > 9007199254740991ull)
+            throw std::runtime_error(text("pn.invalid_settings"));
+        last = next;
+    }
+}
+
+bool edit(const char *name, std::string &value, const char *hint = nullptr, ImGuiInputTextFlags flags = 0) {
+    std::vector<char> buf(std::max(size_t(2048), value.size() + 1));
+    std::copy(value.begin(), value.end(), buf.begin());
+    if (!ImGui::InputTextWithHint(name, hint ? hint : "", buf.data(), buf.size(), flags))
+        return false;
+    value = buf.data();
+    return true;
+}
+void close_handle(void *&h) {
+    if (h)
+        CloseHandle(h);
+    h = nullptr;
+}
+std::wstring quoted_path(const fs::path &path) { return L"\"" + path.wstring() + L"\""; }
+} // namespace
+
+void App::start_primenet(const std::string &action) {
+    auto &p = primenet;
+    bool background = action == "run";
+    if ((background ? p.runner : p.command) || config_path.empty())
+        return;
+    p.error.clear();
+    const bool zh = state.ui_language == "zh";
+    try {
+        const bool live = config.get("primenet", "transport") == "https";
+        const auto dir = ::primenet::state_dir(config_path, live),
+                   exe = fs::u8path(ecmgui::exe_dir()) / "ecm.exe";
+        if (!fs::is_regular_file(exe))
+            throw std::runtime_error(ui::text("pn.exe", zh));
+        fs::create_directories(dir);
+        const auto suffix = std::to_string(GetCurrentProcessId());
+        std::wstring args = quoted_path(exe) + L" primenet " +
+                            fs::u8path(action == "confirm" ? "history" : action).wstring() + L" --config " +
+                            quoted_path(fs::u8path(config_path));
+        args += live ? L" --transport https" : L" --transport simulation";
+        if (background) {
+            if (!truth(config.get("primenet", "keep_running")))
+                args += L" --parent-pid " + std::to_wstring(GetCurrentProcessId());
+        } else {
+            auto reply = dir / ("gui-" + suffix + "-" + std::to_string(GetTickCount64()) + ".json");
+            p.reply = reply.u8string();
+            args += L" --output " + quoted_path(reply);
+            if (action == "preview") {
+                auto path = dir / ("preview-" + suffix + ".txt");
+                ecm_io::write_atomic(path, p.preview);
+                args += L" --worker " + std::to_wstring(p.worker) + L" --input " + quoted_path(path);
+                p.plans = {};
+            }
+            if (action == "history" || action == "confirm") {
+                bool confirm = action == "confirm";
+                const auto &from = confirm ? p.confirmed_from : p.from;
+                const auto &to = confirm ? p.confirmed_to : p.to;
+                for (auto &value : {from, to})
+                    if (value.size() != 20 || value.find_first_not_of("0123456789-T:Z") != value.npos)
+                        throw std::runtime_error(ui::text("pn.range_error", zh));
+                args += L" --from " + fs::u8path(from).wstring() + L" --to " + fs::u8path(to).wstring();
+                if (confirm) {
+                    if (p.token.empty() || p.token.find_first_not_of("0123456789") != p.token.npos)
+                        return;
+                    args += L" --confirm " + fs::u8path(p.token).wstring();
+                } else {
+                    p.selection = {};
+                    p.token.clear();
+                    p.confirmed_from = from;
+                    p.confirmed_to = to;
+                }
+            }
+        }
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION child{};
+        if (!CreateProcessW(exe.c_str(), args.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                            dir.c_str(), &startup, &child))
+            throw std::runtime_error(ui::text("pn.exe", zh));
+        CloseHandle(child.hThread);
+        if (background) {
+            p.runner = child.hProcess;
+            p.pid = child.dwProcessId;
+        } else {
+            p.action = action;
+            p.command = child.hProcess;
+        }
+    } catch (const std::exception &e) {
+        p.error = e.what();
+    }
+}
+void App::stop_primenet(bool exiting) {
+    auto &p = primenet;
+    if (p.runner && !(exiting && truth(config.get("primenet", "keep_running")))) {
+        auto eventName = L"Local\\ECM_ELF_PrimeNet_" + std::to_wstring(p.pid);
+        for (int i = 0; i < 20 && WaitForSingleObject(p.runner, 0) == WAIT_TIMEOUT; ++i) {
+            auto event = OpenEventW(EVENT_MODIFY_STATE, FALSE, eventName.c_str());
+            if (event) {
+                SetEvent(event);
+                CloseHandle(event);
+                break;
+            }
+            Sleep(10);
+        }
+        WaitForSingleObject(p.runner, 1500);
+    }
+    close_handle(p.runner);
+    close_handle(p.command);
+}
+void App::tick_primenet(unsigned long long now) {
+    auto &p = primenet;
+    if (config_path.empty())
+        return;
+    try {
+        if (!p.loaded) {
+            read_settings(p, config);
+            if (p.enabled)
+                start_primenet("run");
+        }
+        if (p.runner && WaitForSingleObject(p.runner, 0) != WAIT_TIMEOUT) {
+            close_handle(p.runner);
+            p.error = ui::text("pn.failed", state.ui_language == "zh");
+        }
+        if (p.command && WaitForSingleObject(p.command, 0) != WAIT_TIMEOUT) {
+            close_handle(p.command);
+            p.refresh = 0;
+            auto path = fs::u8path(p.reply);
+            auto data = ecm_results::json::parse(ecm_io::read_file(path));
+            std::error_code ignored;
+            fs::remove(path, ignored);
+            if (data.has("error"))
+                p.error = data.get("error").text();
+            else if (p.action == "preview")
+                p.plans = std::move(data);
+            else if (p.action == "history") {
+                p.selection = std::move(data);
+                if (p.selection.get("count").text() != "0")
+                    p.token = p.selection.get("token").text();
+            } else if (p.action == "confirm") {
+                p.selection = {};
+                p.token.clear();
+            }
+        }
+        if (now >= p.refresh && p.enabled) {
+            p.refresh = now + 2000;
+            auto path = ::primenet::state_dir(config_path, config.get("primenet", "transport") == "https") /
+                        "status.json";
+            if (fs::exists(path)) {
+                p.status = ecm_results::json::parse(ecm_io::read_file(path));
+                if (p.to.empty())
+                    p.to = p.status.get("time").text();
+                // A ga can arrive after the worker has already exited with an
+                // empty queue. Only resume workers armed at successful startup.
+                if (p.runner && !config.dirty() && !task_watch_enabled()) {
+                    for (const auto &w : controller.workers()) {
+                        if (!w.autostart || !primenet_resumable_.count(w.index) || w.stop_requested ||
+                            w.state() != ecmgui::WorkerRunState::QueueEmpty || w.breaker_tripped() ||
+                            scheduled_paused_.count(w.index))
+                            continue;
+                        const auto &jobs = p.status.get("jobs").items;
+                        const bool queued = std::any_of(jobs.begin(), jobs.end(), [&](const auto &job) {
+                            return job.get("worker").text() == std::to_string(w.index) &&
+                                   job.get("phase").text() == "queued" && job.get("in_queue").text() == "1";
+                        });
+                        if (queued && controller.has_queued_task(w))
+                            start(w.index, ecmgui::WorkerStart::Automatic);
+                    }
+                }
+            }
+        }
+    } catch (const std::exception &e) {
+        p.error = e.what();
+    }
+}
+
+void App::draw_primenet(bool zh) {
+    auto &p = primenet;
+    auto tr = [&](const char *name) { return ui::text(name, zh); };
+    auto note = [&](const char *msg) { ImGui::TextWrapped("%s", tr(msg)); };
+    auto button = [&](const char *msg) { return ImGui::Button(tr(msg)); };
+    ImGui::SeparatorText("PrimeNet");
+    note(p.live ? "pn.online" : "pn.intro");
+    if (config_path.empty()) {
+        note("pn.open");
+        return;
+    }
+    if (!p.loaded)
+        return;
+    ImGui::PushID("primenet");
+    struct PopId {
+        ~PopId() { ImGui::PopID(); }
+    } pop;
+    if (!p.error.empty())
+        ImGui::TextWrapped("%s", p.error.c_str());
+    auto save = [&](bool enable) {
+        try {
+            auto next = config;
+            if (enable)
+                settings(p, next, zh);
+            else {
+                if (next.dirty())
+                    throw std::runtime_error(tr("pn.busy"));
+                next.set("primenet", "enabled", "false");
+            }
+            std::string error;
+            if (!next.save(error))
+                throw std::runtime_error(error);
+            stop_primenet(false);
+            config = std::move(next);
+            ecmgui::stamp_file(config_path, config_stamp);
+            p.step = 0;
+            p.refresh = 0;
+            p.error.clear();
+            p.token.clear();
+            p.status = {};
+            p.selection = {};
+            read_settings(p, config);
+            if (enable)
+                start_primenet("run");
+            toast(tr("pn.saved"));
+        } catch (const std::exception &e) {
+            p.error = e.what();
+        }
+    };
+    auto first = [&]() {
+        ImGui::SeparatorText(tr("pn.identity"));
+        note("pn.identity_help");
+        ImGui::BeginDisabled(p.enabled);
+        edit(tr("pn.user"), p.user);
+        edit(tr("pn.user_id"), p.user_id, nullptr, ImGuiInputTextFlags_Password);
+        edit(tr("pn.computer"), p.computer);
+        ImGui::EndDisabled();
+    };
+    auto options = [&]() {
+        ImGui::SeparatorText(tr("pn.settings"));
+        if (!p.enabled) {
+            if (ui::checkbox(tr("pn.https"), &p.live))
+                p.acknowledged = false;
+        }
+        if (p.live)
+            note("pn.disclosure");
+        bool fetch = truth(p.options["auto_fetch"]);
+        if (ui::checkbox(tr("pn.fetch"), &fetch))
+            p.options["auto_fetch"] = fetch ? "true" : "false";
+        ui::checkbox(tr("pn.submit"), &p.upload);
+        ui::checkbox(tr("pn.stay"), &p.keep);
+        ImGui::TextUnformatted(tr("pn.scope"));
+        for (size_t i = 0; i < std::size(types); ++i) {
+            if (i && ImGui::GetContentRegionAvail().x > 420)
+                ImGui::SameLine();
+            ui::checkbox(types[i], &p.types[i]);
+        }
+        note("pn.normal");
+        ImGui::BeginDisabled(!p.upload || !p.types[2]);
+        ui::checkbox(tr("pn.upload_proofs"), &p.proofs);
+        ImGui::EndDisabled();
+        if (ImGui::CollapsingHeader(tr("pn.advanced"))) {
+            note("pn.limits_help");
+            note("pn.advanced_hint");
+            for (auto &[key, _] : defaults) {
+                auto &value = p.options[key];
+                auto label = tr((std::string("pn.") + key).c_str());
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.48f);
+                if (std::string(key) == "ecm_b1_map" || std::string(key) == "ecm_b1_fallback" ||
+                    std::string(key) == "work_preference") {
+                    auto caption = [&](const char *choice) {
+                        return std::string_view(key) == "work_preference"
+                                   ? tr((std::string("pn.pref") + choice).c_str())
+                                   : choice;
+                    };
+                    if (ImGui::BeginCombo(label, caption(value.c_str()))) {
+                        auto choices = std::string(key) == "ecm_b1_map"
+                                           ? std::vector<const char *>{"builtin", "custom", "off"}
+                                       : std::string(key) == "work_preference"
+                                           ? std::vector<const char *>{"5", "8", "160", "161"}
+                                           : std::vector<const char *>{"builtin", "keep"};
+                        for (auto choice : choices)
+                            if (ImGui::Selectable(caption(choice), value == choice))
+                                value = choice;
+                        ImGui::EndCombo();
+                    }
+                } else
+                    edit(label, value);
+            }
+        }
+    };
+    if (p.step) {
+        if (p.step == 1)
+            first();
+        if (p.step == 2)
+            options();
+        if (p.step == 3) {
+            ImGui::SeparatorText(tr("pn.review"));
+            ImGui::TextWrapped("%s  /  %s", p.user.c_str(), p.computer.c_str());
+            auto summary = ecm_config::encode_toml_string_array(selected_types(p));
+            ImGui::TextWrapped("%s   %s", tr("pn.scope"), summary.c_str());
+            ImGui::TextWrapped("%s   %s   |   %s   %s", tr("pn.fetch"), p.options["auto_fetch"].c_str(),
+                               tr("pn.submit"), p.upload ? "true" : "false");
+            if (p.upload && p.types[2] && p.proofs)
+                note("pn.upload_proofs");
+            note("pn.plan");
+            if (!p.enabled)
+                note("pn.startup");
+            if (p.live) {
+                note("pn.disclosure");
+                ui::checkbox(tr("pn.consent"), &p.acknowledged);
+            }
+        }
+        ImGui::Spacing();
+        if (button("pn.cancel")) {
+            p.step = 0;
+            read_settings(p, config);
+            p.error.clear();
+        }
+        if (p.step > 1) {
+            ImGui::SameLine();
+            if (button("pn.back")) {
+                p.acknowledged = false;
+                --p.step;
+                return;
+            }
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(ecm_config::trim(p.user).empty() || ecm_config::trim(p.computer).empty() ||
+                             (p.step == 3 && p.live && !p.acknowledged));
+        if (p.step == 3) {
+            if (button(p.enabled ? "pn.save" : p.live ? "pn.connect" : "pn.activate"))
+                save(true);
+        } else if (p.step && button("pn.next")) {
+            try {
+                if (p.step == 2) {
+                    auto copy = config;
+                    settings(p, copy, zh);
+                }
+                ++p.step;
+                p.error.clear();
+            } catch (const std::exception &e) {
+                p.error = e.what();
+            }
+        }
+        ImGui::EndDisabled();
+        return;
+    }
+    if (!p.enabled) {
+        ImGui::Spacing();
+        note("pn.startup");
+        if (button("pn.onboard"))
+            p.step = 1;
+    } else {
+        ImGui::TextWrapped("%s  •  %s / %s", tr(p.runner ? "pn.running" : "pn.idle"), p.user.c_str(),
+                           p.computer.c_str());
+        ImGui::TextWrapped("%s   %s", tr("pn.last"), p.status.get("last_sync_utc").text("—").c_str());
+        if (p.status.has("error"))
+            ImGui::TextWrapped("%s", p.status.get("error").text().c_str());
+        ImGui::BeginDisabled(p.command);
+        if (!p.runner) {
+            if (button("pn.start"))
+                start_primenet("run");
+            ImGui::SameLine();
+        }
+        if (button("pn.sync"))
+            start_primenet("sync");
+        ImGui::SameLine();
+        if (button("pn.recover"))
+            start_primenet("recover");
+        if (p.upload && p.types[2] && p.proofs &&
+            std::any_of(p.status.get("proofs").items.begin(), p.status.get("proofs").items.end(),
+                        [](const auto &item) { return item.get("state").text() != "uploaded"; })) {
+            ImGui::SameLine();
+            if (button("pn.retry_proofs"))
+                start_primenet("proofs");
+        }
+        if (ImGui::GetContentRegionAvail().x > 540)
+            ImGui::SameLine();
+        if (button("pn.edit"))
+            p.step = 2;
+        ImGui::SameLine();
+        if (button("pn.disable"))
+            save(false);
+        ImGui::EndDisabled();
+        ImGui::SeparatorText(tr("pn.workers"));
+        if (ImGui::BeginTable("##pn.workers", 6,
+                              ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX,
+                              ImVec2(0, ImGui::GetTextLineHeightWithSpacing() *
+                                            std::min(10, int(p.status.get("workers").items.size() + 2))))) {
+            for (auto col : {"pn.worker", "pn.open_jobs", "pn.s1", "pn.s2", "pn.duration", "pn.state"})
+                ImGui::TableSetupColumn(tr(col));
+            ImGui::TableHeadersRow();
+            for (auto &w : p.status.get("workers").items) {
+                ImGui::TableNextRow();
+                for (auto key : {"worker", "open", "stage1", "stage2"}) {
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(w.get(key).text().c_str());
+                }
+                ImGui::TableNextColumn();
+                auto seconds = std::atof(w.get("seconds").text().c_str());
+                if (seconds)
+                    ImGui::Text("%.2f", seconds / 3600);
+                else
+                    ImGui::TextUnformatted("—");
+                ImGui::TableNextColumn();
+                auto reason = w.get("status").text();
+                if (reason == "unknown_duration" && w.has("timing_wait"))
+                    reason = "wait_" + w.get("timing_wait").text();
+                ImGui::TextUnformatted(
+                    tr(("pn." + (reason == "review" ? std::string("review_job") : reason)).c_str()));
+            }
+            ImGui::EndTable();
+        }
+        if (!p.status.get("jobs").items.empty() &&
+            ImGui::CollapsingHeader(tr("pn.jobs"), ImGuiTreeNodeFlags_DefaultOpen)) {
+            for (auto &row : p.status.get("jobs").items) {
+                auto v = [&](const char *k) { return row.get(k).text("-"); };
+                if (row.has("prp")) {
+                    ImGui::TextWrapped("#%s  M%s  •  %s  •  %s   %.4f%%", v("worker").c_str(),
+                                       v("exponent").c_str(), v("prp").c_str(), v("phase").c_str(),
+                                       std::atof(v("percent").c_str()));
+                    const auto eta = std::atoll(v("eta").c_str());
+                    if (row.has("proof_phase")) {
+                        const auto phase = v("proof_phase");
+                        const auto done = std::atoll(v("proof_done").c_str());
+                        const auto total = std::atoll(v("proof_total").c_str());
+                        const auto label = ui::proof_phase_name(phase, zh);
+                        if (phase == "prepare" || total <= 0)
+                            ImGui::TextUnformatted(label);
+                        else
+                            ImGui::TextWrapped("%s    %lld / %lld    %.1f%%", label, done, total, 100. * done / total);
+                        if (eta > 0)
+                            ImGui::TextWrapped("%s %lld:%02lld:%02lld", tr("pn.eta"), eta / 3600, eta / 60 % 60, eta % 60);
+                        else
+                            ImGui::TextDisabled("%s", tr("pn.prp_sampling"));
+                    } else if (eta > 0)
+                        ImGui::TextWrapped("%s %lld:%02lld:%02lld    %.1f iter/s    %s", tr("pn.eta"),
+                                           eta / 3600, eta / 60 % 60, eta % 60,
+                                           std::atof(v("iter_per_s").c_str()), v("rate_source").c_str());
+                    else if (!row.has("error"))
+                        ImGui::TextDisabled("%s", tr("pn.prp_sampling"));
+                } else if (v("phase") == "factored")
+                    ImGui::TextWrapped("#%s  M%s  •  %s", v("worker").c_str(), v("exponent").c_str(),
+                                       tr("pn.factored"));
+                else
+                    ImGui::TextWrapped("#%s  M%s  •  B1 %s  •  S1 %s/%s    S2 %s/%s  •  %s",
+                                       v("worker").c_str(), v("exponent").c_str(), v("b1").c_str(),
+                                       v("stage1").c_str(), v("curves").c_str(), v("stage2").c_str(),
+                                       v("curves").c_str(), v("phase").c_str());
+                ImGui::TextDisabled("%s", v("aid").c_str());
+                if (row.has("error"))
+                    ImGui::TextWrapped("%s", v("error").c_str());
+            }
+        }
+        ImGui::SeparatorText(tr("pn.results"));
+        constexpr auto zero = "0";
+        auto &counts = p.status.get("outbox");
+        ImGui::TextWrapped("%s %s    %s %s    %s %s    %s %s", tr("pn.accepted"),
+                           counts.get("accepted").text(zero).c_str(), tr("pn.pending_results"),
+                           counts.get("ready").text(zero).c_str(), tr("pn.excluded"),
+                           p.status.get("excluded").text(zero).c_str(), tr("pn.invalid"),
+                           p.status.get("invalid").text(zero).c_str());
+        if (!p.status.get("proofs").items.empty() &&
+            ImGui::CollapsingHeader(tr("pn.proofs"), ImGuiTreeNodeFlags_DefaultOpen)) {
+            for (const auto &item : p.status.get("proofs").items) {
+                auto state_key = "pn.proof_" + item.get("state").text();
+                const auto bytes = std::atof(item.get("bytes").text().c_str());
+                const auto received = std::atof(item.get("received").text().c_str());
+                ImGui::TextWrapped("M%s  •  %s   %.2f / %.2f MiB", item.get("exponent").text().c_str(),
+                                   tr(state_key.c_str()), received / 1048576, bytes / 1048576);
+                if (!item.get("error").text().empty())
+                    ImGui::TextWrapped("%s", item.get("error").text().c_str());
+            }
+        }
+        for (auto &issue : p.status.get("issues").items)
+            ImGui::TextWrapped("%s  %s", tr("pn.issues"), issue.dump().c_str());
+    }
+    if (p.command)
+        note("pn.pending");
+    if (ImGui::CollapsingHeader(tr("pn.preview"))) {
+        note("pn.preview_help");
+        ImGui::SetNextItemWidth(140);
+        ImGui::InputInt(tr("pn.worker"), &p.worker);
+        p.worker = std::clamp(p.worker, 1, std::max(1, workflow_worker_count));
+        ImGui::InputTextMultiline("##pn.in", p.preview, sizeof(p.preview),
+                                  ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 4));
+        ImGui::BeginDisabled(p.command || !p.preview[0]);
+        if (button("pn.calculate"))
+            start_primenet("preview");
+        ImGui::EndDisabled();
+        for (auto &plan : p.plans.items) {
+            if (plan.has("error"))
+                ImGui::TextWrapped("%s", plan.get("error").text().c_str());
+            else if (plan.has("prp")) {
+                ImGui::TextWrapped("%s  •  M%s", plan.get("prp").text().c_str(),
+                                   plan.get("exponent").text().c_str());
+                ImGui::TextWrapped("%s", plan.get("line").text().c_str());
+            } else {
+                ImGui::TextWrapped("B1   %s  →  %s  →  %s   (%s)", plan.get("original_b1").text().c_str(),
+                                   plan.get("scaled").text().c_str(), plan.get("b1").text().c_str(),
+                                   plan.get("source").text().c_str());
+                ImGui::TextWrapped("%s   x%s     %s   x%s", tr("pn.map_ratio"),
+                                   plan.get("mapping_ratio").text().c_str(), tr("pn.overall_ratio"),
+                                   plan.get("total_ratio").text().c_str());
+                ImGui::TextWrapped("%s", plan.get("line").text().c_str());
+            }
+        }
+    }
+    if (p.enabled && ImGui::CollapsingHeader(tr("pn.history"))) {
+        note("pn.warning");
+        ImGui::BeginDisabled(p.command);
+        bool changed = edit(tr("pn.from"), p.from, "YYYY-MM-DDTHH:MM:SSZ");
+        changed |= edit(tr("pn.to"), p.to, "YYYY-MM-DDTHH:MM:SSZ");
+        if (changed) {
+            p.selection = {};
+            p.token.clear();
+        }
+        if (button("pn.preview_range"))
+            start_primenet("history");
+        if (p.selection.has("count")) {
+            ImGui::Text("%s  %s", tr("pn.selected"), p.selection.get("count").text().c_str());
+            if (ImGui::BeginChild("##pn.selection", ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 6))) {
+                for (auto &row : p.selection.get("rows").items)
+                    ImGui::Text("%s   %s   M%s   %s", row.get("time").text().c_str(),
+                                row.get("kind").text().c_str(), row.get("exponent").text().c_str(),
+                                row.get("aid").text().c_str());
+            }
+            ImGui::EndChild();
+            if (!p.token.empty() && button("pn.proceed"))
+                ImGui::OpenPopup(tr("pn.confirm"));
+        }
+        ImGui::EndDisabled();
+        if (ImGui::BeginPopupModal(tr("pn.confirm"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::PushTextWrapPos(460);
+            ImGui::TextUnformatted(tr("pn.warning"));
+            if (p.live)
+                note("pn.online");
+            ImGui::PopTextWrapPos();
+            ImGui::Text("%s  —  %s", p.confirmed_from.c_str(), p.confirmed_to.c_str());
+            ImGui::Text("%s  %s", tr("pn.selected"), p.selection.get("count").text().c_str());
+            if (button("pn.cancel"))
+                ImGui::CloseCurrentPopup();
+            ImGui::SameLine();
+            if (button(p.live ? "pn.send_online" : "pn.send")) {
+                start_primenet("confirm");
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+    }
+}
+} // namespace ecmgui_v2

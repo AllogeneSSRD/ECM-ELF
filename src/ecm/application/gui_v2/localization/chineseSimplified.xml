@@ -2,6 +2,136 @@
 <EcmGui>
   <Native-Langue name="chineseSimplified" filename="chineseSimplified.xml" version="1">
     <Panel id="ui">
+      <Item id="queue.mode" name="队列顺序" />
+      <Item id="queue.omit" name="移出列表" />
+      <Item id="queue.append" name="追加优先级" />
+      <Item id="queue.invalid" name="请输入非空任务列表。只可使用上方列出的类型，每种至多一次。" />
+      <Item id="pn.stage2_only" name="仅执行 Stage2" />
+      <Item id="pn.decimals" name="B1 倍率和映射限幅最多保留三位小数。" />
+      <Item id="pn.map_ratio" name="映射倍率" />
+      <Item id="pn.overall_ratio" name="总倍率" />
+      <Item id="pn.work_preference" name="任务偏好" />
+      <Item id="pn.pref5" name="5 · 小梅森数 ECM" />
+      <Item id="pn.pref8" name="8 · 余因子 ECM" />
+      <Item id="pn.pref160" name="160 · PRPCF 首测" />
+      <Item id="pn.pref161" name="161 · PRPCF-DC 复核" />
+      <Item id="pn.factored" name="因子已报，保留 AID" />
+      <Item id="pn.min_exponent" name="最小指数" />
+      <Item id="pn.max_exponent" name="最大指数" />
+      <Item id="pn.ecm_bounds_multiplier" name="B1 倍率" />
+      <Item id="pn.ecm_b1_map" name="B1 映射" />
+      <Item id="pn.ecm_b1_levels" name="自定义 B1 档位" />
+      <Item id="pn.ecm_b1_min_ratio" name="最小映射倍率" />
+      <Item id="pn.ecm_b1_max_ratio" name="最大映射倍率" />
+      <Item id="pn.ecm_b1_fallback" name="未命中时" />
+      <Item id="pn.ecm_min_curves" name="最少曲线数" />
+      <Item id="pn.ecm_max_curves" name="最多曲线数" />
+      <Item id="pn.max_assignments" name="每个 worker 未结上限" />
+      <Item id="pn.work_cache_hours" name="缓存小时数" />
+      <Item id="pn.stage2_backlog_hours" name="Stage2 积压小时上限" />
+      <Item id="prp.prepare" name="准备证明" />
+      <Item id="prp.fold" name="折叠证明点" />
+      <Item id="prp.verify" name="校验证明" />
+      <Item id="prp.complete" name="证明已校验" />
+      <Item id="pn.prp_sampling" name="等待 PRPCF 速度样本" />
+      <Item id="pn.proof_chunk_mib" name="proof 分块上限（MiB）" />
+      <Item id="pn.prp_checkin_minutes" name="PRPCF 进度上报间隔（分钟）" />
+      <Item id="pn.upload_proofs" name="PRP 结果获接收后自动上传 proof，保留本地文件" />
+      <Item id="pn.retry_proofs" name="重试 proof" />
+      <Item id="pn.proofs" name="PRP 证明文件" />
+      <Item id="pn.proof_queued" name="等待续传" />
+      <Item id="pn.proof_uploaded" name="上传完成" />
+      <Item id="pn.proof_retry" name="等待重试" />
+      <Item id="pn.proof_missing" name="文件未找到" />
+      <Item id="pn.proof_review" name="校验异常" />
+      <Item id="pn.eta" name="预计完成还需" />
+      <Item id="pn.checkin_hours" name="上报间隔（小时）" />
+      <Item id="pn.plan" name="新领的 ECM 任务使用保存的 B1 规则，B2 设为 0。PRPCF 任务保留原参数。" />
+      <Item id="pn.range_error" name="请按 YYYY-MM-DDTHH:MM:SSZ 输入两个时间。" />
+      <Item id="pn.invalid_settings" name="请检查指数范围、曲线数上下限及 B1 正整数递增列表。" />
+      <Item id="pn.saved" name="设置已保存" />
+      <Item id="pn.advanced_hint" name="自定义档位按升序填写，如 [50000, 250000, 1000000]。指数与曲线数限制填 0 表示不限制。" />
+      <Item id="pn.title" name="PrimeNet" />
+      <Item id="pn.https" name="使用真实 PrimeNet HTTPS 通信" />
+      <Item id="pn.online" name="HTTPS · v5.mersenne.org · 注册、进度、领取和结果提交会发送至 PrimeNet。" />
+      <Item id="pn.disclosure" name="注册与偏好同步会发送登录 ID 和电脑名、实例及硬件标识、程序版本、CPU、内存和 worker 偏好。提交时会发送所选结果 JSON。启用 proof 上传后还会发送相应的证明文件。请用独立工作流隔离模拟任务。" />
+      <Item id="pn.consent" name="我已了解，启用后会连接真实 PrimeNet 服务。" />
+      <Item id="pn.connect" name="连接 PrimeNet" />
+      <Item id="pn.send_online" name="确认提交至 PrimeNet" />
+      <Item id="pn.intro" name="本地模拟 · 不会联网。模拟领取的任务会进入本地工作队列。" />
+      <Item id="pn.open" name="请先打开工作流 TOML 再配置 PrimeNet。" />
+      <Item id="pn.identity" name="1 / 3    注册信息" />
+      <Item id="pn.identity_help" name="登录 ID 用于 PrimeNet 注册，留空时沿用结果署名。AutoPrimeNet 的 username 对应登录 ID，user_name 对应公开名称。" />
+      <Item id="pn.user" name="结果署名" />
+      <Item id="pn.user_id" name="PrimeNet 登录 ID" />
+      <Item id="pn.computer" name="电脑名称" />
+      <Item id="pn.onboard" name="设置 PrimeNet" />
+      <Item id="pn.next" name="下一步" />
+      <Item id="pn.back" name="上一步" />
+      <Item id="pn.cancel" name="取消" />
+      <Item id="pn.activate" name="启用模拟" />
+      <Item id="pn.review" name="3 / 3    确认设置" />
+      <Item id="pn.startup" name="启用时跳过已有结果。新增结果按类型筛选，有无 AID 均可。" />
+      <Item id="pn.settings" name="2 / 3    任务与结果" />
+      <Item id="pn.edit" name="编辑设置" />
+      <Item id="pn.disable" name="停用" />
+      <Item id="pn.save" name="保存并重启同步" />
+      <Item id="pn.fetch" name="自动补领任务" />
+      <Item id="pn.submit" name="自动提交新增结果" />
+      <Item id="pn.stay" name="关闭 GUI 后继续运行同步进程" />
+      <Item id="pn.scope" name="结果范围" />
+      <Item id="pn.advanced" name="领用限制与 B1 映射" />
+      <Item id="pn.limits_help" name="这里设置全局默认值，TOML 中的 worker 覆盖优先。先乘 B1 倍率，再选最近的合规档位。B2 由 worker 决定。" />
+      <Item id="pn.normal" name="F 包含两个阶段的因子，均按无分配结果提交。NF 仅含 Stage2，PRP 包含 P 和 C。默认关闭 Stage1 NF。" />
+      <Item id="pn.running" name="同步进程运行中" />
+      <Item id="pn.idle" name="同步进程已停止" />
+      <Item id="pn.start" name="启动同步进程" />
+      <Item id="pn.sync" name="立即同步" />
+      <Item id="pn.recover" name="核对已领任务" />
+      <Item id="pn.last" name="上次成功同步（UTC）" />
+      <Item id="pn.workers" name="任务调度" />
+      <Item id="pn.worker" name="Worker" />
+      <Item id="pn.open_jobs" name="未结" />
+      <Item id="pn.s1" name="Stage1 剩余" />
+      <Item id="pn.s2" name="Stage2 积压" />
+      <Item id="pn.duration" name="预计小时" />
+      <Item id="pn.state" name="补领状态" />
+      <Item id="pn.jobs" name="未结任务" />
+      <Item id="pn.results" name="结果" />
+      <Item id="pn.preview" name="任务预览" />
+      <Item id="pn.preview_help" name="每行粘贴一条 ECM2=、PRP= 或 PRPDC= 任务。预览使用已保存的 worker 设置，不修改队列。" />
+      <Item id="pn.calculate" name="预览 B1 与曲线数" />
+      <Item id="pn.history" name="补传历史结果" />
+      <Item id="pn.warning" name="不建议补传历史结果。请核对是否已通过其他工具提交。UTC 时间范围包含两端。" />
+      <Item id="pn.from" name="起始时间（UTC）" />
+      <Item id="pn.to" name="结束时间（UTC）" />
+      <Item id="pn.preview_range" name="预览范围" />
+      <Item id="pn.proceed" name="检查补传内容" />
+      <Item id="pn.confirm" name="二次确认补传" />
+      <Item id="pn.send" name="确认模拟补传" />
+      <Item id="pn.selected" name="选中结果" />
+      <Item id="pn.pending" name="处理中…" />
+      <Item id="pn.ready" name="可补领" />
+      <Item id="pn.paused" name="已暂停" />
+      <Item id="pn.route" name="检查交接" />
+      <Item id="pn.assignment_limit" name="份数已满" />
+      <Item id="pn.wait_other_work" name="其他任务耗时未知" />
+      <Item id="pn.wait_stage1_rate" name="等待 Stage1 耗时样本" />
+      <Item id="pn.wait_stage2_rate" name="等待 Stage2 耗时样本" />
+      <Item id="pn.wait_pending_result" name="等待结果回执" />
+      <Item id="pn.unknown_duration" name="等待估时" />
+      <Item id="pn.cache" name="缓存充足" />
+      <Item id="pn.no_work" name="等待任务" />
+      <Item id="pn.stage2_backlog" name="下游积压" />
+      <Item id="pn.review_job" name="待核对" />
+      <Item id="pn.busy" name="请先保存或放弃其他工作流改动，再修改 PrimeNet。" />
+      <Item id="pn.accepted" name="已接收" />
+      <Item id="pn.pending_results" name="待发送" />
+      <Item id="pn.excluded" name="未选类型" />
+      <Item id="pn.invalid" name="无效" />
+      <Item id="pn.issues" name="需核对" />
+      <Item id="pn.exe" name="请将配套的 ecm.exe 放到 GUI 所在目录。" />
+      <Item id="pn.failed" name="同步进程已退出。请检查工作流配置及是否已有独立同步进程。" />
       <Item id="menu.view" name="视图" />
       <Item id="menu.reset_layout" name="重置布局" />
       <Item id="menu.inspector" name="检查区" />

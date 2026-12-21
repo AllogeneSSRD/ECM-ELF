@@ -9,6 +9,32 @@
 namespace ecm_config {
 inline constexpr int layout_version=8;
 namespace limits {
+inline constexpr int64_t primenet_proof_chunk_mib_minimum=1;
+inline constexpr int64_t primenet_proof_chunk_mib_maximum=8;
+inline constexpr int64_t primenet_prp_checkin_minutes_minimum=5;
+inline constexpr int64_t primenet_prp_checkin_minutes_maximum=1440;
+inline constexpr int64_t primenet_min_exponent_minimum=0;
+inline constexpr int64_t primenet_min_exponent_maximum=2147483647;
+inline constexpr int64_t primenet_max_exponent_minimum=0;
+inline constexpr int64_t primenet_max_exponent_maximum=2147483647;
+inline constexpr int64_t primenet_ecm_bounds_multiplier_minimum=1;
+inline constexpr int64_t primenet_ecm_bounds_multiplier_maximum=20;
+inline constexpr double primenet_ecm_b1_min_ratio_minimum=0.001;
+inline constexpr int64_t primenet_ecm_b1_min_ratio_maximum=1;
+inline constexpr int64_t primenet_ecm_b1_max_ratio_minimum=1;
+inline constexpr int64_t primenet_ecm_b1_max_ratio_maximum=1000;
+inline constexpr int64_t primenet_ecm_min_curves_minimum=0;
+inline constexpr int64_t primenet_ecm_min_curves_maximum=4294967295;
+inline constexpr int64_t primenet_ecm_max_curves_minimum=0;
+inline constexpr int64_t primenet_ecm_max_curves_maximum=4294967295;
+inline constexpr int64_t primenet_max_assignments_minimum=1;
+inline constexpr int64_t primenet_max_assignments_maximum=1000;
+inline constexpr int64_t primenet_work_cache_hours_minimum=0;
+inline constexpr int64_t primenet_work_cache_hours_maximum=4320;
+inline constexpr int64_t primenet_stage2_backlog_hours_minimum=1;
+inline constexpr int64_t primenet_stage2_backlog_hours_maximum=4320;
+inline constexpr int64_t primenet_checkin_hours_minimum=1;
+inline constexpr int64_t primenet_checkin_hours_maximum=24;
 inline constexpr int64_t stage1_workflow_worker_count_minimum=1;
 inline constexpr int64_t stage1_workflow_worker_count_maximum=64;
 inline constexpr int64_t stage1_log_file_max_KB_minimum=1000;
@@ -17,8 +43,6 @@ inline constexpr int64_t stage1_b2_ratio_minimum=0;
 inline constexpr int64_t stage1_b2_ratio_maximum=1000000;
 inline constexpr int64_t stage1_auto_stage2_minimum=0;
 inline constexpr int64_t stage1_auto_stage2_maximum=1;
-inline constexpr int64_t stage1_priority_minimum=0;
-inline constexpr int64_t stage1_priority_maximum=2;
 inline constexpr int64_t stage1_skip_minimum=0;
 inline constexpr int64_t stage1_skip_maximum=2;
 inline constexpr int64_t stage1_cuda_prac_search_minimum=1;
@@ -147,8 +171,6 @@ inline constexpr int64_t stage2_log_file_max_KB_minimum=1000;
 inline constexpr int64_t stage2_log_file_max_KB_maximum=1000000;
 inline constexpr int64_t stage2_b2_ratio_minimum=0;
 inline constexpr int64_t stage2_b2_ratio_maximum=1000000;
-inline constexpr int64_t stage2_priority_minimum=0;
-inline constexpr int64_t stage2_priority_maximum=2;
 inline constexpr int64_t stage2_skip_minimum=0;
 inline constexpr int64_t stage2_skip_maximum=2;
 } // namespace limits
@@ -175,7 +197,7 @@ struct Stage1Values {
     int auto_stage2=0;
     std::string auto_stage2_workers="";
     std::string auto_stage2_worktodo="";
-    int worktodo_priority=0;
+    QueueOrder worktodo_priority=0;
     int worktodo_skip=0;
     std::string finished="worktodo.finished.txt";
     std::string log_file="screen.log";
@@ -285,7 +307,7 @@ inline const Binding<Stage1Values> stage1_bindings[]={
     {"auto_stage2",[](Stage1Values&c,const std::string&v){c.auto_stage2=v.empty()?0:static_cast<int>(bounded_integer(v,"auto_stage2",0,1));},[](Stage1Values&c,const Stage1Values&v){c.auto_stage2=v.auto_stage2;}},
     {"auto_stage2_workers",[](Stage1Values&c,const std::string&v){c.auto_stage2_workers=v;},[](Stage1Values&c,const Stage1Values&v){c.auto_stage2_workers=v.auto_stage2_workers;}},
     {"auto_stage2_worktodo",[](Stage1Values&c,const std::string&v){c.auto_stage2_worktodo=v;},[](Stage1Values&c,const Stage1Values&v){c.auto_stage2_worktodo=v.auto_stage2_worktodo;}},
-    {"priority",[](Stage1Values&c,const std::string&v){c.worktodo_priority=v.empty()?0:static_cast<int>(bounded_integer(v,"priority",0,2));},[](Stage1Values&c,const Stage1Values&v){c.worktodo_priority=v.worktodo_priority;}},
+    {"priority",[](Stage1Values&c,const std::string&v){c.worktodo_priority=parse_queue_order(v);},[](Stage1Values&c,const Stage1Values&v){c.worktodo_priority=v.worktodo_priority;}},
     {"skip",[](Stage1Values&c,const std::string&v){c.worktodo_skip=v.empty()?0:static_cast<int>(bounded_integer(v,"skip",0,2));},[](Stage1Values&c,const Stage1Values&v){c.worktodo_skip=v.worktodo_skip;}},
     {"finished",[](Stage1Values&c,const std::string&v){assign_value(c.finished,v);},[](Stage1Values&c,const Stage1Values&v){c.finished=v.finished;}},
     {"log_file",[](Stage1Values&c,const std::string&v){assign_value(c.log_file,v);c.log_file_explicit=true;},[](Stage1Values&c,const Stage1Values&v){c.log_file=v.log_file;c.log_file_explicit=v.log_file_explicit;}},
@@ -464,7 +486,7 @@ struct Stage2Values {
     bool prp_cf_auto=false;
     std::string worktodo="worktodo.txt";
     uint64_t b2_ratio=0;
-    int worktodo_priority=0;
+    QueueOrder worktodo_priority=0;
     int worktodo_skip=0;
     bool has_submission=false;
     bool has_finished=false;
@@ -574,7 +596,7 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"prp_cf_auto",[](Stage2Values&c,const std::string&v){c.prp_cf_auto=boolean(v,"prp_cf_auto");},[](Stage2Values&c,const Stage2Values&v){c.prp_cf_auto=v.prp_cf_auto;}},
     {"worktodo",[](Stage2Values&c,const std::string&v){assign_value(c.worktodo,v);},[](Stage2Values&c,const Stage2Values&v){c.worktodo=v.worktodo;}},
     {"b2_ratio",[](Stage2Values&c,const std::string&v){c.b2_ratio=v.empty()?0:static_cast<uint64_t>(bounded_integer(v,"b2_ratio",0,1000000));},[](Stage2Values&c,const Stage2Values&v){c.b2_ratio=v.b2_ratio;}},
-    {"priority",[](Stage2Values&c,const std::string&v){c.worktodo_priority=v.empty()?0:static_cast<int>(bounded_integer(v,"priority",0,2));},[](Stage2Values&c,const Stage2Values&v){c.worktodo_priority=v.worktodo_priority;}},
+    {"priority",[](Stage2Values&c,const std::string&v){c.worktodo_priority=parse_queue_order(v);},[](Stage2Values&c,const Stage2Values&v){c.worktodo_priority=v.worktodo_priority;}},
     {"skip",[](Stage2Values&c,const std::string&v){c.worktodo_skip=v.empty()?0:static_cast<int>(bounded_integer(v,"skip",0,2));},[](Stage2Values&c,const Stage2Values&v){c.worktodo_skip=v.worktodo_skip;}},
 };
 inline Stage2Values read_stage2(const Entries &entries){Stage2Values c;apply(c,entries,stage2_bindings);return c;}
@@ -656,4 +678,65 @@ inline const Binding<WorkerValues> worker_bindings[]={
     {"gpucurves",[](WorkerValues&c,const std::string&v){c.gpucurves=gui_integer(v,0,INT32_MIN,INT32_MAX);},[](WorkerValues&c,const WorkerValues&v){c.gpucurves=v.gpucurves;}},
 };
 inline WorkerValues read_worker(const Entries &entries){WorkerValues c;apply(c,entries,worker_bindings);return c;}
+struct PrimeNetValues {
+    bool enabled=false;
+    std::string transport="simulation";
+    std::string user_id="";
+    bool auto_fetch=true;
+    bool auto_upload=true;
+    bool auto_upload_proofs=true;
+    int proof_chunk_mib=7;
+    int prp_checkin_minutes=15;
+    std::string upload_types="[\"F\",\"NF\",\"PRP\"]";
+    std::string computer_guid="";
+    std::string last_sync_utc="";
+    bool keep_running=false;
+    int work_preference=8;
+    int min_exponent=0;
+    int max_exponent=0;
+    double ecm_bounds_multiplier=1.0;
+    std::string ecm_b1_map="builtin";
+    std::string ecm_b1_levels="[]";
+    double ecm_b1_min_ratio=0.5;
+    double ecm_b1_max_ratio=2.0;
+    std::string ecm_b1_fallback="builtin";
+    uint32_t ecm_min_curves=0;
+    uint32_t ecm_max_curves=0;
+    int max_assignments=2;
+    int work_cache_hours=12;
+    int stage2_backlog_hours=24;
+    int checkin_hours=1;
+    bool has_map=false;
+    bool has_levels=false;
+};
+inline const Binding<PrimeNetValues> primenet_bindings[]={
+    {"enabled",[](PrimeNetValues&c,const std::string&v){c.enabled=boolean(v,"enabled");},[](PrimeNetValues&c,const PrimeNetValues&v){c.enabled=v.enabled;}},
+    {"transport",[](PrimeNetValues&c,const std::string&v){if(v!="simulation"&&v!="https")throw std::runtime_error("transport must be [simulation|https]");c.transport=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.transport=v.transport;}},
+    {"user_id",[](PrimeNetValues&c,const std::string&v){c.user_id=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.user_id=v.user_id;}},
+    {"auto_fetch",[](PrimeNetValues&c,const std::string&v){c.auto_fetch=boolean(v,"auto_fetch");},[](PrimeNetValues&c,const PrimeNetValues&v){c.auto_fetch=v.auto_fetch;}},
+    {"auto_upload",[](PrimeNetValues&c,const std::string&v){c.auto_upload=boolean(v,"auto_upload");},[](PrimeNetValues&c,const PrimeNetValues&v){c.auto_upload=v.auto_upload;}},
+    {"auto_upload_proofs",[](PrimeNetValues&c,const std::string&v){c.auto_upload_proofs=boolean(v,"auto_upload_proofs");},[](PrimeNetValues&c,const PrimeNetValues&v){c.auto_upload_proofs=v.auto_upload_proofs;}},
+    {"proof_chunk_mib",[](PrimeNetValues&c,const std::string&v){c.proof_chunk_mib=static_cast<int>(bounded_integer(v,"proof_chunk_mib",1,8));},[](PrimeNetValues&c,const PrimeNetValues&v){c.proof_chunk_mib=v.proof_chunk_mib;}},
+    {"prp_checkin_minutes",[](PrimeNetValues&c,const std::string&v){c.prp_checkin_minutes=static_cast<int>(bounded_integer(v,"prp_checkin_minutes",5,1440));},[](PrimeNetValues&c,const PrimeNetValues&v){c.prp_checkin_minutes=v.prp_checkin_minutes;}},
+    {"upload_types",[](PrimeNetValues&c,const std::string&v){assign_value(c.upload_types,v);},[](PrimeNetValues&c,const PrimeNetValues&v){c.upload_types=v.upload_types;}},
+    {"computer_guid",[](PrimeNetValues&c,const std::string&v){c.computer_guid=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.computer_guid=v.computer_guid;}},
+    {"last_sync_utc",[](PrimeNetValues&c,const std::string&v){c.last_sync_utc=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.last_sync_utc=v.last_sync_utc;}},
+    {"keep_running",[](PrimeNetValues&c,const std::string&v){c.keep_running=boolean(v,"keep_running");},[](PrimeNetValues&c,const PrimeNetValues&v){c.keep_running=v.keep_running;}},
+    {"work_preference",[](PrimeNetValues&c,const std::string&v){assign_value(c.work_preference,v);if(c.work_preference!=5&&c.work_preference!=8&&c.work_preference!=160&&c.work_preference!=161)throw std::runtime_error("work_preference must be [5|8|160|161]");},[](PrimeNetValues&c,const PrimeNetValues&v){c.work_preference=v.work_preference;}},
+    {"min_exponent",[](PrimeNetValues&c,const std::string&v){c.min_exponent=static_cast<int>(bounded_integer(v,"min_exponent",0,2147483647));},[](PrimeNetValues&c,const PrimeNetValues&v){c.min_exponent=v.min_exponent;}},
+    {"max_exponent",[](PrimeNetValues&c,const std::string&v){c.max_exponent=static_cast<int>(bounded_integer(v,"max_exponent",0,2147483647));},[](PrimeNetValues&c,const PrimeNetValues&v){c.max_exponent=v.max_exponent;}},
+    {"ecm_bounds_multiplier",[](PrimeNetValues&c,const std::string&v){assign_value(c.ecm_bounds_multiplier,v);if(c.ecm_bounds_multiplier<1||c.ecm_bounds_multiplier>20)throw std::runtime_error("ecm_bounds_multiplier must be within [1,20]");},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_bounds_multiplier=v.ecm_bounds_multiplier;}},
+    {"ecm_b1_map",[](PrimeNetValues&c,const std::string&v){if(v!="builtin"&&v!="custom"&&v!="off")throw std::runtime_error("ecm_b1_map must be [builtin|custom|off]");c.ecm_b1_map=v;c.has_map=true;},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_b1_map=v.ecm_b1_map;c.has_map=v.has_map;}},
+    {"ecm_b1_levels",[](PrimeNetValues&c,const std::string&v){assign_value(c.ecm_b1_levels,v);c.has_levels=true;},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_b1_levels=v.ecm_b1_levels;c.has_levels=v.has_levels;}},
+    {"ecm_b1_min_ratio",[](PrimeNetValues&c,const std::string&v){assign_value(c.ecm_b1_min_ratio,v);if(c.ecm_b1_min_ratio<0.001||c.ecm_b1_min_ratio>1)throw std::runtime_error("ecm_b1_min_ratio must be within [0.001,1]");},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_b1_min_ratio=v.ecm_b1_min_ratio;}},
+    {"ecm_b1_max_ratio",[](PrimeNetValues&c,const std::string&v){assign_value(c.ecm_b1_max_ratio,v);if(c.ecm_b1_max_ratio<1||c.ecm_b1_max_ratio>1000)throw std::runtime_error("ecm_b1_max_ratio must be within [1,1000]");},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_b1_max_ratio=v.ecm_b1_max_ratio;}},
+    {"ecm_b1_fallback",[](PrimeNetValues&c,const std::string&v){if(v!="builtin"&&v!="keep")throw std::runtime_error("ecm_b1_fallback must be [builtin|keep]");c.ecm_b1_fallback=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_b1_fallback=v.ecm_b1_fallback;}},
+    {"ecm_min_curves",[](PrimeNetValues&c,const std::string&v){c.ecm_min_curves=static_cast<uint32_t>(bounded_integer(v,"ecm_min_curves",0,4294967295));},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_min_curves=v.ecm_min_curves;}},
+    {"ecm_max_curves",[](PrimeNetValues&c,const std::string&v){c.ecm_max_curves=static_cast<uint32_t>(bounded_integer(v,"ecm_max_curves",0,4294967295));},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_max_curves=v.ecm_max_curves;}},
+    {"max_assignments",[](PrimeNetValues&c,const std::string&v){c.max_assignments=static_cast<int>(bounded_integer(v,"max_assignments",1,1000));},[](PrimeNetValues&c,const PrimeNetValues&v){c.max_assignments=v.max_assignments;}},
+    {"work_cache_hours",[](PrimeNetValues&c,const std::string&v){c.work_cache_hours=static_cast<int>(bounded_integer(v,"work_cache_hours",0,4320));},[](PrimeNetValues&c,const PrimeNetValues&v){c.work_cache_hours=v.work_cache_hours;}},
+    {"stage2_backlog_hours",[](PrimeNetValues&c,const std::string&v){c.stage2_backlog_hours=static_cast<int>(bounded_integer(v,"stage2_backlog_hours",1,4320));},[](PrimeNetValues&c,const PrimeNetValues&v){c.stage2_backlog_hours=v.stage2_backlog_hours;}},
+    {"checkin_hours",[](PrimeNetValues&c,const std::string&v){c.checkin_hours=static_cast<int>(bounded_integer(v,"checkin_hours",1,24));},[](PrimeNetValues&c,const PrimeNetValues&v){c.checkin_hours=v.checkin_hours;}},
+};
+inline PrimeNetValues read_primenet(const Entries &entries){PrimeNetValues c;apply(c,entries,primenet_bindings);return c;}
 } // namespace ecm_config

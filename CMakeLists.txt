@@ -264,6 +264,49 @@ function(ecm_link_opencl_stage1_ntt target)
     target_link_libraries(${target} ecm_opencl_ntt)
 endfunction()
 add_executable(ecm ${ECM_STAGE1_COMMON_SOURCES})
+target_compile_definitions(ecm PRIVATE ECM_PRIMENET=1)
+set(ECM_PRIMENET_SOURCES
+    src/primenet/command.cpp src/primenet/policy.cpp src/primenet/protocol.cpp
+    src/primenet/sync.cpp src/primenet/schedule.cpp src/primenet/machine.cpp
+    src/primenet/prp_timing.cpp src/primenet/proof_upload.cpp
+    src/ecm/application/gui/toml_file.cpp src/platform/fingerprint.cpp)
+target_sources(ecm PRIVATE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp)
+set_property(SOURCE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp
+    tools/test/primenet_http_fixture.cpp tools/test/primenet_winhttp_fixture.cpp
+    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/primenet/client.h"
+        "${CMAKE_SOURCE_DIR}/include/ecm/stage1/prp_proof_progress.h")
+if(WIN32)
+    target_link_libraries(ecm winhttp advapi32)
+else()
+    find_package(CURL QUIET)
+    if(CURL_FOUND)
+        target_compile_definitions(ecm PRIVATE ECM_PRIMENET_CURL=1)
+        target_link_libraries(ecm CURL::libcurl)
+    else()
+        message(STATUS "PrimeNet: libcurl unavailable, simulation only")
+    endif()
+endif()
+
+# Offline only. On MSVC, compile the production adapter against local WinHTTP
+# functions. Other builds replace https_request. Never link a network transport.
+add_executable(ecm_primenet_fixture EXCLUDE_FROM_ALL
+    tools/test/primenet_http_fixture.cpp ${ECM_PRIMENET_SOURCES} third_party/prpll/src/md5.cpp
+    src/io/files.cpp src/io/results.cpp src/io/worktodo.cpp src/sync/stage2.cpp)
+target_include_directories(ecm_primenet_fixture PRIVATE src include)
+ecm_target_link_gmp(ecm_primenet_fixture)
+if(WIN32)
+    target_link_libraries(ecm_primenet_fixture shell32 advapi32)
+    if(MSVC)
+        target_sources(ecm_primenet_fixture PRIVATE src/primenet/https.cpp tools/test/primenet_winhttp_fixture.cpp)
+        # The SDK declarations must refer to the test definitions, not DLL imports.
+        target_compile_definitions(ecm_primenet_fixture PRIVATE _WINHTTP_INTERNAL_ ECM_MOCK_WINHTTP=1)
+    endif()
+else()
+    target_link_libraries(ecm_primenet_fixture OpenSSL::Crypto)
+endif()
+if(MSVC)
+    target_compile_options(ecm_primenet_fixture PRIVATE /utf-8)
+endif()
 if(WIN32)
     add_custom_target(ecm_xdna_stage1_payload
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ecm>/xdna/arithmetic"
@@ -280,7 +323,7 @@ endif()
 if(ECM_STAGE1_DLL_PILOT)
     include(tools/build/internal/ecm_stage2_cpu_host.cmake)
     target_sources(ecm PRIVATE src/application/cli/backend_module.cpp
-        src/ecm/application/configuration/runtime.cpp src/platform/fingerprint.cpp
+        src/ecm/application/configuration/runtime.cpp
         src/common/stage2/input.cpp src/common/stage2/queue.cpp
         src/ecm/stage2/process_control.cpp src/io/stage2_checkpoint.cpp)
     target_compile_definitions(ecm PRIVATE ECM_STAGE1_DLL_PILOT=1

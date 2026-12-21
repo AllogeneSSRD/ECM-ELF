@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -65,7 +66,16 @@ def exercise(exe, root):
                              cwd=root, capture_output=True, text=True, timeout=60)
         assert job.returncode == code, (args, job.stdout, job.stderr)
         if code == 0:
-            return json.loads(job.stdout)
+            result = json.loads(job.stdout)
+            if "proof" in result and not result["proof"]["cache-hit"]:
+                power = result["proof"]["power"]
+                total = 2 * power if result["proof"]["imported"] else (1 << power) - 1 + power
+                assert f"prp_proof: phase=fold done={total}/{total} " in job.stderr, job.stderr
+                assert "prp_proof: phase=verify " in job.stderr
+                assert "prp_proof: phase=complete " in job.stderr
+            else:
+                assert "prp_proof:" not in job.stderr
+            return result
         return job.stderr
 
     for params in [("--gpu-backend", "bad"), ("--device", "0"),
@@ -182,15 +192,47 @@ def gpu_checkpoints(exe, root, backend):
     print(backend, "background checkpoint failure, retry and pause passed")
 
 
+def refold(exe, root, backend, reference, kind):
+    """Rebuild from verified points only. Never write to the supplied cache."""
+    proof, = reference.glob("M*.proof")
+    with proof.open("rb") as f:
+        assert [f.readline() for _ in range(3)] == [b"PRP PROOF\n", b"VERSION=2\n", b"HASHSIZE=64\n"]
+        power = int(f.readline().decode().removeprefix("POWER="))
+        target, *factors = f.readline().strip().decode().removeprefix("NUMBER=M").split("/")
+    assert target.isdigit() and factors and 1 <= power <= 10
+    cache = root / "refold" / f"M{target}-3"
+    cache.mkdir(parents=True)
+    for point in reference.glob("X-*.bin"):
+        shutil.copyfile(point, cache / point.name)
+    assert sum(1 for _ in cache.glob("X-*.bin")) >= 1 << power
+    cmd = [exe, "prpcf", target, *factors, "--power", str(power), "--cert", "--cache", cache.parent,
+           "--out", cache, "--gpu-backend", backend, "--type", kind]
+    run = subprocess.run(cmd, cwd=root, text=True, capture_output=True, timeout=300)
+    assert run.returncode == 0, run.stderr[-1000:]
+    row = json.loads(run.stdout)
+    assert not row["squarings"] and not row["proof"]["cache-hit"]
+    assert f"backend={backend}" in run.stderr and "prp_proof: phase=complete" in run.stderr
+    assert proof.read_bytes() == (cache / proof.name).read_bytes()
+    cert = proof.with_suffix(".cert")
+    if cert.exists():
+        assert cert.read_bytes() == (cache / cert.name).read_bytes()
+    print(backend, kind, "verified regenerated proof byte-for-byte", proof.stem)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--compare", nargs=3, action="append", metavar=("OUTPUT", "P95", "P"))
     parser.add_argument("--gpu-checkpoints", choices=["cuda", "opencl"])
+    parser.add_argument("--refold", nargs=3, metavar=("BACKEND", "REFERENCE", "TYPE"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="prpcf-") as tmp:
         exercise(args.exe.resolve(strict=True), Path(tmp))
         if args.gpu_checkpoints:
             gpu_checkpoints(args.exe.resolve(strict=True), Path(tmp), args.gpu_checkpoints)
+        if args.refold:
+            backend, reference, kind = args.refold
+            assert backend in ("cuda", "opencl") and kind in ("71", "74")
+            refold(args.exe.resolve(strict=True), Path(tmp), backend, Path(reference), kind)
     for output, p95, exponent in args.compare or []:
         compare_prime95(Path(output), Path(p95), int(exponent))

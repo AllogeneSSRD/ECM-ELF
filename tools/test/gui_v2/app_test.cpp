@@ -12,6 +12,7 @@
 #include <cstring>
 #include "imgui_internal.h"
 #include "../../../src/ecm/application/gui_v2/ui/scroll.h"
+#include "../../../src/ecm/application/gui_v2/ui/queue_order.h"
 #include "../../../src/ecm/application/gui_v2/ui/probability_presets.h"
 #include "../../../src/ecm/application/gui_v2/ui/navigation.h"
 #include "../../../src/ecm/application/gui_v2/ui/chart.h"
@@ -1234,6 +1235,15 @@ int main(int argc,char** argv){
         assert(ecmgui_v2::ui::worker_handoff(worker,false).empty());
         assert(ecmgui_v2::ui::worker_stage1_batch(worker).label=="PRP-CF  12 / 29 iter");
         assert(ecmgui_v2::ui::worker_progress(worker,false).iterations=="2");
+        worker.progress=ecmgui::parse_line("prp_proof: phase=fold done=40/100 p=29 power=5 batch=2 elapsed=8.0 ETA=13.5 backend=cuda").progress;
+        auto fold_display=ecmgui_v2::ui::worker_progress(worker,false);
+        assert(fold_display.label.find("40.0%")!=std::string::npos && fold_display.label.find("Fold")!=std::string::npos);
+        assert(fold_display.iterations=="--" && fold_display.eta!="--");
+        assert(ecmgui_v2::ui::worker_stage1_batch(worker).label.find("M29")!=std::string::npos);
+        worker.progress=ecmgui::parse_line("prp_proof: phase=verify done=1/4 p=37 power=4 batch=2 elapsed=8 ETA=24").progress;
+        assert(ecmgui_v2::ui::worker_progress(worker,false).label.find("Verify")!=std::string::npos);
+        assert(ecmgui_v2::ui::worker_stage1_batch(worker).label.find("M37")!=std::string::npos);
+        assert(!ecmgui::parse_line("prp_proof: phase=fold done=5/4 p=37").progress.valid);
         worker.task="Pminus1=0123456789abcdef0123456789abcdef,1,2,37,-1,17,0,60,0,\"223\"";
         worker.stage1_execution=ecmgui::parse_line("pm1_stage1_batch: length=2 batch=2 available=2 target=95% B2=1700").stage1;
         assert(ecmgui_v2::ui::worker_task(worker,false)=="P-1 M37 / Known factors  B1=17  B2=1,700");
@@ -1325,9 +1335,10 @@ int main(int argc,char** argv){
     int mask=0,center=0,right=4;
     for(int i=0;i<5;++i)assert(ecmgui_v2::ui::move_page(mask,center,right,i,true));
     assert(mask==31&&center==6&&ecmgui_v2::ui::move_page(mask,center,right,6,true));
-    assert(center==7&&!ecmgui_v2::ui::move_page(mask,center,right,7,true));
+    assert(center==7&&ecmgui_v2::ui::move_page(mask,center,right,7,true));
+    assert(center==8&&!ecmgui_v2::ui::move_page(mask,center,right,8,true));
     assert(!ecmgui_v2::ui::move_page(mask,center,right,5,true));
-    assert(ecmgui_v2::ui::move_page(mask,center,right,3,false)&&center==7&&!ecmgui_v2::ui::pinned(mask,3));
+    assert(ecmgui_v2::ui::move_page(mask,center,right,3,false)&&center==8&&!ecmgui_v2::ui::pinned(mask,3));
     assert(!ecmgui_v2::ui::move_page(mask,center,right,-1,true));
     std::string order="0123456";
     assert(ecmgui_v2::ui::reorder_page(order,4,1,false)&&order=="0412356");
@@ -1395,6 +1406,130 @@ int main(int argc,char** argv){
          frame(false,true);assert(metrics.mixed);
      }ImGui::DestroyContext(context);}
     assert(argc==2||argc==3);const auto root=fs::absolute(argv[1]);assert(!fs::exists(root));fs::create_directories(root);
+    {
+        const auto path=root/"primenet.toml";
+        {std::ofstream config(path);config<<"config_version=4\n[shared]\nuser='fixture'\ncomputer='local'\n[primenet]\nuser_id='sample-login'\nenabled=false\nauto_upload_proofs=false\nproof_chunk_mib=3\nprp_checkin_minutes=9\n";}
+        auto* context=ImGui::CreateContext();
+        auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1100,900};io.DeltaTime=1.f/60;
+        io.BackendFlags|=ImGuiBackendFlags_RendererHasTextures;
+        ecmgui_v2::ui::Fonts fonts;fonts.reload(false,false,stdout);
+        ecmgui_v2::UiState preferences;
+        auto panel=std::make_unique<ecmgui_v2::App>(preferences,stdout);
+        assert(panel->load_config(path.u8string()));
+        panel->tick();
+        bool connect_visible=false,connect_disabled=false;
+        const auto frame=[&](const char* activate){
+            ImGui::NewFrame();ImGui::SetNextWindowSize({780,700});
+            ImGui::Begin("primenet-page",nullptr,ImGuiWindowFlags_NoSavedSettings);
+            panel->draw_page({},fonts,8);
+            assert(ImGui::GetCursorPosY()>100);
+            ImGui::PushID("primenet");
+            connect_visible=ImGui::GetItemID()==ImGui::GetID(ecmgui_v2::ui::text("pn.connect",fonts.chinese));
+            connect_disabled=(ImGui::GetItemFlags()&ImGuiItemFlags_Disabled)!=0;
+            if(activate){
+                const char* caption=ecmgui_v2::ui::text(activate,fonts.chinese);
+                if(std::string(activate)=="pn.https"||std::string(activate)=="pn.consent"){
+                    ImGui::PushID(caption);
+                    ImGui::ActivateItemByID(ImGui::GetID("###check"));
+                    ImGui::PopID();
+                }else ImGui::ActivateItemByID(ImGui::GetID(caption));
+            }
+            ImGui::PopID();
+            ImGui::End();ImGui::Render();
+        };
+        char order[128] = "[\"prp\", \"stage2\", \"prpdc\"]";
+        auto order_frame = [&](int row, const char* action) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowSize({600,420});
+            ImGui::Begin("priority-editor",nullptr,ImGuiWindowFlags_NoSavedSettings);
+            const auto* meta = ecm_config::toml_option("shared","priority");
+            assert(meta);
+            ecmgui_v2::ui::queue_order_editor(order,sizeof(order),meta->conversion,false);
+            if (action) {
+                ImGui::PushID(row);
+                ImGui::ActivateItemByID(ImGui::GetID(action));
+                ImGui::PopID();
+            }
+            ImGui::End();
+            ImGui::Render();
+        };
+        order_frame(1,"up");order_frame(0,nullptr);
+        assert(ecm_config::toml_string_array(order).front()=="stage2");
+        order_frame(1,ecmgui_v2::ui::text("queue.omit",false));order_frame(0,nullptr);
+        assert(ecm_config::toml_string_array(order)==std::vector<std::string>({"stage2","prpdc"}));
+        frame(nullptr);frame("pn.onboard");frame(nullptr);
+        frame("pn.next");frame(nullptr);
+        // Check the consent gate without ever activating the network button.
+        frame("pn.https");frame(nullptr);frame("pn.next");frame(nullptr);frame(nullptr);
+        assert(connect_visible&&connect_disabled);
+        frame("pn.consent");frame(nullptr);frame(nullptr);
+        assert(connect_visible&&!connect_disabled);
+        frame("pn.back");frame(nullptr);frame("pn.next");frame(nullptr);frame(nullptr);
+        assert(connect_visible&&connect_disabled);
+        frame("pn.back");frame(nullptr);frame("pn.https");frame(nullptr);frame("pn.next");frame(nullptr);frame(nullptr);
+        assert(!connect_visible&&!fs::exists(fs::path(path.u8string()+".primenet")));
+        const auto simulator=fs::path(path.u8string()+".primenet-sim");
+        assert(!panel->config.dirty()&&!fs::exists(simulator));
+        // Run this part only with the matching local simulator next to the GUI fixture.
+        if(GetEnvironmentVariableW(L"ECM_TEST_PRIMENET_SIM",nullptr,0)){
+            frame("pn.activate");frame(nullptr);
+            assert(panel->config.get("primenet","enabled")=="true");
+            assert(panel->config.get("primenet","user_id")=="sample-login");
+            assert(panel->config.get("primenet","auto_upload_proofs")=="false");
+            assert(panel->config.get("primenet","proof_chunk_mib")=="3");
+            assert(panel->config.get("primenet","prp_checkin_minutes")=="9");
+            assert(panel->config.get("shared","user")=="fixture");
+            for(int i=0;i<100&&!fs::exists(simulator/"status.json");++i)Sleep(50);
+            const auto status=ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
+            assert(status.get("mode").text()=="simulation");
+            panel->tick();frame("pn.disable");frame(nullptr);
+            assert(panel->config.get("primenet","enabled")=="false");
+            assert(!panel->config.get("primenet","last_sync_utc").empty());
+        }
+        panel.reset();ImGui::DestroyContext(context);
+    }
+    // Exercise a real queue-empty exit followed by a simulated ga. The
+    // network-free fixture is adjacent to this GUI test. Only the CPU
+    // computation uses the separately supplied worker executable.
+    wchar_t compute_path[32768]{};
+    const auto cpu_path_size=GetEnvironmentVariableW(L"ECM_TEST_PRIMENET_CPU",compute_path,32768);
+    if(GetEnvironmentVariableW(L"ECM_TEST_PRIMENET_SIM",nullptr,0) && cpu_path_size>0 && cpu_path_size<32768){
+        const auto dir=root/"primenet-refill";
+        fs::create_directories(dir);
+        const auto cfg=dir/"local.toml", simulator=dir/"local.toml.primenet-sim";
+        write(dir/"worktodo.txt","[Worker #1]\n");
+        write(cfg,"config_version=4\n[shared]\nuser='fixture'\ncomputer='local'\nworktodo_file='worktodo.txt'\n"
+                  "[stage1]\nhardware='cpu'\nprp_cf_cache='cache'\nprp_cf_output='proofs'\nprp_cf_power=2\n"
+                  "[gui]\nstage1_exe='"+fs::path(compute_path).generic_u8string()+"'\n"
+                  "[primenet]\ntransport='simulation'\nenabled=true\nwork_preference=160\nmax_assignments=1\n"
+                  "[worker.1]\nautostart=true\n");
+        ecmgui_v2::UiState state;
+        auto panel=std::make_unique<ecmgui_v2::App>(state,stdout);
+        panel->initialize(cfg.u8string(),true);
+        auto wait_for=[&](auto pred){
+            const auto limit=GetTickCount64()+20000;
+            while(GetTickCount64()<limit){
+                panel->tick();
+                if(pred()) return true;
+                Sleep(25);
+            }
+            return false;
+        };
+        const auto empty=[&]{
+            return panel->controller.workers().front().state()==ecmgui::WorkerRunState::QueueEmpty;
+        };
+        assert(wait_for([&]{return fs::exists(simulator/"status.json")&&empty();}));
+        assert(!panel->task_watch_enabled());
+        write(simulator/"mock.json",R"({"assignments":["PRP=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA,1,2,29,-1,99,0,3,5,\"233\""]})");
+        assert(wait_for([&]{
+            if(!empty()||!fs::exists(dir/"results.json.txt"))return false;
+            auto s=ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
+            return s.get("outbox").get("accepted").text()=="1" && s.get("proofs").items.size()==1 &&
+                   s.get("proofs").items[0].get("state").text()=="uploaded";
+        }));
+        assert(!fs::exists(dir/"local.toml.primenet"));
+        std::cout<<"{\"primenet_queue_empty_refill\":true,\"simulated_receipt\":true}\n";
+    }
     workflow_errors(root);
     stage1_details(root);
     if(argc>2){
@@ -1557,6 +1692,8 @@ int main(int argc,char** argv){
         assert(v4.edit_business("worker.2", "stage2_gpu_device", "3"));
         assert(v4.edit_business("worker.2", "autostart", "true"));
         assert(!v4.edit_business("shared", "queue_order", "unknown"));
+        assert(v4.edit_business("worker.2", "queue_order", "[\"prpdc\", \"prp\", \"stage2\"]"));
+        assert(!v4.edit_business("worker.2", "queue_order", "[\"prp\", \"PRP\"]"));
         assert(v4.save_business());
         const auto saved = read(v4_path);
         assert(saved.find("prp_cf_auto = true") > saved.find("[stage1]") &&
@@ -1570,6 +1707,8 @@ int main(int argc,char** argv){
         const auto first = ecmgui::preview_stage1(ecm_config::preview_entries(v4.config.lines(), 2));
         const auto second = ecmgui::preview_stage2(ecm_config::preview_entries(v4.config.lines(), 2));
         assert(first.device == 0 && second.device == 3);
+        assert(first.worktodo_priority.rank(ecm_config::QueueKind::PrpDC) == 0 &&
+               second.worktodo_priority.rank(ecm_config::QueueKind::Stage2) == 2);
         assert(first.ntt_batch_policy=="balanced" && first.ntt_batch_penalty==0.15 &&
                first.ntt_batch_max_latency_factor==1.5);
     }

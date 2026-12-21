@@ -47,6 +47,13 @@ std::vector<Pending> parse_pending(const std::string& bytes, const std::string& 
 }
 } // namespace
 
+std::vector<std::string> ecm_stage2_pending_lines(const std::string& pending) {
+    std::vector<std::string> lines;
+    for (auto& entry : parse_pending(read_pending(pending), pending))
+        lines.push_back(std::move(entry.line));
+    return lines;
+}
+
 bool ecm_stage2_transfer_parse_workers(const std::string& spec, Stage2TransferConfig& cfg) {
     std::vector<int> workers;
     std::vector<Stage2WorkerRule> rules;

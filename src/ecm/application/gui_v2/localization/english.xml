@@ -2,6 +2,136 @@
 <EcmGui>
   <Native-Langue name="english" filename="english.xml" version="1">
     <Panel id="ui">
+      <Item id="queue.mode" name="Queue order" />
+      <Item id="queue.omit" name="Omit" />
+      <Item id="queue.append" name="Append priority" />
+      <Item id="queue.invalid" name="Enter a nonempty list of supported tasks. Use each task at most once." />
+      <Item id="pn.stage2_only" name="Stage2 only" />
+      <Item id="pn.decimals" name="B1 ratios allow up to three decimal places." />
+      <Item id="pn.map_ratio" name="Mapping ratio" />
+      <Item id="pn.overall_ratio" name="Total ratio" />
+      <Item id="pn.work_preference" name="Work preference" />
+      <Item id="pn.pref5" name="5 · ECM on small Mersennes" />
+      <Item id="pn.pref8" name="8 · ECM on cofactors" />
+      <Item id="pn.pref160" name="160 · PRPCF" />
+      <Item id="pn.pref161" name="161 · PRPCF-DC" />
+      <Item id="pn.factored" name="Factor reported · AID retained" />
+      <Item id="pn.min_exponent" name="Minimum exponent" />
+      <Item id="pn.max_exponent" name="Maximum exponent" />
+      <Item id="pn.ecm_bounds_multiplier" name="B1 multiplier" />
+      <Item id="pn.ecm_b1_map" name="B1 mapping" />
+      <Item id="pn.ecm_b1_levels" name="Custom B1 levels" />
+      <Item id="pn.ecm_b1_min_ratio" name="Min. mapping ratio" />
+      <Item id="pn.ecm_b1_max_ratio" name="Max. mapping ratio" />
+      <Item id="pn.ecm_b1_fallback" name="Custom fallback" />
+      <Item id="pn.ecm_min_curves" name="Min. curves" />
+      <Item id="pn.ecm_max_curves" name="Max. curves" />
+      <Item id="pn.max_assignments" name="Open assignments per worker" />
+      <Item id="pn.work_cache_hours" name="Cache hours" />
+      <Item id="pn.stage2_backlog_hours" name="Stage2 backlog hours" />
+      <Item id="prp.prepare" name="Prepare proof" />
+      <Item id="prp.fold" name="Fold proof" />
+      <Item id="prp.verify" name="Verify proof" />
+      <Item id="prp.complete" name="Proof verified" />
+      <Item id="pn.prp_sampling" name="Waiting for a PRPCF speed sample" />
+      <Item id="pn.proof_chunk_mib" name="Maximum proof chunk (MiB)" />
+      <Item id="pn.prp_checkin_minutes" name="PRPCF progress interval (minutes)" />
+      <Item id="pn.upload_proofs" name="Upload proofs after PRP acceptance and keep local files" />
+      <Item id="pn.retry_proofs" name="Retry proofs" />
+      <Item id="pn.proofs" name="PRP proof files" />
+      <Item id="pn.proof_queued" name="Queued" />
+      <Item id="pn.proof_uploaded" name="Uploaded" />
+      <Item id="pn.proof_retry" name="Retry scheduled" />
+      <Item id="pn.proof_missing" name="File missing" />
+      <Item id="pn.proof_review" name="Check file" />
+      <Item id="pn.eta" name="Time to completion" />
+      <Item id="pn.checkin_hours" name="Report every (hours)" />
+      <Item id="pn.plan" name="New ECM work uses the saved B1 settings and B2 = 0. PRPCF tasks keep their original parameters." />
+      <Item id="pn.range_error" name="Enter both timestamps as YYYY-MM-DDTHH:MM:SSZ." />
+      <Item id="pn.invalid_settings" name="Check the exponent range, curve limits and the ascending list of positive B1 levels." />
+      <Item id="pn.saved" name="Settings saved" />
+      <Item id="pn.advanced_hint" name="For custom mapping, enter an ordered list such as [50000, 250000, 1000000]. Zero leaves exponent and curve limits unset." />
+      <Item id="pn.title" name="PrimeNet" />
+      <Item id="pn.https" name="Use real PrimeNet HTTPS" />
+      <Item id="pn.online" name="HTTPS · v5.mersenne.org · Registration, progress, work requests and submissions go to PrimeNet." />
+      <Item id="pn.disclosure" name="Registration sends the login ID, computer name, instance and hardware identifiers, program version, CPU, memory and worker preferences. Submissions include the selected result JSON and, when enabled, matching proof files. Keep simulated work in a separate workflow." />
+      <Item id="pn.consent" name="I understand this will contact PrimeNet." />
+      <Item id="pn.connect" name="Connect to PrimeNet" />
+      <Item id="pn.send_online" name="Submit to PrimeNet" />
+      <Item id="pn.intro" name="Local simulation • No requests leave this computer. Test assignments can enter the local work queue." />
+      <Item id="pn.open" name="Open a workflow TOML to configure PrimeNet." />
+      <Item id="pn.identity" name="1 / 3    Registration" />
+      <Item id="pn.identity_help" name="Leave the login ID empty to use the result name. In AutoPrimeNet, username is the login ID and user_name is the public name." />
+      <Item id="pn.user" name="Result name" />
+      <Item id="pn.user_id" name="PrimeNet login ID" />
+      <Item id="pn.computer" name="Computer name" />
+      <Item id="pn.onboard" name="Set up PrimeNet" />
+      <Item id="pn.next" name="Next" />
+      <Item id="pn.back" name="Back" />
+      <Item id="pn.cancel" name="Cancel" />
+      <Item id="pn.activate" name="Enable simulation" />
+      <Item id="pn.review" name="3 / 3    Review" />
+      <Item id="pn.startup" name="Existing results are skipped at activation. New results are selected by type, with or without an AID." />
+      <Item id="pn.settings" name="2 / 3    Assignments and results" />
+      <Item id="pn.edit" name="Edit settings" />
+      <Item id="pn.disable" name="Disable" />
+      <Item id="pn.save" name="Save and restart" />
+      <Item id="pn.fetch" name="Fetch assignments automatically" />
+      <Item id="pn.submit" name="Submit new results automatically" />
+      <Item id="pn.stay" name="Keep the sync process running after closing the GUI" />
+      <Item id="pn.scope" name="Result types" />
+      <Item id="pn.advanced" name="Limits and B1 mapping" />
+      <Item id="pn.limits_help" name="Global defaults. Worker overrides in TOML take priority. Scale B1 first, then choose the nearest eligible level. B2 is delegated to the worker." />
+      <Item id="pn.normal" name="F reports factors from both stages without an AID. NF covers Stage2. PRP includes P and C results. Stage1 NF is off by default." />
+      <Item id="pn.running" name="Sync process running" />
+      <Item id="pn.idle" name="Sync process stopped" />
+      <Item id="pn.start" name="Start sync process" />
+      <Item id="pn.sync" name="Sync now" />
+      <Item id="pn.recover" name="Reconcile assignments" />
+      <Item id="pn.last" name="Last successful sync (UTC)" />
+      <Item id="pn.workers" name="Scheduling" />
+      <Item id="pn.worker" name="Worker" />
+      <Item id="pn.open_jobs" name="Open" />
+      <Item id="pn.s1" name="Stage1 left" />
+      <Item id="pn.s2" name="Stage2 left" />
+      <Item id="pn.duration" name="Hours" />
+      <Item id="pn.state" name="Fetch status" />
+      <Item id="pn.jobs" name="Active assignments" />
+      <Item id="pn.results" name="Results" />
+      <Item id="pn.preview" name="Preview assignments" />
+      <Item id="pn.preview_help" name="Paste one ECM2=, PRP= or PRPDC= assignment per line. The preview uses the saved worker settings and leaves the queue unchanged." />
+      <Item id="pn.calculate" name="Preview B1 and curves" />
+      <Item id="pn.history" name="Submit past results" />
+      <Item id="pn.warning" name="Historical submissions are discouraged. Check for prior submissions by other clients. Both UTC endpoints are included." />
+      <Item id="pn.from" name="From (UTC)" />
+      <Item id="pn.to" name="To (UTC)" />
+      <Item id="pn.preview_range" name="Preview selected range" />
+      <Item id="pn.proceed" name="Review submission" />
+      <Item id="pn.confirm" name="Confirm historical submission" />
+      <Item id="pn.send" name="Confirm simulated submission" />
+      <Item id="pn.selected" name="Selected results" />
+      <Item id="pn.pending" name="Working…" />
+      <Item id="pn.ready" name="Ready" />
+      <Item id="pn.paused" name="Disabled" />
+      <Item id="pn.route" name="Check handoff" />
+      <Item id="pn.assignment_limit" name="At limit" />
+      <Item id="pn.wait_other_work" name="Other work has no ETA" />
+      <Item id="pn.wait_stage1_rate" name="Waiting for Stage1 timing" />
+      <Item id="pn.wait_stage2_rate" name="Waiting for Stage2 timing" />
+      <Item id="pn.wait_pending_result" name="Awaiting result receipt" />
+      <Item id="pn.unknown_duration" name="Timing unavailable" />
+      <Item id="pn.cache" name="Cache sufficient" />
+      <Item id="pn.no_work" name="Waiting for work" />
+      <Item id="pn.stage2_backlog" name="Downstream busy" />
+      <Item id="pn.review_job" name="Check assignment" />
+      <Item id="pn.busy" name="Save or discard other workflow edits before changing PrimeNet." />
+      <Item id="pn.accepted" name="Accepted" />
+      <Item id="pn.pending_results" name="Pending" />
+      <Item id="pn.excluded" name="Excluded" />
+      <Item id="pn.invalid" name="Invalid" />
+      <Item id="pn.issues" name="Needs review" />
+      <Item id="pn.exe" name="Place the matching ecm.exe next to this GUI to run the simulator." />
+      <Item id="pn.failed" name="The sync process stopped. Check the workflow settings and whether a separate instance is running." />
       <Item id="menu.view" name="View" />
       <Item id="menu.reset_layout" name="Reset layout" />
       <Item id="menu.inspector" name="Inspector" />

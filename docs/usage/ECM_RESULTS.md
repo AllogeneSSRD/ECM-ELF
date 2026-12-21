@@ -1,6 +1,6 @@
 # ECM 结果输出
 
-默认提交文件为 `results.json.txt`，每行一条结果，可包含 ECM 和 [PRP-3 提交行](PRP_CF.md#手工提交用的-json)。下文说明 ECM 字段和发布方式。Stage1 同时写入内部 JSONL，Stage2 队列可选写入逐曲线诊断 JSONL。Stage2 队列将已完成曲线、因子和待发布的 NF 保存在任务 ckpt。程序本地生成结果，由用户决定何时提交。
+默认提交文件为 `results.json.txt`，每行一条结果，可包含 ECM 和 [PRP-3 提交行](PRP_CF.md#手工提交用的-json)。下文说明 ECM 字段和发布方式。Stage1 同时写入内部 JSONL，Stage2 队列可选写入逐曲线诊断 JSONL。Stage2 队列将已完成曲线、因子和待发布的 NF 保存在任务 ckpt。程序在本地生成结果。可选的 [PrimeNet 同步器](PRIMENET.md)从提交文件读取结果，默认跳过历史和 Stage1 NF。PRP 结果获接收后可[上传对应的证明文件](PRIMENET.md#自动上传-proof)。两个阶段的因子均按无分配结果上报。同步默认关闭，启用后默认本地模拟，显式选择 HTTPS 才会联网。
 
 ## 共用发布接口与实现
 
@@ -132,4 +132,6 @@ Stage1 保存算术 ckpt 和配套的 `*.publish.ckpt`。后者冻结本批内�
 
 离线回归覆盖批次顺序、因子与 NF 发布、归档后追加、发布中断重试以及提交字段和 CRC。 [Stage1 批次测试](../../tools/test/result_batch_contract.cpp) · [Stage2 队列发布测试](../../tools/test/test_stage2_checkpoint_publication.py) · [提交字段测试](../../tools/test/test_ecm_submission.py)
 
-PrimeNet v5 API 0.97 描述的是 `ar` 请求字段与结果类型，不是现代手工提交 JSON 的完整规范；结构还需对照 Prime95 生成器及正式样本。[固定源码与 API 研究](../reference/ECM_RESULT_JSON.md) 列出依据。上述 Montgomery NF 批次已有用户提供的服务器接受回执；Edwards、因子结果及其他提交入口仍需各自验证。AutoPrimeNet 的固定程序名扫描规则未修改。
+PrimeNet v5 API 0.97 描述了 `ar` 请求字段与结果类型。现代手工提交 JSON 的结构还需对照 Prime95 生成器及正式样本，详见[固定源码与 API 研究](../reference/ECM_RESULT_JSON.md)。上述 Montgomery NF 批次已有用户提供的服务器接受回执。Edwards、因子结果及其他提交入口仍需各自验证。
+
+AutoPrimeNet 2.0.2 会将以 `{` 开头且未列入已发送记录的行作为 JSON 候选。其 ECM 上报函数对 F 和 NF 都请求结单。Stage1 与 Stage2 共享提交文件时，直接逐行上报可能在 Stage1 NF 时提前关闭任务。使用外部工具前应核对同一 AID 的最终完成记录。

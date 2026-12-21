@@ -37,6 +37,7 @@ uint64_t target_exponent(const Submission&, mpz_srcptr);
 std::string submission_json(const Submission&, mpz_srcptr);
 std::string internal_json(Submission, mpz_srcptr, uint64_t, const std::string&,
                           const std::string& extra_fields = {});
+std::string with_result_checksum(const std::string& line);
 std::string aggregate_nf(const std::string&, uint64_t count);
 std::string factor_identity(const std::string&);
 std::filesystem::path stage1_publication_checkpoint(const std::filesystem::path&);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "io/config_format.h"
+#include "io/prp_assignment.h"
 
 #include <cstddef>
 #include <istream>
@@ -11,7 +12,7 @@ enum class WorktodoReadResult { Task, Empty, Error };
 enum class WorktodoStage { Any = 0, Stage1 = 1, Stage2 = 2 };
 
 struct WorktodoSelection {
-    int priority = 0; // 0=file order, 1=Stage1 first, 2=Stage2 first
+    ecm_config::QueueOrder priority{};
     int skip = 0;     // 0=none, 1=Stage1, 2=Stage2
 };
 
@@ -59,38 +60,50 @@ inline WorktodoStage task_stage(std::string_view text) {
                ? WorktodoStage::Stage2 : WorktodoStage::Stage1;
 }
 
+inline ecm_config::QueueKind task_kind(std::string_view text) {
+    using Kind = ecm_config::QueueKind;
+    if (task_stage(text) == WorktodoStage::Stage2) return Kind::Stage2;
+    if (ecm_prpcf::is_assignment(text)) {
+        const auto sep = text.find(';');
+        if (sep != text.npos) text = ecm_prpcf::trim(text.substr(sep + 1));
+        return ecm_prpcf::upper(text.substr(0, 5)) == "PRPDC" ? Kind::PrpDC : Kind::Prp;
+    }
+    if (ecm_prpcf::upper(text.substr(0, 8)) == "PMINUS1=") return Kind::Pminus1;
+    if (text.substr(0, 4) == "ECM=" || text.substr(0, 5) == "ECM2=" || text.substr(0, 10) == "ECMSTAGE1=")
+        return Kind::Stage1;
+    return Kind::Other;
+}
+
 inline WorktodoReadResult read_next_task(std::istream& input, int worker, WorktodoSelection selection,
                                          WorktodoStage consumer, std::string& line,
                                          std::size_t* source_line = nullptr) {
     line.clear();
     int section = 1;
-    std::string first, preferred, raw;
-    std::size_t number = 0, first_number = 0, preferred_number = 0;
+    std::string selected, raw;
+    std::size_t number = 0, selected_number = 0;
+    unsigned best = ecm_config::QueueOrder::last + 1;
     while (std::getline(input, raw)) {
         ++number;
-        if (classify_line(raw, &section, nullptr) != LineKind::Task || !worker_matches(section, worker))
+        if (best == 0 || classify_line(raw, &section, nullptr) != LineKind::Task || !worker_matches(section, worker))
             continue;
         auto task = task_text(raw);
         const auto stage = static_cast<int>(task_stage(task));
         if (selection.skip == stage)
             continue;
-        if (first.empty()) {
-            first = task;
-            first_number = number;
-        }
-        if (selection.priority == stage && preferred.empty()) {
-            preferred = task;
-            preferred_number = number;
+        const auto rank = selection.priority.rank(task_kind(task));
+        if (rank < best) {
+            selected = std::move(task);
+            selected_number = number;
+            best = rank;
         }
     }
     if (input.bad())
         return WorktodoReadResult::Error;
-    const auto& selected = preferred.empty() ? first : preferred;
     if (selected.empty() || (consumer != WorktodoStage::Any && task_stage(selected) != consumer))
         return WorktodoReadResult::Empty;
     line = selected;
     if (source_line)
-        *source_line = preferred.empty() ? first_number : preferred_number;
+        *source_line = selected_number;
     return WorktodoReadResult::Task;
 }
 } // namespace ecm_queue

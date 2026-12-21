@@ -135,7 +135,8 @@ void ecm_prpcf::select_gpu_batch(GpuOptions& config, const std::vector<unsigned>
     }
 }
 
-void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
+template<class Fn>
+static void with_prp_lane(unsigned p, const ecm_prpcf::GpuOptions& config, Fn use) {
     using namespace ecm_opencl::ntt;
     using namespace ecm_mersenne_ntt::pm1_detail;
     ecm_stage1::Stage1Options opts{};
@@ -145,9 +146,9 @@ void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
     runtime_options.budget_bytes /= config.batch;
     Runtime runtime(runtime_options);
     const auto cached = config.batch == 1
-        ? ecm_opencl_stage1::cached_prp_plan(runtime, config.ntt, chain.p, config.type) : std::nullopt;
+        ? ecm_opencl_stage1::cached_prp_plan(runtime, config.ntt, p, config.type) : std::nullopt;
     MersenneOptions plan;
-    plan.exponent = chain.p;
+    plan.exponent = p;
     plan.type = config.type ? config.type : 71;
     plan.pm1 = true;
     if (cached) plan = *cached;
@@ -159,33 +160,55 @@ void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
     ecm_opencl_stage1::NttPm1 engine(runtime, plan);
     ecm_ts_fprintf(stderr, "OpenCL device=%u PRPLL %s type=%u source=%s p=%u batch=%u\n",
                    config.device, engine.shape().prpll_fft.c_str(), plan.type,
-                   cached || config.ntt.window >= 0 ? "pm1" : "default", chain.p, config.batch);
-    double read_ms = 0;
-    auto restore = [&](const Words& value) { engine.write(Current, value); };
-    restore(chain.state.residue);
-    engine.begin_guard();
-    run_segments(chain, 256,
-        [&](unsigned, unsigned count, Boundary) { engine.step(0, count); },
-        [&](Slot dest, Slot source) { engine.copy(dest, source); },
-        [&](Slot dest, Slot left, Slot right) { engine.multiply(dest, left, right); },
-        [&](Slot slot) {
-            using Clock = std::chrono::steady_clock;
-            Clock::time_point start;
-            if (config.timings) { runtime.finish(); start = Clock::now(); }
-            if (slot == Current) {
-                engine.check_guard();
-                engine.begin_guard();
-            }
-            auto value = engine.read(slot);
-            if (config.timings) {
-                read_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-                if (slot == BlockEnd) {
-                    ecm_ts_fprintf(stderr, "PRP read_ms=%.4f p=%u\n", read_ms, chain.p);
-                    read_ms = 0;
+                   cached || config.ntt.window >= 0 ? "pm1" : "default", p, config.batch);
+
+    use(engine, runtime);
+}
+
+void ecm_prpcf::with_gpu_fold(unsigned p, const GpuOptions& config, const FoldWork& work) {
+    with_prp_lane(p, config, [&](auto& engine, auto&) {
+        engine.begin_guard();
+        device_fold(work, "opencl", [&](unsigned s, const Words& w) { engine.write(s, w); }, engine,
+                    [&] { engine.step(0, 1); }, [&](unsigned s) {
+                        engine.check_guard();
+                        auto value = engine.read(s);
+                        engine.begin_guard();
+                        return value;
+                    });
+    });
+}
+
+void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
+    using namespace ecm_mersenne_ntt::pm1_detail;
+    with_prp_lane(chain.p, config, [&](auto& engine, auto& runtime) {
+        chain.fft_length = engine.shape().length;
+        double read_ms = 0;
+        auto restore = [&](const Words& value) { engine.write(Current, value); };
+        restore(chain.state.residue);
+        engine.begin_guard();
+        run_segments(chain, 256,
+            [&](unsigned, unsigned count, Boundary) { engine.step(0, count); },
+            [&](Slot dest, Slot source) { engine.copy(dest, source); },
+            [&](Slot dest, Slot left, Slot right) { engine.multiply(dest, left, right); },
+            [&](Slot slot) {
+                using Clock = std::chrono::steady_clock;
+                Clock::time_point start;
+                if (config.timings) { runtime.finish(); start = Clock::now(); }
+                if (slot == Current) {
+                    engine.check_guard();
+                    engine.begin_guard();
                 }
-            }
-            return value;
-        }, restore);
+                auto value = engine.read(slot);
+                if (config.timings) {
+                    read_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                    if (slot == BlockEnd) {
+                        ecm_ts_fprintf(stderr, "PRP read_ms=%.4f p=%u\n", read_ms, chain.p);
+                        read_ms = 0;
+                    }
+                }
+                return value;
+            }, restore);
+    });
 }
 namespace ecm_opencl_stage1 {
 ecm_mersenne_ntt::Pm1Progress run_pm1(const ecm_stage1::Stage1Options& opts, unsigned p, uint64_t b1,

@@ -26,6 +26,9 @@ bool ecm_stage2_transfer_parse_workers(const std::string& spec, Stage2TransferCo
 bool ecm_stage2_transfer_park(const Stage2TransferConfig& config, const std::string& line,
                               std::string& error, int* receiver = nullptr, std::size_t modulus_bits = 0);
 
+// Read the current transfer journal without delivering or consuming its entries.
+std::vector<std::string> ecm_stage2_pending_lines(const std::string& pending);
+
 // Retry every pending handoff. Successful entries are removed from the outbox;
 // active/finished Stage2 entries count as successful during crash recovery.
 bool ecm_stage2_transfer_flush(const std::string& pending, size_t& remaining, std::string& error);

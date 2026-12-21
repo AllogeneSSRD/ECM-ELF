@@ -29,11 +29,13 @@ worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
 # 共用队列。ECM、ECM2 和 ECMSTAGE1 交给 Stage1，Pminus1 交给 CUDA P-1 Stage1，ECMSTAGE2、ECMSTAGE2N
 # 和 ECMSTAGE2PART 交给 Stage2。同一 worker 同时由一个进程消费队列。
 
-# queue_order = "file_order"  # string: [file_order|stage1_first|stage2_first] | default="file_order"
-# file_order follows the queue. stage1_first or stage2_first runs the preferred stage until it has
-# no remaining tasks, then selects the other stage.
-# file_order 按文件顺序选任务。stage1_first 和 stage2_first 优先执行对应阶段，直到该阶段没有剩余任
-# 务。
+# queue_order = "file_order"  # string|string_array: file_order | stage1_first | stage2_first | [prp, prpdc, pminus1, stage1, stage2] | default="file_order"
+# Keep file_order, stage1_first or stage2_first, or supply an ordered array such as ["prpdc", "prp",
+# "pminus1", "stage1", "stage2"]. In a list, stage1 means ECM Stage1. Ties and omitted types keep
+# file order. Each type may occur once.
+# 支持 file_order、stage1_first、stage2_first，也可按优先顺序填写字符串数组，如 ["prpdc", "prp",
+# "pminus1", "stage1", "stage2"]。数组中的 stage1 指 ECM Stage1。同类按文件顺序，未列出的任务按文件
+# 顺序排在末尾。类型不可重复。
 
 # queue_skip = "none"  # string: [none|stage1|stage2] | default="none"
 # none allows both stages. stage1 or stage2 leaves that stage's tasks in the queue.
@@ -277,6 +279,37 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # 在 CUDA 用 Type 20 加权 CRT NTT 计算 baby 和 giant 的独立梯形点乘，以及设备驻留的 giant 点链递推。
 # 要求精确梅森算术位宽为 16385..52073 位、形状合格且有可用工作区。显式 TOML 覆盖
 # NTT_STAGE2_TYPE20_LADDER。此选项在 OpenCL 上不生效。
+
+[primenet]
+# enabled = false  # bool: [false|true|0|1] | default=false
+# Enable PrimeNet synchronization using the selected transport. Defaults to local simulation.
+# 启用 PrimeNet 同步。默认使用本地模拟，联网须显式选择 https。
+
+# transport = "simulation"  # string: [simulation|https] | default="simulation"
+# simulation uses local files only. With enabled=true, https contacts PrimeNet for registration,
+# assignments, progress and selected results. Use separate workflows for tests and real work.
+# simulation 仅使用本地文件。启用同步并选择 https 后会向 PrimeNet 注册、领取任务、报告进度和提交所选
+# 结果。测试与真实工作请使用独立工作流。
+
+# user_id = ""  # string: <string> | default=""
+# PrimeNet login ID for registration. Leave empty to use [shared].user. Result JSON keeps the
+# configured result name. Store real IDs in the local workflow only.
+# PrimeNet 注册用的登录 ID。留空时沿用 [shared].user。结果 JSON 保留原署名。真实 ID 只填入本地工作流
+# 配置。
+
+# auto_fetch = true  # bool: [false|true|0|1] | default=true
+# Allow a Stage1 worker to accept assignments.
+# 允许 Stage1 worker 自动领取任务。
+
+# auto_upload = true  # bool: [false|true|0|1] | default=true
+# Report new eligible JSON results over the selected transport.
+# 按选定的通信方式提交符合条件的新 JSON 结果。
+
+# upload_types = ["F", "NF", "PRP"]  # string_array: [F,NF,PRP,S1-NF] | default=["F", "NF", "PRP"]
+# F reports factors from either stage. NF reports Stage2 only. PRP includes C and P. Add S1-NF for
+# Stage1 no-factor results. An empty array disables all types.
+# F 提交两个阶段的因子，NF 仅提交 Stage2 无因子结果，PRP 包括 C 和 P。可选 S1-NF 提交 Stage1 无因子
+# 结果。空数组关闭全部类型。
 
 [gui]
 [worker.1]

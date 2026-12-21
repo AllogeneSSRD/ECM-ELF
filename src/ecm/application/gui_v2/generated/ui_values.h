@@ -17,7 +17,7 @@ struct UiValues {
     int ui_gpu_history_seconds = 60;
     std::string ui_stage2_timing_source = "auto";
     std::string ui_stage2_tune_file = "";
-    std::string ui_nav_order = "01237456";
+    std::string ui_nav_order = "012374568";
     int ui_page = 0;
     int ui_worker = 1;
     bool ui_inspector = true;
@@ -59,7 +59,7 @@ inline constexpr int ui_primary_font_offset_max = 6;
 inline constexpr int ui_secondary_font_offset_min = -6;
 inline constexpr int ui_secondary_font_offset_max = 0;
 inline constexpr int ui_page_min = 0;
-inline constexpr int ui_page_max = 7;
+inline constexpr int ui_page_max = 8;
 inline constexpr int ui_worker_min = 1;
 inline constexpr int ui_worker_max = 1024;
 inline constexpr int window_x_min = (-2147483647 - 1);
@@ -73,9 +73,9 @@ inline constexpr int window_height_max = 16384;
 inline constexpr float pet_left_min = 0.0f;
 inline constexpr float pet_left_max = 16384.0f;
 inline constexpr int ui_right_pages_min = 0;
-inline constexpr int ui_right_pages_max = 254;
+inline constexpr int ui_right_pages_max = 510;
 inline constexpr int ui_right_page_min = 0;
-inline constexpr int ui_right_page_max = 7;
+inline constexpr int ui_right_page_max = 8;
 inline constexpr int ui_nav_expanded_width_min = 0;
 inline constexpr int ui_nav_expanded_width_max = 16384;
 }
@@ -136,8 +136,8 @@ inline void validate_ui(const UiValues& v) {
     if ((v.ui_stage2_timing_source != "auto" && v.ui_stage2_timing_source != "previous" && v.ui_stage2_timing_source != "tune") || v.ui_stage2_timing_source.size() > 8) throw std::runtime_error("Invalid GUI preference: stage2_timing_source");
     if (v.ui_stage2_tune_file.size() > 4096) throw std::runtime_error("Invalid GUI preference: stage2_timing_profile");
     auto sorted_ui_nav_order = v.ui_nav_order; std::sort(sorted_ui_nav_order.begin(),sorted_ui_nav_order.end());
-    if (sorted_ui_nav_order != "01234567" || v.ui_nav_order.size() > 8) throw std::runtime_error("Invalid GUI preference: nav_order");
-    if (v.ui_page < 0 || v.ui_page > 7) throw std::runtime_error("Invalid GUI preference: page");
+    if (sorted_ui_nav_order != "012345678" || v.ui_nav_order.size() > 9) throw std::runtime_error("Invalid GUI preference: nav_order");
+    if (v.ui_page < 0 || v.ui_page > 8) throw std::runtime_error("Invalid GUI preference: page");
     if (v.ui_worker < 1 || v.ui_worker > 1024) throw std::runtime_error("Invalid GUI preference: selected_worker");
     if (v.ui_dock.size() > 524288) throw std::runtime_error("Invalid GUI preference: workspace_layout");
     if (v.window_x < (-2147483647 - 1) || v.window_x > 2147483647) throw std::runtime_error("Invalid GUI preference: window_x");
@@ -146,8 +146,8 @@ inline void validate_ui(const UiValues& v) {
     if (v.window_height < 360 || v.window_height > 16384) throw std::runtime_error("Invalid GUI preference: window_height");
     if (v.pet_left < 0 || v.pet_left > 16384 || !std::isfinite(v.pet_left)) throw std::runtime_error("Invalid GUI preference: pet_left");
     if ((v.pet_skin != "classic" && v.pet_skin != "miss_pink_elf" && v.pet_skin != "herrscher_of_human_ego" && v.pet_skin != "hi_love_elf") || v.pet_skin.size() > 4096) throw std::runtime_error("Invalid GUI preference: pet_skin");
-    if (v.ui_right_pages < 0 || v.ui_right_pages > 254) throw std::runtime_error("Invalid GUI preference: right_pages");
-    if (v.ui_right_page < 0 || v.ui_right_page > 7) throw std::runtime_error("Invalid GUI preference: right_page");
+    if (v.ui_right_pages < 0 || v.ui_right_pages > 510) throw std::runtime_error("Invalid GUI preference: right_pages");
+    if (v.ui_right_page < 0 || v.ui_right_page > 8) throw std::runtime_error("Invalid GUI preference: right_page");
     if (v.ui_nav_expanded_width < 0 || v.ui_nav_expanded_width > 16384) throw std::runtime_error("Invalid GUI preference: nav_expanded_width");
 }
 }

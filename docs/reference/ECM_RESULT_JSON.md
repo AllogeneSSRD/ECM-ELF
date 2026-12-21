@@ -44,4 +44,6 @@ PrMers 的 `recomputeChecksumFromSubmittedJson` 所用 `buildCanonicalStringFrom
 
 ## AutoPrimeNet 解析边界
 
-`autoprimenet.py:7781` 的 `parse_result` 按 ECM 的 F/NF、curves、b1/b2、stage 和 factors 解析；此处 `security-code` 只用于可选的人类可读描述，没有生成算法。`RESULT_PATTERN` 的扫描程序名集合与解析函数是不同层，直接解析成功不表示扫描器能发现新程序。离线检查不调用报告或网络函数，不能替代服务器验收。
+2026-10-16 核对的副本中，`autoprimenet.py:7781` 的 `parse_result` 按 ECM 的 F/NF、curves、b1/b2、stage 和 factors 解析。`security-code` 只用于可选的人类可读描述，没有生成算法。该副本另有 `RESULT_PATTERN` 按程序名扫描候选行，直接解析成功不表示扫描器能发现新程序。
+
+AutoPrimeNet 2.0.2（`.refactor/AutoPrimeNet`，提交 `15d503b`）的 `submit_work` 在 8662–8680 行按行首 `{` 和已发送记录筛选 JSON 候选，未按固定程序名过滤。`parse_result` 在 8215–8328、8370–8377 行检查程序名、版本、目标和 ECM 字段。`report_result` 在 8081–8091 行对 ECM 的 F 和 NF 均设置 `d=1`。扫描、解析、请求生成和服务器接受需分别验证。

@@ -1,4 +1,5 @@
 #pragma once
+#include "standard_b1.h"
 
 #include "ecm/stage2/probability.h"
 #include <charconv>
@@ -88,10 +89,7 @@ inline unsigned tier_size(std::string_view text, bool digits) {
 
 // B1 follows PrimeNet's Bound #1 in the ECM report captured on 2026-12-06.
 inline uint64_t standard_b1(Tier tier) {
-    constexpr uint64_t anchors[] = {
-        50000, 250000, 1000000, 3000000, 11000000, 44000000,
-        110000000, 260000000, 800000000, 2400000000ull, 7200000000ull,
-    };
+    constexpr auto& anchors = ecm_standard_b1;
     const auto offset = (tier.standard_digits() - 25) / 5;
     if (offset < 0 || offset > sizeof anchors / sizeof anchors[0] - 1) return 0;
     const auto index = unsigned(offset);
