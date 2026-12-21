@@ -772,6 +772,13 @@ class Cycle {
                     info.set("proof_phase", str(p.proof_phase));
                     info.set("proof_done", num(p.proof_done));
                     info.set("proof_total", num(p.proof_total));
+                    if (p.proof_level) {
+                        info.set("proof_level", num(p.proof_level));
+                        info.set("proof_power", num(p.proof_power));
+                        info.set("level_done", num(p.level_done));
+                        info.set("level_total", num(p.level_total));
+                        info.set("resumed_levels", num(p.resumed_levels));
+                    }
                 }
                 if (!p.error.empty())
                     info.set("error", str(p.error));

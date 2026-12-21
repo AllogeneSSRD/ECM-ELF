@@ -69,9 +69,11 @@ PrpllCandidate native_plan(int device, unsigned p, const ecm_stage1::Stage1NttOp
 class PrpllLane {
     ecm_prpll::Session gpu;
     ecm_prpll::Plan plan;
-    std::array<CUdeviceptr,SlotCount> slots{};
+    static constexpr unsigned max_slots = SlotCount + ecm_prpcf::fold_max_slots - ecm_prpcf::fold_base_slots;
+    std::array<CUdeviceptr,max_slots> slots{};
+    size_t extra_budget = SIZE_MAX;
     std::map<std::pair<Slot,Slot>,std::unique_ptr<ecm_prpll::Graph>> products;
-    std::array<std::unique_ptr<ecm_prpll::Graph>,SlotCount> loads,reads;
+    std::array<std::unique_ptr<ecm_prpll::Graph>,max_slots> loads,reads;
     std::map<unsigned,std::unique_ptr<ecm_prpll::Graph>> iterations;
     std::unique_ptr<int64_t,decltype(&cuMemFreeHost)> transfer{nullptr,&cuMemFreeHost};
     const bool graph_iterations;
@@ -94,6 +96,10 @@ public:
             throw std::runtime_error("PRPLL plan identity does not match the P-1 task");
         slots[Current] = plan.current.address;
         slots[Scratch] = plan.right.address;
+        if (options.memory_mib) {
+            const auto budget = size_t(options.memory_mib)*1024*1024 / std::max(1u,options.max_batch);
+            extra_budget = budget - std::min(budget,candidate.buffer_bytes);
+        }
         for (Slot slot : {BlockStart,Product,BlockEnd,Left,PowerBase}) {
             ecm_prpll::Buffer b{0,plan.current.bytes};
             ecm_prpll::cuda(cuMemAlloc(&b.address,b.bytes),"allocate PRPLL checkpoint slot");
@@ -111,6 +117,27 @@ public:
     }
 
     bool guarded() const { return !plan.hybridFlags.empty(); }
+    unsigned reserve_fold(unsigned count) {
+        unsigned capacity = ecm_prpcf::fold_base_slots;
+        if (count <= capacity) return capacity;
+        size_t free = 0, total = 0;
+        ecm_prpll::cuda(cuMemGetInfo(&free,&total),"query PRPLL proof budget");
+        extra_budget = std::min(extra_budget,memory_budget(free,0));
+        for (unsigned i=SlotCount; capacity<count && i<max_slots; ++i) {
+            if (!slots[i]) {
+                ecm_prpll::Buffer b{0,plan.current.bytes};
+                if (b.bytes > extra_budget) break;
+                const auto status = cuMemAlloc(&b.address,b.bytes);
+                if (status == CUDA_ERROR_OUT_OF_MEMORY) break;
+                ecm_prpll::cuda(status,"allocate PRPLL proof slot");
+                gpu.buffers.push_back(b);
+                slots[i] = b.address;
+                extra_budget -= b.bytes;
+            }
+            ++capacity;
+        }
+        return capacity;
+    }
     cudaStream_t stream() const { return reinterpret_cast<cudaStream_t>(gpu.stream); }
     void upload(Slot slot,const std::vector<uint32_t>& value) {
         const auto& g = plan.geometry;

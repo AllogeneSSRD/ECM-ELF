@@ -12,7 +12,7 @@ namespace ecm_prpcf {
 namespace fs = std::filesystem;
 using ecm_edwards::Integer;
 struct Options {
-    unsigned p = 0, power = 0, stop_after = 0;
+    unsigned p = 0, power = 0, stop_after = 0, stop_after_level = 0;
     unsigned long checkpoint_ms = 600000;
     GpuOptions gpu;
     bool tune = false;

@@ -11,6 +11,7 @@ public:
     const ecm_opencl::ntt::MersenneShape& shape() const;
     void begin_guard();
     void check_guard();
+    unsigned reserve_fold(unsigned count);
     unsigned prepare_powers(unsigned window);
     void step(unsigned pattern, unsigned width);
     void copy(unsigned out, unsigned input);
@@ -23,6 +24,7 @@ private:
     ecm_opencl::ntt::Runtime& runtime_;
     ecm_opencl::ntt::MersennePlan field_;
     ecm_opencl::ntt::Buffer storage_;
+    std::vector<ecm_opencl::ntt::Buffer> fold_slots_;
     std::vector<ecm_opencl::ntt::MersennePrepared> powers_;
 };
 

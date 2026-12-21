@@ -180,6 +180,7 @@ struct TaskProgress {
     uint64_t remaining = 0;
     std::string rate_source, error, proof_phase;
     unsigned proof_done = 0, proof_total = 0;
+    unsigned proof_level = 0, proof_power = 0, level_done = 0, level_total = 0, resumed_levels = 0;
     uint64_t proof_seconds = 0, prepare_ms = 0;
     unsigned factor_bits = 0;
     bool active = false, finished = false, source_present = false, blocked = false;

@@ -73,6 +73,15 @@ def exercise(exe, root):
                 power = result["proof"]["power"]
                 total = 2 * power if result["proof"]["imported"] else (1 << power) - 1 + power
                 assert f"prp_proof: phase=fold done={total}/{total} " in job.stderr, job.stderr
+                levels = [tuple(map(int, m)) for m in re.findall(
+                    r"phase=fold done=(\d+)/\d+ .*level=(\d+)/(\d+) level_done=(\d+)/(\d+)", job.stderr)]
+                assert levels, "proof generation did not report the current level"
+                assert [v[0] for v in levels] == sorted(v[0] for v in levels)
+                resumed = int(re.search(r"phase=fold .* resumed=(\d+)", job.stderr)[1])
+                for j in range(max(1, resumed + 1), power + 1):
+                    width = 2 if result["proof"]["imported"] else (1 << (j-1)) + 1
+                    end = 2*j if result["proof"]["imported"] else (1 << j) - 1 + j
+                    assert (end, j, power, width, width) in levels
                 assert "prp_proof: phase=verify " in job.stderr
                 assert "prp_proof: phase=complete " in job.stderr
             else:
@@ -153,6 +162,46 @@ def exercise(exe, root):
         data[-5] ^= 1
         file.write_bytes(data)
 
+    # A stopped level is durable but cannot be published as a checked proof.
+    partial = root / "partial"
+    resume_args = (7331, 458072843161, "--power", 5, "--cert", "--cache", partial)
+    run(*resume_args, "--stop-after-level", 6, code=1, output=partial)
+    pause = run(*resume_args, "--stop-after-level", 3, code=3, output=partial)
+    assert "level=3/5 level_done=5/5" in pause and "phase=complete" not in pause
+    outputs = [partial/f"M7331.{suffix}" for suffix in ("json", "proof", "cert")]
+    assert not any(f.exists() for f in outputs)
+    pending = partial / "M7331-3"
+    assert not (pending / "fold-5").exists()
+    damage(pending / "fold-5.level-3")
+    pause = run(*resume_args, "--stop-after-level", 5, code=3, output=partial)
+    assert "resumed=2 level=3/5 level_done=0/5" in pause
+    assert re.search(r"phase=fold done=10/36 .*ETA=[0-9].*chain=0 resumed=2", pause), pause
+    assert "phase=verify" not in pause and not any(f.exists() for f in outputs)
+    # Even a well-framed but mathematically wrong final middle must fail the
+    # independent check. Its level files must not poison a subsequent retry.
+    broken = root / "wrong-middle"
+    shutil.copytree(partial, broken)
+    last = broken / "M7331-3" / "fold-5.level-5"
+    record = bytearray(last.read_bytes()[:-4])
+    record[-((7331 + 7)//8)] ^= 1
+    crc = 0xffffffff
+    for byte in record:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0x82f63b78 if crc & 1 else 0)
+    last.write_bytes(record + (crc ^ 0xffffffff).to_bytes(4, "little"))
+    fail = run(*resume_args[:-1], broken, code=1, output=broken)
+    assert "resumed=5" in fail and "verification failed" in fail
+    assert not (broken / "M7331-3" / "fold-5").exists() and not last.exists()
+    assert not any((broken / f.name).exists() for f in outputs)
+    check_proof(broken, run(*resume_args[:-1], broken, output=broken))
+    # All levels present still requires the complete independent verification.
+    restored = run(*resume_args, output=partial)
+    assert restored["squarings"] == 0 and not restored["proof"]["cache-hit"]
+    assert (partial / "M7331.proof").read_bytes() == original
+    assert not list(pending.glob("fold-5.level-*"))
+    check_proof(partial, restored)
+
     path = root / "cache" / "M29-3"
     damage(path / "fold-2")
     rebuilt = run(29, 233, "--power", 2, "--cert")
@@ -182,14 +231,14 @@ def exercise(exe, root):
     print("CPU, Type 5, cache, proof, Cert, pause, corruption and recovery checks passed")
 
 
-def gpu_checkpoints(exe, root, backend):
+def gpu_checkpoints(exe, root, backend, device):
     # Force the first async snapshot to fail without modifying a real cache.
     cache = root / "gpu-cache"
     chain = cache / "M1310723-3"
     blocked = chain / "X-40961.bin.publish.tmp"
     blocked.mkdir(parents=True)
     command = [exe, "prpcf", "1310723", "2621447", "--power", "5",
-               "--gpu-backend", backend, "--device", "0", "--type", "71",
+               "--gpu-backend", backend, "--device", device, "--type", "71",
                "--timings", "--stop-after", "40962", "--cache", cache, "--out", root]
 
     def attempt(code):
@@ -208,7 +257,7 @@ def gpu_checkpoints(exe, root, backend):
     print(backend, "background checkpoint failure, retry and pause passed")
 
 
-def refold(exe, root, backend, reference, kind):
+def refold(exe, root, backend, reference, kind, device):
     """Rebuild from verified points only. Never write to the supplied cache."""
     proof, = reference.glob("M*.proof")
     with proof.open("rb") as f:
@@ -222,12 +271,15 @@ def refold(exe, root, backend, reference, kind):
         shutil.copyfile(point, cache / point.name)
     assert sum(1 for _ in cache.glob("X-*.bin")) >= 1 << power
     cmd = [exe, "prpcf", target, *factors, "--power", str(power), "--cert", "--cache", cache.parent,
-           "--out", cache, "--gpu-backend", backend, "--type", kind, "--timings"]
+           "--out", cache, "--gpu-backend", backend, "--type", kind, "--device", device, "--timings"]
     run = subprocess.run(cmd, cwd=root, text=True, capture_output=True, timeout=300)
     assert run.returncode == 0, run.stderr[-1000:]
     row = json.loads(run.stdout)
     assert not row["squarings"] and not row["proof"]["cache-hit"]
     assert f"backend={backend}" in run.stderr and "prp_proof: phase=complete" in run.stderr
+    # Only the middle of each level and the two final Cert residues return
+    # to the host. Level 1 is already available as a saved input.
+    assert f"uploads={(1 << power) + 1} downloads={power+1} spills=0" in run.stderr, run.stderr[-1500:]
     bits = (math.prod(map(int, factors))-1).bit_length()
     assert f"prp_prepare: p={target} backend={backend} factor_bits={bits} " in run.stderr
     assert f"phase=prepare done=1/{bits} " in run.stderr
@@ -241,6 +293,22 @@ def refold(exe, root, backend, reference, kind):
     cert = proof.with_suffix(".cert")
     if cert.exists():
         assert cert.read_bytes() == (cache / cert.name).read_bytes()
+    if power > 1:
+        # Drop only this run's completed cache, then stop at the penultimate
+        # level. A subsequent process must replay the validation equation.
+        (cache / f"fold-{power}").unlink()
+        paused = subprocess.run([*cmd, "--stop-after-level", str(power-1)], cwd=root, text=True,
+                                capture_output=True, timeout=300)
+        assert paused.returncode == 3 and "phase=complete" not in paused.stderr, paused.stderr[-1200:]
+        again = subprocess.run(cmd, cwd=root, text=True, capture_output=True, timeout=300)
+        assert again.returncode == 0, again.stderr[-1200:]
+        assert f"resumed={power-1} level={power}/{power} level_done=0/" in again.stderr
+        assert f"uploads={(1 << (power-1)) + power + 1} downloads=3 spills=0" in again.stderr
+        assert "phase=verify " in again.stderr and "phase=complete " in again.stderr
+        assert json.loads(again.stdout)["proof"] == row["proof"]
+        assert proof.read_bytes() == (cache / proof.name).read_bytes()
+        if cert.exists():
+            assert cert.read_bytes() == (cache / cert.name).read_bytes()
     print(backend, kind, "verified regenerated proof byte-for-byte", proof.stem)
 
 
@@ -249,15 +317,16 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("--compare", nargs=3, action="append", metavar=("OUTPUT", "P95", "P"))
     parser.add_argument("--gpu-checkpoints", choices=["cuda", "opencl"])
+    parser.add_argument("--device", default="0")
     parser.add_argument("--refold", nargs=3, metavar=("BACKEND", "REFERENCE", "TYPE"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="prpcf-") as tmp:
         exercise(args.exe.resolve(strict=True), Path(tmp))
         if args.gpu_checkpoints:
-            gpu_checkpoints(args.exe.resolve(strict=True), Path(tmp), args.gpu_checkpoints)
+            gpu_checkpoints(args.exe.resolve(strict=True), Path(tmp), args.gpu_checkpoints, args.device)
         if args.refold:
             backend, reference, kind = args.refold
             assert backend in ("cuda", "opencl") and kind in ("71", "74")
-            refold(args.exe.resolve(strict=True), Path(tmp), backend, Path(reference), kind)
+            refold(args.exe.resolve(strict=True), Path(tmp), backend, Path(reference).resolve(), kind, args.device)
     for output, p95, exponent in args.compare or []:
         compare_prime95(Path(output), Path(p95), int(exponent))

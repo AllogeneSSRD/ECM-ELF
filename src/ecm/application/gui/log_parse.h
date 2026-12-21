@@ -49,6 +49,8 @@ struct ProgressInfo {
     unsigned long long pm1_done = 0, pm1_total = 0; // Verified iterations of this task or proof phase.
     bool prp = false;
     unsigned proof_exponent = 0, lane = 0, batch = 0, factor_bits = 0;
+    unsigned proof_level = 0, proof_power = 0, level_done = 0, level_total = 0, resumed_levels = 0;
+    double fold_eta = -1;
     double throughput = 0, prepare_eta = -1;
     bool prp_dc = false, prp_cf = false, retired = false;
     std::string proof_phase;

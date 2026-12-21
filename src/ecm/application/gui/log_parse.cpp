@@ -791,6 +791,12 @@ ParsedLine parse_line(const std::string &line) {
         pr.factor_bits=sample.factor_bits;
         pr.prepare_eta=sample.prep_eta;
         pr.proof_phase=sample.phase;
+        pr.proof_level=sample.level;
+        pr.proof_power=sample.power;
+        pr.level_done=sample.level_done;
+        pr.level_total=sample.level_total;
+        pr.resumed_levels=sample.resumed;
+        pr.fold_eta=sample.fold_eta;
         pr.pm1_done=sample.done;
         pr.pm1_total=sample.total;
         pr.pct=100.*sample.done/sample.total;

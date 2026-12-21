@@ -314,7 +314,7 @@ void App::tick_worker_web(unsigned long long now){
             for(const auto* curve:worker.stage2_status.visible_curves())
                 add_batch("#"+std::to_string(curve->current),stage2_visual(worker,*curve).high_water);
         }else if(!worker.stage2){
-            const auto batch=ui::worker_stage1_batch(worker);
+            const auto batch=ui::worker_stage1_batch(worker,zh);
             if(batch.visible)add_batch(batch.label,batch.fraction);
         }
         row.set("batches",std::move(batches));
@@ -1095,7 +1095,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
     const auto show_curve_bars=[](const ecmgui::WorkerView& worker){
         return worker.stage2&&worker.stage2_status.workers==2&&worker.running()&&!worker.stage2_status.curves.empty();
     };
-    const auto ntt_bar=[](const ecmgui::WorkerView& worker){return !worker.stage2?ui::worker_stage1_batch(worker):ui::Stage2Batch{};};
+    const auto ntt_bar=[zh](const ecmgui::WorkerView& worker){return !worker.stage2?ui::worker_stage1_batch(worker,zh):ui::Stage2Batch{};};
     const float padding=ImGui::GetStyle().CellPadding.y*2;float content_height=ImGui::GetTextLineHeight()+padding+4*scale;
     for(const auto& worker:controller.workers()){
         const auto summary=worker_summary(worker,zh);

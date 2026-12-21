@@ -35,6 +35,9 @@
       <Item id="worker.lanes_hide" name="Show the first active task" />
       <Item id="worker.lanes_speed" name="Task iterations divided by total throughput. ETA uses each task’s own rate." />
       <Item id="prp.fold" name="Fold proof" />
+      <Item id="prp.level" name="Level" />
+      <Item id="prp.resumed" name="Resumed levels" />
+      <Item id="prp.fold_only" name="fold only" />
       <Item id="prp.verify" name="Verify proof" />
       <Item id="prp.complete" name="Proof verified" />
       <Item id="pn.prp_sampling" name="Waiting for a PRPCF speed sample" />

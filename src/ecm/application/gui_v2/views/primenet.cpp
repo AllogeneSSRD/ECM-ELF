@@ -523,6 +523,13 @@ void App::draw_primenet(bool zh) {
                         const auto done = std::atoll(v("proof_done").c_str());
                         const auto total = std::atoll(v("proof_total").c_str());
                         const auto label = ui::proof_phase_name(phase, zh);
+                        if (row.has("proof_level")) {
+                            ImGui::TextWrapped("%s %s/%s  (%s/%s)", tr("prp.level"),
+                                v("proof_level").c_str(), v("proof_power").c_str(),
+                                v("level_done").c_str(), v("level_total").c_str());
+                            if (v("resumed_levels") != "0")
+                                ImGui::TextDisabled("%s %s", tr("prp.resumed"), v("resumed_levels").c_str());
+                        }
                         if (phase == "prepare" && row.has("factor_bits") && v("factor_bits")!="0") {
                             ImGui::TextWrapped("%s    %lld / %lld bit",label,done,total);
                             const double remaining = std::atof(v("prepare_ms").c_str()) / 1000.;

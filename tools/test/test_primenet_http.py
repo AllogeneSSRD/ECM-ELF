@@ -640,6 +640,26 @@ class WireTest(unittest.TestCase):
             log.write(f"[Worker #{worker}] prp_proof: phase={phase} done={done}/{total} p={p} power={power} "
                       f"batch={batch} elapsed={elapsed} ETA={eta} backend=cpu prep=2 fold={fold} at={int(time.time())-age}\n")
 
+    def test_resumed_proof_uses_live_suffix_and_full_verification(self):
+        self.configure("work_preference=160\nauto_fetch=false\n[stage1]\nprp_cf_power=2")
+        self.queue.write_text(f'PRP={AID},1,2,29,-1,99,0,"233"\n')
+        self.checkpoint(29, 29)
+        now = int(time.time())
+        (self.root / "ecm.log").write_text(
+            "[Worker #1] prp_proof: phase=complete done=8/8 p=29 power=2 batch=1 elapsed=12 "
+            f"ETA=0 backend=cpu prep=2 fold=150 at={now-2} factor_bits=8 test=1 prep_eta=-1 chain=0\n"
+            "[Worker #1] prp_proof: phase=complete done=8/8 p=29 power=2 batch=1 elapsed=4 "
+            f"ETA=0 backend=cpu prep=2 fold=1 at={now-1} factor_bits=8 test=1 prep_eta=-1 chain=0 "
+            "resumed=2 level=0/2 level_done=0/0 fold_eta=-1\n"
+            "[Worker #1] prp_proof: phase=fold done=3/5 p=29 power=2 batch=1 elapsed=4 "
+            f"ETA=-1 backend=cpu prep=2 fold=0 at={now} factor_bits=8 test=1 prep_eta=-1 chain=0 "
+            "resumed=1 level=2/2 level_done=1/3 fold_eta=8\n")
+        job = self.run_cli(register()+[reply("ap")], "progress", "--worker", "1",
+                           "--include-existing", "prpcf")["jobs"][0]
+        self.assertEqual((job["proof_level"],job["proof_power"],job["resumed_levels"]), (2,2,1))
+        self.assertEqual((job["level_done"],job["level_total"],job["proof_seconds"]), (1,3,20))
+        self.assertEqual(self.calls("ap")[-1]["e"], "20")
+
     def test_proof_progress_controls_refill_and_checkin(self):
         self.configure("work_preference=160\nmax_assignments=2\nwork_cache_hours=1\nprp_checkin_minutes=5\n"
                        "[stage1]\nprp_cf_power=2")

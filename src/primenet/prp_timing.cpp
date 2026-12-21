@@ -247,9 +247,12 @@ std::map<unsigned, ProofSample> proof_samples(const Config &c, const Worker &w, 
         if (v.phase == "prepare") {
             if (v.total != std::max(1u, v.factor_bits) || v.done > v.factor_bits) continue;
         } else if (v.total != (v.phase == "fold" ? (1u << v.power) - 1 + v.power : span)) continue;
-        if (v.phase == "complete") {
-            if (v.done != span || v.fold <= 0 || v.elapsed <= 0 || v.prep + v.fold + v.elapsed >= 7 * 86400)
-                continue;
+        if (v.phase == "complete" &&
+            (v.done != span || v.fold <= 0 || v.elapsed <= 0 || v.prep + v.fold + v.elapsed >= 7 * 86400))
+            continue;
+        // A resumed job paid for only a suffix. Keep its live status but
+        // never teach the full-job estimator that shortened duration.
+        if (v.phase == "complete" && !v.resumed) {
             auto &history = field(latch, "proof_timing");
             const auto remember = [&](Json &saved) {
                 if (count(saved, "at") >= v.at) return;
@@ -312,6 +315,10 @@ uint64_t proof_time(const Worker &w, const Json &latch, const std::string &profi
             else if (prep) prep = std::max(0., prep - v.elapsed);
         }
         if (prep > 0) prepare_ms = uint64_t(std::ceil(std::min(prep, double(INT32_MAX)) * 1000));
+    }
+    if (v.phase == "fold" && v.fold_eta > 0) {
+        if (!verify && usable_rate(rate)) verify = ((exponent + (1u << power) - 1) >> power) / rate;
+        if (verify) return seconds(v.fold_eta + verify);
     }
     if (!fold) return 0;
     if (v.phase == "fold")
@@ -443,6 +450,11 @@ PrpLoad measure_prp(const Config &c, const Worker &w, std::vector<PrpLane> &lane
         p.proof_phase = proof.phase;
         p.proof_done = proof.done;
         p.proof_total = proof.total;
+        p.proof_power = proof.power;
+        p.proof_level = proof.level;
+        p.level_done = proof.level_done;
+        p.level_total = proof.level_total;
+        p.resumed_levels = proof.resumed;
         p.proof_seconds = extra;
         p.prepare_ms = prepare_ms;
         p.factor_bits = lane.factor_bits;

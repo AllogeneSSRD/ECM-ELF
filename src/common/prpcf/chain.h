@@ -78,10 +78,19 @@ void run_cpu(Chain&);
 
 // A proof holds one lane across all levels. Its lifetime ends before the
 // independent Gerbicz verification chain acquires device memory.
-using FoldMul = std::function<Words(const Words&, uint64_t, const Words&)>;
+// The stack uses the five idle Gerbicz registers first, then optional
+// storage. The two final slots hold the running verification equation.
+inline constexpr unsigned fold_base_slots = 5, fold_max_slots = 10 + 2;
+struct FoldDevice {
+    std::function<unsigned(unsigned)> reserve;
+    std::function<void(unsigned, const Words&)> write;
+    std::function<Words(unsigned)> read;
+    std::function<void(unsigned)> square;
+    std::function<void(unsigned, unsigned, uint64_t, unsigned)> combine;
+};
 using VerifiedBits = std::function<bool(const Progress&)>;
 using Power3 = std::function<Words(const Words&, const VerifiedBits&)>;
-using FoldWork = std::function<void(const FoldMul&, const Power3&, const char*)>;
+using FoldWork = std::function<void(const FoldDevice&, const Power3&, const char*)>;
 using Prepare = std::function<void(const Power3&, const char*)>;
 void with_gpu_fold(unsigned p, const GpuOptions&, const FoldWork&);
 
@@ -108,21 +117,32 @@ void device_fold(const FoldWork& work, const char* backend, Write write, Engine&
         if (state.k != bits) throw std::runtime_error("incomplete PRP cofactor check");
         return state.residue;
     };
-    work([&](const Words& a, uint64_t h, const Words& b) -> Words {
-        if (!h) return b;
-        write(PowerBase, a);
-        write(BlockStart, b);
-        engine.copy(Current, PowerBase);
+    static_assert(PowerBase - BlockStart + 1 == fold_base_slots);
+    const auto slot = [](unsigned i) {
+        return Slot(i < fold_base_slots ? BlockStart+i : SlotCount+i-fold_base_slots);
+    };
+    const auto combine = [&](unsigned dest, unsigned a, uint64_t h, unsigned b) {
+        if (!h) { engine.copy(slot(dest),slot(b)); return; }
+        engine.copy(Current, slot(a));
         // Each square ends with a normal residue. Multiplication by an
         // arbitrary proof point cannot use the main chain's times-3 step.
         uint64_t bit = uint64_t{1} << 63;
         while (!(h & bit)) bit >>= 1;
         while ((bit >>= 1) != 0) {
             step(0);
-            if (h & bit) engine.multiply(Current, Current, PowerBase);
+            if (h & bit) engine.multiply(Current, Current, slot(a));
         }
-        engine.multiply(Current, Current, BlockStart);
-        return read(Current);
-    }, power, backend);
+        engine.multiply(Current, Current, slot(b));
+        engine.copy(slot(dest), Current);
+    };
+    work(FoldDevice{
+        [&](unsigned count) { return engine.reserve_fold(count); },
+        [&](unsigned i, const Words& w) { write(slot(i), w); },
+        [&](unsigned i) { return read(slot(i)); },
+        [&](unsigned i) {
+            engine.copy(Current,slot(i));
+            step(0);
+            engine.copy(slot(i),Current);
+        }, combine}, power, backend);
 }
 }

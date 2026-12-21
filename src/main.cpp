@@ -1681,7 +1681,7 @@ int main(int argc, char** argv) {
         if (mode == "--help" || mode == "-h") {
             std::cout << "ecm prpcf p factor [factor ...] [--cache dir] [--out dir] [--power auto|0..10|+N|-N] [--cert]\n"
                          "           [--gpu-backend cuda|opencl|auto] [--device n] [--type auto|71|74] [--tune-file path] [--tune] [--timings]\n"
-                         "           [--stop-after n] [--import-proof file]\n"
+                         "           [--stop-after n] [--stop-after-level n] [--import-proof file]\n"
                          "ecm prpcf --check [worktodo.txt] [--power auto|0..10|+N|-N]  Validate rows (default stdin).\n"
                          "Default: automatic proof power, no Cert export. Use --power 0 to disable proof.\n";
             return 0;

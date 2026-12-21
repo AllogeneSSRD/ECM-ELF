@@ -35,6 +35,9 @@
       <Item id="worker.lanes_hide" name="仅显示第一条运行中的任务" />
       <Item id="worker.lanes_speed" name="秒/曲线为单个任务的迭代量除以总吞吐量。ETA 按各任务自身的速度估算。" />
       <Item id="prp.fold" name="折叠证明点" />
+      <Item id="prp.level" name="层" />
+      <Item id="prp.resumed" name="已恢复层数" />
+      <Item id="prp.fold_only" name="仅折叠" />
       <Item id="prp.verify" name="校验证明" />
       <Item id="prp.complete" name="证明已校验" />
       <Item id="pn.prp_sampling" name="等待 PRPCF 速度样本" />

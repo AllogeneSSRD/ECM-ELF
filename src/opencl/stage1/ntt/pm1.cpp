@@ -23,7 +23,17 @@ const MersenneShape& NttPm1::shape() const { return field_.shape(); }
 void NttPm1::begin_guard() { field_.begin_guard(); }
 void NttPm1::check_guard() { field_.check_guard(); }
 
+unsigned NttPm1::reserve_fold(unsigned count) {
+    const auto base = ecm_prpcf::fold_base_slots;
+    while (base + fold_slots_.size() < std::min(count, ecm_prpcf::fold_max_slots)) {
+        try { fold_slots_.push_back(runtime_.allocate(shape().limbs)); }
+        catch (const BudgetError&) { break; }
+    }
+    return base + unsigned(fold_slots_.size());
+}
+
 MersenneView NttPm1::view(unsigned slot) const {
+    if (slot >= SlotCount) return {fold_slots_.at(slot-SlotCount), 0, shape().limbs};
     return {storage_, size_t(slot) * shape().limbs, shape().limbs};
 }
 
@@ -65,10 +75,10 @@ void NttPm1::step(unsigned pattern, unsigned width) {
 
 void NttPm1::copy(unsigned out, unsigned input) {
     if (out == input) return;
-    const auto mem = NativeAccess::memory(storage_);
-    const auto bytes = size_t(shape().limbs) * sizeof(Word);
-    const auto code = clEnqueueCopyBuffer(NativeAccess::queue(runtime_), mem, mem,
-        input * bytes, out * bytes, bytes, 0, nullptr, nullptr);
+    const auto src = view(input), dest = view(out);
+    const auto code = clEnqueueCopyBuffer(NativeAccess::queue(runtime_),
+        NativeAccess::memory(src.buffer), NativeAccess::memory(dest.buffer),
+        src.offset * sizeof(Word), dest.offset * sizeof(Word), size_t(shape().limbs) * sizeof(Word), 0, nullptr, nullptr);
     if (code != CL_SUCCESS)
         throw std::runtime_error("OpenCL P-1 residue copy failed: " + std::to_string(code));
 }
@@ -79,7 +89,8 @@ void NttPm1::multiply(unsigned out, unsigned a, unsigned b) {
 
 std::vector<uint32_t> NttPm1::read(unsigned slot) {
     std::vector<Word> words(shape().limbs);
-    runtime_.download(storage_, words.data(), words.size(), view(slot).offset);
+    auto source = view(slot);
+    runtime_.download(source.buffer, words.data(), words.size(), source.offset);
     std::vector<uint32_t> residue(words.size());
     std::transform(words.begin(), words.end(), residue.begin(), [](Word word) {
         if (word > UINT32_MAX) throw std::runtime_error("invalid OpenCL P-1 residue limb");
@@ -91,7 +102,8 @@ std::vector<uint32_t> NttPm1::read(unsigned slot) {
 void NttPm1::write(unsigned slot, const std::vector<uint32_t>& residue) {
     if (residue.size() != shape().limbs) throw std::invalid_argument("invalid OpenCL P-1 residue width");
     const std::vector<Word> words(residue.begin(), residue.end());
-    runtime_.upload(storage_, words.data(), words.size(), view(slot).offset);
+    auto dest = view(slot);
+    runtime_.upload(dest.buffer, words.data(), words.size(), dest.offset);
     if (slot == PowerBase) powers_.clear();
 }
 
