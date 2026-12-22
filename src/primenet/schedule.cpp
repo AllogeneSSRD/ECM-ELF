@@ -4,6 +4,7 @@
 #include "io/stage1_binary.h"
 #include "sync/stage2.h"
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace primenet {
@@ -26,10 +27,15 @@ unsigned factor_bits(const ecm_prpcf::Assignment &task) {
 }
 
 struct Load {
-    uint64_t first = 0, second = 0, open = 0, s1 = 0, s2 = 0;
+    uint64_t first = 0, second = 0, open = 0;
+    double s1 = 0, s2 = 0;
     bool busy = false, blocked = false;
     PrpLoad prp;
-    uint64_t local() const { return first * s1 + second * s2 + prp.seconds; }
+    uint64_t local() const {
+        // Round once per worker. Keep room for a downstream worker in the assignment ETA.
+        const double seconds = double(first) * s1 + double(second) * s2 + double(prp.seconds);
+        return seconds >= double(INT64_MAX) ? uint64_t(INT64_MAX) : uint64_t(std::ceil(seconds));
+    }
     bool unknown() const { return (first && !s1) || (second && !s2); }
 };
 
@@ -168,10 +174,8 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         if (changed)
             field(scheduler, std::to_string(n)).set("retry", num(0));
         const auto &observed = scheduler.get(std::to_string(n));
-        x.s1 = timing.has("stage1_seconds") ? count(timing, "stage1_seconds")
-                                            : count(observed, "stage1_seconds");
-        x.s2 = timing.has("stage2_seconds") ? count(timing, "stage2_seconds")
-                                            : count(observed, "stage2_seconds");
+        x.s1 = double(count(timing.has("stage1_seconds") ? timing : observed, "stage1_seconds"));
+        x.s2 = double(count(timing.has("stage2_seconds") ? timing : observed, "stage2_seconds"));
         require(x.s1 <= 31536000 && x.s2 <= 31536000, "invalid simulated curve time");
         routes[n] = receivers(c, w);
     }
@@ -401,7 +405,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             x.blocked = true;
         if (total) {
             const auto a = x.s1;
-            uint64_t b = 0;
+            double b = 0;
             for (int k : routes[n])
                 b = std::max(b, load[k].s2);
             p.percent =
@@ -460,6 +464,15 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
     }
     for (auto &w : c.workers) {
         auto &x = load[w.number];
+        // Live rates describe this worker's local load. Apply them after computing
+        // assignment progress so rate fluctuations cannot move a reported percentage
+        // backwards or turn a partial queue estimate into a server deadline.
+        if (x.first || x.second) {
+            const auto sample = c.curve_timing(w);
+            const auto &timing = scenario.get("timings").get(std::to_string(w.number));
+            if (sample.stage1 && !timing.has("stage1_seconds")) x.s1 = sample.stage1;
+            if (sample.stage2 && !timing.has("stage2_seconds")) x.s2 = sample.stage2;
+        }
         auto &latch = field(scheduler, std::to_string(w.number));
         auto cap = uint64_t(w.options.stage2_backlog_hours) * 3600;
         if (!cap || x.second * x.s2 <= cap / 2)
@@ -536,10 +549,16 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         row.set("open", num(x.open));
         row.set("stage1", num(x.first));
         row.set("stage2", num(x.second));
-        row.set("seconds", num(x.local()));
+        const auto seconds = x.local();
+        row.set("seconds", num(seconds));
         row.set("prp_seconds", num(x.prp.seconds));
         row.set("prp_tasks", num(x.prp.tasks));
-        if (why == "unknown_duration") {
+        // A fetch policy (e.g. paused) can mask a missing rate. Describe duration independently.
+        const bool incomplete = x.busy || x.unknown() || x.prp.sampling || why == "unknown_duration" ||
+                                (!seconds && (positions[n] || x.blocked || x.open));
+        row.set("duration_state", str(incomplete ? (seconds ? "partial" : "unknown")
+                                                : (seconds ? "estimated" : "empty")));
+        if (x.busy || x.unknown() || why == "unknown_duration") {
             const auto detail = x.busy              ? "other_work"
                                 : x.first && !x.s1  ? "stage1_rate"
                                 : x.second && !x.s2 ? "stage2_rate"

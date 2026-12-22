@@ -689,12 +689,12 @@ void App::draw_primenet(bool zh) {
                 ImGui::TextUnformatted(w.get("worktodo_tasks").text("—").c_str());
                 ImGui::SetItemTooltip("%s", tr("pn.worktodo_tasks_hint"));
                 ImGui::TableNextColumn();
-                auto seconds = std::atof(w.get("seconds").text().c_str());
-                if (seconds)
-                    ImGui::Text("%.2f", seconds / 3600);
+                ImGui::TextUnformatted(PrimeNetPanel::duration_hours(w).c_str());
+                if (w.has("timing_wait"))
+                    ImGui::SetItemTooltip("%s\n%s", tr("pn.duration_hint"),
+                                          tr(("pn.wait_" + w.get("timing_wait").text()).c_str()));
                 else
-                    ImGui::TextUnformatted("—");
-                ImGui::SetItemTooltip("%s", tr("pn.duration_hint"));
+                    ImGui::SetItemTooltip("%s", tr("pn.duration_hint"));
                 ImGui::TableNextColumn();
                 auto reason = w.get("status").text();
                 if (reason == "unknown_duration" && w.has("timing_wait"))

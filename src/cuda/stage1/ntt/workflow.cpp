@@ -752,9 +752,9 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
                 sample_progress(cursor, now);
                 if (first_poll || cursor == count || stop || now - last_progress >= std::chrono::seconds(2)) {
                     const double eta = cursor == count ? 0 : iter_speed.speed() > 0 ? iter_speed.remaining(count, cursor) : -1;
-                    ecm_ts_fprintf(stdout, "stage1_ntt_progress: %s=%u/%u (%.1f%%) elapsed=%.3f iter_per_s=%.3f eta=%.3f\n",
+                    ecm_ts_fprintf(stdout, "stage1_ntt_progress: %s=%u/%u (%.1f%%) elapsed=%.3f iter_per_s=%.3f eta=%.3f curves=%zu\n",
                                    naf_window ? "columns" : "bits", cursor, count, 100.0 * cursor / count,
-                                   std::chrono::duration<double>(now-progress_started).count(), iter_speed.speed()*1000, eta);
+                                   std::chrono::duration<double>(now-progress_started).count(), iter_speed.speed()*1000, eta, size_t(batch));
                     last_progress = now;
                 }
                 first_poll=false;

@@ -165,7 +165,7 @@
       <Item id="pn.worktodo_tasks" name="Remaining Worktodo tasks" />
       <Item id="pn.worktodo_tasks_hint" name="Each task row in this worker’s Worktodo section counts once, including running tasks still listed." />
       <Item id="pn.duration" name="Load estimate (h)" />
-      <Item id="pn.duration_hint" name="Includes projected Stage 2 work, which can increase the estimate beyond the current queue." />
+      <Item id="pn.duration_hint" name="Includes projected Stage 2 work. * marks a partial estimate, — means no estimate is available, and 0.00 means no work is pending." />
       <Item id="pn.state" name="Fetch status" />
       <Item id="pn.jobs" name="Active assignments" />
       <Item id="pn.results" name="Results" />

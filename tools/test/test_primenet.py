@@ -188,6 +188,69 @@ class Simulation(unittest.TestCase):
         rows = self.execute("sync")["workers"]
         self.assertEqual([row["worktodo_tasks"] for row in rows], [1, 2, 1])
 
+    def test_ecm_duration_from_interleaved_worker_log(self):
+        self.configure('auto_fetch=false\n[worker.2]\nwork_preference=161',
+                       'worker_count=4\nlog_file="ecm.log"\n[stage1]\nhandoff_mode="ecm-elf"\nhandoff_workers="3"\n')
+        self.queue.write_text('[Worker #1]\nECMSTAGE1=1,2,127,-1,"m.save",0,0,8\n'
+                              '[Worker #2]\n' + task(curves=16) + '\n')
+        timestamp = time.strftime("[%Y-%m-%d %H:%M:%S]")
+        (self.base / "ecm.log").write_text(
+            f"[Worker #2] {timestamp} stage1_ntt_batch: offset=0 total=16 curves=8 capacity=8 resumed=0\n"
+            f"[Worker #1] {timestamp} GPU: [=>   ] 10.0%  200, +20 columns (~0.25 s/curve)  elapsed 2.0s  remaining 18.0s\n"
+            f"[Worker #2] {timestamp} stage1_ntt_progress: columns=750/1000 (75.0%) elapsed=2 iter_per_s=25 eta=10\n"
+            f"[Worker #3] {timestamp} curve_done: 3/8 record=3 sigma=1 completed=3 wall=9 s active=8 queue_s_per_curve=1.25\n"
+            "[Worker #1] GPU: [=>   ] 10.0% (~nan s/curve)\n"
+            "[Worker #2] stage1_ntt_progress: columns=1/0 iter_per_s=1\n"
+            "[Worker #3] curve_done: 4/8 record=4 sigma=2 completed=4 wall=999")
+        rows = self.execute("sync")["workers"]
+        self.assertEqual([r["seconds"] for r in rows], [2, 80, 30, 0])
+        self.assertEqual([r["duration_state"] for r in rows], ["estimated"] * 3 + ["empty"])
+        self.assertEqual(rows[2]["worktodo_tasks"], 0)  # projected Stage2 work
+        self.assertEqual(rows[2]["status"], "paused")
+
+    def test_partial_duration_and_stale_samples(self):
+        self.configure("auto_fetch=false", 'log_file="ecm.log"\n[stage1]\nhandoff_mode="ecm-elf"\nhandoff_workers="1"\n')
+        self.queue.write_text(task() + "\n")
+        log = self.base / "ecm.log"
+        log.write_text("[Worker #1] stage1_ntt_progress: bits=50/100 iter_per_s=5 curves=4\n"
+                       "[Worker #1] [2000-01-01 00:00:00] curve_done: 1/4 record=1 sigma=1 completed=1 wall=10 active=10\n")
+        row = self.execute("sync")["workers"][0]
+        self.assertEqual((row["seconds"], row["duration_state"], row["timing_wait"]), (20, "partial", "stage2_rate"))
+        log.write_text("[Worker #1] curve_done: 1/4 record=1 sigma=1 completed=1 wall=1.125 active=1.125\n")
+        row = self.execute("sync")["workers"][0]
+        self.assertEqual((row["seconds"], row["duration_state"], row["timing_wait"]), (5, "partial", "stage1_rate"))
+        os.utime(log, (1, 1))
+        row = self.execute("sync")["workers"][0]
+        self.assertEqual((row["seconds"], row["duration_state"]), (0, "unknown"))
+
+    def test_ecm_load_preserves_refill_guard_and_mock_override(self):
+        self.configure("work_cache_hours=1", 'log_file="ecm.log"\n[stage1]\nhandoff_mode="ecm-elf"\nhandoff_workers="1"\n')
+        self.queue.write_text(task() + "\n")
+        log = self.base / "ecm.log"
+        progress = "[Worker #1] stage1: [==> ] 50.0%  2.0/4 (~0.50 s/curve)  elapsed 1.0s  remaining 1.0s\n"
+        log.write_text(progress + "[Worker #1] stage1_ntt_progress: bits=1/5 iter_per_s=1 curves=99999\n")
+        row = self.execute("sync")["workers"][0]
+        self.assertEqual((row["seconds"], row["status"]), (2, "unknown_duration"))
+        log.write_text(progress + "[Worker #1] curve_done: 1/4 record=1 sigma=1 completed=1 wall=900 active=900\n")
+        row = self.execute("sync")["workers"][0]
+        self.assertEqual((row["seconds"], row["status"]), (3602, "cache"))
+        self.mock(timings={"1": {"stage1_seconds": 10, "stage2_seconds": 0}})
+        row = self.execute("sync")["workers"][0]
+        self.assertEqual((row["seconds"], row["status"]), (40, "unknown_duration"))
+        self.assertFalse(self.trace("ga"))
+
+    def test_curve_duration_smooths_outliers_but_resets_between_tasks(self):
+        self.configure("auto_fetch=false", 'log_file="ecm.log"\n')
+        self.queue.write_text('ECMSTAGE2=1,2,127,-1,"sample.save",0,0,4\n')
+        log = self.base / "ecm.log"
+        rows = "".join(f"[Worker #1] curve_done: {i}/10 record={i} sigma=1 completed={i} wall={s} active={s}\n"
+                       for i, s in enumerate([2, 5, 4, 7, 6, 150], 1))
+        log.write_text(rows)
+        self.assertEqual(self.execute("sync")["workers"][0]["seconds"], 24)
+        log.write_text(rows + "[Worker #1] START: ECMSTAGE2=...\n"
+                       "[Worker #1] curve_done: 1/4 record=1 sigma=1 completed=1 wall=25 active=25\n")
+        self.assertEqual(self.execute("sync")["workers"][0]["seconds"], 100)
+
     def test_policy(self):
         self.configure("""ecm_bounds_multiplier=1.25
 ecm_min_curves=10

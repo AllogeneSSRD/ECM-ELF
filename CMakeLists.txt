@@ -269,7 +269,7 @@ target_compile_definitions(ecm PRIVATE ECM_PRIMENET=1)
 set(ECM_PRIMENET_SOURCES
     src/primenet/command.cpp src/primenet/policy.cpp src/primenet/protocol.cpp
     src/primenet/sync.cpp src/primenet/schedule.cpp src/primenet/machine.cpp
-    src/primenet/prp_timing.cpp src/primenet/proof_upload.cpp
+    src/primenet/prp_timing.cpp src/primenet/ecm_timing.cpp src/primenet/proof_upload.cpp
     src/ecm/application/gui/toml_file.cpp src/platform/fingerprint.cpp)
 target_sources(ecm PRIVATE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp)
 set_property(SOURCE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp

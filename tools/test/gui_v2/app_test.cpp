@@ -1659,6 +1659,15 @@ int main(int argc,char** argv){
         assert(panel->load_config(path.u8string()));
         panel->tick();
         ecmgui_v2::PrimeNetPanel history;
+        const auto hours = [](const char* json) {
+            return ecmgui_v2::PrimeNetPanel::duration_hours(ecm_results::json::parse(json));
+        };
+        assert(hours(R"({"seconds":0,"duration_state":"empty"})")=="0.00");
+        assert(hours(R"({"seconds":0,"duration_state":"unknown"})")=="—");
+        assert(hours(R"({"seconds":0})")=="—");
+        assert(hours(R"({"seconds":5})")=="<0.01");
+        assert(hours(R"({"seconds":5400,"duration_state":"partial"})")=="1.50*");
+        assert(hours(R"({"seconds":3600,"duration_state":"estimated"})")=="1.00");
         history.action = "history";
         history.accept_reply(ecm_results::json::parse(R"({"count":1,"token":"17"})"));
         assert(history.token == "17");

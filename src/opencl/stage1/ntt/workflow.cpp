@@ -522,10 +522,11 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
             const char* unit = window ? "columns" : "bits";
             ecm_stage1_gpu_progress::SpeedWindow speed;
             const auto report = [&](unsigned cursor, Clock::time_point now) {
-                ecm_ts_fprintf(stdout, "stage1_ntt_progress: %s=%u/%u (%.1f%%) elapsed=%.3f iter_per_s=%.3f eta=%.3f\n",
+                ecm_ts_fprintf(stdout, "stage1_ntt_progress: %s=%u/%u (%.1f%%) elapsed=%.3f iter_per_s=%.3f eta=%.3f curves=%zu\n",
                     unit, cursor, iterations, iterations ? 100.0 * cursor / iterations : 100.0,
                     std::chrono::duration<double>(now - loop_start).count(), speed.speed() * 1000,
-                    cursor == iterations ? 0.0 : speed.speed() ? speed.remaining(iterations, cursor) : -1.0);
+                    cursor == iterations ? 0.0 : speed.speed() ? speed.remaining(iterations, cursor) : -1.0,
+                    active.size());
                 last_progress = now;
             };
             unsigned cursor = snapshot.cursor;

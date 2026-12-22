@@ -165,7 +165,7 @@
       <Item id="pn.worktodo_tasks" name="Worktodo 剩余任务（个）" />
       <Item id="pn.worktodo_tasks_hint" name="按本 Worker 的 Worktodo 分区统计，每行任务计 1 个。仍在队列中的运行中任务也计入。" />
       <Item id="pn.duration" name="调度估时（小时）" />
-      <Item id="pn.duration_hint" name="包含预计接收的 Stage2 工作量，可能超出当前队列的耗时。" />
+      <Item id="pn.duration_hint" name="包含预计接收的 Stage2 工作量。* 表示仅计入可估时部分，— 表示暂无估时，0.00 表示没有待处理工作。" />
       <Item id="pn.state" name="补领状态" />
       <Item id="pn.jobs" name="未结任务" />
       <Item id="pn.results" name="结果" />

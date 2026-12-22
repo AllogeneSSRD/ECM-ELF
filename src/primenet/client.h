@@ -93,6 +93,9 @@ struct PrpReading {
     unsigned batch = 1;
     std::string source, error;
 };
+struct CurveTiming {
+    double stage1 = 0, stage2 = 0;
+};
 struct Config {
     ecmgui::TomlFile toml;
     fs::path path, dir, program_directory;
@@ -104,6 +107,9 @@ struct Config {
     // A sync cycle can re-evaluate the queue several times. Read large checkpoints only once.
     mutable std::map<std::pair<int, unsigned>, PrpReading> readings;
     mutable std::map<fs::path, std::string> log_tails;
+    mutable std::map<fs::path, std::map<int, CurveTiming>> curve_timings;
+    const std::string &log_tail(const Worker &) const;
+    CurveTiming curve_timing(const Worker &) const;
     Options options;
     explicit Config(const fs::path &, const fs::path &program_dir = {});
     bool live() const { return options.transport == "https"; }

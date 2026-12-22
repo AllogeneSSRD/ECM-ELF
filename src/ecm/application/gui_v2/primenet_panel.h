@@ -1,5 +1,7 @@
 #pragma once
 #include "io/json.h"
+#include "ecm/platform/log_scan.h"
+#include <cstdio>
 #include <map>
 namespace ecmgui_v2 {
 // Kept outside the panel so changing the open workflow cannot discard an
@@ -12,6 +14,18 @@ struct PrimeNetShutdown {
 };
 
 struct PrimeNetPanel {
+    static std::string duration_hours(const ecm_results::json::Value &row) {
+        const auto state = row.get("duration_state").text();
+        uint64_t seconds = 0;
+        if (state == "unknown" || !ecm_log::number(row.get("seconds").text(), seconds))
+            return "—";
+        // Older snapshots used zero for both missing samples and an empty queue.
+        if (!seconds) return state == "empty" ? "0.00" : "—";
+        char hours[40]{};
+        const int length = std::snprintf(hours, sizeof(hours), "%.2f", double(seconds) / 3600.);
+        if (length <= 0 || size_t(length) >= sizeof(hours)) return "—";
+        return std::string(seconds < 36 ? "<0.01" : hours) + (state == "partial" ? "*" : "");
+    }
     void *runner = nullptr, *command = nullptr;
     unsigned long pid = 0;
     unsigned long long refresh = 0;

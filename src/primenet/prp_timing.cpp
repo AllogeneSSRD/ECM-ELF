@@ -129,8 +129,10 @@ PrpReading checkpoint(const Worker &w, unsigned p) {
     return result;
 }
 
-const std::string &tail(const Config &c, const Worker &w) {
-    auto [it, created] = c.log_tails.try_emplace(w.log);
+} // namespace
+
+const std::string &Config::log_tail(const Worker &w) const {
+    auto [it, created] = log_tails.try_emplace(w.log);
     auto &data = it->second;
     if (created && !w.log.empty()) {
         std::error_code err;
@@ -156,6 +158,7 @@ const std::string &tail(const Config &c, const Worker &w) {
     return data;
 }
 
+namespace {
 // Only complete records belong to a sampling window. Worker 1 also accepts
 // historical untagged rows. A timestamp may follow the worker tag.
 std::string_view next_sample(std::string_view& data, std::string_view marker, std::string_view tag,
@@ -186,7 +189,7 @@ std::string_view next_sample(std::string_view& data, std::string_view marker, st
 // New logs carry per-task iter and iter_per_s. In older logs only lane_iter
 // was per-task. Never divide the new rate by the batch width a second time.
 void from_log(const Config &c, const Worker &w, unsigned p, PrpReading &out) {
-    std::string_view data = tail(c, w);
+    std::string_view data = c.log_tail(w);
     const auto tag = "[Worker #" + std::to_string(w.number) + "]";
     double beginning = 0, last = 0, average = 0;
     unsigned first = 0, step = 0, batch = 0;
@@ -252,7 +255,7 @@ std::map<unsigned, ProofSample> proof_samples(const Config &c, const Worker &w, 
     std::map<unsigned, ProofSample> latest;
     if (!w.s1.prp_cf_proof)
         return latest;
-    std::string_view data = tail(c, w);
+    std::string_view data = c.log_tail(w);
     const auto tag = "[Worker #" + std::to_string(w.number) + "]";
     for (;;) {
         const auto line = next_sample(data, "prp_proof:", tag, w.number == 1);
