@@ -341,7 +341,7 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
 #else
         using namespace ecm_mersenne_ntt;
         const auto type = options.execution.ntt.type_pm1;
-        const auto run = is_pm1_prpll(type) ? pm1_prpll_stage1 :
+        const auto run = is_prpll_type(type) ? pm1_prpll_stage1 :
                          type==pm1_goldilocks_m61 ? pm1_crt_stage1 : pm1_stage1;
         state = run(options.execution.device_index, task.p, phase.exponent, std::move(state),
                     options.execution.ntt, verified, phase.extension ? &phase.extension->base : nullptr, ready);
@@ -368,7 +368,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
     const auto existing = load_prime95(destination, task.p);
     const auto legacy = "m" + std::to_string(task.p);
     const auto read_legacy = [&](const fs::path& dir) {
-        return task.p >= 10000000 ? load_prime95(dir / legacy, task.p) : std::optional<Prime95Save>{};
+        return task.p >= 10000000 && legacy != name ? load_prime95(dir / legacy, task.p) : std::optional<Prime95Save>{};
     };
     const auto read_endpoint = [&](const fs::path& dir) {
         auto save = load_prime95(dir / name, task.p);

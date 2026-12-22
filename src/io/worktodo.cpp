@@ -3,7 +3,7 @@
 #include "io/pm1_assignment.h"
 #include "io/files.h"
 #include "stage2_bounds.h"
-#include "ecm/stage1/ntt_length.h"
+#include "ecm/stage1/prpll_length.h"
 
 #include <algorithm>
 #include <cctype>
@@ -738,7 +738,7 @@ bool ecm_compute_pm1_target(const Pm1Task& task, mpz_t target, std::string& err)
 bool ecm_queue_prpcf(const std::string& path, const std::string& finished, int worker,
                      uint64_t p, const std::vector<std::string>& known,
                      const std::vector<std::string>& found, std::string& error) {
-    if (found.empty() || p<3 || !(p&1) || p>ecm_stage1::pm1_ntt_max_exponent) return true;
+    if (found.empty() || p<3 || !(p&1) || p>ecm_stage1::prpll_max_exponent) return true;
     for (unsigned i=3; i<=p/i; i+=2) if (p%i==0) return true;
     struct Number {
         mpz_t v;
@@ -1282,7 +1282,7 @@ static void publish_pm1_completion(const CompletedWorktodo& c, const std::string
         ecm_io::FileLock save_writer(c.pm1_save_path);
         const auto save = std::filesystem::u8path(c.pm1_save_path);
         // A native DONE endpoint may carry Prime95's optional JSON trailer.
-        constexpr uint64_t max_bytes = (ecm_stage1::pm1_ntt_max_exponent + 7) / 8 + (1u << 20) + 128;
+        constexpr uint64_t max_bytes = (ecm_stage1::prpll_max_exponent + 7) / 8 + (1u << 20) + 128;
         if (!std::filesystem::is_regular_file(save) || std::filesystem::file_size(save) > max_bytes ||
             ecm_io::fingerprint(ecm_io::read_file(save)) != c.pm1_save_hash)
             throw std::runtime_error("Pminus1 Stage1 save missing or changed before delivery: " +

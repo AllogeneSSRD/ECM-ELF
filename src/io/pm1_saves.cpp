@@ -1,7 +1,7 @@
 #include "pm1_saves.h"
 #include "files.h"
 #include "stage1_binary.h"
-#include "ecm/stage1/ntt_length.h"
+#include "ecm/stage1/prpll_length.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 namespace binary = ecm_stage1_binary;
 namespace {
 void check_p(unsigned p) {
-    if (p < ecm_stage1::stage1_ntt_min_exponent || p > ecm_stage1::pm1_ntt_max_exponent)
+    if (p < ecm_stage1::stage1_ntt_min_exponent || p > ecm_stage1::prpll_max_exponent)
         throw std::invalid_argument("unsupported P-1 save exponent");
 }
 
@@ -180,11 +180,14 @@ void write_owl(const fs::path& root, unsigned p, uint64_t b1, uint64_t b2,
 
 std::string prime95_name(unsigned p) {
     check_p(p);
-    // Prime95 tempFileName encodes the millions digit as a letter from 10M.
-    auto name = "m" + padded(p % 10000000, 7);
-    if (p >= 10000000)
-        name[1] = char('A' + p / 1000000 - 10);
-    return name;
+    // Prime95 commonc.c: tempFileName moves the encoded letter one
+    // position at 35M and again at 61M, then uses decimal from 80M.
+    if (p >= 80000000) return "m" + std::to_string(p);
+    if (p < 10000000) return "m" + padded(p, 7);
+    const auto digits = padded(p % 1000000, 6);
+    const unsigned pos = p >= 61000000 ? 2 : p >= 35000000 ? 1 : 0;
+    const char letter = char('A' + p / 1000000 - 10 - 25 * pos);
+    return "m" + digits.substr(0, pos) + letter + digits.substr(pos);
 }
 
 std::optional<Prime95Save> load_prime95(const fs::path& path, unsigned p) {

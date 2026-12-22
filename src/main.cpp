@@ -1163,6 +1163,10 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             ecm_prpcf::GpuOptions gpu;
             gpu.device = opt.execution.device_index;
             gpu.type = cfg.ntt_type_pm1 == 71 || cfg.ntt_type_pm1 == 74 ? unsigned(cfg.ntt_type_pm1) : 0;
+            // A small fixed length may belong to the worker's ECM/Goldilocks
+            // jobs. Inherit only lengths explicitly targeting PRPLL.
+            if (gpu.type || ntt.length > ecm_stage1::pm1_ntt_max_length)
+                gpu.ntt.length = ntt.length;
             gpu.ntt.tune_file = ntt.tune_file;
             gpu.ntt.memory_mib = ntt.memory_mib;
             gpu.ntt.prpll_cache_dir = ntt.prpll_cache_dir;
@@ -1308,6 +1312,8 @@ static int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             }
             namespace fs = std::filesystem;
             auto options = opt;
+            if (task.p > ecm_stage1::pm1_ntt_max_exponent && !cfg.config_keys.count("ntt_type_pm1"))
+                options.execution.ntt.type_pm1 = 71;
             auto tasks = ecm_pm1::batch_prefix(worktodo_path, source_line, std::move(task), options.execution.ntt);
             std::vector<unsigned> exponents;
             for (const auto& lane : tasks) exponents.push_back(lane.p);

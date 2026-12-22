@@ -1,5 +1,4 @@
 #include "prpll_cache.h"
-#include "pm1_prpll.h"
 #include "prpll_plan_runtime.h"
 #include "prpll_builtin.h"
 #include "ecm/stage1/ntt_options.h"
@@ -17,6 +16,16 @@
 #include <cuda_runtime_api.h>
 
 namespace ecm_mersenne_ntt {
+using ecm_stage1::is_prpll_type;
+using ecm_stage1::prpll_3161;
+using ecm_stage1::prpll_323161;
+
+unsigned prpll_plan_type(const ecm_stage1::Stage1NttOptions& options, PrpllPlanKind kind) {
+    const auto type = kind == PrpllPlanKind::Edwards ? options.edwards_prpll_type() : options.type_pm1;
+    if (!is_prpll_type(type)) throw std::invalid_argument("expected PRPLL type 71 or 74");
+    return type;
+}
+
 namespace {
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
@@ -73,45 +82,30 @@ unsigned prpll_recipe_length(std::string_view fft) {
     const auto [type, width, middle, height, variant] = parts;
     if ((type != 1 && type != 4) || width < 256 || height < 256 || width > 4096 || height > 2048 ||
         !ecm_stage1::stage1_ntt_power_of_two(width) || !ecm_stage1::stage1_ntt_power_of_two(height) ||
-        !middle || middle > 16 || (variant != 101 && variant != 202)) return 0;
+        !ecm_stage1::prpll_supported_middle(middle) || (variant != 101 && variant != 202)) return 0;
     const auto length = 2 * width * middle * height;
-    return ecm_stage1::pm1_prpll_supported_length(length) ? length : 0;
+    return ecm_stage1::prpll_supported_length(length) ? length : 0;
 }
 
 bool prpll_recipe_accepts(unsigned type, unsigned p, const std::string& fft, unsigned bpw) {
     const auto length = prpll_recipe_length(fft);
-    if (!length || !is_pm1_prpll(type) || fft.front() != (type == pm1_prpll_3161 ? '1' : '4') ||
-        p > ecm_stage1::pm1_ntt_max_exponent)
-        return false;
-    if (type == pm1_prpll_3161 && !ecm_stage1::prpll_3161_bounds(length, bpw).contains(p)) return false;
-    const auto minimum = ecm_stage1::prpll_3161_bounds(length).min;
-    return p >= minimum && (!bpw || (p + length - 1) / length <= bpw) && p <= prpll_shape_max_exponent(fft);
+    return length && is_prpll_type(type) && fft.front() == (type == prpll_3161 ? '1' : '4') &&
+           ecm_stage1::prpll_width_supported(type, p, length, bpw) && p <= prpll_shape_max_exponent(fft);
 }
 
 std::vector<PrpllRecipe> prpll_recipes(unsigned type, unsigned p, unsigned fixed_length, unsigned bpw) {
     std::vector<PrpllRecipe> result;
     const std::string uses = "INPLACE=1";
-    for (unsigned middle : {1, 2, 3, 4, 6, 7, 8}) {
-        const unsigned length = ecm_stage1::prpll_min_length * middle;
-        if (fixed_length && length != fixed_length) continue;
-        const auto add = [&](unsigned width, unsigned m, unsigned height, unsigned variant) {
-            auto fft = (type == pm1_prpll_3161 ? "1:" : "4:") + std::to_string(width) + ":" +
-                std::to_string(m) + ":" + std::to_string(height) + ":" + std::to_string(variant);
+    ecm_stage1::for_each_prpll_shape(fixed_length,
+        [&](unsigned width, unsigned m, unsigned height, unsigned variant) {
+            auto fft = ecm_stage1::prpll_fft_spec(type, width, m, height, variant);
             if (prpll_recipe_accepts(type, p, fft, bpw)) result.push_back({std::move(fft), uses});
-        };
-        add(256, middle, 256, 202);
-        if (middle >= 2 && middle % 2 == 0) {
-            add(512, middle / 2, 256, 202);
-            add(256, middle / 2, 512, 202);
-        } else if (middle > 1) {
-            add(256, middle, 256, 101);
-        }
-    }
+        });
     return result;
 }
 
 std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, std::string_view fft, bool fused_carry) {
-    const bool hybrid = type == pm1_prpll_323161;
+    const bool hybrid = type == prpll_323161;
     std::vector<PrpllUseAxis> axes{
         {"LOADS", "load", 1, {0, 1, 2, 3, 4, 5}},
         {"STORES", "store", 1, {0, 1, 2, 3}}
@@ -149,7 +143,7 @@ std::vector<PrpllUseAxis> prpll_use_axes(unsigned type, std::string_view fft, bo
     add("TILE64", {8, 16});
     add("TILE32", {8, 16});
     if (fused_carry) {
-        add("NTT_WEIGHT_TABLE", {0, 1, 2, 3});
+        add("NTT_WEIGHT_TABLE", {0, 1, 2});
         add("WMUL", {1, 2, 4});
     }
     add("TAIL_KERNELS", {0, 1, 2, 3});
@@ -211,7 +205,7 @@ std::vector<PrpllUseAxis> prpll_register_axes(int device, unsigned p,
         {"REGMI31", "fftMiddleInGF31"}, {"REGMI61", "fftMiddleInGF61"}, {"REGMI32", "fftMiddleIn"},
         {"REGTS31", "tailSquareGF31"}, {"REGTS61", "tailSquareGF61"}, {"REGTS32", "tailSquare"},
         {"REGMO31", "fftMiddleOutGF31"}, {"REGMO61", "fftMiddleOutGF61"}, {"REGMO32", "fftMiddleOut"},
-        {options.type_pm1 == pm1_prpll_3161 ? "REGCF3161" : "REGCF323161", "carryFused"}
+        {prpll_plan_type(options, kind) == prpll_3161 ? "REGCF3161" : "REGCF323161", "carryFused"}
     };
     std::vector<PrpllUseAxis> axes;
     const auto edwards_kernel = [&](std::string_view symbol) -> const ecm_prpll::Launch* {
@@ -268,8 +262,9 @@ std::vector<PrpllUseAxis> prpll_register_axes(int device, unsigned p,
 
 fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
     const ecm_stage1::Stage1NttOptions& options, PrpllPlanKind kind) {
+    const auto type = prpll_plan_type(options, kind);
     const auto length = prpll_recipe_length(recipe.fft);
-    if ((options.length && options.length != length) || !prpll_recipe_accepts(options.type_pm1, p, recipe.fft, options.bpw))
+    if ((options.length && options.length != length) || !prpll_recipe_accepts(type, p, recipe.fft, options.bpw))
         throw std::invalid_argument("PRPLL shape is outside its configured arithmetic bounds");
     cudaDeviceProp gpu{};
     if (cudaGetDeviceProperties(&gpu, device) != cudaSuccess)
@@ -277,7 +272,7 @@ fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
     const auto uses = ecm_stage1::normalize_prpll_uses(recipe.uses);
     const std::string uuid(gpu.uuid.bytes, sizeof(gpu.uuid.bytes));
     const bool edwards = kind == PrpllPlanKind::Edwards;
-    const auto identity = std::string(edwards ? "ECM PRPLL native Edwards replay v1\n" : "ECM PRPLL native replay v4\n") +
+    const auto identity = std::string(edwards ? "ECM PRPLL native Edwards replay v2\n" : "ECM PRPLL native replay v5\n") +
         std::to_string(gpu.major*10+gpu.minor) + "\n" +
         uuid + "\n" + std::to_string(p) + "\n" + recipe.fft + "\n" + uses;
     std::ostringstream digest;
@@ -305,7 +300,7 @@ fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
     if (!manifest)
         throw std::runtime_error("PRPLL planner did not produce a native plan in " + build.path.u8string());
     const auto header = ecm_prpll::readHeader(manifest);
-    if (header.type != options.type_pm1 || header.geometry.p != p || !header.fits(true) ||
+    if (header.type != type || header.geometry.p != p || !header.fits(true) ||
         header.geometry.sm != unsigned(gpu.major * 10 + gpu.minor) ||
         header.geometry.n != length)
         throw std::runtime_error("PRPLL plan does not match its recipe");

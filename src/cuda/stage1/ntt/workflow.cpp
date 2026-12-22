@@ -55,7 +55,7 @@ void log_ntt_execution(const ExecutionOptions& opt, size_t modulus_bits, size_t 
     details << "B1=" << b1 << " iter_total=" << iterations << " device=" << opt.execution.device_index << " chain=" << chain
             << " ntt_bits=" << modulus_bits << " ntt_type="
             << (plan.edwards_crt_type ? std::to_string(plan.edwards_crt_type) :
-                ecm_mersenne_ntt::is_pm1_prpll(plan.pm1_type) ? std::to_string(plan.pm1_type) :
+                ecm_mersenne_ntt::is_prpll_type(plan.pm1_type) ? std::to_string(plan.pm1_type) :
                 plan.weighted ? "weighted" : "linear")
             << " ntt_length=" << plan.length << " ntt_bpw=" << plan.bpw
             << " naf=" << naf_window << " ntt_batch=" << batch << " ntt_digits=" << plan.digits

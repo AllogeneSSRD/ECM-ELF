@@ -10,6 +10,8 @@ namespace ecm_stage1 { struct Stage1NttOptions; }
 
 namespace ecm_mersenne_ntt {
 enum class PrpllPlanKind { Pm1, Edwards };
+// PRP uses the P-1 plan layout. Edwards takes its own convolution setting.
+unsigned prpll_plan_type(const ecm_stage1::Stage1NttOptions&, PrpllPlanKind);
 
 struct PrpllRecipe {
     std::string fft, uses;

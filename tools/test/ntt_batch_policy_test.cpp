@@ -2,6 +2,7 @@
 #include "common/stage1/ntt/tune_spec.h"
 #include <iostream>
 #include <limits>
+#include <set>
 #include <stdexcept>
 
 using namespace ecm_stage1;
@@ -161,7 +162,43 @@ int main(int argc,char** argv) {
     NttTuneGrid grid;
     parse_ntt_tune_spec("ntt,penalty=0.15,latency=1.5,find=95",grid);
     check(grid.batch_policy=="balanced" && grid.penalty==0.15 && grid.latency==1.5 && grid.find_percent==95);
+    NttTuneGrid wide, boundary;
+    parse_ntt_tune_spec("pm1,type=74,exp=150000083,batch=1",wide);
+    parse_ntt_tune_spec("pm1,type=71,length=8192K",boundary);
+    check(wide.exp.first==150000083 && boundary.length.first==8388608);
+    NttTuneGrid edwards, hybrid;
+    parse_ntt_tune_spec("ntt,type=71,exp=150000083",edwards);
+    parse_ntt_tune_spec("ntt,length=8192K,type=74",hybrid);
+    check(edwards.exp.first==150000083 && hybrid.length.first==8388608);
+    std::set<unsigned> lengths;
+    for_each_prpll_shape(0,[&](unsigned w,unsigned m,unsigned h,unsigned) {
+        check(prpll_supported_middle(m) && prpll_supported_length(2*w*m*h));
+        lengths.insert(2*w*m*h);
+    });
+    check(lengths.size()==22);
+    for (unsigned n: lengths) {
+        const auto bounds=prpll_bounds(71, n);
+        check(bounds.contains(prpll_sample(n)));
+        check(!bounds.contains(bounds.min-1) && !bounds.contains(bounds.max+1));
+        check(2*((bounds.max+n-1)/n)+stage1_ntt_length_log(n-1)+1+5<=90);
+    }
+    check(prpll_bounds(71, 8388608).max==260046848);
+    check(!prpll_width_supported(71,260046847,7168*1024,0));
+    check(!prpll_supported_length(128*1024*13));
+    for (auto type : {71u,74u}) {
+        check(prpll_width_supported(type,260046847,0,0));
+        check(prpll_width_supported(type,260046848,8388608,0));
+        check(prpll_width_supported(type,150000083,0,0));
+        check(!prpll_width_supported(type,150000083,1048576,0));
+        check(!prpll_width_supported(type,260046849,0,0));
+        check(prpll_width_supported(type,20000003,1179648,0));
+        check(prpll_tune_range(type,8388608,150000083,260046848));
+        check(!prpll_tune_range(type,8388608,150000083,260046849));
+        check(!prpll_tune_range(type,0,150000083,260046848));
+    }
     for (const char* spec:{"policy=x","penalty=-1","penalty=1.1","latency=0.1","latency=nan",
+                           "ntt,type=71,exp=260046849","ntt,type=74,exp=260046849",
+                           "pm1,length=8193K","pm1,exp=260046849","ntt,type=1,exp=150000083","ntt,length=8192K,type=21",
                            "penalty=inf","policy=latency,penalty=0","latency=2x","policy=target,policy=balanced"}) {
         NttTuneGrid invalid;
         bool rejected=false;

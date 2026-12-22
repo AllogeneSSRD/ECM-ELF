@@ -1,5 +1,6 @@
-"""Verify production Edwards FFT3161, interoperable checkpoints and a wide GMP reference."""
+"""Verify Edwards PRPLL 71/74, interoperable checkpoints and a wide GMP reference."""
 import argparse
+import filecmp
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process, re
 
 SIGMA = 26
 PRPLL_TYPES = {"prpll-3161": "71", "prpll-323161": "74"}
+NEAR_LIMIT_EXP = 260046847
 
 
 def configure(case, device, convolution, graph=-1, window=6, cpu=False):
@@ -46,6 +48,10 @@ def run(command, case, name="run", expression=None, timeout=300):
 
 def direct(exe, case, device, p, b1, backend, graph=-1, window=6, cpu=False, naf_budget=None):
     config = configure(case, device, backend, graph, window, cpu)
+    if backend in PRPLL_TYPES:
+        # The P-1 setting must never select the Edwards kernel.
+        with config.open("a", encoding="utf-8") as f:
+            f.write("ntt_type_pm1=74\n" if PRPLL_TYPES[backend] == "71" else "ntt_type_pm1=71\n")
     if naf_budget is not None:
         with config.open("a", encoding="utf-8") as f:
             f.write(f"naf_memory_mb={naf_budget}\n")
@@ -139,6 +145,48 @@ def removed_factor(exe, case, device, init_mode):
     return save.read_bytes()
 
 
+def wide_curve(exe, case, device, backend, p, kind):
+    # Use the same curve and scalar for GMP, exact and guarded runs.
+    cpu = backend == "gmp"
+    config = configure(case, device, kind, window=3 if cpu else 2, cpu=cpu)
+    if not cpu:
+        with config.open("a", encoding="utf-8") as f:
+            f.write(f'stage1_gpu_backend="{backend}"\nntt_max_batch=1\nntt_curve_init="gmp"\n')
+    cmd = [exe, "--config", config, "-gpucurves", "1", "-save", "out.save", "7", "7"]
+    log = run(cmd, case, expression=f"2^{p}-1\n", timeout=600)
+    output = case / "out.save"
+    assert output.stat().st_size > 0, log[-1500:]
+    if cpu:
+        assert saved_points(output, p, 7, edwards=True)
+    else:
+        record, = ntt_executions(log)
+        expected = "71" if kind == "auto" else kind
+        assert record["ntt_type"] == expected and record["chain"] == "naf", record
+        assert int(record["ntt_bits"]) == p and int(record["ntt_length"]) <= 8388608, record
+        assert (record.get("platform") == "opencl") == (backend == "opencl"), record
+        print(f'{backend} M{p} {kind} -> type {expected} length {record["ntt_length"]}', flush=True)
+    return output
+
+
+def check_near_limit(root, device):
+    # Cross-check both GPU implementations. This does not replace --wide-all's GMP reference.
+    reference = root / "cuda-auto" / "out.save"
+    for backend in ("cuda", "opencl"):
+        for kind in ("auto", "74"):
+            case = root / f"{backend}-{kind}"
+            log = read_log(case / "run.log")
+            record, = ntt_executions(log)
+            assert int(record["device"]) == device and record["chain"] == "naf", record
+            assert (record.get("platform") == "opencl") == (backend == "opencl"), record
+            assert int(record["ntt_bits"]) == NEAR_LIMIT_EXP and record["ntt_batch"] == "1", record
+            assert record["ntt_type"] == ("71" if kind == "auto" else "74"), record
+            if kind == "auto":
+                assert int(record["ntt_length"]) == 8388608, record
+            assert "1 saved curves" in log and filecmp.cmp(reference, case / "out.save", shallow=False), case
+    assert set(saved_points(reference, NEAR_LIMIT_EXP, 7, edwards=True)) == {SIGMA}
+    print(f"M{NEAR_LIMIT_EXP}: CUDA and OpenCL auto/74 saves match byte for byte, checksum verified", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
@@ -146,8 +194,13 @@ def main():
     parser.add_argument("--device", type=int, default=1)
     parser.add_argument("--exp", type=int, default=1310723)
     parser.add_argument("--wide-exp", type=int)
+    parser.add_argument("--wide-all", action="store_true", help="Check auto, 71 and 74 on CUDA and OpenCL against GMP above the Goldilocks range")
+    parser.add_argument("--near-limit", action="store_true",
+                        help="Cross-check CUDA/OpenCL auto and 74 at M260046847 without a CPU reference")
     parser.add_argument("--resume-b1", type=int, default=8192)
     args = parser.parse_args()
+    if args.near_limit and (args.wide_all or args.wide_exp is not None):
+        parser.error("--near-limit uses a fixed exponent and cannot be combined with --wide-all or --wide-exp")
     exe = args.exe.resolve(strict=True)
     args.output.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="edwards-prpll-", dir=args.output)).resolve()
@@ -155,6 +208,23 @@ def main():
     os.environ["ECM_PRPLL_KERNEL_CACHE_DIR"] = str(root / "cache")
     device, p = args.device, args.exp
     backends = ("weighted", "prpll-3161")
+    if args.near_limit:
+        for backend in ("cuda", "opencl"):
+            for kind in ("auto", "74"):
+                wide_curve(exe, root / f"{backend}-{kind}", device, backend, NEAR_LIMIT_EXP, kind)
+        check_near_limit(root, device)
+        return
+    if args.wide_all:
+        p = args.wide_exp if args.wide_exp is not None else 57000011
+        if not 20971520 < p <= 260046848:
+            parser.error("--wide-all requires 20971520 < p <= 260046848")
+        reference = wide_curve(exe, root / "gmp", device, "gmp", p, "auto")
+        for backend in ("cuda", "opencl"):
+            for kind in ("auto", "71", "74"):
+                save = wide_curve(exe, root / f"{backend}-{kind}", device, backend, p, kind)
+                assert filecmp.cmp(reference, save, shallow=False), save
+        print(f"M{p}: both Edwards PRPLL backends match the GMP save byte for byte", flush=True)
+        return
     if args.wide_exp:
         p, b1 = args.wide_exp, 7
         reference = direct(exe, root / "gmp", device, p, b1, "auto", cpu=True, window=3)

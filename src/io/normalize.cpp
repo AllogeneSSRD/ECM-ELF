@@ -821,7 +821,7 @@ bool stage1_task_error(const Stage1Options& opt, uint32_t curves, std::string& e
                 error = "Stage1 NTT requires a full 2^p-1 or an enabled known-factor Mersenne carrier with " +
                         std::to_string(prpll ? ecm_stage1::prpll_short_carry_min_exponent :
                                               ecm_stage1::stage1_ntt_min_exponent) + " <= p <= " +
-                        std::to_string(prpll ? ecm_stage1::pm1_ntt_max_exponent :
+                        std::to_string(prpll ? ecm_stage1::prpll_max_exponent :
                                               ecm_stage1::stage1_ntt_max_exponent);
                 return true;
             }
@@ -919,7 +919,7 @@ static bool validate_stage1_task(NormalizedStage1Task& task, std::string& error)
 #else
             const auto supports = supports_opencl_goldilocks_stage1;
 #endif
-            if (p <= pm1_ntt_max_exponent && prpll_3161_width_supported(unsigned(p), ntt.length, ntt.bpw) &&
+            if (prpll_width_supported(prpll_3161, p, ntt.length, ntt.bpw) &&
                 (p > stage1_ntt_max_exponent || ntt.length > stage1_ntt_max_length ||
                  ((ntt.length || ntt.bpw) && !supports(unsigned(p), ntt))))
                 ntt.convolution = NttConvolution::Prpll3161;

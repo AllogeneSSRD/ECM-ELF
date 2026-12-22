@@ -1,11 +1,13 @@
 #pragma once
 #include "pm1.h"
+#include "ecm/stage1/prpll_length.h"
 #include "pm1_probe.h"
 #include <filesystem>
 
 namespace ecm_mersenne_ntt {
-inline constexpr unsigned pm1_prpll_3161 = 71, pm1_prpll_323161 = 74;
-inline constexpr bool is_pm1_prpll(unsigned type) { return type==pm1_prpll_3161 || type==pm1_prpll_323161; }
+using ecm_stage1::is_prpll_type;
+using ecm_stage1::prpll_3161;
+using ecm_stage1::prpll_323161;
 
 struct PrpllCandidate {
     unsigned p, type, length, bpw, max_exp;

@@ -3,7 +3,7 @@
 #include "cache.h"
 #include "ownership.h"
 #include "ecm/platform/logging.h"
-#include "ecm/stage1/ntt_length.h"
+#include "ecm/stage1/prpll_length.h"
 #include "io/json.h"
 #include "../../../third_party/prpll/src/MD5.h"
 #include <charconv>
@@ -142,7 +142,7 @@ void cleanup_delivered(const fs::path& cache, const fs::path& output, const std:
     if (cache.empty() || output.empty()) return;
     const auto row = ecm_results::json::parse(submission);
     const auto p = index_number(row.get("exponent").text());
-    if (p < 3 || p > ecm_stage1::pm1_ntt_max_exponent) return;
+    if (p < 3 || p > ecm_stage1::prpll_max_exponent) return;
     const auto dir = cache / directory(p);
     cleanup_result(dir, output / directory(p), p, &row);
 } catch (const std::exception& e) {
@@ -161,7 +161,7 @@ int cleanup_command(int argc, char** argv, const fs::path& default_root) {
         }
         if (arg == "--exponent") {
             const auto p = ++i == argc ? 0 : index_number(argv[i]);
-            if (p < 3 || p > ecm_stage1::pm1_ntt_max_exponent || std::to_string(p) != argv[i] ||
+            if (p < 3 || p > ecm_stage1::prpll_max_exponent || std::to_string(p) != argv[i] ||
                 !selected.insert(directory(p)).second)
                 throw std::invalid_argument("expected a unique decimal exponent after --exponent");
             continue;
@@ -185,7 +185,7 @@ int cleanup_command(int argc, char** argv, const fs::path& default_root) {
             !fs::is_directory(entry.symlink_status()))
             continue;
         const auto p = index_number(std::string_view(name).substr(1, name.size() - 3));
-        if (p < 3 || p > ecm_stage1::pm1_ntt_max_exponent || name != directory(p)) continue;
+        if (p < 3 || p > ecm_stage1::prpll_max_exponent || name != directory(p)) continue;
         try {
             const auto before = totals;
             prune(entry.path(), output / name, p, apply ? Mode::Apply : Mode::Preview, totals);

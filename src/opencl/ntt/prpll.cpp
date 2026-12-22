@@ -53,14 +53,14 @@ std::string load_source(const Runtime& runtime) {
 std::vector<MersenneShape> prpll_shapes(const MersenneOptions& options) {
     using namespace ecm_stage1;
     const auto p = options.exponent;
-    if (!edwards_prpll_width_supported(options.type, p, options.length, options.digit_bits))
+    if (!prpll_width_supported(options.type, p, options.length, options.digit_bits))
         throw std::invalid_argument("exponent requires a different PRPLL length or digit width");
 
     const auto accepted = [&](const std::string& fft) -> MersenneShape {
         const auto config = native_prpll_shape(fft);
         if (config.type != options.type || p > config.maximum ||
             (options.length && config.length != options.length) ||
-            !edwards_prpll_width_supported(options.type, p, config.length, options.digit_bits))
+            !prpll_width_supported(options.type, p, config.length, options.digit_bits))
             return {};
         MersenneShape shape;
         shape.exponent = p;
@@ -77,20 +77,12 @@ std::vector<MersenneShape> prpll_shapes(const MersenneOptions& options) {
     }
     std::vector<MersenneShape> shapes;
     const auto add = [&](unsigned width, unsigned middle, unsigned height, unsigned variant) {
-        const std::string fft = (options.type == 71 ? "1:" : "4:") +
-                               std::to_string(width) + ":" + std::to_string(middle) + ":" +
-                               std::to_string(height) + ":" + std::to_string(variant);
+        const auto fft = prpll_fft_spec(options.type, width, middle, height, variant);
         if (auto shape = accepted(fft); shape.length) shapes.push_back(std::move(shape));
     };
-    for (unsigned units : {1, 2, 3, 4, 6, 7, 8}) {
-        add(256, units, 256, 202);
-        if (units % 2 == 0) {
-            add(512, units / 2, 256, 202);
-            add(256, units / 2, 512, 202);
-        } else if (units > 1) {
-            add(256, units, 256, 101);
-        }
-    }
+    for_each_prpll_shape(options.length, [&](unsigned w, unsigned m, unsigned h, unsigned variant) {
+        if (prpll_width_supported(options.type, p, 2 * w * m * h, options.digit_bits)) add(w, m, h, variant);
+    });
     if (shapes.empty()) throw std::invalid_argument("no OpenCL PRPLL FFT shape fits the exponent");
     // Preserve the production default and compare additional vendor variants
     // when the caller scans all recipes. Each has its own numerical limit.

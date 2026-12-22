@@ -303,8 +303,11 @@ std::vector<unsigned> lengths(unsigned type, bool pm1 = false) {
     if (type == 13) return {std::begin(crt_edwards_linear_lengths), std::end(crt_edwards_linear_lengths)};
     if (type == 20 || type == 21)
         return {std::begin(crt_edwards_weighted_lengths), std::end(crt_edwards_weighted_lengths)};
-    if (type == 71 || type == 74)
-        return {131072, 262144, 393216, 524288, 786432, 917504, 1048576};
+    if (is_prpll_type(type)) {
+        std::vector<unsigned> out;
+        for (auto units : prpll_units) out.push_back(units * prpll_min_length);
+        return out;
+    }
     if (type == 12) {
         std::vector<unsigned> out;
         for (unsigned length = 4; length <= pm1_ntt_max_length; length *= 2) {
@@ -324,8 +327,7 @@ std::vector<unsigned> lengths(unsigned type, bool pm1 = false) {
 
 unsigned capacity(unsigned type, unsigned length, unsigned bpw, bool pm1 = false) {
     if (edwards_crt_modulus(type)) return edwards_crt_max_exp(type, length, bpw);
-    if (type == 71) return prpll_3161_bounds(length, bpw).max;
-    if (type == 74) return std::min(pm1_ntt_max_exponent, length * (bpw ? bpw : 54));
+    if (is_prpll_type(type)) return prpll_bounds(type, length, bpw).max;
     if (type == 12) {
         const auto bits = (122 - stage1_ntt_length_log(length - 1)) / 2;
         return std::min(pm1_ntt_max_exponent, length * (bpw ? std::min(bpw, bits) : bits));
@@ -355,7 +357,7 @@ std::vector<MersenneOptions> plans(const Runtime& runtime, const Stage1NttOption
     MersenneShape shape;
     std::vector<MersenneShape> prpll;
     try {
-        if (type == 71 || type == 74) {
+        if (is_prpll_type(type)) {
             prpll = prpll_shapes(option);
             shape = prpll.front();
         } else shape = mersenne_shape(option);
@@ -571,7 +573,7 @@ std::vector<Word> calibration_state(const MersenneOptions& options, const Work& 
     const size_t limbs = (work.exponent + 31) / 32;
     const size_t span = options.batch * limbs;
     std::vector<Word> data((ladder ? 6 : 3 + size_t(work.entries) * 4) * span);
-    if (!ladder && (options.type == 71 || options.type == 74)) {
+    if (!ladder && is_prpll_type(options.type)) {
         ecm_edwards::Integer modulus, value, gcd;
         mpz_setbit(modulus.v, work.exponent);
         mpz_sub_ui(modulus.v, modulus.v, 1);
@@ -1101,7 +1103,9 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                 else for (const auto length : lengths(type, grid.pm1)) {
                     if ((base.length && base.length != length) || !grid.length.contains(length)) continue;
                     const auto cap = capacity(type, length, base.bpw, grid.pm1);
-                    const auto width = grid.exp.first ? std::min(grid.exp.last, cap) : cap;
+                    const bool prpll = is_prpll_type(type);
+                    const auto sample = prpll ? std::min(cap, prpll_sample(length)) : cap;
+                    const auto width = grid.exp.first ? std::min(grid.exp.last, cap) : sample;
                     if (width >= stage1_ntt_min_exponent && grid.exp.contains(width))
                         tasks.emplace(width, type, length);
                 }
@@ -1111,7 +1115,7 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
                 const Work work{exponent, entries, chain, uint64_t(b1)};
                 const auto pm1_columns = grid.pm1 ? make_columns(uint64_t(b1), 0, exponent).digits : std::vector<int16_t>{};
                 const auto& schedule = grid.pm1 ? pm1_columns :
-                    (window && (type == 71 || type == 74)) ? prpll_columns : columns.digits;
+                    (window && is_prpll_type(type)) ? prpll_columns : columns.digits;
                 std::map<unsigned, Choice> winners;
                 auto settings = base;
                 if (grid.find_percent) settings.batch_target_percent = grid.find_percent;

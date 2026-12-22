@@ -149,3 +149,19 @@ RTX 4070 Ti，CUDA 13.3，设备 0，功率上限 285 W。已知因子为 326587
 | `direct` | 独立命令从其他工作目录启动，M29 结果和完整余数共享程序目录下的 `prpcf/M29-3`。增补因子后主链为 0 步 |
 
 同级 `batch-queue-639334172389454596` 覆盖上限、继承、同指数串行、跨 worker 隔离、失败任务保留及两份完成回执的恢复。另见 `batch-submit-639334172502097191` 的 AutoPrimeNet 离线解析、Prime95 结果与 proof 对拍。生产存档没有搬移。
+
+## PRPLL 大指数验证
+
+PRP 和 P−1 的 CUDA、OpenCL 后端共用 `include/ecm/stage1/prpll_length.h` 的候选长度和分解。形状参考 `third_party/prpll/src/FFTConfig.cpp` 和 `FFTConfig.h`，短进位条件参考 `Gpu.cpp`。71 的保守系数界与 `prpll_plan_runtime.h` 一致。74 仍按变体上限和运行时保护判断。Prime95 文件名对照本地 `.refactor/prime95/commonc.c` 的 `tempFileName`。
+
+本机 RTX 4060 Laptop GPU，设备 1。测试产物在 `build_local/test/frontier-final`，离线证据保留在 `data/experiments/prpll-frontier/`。本轮验证正确性，不比较吞吐。
+
+| 检查 | 结果与范围 |
+| --- | --- |
+| M150000083 真实主链 | CUDA 71 从 3 开始，首个 Gerbicz 块校验到 65536，暂停并保留 resume。见 `chain-*/test.log` |
+| M150000083 合成短段 | CUDA 和 OpenCL 的 71、74 从首个 power 10 采样点前四步恢复。用 7/2 的十六次方核对整个采样文件和 CRC，未产生提交结果 |
+| P−1 扩展 | 两个后端都用 B1 从 2 扩展至 3 的合成端点做全宽比对。M150000083 的 71 与 74 分别为 5632K、3072K。M260046847 的 71 固定为 8192K |
+| 数值保护 | CUDA 74 的相关数字样本触发商或舍入保护，回退到 71。恢复与直接 71 的 Prime95 端点完全相同，见 `guard-*/*/test.log` |
+| 调优 | M150000083、74、3072K、batch 1。OpenCL 写入调优表，PRP 日志命中 `source=pm1`。CUDA 在 24 秒限时下完成两项初筛，未跑完整精测。见 `tune-*/tune.log` 和 `reuse-*/reuse.log` |
+
+复现用 `python -B tools/test/test_prpll_frontier.py <ecm.exe> --backend cuda --device 1`，OpenCL 将后端改为 `opencl`。另用 `ntt_batch_policy_test` 核对 22 档长度、系数界和调优入口。待验证完整波前指数 PRP、proof 生成与第三方验证、正式 B1 以及不同显存条件下的并发运行。

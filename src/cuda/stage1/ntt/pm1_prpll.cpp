@@ -20,15 +20,15 @@ namespace {
 using namespace pm1_detail;
 
 PrpllCandidate describe(const std::filesystem::path& directory, unsigned p,
-                        const ecm_stage1::Stage1NttOptions& options, const PrpllRecipe& recipe) {
+                        const ecm_stage1::Stage1NttOptions& options, const PrpllRecipe& recipe, unsigned type) {
     std::ifstream input(directory / "plan.txt");
     const auto plan = ecm_prpll::readHeader(input);
     const auto& g = plan.geometry;
-    if (plan.type != options.type_pm1 || g.p != p || g.n != prpll_recipe_length(recipe.fft) ||
+    if (plan.type != type || g.p != p || g.n != prpll_recipe_length(recipe.fft) ||
         !plan.fits(true) || (options.bpw && g.maxWordBits() > options.bpw))
         throw std::runtime_error("PRPLL plan does not match the configured recipe or arithmetic bounds");
-    const auto limit = plan.guardedMaxExp ? plan.guardedMaxExp :
-        uint64_t(g.n) * ((90 - (g.coefficientBoundBits() - 2 * g.maxWordBits())) / 2);
+    const auto cap = ecm_stage1::prpll_bounds(plan.type, g.n, options.bpw).max;
+    const auto limit = plan.guardedMaxExp ? std::min<uint64_t>(plan.guardedMaxExp, cap) : cap;
     size_t buffer_bytes = 5ull * g.n * sizeof(int64_t);
     size_t shared_bytes = 0;
     for (size_t i = 0; i < plan.buffers; ++i) {
@@ -40,17 +40,18 @@ PrpllCandidate describe(const std::filesystem::path& directory, unsigned p,
         if (initialized) shared_bytes += bytes;
     }
     return {p, plan.type, g.n, g.maxWordBits(),
-            unsigned(std::min<uint64_t>(limit, ecm_stage1::pm1_ntt_max_exponent)), buffer_bytes, shared_bytes,
+            unsigned(limit), buffer_bytes, shared_bytes,
             directory.filename().u8string(), recipe.fft, recipe.uses, directory};
 }
 
 PrpllCandidate native_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
                            bool fallback, PrpllPlanKind kind) {
+    const auto type = prpll_plan_type(options, kind);
     const auto build = [&](const PrpllRecipe& recipe) {
         const auto path = cache_prpll_recipe(device, p, recipe, options, kind);
         if (!options.prpll_plan.empty() && path.filename().u8string() != options.prpll_plan)
             throw std::runtime_error("PRPLL plan changed during tuning");
-        return describe(path, p, options, recipe);
+        return describe(path, p, options, recipe, type);
     };
     std::string error = "no legal short-carry PRPLL shape for this exponent and length";
     if (!options.prpll_fft.empty()) {
@@ -58,7 +59,7 @@ PrpllCandidate native_plan(int device, unsigned p, const ecm_stage1::Stage1NttOp
         try { return build({options.prpll_fft, options.prpll_uses}); }
         catch (const std::exception& e) { error = e.what(); }
     }
-    for (const auto& recipe : prpll_recipes(options.type_pm1, p, options.length, options.bpw)) {
+    for (const auto& recipe : prpll_recipes(type, p, options.length, options.bpw)) {
         if (recipe.fft == options.prpll_fft && recipe.uses == options.prpll_uses) continue;
         try { return build(recipe); }
         catch (const std::exception& e) { error = e.what(); }
@@ -91,7 +92,7 @@ class PrpllLane {
 public:
     PrpllLane(int device, const PrpllCandidate& candidate, const ecm_stage1::Stage1NttOptions& options)
         : plan(gpu,candidate.directory,device,true,true,options.prpll_l2,std::shared_ptr<ecm_prpll::PlanAssets>{},
-               std::max(1u,options.max_batch),candidate.type==pm1_prpll_323161), graph_iterations(options.window!=0) {
+               std::max(1u,options.max_batch),candidate.type==prpll_323161), graph_iterations(options.window!=0) {
         if (plan.type!=candidate.type || plan.geometry.p!=candidate.p || !plan.current.address || !plan.right.address)
             throw std::runtime_error("PRPLL plan identity does not match the P-1 task");
         slots[Current] = plan.current.address;
@@ -211,7 +212,7 @@ public:
             gpu.runDirect(*phase(pattern ? "single3" : "single1"));
             return;
         }
-        if (plan.type!=pm1_prpll_323161 || (boundary.first && boundary.last)) {
+        if (plan.type!=prpll_323161 || (boundary.first && boundary.last)) {
             gpu.run(iteration(pattern,width,{}));
             return;
         }
@@ -234,7 +235,7 @@ public:
         for (unsigned bits=1; bits<=window; ++bits) {
             for (unsigned pattern=0; pattern<(1u<<bits); ++pattern) {
                 iteration(pattern,bits,{});
-                if (plan.type!=pm1_prpll_323161) continue;
+                if (plan.type!=prpll_323161) continue;
                 iteration(pattern,bits,{false,false});
                 if (bits==1) {
                     iteration(pattern,1,{true,false});
@@ -359,9 +360,7 @@ void ecm_prpcf::run_gpu(Chain& chain, const GpuOptions& config) {
 namespace ecm_mersenne_ntt {
 std::filesystem::path edwards_prpll_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
                                          PrpllCandidate& candidate) {
-    auto selection = options;
-    selection.type_pm1 = options.edwards_prpll_type();
-    candidate = native_plan(device, p, selection, selection.prpll_plan.empty(), PrpllPlanKind::Edwards);
+    candidate = native_plan(device, p, options, options.prpll_plan.empty(), PrpllPlanKind::Edwards);
     // Edwards has its own working registers instead of the P-1 checkpoint slots.
     candidate.buffer_bytes -= 5ull * candidate.length * sizeof(int64_t);
     return candidate.directory;
@@ -394,7 +393,7 @@ Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& op
     residue.front()&=~2u;
     lane.upload(Current,residue);
     const auto width = std::max(1u,plan.window), power = 1u << width;
-    if (plan.window && info.type==pm1_prpll_323161 && width>=2) {
+    if (plan.window && info.type==prpll_323161 && width>=2) {
         lane.step(1,1,false,{true,false});
         lane.step((power>>1)-1,width-1,false,{false,true});
     } else lane.step(power-1,width,false);
@@ -474,11 +473,16 @@ Pm1Progress pm1_prpll_stage1(int device,unsigned p,const std::vector<uint32_t>& 
         if (!guarded) throw;
         failure = error.what();
     }
-    ecm_ts_fprintf(stdout,"P-1 M%u switching from guarded FFT323161 to Goldilocks at verified k=%llu (%s)\n",
-                   p,static_cast<unsigned long long>(start.k),failure.c_str());
+    const bool wide = p > ecm_stage1::pm1_ntt_max_exponent;
+    ecm_ts_fprintf(stdout,"P-1 M%u switching from guarded FFT323161 to %s at verified k=%llu (%s)\n",
+                   p,wide ? "FFT3161" : "Goldilocks",static_cast<unsigned long long>(start.k),failure.c_str());
     auto fallback = options;
-    fallback.type_pm1 = 1;
+    fallback.type_pm1 = wide ? prpll_3161 : 1;
+    fallback.prpll_fft.clear();
+    fallback.prpll_uses.clear();
+    fallback.prpll_plan.clear();
     fallback.length = fallback.bpw = 0;
+    if (wide) return pm1_prpll_stage1(device,p,exponent,std::move(start),fallback,verified,extension_base,ready);
     return pm1_stage1(device,p,exponent,std::move(start),fallback,verified,extension_base,ready);
 }
 }

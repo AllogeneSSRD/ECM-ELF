@@ -340,7 +340,7 @@ CUDA P−1 调优先用 8 位估算每组步数。取前 3 组的时长中位数
 
 首次调优或使用 `force` 时，入围形状先比较 Graph 和 L2，再在达到吞吐目标的最小批量上以 `prpll_use_scan` 逐组测试 `-use` 候选。每行显示候选名、吞吐、设备采样时间和实际编译值。`load0` 到 `load5` 改动 `LOADS` 的 FFT 主数据位，`store0` 到 `store3` 改动 `STORES` 的 FFT 主数据位。三角表按十进制位扫描。P−1 融合进位的中转读写联合扫描 `0/0`、`1/1`、`4/2`。每组固定其他编译值和 Graph、L2，`prpll_use_best` 显示获选值和传给下一组的完整配方。最后复测 Graph 和 L2。若编译配方改进，还用该配方复测其他已采样批量，各档保留更快的测量。相同配方沿用本轮测量，标记 `reused`。构建或算术核验失败的候选标记 `skipped`。
 
-Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31`、`CMUL61WHERE` 的三个表位、`MODM31`、`UNROLL_W/H`、`ZEROHACK_W/H` 和 `L1CUDA`。宽度或高度为 256 点时比较对应的 `256RADIX8_W/H`。原地布局 `INPLACE=1–3`、`TILE32/64` 和单流 `TAIL_KERNELS=0–3` 在当前形状上实测，取消共享内存填充的方向另测 `LDSSWIZ_W/H`。FFT323161 加测 `TAIL_TRIGS32` 和 `TABMUL_CHAIN32`。P−1 使用融合进位时还比较 `NTT_WEIGHT_TABLE=0–3` 和 `WMUL=1,2,4`，只接受实际能够运行的配置。
+Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31`、`CMUL61WHERE` 的三个表位、`MODM31`、`UNROLL_W/H`、`ZEROHACK_W/H` 和 `L1CUDA`。宽度或高度为 256 点时比较对应的 `256RADIX8_W/H`。原地布局 `INPLACE=1–3`、`TILE32/64` 和单流 `TAIL_KERNELS=0–3` 在当前形状上实测，取消共享内存填充的方向另测 `LDSSWIZ_W/H`。FFT323161 加测 `TAIL_TRIGS32` 和 `TABMUL_CHAIN32`。P−1 使用融合进位时还比较 `NTT_WEIGHT_TABLE=0–2` 和 `WMUL=1,2,4`，只接受实际能够运行的配置。旧配方的 `NTT_WEIGHT_TABLE=3` 按 2 执行。
 
 寄存器扫描从获选内核映像读取 CUDA 的实际占用率和资源限制，为活跃的 `REGMI*`、`REGMO*`、`REGTS*` 和融合进位 `REGCF*` 生成默认值、附近的每 SM 工作组下限和寄存器数上限。每个取值用完整的 Edwards 列或 P−1 指数位核对余数和计时。当前计划执行器使用单流和原地变换，`MULTI_Q`、`PDL`、独立尾部队列 `TAIL_KERNELS=11/13` 和 `INPLACE=0` 仍需相应的回放支持。
 
@@ -350,7 +350,9 @@ Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31
 
 ### 采样和生产选型
 
-P−1 的 `exp` 可取 32–20,971,520，`length` 可取至 1,048,576 点。加权 Goldilocks 的 262,144、327,680、393,216、524,288、655,360、786,432 和 1,048,576 点分别覆盖至 5,767,168、7,208,960、8,650,752、11,534,336、13,762,560、16,515,072 和 20,971,520 位。327,680 和 655,360 点是 P−1 专用的五平面卷积，在 RTX 4060 Laptop 上默认选型分别优先用于 5,767,169–7,208,960 和 11,534,337–13,762,560 位。可用 `-tune "pm1,length=327680-1048576,batch=1-4"` 比较大长度，或通过 `ntt_length` 固定。每种后端按各自的容量和保护约束筛选。[Goldilocks 长度表](../../include/ecm/stage1/ntt_sizes.h)
+P−1 的 `exp` 可取 32–260,046,848，`length` 可取至 8,388,608 点。超过 20,971,520 位或 1,048,576 点时只使用 [PRPLL 71 和 74](STAGE1.md)。例如 `ecm -tune "pm1,type=71,exp=150000083,batch=1"` 按目标指数调优。要测试指定长度，可改用 `pm1,type=74,length=3072K,batch=1`。按长度生成的 PRPLL 样本约为每点 22 位，实际任务仍按目标指数检查形状和数值界。PRP 可复用符合条件的 P−1 记录。
+
+加权 Goldilocks 的 262,144、327,680、393,216、524,288、655,360、786,432 和 1,048,576 点分别覆盖至 5,767,168、7,208,960、8,650,752、11,534,336、13,762,560、16,515,072 和 20,971,520 位。327,680 和 655,360 点是 P−1 专用的五平面卷积，在 RTX 4060 Laptop 上默认选型分别优先用于 5,767,169–7,208,960 和 11,534,337–13,762,560 位。可用 `-tune "pm1,length=327680-1048576,batch=1-4"` 比较大长度，或通过 `ntt_length` 固定。每种后端按各自的容量和保护约束筛选。[Goldilocks 长度表](../../include/ecm/stage1/ntt_sizes.h)
 
 393,216 和 786,432 点的默认形状使用 tile10，将打包与首趟 outer 合并，并将三平面点乘与逆向 tile 合并。调优会和 tile12 对照。显式 tile、profile 和已选中的调优记录可指定其他形状。至少 262,144 点的二次幂路径可融合 pack 与首趟 outer，采用 4096 点 tile 和 warp 尾变换时还会合并普通平方的正逆 tile。有条件的多步 Graph 将中间进位直接交给下一次 pack，并在 Graph 结束时恢复规范余数。[融合范围和实测](../performance/STAGE1_MERSENNE_NTT.md#宽位-p1-局部-ntt-融合)
 
@@ -466,11 +468,11 @@ ECM 和 P−1 的调优明细、批量摘要和生产计划都沿用这些路径
 
 队列按设备、类型、算术位宽和显存匹配调优记录，并用[自动选批策略](#ntt-自动选批)选择并行条数。启用运行时调优且配置了调优文件时，缺少适用测量的批量可短测并写回。没有可用测量时按当前 NTT 和 NAF 显存预算选取批量。固定的 NAF 窗口继续生效，断点续算沿用存档窗口和批量。
 
-Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=19150000,time=3"`。队列和直接计算超过 Goldilocks 容量时也能自动选择该后端。
+Edwards 使用 `ntt_convolution = "auto"` 时，指数下限超过 5,242,880 或长度下限超过 524,288 点的调优请求直接进入 type 71，例如 `-tune "ntt,exp=150000083,batch=1"`。队列和直接计算超过 Goldilocks 容量时也能自动选择该后端。
 
-已有 Edwards 调优表继续提供 `fft` 和 `prpll_uses`。首次使用该配方会在 Edwards 的计划缓存下编译尾部和进位内核，复测后写入本次的 `prpll_build_kernel`。P−1 继续按其独立缓存标识加载。Edwards 的 `REGTS31/61` 精调依据实际捕获的共享尾部，`REGCF3161` 依据实际进位内核。
+Edwards PRPLL 和 P−1 的测量独立，见[各计算链的调优边界](../architecture/NTT.md#prpll-的选型与调优边界)。Edwards 调优表提供 `fft` 和 `prpll_uses`。首次使用该配方会在 Edwards 的计划缓存下编译尾部和进位内核，复测后写入本次的 `prpll_build_kernel`。P−1 继续按其独立缓存标识加载。Edwards 的 `REGTS31/61` 精调依据实际捕获的共享尾部，`REGCF3161` 依据实际进位内核。
 
-Stage1 内建规划器用 NVRTC 编译内核，并按任务指数生成权重和执行序列。V4 计划按设备、指数、FFT 形状和完整编译配方缓存。缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。PRPLL 实测按设备、`ntt_type`、测量指数、`naf_window` 和 `batch` 独立保存。每行记录获选的 `fft`、`prpll_uses`、`graph_bits` 和 `l2_persist`。测量指数参与生产选型的邻近排序。后端核对配方的指数范围，按当前指数重新生成常量表。
+Stage1 内建规划器用 NVRTC 编译内核，并按任务指数生成权重和执行序列。CUDA 回放缓存使用 Edwards v2 和 P−1/PRP v5 两种标识，按设备、指数、FFT 形状和完整编译配方缓存。缓存默认为仓库或程序目录下的 `cache/kernel`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定共享位置。PRPLL 实测按设备、`ntt_type`、测量指数、`naf_window` 和 `batch` 独立保存。每行记录获选的 `fft`、`prpll_uses`、`graph_bits` 和 `l2_persist`。测量指数参与生产选型的邻近排序。后端核对配方的指数范围，按当前指数重新生成常量表。
 
 CUDA 生产表按 GPU 型号写成格式 30，旧档和本机历史库继续支持格式 8～29。`[ntt].matrix` 的 Edwards 和 Montgomery 行以整数写入 `ntt_type`。`[pm1.stage1].matrix` 同样写入整数，与 `pm1_type` 一致。读取旧档时，`stage1_prpll` 对应 71，Goldilocks 和 CRT 的文字名称对应各自的数值。Stage2 的卷积汇总仍用 `stage2_convolution` 标识。
 

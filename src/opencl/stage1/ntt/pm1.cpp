@@ -120,6 +120,7 @@ void ecm_prpcf::select_gpu_batch(GpuOptions& config, const std::vector<unsigned>
     MersenneOptions plan;
     plan.exponent = exponents.front();
     plan.type = config.type ? config.type : 71;
+    plan.length = config.ntt.length;
     plan.pm1 = true;
     if (cached) plan = *cached;
     unsigned limit = cached ? unsigned(plan.batch) : config.ntt.max_batch_pm1;
@@ -162,10 +163,10 @@ static void with_prp_lane(unsigned p, const ecm_prpcf::GpuOptions& config, Fn us
     MersenneOptions plan;
     plan.exponent = p;
     plan.type = config.type ? config.type : 71;
+    plan.length = config.ntt.length;
     plan.pm1 = true;
     if (cached) plan = *cached;
     if (config.batch > 1) {
-        plan.length = config.ntt.length;
         plan.prpll_fft = config.ntt.prpll_fft;
         plan.prpll_uses = config.ntt.prpll_uses;
     }

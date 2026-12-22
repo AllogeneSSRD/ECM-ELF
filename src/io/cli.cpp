@@ -81,7 +81,8 @@ Queue input and Stage2 handoff:
     Pminus1=[AID,|N/A,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"known-factors"]
   Pminus1 uses the GPU NTT worker, saves a native Prime95 m file, and can resume a GpuOwl .p1.
   Supported Mersenne exponents are primes from )" << ecm_stage1::stage1_ntt_min_exponent
-              << " to " << ecm_stage1::pm1_ntt_max_exponent << R"(.
+              << " to " << ecm_stage1::prpll_max_exponent << R"( with PRPLL types 71/74.
+  Other P-1 types support at most )" << ecm_stage1::pm1_ntt_max_exponent << R"(.
   A zero B2 uses B1 times b2_ratio, including zero. stage2_after_factored enables handoff on a hit.
   ECM|ECM2 means either prefix. AID is optional: omit it, use N/A, or an empty field.
   A nonempty AID has 32 hexadecimal characters. ECM/ECM2 may also specify a numeric
@@ -113,7 +114,7 @@ GPU execution:
                        CUDA Goldilocks NTT: full 2^p-1 or a known-factor Mersenne assignment;
                        )" << ecm_stage1::stage1_ntt_min_exponent << " <= p <= "
               << ecm_stage1::stage1_ntt_max_exponent << R"(; Edwards or m0.
-                       CUDA FFT3161: Edwards through )" << ecm_stage1::pm1_ntt_max_exponent << R"( bits when an eligible shape fits.
+                       PRPLL types 71/74: Edwards through )" << ecm_stage1::prpll_max_exponent << R"( bits when an eligible shape fits.
                        Auto selects FFT3161 when Goldilocks exceeds its width or configured shape.
                        CUDA thread: Edwards through 1024 bits.
                        OpenCL: Edwards through 1024 bits or Montgomery PARAM3.

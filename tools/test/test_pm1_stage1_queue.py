@@ -8,8 +8,13 @@ from pathlib import Path
 
 
 def prime95_name(p):
+    if p >= 80000000:
+        return f"m{p}"
     if p >= 10000000:
-        return f"m{chr(ord('A') + p // 1000000 - 10)}{p % 1000000:06d}"
+        digits = f"{p % 1000000:06d}"
+        pos = (p >= 35000000) + (p >= 61000000)
+        letter = chr(ord("A") + p // 1000000 - 10 - pos * 25)
+        return f"m{digits[:pos]}{letter}{digits[pos:]}"
     return f"m{p:07d}"
 
 

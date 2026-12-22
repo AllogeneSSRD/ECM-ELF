@@ -13,7 +13,7 @@ inline unsigned ntt_arithmetic_bits(mpz_srcptr target, const Stage1Options& opti
         if (const auto type = ntt.edwards_crt_type())
             return p <= crt_edwards_cyclic_carry_limit && edwards_crt_packing(type,unsigned(p),ntt.length,ntt.bpw).has_value();
         if (const auto type = ntt.edwards_prpll_type())
-            return p <= pm1_ntt_max_exponent && edwards_prpll_width_supported(type,unsigned(p),ntt.length,ntt.bpw);
+            return prpll_width_supported(type,p,ntt.length,ntt.bpw);
         return p >= stage1_ntt_min_exponent && p <= stage1_ntt_max_exponent;
     };
     return mersenne_arithmetic_bits(target, options.identity, options.execution.ntt.allow_known_factors,

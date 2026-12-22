@@ -2366,7 +2366,7 @@ bool tune_windows(const Device& device, const ecm_stage1::Stage1Request& request
 } // namespace
 
 std::string tune_shape_descriptor(const Plan& plan) {
-    if (is_pm1_prpll(plan.pm1_type)) return ecm_stage1::prpll_shape_text(plan.pm1_type, plan.prpll_fft);
+    if (is_prpll_type(plan.pm1_type)) return ecm_stage1::prpll_shape_text(plan.pm1_type, plan.prpll_fft);
     const auto type = plan.edwards_crt_type ? plan.edwards_crt_type : plan.weighted ? plan.pm1_type : 0;
     const auto pfa = pfa_code(plan);
     auto shape = ecm_stage1::ntt_shape_text(type, plan.forward, pfa);
@@ -2378,8 +2378,8 @@ std::string ntt_pipeline(const Plan& plan) {
     if (plan.uses[ecm_stage1::NttUse::CrtDoubleShared] == 1) return "crt32,double-shared";
     if (plan.edwards_crt_type) return plan.dataflow & Edwards2XYFrequency ? "crt32,2xy+inverse" : "crt32";
     if (plan.pm1_type == pm1_goldilocks_m61) return "goldilocks+m61+crt";
-    if (plan.pm1_type == pm1_prpll_3161) return "prpll-fft3161";
-    if (plan.pm1_type == pm1_prpll_323161) return "prpll-fft323161-guarded";
+    if (plan.pm1_type == prpll_3161) return "prpll-fft3161";
+    if (plan.pm1_type == prpll_323161) return "prpll-fft323161-guarded";
     std::string pipeline;
     const auto add = [&](unsigned mask, const char* name) {
         if (!(plan.dataflow & mask)) return;
@@ -2434,7 +2434,7 @@ std::optional<Pm1BatchPlan> tuned_pm1_prpll_batch(const Device& device, const st
     std::map<unsigned,std::map<unsigned,CandidateBatch>> candidates;
     for (const auto& row:db.pm1_stage1) {
         const auto type=unsigned(pt::optional_uint(row,"pm1_type",1));
-        if (!is_pm1_prpll(type) || (!select_tuned_type && type!=base.type_pm1)) continue;
+        if (!is_prpll_type(type) || (!select_tuned_type && type!=base.type_pm1)) continue;
         const auto batch=unsigned(uint(row,"batch"));
         const auto reference=unsigned(uint(row,"reference_bits"));
         const auto max_exp=unsigned(uint(row,"max_exp"));
@@ -2653,7 +2653,7 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
         if (device) return tuned_pm1_prpll_batch(*device,exponents,weighted,db,select_tuned_type,choice,{},0,report_selection);
         return {};
     };
-    if (is_pm1_prpll(base.type_pm1)) {
+    if (is_prpll_type(base.type_pm1)) {
         if (auto tuned=prpll()) return std::move(*tuned);
         const auto plan=pm1_prpll_plan(index,exponents.front(),weighted);
         Pm1BatchPlan selected{1,1,weighted,{}};
@@ -2692,12 +2692,12 @@ Measurement measure_pm1(const Device& device, unsigned p, const Stage1NttOptions
     probe_options.max_batch=batch;
     Pm1Sample::References* references=nullptr;
     const auto probe_lane=[&](Plan& plan,const Pm1Probe& probe,unsigned lane) {
-        if (!is_pm1_prpll(options.type_pm1)) return pm1_probe_lane(device.index,p,options,plan,probe);
+        if (!is_prpll_type(options.type_pm1)) return pm1_probe_lane(device.index,p,options,plan,probe);
         auto* check=references && lane<references->size() ? &(*references)[lane] : nullptr;
         return pm1_prpll_probe(device.index,p,probe_options,plan,probe,lane,check);
     };
     const auto dry=probe_lane(m.plan,{},0);
-    if (is_pm1_prpll(options.type_pm1)) {
+    if (is_prpll_type(options.type_pm1)) {
         references=&sample.checks.at(std::max(1u,m.plan.window)-1);
         constexpr size_t budget = (64u<<20)/pm1_max_graph_bits;
         const auto count=std::min<size_t>(batch,budget/(((p+31)/32)*sizeof(uint32_t)));
@@ -2715,7 +2715,7 @@ Measurement measure_pm1(const Device& device, unsigned p, const Stage1NttOptions
                     Plan plan;
                     return probe_lane(plan,[&](auto stream,const auto& step) {
                         group.measure(lane,stream,step,std::max(1u,plan.window),repeats,target_ms,initial_free,
-                                      sample.bits,options.type_pm1==pm1_prpll_323161 ? sample.chunk : UINT_MAX);
+                                      sample.bits,options.type_pm1==prpll_323161 ? sample.chunk : UINT_MAX);
                     },lane);
                 } catch (...) { group.cancel(std::current_exception()); throw; }
             }));
@@ -3061,10 +3061,12 @@ PrpllUseTiming prpll_use_timing(const Measurement& sample) {
 }
 
 template<class Current, class Measure>
-void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage1NttOptions& runtime,bool edwards,
+void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage1NttOptions& runtime,PrpllPlanKind kind,
                      Current current,Measure measure) {
+    const bool edwards = kind == PrpllPlanKind::Edwards;
+    const auto type = prpll_plan_type(runtime,kind);
     const bool fused_carry = !edwards && (runtime.window>1 ||
-        (runtime.type_pm1==pm1_prpll_323161 && runtime.window==1));
+        (type==prpll_323161 && runtime.window==1));
     std::map<std::string,std::optional<PrpllUseTiming>> measurements;
     bool measured=false;
     const auto scan=[&](const PrpllUseAxis& axis) {
@@ -3115,7 +3117,7 @@ void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage
         ecm_log_accent(EcmLogAccent::Report,"prpll_use_best: axis=%s option=%s iter_per_s=%.3f use=\"%s\"\n",
                        label,option.c_str(),result.rate,winner.c_str());
     };
-    for (const auto& axis:prpll_use_axes(runtime.type_pm1,runtime.prpll_fft,fused_carry)) scan(axis);
+    for (const auto& axis:prpll_use_axes(type,runtime.prpll_fft,fused_carry)) scan(axis);
     check_pm1_tune_time(deadline);
     auto settled=runtime;
     settled.prpll_uses=current().first;
@@ -3123,8 +3125,7 @@ void tune_prpll_uses(const Device& device,unsigned p,double deadline,const Stage
     if (swizzle & 1) scan({"LDSSWIZ_W","LDSSWIZ_W",0,{0,1}});
     if (swizzle & 2) scan({"LDSSWIZ_H","LDSSWIZ_H",0,{0,1}});
     settled.prpll_uses=current().first;
-    const auto kind=edwards ? PrpllPlanKind::Edwards : PrpllPlanKind::Pm1;
-    const bool edwards_fused = edwards && runtime.type_pm1==pm1_prpll_3161;
+    const bool edwards_fused = edwards && type==prpll_3161;
     for (const auto& axis:prpll_register_axes(device.index,p,settled,fused_carry || edwards_fused,kind)) scan(axis);
     if (!measured) throw std::runtime_error("no native PRPLL -use variant passed tuning");
 }
@@ -3254,7 +3255,7 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
             peak=std::max(peak,rate);
         }
         if (batch==cap) break;
-        const bool dense=every_batch || batch<4 || (configured.type_pm1==pm1_prpll_323161 && batch<6);
+        const bool dense=every_batch || batch<4 || (configured.type_pm1==prpll_323161 && batch<6);
         const unsigned next=dense ? batch+1 : batch<8 ? batch+2 : batch*2;
         batch=std::min(cap,next);
     }
@@ -3264,7 +3265,7 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
         const auto batch=choose();
         const auto tune_uses=[&] {
             const auto runtime=samples.at(batch).options;
-            tune_prpll_uses(device,p,deadline,runtime,false,[&] {
+            tune_prpll_uses(device,p,deadline,runtime,PrpllPlanKind::Pm1,[&] {
                 const auto& current=samples.at(batch);
                 return std::pair{current.options.prpll_uses,prpll_use_timing(current.measurement)};
             },[&](std::string uses) {
@@ -3275,7 +3276,7 @@ bool tune_pm1_prpll(const Device& device,unsigned p,uint64_t b1,const ecm_stage1
             const auto winner=samples.at(batch).options;
             scan_runtime(batch,winner,true);
         };
-        const int fused_min=configured.type_pm1==pm1_prpll_323161 ? 1 : 2;
+        const int fused_min=configured.type_pm1==prpll_323161 ? 1 : 2;
         const bool started_fused=samples.at(batch).options.window>=fused_min;
         tune_uses();
         if (!started_fused && samples.at(batch).options.window>=fused_min) tune_uses();
@@ -3343,7 +3344,7 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
     if (grid.naf.first) throw std::invalid_argument("P-1 tune has no NAF window");
     auto base=pm1_options(task.execution.ntt);
     if (grid.prpll_type) base.type_pm1=grid.prpll_type;
-    const bool prpll_only=is_pm1_prpll(base.type_pm1);
+    const bool prpll_only=is_prpll_type(base.type_pm1);
     if (grid.batch.first>base.max_batch)
         throw std::invalid_argument("requested batch exceeds the effective P-1 limit (ntt_max_batch_pm1 or ntt_max_batch)");
     const auto device=device_info(task.execution.device_index,base.memory_mib);
@@ -3375,13 +3376,13 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
         }
     }
     if (!grid.exp.first) {
-        for (unsigned units:{1,2,3,4,6,7,8}) {
+        for (unsigned units : ecm_stage1::prpll_units) {
             const auto length=ecm_stage1::prpll_min_length*units;
             if (!grid.length.contains(length) || (base.length && base.length!=length)) continue;
             const auto same_length=[&](const auto& reference) { return reference.second==length; };
             if (std::any_of(reference_lengths.begin(),reference_lengths.end(),same_length)) continue;
             // Use a mixed-width PRPLL workload near 22 bits per word.
-            workloads[std::min(ecm_stage1::pm1_ntt_max_exponent,22*length)-1];
+            workloads[ecm_stage1::prpll_sample(length)];
         }
     }
 
@@ -3389,7 +3390,7 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
     for (auto& [p,groups]:workloads) {
         check_pm1_tune_time(deadline);
         auto bits=pm1_sample_bits(lcm.v,p);
-        if (!prpll_only) for (const unsigned type:{0u,1u}) {
+        if (!prpll_only && p <= ecm_stage1::pm1_ntt_max_exponent) for (const unsigned type:{0u,1u}) {
             auto options=base;
             options.type_pm1=type;
             options=pm1_options(options);
@@ -3404,7 +3405,7 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
             groups[{type,length}].push_back({shape->options,std::move(local)});
         }
 
-        for (const unsigned type:{pm1_prpll_3161,pm1_prpll_323161}) {
+        for (const unsigned type:{prpll_3161,prpll_323161}) {
             if (prpll_only && type!=base.type_pm1) continue;
             std::set<unsigned> lengths;
             for (const auto& recipe:prpll_recipes(type,p,base.length,base.bpw)) {
@@ -3532,14 +3533,14 @@ bool tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
     for (const auto& row : db.edwards_prpll)
         if (grid.length.contains(unsigned(ecm_stage2::tune::uint(row,"length")))) add_exp(unsigned(ecm_stage2::tune::uint(row,"reference_bits")));
     if (!grid.exp.first || grid.exp.first != grid.exp.last) {
-        for (unsigned multiplier : {1,2,3,4,6,7,8}) {
+        for (unsigned multiplier : prpll_units) {
             const unsigned length = prpll_min_length * multiplier;
             if (grid.length.contains(length) && (!configured.length || configured.length == length))
-                add_exp(std::min(pm1_ntt_max_exponent, 22*length));
+                add_exp(std::min(prpll_bounds(type, length, configured.bpw).max, prpll_sample(length)));
         }
     }
     if (exponents.empty())
-        throw std::invalid_argument("no FFT3161 exponent matches the requested tune range");
+        throw std::invalid_argument("no PRPLL exponent matches the requested tune range");
 
     TuneNafSamples samples(b1);
     const unsigned default_window = task.execution.naf_w ? unsigned(task.execution.naf_w) : 6u;
@@ -3619,7 +3620,6 @@ bool tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                 const auto& digits=block.digits.empty() ? naf_sample.digits : block.digits;
                 const EdwardsNaf naf{window,digits,seed,dict_budget,true};
                 auto options=configured;
-                options.type_pm1=type;
                 options.length=prpll_recipe_length(candidate.fft);
                 options.window=graph;
                 options.prpll_l2=l2;
@@ -3750,7 +3750,7 @@ bool tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
                     tune_runtime(candidate,nullptr);
                     if (best) {
                         const auto runtime=best->options;
-                        if (!runtime_probe) tune_prpll_uses(device,p,deadline,runtime,true,[&] {
+                        if (!runtime_probe) tune_prpll_uses(device,p,deadline,runtime,PrpllPlanKind::Edwards,[&] {
                             return std::pair{best->choice.uses,prpll_use_timing(best->sample)};
                         },[&](std::string uses) -> std::optional<PrpllUseTiming> {
                             auto tested=measure({candidate.fft,std::move(uses)},runtime.window,runtime.prpll_l2,grid.fine_repeats);
@@ -4159,12 +4159,12 @@ void append_crt_tune_lengths(std::vector<TuneSize>& plan, const Stage1NttOptions
 void append_prpll_tune_lengths(std::vector<TuneSize>& plan, const Stage1NttOptions& base,
                                const ecm_stage1::NttTuneGrid& grid,unsigned type) {
     using namespace ecm_stage1;
-    for (unsigned units : {1u,2u,3u,4u,6u,7u,8u}) {
+    for (unsigned units : prpll_units) {
         const auto length = prpll_min_length * units;
         if (!grid.length.contains(length) || (base.length && base.length != length)) continue;
-        const auto bounds = prpll_3161_bounds(length,base.bpw);
-        const auto limit = type == 71 ? bounds.max : std::min(pm1_ntt_max_exponent,length * (base.bpw ? base.bpw : 54u));
-        const auto p = std::min(limit,grid.exp.last ? grid.exp.last : 22 * length);
+        const auto bounds = prpll_bounds(type, length, base.bpw);
+        const auto limit = bounds.max;
+        const auto p = std::min(limit,grid.exp.last ? grid.exp.last : prpll_sample(length));
         if (p >= bounds.min && grid.exp.contains(p) && !prpll_recipes(type,p,length,base.bpw).empty())
             plan.push_back({limit,p,{},std::nullopt,length,type});
     }

@@ -16,21 +16,25 @@ Stage1 可直接执行 `PRP=` 或 `PRPDC=`。设置 `[stage1].prp_cf_auto = true
 Pminus1=1,2,400381,-1,500,1000
 ```
 
-完整语法为 `Pminus1=[AID,|N/A,][FFT2=length,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"factors"]`。`Pfactor=` 须先在[生成器](GUI_V2.md#generator-pm1)中转换。p 取 32 至 20,971,520 范围内的素数，B1 取 2 至 5,000,000,000。GPU NTT 在完整 M=2ᵖ−1 上计算 3 的 2p·lcm(1,…,B1) 次幂。CPU GMP 对 x−1 和剥离原有已知因子后的余因子求 GCD。完成记录位于 worker 的 finished 文件，包括本轮找到的真因子或 `gcd=target`。 [CUDA 调优](TUNE.md#pm1-stage1-tune) · [OpenCL 调优](TUNE.md#opencl-stage1)
+完整语法为 `Pminus1=[AID,|N/A,][FFT2=length,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"factors"]`。`Pfactor=` 须先在[生成器](GUI_V2.md#generator-pm1)中转换。p 取 32 至 260,046,848 范围内的素数，超过 20,971,520 时需要 PRPLL 类型 71 或 74，B1 取 2 至 5,000,000,000。GPU NTT 在完整 M=2ᵖ−1 上计算 3 的 2p·lcm(1,…,B1) 次幂。CPU GMP 对 x−1 和剥离原有已知因子后的余因子求 GCD。完成记录位于 worker 的 finished 文件，包括本轮找到的真因子或 `gcd=target`。 [CUDA 调优](TUNE.md#pm1-stage1-tune) · [OpenCL 调优](TUNE.md#opencl-stage1)
 
-连续的 `Pminus1` 可按相同 NTT 长度并发执行，任务独立交接后从队列补位。用 `ecm_cuda -tune "pm1,exp=400381,batch=1-4"` 测量本机的批量和执行形状。批量选择、补位规则、计时口径和矩阵字段见 [P−1 Stage1 调优](TUNE.md#pm1-stage1-tune)。
+连续的 `Pminus1` 可按相同 NTT 长度并发执行，任务独立交接后从队列补位。用 `ecm -tune "pm1,exp=400381,batch=1-4"` 测量本机的批量和执行形状。批量选择、补位规则、计时口径和矩阵字段见 [P−1 Stage1 调优](TUNE.md#pm1-stage1-tune)。
 
-省略 `ntt_type_pm1` 时，生产 worker 从适用的调优记录选择后端，加权 Goldilocks 作为缺省路径。显式设置 `ntt_type_pm1 = 1` 固定加权 Goldilocks，`0` 固定线性 Goldilocks，支持与本地线性 NTT 相同的长度和系数界。设置 `ntt_type_pm1 = 12` 可启用 Goldilocks + M61 CRT。类型 12 的范围为 128–20,971,520 位，支持 2 的幂和三平面长度，按精确系数界选择最短长度。它使用单任务 worker 和最多 4 位的 Graph，沿用相同的 Gerbicz 检查点、B1 扩展和交接流程。[布局与调优](TUNE.md#pm1-stage1-tune)
+省略 `ntt_type_pm1` 时，生产 worker 从适用的调优记录选择后端，没有适用记录时，指数不超过 20,971,520 用加权 Goldilocks，更大的指数默认用 71。显式设置 `ntt_type_pm1 = 1` 固定加权 Goldilocks，`0` 固定线性 Goldilocks，支持与本地线性 NTT 相同的长度和系数界。设置 `ntt_type_pm1 = 12` 可启用 Goldilocks + M61 CRT。类型 12 的范围为 128–20,971,520 位，支持 2 的幂和三平面长度，按精确系数界选择最短长度。它使用单任务 worker 和最多 4 位的 Graph，沿用相同的 Gerbicz 检查点、B1 扩展和交接流程。[布局与调优](TUNE.md#pm1-stage1-tune)
 
-可选的 CUDA 后端 `ntt_type_pm1 = 71` 和 `74` 分别使用内建 PRPLL FFT3161、FFT323161。Worker 从当前指数和已测配方生成计划，缓存缺失时在进程内编译 CUDA 内核并生成常量表。类型 71 使用保守 CRT 容量界。类型 74 使用 PRPLL 指数上限并检查 FP32 恢复的商和舍入残差。数值超限或反复 Gerbicz 失败时，该任务从最后一个已校验点切换到 Goldilocks。同一计划配方可用于符合容量界的不同指数，按兼容调优记录并发并补位。每条流独立携带余数、进位保护标志和检查点。 [调优方式](TUNE.md#pm1-stage1-tune)
+CUDA 和 OpenCL 的 `ntt_type_pm1 = 71` 和 `74` 分别使用内建 PRPLL FFT3161、FFT323161。Worker 从当前指数和已测配方生成计划。CUDA 缓存缺失时在进程内编译内核并生成常量表。类型 71 使用保守 CRT 容量界。类型 74 使用 PRPLL 指数上限并检查 FP32 恢复的商和舍入残差。CUDA 在数值超限或反复 Gerbicz 失败时从最后一个已校验点恢复，指数不超过 20,971,520 时切换到 Goldilocks，更大的指数切换到 71。OpenCL 在 74 的数值保护触发时切换到 71。同一计划配方可用于符合容量界的不同指数，按兼容调优记录并发并补位。每条流独立携带余数、进位保护标志和检查点。 [调优方式](TUNE.md#pm1-stage1-tune)
 
-两种 PRPLL 后端支持 128K、256K、384K、512K、768K、896K 和 1024K（K=1024）。`ntt_length` 填写点数，例如 896K 填 `917504`。可用指数仍取决于各计划的容量界和 P−1 的指数上限。 [调优与计划变体](TUNE.md#pm1-stage1-tune)
+<a id="prpll-range"></a>
+
+**PRPLL 范围。** Edwards、PRP 和 P−1 共用 22 档 PRPLL 长度。令 K = 1024，长度为 128K × 2ᵏ × r，其中 k 为非负整数，r 取 1、3、7、9、11，最大 8192K。建议保持 `ntt_length = 0` 自动选型。手动指定时填写点数，例如 5632K 填 `5767168`。Edwards 的 NAF 字典还需单独满足显存预算。
+
+可用长度还取决于指数、短进位、计划容量和显存。对长度 N，71 要求 2⌈p/N⌉ + ⌈log₂ N⌉ + 5 ≤ 90。8192K 对应每个系数最多 31 位，因此两型共用的任务上限取 31 × 8192K，给 74 保留精确恢复路径。74 还要通过具体 PRPLL 变体的指数检查。 [调优与计划变体](TUNE.md#pm1-stage1-tune)
 
 批内每条任务完成后即可写入 `finished` 并尝试交接。同批其他任务仍在计算或因安全停止留下断点时，已完成的任务仍会提交。交接受阻的任务各自保留回执，重启后重试。
 
 运行中，`pm1_stage1_progress` 按 `p` 和 `lane` 分别记录每条任务的已验证 iter、目标 iter、百分比、iter/s 和 ETA。`throughput` 为当前总吞吐量，`s_per_curve` 为当前任务的总迭代量除以吞吐量。每条任务的开始、断点、结果及交接另有日志。续算和多任务 ETA 的口径见 [P−1 进度显示](GUI_V2.md#pm1-progress)。
 
-**存档。** 每个完成的任务都在 ecm.toml 同目录下的 `pm1/M<p>-B1-<B1>/` 留存一份原生 Prime95 `m…` 端点，新写文件使用 v8。 1000 万位起使用 Prime95 的字母编码文件名，例如 M20000003 写为 `mK000003`。读取时兼容过去的十进制文件名。若配置了不同的接收目录，接收端与本地存档逐字节一致。运行中 `p1-<p>/` 存放 GpuOwl 断点，可与参考版 PRPLL（`6dd6dd5`）在相同 p、B1 下双向续算。定期保存和停止时使用通过 Gerbicz 校验的块末余数。完成端点写入后，会清理 `p1-<p>/`、`extension.pm1` 和 `extension.progress`，工作进程的锁文件可留存。若扩展先算完旧 B1，旧端点也归档到对应本地目录，供后续使用。
+**存档。** 每个完成的任务都在 ecm.toml 同目录下的 `pm1/M<p>-B1-<B1>/` 留存一份原生 Prime95 `m…` 端点，新写文件使用 v8。指数从 1000 万到不足 8000 万时使用 Prime95 的字母编码，例如 M20000003 写为 `mK000003`，读取时也接受十进制文件名。指数达到 8000 万时直接使用十进制，例如 `m150000083`。若配置了不同的接收目录，接收端与本地存档逐字节一致。运行中 `p1-<p>/` 存放 GpuOwl 断点，可与参考版 PRPLL（`6dd6dd5`）在相同 p、B1 下双向续算。定期保存和停止时使用通过 Gerbicz 校验的块末余数。完成端点写入后，会清理 `p1-<p>/`、`extension.pm1` 和 `extension.progress`，工作进程的锁文件可留存。若扩展先算完旧 B1，旧端点也归档到对应本地目录，供后续使用。
 
 **调大 B1。** 直接增大 worktodo 原行的 B1，保留其余字段。worker 优先恢复目标 B1 的进度；有较小 B1 的未完成本地断点时，先完成断点记录的指数，再扩展到目标 B1。运行中修改同样生效：写入完成记录前，worker 重新读取所属队列，能唯一识别这次增大时保留旧端点，仅按新 B1 记录完成和交接。若在交接等待期间增大 B1，已写入的旧 B1 完成记录保留，仍待投递的旧任务由新 B1 取代。
 
@@ -303,7 +307,7 @@ linear 和 weighted 按各自 NTT 长度估算每条曲线的工作区和 NAF �
 
 ### Edwards PRPLL（type 71、74）
 
-Edwards 的 `ntt_convolution = "auto"` 在指数超过 Goldilocks 的容量，或显式长度超过 Goldilocks 上限时，选择可用的 FFT3161 形状。`"prpll-3161"` 或 `"71"` 固定精确 FFT3161，`"prpll-323161"` 或 `"74"` 固定带数值保护的 FFT323161。最低 128K 长度的指数下限为 1,310,720。ECM 上限为 20,971,520 位，各形状按短进位下限、算术容量和显存条件准入。两种后端均支持完整梅森数和已启用的梅森余因子承载。
+Edwards 的 `ntt_convolution = "auto"` 在指数超过 Goldilocks 的容量，或显式长度超过 Goldilocks 上限时，选择可用的 FFT3161 形状。`"prpll-3161"` 或 `"71"` 固定精确 FFT3161，`"prpll-323161"` 或 `"74"` 固定带数值保护的 FFT323161。最低 128K 长度的指数下限为 1,310,720。Edwards PRPLL 的梅森承载指数上限为 260,046,848，最长 8192K。各形状按[短进位下限、算术容量](#prpll-range)和显存条件准入。两种后端均支持完整梅森数和已启用的梅森余因子承载。Edwards 使用自己的 NAF 调优记录，见[计算链和表的对应关系](../architecture/NTT.md#prpll-的选型与调优边界)。
 
 两种类型均可在独立 CUDA 流上并行推进同批多条曲线。GPU 生成奇数倍点、构造分母乘积树并归一化，在主机用 GMP 求逆检查根。`edwards_naf_window_bits = 0` 使用兼容的实测窗口，缺失时用 w6。`ntt_window_bits = 0` 使用直接提交。Type 74 在回读坐标和保存检查点前核对 FP32 保护状态，超限时从最后一次已保存的游标或批次起点改用 type 71。NAF 检查点可在两种 PRPLL 和 Goldilocks 后端之间恢复，只要指数、窗口和批量符合接收后端的范围。x-only 活动批次继续由 Goldilocks 恢复。 [批量选型和调优文件](TUNE.md#edwards-prpll-调优)
 

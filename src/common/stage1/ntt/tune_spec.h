@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ecm/stage1/ntt_options.h"
+#include "ecm/stage1/prpll_length.h"
 
 #include <charconv>
 #include <cmath>
@@ -36,7 +37,7 @@ inline void parse_ntt_tune_spec(std::string spec, NttTuneGrid& grid) {
             throw std::invalid_argument("expected unique key=value in tune");
         const auto value = eq == field.npos ? "1" : field.substr(eq + 1);
         const auto number = [&](std::string_view s, unsigned lo, unsigned hi) {
-            const bool scaled_length = key == "length" && !s.empty() && s.back() == 'k';
+            const bool scaled_length = key == "length" && !s.empty() && (s.back() == 'k' || s.back() == 'K');
             if (scaled_length) s.remove_suffix(1);
             const unsigned scale = scaled_length ? 1024 : 1;
             unsigned n = 0;
@@ -61,13 +62,13 @@ inline void parse_ntt_tune_spec(std::string spec, NttTuneGrid& grid) {
         if (key == "type") {
             if (grid.pm1) {
                 const auto type = number(value, 0, 74);
-                if (type != 71 && type != 74) throw std::invalid_argument("P-1 tune type must be 71 or 74");
+                if (!is_prpll_type(type)) throw std::invalid_argument("P-1 tune type must be 71 or 74");
                 grid.prpll_type = type;
             } else {
                 for (size_t start = 0;;) {
                     const auto separator = value.find(':', start);
                     const auto type = number(value.substr(start, separator - start), 0, 74);
-                    if (type != 0 && type != 1 && type != 13 && type != 20 && type != 21 && type != 71 && type != 74)
+                    if (type != 0 && type != 1 && type != 13 && type != 20 && type != 21 && !is_prpll_type(type))
                         throw std::invalid_argument("ECM tune types are 0, 1, 13, 20, 21, 71 and 74");
                     if (!grid.types.empty() && grid.accepts_type(type))
                         throw std::invalid_argument("duplicate ECM tune type");
@@ -95,8 +96,9 @@ inline void parse_ntt_tune_spec(std::string spec, NttTuneGrid& grid) {
         else if (value.empty()) {
             if (key != "exp" && key != "length" && key != "naf" && key != "batch" && key != "time" && key != "repeat")
                 throw std::invalid_argument("unknown tune field: " + key);
-        } else if (key == "exp") grid.exp = range(stage1_ntt_min_exponent, pm1_ntt_max_exponent);
-        else if (key == "length") grid.length = range(2, pm1_ntt_max_length);
+        } else if (key == "exp")
+            grid.exp = range(stage1_ntt_min_exponent, prpll_max_exponent);
+        else if (key == "length") grid.length = range(2, prpll_max_length);
         else if (key == "naf") grid.naf = value == "0" ? TuneRange{} : range(2, 12);
         else if (key == "batch") {
             grid.batch = range(1, stage1_ntt_max_curves);
@@ -118,6 +120,9 @@ inline void parse_ntt_tune_spec(std::string spec, NttTuneGrid& grid) {
         if (end == spec.npos) break;
         pos = end + 1;
     } while (true);
+    if (!grid.pm1 && !grid.types.empty() && !grid.accepts_type(prpll_3161) && !grid.accepts_type(prpll_323161) &&
+        (grid.exp.last > pm1_ntt_max_exponent || grid.length.last > pm1_ntt_max_length))
+        throw std::invalid_argument("large Mersenne tune ranges require type 71 or 74");
     if (grid.penalty >= 0) {
         if (grid.batch_policy.empty()) grid.batch_policy = "balanced";
         if (grid.batch_policy != "balanced") throw std::invalid_argument("penalty requires policy=balanced");

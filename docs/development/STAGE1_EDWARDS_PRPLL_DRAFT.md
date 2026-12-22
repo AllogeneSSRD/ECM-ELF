@@ -32,3 +32,20 @@ Graph、直接提交、字典显存回退、双向恢复及余因子用例与 Go
 ## 内建编译参数搜索
 
 Edwards 和 P−1 使用同一个内建规划器。FFT 形状筛选完成后，调优逐项改变编译参数，并核对候选的结果余数。获选配方由 FFT 字符串与规范化的 `-use` 参数组成，可在空缓存目录重建。调用序列、内核和常量缓存按当前设备与指数生成。计划从 V4 开始由内建路径写入，P−1 type 74 的 FP32 保护包含在内建进位内核中。 [调优使用](../usage/TUNE.md)
+
+## PRPLL 形状与大指数验证
+
+Edwards、P−1 和 PRP 复用 71/74 的形状枚举和容量判断，测量按工作负载隔离。见[调优边界](../architecture/NTT.md#prpll-的选型与调优边界)。指数上限 260,046,848 属于任务准入条件，具体计划仍要满足变体上限与显存预算。
+
+对照 [PRPLL 源码](https://github.com/gwoltman/gpuowl/compare/6dd3d86112bc40f74fb4d280b830eae5c847b07d...b621749defea43d3c0c1279bd7d5639f1d75994f)，同步权重表和尾部乘数读取。上游 6adfc24 在两域、三域之间复用部分队列和 L2 参数。此处保留本地各计算链的候选评分。第三队列和并行编译会影响捕获期间的流依赖与编译状态，尚未引入。上游的 P−1 调优入口删减不适用于本地 PRP 复用模式。
+
+CUDA Edwards 原有 20 位前驱索引在长度超过 1024K 时截断。M57000011 首轮自动选型与 GMP 的存档 X 字段不同，M150000083 首轮 71 和 74 的 X 字段也不同。现用 24 位存前驱下标、6 位存本字位宽、2 位存相邻位宽差加一。修正适用于三处混合基数进位操作。
+
+本地证据位于 `data/experiments/prpll-edwards-wide/`，使用 `build_local/test/prpll-wide/ecm.exe` 及同目录模块，设备 1 为 RTX 4060 Laptop。以下只验证正确性，不作为性能样本。
+
+- `edwards-prpll-8c3dhsyg` 保留 GMP 参照和首次失败样本，`wave-vwccolji` 保留第二组失败样本。通过 `tools/test/test_stage1_edwards_prpll.py --wide-all` 的用例复测，沿用同一 GMP 存档。M57000011，sigma 26，B1 = B2 = 7，CUDA 与 OpenCL 的 auto、71、74 共六份存档逐字节一致。见 `check-cuda-57000011-ylv7tn1i` 和 `check-opencl-57000011-v1b6kym9`。
+- `weights-4fc6ehxk` 在 M1310723、B1 = 64 用合成 P−1 调优行验证 CUDA 71/74 的权重表模式 0、1、2 和兼容值 3，八份端点一致。`isolation-wm9my0k4` 在相同指数上放入带权重表标记的 P−1 行，并设置相反的 P−1 类型。两种 Edwards 类型都按自己的配置运行，未载入该标记。
+- `check-cuda-150000083-8w5lfrco` 在 M150000083、sigma 26、B1 = B2 = 7 上比较 CUDA 自动 71（5632K）和显式 74（3072K），两份存档逐字节一致。此处没有 GMP 参照。`direct-5167vvxf` 在 M1310723、B1 = B2 = 256 的 CUDA Graph 和直接执行均与 Goldilocks 端点一致。
+- `limit-0.101.0-6ocgv9cx` 使用 0.101.0 在 M260046847（距上限 1）上交叉验证。每组一条 Edwards 曲线，sigma 26，B1 = B2 = 7，NAF 窗口 2，15 列，batch 1，GMP 初始化。关闭调优文件，独立调优表保持不变。CUDA 和 OpenCL 自动选型均为 71（8192K），显式 74 均为 5632K。四份存档逐字节一致，状态为 `POINT`，重算校验和为 `583326848660172978`。目录内 `artifacts.json` 记录二进制指纹，`summary.json` 记录结果，各测试子目录保留日志和存档。
+- 复测入口为 `python -B tools/test/test_stage1_edwards_prpll.py --exe build_local/test/prpll-wide/ecm.exe --output data/experiments/prpll-edwards-wide --device 1 --near-limit`。本轮分进程错开运行四组用例，完成后使用同一检查函数核对存档。该入口默认串行执行。
+- TODO：用独立 CPU GMP 计算核对 M260046847 端点，并验证更长标量。上述短曲线不代表完整生产任务的用时和稳定性。

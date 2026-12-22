@@ -83,7 +83,7 @@ bool read_config(std::istream& input, const std::string& path, ParsedConfig& par
                              scratch.ntt_length == 192 || scratch.ntt_length == 384 ||
                              ecm_stage1::stage1_ntt_radix3(unsigned(scratch.ntt_length)) ||
                              ecm_stage1::stage1_ntt_supported_radix5(unsigned(scratch.ntt_length)) ||
-                             ecm_stage1::pm1_prpll_supported_length(unsigned(scratch.ntt_length))));
+                             ecm_stage1::prpll_supported_length(unsigned(scratch.ntt_length))));
                     else if (key == "ntt_bpw")
                         valid = scratch.ntt_bpw == 0 || scratch.ntt_bpw >= 16;
                     else if (key == "gpu_param")

@@ -4,7 +4,7 @@
 // Keep spelling and offsets so editing bounds never rewrites the assignment ID,
 // FFT hint, trial-factoring depth or quoted known factors by accident.
 #include "io/worktodo_selection.h"
-#include "ecm/stage1/ntt_length.h"
+#include "ecm/stage1/prpll_length.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -110,7 +110,7 @@ inline uint32_t local_exponent(const Row& row) {
     if (row.pfactor || row.k != "1" || row.b != "2" || row.c != "-1")
         throw std::runtime_error("local Pminus1 requires 1,2,p,-1");
     const auto p = static_cast<uint32_t>(ecm_config::bounded_integer(row.n, "Pminus1 exponent",
-        ecm_stage1::stage1_ntt_min_exponent, ecm_stage1::pm1_ntt_max_exponent));
+        ecm_stage1::stage1_ntt_min_exponent, ecm_stage1::prpll_max_exponent));
     for (uint32_t d = 2; d <= p / d; ++d)
         if (p % d == 0)
             throw std::runtime_error("Pminus1 requires a prime Mersenne exponent");

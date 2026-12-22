@@ -101,6 +101,14 @@ def exercise(exe, root):
                  ("--gpu-backend", "cuda", "--type", "0")]:
         run(29, 233, *args, code=1)
 
+    # Preflight must accept ordinary PRP and PRP-CF at wide exponents.
+    cases = "PRP=1,2,26600017,-1\nPRP=1,2,150000083,-1,99,0,\"300000167\"\nPRP=1,2,260046847,-1\n"
+    job = subprocess.run([exe, "prpcf", "--check"], cwd=root, input=cases, capture_output=True, text=True)
+    assert job.returncode == 0 and job.stdout.count("power=9") == 1 and job.stdout.count("power=10") == 2, job
+    job = subprocess.run([exe, "prpcf", "--check"], cwd=root, input="PRP=1,2,260046883,-1\n",
+                         capture_output=True, text=True)
+    assert job.returncode != 0 and "unsupported PRP exponent" in job.stderr, job
+
     # Normal verified points are durable without also rotating resume/backup.
     regular = root / "regular"
     run(7331, 458072843161, "--power", 5, "--cache", regular, "--keep-points", output=regular)

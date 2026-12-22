@@ -542,7 +542,7 @@ ntt_convolution = "auto"
 
 Type `string` · Range `[auto|linear|weighted|13|20|21|prpll-3161|prpll-323161]` · Worker override `[worker.N] ntt_convolution` · Level `advanced`.
 
-Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements. Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. 21 selects 2683625473 + 3984986113 weighted CRT. Auto considers type 21 at lengths where it enables four-way fusion at a higher exponent than type 20. CRT exponent limits depend on length, digit width and the coefficient bound. prpll-3161 (71) selects exact FFT3161. prpll-323161 (74) selects guarded FFT323161. Both create plans automatically and run multiple Edwards curves when the batch fits.
+Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements. Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. 21 selects 2683625473 + 3984986113 weighted CRT. Auto considers type 21 at lengths where it enables four-way fusion at a higher exponent than type 20. CRT exponent limits depend on length, digit width and the coefficient bound. prpll-3161 (71) selects exact FFT3161. prpll-323161 (74) selects guarded FFT323161. Both support Mersenne carriers up to 260046848 bits and 8192K points, subject to the plan and memory limits.
 
 ### ntt_curve_init
 
@@ -560,9 +560,9 @@ Edwards CUDA NTT curve initialization. auto tries gpu[512K:], gwnum[64K:], gmp i
 ntt_length = 0
 ```
 
-Type `int` · Range `0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)` · Worker override `[worker.N] ntt_length` · Level `advanced`.
+Type `int` · Range `0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or PRPLL lengths from 131072 to 8388608 (PRPLL)` · Worker override `[worker.N] ntt_length` · Level `advanced`.
 
-Transform length. Zero derives safe lengths or uses the exported PRPLL shape. Goldilocks lengths above 524288 are for P-1 only. Native radix-3 and radix-5 require weighted convolution. PRPLL supports 917504-point plans.
+Transform length. Zero derives safe lengths or uses the exported PRPLL shape. Goldilocks lengths above 524288 are for P-1 only. Native radix-3 and radix-5 require weighted convolution. Edwards, P-1 and PRP types 71 and 74 support 128K times a power of two times 1, 3, 7, 9 or 11, up to 8192K.
 
 ### ntt_max_batch
 
@@ -664,7 +664,7 @@ ntt_type_pm1 = 1
 
 Type `int` · Range `0|1|12|71|74` · Worker override `[worker.N] ntt_type_pm1` · Level `advanced`.
 
-P-1 Stage1 NTT type for CUDA and OpenCL. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 use native PRPLL FFT3161 and guarded FFT323161 plans.
+P-1 Stage1 NTT type for CUDA and OpenCL. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 use native PRPLL FFT3161 and guarded FFT323161 plans. Above 20971520 bits omit this option for automatic P-1 selection or choose 71 or 74.
 
 ### ntt_warp_tail
 

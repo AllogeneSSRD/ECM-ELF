@@ -112,7 +112,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage1","ntt_batch_max_latency_factor","double","<x:R,finite,x=0 or x>=1>","stage1","ntt_batch_max_latency_factor","",false},
     {"stage1","ntt_batch_target_percent","int","[1,100]","stage1","ntt_batch_target_percent","",false},
     {"stage1","ntt_memory_mib","int","[0,1048576]","stage1","ntt_memory_mib","",false},
-    {"stage1","ntt_length","int","0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or 917504 (PRPLL)","stage1","ntt_length","",false},
+    {"stage1","ntt_length","int","0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or PRPLL lengths from 131072 to 8388608 (PRPLL)","stage1","ntt_length","",false},
     {"stage1","ntt_bpw","int","0 or [16,31]","stage1","ntt_bits_per_word","",false},
     {"stage1","ntt_profile","int","[0|1|2]","stage1","ntt_profile","",false},
     {"stage1","ntt_tile","int","[0,12]","stage1","ntt_tile","",false},

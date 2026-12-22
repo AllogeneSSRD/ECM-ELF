@@ -19,7 +19,23 @@ Stage1 的计划日志用 `pipeline` 标出主要融合路径。需要核对下�
 
 Solinas 型这一组按已登记素数的低权重形式识别，具体内核可以使用通用 Montgomery 归约。KoalaBear 为 $2^{31}-2^{24}+1$，Teddy Bear 为 $2^{31}+2^{30}+1$。普通素数 CRT 这一组按登记的模数对识别。 [Solinas 的低权重模数](https://cacr.uwaterloo.ca/techreports/1999/corr99-39.pdf) · [模素数与系数界](NTT_PRIME_SELECTION.md)
 
-以 BabyBear、KoalaBear、Teddy Bear、Polar Bear 为固定集合，按两两 CRT 模数乘积升序，KoalaBear + Teddy Bear 是第三对，对应 `13`。类型号逐项登记，已有的 `12` 继续指 Goldilocks + M61，今后增加素数也沿用已分配编号。 [生产配置](../../config/ecm_options.json#L1195) · [P−1 CRT 编号](../../src/cuda/stage1/ntt/pm1_crt.h#L7) · [PRPLL 编号](../../src/cuda/stage1/ntt/pm1_prpll.h#L7)
+以 BabyBear、KoalaBear、Teddy Bear、Polar Bear 为固定集合，按两两 CRT 模数乘积升序，KoalaBear + Teddy Bear 是第三对，对应 `13`。类型号逐项登记，已有的 `12` 继续指 Goldilocks + M61，今后增加素数也沿用已分配编号。 [生产配置](../../config/ecm_options.json#L1195) · [P−1 CRT 编号](../../src/cuda/stage1/ntt/pm1_crt.h#L7) · [PRPLL 编号](../../include/ecm/stage1/prpll_length.h)
+
+### PRPLL 的选型与调优边界
+
+Edwards、P−1 和 PRP 共用可行的变换形状。吞吐数据按实际计算链使用。即便指数、GPU 和类型相同，Edwards 的每列操作数也随 NAF 窗口和非零数字分布变化，无法从 P−1 的每秒指数位数推算每秒曲线列数。
+
+| 计算链 | 入口 | CUDA 调优记录 | OpenCL 调优记录 |
+| --- | --- | --- | --- |
+| Edwards NAF | `ntt_convolution` | `[ntt].matrix` 中的 Edwards 行，PRPLL 载入 `edwards_prpll` | `[ntt.opencl].matrix` 中的 Edwards NAF 链，区分窗口和表示 |
+| P−1 Stage1 | `ntt_type_pm1` | `[pm1.stage1].matrix`，载入 `pm1_stage1` | `[ntt.opencl].matrix` 中的 `pm1` 链 |
+| PRP、PRP-CF | 队列沿用 P−1 的 71/74，独立命令使用 `--type` | 仅筛选 P−1 里的 PRPLL 计划 | 仅筛选同设备和指数的 `pm1` 记录，忽略 B1 |
+
+1. [任务规范化](../../src/io/normalize.cpp)判断曲线和梅森承载位宽。Edwards 自动模式在 Goldilocks 容量不足时尝试 71。显式类型仍需满足算术条件。
+2. [PRPLL 形状与容量](../../include/ecm/stage1/prpll_length.h)统一处理 71 和 74 的长度、短进位、可选位宽限制和参考指数。具体变体还要通过 PRPLL 容量检查。74 的 FP32 保护保留在执行层。
+3. [CUDA 计划](../../src/cuda/stage1/ntt/prpll_cache.cpp)按 `PrpllPlanKind` 选择类型来源和缓存身份。Edwards 单独捕获点运算需要的阶段，PRP 复用 P−1 的运算布局。[OpenCL](../../src/opencl/stage1/ntt/tune.cpp)用计算链、窗口、批量和变体匹配计划。最后按各自的工作区和显存预算决定批量。
+
+[实际范围与配置](../usage/STAGE1.md#prpll-range) · [调优与复用](../usage/TUNE.md#pm1-stage1-tune)
 
 ## Edwards Stage1 的 CRT 后端
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "prpcf.h"
 #include "cache.h"
+#include "ecm/stage1/prpll_length.h"
 #include "ownership.h"
 #include "io/prp_assignment.h"
 #include "io/json.h"
@@ -171,7 +172,7 @@ static std::string low(mpz_srcptr v, unsigned bits) {
 }
 
 static std::string target(const Options& o, Integer& m, Integer& f, Integer& c) {
-    if (o.p < 3 || !(o.p & 1) || o.p > ecm_stage1::pm1_ntt_max_exponent || o.power > 10)
+    if (o.p < 3 || !(o.p & 1) || o.p > ecm_stage1::prpll_max_exponent || o.power > 10)
         throw std::invalid_argument("unsupported PRP exponent or proof power");
     for (unsigned i=3; i<=o.p/i; i+=2)
         if (o.p%i == 0) throw std::invalid_argument("expected a prime exponent");

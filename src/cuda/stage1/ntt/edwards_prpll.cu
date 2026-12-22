@@ -6,6 +6,7 @@
 #include "prpll_cache.h"
 #include "prpll_plan_runtime.h"
 #include "ecm/platform/logging.h"
+#include "ecm/stage1/prpll_length.h"
 #include <cuda_runtime.h>
 #include <chrono>
 #include <cmath>
@@ -21,10 +22,27 @@ using Clock = std::chrono::steady_clock;
 using Word = int64_t;
 
 constexpr unsigned block_size = 256;
-constexpr unsigned predecessor_bits = 20;
+// Mixed-radix widths differ by at most one. Keep a 32-bit entry even
+// for 8192K words by encoding the predecessor's width as a biased delta.
+constexpr unsigned predecessor_bits = 24;
 constexpr unsigned predecessor_mask = (1u << predecessor_bits) - 1;
 constexpr unsigned width_bits = 6;
 constexpr unsigned width_mask = (1u << width_bits) - 1;
+constexpr unsigned delta_shift = predecessor_bits + width_bits;
+static_assert(ecm_stage1::prpll_max_length - 1 <= predecessor_mask && delta_shift + 2 <= 32);
+
+constexpr uint32_t pack_layout(unsigned prev, unsigned width, unsigned before) {
+    return prev | (width << predecessor_bits) | ((before + 1 - width) << delta_shift);
+}
+
+__host__ __device__ constexpr unsigned previous_width(uint32_t placement, unsigned width) {
+    return width - 1 + (placement >> delta_shift);
+}
+
+constexpr auto last_word = ecm_stage1::prpll_max_length - 1;
+static_assert((pack_layout(last_word, 54, 53) & predecessor_mask) == last_word);
+static_assert(previous_width(pack_layout(last_word, 54, 53), 54) == 53);
+static_assert(previous_width(pack_layout(last_word, 31, 32), 31) == 32);
 
 enum Register : unsigned { X, Y, Z, XX, YY, CC, Cross, E, F, G, H, T, Sum, DD, CurveD, Qx, Qy, Qdt, Qsum, Qz, register_count };
 
@@ -50,7 +68,7 @@ __global__ void combine(Word* out, const Word* a, const Word* b, const Word* c,
     const unsigned placement = layout[at];
     const unsigned previous = placement & predecessor_mask;
     const unsigned wide = (placement >> predecessor_bits) & width_mask;
-    const unsigned previous_wide = placement >> (predecessor_bits + width_bits);
+    const unsigned previous_wide = previous_width(placement, wide);
     const auto value = a[at] + b_sign * b[at] + c_sign * c[at];
     const auto before = a[previous] + b_sign * b[previous] + c_sign * c[previous];
     out[at] = balanced_word(value, before, wide, previous_wide);
@@ -64,7 +82,7 @@ __global__ void double_sums(Word* e, Word* f, Word* g, Word* h,
     const unsigned placement = layout[at];
     const unsigned previous = placement & predecessor_mask;
     const unsigned wide = (placement >> predecessor_bits) & width_mask;
-    const unsigned previous_wide = placement >> (predecessor_bits + width_bits);
+    const unsigned previous_wide = previous_width(placement, wide);
     const Word x = xx[at], y = yy[at], px = xx[previous], py = yy[previous];
     const Word sum = x + y, previous_sum = px + py;
     e[at] = balanced_word(2 * cross[at], 2 * cross[previous], wide, previous_wide);
@@ -116,7 +134,7 @@ __global__ void add_sums(Word* e, Word* f, Word* g, Word* h,
     const unsigned placement = layout[at];
     const unsigned previous = placement & predecessor_mask;
     const unsigned wide = (placement >> predecessor_bits) & width_mask;
-    const unsigned previous_wide = placement >> (predecessor_bits + width_bits);
+    const unsigned previous_wide = previous_width(placement, wide);
     const Word x = xx[at], y = yy[at], xy = cross[at];
     const Word px = xx[previous], py = yy[previous], pxy = cross[previous];
     const Word z = zz[at], c = sign * cc[at], pz = zz[previous], pc = sign * cc[previous];
@@ -182,7 +200,7 @@ struct SpectralPhases {
     SpectralPhases(const ecm_prpll::Plan& plan, const Session& gpu) {
         // The guarded plan's third spectrum makes the dictionary larger.
         // Keep its word dictionary in the range covered by the exact CRT.
-        if (plan.type == pm1_prpll_323161 && plan.geometry.coefficientBoundBits() <= 90) return;
+        if (plan.type == prpll_323161 && plan.geometry.coefficientBoundBits() <= 90) return;
         const auto& mul = plan.phases.at("multiply");
         const auto& sq = plan.phases.at("single1");
         const auto forward_middle = [](const Launch& launch) {
@@ -225,7 +243,7 @@ struct SpectralPhases {
         // Both square and multiply leave the two residues in the same layout
         // after the inverse middle passes. Reuse step1's in-place carry that
         // also performs the first forward pass of the next operation.
-        if (plan.type != pm1_prpll_3161) return;
+        if (plan.type != prpll_3161) return;
         const auto step = plan.phases.find("step1");
         if (step == plan.phases.end() || step->second.empty() || multiply.size() != 8) return;
         const auto& carry = step->second.back();
@@ -349,8 +367,10 @@ class Replay {
         std::vector<uint32_t> map(n);
         for (unsigned i = 0; i < n; ++i) {
             const unsigned prev = i ? i - 1 : n - 1;
-            map[physical[i]] = physical[prev] | (widths[i] << predecessor_bits) |
-                (widths[prev] << (predecessor_bits + width_bits));
+            if (widths[i] == 0 || widths[i] > width_mask ||
+                widths[prev] + 1 < widths[i] || widths[prev] > widths[i] + 1)
+                throw std::runtime_error("invalid Edwards PRPLL mixed-radix widths");
+            map[physical[i]] = pack_layout(physical[prev], widths[i], widths[prev]);
         }
         upload_bytes(layout.address, map.data(), layout.bytes);
         cuda(cuStreamSynchronize(gpu.stream), "finish Edwards PRPLL word layout");
@@ -1099,7 +1119,7 @@ DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<
         throw std::invalid_argument("invalid Edwards auxiliary scalar");
     PrpllCandidate candidate{};
     auto exact = options;
-    if (options.edwards_prpll_type() == pm1_prpll_323161) {
+    if (options.edwards_prpll_type() == prpll_323161) {
         exact.convolution = ecm_stage1::NttConvolution::Prpll3161;
         exact.length = exact.bpw = 0;
         exact.prpll_fft.clear();
@@ -1279,7 +1299,7 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
     description.bpw = candidate.bpw;
     description.max_exp = candidate.max_exp;
     description.window = options.window != 0;
-    description.source = candidate.type == pm1_prpll_323161 ? "prpll-323161" : "prpll-3161";
+    description.source = candidate.type == prpll_323161 ? "prpll-323161" : "prpll-3161";
     description.weighted = true;
     description.pm1_type = candidate.type;
     description.prpll_fft = candidate.fft;
@@ -1358,7 +1378,7 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
 
 Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
                       const ecm_stage1::Stage1NttOptions& options, const Control& control, unsigned samples) {
-    if (options.edwards_prpll_type() != pm1_prpll_323161 || control.sample_target_ms)
+    if (options.edwards_prpll_type() != prpll_323161 || control.sample_target_ms)
         return run_prpll_batch(device,p,curves,initial,naf,options,control,samples);
 
     auto guarded = control;

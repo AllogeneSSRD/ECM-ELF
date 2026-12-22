@@ -1099,9 +1099,8 @@ struct Profile {
             const auto bits=uint(sample,"reference_bits"), cap=uint(sample,"max_exp");
             const auto bound=uint(sample,"b1"), peak=uint(sample,"peak_bytes");
             const auto batch=uint(sample,"batch");
-            if (bits<ecm_stage1::stage1_ntt_min_exponent || bits>cap || cap>ecm_stage1::pm1_ntt_max_exponent ||
-                uint(sample,"length")>ecm_stage1::pm1_ntt_max_length ||
-                !ecm_stage1::pm1_prpll_supported_length(unsigned(uint(sample,"length"))) ||
+            const auto length=uint(sample,"length");
+            if (!ecm_stage1::prpll_tune_range(unsigned(type),length,bits,cap) ||
                 !batch || batch>ecm_stage1::stage1_ntt_max_curves || uint(sample,"graph_bits")>4 || uint(sample,"l2_persist")>1 ||
                 bound<2 || bound>5000000000ull || !peak || text(sample,"prpll_build_kernel").empty() ||
                 !(real(sample,"iter_per_s")>0))
@@ -1156,8 +1155,7 @@ struct Profile {
         const auto type=edwards_prpll_type(sample);
         if (!conditions.count(condition_id) || !type ||
             text(sample,"curve")!="edwards" || !batch || batch>ecm_stage1::stage1_ntt_max_curves || window<2 || window>12 ||
-            bits<ecm_stage1::prpll_short_carry_min_exponent || bits>cap || cap>ecm_stage1::pm1_ntt_max_exponent ||
-            len>ecm_stage1::pm1_ntt_max_length || !ecm_stage1::pm1_prpll_supported_length(unsigned(len)) ||
+            !ecm_stage1::prpll_tune_range(type,len,bits,cap) ||
             key.size()!=16 || key.find_first_not_of("0123456789abcdef")!=key.npos || fft.rfind(type==71 ? "1:" : "4:",0)!=0 ||
             uint(sample,"graph_bits")>1 || uint(sample,"l2_persist")>1 ||
             !uint(sample,"ntt_memory_bytes") || b1<2 || b1>5000000000ull || !steps || !(ms>0) ||
