@@ -484,10 +484,14 @@ inline bool separate_stage1_searches(const Fields& a,const Fields& b) {
     if (a.count("history_candidate")!=b.count("history_candidate")) return true;
     if (a.count("history_candidate") && (a.at("batch_scope")!=b.at("batch_scope") ||
         optional_uint(a,"sample_phase")!=optional_uint(b,"sample_phase"))) return true;
+    const bool runtime=is_runtime_stage1_ntt(a);
+    if (runtime!=is_runtime_stage1_ntt(b)) return true;
+    // Legacy Goldilocks observations can share a cap across arithmetic tiers.
+    if (runtime && text(a,"ntt_type")==weighted_ntt_type && text(b,"ntt_type")==weighted_ntt_type &&
+        stage1_min_exp(a)!=stage1_min_exp(b)) return true;
     if (edwards_crt_type(a) && edwards_crt_type(b) &&
-        (optional_uint(a,"reference_bits")!=optional_uint(b,"reference_bits") ||
-         optional_uint(a,"b1")!=optional_uint(b,"b1") ||
-         is_runtime_stage1_ntt(a)!=is_runtime_stage1_ntt(b))) return true;
+        ((!runtime && optional_uint(a,"reference_bits")!=optional_uint(b,"reference_bits")) ||
+         optional_uint(a,"b1")!=optional_uint(b,"b1"))) return true;
     return a.count("batch_search") && b.count("batch_search") &&
            a.at("batch_scope")!=b.at("batch_scope");
 }
@@ -1197,8 +1201,10 @@ struct Profile {
         sample.erase("owned_bytes");
         sample.erase("budget_limit_bytes");
         sample.erase("naf_memory_mb");
-        if(is_runtime_stage1_ntt(sample) && sample.count("arithmetic_bits"))
-            sample["reference_bits"]=sample.at("arithmetic_bits");
+        if(is_runtime_stage1_ntt(sample)) {
+            if(sample.count("arithmetic_bits"))sample["reference_bits"]=sample.at("arithmetic_bits");
+            sample.erase("bpw");
+        }
         validate_stage1_ntt(sample,false,model_row(sample));
         for(const char* field:{"arithmetic_bits","target_bits","lcm_multiplier","valid_curves"})
             sample.erase(field);

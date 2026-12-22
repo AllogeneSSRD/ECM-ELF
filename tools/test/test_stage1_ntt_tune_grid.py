@@ -235,12 +235,14 @@ def main():
         write_matrix(text, fields, [[r.get(k, "") for k in fields] for r in records])
         run("frontier_import_"+label, ["-tune", "length=8,naf=6,batch=1,time=0.01", "32"])
         stored = [r for r in rows() if r["length"] == timed["length"] and r["naf_window"] == 6]
-        assert {r["iter_per_s"] for r in stored} == {10, 100, 300, 500} and len(stored) == 4
+        assert sorted(r["iter_per_s"] for r in stored) == [10, 100, 299, 300, 300, 500]
         assert not next(r for r in stored if r["iter_per_s"] == 10).get("naf_memory_bytes")
-        assert all(r["reference_bits"] == 127 for r in stored if r["benchmark_kind"] == "stage1_runtime")
+        assert all(r["reference_bits"] == 127 and not r.get("bpw")
+                   for r in stored if r["benchmark_kind"] == "stage1_runtime")
         assert all(k not in stored[0] for k in ("arithmetic_bits", "target_bits", "lcm_multiplier", "valid_curves"))
         assert list(stored[0]).index("benchmark_kind") > list(stored[0]).index("naf_memory_bytes")
-        assert next(r for r in stored if r["iter_per_s"] == 300)["benchmark_kind"] == timed["benchmark_kind"]
+        assert {r["benchmark_kind"] for r in stored if r["iter_per_s"] == 300} == {
+            timed["benchmark_kind"], "stage1_runtime"}
     for ntt, naf, expected in ((3, 3, 8), (4, 3, 6), (4, 2, 8), (8, 2, 6)):
         log = run(f"frontier_select_{ntt}_{naf}", ["--param", "e", "-gpucurves", "1", "-sigma", "26", "32", "32"],
                   stdin="2^127-1\n", settings=f"ntt_profile = 1\nntt_memory_mib = {64*ntt}\nnaf_memory_mb = {naf}")

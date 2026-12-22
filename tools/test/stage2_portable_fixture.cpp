@@ -11,6 +11,59 @@ int main(int argc,char **argv) {
             std::cout<<'[';bool first=true;for(const auto *column:p::matrix_column_order){if(!first)std::cout<<',';first=false;std::cout<<p::quoted(column);}std::cout<<']';
         } else if(argc==2 && std::string(argv[1])=="--ntt-columns") {
             std::cout<<'[';bool first=true;for(const auto *column:p::ntt_matrix_column_order){if(!first)std::cout<<',';first=false;std::cout<<p::quoted(column);}std::cout<<']';
+        } else if(argc==2 && std::string(argv[1])=="--stage1-observation-merge") {
+            using ecm_stage2::tune::Fields;
+            struct Layout {
+                const char *type, *length, *cap, *bits, *radix, *flow;
+            };
+            const Layout layouts[] = {
+                {p::linear_ntt_type,"512","7140","5000","4","0"},
+                {p::weighted_ntt_type,"256","7040","5000","4","0"},
+                {p::crt13_ntt_type,"512","5000","4000","0","0"},
+                {p::crt20_ntt_type,"256","6894","6500","0","0"},
+                {p::crt21_ntt_type,"256","6676","6640","0","32768"},
+            };
+            for (const auto& layout : layouts) {
+                p::Profile input;
+                const auto condition=std::to_string(input.condition({{"uuid_hex",p::quoted("fixture")}}));
+                Fields slower{{"condition",condition},{"curve",p::quoted("edwards")},
+                    {"benchmark_kind",p::quoted(p::stage1_runtime_ntt_kind)},{"ntt_type",p::quoted(layout.type)},
+                    {"length",layout.length},{"max_exp",layout.cap},{"reference_bits",layout.bits},
+                    {"batch","2"},{"naf_window","6"},{"b1","128"},{"dataflow",layout.flow},
+                    {"bpw","24"},{"tile","8"},{"max_radix_bits",layout.radix},{"warp_tail","0"},
+                    {"graph_bits","16"},{"forward",p::quoted("8")},{"inverse",p::quoted("8")},{"passes_forward","1"},
+                    {"repeats","1"},{"ntt_memory_bytes","4096"},{"naf_memory_bytes","128"},
+                    {"peak_bytes","8192"},{"budget_bytes","16384"},
+                    {"iter_per_s","90"},{"curves_per_s","1"}};
+                auto faster=slower;
+                faster["reference_bits"]=std::to_string(std::stoul(layout.bits)+1);
+                faster["bpw"]="25";
+                faster["iter_per_s"]="100";
+                input.stage1_ntt={faster,slower};
+                const auto verify=[&](const p::Profile& profile) {
+                    if (profile.stage1_ntt.size()!=1 || profile.stage1_ntt.front().count("bpw") ||
+                        profile.stage1_ntt.front().at("reference_bits")!=faster.at("reference_bits") ||
+                        profile.stage1_ntt.front().at("iter_per_s")!=faster.at("iter_per_s"))
+                        throw std::runtime_error(std::string("Stage1 runtime observation merge: ")+layout.type);
+                };
+                verify(p::Profile::parse(input.serialize()));
+                input.stage1_ntt.clear();
+                input.update_stage1_ntt(slower,true);
+                input.update_stage1_ntt(faster,true);
+                verify(input);
+                if (input.stage1_ntt.front().at("runtime_observations")!="2")
+                    throw std::runtime_error("Stage1 runtime observation count");
+                if (std::string_view(layout.type)==p::weighted_ntt_type) {
+                    // Legacy observations can advertise the full cap at both arithmetic tiers.
+                    const auto limit=ecm_stage1::edwards_ntt_limits(256).four;
+                    slower["reference_bits"]=std::to_string(limit);
+                    faster["reference_bits"]=std::to_string(limit+1);
+                    input.stage1_ntt={slower,faster};
+                    if (p::Profile::parse(input.serialize()).stage1_ntt.size()!=2)
+                        throw std::runtime_error("Stage1 runtime observation arithmetic tier");
+                }
+            }
+            std::cout<<"true";
         } else if(argc==2 && std::string(argv[1])=="--cpu-thread-layout") {
             using namespace ecm_cpu_tune;
             std::vector<LogicalCpu> topology;

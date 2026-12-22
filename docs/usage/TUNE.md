@@ -480,6 +480,8 @@ Stage1 行按 `max_exp`、`length` 和其余决策条件排序。条件包括 GP
 
 `ntt_memory_bytes` 是该次 NTT 自有设备缓冲总字节数，`naf_memory_bytes` 是其中字典频谱与建表设备工作区的字节数。普通 NTT 复用时分别对照当前 NTT 有效预算和显式配置的 NAF 预算。CRT 的预算准入按当前任务重算容量。`ntt_memory_mib` 每单位为 1,048,576 字节，`naf_memory_mb` 每单位为 1,000,000 字节。选型仍按当前指数检查形状和容量，实际分配超出预算时可缩小批量重试。旧表的总量取自 `owned_bytes`。旧行缺失的字典用量保持未知，与已知用量的行分别保留。生产与调优统一以 `reference_bits` 记录实测算术位宽，已发布的 Edwards 配方要求 `min_exp ≤ p ≤ max_exp`，其余后端分别检查上限和形状。`benchmark_kind` 标识测量方法，不参与决策键或排序。B1、版本和计时也随胜出的测量更新。显式续测仍检查采样协议、已测组数和目标时间。
 
+CUDA Stage1 生产观测（`stage1_runtime`）单独合并。所有 NTT 类型均按各自的配方和容量比较吞吐与显存，允许跨实测指数比较。旧观测的 `bpw` 在读取时清除，实际位宽由当前任务和配置决定。Goldilocks 加权观测按算术区间比较。`reference_bits` 和 `curves_per_s` 随获选观测保留，Auto B2 用它们核对估时样本的适用范围。 [合并与读入](../../src/common/stage2/planning/tune_portable.h) · [Auto B2 估时](../../src/common/stage2/planning/auto_b2.h)
+
 ### 预算与条件复用
 
 Stage1 设置 `ntt_memory_mib = 8000` 时，旧表里的 `batch_mb = 64` 是 Stage2 S4 的分块预算。两者独立。排查显存时先看调优日志。
