@@ -454,6 +454,27 @@ int main(int argc, char **argv) {
         const std::string q = "Pminus1=N/A,FFT=64K,1,2,131,-1,1e6,12345678,61,\"7,23\"";
         const auto input = "# batch\n[Worker #19]\n" + p + "\n" + q + "\n" + q;
         Pm1Options options;
+        const std::string original = "Pminus1=" + id + ",FFT2=192K,1,2,127,-1,5e4,0,72.5";
+        const std::string no_id = "Pminus1=FFT2=192K,1,2,127,-1,5e4,0,72.5";
+        const std::string na = "Pminus1=N/A,FFT2=192K,1,2,127,-1,5e4,0,72.5";
+        options.aid = AidMode::ReplaceNA;
+        check(preview_pm1(original,{1},options).segments.at(0).lines.at(0)==na &&
+              preview_pm1(no_id,{1},options).segments.at(0).lines.at(0)==no_id,
+              "Pminus1 replaces only an existing AID");
+        options.aid = AidMode::Remove;
+        const auto removed = preview_pm1(original+"\n"+na+"\n"+no_id,{1},options);
+        check(removed.ok && removed.duplicates==2 && removed.segments.front().lines.front()==no_id,
+              "Pminus1 removes AID and N/A before deduplication");
+        options.b1 = "5e4";
+        check(preview_pm1(p,{1},options).segments.at(0).lines.at(0)==no_id,
+              "converted Pfactor can omit its AID");
+        options.aid = AidMode::ReplaceNA;
+        check(preview_pm1(p,{1},options).segments.at(0).lines.at(0)==na,
+              "converted Pfactor can replace its AID");
+        options.convert = false;
+        check(preview_pm1(p,{1},options).segments.at(0).lines.at(0)==p,
+              "copy-only Pfactor preserves the entire input line");
+        options = {};
         const auto info = inspect_input(input);
         check(info.family == GenFamily::Pm1 && info.tasks == 3 && info.pfactor,
               "Pfactor and Pminus1 form one import family");

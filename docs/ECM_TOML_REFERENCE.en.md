@@ -2288,6 +2288,16 @@ Type `int` · Range `[5..1440]` · Worker override `not supported` · Level `adv
 
 Report advancing PRP work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours.
 
+### stage2_backlog_guard
+
+```toml
+stage2_backlog_guard = "off"
+```
+
+Type `string` · Range `[off|normal|strict]` · Worker override `[worker.N] stage2_backlog_guard` · Level `advanced`.
+
+Stage2 backlog check on the fetching ECM worker. off checks routing only, normal checks queued Stage2 work, strict also forecasts incoming work and processing between handoffs.
+
 ### stage2_backlog_hours
 
 ```toml
@@ -2296,7 +2306,7 @@ stage2_backlog_hours = 24
 
 Type `int` · Range `[1..4320]` · Worker override `[worker.N] stage2_backlog_hours` · Level `advanced`.
 
-Pause fetching at this many Stage2 hours per receiver. Resume at half.
+Stage2 limit per receiver when the source enables backlog protection. A receiver becomes available again at half the limit.
 
 ### transport
 

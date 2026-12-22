@@ -84,6 +84,7 @@ struct GenTask {
     long long curves_out = 0;           // curves the emitted line carries
 };
 
+enum class AidMode { Keep, Remove, ReplaceNA };
 enum class B2Mode { Keep, Absolute, Ratio, Zero };
 struct B2Override {
     B2Mode mode = B2Mode::Keep;
@@ -109,8 +110,7 @@ struct GenOptions {
     std::string set_b2;                 // legacy v1 / ecm.py verbatim spelling
     B2Override b2;
     bool set_has_na = false;
-    bool remove_aid = false;
-    bool replace_aid_na = false;         // only effective when removing an existing AID
+    AidMode aid = AidMode::Keep;
     long long min_n = -1, max_n = -1;              // -1 = no limit
     long long min_curves = -1, max_curves = -1;
     bool valid = false;
@@ -126,6 +126,7 @@ struct Pm1Options {
     B2Override b2;
     bool drop_depth = true;
     std::string b1;
+    AidMode aid = AidMode::Keep;
 };
 
 struct GenSegment {

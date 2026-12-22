@@ -2289,6 +2289,16 @@ prp_checkin_minutes = 60
 
 PRP 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。
 
+### stage2_backlog_guard
+
+```toml
+stage2_backlog_guard = "off"
+```
+
+类型 `string` · 范围 `[off|normal|strict]` · Worker 覆盖 `[worker.N] stage2_backlog_guard` · 级别 `高级`。
+
+领取 ECM 的来源 Worker 执行的 Stage2 积压保护。off 仅检查交接路由，normal 检查实际排队的 Stage2 工作，strict 还预测后续交接和期间消化的工作量。
+
 ### stage2_backlog_hours
 
 ```toml
@@ -2297,7 +2307,7 @@ stage2_backlog_hours = 24
 
 类型 `int` · 范围 `[1..4320]` · Worker 覆盖 `[worker.N] stage2_backlog_hours` · 级别 `高级`。
 
-接收者的 Stage2 积压工时达到该值时暂停补领，降至一半恢复。
+来源开启积压保护时，接收者的 Stage2 积压工时达到该值即视为已满，降至一半恢复可用。
 
 ### transport
 

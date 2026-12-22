@@ -478,6 +478,25 @@
     },
     {
       "owner": "primenet",
+      "key": "stage2_backlog_guard",
+      "field": "stage2_backlog_guard",
+      "type": "string",
+      "default": "off",
+      "parser": "enum",
+      "domain": "[off|normal|strict]",
+      "fx": "primenet",
+      "description": [
+        "Stage2 backlog check on the fetching ECM worker. off checks routing only, normal checks queued Stage2 work, strict also forecasts incoming work and processing between handoffs.",
+        "领取 ECM 的来源 Worker 执行的 Stage2 积压保护。off 仅检查交接路由，normal 检查实际排队的 Stage2 工作，strict 还预测后续交接和期间消化的工作量。"
+      ],
+      "values": [
+        "off",
+        "normal",
+        "strict"
+      ]
+    },
+    {
+      "owner": "primenet",
       "key": "stage2_backlog_hours",
       "field": "stage2_backlog_hours",
       "type": "int",
@@ -486,8 +505,8 @@
       "domain": "[1..4320]",
       "fx": "primenet",
       "description": [
-        "Pause fetching at this many Stage2 hours per receiver. Resume at half.",
-        "接收者的 Stage2 积压工时达到该值时暂停补领，降至一半恢复。"
+        "Stage2 limit per receiver when the source enables backlog protection. A receiver becomes available again at half the limit.",
+        "来源开启积压保护时，接收者的 Stage2 积压工时达到该值即视为已满，降至一半恢复可用。"
       ],
       "minimum": 1,
       "maximum": 4320

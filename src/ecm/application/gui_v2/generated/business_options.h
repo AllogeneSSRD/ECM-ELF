@@ -31,6 +31,7 @@ inline constexpr BusinessOption business_options[]={
     {"primenet","ecm_max_curves","[0..4294967295]","option_primenet_ecm_max_curves","u32",true,true,0,4294967295},
     {"primenet","max_assignments","[1..1000]","option_primenet_max_assignments","int",true,true,1,1000},
     {"primenet","work_cache_hours","[0..4320]","option_primenet_work_cache_hours","int",true,true,0,4320},
+    {"primenet","stage2_backlog_guard","[off|normal|strict]","option_primenet_stage2_backlog_guard","string",false,false,0,0},
     {"primenet","stage2_backlog_hours","[1..4320]","option_primenet_stage2_backlog_hours","int",true,true,1,4320},
     {"primenet","checkin_hours","[1..24]","option_primenet_checkin_hours","int",true,true,1,24},
     {"shared","workflow_worker_count","<x:Z,1..64>","option_shared_workflow_worker_count","int",true,true,1,64},

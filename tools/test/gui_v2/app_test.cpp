@@ -310,6 +310,11 @@ static void generator_split(const fs::path& root) {
     app->gen_pm1.b1 = "50000";
     assert(app->preview_generator() && app->gen_batches.size()==2 &&
            app->gen_preview.segments.size()==3 && app->gen_preview.segments[0].lines.size()==2);
+    app->gen_pm1.aid = ecmgui::AidMode::Remove;
+    assert(!app->apply_generator() && read(one)==original);
+    assert(app->preview_generator() && app->gen_preview.text.find("Pminus1=N/A,")==std::string::npos);
+    app->gen_pm1.aid = ecmgui::AidMode::Keep;
+    assert(app->preview_generator() && app->gen_preview.text.find("Pminus1=N/A,")!=std::string::npos);
     app->gen_workers.erase(3);
     assert(!app->apply_generator() && read(one)==original);
     app->gen_workers.insert(3);
@@ -1955,7 +1960,7 @@ int main(int argc,char** argv){
     probability_page_ui(root/"page-ui");
     {
         const auto path=root/"primenet.toml";
-        {std::ofstream config(path);config<<"config_version=4\n[shared]\nuser='fixture'\ncomputer='local'\n[primenet]\nuser_id='sample-login'\nenabled=false\nauto_upload_proofs=false\nproof_chunk_mib=3\nprp_checkin_minutes=9\nassignment_guard='normal'\n";}
+        {std::ofstream config(path);config<<"config_version=4\n[shared]\nuser='fixture'\ncomputer='local'\n[primenet]\nuser_id='sample-login'\nenabled=false\nauto_upload_proofs=false\nproof_chunk_mib=3\nprp_checkin_minutes=9\nassignment_guard='normal'\nstage2_backlog_guard='strict'\n";}
         auto* context=ImGui::CreateContext();
         auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1100,900};io.DeltaTime=1.f/60;
         io.BackendFlags|=ImGuiBackendFlags_RendererHasTextures;
@@ -1965,15 +1970,39 @@ int main(int argc,char** argv){
         assert(panel->load_config(path.u8string()));
         panel->tick();
         ecmgui_v2::PrimeNetPanel history;
-        const auto hours = [](const char* json) {
-            return ecmgui_v2::PrimeNetPanel::duration_hours(ecm_results::json::parse(json));
+        const auto eta = [](const char* json) {
+            return ecmgui_v2::PrimeNetPanel::worker_eta(ecm_results::json::parse(json));
         };
-        assert(hours(R"({"seconds":0,"duration_state":"empty"})")=="0.00");
-        assert(hours(R"({"seconds":0,"duration_state":"unknown"})")=="—");
-        assert(hours(R"({"seconds":0})")=="—");
-        assert(hours(R"({"seconds":5})")=="<0.01");
-        assert(hours(R"({"seconds":5400,"duration_state":"partial"})")=="1.50*");
-        assert(hours(R"({"seconds":3600,"duration_state":"estimated"})")=="1.00");
+        assert(eta(R"({"seconds":0,"duration_state":"empty"})")=="0s");
+        assert(eta(R"({"seconds":0,"duration_state":"unknown"})")=="—");
+        assert(eta(R"({"seconds":0})")=="—");
+        assert(eta(R"({"seconds":5})")=="5s");
+        assert(eta(R"({"seconds":65})")=="1m 5s");
+        assert(eta(R"({"seconds":5400,"duration_state":"partial"})")=="1h 30m*");
+        assert(eta(R"({"seconds":3600,"duration_state":"estimated"})")=="1h");
+        assert(eta(R"({"seconds":86399})")=="23h 59m");
+        assert(eta(R"({"seconds":86400})")=="1d");
+        assert(eta(R"({"seconds":486059})")=="5d 15h");
+        using Window = ecmgui_v2::HistoryWindow;
+        constexpr std::time_t march = 1709251200; // 2024-03-01 00:00 UTC
+        history.set_window(Window::Day, march);
+        assert(history.from=="2024-02-29T00:00:00Z" && history.to=="2024-03-01T00:00:00Z");
+        history.set_window(Window::Today, march+3661);
+        assert(history.from=="2024-03-01T00:00:00Z" && history.to=="2024-03-01T01:01:01Z");
+        history.set_window(Window::Week, march);
+        assert(history.from=="2024-02-23T00:00:00Z" && history.first.days()==29);
+        history.set_window(Window::Month, march);
+        assert(history.from=="2024-01-31T00:00:00Z");
+        history.set_window(Window::All, march);
+        assert(history.from=="1970-01-01T00:00:00Z");
+        history.first = {2026, 2, 28, 12, 30, 0};
+        history.last = {2026, 3, 1, 23, 59, 59};
+        history.token="123";
+        history.set_window(Window::Custom, march);
+        assert(history.token.empty() && history.first.days()==28);
+        assert(history.from=="2026-02-28T12:30:00Z" && history.to=="2026-03-01T23:59:59Z");
+        history.preview.set_text(std::string(72000, 'a'));
+        assert(history.preview.text().size()==72000 && !history.show_uploaded);
         history.action = "history";
         history.accept_reply(ecm_results::json::parse(R"({"count":1,"token":"17"})"));
         assert(history.token == "17");
@@ -2058,6 +2087,7 @@ int main(int argc,char** argv){
             assert(panel->config.get("primenet","proof_chunk_mib")=="3");
             assert(panel->config.get("primenet","prp_checkin_minutes")=="9");
             assert(panel->config.get("primenet","assignment_guard")=="normal");
+            assert(panel->config.get("primenet","stage2_backlog_guard")=="strict");
             assert(panel->config.get("shared","user")=="fixture");
             for(int i=0;i<100&&!fs::exists(simulator/"status.json");++i)Sleep(50);
             const auto status=ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
@@ -2114,8 +2144,47 @@ int main(int argc,char** argv){
             const auto& row = latest.get("workers").items.at(0);
             assert(row.has("worktodo_tasks"));
             assert(row.get("assignment_guard").text() == "normal");
+            assert(row.get("stage2_backlog_guard").text() == "strict");
             assert(row.get("work_preference").text() == "8" && row.get("last_preference").text() == "8");
             assert(row.get("preference_status").text() == "synced");
+            // Exercise the expanded page against the local CLI, with no OS clipboard access.
+            static std::string preview_clipboard;
+            const std::string stage1 = R"(ECMSTAGE1=1,2,127,-1,"e_127_50000.save",0,2,12)";
+            preview_clipboard = stage1 + "\n";
+            for (int i=0; i<200; ++i) preview_clipboard += "Pminus1=1,2,131,-1,50000,0\n";
+            auto& platform = ImGui::GetPlatformIO();
+            platform.Platform_SetClipboardTextFn=[](ImGuiContext*,const char* text){preview_clipboard=text;};
+            platform.Platform_GetClipboardTextFn=[](ImGuiContext*){return preview_clipboard.c_str();};
+            const auto inspect = [&](const char* action = nullptr) {
+                panel->tick();
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos({0,0});
+                ImGui::SetNextWindowSize({900,2200});
+                ImGui::Begin("primenet-inspect",nullptr,ImGuiWindowFlags_NoSavedSettings);
+                ImGui::PushID("primenet");
+                for(auto key: {"pn.preview","pn.history"})
+                    ImGui::GetStateStorage()->SetInt(ImGui::GetID(ecmgui_v2::ui::text(key,fonts.chinese)),1);
+                if(action) ImGui::ActivateItemByID(ImGui::GetID(ecmgui_v2::ui::text(action,fonts.chinese)));
+                ImGui::PopID();
+                panel->draw_page({},fonts,8);
+                ImGui::End();
+                ImGui::Render();
+            };
+            io.DisplaySize.y=2300;
+            inspect("pn.paste_preview");
+            inspect();
+            for(int i=0; i<100 && preview_clipboard!=stage1; ++i){
+                Sleep(40);
+                inspect("pn.copy_row");
+                inspect();
+            }
+            assert(preview_clipboard==stage1);
+            inspect("pn.custom_range");
+            inspect("pn.full_days");
+            inspect("pn.week");
+            inspect();
+            io.DisplaySize.y=900;
+            assert(read(requests).size()==offset+sent.str().size());
             Sleep(100);panel->tick();frame("pn.disable");frame(nullptr);
             assert(panel->config.get("primenet","enabled")=="false");
             assert(!panel->config.get("primenet","last_sync_utc").empty());
@@ -2256,7 +2325,7 @@ int main(int argc,char** argv){
     write(queue,"# queue preserved\n[Worker #1]\n[Worker #2]\n");
     ecmgui_v2::UiState state;ecmgui_v2::App app(state,stdout);app.initialize(cfg.u8string(),true);assert(app.ready);
     const auto original=read(cfg);
-    assert(app.gen_options.curve_type=="e"&&!app.gen_options.remove_aid&&!app.gen_options.replace_aid_na);
+    assert(app.gen_options.curve_type=="e"&&app.gen_options.aid==ecmgui::AidMode::Keep);
     app.gen_input.set_text("ECM2=0123456789ABCDEF0123456789ABCDEF,1,2,127,-1,100,1,0\n"
                               "ECM=1,2,137,-1,100,1,0\n");
     app.gen_options.use_recommended=false;app.gen_options.curves_fixed=4;app.gen_worker=2;
@@ -2264,19 +2333,17 @@ int main(int argc,char** argv){
     const auto kept_aid=app.gen_preview.segments.front().lines;
     assert(kept_aid.size()==2&&kept_aid[0].find("ECMSTAGE1=0123456789ABCDEF0123456789ABCDEF,1,2,127,-1,")==0);
     assert(kept_aid[0].find("e_m127_100.save")!=std::string::npos);
-    app.gen_options.replace_aid_na=true;
-    assert(app.preview_generator()&&app.gen_preview.segments.front().lines==kept_aid);
-    app.gen_options.remove_aid=true;
+    app.gen_options.aid=ecmgui::AidMode::ReplaceNA;
     assert(!app.apply_generator());
     assert(app.preview_generator());
     assert(app.gen_preview.segments.front().lines[0].find("ECMSTAGE1=N/A,1,2,127,-1,")==0);
     assert(app.gen_preview.segments.front().lines[1]==kept_aid[1]);
-    app.gen_options.replace_aid_na=false;
+    app.gen_options.aid=ecmgui::AidMode::Remove;
     assert(!app.apply_generator());
     assert(app.preview_generator());
     assert(app.gen_preview.segments.front().lines[0].find("ECMSTAGE1=1,2,127,-1,")==0);
     assert(app.gen_preview.segments.front().lines[1]==kept_aid[1]);
-    app.gen_options.remove_aid=false;
+    app.gen_options.aid=ecmgui::AidMode::Keep;
     assert(app.preview_generator());
     std::strcpy(app.gen_b1,"200");assert(!app.apply_generator());assert(read(queue)=="# queue preserved\n[Worker #1]\n[Worker #2]\n");
     assert(app.preview_generator());write(queue,read(queue)+"# external edit\n");assert(!app.apply_generator());
@@ -2289,7 +2356,7 @@ int main(int argc,char** argv){
     const char* prp="PRP=0123456789abcdef0123456789abcdef,1,2,29,-1,99,0,\"233,1103\"";
     app.gen_input.set_text(prp);
     app.gen_options.use_recommended=true;
-    app.gen_options.remove_aid=true;
+    app.gen_options.aid=ecmgui::AidMode::Remove;
     assert(app.preview_generator() && app.gen_preview.segments.front().lines.at(0)==prp);
     const auto imported=ecmgui::preview_prp(std::string(prp)+"\\\n"+prp,2);
     assert(imported.ok && imported.duplicates==1 && imported.segments.front().lines.at(0)==prp);

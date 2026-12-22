@@ -131,7 +131,7 @@ std::string assignment_key(const Fields &);
 std::string assignment_line(const Fields &, const std::string &key, AssignmentKind);
 inline bool is_prp(const Json &job) { return job.has("prp"); }
 Json assignment_plan(const Worker &, const std::string &);
-Json preview(const Worker &, std::istream &);
+Json preview(const Config &, const Worker &, std::istream &, bool queue = false);
 
 struct Result {
     std::string kind, time, aid, key, raw, submission;

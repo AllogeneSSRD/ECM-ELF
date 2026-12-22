@@ -159,6 +159,35 @@ class Simulation(unittest.TestCase):
         self.assertEqual([p["b1"] for p in plans], [49999, 50000, 250000, 7200000000, 7200000001])
         self.assertFalse(self.queue.exists())
 
+    def test_preview_mixed_worktodo_is_local_and_keeps_source_rows(self):
+        self.configure('auto_fetch=false\n[worker.2]\necm_b1_map="off"', 'worker_count=2\n')
+        rows = ['# batch', '[Worker #1]', task(b1=150000),
+                'ECMSTAGE1=1,2,127,-1,"a.save",0,2,12',
+                'ECMSTAGE2=1,2,131,-1,"b.save",1000000,3,7',
+                'ECMSTAGE2PART=1,2,131,-1,"b.save",0,0,3',
+                'ECMSTAGE2N="b.save",0,0,2',
+                '[Worker #2]', task(OTHER, b1=150000),
+                'Pminus1=N/A,FFT2=192K,1,2,127,-1,50000,0,72,"7,23"',
+                'Pfactor=1,2,131,-1,70,1.5', 'Pminus1=bad', 'PRPDC=1,2,137,-1',
+                'Pminus1=3,2,137,1,1000,2000']
+        text = "\n".join(rows) + "\n"
+        self.queue.write_text(text)
+        original = self.queue.read_bytes()
+        plans = self.execute("preview", stdin=text)
+        self.assertEqual([r["row"] for r in plans], [3,4,5,6,7,9,10,11,12,13,14])
+        self.assertEqual([r.get("kind") for r in plans], ["ECM2","ECMSTAGE1","ECMSTAGE2","ECMSTAGE2PART",
+                          "ECMSTAGE2N","ECM2","Pminus1","Pfactor",None,"PRPDC","Pminus1"])
+        self.assertEqual((plans[0]["b1"], plans[5]["b1"]), (250000, 150000))
+        self.assertEqual((plans[1]["save"], plans[1]["skip"], plans[1]["curves"]), ("a.save",2,12))
+        self.assertEqual(plans[6]["line"], rows[9])
+        self.assertEqual(plans[7]["tests_saved"], "1.5")
+        self.assertIn("error", plans[8])
+        self.assertEqual(plans[-1]["target"], "3*2^137+1")
+        self.assertEqual(self.execute("preview", "--worker", "2", "--source", "worktodo"), plans[5:])
+        self.assertIn("error", self.execute("preview", stdin="[Worker #3]\n"+task())[0])
+        self.assertFalse((self.data / "requests.jsonl").exists())
+        self.assertEqual(self.queue.read_bytes(), original)
+
     def test_large_archive_preserves_order_and_rejects_duplicate_keys(self):
         self.execute("sync")
         path = self.data / "state.json"
@@ -192,7 +221,8 @@ class Simulation(unittest.TestCase):
         self.configure('auto_fetch=false\n[worker.2]\nwork_preference=161',
                        'worker_count=4\nlog_file="ecm.log"\n[stage1]\nhandoff_mode="ecm-elf"\nhandoff_workers="3"\n')
         self.queue.write_text('[Worker #1]\nECMSTAGE1=1,2,127,-1,"m.save",0,0,8\n'
-                              '[Worker #2]\n' + task(curves=16) + '\n')
+                              '[Worker #2]\n' + task(curves=16) +
+                              '\n[Worker #3]\nECMSTAGE2=1,2,127,-1,"s2.save",0,0,24\n')
         timestamp = time.strftime("[%Y-%m-%d %H:%M:%S]")
         (self.base / "ecm.log").write_text(
             f"[Worker #2] {timestamp} stage1_ntt_batch: offset=0 total=16 curves=8 capacity=8 resumed=0\n"
@@ -205,12 +235,12 @@ class Simulation(unittest.TestCase):
         rows = self.execute("sync")["workers"]
         self.assertEqual([r["seconds"] for r in rows], [2, 80, 30, 0])
         self.assertEqual([r["duration_state"] for r in rows], ["estimated"] * 3 + ["empty"])
-        self.assertEqual(rows[2]["worktodo_tasks"], 0)  # projected Stage2 work
+        self.assertEqual((rows[2]["worktodo_tasks"], rows[2]["stage2_incoming"]), (1, 24))
         self.assertEqual(rows[2]["status"], "paused")
 
     def test_partial_duration_and_stale_samples(self):
         self.configure("auto_fetch=false", 'log_file="ecm.log"\n[stage1]\nhandoff_mode="ecm-elf"\nhandoff_workers="1"\n')
-        self.queue.write_text(task() + "\n")
+        self.queue.write_text(task() + '\nECMSTAGE2=1,2,127,-1,"other.save",0,0,4\n')
         log = self.base / "ecm.log"
         log.write_text("[Worker #1] stage1_ntt_progress: bits=50/100 iter_per_s=5 curves=4\n"
                        "[Worker #1] [2000-01-01 00:00:00] curve_done: 1/4 record=1 sigma=1 completed=1 wall=10 active=10\n")
@@ -224,19 +254,20 @@ class Simulation(unittest.TestCase):
         self.assertEqual((row["seconds"], row["duration_state"]), (0, "unknown"))
 
     def test_ecm_load_preserves_refill_guard_and_mock_override(self):
-        self.configure("work_cache_hours=1", 'log_file="ecm.log"\n[stage1]\nhandoff_mode="ecm-elf"\nhandoff_workers="1"\n')
-        self.queue.write_text(task() + "\n")
+        self.configure('work_cache_hours=1\nstage2_backlog_guard="normal"\nstage2_backlog_hours=1',
+                       'log_file="ecm.log"\n[stage1]\nhandoff_mode="ecm-elf"\nhandoff_workers="1"\n')
+        self.queue.write_text(task() + '\nECMSTAGE2=1,2,127,-1,"other.save",0,0,4\n')
         log = self.base / "ecm.log"
         progress = "[Worker #1] stage1: [==> ] 50.0%  2.0/4 (~0.50 s/curve)  elapsed 1.0s  remaining 1.0s\n"
         log.write_text(progress + "[Worker #1] stage1_ntt_progress: bits=1/5 iter_per_s=1 curves=99999\n")
         row = self.execute("sync")["workers"][0]
-        self.assertEqual((row["seconds"], row["status"]), (2, "unknown_duration"))
+        self.assertEqual((row["seconds"], row["status"]), (2, "stage2_sampling"))
         log.write_text(progress + "[Worker #1] curve_done: 1/4 record=1 sigma=1 completed=1 wall=900 active=900\n")
         row = self.execute("sync")["workers"][0]
-        self.assertEqual((row["seconds"], row["status"]), (3602, "cache"))
+        self.assertEqual((row["seconds"], row["status"]), (3602, "stage2_backlog"))
         self.mock(timings={"1": {"stage1_seconds": 10, "stage2_seconds": 0}})
         row = self.execute("sync")["workers"][0]
-        self.assertEqual((row["seconds"], row["status"]), (40, "unknown_duration"))
+        self.assertEqual((row["seconds"], row["status"]), (40, "stage2_sampling"))
         self.assertFalse(self.trace("ga"))
 
     def test_curve_duration_smooths_outliers_but_resets_between_tasks(self):
@@ -730,6 +761,8 @@ queue_skip="stage1"
         self.assertEqual(len(self.trace("po")), 1)
 
     def test_guard_rejects_invalid_modes_and_does_not_reclassify_prp(self):
+        self.configure('stage2_backlog_guard="other"')
+        self.assertIn("stage2_backlog_guard", self.execute("sync", fail=True)["error"])
         self.configure('assignment_guard="other"')
         self.assertIn("assignment_guard", self.execute("sync", fail=True)["error"])
         self.configure('work_preference=160\nassignment_guard="normal"\nmax_assignments=1')
@@ -826,14 +859,104 @@ queue_skip="stage1"
         workers = self.execute("sync")["workers"]
         self.assertEqual([w["worktodo_tasks"] for w in workers], [1, 1, 0, 0, 0])
         self.assertEqual([w["stage1"] for w in workers], [4352, 7680, 0, 0, 0])
-        self.assertEqual([w["stage2"] for w in workers], [0, 12032, 12032, 12032, 12032])
+        self.assertEqual([w["stage2"] for w in workers], [0] * 5)
+        self.assertEqual([w["stage2_incoming"] for w in workers], [0, 0, 4352, 7680, 0])
         self.queue.write_text("[Worker #3]\nPminus1=1,2,127,-1,50000,5000000\n")
         # Status is the last snapshot. The next scan reflects changes on disk.
         self.assertEqual([w["worktodo_tasks"] for w in self.execute("status")["workers"]], [1, 1, 0, 0, 0])
         self.assertEqual([w["worktodo_tasks"] for w in self.execute("sync")["workers"]], [0, 0, 1, 0, 0])
 
+    def test_backlog_default_off_ignores_downstream_but_checks_route(self):
+        self.configure('auto_fetch=false\n[worker.1]\nauto_fetch=true\nmax_exponent=20000',
+                       'worker_count=5\n[stage1]\nhandoff_workers="2[:4096],3-4[4096:100000],5[100000:]"\n')
+        self.queue.write_text('[Worker #1]\nECMSTAGE1=1,2,6359,-1,"a.save",0,0,512\n'
+                              '[Worker #2]\nECMSTAGE1=1,2,17863,-1,"b.save",0,0,3840\n'
+                              '[Worker #3]\nECMSTAGE2=1,2,5563,-1,"c.save",0,0,847\n')
+        self.mock(timings={"1": {"stage1_seconds": 20}, "2": {"stage1_seconds": 74},
+                           "3": {"stage2_seconds": 200}})
+        rows = self.execute("sync")["workers"]
+        self.assertEqual(rows[0]["stage2_backlog_guard"], "off")
+        self.assertEqual([r["stage2"] for r in rows], [0, 0, 847, 0, 0])
+        self.assertEqual([r["stage2_incoming"] for r in rows], [0, 0, 3840, 512, 0])
+        self.assertEqual([r["seconds"] for r in rows], [10240, 284160, 169400, 0, 0])
+        self.assertEqual([r["c"] for r in self.trace("ga")], ["0"])
+        self.configure('max_exponent=20000', 'worker_count=1\n[stage1]\nhandoff_workers="1[100000:]"\n')
+        self.queue.write_text("")
+        self.assertEqual(self.execute("sync")["workers"][0]["status"], "route")
+        self.assertEqual(len(self.trace("ga")), 1)
+
+    def test_normal_backlog_hysteresis_and_worker_override(self):
+        self.configure('auto_fetch=false\n[worker.1]\nauto_fetch=true\nstage2_backlog_guard="normal"\n'
+                       '[worker.2]\nstage2_backlog_hours=2',
+                       'worker_count=2\n[stage1]\nhandoff_workers="2"\n')
+        self.mock(timings={"2": {"stage2_seconds": 1800}})
+        for curves in [4, 3, 2]:
+            self.queue.write_text(f'[Worker #2]\nECMSTAGE2=1,2,127,-1,"m.save",0,0,{curves}\n')
+            row = self.execute("sync")["workers"][0]
+            if curves > 2:
+                self.assertEqual(row["status"], "stage2_backlog")
+                detail = row["backlog_receivers"][0]
+                self.assertEqual((detail["worker"], detail["queued"], detail["limit"], detail["resume"]),
+                                 (2, curves * 1800, 7200, 3600))
+                self.assertFalse(self.trace("ga"))
+        self.assertEqual(len(self.trace("ga")), 1)
+
+    def test_normal_ignores_future_work_and_accepts_idle_alternative(self):
+        self.configure('stage2_backlog_guard="normal"\nauto_fetch=false\n[worker.1]\nauto_fetch=true',
+                       'worker_count=3\n[stage1]\nhandoff_workers="2-3"\n')
+        self.queue.write_text(task() + '\n[Worker #2]\nECMSTAGE2=1,2,127,-1,"c.save",0,0,8\n')
+        self.mock(timings={"1": {"stage1_seconds": 10}})
+        rows = self.execute("sync")["workers"]
+        self.assertEqual(rows[2]["stage2_incoming"], 4)
+        self.assertEqual(rows[2]["duration_state"], "empty")
+        self.assertEqual(len(self.trace("ga")), 1)
+
+    def test_strict_drains_between_handoffs_and_filters_slices(self):
+        self.configure('auto_fetch=false\nstage2_backlog_guard="strict"\nstage2_backlog_hours=1\n'
+                       '[worker.1]\nauto_fetch=true\nmax_exponent=127',
+                       'worker_count=3\n[stage1]\nhandoff_workers="2[:128],3[128:]"\n')
+        self.queue.write_text(task(n=131, curves=2) + ',"263"\n' + task(OTHER, curves=2) + '\n')
+        # Each batch adds 2000 seconds. Only 200 seconds drain between arrivals.
+        self.mock(timings={"1": {"stage1_seconds": 100}, "2": {"stage2_seconds": 1000}})
+        rows = self.execute("sync")["workers"]
+        self.assertEqual(rows[1]["stage2_incoming"], 4)
+        self.assertEqual(rows[0]["status"], "stage2_forecast")
+        self.assertEqual(rows[0]["backlog_receivers"][0]["peak"], 3800)
+        self.assertFalse(self.trace("ga"))
+        self.mock(timings={"1": {"stage1_seconds": 1000}, "2": {"stage2_seconds": 800}})
+        self.execute("sync")
+        self.assertEqual(len(self.trace("ga")), 1)
+
+    def test_same_worker_cannot_drain_while_producing_and_off_clears_block(self):
+        self.configure('stage2_backlog_guard="strict"\nstage2_backlog_hours=1',
+                       '[stage1]\nhandoff_workers="1"\n')
+        self.queue.write_text(task(curves=2) + '\nECMSTAGE2=1,2,131,-1,"q.save",0,0,2\n')
+        self.mock(timings={"1": {"stage1_seconds": 1000, "stage2_seconds": 1000}})
+        row = self.execute("sync")["workers"][0]
+        self.assertEqual(row["status"], "stage2_forecast")
+        self.assertEqual(row["backlog_receivers"][0]["peak"], 4000)
+        self.assertFalse(self.trace("ga"))
+        self.configure('stage2_backlog_guard="off"\nstage2_backlog_hours=1',
+                       '[stage1]\nhandoff_workers="1"\n')
+        self.mock(timings={"1": {"stage1_seconds": 1000}})
+        self.execute("sync")
+        self.assertEqual(len(self.trace("ga")), 1)
+
+    def test_backlog_mode_switch_and_projected_cold_receiver(self):
+        prefix = 'worker_count=2\n[stage1]\nhandoff_workers="2"\n'
+        self.configure('stage2_backlog_guard="strict"\n[worker.2]\nauto_fetch=false', prefix)
+        self.queue.write_text(task() + "\n")
+        self.mock(timings={"1": {"stage1_seconds": 1}})
+        row = self.execute("sync")["workers"][0]
+        self.assertEqual(row["status"], "stage2_sampling")
+        self.assertNotIn("incoming", row["backlog_receivers"][0])
+        self.assertFalse(self.trace("ga"))
+        self.configure('stage2_backlog_guard="normal"\n[worker.2]\nauto_fetch=false', prefix)
+        self.execute("sync")
+        self.assertEqual(len(self.trace("ga")), 1)
+
     def test_shared_receiver_progress_and_closure(self):
-        self.configure("stage2_backlog_hours=1", """worker_count=3
+        self.configure('stage2_backlog_guard="strict"\nstage2_backlog_hours=1', """worker_count=3
 [stage1]
 handoff_workers="3"
 [worker.3]
@@ -843,8 +966,9 @@ queue_skip="stage1"
         self.mock(assignments=[task(), task(OTHER, 131)], timings=timing)
         first = self.execute("sync")
         self.assertEqual([w["open"] for w in first["workers"]], [1, 0, 0])
-        self.assertEqual(first["workers"][1]["status"], "stage2_backlog")
-        self.assertEqual(first["workers"][2]["stage2"], 4)
+        self.assertEqual(first["workers"][1]["status"], "stage2_forecast")
+        self.assertEqual(first["workers"][2]["stage2"], 0)
+        self.assertEqual(first["workers"][2]["stage2_incoming"], 4)
         self.assertEqual(first["workers"][2]["status"], "stage2_only")
         self.assertEqual(self.trace("ap")[0]["c"], "0")
         part = f'ECMSTAGE2PART={AID},1,2,127,-1,"test.save",0,0,2'

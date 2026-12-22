@@ -1,5 +1,6 @@
 #include "client.h"
 #include "registration.h"
+#include "io/pm1_assignment.h"
 #include "common/stage2/planning/standard_b1.h"
 #include <charconv>
 #include <cmath>
@@ -284,21 +285,80 @@ Json assignment_plan(const Worker &w, const std::string &line) {
     return v;
 }
 
-Json preview(const Worker &w, std::istream &in) {
+// Local worktodo rows are for inspection only. They never enter assignment_plan
+// through this path and cannot extend the set of supported server replies.
+static Json preview_row(const Worker &w, const std::string &line) {
+    auto v = object();
+    auto target = [&](const std::string &k, const std::string &b, const std::string &n, const std::string &c) {
+        require(!k.empty() && !b.empty() && !n.empty() && !c.empty(), "incomplete k,b,n,c fields");
+        v.set("exponent", str(n));
+        v.set("target", str(k == "1" && b == "2" && c == "-1" ? "M" + n :
+                            k + "*" + b + "^" + n + (c.front() == '-' || c.front() == '+' ? "" : "+") + c));
+    };
+    if (ecm_pm1::is_assignment(line)) {
+        const auto r = ecm_pm1::parse(line);
+        v.set("kind", str(r.pfactor ? "Pfactor" : "Pminus1"));
+        target(r.k, r.b, r.n, r.c);
+        v.set("aid", str(r.aid));
+        if (r.pfactor) {
+            v.set("depth", str(r.depth));
+            v.set("tests_saved", str(r.saved));
+        } else {
+            v.set("b1", str(r.b1));
+            v.set("b2", str(r.b2));
+        }
+    } else if (line.compare(0, 8, "ECMSTAGE") == 0) {
+        EcmStage2Task r;
+        std::string error;
+        const bool first = line.compare(0, 10, "ECMSTAGE1=") == 0;
+        if (!(first ? ecm_parse_stage1_line(line, r, error) : ecm_parse_stage2_line(line, r, error)))
+            throw std::runtime_error(error);
+        v.set("kind", str(line.substr(0, line.find('='))));
+        if (!r.modulus_from_save) target(r.k, r.b, std::to_string(r.n), r.c);
+        v.set("aid", str(r.aid));
+        v.set("save", str(r.save_name));
+        v.set("b2", str(r.b2_text));
+        v.set("skip", num(r.skip_curves));
+        v.set("curves", num(r.curves_to_run));
+    } else {
+        v = assignment_plan(w, line);
+        v.set("kind", str(v.get("prp").text("ECM2")));
+        v.set("target", str("M" + v.get("exponent").text()));
+        return v;
+    }
+    v.set("line", str(line));
+    return v;
+}
+
+Json preview(const Config &c, const Worker &w, std::istream &in, bool queue) {
     auto result = array();
     std::string line;
+    int worker = queue ? 1 : w.number;
+    uint64_t index = 0;
     while (std::getline(in, line)) {
-        line = trim(line);
-        if (line.empty() || line.front() == '#')
+        ++index;
+        line = ecm_queue::task_text(line);
+        if (line.empty() || line.front() == '#' || line.front() == ';')
             continue;
-        try {
-            result.items.push_back(assignment_plan(w, line));
-        } catch (const std::exception &e) {
-            Json v = object();
-            v.set("error", str(e.what()));
-            result.items.push_back(v);
+        bool bracket = false;
+        if (const int section = ecm_worktodo_parse_worker_header(line, &bracket)) {
+            worker = section;
+            continue;
         }
+        if (bracket) worker = 0;
+        if (queue && worker != w.number) continue;
+        auto v = object();
+        try {
+            require(worker > 0 && size_t(worker) <= c.workers.size(), "invalid worktodo worker section");
+            v = preview_row(c.worker(worker), line);
+        } catch (const std::exception &e) {
+            v.set("error", str(e.what()));
+        }
+        v.set("row", num(index));
+        v.set("worker", num(worker));
+        result.items.push_back(std::move(v));
     }
+    require(!in.bad(), "cannot read preview input");
     return result;
 }
 } // namespace primenet

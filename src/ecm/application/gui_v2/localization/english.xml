@@ -36,6 +36,18 @@
       <Item id="pn.ecm_max_curves" name="Max. curves" />
       <Item id="pn.max_assignments" name="Open assignments per worker" />
       <Item id="pn.work_cache_hours" name="Cache hours" />
+      <Item id="pn.stage2_backlog_guard" name="Stage2 backlog guard" />
+      <Item id="pn.backlog_off" name="Off · Routing only" />
+      <Item id="pn.backlog_normal" name="Normal · Queued work" />
+      <Item id="pn.backlog_strict" name="Strict · Forecast peak" />
+      <Item id="pn.backlog_hint" name="Normal checks queued Stage2 work. Strict also models incoming work and processing between handoffs. One available alternative is sufficient." />
+      <Item id="pn.backlog_actual" name="Queued" />
+      <Item id="pn.backlog_incoming" name="Incoming" />
+      <Item id="pn.backlog_peak" name="Forecast peak" />
+      <Item id="pn.backlog_limits" name="Pause / resume" />
+      <Item id="pn.stage2_sampling" name="Waiting for downstream timing" />
+      <Item id="pn.stage2_review" name="Downstream review required" />
+      <Item id="pn.stage2_forecast" name="Forecast backlog" />
       <Item id="pn.stage2_backlog_hours" name="Stage2 backlog hours" />
       <Item id="prp.prepare" name="Prepare proof" />
       <Item id="worker.lanes_active" name="active" />
@@ -62,7 +74,7 @@
       <Item id="pn.eta" name="Time to completion" />
       <Item id="pn.checkin_hours" name="Report every (hours)" />
       <Item id="pn.plan" name="New ECM work uses the saved B1 settings and B2 = 0. PRP tasks keep their original parameters." />
-      <Item id="pn.range_error" name="Enter both timestamps as YYYY-MM-DDTHH:MM:SSZ." />
+      <Item id="pn.range_error" name="The start must be on or before the end." />
       <Item id="pn.invalid_settings" name="Check the exponent range, curve limits and the ascending list of positive B1 levels." />
       <Item id="pn.saved" name="Settings saved" />
       <Item id="pn.advanced_hint" name="For custom mapping, enter an ordered list such as [50000, 250000, 1000000]. Zero leaves exponent and curve limits unset." />
@@ -162,16 +174,41 @@
       <Item id="pn.last" name="Last successful sync (UTC)" />
       <Item id="pn.workers" name="Scheduling" />
       <Item id="pn.worker" name="Worker" />
-      <Item id="pn.worktodo_tasks" name="Remaining Worktodo tasks" />
+      <Item id="pn.worktodo_tasks" name="Worktodo" />
       <Item id="pn.worktodo_tasks_hint" name="Each task row in this worker’s Worktodo section counts once, including running tasks still listed." />
-      <Item id="pn.duration" name="Load estimate (h)" />
-      <Item id="pn.duration_hint" name="Includes projected Stage 2 work. * marks a partial estimate, — means no estimate is available, and 0.00 means no work is pending." />
+      <Item id="pn.duration" name="ETA" />
+      <Item id="pn.duration_hint" name="ETA covers queued work only. Incoming Stage2 work is forecast separately. * marks a partial estimate, — means no estimate is available, and 0s means no work is pending." />
       <Item id="pn.state" name="Fetch status" />
       <Item id="pn.jobs" name="Active assignments" />
       <Item id="pn.results" name="Results" />
       <Item id="pn.preview" name="Preview assignments" />
-      <Item id="pn.preview_help" name="Paste one ECM2=, PRP= or PRPDC= assignment per line. The preview uses the saved worker settings and leaves the queue unchanged." />
-      <Item id="pn.calculate" name="Preview B1 and curves" />
+      <Item id="pn.preview_help" name="Preview a queue or paste tasks. [Worker #N] overrides the selected worker for pasted rows. ECM/ECM2 and PRP use saved PrimeNet rules. ECM stage and P−1 rows retain their local parameters. Select a row for details. No queue edits or uploads." />
+      <Item id="pn.calculate" name="Preview input" />
+      <Item id="pn.show_uploaded" name="Show uploaded" />
+      <Item id="pn.proofs_done" name="All proof files have been uploaded." />
+      <Item id="pn.preview_queue" name="Preview worker queue" />
+      <Item id="pn.paste_preview" name="Paste and preview" />
+      <Item id="pn.clear_preview" name="Clear" />
+      <Item id="pn.queue_source" name="Worktodo" />
+      <Item id="pn.input_source" name="Input" />
+      <Item id="pn.valid_rows" name="Parsed" />
+      <Item id="pn.bad_rows" name="Errors" />
+      <Item id="pn.line_no" name="Line" />
+      <Item id="pn.task_kind" name="Type" />
+      <Item id="pn.target" name="Target" />
+      <Item id="pn.parameters" name="Parameters or error" />
+      <Item id="pn.skip_curves" name="Skip" />
+      <Item id="pn.curves" name="Curves" />
+      <Item id="pn.remaining_curves" name="All remaining" />
+      <Item id="pn.copy_row" name="Copy selected task" />
+      <Item id="pn.pfactor_note" name="Inspect only. Use the Worktodo generator to convert Pfactor to Pminus1." />
+      <Item id="pn.day" name="Last 24 hours" />
+      <Item id="pn.week" name="Last 7 days" />
+      <Item id="pn.month" name="Last 30 days" />
+      <Item id="pn.today" name="Today" />
+      <Item id="pn.all_time" name="All time" />
+      <Item id="pn.custom_range" name="Custom dates" />
+      <Item id="pn.full_days" name="Include full days" />
       <Item id="pn.history" name="Submit past results" />
       <Item id="pn.warning" name="Historical submissions are discouraged. Check for prior submissions by other clients. Both UTC endpoints are included." />
       <Item id="pn.from" name="From (UTC)" />
@@ -447,8 +484,10 @@
       <Item id="generator.prp_import" name="Keep assignment IDs and known factors." />
       <Item id="generator.text_zoom" name="Ctrl+wheel to zoom both boxes  ·  Ctrl+0 to reset" />
       <Item id="generator.input_tasks" name="Input tasks: %d" />
-      <Item id="generator.remove_aid" name="Remove AID" />
-      <Item id="generator.replace_aid_na" name="Replace with N/A" />
+      <Item id="generator.aid_keep" name="Keep" />
+      <Item id="generator.aid_remove" name="Remove" />
+      <Item id="generator.aid_na" name="Replace with N/A" />
+      <Item id="generator.aid_hint" name="Only existing AID or N/A fields are affected. Missing IDs stay blank. Unconverted Pfactor lines are preserved." />
       <Item id="generate_preview" name="Generate preview" />
       <Item id="append_to_queue" name="Append to queue" />
       <Item id="generator.preview_summary" name="%s  ·  Read %d  ·  Output %d  ·  Duplicates %d" />

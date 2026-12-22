@@ -31,6 +31,7 @@ inline constexpr uint32_t primenet_ecm_min_curves=0;
 inline constexpr uint32_t primenet_ecm_max_curves=0;
 inline constexpr int primenet_max_assignments=2;
 inline constexpr int primenet_work_cache_hours=12;
+inline constexpr char primenet_stage2_backlog_guard[]="off";
 inline constexpr int primenet_stage2_backlog_hours=24;
 inline constexpr int primenet_checkin_hours=1;
 inline constexpr int stage1_workflow_worker_count=1;

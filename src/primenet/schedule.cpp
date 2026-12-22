@@ -6,41 +6,53 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <tuple>
 
 namespace primenet {
 namespace {
 // Use the bit length of the actual Type 5 exponent. Adding the individual
 // lengths overcounts multi-factor assignments.
-unsigned factor_bits(const ecm_prpcf::Assignment &task) {
-    if (task.factors.empty())
+unsigned factor_bits(const std::vector<std::string> &factors, uint64_t exponent) {
+    if (factors.empty())
         return 0;
     ecm_edwards::Integer product, factor;
     mpz_set_ui(product.v, 1);
-    for (const auto &s : task.factors) {
-        if (s.size() > task.p || mpz_set_str(factor.v, s.c_str(), 10) || mpz_cmp_ui(factor.v, 2) < 0)
+    for (const auto &s : factors) {
+        if (s.size() > exponent || mpz_set_str(factor.v, s.c_str(), 10) || mpz_cmp_ui(factor.v, 2) < 0)
             return 0;
         mpz_mul(product.v, product.v, factor.v);
-        if (mpz_sizeinbase(product.v, 2) > task.p) return 0;
+        if (mpz_sizeinbase(product.v, 2) > exponent) return 0;
     }
     mpz_sub_ui(product.v, product.v, 1);
     return unsigned(mpz_sizeinbase(product.v, 2));
 }
 
+// For a Mersenne queue row the known factors determine the handoff width
+// without constructing the modulus. Generic rows keep all possible routes.
+template<class Task> size_t handoff_width(const Task &task) {
+    if (task.k != "1" || task.b != "2" || task.c != "-1") return 0;
+    if (task.factors.empty()) return task.n;
+    const auto bits = factor_bits(task.factors, task.n);
+    return bits && bits <= task.n ? size_t(task.n) - bits + 1 : 0;
+}
+
+uint64_t rounded_seconds(double seconds) {
+    return seconds >= double(INT64_MAX) ? uint64_t(INT64_MAX) : uint64_t(std::ceil(seconds));
+}
+
 struct Load {
-    uint64_t first = 0, second = 0, open = 0;
-    double s1 = 0, s2 = 0;
-    bool busy = false, blocked = false;
+    uint64_t first = 0, second = 0, open = 0, incoming = 0;
+    double s1 = 0, s2 = 0, peak = 0;
+    bool busy = false, blocked = false, pending_result = false;
     PrpLoad prp;
-    uint64_t local() const {
-        // Round once per worker. Keep room for a downstream worker in the assignment ETA.
-        const double seconds = double(first) * s1 + double(second) * s2 + double(prp.seconds);
-        return seconds >= double(INT64_MAX) ? uint64_t(INT64_MAX) : uint64_t(std::ceil(seconds));
-    }
+    double queued() const { return double(second) * s2; }
+    double cache() const { return double(first) * s1 + double(prp.seconds); }
+    uint64_t local() const { return rounded_seconds(cache() + queued()); }
     bool unknown() const { return (first && !s1) || (second && !s2); }
 };
 
-// The modulus is not known before ga. Reserve space on every possible slice.
-// For interchangeable destinations this is deliberately conservative.
+// All configured routes, including those used by work queued before a
+// preference or exponent-range change.
 std::set<int> receivers(const Config &c, const Worker &w) {
     std::set<int> ids;
     auto spec = trim(w.s1.auto_stage2_workers);
@@ -70,6 +82,105 @@ std::set<int> receivers(const Config &c, const Worker &w) {
 }
 bool has_route(const Worker &w, const std::set<int> &destinations) {
     return w.s1.handoff_mode == "ecm-elf" && !destinations.empty();
+}
+
+// Before ga, a cofactor may be smaller than min_exponent. It cannot be
+// wider than max_exponent. Only a guaranteed full-number request has a floor.
+std::set<int> fetch_routes(const Worker &w, const std::set<int> &all,
+                           const std::vector<Stage2WorkerRule> &rules) {
+    if (all.empty() || rules.empty()) return all;
+    const auto &o = w.options;
+    const size_t low = o.assignment_guard == "strict" && !work_preference(o.work_preference).assignment.cofactor
+        ? std::max<size_t>(1, o.min_exponent) : 1;
+    std::set<int> result;
+    for (const auto &rule : rules)
+        if ((!o.max_exponent || rule.first_bit <= size_t(o.max_exponent)) &&
+            (!rule.end_bit || *rule.end_bit > low))
+            result.insert(rule.workers.begin(), rule.workers.end());
+    return result;
+}
+
+struct Handoff {
+    int source;
+    size_t position, bits;
+    uint64_t curves;
+    double at = 0;
+};
+
+// Model one delivery per queue row. Producers run concurrently. Within one
+// producer, use queue order and assume immediate delivery if timing is missing.
+void forecast(std::vector<Handoff> &events, std::map<int, Load> &loads,
+              const std::map<int, std::set<int>> &routes,
+              const std::map<int, std::vector<Stage2WorkerRule>> &slices,
+              std::map<int, size_t> rows) {
+    std::stable_sort(events.begin(), events.end(), [](const auto &a, const auto &b) {
+        return std::tie(a.source, a.position) < std::tie(b.source, b.position);
+    });
+    std::map<int, double> produced, available;
+    for (auto &event : events) {
+        auto &source = loads.at(event.source);
+        event.at = (produced[event.source] += double(event.curves) * source.s1);
+    }
+    std::stable_sort(events.begin(), events.end(), [](const auto &a, const auto &b) { return a.at < b.at; });
+    for (auto &[n, x] : loads)
+        available[n] = x.peak = x.queued();
+    for (const auto &event : events) {
+        const auto &rules = slices.at(event.source);
+        const auto &all = routes.at(event.source);
+        if (all.empty()) continue;
+        int to = 0;
+        auto consider = [&](int n) {
+            if (!to || std::tie(rows[n], n) < std::tie(rows[to], to)) to = n;
+        };
+        if (event.bits && !rules.empty()) {
+            for (int n : stage2_workers_for_bits(rules, event.bits)) consider(n);
+        } else {
+            for (int n : all) consider(n);
+        }
+        if (!to) {
+            loads.at(event.source).blocked = true;
+            continue;
+        }
+        ++rows[to];
+        auto &x = loads.at(to);
+        x.incoming += event.curves;
+        // A single worker cannot drain its Stage2 queue while producing Stage1.
+        const double service_time = std::max(0., event.at - produced[to]);
+        auto &finish = available[to];
+        finish = std::max(finish, service_time) + double(event.curves) * x.s2;
+        x.peak = std::max(x.peak, finish - service_time);
+    }
+}
+
+std::string backlog_reason(const Config &c, const std::set<int> &candidates, bool strict,
+                           const std::map<int, Load> &loads, const Json &scheduler, Json &details) {
+    std::string reason;
+    for (int n : candidates) {
+        const auto &x = loads.at(n);
+        const auto &latch = scheduler.get(std::to_string(n));
+        const auto limit = uint64_t(c.worker(n).options.stage2_backlog_hours) * 3600;
+        std::string cause;
+        if (x.blocked || x.busy) cause = "stage2_review";
+        else if (!x.s2 && (x.second || (strict && x.incoming))) cause = "stage2_sampling";
+        else if (count(latch, strict ? "forecast_full" : "queued_full"))
+            cause = strict && !count(latch, "queued_full") ? "stage2_forecast" : "stage2_backlog";
+        else {
+            // Only one of the interchangeable receivers has to accept the handoff.
+            details = array();
+            return {};
+        }
+        if (reason.empty()) reason = cause;
+        auto row = object();
+        row.set("worker", num(n));
+        row.set("reason", str(cause));
+        if (x.s2 || !x.second) row.set("queued", num(rounded_seconds(x.queued())));
+        if (x.s2 || !x.incoming) row.set("incoming", num(rounded_seconds(double(x.incoming) * x.s2)));
+        if (x.s2 || (!x.second && !x.incoming)) row.set("peak", num(rounded_seconds(x.peak)));
+        row.set("limit", num(limit));
+        row.set("resume", num(limit / 2));
+        details.items.push_back(std::move(row));
+    }
+    return reason;
 }
 
 struct Segment {
@@ -158,6 +269,9 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
     std::map<int, std::vector<PrpLane>> prps;
     std::map<int, size_t> positions;
     std::map<int, std::set<int>> routes;
+    std::map<int, std::vector<Stage2WorkerRule>> slices;
+    std::vector<Handoff> incoming;
+    std::map<std::string, std::pair<size_t, size_t>> sources;
     std::map<std::pair<std::string, fs::path>, Ranges> spans;
     auto mock = c.dir / "mock.json";
     const auto scenario = !c.live() && fs::exists(mock) ? parse(ecm_io::read_file(mock)) : object();
@@ -178,6 +292,9 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         x.s2 = double(count(timing.has("stage2_seconds") ? timing : observed, "stage2_seconds"));
         require(x.s1 <= 31536000 && x.s2 <= 31536000, "invalid simulated curve time");
         routes[n] = receivers(c, w);
+        auto &rules = slices[n];
+        if (!routes[n].empty() && stage2_worker_slices(w.s1.auto_stage2_workers))
+            parse_stage2_worker_slices(w.s1.auto_stage2_workers, rules);
     }
     // Read each shared file once per snapshot. Only route a live section to
     // a worker configured for this path. Finished files can span many workers.
@@ -218,7 +335,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                     const auto rank = w.s1.worktodo_priority.rank(a.dc ? ecm_config::QueueKind::PrpDC
                                                                        : ecm_config::QueueKind::Prp);
                     prps[worker].push_back({entry ? a.aid : std::string{}, unsigned(a.p), int(rank),
-                                            positions[worker], factor_bits(a)});
+                                            positions[worker], factor_bits(a.factors, a.p)});
                 }
                 if (!entry) {
                     if (!done) {
@@ -289,6 +406,8 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             }
             bool initial = ecm_parse_ecm2_line(line, e, err);
             if (initial || ecm_parse_stage1_line(line, s, err)) {
+                const auto bits = done || slices[worker].empty() ? 0 :
+                                  initial ? handoff_width(e) : handoff_width(s);
                 const auto *entry = assignments.find(jobs, initial ? e.aid : s.aid);
                 if (entry && entry->second.get("phase").text() != "accepted") {
                     auto &p = progress[entry->first];
@@ -309,13 +428,13 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                     } else {
                         p.active = true;
                         p.source_present = true;
+                        sources[entry->first] = {positions[worker], bits};
                     }
                 } else if (!done) {
                     uint64_t curves = initial ? (e.has_curves ? e.curves_to_run : 100) : s.curves_to_run;
                     load[worker].first += curves;
-                    if (w.s1.handoff_mode == "ecm-elf")
-                        for (int k : routes[worker])
-                            load[k].second += curves;
+                    if (curves && w.s1.handoff_mode == "ecm-elf")
+                        incoming.push_back({worker, positions[worker], bits, curves});
                 }
             } else if (!done)
                 load[worker].busy = true;
@@ -336,6 +455,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                 auto &p = progress[entry->first];
                 p.active = p.handoff_pending = true;
                 p.cofactor |= handoff.project_cofactor;
+                if (!p.source_present) sources[entry->first] = {0, handoff_width(handoff)};
             } else
                 load[w.number].busy = true;
         }
@@ -389,6 +509,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         p.second = std::min(total, p.second);
         if (total && p.second == total)
             p.finished = true;
+        x.pending_result |= p.finished;
         x.first += total - p.first;
         // Only actual remaining ranges count after a final receipt. A
         // cofactor handoff can have fewer usable endpoints than the request.
@@ -398,9 +519,10 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             load[k].second += part;
             left -= part;
         }
-        if (!p.finished && !(p.source_done && (p.cofactor || p.cancelled_prefix) && !p.handoff_pending))
-            for (int k : routes[n])
-                load[k].second += left;
+        if (left && !p.finished && !(p.source_done && (p.cofactor || p.cancelled_prefix) && !p.handoff_pending)) {
+            const auto [position, bits] = sources[key];
+            incoming.push_back({n, position, bits, left});
+        }
         if (!p.active && !p.finished)
             x.blocked = true;
         if (total) {
@@ -444,16 +566,27 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             job.set("finished_at", num(now));
         }
     }
+    // Keep the existing conservative completion-date bound for PrimeNet.
+    // These are alternative worst cases, never queue entries or refill inputs.
+    std::map<int, double> pending_by_source, deadline_work;
+    for (const auto &event : incoming)
+        pending_by_source[event.source] += double(event.curves);
+    for (const auto &[source, curves] : pending_by_source)
+        for (int k : routes[source])
+            deadline_work[k] += curves * load[k].s2;
+    auto deadline = [&](int n) {
+        return rounded_seconds(double(load[n].local()) + deadline_work[n]);
+    };
     for (auto &[key, p] : progress) {
         const auto *entry = assignments.find(jobs, key);
         if (!entry || is_prp(entry->second) || entry->second.get("phase").text() == "factored")
             continue;
         int n = int(count(entry->second, "worker"));
-        p.eta = load[n].local();
+        p.eta = deadline(n);
         uint64_t downstream = 0;
         for (int k : routes[n])
             if (k != n)
-                downstream = std::max(downstream, load[k].local());
+                downstream = std::max(downstream, deadline(k));
         p.eta += downstream;
     }
     for (auto &[key, v] : state.get("outbox").members) {
@@ -467,18 +600,26 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         // Live rates describe this worker's local load. Apply them after computing
         // assignment progress so rate fluctuations cannot move a reported percentage
         // backwards or turn a partial queue estimate into a server deadline.
-        if (x.first || x.second) {
+        if (x.first || x.second || !incoming.empty()) {
             const auto sample = c.curve_timing(w);
             const auto &timing = scenario.get("timings").get(std::to_string(w.number));
             if (sample.stage1 && !timing.has("stage1_seconds")) x.s1 = sample.stage1;
             if (sample.stage2 && !timing.has("stage2_seconds")) x.s2 = sample.stage2;
         }
+    }
+    forecast(incoming, load, routes, slices, positions);
+    for (auto &w : c.workers) {
+        const auto &x = load.at(w.number);
         auto &latch = field(scheduler, std::to_string(w.number));
-        auto cap = uint64_t(w.options.stage2_backlog_hours) * 3600;
-        if (!cap || x.second * x.s2 <= cap / 2)
-            latch.set("full", num(0));
-        else if (x.second * x.s2 >= cap)
-            latch.set("full", num(1));
+        const double cap = w.options.stage2_backlog_hours * 3600.;
+        // Separate high/low watermarks for sources sharing a receiver.
+        // Ignore legacy "full", which included duplicated reservations.
+        auto update = [&](const char *key, double seconds) {
+            if (seconds <= cap / 2) latch.set(key, num(0));
+            else if (seconds >= cap) latch.set(key, num(1));
+        };
+        update("queued_full", x.queued());
+        update("forecast_full", x.peak);
     }
     // Older journals only stored the comma-separated, fully acknowledged list.
     std::istringstream previous(state.get("preferences").text());
@@ -490,18 +631,20 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         auto &x = load[n];
         auto &latch = field(scheduler, std::to_string(n));
         auto target = uint64_t(o.work_cache_hours) * 3600;
-        if (!target || x.local() <= target / 2)
+        if (!target || x.cache() <= target / 2)
             latch.set("refill", num(1));
-        else if (x.local() >= target)
+        else if (x.cache() >= target)
             latch.set("refill", num(0));
         std::string why;
+        const auto candidates = fetch_routes(w, routes[n], slices[n]);
+        auto receivers_info = array();
         if (count(state, "preference_mismatch"))
             why = "review";
         else if (!o.auto_fetch)
             why = "paused";
         else if (w.s1.worktodo_skip == 1)
             why = "stage2_only";
-        else if (preference.requires_stage2 && !has_route(w, routes[n]))
+        else if (preference.requires_stage2 && !has_route(w, candidates))
             why = "route";
         else if (x.blocked)
             why = "review";
@@ -509,22 +652,15 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             why = "assignment_limit";
         else if (x.prp.sampling && target)
             why = "prp_sampling";
-        else if (x.busy || x.unknown() ||
-                 (x.open && !x.first && !x.second && !x.prp.tasks && routes[n].count(n)))
+        else if (x.busy || (x.first && !x.s1) ||
+                 (x.pending_result && !x.first && !x.second && !x.prp.tasks && routes[n].count(n)))
             why = "unknown_duration";
         else if (!count(latch, "refill"))
             why = "cache";
         else if (count(latch, "retry") > now)
             why = "no_work";
-        else if (preference.requires_stage2)
-            for (int k : routes[n]) {
-                auto &receiver = load[k];
-                if (receiver.blocked || receiver.busy || (receiver.second && !receiver.s2) ||
-                    count(scheduler.get(std::to_string(k)), "full")) {
-                    why = "stage2_backlog";
-                    break;
-                }
-            }
+        else if (preference.requires_stage2 && o.stage2_backlog_guard != "off")
+            why = backlog_reason(c, candidates, o.stage2_backlog_guard == "strict", load, scheduler, receivers_info);
         if (why.empty()) {
             why = "ready";
             ready.push_back(n);
@@ -537,6 +673,8 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         const auto prior = latch.get("last_preference").text(unverified ? "" : legacy);
         row.set("work_preference", num(o.work_preference));
         row.set("assignment_guard", str(o.assignment_guard));
+        row.set("stage2_backlog_guard", str(o.stage2_backlog_guard));
+        if (!receivers_info.items.empty()) row.set("backlog_receivers", std::move(receivers_info));
         if (!prior.empty())
             row.set("last_preference", num(integer(prior, "last_preference")));
         const auto last_sent = unverified ? latch.get("sent_preference").text() : prior;
@@ -549,6 +687,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         row.set("open", num(x.open));
         row.set("stage1", num(x.first));
         row.set("stage2", num(x.second));
+        row.set("stage2_incoming", num(x.incoming));
         const auto seconds = x.local();
         row.set("seconds", num(seconds));
         row.set("prp_seconds", num(x.prp.seconds));
@@ -570,7 +709,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
     }
     std::stable_sort(ready.begin(), ready.end(), [&](int a, int b) {
         auto priority = [&](int n) {
-            return std::make_pair(load[n].local(), count(scheduler.get(std::to_string(n)), "turn"));
+            return std::make_pair(load[n].cache(), count(scheduler.get(std::to_string(n)), "turn"));
         };
         return priority(a) < priority(b);
     });

@@ -36,6 +36,18 @@
       <Item id="pn.ecm_max_curves" name="最多曲线数" />
       <Item id="pn.max_assignments" name="每个 worker 未结上限" />
       <Item id="pn.work_cache_hours" name="缓存小时数" />
+      <Item id="pn.stage2_backlog_guard" name="Stage2 积压保护" />
+      <Item id="pn.backlog_off" name="关闭 · 仅检查路由" />
+      <Item id="pn.backlog_normal" name="一般 · 实际积压" />
+      <Item id="pn.backlog_strict" name="严格 · 预测积压峰值" />
+      <Item id="pn.backlog_hint" name="一般模式只检查已进入 Stage2 的任务。严格模式还考虑预计交接和期间可完成的工作。任一可替代接收者可用即可补领。" />
+      <Item id="pn.backlog_actual" name="实际积压" />
+      <Item id="pn.backlog_incoming" name="预计交接" />
+      <Item id="pn.backlog_peak" name="预计峰值" />
+      <Item id="pn.backlog_limits" name="暂停 / 恢复" />
+      <Item id="pn.stage2_sampling" name="等待下游耗时样本" />
+      <Item id="pn.stage2_review" name="下游待核对" />
+      <Item id="pn.stage2_forecast" name="预计下游积压" />
       <Item id="pn.stage2_backlog_hours" name="Stage2 积压小时上限" />
       <Item id="prp.prepare" name="准备证明" />
       <Item id="worker.lanes_active" name="运行中" />
@@ -62,7 +74,7 @@
       <Item id="pn.eta" name="预计完成还需" />
       <Item id="pn.checkin_hours" name="上报间隔（小时）" />
       <Item id="pn.plan" name="新领的 ECM 任务使用保存的 B1 规则，B2 设为 0。PRP 任务保留原参数。" />
-      <Item id="pn.range_error" name="请按 YYYY-MM-DDTHH:MM:SSZ 输入两个时间。" />
+      <Item id="pn.range_error" name="起始时间不能晚于结束时间。" />
       <Item id="pn.invalid_settings" name="请检查指数范围、曲线数上下限及 B1 正整数递增列表。" />
       <Item id="pn.saved" name="设置已保存" />
       <Item id="pn.advanced_hint" name="自定义档位按升序填写，如 [50000, 250000, 1000000]。指数与曲线数限制填 0 表示不限制。" />
@@ -162,16 +174,41 @@
       <Item id="pn.last" name="上次成功同步（UTC）" />
       <Item id="pn.workers" name="任务调度" />
       <Item id="pn.worker" name="Worker" />
-      <Item id="pn.worktodo_tasks" name="Worktodo 剩余任务（个）" />
+      <Item id="pn.worktodo_tasks" name="Worktodo" />
       <Item id="pn.worktodo_tasks_hint" name="按本 Worker 的 Worktodo 分区统计，每行任务计 1 个。仍在队列中的运行中任务也计入。" />
-      <Item id="pn.duration" name="调度估时（小时）" />
-      <Item id="pn.duration_hint" name="包含预计接收的 Stage2 工作量。* 表示仅计入可估时部分，— 表示暂无估时，0.00 表示没有待处理工作。" />
+      <Item id="pn.duration" name="ETA" />
+      <Item id="pn.duration_hint" name="只计算已排队的工作，未交接的 Stage2 任务单独预测。* 表示部分估时，— 表示暂无估时，0s 表示没有待处理工作。" />
       <Item id="pn.state" name="补领状态" />
       <Item id="pn.jobs" name="未结任务" />
       <Item id="pn.results" name="结果" />
       <Item id="pn.preview" name="任务预览" />
-      <Item id="pn.preview_help" name="每行粘贴一条 ECM2=、PRP= 或 PRPDC= 任务。预览使用已保存的 worker 设置，不修改队列。" />
-      <Item id="pn.calculate" name="预览 B1 与曲线数" />
+      <Item id="pn.preview_help" name="可直接读取队列或粘贴多行任务。粘贴内容中的 [Worker #N] 优先于所选 Worker。ECM/ECM2 和 PRP 使用已保存的 PrimeNet 规则，ECM 分阶段任务和 P−1 保留原参数。选中行可查看详情。预览不写队列、不上传。" />
+      <Item id="pn.calculate" name="预览输入" />
+      <Item id="pn.show_uploaded" name="显示已上传" />
+      <Item id="pn.proofs_done" name="所有证明文件均已上传。" />
+      <Item id="pn.preview_queue" name="预览此 Worker 的 Worktodo" />
+      <Item id="pn.paste_preview" name="粘贴并预览" />
+      <Item id="pn.clear_preview" name="清空" />
+      <Item id="pn.queue_source" name="Worktodo" />
+      <Item id="pn.input_source" name="输入内容" />
+      <Item id="pn.valid_rows" name="已解析" />
+      <Item id="pn.bad_rows" name="错误" />
+      <Item id="pn.line_no" name="行号" />
+      <Item id="pn.task_kind" name="任务类型" />
+      <Item id="pn.target" name="目标" />
+      <Item id="pn.parameters" name="参数或错误信息" />
+      <Item id="pn.skip_curves" name="跳过" />
+      <Item id="pn.curves" name="曲线数" />
+      <Item id="pn.remaining_curves" name="全部剩余" />
+      <Item id="pn.copy_row" name="复制所选任务" />
+      <Item id="pn.pfactor_note" name="Pfactor 仅供检查。可在 Worktodo 生成器中将其转换为 Pminus1。" />
+      <Item id="pn.day" name="最近 24 小时" />
+      <Item id="pn.week" name="最近 7 天" />
+      <Item id="pn.month" name="最近 30 天" />
+      <Item id="pn.today" name="今天" />
+      <Item id="pn.all_time" name="全部历史" />
+      <Item id="pn.custom_range" name="自选日期" />
+      <Item id="pn.full_days" name="覆盖起止整天" />
       <Item id="pn.history" name="补传历史结果" />
       <Item id="pn.warning" name="不建议补传历史结果。请核对是否已通过其他工具提交。UTC 时间范围包含两端。" />
       <Item id="pn.from" name="起始时间（UTC）" />
@@ -447,8 +484,10 @@
       <Item id="generator.prp_import" name="保留 AID 和已知因子。" />
       <Item id="generator.text_zoom" name="Ctrl+滚轮同步调整输入和输出字号  ·  Ctrl+0 恢复默认" />
       <Item id="generator.input_tasks" name="输入任务数：%d" />
-      <Item id="generator.remove_aid" name="移除 AID" />
-      <Item id="generator.replace_aid_na" name="使用 N/A 代替" />
+      <Item id="generator.aid_keep" name="保留" />
+      <Item id="generator.aid_remove" name="移除" />
+      <Item id="generator.aid_na" name="替换为 N/A" />
+      <Item id="generator.aid_hint" name="仅处理已有的 AID 或 N/A 字段。无 AID 的任务不添加占位符。未转换的 Pfactor 保留原文。" />
       <Item id="generate_preview" name="生成预览" />
       <Item id="append_to_queue" name="追加到队列" />
       <Item id="generator.preview_summary" name="%s  ·  读取 %d  ·  输出 %d  ·  重复 %d" />

@@ -81,7 +81,7 @@ std::string App::generator_signature() const {
       << ' ' << gen_options.blocks_per_sm << ' ' << gen_options.dedup << ' ' << gen_options.sort_by
       << ' ' << gen_options.sort_desc << ' ' << gen_options.sort_factors << ' ' << gen_options.skip_curves
       << ' ' << gen_options.min_n << ' ' << gen_options.max_n << ' ' << gen_options.min_curves
-      << ' ' << gen_options.max_curves << ' ' << gen_options.remove_aid << ' ' << gen_options.replace_aid_na
+      << ' ' << gen_options.max_curves << ' ' << static_cast<int>(gen_options.aid) << ' ' << static_cast<int>(gen_pm1.aid)
       << '\n' << gen_pm1.convert << ' ' << gen_pm1.drop_depth
       << '\n' << gen_pm1.b1 << '\n' << config_path;
     for (const auto& w : controller.workers())
@@ -426,11 +426,33 @@ void App::draw_generator(const ui::Fonts& fonts) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth((std::min)(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 21));
         ImGui::InputText("##save-pattern",gen_pattern,sizeof(gen_pattern));
-        if (check_next("generator.remove_aid",gen_options.remove_aid) && !gen_options.remove_aid)
-            gen_options.replace_aid_na = false;
-        ImGui::BeginDisabled(!gen_options.remove_aid);
-        check_next("generator.replace_aid_na",gen_options.replace_aid_na);
-        ImGui::EndDisabled();
+    }
+    if (ecm || pm1) {
+        using ecmgui::AidMode;
+        auto& mode = pm1 ? gen_pm1.aid : gen_options.aid;
+        const char* labels[]{tr("generator.aid_keep"), tr("generator.aid_remove"), tr("generator.aid_na")};
+        float width = ImGui::CalcTextSize("AID").x + style.ItemSpacing.x;
+        for (auto label : labels) width += ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x + 1;
+        inline_if_fits(width);
+        ImGui::PushID("generator-aid");
+        ImGui::BeginGroup();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("AID");
+        for (int i = 0; i < 3; ++i) {
+            const auto choice = static_cast<AidMode>(i);
+            const auto size = ImGui::CalcTextSize(labels[i]).x + 2 * style.FramePadding.x;
+            if (i == 0) ImGui::SameLine();
+            else inline_if_fits(size);
+            const bool active = mode == choice;
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+            if (ImGui::Button(labels[i])) mode = choice;
+            if (active) ImGui::PopStyleColor();
+        }
+        ImGui::EndGroup();
+        ImGui::SetItemTooltip("%s", tr("generator.aid_hint"));
+        ImGui::PopID();
+    }
+    if (ecm) {
         if (ImGui::CollapsingHeader(tr("filters_and_ordering"))) {
             ui::checkbox(tr("deduplicate"),&gen_options.dedup);
             check_next("descending",gen_options.sort_desc);

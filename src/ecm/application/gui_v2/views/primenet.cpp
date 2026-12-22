@@ -30,6 +30,7 @@ const std::pair<const char *, std::string> defaults[] = {
     {"ecm_max_curves", std::to_string(initial.ecm_max_curves)},
     {"max_assignments", std::to_string(initial.max_assignments)},
     {"work_cache_hours", std::to_string(initial.work_cache_hours)},
+    {"stage2_backlog_guard", initial.stage2_backlog_guard},
     {"stage2_backlog_hours", std::to_string(initial.stage2_backlog_hours)},
     {"proof_chunk_mib", std::to_string(initial.proof_chunk_mib)},
     {"prp_checkin_minutes", std::to_string(initial.prp_checkin_minutes)},
@@ -124,6 +125,186 @@ void close_handle(void *&h) {
     h = nullptr;
 }
 std::wstring quoted_path(const fs::path &path) { return L"\"" + path.wstring() + L"\""; }
+
+void proof_list(PrimeNetPanel &p, bool zh) {
+    const auto &proofs = p.status.get("proofs").items;
+    if (proofs.empty()) return;
+    auto tr = [zh](const char *key) { return ui::text(key, zh); };
+    const size_t uploaded = std::count_if(proofs.begin(), proofs.end(), [](const auto &v) {
+        return v.get("state").text() == "uploaded";
+    });
+    const auto title = std::string(tr("pn.proofs")) + "   ·   " + tr("pn.pending_proofs") + " " +
+                       std::to_string(proofs.size() - uploaded) + "   ·   " + tr("pn.proof_uploaded") +
+                       " " + std::to_string(uploaded) + "###pn.proof_list";
+    if (!ImGui::CollapsingHeader(title.c_str())) return;
+    if (uploaded) ui::checkbox(tr("pn.show_uploaded"), &p.show_uploaded);
+    const size_t visible = p.show_uploaded ? proofs.size() : proofs.size() - uploaded;
+    if (!visible) {
+        ImGui::TextDisabled("%s", tr("pn.proofs_done"));
+        return;
+    }
+    const float height = ImGui::GetTextLineHeightWithSpacing() * std::min<size_t>(visible + 1, 7);
+    if (ImGui::BeginChild("##pn.proof_rows", {-1, height})) {
+        for (const auto &item : proofs) {
+            const auto state = item.get("state").text();
+            if (!p.show_uploaded && state == "uploaded") continue;
+            uint64_t bytes = 0, received = 0;
+            ecm_log::number(item.get("bytes").text(), bytes);
+            ecm_log::number(item.get("received").text(), received);
+            ImGui::TextWrapped("M%s  •  %s   %.2f / %.2f MiB", item.get("exponent").text().c_str(),
+                               tr(("pn.proof_" + state).c_str()), double(received) / 1048576, double(bytes) / 1048576);
+            if (!item.get("error").text().empty()) ImGui::TextWrapped("%s", item.get("error").text().c_str());
+        }
+    }
+    ImGui::EndChild();
+}
+
+// All dates are UTC, including custom ranges. Limit the day after changing
+// year or month so February and leap years cannot produce invalid timestamps.
+bool date_picker(const char *label, HistoryDate &date, int current_year) {
+    ImGui::PushID(label);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine();
+    bool changed = false;
+    auto pick = [&](const char *id, int &value, int low, int high) {
+        ImGui::PushID(id);
+        const auto format = [](int n) { return (n < 10 ? "0" : "") + std::to_string(n); };
+        ImGui::SetNextItemWidth(ImGui::CalcTextSize(high > 99 ? "0000" : "00").x +
+                                ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x);
+        if (ImGui::BeginCombo("##value", format(value).c_str())) {
+            for (int i = low; i <= high; ++i) {
+                if (ImGui::Selectable(format(i).c_str(), i == value)) {
+                    value = i;
+                    changed = true;
+                }
+                if (i == value) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::PopID();
+    };
+    auto separator = [](const char *value) {
+        ImGui::SameLine(0, 2);
+        ImGui::TextDisabled("%s", value);
+        ImGui::SameLine(0, 2);
+    };
+    pick("year", date.year, 1970, current_year);
+    separator("-");
+    pick("month", date.month, 1, 12);
+    separator("-");
+    date.day = std::min(date.day, date.days());
+    pick("day", date.day, 1, date.days());
+    if (ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 25) ImGui::SameLine();
+    pick("hour", date.hour, 0, 23);
+    separator(":");
+    pick("minute", date.minute, 0, 59);
+    separator(":");
+    pick("second", date.second, 0, 59);
+    ImGui::PopID();
+    return changed;
+}
+
+void preview_results(PrimeNetPanel &p, bool zh) {
+    if (p.plans.type != 'a') return;
+    const auto tr = [zh](const char *key) { return ui::text(key, zh); };
+    const auto &rows = p.plans.items;
+    const auto errors = std::count_if(rows.begin(), rows.end(), [](const auto &v) { return v.has("error"); });
+    ImGui::Text("%s  ·  %s %zu   %s %zu", tr(p.preview_queue ? "pn.queue_source" : "pn.input_source"),
+                tr("pn.valid_rows"), rows.size() - errors, tr("pn.bad_rows"), size_t(errors));
+    if (rows.empty()) return;
+    if (p.selected_plan < 0 || size_t(p.selected_plan) >= rows.size()) p.selected_plan = 0;
+    const float height = ImGui::GetTextLineHeightWithSpacing() * std::min<size_t>(rows.size() + 2, 9);
+    if (ImGui::BeginTable("##pn.preview_table", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+                          ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, {-1, height})) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        for (const auto key : {"pn.line_no", "pn.worker", "pn.task_kind", "pn.target"})
+            ImGui::TableSetupColumn(tr(key), ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn(tr("pn.parameters"), ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+        ImGuiListClipper clip;
+        clip.Begin(int(rows.size()));
+        while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+            const auto &v = rows[i];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::PushID(i);
+            if (ImGui::Selectable(v.get("row").text("—").c_str(), i == p.selected_plan,
+                                  ImGuiSelectableFlags_SpanAllColumns)) p.selected_plan = i;
+            ImGui::PopID();
+            for (auto key : {"worker", "kind", "target"}) {
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(v.get(key).text("—").c_str());
+            }
+            ImGui::TableNextColumn();
+            if (v.has("error")) ImGui::TextUnformatted(v.get("error").text().c_str());
+            else if (v.has("original_b1"))
+                ImGui::Text("B1 %s → %s   × %s", v.get("original_b1").text().c_str(),
+                            v.get("b1").text().c_str(), v.get("curves").text().c_str());
+            else if (v.has("save")) {
+                auto curves = v.get("curves").text();
+                if (curves == "0") curves = tr("pn.remaining_curves");
+                ImGui::Text("B2 %s   %s %s   %s %s   %s", v.get("b2").text().c_str(),
+                            tr("pn.skip_curves"), v.get("skip").text().c_str(), tr("pn.curves"), curves.c_str(),
+                            v.get("save").text().c_str());
+            } else if (v.has("tests_saved"))
+                ImGui::Text("TF %s   tests_saved %s", v.get("depth").text().c_str(), v.get("tests_saved").text().c_str());
+            else if (v.has("b1"))
+                ImGui::Text("B1 %s   B2 %s", v.get("b1").text().c_str(), v.get("b2").text().c_str());
+            else ImGui::TextUnformatted(v.get("aid").text().c_str());
+        }
+        ImGui::EndTable();
+    }
+    const auto &v = rows[p.selected_plan];
+    if (v.has("error")) {
+        ImGui::TextWrapped("%s", v.get("error").text().c_str());
+        return;
+    }
+    if (v.has("original_b1")) {
+        ImGui::TextWrapped("B1 %s → %s → %s (%s)   B2 0", v.get("original_b1").text().c_str(),
+                           v.get("scaled").text().c_str(), v.get("b1").text().c_str(), v.get("source").text().c_str());
+        ImGui::TextWrapped("%s ×%s    %s ×%s", tr("pn.map_ratio"), v.get("mapping_ratio").text().c_str(),
+                           tr("pn.overall_ratio"), v.get("total_ratio").text().c_str());
+    }
+    if (v.get("kind").text() == "Pfactor") ImGui::TextWrapped("%s", tr("pn.pfactor_note"));
+    if (ImGui::Button(tr("pn.copy_row"))) ImGui::SetClipboardText(v.get("line").text().c_str());
+    if (ImGui::BeginChild("##pn.preview_line", {-1, ImGui::GetTextLineHeightWithSpacing() * 3}))
+        ImGui::TextWrapped("%s", v.get("line").text().c_str());
+    ImGui::EndChild();
+}
+
+void history_window(PrimeNetPanel &p, bool zh) {
+    auto tr = [zh](const char *key) { return ui::text(key, zh); };
+    const auto now = std::time(nullptr);
+    if (p.from.empty()) p.set_window(p.period, now);
+    const char *keys[]{"pn.day", "pn.week", "pn.month", "pn.today", "pn.all_time", "pn.custom_range"};
+    for (int i = 0; i < int(std::size(keys)); ++i) {
+        const auto choice = static_cast<HistoryWindow>(i);
+        const auto label = tr(keys[i]);
+        if (i && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x +
+                     ImGui::CalcTextSize(label).x + 2 * ImGui::GetStyle().FramePadding.x <=
+                     ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+            ImGui::SameLine();
+        const bool active = p.period == choice;
+        if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+        if (ImGui::Button(label)) p.set_window(choice, now);
+        if (active) ImGui::PopStyleColor();
+    }
+    if (p.period == HistoryWindow::Custom) {
+        const auto year = HistoryDate::utc(now).year;
+        bool changed = date_picker(tr("pn.from"), p.first, year);
+        changed |= date_picker(tr("pn.to"), p.last, year);
+        if (ImGui::Button(tr("pn.full_days"))) {
+            p.first.hour = p.first.minute = p.first.second = 0;
+            p.last.hour = 23;
+            p.last.minute = p.last.second = 59;
+            changed = true;
+        }
+        if (changed) p.set_window(p.period, now);
+    } else if (p.selection.has("count")) {
+        ImGui::TextWrapped("%s  —  %s", p.confirmed_from.c_str(), p.confirmed_to.c_str());
+    }
+}
 } // namespace
 
 void App::start_primenet(const std::string &action) {
@@ -146,8 +327,9 @@ void App::start_primenet(const std::string &action) {
             throw std::runtime_error(ui::text("pn.exe", zh));
         fs::create_directories(dir);
         const auto suffix = std::to_string(GetCurrentProcessId());
+        const auto verb = action == "confirm" ? "history" : action == "preview_queue" ? "preview" : action;
         std::wstring args = quoted_path(exe) + L" primenet " +
-                            fs::u8path(action == "confirm" ? "history" : action).wstring() + L" --config " +
+                            fs::u8path(verb).wstring() + L" --config " +
                             quoted_path(fs::u8path(config_path));
         args += live ? L" --transport https" : L" --transport simulation";
         if (action == "communicate")
@@ -159,14 +341,22 @@ void App::start_primenet(const std::string &action) {
             auto reply = dir / ("gui-" + suffix + "-" + std::to_string(GetTickCount64()) + ".json");
             p.reply = reply.u8string();
             args += L" --output " + quoted_path(reply);
-            if (action == "preview") {
-                auto path = dir / ("preview-" + suffix + ".txt");
-                ecm_io::write_atomic(path, p.preview);
-                args += L" --worker " + std::to_wstring(p.worker) + L" --input " + quoted_path(path);
+            if (verb == "preview") {
                 p.plans = {};
+                p.selected_plan = -1;
+                p.preview_queue = action == "preview_queue";
+                args += L" --worker " + std::to_wstring(p.worker);
+                if (p.preview_queue)
+                    args += L" --source worktodo";
+                else {
+                    auto path = fs::path(reply).replace_extension(".txt");
+                    ecm_io::write_atomic(path, p.preview.text());
+                    args += L" --input " + quoted_path(path);
+                }
             }
             if (action == "history" || action == "confirm") {
                 bool confirm = action == "confirm";
+                if (!confirm) p.set_window(p.period, std::time(nullptr));
                 const auto &from = confirm ? p.confirmed_from : p.from;
                 const auto &to = confirm ? p.confirmed_to : p.to;
                 for (auto &value : {from, to})
@@ -271,8 +461,10 @@ void App::tick_primenet(unsigned long long now) {
             close_handle(p.command);
             p.refresh = 0;
             auto path = fs::u8path(p.reply);
-            auto data = ecm_results::json::parse(ecm_io::read_file(path));
             std::error_code ignored;
+            if (p.action == "preview")
+                fs::remove(fs::path(path).replace_extension(".txt"), ignored);
+            auto data = ecm_results::json::parse(ecm_io::read_file(path));
             fs::remove(path, ignored);
             p.accept_reply(std::move(data));
         }
@@ -282,8 +474,6 @@ void App::tick_primenet(unsigned long long now) {
                         "status.json";
             if (fs::exists(path)) {
                 p.status = ecm_results::json::parse(ecm_io::read_file(path));
-                if (p.to.empty())
-                    p.to = p.status.get("time").text();
                 // A ga can arrive after the worker has already exited with an
                 // empty queue. Only resume workers armed at successful startup.
                 if (p.runner && !config.dirty() && !task_watch_enabled()) {
@@ -346,10 +536,10 @@ void App::draw_primenet(bool zh) {
             p.step = 0;
             p.refresh = 0;
             p.error.clear();
-            p.token.clear();
+            p.clear_history();
+            p.plans = {};
             p.status = {};
             p.summary = {};
-            p.selection = {};
             read_settings(p, config);
             if (enable)
                 start_primenet("run");
@@ -399,13 +589,15 @@ void App::draw_primenet(bool zh) {
                 auto label = tr((std::string("pn.") + key).c_str());
                 ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.48f);
                 const std::string_view name = key;
+                const bool backlog = name == "stage2_backlog_guard";
+                const bool guard = backlog || name == "assignment_guard";
                 if (name == "ecm_b1_map" || name == "ecm_b1_fallback" ||
-                    name == "work_preference" || name == "assignment_guard") {
+                    name == "work_preference" || guard) {
                     auto caption = [&](const char *choice) {
                         if (name == "work_preference")
                             return tr((std::string("pn.pref") + choice).c_str());
-                        if (name == "assignment_guard")
-                            return tr((std::string("pn.guard_") + choice).c_str());
+                        if (guard)
+                            return tr((std::string(backlog ? "pn.backlog_" : "pn.guard_") + choice).c_str());
                         return choice;
                     };
                     if (ImGui::BeginCombo(label, caption(value.c_str()))) {
@@ -416,7 +608,7 @@ void App::draw_primenet(bool zh) {
                         if (name == "work_preference") {
                             for (const auto &entry : ::primenet::work_preferences)
                                 select(std::to_string(entry.code));
-                        } else if (name == "assignment_guard") {
+                        } else if (guard) {
                             for (const auto *mode : {"off", "normal", "strict"})
                                 select(mode);
                         } else {
@@ -429,8 +621,8 @@ void App::draw_primenet(bool zh) {
                         }
                         ImGui::EndCombo();
                     }
-                    if (name == "assignment_guard")
-                        ImGui::SetItemTooltip("%s", tr("pn.guard_hint"));
+                    if (guard)
+                        ImGui::SetItemTooltip("%s", tr(backlog ? "pn.backlog_hint" : "pn.guard_hint"));
                 } else
                     edit(label, value);
             }
@@ -689,7 +881,7 @@ void App::draw_primenet(bool zh) {
                 ImGui::TextUnformatted(w.get("worktodo_tasks").text("—").c_str());
                 ImGui::SetItemTooltip("%s", tr("pn.worktodo_tasks_hint"));
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(PrimeNetPanel::duration_hours(w).c_str());
+                ImGui::TextUnformatted(PrimeNetPanel::worker_eta(w).c_str());
                 if (w.has("timing_wait"))
                     ImGui::SetItemTooltip("%s\n%s", tr("pn.duration_hint"),
                                           tr(("pn.wait_" + w.get("timing_wait").text()).c_str()));
@@ -701,6 +893,27 @@ void App::draw_primenet(bool zh) {
                     reason = "wait_" + w.get("timing_wait").text();
                 ImGui::TextUnformatted(
                     tr(("pn." + (reason == "review" ? std::string("review_job") : reason)).c_str()));
+                if (w.has("stage2_backlog_guard") && ImGui::BeginItemTooltip()) {
+                    ImGui::Text("%s  %s", tr("pn.stage2_backlog_guard"),
+                                tr(("pn.backlog_" + w.get("stage2_backlog_guard").text()).c_str()));
+                    for (const auto &r : w.get("backlog_receivers").items) {
+                        auto duration = [&](const char *key) {
+                            uint64_t seconds = 0;
+                            return ecm_log::number(r.get(key).text(), seconds)
+                                ? PrimeNetPanel::compact_time(seconds) : std::string("—");
+                        };
+                        ImGui::Separator();
+                        ImGui::Text("Worker %s  %s", r.get("worker").text().c_str(),
+                                    tr(("pn." + r.get("reason").text()).c_str()));
+                        ImGui::Text("%s  %s   %s  %s", tr("pn.backlog_actual"), duration("queued").c_str(),
+                                    tr("pn.backlog_incoming"), duration("incoming").c_str());
+                        if (w.get("stage2_backlog_guard").text() == "strict")
+                            ImGui::Text("%s  %s", tr("pn.backlog_peak"), duration("peak").c_str());
+                        ImGui::Text("%s  %s / %s", tr("pn.backlog_limits"), duration("limit").c_str(),
+                                    duration("resume").c_str());
+                    }
+                    ImGui::EndTooltip();
+                }
             }
             ImGui::EndTable();
         }
@@ -778,18 +991,7 @@ void App::draw_primenet(bool zh) {
                            counts.get("ready").text(zero).c_str(), tr("pn.excluded"),
                            p.status.get("excluded").text(zero).c_str(), tr("pn.invalid"),
                            p.status.get("invalid").text(zero).c_str());
-        if (!p.status.get("proofs").items.empty() &&
-            ImGui::CollapsingHeader(tr("pn.proofs"), ImGuiTreeNodeFlags_DefaultOpen)) {
-            for (const auto &item : p.status.get("proofs").items) {
-                auto state_key = "pn.proof_" + item.get("state").text();
-                const auto bytes = std::atof(item.get("bytes").text().c_str());
-                const auto received = std::atof(item.get("received").text().c_str());
-                ImGui::TextWrapped("M%s  •  %s   %.2f / %.2f MiB", item.get("exponent").text().c_str(),
-                                   tr(state_key.c_str()), received / 1048576, bytes / 1048576);
-                if (!item.get("error").text().empty())
-                    ImGui::TextWrapped("%s", item.get("error").text().c_str());
-            }
-        }
+        proof_list(p, zh);
         for (const auto &issue : p.status.get("issues").items) {
             const auto tag = issue.get("state").text();
             const auto *label = tag == "unknown" ? tr("pn.receipt_unknown")
@@ -810,44 +1012,58 @@ void App::draw_primenet(bool zh) {
         note("pn.pending");
     if (ImGui::CollapsingHeader(tr("pn.preview"))) {
         note("pn.preview_help");
-        ImGui::SetNextItemWidth(140);
-        ImGui::InputInt(tr("pn.worker"), &p.worker);
+        ImGui::BeginDisabled(p.command != nullptr);
         p.worker = std::clamp(p.worker, 1, std::max(1, workflow_worker_count));
-        ImGui::InputTextMultiline("##pn.in", p.preview, sizeof(p.preview),
-                                  ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 4));
-        ImGui::BeginDisabled(p.command || !p.preview[0]);
-        if (button("pn.calculate"))
-            start_primenet("preview");
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
+        if (ImGui::BeginCombo("##preview_worker", ("Worker " + std::to_string(p.worker)).c_str())) {
+            for (int i = 1; i <= workflow_worker_count; ++i)
+                if (ImGui::Selectable(("Worker " + std::to_string(i)).c_str(), i == p.worker)) {
+                    p.worker = i;
+                    p.plans = {};
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (button("pn.preview_queue")) start_primenet("preview_queue");
+        auto &buffer = p.preview.buffer();
+        if (ImGui::InputTextMultiline("##pn.in", buffer.data(), buffer.size(),
+                                      {-1, ImGui::GetTextLineHeightWithSpacing() * 5},
+                                      ImGuiInputTextFlags_CallbackResize, [](ImGuiInputTextCallbackData *data) {
+                auto &input = *static_cast<ecmgui::GenInputText *>(data->UserData);
+                input.resize_buffer(static_cast<size_t>(data->BufSize));
+                data->Buf = input.buffer().data();
+                return 0;
+            }, &p.preview)) {
+            p.preview.accept_edit();
+            p.plans = {};
+        }
+        ImGui::BeginDisabled(p.preview.text().empty());
+        if (button("pn.calculate")) start_primenet("preview");
         ImGui::EndDisabled();
-        for (auto &plan : p.plans.items) {
-            if (plan.has("error"))
-                ImGui::TextWrapped("%s", plan.get("error").text().c_str());
-            else if (plan.has("prp")) {
-                ImGui::TextWrapped("%s  •  M%s", plan.get("prp").text().c_str(),
-                                   plan.get("exponent").text().c_str());
-                ImGui::TextWrapped("%s", plan.get("line").text().c_str());
-            } else {
-                ImGui::TextWrapped("B1   %s  →  %s  →  %s   (%s)", plan.get("original_b1").text().c_str(),
-                                   plan.get("scaled").text().c_str(), plan.get("b1").text().c_str(),
-                                   plan.get("source").text().c_str());
-                ImGui::TextWrapped("%s   x%s     %s   x%s", tr("pn.map_ratio"),
-                                   plan.get("mapping_ratio").text().c_str(), tr("pn.overall_ratio"),
-                                   plan.get("total_ratio").text().c_str());
-                ImGui::TextWrapped("%s", plan.get("line").text().c_str());
+        ImGui::SameLine();
+        if (button("pn.paste_preview")) {
+            if (const char *text = ImGui::GetClipboardText(); text && *text) {
+                p.preview.set_text(text);
+                start_primenet("preview");
             }
         }
+        ImGui::SameLine();
+        if (button("pn.clear_preview")) {
+            p.preview.set_text({});
+            p.plans = {};
+        }
+        ImGui::EndDisabled();
+        preview_results(p, zh);
     }
     if (p.enabled && ImGui::CollapsingHeader(tr("pn.history"))) {
         note("pn.warning");
-        ImGui::BeginDisabled(p.command);
-        bool changed = edit(tr("pn.from"), p.from, "YYYY-MM-DDTHH:MM:SSZ");
-        changed |= edit(tr("pn.to"), p.to, "YYYY-MM-DDTHH:MM:SSZ");
-        if (changed) {
-            p.selection = {};
-            p.token.clear();
-        }
-        if (button("pn.preview_range"))
-            start_primenet("history");
+        ImGui::BeginDisabled(p.command != nullptr);
+        history_window(p, zh);
+        const bool reversed = p.from > p.to;
+        if (reversed) note("pn.range_error");
+        ImGui::BeginDisabled(reversed);
+        if (button("pn.preview_range")) start_primenet("history");
+        ImGui::EndDisabled();
         if (p.selection.has("count")) {
             ImGui::Text("%s  %s", tr("pn.selected"), p.selection.get("count").text().c_str());
             if (ImGui::BeginChild("##pn.selection", ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 6))) {

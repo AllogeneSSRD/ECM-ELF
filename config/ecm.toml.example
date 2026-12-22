@@ -1406,9 +1406,16 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # Local work target in hours. Refill below half. Zero uses only the count limit.
 # 缓存工时目标，降至一半补领。0 仅按份数补领。
 
+# stage2_backlog_guard = "off"  # string: [off|normal|strict] | default="off"
+# Stage2 backlog check on the fetching ECM worker. off checks routing only, normal checks queued
+# Stage2 work, strict also forecasts incoming work and processing between handoffs.
+# 领取 ECM 的来源 Worker 执行的 Stage2 积压保护。off 仅检查交接路由，normal 检查实际排队的 Stage2 工
+# 作，strict 还预测后续交接和期间消化的工作量。
+
 # stage2_backlog_hours = 24  # int: [1..4320] | default=24
-# Pause fetching at this many Stage2 hours per receiver. Resume at half.
-# 接收者的 Stage2 积压工时达到该值时暂停补领，降至一半恢复。
+# Stage2 limit per receiver when the source enables backlog protection. A receiver becomes available
+# again at half the limit.
+# 来源开启积压保护时，接收者的 Stage2 积压工时达到该值即视为已满，降至一半恢复可用。
 
 # checkin_hours = 1  # int: [1..24] | default=1
 # Progress reporting interval in hours.

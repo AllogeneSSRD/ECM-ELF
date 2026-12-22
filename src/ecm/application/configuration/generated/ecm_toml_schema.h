@@ -32,6 +32,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"primenet","ecm_max_curves","u32","[0..4294967295]","primenet","ecm_max_curves","",false},
     {"primenet","max_assignments","int","[1..1000]","primenet","max_assignments","",false},
     {"primenet","work_cache_hours","int","[0..4320]","primenet","work_cache_hours","",false},
+    {"primenet","stage2_backlog_guard","string","[off|normal|strict]","primenet","stage2_backlog_guard","",false},
     {"primenet","stage2_backlog_hours","int","[1..4320]","primenet","stage2_backlog_hours","",false},
     {"primenet","checkin_hours","int","[1..24]","primenet","checkin_hours","",true},
     {"shared","workflow_worker_count","int","<x:Z,1..64>","shared","worker_count","",true},

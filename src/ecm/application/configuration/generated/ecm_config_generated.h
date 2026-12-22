@@ -713,6 +713,7 @@ struct PrimeNetValues {
     uint32_t ecm_max_curves=0;
     int max_assignments=2;
     int work_cache_hours=12;
+    std::string stage2_backlog_guard="off";
     int stage2_backlog_hours=24;
     int checkin_hours=1;
     bool has_map=false;
@@ -747,6 +748,7 @@ inline const Binding<PrimeNetValues> primenet_bindings[]={
     {"ecm_max_curves",[](PrimeNetValues&c,const std::string&v){c.ecm_max_curves=static_cast<uint32_t>(bounded_integer(v,"ecm_max_curves",0,4294967295));},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_max_curves=v.ecm_max_curves;}},
     {"max_assignments",[](PrimeNetValues&c,const std::string&v){c.max_assignments=static_cast<int>(bounded_integer(v,"max_assignments",1,1000));},[](PrimeNetValues&c,const PrimeNetValues&v){c.max_assignments=v.max_assignments;}},
     {"work_cache_hours",[](PrimeNetValues&c,const std::string&v){c.work_cache_hours=static_cast<int>(bounded_integer(v,"work_cache_hours",0,4320));},[](PrimeNetValues&c,const PrimeNetValues&v){c.work_cache_hours=v.work_cache_hours;}},
+    {"stage2_backlog_guard",[](PrimeNetValues&c,const std::string&v){if(v!="off"&&v!="normal"&&v!="strict")throw std::runtime_error("stage2_backlog_guard must be [off|normal|strict]");c.stage2_backlog_guard=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.stage2_backlog_guard=v.stage2_backlog_guard;}},
     {"stage2_backlog_hours",[](PrimeNetValues&c,const std::string&v){c.stage2_backlog_hours=static_cast<int>(bounded_integer(v,"stage2_backlog_hours",1,4320));},[](PrimeNetValues&c,const PrimeNetValues&v){c.stage2_backlog_hours=v.stage2_backlog_hours;}},
     {"checkin_hours",[](PrimeNetValues&c,const std::string&v){c.checkin_hours=static_cast<int>(bounded_integer(v,"checkin_hours",1,24));},[](PrimeNetValues&c,const PrimeNetValues&v){c.checkin_hours=v.checkin_hours;}},
 };

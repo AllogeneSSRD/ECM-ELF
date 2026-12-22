@@ -21,7 +21,8 @@ ecm primenet <command> [--config ecm.toml] [--output FILE]
   setup [--user USER --computer COMPUTER] [--user-id LOGIN] [--transport simulation|https]
        --user names results. --user-id selects the PrimeNet login (defaults to --user).
        Enable and take an initial snapshot. Automatic HTTPS mode can register and fetch work.
-  preview [--worker 1] [--input FILE]       read ECM2, PRP or PRPDC assignments from file or stdin
+  preview [--worker 1] [--input FILE | --source worktodo]
+      Inspect ECM, ECM stages, PRP, PRPDC, Pminus1 and Pfactor locally. Default input is stdin.
   register                                 register and synchronize preferences only
   fetch --worker N                         request at most one assignment, no result upload
   progress --worker N [--include-existing prpcf]
@@ -212,7 +213,7 @@ int ecm_primenet_main(int argc, char **argv, const std::string &directory) {
             require(i + 1 < argc && name.rfind("--", 0) == 0, "expected --option value");
             name.erase(0, 2);
             static const std::set<std::string> known = {
-                "config",    "output",           "user",       "user-id",   "computer", "input",
+                "config",    "output",           "user",       "user-id",   "computer", "input", "source",
                 "worker",    "interval",         "parent-pid", "from",      "to",       "confirm",
                 "transport", "include-existing", "exponent",   "fft-length", "actions"};
             require(known.count(name) && !args.count(name), "unknown or duplicate option: " + name);
@@ -236,6 +237,9 @@ int ecm_primenet_main(int argc, char **argv, const std::string &directory) {
                 "communicate requires --actions and only communicate accepts it");
         if (args.count("user-id"))
             require(cmd == "setup", "--user-id is only supported by setup");
+        if (args.count("source"))
+            require(cmd == "preview" && args.at("source") == "worktodo" && !args.count("input"),
+                    "--source worktodo requires preview without --input");
         if (args.count("fft-length"))
             require(cmd == "retry-prp", "--fft-length requires retry-prp");
         if (args.count("exponent"))
@@ -276,12 +280,13 @@ int ecm_primenet_main(int argc, char **argv, const std::string &directory) {
                 emit(status(c));
             else if (cmd == "preview") {
                 auto &w = c.worker(number("worker", 1));
-                if (args.count("input")) {
-                    std::ifstream file(fs::u8path(args["input"]));
+                const bool queue = args.count("source") != 0;
+                if (queue || args.count("input")) {
+                    std::ifstream file(fs::u8path(queue ? w.queue : args.at("input")));
                     require(bool(file), "cannot open input file");
-                    emit(preview(w, file));
+                    emit(preview(c, w, file, queue));
                 } else
-                    emit(preview(w, std::cin));
+                    emit(preview(c, w, std::cin));
             } else if (cmd == "history")
                 emit(history(c, {args["from"], args["to"], args["confirm"]}));
             else if (cmd == "retry-prp") {

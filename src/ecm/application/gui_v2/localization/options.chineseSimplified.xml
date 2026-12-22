@@ -31,7 +31,8 @@
       <Item id="option_primenet_ecm_max_curves" name="每份分配曲线数上限，0 表示不限。" />
       <Item id="option_primenet_max_assignments" name="每个领取 worker 的未结任务上限，包括 Stage2 和待提交结果。" />
       <Item id="option_primenet_work_cache_hours" name="缓存工时目标，降至一半补领。0 仅按份数补领。" />
-      <Item id="option_primenet_stage2_backlog_hours" name="接收者的 Stage2 积压工时达到该值时暂停补领，降至一半恢复。" />
+      <Item id="option_primenet_stage2_backlog_guard" name="领取 ECM 的来源 Worker 执行的 Stage2 积压保护。off 仅检查交接路由，normal 检查实际排队的 Stage2 工作，strict 还预测后续交接和期间消化的工作量。" />
+      <Item id="option_primenet_stage2_backlog_hours" name="来源开启积压保护时，接收者的 Stage2 积压工时达到该值即视为已满，降至一半恢复可用。" />
       <Item id="option_primenet_checkin_hours" name="进度上报间隔，单位为小时。" />
       <Item id="option_shared_workflow_worker_count" name="供 GUI v2 与同队列 ECM-ELF 自动交接共用的 worker 数量，编号从 1 到该数量。自动交接排除跳过 Stage2 的 worker。" />
       <Item id="option_shared_shared_log_file" name="共用运行日志。相对路径基于配置目录。空字符串关闭文件日志。" />

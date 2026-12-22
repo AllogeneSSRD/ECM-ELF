@@ -602,6 +602,11 @@ GenResult preview_prp(const std::string& input, const std::vector<int>& workers)
     return result;
 }
 
+static void apply_aid(std::string& aid, AidMode mode) {
+    if (aid.empty() || mode == AidMode::Keep) return;
+    aid = mode == AidMode::ReplaceNA ? "N/A" : "";
+}
+
 static std::string render_pm1(const ecm_pm1::Row& row) {
     std::string line = "Pminus1=";
     if (!row.aid.empty()) line += row.aid + ",";
@@ -671,7 +676,15 @@ GenResult preview_pm1(const std::string& input, const std::vector<int>& workers,
                     if (opt.drop_depth) row.depth.clear();
                 } else if (converting) row.b2 = "0";
                 row.pfactor = false; // tests_saved is not a Pminus1 field.
-                if (converting || !b1.empty() || rewrite) line = render_pm1(row);
+                if (converting || !b1.empty() || rewrite) {
+                    apply_aid(row.aid, opt.aid);
+                    line = render_pm1(row);
+                } else if (!row.aid.empty() && opt.aid != AidMode::Keep) {
+                    // Only edit the parsed first field. Preserve the rest of the input verbatim.
+                    apply_aid(row.aid, opt.aid);
+                    const auto start = line.find('=') + 1;
+                    line.replace(start, line.find(',', start) + 1 - start, row.aid.empty() ? "" : row.aid + ",");
+                }
                 try { ecm_pm1::local_exponent(row); }
                 catch (const std::exception& e) {
                     if (result.copy_only.empty())
@@ -968,7 +981,7 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
             return r;
         }
 
-        if (opt.remove_aid && !t.aid.empty()) t.aid = opt.replace_aid_na ? "N/A" : "";
+        apply_aid(t.aid, opt.aid);
         emitted.push_back(emit_stage2(t, save, opt.skip_curves, curves));
     }
     r.tasks = std::move(tasks);

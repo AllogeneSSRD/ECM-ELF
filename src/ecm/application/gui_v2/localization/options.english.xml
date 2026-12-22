@@ -31,7 +31,8 @@
       <Item id="option_primenet_ecm_max_curves" name="Maximum curves per assignment, zero disables." />
       <Item id="option_primenet_max_assignments" name="Maximum outstanding assignments including Stage2 and pending results." />
       <Item id="option_primenet_work_cache_hours" name="Local work target in hours. Refill below half. Zero uses only the count limit." />
-      <Item id="option_primenet_stage2_backlog_hours" name="Pause fetching at this many Stage2 hours per receiver. Resume at half." />
+      <Item id="option_primenet_stage2_backlog_guard" name="Stage2 backlog check on the fetching ECM worker. off checks routing only, normal checks queued Stage2 work, strict also forecasts incoming work and processing between handoffs." />
+      <Item id="option_primenet_stage2_backlog_hours" name="Stage2 limit per receiver when the source enables backlog protection. A receiver becomes available again at half the limit." />
       <Item id="option_primenet_checkin_hours" name="Progress reporting interval in hours." />
       <Item id="option_shared_workflow_worker_count" name="Workflow worker count for GUI v2 and automatic ECM-ELF handoff within the same queue. Use worker numbers 1 through this count. Automatic handoff excludes workers that queue_skip Stage2." />
       <Item id="option_shared_shared_log_file" name="Shared run log. Relative paths use the configuration directory. An empty string disables file logging." />
