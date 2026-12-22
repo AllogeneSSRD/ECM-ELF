@@ -447,13 +447,26 @@ queue_skip="stage1"
         self.assertEqual((job["phase"], job["stage2"]), ("factored", 0))
         self.assertEqual(len(self.trace("ar")), 1)
 
+    def test_after_factored_full_range_closure_without_group(self):
+        done = self.first_hit(0)
+        closure = f'ECMSTAGE2={AID},1,2,127,-1,"first.save",0,0,2'
+        (self.base / "first.save.stage2.ckpt").write_text(
+            f'ECMSTAGE2SHARED1 1 0 0\n{OTHER} 2 "target" 2 0 2 0 0 0 0\n')
+        self.queue.write_text("[Worker #2]\n" + closure + "\n")
+        self.assertEqual(self.execute("sync")["workers"][1]["stage2"], 0)
+        self.queue.write_text("")
+        done.write_text(done.read_text() + closure + "\n")
+        job, = self.execute("sync")["jobs"]
+        self.assertEqual((job["phase"], job["stage2"]), ("factored", 0))
+
     def test_after_factored_cancelled_partial_is_not_a_completed_curve(self):
         done = self.first_hit(1)
         final = f'ECMSTAGE2={AID},1,2,127,-1,"part.save",0,0,1,group={OTHER}'
         part = final.replace("ECMSTAGE2=", "ECMSTAGE2PART=")
         cofactor = f'ECMSTAGE2={AID},1,2,127,-1,"part.save",0,0,2,project=cofactor,"233"'
         (self.base / "part.save.stage2.ckpt").write_text(
-            f'ECMSTAGE2SHARED1 1 0 0\n{OTHER} 2 "target" 4 0 4 1 0 0 1\n')
+            f'ECMSTAGE2SHARED1 1 1 0\n{OTHER} 2 "target" 4 0 4 1 0 0 1\n'
+            '"target" 1\n1 44 10 90 "{}"\n')
         done.write_text(done.read_text() + part + "\n" + final + "\n")
         self.queue.write_text("[Worker #2]\n" + cofactor + "\n")
         state = self.execute("sync")

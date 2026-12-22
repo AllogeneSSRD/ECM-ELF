@@ -1178,7 +1178,7 @@ checkpoint_dir = ""
 
 类型 `string` · 范围 `<dir>` · Worker 覆盖 `[worker.N] checkpoint_dir` · 级别 `高级`。
 
-直接读档 Stage2 断点的目录。空值使用已配置进度路径的父目录或队列目录。队列任务共享存档旁的断点，并保留每条已完成曲线的实际 B2。
+旧版直接读档 .dat 断点的查找目录。空值使用旧进度路径的父目录或队列目录。新队列和直接读档任务共用存档旁的 <save>.stage2.ckpt。
 
 <a id="stage2_progress_file"></a>
 
@@ -1190,7 +1190,7 @@ checkpoint_legacy_file = ""
 
 类型 `string` · 范围 `<path>` · Worker 覆盖 `[worker.N] checkpoint_legacy_file` · 级别 `旧版`。
 
-旧进度文件路径。checkpoint_dir 为空时，直接读档断点使用该路径的父目录。队列共享断点位于存档旁。
+旧进度文件路径。checkpoint_dir 为空时，在该路径的父目录查找旧版直接读档 .dat 断点。
 
 <a id="stage2_cpu_backend"></a>
 

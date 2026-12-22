@@ -783,9 +783,10 @@ def main():
     assert f.config.read_bytes() == config_bytes
     folder = out / "checkpoint_alias"
     folder.mkdir()
-    previous = set(out.rglob(".ecm_ckpt_stage2_direct_*.dat"))
+    checkpoint = f.save.with_name(f.save.name + ".stage2.ckpt")
+    previous = checkpoint.stat().st_size if checkpoint.exists() else 0
     assert len(f.finish(f.start("seed_checkpoint", *f.save_flags(1), folder=folder))) == 1
-    checkpoint, = set(out.rglob(".ecm_ckpt_stage2_direct_*.dat")) - previous
+    assert checkpoint.stat().st_size > previous
     checkpoint_bytes = checkpoint.read_bytes()
     original = (folder / "local.jsonl").read_bytes()
     f.finish(f.start("checkpoint_alias", *f.save_flags(1), "--tune-profile", checkpoint,

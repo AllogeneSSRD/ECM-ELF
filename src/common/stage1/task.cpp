@@ -2,7 +2,7 @@
 #include "edwards/memory.h"
 #include "../../cpu/stage1/edwards/ecm_edwards_cpu.h"
 #include "../../io/stage1_checkpoint.h"
-#include "../../io/stage2_handoff.h"
+#include "../../io/stage2_migration.h"
 #include <iomanip>
 #include "../../io/stage1_checkpoint_identity.h"
 #include "ecm/stage1/selection.h"
@@ -68,7 +68,7 @@ struct TaskResult::State {
     int task_return = ECM_ERROR;
     ecm_save::Range save_range;
     std::string completed_checkpoint;
-    std::string handoff_group;
+    bool partial_handoff = false;
 };
 
 TaskResult::TaskResult() : data_(std::make_unique<State>()) {
@@ -133,8 +133,8 @@ const ecm_save::Range& TaskResult::save_range() const noexcept {
     return data_->save_range;
 }
 
-const std::string& TaskResult::handoff_group() const noexcept {
-    return data_->handoff_group;
+bool TaskResult::partial_handoff() const noexcept {
+    return data_->partial_handoff;
 }
 
 const std::string& TaskResult::completed_checkpoint() const noexcept {
@@ -531,6 +531,8 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
                     ntt_arithmetic_bits(N,opt), !split_ntt);
 #endif
             const Stage1Request resolved{N,B1,B2,curves,savefilename,saveappend,n_expr,execution};
+            ecm_handoff::Ledger handoff_ledger;
+            std::string resumed_source;
             const auto publish_part = [&](ComputationResult& progress, bool final) {
                 if (!handoff || destination.empty()) return;
                 using namespace ecm_handoff;
@@ -539,23 +541,72 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
                 std::ostringstream token;
                 token << std::hex << std::setfill('0') << std::setw(16) << ecm_io::fingerprint(task_key)
                       << std::setw(16) << progress.curves.front().sigma;
-                const auto id = token.str();
+                const auto legacy_id = token.str();
+                // Stable across worker reassignment. The previous token is only
+                // used to resume already published SHARED1 sources.
+                auto id = "source/" + std::to_string(ecm_io::fingerprint(result_identity)) + "/" +
+                          std::to_string(progress.curves.front().sigma);
                 const auto checkpoint = ecm_handoff::checkpoint_path(std::filesystem::u8path(destination));
                 if ((final || !handoff->enabled) && !std::filesystem::exists(checkpoint)) return;
                 Producer group;
                 {
-                    const auto snapshot = Ledger::read(checkpoint);
-                    const auto existing = snapshot.producers.find(id);
-                    if (existing != snapshot.producers.end()) group = existing->second;
+                    const ecm_io::FileLock lock(checkpoint.u8string());
+                    handoff_ledger.refresh(checkpoint);
+                    if (!resumed_source.empty()) id = resumed_source;
+                    else if (handoff_ledger.producers.count(legacy_id)) id = legacy_id;
+                    else if (!handoff_ledger.producers.count(id)) {
+                        // SHARED1's first half depended on the worker and queue
+                        // path. Its last 16 hex digits carry the first sigma.
+                        const auto modulus = ecm_edwards::hex(N);
+                        bool matched = false;
+                        for (const auto& [candidate, source] : handoff_ledger.producers) {
+                            if (candidate.size() != 32 || candidate.compare(16, 16, legacy_id, 16, 16) ||
+                                candidate.find_first_not_of("0123456789abcdef") != candidate.npos ||
+                                source.modulus != modulus || !source.saved_count) continue;
+                            if (matched || source.published_curves > progress.curves.size())
+                                throw std::runtime_error("ambiguous or newer legacy Stage1 handoff");
+                            std::vector<uint64_t> sigmas;
+                            for (size_t i = 0; i < source.published_curves; ++i)
+                                if (progress.curves[i].kind != CurveKind::Degenerate)
+                                    sigmas.push_back(progress.curves[i].sigma);
+                            if (sigmas.size() != source.saved_count)
+                                throw std::runtime_error("legacy Stage1 handoff curve count differs");
+                            const auto batch = ecm_save::inspect_range(destination, source.saved_start, source.saved_count);
+                            ecm_save::validate_batch(batch, N, uint64_t(std::llround(B1)),
+                                selection.curve == CurveModel::Edwards ? -1 : selection.gpu_param, sigmas);
+                            resumed_source = id = candidate;
+                            matched = true;
+                        }
+                    }
+                    const auto existing = handoff_ledger.producers.find(id);
+                    if (existing != handoff_ledger.producers.end()) group = existing->second;
                     else if (final || !handoff->enabled) return;
                 }
+                Producer observed = group;
                 // Only this Stage1 owner advances its producer. Reload under the
                 // writer lock to retain curves that Stage2 committed meanwhile.
                 const auto store_producer = [&] {
                     const ecm_io::FileLock lock(checkpoint.u8string());
-                    auto ledger = Ledger::read(checkpoint);
-                    ledger.producers[id] = group;
-                    ledger.write(checkpoint);
+                    handoff_ledger.refresh(checkpoint);
+                    const auto current = handoff_ledger.producers.find(id);
+                    if (current != handoff_ledger.producers.end() && current->second == group) {
+                        observed = group;
+                        return;
+                    }
+                    if (current == handoff_ledger.producers.end() ? !observed.modulus.empty()
+                                                                : !(current->second == observed))
+                        throw std::runtime_error("Stage1 handoff changed concurrently");
+                    for (const auto& [other_id, other] : handoff_ledger.producers) {
+                        if (other_id == id || other.modulus != group.modulus ||
+                            !group.saved_count || !other.saved_count) continue;
+                        if (group.saved_start < other.saved_start + other.saved_count &&
+                            other.saved_start < group.saved_start + group.saved_count)
+                            throw std::runtime_error("overlapping Stage1 handoff sources");
+                    }
+                    validate_legacy_reports(handoff_ledger);
+                    handoff_ledger.producers[id] = group;
+                    handoff_ledger.commit_producer(checkpoint, id);
+                    observed = group;
                 };
                 if (group.modulus.empty()) group.modulus = ecm_edwards::hex(N);
                 if (group.published_curves > progress.curves.size()) {
@@ -564,7 +615,8 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
                 }
                 const auto publish_pending = [&] {
                     if (!group.pending_count) return;
-                    handoff->publish(id, group.pending_skip, group.pending_count);
+                    handoff->publish(group.pending_skip, group.pending_count);
+                    group.part_end = group.pending_skip + group.pending_count;
                     group.pending_count = 0;
                     store_producer();
                 };
@@ -580,7 +632,10 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
                             if (it->kind != CurveKind::Degenerate) sigmas.push_back(it->sigma);
                         ecm_save::validate_batch(batch, N, uint64_t(std::llround(B1)),
                             selection.curve == CurveModel::Edwards ? -1 : selection.gpu_param, sigmas);
-                        if (!group.saved_count) group.saved_start = batch.skip;
+                        if (!group.saved_count) {
+                            group.saved_start = batch.skip;
+                            group.part_end = batch.skip;
+                        }
                         if (batch.skip != group.saved_start + group.saved_count)
                             throw std::runtime_error("Stage1 partial handoff requires a contiguous save range");
                         group.saved_count += static_cast<uint32_t>(batch.records.size());
@@ -600,6 +655,7 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
                     }
                     group.published_curves = static_cast<uint32_t>(progress.curves.size());
                     if (hit) group.status = Status::Factored;
+                    else if (final && group.status == Status::Open) group.status = Status::Sealed;
                     store_producer();
                     if (group.status == Status::Open && handoff->enabled) publish_pending();
                 }
@@ -608,7 +664,7 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
                     store_producer();
                 }
                 if (final && group.saved_count) {
-                    out->handoff_group = id;
+                    out->partial_handoff = true;
                     out->save_range = ecm_save::inspect_range(destination, group.saved_start, group.saved_count);
                 }
             };

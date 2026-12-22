@@ -82,7 +82,7 @@ bool ecm_compute_pm1_target(const Pm1Task& task, mpz_t target, std::string& err)
 bool ecm_parse_stage1_line(const std::string& line, EcmStage2Task& task, std::string& err);
 // Parse ECMSTAGE2 or ECMSTAGE2N. Returns false and fills `err` on failure.
 bool ecm_parse_stage2_line(const std::string& line, EcmStage2Task& task, std::string& err);
-std::string ecm_stage2_handoff_line(const std::string& line, std::string_view group, bool partial);
+std::string ecm_stage2_part_line(const std::string& line);
 // Replace only the save-name CSV token; AID, bounds, counts and factors keep
 // their original spelling. Used when Stage1 adds its curve/param prefix.
 bool ecm_rewrite_stage2_save(const std::string& line, const std::string& save,

@@ -96,9 +96,15 @@ curves、d、poly-size、stage2-fft-length、status、stage、user、computer、
 
 ### Stage2 发布
 
-CPU、CUDA 和 OpenCL 的 worktodo 与 `--save` 使用同一发布流程。任务 ckpt 保存已完成曲线、NF 去重键、完整因子行、最终 NF 和待确认的追加状态。逐曲线 JSONL 可用于诊断，恢复使用原始 Stage1 save 和 ckpt。
+CPU、CUDA 和 OpenCL 的队列与新建 `--save` 任务共用 `<save>.stage2.ckpt`。队列按目标和记录位置计数，直接读档在独立请求内按 NF 键去重。恢复需要原始 save 和 ckpt，逐曲线 JSONL 仅供诊断。
 
-验证通过的因子先写入 ckpt，随后单独发布一行 F，固定 `curves=1` 并保留 σ。标量 B2 任务完成后，所有唯一 NF 曲线汇总成一行。汇总使用存档顺序中最后一条计入的 NF 曲线的实际 B2、D 和 P，逐曲线实际界限保存在回执中。显式区间汇总按共同覆盖发布。共享队列更新 finished 和 worktodo 后保留账本及发布确认。`--save` 保留完成 ckpt，使相同命令重试可直接确认成功。要有意重算，指定新的 `--submission` 路径或移走该直接任务的完成 ckpt。 [Stage2 恢复与发布](../architecture/CHECKPOINT.md#73-恢复与发布)
+通过验证的因子和待发责任一起写入 ckpt，随后单独发布一行 F，固定 `curves=1` 并保留 σ。标量 B2 的 NF 汇总使用存档顺序中最后一条计入的 NF 的实际 B2、D 和 P。显式区间按共同覆盖汇总。每条结果保留实际界限。
+
+发布前冻结目的地和确切字节，随后记录追加位置和锚点。重启时核对已写内容，确认后再推进 finished 与 worktodo。换 worker 不会改变已经冻结的目的地。显式 `--submission` 与队列中的已有发布责任冲突时拒绝改投。归档前应等待写入确认。
+
+队列只重试当前选区已核验的 F。NF 由对应范围的最终行重试，迟到的 PART 不代发 NF。某个输出路径被占用时，等待该路径的 worker 会释放 ckpt 写锁。拿到输出锁后重新检查回执，其他 worker 已确认的批次直接跳过。恢复失败时保留原任务行，修复输出路径后重试该行。
+
+直接任务用相同参数重试会复用完成结果。有意重新执行直接任务时指定新的 `--submission`。移动整个 ckpt 会影响同一 save 上所有队列、直接任务和交接状态。见 [Stage2 恢复与发布](../architecture/CHECKPOINT.md#72-并发认领及发布)。
 
 CPU 队列读档后延迟重建曲线。如果构造曲线时找到 Stage1 因子，账本用 B1 同时记录该条曲线的两个界限，提交行依照 Stage1 格式省略 B2 字段。恢复时沿用已登记的因子结果。
 

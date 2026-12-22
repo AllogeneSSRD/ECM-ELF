@@ -1178,7 +1178,7 @@ checkpoint_dir = ""
 
 Type `string` · Range `<dir>` · Worker override `[worker.N] checkpoint_dir` · Level `advanced`.
 
-Directory for direct-save Stage2 checkpoints. Empty uses the configured progress file directory or the queue directory. Queue tasks share one checkpoint beside each save and retain the effective B2 of each completed curve.
+Search directory for existing direct-save .dat checkpoints. Empty uses the legacy progress directory or the queue directory. New queue and direct tasks use <save>.stage2.ckpt beside the save.
 
 <a id="stage2_progress_file"></a>
 
@@ -1190,7 +1190,7 @@ checkpoint_legacy_file = ""
 
 Type `string` · Range `<path>` · Worker override `[worker.N] checkpoint_legacy_file` · Level `legacy`.
 
-Legacy progress path. Its parent directory is used for direct-save checkpoints when checkpoint_dir is empty. Shared queue checkpoints are stored beside the save.
+Legacy progress path. When checkpoint_dir is empty, its parent directory is searched for existing direct-save .dat checkpoints.
 
 <a id="stage2_cpu_backend"></a>
 

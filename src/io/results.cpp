@@ -400,7 +400,6 @@ namespace ecm_results {
 
 namespace fs = std::filesystem;
 namespace {
-constexpr size_t anchor_bytes = 256;
 
 ecm_io::FileLock lock_result(const fs::path& path) {
     if (path.has_parent_path())
@@ -433,10 +432,14 @@ bool contains_legacy_report(const std::string& bytes, const std::string& report)
 
 void append_checkpointed(const fs::path& path, const std::string& batch,
                          AppendCheckpoint& state, const std::function<void()>& save,
-                         const std::function<void()>& acknowledge, bool adopt) {
+                         const std::function<void()>& acknowledge, bool adopt,
+                         const std::function<bool()>& still_pending) {
     if (batch.empty() || batch.back() != '\n')
         throw std::runtime_error("invalid checkpoint publication batch");
     auto lock = lock_result(path);
+    // Recheck the journal under the destination lock. Another worker
+    // may already have installed and acknowledged this exact batch.
+    if (still_pending && !still_pending()) return;
     auto bytes = existing_bytes(path);
     if (!state.pending) {
         if (adopt && contains_legacy_report(bytes, batch)) {
@@ -445,11 +448,11 @@ void append_checkpointed(const fs::path& path, const std::string& batch,
         }
         state.pending = true;
         state.offset = bytes.size();
-        state.anchor = bytes.substr(bytes.size() - (std::min)(bytes.size(), anchor_bytes));
+        state.anchor = bytes.substr(bytes.size() - (std::min)(bytes.size(), size_t(AppendCheckpoint::anchor_bytes)));
         save();
     } else {
         if (state.offset > bytes.size() ||
-            state.anchor.size() != (std::min)(state.offset, uint64_t(anchor_bytes)) ||
+            !state.valid() ||
             bytes.compare(size_t(state.offset) - state.anchor.size(), state.anchor.size(), state.anchor))
             throw std::runtime_error("cannot recover pending append at byte " +
                 std::to_string(state.offset) + "; restore the output file: " + path.u8string());

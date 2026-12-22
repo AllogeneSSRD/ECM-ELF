@@ -97,6 +97,7 @@ Options arguments(int argc, char **argv) {
         else if (a == "--submission") {
             if(o.frozen_publication)throw std::runtime_error("submission path already set by Stage2 curve snapshot");
             o.submission=value();
+            o.portable_cli.insert(a);
         }
         else if (a == "--curve-publication") {
             if(o.frozen_publication || !o.submission.empty())

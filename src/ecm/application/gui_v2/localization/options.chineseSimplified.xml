@@ -142,8 +142,8 @@
       <Item id="option_stage2_stage2_log_file" name="指定 Stage2 普通运行日志，追加记录阶段、批次、警告和结束统计。留空关闭普通文件日志，控制台仍输出；未显式指定时，多 worker 自动给默认文件名加编号后缀。" />
       <Item id="option_stage2_stage2_results_file" name="CPU 与 GPU 队列任务的可选逐曲线 JSONL。留空时队列不写，直接运行 save 使用默认文件名。旧 checkpoint 迁移完成前保留原 JSONL。" />
       <Item id="option_stage2_stage2_debug_log_file" name="指定 Stage2 独立调试日志文件，仅在 debug_log 开启时写入。留空恢复默认文件名；默认名称按 worker 加后缀，显式指定时按原路径使用。" />
-      <Item id="option_stage2_stage2_progress_file" name="旧进度文件路径。checkpoint_dir 为空时，直接读档断点使用该路径的父目录。队列共享断点位于存档旁。" />
-      <Item id="option_stage2_stage2_progress_dir" name="直接读档 Stage2 断点的目录。空值使用已配置进度路径的父目录或队列目录。队列任务共享存档旁的断点，并保留每条已完成曲线的实际 B2。" />
+      <Item id="option_stage2_stage2_progress_file" name="旧进度文件路径。checkpoint_dir 为空时，在该路径的父目录查找旧版直接读档 .dat 断点。" />
+      <Item id="option_stage2_stage2_progress_dir" name="旧版直接读档 .dat 断点的查找目录。空值使用旧进度路径的父目录或队列目录。新队列和直接读档任务共用存档旁的 &lt;save&gt;.stage2.ckpt。" />
       <Item id="option_stage2_stage2_save_dir" name="指定 Stage2 查找任务所引用 save 的目录。留空继承共享 tmp_dir；任务给出绝对 save 路径时直接使用该路径。程序读取并验证源 save，不修改其内容。" />
       <Item id="option_stage2_stage2_debug_log" name="控制是否将 Stage2 调试细节写入独立日志。true 开启，false 关闭；verbose=true 不会自动开启调试日志，开启本选项也不把全部调试输出刷到控制台。" />
       <Item id="option_stage2_stage2_after_factored" name="Edwards Stage1 命中后，从可复用的终点生成余因子存档并交接给本地 Stage2。Pminus1 命中后也发布任务行，使用交接 B2 和原已知因子列表。所有完成的 Pminus1 任务均写 Prime95 存档。按产生存档的 worker 读取。默认关闭。" />

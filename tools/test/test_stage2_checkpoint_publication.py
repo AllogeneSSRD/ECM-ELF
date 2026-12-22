@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-import shlex
+from stage2_journal import decode
 import subprocess
 
 from test_result_output_consistency import crc_valid
@@ -37,15 +37,15 @@ def main():
                    'stage2_submission_file="results.json.txt"\n')
     config.write_text(config_text, encoding="utf-8")
     queue = work / "worktodo.txt"
-    target = "1,2,521,-1"
-    if args.saved_factor:
-        fields = dict(field.strip().split(b"=", 1) for field in points[0].split(b";") if b"=" in field)
-        modulus = int(fields[b"N"], 0)
-        target = f"{modulus // 2},2,1,{modulus % 2}"
+    fields = dict(field.strip().split(b"=", 1) for field in points[0].split(b";") if b"=" in field)
+    modulus = int(fields[b"N"], 0)
+    target = f"{modulus // 2},2,1,{modulus % 2}"
+    if modulus > 1 and (modulus + 1) & modulus == 0:
+        target = f"1,2,{modulus.bit_length()},-1"
     task = f'ECMSTAGE2={target},"point.save",{args.b2},0,{point_count}\n'
     queue.write_text(task, encoding="utf-8")
     submission = work / "results.json.txt"
-    cmd = [str(args.exe.resolve()), "--config", str(work / "ecm.toml"),
+    cmd = [str(args.exe.resolve()), *(["stage2"] if args.exe.name == "ecm.exe" else []), "--config", str(work / "ecm.toml"),
            "--worktodo", str(queue), "--once", "--log-level", "1"]
     if args.cpu:
         cmd.extend(["--backend", "plain", "--tune-runtime", "0"])
@@ -77,10 +77,11 @@ def main():
     if not args.saved_factor:
         assert log.count("curve_done:") == point_count, log
     assert queue.read_text(encoding="utf-8") == task
-    checkpoint, = (work / "progress").glob("*.dat")
-    lines = checkpoint.read_text(encoding="utf-8").splitlines()
-    fields = shlex.split(lines[0])
-    assert fields[:3] == ["6", str(point_count), str(point_count)]
+    checkpoint = work / "point.save.stage2.ckpt"
+    image = decode(checkpoint)
+    assert len(image["curves"]) == point_count
+    publication, = image["publications"].values()
+    assert publication["pending"] and not publication["published"]
     assert not submission.exists() and not (work / "stage2_results.jsonl").exists()
     assert not (work / "data").exists()
     if args.diagnostics and not args.saved_factor:
@@ -91,8 +92,7 @@ def main():
 
     # The same on-disk state arises if replacement succeeded and the process was
     # killed before acknowledging it. Materialize just that checkpointed row.
-    report = shlex.split(lines[-3])[0] if args.saved_factor else fields[13]
-    published = (report + "\n").encode("utf-8")
+    published = publication["report"].encode("utf-8")
     submission.write_bytes(published)
     config.write_text(config_text.replace('user="original"', 'user="after-restart"'), encoding="utf-8")
     finished = work / "finished.txt"
@@ -113,7 +113,7 @@ def main():
     archive = work / "archived-results.json.txt"
     submission.rename(archive)
     log = run("resume", True)
-    assert "curve_start:" not in log and not checkpoint.exists()
+    assert "curve_start:" not in log and checkpoint.exists()
     assert archive.read_bytes() == published and not submission.exists()
     assert not queue.read_text().strip()
     assert not (work / "data").exists()
@@ -123,9 +123,7 @@ def main():
         queue.write_text(task, encoding="utf-8")
         run("after-manual-archive", True)
         current = submission.read_bytes()
-        assert current.startswith(prefix)
-        fresh, = map(json.loads, current[len(prefix):].splitlines())
-        assert fresh["status"] == "NF" and fresh["curves"] == point_count and crc_valid(fresh)
+        assert current == prefix  # the shared receipt survives archive and late replay
     print(f"Stage2 checkpoint publication passed (parallel={args.parallel}, device={args.device})")
 
     if args.cpu:
@@ -138,7 +136,7 @@ def main():
         direct_blocked = direct.with_suffix(".txt.publish.tmp")
         direct_blocked.mkdir()
         failed = subprocess.run(direct_cmd + direct_task, cwd=work, capture_output=True, timeout=180)
-        assert failed.returncode and b"cannot create temporary file" in failed.stderr
+        assert failed.returncode and b"cannot create temporary file" in (failed.stdout + failed.stderr), (failed.stdout, failed.stderr)
         direct_blocked.rmdir()
         for _ in range(2):
             resumed = subprocess.run(direct_cmd + direct_task, cwd=work, capture_output=True, timeout=180)
@@ -146,6 +144,8 @@ def main():
             direct_row, = map(json.loads, direct.read_bytes().splitlines())
             assert direct_row["status"] == row["status"] and crc_valid(direct_row)
         assert not (work / "data").exists()
+        assert not list((work / "progress").glob("*.dat"))
+        assert len(decode(checkpoint)["curves"]) == 2 * point_count
 
 
 if __name__ == "__main__":

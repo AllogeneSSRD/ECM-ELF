@@ -1,6 +1,6 @@
 #include "../../io/files.h"
 #include "../../io/config.h"
-#include "../../io/stage2_handoff.h"
+#include "../../io/stage2_migration.h"
 // Backend-independent worktodo ownership, checkpoint recovery and publication.
 #include "task.h"
 #include "../../ecm/stage2/backend.h"
@@ -64,52 +64,65 @@ public:
     }
 };
 
-// A stable auxiliary file carries one OS byte-range lock per absolute record.
-// Keep it open for the work window so an interrupted process releases its claims.
-class CurveClaims {
+// The journal is append-only once opened. Reserve disjoint high offsets
+// for transient execution locks; no lock bytes are written to the file.
+class ExecutionLocks {
+    static constexpr uint64_t base = UINT64_C(1) << 62;
 #ifdef _WIN32
     Handle file_;
 #else
     int file_ = -1;
 #endif
 public:
-    explicit CurveClaims(fs::path path) {
-        path += ".claims";
+    explicit ExecutionLocks(const fs::path& path) {
 #ifdef _WIN32
         file_.value=CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,
-                                nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+                                nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file_.value==INVALID_HANDLE_VALUE)
 #else
-        file_=::open(path.c_str(),O_RDWR|O_CREAT|O_CLOEXEC,0600);
+        file_=::open(path.c_str(),O_RDWR|O_CLOEXEC);
         if(file_<0)
 #endif
-            throw std::runtime_error("cannot open Stage2 curve claims: "+path.u8string());
+            throw std::runtime_error("cannot open Stage2 checkpoint for locking: "+path.u8string());
     }
-    CurveClaims(const CurveClaims&) = delete;
-    CurveClaims& operator=(const CurveClaims&) = delete;
-    ~CurveClaims() {
+    ExecutionLocks(const ExecutionLocks&) = delete;
+    ExecutionLocks& operator=(const ExecutionLocks&) = delete;
+    ~ExecutionLocks() {
 #ifndef _WIN32
         close(file_);
 #endif
     }
     bool claim(uint64_t record) {
-        if(!record || record>INT64_MAX)throw std::runtime_error("Stage2 curve claim index is out of range");
+        if(!record || record>=base/2)throw std::runtime_error("Stage2 record outside lock range");
+        return acquire(base+record);
+    }
+    bool direct(const std::string& id) {
+        return acquire(base+base/2+(ecm_io::fingerprint(id)%(base/2-1)));
+    }
+private:
+    bool acquire(uint64_t offset) {
 #ifdef _WIN32
         OVERLAPPED range{};
-        range.Offset=static_cast<DWORD>(record);
-        range.OffsetHigh=static_cast<DWORD>(record>>32);
+        range.Offset=static_cast<DWORD>(offset);
+        range.OffsetHigh=static_cast<DWORD>(offset>>32);
         if(LockFileEx(file_.value,LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY,0,1,0,&range))return true;
         if(GetLastError()==ERROR_LOCK_VIOLATION)return false;
-#else
+#elif defined(F_OFD_SETLK)
         struct flock range{};
         range.l_type=F_WRLCK;
         range.l_whence=SEEK_SET;
-        range.l_start=static_cast<off_t>(record);
+        range.l_start=static_cast<off_t>(offset);
         range.l_len=1;
-        if(fcntl(file_,F_SETLK,&range)==0)return true;
+        if(fcntl(file_,F_OFD_SETLK,&range)==0)return true;
         if(errno==EACCES || errno==EAGAIN)return false;
+#else
+        // Traditional process locks disappear on unrelated descriptor closes.
+        // Serialize this save on systems without open-file-description locks.
+        (void)offset;
+        if(flock(file_,LOCK_EX|LOCK_NB)==0)return true;
+        if(errno==EWOULDBLOCK || errno==EAGAIN)return false;
 #endif
-        throw std::runtime_error("cannot claim Stage2 curve "+std::to_string(record));
+        throw std::runtime_error("cannot lock Stage2 checkpoint range");
     }
 };
 
@@ -203,40 +216,84 @@ void publish_outcomes(stage2_queue::State& state, const fs::path& progress, bool
     }, state.adopt_v5);
 }
 
-void publish_shared(ecm_handoff::Ledger& ledger,const fs::path& progress) {
-    const auto save=[&] { ledger.write(progress); };
-    for(auto& entry:ledger.publications) {
-        auto& item=entry.second;
-        if(item.published)continue;
-        ecm_results::append_checkpointed(fs::u8path(item.path),item.report,item.append,save,[&] {
-            item.published=true;
-            item.report.clear();
-            save();
-        });
+void publish_one(ecm_handoff::Ledger& ledger,const fs::path& progress,const std::string& id) {
+    if(!ledger.pending.count(id))return;
+    auto& item=ledger.publications.at(id);
+    // Never wait for an output writer while holding the journal gate.
+    // Replay under the destination lock before using a possibly stale cursor.
+    const auto save=[&] {
+        const ecm_io::FileLock lock(progress.u8string());
+        ledger.refresh(progress);
+        ledger.commit_publication(progress,id);
+    };
+    ecm_results::append_checkpointed(fs::u8path(item.path),item.report,item.append,save,[&] {
+        item.published=true;
+        item.report.clear();
+        save();
+    },false,[&] {
+        const ecm_io::FileLock lock(progress.u8string());
+        ledger.refresh(progress);
+        return ledger.pending.count(id)!=0;
+    });
+}
+
+void publish_direct(ecm_handoff::Ledger& ledger,const fs::path& progress,const std::string& scope) {
+    // The append callbacks erase the acknowledged item. Copy the key first.
+    auto it=ledger.pending.lower_bound(scope);
+    while(it!=ledger.pending.end() && it->compare(0,scope.size(),scope)==0) {
+        const auto id=*it++;
+        publish_one(ledger,progress,id);
     }
 }
 
-void store_shared_curve(const fs::path& progress,const std::string& submission,const Record& record,
-                        const std::string& outcome) {
-    const auto body=ecm_results::json::parse(outcome).get("report");
+void store_shared_curve(ecm_handoff::Ledger& ledger,const fs::path& progress,const std::string& scope,
+                        const std::string& submission,const Record& record,const std::string& outcome) {
+    const auto message=ecm_results::json::parse(outcome);
+    const auto body=message.get("report");
     const auto status=body.get("status").text();
     if((status!="NF" && status!="F") || body.get("curves").text()!="1")
         throw std::runtime_error("invalid Stage2 curve result");
-    // Deferred Stage 1 construction can find a factor before any Stage 2 work.
     const bool stage1_factor=status=="F" && body.get("stage").text()=="1";
     const auto lower=!stage1_factor && body.has("b2-min")?u64(body.get("b2-min").text(),"B2min"):record.b1;
     const auto upper=stage1_factor?record.b1:u64(body.get("b2").text(),"B2");
     const auto report=body.dump();
-    const ecm_io::FileLock lock(progress.u8string());
-    auto ledger=ecm_handoff::Ledger::read(progress);
-    auto& rows=ledger.curves[record.n];
-    if(!rows.emplace(record.index,ecm_handoff::CurveResult{record.hash,lower,upper,report}).second)
-        throw std::runtime_error("duplicate committed Stage2 curve "+std::to_string(record.index));
-    if(status=="F")
-        ledger.publications.try_emplace("F|"+ecm_results::factor_identity(report),
-                                        ecm_handoff::Publication{submission,report+'\n'});
-    ledger.write(progress);
-    publish_shared(ledger,progress);
+    const auto target=scope+record.n;
+    const auto key=scope.empty()?std::string{}:message.get("key").text();
+    const auto publication=status=="F"?scope+"F|"+ecm_results::factor_identity(report):std::string{};
+    {
+        const ecm_io::FileLock lock(progress.u8string());
+        ledger.refresh(progress);
+        if(!ledger.curves[target].emplace(record.index,ecm_handoff::CurveResult{record.hash,lower,upper,report,key}).second)
+            throw std::runtime_error("duplicate committed Stage2 curve "+std::to_string(record.index));
+        const bool added=!publication.empty() &&
+            ledger.publications.try_emplace(publication,ecm_handoff::Publication{submission,report+'\n'}).second;
+        ledger.commit_curve(progress,target,record.index,added?publication:std::string{});
+    }
+    if(!publication.empty())publish_one(ledger,progress,publication);
+}
+
+// Reconstruct the direct engine's prefix and any out-of-order completions
+// from verified absolute records. Keep its mathematical NF de-duplication.
+void restore_direct(const ecm_handoff::Ledger& ledger,const std::string& scope,
+                    const std::vector<Record>& plan,stage2_queue::State& state) {
+    size_t remaining=0;
+    for(auto it=ledger.curves.lower_bound(scope);it!=ledger.curves.end() &&
+        it->first.compare(0,scope.size(),scope)==0;++it)remaining+=it->second.size();
+    for(size_t i=0;i<plan.size();++i) {
+        const auto& record=plan[i];
+        const auto target=ledger.curves.find(scope+record.n);
+        if(target==ledger.curves.end())continue;
+        const auto row=target->second.find(record.index);
+        if(row==target->second.end())continue;
+        if(row->second.point_key!=record.hash)
+            throw std::runtime_error("completed Stage2 record changed: "+std::to_string(record.index));
+        --remaining;
+        state.record_outcome(i,row->second.report,row->second.outcome_key);
+        while(state.reserved.size()<=i)state.reserved.push_back({state.reserved.size()});
+        state.reserved[i].completed=true;
+    }
+    if(remaining)throw std::runtime_error("completed direct Stage2 records missing from input");
+    state.advance_completed();
 }
 
 std::string shared_nf(const ecm_handoff::Ledger& ledger,const std::vector<Record>& plan,
@@ -292,9 +349,18 @@ void CurveQueue::commit(uint64_t position,const std::string &outcome) const {
         ++state.done;
         return;
     }
-    if(commit_shared)commit_shared(plan.at(position),outcome);
-    state.complete(state.reserved.at(position-state.done),outcome);
-    if(commit_shared)return;
+    auto& entry=state.reserved.at(position-state.done);
+    if(commit_shared) {
+        if(entry.completed)throw std::runtime_error("duplicate Stage2 checkpoint outcome");
+        commit_shared(plan.at(position),outcome);
+        if(!state.identity.empty())state.complete(entry,outcome);
+        else {
+            entry.completed=true;
+            state.advance_completed();
+        }
+        return;
+    }
+    state.complete(entry,outcome);
     state.save(progress);
     publish_outcomes(state,progress);
 }
@@ -416,6 +482,23 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
     uint64_t completed=0,failed_tasks=0;
     std::string last_planned_task;
     std::set<std::string> waiting_handoffs;
+    // Re-selecting a queue row after a commit only needs the new frames.
+    // A sealed final row can need several small fallback windows. Retain
+    // its validated input only between adjacent windows of the same row.
+    using SaveStamp=std::pair<uintmax_t,fs::file_time_type>;
+    const auto stamp=[](const fs::path& path)->std::optional<SaveStamp> {
+        std::error_code ec;
+        const auto time=fs::last_write_time(path,ec);
+        if(ec)return {};
+        const auto size=fs::file_size(path,ec);
+        if(ec)return {};
+        return SaveStamp{size,time};
+    };
+    std::optional<SaveStamp> cached_stamp;
+    std::string cached_row;
+    std::vector<Record> cached_records;
+    fs::path cached_progress;
+    ecm_handoff::Ledger ledger;
     for (;;) {
         poll_inherited_stop();
         fatal_log.clear();
@@ -427,10 +510,14 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         std::string task_line,expected_n;
         QueueSelection fields;
         std::vector<Record> plan;
+        std::optional<SaveStamp> input_stamp;
+        bool reused_input=false;
         stage2_queue::State state;
         fs::path progress;
         const bool persist=!o.dry&&!o.plan_only&&!engine.direct_comparison;
-        bool close_only=false, may_cancel=false;
+        bool close_only=false, may_cancel=false, legacy_direct=false;
+        std::string scope, source_id;
+        uint64_t part_end=UINT64_MAX;
         const auto finish_row = [&](const std::string& run) {
             append_finished(finished,"# stage2_task_id="+run,task_line,run);
             if(!ecm_worktodo_advance(worktodo.string(),o.worker,task_line,WorktodoAction::Remove))
@@ -438,6 +525,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         };
         uint64_t skip=o.skip,count=o.curves,b2=o.b2?o.b2:defaults.b2;
         std::size_t selected_records=0;
+        std::vector<uint64_t> skipped;
         uint64_t first_record_key=0;
         std::string_view b2_source=o.b2?"cli":defaults.b2?"config":o.auto_b2?"auto":"unset";
         if(queue) {
@@ -480,20 +568,17 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
             if(persist){fatal_log=log;fatal_log_worker=o.worker;fatal_log_max_kb=o.log_max_kb;}
             if(queue) {
                 progress=ecm_handoff::checkpoint_path(save);
+                if(progress!=cached_progress) {
+                    ledger={};
+                    cached_progress=progress;
+                }
+                if(count>UINT64_MAX-skip)throw TaskInputError("Stage2 range overflow");
                 for(const auto& path:writable)if(same_path(progress,path))
                     throw std::runtime_error("shared Stage2 checkpoint conflicts with output state");
                 if(same_path(progress,ini)||same_path(progress,executable())||
-                   (!o.tune_profile.empty()&&same_path(progress,fs::path(o.tune_profile))))
+                   (!o.tune_profile.empty()&&same_path(progress,fs::path(o.tune_profile)))||
+                   (!o.stage1_tune_file.empty()&&same_path(progress,fs::path(o.stage1_tune_file))))
                     throw std::runtime_error("shared Stage2 checkpoint conflicts with input");
-            }
-            if(queue && !fields.task.partial && !fields.task.handoff_group.empty()) {
-                const auto ledger=ecm_handoff::Ledger::read(progress);
-                const auto group=ledger.producers.find(fields.task.handoff_group);
-                if(group==ledger.producers.end() || group->second.status==ecm_handoff::Status::Open ||
-                   group->second.modulus!=expected_n || skip!=group->second.saved_start ||
-                   count!=group->second.prefix_count)
-                    throw TaskInputError("final Stage2 range differs from the Stage1 handoff");
-                close_only=group->second.status==ecm_handoff::Status::Factored;
             }
             if(fields.task.partial && persist && !fs::exists(save)) {
                 const bool rotated=defer("save_missing");
@@ -502,9 +587,51 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 break;
             }
             const auto projection=fields.task.project_cofactor?expected_n:std::string{};
-            if(!close_only || count)
+            if(queue && persist && !fields.task.partial)input_stamp=stamp(save);
+            reused_input=input_stamp && input_stamp==cached_stamp && task_line==cached_row;
+            if(reused_input)plan=std::move(cached_records);
+            cached_stamp.reset();
+            cached_records.clear();
+            // Only old group closures used zero as an empty range.
+            if(!reused_input && (fields.task.handoff_group.empty() || count))
                 plan=records(save,skip,count,engine.input_max_bits,engine.edwards_preparation,projection);
-            if(fields.task.partial && plan.size()!=count) {
+            if(queue && fields.task.modulus_from_save)
+                expected_n=queue_modulus(fields.task,plan.empty()?nullptr:&plan.front());
+            if(queue && !fields.task.partial) {
+                if(persist) {
+                    const ecm_io::FileLock lock(progress.u8string());
+                    ledger.refresh(progress);
+                } else if(fs::exists(progress)) {
+                    ledger=ecm_handoff::Ledger::decode(ecm_io::read_file(progress));
+                }
+                const auto& legacy=fields.task.handoff_group;
+                for(const auto& [id,p]:ledger.producers) {
+                    if(!legacy.empty() && id!=legacy)continue;
+                    if(p.modulus!=expected_n || !p.saved_count)continue;
+                    if(legacy.empty() && (skip>=p.saved_start+p.saved_count ||
+                       (count && skip<p.saved_start && count<=p.saved_start-skip)))continue;
+                    if(p.status==ecm_handoff::Status::Open && legacy.empty()) {
+                        source_id=id;
+                        break;
+                    }
+                    if(!source_id.empty() || p.status==ecm_handoff::Status::Open ||
+                       skip!=p.saved_start || (count || !legacy.empty() ? count : plan.size())!=(legacy.empty()?p.saved_count:p.prefix_count))
+                        throw TaskInputError("final Stage2 range differs from the Stage1 handoff");
+                    source_id=id;
+                    part_end=p.part_end;
+                    close_only=p.status==ecm_handoff::Status::Factored;
+                }
+                if(!legacy.empty() && source_id.empty())
+                    throw TaskInputError("missing Stage1 handoff for legacy final row");
+                if(!source_id.empty() && ledger.producers.at(source_id).status==ecm_handoff::Status::Open) {
+                    if(!persist)throw TaskInputError("Stage1 handoff is still open");
+                    const bool rotated=defer("producer_open");
+                    if(startup.dispatch_row)return rotated?DispatchDeferred:0;
+                    if(rotated && !o.once)continue;
+                    break;
+                }
+            }
+            if((fields.task.partial || (!source_id.empty() && count)) && plan.size()!=count) {
                 if(!persist)throw TaskInputError("PART range exceeds available save records");
                 const bool rotated=defer("range_not_ready");
                 if(startup.dispatch_row)return rotated?DispatchDeferred:0;
@@ -515,8 +642,6 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 throw TaskInputError("skip exceeds saved curve count or save contains no curves");
             selected_records=plan.size();
             if(!plan.empty())first_record_key=plan.front().hash;
-            if(queue && fields.task.modulus_from_save)
-                expected_n=queue_modulus(fields.task,plan.empty()?nullptr:&plan.front());
             if(!b2 && cfg.b2_ratio && !plan.empty()) {
                 if(plan.front().b1 > (static_cast<uint64_t>(INT64_MAX)-8192)/cfg.b2_ratio)
                     throw std::runtime_error("b2_ratio multiplication exceeds Stage2 B2 range");
@@ -566,6 +691,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 }
             }
             if(stop_requests)break;
+            if(persist && queue)
+                for(const auto& record:plan)if(record.skip_stage2)skipped.push_back(record.index);
             plan.erase(std::remove_if(plan.begin(), plan.end(),
                 [](const Record& record) { return record.skip_stage2; }), plan.end());
         } catch(const TaskInputError &e) {
@@ -600,44 +727,74 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
             last_planned_task=task_line;
         };
         QueueFileLock progress_lock;
-        std::unique_ptr<CurveClaims> claims;
+        std::unique_ptr<ExecutionLocks> claims;
         uint64_t finished_curves=0;
         std::vector<uint64_t> task_ordinals;
         if(persist && queue) {
-            const auto row_key=ecm_stage2::sha256_text(ecm_io::file_identity(save)+"|"+expected_n+"|"+
-                fields.task.aid+"|"+std::to_string(skip)+"|"+std::to_string(selected_records)+"|"+
-                fields.task.handoff_group);
+            const auto range_key=ecm_io::file_identity(save)+"|"+expected_n+"|"+fields.task.aid+"|"+
+                std::to_string(skip)+"|"+std::to_string(selected_records)+"|";
+            const auto row_key=ecm_stage2::sha256_text(range_key);
             bool active=false;
+            std::set<std::string> to_publish;
             std::vector<Record> pending;
-            std::vector<std::pair<uint64_t,uint64_t>> part_ranges;
-            if(!fields.task.partial && !fields.task.handoff_group.empty() && !close_only) {
-                // A queue snapshot is only a scheduling hint. The byte locks still arbitrate ownership.
-                std::ifstream rows(worktodo);
-                int section=1;
-                for(std::string row;std::getline(rows,row);) {
-                    if(ecm_queue::classify_line(row,&section,nullptr)!=ecm_queue::LineKind::Task ||
-                       ecm_queue::worker_matches(section,o.worker))continue;
-                    const auto text=ecm_queue::task_text(row);
-                    if(std::string_view(text).substr(0,ecm_queue::stage2_part_prefix.size())!=ecm_queue::stage2_part_prefix)continue;
-                    EcmStage2Task part;
-                    std::string error;
-                    const auto& final=fields.task;
-                    if(ecm_parse_stage2_line(text,part,error) && part.k==final.k && part.b==final.b &&
-                       part.n==final.n && part.c==final.c && part.factors==final.factors &&
-                       same_path(save,absolute_from(tmp,part.save_name)))
-                        part_ranges.emplace_back(part.skip_curves,part.curves_to_run);
-                }
-            }
             {
-                // A nonblocking record claim never waits while we hold the ledger writer lock.
                 const ecm_io::FileLock lock(progress.u8string());
-                auto ledger=ecm_handoff::Ledger::read(progress);
-                publish_shared(ledger,progress);
+                ledger.refresh(progress);
+                if(!fields.task.partial && source_id.empty()) {
+                    // A producer may have registered this range since the
+                    // input snapshot. Re-select it with its actual boundary.
+                    const bool registered=std::any_of(ledger.producers.begin(),ledger.producers.end(),[&](const auto& entry) {
+                        const auto& p=entry.second;
+                        return p.modulus==expected_n && p.saved_count && skip<p.saved_start+p.saved_count &&
+                               (!count || skip>=p.saved_start || count>p.saved_start-skip);
+                    });
+                    if(registered)continue;
+                }
+                if(const auto target=ledger.curves.find(expected_n);target!=ledger.curves.end())
+                    for(auto index:skipped)if(target->second.count(index))
+                        throw std::runtime_error("completed Stage2 record changed: "+std::to_string(index));
+                ecm_handoff::validate_legacy_reports(ledger);
+                ledger.initialize(progress);
+                const auto submission=ecm_io::file_identity(fs::u8path(o.submission));
+                const auto verify_destination=[&](const std::string& id) {
+                    const auto previous=ledger.publications.find(id);
+                    // A different worker may have a different default. Only a
+                    // deliberate override conflicts with the frozen destination.
+                    if(o.portable_cli.count("--submission") && previous!=ledger.publications.end() &&
+                       !ecm_io::same_file_resource(fs::u8path(previous->second.path),fs::u8path(submission)))
+                        throw std::runtime_error("Stage2 checkpoint belongs to a different submission path");
+                };
+                // Legacy group suffixes identified a producer, not a second
+                // publication. Honor an old receipt even on a group-free retry.
+                auto nf_id="NF|"+row_key;
+                if(!fields.task.partial) {
+                    if(!source_id.empty() && source_id.compare(0,7,"source/")!=0) {
+                        const auto prior="NF|"+ecm_stage2::sha256_text(range_key+source_id);
+                        if(ledger.publications.count(prior)) {
+                            if(ledger.publications.count(nf_id))
+                                throw std::runtime_error("ambiguous Stage2 publication receipts for the same range");
+                            nf_id=prior;
+                        }
+                    }
+                    verify_destination(nf_id);
+                }
+                const auto first_factor=ledger.pending.lower_bound("F|");
+                const bool check_factors=o.portable_cli.count("--submission") ||
+                    (first_factor!=ledger.pending.end() && first_factor->compare(0,2,"F|")==0);
                 std::set<uint64_t> factors_verified;
+                const auto verify_hit=[&](const ecm_handoff::Producer& source) {
+                    if(source.factor_record==UINT64_MAX || !factors_verified.insert(source.factor_record).second)return;
+                    const auto factor=records(save,source.factor_record,1,0,EdwardsPreparation::ValidateOnly);
+                    if(factor.size()!=1 || !factor.front().factor || !factor.front().skip_stage2 ||
+                       factor.front().n!=source.modulus)
+                        throw std::runtime_error("saved factor differs from the Stage1 handoff");
+                };
+                if(close_only)verify_hit(ledger.producers.at(source_id));
                 std::vector<size_t> part_candidates;
+                bool retain_input=false;
                 const auto claim_pending=[&](size_t i) {
                     auto& record=plan[i];
-                    if(!claims)claims=std::make_unique<CurveClaims>(progress);
+                    if(!claims)claims=std::make_unique<ExecutionLocks>(progress);
                     if(!claims->claim(record.index)) {
                         active=true;
                         return;
@@ -647,7 +804,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                         return producer.status==ecm_handoff::Status::Open && producer.modulus==record.n &&
                             record.index>producer.saved_start && record.index-producer.saved_start<=producer.saved_count;
                     });
-                    pending.push_back(std::move(record));
+                    if(retain_input)pending.push_back(record);
+                    else pending.push_back(std::move(record));
                     task_ordinals.push_back(i+1);
                 };
                 for(size_t i=0;i<plan.size();++i) {
@@ -657,27 +815,24 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                     if(ready!=previous.end()) {
                         if(ready->second.point_key!=record.hash)
                             throw std::runtime_error("completed Stage2 record changed: "+std::to_string(record.index));
+                        if(check_factors && ecm_results::json::parse(ready->second.report).get("status").text()=="F") {
+                            const auto id="F|"+ecm_results::factor_identity(ready->second.report);
+                            verify_destination(id);
+                            if(ledger.pending.count(id))to_publish.insert(id);
+                        }
                         ++finished_curves;
                         continue;
                     }
                     if(const auto* cancelled=ledger.cancelled(record.n,record.index)) {
-                        if(cancelled->factor_record!=UINT64_MAX &&
-                           factors_verified.insert(cancelled->factor_record).second) {
-                            const auto factor=records(save,cancelled->factor_record,1,0,EdwardsPreparation::ValidateOnly);
-                            if(factor.size()!=1 || !factor.front().factor || !factor.front().skip_stage2 ||
-                               factor.front().n!=record.n)
-                                throw std::runtime_error("saved factor differs from the Stage1 handoff");
-                        }
+                        verify_hit(*cancelled);
                         if(fields.task.partial)continue;
                         // The final task waits for any old-modulus computation already in flight.
-                        if(!claims)claims=std::make_unique<CurveClaims>(progress);
+                        if(!claims)claims=std::make_unique<ExecutionLocks>(progress);
                         if(!claims->claim(record.index))active=true;
                         continue;
                     }
                     if(close_only)continue;
-                    if(std::any_of(part_ranges.begin(),part_ranges.end(),[&](const auto& range) {
-                        return record.index>range.first && record.index-range.first<=range.second;
-                    })) {
+                    if(part_end!=UINT64_MAX && !close_only && record.index<=part_end) {
                         part_candidates.push_back(i);
                         continue;
                     }
@@ -686,24 +841,35 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 if(pending.empty()) {
                     // Fill abandoned PART ranges without blocking a late PART worker on the whole range.
                     constexpr size_t fallback_window=8;
+                    retain_input=part_candidates.size()>fallback_window && skipped.empty() &&
+                                 input_stamp && stamp(save)==input_stamp;
                     for(const auto i:part_candidates) {
                         claim_pending(i);
                         if(pending.size()==fallback_window)break;
                     }
                 }
+                if(retain_input && !pending.empty()) {
+                    cached_stamp=input_stamp;
+                    cached_row=task_line;
+                    cached_records=std::move(plan);
+                }
+                // If a peer finished the rest while this worker ran, still
+                // re-read the save before freezing a final report.
+                if(reused_input && pending.empty() && !active)continue;
                 if(pending.empty() && !active && !fields.task.partial && !close_only) {
-                    const auto id="NF|"+row_key;
-                    if(!ledger.publications.count(id)) {
+                    if(!ledger.publications.count(nf_id)) {
                         auto batch=shared_nf(ledger,plan,fields.task);
                         if(!batch.empty()) {
-                            ledger.publications.emplace(id,ecm_handoff::Publication{
-                                ecm_io::file_identity(fs::u8path(o.submission)),std::move(batch)});
-                            ledger.write(progress);
-                            publish_shared(ledger,progress);
+                            ledger.publications.emplace(nf_id,ecm_handoff::Publication{submission,std::move(batch)});
+                            ledger.commit_publication(progress,nf_id);
                         }
                     }
+                    if(ledger.pending.count(nf_id))to_publish.insert(nf_id);
                 }
             }
+            if(reused_input && stage2_log::enabled(stage2_log::curve))
+                report("stage2_handoff_reuse: records="+std::to_string(selected_records));
+            for(const auto& id:to_publish)publish_one(ledger,progress,id);
             if(pending.empty()) {
                 if(active) {
                     const bool rotated=defer("curve_claimed");
@@ -712,7 +878,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                     break;
                 }
                 waiting_handoffs.erase(task_line);
-                finish_row(row_key);
+                finish_row(fields.task.handoff_group.empty()?row_key:
+                           ecm_stage2::sha256_text(range_key+fields.task.handoff_group));
                 if(last_planned_task!=task_line)report_plan(finished_curves);
                 last_planned_task.clear();
                 report(std::string(fields.task.partial?"stage2_part_done: ":"task_done: ")+
@@ -739,20 +906,38 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 ecm_io::file_identity(fs::u8path(o.submission))+"|"+std::to_string(o.submission_exponent);
             for(const auto &known:o.submission_known)identity+="|"+known;
             task.save_sha256=ecm_stage2::sha256_text(identity);
-            progress=progress_dir/(".ecm_ckpt_stage2_direct_"+task.id()+".dat");
+            const auto old=progress_dir/(".ecm_ckpt_stage2_direct_"+task.id()+".dat");
+            legacy_direct=fs::exists(old);
+            progress=legacy_direct?old:ecm_handoff::checkpoint_path(save);
             for(const auto &path:writable)if(same_path(progress,path))
                 throw std::runtime_error("direct Stage2 checkpoint conflicts with output state");
             if(same_path(progress,save)||same_path(progress,ini)||same_path(progress,executable())||
-               (!o.tune_profile.empty()&&same_path(progress,fs::path(o.tune_profile))))
+               (!o.tune_profile.empty()&&same_path(progress,fs::path(o.tune_profile)))||
+                   (!o.stage1_tune_file.empty()&&same_path(progress,fs::path(o.stage1_tune_file))))
                 throw std::runtime_error("direct Stage2 checkpoint conflicts with input");
-            fs::create_directories(progress_dir);
-            auto lockpath=progress;lockpath+=".lock";
-            if(!progress_lock.open(lockpath))
-                throw std::runtime_error("another process owns this direct Stage2 checkpoint");
-            state.load(progress);
-            state.reconfigure(task);
+            if(legacy_direct) {
+                auto lockpath=progress;lockpath+=".lock";
+                if(!progress_lock.open(lockpath))
+                    throw std::runtime_error("another process owns this direct Stage2 checkpoint");
+                state.load(progress);
+                state.reconfigure(task);
+            } else {
+                state.reconfigure(task);
+                scope="D|"+task.id()+"|";
+                {
+                    const ecm_io::FileLock lock(progress.u8string());
+                    ledger.refresh(progress);
+                    ecm_handoff::validate_legacy_reports(ledger);
+                    ledger.initialize(progress);
+                    claims=std::make_unique<ExecutionLocks>(progress);
+                    if(!claims->direct(scope))
+                        throw std::runtime_error("another process owns this direct Stage2 checkpoint");
+                    restore_direct(ledger,scope,plan,state);
+                }
+                publish_direct(ledger,progress,scope);
+            }
         }
-        if(persist && !queue) {
+        if(legacy_direct) {
             const auto submission=ecm_io::file_identity(fs::u8path(o.submission));
             if(!state.submission_path.empty() && state.submission_path!=submission)
                 throw std::runtime_error("Stage2 checkpoint belongs to a different submission path");
@@ -766,7 +951,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         } else if(engine.direct_comparison) {
             state.total=plan.size();
         }
-        if(!began) {
+        if(!began && state.done<plan.size()) {
             if(engine.begin)engine.begin();
             began=true;
         }
@@ -775,7 +960,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         bool task_completed=true;
         std::function<bool()> cancelled;
         if(may_cancel)cancelled=[&] {
-            const auto ledger=ecm_handoff::Ledger::read(progress);
+            const ecm_io::FileLock lock(progress.u8string());
+            ledger.refresh(progress);
             return std::any_of(plan.begin(),plan.end(),[&](const auto& record) {
                 return ledger.cancelled(record.n,record.index)!=nullptr;
             });
@@ -783,10 +969,10 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         if(!o.dry && !o.plan_only) {
             const QueueReport queue_report=report;
             std::function<void(const Record&,const std::string&)> commit_shared;
-            if(queue) {
+            if(persist && !legacy_direct) {
                 const auto submission=ecm_io::file_identity(fs::u8path(o.submission));
                 commit_shared=[&,submission](const Record& record,const std::string& outcome) {
-                    if (cfg.prp_cf_auto && o.submission_exponent) {
+                    if (queue && cfg.prp_cf_auto && o.submission_exponent) {
                         const auto body=ecm_results::json::parse(outcome).get("report");
                         if (body.get("status").text()=="F") {
                             std::vector<std::string> found;
@@ -797,13 +983,13 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                                 throw std::runtime_error("PRP-CF queue: "+error);
                         }
                     }
-                    store_shared_curve(progress,submission,record,outcome);
+                    store_shared_curve(ledger,progress,scope,submission,record,outcome);
                 };
             }
             const CurveQueue curve_queue{plan,task_ordinals,task_total,finished_curves,
                                          save,curve_results,log,progress,defaults,state,completed,
                                          queue_report,cancelled,commit_shared};
-            task_completed=engine.run(curve_queue,o,b2,d);
+            if(state.done<plan.size())task_completed=engine.run(curve_queue,o,b2,d);
         } else for(size_t i=static_cast<size_t>(state.done);i<plan.size();++i) {
             poll_inherited_stop();
             if(stop_requests){task_completed=false;break;}
@@ -820,8 +1006,23 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         }
         if(!queue && o.dry && task_completed)
             report("validated "+std::to_string(plan.size())+" curves; B2="+std::to_string(b2));
-        if(task_completed && persist && !queue && state.done==state.total)
-            publish_outcomes(state,progress,true);
+        if(task_completed && persist && !queue && state.done==state.total) {
+            if(legacy_direct)publish_outcomes(state,progress,true);
+            else if(!state.nf_keys.empty()) {
+                {
+                    const ecm_io::FileLock lock(progress.u8string());
+                    ledger.refresh(progress);
+                    const auto id=scope+"NF";
+                    if(!ledger.publications.count(id)) {
+                        const auto batch=ecm_results::aggregate_nf(state.latest_nf,state.nf_keys.size())+'\n';
+                        ledger.publications.emplace(id,ecm_handoff::Publication{
+                            ecm_io::file_identity(fs::u8path(o.submission)),batch});
+                        ledger.commit_publication(progress,id);
+                    }
+                }
+                publish_direct(ledger,progress,scope);
+            }
+        }
         if(!queue||o.dry||o.plan_only)break;
         if(!task_completed && !(cancelled && cancelled()))break;
         worker_options.runtime_prepare_hints=std::move(o.runtime_prepare_hints);

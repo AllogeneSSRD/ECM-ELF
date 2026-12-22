@@ -33,20 +33,28 @@ def main():
     parser.add_argument('--device', type=int, default=1)
     parser.add_argument('--round-cpu', action='store_true',
                         help='Fill the CPU tail and resume across different actual B2 values')
+    parser.add_argument('--opencl', action='store_true', help='Select the OpenCL module in the unified executable')
     parser.add_argument('--interval', action='store_true',
                         help='Use explicit Stage2 intervals for both queue formats')
     args = parser.parse_args()
     folder = args.out.resolve()
     folder.mkdir(parents=True, exist_ok=False)
     cpu, cuda = args.cpu.resolve(), args.cuda.resolve()
-    assert cpu.name == cuda.name == 'ecm_stage2.exe'
-    assert subprocess.check_output([cpu,'--gui-queue-protocol'], text=True).strip() == 'ECM_QUEUE_OWNER=1'
-    summary = {'cpu': sha(cpu), 'cuda': sha(cuda), 'device': args.device}
+    assert cpu.name == cuda.name and cpu.name in ('ecm.exe', 'ecm_stage2.exe')
+    prefix = ['stage2'] if cpu.name == 'ecm.exe' else []
+    assert subprocess.check_output([cpu,*prefix,'--gui-queue-protocol'], text=True).strip() == 'ECM_QUEUE_OWNER=1'
+    gpu = 'opencl' if args.opencl else 'cuda'
+    summary = {'cpu': sha(cpu), gpu: sha(cuda), 'device': args.device}
+    if prefix:
+        summary['module'] = sha(cuda.with_name('ecm_' + gpu + '.dll'))
     for src, dest in [('cpu','gpu'), ('gpu','cpu')]:
-        name = 'cpu_to_cuda' if src == 'cpu' else 'cuda_to_cpu'
+        name = 'cpu_to_' + gpu if src == 'cpu' else gpu + '_to_cpu'
         first, second = (cpu, cuda) if src == 'cpu' else (cuda, cpu)
         case = folder / name
         workflow(case, args.device, src)
+        if prefix:
+            with (case / 'ecm.toml').open('a', encoding='utf-8') as stream:
+                stream.write(f'stage2_gpu_backend = "{gpu}"\n')
         second_sigma = 18
         if args.round_cpu:
             # Equal (N, B1, sigma) must retain two distinct actual-B2 receipts.
@@ -57,7 +65,7 @@ def main():
         queue = case / 'worktodo.txt'
         queue.write_text(task+'\n', encoding='utf-8')
         cpu_flags = ['--b2-round-chain', '1', '--d', '210'] if args.round_cpu else []
-        stop_after_first_start(first, case, cpu_flags if src == 'cpu' else [])
+        stop_after_first_start(first, case, [*(cpu_flags if src == 'cpu' else []), '--gui-events', '--log-level', 'batches'], stage_prefix=prefix)
         assert task in queue.read_text() and not (case/'finished.txt').exists()
         checkpoint = case / 'points.save.stage2.ckpt'
         shutil.copyfile(checkpoint, case/'stopped.snapshot')
@@ -71,8 +79,9 @@ def main():
         assert (case/'finished.txt').read_text().count(task)==1
         rows = records(case)
         assert [row['Edwards']['sigma'] for row in rows] == [17,second_sigma]
+        cpu_row, gpu_row = rows if src == 'cpu' else reversed(rows)
+        assert gpu_row['stage2-engine']['name'] == gpu + '-ntt'
         if args.round_cpu:
-            cpu_row, gpu_row = rows if src == 'cpu' else reversed(rows)
             assert cpu_row['stage2-engine']['requested-B2'] == gpu_row['b2'] == 40000
             assert cpu_row['b2'] == cpu_row['stage2-engine']['actual-B2']
             if not args.interval:

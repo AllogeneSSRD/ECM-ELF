@@ -71,7 +71,7 @@ def records(folder):
     return [json.loads(x) for x in path.read_text(encoding='utf-8-sig').splitlines() if x.strip()] if path.exists() else []
 
 def run(exe,folder,args,label='run',expect=0,environment=None):
-    cmd=[str(exe),'--config',str((folder/'ecm.toml').resolve()),*map(str,args)]
+    cmd=[str(exe),*(['stage2'] if exe.name == 'ecm.exe' else []),'--config',str((folder/'ecm.toml').resolve()),*map(str,args)]
     (folder/(label+'.command.json')).write_text(json.dumps(cmd,indent=2),encoding='utf-8')
     with (folder/(label+'.log')).open('w',encoding='utf-8') as log:
         env=os.environ.copy()

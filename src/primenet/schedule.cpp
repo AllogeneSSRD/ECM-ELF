@@ -71,6 +71,7 @@ struct Segment {
     int worker;
     bool done, partial;
     std::string group;
+    bool projected = false;
     bool cancelled = false;
 };
 // Use half-open intervals to union duplicate PART and final records, even for
@@ -83,7 +84,14 @@ struct Ranges {
         auto ledger = ecm_handoff::Ledger::read(ecm_handoff::checkpoint_path(save));
         std::set<uint64_t> cuts, completed;
         for (auto &r : parts) {
-            const auto producer = ledger.producers.find(r.group);
+            auto producer = ledger.producers.find(r.group);
+            if (r.group.empty() && !r.projected) {
+                producer = std::find_if(ledger.producers.begin(), ledger.producers.end(), [&](const auto& entry) {
+                    const auto& source = entry.second;
+                    return r.lo >= source.saved_start && r.hi <= source.saved_start + source.saved_count &&
+                           source.status == ecm_handoff::Status::Factored;
+                });
+            }
             // A Stage1 hit seals any previously issued PART ranges. The
             // closure may be empty and must never count as a completed NF.
             r.cancelled = r.lo == r.hi || (producer != ledger.producers.end() &&
@@ -97,9 +105,12 @@ struct Ranges {
             cuts.insert(r.lo);
             cuts.insert(r.hi);
         }
-        for (auto &group : ledger.curves)
+        for (auto &group : ledger.curves) {
+            if (group.first.compare(0, 2, "D|") == 0) continue; // Direct runs are private to their request.
             for (auto &curve : group.second)
-                if (curve.first) {
+                // An old target's completed position is not a receipt for
+                // the projected task at the same absolute save position.
+                if (curve.first && !ledger.cancelled(group.first, curve.first)) {
                     const auto record = curve.first - 1;
                     auto &proof = curve.second;
                     if (!aid.empty()) {
@@ -109,6 +120,7 @@ struct Ranges {
                     }
                     completed.insert(record);
                 }
+        }
         for (auto i = cuts.begin(); i != cuts.end() && std::next(i) != cuts.end(); ++i) {
             auto lo = *i, hi = *std::next(i);
             const Segment *best = nullptr;
@@ -264,7 +276,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                 spansForSave.aid = s.aid;
                 spansForSave.save = file;
                 spansForSave.parts.push_back({s.skip_curves, s.skip_curves + s.curves_to_run, worker, done,
-                                              s.partial, s.handoff_group});
+                                              s.partial, s.handoff_group, s.project_cofactor});
                 if (tracked && !done)
                     progress[s.aid].active = true;
                 if (tracked && s.project_cofactor)

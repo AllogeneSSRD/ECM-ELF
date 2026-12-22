@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from stage2_journal import decode
 
 from test_stage1_ntt_task_batches import pausable_process
 
@@ -35,7 +36,7 @@ def hold_curves(path, records):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
             for record in records:
-                lock = Overlapped(offset=record)
+                lock = Overlapped(offset=record, offset_high=1 << 30)
                 if not kernel.LockFileEx(handle, 3, 0, 1, 0, ctypes.byref(lock)):
                     raise ctypes.WinError(ctypes.get_last_error())
             yield
@@ -46,7 +47,7 @@ def hold_curves(path, records):
 
         with path.open('a') as lease:
             for record in records:
-                fcntl.lockf(lease, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, record)
+                fcntl.lockf(lease, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, (1 << 62) + record)
             yield
 
 
@@ -57,7 +58,10 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--gpu', type=int, default=0)
     parser.add_argument('--resume', action='store_true', help='Interrupt Stage1 after the first PART and resume')
+    parser.add_argument('--legacy-owner', action='store_true', help='Resume an old producer from a different worker')
     args = parser.parse_args()
+    if args.legacy_owner and not args.resume:
+        parser.error('--legacy-owner requires --resume')
     out = args.out.resolve()
     out.mkdir(parents=True)
     b1, b2 = (25000, 26000) if args.resume else (20, 100)
@@ -90,7 +94,7 @@ stage2_submission_file = "stage2-submission.json"
 ''', encoding='utf-8')
 
     def run(exe, label, *flags, expected=0):
-        proc = subprocess.run([exe.resolve(), '--config', config, *flags], cwd=out,
+        proc = subprocess.run([exe.resolve(), *(['stage2' if flags else 'stage1'] if exe.name == 'ecm.exe' else []), '--config', config, *flags], cwd=out,
                               capture_output=True, encoding='utf-8', errors='replace', timeout=120)
         log = proc.stdout + proc.stderr
         (out / f'{label}.log').write_text(log, encoding='utf-8')
@@ -101,7 +105,7 @@ stage2_submission_file = "stage2-submission.json"
     initial = ''
     if args.resume:
         log_path = out / 'stage1_interrupted.log'
-        command = [args.stage1.resolve(), '--config', config]
+        command = [args.stage1.resolve(), *(['stage1'] if args.stage1.name == 'ecm.exe' else []), '--config', config]
         with pausable_process(command, out, os.environ.copy(), log_path) as (proc, stop):
             deadline = time.monotonic() + 100
             while proc.poll() is None and time.monotonic() < deadline:
@@ -113,6 +117,15 @@ stage2_submission_file = "stage2-submission.json"
             stop()
             proc.wait(timeout=60)
         initial = log_path.read_text(encoding='utf-8', errors='replace')
+        if args.legacy_owner:
+            checkpoint = save.with_name(save.name + '.stage2.ckpt')
+            ((key, source),) = decode(checkpoint)['sources'].items()
+            assert source['status'] == 0 and source['count'] == 2
+            legacy_key = '0' * 16 + f'{int(key.split("/")[-1]):016x}'
+            checkpoint.write_text(
+                f'ECMSTAGE2SHARED1 1 0 0\n{legacy_key} 0 "{source["modulus"]}" '
+                f'{source["consumed"]} {source["skip"]} {source["count"]} {source["prefix"]} '
+                f'{source["pending"]} {source["pending_count"]} {source["factor"]}\n')
     stage1 = initial + run(args.stage1, 'stage1')
     assert stage1.count('stage1_handoff_part:') == 2, stage1
     rows = queue.read_text(encoding='utf-8').splitlines()
@@ -124,9 +137,17 @@ stage2_submission_file = "stage2-submission.json"
 
     assert fields(part1)[-2:] == ['0', '2']
     assert fields(part2)[-2:] == ['2', '2']
-    assert fields(final)[-3:-1] == ['0', '5']
+    assert fields(final)[-2:] == ['0', '5'] and 'group=' not in final
     checkpoint = save.with_name(save.name + '.stage2.ckpt')
     assert checkpoint.is_file()
+    state = decode(checkpoint)
+    ((key, source),) = state['sources'].items()
+    assert source['status'] == 1 and source['count'] == 5 and source['part_end'] == 4
+    if args.legacy_owner:
+        assert key == legacy_key
+    # Two PART writes with acknowledgements and one final sealed snapshot.
+    if not args.legacy_owner:
+        assert len(state['frames']) == 5, state['frames']
     assert 'completed=2' in run(args.stage2, 'part1', '--worker', '2', '--once')
     submission = out / 'stage2-submission.json'
     assert not submission.exists() or not submission.read_text().strip()
@@ -134,7 +155,7 @@ stage2_submission_file = "stage2-submission.json"
     save.write_text(save.read_text().replace('METHOD=', 'WHO=renamed-host; METHOD='), encoding='utf-8')
     part2_edited = part2.rsplit(',', 3)[0] + f',{b2 + 500},1,3'
     queue.write_text(queue.read_text().replace(part2, part2_edited), encoding='utf-8')
-    with hold_curves(checkpoint.with_name(checkpoint.name + '.claims'), [3, 4]):
+    with hold_curves(checkpoint, [3, 4]):
         log = run(args.stage2, 'final_wait', '--worker', '2', '--once')
         assert 'curves_this_run=1' in log and 'stage2_handoff_wait:' in log, log
         assert final in queue.read_text()
@@ -143,11 +164,8 @@ stage2_submission_file = "stage2-submission.json"
     assert 'curves_this_run=0' in run(args.stage2, 'final', '--worker', '2', '--once')
     result, = map(json.loads, submission.read_text().splitlines())
     assert result['status'] == 'NF' and result['curves'] == 5 and result['b2'] == b2, result
-    bounds = {}
-    for row in checkpoint.read_text().splitlines():
-        columns = row.split(maxsplit=4)
-        if len(columns) == 5 and all(item.isdecimal() for item in columns[:4]):
-            bounds[int(columns[0])] = int(columns[3])
+    bounds = {record: row['upper'] for (_, record), row in decode(checkpoint)['curves'].items()}
+    assert not checkpoint.with_name(checkpoint.name + '.claims').exists()
     assert bounds == {1: b2, 2: b2, 3: b2 + 500, 4: b2 + 500, 5: b2}, bounds
     assert not list(out.glob(save.name + '.stage2-*'))
 

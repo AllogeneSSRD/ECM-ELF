@@ -678,16 +678,16 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # 后缀，显式指定时按原路径使用。
 
 # checkpoint_legacy_file = ""  # string: <path> | default=""
-# Legacy progress path. Its parent directory is used for direct-save checkpoints when checkpoint_dir
-# is empty. Shared queue checkpoints are stored beside the save.
-# 旧进度文件路径。checkpoint_dir 为空时，直接读档断点使用该路径的父目录。队列共享断点位于存档旁。
+# Legacy progress path. When checkpoint_dir is empty, its parent directory is searched for existing
+# direct-save .dat checkpoints.
+# 旧进度文件路径。checkpoint_dir 为空时，在该路径的父目录查找旧版直接读档 .dat 断点。
 
 # checkpoint_dir = ""  # string: <dir> | default=""
-# Directory for direct-save Stage2 checkpoints. Empty uses the configured progress file directory or
-# the queue directory. Queue tasks share one checkpoint beside each save and retain the effective B2
-# of each completed curve.
-# 直接读档 Stage2 断点的目录。空值使用已配置进度路径的父目录或队列目录。队列任务共享存档旁的断点，并
-# 保留每条已完成曲线的实际 B2。
+# Search directory for existing direct-save .dat checkpoints. Empty uses the legacy progress
+# directory or the queue directory. New queue and direct tasks use <save>.stage2.ckpt beside the
+# save.
+# 旧版直接读档 .dat 断点的查找目录。空值使用旧进度路径的父目录或队列目录。新队列和直接读档任务共用存
+# 档旁的 <save>.stage2.ckpt。
 
 # stage2_save_dir = ""  # string: <dir> | default=""
 # Directory searched for saves referenced by Stage2 assignments. Empty inherits tmp_dir; absolute

@@ -91,7 +91,7 @@ struct Options {
     bool tune_dense_d=true;
     int f_tree_splits=ecm_gwpoly::automatic_tree;
     int log_level=-1;
-    bool gui=false,once=false,explicit_results=false;
+    bool gui=false,once=false,explicit_results=false,explicit_submission=false;
     bool dry=false,gw_selftest=false,gw_check=false;uint64_t d=0;uintptr_t stop_handle=0;int worker=1;
 };
 // Rules belong to the worker, not to the process or a later queue task.
@@ -235,7 +235,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         else if(key=="--worktodo")o.worktodo=value;
         else if(key=="--log")o.log=value;
         else if(key=="--log-level")o.log_level=stage2_log::parse(value);
-        else if(key=="--submission")o.submission=value;
+        else if(key=="--submission"){o.submission=value;o.explicit_submission=true;}
         else if(key=="--config" || key=="--worker")continue;
         else if(key=="--hardware" || key=="--target") {
             const auto target=ecm_config::lower(value);
@@ -1104,6 +1104,7 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
     o.save=cpu.save;o.skip=cpu.skip;o.curves=cpu.count==UINT64_MAX?0:cpu.count;
     o.results=cpu.explicit_results||!queued?cpu.results:"";o.submission=cpu.submission;o.log=cpu.log;
     o.tune_profile=cpu.tune_profile.u8string();
+    if(cpu.explicit_submission)o.portable_cli.insert("--submission");
     o.submission_exponent=cpu.exponent;o.submission_known=cpu.known;o.submission_aid=cpu.aid;
     o.dry=cpu.dry;o.once=cpu.once;o.gui_events=cpu.gui;o.parallel=s2prod::ParallelMode::serial;
     o.dispatch_row=cpu.dispatch_row;

@@ -387,20 +387,15 @@ std::string ecm_stage2_cofactor_line(const EcmStage2Task& task, const std::strin
     return line;
 }
 
-std::string ecm_stage2_handoff_line(const std::string& line, std::string_view group, bool partial) {
+std::string ecm_stage2_part_line(const std::string& line) {
     EcmStage2Task assignment;
     std::string error;
     if (!ecm_parse_stage2_line(line, assignment, error)) throw std::runtime_error(error);
-    if (assignment.partial || !assignment.handoff_group.empty() || (partial && assignment.modulus_from_save))
+    if (assignment.partial || !assignment.handoff_group.empty() || assignment.modulus_from_save ||
+        !assignment.has_skip || !assignment.curves_to_run)
         throw std::runtime_error("invalid source assignment for Stage2 handoff");
     auto out = assignment.raw_line;
-    std::vector<bool> quotes;
-    const auto columns = split_csv(out.substr(out.find('=') + 1), &quotes);
-    const auto save = save_column(columns, quotes, assignment.modulus_from_save);
-    const auto factors = columns.size() > save + 1 && quotes.back() ? out.rfind(",\"") : out.size();
-    if (factors == out.npos) throw std::runtime_error("cannot locate Stage2 known-factors field");
-    if (!group.empty()) out.insert(factors, ",group=" + std::string(group));
-    if (partial) out.replace(0, ecm_queue::stage2_prefix.size(), ecm_queue::stage2_part_prefix);
+    out.replace(0, ecm_queue::stage2_prefix.size(), ecm_queue::stage2_part_prefix);
     return out;
 }
 

@@ -70,7 +70,6 @@ using ecm_stage1_app::stage1_result_settings;
 #include "common/stage1/sigma.h"
 #include "io/config.h"
 #include "io/stage1_checkpoint.h"
-#include "io/stage2_handoff.h"
 #include "io/worktodo.h"
 #include "sync/p95.h" /* finished task -> Prime95 worktodo.add (D4/§13) */
 #include "sync/stage2.h"
@@ -460,13 +459,13 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
     };
     // Stage1 may repair the skip column when claiming a resumed, already appended save.
     PartialHandoff partial{worktodo_path + '|' + std::to_string(worker) + '|' + aid, item.partial_handoff,
-        [&](const std::string& group, uint64_t skip, uint32_t count) {
+        [&](uint64_t skip, uint32_t count) {
             std::string assignment, error;
             if (!ecm_rewrite_stage2_range(stage2_line, skip, count, assignment, error))
                 throw std::runtime_error(error);
-            send_partial(ecm_stage2_handoff_line(assignment, {}, true));
-            ecm_ts_fprintf(stdout, "stage1_handoff_part: skip=%llu curves=%u group=%s\n",
-                           static_cast<unsigned long long>(skip), count, group.c_str());
+            send_partial(ecm_stage2_part_line(assignment));
+            ecm_ts_fprintf(stdout, "stage1_handoff_part: skip=%llu curves=%u\n",
+                           static_cast<unsigned long long>(skip), count);
         }};
     auto result = run_stage1_task(item.input.request(), stage1_tasks(opt),
                                  !p95 && (stage2 || !auto_stage2_line.empty()) ? &partial : nullptr);
@@ -579,18 +578,10 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
                 *handoff = rewritten;
             }
         const bool edwards = opt.execution.selection.curve == CurveModel::Edwards;
-        if (!result.handoff_group().empty()) {
-            if (found_factor) {
-                const auto ledger = ecm_handoff::Ledger::read(ecm_handoff::checkpoint_path(std::filesystem::u8path(range.path)));
-                const auto& group = ledger.producers.at(result.handoff_group());
-                if (!ecm_rewrite_stage2_range(stage2_line, range.skip, group.prefix_count, rewritten, error))
-                    throw std::runtime_error(error);
-                send_partial(ecm_stage2_handoff_line(rewritten, result.handoff_group(), false));
-            } else {
-                stage2_line = ecm_stage2_handoff_line(stage2_line, result.handoff_group(), false);
-                if (!auto_stage2_line.empty()) auto_stage2_line = stage2_line;
-            }
-        }
+        // A hit closes the full positive save range. The checkpoint tells
+        // Stage2 to suppress NF, including when the very first batch hit.
+        if (result.partial_handoff() && found_factor && count)
+            send_partial(stage2_line);
         if (found_factor && edwards && item.after_factored && (stage2 || !auto_stage2_line.empty())) {
             const auto projection = ecm_edwards::cofactor_batch(range.records);
             if (projection.modulus_bits) {

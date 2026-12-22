@@ -89,7 +89,7 @@ struct TaskDependencies;
 struct PartialHandoff {
     std::string source;
     bool enabled;
-    std::function<void(const std::string&, uint64_t, uint32_t)> publish;
+    std::function<void(uint64_t, uint32_t)> publish;
 };
 
 // Owns the per-curve payload. Getter pointers remain borrowed until this value
@@ -118,7 +118,7 @@ public:
     int found(uint32_t index) const noexcept;
     uint64_t sigma(uint32_t index) const noexcept;
     const ecm_save::Range &save_range() const noexcept;
-    const std::string& handoff_group() const noexcept;
+    bool partial_handoff() const noexcept;
     const std::string &completed_checkpoint() const noexcept;
 };
 

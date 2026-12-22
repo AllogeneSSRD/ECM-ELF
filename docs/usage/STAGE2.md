@@ -45,11 +45,11 @@ Stage2 读取时验证存档校验值，确认余因子整除原记录模数，�
 
 `ECMSTAGE2PART` 使用普通 `ECMSTAGE2` 的字段，范围由显式 `skip_curves` 和正数 `num_curves` 决定。可以修改范围、拆分或补投一段。各 worker 共用 `<save>.stage2.ckpt`，按绝对记录号认领曲线。重叠区间中，已有结果的曲线直接跳过，正在处理的曲线让给持有者。范围尚未全部写入 `.save` 时，PART 留在队列中。
 
-PART 即时发布验证通过的因子。完成后从待办移除，保留共享断点，等待普通 `ECMSTAGE2` 汇总 `NF`。交接最终行覆盖全组，优先处理其他 worker 的待办 PART 范围之外的曲线，再分批补算 PART 范围内的空闲缺口。只剩其他 worker 正在处理的曲线时，最终行留在队列中。延期操作产生相同内容时保留待办文件的时间戳。完成记录继续保留，供迟到的 PART 去重。
+PART 即时发布验证通过的因子，完成后从待办移除。Stage1 仍在追加时普通最终行延期。封口后，普通 `ECMSTAGE2` 行覆盖完整保存范围，只需写 `skip_curves,num_curves`，无需组号。最终行先处理未投递的尾段，再补已投递范围中的空缺。如果剩余工作均由其他进程持锁，最终行保留到下次领取。迟到的 PART 复用完成记录。
 
-修改 B2 后，剩余曲线采用新设置。每条已完成曲线保留自身的实际 B2 区间。一次汇总的 `NF` 采用这些曲线的共同覆盖，例如一部分算到 100、另一部分算到 300，整组上限记为 100。实际区间没有共同覆盖时分开汇总。
+修改 B2 后，剩余曲线采用新设置。标量 B2 的 NF 汇总使用存档顺序中最后一条计入的 NF 的实际 B2。显式区间按共同覆盖汇总，无共同覆盖时分开发。逐条实际界限由断点保留。
 
-Stage1 命中因子时，旧组的最终行范围截止到命中批次之前，只负责收尾。尚未开始的曲线在读到本组因子标记后跳过，已在运行的曲线可以完成并发布 `F`。旧组省略 `NF`。启用 `stage2_after_factored` 时，独立的普通 `ECMSTAGE2` 用同一份存档计算目标余因子。
+Stage1 命中时，存档标记原目标只结案。最终行仍写完整的正数保存范围，首批命中也适用。尚未开始的工作跳过，正在执行的工作可以完成并发布 F。原目标不发 NF。启用 `stage2_after_factored` 后，由独立普通行在原 save 上处理余因子。没有保存记录时不投递空范围。
 
 ## 原生 OpenCL 入口
 
@@ -171,16 +171,16 @@ Stage2 继续使用 save 中的曲线终点和真实 B1。B2min 只用于确定�
 
 ## 自动续跑与退出
 
-队列任务使用存档旁的 `<save>.stage2.ckpt`，按记录号和实际计算模数保留结果及实际 B2。追加保存点或修改用户名、电脑名等元数据不影响已提交的进度。算术字段继续通过 `CHECKSUM` 和 `QCHECKSUM` 检查。重启时可以更换设备、显存预算、D、承载设置和日志路径。
+队列和新建的直接读档任务共用存档旁的 `<save>.stage2.ckpt`，按记录号和实际计算模数保留结果及实际 B2。追加保存点或修改用户名、电脑名等元数据不影响已提交的进度。算术字段继续通过 `CHECKSUM` 和 `QCHECKSUM` 检查。重启时可以更换设备、显存预算、D、承载设置和日志路径。
 
-第一次 Ctrl+C 停止启动后续曲线，已运行的曲线可以提交结果后退出。第二次会终止子进程树，尚未写入 checkpoint 的曲线下次重算。队列完成后仍保留共享 checkpoint。直接 `--save` 使用单任务 schema 6 断点。以旧格式记录的活跃任务用创建它的版本完成。 [断点格式](../architecture/CHECKPOINT.md#7-stage2-队列进度格式)
+第一次 Ctrl+C 停止启动后续曲线，已运行的曲线可以提交结果后退出。第二次会终止子进程树，尚未写入 checkpoint 的曲线下次重算。任务完成后保留 checkpoint。直接任务按请求独立保存，与队列分开计数。相同请求可以换后端续跑。已有匹配的直接读档 .dat 时仍续写旧档。升级前停止所有旧 worker 并保留备份。 [断点格式](../architecture/CHECKPOINT.md#7-stage2-队列进度格式)
 
 
 ## TOML 与路径
 
 默认读取 exe 同目录的 `ecm.toml`；隐式文件缺失采用内置默认值，显式 `--config FILE` 缺失或格式错误时报错。配置分区、优先级和逐键覆盖资格见[配置参考](../ECM_TOML_REFERENCE.zh-CN.md)。
 
-Stage2 与 Stage1 共用 `[shared]` 的 `worktodo_file`、`finished_file` 和 `log_file`。Stage2 的结果、提交、直接读档断点和调试日志在 `[stage2]` 单独设置。队列领取 `ECMSTAGE2=`、`ECMSTAGE2N=` 和 `ECMSTAGE2PART=`。`[stage2] b2_ratio` 可由 worker 覆盖，供队列和 GPU 直接读档在缺少非零 B2 时使用。
+Stage2 与 Stage1 共用 `[shared]` 的 `worktodo_file`、`finished_file` 和 `log_file`。Stage2 的结果、提交、旧直接档查找目录和调试日志在 `[stage2]` 单独设置。队列领取 `ECMSTAGE2=`、`ECMSTAGE2N=` 和 `ECMSTAGE2PART=`。`[stage2] b2_ratio` 可由 worker 覆盖，供队列和 GPU 直接读档在缺少非零 B2 时使用。
 
 共用 `worktodo` 及 Stage2 相对路径基于 TOML 目录，其他 Stage1 相对路径基于其程序目录；CLI 相对路径基于当前工作目录。进度目录空值使用队列目录；显式旧进度路径仍可作为导入来源。`stage2_save_dir` 为空时继承 `stage1_save_dir`，`stage2_gpu_device = -1` 继承 `stage1_gpu_device`。推荐将两个程序与共用 TOML 放在同一目录。
 
@@ -316,6 +316,6 @@ CUDA 预规划沿用进程启动时的 CPU 亲和范围。计算下半部时，C
 ```
 
 - [存档与队列字段](../../src/common/stage2/input.cpp) 由 `records` 和 `queue_fields` 读取；[共享队列驱动](../../src/common/stage2/queue.cpp) 负责恢复和发布。
-- [Stage2 进度接口](../../include/ecm/io/stage2_checkpoint.h)与[存储实现](../../src/io/stage2_checkpoint.cpp)：原子进度与发布状态。
+- [Stage2 存档](../../src/io/stage2_handoff.h)、[事务](../../src/io/stage2_journal.h)和[恢复与发布](../../src/common/stage2/queue.cpp)。
 - [ecm_stage2_console.h](../../src/common/stage2/console.h)：阶段和内存摘要。
 - [Stage2 管线](../architecture/STAGE2.md)、[Auto B2](../architecture/AUTO_B2.md)、[构建](BUILD.md)。

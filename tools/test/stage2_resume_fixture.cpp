@@ -4,6 +4,7 @@
 #include <sstream>
 #include <stdexcept>
 #include "ecm/io/stage2_checkpoint.h"
+#include "io/stage2_handoff.h"
 #include "../../src/platform/compute_log.h"
 #include <iostream>
 
@@ -13,6 +14,120 @@ int main(int argc,char **argv) {
         const std::filesystem::path dir=argv[1];std::filesystem::create_directories(dir);
         unsigned checks=0;
         auto check=[&](bool ok){++checks;if(!ok)throw std::runtime_error("resume fixture assertion failed: "+std::to_string(checks));};
+        {
+            using namespace ecm_handoff;
+            const auto file=checkpoint_path(dir/"points.save");
+            ecm_io::write_atomic(file,"ECMSTAGE2SHARED1 1 1 0\nsource 0 \"abc\" 2 0 2 2 0 2 18446744073709551615\n"
+                                      "\"abc\" 1\n2 44 10 90 \"legacy\"\n");
+            auto first=Ledger::read(file);
+            check(first.curves.at("abc").at(2).report=="legacy");
+            first.initialize(file);
+            const auto base=ecm_io::read_file(file);
+            check(base.substr(0,8)=="ECMS2J02");
+            auto observer=Ledger::read(file);
+            first.curves["abc"].emplace(1,CurveResult{33,10,100,"first"});
+            first.publications["F|one"]={"public.txt","f\n"};
+            first.commit_curve(file,"abc",1,"F|one");
+            const auto frame=ecm_io::read_file(file);
+            check(frame.substr(0,base.size())==base && frame.find("legacy",base.size())==std::string::npos);
+            observer.refresh(file);
+            check(observer.curves.at("abc").size()==2 && observer.publications.at("F|one").report=="f\n");
+            observer.producers.at("source").status=Status::Sealed;
+            observer.commit_producer(file,"source");
+            first.refresh(file);
+            check(first.producers.at("source").status==Status::Sealed);
+            auto& pub=first.publications.at("F|one");
+            pub.append.pending=true; pub.append.anchor="abc"; pub.append.offset=3;
+            first.commit_publication(file,"F|one");
+            check(Ledger::read(file).publications.at("F|one").append.anchor=="abc");
+            pub.append={};pub.published=true;pub.report.clear();
+            first.commit_publication(file,"F|one");
+            check(Ledger::read(file).publications.at("F|one").published);
+            // Every prefix of an incomplete final frame must restore exactly the previous transaction.
+            for(size_t n=base.size();n<frame.size();++n) {
+                auto restored=Ledger::decode(frame.substr(0,n));
+                check(restored.publications.empty() && restored.curves.at("abc").size()==1);
+            }
+            for(size_t i=0;i<frame.size();++i) {
+                auto bad=frame;bad[i]^=1;
+                bool rejected=false;
+                try{(void)Ledger::decode(bad);}catch(const std::runtime_error&){rejected=true;}
+                check(rejected);
+            }
+            ecm_io::write_atomic(file,frame.substr(0,frame.size()-1));
+            auto repair=Ledger::read(file);
+            repair.curves["def"].emplace(2,CurveResult{44,10,120,"other"});
+            repair.commit_curve(file,"def",2,{});
+            const auto recovered=Ledger::read(file);
+            check(recovered.curves.at("abc").size()==1 && recovered.curves.at("def").at(2).b2==120 &&
+                  recovered.publications.empty());
+            // A stale writer cannot truncate a transaction it has not seen.
+            auto stale=recovered;
+            repair.curves["def"].emplace(3,CurveResult{55,10,120,"newer"});
+            repair.commit_curve(file,"def",3,{});
+            bool conflict=false;
+            try{stale.commit_producer(file,"source");}catch(const std::runtime_error&){conflict=true;}
+            check(conflict && Ledger::read(file).curves.at("def").at(3).report=="newer");
+            auto replacement=Ledger::read(file);
+            ecm_io::write_atomic(file,base);
+            conflict=false;
+            try{replacement.refresh(file);}catch(const std::runtime_error&){conflict=true;}
+            check(conflict && ecm_io::read_file(file)==base);
+
+            // A rejected, fully present transaction must never turn into a
+            // truncatable tail when a caller catches the refresh error.
+            auto invalidated=Ledger::read(file);
+            auto corrupt=frame;
+            corrupt.back()^=1;
+            ecm_io::write_atomic(file,corrupt);
+            const auto rejects=[](auto action) {
+                try { action(); } catch(const std::runtime_error&) { return true; }
+                return false;
+            };
+            check(rejects([&]{invalidated.refresh(file);}));
+            check(rejects([&]{invalidated.commit_producer(file,"source");}));
+            check(ecm_io::read_file(file)==corrupt);
+            ecm_io::write_atomic(file,frame);
+            invalidated.refresh(file);
+            check(invalidated.pending.count("F|one")==1);
+            // A new writer must not replace another writer's first snapshot.
+            Ledger late;
+            check(rejects([&]{late.initialize(file);}));
+            check(ecm_io::read_file(file)==frame);
+            check(rejects([]{Ledger::decode("ECMSTAGE2SHARED1 0 0 1\n\"nf\" 0 \"x\" \"batch\n\" 1 4 \"a\"\n");}));
+            check(rejects([]{Ledger::decode("ECMSTAGE2SHARED1 0 1 0\n\"abc\" 1\n-1 44 10 90 \"legacy\"\n");}));
+
+            // A generation change at the exact same length is not a no-op.
+            auto outsider=Ledger::read(file);
+            const auto swapped=journal::header()+frame.substr(journal::header_size);
+            ecm_io::write_atomic(file,swapped);
+            check(rejects([&]{outsider.refresh(file);}));
+            check(rejects([&]{outsider.commit_producer(file,"source");}));
+            check(ecm_io::read_file(file)==swapped);
+
+            // Equal-length synthetic rows must have constant on-disk cost
+            // after the one-time target declaration, independent of history.
+            const auto many=checkpoint_path(dir/"growth.save");
+            Ledger writer;
+            writer.initialize(many);
+            auto reader=Ledger::read(many);
+            const std::string sample(256,'x');
+            uint64_t previous=0,stride=0;
+            for(uint64_t record=1;record<=1000;++record) {
+                writer.curves["abc"].emplace(record,CurveResult{record,1,2,sample});
+                writer.commit_curve(many,"abc",record,{});
+                const auto bytes=std::filesystem::file_size(many);
+                if(record==2)stride=bytes-previous;
+                if(record>2)check(bytes-previous==stride);
+                previous=bytes;
+                if(record%100==0) {
+                    reader.refresh(many);
+                    check(reader.curves.at("abc").size()==record);
+                }
+            }
+            check(Ledger::read(many).curves.at("abc").size()==1000);
+            std::cout<<"journal_rows=1000 bytes="<<previous<<" stride="<<stride<<"\n";
+        }
         check(ecm_stage2::sha256_text("abc")=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         stage2_queue::Task a{"AID-A","abcdef",std::string(64,'b'),336,144,44000000000ull,false};
         auto b=a;b.aid="AID-B";check(a.id()!=b.id());
