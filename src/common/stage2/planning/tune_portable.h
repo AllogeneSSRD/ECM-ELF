@@ -1,4 +1,5 @@
 #pragma once
+#include "ecm/platform/calendar_time.h"
 #include "tune_ecm.h"
 #include "tune_condition.h"
 #include "tune_device.h"
@@ -140,11 +141,7 @@ template<size_t N> inline bool matrix_row_less(const Fields &a,const Fields &b,c
 }
 inline std::string utc_updated_at(Word nanoseconds) {
     const auto seconds=std::time_t(nanoseconds/1000000000);std::tm utc{};
-#ifdef _WIN32
-    if(gmtime_s(&utc,&seconds))throw std::runtime_error("invalid measurement time");
-#else
-    if(!gmtime_r(&seconds,&utc))throw std::runtime_error("invalid measurement time");
-#endif
+    if (!ecm_platform::utc_time(seconds, utc)) throw std::runtime_error("invalid measurement time");
     std::ostringstream out;out<<std::put_time(&utc,"%Y-%m-%dT%H:%M:%S")<<'.'
         <<std::setfill('0')<<std::setw(9)<<nanoseconds%1000000000<<'Z';return out.str();
 }

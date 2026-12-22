@@ -1,4 +1,5 @@
 #include "log_parse.h"
+#include "ecm/stage1/iteration_progress.h"
 #include "ecm/stage1/prp_proof_progress.h"
 #include "ecm/stage1/ntt_shape_text.h"
 
@@ -28,21 +29,13 @@ bool read_double(const char *&p, double &out) {
         ++p;
         while (is_digit(*p)) ++p;
     }
-    if (p == start) return false;
-    out = std::strtod(std::string(start, static_cast<std::size_t>(p - start)).c_str(), nullptr);
-    return true;
+    return ecm_log::number({start, static_cast<std::size_t>(p - start)}, out);
 }
 
 bool read_u64(const char *&p, unsigned long long &out) {
     const char *start = p;
-    unsigned long long v = 0;
-    while (is_digit(*p)) {
-        v = v * 10ull + static_cast<unsigned long long>(*p - '0');
-        ++p;
-    }
-    if (p == start) return false;
-    out = v;
-    return true;
+    while (is_digit(*p)) ++p;
+    return ecm_log::number({start, static_cast<std::size_t>(p - start)}, out);
 }
 
 const char *find_str(const char *hay, const char *needle) {
@@ -57,7 +50,12 @@ bool read_s_per_curve(const std::string &plain, double &out) {
     if (q == std::string::npos) return false;
     const char *c = plain.c_str() + q + 1;
     while (*c == ' ' || *c == '~') ++c;
-    return read_double(c, out);
+    double value = 0;
+    if (!read_double(c, value)) return false;
+    while (*c == ' ') ++c;
+    if (c != plain.c_str() + p) return false;
+    out = value;
+    return true;
 }
 
 // "elapsed 51.0s" and "ETA 69.0s" / "remaining 69.0s"
@@ -66,7 +64,10 @@ bool read_after(const std::string &plain, const char *key, double &out) {
     if (p == std::string::npos) return false;
     const char *c = plain.c_str() + p + std::strlen(key);
     while (*c == ' ' || *c == ':' || *c == '=') ++c;
-    return read_double(c, out);
+    double value = 0;
+    if (!ecm_log::seconds(ecm_log::token(c), value, true) || value < 0) return false;
+    out = value;
+    return true;
 }
 
 bool starts_with(const std::string &s, const char *prefix) {
@@ -178,31 +179,44 @@ bool parse_stage1_ntt(const std::string& line, Stage1NttEvent& out) {
     else if (starts_with(line,"stage1_ntt_progress:")) out.kind=Kind::Progress;
     else if (starts_with(line,"stage1_ntt_timing:")) out.kind=Kind::Timing;
     else return false;
-    const auto number = [&](const char* key, unsigned long long& value) {
-        if (const auto* p=find_str(line.c_str(),key)) { p+=std::strlen(key);return read_u64(p,value); }
-        return false;
+    const auto field = [&](const char* key) {
+        const auto pos = line.find(key);
+        return pos == line.npos ? std::string_view{} :
+            ecm_log::token(std::string_view(line).substr(pos + std::strlen(key)));
     };
-    number(" offset=",out.offset);number(" total=",out.total);number(" curves=",out.curves);
-    number(" completed=",out.offset);number(" resume=",out.resume);
-    out.columns=line.find(" columns=")!=line.npos;
-    const char* key=out.columns?" columns=":" bits=";
-    if (const auto* p=find_str(line.c_str(),key)) {
-        p+=std::strlen(key);read_u64(p,out.cursor);
-        if (*p=='/') {++p;read_u64(p,out.units);}
+    const auto optional = [&](const char* key, auto& value) {
+        return line.find(key) == line.npos || ecm_log::number(field(key), value);
+    };
+    out.columns = line.find(" columns=") != line.npos;
+    const auto units = field(out.columns ? " columns=" : " bits=");
+    if (!optional(" offset=", out.offset) || !optional(" total=", out.total) ||
+        !optional(" curves=", out.curves) || !optional(" completed=", out.offset) ||
+        !optional(" resume=", out.resume) ||
+        (out.kind == Kind::Progress && !ecm_log::pair(units, out.cursor, out.units)) ||
+        ((out.kind == Kind::Plan || out.kind == Kind::Timing) && !ecm_log::number(units, out.cursor))) {
+        out = {};
+        return false;
     }
     if (out.kind==Kind::Plan) {out.units=out.cursor;out.cursor=out.resume;}
     if (out.kind==Kind::Timing) {
-        double ms=0;if(read_after(line," wall_ms=",ms))out.seconds=ms/1000.;
-    } else read_after(line," elapsed=",out.seconds);
+        double ms = 0;
+        if (ecm_log::number(field(" wall_ms="), ms) && ms >= 0) out.seconds = ms / 1000.;
+    } else if (out.kind != Kind::Progress) read_after(line," elapsed=",out.seconds);
     if (out.kind==Kind::Progress) {
-        double iter_per_s=0;
-        if(read_after(line," iter_per_s=",iter_per_s))out.iter_per_s=iter_per_s;
-        read_after(line," eta=",out.batch_eta_s);
+        double rate = 0;
+        if (!optional(" iter_per_s=", rate) || rate < 0 ||
+            !optional(" elapsed=", out.seconds) || (line.find(" elapsed=") != line.npos && out.seconds < 0) ||
+            !optional(" eta=", out.batch_eta_s) || !ecm_log::valid_eta(out.batch_eta_s)) {
+            out = {};
+            return false;
+        }
+        if (line.find(" iter_per_s=") != line.npos) out.iter_per_s = rate;
     }
     const bool valid=out.kind==Kind::Progress?out.units&&out.cursor<=out.units:
         out.kind==Kind::Plan?out.curves&&out.units&&out.resume<=out.units:
-        out.kind==Kind::Batch?out.total&&out.curves:
-        out.kind==Kind::Timing?out.seconds>=0:out.total>0;
+        out.kind==Kind::Batch?out.total && out.curves && out.offset <= out.total &&
+            out.curves <= UINT64_MAX - out.offset:
+        out.kind==Kind::Timing?out.seconds>=0:out.total>0 && out.offset<=out.total;
     if(!valid){out={};return false;}
     return true;
 }
@@ -228,16 +242,11 @@ bool read_kv_token(const std::string& s, const char* key, std::string& out) {
     return true;
 }
 
-bool read_kv_int(const std::string &s, const char *key, long long &out) {
-    std::size_t v = 0;
-    if (!kv_pos(s, key, v)) return false;
-    const char *p = s.c_str() + v;
-    if (*p == '"') return false;             // quoted -> it is a string, not a number
-    char *end = nullptr;
-    const long long n = std::strtoll(p, &end, 10);
-    if (end == p) return false;
-    out = n;
-    return true;
+template<class T>
+bool read_kv_int(const std::string &s, const char *key, T &out) {
+    std::size_t start = 0;
+    return kv_pos(s, key, start) &&
+           ecm_log::number(ecm_log::token(std::string_view(s).substr(start)), out);
 }
 
 bool read_kv_str(const std::string &s, const char *key, std::string &out) {
@@ -273,7 +282,7 @@ bool parse_p95_notice(const std::string &p, P95Notice &out) {
     else out.level = P95Notice::Level::Ready;
 
     long long n = 0;
-    if (read_kv_int(rest, "worker", n)) out.worker = static_cast<int>(n);
+    read_kv_int(rest, "worker", out.worker);
     if (read_kv_int(rest, "added", n)) out.added = n;
     if (read_kv_int(rest, "pending_delivered", n)) out.pending_delivered = n;
     if (read_kv_int(rest, "lines", n)) out.lines = n;
@@ -287,10 +296,18 @@ bool parse_p95_notice(const std::string &p, P95Notice &out) {
 bool parse_stage2(const std::string &line,Stage2Event &e) {
     using Kind=Stage2Event::Kind;
     auto integer=[&](const char *key,unsigned long long &value) {
-        long long v=0;
-        if(!read_kv_int(line,key,v) || v<0)return false;
-        value=static_cast<unsigned long long>(v);
-        return true;
+        return read_kv_int(line, key, value);
+    };
+    auto curve = [&] {
+        ecm_log::Row row(line);
+        row.take();
+        if (!ecm_log::pair(row.take(), e.done, e.total) || !e.done || e.done > e.total) return false;
+        std::size_t pos = 0;
+        e.has_completed = kv_pos(line, "completed", pos);
+        return (!kv_pos(line, "record", pos) || integer("record", e.record)) &&
+               (!kv_pos(line, "sigma", pos) || integer("sigma", e.sigma)) &&
+               (!kv_pos(line, "B1", pos) || integer("B1", e.b1)) &&
+               (!e.has_completed || (integer("completed", e.completed) && e.completed <= e.total));
     };
     if(starts_with(line,"stage2_short_calibration:")) {
         e.kind=Kind::Phase;e.phase="calibration";
@@ -306,10 +323,8 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
         e.kind=Kind::Queue;e.workers=static_cast<unsigned>(workers);integer("completed",e.completed);
     } else if(starts_with(line,"curve_start:") || starts_with(line,"curve_prepare:")) {
         const bool prepare=starts_with(line,"curve_prepare:");
-        if(std::sscanf(line.c_str()+(prepare?14:12)," %llu/%llu record=%llu sigma=%llu B1=%llu",
-            &e.done,&e.total,&e.record,&e.sigma,&e.b1)<2)return false;
+        if (!curve()) return false;
         e.kind=prepare?Kind::CurvePrepare:Kind::CurveStart;
-        e.has_completed=integer("completed",e.completed);
     } else if(starts_with(line,"stage2_queue_gpu_free:") || starts_with(line,"stage2_curve_failed:")) {
         integer("curve",e.curve);if(!e.curve)return false;
         e.kind=starts_with(line,"stage2_queue_gpu_free:")?Kind::GpuFree:Kind::CurveFailed;
@@ -332,10 +347,8 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
         const auto positive=[&](const char* key) {
             std::size_t at=0;
             if(!kv_pos(line,key,at))return 0.;
-            const char* start=line.c_str()+at;
-            char* end=nullptr;
-            const auto value=std::strtod(start,&end);
-            return end!=start && (!*end || *end==' ') && value>0 && std::isfinite(value)?value:0.;
+            double value = 0;
+            return ecm_log::number(ecm_log::token(std::string_view(line).substr(at)), value) && value > 0 ? value : 0.;
         };
         e.estimated_stage1=positive("stage1_s_per_curve");
         e.estimated_stage2=positive("stage2_s_per_curve");
@@ -349,7 +362,10 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
         while(!e.phase.empty() && e.phase.front()==' ')e.phase.erase(e.phase.begin());
         read_after(line,"elapsed=",e.elapsed);
     } else if(starts_with(line,"batched_progress:")) {
-        if(std::sscanf(line.c_str(),"batched_progress: batch=%llu/%llu",&e.batch,&e.batches)!=2)return false;
+        ecm_log::Row row(line);
+        row.take();
+        if (!ecm_log::pair(row.value("batch"), e.batch, e.batches) ||
+            !e.batches || e.batch > e.batches) return false;
         e.kind=Kind::Batch;read_after(line,"t=",e.elapsed);read_after(line,"left=",e.left);
     } else if(starts_with(line,"stage2_full_wall:")) {
         e.kind=Kind::FullWall;read_after(line,"total=",e.seconds);
@@ -369,9 +385,9 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
             }
         }
     } else if(starts_with(line,"curve_done:")) {
-        if(std::sscanf(line.c_str(),"curve_done: %llu/%llu record=%llu",&e.done,&e.total,&e.record)<2)return false;
+        if (!curve()) return false;
         e.kind=Kind::CurveDone;read_after(line,"wall=",e.seconds);
-        e.has_completed=integer("completed",e.completed);read_after(line,"eta=",e.eta);
+        read_after(line,"eta=",e.eta);
         read_after(line," active=",e.active_seconds);
     } else if(starts_with(line,"task_done:") || starts_with(line,"stage2_part_done:")) {
         e.kind=Kind::TaskDone;integer("completed",e.done);
@@ -659,7 +675,11 @@ void split_timestamp(const std::string &s, std::string &timestamp, std::string &
     }
     const auto rest = std::string_view(s).substr(offset);
     // "[YYYY-MM-DD HH:MM:SS] "
-    if (rest.size() < 21 || rest[0] != '[') return;
+    if (rest.empty() || rest.front() != '[') {
+        if (offset) plain = rest;
+        return;
+    }
+    if (rest.size() < 21) return;
     for (int i = 1; i <= 4; ++i) {
         if (!is_digit(rest[static_cast<std::size_t>(i)])) return;
     }
@@ -706,9 +726,34 @@ void apply_iteration_event(std::vector<ProgressInfo>& active, const ProgressInfo
     }
 }
 
+std::optional<Stage2Device> parse_stage2_device(const std::string& line) {
+    ecm_log::Row row(line);
+    const auto type = row.take();
+    Stage2Device result;
+    if (type == "stage2_algorithm:") {
+        unsigned bits = 0;
+        if (!row.read("bits", bits) || !bits) return {};
+        const auto name = row.value("selected");
+        if (name.empty() || name.size() > 31 || !row.read("device", result.device) || !row.empty()) return {};
+        result.backend = name;
+    } else if (type == "stage2_plan:") {
+        // The save path may contain spaces and tokens such as " device=2".
+        const auto start = line.find(" requested=");
+        if (start == line.npos && line.find(" save=") != line.npos) return {};
+        const auto pos = line.find(" device=", start == line.npos ? 0 : start);
+        if (pos == line.npos || !ecm_log::number(ecm_log::token(std::string_view(line).substr(pos + 8)),
+                                                 result.device)) return {};
+    } else return {};
+    if (result.device < -1) return {};
+    return result;
+}
+
 ParsedLine parse_line(const std::string &line) {
     ParsedLine out;
     out.text = strip_ansi(line);
+    std::string_view row_text(out.text);
+    if (!ecm_log::single_line(row_text)) return out;
+    out.text.resize(row_text.size());
     split_timestamp(out.text, out.timestamp, out.plain);
     const std::string &p = out.plain;
     const auto batch_selection = [&] {
@@ -755,24 +800,27 @@ ParsedLine parse_line(const std::string &line) {
         return out;
     }
     if (starts_with(p,"iteration_lane:")) {
-        char state[8]{},kind[8]{};
-        unsigned lane=0,batch=0,exponent=0;
-        const int fields=std::sscanf(p.c_str(),"iteration_lane: %7s lane=%u batch=%u p=%u kind=%7s",
-                                     state,&lane,&batch,&exponent,kind);
-        if (fields<4 || !lane || lane>batch || batch>512 || exponent<3) return out;
-        const bool end=std::strcmp(state,"end")==0;
-        if (!end && (fields!=5 || std::strcmp(state,"start") ||
-            (std::strcmp(kind,"pm1") && std::strcmp(kind,"prp") && std::strcmp(kind,"prpdc")))) return out;
+        ecm_log::Row row(p);
+        row.take();
+        const auto state = row.take();
+        const bool end = state == "end";
+        unsigned lane = 0, batch = 0, exponent = 0, cf = 0;
+        if ((!end && state != "start") || !row.read("lane", lane) || !row.read("batch", batch) ||
+            !lane || lane > batch || batch > 512 || !row.read("p", exponent) ||
+            exponent < 3 || exponent > INT32_MAX) return out;
+        const auto kind = end ? std::string_view{} : row.value("kind");
+        if (!end && kind != "pm1" && kind != "prp" && kind != "prpdc") return out;
+        if (!end && kind != "pm1" && (!row.optional("cf", cf) || cf > 1)) return out;
+        if (!row.empty()) return out;
         auto& pr=out.progress;
         pr.proof_exponent=exponent;
         pr.lane=lane;
         pr.batch=batch;
         pr.retired=end;
-        pr.pm1=std::strcmp(kind,"pm1")==0;
+        pr.pm1=kind == "pm1";
         pr.prp=!end && !pr.pm1;
-        pr.prp_dc=std::strcmp(kind,"prpdc")==0;
-        long long cf=0;
-        pr.prp_cf=pr.prp && read_kv_int(p,"cf",cf) && cf==1;
+        pr.prp_dc=kind == "prpdc";
+        pr.prp_cf=pr.prp && cf==1;
         pr.eta_s=-1;
         return out;
     }
@@ -782,7 +830,7 @@ ParsedLine parse_line(const std::string &line) {
     }
     if (starts_with(p,"prp_proof:")) {
         ecm_prpcf::ProofSample sample;
-        if (!sample.parse(p.c_str())) return out;
+        if (!sample.parse(p)) return out;
         auto& pr=out.progress;
         pr.valid=pr.prp=true;
         pr.gpu=sample.backend=="cuda" || sample.backend=="opencl";
@@ -806,38 +854,28 @@ ParsedLine parse_line(const std::string &line) {
         return out;
     }
     if (starts_with(p,"pm1_stage1_progress:") || starts_with(p,"prp_progress:")) {
-        auto& pr=out.progress;
-        pr.prp=starts_with(p,"prp_progress:");
-        if (std::sscanf(p.c_str()+p.find(':')+1," iter=%llu/%llu",&pr.pm1_done,&pr.pm1_total)!=2 ||
-            pr.pm1_done>pr.pm1_total) return out;
-        pr.valid=pr.gpu=true;
-        pr.pm1=!pr.prp;
-        pr.pct=pr.pm1_total ? 100.*pr.pm1_done/pr.pm1_total : 100.;
-        long long value=0;
-        if (read_kv_int(p,"first_iter",value) && value>=0) {
-            pr.pm1_first_known=true;
-            pr.pm1_first_total=value;
-        }
-        if (read_kv_int(p,"old_B1",value) && value>0) pr.pm1_old_b1=value;
-        if (read_kv_int(p,"target_B1",value) && value>0) pr.pm1_target_b1=value;
-        read_kv_token(p,"phase",pr.pm1_phase);
-        read_after(p," iter_per_s=",pr.iter_per_s);
-        read_after(p," s_per_curve=",pr.s_per_curve);
-        long long lane=0,batch=0,exponent=0;
-        if (read_kv_int(p,"lane",lane)) {
-            if (!read_kv_int(p,"batch",batch) || !read_kv_int(p,"p",exponent) ||
-                lane<1 || lane>batch || batch>512 || exponent<3 || exponent>INT32_MAX ||
-                (pr.prp && pr.pm1_total!=static_cast<unsigned>(exponent))) {
-                pr={};
-                return out;
-            }
-            pr.lane=unsigned(lane);
-            pr.batch=unsigned(batch);
-            pr.proof_exponent=unsigned(exponent);
-            read_after(p," throughput=",pr.throughput);
-        }
-        read_after(p," elapsed=",pr.elapsed_s);
-        if (!read_after(p," ETA=",pr.eta_s)) pr.eta_s=-1;
+        const auto sample = ecm_log::iteration_progress(p);
+        if (!sample) return out;
+        auto& pr = out.progress;
+        pr.valid = pr.gpu = true;
+        pr.prp = sample->prp;
+        pr.pm1 = !pr.prp;
+        pr.pm1_done = sample->done;
+        pr.pm1_total = sample->total;
+        pr.pct = sample->total ? 100. * sample->done / sample->total : 100.;
+        pr.pm1_first_known = sample->first_known;
+        pr.pm1_first_total = sample->first;
+        pr.pm1_old_b1 = sample->old_b1;
+        pr.pm1_target_b1 = sample->target_b1;
+        pr.pm1_phase = sample->phase;
+        pr.iter_per_s = sample->rate;
+        pr.s_per_curve = sample->seconds_per_curve;
+        pr.lane = sample->lane;
+        pr.batch = sample->batch;
+        pr.proof_exponent = sample->p;
+        pr.throughput = sample->throughput;
+        pr.elapsed_s = sample->elapsed;
+        pr.eta_s = sample->eta;
         out.kind=LogKind::Progress;
         return out;
     }
@@ -907,8 +945,13 @@ ParsedLine parse_line(const std::string &line) {
     }
     if(starts_with(p,"CPU Stage2: P/E threads=")) {
         Stage2CpuLayout layout;
-        if(std::sscanf(p.c_str(),"CPU Stage2: P/E threads=[%u,%u] SMT extra=[%u,%u]",
-            &layout.p,&layout.e,&layout.smt_p,&layout.smt_e)==4) {
+        const auto list = [](std::string_view text, unsigned& a, unsigned& b) {
+            return text.size() >= 5 && text.front() == '[' && text.back() == ']' &&
+                   ecm_log::pair(text.substr(1, text.size() - 2), a, b, ',');
+        };
+        ecm_log::Row row(std::string_view(p).substr(sizeof("CPU Stage2: P/E ") - 1));
+        if (list(row.value("threads"), layout.p, layout.e) && row.take() == "SMT" &&
+            list(row.value("extra"), layout.smt_p, layout.smt_e) && row.empty()) {
             out.stage2_cpu_layout=layout;
             out.kind=LogKind::Event;
             return out;
@@ -931,7 +974,16 @@ ParsedLine parse_line(const std::string &line) {
     const auto tagged=starts_with(p,"[curve ")?p.find("] ",7):p.npos;
     const auto payload=tagged==p.npos?std::string{}:p.substr(tagged+2);
     if(parse_stage2(tagged==p.npos?p:payload,out.stage2)) {
-        if(tagged!=p.npos){const char* n=p.c_str()+7;read_u64(n,out.stage2.curve);}
+        if (tagged != p.npos) {
+            const auto tag = std::string_view(p).substr(7, tagged - 7);
+            auto& curve = out.stage2.curve;
+            unsigned long long total = 0;
+            if ((!ecm_log::number(tag, curve) && (!ecm_log::pair(tag, curve, total) || curve > total)) ||
+                !curve) {
+                out.stage2 = {};
+                return out;
+            }
+        }
         out.queue_done=starts_with(p,"stage2_complete:");
         const auto kind=out.stage2.kind;
         out.task_completed=kind==Stage2Event::Kind::TaskDone;
@@ -951,32 +1003,15 @@ ParsedLine parse_line(const std::string &line) {
             // " curve=… sigma=… param=… curve_model=… execution_target=… save=…".
             std::size_t end = 0;
             while (end < v.size() && is_digit(v[end])) ++end;
-            if (end > 0) {
+            if (end > 0 && (end == v.size() || v[end] == ' ' || v[end] == '\t')) {
                 out.factor = v.substr(0, end);
                 out.is_hit = true;
                 out.hit.factor = out.factor;
                 const char *c = p.c_str();
-                if (const char *q = find_str(c, " curve=")) {
-                    const char *r = q + 7;
-                    unsigned long long n = 0;
-                    const char *r2 = r;
-                    if (read_u64(r2, n)) out.hit.curve = static_cast<int>(n);
-                }
-                if (const char *q = find_str(c, " sigma=")) {
-                    const char *r = q + 7;
-                    unsigned long long n = 0;
-                    const char *r2 = r;
-                    if (read_u64(r2, n)) {
-                        out.hit.sigma = n;
-                        out.hit.has_sigma = true;
-                    }
-                }
-                if (const char *q = find_str(c, " param=")) {
-                    const char *r = q + 7;
-                    unsigned long long n = 0;
-                    const char *r2 = r;
-                    if (read_u64(r2, n)) out.hit.param = static_cast<int>(n);
-                }
+                int value = 0;
+                if (read_kv_int(p, "curve", value) && value >= 0) out.hit.curve = value;
+                out.hit.has_sigma = read_kv_int(p, "sigma", out.hit.sigma);
+                if (read_kv_int(p, "param", value) && value >= 0 && value <= 3) out.hit.param = value;
                 if (const char *q = find_str(c, " curve_model=")) {
                     const char *r = q + 13;
                     while (*r != '\0' && *r != ' ') out.hit.curve_model.push_back(*r++);
@@ -1005,7 +1040,7 @@ ParsedLine parse_line(const std::string &line) {
             const char *c = p.c_str() + comma + 1;
             while (*c == ' ') ++c;
             unsigned long long n = 0;
-            if (read_u64(c, n)) out.tasks_processed = static_cast<long long>(n);
+            if (read_u64(c, n) && n <= INT64_MAX) out.tasks_processed = static_cast<long long>(n);
         }
     }
 
@@ -1041,28 +1076,32 @@ ParsedLine parse_line(const std::string &line) {
         pr.gpu = gpu_progress;
         const char *c = p.c_str();
         const char *pct = find_str(c, "%");
-        if (pct != nullptr) {
+        if (!pct) return out;
+        {
             // walk back to the number before '%'
             const char *q = pct;
             while (q > c && (is_digit(*(q - 1)) || *(q - 1) == '.')) --q;
             double v = 0.0;
             const char *r = q;
-            if (read_double(r, v)) pr.pct = v;
+            if (q == c || *(q - 1) != ' ' || !read_double(r, v) || r != pct || v > 100) return out;
+            pr.pct = v;
 
             // The counts follow the percentage: "42.3/100" on the CPU form and
             // "123456, +789 bits" on the GPU form (both after two spaces).
             q = pct + 1;
             while (*q == ' ') ++q;
-            double first = 0.0;
-            const char *r2 = q;
-            if (read_double(r2, first)) {
-                pr.curves_done = static_cast<unsigned long long>(first);
-                if (*r2 == '/') {
-                    ++r2;
-                    unsigned long long total = 0;
-                    const char *r3 = r2;
-                    if (read_u64(r3, total)) pr.curves_total = total;
+            if (is_digit(*q)) {
+                if (!read_u64(q, pr.curves_done)) return out;
+                if (*q == '.') {
+                    ++q;
+                    if (!is_digit(*q)) return out;
+                    while (is_digit(*q)) ++q;
                 }
+                if (*q == '/') {
+                    ++q;
+                    if (!read_u64(q, pr.curves_total) || pr.curves_done > pr.curves_total) return out;
+                }
+                if (*q && *q != ',' && *q != ' ') return out;
             }
         }
         const char *bits = find_str(c, "bits");
@@ -1072,16 +1111,17 @@ ParsedLine parse_line(const std::string &line) {
             while (q > c && is_digit(*(q - 1))) --q;
             unsigned long long b = 0;
             const char *r = q;
-            if (read_u64(r, b)) pr.bits = b;
+            if (!read_u64(r, b)) return out;
+            pr.bits = b;
         }
         const char *columns = find_str(c, "columns");
         if(columns != nullptr) {
             const char *q=columns;
             while(q>c && *(q-1)==' ')--q;
             while(q>c && is_digit(*(q-1)))--q;
-            read_u64(q,pr.columns);
+            if (!read_u64(q,pr.columns)) return out;
         }
-        read_after(p," iter_per_s=",pr.iter_per_s);
+        if (contains(p, " iter_per_s=") && !read_after(p," iter_per_s=",pr.iter_per_s)) return out;
         read_s_per_curve(p, pr.s_per_curve);
         read_after(p, "elapsed", pr.elapsed_s);
         if (!read_after(p, "ETA", pr.eta_s)) {

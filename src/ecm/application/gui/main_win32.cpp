@@ -12,6 +12,7 @@
 // Verification for milestone M1 uses --selftest so it works without a desktop:
 //   build_vs18\Release\ecm_gui.exe --selftest
 
+#include "selftest_file.h"
 #include "app.h"
 #include "platform.h"
 #include "gpu_selftest.h"
@@ -497,8 +498,7 @@ void render_frame(const float clear[4]) {
 // ---------------------------------------------------------------------------
 int run_selftest(const std::string &ini_path, const std::string &language,
                  const std::string &log_path) {
-    FILE *log = nullptr;
-    fopen_s(&log, log_path.c_str(), "w");
+    FILE *log = ecmgui::open_selftest_output(log_path);
     int pass = 0, fail = 0;
     const auto check = [&](bool ok, const std::string &what,
                            const std::string &detail = std::string()) {
@@ -595,8 +595,7 @@ int run_selftest(const std::string &ini_path, const std::string &language,
     const std::string tmp_config = ecmgui::path_join(ecmgui::exe_dir(), "ecm_gui_selftest.toml");
     {
         std::string w_err;
-        std::FILE *f = nullptr;
-        fopen_s(&f, tmp_config.c_str(), "w");
+        std::FILE *f = ecmgui::open_selftest_output(tmp_config);
         if (f) {
             std::fputs("# a comment the GUI must not lose\n[stage1]\ndevice = 0\n\n"
                        "[workers.2]\ngpucurves = 256\n", f);

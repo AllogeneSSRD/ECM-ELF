@@ -7,6 +7,9 @@
 // as a failing test instead of a GUI that silently shows "—".
 
 #include "log_parse.h"
+#include "common/stage2/console.h"
+#include "ecm/platform/calendar_time.h"
+#include "ecm/stage1/prp_proof_progress.h"
 
 #include <cstdio>
 #include <string>
@@ -42,6 +45,113 @@ bool near(double a, double b, double eps = 1e-6) {
 } // namespace
 
 int main() {
+    {
+        unsigned value = 17;
+        for (const auto* bad : {"", "-1", "+1", "1x", " 1", "4294967296"})
+            check(!ecm_log::number(bad, value) && value == 17, "invalid unsigned leaves destination unchanged", bad);
+        check(!ecm_log::number(std::string(4096, '0'), value), "oversized numeric token");
+        std::tm utc{}, local{};
+        check(ecm_platform::utc_time(0, utc) && utc.tm_year == 70 && utc.tm_mon == 0 && utc.tm_mday == 1 &&
+              ecm_platform::local_time(0, local) && utc.tm_hour == 0, "independent caller-owned calendar buffers");
+    }
+    {
+        const std::string base = "prp_progress: iter=7/29 iter_per_s=1.25 elapsed=5 ETA=-1";
+        const std::string lane = base + " batch=512 p=29 lane=512";
+        check(parse_line("[Worker #1] " + lane).progress.valid, "worker prefix without timestamp");
+        const auto row = parse_line(lane + " throughput=4.5 s_per_curve=6.444444\r\n").progress;
+        check(row.valid && row.lane == 512 && row.batch == 512 && row.eta_s == -1 &&
+              near(row.iter_per_s, 1.25) && near(row.throughput, 4.5), "full-width PRP lane and CRLF");
+        const auto old = parse_line("prp_progress: iter=14/66 iter_per_s=6 elapsed=10 ETA=25 batch=2 p=29 lane_iter=9").progress;
+        check(old.valid && old.pm1_done == 9 && old.pm1_total == 29 && near(old.iter_per_s, 3),
+              "legacy PRP batch normalized once");
+        for (const auto* suffix : {"x", " batch=1", " batch=513 p=29 lane=1", " batch=1 p=29 lane=0",
+                 " batch=1 p=29 lane=2", " batch=2 p=31 lane=1", " batch=1 p=29 lane=1x",
+                 " batch=1 p=29 lane_iter=30", " batch=2 p=29 lane=1 lane_iter=3",
+                 " batch=2 p=29 lane=1 throughput=nan", " batch=1 p=29 lane=1 throughput=1 s_per_curve=-1"})
+            check(!parse_line(base + suffix).progress.valid, "malformed PRP extension rejected", suffix);
+        for (const auto* bad : {"nan", "inf", "-inf", "1e500", "1e-500", "1,5", "0x2", "-2", "1.2s", ""})
+            check(!parse_line(std::string("prp_progress: iter=7/29 iter_per_s=") + bad + " elapsed=10 ETA=1").progress.valid,
+                  "invalid rate rejected", bad);
+        check(!parse_line(base + '\0' + " junk").progress.valid && !parse_line(base + "\n" + lane).progress.valid,
+              "no NUL truncation or cross-line fields");
+        check(!parse_line("iteration_lane: start lane=1 batch=1 p=29 kind=prp cf=2").progress.lane &&
+              !parse_line("iteration_lane: end lane=1 batch=1 p=2147483648").progress.retired,
+              "invalid lane event cannot start or retire a task");
+        const auto pm = parse_line("pm1_stage1_progress: iter=0/0 100.00% iter_per_s=0 elapsed=0.0s ETA=-- "
+                                   "first_iter=0 old_B1=13 target_B1=14 phase=extend s_per_curve=0 "
+                                   "batch=2 p=29 lane=1 throughput=0").progress;
+        check(pm.valid && pm.pm1 && pm.eta_s == -1 && pm.pct == 100 && pm.pm1_first_known,
+              "zero-length P-1 and unknown ETA");
+        check(!parse_line("pm1_stage1_progress: iter=0/1 iter_per_s=1 ETA=5ss").progress.valid &&
+              !parse_line("pm1_stage1_progress: iter=0/1 101% iter_per_s=1 ETA=--").progress.valid,
+              "P-1 unit and percent bounds");
+    }
+    {
+        const std::string base = "prp_proof: phase=fold done=3/5 p=29 power=2 batch=1 elapsed=4 ETA=-1";
+        const std::string stats = base + " backend=cpu prep=2 fold=0 at=18446744073709551615";
+        const std::string levels = stats + " factor_bits=8 test=1 prep_eta=-1 chain=0 resumed=1 level=2/2 level_done=1/3";
+        ecm_prpcf::ProofSample sample;
+        check(sample.parse(levels + " fold_eta=8") && sample.at == UINT64_MAX && sample.level == 2,
+              "maximum timestamp and consistent proof level");
+        check(!sample.parse(levels) && !sample.at && sample.phase.empty() && !sample.level,
+              "partial level group discards previous sample");
+        for (const auto* suffix : {" backend=", " backend=abcdefghijklmnop", " backend=pending",
+                 " backend=cpu prep=1", " backend=cpu prep=1 fold=0 at=18446744073709551616",
+                 " backend=cpu prep=1 fold=0 at=-1", " backend=cpu prep=1 fold=0 at=1 factor_bits=8",
+                 " backend=cpu prep=1 fold=0 at=1 factor_bits=8 test=2"})
+            check(!parse_line(base + suffix).progress.valid, "incomplete or invalid proof group", suffix);
+        check(!parse_line(levels + " fold_eta=inf").progress.valid &&
+              !parse_line(levels + " fold_eta=1x").progress.valid, "strict final proof field");
+    }
+    {
+        check(parse_line("curve_start: 1/1 record=1 sigma=18446744073709551615 B1=20").stage2.sigma == UINT64_MAX,
+              "full-width unsigned sigma");
+        for (const auto* bad : {"curve_start: 1/1 sigma=18446744073709551616", "curve_prepare: 2/1",
+                  "curve_done: 1/1 record=-1", "curve_done: 1/1 completed=2", "batched_progress: batch=1/0",
+                  "[curve 1x] batched_progress: batch=1/2", "[curve 3/2] batched_progress: batch=1/2"})
+            check(parse_line(bad).stage2.kind == Stage2Event::Kind::None, "malformed Stage2 counters", bad);
+        check(!parse_line("CPU Stage2: P/E threads=[4,6] SMT extra=[1,2").stage2_cpu_layout &&
+              !parse_line("CPU Stage2: P/E threads=[4,-1] SMT extra=[1,2]").stage2_cpu_layout,
+              "CPU layout requires both full pairs");
+        const auto plan = parse_stage2_device("stage2_plan: save=path device=5 requested=all device=-1 worker=1");
+        const auto gpu = parse_stage2_device("stage2_algorithm: bits=29 selected=cuda device=0");
+        check(plan && plan->device == -1 && gpu && gpu->device == 0 && gpu->backend == "cuda",
+              "device field ignores text in save paths");
+        check(!parse_stage2_device("stage2_algorithm: bits=29 selected=cuda device=0x") &&
+              !parse_stage2_device("stage2_algorithm: bits=29 selected=" + std::string(32, 'a') + " device=1") &&
+              !parse_stage2_device("stage2_plan: device=2147483648"), "device and backend bounds");
+        check(parse_line("stage1_ntt_progress: bits=18446744073709551616/100").stage1_ntt.kind == Stage1NttEvent::Kind::None &&
+              parse_line("stage1_ntt_progress: bits=1/100x").stage1_ntt.kind == Stage1NttEvent::Kind::None &&
+              parse_line("stage1_ntt_progress: bits=1/100 elapsed=nan").stage1_ntt.kind == Stage1NttEvent::Kind::None,
+              "NTT rejects malformed counters and timing");
+        check(!parse_line("stage1: [bar] 50.0%  18446744073709551616/100").progress.valid,
+              "legacy progress count cannot wrap");
+        check(!parse_line("GPU: [bar] 50.0%  23, +1 bits iter_per_s=7junk").progress.valid,
+              "legacy rate cannot accept a numeric prefix");
+        check(!parse_line("factor[0]=123bad curve=1").is_hit, "invalid factor suffix cannot create a hit");
+        check(parse_line("stage1_ntt_batch: offset=18446744073709551615 total=18446744073709551615 curves=2").stage1_ntt.kind ==
+              Stage1NttEvent::Kind::None, "NTT batch endpoint cannot wrap");
+        stage2_console::Summary summary(1, 1, 1);
+        const std::string tail = " MB total=400 MB reserve=10 MB arena_cap=90 MB ; P=1 => largest transform "
+                                 "(the fold, operand 7 coeffs) = 2 MB ; tree top (operand 4 coeffs) = 1 MB";
+        check(summary.observe("mem_budget: free=100" + tail).lines.size() == 2 &&
+              !summary.observe("mem_budget: free=inf" + tail).replace, "memory summary handles valid and invalid MB");
+    }
+    {
+        const auto lane = parse_line(TS "iteration_lane: start lane=2 batch=3 p=37 kind=prpdc cf=1").progress;
+        check(lane.prp_dc && lane.prp_cf && lane.lane == 2 && lane.batch == 3 && lane.proof_exponent == 37,
+              "lane state, kind and cofactor flag");
+        check(parse_line(TS "iteration_lane: end lane=2 batch=3 p=37").progress.retired,
+              "lane end without an optional kind");
+        const auto proof = parse_line(TS "prp_proof: phase=fold done=2/5 p=29 power=2 batch=1 elapsed=3 ETA=4 "
+                                         "backend=cuda prep=1 fold=2 at=100 factor_bits=8 test=0.5 prep_eta=-1").progress;
+        check(proof.valid && proof.gpu && proof.proof_phase == "fold" && proof.factor_bits == 8 &&
+              proof.pm1_done == 2 && proof.pm1_total == 5, "proof fields after stage and backend names");
+        check(parse_line(TS "prp_proof: phase=verify done=1/4 p=37 power=4 batch=2 elapsed=8 ETA=24").progress.valid,
+              "legacy proof progress without backend or timing details");
+        check(!parse_line(TS "prp_proof: phase=abcdefghijklmnop done=1/4 p=37 power=4 batch=2 elapsed=8 ETA=24").progress.valid,
+              "overlong proof phase is rejected");
+    }
     check(near(parse_line("GPU: [bar] 50.0%  500, +100 bits (~1.20 s/curve) elapsed 1s remaining 1s iter_per_s=1234.5").progress.iter_per_s,1234.5),"Stage1 explicit iteration rate");
     Stage1NttStatus rate;rate.start(8);
     rate.apply(parse_line("stage1_ntt_plan: curves=8 bits=1000 resume=500").stage1_ntt);

@@ -1489,7 +1489,7 @@ static bool stage2_range(mpz_t factor,const mpz_t n,const mpz_t x,const mpz_t a2
     stats={};const auto begin=Clock::now();
     const auto progress=[&](ecm_gw_stage2_progress_kind kind,uint64_t batch=0,uint64_t batches=0) {
         if(o.progress) {
-            const ecm_gw_stage2_progress event{kind,batch,batches,stats.d,stats.poly_size,seconds(begin)};
+            const ecm_gw_stage2_progress event{static_cast<uint32_t>(kind),batch,batches,stats.d,stats.poly_size,seconds(begin)};
             o.progress(o.progress_context,&event);
         }
     };

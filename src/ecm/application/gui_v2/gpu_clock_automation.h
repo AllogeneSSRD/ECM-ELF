@@ -1,7 +1,7 @@
 #pragma once
 #include "gpu_clocks.h"
 #include "../gui/platform.h"
-#include <ctime>
+#include "ecm/platform/calendar_time.h"
 
 namespace ecmgui_v2 {
 enum class ClockAutoReason {None,Startup,Hourly,Deviation};
@@ -9,7 +9,8 @@ inline const char* clock_auto_key(ClockAutoReason reason){
     return reason==ClockAutoReason::Startup?"gpu.clock_auto_startup":reason==ClockAutoReason::Hourly?"gpu.clock_auto_hourly":"gpu.clock_auto_deviation";
 }
 inline long long clock_local_hour(){
-    const auto now=std::time(nullptr);std::tm local{};localtime_s(&local,&now);
+    const auto now=std::time(nullptr);std::tm local{};
+    if (!ecm_platform::local_time(now, local)) return 0;
     // Local-hour boundary expressed as epoch seconds, including fractional
     // timezone offsets and the two distinct hours during a DST fall-back.
     return static_cast<long long>(now)-local.tm_min*60-local.tm_sec;

@@ -238,6 +238,11 @@ std::string strip_ansi(const std::string &s);
 void split_timestamp(const std::string &s, std::string &timestamp, std::string &plain);
 
 ParsedLine parse_line(const std::string &line);
+struct Stage2Device {
+    int device = -1;
+    std::string backend; // Empty for stage2_plan, which only reports the device.
+};
+std::optional<Stage2Device> parse_stage2_device(const std::string& line);
 
 // Incremental splitter for a byte stream from a pipe: handles "\r\n", lone "\n"
 // and lone "\r" (the driver's in-place TTY updates). Returns complete lines only.

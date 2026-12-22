@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <cmath>
-#include <cstdio>
+#include "ecm/platform/log_scan.h"
 #include <cstdint>
 #include <string>
+#include <utility>
 
 namespace ecm_prpcf {
 // Reading X_p, exact division and opening the device are fixed costs for a
@@ -29,39 +30,60 @@ struct ProofSample {
     int ran_chain = -1; // Older logs do not distinguish a cached endpoint.
     std::string phase, backend;
 
-    bool parse(const char* line) {
-        *this = ProofSample{};
-        char stage[16]{}, device[16]{};
-        unsigned long long stamp = 0;
-        unsigned target = 0;
-        const int fields = std::sscanf(line, "prp_proof: phase=%15s done=%u/%u p=%u power=%u batch=%u "
-            "elapsed=%lf ETA=%lf backend=%15s prep=%lf fold=%lf at=%llu factor_bits=%u test=%lf prep_eta=%lf chain=%d "
-            "resumed=%u level=%u/%u level_done=%u/%u fold_eta=%lf",
-            stage, &done, &total, &p, &power, &batch, &elapsed, &eta, device, &prep, &fold, &stamp,
-            &factor_bits, &test, &prep_eta, &ran_chain, &resumed, &level, &target, &level_done, &level_total, &fold_eta);
-        if (fields < 8 || !total || done > total || p < 3 || p > INT32_MAX || !power || power > 10 ||
-            !batch || batch > 512 || !std::isfinite(elapsed) || elapsed < 0 || !std::isfinite(eta) ||
-            eta < -1 || eta > INT32_MAX || !std::isfinite(prep) || prep < 0 ||
-            !std::isfinite(fold) || fold < 0 || fields==13 || factor_bits>p ||
-            !std::isfinite(test) || test<0 || test>prep ||
-            !std::isfinite(prep_eta) || prep_eta < -1 || prep_eta > INT32_MAX ||
-            ran_chain < -1 || ran_chain > 1) return false;
-        phase = stage;
-        if (fields > 16) {
-            if (fields != 22 || resumed > power || target != power || level > power ||
-                !std::isfinite(fold_eta) || fold_eta < -1 || fold_eta > INT32_MAX) return false;
-            if (phase == "fold") {
-                if (!level || level_done > level_total) return false;
-                const bool imported = total == 2*power;
-                const unsigned end = imported ? 2*level : (1u << level) - 1 + level;
-                if (total != (imported ? 2*power : (1u << power)-1+power) ||
-                    level_total != (imported ? 2 : (1u << (level-1))+1) ||
-                    done != end - level_total + level_done) return false;
-            } else if (level || level_total || level_done) return false;
+    bool parse(std::string_view line) {
+        ProofSample sample;
+        if (!sample.read(line)) {
+            *this = ProofSample{};
+            return false;
         }
+        *this = std::move(sample);
+        return true;
+    }
+
+private:
+    bool read(std::string_view line) {
+        ecm_log::Row row(line);
+        if (row.take() != "prp_proof:") return false;
+        const auto stage = row.value("phase");
+        if (stage != "prepare" && stage != "fold" && stage != "verify" && stage != "complete") return false;
+        phase = stage;
+        if (!ecm_log::pair(row.value("done"), done, total) || !total || done > total ||
+            !row.read("p", p) || p < 3 || p > INT32_MAX ||
+            !row.read("power", power) || !power || power > 10 ||
+            !row.read("batch", batch) || !batch || batch > 512 ||
+            !row.read("elapsed", elapsed) || elapsed < 0 ||
+            !row.read("ETA", eta) || !ecm_log::valid_eta(eta)) return false;
+
+        // Older writers ended the row between groups. Never accept a partial group.
+        if (row.empty()) return true;
+        const auto device = row.value("backend");
+        if (device != "cpu" && device != "cuda" && device != "opencl" &&
+            !(device == "pending" && stage == "prepare")) return false;
         backend = device;
-        at = fields >= 12 ? stamp : 0;
-        return phase == "prepare" || phase == "fold" || phase == "verify" || phase == "complete";
+        if (row.empty()) return true;
+        if (!row.read("prep", prep) || prep < 0 || !row.read("fold", fold) || fold < 0 ||
+            !row.read("at", at)) return false;
+        if (row.empty()) return true;
+        if (!row.read("factor_bits", factor_bits) || factor_bits > p ||
+            !row.read("test", test) || test < 0 || test > prep) return false;
+        if (row.empty()) return true;
+        if (!row.read("prep_eta", prep_eta) || !ecm_log::valid_eta(prep_eta)) return false;
+        if (row.empty()) return true;
+        if (!row.read("chain", ran_chain) || ran_chain < 0 || ran_chain > 1) return false;
+        if (row.empty()) return true;
+
+        unsigned target = 0;
+        if (!row.read("resumed", resumed) || resumed > power ||
+            !ecm_log::pair(row.value("level"), level, target) || target != power || level > power ||
+            !ecm_log::pair(row.value("level_done"), level_done, level_total) || level_done > level_total ||
+            !row.read("fold_eta", fold_eta) || !ecm_log::valid_eta(fold_eta) || !row.empty()) return false;
+        if (phase != "fold") return !level && !level_total && !level_done;
+        if (!level) return false;
+        const bool imported = total == 2 * power;
+        const unsigned end = imported ? 2 * level : (1u << level) - 1 + level;
+        return total == (imported ? 2 * power : (1u << power) - 1 + power) &&
+               level_total == (imported ? 2 : (1u << (level - 1)) + 1) &&
+               done == end - level_total + level_done;
     }
 };
 }

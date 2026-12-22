@@ -1204,11 +1204,29 @@ class WireTest(unittest.TestCase):
         (self.root / "ecm.log").write_text(
             "[Worker #1] prp_progress: iter=7/29 iter_per_s=1 elapsed=10 ETA=22 batch=2 p=29 lane=1 throughput=3\n"
             "[Worker #1] prp_progress: iter=9/37 iter_per_s=2 elapsed=10 ETA=14 batch=2 p=37 lane=2 throughput=3\n"
-            "[Worker #1] prp_progress: iter=16/66 iter_per_s=3 elapsed=11 ETA=22 batch=2 p=29 lane=1 throughput=3\n")
+            "[Worker #1] prp_progress: iter=16/66 iter_per_s=3 elapsed=11 ETA=22 batch=2 p=29 lane=1 throughput=3\n"
+            "[Worker #2] prp_progress: iter=9/29 iter_per_s=99 elapsed=11 ETA=1 batch=2 p=29 lane=1\n"
+            "[Worker #1] prp_progress: iter=9/29 iter_per_s=99 elapsed=11 ETA=1 batch=2 p=29 lane=1x\n"
+            "[Worker #1] prp_progress: iter=9/29 iter_per_s=99 elapsed=11 ETA=NaN batch=2 p=29 lane=1\n"
+            "[Worker #1] prp_progress: iter=9/29 iter_per_s=99 elapsed=11 ETA=1 batch=2 p=29 lane=4294967297\n"
+            "[Worker #1] prp_progress: iter=9/29 iter_per_s=99 elapsed=11 ETA=1 batch=2 p=29\nlane=1\n"
+            "[Worker #1] prp_progress: iter=9/29 iter_per_s=99 elapsed=11 ETA=1 batch=2 p=29 lane=1\0extra\n"
+            "[Worker #1] prp_progress: iter=9/29 iter_per_s=99 elapsed=11 ETA=1 batch=2 p=29 lane=1")
         state = self.run_cli(register()+[reply("ap"), reply("ap")], "progress", "--worker", "1",
                              "--include-existing", "prpcf")
         self.assertEqual([(j["iter_per_s"], j["eta"]) for j in state["jobs"]], [(1, 22), (2, 14)])
         self.assertEqual(state["workers"][0]["prp_seconds"], 22)
+
+    def test_cut_worker_tag_does_not_create_a_worker_one_sample(self):
+        self.configure("work_preference=160\nauto_fetch=false")
+        self.queue.write_text(f'PRP={AID},1,2,29,-1,99,0,"233"\n')
+        self.checkpoint(29, 7)
+        # The 512 KiB tail begins immediately after the second worker's tag.
+        rows = (b"prp_progress: iter=1/29 iter_per_s=90 elapsed=5 ETA=1 batch=1 p=29 lane=1\n"
+                b"prp_progress: iter=7/29 iter_per_s=2 elapsed=15 ETA=11 batch=1 p=29 lane=1\n")
+        (self.root / "ecm.log").write_bytes(b"[Worker #2] " + rows.ljust(512 * 1024, b"\n"))
+        state = self.run_cli(register()+[reply("ap")], "progress", "--worker", "1", "--include-existing", "prpcf")
+        self.assertEqual((state["jobs"][0]["iter_per_s"], state["jobs"][0]["eta"]), (2, 11))
 
     def test_prepare_scales_test_only_and_uses_live_bit_progress(self):
         self.configure("work_preference=160\nauto_fetch=false\n[stage1]\nprp_cf_power=2")
@@ -1268,7 +1286,10 @@ class WireTest(unittest.TestCase):
             "resumed=2 level=0/2 level_done=0/0 fold_eta=-1\n"
             "[Worker #1] prp_proof: phase=fold done=3/5 p=29 power=2 batch=1 elapsed=4 "
             f"ETA=-1 backend=cpu prep=2 fold=0 at={now} factor_bits=8 test=1 prep_eta=-1 chain=0 "
-            "resumed=1 level=2/2 level_done=1/3 fold_eta=8\n")
+            "resumed=1 level=2/2 level_done=1/3 fold_eta=8\n"
+            "[Worker #1] prp_proof: phase=fold done=4/5 p=29 power=2 batch=1 elapsed=6 "
+            f"ETA=1 backend=cpu prep=2 fold=0 at={now} factor_bits=8 test=1 prep_eta=-1 chain=0 "
+            "resumed=1 level=2/2 level_done=2/3 fold_eta=1junk\n")
         job = self.run_cli(register()+[reply("ap")], "progress", "--worker", "1",
                            "--include-existing", "prpcf")["jobs"][0]
         self.assertEqual((job["proof_level"],job["proof_power"],job["resumed_levels"]), (2,2,1))

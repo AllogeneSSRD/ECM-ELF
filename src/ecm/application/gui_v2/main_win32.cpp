@@ -436,8 +436,8 @@ int run(const Options& options, int show, FILE* log) {
             for(int i=0;i<3;++i){const auto pos=point(app.title_controls[i]);std::fprintf(log," chrome%d=%ld,%ld",i,pos.x,pos.y);}std::fprintf(log,"\n");std::fflush(log);
             for(const auto& row:app.worker_summary_texts){if(row.first>3)break;std::fprintf(log,"worker_summary: index=%d text=%s\n",row.first,ecm_results::json::quote(row.second).c_str());}
             if(const auto* worker=app.selected()){const auto display=ecmgui_v2::ui::worker_progress(*worker,false);const auto batch=worker->stage2?ecmgui_v2::ui::stage2_batch(worker->stage2_status,false):ecmgui_v2::ui::worker_stage1_batch(*worker);std::fprintf(log,"log_detail: worker=%d table_eta=%s | log_eta=%s | shape=%s | batch=%s | remaining=%s\n",worker->index,display.eta.c_str(),display.eta_detail.c_str(),ecmgui_v2::ui::worker_shape(*worker).c_str(),batch.label.c_str(),batch.remaining.c_str());}
-            {const auto calc=point(app.group_order_calculate),save=point(app.group_order_save),cancel=point(app.group_order_cancel);
-             std::fprintf(log,"group_order_ui: busy=%d profile=%d files=%zu records=%zu selected=%d status=%s group=%s point=%s calculate=%ld,%ld save=%ld,%ld cancel=%ld,%ld",app.group_order_job.busy(),app.group_order_input.profile,app.group_order_files.size(),app.group_order_records.size(),app.group_order_file,app.group_order_job.result.get("status").text().c_str(),app.group_order_job.result.get("group_order").text().c_str(),app.group_order_job.result.get("point_order").text().c_str(),calc.x,calc.y,save.x,save.y,cancel.x,cancel.y);
+            {const auto calc=point(app.group_order_calculate),order_save=point(app.group_order_save),cancel=point(app.group_order_cancel);
+             std::fprintf(log,"group_order_ui: busy=%d profile=%d files=%zu records=%zu selected=%d status=%s group=%s point=%s calculate=%ld,%ld save=%ld,%ld cancel=%ld,%ld",app.group_order_job.busy(),app.group_order_input.profile,app.group_order_files.size(),app.group_order_records.size(),app.group_order_file,app.group_order_job.result.get("status").text().c_str(),app.group_order_job.result.get("group_order").text().c_str(),app.group_order_job.result.get("point_order").text().c_str(),calc.x,calc.y,order_save.x,order_save.y,cancel.x,cancel.y);
              for(const auto&entry:app.group_order_form.fields){const auto a=point(entry.second.input_min),b=point(entry.second.input_max);std::fprintf(log," %s=%ld,%ld",entry.first.c_str(),(a.x+b.x)/2,(a.y+b.y)/2);}
              for(const auto&entry:app.group_order_controls){const auto pos=point(entry.second);std::fprintf(log," go_%s=%ld,%ld",entry.first.c_str(),pos.x,pos.y);}
              std::fprintf(log," completions=%u success=%d toast_count=%zu toast_error=%d backend=%d input_factor=%s input_sigma=%s",app.group_order_completions,app.group_order_success,app.toasts.size(),!app.toasts.empty()&&app.toasts.back().error,app.group_order_input.backend,app.group_order_input.factor.c_str(),app.group_order_input.sigma.c_str());
@@ -451,10 +451,10 @@ int run(const Options& options, int show, FILE* log) {
                 const auto history = app.npu.history();
                 if (!history.empty()) {
                     const auto& sample = history.back();
-                    const auto memory = sample.resident_memory_bytes ? std::to_string(*sample.resident_memory_bytes) : "-1";
+                    const auto resident_bytes = sample.resident_memory_bytes ? std::to_string(*sample.resident_memory_bytes) : "-1";
                     std::fprintf(log, "npu_detail: charts=%u samples=%zu utilization=%.3f estimated_watts=%.3f total_columns=%u resident_bytes=%s\n",
                                  app.npu_charts, history.size(), sample.utilization.value_or(-1), sample.power_w.value_or(-1),
-                                 app.npu.info().total_columns.value_or(0), memory.c_str());
+                                 app.npu.info().total_columns.value_or(0), resident_bytes.c_str());
                 }
             }
             const auto primary_control=point(app.primary_offset_control),secondary_control=point(app.secondary_offset_control);

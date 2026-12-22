@@ -1,5 +1,7 @@
+#include "ecm/platform/calendar_time.h"
 #include "ecm/platform/logging.h"
 #include "ecm/platform/log_file.h"
+#include "ecm/platform/log_scan.h"
 #include "ecm/platform/log_read.h"
 #include "io/files.h"
 #include <fstream>
@@ -68,9 +70,10 @@ enum class ProgressLine { None, Intermediate, Complete };
 ProgressLine classify_progress_line(const char* text) {
     constexpr std::string_view ntt_prefix = "stage1_ntt_progress: ";
     const std::string_view line(text);
-    if (line.rfind("pm1_stage1_progress: iter=",0)==0) {
+    constexpr std::string_view pm1_prefix = "pm1_stage1_progress: iter=";
+    if (line.rfind(pm1_prefix, 0) == 0) {
         unsigned long long done=0,total=0;
-        if (std::sscanf(text,"pm1_stage1_progress: iter=%llu/%llu",&done,&total)==2 && done<=total)
+        if (ecm_log::pair(ecm_log::token(line.substr(pm1_prefix.size())), done, total) && done<=total)
             return done==total ? ProgressLine::Complete : ProgressLine::Intermediate;
     }
     if (line.substr(0, ntt_prefix.size()) == ntt_prefix) {
@@ -79,7 +82,7 @@ ProgressLine classify_progress_line(const char* text) {
         if (progress.substr(0, 5) == "bits=") field_size = 5;
         else if (progress.substr(0, 8) == "columns=") field_size = 8;
         unsigned cursor = 0, total = 0;
-        if (field_size && std::sscanf(progress.data() + field_size, "%u/%u", &cursor, &total) == 2 &&
+        if (field_size && ecm_log::pair(ecm_log::token(progress.substr(field_size)), cursor, total) &&
             total && cursor <= total) {
             // The printed percentage can round up to 100.0% before the last iteration.
             return cursor == total ? ProgressLine::Complete : ProgressLine::Intermediate;
@@ -105,8 +108,9 @@ bool file_wants_progress(const char* text) {
     if (message.rfind("pm1_stage1_progress:",0)==0) {
         const auto pos=message.find(" lane=");
         if (pos!=message.npos) {
-            const auto slot=std::strtoul(text+pos+6,nullptr,10);
-            if (slot && slot<=g_pm1_progress_log_s.size()) last=&g_pm1_progress_log_s[slot-1];
+            std::size_t slot = 0;
+            if (ecm_log::number(ecm_log::token(message.substr(pos + 6)), slot) &&
+                slot && slot <= g_pm1_progress_log_s.size()) last = &g_pm1_progress_log_s[slot - 1];
         }
     }
     if (now - *last < g_progress_log_seconds) return false;
@@ -121,11 +125,7 @@ std::string timestamp_prefix() {
     auto now = std::chrono::system_clock::now();
     std::time_t tt = std::chrono::system_clock::to_time_t(now);
     std::tm tm_buf{};
-#ifdef _WIN32
-    localtime_s(&tm_buf, &tt);
-#else
-    localtime_r(&tt, &tm_buf);
-#endif
+    if (!ecm_platform::local_time(tt, tm_buf)) return {};
     std::ostringstream oss;
     oss << "[" << std::put_time(&tm_buf, "%Y-%m-%d %H:%M:%S") << "] ";
     return oss.str();

@@ -10,6 +10,7 @@
 // Exit code 0 = every check passed. Prints a line per check (and to
 // <exe dir>\ecm_gui_worker_selftest.log).
 
+#include "selftest_file.h"
 #include "worker_selftest.h"
 
 #include "log_parse.h"
@@ -165,7 +166,7 @@ bool process_gone(unsigned long pid) {
 } // namespace
 
 int run_worker_selftest(const std::string &fake_path, const std::string &log_path) {
-    fopen_s(&g_log, log_path.c_str(), "w");
+    g_log = ecmgui::open_selftest_output(log_path);
     say("ecm_gui worker supervisor self-test\n  fake worker: %s\n", fake_path.c_str());
 
     if (!file_exists(fake_path)) {

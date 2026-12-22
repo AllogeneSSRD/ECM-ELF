@@ -346,7 +346,9 @@ enum class QueueKind : size_t { Prp, PrpDC, Pminus1, Stage1, Stage2, Other };
 
 struct QueueOrder {
     static constexpr std::array<std::string_view, 5> types{"prp", "prpdc", "pminus1", "stage1", "stage2"};
-    static constexpr unsigned last = types.size();
+    // Selection also uses last + 1 as the initial best rank.
+    static_assert(types.size() < (std::numeric_limits<unsigned>::max)());
+    static constexpr unsigned last = static_cast<unsigned>(types.size());
     std::array<unsigned, last + 1> ranks{};
     constexpr QueueOrder(int preset = 0) {
         if (preset == 1) ranks[size_t(QueueKind::Stage2)] = last;

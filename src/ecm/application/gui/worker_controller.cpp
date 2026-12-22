@@ -513,19 +513,14 @@ void WorkerController::tick() {
         }
         if(d.stage2_cpu_layout)w.stage2_cpu_layout=d.stage2_cpu_layout;
         if(w.stage2) for(const auto& line:d.raw) {
-            int device=0;char selected[32]{};
-            if(std::sscanf(line.c_str(),"stage2_algorithm: bits=%*u selected=%31s device=%d",selected,&device)==2) {
-                w.execution_target=device<0?"cpu":"gpu";
-                if(device>=0){w.device=device;w.gpu_backend=selected;}
-                refresh_device_warnings();
-            } else if(w.execution_target=="auto" && line.rfind("stage2_plan:",0)==0) {
-                const auto at=line.find(" device=");
-                if(at!=line.npos && std::sscanf(line.c_str()+at," device=%d",&device)==1) {
-                    w.execution_target=device<0?"cpu":"gpu";
-                    if(device>=0)w.device=device;
-                    refresh_device_warnings();
-                }
+            const auto target = parse_stage2_device(line);
+            if (!target || (target->backend.empty() && w.execution_target != "auto")) continue;
+            w.execution_target = target->device < 0 ? "cpu" : "gpu";
+            if (target->device >= 0) {
+                w.device = target->device;
+                if (!target->backend.empty()) w.gpu_backend = target->backend;
             }
+            refresh_device_warnings();
         }
         if(!d.application_version.empty())w.application_version=d.application_version;
         w.progress_lines += d.progress_lines;

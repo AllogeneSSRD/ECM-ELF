@@ -13,6 +13,7 @@
 // (reported as a failure too, but with a distinct code so a caller can tell
 // "no NVIDIA driver here" from "the monitor is broken").
 
+#include "selftest_file.h"
 #include "gpu_selftest.h"
 
 #include "gpu_monitor.h"
@@ -185,7 +186,7 @@ bool cross_check_device(GpuMonitor &mon, int index, std::string *detail) {
 } // namespace
 
 int run_gpu_selftest(int expect_devices, bool skip_nvidia_smi, const std::string &log_path) {
-    fopen_s(&g_log, log_path.c_str(), "w");
+    g_log = ecmgui::open_selftest_output(log_path);
     say("ecm_gui GPU monitor self-test\n");
 
     GpuMonitor mon;

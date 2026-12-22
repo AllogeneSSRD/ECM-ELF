@@ -26,6 +26,18 @@ BOOL failure(DWORD reason) {
     SetLastError(reason);
     return FALSE;
 }
+
+// WinHTTP takes wide strings, but this client sends ASCII host names,
+// percent-encoded paths and an ASCII multipart content type.
+std::string wire_ascii(std::wstring_view value, bool allow_space = false) {
+    std::string bytes;
+    bytes.reserve(value.size());
+    for (const auto ch : value) {
+        require(ch >= (allow_space ? L' ' : L'!') && ch <= L'~', "unexpected character in PrimeNet request");
+        bytes.push_back(static_cast<char>(ch));
+    }
+    return bytes;
+}
 } // namespace
 
 HINTERNET WINAPI WinHttpOpen(LPCWSTR agent, DWORD, LPCWSTR proxy, LPCWSTR bypass, DWORD flags) {
@@ -82,12 +94,8 @@ BOOL WINAPI WinHttpSendRequest(HINTERNET handle, LPCWSTR headers, DWORD, LPVOID 
                 std::wstring_view(headers).find(L"no-store") != std::wstring_view::npos,
             "unexpected WinHTTP dispatch");
     current.sent = true;
-    std::string path;
-    for (const auto ch : current.resource) {
-        require(ch > 32 && ch < 127, "unescaped character in PrimeNet query");
-        path.push_back(static_cast<char>(ch));
-    }
-    const auto host = std::string(current.host.begin(), current.host.end());
+    const auto path = wire_ascii(current.resource);
+    const auto host = wire_ascii(current.host);
     primenet::HttpRequest wire{host, path, {}, {}};
     if (current.verb == L"POST") {
         require(count && body && count < 9 * 1024 * 1024, "invalid proof block");
@@ -96,7 +104,7 @@ BOOL WINAPI WinHttpSendRequest(HINTERNET handle, LPCWSTR headers, DWORD, LPVOID 
         require(i != h.npos, "missing multipart type");
         h = h.substr(i + 14);
         h.resize(h.find(L"\r\n"));
-        wire.content_type = std::string(h.begin(), h.end());
+        wire.content_type = wire_ascii(h, true);
         wire.body.assign(static_cast<const char *>(body), count);
     } else {
         require(!body && !count, "unexpected GET body");

@@ -142,9 +142,6 @@ static int run_mont_runtime(ecm_stage1_checkpoint::Context& checkpoint, mpz_t *f
   const auto layout=ladder_construction(uint32_t(gpu_param));
   const bool param0 = layout.full_sigma;
   const bool param2 = (gpu_param == 2);
-  /* param0 and param2 share the 7-word Suyama buffer layout and kernel family shape
-     (they differ only in the step variant the family instantiates). */
-  const bool suyama_layout = layout.words==7;
   /* sigma64 is the authoritative curve index (Suyama param0 uses a full 64-bit
      sigma, like the CPU path); the batch parametrizations carry a 32-bit parameter
      (param3: d = sigma/2^32; param2: the scalar multiplier sigma itself). */
@@ -466,7 +463,8 @@ static int run_mont_runtime(ecm_stage1_checkpoint::Context& checkpoint, mpz_t *f
    * ------------------------------------------------------------------------- */
   uint32_t fold_shift = 0;
   {
-    if (!suyama_layout) {
+    // Only param0 and param2 share the seven-word Suyama layout.
+    if (layout.words != 7) {
       outputf(OUTPUT_ERROR,
               "GPU: this binary was built with the Mersenne fold (-DECM_MERS_FOLD=1) and only\n"
               "     carries fold kernels for --gpu-param 0 and 2; gpu_param=%d needs the\n"

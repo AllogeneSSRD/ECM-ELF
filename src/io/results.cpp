@@ -1,3 +1,4 @@
+#include "ecm/platform/calendar_time.h"
 #include "ecm/io/results.h"
 #include "ecm/integer.h"
 #include "io/files.h"
@@ -52,11 +53,7 @@ std::string normalized_integer(const std::string& text) {
 std::string utc_timestamp() {
     const auto now = std::time(nullptr);
     std::tm t{};
-#ifdef _WIN32
-    gmtime_s(&t, &now);
-#else
-    gmtime_r(&now, &t);
-#endif
+    if (!ecm_platform::utc_time(now, t)) throw std::runtime_error("invalid result time");
     std::ostringstream out;
     out << std::put_time(&t, "%Y-%m-%d %H:%M:%S");
     return out.str();

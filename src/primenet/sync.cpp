@@ -1,3 +1,4 @@
+#include "ecm/platform/calendar_time.h"
 #include "client.h"
 #include "registration.h"
 #include "ecm/platform/program_version.h"
@@ -97,11 +98,7 @@ class Cycle {
             return true;
         std::time_t cutoff = now - 3600ull * c.options.computer_update_hours;
         std::tm tm{};
-#ifdef _WIN32
-        gmtime_s(&tm, &cutoff);
-#else
-        gmtime_r(&cutoff, &tm);
-#endif
+        if (!ecm_platform::utc_time(cutoff, tm)) return true;
         std::ostringstream out;
         out << std::put_time(&tm, "%Y-%m-%dT%H:%M:%SZ");
         return utc(last) <= out.str();

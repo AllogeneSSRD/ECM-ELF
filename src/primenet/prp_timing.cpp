@@ -1,4 +1,5 @@
 #include "client.h"
+#include "ecm/stage1/iteration_progress.h"
 #include "ecm/stage1/prp_points.h"
 #include "ecm/stage1/prp_power.h"
 #include "ecm/stage1/prpll_length.h"
@@ -140,45 +141,65 @@ const std::string &tail(const Config &c, const Worker &w) {
         const std::streamoff length = f.tellg();
         if (length <= 0)
             return data;
-        const auto bytes = std::min<std::streamoff>(length, 512 * 1024);
+        constexpr std::streamoff limit = 512 * 1024;
+        const auto bytes = std::min(length, limit + 1);
         data.resize(size_t(bytes));
         f.seekg(length - bytes);
-        if (!f.read(data.data(), bytes))
+        if (!f.read(data.data(), bytes)) {
             data.clear();
+        } else if (bytes > limit) {
+            // A cut worker tag must never turn another worker's sample into an untagged one.
+            const auto end = data.find('\n');
+            data.erase(0, end == data.npos ? data.size() : end + 1);
+        }
     }
     return data;
+}
+
+// Only complete records belong to a sampling window. Worker 1 also accepts
+// historical untagged rows. A timestamp may follow the worker tag.
+std::string_view next_sample(std::string_view& data, std::string_view marker, std::string_view tag,
+                             bool allow_untagged) {
+    while (!data.empty()) {
+        const auto pos = data.find(marker);
+        if (pos == data.npos) break;
+        const auto end = data.find('\n', pos);
+        if (end == data.npos) break;
+        const auto start = data.rfind('\n', pos) + 1;
+        auto prefix = data.substr(start, pos - start);
+        const auto line = data.substr(pos, end - pos);
+        data.remove_prefix(end + 1);
+        if (prefix.substr(0, tag.size()) == tag) prefix.remove_prefix(tag.size());
+        else if (!allow_untagged) continue;
+        const auto first = prefix.find_first_not_of(" \t");
+        if (first != prefix.npos) {
+            prefix = prefix.substr(first, prefix.find_last_not_of(" \t") - first + 1);
+            if (prefix.front() != '[' || prefix.back() != ']' ||
+                prefix.substr(1, prefix.size() - 2).find_first_not_of("0123456789-: .") != prefix.npos)
+                continue;
+        }
+        return line;
+    }
+    return {};
 }
 
 // New logs carry per-task iter and iter_per_s. In older logs only lane_iter
 // was per-task. Never divide the new rate by the batch width a second time.
 void from_log(const Config &c, const Worker &w, unsigned p, PrpReading &out) {
-    const auto &data = tail(c, w);
+    std::string_view data = tail(c, w);
     const auto tag = "[Worker #" + std::to_string(w.number) + "]";
     double beginning = 0, last = 0, average = 0;
     unsigned first = 0, step = 0, batch = 0;
     bool individual = false;
-    size_t pos = 0;
-    while ((pos = data.find("prp_progress:", pos)) != data.npos) {
-        const auto start = data.rfind('\n', pos) + 1;
-        const auto end = data.find('\n', pos);
-        if (end == data.npos)
-            break;
-        auto prefix = std::string_view(data).substr(start, pos - start);
-        auto line = data.c_str() + pos;
-        pos = end + 1;
-        if (prefix.find(tag) == prefix.npos && (w.number != 1 || prefix.find("[Worker #") != prefix.npos))
-            continue;
-        unsigned n = 0, lane = 0, width = 0, total = 0, slot = 0;
-        double rate = 0, elapsed = 0;
-        const bool current = std::sscanf(line,
-            "prp_progress: iter=%u/%u iter_per_s=%lf elapsed=%lf ETA=%*s batch=%u p=%u lane=%u",
-            &lane, &total, &rate, &elapsed, &width, &n, &slot) == 7;
-        if (current && (!slot || slot > width || total != n)) continue;
-        if ((!current && std::sscanf(
-                line, "prp_progress: iter=%*s iter_per_s=%lf elapsed=%lf ETA=%*s batch=%u p=%u lane_iter=%u",
-                &rate, &elapsed, &width, &n, &lane) != 5) ||
-            n != p || !width || width > 512 || lane > n || !std::isfinite(elapsed) || elapsed < 0)
-            continue;
+    for (;;) {
+        const auto line = next_sample(data, "prp_progress:", tag, w.number == 1);
+        if (line.empty()) break;
+        const auto sample = ecm_log::iteration_progress(line);
+        if (!sample || !sample->prp || sample->p != p || !sample->batch) continue;
+        const unsigned lane = static_cast<unsigned>(sample->done); // bounded by p in both formats
+        const unsigned width = sample->batch;
+        const bool current = sample->lane != 0;
+        const double elapsed = sample->elapsed;
         if (!batch || current != individual || width != batch || elapsed < last || lane < step || elapsed - beginning > 180) {
             beginning = elapsed;
             first = lane;
@@ -187,7 +208,7 @@ void from_log(const Config &c, const Worker &w, unsigned p, PrpReading &out) {
         last = elapsed;
         batch = width;
         individual = current;
-        average = current ? rate : rate / width;
+        average = sample->rate;
     }
     if (!batch || last < 5 || !step)
         return;
@@ -231,20 +252,13 @@ std::map<unsigned, ProofSample> proof_samples(const Config &c, const Worker &w, 
     std::map<unsigned, ProofSample> latest;
     if (!w.s1.prp_cf_proof)
         return latest;
-    const auto &data = tail(c, w);
+    std::string_view data = tail(c, w);
     const auto tag = "[Worker #" + std::to_string(w.number) + "]";
-    for (size_t pos = 0; (pos = data.find("prp_proof:", pos)) != data.npos;) {
-        const auto start = data.rfind('\n', pos) + 1;
-        const auto end = data.find('\n', pos);
-        if (end == data.npos)
-            break;
-        const auto prefix = std::string_view(data).substr(start, pos - start);
-        const auto line = data.substr(pos, end - pos);
-        pos = end + 1;
-        if (prefix.find(tag) == prefix.npos && (w.number != 1 || prefix.find("[Worker #") != prefix.npos))
-            continue;
+    for (;;) {
+        const auto line = next_sample(data, "prp_proof:", tag, w.number == 1);
+        if (line.empty()) break;
         ProofSample v;
-        if (!v.parse(line.c_str()) || !v.at || v.at > now || now - v.at > 7200 ||
+        if (!v.parse(line) || !v.at || v.at > now || now - v.at > 7200 ||
             v.power != proof_power(w, v.p))
             continue;
         const auto span = (v.p + (1u << v.power) - 1) >> v.power;

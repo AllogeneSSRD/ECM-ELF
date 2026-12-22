@@ -1,8 +1,7 @@
 #pragma once
 #include <cstdint>
-#include <cstdio>
+#include "ecm/platform/log_scan.h"
 #include <iomanip>
-#include <limits>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -23,17 +22,7 @@ inline bool integer_field(const std::string &line, const char *key, uint64_t &va
     const std::string token = std::string(" ") + key + '=';
     const auto pos = line.find(token);
     if (pos == line.npos) return false;
-    size_t i = pos + token.size();
-    if (i == line.size() || line[i] < '0' || line[i] > '9') return false;
-    uint64_t parsed = 0;
-    for (; i < line.size() && line[i] >= '0' && line[i] <= '9'; ++i) {
-        const unsigned digit = static_cast<unsigned>(line[i] - '0');
-        if (parsed > (std::numeric_limits<uint64_t>::max() - digit) / 10) return false;
-        parsed = parsed * 10 + digit;
-    }
-    if (i < line.size() && line[i] != ' ' && line[i] != '\t') return false;
-    value = parsed;
-    return true;
+    return ecm_log::number(ecm_log::token(std::string_view(line).substr(pos + token.size())), value);
 }
 inline std::string mib(uint64_t bytes) {
     std::ostringstream out;
@@ -76,12 +65,22 @@ public:
         } else if (prefix(line, "mem_budget: ")) {
             double free=0, total=0, reserve=0, cap=0, fold_mb=0, tree_mb=0;
             unsigned long long p=0, fold_coefficients=0, tree_coefficients=0;
-            const int count = std::sscanf(line.c_str(),
-                "mem_budget: free=%lf MB total=%lf MB reserve=%lf MB arena_cap=%lf MB ; "
-                "P=%llu => largest transform (the fold, operand %llu coeffs) = %lf MB ; "
-                "tree top (operand %llu coeffs) = %lf MB",
-                &free,&total,&reserve,&cap,&p,&fold_coefficients,&fold_mb,&tree_coefficients,&tree_mb);
-            if (count == 9) {
+            ecm_log::Row row(line);
+            row.take();
+            const auto mb = [&](double& value, std::string_view key = {}) {
+                const auto text = key.empty() ? row.take() : row.value(key);
+                return ecm_log::number(text, value) && value >= 0 && row.take() == "MB";
+            };
+            const auto operand = [&](unsigned long long& size, double& value) {
+                return ecm_log::number(row.take(), size) && row.take() == "coeffs)" &&
+                       row.take() == "=" && mb(value);
+            };
+            if (mb(free, "free") && mb(total, "total") && mb(reserve, "reserve") &&
+                mb(cap, "arena_cap") && row.take() == ";" && row.read("P", p) &&
+                row.take() == "=>" && row.take() == "largest" && row.take() == "transform" &&
+                row.take() == "(the" && row.take() == "fold," && row.take() == "operand" &&
+                operand(fold_coefficients, fold_mb) && row.take() == ";" && row.take() == "tree" &&
+                row.take() == "top" && row.take() == "(operand" && operand(tree_coefficients, tree_mb)) {
                 result.replace = true;
                 std::ostringstream budget, transforms;
                 budget.imbue(std::locale::classic());transforms.imbue(std::locale::classic());

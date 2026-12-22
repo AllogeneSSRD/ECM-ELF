@@ -2,7 +2,6 @@
 #include "worker_proc.h"      // mono_ms()
 
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 #ifdef _WIN32
@@ -91,8 +90,15 @@ bool GpuMonitor::load_nvml(std::string &err) {
     // ECM_GUI_NVML lets a test point at a wrong/absent DLL to exercise the
     // degradation path without touching the system one.
     std::string candidate;
-    if (const char *env = std::getenv("ECM_GUI_NVML")) {
-        candidate = env;
+    const DWORD capacity = GetEnvironmentVariableA("ECM_GUI_NVML", nullptr, 0);
+    if (capacity) {
+        candidate.resize(capacity);
+        const DWORD length = GetEnvironmentVariableA("ECM_GUI_NVML", candidate.data(), capacity);
+        if (!length || length >= capacity) {
+            err = "Cannot read ECM_GUI_NVML";
+            return false;
+        }
+        candidate.resize(length);
         lib_ = LoadLibraryA(candidate.c_str());
     } else {
         lib_ = LoadLibraryA("nvml.dll");          // System32 (driver 411+)
