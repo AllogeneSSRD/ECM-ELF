@@ -506,3 +506,36 @@ AutoPrimeNet 的 `results_sent.txt` 只能用于判断该客户端已处理过�
 随后单发 `c=1&w=161`，回执 `od=64`。用户刷新后只剩 Worker 1。再单发 `c=1&nw=5&w=161`，回执 `od=65`。用户刷新后确认网页显示 5 个 Worker，Worker 2 的偏好为 PRPCF-DC，其余为 ECM-CF。两条请求都返回 `SUCCESS`，均未回显选项。脱敏记录分别为 `data/experiments/primenet/po-worker2-20261221-c1-w161.jsonl` 和 `data/experiments/primenet/po-combined-20261221-c1-nw5-w161.jsonl`。
 
 客户端每条写入和重试都携带 `c`、`nw`、`w`，只使用写入回执核对，避免再发送缺少总数的 `po`。旧格式多 worker 账本迁移时按新格式重发一次。
+
+## 0.98.6 离线审查与验收
+
+使用方式和新增偏好的接入步骤见[主说明](../usage/PRIMENET.md#为其他工作偏好接入客户端)。本轮只操作仓库和离线夹具，未访问生产账户。基线提交为 `724eedb1`，功能验收使用独立的 Windows x64 Release 构建。
+
+- 注册身份不符、工作偏好冲突、任务类型不符、队列缺项、同一 PRP 分配的冲突结果和跨 Worker 查找 proof 均有回归用例。`tools/test/test_primenet.py` 通过 33 项，`tools/test/test_primenet_http.py` 通过 79 项。后者使用链接时替换的 WinHTTP。
+- GUI 状态和应用测试通过。用 `ECM_TEST_PRIMENET_SIM=1` 配合 `ECM_TEST_PRIMENET_CPU` 指向同版命令行程序，覆盖空队列退出、模拟补领、自动唤醒、真实本地任务完成及模拟结果和 proof 回执。慢退出用 Windows 事件模拟，未在真实长连接上重启。
+- 配置绑定、GUI 状态和本地化生成器的 `--check` 均通过。CLI 和 GUI 日志分别位于 `build_local/primenet-review-0986-cli` 和 `build_local/primenet-review-0986-gui`。没有执行生产更新或真实网络验收。
+
+### 本地同步开销
+
+使用 AMD Ryzen AI 9 HX 370，Windows x64、MSVC 19.51、Release。沿用本机电源设置，未固定或采集功耗。测试脚本 `data/experiments/primenet-review-0986/verify.py` 创建独立模拟工作流，关闭自动领取。共享队列场景每个分区 100 行。账本场景使用最小化的已结束分配和已接受 NF 回执，队列和提交文件为空。
+
+每个程序预热一次，每种输入轮换执行 7 次。表中单位为毫秒，取从启动 `ecm primenet sync` 子进程到进程退出的墙钟时间中位数，包含配置、文件和账本读写。三列来自本轮三个构建阶段，差异包含该阶段的其他修复。基线是开始调度优化前留存的程序，并非原版安装包。
+
+| 模拟输入 | 优化前 | 调度优化后、JSON 优化前 | 最终构建 | 较基线耗时降低 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 个 Worker，空队列 | 63.00 | 63.09 | 62.15 | 1.3% |
+| 32 个 Worker，共享 3,200 行 | 272.24 | 91.15 | 91.25 | 66.5% |
+| 5 个 Worker，2,500 条已结分配及同量结果 | 473.38 | 108.11 | 93.42 | 80.3% |
+| 5 个 Worker，6,000 条已结分配及同量结果 | 2293.82 | 209.19 | 139.47 | 93.9% |
+
+共享队列和大账本受益最大。空队列耗时相近。共享队列在最终构建比中间构建高 0.10 毫秒，处于本次样本波动范围内。以上数据没有测量联网耗时、真实大文件扫描、GPU 计算速度或 proof 生成速度。
+
+原始数据和完整 SHA-256 见 `data/experiments/primenet-review-0986/1221-231605/results.json`。按表格顺序，三个可执行文件的摘要前缀为 `cdebec2b8d3e`、`18c354c4e57a` 和 `9bfc91adc876`。
+
+### 异常领取保护分级
+
+全局和每个 Worker 共用 `assignment_guard` 选项。未配置时为 `off`，`normal` 按 ECM、PRP 两类判断，`strict` 还匹配已知因子的有无与 PRP 首测或复核。新增普通 PRP 偏好 150、151。使用示例见[异常领取保护](../usage/PRIMENET.md#异常领取保护)。
+
+- 新分配先校验实际类型。普通 PRP 与 PRPCF 分别沿用余数类型 1 和 5。领取回执丢失后，用请求时保存的偏好核对新找回的 AID。已入队的任务不受保护模式变更影响。
+- PRP 来源收到 ECM 时仍需有效的 Stage2 交接。缺少接收方时保留 AID，修正配置后可核对原分配，避免重复领取。
+- Windows x64 Release 离线回归通过 35 项模拟服务测试和 86 项 HTTP 模拟测试，另通过 GUI 状态及应用测试。覆盖各档保护、Worker 覆盖、回执恢复、解除拦截、交接恢复和普通 PRP 执行、结果与 proof 模拟回执。未访问真实 PrimeNet。上节性能数据对应分级改动前的构建。

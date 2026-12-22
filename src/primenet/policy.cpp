@@ -5,6 +5,16 @@
 #include <cmath>
 
 namespace primenet {
+static_assert([] {
+    constexpr auto codes = ecm_config::limits::primenet_work_preference_values;
+    if (codes.size() != std::size(work_preferences))
+        return false;
+    for (size_t i = 0; i < codes.size(); ++i)
+        if (codes[i] != work_preferences[i].code || (i && codes[i - 1] >= codes[i]))
+            return false;
+    return true;
+}(), "work_preference registry must match the configuration schema");
+
 uint64_t integer(const std::string &value, const std::string &key, bool zero) {
     uint64_t out = 0;
     const auto last = value.data() + value.size();
@@ -258,15 +268,14 @@ Json assignment_plan(const Worker &w, const std::string &line) {
     std::string error;
     if (!ecm_prpcf::parse_assignment(line, a, error))
         throw std::runtime_error(error);
-    require(!a.factors.empty(), "PRPCF requires known factors");
-    require(a.b1.empty() && a.b2.empty(), "unexpected bounds on a PrimeNet PRPCF assignment");
+    require(a.b1.empty() && a.b2.empty(), "unexpected bounds on a PrimeNet PRP assignment");
     const auto &o = w.options;
     require(a.p >= unsigned(o.min_exponent) && (!o.max_exponent || a.p <= unsigned(o.max_exponent)),
             "exponent outside configured range");
     auto v = object(), known = array();
     for (auto &f : a.factors)
         known.items.push_back(str(f));
-    v.set("prp", str(a.dc ? "PRPCF-DC" : "PRPCF"));
+    v.set("prp", str(AssignmentKind{WorkFamily::Prp, !a.factors.empty(), a.dc}.name()));
     v.set("known", std::move(known));
     v.set("aid", str(a.aid));
     v.set("exponent", num(a.p));

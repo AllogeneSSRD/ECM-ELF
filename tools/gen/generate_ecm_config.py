@@ -233,6 +233,10 @@ def header(schema):
             if prop in o:
                 number_type = "double" if isinstance(o[prop], float) else "int64_t"
                 out.append(f"inline constexpr {number_type} {o['owner']}_{o['key']}_{prop}={o[prop]};")
+        if o["type"] == "int" and o.get("parser") == "enum":
+            values = o["values"]
+            out.append(f"inline constexpr std::array<int,{len(values)}> "
+                       f"{o['owner']}_{o['key']}_values={literal(values)};")
     out.append("} // namespace limits")
     for o in schema["options"]:
         if not o.get("value_aliases"):

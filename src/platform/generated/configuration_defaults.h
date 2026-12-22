@@ -18,6 +18,7 @@ inline constexpr char primenet_computer_guid[]="";
 inline constexpr char primenet_last_sync_utc[]="";
 inline constexpr bool primenet_keep_running=false;
 inline constexpr int primenet_work_preference=8;
+inline constexpr char primenet_assignment_guard[]="off";
 inline constexpr int primenet_min_exponent=0;
 inline constexpr int primenet_max_exponent=0;
 inline constexpr double primenet_ecm_bounds_multiplier=1.0;

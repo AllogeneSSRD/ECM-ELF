@@ -166,8 +166,8 @@
       "domain": "[5..1440]",
       "fx": "primenet",
       "description": [
-        "Report advancing PRPCF work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours.",
-        "PRPCF 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。"
+        "Report advancing PRP work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours.",
+        "PRP 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。"
       ],
       "global_only": true,
       "minimum": 5,
@@ -245,17 +245,38 @@
       "type": "int",
       "default": 8,
       "parser": "enum",
-      "domain": "[5|8|160|161]",
+      "domain": "[5|8|150|151|160|161]",
       "fx": "primenet",
       "description": [
-        "5 and 8 select ECM on small Mersennes and cofactors. 160 selects PRPCF, 161 selects PRPCF-DC.",
-        "5、8 分别领取小梅森数和余因子 ECM。160 领取 PRPCF 首测，161 领取 PRPCF-DC 复核。"
+        "5 and 8 select ECM on small Mersennes and cofactors. 150/151 select first or double-check PRP, 160/161 first or double-check cofactor PRP.",
+        "5、8 分别领取小梅森数和余因子 ECM。150、151 为普通 PRP 首测、复核，160、161 为余因子 PRP 首测、复核。"
       ],
       "values": [
         5,
         8,
+        150,
+        151,
         160,
         161
+      ]
+    },
+    {
+      "owner": "primenet",
+      "key": "assignment_guard",
+      "field": "assignment_guard",
+      "type": "string",
+      "default": "off",
+      "parser": "enum",
+      "domain": "[off|normal|strict]",
+      "fx": "primenet",
+      "description": [
+        "Check new assignments against work_preference. off accepts any supported work, normal requires the same family (ECM or PRP), strict also matches known-factor presence and PRP double-check status.",
+        "新领任务的偏好检查。off 接受所有受支持的任务，normal 要求同属 ECM 或 PRP，strict 还要求有无已知因子及 PRP 首测或复核与偏好一致。"
+      ],
+      "values": [
+        "off",
+        "normal",
+        "strict"
       ]
     },
     {

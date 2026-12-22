@@ -13,6 +13,14 @@
       <Item id="pn.work_preference" name="Work preference" />
       <Item id="pn.pref5" name="5 · ECM on small Mersennes" />
       <Item id="pn.pref8" name="8 · ECM on cofactors" />
+      <Item id="pn.assignment_guard" name="Assignment guard" />
+      <Item id="pn.guard_off" name="Off · Any supported work" />
+      <Item id="pn.guard_normal" name="Normal · Same work family" />
+      <Item id="pn.guard_strict" name="Strict · Exact match" />
+      <Item id="pn.guard_hint" name="Normal accepts any PRP variant for a PRP preference and either ECM variant for an ECM preference. Strict also checks for known factors and first test or double-check. Existing queued work is unchanged." />
+      <Item id="pn.received_type" name="Received" />
+      <Item id="pn.pref150" name="150 · PRP first test" />
+      <Item id="pn.pref151" name="151 · PRP double-check" />
       <Item id="pn.pref160" name="160 · PRPCF" />
       <Item id="pn.pref161" name="161 · PRPCF-DC" />
       <Item id="pn.factored" name="Factor reported · AID retained" />
@@ -40,9 +48,9 @@
       <Item id="prp.fold_only" name="fold only" />
       <Item id="prp.verify" name="Verify proof" />
       <Item id="prp.complete" name="Proof verified" />
-      <Item id="pn.prp_sampling" name="Waiting for a PRPCF speed sample" />
+      <Item id="pn.prp_sampling" name="Waiting for a PRP speed sample" />
       <Item id="pn.proof_chunk_mib" name="Maximum proof chunk (MiB)" />
-      <Item id="pn.prp_checkin_minutes" name="PRPCF progress interval (minutes)" />
+      <Item id="pn.prp_checkin_minutes" name="PRP progress interval (minutes)" />
       <Item id="pn.upload_proofs" name="Upload proofs after PRP acceptance and keep local files" />
       <Item id="pn.retry_proofs" name="Retry proofs" />
       <Item id="pn.proofs" name="PRP proof files" />
@@ -53,7 +61,7 @@
       <Item id="pn.proof_review" name="Check file" />
       <Item id="pn.eta" name="Time to completion" />
       <Item id="pn.checkin_hours" name="Report every (hours)" />
-      <Item id="pn.plan" name="New ECM work uses the saved B1 settings and B2 = 0. PRPCF tasks keep their original parameters." />
+      <Item id="pn.plan" name="New ECM work uses the saved B1 settings and B2 = 0. PRP tasks keep their original parameters." />
       <Item id="pn.range_error" name="Enter both timestamps as YYYY-MM-DDTHH:MM:SSZ." />
       <Item id="pn.invalid_settings" name="Check the exponent range, curve limits and the ascending list of positive B1 levels." />
       <Item id="pn.saved" name="Settings saved" />
@@ -91,6 +99,7 @@
       <Item id="pn.limits_help" name="Global defaults. Worker overrides in TOML take priority. Scale B1 first, then choose the nearest eligible level. B2 is delegated to the worker." />
       <Item id="pn.normal" name="F reports factors from both stages without an AID. NF covers Stage2. PRP includes P and C results. Stage1 NF is off by default." />
       <Item id="pn.running" name="Sync process running" />
+      <Item id="pn.restarting" name="Waiting for the previous sync process to exit before restarting…" />
       <Item id="pn.idle" name="Sync process stopped" />
       <Item id="pn.start" name="Start sync process" />
       <Item id="pn.communication" name="Manual PrimeNet communication" />
@@ -129,7 +138,7 @@
       <Item id="pn.reconcile_hint" name="Check each worker and restore missing assignments. Reconciliation alone skips new work and uploads." />
       <Item id="pn.pending_proofs" name="Pending proofs" />
       <Item id="pn.assigned" name="Assignments" />
-      <Item id="pn.count_skipped" name="Skipped due to conflicts or uncertain receipts" />
+      <Item id="pn.count_skipped" name="Progress reports skipped" />
       <Item id="pn.sync_hint" name="Check results, proofs, progress and refill according to policy. Progress intervals still apply." />
       <Item id="pn.update_preferences" name="Update worker preferences" />
       <Item id="pn.preferences_hint" name="Resend all effective worker preferences. This action alone skips fetching, progress, results and proofs." />
@@ -191,6 +200,17 @@
       <Item id="pn.pending_results" name="Pending" />
       <Item id="pn.excluded" name="Excluded" />
       <Item id="pn.invalid" name="Invalid" />
+      <Item id="pn.job_new" name="Awaiting server confirmation" />
+      <Item id="pn.job_confirmed" name="Confirmed, awaiting queue entry" />
+      <Item id="pn.job_queued" name="Queued locally" />
+      <Item id="pn.receipt_unknown" name="Receipt unknown. Automatic resubmission paused." />
+      <Item id="pn.receipt_denied" name="Server rejected result" />
+      <Item id="pn.reason_multiple_prp_results" name="Multiple PRP results share an AID. Check the original results before submitting." />
+      <Item id="pn.reason_assignment_mismatch" name="The result does not match an open assignment. Check the AID and parameters." />
+      <Item id="pn.reason_missing_route" name="This ECM assignment needs a Stage2 receiver. Check the handoff mode and receiving workers, then reconcile assigned work." />
+      <Item id="pn.reason_unexpected_preference" name="Unexpected work type. Check the preference and assignment guard, then reconcile assigned work." />
+      <Item id="pn.reason_missing_local" name="No local queue entry, handoff or completion found. Check the files before reporting progress." />
+      <Item id="pn.reason_queue_conflict" name="Check the AID, worker and task parameters for duplicate or conflicting queue entries." />
       <Item id="pn.issues" name="Needs review" />
       <Item id="pn.exe" name="Place the matching ecm.exe next to this GUI to run the simulator." />
       <Item id="pn.failed" name="The sync process stopped. Check the workflow settings and whether a separate instance is running." />

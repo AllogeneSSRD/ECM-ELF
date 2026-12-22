@@ -80,6 +80,7 @@ Json read_state(const Config &c) {
 class Cycle {
     Config &c;
     Json state;
+    AssignmentIndex job_index{state.get("jobs")};
     Server server;
     uint64_t now = std::time(nullptr);
     const std::string started = timestamp();
@@ -106,6 +107,21 @@ class Cycle {
         return utc(last) <= out.str();
     }
     std::map<std::string, std::string> by_identity;
+    // The ordered JSON object is append-only during a cycle. Keep positions,
+    // not references, so growth cannot invalidate the index.
+    std::map<std::string, size_t> receipt_index;
+    std::set<std::string> pending_aids(bool unknown_only) {
+        std::set<std::string> aids;
+        for (const auto &[_, item] : outbox().members) {
+            const auto tag = item.get("state").text();
+            if (unknown_only ? tag == "unknown" : tag != "accepted") {
+                const auto aid = item.get("aid").text();
+                if (!aid.empty())
+                    aids.insert(aid);
+            }
+        }
+        return aids;
+    }
     Json &jobs() { return field(state, "jobs"); }
     Json &outbox() { return field(state, "outbox"); }
     void persist() { save(c.dir / "state.json", state); }
@@ -185,6 +201,10 @@ class Cycle {
             const auto owner = ecm_config::lower(answer.at("u"));
             const auto requested = ecm_config::lower(c.login_id());
             if (owner != requested) {
+                // Invalidate even a previously successful registration. No cached
+                // identity may be used for a later ar, proof retry or routine sync.
+                state.set("registered", num(0));
+                persist();
                 if (owner == "anonymous" || owner == "admin_user_anon")
                     throw AccountMismatch("PrimeNet account mismatch: server returned an anonymous owner");
                 if (answer.count("un") && ecm_config::lower(answer.at("un")) == requested)
@@ -193,9 +213,12 @@ class Cycle {
                 throw AccountMismatch("PrimeNet account mismatch: check the configured login ID");
             }
             require(answer.count("cn") && !answer.at("cn").empty(), "missing PrimeNet computer name");
-            if (state.has("application") || !jobs().members.empty())
-                require(ecm_config::lower(answer.at("g")) == ecm_config::lower(state.get("guid").text()),
-                        "registered computer GUID changed");
+            if ((state.has("application") || !jobs().members.empty()) &&
+                ecm_config::lower(answer.at("g")) != ecm_config::lower(state.get("guid").text())) {
+                state.set("registered", num(0));
+                persist();
+                throw AccountMismatch("registered computer GUID changed");
+            }
             if (c.live()) {
                 require(answer.count("od") != 0, "missing PrimeNet options counter");
                 const auto counter = integer(answer.at("od"), "options counter", true);
@@ -242,14 +265,24 @@ class Cycle {
             state.get("preferences").text() == prefs)
             return;
         // Older journals treated a missing field as a conflict. Recheck those once.
-        const auto conflict = state.get("attempted_preferences").text() == prefs
-                                  ? state.get("preference_conflict").text()
-                                  : std::string{};
-        if (!force && !conflict.empty() && now < count(state, "preference_retry_at"))
+        std::set<std::string> conflicts;
+        if (state.get("attempted_preferences").text() == prefs) {
+            for (const auto &item : state.get("preference_conflicts").items)
+                conflicts.insert(item.text());
+            const auto legacy = state.get("preference_conflict").text();
+            if (!legacy.empty())
+                conflicts.insert(legacy);
+        }
+        if (!force && !conflicts.empty() && now < count(state, "preference_retry_at"))
             return;
 
         const auto size = std::to_string(c.workers.size());
-        auto mismatch = [&](const std::string &key, const std::string &detail) {
+        auto mismatch = [&](const std::string &key, const std::string &detail, bool retrying = false) {
+            conflicts.insert(key);
+            auto list = array();
+            for (const auto &conflict : conflicts)
+                list.items.push_back(str(conflict));
+            state.set("preference_conflicts", std::move(list));
             state.set("preference_mismatch", num(1));
             state.set("preference_conflict", str(key));
             state.set("preference_error", str(detail));
@@ -258,7 +291,8 @@ class Cycle {
             state.set("preference_retry_from", num(1));
             state.set("verified_preferences", str(""));
             state.set("sent_preferences", str(""));
-            add("unconfirmed_preferences");
+            if (!retrying)
+                add("unconfirmed_preferences");
             persist();
         };
         // Keep the last complete list for change detection. A failed forced resend
@@ -292,39 +326,54 @@ class Cycle {
                 const auto reply = request(params);
                 if (reply.count("od"))
                     state.set("options_counter", num(integer(reply.at("od"), "options counter", true)));
-                if (reply.count("c") && reply.at("c") != cpu)
-                    return mismatch(index, "PrimeNet returned another worker for Worker " + index);
-                // A counter-only retry cannot resolve an explicit contradiction.
+                if (reply.count("c")) {
+                    if (reply.at("c") != cpu)
+                        return mismatch("c" + index, "PrimeNet returned another worker for Worker " + index);
+                    conflicts.erase("c" + index);
+                }
+                // Retain each contradiction independently, including across an
+                // interrupted correction. A counter alone resolves none of them.
                 for (const auto key : {"nw", "w"})
                     if (reply.count(key))
                         echoed[key] = reply.at(key);
                 const bool bad_count = echoed.count("nw") && echoed.at("nw") != size;
                 const bool bad_pref = echoed.count("w") && echoed.at("w") != expected;
+                if (echoed.count("nw") && !bad_count)
+                    conflicts.erase("nw");
+                if (echoed.count("w") && !bad_pref)
+                    conflicts.erase(index);
                 if (!bad_count && !bad_pref)
                     break;
-                if (verify && attempt == 0)
-                    continue;
+                if (bad_pref)
+                    conflicts.insert(index);
+                const bool retrying = verify && attempt == 0;
                 if (bad_count)
-                    return mismatch("nw", "PrimeNet worker count: expected " + size +
-                                              ", received " + echoed.at("nw"));
-                return mismatch(index, "PrimeNet Worker " + index + ": expected " + expected +
-                                           ", received " + echoed.at("w"));
+                    mismatch("nw", "PrimeNet worker count: expected " + size +
+                                       ", received " + echoed.at("nw"), retrying);
+                else
+                    mismatch(index, "PrimeNet Worker " + index + ": expected " + expected +
+                                        ", received " + echoed.at("w"), retrying);
+                if (!retrying)
+                    return;
             }
             count_confirmed |= echoed.count("nw") != 0;
             const bool confirmed = !verify || echoed.count("w") != 0;
-            if (!confirmed && conflict == index)
+            if (conflicts.count("c" + index))
+                return mismatch("c" + index, "PrimeNet did not confirm the worker number for Worker " + index);
+            if (conflicts.count(index))
                 return mismatch(index, "PrimeNet did not confirm the correction for Worker " + index);
             record(w, confirmed);
         }
+        if (conflicts.count("nw"))
+            return mismatch("nw", "PrimeNet worker count: expected " + size + ", received no nw");
         if (verify && !count_confirmed) {
-            if (conflict == "nw")
-                return mismatch("nw", "PrimeNet worker count: expected " + size + ", received no nw");
             state.set("worker_count_unconfirmed", num(1));
             all_confirmed = false;
         }
         state.set("combined_worker_options", num(1));
         state.set("preference_mismatch", num(0));
         state.set("preference_conflict", str(""));
+        state.set("preference_conflicts", array());
         state.set("preference_error", str(""));
         state.set("verified_preferences", str(all_confirmed ? prefs : ""));
         state.set("sent_preferences", str(all_confirmed ? "" : prefs));
@@ -333,18 +382,23 @@ class Cycle {
         activity().set("last_preferences_utc", str(timestamp()));
         persist();
     }
-    void remember(const Worker &w, const Fields &a) {
-        require(a.count("k") && hex(a.at("k"), 32), "PrimeNet returned a missing or invalid AID");
-        const bool prp = a.count("w") && a.at("w") == "150";
-        const auto key = prp ? ecm_prpcf::upper(a.at("k")) : a.at("k");
+    void remember(const Worker &w, const Fields &a, const std::string &key,
+                  const WorkPreference *requested = nullptr) {
         std::string raw;
         Json v;
+        const auto *existing = job_index.find(jobs(), key);
+        // Only an identical allocation blocked by a local policy or route
+        // can be reconsidered. Never reclassify work already in the queue.
+        const bool retry = existing && (existing->second.has("unexpected_preference") ||
+                                        existing->second.has("missing_route"));
+        const char *blocked_by = nullptr;
         try {
-            raw = assignment_line(a, key);
-            if (jobs().has(key)) {
-                const auto &known = jobs().get(key);
+            const auto kind = assignment_kind(a);
+            raw = assignment_line(a, key, kind);
+            if (existing) {
+                const auto &known = existing->second;
                 bool same = known.get("original").text() == raw;
-                if (!same && prp && is_prp(known)) {
+                if (!same && is_prp(known)) {
                     // A web assignment may omit the default PRP base and residue type.
                     ecm_prpcf::Assignment first, second;
                     std::string error;
@@ -353,21 +407,44 @@ class Cycle {
                            first.dc == second.dc && first.factors == second.factors;
                 }
                 require(count(known, "worker") == w.number && same, "conflicting duplicate AID");
-                return;
+                if (requested || !retry)
+                    return;
+                requested = &work_preference(w.options.work_preference);
+            }
+            // A preference change never invalidates an existing assignment.
+            if (requested && !requested->accepts(kind, w.options.assignment_guard)) {
+                blocked_by = "unexpected_preference";
+                throw Failure(std::string("PrimeNet ") + kind.name() + " does not match work_preference " +
+                              std::to_string(requested->code) + " (" + w.options.assignment_guard + ")");
             }
             v = assignment_plan(w, raw);
+            // A PRP worker can request work without an ECM handoff. A
+            // cross-family reply still needs a valid Stage2 destination.
+            if (requested && kind.family == WorkFamily::Ecm && !c.has_ecm_route(w)) {
+                blocked_by = "missing_route";
+                throw Failure("PrimeNet ECM assignment requires a Stage2 handoff route");
+            }
             v.set("phase", str("new"));
         } catch (const std::exception &e) {
-            if (jobs().has(key)) {
-                if (jobs().get(key).get("phase").text() == "blocked" &&
-                    count(jobs().get(key), "worker") == w.number)
+            if (existing) {
+                const auto &known = existing->second;
+                if (blocked_by) {
+                    if (known.has(blocked_by))
+                        return; // Keep the original request and diagnostic on repeated reconciliation.
+                } else if (known.get("phase").text() == "blocked" && count(known, "worker") == w.number && !retry)
                     return;
-                throw;
+                else
+                    throw;
             }
             // The server has already allocated the key. Keep it visible,
             // stop refilling its worker and never append unvalidated input.
             v = object();
             v.set("phase", str("blocked"));
+            if (blocked_by) {
+                v.set(blocked_by, num(requested->code));
+                v.set("received_type", str(assignment_kind(a).name()));
+                v.set("exponent", num(integer(a.at("n"), "assignment exponent")));
+            }
             v.set("error", str(e.what()));
             auto fields = object();
             for (const auto &[name, value] : a)
@@ -379,47 +456,13 @@ class Cycle {
         v.set("worker", num(w.number));
         v.set("queue", str(w.queue));
         v.set("finished", str(w.finished));
-        jobs().set(key, std::move(v));
+        if (existing)
+            jobs().set(key, std::move(v));
+        else {
+            job_index.add(key);
+            jobs().members.emplace_back(key, std::move(v));
+        }
         persist();
-    }
-    static std::string assignment_line(const Fields &a, const std::string &key) {
-        const auto get = [&](const std::string &name, std::string fallback = {}) {
-            auto it = a.find(name);
-            if (it != a.end())
-                return it->second;
-            require(!fallback.empty(), "assignment missing field " + name);
-            return fallback;
-        };
-        auto type = get("w");
-        require(type == "5" || type == "150", "unsupported PrimeNet work type");
-        require(get("A") == "1" && get("b") == "2" && get("c") == "-1", "invalid Mersenne assignment");
-        auto n = get("n");
-        require(integer(n, "assignment exponent") <= 2147483647, "invalid assignment exponent");
-        auto target = key + ",1,2," + n + ",-1,";
-        std::string known;
-        if (a.count("kf") && !a.at("kf").empty()) {
-            auto &factors = a.at("kf");
-            require(factors.find_first_not_of("0123456789,") == factors.npos && factors.front() != ',' &&
-                        factors.back() != ',' && factors.find(",,") == factors.npos,
-                    "invalid assignment factors");
-            known = ",\"" + factors + "\"";
-        }
-        if (type == "150") {
-            require(!known.empty(), "PRPCF requires known factors");
-            auto sf = get("sf", "0"), saved = get("saved", "0");
-            for (auto &value : {sf, saved})
-                require(!value.empty() && value.find_first_not_of("0123456789.") == value.npos,
-                        "invalid PRP sieve parameters");
-            require(get("base", "3") == "3" && get("rt", "5") == "5", "unsupported PRP base or residue type");
-            const auto dc = get("dc", "0");
-            require(dc == "0" || dc == "1" || dc.empty(), "invalid PRP double-check flag");
-            return (dc == "0" ? "PRP=" : "PRPDC=") + target + sf + "," + saved + ",3,5" + known;
-        }
-        auto b1 = get("B1"), b2 = get("B2", "0"), curves = get("CR");
-        integer(b1, "B1");
-        integer(b2, "B2", true);
-        require(integer(curves, "CR") <= UINT32_MAX, "invalid ECM curves");
-        return "ECM2=" + target + b1 + "," + b2 + "," + curves + known;
     }
     Json enumerate(const Worker &w, bool restore, const std::string &verify_aid = {}) {
         auto remote = array();
@@ -429,16 +472,24 @@ class Cycle {
         };
         auto total = integer(list(0).at("a"), "assignment count", true);
         require(total <= 100000, "unexpected assignment count");
+        // If ga timed out, newly discovered AIDs may be the reply we lost.
+        // Apply the originating preference to them, never to existing jobs or
+        // an ordinary user-requested reconciliation of older assignments.
+        const auto &slot = state.get("scheduler").get(std::to_string(w.number));
+        const WorkPreference *pending = nullptr;
+        if (restore && count(slot, "pending"))
+            pending = &work_preference(slot.has("requested_preference") ?
+                int(count(slot, "requested_preference")) : w.options.work_preference);
         std::set<std::string> found;
         for (size_t i = 1; i <= total; ++i) {
             auto reply = list(i);
             require(reply.count("k") && hex(reply.at("k"), 32) && reply.count("w"),
                     "invalid assignment list entry");
-            const auto key = reply.at("w") == "150" ? ecm_prpcf::upper(reply.at("k")) : reply.at("k");
+            const auto key = job_index.resolve(jobs(), assignment_key(reply));
             require(found.insert(key).second, "duplicate entry in assignment recovery");
             if (restore || key == verify_aid) {
                 const bool known = jobs().has(key);
-                remember(w, reply);
+                remember(w, reply, key, known ? nullptr : pending);
                 if (restore)
                     add(jobs().get(key).get("phase").text() == "blocked" ? "blocked" :
                         known ? "matched" : "recovered");
@@ -465,11 +516,18 @@ class Cycle {
         persist();
         return remote;
     }
-    void progress(const std::string &aid, Json &job, TaskProgress p, bool force = false, int transfer = 0) {
+    // A newly acquired job still needs its first ap before it can be queued.
+    // A previously queued job that disappears during a file edit is different:
+    // do not overwrite the last progress report with a fabricated zero.
+    static bool missing_local(const Json &job, const TaskProgress &p) {
+        return job.get("phase").text() == "queued" && !p.active && !p.finished &&
+               !p.source_done && !p.handoff_pending && !p.first && !p.second;
+    }
+    void progress(const std::string &aid, Json &job, const TaskProgress &p, bool force = false, int transfer = 0) {
         const int index = transfer ? transfer : int(count(job, "worker"));
         const auto &w = c.worker(index);
         const auto phase = job.get("phase").text();
-        if (phase == "blocked" || phase == "accepted" || phase == "factored")
+        if (phase == "blocked" || phase == "accepted" || phase == "factored" || missing_local(job, p))
             return;
         if (p.blocked && phase != "queued") {
             job.set("phase", str("blocked"));
@@ -477,7 +535,9 @@ class Cycle {
             persist();
             return;
         }
-        if (is_prp(job) && phase == "queued" && (p.blocked || (p.queue_worker && p.queue_worker != index)))
+        // Queue edits can be corrected in place. Never report a conflicting
+        // assignment, including periodic ECM updates from the former owner.
+        if (phase == "queued" && (p.blocked || (p.queue_worker && p.queue_worker != index)))
             return;
         const auto &source = c.worker(int(count(job, "worker")));
         require(source.queue == job.get("queue").text() && source.finished == job.get("finished").text(),
@@ -550,6 +610,7 @@ class Cycle {
             }))
             return moved;
         Schedule schedule(c, state, now);
+        const auto pending = pending_aids(false);
         std::map<int, std::vector<std::string>> targets;
         for (auto &[aid, job] : jobs().members) {
             if (!is_prp(job) || job.get("phase").text() != "queued")
@@ -559,10 +620,7 @@ class Cycle {
             if (!dest || (selected && selected != dest) || dest == int(count(job, "worker")) ||
                 !p.active || p.finished || p.blocked || !p.error.empty())
                 continue;
-            if (std::any_of(outbox().members.begin(), outbox().members.end(), [&](const auto &entry) {
-                    return entry.second.get("aid").text() == aid &&
-                           entry.second.get("state").text() != "accepted";
-                }))
+            if (pending.count(aid))
                 continue;
             if (!force && count(job, "move_target") == uint64_t(dest) && now < count(job, "move_retry"))
                 continue;
@@ -615,25 +673,34 @@ class Cycle {
         return moved;
     }
     void refill(int selected = 0) {
-        auto order = selected ? std::vector<int>{selected} : Schedule(c, state, now).ready;
+        Schedule current(c, state, now);
+        const auto order = selected ? std::vector<int>{selected} : current.ready;
+        bool refresh = false;
         for (int n : order) {
-            auto current = Schedule(c, state, now);
+            // Refresh after network I/O. Workers can change shared queues while
+            // ga/ap is in flight, even if the server returned no work.
+            if (refresh) {
+                current = Schedule(c, state, now);
+                refresh = false;
+            }
             auto &w = c.worker(n);
             if (selected) {
                 const auto &row = current.view.items.at(n - 1);
                 auto reason = row.get("status").text();
-                // Explicit single fetch can admit one PRPCF job despite a cold
+                // Explicit single fetch can admit one PRP job despite a cold
                 // ETA. Count assigned work already present in the queue too.
                 require(count(row, "open") + current.local_prp[n].size() <
                             uint64_t(w.options.max_assignments),
                         "worker assignment limit reached");
-                require(reason == "ready" || ((reason == "unknown_duration" || reason == "prp_sampling") &&
-                                              prp_preference(w.options.work_preference)),
+                const bool sampling = reason == "unknown_duration" || reason == "prp_sampling";
+                require(reason == "ready" ||
+                            (sampling && work_preference(w.options.work_preference).allow_manual_cold_fetch),
                         "worker cannot fetch: " + reason);
                 require(now >= count(state.get("scheduler").get(std::to_string(n)), "retry"),
                         "worker waiting after no work");
             } else if (std::find(current.ready.begin(), current.ready.end(), n) == current.ready.end())
                 continue;
+            refresh = true;
             Fields p = {{"t", "ga"}, {"c", std::to_string(n - 1)}};
             if (w.options.min_exponent)
                 p["min"] = std::to_string(w.options.min_exponent);
@@ -644,6 +711,7 @@ class Cycle {
             scheduler.set("sequence", num(turn));
             auto &slot = field(scheduler, std::to_string(n));
             slot.set("pending", num(1));
+            slot.set("requested_preference", num(w.options.work_preference));
             slot.set("turn", num(turn));
             persist();
             Fields answer;
@@ -659,12 +727,11 @@ class Cycle {
                 persist();
                 continue;
             }
-            remember(w, answer);
-            add("fetched");
+            const auto key = job_index.resolve(jobs(), assignment_key(answer));
+            remember(w, answer, key, &work_preference(w.options.work_preference));
+            add(jobs().get(key).get("phase").text() == "blocked" ? "blocked" : "fetched");
             slot.set("pending", num(0));
             persist();
-            const auto key = answer.count("w") && answer.at("w") == "150" ? ecm_prpcf::upper(answer.at("k"))
-                                                                          : answer.at("k");
             auto actual = Schedule(c, state, now);
             progress(key, field(jobs(), key), actual.progress[key]);
         }
@@ -675,6 +742,11 @@ class Cycle {
         std::map<std::string, Json> candidates;
         auto probe = state;
         for (const auto &line : lines) {
+            // --include-existing prpcf authorizes only cofactor assignments.
+            ecm_prpcf::Assignment parsed;
+            std::string error;
+            if (ecm_prpcf::parse_assignment(line, parsed, error) && parsed.factors.empty())
+                continue;
             auto job = assignment_plan(w, line);
             const auto key = job.get("aid").text();
             require(is_prp(job) && hex(key, 32) && !jobs().has(key) && !candidates.count(key),
@@ -696,13 +768,15 @@ class Cycle {
             require(p.active && !p.finished && !p.blocked,
                     "existing PRPCF assignment changed or conflicts with local work");
             progress(key, job, p, true);
-            jobs().set(key, std::move(job));
+            job_index.add(key);
+            jobs().members.emplace_back(key, std::move(job));
             persist();
         }
     }
     void stage(const Result &r, bool manual, const std::set<std::string> &baseline = {}) {
-        if (outbox().has(r.key))
+        if (receipt_index.count(r.key))
             return;
+        const auto aid = job_index.resolve(jobs(), r.aid);
         auto selected = array();
         for (auto &identity : r.identities) {
             if (baseline.count(identity))
@@ -710,26 +784,29 @@ class Cycle {
             const auto [it, inserted] = by_identity.emplace(identity, r.key);
             if (inserted)
                 selected.items.push_back(str(identity));
-            else if (it->second != r.key && r.kind == "F" && jobs().has(r.aid) &&
-                     matches(jobs().get(r.aid), r)) {
-                auto &original = field(outbox(), it->second);
-                if (original.get("aid").text() != r.aid)
-                    field(original, "also_found").set(r.aid, num(1));
+            else if (it->second != r.key && r.kind == "F" && jobs().has(aid) &&
+                     matches(jobs().get(aid), r)) {
+                auto &original = outbox().members.at(receipt_index.at(it->second)).second;
+                if (original.get("aid").text() != aid)
+                    field(original, "also_found").set(aid, num(1));
             }
         }
         if (selected.items.empty())
             return;
         auto v = object();
         v.set("kind", str(r.kind));
+        v.set("exponent", num(integer(r.params.at("n"), "result exponent")));
         v.set("identities", std::move(selected));
-        v.set("aid", str(r.aid));
+        v.set("aid", str(aid));
         v.set("payload", str(r.raw));
         v.set("state", str("ready"));
         if (manual)
             v.set("manual", num(1));
         else
             queue_proof(c, jobs(), v, r);
-        outbox().set(r.key, std::move(v));
+        auto &rows = outbox().members;
+        receipt_index.emplace(r.key, rows.size());
+        rows.emplace_back(r.key, std::move(v));
     }
     // Only the simulator has a direct receipt ledger. Explicit recovery can
     // adopt a positive receipt, but absence never authorizes resubmission.
@@ -760,12 +837,14 @@ class Cycle {
             return values;
         };
         auto row = parse(r.raw);
-        return r.params.at("base") == "3" && (!row.has("residue-type") || count(row, "residue-type") == 5) &&
+        const auto residue = job.get("known").items.empty() ? 1u : 5u;
+        return r.params.at("base") == "3" &&
+               (!row.has("residue-type") || count(row, "residue-type") == residue) &&
                sorted(row.get("known-factors")) == sorted(job.get("known"));
     }
 
     void send_one(Result &r, bool close) {
-        auto &record = field(outbox(), r.key);
+        auto &record = outbox().members.at(receipt_index.at(r.key)).second;
         if (record.has("recovered_fft_length")) {
             auto message = parse(r.raw);
             const auto length = count(record, "recovered_fft_length");
@@ -830,6 +909,10 @@ class Cycle {
         }
         require(selected, "no matching PRPCF parameter rejection");
         auto result = *selected;
+        require(std::count_if(outbox().members.begin(), outbox().members.end(), [&](const auto &entry) {
+                    return entry.second.get("kind").text() == "PRP" &&
+                           entry.second.get("aid").text() == result.aid;
+                }) == 1, "multiple PRP results for one AID");
         auto schedule = Schedule(c, state, now);
         const auto &progress = schedule.progress[result.aid];
         require(progress.finished && !progress.active && !progress.blocked,
@@ -856,6 +939,12 @@ class Cycle {
         std::map<std::string, std::vector<Result>> groups;
         std::set<std::string> hold;
         std::vector<Result> hits;
+        // Unlike ECM batches a PRP assignment has exactly one final result.
+        // Check across scan cycles and manual ranges, including prior receipts.
+        std::map<std::string, size_t> prp_results;
+        for (const auto &[_, item] : outbox().members)
+            if (item.get("kind").text() == "PRP" && !item.get("aid").text().empty())
+                ++prp_results[item.get("aid").text()];
         for (auto &[key, v] : outbox().members) {
             const auto tag = v.get("state").text(), aid = v.get("aid").text();
             if (tag == "accepted")
@@ -867,15 +956,27 @@ class Cycle {
                 continue;
             }
             auto r = decode(v.get("payload").text());
-            require(r.key == key && r.aid == aid, "outbox identity mismatch");
-            if (jobs().has(aid)) {
-                auto &job = jobs().get(aid);
-                auto phase = job.get("phase").text();
+            require(r.key == key && job_index.resolve(jobs(), r.aid) == aid &&
+                        v.get("kind").text() == r.kind, "outbox identity mismatch");
+            r.aid = aid;
+            if (!aid.empty() && r.kind != "F")
+                r.params["k"] = aid;
+            if (r.kind == "PRP" && !aid.empty() && prp_results.at(aid) > 1) {
+                v.set("state", str("review"));
+                v.set("error", str("multiple PRP results for one AID"));
+                v.set("reason", str("multiple_prp_results"));
+                hold.insert(aid);
+                continue;
+            }
+            if (const auto *entry = job_index.find(jobs(), aid)) {
+                const auto &job = entry->second;
+                const auto phase = job.get("phase").text();
                 if (phase == "new" || phase == "confirmed")
                     continue;
                 if (phase == "blocked" || (phase == "accepted" && r.kind != "F") || !matches(job, r)) {
                     v.set("state", str("review"));
                     v.set("error", str("assignment/result mismatch"));
+                    v.set("reason", str("assignment_mismatch"));
                     hold.insert(aid);
                     continue;
                 }
@@ -898,12 +999,17 @@ class Cycle {
         // In particular a cofactor handoff must not delay a Stage1 hit.
         for (auto &r : hits)
             send_one(r, false);
-        auto schedule = Schedule(c, state, now);
+        std::optional<Schedule> schedule;
+        auto progress_for = [&](const std::string &aid) -> const TaskProgress & {
+            if (!schedule)
+                schedule.emplace(c, state, now);
+            return schedule->progress[aid];
+        };
         for (auto &[aid, rows] : groups) {
             if (hold.count(aid))
                 continue;
-            const bool managed = jobs().has(aid);
-            auto &p = schedule.progress[aid];
+            const bool managed = job_index.find(jobs(), aid) != nullptr;
+            const auto &p = progress_for(aid);
             std::stable_partition(rows.begin(), rows.end(), [](const auto &r) { return r.kind == "S1-NF"; });
             for (auto &r : rows) {
                 const bool final = r.kind != "S1-NF";
@@ -928,13 +1034,11 @@ class Cycle {
             for (const auto &other : item.get("also_found").members)
                 record(other.first);
         }
-        for (const auto &aid : reported) {
-            if (!jobs().has(aid) || pending.count(aid))
+        for (auto &[aid, job] : jobs().members) {
+            if (job.get("phase").text() != "queued" || !reported.count(aid) || pending.count(aid))
                 continue;
-            auto &job = field(jobs(), aid);
-            auto &p = schedule.progress[aid];
-            if (job.get("phase").text() == "queued" && !p.active && !p.blocked &&
-                (p.finished || p.source_done))
+            const auto &p = progress_for(aid);
+            if (!p.active && !p.blocked && (p.finished || p.source_done))
                 job.set("phase", str("factored"));
         }
         persist();
@@ -982,8 +1086,20 @@ class Cycle {
             auto &p = schedule.progress[aid];
             if (p.queue_worker && !p.blocked && p.queue_worker != int(count(v, "worker")))
                 info.set("queue_worker", num(p.queue_worker));
-            if (p.blocked && is_prp(v))
-                info.set("error", str("Duplicate AID or conflicting PRP assignment in local queues"));
+            if (v.has("unexpected_preference") || v.has("missing_route")) {
+                const auto *reason = v.has("missing_route") ? "missing_route" : "unexpected_preference";
+                info.set("reason", str(reason));
+                info.set("requested_preference", v.get(reason));
+                if (v.has("received_type"))
+                    info.set("received_type", v.get("received_type"));
+            }
+            if (missing_local(v, p))
+                info.set("reason", str("missing_local"));
+            if (p.blocked) {
+                info.set("reason", str("queue_conflict"));
+                info.set("error", str(is_prp(v) ? "Duplicate AID or conflicting PRP assignment in local queues"
+                                                : "Duplicate AID or conflicting ECM assignment in local queues"));
+            }
             info.set("in_queue", num(p.source_present && !p.blocked));
             info.set("stage1", num(p.first));
             info.set("stage2", num(p.second));
@@ -1022,10 +1138,9 @@ class Cycle {
                 issue.set("id", str(id));
                 issue.set("aid", v.get("aid"));
                 issue.set("state", str(tag));
-                if (v.has("error"))
-                    issue.set("error", v.get("error"));
-                if (v.has("detail"))
-                    issue.set("detail", v.get("detail"));
+                for (auto key : {"kind", "exponent", "reason", "error", "detail"})
+                    if (v.has(key))
+                        issue.set(key, v.get(key));
                 issues.items.push_back(std::move(issue));
             }
         }
@@ -1042,6 +1157,11 @@ class Cycle {
         if (!state.has("version"))
             return;
         for (auto &[key, item] : outbox().members) {
+            receipt_index.emplace(key, receipt_index.size());
+            const auto aid = item.get("aid").text();
+            const auto canonical = job_index.resolve(jobs(), aid);
+            if (aid != canonical)
+                item.set("aid", str(canonical));
             // Migrate saved simulation journals without replaying accepted or uncertain requests.
             if (item.get("kind").text() == "S1-F")
                 item.set("kind", str("F"));
@@ -1094,8 +1214,12 @@ class Cycle {
             if (operation == Operation::proofs || operation == Operation::retry_prp)
                 require(count(state, "registered") != 0, "register before retrying submissions");
             else {
-                const bool scoped = operation == Operation::communicate && !routine;
-                register_client(actions.computer || actions.progress, !scoped, actions.preferences);
+                // Inspecting assignments and reporting progress do not publish
+                // pending preference changes on an already registered computer.
+                const bool initial_cli = operation == Operation::adopt_prp && !count(state, "registered");
+                const bool maintain = routine || operation == Operation::registration ||
+                                      operation == Operation::fetch || initial_cli;
+                register_client(actions.computer || actions.progress, maintain, actions.preferences);
             }
             Json remote;
             if (operation == Operation::retry_prp) {
@@ -1136,9 +1260,10 @@ class Cycle {
                         send_results();
                 }
                 auto schedule = Schedule(c, state, now);
+                const auto unknown = pending_aids(true);
                 for (auto &[aid, job] : jobs().members) {
                     const auto phase = job.get("phase").text();
-                    if (moved.count(aid))
+                    if (phase == "accepted" || phase == "factored" || moved.count(aid))
                         continue;
                     if (!routine && !actions.progress) {
                         // Reconciliation alone only confirms newly restored assignments.
@@ -1146,13 +1271,10 @@ class Cycle {
                                     : (count(job, "worker") != worker || phase != "queued"))
                             continue;
                     }
-                    bool unknown =
-                        std::any_of(outbox().members.begin(), outbox().members.end(), [&](const auto &entry) {
-                            return entry.second.get("aid").text() == aid &&
-                                   entry.second.get("state").text() == "unknown";
-                        });
                     auto &current = schedule.progress[aid];
-                    if (unknown || (actions.progress && (!current.error.empty() || current.blocked))) {
+                    if (unknown.count(aid) ||
+                        (actions.progress && (phase == "blocked" || !current.error.empty() ||
+                                              current.blocked || missing_local(job, current)))) {
                         if (actions.progress)
                             add("skipped");
                         continue;
@@ -1198,9 +1320,10 @@ class Cycle {
         std::set<std::string> selected;
         auto listed = by_identity;
         for (auto &r : scan.rows) {
-            const auto &v = state.get("outbox").get(r.key);
+            const auto prior = receipt_index.find(r.key);
             if (!c.types.count(r.kind) || r.time < from || r.time > to ||
-                (v.has("state") && v.get("state").text() != "ready"))
+                (prior != receipt_index.end() &&
+                 outbox().members.at(prior->second).second.get("state").text() != "ready"))
                 continue;
             bool include = false;
             for (auto &identity : r.identities)
@@ -1232,7 +1355,7 @@ class Cycle {
                 stage(r, true);
         persist();
         try {
-            register_client();
+            register_client(false, false);
             send_results(&selected);
         } catch (const std::exception &e) {
             view(scan, e.what());
@@ -1247,24 +1370,28 @@ ecm_io::FileLock lock_cycle(const Config &c) {
     return ecm_io::FileLock((c.dir / "cycle").u8string(), ecm_io::FileLockDomain::Publication, 120000);
 }
 } // namespace
-Json synchronize(Config &c, Operation operation, int worker, unsigned exponent, unsigned fft_length,
-                 Communication actions) {
-    auto lock = lock_cycle(c);
+static void refresh_after_lock(Config &c) {
     // A preceding cycle may have stored its receipt in TOML while we waited.
     // Never start a queued command against an outdated transport or identity.
     if (fs::last_write_time(c.path) != c.loaded_at) {
         Config latest(c.path, c.program_directory);
         latest.check_enabled();
-        require(latest.dir == c.dir && latest.login_id() == c.login_id() &&
-                    latest.computer == c.computer,
+        require(latest.dir == c.dir && latest.login_id() == c.login_id() && latest.user == c.user &&
+                    latest.computer == c.computer && latest.options.transport == c.options.transport,
                 "PrimeNet profile changed while waiting");
         latest.stop_requested = c.stop_requested;
         c = std::move(latest);
     }
+}
+Json synchronize(Config &c, Operation operation, int worker, unsigned exponent, unsigned fft_length,
+                 Communication actions) {
+    auto lock = lock_cycle(c);
+    refresh_after_lock(c);
     return Cycle(c).run(operation, worker, exponent, fft_length, actions);
 }
 Json history(Config &c, const Range &range) {
     auto lock = lock_cycle(c);
+    refresh_after_lock(c);
     return Cycle(c).manual(range);
 }
 Json status(const Config &c) {

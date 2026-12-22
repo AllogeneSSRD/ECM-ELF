@@ -231,6 +231,24 @@ class WireTest(unittest.TestCase):
         state = self.run_cli([reply("po", w=8), reply("po", w=161)], "communicate", "--actions", "preferences")
         self.assertIn("expected 2", state["preference_error"])
 
+    def test_pref_conflicts_must_each_be_resolved(self):
+        updates = self.multi_worker([8, 161])
+        wrong = reply("po", c=1, w=8, nw=1)
+        state = self.run_cli([register()[0], updates[0], wrong, reply("po", od=8)])
+        self.assertIn("expected 2", state["preference_error"])
+        force = ("communicate", "--actions", "preferences")
+        state = self.run_cli([updates[0], reply("po", od=10)], *force)
+        self.assertIn("Worker 2", state["preference_error"])
+        self.assertTrue(all(row["status"] == "review" for row in state["workers"]))
+        self.assertNotIn("preference_error", self.run_cli(updates, *force))
+        self.run_cli([])
+
+    def test_first_contradiction_survives_lost_correction(self):
+        updates = self.multi_worker([8, 161])
+        self.run_cli([register()[0], updates[0], reply("po", w=8), reply("po", 3)], failed=True)
+        state = self.run_cli([updates[0], reply("po", od=99)], "communicate", "--actions", "preferences")
+        self.assertIn("Worker 2", state["preference_error"])
+
     def test_wrong_worker_echo_is_not_a_valid_receipt(self):
         updates = self.multi_worker([8, 161])
         updates[-1] = reply("po", c=0, w=161)
@@ -456,6 +474,12 @@ class WireTest(unittest.TestCase):
         return [json.loads(line) for line in (self.root / "proof-http.jsonl").read_text().splitlines()]
 
     def test_native_worker_proof_round_trip(self):
+        self.native_prp_round_trip(cofactor=True)
+
+    def test_plain_prp_fallback_keeps_type_one_and_uploads_proof(self):
+        self.native_prp_round_trip(cofactor=False)
+
+    def native_prp_round_trip(self, cofactor):
         if WORKER_EXE is None:
             self.skipTest("pass --worker-exe for an offline CPU worker round trip")
         base = BASE + ('log_file="ecm.log"\n[stage1]\nhardware="cpu"\nprp_cf_cache="cache"\n'
@@ -464,9 +488,11 @@ class WireTest(unittest.TestCase):
         # The HTTPS config is exclusively for the link-time fixture in run_cli.
         local = self.root / "compute.toml"
         local.write_text(base + '[primenet]\nenabled=false\ntransport="simulation"\n')
-        self.config.write_text(base + '[primenet]\nenabled=true\ntransport="https"\nwork_preference=160\n')
+        self.config.write_text(base + '[primenet]\nenabled=true\ntransport="https"\nwork_preference=160\n'
+                              'assignment_guard="normal"\n')
         self.run_cli(register(), "register")
-        job = reply("ga", k=AID, w=150, A=1, b=2, n=29, c=-1, kf="233")
+        fields = {"kf": "233"} if cofactor else {"rt": 1}
+        job = reply("ga", k=AID, w=150, A=1, b=2, n=29, c=-1, **fields)
         self.run_cli([job, reply("ap")], "fetch", "--worker", "1")
         worker = subprocess.run([WORKER_EXE, "--config", local, "--worker", "1"], cwd=self.root,
                                 capture_output=True, encoding="utf8", errors="replace", timeout=45)
@@ -489,6 +515,10 @@ class WireTest(unittest.TestCase):
         self.assertEqual([q["r"] for q in self.calls("ar")], ["150"])
         self.assertEqual(self.calls("ar")[0]["gbz"], "1")
         self.assertEqual(self.calls("ar")[0]["fftlen"], "0")
+        ar = self.calls("ar")[0]
+        self.assertEqual(ar["rt"], "5" if cofactor else "1")
+        self.assertEqual(ar["k"], AID.upper())
+        self.assertEqual("known-factors" in json.loads(ar["m"]), cofactor)
 
     def test_proof_resume_and_confirmed_result_are_independent(self):
         self.configure('auto_fetch=false\nuser_id="Fixture"')
@@ -545,7 +575,8 @@ class WireTest(unittest.TestCase):
         bad = [self.need({"0": len(data)}), self.need({"5": 1}), self.need({"0": 3, "3": 9}),
                self.need({"0": 4}, "https://mersenne.org.example.com/upload"),
                self.need({"0": 4}, "https://bad@mersenne.org/upload"),
-               self.proof_reply(status=409), self.proof_reply(FileUploaded=False)]
+               self.proof_reply(status=409), self.proof_reply(FileUploaded=False),
+               self.proof_reply(FileUploaded=" False "), self.proof_reply(FileUploaded="error")]
         for i, response in enumerate(bad):
             state = self.run_cli([response], "proofs") if i else self.run_cli([reply("ar"), response])
             self.assertEqual(state["proofs"][0]["state"], "retry")
@@ -554,6 +585,26 @@ class WireTest(unittest.TestCase):
         self.assertEqual(state["proofs"][0]["state"], "retry")
         state = self.run_cli([self.proof_reply(status=409, error_status=409)], "proofs")
         self.assertEqual(state["proofs"][0]["state"], "uploaded")
+        self.assertEqual(len(self.calls("ar")), 1)
+
+    def test_offline_prp_move_proof_follows_verified_output(self):
+        options = self.multi_worker([160, 161])
+        self.config.write_text(self.config.read_text() + '\nprp_cf_output="second"\n'
+                               'stage1_submission_file="second.json.txt"\n')
+        prp = reply("ga", k=AID, w=150, A=1, b=2, n=29, c=-1, kf="233")
+        self.run_cli([register()[0], *options, reply("ga", a=1), prp,
+                      reply("ga", a=0), reply("ap")], "recover")
+        self.queue.write_text("")
+        self.results = self.root / "second.json.txt"
+        path, data = self.make_proof(root="second", aid=AID.upper())
+        path.write_bytes(data[:-1] + b"x")
+        state = self.run_cli([reply("ar")])
+        self.assertEqual(state["proofs"][0]["state"], "review")
+        self.assertFalse((self.root / "proof-http.jsonl").exists())
+        path.write_bytes(data)
+        state = self.run_cli([self.proof_reply(error_status=409)], "proofs")
+        self.assertEqual(state["proofs"][0]["state"], "uploaded")
+        self.assertEqual(state["proofs"][0]["worker"], 2)
         self.assertEqual(len(self.calls("ar")), 1)
 
     def test_proof_output_and_file_checks(self):
@@ -619,6 +670,191 @@ class WireTest(unittest.TestCase):
         self.assertEqual((probable["pp"], probable["ph"]), ("2", "1" * 32))
         self.assertEqual([json.loads(row["m"])["status"] for row in (hit, composite, probable)], ["F", "C", "P"])
 
+    def test_conflicting_prp_results_never_share_a_receipt(self):
+        self.configure("work_preference=160\nmax_assignments=1")
+        job = reply("ga", k=AID, w=150, A=1, b=2, n=29, c=-1, kf="233")
+        self.run_cli(register() + [job, reply("ap")])
+        (self.root / "worktodo.finished.txt").write_text(self.queue.read_text())
+        self.queue.write_text("")
+        fields = {"known-factors": ["233"], "worktype": "PRP-3", "n": 29}
+        self.add(aid=AID, **fields)
+        self.add(aid=AID.upper(), status="C", res64="1" * 16, **{"residue-type": 5}, **fields)
+        for _ in range(2):
+            status = self.run_cli([])
+            self.assertEqual(status["outbox"], {"review": 2})
+            self.assertEqual([i["reason"] for i in status["issues"]], ["multiple_prp_results"] * 2)
+            self.assertEqual(status["workers"][0]["status"], "review")
+        self.assertFalse(self.calls("ar"))
+
+    def test_untracked_prp_aid_cannot_be_closed_twice(self):
+        self.run_cli(register())
+        self.add(aid=AID, worktype="PRP-3")
+        self.run_cli([reply("ar")])
+        self.add(aid=AID.upper(), worktype="PRP-3", when="2099-12-30T23:59:59Z")
+        self.assertEqual(self.run_cli([])["outbox"], {"review": 1, "accepted": 1})
+        self.assertEqual(len(self.calls("ar")), 1)
+
+    def test_guard_off_keeps_wire_format_and_exponent_checks(self):
+        updates = self.multi_worker([150, 8, 160, 161])
+        self.config.write_text(self.config.read_text().replace("auto_fetch=false",
+            'auto_fetch=true\nassignment_guard="off"\nmax_exponent=100'))
+        jobs = [reply("ga", k="1"*32, w=150, A=1, b=2, n=29, c=-1, rt=5),
+                reply("ga", k="2"*32, w=150, A=1, b=2, n=29, c=-1, rt=1, kf="233"),
+                assignment(k="3"*32, w=999), assignment(k="4"*32, n=127)]
+        status = self.run_cli([register()[0], *updates, *jobs])
+        self.assertFalse(self.calls("ap"))
+        self.assertFalse(self.queue.exists())
+        self.assertEqual([j["phase"] for j in status["jobs"]], ["blocked"] * 4)
+        self.assertTrue(all(j.get("reason") != "unexpected_preference" for j in status["jobs"]))
+
+    def test_assignment_guard_defaults_to_off_and_accepts_other_families(self):
+        self.configure("work_preference=160\nmax_assignments=1")
+        status = self.run_cli(register() + [assignment(), reply("ap")])
+        self.assertEqual(status["workers"][0]["assignment_guard"], "off")
+        self.assertEqual(status["jobs"][0]["phase"], "queued")
+        self.assertIn("ECM2=", self.queue.read_text())
+        self.assertNotIn("assignment_guard", self.config.read_text())
+        self.assertNotIn("assignment_guard", self.calls("po")[0])
+
+    def test_assignment_guard_normal_accepts_every_prp_variant_and_both_ecm_variants(self):
+        updates = self.multi_worker([150, 150, 150, 150, 8, 8, 160, 161])
+        self.config.write_text(self.config.read_text().replace("auto_fetch=false",
+                                                              'auto_fetch=true\nassignment_guard="normal"'))
+        jobs = [reply("ga", k=str(i+1)*32, w=150, A=1, b=2, n=29, c=-1, **fields)
+                for i, fields in enumerate([{}, {"dc": 1}, {"kf": "233"}, {"kf": "233", "dc": ""}])]
+        jobs += [assignment(k="5"*32), assignment(k="6"*32, kf="233"),
+                 reply("ga", k="7"*32, w=150, A=1, b=2, n=37, c=-1, dc=1), assignment(k="8"*32)]
+        responses = [register()[0], *updates]
+        for job in jobs[:-1]:
+            responses.extend([job, reply("ap")])
+        status = self.run_cli([*responses, jobs[-1]])
+        self.assertEqual([j.get("prp") for j in status["jobs"]],
+                         ["PRP", "PRPDC", "PRPCF", "PRPCF-DC", None, None, "PRPDC", None])
+        self.assertEqual([j["phase"] for j in status["jobs"]], ["queued"]*7 + ["blocked"])
+        self.assertEqual(status["jobs"][-1]["reason"], "unexpected_preference")
+        self.assertIn('PRPDC=' + "2"*32 + ',1,2,29,-1,0,0,3,1', self.queue.read_text())
+        self.assertIn('PRPDC=' + "4"*32 + ',1,2,29,-1,0,0,3,5,"233"', self.queue.read_text())
+
+    def test_assignment_guard_strict_checks_factors_dc_and_worker_overrides(self):
+        updates = self.multi_worker([5, 8, 150, 151, 160, 161, 161, 8])
+        cfg = self.config.read_text().replace("auto_fetch=false", 'auto_fetch=true\nassignment_guard="strict"')
+        cfg = cfg.replace("[worker.7]", '[worker.7]\nassignment_guard="normal"')
+        cfg = cfg.replace("[worker.8]", '[worker.8]\nassignment_guard="off"')
+        self.config.write_text(cfg)
+        jobs = [assignment(k="1"*32, kf="233"), assignment(k="2"*32)]
+        jobs += [reply("ga", k=str(i+3)*32, w=150, A=1, b=2, n=29, c=-1, **fields)
+                 for i, fields in enumerate([{"kf": "233"}, {}, {}, {"kf": "233"}, {}, {}])]
+        status = self.run_cli([register()[0], *updates, *jobs[:-1], reply("ap"), jobs[-1], reply("ap")])
+        self.assertEqual([w["assignment_guard"] for w in status["workers"]], ["strict"]*6 + ["normal", "off"])
+        self.assertEqual([j["phase"] for j in status["jobs"]], ["blocked"]*6 + ["queued"]*2)
+        self.assertEqual([req["c"] for req in self.calls("ap")], ["6", "7"])
+        self.assertEqual(status["summary"]["blocked"], 6)
+        self.assertEqual(status["summary"]["fetched"], 2)
+
+    def test_assignment_guard_relax_and_reconcile_then_tighten(self):
+        self.configure('work_preference=161\nassignment_guard="strict"\nmax_assignments=1')
+        job = reply("ga", k=AID, w=150, A=1, b=2, n=29, c=-1, kf="233")
+        self.run_cli(register()+[job])
+        self.assertFalse(self.queue.exists())
+        self.configure('work_preference=161\nassignment_guard="normal"\nmax_assignments=1')
+        state = self.run_cli([reply("ga", a=1), job, reply("ap")], "communicate", "--actions", "reconcile")
+        self.assertEqual(state["jobs"][0]["prp"], "PRPCF")
+        self.configure('work_preference=161\nassignment_guard="strict"\nmax_assignments=1')
+        self.assertEqual(self.run_cli([])["jobs"][0]["phase"], "queued")
+        self.assertEqual(len(self.calls("po")), 1)
+        self.assertEqual(self.queue.read_text().count(AID.upper()), 1)
+
+    def test_guard_after_lost_assignment_reply(self):
+        self.configure('work_preference=161\nassignment_guard="strict"')
+        self.run_cli(register() + [{"t": "ga", "after": True}], failed=True)
+        # The original request was for a double-check, even if the preference
+        # changed before the client recovered the lost response.
+        self.configure('work_preference=160\nassignment_guard="strict"')
+        job = reply("ga", k=AID, w=150, A=1, b=2, n=29, c=-1, kf="233")
+        status = self.run_cli([reply("ga", a=1), job], "communicate", "--actions", "reconcile")
+        self.assertEqual(status["jobs"][0]["reason"], "unexpected_preference")
+        self.assertEqual(status["jobs"][0]["requested_preference"], 161)
+        self.assertFalse(self.calls("ap"))
+        self.assertFalse(self.queue.exists())
+
+    def test_unexpected_new_assignment_keeps_aid_out_of_queue(self):
+        updates = self.multi_worker([161, 160])
+        self.config.write_text(self.config.read_text().replace("auto_fetch=false",
+                                                              'auto_fetch=true\nassignment_guard="strict"'))
+        single = reply("ga", k=AID, w=150, A=1, b=2, n=29, c=-1, kf="233", dc=0)
+        ecm = assignment(k=OTHER)
+        state = self.run_cli([register()[0], *updates, single, ecm])
+        self.assertEqual([w["status"] for w in state["workers"]], ["review", "review"])
+        self.assertEqual([j["phase"] for j in state["jobs"]], ["blocked", "blocked"])
+        self.assertTrue(all("work_preference" in j["error"] for j in state["jobs"]))
+        self.assertEqual([j["reason"] for j in state["jobs"]], ["unexpected_preference"] * 2)
+        self.assertEqual(state["summary"]["blocked"], 2)
+        self.assertNotIn("fetched", state["summary"])
+        self.assertFalse(self.queue.exists())
+        self.assertFalse(self.calls("ap"))
+        self.run_cli([])
+        self.assertEqual(len(self.calls("ga")), 2)
+        # After correcting the preferences, explicit reconciliation must
+        # revalidate the exact same server allocations before queuing.
+        self.multi_worker([160, 5])
+        self.config.write_text(self.config.read_text().replace("[primenet]", '[primenet]\nassignment_guard="strict"'))
+        state = self.run_cli([reply("ga", a=1), single, reply("ga", a=1), ecm,
+                              reply("ap"), reply("ap")], "communicate", "--actions", "reconcile")
+        self.assertEqual([j["phase"] for j in state["jobs"]], ["queued", "queued"])
+        self.assertEqual(self.queue.read_text().count(AID.upper()), 1)
+        self.assertEqual(self.queue.read_text().count(OTHER), 1)
+
+    def test_ecm_aid_case_is_shared_between_queue_result_and_recovery(self):
+        self.configure("max_assignments=1")
+        self.run_cli(register() + [assignment(), reply("ap")])
+        self.queue.write_text(self.queue.read_text().replace(AID, AID.upper()))
+        self.add(aid=AID.upper())
+        status = self.run_cli([])
+        self.assertEqual(status["jobs"][0]["in_queue"], 1)
+        self.assertFalse(self.calls("ar"))
+        state = self.run_cli([reply("ga", a=1), assignment(k=AID.upper())],
+                             "communicate", "--actions", "reconcile")
+        self.assertEqual(state["summary"]["matched"], 1)
+        self.assertEqual(len(state["jobs"]), 1)
+        self.queue.write_text("")
+        (self.root / "worktodo.finished.txt").write_text(
+            f'ECMSTAGE2={AID.upper()},1,2,127,-1,"s.save",0,0,4\n')
+        state = self.run_cli([reply("ar"), reply("ga", 40)])
+        self.assertEqual(state["jobs"], [])
+        self.assertEqual([(r["k"], r["d"]) for r in self.calls("ar")], [(AID, "1")])
+
+    def test_missing_local_ecm_does_not_reset_server_progress(self):
+        self.configure("max_assignments=1")
+        self.run_cli(register() + [assignment(), reply("ap")])
+        original = self.queue.read_text()
+        self.queue.write_text("")
+        status = self.run_cli([register()[0]], "communicate", "--actions", "progress")
+        self.assertEqual(status["summary"]["skipped"], 1)
+        self.assertEqual(status["jobs"][0]["reason"], "missing_local")
+        self.assertEqual(len(self.calls("ap")), 1)
+        self.queue.write_text(original)
+        status = self.run_cli([register()[0], reply("ap")], "communicate", "--actions", "progress")
+        self.assertNotIn("reason", status["jobs"][0])
+        self.assertEqual(status["summary"]["progress"], 1)
+
+    def test_conflicting_ecm_never_reports_or_refills(self):
+        self.configure("max_assignments=2")
+        self.run_cli(register() + [assignment(), reply("ap")])
+        journal = self.data / "state.json"
+        state = json.loads(journal.read_text())
+        state["jobs"][AID]["checked"] = 1
+        journal.write_text(json.dumps(state))
+        original = self.queue.read_text()
+        self.queue.write_text(original.replace(",127,", ",131,"))
+        for args in [(), ("progress", "--worker", "1")]:
+            status = self.run_cli([], *args)
+            self.assertEqual(status["workers"][0]["status"], "review")
+            self.assertEqual(status["jobs"][0]["reason"], "queue_conflict")
+        self.assertEqual(len(self.calls("ap")), 1)
+        self.queue.write_text(original)
+        self.run_cli([reply("ap")], "progress", "--worker", "1")
+        self.assertEqual(len(self.calls("ap")), 2)
+
     def test_progress_uses_original_worker_and_is_rate_limited(self):
         self.configure("max_assignments=1")
         self.run_cli(register() + [assignment(), reply("ap")])
@@ -651,6 +887,51 @@ class WireTest(unittest.TestCase):
         self.assertFalse(state["outbox"])
         self.assertEqual(old, (simulated / "state.json").read_bytes())
         self.assertFalse(self.calls("ar"))
+
+    def test_all_preference_codes_have_gui_labels_and_wire_coverage(self):
+        root = Path(__file__).resolve().parents[2]
+        options = json.loads((root / "config/ecm_options.json").read_text(encoding="utf8"))["options"]
+        codes = next(o["values"] for o in options if o["key"] == "work_preference")
+        for lang in ("english", "chineseSimplified"):
+            labels = (root / f"src/ecm/application/gui_v2/localization/{lang}.xml").read_text(encoding="utf8")
+            for code in codes:
+                self.assertIn(f'id="pn.pref{code}"', labels)
+        updates = self.multi_worker(codes)
+        self.config.write_text(self.config.read_text().replace("auto_fetch=false",
+                                                             'auto_fetch=true\nassignment_guard="strict"'))
+        jobs = {5: assignment(k="1" * 32), 8: assignment(k="2" * 32, kf="233"),
+                150: reply("ga", k="5" * 32, w=150, A=1, b=2, n=31, c=-1),
+                151: reply("ga", k="6" * 32, w=150, A=1, b=2, n=41, c=-1, dc=1, rt=1),
+                160: reply("ga", k="3" * 32, w=150, A=1, b=2, n=29, c=-1, kf="233", dc=0),
+                161: reply("ga", k="4" * 32, w=150, A=1, b=2, n=37, c=-1, kf="223", dc="")}
+        responses = [register()[0], *updates]
+        for code in codes:
+            responses.extend([jobs[code], reply("ap")])
+        status = self.run_cli(responses)
+        self.assertEqual([int(call["w"]) for call in self.calls("po")], codes)
+        self.assertEqual([job["phase"] for job in status["jobs"]], ["queued"] * len(codes))
+        self.assertEqual([job.get("prp") for job in status["jobs"]],
+                         [None, None, "PRP", "PRPDC", "PRPCF", "PRPCF-DC"])
+
+    def test_first_assignment_check_defers_preference_publication(self):
+        listed = self.run_cli([register()[0], reply("ga", a=0)], "assignments", "--worker", "1")
+        self.assertEqual(listed["workers"][0]["preference_status"], "pending")
+        self.assertFalse(self.calls("po"))
+        self.run_cli([reply("po")])
+
+    def test_scoped_cli_and_history_leave_changed_preferences_pending(self):
+        self.add(n=23, when=FROM)
+        self.run_cli(register())
+        self.configure("auto_fetch=false\nwork_preference=161")
+        listed = self.run_cli([reply("ga", a=0)], "assignments", "--worker", "1")
+        self.assertEqual(listed["workers"][0]["preference_status"], "pending")
+        self.run_cli([], "progress", "--worker", "1")
+        args = ("history", "--from", FROM, "--to", TO)
+        selection = self.run_cli([], *args)
+        self.run_cli([reply("ar")], *args, "--confirm", selection["token"])
+        self.assertEqual([r["w"] for r in self.calls("po")], ["8"])
+        self.run_cli([reply("po", w=161)])
+        self.assertEqual([r["w"] for r in self.calls("po")], ["8", "161"])
 
     def test_setup_and_manual_confirmation(self):
         self.configure(mode="simulation")
@@ -754,6 +1035,20 @@ class WireTest(unittest.TestCase):
         self.assertFalse(self.calls("ar"))
         self.assertFalse(self.calls("ap"))
         self.assertFalse(self.calls("ga"))
+
+    def test_refresh_owner_mismatch_invalidates_existing_registration(self):
+        self.run_cli(register())
+        owner = reply("uc", g=GUID, u="ANONYMOUS", cn="Mock", od=1)
+        self.run_cli([owner], "communicate", "--actions", "computer", failed=True)
+        journal = json.loads((self.data / "state.json").read_text())
+        self.assertFalse(journal["registered"])
+        self.assertEqual(journal["guid"], GUID)
+        self.run_cli([], "proofs", failed=True)
+        self.add(status="F", stage=1, factors=["233"])
+        self.run_cli([owner], failed=True)
+        self.assertFalse(self.calls("ar"))
+        self.run_cli(register() + [reply("ar")])
+        self.assertEqual(len(self.calls("ar")), 1)
 
     def test_incomplete_registration_preserves_provisional_id(self):
         for changes, reason in [({"g": "bad"}, "GUID"), ({"u": ""}, "account ID"),

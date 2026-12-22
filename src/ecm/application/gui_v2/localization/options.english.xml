@@ -12,12 +12,13 @@
       <Item id="option_primenet_auto_upload" name="Report new eligible JSON results over the selected transport." />
       <Item id="option_primenet_auto_upload_proofs" name="Upload verified PRP proof files after the corresponding JSON result is accepted. Requires auto_upload and PRP. Keep local files after upload." />
       <Item id="option_primenet_proof_chunk_mib" name="Maximum proof upload chunk size in MiB." />
-      <Item id="option_primenet_prp_checkin_minutes" name="Report advancing PRPCF work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours." />
+      <Item id="option_primenet_prp_checkin_minutes" name="Report advancing PRP work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours." />
       <Item id="option_primenet_upload_types" name="F reports factors from either stage. NF reports Stage2 only. PRP includes C and P. Add S1-NF for Stage1 no-factor results. An empty array disables all types." />
       <Item id="option_primenet_computer_guid" name="Computer GUID confirmed by PrimeNet after HTTPS registration. Managed by the client. Keep the GUID and the matching state directory private." />
       <Item id="option_primenet_last_sync_utc" name="Last successful synchronization in UTC, maintained by the client." />
       <Item id="option_primenet_keep_running" name="Leave synchronization running after closing the GUI." />
-      <Item id="option_primenet_work_preference" name="5 and 8 select ECM on small Mersennes and cofactors. 160 selects PRPCF, 161 selects PRPCF-DC." />
+      <Item id="option_primenet_work_preference" name="5 and 8 select ECM on small Mersennes and cofactors. 150/151 select first or double-check PRP, 160/161 first or double-check cofactor PRP." />
+      <Item id="option_primenet_assignment_guard" name="Check new assignments against work_preference. off accepts any supported work, normal requires the same family (ECM or PRP), strict also matches known-factor presence and PRP double-check status." />
       <Item id="option_primenet_min_exponent" name="Lower exponent limit for new assignments, zero omits it." />
       <Item id="option_primenet_max_exponent" name="Upper exponent limit for new assignments, zero omits it." />
       <Item id="option_primenet_ecm_bounds_multiplier" name="Multiply assigned B1 before mapping. Up to three decimal places. B2 is delegated to Stage2." />

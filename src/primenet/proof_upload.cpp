@@ -40,10 +40,21 @@ Verified verify(const Config &c, const Json &record, const std::function<void()>
     const uint64_t size = header.size() + (power + 1) * ((p + 7) / 8);
     bool found = false;
     std::set<fs::path> seen;
+    // A PRP may have moved and finished while offline. The journal's worker
+    // is a hint, but the submission file and the full proof must both match.
+    const auto source = proof.get("source").text();
+    const auto preferred = count(proof, "worker");
+    std::vector<const Worker *> candidates;
     for (const auto &w : c.workers) {
-        if (w.submission != proof.get("source").text() ||
-            (proof.has("worker") && count(proof, "worker") != w.number))
+        if (w.submission != source)
             continue;
+        if (w.number == preferred)
+            candidates.insert(candidates.begin(), &w);
+        else
+            candidates.push_back(&w);
+    }
+    for (const auto *candidate : candidates) {
+        const auto &w = *candidate;
         const auto path = w.prp_output / (id + "-3") / (id + ".proof");
         if (!seen.insert(path).second)
             continue;
@@ -147,9 +158,9 @@ Json exchange(const HttpRequest &request, bool init) {
         throw ProofError("proof service rejected request");
     if (result.has("FileUploaded")) {
         const auto &done = result.get("FileUploaded");
+        const auto value = ecm_config::lower(trim(done.text()));
         if (result.has("need") ||
-            (done.dump() != "true" && done.text() != "1" &&
-             !(done.type == 's' && !done.text().empty() && done.text() != "0" && done.text() != "false")))
+            (done.dump() != "true" && value != "1" && value != "true"))
             throw ProofError("ambiguous proof receipt");
         return {};
     }

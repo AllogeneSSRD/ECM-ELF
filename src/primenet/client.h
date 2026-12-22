@@ -1,4 +1,5 @@
 #pragma once
+#include "work_preference.h"
 #include "ecm/application/gui/toml_file.h"
 #include "ecm/io/results.h"
 #include "io/files.h"
@@ -52,6 +53,30 @@ inline std::string id(const std::string &bytes) { return std::to_string(ecm_io::
 inline void save(const fs::path &path, const Json &v) { ecm_io::write_atomic(path, v.dump() + "\n"); }
 std::string utc(std::string s);
 bool hex(const std::string &, size_t);
+// AID spelling can differ between a v5 response, a copied queue line and
+// result JSON. Keep the first journal spelling for persistence and requests.
+// Store offsets so later appends cannot invalidate previously indexed jobs.
+class AssignmentIndex {
+    std::map<std::string, size_t> offsets;
+  public:
+    explicit AssignmentIndex(const Json &jobs) {
+        for (const auto &entry : jobs.members)
+            add(entry.first);
+    }
+    void add(const std::string &aid) {
+        require(offsets.emplace(ecm_prpcf::upper(aid), offsets.size()).second,
+                "duplicate PrimeNet assignment ID in journal");
+    }
+    const auto *find(const Json &jobs, const std::string &aid) const {
+        const auto it = offsets.find(ecm_prpcf::upper(aid));
+        return it == offsets.end() ? nullptr : &jobs.members.at(it->second);
+    }
+    std::string resolve(const Json &jobs, const std::string &aid) const {
+        const auto *item = find(jobs, aid);
+        return item ? item->first : aid;
+    }
+};
+
 struct Worker {
     int number = 1;
     Options options;
@@ -85,6 +110,7 @@ struct Config {
     const std::string &login_id() const { return options.user_id.empty() ? user : options.user_id; }
     void check_enabled() const;
     const Worker &worker(int n) const;
+    bool has_ecm_route(const Worker &) const;
 };
 struct Plan {
     Ecm2Task original;
@@ -94,7 +120,9 @@ struct Plan {
     Json json() const;
 };
 Plan plan(const Worker &, const std::string &);
-inline bool prp_preference(int pref) { return pref == 160 || pref == 161; }
+AssignmentKind assignment_kind(const Fields &);
+std::string assignment_key(const Fields &);
+std::string assignment_line(const Fields &, const std::string &key, AssignmentKind);
 inline bool is_prp(const Json &job) { return job.has("prp"); }
 Json assignment_plan(const Worker &, const std::string &);
 Json preview(const Worker &, std::istream &);

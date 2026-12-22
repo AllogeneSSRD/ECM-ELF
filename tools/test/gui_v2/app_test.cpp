@@ -1498,7 +1498,7 @@ int main(int argc,char** argv){
     assert(argc==2||argc==3);const auto root=fs::absolute(argv[1]);assert(!fs::exists(root));fs::create_directories(root);
     {
         const auto path=root/"primenet.toml";
-        {std::ofstream config(path);config<<"config_version=4\n[shared]\nuser='fixture'\ncomputer='local'\n[primenet]\nuser_id='sample-login'\nenabled=false\nauto_upload_proofs=false\nproof_chunk_mib=3\nprp_checkin_minutes=9\n";}
+        {std::ofstream config(path);config<<"config_version=4\n[shared]\nuser='fixture'\ncomputer='local'\n[primenet]\nuser_id='sample-login'\nenabled=false\nauto_upload_proofs=false\nproof_chunk_mib=3\nprp_checkin_minutes=9\nassignment_guard='normal'\n";}
         auto* context=ImGui::CreateContext();
         auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1100,900};io.DeltaTime=1.f/60;
         io.BackendFlags|=ImGuiBackendFlags_RendererHasTextures;
@@ -1507,6 +1507,29 @@ int main(int argc,char** argv){
         auto panel=std::make_unique<ecmgui_v2::App>(preferences,stdout);
         assert(panel->load_config(path.u8string()));
         panel->tick();
+        ecmgui_v2::PrimeNetPanel history;
+        history.action = "history";
+        history.accept_reply(ecm_results::json::parse(R"({"count":1,"token":"17"})"));
+        assert(history.token == "17");
+        history.action = "confirm";
+        history.accept_reply(ecm_results::json::parse(R"({"error":"busy"})"));
+        assert(history.token == "17");
+        history.accept_reply(ecm_results::json::parse(R"({"summary":{"results":1}})"));
+        assert(history.token.empty() && !history.selection.has("count"));
+        assert(history.summary.get("results").text() == "1");
+
+        // Model a runner holding its lease past several UI ticks, including
+        // startup before its named stop event becomes available.
+        const auto pid = GetCurrentProcessId();
+        const auto event_name = L"Local\\ECM_ELF_PrimeNet_" + std::to_wstring(pid);
+        ecmgui_v2::PrimeNetShutdown shutdown{CreateEventW(nullptr, TRUE, FALSE, nullptr), pid};
+        assert(shutdown.process && !shutdown.poll());
+        HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, event_name.c_str());
+        assert(stop && !shutdown.poll() && WaitForSingleObject(stop, 0) == WAIT_OBJECT_0);
+        assert(!shutdown.poll() && shutdown.process);
+        assert(SetEvent(shutdown.process) && shutdown.poll() && !shutdown.process);
+        CloseHandle(stop);
+
         bool connect_visible=false,connect_disabled=false;
         const auto frame=[&](const char* activate){
             ImGui::NewFrame();ImGui::SetNextWindowSize({780,700});
@@ -1568,6 +1591,7 @@ int main(int argc,char** argv){
             assert(panel->config.get("primenet","auto_upload_proofs")=="false");
             assert(panel->config.get("primenet","proof_chunk_mib")=="3");
             assert(panel->config.get("primenet","prp_checkin_minutes")=="9");
+            assert(panel->config.get("primenet","assignment_guard")=="normal");
             assert(panel->config.get("shared","user")=="fixture");
             for(int i=0;i<100&&!fs::exists(simulator/"status.json");++i)Sleep(50);
             const auto status=ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
@@ -1623,6 +1647,7 @@ int main(int argc,char** argv){
             const auto latest = ecm_results::json::parse(ecm_io::read_file(simulator/"status.json"));
             const auto& row = latest.get("workers").items.at(0);
             assert(row.has("worktodo_tasks"));
+            assert(row.get("assignment_guard").text() == "normal");
             assert(row.get("work_preference").text() == "8" && row.get("last_preference").text() == "8");
             assert(row.get("preference_status").text() == "synced");
             Sleep(100);panel->tick();frame("pn.disable");frame(nullptr);

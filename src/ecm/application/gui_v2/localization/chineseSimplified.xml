@@ -13,6 +13,14 @@
       <Item id="pn.work_preference" name="任务偏好" />
       <Item id="pn.pref5" name="5 · 小梅森数 ECM" />
       <Item id="pn.pref8" name="8 · 余因子 ECM" />
+      <Item id="pn.assignment_guard" name="异常领取保护" />
+      <Item id="pn.guard_off" name="关闭 · 接受所有受支持的任务" />
+      <Item id="pn.guard_normal" name="一般 · 同类任务" />
+      <Item id="pn.guard_strict" name="严格 · 完全匹配" />
+      <Item id="pn.guard_hint" name="一般模式下，普通 PRP、余因子 PRP 的首测和复核可互相接收，ECM 不限有无已知因子。严格模式还要求有无已知因子、首测或复核一致。已入队任务不受影响。" />
+      <Item id="pn.received_type" name="实际领取" />
+      <Item id="pn.pref150" name="150 · 普通 PRP 首测" />
+      <Item id="pn.pref151" name="151 · 普通 PRP 复核" />
       <Item id="pn.pref160" name="160 · PRPCF 首测" />
       <Item id="pn.pref161" name="161 · PRPCF-DC 复核" />
       <Item id="pn.factored" name="因子已报，保留 AID" />
@@ -40,9 +48,9 @@
       <Item id="prp.fold_only" name="仅折叠" />
       <Item id="prp.verify" name="校验证明" />
       <Item id="prp.complete" name="证明已校验" />
-      <Item id="pn.prp_sampling" name="等待 PRPCF 速度样本" />
+      <Item id="pn.prp_sampling" name="等待 PRP 速度样本" />
       <Item id="pn.proof_chunk_mib" name="proof 分块上限（MiB）" />
-      <Item id="pn.prp_checkin_minutes" name="PRPCF 进度上报间隔（分钟）" />
+      <Item id="pn.prp_checkin_minutes" name="PRP 进度上报间隔（分钟）" />
       <Item id="pn.upload_proofs" name="PRP 结果获接收后自动上传 proof，保留本地文件" />
       <Item id="pn.retry_proofs" name="重试 proof" />
       <Item id="pn.proofs" name="PRP 证明文件" />
@@ -53,7 +61,7 @@
       <Item id="pn.proof_review" name="校验异常" />
       <Item id="pn.eta" name="预计完成还需" />
       <Item id="pn.checkin_hours" name="上报间隔（小时）" />
-      <Item id="pn.plan" name="新领的 ECM 任务使用保存的 B1 规则，B2 设为 0。PRPCF 任务保留原参数。" />
+      <Item id="pn.plan" name="新领的 ECM 任务使用保存的 B1 规则，B2 设为 0。PRP 任务保留原参数。" />
       <Item id="pn.range_error" name="请按 YYYY-MM-DDTHH:MM:SSZ 输入两个时间。" />
       <Item id="pn.invalid_settings" name="请检查指数范围、曲线数上下限及 B1 正整数递增列表。" />
       <Item id="pn.saved" name="设置已保存" />
@@ -91,6 +99,7 @@
       <Item id="pn.limits_help" name="这里设置全局默认值，TOML 中的 worker 覆盖优先。先乘 B1 倍率，再选最近的合规档位。B2 由 worker 决定。" />
       <Item id="pn.normal" name="F 包含两个阶段的因子，均按无分配结果提交。NF 仅含 Stage2，PRP 包含 P 和 C。默认关闭 Stage1 NF。" />
       <Item id="pn.running" name="同步进程运行中" />
+      <Item id="pn.restarting" name="正在等待原同步进程退出，随后自动重启…" />
       <Item id="pn.idle" name="同步进程已停止" />
       <Item id="pn.start" name="启动同步进程" />
       <Item id="pn.communication" name="手动 PrimeNet 通信" />
@@ -129,7 +138,7 @@
       <Item id="pn.reconcile_hint" name="核对本机各 Worker 的服务器分配，恢复遗漏任务。单独核对时不补领新任务或上传结果。" />
       <Item id="pn.pending_proofs" name="待上传证明" />
       <Item id="pn.assigned" name="已领任务" />
-      <Item id="pn.count_skipped" name="因冲突或回执不明跳过" />
+      <Item id="pn.count_skipped" name="已跳过进度上报的任务" />
       <Item id="pn.sync_hint" name="按当前配置检查结果、证明、进度和补领。未到期的进度不会强制重发。" />
       <Item id="pn.update_preferences" name="更新 Worker 工作偏好" />
       <Item id="pn.preferences_hint" name="强制重发所有 Worker 的有效偏好。单独执行时不领取任务、不上报进度、不上传结果或证明。" />
@@ -191,6 +200,17 @@
       <Item id="pn.pending_results" name="待发送" />
       <Item id="pn.excluded" name="未选类型" />
       <Item id="pn.invalid" name="无效" />
+      <Item id="pn.job_new" name="等待服务器确认" />
+      <Item id="pn.job_confirmed" name="已确认，等待写入队列" />
+      <Item id="pn.job_queued" name="已写入本地队列" />
+      <Item id="pn.receipt_unknown" name="回执不明，已暂停重发" />
+      <Item id="pn.receipt_denied" name="服务器已拒绝结果" />
+      <Item id="pn.reason_multiple_prp_results" name="同一 AID 有多份 PRP 结果，已暂停提交。请核对原始结果。" />
+      <Item id="pn.reason_assignment_mismatch" name="结果与未结分配不匹配，请核对 AID 和任务参数。" />
+      <Item id="pn.reason_missing_route" name="收到的 ECM 任务缺少 Stage2 接收方。检查交接方式和接收 Worker 后，执行「核对已领任务」。" />
+      <Item id="pn.reason_unexpected_preference" name="领取类型与工作偏好不符。检查该 Worker 的偏好或异常领取保护后，执行「核对已领任务」。" />
+      <Item id="pn.reason_missing_local" name="本地未找到任务、交接或完成记录。请检查队列和文件路径，进度上报已暂停。" />
+      <Item id="pn.reason_queue_conflict" name="队列中有重复或冲突的任务，请检查 AID、所属 Worker 和任务参数。" />
       <Item id="pn.issues" name="需核对" />
       <Item id="pn.exe" name="请将配套的 ecm.exe 放到 GUI 所在目录。" />
       <Item id="pn.failed" name="同步进程已退出。请检查工作流配置及是否已有独立同步进程。" />

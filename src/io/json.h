@@ -2,9 +2,11 @@
 #include <algorithm>
 #include <cctype>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -249,12 +251,22 @@ class Reader {
                 ++p;
                 return v;
             }
+            // Small result objects need no extra allocation. Large journal
+            // objects (jobs and outbox) would scan all prior keys per entry.
+            // Keep members ordered and still reject every duplicate.
+            std::optional<std::unordered_set<std::string>> keys;
             for (;;) {
                 ws();
                 std::string key;
                 if (object) {
                     key = string();
-                    if (v.has(key))
+                    if (!keys && v.members.size() == 64) {
+                        keys.emplace();
+                        keys->reserve(128);
+                        for (const auto& entry : v.members)
+                            keys->insert(entry.first);
+                    }
+                    if (keys ? !keys->insert(key).second : v.has(key))
                         fail();
                     ws();
                     if (p == s.size() || s[p++] != ':')
@@ -262,7 +274,7 @@ class Reader {
                 }
                 auto child = value(depth + 1);
                 if (object)
-                    v.members.emplace_back(key, std::move(child));
+                    v.members.emplace_back(std::move(key), std::move(child));
                 else
                     v.items.push_back(std::move(child));
                 ws();

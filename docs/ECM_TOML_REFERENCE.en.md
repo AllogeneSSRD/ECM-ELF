@@ -2044,6 +2044,16 @@ independent gives each CUDA Stage2 slot a workspace. leased lets the second slot
 
 ## [primenet]
 
+### assignment_guard
+
+```toml
+assignment_guard = "off"
+```
+
+Type `string` · Range `[off|normal|strict]` · Worker override `[worker.N] assignment_guard` · Level `advanced`.
+
+Check new assignments against work_preference. off accepts any supported work, normal requires the same family (ECM or PRP), strict also matches known-factor presence and PRP double-check status.
+
 ### auto_fetch
 
 ```toml
@@ -2276,7 +2286,7 @@ prp_checkin_minutes = 60
 
 Type `int` · Range `[5..1440]` · Worker override `not supported` · Level `advanced`.
 
-Report advancing PRPCF work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours.
+Report advancing PRP work at this interval in minutes, never less often than checkin_hours. Idle work uses checkin_hours.
 
 ### stage2_backlog_hours
 
@@ -2334,9 +2344,9 @@ Local work target in hours. Refill below half. Zero uses only the count limit.
 work_preference = 8
 ```
 
-Type `int` · Range `[5|8|160|161]` · Worker override `[worker.N] work_preference` · Level `advanced`.
+Type `int` · Range `[5|8|150|151|160|161]` · Worker override `[worker.N] work_preference` · Level `advanced`.
 
-5 and 8 select ECM on small Mersennes and cofactors. 160 selects PRPCF, 161 selects PRPCF-DC.
+5 and 8 select ECM on small Mersennes and cofactors. 150/151 select first or double-check PRP, 160/161 first or double-check cofactor PRP.
 
 ## [gui]
 

@@ -1,5 +1,6 @@
 #include "../app.h"
 #include "primenet/registration.h"
+#include "primenet/work_preference.h"
 #include "../ui/i18n.h"
 #include "../ui/presentation.h"
 #include "../ui/worker_presentation.h"
@@ -16,6 +17,7 @@ const char *types[] = {"F", "NF", "PRP", "S1-NF"};
 const ecm_config::PrimeNetValues initial;
 const std::pair<const char *, std::string> defaults[] = {
     {"work_preference", std::to_string(initial.work_preference)},
+    {"assignment_guard", initial.assignment_guard},
     {"min_exponent", std::to_string(initial.min_exponent)},
     {"max_exponent", std::to_string(initial.max_exponent)},
     {"ecm_bounds_multiplier", std::to_string(initial.ecm_bounds_multiplier)},
@@ -129,6 +131,11 @@ void App::start_primenet(const std::string &action) {
     bool background = action == "run";
     if ((background ? p.runner : p.command) || config_path.empty())
         return;
+    if (background) {
+        p.restart_pending = !primenet_shutdown_.poll();
+        if (p.restart_pending)
+            return;
+    }
     p.error.clear();
     const bool zh = state.ui_language == "zh";
     try {
@@ -196,26 +203,50 @@ void App::start_primenet(const std::string &action) {
         p.error = e.what();
     }
 }
+bool PrimeNetShutdown::poll() {
+    if (!process)
+        return true;
+    if (WaitForSingleObject(process, 0) != WAIT_TIMEOUT) {
+        close_handle(process);
+        pid = 0;
+        return true;
+    }
+    // The child may not have created its event yet. Retry on the next tick.
+    if (pid) {
+        const auto name = L"Local\\ECM_ELF_PrimeNet_" + std::to_wstring(pid);
+        if (auto event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name.c_str())) {
+            if (SetEvent(event))
+                pid = 0;
+            CloseHandle(event);
+        }
+    }
+    return false;
+}
+
+void PrimeNetShutdown::finish() {
+    for (int i = 0; i < 20 && !poll() && pid; ++i)
+        Sleep(10);
+    if (process)
+        WaitForSingleObject(process, 1500);
+    close_handle(process);
+}
+
 void App::stop_primenet(bool exiting) {
     auto &p = primenet;
+    p.restart_pending = false;
     if (p.runner && !(exiting && truth(config.get("primenet", "keep_running")))) {
-        auto eventName = L"Local\\ECM_ELF_PrimeNet_" + std::to_wstring(p.pid);
-        for (int i = 0; i < 20 && WaitForSingleObject(p.runner, 0) == WAIT_TIMEOUT; ++i) {
-            auto event = OpenEventW(EVENT_MODIFY_STATE, FALSE, eventName.c_str());
-            if (event) {
-                SetEvent(event);
-                CloseHandle(event);
-                break;
-            }
-            Sleep(10);
-        }
-        WaitForSingleObject(p.runner, 1500);
+        primenet_shutdown_ = {p.runner, p.pid};
+        p.runner = nullptr;
+        primenet_shutdown_.poll();
     }
+    if (exiting)
+        primenet_shutdown_.finish();
     close_handle(p.runner);
     close_handle(p.command);
 }
 void App::tick_primenet(unsigned long long now) {
     auto &p = primenet;
+    const bool stopped = primenet_shutdown_.poll();
     if (config_path.empty())
         return;
     try {
@@ -224,6 +255,8 @@ void App::tick_primenet(unsigned long long now) {
             if (p.enabled)
                 start_primenet("run");
         }
+        if (p.restart_pending && p.enabled && stopped)
+            start_primenet("run");
         if (p.runner && WaitForSingleObject(p.runner, 0) != WAIT_TIMEOUT) {
             close_handle(p.runner);
             p.error = ui::text("pn.failed", state.ui_language == "zh");
@@ -235,20 +268,7 @@ void App::tick_primenet(unsigned long long now) {
             auto data = ecm_results::json::parse(ecm_io::read_file(path));
             std::error_code ignored;
             fs::remove(path, ignored);
-            if (data.has("error"))
-                p.error = data.get("error").text();
-            else if (data.has("summary"))
-                p.summary = data.get("summary");
-            else if (p.action == "preview")
-                p.plans = std::move(data);
-            else if (p.action == "history") {
-                p.selection = std::move(data);
-                if (p.selection.get("count").text() != "0")
-                    p.token = p.selection.get("token").text();
-            } else if (p.action == "confirm") {
-                p.selection = {};
-                p.token.clear();
-            }
+            p.accept_reply(std::move(data));
         }
         if (now >= p.refresh && p.enabled) {
             p.refresh = now + 2000;
@@ -322,6 +342,7 @@ void App::draw_primenet(bool zh) {
             p.error.clear();
             p.token.clear();
             p.status = {};
+            p.summary = {};
             p.selection = {};
             read_settings(p, config);
             if (enable)
@@ -371,24 +392,39 @@ void App::draw_primenet(bool zh) {
                 auto &value = p.options[key];
                 auto label = tr((std::string("pn.") + key).c_str());
                 ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.48f);
-                if (std::string(key) == "ecm_b1_map" || std::string(key) == "ecm_b1_fallback" ||
-                    std::string(key) == "work_preference") {
+                const std::string_view name = key;
+                if (name == "ecm_b1_map" || name == "ecm_b1_fallback" ||
+                    name == "work_preference" || name == "assignment_guard") {
                     auto caption = [&](const char *choice) {
-                        return std::string_view(key) == "work_preference"
-                                   ? tr((std::string("pn.pref") + choice).c_str())
-                                   : choice;
+                        if (name == "work_preference")
+                            return tr((std::string("pn.pref") + choice).c_str());
+                        if (name == "assignment_guard")
+                            return tr((std::string("pn.guard_") + choice).c_str());
+                        return choice;
                     };
                     if (ImGui::BeginCombo(label, caption(value.c_str()))) {
-                        auto choices = std::string(key) == "ecm_b1_map"
-                                           ? std::vector<const char *>{"builtin", "custom", "off"}
-                                       : std::string(key) == "work_preference"
-                                           ? std::vector<const char *>{"5", "8", "160", "161"}
-                                           : std::vector<const char *>{"builtin", "keep"};
-                        for (auto choice : choices)
-                            if (ImGui::Selectable(caption(choice), value == choice))
+                        auto select = [&](const std::string &choice) {
+                            if (ImGui::Selectable(caption(choice.c_str()), value == choice))
                                 value = choice;
+                        };
+                        if (name == "work_preference") {
+                            for (const auto &entry : ::primenet::work_preferences)
+                                select(std::to_string(entry.code));
+                        } else if (name == "assignment_guard") {
+                            for (const auto *mode : {"off", "normal", "strict"})
+                                select(mode);
+                        } else {
+                            select("builtin");
+                            if (name == "ecm_b1_map") {
+                                select("custom");
+                                select("off");
+                            } else
+                                select("keep");
+                        }
                         ImGui::EndCombo();
                     }
+                    if (name == "assignment_guard")
+                        ImGui::SetItemTooltip("%s", tr("pn.guard_hint"));
                 } else
                     edit(label, value);
             }
@@ -406,6 +442,8 @@ void App::draw_primenet(bool zh) {
             ImGui::TextWrapped("%s   %s", tr("pn.scope"), summary.c_str());
             ImGui::TextWrapped("%s   %s   |   %s   %s", tr("pn.fetch"), p.options["auto_fetch"].c_str(),
                                tr("pn.submit"), p.upload ? "true" : "false");
+            ImGui::TextWrapped("%s   %s", tr("pn.assignment_guard"),
+                               tr(("pn.guard_" + p.options["assignment_guard"]).c_str()));
             if (p.upload && p.types[2] && p.proofs)
                 note("pn.upload_proofs");
             note("pn.plan");
@@ -457,8 +495,8 @@ void App::draw_primenet(bool zh) {
         if (button("pn.onboard"))
             p.step = 1;
     } else {
-        ImGui::TextWrapped("%s  •  %s / %s", tr(p.runner ? "pn.running" : "pn.idle"), p.user.c_str(),
-                           p.computer.c_str());
+        const auto *runner_state = p.restart_pending ? "pn.restarting" : p.runner ? "pn.running" : "pn.idle";
+        ImGui::TextWrapped("%s  •  %s / %s", tr(runner_state), p.user.c_str(), p.computer.c_str());
         ImGui::TextWrapped("%s   %s", tr("pn.last"), p.status.get("last_sync_utc").text("—").c_str());
         constexpr auto zero = "0";
         const auto &activity = p.status.get("activity");
@@ -497,8 +535,8 @@ void App::draw_primenet(bool zh) {
             ImGui::TextWrapped("%s", p.status.get("preference_error").text().c_str());
         if (p.status.has("error"))
             ImGui::TextWrapped("%s", p.status.get("error").text().c_str());
-        ImGui::BeginDisabled(p.command);
-        if (!p.runner) {
+        ImGui::BeginDisabled(p.command || p.restart_pending);
+        if (!p.runner && !p.restart_pending) {
             if (button("pn.start"))
                 start_primenet("run");
             ImGui::SameLine();
@@ -633,6 +671,9 @@ void App::draw_primenet(bool zh) {
                     ImGui::TableNextColumn();
                     const auto pref = w.get(key).text();
                     ImGui::TextUnformatted(pref.empty() ? "—" : tr(("pn.pref" + pref).c_str()));
+                    if (std::string_view(key) == "work_preference" && w.has("assignment_guard"))
+                        ImGui::SetItemTooltip("%s   %s", tr("pn.assignment_guard"),
+                            tr(("pn.guard_" + w.get("assignment_guard").text()).c_str()));
                 }
                 ImGui::TableNextColumn();
                 const auto pref_status = w.get("preference_status").text();
@@ -661,9 +702,16 @@ void App::draw_primenet(bool zh) {
             ImGui::CollapsingHeader(tr("pn.jobs"), ImGuiTreeNodeFlags_DefaultOpen)) {
             for (auto &row : p.status.get("jobs").items) {
                 auto v = [&](const char *k) { return row.get(k).text("-"); };
-                if (row.has("prp")) {
+                const auto job_phase = v("phase");
+                const auto *job_label = job_phase == "new" ? tr("pn.job_new")
+                                  : job_phase == "confirmed" ? tr("pn.job_confirmed")
+                                  : tr("pn.job_queued");
+                if (job_phase == "blocked" || row.has("reason")) {
+                    const auto target = row.has("exponent") ? "M" + v("exponent") : "";
+                    ImGui::TextWrapped("#%s  %s  •  %s", v("worker").c_str(), target.c_str(), tr("pn.review_job"));
+                } else if (row.has("prp")) {
                     ImGui::TextWrapped("#%s  M%s  •  %s  •  %s   %.4f%%", v("worker").c_str(),
-                                       v("exponent").c_str(), v("prp").c_str(), v("phase").c_str(),
+                                       v("exponent").c_str(), v("prp").c_str(), job_label,
                                        std::atof(v("percent").c_str()));
                     if (row.has("queue_worker"))
                         ImGui::TextWrapped("%s  #%s", tr("pn.move_pending"), v("queue_worker").c_str());
@@ -698,16 +746,22 @@ void App::draw_primenet(bool zh) {
                                            std::atof(v("iter_per_s").c_str()), v("rate_source").c_str());
                     else if (!row.has("error"))
                         ImGui::TextDisabled("%s", tr("pn.prp_sampling"));
-                } else if (v("phase") == "factored")
+                } else if (job_phase == "factored")
                     ImGui::TextWrapped("#%s  M%s  •  %s", v("worker").c_str(), v("exponent").c_str(),
                                        tr("pn.factored"));
                 else
                     ImGui::TextWrapped("#%s  M%s  •  B1 %s  •  S1 %s/%s    S2 %s/%s  •  %s",
                                        v("worker").c_str(), v("exponent").c_str(), v("b1").c_str(),
                                        v("stage1").c_str(), v("curves").c_str(), v("stage2").c_str(),
-                                       v("curves").c_str(), v("phase").c_str());
+                                       v("curves").c_str(), job_label);
                 ImGui::TextDisabled("%s", v("aid").c_str());
-                if (row.has("error"))
+                if (row.has("received_type"))
+                    ImGui::TextWrapped("%s   %s    %s   %s", tr("pn.work_preference"),
+                                       tr(("pn.pref" + v("requested_preference")).c_str()),
+                                       tr("pn.received_type"), v("received_type").c_str());
+                if (row.has("reason"))
+                    note(("pn.reason_" + v("reason")).c_str());
+                else if (row.has("error"))
                     ImGui::TextWrapped("%s", v("error").c_str());
             }
         }
@@ -730,8 +784,21 @@ void App::draw_primenet(bool zh) {
                     ImGui::TextWrapped("%s", item.get("error").text().c_str());
             }
         }
-        for (auto &issue : p.status.get("issues").items)
-            ImGui::TextWrapped("%s  %s", tr("pn.issues"), issue.dump().c_str());
+        for (const auto &issue : p.status.get("issues").items) {
+            const auto tag = issue.get("state").text();
+            const auto *label = tag == "unknown" ? tr("pn.receipt_unknown")
+                                : tag == "denied" ? tr("pn.receipt_denied")
+                                                  : tr("pn.issues");
+            const auto target = issue.has("exponent") ? "M" + issue.get("exponent").text() : "";
+            ImGui::TextWrapped("%s  •  %s  %s", label, issue.get("kind").text().c_str(), target.c_str());
+            const auto aid = issue.get("aid").text();
+            ImGui::TextDisabled("%s  %s", aid.empty() ? "ID" : "AID",
+                                aid.empty() ? issue.get("id").text().c_str() : aid.c_str());
+            if (issue.has("reason"))
+                note(("pn.reason_" + issue.get("reason").text()).c_str());
+            else if (issue.has("error"))
+                ImGui::TextWrapped("%s  %s", issue.get("error").text().c_str(), issue.get("detail").text().c_str());
+        }
     }
     if (p.command)
         note("pn.pending");

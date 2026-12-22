@@ -2,12 +2,21 @@
 #include "io/json.h"
 #include <map>
 namespace ecmgui_v2 {
+// Kept outside the panel so changing the open workflow cannot discard an
+// in-flight shutdown while the old process still owns the runner lock.
+struct PrimeNetShutdown {
+    void *process = nullptr;
+    unsigned long pid = 0;
+    bool poll();
+    void finish();
+};
+
 struct PrimeNetPanel {
     void *runner = nullptr, *command = nullptr;
     unsigned long pid = 0;
     unsigned long long refresh = 0;
     bool loaded = false, enabled = false, keep = false, upload = false, proofs = false, types[4]{};
-    bool live = false, acknowledged = false;
+    bool live = false, acknowledged = false, restart_pending = false;
     bool manual = false, draft_manual = false, contact = true, routine = true;
     bool computer_update = false, update_preferences = false, force_progress = false, reconcile = false;
     std::string actions() const {
@@ -31,5 +40,24 @@ struct PrimeNetPanel {
     std::map<std::string, std::string> options;
     char preview[4096]{};
     ecm_results::json::Value status, plans, selection, summary;
+    void accept_reply(ecm_results::json::Value data) {
+        if (data.has("error")) {
+            error = data.get("error").text();
+            return;
+        }
+        if (data.has("summary"))
+            summary = data.get("summary");
+        if (action == "preview")
+            plans = std::move(data);
+        else if (action == "history") {
+            selection = std::move(data);
+            token = selection.get("count").text() == "0" ? "" : selection.get("token").text();
+        } else if (action == "confirm") {
+            selection = {};
+            token.clear();
+            confirmed_from.clear();
+            confirmed_to.clear();
+        }
+    }
 };
 } // namespace ecmgui_v2

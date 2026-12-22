@@ -11,6 +11,8 @@ namespace {
 // Use the bit length of the actual Type 5 exponent. Adding the individual
 // lengths overcounts multi-factor assignments.
 unsigned factor_bits(const ecm_prpcf::Assignment &task) {
+    if (task.factors.empty())
+        return 0;
     ecm_edwards::Integer product, factor;
     mpz_set_ui(product.v, 1);
     for (const auto &s : task.factors) {
@@ -60,6 +62,10 @@ std::set<int> receivers(const Config &c, const Worker &w) {
             return {};
     return ids;
 }
+bool has_route(const Worker &w, const std::set<int> &destinations) {
+    return w.s1.handoff_mode == "ecm-elf" && !destinations.empty();
+}
+
 struct Segment {
     uint64_t lo, hi;
     int worker;
@@ -125,6 +131,10 @@ struct Ranges {
 };
 } // namespace
 
+bool Config::has_ecm_route(const Worker &w) const {
+    return has_route(w, receivers(*this, w));
+}
+
 Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
     std::map<int, Load> load;
     std::map<int, std::vector<PrpLane>> prps;
@@ -135,6 +145,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
     const auto scenario = !c.live() && fs::exists(mock) ? parse(ecm_io::read_file(mock)) : object();
     auto &scheduler = field(state, "scheduler");
     auto &jobs = field(state, "jobs");
+    const AssignmentIndex assignments(jobs);
     auto available = id(scenario.get("assignments").dump() + state.get("preferences").text());
     const bool changed = scheduler.get("available").text() != available;
     scheduler.set("available", str(available));
@@ -152,10 +163,12 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         require(x.s1 <= 31536000 && x.s2 <= 31536000, "invalid simulated curve time");
         routes[n] = receivers(c, w);
     }
-    std::set<std::string> finished;
-    auto scan = [&](const Worker &w, bool done) {
-        const auto &path = done ? w.finished : w.queue;
-        if ((done && !finished.insert(path).second) || !fs::exists(fs::u8path(path)))
+    // Read each shared file once per snapshot. Only route a live section to
+    // a worker configured for this path. Finished files can span many workers.
+    std::set<std::string> queues, finished;
+    auto scan = [&](const Worker &owner, bool done) {
+        const auto &path = done ? owner.finished : owner.queue;
+        if (!(done ? finished : queues).insert(path).second || !fs::exists(fs::u8path(path)))
             return;
         std::istringstream in(ecm_io::read_file(fs::u8path(path)));
         std::string line;
@@ -169,8 +182,10 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                 worker = index;
                 continue;
             }
-            if (bracket || (!done && worker != w.number))
+            if (bracket || (!done && (worker < 1 || size_t(worker) > c.workers.size() ||
+                                      c.worker(worker).queue != path)))
                 continue;
+            const auto &w = done ? owner : c.worker(worker);
             if (!done)
                 ++positions[worker];
             EcmStage2Task s;
@@ -179,14 +194,17 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             if (ecm_prpcf::is_assignment(line)) {
                 ecm_prpcf::Assignment a;
                 const bool parsed = ecm_prpcf::parse_assignment(line.substr(0, line.find(" # PRP ")), a, err);
-                const bool eligible = parsed && !a.factors.empty() && a.b1.empty() && a.b2.empty();
+                const bool eligible = parsed && a.b1.empty() && a.b2.empty();
+                const auto *entry = parsed ? assignments.find(jobs, a.aid) : nullptr;
+                if (entry)
+                    a.aid = entry->first;
                 if (!done && eligible) {
                     const auto rank = w.s1.worktodo_priority.rank(a.dc ? ecm_config::QueueKind::PrpDC
                                                                        : ecm_config::QueueKind::Prp);
-                    prps[worker].push_back({jobs.has(a.aid) ? a.aid : std::string{}, unsigned(a.p), int(rank),
+                    prps[worker].push_back({entry ? a.aid : std::string{}, unsigned(a.p), int(rank),
                                             positions[worker], factor_bits(a)});
                 }
-                if (!parsed || !jobs.has(a.aid)) {
+                if (!entry) {
                     if (!done) {
                         if (!eligible)
                             load[worker].busy = true;
@@ -195,11 +213,12 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                     }
                     continue;
                 }
-                const auto &job = jobs.get(a.aid);
+                const auto &job = entry->second;
                 if (job.get("phase").text() == "accepted")
                     continue;
                 auto &p = progress[a.aid];
-                if (a.p != count(job, "exponent") || job.get("prp").text() != (a.dc ? "PRPCF-DC" : "PRPCF") ||
+                const AssignmentKind actual{WorkFamily::Prp, !a.factors.empty(), a.dc};
+                if (a.p != count(job, "exponent") || job.get("prp").text() != actual.name() ||
                     a.factors.size() != job.get("known").items.size() ||
                     !std::equal(a.factors.begin(), a.factors.end(), job.get("known").items.begin(),
                                 [](const auto &value, const auto &item) { return value == item.text(); }))
@@ -219,7 +238,17 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                 continue;
             }
             if (ecm_parse_stage2_line(line, s, err)) {
-                const bool tracked = jobs.has(s.aid) && jobs.get(s.aid).get("phase").text() != "accepted";
+                const auto *entry = assignments.find(jobs, s.aid);
+                if (entry)
+                    s.aid = entry->first;
+                const bool tracked = entry && entry->second.get("phase").text() != "accepted";
+                if (tracked && (is_prp(entry->second) || (!s.modulus_from_save &&
+                    (s.k != "1" || s.b != "2" || s.c != "-1" || s.n != count(entry->second, "exponent"))))) {
+                    progress[s.aid].blocked = true;
+                    if (!done)
+                        load[worker].blocked = true;
+                    continue;
+                }
                 if (!tracked && done)
                     continue;
                 const bool closure = !s.partial && !s.handoff_group.empty();
@@ -244,17 +273,23 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             }
             bool initial = ecm_parse_ecm2_line(line, e, err);
             if (initial || ecm_parse_stage1_line(line, s, err)) {
-                const auto &aid = initial ? e.aid : s.aid;
-                if (jobs.has(aid) && jobs.get(aid).get("phase").text() != "accepted") {
-                    auto &p = progress[aid];
-                    auto &job = jobs.get(aid);
-                    if (!done && (worker != count(job, "worker") ||
-                                  (initial && (e.n != count(job, "exponent") || e.B1 != count(job, "b1") ||
-                                               e.curves_to_run != count(job, "curves")))))
+                const auto *entry = assignments.find(jobs, initial ? e.aid : s.aid);
+                if (entry && entry->second.get("phase").text() != "accepted") {
+                    auto &p = progress[entry->first];
+                    const auto &job = entry->second;
+                    const bool wrong_target = initial
+                        ? e.k != "1" || e.b != "2" || e.c != "-1" || e.n != count(job, "exponent")
+                        : s.k != "1" || s.b != "2" || s.c != "-1" || s.n != count(job, "exponent");
+                    if (is_prp(job) || wrong_target ||
+                        (initial && (e.B1 != count(job, "b1") || e.curves_to_run != count(job, "curves"))) ||
+                        (!done && (worker != count(job, "worker") || (initial && p.source_present)))) {
                         p.blocked = true;
+                        if (!done)
+                            load[worker].blocked = true;
+                    }
                     if (done) {
                         p.source_done = true;
-                        p.first = count(jobs.get(aid), "curves");
+                        p.first = count(job, "curves");
                     } else {
                         p.active = true;
                         p.source_present = true;
@@ -281,8 +316,8 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                 load[w.number].blocked = true;
                 continue;
             }
-            if (jobs.has(handoff.aid)) {
-                auto &p = progress[handoff.aid];
+            if (const auto *entry = assignments.find(jobs, handoff.aid)) {
+                auto &p = progress[entry->first];
                 p.active = p.handoff_pending = true;
                 p.cofactor |= handoff.project_cofactor;
             } else
@@ -292,7 +327,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
     for (auto &entry : spans) {
         auto &span = entry.second;
         TaskProgress manual;
-        if (jobs.has(span.aid))
+        if (assignments.find(jobs, span.aid))
             span.measure(progress[span.aid]);
         else {
             span.measure(manual);
@@ -321,9 +356,10 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         ++x.open;
         if (is_prp(job)) {
             if (!p.active && !p.finished && job.get("phase").text() == "new") {
-                const auto rank = c.worker(n).s1.worktodo_priority.rank(job.get("prp").text() == "PRPCF-DC"
-                                                                            ? ecm_config::QueueKind::PrpDC
-                                                                            : ecm_config::QueueKind::Prp);
+                const auto type = job.get("prp").text();
+                const auto rank = c.worker(n).s1.worktodo_priority.rank(
+                    type == "PRPCF-DC" || type == "PRPDC" ? ecm_config::QueueKind::PrpDC
+                                                          : ecm_config::QueueKind::Prp);
                 prps[n].push_back({key, unsigned(count(job, "exponent")), int(rank), positions[n] + 2});
             }
             if (p.blocked || (!p.active && !p.finished))
@@ -393,9 +429,10 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         }
     }
     for (auto &[key, p] : progress) {
-        int n = int(count(jobs.get(key), "worker"));
-        if (is_prp(jobs.get(key)) || jobs.get(key).get("phase").text() == "factored")
+        const auto *entry = assignments.find(jobs, key);
+        if (!entry || is_prp(entry->second) || entry->second.get("phase").text() == "factored")
             continue;
+        int n = int(count(entry->second, "worker"));
         p.eta = load[n].local();
         uint64_t downstream = 0;
         for (int k : routes[n])
@@ -404,9 +441,10 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         p.eta += downstream;
     }
     for (auto &[key, v] : state.get("outbox").members) {
-        const auto aid = v.get("aid").text();
-        if (jobs.has(aid) && v.get("state").text() != "accepted")
-            load[int(count(jobs.get(aid), "worker"))].blocked = true;
+        if (v.get("state").text() == "accepted")
+            continue;
+        if (const auto *entry = assignments.find(jobs, v.get("aid").text()))
+            load[int(count(entry->second, "worker"))].blocked = true;
     }
     for (auto &w : c.workers) {
         auto &x = load[w.number];
@@ -423,6 +461,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
     for (auto &w : c.workers) {
         int n = w.number;
         const auto &o = w.options;
+        const auto &preference = work_preference(o.work_preference);
         auto &x = load[n];
         auto &latch = field(scheduler, std::to_string(n));
         auto target = uint64_t(o.work_cache_hours) * 3600;
@@ -437,7 +476,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             why = "paused";
         else if (w.s1.worktodo_skip == 1)
             why = "stage2_only";
-        else if (!prp_preference(o.work_preference) && (w.s1.handoff_mode != "ecm-elf" || routes[n].empty()))
+        else if (preference.requires_stage2 && !has_route(w, routes[n]))
             why = "route";
         else if (x.blocked)
             why = "review";
@@ -452,7 +491,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
             why = "cache";
         else if (count(latch, "retry") > now)
             why = "no_work";
-        else if (!prp_preference(o.work_preference))
+        else if (preference.requires_stage2)
             for (int k : routes[n]) {
                 auto &receiver = load[k];
                 if (receiver.blocked || receiver.busy || (receiver.second && !receiver.s2) ||
@@ -472,6 +511,7 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         const bool unverified = count(latch, "preference_unverified") != 0;
         const auto prior = latch.get("last_preference").text(unverified ? "" : legacy);
         row.set("work_preference", num(o.work_preference));
+        row.set("assignment_guard", str(o.assignment_guard));
         if (!prior.empty())
             row.set("last_preference", num(integer(prior, "last_preference")));
         const auto last_sent = unverified ? latch.get("sent_preference").text() : prior;

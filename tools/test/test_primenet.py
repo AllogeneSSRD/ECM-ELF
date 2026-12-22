@@ -156,6 +156,35 @@ class Simulation(unittest.TestCase):
         self.assertEqual([p["b1"] for p in plans], [49999, 50000, 250000, 7200000000, 7200000001])
         self.assertFalse(self.queue.exists())
 
+    def test_large_archive_preserves_order_and_rejects_duplicate_keys(self):
+        self.execute("sync")
+        path = self.data / "state.json"
+        state = json.loads(path.read_text())
+        keys = [f"{n:032X}" for n in range(160)]
+        state["jobs"] = {key: {"phase": "accepted", "worker": 1} for key in keys}
+        state["outbox"] = {str(n): {"kind": "NF", "state": "accepted", "aid": key,
+                                   "identities": [str(n)]} for n, key in enumerate(keys)}
+        path.write_text(json.dumps(state))
+        status = self.execute("sync")
+        self.assertEqual(status["jobs"], [])
+        self.assertEqual(status["outbox"], {"accepted": len(keys)})
+        self.assertEqual(list(json.loads(path.read_text())["jobs"]), keys)
+        for duplicate in (keys[0], keys[100], keys[-1], keys[15].lower()):
+            with self.subTest(duplicate=duplicate):
+                broken = json.dumps(state).replace('"jobs": {', '"jobs": {"' + duplicate + '": {}, ')
+                path.write_text(broken)
+                self.assertIn("error", self.execute("sync", fail=True))
+                self.assertEqual(path.read_text(), broken)
+
+    def test_shared_and_private_queues_only_count_their_configured_sections(self):
+        self.configure('auto_fetch=false\n[worker.2]\nworktodo_file="second.txt"', 'worker_count=3\n')
+        self.queue.write_text(task() + "\n[Worker #2]\n" + task() + "\n[Worker #3]\n" + task() +
+                              "\n[Worker #99]\n" + task() + "\n")
+        (self.base / "second.txt").write_text(task() + "\n[Worker #2]\n" + (task() + "\n") * 2 +
+                                               "[Worker #3]\n" + task() + "\n")
+        rows = self.execute("sync")["workers"]
+        self.assertEqual([row["worktodo_tasks"] for row in rows], [1, 2, 1])
+
     def test_policy(self):
         self.configure("""ecm_bounds_multiplier=1.25
 ecm_min_curves=10
@@ -603,6 +632,36 @@ queue_skip="stage1"
         self.execute("recover")
         self.assertEqual(self.queue.read_text().count("PRP="), 2)
         self.assertEqual(len(self.trace("ap")), 4)
+
+    def test_guard_off_ecm_fallback_needs_a_stage2_route(self):
+        options = "work_preference=150\nmax_assignments=1"
+        self.configure(options, '[stage1]\nhandoff_mode="off"\n')
+        self.mock(assignments=[task()])
+        status = self.execute("sync")
+        self.assertEqual(status["jobs"][0]["reason"], "missing_route")
+        self.assertFalse(self.queue.exists())
+        self.assertFalse(self.trace("ap"))
+        self.execute("communicate", "--actions", "reconcile")
+        self.assertFalse(self.trace("ap"))
+        self.configure(options)
+        status = self.execute("communicate", "--actions", "reconcile")
+        self.assertEqual(status["jobs"][0]["phase"], "queued")
+        self.assertEqual(self.queue.read_text().lower().count(AID), 1)
+        self.assertEqual(len(self.trace("ap")), 1)
+        self.assertEqual(len(self.trace("po")), 1)
+
+    def test_guard_rejects_invalid_modes_and_does_not_reclassify_prp(self):
+        self.configure('assignment_guard="other"')
+        self.assertIn("assignment_guard", self.execute("sync", fail=True)["error"])
+        self.configure('work_preference=160\nassignment_guard="normal"\nmax_assignments=1')
+        actual = f'PRPDC={AID.upper()},1,2,29,-1,99,0,3,1'
+        self.mock(assignments=[actual])
+        status = self.execute("sync")
+        self.assertEqual(status["jobs"][0]["prp"], "PRPDC")
+        self.assertIn(actual, self.queue.read_text())
+        self.assertEqual(status["jobs"][0]["factor_bits"], 0)
+        self.assertEqual(self.trace("po")[0]["w"], "160")
+        self.assertEqual(len(self.trace("ap")), 1)
 
     def test_prpcf_and_dc(self):
         self.configure("work_preference=160\n[worker.2]\nwork_preference=161",

@@ -12,12 +12,13 @@
       <Item id="option_primenet_auto_upload" name="按选定的通信方式提交符合条件的新 JSON 结果。" />
       <Item id="option_primenet_auto_upload_proofs" name="PRP 结果收到成功回执后自动上传校验通过的 proof，需同时开启 auto_upload 并选择 PRP。上传后保留本地文件。" />
       <Item id="option_primenet_proof_chunk_mib" name="每个 proof 上传分块的大小上限，单位为 MiB。" />
-      <Item id="option_primenet_prp_checkin_minutes" name="PRPCF 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。" />
+      <Item id="option_primenet_prp_checkin_minutes" name="PRP 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。" />
       <Item id="option_primenet_upload_types" name="F 提交两个阶段的因子，NF 仅提交 Stage2 无因子结果，PRP 包括 C 和 P。可选 S1-NF 提交 Stage1 无因子结果。空数组关闭全部类型。" />
       <Item id="option_primenet_computer_guid" name="HTTPS 注册成功后由客户端记录 PrimeNet 确认的电脑 GUID。请勿分享此标识及配套状态目录。" />
       <Item id="option_primenet_last_sync_utc" name="客户端维护的上次同步成功时间，使用 UTC。" />
       <Item id="option_primenet_keep_running" name="退出 GUI 后保留同步进程。" />
-      <Item id="option_primenet_work_preference" name="5、8 分别领取小梅森数和余因子 ECM。160 领取 PRPCF 首测，161 领取 PRPCF-DC 复核。" />
+      <Item id="option_primenet_work_preference" name="5、8 分别领取小梅森数和余因子 ECM。150、151 为普通 PRP 首测、复核，160、161 为余因子 PRP 首测、复核。" />
+      <Item id="option_primenet_assignment_guard" name="新领任务的偏好检查。off 接受所有受支持的任务，normal 要求同属 ECM 或 PRP，strict 还要求有无已知因子及 PRP 首测或复核与偏好一致。" />
       <Item id="option_primenet_min_exponent" name="新任务指数下限，0 表示不限。" />
       <Item id="option_primenet_max_exponent" name="新任务指数上限，0 表示不限。" />
       <Item id="option_primenet_ecm_bounds_multiplier" name="在映射前乘以此倍率，最多三位小数。任务 B2 写 0，沿用 Stage2 设置。" />

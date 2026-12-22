@@ -15,6 +15,7 @@ inline constexpr int64_t primenet_proof_chunk_mib_minimum=1;
 inline constexpr int64_t primenet_proof_chunk_mib_maximum=8;
 inline constexpr int64_t primenet_prp_checkin_minutes_minimum=5;
 inline constexpr int64_t primenet_prp_checkin_minutes_maximum=1440;
+inline constexpr std::array<int,6> primenet_work_preference_values={{5,8,150,151,160,161}};
 inline constexpr int64_t primenet_min_exponent_minimum=0;
 inline constexpr int64_t primenet_min_exponent_maximum=2147483647;
 inline constexpr int64_t primenet_max_exponent_minimum=0;
@@ -49,6 +50,7 @@ inline constexpr int64_t stage1_skip_minimum=0;
 inline constexpr int64_t stage1_skip_maximum=2;
 inline constexpr int64_t stage1_cuda_prac_search_minimum=1;
 inline constexpr int64_t stage1_cuda_prac_search_maximum=50;
+inline constexpr std::array<int,3> stage1_cuda_slice_depth_values={{2,3,8}};
 inline constexpr int64_t stage1_progress_average_seconds_minimum=0;
 inline constexpr int64_t stage1_progress_average_seconds_maximum=60;
 inline constexpr int64_t stage1_cpu_prac_search_minimum=1;
@@ -698,6 +700,7 @@ struct PrimeNetValues {
     std::string last_sync_utc="";
     bool keep_running=false;
     int work_preference=8;
+    std::string assignment_guard="off";
     int min_exponent=0;
     int max_exponent=0;
     double ecm_bounds_multiplier=1.0;
@@ -730,7 +733,8 @@ inline const Binding<PrimeNetValues> primenet_bindings[]={
     {"computer_guid",[](PrimeNetValues&c,const std::string&v){c.computer_guid=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.computer_guid=v.computer_guid;}},
     {"last_sync_utc",[](PrimeNetValues&c,const std::string&v){c.last_sync_utc=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.last_sync_utc=v.last_sync_utc;}},
     {"keep_running",[](PrimeNetValues&c,const std::string&v){c.keep_running=boolean(v,"keep_running");},[](PrimeNetValues&c,const PrimeNetValues&v){c.keep_running=v.keep_running;}},
-    {"work_preference",[](PrimeNetValues&c,const std::string&v){assign_value(c.work_preference,v);if(c.work_preference!=5&&c.work_preference!=8&&c.work_preference!=160&&c.work_preference!=161)throw std::runtime_error("work_preference must be [5|8|160|161]");},[](PrimeNetValues&c,const PrimeNetValues&v){c.work_preference=v.work_preference;}},
+    {"work_preference",[](PrimeNetValues&c,const std::string&v){assign_value(c.work_preference,v);if(c.work_preference!=5&&c.work_preference!=8&&c.work_preference!=150&&c.work_preference!=151&&c.work_preference!=160&&c.work_preference!=161)throw std::runtime_error("work_preference must be [5|8|150|151|160|161]");},[](PrimeNetValues&c,const PrimeNetValues&v){c.work_preference=v.work_preference;}},
+    {"assignment_guard",[](PrimeNetValues&c,const std::string&v){if(v!="off"&&v!="normal"&&v!="strict")throw std::runtime_error("assignment_guard must be [off|normal|strict]");c.assignment_guard=v;},[](PrimeNetValues&c,const PrimeNetValues&v){c.assignment_guard=v.assignment_guard;}},
     {"min_exponent",[](PrimeNetValues&c,const std::string&v){c.min_exponent=static_cast<int>(bounded_integer(v,"min_exponent",0,2147483647));},[](PrimeNetValues&c,const PrimeNetValues&v){c.min_exponent=v.min_exponent;}},
     {"max_exponent",[](PrimeNetValues&c,const std::string&v){c.max_exponent=static_cast<int>(bounded_integer(v,"max_exponent",0,2147483647));},[](PrimeNetValues&c,const PrimeNetValues&v){c.max_exponent=v.max_exponent;}},
     {"ecm_bounds_multiplier",[](PrimeNetValues&c,const std::string&v){assign_value(c.ecm_bounds_multiplier,v);if(c.ecm_bounds_multiplier<1||c.ecm_bounds_multiplier>20)throw std::runtime_error("ecm_bounds_multiplier must be within [1,20]");},[](PrimeNetValues&c,const PrimeNetValues&v){c.ecm_bounds_multiplier=v.ecm_bounds_multiplier;}},

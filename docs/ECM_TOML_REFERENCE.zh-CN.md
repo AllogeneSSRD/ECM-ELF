@@ -2045,6 +2045,16 @@ independent 为两个 CUDA Stage2 槽分别分配工作区。leased 允许下一
 
 ## [primenet]
 
+### assignment_guard
+
+```toml
+assignment_guard = "off"
+```
+
+类型 `string` · 范围 `[off|normal|strict]` · Worker 覆盖 `[worker.N] assignment_guard` · 级别 `高级`。
+
+新领任务的偏好检查。off 接受所有受支持的任务，normal 要求同属 ECM 或 PRP，strict 还要求有无已知因子及 PRP 首测或复核与偏好一致。
+
 ### auto_fetch
 
 ```toml
@@ -2277,7 +2287,7 @@ prp_checkin_minutes = 60
 
 类型 `int` · 范围 `[5..1440]` · Worker 覆盖 `不支持` · 级别 `高级`。
 
-PRPCF 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。
+PRP 有新增进度时的上报间隔，单位为分钟，不超过 checkin_hours。无进展时沿用 checkin_hours。
 
 ### stage2_backlog_hours
 
@@ -2335,9 +2345,9 @@ work_cache_hours = 12
 work_preference = 8
 ```
 
-类型 `int` · 范围 `[5|8|160|161]` · Worker 覆盖 `[worker.N] work_preference` · 级别 `高级`。
+类型 `int` · 范围 `[5|8|150|151|160|161]` · Worker 覆盖 `[worker.N] work_preference` · 级别 `高级`。
 
-5、8 分别领取小梅森数和余因子 ECM。160 领取 PRPCF 首测，161 领取 PRPCF-DC 复核。
+5、8 分别领取小梅森数和余因子 ECM。150、151 为普通 PRP 首测、复核，160、161 为余因子 PRP 首测、复核。
 
 ## [gui]
 

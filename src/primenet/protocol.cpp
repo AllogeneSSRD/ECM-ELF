@@ -387,14 +387,69 @@ Simulator::Simulator(const Config &c) : config(c) {
     require(remote.type == 'o' && scenario.type == 'o', "invalid simulation state");
 }
 
+std::string assignment_key(const Fields &a) {
+    require(a.count("k") && hex(a.at("k"), 32), "PrimeNet returned a missing or invalid AID");
+    return a.count("w") && a.at("w") == "150" ? ecm_prpcf::upper(a.at("k")) : a.at("k");
+}
+
+AssignmentKind assignment_kind(const Fields &a) {
+    require(a.count("w") != 0, "assignment missing field w");
+    const bool cofactor = a.count("kf") && !a.at("kf").empty();
+    if (a.at("w") == "5")
+        return {WorkFamily::Ecm, cofactor, false};
+    require(a.at("w") == "150", "unsupported PrimeNet work type");
+    if (!a.count("dc") || a.at("dc") == "0")
+        return {WorkFamily::Prp, cofactor, false};
+    require(a.at("dc").empty() || a.at("dc") == "1", "invalid PRP double-check flag");
+    return {WorkFamily::Prp, cofactor, true};
+}
+
+std::string assignment_line(const Fields &a, const std::string &key, AssignmentKind kind) {
+    const auto get = [&](const std::string &name, std::string fallback = {}) {
+        auto it = a.find(name);
+        if (it != a.end())
+            return it->second;
+        require(!fallback.empty(), "assignment missing field " + name);
+        return fallback;
+    };
+    require(get("A") == "1" && get("b") == "2" && get("c") == "-1", "invalid Mersenne assignment");
+    auto n = get("n");
+    require(integer(n, "assignment exponent") <= 2147483647, "invalid assignment exponent");
+    auto target = key + ",1,2," + n + ",-1,";
+    std::string known;
+    if (a.count("kf") && !a.at("kf").empty()) {
+        auto &factors = a.at("kf");
+        require(factors.find_first_not_of("0123456789,") == factors.npos && factors.front() != ',' &&
+                    factors.back() != ',' && factors.find(",,") == factors.npos,
+                "invalid assignment factors");
+        known = ",\"" + factors + "\"";
+    }
+    if (kind.family == WorkFamily::Prp) {
+        auto sf = get("sf", "0"), saved = get("saved", "0");
+        for (auto &value : {sf, saved})
+            require(!value.empty() && value.find_first_not_of("0123456789.") == value.npos,
+                    "invalid PRP sieve parameters");
+        const std::string residue = kind.cofactor ? "5" : "1";
+        require(get("base", "3") == "3" && get("rt", residue) == residue,
+                "unsupported PRP base or residue type");
+        return (kind.double_check ? "PRPDC=" : "PRP=") + target + sf + "," + saved + ",3," + residue + known;
+    }
+    require(kind.family == WorkFamily::Ecm, "unsupported PrimeNet assignment format");
+    auto b1 = get("B1"), b2 = get("B2", "0"), curves = get("CR");
+    integer(b1, "B1");
+    integer(b2, "B2", true);
+    require(integer(curves, "CR") <= UINT32_MAX, "invalid ECM curves");
+    return "ECM2=" + target + b1 + "," + b2 + "," + curves + known;
+}
+
 static Fields assignment(const std::string &line) {
     if (ecm_prpcf::is_assignment(line)) {
         ecm_prpcf::Assignment a;
         std::string error;
         if (!ecm_prpcf::parse_assignment(line, a, error))
             throw std::runtime_error("mock assignment: " + error);
-        require(hex(a.aid, 32) && !a.factors.empty() && a.b1.empty() && a.b2.empty(),
-                "PRPCF requires AID and known factors, without a local P-1 prefix");
+        require(hex(a.aid, 32) && a.b1.empty() && a.b2.empty(),
+                "PRP requires an AID without a local P-1 prefix");
         Fields f = {{"w", "150"},
                     {"k", a.aid},
                     {"A", "1"},
@@ -462,28 +517,41 @@ Fields Simulator::handle(const Fields &p) {
                 return {{"a", std::to_string(i)}};
             throw Denied(40);
         }
+        const auto &preference = work_preference(std::stoi(remote.get("preferences").get(p.at("c")).text(
+            std::to_string(Options{}.work_preference))));
+        // Model a server that favours an exact match but can return a
+        // fallback. The client applies its guard after the AID is issued.
+        int best = 0;
+        Fields selected;
+        std::string selected_line;
         for (auto &item : scenario.get("assignments").items) {
             if (item.has("worker") && count(item, "worker") != 1 + std::stoul(p.at("c")))
                 continue;
             auto line = item.text(item.get("line").text());
             auto f = assignment(line);
-            auto pref = remote.get("preferences").get(p.at("c")).text("8");
-            if (f.at("w") == "150" ? pref != (f.count("dc") ? "161" : "160")
-                                   : (pref == "160" || pref == "161"))
-                continue;
             if (issued.has(f["k"]))
                 continue;
             auto n = std::stoul(f["n"]);
             if ((p.count("min") && n < std::stoul(p.at("min"))) ||
                 (p.count("max") && n > std::stoul(p.at("max"))))
                 continue;
-            auto v = object();
-            v.set("cpu", str(p.at("c")));
-            v.set("line", str(line));
-            issued.set(f["k"], std::move(v));
-            return f;
+            const auto kind = assignment_kind(f);
+            const int score = preference.accepts(kind, "strict") ? 3 : preference.accepts(kind, "normal") ? 2 : 1;
+            if (score > best) {
+                selected = std::move(f);
+                selected_line = std::move(line);
+                best = score;
+                if (best == 3)
+                    break;
+            }
         }
-        throw Denied(40);
+        if (!best)
+            throw Denied(40);
+        auto v = object();
+        v.set("cpu", str(p.at("c")));
+        v.set("line", str(selected_line));
+        issued.set(selected.at("k"), std::move(v));
+        return selected;
     }
     if (type == "ar" || type == "au" || type == "ap") {
         const auto &key = p.at("k");

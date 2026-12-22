@@ -311,6 +311,7 @@ private:
     void draw_exit(const ui::Settings& active,const ui::Fonts& fonts);
     void draw_results(bool zh);
     PrimeNetPanel primenet;
+    PrimeNetShutdown primenet_shutdown_;
     void draw_primenet(bool zh);
     void tick_primenet(unsigned long long now);
     void stop_primenet(bool exiting);
