@@ -2670,6 +2670,76 @@ Type `int` · Range `[0..6]` · Worker override `not supported` · Level `advanc
 
 Primary action font offset from the body size, in logical pixels; secondary buttons and log text keep the body size.
 
+### probability_auto
+
+```toml
+probability_auto = true
+```
+
+Type `bool` · Range `[false|true]` · Worker override `not supported` · Level `advanced`.
+
+Recalculate after 400 ms without edits on the probability page.
+
+### probability_chart
+
+```toml
+probability_chart = 0
+```
+
+Type `int` · Range `[0..2]` · Worker override `not supported` · Level `advanced`.
+
+Selected probability chart. 0 per curve, 1 cumulative by size, 2 cumulative by count.
+
+### probability_digits
+
+```toml
+probability_digits = false
+```
+
+Type `bool` · Range `[false|true]` · Worker override `not supported` · Level `advanced`.
+
+Show the specified factor size in decimal digits on the probability page.
+
+### probability_mode
+
+```toml
+probability_mode = 0
+```
+
+Type `int` · Range `[0..2]` · Worker override `not supported` · Level `advanced`.
+
+Probability plan mode. 0 runs a batch, 1 sets a target, 2 sets an increase.
+
+### probability_profile
+
+```toml
+probability_profile = 0
+```
+
+Type `int` · Range `[0..7]` · Worker override `not supported` · Level `advanced`.
+
+Last built-in probability curve preset, indexed from 0 to 7.
+
+### probability_ratio
+
+```toml
+probability_ratio = true
+```
+
+Type `bool` · Range `[false|true]` · Worker override `not supported` · Level `advanced`.
+
+Enter B2 on the probability page as a ratio of B1.
+
+### probability_t_level_digits
+
+```toml
+probability_t_level_digits = true
+```
+
+Type `bool` · Range `[false|true]` · Worker override `not supported` · Level `advanced`.
+
+Enter and display t-level in decimal digits. Disable to use bits. TF depth always uses bits.
+
 ### process_priority
 
 ```toml

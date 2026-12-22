@@ -2671,6 +2671,76 @@ primary_font_offset = 1
 
 主要操作字号相对正文的偏移（逻辑像素）；次要按钮和日志正文保持正文字号。
 
+### probability_auto
+
+```toml
+probability_auto = true
+```
+
+类型 `bool` · 范围 `[false|true]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+概率页停止编辑 400 毫秒后自动计算。
+
+### probability_chart
+
+```toml
+probability_chart = 0
+```
+
+类型 `int` · 范围 `[0..2]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+概率图选择。0 单曲线，1 按因子大小查看累计值，2 按曲线数查看累计值。
+
+### probability_digits
+
+```toml
+probability_digits = false
+```
+
+类型 `bool` · 范围 `[false|true]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+概率页用十进制位数显示指定因子大小。
+
+### probability_mode
+
+```toml
+probability_mode = 0
+```
+
+类型 `int` · 范围 `[0..2]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+概率页计划方式。0 运行曲线，1 达到目标，2 增加深度。
+
+### probability_profile
+
+```toml
+probability_profile = 0
+```
+
+类型 `int` · 范围 `[0..7]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+概率页上次选中的内置曲线预设，编号 0 至 7。
+
+### probability_ratio
+
+```toml
+probability_ratio = true
+```
+
+类型 `bool` · 范围 `[false|true]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+概率页按 B2/B1 比例输入 B2。
+
+### probability_t_level_digits
+
+```toml
+probability_t_level_digits = true
+```
+
+类型 `bool` · 范围 `[false|true]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+以十进制位输入和显示 t-level。关闭后使用 bit。TF 深度始终以 bit 表示。
+
 ### process_priority
 
 ```toml

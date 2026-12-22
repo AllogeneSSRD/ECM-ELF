@@ -30,6 +30,7 @@ std::string executable_path(const std::string& input, const std::string& base) {
 }
 App::App(UiState& value, FILE* log) : state(value), controller(config), log_(log) {
     gen_options.curve_type = "e";
+    restore_probability();
     if(state.ui_language_file.empty())state.ui_language_file=state.ui_language=="zh"?"chineseSimplified.xml":"english.xml";
     if(ui::language_directory().empty()){std::string error;ui::load_languages(ecmgui::exe_dir()+"/localization/v2",error,state.ui_language_file);if(!error.empty())trace("localization: "+error);}
     // Settings opens outside the dock workspace.
@@ -117,6 +118,7 @@ bool App::load_config(const std::string& input, bool load_preferences) {
             config.get("primenet","keep_running")!=candidate.get("primenet","keep_running")))){
             stop_primenet(false);primenet={};
         }
+        if(config_path!=path || load_preferences)restore_probability();
         if (primenet.loaded && !primenet.step)
             primenet.manual = candidate.get("primenet", "communication_mode") == "manual";
         config = std::move(candidate); config_path = path; workflow_worker_count = worker_count;

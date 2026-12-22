@@ -3,13 +3,13 @@
   "sha256": {
     "src/ecm/application/configuration/generated/ecm_config_generated.h": "946af0653fd4466412d0f2d306adfb5f3493bda119c40076c47ac1214997da3e",
     "src/platform/generated/configuration_defaults.h": "7178dfe928c90f6f360cfae73464bfcfde4a837ea2c0b71a8f847a393c0d85ca",
-    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "659ce83fc7417c2eca6db7e3c1358ce98eef7b349fa84f0519ff4376979626ae",
+    "src/ecm/application/configuration/generated/ecm_toml_schema.h": "efcd5d85f1ab30d757d3758ece54a3477844b7398841755b44c6dae5c436a725",
     "src/ecm/application/configuration/generated/ecm_toml_template.h": "4de3ab991588d8356a8ea325e0edd962e9c15412a253b8fee4c85a7ada54d093",
     "config/ecm.toml.default": "4735cf107e07deecc269ba9c260d0b198fa2a419ea41e03425416cd89ebb413a",
-    "config/ecm.toml.example": "ccdbf087911feffa1a2a730340c104ff0bb48ddbf400353e64b5810bdf9520cc",
-    "docs/ECM_TOML_REFERENCE.en.md": "63088e5c57121e7aaa3327828f5d5ff1b33e1669fe0e15a646edce7561a0a6ad",
-    "docs/ECM_TOML_REFERENCE.zh-CN.md": "e7241f0d135de2a7fdb28dc173116f13ca5359a91736dcb9b2a3d42ecce0a458",
-    "config/ecm_options.json": "4cc53acf532d0d47ea532721fd6ba864473f3d192fb48b7d87507fc1fffe88a6",
+    "config/ecm.toml.example": "78c03bc196c1b67bc95b794f17edc072a00cfd115f6ac8f46fd1c83eca406982",
+    "docs/ECM_TOML_REFERENCE.en.md": "8b0ae1f45102cafbfc7f8a6ebf0630ad1a388fc96a7f59946ca2a9b427b148e5",
+    "docs/ECM_TOML_REFERENCE.zh-CN.md": "782c1eacf02273b226f0ada2bf132de35fbc7bd98ba7c3e10e68d938dd8c29bd",
+    "config/ecm_options.json": "d34c92e294116afebebda8d6676164ecac88a1b1815037011bea6f63ad8c7ab2",
     "tools/gen/generate_ecm_config.py": "17a8b31fd96034ba79e66a229b0f280c9014bfc369f3adef4de14086a98debcc"
   }
 }

@@ -33,6 +33,11 @@ int main(int argc, char** argv) {
     assert(state.ui_nav_order=="012374568");state.ui_nav_order="401235678";
     assert(state.ui_font_size==15);state.ui_font_size=24;
     assert(state.ui_primary_font_offset==1&&state.ui_secondary_font_offset==-2);state.ui_primary_font_offset=4;state.ui_secondary_font_offset=-4;
+    assert(state.ui_probability_auto&&state.ui_probability_ratio&&!state.ui_probability_digits);
+    assert(state.ui_probability_t_level_digits);
+    state.ui_probability_t_level_digits=false;
+    state.ui_probability_auto=false;state.ui_probability_mode=2;state.ui_probability_profile=5;
+    state.ui_probability_ratio=false;state.ui_probability_digits=true;state.ui_probability_chart=2;
     assert(state.ui_gpu_history_seconds==60);state.ui_gpu_history_seconds=120;
     assert(state.ui_stage2_timing_source=="auto"&&state.ui_stage2_tune_file.empty());
     state.ui_stage2_timing_source="tune";state.ui_stage2_tune_file="D:/tune 测试/tune.toml";
@@ -51,6 +56,9 @@ int main(int argc, char** argv) {
     assert(copy.window_title_bar&&copy.ui_nav_order=="401235678");
     assert(copy.ui_font_size==24);
     assert(copy.ui_primary_font_offset==4&&copy.ui_secondary_font_offset==-4);
+    assert(!copy.ui_probability_auto&&copy.ui_probability_mode==2&&copy.ui_probability_profile==5);
+    assert(!copy.ui_probability_ratio&&copy.ui_probability_digits&&copy.ui_probability_chart==2);
+    assert(!copy.ui_probability_t_level_digits);
     assert(copy.ui_gpu_history_seconds==120);
     assert(copy.ui_stage2_timing_source=="tune"&&copy.ui_stage2_tune_file==state.ui_stage2_tune_file);
     assert(copy.ui_language_file=="custom-中文.xml");

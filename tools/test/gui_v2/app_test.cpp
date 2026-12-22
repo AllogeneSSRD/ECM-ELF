@@ -1401,7 +1401,312 @@ static void stage2_main_config(const fs::path& root,const fs::path& combined) {
     assert(workers[2].execution_target=="cpu"&&!workers[2].duplicate_device);
     assert(workers[0].execution_target=="gpu");
 }
+// Exercise presentation and publication without invoking the numerical engine.
+static void probability_page_ui(const fs::path& root) {
+    using namespace ecmgui_v2;
+    std::string language_error;
+    assert(ui::load_languages(ecmgui::exe_dir()+"/localization/v2",language_error,"chineseSimplified.xml"));
+    assert(!fs::exists(root));
+    fs::create_directories(root);
+    auto* context=ImGui::CreateContext();
+    auto& io=ImGui::GetIO();
+    io.IniFilename=nullptr;
+    io.DisplaySize={1920,1080};
+    io.DeltaTime=1.f/60;
+    io.BackendFlags|=ImGuiBackendFlags_RendererHasTextures;
+    ui::Fonts fonts;
+    fonts.reload(false,false,stdout);
+    UiState preferences;
+    preferences.ui_probability_auto=false;
+    auto app=std::make_unique<App>(preferences,stdout);
+    auto& plan=app->probability_plan;
+    auto& request=app->probability_request;
+    assert(plan.tf_depth==68&&plan.trial==App::ProbabilityPlan::Trial::Unknown);
+    assert(request.parameters.stage2&&request.parameters.ratio_mode&&request.parameters.b2_ratio==100);
+    const auto lo=request.size_min,hi=request.size_max;
+    app->set_factor_digits(true);
+    assert(request.decimal_digits&&request.size_min!=lo&&request.size_max!=hi);
+    app->set_factor_digits(false);
+    assert(std::abs(request.size_min-lo)<1e-10&&std::abs(request.size_max-hi)<1e-10);
+
+    const auto config=root/"page.toml",queue=root/"preview.txt";
+    write(config,"config_version=4\n[shared]\nworker_count=1\nworktodo_file='preview.txt'\n"
+                 "[gui]\nprobability_auto=false\n[primenet]\nenabled=false\n");
+    const std::string rows="[Worker #1]\nECM2=N/A,1,2,127,-1,10,20,3\n"
+        "ECM2=,1,2,127,-1,10,20,3\nECM2=FFT2=128K,1,2,127,-1,10,20,3,0\n"
+        "ECM2=1,2,101,-1,10,20,3,18446744073709551616\n"
+        "ECM2=1,2,101,-1,10,20,3,bad\nECM2=1,2,101,-1,10,20,3,0,extra\n"
+        "ECM2=1,2,101,-1,10,20,3,0,\"23\"junk\nECM2=1,2,101,-1,10,20,3,0,\"23,,47\"\n"
+        "ECMSTAGE1=1,2,37,-1,\"m3_m37_11e6.save\",0,20,9,\"223,616318177\"\n";
+    write(queue,rows);
+    assert(app->load_config(config.u8string()));
+    app->read_probability_tasks();
+    assert(app->probability_tasks.size()==4&&read(queue)==rows);
+    app->import_probability_task(app->probability_tasks.front());
+    plan.trial=App::ProbabilityPlan::Trial::Known;
+    plan.tf_depth=63;
+    app->t_level_request.starting_level=75;
+    app->t_level_request.history.push_back(request.parameters);
+    app->import_probability_task(app->probability_tasks.back());
+    assert(plan.tf_depth==68&&!app->t_level_request.starting_level&&app->t_level_request.history.empty());
+    app->import_probability_task(app->probability_tasks.front());
+    assert(plan.trial==App::ProbabilityPlan::Trial::Unknown&&plan.tf_depth==63);
+    assert(app->t_level_request.starting_level==75&&app->t_level_request.history.size()==1);
+
+    app->poll_probability(0);
+    assert(preferences.ui_probability_ratio);
+    std::promise<App::ProbabilityOutput> stale;
+    app->probability_job=stale.get_future();
+    app->restore_probability();
+    assert(app->probability_history_drafts.empty());
+    App::ProbabilityOutput old;
+    old.planned_tf=99;
+    stale.set_value(std::move(old));
+    app->poll_probability(1);
+    assert(!app->probability_job.valid()&&!plan.planned_tf&&plan.dirty);
+    std::promise<App::ProbabilityOutput> failed;
+    app->probability_job=failed.get_future();
+    failed.set_exception(std::make_exception_ptr(std::runtime_error("mock failure")));
+    app->poll_probability(2);
+    assert(plan.error=="probability.failed"&&!plan.dirty);
+    assert(app->probability_cache.empty());
+    std::promise<App::ProbabilityOutput> ready;
+    app->probability_job=ready.get_future();
+    App::ProbabilityOutput sample;
+    sample.planned_tf=80;
+    ready.set_value(std::move(sample));
+    app->poll_probability(3);
+    assert(plan.error.empty()&&plan.planned_tf==80);
+    assert(app->probability_cache.size()==1&&!app->probability_cached);
+    using Mode=App::ProbabilityPlan::Mode;
+    plan.mode=Mode::Target;
+    plan.change();
+    app->poll_probability(4);
+    assert(plan.dirty&&!app->probability_cached);
+    std::promise<App::ProbabilityOutput> obsolete;
+    app->probability_job=obsolete.get_future();
+    plan.mode=Mode::Batch;
+    plan.change();
+    app->poll_probability(5);
+    assert(app->probability_cached&&!plan.dirty&&plan.planned_tf==80);
+    App::ProbabilityOutput late;
+    late.planned_tf=77;
+    obsolete.set_value(std::move(late));
+    app->poll_probability(6);
+    assert(!app->probability_job.valid()&&app->probability_cache.size()==1&&plan.planned_tf==80);
+
+    // Distinct snapshots, exact keys and eviction are tested with dummy UI outputs.
+    const double original=request.parameters.curves;
+    const auto edit=[&](double value){
+        request.parameters.curves=value;
+        plan.change();
+        app->poll_probability(7);
+    };
+    for(size_t i=1;i<=App::probability_cache_limit;++i){
+        edit(original+static_cast<double>(i));
+        assert(plan.dirty&&!app->probability_cached);
+        std::promise<App::ProbabilityOutput> job;
+        app->probability_job=job.get_future();
+        App::ProbabilityOutput out;
+        out.planned_tf=100.0+static_cast<double>(i);
+        job.set_value(std::move(out));
+        app->poll_probability(8);
+    }
+    assert(app->probability_cache.size()==App::probability_cache_limit);
+    edit(original);
+    assert(plan.dirty&&!app->probability_cached);
+    edit(std::nextafter(original+1,original));
+    assert(plan.dirty&&!app->probability_cached);
+    edit(original+1);
+    assert(!plan.dirty&&app->probability_cached&&plan.planned_tf==101);
+    preferences.ui_probability_auto=true;
+    app->poll_probability(10);
+    assert(!app->probability_job.valid());
+    preferences.ui_probability_auto=false;
+    app->restore_probability();
+    assert(app->probability_cache.empty()&&!app->probability_cached);
+
+    std::string result_text;
+    static std::string copied_summary;
+    ImGui::GetPlatformIO().Platform_SetClipboardTextFn=[](ImGuiContext*,const char* value){copied_summary=value;};
+    const auto frame=[&](float width,bool zh,const char* key=nullptr,bool capture=false){
+        fonts.chinese=zh;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({width,plan.history==App::ProbabilityPlan::History::Batches?980.f:340.f});
+        ImGui::Begin("page-ui",nullptr,ImGuiWindowFlags_NoSavedSettings);
+        if(capture)ImGui::LogToBuffer(0);
+        app->draw_page({},fonts,3);
+        if(capture){
+            result_text=ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+        }
+        const auto& children=ImGui::GetCurrentWindow()->DC.ChildWindows;
+        assert(children.Size==1);
+        const float scroll=children[0]->Scroll.y;
+        if(key&&std::string_view(key)=="t_level.remove_history"){
+            ImGui::ActivateItemByID(ImHashStr(ui::text(key,zh),0,children[0]->GetID(0)));
+        }else if(key&&std::string_view(key)=="probability.copy_summary"){
+            ImGui::ActivateItemByID(children[0]->GetID(ui::text(key,zh)));
+        }else if(key&&std::string_view(key)=="probability.relative"){
+            ImGui::ActivateItemByID(ImHashStr("###check",0,children[0]->GetID(ui::text(key,zh))));
+        }else if(key&&(std::string_view(key)=="probability.depth"||std::string_view(key)=="probability.run")){
+            ImGui::ActivateItemByID(ImHashStr(ui::text(key,zh),0,children[0]->GetID("mode")));
+        }else if(key)ImGui::ActivateItemByID(ImGui::GetID(ui::text(key,zh)));
+        ImGui::End();
+        ImGui::Render();
+        assert(!app->probability_job.valid());
+        return scroll;
+    };
+    for(bool zh:{false,true}){
+        const float width=zh?1500.f:460.f;
+        frame(width,zh);
+        frame(width,zh,"probability.jump_results");
+        const auto fixed=app->calculate_control;
+        frame(width,zh);
+        assert(frame(width,zh)>0);
+        assert(app->calculate_control.y==fixed.y&&app->calculate_control.x==fixed.x);
+        frame(width,zh,"probability.jump_inputs");
+        frame(width,zh);
+        assert(frame(width,zh)==0);
+    }
+    const auto activate=[&](const char* label){frame(1500,true,label);frame(1500,true);};
+    activate("probability.depth");
+    assert(plan.mode==Mode::Target);
+    using Plan=App::ProbabilityPlan;
+    plan.history=Plan::History::Level;
+    app->t_level_request.starting_level=Plan::input_level(40,true);
+    app->t_level_request.target=Plan::input_level(45,true);
+    activate("probability.relative");
+    assert(plan.mode==Mode::Increase&&preferences.ui_probability_mode==2);
+    assert(std::abs(Plan::display_level(plan.level_increase,true,true)-5)<1e-10);
+    activate("probability.run");
+    assert(plan.mode==Mode::Batch);
+    activate("probability.depth");
+    assert(plan.mode==Mode::Increase);
+    activate("probability.relative");
+    assert(plan.mode==Mode::Target&&preferences.ui_probability_mode==1);
+    assert(std::abs(Plan::display_level(app->t_level_request.target,true)-45)<1e-10);
+    plan.goal=Plan::Goal::Trial;
+    plan.trial=Plan::Trial::Known;
+    plan.tf_target=75;
+    activate("probability.relative");
+    assert(plan.tf_increase==7);
+    plan.tf_increase=9;
+    activate("probability.relative");
+    assert(plan.tf_target==77);
+    plan.goal=Plan::Goal::Level;
+    plan.history=App::ProbabilityPlan::History::Batches;
+    auto& history=app->t_level_request.history;
+    history.assign(3,request.parameters);
+    history[1].curves=22;
+    frame(1500,true,"t_level.remove_history");
+    frame(1500,true);
+    assert(history.size()==2&&history.front().curves==22);
+    // Mock display values only. Exercise the result widgets without starting a job.
+    using Status=App::AnyFactorEstimate::Status;
+    plan.dirty=plan.edited=false;
+    app->probability_ready=app->t_level_ready=true;
+    app->t_level_result.total_level=100;
+    app->t_level_result.previous_level=95;
+    plan.any_factor.status=Status::Available;
+    plan.any_factor.at_least_one=.125;
+    plan.any_factor.tf_unknown_used_ecm=true;
+    plan.any_factor.curve={{90,.1,.09},{100,.125,.11}};
+    app->t_level_result.points={{90,.4,.3},{100,.6,.5}};
+    app->probability_result.parameters.factor_bits=95;
+    app->probability_result.sizes={{80,.3,.4,.2},{110,.2,.3,.1}};
+    for(const bool zh:{true,false}){
+        const float width=zh?1500.f:460.f;
+        frame(width,zh,"probability.jump_results");
+        frame(width,zh);
+        frame(width,zh,nullptr,true);
+        assert(result_text.find(ui::text("probability.batch_suffix",zh))!=std::string::npos);
+        assert(result_text.find(ui::text("probability.total_suffix",zh))!=std::string::npos);
+        assert(result_text.find(std::string("—")+ui::text("probability.total_suffix",zh))!=std::string::npos);
+        auto* parent=ImGui::FindWindowByName("page-ui");
+        auto* body=parent->DC.ChildWindows[0];
+        auto* metrics=ImGui::TableFindByID(body->GetID("snapshot-metrics"));
+        assert(metrics&&metrics->ColumnsCount==(zh?3:1));
+        const auto pos=metrics->OuterRect.Min;
+        io.AddMousePosEvent(pos.x+20,pos.y+12);
+        bool hover=false;
+        for(int i=0;i<30;++i){
+            frame(width,zh);
+            for(auto* window:ImGui::GetCurrentContext()->Windows)
+                if(window->Active&&(window->Flags&ImGuiWindowFlags_Tooltip))hover=true;
+        }
+        assert(hover);
+        if(zh){
+            // The first chart is already open without a header click.
+            const auto plot=ImHashStr("plot",0,body->GetID("any-factor-t-level"));
+            bool sampled=false;
+            for(float y=metrics->OuterRect.Max.y+80;y<body->ClipRect.Max.y&&!sampled;y+=20){
+                io.AddMousePosEvent(pos.x+200,y);
+                frame(width,zh);
+                if(ImGui::GetCurrentContext()->HoveredId!=plot)continue;
+                for(auto* window:ImGui::GetCurrentContext()->Windows)
+                    if(window->Active&&(window->Flags&ImGuiWindowFlags_Tooltip))sampled=true;
+            }
+            assert(sampled);
+        }
+        io.AddMousePosEvent(-1,-1);
+    }
+    // Keep the two unit selectors independent and use a mock value absent from the charts.
+    auto& snapshot=app->probability_result;
+    snapshot.parameters.curves=1;
+    snapshot.probability.selected=.125;
+    plan.specified_total=.5075;
+    for(bool zh:{false,true}){
+        for(bool digits:{false,true}){
+            preferences.ui_probability_t_level_digits=!digits;
+            snapshot.request.decimal_digits=digits;
+            snapshot.parameters.factor_bits=ecmgui::probability_ui::bits_from_size(45,digits);
+            frame(1500,zh,"probability.jump_results");
+            frame(1500,zh);
+            copied_summary.clear();
+            frame(1500,zh,"probability.copy_summary",true);
+            frame(1500,zh);
+            const std::string batch=std::string("12.5%")+ui::text("probability.batch_suffix",zh);
+            const std::string total=std::string("50.75%")+ui::text("probability.total_suffix",zh);
+            assert(result_text.find(batch)!=std::string::npos&&result_text.find(total)!=std::string::npos);
+            const std::string size=std::string("45")+(digits?ui::text("probability.result_digits",zh):" bit");
+            assert(copied_summary.find(size+")  "+batch+"  "+total)!=std::string::npos);
+        }
+    }
+    plan.specified_total=0.5;
+    snapshot.parameters.factor_bits=100;
+    frame(1500,true,"probability.jump_results");
+    frame(1500,true);
+    frame(1500,true,nullptr,true);
+    const std::string total_label=ui::text("probability.total_suffix",true);
+    assert(result_text.find("50%"+total_label)!=std::string::npos);
+    assert(result_text.find("—"+total_label)==std::string::npos);
+    plan.specified_total.reset();
+    app->probability_result.parameters.factor_bits=130;
+    frame(1500,true,nullptr,true);
+    assert(result_text.find("—"+total_label)!=std::string::npos);
+    plan.history=Plan::History::None;
+    frame(1500,true,nullptr,true);
+    assert(result_text.find(total_label)!=std::string::npos&&result_text.find("—"+total_label)==std::string::npos);
+    plan.any_factor.status=Status::Unavailable;
+    plan.any_factor.reason="probability.any_factor.need_tf";
+    frame(460,true);
+    plan.any_factor.status=Status::Zero;
+    app->t_level_result.already_sufficient=true;
+    frame(1500,false);
+    app->probability_ready=app->t_level_ready=false;
+    plan.planned_tf=75;
+    frame(460,true);
+    app.reset();
+    ImGui::DestroyContext(context);
+    std::cout<<"PASS: probability page UI, mock snapshots, queue preview and history isolation\n";
+}
+
 int main(int argc,char** argv){
+    if(argc==3&&std::string_view(argv[1])=="--probability-ui"){
+        probability_page_ui(fs::absolute(fs::u8path(argv[2])));
+        return 0;
+    }
     if(argc==4&&std::string_view(argv[1])=="--stage2-main-config") {
         stage2_main_config(fs::absolute(fs::u8path(argv[2])),fs::absolute(fs::u8path(argv[3])));
         return 0;
@@ -1647,6 +1952,7 @@ int main(int argc,char** argv){
          frame(false,true);assert(metrics.mixed);
      }ImGui::DestroyContext(context);}
     assert(argc==2||argc==3);const auto root=fs::absolute(argv[1]);assert(!fs::exists(root));fs::create_directories(root);
+    probability_page_ui(root/"page-ui");
     {
         const auto path=root/"primenet.toml";
         {std::ofstream config(path);config<<"config_version=4\n[shared]\nuser='fixture'\ncomputer='local'\n[primenet]\nuser_id='sample-login'\nenabled=false\nauto_upload_proofs=false\nproof_chunk_mib=3\nprp_checkin_minutes=9\nassignment_guard='normal'\n";}
@@ -2045,6 +2351,285 @@ int main(int argc,char** argv){
                first.ntt_batch_max_latency_factor==1.5);
     }
     using namespace ecmgui::probability_ui;Request request;const auto forward=calculate(request);assert(forward.error.empty());
+    {
+        using Plan=ecmgui_v2::App::ProbabilityPlan;
+        assert(Plan::display_level(0,true)==0&&Plan::input_level(0,true)==0);
+        for(double value:{1.,30.,45.25,600.}){
+            const auto bits=Plan::input_level(value,true);
+            assert(bits==bits_from_size(value,true));
+            assert(std::abs(Plan::display_level(bits,true)-value)<1e-12);
+            assert(Plan::display_level(bits,false)==bits&&Plan::input_level(bits,false)==bits);
+            const auto increase=Plan::input_level(2.5,true,true);
+            assert(std::abs(Plan::display_level(increase,true,true)-2.5)<1e-12);
+            assert(std::abs(Plan::display_level(bits+increase,true)-(value+2.5))<1e-12);
+        }
+        auto* context=ImGui::CreateContext();
+        auto& io=ImGui::GetIO();
+        io.IniFilename=nullptr;io.DisplaySize={1680,1200};io.DeltaTime=1.f/60;
+        io.BackendFlags|=ImGuiBackendFlags_RendererHasTextures;
+        ecmgui_v2::ui::Fonts fonts;fonts.reload(false,false,stdout);
+        ecmgui_v2::UiState preferences;
+        auto app=std::make_unique<ecmgui_v2::App>(preferences,stdout);
+        auto& plan=app->probability_plan;
+        auto frame=[&](float width,bool zh,const char* activate=nullptr){
+            fonts.chinese=zh;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowSize({width,1050});
+            ImGui::Begin("probability-page",nullptr,ImGuiWindowFlags_NoSavedSettings);
+            app->draw_page({},fonts,3);
+            if(activate&&std::string_view(activate)=="t_level.digits"){
+                ImGui::PushID(ecmgui_v2::ui::text(activate,zh));
+                ImGui::ActivateItemByID(ImGui::GetID("###check"));
+                ImGui::PopID();
+            }else if(activate)ImGui::ActivateItemByID(ImGui::GetID(activate));
+            ImGui::End();ImGui::Render();
+        };
+        const auto finish_job=[&]{
+            assert(app->probability_job.valid());
+            assert(app->probability_job.wait_for(std::chrono::seconds(10))==std::future_status::ready);
+            app->poll_probability(ImGui::GetTime());
+            assert(!app->probability_job.valid());
+        };
+        const auto calculate_plan=[&]{
+            plan.change();
+            app->poll_probability(ImGui::GetTime(),true);
+            finish_job();
+        };
+        frame(490,false,"###calculate-snapshot");
+        frame(490,false);
+        finish_job();
+        assert(app->probability_form.columns==1);
+        assert(app->probability_ready&&app->t_level_ready);
+        assert(app->t_level_result.error.empty()&&app->probability_result.error.empty());
+        assert(app->probability_result.parameters.curves==app->t_level_result.batch.curves);
+        frame(2200,true);
+        assert(app->probability_form.columns==2);
+        frame(1500,true);
+        assert(app->calculate_control.x<io.DisplaySize.x/2);
+        plan.trial=Plan::Trial::Known;plan.tf_depth=75;
+        plan.history=Plan::History::Level;app->t_level_request.starting_level=100;
+        app->t_level_request.history.push_back(request.parameters);
+        plan.mode=Plan::Mode::Increase;plan.level_increase=1;
+        calculate_plan();
+        assert(app->t_level_result.request.history.empty()&&app->t_level_request.history.size()==1);
+        assert(app->t_level_result.request.relative_target&&app->t_level_result.target_level==101);
+        assert(app->probability_ready&&app->probability_result.parameters.curves==app->t_level_result.batch.curves);
+        assert(preferences.ui_probability_t_level_digits);
+        for(bool digits:{false,true}){
+            const float width=digits?1500.f:490.f;
+            frame(width,digits,"t_level.digits");frame(width,digits);
+            assert(preferences.ui_probability_t_level_digits==digits);
+            assert(!plan.dirty&&!app->probability_job.valid());
+            assert(plan.level_increase==1&&app->t_level_request.starting_level==100);
+            assert(app->t_level_ready&&app->t_level_result.target_level==101);
+            assert(!app->probability_request.decimal_digits&&plan.tf_depth==75);
+        }
+        plan.goal=Plan::Goal::Trial;plan.tf_increase=3;
+        calculate_plan();frame(490,true);
+        assert(plan.planned_tf==78&&!app->probability_ready&&!app->t_level_ready);
+        assert(app->probability_form.fields.empty()&&app->probability_curve_controls.empty());
+        plan.trial=Plan::Trial::Unknown;
+        calculate_plan();
+        assert(plan.error=="probability.need_tf"&&!plan.planned_tf);
+        plan.mode=Plan::Mode::Target;plan.tf_target=80;
+        calculate_plan();
+        assert(plan.error.empty()&&plan.planned_tf==80);
+        // Verify "any new factor" probability across TF and ECM modes.
+        {
+            using Est=ecmgui_v2::App::AnyFactorEstimate;
+            plan.exponent[0]='\0';plan.factors[0]='\0';
+            plan.trial=Plan::Trial::Unknown;
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Unavailable);
+            assert(std::string_view(plan.any_factor.reason)=="probability.any_factor.need_tf");
+
+            plan.trial=Plan::Trial::None;
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Unavailable);
+            assert(std::string_view(plan.any_factor.reason)=="probability.any_factor.need_exponent");
+
+            const auto set_text=[](auto& dst,std::string_view src){
+                std::copy_n(src.data(),src.size(),dst);dst[src.size()]='\0';
+            };
+            set_text(plan.exponent,"127");
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Available&&plan.any_factor.lower_clamped_by_p);
+            assert(std::abs(plan.any_factor.lower_bits-std::log2(255.0))<1e-12);
+            assert(plan.any_factor.cofactor_capped&&std::abs(plan.any_factor.upper_bits-63.5)<1e-12);
+            assert(plan.any_factor.composite_note);
+
+            set_text(plan.exponent,"100");set_text(plan.factors,"1048576");
+            plan.trial=Plan::Trial::Known;plan.tf_depth=30;plan.tf_target=80;
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Available&&plan.any_factor.cofactor_capped);
+            assert(std::abs(plan.any_factor.upper_bits-40.0)<1e-9);
+            assert(std::abs(plan.any_factor.at_least_one-(1.0-30.0/40.0))<1e-9);
+
+            set_text(plan.exponent,"20");set_text(plan.factors,"2097152");
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Unavailable);
+            assert(std::string_view(plan.any_factor.reason)=="probability.any_factor.bad_cofactor");
+
+            plan.exponent[0]='\0';plan.factors[0]='\0';
+            plan.trial=Plan::Trial::Known;plan.tf_depth=75;plan.tf_target=80;
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Available&&plan.any_factor.method==Est::Method::TrialRange);
+            assert(std::abs(plan.any_factor.expected_count-std::log(80.0/75.0))<1e-12);
+            assert(std::abs(plan.any_factor.at_least_one-(1.0-75.0/80.0))<1e-12);
+            const double p0=75.0/80.0,lam=std::log(80.0/75.0);
+            assert(std::abs(plan.any_factor.exact_one-p0*lam)<1e-12);
+            assert(std::abs(plan.any_factor.two_or_more-(1.0-p0*(1.0+lam)))<1e-12);
+
+            for(double b:{70.0,76.0,86.0}){
+                plan.tf_depth=b-1.0;plan.tf_target=b;
+                calculate_plan();
+                assert(plan.any_factor.status==Est::Status::Available);
+                assert(std::abs(plan.any_factor.expected_count-std::log(b/(b-1.0)))<1e-12);
+                assert(std::abs(plan.any_factor.at_least_one-1.0/b)<1e-12);
+            }
+
+            // ECM NHPP integral: default batch (B1=110e6, B2=11e9, 960 curves, Suyama) from TF=75.
+            plan.goal=Plan::Goal::Level;plan.mode=Plan::Mode::Batch;
+            plan.history=Plan::History::None;plan.tf_depth=75;
+            app->probability_request.parameters=request.parameters;
+            app->t_level_request.history.clear();
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Available&&plan.any_factor.method==Est::Method::EcmIntegral);
+            assert(std::abs(plan.any_factor.expected_count-0.686142)<5e-4);
+            assert(std::abs(plan.any_factor.at_least_one-0.496485)<5e-4);
+            frame(1500,true);
+
+            // Adding 960 identical prior curves shrinks new-factor probability to ~4.50%.
+            plan.history=Plan::History::Batches;
+            app->t_level_request.history.push_back(request.parameters);
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Available);
+            assert(std::abs(plan.any_factor.expected_count-0.046086)<5e-4);
+            assert(std::abs(plan.any_factor.at_least_one-0.045040)<5e-4);
+            assert(!plan.any_factor.curve.empty()&&plan.any_factor.has_marker);
+            // Exact cumulative detection for 960 identical prior curves + 960 current curves: 1 - (1 - batch)^2.
+            {
+                const double batch_p=cumulative(app->probability_result.probability.selected,app->probability_result.parameters.curves);
+                const double expected_total=1.0-(1.0-batch_p)*(1.0-batch_p);
+                assert(plan.specified_total.has_value());
+                assert(std::abs(*plan.specified_total-expected_total)<1e-12);
+                // Stage1-only view with Stage2 enabled must not mix single-stage slice with total history.
+                app->probability_request.parameters.scope=Scope::Stage1;
+                calculate_plan();
+                assert(!plan.specified_total.has_value());
+                app->probability_request.parameters.scope=Scope::Combined;
+                calculate_plan();
+                assert(plan.specified_total.has_value());
+            }
+
+            // Unknown TF with prior ECM history (batches) still computes nearly identical result.
+            plan.trial=Plan::Trial::Unknown;
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Available&&plan.any_factor.tf_unknown_used_ecm);
+            assert(std::abs(plan.any_factor.expected_count-0.046086)<5e-4);
+            assert(std::abs(plan.any_factor.at_least_one-0.045040)<5e-4);
+            assert(plan.any_factor.effective_lower_bits>60.0);
+            assert(!plan.any_factor.curve.empty()&&plan.any_factor.has_marker);
+            // Verify curve matches actual batch probability near marker t-level.
+            double nearest_diff=1.0,nearest_prob=0.0;
+            for(const auto& pt:plan.any_factor.curve){
+                const double d=std::abs(pt.bits-plan.any_factor.marker_bits);
+                if(d<nearest_diff){nearest_diff=d;nearest_prob=pt.probability;}
+            }
+            assert(std::abs(nearest_prob-plan.any_factor.at_least_one)<0.005);
+            frame(1500,true);
+
+            // Unknown TF with prior ECM t-level also works.
+            plan.history=Plan::History::Level;app->t_level_request.starting_level=100;
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Available&&plan.any_factor.tf_unknown_used_ecm);
+            assert(std::abs(plan.any_factor.expected_count-0.345410)<1e-3);
+            assert(std::abs(plan.any_factor.at_least_one-0.292070)<1e-3);
+            assert(plan.specified_total.has_value());
+            {
+                const double batch_p=cumulative(app->probability_result.probability.selected,app->probability_result.parameters.curves);
+                assert(*plan.specified_total>batch_p&&*plan.specified_total<=1.0);
+                // At factor_bits == starting_level, prior hazard == 1 so miss = exp(-1) * (1 - batch_p).
+                const double saved_bits=app->probability_request.parameters.factor_bits;
+                app->probability_request.parameters.factor_bits=100;
+                calculate_plan();
+                const double batch_100=cumulative(app->probability_result.probability.selected,app->probability_result.parameters.curves);
+                const double expected_100=1.0-std::exp(-1.0)*(1.0-batch_100);
+                assert(plan.specified_total.has_value()&&std::abs(*plan.specified_total-expected_100)<1e-12);
+                app->probability_request.parameters.factor_bits=saved_bits;
+            }
+
+            // Unknown TF with no prior ECM -> unavailable with need_tf_or_ecm.
+            plan.history=Plan::History::None;
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Unavailable);
+            assert(std::string_view(plan.any_factor.reason)=="probability.any_factor.need_tf_or_ecm");
+
+            // Restore state for already_sufficient test.
+            plan.trial=Plan::Trial::Known;plan.tf_depth=75;
+
+            // Prior t-level target already met -> 0% with already_sufficient.
+            plan.mode=Plan::Mode::Target;app->t_level_request.target=140;
+            plan.history=Plan::History::Level;app->t_level_request.starting_level=145;
+            calculate_plan();
+            assert(plan.any_factor.status==Est::Status::Zero&&plan.any_factor.already_sufficient);
+
+            // Restore test state expected by the following assertions.
+            plan.mode=Plan::Mode::Batch;plan.goal=Plan::Goal::Level;
+            plan.history=Plan::History::Batches;plan.tf_depth=75;
+            app->t_level_request.starting_level=100;
+            app->t_level_request.history.clear();
+            app->t_level_request.history.push_back(request.parameters);
+        }
+        plan.history=Plan::History::Batches;plan.mode=Plan::Mode::Batch;
+        calculate_plan();frame(960,false);
+        assert(app->t_level_result.request.starting_level==0&&app->t_level_result.request.history.size()==1);
+        assert(!plan.planned_tf&&app->t_level_ready&&app->probability_ready);
+        // Use a new input to exercise debounce rather than revisiting the last snapshot.
+        app->probability_request.parameters.curves=17;
+        plan.change();app->poll_probability(10);
+        app->poll_probability(10.35);
+        assert(!app->probability_job.valid());
+        app->poll_probability(10.5);
+        assert(app->probability_job.valid());
+        // Editing the draft invalidates the job even if it finished between two frames.
+        app->probability_request.parameters.curves=12;
+        plan.change();app->poll_probability(10.55);
+        if(app->probability_job.valid())finish_job();
+        assert(plan.dirty);
+        app->poll_probability(11);finish_job();
+        assert(!plan.dirty&&app->t_level_result.batch.curves==12);
+        preferences.ui_probability_auto=false;
+        plan.change();app->poll_probability(12);app->poll_probability(14);
+        assert(!app->probability_job.valid());
+        plan.factors[0]=',';
+        calculate_plan();
+        assert(plan.error=="probability.bad_factors"&&!app->probability_ready&&!app->t_level_ready);
+        const auto config=root/"probability.toml",queue=root/"estimate-queue.txt";
+        write(config,"config_version=4\n[shared]\nworker_count=2\nworktodo_file='estimate-queue.txt'\n"
+                     "[gui]\nprobability_auto=false\nprobability_mode=1\nprobability_profile=5\n");
+        const std::string lines="[Worker #1]\nECM2=N/A,1,2,127,-1,50000,5000000,10\n"
+            "PRP=1,2,37,-1,99,0\n[Worker #2]\n"
+            "ECMSTAGE1=1,2,37,-1,\"m3_m37_11e6.save\",0,20,9,\"223,616318177\"\n"
+            "ECMSTAGE1=1,2,37,-1,\"broken.save\",0,0,9\n"
+            "[Worker #3]\nECM2=1,2,127,-1,50000,5000000,12\n";
+        write(queue,lines);
+        assert(app->load_config(config.u8string()));
+        assert(plan.mode==Plan::Mode::Target&&app->probability_profile==5&&!preferences.ui_probability_auto);
+        app->read_probability_tasks();
+        assert(app->probability_tasks.size()==2&&!app->probability_incomplete);
+        app->import_probability_task(app->probability_tasks[0]);
+        const auto& batch=app->probability_request.parameters;
+        assert(batch.stage2&&batch.b2==5000000&&batch.curves==10&&std::string(plan.exponent)=="127");
+        plan.history=Plan::History::Level;plan.trial=Plan::Trial::Known;
+        app->import_probability_task(app->probability_tasks[1]);
+        assert(app->probability_tasks[1].worker==2&&app->probability_profile==4);
+        assert(batch.b1==11000000&&!batch.stage2&&batch.curves==9&&std::string(plan.factors)=="223,616318177");
+        assert(plan.history==Plan::History::None&&plan.trial==Plan::Trial::Unknown);
+        assert(read(queue)==lines&&!app->config.dirty());
+        app.reset();
+        ImGui::DestroyContext(context);
+    }
     auto inverse=request;inverse.solve=Solve::Curves;inverse.target=.75;const auto solved=calculate(inverse);assert(solved.error.empty());assert(cumulative(solved.probability.selected,solved.parameters.curves)>=.75);
     const auto csv=curve_csv(forward);request.parameters.b1=10;assert(curve_csv(forward)==csv);
     {

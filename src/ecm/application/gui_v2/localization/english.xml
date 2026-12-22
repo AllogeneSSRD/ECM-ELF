@@ -464,9 +464,119 @@
       <Item id="snapshot_csv_copied" name="Snapshot CSV copied" />
       <Item id="factor_size" name="Factor size" />
       <Item id="decimal_digits" name="Decimal digits" />
+      <Item id="probability.ratio_short" name="Ratio" />
+      <Item id="probability.digits_short" name="Digits" />
+      <Item id="probability.auto" name="Auto calculate" />
+      <Item id="probability.copy_summary" name="Copy summary" />
+      <Item id="probability.copied" name="Estimate summary copied" />
+      <Item id="probability.busy" name="Calculating snapshot…" />
+      <Item id="probability.failed" name="Could not calculate the snapshot. Check the inputs and retry." />
+      <Item id="probability.import" name="Import task" />
+      <Item id="probability.import_hint" name="Read-only queue preview. Select a batch to load its settings. Changing the number deselects prior work. Unresolved B2 loads Stage 1 only." />
+      <Item id="probability.partial_list" name="Some queues could not be read or the preview is incomplete." />
+      <Item id="probability.no_tasks" name="No supported Mersenne ECM, ECM2 or ECMSTAGE1 tasks found." />
+      <Item id="probability.unresolved" name="Pending" />
+      <Item id="probability.source_line" name="Queue line %zu" />
+      <Item id="probability.pending_b2" name="No explicit B2 in this task. The estimate covers Stage 1 only. Enable Stage 2 and enter its actual B2 to include it." />
+      <Item id="probability.waiting" name="Waiting for edits to finish…" />
+      <Item id="probability.queued" name="New snapshot queued. Waiting for the previous calculation to finish…" />
+      <Item id="probability.jump_inputs" name="Back to inputs" />
+      <Item id="probability.jump_results" name="View results" />
+      <Item id="probability.specified_summary_digits" name="If a %.6g-digit factor exists, this batch has a %.6g%% chance of detecting it." />
+      <Item id="probability.snapshot_digits" name="Snapshot B1=%s B2=%s curves=%.0f digits=%.6g" />
+      <Item id="probability.context" name="Target M_p and known factors (optional)" />
+      <Item id="probability.prompt" name="Enter inputs and select Calculate snapshot." />
+      <Item id="probability.exponent_hint" name="e.g. 136279841" />
+      <Item id="probability.input_hint" name="Separate factors with commas. Only the format is checked, not primality or divisibility." />
+      <Item id="probability.exponent" name="Exponent p" />
+      <Item id="probability.context_hint" name="Separate factors with commas. Entering p and known factors bounds the factor range between log₂(2p+1) and √(M_p/∏qᵢ); only format is checked, not primality or divisibility." />
+      <Item id="probability.bad_exponent" name="Enter an integer exponent greater than 1." />
+      <Item id="probability.bad_factors" name="Enter decimal factors greater than 1, separated by commas." />
+      <Item id="probability.completed" name="Completed work" />
+      <Item id="probability.tf_unknown" name="TF unknown" />
+      <Item id="probability.tf_none" name="No TF" />
+      <Item id="probability.tf_known" name="Known TF" />
+      <Item id="probability.tf_depth" name="TF depth (bits)" />
+      <Item id="probability.bad_depth" name="Enter a positive TF depth." />
+      <Item id="probability.no_ecm" name="No prior ECM" />
+      <Item id="probability.history_empty" name="Enter a completed batch below and add it to the history." />
+      <Item id="probability.load_batch" name="Load" />
+      <Item id="probability.replace_batch" name="Replace with current" />
+      <Item id="probability.planned" name="Planned work" />
+      <Item id="probability.run" name="Run curves" />
+      <Item id="probability.depth" name="Target depth" />
+      <Item id="probability.relative" name="Enter an increase" />
+      <Item id="probability.advanced_group" name="Advanced" />
+      <Item id="probability.cached" name="Cached snapshot" />
+      <Item id="probability.tf_target" name="Target TF (bits)" />
+      <Item id="probability.tf_hint" name="Shows the planned trial factoring range only. TF depth and ECM t-level are independent." />
+      <Item id="probability.need_tf" name="Specify the current TF depth or select No TF before entering an increase." />
+      <Item id="probability.bad_target" name="Enter a positive TF target at least as deep as the current one, or a positive increase." />
+      <Item id="probability.solve" name="Solve for" />
+      <Item id="probability.history_hint" name="Update the planned batch after adding history to avoid counting the same curves twice." />
+      <Item id="probability.inverse_active" name="Solving for a specified factor. Choose Forward in advanced settings to return." />
+      <Item id="probability.advanced" name="Advanced settings and factor analysis" />
+      <Item id="probability.specified" name="Detection by factor size" />
+      <Item id="probability.results" name="Estimate" />
+      <Item id="probability.new_estimate" name="Chance of any new factor" />
+      <Item id="probability.factor_detection" name="Detection if factor exists" />
+      <Item id="probability.batch_suffix" name=" (batch)" />
+      <Item id="probability.total_suffix" name=" (total)" />
+      <Item id="probability.no_previous" name="No ECM history selected. The total equals this batch." />
+      <Item id="probability.total_sample" name="The total includes previous work and this batch, computed directly at the selected factor size." />
+      <Item id="probability.total_scope" name="Stage 2 is enabled. Select Stage 1 + Stage 2 to see the total including previous work." />
+      <Item id="probability.total_missing" name="This snapshot has no cumulative reading at the selected size." />
+      <Item id="probability.total_level" name="Combined t-level" />
+      <Item id="probability.result_digits" name=" digits" />
+      <Item id="probability.history_estimated" name="Estimated history" />
+      <Item id="probability.unknown_tf_note" name="TF unknown, using history" />
+      <Item id="probability.limited_note" name="Additional limits apply" />
+      <Item id="probability.no_gain" name="No additional coverage in this range." />
+      <Item id="probability.hover_hint" name="Hover for details" />
+      <Item id="probability.dual_units" name="%.2f digits  ·  %.2f bits" />
+      <Item id="probability.short_chance" name="New factor" />
+      <Item id="probability.recalculate" name="Inputs changed. Recalculate to view or copy results." />
+      <Item id="probability.specified_summary" name="If a %.6g-bit factor exists, this batch has a %.6g%% chance of detecting it." />
+      <Item id="probability.details" name="Factor details" />
+      <Item id="probability.unavailable" name="Not available for the current inputs." />
+      <Item id="probability.any_factor.summary_label" name="Chance of finding any new factor" />
+      <Item id="probability.any_factor.unavailable" name="—   %s" />
+      <Item id="probability.any_factor.need_tf" name="Enter the known TF depth, or select No TF and enter exponent p." />
+      <Item id="probability.any_factor.need_tf_or_ecm" name="With unknown TF depth, enter a prior ECM t-level or completed batches, or specify the TF depth." />
+      <Item id="probability.any_factor.tf_unknown_used_ecm" name="TF depth unknown: prior ECM survival exp(−H_prev) acts as the lower cutoff. If actual TF exceeds prior ECM coverage, the true probability is slightly lower." />
+      <Item id="probability.any_factor.chart" name="New-factor probability vs t-level" />
+      <Item id="probability.any_factor.series_ecm" name="ECM integral model" />
+      <Item id="probability.any_factor.series_tf" name="TF formula (1 − b₀/t)" />
+      <Item id="probability.any_factor.series_approx" name="1 − t₀/t reference" />
+      <Item id="probability.any_factor.axis_bits" name="Cumulative t-level / TF depth (bits)" />
+      <Item id="probability.any_factor.axis_digits" name="Cumulative t-level / TF depth (digits)" />
+      <Item id="probability.any_factor.need_exponent" name="With No TF, enter Mersenne exponent p to bound the minimum factor size at log₂(2p+1)." />
+      <Item id="probability.any_factor.bad_cofactor" name="The product of known factors exceeds 2^p. Check the exponent and known factors." />
+      <Item id="probability.any_factor.headline" name="At least 1 new factor: %.2f%%" />
+      <Item id="probability.any_factor.headline_small" name="At least 1 new factor: %.4f%%" />
+      <Item id="probability.any_factor.zero" name="0%   No additional coverage in the effective interval." />
+      <Item id="probability.any_factor.zero_sufficient" name="0%   Previous work already reaches the target; no new curves needed." />
+      <Item id="probability.any_factor.breakdown" name="Expected new factors E[N] = %.4g  |  Exactly 1: %.4g%%  |  2 or more: %.4g%%" />
+      <Item id="probability.any_factor.range_tf" name="TF range: %.2f → %.2f bits (full range, Poisson: 1 − b₀/b₁)" />
+      <Item id="probability.any_factor.range_ecm" name="ECM integral range: %.2f → %.2f bits (1/b density weighted by prior survival)" />
+      <Item id="probability.any_factor.lower_clamped" name="Lower bound raised to log₂(2p+1)." />
+      <Item id="probability.any_factor.cofactor_capped" name="Upper bound capped at √(M_p/∏qᵢ)." />
+      <Item id="probability.any_factor.composite_note" name="Note: for small p, primality is not conditioned out; if M_p is known composite, the true probability is slightly higher." />
+      <Item id="probability.any_factor.model_note" name="Heuristic: assumes prime p, q=2kp+1≫2p, Poisson density 1/b (mean ln(b₁/b₀) per range). Does not verify primality or divisibility, or account for P−1/P+1 or duplicate curves." />
+      <Item id="probability.level_chart" name="t-level and prior work" />
+      <Item id="probability.factor_chart" name="Factor probability charts" />
       <Item id="probability.mode" name="Probability" />
       <Item id="t_level.relative_target" name="Target an increase" />
       <Item id="t_level.recommend" name="Recommend batch" />
+      <Item id="t_level.digits" name="t-level in decimal digits" />
+      <Item id="t_level.starting_digits" name="Previous t-level (digits)" />
+      <Item id="t_level.target_digits" name="Target t-level (digits)" />
+      <Item id="t_level.increase_digits" name="Increase (digits)" />
+      <Item id="t_level.summary_digits" name="Previous %s | Batch alone %s | Combined %s digits" />
+      <Item id="t_level.gain_digits" name="Increase: %.2f digits" />
+      <Item id="t_level.target_summary_digits" name="Target t-level: %.2f digits" />
+      <Item id="t_level.error.invalid_starting_level_digits" name="Previous t-level must be about 0.952 to 616.858 digits (2 to 2048 bits)." />
+      <Item id="t_level.error.invalid_t_level_target_digits" name="Final t-level must be about 0.952 to 616.858 digits (2 to 2048 bits)." />
       <Item id="t_level.increase" name="Increase (bits)" />
       <Item id="t_level.target" name="Target t-level (bits)" />
       <Item id="t_level.previous_work" name="Previous work" />
@@ -518,8 +628,8 @@
       <Item id="probability.stale_snapshot_hint" name="Parameters changed. The charts and CSV still describe the previous snapshot; calculate again to update." />
       <Item id="probability.snapshot_parameters" name="Snapshot B1=%.0f B2=%.0f curves=%.0f bits=%.6g" />
       <Item id="probability.snapshot_parameters_formatted" name="Snapshot B1=%s B2=%s curves=%.0f bits=%.6g" />
-      <Item id="probability.stage_summary" name="S1 %.6g%% | S1+S2 %.6g%% | S2 conditional %.6g%%" />
-      <Item id="probability.selected_summary" name="Selected per curve %.6g%% | cumulative %.6g%%" />
+      <Item id="probability.stage_summary" name="Per curve · S1 %.6g%% | S1+S2 %.6g%% | S2 conditional %.6g%%" />
+      <Item id="probability.selected_summary" name="Per curve in batch %.6g%% | All curves in batch %.6g%%" />
       <Item id="probability.solution_summary" name="Solution %s | residual %.6g pp%s" />
       <Item id="lower_bound_sufficient" name=" | lower bound sufficient" />
       <Item id="per_curve_probability_size" name="Per-curve probability / size" />

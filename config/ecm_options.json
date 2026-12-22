@@ -4447,6 +4447,89 @@
       },
       {
         "table": "gui",
+        "key": "probability_auto",
+        "field": "ui_probability_auto",
+        "type": "bool",
+        "default": true,
+        "description": [
+          "Recalculate after 400 ms without edits on the probability page.",
+          "概率页停止编辑 400 毫秒后自动计算。"
+        ]
+      },
+      {
+        "table": "gui",
+        "key": "probability_mode",
+        "field": "ui_probability_mode",
+        "type": "int",
+        "default": 0,
+        "description": [
+          "Probability plan mode. 0 runs a batch, 1 sets a target, 2 sets an increase.",
+          "概率页计划方式。0 运行曲线，1 达到目标，2 增加深度。"
+        ],
+        "minimum": 0,
+        "maximum": 2
+      },
+      {
+        "table": "gui",
+        "key": "probability_profile",
+        "field": "ui_probability_profile",
+        "type": "int",
+        "default": 0,
+        "description": [
+          "Last built-in probability curve preset, indexed from 0 to 7.",
+          "概率页上次选中的内置曲线预设，编号 0 至 7。"
+        ],
+        "minimum": 0,
+        "maximum": 7
+      },
+      {
+        "table": "gui",
+        "key": "probability_ratio",
+        "field": "ui_probability_ratio",
+        "type": "bool",
+        "default": true,
+        "description": [
+          "Enter B2 on the probability page as a ratio of B1.",
+          "概率页按 B2/B1 比例输入 B2。"
+        ]
+      },
+      {
+        "table": "gui",
+        "key": "probability_digits",
+        "field": "ui_probability_digits",
+        "type": "bool",
+        "default": false,
+        "description": [
+          "Show the specified factor size in decimal digits on the probability page.",
+          "概率页用十进制位数显示指定因子大小。"
+        ]
+      },
+      {
+        "table": "gui",
+        "key": "probability_t_level_digits",
+        "field": "ui_probability_t_level_digits",
+        "type": "bool",
+        "default": true,
+        "description": [
+          "Enter and display t-level in decimal digits. Disable to use bits. TF depth always uses bits.",
+          "以十进制位输入和显示 t-level。关闭后使用 bit。TF 深度始终以 bit 表示。"
+        ]
+      },
+      {
+        "table": "gui",
+        "key": "probability_chart",
+        "field": "ui_probability_chart",
+        "type": "int",
+        "default": 0,
+        "description": [
+          "Selected probability chart. 0 per curve, 1 cumulative by size, 2 cumulative by count.",
+          "概率图选择。0 单曲线，1 按因子大小查看累计值，2 按曲线数查看累计值。"
+        ],
+        "minimum": 0,
+        "maximum": 2
+      },
+      {
+        "table": "gui",
         "key": "gpu_history_seconds",
         "field": "ui_gpu_history_seconds",
         "type": "int",

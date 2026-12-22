@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <deque>
+#include <future>
 #include <set>
 #include <optional>
 
@@ -227,10 +228,88 @@ public:
     ecmgui::probability_ui::TLevelRequest t_level_request;
     ecmgui::probability_ui::TLevelResult t_level_result;
     bool t_level_ready=false;
-    int probability_mode=0,t_level_history_mode=0;
+    struct AnyFactorPoint {
+        double bits=0;
+        double probability=0;
+        double approximation=0;
+    };
+    struct AnyFactorEstimate {
+        enum class Status { Unavailable, Available, Zero };
+        enum class Method { None, TrialRange, EcmIntegral };
+        Status status=Status::Unavailable;
+        Method method=Method::None;
+        const char* reason=nullptr;
+        double lower_bits=0,upper_bits=0;
+        double effective_lower_bits=0;
+        double reference_bits=0,marker_bits=0;
+        double expected_count=0;
+        double at_least_one=0,exact_one=0,two_or_more=0;
+        bool cofactor_capped=false;
+        bool lower_clamped_by_p=false;
+        bool tf_unknown_used_ecm=false;
+        bool composite_note=false;
+        bool already_sufficient=false;
+        bool has_marker=false;
+        std::vector<AnyFactorPoint> curve;
+    };
+    struct ProbabilityPlan {
+        enum class Mode { Batch, Target, Increase } mode=Mode::Batch;
+        enum class History { None, Level, Batches } history=History::None;
+        enum class Trial { Unknown, None, Known } trial=Trial::Unknown;
+        enum class Goal { Level, Trial } goal=Goal::Level;
+        char exponent[16]{}, factors[4096]{};
+        static constexpr double default_tf_depth=68;
+        double tf_depth=default_tf_depth,tf_target=0,tf_increase=0,level_increase=5;
+        // Model and draft values stay in bits, regardless of the display preference.
+        static double display_level(double bits,bool digits,bool increase=false);
+        static double input_level(double value,bool digits,bool increase=false);
+        ecmgui::probability_ui::TLevelSolve solve=ecmgui::probability_ui::TLevelSolve::Curves;
+        bool dirty=true,edited=true;
+        void change(){dirty=edited=true;}
+        std::string error;
+        std::optional<double> planned_tf;
+        std::optional<double> specified_total;
+        AnyFactorEstimate any_factor;
+    } probability_plan;
+    struct ProbabilityHistoryDraft {
+        std::string exponent, factors;
+        double tf_depth=ProbabilityPlan::default_tf_depth, starting_level=0;
+        std::vector<ecmgui::probability_ui::Parameters> batches;
+    };
+    std::deque<ProbabilityHistoryDraft> probability_history_drafts;
+    void switch_probability_history(std::string_view old_exponent,std::string_view old_factors);
+    void set_factor_digits(bool digits);
+    struct ProbabilityOutput {
+        ecmgui::probability_ui::Result probability_result;
+        ecmgui::probability_ui::TLevelResult t_level_result;
+        bool probability_ready=false,t_level_ready=false;
+        std::string error;
+        std::optional<double> planned_tf;
+        std::optional<double> specified_total;
+        AnyFactorEstimate any_factor;
+    };
+    // Only the UI thread owns the workflow's recent display snapshots.
+    static constexpr size_t probability_cache_limit=8;
+    std::deque<std::pair<std::string,ProbabilityOutput>> probability_cache;
+    bool probability_relative=false,probability_cached=false;
+    std::future<ProbabilityOutput> probability_job;
+    double probability_due=0;
+    bool probability_discard=false,probability_force=false;
+    struct ProbabilityTask {
+        int worker=0,profile=0;
+        size_t line=0;
+        unsigned exponent=0,curves=0;
+        double b1=0,b2=0;
+        std::string factors;
+    };
+    std::vector<ProbabilityTask> probability_tasks;
+    bool probability_incomplete=false;
+    void read_probability_tasks();
+    void import_probability_task(const ProbabilityTask& task);
+    void restore_probability();
+    void poll_probability(double now,bool force=false);
     bool probability_ready = false;
     int probability_profile=0;
-    int probability_tab=0;
     bool probability_empirical=false;
     OrderInput group_order_input;
     GroupOrderJob group_order_job;

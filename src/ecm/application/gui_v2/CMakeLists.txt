@@ -33,7 +33,7 @@ target_compile_definitions(ecm_gui_v2_backend PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK 
     WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_features(ecm_gui_v2_backend PUBLIC cxx_std_17)
 add_executable(ecm_gui_v2 WIN32 main_win32.cpp render/dx11_window.cpp render/vulkan_context.cpp render/vulkan_window.cpp
-    ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp app.cpp views/pages.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp group_order_job.cpp ui_state.cpp pet/window.cpp gpu_details.cpp gpu_clocks.cpp)
+    ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp group_order_job.cpp ui_state.cpp pet/window.cpp gpu_details.cpp gpu_clocks.cpp)
 option(ECM_GUI_V2_BASE_PET_ONLY "Only expose the distributed Classic ELY pet" OFF)
 if(ECM_GUI_V2_BASE_PET_ONLY)
     target_compile_definitions(ecm_gui_v2 PRIVATE ECM_GUI_V2_BASE_PET_ONLY)
@@ -72,7 +72,7 @@ set_property(SOURCE worker_web.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/worker_web_page.h")
 # These sources share the App layout. Keep the dependency visible to NMake
 # when the localized MSVC include scan misses headers.
-set_property(SOURCE app.cpp main_win32.cpp views/pages.cpp views/generator.cpp views/settings_window.cpp
+set_property(SOURCE app.cpp main_win32.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp
     views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp
     "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/app_test.cpp"
     "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/gpu_clock_test.cpp"
@@ -153,7 +153,7 @@ target_compile_options(ecm_gui_v2_config_identity_test PRIVATE /utf-8 /EHsc)
 target_link_libraries(ecm_gui_v2_state_test PRIVATE ecm_gui_v2_models gdiplus ole32)
 target_compile_options(ecm_gui_v2_state_test PRIVATE /utf-8 /EHsc /UNDEBUG)
 add_executable(ecm_gui_v2_app_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/app_test.cpp"
-    app.cpp views/pages.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp group_order_job.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp gpu_details.cpp gpu_clocks.cpp)
+    app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp group_order_job.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp gpu_details.cpp gpu_clocks.cpp)
 add_dependencies(ecm_gui_v2_app_test ecm_gui_v2_localization)
 target_link_libraries(ecm_gui_v2_app_test PRIVATE ecm_gui_v2_models ecm_gui_v2_backend dwmapi)
 add_dependencies(ecm_gui_v2_app_test ecm_gui_v2_tls_runtime)
@@ -165,7 +165,7 @@ add_library(ecm_gui_v2_fake_nvml_readonly SHARED EXCLUDE_FROM_ALL "${ECM_GUI_V2_
 add_executable(ecm_gui_v2_fake_clock_query EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/fake_clock_query.cpp")
 target_compile_definitions(ecm_gui_v2_fake_nvml_readonly PRIVATE NO_LOCK_EXPORTS)
 add_executable(ecm_gui_v2_gpu_clock_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/tools/test/gui_v2/gpu_clock_test.cpp"
-    app.cpp views/pages.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp group_order_job.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp gpu_details.cpp gpu_clocks.cpp)
+    app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp group_order_job.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp gpu_details.cpp gpu_clocks.cpp)
 add_dependencies(ecm_gui_v2_gpu_clock_test ecm_gui_v2_localization ecm_gui_v2_fake_nvml ecm_gui_v2_fake_nvml_readonly ecm_gui_v2_fake_clock_query)
 target_link_libraries(ecm_gui_v2_gpu_clock_test PRIVATE ecm_gui_v2_models ecm_gui_v2_backend dwmapi)
 add_dependencies(ecm_gui_v2_gpu_clock_test ecm_gui_v2_tls_runtime)

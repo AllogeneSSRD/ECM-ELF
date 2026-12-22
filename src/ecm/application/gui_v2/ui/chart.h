@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -33,6 +34,8 @@ struct ChartFormat {
     ChartMetrics* metrics=nullptr;
     bool auto_y=false;
     std::optional<ChartYAxis> right_axis;
+    // Optional page-specific readout for the actual hovered sample.
+    std::function<void(double)> draw_x_tooltip;
 };
 inline double integer_step(double range,int ticks){
     const double wanted=std::max(1.,range/std::max(1,ticks));
@@ -196,7 +199,10 @@ inline void chart(const char* id,std::vector<ChartSeries>& series,const char* xl
             if(!format.right_axis)break;
         }}
         const auto cross=point(sample_x,0);draw->AddLine({cross.x,lo.y},{cross.x,hi.y},ImGui::GetColorU32(p.focus));ImGui::BeginTooltip();
-        if(any){std::snprintf(label,sizeof(label),format.x_format,sample_x);ImGui::Text("%s: %s",xlabel,label);}
+        if(any){
+            if(format.draw_x_tooltip)format.draw_x_tooltip(sample_x);
+            else{std::snprintf(label,sizeof(label),format.x_format,sample_x);ImGui::Text("%s: %s",xlabel,label);}
+        }
         for(const auto& s:series)if(s.visible){const auto found=std::find_if(s.points.begin(),s.points.end(),[sample_x](const ChartPoint& v){return v.x==sample_x;});
             if(found!=s.points.end()&&std::isfinite(found->y)){
                 const auto value_format=s.right_axis&&format.right_axis?format.right_axis->value_format:format.y_format;
