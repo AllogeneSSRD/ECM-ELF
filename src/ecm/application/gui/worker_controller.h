@@ -39,6 +39,7 @@ struct WorkerView {
     int gpu_param = ecm_config::defaults::stage1_gpu_param;
     int gpucurves = 0;
     std::string worktodo;
+    bool accepts_stage1 = true;          // effective queue_skip allows Stage1 rows
     std::string log_file;
     std::string exe;
     std::string working_dir;

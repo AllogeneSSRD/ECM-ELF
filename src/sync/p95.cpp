@@ -317,7 +317,7 @@ std::string p95_line_aid(const std::string& line) {
     if (comma == std::string::npos)
         return std::string();
     const std::string first = trim(s.substr(0, comma));
-    if (first.empty())
+    if (first.empty() || ecm_queue::fft_field(first))
         return std::string();
     bool integer_like = true;
     for (std::size_t i = 0; i < first.size(); ++i) {

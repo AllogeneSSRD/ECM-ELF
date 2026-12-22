@@ -19,6 +19,7 @@
 #include "../gui/toml_file.h"
 #include "../gui/results.h"
 #include "../gui/worktodo_gen.h"
+#include "../gui/gen_input_text.h"
 #include "../gui/probability_model.h"
 #include "../gui/gpu_monitor.h"
 #include "io/files.h"
@@ -190,23 +191,30 @@ public:
     bool settings_sidebar_stacked=false;
     int navigation_icon_count=0;
     float result_scroll=0;
-    char result_search[256]{}, gen_input[65536]{}, config_input[4096]{}, stage1_input[4096]{}, stage2_input[4096]{};
+    char result_search[256]{}, config_input[4096]{}, stage1_input[4096]{}, stage2_input[4096]{};
     int worker_count_input = 1;
     ecmgui::GenOptions gen_options;
-    ecmgui::GpuProfile gen_gpu;
+    ecmgui::Pm1Options gen_pm1;
+    ecmgui::GenInput gen_info;
     ecmgui::GenResult gen_preview;
-    ecmgui::FileStamp gen_stamp;
-    std::string gen_path, gen_signature;
-    bool gen_valid = false;
+    std::vector<ecmgui::QueueBatch> gen_batches;
+    ecmgui::GenInputText gen_input;
+    std::size_t gen_inspected = 0;
+    std::string gen_signature;
+    bool gen_valid = false, gen_split = false;
     int gen_worker = 1;
+    std::set<int> gen_workers;
     int gen_input_tasks = 0;
-    char gen_b1[64]{}, gen_b2[64]{}, gen_pattern[512] = "{curve}_{target}_{b1}.save";
+    char gen_b1[64]{}, gen_pattern[512] = "{curve}_{target}_{b1}.save";
     char edit_table[128] = "stage1", edit_key[128]{}, edit_value[4096]{};
     char settings_search[256]{};
     int settings_group=0;
     bool settings_bool=false;
     ecmgui::FileStamp config_stamp;
     bool autostart_pending = false;
+    bool read_generator_ratio(ecmgui::B2Override& setting);
+    bool refresh_workflow();
+    bool reload_workflow(bool discard = false);
     bool preview_generator();
     bool apply_generator();
     bool edit_business(const std::string& table, const std::string& key, const std::string& value);
@@ -247,7 +255,12 @@ public:
     int pet_test_mood = -1;
     float probe_dpi = 0, probe_font = 0, probe_padding = 0;
 private:
+    void draw_generator_bounds(bool pm1, bool zh, ecmgui::B2Override& b2);
     void save_missing_worker_names();
+    bool confirm_reload_ = false;
+    std::string workflow_source_;
+    void adopt_workflow(ecmgui::TomlFile disk);
+    void reload_primenet_settings();
     std::set<int> worker_names_waiting_;
     FILE* log_;
     std::map<int,std::unique_ptr<ecm_queue::OwnerLease>> leases_;

@@ -391,7 +391,7 @@
       <Item id="factors" name="因子" />
       <Item id="stage" name="阶段" />
       <Item id="task_generator" name="Worktodo 生成" />
-      <Item id="target_worker" name="目标 worker" />
+      <Item id="target_worker" name="目标 Worker" />
       <Item id="gpu_recommended_curves" name="GPU 推荐曲线数" />
       <Item id="blocks_per_sm" name="每 SM 块数" />
       <Item id="fixed_curves" name="固定曲线数" />
@@ -409,13 +409,48 @@
       <Item id="min_input_curves" name="输入最小曲线数" />
       <Item id="max_input_curves" name="输入最大曲线数" />
       <Item id="set_assignment_n_a" name="设置任务标识 N/A" />
-      <Item id="generator.prp_import" name="PRP 任务保留 AID 和已知因子。请与 ECM 分批导入。" />
+      <Item id="generator.formats" name="ECM / ECM2    ·    PRP / PRPDC    ·    Pminus1 / Pfactor" />
+      <Item id="generator.split" name="均分" />
+      <Item id="generator.split_hint" name="筛选、去重后，按任务条数轮流分给勾选的 Stage1 Worker。" />
+      <Item id="generator.choose" name="选择 Worker" />
+      <Item id="generator.all" name="全选" />
+      <Item id="generator.none" name="清空" />
+      <Item id="generator.stage2_only" name="仅 Stage2" />
+      <Item id="generator.no_worker" name="请在当前工作流中选择可执行 Stage1 的 Worker。" />
+      <Item id="generator.recommend" name="GPU 推荐" />
+      <Item id="generator.fixed_hint" name="填 -1 保留输入的曲线数。" />
+      <Item id="generator.cpu" name="勾选的 Worker 中有 CPU，无法使用 GPU 推荐。" />
+      <Item id="generator.mixed" name="请将 ECM、PRP 和 P−1 分批导入。" />
+      <Item id="generator.convert" name="转换为 Pminus1" />
+      <Item id="generator.required" name="Pfactor 必填" />
+      <Item id="generator.keep" name="保留原值" />
+      <Item id="generator.absolute" name="数值" />
+      <Item id="generator.ratio" name="比例" />
+      <Item id="generator.read_ratio" name="读取配置" />
+      <Item id="generator.no_ratio" name="所选 Worker 未设置固定的 B2 比例。" />
+      <Item id="generator.different_ratios" name="所选 Worker 的 B2 比例不一致，请手动填写本批比例。" />
+      <Item id="generator.zero_hint" name="写入 0，交由后续执行配置处理。" />
+      <Item id="generator.overrides" name="B2 = %s  ·  已覆写 %d 条" />
+      <Item id="menu.reload_workflow" name="重载工作流配置" />
+      <Item id="workflow.confirm_reload" name="从磁盘重载工作流配置？未保存的工作流和设备设置将丢失。生成器输入和窗口布局保留，写入前需重新预览。" />
+      <Item id="workflow.reloaded" name="已重载工作流配置。" />
+      <Item id="workflow.current" name="已核对配置，运行中的 Worker 保持不变。" />
+      <Item id="workflow.stop_reload" name="工作流设置已变化，请先停止 Worker 再重载配置。" />
+      <Item id="generator.zero" name="置零" />
+      <Item id="generator.drop_depth" name="覆盖 B2 时移除 how_far_factored" />
+      <Item id="generator.depth_hint" name="适用于数值、比例和置零。选择保留原值时保留试除深度。" />
+      <Item id="generator.pfactor_hint" name="转换 Pfactor 须填写 B1。选择保留原值时，Pfactor 使用 0，Pminus1 保留原 B2。" />
+      <Item id="generator.copy_only" name="本批包含未转换的 Pfactor，仅可预览和复制，不能写入本机队列。" />
+      <Item id="generator.unsupported" name="本批超出本机 P−1 支持范围，仅可预览和复制。" />
+      <Item id="generator.pm1_gpu" name="本机 P−1 执行需要 GPU 后端，请核对所选的 Worker。" />
+      <Item id="generator.converted" name="已转换 %d 条 Pfactor" />
+      <Item id="generator.prp_import" name="保留 AID 和已知因子。" />
       <Item id="generator.input_tasks" name="输入任务数：%d" />
       <Item id="generator.remove_aid" name="移除 AID" />
       <Item id="generator.replace_aid_na" name="使用 N/A 代替" />
       <Item id="generate_preview" name="生成预览" />
       <Item id="append_to_queue" name="追加到队列" />
-      <Item id="generator.preview_summary" name="%s | 读取 %d | 重复 %d" />
+      <Item id="generator.preview_summary" name="%s  ·  读取 %d  ·  输出 %d  ·  重复 %d" />
       <Item id="current_preview" name="当前预览" />
       <Item id="expired_preview" name="已失效预览" />
       <Item id="copy_preview" name="复制" />
@@ -594,7 +629,7 @@
       <Item id="message.stop_before_save" name="请先停止任务，再保存工作流。" />
       <Item id="message.legacy_preferences_preserved" name="旧 GUI 偏好保持不变，请使用 v2 外观设置。" />
       <Item id="message.unsaved_edit" name="工作流修改尚未保存" />
-      <Item id="message.workflow_changed_externally" name="工作流已被外部修改，请重载后再保存。" />
+      <Item id="message.workflow_changed_externally" name="工作流已被外部修改，请在「视图 → 重载工作流配置」中重新载入。" />
       <Item id="message.ui_saved" name="已保存界面偏好" />
       <Item id="message.moved_right" name="已移到右侧工具栏" />
       <Item id="message.moved_left" name="已移回左侧导航" />

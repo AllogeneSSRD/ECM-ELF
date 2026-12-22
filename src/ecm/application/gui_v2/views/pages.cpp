@@ -25,10 +25,6 @@ bool text(const char* label,std::string& value,size_t limit=1024) {
     if (!ImGui::InputText(label,buffer.data(),buffer.size())) return false;
     value=buffer.data(); return true;
 }
-bool same_stamp(const ecmgui::FileStamp& a,const ecmgui::FileStamp& b) {
-    return a.exists==b.exists && a.size==b.size && a.mtime==b.mtime && a.hash==b.hash;
-}
-void number(const char* label,long long& value) { ImGui::InputScalar(label,ImGuiDataType_S64,&value); }
 std::string option_table(std::string table) {
     if(ecm_config::toml_worker(table)>0){const auto dot=table.find('.',8);return dot==std::string::npos?"workers.1":table.substr(dot+1);}return table;
 }
@@ -285,16 +281,10 @@ void App::draw_results(bool zh) {
                 else if(!config_path.empty()){
                     std::string error;
                     ecmgui::TomlFile disk;
-                    ecmgui::FileStamp current;
-                    const bool unchanged=ecmgui::stamp_file(config_path,current)&&current.exists==config_stamp.exists&&
-                        current.size==config_stamp.size&&current.mtime==config_stamp.mtime&&current.hash==config_stamp.hash;
+                    const bool unchanged=refresh_workflow();
                     if(unchanged&&disk.load(config_path,error)){
                         disk.set("gui","results_last_copy_utc",result_copies.last_copy());
-                        if(disk.save(error)){
-                            if(config.dirty())config.set("gui","results_last_copy_utc",result_copies.last_copy());
-                            else config=std::move(disk);
-                            ecmgui::stamp_file(config_path,config_stamp);
-                        }
+                        if(disk.save(error,&workflow_source_)) adopt_workflow(std::move(disk));
                     }
                     if(!unchanged||!error.empty()){
                         if(!error.empty())trace(error);
@@ -305,119 +295,6 @@ void App::draw_results(bool zh) {
                 trace("result copy: "+result_copies.last_copy()+" rows="+std::to_string(copy.size()));
             }else toast(ui::text("results.copy_failed",zh),true);
         }
-    }
-}
-std::string App::generator_signature() const {
-    std::ostringstream s;s<<gen_input<<'\n'<<gen_worker<<'\n'<<gen_b1<<'\n'<<gen_b2<<'\n'<<gen_pattern<<'\n'
-        <<gen_options.curve_type<<' '<<gen_options.use_recommended<<' '<<gen_options.curves_fixed<<' '<<gen_options.blocks_per_sm
-        <<' '<<gen_options.dedup<<' '<<gen_options.sort_by<<' '<<gen_options.sort_desc<<' '<<gen_options.sort_factors
-        <<' '<<gen_options.skip_curves<<' '<<gen_options.min_n<<' '<<gen_options.max_n<<' '<<gen_options.min_curves<<' '<<gen_options.max_curves
-        <<' '<<gen_options.remove_aid<<' '<<gen_options.replace_aid_na;
-    return s.str();
-}
-bool App::preview_generator() {
-    gen_valid=false; if(!ready){status="Open a workflow TOML to manage workers.";return false;}
-    const ecmgui::WorkerView* target=nullptr;for(const auto& w:controller.workers())if(w.index==gen_worker)target=&w;
-    if(!target){status="Select a valid target worker.";return false;}
-    const bool prp=ecmgui::contains_prp(gen_input);
-    if(!prp && target->stage1_target=="cpu" && (gen_options.use_recommended||gen_options.curve_type=="m2"||gen_options.curve_type=="m3")) {
-        status="CPU supports e/m0 with explicit curve count; GPU recommendation and m2/m3 are unavailable.";return false;
-    }
-    gen_options.valid=true;gen_options.set_b1=gen_b1;gen_options.set_b2=gen_b2;gen_options.save_pattern=gen_pattern;
-    gen_options.target_device=target->stage1_device;gen_options.worker_devices={{gen_worker,target->stage1_device}};
-    gen_path=target->worktodo;
-    if(!prp && gen_options.use_recommended) {
-        std::string cmd='"'+controller.resolve_stage1_exe()+"\" --config \""+config_path+"\" --worker "+std::to_string(gen_worker)+" --gpu-info -d "+std::to_string(target->stage1_device)+" --curve "+(gen_options.curve_type=="e"?"ed":"mont");
-        if(gen_options.curve_type!="e")cmd+=" --gpu-param "+gen_options.curve_type.substr(1);
-        std::string output,error;int code=-1;
-        if(!ecmgui::run_capture(cmd,output,code,20000)||code||!ecmgui::parse_gpu_info(output,gen_gpu,error)) {status="GPU profile unavailable: "+error;return false;}
-    }
-    gen_preview=prp ? ecmgui::preview_prp(gen_input,gen_worker) : ecmgui::generate(gen_input,gen_gpu,gen_options);
-    if(!gen_preview.ok){status=gen_preview.error;return false;}
-    if(!ecmgui::stamp_file(gen_path,gen_stamp)&&gen_stamp.exists){status="Cannot read target queue";return false;}
-    gen_signature=generator_signature();gen_valid=true;status="Preview ready: "+gen_path;trace("generator: preview ready");return true;
-}
-bool App::apply_generator() {
-    if(!ready || !gen_valid || generator_signature()!=gen_signature) {gen_valid=false;status="Preview expired; generate again.";return false;}
-    try {
-        // The worker owns task execution; apply_append serializes only file edits.
-        std::string error;size_t bytes=0;
-        if(!ecmgui::apply_append(gen_path,gen_preview.text,gen_stamp,error,&bytes)){status=error;gen_valid=false;return false;}
-        gen_valid=false;status="Queue appended: "+std::to_string(bytes)+" bytes";trace("generator: "+status);return true;
-    }catch(const std::exception& e){status=e.what();return false;}
-}
-void App::draw_generator(const ui::Fonts& fonts) {
-    const bool zh = fonts.chinese;
-    ImGui::TextUnformatted(ecmgui_v2::ui::text("task_generator",zh));
-    ImGui::TextUnformatted("ECM / ECM2   |   PRP / PRPDC");
-    fonts.push(ui::FontRole::Mono);
-    const bool input_changed = ImGui::InputTextMultiline("##assignments",gen_input,sizeof(gen_input),ImVec2(-1,140));
-    ImGui::PopFont();
-    if (input_changed)
-        gen_input_tasks = ecmgui::count_assignments(gen_input);
-    ImGui::Text(ui::text("generator.input_tasks",zh),gen_input_tasks);
-    if (ecmgui::contains_prp(gen_input)) {
-        ImGui::InputInt(ui::text("target_worker",zh),&gen_worker,0,0);
-        ImGui::TextWrapped("%s",ui::text("generator.prp_import",zh));
-    } else {
-    int curve=0;for(const auto& preset:ui::curve_presets)if(preset.generator&&gen_options.curve_type==preset.generator)curve=preset.id;
-    if(ui::curve_buttons("generator-curve",curve,true,zh,generator_curve_controls))gen_options.curve_type=ui::curve_presets[curve].generator;
-    {
-        ui::CompactForm form("generator-fields",generator_form);
-        form.field("worker",ui::text("target_worker",zh),[&]{ImGui::InputInt("##value",&gen_worker,0,0);});
-        form.field("curves",ui::text(gen_options.use_recommended?"blocks_per_sm":"fixed_curves",zh),[&]{
-            if(gen_options.use_recommended)ImGui::InputInt("##value",&gen_options.blocks_per_sm,0,0);
-            else number("##value",gen_options.curves_fixed);
-        },ui::text("gpu_recommended_curves",zh),[&]{ecmgui_v2::ui::checkbox(ui::text("gpu_recommended_curves",zh),&gen_options.use_recommended);});
-        form.field("b1","B1",[&]{ImGui::InputTextWithHint("##value",ui::text("generator.b1_hint",zh),gen_b1,sizeof(gen_b1));});
-        form.field("b2","B2",[&]{ImGui::InputTextWithHint("##value",ui::text("generator.b2_hint",zh),gen_b2,sizeof(gen_b2));});
-    }
-    {ui::CompactFormAudit path_audit;ui::CompactForm form("generator-path",path_audit,false);
-        form.field("pattern",ui::text("save_pattern",zh),[&]{ImGui::InputText("##value",gen_pattern,sizeof(gen_pattern));});}
-    const char* remove_aid_label = ui::text("generator.remove_aid",zh);
-    const char* replace_aid_label = ui::text("generator.replace_aid_na",zh);
-    const bool aid_options_fit = ui::checkbox_width(remove_aid_label) + ImGui::GetStyle().ItemSpacing.x
-        + ui::checkbox_width(replace_aid_label) <= ImGui::GetContentRegionAvail().x;
-    if (ui::checkbox(remove_aid_label,&gen_options.remove_aid) && !gen_options.remove_aid)
-        gen_options.replace_aid_na = false;
-    if (aid_options_fit) ImGui::SameLine();
-    ImGui::BeginDisabled(!gen_options.remove_aid);
-    ui::checkbox(replace_aid_label,&gen_options.replace_aid_na);
-    ImGui::EndDisabled();
-    if(ImGui::CollapsingHeader(ui::text("filters_and_ordering",zh))) {
-        ecmgui_v2::ui::checkbox(ui::text("deduplicate",zh),&gen_options.dedup);ImGui::SameLine();ecmgui_v2::ui::checkbox(ui::text("descending",zh),&gen_options.sort_desc);
-        ecmgui_v2::ui::checkbox(ui::text("sort_known_factors",zh),&gen_options.sort_factors);
-        ui::CompactFormAudit filter_audit;ui::CompactForm form("generator-filters",filter_audit);
-        form.field("sort",ui::text("sort_keys",zh),[&]{text("##value",gen_options.sort_by);});
-        form.field("skip",ui::text("skip_curves",zh),[&]{number("##value",gen_options.skip_curves);});
-        form.field("n-min",ui::text("generator.min_exponent",zh),[&]{number("##value",gen_options.min_n);});
-        form.field("n-max",ui::text("max_exponent",zh),[&]{number("##value",gen_options.max_n);});
-        form.field("curves-min",ui::text("min_input_curves",zh),[&]{number("##value",gen_options.min_curves);});
-        form.field("curves-max",ui::text("max_input_curves",zh),[&]{number("##value",gen_options.max_curves);});
-    }
-    }
-    if(gen_valid && generator_signature()!=gen_signature)gen_valid=false;
-    const auto palette=ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f);
-    const float scale=ImGui::GetStyle().FontScaleDpi;
-    if(ui::button("generate-preview",ui::text("generate_preview",zh),ui::ButtonKind::Primary,palette,scale)&&!preview_generator())
-        toast(status,true);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!gen_valid);
-    if(ui::button("apply-preview",ui::text("append_to_queue",zh),ui::ButtonKind::Primary,palette,scale)&&!apply_generator())
-        toast(status,true);
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(gen_preview.text.empty());
-    if(ui::button("copy-preview",ui::text("copy_preview",zh),ui::ButtonKind::Secondary,palette,scale))
-        ImGui::SetClipboardText(gen_preview.text.c_str());
-    ImGui::EndDisabled();
-    if(!gen_preview.text.empty()) {
-        ImGui::Text(ecmgui_v2::ui::text("generator.preview_summary",zh),gen_valid?ecmgui_v2::ui::text("current_preview",zh):ecmgui_v2::ui::text("expired_preview",zh),gen_preview.read,gen_preview.duplicates);
-        for(const auto& e:gen_preview.parse_errors)ImGui::TextWrapped("%s",e.c_str());for(const auto& e:gen_preview.warnings)ImGui::TextWrapped("%s",e.c_str());
-        fonts.push(ui::FontRole::Mono);
-        ImGui::InputTextMultiline("##generator-output",gen_preview.text.data(),gen_preview.text.size()+1,
-                                  {-1,180},ImGuiInputTextFlags_ReadOnly);
-        ImGui::PopFont();
     }
 }
 void App::draw_probability(bool zh) {
@@ -758,8 +635,8 @@ bool App::edit_business(const std::string& table,const std::string& key,const st
 }
 bool App::save_business() {
     if(!ready||controller.busy()){status="Stop workers before saving workflow.";return false;}
-    ecmgui::FileStamp current;if(!ecmgui::stamp_file(config_path,current)||!same_stamp(current,config_stamp)){status="Workflow changed externally; reload before saving.";return false;}
-    std::string error;if(!config.save(error)){status=error;return false;}
+    if(!refresh_workflow())return false;
+    std::string error;if(!config.save(error,&workflow_source_)){status=error;return false;}
     const auto path=config_path;return load_config(path,false);
 }
 void App::save_missing_worker_names() {
@@ -820,36 +697,26 @@ void App::save_missing_worker_names() {
         if(!name.empty())draft.set(section,"name",name);
     }
     if(!draft.dirty())return;
-    ecmgui::FileStamp current;
-    if(!ecmgui::stamp_file(config_path,current) || !same_stamp(current,config_stamp)) {
+    if(!refresh_workflow()) {
         trace("Worker names were not saved because the workflow changed during startup.");
         return;
     }
     std::string error;
-    if(!draft.save(error)){trace("Cannot save worker names: "+error);return;}
-    config=std::move(draft);
-    ecmgui::stamp_file(config_path,config_stamp);
+    if(!draft.save(error,&workflow_source_)){trace("Cannot save worker names: "+error);return;}
+    adopt_workflow(std::move(draft));
     controller.refresh_names();
 }
 bool App::persist_preferences() {
     try {
         if(!ready || config_path.empty())throw std::runtime_error("Open a workflow TOML before saving GUI preferences.");
-        ecmgui::FileStamp before,after;
-        ecmgui::stamp_file(config_path,before);
         ecmgui::TomlFile disk;std::string error;
         if(!disk.load(config_path,error))throw std::runtime_error(error);
+        const auto before=disk.workflow_source();
+        const bool same_workflow=before==workflow_source_;
         state.apply_changes(disk);
         if(!disk.dirty()){state.mark_saved();return true;}
-        if(!ecmgui::stamp_file(config_path,after) || !same_stamp(before,after))
-            throw std::runtime_error("Workflow changed while preparing GUI preferences. Retry saving.");
-        const bool same_workflow=same_stamp(before,config_stamp);
-        auto draft=config;
-        if(same_workflow && draft.dirty())state.apply_changes(draft);
-        if(!disk.save(error))throw std::runtime_error(error);
-        if(same_workflow) {
-            config=draft.dirty()?std::move(draft):std::move(disk);
-            ecmgui::stamp_file(config_path,config_stamp);
-        }
+        if(!disk.save(error,&before))throw std::runtime_error(error);
+        if(same_workflow) adopt_workflow(std::move(disk));
         state.mark_saved();return true;
     } catch(const std::exception& error){status=error.what();return false;}
 }
@@ -863,8 +730,7 @@ bool App::save_pause_schedule(const std::vector<std::string>& rows) {
     PauseSchedule schedule;
     PauseScheduleError parse_error;
     if(!schedule.parse(rows,parse_error)){status=pause_schedule_error_text(parse_error,zh);return false;}
-    ecmgui::FileStamp current;
-    if(!ecmgui::stamp_file(config_path,current) || !same_stamp(current,config_stamp)){
+    if(!refresh_workflow()){
         status=ui::text("settings.pause_config_changed",zh);
         return false;
     }
@@ -877,17 +743,14 @@ bool App::save_pause_schedule(const std::vector<std::string>& rows) {
     ecmgui::TomlFile disk;
     if(!disk.load(config_path,error)){status=error;return false;}
     disk.set("gui","pause_schedule",value);
-    if(!disk.save(error)){status=error;return false;}
-    if(config.dirty()) config.set("gui","pause_schedule",value);
-    else config=std::move(disk);
-    ecmgui::stamp_file(config_path,config_stamp);
+    if(!disk.save(error,&workflow_source_)){status=error;return false;}
+    adopt_workflow(std::move(disk));
     install_pause_schedule(std::move(schedule),{},rows);
     status=ui::text("settings.pause_saved",zh);
     return true;
 }
 bool App::save_worker_web_token(std::string& token,std::string& error){
-    ecmgui::FileStamp current;
-    if(!ready||!ecmgui::stamp_file(config_path,current)||!same_stamp(current,config_stamp)){
+    if(!ready||!refresh_workflow()){
         error=ui::text("web.token_config_changed",state.ui_language=="zh");return false;
     }
     try {
@@ -895,11 +758,8 @@ bool App::save_worker_web_token(std::string& token,std::string& error){
         if(!disk.load(config_path,error))return false;
         const auto generated=WorkerWeb::generate_token();
         disk.set("gui","web_token",generated);
-        auto draft=config;
-        if(draft.dirty())draft.set("gui","web_token",generated);
-        if(!disk.save(error))return false;
-        config=config.dirty()?std::move(draft):std::move(disk);
-        ecmgui::stamp_file(config_path,config_stamp);
+        if(!disk.save(error,&workflow_source_))return false;
+        adopt_workflow(std::move(disk));
         token=generated;error.clear();return true;
     }catch(const std::exception& failure){error=failure.what();return false;}
 }
@@ -1008,7 +868,11 @@ void App::draw_settings(bool zh) {
     if(settings_category==4){
     ImGui::SeparatorText(ecmgui_v2::ui::text("workflow",zh));ImGui::TextUnformatted("TOML");ImGui::SetNextItemWidth(-1);ImGui::InputText("##workflow-path",config_input,sizeof(config_input));
     if(ImGui::Button(ecmgui_v2::ui::text("browse_workflow",zh))){std::string path=config_input;const char filter[]="TOML\0*.toml\0All\0*.*\0\0";if(ecmgui::browse_for_file(path,ecmgui_v2::ui::text("open_workflow",zh),std::string(filter,sizeof(filter))))std::snprintf(config_input,sizeof(config_input),"%s",path.c_str());}
-    ImGui::SameLine();if(ImGui::Button(ecmgui_v2::ui::text("open_reload",zh))&&!load_config(config_input))toast(status,true);
+    ImGui::SameLine();if(ImGui::Button(ui::text("open_reload",zh))){
+        if (ready && config_path==config_input) {
+            if (!reload_workflow() && !confirm_reload_) toast(status,true);
+        } else if(!load_config(config_input))toast(status,true);
+    }
     if(ready){
         ImGui::SeparatorText(ui::text("web.title",zh));
         if(worker_web_.running()){
@@ -1158,7 +1022,7 @@ void App::draw_settings(bool zh) {
         else ImGui::InputText(ecmgui_v2::ui::text("value",zh),edit_value,sizeof(edit_value));
         if(order)ui::queue_order_editor(edit_value,sizeof(edit_value),address.option->conversion,zh);
         if(ImGui::Button(ecmgui_v2::ui::text("stage_edit",zh))&&!edit_business(edit_table,edit_key,edit_value))toast(status,true);ImGui::SameLine();if(ui::button("save-workflow",ecmgui_v2::ui::text("save_workflow",zh),ui::ButtonKind::Primary,ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f),ImGui::GetStyle().FontScaleDpi)&&!save_business())toast(status,true);
-        ImGui::SameLine();if(ImGui::Button(ecmgui_v2::ui::text("reload_discard_edits",zh)))load_config(config_path);
+        ImGui::SameLine();if(ImGui::Button(ui::text("menu.reload_workflow",zh)) && !reload_workflow() && !confirm_reload_)toast(status,true);
         if(config.dirty())ImGui::TextUnformatted(ecmgui_v2::ui::text("unsaved_workflow_changes",zh));
     } ImGui::EndDisabled();
     }

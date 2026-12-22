@@ -225,6 +225,49 @@ static void test_toml_priority_sections() {
 int main() try {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_header_syntax();
+    {
+        const std::string id(32, '1');
+        Ecm2Task direct;
+        EcmStage2Task task;
+        std::string err, updated;
+        check(ecm_parse_ecm2_line("ECM2=" + id + ",fft2=64K,1,2,127,-1,50000,0,4", direct, err) &&
+              direct.aid == id && direct.fft_hint == "fft2=64K" && direct.n == 127,
+              "ECM2 keeps an FFT hint separate from the ID", err);
+        check(ecm_parse_ecm2_line("ECM=FFT=unknown,1,2,127,-1,50000", direct, err) &&
+              direct.aid.empty() && direct.fft_hint == "FFT=unknown",
+              "FFT hints are opaque, including legacy FFT=", err);
+        const auto saved = "ECMSTAGE1=" + id + ",FFT2=64K,1,2,127,-1,\"x_50000.save\",0,0,4";
+        check(ecm_parse_stage1_line(saved, task, err) && task.n == 127 && task.aid == id &&
+              task.fft_hint == "FFT2=64K" && task.save_name == "x_50000.save",
+              "Stage1 locates the save name after ID and FFT2", err);
+        check(ecm_rewrite_stage2_save(saved, "new_50000.save", updated, err) &&
+              updated.find("FFT2=64K,1,2,127,-1,") != updated.npos &&
+              updated.find("new_50000.save") != updated.npos,
+              "renaming the save preserves the FFT2 hint", err);
+        check(ecm_parse_stage2_line("ECMSTAGE2=FFT2=2M,1,2,127,-1,\"a.save\",0,0,4",task,err) &&
+              task.aid.empty() && task.fft_hint == "FFT2=2M" && task.n == 127,
+              "Stage2 never interprets a lone FFT2 hint as the ID", err);
+        ecm_prpcf::Assignment prp;
+        check(ecm_prpcf::parse_assignment("PRPDC=" + id + ",FFT2=192K,1,2,127,-1,72,1,3,5,\"23\"",prp,err) &&
+              prp.aid==id && prp.fft_hint=="FFT2=192K" && prp.dc && prp.p==127 && prp.factors.size()==1,
+              "PRPDC ID and FFT2 do not displace the base, residue type or factors", err);
+    }
+    {
+        const std::string id(32, '1');
+        const auto line = "Pminus1=" + id + ",FFT2=128K,1,2,127,-1,5e4, 0 ,72.5,\"7,23\"";
+        Pm1Task task;
+        std::string error;
+        check(ecm_parse_pm1_line(line, task, error) && task.aid == id && task.p == 127 &&
+              task.b1 == 50000 && task.b2 == 0 && task.factors.size() == 2,
+              "Pminus1 accepts a numeric AID and FFT hint", error);
+        check(pm1_handoff_line(task, 1234) == "Pminus1=" + id + ",FFT2=128K,1,2,127,-1,5e4, 1234 ,72.5,\"7,23\"",
+              "derived B2 only replaces the bound after FFT2 and AID");
+        check(ecm_parse_pm1_line("Pminus1=N/A,FFT2=64K,1,2,127,-1,1000,0", task,error) && task.aid.empty(),
+              "Pminus1 recognizes N/A before FFT2");
+        check(!ecm_parse_pm1_line("Pminus1=FFT2=,1,2,127,-1,1000,0",task,error) &&
+              !ecm_parse_pm1_line("Pfactor=1,2,127,-1,67,1.5",task,error),
+              "malformed FFT hints and unconverted Pfactor cannot run locally");
+    }
     test_first_line_and_advance();
     test_list_workers();
     test_stage_selection_and_transition();

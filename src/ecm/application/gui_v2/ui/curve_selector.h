@@ -5,12 +5,28 @@
 namespace ecmgui_v2::ui {
 inline bool curve_buttons(const char* id,int& value,bool generator,bool zh,std::map<int,std::pair<ImVec2,ImVec2>>& controls,bool order=false){
     bool changed=false;controls.clear();ImGui::PushID(id);
-    if(ImGui::BeginTable("families",2,ImGuiTableFlags_SizingStretchProp)){
-        const auto ed=ui::text("curve.edwards_title",zh),mont=ui::text("curve.montgomery_title",zh);
-        ImGui::TableSetupColumn("family",ImGuiTableColumnFlags_WidthFixed,std::max(ImGui::CalcTextSize(ed).x,ImGui::CalcTextSize(mont).x));
+    const auto ed=ui::text("curve.edwards_title",zh),mont=ui::text("curve.montgomery_title",zh);
+    const auto& style=ImGui::GetStyle();
+    const float labelWidth=std::max(ImGui::CalcTextSize(ed).x,ImGui::CalcTextSize(mont).x);
+    // In the generator all four choices can share one row on wide panels.
+    float edWidth=0, montWidth=0;
+    if(generator) for(const auto& preset:ui::curve_presets) if(preset.generator) {
+        auto& width = preset.edwards ? edWidth : montWidth;
+        if(width) width+=style.ItemSpacing.x;
+        width+=ImGui::CalcTextSize(preset.label).x+2*style.FramePadding.x;
+    }
+    const bool together=generator && ImGui::GetContentRegionAvail().x >=
+        2*labelWidth+edWidth+montWidth+8*style.CellPadding.x+style.ItemSpacing.x;
+    if(ImGui::BeginTable("families",together?4:2,ImGuiTableFlags_SizingStretchProp)){
+        ImGui::TableSetupColumn("family",ImGuiTableColumnFlags_WidthFixed,labelWidth);
+        if(together){
+            ImGui::TableSetupColumn("edwards",ImGuiTableColumnFlags_WidthFixed,edWidth+2);
+            ImGui::TableSetupColumn("mont",ImGuiTableColumnFlags_WidthFixed,labelWidth);
+        }
         ImGui::TableSetupColumn("profiles",ImGuiTableColumnFlags_WidthStretch);
         for(bool edwards:{true,false}){
-            ImGui::TableNextRow();ImGui::TableNextColumn();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted(edwards?ed:mont);ImGui::TableNextColumn();
+            if(edwards||!together)ImGui::TableNextRow();
+            ImGui::TableNextColumn();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted(edwards?ed:mont);ImGui::TableNextColumn();
             const auto ids=edwards?ui::edwards_profiles():std::array<int,4>{0,3,5,4};
             const float left=ImGui::GetCursorScreenPos().x,right=left+ImGui::GetContentRegionAvail().x;
             bool first=true;

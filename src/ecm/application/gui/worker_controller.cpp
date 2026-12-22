@@ -365,6 +365,7 @@ WorkerView WorkerController::make_worker(int index) const {
     w.stage1_target=stage1.execution_target;w.gpu_param=stage1.gpu_param;
     w.gpucurves=worker.gpucurves;
     w.worktodo=path_resolve(path_dir(ini_path_),stage1.worktodo);
+    w.accepts_stage1=stage1.worktodo_skip!=1;
     w.task=queue_task(w.worktodo,index,stage1.worktodo_priority,stage1.worktodo_skip);
     w.stage2=ecm_queue::task_stage(w.task) == WorktodoStage::Stage2;
     w.exe=w.stage2?resolve_stage2_exe():resolve_stage1_exe();

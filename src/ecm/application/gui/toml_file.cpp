@@ -294,7 +294,23 @@ std::vector<std::string> TomlFile::sections() const {
     return out;
 }
 
-bool TomlFile::save(std::string &err) {
+std::string TomlFile::workflow_source() const {
+    std::string source;
+    for (const auto& line : lines_) {
+        if (line.kind == Line::Kind::KeyValue && line.recognized &&
+            line.section == "primenet" && line.key == "last_sync_utc") continue;
+        source += line.raw;
+        source += '\n';
+    }
+    return source;
+}
+
+void TomlFile::replay_edits(TomlFile& target) const {
+    for (const auto& [address, value] : edits_)
+        target.set(address.first, address.second, value);
+}
+
+bool TomlFile::save(std::string &err, const std::string* expected_workflow) {
     err.clear();
     if (path_.empty()) {
         err = "no path";
@@ -308,7 +324,11 @@ bool TomlFile::save(std::string &err) {
         TomlFile latest;
         if(loaded_from_disk_) {
             if(!latest.load(path_,err))return false;
-            for(const auto& [address,value]:edits_)latest.set(address.first,address.second,value);
+            if (expected_workflow && latest.workflow_source() != *expected_workflow) {
+                err = "Workflow changed externally; reload before saving.";
+                return false;
+            }
+            replay_edits(latest);
         }
         std::stringstream source;
         for (const Line &line : loaded_from_disk_?latest.lines_:lines_) source << line.raw << '\n';

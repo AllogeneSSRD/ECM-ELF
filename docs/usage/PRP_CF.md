@@ -4,7 +4,7 @@
 
 ## 用主程序运行队列
 
-把一行或多行任务写入目标 worker 的 worktodo，或在 GUI v2 的任务生成器中粘贴、预览、追加。界面按 PRP 和 ECM 分批导入。启动 Stage1 worker 即可执行独立任务，无需启用自动触发。
+把一行或多行任务写入目标 worker 的 worktodo，或在 GUI v2 的任务生成器中粘贴、预览、追加。[生成器](GUI_V2.md#worktodo-生成器)分别导入 PRP、ECM 和 P−1。PRP 与 PRPDC 可保留可选的 `FFT=` 或 `FFT2=` 字段，本机执行忽略其内容。启动 Stage1 worker 即可执行独立任务，无需启用自动触发。
 
 ```text
 [Worker #1]

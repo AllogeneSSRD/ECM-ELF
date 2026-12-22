@@ -9,8 +9,7 @@ bool App::save_gpu_clock_range(const std::string& uuid,ClockRange range,bool aut
     if(!ready)return fail("gpu.clock_open_config");
     if(!clock_uuid(uuid)||!range.valid())return fail("gpu.clock_invalid");
     if(!clock_profiles_valid)return fail("gpu.clock_config_invalid");
-    ecmgui::FileStamp current;
-    if(!ecmgui::stamp_file(config_path,current)||current.exists!=config_stamp.exists||current.size!=config_stamp.size||current.mtime!=config_stamp.mtime||current.hash!=config_stamp.hash)
+    if(!refresh_workflow())
         return fail("gpu.clock_config_changed");
     std::string error;ecmgui::TomlFile disk;
     if(!disk.load(config_path,error)){status=error;return false;}
@@ -21,11 +20,10 @@ bool App::save_gpu_clock_range(const std::string& uuid,ClockRange range,bool aut
     if(encoded.empty()||encoded.size()>16384)return fail("gpu.clock_invalid");
     // Save only this UI-owned field, including while workers run. Unrelated
     // unsaved computation edits stay in memory; no worker is reconfigured.
-    auto draft_config=config;draft_config.set("gui","gpu_clock_ranges",encoded);
     disk.set("gui","gpu_clock_ranges",encoded);
-    if(!disk.save(error)){status=error;return false;}
-    const bool dirty=config.dirty();config=dirty?std::move(draft_config):std::move(disk);
-    saved_clock_profiles=std::move(profiles);saved_clock_automatic=std::move(autos);ecmgui::stamp_file(config_path,config_stamp);
+    if(!disk.save(error,&workflow_source_)){status=error;return false;}
+    adopt_workflow(std::move(disk));
+    saved_clock_profiles=std::move(profiles);saved_clock_automatic=std::move(autos);
     status=ui::text("gpu.clock_saved",zh);return true;
 }
 void App::draw_gpu_clock_control(int index,const std::string& expected_uuid,bool zh){

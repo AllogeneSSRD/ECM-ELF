@@ -270,12 +270,125 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     std::cout<<"Worker web HTTP and HTTPS session contracts passed\n";
     WSACleanup();
 }
+static void generator_split(const fs::path& root) {
+    const auto dir = root / "generator-split";
+    fs::create_directories(dir);
+    const auto cfg = dir / "ecm.toml", one = dir / "shared.txt", two = dir / u8"单独.txt";
+    write(cfg, u8"config_version=4\n[shared]\nworker_count=4\nworktodo_file='shared.txt'\n"
+               "[stage1]\ntarget='gpu'\n[worker.2]\nqueue_skip='stage1'\n"
+               "[worker.4]\nworktodo_file='单独.txt'\n");
+    write(one, "# shared\n[Worker #1]\nold1\n\n[Worker #3]\nold3\n\n");
+    ecmgui_v2::UiState state;
+    auto app = std::make_unique<ecmgui_v2::App>(state,stdout);
+    app->initialize(cfg.u8string(),true);
+    assert(app->ready && app->gen_workers == std::set<int>({1,3,4}));
+    const char* input =
+        "Pfactor=FFT2=64K,1,2,127,-1,70,1.5\nPminus1=N/A,1,2,131,-1,100,900,72\n"
+        "Pminus1=1,2,137,-1,100,900\nPminus1=1,2,139,-1,100,0\n";
+    app->gen_input.set_text(input);
+    auto& bounds = app->gen_pm1.b2;
+    bounds.ratio = "7";
+    assert(!app->read_generator_ratio(bounds) && bounds.ratio=="7");
+    write(cfg,read(cfg)+"\n[stage2]\nb2_ratio=20\n[primenet]\nlast_sync_utc='2026-01-01T00:00:00Z'\n");
+    assert(!app->preview_generator());
+    assert(app->reload_workflow(true) && app->gen_input.text()==input && !app->autostart_pending);
+    assert(app->read_generator_ratio(bounds) && bounds.ratio=="20");
+    const auto original = read(one);
+    app->gen_worker = 5;
+    assert(!app->preview_generator());
+    app->gen_worker = 2;
+    assert(!app->preview_generator());
+    app->gen_split = true;
+    app->gen_workers.insert(5);
+    assert(!app->preview_generator());
+    app->gen_workers.erase(5);
+    assert(!app->preview_generator()); // Pfactor has no B1.
+    app->gen_pm1.convert = false;
+    assert(app->preview_generator() && app->gen_preview.text.find("Pfactor=FFT2=64K")!=std::string::npos);
+    assert(!app->apply_generator() && read(one)==original && !fs::exists(two));
+    app->gen_pm1.convert = true;
+    app->gen_pm1.b1 = "50000";
+    assert(app->preview_generator() && app->gen_batches.size()==2 &&
+           app->gen_preview.segments.size()==3 && app->gen_preview.segments[0].lines.size()==2);
+    app->gen_workers.erase(3);
+    assert(!app->apply_generator() && read(one)==original);
+    app->gen_workers.insert(3);
+    assert(app->preview_generator());
+    bounds.mode=ecmgui::B2Mode::Ratio;
+    assert(!app->apply_generator() && app->preview_generator() && app->gen_preview.b2_min==1000000);
+    bounds.ratio="30";
+    assert(!app->apply_generator());
+    bounds.mode=ecmgui::B2Mode::Zero;
+    assert(!app->apply_generator());
+    assert(app->preview_generator());
+    write(two, "[Worker #4]\n# external edit\n");
+    assert(!app->apply_generator() && read(one)==original);
+    assert(app->preview_generator());
+    const auto sync = [&](const char* when) {
+        ecmgui::TomlFile disk;
+        std::string error;
+        assert(disk.load(cfg.u8string(),error));
+        disk.set("primenet","last_sync_utc",when);
+        assert(disk.save(error));
+    };
+    sync("2026-01-01T01:00:00Z");
+    assert(app->apply_generator() && !app->apply_generator());
+    assert(app->config.get("primenet","last_sync_utc")=="2026-01-01T01:00:00Z");
+    fs::last_write_time(cfg,fs::last_write_time(cfg)+std::chrono::seconds(2));
+    assert(app->refresh_workflow());
+    assert(app->edit_business("stage2","b2_ratio","31"));
+    sync("2026-01-01T02:00:00Z");
+    assert(app->read_generator_ratio(bounds) && bounds.ratio=="20");
+    assert(app->config.dirty() && ecm_config::read_stage2(ecm_config::selected_entries(
+        app->config.lines(),1,{"b2_ratio"},app->config_path)).b2_ratio==31);
+    assert(app->save_business() && read(cfg).find("2026-01-01T02:00:00Z")!=std::string::npos);
+    app->gen_split=true;
+    assert(app->read_generator_ratio(bounds) && bounds.ratio=="31");
+    auto changed=read(cfg);
+    changed.insert(changed.find("[worker.4]")+10,"\nb2_ratio=23");
+    write(cfg,changed);
+    assert(!app->refresh_workflow());
+    assert(app->reload_workflow(true) && app->gen_split && !app->gen_valid);
+    assert(!app->read_generator_ratio(bounds) && bounds.ratio=="31");
+    app->gen_workers={4};
+    assert(app->read_generator_ratio(bounds) && bounds.ratio=="23");
+    const auto baseline = app->config.workflow_source();
+    assert(app->edit_business("stage2","b2_ratio","50"));
+    auto conflict = read(cfg);
+    const auto key = conflict.find("b2_ratio=31");
+    assert(key != conflict.npos);
+    conflict.replace(key,11,"b2_ratio=41");
+    write(cfg,conflict);
+    std::string guard_error;
+    assert(!app->config.save(guard_error,&baseline) && !app->save_business());
+    assert(read(cfg)==conflict && app->config.dirty());
+    assert(!app->reload_workflow() && app->config.dirty());
+    assert(app->reload_workflow(true) && !app->config.dirty());
+    assert(app->gen_workers==std::set<int>({4}) && app->gen_input.text()==input);
+    assert(read(one)=="# shared\n[Worker #1]\nold1\nPminus1=FFT2=64K,1,2,127,-1,50000,0\n"
+           "Pminus1=1,2,139,-1,50000,0\n\n[Worker #3]\nold3\nPminus1=N/A,1,2,131,-1,50000,0\n\n");
+    assert(read(two)=="[Worker #4]\n# external edit\nPminus1=1,2,137,-1,50000,0\n\n");
+    app->gen_workers={1,3};
+    app->gen_input.set_text(std::string("#")+std::string(70000,'x')+"\nPRP=1,2,127,-1");
+    assert(app->preview_generator() && app->gen_preview.output_count()==1);
+    app->gen_input.set_text("PRP=1,2,131,-1");
+    assert(!app->apply_generator());
+    app->gen_input.set_text("PRP=FFT2=128K,1,2,127,-1\nPRPDC=1,2,137,-1\n");
+    assert(app->preview_generator() && app->gen_batches.size()==1 && app->gen_preview.output_count()==2);
+    write(cfg, read(cfg)+"# changed after preview\n");
+    assert(!app->apply_generator() && read(one).find("PRP=")==std::string::npos);
+    assert(!app->preview_generator());
+    assert(ecmgui::task_display("ECMSTAGE1=FFT=1M,1,2,127,-1,\"x.save\",0,0,4").curves==4);
+    const auto display = ecmgui::task_display("Pminus1=N/A,FFT2=200K,1,2,127,-1,5e4,0");
+    assert(display.valid && display.pm1 && display.mersenne_bits==127 && !display.has_aid);
+    std::cout<<"{\"generator_split\":true,\"copy_only_pfactor\":true,\"multi_queue_preflight\":true}\n";
+}
 static void generator_while_running(const fs::path& root,const fs::path& fixture){
     const auto dir=root/"generator-running";fs::create_directories(dir);
     const auto cfg=dir/"ecm.toml",queue=dir/"worktodo.txt";
     write(cfg,"config_version=4\n[shared]\nworktodo_file=\"worktodo.txt\"\nworker_count=2\n"
               "[stage1]\ntarget=\"cpu\"\n[gui]\nstage1_exe=\""+fixture.generic_u8string()+"\"\n"
-              "[worker.1]\nautostart=false\nextra_args='--scenario v2-checkpoint-stop'\n[worker.2]\nautostart=false\n");
+              "[worker.1]\nautostart=false\nextra_args='--scenario v2-checkpoint-stop'\n[worker.2]\nautostart=false\n[primenet]\nenabled=false\n");
     write(queue,"[Worker #1]\nECMSTAGE1=1,2,127,-1,100,1\n[Worker #2]\n");
     ecmgui_v2::UiState state;ecmgui_v2::App app(state,stdout);app.initialize(cfg.u8string(),true);
     assert(app.start(1));
@@ -283,9 +396,12 @@ static void generator_while_running(const fs::path& root,const fs::path& fixture
         while(!done()&&GetTickCount64()<deadline){app.tick();Sleep(10);}assert(done());};
     wait([&]{for(const auto& line:app.controller.workers()[0].raw)
         if(line.find("queue_owner: acquired")!=line.npos)return true;return false;});
-    std::strcpy(app.gen_input,"ECM2=1,2,137,-1,100,1,0\n");
+    app.gen_input.set_text("ECM2=1,2,137,-1,100,1,0\n");
     app.gen_options.use_recommended=false;app.gen_options.curves_fixed=4;app.gen_worker=2;
-    assert(app.preview_generator());assert(app.apply_generator());
+    assert(app.preview_generator());
+    write(cfg,read(cfg)+"last_sync_utc='2026-01-01T03:00:00Z'\n");
+    assert(app.reload_workflow() && app.controller.busy() && app.gen_valid);
+    assert(app.apply_generator());
     assert(app.controller.busy()&&read(queue).find("ECMSTAGE1=",read(queue).find("[Worker #2]"))!=std::string::npos);
     app.gen_worker=1;
     assert(app.preview_generator());
@@ -297,6 +413,8 @@ static void generator_while_running(const fs::path& root,const fs::path& fixture
     assert(appended.substr(0,section2).find("ECMSTAGE1=1,2,127,-1,100,1")!=appended.npos);
     assert(appended.substr(0,section2).find("ECMSTAGE1=1,2,137,-1,")!=appended.npos);
     assert(appended.find("ECMSTAGE1=1,2,137,-1,",section2)!=appended.npos);
+    write(cfg,read(cfg)+"\n[stage2]\nb2_ratio=45\n");
+    assert(!app.reload_workflow(true) && app.controller.busy());
     app.controller.request_stop(1);wait([&]{return !app.controller.busy();});
     std::cout<<"{\"generator_while_running\":true,\"append_to_active_worker\":true}\n";
 }
@@ -1698,6 +1816,7 @@ int main(int argc,char** argv){
         assert(!fs::exists(dir/"local.toml.primenet"));
         std::cout<<"{\"primenet_queue_empty_refill\":true,\"simulated_receipt\":true}\n";
     }
+    generator_split(root);
     workflow_errors(root);
     stage1_details(root);
     if(argc>2){
@@ -1790,7 +1909,7 @@ int main(int argc,char** argv){
     ecmgui_v2::UiState state;ecmgui_v2::App app(state,stdout);app.initialize(cfg.u8string(),true);assert(app.ready);
     const auto original=read(cfg);
     assert(app.gen_options.curve_type=="e"&&!app.gen_options.remove_aid&&!app.gen_options.replace_aid_na);
-    std::strcpy(app.gen_input,"ECM2=0123456789ABCDEF0123456789ABCDEF,1,2,127,-1,100,1,0\n"
+    app.gen_input.set_text("ECM2=0123456789ABCDEF0123456789ABCDEF,1,2,127,-1,100,1,0\n"
                               "ECM=1,2,137,-1,100,1,0\n");
     app.gen_options.use_recommended=false;app.gen_options.curves_fixed=4;app.gen_worker=2;
     assert(app.preview_generator());assert(app.gen_preview.segments.size()==1&&app.gen_preview.segments.front().worker==2);
@@ -1820,7 +1939,7 @@ int main(int argc,char** argv){
     assert(app.edit_business("stage2","b2_ratio","20"));assert(!app.start(1));
     assert(app.preview_generator());assert(app.apply_generator());
     const char* prp="PRP=0123456789abcdef0123456789abcdef,1,2,29,-1,99,0,\"233,1103\"";
-    std::strcpy(app.gen_input,prp);
+    app.gen_input.set_text(prp);
     app.gen_options.use_recommended=true;
     app.gen_options.remove_aid=true;
     assert(app.preview_generator() && app.gen_preview.segments.front().lines.at(0)==prp);
@@ -2010,8 +2129,9 @@ int main(int argc,char** argv){
         ImGui::GetPlatformIO().Platform_GetClipboardTextFn=[](ImGuiContext*){return copied.c_str();};
         ImGui::GetPlatformIO().Platform_SetImeDataFn=nullptr;
         ImVec2 lo,hi,input;
+        float width = 1100;
         const auto frame=[&]{
-            ImGui::NewFrame();ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({1100,800});
+            ImGui::NewFrame();ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({width,800});
             ImGui::Begin("generator-text-contract",nullptr,ImGuiWindowFlags_NoSavedSettings);
             input=ImGui::GetCursorScreenPos();
             input.x+=ImGui::GetStyle().FramePadding.x+1;
@@ -2043,6 +2163,33 @@ int main(int argc,char** argv){
         io.AddInputCharactersUTF8("overwrite");frame();
         copied.clear();io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_C,true);frame();
         assert(copied==first&&generator->gen_preview.text==preview);
+        const auto check_form = [&](bool wide) {
+            frame();frame();
+            const auto& form=generator->generator_form;
+            assert(form.columns==(wide ? 2 : 1));
+            for(const auto& [name,field]:form.fields) {
+                assert(field.label_max.x<=field.input_min.x && field.input_max.x<=field.right+1);
+                if (field.action_max.x>0)
+                    assert(field.input_max.x<=field.action_min.x+1 && field.action_max.x<=field.right+1);
+            }
+        };
+        generator->gen_input.set_text("Pfactor=FFT2=256K,1,2,127,-1,65,1.5");
+        check_form(true);
+        assert(generator->gen_input_tasks==1 && generator->generator_form.fields.count("pfactor"));
+        generator->gen_pm1.b2.mode=ecmgui::B2Mode::Ratio;
+        check_form(true);
+        auto split=generator->generator_form.fields.at("worker");
+        io.AddMousePosEvent(split.action_min.x+4, (split.action_min.y+split.action_max.y)*.5f);frame();
+        io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();
+        assert(generator->gen_split);
+        width=460;
+        check_form(false);
+        generator->gen_input.set_text("ECM2=1,2,127,-1,100,0,1");
+        check_form(false);
+        width=1100;
+        check_form(true);
+        assert(generator->generator_curve_controls.size()==4);
+        std::cout<<"{\"generator_layout\":true,\"worker_split_toggle\":true}\n";
         ImGui::DestroyContext(context);
     }
     result_table_contract(root);

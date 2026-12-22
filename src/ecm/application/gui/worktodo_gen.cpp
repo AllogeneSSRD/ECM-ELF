@@ -1,6 +1,7 @@
 #include "worktodo_gen.h"
-#include "../../../io/config_format.h"
+#include "../configuration/generated/ecm_config_generated.h"
 #include "../../../io/prp_assignment.h"
+#include "../../../io/pm1_assignment.h"
 #include "../../../io/files.h"
 #include "../../../io/worktodo_selection.h"
 #include <memory>
@@ -17,14 +18,6 @@
 #include <map>
 #include <set>
 #include <sstream>
-
-#ifdef _WIN32
-#include <sys/stat.h>
-#include <windows.h>
-#else
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace ecmgui {
 namespace {
@@ -44,76 +37,70 @@ std::uint64_t hash_bytes(std::uint64_t hash, const char *data, std::size_t size)
     return hash;
 }
 
-struct WorkerHeader {
+// Keep the original order, header spelling, comments and task text, including
+// repeated headers. Only the last section for a worker receives new lines.
+struct QueueSection {
     int worker = 0;
-    std::size_t start = 0;
-    std::size_t body = 0;
+    std::vector<std::string> lines;
 };
 
-std::vector<WorkerHeader> worker_headers(const std::string &text) {
-    std::vector<WorkerHeader> headers;
-    std::size_t start = 0;
-    while (start < text.size()) {
-        const std::size_t end = text.find('\n', start);
-        const std::size_t next = end == std::string::npos ? text.size() : end + 1;
-        std::string line = text.substr(start, (end == std::string::npos ? text.size() : end) - start);
-        if (start == 0 && line.compare(0, 3, "\xef\xbb\xbf") == 0) line.erase(0, 3);
+static std::vector<QueueSection> split_sections(const std::string& bytes) {
+    std::vector<QueueSection> sections(1);
+    std::istringstream in(bytes);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         const int worker = ecm_config::worker_header(trim(line));
-        if (worker > 0) headers.push_back({worker, start, next});
-        start = next;
+        if (worker > 0) sections.push_back({worker, {}});
+        sections.back().lines.push_back(std::move(line));
     }
-    return headers;
+    return sections;
 }
 
-bool insert_into_worker_sections(const std::string &existing, const std::string &batch,
-                                 std::string &merged, std::string &err) {
-    const std::vector<WorkerHeader> sections = worker_headers(existing);
-    const std::vector<WorkerHeader> additions = worker_headers(batch);
-    if (additions.empty() || additions.front().start != 0) {
-        err = "the target has worker sections, but the preview has no worker header; "
-              "generate a new preview with configured workers";
-        return false;
+static std::string merge_queue(const std::string& existing, const std::string& batch) {
+    const bool bom = existing.compare(0, 3, "\xef\xbb\xbf") == 0;
+    auto sections = split_sections(existing.substr(bom ? 3 : 0));
+    const auto additions = split_sections(batch);
+    if (additions.size() == 1 || !additions.front().lines.empty()) {
+        if (sections.size() != 1 || additions.size() != 1)
+            throw std::runtime_error("the target has worker sections, but the preview has no worker header");
+        const bool separate = !existing.empty() && existing.back() != '\n' && existing.back() != '\r';
+        return existing + (separate ? "\r\n" : "") + batch;
     }
 
-    std::map<int, std::string> by_worker;
-    for (std::size_t i = 0; i < additions.size(); ++i) {
-        const std::size_t end = i + 1 < additions.size() ? additions[i + 1].start : batch.size();
-        by_worker[additions[i].worker] += batch.substr(additions[i].body, end - additions[i].body);
+    auto& prefix = sections.front();
+    // read_next_task treats rows before the first label as Worker 1.
+    if (std::any_of(prefix.lines.begin(), prefix.lines.end(), [](const auto& line) {
+            return ecm_queue::classify_line(line, nullptr, nullptr) == ecm_queue::LineKind::Task;
+        })) {
+        prefix.worker = 1;
+        prefix.lines.insert(prefix.lines.begin(), "[Worker #1]");
     }
-
-    std::map<std::size_t, std::string> insertions;
-    const auto add_at = [&](std::size_t pos, const std::string &chunk) {
-        std::string &dest = insertions[pos];
-        const char before = dest.empty() ? (pos == 0 ? '\n' : existing[pos - 1]) : dest.back();
-        if (before != '\n' && before != '\r') dest += "\r\n";
-        dest += chunk;
-    };
-    std::vector<std::pair<int, std::string>> missing;
-    for (const auto &entry : by_worker) {
-        std::size_t last = sections.size();
-        for (std::size_t i = 0; i < sections.size(); ++i) {
-            if (sections[i].worker == entry.first) last = i;
+    std::map<int, size_t> last;
+    for (size_t i = 0; i < sections.size(); ++i) {
+        auto& section = sections[i];
+        last[section.worker] = i;
+        while (!section.lines.empty() && trim(section.lines.back()).empty()) section.lines.pop_back();
+    }
+    for (const auto& group : additions) {
+        if (!group.worker) continue;
+        const auto slot = last.emplace(group.worker, sections.size());
+        if (slot.second)
+            sections.push_back({group.worker, {"[Worker #" + std::to_string(group.worker) + "]"}});
+        auto& lines = sections[slot.first->second].lines;
+        for (size_t i = 1; i < group.lines.size(); ++i)
+            if (!trim(group.lines[i]).empty()) lines.push_back(group.lines[i]);
+    }
+    const auto lf = existing.find('\n');
+    const char* eol = lf != existing.npos && (!lf || existing[lf - 1] != '\r') ? "\n" : "\r\n";
+    std::string merged = bom ? "\xef\xbb\xbf" : "";
+    for (const auto& section : sections) {
+        for (const auto& line : section.lines) {
+            merged += line;
+            merged += eol;
         }
-        if (last == sections.size()) {
-            missing.push_back(entry);
-        } else {
-            const std::size_t pos = last + 1 < sections.size() ? sections[last + 1].start : existing.size();
-            add_at(pos, entry.second);
-        }
+        if (section.worker) merged += eol;
     }
-    for (const auto &entry : missing) {
-        add_at(existing.size(), "[Worker #" + std::to_string(entry.first) + "]\r\n" + entry.second);
-    }
-
-    merged.clear();
-    std::size_t cursor = 0;
-    for (const auto &entry : insertions) {
-        merged.append(existing, cursor, entry.first - cursor);
-        merged += entry.second;
-        cursor = entry.first;
-    }
-    merged.append(existing, cursor, std::string::npos);
-    return true;
+    return merged;
 }
 
 bool is_int_like(const std::string &raw) {
@@ -247,6 +234,7 @@ std::string emit_stage2(const GenTask &t, const std::string &save, long long ski
                         long long curves) {
     std::vector<std::string> parts;
     if (!t.aid.empty()) parts.push_back(t.aid);
+    if (!t.fft_hint.empty()) parts.push_back(t.fft_hint);
     parts.push_back(t.k);
     parts.push_back(t.b);
     parts.push_back(to_string_ll(t.n));
@@ -427,6 +415,7 @@ bool effective_bits(const std::string &k, const std::string &b, long long n,
 }
 
 bool parse_assignment(const std::string &line, int idx, GenTask &out, std::string &err) {
+    out = {};
     const std::string s = trim(line);
     std::string body;
     if (s.compare(0, 5, "ECM2=") == 0) { body = s.substr(5); out.keyword = "ECM2"; }
@@ -452,12 +441,14 @@ bool parse_assignment(const std::string &line, int idx, GenTask &out, std::strin
     }
 
     std::size_t i = 0;
-    if (!is_int_like(cols[i]) && cols[i].compare(0, 5, "FFT2=") != 0) {
+    if ((!is_int_like(cols[i]) || ecm_queue::hex_aid(cols[i])) && !ecm_queue::fft_field(cols[i])) {
         out.aid = cols[i];
         i++;
     }
-    if (i < cols.size() && cols[i].compare(0, 5, "FFT2=") == 0) {
-        out.fft2 = cols[i].substr(5);
+    if (i < cols.size() && ecm_queue::fft_field(cols[i])) {
+        out.fft_hint = cols[i];
+        if (!ecm_queue::valid_fft_field(out.fft_hint)) { err = "empty FFT field"; return false; }
+        out.fft2 = out.fft_hint.substr(out.fft_hint.find('=') + 1);
         i++;
     }
     if (cols.size() < i + 5) {
@@ -525,57 +516,181 @@ bool parse_assignment(const std::string &line, int idx, GenTask &out, std::strin
     return true;
 }
 
-bool contains_prp(const std::string& input) {
+GenInput inspect_input(const std::string& input) {
+    GenInput info;
     std::istringstream lines(input);
-    for (std::string line; std::getline(lines,line);)
-        if (ecm_prpcf::is_assignment(line)) return true;
-    return false;
+    for (std::string raw; std::getline(lines, raw);) {
+        if (ecm_queue::classify_line(raw, nullptr, nullptr) != ecm_queue::LineKind::Task) continue;
+        const auto line = ecm_queue::task_text(raw);
+        GenFamily family;
+        std::string error;
+        if (ecm_pm1::is_assignment(line)) {
+            family = GenFamily::Pm1;
+            info.pfactor |= ecm_config::lower(line.substr(0, 8)) == "pfactor=";
+            try { ecm_pm1::parse(line); ++info.tasks; }
+            catch (const std::exception&) {} // Report the line-specific error at preview.
+        } else if (ecm_prpcf::is_assignment(line)) {
+            family = GenFamily::Prp;
+            ecm_prpcf::Assignment a;
+            if (ecm_prpcf::parse_assignment(line, a, error)) ++info.tasks;
+        } else if (line.rfind("ECM=", 0) == 0 || line.rfind("ECM2=", 0) == 0) {
+            family = GenFamily::Ecm;
+            GenTask t;
+            if (parse_assignment(line, info.tasks, t, error)) ++info.tasks;
+        } else continue;
+        if (info.family == GenFamily::Empty) info.family = family;
+        else if (info.family != family) info.family = GenFamily::Mixed;
+    }
+    return info;
 }
 
-GenResult preview_prp(const std::string& input, int worker) {
+int count_assignments(const std::string& input) { return inspect_input(input).tasks; }
+
+std::string section_text(const GenSegment& section) {
+    std::string text;
+    if (section.worker > 0) text = "[Worker #" + std::to_string(section.worker) + "]\r\n";
+    for (const auto& line : section.lines) text += line + "\r\n";
+    if (section.worker > 0) text += "\r\n";
+    return text;
+}
+
+// Distribute only the final rows, so removed duplicates and filters never
+// consume a turn. ECM uses the same index to pick the receiving GPU's profile.
+static void distribute(GenResult& result, std::vector<std::string>& lines, const std::vector<int>& workers) {
+    if (lines.empty()) {
+        result.error = "No tasks to generate.";
+        return;
+    }
+    if (workers.empty() || workers.front() < 0 || (workers.front() == 0 && workers.size() > 1) ||
+        !std::is_sorted(workers.begin(),workers.end()) ||
+        std::adjacent_find(workers.begin(),workers.end()) != workers.end()) {
+        result.error = "Select valid target workers.";
+        return;
+    }
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const auto slot = i % workers.size();
+        if (i < workers.size()) result.segments.push_back({workers[slot], {}});
+        result.segments[slot].lines.push_back(std::move(lines[i]));
+    }
+    for (const auto& section : result.segments) result.text += section_text(section);
+    result.ok = true;
+}
+
+GenResult preview_prp(const std::string& input, const std::vector<int>& workers) {
     GenResult result;
-    GenSegment batch{worker,{}};
+    std::vector<std::string> rows;
     std::set<std::string> seen;
     std::istringstream lines(input);
-    int index=0;
-    for (std::string raw; std::getline(lines,raw);) {
+    int index = 0;
+    for (std::string raw; std::getline(lines, raw);) {
         ++index;
-        if (ecm_queue::classify_line(raw,nullptr,nullptr)!=ecm_queue::LineKind::Task) continue;
-        auto line=ecm_queue::task_text(raw);
+        if (ecm_queue::classify_line(raw,nullptr,nullptr) != ecm_queue::LineKind::Task) continue;
+        auto line = ecm_queue::task_text(raw);
         ecm_prpcf::Assignment a;
         std::string error;
         if (!ecm_prpcf::parse_assignment(line,a,error)) {
-            result.error="PRP line "+std::to_string(index)+": "+error+" (import ECM separately)";
+            result.error = "PRP line " + std::to_string(index) + ": " + error;
             return result;
         }
-        // A pasted continuation marker isn't part of the PrimeNet assignment.
-        if (line.back()=='\\') line=ecm_queue::task_text(line.substr(0,line.size()-1));
+        if (line.back() == '\\') line = ecm_queue::task_text(line.substr(0,line.size()-1));
         ++result.read;
-        if (seen.insert(line).second) batch.lines.push_back(line);
+        if (seen.insert(line).second) rows.push_back(std::move(line));
         else ++result.duplicates;
     }
-    if (worker<1 || batch.lines.empty()) {
-        result.error="Select a worker and paste PRP assignments.";
-        return result;
-    }
-    result.text="[Worker #"+std::to_string(worker)+"]\r\n";
-    for (const auto& row : batch.lines) result.text+=row+"\r\n";
-    result.segments.push_back(std::move(batch));
-    result.ok=true;
+    if (!workers.empty() && workers.front() == 0) result.error = "Select a target worker.";
+    else distribute(result, rows, workers);
     return result;
 }
 
-int count_assignments(const std::string &input) {
-    std::istringstream in(input);
-    std::string line, error;
-    int count = 0;
-    while (std::getline(in, line)) {
-        GenTask task;
-        ecm_prpcf::Assignment prp;
-        if (ecm_prpcf::is_assignment(line) ? ecm_prpcf::parse_assignment(line,prp,error) :
-            parse_assignment(line, count, task, error)) ++count;
+static std::string render_pm1(const ecm_pm1::Row& row) {
+    std::string line = "Pminus1=";
+    if (!row.aid.empty()) line += row.aid + ",";
+    if (!row.fft.empty()) line += row.fft + ",";
+    line += row.k + "," + row.b + "," + row.n + "," + row.c + "," + row.b1 + "," + row.b2;
+    if (!row.depth.empty() || !row.start.empty()) line += "," + row.depth;
+    if (!row.start.empty()) line += "," + row.start;
+    if (!row.factors.empty()) {
+        line += ",\"";
+        for (size_t i = 0; i < row.factors.size(); ++i) {
+            if (i) line += ',';
+            line += row.factors[i];
+        }
+        line += '"';
     }
-    return count;
+    return line;
+}
+
+// Only GUI v2 overrides are canonicalized. Keep-mode and legacy CLI imports retain spelling.
+static uint64_t override_b2(const B2Override& setting, const std::string& final_b1, bool ecm) {
+    if (setting.mode == B2Mode::Zero) return 0;
+    const auto b1 = ecm_config::unsigned_integer(final_b1, "B1");
+    const auto limit = ecm ? static_cast<uint64_t>(INT64_MAX) - 8192 : UINT64_MAX;
+    uint64_t b2;
+    if (setting.mode == B2Mode::Ratio) {
+        const auto ratio = ecm_config::bounded_integer(setting.ratio, "B2/B1", 0,
+                                                      ecm_config::limits::stage2_b2_ratio_maximum);
+        if (!ratio) throw std::runtime_error("B2/B1 must be positive. Select Set to 0 for B2=0.");
+        if (b1 > limit / ratio) throw std::overflow_error("B1 times B2/B1 exceeds the B2 range.");
+        b2 = b1 * ratio;
+    } else {
+        b2 = ecm_config::bounded_integer(setting.absolute, "B2", 0, limit);
+        if (!b2) return 0;
+    }
+    if (!b1 || b2 <= b1) throw std::runtime_error("Expected B2 > B1 > 0 or B2 = 0.");
+    return b2;
+}
+
+GenResult preview_pm1(const std::string& input, const std::vector<int>& workers, const Pm1Options& opt) {
+    GenResult result;
+    const auto b1 = trim(opt.b1);
+    std::vector<std::string> rows;
+    std::set<std::string> seen;
+    std::istringstream lines(input);
+    int index = 0;
+    try {
+        for (std::string raw; std::getline(lines, raw);) {
+            ++index;
+            if (ecm_queue::classify_line(raw, nullptr, nullptr) != ecm_queue::LineKind::Task) continue;
+            auto line = ecm_queue::task_text(raw);
+            auto row = ecm_pm1::parse(line);
+            ++result.read;
+            uint64_t value = 0;
+            const bool rewrite = opt.b2.active() && (!row.pfactor || opt.convert);
+            if (row.pfactor && !opt.convert) {
+                result.copy_only = "Pfactor";
+            } else {
+                const bool converting = row.pfactor;
+                if (converting && b1.empty()) throw std::runtime_error("Pfactor requires a B1 override.");
+                if (!b1.empty()) {
+                    ecm_config::bounded_integer(b1, "Pminus1 B1", 2, 5000000000ULL);
+                    row.b1 = b1;
+                }
+                if (rewrite) {
+                    value = override_b2(opt.b2, row.b1, false);
+                    row.b2 = std::to_string(value);
+                    if (opt.drop_depth) row.depth.clear();
+                } else if (converting) row.b2 = "0";
+                row.pfactor = false; // tests_saved is not a Pminus1 field.
+                if (converting || !b1.empty() || rewrite) line = render_pm1(row);
+                try { ecm_pm1::local_exponent(row); }
+                catch (const std::exception& e) {
+                    if (result.copy_only.empty())
+                        result.copy_only = "Line " + std::to_string(index) + ": " + e.what();
+                }
+                if (converting) ++result.converted;
+            }
+            if (seen.insert(line).second) {
+                rows.push_back(std::move(line));
+                if (rewrite) result.record_b2(value);
+            } else ++result.duplicates;
+        }
+    } catch (const std::exception& e) {
+        result.error = "P-1 line " + std::to_string(index) + ": " + e.what();
+        return result;
+    }
+    if (!workers.empty() && workers.front() == 0) result.error = "Select a target worker.";
+    else distribute(result, rows, workers);
+    return result;
 }
 
 // ── save names ──────────────────────────────────────────────────────────────────────
@@ -624,7 +739,8 @@ const char *check_save_name(const std::string &name) {
 
 // ── pipeline ────────────────────────────────────────────────────────────────────────
 
-GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOptions &opt) {
+GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOptions &opt,
+                   const std::map<int, GpuProfile>& profiles) {
     GenResult r;
     if (!opt.valid) {
         r.error = opt.error.empty() ? "the generator options are invalid" : opt.error;
@@ -641,25 +757,14 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
             return r;
         }
     }
-    const bool need_recommendation = opt.curves_fixed < 0 && opt.use_recommended;
-    if (need_recommendation && !gpu.valid) {
-        r.error = "the recommended curves need a working `--gpu-info` report: " +
-                  (gpu.error.empty() ? std::string("no GPU profile") : gpu.error);
-        return r;
-    }
-    if (need_recommendation && (gpu.curve_model != (opt.curve_type == "e" ? "ed" : "mont") ||
-                                (opt.curve_type != "e" && gpu.gpu_param != opt.curve_type[1] - '0'))) {
-        r.error = "GPU tier report does not match the selected curve construction";
-        return r;
-    }
-
     std::vector<GenTask> tasks;
     std::istringstream in(input);
     std::string line;
-    int idx = 0;
+    int idx = 0, source_line = 0;
     while (std::getline(in, line)) {
+        ++source_line;
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        const std::string s = trim(line);
+        const std::string s = ecm_queue::task_text(line);
         if (s.empty() || s[0] == '#') { r.skipped_comment++; continue; }
         if (s.compare(0, 5, "ECM2=") != 0 && s.compare(0, 4, "ECM=") != 0) {
             // ecm.py's split: ECMSTAGE1=/ECMSTAGE2= are output formats (the generator only takes
@@ -675,10 +780,15 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
             // ecm.py aborts here; the GUI reports the line and generates the rest, so one
             // typo in a paste does not throw away the other 200 assignments.
             r.skipped_unknown++;
+            if (opt.b2.active()) {
+                r.error = "ECM line " + std::to_string(source_line) + ": " + err;
+                return r;
+            }
             r.parse_errors.push_back(err + " -- " + s);
             continue;
         }
         r.read++;
+        t.source_line = source_line;
         tasks.push_back(t);
         idx++;
     }
@@ -746,7 +856,16 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
     // ---- rewrites ----
     for (GenTask &t : tasks) {
         if (!opt.set_b1.empty()) t.b1 = opt.set_b1;
-        if (!opt.set_b2.empty()) t.b2 = opt.set_b2;
+        if (opt.b2.active()) {
+            try {
+                const auto value = override_b2(opt.b2, t.b1, true);
+                t.b2 = std::to_string(value);
+                r.record_b2(value);
+            } catch (const std::exception& e) {
+                r.error = "ECM line " + std::to_string(t.source_line) + ": " + e.what();
+                return r;
+            }
+        } else if (!opt.set_b2.empty()) t.b2 = opt.set_b2;
         if (opt.set_has_na && t.aid.empty()) t.aid = "N/A";
         if (opt.sort_factors) {
             std::stable_sort(t.factors.begin(), t.factors.end(),
@@ -789,21 +908,14 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
     }
 
     // ---- per-line tier + curves, save name, emit ----
-    struct Emitted {
-        int worker = 0;
-        std::string line;
-    };
-    std::vector<Emitted> emitted;
-
-    // Workers of the target device, ascending: lines are distributed round-robin so a card
-    // driven by several workers gets an even split, in sorted order.
-    std::vector<int> target_workers;
-    for (const auto &wd : opt.worker_devices) {
-        if (wd.second == opt.target_device) target_workers.push_back(wd.first);
+    std::vector<std::string> emitted;
+    auto target_workers = opt.targets;
+    if (target_workers.empty()) {
+        for (const auto &wd : opt.worker_devices)
+            if (wd.second == opt.target_device) target_workers.push_back(wd.first);
+        std::sort(target_workers.begin(),target_workers.end());
+        if (target_workers.empty()) target_workers.push_back(0); // Legacy sectionless output.
     }
-    std::sort(target_workers.begin(), target_workers.end());
-
-    std::size_t rr = 0;
     bool warned_target_estimate=false;
     for (GenTask &t : tasks) {
         std::string err;
@@ -815,13 +927,25 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
         if (opt.curves_fixed >= 0) {
             curves = opt.curves_fixed;
         } else if (opt.use_recommended) {
-            const GpuTier *tier = gpu.pick(t.bits);
+            const auto worker = target_workers[emitted.size() % target_workers.size()];
+            const auto it = profiles.find(worker);
+            const auto& profile = it == profiles.end() ? gpu : it->second;
+            if (!profile.valid) {
+                r.error = "GPU profile unavailable: " + profile.error;
+                return r;
+            }
+            if (profile.curve_model != (opt.curve_type == "e" ? "ed" : "mont") ||
+                (opt.curve_type != "e" && profile.gpu_param != opt.curve_type[1] - '0')) {
+                r.error = "GPU tier report does not match the selected curve construction";
+                return r;
+            }
+            const GpuTier *tier = profile.pick(t.bits);
             if (tier == nullptr) {
                 r.warnings.push_back("n=" + to_string_ll(t.n) + ": GPU tier recommendation unavailable for " +
                     std::to_string(t.bits) + " bits; keeping assignment curve count " + to_string_ll(curves) + ".");
             } else {
                 const int per_sm = (opt.blocks_per_sm > 0) ? opt.blocks_per_sm : 1;
-                curves = static_cast<long long>(per_sm) * gpu.sm_count * tier->ipb;
+                curves = static_cast<long long>(per_sm) * profile.sm_count * tier->ipb;
                 if (curves < tier->curves_min) curves = tier->curves_min;
             }
         }
@@ -844,41 +968,11 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
             return r;
         }
 
-        Emitted e;
-        e.worker = target_workers.empty() ? 0 : target_workers[rr % target_workers.size()];
         if (opt.remove_aid && !t.aid.empty()) t.aid = opt.replace_aid_na ? "N/A" : "";
-        e.line = emit_stage2(t, save, opt.skip_curves, curves);
-        emitted.push_back(e);
-        rr++;
+        emitted.push_back(emit_stage2(t, save, opt.skip_curves, curves));
     }
-
-    // ---- segments + text (one section per worker that got work, ascending) ----
-    std::vector<int> workers;
-    for (const Emitted &e : emitted) {
-        if (std::find(workers.begin(), workers.end(), e.worker) == workers.end()) {
-            workers.push_back(e.worker);
-        }
-    }
-    std::sort(workers.begin(), workers.end());
-    std::string text;
-    for (int w : workers) {
-        GenSegment seg;
-        seg.worker = w;
-        for (const Emitted &e : emitted) {
-            if (e.worker == w) seg.lines.push_back(e.line);
-        }
-        if (w > 0) text += "[Worker #" + std::to_string(w) + "]\r\n";
-        for (const std::string &l : seg.lines) text += l + "\r\n";
-        // A [Worker #N] section ends with a blank line (ecm.py's write_section); a
-        // header-less file has no blank line at all (ecm.py's write_lines), which is what
-        // the byte-for-byte comparison against --out-ecmstage2 pins down.
-        if (w > 0) text += "\r\n";
-        r.segments.push_back(seg);
-    }
-
-    r.tasks = tasks;
-    r.text = text;
-    r.ok = true;
+    r.tasks = std::move(tasks);
+    distribute(r, emitted, target_workers);
     return r;
 }
 
@@ -911,122 +1005,62 @@ bool stamp_file(const std::string &path, FileStamp &out) {
     return true;
 }
 
-bool apply_append(const std::string &path, const std::string &text, const FileStamp &expected,
-                  std::string &err, size_t *appended) {
-    if (text.empty()) {
-        err = "nothing to append (generate a preview first)";
-        return false;
-    }
-    std::unique_ptr<ecm_io::FileLock> edit;
+bool apply_batches(const std::vector<QueueBatch>& batches, std::string& err, size_t* appended) {
+    err.clear();
+    if (appended) *appended = 0;
+    size_t completed = 0;
     try {
-        edit = std::make_unique<ecm_io::FileLock>(path, ecm_io::FileLockDomain::QueueEdit, 0);
-    } catch (const std::exception& failure) {
-        err = failure.what();
-        return false;
-    }
-    FileStamp now;
-    const bool exists_now = stamp_file(path, now);
-    if (!exists_now && now.exists) {
-        err = "cannot read target queue " + path;
-        return false;
-    }
-    if (expected.exists != exists_now || (exists_now && (now.size != expected.size ||
-                                                         now.mtime != expected.mtime ||
-                                                         now.hash != expected.hash))) {
-        err = "the target changed since the preview was generated (" + path +
-              "); generate the preview again";
-        return false;
-    }
-
-    std::string payload = text;
-    if (exists_now && now.size > 0) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) {
-            err = "cannot read " + path;
-            return false;
+        if (batches.empty()) throw std::runtime_error("nothing to append (generate a preview first)");
+        std::map<std::string, const QueueBatch*, decltype(&ecm_io::file_identity_less)>
+            ordered(&ecm_io::file_identity_less);
+        for (const auto& batch : batches) {
+            if (batch.path.empty() || batch.text.empty()) throw std::runtime_error("nothing to append");
+            if (!ordered.emplace(ecm_io::file_identity(std::filesystem::u8path(batch.path)), &batch).second)
+                throw std::runtime_error("duplicate target queue: " + batch.path);
         }
-        const std::string existing(std::istreambuf_iterator<char>{in}, {});
-        const bool read_failed = in.bad();
-        in.close();
-        if (read_failed || static_cast<long long>(existing.size()) != now.size ||
-            hash_bytes(14695981039346656037ull, existing.data(), existing.size()) != now.hash) {
-            err = "the target changed while it was being read; generate the preview again";
-            return false;
+        std::vector<std::unique_ptr<ecm_io::FileLock>> locks;
+        std::vector<std::string> merged;
+        const auto verify = [](const QueueBatch& batch) {
+            FileStamp now;
+            if (!stamp_file(batch.path, now) && now.exists)
+                throw std::runtime_error("cannot read target queue " + batch.path);
+            const auto& before = batch.stamp;
+            if (now.exists != before.exists || now.size != before.size ||
+                now.mtime != before.mtime || now.hash != before.hash)
+                throw std::runtime_error("the target changed since the preview was generated (" +
+                                         batch.path + "); generate the preview again");
+        };
+        // Preflight all destinations before changing any file. Lock aliases in
+        // stable order and retain the locks through all publications.
+        for (const auto& [key, item] : ordered) {
+            const auto& batch = *item;
+            locks.push_back(std::make_unique<ecm_io::FileLock>(batch.path, ecm_io::FileLockDomain::QueueEdit, 0));
+            verify(batch);
+            const auto bytes = batch.stamp.exists ? ecm_io::read_file(std::filesystem::u8path(batch.path))
+                                                  : std::string{};
+            if (batch.stamp.exists && (static_cast<long long>(bytes.size()) != batch.stamp.size ||
+                hash_bytes(14695981039346656037ull, bytes.data(), bytes.size()) != batch.stamp.hash))
+                throw std::runtime_error("the target changed while it was being read: " + batch.path);
+            merged.push_back(merge_queue(bytes, batch.text));
         }
-        if (!worker_headers(existing).empty()) {
-            std::string merged;
-            if (!insert_into_worker_sections(existing, text, merged, err)) return false;
-
-#ifdef _WIN32
-            const std::string temp = path + ".gui." + std::to_string(GetCurrentProcessId()) + ".tmp";
-#else
-            const std::string temp = path + ".gui." + std::to_string(getpid()) + ".tmp";
-#endif
-            {
-                std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-                if (!out) {
-                    err = "cannot write temporary queue file " + temp;
-                    return false;
-                }
-                out.write(merged.data(), static_cast<std::streamsize>(merged.size()));
-                out.close();
-                if (out.fail()) {
-                    err = "cannot finish temporary queue file " + temp;
-                    std::remove(temp.c_str());
-                    return false;
-                }
-            }
-
-            FileStamp before_replace;
-            const bool still_exists = stamp_file(path, before_replace);
-            std::ifstream verify(path, std::ios::binary);
-            const std::string current((std::istreambuf_iterator<char>(verify)),
-                                      std::istreambuf_iterator<char>());
-            const bool read_failed = !verify.is_open() || verify.bad();
-            verify.close();
-            if (!still_exists || before_replace.size != now.size ||
-                before_replace.mtime != now.mtime || before_replace.hash != now.hash ||
-                read_failed || current != existing) {
-                std::remove(temp.c_str());
-                err = "the target changed while preparing the insert; generate the preview again";
-                return false;
-            }
-#ifdef _WIN32
-            const bool replaced = MoveFileExA(temp.c_str(), path.c_str(),
-                                               MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-            const DWORD replace_error = replaced ? ERROR_SUCCESS : GetLastError();
-#else
-            const bool replaced = std::rename(temp.c_str(), path.c_str()) == 0;
-#endif
-            if (!replaced) {
-                std::remove(temp.c_str());
-                err = "cannot replace " + path + " with the updated worker sections";
-#ifdef _WIN32
-                err += " (Win32 " + std::to_string(replace_error) + ")";
-#endif
-                return false;
-            }
-            if (appended != nullptr) *appended = merged.size() - existing.size();
-            return true;
+        for (const auto& [key, item] : ordered) verify(*item);
+        for (const auto& [key, item] : ordered) {
+            ecm_io::write_atomic(std::filesystem::u8path(item->path), merged[completed], ".gui.tmp");
+            if (appended) *appended += item->text.size();
+            ++completed;
         }
-        // A sectionless queue keeps the existing append behavior.
-        if (existing.back() != '\n' && existing.back() != '\r') payload = "\r\n" + payload;
-    }
-
-    // A sectionless queue keeps its existing lines and is appended to directly.
-    std::ofstream out(path, std::ios::binary | std::ios::app);
-    if (!out) {
-        err = "cannot open " + path + " for append";
+        return true;
+    } catch (const std::exception& e) {
+        err = e.what();
+        if (completed) err += " (" + std::to_string(completed) +
+                              " queue files already updated; check them before retrying)";
         return false;
     }
-    out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
-    out.close();
-    if (out.fail()) {
-        err = "write failed: " + path;
-        return false;
-    }
-    if (appended != nullptr) *appended = payload.size();
-    return true;
+}
+
+bool apply_append(const std::string& path, const std::string& text, const FileStamp& expected,
+                  std::string& err, size_t* appended) {
+    return apply_batches({{path, text, expected}}, err, appended);
 }
 
 } // namespace ecmgui

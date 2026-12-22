@@ -73,7 +73,10 @@ public:
 
     // Writes the file back: <path>.tmp -> <path>, keeping one <path>.bak generation.
     // Returns false and fills `err` on failure (the original file is left untouched).
-    bool save(std::string &err);
+    bool save(std::string &err, const std::string* expected_workflow = nullptr);
+    // Preserve comments and unknown fields. PrimeNet updates its sync time independently.
+    std::string workflow_source() const;
+    void replay_edits(TomlFile& target) const;
 
     const std::vector<Line> &lines() const { return lines_; }
 

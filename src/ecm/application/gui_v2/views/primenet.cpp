@@ -231,6 +231,12 @@ void PrimeNetShutdown::finish() {
     close_handle(process);
 }
 
+void App::reload_primenet_settings() {
+    if (!primenet.loaded) return;
+    primenet.step = 0;
+    read_settings(primenet, config);
+}
+
 void App::stop_primenet(bool exiting) {
     auto &p = primenet;
     p.restart_pending = false;
@@ -323,6 +329,7 @@ void App::draw_primenet(bool zh) {
         ImGui::TextWrapped("%s", p.error.c_str());
     auto save = [&](bool enable) {
         try {
+            if (!refresh_workflow()) throw std::runtime_error(status);
             auto next = config;
             if (enable)
                 settings(p, next, zh);
@@ -332,11 +339,10 @@ void App::draw_primenet(bool zh) {
                 next.set("primenet", "enabled", "false");
             }
             std::string error;
-            if (!next.save(error))
+            if (!next.save(error, &workflow_source_))
                 throw std::runtime_error(error);
             stop_primenet(false);
-            config = std::move(next);
-            ecmgui::stamp_file(config_path, config_stamp);
+            adopt_workflow(std::move(next));
             p.step = 0;
             p.refresh = 0;
             p.error.clear();
@@ -632,13 +638,13 @@ void App::draw_primenet(bool zh) {
                     if (p.draft_manual != p.manual) {
                         if (config.dirty())
                             throw std::runtime_error(tr("pn.busy"));
+                        if (!refresh_workflow()) throw std::runtime_error(status);
                         auto next = config;
                         next.set("primenet", "communication_mode", p.draft_manual ? "manual" : "auto");
                         std::string error;
-                        if (!next.save(error))
+                        if (!next.save(error, &workflow_source_))
                             throw std::runtime_error(error);
-                        config = std::move(next);
-                        ecmgui::stamp_file(config_path, config_stamp);
+                        adopt_workflow(std::move(next));
                         p.manual = p.draft_manual;
                         p.error.clear();
                         toast(tr("pn.saved"));

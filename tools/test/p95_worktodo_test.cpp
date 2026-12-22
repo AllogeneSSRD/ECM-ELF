@@ -36,6 +36,12 @@ static std::string read_file(const std::string &path) {
 }
 
 int main() {
+    check(p95_line_is_handoff("ECM=FFT=256K,1,2,991,-1,1000000,0,1,105413044550089"),
+          "a legacy FFT field does not replace a numeric handoff field");
+    check(p95_line_is_handoff("ECM2=N/A,FFT2=128K,1,2,991,-1,1000000,0,1,105413044550089"),
+          "handoff column index skips N/A plus FFT2");
+    check(p95_line_is_handoff("ECM2=11111111111111111111111111111111,fft2=opaque,1,2,991,-1,1000000,0,1,105413044550089"),
+          "handoff column index skips a numeric AID plus an opaque FFT2 field");
     // ---- 1. worktodo.txt with worker sections -----------------------------
     const std::string wt = tmp_path("worktodo.txt");
     write_file(wt,

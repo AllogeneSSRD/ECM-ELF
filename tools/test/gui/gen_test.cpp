@@ -402,6 +402,39 @@ int main(int argc, char **argv) {
         check(rw.text.find("ECMSTAGE1=N/A,1,2,521") != std::string::npos,
               "set_has_na writes N/A", rw.text);
 
+        GenOptions bounds = opt;
+        const std::string batch = "# header\nECM2=1,2,521,-1,5e4,1e6,8\nECM2=1,2,701,-1,120000,0,8";
+        bounds.b2 = {B2Mode::Ratio, "1.5e7", "100"};
+        const auto scaled = generate(batch,gpu,bounds);
+        check(scaled.ok && scaled.b2_overrides==2 && scaled.b2_min==5000000 && scaled.b2_max==12000000 &&
+              scaled.tasks[0].b2=="5000000" && scaled.tasks[1].b2=="12000000", "ECM per-row ratio",scaled.text);
+        bounds.set_b1="1.2e5";
+        const auto common = generate(batch,gpu,bounds);
+        check(common.ok && common.b2_min==12000000 && common.b2_max==12000000,
+              "ratio follows the final B1");
+        bounds.b2.mode=B2Mode::Absolute;
+        check(generate(batch,gpu,bounds).tasks.at(0).b2=="15000000","explicit B2 is decimal");
+        bounds.b2.absolute="9007199254740993";
+        check(generate(batch,gpu,bounds).tasks.at(0).b2=="9007199254740993","no floating point loss");
+        bounds.b2.mode=B2Mode::Keep;
+        check(generate(batch,gpu,bounds).tasks.at(0).b2=="1e6","keep retains scientific spelling");
+        bounds.b2.mode=B2Mode::Zero;
+        check(generate(batch,gpu,bounds).tasks.at(0).b2=="0","ECM explicit zero");
+        bounds.b2.mode=B2Mode::Ratio;
+        for (auto bad_ratio : {"","-1","1.5","0","1","1000001","nan"}) {
+            bounds.b2.ratio=bad_ratio;
+            check(!generate(batch,gpu,bounds).ok,"refuse invalid ratio",bad_ratio);
+        }
+        bounds.b2.ratio="1000000";
+        bounds.set_b1="1e14";
+        check(!generate(batch,gpu,bounds).ok,"reject product overflow");
+        bounds.set_b1.clear();
+        bounds.b2.mode=B2Mode::Absolute;
+        bounds.b2.absolute="100000";
+        const auto mismatch = generate(batch,gpu,bounds);
+        check(!mismatch.ok && mismatch.text.empty() && mismatch.error.find("line 3")!=std::string::npos,
+              "a bad B2 stops the batch with original line number",mismatch.error);
+
         GenOptions s = opt;
         s.sort_by = "n";
         s.sort_desc = true;
@@ -414,6 +447,83 @@ int main(int argc, char **argv) {
     }
 
     // ---- apply: the mtime guard ------------------------------------------------------
+    std::printf("[7b] Prime95 fields and split distribution\n");
+    {
+        const std::string id(32,'3');
+        const auto p = "Pfactor=" + id + ",FFT2=192K,1,2,127,-1,72.5,1.3";
+        const std::string q = "Pminus1=N/A,FFT=64K,1,2,131,-1,1e6,12345678,61,\"7,23\"";
+        const auto input = "# batch\n[Worker #19]\n" + p + "\n" + q + "\n" + q;
+        Pm1Options options;
+        const auto info = inspect_input(input);
+        check(info.family == GenFamily::Pm1 && info.tasks == 3 && info.pfactor,
+              "Pfactor and Pminus1 form one import family");
+        check(!preview_pm1(input,{1,3},options).ok, "conversion requires a B1 override");
+        options.convert = false;
+        const auto unconverted = preview_pm1(input,{1,3},options);
+        check(unconverted.ok && unconverted.copy_only == "Pfactor" &&
+              unconverted.text == "[Worker #1]\r\n" + p + "\r\n\r\n[Worker #3]\r\n" + q + "\r\n\r\n",
+              "unconverted Pfactor keeps original text and blocks the entire batch",unconverted.text);
+        options.convert = true;
+        options.b1 = "5e4";
+        const auto converted = preview_pm1(input, {1,3}, options);
+        check(converted.ok && converted.copy_only.empty() && converted.converted == 1 && converted.duplicates == 1 &&
+              converted.text == "[Worker #1]\r\nPminus1=" + id + ",FFT2=192K,1,2,127,-1,5e4,0,72.5\r\n\r\n"
+                                "[Worker #3]\r\nPminus1=N/A,FFT=64K,1,2,131,-1,5e4,12345678,61,\"7,23\"\r\n\r\n",
+              "blank B2 preserves existing bounds and depth, converts Pfactor without tests_saved",converted.text);
+        options.b2 = {B2Mode::Absolute, "9e6", ""};
+        const auto override = preview_pm1(input,{2},options);
+        check(override.ok && override.text == "[Worker #2]\r\nPminus1=" + id + ",FFT2=192K,1,2,127,-1,5e4,9000000\r\n"
+                                            "Pminus1=N/A,FFT=64K,1,2,131,-1,5e4,9000000,\"7,23\"\r\n\r\n",
+              "an explicit B2 removes depth while keeping quoted factors",override.text);
+        options.b2.mode = B2Mode::Ratio;
+        options.b2.ratio = "12";
+        const auto ratio = preview_pm1(input,{2},options);
+        check(ratio.ok && ratio.b2_overrides==2 && ratio.b2_min==600000 && ratio.b2_max==600000 &&
+              ratio.text.find(",5e4,600000,\"7,23\"")!=ratio.text.npos &&
+              ratio.text.find(",5e4,600000\r\n")!=ratio.text.npos,"P-1 ratio after conversion and dedup",ratio.text);
+        options.convert=false;
+        const auto skipped = preview_pm1(input,{2},options);
+        check(skipped.ok && skipped.copy_only=="Pfactor" && skipped.b2_overrides==1 &&
+              skipped.text.find(p)!=skipped.text.npos,"unconverted Pfactor bypasses B2 override");
+        options.convert=true;
+        options.b2.mode = B2Mode::Zero;
+        options.drop_depth = false;
+        const auto zero = preview_pm1(input,{2},options);
+        check(zero.ok && zero.text.find(",5e4,0,61,\"7,23\"") != zero.text.npos &&
+              zero.text.find(",5e4,0,72.5\r\n") != zero.text.npos,
+              "zero takes precedence and depth can be retained", zero.text);
+        options.drop_depth = true;
+        options.b1.clear();
+        check(preview_pm1("Pminus1=1,2,127,-1,100,200,70,150,\"3,5\"",{1},options).text ==
+              "[Worker #1]\r\nPminus1=1,2,127,-1,100,0,,150,\"3,5\"\r\n\r\n",
+              "dropping depth never shifts the legacy B2_start into its column");
+        options.b2.mode = B2Mode::Absolute;
+        options.b2.absolute = "1.2";
+        check(!preview_pm1(q,{1},options).ok && !preview_pm1("Pminus1=1,2,127,-1,4,0,\"3,,5\"",{1},{}).ok,
+              "invalid bounds and malformed factor lists are rejected");
+        check(!preview_pm1("Pminus1=3,2,127,1,100,0",{1},{}).copy_only.empty(),
+              "non-Mersenne Pminus1 can be copied without entering local execution");
+        const auto prp = "PRPDC=" + id + ",fFt2=1M,1,2,127,-1,70,0,3,1";
+        const std::string first = "PRP=FFT=length,1,2,131,-1";
+        const auto split = preview_prp(prp+"\n"+first+"\n"+prp+"\nPRP=1,2,137,-1",std::vector<int>{1,4});
+        check(split.ok && split.duplicates == 1 && split.text == "[Worker #1]\r\n" + prp +
+              "\r\nPRP=1,2,137,-1\r\n\r\n[Worker #4]\r\n" + first + "\r\n\r\n",
+              "PRP/PRPDC preserve raw FFT fields and distribute after deduplication",split.text);
+        check(inspect_input(prp+"\n"+q).family == GenFamily::Mixed, "mixed task families are detected");
+        auto opt=base_options();
+        opt.targets={1,4};
+        GpuProfile a;
+        std::string error;
+        parse_gpu_info(kGpuInfo,a,error);
+        auto b=a;
+        b.sm_count *= 2;
+        const auto gpu = generate("ECM2="+id+",FFT2=64K,1,2,127,-1,100\nECM=FFT=128,1,2,131,-1,100",{},opt,{{1,a},{4,b}});
+        check(gpu.ok && gpu.tasks.size()==2 && gpu.tasks[1].curves_out==2*gpu.tasks[0].curves_out &&
+              gpu.text.find("ECMSTAGE1="+id+",FFT2=64K,1,2,127,-1,")!=gpu.text.npos &&
+              gpu.text.find("[Worker #4]\r\nECMSTAGE1=FFT=128,1,2,131,-1,")!=gpu.text.npos,
+              "each target uses its own profile and preserves ECM FFT metadata",gpu.error+gpu.text);
+    }
+
     std::printf("[8] apply append + mtime guard\n");
     {
         const std::string path = "ecm_gui_gen_test_target.txt";
@@ -469,6 +579,9 @@ int main(int argc, char **argv) {
         check(apply_append(section_path, section_batch, section_stamp, err),
               "a batch can be added to a sectioned queue", err);
         const std::string section_result = read_file(section_path);
+        check(section_result == "# shared queue\r\n[Worker #1]\r\nOLD1\r\nNEW1\r\n\r\n"
+                                "[Worker #2]\r\nOLD2\r\nNEW2\r\n\r\n",
+              "old and new rows stay together with one blank line between sections", section_result);
         const std::size_t new1 = section_result.find("NEW1");
         const std::size_t worker2 = section_result.find("[Worker #2]");
         check(new1 != std::string::npos && worker2 != std::string::npos && new1 < worker2,
@@ -509,15 +622,17 @@ int main(int argc, char **argv) {
         check(apply_append(repeated_path, repeated_batch, repeated_stamp, err),
               "repeated and missing worker sections accept additions", err);
         const std::string repeated_result = read_file(repeated_path);
-        const std::size_t last2 = repeated_result.rfind("[Worker #2]");
-        const std::size_t added3 = repeated_result.find("[Worker #3]");
-        check(repeated_result.find("FIRST2\r\n[ worker  # 1 ]\r\nOLD1\r\n") !=
-                  std::string::npos &&
-                  repeated_result.find("NEW1") < last2 &&
-                  repeated_result.find("LAST2\r\nNEW2") != std::string::npos &&
-                  added3 != std::string::npos && repeated_result.find("NEW2") < added3,
-              "new lines use the final matching section and missing workers get a new section",
-              repeated_result);
+        check(repeated_result == "[Worker #2]\r\nFIRST2\r\n\r\n[ worker  # 1 ]\r\nOLD1\r\nNEW1\r\n\r\n"
+                                "[Worker #2]\r\nLAST2\r\nNEW2\r\n\r\n[Worker #3]\r\nNEW3\r\n\r\n",
+              "last matching section, missing workers and normalized separators", repeated_result);
+        {
+            std::ofstream out(repeated_path, std::ios::binary | std::ios::trunc);
+            out << "\xef\xbb\xbf# note\nOLD1\n\n\n";
+        }
+        stamp_file(repeated_path, repeated_stamp);
+        check(apply_append(repeated_path,section_batch,repeated_stamp,err) &&
+              read_file(repeated_path) == "\xef\xbb\xbf[Worker #1]\n# note\nOLD1\nNEW1\n\n[Worker #2]\nNEW2\n\n",
+              "BOM, implicit Worker 1, LF and comments survive first sectioned append",err);
         std::remove(repeated_path.c_str());
     }
 

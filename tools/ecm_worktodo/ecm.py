@@ -121,6 +121,7 @@ class Task:
     idx: int = 0                       # input order, for stable tie-breaks
     aid: str = ""
     fft2: str = ""
+    fft_hint: str = ""
     k: str = ""
     b: str = ""
     c: str = ""
@@ -192,12 +193,14 @@ def parse_ecm_line(line: str, idx: int) -> Task:
 
     i = 0
     aid = ""
-    fft2 = ""
-    if not is_int_like(cols[i]) and not cols[i].startswith("FFT2="):
+    fft_hint = ""
+    if (not is_int_like(cols[i]) or re.fullmatch(r"[0-9a-fA-F]{32}", cols[i])) and not cols[i].upper().startswith(("FFT=", "FFT2=")):
         aid = cols[i]
         i += 1
-    if i < len(cols) and cols[i].startswith("FFT2="):
-        fft2 = cols[i][5:]
+    if i < len(cols) and cols[i].upper().startswith(("FFT=", "FFT2=")):
+        fft_hint = cols[i]
+        if not fft_hint.partition("=")[2].strip():
+            raise LineError("empty FFT field")
         i += 1
 
     if len(cols) < i + 5:
@@ -241,7 +244,7 @@ def parse_ecm_line(line: str, idx: int) -> Task:
 
     factors = [f for f in split_csv(factors_raw) if f] if factors_raw else []
 
-    return Task(idx=idx, aid=aid, fft2=fft2, k=k, b=b, c=c, n=n,
+    return Task(idx=idx, aid=aid, fft2=fft_hint.partition("=")[2], fft_hint=fft_hint, k=k, b=b, c=c, n=n,
                 b1=b1, b2=b2, curves=curves, sigma=sigma, factors=factors)
 
 
@@ -417,6 +420,8 @@ def emit_ecmstage2(t: Task, save: str, skip_curves: int, curves: int) -> str:
     parts: List[str] = []
     if t.aid:
         parts.append(t.aid)
+    if t.fft_hint or t.fft2:
+        parts.append(t.fft_hint or f"FFT2={t.fft2}")
     parts += [t.k, t.b, str(t.n), t.c, csv_quote(save), t.b2, str(skip_curves), str(curves)]
     if t.factors:
         parts.append(csv_quote(",".join(t.factors)))
@@ -431,8 +436,8 @@ def emit_ecm(t: Task, prefix: str, curves: int) -> str:
     parts: List[str] = []
     if t.aid:
         parts.append(t.aid)
-    if t.fft2:
-        parts.append(f"FFT2={t.fft2}")
+    if t.fft_hint or t.fft2:
+        parts.append(t.fft_hint or f"FFT2={t.fft2}")
     parts += [t.k, t.b, str(t.n), t.c, t.b1, t.b2, str(curves)]
     if t.sigma:
         parts.append(t.sigma)

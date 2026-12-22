@@ -2,7 +2,8 @@
 
 // worktodo generator (docs/usage/GUI.md).
 //
-// The operator pastes PrimeNet assignments (ECM2= lines) and gets back a worktodo queue:
+// ECM, PRP and P-1 imports share worker distribution and queue publication.
+// The ECM pipeline converts PrimeNet assignments to a local worktodo queue:
 // parse -> filter -> dedup -> rewrite -> sort -> save-name check -> emit ECMSTAGE1= lines,
 // with each line's recommended curves taken from the matching GPU tier. Without a
 // matching tier, retain the assignment's curve count and report a warning.
@@ -23,6 +24,7 @@
 // intentionally the larger tier anyway.
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -67,10 +69,11 @@ bool parse_gpu_info(const std::string &text, GpuProfile &out, std::string &err);
 // ── tasks ────────────────────────────────────────────────────────────────────────────
 
 struct GenTask {
+    int source_line = 0;
     int idx = 0;                        // input order (stable tie-break, like ecm.py)
     std::string keyword;                // "ECM2" | "ECM"
     std::string aid;                    // may be empty / "N/A"
-    std::string fft2;
+    std::string fft2, fft_hint;
     std::string k, b, c;                // original spelling
     long long n = 0;
     std::string b1, b2 = "0";           // original spelling ("110e6" stays "110e6")
@@ -79,6 +82,13 @@ struct GenTask {
     std::vector<std::string> factors;
     int bits = 0;                       // effective bits of N (filled by the pipeline)
     long long curves_out = 0;           // curves the emitted line carries
+};
+
+enum class B2Mode { Keep, Absolute, Ratio, Zero };
+struct B2Override {
+    B2Mode mode = B2Mode::Keep;
+    std::string absolute, ratio;
+    bool active() const { return mode != B2Mode::Keep; }
 };
 
 struct GenOptions {
@@ -96,7 +106,8 @@ struct GenOptions {
     bool sort_desc = false;
     bool sort_factors = false;          // false keeps the input order (ecm.py default)
     std::string set_b1;                 // "" = keep
-    std::string set_b2;                 // "" = keep
+    std::string set_b2;                 // legacy v1 / ecm.py verbatim spelling
+    B2Override b2;
     bool set_has_na = false;
     bool remove_aid = false;
     bool replace_aid_na = false;         // only effective when removing an existing AID
@@ -104,9 +115,17 @@ struct GenOptions {
     long long min_curves = -1, max_curves = -1;
     bool valid = false;
     std::string error;
-    // (worker number, device) pairs read from the ini's [Worker #N] sections.
+    // GUI v2 selects explicit workers. Legacy callers filter worker_devices by device.
+    std::vector<int> targets;
     std::vector<std::pair<int, int>> worker_devices;
     int target_device = 0;
+};
+
+struct Pm1Options {
+    bool convert = true;
+    B2Override b2;
+    bool drop_depth = true;
+    std::string b1;
 };
 
 struct GenSegment {
@@ -117,6 +136,20 @@ struct GenSegment {
 struct GenResult {
     bool ok = false;
     std::string error;
+    std::string copy_only;              // non-empty if any row requires an external reader
+    int converted = 0;
+    int b2_overrides = 0;
+    uint64_t b2_min = 0, b2_max = 0;
+    void record_b2(uint64_t value) {
+        if (!b2_overrides || value < b2_min) b2_min = value;
+        if (!b2_overrides || value > b2_max) b2_max = value;
+        ++b2_overrides;
+    }
+    int output_count() const {
+        int count = 0;
+        for (const auto& section : segments) count += static_cast<int>(section.lines.size());
+        return count;
+    }
     std::vector<GenTask> tasks;         // after the whole pipeline
     std::vector<std::string> warnings;
     std::vector<GenSegment> segments;   // only workers that got at least one line
@@ -141,16 +174,24 @@ bool effective_bits(const std::string &k, const std::string &b, long long n,
 // Parses ONE ECM=/ECM2= line. Returns false with `err` (the same reasons ecm.py reports).
 bool parse_assignment(const std::string &line, int idx, GenTask &out, std::string &err);
 
-// PRP imports preserve assignment IDs and bypass ECM parameter rewriting.
-bool contains_prp(const std::string& input);
-GenResult preview_prp(const std::string& input, int worker);
-
-// Counts parseable ECM and PRP lines before filtering and deduplication.
+enum class GenFamily { Empty, Ecm, Prp, Pm1, Mixed };
+struct GenInput {
+    GenFamily family = GenFamily::Empty;
+    int tasks = 0;
+    bool pfactor = false;
+};
+GenInput inspect_input(const std::string& input);
 int count_assignments(const std::string &input);
+std::string section_text(const GenSegment&);
+GenResult preview_prp(const std::string& input, const std::vector<int>& workers);
+inline GenResult preview_prp(const std::string& input, int worker) {
+    return preview_prp(input, std::vector<int>{worker});
+}
+GenResult preview_pm1(const std::string& input, const std::vector<int>& workers, const Pm1Options&);
 
-// The whole pipeline. `gpu` may be invalid when every line uses `curves_fixed`
-// (use_recommended == false), otherwise it is required.
-GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOptions &opt);
+// If multiple GPUs are selected, recommendations follow each line's assigned device.
+GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOptions &opt,
+                   const std::map<int, GpuProfile>& profiles = {});
 
 // Save name: the shared Stage1 {curve}_{target}_{b1} tokens plus legacy k/b/c/n/b2.
 std::string render_save_name(const std::string &pattern, const GenTask &t,
@@ -171,9 +212,13 @@ struct FileStamp {
     std::uint64_t hash = 0;
 };
 bool stamp_file(const std::string &path, FileStamp &out);
-// Appends to a sectionless target. If the target has worker headers, inserts each batch under
-// the final matching worker section; a missing worker gets a new section at EOF. Existing
-// bytes are preserved and a changed target is refused.
+struct QueueBatch {
+    std::string path, text;
+    FileStamp stamp;
+};
+// Lock and verify every affected file before publishing any of them. Each file
+// is replaced atomically. Preserve all tasks, comments and section identities.
+bool apply_batches(const std::vector<QueueBatch>&, std::string& err, size_t* appended = nullptr);
 bool apply_append(const std::string &path, const std::string &text, const FileStamp &expected,
                   std::string &err, size_t *appended = nullptr);
 

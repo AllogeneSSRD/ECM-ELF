@@ -1,5 +1,6 @@
 #include "io/worktodo.h"
 #include "io/prp_assignment.h"
+#include "io/pm1_assignment.h"
 #include "io/files.h"
 #include "stage2_bounds.h"
 #include "ecm/stage1/ntt_length.h"
@@ -76,7 +77,7 @@ bool starts_with(const std::string& s, const std::string& prefix) {
 }
 
 bool assignment_id(const std::string& value) {
-    return value.size() == 32 && value.find_first_not_of("0123456789abcdefABCDEF") == value.npos;
+    return ecm_queue::hex_aid(value);
 }
 
 bool no_assignment_id(const std::string& value) {
@@ -171,7 +172,9 @@ static size_t save_column(const std::vector<std::string>& cols, const std::vecto
         // Quote a filename that would otherwise be read as an AID.
         return !quotes.front() && (no_assignment_id(first) || assignment_id(first)) ? 1 : 0;
     }
-    return (!is_int_like(first) || assignment_id(first)) ? 5 : 4;
+    size_t start = (!is_int_like(first) || assignment_id(first)) && !ecm_queue::fft_field(first) ? 1 : 0;
+    if (start < cols.size() && ecm_queue::fft_field(cols[start])) ++start;
+    return start + 4;
 }
 
 bool ecm_rewrite_stage2_save(const std::string& line, const std::string& save,
@@ -251,8 +254,12 @@ static bool parse_save_line(const std::string& line, std::string_view prefix, Ec
     const auto cols = split_csv(s.substr(prefix.size()), &quotes);
     const auto save = save_column(cols, quotes, task.modulus_from_save);
     const auto core = task.modulus_from_save ? size_t(0) : size_t(4);
-    if (save != core && !no_assignment_id(cols.front()))
+    if (save != core && !no_assignment_id(cols.front()) && !ecm_queue::fft_field(cols.front()))
         task.aid = cols.front();
+    if (!task.modulus_from_save && save > core && ecm_queue::fft_field(cols[save - core - 1])) {
+        task.fft_hint = cols[save - core - 1];
+        if (!ecm_queue::valid_fft_field(task.fft_hint)) { err = "empty FFT field"; return false; }
+    }
     if (save >= cols.size() || cols[save].empty()) {
         err = task.modulus_from_save ? "ECMSTAGE2N needs a save filename" :
                                       "worktodo needs k,b,n,c and a save filename";
@@ -361,6 +368,7 @@ std::string ecm_stage2_cofactor_line(const EcmStage2Task& task, const std::strin
                                     uint64_t skip, uint32_t curves, const std::vector<std::string>& factors) {
     std::string line = task.modulus_from_save ? "ECMSTAGE2N=" : "ECMSTAGE2=";
     if (!task.aid.empty()) line += task.aid + ',';
+    if (!task.fft_hint.empty()) line += task.fft_hint + ',';
     if (!task.modulus_from_save)
         line += task.k + ',' + task.b + ',' + std::to_string(task.n) + ',' + task.c + ',';
     line += '"';
@@ -493,15 +501,16 @@ bool ecm_parse_ecm2_line(const std::string& line, Ecm2Task& task, std::string& e
 
     std::size_t idx = 0;
 
-    // Optional AID: first field is an AID iff it is not integer-like and not "FFT2=...".
-    if ((!is_int_like(cols[idx]) || assignment_id(cols[idx])) && !starts_with(cols[idx], "FFT2=")) {
+    // A 32-digit assignment ID is distinct from k. An FFT hint is never an ID.
+    if ((!is_int_like(cols[idx]) || assignment_id(cols[idx])) && !ecm_queue::fft_field(cols[idx])) {
         if (!no_assignment_id(cols[idx]))
             task.aid = cols[idx];
         ++idx;
     }
-    // Optional FFT2 length (informational; e.g. "FFT2=192K").
-    if (idx < cols.size() && starts_with(cols[idx], "FFT2=")) {
-        task.fft2 = cols[idx].substr(5);
+    if (idx < cols.size() && ecm_queue::fft_field(cols[idx])) {
+        task.fft_hint = cols[idx];
+        if (!ecm_queue::valid_fft_field(task.fft_hint)) { err = "empty FFT field"; return false; }
+        task.fft2 = task.fft_hint.substr(task.fft_hint.find('=') + 1);
         ++idx;
     }
 
@@ -768,58 +777,14 @@ bool ecm_parse_pm1_line(const std::string& line, Pm1Task& task, std::string& err
         task.raw_line = ecm_queue::task_text(line);
         if (!ecm_is_pm1_line(task.raw_line) || task.raw_line.find_first_of("\r\n") != line.npos)
             throw std::runtime_error("expected a single Pminus1= assignment");
-        const auto body = task.raw_line.substr(8);
-        const auto quote = body.find('"');
-        auto numbers = body;
-        if (quote != body.npos) {
-            auto prefix = ecm_config::trim(body.substr(0, quote));
-            if (prefix.empty() || prefix.back() != ',' || body.size() <= quote + 1 ||
-                body.find('"', quote + 1) != body.size() - 1)
-                throw std::runtime_error("expected a final quoted Pminus1 known-factor list");
-            numbers = prefix.substr(0, prefix.size() - 1);
-            const auto list = body.substr(quote + 1, body.size() - quote - 2);
-            if (!list.empty()) {
-                task.factors = split_csv(list);
-                for (const auto& f : task.factors) {
-                    const auto first = f.find_first_not_of('0');
-                    if (f.find_first_not_of("0123456789") != f.npos || first == f.npos ||
-                        f.substr(first) == "1")
-                        throw std::runtime_error("invalid Pminus1 known factor: " + f);
-                }
-            }
-        }
-        const auto fields = split_csv(numbers);
-        size_t start = 0;
-        if (assignment_id(fields.front()) || no_assignment_id(fields.front())) {
-            if (assignment_id(fields.front())) task.aid = fields.front();
-            ++start;
-        }
-        if (fields.size() < start + 6 || fields.size() > start + 8 ||
-            fields[start] != "1" || fields[start+1] != "2" || fields[start+3] != "-1")
-            throw std::runtime_error("expected Pminus1=[AID,]1,2,p,-1,B1,B2[,depth][,B2_start][,\"factors\"]");
-        if (fields[start+2].find_first_not_of("0123456789") != std::string::npos)
-            throw std::runtime_error("expected a decimal Pminus1 exponent");
-        task.p = static_cast<uint32_t>(ecm_config::bounded_integer(fields[start+2], "Pminus1 exponent",
-            ecm_stage1::stage1_ntt_min_exponent, ecm_stage1::pm1_ntt_max_exponent));
-        for (uint32_t d = 2; d <= task.p / d; ++d)
-            if (task.p % d == 0)
-                throw std::runtime_error("Pminus1 requires a prime Mersenne exponent");
-        task.b1 = ecm_config::bounded_integer(fields[start+4], "Pminus1 B1", 2, 5000000000ULL);
-        task.b2 = ecm_config::unsigned_integer(fields[start+5], "Pminus1 B2");
-        if (fields.size() > start+6 && !fields[start+6].empty()) {
-            const auto& depth = fields[start+6];
-            size_t used = 0;
-            const double value = std::stod(depth, &used);
-            if (used != depth.size() || !std::isfinite(value) || value < 0)
-                throw std::runtime_error("invalid Pminus1 trial-factoring depth");
-        }
-        if (fields.size() > start+7 && !fields[start+7].empty())
-            (void)ecm_config::unsigned_integer(fields[start+7], "Pminus1 B2_start");
-        size_t next = 8;
-        for (size_t i = 0; i < start+5; ++i)
-            next = task.raw_line.find(',', next) + 1;
-        task.b2_begin = task.raw_line.find_first_not_of(" \t", next);
-        task.b2_end = task.b2_begin + fields[start+5].size();
+        auto row = ecm_pm1::parse(task.raw_line);
+        task.p = ecm_pm1::local_exponent(row);
+        if (assignment_id(row.aid)) task.aid = row.aid;
+        task.factors = std::move(row.factors);
+        task.b1 = ecm_config::unsigned_integer(row.b1, "Pminus1 B1");
+        task.b2 = ecm_config::unsigned_integer(row.b2, "Pminus1 B2");
+        task.b2_begin = row.b2_begin;
+        task.b2_end = row.b2_begin + row.b2.size();
         return true;
     } catch (const std::exception& e) {
         err = e.what();
@@ -1339,8 +1304,7 @@ static void publish_pm1_completion(const CompletedWorktodo& c, const std::string
 static bool pm1_bound_increased(const std::string& queue, int worker, const std::string& ticket) {
     const auto fields_without_b1 = [](const std::string& line) {
         auto fields = split_csv(line.substr(8));
-        const bool has_id = assignment_id(fields.front()) || no_assignment_id(fields.front());
-        fields.erase(fields.begin() + (has_id ? 5 : 4));
+        fields.erase(fields.begin() + ecm_pm1::parse(line).b1_field);
         return fields;
     };
     Pm1Task old;

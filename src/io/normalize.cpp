@@ -125,6 +125,7 @@ static std::string saved_stage2_line(const Task& task, const std::string& save) 
     out << "ECMSTAGE2=";
     if (!task.aid.empty())
         out << task.aid << ',';
+    if (!task.fft_hint.empty()) out << task.fft_hint << ',';
     out << task.k << ',' << task.b << ',' << task.n << ',' << task.c << ',' << quoted << ','
         << task.b2_text << ",0," << task.curves_to_run;
     if (!task.factors.empty()) {

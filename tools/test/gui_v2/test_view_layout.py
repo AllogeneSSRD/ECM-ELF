@@ -80,7 +80,7 @@ def main():
             assert all(int(after.get('logdock'+str(i),'0'))>0 for i in range(3)),after
             if a.save_hidden:toggle_logs(False);after=sample()
             click(after['view']);wait(lambda s:s.get('save_control','0,0')!='0,0');capture(hwnd,out/'view-menu.png')
-            s=sample();assert s['items']=='menu.inspector,menu.logs,menu.keep_logs_visible,menu.title_bar,menu.save_layout_config' and s['save_separator']=='1',s;click(s['save_control'])
+            s=sample();assert s['items']=='menu.inspector,menu.logs,menu.keep_logs_visible,menu.title_bar,menu.save_layout_config,menu.reload_workflow' and s['save_separator']=='1',s;click(s['save_control'])
             wait(lambda s:s.get('save_count')=='1');saved=tomllib.loads(state.read_text(encoding='utf-8'));assert saved['ui']['dock'] and saved['window']['width']==1500 and saved['ui']['logs']==(not a.save_hidden),saved
             assert cfg.read_bytes()==original
             result.update(explicit_save=True,no_reset_entry=True,separator=True)

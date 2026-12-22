@@ -1,5 +1,6 @@
 #include "io/prime95.h"
 #include "io/files.h"
+#include "io/worktodo_hint.h"
 
 #include <algorithm>
 #include <cctype>
@@ -74,19 +75,16 @@ std::string peel_quoted_tail(std::string& body) {
 size_t numeric_field_start(const std::vector<std::string>& f) {
     if (f.empty())
         return 0;
-    if (f[0] == "N/A" || f[0].empty())
-        return 1;
-    if (upper(f[0]).compare(0, 5, "FFT2=") == 0)
-        return 1;
+    size_t index = upper(f[0]) == "N/A" || f[0].empty() ? 1 : 0;
     bool all_hex = true;
     for (char c : f[0])
         if (!std::isxdigit((unsigned char)c)) {
             all_hex = false;
             break;
         }
-    if (all_hex && f[0].size() >= 16)
-        return 1;
-    return 0;
+    if (all_hex && f[0].size() >= 16) index = 1;
+    if (index < f.size() && ecm_queue::fft_field(f[index])) ++index;
+    return index;
 }
 
 // "[Worker #7]" (optionally prefixed with Prime95's ";;MOVED;;" marker).

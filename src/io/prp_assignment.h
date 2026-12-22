@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "worktodo_hint.h"
 #include <charconv>
 #include <string>
 #include <string_view>
@@ -10,7 +11,7 @@ namespace ecm_prpcf {
 struct Assignment {
     unsigned p = 0, base = 3, residue_type = 0;
     bool dc = false;
-    std::string aid, sieve_depth, tests_saved, b1, b2;
+    std::string aid, sieve_depth, tests_saved, b1, b2, fft_hint;
     std::vector<std::string> factors;
 };
 inline std::string_view trim(std::string_view s) {
@@ -85,17 +86,19 @@ inline bool parse_assignment(std::string_view line, Assignment& a, std::string& 
     for (;;) {
         auto end = line.find(',');
         auto value = trim(line.substr(0,end));
-        if (value.empty() || fields.size() >= 9) return false;
+        if ((value.empty() && !fields.empty()) || fields.size() >= 10) return false;
         fields.push_back(value);
         if (end == line.npos) break;
         line.remove_prefix(end+1);
     }
     const auto id = upper(fields.front());
-    if (id == "N/A" || id == "0" || id.size() == 32) {
-        if (id.size() == 32) {
-            if (id.find_first_not_of("0123456789ABCDEF") != id.npos) return false;
-            a.aid = id;
-        }
+    if (id.empty() || id == "N/A" || id == "0" || ecm_queue::hex_aid(id)) {
+        if (id.size() == 32) a.aid = id;
+        fields.erase(fields.begin());
+    }
+    if (!fields.empty() && ecm_queue::fft_field(fields.front())) {
+        if (!ecm_queue::valid_fft_field(fields.front())) return false;
+        a.fft_hint = fields.front();
         fields.erase(fields.begin());
     }
     if (fields.size()!=4 && fields.size()!=6 && fields.size()!=8) return false;

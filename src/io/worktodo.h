@@ -23,6 +23,7 @@
 struct EcmStage2Task {
     std::string raw_line;  // original queue identity/error text; delivery may rename save
     std::string aid;       // optional assignment id (empty if none)
+    std::string fft_hint;  // verbatim Prime95 field, never used for local execution
     std::string k;         // integer string
     std::string b;         // integer string
     std::string c;         // signed integer string
@@ -42,7 +43,7 @@ struct EcmStage2Task {
 struct Ecm2Task {
     std::string raw_line; // full original line
     std::string aid;      // "" | "N/A" | real assignment id
-    std::string fft2;     // "" | FFT length string (informational only)
+    std::string fft2, fft_hint; // legacy value and verbatim Prime95 field
     std::string k;        // integer string
     std::string b;        // integer string
     std::string c;        // signed integer string

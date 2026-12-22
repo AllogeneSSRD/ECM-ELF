@@ -121,6 +121,7 @@ bool App::load_config(const std::string& input, bool load_preferences) {
             primenet.manual = candidate.get("primenet", "communication_mode") == "manual";
         config = std::move(candidate); config_path = path; workflow_worker_count = worker_count;
         config_stamp = loaded_stamp;
+        workflow_source_ = config.workflow_source();
         leases_.clear();log_views_.clear();log_last_worker_=-1;
         saved_clock_profiles.clear();saved_clock_automatic.clear();clock_drafts.clear();
         clock_profiles_valid=parse_clock_profiles(config.get("gui","gpu_clock_ranges"),saved_clock_profiles,&saved_clock_automatic);
@@ -134,7 +135,16 @@ bool App::load_config(const std::string& input, bool load_preferences) {
         }
         if(!clock_profiles_valid)trace("Invalid gui.gpu_clock_ranges; clock profile saving disabled until corrected and reloaded.");
         std::snprintf(config_input, sizeof(config_input), "%s", path.c_str());
-        configure_workers(); ready = true; gen_valid = false; selected_results.clear(); result_filter=ecmgui::ResultFilter{};result_view_dirty=true;
+        configure_workers(); ready = true;
+        gen_valid = false;
+        gen_preview = {};
+        gen_batches.clear();
+        gen_workers.clear();
+        for (const auto& worker : controller.workers())
+            if (worker.accepts_stage1) gen_workers.insert(worker.index);
+        if (!gen_workers.count(gen_worker)) gen_worker = gen_workers.empty() ? 0 : *gen_workers.begin();
+        gen_split = false;
+        selected_results.clear(); result_filter=ecmgui::ResultFilter{};result_view_dirty=true;
         autostart_pending = true;
         results.set_paths(ecmgui::result_paths(config.lines(), config_path, static_cast<int>(controller.workers().size())));
         result_copies.load(std::filesystem::u8path(config_path),{},config.get("gui","results_last_copy_utc"));
@@ -147,6 +157,71 @@ bool App::load_config(const std::string& input, bool load_preferences) {
         return true;
     } catch (const std::exception& error) { workflow_load_error=status=error.what();trace(status);return false; }
 }
+// Merge metadata only after comparing the unedited disk baseline. Reapplying local
+// edits before this comparison would hide external edits to the same field.
+bool App::refresh_workflow() {
+    ecmgui::FileStamp before, after;
+    const auto changed = [&] {
+        status = ui::text("message.workflow_changed_externally", state.ui_language == "zh");
+        return false;
+    };
+    if (!ecmgui::stamp_file(config_path, before)) return changed();
+    if (before.size == config_stamp.size && before.hash == config_stamp.hash) {
+        config_stamp = before;
+        return true;
+    }
+    ecmgui::TomlFile disk;
+    std::string error;
+    if (!disk.load(config_path, error)) { status = error; return false; }
+    if (disk.workflow_source() != workflow_source_ ||
+        !ecmgui::stamp_file(config_path, after) || before.hash != after.hash || before.size != after.size)
+        return changed();
+    config.replay_edits(disk);
+    config = std::move(disk);
+    config_stamp = after;
+    return true;
+}
+
+// After saving one GUI-owned field, keep other pending edits out of the disk baseline.
+void App::adopt_workflow(ecmgui::TomlFile disk) {
+    workflow_source_ = disk.workflow_source();
+    config.replay_edits(disk);
+    config = std::move(disk);
+    // Verify the next disk image before trusting its stamp, even if another
+    // writer managed to replace the file just after the save lock was released.
+    config_stamp = {};
+}
+
+bool App::reload_workflow(bool discard) {
+    const bool zh = state.ui_language == "zh";
+    if (!ready) return false;
+    if (controller.busy()) {
+        // Metadata-only refresh never resets a running worker or its leases.
+        if (!refresh_workflow()) { status = ui::text("workflow.stop_reload", zh); return false; }
+        status = ui::text("workflow.current", zh);
+        return true;
+    }
+    if (!discard) {
+        confirm_reload_ = true;
+        return false;
+    }
+    confirm_reload_ = false;
+    const auto targets = gen_workers;
+    const int single = gen_worker;
+    const bool split = gen_split;
+    const auto path = config_path;
+    if (!load_config(path, false)) return false;
+    autostart_pending = false;
+    gen_split = split;
+    gen_worker = gen_workers.count(single) ? single : 0;
+    for (auto it = gen_workers.begin(); it != gen_workers.end(); )
+        if (!targets.count(*it)) it = gen_workers.erase(it);
+        else ++it;
+    reload_primenet_settings();
+    status = ui::text("workflow.reloaded", zh);
+    return true;
+}
+
 void App::configure_workers() {
     auto settings = ecm_config::read_gui(ecm_config::section_entries(config.lines(), "gui"));
     ecmgui::WorkerSettings workers;
@@ -753,6 +828,9 @@ void App::draw(ui::Settings& pending, const ui::Settings& active, const ui::Font
             ImGui::Separator();view_save_separator=true;
             if(menu_item("menu.save_layout_config"))save_layout_config();
             view_save_control={(ImGui::GetItemRectMin().x+ImGui::GetItemRectMax().x)*.5f,(ImGui::GetItemRectMin().y+ImGui::GetItemRectMax().y)*.5f};
+            ImGui::BeginDisabled(!ready);
+            if (menu_item("menu.reload_workflow") && !reload_workflow() && !confirm_reload_) toast(status,true);
+            ImGui::EndDisabled();
             ImGui::EndMenu();
         }
         if(ImGui::BeginMenu(ecmgui_v2::ui::text("menu.language",zh))){
@@ -805,6 +883,25 @@ void App::draw(ui::Settings& pending, const ui::Settings& active, const ui::Font
             ImGui::PopStyleColor();ImGui::PopStyleVar(3);
         }
         ImGui::EndMainMenuBar();
+    }
+    const auto reload = ui::text("menu.reload_workflow",zh);
+    if (confirm_reload_) {
+        confirm_reload_ = false;
+        ImGui::OpenPopup(reload);
+    }
+    if (ImGui::BeginPopupModal(reload,nullptr,ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize()*28);
+        ImGui::TextWrapped("%s",ui::text("workflow.confirm_reload",zh));
+        ImGui::TextWrapped("%s",config_path.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button(ui::text("exit.cancel",zh)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            ImGui::CloseCurrentPopup();
+        ImGui::SameLine();
+        if (ImGui::Button(reload)) {
+            if (!reload_workflow(true)) toast(status,true);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
     // Reserve a seamless strip between the full top bar and docked content.
     // Viewport work insets keep every docked pane below it without rebuilding layout.

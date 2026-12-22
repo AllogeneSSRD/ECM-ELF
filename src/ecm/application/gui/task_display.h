@@ -78,9 +78,9 @@ inline TaskDisplay task_display(const std::string &line) {
     const bool hex_aid=values[0].size()==32 && values[0].find_first_not_of("0123456789abcdefABCDEF")==values[0].npos;
     if(keyword=="PMINUS1") {
         offset=(hex_aid || values[0].empty() || values[0]=="N/A" || values[0]=="n/a") ? 1 : 0;
+        if(offset<values.size() && ecm_queue::valid_fft_field(values[offset]))++offset;
         if(values.size()<offset+6 || values[offset]!="1" || values[offset+1]!="2" || values[offset+3]!="-1" ||
-           !count(values[offset+2]) || !count(values[offset+4]) || values[offset+5].empty() ||
-           values[offset+5].find_first_not_of("0123456789")!=std::string::npos)return out;
+           !count(values[offset+2]) || !numeric(values[offset+4]) || !numeric(values[offset+5]))return out;
         out.valid=out.pm1=true;
         out.has_aid=hex_aid;
         out.has_factors=values.size()>offset+6 && quoted.back() && !values.back().empty();
@@ -99,8 +99,8 @@ inline TaskDisplay task_display(const std::string &line) {
         if(values.size()-out.has_factors>offset+3)out.curves=count(values[offset+3]);
         return out;
     }
-    if((!numeric(values[0]) || hex_aid || quoted[0]) && values[0].compare(0,5,"FFT2=")) {out.has_aid=!values[0].empty() && values[0]!="N/A";++offset;}
-    if(offset<values.size() && values[offset].compare(0,5,"FFT2=")==0)++offset;
+    if((!numeric(values[0]) || hex_aid || quoted[0]) && !ecm_queue::fft_field(values[0])) {out.has_aid=!values[0].empty() && values[0]!="N/A";++offset;}
+    if(offset<values.size() && ecm_queue::valid_fft_field(values[offset]))++offset;
     // A numeric AID in an ECMSTAGE2 row is distinguishable by the save position.
     if((keyword=="ECMSTAGE1" || keyword=="ECMSTAGE2") && offset==0 && values.size()>5 && numeric(values[4]) && !numeric(values[5])) {
         out.has_aid=true;offset=1;

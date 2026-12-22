@@ -391,7 +391,7 @@
       <Item id="factors" name="Factors" />
       <Item id="stage" name="Stage" />
       <Item id="task_generator" name="Worktodo generator" />
-      <Item id="target_worker" name="Target worker" />
+      <Item id="target_worker" name="Worker" />
       <Item id="gpu_recommended_curves" name="GPU recommended curves" />
       <Item id="blocks_per_sm" name="Blocks per SM" />
       <Item id="fixed_curves" name="Fixed curves" />
@@ -409,13 +409,48 @@
       <Item id="min_input_curves" name="Min input curves" />
       <Item id="max_input_curves" name="Max input curves" />
       <Item id="set_assignment_n_a" name="Set assignment N/A" />
-      <Item id="generator.prp_import" name="PRP assignments keep their AIDs and factors. Import ECM separately." />
+      <Item id="generator.formats" name="ECM / ECM2    ·    PRP / PRPDC    ·    Pminus1 / Pfactor" />
+      <Item id="generator.split" name="Split evenly" />
+      <Item id="generator.split_hint" name="Assign rows in turn to the selected Stage1 workers after filtering and deduplication." />
+      <Item id="generator.choose" name="Select workers" />
+      <Item id="generator.all" name="Select all" />
+      <Item id="generator.none" name="Clear" />
+      <Item id="generator.stage2_only" name="Stage2 only" />
+      <Item id="generator.no_worker" name="Select a Stage1 worker in the current workflow." />
+      <Item id="generator.recommend" name="GPU batch" />
+      <Item id="generator.fixed_hint" name="Use -1 to keep the original curve count." />
+      <Item id="generator.cpu" name="GPU recommendations require GPU workers only." />
+      <Item id="generator.mixed" name="Import ECM, PRP and P−1 in separate batches." />
+      <Item id="generator.convert" name="Convert to Pminus1" />
+      <Item id="generator.required" name="Required for Pfactor" />
+      <Item id="generator.keep" name="Keep" />
+      <Item id="generator.absolute" name="Value" />
+      <Item id="generator.ratio" name="Ratio" />
+      <Item id="generator.read_ratio" name="Read config" />
+      <Item id="generator.no_ratio" name="No fixed B2 ratio is configured for the selected workers." />
+      <Item id="generator.different_ratios" name="The selected workers have different B2 ratios. Enter a ratio for this batch." />
+      <Item id="generator.zero_hint" name="Write 0 and let the execution settings determine B2." />
+      <Item id="generator.overrides" name="B2 = %s  ·  %d overrides" />
+      <Item id="menu.reload_workflow" name="Reload workflow" />
+      <Item id="workflow.confirm_reload" name="Reload the workflow from disk? Unsaved workflow and device edits will be discarded. Generator input and layout are kept. Generate a new preview before writing." />
+      <Item id="workflow.reloaded" name="Workflow reloaded." />
+      <Item id="workflow.current" name="Workflow is current. Running workers were left unchanged." />
+      <Item id="workflow.stop_reload" name="Stop workers before reloading changed workflow settings." />
+      <Item id="generator.zero" name="Set to 0" />
+      <Item id="generator.drop_depth" name="Remove how_far_factored when overriding B2" />
+      <Item id="generator.depth_hint" name="Applies to value, ratio and zero. Keep retains the trial depth." />
+      <Item id="generator.pfactor_hint" name="Pfactor requires B1. Keep writes 0 for Pfactor and retains the original Pminus1 B2." />
+      <Item id="generator.copy_only" name="This batch contains unconverted Pfactor rows. Preview and copy only." />
+      <Item id="generator.unsupported" name="Preview and copy only. This batch exceeds local P−1 support." />
+      <Item id="generator.pm1_gpu" name="P−1 execution requires a supported GPU backend. Check the selected workers." />
+      <Item id="generator.converted" name="Converted %d Pfactor" />
+      <Item id="generator.prp_import" name="Keep assignment IDs and known factors." />
       <Item id="generator.input_tasks" name="Input tasks: %d" />
       <Item id="generator.remove_aid" name="Remove AID" />
       <Item id="generator.replace_aid_na" name="Replace with N/A" />
       <Item id="generate_preview" name="Generate preview" />
       <Item id="append_to_queue" name="Append to queue" />
-      <Item id="generator.preview_summary" name="%s | read %d | duplicates %d" />
+      <Item id="generator.preview_summary" name="%s  ·  Read %d  ·  Output %d  ·  Duplicates %d" />
       <Item id="current_preview" name="Current preview" />
       <Item id="expired_preview" name="Expired preview" />
       <Item id="copy_preview" name="Copy" />
@@ -594,7 +629,7 @@
       <Item id="message.stop_before_save" name="Stop workers before saving workflow." />
       <Item id="message.legacy_preferences_preserved" name="Legacy GUI preferences are preserved; use v2 appearance controls." />
       <Item id="message.unsaved_edit" name="Unsaved workflow edit" />
-      <Item id="message.workflow_changed_externally" name="Workflow changed externally; reload before saving." />
+      <Item id="message.workflow_changed_externally" name="Workflow changed externally. Use View → Reload workflow." />
       <Item id="message.ui_saved" name="UI preferences saved" />
       <Item id="message.moved_right" name="Moved to right tools" />
       <Item id="message.moved_left" name="Moved to left navigation" />

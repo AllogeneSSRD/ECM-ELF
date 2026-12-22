@@ -16,15 +16,17 @@ std::string browse(bool executable){
     dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
     return GetOpenFileNameW(&dialog)?std::filesystem::path(name).u8string():std::string();
 }
-bool same(const ecmgui::FileStamp&a,const ecmgui::FileStamp&b){return a.exists==b.exists&&a.size==b.size&&a.mtime==b.mtime&&a.hash==b.hash;}
+
 }
 bool App::save_group_order_gp(){
     const bool zh=state.ui_language=="zh";if(!ready){toast(ui::text("go.open_config",zh),true);return false;}
-    ecmgui::FileStamp current;std::string error;ecmgui::TomlFile disk;
-    if(!ecmgui::stamp_file(config_path,current)||!same(current,config_stamp)){toast(ui::text("gpu.clock_config_changed",zh),true);return false;}
+    std::string error;ecmgui::TomlFile disk;
+    if(!refresh_workflow()){toast(status,true);return false;}
     if(!disk.load(config_path,error)){toast(error,true);return false;}
-    const bool dirty=config.dirty();auto draft=config;draft.set("gui","group_order_gp",group_order_input.gp);disk.set("gui","group_order_gp",group_order_input.gp);
-    if(!disk.save(error)){toast(error,true);return false;}config=dirty?std::move(draft):std::move(disk);ecmgui::stamp_file(config_path,config_stamp);toast(ui::text("go.saved",zh));return true;
+    disk.set("gui","group_order_gp",group_order_input.gp);
+    if(!disk.save(error,&workflow_source_)){toast(error,true);return false;}
+    adopt_workflow(std::move(disk));
+    toast(ui::text("go.saved",zh));return true;
 }
 void App::draw_group_order(bool zh){
     namespace fs=std::filesystem;const auto p=ui::palette(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x>.5f);const float scale=ImGui::GetFontSize()/15.f;

@@ -169,6 +169,7 @@ static std::string render(const Ecm2Task &t, uint64_t b1, unsigned curves) {
     out << "ECM2=";
     if (!t.aid.empty())
         out << t.aid << ',';
+    if (!t.fft_hint.empty()) out << t.fft_hint << ',';
     out << t.k << ',' << t.b << ',' << t.n << ',' << t.c << ',' << b1 << ",0," << curves;
     if (t.has_sigma)
         out << ',' << t.sigma;
