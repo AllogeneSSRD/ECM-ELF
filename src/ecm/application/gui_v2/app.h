@@ -199,6 +199,8 @@ public:
     ecmgui::GenResult gen_preview;
     std::vector<ecmgui::QueueBatch> gen_batches;
     ecmgui::GenInputText gen_input;
+    float gen_text_zoom_px = 0; // logical pixels, zero follows the current body size
+    float generator_text_size(float body_size) const;
     std::size_t gen_inspected = 0;
     std::string gen_signature;
     bool gen_valid = false, gen_split = false;

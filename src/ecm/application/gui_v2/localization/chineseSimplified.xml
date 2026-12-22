@@ -445,6 +445,7 @@
       <Item id="generator.pm1_gpu" name="本机 P−1 执行需要 GPU 后端，请核对所选的 Worker。" />
       <Item id="generator.converted" name="已转换 %d 条 Pfactor" />
       <Item id="generator.prp_import" name="保留 AID 和已知因子。" />
+      <Item id="generator.text_zoom" name="Ctrl+滚轮同步调整输入和输出字号  ·  Ctrl+0 恢复默认" />
       <Item id="generator.input_tasks" name="输入任务数：%d" />
       <Item id="generator.remove_aid" name="移除 AID" />
       <Item id="generator.replace_aid_na" name="使用 N/A 代替" />

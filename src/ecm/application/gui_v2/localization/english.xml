@@ -445,6 +445,7 @@
       <Item id="generator.pm1_gpu" name="P−1 execution requires a supported GPU backend. Check the selected workers." />
       <Item id="generator.converted" name="Converted %d Pfactor" />
       <Item id="generator.prp_import" name="Keep assignment IDs and known factors." />
+      <Item id="generator.text_zoom" name="Ctrl+wheel to zoom both boxes  ·  Ctrl+0 to reset" />
       <Item id="generator.input_tasks" name="Input tasks: %d" />
       <Item id="generator.remove_aid" name="Remove AID" />
       <Item id="generator.replace_aid_na" name="Replace with N/A" />

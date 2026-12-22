@@ -42,7 +42,11 @@ unsigned long long scroll_tick=0;
 unsigned performance_sequence=0;
 void (*platform_create_window)(ImGuiViewport*)=nullptr;
 bool collect_wheel(UINT message,WPARAM w){
+    // A Ctrl+wheel gesture must reach ImGui in the same frame as the modifier.
+    // Do not convert the tail of a previous ordinary scroll into a zoom.
+    if(message==WM_KEYDOWN && w==VK_CONTROL)smooth_scroll.cancel();
     if(!ImGui::GetCurrentContext()||(message!=WM_MOUSEWHEEL&&message!=WM_MOUSEHWHEEL))return false;
+    if(GET_KEYSTATE_WPARAM(w)&MK_CONTROL){smooth_scroll.cancel();return false;}
     if(current_app&&!current_app->state.ui_smooth_scroll)return false;
     const double delta=static_cast<short>(HIWORD(w))/double(WHEEL_DELTA);
     smooth_scroll.add(message==WM_MOUSEHWHEEL?-delta:0,message==WM_MOUSEWHEEL?delta:0);return true;

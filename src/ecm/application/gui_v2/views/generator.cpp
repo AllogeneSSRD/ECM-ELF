@@ -2,6 +2,7 @@
 #include "../ui/curve_selector.h"
 #include "../ui/i18n.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 
@@ -261,6 +262,11 @@ void App::draw_generator_bounds(bool pm1, bool zh, ecmgui::B2Override& b2) {
     ImGui::PopID();
 }
 
+float App::generator_text_size(float body_size) const {
+    return gen_text_zoom_px ? std::round(gen_text_zoom_px)
+                             : std::max(float(ui_limits::ui_font_size_min), body_size - 2.f);
+}
+
 void App::draw_generator(const ui::Fonts& fonts) {
     const bool zh = fonts.chinese;
     const auto tr = [zh](const char* key) { return ui::text(key, zh); };
@@ -275,10 +281,13 @@ void App::draw_generator(const ui::Fonts& fonts) {
     ImGui::TextUnformatted(tr("task_generator"));
     inline_if_fits(ImGui::CalcTextSize(tr("generator.formats")).x);
     ImGui::TextDisabled("%s", tr("generator.formats"));
-    fonts.push(ui::FontRole::Mono);
+    // Keep both box heights independent of their shared text size.
+    const float input_height = ImGui::GetTextLineHeight() * 6 + style.FramePadding.y * 2;
+    const float text_size = generator_text_size(fonts.base_size);
+    ImGui::PushFont(fonts.mono, text_size);
     auto& input = gen_input.buffer();
     if (ImGui::InputTextMultiline("##assignments", input.data(), input.size(),
-            {-1, ImGui::GetTextLineHeight() * 6 + style.FramePadding.y * 2}, ImGuiInputTextFlags_CallbackResize,
+            {-1, input_height}, ImGuiInputTextFlags_CallbackResize,
             [](ImGuiInputTextCallbackData* data) {
                 auto& value = *static_cast<ecmgui::GenInputText*>(data->UserData);
                 value.resize_buffer(static_cast<std::size_t>(data->BufSize));
@@ -287,6 +296,7 @@ void App::draw_generator(const ui::Fonts& fonts) {
             }, &gen_input))
         gen_input.accept_edit();
     ImGui::PopFont();
+    bool editor_hovered = ImGui::IsItemHovered();
     if (gen_inspected != gen_input.revision()) {
         gen_inspected = gen_input.revision();
         gen_info = ecmgui::inspect_input(gen_input.text());
@@ -297,6 +307,13 @@ void App::draw_generator(const ui::Fonts& fonts) {
     const bool mixed = gen_info.family == GenFamily::Mixed;
     const bool ecm = !prp && !pm1 && !mixed;
     ImGui::Text(tr("generator.input_tasks"), gen_input_tasks);
+    const auto zoom_hint = tr("generator.text_zoom");
+    const auto hint_width = ImGui::CalcTextSize(zoom_hint).x + ImGui::CalcTextSize("30 px  ·  ").x;
+    if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + hint_width <=
+        ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%.0f px  ·  %s", text_size, zoom_hint);
+    } else if (ImGui::IsItemHovered()) ImGui::SetTooltip("%.0f px  ·  %s", text_size, zoom_hint);
     if (mixed) {
         ImGui::TextWrapped("%s",tr("generator.mixed"));
     } else if (prp) {
@@ -474,11 +491,24 @@ void App::draw_generator(const ui::Fonts& fonts) {
             ImGui::TextWrapped("%s  %s",tr("generator.unsupported"),gen_preview.copy_only.c_str());
         for (const auto& e : gen_preview.parse_errors) ImGui::TextWrapped("%s",e.c_str());
         for (const auto& e : gen_preview.warnings) ImGui::TextWrapped("%s",e.c_str());
-        fonts.push(ui::FontRole::Mono);
+        const float output_height = std::max(ImGui::GetTextLineHeight()*6, ImGui::GetContentRegionAvail().y-4);
+        ImGui::PushFont(fonts.mono, text_size);
         ImGui::InputTextMultiline("##generator-output",gen_preview.text.data(),gen_preview.text.size()+1,
-                                  {-1,(std::max)(ImGui::GetTextLineHeight()*6,ImGui::GetContentRegionAvail().y-4)},
+                                  {-1,output_height},
                                   ImGuiInputTextFlags_ReadOnly);
         ImGui::PopFont();
+        editor_hovered = editor_hovered || ImGui::IsItemHovered();
+    }
+    const auto& io = ImGui::GetIO();
+    if (io.KeyCtrl && editor_hovered) {
+        if (ImGui::IsKeyPressed(ImGuiKey_0, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad0, false))
+            gen_text_zoom_px = 0;
+        else if (io.MouseWheel != 0.f) {
+            // Accumulate fractional wheel deltas, but bake only whole font sizes.
+            const float current = gen_text_zoom_px ? gen_text_zoom_px : text_size;
+            gen_text_zoom_px = std::clamp(current + io.MouseWheel,
+                float(ui_limits::ui_font_size_min), float(ui_limits::ui_font_size_max));
+        }
     }
 }
 } // namespace ecmgui_v2
