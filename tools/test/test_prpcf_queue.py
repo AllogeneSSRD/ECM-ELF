@@ -161,6 +161,9 @@ def history(exe, root):
     result, proof = out / "M29.json", out / "M29.proof"
     points = set(cache.glob("X-*.bin")) - {cache / "X-29.bin"}
     assert len(points) == 3 and result.is_file() and proof.is_file()
+    assert not list(work.rglob('*.result.lock'))
+    if os.name == "nt":
+        assert not list(cache.glob("*.owner.lock")) and not list(out.glob("*.owner.lock"))
     old = result.stat().st_mtime - 60
     total = sum(p.stat().st_size for p in points)
     command = [exe, "prpcf", "--cleanup", "--cache", cache.parent, "--out", out.parent]
@@ -183,9 +186,16 @@ def history(exe, root):
     for bad in [[], ["0"], ["029"], ["29x"], ["29", "--exponent", "29"]]:
         cleanup("--apply", "--exponent", *bad, code=1)
     assert "Removed files=0 bytes=0 errors=0" in cleanup("--exponent", "31", "--apply")
+    if os.name != 'nt':
+        other = work / 'other-cache/M29-3'
+        other.mkdir(parents=True)
+        (other / 'chain.owner.lock').touch()
     for owner in (cache, out):
         before = snapshot()
-        with (owner / "chain.owner.lock").open("r+b") as lock:
+        marker = owner / "chain.owner.lock"
+        existed = marker.exists()
+        with marker.open("a+b") as lock:
+            lock.seek(0)
             if os.name == "nt":
                 import msvcrt
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -193,6 +203,16 @@ def history(exe, root):
                 import fcntl
                 fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB, 1)
             assert "Removed files=0 bytes=0 errors=1" in cleanup("--apply", code=1)
+            # A different cache root and a trailing separator must still
+            # contend for the same result owner, before any output changes.
+            cache_root = cache.parent if owner == cache else work / 'other-cache'
+            writer = subprocess.run([exe, 'prpcf', '29', '233', '--power', '0',
+                                     '--cache', cache_root, '--out', str(out) + os.sep],
+                                    cwd=work, capture_output=True, timeout=15)
+            assert writer.returncode != 0 and b'already owned' in writer.stderr + writer.stdout, writer
+            assert not (out / 'M29.result.lock').exists()
+        if not existed:
+            marker.unlink()
         assert snapshot() == before
     for path in [result, proof, cache / "fold-2", cache / "X-29.bin"]:
         data = path.read_bytes()

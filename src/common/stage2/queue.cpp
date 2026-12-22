@@ -1,4 +1,5 @@
 #include "../../io/files.h"
+#include "io/exclusive_lease.h"
 #include "../../io/config.h"
 #include "../../io/stage2_migration.h"
 // Backend-independent worktodo ownership, checkpoint recovery and publication.
@@ -34,35 +35,6 @@ namespace {
 fs::path fatal_log;
 int fatal_log_worker=1;
 uint64_t fatal_log_max_kb=0;
-
-class QueueFileLock {
-#ifdef _WIN32
-    Handle handle_;
-#else
-    int fd_ = -1;
-#endif
-public:
-    QueueFileLock() = default;
-    QueueFileLock(const QueueFileLock&) = delete;
-    QueueFileLock& operator=(const QueueFileLock&) = delete;
-    ~QueueFileLock() {
-#ifndef _WIN32
-        if(fd_ >= 0) close(fd_);
-#endif
-    }
-    bool open(const fs::path &path, bool temporary = true) {
-#ifdef _WIN32
-        const DWORD flags = FILE_ATTRIBUTE_NORMAL | (temporary ? FILE_FLAG_DELETE_ON_CLOSE : 0);
-        handle_.value = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, flags, nullptr);
-        return handle_.value != INVALID_HANDLE_VALUE;
-#else
-        // Retain the lock inode so competing opens always lock the same file.
-        (void)temporary;
-        fd_ = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-        return fd_ >= 0 && flock(fd_, LOCK_EX | LOCK_NB) == 0;
-#endif
-    }
-};
 
 // The journal is append-only once opened. Reserve disjoint high offsets
 // for transient execution locks; no lock bytes are written to the file.
@@ -438,16 +410,10 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
     ecm_queue::OwnerLease owner;
     if (queue) owner.acquire(worktodo.u8string(), startup.worker);
     if (queue && startup.selection) throw std::runtime_error("queue curve selection comes from the Stage2 save; use --save for overrides");
-    QueueFileLock lock;
-    if (queue) {
-        if (!fs::exists(worktodo)) throw std::runtime_error("worktodo not found: " + worktodo.string());
-        if (!startup.dry && !startup.plan_only) {
-            // Each worker section has one Stage2 consumer. The shared queue edit
-            // lock serializes row rewrites across different workers.
-            fs::path lockpath(worktodo.string() + ".worker" + std::to_string(startup.worker) + ".stage2.lock");
-            if (!lock.open(lockpath, false)) throw std::runtime_error("cannot lock worktodo worker (another process may own it)");
-        }
-    }
+    // OwnerLease already excludes every other consumer of this section,
+    // including Stage1. Shared edits still have their own short writer lock.
+    if (queue && !fs::exists(worktodo))
+        throw std::runtime_error("worktodo not found: " + worktodo.string());
     auto same_path=[](const fs::path &a,const fs::path &b) {
         if(a.empty()||b.empty())return false;
         std::error_code error;
@@ -726,7 +692,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
             report(message.str());
             last_planned_task=task_line;
         };
-        QueueFileLock progress_lock;
+        ecm_io::ExclusiveLease progress_lock;
         std::unique_ptr<ExecutionLocks> claims;
         uint64_t finished_curves=0;
         std::vector<uint64_t> task_ordinals;
@@ -916,8 +882,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                    (!o.stage1_tune_file.empty()&&same_path(progress,fs::path(o.stage1_tune_file))))
                 throw std::runtime_error("direct Stage2 checkpoint conflicts with input");
             if(legacy_direct) {
-                auto lockpath=progress;lockpath+=".lock";
-                if(!progress_lock.open(lockpath))
+                if(!progress_lock.try_checkpoint(progress))
                     throw std::runtime_error("another process owns this direct Stage2 checkpoint");
                 state.load(progress);
                 state.reconfigure(task);

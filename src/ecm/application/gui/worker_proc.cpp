@@ -1,5 +1,6 @@
 #include "worker_proc.h"
 #include "task_display.h"
+#include "ecm/platform/calendar_time.h"
 
 #include <cstdio>
 #include <algorithm>
@@ -21,6 +22,17 @@ unsigned long long mono_ms() {
 }
 
 namespace {
+
+std::string task_timestamp(const ParsedLine& line, std::time_t received) {
+    if (!line.timestamp.empty()) return line.timestamp;
+    // Some workers emit plain START/task_done records. Only manager history
+    // needs a fallback, so progress lines never incur calendar formatting.
+    std::tm local{};
+    char stamp[20];
+    if (!ecm_platform::local_time(received, local) ||
+        std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &local) != 19) return {};
+    return stamp;
+}
 
 #ifdef _WIN32
 DWORD priority_class_from_name(const std::string &name) {
@@ -275,9 +287,10 @@ void WorkerProc::reader_main() {
         std::vector<std::string> batch;
         while (splitter.next(line)) batch.push_back(line);
         if (!batch.empty()) {
+            const auto received = std::time(nullptr);
             std::lock_guard<std::mutex> lk(mu_);
             for (std::string &l : batch) {
-                lines_.push_back(std::move(l));
+                lines_.push_back({std::move(l), received});
                 while (lines_.size() > limits_.max_lines) lines_.pop_front();
             }
         }
@@ -325,34 +338,34 @@ std::size_t WorkerProc::pending_lines() const {
 }
 
 void WorkerProc::drain(DrainedOutput &out) {
-    std::deque<std::string> local;
+    std::deque<PendingLine> local;
     {
         std::lock_guard<std::mutex> lk(mu_);
         local.swap(lines_);
     }
     bool stage2_received=false;
     bool stage1_ntt_received=false;
-    for (const std::string &l : local) {
+    for (const auto& line : local) {
         // Both views are ANSI-free: the raw view keeps UNCLASSIFIED lines, not escape
         // codes (the driver writes colour into pipes; rendering escape sequences in a
         // GUI window is just noise). Events keep the timestamp, raw does not (the
         // timestamp column is drawn by the UI).
-        const ParsedLine pl = parse_line(l);
+        const ParsedLine pl = parse_line(line.text);
         // Preserve every task boundary in pipe order, even when one UI tick
         // drains several tasks. Progress and factor hits are not completions.
-        const auto started = [&](const std::string& label) {
-            out.task_events.push_back({spawn_.worker_index, pl.timestamp, label, 0});
+        const auto record_task = [&](const std::string& label, long long completed = 0) {
+            out.task_events.push_back({spawn_.worker_index, task_timestamp(pl, line.received), label, completed});
         };
         if (!pl.start_line.empty()) {
             const auto task = task_display(pl.start_line);
             task_label_ = task.prp ? task.prp_name() : task.pm1 ? "P-1" : spawn_.stage2 ? "ECM Stage2" : "ECM Stage1";
             if (!task.number.empty()) task_label_ += " " + task.number;
-            started(task_label_);
+            record_task(task_label_);
             start_reported_ = true;
         } else if (pl.stage2.kind == Stage2Event::Kind::Plan && spawn_.stage2) {
             if (!start_reported_) {
                 task_label_ = "ECM Stage2";
-                started(task_label_);
+                record_task(task_label_);
             }
             start_reported_ = false;
         } else if (pl.progress.lane && pl.plain.rfind("iteration_lane:", 0) == 0 && !pl.progress.retired) {
@@ -362,7 +375,7 @@ void WorkerProc::drain(DrainedOutput &out) {
                 const auto& lane = pl.progress;
                 std::string label = lane.pm1 ? "P-1" : lane.prp_cf ? "PRP-CF" : "PRP";
                 if (lane.prp_dc) label += " DC";
-                started(label + " M" + std::to_string(lane.proof_exponent));
+                record_task(label + " M" + std::to_string(lane.proof_exponent));
             }
             start_reported_ = false;
             if (pl.progress.batch > 1) task_label_.clear();
@@ -372,7 +385,7 @@ void WorkerProc::drain(DrainedOutput &out) {
             const auto completed=pl.tasks_processed>=0?pl.tasks_processed:completed_tasks_+1;
             if (completed > completed_tasks_) {
                 const auto delta = completed - completed_tasks_;
-                out.task_events.push_back({spawn_.worker_index, pl.timestamp, delta == 1 ? task_label_ : "", delta});
+                record_task(delta == 1 ? task_label_ : "", delta);
                 out.tasks_done += delta;
                 completed_tasks_ = completed;
                 task_label_.clear();
@@ -476,7 +489,7 @@ void WorkerProc::poll(unsigned long long now_ms) {
             if (reader_.joinable()) reader_.join();
             reader_stop_ = true;
             // The final marker can still be in the pipe queue when exit arrives.
-            {std::lock_guard<std::mutex> guard(mu_);for(const auto &line:lines_)if(parse_line(line).queue_done)saw_queue_done_=true;}
+            {std::lock_guard<std::mutex> guard(mu_);for(const auto &line:lines_)if(parse_line(line.text).queue_done)saw_queue_done_=true;}
             close_handles();
             running_ = false;
             if (!want_running_) {

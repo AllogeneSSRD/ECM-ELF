@@ -113,7 +113,27 @@ main → parse_cli → read_config（一次启动快照）→ normalize_settings
 
 取得锁使用单调时钟：默认最多等待 5 秒；worktodo.add 发布最多 3 秒，GUI 编辑和低层 P95 pending gate 立即失败。多个资源的等待预算分别计算，不代表一次任务总上限。Windows 的共享冲突、锁定冲突和访问拒绝按预算重试：零访问权限的属性观察句柄可能使已关闭的载体暂时处于待删除状态，此时也返回访问拒绝。真正的权限错误仍有界失败并保留原错误码；其他不可重试的 I/O 错误立即返回。诊断包含资源、等待时间和系统错误码。Windows 短 gate 使用内核独占句柄并在关闭时删除载体；POSIX 使用 flock 并保留稳定载体，禁止 unlink 后重新创建竞争 inode。不能根据 mtime 或年龄抢占仍由活跃进程持有的锁。
 
-worker `OwnerLease` 和任务 checkpoint 锁属于长期拥有权，分别保持整个消费进程和任务寿命；它们不是每次读取的短锁。共享字节 owner 载体及已有独立 Stage2 worker gate 保持各自生命周期，残留文件名本身不证明仍被占用。P95 的旧 `worktodo.add.lock` 纯 marker 已不参与新协议，不依据其年龄删除或抢占；它与 intent、pending、ready、sending 等业务恢复材料不同。
+### 运行时锁文件
+
+锁文件的时间和长度无法说明是否仍有进程在使用它。队列所有权覆盖整个消费进程，任务独占权只保持到任务退出。独占文件通过 [ExclusiveLease](../../src/io/exclusive_lease.h) 管理。不同对象按实际需要单独取得所有权，程序没有全局锁文件。
+
+| 资源 | 互斥范围 | 文件寿命 |
+| --- | --- | --- |
+| worktodo | Stage1 和 Stage2 使用相同的 `.owner.lock`。全队列与所有分区互斥，同一 worker 只能有一个消费者。GUI 用 `.gui-control.lock` 独立保护控制权，允许自己的计算进程运行 | 每份队列保留稳定载体，文件数量不随 worker 数量增长 |
+| Stage1 批次、旧 Stage2 直接读档 | 独占对应的 `.ckpt.lock` 或 `.dat.lock`，覆盖可替换的 checkpoint 文件 | Windows 随句柄关闭删除，POSIX 保留 |
+| Stage2 共享存档 | 执行锁使用 ckpt 内的文件区间，短时写入锁只负责提交。详见 [Stage2 并发与发布](CHECKPOINT.md#72-并发认领及发布) | 运行时区间不增加额外文件 |
+| PM1、PrimeNet | 独占对应任务目录内的 `p1-*.owner.lock` 或运行目录内的 `runner.owner.lock` | Windows 随句柄关闭删除，POSIX 保留 |
+| PRP-CF | 缓存和输出共用专属目录时，一份 `chain.owner.lock` 覆盖写入与收尾。分离目录各自持锁，多个任务共用的平铺输出目录按输出名持锁。写入与维护使用[同一套路径规则](../../src/common/prpcf/ownership.h) | Windows 随句柄关闭删除，POSIX 保留 |
+
+[平台实现](../../src/io/files.cpp)在 Windows 上独占打开任务锁。新文件创建时即指定关闭删除。复用旧文件时先通过同一个句柄校验它为空、只有一个硬链接且不含重解析点，再设置删除标记。异常终止后由系统关闭句柄。POSIX 保持锁文件身份，任务与队列优先使用 OFD 区间锁，不支持时回退到进程级记录锁。后者要求同进程避免打开后关闭同一载体的其他描述符。批次和旧直接读档继续使用 flock。
+
+### 历史锁检查
+
+在仓库根目录执行 `python tools/maintenance/runtime_locks.py "<运行目录>" --verbose` 可只读预览。工具仅检查默认目录布局中已知的任务锁、PrimeNet 实例锁和旧 Stage2 worker 锁，跳过备份、非标准子目录、链接和非空文件。`candidate` 仅表示符合命名与文件元数据条件。预览不探测是否有持锁进程。
+
+Windows 维护窗口内，停止访问该目录的所有程序后，可在相同命令末尾加 `--apply`。工具只打开已有文件，使用独占句柄复查最终路径、文件身份、长度和链接数，再通过该句柄标记删除。占用、无权限或身份发生变化会保留文件并返回非零退出码。POSIX 只允许预览。工具不会删除队列共享载体、checkpoint 锁、发布锁、任务目录或 P95 的 `worktodo.add.lock`。intent、pending、ready、sending 等业务恢复材料必须保留。
+
+### 发布恢复与升级
 
 P95 发布前持久保存完整 attempted 行集，发布可见但确认失败时保留 `.sending` 和 intent；恢复逐条核对 add/活动队列/发送账本，先补齐 sent/recovered 账本，再写 done。责任文件存在但无法读完必须报错，不能当作空文件覆盖；无法计数的失败日志显示 `lines=unknown`。已经持久接管交付责任后允许源队列按既有合同推进，后续 flush 失败保留 intent，不回滚为重新计算。
 

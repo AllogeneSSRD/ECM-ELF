@@ -75,6 +75,7 @@ def test(exe, root, modules):
     observed = decode(checkpoint)
     assert len(observed['curves']) == 12 and not observed['publications']
     assert not list(folder.glob('*.claims'))
+    assert not list(folder.glob('*.worker*.stage2.lock'))
     before = checkpoint.read_bytes()
     for worker in (1, 2, 3):
         run(exe, folder, ['--once', '--worker', worker], label=f'close-{worker}')
@@ -228,6 +229,9 @@ def test(exe, root, modules):
             writers.append(subprocess.Popen([*cmd, '1'], cwd=folder, stdout=subprocess.PIPE,
                                             stderr=subprocess.STDOUT))
             wait_for_receipt(checkpoint, writers[0])
+            duplicate = run(exe, folder, ['--once', '--worker', 1], label='duplicate', expect=1)
+            assert 'queue worker already owned' in duplicate, duplicate
+            assert not list(folder.glob('*.worker*.stage2.lock'))
             writers.append(subprocess.Popen([*cmd, '3'], cwd=folder, stdout=subprocess.PIPE,
                                             stderr=subprocess.STDOUT))
             run(exe, folder, ['--once', '--worker', 2], label='other-range')

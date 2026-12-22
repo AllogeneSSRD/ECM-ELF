@@ -1,6 +1,7 @@
 #include "stage1_checkpoint.h"
 #include "stage1_checkpoint_identity.h"
 #include "io/files.h"
+#include "io/exclusive_lease.h"
 #include "stage1_journal.h"
 #include <chrono>
 
@@ -272,11 +273,7 @@ struct Context::State {
     bool batch_fixed = false;
     uint64_t batch_requested_sigma = 0;
     bool payload_validation_pending = false;
-#ifdef _WIN32
-    HANDLE batch_lock = INVALID_HANDLE_VALUE;
-#else
-    int batch_lock = -1;
-#endif
+    ecm_io::ExclusiveLease batch_lock;
     void set_backup_limit(unsigned count);
     unsigned backup_limit();
     std::vector<std::string> candidates(const std::string& path);
@@ -426,24 +423,9 @@ void Context::State::begin(const std::string& identity, uint32_t curves, bool fi
     batch_sigmas.assign(curves, 0);
     if (batch_path.empty())
         return;
-#ifdef _WIN32
-    const auto lock_path = std::filesystem::path(batch_path + ".lock");
-    batch_lock = CreateFileW(lock_path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
-                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-    if (batch_lock == INVALID_HANDLE_VALUE)
+    if (!batch_lock.try_checkpoint(std::filesystem::path(batch_path)))
         throw std::runtime_error(
             "another worker owns this batch checkpoint; use a separate checkpoint directory");
-#else
-    batch_lock = ::open((batch_path + ".lock").c_str(), O_CREAT | O_WRONLY, 0600);
-    if (batch_lock < 0)
-        throw std::runtime_error("cannot open batch checkpoint lock");
-    if (::flock(batch_lock, LOCK_EX | LOCK_NB)) {
-        ::close(batch_lock);
-        batch_lock = -1;
-        throw std::runtime_error(
-            "another worker owns this batch checkpoint; use a separate checkpoint directory");
-    }
-#endif
     using namespace ecm_stage1_checkpoint;
     bool existing = false, io_failure = false;
     const auto candidates = this->candidates(batch_path);
@@ -706,18 +688,7 @@ void Context::State::close(bool completed, const std::function<void()>& after_cl
     if (completed && after_cleanup)
         after_cleanup();
     nested_writer = {};
-#ifdef _WIN32
-    if (batch_lock != INVALID_HANDLE_VALUE) {
-        CloseHandle(batch_lock);
-        batch_lock = INVALID_HANDLE_VALUE;
-    }
-#else
-    if (batch_lock >= 0) {
-        ::flock(batch_lock, LOCK_UN);
-        ::close(batch_lock);
-        batch_lock = -1;
-    }
-#endif
+    batch_lock.release();
 }
 
 bool Context::State::flush_batch(const std::vector<uint32_t>* changes) {

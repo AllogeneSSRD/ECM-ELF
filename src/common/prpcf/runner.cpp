@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "prpcf.h"
 #include "cache.h"
+#include "ownership.h"
 #include "io/prp_assignment.h"
 #include "io/json.h"
 #include "ecm/io/results.h"
@@ -370,11 +371,8 @@ int run(const Options& input, std::string* summary, std::string* submission) try
         throw std::invalid_argument("PRP result path is a directory");
     Store store{o.cache / directory(o.p), o.p, m.v};
     fs::create_directories(store.dir);
-    ecm_queue::OwnerLease lease((store.dir / "chain").u8string(), 0);
-    // Separate residue roots can still publish to the same exponent directory.
-    ecm_queue::OwnerLease output;
-    if (!fs::equivalent(store.dir, o.out))
-        output.acquire((o.out / (o.out.filename() == directory(o.p) ? "chain" : id)).u8string(), 0);
+    TaskOwnership ownership;
+    ownership.acquire(store.dir, o.out, o.p);
     const bool hit = store.point(o.p, x.v);
     unsigned done = 0, fft_length = 0;
     // Carry the main chain's actual length through cache hits. A proof check
@@ -473,7 +471,6 @@ int run(const Options& input, std::string* summary, std::string* submission) try
     divide_by_nine(v.v, x.v, m.v);
     mpz_mod(left.v, v.v, c.v);
     if (o.stopped && o.stopped()) return 3;
-    ecm_queue::OwnerLease out_lock((o.out / id).u8string(), 0, ".result.lock");
     std::string extra;
     const auto ready = Clock::now();
     PreparationCost measured;

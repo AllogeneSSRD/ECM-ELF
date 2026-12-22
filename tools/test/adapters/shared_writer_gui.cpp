@@ -1,8 +1,11 @@
 #include "shared_writer_pause.h"
-BOOL WINAPI scheduled_MoveFileExA(LPCSTR from, LPCSTR to, DWORD flags) {
-    shared_writer_before_publish(std::filesystem::u8path(to));
-    return MoveFileExA(from, to, flags);
+namespace ecm_io {
+void scheduled_gui_write(const std::filesystem::path& path, const std::string& text,
+                         const std::string& suffix) {
+    shared_writer_before_publish(path);
+    write_atomic(path, text, suffix);
 }
-#define MoveFileExA scheduled_MoveFileExA
+} // namespace ecm_io
+#define write_atomic scheduled_gui_write
 #include "../../../src/ecm/application/gui/worktodo_gen.cpp"
-#undef MoveFileExA
+#undef write_atomic

@@ -20,6 +20,7 @@
 #include "platform.h"
 
 #include <atomic>
+#include <ctime>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -115,7 +116,11 @@ private:
 
     std::thread reader_;
     std::mutex mu_;
-    std::deque<std::string> lines_;      // complete lines waiting for the UI
+    struct PendingLine {
+        std::string text;
+        std::time_t received;
+    };
+    std::deque<PendingLine> lines_;      // complete lines waiting for the UI
     std::atomic<bool> reader_stop_{false};
     std::atomic<bool> running_{false};
 

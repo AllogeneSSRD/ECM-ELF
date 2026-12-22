@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #endif
 #include "io/files.h"
+#include "io/exclusive_lease.h"
 #include "io/tune_file.h"
 #include <algorithm>
 #include <cerrno>
@@ -486,6 +487,101 @@ bool ecm_io::ensure_parent_dir(const char* filepath) {
     return true;
 }
 
+#ifndef _WIN32
+namespace {
+// OFD locks conflict with legacy F_SETLK owners and survive unrelated
+// closes of the same file within this process. Keep the legacy fallback.
+bool lock_section(int fd, short type, off_t offset) {
+    struct flock range{};
+    range.l_type = type;
+    range.l_whence = SEEK_SET;
+    range.l_start = offset;
+    range.l_len = 1;
+#ifdef F_OFD_SETLK
+    if (::fcntl(fd, F_OFD_SETLK, &range) == 0) return true;
+    if (errno != EINVAL) return false;
+#endif
+    return ::fcntl(fd, F_SETLK, &range) == 0;
+}
+} // namespace
+#endif
+
+namespace ecm_io {
+struct ExclusiveLease::State {
+#ifdef _WIN32
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    ~State() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
+#else
+    int fd = -1;
+    ~State() { if (fd >= 0) ::close(fd); }
+#endif
+};
+
+bool ExclusiveLease::try_open(std::filesystem::path marker, Kind kind) {
+    if (state_) throw std::logic_error("exclusive lease already held");
+    auto state = std::make_unique<State>();
+#ifdef _WIN32
+    // Share mode zero excludes both old byte-lock users and new owners.
+    // Never delete by path after unlocking: a successor may already own it.
+    (void)kind;
+    // New markers are disposable from the instant they exist, even if
+    // the process is terminated before the first instruction after open.
+    state->handle = CreateFileW(marker.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (state->handle != INVALID_HANDLE_VALUE) {
+        state_ = state.release();
+        return true;
+    }
+    if (GetLastError() != ERROR_FILE_EXISTS) return false;
+    // A pre-existing path might be a legacy marker or unrelated data.
+    state->handle = CreateFileW(marker.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE, 0,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (state->handle == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(state->handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        info.nNumberOfLinks != 1 || info.nFileSizeHigh || info.nFileSizeLow)
+        throw std::runtime_error("unsafe exclusive lock carrier: " + marker.u8string());
+    // Set the disposition only after validating the actual opened object.
+    // Process termination also closes this non-inheritable handle.
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    if (!SetFileInformationByHandle(state->handle, FileDispositionInfo, &disposition, sizeof(disposition)))
+        throw std::runtime_error("cannot arm exclusive lock cleanup: " + marker.u8string());
+#else
+    // Keep the inode stable. Unlinking it could split a waiting old owner
+    // and a new opener across two independent locks.
+    state->fd = ::open(marker.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (state->fd < 0) return false;
+    struct stat info{};
+    if (::fstat(state->fd, &info) || !S_ISREG(info.st_mode) || info.st_nlink != 1 || info.st_size)
+        throw std::runtime_error("unsafe exclusive lock carrier: " + marker.u8string());
+    if (kind == Kind::Task) {
+        if (!lock_section(state->fd, F_WRLCK, 0)) return false;
+    } else if (::flock(state->fd, LOCK_EX | LOCK_NB)) return false;
+#endif
+    state_ = state.release();
+    return true;
+}
+
+void ExclusiveLease::acquire(const std::filesystem::path& resource) {
+    auto marker = std::filesystem::u8path(file_identity(resource));
+    marker += ".owner.lock";
+    if (!try_open(marker, Kind::Task))
+        throw std::runtime_error("task already owned or ownership lock inaccessible: " + marker.u8string());
+}
+
+bool ExclusiveLease::try_checkpoint(const std::filesystem::path& checkpoint) {
+    auto marker = checkpoint;
+    marker += ".lock";
+    return try_open(marker, Kind::Checkpoint);
+}
+
+void ExclusiveLease::release() noexcept {
+    delete state_;
+    state_ = nullptr;
+}
+} // namespace ecm_io
+
 namespace ecm_queue {
 struct OwnerLease::State {
 #ifdef _WIN32
@@ -550,23 +646,12 @@ void OwnerLease::acquire(const std::string& queue, int worker, const char* suffi
     }
 #else
     path += suffix;
-    state->fd = ::open(path.c_str(), O_CREAT | O_RDWR, 0600);
+    state->fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (state->fd >= 0) {
-        struct flock gate{};
-        gate.l_type = worker ? F_RDLCK : F_WRLCK;
-        gate.l_whence = SEEK_SET;
-        gate.l_len = 1;
-        if (::fcntl(state->fd, F_SETLK, &gate) == 0) {
-            if (!worker) {
-                state_ = incoming.release();
-                return;
-            }
-            gate.l_type = F_WRLCK;
-            gate.l_start = worker;
-            if (::fcntl(state->fd, F_SETLK, &gate) == 0) {
-                state_ = incoming.release();
-                return;
-            }
+        if (lock_section(state->fd, worker ? F_RDLCK : F_WRLCK, 0) &&
+            (!worker || lock_section(state->fd, F_WRLCK, worker))) {
+            state_ = incoming.release();
+            return;
         }
         ::close(state->fd);
         state->fd = -1;

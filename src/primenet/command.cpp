@@ -1,5 +1,6 @@
 #include "client.h"
 #include "registration.h"
+#include "io/exclusive_lease.h"
 #include <csignal>
 #include <fstream>
 #include <iostream>
@@ -63,7 +64,7 @@ void run(const fs::path &path, unsigned interval, unsigned parent, const std::st
     require(expected.empty() || initial.options.transport == expected,
             "PrimeNet transport changed; reload settings");
     fs::create_directories(initial.dir);
-    ecm_queue::OwnerLease lease((initial.dir / "runner").u8string(), 0);
+    ecm_io::ExclusiveLease lease(initial.dir / "runner");
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
 #ifdef _WIN32

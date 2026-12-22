@@ -1116,7 +1116,10 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
     const bool shared=ecm_config::toml_document_version(lines)>=3;
     const auto paths=s2prod::task_paths(o,s2prod::fs::current_path(),cpu.ini,settings,cfg,shared);
     check_tune_path(cpu,{paths.worktodo,paths.finished,paths.results,paths.log,paths.legacy_progress,
-                        fs::path(paths.worktodo.string()+".worker"+std::to_string(cpu.worker)+".stage2.lock")});
+                        fs::u8path(paths.worktodo.u8string()+".owner.lock"),
+                        fs::u8path(paths.worktodo.u8string()+".gui-control.lock"),
+                        // Reserve the old marker path against tune-file writes during upgrades.
+                        fs::u8path(paths.worktodo.u8string()+".worker"+std::to_string(cpu.worker)+".stage2.lock")});
     TunePlans tune;
     if(cpu.stop_handle && !s2prod::set_inherited_stop(cpu.stop_handle))
         throw std::runtime_error("invalid inherited Stage2 stop event");

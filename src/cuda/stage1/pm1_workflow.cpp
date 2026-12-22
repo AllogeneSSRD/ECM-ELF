@@ -13,6 +13,7 @@
 #include "ecm/platform/stop.h"
 #include "io/exponent_cache.h"
 #include "io/files.h"
+#include "io/exclusive_lease.h"
 #include "io/pm1_saves.h"
 #include <algorithm>
 #include <chrono>
@@ -361,7 +362,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
         throw std::runtime_error(detail);
     fs::create_directories(owl_root);
     const auto owner = "p1-" + std::to_string(task.p);
-    ecm_queue::OwnerLease lease((owl_root / owner).u8string(), 0), prior_lease;
+    ecm_io::ExclusiveLease lease(owl_root / owner), prior_lease;
     const auto name = prime95_name(task.p);
     const auto destination = prime95_dir / name;
     const auto existing = load_prime95(destination, task.p);
@@ -395,7 +396,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
         // endpoint was already saved before the new exponent could start.
         if (display) {
             if (const auto found = roots.find(display->from); found != roots.end()) {
-                prior_lease.acquire((found->second / owner).u8string(), 0);
+                prior_lease.acquire(found->second / owner);
                 Phase candidate{found->second, found->first};
                 if (load_phase(candidate, task.p)) {
                     prior = std::move(candidate);
@@ -414,7 +415,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
                                         ? candidate.extension->k < candidate.extension->bits
                                         : candidate.owl->k < candidate.owl->bits;
             if (unfinished) {
-                prior_lease.acquire((path / owner).u8string(), 0);
+                prior_lease.acquire(path / owner);
                 candidate = {path, bound};
                 if (!load_phase(candidate, task.p))
                     throw std::runtime_error("P-1 checkpoint disappeared");
@@ -469,7 +470,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
         uint64_t offset = display && display->from == old_b1 ? display->old_iterations : 0;
         if (prior) {
             if (!prior_owned) {
-                prior_lease.acquire((prior->root / owner).u8string(), 0);
+                prior_lease.acquire(prior->root / owner);
                 if (!load_phase(*prior, task.p)) throw std::runtime_error("P-1 checkpoint disappeared");
             }
             prepare(*prior, task, options);

@@ -765,7 +765,38 @@ static void stage2_paired_views(const fs::path& root,const fs::path& fixture){
     assert(log.size()==2 && !log.front().completed && log.back().completed==1);
     std::cout<<"{\"stage2_parallel_views\":true,\"pipeline_hidden\":true,\"serial_fallback\":true,\"all_curve_samples\":true}\n";
 }
+static void watched_stage2_log(const fs::path& root,const fs::path& fixture) {
+    const auto dir=root/"watch-stage2-log";fs::create_directories(dir);
+    const auto cfg=dir/"ecm.toml",queue=dir/"worktodo.txt";
+    write(queue,"[Worker #1]\n");
+    write(cfg,"config_version=4\n[shared]\nworktodo_file='worktodo.txt'\n[gui]\nstage2_exe='"+fixture.generic_u8string()+
+        "'\n[worker.1]\nautostart=false\nextra_args='--scenario v2-watch-stage2-log'\n");
+    ecmgui_v2::UiState state;
+    ecmgui_v2::App app(state,stdout);app.initialize(cfg.u8string(),true);
+    app.set_task_watch(true);
+    const auto base=GetTickCount64();
+    app.poll_task_watch(base);
+    assert(!app.controller.busy());
+    write(queue,"[Worker #1]\nECMSTAGE2=1,2,16879,-1,\"ed_m16879.save\",0,0,1\n");
+    app.poll_task_watch(base+2000);
+    assert(app.controller.busy());
+    const auto deadline=GetTickCount64()+5000;
+    while(app.controller.busy()&&GetTickCount64()<deadline){app.tick();Sleep(10);}
+    assert(!app.controller.busy());
+    const auto& log=app.controller.task_log();
+    assert(log.size()==2 && !log.front().completed && log.back().completed==1);
+    for(const auto& entry:log) {
+        assert(entry.task=="ECM Stage2 M16879");
+        std::string stamp,plain;
+        ecmgui::split_timestamp("["+entry.timestamp+"] event",stamp,plain);
+        assert(stamp.size()==19 && stamp==entry.timestamp && plain=="event");
+    }
+    const auto& events=app.controller.workers().front().events;
+    assert(std::find(events.begin(),events.end(),"task_done: requested=1 available=1 completed=1")!=events.end());
+    std::cout<<"watch: Stage2 start and completion timestamped, original events unchanged\n";
+}
 static void manager_task_log(const fs::path& root,const fs::path& fixture) {
+    watched_stage2_log(root,fixture);
     const auto dir=root/"manager-log";fs::create_directories(dir);
     const auto cfg=dir/"ecm.toml";
     write(dir/"worktodo.txt","[Worker #1]\nECMSTAGE1=1,2,127,-1,100,1\n");
@@ -778,6 +809,8 @@ static void manager_task_log(const fs::path& root,const fs::path& fixture) {
     assert(!app.controller.busy());
     const auto& log=app.controller.task_log();
     assert(log.size()==4 && log[0].timestamp=="2026-01-01 10:00:00");
+    assert(log[1].timestamp=="2026-01-01 10:00:15");
+    assert(log[2].timestamp.size()==19 && log[3].timestamp.size()==19);
     assert(log[0].task=="ECM Stage1 M127" && log[2].task=="PRP-CF M29");
     for(size_t i=0;i<4;++i) {
         assert(log[i].worker==1 && log[i].completed==static_cast<long long>(i%2));

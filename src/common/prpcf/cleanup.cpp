@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "prpcf.h"
 #include "cache.h"
+#include "ownership.h"
 #include "ecm/platform/logging.h"
 #include "ecm/stage1/ntt_length.h"
 #include "io/json.h"
@@ -38,11 +39,9 @@ void prune(const fs::path& dir, const fs::path& out, unsigned p, Mode mode, Clea
     if (!task_directory(dir) || (mode != Mode::Standalone && !task_directory(out)) ||
         !fs::is_regular_file(fs::symlink_status(result)))
         return;
-    ecm_queue::OwnerLease chain, output;
-    if (mode == Mode::Apply || mode == Mode::Delivered) {
-        chain.acquire((dir / "chain").u8string(), 0);
-        if (!fs::equivalent(dir, out)) output.acquire((out / "chain").u8string(), 0);
-    }
+    TaskOwnership ownership;
+    if (mode == Mode::Apply || mode == Mode::Delivered)
+        ownership.acquire(dir, out, p);
     if (fs::file_size(result) > 1024 * 1024) return;
     const auto published = fs::last_write_time(result);
     const auto row = ecm_results::json::parse(ecm_io::read_file(result));

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -141,6 +142,8 @@ class Simulation(unittest.TestCase):
         finally:
             proc.terminate()
             proc.wait(timeout=10)
+        if os.name == "nt":
+            self.assertFalse((self.data / "runner.owner.lock").exists())
 
     def test_setup_and_mapping(self):
         self.conf.unlink()
@@ -728,6 +731,8 @@ queue_skip="stage1"
                 self.assertEqual(len(self.trace("ar")), 1)
                 self.conf.write_text(BASE + "[primenet]\nenabled=false\n", encoding="utf8")
                 self.assertEqual(process.wait(timeout=6), 0)
+                if os.name == "nt":
+                    self.assertFalse((self.data / "runner.owner.lock").exists())
             finally:
                 if process.poll() is None:
                     process.terminate()
