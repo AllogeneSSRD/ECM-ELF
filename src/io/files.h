@@ -84,6 +84,8 @@ class OwnerLease {
     OwnerLease(const OwnerLease&) = delete;
     OwnerLease& operator=(const OwnerLease&) = delete;
     void acquire(const std::string&, int worker, const char* suffix = ".owner.lock");
+    // Returns false only for contention. Inaccessible locks are errors.
+    bool try_acquire(const std::string&, int worker, const char* suffix = ".owner.lock");
     void release() noexcept;
 };
 } // namespace ecm_queue

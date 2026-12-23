@@ -811,6 +811,19 @@
     },
     {
       "owner": "stage1",
+      "key": "handoff_rebalance",
+      "field": "handoff_rebalance",
+      "type": "bool",
+      "default": false,
+      "domain": "[false|true|0|1]",
+      "parser": "strict",
+      "description": [
+        "Allow an idle local Stage2 worker to take one waiting task from a worker with at least two Stage2 tasks in the same handoff range. Leave tasks with ambiguous origins in place.",
+        "允许空闲 Worker 从同一交接范围内至少有两条 Stage2 任务的 Worker 转入一条等待任务。来源范围不明确时不移动。"
+      ]
+    },
+    {
+      "owner": "stage1",
       "key": "handoff_unsupported",
       "field": "handoff_unsupported",
       "type": "string",

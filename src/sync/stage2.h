@@ -1,6 +1,9 @@
 #pragma once
 
 #include "stage2_worker_policy.h"
+#include "io/worktodo_selection.h"
+#include <iomanip>
+#include <sstream>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -18,6 +21,19 @@ struct Stage2TransferConfig {
     std::function<bool(int)> auto_worker_eligible;
     std::map<int, std::string> finished_by_worker;
     std::vector<Stage2WorkerRule> worker_rules;
+};
+
+struct Stage2Pending {
+    std::string worktodo, finished, line;
+    int worker = 0;
+
+    bool decode(const std::string& raw) {
+        std::istringstream in(raw);
+        in >> std::quoted(worktodo) >> std::quoted(finished) >> worker >> std::quoted(line);
+        in >> std::ws;
+        return !in.fail() && in.eof() && worker > 0 && !worktodo.empty() && !finished.empty() &&
+               ecm_queue::task_stage(line) == WorktodoStage::Stage2;
+    }
 };
 
 bool ecm_stage2_transfer_parse_workers(const std::string& spec, Stage2TransferConfig& config);

@@ -16,7 +16,7 @@ from stage2_journal import decode
 
 
 @contextmanager
-def hold_curves(path, records):
+def hold_curves(path, records, *, base=1 << 62):
     if os.name == 'nt':
         from ctypes import wintypes
 
@@ -37,7 +37,7 @@ def hold_curves(path, records):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
             for record in records:
-                lock = Overlapped(offset=record, offset_high=1 << 30)
+                lock = Overlapped(offset=(base + record) & 0xffffffff, offset_high=(base + record) >> 32)
                 if not kernel.LockFileEx(handle, 3, 0, 1, 0, ctypes.byref(lock)):
                     raise ctypes.WinError(ctypes.get_last_error())
             yield
@@ -48,7 +48,7 @@ def hold_curves(path, records):
 
         with path.open('a') as lease:
             for record in records:
-                fcntl.lockf(lease, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, (1 << 62) + record)
+                fcntl.lockf(lease, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, base + record)
             yield
 
 

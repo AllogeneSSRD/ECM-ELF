@@ -51,6 +51,7 @@ inline constexpr BusinessOption business_options[]={
     {"stage1","prp_cf_output","<path>","option_stage1_prp_cf_output","string",false,false,0,0},
     {"stage1","handoff_mode_pm1","[off|prime95]","option_stage1_handoff_mode_pm1","string",false,false,0,0},
     {"stage1","handoff_partial","[false|true|0|1]","option_stage1_handoff_partial","bool",false,false,0,0},
+    {"stage1","handoff_rebalance","[false|true|0|1]","option_stage1_handoff_rebalance","bool",false,false,0,0},
     {"stage1","handoff_unsupported","[ecm-elf|keep-save]","option_stage1_handoff_unsupported","string",false,false,0,0},
     {"shared","worktodo","<path>","option_shared_worktodo","string",false,false,0,0},
     {"shared","b2_ratio","[0|1..1000000]","option_shared_b2_ratio","u64",true,true,0,1000000},

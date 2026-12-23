@@ -393,7 +393,9 @@ queue_order = ["stage2", "prp"]
 
 `handoff_workers = "2[:4096], 3[4096:]"` 将小于 4096 bit 的余因子交给 worker 2，将 4096 bit 及以上的交给 worker 3。切片使用 Stage2 实际处理的余因子位宽，Edwards 命中后若继续交接则使用新余因子。编号区间也可以带切片，如 `2-4[:4096]`。`"2, 3"`、`"2-3"`、`"2[], 3[:]"` 等价。位宽重叠时，所有匹配的 worker 一起比较队列长度。如果没有匹配项，保留源任务并报告位宽，修正配置后可重试。
 
-例如，将无因子完成的 Stage1 任务交给当前队列的 worker 2 或 3：
+### Handoff 动态负载均衡
+
+启用 `handoff_rebalance` 后，空闲 Worker 可以从同一 worktodo 的其他接收分区取一条等待中的 Stage2 任务。默认关闭，允许在 `[worker.N]` 中覆盖交接设置。例如，Worker 2 正在执行 A，队列里还排着 B，Worker 3 空闲时可以转入 B 并执行。
 
 ```toml
 config_version = 4
@@ -402,7 +404,16 @@ config_version = 4
 handoff_mode = "ecm-elf"
 handoff_workers = "2-3"
 handoff_worktodo_file = ""
+handoff_rebalance = true
 ```
+
+只在本地 `ecm-elf` 交接范围内调度，遵守 `worker_count`、`queue_skip`、位宽切片和存档路径。来源分区须至少有两条 Stage2 任务，包含仍在队列中执行的行。优先检查任务多的来源，从队尾选取一条未认领的任务。每次转移后重新判断，不拆分曲线。
+
+现有任务和手工添加的任务也能参与。普通队列行没有记录生产者。若来源 Worker 属于多个不同的交接范围，无法确定原范围时保留原行，即使目标在这些范围的交集中也不移动。例如范围为 `2-4` 和 `3-5` 时，不从 Worker 3 或 4 取任务。关闭均衡的来源也不会因范围重叠而被其他来源启用。
+
+GUI 手动启动、运行中队列耗尽和任务监听都可触发检查。手动或计划暂停的 Worker 不会被监听唤醒，其他空闲 Worker 仍可取走它的等待任务。关闭监听后，已经退出的 Worker 需重新启动才能取任务。CLI 使用 Stage2 队列入口，空闲检查结束后正常退出。详见 [Stage2 任务转移](STAGE2.md#任务转移)。
+
+### 跨文件交接
 
 改为 `handoff_worktodo_file = "stage2_tasks.txt"` 即投递到同目录另一文件。跨 worker 或跨文件投递先写入源队列旁的 `.stage2_pending_workerN`，再完成源队列行移除；目标不可写时保留待投递记录，下次启动重试。已经存在于目标活动队列或接收端 finished 的相同行不会重复加入。关闭总开关不丢弃已有待投递记录。
 

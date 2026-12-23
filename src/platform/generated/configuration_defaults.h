@@ -51,6 +51,7 @@ inline constexpr char stage1_prp_cf_cache[]="prpcf";
 inline constexpr char stage1_prp_cf_output[]="prpcf";
 inline constexpr char stage1_handoff_mode_pm1[]="prime95";
 inline constexpr bool stage1_handoff_partial=true;
+inline constexpr bool stage1_handoff_rebalance=false;
 inline constexpr char stage1_handoff_unsupported[]="ecm-elf";
 inline constexpr char stage1_worktodo[]="worktodo.txt";
 inline constexpr uint64_t stage1_b2_ratio=0;

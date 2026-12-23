@@ -8,24 +8,13 @@
 #include <vector>
 
 namespace {
-struct Pending {
-    std::string worktodo, finished, line;
-    int worker = 0;
-};
+using Pending = Stage2Pending;
 
 std::string encode(const Pending& p) {
     std::ostringstream out;
     out << std::quoted(p.worktodo) << ' ' << std::quoted(p.finished) << ' ' << p.worker << ' '
         << std::quoted(p.line);
     return out.str();
-}
-
-bool decode(const std::string& raw, Pending& p) {
-    std::istringstream in(raw);
-    in >> std::quoted(p.worktodo) >> std::quoted(p.finished) >> p.worker >> std::quoted(p.line);
-    in >> std::ws;
-    return !in.fail() && in.eof() && p.worker > 0 && !p.worktodo.empty() && !p.finished.empty() &&
-           ecm_queue::task_stage(p.line) == WorktodoStage::Stage2;
 }
 
 std::string read_pending(const std::string& path) {
@@ -39,7 +28,7 @@ std::vector<Pending> parse_pending(const std::string& bytes, const std::string& 
     std::string line;
     while (std::getline(input, line)) {
         Pending item;
-        if (!decode(line, item))
+        if (!item.decode(line))
             throw std::runtime_error("invalid Stage2 pending entry; retained: " + path);
         entries.push_back(std::move(item));
     }

@@ -598,6 +598,12 @@ OwnerLease::OwnerLease(const std::string& queue, int worker, const char* suffix)
 OwnerLease::~OwnerLease() { release(); }
 
 void OwnerLease::acquire(const std::string& queue, int worker, const char* suffix) {
+    if (!try_acquire(queue, worker, suffix))
+        throw std::runtime_error("queue worker already owned or ownership lock inaccessible: " + queue +
+                                 " worker=" + std::to_string(worker));
+}
+
+bool OwnerLease::try_acquire(const std::string& queue, int worker, const char* suffix) {
     auto incoming = std::make_unique<State>();
     auto* state = incoming.get();
     if (state_)
@@ -631,18 +637,20 @@ void OwnerLease::acquire(const std::string& queue, int worker, const char* suffi
         if (LockFileEx(state->handle, flags, 0, 1, 0, &gate)) {
             if (worker == 0) {
                 state_ = incoming.release();
-                return;
+                return true;
             }
             OVERLAPPED section{};
             section.Offset = static_cast<DWORD>(worker);
             if (LockFileEx(state->handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1,
                            0, &section)) {
                 state_ = incoming.release();
-                return;
+                return true;
             }
         }
+        const auto busy = GetLastError() == ERROR_LOCK_VIOLATION;
         CloseHandle(state->handle);
         state->handle = INVALID_HANDLE_VALUE;
+        if (busy) return false;
     }
 #else
     path += suffix;
@@ -651,10 +659,12 @@ void OwnerLease::acquire(const std::string& queue, int worker, const char* suffi
         if (lock_section(state->fd, worker ? F_RDLCK : F_WRLCK, 0) &&
             (!worker || lock_section(state->fd, F_WRLCK, worker))) {
             state_ = incoming.release();
-            return;
+            return true;
         }
+        const bool busy = errno == EACCES || errno == EAGAIN;
         ::close(state->fd);
         state->fd = -1;
+        if (busy) return false;
     }
 #endif
     throw std::runtime_error("queue worker already owned or ownership lock inaccessible: " + queue +

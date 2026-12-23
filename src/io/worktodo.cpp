@@ -913,6 +913,60 @@ static void append_to_worker(std::vector<std::string>& lines, int worker, const 
     lines.insert(lines.begin() + static_cast<std::vector<std::string>::difference_type>(insertion), line);
 }
 
+bool ecm_worktodo_move_stage2_locked(const std::string& path, const std::string& snapshot,
+                                    int from, int to, const std::string& task) {
+    if (from == to || from < 1 || to < 1 || ecm_queue::task_stage(task) != WorktodoStage::Stage2)
+        return false;
+    const auto file = std::filesystem::u8path(path);
+    const std::string nl = snapshot.find("\r\n") == std::string::npos ? "\n" : "\r\n";
+    const size_t start = snapshot.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0;
+    size_t first = std::string::npos, last = 0, insert = start, count = 0;
+    bool found = to == 1;
+    int section = 1;
+    std::string row;
+    for (size_t pos = start; pos < snapshot.size();) {
+        const auto end = snapshot.find('\n', pos);
+        const auto next = end == std::string::npos ? snapshot.size() : end + 1;
+        auto raw = snapshot.substr(pos, end - pos);
+        if (!raw.empty() && raw.back() == '\r') raw.pop_back();
+        const auto kind = classify_line(raw, &section, nullptr);
+        const auto text = ecm_queue::task_text(raw);
+        if (section == to && !text.empty()) {
+            found = true;
+            insert = next;
+        }
+        if (kind == LineKind::Task && ecm_queue::task_stage(text) == WorktodoStage::Stage2) {
+            if (section == to) return false;
+            if (section == from) ++count;
+            if (text == task) {
+                if (section != from || first != std::string::npos) return false;
+                first = pos;
+                last = next;
+                row = std::move(raw);
+            }
+        }
+        pos = next;
+    }
+    if (first == std::string::npos || count < 2) return false;
+    auto after = snapshot;
+    after.erase(first, last - first);
+    if (insert >= last) insert -= last - first;
+    if (!found) {
+        if (!after.empty() && after.back() != '\n') after += nl;
+        if (after.size() < 2 * nl.size() || after.substr(after.size() - 2 * nl.size()) != nl + nl)
+            after += nl;
+        after += "[Worker #" + std::to_string(to) + "]" + nl;
+        insert = after.size();
+    }
+    if (insert > start && after[insert - 1] != '\n') row = nl + row;
+    row += nl;
+    if (insert < after.size() && after[insert] != '\n' && after[insert] != '\r') row += nl;
+    after.insert(insert, row);
+    if (ecm_io::read_file(file) != snapshot) return false;
+    ecm_io::write_atomic(file, after);
+    return true;
+}
+
 static bool advance_locked(const std::string& path, int worker, const std::string& first_line,
                           WorktodoAction action, const std::string& replacement,
                           const std::string& receipt, const std::string& receipt_payload) {

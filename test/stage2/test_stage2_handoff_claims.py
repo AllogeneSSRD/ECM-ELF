@@ -8,10 +8,122 @@ import hashlib
 import json
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 from stage2_journal import decode, migrate_fixture
 from test_cpu_stage2_queue import POINTS
 from test_stage2_partial_handoff import hold_curves
+
+
+def check_balance(out, run):
+    a = 'ECMSTAGE2N="points.save",1200,0,1'
+    b = 'ECMSTAGE2PART=1,2,127,-1,"points.save",1200,1,1'
+    c = 'ECMSTAGE2=1,2,127,-1,"other.save",1200,0,1'
+
+    def case(name, tasks=(a,b), ranges='2-4', extra='', enabled=True, device='cpu', local=''):
+        folder = out / ('balance-' + name)
+        folder.mkdir()
+        for file in ('points.save', 'other.save'):
+            (folder / file).write_text(POINTS, encoding='ascii')
+        cfg = ('config_version=4\n[shared]\nworker_count=5\nlog_file=""\n'
+               '[stage1]\nhandoff_mode="ecm-elf"\n' + f'handoff_workers="{ranges}"\n' +
+               ('handoff_rebalance=true\n' if enabled else '') +
+               f'[stage2]\ndevice="{device}"\ncpu_backend="plain"\n' + extra)
+        (folder / 'ecm.toml').write_text(cfg, encoding='ascii')
+        queue = folder / 'worktodo.txt'
+        queue.write_text('# start\n[Worker #2]\n' + '\n'.join(tasks) +
+                         '\n\n[Worker #3]\n' + local + '\n[Worker #4]\n', encoding='ascii')
+        return folder, queue
+
+    for name, kwargs in (
+        ('default', dict(enabled=False)), ('one', dict(tasks=(a,))),
+        ('outside', dict(ranges='2,4')), ('ambiguous', dict(extra='[worker.1]\nhandoff_workers="2-3"\n')),
+        ('skip', dict(extra='[worker.3]\nqueue_skip="stage2"\n')),
+        ('slice', dict(ranges='2[:128],3[128:]')), ('busy', dict(local='PRP=1,2,127,-1\n')),
+        ('duplicate', dict(tasks=(a,a))), ('partial', dict(tasks=(a,b.replace(',1,1', ',1,5'),))),
+        ('different-save', dict(extra='[worker.3]\nstage2_save_dir="other"\n')),
+        ('mixed', dict(tasks=(a,'PRP=1,2,127,-1'))),
+        ('pending', {}), ('advance', {}), ('legacy-owner', {}),
+        ('off', dict(enabled=False, extra='[worker.1]\nhandoff_rebalance=false\n')),
+        ('different-file', dict(extra='[worker.2]\nworktodo_file="other.txt"\n')),
+        ('empty-source', dict(tasks=())), ('missing', dict(tasks=(a,'ECMSTAGE2N="missing.save",1200,0,1'))),
+    ):
+        folder, queue = case(name, **kwargs)
+        if name == 'pending':
+            (folder / 'worktodo.txt.stage2_pending_worker1').write_text(
+                f'"{queue.as_posix()}" "finished" 3 "ECMSTAGE2N=reserved"\n')
+        if name == 'advance':
+            (folder / 'worktodo.txt.stage1_completed_worker1.pm1-3').write_text('test\nECM-ADVANCE\n123 456\n')
+        before = queue.read_bytes()
+        if name == 'legacy-owner':
+            with hold_curves(folder / 'worktodo.txt.owner.lock', [2], base=0):
+                log, starts = run(folder, 3, 'blocked')
+        else:
+            log, starts = run(folder, 3, 'blocked')
+        assert not starts and 'handoff_rebalance: from=' not in log and queue.read_bytes() == before, (name, log)
+
+    for name, kwargs in (
+        ('manual', {}), ('auto', dict(ranges='auto')), ('slice-ok', dict(ranges='2-3[:128],4[128:]')),
+        ('dispatch', dict(device='auto')), ('override', dict(enabled=False, extra=
+            '[worker.1]\nhandoff_rebalance=true\n[worker.2]\nqueue_skip="stage1"\n'
+            '[worker.3]\nqueue_skip="stage1"\n[worker.4]\nqueue_skip="stage1"\n[worker.5]\nqueue_skip="stage1"\n')),
+    ):
+        folder, queue = case(name, **kwargs)
+        log, starts = run(folder, 3, 'pull')
+        assert starts == [2] and 'handoff_rebalance: from=2 to=3' in log, (name, log)
+        assert a in queue.read_text() and b not in queue.read_text()
+
+    folder, queue = case('active', tasks=(a,b,c))
+    slot = 14695981039346656037
+    for byte in c.encode():
+        slot = ((slot ^ byte) * 1099511628211) & ((1 << 64) - 1)
+    with hold_curves(folder / 'worktodo.txt.owner.lock', [2], base=0), \
+         hold_curves(folder / 'worktodo.txt.stage2-active.lock', [2], base=0), \
+         hold_curves(folder / 'worktodo.txt.worker2.stage2-rows.lock', [1 + slot % 1000000], base=0):
+        log, starts = run(folder, 3, 'reserved-tail')
+    assert starts == [2] and c in queue.read_text() and b not in queue.read_text(), log
+
+    folder, queue = case('competition')
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda w: run(folder, w, f'w{w}'), (3,4)))
+    assert sorted(starts for _, starts in results) == [[], [2]], results
+    assert queue.read_text().count(a) == 1 and b not in queue.read_text()
+
+    folder, queue = case('three-receivers', tasks=(a,b,c,'ECMSTAGE2N="fourth.save",1200,0,1'), ranges='2-5')
+    (folder / 'fourth.save').write_text(POINTS, encoding='ascii')
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda w: run(folder, w, f'w{w}'), (3,4,5)))
+    assert sorted(starts for _, starts in results) == [[1], [1], [2]], results
+    assert queue.read_text().count('ECMSTAGE2') == 1 and a in queue.read_text()
+
+    folder, queue = case('drain', tasks=(a,b,c))
+    log, starts = run(folder, 3, 'drain', once=False)
+    assert starts == [1,2] and log.count('handoff_rebalance: from=2 to=3') == 2, log
+    assert a in queue.read_text() and b not in queue.read_text() and c not in queue.read_text()
+
+    folder, queue = case('local-first', local=c+'\n')
+    log, starts = run(folder, 3, 'local')
+    assert starts == [1] and 'handoff_rebalance: from=' not in log and b in queue.read_text(), log
+
+    folder, queue = case('checkpoint', tasks=(a,))
+    assert run(folder, 2, 'prior')[1] == [1]
+    resumed = 'ECMSTAGE2N="points.save",1200,0,2'
+    queue.write_text('[Worker #2]\n' + c + '\n' + resumed + '\n\n[Worker #3]\n')
+    log, starts = run(folder, 3, 'skip-resume')
+    assert starts == [1] and resumed in queue.read_text() and c not in queue.read_text(), log
+
+    folder, queue = case('busiest', tasks=(a,b))
+    with queue.open('a') as f:
+        f.write(c+'\nECMSTAGE2N="other.save",1200,1,1\nECMSTAGE2N="third.save",1200,0,1\n')
+    (folder / 'third.save').write_text(POINTS, encoding='ascii')
+    log, starts = run(folder, 3, 'busiest')
+    assert starts == [1] and 'handoff_rebalance: from=4 to=3' in log and b in queue.read_text(), log
+
+    folder, queue = case('dry')
+    before = queue.read_bytes()
+    log, starts = run(folder, 3, 'dry', dry=True)
+    assert not starts and before == queue.read_bytes(), log
+    print('PASS: idle pull, unique routes, leases, pending delivery and concurrent receivers')
 
 
 def main():
@@ -41,11 +153,13 @@ def main():
                          encoding='utf-8', newline='\n')
         return queue, checkpoint
 
-    def run(folder, worker, label, once=True, expect=0):
+    def run(folder, worker, label, once=True, expect=0, dry=False):
         command = [exe, 'stage2', '--config', 'ecm.toml', '--worker', str(worker),
                    '--gui-events', '--log-level', 'batches']
         if once:
             command.append('--once')
+        if dry:
+            command.append('--dry-run')
         result = subprocess.run(command, cwd=folder, capture_output=True,
                                 encoding='utf-8', errors='replace', timeout=60)
         log = result.stdout + result.stderr
@@ -53,6 +167,7 @@ def main():
         assert result.returncode == expect, log
         return log, [int(n) for n in re.findall(r'curve_start: \d+/\d+ record=(\d+)', log)]
 
+    check_balance(out, run)
     fallback = out / 'absent-part-worker'
     queue, checkpoint = fixture(fallback)
     retry = queue.read_text().split(',group=')[0].split('[Worker #4]')[1].strip()

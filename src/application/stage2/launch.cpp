@@ -2,6 +2,10 @@
 #include "preplan.h"
 #include "process.h"
 #include "queue_paths.h"
+#include "io/files.h"
+#include "sync/handoff_balance.h"
+#include "ecm/platform/log_file.h"
+#include "ecm/platform/logging.h"
 #include "../../cpu/stage2/gwpoly.h"
 #include "io/generated/ecm_config_generated.h"
 #include "ecm/platform/gpu_worker.h"
@@ -88,9 +92,10 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
         uint64_t skip = 0, stop_handle = 0;
         int device = -1;
         bool gpu_command = false, cpu_command = false, cpu_tune = false;
-        bool child = false, help = false, version = false, once = false;
+        bool child = false, help = false, version = false, once = false, preview = false;
         for (int i = 1; i < argc; ++i) {
             const std::string option = argv[i];
+            if (option == "--dry-run" || option == "--plan-only") preview = true;
             if (option == "--hardware" || option == "--target" || option == "--config" || option == "--worker") {
                 if (i + 1 == argc) throw std::runtime_error("missing value for " + option);
                 if (option == "--hardware" || option == "--target") {
@@ -236,7 +241,22 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
             const auto read = ecm_worktodo_read_next_line(paths.worktodo.string(), worker,
                 {queue_config.worktodo_priority, queue_config.worktodo_skip}, WorktodoStage::Stage2, task, error);
             if (read == WorktodoReadResult::Error) throw std::runtime_error(error);
-            if (read == WorktodoReadResult::Empty) return finish(false);
+            if (read == WorktodoReadResult::Empty) {
+                if (preview || !ecm_balance::configured(launch.lines)) return finish(false);
+                ecm_queue::OwnerLease receiver(paths.worktodo.u8string(), worker);
+                if (!pull_idle_task(paths, worker, queue_config.worktodo_skip, launch.lines, 0,
+                    [&](const Record& r, uint64_t exponent, uint64_t) {
+                        choose_algorithm(rules, r, exponent, settings.gpu_backend, settings.cpu_backend,
+                                         device, image, modulus_bits(r), available);
+                    }, [&](const std::string& message, bool error) {
+                        (error ? std::cerr : std::cout) << message << std::endl;
+                        if (!paths.log.empty()) {
+                            if (options.log_max_kb) ecm_append_worker_log(paths.log, worker, options.log_max_kb, message);
+                            else append(paths.log, ecm_format_worker_log_lines(message, worker));
+                        }
+                    })) return finish(false);
+                continue;
+            }
             Candidate route{Algorithm::Cpu};
             try {
                 const auto fields = queue_fields(task, 0);

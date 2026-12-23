@@ -6,6 +6,7 @@
 #include "io/toml_file.h"
 #include "../../io/generated/ecm_config_generated.h"
 #include "io/worktodo_selection.h"
+#include "sync/handoff_balance.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -342,11 +343,15 @@ bool WorkerController::worker_stage2(int worker_index) const {
     const auto cfg=ecmgui::preview_stage1(ecm_config::preview_entries(ini_.lines(),worker_index,true));
     const auto path=path_resolve(path_dir(ini_path_),cfg.worktodo);
     const auto task=queue_task(path,worker_index,cfg.worktodo_priority,cfg.worktodo_skip);
-    return ecm_queue::task_stage(task) == WorktodoStage::Stage2;
+    if (!task.empty()) return ecm_queue::task_stage(task) == WorktodoStage::Stage2;
+    // Route an empty receiver to the Stage2 queue consumer. Keep w.task empty
+    // until the worker reports START for the row it actually acquired.
+    return ecm_balance::may_pull(ini_.lines(),ini_path_,path,worker_index,cfg.worktodo_skip);
 }
 bool WorkerController::has_queued_task(const WorkerView& worker) const {
     const auto cfg=ecmgui::preview_stage1(ecm_config::preview_entries(ini_.lines(),worker.index,true));
-    return !queue_task(worker.worktodo,worker.index,cfg.worktodo_priority,cfg.worktodo_skip).empty();
+    return !queue_task(worker.worktodo,worker.index,cfg.worktodo_priority,cfg.worktodo_skip).empty() ||
+           ecm_balance::may_pull(ini_.lines(),ini_path_,worker.worktodo,worker.index,cfg.worktodo_skip);
 }
 std::string WorkerController::resolve_worker_exe(int worker_index) const {
     return (worker_index>0?worker_stage2(worker_index):stage2_mode())?resolve_stage2_exe():resolve_stage1_exe();
@@ -368,7 +373,8 @@ WorkerView WorkerController::make_worker(int index) const {
     w.worktodo=path_resolve(path_dir(ini_path_),stage1.worktodo);
     w.accepts_stage1=stage1.worktodo_skip!=1;
     w.task=queue_task(w.worktodo,index,stage1.worktodo_priority,stage1.worktodo_skip);
-    w.stage2=ecm_queue::task_stage(w.task) == WorktodoStage::Stage2;
+    w.stage2=ecm_queue::task_stage(w.task) == WorktodoStage::Stage2 ||
+        (w.task.empty() && ecm_balance::may_pull(ini_.lines(),ini_path_,w.worktodo,index,stage1.worktodo_skip));
     w.exe=w.stage2?resolve_stage2_exe():resolve_stage1_exe();
     w.working_dir=w.stage2?path_dir(ini_path_):path_dir(w.exe);
     if(w.working_dir.empty())w.working_dir=exe_dir();
@@ -675,7 +681,9 @@ void WorkerController::tick() {
            !w.stop_requested && exit_phase_==ExitPhase::Idle) {
             const auto cfg=ecmgui::preview_stage1(ecm_config::preview_entries(ini_.lines(),w.index,true));
             const auto next=queue_task(w.worktodo,w.index,cfg.worktodo_priority,cfg.worktodo_skip);
-            if(!next.empty() && (ecm_queue::task_stage(next) == WorktodoStage::Stage2)!=w.stage2) {
+            const bool pull=next.empty() && !w.stage2 &&
+                ecm_balance::may_pull(ini_.lines(),ini_path_,w.worktodo,w.index,cfg.worktodo_skip);
+            if(pull || (!next.empty() && (ecm_queue::task_stage(next) == WorktodoStage::Stage2)!=w.stage2)) {
                 refresh_worker_for_queue(w);
                 std::string err;
                 if(w.proc->start(err)) {

@@ -52,6 +52,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage1","prp_cf_output","string","<path>","stage1","prp_cf_output","",false},
     {"stage1","handoff_mode_pm1","string","[off|prime95]","stage1","handoff_mode_pm1","",false},
     {"stage1","handoff_partial","bool","[false|true|0|1]","stage1","handoff_partial","",false},
+    {"stage1","handoff_rebalance","bool","[false|true|0|1]","stage1","handoff_rebalance","",false},
     {"stage1","handoff_unsupported","string","[ecm-elf|keep-save]","stage1","handoff_unsupported","",false},
     {"shared","worktodo","string","<path>","shared","worktodo_file","",false},
     {"shared","b2_ratio","u64","[0|1..1000000]","stage2","b2_ratio","",false},

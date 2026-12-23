@@ -803,6 +803,37 @@ static void watched_stage2_log(const fs::path& root,const fs::path& fixture) {
 }
 static void manager_task_log(const fs::path& root,const fs::path& fixture) {
     watched_stage2_log(root,fixture);
+    {
+        const auto folder=root/"handoff-watch";
+        fs::create_directories(folder);
+        const auto cfg=folder/"ecm.toml", queue=folder/"worktodo.txt";
+        const std::string one="[Worker #1]\nECMSTAGE2N=\"first.save\",0,0,1\n";
+        write(queue,one);
+        write(cfg,"config_version=4\n[shared]\nworker_count=2\nworktodo_file='worktodo.txt'\n"
+            "[stage1]\nhandoff_workers='1-2'\nhandoff_rebalance=true\n[gui]\nstage2_exe='"+fixture.generic_u8string()+
+            "'\n[worker.1]\nautostart=false\n[worker.2]\nautostart=false\nextra_args='--scenario v2-watch-stage2-log'\n");
+        ecmgui_v2::UiState state;
+        ecmgui_v2::App app(state,stdout);
+        app.initialize(cfg.u8string(),true);
+        app.set_task_watch(true);
+        app.stop_worker(1);
+        const auto base=GetTickCount64();
+        app.poll_task_watch(base);
+        assert(!app.controller.busy());
+        const auto two=one+"ECMSTAGE2N=\"second.save\",1200,0,1\n\n[Worker #2]\n";
+        write(queue,two);
+        app.poll_task_watch(base+2000);
+        const auto& workers=app.controller.workers();
+        assert(!workers[0].running() && workers[1].stage2 && workers[1].running());
+        const auto deadline=GetTickCount64()+5000;
+        while(app.controller.busy()&&GetTickCount64()<deadline){app.tick();Sleep(10);}
+        assert(!app.controller.busy() && read(queue)==two);
+        app.stop_worker(2);
+        write(queue,two+"\n");
+        app.poll_task_watch(base+4000);
+        assert(!app.controller.busy());
+        std::cout<<"watch: idle Stage2 dispatch, paused source, paused receiver, read-only GUI\n";
+    }
     const auto dir=root/"manager-log";fs::create_directories(dir);
     const auto cfg=dir/"ecm.toml";
     write(dir/"worktodo.txt","[Worker #1]\nECMSTAGE1=1,2,127,-1,100,1\n");

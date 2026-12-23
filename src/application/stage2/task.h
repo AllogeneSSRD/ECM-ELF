@@ -15,8 +15,14 @@ struct QueuePolicy {
     std::string finished;
     bool shared_finished = false;
     bool prp_cf_auto = false;
+    const std::vector<ecm_config::TomlLine>* config = nullptr;
 };
 using QueueReport=std::function<void(const std::string &,bool)>;
+// Caller owns the destination. True means reselect after a transfer or a
+// concurrent edit. Save validation runs outside QueueEdit.
+bool pull_idle_task(const TaskPaths&, int worker, int skip, const std::vector<ecm_config::TomlLine>&,
+                    unsigned input_limit, const std::function<void(const Record&,uint64_t,uint64_t)>&,
+                    const QueueReport&);
 struct CurveQueue {
     const std::vector<Record> &plan;
     const std::vector<uint64_t> &task_ordinals;

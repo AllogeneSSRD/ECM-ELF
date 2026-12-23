@@ -1246,7 +1246,7 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
         }
         return true;
     };
-    return s2prod::run_task_queue(engine,o,paths,{queued?cfg.b2_ratio:0,cfg.worktodo_priority,cfg.worktodo_skip,cfg.finished,shared,settings.prp_cf_auto},
+    return s2prod::run_task_queue(engine,o,paths,{queued?cfg.b2_ratio:0,cfg.worktodo_priority,cfg.worktodo_skip,cfg.finished,shared,settings.prp_cf_auto,&lines},
                                   {settings.b2,0,0});
 }
 }

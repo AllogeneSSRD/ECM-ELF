@@ -402,6 +402,16 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] handoff_p
 
 When handing off to ECM-ELF Stage2, publish each completed non-final Stage1 NTT batch as an internal ECMSTAGE2PART queue entry. Set false to publish a single ECMSTAGE2 entry after the full Stage1 task completes.
 
+### handoff_rebalance
+
+```toml
+handoff_rebalance = false
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] handoff_rebalance` · Level `advanced`.
+
+Allow an idle local Stage2 worker to take one waiting task from a worker with at least two Stage2 tasks in the same handoff range. Leave tasks with ambiguous origins in place.
+
 ### handoff_unsupported
 
 ```toml

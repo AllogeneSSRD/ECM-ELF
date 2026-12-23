@@ -132,6 +132,12 @@ worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
 # 交接给 ECM-ELF Stage2 时，将每个已完成的非末批 Stage1 NTT 曲线以内部队列格式 ECMSTAGE2PART 投递。
 # 设为 false 时，等整个 Stage1 任务完成后再投递一条 ECMSTAGE2。
 
+# handoff_rebalance = false  # bool: [false|true|0|1] | default=false
+# Allow an idle local Stage2 worker to take one waiting task from a worker with at least two Stage2
+# tasks in the same handoff range. Leave tasks with ambiguous origins in place.
+# 允许空闲 Worker 从同一交接范围内至少有两条 Stage2 任务的 Worker 转入一条等待任务。来源范围不明确时
+# 不移动。
+
 # handoff_unsupported = "ecm-elf"  # string: [ecm-elf|keep-save] | default="ecm-elf"
 # Fallback for saves unsupported by the Prime95 protocol.
 # Prime95 协议不支持该存档时使用的后备方式。

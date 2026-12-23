@@ -196,6 +196,7 @@ struct Stage1Values {
     std::string prp_cf_output="prpcf";
     std::string handoff_mode_pm1="prime95";
     bool handoff_partial=true;
+    bool handoff_rebalance=false;
     std::string handoff_unsupported="ecm-elf";
     std::string worktodo="worktodo.txt";
     uint64_t b2_ratio=0;
@@ -307,6 +308,7 @@ inline const Binding<Stage1Values> stage1_bindings[]={
     {"prp_cf_output",[](Stage1Values&c,const std::string&v){c.prp_cf_output=v;},[](Stage1Values&c,const Stage1Values&v){c.prp_cf_output=v.prp_cf_output;}},
     {"handoff_mode_pm1",[](Stage1Values&c,const std::string&v){if(v!="off"&&v!="prime95")throw std::runtime_error("handoff_mode_pm1 must be [off|prime95]");c.handoff_mode_pm1=v;},[](Stage1Values&c,const Stage1Values&v){c.handoff_mode_pm1=v.handoff_mode_pm1;}},
     {"handoff_partial",[](Stage1Values&c,const std::string&v){c.handoff_partial=boolean(v,"handoff_partial");},[](Stage1Values&c,const Stage1Values&v){c.handoff_partial=v.handoff_partial;}},
+    {"handoff_rebalance",[](Stage1Values&c,const std::string&v){c.handoff_rebalance=boolean(v,"handoff_rebalance");},[](Stage1Values&c,const Stage1Values&v){c.handoff_rebalance=v.handoff_rebalance;}},
     {"handoff_unsupported",[](Stage1Values&c,const std::string&v){if(v!="ecm-elf"&&v!="keep-save")throw std::runtime_error("handoff_unsupported must be [ecm-elf|keep-save]");c.handoff_unsupported=v;},[](Stage1Values&c,const Stage1Values&v){c.handoff_unsupported=v.handoff_unsupported;}},
     {"worktodo",[](Stage1Values&c,const std::string&v){assign_value(c.worktodo,v);},[](Stage1Values&c,const Stage1Values&v){c.worktodo=v.worktodo;}},
     {"b2_ratio",[](Stage1Values&c,const std::string&v){c.b2_ratio=v.empty()?0:static_cast<uint64_t>(bounded_integer(v,"b2_ratio",0,1000000));},[](Stage1Values&c,const Stage1Values&v){c.b2_ratio=v.b2_ratio;}},

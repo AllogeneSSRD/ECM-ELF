@@ -20,6 +20,11 @@
 
 #include "io/worktodo_selection.h"
 
+// Caller holds QueueEdit and the task reservation. Commit only against the
+// exact snapshot used for admission. All unrelated bytes stay unchanged.
+bool ecm_worktodo_move_stage2_locked(const std::string& path, const std::string& snapshot,
+                                    int from, int to, const std::string& task);
+
 struct EcmStage2Task {
     std::string raw_line;  // original queue identity/error text; delivery may rename save
     std::string aid;       // optional assignment id (empty if none)

@@ -402,6 +402,16 @@ handoff_partial = true
 
 交接给 ECM-ELF Stage2 时，将每个已完成的非末批 Stage1 NTT 曲线以内部队列格式 ECMSTAGE2PART 投递。设为 false 时，等整个 Stage1 任务完成后再投递一条 ECMSTAGE2。
 
+### handoff_rebalance
+
+```toml
+handoff_rebalance = false
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] handoff_rebalance` · 级别 `高级`。
+
+允许空闲 Worker 从同一交接范围内至少有两条 Stage2 任务的 Worker 转入一条等待任务。来源范围不明确时不移动。
+
 ### handoff_unsupported
 
 ```toml

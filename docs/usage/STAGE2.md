@@ -51,6 +51,14 @@ PART 即时发布验证通过的因子，完成后从待办移除。Stage1 仍�
 
 Stage1 命中时，存档标记原目标只结案。最终行仍写完整的正数保存范围，首批命中也适用。尚未开始的工作跳过，正在执行的工作可以完成并发布 F。原目标不发 NF。启用 `stage2_after_factored` 后，由独立普通行在原 save 上处理余因子。没有保存记录时不投递空范围。
 
+## 任务转移
+
+[Handoff 动态负载均衡](STAGE1.md#handoff-动态负载均衡) 默认关闭。接收端必须没有可执行的本地任务。可转移的任务包括 `ECMSTAGE2`、`ECMSTAGE2PART` 和 `ECMSTAGE2N`。存档未就绪、普通最终行仍等待 Stage1 封口、仅供旧版兼容的 `group=` 行、重复行及来源不明的任务保留在原地。已提交曲线进度的范围也留在原分区，包括与已完成 PART 重叠的最终行。预览和直接读档不会转移任务。
+
+程序在队列锁内认领当前任务。转移前检查来源分区和行锁，再次核对队列内容，原子替换同一个 worktodo 文件。运行旧版程序且无法确认当前行时跳过该分区。中断的 Stage1 队列提交尚待恢复时暂缓移动。队列旁的 `.stage2-active.lock` 和 `.workerN.stage2-rows.lock` 使用系统锁，进程退出即释放，文件存在不代表任务正在运行。
+
+任务原行保留 AID、显式 B2、已知因子和曲线范围。B2 为 0 时使用接收端设置。目标继续使用相同的 save 和断点。移动成功后即使执行中断，任务仍归接收分区。Worker 事件中的 `handoff_rebalance: from=2 to=3 source_remaining=1` 表示从 Worker 2 向 Worker 3 转入一条任务，来源剩余一条。转移本身不会发送 PrimeNet 请求。
+
 ## 原生 OpenCL 入口
 
 `ecm_opencl_stage2.exe` 共用本页的文本 save、`ECMSTAGE2` 队列任务、结果发布和停止策略。同目录安装两套 worker 时，在 `[stage2]` 设置 `stage2_gpu_backend`，默认 `"auto"` 优先使用可见的 CUDA 设备。先运行 `ecm_opencl_stage2.exe --list-devices`，再按输出填写 `stage2_gpu_device`。OpenCL 和 CUDA 分别编号，OpenCL 还可能在多个 ICD 平台上列出同一设备。

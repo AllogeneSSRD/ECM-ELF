@@ -897,6 +897,10 @@ ParsedLine parse_line(const std::string &line) {
         out.kind=LogKind::Event;
         return out;
     }
+    if (starts_with(p,"handoff_rebalance: from=")) {
+        out.kind=LogKind::Event;
+        return out;
+    }
     if (starts_with(p,"P-1 Stage1 ") || starts_with(p,"P-1 verified ")) {
         out.kind=LogKind::Event;
         if (starts_with(p,"P-1 Stage1 complete ")) {

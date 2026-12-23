@@ -1,4 +1,6 @@
 #include "io/files.h"
+#include "sync/handoff_balance.h"
+#include "sync/stage2.h"
 #include "io/exclusive_lease.h"
 #include "io/config.h"
 #include "io/stage2_migration.h"
@@ -401,6 +403,160 @@ void persist_time_adjustment(const fs::path& config,int worker,double ratio,cons
     report("stage2_time_adjust_saved: worker="+std::to_string(worker)+" ratio="+std::to_string(ratio),false);
 }
 
+namespace {
+// The live marker distinguishes a cooperating consumer from an old binary.
+// Hash collisions only cause a conservative skip. No record or stale PID to
+// clean up on crash. Use a separate byte range per section and per row.
+constexpr const char* balance_active = ".stage2-active.lock";
+bool reserve_row(ecm_queue::OwnerLease& lease, const std::string& queue, int worker,
+                 const std::string& task) {
+    const auto suffix = ".worker" + std::to_string(worker) + ".stage2-rows.lock";
+    return lease.try_acquire(queue, 1 + static_cast<int>(ecm_io::fingerprint(task) % 1000000),
+                             suffix.c_str());
+}
+
+bool pending_delivery(const fs::path& queue, int target, const std::string& task) {
+    // Do not take outbox locks while holding QueueEdit. A flush takes these
+    // locks in reverse order. Outboxes are published by atomic replacement.
+    const auto prefix = queue.filename().u8string();
+    const auto receipt = prefix + ".stage1_completed_worker";
+    const auto pending = prefix + ".stage2_pending_worker";
+    for (const auto& entry : fs::directory_iterator(queue.parent_path())) {
+        const auto& file = entry.path();
+        const auto name = file.filename().u8string();
+        // Interrupted Stage1 commits compare a fingerprint of the whole file.
+        // Include lane receipts and producers no longer present in the TOML.
+        if (name.compare(0, receipt.size(), receipt) == 0 && entry.is_regular_file() &&
+            ecm_worktodo_receipt_has_advance(file.u8string())) return true;
+        if (name.compare(0, pending.size(), pending) != 0 || name.size() == pending.size() ||
+            name.find_first_not_of("0123456789", pending.size()) != name.npos) continue;
+        std::istringstream rows(ecm_io::read_file(file));
+        std::string raw;
+        while (std::getline(rows, raw)) {
+            Stage2Pending item;
+            if (!item.decode(raw)) return true;
+            if ((item.worker == target || item.line == task) && fs::equivalent(fs::u8path(item.worktodo), queue))
+                return true;
+        }
+    }
+    return false;
+}
+}
+
+bool pull_idle_task(const TaskPaths& paths, int worker, int skip, const std::vector<ecm_config::TomlLine>& lines,
+                    unsigned limit, const std::function<void(const Record&,uint64_t,uint64_t)>& validate,
+                    const QueueReport& report) {
+    if (skip == 2 || worker < 1 || !ecm_balance::configured(lines)) return false;
+    try {
+        const auto path = paths.worktodo.u8string();
+        const auto before = ecm_io::read_file(paths.worktodo);
+        std::istringstream in(before);
+        const ecm_balance::Snapshot snapshot(in, worker, skip);
+        if (snapshot.occupied) return false;
+        const auto plan = ecm_balance::plan(lines, paths.ini, paths.worktodo, snapshot.workers);
+        if (!plan.saves.count(worker)) return false;
+        struct Donor {
+            int id;
+            size_t count;
+            std::vector<std::string> candidates;
+        };
+        std::vector<Donor> donors;
+        std::map<fs::path, uint64_t> ready_prefix;
+        for (const auto& [from, rows] : snapshot.tasks) {
+            if (rows.size() < 2 || !plan.permits(from, worker)) continue;
+            Donor donor{from, 0, {}};
+            for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
+                try {
+                    const auto row = queue_fields(*it, 0);
+                    const auto save = absolute_from(plan.saves.at(from), row.task.save_name);
+                    if (!fs::exists(save) || row.count > UINT64_MAX - row.skip) continue;
+                    // A PART still waiting for the producer is not spare work.
+                    if (row.task.partial) {
+                        auto& ready = ready_prefix[save];
+                        if (ready < row.skip + row.count) {
+                            if (records(save, row.skip + row.count - 1, 1, 0,
+                                        EdwardsPreparation::ValidateOnly).empty()) continue;
+                            ready = row.skip + row.count;
+                        }
+                    }
+                    ++donor.count;
+                    if (snapshot.copies.at(*it) == 1) donor.candidates.push_back(*it);
+                } catch (const std::runtime_error&) {
+                    // Invalid or inaccessible input cannot count as a second task.
+                }
+            }
+            if (donor.count >= 2 && !donor.candidates.empty()) donors.push_back(std::move(donor));
+        }
+        std::stable_sort(donors.begin(), donors.end(), [](const Donor& a, const Donor& b) {
+            return a.count != b.count ? a.count > b.count : a.candidates.size() > b.candidates.size();
+        });
+        for (const auto& donor : donors) for (const auto& task : donor.candidates) {
+            if (stop_requests) return false;
+            const int from = donor.id;
+            try {
+                const auto q = queue_fields(task, limit);
+                if (!q.task.handoff_group.empty() || q.count > UINT64_MAX - q.skip) continue;
+                const auto save = absolute_from(paths.tmp, q.task.save_name);
+                if (!fs::exists(save) ||
+                    !ecm_io::same_file_resource(save, absolute_from(plan.saves.at(from), q.task.save_name))) continue;
+                const auto expected = q.task.modulus_from_save ? std::string{} : queue_modulus(q.task, nullptr);
+                const auto projection = q.task.project_cofactor ? expected : std::string{};
+                const auto records_in_save = records(save, q.skip, 1, limit, EdwardsPreparation::ValidateOnly, projection);
+                if (records_in_save.empty()) continue;
+                const auto& first = records_in_save.front();
+                if (!expected.empty() && expected != first.n) continue;
+                Big n;
+                if (mpz_set_str(n.z, first.n.c_str(), 16) ||
+                    !plan.permits(from, worker, mpz_sizeinbase(n.z, 2))) continue;
+                if (!q.task.partial && q.count > 1 && records(save, q.skip + q.count - 1, 1, limit,
+                                           EdwardsPreparation::ValidateOnly, projection).empty()) continue;
+                const auto ledger = ecm_handoff::Ledger::read(ecm_handoff::checkpoint_path(save));
+                // A paused consumer has released its live lease. Leave a range
+                // with committed progress in its original section as well.
+                const auto prior = ledger.curves.find(first.n);
+                if (prior != ledger.curves.end()) {
+                    const auto next = prior->second.upper_bound(q.skip);
+                    if (next != prior->second.end() && (!q.count || next->first - q.skip <= q.count)) continue;
+                }
+                if (!q.task.partial) {
+                    bool open = false;
+                    for (const auto& entry : ledger.producers) {
+                        const auto& p = entry.second;
+                        if (p.status == ecm_handoff::Status::Open && p.modulus == first.n &&
+                            q.skip < p.saved_start + p.saved_count && (!q.count || q.skip + q.count > p.saved_start))
+                            open = true;
+                    }
+                    if (open) continue;
+                }
+                if (validate) validate(first, q.task.n, q.b2);
+            } catch (const std::runtime_error&) {
+                // Missing/incomplete saves and unsupported inputs stay with their owner.
+                continue;
+            }
+            {
+                ecm_io::FileLock edit(path, ecm_io::FileLockDomain::QueueEdit);
+                ecm_queue::OwnerLease idle, active, pin;
+                if (!idle.try_acquire(path, from) && active.try_acquire(path, from, balance_active)) continue;
+                if (!reserve_row(pin, path, from, task)) continue;
+                poll_inherited_stop();
+                if (stop_requests) return false;
+                if (pending_delivery(paths.worktodo, worker, task)) continue;
+                if (!ecm_worktodo_move_stage2_locked(path, before, from, worker, task)) {
+                    // Another receiver may have taken only one of several spare
+                    // rows. Re-enter normal queue selection with a fresh view.
+                    return ecm_io::read_file(paths.worktodo) != before;
+                }
+            }
+            report("handoff_rebalance: from=" + std::to_string(from) + " to=" + std::to_string(worker) +
+                   " source_remaining=" + std::to_string(donor.count - 1), false);
+            return true;
+        }
+    } catch (const std::exception& e) {
+        report(std::string("WARNING: handoff_rebalance: ") + e.what(), true);
+    }
+    return false;
+}
+
 int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPaths &paths,const QueuePolicy &cfg,const TaskDefaults &defaults) {
     const auto &startup=worker_options;
     const auto &[cwd,ini,worktodo,finished,tmp,results,log,legacy_progress,progress_dir,explicit_results]=paths;
@@ -445,6 +601,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
     report(std::string(ecm_program::name)+" "+ecm_program::version+" ("+engine.name+")");
     QueueStopHandler control_guard;
     bool began=false;
+    const bool balance = queue && cfg.config && ecm_balance::configured(*cfg.config) &&
+                         !startup.dry && !startup.plan_only && !engine.direct_comparison;
     uint64_t completed=0,failed_tasks=0;
     std::string last_planned_task;
     std::set<std::string> waiting_handoffs;
@@ -474,6 +632,7 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         Options o=startup;
         fs::path save;
         std::string task_line,expected_n;
+        ecm_queue::OwnerLease row_claim, active;
         QueueSelection fields;
         std::vector<Record> plan;
         std::optional<SaveStamp> input_stamp;
@@ -496,14 +655,29 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         std::string_view b2_source=o.b2?"cli":defaults.b2?"config":o.auto_b2?"auto":"unset";
         if(queue) {
             std::string read_error;
-            const auto read = ecm_worktodo_read_next_line(worktodo.string(), o.worker,
-                {cfg.worktodo_priority, cfg.worktodo_skip}, WorktodoStage::Stage2,
-                task_line, read_error);
+            const auto read = [&] {
+                std::optional<ecm_io::FileLock> edit;
+                if (balance) edit.emplace(worktodo.u8string(), ecm_io::FileLockDomain::QueueEdit);
+                const auto result = ecm_worktodo_read_next_line(worktodo.string(), o.worker,
+                    {cfg.worktodo_priority, cfg.worktodo_skip}, WorktodoStage::Stage2, task_line, read_error);
+                if (balance && result == WorktodoReadResult::Task) {
+                    if (!reserve_row(row_claim, worktodo.u8string(), o.worker, task_line))
+                        throw std::runtime_error("Stage2 queue row already claimed");
+                    active.acquire(worktodo.u8string(), o.worker, balance_active);
+                }
+                return result;
+            }();
             if(read == WorktodoReadResult::Error)throw std::runtime_error(read_error);
             if(startup.dispatch_row &&
                (read != WorktodoReadResult::Task || fingerprint(task_line)!=*startup.dispatch_row))
                 return DispatchChanged;
-            if(read == WorktodoReadResult::Empty)break;
+            if(read == WorktodoReadResult::Empty) {
+                if (balance && pull_idle_task(paths, o.worker, cfg.worktodo_skip, *cfg.config, engine.input_max_bits,
+                    [&](const Record& r, uint64_t, uint64_t bound) {
+                        if (engine.validate) engine.validate(r, o.b2 ? o.b2 : bound ? bound : defaults.b2);
+                    }, report)) continue;
+                break;
+            }
         }
         const auto defer = [&](const char* reason) {
             report("stage2_handoff_wait: skip="+std::to_string(skip)+" count="+std::to_string(count)+" reason="+reason);

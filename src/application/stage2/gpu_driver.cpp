@@ -889,7 +889,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
         return 0;
     }
     return run_tasks(std::move(o),paths,
-                     {cfg.b2_ratio,cfg.worktodo_priority,cfg.worktodo_skip,cfg.finished,shared_output,s.prp_cf_auto},
+                     {cfg.b2_ratio,cfg.worktodo_priority,cfg.worktodo_skip,cfg.finished,shared_output,s.prp_cf_auto,&lines},
                      {s.b2,s.arena,s.owner_mb});
 }
 
