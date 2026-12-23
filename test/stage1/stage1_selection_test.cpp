@@ -143,6 +143,87 @@ int main() {
     require(parse_cpu_implementation_policy("auto[]", selection) && choose(12511) == CpuImplementation::IfmaSimd,
             "empty brackets must select automatic execution at any width");
 
+    // simd_ibdwt explicit & slice policy tests
+    require(parse_cpu_implementation_policy("simd_ibdwt", selection) &&
+                selection.cpu_implementation == CpuImplementation::SimdIbdwt &&
+                selection.cpu_implementation_rules.empty(),
+            "explicit simd_ibdwt must select SimdIbdwt");
+    require(parse_cpu_implementation_policy("simd_ibdwt[:9700], gwnum[9700:], auto[]", selection) &&
+                selection.cpu_implementation_rules.size() == 3 &&
+                selection.cpu_implementation_rules[0].implementation == CpuImplementation::SimdIbdwt &&
+                selection.cpu_implementation_rules[0].first_bit == 1 &&
+                selection.cpu_implementation_rules[0].end_bit == 9700,
+            "simd_ibdwt slice policy must parse bounds and preserve order");
+    {
+        Selection ed_sel = selection;
+        ed_sel.curve = CurveModel::Edwards;
+        CpuImplementationCapabilities cap_ok{true, true, true, true, []() -> const char* { return nullptr; }, true, 5003};
+        std::string decisions;
+        require(resolve_cpu_implementation_policy(ed_sel, 5003, 8, cap_ok, decisions) == CpuImplementation::SimdIbdwt,
+                "simd_ibdwt slice must match Edwards on eligible Mersenne modulus");
+        require(resolve_cpu_implementation_policy(ed_sel, 12511, 8, cap_ok, decisions) == CpuImplementation::Gwnum,
+                "widths at or above stop must advance to the next slice");
+        CpuImplementationCapabilities cap_non_mersenne = cap_ok;
+        cap_non_mersenne.ibdwt_mersenne_bits = 0;
+        require(resolve_cpu_implementation_policy(ed_sel, 5003, 8, cap_non_mersenne, decisions) == CpuImplementation::IfmaSimd,
+                "non-Mersenne input must skip simd_ibdwt slice and fall through to auto[]");
+        Selection mont_sel = selection;
+        mont_sel.curve = CurveModel::Montgomery;
+        require(resolve_cpu_implementation_policy(mont_sel, 5003, 8, cap_ok, decisions) == CpuImplementation::IfmaSimd,
+                "Montgomery curve must skip simd_ibdwt slice and fall through to auto[]");
+    }
+
+    // auto default routing with SimdIbdwt capabilities (AVX-512+IFMA and AVX2-without-IFMA)
+    {
+        Selection auto_ed{};
+        auto_ed.target = ExecutionTarget::Cpu;
+        auto_ed.curve = CurveModel::Edwards;
+        auto_ed.cpu_implementation = CpuImplementation::Auto;
+
+        // AVX-512 + IFMA CPU (8-lane IBDWT)
+        CpuImplementationCapabilities cap_avx512{
+            true, true, true, true, []() -> const char* { return nullptr; }, true, 521, 8};
+        require(resolve_cpu_implementation(auto_ed, 521, 8, cap_avx512) == CpuImplementation::IfmaSimd,
+                "auto on IFMA CPU below 768 bits must keep IfmaSimd");
+        cap_avx512.ibdwt_mersenne_bits = 919;
+        require(resolve_cpu_implementation(auto_ed, 919, 7, cap_avx512) == CpuImplementation::GmpScalar,
+                "auto below lane threshold within fixed width must keep GmpScalar");
+        require(resolve_cpu_implementation(auto_ed, 919, 8, cap_avx512) == CpuImplementation::SimdIbdwt,
+                "auto on IFMA CPU at >=768 bits with full batch must select SimdIbdwt");
+        cap_avx512.ibdwt_mersenne_bits = 14401;
+        require(resolve_cpu_implementation(auto_ed, 14401, 1, cap_avx512) == CpuImplementation::SimdIbdwt,
+                "auto above 10240 bits on eligible Mersenne Edwards must select SimdIbdwt even for 1 curve");
+        auto_ed.simd_reduction = SimdReduction::MersenneFold;
+        cap_avx512.ibdwt_mersenne_bits = 5003;
+        require(resolve_cpu_implementation(auto_ed, 5003, 8, cap_avx512) == CpuImplementation::IfmaSimd,
+                "explicit SIMD reduction must bypass SimdIbdwt in auto mode");
+        auto_ed.simd_reduction = SimdReduction::Auto;
+        cap_avx512.ibdwt_mersenne_bits = 0;
+        require(resolve_cpu_implementation(auto_ed, 5003, 8, cap_avx512) == CpuImplementation::IfmaSimd,
+                "non-Mersenne auto must fall back to IfmaSimd");
+
+        // AVX2-only CPU (no IFMA, 4-lane IBDWT)
+        CpuImplementationCapabilities cap_avx2{
+            false, true, false, true, []() -> const char* { return nullptr; }, true, 251, 4};
+        require(resolve_cpu_implementation(auto_ed, 251, 3, cap_avx2) == CpuImplementation::GmpScalar,
+                "AVX2-only auto below 4 curves within fixed width must keep GmpScalar");
+        require(resolve_cpu_implementation(auto_ed, 251, 4, cap_avx2) == CpuImplementation::SimdIbdwt,
+                "AVX2-only auto at >=4 curves must select SimdIbdwt even below 768 bits");
+        cap_avx2.ibdwt_mersenne_bits = 14401;
+        require(resolve_cpu_implementation(auto_ed, 14401, 1, cap_avx2) == CpuImplementation::SimdIbdwt,
+                "AVX2-only wide Mersenne Edwards auto must select SimdIbdwt");
+        cap_avx2.ibdwt_mersenne_bits = 0;
+        require(!resolve_cpu_implementation(auto_ed, 14401, 4, cap_avx2),
+                "AVX2-only wide non-Mersenne auto must still report unavailable");
+
+        // Montgomery must never auto-route to SimdIbdwt
+        Selection auto_mont = auto_ed;
+        auto_mont.curve = CurveModel::Montgomery;
+        cap_avx512.ibdwt_mersenne_bits = 5003;
+        require(resolve_cpu_implementation(auto_mont, 5003, 8, cap_avx512) == CpuImplementation::IfmaSimd,
+                "Montgomery auto must never select SimdIbdwt");
+    }
+
     require(parse_gpu_algorithm_policy("NTT[ 16384: ], CgBn[:], thread[:1025]", selection) &&
                 selection.gpu_algorithm_rules.size() == 3 &&
                 selection.gpu_algorithm_rules[0].algorithm == GpuAlgorithm::Ntt &&

@@ -80,7 +80,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage1","curve","string","[mont|ed|empty]","stage1","curve","",false},
     {"stage1","stage1_backend","string","[auto|cuda|opencl]","stage1","stage1_gpu_backend","",false},
     {"stage1","target","string","[cpu|gpu|npu]","stage1","target","",false},
-    {"stage1","impl","string","[auto|simd|scalar|gwnum|slice list|empty]","stage1","cpu_implementation","",false},
+    {"stage1","impl","string","[auto|simd|scalar|gwnum|simd_ibdwt|slice list|empty]","stage1","cpu_implementation","",false},
     {"stage1","reduction","string","[auto|montgomery|mersenne-fold]","stage1","cpu_simd_reduction","",false},
     {"stage1","cpu_mont_chain","string","[ladder|prac]","stage1","cpu_montgomery_chain","",false},
     {"stage1","cpu_prac_search","int","[1..50]","stage1","cpu_prac_search","",false},

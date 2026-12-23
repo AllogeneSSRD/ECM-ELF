@@ -99,17 +99,17 @@ Type 74 的 128K 非混合长度和 M19561309 的 384K Good–Thomas 形状均�
 
 ## Stage1 NTT 与 CGBN 和 Prime95 对比
 
-主图图例按 RTX 4070 Ti、RTX 4060 Laptop、Prime95 排列。4070 Ti 的 NTT 用绿色，ECM-ELF CGBN 用蓝色。4060 Laptop 的 NTT 实线用红色，历史 NTT 用渐浅的紫色虚线，ECM-ELF CGBN 用橙色。Prime95 为黑色。Edwards 图的两条 NTT 实线均为 0.76.9 生产实测，从 107 位覆盖到 5,242,877 位。Montgomery 图的 NTT 实线取自 0.63.17。两组主图共用同一组 GMP-ECM CGBN PARAM3 参考，以空心三角和点线表示。横轴为实际算术位宽，纵轴为折算到 B1=1,000,000 的秒／曲线。每张图左侧放大 16500 位以内的范围，右侧覆盖该图全部采样位宽。
+主图图例按 RTX 4070 Ti、RTX 4060 Laptop、Prime95 排列；Edwards 主图另附 Ryzen AI 9 HX 370 单核 CPU `simd_ibdwt`（青绿色实线为 AVX-512 八曲线，虚线为 AVX2 四曲线）。4070 Ti 的 NTT 用绿色，ECM-ELF CGBN 用蓝色。4060 Laptop 的 NTT 实线用红色，历史 NTT 用渐浅的紫色虚线，ECM-ELF CGBN 用橙色。Prime95 为黑色。Edwards 图的两条 NTT 实线均为 0.76.9 生产实测，从 107 位覆盖到 5,242,877 位。Montgomery 图的 NTT 实线取自 0.63.17。两组主图共用同一组 GMP-ECM CGBN PARAM3 参考，以空心三角和点线表示。横轴为实际算术位宽，纵轴为折算到 B1=1,000,000 的秒／曲线。每张图左侧放大 16500 位以内的范围，右侧覆盖该图全部采样位宽。
 
 ### Edwards
 
-Edwards 主图的 NTT 图例按版本从新到旧排列。4060 Laptop 的历史系列显示到 0.62.2。
+Edwards 主图的 NTT 图例按版本从新到旧排列。4060 Laptop 的历史系列显示到 0.62.2。CPU `simd_ibdwt` 覆盖 61–19,937 位共 35 个完整梅森指数，单核绑定逻辑 CPU 7，取纯主循环中位数，详表与同核对照组见 [CPU simd_ibdwt 20K 单核基准](#cpu-simd_ibdwt-20k-单核基准)。
 
-![Edwards Stage1 的 NTT、ECM-ELF CGBN、GMP-ECM PARAM3 和 Prime95 秒每曲线对比，对数坐标](attachments/stage1-ed-4070ti-measured-log.png)
+![Edwards Stage1 的 NTT、ECM-ELF CGBN、GMP-ECM PARAM3、Prime95 与 CPU simd_ibdwt 秒每曲线对比，对数坐标](attachments/stage1-ed-4070ti-measured-log.png)
 
 ![Edwards Stage1 的相同数据，线性坐标](attachments/stage1-ed-4070ti-measured-linear.png)
 
-两张 Edwards 主图共用一份绘图 CSV。0.76.9 的两条实线分别读取 4070 Ti 的 `gpu0/final-summary.json` 和 4060 Laptop 的 `gpu1/summary.json`。4070 Ti 的 0.73.13 虚线读取全位宽生产复测的 `full-matrix/summary.json`。其余系列从旧版 Edwards 对比 CSV 读入。 [0.76.9 4070 Ti](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/gpu0/final-summary.json) · [0.76.9 4060 Laptop](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/gpu1/summary.json) · [0.73.13 4070 Ti](../../data/stage1/ntt_rtx4070ti_0.73.13/full-matrix/summary.json) · [旧版对比 CSV](../../data/figures/stage1_prime95_mont_wide_20261117/ed/comparison.csv) · [当前绘图 CSV](../../data/figures/stage1_dual_production_20261128/comparison.csv) · [双卡 Edwards 绘图入口](../../tools/bench/stage1/plot_ntt_cgbn_prime95_edwards.py)
+两张 Edwards 主图共用一份绘图 CSV。0.76.9 的两条实线分别读取 4070 Ti 的 `gpu0/final-summary.json` 和 4060 Laptop 的 `gpu1/summary.json`。4070 Ti 的 0.73.13 虚线读取全位宽生产复测的 `full-matrix/summary.json`。CPU `simd_ibdwt` 读取核心 7 基准的 `summary.json`。其余系列从旧版 Edwards 对比 CSV 读入。 [0.76.9 4070 Ti](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/gpu0/final-summary.json) · [0.76.9 4060 Laptop](../../data/stage1/ntt_rtx4070ti-rtx4060laptop_0.76.9/gpu1/summary.json) · [0.73.13 4070 Ti](../../data/stage1/ntt_rtx4070ti_0.73.13/full-matrix/summary.json) · [CPU simd_ibdwt 核心 7](../../data/experiments/stage1_cpu_simd_ibdwt_20k_core7/summary.json) · [旧版对比 CSV](../../data/figures/stage1_prime95_mont_wide_20261117/ed/comparison.csv) · [当前绘图 CSV](../../data/figures/stage1_dual_production_20261128/comparison.csv) · [双卡 Edwards 绘图入口](../../tools/bench/stage1/plot_ntt_cgbn_prime95_edwards.py)
 
 在 0.63.17 基准中，M16319 的完整模数使用 1024 点加权 NTT 和原生 2XY NAF w12。RTX 4070 Ti 以 120 条曲线测得 **1.20 秒／曲线**，RTX 4060 Laptop 以 128 条测得 **3.78 秒／曲线**。同指数的 16272 位余因子用 0.63.7 CGBN NAF w12 分别为 1.37 和 5.77 秒／曲线，Prime95 单核参考为 11.65 秒／曲线。
 
@@ -1192,6 +1192,77 @@ python tools/bench/analyze_prime95_stage1.py --cpu-ghz 4.0 `
 TPB128，批量 `C=2×SM数×(TPB/TPI)`：4070 Ti（60 SM）为 3840/1920/960/480，4060 Laptop（24 SM）为 1536/768/384/192，分别对应 TPI4/8/16/32。独立配置、工作行及生成计划位于 `data/experiments/stage1_gpu_tpi_2blocks_sm_20261024/{rtx4070ti,rtx4060_laptop}/`；当前 GPU 测量覆盖与计时限制以[本页完整矩阵](#rtx4070-ti-全范围-stage1-对比)为准。生成只查询程序/设备元数据，不启动 ECM 计算；原始日志与结果不进入公共 Git。
 
 ## CPU Stage1 算术对照
+
+### CPU simd_ibdwt 20K 单核基准
+
+在 Ryzen AI 9 HX 370（Windows，单核绑定逻辑 CPU 7）的 35 档 `< 20K` 位完整梅森数 Edwards 基准中，**`simd_ibdwt`（AVX-512，8 曲线/批）纯主循环吞吐在 `M919` 与 `M1279–M19937` 全面领先同核 `ifma`（1.13×–10.44×，中位数 2.63×），在 `M61–M9689` 全部 26 档领先同核 `gwnum` 31.6（1.06×–111.69×，中位数 2.97×）**。`M10267–M19937` 区间两者按 FFT 台阶交替领先（0.76×–1.36×，中位数 0.99×）：`gwnum` 在 `simd_ibdwt` 刚跨入 `768`/`1024` 点台阶的下沿（`M10267`、`M16001`、`M16319`）领先 14%–24%，`simd_ibdwt` 在台阶上沿（`M14401`、`M17807–M19937`）领先 10%–36%。同核 `simd_ibdwt` AVX2+FMA（4 曲线/批）耗时为 AVX-512 的 1.08×–1.66×（中位数 1.18×），在 `M61–M9689` 及 `M14401`、`M19937` 亦快于同核 `gwnum`。本节作为 `simd_ibdwt` 初始实现的性能基线，供后续优化轮次对照。
+
+![CPU Edwards 20K 单核 simd_ibdwt、IFMA、GWNUM、GMP 标量与 Prime95／GPU NTT 参考对比，对数坐标](attachments/stage1-ed-cpu-simd-ibdwt-20k-log.png)
+
+![CPU Edwards 20K 单核相同数据的线性坐标对比（纵轴放大至 0–20 秒每曲线）](attachments/stage1-ed-cpu-simd-ibdwt-20k-linear.png)
+
+#### 适用范围与边界
+
+- **实现范围**：仅覆盖无扭曲 Edwards（$a=+1$）Stage 1，支持 13–65536 位的完整梅森数及经验证梅森余因子（$p\le \lfloor 1.5\cdot\mathrm{bitlen}(N)\rfloor$）；需 AVX2+FMA（4 曲线/批）或 AVX-512F/DQ（8 曲线/批）。长度表采用平滑实长度 $N=2m\cdot 2^a$（$m\in\{1,3\}$），运行期舍入误差越界（$\ge 0.25$）时自动升档重试。架构与 `auto` 路由规则见 [Stage1 架构](../architecture/STAGE1.md#cpu-模算术与点运算)。
+- **路由验证**：本机核心 7 上 `ifma` 在 `M61–M521`（及刚升入 64 点 FFT 的 `M1009`）领先 `simd_ibdwt` AVX-512，`M919` 与 `M1279` 起由 `simd_ibdwt` 持续领先，与 `auto` 在支持 IFMA 处理器上 `768` 位起切入 `simd_ibdwt` 的策略一致。
+- **未验证范围**：20,000–65,536 位实测吞吐、多核并行扩展（4 大核 / SMT / 混合核）、非 Zen 5 处理器（Intel / Zen 3 / Zen 4）及梅森余因子专项吞吐尚未纳入本轮矩阵。
+
+#### 35 档主循环基准（逻辑 CPU 7，折算至 B1 = 1,000,000）
+
+下表各列均为纯 Stage 1 主循环中位数，按活跃曲线数与 `1,000,000 / B1` 折算为秒／曲线（越低越快）。`GMP 标量` 在 `M10267` 超过 10240 位固定宽度上限后退回 `mpz` 二进制点乘（表值取缓存后进程墙钟）；`Prime95 4 GHz` 取自上方 Edwards 主图参考 CSV（无样本档位记 `—`）。同档 `simd_ibdwt` 进程端到端墙钟（含曲线构造、字典与存档）另保存在实验 CSV，不与主循环耗时相加。
+
+| 指数 | FFT | w | simd_ibdwt AVX-512 | simd_ibdwt AVX2 | IFMA | GWNUM 31.6 | GMP 标量 | Prime95 4 GHz | 512 vs GWNUM | 512 vs IFMA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| M61 | 8 | 10 | 0.0687 | 0.1015 | 0.0336 | 7.6759 | 0.2669 | 4.0124 | 111.69× | 0.49× |
+| M107 | 8 | 10 | 0.0619 | 0.1016 | 0.0505 | 6.7481 | 0.2469 | — | 109.07× | 0.82× |
+| M127 | 8 | 10 | 0.0618 | 0.1027 | 0.0483 | 6.0311 | 0.2429 | 4.5258 | 97.66× | 0.78× |
+| M233 | 16 | 10 | 0.1182 | 0.1551 | 0.0732 | 7.5818 | 0.3947 | — | 64.13× | 0.62× |
+| M251 | 16 | 10 | 0.1173 | 0.1595 | 0.0712 | 6.3136 | 0.4070 | 5.6680 | 53.81× | 0.61× |
+| M461 | 24 | 10 | 0.1733 | 0.2704 | 0.1556 | 1.8986 | 0.7562 | — | 10.95× | 0.90× |
+| M503 | 32 | 10 | 0.2345 | 0.3147 | 0.1848 | 2.0301 | 0.7126 | 2.1640 | 8.66× | 0.79× |
+| M521 | 32 | 10 | 0.2352 | 0.3245 | 0.1949 | 1.9368 | 0.8605 | 1.8333 | 8.24× | 0.83× |
+| M919 | 48 | 10 | 0.3447 | 0.4848 | 0.3911 | 3.3554 | 1.6030 | — | 9.73× | 1.13× |
+| M1009 | 64 | 10 | 0.5010 | 0.6070 | 0.4413 | 3.0663 | 1.9798 | 3.4810 | 6.12× | 0.88× |
+| M1279 | 64 | 10 | 0.4944 | 0.6068 | 0.6222 | 2.7357 | 2.6148 | 2.6360 | 5.53× | 1.26× |
+| M1789 | 96 | 10 | 0.7618 | 0.9168 | 1.0450 | 2.8031 | 3.9684 | — | 3.68× | 1.37× |
+| M2003 | 128 | 10 | 1.0995 | 1.2948 | 1.2898 | 3.2502 | 5.3654 | 3.3230 | 2.96× | 1.17× |
+| M2539 | 128 | 10 | 1.1029 | 1.3121 | 1.9206 | 3.2833 | 7.5084 | 2.5710 | 2.98× | 1.74× |
+| M3001 | 192 | 10 | 1.7230 | 2.0450 | 2.5281 | 4.4224 | 9.2234 | 4.8780 | 2.57× | 1.47× |
+| M3391 | 192 | 10 | 1.7984 | 2.0397 | 3.4713 | 4.4165 | 11.4518 | — | 2.46× | 1.93× |
+| M4001 | 256 | 10 | 2.3887 | 2.9238 | 4.5107 | 4.3675 | 15.2414 | 4.4740 | 1.83× | 1.89× |
+| M4003 | 256 | 10 | 2.3815 | 2.8654 | 4.0781 | 4.1536 | 16.3198 | 3.7990 | 1.74× | 1.71× |
+| M5003 | 256 | 10 | 2.3946 | 2.8537 | 6.3026 | 4.1420 | 22.7795 | 4.7770 | 1.73× | 2.63× |
+| M6011 | 384 | 9 | 3.9438 | 4.4420 | 8.9921 | 5.8785 | 29.8657 | 5.9290 | 1.49× | 2.28× |
+| M6653 | 384 | 9 | 3.8973 | 4.4287 | 11.0483 | 5.8246 | 33.1605 | — | 1.49× | 2.83× |
+| M7001 | 384 | 9 | 3.9469 | 4.4710 | 10.4697 | 5.8480 | 41.2191 | 5.9710 | 1.48× | 2.65× |
+| M8011 | 512 | 9 | 5.5454 | 6.3029 | 15.0074 | 5.9550 | 44.7833 | 5.9210 | 1.07× | 2.71× |
+| M8191 | 512 | 9 | 5.5415 | 6.3662 | 13.5170 | 5.8617 | 46.5936 | 5.2587 | 1.06× | 2.44× |
+| M9239 | 512 | 9 | 5.5533 | 6.3359 | 16.9205 | 7.3333 | 59.3789 | — | 1.32× | 3.05× |
+| M9689 | 512 | 9 | 5.5047 | 6.2945 | 16.9109 | 7.3122 | 63.9534 | — | 1.33× | 3.07× |
+| M10267 | 768 | 8 | 9.2875 | 10.2240 | 20.2954 | 7.0637 | 553.2510 | 7.2790 | 0.76× | 2.19× |
+| M11987 | 768 | 8 | 9.2951 | 10.1183 | 26.9696 | 9.1982 | — | — | 0.99× | 2.90× |
+| M12511 | 768 | 8 | 9.2517 | 10.1889 | 26.4648 | 8.9320 | — | 10.1460 | 0.97× | 2.86× |
+| M14401 | 768 | 8 | 9.4923 | 10.2053 | 33.6034 | 10.4317 | — | 10.8460 | 1.10× | 3.54× |
+| M16001 | 1024 | 8 | 12.2460 | 14.1979 | 39.8471 | 10.5954 | — | 9.6230 | 0.87× | 3.25× |
+| M16319 | 1024 | 8 | 12.0600 | 14.0634 | 41.4612 | 10.3123 | — | 11.6490 | 0.86× | 3.44× |
+| M17807 | 1024 | 8 | 12.0240 | 13.9090 | 69.6271 | 13.4548 | — | — | 1.12× | 5.79× |
+| M18959 | 1024 | 8 | 12.0059 | 14.1873 | 79.0301 | 13.2749 | — | — | 1.11× | 6.58× |
+| M19937 | 1024 | 8 | 12.0331 | 14.0929 | 125.5823 | 16.3119 | — | — | 1.36× | 10.44× |
+
+#### 条件、计时口径与复现
+
+- **环境与构建**：Windows x64、AMD Ryzen AI 9 HX 370（默认功耗与频率管理，未独立采样瞬时频率与功耗），单 worker 绑定逻辑 CPU 7（`--cpu-threads 1 --affinity 7`）。本机 OpenCL/CPU Release 构建（ECM-ELF `0.102.2`，MSVC 14.51，GMP 6.3.0 Zen3），`ecm.exe` SHA-256 前缀 `f9868284f57e`，`gwnum.dll` SHA-256 前缀 `d1433199482e`。
+- **采样点与样本数**：覆盖 Edwards 主图 `Prime95`、`NTT 0.76.9` 与 `0.82.1_types` 在 20,000 位以下的全部 35 个完整梅森指数（`M61–M19937`）。每档每后端起跑 2 个独立进程（`sigma = 20260922`、`20261922`；若建表命中极小因子则递增 1000 重试以保持完整批次测量），关闭周期检查点（`--ckpt 0`），按位宽使用阶梯 $B_1$ 使单批主循环落在约 1–3 秒区间；折线取中位数，阴影为两次样本的最小至最大值。两轮相对偏差中位数：`simd_ibdwt` AVX-512 为 0.70%、AVX2 为 1.45%、`gwnum` 为 2.67%、`ifma` 为 3.45%、`scalar` 为 6.75%。
+- **计时边界**：`simd_ibdwt`、`ifma` 与 `scalar`（$\le 10240$ 位）通过 `ECM_EDWARDS_NAF_TIMING=1` 采集纯标量乘主循环时间（`cpu_loop_seconds`），`gwnum` 采集日志中的纯主循环 `cpu_stage1_loop` `worker_seconds`；曲线构造、指数与 NAF 准备、字典构建、最终投影 GCD 及存档均排除在主循环外。完整进程端到端墙钟（预热隔离缓存后）单独记录于原始 JSON 与 CSV，不与主循环耗时叠加。
+- **证据与脚本**：原始摘要与矩阵见 `data/experiments/stage1_cpu_simd_ibdwt_20k_core7/`（`summary.json`、`matrix_20k_core7.csv`），图表与绘图 CSV 见 `data/figures/stage1_cpu_simd_ibdwt_20k/`。[基准采集脚本](../../tools/bench/stage1/bench_cpu_simd_ibdwt_20k.py) · [绘图脚本](../../tools/bench/stage1/plot_cpu_simd_ibdwt_20k.py)
+
+```powershell
+python -B tools/bench/stage1/bench_cpu_simd_ibdwt_20k.py --affinity 7 `
+  --output data/experiments/stage1_cpu_simd_ibdwt_20k_core7
+python -B tools/bench/stage1/plot_cpu_simd_ibdwt_20k.py `
+  --summary data/experiments/stage1_cpu_simd_ibdwt_20k_core7/summary.json `
+  --output data/figures/stage1_cpu_simd_ibdwt_20k
+```
 
 ### CPU GWNUM Edwards 单核吞吐
 

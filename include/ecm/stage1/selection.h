@@ -10,7 +10,7 @@ namespace ecm_stage1 {
 
 enum class CurveModel { Montgomery, Edwards };
 enum class ExecutionTarget { Cpu, Gpu, Npu };
-enum class CpuImplementation { Auto = 0, IfmaSimd = 1, GmpScalar = 2, Gwnum = 3 };
+enum class CpuImplementation { Auto = 0, IfmaSimd = 1, GmpScalar = 2, Gwnum = 3, SimdIbdwt = 4 };
 enum class SimdReduction { Auto = 0, Montgomery = 1, MersenneFold = 2 };
 enum class CpuMontgomeryChain { Ladder, Prac };
 enum class GpuAlgorithm { Cgbn = 1, Ntt = 2, Thread = 3, Param3 = 4 };
@@ -54,16 +54,22 @@ bool parse_gpu_algorithm(std::string_view,GpuAlgorithm &);
 bool parse_gpu_algorithm_policy(std::string_view, Selection&);
 const char* gpu_algorithm_name(GpuAlgorithm);
 bool parse_scalar_construction(std::string_view,ScalarConstruction &);
-std::optional<CpuImplementation> resolve_cpu_implementation(
-    const Selection&, std::size_t modulus_bits, std::uint32_t curves, bool has_ifma);
 using GwnumProbe = const char* (*)(); // Null result means the DLL is usable.
 struct CpuImplementationCapabilities {
-    bool has_ifma;
-    bool odd_modulus;
-    bool mersenne_fold;
-    bool prac_bound;
-    GwnumProbe gwnum;
+    bool has_ifma = false;
+    bool odd_modulus = false;
+    bool mersenne_fold = false;
+    bool prac_bound = false;
+    GwnumProbe gwnum = nullptr;
+    bool has_ibdwt_isa = false;
+    uint32_t ibdwt_mersenne_bits = 0;
+    uint32_t ibdwt_lanes = 0;
 };
+std::optional<CpuImplementation> resolve_cpu_implementation(
+    const Selection&, std::size_t modulus_bits, std::uint32_t curves, bool has_ifma);
+std::optional<CpuImplementation> resolve_cpu_implementation(
+    const Selection&, std::size_t modulus_bits, std::uint32_t curves,
+    const CpuImplementationCapabilities&);
 std::optional<CpuImplementation> resolve_cpu_implementation_policy(
     const Selection&, std::size_t modulus_bits, std::uint32_t curves,
     const CpuImplementationCapabilities&, std::string& decisions);

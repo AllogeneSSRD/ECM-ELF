@@ -298,13 +298,21 @@ static CheckpointIdentity checkpoint_identity(const Stage1Request& request,
         if (!edwards && selection.cpu_montgomery_chain == CpuMontgomeryChain::Prac)
             identity += "|prac-v1";
         else if (selection.cpu_implementation == CpuImplementation::Gwnum ||
-                 selection.cpu_implementation == CpuImplementation::GmpScalar) {
-            // Both scalar engines use the same ordinary-domain CPU ladder
-            // or the same Edwards NAF sequence and saved window.
-            const auto other = selection.cpu_implementation == CpuImplementation::Gwnum
-                ? CpuImplementation::GmpScalar : CpuImplementation::Gwnum;
-            key.compatible.push_back(identity.substr(0, identity.size() - implementation.size()) +
-                                     "|" + std::to_string(int(other)));
+                 selection.cpu_implementation == CpuImplementation::GmpScalar ||
+                 (edwards && selection.cpu_implementation == CpuImplementation::SimdIbdwt)) {
+            // All ordinary-domain Edwards NAF / Montgomery ladder CPU engines share
+            // the same checkpoint coordinate and cursor representation.
+            const auto prefix = identity.substr(0, identity.size() - implementation.size());
+            const CpuImplementation peers[] = {
+                CpuImplementation::GmpScalar,
+                CpuImplementation::Gwnum,
+                CpuImplementation::SimdIbdwt,
+            };
+            for (const auto peer : peers) {
+                if (peer == selection.cpu_implementation) continue;
+                if (!edwards && peer == CpuImplementation::SimdIbdwt) continue;
+                key.compatible.push_back(prefix + "|" + std::to_string(int(peer)));
+            }
         }
     } else if (selection.gpu_algorithm == GpuAlgorithm::Ntt) {
         const auto p = ntt_arithmetic_bits(request.modulus, request.options);

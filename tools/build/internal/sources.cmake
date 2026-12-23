@@ -37,7 +37,12 @@ set(ECM_STAGE1_COMMON_SOURCES
     src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
     src/io/prime95_save.cpp
     src/cpu/stage1/edwards/simd_edwards.cpp
+    src/cpu/stage1/edwards/ibdwt_edwards.cpp
     src/cpu/arithmetic/ifma/modular_ifma.cpp
+    src/cpu/arithmetic/ibdwt/ibdwt_plan.cpp
+    src/cpu/arithmetic/ibdwt/ibdwt_dispatch.cpp
+    src/cpu/arithmetic/ibdwt/ibdwt_avx2.cpp
+    src/cpu/arithmetic/ibdwt/ibdwt_avx512.cpp
     src/cpu/stage1/montgomery/ecm_mont_cpu.cpp
     src/cpu/gwnum/gwnum_curve.cpp
     src/cpu/stage1/montgomery/simd_mont_curve.cpp

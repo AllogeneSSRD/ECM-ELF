@@ -184,6 +184,9 @@ foreach(_source include/ecm/io/results.h src/io/json.h src/io/prp_assignment.h
                 src/common/stage1/execution.h src/platform/generated/configuration_defaults.h
                 src/common/stage1/edwards/memory.h src/cuda/stage1/edwards/memory.h
                 src/cpu/stage1/edwards/ecm_edwards_cpu.h src/cpu/stage1/edwards/simd_edwards.h
+                src/cpu/stage1/edwards/ibdwt_edwards.h
+                src/cpu/arithmetic/ibdwt/ibdwt_plan.h src/cpu/arithmetic/ibdwt/ibdwt_dispatch.h
+                src/cpu/arithmetic/ibdwt/ibdwt_simd_traits.h src/cpu/arithmetic/ibdwt/ibdwt_kernel_impl.inl
                 src/opencl/stage1/montgomery/workflow.cpp
                 src/common/stage1/ntt/batches.cpp src/common/stage1/ntt/snapshot.h
                 src/opencl/stage1/ntt/workflow.cpp src/opencl/stage1/ntt/point.cpp
@@ -344,11 +347,18 @@ ecm_track_nmake_host_dependencies(ecm)
 if(MSVC)
     set_source_files_properties(src/cpu/stage1/edwards/simd_edwards.cpp src/cpu/arithmetic/ifma/modular_ifma.cpp
         src/cpu/stage1/montgomery/simd_mont_curve.cpp
+        src/cpu/arithmetic/ibdwt/ibdwt_avx512.cpp
         PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+    set_source_files_properties(src/cpu/arithmetic/ibdwt/ibdwt_avx2.cpp
+        PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
 else()
     set_source_files_properties(src/cpu/stage1/edwards/simd_edwards.cpp src/cpu/arithmetic/ifma/modular_ifma.cpp
         src/cpu/stage1/montgomery/simd_mont_curve.cpp
         PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512ifma;-mavx512dq")
+    set_source_files_properties(src/cpu/arithmetic/ibdwt/ibdwt_avx512.cpp
+        PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mfma")
+    set_source_files_properties(src/cpu/arithmetic/ibdwt/ibdwt_avx2.cpp
+        PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
 endif()
 
 target_include_directories(ecm PRIVATE

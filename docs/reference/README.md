@@ -22,6 +22,7 @@
 - [梅森余因子 PRP-CF](MERSENNE_PRP_CF.md)推导 Type 5 判据，对照 Prime95、PRPLL、PrMers 和 Mlucas，附离线复算与本地接入方案。
 - [素性证明工具与 Windows 部署](PRIMALITY_PROVING_WINDOWS.md)比较 Primo、CM fastECPP、PARI/GP 和 FLINT，附 WSL2 构建、续算及证书交叉验证样例。
 - [avx-ecm AVX-512](AVX_ECM.md)：Suyama PARAM0、PRAC、52/32 位向量算术和梅森归约分派。
+- [mersenne-avx-ecm（Rust SIMD Stage 1 + FLINT EDS-BGS）](MERSENNE_AVX_ECM.md)：跨曲线 `fearless_simd` Edwards `w`-NAF 与 20,000 位内 Zen 5 大核性能矩阵及同风格折线图。
 - [BOINC 图形与屏保机制](BOINC_GRAPHICS.html)：独立图形进程、状态通信、按需采样及 SETI/Rosetta/Einstein 的画面语义；固定第三方参考，不表示本项目已实现。
 - [ELYTerminal 桌宠行为](ELY_PET_BEHAVIOR.md)：固定版本的情绪、微动作时间表、点击及睡眠条件，区分上游矢量动作与图集适配。
 - [GPUOWL NTT](GPUOWL_NTT.md)：保留 `DEV_GPUOWL_NTT_NOTES.md` §§1–10 的域运算、IBDWT、twiddle、CRT、carry 与源码索引。
@@ -40,6 +41,7 @@
 
 ## 整数算术与映射
 
+- [BPW 与浮点 FFT 的精度上限](BPW.md)解释每字位数与变换长度的关系，对照 mersenne-avx-ecm、gwnum 和 PRPLL 的容量与舍入误差检查，附 43 档梅森指数表。
 - [Goldilocks 与梅森算术](GOLDILOCKS_ARITHMETIC.md)：任意128-bit归约证明、PTX进位链、逆长度缩放和 Montgomery 旋转。
 - [Tensor NTT 数学](TENSOR_NTT_MATH.md)：byte MMA、132-bit重构、算术和容量公式。
 - [协作乘法](COOPERATIVE_MULTIPLICATION.md)：Karatsuba 分解、协作布局与算术条数。

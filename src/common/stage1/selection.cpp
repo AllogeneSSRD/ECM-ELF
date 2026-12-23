@@ -37,6 +37,7 @@ bool parse_cpu_implementation(std::string_view value, CpuImplementation &out) {
     else if (v == "simd") out = CpuImplementation::IfmaSimd;
     else if (v == "scalar") out = CpuImplementation::GmpScalar;
     else if (v == "gwnum") out = CpuImplementation::Gwnum;
+    else if (v == "simd_ibdwt") out = CpuImplementation::SimdIbdwt;
     else return false;
     return true;
 }
@@ -78,25 +79,51 @@ bool parse_cpu_implementation_policy(std::string_view value, Selection& selectio
 
 namespace {
 
+constexpr std::size_t kIbdwtAutoMinBitsWithIfma = 768;
+
 std::optional<CpuImplementation> resolve_implementation(
-    CpuImplementation requested, CurveModel curve, std::size_t modulus_bits,
-    std::uint32_t curves, bool has_ifma) {
+    CpuImplementation requested, const Selection& selection, std::size_t modulus_bits,
+    std::uint32_t curves, const CpuImplementationCapabilities& capability) {
+    const CurveModel curve = selection.curve;
     const bool wide = modulus_bits > ecm_cpu::gmp_fixed_width_bits;
     if (requested == CpuImplementation::Gwnum)
         return CpuImplementation::Gwnum;
+    if (requested == CpuImplementation::SimdIbdwt)
+        return CpuImplementation::SimdIbdwt;
     if (requested == CpuImplementation::GmpScalar) {
         if (wide && curve == CurveModel::Montgomery)
             return std::nullopt;
         return CpuImplementation::GmpScalar;
     }
-    if (wide || requested == CpuImplementation::IfmaSimd) {
-        if (!has_ifma)
+    if (requested == CpuImplementation::IfmaSimd) {
+        return capability.has_ifma ? std::optional<CpuImplementation>(CpuImplementation::IfmaSimd)
+                                   : std::nullopt;
+    }
+    // Automatic selection: prefer SimdIbdwt for eligible Edwards Mersenne workloads
+    // in the verified winning regime before falling back to IFMA SIMD / GMP scalar.
+    const bool ibdwt_eligible =
+        curve == CurveModel::Edwards &&
+        selection.simd_reduction == SimdReduction::Auto &&
+        capability.has_ibdwt_isa &&
+        capability.ibdwt_mersenne_bits != 0;
+    if (ibdwt_eligible) {
+        const std::uint32_t ibdwt_min_curves = capability.ibdwt_lanes ? capability.ibdwt_lanes : 8u;
+        if (wide) {
+            return CpuImplementation::SimdIbdwt;
+        }
+        if (curves >= ibdwt_min_curves &&
+            (!capability.has_ifma || modulus_bits >= kIbdwtAutoMinBitsWithIfma)) {
+            return CpuImplementation::SimdIbdwt;
+        }
+    }
+    if (wide) {
+        if (!capability.has_ifma)
             return std::nullopt;
         return CpuImplementation::IfmaSimd;
     }
     const auto min_curves = curve == CurveModel::Edwards ? 8u : 2u;
-    return has_ifma && curves >= min_curves ? CpuImplementation::IfmaSimd
-                                          : CpuImplementation::GmpScalar;
+    return capability.has_ifma && curves >= min_curves ? CpuImplementation::IfmaSimd
+                                                       : CpuImplementation::GmpScalar;
 }
 
 const char* implementation_name(CpuImplementation implementation) {
@@ -105,6 +132,7 @@ const char* implementation_name(CpuImplementation implementation) {
     case CpuImplementation::IfmaSimd: return "simd";
     case CpuImplementation::GmpScalar: return "scalar";
     case CpuImplementation::Gwnum: return "gwnum";
+    case CpuImplementation::SimdIbdwt: return "simd_ibdwt";
     }
     return "unknown";
 }
@@ -130,6 +158,12 @@ const char* unavailable_reason(const Selection& selection, CpuImplementation imp
         if (modulus_bits > (INT32_MAX / 32) * 32u) return "GWNUM exceeds its supported modulus width";
         return capability.gwnum ? capability.gwnum() : "GWNUM requires a compatible DLL";
     }
+    if (implementation == CpuImplementation::SimdIbdwt) {
+        if (selection.curve != CurveModel::Edwards) return "simd_ibdwt currently supports Edwards only";
+        if (!capability.has_ibdwt_isa) return "simd_ibdwt requires AVX2+FMA or AVX-512F/DQ";
+        if (capability.ibdwt_mersenne_bits == 0)
+            return "simd_ibdwt requires a full Mersenne modulus or verified Mersenne cofactor (13..65536 bits)";
+    }
     return nullptr;
 }
 
@@ -137,7 +171,15 @@ const char* unavailable_reason(const Selection& selection, CpuImplementation imp
 
 std::optional<CpuImplementation> resolve_cpu_implementation(
     const Selection& selection, std::size_t modulus_bits, std::uint32_t curves, bool has_ifma) {
-    return resolve_implementation(selection.cpu_implementation, selection.curve, modulus_bits, curves, has_ifma);
+    CpuImplementationCapabilities capability{};
+    capability.has_ifma = has_ifma;
+    return resolve_implementation(selection.cpu_implementation, selection, modulus_bits, curves, capability);
+}
+
+std::optional<CpuImplementation> resolve_cpu_implementation(
+    const Selection& selection, std::size_t modulus_bits, std::uint32_t curves,
+    const CpuImplementationCapabilities& capability) {
+    return resolve_implementation(selection.cpu_implementation, selection, modulus_bits, curves, capability);
 }
 
 std::optional<CpuImplementation> resolve_cpu_implementation_policy(
@@ -154,8 +196,8 @@ std::optional<CpuImplementation> resolve_cpu_implementation_policy(
             decisions += "outside range";
             continue;
         }
-        const auto implementation = resolve_implementation(rule.implementation, selection.curve,
-                                                           modulus_bits, curves, capability.has_ifma);
+        const auto implementation = resolve_implementation(rule.implementation, selection,
+                                                           modulus_bits, curves, capability);
         if (!implementation) {
             if (rule.implementation == CpuImplementation::GmpScalar)
                 decisions += "scalar Montgomery exceeds its supported modulus width";

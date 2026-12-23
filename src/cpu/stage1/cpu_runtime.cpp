@@ -2,6 +2,7 @@
 #include "cpu_runtime.h"
 #include "ecm/stage1/task.h"
 #include "../gwnum/gwnum_curve.h"
+#include "edwards/ibdwt_edwards.h"
 #include "cpu/arithmetic/ifma/modular_ifma.h"
 #include "ecm/platform/logging.h"
 #include "../../../include/indicators/indicators.hpp"
@@ -27,7 +28,10 @@ bool freeze_cpu_implementation_policy(const ecm_stage1::Stage1Request& request,
         driver_simd_isa_ok() != 0, odd, can_fold,
         request.b1 >= 2 && request.b1 <= UINT32_MAX,
         selection.curve == ecm_stage1::CurveModel::Edwards ? edwards_stage1_gwnum_load_error
-                                                          : mont_stage1_gwnum_load_error};
+                                                          : mont_stage1_gwnum_load_error,
+        ibdwt_edwards_available(),
+        ibdwt_edwards_mersenne_bits(modulus, request.options.identity),
+        ibdwt_edwards_lanes()};
     std::string decisions;
     const auto implementation = ecm_stage1::resolve_cpu_implementation_policy(
         selection, modulus_bits, request.curves, capability, decisions);

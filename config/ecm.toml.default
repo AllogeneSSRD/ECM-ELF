@@ -148,24 +148,34 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # 兼容 [stage1] 下的旧键 target。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery
 # PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。
 
-# cpu_implementation = "auto"  # string: [auto|simd|scalar|gwnum|slice list|empty] | default="auto"
+# cpu_implementation = "auto"  # string: [auto|simd|scalar|gwnum|simd_ibdwt|slice list|empty] | default="auto"
 # Stage1 arithmetic policy when the target is CPU. A single mode forces its usual behavior; auto or
-# an empty value selects by CPU capability and batch size. Above 10240 modulus bits, auto requires
-# AVX512-IFMA. A list such as simd[:6144], scalar[:4096], gwnum[4096:], auto[] tries each candidate
-# in order on the actual modulus after removing known factors. Overlapping slices are allowed. The
-# first available backend whose slice contains the width is selected. Slices include the start and
-# exclude the stop. A missing start means 1, a missing stop means unbounded, and [] is equivalent to
-# [:]. Whitespace is ignored. Use auto[] for an explicit automatic fallback. simd requires
-# AVX512-IFMA. scalar uses GMP and supports widths above 10240 bits only for Edwards. gwnum supports
-# Montgomery PARAM0 and Edwards with a compatible local gwnum.dll beside the Windows x64 worker. GPU
-# workers can inherit this TOML policy and leave it inactive.
-# 选中 CPU 时使用的 Stage1 算术策略。单值使用对应后端，auto 或空字符串按 CPU 能力与批量自动选择，实
-# 际模数超过 10240 位时要求 AVX512-IFMA。支持 simd[:6144], scalar[:4096], gwnum[4096:], auto[] 这样
-# 的切片列表。位宽按剥除已知因子后的实际模数计算。允许区间重叠，依次选择首个满足位宽且可用的后端。切
-# 片含起点、不含终点，省略起点按 1 位处理，省略终点表示无上限，[] 等同于 [:]，忽略空白。可用 auto[]
-# 显式回退到自动选择。simd 要求 AVX512-IFMA，scalar 使用 GMP，超过 10240 位时仅支持 Edwards。gwnum
-# 支持 Montgomery PARAM0 和 Edwards，要求 Windows x64 worker 同目录有兼容的本地 gwnum.dll。GPU
-# worker 可继承此 TOML 策略，运行时不启用。
+# an empty value selects by CPU capability, curve model, modulus type and batch size. For Edwards on
+# full Mersenne numbers or verified Mersenne cofactors (13..65536 bits), auto selects simd_ibdwt on
+# AVX2+FMA/AVX-512F+DQ CPUs once the batch fills its SIMD lanes (at >=768 bits when AVX512-IFMA is
+# also present, or any width without IFMA) and for widths above 10240 bits. For non-Mersenne inputs
+# or Montgomery above 10240 modulus bits, auto requires AVX512-IFMA. A list such as
+# simd_ibdwt[:15000], gwnum[15000:], auto[] tries each candidate in order on the actual modulus
+# after removing known factors. Overlapping slices are allowed. The first available backend whose
+# slice contains the width is selected. Slices include the start and exclude the stop. A missing
+# start means 1, a missing stop means unbounded, and [] is equivalent to [:]. Whitespace is ignored.
+# Use auto[] for an explicit automatic fallback. simd requires AVX512-IFMA. simd_ibdwt uses batched
+# f64 IBDWT (4 curves on AVX2+FMA or 8 curves on AVX-512F/DQ) for Edwards on full Mersenne numbers
+# or verified Mersenne cofactors (13..65536 bits). scalar uses GMP and supports widths above 10240
+# bits only for Edwards. gwnum supports Montgomery PARAM0 and Edwards with a compatible local
+# gwnum.dll beside the Windows x64 worker. GPU workers can inherit this TOML policy and leave it
+# inactive.
+# 选中 CPU 时使用的 Stage1 算术策略。单值使用对应后端；auto 或空字符串按 CPU 能力、曲线模型、模数类
+# 型与批量自动选择。对于完整梅森数或经验证梅森余因子（13..65536 位）上的 Edwards Stage1，auto 在支持
+# AVX2+FMA 或 AVX-512F/DQ 的处理器上，于批量达到对应通道数（同时具备 AVX512-IFMA 时从 768 位起，无
+# IFMA 时全位宽）以及超过 10240 位时自动路由至 simd_ibdwt；非梅森输入或 Montgomery 超过 10240 位时仍
+# 要求 AVX512-IFMA。支持 simd_ibdwt[:15000], gwnum[15000:], auto[] 这样的切片列表。位宽按剥除已知因
+# 子后的实际模数计算。允许区间重叠，依次选择首个满足位宽且可用的后端。切片含起点、不含终点，省略起点
+# 按 1 位处理，省略终点表示无上限，[] 等同于 [:]，忽略空白。可用 auto[] 显式回退到自动选择。simd 要
+# 求 AVX512-IFMA。simd_ibdwt 使用批量 f64 IBDWT（AVX2+FMA 每批 4 条曲线，AVX-512F/DQ 每批 8 条曲
+# 线），支持完整梅森数或经验证梅森余因子（13..65536 位）上的 Edwards Stage1。scalar 使用 GMP，超过
+# 10240 位时仅支持 Edwards。gwnum 支持 Montgomery PARAM0 和 Edwards，要求 Windows x64 worker 同目录
+# 有兼容的本地 gwnum.dll。GPU worker 可继承此 TOML 策略，运行时不启用。
 
 # stage1_gpu_device = 0  # int: <x:Z,0..device_count-1> | default=0
 # Zero-based GPU device ID for Stage1. Stage2 inherits it unless stage2_device is explicitly set.

@@ -231,8 +231,9 @@ def ntt_sample_scope(current, previous, overlay, hidden_versions=()):
 
 def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
          hidden_versions=(), hide_ladder_retests=False, tune_note="", max_bits=None,
-         *, style_overrides=None, legend_groups=None, subtitle=None):
+         *, style_overrides=None, legend_groups=None, subtitle=None, y_max=None):
     has_xdna = any(backend == "xdna" for backend, _ in points)
+    has_cpu_ibdwt = any(backend.startswith("cpu_ibdwt_") for backend, _ in points)
     model = "Edwards" if curve == "ed" else "Montgomery" if has_xdna else "Montgomery PARAM0"
     updated_cgbn = {backend.removesuffix("_previous") for backend, _ in points
                     if backend.startswith("cgbn") and backend.endswith("_previous")}
@@ -254,6 +255,8 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
         "gmp_ecm_cgbn_overlay": ("#204e73", "v"),
         "prime95": ("#000000", "^"),
         "xdna": ("#008392", "X"),
+        "cpu_ibdwt_avx512": ("#008392", "P"),
+        "cpu_ibdwt_avx2": ("#008392", "s"),
     }
     styles = {}
     for key in points:
@@ -283,6 +286,10 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
             label = "PARAM3 ladder"
         elif backend == "prime95":
             label = "GWNUM · 1 core at 4 GHz"
+        elif backend == "cpu_ibdwt_avx512":
+            label = f"simd_ibdwt AVX-512 (8c) · {version}" if version else "simd_ibdwt AVX-512 (8c)"
+        elif backend == "cpu_ibdwt_avx2":
+            label = f"simd_ibdwt AVX2 (4c) · {version}" if version else "simd_ibdwt AVX2 (4c)"
         elif backend.startswith("ntt"):
             label = f"NTT {version}"
         elif backend.endswith("_paired_ladder"):
@@ -294,7 +301,7 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
                 "ladder" if previous else "PRAC 50")
             label = (f"CGBN {name} · {version}" if backend.removesuffix("_previous") in updated_cgbn
                      else f"CGBN {version}")
-        styles[key] = (label, color, marker, previous)
+        styles[key] = (label, color, marker, previous or backend == "cpu_ibdwt_avx2")
     with plt.style.context("seaborn-v0_8-whitegrid"):
         panel_titles = (f"Through {max_bits:,} bits",) if max_bits is not None else (
             "Detail through 16,500 bits", "Full NTT measurement range")
@@ -309,6 +316,8 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
                             "Prime95 · native Stage1, 3 runs"
                             + ("\nGMP-ECM · cofactor, GPU CGBN in WSL" if has_gmp_ecm else "")
                             + (("   |   " if has_gmp_ecm else "\n") + "XDNA 2 · full Mersenne, synchronized main loop" if has_xdna else "")
+                            + (("   |   " if (has_gmp_ecm or has_xdna) else "\n")
+                               + "CPU simd_ibdwt · full Mersenne, 1 core (CPU 7), 2 runs" if has_cpu_ibdwt else "")
                             + ("\n" + tune_note if tune_note else ""))
         fig.suptitle(f"Stage1 {model} · Cost per curve\n" + (default_subtitle if subtitle is None else subtitle),
                      fontsize=13, fontweight="medium", linespacing=1.45)
@@ -343,7 +352,7 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
                 if i or max_bits is not None:
                     ax.set_xscale("log")
             else:
-                ax.set_ylim(bottom=0)
+                ax.set_ylim(bottom=0, top=y_max)
                 ax.ticklabel_format(style="plain", axis="x")
             if max_bits is not None:
                 ax.set_xlim(right=max_bits)
@@ -353,6 +362,7 @@ def plot(points, output, logarithmic, curve, device, overlay_device, ntt_scope,
                               "cgbn_overlay_previous", "gmp_ecm_cgbn_overlay")),
             (device, ("tune", "ntt", "ntt_previous", "cgbn", "cgbn_paired_ladder", "cgbn_previous", "gmp_ecm_cgbn")),
             ("Prime95", ("prime95",)),
+            ("CPU · Ryzen AI 9 HX 370 (1 core)" if has_cpu_ibdwt else None, ("cpu_ibdwt_avx512", "cpu_ibdwt_avx2")),
             ("AMD XDNA 2 · Ryzen AI 9 HX 370" if has_xdna else None, ("xdna",)),
         )
         columns = [(name, [line for role in roles for key, line in lines.items() if key[0] == role])

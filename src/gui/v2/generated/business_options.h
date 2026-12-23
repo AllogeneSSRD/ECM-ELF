@@ -84,7 +84,7 @@ inline constexpr BusinessOption business_options[]={
     {"stage1","curve","[mont|ed|empty]","option_stage1_curve","string",false,false,0,0},
     {"stage1","stage1_backend","[auto|cuda|opencl]","option_stage1_stage1_backend","string",false,false,0,0},
     {"stage1","target","[cpu|gpu|npu]","option_stage1_target","string",false,false,0,0},
-    {"stage1","impl","[auto|simd|scalar|gwnum|slice list|empty]","option_stage1_impl","string",false,false,0,0},
+    {"stage1","impl","[auto|simd|scalar|gwnum|simd_ibdwt|slice list|empty]","option_stage1_impl","string",false,false,0,0},
     {"stage1","reduction","[auto|montgomery|mersenne-fold]","option_stage1_reduction","string",false,false,0,0},
     {"stage1","cpu_mont_chain","[ladder|prac]","option_stage1_cpu_mont_chain","string",false,false,0,0},
     {"stage1","cpu_prac_search","[1..50]","option_stage1_cpu_prac_search","int",true,true,1,50},

@@ -12,6 +12,7 @@
 #include "ecm_edwards_cpu.h"
 #include "../../gwnum/gwnum_curve.h"
 #include "../../gwnum/stage1_profile.h"
+#include "ibdwt_edwards.h"
 #include "simd_edwards.h"
 #include "../../../common/stage1/edwards/memory.h"
 #include "../../../common/curve/edwards_init.h"
@@ -368,9 +369,12 @@ struct EdwardsWorkerCtx {
     CurveOutcome* outcomes;
     std::atomic<uint32_t>* next;
     std::atomic<int>* aborted;
-    /* SIMD 批量 (8 曲线/批) 相关 */
+    /* SIMD 批量 (IFMA 8 曲线/批 或 IBDWT 4/8 曲线/批) 相关 */
     bool use_simd = false;
+    bool use_ibdwt = false;
     bool wide_ifma = false;
+    uint32_t ibdwt_exponent = 0;
+    uint32_t ibdwt_lanes = 0;
     const GwnumTarget* gw_target = nullptr;
     std::atomic<uint32_t>* done_ctr = nullptr;
 };
@@ -467,6 +471,68 @@ static int edwards_simd_progress(void* p, size_t bits_done, size_t bits_total, c
     }
 
     /* --- 进度条 --- */
+    {
+        const uint32_t base = pr->done_ctr ? pr->done_ctr->load(std::memory_order_relaxed) : 0;
+        const double frac = (bits_total > 0) ? (double)bits_done / (double)bits_total : 0.0;
+        const double done_f = (double)base + frac * (double)pr->batch_count;
+        std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+        stage1_progress_set(done_f, pr->curves);
+    }
+
+    return (ecm_stage1_stop_requested() || pr->write_failed) ? 1 : 0;
+}
+
+static int edwards_ibdwt_progress(void* p, size_t bits_done, size_t bits_total, const mpz_t* Rx,
+                                  const mpz_t* Ry, const mpz_t* Rz) {
+    EdSimdProg* pr = (EdSimdProg*)p;
+    auto& checkpoint = *pr->checkpoint;
+
+    const long long now = stage1_now_ms();
+    const bool due = !pr->opt->persistence.tmp_dir.empty() &&
+                     ((pr->interval_ms > 0 && now - pr->last_ms >= pr->interval_ms) ||
+                      ecm_stage1_stop_requested());
+    if (due && bits_done > 0) {
+        mpz_t Px, Py;
+        mpz_inits(Px, Py, NULL);
+        size_t written = 0;
+        for (uint32_t k = 0; k < pr->batch_count; k++) {
+            if (pr->inactive[k])
+                continue;
+            const uint32_t i = pr->batch_first + k;
+            const std::string path = ecm_stage1_curve_record(i);
+            ecm_save_common cm;
+            cm.k = pr->opt->identity.handoff_k;
+            cm.b = pr->opt->identity.handoff_b;
+            cm.n = pr->opt->identity.handoff_n;
+            cm.c = pr->opt->identity.handoff_c;
+            cm.curve = 1;
+            cm.B1 = (uint64_t)pr->B1;
+            cm.B2 = (uint64_t)pr->B2;
+            cm.sigma = pr->sigmas[i];
+            mpz_set(Px, pr->seeds[k].x.v);
+            mpz_set(Py, pr->seeds[k].y.v);
+            const uint32_t expbuf = (uint32_t)pr->s_bits;
+            const uint32_t dict_size = (uint32_t)1u << (pr->window - 2);
+            if (ecm_edwards_write_stage1(checkpoint, path, cm, 2, expbuf, (uint32_t)bits_done,
+                                         dict_size, Px, Py, Rx[k], Ry[k], Rz[k])) {
+                written++;
+            } else {
+                pr->write_failed = true;
+                std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+                ecm_ts_fprintf(stderr, "ERROR: cannot write stage-1 checkpoint %s\n",
+                               path.c_str());
+            }
+        }
+        pr->last_ms = now;
+        mpz_clears(Px, Py, NULL);
+        if (written && (ecm_stage1_stop_requested() || getenv("ED_SOA_DEBUG"))) {
+            std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+            ecm_ts_fprintf(stdout,
+                           "checkpoint written (simd_ibdwt batch %u): %zu lane(s) @ bitnum=%zu\n",
+                           pr->batch_first, written, bits_done);
+        }
+    }
+
     {
         const uint32_t base = pr->done_ctr ? pr->done_ctr->load(std::memory_order_relaxed) : 0;
         const double frac = (bits_total > 0) ? (double)bits_done / (double)bits_total : 0.0;
@@ -772,18 +838,250 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
     return rc;
 }
 
+static int edwards_run_batch_ibdwt_impl(ecm_stage1_checkpoint::Context& checkpoint,
+                                        const ExecutionOptions& opt, mpz_srcptr N, mpz_srcptr s,
+                                        double B1, double B2, uint32_t first, uint32_t count,
+                                        uint32_t exponent, uint32_t lanes,
+                                        const uint64_t* sigmas, mpz_t* factors, int* array_found,
+                                        std::atomic<uint32_t>* done_ctr, CurveOutcome* outcomes,
+                                        const EdwardsNafPlan& naf, int window) {
+    if (!opt.persistence.tmp_dir.empty()) {
+        bool completed = true;
+        std::vector<int> statuses(count);
+        for (uint32_t k = 0; k < count; ++k)
+            if (!edwards_completed_read(checkpoint, first + k, sigmas[first + k], N, uint64_t(B1),
+                                        factors[first + k], statuses[k], outcomes[first + k])) {
+                completed = false;
+                break;
+            }
+        if (completed) {
+            for (uint32_t k = 0; k < count; ++k)
+                array_found[first + k] = statuses[k] ? ECM_FACTOR_FOUND_STEP1 : ECM_NO_FACTOR_FOUND;
+            if (done_ctr)
+                done_ctr->fetch_add(count, std::memory_order_relaxed);
+            return 0;
+        }
+    }
+
+    std::array<ecm_edwards::CurveSeed, kIbdwtMaxLanes> seeds;
+    auto preparation = ecm_edwards::background_preparation(opt.execution.curve_prefetch, [&] {
+        ecm_edwards::GwnumInitialization gwnum(N, exponent);
+        for (uint32_t k = 0; k < count; ++k)
+            seeds[k].prepare(N, sigmas[first + k], gwnum);
+    });
+    bool exceptional = false;
+    std::array<bool, kIbdwtMaxLanes> inactive{};
+    uint32_t first_ready = count;
+    preparation.get();
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t i = first + k;
+        const auto setup = seeds[k].status;
+        const auto& f = seeds[k].factor;
+        if (setup == ecm_edwards::Setup::Ready) {
+            if (first_ready == count)
+                first_ready = k;
+        } else if (setup == ecm_edwards::Setup::Factor) {
+            if (!classify_edwards_outcome(outcomes[i], N, sigmas[i], nullptr, nullptr, f.v, true))
+                return ECM_ERROR;
+            mpz_set(factors[i], f.v);
+            array_found[i] = ECM_FACTOR_FOUND_STEP1;
+            inactive[k] = true;
+            if (!opt.persistence.tmp_dir.empty() &&
+                !edwards_completed_write(checkpoint, i, outcomes[i]))
+                return ECM_ERROR;
+        } else if (ecm_edwards::construction_is_degenerate(setup, f.v, N)) {
+            skip_edwards_degenerate(outcomes[i], i, sigmas[i]);
+            inactive[k] = true;
+            if (!opt.persistence.tmp_dir.empty() &&
+                !edwards_completed_write(checkpoint, i, outcomes[i]))
+                return ECM_ERROR;
+        } else {
+            exceptional = true;
+        }
+    }
+    auto run_exceptional = [&]() {
+        for (uint32_t k = 0; k < count; ++k) {
+            if (inactive[k]) continue;
+            const uint32_t i = first + k;
+            const auto path =
+                opt.persistence.tmp_dir.empty() ? std::string() : ecm_stage1_curve_record(i);
+            const int rc = edwards_run_one_curve(checkpoint, N, s, opt, B1, B2, i, sigmas[i],
+                                                 opt.stage1_curves, factors[i], path, outcomes[i],
+                                                 &naf, window);
+            if (rc == 2 || rc < 0)
+                return rc;
+            array_found[i] = rc == 1 ? ECM_FACTOR_FOUND_STEP1 : ECM_NO_FACTOR_FOUND;
+            if (rc == 1 && !validate_stage1_factor(N, factors[i]))
+                return ECM_ERROR;
+            if (done_ctr)
+                done_ctr->fetch_add(1, std::memory_order_relaxed);
+        }
+        return 0;
+    };
+    if (exceptional)
+        return run_exceptional();
+    if (first_ready == count) {
+        if (done_ctr)
+            done_ctr->fetch_add(count, std::memory_order_relaxed);
+        return 0;
+    }
+
+    const ecm_edwards::CurveSeed* initial[kIbdwtMaxLanes];
+    for (uint32_t k = 0; k < lanes; ++k) {
+        const uint32_t lane = k < count ? k : count - 1;
+        initial[k] = &seeds[inactive[lane] ? first_ready : lane];
+    }
+
+    // Resume only when all active lanes in the batch share an identical saved bitnum.
+    mpz_t rxs[kIbdwtMaxLanes], rys[kIbdwtMaxLanes], rzs[kIbdwtMaxLanes];
+    for (uint32_t k = 0; k < lanes; ++k)
+        mpz_inits(rxs[k], rys[k], rzs[k], NULL);
+    uint32_t common_bitnum = 0;
+    bool all_resume_ok = (count > 0) && !opt.persistence.tmp_dir.empty();
+    for (uint32_t k = 0; k < count && all_resume_ok; ++k) {
+        if (inactive[k]) continue;
+        const uint32_t i = first + k;
+        const std::string path = ecm_stage1_curve_record(i);
+        ecm_save_common rcm;
+        uint64_t rsp = 0;
+        uint32_t rebs = 0, rbn = 0, rds = 0;
+        mpz_t rdx, rdy;
+        mpz_inits(rdx, rdy, NULL);
+        const bool ok = ecm_edwards_read_stage1(checkpoint, path, rcm, &rsp, &rebs, &rbn, &rds,
+                                                rdx, rdy, rxs[k], rys[k], rzs[k]);
+        mpz_clears(rdx, rdy, NULL);
+        if (!ok || rbn == 0 || rcm.sigma != sigmas[i] || rcm.B1 != (uint64_t)B1 ||
+            rds != (1u << (window - 2)) || rebs != mpz_sizeinbase(s, 2) || rbn >= naf.size()) {
+            all_resume_ok = false;
+            break;
+        }
+        if (k == first_ready)
+            common_bitnum = rbn;
+        else if (rbn != common_bitnum) {
+            all_resume_ok = false;
+            break;
+        }
+    }
+    if (all_resume_ok && common_bitnum > 0) {
+        for (uint32_t k = 0; k < lanes; ++k) {
+            if (k < count && !inactive[k]) continue;
+            mpz_set(rxs[k], rxs[first_ready]);
+            mpz_set(rys[k], rys[first_ready]);
+            mpz_set(rzs[k], rzs[first_ready]);
+        }
+        std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+        ecm_ts_fprintf(stdout, "simd_ibdwt batch %u: resume from .ckpt @ bitnum=%u (%u lane(s))\n",
+                       first, common_bitnum, count);
+    } else {
+        common_bitnum = 0;
+    }
+
+    EdSimdProg pr;
+    pr.seeds = seeds.data();
+    pr.done_ctr = done_ctr;
+    pr.curves = (done_ctr && opt.stage1_curves) ? opt.stage1_curves : count;
+    pr.batch_first = first;
+    pr.batch_count = count;
+    pr.s_bits = mpz_sizeinbase(s, 2);
+    pr.t0_ms = opt.stage1_t0_ms;
+    pr.opt = &opt;
+    pr.checkpoint = &checkpoint;
+    pr.B1 = B1;
+    pr.B2 = B2;
+    pr.sigmas = sigmas;
+    pr.last_ms = stage1_now_ms();
+    pr.interval_ms = (long long)opt.persistence.ckpt_ms;
+    pr.mc = nullptr;
+    pr.window = window;
+    pr.inactive = inactive;
+
+    mpz_t Qx[kIbdwtMaxLanes], Qz[kIbdwtMaxLanes], fac[kIbdwtMaxLanes];
+    for (uint32_t k = 0; k < lanes; ++k)
+        mpz_inits(Qx[k], Qz[k], fac[k], NULL);
+
+    IbdwtEdwardsRunInfo run_info{};
+    const int run_rc = ibdwt_edwards_run_batch(
+        N, exponent, initial, lanes, naf,
+        common_bitnum, common_bitnum ? rxs : nullptr, common_bitnum ? rys : nullptr,
+        common_bitnum ? rzs : nullptr,
+        ED_SOA_PROGRESS_BITS, edwards_ibdwt_progress, &pr,
+        Qx, Qz, fac, &run_info);
+
+    for (uint32_t k = 0; k < lanes; ++k)
+        mpz_clears(rxs[k], rys[k], rzs[k], NULL);
+
+    if (run_rc != 0) {
+        for (uint32_t k = 0; k < lanes; ++k)
+            mpz_clears(Qx[k], Qz[k], fac[k], NULL);
+        if (run_rc == -4) return run_exceptional();
+        if (run_rc == -3) return edwards_worker_memory_error;
+        return (pr.write_failed || run_rc < 0) ? ECM_ERROR : 2;
+    }
+
+    {
+        static std::atomic<int> shape_logged(0);
+        if (shape_logged.fetch_add(1, std::memory_order_relaxed) == 0) {
+            std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+            ecm_ts_fprintf(stdout,
+                           "ibdwt plan      : M%u FFT=%zu (odd_m=%zu) %ux(%s) maxerr=%.5f%s\n",
+                           exponent, run_info.fft_len, run_info.odd_m, run_info.lanes,
+                           run_info.isa, run_info.max_roundoff,
+                           run_info.retries ? " [recovered]" : "");
+        }
+    }
+
+    int rc = 0;
+    for (uint32_t k = 0; k < count; ++k) {
+        if (inactive[k]) continue;
+        const uint32_t i = first + k;
+        if (mpz_cmp_ui(fac[k], 1) > 0) {
+            mpz_set(factors[i], fac[k]);
+            array_found[i] = ECM_FACTOR_FOUND_STEP1;
+            if (!validate_stage1_factor(N, factors[i]))
+                rc = ECM_ERROR;
+            std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+            ecm_ts_fprintf(stdout, "  curve %u sigma=%llu -> factor found\n", i,
+                           (unsigned long long)sigmas[i]);
+        }
+        if (!classify_edwards_outcome(outcomes[i], N, sigmas[i], Qx[k], Qz[k], fac[k],
+                                      array_found[i] == ECM_FACTOR_FOUND_STEP1))
+            rc = ECM_ERROR;
+        if (rc == 0 && !opt.persistence.tmp_dir.empty() &&
+            !edwards_completed_write(checkpoint, i, outcomes[i]))
+            rc = ECM_ERROR;
+    }
+    for (uint32_t k = 0; k < lanes; ++k)
+        mpz_clears(Qx[k], Qz[k], fac[k], NULL);
+
+    if (done_ctr) {
+        const uint32_t done = done_ctr->fetch_add(count, std::memory_order_relaxed) + count;
+        std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+        stage1_progress_set(done, opt.stage1_curves);
+    }
+    return rc;
+}
+
 static void edwards_worker(EdwardsWorkerCtx* ctx) {
     std::optional<GwnumEdwards> engine;
     if (ctx->gw_target) engine.emplace(*ctx->gw_target, ctx->N);
     auto& checkpoint = *ctx->checkpoint;
     const bool use_simd = ctx->use_simd;
+    const bool use_ibdwt = ctx->use_ibdwt;
     for (;;) {
         if (ecm_stage1_stop_requested()) {
             ctx->aborted->fetch_or(1, std::memory_order_relaxed);
             break;
         }
         uint32_t i, n;
-        if (use_simd) { /* 静态分批: 一批 8 条 */
+        if (use_ibdwt) {
+            const uint32_t step = ctx->ibdwt_lanes;
+            i = ctx->next->fetch_add(step, std::memory_order_relaxed);
+            if (i >= ctx->curves)
+                break;
+            n = ctx->curves - i;
+            if (n > step)
+                n = step;
+        } else if (use_simd) { /* 静态分批: 一批 8 条 */
             i = ctx->next->fetch_add(8, std::memory_order_relaxed);
             if (i >= ctx->curves)
                 break;
@@ -795,6 +1093,28 @@ static void edwards_worker(EdwardsWorkerCtx* ctx) {
             if (i >= ctx->curves)
                 break;
             n = 1;
+        }
+        if (use_ibdwt) {
+            const int rc = edwards_run_batch_ibdwt_impl(
+                checkpoint, *ctx->opt, ctx->N, ctx->s, ctx->B1, ctx->B2, i, n,
+                ctx->ibdwt_exponent, ctx->ibdwt_lanes, ctx->sigmas,
+                ctx->factors, ctx->array_found, ctx->done_ctr, ctx->outcomes,
+                *ctx->naf, ctx->window);
+            if (rc == 2) {
+                ctx->aborted->fetch_or(1, std::memory_order_relaxed);
+                break;
+            }
+            if (rc == edwards_worker_memory_error) {
+                ctx->aborted->fetch_or(4, std::memory_order_relaxed);
+                break;
+            }
+            if (rc < 0) {
+                std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+                std::cerr << "  batch " << i << " -> simd_ibdwt stage-1 internal error" << std::endl;
+                ctx->aborted->fetch_or(2, std::memory_order_relaxed);
+                break;
+            }
+            continue;
         }
         if (use_simd && (n >= 2 || ctx->wide_ifma || ctx->curves == 1)) {
             // A narrow singleton tail can use scalar. Wide batches and a
@@ -876,8 +1196,9 @@ static std::optional<uint64_t> edwards_cpu_budget() {
     return std::nullopt;
 }
 
-static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool gwnum, int window,
-                                         const GwnumPlanInfo& info) {
+static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool gwnum,
+                                         bool ibdwt, uint32_t ibdwt_exponent, uint32_t ibdwt_lanes,
+                                         int window, const GwnumPlanInfo& info) {
     using ecm_edwards_memory::mib;
     const uint64_t entries = uint64_t{1} << (window - 2);
     // Include thread/allocator slack, field buffers, table slots and simultaneous
@@ -888,6 +1209,11 @@ static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool
     if (gwnum) return gwnum_worker_bytes(bits, entries, info);
     const uint64_t gmp = wide ? 128 * limb_bytes
         : entries * (7 * (ecm_cpu::gmp_fixed_width_bits / 8) + 3 * (sizeof(mpz_t) + 2 * limb_bytes));
+    if (ibdwt) {
+        const uint64_t dwt = ecm_cpu::ibdwt::estimate_edwards_worker_bytes(
+            ibdwt_exponent, window, ibdwt_lanes);
+        return 2 * mib + (std::max)(gmp, dwt);
+    }
     const uint64_t lane_bytes = ((uint64_t(bits) + 51) / 52) * 8 * sizeof(uint64_t);
     const uint64_t ifma = (3 * entries + 128) * lane_bytes +
         (2 * IFMA_LANES + 2) * entries * (sizeof(mpz_t) + 2 * limb_bytes);
@@ -903,14 +1229,16 @@ struct EdwardsCpuPlan {
 
 static std::optional<EdwardsCpuPlan> choose_edwards_cpu_plan(
     uint64_t budget, uint64_t shared_bytes, size_t modulus_bits, size_t scalar_bits,
-    bool simd, bool wide, bool gwnum, uint32_t workers, int window, int minimum_window,
+    bool simd, bool wide, bool gwnum, bool ibdwt, uint32_t ibdwt_exponent, uint32_t ibdwt_lanes,
+    uint32_t workers, int window, int minimum_window,
     const EdwardsNafPlan* cached, unsigned limit_mb, bool prefer_workers, const GwnumPlanInfo& info) {
     if (shared_bytes > budget)
         return std::nullopt;
-    const bool needs_naf = simd || gwnum || !wide;
+    const bool needs_naf = simd || gwnum || ibdwt || !wide;
     const bool prefer_packed = needs_naf && edwards_naf_bytes(scalar_bits) > 64 * ecm_edwards_memory::mib;
     for (int w = window; w >= minimum_window; --w) {
-        const auto per_worker = edwards_cpu_worker_bytes(modulus_bits, simd, wide, gwnum, w, info);
+        const auto per_worker = edwards_cpu_worker_bytes(modulus_bits, simd, wide, gwnum,
+                                                         ibdwt, ibdwt_exponent, ibdwt_lanes, w, info);
         const bool hit = cached && w == window;
         // Free memory already excludes a live cached plan. The configured cap
         // still includes that plan when it is used by this batch.
@@ -976,17 +1304,40 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     }
     const auto modulus_bits = mpz_sizeinbase(N, 2);
     const bool wide = modulus_bits > ecm_cpu::gmp_fixed_width_bits;
+    const bool ibdwt_isa_ok = ibdwt_edwards_available();
+    const uint32_t ibdwt_candidate_exp = ibdwt_isa_ok ? ibdwt_edwards_mersenne_bits(N, opt.identity) : 0;
+    const uint32_t ibdwt_candidate_lanes = ibdwt_isa_ok ? ibdwt_edwards_lanes() : 0;
+    ecm_stage1::CpuImplementationCapabilities resolve_cap{};
+    resolve_cap.has_ifma = driver_simd_isa_ok() != 0;
+    resolve_cap.has_ibdwt_isa = ibdwt_isa_ok;
+    resolve_cap.ibdwt_mersenne_bits = ibdwt_candidate_exp;
+    resolve_cap.ibdwt_lanes = ibdwt_candidate_lanes;
     const auto implementation = ecm_stage1::resolve_cpu_implementation(
-        opt.execution.selection, modulus_bits, curves, driver_simd_isa_ok());
+        opt.execution.selection, modulus_bits, curves, resolve_cap);
     if (!implementation) {
         ecm_ts_fprintf(stderr, "ERROR: Edwards CPU Stage1 at %zu bits requires AVX512-F/DQ/IFMA "
-                               "for the selected implementation. Use --impl scalar to "
+                               "(or a Mersenne modulus on AVX2/AVX-512 for simd_ibdwt). Use --impl scalar to "
                                "explicitly run Edwards GMP.\n", modulus_bits);
         return result;
     }
     const bool use_simd = *implementation == ecm_stage1::CpuImplementation::IfmaSimd;
-
     const bool use_gwnum = *implementation == ecm_stage1::CpuImplementation::Gwnum;
+    const bool use_ibdwt = *implementation == ecm_stage1::CpuImplementation::SimdIbdwt;
+    uint32_t ibdwt_exponent = 0;
+    uint32_t ibdwt_lanes = 0;
+    if (use_ibdwt) {
+        if (!ibdwt_isa_ok) {
+            ecm_ts_fprintf(stderr, "ERROR: CPU Stage1 simd_ibdwt requires AVX2+FMA or AVX-512F/DQ.\n");
+            return result;
+        }
+        ibdwt_exponent = ibdwt_candidate_exp;
+        if (!ibdwt_exponent) {
+            ecm_ts_fprintf(stderr, "ERROR: CPU Stage1 simd_ibdwt requires a full Mersenne modulus "
+                                   "or verified Mersenne cofactor (13..65536 bits).\n");
+            return result;
+        }
+        ibdwt_lanes = ibdwt_candidate_lanes;
+    }
     if (use_gwnum) {
         if (const auto* error = edwards_stage1_gwnum_load_error()) {
             ecm_ts_fprintf(stderr, "ERROR: %s\n", error);
@@ -998,7 +1349,9 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         ecm_ts_fprintf(stderr, "ERROR: invalid GWNUM Edwards modulus\n");
         return result;
     }
-    const uint32_t worker_count = use_simd ? (curves - 1) / IFMA_LANES + 1 : curves;
+    const uint32_t worker_count = use_ibdwt ? (curves - 1) / ibdwt_lanes + 1
+                                : use_simd  ? (curves - 1) / IFMA_LANES + 1
+                                            : curves;
     uint32_t threads = opt.execution.stage1_threads;
     if (!threads) {
         threads = edwards_default_threads(curves);
@@ -1007,6 +1360,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     }
     const uint32_t requested_workers = (std::min)(worker_count, threads);
     int requested_window = opt.execution.naf_w ? opt.execution.naf_w :
+                           use_ibdwt ? ibdwt_edwards_auto_window(ibdwt_exponent, B1, ibdwt_lanes) :
                            use_gwnum ? gwnum_auto_window(target.exponent, B1) : 12;
 #ifdef _WIN64
     if (use_gwnum && !opt.execution.naf_w && std::isfinite(B1) && B1 >= 50000 && B1 <= UINT32_MAX) {
@@ -1030,7 +1384,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         return result;
     }
     const uint64_t scalar_key = B1 < 2 ? 1 : uint64_t(std::floor(B1 + 0.0001));
-    const bool needs_naf = use_simd || use_gwnum || !wide;
+    const bool needs_naf = use_simd || use_gwnum || use_ibdwt || !wide;
     auto naf = needs_naf ? edwards_cached_naf(scalar_key, requested_window) : nullptr;
     const auto limit_mb = opt.execution.naf_memory_mb;
     auto budget = edwards_cpu_budget();
@@ -1094,7 +1448,8 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     auto select_plan = [&] {
         budget = edwards_cpu_budget();
         return choose_edwards_cpu_plan(budget.value_or(0), shared_bytes, target.exponent ? target.exponent : modulus_bits, scalar_bits,
-                                       use_simd, wide, use_gwnum, requested_workers, initial_window, minimum_window,
+                                       use_simd, wide, use_gwnum, use_ibdwt, ibdwt_exponent, ibdwt_lanes,
+                                       requested_workers, initial_window, minimum_window,
                                        naf.get(), limit_mb, large_table, chosen);
     };
     auto plan = select_plan();
@@ -1226,12 +1581,18 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         std::cout << " [saves -> " << opt.persistence.tmp_dir << "]";
     std::cout << std::endl;
 
-    std::string execution_details = std::string("cpu_impl=") + (use_simd ? "ifma" : use_gwnum ? "gwnum" : "scalar") +
+    std::string execution_details = std::string("cpu_impl=") +
+        (use_ibdwt ? "simd_ibdwt" : use_simd ? "ifma" : use_gwnum ? "gwnum" : "scalar") +
         " chain=" + (naf ? "naf" : "binary") +
         " modulus_bits=" + std::to_string(modulus_bits) +
         " threads=" + std::to_string(nthreads) +
         " curves=" + std::to_string(curves) +
         " ckpt_ms=" + std::to_string(use_ckpt ? opt.persistence.ckpt_ms : 0);
+    if (use_ibdwt) {
+        execution_details += " ibdwt_isa=" + std::string(ibdwt_edwards_isa_name()) +
+            " ibdwt_lanes=" + std::to_string(ibdwt_lanes) +
+            " ibdwt_p=" + std::to_string(ibdwt_exponent);
+    }
     if (naf)
         execution_details += " naf=" + std::to_string(window) +
             " naf_encoding=" + (naf->packed() ? "packed" : "dense");
@@ -1244,7 +1605,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     stage1_progress_set(0, curves);
     bool aborted = false;
     bool failed = false;
-    if (curves == 1 && !use_simd && !use_gwnum) {
+    if (curves == 1 && !use_simd && !use_gwnum && !use_ibdwt) {
         for (uint32_t i = 0; i < curves; i++) {
             const int rc = edwards_run_one_curve(checkpoint, N, s, opt, B1, B2, i, sigmas[i],
                                                  curves, factors[i], ckpt_paths[i], outcomes[i],
@@ -1280,6 +1641,9 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         wctx.opt = &opt;
         wctx.checkpoint = &checkpoint;
         wctx.use_simd = use_simd;
+        wctx.use_ibdwt = use_ibdwt;
+        wctx.ibdwt_exponent = ibdwt_exponent;
+        wctx.ibdwt_lanes = ibdwt_lanes;
         wctx.gw_target = use_gwnum ? &target : nullptr;
         wctx.wide_ifma = use_simd && wide;
         /* ---- backend startup information ---- */
@@ -1288,23 +1652,28 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         {
             wctx.done_ctr = &done_ctr;
             char sbuf[160];
-            snprintf(sbuf, sizeof(sbuf),
-                     "simd (AVX512-IFMA: 8 curves per batch, 1 thread/batch, dict w=%d)",
-                     window);
+            if (use_ibdwt) {
+                snprintf(sbuf, sizeof(sbuf),
+                         "simd_ibdwt (%s: %u curves per batch, 1 thread/batch, M%u, dict w=%d)",
+                         ibdwt_edwards_isa_name(), ibdwt_lanes, ibdwt_exponent, window);
+            } else {
+                snprintf(sbuf, sizeof(sbuf),
+                         "simd (AVX512-IFMA: 8 curves per batch, 1 thread/batch, dict w=%d)",
+                         window);
+            }
             ecm_ts_fprintf(stdout, "CPU implementation : %s\n",
-                           use_simd ? sbuf : use_gwnum ? "GWNUM 31.6 (Edwards NAF)"
+                           (use_simd || use_ibdwt) ? sbuf : use_gwnum ? "GWNUM 31.6 (Edwards NAF)"
                            : wide ? "gmp (scalar mpz, 1 curve/thread)" : "gmp (scalar mpn, 1 curve/thread)");
             ecm_ts_fprintf(stdout, "N / s           : %zu bit N, %zu bit s\n", modulus_bits,
                            mpz_sizeinbase(s, 2));
-            if (use_simd) {
-                /* 批量模式下真正的并行度是"批数"而不是线程数: 8 条曲线 = 1 批 = 1 个线程在干活,
-                   其余线程空闲。这里如实显示, 免得用户以为 8 线程都忙。 */
-                const uint32_t batches = (curves + 7u) / 8u;
+            if (use_simd || use_ibdwt) {
+                const uint32_t lane_step = use_ibdwt ? ibdwt_lanes : IFMA_LANES;
+                const uint32_t batches = (curves + lane_step - 1u) / lane_step;
                 const uint32_t busy = batches < nthreads ? batches : nthreads;
                 ecm_ts_fprintf(stdout,
-                               "work split      : %u batch(es) of 8 curves -> %u thread(s) busy "
+                               "work split      : %u batch(es) of %u curves -> %u thread(s) busy "
                                "(%u requested)%s\n",
-                               batches, busy, nthreads,
+                               batches, lane_step, busy, nthreads,
                                busy < nthreads ? "  [raise --gpucurves for more parallelism]" : "");
             }
             if (!opt.execution.affinity_cpus.empty()) {

@@ -21,6 +21,33 @@ else()
 endif()
 unset(_ifma_arithmetic)
 
+set(_ibdwt_avx2 ${CMAKE_SOURCE_DIR}/src/cpu/arithmetic/ibdwt/ibdwt_avx2.cpp)
+set(_ibdwt_avx512 ${CMAKE_SOURCE_DIR}/src/cpu/arithmetic/ibdwt/ibdwt_avx512.cpp)
+add_executable(cpu_stage1_ibdwt_check
+    backend/cpu/cpu_stage1_ibdwt_check.cpp
+    ${CMAKE_SOURCE_DIR}/src/cpu/arithmetic/ibdwt/ibdwt_plan.cpp
+    ${CMAKE_SOURCE_DIR}/src/cpu/arithmetic/ibdwt/ibdwt_dispatch.cpp
+    ${_ibdwt_avx2}
+    ${_ibdwt_avx512}
+    ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/ibdwt_edwards.cpp
+    ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/files.cpp
+    ${CMAKE_SOURCE_DIR}/src/platform/logging.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/runtime_config.cpp)
+target_include_directories(cpu_stage1_ibdwt_check PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src)
+ecm_target_link_gmp(cpu_stage1_ibdwt_check)
+ecm_tool_output_root(cpu_stage1_ibdwt_check)
+if(MSVC)
+    target_compile_options(cpu_stage1_ibdwt_check PRIVATE /utf-8)
+    set_source_files_properties(${_ibdwt_avx2} PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    set_source_files_properties(${_ibdwt_avx512} PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+else()
+    set_source_files_properties(${_ibdwt_avx2} PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+    set_source_files_properties(${_ibdwt_avx512} PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mfma")
+endif()
+unset(_ibdwt_avx2)
+unset(_ibdwt_avx512)
+
 add_executable(stage1_checkpoint_rotation_test
     stage1/stage1_checkpoint_rotation_test.cpp
     ${CMAKE_SOURCE_DIR}/src/opencl/stage1/montgomery/checkpoint.cpp

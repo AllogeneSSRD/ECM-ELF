@@ -30,13 +30,15 @@ Montgomery IFMA 二进制 ladder 的每一位同时执行倍点与差分加点�
 
 GWNUM 31.6 支持 Montgomery PARAM0 二进制 ladder 和 Edwards 分块 NAF。每个 worker 一次处理一条曲线，DLL 使用单线程 FFT。宿主按批次验证梅森载体，按实际目标模数保存检查点和发布结果。见 [CPU Stage1 算术与结果边界](GWNUM.md#cpu-stage1-算术与结果边界) 和 [DLL 接口](../../include/ecm/stage1/gwnum_abi.h)。
 
+`SimdIbdwt` 在 `src/cpu/arithmetic/ibdwt/` 提供与曲线无关的跨曲线 SIMD 实数 IBDWT 算术层，无新增外部依赖。变换采用平滑实长度 $N = 2m\cdot 2^a$（$m\in\{1,3\},\ 2^a\ge 4,\ 8\le N\le 262144$，跳过高溢出率的 $m=5$），通过独立编译单元分别启用 AVX2+FMA（每批 4 曲线 `f64x4`）与 AVX-512F/DQ（每批 8 曲线 `f64x8`），运行时由 [ibdwt_dispatch.cpp](../../src/cpu/arithmetic/ibdwt/ibdwt_dispatch.cpp) 结合 CPUID 与 OS XCR0 选择最高可用宽度（可用环境变量 `ECM_IBDWT_ISA=avx2|avx512` 覆盖）。当前为无扭曲 Edwards（$a=+1$）提供 Stage 1 实现：复用 Atkin–Morain 曲线构造、$48\,\mathrm{lcm}(1\dots B_1)$ 标量与只读 `EdwardsNafPlan`，通过 `mersenne_arithmetic_bits` 支持完整梅森数及经验证梅森余因子（$13\le p\le 65536$，余因子满足 $p\le \lfloor 1.5\cdot\mathrm{bitlen}(N)\rfloor$）；环算术运行在完整 $M_p=2^p-1$ 上，字典分母批量求逆、退化判定及最终 $(Z+Y:Z-Y)$ 投影与 GCD 均在目标 $N$ 上执行。建表分母遇非单位时回退标量逐曲线完成，不丢因子；运行中实时监控 4 带并行平衡进位与舍入误差（单步 `< 0.25`），越界时自动沿长度表升档重试（最多 3 档）。底层环乘/平方与 DWT 计划接口与曲线解耦，为后续 Montgomery 或 P−1 扩展预留；性能基线见 [CPU SimdIbdwt 20K 单核基准](../performance/STAGE1.md#cpu-simd_ibdwt-20k-单核基准)。见 [ibdwt_plan.h](../../src/cpu/arithmetic/ibdwt/ibdwt_plan.h)、[ibdwt_kernel_impl.inl](../../src/cpu/arithmetic/ibdwt/ibdwt_kernel_impl.inl) 与 [ibdwt_edwards.cpp](../../src/cpu/stage1/edwards/ibdwt_edwards.cpp)。
+
 ## 方法选择与输入校验
 
 Stage1 单次运行和队列模式共用曲线、执行目标和算术设置。默认在 GPU 上计算 Montgomery 曲线。GPU Edwards 需要编入该模块的 CUDA 可执行文件。TOML 和 CLI 共用[配置定义](../../config/ecm_options.json)中的默认值及范围。
 
-CPU `auto` 以实际参与运算的模数位宽为准。超过 10240 位时要求 IFMA，包括未填满八个 lane 的批次。Edwards 的宽位 GMP 二进制点乘需显式指定 `scalar`。Montgomery 的 GMP 标量后端仅支持 10240 位以内的模数。通过 `cpu_implementation = "gwnum"` 或 `--impl gwnum` 可显式加载 GWNUM。见[本地 GWNUM 31.6](../usage/BUILD.md#cpu-stage1-本地-gwnum-316)。
+CPU `auto` 按实际参与运算的模数位宽、曲线模型、梅森载体资格与批量自动选择：对于完整梅森数或经验证梅森余因子（13–65536 位）上的 Edwards 且 `cpu_simd_reduction = auto`，在支持 AVX2+FMA 或 AVX-512F/DQ 的处理器上，超过 10240 位直接路由至 `simd_ibdwt`；10240 位以内满足满批通道数（AVX-512 为 8 条、AVX2 为 4 条）时，同时具备 IFMA 的处理器从 768 位起、无 IFMA 的处理器全位宽路由至 `simd_ibdwt`。其余输入（包括 Montgomery、非梅森模数或显式指定 `cpu_simd_reduction`）沿用既有规则：超过 10240 位要求 IFMA（含未填满八个 lane 的批次），10240 位以内按 IFMA 批量阈值与 `scalar` 分派。Edwards 的宽位 GMP 二进制点乘需显式指定 `scalar`，Montgomery 的 GMP 标量后端仅支持 10240 位以内的模数。GWNUM 仅在显式配置 `cpu_implementation = "gwnum"`、`--impl gwnum` 或切片规则命中时加载。见[本地 GWNUM 31.6](../usage/BUILD.md#cpu-stage1-本地-gwnum-316)。
 
-`curve` 选择 `mont` 或 `ed`，`target` 选择 `cpu` 或 `gpu`。v2 配置的 `cpu_implementation` 对应 `--impl`，取值 `auto`、`simd`、`scalar`、`gwnum`。`cpu_simd_reduction` 对应 `--reduction`，设为 `montgomery` 或 `mersenne-fold` 时须同时选择 `simd`。`montgomery_lcm_multiplier` 对应 `--lcm`，取 `"1"` 或 `"12"`。Edwards 固定使用 48·lcm(1…B1)。GPU 执行要求 CPU 专用选项为默认值。CPU Montgomery 点乘方式由 `cpu_montgomery_chain` 或 `--cpu-mont-chain` 选择。
+`curve` 选择 `mont` 或 `ed`，`target` 选择 `cpu`、`gpu` 或 `npu`。`cpu_implementation` 对应 `--impl`，取值 `auto`、`simd`、`scalar`、`gwnum`、`simd_ibdwt` 或位宽切片列表（如 `simd_ibdwt[:15000], gwnum[15000:], auto[]`）。`cpu_simd_reduction` 对应 `--reduction`，设为 `montgomery` 或 `mersenne-fold` 时须同时选择 `simd`。`montgomery_lcm_multiplier` 对应 `--lcm`，取 `"1"` 或 `"12"`。Edwards 固定使用 48·lcm(1…B1)。GPU 执行要求 CPU 专用选项为默认值。CPU Montgomery 点乘方式由 `cpu_montgomery_chain` 或 `--cpu-mont-chain` 选择。
 
 `--gpu-param` 仅适用于 GPU Montgomery。参数化与 sigma 的冲突、后端不支持项在初始化 GPU 前报错。选中的队列任务 sigma 不符合要求时，输出来源、值和范围，标为错误行并继续。队列 I/O 或标错失败时停止。各构造的后端支持、输入格式与范围见 [Stage1 sigma](SIGMA.md#输入与固定范围)。
 
@@ -98,7 +100,7 @@ CUDA NTT 的 `stage1_ntt_progress` 用共享游标计算单条活动曲线的列
 
 ## CPU 执行与共享主机准备
 
-CPU 的 [Edwards workflow](../../src/cpu/stage1/edwards/workflow.cpp) 和 [Montgomery workflow](../../src/cpu/stage1/montgomery/workflow.cpp) 接收统一 Stage1Request、执行副本及借用的 Context，直接返回 ComputationResult。新计算不先编码 save 文本再解析；Edwards 只在恢复边界解码并校验兼容的 DONE_V1，空点记录转为 CompletedWithoutPoint。Montgomery 在释放局部数组前移动末点。共享 ISA 探测、CPU 绑定和进度显示位于 [cpu_runtime](../../src/cpu/stage1/cpu_runtime.cpp)；线程寿命、GMP 临时量及进度条由作用域管理，工作线程异常传回 workflow。普通基线 CXX 不继承 AVX512 编译设置。最终 save 和结果由 task 发布。
+CPU 的 [Edwards workflow](../../src/cpu/stage1/edwards/workflow.cpp) 和 [Montgomery workflow](../../src/cpu/stage1/montgomery/workflow.cpp) 接收统一 Stage1Request、执行副本及借用的 Context，直接返回 ComputationResult。新计算不先编码 save 文本再解析；Edwards 只在恢复边界解码并校验兼容的 DONE_V1，空点记录转为 CompletedWithoutPoint。Montgomery 在释放局部数组前移动末点。共享 ISA 探测、CPU 绑定和进度显示位于 [cpu_runtime](../../src/cpu/stage1/cpu_runtime.cpp)；线程寿命、GMP 临时量及进度条由作用域管理，工作线程异常传回 workflow。普通基线 CXX 不继承 AVX2/AVX512 编译设置，仅 IFMA 源文件及 `ibdwt_avx2.cpp`、`ibdwt_avx512.cpp` 分别在目标级启用对应指令集。Edwards 的 `SimdIbdwt` 检查点按 `mod N` 的 `(Rx, Ry, Rz)` 写出，与 `GmpScalar` 和 `Gwnum` 互通续算。最终 save 和结果由 task 发布。
 
 Montgomery IFMA 默认对完整标量执行二进制 ladder，可显式选 PRAC。PRAC 计划由 [共享 Montgomery 计划器](../../src/common/stage1/montgomery/prac/ecm_prac_plan.cpp) 生成，每个条目记录素数、链种子及素数幂重复数，所有批次共享。CPU 执行器按条目连续推进八条 lane，检查点保存已消费的条目数、计划身份和当前投影 X:Z。二进制梯保留自己的双点检查点。PRAC 的末点分母与模数不互素时用 ladder 复核。构造遇到不可逆分母或奇异曲线时直接走 ladder。最终 save 使用同一 PARAM0 标量约定和格式。
 

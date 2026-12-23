@@ -218,9 +218,9 @@ checkpoint_interval_seconds = 600
 cpu_implementation = "auto"
 ```
 
-类型 `string` · 范围 `[auto|simd|scalar|gwnum|slice list|empty]` · Worker 覆盖 `[worker.N] cpu_implementation` · 级别 `常用`。
+类型 `string` · 范围 `[auto|simd|scalar|gwnum|simd_ibdwt|slice list|empty]` · Worker 覆盖 `[worker.N] cpu_implementation` · 级别 `常用`。
 
-选中 CPU 时使用的 Stage1 算术策略。单值使用对应后端，auto 或空字符串按 CPU 能力与批量自动选择，实际模数超过 10240 位时要求 AVX512-IFMA。支持 simd[:6144], scalar[:4096], gwnum[4096:], auto[] 这样的切片列表。位宽按剥除已知因子后的实际模数计算。允许区间重叠，依次选择首个满足位宽且可用的后端。切片含起点、不含终点，省略起点按 1 位处理，省略终点表示无上限，[] 等同于 [:]，忽略空白。可用 auto[] 显式回退到自动选择。simd 要求 AVX512-IFMA，scalar 使用 GMP，超过 10240 位时仅支持 Edwards。gwnum 支持 Montgomery PARAM0 和 Edwards，要求 Windows x64 worker 同目录有兼容的本地 gwnum.dll。GPU worker 可继承此 TOML 策略，运行时不启用。
+选中 CPU 时使用的 Stage1 算术策略。单值使用对应后端；auto 或空字符串按 CPU 能力、曲线模型、模数类型与批量自动选择。对于完整梅森数或经验证梅森余因子（13..65536 位）上的 Edwards Stage1，auto 在支持 AVX2+FMA 或 AVX-512F/DQ 的处理器上，于批量达到对应通道数（同时具备 AVX512-IFMA 时从 768 位起，无 IFMA 时全位宽）以及超过 10240 位时自动路由至 simd_ibdwt；非梅森输入或 Montgomery 超过 10240 位时仍要求 AVX512-IFMA。支持 simd_ibdwt[:15000], gwnum[15000:], auto[] 这样的切片列表。位宽按剥除已知因子后的实际模数计算。允许区间重叠，依次选择首个满足位宽且可用的后端。切片含起点、不含终点，省略起点按 1 位处理，省略终点表示无上限，[] 等同于 [:]，忽略空白。可用 auto[] 显式回退到自动选择。simd 要求 AVX512-IFMA。simd_ibdwt 使用批量 f64 IBDWT（AVX2+FMA 每批 4 条曲线，AVX-512F/DQ 每批 8 条曲线），支持完整梅森数或经验证梅森余因子（13..65536 位）上的 Edwards Stage1。scalar 使用 GMP，超过 10240 位时仅支持 Edwards。gwnum 支持 Montgomery PARAM0 和 Edwards，要求 Windows x64 worker 同目录有兼容的本地 gwnum.dll。GPU worker 可继承此 TOML 策略，运行时不启用。
 
 <a id="cpu_mont_chain"></a>
 

@@ -179,6 +179,10 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
     }
     const bool use_simd = *implementation == ecm_stage1::CpuImplementation::IfmaSimd;
     const bool use_gwnum = *implementation == ecm_stage1::CpuImplementation::Gwnum;
+    if (*implementation == ecm_stage1::CpuImplementation::SimdIbdwt) {
+        ecm_ts_fprintf(stderr, "ERROR: CPU Stage1 simd_ibdwt currently supports Edwards only.\n");
+        return result;
+    }
     if (use_gwnum) {
         if (const char* error = mont_stage1_gwnum_load_error()) {
             ecm_ts_fprintf(stderr, "ERROR: %s\n", error);
