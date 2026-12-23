@@ -158,7 +158,7 @@ Stage 1 生成 `quickstart/e_m127_1000.save`，并把 `ECMSTAGE2` 任务追加�
 '(2^127-1)' | .\ecm.exe stage1 --config .\quickstart\ecm.toml --hardware cpu --param e -gpucurves 1 -save .\quickstart\direct.save 1000 0
 ```
 
-CUDA 可用 `ecm.exe stage1 --hardware gpu --gpu-backend cuda --gpu-info --bits 5240` 查询档位和建议批量。OpenCL 算子和运行时选项见 [OpenCL Stage 1](docs/usage/STAGE1.md#opencl-edwards)，微基准构建入口见 [OpenCL 工具脚本](tools/build/test/build_opencl_tools.ps1)。
+CUDA 可用 `ecm.exe stage1 --hardware gpu --gpu-backend cuda --gpu-info --bits 5240` 查询档位和建议批量。OpenCL 算子和运行时选项见 [OpenCL Stage 1](docs/usage/STAGE1.md#opencl-edwards)，微基准构建入口见 [OpenCL 工具脚本](tools/build/internal/build_opencl_tools.ps1)。
 
 <a id="cpu-stage1"></a>
 ## CPU Stage1 配置教程
@@ -258,6 +258,7 @@ Windows 的 GUI v2 默认使用 DX11，可用同一份 `ecm.toml` 管理两阶�
 <a id="docs-layout"></a>
 ## 文档与仓库布局
 
+- [测试指南](test/README.md) 说明如何从仓库根目录运行 `python -B test/run.py quick`，按领域选取回归测试，以及查看单项日志。
 - [文档目录](docs/README.md) 汇总用法、架构与性能依据。[配置维护](docs/architecture/CONFIGURATION.md) 说明如何从 [配置定义](config/ecm_options.json) 生成模板和参考文档。
 - [架构总览](docs/architecture/OVERVIEW.md) 从 [命令行入口](src/main.cpp) 追踪到 [共用阶段逻辑](src/common)，以及 [CPU](src/cpu)、[CUDA](src/cuda)、[OpenCL](src/opencl) 和 [XDNA](src/xdna) 后端。
 - [数学与第三方参考](docs/reference/README.md)和 [NPU 架构](docs/architecture/NPU/README.md) 提供推导和研究资料。本机的论文与译述位于 `docs/paper/`。

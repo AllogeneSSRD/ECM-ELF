@@ -19,7 +19,7 @@ python tools/bench/bench_edwards_stage2_optimization.py prepare `
   --output data/experiments/edwards_stage2_opt_new/ordinary_warmups
 python tools/bench/bench_edwards_stage2_optimization.py run `
   --output data/experiments/edwards_stage2_opt_new/ordinary_warmups --max-runs 16
-python tools/test/test_stage2_carrier_projection.py `
+python test/stage2/test_stage2_carrier_projection.py `
   --study data/experiments/edwards_stage2_opt_new/ordinary_warmups `
   --output data/experiments/edwards_stage2_opt_new/carrier_proof
 ```
@@ -68,7 +68,7 @@ python tools/bench/bench_edwards_stage2_optimization.py run `
 ## 审计与图表
 
 ```powershell
-python tools/test/check_edwards_stage2_optimization.py `
+python test/stage2/check_edwards_stage2_optimization.py `
   --study data/experiments/edwards_stage2_opt_new/matrix `
   --output data/experiments/edwards_stage2_opt_new/audit.json
 python tools/bench/plot_edwards_stage2_optimization.py `

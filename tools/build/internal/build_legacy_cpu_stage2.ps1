@@ -5,7 +5,7 @@ $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 if(-not [IO.Path]::IsPathRooted($Build)){$Build=Join-Path $repo $Build}
 . (Join-Path $PSScriptRoot 'build_directory.ps1')
 Initialize-EcmBuildDirectory $Build
-& (Join-Path $PSScriptRoot '../test/build_cpu_stage2.ps1') -Build $Build -Jobs $Jobs -VcVars $VcVars -WithGwDll
+& (Join-Path $PSScriptRoot 'build_cpu_stage2.ps1') -Build $Build -Jobs $Jobs -VcVars $VcVars -WithGwDll
 foreach($file in @('ecm_stage2.exe','gwnum.dll','gmp-10.dll')){
     Copy-Item -LiteralPath (Join-Path $Build "native/$file") -Destination $Build -Force
 }

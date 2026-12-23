@@ -31,7 +31,7 @@ Edwards、P−1 和 PRP 共用可行的变换形状。吞吐数据按实际计�
 | P−1 Stage1 | `ntt_type_pm1` | `[pm1.stage1].matrix`，载入 `pm1_stage1` | `[ntt.opencl].matrix` 中的 `pm1` 链 |
 | PRP、PRP-CF | 队列沿用 P−1 的 71/74，独立命令使用 `--type` | 仅筛选 P−1 里的 PRPLL 计划 | 仅筛选同设备和指数的 `pm1` 记录，忽略 B1 |
 
-1. [任务规范化](../../src/io/normalize.cpp)判断曲线和梅森承载位宽。Edwards 自动模式在 Goldilocks 容量不足时尝试 71。显式类型仍需满足算术条件。
+1. [任务规范化](../../src/application/stage1/normalize.cpp)判断曲线和梅森承载位宽。Edwards 自动模式在 Goldilocks 容量不足时尝试 71。显式类型仍需满足算术条件。
 2. [PRPLL 形状与容量](../../include/ecm/stage1/prpll_length.h)统一处理 71 和 74 的长度、短进位、可选位宽限制和参考指数。具体变体还要通过 PRPLL 容量检查。74 的 FP32 保护保留在执行层。
 3. [CUDA 计划](../../src/cuda/stage1/ntt/prpll_cache.cpp)按 `PrpllPlanKind` 选择类型来源和缓存身份。Edwards 单独捕获点运算需要的阶段，PRP 复用 P−1 的运算布局。[OpenCL](../../src/opencl/stage1/ntt/tune.cpp)用计算链、窗口、批量和变体匹配计划。最后按各自的工作区和显存预算决定批量。
 
@@ -492,7 +492,7 @@ NTT pool 保留最大工作区容量，shape 小缓冲/表按键缓存。非导�
 
 0.32.0 在 GPU1 RTX4060 Laptop 上固定 B1=50000、B2=27,015,978,990、D=180180、普通余因子模式，383/10232-bit 输入的开关各测 5 次，交替顺序、首轮保留。383-bit 原生 Stage2 中位秒数关闭/开启为 0.525023/0.532992（+1.52%）；10232-bit 为 47.844802/47.763551（−0.17%）。配对变化分别为 −1.97%…+2.87%、−0.42%…+0.11%，未显示稳定损失，不能据此保证所有规模零开销。包含结束输出的进程墙钟中位数分别为 1.349713/1.246619 秒、48.772801/48.782988 秒，也保留全部原始样本。
 
-该开关对照未固定或采集 GPU 功率/时钟，CPU 基准在后台运行，不与其他固定频率实验混合。程序 SHA256=`908b51f96416679e58242b20a47e69456724d4e0e0719f4390485ae2aadc06a3`；构建、输入、13 项功能门禁、原始样本及汇总位于 `data/experiments/stage2_ntt_counts_20261017/`。`perf_01` 的小输入 10 次均完整；同批大输入首次因缺少目标元数据而在结果发布时报错，未计入耗时样本，原证据保留；补齐原指数/已知因子后的 `perf_02` 完成大输入 10 次。汇总为 `analysis_01/summary.json`。开关检查入口是 [test_stage2_ntt_counts.py](../../tools/test/test_stage2_ntt_counts.py)，性能复现入口是 [bench_stage2_ntt_counts.py](../../tools/bench/bench_stage2_ntt_counts.py)；大余因子需用 `--study` 携带已经验证的目标元数据。
+该开关对照未固定或采集 GPU 功率/时钟，CPU 基准在后台运行，不与其他固定频率实验混合。程序 SHA256=`908b51f96416679e58242b20a47e69456724d4e0e0719f4390485ae2aadc06a3`；构建、输入、13 项功能门禁、原始样本及汇总位于 `data/experiments/stage2_ntt_counts_20261017/`。`perf_01` 的小输入 10 次均完整；同批大输入首次因缺少目标元数据而在结果发布时报错，未计入耗时样本，原证据保留；补齐原指数/已知因子后的 `perf_02` 完成大输入 10 次。汇总为 `analysis_01/summary.json`。开关检查入口是 [test_stage2_ntt_counts.py](../../test/stage2/test_stage2_ntt_counts.py)，性能复现入口是 [bench_stage2_ntt_counts.py](../../tools/bench/bench_stage2_ntt_counts.py)；大余因子需用 `--study` 携带已经验证的目标元数据。
 
 ## 代码入口与依据
 
@@ -501,6 +501,6 @@ NTT pool 保留最大工作区容量，shape 小缓冲/表按键缓存。非导�
 - [ntt_launch.h](../../src/cuda/ntt/launch.h)、[transform_kernels.cu](../../src/cuda/ntt/device/transform_kernels.cu)：中立启动接口与唯一 NTT 设备编译单元；`transform.cuh`、`tile.cuh`、`outer_coop.cuh`、`carry.cuh`、`carry_partial.cuh` 分别维护基础变换、融合 tile/outer 和 carry。运行时后端常量在设备所属编译单元上传，不引入 RDC。
 - [goldilocks.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks.cuh)、[goldilocks_reduce.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks_reduce.cuh)、[goldilocks_ptx.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks_ptx.cuh)、[goldilocks_sub.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks_sub.cuh)、[goldilocks_tile.cuh](../../src/cuda/arithmetic/goldilocks/goldilocks_tile.cuh)：域算术和可复用 tile 原语；设备闭包不包含 GMP 或 ECM 主机流程。
 - [s4_reduce.cuh](../../src/cuda/stage2/device/s4_reduce.cuh)、[stage2_scalar.cuh](../../src/cuda/stage2/stage2_scalar.cuh)：S4 长除法与梅森归约；[模块职责及实验边界](STAGE2.md#cuda-模块边界)。
-- 独立 NTT/carry/outer/cuFFT 候选位于 `tools/experiments/cuda/ntt_variants/`，Tensor 候选位于 `tools/experiments/cuda/ntt_tensor/`；GMP oracle 和夹具位于 `tools/test/`。使用生产 NTT 的探针显式链接同一源清单或经身份验证的对象，保留各自默认流 ABI。
+- 独立 NTT/carry/outer/cuFFT 候选位于 `tools/experiments/cuda/ntt_variants/`，Tensor 候选位于 `tools/experiments/cuda/ntt_tensor/`；GMP oracle 和夹具位于 `test/`。使用生产 NTT 的探针显式链接同一源清单或经身份验证的对象，保留各自默认流 ABI。
 - [内存模型](MEMORY.md)、[性能结论](../performance/STAGE2.md)、[tune 合同](AUTO_B2.md)。
 - 固定资料：[GPUOWL NTT](../reference/GPUOWL_NTT.md)、[Goldilocks 证明](../reference/GOLDILOCKS_ARITHMETIC.md)、[开源库分析](../reference/GPU_NTT_LIBRARIES.md)。

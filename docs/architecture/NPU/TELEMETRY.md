@@ -1,6 +1,6 @@
 # 本机 NPU 性能监控
 
-GUI v2 的 **GPU** 页在检测到支持的 AMD NPU 后显示独立卡片，复用 GPU 图表的样式及 15、30、60、120 秒时间范围。后台在该页显示时约每秒采样一次。引擎使用率与常驻内存由 Windows DXCore 采集，共用一张图和时间轴。左轴使用百分比，右轴、图例和悬停使用实际 MiB，右轴随时间窗内的有效内存样本调整。第二张图显示 AMD XRT 估算功耗。缺失读数显示 `--`，曲线断开。`--no-nvml` 只关闭 NVIDIA 监控。当前适配经验证的 `1022:17f0` 单 NPU、单 Windows 引擎配置。[采样实现](../../../src/ecm/application/gui_v2/npu_monitor.cpp) · [GPU 页实现](../../../src/ecm/application/gui_v2/views/pages.cpp)
+GUI v2 的 **GPU** 页在检测到支持的 AMD NPU 后显示独立卡片，复用 GPU 图表的样式及 15、30、60、120 秒时间范围。后台在该页显示时约每秒采样一次。引擎使用率与常驻内存由 Windows DXCore 采集，共用一张图和时间轴。左轴使用百分比，右轴、图例和悬停使用实际 MiB，右轴随时间窗内的有效内存样本调整。第二张图显示 AMD XRT 估算功耗。缺失读数显示 `--`，曲线断开。`--no-nvml` 只关闭 NVIDIA 监控。当前适配经验证的 `1022:17f0` 单 NPU、单 Windows 引擎配置。[采样实现](../../../src/gui/v2/npu_monitor.cpp) · [GPU 页实现](../../../src/gui/v2/views/pages.cpp)
 
 后台线程通过公开的 `xrt::device::get_info<xrt::info::device::platform>()` 查询同一个 XRT 设备对象。型号与总列数在 GUI 启动时读取一次，悬停标题可查看，本机为 `NPU Strix`、8 列。功耗图使用同一 API 返回的 `electrical.power_consumption_watts`。[XRT C++ API](https://xilinx.github.io/XRT/master/html/xrt_native.main.html#info-apis) · [本机 DLL 查询证据](../../../data/experiments/xdna2_xrt_api_20261203/README.md)
 
@@ -51,7 +51,7 @@ $sdk = 'D:/AppData/RyzenAI-Dev/XRT-2.21.75/xrt_sdk/xrt'
 $build = 'build_gui_v2_local'
 New-Item -ItemType Directory -Path $build -Force | Out-Null
 if (-not (Test-Path "$build/.gitignore")) { Set-Content "$build/.gitignore" '*' }
-cmake -S src/ecm/application/gui_v2 -B $build -G 'NMake Makefiles' -DCMAKE_BUILD_TYPE=Release "-DECM_GUI_V2_XRT_ROOT=$sdk"
+cmake -S src/gui/v2 -B $build -G 'NMake Makefiles' -DCMAKE_BUILD_TYPE=Release "-DECM_GUI_V2_XRT_ROOT=$sdk"
 cmake --build $build --target ecm_gui_v2
 $guiEvidence = 'data/experiments/xdna2_gui_memory_20261203'
 $output = Join-Path $guiEvidence ('verify-' + (Get-Date -Format yyyyMMdd_HHmmss))

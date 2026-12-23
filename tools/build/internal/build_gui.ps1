@@ -45,7 +45,7 @@
     Run `ecm_gui.exe --selftest` when the build succeeded (fast sanity check, no window).
 
 .PARAMETER Smoke
-    Also run tools\test\test_gui_smoke.ps1 (a real window appears for a few seconds).
+    Also run test\gui\legacy\test_gui_smoke.ps1 (a real window appears for a few seconds).
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\build\internal\build_gui.ps1
@@ -216,7 +216,7 @@ if ($Selftest) {
 }
 if ($Smoke) {
     Write-Host "== smoke test (a window will appear for a few seconds) =="
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'tools\test\test_gui_smoke.ps1') -Exe $exe |
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'test\gui\legacy\test_gui_smoke.ps1') -Exe $exe |
         Select-String -Pattern '^passed:|FAIL' | ForEach-Object { "   " + $_.Line.Trim() }
     if ($LASTEXITCODE -ne 0) {
         Write-Host "smoke test failed" -ForegroundColor Red
@@ -227,5 +227,5 @@ if ($Smoke) {
 Write-Host ""
 Write-Host ("done: " + $exe) -ForegroundColor Green
 Write-Host "next: run it next to your ecm.toml (and ecm_cuda.exe), or run the whole test suite:"
-Write-Host "  powershell -NoProfile -ExecutionPolicy Bypass -File tools\test\test_gui_all.ps1"
+Write-Host "  powershell -NoProfile -ExecutionPolicy Bypass -File test\gui\legacy\test_gui_all.ps1"
 exit 0

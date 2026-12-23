@@ -58,7 +58,7 @@ Windows x64，AMD Ryzen AI 9 HX 370，逻辑处理器 2，亲和性掩码 0x4，
 
 - 进程墙钟从启动前计至收完输出并退出。两边均含启动、读表、曲线构造和输出。C++ 执行正常的素性筛选并输出完整余数，GP 直接用已知素数，输出 sigma、群阶和内部毫秒数。结果解析与验证在计时外。
 - 内部计时使用 C++ 的 `elapsed_ms` 和 GP 的 `getwalltime()` 差值。GP 每条重新执行 `ss_model` 和 `ellcard`，没有复用曲线对象。双方都包含构造与按需加载，排除进程启动、预读和输出。未独立测量冷缓存或纯热循环。
-- 输入见 [elkies_orders.json](../../tools/test/fixtures/elkies_orders.json)。122、139、157 位起始 sigma 分别为 6782、8673、2561，192 位及以上的 AM 曲线从 26 开始。单线程对照每轮均实时运行 GP，核对群阶，用 [verify](../../tools/test/test_elkies_count.py) 复核特征方程、迹余数、CRT 和区间约束。
+- 输入见 [elkies_orders.json](../../test/fixtures/elkies_orders.json)。122、139、157 位起始 sigma 分别为 6782、8673、2561，192 位及以上的 AM 曲线从 26 开始。单线程对照每轮均实时运行 GP，核对群阶，用 [verify](../../test/diagnostics/test_elkies_count.py) 复核特征方程、迹余数、CRT 和区间约束。
 
 ## 对照构建的耗时分布
 
@@ -144,10 +144,10 @@ Windows x64，AMD Ryzen AI 9 HX 370，逻辑处理器 2，亲和性掩码 0x4，
 在仓库根目录执行，输出目录应当尚未存在。构建需要 MSVC 和仓库 GMP。[基准脚本](../../tools/bench/elkies_single.py) 需要当前可执行文件和 GP。复测旧版对照时，给基准命令附加 `--baseline-auto data/experiments/elkies-st-20261220/base/elkies_count.exe`。旧接口 `--baseline` 强制 2048 表预算，与这里的默认预算口径不同。
 
 ```powershell
-./tools/build/test/build_elkies_count.ps1
+./test/build/native/build_elkies_count.ps1
 $d = 'data/experiments/elkies-compare'
-python -B tools/test/test_elkies_count.py --threads 1 --medium --live --output "$d/verify"
-python -B tools/test/test_elkies_count.py --threads 12 --large --output "$d/all"
+python -B test/diagnostics/test_elkies_count.py --threads 1 --medium --live --output "$d/verify"
+python -B test/diagnostics/test_elkies_count.py --threads 12 --large --output "$d/all"
 python -B tools/bench/elkies_single.py --cpu 2 --compare-gp --rounds 2 --output "$d/batch"
 python -B tools/bench/elkies_single.py --cpu 2 --compare-gp --rounds 1 --bits 384 512 --output "$d/large"
 python -B tools/bench/elkies_single.py --cpu 2 --compare-gp --rounds 1 --bits 512 --output "$d/reverse512"

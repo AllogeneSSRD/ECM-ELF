@@ -116,7 +116,7 @@ foreach ($src in $sources) {
         $compilePrefix + " -c `"$src`" -o `"$obj`""
     } else {
         $dependencyFlag = if ([version]$vc.Version -lt [version]'14.28') { '/showIncludes' } else { "/sourceDependencies `"$obj.ecm-msvc.json`"" }
-        $combinedFlag = if ($src -eq 'src/ecm/stage2/cuda/main.cpp') { ' /DECM_STAGE2_COMBINED' } else { '' }
+        $combinedFlag = if ($src -eq 'src/application/stage2/gpu_driver.cpp') { ' /DECM_STAGE2_COMBINED' } else { '' }
         $buildProfile.HostCompilePrefix + "$combinedFlag /c `"$src`" /Fo`"$obj`" $dependencyFlag"
     }
     $entry = [pscustomobject]@{ file = (Resolve-EcmSourcePath $repo $src); directory = $repo; command = $command; output = $obj }
@@ -305,7 +305,7 @@ if ($buildGwDll) {
     Write-Host $gwVersion.Trim()
 }
 # The queue driver is built without CMake; build the same diagnostic host target.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '../test/build_diagnostics.ps1') -Build (Join-Path $Build 'diagnostics-build') -GmpRoot $Gmp -VcVars $vc.VcVars
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build_diagnostics.ps1') -Build (Join-Path $Build 'diagnostics-build') -GmpRoot $Gmp -VcVars $vc.VcVars
 if ($LASTEXITCODE) { throw 'Stage2 diagnostic host build failed' }
 $diagnosticFiles = & python (Join-Path $repo 'tools/packaging/diagnostics_runtime.py') --package-build (Join-Path $Build 'diagnostics-build') --out $Build
 if ($LASTEXITCODE) { throw 'Stage2 diagnostic runtime deployment failed' }
@@ -336,7 +336,7 @@ $manifest = [ordered]@{
     identity_schema = 1
     role = $BuildRole
     profile_sha256 = $buildProfile.Hash
-    source_inventory_sha256 = (Get-FileHash -LiteralPath (Join-Path $repo 'tools/build/internal/cuda_sources.cmake')).Hash
+    source_inventory_sha256 = (Get-FileHash -LiteralPath (Join-Path $repo 'tools/build/internal/sources.cmake')).Hash
     compile_setup = $vc.Setup
     compile_units = $compileUnits
     link_inputs = $linkInputs

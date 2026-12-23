@@ -5,24 +5,26 @@ Every saved point is stable across repeats; first/last points use an independent
 ordinary-integer x-only ladder. Oracle time is outside the measured boundary.
 Use a fresh output directory; raw logs and failed samples are never overwritten.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
+
 import argparse
 import ast
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import re
 import shutil
 import statistics
 import subprocess
-import sys
 import threading
 import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT/'tools/test'))
+
 from test_edwards_gpu_pipeline import curve, checksum, mont
 
 
@@ -111,7 +113,7 @@ def main():
     for dll in exe.parent.glob('*.dll'): shutil.copy2(dll, frozen/dll.name)
     exe = frozen/exe.name
     with zipfile.ZipFile(out/'tools.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
-        for path in [Path(__file__).resolve(), ROOT/'tools/test/test_edwards_gpu_pipeline.py', ROOT/'tools/stat/suyama_mont_ref.py']:
+        for path in [Path(__file__).resolve(), ROOT/'test/stage1/test_edwards_gpu_pipeline.py', ROOT/'tools/stat/suyama_mont_ref.py']:
             archive.write(path, path.relative_to(ROOT).as_posix())
     tracked = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard', 'src', 'kernels', 'include', 'config', 'CMakeLists.txt', 'tools/build'], cwd=ROOT).decode().splitlines()
     tracked += [str(path.relative_to(ROOT)).replace('\\', '/') for base in ['third_party/cgbn/include', 'third_party/gmp-zen3/dist/include'] for path in (ROOT/base).rglob('*') if path.is_file()]

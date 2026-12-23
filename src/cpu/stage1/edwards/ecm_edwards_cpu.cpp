@@ -25,7 +25,7 @@
 
 #include "ecm_edwards_cpu.h"
 #include "ecm/integer.h"
-#include "../../../common/stage1/edwards/initialize.h"
+#include "../../../common/curve/edwards_init.h"
 #include "../../../cpu/arithmetic/scalar/modular_mpn.h"
 #include "../../../common/curve/edwards.h"
 

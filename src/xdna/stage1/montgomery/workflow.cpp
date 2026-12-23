@@ -1,3 +1,4 @@
+#include "ecm/platform/resources.h"
 #include "workflow.h"
 
 #include "ecm/platform/stop.h"
@@ -69,7 +70,7 @@ fs::path worker_path() {
     if (!count || count >= exe.size())
         throw std::runtime_error("cannot locate the ECM executable");
     exe.resize(count);
-    return fs::path(exe).parent_path() / L"xdna" / L"stage1" / L"montgomery" / L"worker.py";
+    return ecm_resources::root(fs::path(exe).parent_path()) / L"xdna" / L"stage1" / L"montgomery" / L"worker.py";
 }
 
 void write_scalar(const fs::path& path, mpz_srcptr scalar) {

@@ -12,7 +12,7 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / 'src/ecm/application/gui_v2/ui/icons.h'
+SOURCE = ROOT / 'src/gui/v2/ui/icons.h'
 TARGET = ROOT / 'docs/web/gui-v2-icons.html'
 TEMPLATE = Path(__file__).with_name('templates') / 'gui_v2_icons.html'
 

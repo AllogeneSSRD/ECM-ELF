@@ -24,47 +24,47 @@ Ubuntu WSL 2 入口为 `build_stage1_wsl_local.sh` 和 `build_stage2_wsl_local.s
 ## 子目录
 
 - `dev/`：本机开发与性能实验辅助，包括 NTT 变体、cuFFT、独立 Stage2 树原型和冻结算法基准构建。由本目录的 `.gitignore` 排除，已有脚本保留在本机；新克隆不附带这些入口。正式入口不得依赖这里的文件。
-- `test/`：受版本控制的数学正确性、构建身份、发布资格、主机合同测试，以及共享 PARI 诊断、GUI v2、OpenCL 等正式构建依赖；此目录不忽略。
-- `internal/`：原 GUI 与 GUI v2 的正式 PowerShell 包装、CUDA 权威源清单与依赖身份、并行 nvcc、配置一致性、工具链选择、Stage1 拆分及两阶段打包。
+- [仓库测试](../../test/README.md) 集中在根目录 `test/`。构建系统的检查在 `test/build/`，独立的测试编译脚本在 `test/build/native/`。
+- `internal/` 维护 GUI、共享诊断及其他正式构建依赖，包括源清单、依赖身份、配置一致性、工具链、并行编译和打包。
 
-CUDA 源组在 `internal/cuda_sources.cmake` 维护，构建目录中的 JSON 由它生成；不要在脚本中另抄源文件列表。递归包含、编译命令和对象身份由 `internal/cuda_build_state.ps1` 校验；复用规则和测试入口见 [CUDA 源清单与依赖身份](../../docs/usage/BUILD.md#cuda-源清单与依赖身份)。
+CUDA 源组在 `internal/sources.cmake` 维护，构建目录中的 JSON 由它生成；不要在脚本中另抄源文件列表。递归包含、编译命令和对象身份由 `internal/cuda_build_state.ps1` 校验；复用规则和测试入口见 [CUDA 源清单与依赖身份](../../docs/usage/BUILD.md#cuda-源清单与依赖身份)。
 
 `build_gwnum_local.ps1` 单独生成 Windows x64 的 `gwnum.dll`，可用 `-GwNumRoot` 指定上游 31.6 的 `gwnum` 目录。构建完成后手动复制到 worker 目录。见 [CPU Stage1 本地 GWNUM](../../docs/usage/BUILD.md#cpu-stage1-本地-gwnum-316)。
 
-Stage1 的位宽与实例分组由 `src/cuda/dispatch/tiers.def` 统一维护；主机驱动和设备实例职责见 [CUDA 模块边界](../../docs/architecture/STAGE1.md#cuda-模块边界)。`test/build_cuda_p1.ps1` 提供清单配置、Stage1 和 Stage2 的分步构建入口。
+Stage1 的位宽与实例分组由 `src/cuda/dispatch/tiers.def` 统一维护；主机驱动和设备实例职责见 [CUDA 模块边界](../../docs/architecture/STAGE1.md#cuda-模块边界)。`test/build/native/build_cuda_p1.ps1` 提供清单配置、Stage1 和 Stage2 的分步构建入口。
 
-Stage2 算术和 NTT 的职责见 [Stage2 模块边界](../../docs/architecture/STAGE2.md#cuda-模块边界)。`test/build_cuda_p2_arithmetic_probe.ps1` 与本机实验入口 `dev/build_ntt_graph_probe.ps1` 可复用通过身份校验的生产对象；使用生产 NTT 的其他探针统一通过 `internal/cuda_ntt_probe.ps1` 编译显式源清单，并保留各自的默认流模式。
+Stage2 算术和 NTT 的职责见 [Stage2 模块边界](../../docs/architecture/STAGE2.md#cuda-模块边界)。`test/build/native/build_cuda_p2_arithmetic_probe.ps1` 与本机实验入口 `dev/build_ntt_graph_probe.ps1` 可复用通过身份校验的生产对象；使用生产 NTT 的其他探针统一通过 `internal/cuda_ntt_probe.ps1` 编译显式源清单，并保留各自的默认流模式。
 
-独立 CUDA worker 的完整位宽验收入口为 `tools/test/test_cuda_p5_native.py`。双 CUDA 发布使用 `tools/test/test_release_build_contracts.py` 和 `tools/test/test_release_runtime.py`，后者显式指定基线、CUPTI 观察器、设备与证据目录。`test/build_cuda_jit_trace.ps1` 构建发布验证用观察器。原 `test_cuda_p5_release.py` 和 `test_cuda_p5_images.py` 保留六架构阶段的冻结检查。测试和性能入口须显式运行，实际覆盖以对应证据为准。
+独立 CUDA worker 的完整位宽验收入口为 `test/backend/cuda/test_cuda_p5_native.py`。双 CUDA 发布使用 `test/packaging/test_release_build_contracts.py` 和 `test/packaging/test_release_runtime.py`，后者显式指定基线、CUPTI 观察器、设备与证据目录。`test/build/native/build_cuda_jit_trace.ps1` 构建发布验证用观察器。原 `test_cuda_p5_release.py` 和 `test_cuda_p5_images.py` 保留六架构阶段的冻结检查。测试和性能入口须显式运行，实际覆盖以对应证据为准。
 
-`test/build_release_probes.ps1` 将独立 GMP 点/算术参考链接到经过身份核对的发布对象；`test/build_release_ptx_fixture.ps1` 从冻结对象生成 PTX 字节相同的独立测试副本。`tools/test/test_release_switching.py` 验证同进程切换与重复任务，`test_release_bundle.py` 验证完整包、搬移目录和精简 PATH。方法、限制与证据见[发布/JIT验证](../../docs/performance/RELEASE_JIT.md)。
+`test/build/native/build_release_probes.ps1` 将独立 GMP 点/算术参考链接到经过身份核对的发布对象；`test/build/native/build_release_ptx_fixture.ps1` 从冻结对象生成 PTX 字节相同的独立测试副本。`test/packaging/test_release_switching.py` 验证同进程切换与重复任务，`test_release_bundle.py` 验证完整包、搬移目录和精简 PATH。方法、限制与证据见[发布/JIT验证](../../docs/performance/RELEASE_JIT.md)。
 
 `dev/build_stage2_tree_gpu.ps1` 的原型驱动与根目录 Stage2 生产/开发队列程序不同。实际生产算术和当前限制见 [NTT](../../docs/architecture/NTT.md)、[Stage2使用](../../docs/usage/STAGE2.md)。
 
-GUI 统一使用 `build_gui.bat`，不区分 dev/local/release；它把参数和退出码交给现有 `internal/build_gui.ps1`，后者仍是默认参数来源。无参数双击构建完成后暂停；有参数调用直接返回。默认输出 `build_local/gui/`，只构建 `ecm_gui`，可传 `-Selftest` 构建后自检。测试 helper 在 `tools/test/gui/`，必须显式指定 `-Targets`，不会进入默认构建；详见 [GUI 构建与验证](../../docs/usage/GUI.md#构建与独立验证)。
+GUI 统一使用 `build_gui.bat`，不区分 dev/local/release；它把参数和退出码交给现有 `internal/build_gui.ps1`，后者仍是默认参数来源。无参数双击构建完成后暂停；有参数调用直接返回。默认输出 `build_local/gui/`，只构建 `ecm_gui`，可传 `-Selftest` 构建后自检。测试 helper 在 `test/gui/legacy/`，必须显式指定 `-Targets`，不会进入默认构建；详见 [GUI 构建与验证](../../docs/usage/GUI.md#构建与独立验证)。
 
 GUI v2 本机入口 `build_gui_v2_local.bat` 生成 `build_local/gui-v2/bin/ecm_gui_v2.exe`，默认使用DX11，`--renderer vulkan`保留诊断路径，不修改原GUI。共用测试构建入口在冻结输入摘要前自动同步业务配置和GUI派生文件；生成失败时停止，CMake过期检查继续保留。`package_gui_v2.ps1 -Output <新目录>`创建GUI-only候选包及校验清单，不附计算worker。要求构建输出的源目录身份清单与exe哈希相符。当前运行条件和待验门禁见 [GUI v2](../../docs/usage/GUI_V2.md)。
 
-共享 PARI 诊断的构建入口为 `test/build_diagnostics.ps1`；正式 Stage1/Stage2 和 GUI v2 自动附带同一助手目标及完整依赖，默认 DLL → GP，GMP 仅显式选择。构建前后的源码/依赖冻结及分发要求见[共享 PARI 诊断依赖](../../docs/usage/BUILD.md#共享-pari-诊断依赖)。
+共享 PARI 诊断的构建入口为 `tools/build/internal/build_diagnostics.ps1`；正式 Stage1/Stage2 和 GUI v2 自动附带同一助手目标及完整依赖，默认 DLL → GP，GMP 仅显式选择。构建前后的源码/依赖冻结及分发要求见[共享 PARI 诊断依赖](../../docs/usage/BUILD.md#共享-pari-诊断依赖)。
 
 GUI v2 的 `-OpenSslRoot` 接受 vcpkg x64-windows OpenSSL 3 安装前缀。构建和打包保留 Worker HTTPS 所需的两个 DLL 及许可。完整发布入口为 GUI 和 OpenCL 使用同一前缀，并在打包时校验负载一致。
 
 ## OpenCL PARAM3 验证
 
-启用 `ECM_BUILD_TOOLS` 时 CMake 需要 Python 3。桌面工具在构建目录的 `opencl_resources/bench/mp_addsub/generated` 生成两份手工展开的加减基准。关闭工具时生产程序仍直接使用 `src/opencl/resources`。固定宽度定义由 [widths.def](../../src/opencl/arithmetic/widths.def) 维护。
+启用 `ECM_BUILD_TOOLS` 时 CMake 需要 Python 3。桌面工具在构建目录的 `resource/opencl/bench/mp_addsub/generated` 生成两份手工展开的加减基准。关闭工具时生产程序仍直接使用 `src/opencl/resources`。固定宽度定义由 [widths.def](../../src/opencl/arithmetic/widths.def) 维护。
 
 在仓库根目录执行以下检查。示例中的 `<build>` 指启用了工具的构建目录，`<device>` 是 OpenCL 设备编号，整曲线检查每次使用新的输出目录。
 
 - `python -B tools/gen/generate_opencl.py --check` 在临时目录重建生产展开文件并检查完整性。更新生成物时去掉 `--check`。旧的 `gen_all.py` 只维护独立加减汇编基准。
 - `cmake --build <build> --target opencl_param3_check opencl_ecm_addsub ecm` 构建算子验证、基准和程序。
-- `python -B tools/test/test_opencl_param3_resources.py --build <build>` 同时检查生产文件、异常清单和桌面生成物。可加 `--apk <新包> --baseline-apk <基线包>` 逐项比对资源。
+- `python -B test/packaging/test_opencl_param3_resources.py --build <build>` 同时检查生产文件、异常清单和桌面生成物。可加 `--apk <新包> --baseline-apk <基线包>` 逐项比对资源。
 - `<build>/opencl_param3_check` 在主机检查选型和源码。追加设备编号时执行 GMP 对照。运行 `<build>/opencl_ecm_addsub -d <device> 256 3 17 2 --fixed` 验证固定加减，成功返回 0，无该位宽返回 77，执行失败返回 1。
-- `python -B tools/test/test_opencl_param3.py --exe <build>/ecm.exe --device <device> --out data/experiments/<新目录> --resume --cache --queue` 验证整曲线、主备恢复、跨进程缓存与队列切换。缓存检查要求驱动可导出二进制。将 `--resume --cache --queue` 换成 `--resume-only --resume-source <旧版程序>` 可单独复测旧版生成的中间检查点。
+- `python -B test/backend/opencl/test_opencl_param3.py --exe <build>/ecm.exe --device <device> --out data/experiments/<新目录> --resume --cache --queue` 验证整曲线、主备恢复、跨进程缓存与队列切换。缓存检查要求驱动可导出二进制。将 `--resume --cache --queue` 换成 `--resume-only --resume-source <旧版程序>` 可单独复测旧版生成的中间检查点。
 
-[PARAM3 调优回归](../test/test_opencl_param3_tune.py)需要 Python 3.11 或更高版本。在空闲设备上运行，输出目录应为新目录。覆盖网格检查、保留其他表、复用与强制重测、生产读取、显式覆盖、批量隔离、身份失配和损坏文件拒绝。独立程序和 DLL 宿主可使用同一命令。
+[PARAM3 调优回归](../../test/backend/opencl/test_opencl_param3_tune.py)需要 Python 3.11 或更高版本。在空闲设备上运行，输出目录应为新目录。覆盖网格检查、保留其他表、复用与强制重测、生产读取、显式覆盖、批量隔离、身份失配和损坏文件拒绝。独立程序和 DLL 宿主可使用同一命令。
 
 ```powershell
-python -B tools/test/test_opencl_param3_tune.py --exe <ecm.exe> --device 1 --out data/experiments/<新目录>
+python -B test/backend/opencl/test_opencl_param3_tune.py --exe <ecm.exe> --device 1 --out data/experiments/<新目录>
 ```
 
 [PARAM3 配对基准](../bench/bench_opencl_param3.py)可比较两个独立程序及各自的生产内核目录，也可在一个程序内比较多组算子。为避免 DLL 资源根覆盖命令行选择，基准会拒绝旁边存在 `ecm_opencl.dll` 的宿主。下面的例子使用 4060 Laptop，运行前按本机枚举核实编号。OpenCL 设备编号与 NVIDIA 遥测编号可以不同。

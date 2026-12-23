@@ -1,11 +1,14 @@
 """Measure CUDA Edwards NAF and PARAM0 PRAC on the historical cofactor matrix."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
+
 
 import argparse
 import csv
 import json
 import math
 import os
-from pathlib import Path
 import re
 import subprocess
 import threading

@@ -186,8 +186,8 @@ SQLite 查询采用显式只读事务，保存完整查询结果而非修改工�
 | --- | --- | --- |
 | `test_go_fallback.py --target cpu` | `stage1_05` | 24/24：12 个共享服务检查及 12 个实际 CPU CLI 命中检查 |
 | `test_go_fallback.py --target gpu --device 1` | `stage1_gpu_02` | 24/24：同组服务检查及 12 个实际 CUDA CLI 命中检查 |
-| `test_stage2_gp_fallback.py` | `stage2_07` | 10/10：真实队列、合成 saved-X 命中、发布与重启回执 |
-| `test_stage2_factorize_frontend.py` | `stage2_frontend_01` | 2/2：已有前端场景，正常 GP 与缺失 GP |
+| `tools/test/stage2/test_stage2_gp_fallback.py` | `stage2_07` | 10/10：真实队列、合成 saved-X 命中、发布与重启回执 |
+| `tools/test/stage2/test_stage2_factorize_frontend.py` | `stage2_frontend_01` | 2/2：已有前端场景，正常 GP 与缺失 GP |
 | 独立核心 CMake/CTest | `build_cpu_group_order_cmake` | 1/1：核心自测；接入后仅调整其 include 路径 |
 
 Stage1 在 GP 正常、缺失、超时、协议缺失、异常退出、超量输出、数学错误、显式后端及本地群阶计数预算耗尽时，都保持主任务成功和正确原始因子。最终 runner 逐字段检查提交中的 N、因子、sigma、B1、stage 与 invariant；小输入各后端的完整提交内容仅忽略时间戳及其 checksum 后逐项一致。CPU 还比较实际 save 的内容摘要，仅归一化每次运行的 TIME 字段。CUDA 命中路线按现有行为只发布结果，不生成因子 save；首次 GPU 测试因沿用 CPU save 假设停止，`stage1_gpu_01` 原始记录保留，修正测试后重新运行，未修改生产保存行为。

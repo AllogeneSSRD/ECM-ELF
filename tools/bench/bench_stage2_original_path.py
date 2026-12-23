@@ -3,22 +3,23 @@
 All timings use fresh native processes, relocation=0, fixed D, exact saved
 Edwards inputs and mandatory native arithmetic checks. No online submission.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+
 import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
-import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"ecm_report"))
 from result_format import normalize_result
 import shutil
 import subprocess
-import sys
 import time
 
 ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'tools/test'))
+
 from test_edwards_stage2_relocation import fields
 from bench_edwards_stage2_optimization import freeze_binary
 from bench_stage2_n_scaling import Monitor
@@ -58,7 +59,7 @@ def prepare(a):
     monitor=Monitor(a.device)
     try:device=monitor.identity
     finally:monitor.close()
-    helpers={n:sha(ROOT/n) for n in ['tools/bench/bench_edwards_stage2_optimization.py','tools/bench/bench_stage2_production.py','tools/bench/bench_stage2_n_scaling.py','tools/test/test_edwards_stage2_relocation.py']}
+    helpers={n:sha(ROOT/n) for n in ['tools/bench/bench_edwards_stage2_optimization.py','tools/bench/bench_stage2_production.py','tools/bench/bench_stage2_n_scaling.py','test/stage2/test_edwards_stage2_relocation.py']}
     for name in helpers:
         dest=out/'helpers'/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,dest)
     shutil.copy2(__file__,out/'collector_snapshot.py')

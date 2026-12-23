@@ -1,3 +1,4 @@
+#include "ecm/platform/resources.h"
 #include "pari_native.h"
 #include <windows.h>
 #include <chrono>
@@ -36,7 +37,9 @@ struct NativeOrder::Library {
     template<class T>void bind(T& function,const char*name){function=reinterpret_cast<T>(GetProcAddress(module,name));if(!function)throw std::runtime_error(std::string("Missing PARI export: ")+name);}
     explicit Library(const std::filesystem::path&directory){
         try{
-            const auto dll=directory/L"libpari.dll",tables=directory/L"pari-data"/L"seadata"/L"sea0";
+            const auto paths=ecm_resources::pari(directory);
+            const auto& dll=paths.library;
+            const auto tables=paths.data/L"seadata"/L"sea0";
             if(!std::filesystem::is_regular_file(dll)||!std::filesystem::is_regular_file(tables))throw std::runtime_error("Local PARI library or SEA data missing");
             module=LoadLibraryExW(dll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
             if(!module)throw std::runtime_error("Cannot load local PARI library (Windows "+std::to_string(GetLastError())+")");
@@ -45,7 +48,7 @@ struct NativeOrder::Library {
             init(128*1024*1024,500000);initialized=true;
             // Version and word-layout check before traversing any math result.
             if(text(version())!="[2, 17, 3]")throw std::runtime_error("Unsupported local PARI ABI (requires Win64 2.17.3)");
-            const auto path=(directory/L"pari-data").u8string();data(path.c_str(),0);
+            const auto path=paths.data.u8string();data(path.c_str(),0);
         }catch(const std::exception&e){error=e.what();}
     }
     ~Library(){if(initialized)close();if(module)FreeLibrary(module);}

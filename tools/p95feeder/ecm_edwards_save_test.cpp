@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <filesystem>
+#include <chrono>
 #include <string>
 #include <vector>
 #include <gmp.h>
@@ -17,6 +19,9 @@ static bool read_file_bytes(const std::string &path, std::vector<unsigned char> 
 }
 
 int main() {
+    const auto output = std::filesystem::path("data/experiments/tests") /
+        ("p95-save-" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
+    if (!std::filesystem::create_directories(output)) return 1;
     ecm_stage1_checkpoint::Context checkpoint;
 
     mpz_t Qx, Qz, rx, rz;
@@ -34,8 +39,8 @@ int main() {
     cm.B2 = 100000000;
     cm.sigma = 20260922;
 
-    // 输出到 tools/test/fixtures/ (派生文件; 供与 Prime95 存档人工比对)
-    const std::string out_path = "D:/code/MPA-OpenCl/tools/test/fixtures/_test_e0000347.save";
+    // 输出到 test/fixtures/ (派生文件; 供与 Prime95 存档人工比对)
+    const std::string out_path = (output / "_test_e0000347.save").string();
     if (!ecm_edwards_write_midstage(out_path, cm, Qx, Qz)) {
         printf("WRITE FAILED\n");
         return 1;
@@ -78,7 +83,7 @@ int main() {
     mpz_set_str(ey, "987654321", 10);
     mpz_set_str(ez, "555", 10);
 
-    const std::string s1_path = "D:/code/MPA-OpenCl/tools/test/fixtures/_test_stage1.save";
+    const std::string s1_path = (output / "_test_stage1.save").string();
     if (!ecm_edwards_write_stage1(checkpoint, s1_path, cm, 2, 1442105, 12345, 64, dx, dy, ex, ey, ez)) {
         printf("STAGE1 WRITE FAILED\n");
         return 1;

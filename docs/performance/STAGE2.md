@@ -466,7 +466,7 @@ EDS-GW 两端只用到报价，配对吞吐中位均约为 −1.5%。中间点 D
 
 - Windows x64，Ryzen AI 9 HX 370，逻辑核 0、2、4、6，GWNUM 31.6。功耗、频率和温度未采样。B1=44000000，σ=6134447759844889。M17807 剥除调优示例中的两个因子后为 17678 位。普通模数初筛使用 B1=50000、σ=26、B2=10¹¹，线程和预算相同。
 - [配对工具](../../tools/bench/bench_cpu_eds_pairs.py)读取同一保存点，组内交替先后顺序，禁用链取整与运行时写表。每次独立启动，测单曲线引擎时间，不含 Stage1、离线调优和 Auto B2 短测。离线每个策略预热后测 3 次，检查首、中、末系数。两端最大舍入误差 0.3025，9 点为 0.3051。
-- 正确性另测，不计入性能。M17807、σ=17、B1=20、B2=3100000000、D=30030 校验 38 个系数，最终积指纹 `9d0dceceaed2ae44`。M17867、σ=26、B1=20、B2=78254229、D=4830 在最终递推中遇到非单位 131071。串行回放后报告 468644753713，指纹 `c87bac6bdb6863b1`。两项均与 0.92.0 一致，见 [EDS 测试](../../tools/test/test_cpu_eds_stage2.py) 的 `--large-polymult`。
+- 正确性另测，不计入性能。M17807、σ=17、B1=20、B2=3100000000、D=30030 校验 38 个系数，最终积指纹 `9d0dceceaed2ae44`。M17867、σ=26、B1=20、B2=78254229、D=4830 在最终递推中遇到非单位 131071。串行回放后报告 468644753713，指纹 `c87bac6bdb6863b1`。两项均与 0.92.0 一致，见 [EDS 测试](../../test/backend/cpu/test_cpu_eds_stage2.py) 的 `--large-polymult`。
 - [本机证据](../../data/experiments/cpu_polymult_0930/) 的 `production.log`、`production.toml`、`resume.log` 保存两个端点的结果。`grid.log`、`grid.toml` 和 `grid_resume.log` 对应区间 9 点。`stream11`、`more11`、`stream12`、`more12` 为递推对照，`reverse4` 和 `reverse10` 为初筛。`middle` 使用 9 点表。`tree11`、`eds11`、`eds12` 和 `back12` 使用两端表，`back12` 反向运行，有表为基线。各目录的 `inputs.json` 和 `samples.jsonl` 记录二进制指纹和逐次数据。
 
 ### 大型 polymult 调优
@@ -557,7 +557,7 @@ GWNUM 31.6 的 `polymult_default_tuning` 将缓存容量换算为字节，复向
 
 #### 正确性复核
 
-[EDS-GW 回归](../../tools/test/test_cpu_eds_stage2.py) 加 `--large-polymult`，使用 M4423、B1=20、σ=17。各组均复现 0.91.2 的累积指纹。`--gw-check` 用 GMP 抽查中间积的边缘系数。
+[EDS-GW 回归](../../test/backend/cpu/test_cpu_eds_stage2.py) 加 `--large-polymult`，使用 M4423、B1=20、σ=17。各组均复现 0.91.2 的累积指纹。`--gw-check` 用 GMP 抽查中间积的边缘系数。
 
 | D | B2 | 预算 MiB | 路径 | 抽查项 | 累积指纹 |
 |---:|---:|---:|---|---:|---|
@@ -630,7 +630,7 @@ Windows x64，Ryzen AI 9 HX 370，AVX-512，逻辑 CPU 池 0、2、4、6。功�
 
 [配对工具](../../tools/bench/bench_cpu_eds_pairs.py) 使用 `--base`、`--candidate`、`--output`、`--affinity 0,2,4,6` 和可重复的 `--case SAVE B2 THREADS MIB`，逐对交替顺序。加 `--forecast` 走冷启动队列。引擎时间取 `stage2-engine.seconds`，包含引擎初始化，不含进程启动、队列预规划及 Stage1。Windows 每 5 ms 查询进程峰值工作集，可能漏掉退出前的峰值。
 
-本机证据在 [cpu_eds_09014](../../data/experiments/cpu_eds_09014/)。`direct4`、`long4`、`hold4` 分别保存中短、长任务和留出样本，`inputs.json` 含保存点及 EXE、DLL 指纹，`samples.jsonl` 含逐次计划和计时。`free_1_10232`、`obj_*` 和 `objective.jsonl` 对应选点复核。`fp*` 为指纹检查，`wide_0` 和 `wide_1` 为 M65521 预检复现，后者使用 B1=100、σ=26。可用 [EDS 回归](../../tools/test/test_cpu_eds_stage2.py) 的 `--backend eds-gw --wide-auto-b2` 复测。
+本机证据在 [cpu_eds_09014](../../data/experiments/cpu_eds_09014/)。`direct4`、`long4`、`hold4` 分别保存中短、长任务和留出样本，`inputs.json` 含保存点及 EXE、DLL 指纹，`samples.jsonl` 含逐次计划和计时。`free_1_10232`、`obj_*` 和 `objective.jsonl` 对应选点复核。`fp*` 为指纹检查，`wide_0` 和 `wide_1` 为 M65521 预检复现，后者使用 B1=100、σ=26。可用 [EDS 回归](../../test/backend/cpu/test_cpu_eds_stage2.py) 的 `--backend eds-gw --wide-auto-b2` 复测。
 
 ### CPU EDS-GW 优化与 Prime95 实现对照
 
@@ -666,7 +666,7 @@ Windows x64，Ryzen AI 9 HX 370，AVX-512，逻辑 CPU 池 0、2、4、6。功�
 
 Prime95 的生成器每四行按分段做批量求逆，回代过程中通过逐项回调填卷积核。其 home 可用同一生成器推进多条移位。ELF 的核生成合批由递推布局、批次和延迟环条件触发，跨块时按剩余长度分段。共享求逆遇到非单位元时，ELF 重放较小批次以恢复因子。 [ELF 递推路数](../../src/cpu/stage2/eds.c#L2252) · [ELF 合批和重放](../../src/cpu/stage2/eds.c#L2399) · [Prime95 四行批次](../../.refactor/prime95/ecm.cpp#L7710)
 
-0.85.1 起，调优可分别采样 EDS-GW 与 GWNUM 的候选，EDS-GW 候选包含 $D$ 和卷积长度。0.85.2–0.85.3 的 CPU Auto B2 分别预估两种后端并选择目标端点，EDS-GW 可按中间乘积块凑整。本章复测使用预先对齐的实际 $B_2$，用于衡量固定端点的引擎耗时。 [EDS-GW 调优候选](../../src/cpu/stage2/eds_gw_core.inc#L435) · [CPU 后端选择](../../src/ecm/stage2/edwards/cpu/main.cpp#L481) · [CPU Auto B2](../architecture/AUTO_B2.md)
+0.85.1 起，调优可分别采样 EDS-GW 与 GWNUM 的候选，EDS-GW 候选包含 $D$ 和卷积长度。0.85.2–0.85.3 的 CPU Auto B2 分别预估两种后端并选择目标端点，EDS-GW 可按中间乘积块凑整。本章复测使用预先对齐的实际 $B_2$，用于衡量固定端点的引擎耗时。 [EDS-GW 调优候选](../../src/cpu/stage2/eds_gw_core.inc#L435) · [CPU 后端选择](../../src/application/stage2/cpu_driver.cpp#L481) · [CPU Auto B2](../architecture/AUTO_B2.md)
 
 ### 匹配 RSS 预算下的 EDS-GW 复测
 
@@ -794,7 +794,7 @@ M500009 的 $D$ 从 3570 增至 9030，giant 步数从 283,140 减至 111,943，
 
 在 128 列版本中固定 $D=12090$ 的复测耗时 54.55 秒。它把 giant 步数降至 83,613，同时增加了 home 建表和卷积成本。最终位移仍为 34.45 秒，与同版本自动规划的 34.55 秒接近。[固定 D 复测](../../data/stage2/prime95-eds-500k/elf-bench/fixed-prime-d-500k/M500009-B1000000000.log)
 
-Windows 原生构建通过 EDS-GW 和 RNS EDS 回归，覆盖因子、非单位回放、预算、系数抽查及取消。另在 393,177 位的同一重放点上比较旧版和新版，三次运行的累积积校验值一致，分别为旧版 4 线程、新版 1 线程和新版 4 线程。[Windows 正确性日志](../../data/stage2/prime95-eds-500k/verify-segmented/) · [回归脚本](../../tools/test/test_cpu_eds_stage2.py)
+Windows 原生构建通过 EDS-GW 和 RNS EDS 回归，覆盖因子、非单位回放、预算、系数抽查及取消。另在 393,177 位的同一重放点上比较旧版和新版，三次运行的累积积校验值一致，分别为旧版 4 线程、新版 1 线程和新版 4 线程。[Windows 正确性日志](../../data/stage2/prime95-eds-500k/verify-segmented/) · [回归脚本](../../test/backend/cpu/test_cpu_eds_stage2.py)
 
 ## CPU 宽位分区矩阵
 
@@ -1649,7 +1649,7 @@ RTX 4060 Laptop 8 GiB，Windows、驱动 610.88、CUDA 13.3，功耗上限 55 W�
 
 两槽采用 `workspace_policy="independent"`。每槽的预约上限为 3,500 MiB，两份预约之和最多 7,000 MiB。预约按原生规划的 `required_free_bytes` 加上峰值的 12.5% 或 256 MiB（取较大值），梅森承载另计两份各 384 MiB 的双轴预算。父进程准入还另留 256 MiB 整卡安全余量。NTT arena、卷积批次和 owner 预算分别为 3,500／128／384 MiB。WDDM 提供整卡占用，按 1 秒间隔采样，双槽以整卡 7,000 MiB 为验收线，串行以 3,500 MiB 为验收线。只有实际启动两个槽且 `stage2_parallel_window.checked=1` 的双槽窗口计入结果。
 
-按原生模型预筛 D/P，在掩码 0 下测量允许所有阶段交错的双槽。领先形状另测生产默认掩码 57，使 baby、giant、G 树／fold 和下降共用一个阶段锁，F 树和多项式逆元仍可与另一槽交错。用相同 D/P、相同预算的串行窗口作为对照。计时取父进程 `stage2_parallel_window.wall_seconds`，包含两条曲线的启动、计算和结果提交。表中时间均为两条曲线合计的窗口墙钟，可除以二得到平均每条耗时。生产自动模式另用长队列窗口的中段吞吐判定 3% 的最低收益。D/P 优选和分界适用于本次候选、输入和调度条件。[阶段掩码](../../src/cuda/stage2/phase_gate.h#L17) · [自动调度](../../src/ecm/stage2/task.cpp#L845)
+按原生模型预筛 D/P，在掩码 0 下测量允许所有阶段交错的双槽。领先形状另测生产默认掩码 57，使 baby、giant、G 树／fold 和下降共用一个阶段锁，F 树和多项式逆元仍可与另一槽交错。用相同 D/P、相同预算的串行窗口作为对照。计时取父进程 `stage2_parallel_window.wall_seconds`，包含两条曲线的启动、计算和结果提交。表中时间均为两条曲线合计的窗口墙钟，可除以二得到平均每条耗时。生产自动模式另用长队列窗口的中段吞吐判定 3% 的最低收益。D/P 优选和分界适用于本次候选、输入和调度条件。[阶段掩码](../../src/cuda/stage2/phase_gate.h#L17) · [自动调度](../../src/application/stage2/task.cpp#L845)
 
 18 个位宽／B2 组合共保留 103 个双槽窗口、18 个串行窗口。每个窗口完成两条曲线，均通过 NF 和 GMP 检查。同一形状在不同调度下的下降叶值哈希和 NTT 计数一致。表取同形状、同调度窗口的中位数，每组 1–2 窗。运行时双槽准入记录中的单槽预约最高 3,178 MiB，两槽合计最高 6,356 MiB。双槽整卡实测峰值 6,373 MiB，串行为 3,348 MiB。利用率至少 50% 的 3,218 个 NVML 样本中，SM 均为 1,500 MHz，串行和双槽样本功耗中位数分别为 34.75 W 和 37.64 W。[逐格数据和样本数](../../data/benchmarks/stage2_4060_dual_3500/ranking.csv) · [显存与结果核对](../../data/benchmarks/stage2_4060_dual_3500/audit.json)
 
@@ -2099,7 +2099,7 @@ Baby与giant的联合收益减少了点阶段的绝对时间，G树等分项占�
 
 100 次学习和 60 次独立运行均返回 NF，GMP 抽查 847,040 项、自检 323,328 项，均无误。独立运行沿用冻结后端，性能文件摘要保持一致。[后端选型规则](../architecture/AUTO_B2.md#协作点后端选型)
 
-Stage2二进制为0.57.9，SHA256 `fb39b41e0edeaa9b85ad1df876d6bb810c1fd83f6bb351e14247796dc9c2bf61`；GMP SHA256 `969f0e96ac587dedfecf611ca3442fc7211f9218f1a553214c83548dcdbcfd6e`。256项构建输入核对通过，4个CUDA目标文件与冻结0.57.8逐字节相同，本次未替换设备算术。策略入口为[后端配对](../../src/common/stage2/planning/runtime_tune.h#L67)、[有限候选](../../src/common/stage2/planning/runtime_tune.h#L125)、[运行时选型](../../src/ecm/stage2/planning/planning.cpp#L647)与[显式调优](../../src/ecm/stage2/planning/planning.cpp#L1152)，完整合同见[自动点后端](../architecture/AUTO_B2.md#协作点后端选型)。
+Stage2二进制为0.57.9，SHA256 `fb39b41e0edeaa9b85ad1df876d6bb810c1fd83f6bb351e14247796dc9c2bf61`；GMP SHA256 `969f0e96ac587dedfecf611ca3442fc7211f9218f1a553214c83548dcdbcfd6e`。256项构建输入核对通过，4个CUDA目标文件与冻结0.57.8逐字节相同，本次未替换设备算术。策略入口为[后端配对](../../src/common/stage2/planning/runtime_tune.h#L67)、[有限候选](../../src/common/stage2/planning/runtime_tune.h#L125)、[运行时选型](../../src/application/stage2/gpu_planning.cpp#L647)与[显式调优](../../src/application/stage2/gpu_planning.cpp#L1152)，完整合同见[自动点后端](../architecture/AUTO_B2.md#协作点后端选型)。
 
 原始输入、构建、学习与独立样本见 `data/experiments/stage2_giant_auto_20261101/matrix01/`，计时汇总在 `data/benchmarks/stage2_giant_auto_20261101/matrix01/`。[后端矩阵工具](../../tools/bench/README_STAGE2_VERSION.md#babygiant自动后端的小b2矩阵)
 

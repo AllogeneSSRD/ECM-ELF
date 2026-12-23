@@ -2,7 +2,7 @@
 
 // Defaults and input bindings are generated from config/ecm_options.json.
 // Worker override rules are shared with Stage2/GUI.
-#include "ecm/application/configuration/generated/ecm_config_generated.h"
+#include "io/generated/ecm_config_generated.h"
 #include "ecm/stage1/ntt_options.h"
 #include "ecm/stage1/selection.h"
 #include <iosfwd>

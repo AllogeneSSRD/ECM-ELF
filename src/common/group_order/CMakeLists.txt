@@ -17,7 +17,7 @@ target_include_directories(ecm_group_order PUBLIC "${ECM_GROUP_ORDER_REPO}/src" 
 target_include_directories(ecm_group_order SYSTEM PUBLIC "${ECM_GROUP_ORDER_GMP_INCLUDE}")
 target_link_libraries(ecm_group_order PUBLIC "${ECM_GROUP_ORDER_GMP_LIBRARY}")
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    add_executable(group_order_probe "${ECM_GROUP_ORDER_REPO}/tools/test/group_order_probe.cpp")
+    add_executable(group_order_probe "${ECM_GROUP_ORDER_REPO}/test/diagnostics/group_order_probe.cpp")
     target_link_libraries(group_order_probe PRIVATE ecm_group_order)
     if(WIN32 AND EXISTS "${ECM_GROUP_ORDER_GMP_ROOT}/bin/gmp-10.dll")
         add_custom_command(TARGET group_order_probe POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different

@@ -111,7 +111,7 @@ Write-Host '== OpenCL: deploy runtime DLLs and hash resources =='
 Copy-Item (Join-Path $Gmp 'bin/gmp-10.dll') $BuildDir -Force
 foreach($name in @('libcrypto-3-x64.dll','libssl-3-x64.dll')){Copy-Item (Join-Path $OpenSslRoot "bin/$name") $BuildDir -Force}
 $resources=[ordered]@{}
-$resourceRoot=Join-Path $BuildDir 'opencl_resources'
+$resourceRoot=Join-Path $BuildDir 'resource/opencl'
 foreach($file in @(Get-ChildItem -LiteralPath $resourceRoot -Recurse -File)){
     $relative=$file.FullName.Substring($resourceRoot.Length+1).Replace('\','/')
     $resources[$relative]=(Get-FileHash -LiteralPath $file.FullName).Hash

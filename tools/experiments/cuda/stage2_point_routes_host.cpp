@@ -5,7 +5,7 @@
 #include "../../../src/cuda/stage2/options.cpp"
 #undef ecm_cuda_stage2_check_configuration
 
-int ecm_cuda_stage2_check_configuration()
+int ecm_gpu_stage2_check_configuration()
 {
     const char *raw=std::getenv("NTT_GIANT_CHAIN_BLOCK");
     const std::string value=raw?raw:"64";

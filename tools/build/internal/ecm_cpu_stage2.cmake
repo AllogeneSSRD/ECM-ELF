@@ -15,13 +15,13 @@ execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY "${_ecm_
 if(NOT _ecm_build_id)
     set(_ecm_build_id development)
 endif()
-file(SHA256 "${_ecm_repo}/src/ecm/stage2/edwards/cpu/main.cpp" _ecm_source_id)
+file(SHA256 "${_ecm_repo}/src/application/stage2/cpu_driver.cpp" _ecm_source_id)
 foreach(_shared
     include/ecm/stage2_gw_abi.h
-    src/common/stage2/queue.cpp
-    src/ecm/stage2/process_control.cpp
+    src/application/stage2/queue.cpp
+    src/application/stage2/process_control.cpp
     src/common/stage2/input.cpp
-    src/common/stage2/queue_paths.h
+    src/application/stage2/queue_paths.h
     src/io/worktodo.cpp
     src/io/stage2_checkpoint.cpp
     src/cpu/stage2/eds.c
@@ -30,13 +30,13 @@ foreach(_shared
     src/cpu/stage2/gwpoly_loader.cpp
     src/cpu/gwnum/gwnum_curve.cpp
     src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
-    src/common/stage1/edwards/initialize.h
+    src/common/curve/edwards_init.h
     src/cpu/stage2/giant_range.h
     src/cpu/stage2/component_cost.h
     src/cpu/stage2/runtime_tune.h
     src/cpu/stage2/runtime_tune.cpp
     src/cpu/stage2/thread_layout.h
-    src/common/tune/cpu_tune_section.h
+    src/common/tune/sections.h
     src/common/tune/tune_matrix_text.h
     include/ecm/io/results.h
     src/io/results.cpp
@@ -63,10 +63,10 @@ if(ECM_CPU_GW_POLY)
     string(SUBSTRING "${_ecm_gw_identity}" 0 12 _ecm_gw_identity)
     string(APPEND _ecm_build_id ".gw.${_ecm_gw_identity}")
 endif()
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ecm_repo}/src/ecm/stage2/edwards/cpu/main.cpp")
-add_executable(ecm_cpu_stage2 "${_ecm_repo}/src/ecm/stage2/edwards/cpu/main.cpp"
-    "${_ecm_repo}/src/common/stage2/queue.cpp"
-    "${_ecm_repo}/src/ecm/stage2/process_control.cpp"
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ecm_repo}/src/application/stage2/cpu_driver.cpp")
+add_executable(ecm_cpu_stage2 "${_ecm_repo}/src/application/stage2/cpu_driver.cpp"
+    "${_ecm_repo}/src/application/stage2/queue.cpp"
+    "${_ecm_repo}/src/application/stage2/process_control.cpp"
     "${_ecm_repo}/src/common/stage2/input.cpp"
     "${_ecm_repo}/src/cpu/stage2/runtime_tune.cpp"
     "${_ecm_repo}/src/platform/fingerprint.cpp"
@@ -82,7 +82,7 @@ add_executable(ecm_cpu_stage2 "${_ecm_repo}/src/ecm/stage2/edwards/cpu/main.cpp"
     "${_ecm_repo}/src/io/expression.cpp"
     "${_ecm_repo}/src/io/stage1_checkpoint.cpp"
     "${_ecm_repo}/src/platform/logging.cpp"
-    "${_ecm_repo}/src/ecm/application/configuration/runtime.cpp"
+    "${_ecm_repo}/src/common/runtime_config.cpp"
     "${_ecm_repo}/src/platform/stop.cpp")
 set_target_properties(ecm_cpu_stage2 PROPERTIES OUTPUT_NAME ecm_stage2)
 get_filename_component(_ecm_gmp_lib_dir "${GMP_LIBRARY}" DIRECTORY)

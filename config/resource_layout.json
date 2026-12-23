@@ -1,0 +1,13 @@
+{
+  "opencl": "resource/opencl",
+  "xdna": "resource/xdna",
+  "pari": "resource/pari",
+  "gui_assets": "resource/gui/assets",
+  "localization": "localization",
+  "xdna_files": [
+    "arithmetic/montgomery.h",
+    "stage1/montgomery/worker.py",
+    "stage1/montgomery/param3_512.py",
+    "stage1/montgomery/param3_512.cc"
+  ]
+}

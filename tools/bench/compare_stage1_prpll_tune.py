@@ -24,7 +24,7 @@ def binary_identity(exe, backend):
     library = f"ecm_{backend}.dll"
     paths = [exe, root / library, root / "backends" / backend / library]
     if backend == "opencl":
-        paths.extend(sorted((root / "opencl_resources" / "ntt").glob("*")))
+        paths.extend(sorted((root / "resource/opencl" / "ntt").glob("*")))
     hashes = {}
     for path in paths:
         if path.is_file():

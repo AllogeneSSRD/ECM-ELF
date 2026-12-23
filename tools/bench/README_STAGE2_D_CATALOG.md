@@ -67,9 +67,9 @@ python tools/bench/analyze_stage2_d_catalog.py `
 
 `tools/build/dev/build_stage2_d_search.ps1`在独立目录构建主机选型改动，复用并由正式构建器逐项核验原CUDA对象/依赖；默认基于`build_cuda_cmake/local_stage2_0_38_4`，可用`-BaseBuild`、`-Build`覆盖。
 
-`tools/test/test_stage2_d_search.py --output data/experiments/<新目录>`执行共享搜索器CPU门禁。`test_stage2_d_search_gpu.py --exe <EXE> --save <已核验save> --output data/experiments/<新目录>`在GPU1重放保存点，检查自动D/承载、多尺度探索、后续轮次、采样与显式锁；`--exponent`、`--b2`、`--curves`可覆盖。它保存冻结EXE/DLL、构建输入和日志，属于功能验证，不代表新增ECM覆盖或性能提升。
+`test/stage2/test_stage2_d_search.py --output data/experiments/<新目录>`执行共享搜索器CPU门禁。`test_stage2_d_search_gpu.py --exe <EXE> --save <已核验save> --output data/experiments/<新目录>`在GPU1重放保存点，检查自动D/承载、多尺度探索、后续轮次、采样与显式锁；`--exponent`、`--b2`、`--curves`可覆盖。它保存冻结EXE/DLL、构建输入和日志，属于功能验证，不代表新增ECM覆盖或性能提升。
 
-`test_stage2_d_search_default_plans.py --exe <EXE> --reference <完整52格基准目录> --output data/experiments/<新目录>`逐格比较无tune的D/P，要求`curves_executed=0`。计划一致仍需结合已有完整曲线采集器验证性能。
+`test/stage2/test_stage2_d_search_default_plans.py --exe <EXE> --reference <完整52格基准目录> --output data/experiments/<新目录>`逐格比较无tune的D/P，要求`curves_executed=0`。计划一致仍需结合已有完整曲线采集器验证性能。
 
 完整曲线使用`bench_stage2_version.py`。`compare_stage2_d_search.py`分别审计两份完整矩阵并核对精确N/save、B1、sigma、B2和算术路径，输出逐格CSV、统计JSON及可选图。默认旧矩阵每格三次、新筛查每格一次，图注和统计保留两侧样本数；可用`--baseline-repeats`、`--candidate-repeats`显式修改，不从数据自动降低期望次数。
 
@@ -85,7 +85,7 @@ python tools/bench/compare_stage2_d_search.py `
 
 `bench_stage2_d_default_pair.py --baseline <旧完整n=3矩阵> --candidate <新EXE> --candidate-version <版本> --output data/experiments/<新目录> --repeats 1`复用上述采集器，在同一会话按52个相同条件交替旧/新版本，合计104次。相邻格反转版本顺序，不预热；启动前校验旧EXE的原始结果指纹与新构建输入。每个版本目录保持标准矩阵格式，可分别用`check_stage2_version.py --expected-repeats 1`审计，再用同一比较工具指定两侧均为1。`pair.json`保留总调度与两侧身份；`--resume`只续跑已记录成功调用后的剩余格，遇到失败或未记录调用须先调查。配对结果补充历史n=3参考，不覆盖历史会话和原始失败样本。
 
-比较该交替实验时，额外传`compare_stage2_d_search.py --paired-study <交替实验根目录>`；工具要求两侧恰为该目录的`baseline/`、`candidate/`，核对完整状态、EXE身份、版本、次数及保留调用顺序，图注改为同会话相邻版本。一格一次仍只作筛查，不估计方差；没有该选项时沿用独立历史会话口径。编排器的纯CPU检查为`tools/test/test_stage2_d_default_pair.py`，比较和实验身份检查为`test_stage2_d_search_comparison.py`，均需新的`--output data/experiments/<目录>`，不调用CUDA。
+比较该交替实验时，额外传`compare_stage2_d_search.py --paired-study <交替实验根目录>`；工具要求两侧恰为该目录的`baseline/`、`candidate/`，核对完整状态、EXE身份、版本、次数及保留调用顺序，图注改为同会话相邻版本。一格一次仍只作筛查，不估计方差；没有该选项时沿用独立历史会话口径。编排器的纯CPU检查为`test/stage2/test_stage2_d_default_pair.py`，比较和实验身份检查为`test_stage2_d_search_comparison.py`，均需新的`--output data/experiments/<目录>`，不调用CUDA。
 
 ### 同入口的准备缓存对照
 
@@ -95,7 +95,7 @@ python tools/bench/compare_stage2_d_search.py `
 
 `plot_stage2_d_prepare.py --study <稳定study> [--study <另一study>] --output data/benchmarks/<新目录> --figures data/figures/<新目录>`核对冻结EXE/编译输入、原始NF结果、计时闭合、性能文件身份及调用前后共享状态，再生成每曲线均摊时间的引擎/外层堆积图。黑点为完整队列；橙色是队列总时间减引擎，不是独立CPU核计时。只接受完整、冻结、无试跑的控制，不将学习数据混入；设备/预算检查对应此采集器的GPU1、arena6300/fold640/batch256 MiB。输出审计JSON、绘图脚本副本和PNG/SVG；已有目录不覆盖。图中位宽、B1/B2、版本与频率观测取自输入，首轮与尾部都保留。
 
-`tools/test/test_stage2_d_prepare_plot.py --study <完整稳定study> --output data/experiments/<新目录>`在只读输入替身上检查错误记录拒绝，覆盖失败/学习状态、计时和几何不一致、非有限耗时；不改写原始实验，也不调用GPU。
+`test/stage2/test_stage2_d_prepare_plot.py --study <完整稳定study> --output data/experiments/<新目录>`在只读输入替身上检查错误记录拒绝，覆盖失败/学习状态、计时和几何不一致、非有限耗时；不改写原始实验，也不调用GPU。
 
 ## 压缩候选表提议生成
 
@@ -115,7 +115,7 @@ python tools/bench/compress_stage2_d_catalog.py `
 
 ## 生产运行统计回放
 
-`tools/test/test_stage2_runtime_profile_replay.py`把指定INI、性能文件及一条有效save复制到独立目录，通过生产规划入口核对稳定路线是否为合格重复观察中均值最快者。`--baseline-exe`可对照旧程序；`--expected-d`指定预期稳定D。`--expect-forward-d`要求向更大D提出实际试跑；若预计被显存拒绝，使用`--expect-forward-rejection`，要求原生规划明确给出更大D的所需free超过现场free，不能用无提议冒充通过。
+`test/stage2/test_stage2_runtime_profile_replay.py`把指定INI、性能文件及一条有效save复制到独立目录，通过生产规划入口核对稳定路线是否为合格重复观察中均值最快者。`--baseline-exe`可对照旧程序；`--expected-d`指定预期稳定D。`--expect-forward-d`要求向更大D提出实际试跑；若预计被显存拒绝，使用`--expect-forward-rejection`，要求原生规划明确给出更大D的所需free超过现场free，不能用无提议冒充通过。
 
 必填参数为`--exe`、`--profile`、`--save`、`--ini`、`--exponent`、`--b2`及新建的`--output`；可选`--device`、`--arena-mb`、`--fold-mb`和`--batch-mb`须对应研究条件。脚本验证save模数整除指定梅森数，生成仅用于规划的任务，不消费生产队列，不更新输入文件；保存逐次命令、日志、选择记录和SHA256。它不执行Stage2算术，不能作为曲线耗时或独立曲线覆盖的证据。
 

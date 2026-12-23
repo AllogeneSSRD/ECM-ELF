@@ -3,7 +3,7 @@
 #include "memory.h"
 #include "../execution_details.h"
 #include "../sigma.h"
-#include "initialize.h"
+#include "../../curve/edwards_init.h"
 #include "background_preparation.h"
 #include "../../../platform/generated/configuration_defaults.h"
 #include "../../../io/stage1_checkpoint.h"

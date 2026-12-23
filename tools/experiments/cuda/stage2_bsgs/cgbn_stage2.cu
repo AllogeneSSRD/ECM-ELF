@@ -12,7 +12,7 @@
 
    The two kernels and the arithmetic they use are documented in cgbn_stage2_kernel.h.
    Correctness oracle: tools/bench/stage2_ref.cpp --algorithm pairing (same candidate
-   set, same hit test); tools/test/test_stage2_gpu.ps1 compares the two directly.
+   set, same hit test); test/stage2/test_stage2_gpu.ps1 compares the two directly.
 */
 
 #include "cgbn_stage2_cuda.h"

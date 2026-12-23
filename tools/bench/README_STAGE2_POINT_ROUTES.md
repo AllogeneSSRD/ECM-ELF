@@ -31,7 +31,7 @@ python tools/bench/bench_stage2_point_routes.py `
 `chain32`在生产overlay下使用正式CLI，不需要测试适配。`chain128`仍只能使用独立探针；下面命令保留为有意的128链研究入口：
 
 ```powershell
-tools/build/test/build_stage2_point_routes_probe.ps1 `
+test/build/native/build_stage2_point_routes_probe.ps1 `
   -Overlay build_stage2_layout_tune_format9_20261031 `
   -Build build_stage2_point_routes_20261031_b
 python tools/bench/bench_stage2_point_routes.py `
@@ -69,4 +69,4 @@ python tools/bench/analyze_stage2_point_routes.py `
 
 生产选项的汇总使用 `analyze_stage2_point_policy.py --root <study-root> --output <fresh-summary> --figure <png>`，输入`tail_abba02/`、`wide_abba01/`、`tail_leafcheck01/`、`wide_leafcheck01/`、`final_tail_holdout01/`及`final_tail_holdout02/`，分别为四种分块对照、生产32/64对照、两档独立叶诊断和最终集成单遍复测。最后发布PNG之前检查原始min/max及遥测，黑线不是置信区间。固定输入名称是这组冻结研究的范围，不代表自动测试其他位宽。
 
-`tools/test/test_stage2_point_policy_native.py`生成独立lcm保存点，检查素数NF、非单位基点、块GCD=N及原路径重放。`tools/test/test_stage2_chain_runtime_native.py`在六份复制的真实保存点上验证64/64/32/32及最快采用；`--reuse-run`只读审核已完成原始调用并补一次规划，适用于采集器在完成GPU工作后失效的情况。它保留旧目录，不能将失败或未完成的计算改判为完整研究。
+`test/stage2/test_stage2_point_policy_native.py`生成独立lcm保存点，检查素数NF、非单位基点、块GCD=N及原路径重放。`test/stage2/test_stage2_chain_runtime_native.py`在六份复制的真实保存点上验证64/64/32/32及最快采用；`--reuse-run`只读审核已完成原始调用并补一次规划，适用于采集器在完成GPU工作后失效的情况。它保留旧目录，不能将失败或未完成的计算改判为完整研究。

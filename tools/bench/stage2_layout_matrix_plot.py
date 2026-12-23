@@ -1,8 +1,11 @@
 """Audit and plot the bounded layout/tune matrix via plot_stage2_version.py."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+
 import csv
 from collections import Counter
 import json
-from pathlib import Path
 import shutil
 import statistics as st
 import matplotlib.pyplot as plt

@@ -463,7 +463,7 @@ CUDA生产点原语提供`NTT_POINT_SQUARE=0|1`同二进制开关，0.57.2默认
 
 平方减少常数，没有改变点算术的二次复杂度。最高档on的点分组中位数中，baby ladder／affine＋giant生成＋giant叶准备合计普通32.829s／51.5%，承载18.221s／54.3%；这是主机范围计时的点生成与准备分组，不是纯平方核函数时间。其余主要工作仍是F/G树、fold、下降及系数归约。小TPI协作的独立对照与固定D整条结果见第11节；NTT优化须另测完整卷积和归约，不能把点算术收益归因于NTT。
 
-原始证据为`data/experiments/stage2_point_square_20261101/`下的`curves_low_full/`、`curves_high_recheck/`、`curve_diagnostics/`、`correctness_full/`、`correctness_single_step/`、`default_0_57_2/`、`initial_memory_fixed/`及`resource_comparison.json`、`final_default_object_audit.json`。汇总／图为`data/benchmarks/stage2_point_square_20261101/qualified/`、`data/figures/stage2_point_square_20261101/qualified/`。复现工具为[原语探针构建](../../tools/build/test/build_stage2_point_square_probe.ps1)、[原语采集](../../tools/bench/bench_stage2_point_square.py)、[完整曲线采集](../../tools/bench/bench_stage2_square_curves.py)、[默认与子进程检查](../../tools/test/test_stage2_point_square_native.py)、[离线汇总与绘图](../../tools/bench/analyze_stage2_square.py)。程序和脚本的冻结副本／构建清单保留在各研究目录。
+原始证据为`data/experiments/stage2_point_square_20261101/`下的`curves_low_full/`、`curves_high_recheck/`、`curve_diagnostics/`、`correctness_full/`、`correctness_single_step/`、`default_0_57_2/`、`initial_memory_fixed/`及`resource_comparison.json`、`final_default_object_audit.json`。汇总／图为`data/benchmarks/stage2_point_square_20261101/qualified/`、`data/figures/stage2_point_square_20261101/qualified/`。复现工具为[原语探针构建](../../test/build/native/build_stage2_point_square_probe.ps1)、[原语采集](../../tools/bench/bench_stage2_point_square.py)、[完整曲线采集](../../tools/bench/bench_stage2_square_curves.py)、[默认与子进程检查](../../test/stage2/test_stage2_point_square_native.py)、[离线汇总与绘图](../../tools/bench/analyze_stage2_square.py)。程序和脚本的冻结副本／构建清单保留在各研究目录。
 
 ## 11. 可选协作giant链
 
@@ -732,7 +732,7 @@ Baby和giant默认均为auto，缺乏证据时保留标量。先在当前有效D
 
 本节验收EXE为0.57.6，SHA256 `35691aa62a8c5ca9e67c3d4367d17ca8ec09ad477fba31c76695d07c7f1c577f`，17048064 B；255项构建输入和46个目标文件核验通过，4个CUDA目标文件与冻结0.57.5逐字节相同。这轮改变配置、选型及计时身份，没有更换设备算术。GMP DLL SHA256 `969f0e96ac587dedfecf611ca3442fc7211f9218f1a553214c83548dcdbcfd6e`。
 
-代码依据：[host_policy.cpp](../../src/ecm/stage2/cuda/host_policy.cpp)21行配置优先级；[runtime_tune.h](../../src/common/stage2/planning/runtime_tune.h)31／67行baby／giant区域配对，109／125行有限后端候选；[planning.cpp](../../src/ecm/stage2/planning/planning.cpp)647／1152行运行时选择与显式校准；[engine.cpp](../../src/cuda/stage2/engine.cpp)109行点启动检查计时；[portable_model.h](../../src/common/stage2/planning/portable_model.h)8行Shape与后端身份。
+代码依据：[host_policy.cpp](../../src/application/stage2/gpu_policy.cpp)21行配置优先级；[runtime_tune.h](../../src/common/stage2/planning/runtime_tune.h)31／67行baby／giant区域配对，109／125行有限后端候选；[planning.cpp](../../src/application/stage2/gpu_planning.cpp)647／1152行运行时选择与显式校准；[engine.cpp](../../src/cuda/stage2/engine.cpp)109行点启动检查计时；[portable_model.h](../../src/common/stage2/planning/portable_model.h)8行Shape与后端身份。
 
 证据根为`data/experiments/stage2_baby_policy_20261101/`：`boundary_w160/w192/w224/w256`为探针，`final_gpu_configuration/unpaired/formal/giant/fallback`为原生回归，`small_final/wide_final`为独立计时，`final_curve_conditions.json`为频率审计，`binary_audit/summary.json`绑定最终构建；失败和编译重叠的探索输出同根保留，不用于正式性能结论。汇总分别为`data/benchmarks/stage2_baby_policy_20261101/boundary_final/`和`curves_report/`，图在对应figures目录。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作baby-ladder验证)。
 
@@ -777,7 +777,7 @@ RTX4060 Laptop／GPU1、目标1500MHz，CUDA13.3、sm89、GMP依赖同完整曲�
 
 完整曲线EXE为0.57.11，SHA256 `0137ba813e1305e57b38947b48e2e53714132e4a574a7860091b20ba0d724157`；GMP为`969f0e96ac587dedfecf611ca3442fc7211f9218f1a553214c83548dcdbcfd6e`。构建输入与目标文件另由最终审计绑定。证据根`data/experiments/stage2_seed_coop_20261102/`：`correct03_w*`、`perf_w*`、`native_checks02`、`curves01`、`native_config01`、`nonunit02`及`default_guard01`。早期权限／采集缺项／生产guard拒绝证据保留，不进入成绩。汇总、CSV和PNG／SVG在同名benchmarks／figures目录，公开图在本页attachments。
 
-源码入口：[point_coop_ladder.cuh:47](../../src/cuda/stage2/device/point_coop_ladder.cuh#L47)相邻seed；[points.cpp:214](../../src/cuda/stage2/points.cpp#L214)构建／单位性验证、399行分派；[host_policy.cpp:42](../../src/ecm/stage2/cuda/host_policy.cpp#L42)配置优先级；[tune_portable.h:333](../../src/common/stage2/planning/tune_portable.h#L333)成本身份与NTT复用；[s4.cpp:328](../../src/cuda/stage2/s4.cpp#L328)归约事件边界。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作paired-seed验证)。
+源码入口：[point_coop_ladder.cuh:47](../../src/cuda/stage2/device/point_coop_ladder.cuh#L47)相邻seed；[points.cpp:214](../../src/cuda/stage2/points.cpp#L214)构建／单位性验证、399行分派；[host_policy.cpp:42](../../src/application/stage2/gpu_policy.cpp#L42)配置优先级；[tune_portable.h:333](../../src/common/stage2/planning/tune_portable.h#L333)成本身份与NTT复用；[s4.cpp:328](../../src/cuda/stage2/s4.cpp#L328)归约事件边界。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作paired-seed验证)。
 
 ## 普通S4的协作归约
 

@@ -7,7 +7,7 @@
 # Method: locate a text band (by default the first one = the ImGui menu bar), split it
 # into per-glyph cells by empty columns, and measure each cell's ink.
 #
-# What "tofu" actually looks like (measured -- see tools/test/test_gui_cjk_pixels.ps1):
+# What "tofu" actually looks like (measured -- see test/gui/legacy/test_gui_cjk_pixels.ps1):
 #   real CJK -> cell width ~0.75 em (full-width), cells all DIFFERENT (ink/midInk)
 #   tofu     -> every unmapped char is the SAME fallback glyph, so the cells are
 #               byte-identical (same w/h/ink) and only ~0.43 em wide

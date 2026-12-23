@@ -159,7 +159,7 @@ static int run_mont_runtime(ecm_stage1_checkpoint::Context& checkpoint, mpz_t *f
                              "Prime95 CANNOT read these saves)\n");
       outputf(OUTPUT_ALWAYS,
               "GPU: param2 stage-1 x verified against gmp-ecm (identical X for the same\n"
-              "     sigma and B1; tools/test/test_cuda_param2.ps1).  gmp-ecm can read these\n"
+              "     sigma and B1; test/backend/cuda/test_cuda_param2.ps1).  gmp-ecm can read these\n"
               "     PARAM=2 saves, Prime95 cannot (sigma_type 0/1/3 only).\n");
   }
       

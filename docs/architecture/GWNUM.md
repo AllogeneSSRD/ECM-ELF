@@ -111,7 +111,7 @@ $$
 
 没有合格计划、重试失败、错误标志非零、误差非有限或末点回读失败时停止。调优、辅助算术和 Montgomery 不使用这项重试。
 
-[接口](../../include/ecm/stage1/gwnum_abi.h) · [点运算](../../src/cpu/gwnum/gwnum_plugin.cpp) · [共享宿主字典](../../src/common/stage1/ntt/dictionary.h) · [逐坐标探针](../../tools/bench/stage1/bench_gwnum_naf.py) · [队列回归](../../tools/test/test_cpu_gwnum_stage1.py)
+[接口](../../include/ecm/stage1/gwnum_abi.h) · [点运算](../../src/cpu/gwnum/gwnum_plugin.cpp) · [共享宿主字典](../../src/common/stage1/ntt/dictionary.h) · [逐坐标探针](../../tools/bench/stage1/bench_gwnum_naf.py) · [队列回归](../../test/backend/cpu/test_cpu_gwnum_stage1.py)
 
 ## FFT 类型和选型
 

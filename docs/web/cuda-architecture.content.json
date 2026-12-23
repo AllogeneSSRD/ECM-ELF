@@ -457,7 +457,7 @@
       "depends": [
         "shared"
       ],
-      "note": "生产闭包禁止 tools/bench、tools/test、tools/experiments 和 .refactor；有限测试适配只由测试目标链接。",
+      "note": "生产闭包禁止 tools/bench、test、tools/experiments 和 .refactor；有限测试适配只由测试目标链接。",
       "find": ""
     },
     {
@@ -1172,7 +1172,7 @@
       "id": "experiment",
       "label": "修改独立实验源码",
       "title": "只进入显式选择的实验目标",
-      "body": "生产不依赖 tools/experiments、tools/test 或 tools/bench。共享纯设备原语仍按真实依赖重编；实验与生产不能用同一份旧 manifest 混充身份。",
+      "body": "生产不依赖 tools/experiments、test 或 tools/bench。共享纯设备原语仍按真实依赖重编；实验与生产不能用同一份旧 manifest 混充身份。",
       "paths": [
         "tools/experiments/cuda/stage2_tree/worker.cu",
         "tools/build/internal/cuda_sources.cmake"

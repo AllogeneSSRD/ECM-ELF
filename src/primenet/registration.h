@@ -1,5 +1,5 @@
 #pragma once
-#include "ecm/application/gui/toml_file.h"
+#include "io/toml_file.h"
 #include "io/files.h"
 #include "io/json.h"
 
@@ -42,7 +42,7 @@ inline void check_identity(const ecm_results::json::Value &state, const std::str
             "PrimeNet identity changed. Use a separate configuration for a new registration.");
 }
 
-inline void check_registration(const ecmgui::TomlFile &draft) {
+inline void check_registration(const ecm_config::TomlFile &draft) {
     const bool live = draft.get("primenet", "transport") == "https";
     const auto user = draft.get("shared", "user");
     const auto computer = draft.get("shared", "computer");

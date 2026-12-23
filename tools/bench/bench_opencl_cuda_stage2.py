@@ -82,7 +82,7 @@ def main():
             for file in [name,'gmp-10.dll','build_manifest.json']:
                 shutil.copy2(build/file,dest/file)
             if backend=='opencl':
-                shutil.copytree(build/'opencl_resources',dest/'opencl_resources')
+                shutil.copytree(build/'resource/opencl',dest/'resource/opencl')
         binaries[backend]=(dest/name).resolve()
     versions={}
     for backend,exe in binaries.items():

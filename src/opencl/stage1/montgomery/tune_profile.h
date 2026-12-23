@@ -1,5 +1,5 @@
 #pragma once
-#include "common/tune/cpu_tune_section.h"
+#include "common/tune/sections.h"
 #include "common/tune/tune_matrix_text.h"
 #include "io/tune_file.h"
 

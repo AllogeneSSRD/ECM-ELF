@@ -49,7 +49,7 @@ Stage1的CMake实验项`ECM_CGBN_SQUARE_BACKEND=0|1`默认0：0调用原CGBN，1
 
 ## 正确性和复现
 
-探针`tools/test/cgbn_square_probe.cu`对完整输出逐词比较GMP，同时检查输入／模数未改变以及前后canary。覆盖0、1、N−1、全1、交替位、跨limb边界和随机输入；比较一次及多次递推、原地／非原地、整组和尾组。
+探针`test/backend/cuda/cgbn_square_probe.cu`对完整输出逐词比较GMP，同时检查输入／模数未改变以及前后canary。覆盖0、1、N−1、全1、交替位、跨limb边界和随机输入；比较一次及多次递推、原地／非原地、整组和尾组。
 
 容器边界包含1792/TPI8、8320/TPI16及9216/TPI32：分别覆盖奇数limb数、padding和Stage1实际8192-bit输入可能进入的9216容器。它们验证的是回退正确性，不作为展开方案的性能收益。
 
@@ -59,7 +59,7 @@ Compute Sanitizer对8192-bit分块宽平方的memcheck／synccheck、同档分�
 
 显式命名管道下的memcheck／synccheck也报告0错误，证据为`sanitizer_namedpipes_mem/`及`sanitizer_namedpipes_sync/`。
 
-构建入口为`tools/build/test/build_cgbn_square_probe.ps1`，采集为`tools/bench/bench_cgbn_square.py`，汇总和绘图为`tools/bench/analyze_cgbn_square.py`。构建参数Bits／Tpi决定容器和线程组；Modes可缩短编译。主要模式为0原融合、1通用宽平方＋REDC、3原宽平方、7分块深度2＋REDC、8分块宽平方、13／14原／分块梅森平方。5／6用于深度1；2／4和9…12仅为开发草稿中对照实验。
+构建入口为`test/build/native/build_cgbn_square_probe.ps1`，采集为`tools/bench/bench_cgbn_square.py`，汇总和绘图为`tools/bench/analyze_cgbn_square.py`。构建参数Bits／Tpi决定容器和线程组；Modes可缩短编译。主要模式为0原融合、1通用宽平方＋REDC、3原宽平方、7分块深度2＋REDC、8分块宽平方、13／14原／分块梅森平方。5／6用于深度1；2／4和9…12仅为开发草稿中对照实验。
 
 采集器支持`--suite sanitizer`、显式`--sanitizer`路径和`--sanitizer-tool memcheck|synccheck`。Windows仅给工具及被测子进程设置`NV_COMPUTE_SANITIZER_LOCAL_CONNECTION_OVERRIDE=named-pipes`，使用本地命名管道；不添加防火墙规则、不设置系统环境变量。NVIDIA工具的本地TCP通信可能触发被测exe的防火墙提示，不能将该提示等同于算术程序自身需要网络；工具支持的传输见[NVIDIA环境变量说明](https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html#environment-variables)。
 

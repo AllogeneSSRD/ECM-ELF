@@ -84,7 +84,7 @@ CRC 使用标准反射 CRC-32/ISO-HDLC：宽度 32 位，初值 `0xFFFFFFFF`，�
 
 内部结果使用本行的实际 fft-length（libecm 为 0，gwpoly 为真实 GW 长度）和逐曲线 sigma；转换后提交文件使用正的参考 FFT、NF 模型标记和合并后的真实完成时间，必须从最终记录重新计算 CRC，不能拷贝内部旧值。版本、参与计算的字段或其表示改变时也须重算。单纯调整 JSON 键顺序、空格，以及移动 d/poly-size 不改变规范串。
 
-curves、d、poly-size、stage2-fft-length、status、stage、user、computer、aid、program.port 和 source-build 不在这 16 个槽位中；CRC 不保护这些字段。它也不是 Prime95 的 security-code/SEC5。第三方源码依据见 [PrMers CRC32 研究](../reference/ECM_RESULT_JSON.md#prmers-crc32)，本仓库入口为 [转换器 checksum](../../tools/ecm_report/rewrite_stage2_results.py) 与 [CPU result](../../src/ecm/stage2/edwards/cpu/main.cpp)；[独立按位校验](../../tools/test/test_stage2_result_rewrite.py) 用于复核库计算结果。真实运行产生的 checksum 值保留在忽略目录。
+curves、d、poly-size、stage2-fft-length、status、stage、user、computer、aid、program.port 和 source-build 不在这 16 个槽位中；CRC 不保护这些字段。它也不是 Prime95 的 security-code/SEC5。第三方源码依据见 [PrMers CRC32 研究](../reference/ECM_RESULT_JSON.md#prmers-crc32)，本仓库入口为 [转换器 checksum](../../tools/ecm_report/rewrite_stage2_results.py) 与 [CPU result](../../src/application/stage2/cpu_driver.cpp)；[独立按位校验](../../test/stage2/test_stage2_result_rewrite.py) 用于复核库计算结果。真实运行产生的 checksum 值保留在忽略目录。
 
 ## 去重、批次与恢复
 
@@ -118,7 +118,7 @@ Stage1 保存算术 ckpt 和配套的 `*.publish.ckpt`。后者冻结本批内�
 
 真实 user、computer、aid、checksum/security-code 值仅留在本地。提交到 Git 的配置模板使用空身份。原始结果、日志和实验样本保存在仓库忽略目录。
 
-提交 Git 前运行 [check_result_privacy.py](../../tools/test/check_result_privacy.py)，通过 `--reference-results` 指定本地正式样本、内部结果，通过可重复的 `--config` 指定实际配置。它检查暂存新增行是否含这些私有值，并拒绝暂存运行时结果文件；只输出通过或失败，不打印匹配值。这个检查依赖提供的本地输入集合，不能替代对新增内容的审阅。
+提交 Git 前运行 [check_result_privacy.py](../../test/io/check_result_privacy.py)，通过 `--reference-results` 指定本地正式样本、内部结果，通过可重复的 `--config` 指定实际配置。它检查暂存新增行是否含这些私有值，并拒绝暂存运行时结果文件；只输出通过或失败，不打印匹配值。这个检查依赖提供的本地输入集合，不能替代对新增内容的审阅。
 
 ## 历史 CUDA JSONL 转换
 
@@ -136,7 +136,7 @@ Stage1 保存算术 ckpt 和配套的 `*.publish.ckpt`。后者冻结本批内�
 
 ## 验证与边界
 
-离线回归覆盖批次顺序、因子与 NF 发布、归档后追加、发布中断重试以及提交字段和 CRC。 [Stage1 批次测试](../../tools/test/result_batch_contract.cpp) · [Stage2 队列发布测试](../../tools/test/test_stage2_checkpoint_publication.py) · [提交字段测试](../../tools/test/test_ecm_submission.py)
+离线回归覆盖批次顺序、因子与 NF 发布、归档后追加、发布中断重试以及提交字段和 CRC。 [Stage1 批次测试](../../test/io/result_batch_contract.cpp) · [Stage2 队列发布测试](../../test/stage2/test_stage2_checkpoint_publication.py) · [提交字段测试](../../test/primenet/test_ecm_submission.py)
 
 PrimeNet v5 API 0.97 描述了 `ar` 请求字段与结果类型。现代手工提交 JSON 的结构还需对照 Prime95 生成器及正式样本，详见[固定源码与 API 研究](../reference/ECM_RESULT_JSON.md)。上述 Montgomery NF 批次已有用户提供的服务器接受回执。Edwards、因子结果及其他提交入口仍需各自验证。
 

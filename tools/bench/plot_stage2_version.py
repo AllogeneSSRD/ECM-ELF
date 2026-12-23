@@ -3,14 +3,16 @@
 Original studies stay untouched. New outputs contain numeric program versions,
 or explicitly state that a historical study did not record one.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+
 import argparse
 from collections import Counter, defaultdict
 import csv
 import json
-from pathlib import Path
 import shutil
 import statistics as st
-import sys
 
 import matplotlib
 matplotlib.use('Agg')
@@ -18,7 +20,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'tools/test'))
+
 from check_stage2_version import audit
 from check_stage2_runtime_matrix import audit as audit_runtime
 from bench_stage2_version import load

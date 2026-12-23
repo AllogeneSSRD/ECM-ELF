@@ -4,10 +4,10 @@
 
 ## 准备
 
-先按 `tools/build/test/` 构建三个计算程序，以及独立末点验证器：
+先按 `test/build/native/` 构建三个计算程序，以及独立末点验证器：
 
 ```powershell
-tools/build/test/build_edwards_save_ladder_check.ps1
+test/build/native/build_edwards_save_ladder_check.ps1
 python tools/bench/bench_edwards_stage2_reference.py prepare `
   --prime95 D:/code/GIMPS/p95v3104b05.win64/4Core@4GHz `
   --results D:/code/GIMPS/p95v3104b05.win64/results.json.txt `
@@ -47,7 +47,7 @@ CPU 默认线程上限 1、4096 MiB 规划预算，进程亲和性为 `0xAA`，�
 `--scope gpu` 要求声明的普通余因子与梅森承载两条 GPU 路径全部完成。它单独核验 GPU 范围，不改写原计划，也不把未完成的 CPU 矩阵标成完成。审计仍检查已入账的 CPU 参考结果；图表主图只显示完整 GPU 对照，CPU 已测单元单列为参考图，缺测处不插值。
 
 ```powershell
-python tools/test/check_edwards_stage2_reference.py `
+python test/stage2/check_edwards_stage2_reference.py `
   --study data/experiments/edwards_stage2_reference_new/matrix `
   --scope gpu `
   --output data/experiments/edwards_stage2_reference_new/audit.json

@@ -269,22 +269,22 @@ $dir = "data/experiments/prpcf"
 ```powershell
 $ecm = ".\build_local\bin\ecm.exe"
 $dir = "data/experiments/prpcf"
-python -B tools/test/test_prpcf_queue.py $ecm
-python -B tools/test/test_prpcf_submission.py $ecm
-python -B tools/test/test_prpcf.py $ecm
-python -B tools/test/test_prpcf.py $ecm --compare "$dir/import-example" "$dir/p95-1310723" 1310723
+python -B test/stage1/test_prpcf_queue.py $ecm
+python -B test/stage1/test_prpcf_submission.py $ecm
+python -B test/stage1/test_prpcf.py $ecm
+python -B test/stage1/test_prpcf.py $ecm --compare "$dir/import-example" "$dir/p95-1310723" 1310723
 ```
 
-可选的 `python -B tools/test/test_prpcf.py $ecm --refold cuda <参考目录> 74 --device 1` 只把参考目录内的 `X-*.bin` 复制到独立临时缓存，再将新生成的文件与同目录唯一的 `M*.proof` 逐字节比较。存在同名 Cert 时也比较 Cert。power 大于 1 时再从倒数第二层暂停并恢复，检查 GPU 传输次数和完整验证。后端可选 `cuda` 或 `opencl`，类型可选 71 或 74。请使用完整的同一指数、同一 power 保存点，选择显存足以容纳整层的设备。
+可选的 `python -B test/stage1/test_prpcf.py $ecm --refold cuda <参考目录> 74 --device 1` 只把参考目录内的 `X-*.bin` 复制到独立临时缓存，再将新生成的文件与同目录唯一的 `M*.proof` 逐字节比较。存在同名 Cert 时也比较 Cert。power 大于 1 时再从倒数第二层暂停并恢复，检查 GPU 传输次数和完整验证。后端可选 `cuda` 或 `opencl`，类型可选 71 或 74。请使用完整的同一指数、同一 power 保存点，选择显存足以容纳整层的设备。
 
-GPU 回归可选。在有设备的环境中运行 `python -B tools/test/test_prpcf.py $ecm --gpu-checkpoints cuda`，或把最后一项换成 `opencl`。测试默认使用设备 0，可用 `--device` 指定。测试在临时目录阻止第一个 proof 点的临时文件创建，确认异步写入失败会终止任务，再解除阻塞并检查暂停和余数保存。
+GPU 回归可选。在有设备的环境中运行 `python -B test/stage1/test_prpcf.py $ecm --gpu-checkpoints cuda`，或把最后一项换成 `opencl`。测试默认使用设备 0，可用 `--device` 指定。测试在临时目录阻止第一个 proof 点的临时文件创建，确认异步写入失败会终止任务，再解除阻塞并检查暂停和余数保存。
 
 提交格式测试读取本地 `.refactor/AutoPrimeNet/autoprimenet.py`，仅提取解析和参数构造部分，不执行通知和网络传输。提供 `--reference` 指向 Prime95 的 M1310723 结果目录并提供 `--cache` 指向已验证的 power 5 缓存子目录 `M1310723-3`，可额外对拍关键字段和 proof 文件。
 
 最后一条命令使用前文导入 proof 的示例产物。`--compare` 后依次传入本程序结果目录、Prime95 离线结果目录、指数。队列测试默认在临时目录运行，可传入 `--output` 和一个尚不存在的目录来保留记录。以下可选回归需要 CUDA 和本机已有的 `wide_auto_b2` 固定存档。两项开关能独立使用。脚本校验存档的 SHA-256 并在副本上运行。
 
 ```powershell
-python -B tools/test/test_prpcf_queue.py $ecm --cuda-stage1 `
+python -B test/stage1/test_prpcf_queue.py $ecm --cuda-stage1 `
   --stage2-snapshot data/experiments/cpu_b2_0912/eds4/wide_auto_b2/point.save `
   --output "data/experiments/prpcf/local-queue-$([DateTime]::UtcNow.Ticks)"
 ```

@@ -3,13 +3,15 @@
 All runs are serial on GPU1. Repeated saved points measure costs, not additional
 ECM coverage. Learning and held-out comparisons never share timing samples.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
-import sys
 import time
 import tomllib
 
@@ -20,7 +22,7 @@ from bench_stage2_runtime_matrix import StopEvent,completed_records
 from gpu_telemetry import TelemetryRecorder
 from result_format import normalize_result
 from stage2_d_catalog import phi
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'test'))
+
 from stage2_tune_tables import summaries
 
 

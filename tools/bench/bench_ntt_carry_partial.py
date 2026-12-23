@@ -23,14 +23,14 @@ def main():
         raw=(repo/'tools/bench/ntt_poly_probe.cu').read_bytes()
         begin=raw.index(b'__global__ void carry_residual_kernel(')
         rest=raw[begin:];marker=b'/*\r\n * One PARALLEL' if b'\r\n' in raw else b'/*\n * One PARALLEL'
-        assert (root/'_src/tools/test/carry_reference.cuh').read_bytes()==rest[:rest.index(marker)]
+        assert (root/'_src/test/carry_reference.cuh').read_bytes()==rest[:rest.index(marker)]
         newline=b'\r\n' if b'\r\n' in raw else b'\n'
         begin=raw.index(b'template <int ROUNDS>'+newline+b'__device__ __forceinline__ unsigned long long carry_cone_value(')
         end=raw.index(b'/* ---- twiddle tables',begin)
         include=raw.find(b'#include "ntt_carry_partial.cuh"',begin,end)
         if include>=0:end=include
-        assert (root/'_src/tools/test/carry_cone_reference.cuh').read_bytes()==raw[begin:end]
-        for name in ('tools/bench/ntt_carry_partial.cuh','tools/test/ntt_carry_partial_probe.cu'):
+        assert (root/'_src/test/carry_cone_reference.cuh').read_bytes()==raw[begin:end]
+        for name in ('tools/bench/ntt_carry_partial.cuh','test/stage1/ntt_carry_partial_probe.cu'):
             assert (root/'_src'/name).read_bytes()==(repo/name).read_bytes()
     def run(name,args):
         verify();r=subprocess.run([str(exe),str(a.device),*map(str,args)],capture_output=True,timeout=240)

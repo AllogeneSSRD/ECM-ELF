@@ -126,7 +126,7 @@ cuda_prac_search = 50
 
 Stage1 save、结果和 Stage2 交接沿用 PARAM0 格式。正在运行的批次应以原点乘链完成；PRAC 恢复还需匹配原搜索宽度及计划。程序拒绝用不匹配的设置恢复检查点。完成当前批次后，可自由为下一批切换点乘链。见 [Stage1 实测](../performance/STAGE1.md#0637-优化前基线)。
 
-验证入口为 `tools/test/test_cuda_prac_queue.py`，指定 `--exe`、`--device` 和一个新的 `--output` 目录；可通过 `--stage2` 同时验证 Stage2 消费。0.63.8 的 PRAC 接入在两张 sm89 卡验证了 TOML 优先级、混合曲线队列、断点恢复、命中因子及 Stage2 交接。CUDA 11.8 的 384 位发布样本通过 compute_50 PTX 在 4070 Ti 上的 Stage1 验证。原始验收日志保留于 `data/experiments/stage1_prac_production_0640/`。
+验证入口为 `test/backend/cuda/test_cuda_prac_queue.py`，指定 `--exe`、`--device` 和一个新的 `--output` 目录；可通过 `--stage2` 同时验证 Stage2 消费。0.63.8 的 PRAC 接入在两张 sm89 卡验证了 TOML 优先级、混合曲线队列、断点恢复、命中因子及 Stage2 交接。CUDA 11.8 的 384 位发布样本通过 compute_50 PTX 在 4070 Ti 上的 Stage1 验证。原始验收日志保留于 `data/experiments/stage1_prac_production_0640/`。
 
 ### 预计算 PRAC 种子
 
@@ -473,14 +473,14 @@ Stage1 与 Stage2 仍为独立可执行文件。GUI 按队列行自动选择并�
 
 ## 代码入口
 
-- [main.cpp](../../src/main.cpp)：命令行、TOML、队列、进度和交接。
+- [命令入口](../../src/main.cpp)、[Stage1 驱动](../../src/application/stage1/driver.cpp)和[队列](../../src/application/stage1/queue.cpp)分别负责分派、执行协调和任务交接。
 - [runtime.cu](../../src/cuda/stage1/montgomery/runtime.cu)：CUDA 设备调度与资源；曲线构造与结果转换在同目录 host_math.cpp，进度和诊断输出在 output.cpp，checkpoint codec 在 checkpoint.cpp。
 - [ecm_stage1_exp.cpp](../../src/common/stage1/scalar.cpp)：指数生成与缓存。
 - CPU 的曲线流程和数学 checkpoint codec 见 [Montgomery](../../src/cpu/stage1/montgomery/) 和 [Edwards](../../src/cpu/stage1/edwards/)。
 
 ## 输入归一化与运行中编辑
 
-`src/io/cli.cpp`、`config.cpp`、`worktodo.cpp` 分别解释三个来源，`normalize.cpp` 应用默认、优先级和组合检查。CLI 每次出现只转换一次，TOML 一次启动快照保留已解析值，默认/覆盖仅生成一次有效启动设置，不回填 CLI。原始输入保留显式值及来源位置；配置生成默认仍只以 `config/ecm_options.json` 为准。`ECM/ECM2` 省略曲线数时在归一化时补为 Prime95 的 100 条，空/零 sigma 表示未指定。无 B1/B2 位置参数时只有 worktodo 能提供任务；单次模式继续从 stdin 读取 N 或整数表达式。
+`src/application/stage1/arguments.cpp`、`config.cpp`、`worktodo.cpp` 分别解释三个来源，`normalize.cpp` 应用默认、优先级和组合检查。CLI 每次出现只转换一次，TOML 一次启动快照保留已解析值，默认/覆盖仅生成一次有效启动设置，不回填 CLI。原始输入保留显式值及来源位置；配置生成默认仍只以 `config/ecm_options.json` 为准。`ECM/ECM2` 省略曲线数时在归一化时补为 Prime95 的 100 条，空/零 sigma 表示未指定。无 B1/B2 位置参数时只有 worktodo 能提供任务；单次模式继续从 stdin 读取 N 或整数表达式。
 
 队列模式拒绝 CLI 的 `--param`、`--curve`、`--lcm`、`-gpucurves`、`-save/-savea` 和单次群阶诊断选项；`--bits` 需用于 `--gpu-info` 或 `--tune ntt`。任务结构由 worktodo/typed save 决定。显式设备、target、impl、reduction、线程、NAF、affinity、checkpoint、目录和内核偏好可覆盖 worker 配置。sigma 优先级为 worktodo > 显式 CLI > 配置 > 原有随机策略；队列 CLI 仅接受不带 param 前缀的 sigma。运行时调试/缓存标志继续作用于进程。`--p95-dir` 为旧兼容参数，不启用交接。
 

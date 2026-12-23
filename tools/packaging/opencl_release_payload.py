@@ -10,8 +10,10 @@ from cuda_inspection_cache import sha
 
 ROOT=Path(__file__).resolve().parents[2]
 RUNTIMES=('gmp-10.dll','libcrypto-3-x64.dll','libssl-3-x64.dll')
-XDNA_FILES=('xdna/arithmetic/montgomery.h','xdna/stage1/montgomery/worker.py',
-            'xdna/stage1/montgomery/param3_512.py','xdna/stage1/montgomery/param3_512.cc')
+LAYOUT=json.loads((ROOT/'config/resource_layout.json').read_text(encoding='utf-8'))
+OPENCL=LAYOUT['opencl']
+XDNA_SOURCES={LAYOUT['xdna']+'/'+name:'src/xdna/'+name for name in LAYOUT['xdna_files']}
+XDNA_FILES=tuple(XDNA_SOURCES)
 
 
 def read(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
@@ -72,12 +74,12 @@ def freeze(build,snapshot):
     if not commands or any(Path(unit['file']).suffix!='.cpp' or 'nvcc' in unit['command'].lower() for unit in commands):raise ValueError('OpenCL release contains CUDA compile commands')
     resources=ROOT/'src/opencl/resources'
     expected={p.relative_to(resources).as_posix():sha(p) for p in resources.rglob('*') if p.is_file()}
-    actual={p.relative_to(build/'opencl_resources').as_posix():sha(p) for p in (build/'opencl_resources').rglob('*') if p.is_file()}
+    actual={p.relative_to(build/OPENCL).as_posix():sha(p) for p in (build/OPENCL).rglob('*') if p.is_file()}
     if not expected or actual!=expected:raise ValueError('OpenCL resource deployment differs from source')
     payload={name:sha(build/name) for name in ('ecm.exe','ecm_opencl_stage2.exe',*RUNTIMES)}
-    payload.update({'opencl_resources/'+name:value for name,value in actual.items()})
+    payload.update({OPENCL+'/'+name:value for name,value in actual.items()})
     for name in XDNA_FILES:
-        if not (build/name).is_file() or sha(build/name)!=sha(ROOT/'src'/name):
+        if not (build/name).is_file() or sha(build/name)!=sha(ROOT/XDNA_SOURCES[name]):
             raise ValueError(f'XDNA resource deployment differs: {name}')
         payload[name]=sha(build/name)
     license=build/'licenses/OpenSSL.txt';license.parent.mkdir(exist_ok=True)
@@ -102,10 +104,10 @@ def verify(build,gmp):
     if Path(profile['fields']['gmp_root']).resolve()!=Path(gmp).resolve():raise ValueError('OpenCL GMP prefix differs from release')
     files=identity['files_sha256']
     if not {'ecm.exe','ecm_opencl_stage2.exe',*RUNTIMES,*XDNA_FILES}<=files.keys() or not identity['resources']:raise ValueError('Incomplete OpenCL payload')
-    if any(files[name]!=sha(ROOT/'src'/name) for name in XDNA_FILES):raise ValueError('Incomplete XDNA resource identity')
+    if any(files[name]!=sha(ROOT/XDNA_SOURCES[name]) for name in XDNA_FILES):raise ValueError('Incomplete XDNA resource identity')
     resource_root=ROOT/'src/opencl/resources'
     resources={p.relative_to(resource_root).as_posix():sha(p) for p in resource_root.rglob('*') if p.is_file()}
-    if identity['resources']!=resources or {name[17:]:digest for name,digest in files.items() if name.startswith('opencl_resources/')}!=resources:raise ValueError('Incomplete OpenCL resource membership')
+    if identity['resources']!=resources or {name[len(OPENCL)+1:]:digest for name,digest in files.items() if name.startswith(OPENCL+'/')}!=resources:raise ValueError('Incomplete OpenCL resource membership')
     for name,digest in files.items():
         if Path(name).is_absolute() or '..' in Path(name).parts:raise ValueError('Unsafe OpenCL payload path')
         if sha(build/name)!=digest:raise ValueError(f'OpenCL payload changed: {name}')

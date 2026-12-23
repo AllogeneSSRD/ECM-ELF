@@ -80,7 +80,7 @@ def main():
         (dest / '.gitignore').write_text('*\n', encoding='utf-8')
         for name in ('ecm_opencl_stage2.exe', 'gmp-10.dll', 'build_manifest.json'):
             shutil.copy2(build / name, dest / name)
-        shutil.copytree(build / 'opencl_resources', dest / 'opencl_resources')
+        shutil.copytree(build / 'resource/opencl', dest / 'resource/opencl')
         spec['exe'] = str((dest / 'ecm_opencl_stage2.exe').resolve())
         spec['sha256'] = sha(Path(spec['exe']))
         spec['version'] = subprocess.check_output([spec['exe'], '--version'], text=True).strip()

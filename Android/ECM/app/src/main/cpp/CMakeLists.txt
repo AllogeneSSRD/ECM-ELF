@@ -96,7 +96,7 @@ if(ECM_ANDROID_GMP_ROOT AND EXISTS "${_ECM_GMP_HEADER}" AND EXISTS "${_ECM_GMP_L
             "${MPA_ROOT}/src/opencl/stage1/montgomery/montgomery.cpp"
             "${MPA_ROOT}/src/opencl/arithmetic/limb24.cpp"
             "${MPA_ROOT}/src/opencl/arithmetic/path_registry.cpp"
-            "${MPA_ROOT}/src/ecm/application/configuration/runtime.cpp"
+            "${MPA_ROOT}/src/common/runtime_config.cpp"
             "${MPA_ROOT}/src/opencl/diagnostics/selftest.cpp"
             "${MPA_ROOT}/src/opencl/runtime/runtime.cpp")
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE "${_ECM_GMP_LIB}")

@@ -73,7 +73,7 @@ AGENTS.md
 /tools/ecm_report/*.png
 /tools/ecm_prob/out/
 /tools/ecm_prob/data/
-/tools/test/_*
+/test/_*
 /tools/test-old/
 /tools/NCU/
 /tools/stat/_run

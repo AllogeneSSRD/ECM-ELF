@@ -2,7 +2,6 @@
 #include "ecm/platform/logging.h"
 #include "ecm/platform/log_file.h"
 #include "ecm/platform/log_scan.h"
-#include "ecm/platform/log_read.h"
 #include "io/files.h"
 #include <fstream>
 

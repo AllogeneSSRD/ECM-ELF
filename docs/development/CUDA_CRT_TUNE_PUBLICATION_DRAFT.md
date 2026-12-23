@@ -47,7 +47,7 @@ Goldilocks 和 CRT 共用 Edwards 历史库。Stage2 保留原有统计表，独
 
 4060 文件含两个 GPU 的记录。多余条件来自 arena 预算、默认环境项及已记入实测行的路径设置。合并同一条件、同一执行形状的重复快照时不累加旧样本数。点平方、常驻策略等不同条件仍分开。4070 Ti 只验证了文件迁移。
 
-RTX 4060 Laptop 用 `tools/test/test_stage2_tune_conditions.py`，设备编号 1。严格匹配下每组命令各运行两次。
+RTX 4060 Laptop 用 `tools/test/stage2/test_stage2_tune_conditions.py`，设备编号 1。严格匹配下每组命令各运行两次。
 
 - 独立卷积测 256、512 点，批量 1、2，要求 2 次重复。S4 从 64 调到 128 MiB，owner 从 960 调到 720 MiB。第二次复用 4/4，文件不变。替换为其他 GPU 的 UUID 后，即使估算允许忽略 GPU，仍重新实测 4 组。
 - ECM 指数 512、D=210、B2=60000，owner 从 960 调到 720 MiB。第二次复用 2/2，实测行完全一致。估算行重新生成，时间戳可更新。

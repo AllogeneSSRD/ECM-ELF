@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[2]
+LAYOUT = json.loads((ROOT / "config/resource_layout.json").read_text(encoding="utf-8"))
 TOOL_ENV = dict(os.environ, LC_ALL="C")
 sys.path.insert(0, str(ROOT / "tools/build/internal"))
 from verified_linux_build import BINARY_TARGETS, read_state, sha, snapshot, source_files
@@ -125,7 +126,7 @@ def runtime_files(state, build, folder, libecm_source):
     resources = ROOT / "src/opencl/resources"
     for path in sorted(resources.rglob("*")):
         if path.is_file():
-            copy_verified(path, folder / "opencl_resources" / path.relative_to(resources),
+            copy_verified(path, folder / LAYOUT["opencl"] / path.relative_to(resources),
                           state["inputs"][str(path.resolve())])
     for source, destination in (
         ("LICENSE", "LICENSE"),
@@ -219,7 +220,7 @@ def publish(args):
                 )
             baseline = subprocess.check_output(["getconf", "GNU_LIBC_VERSION"], text=True).strip()
             files = {p.relative_to(folder).as_posix(): sha(p) for p in folder.rglob("*") if p.is_file()}
-            manifest = dict(schema=1, version=version, profile=args.profile, source_revision=state["revision"],
+            manifest = dict(schema=1, resource_layout=LAYOUT, version=version, profile=args.profile, source_revision=state["revision"],
                             nvcc_version=nvcc.strip(),
                             glibc_build_host=baseline, images=images, stage1_backends=args.backends,
                             stage1_modules=modules, needed=runtime,

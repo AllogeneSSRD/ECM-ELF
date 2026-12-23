@@ -33,7 +33,7 @@ CPU/GPU 自动命名由 `save_name_pattern` 统一产生，当前模式结构为
 
 [GUI worktodo 生成器](../usage/GUI.md#队列生成与交接)按所选曲线类型展开同一默认模式；它不链接 GMP，非梅森目标的 `bit` 位数使用估计值，涉及已知因子或位数边界时须核对预览。核心 Stage1 自动命名仍使用实际 N 位数。
 
-来源：[命名器](../../src/common/stage1/task.cpp)、[输入归一化与前缀规范](../../src/io/normalize.cpp)、[配置源](../../config/ecm_options.json)。
+来源：[命名器](../../src/common/stage1/task.cpp)、[输入归一化与前缀规范](../../src/application/stage1/normalize.cpp)、[配置源](../../config/ecm_options.json)。
 
 ### 2.2 Stage1 以 ECMSTAGE1 行作为输入
 
@@ -54,7 +54,7 @@ CPU/GPU 自动命名由 `save_name_pattern` 统一产生，当前模式结构为
 
 Stage2 消费时，以每条记录内部的 METHOD/PARAM/SIGMA/B1/N 为算术依据；只改文件名前缀不能将一条 Mont 记录转换为 Edwards，也不能改变已完成 B1。
 
-来源：[任务归一化](../../src/io/normalize.cpp)、[队列与收尾](../../src/main.cpp)、[旧历史复制](../../src/common/stage1/task.cpp)、[字段改写与 B1 提取](../../src/io/worktodo.cpp)。
+来源：[任务归一化](../../src/application/stage1/normalize.cpp)、[队列与收尾](../../src/application/stage1/queue.cpp)、[旧历史复制](../../src/common/stage1/task.cpp)、[字段改写与 B1 提取](../../src/io/worktodo.cpp)。
 
 ## 3. 文本封装
 
@@ -165,7 +165,7 @@ CPU Edwards 专用读取器要求 N 为大于3的奇数，X∈[0,N)，B1≥2 且
 
 追加旧文件 S bytes、新行 T bytes，单次合并约读 S、写 S+T；队列完成检查再读一次 S+T。P95 同步及普通备份另有复制开销。不能按“只追加 T bytes”估算磁盘工作量。主机保存文本和去重键，额外内存随历史增长；文件备份不属于 GPU 显存。
 
-来源：[save 发布与区间验证](../../src/io/save.cpp)、[持久原子文件操作](../../src/io/files.cpp)、[可写性预检](../../src/io/save.cpp)、[task 发布](../../src/common/stage1/task.cpp)、[队列收尾](../../src/main.cpp)。
+来源：[save 发布与区间验证](../../src/io/save.cpp)、[持久原子文件操作](../../src/io/files.cpp)、[可写性预检](../../src/io/save.cpp)、[task 发布](../../src/common/stage1/task.cpp)、[队列收尾](../../src/application/stage1/queue.cpp)。
 
 ## 7. 消费者和交接能力
 
@@ -193,7 +193,7 @@ CPU Edwards 专用读取器要求 N 为大于3的奇数，X∈[0,N)，B1≥2 且
 
 这些检查不回算 Stage1，不检测任意一个满足范围的伪造 POINT 是否正确。Stage2 队列恢复使用整个 save 的 SHA256，见 [CHECKPOINT](CHECKPOINT.md#7-stage2-队列进度格式)。
 
-实现见 [Stage2 记录解析](../../src/common/stage2/input.cpp#L52)、[选定记录](../../src/common/stage2/input.cpp#L190)、[队列数学目标检查](../../src/common/stage2/queue.cpp#L437) 和 [CPU 文本入口](../../src/ecm/stage2/edwards/cpu/main.cpp#L706)。
+实现见 [Stage2 记录解析](../../src/common/stage2/input.cpp#L52)、[选定记录](../../src/common/stage2/input.cpp#L190)、[队列数学目标检查](../../src/application/stage2/queue.cpp#L437) 和 [CPU 文本入口](../../src/application/stage2/cpu_driver.cpp#L706)。
 
 ### 7.3 Prime95、同步与错误
 
@@ -205,7 +205,7 @@ CPU Edwards 专用读取器要求 N 为大于3的奇数，X∈[0,N)，B1≥2 且
 
 Edwards 的本地 Stage2 队列交接由 `edwards_stage2_transfer` 独立控制，不使用 Prime95 `worktodo.add`。完成 save 发布后先记录待投递行，再将原任务移入 Stage1 finished；交付时将实际 save 的绝对路径写入接收 worker 的共用 `worktodo` 分区。队列追加和 Stage2 移除任务共用短时编辑锁；重试前检查活动队列及 Stage2 finished 中的完成行或输入错误回执，避免在队列发布后、待投递记录清除前崩溃导致重复交付。接收 worker 的选择和 B2 要求见 [Stage1 使用](../usage/STAGE1.md#检查点与交接)。
 
-来源：[队列完成与交接](../../src/main.cpp)、[P95 持久交接](../../src/sync/p95.cpp)、[普通备份](../../src/sync/backup.cpp)、[交付器](../../src/sync/p95.h)。
+来源：[队列完成与交接](../../src/application/stage1/queue.cpp)、[P95 持久交接](../../src/sync/p95.cpp)、[普通备份](../../src/sync/backup.cpp)、[交付器](../../src/sync/p95.h)。
 
 ## 8. 旧二进制 MIDSTAGE 工具备份
 
@@ -216,10 +216,10 @@ MIDSTAGE 读写与独立 feeder 仅保存在 [工具备份](../../tools/p95feede
 
 ## 9. 验证入口与 TODO
 
-- [可用性与保存失败重试](../../tools/test/test_stage1_usability.py)：CPU/GPU、固定种子、完整末点、输出所有权和停止恢复。
-- [命名、旧记录复制和混合队列](../../tools/test/test_stage1_checkpoint_compat.py)：原指数保留、显式路径、字段改写、前缀覆盖、构造冲突及交接。
-- [Edwards 独立点与 Stage2 校验](../../tools/test/test_edwards_gpu_pipeline.py)、[专用文本读取器](../../include/ecm/io/save.h)。
-- [输入、动态队列及无可用点回归](../../tools/test/test_stage1_inputs.py)、[Prime95 文件先于任务的真实文件合同](../../tools/test/stage1_host_io_contract.cpp)、[GUI 新文件名解析](../../tools/test/gui/results_test.cpp)。
+- [可用性与保存失败重试](../../test/stage1/test_stage1_usability.py)：CPU/GPU、固定种子、完整末点、输出所有权和停止恢复。
+- [命名、旧记录复制和混合队列](../../test/stage1/test_stage1_checkpoint_compat.py)：原指数保留、显式路径、字段改写、前缀覆盖、构造冲突及交接。
+- [Edwards 独立点与 Stage2 校验](../../test/stage1/test_edwards_gpu_pipeline.py)、[专用文本读取器](../../include/ecm/io/save.h)。
+- [输入、动态队列及无可用点回归](../../test/stage1/test_stage1_inputs.py)、[Prime95 文件先于任务的真实文件合同](../../test/stage1/stage1_host_io_contract.cpp)、[GUI 新文件名解析](../../test/gui/legacy/results_test.cpp)。
 
 待验证/改进：
 

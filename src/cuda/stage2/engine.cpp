@@ -1006,7 +1006,7 @@ int run_real(
     return 0;
 }
 
-int ecm_cuda_stage2_run(
+int ecm_gpu_stage2_run(
     const char *n_hex,
     const char *x_hex,
     uint64_t sigma,
@@ -1023,7 +1023,7 @@ int ecm_cuda_stage2_run(
 {
     if(!n_hex || !x_hex || !report || device<0 || b1<2 || b2<=b1 || (b2_min && (b2_min<b1 || b2_min>=b2)) ||
        b2>(uint64_t)INT64_MAX-8192 || (d && (d<6 || d%2)))return 2;
-    if(ecm_cuda_stage2_check_configuration())return 2;
+    if(ecm_gpu_stage2_check_configuration())return 2;
     s2g_install_crash_handler();
     s2g_install_terminate();
     ladder_cap_init();

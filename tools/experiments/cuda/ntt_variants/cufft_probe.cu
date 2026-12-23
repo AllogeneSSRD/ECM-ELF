@@ -18,7 +18,7 @@
  *   cufft_kron_probe.exe check <bits>            [device]   # ~1e6 bits: full compare, fast
  *   cufft_kron_probe.exe bench <bits> [chunk=12] [device]   # 6.7e8 bits: the real shape
  *
- * Machine-readable line (parsed by tools/test/test_cufft_kron.ps1):
+ * Machine-readable line (parsed by test/backend/cuda/test_cufft_kron.ps1):
  *   kron: mode=check bits=1000008 chunk_bits=12 n=83334 fft=166668 mem_mb=3.8 ok=1
  *         max_coeff_bits=33.4 t_fwd=0.01 t_inv=0.01 t_carry=0.00 t_total=0.02
  * ------------------------------------------------------------------------- */

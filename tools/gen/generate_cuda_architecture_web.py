@@ -27,7 +27,7 @@ def build():
         assert Path(directory).resolve().is_relative_to(cache.resolve())
         inventory_path = Path(directory) / 'sources.json'
         subprocess.run(['cmake', f'-DECM_CUDA_SOURCES_OUTPUT={inventory_path.as_posix()}',
-                        '-P', str(ROOT / 'tools/build/internal/cuda_sources.cmake')],
+                        '-P', str(ROOT / 'tools/build/internal/sources.cmake')],
                        cwd=ROOT, check=True, capture_output=True)
         groups = json.loads(inventory_path.read_text())['groups']
     tier_source = (ROOT / 'src/cuda/dispatch/tiers.def').read_text()
@@ -74,7 +74,7 @@ def build():
 
     catalog = []
     descriptions = {module['path']: module for module in content['modules']}
-    for folder, zone in [('include/ecm', 'interface'), ('src/ecm', 'host'),
+    for folder, zone in [('include/ecm', 'interface'), ('src/application', 'host'),
                          ('tools/experiments/cuda', 'experiment')]:
         for file in sorted((ROOT / folder).rglob('*')):
             if file.suffix not in {'.h', '.hpp', '.cuh', '.cu', '.cpp', '.inl', '.inc', '.def'}:
@@ -108,11 +108,11 @@ def build():
                         (ROOT / 'include/ecm/platform/program_version.h').read_text())[1]
     signature_paths = sorted({file['path'] for file in catalog} |
                              {ref['path'] for ref in refs.values()} |
-                             {'tools/build/internal/cuda_sources.cmake', 'include/ecm/platform/program_version.h'})
+                             {'tools/build/internal/sources.cmake', 'include/ecm/platform/program_version.h'})
     signature = sha('\n'.join(path + ':' + sha((ROOT / path).read_bytes()) for path in signature_paths).encode())
     revision = subprocess.check_output(['git', 'log', '-1', '--format=%h', '--',
-        'src/ecm', 'include/ecm',
-        'tools/build/internal/cuda_sources.cmake'], cwd=ROOT).decode().strip()
+        'src/application', 'include/ecm',
+        'tools/build/internal/sources.cmake'], cwd=ROOT).decode().strip()
     data = dict(meta=dict(version=version, sourceRevision=revision, sourceSignature=signature,
                           sourceFiles=len(signature_paths), schema=1),
                 groups=groups, tiers=tiers, capacities=capacities, catalog=catalog, refs=refs, **content)

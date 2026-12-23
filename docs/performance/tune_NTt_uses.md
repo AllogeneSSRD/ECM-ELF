@@ -31,7 +31,7 @@ uses = "BLOCK_WEIGHTED_CARRY=1, INVERSE_TILE_THREADS=256, CARRY_SCRATCH_REUSE=1"
 
 矩阵仍为格式 26。搜索标识为 `/uses-v7`，缓存按上限和系数倍数分开。可读取旧表，旧搜索不代表已测完所有档位。旧程序可能无法识别 `BLOCK_WEIGHTED_CARRY=2` 或新上限，回退版本请使用原表或独立文件。
 
-[连续上限算法](../../include/ecm/stage1/ntt_edwards_limits.h) · [枚举核对](../../tools/test/test_stage1_ntt_limits.cpp) · [选型实测](STAGE1_MERSENNE_NTT.md#算术分层与自动选长)
+[连续上限算法](../../include/ecm/stage1/ntt_edwards_limits.h) · [枚举核对](../../test/stage1/test_stage1_ntt_limits.cpp) · [选型实测](STAGE1_MERSENNE_NTT.md#算术分层与自动选长)
 
 ## 三频谱混合加点
 
@@ -41,7 +41,7 @@ CUDA Goldilocks 加权 Edwards 计划在选定批量上先比较这两种布局�
 
 `[ntt].matrix` 沿用 `uses` 列。Goldilocks 旧行缺少此键时按当前指数和长度选择默认值。type20 新计划按两模乘积的连续界启用三频谱，支持 192 至 2048 点的八种长度，详见 [type20 三频谱加点](../architecture/NTT.md#type20-三频谱加点)。用 `--ntt-diagnostics` 查看 `stage1_ntt_plan` 的实际分派，界外计划不显示这个键。
 
-[调优回归](../../tools/test/test_stage1_ntt_uses.py) · [性能和容量对照](STAGE1_MERSENNE_NTT.md#三频谱字典与工作区复用)
+[调优回归](../../test/stage1/test_stage1_ntt_uses.py) · [性能和容量对照](STAGE1_MERSENNE_NTT.md#三频谱字典与工作区复用)
 
 ## 类型 13 和 20 的四路融合
 

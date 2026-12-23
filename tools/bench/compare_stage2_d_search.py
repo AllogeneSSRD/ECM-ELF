@@ -4,18 +4,20 @@ Optional paired-study metadata verifies the adjacent-version schedule. A single
 sample per cell is still screening, not variance estimation. Original logs,
 samples and outliers are never rewritten or discarded. Retests remain separate.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+
 import argparse
 from collections import defaultdict
 import csv
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import statistics
-import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools/test'))
+
 from check_stage2_version import audit
 from bench_stage2_version import load
 

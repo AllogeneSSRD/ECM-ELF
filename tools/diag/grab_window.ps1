@@ -20,7 +20,7 @@
 .PARAMETER Class
     Window class to capture (default ecm_gui).
 .PARAMETER Out
-    Output PNG path (default: <repo>\tools\test\_run\<name>.png).
+    Output PNG path (default: <repo>\data\experiments\tests\legacy\_run\<name>.png).
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\diag\grab_window.ps1 -ProcessName ecm_gui -Out shot.png
@@ -101,7 +101,7 @@ $gfx.Dispose()
 
 if (-not $Out) {
     $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-    $dir = Join-Path $repoRoot 'tools\test\_run'
+    $dir = Join-Path $repoRoot 'data\experiments\tests\legacy\_run'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $Out = Join-Path $dir ("window_" + $Class + ".png")
 }

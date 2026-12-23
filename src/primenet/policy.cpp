@@ -34,7 +34,7 @@ static unsigned fixed(double value) {
     return static_cast<unsigned>(n);
 }
 
-static void apply_options(Options &options, const ecmgui::TomlFile &file, int worker) {
+static void apply_options(Options &options, const ecm_config::TomlFile &file, int worker) {
     const auto section = worker ? "workers." + std::to_string(worker) + ".primenet" : "primenet";
     ecm_config::Entries entries;
     for (const auto &l : file.lines()) {

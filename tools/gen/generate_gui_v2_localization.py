@@ -4,9 +4,9 @@ import argparse,hashlib,json,re,xml.etree.ElementTree as ET
 
 ROOT=Path(__file__).resolve().parents[2]
 ALIASES='config/gui_v2_localization_aliases.json'
-HEADER='src/ecm/application/gui_v2/generated/localization_aliases.h'
+HEADER='src/gui/v2/generated/localization_aliases.h'
 RECEIPT='config/gui_v2_localization.generated.json'
-LANGUAGES=['src/ecm/application/gui_v2/localization/'+name+'.xml' for name in ['english','chineseSimplified']]
+LANGUAGES=['src/gui/v2/localization/'+name+'.xml' for name in ['english','chineseSimplified']]
 
 def products():
     aliases=json.loads((ROOT/ALIASES).read_text(encoding='utf-8'))['aliases']
@@ -22,7 +22,7 @@ def products():
     assert sets[0]==sets[1],'Default XML keys must match'
     assert len(set(aliases.values()))==len(aliases),'Legacy aliases must map to distinct default keys'
     assert set(aliases.values())<=sets[0],'Alias points to a missing default key'
-    for path in (ROOT/'src/ecm/application/gui_v2').rglob('*'):
+    for path in (ROOT/'src/gui/v2').rglob('*'):
         if path.suffix not in ['.h','.cpp'] or path.relative_to(ROOT).as_posix()==HEADER:continue
         source=path.read_text(encoding='utf-8')
         quoted=set(re.findall(r'"([^"\n]*)"',source))

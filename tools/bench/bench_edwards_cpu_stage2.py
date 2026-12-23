@@ -13,7 +13,7 @@ import subprocess
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('gates', ROOT/'tools/test/test_edwards_cpu_pipeline.py')
+spec = importlib.util.spec_from_file_location('gates', ROOT/'test/stage1/test_edwards_cpu_pipeline.py')
 gates = importlib.util.module_from_spec(spec);spec.loader.exec_module(gates)
 
 

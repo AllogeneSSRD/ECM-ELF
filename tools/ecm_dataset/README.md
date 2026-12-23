@@ -249,7 +249,7 @@ python tools/ecm_dataset/export_dataset.py --output run/snapshot
 本机独立审计入口：
 
 ```powershell
-python tools/test/audit_ecm_factor_dataset.py --output run/audit.json --gp $gp
+python test/tools/audit_ecm_factor_dataset.py --output run/audit.json --gp $gp
 ```
 
 审计涵盖核心因子的整除关系、所保留群阶/点阶的分解乘积、Hasse界、独立 x-only 点阶检查和素性。审计不要求本机 result/log/save 存在。

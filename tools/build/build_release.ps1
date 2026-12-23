@@ -90,7 +90,7 @@ try {
         $plan.components.gwnum=Build-EcmLocalGwnum -Role release -SkipBuild:$SkipBuild
         $gui=Join-Path $root 'gui-v2'
         if(-not $SkipBuild){
-            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test/build_gui_v2.ps1') -BuildDir $gui -VcVars $hostVc.VcVars -GmpRoot $gmpDependency.Root -OpenSslRoot $OpenSslRoot -BasePetOnly
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'internal/build_gui_v2.ps1') -BuildDir $gui -VcVars $hostVc.VcVars -GmpRoot $gmpDependency.Root -OpenSslRoot $OpenSslRoot -BasePetOnly
             if($LASTEXITCODE){throw 'Release GUI v2 build failed'}
         }
         $plan.components.gui=$gui

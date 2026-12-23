@@ -122,7 +122,7 @@ def prepare_inputs(report,out):
             proc=subprocess.run(cmd,input=str(int(r['N_hex'],16)).encode(),capture_output=True,cwd=out,timeout=1800)
             (inputs/(tag+'.log')).write_bytes(proc.stdout+proc.stderr)
             if proc.returncode:raise RuntimeError('Stage1 preparation failed: '+tag)
-        spec=importlib.util.spec_from_file_location('edwards_oracle',ROOT/'tools/test/test_edwards_gpu_pipeline.py')
+        spec=importlib.util.spec_from_file_location('edwards_oracle',ROOT/'test/stage1/test_edwards_gpu_pipeline.py')
         oracle=importlib.util.module_from_spec(spec);spec.loader.exec_module(oracle)
         if report.get('ladder_checker'):
             checker=report['ladder_checker']

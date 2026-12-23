@@ -1,3 +1,4 @@
+#include "ecm/platform/resources.h"
 #include "cgbn_opencl.h"
 #include "cache_path.h"
 #include "../../../include/ecm/application/configuration/runtime.h"
@@ -17,10 +18,7 @@
 #ifdef _WIN32
 #include <direct.h>
 #ifdef ECM_OPENCL_PORTABLE_RESOURCES
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
+#include "ecm/platform/windows_image.h"
 #endif
 #else
 #include <sys/stat.h>
@@ -331,34 +329,22 @@ static std::string kernel_root_with_slash(const char *root) {
     return path;
 }
 
-static std::string portable_kernel_root() {
-#if defined(_WIN32) && defined(ECM_OPENCL_PORTABLE_RESOURCES)
-    char path[32768];
-    const DWORD size = GetModuleFileNameA(nullptr, path, sizeof(path));
-    if (size > 0 && size < sizeof(path)) {
-        const std::string exe(path, size);
-        const auto slash = exe.find_last_of("/\\");
-        if (slash != std::string::npos) return exe.substr(0, slash + 1) + "opencl_resources/";
-    }
-#elif defined(__linux__) && defined(ECM_OPENCL_PORTABLE_RESOURCES)
-    std::error_code error;
-    const auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
-    if (!error) return (exe.parent_path() / "opencl_resources").string() + '/';
-#endif
-    return {};
-}
-
 static std::string ecm_stage1_kernel_root() {
     const std::string &root = ecm_runtime_config().kernel_root;
     if (!root.empty()) {
         return kernel_root_with_slash(root.c_str());
     }
-    const std::string portable = portable_kernel_root();
-    if (!portable.empty()) return portable;
-#ifdef ECM_KERNEL_ROOT_DEFAULT
+#if defined(_WIN32) && defined(ECM_OPENCL_PORTABLE_RESOURCES)
+    const auto exe = ecm_platform::windows_image_path();
+    return ecm_resources::opencl(exe.parent_path()).u8string() + '/';
+#elif defined(__linux__) && !defined(__ANDROID__) && defined(ECM_OPENCL_PORTABLE_RESOURCES)
+    const auto exe = std::filesystem::read_symlink("/proc/self/exe");
+    return ecm_resources::opencl(exe.parent_path()).u8string() + '/';
+#elif defined(ECM_KERNEL_ROOT_DEFAULT)
     return kernel_root_with_slash(ECM_KERNEL_ROOT_DEFAULT);
-#endif
+#else
     return "src/opencl/resources/";
+#endif
 }
 
 std::string stage1_resource_root() {
@@ -369,6 +355,12 @@ static std::string load_kernel_at_roots(const char *rel_path) {
     if (rel_path == nullptr || *rel_path == '\0') {
         return std::string();
     }
+    if (!exclusive_stage1_root.empty())
+        return read_text_file(exclusive_stage1_root / std::filesystem::u8path(rel_path));
+#if defined(ECM_OPENCL_PORTABLE_RESOURCES) && !defined(__ANDROID__)
+    // A relocated installation must not load kernels from the working directory.
+    return read_text_file(std::filesystem::u8path(ecm_stage1_kernel_root()) / std::filesystem::u8path(rel_path));
+#else
     const char *prefixes[] = {"", "../", "../../", "../../../", "../../../../"};
     for (const char *pfx : prefixes) {
         std::string path = std::string(pfx) + rel_path;
@@ -384,11 +376,6 @@ static std::string load_kernel_at_roots(const char *rel_path) {
             return content;
         }
     }
-    const std::string portable = portable_kernel_root();
-    if (!portable.empty()) {
-        const std::string content = load_text_file((portable + rel_path).c_str());
-        if (!content.empty()) return content;
-    }
 #ifdef ECM_KERNEL_ROOT_DEFAULT
     {
         std::string content =
@@ -399,6 +386,7 @@ static std::string load_kernel_at_roots(const char *rel_path) {
     }
 #endif
     return std::string();
+#endif
 }
 
 std::string load_kernel_file(const char *rel_path) {
@@ -438,6 +426,9 @@ std::string load_ecm_stage1_kernel_file(const char *rel_path) {
         }
     }
 #endif
+#if defined(ECM_OPENCL_PORTABLE_RESOURCES) && !defined(__ANDROID__)
+    return load_kernel_at_roots(rel_path);
+#else
     if (!exclusive_stage1_root.empty())
         return read_text_file(exclusive_stage1_root / std::filesystem::u8path(rel_path));
     const std::string ecm_root = ecm_stage1_kernel_root();
@@ -455,6 +446,7 @@ std::string load_ecm_stage1_kernel_file(const char *rel_path) {
         }
     }
     return load_kernel_at_roots((ecm_root + rel_path).c_str());
+#endif
 }
 
 } // namespace opencl

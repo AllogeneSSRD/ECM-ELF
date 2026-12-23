@@ -3,23 +3,25 @@
 Each task has its own save, configuration, log and result folder. This tool does
 not concurrently consume a production worktodo and does not change GPU settings.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/backend/opencl'))
+
 import argparse
 import csv
 import datetime as dt
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import threading
 import time
 
 from bench_opencl_stage2_variants import fields
 from stage2_windows_job import WindowsJob
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'test'))
+
 from check_opencl_stage2_worker import save_line
 
 if hasattr(sys, 'set_int_max_str_digits'):
@@ -66,12 +68,12 @@ def main():
         for filename in (name, 'gmp-10.dll', 'build_manifest.json'):
             shutil.copy2(build / filename, dest / filename)
         if backend == 'opencl':
-            shutil.copytree(build / 'opencl_resources', dest / 'opencl_resources')
+            shutil.copytree(build / 'resource/opencl', dest / 'resource/opencl')
         binaries[backend] = {'exe': str((dest / name).resolve()), 'sha256': sha(dest / name),
                              'files': {str(f.relative_to(dest)): sha(f) for f in dest.rglob('*') if f.is_file()}}
         binaries[backend]['version'] = subprocess.check_output([binaries[backend]['exe'], '--version'], text=True).strip()
     sources = [Path(__file__), Path(__file__).with_name('stage2_windows_job.py'), Path(__file__).with_name('bench_opencl_stage2_variants.py'),
-               Path(__file__).resolve().parents[1] / 'test/check_opencl_stage2_worker.py']
+               Path(__file__).resolve().parents[2] / 'test/backend/opencl/check_opencl_stage2_worker.py']
     for src in sources:
         dest = a.out / 'tools' / src.name; dest.parent.mkdir(exist_ok=True); shutil.copy2(src, dest)
     manifest = {'started_utc': dt.datetime.now(dt.timezone.utc).isoformat(), 'kind': 'independent_curves_multi_process',

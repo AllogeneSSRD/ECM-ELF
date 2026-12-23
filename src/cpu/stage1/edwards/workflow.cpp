@@ -14,7 +14,7 @@
 #include "../../gwnum/stage1_profile.h"
 #include "simd_edwards.h"
 #include "../../../common/stage1/edwards/memory.h"
-#include "../../../common/stage1/edwards/initialize.h"
+#include "../../../common/curve/edwards_init.h"
 #include "../../../common/stage1/edwards/background_preparation.h"
 #include "../../../io/files.h"
 #include "../../../io/prime95_save.h"

@@ -1,13 +1,15 @@
 """Production Type 20 and isolated P−1 PRPLL workload adapters."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'test/stage1'))
+
 
 import hashlib
 import json
 import os
-from pathlib import Path
 import random
 import re
 import shutil
-import sys
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
@@ -147,7 +149,7 @@ def prepare_type20(root, settings, devices, run):
 
 def production_pm1(root, settings, dev, kind, length):
     # Reuse the tracked queue fixture and its Prime95 checksum/handoff checks.
-    sys.path.insert(0, str(REPO/'tools/test'))
+    sys.path.insert(0, str(REPO/'test'))
     from test_pm1_stage1_crt import endpoint, run, setup
 
     work = root/'qualification'/f"gpu{dev['ordinal']}-type{kind}-n{length or 'auto'}"

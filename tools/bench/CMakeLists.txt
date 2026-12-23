@@ -53,7 +53,7 @@ ecm_tool_output_root(opencl_ecm_addsub)
 add_executable(cpu_addsub_bench
     ${CMAKE_CURRENT_SOURCE_DIR}/cpu_addsub_bench.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/cpu_addsub_avx512.cpp
-    ${CMAKE_SOURCE_DIR}/src/ecm/application/configuration/runtime.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/runtime_config.cpp
 )
 
 target_include_directories(cpu_addsub_bench PRIVATE
@@ -231,7 +231,7 @@ endif()
 
 # ---------------------------------------------------------------------------
 # stage2_ref -- ECM stage 2 reference implementation (correctness first).
-# See docs/architecture/STAGE2.md and tools/test/test_stage2_ref.ps1.
+# See docs/architecture/STAGE2.md and test/stage2/test_stage2_ref.ps1.
 add_executable(stage2_ref
     ${CMAKE_CURRENT_SOURCE_DIR}/stage2_ref.cpp
 )

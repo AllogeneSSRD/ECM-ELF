@@ -1,15 +1,17 @@
 """Benchmark single-thread point counting and check every order against PARI/GP."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/diagnostics'))
+
 import argparse
 import ctypes
 import hashlib
 import json
-from pathlib import Path
 import subprocess
-import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools/test'))
+
 from test_elkies_count import FIXTURE, gp_path, oracle, require, verify
 from sigma_inputs import MODELS
 

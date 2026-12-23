@@ -26,7 +26,7 @@ function Invoke-EcmNttProbeBuild {
             }
         }
     }
-    $deps+=@('tools/build/internal/cuda_ntt_probe.ps1','tools/build/internal/cuda_sources.cmake',
+    $deps+=@('tools/build/internal/cuda_ntt_probe.ps1','tools/build/internal/sources.cmake',
              'tools/build/internal/cuda_build_state.ps1','tools/build/internal/cuda_toolchain.ps1','tools/build/internal/build_directory.ps1')
     $hashes=Get-EcmSourceHashes $Repo $deps
     . (Join-Path $PSScriptRoot 'build_directory.ps1')

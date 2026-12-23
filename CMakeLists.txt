@@ -4,6 +4,7 @@ set(ECM_TIERS "" CACHE STRING "comma-separated Stage1 widths (empty = all)")
 ecm_stage1_normalize_tiers("${ECM_TIERS}" _ecm_normalized_tiers)
 set(ECM_TIERS "${_ecm_normalized_tiers}" CACHE STRING "comma-separated Stage1 widths (empty = all)" FORCE)
 project(main)
+include("${CMAKE_SOURCE_DIR}/tools/build/internal/resource_layout.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/tools/build/internal/nmake_host_dependencies.cmake")
 
 # Config source, generated bindings, templates and reference must agree.
@@ -15,7 +16,7 @@ add_custom_target(ecm_config_check ALL
     COMMENT "Checking generated ECM configuration")
 
 # Stage1's banner, results and tune identity share the public version.
-set_property(SOURCE src/main.cpp src/io/results.cpp src/cuda/stage1/ntt/tune.cpp src/opencl/stage1/ntt/tune.cpp
+set_property(SOURCE src/main.cpp src/application/stage1/driver.cpp src/application/stage1/queue.cpp src/io/results.cpp src/cuda/stage1/ntt/tune.cpp src/opencl/stage1/ntt/tune.cpp
     APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/ecm/platform/program_version.h")
 
 # MSVC Debug CRT (MDd) has an incompatibility with GMP's custom allocator
@@ -33,15 +34,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(ECM_STAGE1_DLL_PILOT "Use the experimental Windows Stage1/Stage2 DLL host" OFF)
 option(ECM_BUILD_OPENCL_STAGE1_MODULE "Build the experimental OpenCL Stage1/Stage2 DLL" OFF)
 option(ECM_BUILD_CUDA_STAGE1_MODULE "Build the experimental CUDA Stage1/Stage2 DLL" OFF)
-option(ECM_BUILD_TOOLS "Build the bench/test/disasm helper executables under tools/" ON)
+option(ECM_BUILD_TOOLS "Build benchmark and disassembly helpers" ON)
+option(ECM_BUILD_TESTS "Build the native test suite in test/" ${ECM_BUILD_TOOLS})
 option(ECM_BUILD_OPENCL_STAGE2 "Build native OpenCL Stage2 with the production save/queue driver" OFF)
 if((ECM_STAGE1_DLL_PILOT OR ECM_BUILD_OPENCL_STAGE1_MODULE OR ECM_BUILD_CUDA_STAGE1_MODULE) AND NOT WIN32)
     message(FATAL_ERROR "The Stage1 DLL trial requires Windows")
 endif()
-if(NOT ECM_STAGE1_DLL_PILOT OR ECM_BUILD_OPENCL_STAGE1_MODULE OR ECM_BUILD_OPENCL_STAGE2 OR ECM_BUILD_TOOLS)
+if(NOT ECM_STAGE1_DLL_PILOT OR ECM_BUILD_OPENCL_STAGE1_MODULE OR ECM_BUILD_OPENCL_STAGE2 OR ECM_BUILD_TOOLS OR ECM_BUILD_TESTS)
     find_package(OpenCL REQUIRED)
 endif()
-if(NOT ECM_STAGE1_DLL_PILOT)
+if(NOT ECM_STAGE1_DLL_PILOT OR ECM_BUILD_TESTS)
     find_package(OpenSSL REQUIRED)
 endif()
 
@@ -117,7 +119,7 @@ endfunction()
 if(OpenCL_FOUND)
 add_library(cgbn_opencl STATIC
     src/opencl/runtime/runtime.cpp
-    src/ecm/application/configuration/runtime.cpp
+    src/common/runtime_config.cpp
 )
 
 target_include_directories(cgbn_opencl PUBLIC
@@ -129,7 +131,7 @@ target_link_libraries(cgbn_opencl PRIVATE
 )
 
 target_compile_definitions(cgbn_opencl PRIVATE
-    "ECM_KERNEL_ROOT_DEFAULT=\"${CMAKE_BINARY_DIR}/opencl_resources\""
+    "ECM_KERNEL_ROOT_DEFAULT=\"${CMAKE_BINARY_DIR}/${ECM_RESOURCE_opencl}\""
 )
 option(ECM_OPENCL_PORTABLE_RESOURCES "Load release OpenCL resources beside the executable" OFF)
 if(ECM_OPENCL_PORTABLE_RESOURCES)
@@ -141,7 +143,7 @@ endif()
 add_custom_target(ecm_opencl_resources
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/src/opencl/resources"
-        "${CMAKE_BINARY_DIR}/opencl_resources"
+        "${CMAKE_BINARY_DIR}/${ECM_RESOURCE_opencl}"
     COMMENT "Syncing OpenCL production resources")
 add_dependencies(cgbn_opencl ecm_opencl_resources)
 endif()
@@ -149,7 +151,7 @@ endif()
 # The Stage1 driver and CPU paths are identical source files in the OpenCL and
 # CUDA executables. Keep one source inventory while compiling them per target:
 # each executable still supplies its own GPU backend and compile definitions.
-include(${CMAKE_SOURCE_DIR}/tools/build/internal/cuda_sources.cmake)
+include(${CMAKE_SOURCE_DIR}/tools/build/internal/sources.cmake)
 if(MSVC)
     # The CRT carry kernel uses CUB, whose MSVC headers require the conforming preprocessor.
     set(_ecm_crt_cub_sources src/cuda/stage1/ntt/crt_edwards.cu src/cuda/stage2/device/type20_baby.cu)
@@ -173,7 +175,7 @@ endforeach()
 foreach(_source include/ecm/io/results.h src/io/json.h src/io/prp_assignment.h
                 src/common/prpcf/chain.h src/common/prpcf/prpcf.h include/ecm/stage1/prp_power.h
                 include/ecm/stage1/prp_proof_progress.h src/cuda/stage1/pm1_workflow.h
-                src/application/cli/stages.h include/ecm/platform/gpu_worker.h
+                src/application/worker_dispatch.h include/ecm/platform/gpu_worker.h
                 include/ecm/platform/worker_process.h
                 src/common/group_order/group_order.h src/common/group_order/backends.h
                 include/ecm/stage1/selection.h include/ecm/stage1/scalar.h include/ecm/stage1/task.h
@@ -254,8 +256,8 @@ if(NOT ECM_STAGE1_DLL_PILOT OR ECM_BUILD_OPENCL_STAGE1_MODULE)
     target_include_directories(ecm_opencl_ntt PRIVATE third_party/prpll/src)
     target_link_libraries(ecm_opencl_ntt PRIVATE ecm_opencl_prpll)
     ecm_track_nmake_host_dependencies(ecm_opencl_ntt)
-    if(ECM_BUILD_TOOLS)
-        add_executable(opencl_prpll_probe EXCLUDE_FROM_ALL tools/test/opencl_prpll_probe.cpp)
+    if(ECM_BUILD_TESTS)
+        add_executable(opencl_prpll_probe EXCLUDE_FROM_ALL test/backend/opencl/opencl_prpll_probe.cpp)
         target_link_libraries(opencl_prpll_probe ecm_opencl_ntt)
         ecm_target_link_gmp(opencl_prpll_probe)
     endif()
@@ -270,10 +272,10 @@ set(ECM_PRIMENET_SOURCES
     src/primenet/command.cpp src/primenet/policy.cpp src/primenet/protocol.cpp
     src/primenet/sync.cpp src/primenet/schedule.cpp src/primenet/machine.cpp
     src/primenet/prp_timing.cpp src/primenet/ecm_timing.cpp src/primenet/proof_upload.cpp
-    src/ecm/application/gui/toml_file.cpp src/platform/fingerprint.cpp)
+    src/io/toml_file.cpp src/platform/fingerprint.cpp)
 target_sources(ecm PRIVATE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp)
 set_property(SOURCE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp
-    tools/test/primenet_http_fixture.cpp tools/test/primenet_winhttp_fixture.cpp
+    test/primenet/primenet_http_fixture.cpp test/primenet/primenet_winhttp_fixture.cpp
     APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/primenet/client.h"
         "${CMAKE_SOURCE_DIR}/include/ecm/stage1/prp_proof_progress.h")
 if(WIN32)
@@ -291,14 +293,14 @@ endif()
 # Offline only. On MSVC, compile the production adapter against local WinHTTP
 # functions. Other builds replace https_request. Never link a network transport.
 add_executable(ecm_primenet_fixture EXCLUDE_FROM_ALL
-    tools/test/primenet_http_fixture.cpp ${ECM_PRIMENET_SOURCES} third_party/prpll/src/md5.cpp
+    test/primenet/primenet_http_fixture.cpp ${ECM_PRIMENET_SOURCES} third_party/prpll/src/md5.cpp
     src/io/files.cpp src/io/results.cpp src/io/worktodo.cpp src/sync/stage2.cpp)
 target_include_directories(ecm_primenet_fixture PRIVATE src include)
 ecm_target_link_gmp(ecm_primenet_fixture)
 if(WIN32)
     target_link_libraries(ecm_primenet_fixture shell32 advapi32)
     if(MSVC)
-        target_sources(ecm_primenet_fixture PRIVATE src/primenet/https.cpp tools/test/primenet_winhttp_fixture.cpp)
+        target_sources(ecm_primenet_fixture PRIVATE src/primenet/https.cpp test/primenet/primenet_winhttp_fixture.cpp)
         # The SDK declarations must refer to the test definitions, not DLL imports.
         target_compile_definitions(ecm_primenet_fixture PRIVATE _WINHTTP_INTERNAL_ ECM_MOCK_WINHTTP=1)
     endif()
@@ -309,24 +311,23 @@ if(MSVC)
     target_compile_options(ecm_primenet_fixture PRIVATE /utf-8)
 endif()
 if(WIN32)
-    add_custom_target(ecm_xdna_stage1_payload
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ecm>/xdna/arithmetic"
-            "$<TARGET_FILE_DIR:ecm>/xdna/stage1/montgomery"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/src/xdna/arithmetic/montgomery.h" "$<TARGET_FILE_DIR:ecm>/xdna/arithmetic"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/src/xdna/stage1/montgomery/worker.py"
-            "${CMAKE_SOURCE_DIR}/src/xdna/stage1/montgomery/param3_512.py"
-            "${CMAKE_SOURCE_DIR}/src/xdna/stage1/montgomery/param3_512.cc" "$<TARGET_FILE_DIR:ecm>/xdna/stage1/montgomery"
-        VERBATIM)
+    add_custom_target(ecm_xdna_stage1_payload)
+    foreach(_file IN LISTS ECM_XDNA_FILES)
+        get_filename_component(_dir "${_file}" DIRECTORY)
+        add_custom_command(TARGET ecm_xdna_stage1_payload POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ecm>/${ECM_RESOURCE_xdna}/${_dir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/src/xdna/${_file}" "$<TARGET_FILE_DIR:ecm>/${ECM_RESOURCE_xdna}/${_file}"
+            VERBATIM)
+    endforeach()
     add_dependencies(ecm ecm_xdna_stage1_payload)
 endif()
 if(ECM_STAGE1_DLL_PILOT)
     include(tools/build/internal/ecm_stage2_cpu_host.cmake)
-    target_sources(ecm PRIVATE src/application/cli/backend_module.cpp
-        src/ecm/application/configuration/runtime.cpp
-        src/common/stage2/input.cpp src/common/stage2/queue.cpp
-        src/ecm/stage2/process_control.cpp src/io/stage2_checkpoint.cpp)
+    target_sources(ecm PRIVATE src/application/backend_module.cpp
+        src/common/runtime_config.cpp
+        src/common/stage2/input.cpp src/application/stage2/queue.cpp
+        src/application/stage2/process_control.cpp src/io/stage2_checkpoint.cpp)
     target_compile_definitions(ecm PRIVATE ECM_STAGE1_DLL_PILOT=1
         ecm_init=ecm_stage1_compat_init ecm_clear=ecm_stage1_compat_clear)
     target_link_libraries(ecm ecm_stage2_cpu_host)
@@ -363,7 +364,7 @@ ecm_target_link_gmp(ecm)
 
 function(ecm_stage1_module_target target filename)
     set(module_sources ${ECM_STAGE1_COMMON_SOURCES} ${ECM_STAGE2_HOST_SOURCES}
-        src/application/cli/stage2_module.cpp src/application/cli/stage1_module.cpp ${ARGN})
+        src/application/stage2/module.cpp src/application/stage1/module.cpp ${ARGN})
     list(REMOVE_DUPLICATES module_sources)
     target_sources(${target} PRIVATE ${module_sources})
     target_compile_definitions(${target} PRIVATE ECM_STAGE1_MODULE_WORKER=1 ECM_STAGE2_MODULE=1 _CRT_SECURE_NO_WARNINGS)
@@ -387,12 +388,12 @@ if(ECM_BUILD_OPENCL_STAGE1_MODULE)
     ecm_track_nmake_host_dependencies(cgbn_opencl)
     target_link_libraries(ecm_opencl_module cgbn_opencl OpenCL::OpenCL ecm_opencl_stage2_ops)
     ecm_link_opencl_stage1_ntt(ecm_opencl_module)
-    add_library(ecm_stage1_dll_wrong_abi SHARED EXCLUDE_FROM_ALL tools/test/stage1_dll_wrong_abi.cpp)
+    add_library(ecm_stage1_dll_wrong_abi SHARED EXCLUDE_FROM_ALL test/stage1/stage1_dll_wrong_abi.cpp)
     target_include_directories(ecm_stage1_dll_wrong_abi PRIVATE include)
     target_compile_options(ecm_stage1_dll_wrong_abi PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     add_custom_target(ecm_opencl_module_payload ALL
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/src/opencl/resources"
-            "$<TARGET_FILE_DIR:ecm_opencl_module>/opencl_resources"
+            "$<TARGET_FILE_DIR:ecm_opencl_module>/${ECM_RESOURCE_opencl}"
         DEPENDS ecm_opencl_module)
 endif()
 
@@ -410,11 +411,13 @@ endif()
 foreach(_gmp_dll_cand "${ECM_WINDOWS_GMP_ROOT}/bin/gmp-10.dll"
                       "${OPENSSL_ROOT_DIR}/bin/gmp-10.dll")
     if(MSVC AND EXISTS "${_gmp_dll_cand}")
-        add_custom_command(TARGET ecm POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${_gmp_dll_cand}"
-                "$<TARGET_FILE_DIR:ecm>"
-            COMMENT "Copying GMP DLL (${_gmp_dll_cand}) to output dir")
+        foreach(_consumer IN ITEMS ecm ecm_primenet_fixture)
+            add_custom_command(TARGET ${_consumer} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${_gmp_dll_cand}"
+                    "$<TARGET_FILE_DIR:${_consumer}>"
+                COMMENT "Copying GMP DLL (${_gmp_dll_cand}) to output dir")
+        endforeach()
         break()
     endif()
 endforeach()
@@ -466,7 +469,7 @@ endif()
 if(ECM_ENABLE_CUDA)
     option(ECM_BUILD_CUDA_STAGE2_PROBE "Build the standalone production-engine Stage2 relocation probe" OFF)
     if(ECM_BUILD_CUDA_STAGE2_PROBE)
-        add_executable(relocation_probe tools/test/stage2_relocation_probe.cpp
+        add_executable(relocation_probe test/stage2/stage2_relocation_probe.cpp
             ${ECM_STAGE2_PRODUCTION_SOURCES})
         target_include_directories(relocation_probe PRIVATE
             ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/cuda
@@ -860,20 +863,9 @@ endif()
 # ===========================================================================
 # Optional helper targets: bench / test / disasm.
 #
-# These used to be defined in this file.  They now live in their own
-# tools/<group>/CMakeLists.txt so that this file stays about the two shipped
-# executables (`ecm` and `ecm_cuda`) plus the libraries they need.
-#
-#   -DECM_BUILD_TOOLS=OFF   configure without any helper target (faster configure and a
-#                           smaller build tree).  `ecm`/`ecm_cuda` are unaffected: none of
-#                           the helpers is a dependency of either.
-# ===========================================================================
-
-# Helper executables keep landing in the build ROOT (not in tools/<group>/), because the
-# docs and the tools/*.ps1 scripts reference them by path:
-#   build_vs18\Release\simd_mont_gate.exe,
-#   build_cuda_cmake\cpu_mont_bench.exe ...
-# (VS appends the configuration directory to this, i.e. exactly today's layout.)
+# Keep executable output locations stable across the tools and test projects.
+# Tests follow ECM_BUILD_TOOLS by default on first configure. Independent
+# EXCLUDE_FROM_ALL fixtures can still be requested explicitly by build scripts.
 function(ecm_tool_output_root target)
     set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endfunction()
@@ -893,31 +885,35 @@ if(ECM_BUILD_TOOLS)
     ecm_target_link_gmp(naf_work)
     ecm_tool_output_root(naf_work)
     add_subdirectory(tools/bench)
-    add_subdirectory(tools/test)
+endif()
+if(ECM_BUILD_TESTS)
+    add_subdirectory(test)
+endif()
+if(ECM_BUILD_TOOLS)
     add_subdirectory(tools/disasm)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(_bench_generated "${CMAKE_BINARY_DIR}/opencl_resources/bench/mp_addsub/generated")
+    set(_bench_generated "${CMAKE_BINARY_DIR}/${ECM_RESOURCE_opencl}/bench/mp_addsub/generated")
     set(_bench_unroll "${_bench_generated}/add_fused_unroll_manual.cl"
                       "${_bench_generated}/sub_fused_unroll_manual.cl")
     add_custom_command(OUTPUT ${_bench_unroll}
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tools/gen/generate_opencl.py"
-                --bench --output "${CMAKE_BINARY_DIR}/opencl_resources"
+                --bench --output "${CMAKE_BINARY_DIR}/${ECM_RESOURCE_opencl}"
         DEPENDS tools/gen/generate_opencl.py tools/gen/gen_mp_add_mod_unroll.py
                 tools/gen/gen_mp_sub_mod_unroll.py
         VERBATIM)
     add_custom_target(ecm_opencl_tool_resources
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/kernels/opencl/bench"
-            "${CMAKE_BINARY_DIR}/opencl_resources/bench"
+            "${CMAKE_BINARY_DIR}/${ECM_RESOURCE_opencl}/bench"
         DEPENDS ${_bench_unroll}
         COMMENT "Syncing OpenCL tool resources")
     foreach(_tool opencl_ecm_addsub opencl_ecm_montsqr main
                   opencl_asm_selftest opencl_mont_isa_export opencl_addsub_isa_export)
         add_dependencies(${_tool} ecm_opencl_tool_resources)
     endforeach()
-    message(STATUS "tools: bench/test/disasm helper targets enabled (ECM_BUILD_TOOLS=ON)")
+    message(STATUS "tools: benchmark and disassembly targets enabled (ECM_BUILD_TOOLS=ON)")
 else()
-    message(STATUS "tools: helper targets disabled (ECM_BUILD_TOOLS=OFF)")
+    message(STATUS "tools: benchmark and disassembly targets disabled (ECM_BUILD_TOOLS=OFF)")
 endif()
 # ===========================================================================
 # ecm_gui -- the graphical front-end (docs/usage/GUI.md).
@@ -940,7 +936,7 @@ elseif(NOT EXISTS "${ECM_IMGUI_DIR}/imgui.h")
     message(STATUS "gui: skipped -- ${ECM_IMGUI_DIR}/imgui.h not found. Vendor Dear ImGui "
                    "(docking branch) there; see third_party/imgui/README.md")
 else()
-    add_subdirectory(src/ecm/application/gui)
+    add_subdirectory(src/gui/legacy)
     message(STATUS "gui: ecm_gui enabled (ImGui from ${ECM_IMGUI_DIR})")
 endif()
 
@@ -958,7 +954,7 @@ endif()
 # GUI v2 is opt-in and independent of the legacy GUI target and its renderer.
 option(ECM_BUILD_GUI_V2 "Build the independent Win32/Vulkan GUI v2" OFF)
 if(ECM_BUILD_GUI_V2)
-    add_subdirectory(src/ecm/application/gui_v2)
+    add_subdirectory(src/gui/v2)
 endif()
 
 # Explicit targets must run the guard too (not only the default ALL build).

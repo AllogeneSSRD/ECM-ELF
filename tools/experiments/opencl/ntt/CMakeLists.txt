@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(ecm_opencl_stage2_probes LANGUAGES CXX)
 get_filename_component(ECM_REPO "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
+include("${ECM_REPO}/tools/build/internal/resource_layout.cmake")
 find_package(OpenCL REQUIRED)
 set(ECM_GMP_ROOT "" CACHE PATH "Coherent GMP headers/library/runtime prefix")
 find_path(ECM_GMP_INCLUDE gmp.h HINTS "${ECM_GMP_ROOT}/include" REQUIRED)
@@ -15,20 +16,20 @@ foreach(library IN ITEMS ecm_opencl_ntt ecm_opencl_stage2_ops)
     target_include_directories(${library} PUBLIC "${ECM_REPO}/src")
     target_link_libraries(${library} PRIVATE OpenCL::OpenCL)
     target_compile_definitions(${library} PRIVATE CL_TARGET_OPENCL_VERSION=120
-        "ECM_OPENCL_NTT_RESOURCE_ROOT=\"${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/ntt\"")
+        "ECM_OPENCL_NTT_RESOURCE_ROOT=\"${CMAKE_CURRENT_BINARY_DIR}/${ECM_RESOURCE_opencl}/ntt\"")
     if(MSVC)
         target_compile_options(${library} PRIVATE /W4 /utf-8)
     endif()
 endforeach()
 include("${ECM_REPO}/tools/build/internal/opencl_stage2.cmake")
 add_custom_target(opencl_ntt_resources ALL
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/ntt"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/${ECM_RESOURCE_opencl}/ntt"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
-        "${ECM_REPO}/src/opencl/resources/ntt" "${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/ntt"
+        "${ECM_REPO}/src/opencl/resources/ntt" "${CMAKE_CURRENT_BINARY_DIR}/${ECM_RESOURCE_opencl}/ntt"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
-        "${ECM_REPO}/src/opencl/resources/stage2" "${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/stage2")
+        "${ECM_REPO}/src/opencl/resources/stage2" "${CMAKE_CURRENT_BINARY_DIR}/${ECM_RESOURCE_opencl}/stage2")
 foreach(probe IN ITEMS opencl_ntt_probe opencl_mersenne_probe opencl_s4_probe opencl_stage2_probe opencl_points_probe)
-    add_executable(${probe} "${ECM_REPO}/tools/test/${probe}.cpp")
+    add_executable(${probe} "${ECM_REPO}/test/${probe}.cpp")
     target_include_directories(${probe} PRIVATE "${ECM_REPO}/include")
     target_include_directories(${probe} SYSTEM PRIVATE "${ECM_GMP_INCLUDE}")
     if(probe STREQUAL "opencl_ntt_probe" OR probe STREQUAL "opencl_mersenne_probe")
@@ -38,7 +39,7 @@ foreach(probe IN ITEMS opencl_ntt_probe opencl_mersenne_probe opencl_s4_probe op
     endif()
     target_link_libraries(${probe} PRIVATE OpenCL::OpenCL "${ECM_GMP_LIBRARY}")
     target_compile_definitions(${probe} PRIVATE CL_TARGET_OPENCL_VERSION=120 NOMINMAX
-        "ECM_OPENCL_NTT_RESOURCE_ROOT=\"${CMAKE_CURRENT_BINARY_DIR}/opencl_resources/ntt\"")
+        "ECM_OPENCL_NTT_RESOURCE_ROOT=\"${CMAKE_CURRENT_BINARY_DIR}/${ECM_RESOURCE_opencl}/ntt\"")
     if(MSVC)
         target_compile_options(${probe} PRIVATE /W4 /utf-8)
     endif()

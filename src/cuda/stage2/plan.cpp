@@ -425,7 +425,7 @@ int query_stage2_plan(const char *n_str,unsigned long long sigma,unsigned long l
     return prepare_stage2_plan(L,L.W,sigma,B1,B2,D_in,D_in==0,1,true,&result,planning,b2_min);
 }
 
-int ecm_cuda_stage2_device_info(int device,EcmStage2DeviceInfo *info,const char *expected_uuid)
+int ecm_gpu_stage2_device_info(int device,EcmStage2DeviceInfo *info,const char *expected_uuid)
 {
     if(!info || device<0)return 2;
     *info=EcmStage2DeviceInfo{};
@@ -446,7 +446,7 @@ int ecm_cuda_stage2_device_info(int device,EcmStage2DeviceInfo *info,const char 
     return 0;
 }
 
-int ecm_cuda_stage2_plan(
+int ecm_gpu_stage2_plan(
     const char *n_hex,
     uint64_t sigma,
     uint64_t b1,
@@ -460,7 +460,7 @@ int ecm_cuda_stage2_plan(
     stage2_log::PlanningScope planning_logs;
     if(!report || !n_hex || device<0 || !b1 || b2<=b1 || (b2_min && (b2_min<b1 || b2_min>=b2)) ||
        b2>(uint64_t)INT64_MAX-8192 || (d && (d<6 || d%2)))return 2;
-    if(ecm_cuda_stage2_check_configuration())return 2;
+    if(ecm_gpu_stage2_check_configuration())return 2;
     g_device=device;
     ecm_stage2::Plan p;
     const int code=query_stage2_plan(n_hex,sigma,b1,b2,d,p,carrier_exponent,b2_min);

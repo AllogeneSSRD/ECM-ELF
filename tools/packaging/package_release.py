@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from gmp_payload import distribution
 from cuda_inspection_cache import InspectionCache, sha
-from opencl_release_payload import verify as verify_opencl
+from opencl_release_payload import LAYOUT, verify as verify_opencl
 
 ROOT=Path(__file__).resolve().parents[2]
 TARGETS={'cu11.8':('50','60'),'cu12.6':('75','80')}
@@ -43,8 +43,8 @@ def write_payload_archive(folder,archive,files):
 
 def source_paths():
     # Respect repository ignores for application/tools: local test queues and
-    # results can live below tools/test, even when they have source-like suffixes.
-    roots=['src','include','kernels','config','tools/build','tools/test','tools/packaging','tools/gen']
+    # results can live below test, even when they have source-like suffixes.
+    roots=['src','include','kernels','config','tools/build','test','tools/packaging','tools/gen']
     checkout=Path(subprocess.check_output(['git','rev-parse','--show-toplevel'],cwd=ROOT).decode('utf-8').strip()).resolve()
     if checkout!=ROOT.resolve():raise ValueError('Release packaging requires this source root to be a Git checkout; initialize the extracted source directory first')
     names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*roots],cwd=ROOT).decode('utf-8').split('\0')
@@ -52,11 +52,11 @@ def source_paths():
     # These explicitly pinned vendor sources are intentionally Git-ignored.
     for base in ['third_party/cgbn','third_party/imgui','third_party/imgui_vulkan','third_party/gui_v2_vulkan','third_party/gui_v2_pet','third_party/prpll']:
         paths.update(path for path in (ROOT/base).rglob('*') if path.is_file())
-    extensions={'.c','.cc','.cpp','.cu','.cl','.h','.hpp','.cuh','.inl','.def','.ps1','.py','.bat','.cmake','.txt','.json','.xml','.md','.rc','.manifest','.in','.patch','.rs'}
+    extensions={'.c','.cc','.cpp','.cu','.cl','.h','.hpp','.cuh','.inl','.def','.ps1','.py','.cjs','.bat','.cmake','.txt','.json','.xml','.md','.rc','.manifest','.in','.patch','.rs'}
     notices={'LICENSE','COPYING','COPYRIGHT','NOTICE'}
     def allowed(path):
         parts=path.relative_to(ROOT).parts
-        private_test=parts[:2]==('tools','test') and any(part.startswith('_') for part in parts[2:-1])
+        private_test=parts[:1]==('test',) and any(part.startswith('_') for part in parts[1:-1])
         return not private_test and '__pycache__' not in parts and (path.suffix.lower() in extensions or path.name in notices)
     return sorted((p for p in paths if allowed(p)),key=lambda p:p.as_posix())
 
@@ -345,7 +345,7 @@ def main(plan):
     outputs=[path for profile in plan['profiles'] for path in release_paths(out,version,profile)]
     assert_outputs_available(outputs)
     staging=build/'_packages'/uuid.uuid4().hex;staging.mkdir(parents=True)
-    qualified=dict(schema=4,status='build_and_static_images_verified',tests_run=False,version=version,profiles={},gmp_sha256=sha(gmp/'bin/gmp-10.dll'))
+    qualified=dict(schema=4,resource_layout=LAYOUT,status='build_and_static_images_verified',tests_run=False,version=version,profiles={},gmp_sha256=sha(gmp/'bin/gmp-10.dll'))
     def copy(src,dst):
         dst.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,dst)
     # A source snapshot includes new/uncommitted implementation files too.
@@ -407,8 +407,9 @@ def main(plan):
             if sha(gui/filename)!=digest:raise ValueError(f'Diagnostic payload changed: {filename}')
             copy(gui/filename,folder/filename)
         for filename in ['pet_ely.png','pet_ely.json','CLASSIC-ELY-NOTICE.md','ELYTerminal-LICENSE.txt']:
-            copy(ROOT/'assets/gui_v2'/filename,folder/'assets'/filename)
-        shutil.copytree(gui/'localization/v2',folder/'localization/v2')
+            copy(ROOT/'assets/gui_v2'/filename,folder/LAYOUT['gui_assets']/filename)
+        languages=Path(LAYOUT['localization'])/'v2'
+        shutil.copytree(gui/languages,folder/languages)
         copy(gmp/'bin/gmp-10.dll',folder/'gmp-10.dll')
         for filename in ['ecm.toml','ecm.toml.example']:copy(ROOT/'config/ecm.toml.example',folder/filename)
         (folder/'worktodo.txt').write_text('# Add ECM or ECMSTAGE2 tasks here.\n',encoding='utf-8')

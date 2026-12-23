@@ -201,7 +201,7 @@ M19937、256 和 512 条曲线的生产 NAF 吞吐提高 **8.85%～11.28%**。�
 
 ### 复现与证据
 
-- `powershell -File tools/build/test/build_weighted_crt_probe.ps1` 构建[探针](../../tools/test/weighted_crt_probe.cu)。运行 `data\experiments\weighted_crt_probe\build\weighted_crt_probe.exe 0 19937 1024 256 type20 double 64 7`。最后两个参数是回放次数和数据种子。探针要求指数至少 5000，1024 点四路融合的连续上限为 25524。
+- `powershell -File test/build/native/build_weighted_crt_probe.ps1` 构建[探针](../../test/stage1/weighted_crt_probe.cu)。运行 `data\experiments\weighted_crt_probe\build\weighted_crt_probe.exe 0 19937 1024 256 type20 double 64 7`。最后两个参数是回放次数和数据种子。探针要求指数至少 5000，1024 点四路融合的连续上限为 25524。
 - CUDA 13.3、sm_89、驱动 610.88。0.90.8 与 0.90.9 的 CUDA 模块 SHA-256 前缀为 `6e2ae1525768`、`0e1da7ecc34d`。两份倍点探针使用相同测量代码，内核分别来自两版，程序哈希前缀为 `8a9dc4fd3116`、`4999d914aed5`。
 - 原始证据在 `data/experiments/gpu_crt_0909/`。`prod0/1` 为生产对照，`streams0` 为流模式对照，`pure0/1` 为倍点分段与连续计时，`auto1` 为调优回读，`resume` 为 65 条曲线切换流模式的恢复检查。`bench.py`、`micro.py` 和 `report.py` 记录执行及汇总方法。`check0` 至 `check3` 保存内存、竞争和同步检查。
 - `nvidia-smi` 每 250 ms 采样，取利用率至少 80% 的读数。两卡生产对照功耗中位数分别为 87.71 W（18 点）和 27.21 W（60 点），连续倍点实验为 109.20 W（29 点）和 30.73 W（88 点）。流模式补测为 70.84 W（6 点）。采样覆盖各组实验，不能据此推断长时间满载功耗或能效。尚未验证其他架构和完整端到端收益。
@@ -364,7 +364,7 @@ type 71 使用 `1:256:6:256:202` 和 `INPLACE=1`，仅代表该配方。各路�
 用 [原生计划探针](../../tools/experiments/cuda/prpll_m31m61_native_probe.cpp) 检查缓存计划。`$plan` 指向包含 `plan.txt` 的目录，末尾的 `0` 是设备号。工具读取计划和模块，不执行平方。`grid_waves` 是网格块数除以全卡理论可驻留块数，不能推断实际活跃周期。
 
 ```powershell
-$probe = .\tools\build\test\build_prpll_m31m61_native_probe.ps1
+$probe = .\test\build\native\build_prpll_m31m61_native_probe.ps1
 & $probe --occupancy $plan 0
 ```
 
@@ -510,7 +510,7 @@ python tools/bench/bench_pm1_steady.py --engine prpll --exe D:/code/GIMPS/PRPLL/
 
 独立查看程序的计算进度，ECM 在 4070 Ti 上报告类型 1 约 **4,615**、类型 12 约 **3,456 iter/s**，在 4060 Laptop 上分别约 **1,406** 和 **1,259 iter/s**。ECM 进度计入 Gerbicz，计时排除存盘。PRPLL 在块末最终校验和存盘前采样，4070 Ti 三轮为 51.1、60.9、60.6 µs/iter，其中首轮接近调优表的 53.4 µs/iter。4060 Laptop 三轮中位数为 114.9 µs/iter。两种程序的计算进度边界各自沿用其实现。频繁检查点的墙钟数据应按本段给定 B1 解读。
 
-18 轮均输出相同的 Prime95 v8 完成档 `mK000003`（SHA-256 前缀 `13fc761e23a1`）。两卡均从自身和 PRPLL 检查点恢复到同一结果。B1=7→9 的三平面及二次幂通用模乘均通过独立整数对拍。Prime95 31.6 build 1 从生成的端点进入 Stage 2，报告实际覆盖至 B2=17910。[数据和计时边界](../../data/experiments/pm1_crt_0780/summary.json) · [Prime95 结果](../../data/experiments/pm1_crt_0780/prime95-accept-final/results.json.txt) · [验证脚本](../../tools/test/test_pm1_stage1_crt.py)
+18 轮均输出相同的 Prime95 v8 完成档 `mK000003`（SHA-256 前缀 `13fc761e23a1`）。两卡均从自身和 PRPLL 检查点恢复到同一结果。B1=7→9 的三平面及二次幂通用模乘均通过独立整数对拍。Prime95 31.6 build 1 从生成的端点进入 Stage 2，报告实际覆盖至 B2=17910。[数据和计时边界](../../data/experiments/pm1_crt_0780/summary.json) · [Prime95 结果](../../data/experiments/pm1_crt_0780/prime95-accept-final/results.json.txt) · [验证脚本](../../test/stage1/test_pm1_stage1_crt.py)
 
 ## M61 频域配对与宽位 tile
 
@@ -971,13 +971,13 @@ RTX 4070 Ti，已知因子的 M3608153 余因子，B1=10000、NAF8、加权长�
 
 ### GPU1 验证
 
-0.64.4 在 RTX 4060 Laptop（GPU1）验证已知因子承载。M15919 剥除 1782929 后为 15899 位，B1=64，每条件两条曲线。Edwards x-only、NAF w6 主机字典、NAF w8 GPU 字典，以及 PARAM0 的线性和加权后端，均与直接在余因子上执行的 CGBN 和独立整数参考一致。M65 剥除 31 后，PARAM0 的 sigma 30、31 均发布新因子 8191。另用 244 位梅森数承载 61 位目标，B1=1024，130 条曲线的中断续跑与连续执行保存点一致。配置开关、调优表双位宽、known-factors 元数据、checksum 和 Stage2 交接也通过回归。每条件一次，原始记录位于 `data/experiments/stage1_ntt_known_factors/final_0644/`，入口为 [已知因子验收](../../tools/test/test_stage1_ntt_known_factors.py)。
+0.64.4 在 RTX 4060 Laptop（GPU1）验证已知因子承载。M15919 剥除 1782929 后为 15899 位，B1=64，每条件两条曲线。Edwards x-only、NAF w6 主机字典、NAF w8 GPU 字典，以及 PARAM0 的线性和加权后端，均与直接在余因子上执行的 CGBN 和独立整数参考一致。M65 剥除 31 后，PARAM0 的 sigma 30、31 均发布新因子 8191。另用 244 位梅森数承载 61 位目标，B1=1024，130 条曲线的中断续跑与连续执行保存点一致。配置开关、调优表双位宽、known-factors 元数据、checksum 和 Stage2 交接也通过回归。每条件一次，原始记录位于 `data/experiments/stage1_ntt_known_factors/final_0644/`，入口为 [已知因子验收](../../test/stage1/test_stage1_ntt_known_factors.py)。
 
 2026-11-17 在 RTX 4060 Laptop（GPU1、8 GiB，驱动 610.88，测试前 SM 频率 1500 MHz）验证 0.64.1 开发构建的任务拆批。CUDA 13.3、sm_89、MSVC 14.51。输入为 M4423、Edwards 2XY NAF w6，B1=1024，交接 B2=4096，连续 sigma 从 20260922 开始。每轮用空的 tune 文件起跑整项 1000 条，逐批日志和汇总保存在 `data/experiments/stage1_ntt_task_batches/`。
 
 使用空调优表的一次运行依次执行 `64, 32, 96, 48, 128, 128, 64, 128, 128, 128, 56` 条，进程墙钟为 5.84 秒。五次 128 条批的平均约为 102.5 万曲线步／秒和 369.3 曲线／秒。后续任务从调优表选用 128 条起跑，在完成第一批后中断第二批。以列 262 恢复时，调度按检查点复用偏移 128 和批量 128。改写为 `cgbn[]` 的自动策略仍沿用先前的 NTT 后端。恢复和连续运行保存点逐字节一致，四个代表末点还与独立 CPU 参考一致。两次运行各产生一份 1000 条曲线的 NF 汇总和一条 Stage2 交接。
 
-直接运行 129 条自动拆成 64、64、1。M65 因子夹具发布两条独立的 F 记录。CUDA Stage2 0.64.0 实际消费了 1000 条交接中的最后一条曲线（sigma 20261921）。原始日志和汇总见 `verified/`，回归入口为 [队列验收脚本](../../tools/test/test_stage1_ntt_task_batches.py)。
+直接运行 129 条自动拆成 64、64、1。M65 因子夹具发布两条独立的 F 记录。CUDA Stage2 0.64.0 实际消费了 1000 条交接中的最后一条曲线（sigma 20261921）。原始日志和汇总见 `verified/`，回归入口为 [队列验收脚本](../../test/stage1/test_stage1_ntt_task_batches.py)。
 
 在同一张 GPU、同一组 M4423 参数和 0.64.1 开发构建上，请求 131 条并打开 `ntt_pad_batch`，调优表选用 128 条，实际完成两个整批共 256 条。`.save`、NF 汇总、`finished` 和 Stage2 交接均记录 256 条。另一轮在补齐后的尾批第 262 列停止，将开关改为 0 后恢复，仍得到相同的 256 条保存记录。CUDA Stage2 实际处理了最后一条新增曲线（sigma 20261177）。各场景运行一次，原始记录位于 `data/experiments/stage1_ntt_task_batches/real_tail_0641/`。
 
@@ -997,7 +997,7 @@ RTX 4070 Ti，已知因子的 M3608153 余因子，B1=10000、NAF8、加权长�
 
 M4423、B1=32 的 16／32 条 PARAM0 保存点在两个后端均通过独立 Python 验算。M32749、B1=64 的同批量两组 X/Z 也与 GMP 一致。M9689、B1=4096 的两个批次在 bit 128/5924 中断，从 linear 换到 weighted 后续算。最后的 save 与不中断运行一致，Stage2 队列正常生成。M262139 的 16／32 条调优测得 linear 显存增量为 58／114 MiB，weighted 为 36／70 MiB。对应显式分配为 55.66／111.16 MiB 和 34.22／67.72 MiB。将预算设为 96 MiB 后，32 条 linear 被准入检查排除，32 条 weighted 仍成功测量。
 
-原始结果和设备遥测位于 `data/experiments/stage1_ntt_batch_tune_0596/`，其中 `measured/matrix/tune.json` 为历史测量。复测入口见 [CUDA 全宽 NTT](../usage/STAGE1.md#cuda-全宽-ntt)、[设备对测](../../tools/bench/compare_stage1_ntt.py) 和 [生产验收](../../tools/test/test_stage1_ntt_production.py)。
+原始结果和设备遥测位于 `data/experiments/stage1_ntt_batch_tune_0596/`，其中 `measured/matrix/tune.json` 为历史测量。复测入口见 [CUDA 全宽 NTT](../usage/STAGE1.md#cuda-全宽-ntt)、[设备对测](../../tools/bench/compare_stage1_ntt.py) 和 [生产验收](../../test/stage1/test_stage1_ntt_production.py)。
 
 ## 最佳配置全位宽矩阵
 
@@ -1035,7 +1035,7 @@ RTX 4070 Ti 的全位宽矩阵、两张卡的批量吞吐和按长度统计见 [
 
 默认 Edwards 路径在主机完成构造和映射，设备复用 x-only 阶梯。小长度可减少逆变换同步与块宽，大长度可按 GPU 波次和显存带宽选批量。共享阶梯保持 `[k]P`、`[k+1]P` 的差点为 `P`，每位都更新这对点。`edwards_naf_window_bits = 0` 使用此路径。原生 2XY NAF 需要显式指定窗口，见下节。
 
-实现见 [ladder](../../src/cuda/stage1/ntt/ladder.cu#L159)，其中 [回卷与规范化](../../src/cuda/stage1/ntt/ladder.cu#L96) 与 [独立 GMP 整曲线对照](../../tools/test/stage1_mersenne_ntt.cpp#L27) 分别负责设备归约和验算。显式驻留数组规模为 `11·8·B·L + 23·4·B·ceil(p/32)` 字节，另有标量、缓存表、Graph、CUDA 上下文等；这不是进程峰值。
+实现见 [ladder](../../src/cuda/stage1/ntt/ladder.cu#L159)，其中 [回卷与规范化](../../src/cuda/stage1/ntt/ladder.cu#L96) 与 [独立 GMP 整曲线对照](../../test/stage1/stage1_mersenne_ntt.cpp#L27) 分别负责设备归约和验算。显式驻留数组规模为 `11·8·B·L + 23·4·B·ceil(p/32)` 字节，另有标量、缓存表、Graph、CUDA 上下文等；这不是进程峰值。
 
 - 32／33／64／65／8192／8193／262144 位人工状态：覆盖对齐与非对齐边界、全宽进位、减法为零，直接与 Graph 的两组 X/Z 完全一致，并与 GMP 一致。
 - 8193 位人工状态的直接与 Graph 路径通过 Compute Sanitizer memcheck 和 synccheck，均为 0 errors，日志见 `sanitizer_local/`。
@@ -1110,7 +1110,7 @@ M129533，B1=B2=1024，其余设备和批量条件同上。5120 点仍能做普�
 
 [原始实验](../../data/experiments/gpu_close_0906/) 中，`runlong` 使用 CUDA DLL SHA-256 前缀 `900af9a1512a1401`，`run1` 和 `runadj1` 使用开发构建 `0060e675d2c16d20`。每 250 ms 采样，GPU 利用率至少 50% 时三组功耗中位分别为 41.23、38.22、43.08 W，图形时钟均为 1500 MHz。统计入口为 `stats.py`，每组同名日志记录进程时间，目录内保存配置、调优表、设备计时和 save。
 
-[回归脚本](../../tools/test/test_stage1_ntt_close.py) 在 RTX 4070 Ti 和 RTX 4060 Laptop 上用受控预测值验证相邻长度、短批、复测与复用。受控预测值不参与上面的性能对照。在 `runauto` 中取消 outer 限制，另跑首次与缓存各一次，均选中 3072 点，保存结果一致。其他设备、窗口和批量的收益待测。
+[回归脚本](../../test/stage1/test_stage1_ntt_close.py) 在 RTX 4070 Ti 和 RTX 4060 Laptop 上用受控预测值验证相邻长度、短批、复测与复用。受控预测值不参与上面的性能对照。在 `runauto` 中取消 outer 限制，另跑首次与缓存各一次，均选中 3072 点，保存结果一致。其他设备、窗口和批量的收益待测。
 
 ### 算术分层与自动选长
 
@@ -1223,7 +1223,7 @@ RTX 4070 Ti，B1=B2=128，sigma 26～57，加权 GPU 建表，各一次，未采
 
 若基线每位平均耗时为 `t_binary`，原生 Edwards 的两种列分别为 `t_zero` 和 `t_add`，建表为 `T_dict`，则需满足 `L × [t_binary − ((1−ρ)t_zero + ρ t_add)] > T_dict` 才有整批收益。这里 `L` 为标量位数，忽略最高位的常数差。依赖层的 GPU 利用率和字典访存会改变实际交叉点。
 
-`python tools/test/test_edwards_ntt_naf_reference.py` 在窗口 3／6／8／10／12 上核对 30 个普通末点、17 个末点 GCD 因子、3 个字典归一化因子和 5 个整模退化样本。字典归一化遇到整模 GCD 时逐项拆查，无法分离真因子则将该曲线交给 x-only。见 [原生 Edwards NAF 参考探针](../../tools/test/test_edwards_ntt_naf_reference.py)。
+`python test/stage1/test_edwards_ntt_naf_reference.py` 在窗口 3／6／8／10／12 上核对 30 个普通末点、17 个末点 GCD 因子、3 个字典归一化因子和 5 个整模退化样本。字典归一化遇到整模 GCD 时逐项拆查，无法分离真因子则将该曲线交给 x-only。见 [原生 Edwards NAF 参考探针](../../test/stage1/test_edwards_ntt_naf_reference.py)。
 
 #### GMP 与 GPU 建表交叉点
 
@@ -1246,7 +1246,7 @@ RTX 4070 Ti（285 W 功率上限），B1=128、sigma 从 26 起、加权变换�
 
 默认 `auto` 在 p ≥ 32768 时让全部窗口优先 GPU，w6 及以上从 20000 位起优先 GPU，或在 p ≥ 4096 且至少 32 条时优先 GPU。对 w8 及以上的批量，达到以下任一条件也优先 GPU：p ≥ 6144 且至少 8 条，p ≥ 3500 且至少 32 条（w10–12 为至少 16 条），或 p ≥ 2000 且至少 64 条。其余形状使用 GMP。显式正整数门槛按 p 覆盖以上分档。GPU 工作区超过显存预算时仍可回退 GMP。[配置说明](../usage/STAGE1.md#cuda-全宽-ntt)
 
-M65521 在 2560 点、w6、两条曲线时只需 2621440 字节，3 MB 可直接在 GPU 建表。w3、六条曲线的驻留频谱为 983040 字节，仍需 393216 字节独立工作区。1 MB 预算下，自动模式回退主机，强制 GPU 则拒绝。见 [原生 NAF 生产回归](../../tools/test/test_stage1_ntt_production.py)。
+M65521 在 2560 点、w6、两条曲线时只需 2621440 字节，3 MB 可直接在 GPU 建表。w3、六条曲线的驻留频谱为 983040 字节，仍需 393216 字节独立工作区。1 MB 预算下，自动模式回退主机，强制 GPU 则拒绝。见 [原生 NAF 生产回归](../../test/stage1/test_stage1_ntt_production.py)。
 
 #### 两卡字典矩阵
 
@@ -1494,7 +1494,7 @@ M262139 用 16384 点、B1=8192。30 曲线的 w10 主循环在两卡缩短 **2.
 | M65521 | 2560／128／w10 | 3072 | 4 | 782.17 → 585.51 | 25.14% | 0.00% |
 | M262139 | 16384／30／w10 | 2048 | 4 | 1478.26 → 1074.87 | 27.75% | −0.02% |
 
-CUDA 13.3.73／sm89、MSVC 14.51.36231、驱动 610.88。GPU 利用率至少 50% 的 392 个遥测点均为 1500 MHz，板功耗为 3.16–40.50 W。两张卡均通过 0.63.19 的生产回归，包括 512 点 Graph 与直接提交的末点一致性、同输入 1024 点参考、独立整数对拍、非安全长度拒绝、字典预算回退、检查点续算和 Stage2 交接。正式样本在 `data/experiments/stage1_next_optimization/production_ab/`，回归日志在同级 `production_final_gpu{0,1}/`。[生产回归脚本](../../tools/test/test_stage1_ntt_production.py)
+CUDA 13.3.73／sm89、MSVC 14.51.36231、驱动 610.88。GPU 利用率至少 50% 的 392 个遥测点均为 1500 MHz，板功耗为 3.16–40.50 W。两张卡均通过 0.63.19 的生产回归，包括 512 点 Graph 与直接提交的末点一致性、同输入 1024 点参考、独立整数对拍、非安全长度拒绝、字典预算回退、检查点续算和 Stage2 交接。正式样本在 `data/experiments/stage1_next_optimization/production_ab/`，回归日志在同级 `production_final_gpu{0,1}/`。[生产回归脚本](../../test/stage1/test_stage1_ntt_production.py)
 
 ### 阶梯 B1 的主循环计时
 
@@ -1976,7 +1976,7 @@ M900001 的合并访存 PFA 从 8 条增至 16 条，4070 Ti 的聚合吞吐提�
 
 三个实际 PARAM0 代表指数也选中混合长度。58631、115201 和 225287 位的每步耗时分别由 20.14、43.02、93.05 降至 17.65、31.58、67.61 µs/iter/曲线，节省 12.39%、26.60%、27.33%。其余 32 个条件的两路中位数差在 0.24% 以内。
 
-原始日志、逐位宽 tune 和样本在 `data/experiments/stage1_ntt_auto_matrix_0602/verified/`，统计表在 `data/benchmarks/stage1_ntt_auto_matrix_0602/by-width.csv`。复现入口见 [边界探针构建](../../tools/build/test/build_stage1_ntt_auto_probe.ps1)、[采集脚本](../../tools/bench/bench_stage1_ntt_auto_matrix.py)和 [绘图脚本](../../tools/bench/plot_stage1_ntt_auto_matrix.py)。
+原始日志、逐位宽 tune 和样本在 `data/experiments/stage1_ntt_auto_matrix_0602/verified/`，统计表在 `data/benchmarks/stage1_ntt_auto_matrix_0602/by-width.csv`。复现入口见 [边界探针构建](../../test/build/native/build_stage1_ntt_auto_probe.ps1)、[采集脚本](../../tools/bench/bench_stage1_ntt_auto_matrix.py)和 [绘图脚本](../../tools/bench/plot_stage1_ntt_auto_matrix.py)。
 
 ### 二次幂内核形状
 
@@ -2109,7 +2109,7 @@ NVML 约每 150 ms 采样。利用率至少 50% 的样本均为 1500 MHz，主�
 
 这些内置线性档按 RTX 4060 Laptop、NTT 长度和批量使用。2、3、5、6、7 条在有数据时复用下文短标量探针的 tile 选型，其余条件使用便携配置。可固定 `ntt_convolution = "linear"`、`ntt_profile = 1` 比较基线，或显式设置 `ntt_*`。最优项随曲线数和标量规模变化，表内结论限于已测条件和候选。
 
-生产验收覆盖大小写和数字算法选择、Graph／直接提交、64 位 sigma、CGBN 保存点、构造与末点因子、无效形状拒绝、实际中断后换参数恢复，以及无因子任务的 Stage2 交接。命令见 [验收脚本](../../tools/test/test_stage1_ntt_production.py)。运行时档位见 [profiles.h](../../src/cuda/stage1/ntt/profiles.h)。
+生产验收覆盖大小写和数字算法选择、Graph／直接提交、64 位 sigma、CGBN 保存点、构造与末点因子、无效形状拒绝、实际中断后换参数恢复，以及无因子任务的 Stage2 交接。命令见 [验收脚本](../../test/stage1/test_stage1_ntt_production.py)。运行时档位见 [profiles.h](../../src/cuda/stage1/ntt/profiles.h)。
 
 调参可运行 [bench_stage1_ntt_production.py](../../tools/bench/bench_stage1_ntt_production.py)，指定 `--exe`、独立探针 `--probe` 和新的 `--output`；额外长度可指定 `--length` 并用 `--reuse-oracle` 复用已校验的同输入参考。原始数据位于 `data/experiments/stage1_ntt_production_0591/` 的 `tuning/`、`tuning_wide/`、`tuning_65536/`，汇总在 `data/benchmarks/stage1_ntt_production_0591.json`。
 
@@ -2144,14 +2144,14 @@ NTT event 包含驻留点乘、打包、变换、进位、折叠及 Graph 窗口
 ## 复现
 
 ```powershell
-pwsh -NoProfile -File tools/build/test/build_stage1_mersenne_ntt.ps1
+pwsh -NoProfile -File test/build/native/build_stage1_mersenne_ntt.ps1
 build_dev/stage1_mersenne_ntt/stage1_mersenne_ntt.exe 1 32749 5000 11 1 3 8 16 print-x
 python tools/bench/bench_stage1_mersenne_ntt.py --probe build_dev/stage1_mersenne_ntt/stage1_mersenne_ntt.exe --output data/experiments/stage1_mersenne_ntt_check
 ```
 
 参数依次为设备、指数、B1、首 sigma、曲线数、样本数、tile、Graph 窗口；窗口 0 为直接提交，`print-x` 可省略。采集器 `--mode bench --cgbn <worker.exe>` 可复测矩阵。证据目录 `data/experiments/stage1_mersenne_ntt_20261109/`，主矩阵为 `matrix_final/summary.json`，长标量对照为 `long_compare/summary.json`；正确性见 `qualify_final/`，设备遥测见 `gpu1_telemetry_final.csv`。[开发草稿](../development/STAGE1_MERSENNE_NTT_DRAFT.md)保留本轮实现与验证记录。
 
-完整模平方可用 `tools/build/test/build_stage1_ntt_auto_probe.ps1` 构建诊断程序。固定 weighted、10240 点、tile 11、外层宽度 4 和 Graph16 的单路命令如下。输出 `wall_ms` 除以迭代数给出模平方时间，批量测量再除以并行数。可用同一输入运行 `stage1_mersenne_ntt --weighted --length 10240 --dataflow 487 --check-squares 1 225287` 做 GMP 对拍。
+完整模平方可用 `test/build/native/build_stage1_ntt_auto_probe.ps1` 构建诊断程序。固定 weighted、10240 点、tile 11、外层宽度 4 和 Graph16 的单路命令如下。输出 `wall_ms` 除以迭代数给出模平方时间，批量测量再除以并行数。可用同一输入运行 `stage1_mersenne_ntt --weighted --length 10240 --dataflow 487 --check-squares 1 225287` 做 GMP 对拍。
 
 ```powershell
 build_dev/stage1_ntt_auto_probe/stage1_ntt_auto_probe.exe 1 225287 1 2000 data/experiments/unused.toml 1 10240 0 11 4 16 1 --square

@@ -48,7 +48,7 @@ def snapshot(args):
         pari = args.root / "third_party/pari-2.17.3"
         provenance = pari / "provenance.json"
         if not provenance.is_file():
-            raise RuntimeError("Prepare local PARI with tools/build/test/prepare_gui_v2_pari.py first")
+            raise RuntimeError("Prepare local PARI with tools/build/internal/prepare_gui_v2_pari.py first")
         paths.add(provenance)
         expected = {pari / name: value for name, value in
                     json.loads(provenance.read_text(encoding="utf-8-sig"))["sha256"].items()}

@@ -137,7 +137,7 @@ CUDA 同样为每条曲线分配一个线程，保留按 limb 交错的曲线状
 
 API 接受 log2_length=1..29、tile_bits=1..12 的合法计划，仍须通过预算、单对象容量、设备与具体 kernel 的工作组/local-memory 检查；这不是已测范围。当前在 RTX4060 Laptop（驱动610.88）和 AMD gfx1150（驱动3640.0）验证了 k∈{1,2,3,4,5,8,10,12,16,20}、batch=1/3，两种乘法和工作组/tile 组合。每设备84,810项GMP算术对照、44组计划、8,982,512个round-trip word、同量卷积结果word、496个直接DFT结果及229项边界/资源检查通过。Intel与更长NTT尚未验证。
 
-构建入口为 [build_opencl_stage2_ntt.ps1](../../tools/build/test/build_opencl_stage2_ntt.ps1)，生成 `build_opencl_stage2_ntt/opencl_ntt_probe.exe`。`--list`只查询设备；`--verify --device N --max-log2 20 --output FILE`运行正确性检查，输出路径必须未存在。构建为独立CXX/OpenCL项目，不编译CUDA；OpenCL头与导入库可通过 `-OpenClRoot` 提供。验证探针使用GMP，NTT库本身不依赖GMP或OpenSSL。
+构建入口为 [build_opencl_stage2_ntt.ps1](../../tools/build/internal/build_opencl_stage2_ntt.ps1)，生成 `build_opencl_stage2_ntt/opencl_ntt_probe.exe`。`--list`只查询设备；`--verify --device N --max-log2 20 --output FILE`运行正确性检查，输出路径必须未存在。构建为独立CXX/OpenCL项目，不编译CUDA；OpenCL头与导入库可通过 `-OpenClRoot` 提供。验证探针使用GMP，NTT库本身不依赖GMP或OpenSSL。
 
 当前没有应用层持久程序缓存；初始化、编译和验证时间不能用作稳态吞吐。生产接入使用独立基本D模型，不消费CUDA tune/Auto B2数据，GPU 后端在 worker 启动时按[阶段配置](CONFIGURATION.md#gpu-后端与-worker)选择。数学算子自检与冻结证据见 [基础实施草稿](../web/opencl-stage2-port-plan-20261027.html#ntt-foundation)；完整入口见下文“生产 Stage2 入口”。
 
@@ -203,7 +203,7 @@ G 批可以跨点窗口拼接：已经归一化的根按顺序写入同一个设
 
 梅森承载时，先在真实目标 N 上生成、归一化，再将规范代表元提升至 M，且需证明 N 整除 M。不能要求被剥离因子上的 Z 也可逆。生产引擎按M的limb宽度显式扩宽根，在M中计算，最终向N投影后做块积/GCD；独立算子夹具另覆盖同宽零拷贝提升。自动比较普通/承载路线尚未接入。
 
-构建入口增加 `opencl_points_probe.exe`，`--verify` 检查设备点至树／fold／下降／GCD 的小曲线闭环；`--bench` 比较单线程 GMP 与 OpenCL，附加 `--cuda-dll` 可调用独立的现有 CUDA 内核对照。CUDA DLL 由 [build_cuda_points_reference.ps1](../../tools/build/test/build_cuda_points_reference.ps1) 构建；OpenCL 库和默认探针构建不要求 nvcc。计时、操作数、内存／传输公式及资格限制见 [点算子实验记录](../web/opencl-stage2-port-plan-20261027.html#points-closure)。设备GCD不压缩命中结果；生产尾部采用CPU/GMP，不调用该实验设备GCD。
+构建入口增加 `opencl_points_probe.exe`，`--verify` 检查设备点至树／fold／下降／GCD 的小曲线闭环；`--bench` 比较单线程 GMP 与 OpenCL，附加 `--cuda-dll` 可调用独立的现有 CUDA 内核对照。CUDA DLL 由 [build_cuda_points_reference.ps1](../../test/build/native/build_cuda_points_reference.ps1) 构建；OpenCL 库和默认探针构建不要求 nvcc。计时、操作数、内存／传输公式及资格限制见 [点算子实验记录](../web/opencl-stage2-port-plan-20261027.html#points-closure)。设备GCD不压缩命中结果；生产尾部采用CPU/GMP，不调用该实验设备GCD。
 
 ### 程序复用与设备准备
 
@@ -211,11 +211,11 @@ G 批可以跨点窗口拼接：已经归一化的根按顺序写入同一个设
 
 设备列表在进程内保持一次枚举快照，稳定编号并减少重复ICD查询。设备热插拔或驱动切换后应重启worker刷新列表；失效设备的context创建、提交、等待错误仍使曲线失败。生产每曲线子进程的资源隔离不变。
 
-依据为 [Runtime与program接口](../../src/opencl/ntt/runtime.cpp)、[私有算子桥接](../../src/opencl/ntt/native.h)。缓存键、禁用开关、context隔离与实际NTT输出由 [NTT探针](../../tools/test/opencl_ntt_probe.cpp) 检查。
+依据为 [Runtime与program接口](../../src/opencl/ntt/runtime.cpp)、[私有算子桥接](../../src/opencl/ntt/native.h)。缓存键、禁用开关、context隔离与实际NTT输出由 [NTT探针](../../test/backend/opencl/opencl_ntt_probe.cpp) 检查。
 
 ## 生产 Stage2 入口
 
-`ecm_opencl_stage2.exe` 支持归一化PARAM0与Edwards文本save、ECMSTAGE2队列、共用TOML及Worker覆盖、数量夹限、曲线级进度、队列重排续跑、停止策略、结果校验与发布。入口和原CUDA程序共用host sources，使用 `ECM_STAGE2_OPENCL` 编译标志；[backend.h](../../src/ecm/stage2/backend.h) 区分结果身份。既有引擎ABI暂保留CUDA前缀，OpenCL实现不链接CUDA运行库。
+`ecm_opencl_stage2.exe` 支持归一化PARAM0与Edwards文本save、ECMSTAGE2队列、共用TOML及Worker覆盖、数量夹限、曲线级进度、队列重排续跑、停止策略、结果校验与发布。入口和原CUDA程序共用host sources，使用 `ECM_STAGE2_OPENCL` 编译标志；[backend.h](../../src/application/stage2/backend.h) 区分结果身份。既有引擎ABI暂保留CUDA前缀，OpenCL实现不链接CUDA运行库。
 
 [engine.cpp](../../src/opencl/stage2/engine.cpp) 执行以下闭环：
 
@@ -297,18 +297,18 @@ OpenCL 编译器对整数乘法和内联汇编的生成方式可能随驱动/设
 ## 代码入口
 
 - [opencl_ecm_path_registry.h](../../src/opencl/arithmetic/path_registry.h)、[实现](../../src/opencl/arithmetic/path_registry.cpp)：路径元信息与选择。
-- [opencl_ecm_runtime_config.cpp](../../src/ecm/application/configuration/runtime.cpp)：设备和运行配置。
+- [opencl_ecm_runtime_config.cpp](../../src/common/runtime_config.cpp)：设备和运行配置。
 - [opencl_ecm_stage1.cpp](../../src/opencl/stage1/montgomery/engine.cpp)、[impl_opencl.cpp](../../src/opencl/runtime/runtime.cpp)：主机/内核接线。
 - [生产资源](../../src/opencl/resources/)：公共原语、算子与 Stage1 kernel；纯工具资源仍在 kernels/opencl/bench。
 - [opencl_ecm_selftest.cpp](../../src/opencl/diagnostics/selftest.cpp)、[opencl_mont_isa_export.cpp](../../tools/disasm/opencl_mont_isa_export.cpp)：验证和 ISA 入口。
 
 ## 资源与 local 构建
 
-Windows 本机入口生成 `build_local/opencl/bin/`，其中 `ecm.exe`、`ecm_opencl.dll` 和 `opencl_resources/` 同级。公开 include 只承载共享主机接口，OpenCL 的 context/program/cache、设备枚举和曲线实现均位于 `src/opencl/`。 [build_opencl_local.bat](../../tools/build/build_opencl_local.bat)
+Windows 本机入口生成 `build_local/opencl/bin/`，程序和模块位于根目录，内核位于 `resource/opencl/`。公开 include 只承载共享主机接口，OpenCL 的 context/program/cache、设备枚举和曲线实现均位于 `src/opencl/`。 [build_opencl_local.bat](../../tools/build/build_opencl_local.bat)
 
-本机模块以普通 CXX 编译。CMake 将 `opencl_resources/` 同步到模块所在目录，资源更新独立于 CXX 编译。工具链与编译参数由 profile 区分，部署目录中的 `build-manifest.json` 记录宿主、DLL 和内核资源的摘要。
+本机模块以普通 CXX 编译。CMake 将 `resource/opencl/` 同步到模块所在目录，资源更新独立于 CXX 编译。工具链与编译参数由 profile 区分，部署目录中的 `build-manifest.json` 记录宿主、DLL 和内核资源的摘要。
 
-Stage1 DLL 默认以自身旁的 `opencl_resources` 为资源根，显式 `--kernel-root` 可覆盖。Stage2 DLL 从相邻的 `opencl_resources/ntt` 和 `opencl_resources/stage2` 读取资源。生产自检源在 diagnostics/mont.cl；旧逻辑名称 bench/mont.cl 先按旧方式查找，缺失时再加载 diagnostics/mont.cl，因此已有自定义根仍可使用原布局。实际算术、源拼装次序和设备/驱动/完整源/编译选项的缓存身份保持。
+Stage1 DLL 默认以安装目录的 `resource/opencl` 为资源根，显式 `--kernel-root` 可覆盖。Stage2 DLL 从安装目录的 `resource/opencl/ntt` 和 `resource/opencl/stage2` 读取资源。生产自检源在 diagnostics/mont.cl；旧逻辑名称 bench/mont.cl 先按旧方式查找，缺失时再加载 diagnostics/mont.cl，因此已有自定义根仍可使用原布局。实际算术、源拼装次序和设备/驱动/完整源/编译选项的缓存身份保持。
 
 完整发布入口使用独立release用途构建并分发 `ecm.exe`、`ecm_opencl_stage2.exe`、生产资源及OpenSSL运行库，GMP固定使用与GUI/CUDA worker相同的vcpkg通用版本。该构建启用 `ECM_OPENCL_PORTABLE_RESOURCES`，默认资源根由EXE所在目录派生，显式 `--kernel-root` 仍优先。分发与身份验证以[构建与发布](../usage/BUILD.md#完整发布与按需加载)为准。OpenCL内核由设备驱动统一JIT，两套CUDA包不改变其编译策略。
 

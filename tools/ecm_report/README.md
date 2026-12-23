@@ -69,7 +69,7 @@ Montgomery 不写 Edwards 标记。FFT 使用仓库固化的 Prime95 正容量�
 
 CRC 的 16 个槽位、空值与 sigma 规则、UTF-8 编码、反射多项式和十六进制输出方式统一见 [checksum 计算方法](../../docs/usage/ECM_RESULTS.md#checksum-计算方法)。JSON 键顺序不参与计算；版本、参考 FFT 或参与规范串的值改变时，必须重新计算。
 
-缺失或非数字版本使用 `--legacy-version` 的迁移标签，默认来自 `src/core/ecm_program_version.h`；这不会重建缺失的逐条历史二进制版本。已有合法数字版本保持原值；已提交结果保留原文，不因当前版本或字段排版变化而重复申报。结果规范、版本更新规则及实际服务器验收范围见 [ECM 结果输出](../../docs/usage/ECM_RESULTS.md)。回归入口是 `tools/test/test_stage2_result_rewrite.py`，验证重复覆盖、连续批次、模型标记、实际参数及顺序、目标拒绝和独立按位 CRC；它始终离线运行。
+缺失或非数字版本使用 `--legacy-version` 的迁移标签，默认来自 `src/core/ecm_program_version.h`；这不会重建缺失的逐条历史二进制版本。已有合法数字版本保持原值；已提交结果保留原文，不因当前版本或字段排版变化而重复申报。结果规范、版本更新规则及实际服务器验收范围见 [ECM 结果输出](../../docs/usage/ECM_RESULTS.md)。回归入口是 `test/stage2/test_stage2_result_rewrite.py`，验证重复覆盖、连续批次、模型标记、实际参数及顺序、目标拒绝和独立按位 CRC；它始终离线运行。
 
 ## 内部格式压缩与 checksum 修复副本
 

@@ -1,6 +1,6 @@
 #pragma once
 #include "work_preference.h"
-#include "ecm/application/gui/toml_file.h"
+#include "io/toml_file.h"
 #include "ecm/io/results.h"
 #include "io/files.h"
 #include "io/worktodo.h"
@@ -97,7 +97,7 @@ struct CurveTiming {
     double stage1 = 0, stage2 = 0;
 };
 struct Config {
-    ecmgui::TomlFile toml;
+    ecm_config::TomlFile toml;
     fs::path path, dir, program_directory;
     fs::file_time_type loaded_at;
     std::function<bool()> stop_requested;

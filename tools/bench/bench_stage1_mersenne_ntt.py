@@ -45,7 +45,13 @@ def ntt(args, folder, p, b1, sigma, count, tile, window, samples, print_x=True):
 
 def cgbn(args, folder, p, b1, count):
     folder.mkdir()
-    for file in (args.cgbn, *(args.cgbn.parent / n for n in ("gmp-10.dll", "libpari.dll"))):
+    files = [args.cgbn, args.cgbn.parent / "gmp-10.dll"]
+    pari = args.cgbn.parent / "resource/pari"
+    if pari.is_dir():
+        shutil.copytree(pari, folder / "resource/pari")
+    else:
+        files.append(args.cgbn.parent / "libpari.dll")
+    for file in files:
         if file.exists():
             try:
                 os.link(file, folder / file.name)

@@ -1,5 +1,5 @@
 /* CPU Stage1 IFMA phases for both operations and reduction modes.
- * Build with tools/build/test/build_cpu_stage1_ifma_phases.ps1.
+ * Build with test/build/native/build_cpu_stage1_ifma_phases.ps1.
  * The generated diagnostic copy comes from the current production source.
  * Run on an AVX-512 IFMA host. Every reported time covers a batch of 8 lanes.
  */

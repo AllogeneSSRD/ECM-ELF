@@ -1,5 +1,6 @@
 #pragma once
 #include "../../tune/tune_format.h"
+#include "../../tune/profile.h"
 #include "cost_profile.h"
 #include "../phase_times.h"
 #include "../giant_work.h"
@@ -101,7 +102,6 @@ inline std::string prime_point(unsigned exponent,std::string &n_hex) {
     n_hex.resize(mpz_sizeinbase(n.v,16)+2);mpz_get_str(&n_hex[0],16,n.v);
     n_hex.resize(std::char_traits<char>::length(n_hex.c_str()));return benchmark_point(n_hex);
 }
-using Fields=std::map<std::string,std::string>;
 inline Fields legacy_environment(const std::string &text) {
     if(text.size()<2 || text.front()!='"' || text.back()!='"')throw std::runtime_error("invalid legacy tune environment");
     Fields result;size_t a=1;
@@ -114,9 +114,6 @@ inline Fields legacy_environment(const std::string &text) {
         if(!result.emplace(key,parsed.at(key)).second)throw std::runtime_error("duplicate legacy tune setting");a=b+1;
     }
     return result;
-}
-inline const std::string &required(const Fields &f,const char *key) {
-    auto i=f.find(key);if(i==f.end())throw std::runtime_error(std::string("missing ECM tune field: ")+key);return i->second;
 }
 inline Word uint(const Fields &f,const char *key){return cost::integer(required(f,key));}
 inline double real(const Fields &f,const char *key){return cost::number(required(f,key));}

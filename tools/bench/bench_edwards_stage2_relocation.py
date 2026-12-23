@@ -3,23 +3,25 @@
 prepare freezes one production binary, checked gates and exact Stage1 inputs.
 run accepts only that immutable study and keeps every warmup/formal invocation.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+
 import argparse
 from datetime import datetime,timezone
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
-import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"ecm_report"))
 from result_format import normalize_result
 import shutil
 import subprocess
-import sys
 import time
 
 ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'tools/test'))
+
 from test_edwards_stage2_relocation import save,fields
 from test_edwards_gpu_pipeline import stage1
 from bench_edwards_stage2_optimization import freeze_binary
@@ -119,8 +121,8 @@ def prepare(a):
     try:device=monitor.identity
     finally:monitor.close()
     helpers={name:sha(ROOT/name) for name in (
-        'tools/test/test_edwards_stage2_relocation.py','tools/test/test_stage2_relocation_baby_zero.py',
-        'tools/test/test_edwards_gpu_pipeline.py',
+        'test/stage2/test_edwards_stage2_relocation.py','test/stage2/test_stage2_relocation_baby_zero.py',
+        'test/stage1/test_edwards_gpu_pipeline.py',
         'tools/stat/suyama_mont_ref.py','tools/bench/bench_edwards_stage2_optimization.py',
         'tools/bench/bench_stage2_n_scaling.py')}
     for name in helpers:

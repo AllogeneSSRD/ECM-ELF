@@ -21,4 +21,4 @@ python tools/bench/nsys_runner.py --timeout 60 -- $nsys profile --trace=none --s
 - Windows 通过 Job Object 管理本次进程树。正常退出、报错、超时或采集器收到 Ctrl+C 时，先结束本次遗留的子进程，再清理本次目录。命令行超时返回 124。单独关闭外层窗口时，独立的管理员采集仍受自身超时限制。
 - 强制结束管理脚本、断电或文件长期被其他程序锁定时，可能留下单次目录。先确认该目录没有活跃采集，再清理对应的 `run-*`。脚本不会扫描删除其他任务的文件。
 
-运行 `python tools/test/test_nsys_runner.py -v` 可在无 GPU 环境验证清理行为。
+运行 `python test/tools/test_nsys_runner.py -v` 可在无 GPU 环境验证清理行为。

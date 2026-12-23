@@ -1,6 +1,6 @@
 #include "runtime.h"
 #include "../../common/stage2/geometry.h"
-#include "../../common/stage2/api.h"
+#include "../../common/stage2/gpu_engine.h"
 bool exact_ok_terms(unsigned long long L, int bpw)
 {
     if (bpw <= 0 || bpw > 62) return false;
@@ -481,7 +481,7 @@ int ntt_shape_maxcoeff(const NttShape &sh, const std::vector<unsigned long long>
 }
 
 // The Stage1 tune writer also needs this query to preserve shared Stage2 recipes.
-bool ecm_cuda_stage2_shape_query(uint64_t p,int bits,uint64_t *length,uint64_t *output_slots)
+bool ecm_gpu_stage2_shape_query(uint64_t p,int bits,uint64_t *length,uint64_t *output_slots)
 {
     if(!p || p>(1ull<<28) || bits<2 || bits>ecm_stage2::max_input_bits)return false;
     unsigned long long n=0,out=0;

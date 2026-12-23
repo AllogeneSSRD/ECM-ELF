@@ -40,7 +40,7 @@ function Get-Stage1ReleaseSources([string]$Repo, [bool]$EnablePrac = $false, [st
         'tools/build/internal/split_stage1_release.ps1','tools/build/internal/package_stage1.ps1',
         'tools/build/internal/package_archive.ps1','tools/build/internal/release_payload.ps1',
         'tools/build/internal/diagnostics_payload.ps1','src/diagnostics/CMakeLists.txt',
-        'tools/build/test/build_diagnostics.ps1','tools/packaging/diagnostics_runtime.py',
+        'tools/build/internal/build_diagnostics.ps1','tools/packaging/diagnostics_runtime.py',
         'tools/build/internal/bundle_prpll.py','src/cuda/stage1/ntt/prpll_builtin.inc',
         'src/cuda/stage1/ntt/prpll_plan_capture.inc','src/cuda/stage1/ntt/prpll_nvrtc_win.cpp')
     $paths += @(Get-ChildItem -LiteralPath (Join-Path $Repo 'third_party/prpll') -Recurse -File |

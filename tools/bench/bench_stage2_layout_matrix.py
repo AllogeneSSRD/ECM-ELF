@@ -3,23 +3,25 @@
 Uses exact saves/adjusted B2 from an existing matrix. Old measurements remain
 priors; the reported validation means use only new, frozen-profile invocations.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+
 import argparse
 from collections import Counter
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import statistics
 import subprocess
-import sys
 import time
 import tomllib
 
 from bench_stage2_version import ROOT, load, write, stamp, check_gpu_processes, shape_records
 from bench_stage2_runtime_matrix import StopEvent, completed_records, queue_rows, task, log_rows
 from gpu_telemetry import TelemetryRecorder
-sys.path.insert(0,str(ROOT/'tools/test'))
+
 from check_stage2_version import audit as audit_defaults
 from stage2_tune_tables import summaries
 

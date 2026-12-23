@@ -2,6 +2,8 @@
 
 本仓库提供 CUDA/OpenCL GPU Stage1、CPU Stage1、独立 CUDA/OpenCL 多项式 Stage2、GWNUM/polymult 与 libecm CPU Edwards Stage2，以及 Windows 图形前端和数据集工具。文档描述当前源码；本机已有发布包是否包含某功能，应核对其构建身份。
 
+[测试入口与覆盖范围](../test/README.md) 列出快速检查、离线回归、原生测试和发布验证的运行条件。
+
 CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；使用、存档身份、检查点和当前限制见 [GPU Edwards](architecture/STAGE1.md#gpu-edwards)。
 
 ## 怎样查 CPU Stage1 优化

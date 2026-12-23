@@ -4,13 +4,13 @@ GUI v2 是独立的 Windows / C++ / Dear ImGui 前端，版本直接使用`inclu
 
 ## 构建与启动
 
-GUI v2 独立 BAT、`internal/build_gui_v2.ps1` 包装和测试构建共用 `tools/build/test/build_gui_v2.ps1`。入口同步配置和语言资源，然后计算源码及配置摘要。配置和编译共用一次 MSVC 环境初始化。终端显示各阶段及实时构建输出，并过滤 MSVC 的包含文件跟踪。`configure.log` 和 `build.log` 保留完整 UTF-8 输出。无内容变化的生成物保留时间戳。直接调用 CMake 时需先运行 `generate_ecm_config.py`、`generate_gui_v2_state.py` 和 `generate_gui_v2_localization.py`。
+GUI v2 独立 BAT、`internal/build_gui_v2.ps1` 包装和测试构建共用 `tools/build/internal/build_gui_v2.ps1`。入口同步配置和语言资源，然后计算源码及配置摘要。配置和编译共用一次 MSVC 环境初始化。终端显示各阶段及实时构建输出，并过滤 MSVC 的包含文件跟踪。`configure.log` 和 `build.log` 保留完整 UTF-8 输出。无内容变化的生成物保留时间戳。直接调用 CMake 时需先运行 `generate_ecm_config.py`、`generate_gui_v2_state.py` 和 `generate_gui_v2_localization.py`。
 
 旧 NMake 构建目录首次切换到 UTF-8 输出时，入口让 CMake 重新探测 MSVC，并重建已有依赖列表为空的对象。业务与 GUI 配置生成头文件及公共版本头另有显式依赖。构建入口在产出后执行不打开窗口的 `--version`，核对公共版本并将横幅和版本写入构建清单。
 
 完整 CUDA 发布由 `tools/build/build_release.ps1/.bat` 构建，使用独立 `gui-v2-release` 目录、统一 vcpkg 通用 GMP，并只启用基础 Classic ELY 注册项和资源。两个 CUDA 包各自包含完整 GUI v2、群阶/诊断助手和相邻计算 worker。发布不会直接拾取已有 local GUI 候选；入口核对 GMP头/库/DLL、源码和程序身份。下面的独立 local/GUI-only 入口保留完整皮肤候选及其本地依赖条件，完整发布的目录、工具链和载荷以[构建与发布](BUILD.md)为准。
 
-运行 `tools\build\build_gui_v2_local.bat`，在 `build_local/gui-v2/bin/` 生成 GUI v2、统一计算宿主和相邻运行库。准备本地PARI依赖时，运行 `python tools/build/test/prepare_gui_v2_pari.py --installed <PARI-2.17.3安装目录> --archive <原始源码tar.gz>`，脚本验证固定源码摘要、复制Win64库/已配置头文件/SEA数据并记录身份；默认位置 `third_party/pari-2.17.3` 由Git忽略。测试入口 `tools/build/test/build_gui_v2.ps1 -BuildDir <独立目录> -TestHelpers`；测试夹具不进入默认交付目标。根开关 `ECM_BUILD_GUI_V2` 默认 OFF，与旧 GUI 独立。需要 MSVC/CMake、GMP 及仓库固定源码，构建无需开发 Vulkan SDK、CUDA 或浏览器运行时。本地数学运行时默认复用 `third_party/gmp-zen3/dist`；本机候选的 Zen3/BMI2 DLL 不能据此声明适用于所有 x64 CPU，依赖和源码交付见 [说明](../../src/ecm/application/gui_v2/GROUP_ORDER_DEPENDENCY.md)。
+运行 `tools\build\build_gui_v2_local.bat`，在 `build_local/gui-v2/bin/` 生成 GUI v2、统一计算宿主和相邻运行库。准备本地PARI依赖时，运行 `python tools/build/internal/prepare_gui_v2_pari.py --installed <PARI-2.17.3安装目录> --archive <原始源码tar.gz>`，脚本验证固定源码摘要、复制Win64库/已配置头文件/SEA数据并记录身份；默认位置 `third_party/pari-2.17.3` 由Git忽略。测试入口 `tools/build/internal/build_gui_v2.ps1 -BuildDir <独立目录> -TestHelpers`；测试夹具不进入默认交付目标。根开关 `ECM_BUILD_GUI_V2` 默认 OFF，与旧 GUI 独立。需要 MSVC/CMake、GMP 及仓库固定源码，构建无需开发 Vulkan SDK、CUDA 或浏览器运行时。本地数学运行时默认复用 `third_party/gmp-zen3/dist`；本机候选的 Zen3/BMI2 DLL 不能据此声明适用于所有 x64 CPU，依赖和源码交付见 [说明](../../src/gui/v2/GROUP_ORDER_DEPENDENCY.md)。
 
 运行要求Windows 10 1903+ / Windows 11 x64、匹配的Microsoft Visual C++ x64 runtime和DX11驱动；硬件不支持时尝试系统WARP。默认启动不初始化Vulkan、不加载Vulkan loader，也不需要Vulkan SDK。构建仍携带可选后端的固定头文件与Volk。
 
@@ -45,7 +45,7 @@ GUI 预览计算设置，实际取值和任务条件由对应 worker 校验。�
 
 控件按下与选中底色略提亮：暗色active由`#3f3f3f`调整为`#4a4a4a`，亮色由`#e9e7e5`调整为`#ebe9e7`；主按钮按下时在自身强调色上小幅提亮，保持原有文字配色。
 
-[离线图标图鉴](../web/gui-v2-icons.html)展示当前`Icon / line_icon`的全部17种图案及`None`，支持名称/用途搜索、分类、选择、尺寸与明暗预览、复制标识；选择仅用于预览与沟通，不修改程序映射或配置。图形源码位于`src/ecm/application/gui_v2/ui/icons.h`，通过`ImDrawList`组合线段、圆角矩形、16段圆、三角形与三次贝塞尔曲线；24×24坐标、线宽为显示尺寸的1.6/24。图鉴由`tools/gen/render_gui_v2_icons.py`执行同一C++绘制函数并记录SVG，`--check`检查同步，生成需要MSVC，浏览不需要。浏览器抗锯齿与圆角实现不等同于原生像素；组件样本中的旧`ui::icon`绘制及固定窗口控制图形不属于该可选集合。
+[离线图标图鉴](../web/gui-v2-icons.html)展示当前`Icon / line_icon`的全部17种图案及`None`，支持名称/用途搜索、分类、选择、尺寸与明暗预览、复制标识；选择仅用于预览与沟通，不修改程序映射或配置。图形源码位于`src/gui/v2/ui/icons.h`，通过`ImDrawList`组合线段、圆角矩形、16段圆、三角形与三次贝塞尔曲线；24×24坐标、线宽为显示尺寸的1.6/24。图鉴由`tools/gen/render_gui_v2_icons.py`执行同一C++绘制函数并记录SVG，`--check`检查同步，生成需要MSVC，浏览不需要。浏览器抗锯齿与圆角实现不等同于原生像素；组件样本中的旧`ui::icon`绘制及固定窗口控制图形不属于该可选集合。
 
 “开始”和“全部开始”共用`Icon::Play`圆角空心三角形，通过连续闭合路径及三处贝塞尔曲线形成圆角，保持统一描边并随DPI缩放；网页图鉴同步导出同一形状。
 
@@ -58,7 +58,7 @@ GUI 预览计算设置，实际取值和任务条件由对应 worker 校验。�
 在 `[worker.N]` 中，`extra_args` 用于两阶段共同支持的参数，`stage1_extra_args` 和 `stage2_extra_args` 只追加到相应阶段，位于共用参数之后。使用双引号包住带空格的值。GUI 负责选择工作流、队列和 worker 编号。追加参数包含 `--config`、`--worktodo`、`--worker` 或 `--tune` 等会改变启动模式的选项时，该阶段会报出配置键和参数，并拒绝启动。
 
 
-界面文案使用与原版相同格式的外部XML，固定从exe旁`localization/v2/`载入。设置和顶栏语言菜单扫描该目录，按实际XML文件名列出，展示时省略末尾.xml后缀，不限定为两个语言开关；重新打开列表会发现新增和删除的文件。可复制现有界面XML为新文件名后修改，在列表中选择即可应用，无需编译；选择以含 .xml 后缀的完整文件名写入 `[gui] language_file`。空值按 `display_language` 选择内置语言。编辑当前文件后用“重新载入语言文件”应用；缺项回退英文基线，非法格式参数、重复键、非界面XML或路径越界拒绝替换当前词典。启动时所选文件损坏则使用英文并提示，原选择保留供修复。`english.xml`与`options.english.xml`是必要基线，其他语言可配套`options.<界面文件名>`，缺配套说明时使用英文计算说明。`options.*.xml`不会出现在界面语言选择中，现有两份由配置schema生成，不手动修改。默认界面键使用可读名称，如`action.start`、`worker.progress`、`message.workflow_opened`，不使用哈希后缀或数字消息编号；已有旧键词典通过别名兼容，无需重写。旧键与新键同时指向同一项会按重复键拒绝，格式保护同样有效。非英文文件使用现有CJK字体路径，字体缺失时仍回退英文并提示。格式、回退及两种语言的范围见[语言资源说明](../../src/ecm/application/gui_v2/localization/README.md)。旧GUI的语言文件保持独立，原始计算日志不翻译。
+界面文案使用与原版相同格式的外部XML，固定从exe旁`localization/v2/`载入。设置和顶栏语言菜单扫描该目录，按实际XML文件名列出，展示时省略末尾.xml后缀，不限定为两个语言开关；重新打开列表会发现新增和删除的文件。可复制现有界面XML为新文件名后修改，在列表中选择即可应用，无需编译；选择以含 .xml 后缀的完整文件名写入 `[gui] language_file`。空值按 `display_language` 选择内置语言。编辑当前文件后用“重新载入语言文件”应用；缺项回退英文基线，非法格式参数、重复键、非界面XML或路径越界拒绝替换当前词典。启动时所选文件损坏则使用英文并提示，原选择保留供修复。`english.xml`与`options.english.xml`是必要基线，其他语言可配套`options.<界面文件名>`，缺配套说明时使用英文计算说明。`options.*.xml`不会出现在界面语言选择中，现有两份由配置schema生成，不手动修改。默认界面键使用可读名称，如`action.start`、`worker.progress`、`message.workflow_opened`，不使用哈希后缀或数字消息编号；已有旧键词典通过别名兼容，无需重写。旧键与新键同时指向同一项会按重复键拒绝，格式保护同样有效。非英文文件使用现有CJK字体路径，字体缺失时仍回退英文并提示。格式、回退及两种语言的范围见[语言资源说明](../../src/gui/v2/localization/README.md)。旧GUI的语言文件保持独立，原始计算日志不翻译。
 
 系统标题栏默认隐藏，最小化、最大化/还原和关闭按钮位于应用顶栏右侧，三个按钮使用等宽的加宽点击区域，符号在各自按钮内居中，相邻按钮仅留1个逻辑像素的间隙，整组右对齐，关闭按钮点击区域紧贴客户区右边缘，静止时仅显示符号，不绘制按钮底色或外框；悬停和按下使用直角矩形，最小化/最大化使用主题中性色，关闭使用红色背景及白色符号，按下时颜色加深。左侧版本号和视图、语言、设置、通知菜单整体向下偏移2个逻辑像素，右侧窗口按钮保持原位。整条顶栏下方保留8个逻辑像素的横向留白，与顶栏同色、无边框和分隔线，下方停靠区域随之下移，保留原分栏布局。隐藏标题栏时应用绘制覆盖窗口顶部，不保留系统浅色边带；顶部空白区域可拖动窗口，边缘仍可缩放，最大化客户区适配显示器工作区；关闭仍走原有安全停止流程。可在“视图 → 系统标题栏”或“设置 → 显示系统标题栏”恢复原生标题栏。选择保存在 `[gui] window_title_bar`。
 
@@ -401,7 +401,7 @@ Ely 宠物兼容固定 MIT 上游角色、七状态、边缘定位、拖动/抚�
 
 `Auto` 先启动本地 PARI DLL，缺失、无法加载或资源不足时再尝试 GP，不自动选择 Elkies。显式“本地 PARI DLL”只使用 DLL，显式“PARI/GP”直接运行外部 GP。界面打开或切换算法不启动分析。
 
-要用内置点计数，在“算法”中选择 **Elkies** 并点击计算。此选项支持至多 512 位的素域，无需填写 GP 路径。需要程序旁的 `gmp-10.dll` 和完整的 `pari-data/seadata/`。即使没有安装 PARI DLL 也可使用。整个请求最长 180 秒，可以取消。群阶计数成功后继续在本地分解群阶并校验原始点阶。分解超出预算时，已知群阶和方括号中的余因子仍可查看。
+要用内置点计数，在“算法”中选择 **Elkies** 并点击计算。此选项支持至多 512 位的素域，无需填写 GP 路径。需要程序旁的 `gmp-10.dll` 和完整的 `resource/pari/data/seadata/`。即使没有安装 PARI DLL 也可使用。整个请求最长 180 秒，可以取消。群阶计数成功后继续在本地分解群阶并校验原始点阶。分解超出预算时，已知群阶和方括号中的余因子仍可查看。
 
 本地 PARI 路线为 GUI → 自身 `--group-order` 子进程 → 自身 `--pari-host` 子进程 → PARI DLL。分析和 PARI 入口均在创建窗口、读取工作流与初始化 GPU 前分派。每个 DLL 请求最多 5 秒，本页本地 PARI 会话累计 5 秒。分析进程的内存上限为 512 MiB。备选 GP 截止 30 秒、栈 128 MiB。Auto、PARI DLL 和 GP 整个异步请求截止 45 秒。取消或退出时回收子进程。本地 PARI 已接入的素域上限为 192 位，具体预算与验证范围见[群阶模块](../architecture/GROUP_ORDER.md#gui-v2-分析入口)。
 
@@ -413,17 +413,17 @@ GP证明模数及分解因子素性，检查点消去及最小性；GUI独立检
 
 页面自动扫描当前工作流目录中的`*result*.txt`，并纳入工作流已配置的结果文件；未载入工作流时扫描GUI程序目录。因此`results.json.txt`和`results.json_2.txt`会分别出现在来源下拉列表；也可用“选择结果文件”打开其他目录的TXT/JSON/JSONL，再用“重新扫描”刷新。每行必须是独立JSON对象，只导入`status=F`、`worktype=ECM`且包含可识别sigma的因子；支持普通Montgomery的顶层sigma/param、`Edwards.sigma`及`GMP-ECM-param3.sigma`，每个因子分别列出。点击记录填入p、sigma和算法，不会自动开始计算或改写来源。NF、缺失/越界sigma、冲突曲线标记和不支持的构造会跳过并显示计数；该导入不验证结果CRC或代替因子证明。单文件上限32MiB、20000个因子。
 
-本地分析需要主 GUI 及同目录匹配的 `gmp-10.dll`、`libpari.dll` 和 `pari-data/seadata`。GMP 延迟加载；计算程序使用的共享诊断助手仍由构建和正式发布流程提供。DLL 或数据缺失、ABI 不匹配时，Auto 尝试 GP；显式本地模式报告未完成，不暗中使用 GMP。只有手动选择 GMP 才使用原有 20 万 BSGS 表项/每次 2 秒算法，超过 64 位仍仅给出 probable 素性分类。仅使用外部 GP 时可部署 GUI 和语言文件。外部 gp.exe 不随包分发。分析不启动计算 worker、不写队列、不修改 GPU 频率。后端验收使用 `tools/test/test_shared_pari.py`，GUI 数学对照使用 `test_group_order_backend.py` 与 `test_native_order.py`，实际界面验证使用 `test_group_order.py`。
+本地分析需要主 GUI 及同目录匹配的 `gmp-10.dll`、`resource/pari/libpari.dll` 和 `resource/pari/data/seadata`。GMP 延迟加载；计算程序使用的共享诊断助手仍由构建和正式发布流程提供。DLL 或数据缺失、ABI 不匹配时，Auto 尝试 GP；显式本地模式报告未完成，不暗中使用 GMP。只有手动选择 GMP 才使用原有 20 万 BSGS 表项/每次 2 秒算法，超过 64 位仍仅给出 probable 素性分类。仅使用外部 GP 时可部署 GUI 和语言文件。外部 gp.exe 不随包分发。分析不启动计算 worker、不写队列、不修改 GPU 频率。后端验收使用 `test/diagnostics/test_shared_pari.py`，GUI 数学对照使用 `test_group_order_backend.py` 与 `test_native_order.py`，实际界面验证使用 `test_group_order.py`。
 
 ## 安装与替换皮肤
 
 皮肤PNG是外部资源，不嵌入exe，也不要求加入Git。程序固定从 **`ecm_gui_v2.exe` 同目录的 `assets` 文件夹**读取，与启动时的工作目录无关。三套新增皮肤的安装文件名为：
 
-- `assets/pet_ely_miss_pink_elf.png`
-- `assets/pet_ely_herrscher_of_human_ego.png`
-- `assets/pet_ely_hi_love_elf.png`
+- `resource/gui/assets/pet_ely_miss_pink_elf.png`
+- `resource/gui/assets/pet_ely_herrscher_of_human_ego.png`
+- `resource/gui/assets/pet_ely_hi_love_elf.png`
 
-将需要的PNG复制到该位置，启动GUI v2，在“设置”中启用ELY宠物，再点击“ELY皮肤”中的对应名称。也可运行 `ecm_gui_v2.exe --pet --pet-skin hi_love_elf`，其余两套使用对应ID。开发构建的目标目录为 `build_local/gui-v2/bin/assets/`；本仓库资源源目录为 `assets/gui_v2/`，构建步骤仅将PNG复制到程序旁，不把它们链接进exe。
+将需要的PNG复制到该位置，启动GUI v2，在“设置”中启用ELY宠物，再点击“ELY皮肤”中的对应名称。也可运行 `ecm_gui_v2.exe --pet --pet-skin hi_love_elf`，其余两套使用对应ID。开发构建的目标目录为 `build_local/gui-v2/bin/resource/gui/assets/`；本仓库资源源目录为 `assets/gui_v2/`，构建步骤仅将PNG复制到程序旁，不把它们链接进exe。
 
 替换已登记皮肤的图案无需编译：退出程序，保留文件名并替换PNG，再启动。图片必须是1792×1736的透明RGBA动画图集，单帧224×248，8列×7行；各行依次是待机、工作、等待、异常、完成、睡觉、眨眼。文件不得超过8MiB。普通立绘或单帧PNG不能直接使用。当前运行时不读取同名JSON、SVG或`skins/manifest.json`，这些文件用于制作、来源记录与构建校验。缺少选中的PNG时仅关闭宠物并提示路径，主界面继续工作。
 
@@ -435,9 +435,9 @@ GP证明模数及分解因子素性，检查点消去及最小性；GUI独立检
 
 ## 一键 DX11 测试
 
-GUI v2 本机的对象缓存保存在 `build_local/gui-v2/objects/`。需要测试程序时，运行 `tools/build/test/build_gui_v2.ps1 -BuildDir <独立目录> -TestHelpers`。
+GUI v2 本机的对象缓存保存在 `build_local/gui-v2/objects/`。需要测试程序时，运行 `tools/build/internal/build_gui_v2.ps1 -BuildDir <独立目录> -TestHelpers`。
 
-双击 `tools\test\gui_v2\run_all.bat`，默认测试 `build_local\gui-v2\ecm_gui_v2.exe`。需要 Windows、Python 3.11+，以及同目录的 `ecm_gui_v2_state_test.exe`、`ecm_gui_v2_app_test.exe`、`ecm_gui_v2_owner_probe.exe`、`ecm_gui_v2_fake_worker.exe`；缺少时入口会列出文件及测试 helper 构建命令，不自动重建程序。
+双击 `test\gui\v2\run_all.bat`，默认测试 `build_local\gui-v2\ecm_gui_v2.exe`。需要 Windows、Python 3.11+，以及同目录的 `ecm_gui_v2_state_test.exe`、`ecm_gui_v2_app_test.exe`、`ecm_gui_v2_owner_probe.exe`、`ecm_gui_v2_fake_worker.exe`；缺少时入口会列出文件及测试 helper 构建命令，不自动重建程序。
 
 流程按顺序执行状态、App、队列拥有权、启动分派、NTT Stage1 总进度/批次/ETA、DX11窗口、全部页面、交互、易用性、独立面板、中文/英文与明暗主题的任务及日志展示、宠物定位/皮肤、单窗口/独立面板图表拖动和最小化采样。可用 `--only ntt-progress` 单独检查 NTT 进度。只使用DX11，不运行Vulkan专项；旧GUI回归、真实计算/性能对照、打包及浏览器素材测试仍使用各自专项入口，不包含在此流程。
 
@@ -445,13 +445,13 @@ GUI v2 本机的对象缓存保存在 `build_local/gui-v2/objects/`。需要测�
 
 命令行可用 `run_all.bat --list --no-pause` 查看列表，`run_all.bat --only "presentation-*" --no-pause` 只跑展示测试；`--exe <路径>` 指定程序，`--out <不存在的新目录>` 指定证据目录，`--timeout <秒>` 调整单项超时。默认输出不覆盖既有证据。
 
-ELY行为专项可运行`tools/build/test/build_pet_behavior.ps1 -Build <新的证据目录>`验证独立调度，再用`tools/test/gui_v2/test_pet_idle.py --exe <GUI路径> --out <新的证据目录>`检查实际浮动与点击响应。这两项不包含在上述18项默认流程中；使用隔离配置，不执行计算任务或GPU控制。
+ELY行为专项可运行`test/build/native/build_pet_behavior.ps1 -Build <新的证据目录>`验证独立调度，再用`test/gui/v2/test_pet_idle.py --exe <GUI路径> --out <新的证据目录>`检查实际浮动与点击响应。这两项不包含在上述18项默认流程中；使用隔离配置，不执行计算任务或GPU控制。
 
 ## 验证边界
 
 已有同为144 DPI的两块物理显示器、窗口几何及合成输入记录；DX11本轮有用户观察确认，Vulkan多屏拖动仍未通过。不同物理DPI、真实IME、总GPU驻留、受控功耗/计算并行、长期运行与独立干净机器仍需专项资格。系统Segoe UI / 微软雅黑 / Consolas不随包分发，缺中文字体退回英文。可选Vulkan路径遇HDR/显示格式改变导致render pass不兼容时要求重启。
 
-`--validation`、`--no-loader`、`--inject-failure`和`--trace-render`仅适用于显式Vulkan模式；DX11拒绝这些组合，不伪造Vulkan验证通过。`--frames`、`--audit-ui`、`--audit-app`、`--simulate-missing-cjk`是公共测试入口。显式Vulkan分配只计VkDeviceMemory，DX11日志明确标注该统计不提供D3D显存数据；两者均不是进程总显存，不能据API名称声明更低占用。验证脚本位于 `tools/test/gui_v2/`，证据存忽略目录 `data/experiments/gui_v2/`。
+`--validation`、`--no-loader`、`--inject-failure`和`--trace-render`仅适用于显式Vulkan模式；DX11拒绝这些组合，不伪造Vulkan验证通过。`--frames`、`--audit-ui`、`--audit-app`、`--simulate-missing-cjk`是公共测试入口。显式Vulkan分配只计VkDeviceMemory，DX11日志明确标注该统计不提供D3D显存数据；两者均不是进程总显存，不能据API名称声明更低占用。验证脚本位于 `test/gui/v2/`，证据存忽略目录 `data/experiments/gui_v2/`。
 
 ## 独立候选包
 

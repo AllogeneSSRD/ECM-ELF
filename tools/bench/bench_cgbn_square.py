@@ -66,7 +66,7 @@ def main():
     report=dict(complete=False,suite=a.suite,bits=bits,tpi=tpi,device=a.device,
         exe_sha256=sha(binary/'cgbn_square_probe.exe'),dll_sha256=sha(binary/'gmp-10.dll'),
         allowed_processes=allowed,started_utc=stamp(),warmups=0,runs=[],failures=[])
-    xor_feedback='xor_halves' in (binary/'sources/tools/test/cgbn_square_probe.cu').read_text(encoding='utf-8-sig')
+    xor_feedback='xor_halves' in (binary/'sources/test/backend/cuda/cgbn_square_probe.cu').read_text(encoding='utf-8-sig')
     report['wide_feedback']='xor_halves' if xor_feedback else 'legacy_low_half'
     if a.suite=='sanitizer':
         report['sanitizer']=dict(path=str(a.sanitizer.resolve()),sha256=sha(a.sanitizer),

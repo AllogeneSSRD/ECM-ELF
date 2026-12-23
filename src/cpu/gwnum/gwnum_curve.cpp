@@ -1,7 +1,7 @@
 #include "gwnum_curve.h"
 #include "ecm/stage1/mersenne_target.h"
 #include "common/stage1/ntt/dictionary.h"
-#include "../../common/stage1/edwards/initialize.h"
+#include "../../common/curve/edwards_init.h"
 
 #include "ecm/integer.h"
 #include "ecm/platform/logging.h"

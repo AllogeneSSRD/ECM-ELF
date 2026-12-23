@@ -125,7 +125,7 @@ PART 使用显式 `skip_curves,num_curves`，计数为正。新最终行覆盖�
 - 已存在且请求身份匹配的 `.ecm_ckpt_stage2_direct_<摘要>.dat` 继续使用原读写协议。查找目录来自 `checkpoint_dir`，为空时使用旧进度文件目录或队列目录。仅有摘要的历史进度不会转换成推测的逐条结果。
 - 升级前停止所有访问该存档的旧进程，备份 save、ckpt、队列和输出。旧程序无法读取新二进制档。其他旧单任务队列断点仍需原版本完成。丢失整个 ckpt 后，单靠普通行无法重建发布历史。
 
-实现见 [事务格式](../../src/io/stage2_journal.h)、[共享断点](../../src/io/stage2_handoff.h)、[旧报告校验](../../src/io/stage2_migration.h)、[队列及直接恢复](../../src/common/stage2/queue.cpp)、[旧直接档](../../src/io/stage2_checkpoint.cpp)。验证入口包括 [离线存储](../../tools/test/stage2_resume_fixture.cpp)、[并发与发布恢复](../../tools/test/test_stage2_journal_runtime.py) 和 [跨后端续跑](../../tools/test/test_cpu_stage2_queue.py)。
+实现见 [事务格式](../../src/io/stage2_journal.h)、[共享断点](../../src/io/stage2_handoff.h)、[旧报告校验](../../src/io/stage2_migration.h)、[队列及直接恢复](../../src/application/stage2/queue.cpp)、[旧直接档](../../src/io/stage2_checkpoint.cpp)。验证入口包括 [离线存储](../../test/stage2/stage2_resume_fixture.cpp)、[并发与发布恢复](../../test/stage2/test_stage2_journal_runtime.py) 和 [跨后端续跑](../../test/backend/cpu/test_cpu_stage2_queue.py)。
 
 ## 8. 存储、写入成本和边界
 
@@ -135,13 +135,13 @@ V3 共享头为 40 加身份字节数。每笔事务固定 40 字节，每条更
 
 ## 9. 验证入口与维护边界
 
-- [V3 真实队列回归](../../tools/test/test_stage1_journal.py) 检查混合进度、换线程、扩量、随机种子及 GMP 与 GWNUM 双向恢复。加 `--gpu cuda` 或 `--gpu opencl` 可检查 GPU Montgomery 批次种子与恢复。
+- [V3 真实队列回归](../../test/stage1/test_stage1_journal.py) 检查混合进度、换线程、扩量、随机种子及 GMP 与 GWNUM 双向恢复。加 `--gpu cuda` 或 `--gpu opencl` 可检查 GPU Montgomery 批次种子与恢复。
 
-- [容器/旧档离线检查](../../tools/test/stage1_checkpoint_container_test.cpp)：CRC 标准向量、长度、损坏、身份、备份、Edwards 全坐标往返与 V5 导入。
-- [Stage1 完整/停止恢复](../../tools/test/test_stage1_usability.py)、[兼容及队列](../../tools/test/test_stage1_checkpoint_compat.py)。
-- [独立外层解码](../../tools/test/stage1_checkpoint_decode.py)、[Edwards 点与载荷检查](../../tools/test/test_edwards_gpu_pipeline.py)。
-- [NTT 拆批恢复](../../tools/test/test_stage1_ntt_task_batches.py)覆盖保留已完成前缀、按保存的 NAF 窗口恢复批内游标、后续子批切换到新窗口、尾批补齐与单次 Stage2 交接，并逐字节对比中断续跑和连续运行的 save。[NTT 生产测试](../../tools/test/test_stage1_ntt_production.py)覆盖原生 NAF 和 x-only 互换配置后的单批恢复。
-- [NTT 请求数量调整](../../tools/test/test_stage1_ntt_curve_limit.py)可加 `--opencl-exe` 验证 CUDA 到 OpenCL 的恢复，覆盖新旧任务身份、缩小及增加 worktodo 曲线数、重复调整、批间直接发布和仅预留范围的恢复，核对实际 save、NF、finished 和 Stage2 交接数量，并用独立点乘验证完成前缀、恢复批及新增曲线的代表末点。
-- [GUI 检查点识别](../../src/ecm/application/gui/platform_win32.cpp#L107)：只识别主文件更新时间作为辅助信号，不能代替 worker 完成安全停止。
+- [容器/旧档离线检查](../../test/stage1/stage1_checkpoint_container_test.cpp)：CRC 标准向量、长度、损坏、身份、备份、Edwards 全坐标往返与 V5 导入。
+- [Stage1 完整/停止恢复](../../test/stage1/test_stage1_usability.py)、[兼容及队列](../../test/stage1/test_stage1_checkpoint_compat.py)。
+- [独立外层解码](../../test/stage1/stage1_checkpoint_decode.py)、[Edwards 点与载荷检查](../../test/stage1/test_edwards_gpu_pipeline.py)。
+- [NTT 拆批恢复](../../test/stage1/test_stage1_ntt_task_batches.py)覆盖保留已完成前缀、按保存的 NAF 窗口恢复批内游标、后续子批切换到新窗口、尾批补齐与单次 Stage2 交接，并逐字节对比中断续跑和连续运行的 save。[NTT 生产测试](../../test/stage1/test_stage1_ntt_production.py)覆盖原生 NAF 和 x-only 互换配置后的单批恢复。
+- [NTT 请求数量调整](../../test/stage1/test_stage1_ntt_curve_limit.py)可加 `--opencl-exe` 验证 CUDA 到 OpenCL 的恢复，覆盖新旧任务身份、缩小及增加 worktodo 曲线数、重复调整、批间直接发布和仅预留范围的恢复，核对实际 save、NF、finished 和 Stage2 交接数量，并用独立点乘验证完成前缀、恢复批及新增曲线的代表末点。
+- [GUI 检查点识别](../../src/gui/shared/platform_win32.cpp#L107)：只识别主文件更新时间作为辅助信号，不能代替 worker 完成安全停止。
 
 这些入口说明可复核的范围，不意味着每次构建都已经执行全部验证。新增格式或语义须同时更新写入、读取、身份、错误路径和本文；不要只修改 magic 或文件名。损坏资料和原始实验保留在忽略的 `data/`，不作为正式格式的新规则来源。

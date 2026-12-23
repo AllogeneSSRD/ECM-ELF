@@ -4,10 +4,10 @@
 
 ## 输入与固定范围
 
-- 桌面命令行的 `-sigma` 和 `--sigma` 接受十进制数字串 `S`，数值须大于 0。单次 Montgomery 任务也接受 `0:S`、`2:S`、`3:S`，前缀须与显式参数化选项一致。CPU Montgomery 仅支持 PARAM0，Edwards 和队列 CLI 只接受无前缀的 `S`。 [CLI 解析](../../src/io/cli.cpp#L512) · [组合校验](../../src/io/normalize.cpp#L482)
-- TOML 的 `[stage1].sigma` 和 worktodo `ECM=` / `ECM2=` 的可选 sigma 字段均使用无前缀的无符号 64 位值。TOML 接受结果恰为整数的十进制科学计数写法，例如 `1e6`。worktodo 使用十进制整数文本。配置为 0、worktodo 字段留空或为 0 时，该来源未提供固定值。优先级从高到低为 worktodo 的非零值、CLI、TOML。都未指定时按随机策略分配。 [TOML 数值解析](../../src/io/config_format.h#L778) · [worktodo 解析](../../src/io/worktodo.cpp#L580) · [归一化](../../src/io/normalize.cpp#L154)
+- 桌面命令行的 `-sigma` 和 `--sigma` 接受十进制数字串 `S`，数值须大于 0。单次 Montgomery 任务也接受 `0:S`、`2:S`、`3:S`，前缀须与显式参数化选项一致。CPU Montgomery 仅支持 PARAM0，Edwards 和队列 CLI 只接受无前缀的 `S`。 [CLI 解析](../../src/application/stage1/arguments.cpp#L512) · [组合校验](../../src/application/stage1/normalize.cpp#L482)
+- TOML 的 `[stage1].sigma` 和 worktodo `ECM=` / `ECM2=` 的可选 sigma 字段均使用无前缀的无符号 64 位值。TOML 接受结果恰为整数的十进制科学计数写法，例如 `1e6`。worktodo 使用十进制整数文本。配置为 0、worktodo 字段留空或为 0 时，该来源未提供固定值。优先级从高到低为 worktodo 的非零值、CLI、TOML。都未指定时按随机策略分配。 [TOML 数值解析](../../src/io/config_format.h#L778) · [worktodo 解析](../../src/io/worktodo.cpp#L580) · [归一化](../../src/application/stage1/normalize.cpp#L154)
 
-设 `C > 0` 为连续分配的曲线数，`S` 为起点。第 `i` 条取 `S+i`，索引从 0 开始，末条须在相应位宽内。以下区间均含端点。 [批次边界](../../src/common/stage1/sigma.cpp#L35) · [生产入口校验](../../src/io/normalize.cpp#L711)
+设 `C > 0` 为连续分配的曲线数，`S` 为起点。第 `i` 条取 `S+i`，索引从 0 开始，末条须在相应位宽内。以下区间均含端点。 [批次边界](../../src/common/stage1/sigma.cpp#L35) · [生产入口校验](../../src/application/stage1/normalize.cpp#L711)
 
 | 曲线构造 | Stage1 固定起点 | 执行后端 |
 | --- | --- | --- |
@@ -46,7 +46,7 @@
 
 ### Edwards 的任务种子与索引置换
 
-`edwards_task_seed()` 使用高分辨率时钟计数、worker 编号和进程内原子递增计数。worker 与计数经 MurmurHash3 finalizer 混合，再与时间异或并重新混合，最后取模映射到 6 … 2⁵³−1。直接命令的 worker 为保留值 `UINT32_MAX`，队列使用实际 worker 编号。 [种子实现](../../src/common/stage1/sigma.cpp#L24) · [任务种子](../../src/common/stage1/sigma.cpp#L102) · [直接命令默认值](../../include/ecm/stage1/task.h#L44) · [队列 worker](../../src/main.cpp#L940)
+`edwards_task_seed()` 使用高分辨率时钟计数、worker 编号和进程内原子递增计数。worker 与计数经 MurmurHash3 finalizer 混合，再与时间异或并重新混合，最后取模映射到 6 … 2⁵³−1。直接命令的 worker 为保留值 `UINT32_MAX`，队列使用实际 worker 编号。 [种子实现](../../src/common/stage1/sigma.cpp#L24) · [任务种子](../../src/common/stage1/sigma.cpp#L102) · [直接命令默认值](../../include/ecm/stage1/task.h#L44) · [队列 worker](../../src/application/stage1/queue.cpp)
 
 默认用 `edwards_curve_sigma()` 根据种子和任务内索引派生曲线 sigma。先从种子起按索引在 6 … 2⁵³−1 内环绕，再应用固定的 53 位异或移位与奇数乘法置换。结果落在 0 … 5 时继续对结果应用同一置换，直至回到合法区间。这个映射在合法区间内仍为置换，所以新任务内各索引的 sigma 互异。不同任务可以产生重叠。 [派生实现](../../src/common/stage1/sigma.cpp#L110)
 

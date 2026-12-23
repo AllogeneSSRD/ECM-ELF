@@ -159,7 +159,7 @@ Pass a decimal integer or an integer expression on standard input. The positiona
 '(2^127-1)' | .\ecm.exe stage1 --config .\quickstart\ecm.toml --target cpu --param e -gpucurves 1 -save .\quickstart\direct.save 1000 0
 ```
 
-Use `ecm.exe stage1 --target gpu --gpu-backend cuda --gpu-info --bits 5240` to inspect CUDA tiers and suggested batch sizes. See [OpenCL Stage 1](docs/usage/STAGE1.md#opencl-edwards) for runtime and operator options and the [OpenCL tools build script](tools/build/test/build_opencl_tools.ps1) for microbenchmarks.
+Use `ecm.exe stage1 --target gpu --gpu-backend cuda --gpu-info --bits 5240` to inspect CUDA tiers and suggested batch sizes. See [OpenCL Stage 1](docs/usage/STAGE1.md#opencl-edwards) for runtime and operator options and the [OpenCL tools build script](tools/build/internal/build_opencl_tools.ps1) for microbenchmarks.
 
 <a id="cpu-stage1"></a>
 ## CPU Stage1 configuration
@@ -259,6 +259,7 @@ The plots show example effective divisors and success rates. [Model and assumpti
 <a id="docs-layout"></a>
 ## Documentation and repository layout
 
+- The [test guide](test/README.md) explains how to run `python -B test/run.py quick` from the repository root, select tests by area, and inspect individual logs.
 - The [documentation index](docs/README.md) covers usage, architecture, and performance. [Configuration maintenance](docs/architecture/CONFIGURATION.md) explains how templates and references are generated from the [configuration definition](config/ecm_options.json).
 - The [architecture overview](docs/architecture/OVERVIEW.md) follows the [command-line entry point](src/main.cpp) through [shared stage logic](src/common) to the [CPU](src/cpu), [CUDA](src/cuda), [OpenCL](src/opencl), and [XDNA](src/xdna) backends.
 - [Mathematical and third-party references](docs/reference/README.md) and the [NPU architecture guide](docs/architecture/NPU/README.md) cover derivations and research. Local papers and translations are kept under `docs/paper/`.

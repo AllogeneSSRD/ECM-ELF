@@ -238,9 +238,9 @@ W129/159/160/191/192/223/224/255/256、四类模数、digit1/26/64、三batch共
 源码依据：
 
 - [s4_warp_reduce.cuh:6](../../src/cuda/stage2/device/s4_warp_reduce.cuh#L6)借位前缀，35行合并乘减，59行缓存视图，112行kernel及全源检查；[s4_reduce.cuh:90](../../src/cuda/stage2/device/s4_reduce.cuh#L90)生产分派和合法空窗口。
-- [s4.cpp:194](../../src/cuda/stage2/s4.cpp#L194)实际启用／共享字节诊断；[host_policy.cpp:66](../../src/ecm/stage2/cuda/host_policy.cpp#L66)配置优先级，`process.cpp::run_curve_process`显式转发子进程。
+- [s4.cpp:194](../../src/cuda/stage2/s4.cpp#L194)实际启用／共享字节诊断；[host_policy.cpp:66](../../src/application/stage2/gpu_policy.cpp#L66)配置优先级，`process.cpp::run_curve_process`显式转发子进程。
 - [runtime_tune.h:131](../../src/common/stage2/planning/runtime_tune.h#L131)配对资格、246行有限S4候选；`planning.cpp::portable_runtime_select`、`portable_measure`负责运行时与正式tune。`tune_portable.h::hydrate`／`compact_summary`保留实际身份，`portable_model.h::s4_coop_tiles`及`width_prediction.h::region`隔离成本区域。
-- `tools/bench/profile_stage2_tree_trace.py`采集并验证完整曲线，`analyze_stage2_tree_trace.py::analyze`按提交关联树阶段，`tools/test/test_stage2_tree_trace.py`覆盖异步跨界、进程ID隔离及重叠等待并集。
+- `tools/bench/profile_stage2_tree_trace.py`采集并验证完整曲线，`analyze_stage2_tree_trace.py::analyze`按提交关联树阶段，`test/stage2/test_stage2_tree_trace.py`覆盖异步跨界、进程ID隔离及重叠等待并集。
 
 TODO：
 

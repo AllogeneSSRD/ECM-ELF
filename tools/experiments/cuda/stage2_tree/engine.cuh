@@ -1441,7 +1441,7 @@ static bool g_s4_batched_progress = true;
 
 /* THE DEFERRED CARRY CHECK, COUNTED (section 29): how many chunk round-trips skipped the
    probe's per-chunk residual readback, and how many single-readback finishes replaced them.
-   Printed so tools/test can assert the deferral actually happened. */
+   Printed so test can assert the deferral actually happened. */
 static unsigned long long g_defer_chunks = 0, g_defer_finishes = 0, g_defer_slices = 0;
 static unsigned long long g_defer_checked_chunks = 0, g_defer_max_group = 0;
 static double g_carry_group_readback = 0.0, g_carry_chunk_readback = 0.0;
@@ -1586,7 +1586,7 @@ static const bool g_s4_carry_trace = [] {
 static unsigned long long g_carry_output_hash = 1469598103934665603ull, g_carry_output_words = 0;
 static unsigned long long g_pin_raw_waits = 0;
 static double g_pin_raw_wait = 0.0;
-/* counted so tools/test can assert the asynchronous path was TAKEN (section 30): the timing
+/* counted so test can assert the asynchronous path was TAKEN (section 30): the timing
    difference between the blocking and the pinned path is small enough that a run which silently
    fell back to blocking would look like a normal result */
 static unsigned long long g_pin_raw_used = 0, g_pin_out_used = 0, g_pin_fallbacks = 0;
@@ -10451,7 +10451,7 @@ static BatchedRun run_batched(PolyLayer &L, const LadderCtx &C, const Stage2Para
            leaf-for-leaf equal to the host descent on every shape tested (section 53: P=24 at
            D=210 -> differing_leaves=0, mismatching_coefficients=0, and the same factor and hit
            prime as the CPU reference; enforced from section 53 on by test group [9] of
-           tools/test/test_stage2_tree_gpu.ps1), but it has never been run at PRODUCTION shape
+           test/stage2/test_stage2_tree_gpu.ps1), but it has never been run at PRODUCTION shape
            (P=51840, D=570570), and the default must not change on the strength of a 24-leaf
            vector alone.  Turning it on is now a verification exercise, not a bug hunt.
 

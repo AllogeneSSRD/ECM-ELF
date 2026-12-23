@@ -2,7 +2,7 @@
 
 // Shared TOML reader. The supported value types are the scalar and array
 // types used by the generated ECM schema. GUI edits retain untouched source lines.
-#include "../ecm/application/configuration/generated/ecm_toml_schema.h"
+#include "generated/ecm_toml_schema.h"
 #include "io/json.h"
 #include <algorithm>
 #include <array>

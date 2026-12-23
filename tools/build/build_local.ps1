@@ -63,6 +63,7 @@ function Copy-LocalTree([string]$Leaf, [string]$Name, [string]$Destination) {
 function Build-EcmLocalGui {
     Write-Host '== Local GUI v2 =='
     $fields = Get-EcmLocalBuildProfile $hostVc 'NMake Makefiles' ''
+    $fields.source_directory = (Resolve-Path -LiteralPath (Join-Path $repo "src/gui/v2")).Path
     $fields.openssl_root = $OpenSslRoot
     foreach ($name in @('include/openssl/ssl.h','lib/libcrypto.lib','lib/libssl.lib')) {
         $fields["openssl/$name"] = (Get-FileHash -LiteralPath (Join-Path $OpenSslRoot $name)).Hash
@@ -129,10 +130,11 @@ try {
     Copy-LocalFile (Join-Path $components.cpu 'gmp-10.dll') (Join-Path $staging 'gmp-10.dll') $gmpDependency.Hashes['bin/gmp-10.dll']
     Copy-LocalFile (Join-Path $components.gwnum 'gwnum.dll') (Join-Path $staging 'gwnum.dll')
     $assemblyFiles = @('ecm.exe','gmp-10.dll','gwnum.dll') + @(Copy-EcmDiagnosticsPayload $repo $components.cpu $staging)
-    foreach ($name in @('xdna/arithmetic/montgomery.h', 'xdna/stage1/montgomery/worker.py',
-            'xdna/stage1/montgomery/param3_512.py', 'xdna/stage1/montgomery/param3_512.cc')) {
+    $layout = Get-Content -LiteralPath (Join-Path $repo 'config/resource_layout.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($file in $layout.xdna_files) {
+        $name = "$($layout.xdna)/$file"
         Copy-LocalFile (Join-Path $components.cpu $name) (Join-Path $staging $name) `
-            (Get-FileHash -LiteralPath (Join-Path $repo "src/$name")).Hash
+            (Get-FileHash -LiteralPath (Join-Path $repo "src/xdna/$file")).Hash
         $assemblyFiles += $name
     }
     $backendFiles = @()
@@ -154,7 +156,7 @@ try {
         $resourceRoot = Join-Path $repo 'src/opencl/resources'
         foreach ($file in Get-ChildItem -LiteralPath $resourceRoot -File -Recurse) {
             $relative = $file.FullName.Substring($resourceRoot.Length + 1).Replace('\','/')
-            $name = "opencl_resources/$relative"
+            $name = "$($layout.opencl)/$relative"
             Copy-LocalFile (Join-Path $components.opencl $name) (Join-Path $staging $name) `
                 (Get-FileHash -LiteralPath $file.FullName).Hash
             $assemblyFiles += $name
@@ -172,7 +174,7 @@ try {
             Copy-LocalFile (Join-Path $gui $entry.Name) (Join-Path $staging $entry.Name) $entry.Value
             $assemblyFiles += $entry.Name
         }
-        foreach ($name in @('assets','localization')) { $assemblyFiles += @(Copy-LocalTree $gui $name $staging) }
+        foreach ($name in @($layout.gui_assets,$layout.localization)) { $assemblyFiles += @(Copy-LocalTree $gui $name $staging) }
     }
     $assemblyFiles = @($assemblyFiles | ForEach-Object { $_.Replace('\','/') } | Sort-Object -Unique)
 

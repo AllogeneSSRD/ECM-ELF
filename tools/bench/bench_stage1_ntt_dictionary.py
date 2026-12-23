@@ -1,18 +1,19 @@
 """Compare Edwards NTT dictionary builders on the same Stage1 inputs."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
+
 
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import statistics
 import subprocess
-import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 from bench_stage1_naf_windows import monitor_gpu
 from test_stage1_ntt_production import saved_points
 

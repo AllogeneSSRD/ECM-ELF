@@ -778,7 +778,7 @@ python $bench @opt --out "$root/confirm" --phase confirm --sweep "$root/sweep/su
 | 384 | 2,083／2,218／3,200 | 2,321／2,588／1,989 |
 | 512 | 922／1,293／1,870 | 1,340／1,495／1,890 |
 
-PTX 通用模乘在五档都提高吞吐，幅度为 1.42–2.03×。384-bit PTX 专用平方的独立依赖链低于 CIOS，但在完整点算术中启用专用平方再节省约 1.7% 的主循环时间。寄存器、执行依赖和点公式中的算术混合都会影响实测。探针在五档容器每档选四个奇数模数，覆盖满字、接近上界和低有效位宽。边界值和随机数共 245,760 项单步结果对照 Python 大整数，另核对每条长链的抽样结果。可运行 [模算术探针](../../tools/test/opencl_edwards_field_probe.py)。
+PTX 通用模乘在五档都提高吞吐，幅度为 1.42–2.03×。384-bit PTX 专用平方的独立依赖链低于 CIOS，但在完整点算术中启用专用平方再节省约 1.7% 的主循环时间。寄存器、执行依赖和点公式中的算术混合都会影响实测。探针在五档容器每档选四个奇数模数，覆盖满字、接近上界和低有效位宽。边界值和随机数共 245,760 项单步结果对照 Python 大整数，另核对每条长链的抽样结果。可运行 [模算术探针](../../test/backend/opencl/opencl_edwards_field_probe.py)。
 
 ### Edwards 批次
 
@@ -826,7 +826,7 @@ CUDA 吞吐提升按 $T_{\mathrm{OpenCL}}/T_{\mathrm{CUDA}}-1$ 计算。127、19
 
 对比同一矩阵的串行准备，四线程将 CUDA 的 `construction_s` 缩短约 2.6–3.7 倍。1021 bit 档 CUDA 构造从 1.517 秒降至 0.414 秒，整批中位数从 4.527 秒降至 2.991 秒。OpenCL 的构造从 1.515 秒降至 0.410 秒。在独立测试目录没有应用内二进制缓存时，385 bit 的首次 OpenCL `clBuildProgram` 耗时 15.4 秒。CUDA 的同一算术随可执行文件预编译，启动时直接加载。缓存缺失的样本不计入上表。
 
-两端均通过七个满宽度容器的 CPU 末点对拍、因子 1009、限额降窗、超宽拒绝和断点续跑。恢复结果与各自无中断的 save 逐字节一致。 [配对采集脚本](../../tools/bench/bench_edwards_cuda_thread.py) · [正确性脚本](../../tools/test/test_opencl_edwards_stage1.py)
+两端均通过七个满宽度容器的 CPU 末点对拍、因子 1009、限额降窗、超宽拒绝和断点续跑。恢复结果与各自无中断的 save 逐字节一致。 [配对采集脚本](../../tools/bench/bench_edwards_cuda_thread.py) · [正确性脚本](../../test/backend/opencl/test_opencl_edwards_stage1.py)
 
 逐次日志、保存点、遥测和汇总见 `data/experiments/edwards_cuda_thread/`。`bench_stream` 为串行准备，`bench_final` 为四线程准备，`bench_block64` 为组宽补测。GPU 运行仅使用 GPU1。
 
@@ -1327,7 +1327,7 @@ Prime95 列取原生日志的 Stage1 墙钟时间。ECM-ELF 列取进程启动�
 
 ### 八路 IFMA 的模乘、平方与归约
 
-Ryzen AI 9 HX 370，Windows，固定逻辑 CPU 1，沿用 4.0 GHz 设置，未独立采样频率及功耗。MSVC 14.51.36231 与本机 GMP Zen3。以下微基准以一条向量指令的八个 lane 对应八条曲线，时间为每批一次模运算。阶段探针从共享 IFMA 源码生成带计时点的副本，另计无计时点的原生函数。插桩会改变指令调度，分段值只用于定位热点。探针先将输出与原生函数逐 limb 对拍。复现入口见 [IFMA 分段探针构建脚本](../../tools/build/test/build_cpu_stage1_ifma_phases.ps1)。
+Ryzen AI 9 HX 370，Windows，固定逻辑 CPU 1，沿用 4.0 GHz 设置，未独立采样频率及功耗。MSVC 14.51.36231 与本机 GMP Zen3。以下微基准以一条向量指令的八个 lane 对应八条曲线，时间为每批一次模运算。阶段探针从共享 IFMA 源码生成带计时点的副本，另计无计时点的原生函数。插桩会改变指令调度，分段值只用于定位热点。探针先将输出与原生函数逐 limb 对拍。复现入口见 [IFMA 分段探针构建脚本](../../test/build/native/build_cpu_stage1_ifma_phases.ps1)。
 
 0.62.12 的梅森折叠路径在 1K 档对归约尾部更敏感，8K 档已主要受乘积累加限制。平方的三角形翻倍、对角项和进位在同一个循环内完成。一般奇数模数走 CIOS，内层乘积与消元融合，标记结果记录融合段总耗时。该路径的平方仍走 CIOS 通用乘法。
 
@@ -1409,7 +1409,7 @@ Ryzen AI 9 HX 370，Windows，单 worker，以进程亲和性固定逻辑 CPU 1�
 
 在 M61、M127 上另以补测 Prime95 的原 B1=B2=5,000,000 各运行三次 Edwards。0.62.6 完整进程墙钟中位数为 1.217、1.310 秒，包含启动、曲线构造、Stage1 和 save。Prime95 的原生 Stage1 为 20.062、22.629 秒，FFT 均为 Barrett FMA3／32。用这两个较宽的 ECM-ELF 计时分别相除，得到约 16.5、17.3 倍。两边使用各自的 sigma 和点乘调度。这个比值适用于这两个小模数的实测条件。
 
-0.62.7 的独立 [算术回归](../../tools/test/cpu_stage1_field_check.cpp) 核对了 18 档 2–10240 位的 14,400 次标量模运算，以及 106496–262139 位四档的八路 IFMA 模乘与平方。标量对拍覆盖模加、模减、模乘、平方、原位输出及跨 limb 的进借位。证据见 `data/experiments/stage1_cpu_0627/field_check.log`。M127 的 Edwards 标量、Edwards 八路 IFMA 和 Montgomery 标量均在 0.62.5 写入中断检查点，再由 0.62.6 恢复，save 与不中断运行逐条一致。证据见 `data/experiments/stage1_cpu_0625/verify_resume_r3/`。
+0.62.7 的独立 [算术回归](../../test/backend/cpu/cpu_stage1_field_check.cpp) 核对了 18 档 2–10240 位的 14,400 次标量模运算，以及 106496–262139 位四档的八路 IFMA 模乘与平方。标量对拍覆盖模加、模减、模乘、平方、原位输出及跨 limb 的进借位。证据见 `data/experiments/stage1_cpu_0627/field_check.log`。M127 的 Edwards 标量、Edwards 八路 IFMA 和 Montgomery 标量均在 0.62.5 写入中断检查点，再由 0.62.6 恢复，save 与不中断运行逐条一致。证据见 `data/experiments/stage1_cpu_0625/verify_resume_r3/`。
 
 ### CPU 加权 NTT 算术探针
 
@@ -1517,7 +1517,7 @@ python tools/bench/plot_stage1_naf_windows.py `
 
 当前 CPU 任务只分配一份序列。w12、B1=11e6／44e6／260e6 时，`int16_t` 稠密序列为 30.27／121.07／715.45 MiB，打包位图为 3.78／15.13／89.43 MiB。相同 Ryzen 逻辑核上各测三次，稠密／打包准备中位数为 0.115／0.113、0.455／0.451、3.496／3.278 秒。最大 B1 的试验与编译并行，耗时波动较大。另用 w8 在 M1279（B1=40000）和 M8191（B1=5000）各测五次完整算术，GMP 和 IFMA 的打包与稠密末点一致，耗时中位数变化在 ±0.5% 内。原始结果位于 `data/experiments/cpu_naf_reuse_direct/bench.csv`。生产选择与内存预算见 [Stage1 架构](../architecture/STAGE1.md#cpu-模算术与点运算)。
 
-用 0.63.1 的 sm89 三容器验证构建在 M8191 上跑固定 sigma 的 16 曲线队列。B1=100 时，`naf_memory_mb = 16` 将 CPU IFMA 从两路 worker、w12 调整为一路 worker、w9，`naf_memory_mb = 1` 将 RTX 4060 Laptop 的 CGBN 从 w12 调整为 w5。两条路径均完成原批量，与 GMP 及独立整数梯对拍一致。B1=10000 的单曲线验证覆盖了降级后的安全停止、内存不足时保留队列和检查点，以及解除限制后按已存窗口继续计算。见 [验收脚本](../../tools/test/test_edwards_naf_memory.py) 与 `data/experiments/edwards_naf_config_final/`。
+用 0.63.1 的 sm89 三容器验证构建在 M8191 上跑固定 sigma 的 16 曲线队列。B1=100 时，`naf_memory_mb = 16` 将 CPU IFMA 从两路 worker、w12 调整为一路 worker、w9，`naf_memory_mb = 1` 将 RTX 4060 Laptop 的 CGBN 从 w12 调整为 w5。两条路径均完成原批量，与 GMP 及独立整数梯对拍一致。B1=10000 的单曲线验证覆盖了降级后的安全停止、内存不足时保留队列和检查点，以及解除限制后按已存窗口继续计算。见 [验收脚本](../../test/stage1/test_edwards_naf_memory.py) 与 `data/experiments/edwards_naf_config_final/`。
 
 ### 长任务的窗口选择
 

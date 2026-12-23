@@ -4,13 +4,13 @@
 
 ## 构建和正确性
 
-使用 `tools/build/test/build_edwards_gpu_workers.ps1 -Stage stage2 -Build <候选目录> -SplitCompile 1` 构建生产引擎，再用 `build_stage2_relocation_probe.ps1 -Build <候选目录>/stage2` 链接同一引擎对象。正式构建入口和依赖签名与本地构建共用，不能以开发原型代替生产候选。
+使用 `test/build/native/build_edwards_gpu_workers.ps1 -Stage stage2 -Build <候选目录> -SplitCompile 1` 构建生产引擎，再用 `build_stage2_relocation_probe.ps1 -Build <候选目录>/stage2` 链接同一引擎对象。正式构建入口和依赖签名与本地构建共用，不能以开发原型代替生产候选。
 
-- `tools/test/test_stage2_original_tree.py --exe <候选EXE> --output data/experiments/<G树门禁> --device 1`：48组独立GMP根/节点、多项式故障注入；普通M127和其8255-bit合法承载分别验证保留/均衡两种运行策略，带258叶尾批的独立密集请求枚举、实际请求及S4路由有序签名。
-- `tools/test/test_edwards_stage2_relocation.py --exe <候选EXE> --probe <同对象API探针> --output data/experiments/<Edwards门禁> --wide-reference <既有精确输入计划>`：复用完整Edwards因子、普通/承载和非单位门禁，含gcd=N与baby零。该门禁需要已有的数学反例证据及输入计划；它也检查共享内核对可选relocation的兼容性，计时矩阵仍全部关闭relocation。
-- `tools/test/test_stage2_ntt_memory.py` 和 `test_stage2_s4_memory.py` 各以 `--output <新目录>` 运行CPU模型验证。前者将生产arena替换成不调用GPU的数组分配账本；Graph禁用且对象句柄不在此模型范围。后者验证真实S4分配语句、完整请求程序及错误模型的拒绝。
+- `test/stage2/test_stage2_original_tree.py --exe <候选EXE> --output data/experiments/<G树门禁> --device 1`：48组独立GMP根/节点、多项式故障注入；普通M127和其8255-bit合法承载分别验证保留/均衡两种运行策略，带258叶尾批的独立密集请求枚举、实际请求及S4路由有序签名。
+- `test/stage2/test_edwards_stage2_relocation.py --exe <候选EXE> --probe <同对象API探针> --output data/experiments/<Edwards门禁> --wide-reference <既有精确输入计划>`：复用完整Edwards因子、普通/承载和非单位门禁，含gcd=N与baby零。该门禁需要已有的数学反例证据及输入计划；它也检查共享内核对可选relocation的兼容性，计时矩阵仍全部关闭relocation。
+- `test/stage2/test_stage2_ntt_memory.py` 和 `test_stage2_s4_memory.py` 各以 `--output <新目录>` 运行CPU模型验证。前者将生产arena替换成不调用GPU的数组分配账本；Graph禁用且对象句柄不在此模型范围。后者验证真实S4分配语句、完整请求程序及错误模型的拒绝。
 
-`build_stage2_giant_point_probe.ps1` 与 `tools/test/stage2_giant_point_probe.cu` 用于选择阶段的短反馈。探针参数为 `nw 模板容量 点数 chain点数 CUDA线程块 轮换缓冲区 设备`。直接提取生产模乘/xADD，以独立八乘法GMP公式比较所有chain末点和首末chain全部坐标；一次预热后取三次CUDA event内核均值，不含GMP检查。它不是完整曲线性能测试。测试架构以sm89为默认，实际设备须显式指定。
+`build_stage2_giant_point_probe.ps1` 与 `test/stage2/stage2_giant_point_probe.cu` 用于选择阶段的短反馈。探针参数为 `nw 模板容量 点数 chain点数 CUDA线程块 轮换缓冲区 设备`。直接提取生产模乘/xADD，以独立八乘法GMP公式比较所有chain末点和首末chain全部坐标；一次预热后取三次CUDA event内核均值，不含GMP检查。它不是完整曲线性能测试。测试架构以sm89为默认，实际设备须显式指定。
 
 ## 冻结和运行
 
@@ -26,6 +26,6 @@
 
 ## 审计和图表
 
-`tools/test/check_stage2_original_path.py --study <目录> --output <新审计JSON>` 独立核对声明的调用（六格、两档补齐、三次正式重复时共56次）、全部原始文件哈希、输入/版本/几何/实际B2、计时守恒、因子整除、相同B2跨构建完整叶一致、Gamma唯一覆盖以及NTT长度表和重复工作量。`--partial` 仅检查已入账调用，输出不能作为完成证明。
+`test/stage2/check_stage2_original_path.py --study <目录> --output <新审计JSON>` 独立核对声明的调用（六格、两档补齐、三次正式重复时共56次）、全部原始文件哈希、输入/版本/几何/实际B2、计时守恒、因子整除、相同B2跨构建完整叶一致、Gamma唯一覆盖以及NTT长度表和重复工作量。`--partial` 仅检查已入账调用，输出不能作为完成证明。
 
 `plot_stage2_original_path.py --study <目录> --audit <完成审计> --output data/benchmarks/<新目录> --figures data/figures/<新目录>` 使用Matplotlib生成NF、因子和显式B2补齐三组PNG/SVG，另写统计JSON、计时CSV和逐长度NTT计数CSV。只从匹配的完成审计绘图；中位数和min/max按正式样本计算，预热保留但不入统计。图不把增加B2的实验与原覆盖的加速混为一类。

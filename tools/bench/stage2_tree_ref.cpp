@@ -101,7 +101,7 @@
  *   stage2:           the machine-readable summary line (last, as in stage2_ref.exe)
  *
  * Machine-readable summary line (same field names as stage2_ref.exe, plus the new
- * operand_bits=; parsed by tools/test/test_stage2_tree_ref.ps1):
+ * operand_bits=; parsed by test/stage2/test_stage2_tree_ref.ps1):
  *   stage2: algorithm=tree curves=1 hits=1 bad_factors=0 factors=59649589127497217
  *           hit_primes=114713 elapsed=0.12 operand_bits=12345678
  * ------------------------------------------------------------------------- */

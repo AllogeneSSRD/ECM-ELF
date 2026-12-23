@@ -4,24 +4,26 @@ Use continuous worktodo queues so queue-aware search and preparation reuse are
 active. Report the final profile's best admitted repeated mean, with its actual
 sample count. Replayed Stage1 points do not add independent ECM coverage.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+
 import argparse
 import ctypes
 from ctypes import wintypes
 from collections import defaultdict
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import statistics as st
 import subprocess
-import sys
 import time
 
 from bench_stage2_version import ROOT, load, write, stamp, validate, check_gpu_processes, shape_records
 from bench_stage2_n_scaling import Monitor, fields, number
 from result_format import normalize_result
-sys.path.insert(0,str(ROOT/'tools/test'))
+
 from check_stage2_version import audit as audit_baseline
 from stage2_tune_tables import summaries
 import tomllib

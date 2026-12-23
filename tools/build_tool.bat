@@ -5,7 +5,7 @@ rem
 rem   usage:  tools\build_tool.bat <tool.cpp> [extra .cpp ...]
 rem
 rem   The tool source may be given as a path (tools\diag\limb_canary.cpp) or just
-rem   a name -- a bare name is looked up in tools\diag, tools\bench, tools\test.
+rem   a name -- a bare name is looked up in tools\diag, tools\bench, test.
 rem   The executable lands in build_vs18\tools\<name>.exe so the source tree stays
 rem   clean.  Set DEFS=/DXXX to add compile definitions.
 rem
@@ -25,7 +25,7 @@ set ROOT=%CD%
 
 set TOOL=%~1
 if not exist "%TOOL%" (
-    for %%D in (tools\diag tools\bench tools\test) do (
+    for %%D in (tools\diag tools\bench test) do (
         if exist "%%D\%~1" set TOOL=%%D\%~1
     )
 )

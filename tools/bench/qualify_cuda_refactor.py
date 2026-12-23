@@ -5,6 +5,10 @@ environment, and Stage1 save / Stage2 result contracts. $RUN and $CONFIG expand
 to collector-owned fresh paths. Timings include all samples, including slow
 ones. --resume --pairs N adds pairs without replacing the original evidence.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/backend/cuda'))
+
 import argparse
 import ctypes
 import csv
@@ -14,18 +18,16 @@ import io
 import json
 import os
 import platform
-from pathlib import Path
 import random
 import re
 import shutil
 import statistics
 import subprocess
-import sys
 import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT/'tools/test'))
+
 from test_cuda_p3_runtime import stable
 from bench_edwards_gpu_stage1 import validate, reference
 from bench_stage2_n_scaling import Monitor, fields
@@ -69,8 +71,8 @@ def main():
     prerequisites = {str(Path(path).resolve()):sha(path) for path in plan['prerequisites']}
     assert prerequisites and all(load(path)['complete'] for path in prerequisites), 'correctness/build gate incomplete'
     helper_paths = [ROOT/path for path in ('tools/bench/bench_edwards_gpu_stage1.py',
-        'tools/bench/bench_stage2_n_scaling.py','tools/test/test_cuda_p3_runtime.py',
-        'tools/test/test_edwards_gpu_pipeline.py','tools/stat/suyama_mont_ref.py','tools/ecm_report/result_format.py')]
+        'tools/bench/bench_stage2_n_scaling.py','test/backend/cuda/test_cuda_p3_runtime.py',
+        'test/stage1/test_edwards_gpu_pipeline.py','tools/stat/suyama_mont_ref.py','tools/ecm_report/result_format.py')]
     helpers = {str(path):sha(path) for path in helper_paths}
     out = a.output.resolve()
     if a.resume:

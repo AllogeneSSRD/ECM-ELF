@@ -4,7 +4,7 @@
 
 ## 独立探针
 
-- 构建：`tools/build/test/build_stage2_pack_zero_probe.ps1 -Build <独立目录> -Arch sm_89`。
+- 构建：`test/build/native/build_stage2_pack_zero_probe.ps1 -Build <独立目录> -Arch sm_89`。
 - `<exe> <device> --check`：GMP位提取oracle检查全部输出及guard，正常663项、38,030,604 words、bad0；另检查1,048,576个快速商余数。原pack与新pack均验证。
 - `<exe> <device> --fault`：仅翻转融合结果的一个尾部digit，必须bad1、退出3。
 - `<exe> <device> --bench <bits> <P> <batch> <path> <repeats> <iterations>`：path0/1/2为contiguous/gather/reverse；交错两路径，以设备事件计每操作数准备时间，完整数组结果须一致。
@@ -42,4 +42,4 @@ case可含`environment`对象，对两侧共同设置严格0/1的`NTT_SHORT_GRAP
 
 配置键为`stage2_pack_zero`，CLI为`--pack-zero 0|1`，完整默认值和覆盖规则见[TOML 参考](../../docs/ECM_TOML_REFERENCE.zh-CN.md#stage2_pack_zero)。
 
-`tools/test/test_stage2_pack_zero_config.py --exe <新生产exe> --save <M503的318-bit余因子save> --device 1 --output data/experiments/<新目录>`使用B1=20、sigma26有效save，检查默认值、共享/worker INI、环境、CLI、旧cprof隐式关闭和非法输入。有效项执行完整曲线，核对设置实际传入曲线子进程并通过GMP与完成回执；非法项须在曲线前拒绝。此项验证不加入性能矩阵。
+`test/stage2/test_stage2_pack_zero_config.py --exe <新生产exe> --save <M503的318-bit余因子save> --device 1 --output data/experiments/<新目录>`使用B1=20、sigma26有效save，检查默认值、共享/worker INI、环境、CLI、旧cprof隐式关闭和非法输入。有效项执行完整曲线，核对设置实际传入曲线子进程并通过GMP与完成回执；非法项须在曲线前拒绝。此项验证不加入性能矩阵。

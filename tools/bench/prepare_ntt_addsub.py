@@ -15,14 +15,14 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args();out=a.output.resolve()
     if out.exists():raise ValueError('use a fresh output directory')
-    files=['tools/test/ntt_outer_v_probe.cu','tools/test/ntt_outer_fixture.cuh',
+    files=['test/stage1/ntt_outer_v_probe.cu','test/stage1/ntt_outer_fixture.cuh',
            'tools/experiments/cuda/ntt_variants/engine.cuh','tools/experiments/cuda/ntt_variants/ntt_coop_outer.cuh',
            'tools/experiments/cuda/ntt_variants/ntt_goldilocks_reduce.cuh','tools/experiments/cuda/ntt_variants/ntt_goldilocks_ptx.cuh',
            'tools/experiments/cuda/ntt_variants/ntt_carry_partial.cuh','tools/experiments/cuda/ntt_variants/ntt_goldilocks_addsub.cuh',
            'tools/build/dev/build_ntt_outer_v_probe.ps1']
     files += ['tools/experiments/cuda/ntt_variants/carry_reference.cuh',
               'tools/experiments/cuda/ntt_variants/carry_cone.cuh',
-              'tools/test/ntt_outer_fixture.cuh',
+              'test/stage1/ntt_outer_fixture.cuh',
               'src/cuda/ntt/parameters.h','src/cuda/ntt/launch.h',
               'src/cuda/runtime/launch.h','tools/build/internal/cuda_build_state.ps1']
     original={n:sha(ROOT/n) for n in files};edits={}
@@ -36,7 +36,7 @@ def main():
                 # Native development aliases now have the identical compile-time selection.
                 if not all(new in raw for _,new in changes[1:]):raise ValueError('unexpected native aliases')
                 changes=[]
-        if name=='tools/test/ntt_outer_v_probe.cu':
+        if name=='test/stage1/ntt_outer_v_probe.cu':
             changes=[(b'for(int mask:{0,1,3,2,1,2,0,3,2,3,1,0,3,0,2,1})',b'for(int mask:{0,0,0,0,0,0,0,0})'),
                 (b'    int device=argc>1 ? std::atoi(argv[1]) : 1;CK(cudaSetDevice(device));',
                  b'    int device=argc>1 ? std::atoi(argv[1]) : 1;CK(cudaSetDevice(device));\n    std::printf("ntt_addsub_mask: value=%d\\n",NTT_GL_ADD_SUB_MASK);')]

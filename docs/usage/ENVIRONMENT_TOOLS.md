@@ -14,7 +14,7 @@
 | `ProgramData` | Windows 提供的共享应用数据路径。NVIDIA GPU 选择诊断脚本从中定位 NVIDIA 安装数据。 | 使用系统提供的值。 [NVIDIA GPU 选择诊断](../../tools/diag/repair_npcf_gpu_selection.ps1) |
 | `VSCMD_ARG_TGT_ARCH` | GWNUM 本机构建脚本要求其值为 `x64`，并检查 `cl.exe`、`nmake.exe`。由 Visual Studio x64 Native Tools Command Prompt 或 x64 Developer PowerShell 设置。 | 脚本报错。上游需要汇编时还应能从 `PATH` 找到 `UASM64`。 |
 
-[CUDA 工具链解析](../../tools/build/internal/cuda_toolchain.ps1) · [GMP 依赖解析](../../tools/build/internal/gmp_dependency.ps1) · [根 CMake](../../CMakeLists.txt) · [桌面 OpenCL 构建](../../tools/build/build_opencl_local.bat) · [OpenCL Stage2 构建](../../tools/build/test/build_opencl_stage2_ntt.ps1) · [GWNUM 构建](../../tools/build/build_gwnum_local.ps1)
+[CUDA 工具链解析](../../tools/build/internal/cuda_toolchain.ps1) · [GMP 依赖解析](../../tools/build/internal/gmp_dependency.ps1) · [根 CMake](../../CMakeLists.txt) · [桌面 OpenCL 构建](../../tools/build/build_opencl_local.bat) · [OpenCL Stage2 构建](../../tools/build/internal/build_opencl_stage2_ntt.ps1) · [GWNUM 构建](../../tools/build/build_gwnum_local.ps1)
 
 例如，使用其他目录中的 CUDA 13.3 工具链运行本机构建。
 
@@ -30,22 +30,22 @@ Remove-Item Env:\CUDA_PATH_V13_3
 | --- | --- | --- |
 | `ECM_DB` | `tools/ecm_report` 的导入、绘图及查询脚本共用的 SQLite 路径。 | 默认是这些脚本旁的 `ecm_progress.db`。按次设置可直接传 `--db`，该参数优先。 [ECM 报告工具](../../tools/ecm_report/) |
 | `PORT` | 直接启动 `tools/log_parser/app.py` 时传给 Flask 的监听端口。 | 默认 `9500`；使用十进制端口号。 [日志解析器](../../tools/log_parser/app.py) |
-| `PLAYWRIGHT_MODULE` | GUI v2 Chromium 资源测试与宠物图集渲染 `require()` 的模块名或绝对路径。 | 默认 `playwright`。 [GUI v2 测试](../../tools/test/gui_v2/) · [图集渲染](../../tools/gen/render_gui_v2_pet.cjs) |
+| `PLAYWRIGHT_MODULE` | GUI v2 Chromium 资源测试与宠物图集渲染 `require()` 的模块名或绝对路径。 | 默认 `playwright`。 [GUI v2 测试](../../test/gui/v2/) · [图集渲染](../../tools/gen/render_gui_v2_pet.cjs) |
 | `MPLCONFIGDIR` | OpenCL Stage2 绘图脚本传给 Matplotlib 的配置和缓存目录。 | 默认使用报告目录下的 `matplotlib`。 [CUDA 对照报告](../../tools/bench/report_opencl_cuda_stage2.py) · [OpenCL 演进报告](../../tools/bench/report_opencl_stage2_evolution.py) |
-| `CUDA_PATH_V13_3` | 发布运行测试 `test_release_runtime.py` 和架构切换测试 `test_release_switching.py` 使用此目录下 `bin/cuobjdump.exe`。 | 默认查找标准 CUDA 13.3 安装目录；前一个测试还支持 `--inspector`。 [运行测试](../../tools/test/test_release_runtime.py) · [切换测试](../../tools/test/test_release_switching.py) |
-| `ECM_PRAC_REG_TARGET` | CUDA PRAC 对拍脚本的 `--registers` 缺省值，也会传给被测程序。 | 默认 `0`；可用 `0`、`128`、`168`、`255`，仍需满足脚本对位宽、TPI 和公式变体的组合约束。 [PRAC 对拍](../../tools/test/test_cuda_prac.py) |
-| `ECM_OPENCL_POINTS` | OpenCL 验证脚本检测到非空覆盖值时，跳过针对 NVIDIA 自动选型的 tune 表断言。 | 默认未设置；验证自动选型时清除该变量。 [OpenCL worker 验证](../../tools/test/check_opencl_stage2_worker.py) |
+| `CUDA_PATH_V13_3` | 发布运行测试 `test_release_runtime.py` 和架构切换测试 `test_release_switching.py` 使用此目录下 `bin/cuobjdump.exe`。 | 默认查找标准 CUDA 13.3 安装目录；前一个测试还支持 `--inspector`。 [运行测试](../../test/packaging/test_release_runtime.py) · [切换测试](../../test/packaging/test_release_switching.py) |
+| `ECM_PRAC_REG_TARGET` | CUDA PRAC 对拍脚本的 `--registers` 缺省值，也会传给被测程序。 | 默认 `0`；可用 `0`、`128`、`168`、`255`，仍需满足脚本对位宽、TPI 和公式变体的组合约束。 [PRAC 对拍](../../test/backend/cuda/test_cuda_prac.py) |
+| `ECM_OPENCL_POINTS` | OpenCL 验证脚本检测到非空覆盖值时，跳过针对 NVIDIA 自动选型的 tune 表断言。 | 默认未设置；验证自动选型时清除该变量。 [OpenCL worker 验证](../../test/backend/opencl/check_opencl_stage2_worker.py) |
 | `RYZEN_AI_INSTALLATION_PATH` | 随附 Ryzen AI 独立 quicktest 用此 SDK 根目录寻找 ONNX 模型和 Phoenix 装载文件。 | 必须由 SDK 环境提供。NPU 检测脚本只报告 `XLNX_VART_FIRMWARE`、`VAIP_DRIVERS_PATH`、`VART_FIRMWARE`、`XRT_PATH` 等 SDK 变量。 [Quicktest](../../tools/RyzenAI/quicktest/quicktest.py) · [NPU 环境检测](../../tools/RyzenAI/NPUtest.py) |
 
 `PROCESSOR_IDENTIFIER` 由系统提供，CPU Stage2 基准将其写入元数据。`PATH`、`TEMP`、`ProgramFiles`、`SystemRoot`、`WINDIR`、`ComSpec` 和 `PSModulePath` 由系统或终端提供给工具查找可执行文件、库、临时目录及 PowerShell 模块。Android 的 Gradle 包装器沿用 `JAVA_HOME`、`JAVA_OPTS`、`GRADLE_OPTS` 的标准行为；仓库的 Android GMP 路径通过 `ecm.android.gmp.root` Gradle 属性传入。 [CPU Stage2 基准](../../tools/bench/bench_edwards_cpu_stage2.py) · [Android 构建配置](../../Android/ECM/app/build.gradle.kts)
 
 ### 基准与测试如何传递变量
 
-基准脚本通常把 `ECM_*`、`NTT_*`、`CUDA_*` 写入子进程环境，经由命令行参数或实验用例设定对照组。有些脚本先剔除继承变量，再为每个样本设置实验值。以脚本的 `--help`、用例和运行目录中记录的命令为准。发布运行验证会自行设置 `CUDA_FORCE_PTX_JIT`、`CUDA_DISABLE_PTX_JIT`、`CUDA_MODULE_LOADING`、`CUDA_CACHE_PATH`、`CUDA_CACHE_MAXSIZE`，并在采集 CUPTI 时设置 `CUDA_INJECTION64_PATH` 和 `ECM_JIT_TRACE_DIR`。后者由测试观察 DLL 读取，指定已创建的追踪输出目录。 [发布运行验证](../../tools/test/test_release_runtime.py) · [CUPTI 观察 DLL](../../tools/test/cuda_jit_trace.cpp)
+基准脚本通常把 `ECM_*`、`NTT_*`、`CUDA_*` 写入子进程环境，经由命令行参数或实验用例设定对照组。有些脚本先剔除继承变量，再为每个样本设置实验值。以脚本的 `--help`、用例和运行目录中记录的命令为准。发布运行验证会自行设置 `CUDA_FORCE_PTX_JIT`、`CUDA_DISABLE_PTX_JIT`、`CUDA_MODULE_LOADING`、`CUDA_CACHE_PATH`、`CUDA_CACHE_MAXSIZE`，并在采集 CUPTI 时设置 `CUDA_INJECTION64_PATH` 和 `ECM_JIT_TRACE_DIR`。后者由测试观察 DLL 读取，指定已创建的追踪输出目录。 [发布运行验证](../../test/packaging/test_release_runtime.py) · [CUPTI 观察 DLL](../../test/backend/cuda/cuda_jit_trace.cpp)
 
-旧 OpenCL workgroup 基准仍写入 `ECM_DISABLE_MONT_WG`、`ECM_PROFILE_OPS` 和 `ECM_BENCH_CSV`，当前构建对这三项已无读取点。算子计数使用 worker 的 `--profile-ops`，独立算子基准的 CSV 路径使用 `--csv`。 [旧 workgroup 基准](../../tools/bench/bench_wg_scaling.ps1) · [worker CLI](../../src/io/cli.cpp) · [独立算子基准](../../tools/bench/opencl_ecm_addsub_bench.cpp)
+旧 OpenCL workgroup 基准仍写入 `ECM_DISABLE_MONT_WG`、`ECM_PROFILE_OPS` 和 `ECM_BENCH_CSV`，当前构建对这三项已无读取点。算子计数使用 worker 的 `--profile-ops`，独立算子基准的 CSV 路径使用 `--csv`。 [旧 workgroup 基准](../../tools/bench/bench_wg_scaling.ps1) · [worker CLI](../../src/application/stage1/arguments.cpp) · [独立算子基准](../../tools/bench/opencl_ecm_addsub_bench.cpp)
 
-测试夹具自行设置 `ECM_LAYOUT_FIXTURE`、`ECM_LAYOUT_ENTRY`（构建目录夹具）、`ECM_TEST_PROTOCOL_PROBE`（GUI 假 worker 探针路径）、`ECM_DIAG_GP_COUNTER`、`ECM_DIAG_HOST_COUNTER`、`ECM_DIAG_HOST_MODE`（依赖诊断夹具）以及 `ECM_TEST_GP_COUNTER`、`ECM_TEST_GP_MODE`、`ECM_TEST_BAD_CURVE_FIRST`（群阶回退夹具）。直接运行上层测试脚本即可；脚本负责建立输入和子进程环境。 `GUI_V2_NO_PAUSE` 和 `PAUSE_AT_END` 也属于包装器内部状态，对应命令行 `--no-pause` 和 `--pause`。 [构建目录测试](../../tools/test/test_stage1_layout_cache.py) · [GUI 启动测试](../../tools/test/gui_v2/test_startup_dispatch.py) · [依赖诊断夹具](../../tools/test/diagnostics_probe.cpp) · [群阶回退夹具](../../tools/test/go_fallback_fixture.cpp)
+测试夹具自行设置 `ECM_LAYOUT_FIXTURE`、`ECM_LAYOUT_ENTRY`（构建目录夹具）、`ECM_TEST_PROTOCOL_PROBE`（GUI 假 worker 探针路径）、`ECM_DIAG_GP_COUNTER`、`ECM_DIAG_HOST_COUNTER`、`ECM_DIAG_HOST_MODE`（依赖诊断夹具）以及 `ECM_TEST_GP_COUNTER`、`ECM_TEST_GP_MODE`、`ECM_TEST_BAD_CURVE_FIRST`（群阶回退夹具）。直接运行上层测试脚本即可；脚本负责建立输入和子进程环境。 `GUI_V2_NO_PAUSE` 和 `PAUSE_AT_END` 也属于包装器内部状态，对应命令行 `--no-pause` 和 `--pause`。 [构建目录测试](../../test/stage1/test_stage1_layout_cache.py) · [GUI 启动测试](../../test/gui/v2/test_startup_dispatch.py) · [依赖诊断夹具](../../test/diagnostics/diagnostics_probe.cpp) · [群阶回退夹具](../../test/diagnostics/go_fallback_fixture.cpp)
 
 ## 独立性能探针
 
@@ -56,14 +56,14 @@ Remove-Item Env:\CUDA_PATH_V13_3
 | `ED_SOA_S_OVERRIDE` | 用十进制整数替换 Edwards IFMA 基准的主循环标量。诊断时可用小标量追踪点公式。 |
 | `ED_SOA_DEBUG` | 变量存在时在 `verify` 模式打印第一条 Edwards 曲线的详细对拍。清除变量恢复常规输出。 |
 | `IFMA_NOTail` | 变量存在时，Montgomery IFMA 独立探针返回归约收尾前的 limb，用来分离收尾开销。清除变量恢复完整算术。 |
-| `NTT_V_DENSE_BAD` | 变量存在时，独立 outer V 测试在指定 dense 掩码下破坏探针结果，供负测试验证。 [outer V 探针](../../tools/test/ntt_outer_v_probe.cu) |
+| `NTT_V_DENSE_BAD` | 变量存在时，独立 outer V 测试在指定 dense 掩码下破坏探针结果，供负测试验证。 [outer V 探针](../../test/stage1/ntt_outer_v_probe.cu) |
 | `S2_NCU_TARGET` | 部分冻结源码会编入 Nsight Compute 采样钩子。默认不启动捕获；设成 `n27_tile_forward`、`n27_outer_m7_forward`、`n27_outer_m8_forward` 或 `n11_b990_tile_forward`（也可用 `_inverse` 后缀）捕获首个匹配区间。 [Stage2 Nsight 采集脚本](../../tools/bench/profile_stage2_ntt_ncu.py) · [采集钩子](../../tools/experiments/cuda/stage2_tree/stage2_ntt_profile_range.cuh) |
 
 [Edwards IFMA 探针](../../tools/bench/simd_edwards_bench.cpp) · [Montgomery IFMA 探针](../../tools/bench/simd_mont_notail.cpp)
 
 ### 实验 Stage2 和 NTT 引擎
 
-`build_stage2_dev.ps1` 的实验引擎和 `tools/experiments/cuda` 的独立探针各自解析 `NTT_*`，同名变量的缺省值、边界和执行效果以编译进去的读取点为准。对照试验建议从环境覆盖最少的终端启动，使用 benchmark/test 驱动成对设置变量。例如，`test_stage2_tree_gpu.ps1` 成组设置 carry、读回、分块和故障注入，用退出码和参考结果检查路径；`bench_stage2_reduce_ab.ps1` 成组切换归约路径。大多数布尔变量按整数解析，可用 `0`/`1`；少数跟踪开关检查变量是否存在，需要清除变量才能关闭。 [开发构建](../../tools/build/build_stage2_dev.ps1) · [树引擎对拍](../../tools/test/test_stage2_tree_gpu.ps1) · [归约 A/B](../../tools/bench/bench_stage2_reduce_ab.ps1)
+`build_stage2_dev.ps1` 的实验引擎和 `tools/experiments/cuda` 的独立探针各自解析 `NTT_*`，同名变量的缺省值、边界和执行效果以编译进去的读取点为准。对照试验建议从环境覆盖最少的终端启动，使用 benchmark/test 驱动成对设置变量。例如，`test_stage2_tree_gpu.ps1` 成组设置 carry、读回、分块和故障注入，用退出码和参考结果检查路径；`bench_stage2_reduce_ab.ps1` 成组切换归约路径。大多数布尔变量按整数解析，可用 `0`/`1`；少数跟踪开关检查变量是否存在，需要清除变量才能关闭。 [开发构建](../../tools/build/build_stage2_dev.ps1) · [树引擎对拍](../../test/stage2/test_stage2_tree_gpu.ps1) · [归约 A/B](../../tools/bench/bench_stage2_reduce_ab.ps1)
 
 | 实验 | 变量和用法 |
 | --- | --- |

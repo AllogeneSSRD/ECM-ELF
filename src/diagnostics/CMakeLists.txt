@@ -47,7 +47,7 @@ else()
         DEPENDS ecm_diagnostics_host
         VERBATIM)
 endif()
-add_executable(ecm_diagnostics_probe EXCLUDE_FROM_ALL "${ECM_DIAGNOSTICS_REPO}/tools/test/diagnostics_probe.cpp"
+add_executable(ecm_diagnostics_probe EXCLUDE_FROM_ALL "${ECM_DIAGNOSTICS_REPO}/test/diagnostics/diagnostics_probe.cpp"
     ../common/group_order/backends.cpp ../common/group_order/group_order.cpp)
 target_compile_features(ecm_diagnostics_probe PRIVATE cxx_std_17)
 target_compile_definitions(ecm_diagnostics_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

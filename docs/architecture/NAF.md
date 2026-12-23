@@ -8,7 +8,7 @@ ECM-ELF 对 Edwards 构造同一个整数标量 $s=48\operatorname{lcm}(1,\ldots
 
 给定宽度 $w$，非零数字 $d_i$ 为满足 $|d_i|<2^{w-1}$ 的奇数，标量值为 $s=\sum_i d_i2^i$。标准窗口编码从低位处理。当前剩余值为奇数时，取模 $2^w$ 的有符号代表，减掉该数字，再除以 2。这个代表的选择使接下来的 $w-1$ 列为零。实际执行从高列向低列扫描，初始点为恒等点，每列先做 $R\gets[2]R$，若 $d_i\ne0$ 再做 $R\gets R+[d_i]P$。例如 $31=2^5-1$，w3 的从高到低数字为 `1,0,0,0,0,-1`，依次得到 $P,2P,4P,8P,16P,31P$。字典只存正奇数倍点，负点在使用时按 Edwards 坐标规则取反。见 [点和坐标公式](../reference/ECM_EDWARDS_MATH.md#3-naf-标量乘法)、[CUDA 编码](../../src/common/stage1/scalar.cpp#L394) 和 [CPU 编码](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp#L214)。
 
-最高位进位或高位合并可能改变实际列数 $L_w$。CUDA 使用居中的低位窗口编码。CPU 按源自 Prime95 的逐位构造处理前缀和进位。CPU 稠密与打包表示保留相同的 CPU 数字顺序。记录过的列号始终要和生成它的后端、算法及窗口配套；跨实现验证比较归一化末点和真因子。见 [NAF 单元测试](../../tools/test/edwards_naf_test.cpp) 和 [CPU 与 CUDA 对拍](../../tools/test/test_edwards_naf_memory.py)。
+最高位进位或高位合并可能改变实际列数 $L_w$。CUDA 使用居中的低位窗口编码。CPU 按源自 Prime95 的逐位构造处理前缀和进位。CPU 稠密与打包表示保留相同的 CPU 数字顺序。记录过的列号始终要和生成它的后端、算法及窗口配套；跨实现验证比较归一化末点和真因子。见 [NAF 单元测试](../../test/stage1/edwards_naf_test.cpp) 和 [CPU 与 CUDA 对拍](../../test/stage1/test_edwards_naf_memory.py)。
 
 ## 点字典与执行成本
 
@@ -202,4 +202,4 @@ $$
 
 两边同时除以曲线数就是摊销秒／曲线。生产中数百条曲线的实际算术可能持续数小时。此前 8191 位、4060 Laptop 384 条曲线的 w10→w12 主循环降幅约 1.7%。若同一批的循环为 10,000 秒，对应约 170 秒节省的量级。该数字由固定负载短测外推，完整生产任务未复测。w12 的字典约 1.50 GiB，比 w10 多约 1.125 GiB。4070 Ti 的 960 曲线下 w12 字典约 3.75 GiB。内存能保住批量时先试 w12，批量受限时比较 w10／w8 的曲线吞吐。CPU 也可按同一不等式估计，IFMA 的仿射字典准备在宽位下更贵。各设备测量条件、短任务的最佳窗口、单曲线验证及证据见 [Stage1 NAF 窗口短测](../performance/STAGE1.md#edwards-naf-窗口短测) 和 [长任务测量](../performance/STAGE1.md#长任务的窗口选择)。
 
-性能日志中的 `columns`、`additions` 对应完整编码，续跑时并不等于本次执行的列数和加点数。`dictionary_gpu_ms`、`loop_gpu_ms` 是本次 CUDA event 计时，`api_seconds` 已包含设备分配、建表、主循环和回读等工作。比较前先统一边界。需要复现实测矩阵时，使用 [NAF 采集脚本](../../tools/bench/bench_stage1_naf_windows.py)；分配失败、降低预算、缓存命中和降级后续跑的验证可用 [NAF 内存回归](../../tools/test/test_edwards_naf_memory.py)。
+性能日志中的 `columns`、`additions` 对应完整编码，续跑时并不等于本次执行的列数和加点数。`dictionary_gpu_ms`、`loop_gpu_ms` 是本次 CUDA event 计时，`api_seconds` 已包含设备分配、建表、主循环和回读等工作。比较前先统一边界。需要复现实测矩阵时，使用 [NAF 采集脚本](../../tools/bench/bench_stage1_naf_windows.py)；分配失败、降低预算、缓存命中和降级后续跑的验证可用 [NAF 内存回归](../../test/stage1/test_edwards_naf_memory.py)。

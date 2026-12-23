@@ -44,14 +44,14 @@ struct ProductionDefaults {
 
 // Reuse the experimental engine verbatim, including its exact NTT and checks.
 #include "engine.cuh"
-#include "../../../../src/common/stage2/api.h"
+#include "../../../../src/common/stage2/gpu_engine.h"
 #include "../../../../src/platform/compute_log.h"
 #include "../../../../src/cuda/ntt/device/tune_checks.cuh"
 #include "tune.cuh"
 
 unsigned ecm_cuda_stage2_point_environment_overrides() { return original_point_environment; }
 
-bool ecm_cuda_stage2_shape_query(uint64_t p,int bits,uint64_t *length,uint64_t *output_slots)
+bool ecm_gpu_stage2_shape_query(uint64_t p,int bits,uint64_t *length,uint64_t *output_slots)
 {
     if(!p || p>(1ull<<28) || bits<2 || bits>ecm_stage2::max_input_bits)return false;
     unsigned long long n=0,out=0;
@@ -59,7 +59,7 @@ bool ecm_cuda_stage2_shape_query(uint64_t p,int bits,uint64_t *length,uint64_t *
     if(length)*length=n;if(output_slots)*output_slots=out;return true;
 }
 
-int ecm_cuda_stage2_device_info(int device,EcmStage2DeviceInfo *info,const char *expected_uuid)
+int ecm_gpu_stage2_device_info(int device,EcmStage2DeviceInfo *info,const char *expected_uuid)
 {
     if(!info || device<0)return 2;
     *info=EcmStage2DeviceInfo{};
@@ -80,19 +80,19 @@ int ecm_cuda_stage2_device_info(int device,EcmStage2DeviceInfo *info,const char 
     return 0;
 }
 
-int ecm_cuda_stage2_tune_ntt(int device,int min_log2,int max_log2,int repeats,
+int ecm_gpu_stage2_tune_ntt(int device,int min_log2,int max_log2,int repeats,
                             uint64_t memory,void (*report)(const char*,void*),void *context,bool warmup)
 {
     return stage2_tune::run(device,min_log2,max_log2,repeats,memory,report,context,nullptr,0,warmup);
 }
-int ecm_cuda_stage2_tune_ntt_batches(int device,int min_log2,int max_log2,int repeats,
+int ecm_gpu_stage2_tune_ntt_batches(int device,int min_log2,int max_log2,int repeats,
     uint64_t memory,const uint64_t *slices,size_t count,
     void (*report)(const char*,void*),void *context,bool warmup)
 {
     return stage2_tune::run(device,min_log2,max_log2,repeats,memory,report,context,slices,count,warmup);
 }
 
-int ecm_cuda_stage2_plan(const char *n_hex,uint64_t sigma,uint64_t b1,uint64_t b2,
+int ecm_gpu_stage2_plan(const char *n_hex,uint64_t sigma,uint64_t b1,uint64_t b2,
                         uint64_t d,int device,void (*report)(const char*,void*),void *context,unsigned carrier_exponent)
 {
     stage2_log::PlanningScope planning_logs;
@@ -121,7 +121,7 @@ int ecm_cuda_stage2_plan(const char *n_hex,uint64_t sigma,uint64_t b1,uint64_t b
     report(json.str().c_str(),context);return 0;
 }
 
-int ecm_cuda_stage2_run(const char *n_hex, const char *x_hex, uint64_t sigma,
+int ecm_gpu_stage2_run(const char *n_hex, const char *x_hex, uint64_t sigma,
                        uint64_t b1, uint64_t b2, uint64_t d, int device,
                        void (*report)(const char *, void *), void *context,unsigned carrier_exponent,EcmStage2Metrics *metrics,
                        const char *a24_hex,const EcmStage2GpuHandoff*)
@@ -151,14 +151,14 @@ int ecm_cuda_stage2_run(const char *n_hex, const char *x_hex, uint64_t sigma,
     return 0;
 }
 
-int ecm_cuda_stage2_default_log_level() { return 4; }
-int ecm_cuda_stage2_set_ntt_counts(bool enabled) { return enabled?2:0; }
-int ecm_cuda_stage2_set_relocation(bool enabled) { return enabled?2:0; }
-int ecm_cuda_stage2_set_short_ntt_batches(const EcmStage2NttBatchSample *,size_t count) {
+int ecm_gpu_stage2_default_log_level() { return 4; }
+int ecm_gpu_stage2_set_ntt_counts(bool enabled) { return enabled?2:0; }
+int ecm_gpu_stage2_set_relocation(bool enabled) { return enabled?2:0; }
+int ecm_gpu_stage2_set_short_ntt_batches(const EcmStage2NttBatchSample *,size_t count) {
     return count?2:0; // Production-only scheduling; legacy experiment paths stay fixed.
 }
-int ecm_cuda_stage2_set_log_level(int level) { return level == 4 ? 0 : 2; }
-int ecm_cuda_stage2_check_configuration() {
+int ecm_gpu_stage2_set_log_level(int level) { return level == 4 ? 0 : 2; }
+int ecm_gpu_stage2_check_configuration() {
     if(fold_owner_reuse_option()<0) {
         std::fprintf(stderr,"NTT_FOLD_OWNER_REUSE must be 0..3\n");return 2;
     }

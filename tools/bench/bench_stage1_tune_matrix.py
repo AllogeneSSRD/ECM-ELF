@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Revalidate an Edwards Stage1 tune profile with timed production batches."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
+
 import argparse
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import re
 from statistics import median
 import subprocess
-import sys
 import time
 import tomllib
 
@@ -18,7 +20,6 @@ from bench_stage1_ntt_best import ntt_diagnostic_args, stepped_b1
 from bench_stage1_ntt_production import GPU_FIELDS
 from stage1.plot_ntt_tune import candidate_lengths, size_limits
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 from test_stage1_ntt_production import saved_points
 
 NTT_TYPES = {0: "stage1_linear", 1: "stage1_weighted", 13: "stage1_crt13", 20: "stage1_crt20"}

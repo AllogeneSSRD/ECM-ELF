@@ -4,44 +4,44 @@
 
 | 模块 | 职责 | 主要入口 |
 | --- | --- | --- |
-| 阶段命令 | 识别 `stage1` / `stage2` 前缀，定位同目录工作程序，转发 Stage2 参数与退出码 | [stages.h](../../src/application/cli/stages.h) |
-| Stage1 应用 | 配置合并、输入、模式、依赖组装、展示和退出 | [main.cpp](../../src/main.cpp) |
+| 阶段命令 | 识别 `stage1` / `stage2` 前缀，定位同目录工作程序，转发 Stage2 参数与退出码 | [主入口](../../src/main.cpp)、[独立程序转发](../../src/application/worker_dispatch.h) |
+| Stage1 应用 | 配置合并、输入、模式、依赖组装、展示和退出 | [driver.cpp](../../src/application/stage1/driver.cpp) |
 | Stage1 单任务 | 批次寿命、调用执行、逐曲线身份、发布与 seal | [task.cpp](../../src/common/stage1/task.cpp) |
-| Stage1 队列 | 领取任务、处理任务状态、finished、源行改写及跨阶段交接 | [main.cpp](../../src/main.cpp) |
+| Stage1 队列 | 领取任务、处理任务状态、finished、源行改写及跨阶段交接 | [queue.cpp](../../src/application/stage1/queue.cpp) |
 | CUDA Stage1 | 曲线批处理、CGBN 分档、NTT 点乘与调优 | [NTT](../../src/cuda/stage1/ntt/)、[Montgomery](../../src/cuda/stage1/montgomery/)、[Edwards](../../src/cuda/stage1/edwards/) |
 | CPU Stage1 | 曲线点运算、标量乘、曲线批次及检查点 | [Montgomery](../../src/cpu/stage1/montgomery/)、[Edwards](../../src/cpu/stage1/edwards/) |
 | CPU 模算术 | 两种曲线共用的 GMP 标量与 AVX512-IFMA 模运算 | [模块职责](STAGE1.md#cpu-模算术与点运算) |
 | OpenCL Stage1 | 设备配置、路径注册、动态内核组装 | [Montgomery 引擎](../../src/opencl/stage1/montgomery/engine.cpp)、[Edwards 工作流](../../src/opencl/stage1/edwards/workflow.cpp) |
-| Stage2 应用 | 配置、CLI、查询/调优/父任务/子进程模式和退出 | [GPU 入口](../../src/ecm/stage2/cuda/main.cpp)、[CPU Edwards 入口](../../src/ecm/stage2/edwards/cpu/main.cpp) |
-| Stage2 任务 | 唯一父任务循环、完整曲线 worker、规划与调优协作 | [task.cpp](../../src/ecm/stage2/task.cpp)、[planning](../../src/ecm/stage2/planning/planning.cpp) |
-| 进程适配 | 曲线子进程的启动、pipe、Job、停止与寿命 | [process.cpp](../../src/ecm/stage2/process.cpp) |
+| Stage2 应用 | 配置、CLI、查询/调优/父任务/子进程模式和退出 | [GPU 入口](../../src/application/stage2/gpu_driver.cpp)、[CPU Edwards 入口](../../src/application/stage2/cpu_driver.cpp) |
+| Stage2 任务 | 唯一父任务循环、完整曲线 worker、规划与调优协作 | [task.cpp](../../src/application/stage2/task.cpp)、[planning](../../src/application/stage2/gpu_planning.cpp) |
+| 进程适配 | 曲线子进程的启动、pipe、Job、停止与寿命 | [process.cpp](../../src/application/stage2/process.cpp) |
 | CUDA Stage2 | 点生成、多项式树、NTT、归约、下降、GCD | [模块职责](STAGE2.md#cuda-模块边界)、[engine.cpp](../../src/cuda/stage2/engine.cpp) |
 | OpenCL Stage2 | 原生 OpenCL 点运算、多项式树、NTT 和运行时点计划 | [engine.cpp](../../src/opencl/stage2/engine.cpp) |
-| CPU Stage2 | Edwards save 续算，GW 多线程快速多项式或 libecm NTT/plain | [CPU Edwards 入口](../../src/ecm/stage2/edwards/cpu/main.cpp)、[GW 后端](../../src/cpu/stage2/gwpoly.cpp) |
-| GUI | App 绘制/交互；Controller 编排 worker；WorkerProc 管理本机进程 | [GUI](../../src/ecm/application/gui/) |
+| CPU Stage2 | Edwards save 续算，GW 多线程快速多项式或 libecm NTT/plain | [CPU Edwards 入口](../../src/application/stage2/cpu_driver.cpp)、[GW 后端](../../src/cpu/stage2/gwpoly.cpp) |
+| GUI | App 绘制/交互；Controller 编排 worker；WorkerProc 管理本机进程 | [共享模型](../../src/gui/shared/)、[GUI](../../src/gui/legacy/)、[GUI v2](../../src/gui/v2/) |
 | 工具 | 构建、参考计算、数据集、计时、剖析和图表 | [tools](../../tools/) |
 
-独立 OpenCL 测试、微基准和 ISA 工具分别位于 `tools/test/`、`tools/bench/` 与 `tools/disasm/`。桌面工具和 Android 共用的 manifest 实现在 `tools/bench/`，由各自构建显式链接。生产设备自检归 OpenCL 后端。
+独立 OpenCL 测试、微基准和 ISA 工具分别位于 `test/`、`tools/bench/` 与 `tools/disasm/`。桌面工具和 Android 共用的 manifest 实现在 `tools/bench/`，由各自构建显式链接。生产设备自检归 OpenCL 后端。
 
 生产 Stage2 源码独立于 `tools/experiments/cuda/stage2_tree/` 实验引擎；开发 wrapper 位于该目录的 `worker.cu`。实验树、BSGS、NTT 变体和 Tensor 候选均使用独立源组，生产闭包拒绝实验和测试目录。具体职责及探针接口见 [Stage2 模块边界](STAGE2.md#cuda-模块边界)。
 
 生产 giant chain 核在 `src/cuda/stage2/device/giant_chain.cuh`。G 根树的分块空位布局和压缩请求形状由 `src/common/stage2/giant_tree.h` 定义。两者分别服务点生成和根多项式调度，F 树及其有序下降仍由原布局控制。Stage2 主机流程、算术和 NTT 的依赖方向见 [模块边界](STAGE2.md#cuda-模块边界)。
 
-独立 worker 构建中的 `ecm` 与 `ecm_cuda` 编译同一组 Stage1 驱动、CPU 算术、配置、队列和存档源文件。两者在 `ecm_backend_*` 接口分别接入 OpenCL 与 CUDA，并提供 `stage1` 与 `stage2` 命令。Stage1 由同一程序执行，所选 GPU 后端需要另一套 worker 时按平台转发。Stage2 由同目录的独立程序执行，保存、回执、参数解析、后端选择和 GPU 曲线子进程都由该程序负责。两阶段共用 [整数表达式解析](../../src/io/expression.cpp)和 [worktodo 读写](../../src/io/worktodo.cpp)。队列读取结果区分任务、空队列和 I/O 错误。共用 Stage1 源清单由根 CMake 从 [cuda_sources.cmake](../../tools/build/internal/cuda_sources.cmake) 读取。
+独立 worker 构建中的 `ecm` 与 `ecm_cuda` 编译同一组 Stage1 驱动、CPU 算术、配置、队列和存档源文件。两者在 `ecm_backend_*` 接口分别接入 OpenCL 与 CUDA，并提供 `stage1` 与 `stage2` 命令。Stage1 由同一程序执行，所选 GPU 后端需要另一套 worker 时按平台转发。Stage2 由同目录的独立程序执行，保存、回执、参数解析、后端选择和 GPU 曲线子进程都由该程序负责。两阶段共用 [整数表达式解析](../../src/io/expression.cpp)和 [worktodo 读写](../../src/io/worktodo.cpp)。队列读取结果区分任务、空队列和 I/O 错误。共用 Stage1 源清单由根 CMake 从 [sources.cmake](../../tools/build/internal/sources.cmake) 读取。
 
-Windows 阶段入口沿用调用者的工作目录、标准输入输出和可继承停止事件，在 Job 中等待 Stage2 worker，并返回其退出码。强停入口会清理该 Job 的进程。Linux 使用 `execv` 将入口进程替换为 Stage2 worker。GUI 通过 PE 导出标记识别支持前缀的已选程序。队列交接和失败恢复由现有工作流处理。 [阶段入口](../../src/main.cpp) · [Windows 进程适配](../../include/ecm/platform/worker_process.h) · [CLI 回归](../../tools/test/test_stage_cli.py)
+Windows 阶段入口沿用调用者的工作目录、标准输入输出和可继承停止事件，在 Job 中等待 Stage2 worker，并返回其退出码。强停入口会清理该 Job 的进程。Linux 使用 `execv` 将入口进程替换为 Stage2 worker。GUI 通过 PE 导出标记识别支持前缀的已选程序。队列交接和失败恢复由现有工作流处理。 [阶段入口](../../src/main.cpp) · [Windows 进程适配](../../include/ecm/platform/worker_process.h) · [CLI 回归](../../test/application/test_stage_cli.py)
 
 ## Windows 本机两阶段 DLL
 
-Windows 发布包与本机构建使用同样的宿主和 DLL 接口。`ecm.exe stage1` 和 `ecm.exe stage2` 在同一可执行文件中提供 CPU 实现。CPU Stage1 的 Montgomery PARAM0 GWNUM 算术以及 CPU Edwards Stage2 的 GWNUM/polymult 从宿主旁的 `gwnum.dll` 取用。CPU Edwards Stage2 的 GMP-ECM 路径与队列由宿主链接。GPU 任务优先加载 `ecm.exe` 同目录的 `ecm_opencl.dll` 或 `ecm_cuda.dll`。同目录缺少所选模块时，兼容 `backends/` 子目录中的同名 DLL。Windows 在模块目录、应用目录和系统目录中解析其依赖。 [宿主适配](../../src/application/cli/backend_module.cpp) · [Windows 发布](../usage/BUILD.md#完整发布与按需加载)
+Windows 发布包与本机构建使用同样的宿主和 DLL 接口。`ecm.exe stage1` 和 `ecm.exe stage2` 在同一可执行文件中提供 CPU 实现。CPU Stage1 的 Montgomery PARAM0 GWNUM 算术以及 CPU Edwards Stage2 的 GWNUM/polymult 从宿主旁的 `gwnum.dll` 取用。CPU Edwards Stage2 的 GMP-ECM 路径与队列由宿主链接。GPU 任务优先加载 `ecm.exe` 同目录的 `ecm_opencl.dll` 或 `ecm_cuda.dll`。同目录缺少所选模块时，兼容 `backends/` 子目录中的同名 DLL。Windows 在模块目录、应用目录和系统目录中解析其依赖。 [宿主适配](../../src/application/backend_module.cpp) · [Windows 发布](../usage/BUILD.md#完整发布与按需加载)
 
-同一模块分别导出 Stage1 ABI v3 和 Stage2 ABI v1。Stage1 宿主根据命令和配置选择模块，将原始参数和启动时的配置快照传给它。模块复用对应后端的生产 Stage1 流程，负责队列、检查点、曲线计算和保存结果。OpenCL 的内核资源位于模块相邻目录，Stage1 可用 `--kernel-root` 覆盖。 [Stage1 ABI](../../include/ecm/stage1/module_abi.h) · [构建入口](../usage/BUILD.md#构建入口)
+同一模块分别导出 Stage1 ABI v3 和 Stage2 ABI v1。Stage1 宿主根据命令和配置选择模块，将原始参数和启动时的配置快照传给它。模块复用对应后端的生产 Stage1 流程，负责队列、检查点、曲线计算和保存结果。OpenCL 的内核资源位于安装目录的 `resource/opencl/`，Stage1 可用 `--kernel-root` 覆盖。 [Stage1 ABI](../../include/ecm/stage1/module_abi.h) · [构建入口](../usage/BUILD.md#构建入口)
 
-Stage2 宿主解析阶段和后端选择，将冻结的命令参数与 TOML 快照传入模块。各模块从同一套队列驱动源码构建，保留各自的规划和算术入口。曲线子进程由 Job 管理，以 `ecm.exe stage2 --gpu-backend … --curve-worker` 进入父进程指定的模块。GPU 结果以实际模块的 SHA-256 标识计算来源，CUDA 成本档按该模块的二进制指纹核对。 [Stage2 ABI](../../include/ecm/stage2/module_abi.h) · [子进程启动](../../src/ecm/stage2/process.cpp)
+Stage2 宿主解析阶段和后端选择，将冻结的命令参数与 TOML 快照传入模块。各模块从同一套队列驱动源码构建，保留各自的规划和算术入口。曲线子进程由 Job 管理，以 `ecm.exe stage2 --gpu-backend … --curve-worker` 进入父进程指定的模块。GPU 结果以实际模块的 SHA-256 标识计算来源，CUDA 成本档按该模块的二进制指纹核对。 [Stage2 ABI](../../include/ecm/stage2/module_abi.h) · [子进程启动](../../src/application/stage2/process.cpp)
 
 ## 目录与依赖
 
-CPU、CUDA 和 OpenCL 的实现各归自己的目录，目录内按阶段组织。共享曲线、阶段任务和调优格式位于 `src/common/`。公开接口按领域归入 `include/ecm/`，私有协作头、模板、设备发射和 OpenCL 运行资源位于 `src/`。逐文件位置见 [后端目录迁移清单](../development/BACKEND_LAYOUT_MIGRATION_MANIFEST.json)。
+CPU、CUDA 和 OpenCL 的实现各归自己的目录，目录内按阶段组织。共享曲线、阶段任务和调优格式位于 `src/common/`。公开接口按领域归入 `include/ecm/`，私有协作头、模板、设备发射和 OpenCL 运行资源位于 `src/`。
 
 ```text
 include/ecm/
@@ -52,8 +52,7 @@ include/ecm/
 ├── io/                             保存范围、恢复容器、结果发布
 └── platform/                       日志、停止、指纹和版本
 src/
-├── main.cpp                        阶段分派、Stage1 入口与队列循环
-├── application/cli/                阶段命令与同目录 worker 定位
+├── main.cpp                        顶层命令分派、独立程序与模块入口
 ├── cpu/
 │   ├── stage1/{edwards,montgomery}/ 曲线点运算与工作流
 │   ├── stage2/                     GW 多项式续算及实测调优
@@ -71,17 +70,40 @@ src/
 │   ├── curve/                      跨阶段曲线构造
 │   ├── group_order/                群阶数学
 │   ├── stage1/                     任务、合同、sigma、标量与共享准备
-│   ├── stage2/                     队列、输入、几何与共享规划数据
+│   ├── stage2/                     输入、几何与共享规划数据
 │   └── tune/                       调优格式、注释与矩阵文本
 ├── io/                             输入、文件、持久发布与恢复容器
 ├── sync/                           备份、P95 和 Stage2 持久交接
 ├── diagnostics/                    PARI/GP 诊断与独立 host
 ├── platform/                       停止、指纹、日志与生成默认值
-└── ecm/
-    ├── application/                配置运行态、生成物与 GUI
-    ├── stage1/execution.cpp        Stage1 后端入口组装
-    └── stage2/                     程序入口、进程、任务及实测规划编排
+├── primenet/                       注册、请求、调度和同步
+├── application/
+│   ├── backend_module.*            宿主加载后端 DLL
+│   ├── worker_dispatch.h           独立工作程序转发
+│   ├── stage1/                     参数、归一化、执行驱动、队列与模块入口
+│   └── stage2/                     启动、CPU/GPU 驱动、任务、队列与子进程
+└── gui/
+    ├── legacy/                     旧版界面与语言文件
+    ├── v2/                         新版界面与语言文件
+    └── shared/                     进程监控、配置预览、日志与展示模型
 ```
+
+### 源码归属与维护
+
+收到命令后，[主入口](../../src/main.cpp) 选择业务流程。应用层组织请求和任务生命周期，领域模块提供模型和规则，具体后端提供执行能力。GUI 通过工作程序协议管理任务。命令行构建无需编译界面代码。
+
+先按职责决定归属，再按阶段或后端划分。多后端共用的业务流程归 `application/`，多后端共享的领域代码归 `common/`。单后端实现由该后端维护。应用层优先用普通函数、显式参数和已有接口，避免只转发参数的包装层。
+
+[测试系统](../../test/README.md) 与正式源码分开维护。测试可以调用公开入口，也可通过独立夹具验证组件。生产代码不得引用 `test/` 私有实现。常规检查直接读取当前源码，无需检出历史版本。
+
+- [Stage1 驱动](../../src/application/stage1/driver.cpp) 组装执行入口，直接任务和[队列](../../src/application/stage1/queue.cpp)共用任务接口。[Stage2 队列](../../src/application/stage2/queue.cpp)协调输入、停止、恢复与发布。独立 CPU 目标只需阶段进程控制，无需链接完整的 GPU 子进程实现。
+- [配置编辑器](../../src/io/toml_file.h) 供 PrimeNet 与两版 GUI 共用，保留注释、校验和原子保存。界面预览策略由 [config_preview.h](../../src/gui/shared/config_preview.h) 维护。配置生成定义归 `src/io/generated/`，[运行配置实例](../../src/common/runtime_config.cpp) 保留原公开头路径。
+- 非 GUI 目标不得依赖 `src/gui/` 的私有实现。共享模块、后端及基础设施不得反向包含 `src/application/` 的私有头。[依赖检查](../../test/architecture/test_main_flow_boundaries.py) 同时检查这两条边界、包含环和公共头依赖。
+- [GPU 主机入口](../../src/application/stage2/gpu_driver.cpp) 由 CUDA 与 OpenCL 共用。[GPU 引擎声明](../../src/common/stage2/gpu_engine.h) 中的 `ecm_gpu_stage2_*` 由构建时选择的后端实现。两阶段 DLL 导出各自独立。
+- [档案格式](../../src/common/tune/profile.h) 持有调优档版本、列和行定义、来源记录及合并规则。[表头](../../src/common/tune/sections.h) 覆盖 CPU、GWNUM 和 OpenCL。阶段校验和执行策略仍由各阶段负责。
+- 两版 GUI 共用 [worker 控制](../../src/gui/shared/worker_controller.cpp)、配置读写、日志与结果模型。各版保留自己的入口、界面和语言实现。
+- 合并总是共同修改、共同验证的私有代码，保留有独立编译、测试、ABI 或生命周期要求的文件。工具按任务归组，重复入口优先参数化。路径迁移与行为改动分开提交，逐项核对构建、测试、历史路径和文档。
+- 生成物从源定义更新。变更部署方式时核对各包型、运行时定位与来源校验，参见[资源目录](../usage/BUILD.md#桌面资源目录)。
 
 `src/io` 保持平铺：files 提供路径、持久写入、短锁与消费租约；save 管理最终文本格式、校验、批量发布及连续 Range；results 管理结果格式与发布；stage1_checkpoint 和 stage2_checkpoint 分别管理恢复容器与曲线进度。prime95/prime95_save 是外部队列与二进制格式适配，exponent_cache 遵循可重建的可选失败政策，json 提供共享的严格解析实现。只为生成物保留 generated 子目录。
 
@@ -89,11 +111,11 @@ src/
 
 Stage1 的 `execution.h` 集中私有执行入口与结果合同，`computation.cpp` 实现结果拥有权和验证。[sigma](SIGMA.md) 集中抽样和范围规则，由各后端按 checkpoint 校验结果消费。[libecm_compat](../../src/common/stage1/libecm_compat.cpp) 提供包括 `gpu_compute_batch_d` 在内的 C 兼容接口，供 Android 独立链接。CPU/CUDA 共用的 Montgomery PRAC 描述和规划位于 `src/common/stage1/montgomery/prac/`。
 
-[Edwards GMP 构造](../../src/common/curve/edwards.h) 供 Stage1、Stage2 和群阶计算复用。Edwards 的共享主机准备位于 `src/common/stage1/edwards/`，GWNUM 的实现由 `src/cpu/gwnum/` 提供。CUDA NTT 的设备初始化、点布局与字典归 `src/cuda/stage1/ntt/`，各后端拥有自己的设备资源和发射流程。GKL 构造供实验使用。曲线初始化和位宽支持见 [Stage1](STAGE1.md#cuda-模块边界)。
+[Edwards GMP 构造](../../src/common/curve/edwards.h) 供 Stage1、Stage2 和群阶计算复用。[共享初始化](../../src/common/curve/edwards_init.h) 供两阶段调用。Stage1 专用主机准备位于 `src/common/stage1/edwards/`，GWNUM 的实现由 `src/cpu/gwnum/` 提供。CUDA NTT 的设备初始化、点布局与字典归 `src/cuda/stage1/ntt/`，各后端拥有自己的设备资源和发射流程。GKL 构造供实验使用。曲线初始化和位宽支持见 [Stage1](STAGE1.md#cuda-模块边界)。
 
-Stage2 的几何、成本模型数据、输入和队列位于 `src/common/stage2/`，实测规划编排位于 `src/ecm/stage2/planning/planning.cpp`。CUDA NTT、CPU GWNUM 和 OpenCL 点计划的测量实现由各后端维护，调优文件读写和锁由 `src/io/` 管理。
+Stage2 的几何、成本模型数据和输入位于 `src/common/stage2/`，实测规划编排位于 `src/application/stage2/gpu_planning.cpp`。CUDA NTT、CPU GWNUM 和 OpenCL 点计划的测量实现由各后端维护，调优文件读写和锁由 `src/io/` 管理。
 
-main → parse_cli → read_config（一次启动快照）→ normalize_settings → direct / live worktodo → 冻结任务 → main 选择执行入口 → task 直接调用完整后端流程。`src/io/cli.cpp` 生成 `ParsedCli`：每次出现的选项立即转换和校验，保存 canonical presence、原始拼写与 argv 位置，不安装运行时单例或写文件。`config.cpp` 校验所有显式计算值，包括其他 worker 和被覆盖的值；`ParsedConfig` 保留原文位置、已解析的 worker scope、选择枚举和 affinity。生成绑定的 `copy` 投影已解析字段及显式标志，不再解析同一文本。
+main → Stage1 驱动 → parse_cli → read_config（一次启动快照）→ normalize_settings → direct / live worktodo → 冻结任务 → driver 选择执行入口 → task 直接调用完整后端流程。`src/application/stage1/arguments.cpp` 生成 `ParsedCli`：每次出现的选项立即转换和校验，保存 canonical presence、原始拼写与 argv 位置，不安装运行时单例或写文件。`config.cpp` 校验所有显式计算值，包括其他 worker 和被覆盖的值；`ParsedConfig` 保留原文位置、已解析的 worker scope、选择枚举和 affinity。生成绑定的 `copy` 投影已解析字段及显式标志，不再解析同一文本。
 
 `normalize_settings()` 从生成默认开始，投影全局与所选 worker，再应用显式 CLI，产生启动时的 `Stage1Settings`（配置、计算选项与运行环境）。main 只安装一次有效 runtime；不把结果回填 `ParsedCli`。`gpu-info` 复用相同投影，只取查询需要的字段，不构造虚拟任务。Stage2 接收端配置与 GUI worker 数使用同一启动快照。共享 TOML 文法位于 `config_format.h`，供 GUI 保真编辑和 Stage2 使用；`worktodo.cpp` 集中实时读取、CSV/worker 解析、选择、短编辑锁、首条同文匹配、原子改写及完成恢复。
 
@@ -103,7 +125,7 @@ main → parse_cli → read_config（一次启动快照）→ normalize_settings
 
 日志镜像的寿命和外部日志逐行读取由日志 Module 管理，P95 业务解释仍由同步代码负责。`save_sync_dir_1/2` 是独立备份；P95 使用 `prime95_save_dir`，先持久记录交接责任，再验证和发布目标 save，最后发布 worktodo.add。跨进程消费确认的限制和恢复方式见 [Stage1 使用说明](../usage/STAGE1.md#prime95-持久交接)。Stage2 的父任务与曲线子进程职责保持，见 [Stage2](STAGE2.md#父任务与曲线子进程)。
 
-`tools/test/test_main_flow_boundaries.py` 检查当前项目内包含关系、公开/私有方向、旧目录和唯一入口；实际编译依赖与运行行为由构建及 worker 回归验证。编译影响验证使用 `test_host_incremental_boundaries.py`，须在无其他生产构建时运行，它保存并恢复原始源码字节。
+`test/architecture/test_main_flow_boundaries.py` 检查当前项目内包含关系、公开/私有方向、旧目录和唯一入口；实际编译依赖与运行行为由构建及 worker 回归验证。编译影响验证使用 `test_host_incremental_boundaries.py`，须在无其他生产构建时运行，它保存并恢复原始源码字节。
 
 ## 文件并发与持久责任
 
@@ -137,7 +159,7 @@ Windows 维护窗口内，停止访问该目录的所有程序后，可在相同
 
 P95 发布前持久保存完整 attempted 行集，发布可见但确认失败时保留 `.sending` 和 intent；恢复逐条核对 add/活动队列/发送账本，先补齐 sent/recovered 账本，再写 done。责任文件存在但无法读完必须报错，不能当作空文件覆盖；无法计数的失败日志显示 `lines=unknown`。已经持久接管交付责任后允许源队列按既有合同推进，后续 flush 失败保留 intent，不回滚为重新计算。
 
-这些 gate 只约束参加协议的程序，Prime95 本身不参加，模糊状态仍需保留证据。升级时停止所有共享资源写入者，成组替换 Stage1、Stage2、feeder 与 GUI 后再启动；不支持新旧写入者混跑。save、checkpoint、结果和交接责任文件的读取兼容保留，不需要为本轮迁移业务数据。回归入口为 `tools/test/shared_writer_contract.cpp`、`stage1_host_io_contract.cpp`、`file_lock_delete_pending.cpp` 和真实 worker 输入矩阵；共同锁协议的回归证据见[锁实施草稿](../web/stage1-fourth-refactor-review-20261025.html#implementation-result)，当前领域目录、删除待完成竞态与平台验证范围见[领域目录验收](../web/ecm-domain-layout-review-20261026.html#implementation-result)。
+这些 gate 只约束参加协议的程序，Prime95 本身不参加，模糊状态仍需保留证据。升级时停止所有共享资源写入者，成组替换 Stage1、Stage2、feeder 与 GUI 后再启动；不支持新旧写入者混跑。save、checkpoint、结果和交接责任文件的读取兼容保留，不需要为本轮迁移业务数据。回归入口为 `test/io/shared_writer_contract.cpp`、`stage1_host_io_contract.cpp`、`file_lock_delete_pending.cpp` 和真实 worker 输入矩阵；共同锁协议的回归证据见[锁实施草稿](../web/stage1-fourth-refactor-review-20261025.html#implementation-result)，当前领域目录、删除待完成竞态与平台验证范围见[领域目录验收](../web/ecm-domain-layout-review-20261026.html#implementation-result)。
 
 ## 主要接口的输入与输出
 

@@ -345,16 +345,16 @@ bool initial_memory_diagnostics_requested()
     return false;
 }
 
-int ecm_cuda_stage2_default_log_level()
+int ecm_gpu_stage2_default_log_level()
 { return stage2_log::batches; }
 
-int ecm_cuda_stage2_set_ntt_counts(bool enabled)
+int ecm_gpu_stage2_set_ntt_counts(bool enabled)
 { g_ntt_counts_enabled=enabled;return 0; }
 
-int ecm_cuda_stage2_set_relocation(bool enabled)
+int ecm_gpu_stage2_set_relocation(bool enabled)
 { g_relocation_enabled=enabled;return 0; }
 
-int ecm_cuda_stage2_set_short_ntt_batches(const EcmStage2NttBatchSample *samples,size_t count)
+int ecm_gpu_stage2_set_short_ntt_batches(const EcmStage2NttBatchSample *samples,size_t count)
 {
     if((count && !samples) || count>65536)return 2;
     ecm_stage2::ShortNttBatchPolicy next;
@@ -367,13 +367,13 @@ int ecm_cuda_stage2_set_short_ntt_batches(const EcmStage2NttBatchSample *samples
     g_short_ntt_batches=std::move(next);return 0;
 }
 
-int ecm_cuda_stage2_set_log_level(int level)
+int ecm_gpu_stage2_set_log_level(int level)
 {
     if(level<stage2_log::quiet || level>stage2_log::debug)return 2;
     stage2_log::level=level;return 0;
 }
 
-int ecm_cuda_stage2_check_configuration()
+int ecm_gpu_stage2_check_configuration()
 {
     if(const char *v=std::getenv("NTT_CARRY_RESIDUAL_MODE"))if(std::strcmp(v,"0") && std::strcmp(v,"1")) {
         std::fprintf(stderr,"NTT_CARRY_RESIDUAL_MODE must be 0 or 1\n");return 2;

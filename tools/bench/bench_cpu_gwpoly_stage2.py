@@ -47,9 +47,9 @@ def main():
     manifest={}
     for path in [*sorted((root/'src/cpu/stage2').glob('*.cpp')),
                  root/'src/cpu/stage2/gwpoly.h',root/'include/ecm/stage2_gw_abi.h',
-                 root/'src/ecm/stage2/edwards/cpu/main.cpp',root/'src/io/stage1_checkpoint.cpp',
+                 root/'src/application/stage2/cpu_driver.cpp',root/'src/io/stage1_checkpoint.cpp',
                  root/'tools/build/gwnum/CMakeLists.txt',*sorted((root/'tools/build/internal').glob('ecm*stage2.cmake')),
-                 root/'tools/build/internal/ecm_libecm.cmake',root/'tools/build/test/build_cpu_stage2.ps1',
+                 root/'tools/build/internal/ecm_libecm.cmake',root/'tools/build/internal/build_cpu_stage2.ps1',
                  *sorted((root/'.refactor/p95v3106b01.source/gwnum').glob('*.h')),
                  root/'.refactor/p95v3106b01.source/gwnum/gwnum64.lib',
                  root/'.refactor/p95v3106b01.source/gwnum/polymult64.lib']:

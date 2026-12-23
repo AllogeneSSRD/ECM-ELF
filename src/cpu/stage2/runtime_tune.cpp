@@ -1,7 +1,7 @@
 #include "runtime_tune.h"
 #include "gwpoly.h"
 
-#include "../../common/tune/cpu_tune_section.h"
+#include "../../common/tune/sections.h"
 #include "../../common/tune/tune_comments.h"
 #include "../../common/tune/tune_matrix_text.h"
 #include "ecm/integer.h"

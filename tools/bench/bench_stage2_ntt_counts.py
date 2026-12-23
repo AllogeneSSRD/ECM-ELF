@@ -7,7 +7,7 @@ from pathlib import Path
 import statistics
 
 ROOT=Path(__file__).resolve().parents[2]
-spec=importlib.util.spec_from_file_location('counter_checks',ROOT/'tools/test/test_stage2_ntt_counts.py')
+spec=importlib.util.spec_from_file_location('counter_checks',ROOT/'test/stage2/test_stage2_ntt_counts.py')
 checks=importlib.util.module_from_spec(spec);spec.loader.exec_module(checks)
 
 

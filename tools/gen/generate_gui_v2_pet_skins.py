@@ -70,7 +70,7 @@ def prepare(spec,skin,out,base):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--out',type=Path);p.add_argument('--check',action='store_true');p.add_argument('--record',action='store_true');a=p.parse_args()
-    spec=catalog();header=ROOT/'src/ecm/application/gui_v2/generated/pet_skins.h';expected=registry(spec)
+    spec=catalog();header=ROOT/'src/gui/v2/generated/pet_skins.h';expected=registry(spec)
     receipt=ROOT/'config/gui_v2_pet_skins.generated.json'
     if a.check:
         assert header.read_bytes()==expected.encode(),'Stale pet skin registry'

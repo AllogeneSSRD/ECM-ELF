@@ -2,7 +2,6 @@
 
 // Private normalized invocation/state shared by the Stage2 executable modules.
 // TOML Settings stays in the application; computation modules borrow no parser.
-#include "../../ecm/stage2/process.h"
 #include <gmp.h>
 #include <filesystem>
 #include <memory>
@@ -13,7 +12,7 @@
 #include <vector>
 #include "../../platform/generated/configuration_defaults.h"
 #include "../../io/worktodo.h"
-#include "api.h"
+#include "gpu_engine.h"
 #include "planning/portable_model.h"
 #include "reduce_backend.h"
 #include "ecm/stage2/groot_subtree_policy.h"

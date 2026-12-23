@@ -2,11 +2,11 @@
 
 ## CPU 与 GPU 的共享队列
 
-组合程序的 `launch.cpp` 先从 TOML 快照 [选择执行设备](CONFIGURATION.md)，再调用 CPU 或 GPU 参数解析器。共享的 `src/common/stage2/queue.cpp` 负责 worktodo 选行、save 校验、任务锁、整曲线检查点的载入与迁移、结果封存和推进队列。同目录的 `queue_paths.h` 从同一份 TOML 投影路径。GPU 程序的 `src/ecm/stage2/task.cpp` 提供调优、计划预览与子进程执行。CPU worker 在进程内串行领取曲线，使用自己的线程预算和 GWNUM/libecm。两个执行器将验证过的数学结果交给同一个提交入口。换后端流程和支持范围见 [CPU Stage2](../usage/EDWARDS_CPU_STAGE2.md#worktodo停止与跨后端续算)。
+组合程序的 `launch.cpp` 先从 TOML 快照 [选择执行设备](CONFIGURATION.md)，再调用 CPU 或 GPU 参数解析器。共享的 `src/application/stage2/queue.cpp` 负责 worktodo 选行、save 校验、任务锁、整曲线检查点的载入与迁移、结果封存和推进队列。同目录的 `queue_paths.h` 从同一份 TOML 投影路径。GPU 程序的 `src/application/stage2/task.cpp` 提供调优、计划预览与子进程执行。CPU worker 在进程内串行领取曲线，使用自己的线程预算和 GWNUM/libecm。两个执行器将验证过的数学结果交给同一个提交入口。换后端流程和支持范围见 [CPU Stage2](../usage/EDWARDS_CPU_STAGE2.md#worktodo停止与跨后端续算)。
 
 ## CUDA 模块边界
 
-`src/cuda/stage2/` 是生产 Stage2 的普通 C++ 主机模块，私有头声明模块间合同，不包含整段引擎实现。公共入口仍为 `src/common/stage2/api.h`。
+`src/cuda/stage2/` 是生产 Stage2 的普通 C++ 主机模块，私有头声明模块间合同，不包含整段引擎实现。公共入口仍为 `src/common/stage2/gpu_engine.h`。
 
 - `engine.cpp` 接入一条存档曲线，编排初始化、relocation 试算/重放、检查收尾和结果；`batch.cpp` 执行单次区间的 giant 批循环、fold/下降阶段和因子扫描。
 - `plan.cpp` 维护 D 选择、设备/形状/请求/预算查询及计划报告。执行与查询复用 `prepare_stage2_plan`；查询直接使用模数上下文，不进入曲线入口或算术自检。`plan_runtime.h` 保存计划结果及其寿命；纯 giant 坐标分块公式位于 `src/common/stage2/planning/giant_chunk.h`。D 扫描继续使用 `legacy_56_1` 公式；`NTT_D_MODEL` 的解析及禁用原因输出保留，冻结的候选速率表只供实验使用。规划仍在原边界预热实际 NTT 设备策略缓存。
@@ -33,11 +33,11 @@
 
 NTT 主机规划、运行时、Graph 和校验位于 `src/cuda/ntt/`，设备变换和 carry 位于 `src/cuda/ntt/device/`，域原语位于 `src/cuda/arithmetic/goldilocks/`。主机持有缓冲、事件、错误检查和计时，设备模块提供薄启动接口；依赖方向为 ECM 编排 → NTT/算术接口 → 设备原语。NTT 不依赖 ECM 树、fold 或 GCD，详见 [NTT 代码入口](NTT.md#代码入口与依据)。
 
-生产源由 `STAGE2_PRODUCTION` 清单选择，其中 `STAGE2_ENGINE` 显式列出18个主机模块。生产闭包拒绝 `tools/bench/`、`tools/test/`、`tools/experiments/` 和 `.refactor/`；编译器发现的间接依赖也受同一检查。
+生产源由 `STAGE2_PRODUCTION` 清单选择，其中 `STAGE2_ENGINE` 显式列出18个主机模块。生产闭包拒绝 `tools/bench/`、`test/`、`tools/experiments/` 和 `.refactor/`；编译器发现的间接依赖也受同一检查。
 
 实验实现集中在 `tools/experiments/cuda/`：`stage2_tree/worker.cu` 是开发 wrapper，`main.cu` 是独立树入口，`engine.cuh` 与 `tune.cuh` 维护实验树和校准；该引擎拥有自己的 plain-scale 主机适配，不包含生产 Stage2 私有流程头。`stage2_bsgs/` 保存旧 CGBN BSGS 候选，`ntt_variants/` 保存独立 NTT/carry/outer/cuFFT 候选，`ntt_tensor/` 保存 Tensor 算法候选。它们通过独立源组显式构建，不进入生产目标。baby payload 的纯尺寸公式位于 `src/common/stage2/planning/initial_memory.h`，JSON 转义及纯设备原语仍可共享。
 
-`tools/test/` 保存 GMP oracle、夹具和诊断适配，`tools/bench/` 保存测量入口。探针直接实例化共享算术头，或通过中立接口链接实际生产算术/NTT对象，不包含 `.cu` 或复制算法正文。协作chain探针直接使用`point_coop_chain.cuh`，每个构建固定一种TPI／容量。另一个giant探针的已注册普通chain使用生产对象；旋转候选及160/192字控制组使用独立`giant_variant.cu`。Edwards host-wait通过`src/cuda/stage1/edwards/host_wait.h`和唯一显式测试适配连接实际Stage1运行时。CPU内存模型测试的源码提取仅用于CUDA测试替身，不参与产品构建。
+`test/` 保存 GMP oracle、夹具和诊断适配，`tools/bench/` 保存测量入口。探针直接实例化共享算术头，或通过中立接口链接实际生产算术/NTT对象，不包含 `.cu` 或复制算法正文。协作chain探针直接使用`point_coop_chain.cuh`，每个构建固定一种TPI／容量。另一个giant探针的已注册普通chain使用生产对象；旋转候选及160/192字控制组使用独立`giant_variant.cu`。Edwards host-wait通过`src/cuda/stage1/edwards/host_wait.h`和唯一显式测试适配连接实际Stage1运行时。CPU内存模型测试的源码提取仅用于CUDA测试替身，不参与产品构建。
 
 ## 输入与表示
 
@@ -221,17 +221,17 @@ Windows CUDA 父任务用同一进程接口驱动一个或两个 GPU 槽，每�
 
 双工作区模式为两个 worker 各保留一份缓冲。默认掩码下两槽在 giant 点块及 G 树/fold 批次之间交接同一阶段锁，一槽的 giant 可以与另一槽未持阶段锁的 F 树、求逆或主机收尾交错。F 树前租约允许另一槽先做引擎准备和 Baby 点。等待工作区前先结束 Baby 的 CUDA 围栏并释放阶段锁。工作区从 F 树持有到引擎释放缓冲，覆盖下降和可能的算术重放。准入为一套完整工作区加一槽的准备/Baby 预算。入口见 [CUDA 双曲线调度](../usage/STAGE2.md#cuda-双曲线调度)。
 
-`ECM_STAGE2_PHASE_TRACE=1` 把阶段起止与准入等待写入调试日志。启用 `NTT_HOST_TRACE=1` 时同一阶段也生成 NVTX 区间。队列调度入口为 [run_curve_queue](../../src/ecm/stage2/task.cpp)，计算边界见 [阶段围栏](../../src/cuda/stage2/phase_gate.h)，吞吐和显存实测见 [队列预读与工作区交接](../performance/STAGE2.md#队列预读与工作区交接)。
+`ECM_STAGE2_PHASE_TRACE=1` 把阶段起止与准入等待写入调试日志。启用 `NTT_HOST_TRACE=1` 时同一阶段也生成 NVTX 区间。队列调度入口为 [run_curve_queue](../../src/application/stage2/task.cpp)，计算边界见 [阶段围栏](../../src/cuda/stage2/phase_gate.h)，吞吐和显存实测见 [队列预读与工作区交接](../performance/STAGE2.md#队列预读与工作区交接)。
 
 ### 并行曲线的计时边界
 
-`stage2_result.seconds`、诊断 JSONL 的 `stage2-engine.seconds` 和 `curve_done.active` 使用同一曲线有效耗时。从曲线规划开始计到校验完成，扣除阶段互斥锁和工作区租约的获取等待，仍计入本曲线 GPU 工作的完成等待。单独记录的 `lock_wait_seconds` 是该区间内扣除的秒数。预读 worker 的 GPU 准入发生在曲线规划之前，阶段进度的 `previous` 和 `elapsed` 也排除这段准入等待。见 [curve_worker](../../src/ecm/stage2/task.cpp) 和 [阶段锁与工作区租约](../../src/cuda/stage2/phase_gate.h)。
+`stage2_result.seconds`、诊断 JSONL 的 `stage2-engine.seconds` 和 `curve_done.active` 使用同一曲线有效耗时。从曲线规划开始计到校验完成，扣除阶段互斥锁和工作区租约的获取等待，仍计入本曲线 GPU 工作的完成等待。单独记录的 `lock_wait_seconds` 是该区间内扣除的秒数。预读 worker 的 GPU 准入发生在曲线规划之前，阶段进度的 `previous` 和 `elapsed` 也排除这段准入等待。见 [curve_worker](../../src/application/stage2/task.cpp) 和 [阶段锁与工作区租约](../../src/cuda/stage2/phase_gate.h)。
 
 `curve_done.wall`、`queue_s_per_curve` 和 `stage2_full_wall` 保留各自的墙钟口径，用于队列 ETA、吞吐或引擎诊断。GUI 的 s/curve 采用 `curve_done.active`。
 
 ## 代码依据
 
-- [生产引擎](../../src/cuda/stage2/engine.cpp)：`run_real`、relocation 和 [完整计时输出](../../src/cuda/stage2/engine.cpp#L607)；[批次流程](../../src/cuda/stage2/batch.cpp)：`run_batched`；[规划](../../src/cuda/stage2/plan.cpp)：`prepare_stage2_plan`、`ecm_cuda_stage2_plan`。
+- [生产引擎](../../src/cuda/stage2/engine.cpp)：`run_real`、relocation 和 [完整计时输出](../../src/cuda/stage2/engine.cpp#L607)；[批次流程](../../src/cuda/stage2/batch.cpp)：`run_batched`；[规划](../../src/cuda/stage2/plan.cpp)：`prepare_stage2_plan`、`ecm_gpu_stage2_plan`。
 - [模数上下文](../../src/common/stage2/modulus.h#L28)：`configure`，目标/承载资格。
 - [请求程序](../../src/common/stage2/planning/requests.h#L78)：`request_program`；[F树组](../../src/common/stage2/geometry.h#L147)：`tree_multiply_groups`；[G树布局/分组与选择](../../src/common/stage2/giant_tree.h)：`giant_tree_balanced`、`giant_tree_layout`、`giant_tree_multiply_groups`。
 - [点模乘](../../src/cuda/stage2/device/point.cuh)、[梅森点算术](../../src/cuda/stage2/device/point_mersenne.cuh)、[NTT](NTT.md)、[内存](MEMORY.md)。
@@ -245,7 +245,7 @@ Windows CUDA 父任务用同一进程接口驱动一个或两个 GPU 槽，每�
 
 ## 主机规划实现
 
-[planning/planning.cpp](../../src/ecm/stage2/planning/planning.cpp)独立编译方案选择、校准、测量和 profile 合并；缓存和作用域状态保留在同一编译单元。配置调用方只投影 B2 默认值与控制台预算，规划实现不包含 TOML/完整 Settings 实现头。实际设备选择和显存快照仍使用 CUDA runtime。共享调用类型位于 `src/common/stage2/types.h` 等私有头，不作为外部 API。
+[planning/planning.cpp](../../src/application/stage2/gpu_planning.cpp)独立编译方案选择、校准、测量和 profile 合并；缓存和作用域状态保留在同一编译单元。配置调用方只投影 B2 默认值与控制台预算，规划实现不包含 TOML/完整 Settings 实现头。实际设备选择和显存快照仍使用 CUDA runtime。共享调用类型位于 `src/common/stage2/types.h` 等私有头，不作为外部 API。
 
 [tune_search.h](../../src/common/stage2/planning/tune_search.h) 定义校准候选网格和局部搜索。[tune_portable.h](../../src/common/stage2/planning/tune_portable.h) 管理调优档案的解析和合并，共用的格式与矩阵文本工具位于 [src/common/tune](../../src/common/tune/)。
 
@@ -253,11 +253,11 @@ G树布局由`giant_tree.h::select_groot_layout`统一选择。完整Shape及ECM
 
 ## 父任务与曲线子进程
 
-`src/ecm/stage2/cuda/main.cpp` 负责 CLI、配置合并、模式与退出。父任务由共享的 `src/common/stage2/queue.cpp` 管理，依次校验和恢复、持久化 pending、运行曲线、确认 receipt、写入 done 和 seal、复核源行、写入 finished、移除队列行并清理进度。GPU 曲线子进程由 `src/ecm/stage2/task.cpp` 中的 `curve_worker` 重读 save 并校验身份，然后规划、运行算术、检查因子和持久发布。
+`src/application/stage2/gpu_driver.cpp` 负责 CLI、配置合并、模式与退出。父任务由共享的 `src/application/stage2/queue.cpp` 管理，依次校验和恢复、持久化 pending、运行曲线、确认 receipt、写入 done 和 seal、复核源行、写入 finished、移除队列行并清理进度。GPU 曲线子进程由 `src/application/stage2/task.cpp` 中的 `curve_worker` 重读 save 并校验身份，然后规划、运行算术、检查因子和持久发布。
 
 GPU 父任务使用 save 的身份、模数和界限做校验及规划。短校准的队列预读只检查存档和模数，用于估计后续任务的位宽覆盖。曲线子进程在确认记录身份后构造 Edwards 参数 $A_{24}$，并在进入设备计算前处理构造期因子和退化。遇到零末点，父任务先检查构造能否得到因子。构造已经发现因子时跳过短校准，否则拒绝零末点。仅规划的入口可独立完成曲线校验。
 
-`src/ecm/stage2/process.cpp` 管理 Job、管道、进程、停止和 console 投影；Worker/Task 不重复管理这些资源。`src/common/stage2/input.cpp` 集中实际输入校验。父进程从一次 TOML 解析取得启动设置，任务开始时复制有效选项并应用当前行；进程请求传递已解析的发布路径和身份，发布不再读取 TOML。父流程只接受具体路径、队列策略和默认值，不依赖 TOML 的 Settings。私有 Options 属于可执行程序；曲线子进程拥有自己的活跃曲线和引擎状态。
+`src/application/stage2/process.cpp` 管理 Job、管道、进程、停止和 console 投影；Worker/Task 不重复管理这些资源。`src/common/stage2/input.cpp` 集中实际输入校验。父进程从一次 TOML 解析取得启动设置，任务开始时复制有效选项并应用当前行；进程请求传递已解析的发布路径和身份，发布不再读取 TOML。父流程只接受具体路径、队列策略和默认值，不依赖 TOML 的 Settings。私有 Options 属于可执行程序；曲线子进程拥有自己的活跃曲线和引擎状态。
 
 ## 曲线进程协议
 

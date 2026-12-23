@@ -315,7 +315,7 @@ CUDA 预规划沿用进程启动时的 CPU 亲和范围。计算下半部时，C
 {"type":"eds_gpu_stage2_v1","curve":"edwards_am","timing":"stage2_wall_per_curve","verified":1,"modulus_sha256":"<64 lowercase hex digits>","gpu_uuid":"<32 lowercase hex digits>","b1":1000000,"b2":50000000000,"repeats":3,"mean_seconds_per_curve":1.25}
 ```
 
-- [存档与队列字段](../../src/common/stage2/input.cpp) 由 `records` 和 `queue_fields` 读取；[共享队列驱动](../../src/common/stage2/queue.cpp) 负责恢复和发布。
-- [Stage2 存档](../../src/io/stage2_handoff.h)、[事务](../../src/io/stage2_journal.h)和[恢复与发布](../../src/common/stage2/queue.cpp)。
+- [存档与队列字段](../../src/common/stage2/input.cpp) 由 `records` 和 `queue_fields` 读取；[共享队列驱动](../../src/application/stage2/queue.cpp) 负责恢复和发布。
+- [Stage2 存档](../../src/io/stage2_handoff.h)、[事务](../../src/io/stage2_journal.h)和[恢复与发布](../../src/application/stage2/queue.cpp)。
 - [ecm_stage2_console.h](../../src/common/stage2/console.h)：阶段和内存摘要。
 - [Stage2 管线](../architecture/STAGE2.md)、[Auto B2](../architecture/AUTO_B2.md)、[构建](BUILD.md)。

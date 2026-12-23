@@ -3,15 +3,17 @@
 Times cover native table preparation and multiplication separately. No queue,
 checkpoint or automatic window changes. Inputs must admit affine normalization.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'test/stage1'))
+
 import argparse
 import ctypes as ct
 import hashlib
 from itertools import accumulate
 import json
 import math
-from pathlib import Path
 import random
-import sys
 import time
 
 from bench_gwnum_naf import DictionaryApi, Ptr, U32

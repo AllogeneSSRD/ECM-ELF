@@ -36,7 +36,7 @@
  *   stage2_ref.exe --n <decimal> --sigma <u64> --b1 <B1> [--torsion <1|12>] --print-stage1-x
  *
  * Machine-readable summary line per algorithm run (parsed by
- * tools/test/test_stage2_ref.ps1):
+ * test/stage2/test_stage2_ref.ps1):
  *   stage2: algorithm=pairing curves=16 hits=2 factors=59649589127497217
  *           hit_primes=... bad_factors=0 elapsed=1.23
  * ------------------------------------------------------------------------- */

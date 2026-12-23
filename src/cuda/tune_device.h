@@ -1,6 +1,6 @@
 #pragma once
 #include <cuda_runtime_api.h>
-#include "../common/stage2/api.h"
+#include "../common/stage2/gpu_engine.h"
 #include "../common/stage2/planning/tune_device.h"
 #include "../common/stage2/planning/requests.h"
 #include "../common/stage2/relocation.h"
@@ -34,7 +34,7 @@ inline std::string cuda_slice_plan(const Fields& row,const Fields& context) {
         ++index;
         if (r.pairs<=1 || (points<=p && r.phase==RequestFold)) continue;
         uint64_t n=0,slots=0;
-        if (!ecm_cuda_stage2_shape_query(std::max(r.ma,r.mb),int(uint(row,"arithmetic_bits")),&n,&slots))
+        if (!ecm_gpu_stage2_shape_query(std::max(r.ma,r.mb),int(uint(row,"arithmetic_bits")),&n,&slots))
             return "unknown";
         const auto count=planned_chunk_slices(n,slots,r.pairs,budget*1048576,buffers,physical,get("env_s4_chunk_max"),hash?&local_batches:nullptr);
         if (count!=planned_chunk_slices(n,slots,r.pairs,64ull<<20,3,false)) {

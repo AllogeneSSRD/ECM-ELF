@@ -27,7 +27,7 @@
  * fixed-size chunk accumulator, and a pairwise chunk reduction.
  *
  * Exactness is unaffected: multiplication is exact and commutative, so the result is the SAME
- * integer; only the order changes.  tools/test/stage1_exp_check.cpp verifies that against the
+ * integer; only the order changes.  test/stage1/stage1_exp_check.cpp verifies that against the
  * naive loop and against p-adic valuations, and bench_lcm.cpp compares builders bit for bit.
  */
 #include "ecm/stage1/scalar.h"

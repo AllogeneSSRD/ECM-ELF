@@ -11,9 +11,9 @@ Windows x64 CPU 本机构建使用 MSVC、CMake、GMP 与本地 GMP-ECM 源码�
 .\build_local\cpu\bin\ecm.exe stage2 --hardware cpu --version
 ```
 
-该命令显示 CPU Stage2 版本、加载的 DLL 构建指纹、Stage2 ABI、GWNUM 版本和 CPU 指令集。计算后的内部 JSONL 中，`fft-description` 和 `polymult-isa` 记录所选系数 FFT 与外层 polymult。静态对照使用 `tools/build/test/build_cpu_stage2.ps1 -GwPoly -Build build_dev/build_cpu_stage2_static`。
+该命令显示 CPU Stage2 版本、加载的 DLL 构建指纹、Stage2 ABI、GWNUM 版本和 CPU 指令集。计算后的内部 JSONL 中，`fft-description` 和 `polymult-isa` 记录所选系数 FFT 与外层 polymult。静态对照使用 `tools/build/internal/build_cpu_stage2.ps1 -GwPoly -Build build_dev/build_cpu_stage2_static`。
 
-本机依赖为 GMP-ECM `7.0.6-dev`，上游提交 `17b5cdf1536b96fce4a7b92832f57f9028fbe570`。构建使用通用 GMP limb 路径及 OpenMP，不依赖上游 MPIR/YASM 汇编工程。实现入口为 [CPU Stage2](../../src/ecm/stage2/edwards/cpu/main.cpp)、[严格存档读取](../../include/ecm/io/save.h) 和 [依赖构建](../../tools/build/internal/ecm_libecm.cmake)。
+本机依赖为 GMP-ECM `7.0.6-dev`，上游提交 `17b5cdf1536b96fce4a7b92832f57f9028fbe570`。构建使用通用 GMP limb 路径及 OpenMP，不依赖上游 MPIR/YASM 汇编工程。实现入口为 [CPU Stage2](../../src/application/stage2/cpu_driver.cpp)、[严格存档读取](../../include/ecm/io/save.h) 和 [依赖构建](../../tools/build/internal/ecm_libecm.cmake)。
 
 Ubuntu WSL 2 的 CPU 独立版使用 Linux libecm，支持直接读档和 Edwards worktodo；构建入口与交接示例见 [WSL 2 本机构建](BUILD.md#wsl-2-本机构建)。
 
@@ -34,7 +34,7 @@ Stage1 的 N 由标准输入提供；上例的 `--exponent 127` 仅适用于保�
 
 自动规划在最终 D 比试探轮更小时，会按最终的 P 重新选取满足 GWNUM 安全余量的 FFT 长度，再按该布局复核内存预算。紧凑布局的评分计入实际 giant 区间和分母批次，普通系数的评分还计入 F 树打包及解包成本。常用 D 全部超预算时，补测 D=18、12、6。估算分别覆盖初始化、G/H 主循环和下降时同时存活的数组，另外计入线程工作区、多项式 FFT 暂存及分配余量，FFT 安全检查换档后重新计算。`gwpoly-plan` 报告完整、分段或紧凑布局、单个系数的估计字节和顶部保留分裂次数，`planned_mib` 为布局估值。调优候选与显式 D 均使用同一准入条件。[CPU 规划源码](../../src/cpu/stage2/gwpoly.cpp)
 
-从至少 1,048,576 位的梅森承载存档恢复时，CPU Stage2 可通过 DLL 的 Edwards 初始化接口重建曲线。求逆与因子检查仍针对实际 N。接口不可用或加速构造失败时，由 GMP 重算并按原顺序分类。调试日志 `cpu_stage2_curve_setup` 中的 `gwnum=1` 表示本曲线使用了加速构造。[曲线恢复](../../src/ecm/stage2/edwards/cpu/main.cpp#L383)
+从至少 1,048,576 位的梅森承载存档恢复时，CPU Stage2 可通过 DLL 的 Edwards 初始化接口重建曲线。求逆与因子检查仍针对实际 N。接口不可用或加速构造失败时，由 GMP 重算并按原顺序分类。调试日志 `cpu_stage2_curve_setup` 中的 `gwnum=1` 表示本曲线使用了加速构造。[曲线恢复](../../src/application/stage2/cpu_driver.cpp#L383)
 
 完整 F 树按层连续保存各首一多项式的低次系数，整棵树的根另存首项 1。分段下降只重建该段根以下的树行。同一父节点下，两个待重建段的根数相等时，右段复用左段的系数行并重新计算系数。Newton 倒数只计算每次扩展的新系数。缩放后的根余式直接作为最终叶数组。每个父节点用一次 polymult 调用共用父变换，两个孩子分别覆盖原行中自己的区间。下降预算计入这一个输出行，并另留两个系数行的 GW 分配余量。最后一对线性因子直接用乘加计算两个叶值。
 
@@ -274,7 +274,7 @@ cpu_stage2_cost_weight = 0.5
 
 同一调优文件下，CPU 型号、线程拓扑、GWNUM 构建、FFT 实现、指令集和探测任务相同的 worker 可在 5 分钟内共享组件价格。文件在 `cache/tune/*.cpu-components.*.cache`。`component_cache_hits` 表示命中数，`component_probe_layouts` 表示本次新测的布局数。只读模式可读缓存但不写入。缓存失效或不可写时允许本地短测。该缓存不保存 B2 选择，也不增加完整曲线的样本数。
 
-换后端时，停止原 worker，保留原 worktodo、完整 save、检查点目录和提交输出，使用相同配置与 worker 编号启动另一版程序。任务身份绑定 AID、实际 N、完整 save 的 SHA-256 和 skip。检查点保存完成位置、已完成的并行槽及待发布结果；下一条曲线按接手后端自己的 D、FFT、树和内存计划计算。GPU 成本调优、显存调度与中途的多项式工作区只属于当前执行进程。[共享队列驱动](../../src/common/stage2/queue.cpp) · [检查点格式](../../src/io/stage2_checkpoint.cpp) · [双向验证](../../tools/test/test_cpu_stage2_queue.py)
+换后端时，停止原 worker，保留原 worktodo、完整 save、检查点目录和提交输出，使用相同配置与 worker 编号启动另一版程序。任务身份绑定 AID、实际 N、完整 save 的 SHA-256 和 skip。检查点保存完成位置、已完成的并行槽及待发布结果；下一条曲线按接手后端自己的 D、FFT、树和内存计划计算。GPU 成本调优、显存调度与中途的多项式工作区只属于当前执行进程。[共享队列驱动](../../src/application/stage2/queue.cpp) · [检查点格式](../../src/io/stage2_checkpoint.cpp) · [双向验证](../../test/backend/cpu/test_cpu_stage2_queue.py)
 
 ## 存档与数学边界
 
@@ -332,13 +332,13 @@ EDS 和 EDS-GW 报告 home window、giant steps 和最终 GCD。控制台用 `--
 
 ## 验证与实测
 
-0.33.0 的 GW 后端数学、多线程与大 B2 门禁见 [test_cpu_gwpoly_stage2.py](../../tools/test/test_cpu_gwpoly_stage2.py)。证据 `data/experiments/cpu_gw_poly_stage2_20261017/validation_05/` 包含 CPU/GPU1 save 交接、独立小界限因子 oracle、复合环的 Horner/余式验证、三处完整 GMP 投影（含 10232/16272 位实际余因子）、损坏与元数据拒绝、真实停止不发布 NF，以及双文件 CRC 与批次检查。未启用 GW 的构建另通过原 CPU 流程回归。正式 4 GHz 测量见 [CPU GW 多项式性能](../performance/CPU_GWPOLY_STAGE2.md)；本轮早期 3.1 GHz 探索耗时不参与该结论。
+0.33.0 的 GW 后端数学、多线程与大 B2 门禁见 [test_cpu_gwpoly_stage2.py](../../test/backend/cpu/test_cpu_gwpoly_stage2.py)。证据 `data/experiments/cpu_gw_poly_stage2_20261017/validation_05/` 包含 CPU/GPU1 save 交接、独立小界限因子 oracle、复合环的 Horner/余式验证、三处完整 GMP 投影（含 10232/16272 位实际余因子）、损坏与元数据拒绝、真实停止不发布 NF，以及双文件 CRC 与批次检查。未启用 GW 的构建另通过原 CPU 流程回归。正式 4 GHz 测量见 [CPU GW 多项式性能](../performance/CPU_GWPOLY_STAGE2.md)；本轮早期 3.1 GHz 探索耗时不参与该结论。
 
 318–16272 位余因子、B1=50000 的完整 GPU 基准与 Prime95 历史参考，统一见 [Edwards Stage2 基准](../performance/EDWARDS_STAGE2.md)。其中 CPU NTT/plain 使用 4096 MiB 规划预算，各保留 16 个单次参考样本，CPU 采集已停止，不代表完整双后端矩阵。本节保留下述小位宽、独立冻结版本的验证及性能数据。
 
 0.66.0 的双向接续测试使用两条 M127 曲线。CPU 与 CUDA 分别在第一条开始后收到 GUI 停止事件，接手端从第二条开始，finished 各写一次，两条 NF 各合并成一条 `curves=2` 的提交。独立 CPU 任务发布 Stage2 因子 10007，并将紧随其后的 Stage1 行留在 worktodo。运行证据在 `data/experiments/cpu_stage2_queue_066/qualified/`。GUI v2 自动发现 CPU 子包及兼容 CUDA 文件名的运行日志位于同级 `gui_cpu/` 和 `gui_cuda_legacy/`。
 
-正确性脚本为 [test_edwards_cpu_pipeline.py](../../tools/test/test_edwards_cpu_pipeline.py)。冻结证据在 `data/experiments/edwards_full_pipeline_20261016/`：CPU 标量、多线程、AVX512-IFMA 与 GPU1 RTX4060 的 127/347/2203 位保存点对照，独立 Python `48LCM` 点乘，Stage1/Stage2 真因子，已知因子元数据，存档损坏拒绝，默认/追加输出，写入失败队列保持，以及真实 Stage1 停止恢复和 Stage2 中断。GPU 测试仅用设备 1。
+正确性脚本为 [test_edwards_cpu_pipeline.py](../../test/stage1/test_edwards_cpu_pipeline.py)。冻结证据在 `data/experiments/edwards_full_pipeline_20261016/`：CPU 标量、多线程、AVX512-IFMA 与 GPU1 RTX4060 的 127/347/2203 位保存点对照，独立 Python `48LCM` 点乘，Stage1/Stage2 真因子，已知因子元数据，存档损坏拒绝，默认/追加输出，写入失败队列保持，以及真实 Stage1 停止恢复和 Stage2 中断。GPU 测试仅用设备 1。
 
 结果分离版本的数学回归及双文件验证见 `data/experiments/ecm_submission_20261016/`，范围见 [结果输出验证](ECM_RESULTS.md#验证与边界)。下述性能数据使用独立冻结二进制，不代表新输出与账本的发布开销。
 

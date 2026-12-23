@@ -175,7 +175,7 @@ foreach ($obj in (Get-Stage1CudaObjects $BuildDir)) {
         library = (Get-FileHash (Join-Path $Gmp 'lib/gmp.lib')).Hash; runtime = (Get-FileHash (Join-Path $Gmp 'bin/gmp-10.dll')).Hash };
     architecture = $Arch; cuda_root = $cuda.Root; toolkit = $cuda.VersionText;
     host_compiler = $vc.Compiler; host_version = $vc.Version;
-    source_inventory_sha256 = (Get-FileHash (Join-Path $PSScriptRoot 'cuda_sources.cmake')).Hash;
+    source_inventory_sha256 = (Get-FileHash (Join-Path $PSScriptRoot 'sources.cmake')).Hash;
     source_hashes = (Get-Stage1ReleaseSources $repo -EnablePrac:$EnablePrac -BuildDir $BuildDir);
     objects = $localObjects; executable_sha256 = (Get-FileHash -LiteralPath $exe).Hash
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $BuildDir 'stage1_local_manifest.json') -Encoding utf8

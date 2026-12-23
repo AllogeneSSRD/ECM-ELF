@@ -162,10 +162,10 @@ GPU Stage2 接收的是同一曲线的 Montgomery x 和显式 `a24=1/(1+d)`；AM
 构建原生实验程序：
 
 ```powershell
-powershell -File tools/build/test/build_ecm_friendly_probe.ps1 -Build build_ecm_friendly_probe
+powershell -File test/build/native/build_ecm_friendly_probe.ps1 -Build build_ecm_friendly_probe
 ```
 
-可加 `-WithStage2 -BackendBuild build_stage2_local` 复用本地 Stage2 后端对象，只重编实验宿主入口并重新链接；该构建不编译 CUDA 源文件，后端必须与当前头文件 ABI 匹配。独立验收入口为 `tools/test/test_ecm_friendly_native.py`、`tools/test/test_ecm_friendly_gpu.py`，均用 `--probe --gp --output` 指定程序、PARI 和新的证据目录；GPU 测试默认设备 1。
+可加 `-WithStage2 -BackendBuild build_stage2_local` 复用本地 Stage2 后端对象，只重编实验宿主入口并重新链接；该构建不编译 CUDA 源文件，后端必须与当前头文件 ABI 匹配。独立验收入口为 `test/tools/test_ecm_friendly_native.py`、`test/tools/test_ecm_friendly_gpu.py`，均用 `--probe --gp --output` 指定程序、PARI 和新的证据目录；GPU 测试默认设备 1。
 
 群阶扫描、计时和图表分别由 `tools/bench/bench_ecm_friendly.py`、`tools/bench/bench_ecm_friendly_native.py`、`tools/bench/analyze_ecm_friendly.py` 维护。扫描显式指定 `--gp --output`；计时以 `--mode cpu|gpu`、`--probe --output` 选择路径，GPU 计时还必须记录 `--backend-version`。分析指定 `--input --cpu --gpu --output --figures`；可用 `--summary` 复用已验收的群阶统计后更新计时图。脚本默认输出不写 docs；正式引用图另复制到本页同目录的 attachments。
 

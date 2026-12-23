@@ -1,6 +1,6 @@
 // Production NTT calibration against the linked NTT runtime.
 #include "../../cuda/ntt/runtime.h"
-#include "../../common/stage2/api.h"
+#include "../../common/stage2/gpu_engine.h"
 #include "json_quote.h"
 #include <sstream>
 #include <iomanip>
@@ -145,7 +145,7 @@ static int run(int device,int first,int last,int repeats,unsigned long long memo
 }
 } // namespace stage2_tune
 
-int ecm_cuda_stage2_tune_ntt(
+int ecm_gpu_stage2_tune_ntt(
     int device,
     int min_log2,
     int max_log2,
@@ -155,11 +155,11 @@ int ecm_cuda_stage2_tune_ntt(
     void *context,
     bool warmup)
 {
-    if(ecm_cuda_stage2_check_configuration())return 2;
+    if(ecm_gpu_stage2_check_configuration())return 2;
     return stage2_tune::run(device,min_log2,max_log2,repeats,memory,report,context,nullptr,0,warmup);
 }
 
-int ecm_cuda_stage2_tune_ntt_batches(
+int ecm_gpu_stage2_tune_ntt_batches(
     int device,
     int min_log2,
     int max_log2,
@@ -171,6 +171,6 @@ int ecm_cuda_stage2_tune_ntt_batches(
     void *context,
     bool warmup)
 {
-    if(ecm_cuda_stage2_check_configuration())return 2;
+    if(ecm_gpu_stage2_check_configuration())return 2;
     return stage2_tune::run(device,min_log2,max_log2,repeats,memory,report,context,slices,count,warmup);
 }

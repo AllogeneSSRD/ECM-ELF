@@ -1,7 +1,8 @@
 # Native Stage2 libraries and the existing production queue/process driver.
 # This file can be included by the root project or the lightweight test build.
+include("${CMAKE_CURRENT_LIST_DIR}/resource_layout.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/opencl_stage2_ops.cmake")
-include("${_ocl_repo}/tools/build/internal/cuda_sources.cmake")
+include("${_ocl_repo}/tools/build/internal/sources.cmake")
 set(_ocl_host ${ECM_STAGE2_HOST_SOURCES})
 list(TRANSFORM _ocl_host PREPEND "${_ocl_repo}/")
 add_executable(ecm_opencl_stage2 ${_ocl_host} "${_ocl_repo}/src/opencl/stage2/engine.cpp")
@@ -13,8 +14,8 @@ if(MSVC)
     target_compile_options(ecm_opencl_stage2 PRIVATE /O2 /utf-8 /bigobj)
 endif()
 add_custom_target(ecm_opencl_stage2_resources
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${_ocl_repo}/src/opencl/resources/ntt" "$<TARGET_FILE_DIR:ecm_opencl_stage2>/opencl_resources/ntt"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${_ocl_repo}/src/opencl/resources/stage2" "$<TARGET_FILE_DIR:ecm_opencl_stage2>/opencl_resources/stage2")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${_ocl_repo}/src/opencl/resources/ntt" "$<TARGET_FILE_DIR:ecm_opencl_stage2>/${ECM_RESOURCE_opencl}/ntt"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${_ocl_repo}/src/opencl/resources/stage2" "$<TARGET_FILE_DIR:ecm_opencl_stage2>/${ECM_RESOURCE_opencl}/stage2")
 add_dependencies(ecm_opencl_stage2 ecm_opencl_stage2_resources)
 if(EXISTS "${ECM_WINDOWS_GMP_ROOT}/bin/gmp-10.dll")
     add_custom_command(TARGET ecm_opencl_stage2 POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different

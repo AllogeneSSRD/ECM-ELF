@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cpu_tune_section.h"
+#include "sections.h"
 #include <map>
 #include <string>
 #include <vector>

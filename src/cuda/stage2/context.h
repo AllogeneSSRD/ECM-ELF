@@ -1,6 +1,6 @@
 #pragma once
 #include "../../platform/compute_log.h"
-#include "../../common/stage2/api.h"
+#include "../../common/stage2/gpu_engine.h"
 #include "ntt_counts.h"
 #include "../../common/stage2/planning/d_catalog.h"
 #include "../../common/stage2/relocation.h"

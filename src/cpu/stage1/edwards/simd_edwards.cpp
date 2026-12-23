@@ -10,7 +10,7 @@
  * ------------------------------------------------------------------------- */
 
 #include "simd_edwards.h"
-#include "../../../common/stage1/edwards/initialize.h"
+#include "../../../common/curve/edwards_init.h"
 #include "cpu/arithmetic/ifma/modular_ifma_ops.h"
 
 #if !defined(__AVX512F__)

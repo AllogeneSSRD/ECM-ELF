@@ -30,7 +30,7 @@ python tools/bench/bench_stage2_version.py `
 ```powershell
 python tools/bench/bench_stage2_version.py --resume --version 0.38.4 `
   --output data/experiments/stage2_v0_38_4_20261018/full_matrix
-python tools/test/check_stage2_version.py `
+python test/stage2/check_stage2_version.py `
   --study data/experiments/stage2_v0_38_4_20261018/full_matrix `
   --output data/experiments/stage2_v0_38_4_20261018/full_matrix/audit.json
 ```
@@ -77,17 +77,17 @@ python tools/bench/plot_stage2_version.py `
 
 ## 点专用平方验证
 
-构建入口`tools/build/test/build_stage2_point_square_probe.ps1`，输出目录使用内部`.gitignore`。`bench_stage2_point_square.py --exe <probe> --output <新目录> --suite correctness|performance --device 1`直接测试生产头中的原语；`--bits`指定逗号分隔位宽，`--recurrence`控制依赖平方次数，性能候选默认是生产包装mode2。正确性覆盖独立／原地输出及三类模数，并要求故障注入被拒绝；全部事件样本保留，元数据查询在事件计时之外。
+构建入口`test/build/native/build_stage2_point_square_probe.ps1`，输出目录使用内部`.gitignore`。`bench_stage2_point_square.py --exe <probe> --output <新目录> --suite correctness|performance --device 1`直接测试生产头中的原语；`--bits`指定逗号分隔位宽，`--recurrence`控制依赖平方次数，性能候选默认是生产包装mode2。正确性覆盖独立／原地输出及三类模数，并要求故障注入被拒绝；全部事件样本保留，元数据查询在事件计时之外。
 
 完整曲线入口`bench_stage2_square_curves.py --summary <位宽分析summary.json> --exe <候选> --stock <旧版> --output <新目录>`复用冻结save、实际B2和D／布局／chain；默认只取10232／12285／16272，可用`--bits`扩宽。`--diagnostic`改用B2=2600000、D2310及完整叶检查，不纳入正常速度。各调用保存二进制／DLL、命令、配置、save、日志、结果、GPU门禁和遥测；只允许通过`--allow-gpu-pid`明确授权并绑定路径的界面上下文。
 
-独立复测可省略`--stock`并指定`--reverse-first`，先on后off，与首轮顺序相反；原始观察保留，不替换首轮。默认值／显式0／显式1／非法值及真实队列子进程由`tools/test/test_stage2_point_square_native.py --exe <生产程序> --save <sigma26、B1=20的独立M127保存点> --output <新目录> --device 1`检查。这是完整小算例的行为测试，不充当性能样本；使用相同进程门禁和显式PID白名单。
+独立复测可省略`--stock`并指定`--reverse-first`，先on后off，与首轮顺序相反；原始观察保留，不替换首轮。默认值／显式0／显式1／非法值及真实队列子进程由`test/stage2/test_stage2_point_square_native.py --exe <生产程序> --save <sigma26、B1=20的独立M127保存点> --output <新目录> --device 1`检查。这是完整小算例的行为测试，不充当性能样本；使用相同进程门禁和显式PID白名单。
 
 离线入口`analyze_stage2_square.py --study <完成的正常研究> --output <新统计目录> --figures <新图目录>`，可用`--extra`合并独立复测，按每格中位数汇总，不把学习或诊断混入；`--public-figures`复制公开PNG。样本数、计时边界和限制见[位宽性能报告](../../docs/performance/STAGE2_BIT_SCALING.md)。所有实验默认写`data/`，不修改设备设置或真实生产队列。
 
 ## 协作点算术与giant链验证
 
-`tools/build/test/build_stage2_point_coop_probe.ps1 -Tpi 4|8|16 -MaxWords 64|128|256`构建一种TPI的字段探针；小TPI可限制容量以控制模板编译量。`build_stage2_point_coop_chain_probe.ps1 -Tpi 16|32 -Words 160|192|224|256`构建引用生产协作头的真实链探针，默认16／256。每个二进制只包含一个协作组合及标量控制，不把全部模板组合放入一份探针。这两个入口默认SplitCompile8，在受限环境外运行；受限环境内显式`-SplitCompile 1`，避免已知并行编译INVALID_HANDLE。输出目录先创建内部`.gitignore`，不改根忽略规则。
+`test/build/native/build_stage2_point_coop_probe.ps1 -Tpi 4|8|16 -MaxWords 64|128|256`构建一种TPI的字段探针；小TPI可限制容量以控制模板编译量。`build_stage2_point_coop_chain_probe.ps1 -Tpi 16|32 -Words 160|192|224|256`构建引用生产协作头的真实链探针，默认16／256。每个二进制只包含一个协作组合及标量控制，不把全部模板组合放入一份探针。这两个入口默认SplitCompile8，在受限环境外运行；受限环境内显式`-SplitCompile 1`，避免已知并行编译INVALID_HANDLE。输出目录先创建内部`.gitignore`，不改根忽略规则。
 
 `bench_stage2_point_coop.py --exe <probe> --output <新目录> --device 1 --suite correctness|performance`冻结EXE／GMP／manifest、保存采集器快照，逐次检查GPU进程与0.2s遥测。`--probe field`默认测试乘法／平方；`--tpis 0,16 --bits 4096,8192,16381 --counts 1,2048,8192 --rounds 2 --recurrence 8`为字段性能示例，0为本二进制标量控制。count1为0边界，不把它标为随机单次延迟。正确性配合`--kinds 0,1,2`覆盖三类模数、别名、单步／递推和强制故障拒绝。
 
@@ -97,7 +97,7 @@ python tools/bench/plot_stage2_version.py `
 
 TPI32及分档对照使用`--coop-tpi 32 --coop-middle`，每格测旧版默认、新版默认、固定16k的TPI16、新版TPI32。最高位独立逆序复测可省略stock并使用`--coop-control 16 --coop-tpi 32 --reverse-first`；离线汇总把该off归入middle，不混入新版标量默认。`--stem`为新图命名以保留不同资格研究。引擎init+main只包含S4形状检查；点模乘／平方／协作自检在它之前。工具另保存并汇总`curve_done.wall`，不把采集器门禁／退出轮询算入曲线墙钟。
 
-原生开关检查使用`tools/test/test_stage2_point_square_native.py --check giant-coop`，配合同一M127／sigma26／B1=20的有效保存点，验证默认、小位宽回退、显式0／16／32、非法值和队列继承；不充当性能数据。
+原生开关检查使用`test/stage2/test_stage2_point_square_native.py --check giant-coop`，配合同一M127／sigma26／B1=20的有效保存点，验证默认、小位宽回退、显式0／16／32、非法值和队列继承；不充当性能数据。
 
 `analyze_stage2_chain_plans.py --study <完整链性能研究> --study <另一研究> --output <新统计目录> --figures <新图目录>`比较多个冻结二进制。以固定16k／TPI16为每个输入的控制，核对全部输出SHA、完整事件样本、程序／DLL身份、调用唯一性后，按实际位宽／模数族／TPI／容量统计。不同容器未覆盖的位宽不补测或插值；没有对应TPI16控制则拒绝汇总。该工具是链探针分析，不含seed、归一化和树成本。
 
@@ -109,7 +109,7 @@ TPI32及分档对照使用`--coop-tpi 32 --coop-middle`，每格测旧版默认�
 
 ### 协作baby ladder验证
 
-`tools/build/test/build_stage2_point_coop_ladder_probe.ps1 -Words 160|192|224|256`构建单档TPI32及标量控制，直接实例化生产`point_coop_ladder.cuh`，默认SplitCompile8，在受限环境外构建。`bench_stage2_point_coop.py --probe ladder --suite correctness --bits <列表> --tpis 0,32 --kinds 0,1,2`覆盖0／1／64-bit标量边界、三类模数、Montgomery／普通输出；GMP用独立齐次公式验证全部输出，并注入一次主机读回损坏。小批量正确性时间不作为吞吐量成绩。
+`test/build/native/build_stage2_point_coop_ladder_probe.ps1 -Words 160|192|224|256`构建单档TPI32及标量控制，直接实例化生产`point_coop_ladder.cuh`，默认SplitCompile8，在受限环境外构建。`bench_stage2_point_coop.py --probe ladder --suite correctness --bits <列表> --tpis 0,32 --kinds 0,1,2`覆盖0／1／64-bit标量边界、三类模数、Montgomery／普通输出；GMP用独立齐次公式验证全部输出，并注入一次主机读回损坏。小批量正确性时间不作为吞吐量成绩。
 
 性能使用`--suite performance --probe ladder --counts 8192 --scalar-bits 17 --operations 0 --tpis 0,32 --rounds 2`；这里operations的0／1表示内部／普通输出，scalar-bits仅用于性能输入。保留每进程全部事件，默认5次，可用`--event-samples 1|3|5`缩短ladder边界筛查，两进程反转顺序；大批量每次GMP抽查17个固定分布点，全部输出SHA跨后端比较，不把抽查称为全量复算。`analyze_stage2_ladders.py --study <目录> [--study <另一档>] --output <新汇总目录> --figures <新图目录>`核对二进制、完整输出SHA、GMP覆盖数与样本边界；全量GMP资格由独立correctness研究提供。
 
@@ -167,11 +167,11 @@ python tools/bench/analyze_stage2_backend_matrix.py `
 
 ### 启动短校准与生产凑整隔离
 
-`tools/test/test_stage2_calibration_rounding_gpu.py --stage2 <EXE> --save <B1=20的NF成本探测点> --output <新目录> --allow-gpu-pid <已授权界面PID>`用空性能文件验证五种配置。`--expect-bug`记录修复前短校准被凑整的失败及两个通过对照；默认要求短校准保持D210／B2=42020／202点，正常规划仍保留生产凑整，显式ECM tune仍拒绝凑整但接受CLI关闭。`--run-curve`将short_on继续执行为一条真实Stage2，核对NF、实际B2及GMP零错误。该工具不消费生产队列，不修改源保存点；原始输入与程序、逐调用进程门禁及遥测均独立冻结。此为功能回归，不计入性能矩阵。
+`test/stage2/test_stage2_calibration_rounding_gpu.py --stage2 <EXE> --save <B1=20的NF成本探测点> --output <新目录> --allow-gpu-pid <已授权界面PID>`用空性能文件验证五种配置。`--expect-bug`记录修复前短校准被凑整的失败及两个通过对照；默认要求短校准保持D210／B2=42020／202点，正常规划仍保留生产凑整，显式ECM tune仍拒绝凑整但接受CLI关闭。`--run-curve`将short_on继续执行为一条真实Stage2，核对NF、实际B2及GMP零错误。该工具不消费生产队列，不修改源保存点；原始输入与程序、逐调用进程门禁及遥测均独立冻结。此为功能回归，不计入性能矩阵。
 
 ### B2凑整与有限运行时搜索
 
-`tools/test/test_stage2_rounded_runtime_gpu.py --stage2 <EXE> --save <NF保存点> --case wide|workers|default --output <新目录> --allow-gpu-pid <已授权界面PID>`验证实际曲线及性能文件。wide用8440-bit等协作范围输入，固定D6006／请求B2=26000000，8条曲线完成baby与32链比较，另跑一条关闭学习的只读复用。workers用M127输入，两worker在不同cwd各执行10条自动D曲线，性能路径来自同一ecm.toml下的两个worker覆盖，检查全局文件不被创建、第二个worker不改第一个文件，以及不同D按各自实际B2采样。两worker顺序使用同一空闲测试GPU，不作为双GPU性能证据。
+`test/stage2/test_stage2_rounded_runtime_gpu.py --stage2 <EXE> --save <NF保存点> --case wide|workers|default --output <新目录> --allow-gpu-pid <已授权界面PID>`验证实际曲线及性能文件。wide用8440-bit等协作范围输入，固定D6006／请求B2=26000000，8条曲线完成baby与32链比较，另跑一条关闭学习的只读复用。workers用M127输入，两worker在不同cwd各执行10条自动D曲线，性能路径来自同一ecm.toml下的两个worker覆盖，检查全局文件不被创建、第二个worker不改第一个文件，以及不同D按各自实际B2采样。两worker顺序使用同一空闲测试GPU，不作为双GPU性能证据。
 
 default另需`--baseline <冻结旧EXE>`，关闭凑整和采样，比较完整曲线的GMP、NTT分布、归约量与G根摘要；这是工作量／算术控制，不代表全矩阵性能验收。`test_stage2_runtime_tune.py --fixture bounds`覆盖边界、幂等、AutoB2上限及默认身份；生成的fixture可用`--profile <冻结生产tune> <请求B2>`在原记录条件下核对实际覆盖平台和已有观察数，不调用GPU。
 
@@ -230,7 +230,7 @@ D/P 和普通/承载全由正常运行时选型决定；不执行单独 tune，�
 ```powershell
 python tools/bench/bench_stage2_runtime_matrix.py --resume `
   --output data/experiments/stage2_runtime_v0_39_3_20261019/adaptive_01
-python tools/test/check_stage2_runtime_matrix.py `
+python test/stage2/check_stage2_runtime_matrix.py `
   --study data/experiments/stage2_runtime_v0_39_3_20261019/adaptive_01 `
   --output data/experiments/stage2_runtime_v0_39_3_20261019/adaptive_01/audit.json
 python tools/bench/plot_stage2_version.py `
@@ -247,7 +247,7 @@ python tools/bench/plot_stage2_version.py `
 
 ## 协作paired seed验证
 
-`stage2_point_coop_seed_probe.cu`直接包含生产scalar／cooperative算术头；独立GMP多项式oracle核对Montgomery坐标及相邻点布局。通过`tools/build/test/build_stage2_point_coop_seed_probe.ps1 -Words 160|192|224|256`分别构建；构建必须完成后再计时。
+`stage2_point_coop_seed_probe.cu`直接包含生产scalar／cooperative算术头；独立GMP多项式oracle核对Montgomery坐标及相邻点布局。通过`test/build/native/build_stage2_point_coop_seed_probe.ps1 -Words 160|192|224|256`分别构建；构建必须完成后再计时。
 
 `bench_stage2_seed_coop_probe.py`接受`--exe`、`--bits`（空格分隔）、`--suite correctness|performance`、`--output`与可选`--allow-gpu-pid`。正确性覆盖三类模数、分批offset、0／大起点、1／2点尾和预期故障拒绝；性能采用2048链、32点链、两种相反顺序，每进程保留3个CUDA事件，无warmup。每调用都核对GMP抽查及跨后端全部输出摘要，正确性模式还要求全量GMP词覆盖。保留exit code、命令、输出、EXE／GMP／manifest、采集器快照及0.2s遥测。
 
@@ -255,18 +255,18 @@ python tools/bench/plot_stage2_version.py `
 
 普通计时与诊断目录必须分开。工具冻结官方build_manifest及EXE／GMP、核对各编译目标、save和原矩阵身份；每格验证NF、N／B1／B2／sigma、真实seed／[D]Q后端、D／P／布局、必需GMP与相同NTT／S4工作量。只读使用不存在的性能文件，关闭学习、短校准、NTT短批调优、relocation、凑整和尾块平衡。保留全部首轮与失败，明显回退另建目录复测；不覆盖原样本。
 
-例如完整小B2对照使用`python tools/bench/bench_stage2_seed_coop.py --study data/experiments/stage2_giant_auto_20261101/matrix01 --exe build_stage2_local/ecm_cuda_stage2.exe --output data/experiments/NEW_STUDY/curves`。运行前核对GPU空闲和准确白名单；不为实验修改时钟或功耗。有效配置和tune分组另由`tools/test/test_stage2_seed_config.py`通过真实Worker #2子进程验证；`test_stage2_runtime_tune.py --fixture point-backends`验证旧标量条件、策略隔离及NTT表复用。
+例如完整小B2对照使用`python tools/bench/bench_stage2_seed_coop.py --study data/experiments/stage2_giant_auto_20261101/matrix01 --exe build_stage2_local/ecm_cuda_stage2.exe --output data/experiments/NEW_STUDY/curves`。运行前核对GPU空闲和准确白名单；不为实验修改时钟或功耗。有效配置和tune分组另由`test/stage2/test_stage2_seed_config.py`通过真实Worker #2子进程验证；`test_stage2_runtime_tune.py --fixture point-backends`验证旧标量条件、策略隔离及NTT表复用。
 
 `analyze_stage2_seed_coop.py --study ... --output data/benchmarks/... --figures data/figures/...`拒绝未完成或诊断研究，输出逐格CSV／JSON、完整引擎时间曲线及最高位的互斥阶段堆积图。另从原始console提取`curve_done.wall`，与引擎分别汇总；不把进程墙钟、点检查、S4设备事件或[D]Q嵌套范围重复相加。`--publish docs/performance/attachments`只发布静态PNG；原始证据继续由data忽略规则管理。
 
 ### Seed auto资格
 
-`tools/test/test_stage2_seed_auto_gpu.py --study <完成的矩阵目录> --exe <当前Stage2> --output <新证据目录>`复用已验证Stage1输入，顺序验证R2／R1、双方同几何对照、只读复用、未配对保护、baby／giant／seed与有限链长auto。所有曲线保留；这是行为验证，不能当作独立性能矩阵。`test_stage2_seed_config.py`验证真实Worker #2的覆盖／CLI优先／环境回退，并按实际seed_coop核对增量统计。旧文件的非零请求不能作为实际协作证据；格式12写入实际后端，C++／Python加载和聚合均保留未知255。
+`test/stage2/test_stage2_seed_auto_gpu.py --study <完成的矩阵目录> --exe <当前Stage2> --output <新证据目录>`复用已验证Stage1输入，顺序验证R2／R1、双方同几何对照、只读复用、未配对保护、baby／giant／seed与有限链长auto。所有曲线保留；这是行为验证，不能当作独立性能矩阵。`test_stage2_seed_config.py`验证真实Worker #2的覆盖／CLI优先／环境回退，并按实际seed_coop核对增量统计。旧文件的非零请求不能作为实际协作证据；格式12写入实际后端，C++／Python加载和聚合均保留未知255。
 
 
 ## S4普通归约验证
 
-生产长除法与warp协作共用`src/cuda/stage2/device/s4_warp_reduce.cuh`。`tools/build/test/build_stage2_s4_warp_probe.ps1`构建独立GMP探针；`bench_stage2_s4_probe.py --exe ... --output ... --bits ...`默认比较scalar／coop32，支持digit宽度、四类模数、多batch、真实模数文件、空输出窗口及两种故障注入。每调用冻结EXE／DLL／manifest和全部编译源文件，逐词核对所有输出和未使用缓冲哨兵；所有源槽的padding检查包含被省略的系数。`--coeffs 2`为合法空窗口，`--fault 1|2`分别要求输入padding或输出破坏被拒绝，不能将这些调用计入性能均值。
+生产长除法与warp协作共用`src/cuda/stage2/device/s4_warp_reduce.cuh`。`test/build/native/build_stage2_s4_warp_probe.ps1`构建独立GMP探针；`bench_stage2_s4_probe.py --exe ... --output ... --bits ...`默认比较scalar／coop32，支持digit宽度、四类模数、多batch、真实模数文件、空输出窗口及两种故障注入。每调用冻结EXE／DLL／manifest和全部编译源文件，逐词核对所有输出和未使用缓冲哨兵；所有源槽的padding检查包含被省略的系数。`--coeffs 2`为合法空窗口，`--fault 1|2`分别要求输入padding或输出破坏被拒绝，不能将这些调用计入性能均值。
 
 `--backends 0 32 33 --repeats 3 --reverse`比较原标量、生产warp两遍和生产warp合并乘减；两种warp均调用生产分派，33是探针的合并版标识。`--threads 64|96|128`筛查块大小；`--device`指定卡。8192等缓存窗口值仅供旧实验，不是生产配置。全部首轮与事件保留，无warmup。`analyze_stage2_s4_probe.py --study ... --output ... --figures ...`按每进程事件中位数汇总，拒绝故障或未完成研究；原语吞吐不能换算成完整Stage2加速。
 
@@ -290,6 +290,6 @@ python tools/bench/plot_stage2_version.py `
 
 ## 同位宽阶段预测的CPU验证
 
-`tools/test/test_stage2_runtime_tune.py --fixture phase-model --output data/experiments/NEW_STUDY/cpu`验证阶段守恒、缺失阶段、硬件与实际策略隔离、NTT拐点、精确测量优先和默认选型隔离，不调用CUDA。独立GMP整数界查询用于CPU打包参考，不替代生产原生准入。
+`test/stage2/test_stage2_runtime_tune.py --fixture phase-model --output data/experiments/NEW_STUDY/cpu`验证阶段守恒、缺失阶段、硬件与实际策略隔离、NTT拐点、精确测量优先和默认选型隔离，不调用CUDA。独立GMP整数界查询用于CPU打包参考，不替代生产原生准入。
 
 可追加`--profile <仅含一条测量行的tune.toml>`，输出同一训练锚点下的`seconds/rank`和原整曲线修正的`prior_seconds/prior_rank`。结果是D候选的模型审计，不是实测成绩或显存可行性证明；输出保存输入/模型/fixture身份。生产几何仍须使用真实`--plan-only`或完整曲线验证。阶段模型适用条件见[Auto B2与运行时选型](../../docs/architecture/AUTO_B2.md#正常运行累计采样与候选试跑)。

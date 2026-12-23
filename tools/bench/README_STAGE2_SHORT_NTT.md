@@ -26,11 +26,11 @@ cases为JSON数组，每项包含：
 
 ## 附加算术/计划门禁
 
-`tools/test/test_stage2_short_ntt_gpu.py` 接受 `--experiment`、`--exe`、`--output`及`--cases <name> ...`，重放上述冻结命令。
+`test/stage2/test_stage2_short_ntt_gpu.py` 接受 `--experiment`、`--exe`、`--output`及`--cases <name> ...`，重放上述冻结命令。
 
 仅选择满足驻留请求模型的输入。门禁先读取native计划，再运行独立诊断，比较稠密拓扑、五阶段请求/分块/容量、请求与S4顺序签名、NTT保留上界及off/on全叶子指纹。它开启额外leaf fixture，预期clean=0，诊断时间不进入性能结果；GMP门限保持不变。
 
-CPU策略边界检查包含在`tools/test/test_stage2_portable.py`。`tools/test/test_stage2_ntt_sort.py`接受`--profile`、该portable门禁编译出的`--fixture-exe`、`--output`，测试真实表的数值排序与值保留。
+CPU策略边界检查包含在`test/stage2/test_stage2_portable.py`。`test/stage2/test_stage2_ntt_sort.py`接受`--profile`、该portable门禁编译出的`--fixture-exe`、`--output`，测试真实表的数值排序与值保留。
 
 ## 汇总与图
 

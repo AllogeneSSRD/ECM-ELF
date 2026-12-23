@@ -1,6 +1,6 @@
 // Same-binary full-transform experiment; production arithmetic and outer passes.
 #define NTT_TENSOR_USE_PRODUCTION_RUNTIME
-#include "../../../test/ntt_tensor_fixture.cuh"
+#include "../../../../test/stage1/ntt_tensor_fixture.cuh"
 #include <stdexcept>
 
 static std::vector<unsigned int> signed_roots(bool inverse)

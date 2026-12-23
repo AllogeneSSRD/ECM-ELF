@@ -1,5 +1,5 @@
 #include "host_math.h"
-#include "../../../common/stage1/edwards/initialize.h"
+#include "../../../common/curve/edwards_init.h"
 #include <algorithm>
 #include <future>
 namespace ed_gpu_driver {

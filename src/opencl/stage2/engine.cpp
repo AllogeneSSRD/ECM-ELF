@@ -1,8 +1,9 @@
 // Native OpenCL engine behind the existing save/queue driver ABI. The legacy
-// ecm_cuda_stage2_* symbol names are a link seam, not a CUDA dependency.
+// The GPU host links the selected engine at build time.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "ecm/platform/resources.h"
 #include <windows.h>
 #include "engine.h"
 #include "tree.h"
@@ -14,7 +15,7 @@
 #if defined(_M_X64) || defined(_M_IX86)
 #include <intrin.h>
 #endif
-#include "../../common/stage2/api.h"
+#include "../../common/stage2/gpu_engine.h"
 #include "../../common/stage2/modulus.h"
 #include "../../common/stage2/relocation.h"
 #include "../../common/stage2/planning/d_catalog.h"
@@ -93,10 +94,12 @@ std::string resources(){
 #if defined(ECM_STAGE2_MODULE)
     static const int anchor=0;
     const auto image=ecm_platform::windows_image_path(&anchor);
+    constexpr bool module=true;
 #else
     const auto image=ecm_platform::windows_image_path();
+    constexpr bool module=false;
 #endif
-    return (image.parent_path()/"opencl_resources/ntt").string();
+    return (ecm_resources::opencl(image.parent_path(), module)/"ntt").string();
 }
 Word budget(const cln::DeviceInfo&d){const auto kb=setting("NTT_ARENA_CAP_KB",0);if(kb>std::numeric_limits<Word>::max()/1024)throw std::runtime_error("arena budget overflow");return kb?kb*1024:std::min(Word(1024)<<20,d.global_bytes/2);}
 struct Shape {Word d=0,p=0,giants=0,chunk=0,bytes=0,first_giant=1;double score=0;};
@@ -411,23 +414,23 @@ std::string result_json(const std::set<std::string>&f){std::string text="\"hits\
 }
 
 int ecm_opencl_stage2_list_devices(){try{for(const auto&d:cln::devices())std::cout<<"opencl_device: index="<<d.index<<" name="<<d.name<<" vendor="<<d.vendor<<" driver="<<d.driver<<" supported="<<d.supported<<" global_bytes="<<d.global_bytes<<" reason="<<d.reason<<'\n';return 0;}catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 2;}}
-int ecm_cuda_stage2_default_log_level(){return stage2_log::batches;}
-int ecm_cuda_stage2_set_log_level(int level){if(level<0||level>4)return 2;stage2_log::level=level;return 0;}
-int ecm_cuda_stage2_set_ntt_counts(bool on){counts_enabled=on;return 0;}
-int ecm_cuda_stage2_set_relocation(bool on){return on?2:0;}
-int ecm_cuda_stage2_check_configuration(){return 0;}
-int ecm_cuda_stage2_set_short_ntt_batches(const EcmStage2NttBatchSample*,size_t count){return count?2:0;}
-bool ecm_cuda_stage2_shape_query(uint64_t coefficients,int bits,uint64_t*length,uint64_t*slots){try{auto s=cls::integer_shape(bits,coefficients);if(length)*length=s.length;if(slots)*slots=coefficients*2-1;return true;}catch(...){return false;}}
-int ecm_cuda_stage2_device_info(int index,EcmStage2DeviceInfo*info,const char*expected){try{const auto ds=cln::devices();if(index<0||size_t(index)>=ds.size()||!info)return 2;const auto&d=ds[index];*info={};info->total_bytes=d.global_bytes;info->fixed_mode=-2;
+int ecm_gpu_stage2_default_log_level(){return stage2_log::batches;}
+int ecm_gpu_stage2_set_log_level(int level){if(level<0||level>4)return 2;stage2_log::level=level;return 0;}
+int ecm_gpu_stage2_set_ntt_counts(bool on){counts_enabled=on;return 0;}
+int ecm_gpu_stage2_set_relocation(bool on){return on?2:0;}
+int ecm_gpu_stage2_check_configuration(){return 0;}
+int ecm_gpu_stage2_set_short_ntt_batches(const EcmStage2NttBatchSample*,size_t count){return count?2:0;}
+bool ecm_gpu_stage2_shape_query(uint64_t coefficients,int bits,uint64_t*length,uint64_t*slots){try{auto s=cls::integer_shape(bits,coefficients);if(length)*length=s.length;if(slots)*slots=coefficients*2-1;return true;}catch(...){return false;}}
+int ecm_gpu_stage2_device_info(int index,EcmStage2DeviceInfo*info,const char*expected){try{const auto ds=cln::devices();if(index<0||size_t(index)>=ds.size()||!info)return 2;const auto&d=ds[index];*info={};info->total_bytes=d.global_bytes;info->fixed_mode=-2;
     // OpenCL 1.2 has no portable free-memory or UUID query. This is a device
     // identity token, not a hardware UUID and never a free-memory promise.
     Word a=14695981039346656037ull,b=1099511628211ull;for(unsigned char c:d.platform+d.vendor+d.name+d.driver+std::to_string(index)){a=(a^c)*1099511628211ull;b=(b^c)*1099511628211ull;}
     std::snprintf(info->uuid_hex,sizeof(info->uuid_hex),"%016llx%016llx",a,b);return expected&&std::string(expected)!=info->uuid_hex?2:0;}catch(...){return 2;}}
-int ecm_cuda_stage2_plan(const char*n, uint64_t sigma,uint64_t b1,uint64_t b2,uint64_t d,int device,void(*report)(const char*,void*),void*ctx,unsigned carrier,uint64_t b2_min){try{ecm_stage2::ModulusContext m;std::string error;if(!m.configure(n,16,carrier,error,ecm_stage2::opencl_max_input_bits))throw std::runtime_error(error);auto ds=cln::devices();if(device<0||size_t(device)>=ds.size())throw std::runtime_error("OpenCL device index");const auto s=choose(d,b2,unsigned(m.S),budget(ds[device]),b2_min);print_shape(s,b1,b2,unsigned(m.S),g_batch_size(s,ds[device],m.W,carrier));std::ostringstream text;text<<"{\"backend\":\"opencl-ntt\",\"D\":"<<s.d<<",\"P\":"<<s.p<<",\"giant_first\":"<<s.first_giant<<",\"giant_points\":"<<s.giants<<",\"estimated_payload_bytes\":"<<s.bytes<<",\"payload_budget_bytes\":"<<budget(ds[device])<<",\"live_free_memory_known\":false}";report(text.str().c_str(),ctx);return 0;}catch(const std::exception&e){std::cerr<<"OpenCL plan: "<<e.what()<<'\n';return 2;}}
-int ecm_cuda_stage2_tune_ntt(int,int,int,int,uint64_t,void(*)(const char*,void*),void*,bool){return 2;}
-int ecm_cuda_stage2_tune_ntt_batches(int,int,int,int,uint64_t,const uint64_t*,size_t,void(*)(const char*,void*),void*,bool){return 2;}
+int ecm_gpu_stage2_plan(const char*n, uint64_t sigma,uint64_t b1,uint64_t b2,uint64_t d,int device,void(*report)(const char*,void*),void*ctx,unsigned carrier,uint64_t b2_min){try{ecm_stage2::ModulusContext m;std::string error;if(!m.configure(n,16,carrier,error,ecm_stage2::opencl_max_input_bits))throw std::runtime_error(error);auto ds=cln::devices();if(device<0||size_t(device)>=ds.size())throw std::runtime_error("OpenCL device index");const auto s=choose(d,b2,unsigned(m.S),budget(ds[device]),b2_min);print_shape(s,b1,b2,unsigned(m.S),g_batch_size(s,ds[device],m.W,carrier));std::ostringstream text;text<<"{\"backend\":\"opencl-ntt\",\"D\":"<<s.d<<",\"P\":"<<s.p<<",\"giant_first\":"<<s.first_giant<<",\"giant_points\":"<<s.giants<<",\"estimated_payload_bytes\":"<<s.bytes<<",\"payload_budget_bytes\":"<<budget(ds[device])<<",\"live_free_memory_known\":false}";report(text.str().c_str(),ctx);return 0;}catch(const std::exception&e){std::cerr<<"OpenCL plan: "<<e.what()<<'\n';return 2;}}
+int ecm_gpu_stage2_tune_ntt(int,int,int,int,uint64_t,void(*)(const char*,void*),void*,bool){return 2;}
+int ecm_gpu_stage2_tune_ntt_batches(int,int,int,int,uint64_t,const uint64_t*,size_t,void(*)(const char*,void*),void*,bool){return 2;}
 
-int ecm_cuda_stage2_run(const char*n,const char*x,uint64_t sigma,uint64_t b1,uint64_t b2,uint64_t d,int index,void(*report)(const char*,void*),void*ctx,unsigned carrier,EcmStage2Metrics*metrics,const char*a24,const EcmStage2GpuHandoff*,uint64_t b2_min,const EcmStage2RunPlanHook *run_plan){
+int ecm_gpu_stage2_run(const char*n,const char*x,uint64_t sigma,uint64_t b1,uint64_t b2,uint64_t d,int index,void(*report)(const char*,void*),void*ctx,unsigned carrier,EcmStage2Metrics*metrics,const char*a24,const EcmStage2GpuHandoff*,uint64_t b2_min,const EcmStage2RunPlanHook *run_plan){
     try{
         if(!n||!x||!report||b1<2||b2<=b1||b2>uint64_t(INT64_MAX)-8192||
            (b2_min && (b2_min<b1 || b2_min>=b2)))throw std::runtime_error("invalid Stage2 bounds");

@@ -7,7 +7,7 @@ function Initialize-EcmBuildDirectory([Parameter(Mandatory=$true)][string]$Path)
        $repo.StartsWith($full+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){
         throw 'Repository and filesystem roots cannot be ignored build directories'
     }
-    foreach($source in @('.git','.agents','.codex','src','include','config','docs','kernels','tools')){
+    foreach($source in @('.git','.agents','.codex','src','include','config','docs','kernels','tools','test')){
         $protected=Join-Path $repo $source
         if($full -ieq $protected -or $full.StartsWith($protected+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){
             throw "Project source directory cannot be ignored: $full"

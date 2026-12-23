@@ -136,7 +136,7 @@ if (-not $SkipBuild) {
         $objectHashes[$obj] = (Get-FileHash -LiteralPath (Join-Path $BuildDir $obj)).Hash
     }
     [ordered]@{ identity_schema = 1; role = 'release'; profile_sha256 = $buildProfile.Hash;
-        source_inventory_sha256 = (Get-FileHash (Join-Path $PSScriptRoot 'cuda_sources.cmake')).Hash;
+        source_inventory_sha256 = (Get-FileHash (Join-Path $PSScriptRoot 'sources.cmake')).Hash;
         compile_setup = $vc.Setup;
         architectures = $Archs; ptx_architecture = $PtxArch; tiers = $Tiers; jobs = $Jobs; enable_prac = [bool]$EnablePrac;
         toolkit = $toolkit; cuda_root = $cuda.Root; host_compiler = $vc.Compiler; host_version = $vc.Version;

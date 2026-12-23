@@ -1,5 +1,5 @@
 #include "io/config.h"
-#include "ecm/application/configuration/generated/ecm_toml_template.h"
+#include "io/generated/ecm_toml_template.h"
 #include "ecm/stage1/selection.h"
 #include "ecm/stage1/ntt_length.h"
 #include "ecm/stage1/prpll_length.h"

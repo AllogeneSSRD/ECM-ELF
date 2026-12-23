@@ -4,7 +4,7 @@
    kernels/cuda/cgbn_stage2.cu (+ the per-TPI instantiations) directly, so stage 2 can be
    built, measured and compared against the CPU reference
    (tools/bench/stage2_ref.cpp --algorithm pairing) before any driver/backend plumbing
-   exists.  It is the executable that tools/test/test_stage2_gpu.ps1 drives.
+   exists.  It is the executable that test/stage2/test_stage2_gpu.ps1 drives.
 
    Everything the driver would have to supply is a command-line flag here:
      --n <decimal>       the number to factor (default: the frozen test vector 2^128+1)
@@ -213,7 +213,7 @@ static void check(const char *name, bool ok, const std::string &detail = "") {
 }
 
 /* 2^128+1 = 59649589127497217 * 5704689200685129054721.  sigma=26 with B1=1e3/B2=1e6/D=210
-   is the FROZEN configuration of tools/test/test_stage2_ref.ps1: stage 1 cannot find it and
+   is the FROZEN configuration of test/stage2/test_stage2_ref.ps1: stage 1 cannot find it and
    stage 2 hits it through the prime 114713 (the group order has 114713 as its largest
    prime).  B2=114000 must therefore find nothing: the hit is sharp, not accidental. */
 static const char *N128 = "340282366920938463463374607431768211457";

@@ -1,20 +1,21 @@
 """Measure a single long P-1 Stage1 assignment, then stop at a verified save."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
+
 import argparse
 from contextlib import contextmanager
 import hashlib
 import json
-from pathlib import Path
 import re
 import shutil
 import statistics
 import struct
 import subprocess
-import sys
 import tempfile
 import time
 import zlib
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 from test_stage1_ntt_task_batches import pausable_process
 
 

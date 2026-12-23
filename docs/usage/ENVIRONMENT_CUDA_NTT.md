@@ -52,7 +52,7 @@
 
 ## 多项式分块、卷积与归约
 
-同一项有正式 CLI 或 TOML 设置时按对应入口的优先级解析。特别是 `NTT_S4_WEIGHTED` 由 `--weighted-ntt` 写入进程环境，设置变量后直接启动 CLI 会被覆盖。[多项式乘法分块](../../src/cuda/stage2/product.cpp) · [S4 归约与抽查](../../src/cuda/stage2/s4.cpp) · [CLI/TOML 解析](../../src/ecm/stage2/cuda/host_policy.cpp) · [主程序入口](../../src/ecm/stage2/cuda/main.cpp)
+同一项有正式 CLI 或 TOML 设置时按对应入口的优先级解析。特别是 `NTT_S4_WEIGHTED` 由 `--weighted-ntt` 写入进程环境，设置变量后直接启动 CLI 会被覆盖。[多项式乘法分块](../../src/cuda/stage2/product.cpp) · [S4 归约与抽查](../../src/cuda/stage2/s4.cpp) · [CLI/TOML 解析](../../src/application/stage2/gpu_policy.cpp) · [主程序入口](../../src/application/stage2/gpu_driver.cpp)
 
 | 变量 | 默认 | 用途 |
 | --- | ---: | --- |
@@ -170,4 +170,4 @@ G 树布局通过 `--groot-layout` 或 TOML `groot_balanced` 配置。固定参�
 | `NTT_S5_CANON_CHECK`、`NTT_S5_LEVEL_CHECK` | 0 | 检查旧 S5 的 digit 规范性和逐层结果。 |
 | `NTT_STAGE1_EXTRA` | 1 | 旧开发引擎自行执行内置 Stage1 时的附加标量，只接受 1 或 12。读取 Stage1 save 时无效。 |
 
-`NTT_S4_SHORT_BATCH_TUNE` 和 `NTT_S4_SHORT_BATCH_HASH` 由规划器从 `--short-ntt-batch-tune` 和已选样本生成，用于记录调参身份。单独设置变量不会启用短档批量调参。`NTT_MEMORY_AUDIT` 是运行环境匹配时忽略的历史名称，当前显存记录使用 `NTT_MEMORY_LEDGER`。[规划与环境匹配](../../src/ecm/stage2/planning/planning.cpp)
+`NTT_S4_SHORT_BATCH_TUNE` 和 `NTT_S4_SHORT_BATCH_HASH` 由规划器从 `--short-ntt-batch-tune` 和已选样本生成，用于记录调参身份。单独设置变量不会启用短档批量调参。`NTT_MEMORY_AUDIT` 是运行环境匹配时忽略的历史名称，当前显存记录使用 `NTT_MEMORY_LEDGER`。[规划与环境匹配](../../src/application/stage2/gpu_planning.cpp)

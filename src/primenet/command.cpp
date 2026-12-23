@@ -141,7 +141,7 @@ void run(const fs::path &path, unsigned interval, unsigned parent, const std::st
 }
 
 Json setup(const fs::path &path, Fields &args, const fs::path &program_dir) {
-    ecmgui::TomlFile file;
+    ecm_config::TomlFile file;
     std::string err;
     if (fs::exists(path)) {
         if (!file.load(path.u8string(), err))

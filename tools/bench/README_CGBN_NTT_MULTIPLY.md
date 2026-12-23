@@ -4,7 +4,7 @@
 
 ## 构建
 
-正式实验入口为`tools/build/test/build_cgbn_ntt_multiply_probe.ps1`，Bits选择实验容器，Tpi为8／16／32。先独立编译一套生产NTT模块，例如`-Build build_dev/mul8192_16 -Bits 8192 -Tpi 16`；后续位宽用`-ModuleBuild build_dev/mul8192_16`复用。生产可执行文件的支持范围不因探针扩大而变化。
+正式实验入口为`test/build/native/build_cgbn_ntt_multiply_probe.ps1`，Bits选择实验容器，Tpi为8／16／32。先独立编译一套生产NTT模块，例如`-Build build_dev/mul8192_16 -Bits 8192 -Tpi 16`；后续位宽用`-ModuleBuild build_dev/mul8192_16`复用。生产可执行文件的支持范围不因探针扩大而变化。
 
 模块复用校验源码依赖、模块清单、固定NTT ABI、公共defines、GMP及对象哈希；位宽／TPI是仅用于本探针的LocalDefines。本探针使用legacy default stream；ABI schema 1匹配所选stream与架构，并约定GL3／add-sub1／outer-unroll0安排，修改这些编译约定时应更新schema。也可显式给出完整且仍通过依赖验证的WorkerBuild；过期构建会被拒绝，不能用旧exe替代当前对象。
 

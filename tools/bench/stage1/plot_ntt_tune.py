@@ -7,6 +7,10 @@ Each matrix exponent is represented by the fastest sampled configuration across
 its automatic transform lengths. Pass --measured with a completed production
 matrix to also redraw the main comparison and the throughput/batch matrix.
 """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'test/stage2'))
+
 import argparse
 import csv
 import hashlib
@@ -14,9 +18,7 @@ import json
 import math
 from statistics import median
 from collections import defaultdict
-from pathlib import Path
 import re
-import sys
 import tomllib
 
 if not __package__:
@@ -27,7 +29,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tools/test"))
+
 from stage2_tune_tables import summaries
 
 DEFAULT_BASELINE = ROOT / "data/figures/stage1_prime95_mont_wide_20261117"

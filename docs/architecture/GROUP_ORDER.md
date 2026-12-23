@@ -44,7 +44,7 @@ Stage1、Stage2 与 GUI v2 助手共享 `src/common/group_order/`。`group_order
 在 Windows 仓库根目录使用 MSVC x64 和本仓库的 GMP 构建。以下示例计算 M18959 的已知 157 bit 素因子在 Edwards AM 曲线上的群阶。
 
 ```powershell
-./tools/build/test/build_elkies_count.ps1
+./test/build/native/build_elkies_count.ps1
 $exe = './build_dev/build_elkies_count/elkies_count.exe'
 & $exe --prime 147873006145633188015956264988502440298017742577 --model am --sigma 2561 --threads 1 --profile
 ```
@@ -96,7 +96,7 @@ MSVC x64 使用 64 bit GMP 字时，工具支持的 1～8 字素数（至多 512
 
 `ecm_diagnostics::Session` 的默认 `Auto` 顺序为 **PARI DLL → 外部 GP**。显式 `pari`（兼容别名 `native`）只运行 DLL，`gp` 只运行外部程序，`gmp` 才运行原有有界 GMP 算法。默认路线不自动选择 GMP；缺失依赖、超时、异常退出、协议错误或超过 2 MiB 输出上限均保留原因。PARI 已得到的群阶、因子和余因子在 GP 不可用时继续保留；不能将未完成结果声明为完整分析。曲线构造错误、合数模数等数学输入错误返回无效，不改变后续合法请求的后端策略。会话记住不可用的 GP，避免后续命中重复等待。
 
-群阶数学及后端选择归 `src/common/group_order/`。GUI、Stage1 和 Stage2 通过有界临时请求与输出文件调用独立的 `ecm_diagnostics_host.exe`。它从安装目录加载 `libpari.dll` 与 `pari-data/seadata`，每个请求单独启动一个 PARI 进程。Windows Job 负责取消、超时及异常回收，并对每个 PARI 进程设置 512 MiB 内存上限。PARI 栈初值为 128 MiB。已验证的 ABI 为 Win64 PARI 2.17.3、64 位字长、单线程版本，其他平台可尝试 GP。 [PARI 适配器](../../src/diagnostics/pari_native.cpp)
+群阶数学及后端选择归 `src/common/group_order/`。GUI、Stage1 和 Stage2 通过有界临时请求与输出文件调用独立的 `ecm_diagnostics_host.exe`。它从安装目录加载 `resource/pari/libpari.dll` 与 `resource/pari/data/seadata`，每个请求单独启动一个 PARI 进程。Windows Job 负责取消、超时及异常回收，并对每个 PARI 进程设置 512 MiB 内存上限。PARI 栈初值为 128 MiB。已验证的 ABI 为 Win64 PARI 2.17.3、64 位字长、单线程版本，其他平台可尝试 GP。 [PARI 适配器](../../src/diagnostics/pari_native.cpp)
 
 曲线及原始点由既有 GMP 构造映射到短 Weierstrass，然后调用 PARI 的 `ellinit`、`ellcard`、`factorint`、`isprime` 和 `ellorder`。因子分解后逐项实际证素；接收方重新检查 Hasse 界、分解乘积、点阶整除、消去与最小性。当前 DLL 群阶分析的素域模数范围为 ≤192 bit，整数分解输入范围为 ≤4096 bit。整数分解先做 50 ms / 8192 次 rho 的便宜预分解；这及 GMP 曲线构造、验证是基础运算，不等于自动切换到 GMP 群阶后端。
 
@@ -110,17 +110,17 @@ Stage1 `--go` 默认 `--go-backend auto`，可指定 `pari` / `native`、`gp` �
 
 Stage2 的 `decompose_factors` / `--factorize-hits` 开启后使用相同 Auto 策略执行整数分解，不自动执行整套群阶分析。`gp` / `--gp` 指定备选外部程序，`factor_timeout_seconds` / `--factor-timeout` 只控制 GP 的超时。原始已验证因子先发布，诊断异常不改变原始 `factors`、曲线成功状态和队列回执。内部 `stage2-engine.factor_analysis` 保留 raw、后端、PARI/GP 失败原因、素数幂、证明资格与余因子；仅完整且全部已证素时 `factorization_complete=true`。分量乘积与余因子之积必须等于 raw，诊断日志不可写也不影响发布。
 
-构建、依赖分发和源码许可见[构建说明](../usage/BUILD.md#共享-pari-诊断依赖)。后端协议验收入口为 `tools/test/test_shared_pari.py`；生产调用验证入口为 Stage1 的实际命中及 `test_stage2_factorize_frontend.py`。后者以合成 saved-X 因子进入真实前端和发布流程，不代表额外验证 GPU Stage2 算术。
+构建、依赖分发和源码许可见[构建说明](../usage/BUILD.md#共享-pari-诊断依赖)。后端协议验收入口为 `test/diagnostics/test_shared_pari.py`；生产调用验证入口为 Stage1 的实际命中及 `test/stage2/test_stage2_factorize_frontend.py`。后者以合成 saved-X 因子进入真实前端和发布流程，不代表额外验证 GPU Stage2 算术。
 
 ## GUI v2 分析入口
 
 GUI v2 的“群阶分解”提供 Auto、PARI/GP、本地 PARI DLL 和 Elkies。Auto 与显式本地 PARI 仍用共享 `Session`，PARI 请求由自身的 `--pari-host` 子进程执行。显式 PARI/GP 可直接启动外部 GP。计算程序继续使用共用的 `ecm_diagnostics_host.exe`，命令行的 `gmp` 选项独立于 GUI。
 
-显式 Elkies 在 GUI 的 `--group-order` 分析子进程中直接使用[共享计数核心](../../src/common/group_order/elkies/counter.h)。[协调入口](../../src/ecm/application/gui_v2/group_order_runner.cpp)按曲线身份构造一次，使用单线程默认预算，每个请求复用一份模方程缓存。表路径固定为可执行文件旁的 `pari-data/seadata/`，支持中文路径。需要 GMP DLL 和模方程数据，无需 `elkies_count.exe`、PARI DLL 或 GP。GUI 使用 GMP 公开乘法接口，不依赖独立工具对特定 DLL 启用的私有低半乘积符号。
+显式 Elkies 在 GUI 的 `--group-order` 分析子进程中直接使用[共享计数核心](../../src/common/group_order/elkies/counter.h)。[协调入口](../../src/gui/v2/group_order_runner.cpp)按曲线身份构造一次，使用单线程默认预算，每个请求复用一份模方程缓存。表路径固定为可执行文件旁的 `resource/pari/data/seadata/`，支持中文路径。需要 GMP DLL 和模方程数据，无需 `elkies_count.exe`、PARI DLL 或 GP。GUI 使用 GMP 公开乘法接口，不依赖独立工具对特定 DLL 启用的私有低半乘积符号。
 
 只有计数核心返回的非零群阶才标为本地计算的 `group_order`。后续调用 `analyze_curve` 的已知倍数模式，沿用 GMP 的有界分解、点阶剥离和最小性验证。整数分解未完成时保留群阶和余因子，不显示未验证的点阶。超过 64 位的概率素数仍标记为 probable。缺表或余数不足返回资源限制，不切换 GP。超过 512 位的素域返回输入错误。
 
-[GUI 任务管理](../../src/ecm/application/gui_v2/group_order_job.cpp)对显式 Elkies 设置整次请求 180 秒和 512 MiB 进程限制，可手动取消。计数后的每次 GMP 分析沿用 2 秒协作预算。其他后端的原有截止时间不变。
+[GUI 任务管理](../../src/gui/v2/group_order_job.cpp)对显式 Elkies 设置整次请求 180 秒和 512 MiB 进程限制，可手动取消。计数后的每次 GMP 分析沿用 2 秒协作预算。其他后端的原有截止时间不变。
 
 合数输入先做有界分解，再按每个不同素因子分析同一曲线身份；幂次只表示输入中重复次数，不声明得到模合数环或扩域的群阶。便宜分解得到的小素分量优先分析，避免难余因子阻塞已有结果；保留各分量完成状态、证明资格及余因子。各后端均要求素数模数 >3，特征 2/3 或退化构造只影响对应分量。
 
@@ -139,9 +139,9 @@ GUI 对本地分析设置累计 5 秒预算，对整个 Auto 异步请求设置 
 Windows 测试构建仅需 MSVC x64 与 GMP，不查找 CUDA：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/build/test/build_group_order.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File test/build/native/build_group_order.ps1
 build_cpu_group_order/group_order_probe.exe --self-test
-python tools/test/test_cpu_group_order.py --output data/experiments/cpu_group_order_20261023/new_run
+python test/backend/cpu/test_cpu_group_order.py --output data/experiments/cpu_group_order_20261023/new_run
 ```
 
 构建脚本支持 `-Build` 和 `-GmpRoot`，生成 exe、GMP DLL 和带源码、编译器、构建参数、二进制摘要的 `manifest.json`。验证脚本的输出目录必须不存在；可传入 `--probe`、`--db`、`--reference`、`--gp`、`--factor-budget-ms`、`--count-cases` 和 `--benchmark-repeats`。原始证据在 Git 忽略的 `data/experiments/`，不写工作数据库。
@@ -156,7 +156,7 @@ ctest --test-dir build_cpu_group_order_cmake -C Release --output-on-failure
 
 GMP 安装前缀可用 `ECM_GROUP_ORDER_GMP_ROOT` 指定。独立 CMake 输出未生成数据集验证所需的 manifest；需要完整数据集身份记录时使用测试构建脚本。独立入口继续可用；主程序由正式共享源码清单编译核心模块及诊断协调层。
 
-`group_order_probe --stream` 是测试协议：逐行 TSV 输入、逐行 JSON 输出。`FACTOR` 输入整数和预算；`ANALYZE` 输入曲线身份、可选倍数与分解及各预算。字段顺序由 `tools/test/test_cpu_group_order.py` 的 `command` 和探针 `request` 共同维护；它不作为生产 CLI 合同。
+`group_order_probe --stream` 是测试协议：逐行 TSV 输入、逐行 JSON 输出。`FACTOR` 输入整数和预算；`ANALYZE` 输入曲线身份、可选倍数与分解及各预算。字段顺序由 `test/backend/cpu/test_cpu_group_order.py` 的 `command` 和探针 `request` 共同维护；它不作为生产 CLI 合同。
 
 ## 验证与性能口径
 

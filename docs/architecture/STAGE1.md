@@ -42,7 +42,7 @@ CPU `auto` 以实际参与运算的模数位宽为准。超过 10240 位时要�
 
 `ECMSTAGE1` 作为 save 型 Stage1 输入时，文件名前缀决定该任务的曲线构造，末尾字段决定 B1；覆盖 TOML 后再校验后端能力和 sigma 范围。`ECMSTAGE2` 只由独立 Stage2 程序领取。每条 Stage1 任务复制基础选项，防止混合队列之间传播覆盖。Edwards 前缀同时恢复其固定标量约定；执行目标保持 TOML 设置。名称、旧 save 历史复制及交接合同见[队列输入](../usage/STAGE1.md#程序与输入)。
 
-这一步统一的是选择项解析与能力检查。CPU 曲线实现、GPU 内核及各后端 checkpoint 保持各自职责；后端返回拥有的逐曲线结果；task 调用保存模块编码、发布并取得明确区间。入口见 [selection.h](../../include/ecm/stage1/selection.h)、[main.cpp](../../src/main.cpp) 和 [gpu_backend.h](../../include/ecm/stage1/gpu_backend.h)。
+这一步统一的是选择项解析与能力检查。CPU 曲线实现、GPU 内核及各后端 checkpoint 保持各自职责；后端返回拥有的逐曲线结果；task 调用保存模块编码、发布并取得明确区间。入口见 [selection.h](../../include/ecm/stage1/selection.h)、[driver.cpp](../../src/application/stage1/driver.cpp) 和 [gpu_backend.h](../../include/ecm/stage1/gpu_backend.h)。
 
 ## 单任务编排与资源拥有权
 
@@ -52,7 +52,7 @@ CPU `auto` 以实际参与运算的模数位宽为准。超过 10240 位时要�
 
 task 在栈上直接拥有 `ecm_stage1_checkpoint::Context`。Context 实际保存 records、sigma、恢复候选、备份策略与批次独占锁，通过第三个参数借给同步后端；回调只借用本次 Context，没有进程级或 thread_local 的活跃批次。begin 前建立清理责任，部分开始失败也释放锁；成功结束才清除 checkpoint，失败或停止保留恢复材料。计时和总曲线数属于执行副本。目前生产流程仍是单进程单活跃任务。
 
-应用 [main.cpp](../../src/main.cpp)负责模式、进程启动、worker资源与队列循环。归一化当前任务后，通过 [select_stage1_entry](../../src/ecm/stage1/execution.cpp)选择一个普通函数入口；选择不执行CUDA，不改变任务。task随后直接调用选定入口，不经过另一层执行转发。构建身份、默认NAF和CUDA延迟验证能力仍由应用组装。
+[Stage1 驱动](../../src/application/stage1/driver.cpp)负责工作模式、进程启动与运行资源。[队列入口](../../src/application/stage1/queue.cpp)负责领取、恢复与交接。归一化当前任务后，通过 [select_stage1_entry](../../src/application/stage1/driver.cpp)选择一个普通函数入口；选择不执行CUDA，不改变任务。task随后直接调用选定入口，不经过另一层执行转发。构建身份、默认NAF和CUDA延迟验证能力仍由应用组装。
 
 [私有计算合同](../../src/common/stage1/execution.h)以 ExecutionOptions 保存执行副本，以 ComputationResult 返回完成/停止/失败及来源、拥有的逐曲线结果。每条结果区分 Factor、Stage2Point、CompletedWithoutPoint、Degenerate、Failed。CPU 与 CUDA workflow 直接构造拥有结果；Montgomery 设备数组仅在该 workflow 内适配并移动 GMP 值，LegacyExecutionResult 留给 OpenCL 兼容边界。task 不从旧返回码、flags 或数组猜测执行状态。TaskResult::State 另保存最终发布状态、明确的 save Range 和队列尚未提交的 checkpoint 责任；计算完成与文件发布完成是两个事实。
 
@@ -112,9 +112,9 @@ Montgomery IFMA 默认对完整标量执行二进制 ladder，可显式选 PRAC�
 
 ## 唯一执行分派与 GPU 主机流程
 
-[execution.cpp](../../src/ecm/stage1/execution.cpp)按实际任务的 target、曲线与 GPU 算法选择入口。CGBN Montgomery 各 param 共享同一个 `run_mont_stage1`；全宽 NTT 使用独立适配器。CUDA 由构建显式定义 `ECM_HAS_CUDA_STAGE1`。各 workflow 线性编排准备、恢复候选验证、布局接纳或新曲线构造、设备执行、结果收集；不拥有最终save/results发布或队列。
+[driver.cpp](../../src/application/stage1/driver.cpp)按实际任务的 target、曲线与 GPU 算法选择入口。CGBN Montgomery 各 param 共享同一个 `run_mont_stage1`；全宽 NTT 使用独立适配器。CUDA 由构建显式定义 `ECM_HAS_CUDA_STAGE1`。各 workflow 线性编排准备、恢复候选验证、布局接纳或新曲线构造、设备执行、结果收集；不拥有最终save/results发布或队列。
 
-GPU 切片策略在工作行的曲线类型和实际目标模数确定后依次匹配。CUDA 构建可以检查 CGBN 档位、NTT 梅森模数或已知因子承载资格，以及 thread 的 Edwards 位宽上限；OpenCL 构建按自身曲线和位宽能力执行。自动策略恢复时先检查路径中匹配身份的检查点，固定原算术后端。[归一化](../../src/io/normalize.cpp) · [梅森承载](NTT.md#stage1-已知因子与梅森承载) · [检查点身份](../../src/common/stage1/task.cpp)
+GPU 切片策略在工作行的曲线类型和实际目标模数确定后依次匹配。CUDA 构建可以检查 CGBN 档位、NTT 梅森模数或已知因子承载资格，以及 thread 的 Edwards 位宽上限；OpenCL 构建按自身曲线和位宽能力执行。自动策略恢复时先检查路径中匹配身份的检查点，固定原算术后端。[归一化](../../src/application/stage1/normalize.cpp) · [梅森承载](NTT.md#stage1-已知因子与梅森承载) · [检查点身份](../../src/common/stage1/task.cpp)
 
 [Montgomery workflow](../../src/cuda/stage1/montgomery/workflow.cpp)直接调用CUDA曲线运行时；factory提供设备准备、查询和兼容入口。param在归一化后固定，新sigma只在没有接纳恢复种子时生成。ladder的[构造描述](../../src/cuda/stage1/montgomery/construction.h)集中param0/2的7-word布局、param3的5-word布局及末点偏移，checkpoint与runtime共用；resident/PRAC仍使用自己的布局合同。不同param不建立完整独立workflow，也不在同一批次混用。
 
@@ -136,7 +136,7 @@ NTT 按调优数据和显存预算将一条 worktodo 任务拆成多个子批。
 
 `stage1_ntt_edwards_setup` 分别记录实际由 GWNUM 和 GPU 构造的曲线数。`stage1_ntt_auxiliary` 的 `auxiliary_ms`、`map_projective_ms`、`map_inverse_gpu_ms` 和 `map_normalize_ms` 用 CUDA event 计量。`map_inverse_gpu_curves` 记录 GPU 求逆且通过验证的曲线数。`map_inverse_ms` 是主机求逆墙钟。`ms` 覆盖整次 GPU 构造，包括缓冲、计划和读写。参见 [GPU 精确求逆](../../src/cuda/stage1/ntt/device_edwards_inverse.cuh) 和 [GPU 映射](../../src/cuda/stage1/ntt/device_edwards_map.h)。
 
-回归样本 M77 的已知因子为 23，sigma=26 时分母乘积在模 23 下为零。对实际目标模数求逆后曲线可以正常构造，GPU 和 GMP 都发现新因子 11303，写出的存档一致。见 [已移除因子的回归](../../tools/test/test_stage1_edwards_prpll.py)。
+回归样本 M77 的已知因子为 23，sigma=26 时分母乘积在模 23 下为零。对实际目标模数求逆后曲线可以正常构造，GPU 和 GMP 都发现新因子 11303，写出的存档一致。见 [已移除因子的回归](../../test/stage1/test_stage1_edwards_prpll.py)。
 
 `curve_prefetch` 默认开启。标量、IFMA、CUDA CGBN 和 CUDA/OpenCL 一线程一曲线路径共用后台准备入口。Edwards NTT 的多批任务在当前批完成曲线准备后启动下一批，涵盖 Goldilocks 和 FFT3161。预测按下一组 sigma 匹配，后端、位宽和批宽均不构成开关。NTT 后台任务只使用主机算术，并计入主机准备预算。预测结果留在任务内存，实际接收后才参与正式计算和发布。
 
@@ -196,7 +196,7 @@ CUDA 的发射描述、设备类型与位宽清单均为 `src/cuda/` 内的私�
 
 local/dev/release 共用构建生成的实例排布，由 `tools/build/internal/cuda_modules.cmake` 从 `tiers.def` 派生 32 个 Edwards 容器模块和 31×3 个 Montgomery 参数化／容器模块。默认编译的 PRAC 目标使用同一生成器，为标准几何及少数候选变体生成独立入口与工厂表。源码只保留实际设备模板，内核及辅助函数在同一编译单元可见，普通 Montgomery 分派直接按 param/容器查找工厂。全档枚举读取纯元数据，任务选定宽度后才调用工厂并查询 occupancy。Edwards binary/NAF 共用容器模块，sigma 仍为运行时参数。旧 NVCC 的普通 Montgomery 编译单元保持 56/128/255 预算。生成清单、PRAC 寄存器预算及按需 JIT 限制见 [构建与发布](../usage/BUILD.md#默认策略)。
 
-依赖方向为：任务/旧执行适配 → CUDA 私有 API → CUDA 主机实现 → 私有发射接口 → 设备实例/算术；主机与设备都可读取 `tiers.def`。实际编译源由 `tools/build/internal/cuda_sources.cmake` 维护。PRAC 主机计划和描述符位于 `src/common/stage1/montgomery/prac/`。CUDA PRAC 设备和运行时在 `src/cuda/stage1/montgomery/prac/`，仅在启用 CUDA PRAC 时链接 `ecm_cuda_prac` 对象目标。Stage2 的主机、算术、NTT 及实验边界见 [Stage2 模块职责](STAGE2.md#cuda-模块边界)。主机等待探针通过 `src/cuda/stage1/edwards/host_wait.h` 与唯一测试适配调用真实 Edwards 运行时，探针入口不再包含私有主机实现。生产闭包禁止反向包含工具与实验源码。
+依赖方向为：任务/旧执行适配 → CUDA 私有 API → CUDA 主机实现 → 私有发射接口 → 设备实例/算术；主机与设备都可读取 `tiers.def`。实际编译源由 `tools/build/internal/sources.cmake` 维护。PRAC 主机计划和描述符位于 `src/common/stage1/montgomery/prac/`。CUDA PRAC 设备和运行时在 `src/cuda/stage1/montgomery/prac/`，仅在启用 CUDA PRAC 时链接 `ecm_cuda_prac` 对象目标。Stage2 的主机、算术、NTT 及实验边界见 [Stage2 模块职责](STAGE2.md#cuda-模块边界)。主机等待探针通过 `src/cuda/stage1/edwards/host_wait.h` 与唯一测试适配调用真实 Edwards 运行时，探针入口不再包含私有主机实现。生产闭包禁止反向包含工具与实验源码。
 
 Montgomery 默认 ladder 按 s 的比特进行差分加法和倍点，状态由相邻点及固定差点组成。GPU 以切片推进，避免一个超长 kernel 占用整段 B1。每曲线的末点先解码、检查，求 Z 与 N 的 GCD；可逆时归一化 X=X/Z mod N，再输出 save。
 
@@ -308,6 +308,6 @@ Stage1 各后端共用二进制批次外壳和原子轮换写入，载荷保留�
 
 ## 应用群阶诊断
 
-单次 Stage1 的可选群阶诊断在任务最终 save 和结果发布后，按命中曲线的 family、param 及逐曲线 sigma 重建曲线；诊断失败不会撤销已发布因子。[Stage1 入口](../../src/main.cpp)负责文本报告，[共同 Session](../../src/common/group_order/backends.cpp)负责隔离 PARI host、外部 GP 及显式 GMP 后端的调用、超时、预算和结果校验。Auto 先尝试 PARI，再回退 GP，不自动改用 GMP；群阶输入须为通过素性检查的 p>3，并满足位数和构造限制。
+单次 Stage1 的可选群阶诊断在任务最终 save 和结果发布后，按命中曲线的 family、param 及逐曲线 sigma 重建曲线；诊断失败不会撤销已发布因子。[Stage1 入口](../../src/application/stage1/driver.cpp)负责文本报告，[共同 Session](../../src/common/group_order/backends.cpp)负责隔离 PARI host、外部 GP 及显式 GMP 后端的调用、超时、预算和结果校验。Auto 先尝试 PARI，再回退 GP，不自动改用 GMP；群阶输入须为通过素性检查的 p>3，并满足位数和构造限制。
 
 完整诊断分别保存群阶与实际起始点阶；仅在点阶最小性已校验时输出点阶、分解及考虑固定标量倍数的 `go_point_bounds`，历史群阶 `go_min_bounds` 字段单独保留。[独立 GMP 数学](../../src/common/group_order/group_order.cpp)提供构造、分解、群阶计数和已知倍数下的点阶验证，不依赖 GPU 或应用配置。后端、证明范围与验证说明见 [群阶与点阶模块](GROUP_ORDER.md)。

@@ -24,7 +24,7 @@
 
 私有队列另用B2=1300000000000、D1141140验证正常曲线学习：新布局1独立累计n=2、均值48.5628949 s，后续只读选择保留已有布局0的48.39395351 s。旧成绩没有被重新标记为新布局，自动资格也没有覆盖较快实测。该队列的普通／承载保守差距25.5%，触发普通候选额度收紧。证据`queue2/`；该轮执行二进制及全部源输入摘要见其summary，不与上述同二进制A/B混合统计。
 
-最终原生规划检查还覆盖未跨拐点的M4423保持布局0、5872-bit普通归约跨拐点选择布局1、短G区间保持布局0，以及model/paired读取正式配对均选中较快布局。GMP节点与错误注入、32项OpenCL功能回归通过。证据`native_plans/`、`gmp_final/`、`opencl/`。自动学习检查工具为[layout tune验证](../../tools/test/check_stage2_layout_tune.py)，固定对照工具支持`--order 0,-1,-1,0`，其中−1表示不覆盖自动布局。
+最终原生规划检查还覆盖未跨拐点的M4423保持布局0、5872-bit普通归约跨拐点选择布局1、短G区间保持布局0，以及model/paired读取正式配对均选中较快布局。GMP节点与错误注入、32项OpenCL功能回归通过。证据`native_plans/`、`gmp_final/`、`opencl/`。自动学习检查工具为[layout tune验证](../../test/stage2/check_stage2_layout_tune.py)，固定对照工具支持`--order 0,-1,-1,0`，其中−1表示不覆盖自动布局。
 
 布局格式验证使用的format 9构建为`build_stage2_layout_tune_format9_20261031/ecm_cuda_stage2.exe`，SHA256 `be599bb90aeba1417be92f4096886a2722a2039d83a983508496134ac4d6e636`，采用相同布局及设备运算实现。格式8配对读取后不重复测量并写出9；旧0.54.6显式拒绝格式9。独立GMP/故障、五项原生规划、旧运行成绩回放、32项OpenCL回归及一条自动布局完整Stage2均通过；单条smoke不加入前述n=2性能比较。证据`formal_format9/`、`old_reader/`、`gmp_format9/`、`native_plans_format9/`、`replay_format9/`、`opencl_format9/`和`format9_smoke/`。Python/C++列顺序、旧条件迁移、排序、去重、均值方差及格式往返见`provenance_format9_2/`、`portable_format9_2/`、`cpu_format9/`。
 
@@ -90,10 +90,10 @@ NTT模块`full_peak`分别约3183.585→3184.077 MiB、3186.231→3186.262 MiB�
 
 ## 复现与后续
 
-入口为[布局检查工具](../../tools/test/check_stage2_gtree_layout.py)。`--fixtures`运行GMP、错误注入及隔离门禁；性能模式提供`--exe`、`--out`、`--save`、`--record`、`--device`、`--d`、`--b2`、`--carrier`及`--order`。`--order 0,1,1,0,0,1`表示每布局3次，记录原始命令、参数、结果、NTT计数与NVML。工具关闭自动选择和学习，私有输入输出不消费生产队列。
+入口为[布局检查工具](../../test/stage2/check_stage2_gtree_layout.py)。`--fixtures`运行GMP、错误注入及隔离门禁；性能模式提供`--exe`、`--out`、`--save`、`--record`、`--device`、`--d`、`--b2`、`--carrier`及`--order`。`--order 0,1,1,0,0,1`表示每布局3次，记录原始命令、参数、结果、NTT计数与NVML。工具关闭自动选择和学习，私有输入输出不消费生产队列。
 
 原始证据：`data/experiments/stage2_gtree_layout_20261031/`。`m5987_ab/`、`m4423_control/`、`n5872_ordinary/`为先行重复；三个`*_nvml_confirm/`为完整遥测复核；`geometry/`和`geometry_exact/`保存直接取自生产packing实现的CPU查询；`gmp_guards_final03/`、`cpu_memory_topology/`、`opencl_regression/`、`default_planning/`为验收。失败的链接、fixture和CLI测试保持原样，不计作性能结果。派生汇总为`data/benchmarks/stage2_gtree_layout_20261031/summary.json`和`runs.csv`，两类测量分别标识。
 
-代码入口：[统一布局策略](../../src/common/stage2/giant_tree.h)、[覆盖参数检查](../../src/ecm/stage2/cuda/host_policy.cpp)、[执行与日志](../../src/cuda/stage2/batch.cpp#L26)、[树构建](../../src/cuda/stage2/tree.cpp#L198)、[请求规划](../../src/common/stage2/planning/requests.h)、[观察身份与搜索预算](../../src/common/stage2/planning/runtime_tune.h)。
+代码入口：[统一布局策略](../../src/common/stage2/giant_tree.h)、[覆盖参数检查](../../src/application/stage2/gpu_policy.cpp)、[执行与日志](../../src/cuda/stage2/batch.cpp#L26)、[树构建](../../src/cuda/stage2/tree.cpp#L198)、[请求规划](../../src/common/stage2/planning/requests.h)、[观察身份与搜索预算](../../src/common/stage2/planning/runtime_tune.h)。
 
 TODO：扩大自动布局的P、尾批、显存边界、大档B2及两卡验证；必要时对14格筛查的单项做独立重复。核对工作代理门限对完整Stage2时间的预测误差，并以固定D试验分离点分块的影响。NTT最大长度下降只作候选筛选，不能据此声称完整曲线一定更快。

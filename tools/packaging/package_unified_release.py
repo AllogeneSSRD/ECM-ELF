@@ -13,6 +13,7 @@ import tempfile
 
 from cuda_inspection_cache import InspectionCache, sha
 from gmp_payload import distribution
+from opencl_release_payload import LAYOUT, XDNA_SOURCES
 from package_release import (ROOT, TARGETS, CONFIG_REFERENCES, GUI_TLS_FILES, SHARED_STAGE2_MODULES,
                              assert_outputs_available, compile_object, gui_identity, images, inspect_modules,
                              libecm_sources, read, release_paths, source_paths, stage1_module_labels,
@@ -152,18 +153,17 @@ def shared_payload(plan):
     resource_root = ROOT / 'src/opencl/resources'
     for path in sorted(resource_root.rglob('*')):
         if path.is_file():
-            name = 'opencl_resources/' + path.relative_to(resource_root).as_posix()
+            name = LAYOUT['opencl'] + '/' + path.relative_to(resource_root).as_posix()
             files[name], hashes[name] = opencl / name, sha(path)
-    for name in ('xdna/arithmetic/montgomery.h', 'xdna/stage1/montgomery/worker.py',
-                 'xdna/stage1/montgomery/param3_512.py', 'xdna/stage1/montgomery/param3_512.cc'):
-        files[name], hashes[name] = cpu / name, sha(ROOT / 'src' / name)
+    for name, source in XDNA_SOURCES.items():
+        files[name], hashes[name] = cpu / name, sha(ROOT / source)
     for name in BASE_PET_FILES:
-        files['assets/' + name] = ROOT / 'assets/gui_v2' / name
-    localization = gui / 'localization/v2'
+        files[LAYOUT['gui_assets'] + '/' + name] = ROOT / 'assets/gui_v2' / name
+    localization = gui / LAYOUT['localization'] / 'v2'
     for path in localization.rglob('*'):
         if path.is_file():
             name = path.relative_to(gui).as_posix()
-            source = ROOT / 'src/ecm/application/gui_v2/localization' / path.relative_to(localization)
+            source = ROOT / 'src/gui/v2/localization' / path.relative_to(localization)
             files[name], hashes[name] = path, sha(source)
     return files, hashes
 
@@ -191,7 +191,7 @@ def verify_and_package(plan, input_hash):
         assert_outputs_available(final)
     shared, expected = shared_payload(plan) if plan['components'] else ({}, {})
     gwnum_link_inputs = {path.name: sha(path) for path in GWNUM_LIBS} if shared else {}
-    manifest = dict(schema=5, layout='backend-dll-v1', version=ver, profiles={}, gmp_sha256=sha(gmp/'bin/gmp-10.dll'))
+    manifest = dict(schema=5, resource_layout=LAYOUT, layout='backend-dll-v1', version=ver, profiles={}, gmp_sha256=sha(gmp/'bin/gmp-10.dll'))
     with tempfile.TemporaryDirectory(prefix='unified-release-', dir=records) as scratch:
         staging = Path(scratch)
         (staging / '.gitignore').write_text('*\n', encoding='ascii')

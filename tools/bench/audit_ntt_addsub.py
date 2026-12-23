@@ -162,7 +162,7 @@ def main():
             name=f'Function _Z11tile_kernelILb{inv}ELb1EEvPyPKyyiiS2_yyb:'
             require(re.search(r'REG:40 STACK:'+str(8 if mask==2 and inv else 0)+r' SHARED:0 LOCAL:0',resources[name]),'default warp resources')
     require('bad=5093256 live=0' in bind(root/'batch_gate_r0/gate_m0.log').read_text(),'preserve first rejected reference')
-    require(b'mpz_powm_ui(w,g,(GL_P-1)/n,p)' in bind(root/'batch_m0/sources/tools/test/ntt_addsub_batch_probe.cu').read_bytes(),'preserve failed source')
+    require(b'mpz_powm_ui(w,g,(GL_P-1)/n,p)' in bind(root/'batch_m0/sources/test/stage1/ntt_addsub_batch_probe.cu').read_bytes(),'preserve failed source')
     result=dict(complete=True,scope='Independent primitive/NTT/hot-batch study only. No native Stage2 A/B, candidate NCU, production promotion or new D/AutoB2 certification.',
                 audit_tool_sha256=sha(__file__),builds=builds,primitive=primitive,ntt=ntt,batch=batch,tile_sass=tiles,static_resources=static,verified_files=files)
     (root/'quantitative.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(dict(complete=True,verified_files=len(files),ntt_processes=168,batch_processes=24)))

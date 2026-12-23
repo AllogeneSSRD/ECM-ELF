@@ -6,7 +6,7 @@
 #include <chrono>
 #include <functional>
 #include "ecm/stage1/task.h"
-#include "../../common/stage1/edwards/initialize.h"
+#include "../../common/curve/edwards_init.h"
 #include "ecm/stage1/gwnum_abi.h"
 #include "stage1_layout.h"
 #include "../stage1/edwards/ecm_edwards_cpu.h"

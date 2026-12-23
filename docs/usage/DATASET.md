@@ -119,7 +119,7 @@ python tools/ecm_dataset/edwards_order.py `
 - M13883，p=`190998088435897266796075481606147454353399`、sigma=`4674866307349397`：完整群阶是 `190998088435897266796654466340963036240192`，为给定乘积的3倍；分解中应为 `3³`。给定乘积既不满足该p的Hasse界，也不是该初始点的精确阶。
 - M15173，sigma=`1038876698`：给定分解精确复现Montgomery PARAM3的群阶 `5347934906960045728053670085517242297419632`。同sigma的Edwards群阶为 `5347934906960045728048506633196338632580320 = 2⁵·5·23·37·39276842736193050294128280208551253177`，不能将该行作为Edwards群阶的正对照。
 
-原始证据为 `data/experiments/edwards_group_order_20261016/reference_03/`，C++构造及独立点阶验证为同根的 `validation_02/`，CLI检查为 `cli_01/`。17组的d和基点坐标全部与实际C++构造一致；24组小素域组合中22组有效并通过独立逐点计数，2组被双方判退化；另验证6种无效输入和5种缺失证据。汇总为 `data/benchmarks/edwards_group_order_20261016/qualification_01/summary.json`，SHA256=`34970b36e80673744736847c3bba4a0f9635e85859afd7a7bc39c29ce731a1f8`，同目录 `orders.csv` 保留17行结果。可使用 `tools/build/test/build_edwards_order_probe.ps1` 构建CPU探针，再运行 `tools/test/test_edwards_group_order.py --reference <完整fixture输出> --probe <探针exe> --output <新证据目录>` 复核。
+原始证据为 `data/experiments/edwards_group_order_20261016/reference_03/`，C++构造及独立点阶验证为同根的 `validation_02/`，CLI检查为 `cli_01/`。17组的d和基点坐标全部与实际C++构造一致；24组小素域组合中22组有效并通过独立逐点计数，2组被双方判退化；另验证6种无效输入和5种缺失证据。汇总为 `data/benchmarks/edwards_group_order_20261016/qualification_01/summary.json`，SHA256=`34970b36e80673744736847c3bba4a0f9635e85859afd7a7bc39c29ce731a1f8`，同目录 `orders.csv` 保留17行结果。可使用 `test/build/native/build_edwards_order_probe.ps1` 构建CPU探针，再运行 `test/stage1/test_edwards_group_order.py --reference <完整fixture输出> --probe <探针exe> --output <新证据目录>` 复核。
 
 `edwards_order.py` 专用于指定 sigma 的复核。批量搜索见[多核 sigma 搜索](#多核-sigma-搜索)。生产诊断的适用后端见[群阶模块](../architecture/GROUP_ORDER.md)。这两个独立脚本均不写入 Edwards 数据库或自动执行生产正负对照。
 

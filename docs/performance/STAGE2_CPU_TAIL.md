@@ -154,10 +154,10 @@ CUDA侧记录事件并等待，会产生少量测量开销；表采用包含传�
 - `run01/` 保留独立会话的归一化/GCD证据，未混入本表；`build01/02/03` 保留构建记录。
 - 既有完整曲线：`data/experiments/stage2_host_wait_20261025/{final_wide,final_long,production_head}/`。汇总工具逐一核对源manifest里的日志SHA256，拒绝被改写的证据。
 - 派生数据：`data/benchmarks/cuda_tail_20261028/{samples.csv,components.csv,phases.csv,summary.json}`；图为 `data/figures/cuda_tail_20261028.png`。这些目录由Git忽略，分发报告时须另附原始证据。
-- 构建：[build_cuda_stage2_tail_probe.ps1](../../tools/build/test/build_cuda_stage2_tail_probe.ps1)，选择新的构建目录；默认sm89、CUDA13.3，使用本机GMP。
+- 构建：[build_cuda_stage2_tail_probe.ps1](../../test/build/native/build_cuda_stage2_tail_probe.ps1)，选择新的构建目录；默认sm89、CUDA13.3，使用本机GMP。
 - 运行：[run_tail_probe.py](../../tools/experiments/cuda/run_tail_probe.py)，参数 `--build <dir> --out <new-dir> --device 1 --repeats 3`。不会设置频率或功耗。
 - 汇总/绘图：[report_tail_probe.py](../../tools/experiments/cuda/report_tail_probe.py)，参数 `--run <run-dir> --out <new-summary-dir> --figure <new.png>`；历史路径可用 `--history <dir>` 指定。
-- 核心夹具：[cuda_stage2_tail_probe.cu](../../tools/test/cuda_stage2_tail_probe.cu)。记录198个计时样本，逐字核对15,226,118个输出word；未计入预执行检查。归一化使用独立逐点GMP求逆核对，另覆盖127-bit/259点部分组、512-bit/单点；GCD另覆盖65-bit边界与非单位输入。所有检查通过。
+- 核心夹具：[cuda_stage2_tail_probe.cu](../../test/backend/cuda/cuda_stage2_tail_probe.cu)。记录198个计时样本，逐字核对15,226,118个输出word；未计入预执行检查。归一化使用独立逐点GMP求逆核对，另覆盖127-bit/259点部分组、512-bit/单点；GCD另覆盖65-bit边界与非单位输入。所有检查通过。
 
 本轮是算子试验，未更改生产默认、未跑新的完整Stage2矩阵、未验证新的生产CPU因子恢复路径。全CPU尾部仅是后续实现候选。
 

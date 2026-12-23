@@ -25,7 +25,7 @@
 - `ledger_lifecycle_green/result.json`与`ledger_gpu_verified/result.json`：旧MSVC真实头文件双TU生命周期回归通过；两套实际Stage2开启内存账本后，144次分配/释放配平、最终live_bytes=0、unknown_frees=0，数学检查及退出通过。
 - `factors_verified/result.json`：独立CPU/GMP准备的两个16384位非单位输入，在冻结基线、两个实际包及现代PTX副本中均返回相同合法因子；固定B1=20、B2=13230、param0、sigma26，预期因子分别1019和2621。
 
-CPU合同6项、profile检查30项、构建身份变异检查54项通过，证据为`cpu_contracts_source_archive_final_v2.log`、`profile_final.log`、`identity_verified.log`。源码归档合同覆盖私有测试队列排除、未提交源码和固定vendor纳入；即使缺少忽略规则，`tools/test/_*`目录也不进入源码快照。所有数学/范围测试均使用私有输入和输出，不修改业务队列。
+CPU合同6项、profile检查30项、构建身份变异检查54项通过，证据为`cpu_contracts_source_archive_final_v2.log`、`profile_final.log`、`identity_verified.log`。源码归档合同覆盖私有测试队列排除、未提交源码和固定vendor纳入；即使缺少忽略规则，`data/experiments/tests/legacy/_*`目录也不进入源码快照。所有数学/范围测试均使用私有输入和输出，不修改业务队列。
 
 ## 离线构建计时
 
@@ -37,7 +37,7 @@ Stage1两套完整CUDA队列各实际编译128个单元，8路并行。11.8队�
 
 本机13.3程序在设置 `CUDA_FORCE_PTX_JIT=1` 后仍曾加载sm80 SASS，新增 `CUDA_FORCE_JIT` 或禁用缓存亦未使该样例改走JIT。证据为 `modern_force.log`、`force_both/` 以及 `modern_force_rejection.log`；门禁按实际CUDA ELF架构拒绝将其标为PTX通过。此结果限于本机程序/运行时/驱动组合，不推断所有CUDA13.3环境的行为。
 
-现代PTX验证使用明确标记的测试副本：`tools/build/test/build_release_ptx_fixture.ps1` 读取冻结对象，在独立证据目录用nvprune去除SASS，逐对象提取并核对PTX原始字节完全相同，再链接副本。Stage2测试链接去除nvcc生成空SASS占位镜像的原生目标。原发布EXE、对象、清单均只读；测试副本有独立身份，不能替换发布程序或冒充实际包。运行入口通过 `--ptx-fixtures <ptx-fixtures.json>` 显式选择；SASS/默认路径继续测试实际发布EXE。副本观察到sm89驱动生成镜像后才认定PTX路径。未来GPU上的原包自动回退仍须对应实体环境验证。
+现代PTX验证使用明确标记的测试副本：`test/build/native/build_release_ptx_fixture.ps1` 读取冻结对象，在独立证据目录用nvprune去除SASS，逐对象提取并核对PTX原始字节完全相同，再链接副本。Stage2测试链接去除nvcc生成空SASS占位镜像的原生目标。原发布EXE、对象、清单均只读；测试副本有独立身份，不能替换发布程序或冒充实际包。运行入口通过 `--ptx-fixtures <ptx-fixtures.json>` 显式选择；SASS/默认路径继续测试实际发布EXE。副本观察到sm89驱动生成镜像后才认定PTX路径。未来GPU上的原包自动回退仍须对应实体环境验证。
 
 检查器还须能读取当前驱动生成的cubin。本机11.8的cuobjdump不能解析部分R610新ELF，运行时观察显式使用13.3检查器并记录其摘要；原11.8构建对象和发布镜像仍由对应工具链检查。
 

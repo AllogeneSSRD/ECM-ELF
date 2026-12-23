@@ -1,7 +1,7 @@
 // Uses the exported production packing query. No device queries or curves.
 #include "../../src/common/stage2/planning/tune_components.h"
 #include "../../src/common/stage2/planning/tune_auto.h"
-#include "../../src/common/stage2/api.h"
+#include "../../src/common/stage2/gpu_engine.h"
 #include <chrono>
 #include <fstream>
 #include <iomanip>
@@ -29,7 +29,7 @@ int main(int argc,char **argv) {
             Word calls=0;double query_seconds=0;
             auto query=[&](Word p,int bits,Word *n,Word *slots) {
                 ++calls;const auto start=std::chrono::steady_clock::now();
-                const bool valid=ecm_cuda_stage2_shape_query(p,bits,n,slots);
+                const bool valid=ecm_gpu_stage2_shape_query(p,bits,n,slots);
                 query_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
                 return valid;
             };

@@ -45,7 +45,7 @@
 
 该0.53.5样本在按偏移读取一条save、检查指纹、字段、校验和及曲线参数后，仍把tune选型、运行时D搜索、观察计划准备等计入读取阶段，直到进入CUDA引擎才打印规划标记。因此8.34 s不是单条保存点的磁盘读取耗时。
 
-当前[curve_worker](../../src/ecm/stage2/task.cpp#L107)完成save解析与显式承载校验后，在[选型之前进入规划](../../src/ecm/stage2/task.cpp#L133)。选型、保存点X的GCD、观察准备和引擎规划属于该规划区间。[阶段输出](../../src/platform/compute_log.h#L47)合并相同的连续阶段名，原生引擎再次标记规划时不会切碎计时。必需的算术自检仍在各执行阶段进行。
+当前[curve_worker](../../src/application/stage2/task.cpp#L107)完成save解析与显式承载校验后，在[选型之前进入规划](../../src/application/stage2/task.cpp#L133)。选型、保存点X的GCD、观察准备和引擎规划属于该规划区间。[阶段输出](../../src/platform/compute_log.h#L47)合并相同的连续阶段名，原生引擎再次标记规划时不会切碎计时。必需的算术自检仍在各执行阶段进行。
 
 它不会重新执行Stage1。save中的B1=260000000用于任务和曲线身份，并不意味着启动时重新计算这段指数。
 
@@ -68,7 +68,7 @@
 
 ### GUI各阶段与完整墙钟
 
-GUI按[上一阶段名与下一条日志的previous值](../../src/ecm/application/gui_v2/ui/stage2_progress.h#L171)记账，这个归属方向正确。`previous`表示刚结束的阶段，不表示当前行刚开始的阶段。表中“仅上次运行”使用同可执行文件身份、设备及任务形状的最近已观察完成曲线，不是当前曲线实时剖析或平均值。
+GUI按[上一阶段名与下一条日志的previous值](../../src/gui/v2/ui/stage2_progress.h#L171)记账，这个归属方向正确。`previous`表示刚结束的阶段，不表示当前行刚开始的阶段。表中“仅上次运行”使用同可执行文件身份、设备及任务形状的最近已观察完成曲线，不是当前曲线实时剖析或平均值。
 
 | GUI阶段 | 秒 | 已知阶段占比 | 解释 |
 |---|---:|---:|---|
@@ -141,7 +141,7 @@ G树、F树、求逆、fold和下降都是多项式流水线墙钟，包含NTT�
 
 证据在`data/experiments/stage2_preparation_20261031/`：`full_ab/`包含完整原始日志、命令、结果、遥测和前后输入摘要，`final_plan_measured/`为串行连续规划，`final_plan_ab/`为同二进制开关检查。CPU合同为`d_search_final/`（2288项）及`model_cpu04/`；OpenCL共享worker的32项命中/NF/队列合同为`opencl_worker/`。派生汇总为`data/benchmarks/stage2_preparation_20261031/summary.json`和`curves.csv`。这些忽略目录需要另外归档，不能仅依赖Git恢复证据。
 
-复现入口：[隔离准备检查](../../tools/test/check_stage2_preparation.py)，参数为`--exe`、`--baseline-exe`、`--profile`、`--save`、`--record`、`--exponent`、`--b2`、`--device`、`--curves`、`--cache`、`--output`；默认只重放规划，`--execute`才运行完整曲线。当前采集器使用[逐行刷新的NVML记录](../../tools/bench/gpu_telemetry.py)，输出`telemetry.jsonl`；测量后停止采样并等待线程退出，保留完整的已采集尾部。样本未饱和而发生采样写回时检查会拒绝“冻结性能文件”口径，应另外按学习实验计量。
+复现入口：[隔离准备检查](../../test/stage2/check_stage2_preparation.py)，参数为`--exe`、`--baseline-exe`、`--profile`、`--save`、`--record`、`--exponent`、`--b2`、`--device`、`--curves`、`--cache`、`--output`；默认只重放规划，`--execute`才运行完整曲线。当前采集器使用[逐行刷新的NVML记录](../../tools/bench/gpu_telemetry.py)，输出`telemetry.jsonl`；测量后停止采样并等待线程退出，保留完整的已采集尾部。样本未饱和而发生采样写回时检查会拒绝“冻结性能文件”口径，应另外按学习实验计量。
 
 ### 既有证据支持的优化顺序
 
@@ -157,7 +157,7 @@ G树、F树、求逆、fold和下降都是多项式流水线墙钟，包含NTT�
 
 已有配置支持对照：在`[workers.2.stage2]`设`stage2_tune_runtime=false`，或CLI使用`--tune-runtime 0`。它停止新试跑、采集和写回，仍读取已有合格实测组比较D和承载；不会关闭所有tune选型。当前源码在搜索入口立即跳过新D扩展，因而可避免本记录中的7.816 s搜索主体；最终节省须做相同D/承载的A/B确认，不能保证读取阶段降到零。完整合同见[运行时选型](../architecture/AUTO_B2.md#正常运行累计采样与候选试跑)。本轮未修改该配置。
 
-代码依据：[save解析](../../src/common/stage2/input.cpp#L35)、[外层计时与选型](../../src/ecm/stage2/task.cpp#L130)、[搜索及模型排序](../../src/ecm/stage2/planning/planning.cpp#L397)、[跨曲线正向准入缓存](../../src/common/stage2/planning/runtime_cache.h#L53)、[额外成本预算](../../src/common/stage2/planning/runtime_tune.h#L32)、[giant/G/fold](../../src/cuda/stage2/batch.cpp#L194)、[阶段输出](../../src/platform/compute_log.h#L47)、[GUI归档](../../src/ecm/application/gui_v2/ui/stage2_progress.h#L171)。
+代码依据：[save解析](../../src/common/stage2/input.cpp#L35)、[外层计时与选型](../../src/application/stage2/task.cpp#L130)、[搜索及模型排序](../../src/application/stage2/gpu_planning.cpp#L397)、[跨曲线正向准入缓存](../../src/common/stage2/planning/runtime_cache.h#L53)、[额外成本预算](../../src/common/stage2/planning/runtime_tune.h#L32)、[giant/G/fold](../../src/cuda/stage2/batch.cpp#L194)、[阶段输出](../../src/platform/compute_log.h#L47)、[GUI归档](../../src/gui/v2/ui/stage2_progress.h#L171)。
 
 ## 点生成：固定D瓶颈验证
 
@@ -288,7 +288,7 @@ D180180 规划耗时约 9.5–9.6 ms，产生 662 段、1321 个 seed 和 20027 
 
 RTX 4070 Ti 复测同一个 7995 位保存点和 D180180，普通环 1585.880 → 848.237 ms，配对缩短 46.49%。梅森承载 916.012 → 615.801 ms，配对缩短 32.82%。两格三对，均逐点一致且无重放。活跃采样 2610 MHz、44.92–126.19 W（30 点）。证据在 `data/experiments/stage2_baby_wheel_06322/gpu0_heldout/`。
 
-GPU1 另对照 11 个小模数样本和一个冻结的已知 Stage2 因子输入，共 2664 个点。检查覆盖全表和分段重放、目标环上的非单位及零分母，以及承载余因子上的非单位。两个只在未输出的孔洞遇到非单位的段也按原 ladder 重放。Compute Sanitizer 分别检查了标量重放和 16319 位梅森承载的协作递推，均为零错误。 [构建入口](../../tools/build/test/build_stage2_baby_wheel_probe.ps1) · [测量和复核入口](../../tools/test/test_stage2_baby_wheel_probe.py)
+GPU1 另对照 11 个小模数样本和一个冻结的已知 Stage2 因子输入，共 2664 个点。检查覆盖全表和分段重放、目标环上的非单位及零分母，以及承载余因子上的非单位。两个只在未输出的孔洞遇到非单位的段也按原 ladder 重放。Compute Sanitizer 分别检查了标量重放和 16319 位梅森承载的协作递推，均为零错误。 [构建入口](../../test/build/native/build_stage2_baby_wheel_probe.ps1) · [测量和复核入口](../../test/stage2/test_stage2_baby_wheel_probe.py)
 
 ### 固定 D/P 完整曲线与启用范围
 
@@ -307,7 +307,7 @@ GPU1 另对照 11 个小模数样本和一个冻结的已知 Stage2 因子输入
 
 大 D 对照在 4070 Ti 的两侧固定 64 MiB 批预算。递推临时设备缓冲为 19931912 字节，在 baby 归一化之前释放。两对的原 ladder 均为 4.925 s，递推为 1.642 和 1.150 s。高利用率样本为 2610 MHz、32.17–125.34 W（376 点）。4060 Laptop 使用 256 MiB 批预算的首次基线在后续 NTT 分配 `dQ` 时失败，该条单独保留。证据在 `data/experiments/stage2_full_candidates_06323/{large_gpu0_batch64,final_large}/`。
 
-独立正确性门禁覆盖 NF、因子 10007／103／137、公共步点失败、分配失败和单段重放。137 见证实际重放 1 段 4 点。3600 位普通和加权承载分别对照 17280 个目标环下降叶，摘要、全量 baby 叶、缓存 GCD 和 GMP 检查一致。0.63.23 在 SM89、至少 31 个算术字、17280–103680 点且种子比例和显存准入满足时自动使用分段递推。 [启用与回退](../architecture/STAGE2.md#baby-点分段递推) · [完整曲线回归入口](../../tools/test/test_stage2_full_candidates.py)
+独立正确性门禁覆盖 NF、因子 10007／103／137、公共步点失败、分配失败和单段重放。137 见证实际重放 1 段 4 点。3600 位普通和加权承载分别对照 17280 个目标环下降叶，摘要、全量 baby 叶、缓存 GCD 和 GMP 检查一致。0.63.23 在 SM89、至少 31 个算术字、17280–103680 点且种子比例和显存准入满足时自动使用分段递推。 [启用与回退](../architecture/STAGE2.md#baby-点分段递推) · [完整曲线回归入口](../../test/stage2/test_stage2_full_candidates.py)
 
 最终 0.63.23 构建复验两卡的自动启用，覆盖 17280 和 103680 点两端，并对照显式关闭。24 点的 NF 小表在默认设置下走原 ladder。TPI32 承载的 A/B 另逐点复核目标环下降叶及 baby 缓存。证据在 `data/experiments/stage2_full_candidates_06323/{release_auto_narrow,release_auto_large,release_verify_gpu1}/`。
 
@@ -670,7 +670,7 @@ CPU容量／所有权夹具覆盖复用、视图重排、OOM精确／分离回�
 
 最终源码的独立Systems诊断固定最高位普通输入，`Frontier.upload_siblings`累计0.39550s／24次，CPU打包范围0.35004s，槽等待0.00040s，提交范围0.00493s，最后等待0.03959s；31次关联H2D设备事件累计0.05085s，传输仍为683216400 bytes。设备事件与CPU等待可重叠，不能相加。该样本表明打包范围墙钟占主导，但不能证明先前2s级波动全来自CPU指令，也不能将范围墙钟当成CPU周期；还需检查调度／缺页和缓冲访问。新增标记默认关闭，不增加正常日志。
 
-原始证据、全部首样本、负结果、源码及构建清单位于`data/experiments/stage2_carry_prepare_20261102/`。`matrix02`为十格组合持出，`holdout03`为单检查器三遍，`pool_holdout04`为独立pool持出，`pool_screen01`为分配筛查，`ncu_compact01`及`nsys_descent0/1`为独立诊断。正式共享入口为[生产carry探针](../../tools/build/test/build_ntt_carry_production_probe.ps1)及[主机所有权夹具](../../tools/build/test/build_stage2_pinned_reserve_fixture.ps1)。
+原始证据、全部首样本、负结果、源码及构建清单位于`data/experiments/stage2_carry_prepare_20261102/`。`matrix02`为十格组合持出，`holdout03`为单检查器三遍，`pool_holdout04`为独立pool持出，`pool_screen01`为分配筛查，`ncu_compact01`及`nsys_descent0/1`为独立诊断。正式共享入口为[生产carry探针](../../test/build/native/build_ntt_carry_production_probe.ps1)及[主机所有权夹具](../../test/build/native/build_stage2_pinned_reserve_fixture.ps1)。
 
 ### 代码入口与待办
 
@@ -698,5 +698,5 @@ CPU容量／所有权夹具覆盖复用、视图重排、OOM精确／分离回�
 - [host_trace.h](../../src/cuda/ntt/host_trace.h)：默认关闭的范围标记；[runtime.cpp](../../src/cuda/ntt/runtime.cpp)中的 `ntt_run_passes`、`ntt_poly_mul_batch_dev` 与 [shape.cpp](../../src/cuda/ntt/shape.cpp) 的 `ntt_shape_plan` 为 NTT 范围入口。
 - [s4.cpp](../../src/cuda/stage2/s4.cpp)：`s4_reduce_init`；[checks.cpp](../../src/cuda/stage2/checks.cpp)：`s4_compare_snapshot`；[product.cpp](../../src/cuda/stage2/product.cpp)：`poly_mul_batch_modN`、`s4_gather_final_input`、`s4_pack_final_input`；[tree.cpp](../../src/cuda/stage2/tree.cpp)：`build_tree_flat`；[points.cpp](../../src/cuda/stage2/points.cpp)：`giant_chunk_chain`。
 - [pack.cuh](../../src/cuda/stage2/device/pack.cuh)：商余数修正及完整写入；[product.cpp](../../src/cuda/stage2/product.cpp)：`stage2_pack::launch` 分段提交，gather和contiguous接入保留形状校验及不支持时的默认路径。
-- [配置解析](../../src/ecm/stage2/cuda/main.cpp)、[子进程传递](../../src/ecm/stage2/process.cpp)；默认值/双语说明源为[ecm_options.json:1109](../../config/ecm_options.json#L1109)，经生成器同步TOML及参考。GPU0分配范围入口为[s4.cpp](../../src/cuda/stage2/s4.cpp) 的 `pin_words`。
+- [配置解析](../../src/application/stage2/gpu_driver.cpp)、[子进程传递](../../src/application/stage2/process.cpp)；默认值/双语说明源为[ecm_options.json:1109](../../config/ecm_options.json#L1109)，经生成器同步TOML及参考。GPU0分配范围入口为[s4.cpp](../../src/cuda/stage2/s4.cpp) 的 `pin_words`。
 - 同文件`stage2_init_begin`、`stage2_init_seconds`及`run_batched`返回处定义引擎计时；[ecm_stage2_phase_times.h](../../src/common/stage2/phase_times.h)定义互斥阶段，不能将旧嵌套timer重新相加。

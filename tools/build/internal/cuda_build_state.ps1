@@ -6,7 +6,7 @@ function Get-EcmCudaInventory([string]$Repo, [string]$Output) {
     $temporary = -not $Output
     if ($temporary) { $Output = [IO.Path]::GetTempFileName() }
     try {
-        & cmake "-DECM_CUDA_SOURCES_OUTPUT=$Output" -P (Join-Path $Repo 'tools/build/internal/cuda_sources.cmake')
+        & cmake "-DECM_CUDA_SOURCES_OUTPUT=$Output" -P (Join-Path $Repo 'tools/build/internal/sources.cmake')
         if ($LASTEXITCODE -ne 0) { throw 'CUDA source inventory export failed' }
         return Get-Content -LiteralPath $Output -Raw | ConvertFrom-Json
     } finally { if ($temporary) { Remove-Item -LiteralPath $Output -Force } }
@@ -36,7 +36,7 @@ function Get-EcmSourceClosure([string]$Repo, [string[]]$Sources, [string[]]$Incl
         if ($seen.ContainsKey($path)) { continue }
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Build dependency missing: $path" }
         $key = Get-EcmSourceKey $Repo $path
-        if ($Production -and $key -match '^(tools/(bench|experiments|test)/|\.refactor/)') {
+        if ($Production -and $key -match '^(test/|tools/(bench|experiments|test)/|\.refactor/)') {
             throw "Production CUDA source depends on experiment: $key"
         }
         $seen[$path] = $key
@@ -176,7 +176,7 @@ function Get-EcmCompileState([string]$Repo, $Entry, [string]$Setup = '', [string
     # must not prevent recompiling a source which no longer includes it.
     if ($Production) {
         foreach ($path in $paths) {
-            if ($path -match '^(tools/(bench|experiments|test)/|\.refactor/)') { throw "Production CUDA source depends on experiment: $path" }
+            if ($path -match '^(test/|tools/(bench|experiments|test)/|\.refactor/)') { throw "Production CUDA source depends on experiment: $path" }
         }
     }
     $hashes = Get-EcmSourceHashes $Repo $paths
@@ -272,7 +272,7 @@ function Get-EcmStage2SourceSet([string]$Repo, $Inventory, [string]$Engine, [str
     $cudaDeps = @(Get-EcmSourceClosure $Repo $cudaSources $IncludeDirs -Production:($Engine -eq 'production'))
     $deps = @(Get-EcmSourceClosure $Repo $sources $IncludeDirs -Production:($Engine -eq 'production')) +
         @($Inventory.build_inputs) + @('tools/build/internal/build_legacy_stage2.ps1')
-    $cpuSources = @('src/ecm/stage2/launch.cpp','src/ecm/stage2/edwards/cpu/main.cpp',
+    $cpuSources = @('src/application/stage2/launch.cpp','src/application/stage2/cpu_driver.cpp',
         'src/cpu/stage2/gwpoly_loader.cpp','src/cpu/stage2/runtime_tune.cpp',
         'src/cpu/gwnum/gwnum_curve.cpp','src/platform/stop.cpp')
     $deps += @(Get-EcmSourceClosure $Repo $cpuSources $IncludeDirs -Production:($Engine -eq 'production')) +

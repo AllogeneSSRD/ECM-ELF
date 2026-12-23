@@ -7,18 +7,19 @@ def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def sources():
     roots=['src/diagnostics','src/common/group_order','src/common/curve','include/ecm']
     files={p for root in roots for p in (ROOT/root).rglob('*') if p.is_file()}
-    files.update(ROOT/p for p in ['src/io/json.h','LICENSE','tools/packaging/diagnostics_runtime.py','tools/packaging/gmp_payload.py','tools/build/test/build_diagnostics.ps1','tools/test/diagnostics_probe.cpp'])
+    files.update(ROOT/p for p in ['config/resource_layout.json','src/io/json.h','LICENSE','tools/packaging/diagnostics_runtime.py','tools/packaging/gmp_payload.py','tools/build/internal/build_diagnostics.ps1','test/diagnostics/diagnostics_probe.cpp'])
     return sorted(files)
 def input_identity(gmp,pari,without):
     value=dict(sources_sha256={p.relative_to(ROOT).as_posix():digest(p) for p in sources()},
         gmp={n:digest(gmp/n) for n in ['include/gmp.h','lib/gmp.lib','bin/gmp-10.dll']},pari={})
     if not without:
-        assert (pari/'provenance.json').is_file(),'Prepare PARI using tools/build/test/prepare_gui_v2_pari.py first'
+        assert (pari/'provenance.json').is_file(),'Prepare PARI using tools/build/internal/prepare_gui_v2_pari.py first'
         provenance=json.loads((pari/'provenance.json').read_text(encoding='utf-8'))
         for name,sha in provenance['sha256'].items():assert digest(pari/name)==sha,f'PARI identity mismatch: {name}'
         value['pari']=dict(provenance['sha256'],provenance=digest(pari/'provenance.json'))
     return value
 def freeze(binary,gmp,pari,without):
+    pari_root=json.loads((ROOT/'config/resource_layout.json').read_text(encoding='utf-8'))['pari']
     folder=binary.parent;payload=[binary];inputs=input_identity(gmp,pari,without)
     assert inputs==json.loads((folder/'diagnostics-inputs.json').read_text(encoding='utf-8')),'Diagnostic inputs changed during compilation'
     catalog=inputs['sources_sha256']
@@ -28,13 +29,13 @@ def freeze(binary,gmp,pari,without):
         payload.append(dst)
     copy(gmp/'bin/gmp-10.dll','gmp-10.dll')
     if without:
-        assert not (folder/'libpari.dll').exists(),'Use a fresh directory without PARI'
+        assert not (folder/pari_root/'libpari.dll').exists(),'Use a fresh directory without PARI'
     else:
         provenance=json.loads((pari/'provenance.json').read_text(encoding='utf-8'))
         for name,sha in provenance['sha256'].items():assert digest(pari/name)==sha,f'PARI identity mismatch: {name}'
-        copy(pari/'runtime/libpari.dll','libpari.dll');copy(pari/'provenance.json','pari-provenance.json')
+        copy(pari/'runtime/libpari.dll',pari_root+'/libpari.dll');copy(pari/'provenance.json',pari_root+'/provenance.json')
         for src in sorted((pari/'data/seadata').rglob('*')):
-            if src.is_file():copy(src,'pari-data/'+src.relative_to(pari/'data').as_posix())
+            if src.is_file():copy(src,pari_root+'/data/'+src.relative_to(pari/'data').as_posix())
         copy(pari/'COPYING','licenses/PARI-GPL-2.0.txt')
     gmp_sources,gmp_licenses=distribution(gmp)
     for src,name in gmp_licenses:copy(src,'licenses/'+name)
@@ -48,7 +49,7 @@ def freeze(binary,gmp,pari,without):
         out.writestr('SOURCE-BUILD.txt','Rebuild the diagnostic host from this extracted source root on Windows x64:\n'
             'cmake -S src/diagnostics -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release -DECM_DIAGNOSTICS_LOCAL_PARI=OFF -DECM_DIAGNOSTICS_PACKAGE_RUNTIME=OFF -DECM_DIAGNOSTICS_GMP_ROOT="<absolute-source-root>/build-dependencies/gmp"\n'
             'cmake --build build\n'
-            'This builds without bundling PARI. To execute PARI, copy the distributed libpari.dll and pari-data/ beside the rebuilt host, or rebuild PARI from the included original archive.\n')
+            'This builds without bundling PARI. To execute PARI, copy the distributed resource/pari/ directory beside the rebuilt host, or rebuild PARI from the included original archive.\n')
         if not without:
             out.write(pari/'pari-2.17.3.tar.gz','third_party/pari-2.17.3/pari-2.17.3.tar.gz')
             for p in (pari/'include').rglob('*'):

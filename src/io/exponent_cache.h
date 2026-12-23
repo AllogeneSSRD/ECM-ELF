@@ -49,7 +49,7 @@ std::string ecm_exp_cache_path(const std::string& dir, uint64_t B1, uint64_t tor
 /* Lower bound of B1 for which caching makes sense (below it the build is instantaneous). */
 extern const uint64_t ECM_EXP_CACHE_MIN_B1;
 
-/* Low-level pieces, exposed for the tests in tools/test/stage1_exp_check.cpp. */
+/* Low-level pieces, exposed for the tests in test/stage1/stage1_exp_check.cpp. */
 bool ecm_exp_cache_load(const std::string& path, mpz_t s, uint64_t B1, uint64_t torsion,
                         std::string* why);
 bool ecm_exp_cache_save(const std::string& path, const mpz_t s, uint64_t B1, uint64_t torsion,

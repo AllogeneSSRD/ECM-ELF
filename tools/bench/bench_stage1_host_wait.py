@@ -51,7 +51,7 @@ def main():
     script = Path(__file__).resolve()
     for path in [script, script.with_name('bench_edwards_gpu_stage1.py'),
                  script.with_name('diagnose_stage1_host_wait.py'),
-                 script.parents[1]/'test/test_edwards_gpu_pipeline.py',
+                 script.parents[2]/'test/stage1/test_edwards_gpu_pipeline.py',
                  script.parents[1]/'stat/suyama_mont_ref.py']:
         shutil.copy2(path, snapshots/path.name)
     report = dict(complete=False, device=1, exponent=args.exponent, b1=args.b1,

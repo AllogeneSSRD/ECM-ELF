@@ -1,5 +1,5 @@
 #pragma once
-#include "../api.h"
+#include "../gpu_engine.h"
 #include "../geometry.h"
 #include "d_catalog.h"
 #include <algorithm>
@@ -90,7 +90,7 @@ struct Work {
     struct Tree {double work=0;Word pairs=0,groups=0,copies=0,coeffs=0;};
     int bits;std::map<Word,double> units;std::map<Word,Tree> trees;
     double unit(Word p) {auto it=units.find(p);if(it!=units.end())return it->second;uint64_t n=0;
-        if(!ecm_cuda_stage2_shape_query(p,bits,&n,nullptr))throw std::runtime_error("NTT packing refused profile candidate");
+        if(!ecm_gpu_stage2_shape_query(p,bits,&n,nullptr))throw std::runtime_error("NTT packing refused profile candidate");
         return units[p]=(double)n*std::log2((double)n);}
     Tree stats(Word p) {auto it=trees.find(p);if(it!=trees.end())return it->second;Tree result;
         for(Word h=1;h<p;h*=2){const Word q=p/(2*h),r=p%(2*h),pairs=q+(r>h);
@@ -161,7 +161,7 @@ inline Choice choose(const Profile &profile,const Request &r,const EcmStage2Devi
         if(r.d&&r.d!=d)continue;const Word p=phi(d)/2,w=((Word)r.bits+63)/64;
         if(p<s->pmin||p>s->pmax||s->arena_mb>available/(1ull<<20))continue;
         Geometry geom;
-        const auto query=[](Word p,int bits,Word *n,Word *out){uint64_t a=0,b=0;const bool ok=ecm_cuda_stage2_shape_query(p,bits,&a,&b);*n=a;*out=b;return ok;};
+        const auto query=[](Word p,int bits,Word *n,Word *out){uint64_t a=0,b=0;const bool ok=ecm_gpu_stage2_shape_query(p,bits,&a,&b);*n=a;*out=b;return ok;};
         if(!geometry(p,r.bits,query,geom)||geom.arena_estimate_bytes>s->arena_mb*(1ull<<20)||
            (s->resident&&geom.fold_owner_bytes>r.owner_mb*(1ull<<20)))continue;
         for(Word b:grid) {

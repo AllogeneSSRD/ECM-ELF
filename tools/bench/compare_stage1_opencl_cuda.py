@@ -172,7 +172,7 @@ def main():
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         identities[name] = dict(exe=str(path), binary=str(binary), sha256=digest)
         if name == "opencl":
-            resources = path.parent / "opencl_resources" / "ntt"
+            resources = path.parent / "resource/opencl" / "ntt"
             identities[name]["ntt_resources"] = {
                 resource.name: hashlib.sha256(resource.read_bytes()).hexdigest()
                 for resource in sorted(resources.iterdir()) if resource.is_file()

@@ -95,7 +95,7 @@ python tools/bench/stage1/bench_cpu_stage1_pair.py --base .\baseline\ecm.exe --c
 3. 指定 FFT 实现还要求与同窗口默认计划各测至少 5 次，点乘收益同时超过 3% 和双方 `mad_pct` 之和。只测一个窗口时须为生产默认窗口。独立 FFT 分数不参与生产选择。
 4. 线程数由生产配置决定。手工窗口、断点编码和内存预算优先。未命中时按[默认规则](../architecture/NAF.md#cpu-gwnum-自动窗口)选窗。插件重新枚举允许的长度并核对实现布局。校验失败或 Edwards 需要减少线程、缩小窗口时，放弃指定布局，按默认计划重新预算。
 
-[计时实现](../../src/cpu/gwnum/gwnum_curve.cpp) · [调优入口](../../src/cpu/gwnum/stage1_tune.h) · [矩阵和选型](../../src/cpu/gwnum/stage1_profile.h) · [回归测试](../../tools/test/test_cpu_stage1_tune.py)
+[计时实现](../../src/cpu/gwnum/gwnum_curve.cpp) · [调优入口](../../src/cpu/gwnum/stage1_tune.h) · [矩阵和选型](../../src/cpu/gwnum/stage1_profile.h) · [回归测试](../../test/backend/cpu/test_cpu_stage1_tune.py)
 
 ## OpenCL Stage1
 
@@ -506,7 +506,7 @@ device = "NVIDIA GeForce RTX 4060 Laptop GPU"
 sm = 89
 ```
 
-**矩阵记录执行需要满足的条件。** GPU 型号只写在文件头。矩阵省略 `condition` 列，整个文件省略 `[condition.N]`。内存中生产行统一指向 0。`[ntt]` 从首列到末列全部对齐，包含 `uses` 右侧的稀疏列。列顺序见[矩阵列定义](../../src/common/stage2/planning/tune_columns.def)。
+**矩阵记录执行需要满足的条件。** GPU 型号只写在文件头。矩阵省略 `condition` 列，整个文件省略 `[condition.N]`。内存中生产行统一指向 0。`[ntt]` 从首列到末列全部对齐，包含 `uses` 右侧的稀疏列。列顺序见[矩阵列定义](../../src/common/tune/tune_columns.def)。
 
 | 矩阵 | 每次选型检查 |
 |---|---|
@@ -536,7 +536,7 @@ Stage1 NTT 未完成的搜索保存在本机 `.partial` 文件中，保留设备
 <details>
 <summary>Stage1 CUDA NTT 掩码诊断参考</summary>
 
-调优矩阵的 `dataflow` 记录执行计划最终选用的标志，整列参与决策键比较。开启诊断后，`dataflow=22112` 表示十进制掩码 22112，用 `(dataflow & 掩码) != 0` 判断某一位。常规 `-tune` 比较完整计划，混合长度还显式比较 radix-5 布局与逆向融合。其他各位随长度、批量和 tile 等条件选择。单独开关某一位的性能差异需要另行对照测量。[标志定义](../../src/cuda/stage1/ntt/ladder.h) · [调优与布局选择](../../src/cuda/stage1/ntt/tune.cpp) · [决策键](../../src/common/stage2/planning/tune_rows.def)
+调优矩阵的 `dataflow` 记录执行计划最终选用的标志，整列参与决策键比较。开启诊断后，`dataflow=22112` 表示十进制掩码 22112，用 `(dataflow & 掩码) != 0` 判断某一位。常规 `-tune` 比较完整计划，混合长度还显式比较 radix-5 布局与逆向融合。其他各位随长度、批量和 tile 等条件选择。单独开关某一位的性能差异需要另行对照测量。[标志定义](../../src/cuda/stage1/ntt/ladder.h) · [调优与布局选择](../../src/cuda/stage1/ntt/tune.cpp) · [决策键](../../src/common/tune/tune_rows.def)
 
 以下默认值对应常规生产和调优计划。`p` 是算术指数，`N` 是 NTT 点数，`batch` 是物理曲线数，tile 大小均以点计。“默认请求”表示先将该位加入候选掩码，最终置位还须满足本条的条件。内部实验掩码可替换默认请求；显式 radix-5 布局随后覆盖位 7、8，原生 Edwards NAF 随后清除位 0–2。底层调用未传控制对象时，初始请求掩码为 0。[默认请求与最终分派](../../src/cuda/stage1/ntt/ladder.cu)
 

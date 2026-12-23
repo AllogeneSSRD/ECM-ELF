@@ -2,7 +2,7 @@
 #include "point.h"
 #include "point_tile.h"
 #include "tune.h"
-#include "common/stage1/edwards/initialize.h"
+#include "common/curve/edwards_init.h"
 #include "common/stage1/edwards/memory.h"
 #include "common/stage1/execution_details.h"
 #include "common/stage1/ntt/dictionary.h"

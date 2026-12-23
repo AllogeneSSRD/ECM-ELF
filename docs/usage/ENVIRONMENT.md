@@ -55,7 +55,7 @@ try {
 | `NTT_S4_WEIGHTED`、`NTT_S4_BATCH_MB` | `[stage2] weighted_ntt`、`s4_batch_mib` |
 | `ECM_STAGE2_FTREE_LEASE` | `[stage2] workspace_policy` |
 
-OpenCL Stage1 早期环境入口也已迁至命令行。当前入口见 [Stage1 CLI](../../src/io/cli.cpp) 和 [运行配置结构](../../include/ecm/application/configuration/runtime.h)。
+OpenCL Stage1 早期环境入口也已迁至命令行。当前入口见 [Stage1 CLI](../../src/application/stage1/arguments.cpp) 和 [运行配置结构](../../include/ecm/application/configuration/runtime.h)。
 
 | 旧变量 | 当前入口 |
 |---|---|
@@ -126,4 +126,4 @@ OpenCL Stage1 早期环境入口也已迁至命令行。当前入口见 [Stage1 
 | `WINDIR` | Windows 环境省略时用 `C:\Windows` | 旧版 GUI 在这个目录的 `Fonts` 子目录中搜索系统字体。 |
 | `PATH` | 继承系统搜索路径 | GUI v2 群阶工具搜索 `gp.exe` 时使用其中的绝对目录。构建工具的其他用途见 [工具环境变量](ENVIRONMENT_TOOLS.md)。 |
 
-读入口见 [CUDA 加载](../../include/ecm/platform/cuda_loading.h)、[存档](../../src/io/save.cpp)、[GUI 监控](../../src/ecm/application/gui/gpu_monitor.cpp)、[Windows 字体](../../src/ecm/application/gui/platform_win32.cpp)和 [PARI/GP 搜索](../../src/ecm/application/gui_v2/group_order_job.cpp)。
+读入口见 [CUDA 加载](../../include/ecm/platform/cuda_loading.h)、[存档](../../src/io/save.cpp)、[GUI 监控](../../src/gui/shared/gpu_monitor.cpp)、[Windows 字体](../../src/gui/shared/platform_win32.cpp)和 [PARI/GP 搜索](../../src/gui/v2/group_order_job.cpp)。

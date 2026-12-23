@@ -11,7 +11,7 @@ Stage1 CUDA 所需 CGBN 头文件位于 `third_party/cgbn/include`；CMake 通�
 Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 GWNUM 缓存。
 
 - `tools/build/build_cpu_local.bat` 生成 `build_local/cpu/bin/`，包含 CPU 两阶段宿主和 `gwnum.dll`。
-- `tools/build/build_opencl_local.bat` 生成 `build_local/opencl/bin/`，在 `ecm.exe` 同目录部署 `ecm_opencl.dll` 和 `opencl_resources/`。
+- `tools/build/build_opencl_local.bat` 生成 `build_local/opencl/bin/`，在 `ecm.exe` 同目录部署 `ecm_opencl.dll` 和 `resource/opencl/`。
 - `tools/build/build_cuda_local.bat` 生成 `build_local/cuda/bin/`，在 `ecm.exe` 同目录部署 `ecm_cuda.dll`。默认 `-Arch 89`，可指定其他工具链支持的架构。
 - `tools/build/build_gui_v2_local.bat` 生成 `build_local/gui-v2/bin/`，包含宿主、GUI v2、资源和 TLS 依赖。
 - `tools/build/build_local.bat` 生成完整的 `build_local/bin/`。`ecm.exe`、两份 GPU DLL、`gwnum.dll` 和 `ecm_gui_v2.exe` 位于同一目录。构建结束时打印已部署的 GPU DLL 路径。
@@ -25,6 +25,34 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 首次部署创建 `ecm.toml` 和 `worktodo.txt`，已有工作文件继续保留。初始工作流默认使用 CPU Stage1。CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--hardware gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
 
 独立开发和发布仍有 `build_stage1_dev.ps1/.bat`、`build_stage2_dev.ps1/.bat`、`build_stage1_release.ps1/.bat`、`build_stage2_release.ps1/.bat`。完整发布用 `build_release_cu11.8.bat`、`build_release_cu12.6.bat` 或双包入口 `build_release.ps1/.bat`。两阶段发布子入口均构建共用的 CUDA DLL。独立 worker 的构建实现位于 `tools/build/internal/`，供开发和专项诊断使用。
+
+## 应用与界面构建边界
+
+命令行、后端 DLL 和独立工作程序使用 `src/application/` 下的阶段驱动。两版界面分别从 `src/gui/legacy/`、`src/gui/v2/` 构建，共用 `src/gui/shared/`。PrimeNet 与 GUI 直接编译 `src/io/toml_file.cpp`。配置生成头在 `src/io/generated/`，从 `config/ecm_options.json` 更新。
+
+变更入口或编译清单后，先运行 `python -B test/architecture/test_main_flow_boundaries.py --output data/experiments/<新目录>` 检查私有头依赖，再分别构建受影响的宿主、模块和独立界面。已有 CMake 缓存绑定其他源码目录时选用新的输出目录。目录职责详见[架构说明](../architecture/OVERVIEW.md#源码归属与维护)。
+
+## 桌面资源目录
+
+桌面程序按安装位置查找资源。移动安装包时保留相对目录。包型只携带自身需要的成员，目录约定见 [resource_layout.json](../../config/resource_layout.json)。
+
+| 目录 | 用途 |
+| --- | --- |
+| `resource/opencl/` | OpenCL 内核。Stage1 支持 `--kernel-root`。独立 Stage2 只需对应子集。 |
+| `resource/xdna/` | worker、相邻脚本和算术头文件，保留内部相对路径。 |
+| `resource/pari/` | `libpari.dll`、`provenance.json` 和 `data/seadata/`。仅使用 SEA 表的模式无需 DLL。 |
+| `resource/gui/assets/` | GUI 皮肤和随附说明。 |
+| `localization/v2/` | 可编辑语言文件，沿用包根目录与原有重载方式。 |
+
+安装根存在 `resource/` 时使用新布局，缺失的成员不会从旧布局补入。旧安装仍可读取原有资源目录。后端 DLL 位于 `backends/` 时，优先以安装根查找新布局。主程序、直接依赖库、配置与工作文件维持原有位置。Android 继续使用 `assets/kernels/opencl`，生产内核仍由 `src/opencl/resources/` 提供。
+
+### 运行测试
+
+从仓库根目录运行 `python -B test/run.py quick`。准备好本机程序后，运行 `python -B test/run.py standard --bin build_local/bin`。两组均使用离线输入。专用测试、运行条件和结果状态见[测试入口](../../test/README.md)。
+
+`ECM_BUILD_TESTS` 控制 `test/CMakeLists.txt` 中的原生测试目标及 OpenCL PRPLL 探针。首次配置时默认跟随 `ECM_BUILD_TOOLS`，复用已有构建目录时可分别显式指定。独立 GUI 与 PrimeNet 测试目标仍需显式构建。测试源按被测领域放在根目录 `test/`，构建产物放在已有构建目录体系，日志和样本放在 `data/experiments/`。
+
+发布测试位于 `test/packaging/`。在仓库根目录运行 `python -B -m unittest discover -s test/packaging`，可检查打包清单、依赖身份、包内路径和归档结构。硬件及正式发布验证另行执行。
 
 ## WSL 2 本机构建
 
@@ -42,7 +70,7 @@ bash tools/build/build_stage2_wsl_local.sh
 - Stage2 输出 `build_local/linux/stage2-cpu/ecm_stage2`，支持直接读取 Edwards 存档和处理 worktodo。脚本默认从 `.refactor/gmp-ecm` 的 HEAD 提取源码到构建目录，也可传入另一处 GMP-ECM Git checkout。GMP-ECM 通过 Autotools 生成 Linux 配置并启用 OpenMP，CMake 链接 Ubuntu 的 GMP 与生成的 `libecm.a`。Linux CPU worker 支持 `auto`、`plain` 和 `ntt`。
 - Windows CUDA/OpenCL Stage2 CLI 的进程隔离、队列调度与信号由 Win32 实现。CUDA 算术引擎可单独在 Linux 编译和调用。`relocation_probe` 读取单条曲线，参数顺序为 `Nhex Xhex a24hex B1 B2 D device relocation carrier`。
 
-CUDA Stage2 的完整 CLI 移植涉及曲线子进程的清理和输出捕获、GPU 队列的跨进程同步，以及调优文件和环境变量读取。探针直接调用同一个生产算术入口，用于独立检查 WSL 上的 CUDA 计算。 [子进程](../../src/ecm/stage2/process.cpp) · [任务调度](../../src/ecm/stage2/task.cpp) · [规划与调优](../../src/ecm/stage2/planning/planning.cpp)
+CUDA Stage2 的完整 CLI 移植涉及曲线子进程的清理和输出捕获、GPU 队列的跨进程同步，以及调优文件和环境变量读取。探针直接调用同一个生产算术入口，用于独立检查 WSL 上的 CUDA 计算。 [子进程](../../src/application/stage2/process.cpp) · [任务调度](../../src/application/stage2/task.cpp) · [规划与调优](../../src/application/stage2/gpu_planning.cpp)
 
 ```bash
 mkdir -p build_stage2_wsl_cuda_probe
@@ -108,7 +136,7 @@ PRAC 的标准实例按受支持的 PARAM0 容器位宽与 TPI 生成，每档�
 
 Montgomery 普通核保留原有分档寄存器策略，旧 NVCC 的独立编译单元继续使用56/128/255预算；PRAC 保留原有每核属性及旧工具链行为，不额外增加 TU 上限。已无作用的 grouped 专用 `ECM_MAXRREG_SMALL` / `ECM_MAXRREG_SUYAMA` 非零设置会报错；统一上限和算术环境策略保持原规则。
 
-新功能构建入口 `tools/build/test/build_edwards_gpu_workers.ps1` 可用 `-Stage stage1 -Tiers '' -Jobs 8` 编译完整三曲线族。该 worker 测试入口默认仅1024；检查其他位宽前需显式选档或使用空列表编全档。
+新功能构建入口 `test/build/native/build_edwards_gpu_workers.ps1` 可用 `-Stage stage1 -Tiers '' -Jobs 8` 编译完整三曲线族。该 worker 测试入口默认仅1024；检查其他位宽前需显式选档或使用空列表编全档。
 
 `build_edwards_gpu_stage1_probe.ps1` 默认8路并行；`-WorkerBuild <stage1构建目录>` 在源文件、命令、架构及对象摘要全部匹配时，复用该worker的Edwards对象，只编译探针和CPU参考，再链接独立验证程序。构建日志 `par_nvcc/timings.json` 区分队列实际墙钟和各TU同时运行的时间之和，后者不作为串行构建实测或加速比。
 
@@ -187,13 +215,13 @@ Windows 发布与本机构建共用 CMake 后端目标。两份包均包含统�
 
 `-OutDir` 默认是 `release`。每个包的解包目录、`ecm-elf-<版本>-<profile>-win-x64.zip` 和 `.zip.sha256` 位于同一层。已存在的分发目录及归档受到保护，重新生成同版本时指定新 `-OutDir`。构建日志位于 `<OutDir>/release-v<版本>-<profile>.log`，组件和包清单位于 `<BuildRoot>/unified-release/components/`。
 
-包内还包含通用 GMP、PARI 和诊断助手、GUI TLS 依赖、`opencl_resources/`、基础宠物和语言资源、TOML 模板、空队列及对应源码。`licenses/` 放有随附依赖的许可文件，包括 `GWNUM-GIMPS.txt` 和 `PRPLL-GPL-3.0.txt`。OpenCL 加载器由显卡驱动提供。
+包内还包含通用 GMP、PARI 和诊断助手、GUI TLS 依赖、`resource/opencl/`、基础宠物和语言资源、TOML 模板、空队列及对应源码。`licenses/` 放有随附依赖的许可文件，包括 `GWNUM-GIMPS.txt` 和 `PRPLL-GPL-3.0.txt`。OpenCL 加载器由显卡驱动提供。
 
 ### NVRTC 和驱动
 
 现代包随附来自 CUDA 12.6 的 `nvrtc64_120_0.dll` 和 `nvrtc-builtins64_126.dll`。两者必须来自同一工具链，主 DLL 文件名在 CUDA 12.x 系列中保持一致。兼容包以同样方式附带 CUDA 11.8 的 NVRTC 对。支持 CUDA 12.8 或 13.0 的较新 NVIDIA 驱动可运行 CUDA 12.6 构建的应用，用户可直接使用包内的 12.6 NVRTC。较旧驱动使用 CUDA 12.x 小版本兼容时，仍须分别核对驱动能否 JIT 运行时生成的 PTX。 [NVIDIA 驱动兼容性](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html) · [CUDA 12.6 NVRTC 库版本规则](https://docs.nvidia.com/cuda/archive/12.6.1/nvrtc/index.html#nvrtc-shared-library-versioning)
 
-Stage2 的聚合模块可包含多个容量和变体，实际按需加载范围用运行测试观测。`tools/test/test_release_bundle.py` 检查 ZIP 成员、依赖和便携启动。`tools/test/test_release_nvrtc.py` 可在指定显卡上用包内 NVRTC 编译最小内核，并通过当前驱动加载执行。
+Stage2 的聚合模块可包含多个容量和变体，实际按需加载范围用运行测试观测。`test/packaging/test_release_bundle.py` 检查 ZIP 成员、依赖和便携启动。`test/packaging/test_release_nvrtc.py` 可在指定显卡上用包内 NVRTC 编译最小内核，并通过当前驱动加载执行。
 
 
 ## nvcc 编译计时
@@ -202,9 +230,9 @@ Stage2 的聚合模块可包含多个容量和变体，实际按需加载范围�
 
 上述样本覆盖项目目标的编译和链接；版本查询及CMake内部编译器识别/能力探测不计入目标编译样本。
 
-`tools/build/test/build_cuda_jit_trace.ps1` 编译测试专用 CUPTI 观察 DLL；`tools/test/test_release_runtime.py --help` 指定冻结基线、观察器、设备和证据目录，分别验证数学结果、实际模块及冷/热独立缓存。观察器不随发布包分发。JIT 编译、缓存加载/存储活动与进程墙钟分别记录；缺少独立 JIT 记录不能填零或把完整启动时间称为纯 JIT 时间。强制PTX变量不能替代实际镜像观测；本机现代包的PTX验证方法、对应测试副本及覆盖限制见[发布/JIT验证](../performance/RELEASE_JIT.md)。
+`test/build/native/build_cuda_jit_trace.ps1` 编译测试专用 CUPTI 观察 DLL；`test/packaging/test_release_runtime.py --help` 指定冻结基线、观察器、设备和证据目录，分别验证数学结果、实际模块及冷/热独立缓存。观察器不随发布包分发。JIT 编译、缓存加载/存储活动与进程墙钟分别记录；缺少独立 JIT 记录不能填零或把完整启动时间称为纯 JIT 时间。强制PTX变量不能替代实际镜像观测；本机现代包的PTX验证方法、对应测试副本及覆盖限制见[发布/JIT验证](../performance/RELEASE_JIT.md)。
 
-发布对象的独立数学探针由 `tools/build/test/build_release_probes.ps1 -Profile cu11.8/cu12.6 -Stage stage1/stage2` 构建。`build_release_ptx_fixture.ps1` 只在独立目录制作并核对 PTX 测试副本，不覆盖发布 EXE。混合队列范围与完整包验证分别使用 `tools/test/test_release_switching.py`、`test_release_bundle.py`；输入和新证据目录须显式指定。
+发布对象的独立数学探针由 `test/build/native/build_release_probes.ps1 -Profile cu11.8/cu12.6 -Stage stage1/stage2` 构建。`build_release_ptx_fixture.ps1` 只在独立目录制作并核对 PTX 测试副本，不覆盖发布 EXE。混合队列范围与完整包验证分别使用 `test/packaging/test_release_switching.py`、`test_release_bundle.py`；输入和新证据目录须显式指定。
 
 ## CPU Stage1 本地 GWNUM 31.6
 
@@ -236,7 +264,7 @@ Windows 本机入口自动构建带两阶段接口的 `gwnum.dll`，并放在统
 
 对应源码快照从当前Git检出根枚举源码，包含未提交的新源码，排除被忽略的测试输出；固定第三方源码和许可另按明确目录纳入。解压源码重建完整包时，先在解压根执行`git init`，并准备上述工具链、vcpkg GMP和PARI材料；打包拒绝借用解压目录父层的另一个仓库。
 
-发布统一输出到 `release/ecm-elf-<版本>-cu<CUDA版本>/`；分阶段入口只生成构建组件记录。`components/package-manifest.json` 保存本次所选包的目录名、ZIP 名、包内文件、EXE、ZIP及模块报告摘要；它只证明构建和静态镜像/载荷检查，不自动获得运行时资格。`tools/test/test_release_bundle.py --release release --manifest <构建目录>/components/package-manifest.json --output <新证据目录>` 验证当前布局，也保留对已有 schema 1 冻结包的检查能力。
+发布统一输出到 `release/ecm-elf-<版本>-cu<CUDA版本>/`；分阶段入口只生成构建组件记录。`components/package-manifest.json` 保存本次所选包的目录名、ZIP 名、包内文件、EXE、ZIP及模块报告摘要；它只证明构建和静态镜像/载荷检查，不自动获得运行时资格。`test/packaging/test_release_bundle.py --release release --manifest <构建目录>/components/package-manifest.json --output <新证据目录>` 验证当前布局，也保留对已有 schema 1 冻结包的检查能力。
 
 打包首先通过真实生成器读取Stage2只读入口清单，接口检查在耗时的CUDA镜像提取之前完成；只读模式不生成隔离源码。后续输出当前profile、阶段及PTX模块检查进度，区分组件身份验证与cuobjdump镜像检查。
 
@@ -252,9 +280,9 @@ Stage1 在 CMake 配置前批量读取 Git HEAD 中的源码 BOM 基准，检查
 
 复查通过后，并行驱动将每个 CUDA 对象对应的 NVCC 依赖记录（`.obj.ecm.d`）同步到 CMake 使用的 `.obj.d`。CMake 据此刷新 NMake 的依赖规则，替换旧路径并保留真实依赖。内容相同的依赖文件保留时间戳。这一步也覆盖本次复用的对象。如果 Windows 拒绝替换文件，脚本会尝试原位写入，并在同步成功后启动 NMake。
 
-Windows 上使用 MSVC 和 NMake 构建时，按主机编译实际使用的 `/utf-8` 选项重新探测 `/showIncludes` 前缀。既有构建目录首次启用这条规则时会重编 Stage1 主机对象，重新生成含头文件的 `.obj.d`。之后的增量构建沿用这些依赖。可在 MSVC x64 开发者终端运行 [依赖回归](../../tools/build/test/test_nmake_host_dependencies.py)，验证旧构建迁移和后续仅改头文件的情况。Stage2 的专用构建入口继续校验编译器依赖清单，新 MSVC 用 `/sourceDependencies`，14.16 用 `/showIncludes`。
+Windows 上使用 MSVC 和 NMake 构建时，按主机编译实际使用的 `/utf-8` 选项重新探测 `/showIncludes` 前缀。既有构建目录首次启用这条规则时会重编 Stage1 主机对象，重新生成含头文件的 `.obj.d`。之后的增量构建沿用这些依赖。可在 MSVC x64 开发者终端运行 [依赖回归](../../test/build/test_nmake_host_dependencies.py)，验证旧构建迁移和后续仅改头文件的情况。Stage2 的专用构建入口继续校验编译器依赖清单，新 MSVC 用 `/sourceDependencies`，14.16 用 `/showIncludes`。
 
-配置读写、sigma 生成、曲线 CPU 参数化、运行选择、逐曲线结果、checkpoint/save、data/result/tune.toml/屏幕的主机实现正文使用普通 CXX。`tools/test/test_host_incremental_boundaries.py` 通过独立 worker 构建验证这些正文修改只重编译主机单元，随后恢复源文件；不会改写对象或清单强行复用。接口、CUDA runtime 或其实际依赖的修改仍可能重编译 CU。验收证据与适用构建见 [统一 Stage1 实施记录](../development/CUDA_STAGE1_UNIFICATION_DRAFT.md#p5-完成完整档位兼容编译边界与固定条件对照)。
+配置读写、sigma 生成、曲线 CPU 参数化、运行选择、逐曲线结果、checkpoint/save、data/result/tune.toml/屏幕的主机实现正文使用普通 CXX。`test/build/test_host_incremental_boundaries.py` 通过独立 worker 构建验证这些正文修改只重编译主机单元，随后恢复源文件；不会改写对象或清单强行复用。接口、CUDA runtime 或其实际依赖的修改仍可能重编译 CU。验收证据与适用构建见 [统一 Stage1 实施记录](../development/CUDA_STAGE1_UNIFICATION_DRAFT.md#p5-完成完整档位兼容编译边界与固定条件对照)。
 
 Stage2 默认逐编译单元复用，整体源码/构建签名变化不会直接触发整组重编；每个失效单元打印重编原因。主机 `.cpp` 使用选定 MSVC 的普通 C++ 编译，保留原有 `/MT`、C++17、`/O2`、`/EHsc` 和 NTT 宏；CUDA `.cu` 与链接仍使用 nvcc，真实 runtime 调用仍需 CUDA SDK。MSVC的编译器依赖记录将实际 SDK/STL/宏包含纳入同一内容与对象身份校验，不以本地正则扫描替代编译器依赖。链接命令、GMP 导入库、对象摘要和程序摘要全部匹配时跳过链接；旧清单首次建立链接输入记录可能需要一次链接。
 
@@ -266,9 +294,9 @@ dev、local、release 和测试构建入口在写入产物前，为输出目录�
 
 共享入口为 `tools/build/internal/build_directory.ps1` 的 `Initialize-EcmBuildDirectory`；部分测试入口直接写入同一规则。已有正确标记不必重写，缺失或含其他规则的构建标记会补为 `*`。该操作不清空目录，也不修改 `profile.json`、对象、可执行文件或依赖身份记录。仓库根及源码目录不能作为忽略全部内容的构建输出。只有 `.gitignore` 的目录可用于首次正式构建；已有其他产物时仍须通过旧目录身份核对，`-SkipBuild` 仍要求已有匹配的 `profile.json`，要求新目录的测试仍拒绝复用。
 
-目录行为与真实 Git 忽略检查使用 `tools/test/test_build_directory.ps1 -Output <新证据目录>`；它也检查补齐标记不会放宽 profile / SkipBuild 门禁。
+目录行为与真实 Git 忽略检查使用 `test/build/test_build_directory.ps1 -Output <新证据目录>`；它也检查补齐标记不会放宽 profile / SkipBuild 门禁。
 
-测试与实验构建默认放在 `build_dev/` 下，例如 `build_dev/build_cuda_cmake/`；正式 local/release 目录保留各自入口。`tools/build/test/move_root_test_builds.ps1` 默认只生成迁移计划，传 `-Apply` 后按绝对路径逐目录移动，保留已跟踪脚本与正式目录。`-PromoteStage2 <明确的旧后缀目录>` 可验证 profile 和 EXE 摘要后将指定本机产物提升至固定 Stage2 目录，原固定目录先归档；不按时间戳自动选程序。迁移清单保存在忽略的 `build_dev/migrations/`。缓存内的原绝对路径保留作证据，重新编译时须通过正常依赖／对象／链接校验；CMake 缓存可能需要重新配置。迁移、忽略及路径边界由 `tools/test/test_build_migration.ps1` 验证。
+测试与实验构建默认放在 `build_dev/` 下，例如 `build_dev/build_cuda_cmake/`；正式 local/release 目录保留各自入口。`test/build/native/move_root_test_builds.ps1` 默认只生成迁移计划，传 `-Apply` 后按绝对路径逐目录移动，保留已跟踪脚本与正式目录。`-PromoteStage2 <明确的旧后缀目录>` 可验证 profile 和 EXE 摘要后将指定本机产物提升至固定 Stage2 目录，原固定目录先归档；不按时间戳自动选程序。迁移清单保存在忽略的 `build_dev/migrations/`。缓存内的原绝对路径保留作证据，重新编译时须通过正常依赖／对象／链接校验；CMake 缓存可能需要重新配置。迁移、忽略及路径边界由 `test/build/test_build_migration.ps1` 验证。
 
 `profile.json` 保存完整 SHA256 及字段。Windows 本机构建使用 `build_local/<组件>/objects/<profile>`。独立 worker 的私有构建脚本可使用原有阶段目录。dev/release 及显式 Stage2 `-BuildRoot` 的 profile 目录使用前 16 位 key。字段包含 role、stage、engine、架构、编译和链接策略、工具链和 GMP 内容身份。Stage1 还记录 CMake 身份、tiers、PRAC 和额外选项。源码变化由逐 TU 身份处理。
 
@@ -284,15 +312,15 @@ CPU-only 身份检查入口为 `test_cuda_build_profile.ps1`、`test_cuda_build_
 
 ## CUDA 源清单与依赖身份
 
-翻译单元唯一清单为 `tools/build/internal/cuda_sources.cmake`：分别维护 Stage1 共用源、CUDA 源、可选 PRAC、Stage2 驱动源、生产主机引擎、算术、NTT 和开发 wrapper。Stage2 的 `STAGE2_ENGINE` 包含18个主机 CPP，其中常量快照和模块调度只在隔离宏下提供实现；默认使用算术/NTT两个聚合CU，显式隔离时由设备生成器替换为176个细分单元。实际编译成员以构建目录内 `cuda_sources.json`、模块清单和编译记录为准。生产源码闭包拒绝包含 `tools/bench/`、`tools/test/`、`tools/experiments/` 和 `.refactor/`，包括编译器补齐的依赖；开发 wrapper 使用单独源组。实验树、BSGS、独立 NTT、cuFFT 和 giant 变体另有显式实验源组，不加入生产目标。模块职责以 [Stage2 模块边界](../architecture/STAGE2.md#cuda-模块边界) 为准。
+翻译单元唯一清单为 `tools/build/internal/sources.cmake`：分别维护 Stage1 共用源、CUDA 源、可选 PRAC、Stage2 驱动源、生产主机引擎、算术、NTT 和开发 wrapper。Stage2 的 `STAGE2_ENGINE` 包含18个主机 CPP，其中常量快照和模块调度只在隔离宏下提供实现；默认使用算术/NTT两个聚合CU，显式隔离时由设备生成器替换为176个细分单元。实际编译成员以构建目录内 `cuda_sources.json`、模块清单和编译记录为准。生产源码闭包拒绝包含 `tools/bench/`、`test/`、`tools/experiments/` 和 `.refactor/`，包括编译器补齐的依赖；开发 wrapper 使用单独源组。实验树、BSGS、独立 NTT、cuFFT 和 giant 变体另有显式实验源组，不加入生产目标。模块职责以 [Stage2 模块边界](../architecture/STAGE2.md#cuda-模块边界) 为准。
 
 CMake 同时导出 `cuda_target_graph.json`，收集目标及其链接的项目对象库/静态库；条件目标按保守全集收集，导入库由工具链与依赖清单另行记录。对象枚举和 CUDA 完全重编按该目标闭包执行。`cuda_build_state.ps1` 扫描本地递归包含，包括 `.inc/.inl/.def`，并用 NVCC 依赖文件补齐宏包含及 SDK 头。每个对象的 `.ecm-state.json` 记录命令、依赖内容指纹与对象摘要；摘要编码在 Windows PowerShell 5.1 和 PowerShell 7 间一致。
 
-源身份验证入口为 `tools/build/test/build_cuda_p0.ps1`，用 `-Stage stage1/stage2/development` 选择构建；CPU 故障注入为 `tools/test/test_cuda_build_identity.ps1`，短曲线双版本对照为 `tools/test/test_cuda_p0_runtime.py`。`tools/build/test/build_cuda_p1.ps1 -Stage tiers` 编译清单的16种筛选/几何配置，`-Stage stage1/stage2` 构建迁移后的程序。结构与冻结算术正文校验使用 `test_cuda_p1_structure.py`；实际注册、跨组曲线与可选运行时分别使用 `test_cuda_p1_registry.py`、`test_cuda_p1_curves.py`、`test_cuda_p1_prac.py`。这些入口不替代完整位宽、多架构或性能验收，证据写入 `data/experiments/`。
+源身份验证入口为 `test/build/native/build_cuda_p0.ps1`，用 `-Stage stage1/stage2/development` 选择构建；CPU 故障注入为 `test/build/test_cuda_build_identity.ps1`，短曲线双版本对照为 `test/backend/cuda/test_cuda_p0_runtime.py`。`test/build/native/build_cuda_p1.ps1 -Stage tiers` 编译清单的16种筛选/几何配置，`-Stage stage1/stage2` 构建迁移后的程序。结构与冻结算术正文校验使用 `test_cuda_p1_structure.py`；实际注册、跨组曲线与可选运行时分别使用 `test_cuda_p1_registry.py`、`test_cuda_p1_curves.py`、`test_cuda_p1_prac.py`。这些入口不替代完整位宽、多架构或性能验收，证据写入 `data/experiments/`。
 
 GUI 只有一个 BAT 入口：`tools/build/build_gui.bat`，不分 dev/local/release，默认输出 `build_local/gui/ecm_gui.exe`。参数原样传给现有 `tools/build/internal/build_gui.ps1`；例如 `tools\build\build_gui.bat -Selftest` 构建并自检。无参数调用结束暂停，有参数调用返回实际退出码。
 
-`tools/build/dev/` 为本机开发与性能实验入口，由 `tools/build/.gitignore` 排除；文件保留在本机，新克隆不附带这些实验脚本。`test/` 保留受版本控制的数学、构建身份、发布资格和主机合同测试，以及共享诊断、GUI v2 和 OpenCL 等正式构建依赖，不忽略。GUI 的正式 PowerShell 包装在 `internal/`，与配置检查、并行编译、拆分和打包助手一起跟踪；正式入口不得依赖忽略的 `dev/`。详细参数入口见 [构建工具](../../tools/build/README.md)；配置生成合同见 [配置维护](../architecture/CONFIGURATION.md)。
+`tools/build/dev/` 保留本机开发与性能实验入口，正式构建不依赖此目录。受版本控制的共享诊断、GUI 和 OpenCL 构建依赖位于 `tools/build/internal/`。测试专用脚本位于 `test/build/native/`。参阅[构建工具](../../tools/build/README.md)与[配置维护](../architecture/CONFIGURATION.md)。
 
 P2 结构验证使用 `test_cuda_p2_structure.py` 对照冻结 Git 基线的设备算术正文并检查模块依赖方向。`build_cuda_p2_arithmetic_probe.ps1 -WorkerBuild <生产目录>` 将独立 GMP 检查器链接到经过身份验证的生产算术对象；`build_ntt_graph_probe.ps1 -WorkerBuild <生产目录>` 同样复用真实 NTT 对象。其他使用生产 NTT 的探针通过 `internal/cuda_ntt_probe.ps1` 消费同一源清单，所有单元保持探针指定的 legacy/per-thread 默认流设置；不再通过实现头或截取生产源码构建。
 
@@ -300,32 +328,32 @@ P2 结构验证使用 `test_cuda_p2_structure.py` 对照冻结 Git 基线的设�
 
 `test_cuda_p3_runtime.py` 继续消费冻结旧程序、独立验证的存档和新程序，比较完整叶指纹、稳定结果字段、计划查询、分配/预算回退及各日志级别的损坏拒绝。资源测试通过 `stage2_native_source.py` 读取实际模块的声明和方法，不使用另一份手写资源实现。依赖关系收缩后，构建可能因旧编译依赖记录拒绝收缩后的依赖；保留该记录，使用新构建目录完整编译，再验证复用。
 
-实验完整模块由 `internal/cuda_experiment_probe.ps1` 构建，记录递归源码闭包、命令、对象和程序摘要；入口不再截取 `.cu` 正文。GMP/测试夹具仍位于 `tools/test/`。pack 探针以原 per-thread ABI 独立编译同一生产模块；常规生产对象为 legacy，复用时会拒绝该差异。giant 可通过 `-WorkerBuild` 链接验证过的生产算术对象，其旋转及未注册容量单独编译。host-wait 探针通过显式适配编译真实 Edwards 运行时和设备模块。`build_stage2_d_model_probe.ps1` 默认保留旧实验表，`-Profiles frozen-production` 显式测试冻结的生产候选表。`build_cufft_probe.ps1` 从实验源组构建完整 cuFFT 候选并记录源码、命令、库和对象身份。冻结源码审计由 `internal/cuda_frozen_ntt_probe.ps1` 保留旧快照身份及其完整实现，不能用历史实验脚本的路径推断当前生产闭包。
+实验完整模块由 `internal/cuda_experiment_probe.ps1` 构建，记录递归源码闭包、命令、对象和程序摘要；入口不再截取 `.cu` 正文。GMP/测试夹具仍位于 `test/`。pack 探针以原 per-thread ABI 独立编译同一生产模块；常规生产对象为 legacy，复用时会拒绝该差异。giant 可通过 `-WorkerBuild` 链接验证过的生产算术对象，其旋转及未注册容量单独编译。host-wait 探针通过显式适配编译真实 Edwards 运行时和设备模块。`build_stage2_d_model_probe.ps1` 默认保留旧实验表，`-Profiles frozen-production` 显式测试冻结的生产候选表。`build_cufft_probe.ps1` 从实验源组构建完整 cuFFT 候选并记录源码、命令、库和对象身份。冻结源码审计由 `internal/cuda_frozen_ntt_probe.ps1` 保留旧快照身份及其完整实现，不能用历史实验脚本的路径推断当前生产闭包。
 
-单任务合同验证入口为 `tools/build/test/build_stage1_task_contract.ps1 -WorkerBuild <Stage1生产目录>`，然后由 `tools/test/test_stage1_task_contract.py --help` 查看运行参数。它以生产清单中的实际任务、checkpoint、日志和运行配置模块构建，读取正式 MSVC/GMP 身份，使用普通 CXX，不调用 nvcc、不添加 CUDA SDK include；编译器依赖记录同时确认未使用 CUDA SDK 头。测试仅替换计算回调，覆盖 22 种拥有权、停止、错误、发布与锁释放场景，不代替 GPU 运算资格或性能验收，也不表示整个生产程序无需 CUDA。
+单任务合同验证入口为 `test/build/native/build_stage1_task_contract.ps1 -WorkerBuild <Stage1生产目录>`，然后由 `test/stage1/test_stage1_task_contract.py --help` 查看运行参数。它以生产清单中的实际任务、checkpoint、日志和运行配置模块构建，读取正式 MSVC/GMP 身份，使用普通 CXX，不调用 nvcc、不添加 CUDA SDK include；编译器依赖记录同时确认未使用 CUDA SDK 头。测试仅替换计算回调，覆盖 22 种拥有权、停止、错误、发布与锁释放场景，不代替 GPU 运算资格或性能验收，也不表示整个生产程序无需 CUDA。
 
-`tools/test/test_cuda_target_graph.ps1 -WorkerBuild <Stage1生产目录> -Output <证据目录>` 使用真实 CMake 目标收集器做五项 configure 检查，覆盖源目录与目标同名、显式对象库、直接/条件静态链接及 imported 排除。只有链接属性中的目标引用参与依赖图；普通源码路径的目录名不视为目标。
+`test/build/test_cuda_target_graph.ps1 -WorkerBuild <Stage1生产目录> -Output <证据目录>` 使用真实 CMake 目标收集器做五项 configure 检查，覆盖源目录与目标同名、显式对象库、直接/条件静态链接及 imported 排除。只有链接属性中的目标引用参与依赖图；普通源码路径的目录名不视为目标。
 
-当前包含边界检查为 `tools/test/test_main_flow_boundaries.py --output <新证据目录>`，配合实际编译和运行验证。测试专用 `main_flow_layout.json` 保留历史路径与当前位置的明确映射，生产不读取它；`test_main_flow_layout.py` 是原目录搬迁阶段的冻结对照，不能把后续实现一律按该旧正文验收。本轮目录精简的当前正文、直接相对 include、TU 顺序和 CMake 属性对照及证据见[目录精简草稿](../development/DIRECTORY_LAYOUT_SIMPLIFICATION_DRAFT.md)。旧编译器依赖记录若因搬迁拒绝复用，应保留记录并使用新 local 目录重建，不修改 sidecar 伪装复用。
+用 `python -B test/run.py architecture` 检查当前源码的包含关系、应用边界、公开接口和 GUI 测试目标隔离，再按影响范围编译并验证运行入口。少数专项测试仍需冻结的路径清单和 Git 历史。编译器依赖记录因路径变化拒绝复用时，保留记录并选用新的构建目录。
 
 ## OpenCL 本地模块
 
-`tools/build/build_opencl_local.bat` 使用 MSVC 和 OpenCL SDK 构建 `ecm_opencl.dll`，CPU 宿主通过自己的缓存构建。`-OpenClRoot` 指向包含 `include/CL/cl.h` 和 `OpenCL.lib` 的 SDK 根。可运行目录为 `build_local/opencl/bin/`，包含 `ecm.exe`、`ecm_opencl.dll` 和 `opencl_resources/`。 [OpenCL 资源与本机构建](../architecture/OPENCL.md#资源与-local-构建)
+`tools/build/build_opencl_local.bat` 使用 MSVC 和 OpenCL SDK 构建 `ecm_opencl.dll`，CPU 宿主通过自己的缓存构建。`-OpenClRoot` 指向包含 `include/CL/cl.h` 和 `OpenCL.lib` 的 SDK 根。可运行目录为 `build_local/opencl/bin/`，包含 `ecm.exe`、`ecm_opencl.dll` 和 `resource/opencl/`。 [OpenCL 资源与本机构建](../architecture/OPENCL.md#资源与-local-构建)
 
 ### 编译期间输入稳定性
 
 构建前后核对已知依赖内容。成功编译发现新的系统/宏 include 时纳入新指纹；旧 include 退出新 compiler 清单时，按 live 源根重新读取旧文件哈希，而不是将缺少清单键当作内容变化。旧文件在编译期间被修改或删除、或无法验证仍失败。持久对象记录 schema、命令/工具链/对象哈希和 HostOnly 检查不变。
 
-`tools/test/test_cuda_build_identity.ps1` 覆盖身份变异与跨 PowerShell 指纹；`tools/test/test_cuda_parallel_verify.ps1 -Output <新目录>` 在1/4/8路下核对结果顺序、相同指纹、保留时间戳的内容修改、命令/setup、对象篡改、新增/删除依赖以及阶段失败阻断。`tools/build/test/test_msvc_header_retirement.ps1` 使用正式主机编译器产生真实旧/新依赖并核对退役行为。这些测试输出到显式隔离目录，不改生产对象缓存。
+`test/build/test_cuda_build_identity.ps1` 覆盖身份变异与跨 PowerShell 指纹；`test/build/test_cuda_parallel_verify.ps1 -Output <新目录>` 在1/4/8路下核对结果顺序、相同指纹、保留时间戳的内容修改、命令/setup、对象篡改、新增/删除依赖以及阶段失败阻断。`test/build/test_msvc_header_retirement.ps1` 使用正式主机编译器产生真实旧/新依赖并核对退役行为。这些测试输出到显式隔离目录，不改生产对象缓存。
 
 
 ## 共享 PARI 诊断依赖
 
-Stage1、Stage2 与 GUI v2 默认采用 PARI DLL → 外部 GP 的诊断顺序。命令行可显式选择 GMP，GUI v2 可显式选择 Elkies。实际 ECM 运算后端不变。完整本机构建需要准备 `third_party/pari-2.17.3/`；准备命令为 `python tools/build/test/prepare_gui_v2_pari.py --installed <PARI-2.17.3目录> --archive <原始源码tar.gz>`，版本和文件摘要由 provenance 校验。
+Stage1、Stage2 与 GUI v2 默认采用 PARI DLL → 外部 GP 的诊断顺序。命令行可显式选择 GMP，GUI v2 可显式选择 Elkies。实际 ECM 运算后端不变。完整本机构建需要准备 `third_party/pari-2.17.3/`；准备命令为 `python tools/build/internal/prepare_gui_v2_pari.py --installed <PARI-2.17.3目录> --archive <原始源码tar.gz>`，版本和文件摘要由 provenance 校验。
 
-共享助手的 CMake 入口为 `src/diagnostics/`，生成 `ecm_diagnostics_host.exe`。主工程 Stage1/OpenCL/CMake Stage2 的目标自动依赖它；独立 Stage2 队列构建调用同一目标，使用与 worker 一致的 GMP 安装前缀。测试入口为 `tools/build/test/build_diagnostics.ps1 -Build <独立目录>`；可显式构建 `ecm_diagnostics_probe` 进行协议与故障验收。GUI v2 将合数输入协调和同一 PARI 请求实现编入 `ecm_gui_v2.exe`，使用自身的子进程入口执行分析。GUI 构建和完整发布仍提供计算程序使用的共享诊断助手。内置 Elkies 与独立工具共享计数源码。默认包已包含其所需的 GMP 和模方程表。无 PARI 构建若要使用 Elkies，须另外提供完整的 `pari-data/seadata/` 及其 README，无需安装 PARI DLL。
+共享助手的 CMake 入口为 `src/diagnostics/`，生成 `ecm_diagnostics_host.exe`。主工程 Stage1/OpenCL/CMake Stage2 的目标自动依赖它；独立 Stage2 队列构建调用同一目标，使用与 worker 一致的 GMP 安装前缀。测试入口为 `tools/build/internal/build_diagnostics.ps1 -Build <独立目录>`；可显式构建 `ecm_diagnostics_probe` 进行协议与故障验收。GUI v2 将合数输入协调和同一 PARI 请求实现编入 `ecm_gui_v2.exe`，使用自身的子进程入口执行分析。GUI 构建和完整发布仍提供计算程序使用的共享诊断助手。内置 Elkies 与独立工具共享计数源码。默认包已包含其所需的 GMP 和模方程表。无 PARI 构建若要使用 Elkies，须另外提供完整的 `resource/pari/data/seadata/` 及其 README，无需安装 PARI DLL。
 
-本地输出附带助手、GMP、PARI DLL、`pari-data/seadata`、许可证和 `diagnostics-source.zip`，并生成逐文件及源码摘要的 `diagnostics_build_manifest.json`。Stage1/Stage2 发布打包核对该冻结身份，再将完整依赖纳入 ZIP，支持受限的相对目录路径；不打包用户配置、队列或日志。PARI 原始源码、配置头文件及 SEA 数据声明随包保留；没有 gp.exe。只复制计算 EXE 不构成完整的 DLL 诊断部署。
+本地输出附带助手、GMP、PARI DLL、`resource/pari/data/seadata`、许可证和 `diagnostics-source.zip`，并生成逐文件及源码摘要的 `diagnostics_build_manifest.json`。Stage1/Stage2 发布打包核对该冻结身份，再将完整依赖纳入 ZIP，支持受限的相对目录路径；不打包用户配置、队列或日志。PARI 原始源码、配置头文件及 SEA 数据声明随包保留；没有 gp.exe。只复制计算 EXE 不构成完整的 DLL 诊断部署。
 
 `-WithoutLocalPari`（共享助手/GUI 测试构建）或 `ECM_DIAGNOSTICS_LOCAL_PARI=OFF` 用于明确的无 DLL 测试，要求新目录；它不启用自动 GMP。Windows 发布候选要求完整 PARI 依赖。运行时 DLL 缺失时 Auto 可尝试用户配置的 GP。当前 Win64 ABI、预算与证明语义见[共享诊断层](../architecture/GROUP_ORDER.md#共享后端选择与进程隔离)。
 
