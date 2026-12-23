@@ -3,7 +3,8 @@ import argparse
 import json
 from pathlib import Path
 import re
-import subprocess
+
+from stage2_probe import run_logged, write_json
 
 def numbers(line):
     return {k:int(v) for k,v in re.findall(r'(\w+)=(\d+)(?:\s|$)',line)}
@@ -23,8 +24,7 @@ def main():
                        '--owner-budget-mb','--carrier-exponent'):
                 command.extend([arg,original[i+1]])
         command.extend(['--curves','1','--plan-only'])
-        proc=subprocess.run(command,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=90)
-        (out/(curve['name']+'.log')).write_text(proc.stdout+proc.stderr,encoding='utf-8')
+        proc=run_logged(command, out/(curve['name']+'.log'), text=True, encoding='utf-8', errors='replace', timeout=90)
         if proc.returncode:raise RuntimeError(proc.stdout+proc.stderr)
         plan=[json.loads(x) for x in proc.stdout.splitlines() if x.startswith('{')][-1]
         m=plan['resident_workspace_memory'];fold=numbers(curve['fold']);frontier=numbers(curve['frontier'])
@@ -38,7 +38,7 @@ def main():
             assert not m['owner_peak_bytes']
         else:raise ValueError('unsupported runtime owner/fallback evidence')
         rows.append(dict(name=curve['name'],plan=plan,fold=fold,frontier=frontier))
-    (out/'results.json').write_text(json.dumps(dict(complete=True,cases=rows),indent=2)+'\n',encoding='utf-8')
+    write_json(out/'results.json', dict(complete=True,cases=rows))
     print('PASS: planned fold/frontier extents match runtime layout reports; budget fallback matches')
 
 if __name__=='__main__':main()

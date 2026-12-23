@@ -463,7 +463,7 @@ CUDA生产点原语提供`NTT_POINT_SQUARE=0|1`同二进制开关，0.57.2默认
 
 平方减少常数，没有改变点算术的二次复杂度。最高档on的点分组中位数中，baby ladder／affine＋giant生成＋giant叶准备合计普通32.829s／51.5%，承载18.221s／54.3%；这是主机范围计时的点生成与准备分组，不是纯平方核函数时间。其余主要工作仍是F/G树、fold、下降及系数归约。小TPI协作的独立对照与固定D整条结果见第11节；NTT优化须另测完整卷积和归约，不能把点算术收益归因于NTT。
 
-原始证据为`data/experiments/stage2_point_square_20261101/`下的`curves_low_full/`、`curves_high_recheck/`、`curve_diagnostics/`、`correctness_full/`、`correctness_single_step/`、`default_0_57_2/`、`initial_memory_fixed/`及`resource_comparison.json`、`final_default_object_audit.json`。汇总／图为`data/benchmarks/stage2_point_square_20261101/qualified/`、`data/figures/stage2_point_square_20261101/qualified/`。复现工具为[原语探针构建](../../test/build/native/build_stage2_point_square_probe.ps1)、[原语采集](../../tools/bench/bench_stage2_point_square.py)、[完整曲线采集](../../tools/bench/bench_stage2_square_curves.py)、[默认与子进程检查](../../test/stage2/test_stage2_point_square_native.py)、[离线汇总与绘图](../../tools/bench/analyze_stage2_square.py)。程序和脚本的冻结副本／构建清单保留在各研究目录。
+原始证据为`data/experiments/stage2_point_square_20261101/`下的`curves_low_full/`、`curves_high_recheck/`、`curve_diagnostics/`、`correctness_full/`、`correctness_single_step/`、`default_0_57_2/`、`initial_memory_fixed/`及`resource_comparison.json`、`final_default_object_audit.json`。汇总／图为`data/benchmarks/stage2_point_square_20261101/qualified/`、`data/figures/stage2_point_square_20261101/qualified/`。复现工具为[原语探针构建](../../test/build/native/build_stage2_experiment.ps1)（`-Target point_square`）、[原语采集](../../tools/bench/bench_stage2_point_square.py)、[完整曲线采集](../../tools/bench/bench_stage2_square_curves.py)、[默认与子进程检查](../../test/stage2/test_stage2_point_square_native.py)、[离线汇总与绘图](../../tools/bench/analyze_stage2_square.py)。程序和脚本的冻结副本／构建清单保留在各研究目录。
 
 ## 11. 可选协作giant链
 

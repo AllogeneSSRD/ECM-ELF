@@ -1,9 +1,4 @@
 """Verify Edwards factor endpoints, cofactor Stage2, and Stage1 sigma policy."""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
-
-
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import csv
@@ -12,11 +7,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
+from pathlib import Path
 
-from stage1_checkpoint_decode import ntt_inflight
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
+
+from stage1_checkpoint_decode import checkpoint_cursor, ntt_inflight
+from stage1_worker import pausable_process
 from test_edwards_gpu_pipeline import records
-from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process
 
 
 def main():

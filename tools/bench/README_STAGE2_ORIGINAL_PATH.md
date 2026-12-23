@@ -8,9 +8,9 @@
 
 - `test/stage2/test_stage2_original_tree.py --exe <候选EXE> --output data/experiments/<G树门禁> --device 1`：48组独立GMP根/节点、多项式故障注入；普通M127和其8255-bit合法承载分别验证保留/均衡两种运行策略，带258叶尾批的独立密集请求枚举、实际请求及S4路由有序签名。
 - `test/stage2/test_edwards_stage2_relocation.py --exe <候选EXE> --probe <同对象API探针> --output data/experiments/<Edwards门禁> --wide-reference <既有精确输入计划>`：复用完整Edwards因子、普通/承载和非单位门禁，含gcd=N与baby零。该门禁需要已有的数学反例证据及输入计划；它也检查共享内核对可选relocation的兼容性，计时矩阵仍全部关闭relocation。
-- `test/stage2/test_stage2_ntt_memory.py` 和 `test_stage2_s4_memory.py` 各以 `--output <新目录>` 运行CPU模型验证。前者将生产arena替换成不调用GPU的数组分配账本；Graph禁用且对象句柄不在此模型范围。后者验证真实S4分配语句、完整请求程序及错误模型的拒绝。
+- `python -B test/stage2/test_stage2_allocation_events.py --case ntt --output <新目录>` 使用 CPU 分配台账验证生产 arena。此场景禁用 Graph，未覆盖对象句柄。将场景改为 `--case s4` 可验证真实 S4 分配语句、完整请求程序及错误模型的拒绝，改为 `--case giant` 可核对 giant 的分配和释放事件。每个场景使用独立的新目录。
 
-`build_stage2_giant_point_probe.ps1` 与 `test/stage2/stage2_giant_point_probe.cu` 用于选择阶段的短反馈。探针参数为 `nw 模板容量 点数 chain点数 CUDA线程块 轮换缓冲区 设备`。直接提取生产模乘/xADD，以独立八乘法GMP公式比较所有chain末点和首末chain全部坐标；一次预热后取三次CUDA event内核均值，不含GMP检查。它不是完整曲线性能测试。测试架构以sm89为默认，实际设备须显式指定。
+`build_ntt_probe.ps1 -Target stage2_giant_point` 与 `test/stage2/stage2_giant_point_probe.cu` 用于选择阶段的短反馈。探针参数为 `nw 模板容量 点数 chain点数 CUDA线程块 轮换缓冲区 设备`。直接提取生产模乘/xADD，以独立八乘法GMP公式比较所有chain末点和首末chain全部坐标；一次预热后取三次CUDA event内核均值，不含GMP检查。它不是完整曲线性能测试。测试架构以sm89为默认，实际设备须显式指定。
 
 ## 冻结和运行
 

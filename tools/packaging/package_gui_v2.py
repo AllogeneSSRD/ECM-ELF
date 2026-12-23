@@ -104,20 +104,23 @@ def main():
             if path.is_file() and (path.suffix in ['.h','.cpp'] or path.name=='LICENSE.txt'):
                 selected.add(path.relative_to(ROOT).as_posix())
     selected.update(['config/resource_layout.json','tools/build/internal/resource_layout.cmake','src/gui/v2/app.manifest','tools/packaging/package_gui_v2.py','test/diagnostics/diagnostics_probe.cpp',
-                     'tools/build/package_gui_v2.ps1','tools/packaging/diagnostics_runtime.py','tools/build/internal/build_diagnostics.ps1','test/gui/v2/test_package.py','test/gui/v2/portable_runtime.py','test/gui/v2/test_failure_shutdown.py'])
+                     'tools/build/package_gui_v2.ps1','tools/packaging/diagnostics_runtime.py','tools/build/internal/build_diagnostics.ps1','test/gui/v2/test_package.py','test/gui/v2/portable_runtime.py','test/gui/v2/test_host.py'])
+    # test_pm1_progress imports the Stage1 fixture and its process helpers.
+    selected.update(['test/stage1/test_pm1_stage1_extend.py', 'test/stage1/stage1_worker.py',
+                     'test/support/stage_cli.py'])
     selected.update(['test/gui/v2/group_order_test.cpp','test/gui/v2/test_group_order.py','test/gui/v2/test_workspace_policy.py',
                      'test/gui/v2/test_native_order.py','test/gui/v2/test_embedded_order.py','tools/build/internal/prepare_gui_v2_pari.py',
                      'test/gui/v2/native_order_timeout_fixture.cpp',
                      'test/gui/v2/test_group_order_backend.py','test/gui/v2/pet_behavior_test.cpp',
-                     'test/gui/v2/test_pet_idle.py','test/build/native/build_pet_behavior.ps1',
+                     'test/gui/v2/test_pet_runtime.py','test/build/native/build_pet_behavior.ps1',
                      'test/diagnostics/group_order_probe.cpp'])
     selected.update(['.gitattributes','config/gui_v2_pet_skins.generated.json',
                      'config/gui_v2_localization_aliases.json','config/gui_v2_localization.generated.json','tools/gen/generate_gui_v2_localization.py',
                      'test/gui/v2/language_probe.py','test/gui/v2/test_localization_files.py',
                      'assets/gui_v2/CLASSIC-ELY-NOTICE.md','assets/gui_v2/ELYTerminal-LICENSE.txt',
                      'tools/gen/generate_gui_v2_pet_skins.py','tools/gen/render_ely_skins_preview.py',
-                     'test/gui/v2/test_pet_skins.py','test/gui/v2/test_skin_assets.cjs',
-                     'test/gui/v2/test_skin_preview.cjs','test/gui/v2/test_startup_dispatch.py','test/gui/v2/test_presentation.py','test/gui/v2/test_font_exit.py','test/gui/v2/test_font_offsets.py','test/gui/v2/test_settings_window.py','test/gui/v2/test_table_typography.py','test/gui/v2/test_gpu_page.py','test/gui/v2/test_navigation.py','docs/web/ely-skins-20261022.html',
+                     'test/gui/v2/test_pet_skins.py','test/gui/v2/test_web_assets.cjs',
+                     'test/gui/v2/test_startup_dispatch.py','test/gui/v2/test_presentation.py','test/gui/v2/test_font_exit.py','test/gui/v2/test_font_offsets.py','test/gui/v2/test_settings_window.py','test/gui/v2/test_table_typography.py','test/gui/v2/test_gpu_page.py','test/gui/v2/test_navigation.py','docs/web/ely-skins-20261022.html',
                      'docs/development/ELY_SKINS_DRAFT.md'])
     source_dir=package/'source';source_dir.mkdir();source_archive=source_dir/f'ECM-ELF-GUI-v2-{version}-source.zip'
     with zipfile.ZipFile(source_archive,'w',zipfile.ZIP_DEFLATED) as archive:

@@ -7,14 +7,14 @@ import hashlib
 import importlib.util
 import json
 import math
-import os
 from pathlib import Path
 import subprocess
 import secrets
 import time
 import zlib
-from stage1_checkpoint_decode import batch as checkpoint_batch
 from types import SimpleNamespace
+
+from stage1_checkpoint_decode import batch as checkpoint_batch
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('oracle', ROOT/'test/stage1/test_edwards_gpu_pipeline.py')

@@ -106,9 +106,9 @@ def main():
                 summary['counterexamples'] = summary['counterexamples'][:10]
     sources = [HEADER, Path(__file__), Path(__file__).with_name('calibrate_stage2_d.py'),
                Path(__file__).with_name('stage2_d_catalog.py'),
-               ROOT / 'src/core/ecm_stage2_portable_model.h',
-               ROOT / 'src/core/ecm_stage2_runtime_tune.h',
-               ROOT / 'src/core/ecm_stage2_portable_driver.inl']
+               ROOT / 'src/common/stage2/planning/portable_model.h',
+               ROOT / 'src/common/stage2/planning/runtime_tune.h',
+               ROOT / 'src/application/stage2/gpu_planning.cpp']
     summary['sources'] = {}
     for src in sources:
         dst = out / 'sources' / src.resolve().relative_to(ROOT)

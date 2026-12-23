@@ -2,9 +2,10 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
+
+from stage2_probe import clean_env, write_json
 
 from test_edwards_stage2_relocation import fields, leaf_hash, save
 
@@ -23,7 +24,7 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     config = output / "stage2.toml"
     config.write_text('config_version = 4\n[stage2]\n', encoding="utf-8")
-    env = {key: value for key, value in os.environ.items() if not key.startswith("NTT_")}
+    env = clean_env('NTT_')
     env["NTT_TARGET_LEAF_HASH"] = "1"
     evidence = {"sha256": hashlib.sha256(exe.read_bytes()).hexdigest(), "device": args.device, "runs": {}}
     b2, d = 120, 30
@@ -115,7 +116,7 @@ def main():
         expected = evidence["runs"]["chain_scalar"]["leaf_hash"]
         assert run("chain_type20", case, expected, bounds=bounds, backend="type20",
                    length=1536, chain_backend="type20") == scalar_factors
-        (output / "summary.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        write_json(output / "summary.json", evidence)
         return
 
     legacy, expected = fixture("legacy", (1 << 16381) - 1)
@@ -164,7 +165,7 @@ def main():
 
     too_wide = save(output / "too_wide.save", (1 << 65537) - 9, 26, 20)
     run("above_limit", too_wide, None, reject=True)
-    (output / "summary.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+    write_json(output / "summary.json", evidence)
 
 
 if __name__ == "__main__":

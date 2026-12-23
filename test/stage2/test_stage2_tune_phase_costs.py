@@ -8,6 +8,8 @@ import statistics
 import subprocess
 import tomllib
 import sys
+
+from stage2_probe import run_logged, write_json
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/bench'))
 from stage2_tune_route_cost import annotate
 
@@ -40,8 +42,7 @@ def main():
                          if not any(line.startswith(key+' = ') for key in remove))+'\n'
         file = a.output/(name+'.toml')
         file.write_text(text, encoding='utf-8')
-        proc = subprocess.run([str(exe), '--load', str(file)], capture_output=True, text=True)
-        (a.output/(name+'.log')).write_text(proc.stdout+proc.stderr, encoding='utf-8')
+        proc = run_logged([str(exe), '--load', str(file)], a.output/(name+'.log'), text=True, timeout=None)
         assert (proc.returncode == 0) == valid, (name, proc.stdout, proc.stderr)
         if valid:
             accepted += 1
@@ -163,7 +164,7 @@ def main():
     result = dict(complete=True, partitions=partitions, accepted=accepted, rejected=rejected,
                   paired_medians_not_additive=True, mixed_contract_merge=True)
     if capacity:result['capacity'] = capacity
-    (a.output/'result.json').write_text(json.dumps(result, indent=2)+'\n', encoding='utf-8')
+    write_json(a.output/'result.json', result)
     print(json.dumps(result))
 
 

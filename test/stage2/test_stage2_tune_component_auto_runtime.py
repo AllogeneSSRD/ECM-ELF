@@ -10,9 +10,10 @@ import math
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tomllib
+
+from stage2_probe import run_logged, write_json
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/bench'))
@@ -48,8 +49,7 @@ def main():
     def run(name,extra=(),fixed=True,receipt_path=None):
         command=common+list(map(str,extra))
         if fixed:command+=['--auto-min-b2',str(a.b2),'--auto-max-b2',str(a.b2)]
-        proc=subprocess.run(command,cwd=ROOT,env=env,capture_output=True,text=True,errors='replace',timeout=600)
-        (out/(name+'.console.log')).write_text(proc.stdout+proc.stderr,encoding='utf-8')
+        proc=run_logged(command, out/(name+'.console.log'), cwd=ROOT, env=env, text=True, errors='replace', timeout=600)
         assert proc.returncode==0,(name,proc.stderr)
         rows=[json.loads(line) for line in proc.stdout.splitlines() if line.startswith('{')]
         choice=(json.loads(receipt_path.read_text(encoding='utf-8'))['auto_plan'] if receipt_path else
@@ -109,7 +109,7 @@ def main():
     assert all(sha(Path(path))==digest for path,digest in identities.items())
     report=dict(complete=True,plan_cases=6,ini_curve=True,explicit_locks=True,exact_anchor_priority=True,
         missing_shape_route_fallback=True,provided_t1_not_measured=True,cases=cases,identities=identities)
-    (out/'result.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+    write_json(out/'result.json', report)
     print(json.dumps({k:v for k,v in report.items() if k not in ('cases','identities')}))
 
 

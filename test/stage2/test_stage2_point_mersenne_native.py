@@ -2,10 +2,11 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
+
+from stage2_probe import clean_env, read_log, run_logged
 
 
 def main():
@@ -34,7 +35,7 @@ def main():
         assert hashlib.sha256(exe.read_bytes()).hexdigest()==sha==manifest['sha256'].lower()
         for name,want in sources.items():assert hashlib.sha256((root/name).read_bytes()).hexdigest()==want,name
     verify()
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+    env=clean_env('NTT_')
     env.update(NTT_NO_PROGRESS='1',NTT_XADD6_TEST='1',NTT_CARRY_CHECK_FUSED=str(a.carry_check_fused))
     runs=[]
     for bits in (61,127,521,607,1279,2203,4423):
@@ -49,7 +50,7 @@ def main():
             verify()
             (out/(name+'_driver.log')).write_bytes(r.stdout+r.stderr)
             assert r.returncode==0,(name,r.stderr[-2000:])
-            text=(out/(name+'_engine.log')).read_text(encoding='utf-8',errors='replace')
+            text=read_log(out/(name+'_engine.log'))
             if a.outer_unroll_u:assert f'ntt_outer_schedule: unroll_u={a.outer_unroll_u}' in text
             for token in (f'point_mersenne_mode: requested={mode} enabled={mode} bits={bits}', 'mont_selftest: cases=2048 mismatches=0','xadd6_selftest: cases=1280','bad=0 first_bad=0','stage1_skipped=1','gmp_check_bad=0','clean=0'):
                 assert token in text,(name,token)
@@ -61,9 +62,9 @@ def main():
         n=2**bits+1;x=2;name=f'generic_{bits}'
         save=out/(name+'.save');save.write_text(f'METHOD=ECM; SIGMA=26; B1=1000; N={n}; X={x}; CHECKSUM={1000*26*n*x%4294967291};\n')
         cmd=[str(exe),'--save',str(save),'--b2','2000','--d','210','--device',str(a.device),'--results',str(out/(name+'.jsonl')),'--log',str(out/(name+'_engine.log'))]
-        r=subprocess.run(cmd,env=env|{'NTT_POINT_MERSENNE':'1'},capture_output=True,timeout=180);(out/(name+'_driver.log')).write_bytes(r.stdout+r.stderr)
+        r=run_logged(cmd, out/(name+'_driver.log'), env=env|{'NTT_POINT_MERSENNE':'1'}, timeout=180)
         assert r.returncode==0,name
-        text=(out/(name+'_engine.log')).read_text(encoding='utf-8',errors='replace')
+        text=read_log(out/(name+'_engine.log'))
         assert 'point_mersenne_mode: requested=1 enabled=0' in text and 'mont_selftest: cases=2048 mismatches=0' in text
         result=json.loads((out/(name+'.jsonl')).read_text(encoding='utf-8').splitlines()[-1]);assert result['bad_factors']==0
         runs.append(dict(name=name,command=cmd,result=result));print(name,'passed',flush=True)
@@ -72,9 +73,8 @@ def main():
     for mode in (0,1):
         name=f'model_scope_{mode}'
         cmd=[str(exe),'--save',str(real_save),'--b2','100000000000','--d','390390','--device',str(a.device),'--results',str(out/(name+'.jsonl')),'--log',str(out/(name+'_engine.log'))]
-        r=subprocess.run(cmd,env=clean|{'NTT_POINT_MERSENNE':str(mode)},capture_output=True,timeout=180)
-        (out/(name+'_driver.log')).write_bytes(r.stdout+r.stderr);assert r.returncode==0,name
-        text=(out/(name+'_engine.log')).read_text(encoding='utf-8',errors='replace')
+        r=run_logged(cmd, out/(name+'_driver.log'), env=clean|{'NTT_POINT_MERSENNE':str(mode)}, timeout=180);assert r.returncode==0,name
+        text=read_log(out/(name+'_engine.log'))
         want='d_model: requested=1 enabled=0 version=legacy_56_1' if (a.outer_unroll_u or a.carry_check_fused or a.payload_accounting_v2) else \
              'd_model: requested=1 enabled=1 version=resident_fixed_ptx_v1' if mode==0 else \
              'd_model: requested=1 enabled=1 version=resident_point_fold_v1' if a.calibrated_point_model else \

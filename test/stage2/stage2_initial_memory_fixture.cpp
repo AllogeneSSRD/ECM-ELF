@@ -64,7 +64,13 @@ int main(int argc,char**) {
         }
         BabyMemoryLayout invalid;
         check(!baby_memory_layout(0,1,invalid));check(!baby_memory_layout(1,0,invalid));
-        check(!baby_memory_layout(1,257,invalid));check(!baby_memory_layout(~Word(0),256,invalid));
+        // Shared allocation geometry covers 65,536 bits. The narrower OpenCL
+        // and calibration limits are checked by their respective callers.
+        BabyMemoryLayout wide;
+        check(baby_memory_layout(1,257,wide));
+        check(baby_memory_layout(1,1024,wide));
+        check(!baby_memory_layout(1,1025,invalid));
+        check(!baby_memory_layout(~Word(0),256,invalid));
         InitialMemoryState refusal({1,1,0});check(refusal.startup() && !refusal.baby());
         check(!std::string(refusal.reason).compare("baby_budget_refusal") && !refusal.live);
         std::cout<<"{\"cases\":"<<cases<<",\"checks\":"<<checks<<",\"event_checks\":"<<event_checks

@@ -13,7 +13,7 @@
 # x comparison is skipped there and only the verdict is compared.
 #
 # Requires: build_vs18\tools\mont_standalone.exe
-#           tools\build_tool.bat tools\bench\mont_standalone.cpp src\cpu\ecm_mont_cpu.cpp
+#           tools\build_tool.bat tools\bench\mont_standalone.cpp src\cpu\stage1\montgomery\ecm_mont_cpu.cpp
 #
 # usage: powershell -NoProfile -ExecutionPolicy Bypass -File test\stage1\test_mont_gmp_oracle.ps1 [-Quick]
 # ---------------------------------------------------------------------------

@@ -5,8 +5,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/io'))
 
 import argparse
 import ast
-import ctypes
-from ctypes import wintypes
 import hashlib
 import importlib.util
 import json
@@ -14,10 +12,10 @@ import math
 import os
 import re
 import secrets
-import shutil
 import subprocess
 import time
 import zlib
+from stage1_worker import pausable_process
 from stage1_checkpoint_decode import batch, progressed
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -243,13 +241,6 @@ def main():
         identity_case(exe,out)
         passed('private_identity_known_factors_worker2')
 
-    class Security(ctypes.Structure):
-        _fields_ = [('length', wintypes.DWORD), ('descriptor', wintypes.LPVOID), ('inherit', wintypes.BOOL)]
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.CreateEventW.argtypes = [ctypes.POINTER(Security), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel.CreateEventW.restype = wintypes.HANDLE
-    kernel.SetEvent.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     for model, target, param, impl in [('ed', 'cpu', 0, 'scalar'), ('ed', 'cpu', 0, 'simd'),
                                      ('ed', 'gpu', 0, 'auto'), ('mont', 'cpu', 0, 'scalar'),
                                      ('mont', 'cpu', 0, 'simd'), ('mont', 'gpu', 0, 'auto'),
@@ -276,34 +267,24 @@ def main():
                        f'param="{curve_param}"\ntarget="{target}"\ncpu_implementation="{impl}"\nstage1_gpu_device={args.device}\n'
                        f'checkpoint_interval_seconds=0.001\ncheckpoint_backups=2\nstage1_cpu_threads=1\n'
                        f'stage1_save_dir={toml_string(work)}\n'+handoff,encoding='utf-8')
-        sa = Security(ctypes.sizeof(Security), None, True)
-        event = kernel.CreateEventW(ctypes.byref(sa), True, False, None)
         cmd = [exe, '--config', ini]
-        with (out/(name+'_stop.log')).open('wb') as log:
-            p = subprocess.Popen(list(map(str, cmd+['--stage1-stop-handle', event])), stdout=log, stderr=log,
-                                 cwd=work, env=env, close_fds=False, creationflags=subprocess.CREATE_NO_WINDOW)
-            try:
-                deadline = time.monotonic()+90
-                while time.monotonic() < deadline:
-                    assert p.poll() is None, (name, 'exited before stop')
-                    candidates = [v for v in work.glob('*.ckpt') if '.bak' not in v.name]
-                    try:
-                        if candidates and progressed(batch(candidates[0])[1]):
-                            break
-                    except (PermissionError, FileNotFoundError):
-                        pass  # Atomic replacement can briefly deny a concurrent reader.
-                    time.sleep(.05)
-                else:
-                    raise AssertionError('no arithmetic checkpoint')
-                competing=call(name+'_exclusive',cmd,work,good=False)
-                assert 'another worker owns' in competing or 'queue worker already owned' in competing
-                assert kernel.SetEvent(event)
-                assert p.wait(timeout=120) != 0
-            finally:
-                if p.poll() is None:
-                    p.kill()
-                    p.wait()
-                kernel.CloseHandle(event)
+        with pausable_process(cmd, work, env, out / (name + '_stop.log')) as (p, stop):
+            deadline = time.monotonic()+90
+            while time.monotonic() < deadline:
+                assert p.poll() is None, (name, 'exited before stop')
+                candidates = [v for v in work.glob('*.ckpt') if '.bak' not in v.name]
+                try:
+                    if candidates and progressed(batch(candidates[0])[1]):
+                        break
+                except (PermissionError, FileNotFoundError):
+                    pass  # Atomic replacement can briefly deny a concurrent reader.
+                time.sleep(.05)
+            else:
+                raise AssertionError('no arithmetic checkpoint')
+            competing=call(name+'_exclusive',cmd,work,good=False)
+            assert 'another worker owns' in competing or 'queue worker already owned' in competing
+            stop()
+            assert p.wait(timeout=120) != 0
         assert queue.read_text() == task and not (work/'absent_prime95').exists()
         primary = work/f'.{"e" if model == "ed" else "m"+str(param)}_s1_m{bits}_100000.ckpt'
         _, rows = batch(primary)

@@ -1,13 +1,12 @@
 """Stop real Stage1 arithmetic, then compare its resumed save to a fresh run."""
 import argparse
-import ctypes
-from ctypes import wintypes
 import hashlib
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import time
+from stage1_worker import pausable_process
 from stage1_checkpoint_decode import batch, progressed
 from test_ecm_domain_stage1 import points
 
@@ -26,13 +25,6 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     report = dict(complete=False, exe_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
                   curve=a.curve, param=a.param, b1=a.b1, device=a.device)
-    class Security(ctypes.Structure):
-        _fields_ = [('length', wintypes.DWORD), ('descriptor', wintypes.LPVOID), ('inherit', wintypes.BOOL)]
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.CreateEventW.argtypes = [ctypes.POINTER(Security), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel.CreateEventW.restype = wintypes.HANDLE
-    kernel.SetEvent.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     def setup(name):
         work = out/name
         work.mkdir()
@@ -46,34 +38,22 @@ def main():
                        'tmp_dir='+json.dumps(str(work))+'\nfinished='+json.dumps(str(work/'finished.txt'))+'\n')
         return work, queue, ini, task
     work, queue, ini, task = setup('resumed')
-    security = Security(ctypes.sizeof(Security), None, True)
-    event = kernel.CreateEventW(ctypes.byref(security), True, False, None)
-    assert event, ctypes.get_last_error()
     command = [str(exe), '--config', str(ini)]
-    with (out/'stop.log').open('wb') as log:
-        proc = subprocess.Popen(command+['--stage1-stop-handle', str(event)], cwd=work,
-                                stdout=log, stderr=log, close_fds=False,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
-        try:
-            deadline = time.monotonic()+90
-            while time.monotonic() < deadline:
-                assert proc.poll() is None, 'worker completed before arithmetic stop'
-                snapshots = [v for v in work.glob('*.ckpt') if '.bak' not in v.name]
-                try:
-                    if snapshots and progressed(batch(snapshots[0])[1]):
-                        break
-                except (PermissionError, FileNotFoundError):
-                    pass
-                time.sleep(.01)
-            else:
-                raise AssertionError('no arithmetic snapshot')
-            assert kernel.SetEvent(event)
-            assert proc.wait(timeout=120) != 0
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-            kernel.CloseHandle(event)
+    with pausable_process(command, work, None, out / 'stop.log') as (proc, stop):
+        deadline = time.monotonic()+90
+        while time.monotonic() < deadline:
+            assert proc.poll() is None, 'worker completed before arithmetic stop'
+            snapshots = [v for v in work.glob('*.ckpt') if '.bak' not in v.name]
+            try:
+                if snapshots and progressed(batch(snapshots[0])[1]):
+                    break
+            except (PermissionError, FileNotFoundError):
+                pass
+            time.sleep(.01)
+        else:
+            raise AssertionError('no arithmetic snapshot')
+        stop()
+        assert proc.wait(timeout=120) != 0
     assert queue.read_text() == task
     snapshot = next(v for v in work.glob('*.ckpt') if '.bak' not in v.name)
     shutil.copy2(snapshot, out/'stopped_checkpoint.bin')

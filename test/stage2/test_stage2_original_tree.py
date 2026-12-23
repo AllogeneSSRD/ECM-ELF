@@ -2,9 +2,9 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
-import subprocess
+
+from stage2_probe import clean_env, run_logged
 from test_edwards_stage2_relocation import save,fields
 from test_stage2_request_program import verify_topology,verify_s4_memory,native_records
 
@@ -19,7 +19,7 @@ def check_repeated_tree_fold(exe, out, device, config, case):
         folder.mkdir()
         case_save = folder/'case.save'
         case_save.write_bytes(Path(case['save']).read_bytes())
-        env = {key:value for key,value in os.environ.items() if not key.startswith('NTT_')}
+        env = clean_env('NTT_')
         overrides = dict(NTT_GROOT_DEVICE_CHECK='1', NTT_FOLD_DEVICE_CHECK='1', NTT_SCALED_FRONTIER_CHECK='1',
                          NTT_TARGET_LEAF_HASH='1',
                          NTT_STAGE2_GROOT_PLAN_CACHE=str(direct_mode), NTT_STAGE2_FOLD_DIRECT_OPERANDS=str(direct_mode),
@@ -30,8 +30,7 @@ def check_repeated_tree_fold(exe, out, device, config, case):
             '--short-calibration',0,'--tune-runtime',0,'--results',folder/'internal.jsonl',
             '--submission',folder/'results.json.txt','--log',folder/'engine.log','--debug-log-file',folder/'debug.log']))
         (folder/'command.json').write_text(json.dumps(dict(command=cmd,environment=overrides),indent=2))
-        run = subprocess.run(cmd, cwd=folder, env=env, capture_output=True, timeout=60)
-        (folder/'driver.log').write_bytes(run.stdout+run.stderr)
+        run = run_logged(cmd, folder/'driver.log', cwd=folder, env=env, timeout=60)
         assert run.returncode==0, folder
         result = json.loads((folder/'internal.jsonl').read_text())
         assert result['status']=='NF' and result['b2']==45570 and result['poly-size']==24, result
@@ -77,7 +76,7 @@ def main():
     for fault in (0,1):
         folder=out/('fault' if fault else 'checked');folder.mkdir()
         case_save=folder/'case.save';case_save.write_bytes(Path(case['save']).read_bytes())
-        env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+        env=clean_env('NTT_')
         env.update(NTT_GROOT_DEVICE_TEST='1',NTT_GROOT_DEVICE_CHECK='1',NTT_GROOT_DEVICE_TEST_BAD=str(fault),
                    NTT_TARGET_LEAF_HASH='1',NTT_REQUEST_AUDIT='1')
         cmd=list(map(str,[a.exe.resolve(),'--config',config,'--save',case_save,'--b2',1000000,'--d',2310,
@@ -85,8 +84,7 @@ def main():
             '--results',folder/'internal.jsonl','--submission',folder/'results.json.txt',
             '--log',folder/'engine.log','--debug-log-file',folder/'debug.log','--log-level','debug']))
         (folder/'command.json').write_text(json.dumps(dict(command=cmd,environment={k:v for k,v in env.items() if k.startswith('NTT_')}),indent=2))
-        run=subprocess.run(cmd,cwd=folder,env=env,capture_output=True,timeout=300)
-        (folder/'driver.log').write_bytes(run.stdout+run.stderr)
+        run=run_logged(cmd, folder/'driver.log', cwd=folder, env=env, timeout=300)
         text=(run.stdout+run.stderr).decode('utf-8',errors='replace')+(folder/'debug.log').read_text()
         if fault:
             assert run.returncode!=0 and 'resident GMP node mismatch' in text
@@ -106,13 +104,11 @@ def main():
         common=list(map(str,[a.exe.resolve(),'--config',config,'--save',case_save,'--b2',b2,'--d',30030,'--device',a.device,
             '--relocation',0,'--carrier-exponent',carrier,'--two-axis-ntt',0,'--short-calibration',0,'--tune-runtime',0,
             '--arena-mb',6300,'--owner-budget-mb',640,'--batch-mb',256]))
-        env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')};env.update(NTT_REQUEST_AUDIT='1')
+        env=clean_env('NTT_');env.update(NTT_REQUEST_AUDIT='1')
         cmd=common+list(map(str,['--factor-only','--results',folder/'internal.jsonl','--submission',folder/'results.json.txt',
             '--log',folder/'engine.log','--debug-log-file',folder/'debug.log','--log-level','debug']))
-        run=subprocess.run(cmd,cwd=folder,env=env,capture_output=True,timeout=300)
-        (folder/'driver.log').write_bytes(run.stdout+run.stderr);assert run.returncode==0
-        query=subprocess.run(common+['--plan-only'],cwd=folder,env=env,capture_output=True,timeout=60)
-        (folder/'plan.log').write_bytes(query.stdout+query.stderr);assert query.returncode==0
+        run=run_logged(cmd, folder/'driver.log', cwd=folder, env=env, timeout=300);assert run.returncode==0
+        query=run_logged(common+['--plan-only'], folder/'plan.log', cwd=folder, env=env, timeout=60);assert query.returncode==0
         records=[json.loads(s) for s in query.stdout.decode().splitlines() if s.startswith('{')]
         plans=[r for r in records if r.get('type')=='stage2_plan'];assert len(plans)==1
         plan=plans[0];request=verify_topology(plan);memory=verify_s4_memory(plan);assert memory

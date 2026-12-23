@@ -11,7 +11,7 @@ import zlib
 from pathlib import Path
 
 from test_pm1_stage1_queue import saved_residue
-from test_stage1_ntt_task_batches import pausable_process
+from stage1_worker import pausable_process
 
 
 def check(exe, root, device):

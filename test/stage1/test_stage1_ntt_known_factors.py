@@ -14,8 +14,8 @@ import tomllib
 
 from stage2_tune_tables import ntt_matrix_lengths
 from test_stage1_ntt_production import edwards_stage1, edwards_checksum
-from test_stage1_ntt_task_batches import pausable_process, checkpoint_cursor, read_log
-from stage1_checkpoint_decode import batch, ntt_inflight
+from stage1_worker import pausable_process, read_log
+from stage1_checkpoint_decode import batch, checkpoint_cursor, ntt_inflight
 from suyama_mont_ref import suyama_curve, lcm_1_to, ladder
 
 

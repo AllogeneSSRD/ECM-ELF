@@ -1,13 +1,14 @@
 """Edwards-only relocation gates: independent leaves, replay, INI, and exact GCD=N case."""
 import sys
 from pathlib import Path
+
+from stage2_probe import clean_env, write_json
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
 
 import argparse
 import hashlib
 import json
 import math
-import os
 import re
 import subprocess
 
@@ -60,10 +61,10 @@ def main():
     if any(out.iterdir()):raise ValueError('Use a fresh evidence directory')
     report=dict(complete=False,performance_samples=0,engine_sha256=sha(a.exe),probe_sha256=sha(a.probe),
                 source_sha256=sha(__file__),device=a.device,checks=[])
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+    env=clean_env('NTT_')
     env.update(NTT_TARGET_LEAF_HASH='1',NTT_GFINV_SEG_CHECK='1',NTT_SCALED_ROOT_CHECK='1',NTT_SCALED_CHECK='1',
                NTT_GIANT_SEED_CHECK='1',NTT_FOLD_DEVICE_CHECK='1',NTT_SCALED_FRONTIER_CHECK='1')
-    def persist():(out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+    def persist():write_json(out/'summary.json', report)
     def run(tag,cmd,good=True,extra_env=None):
         proc=subprocess.run(list(map(str,cmd)),cwd=out,env=env|(extra_env or {}),capture_output=True,timeout=1200)
         path=out/(tag+'.log');path.write_bytes(proc.stdout+proc.stderr)

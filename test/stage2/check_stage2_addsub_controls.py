@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from stage2_probe import clean_env, write_json
+
 ROOT=Path(__file__).resolve().parents[2]
 sha=lambda p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
 read=lambda p:json.loads(Path(p).read_text(encoding='utf-8-sig'))
@@ -27,7 +29,7 @@ def main():
         objects={name:sha(exe.parent/'_objects'/(name+'.obj')) for name in build['objects']}
         if objects!={k:v.lower() for k,v in build['objects'].items()}:raise ValueError('object identity')
         identity.append(dict(binary_sha256=sha(exe),manifest_sha256=sha(exe.parent/'build_manifest.json'),objects=objects))
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')};env['CUDA_LAUNCH_BLOCKING']='0'
+    env=clean_env('NTT_');env['CUDA_LAUNCH_BLOCKING']='0'
     env['PSModulePath']=str(Path(os.environ['WINDIR'])/'System32/WindowsPowerShell/v1.0/Modules')
     report=dict(complete=False,identity=identity,tool_sha256=sha(__file__),save_sha256=sha(a.save),runs=[])
     (out/'collector.py').write_bytes(Path(__file__).read_bytes())
@@ -42,7 +44,7 @@ def main():
         dest=out/(name+'.log');dest.write_bytes(proc.stdout+proc.stderr)
         if proc.returncode!=expected or token not in dest.read_text(encoding='utf-8',errors='replace'):raise ValueError(name+' wrong rejection/result')
         report['runs'].append(dict(name=name,command=command,exit=proc.returncode,token=token,log_sha256=sha(dest)))
-        (out/'measurements.json').write_text(json.dumps(report,indent=2)+'\n');verify()
+        write_json(out/'measurements.json', report);verify()
     builder=ROOT/'tools/build/internal/build_legacy_stage2.ps1'
     for mask in [0,2,3,4]:
         dest=out/f'invalid_production_m{mask}'
@@ -61,7 +63,7 @@ def main():
         text=(out/f'dplan_m{mask}.log').read_text();plans=[json.loads(s) for s in text.splitlines() if s.startswith('{')]
         if len(plans)!=1 or plans[0]['curves_executed'] or plans[0]['calibrated'] or plans[0]['model']!='legacy_56_1':raise ValueError('uncalibrated D planning policy')
     report['note']='Both D plans already fall back because cache payload v2 is uncalibrated; the explicit arithmetic guard also prevents future reuse of old rates. Auto guard distinguishes the compiled candidate before profile I/O.'
-    report['complete']=True;(out/'measurements.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(dict(complete=True,passed=len(report['runs']))))
+    report['complete']=True;write_json(out/'measurements.json', report);print(json.dumps(dict(complete=True,passed=len(report['runs']))))
 
 
 if __name__=='__main__':main()

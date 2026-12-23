@@ -29,7 +29,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 
 from test_cuda_p3_runtime import stable
-from bench_edwards_gpu_stage1 import validate, reference
+from bench_edwards_gpu_stage1 import EDWARDS_STAGE1_TOOLS, validate, reference
 from bench_stage2_n_scaling import Monitor, fields
 from result_format import normalize_result
 
@@ -70,9 +70,9 @@ def main():
     assert plan['threshold'] == 1.05 and plan['device'] == 1
     prerequisites = {str(Path(path).resolve()):sha(path) for path in plan['prerequisites']}
     assert prerequisites and all(load(path)['complete'] for path in prerequisites), 'correctness/build gate incomplete'
-    helper_paths = [ROOT/path for path in ('tools/bench/bench_edwards_gpu_stage1.py',
+    helper_paths = [ROOT/path for path in (*EDWARDS_STAGE1_TOOLS,
         'tools/bench/bench_stage2_n_scaling.py','test/backend/cuda/test_cuda_p3_runtime.py',
-        'test/stage1/test_edwards_gpu_pipeline.py','tools/stat/suyama_mont_ref.py','tools/ecm_report/result_format.py')]
+        'tools/ecm_report/result_format.py')]
     helpers = {str(path):sha(path) for path in helper_paths}
     out = a.output.resolve()
     if a.resume:

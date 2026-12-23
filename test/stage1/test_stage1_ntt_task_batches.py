@@ -2,29 +2,22 @@
 """Verify production NTT queue splitting, tune samples, resume, and Stage2 delivery."""
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/backend/cuda'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
 
-
 import argparse
-from contextlib import contextmanager
-import ctypes
-from ctypes import wintypes
 import csv
 import json
 import math
 import os
 import re
-import signal
-import struct
 import subprocess
 import time
 import tomllib
 
 from stage2_tune_tables import ntt_matrix_lengths
-from test_cuda_queue_stop import SecurityAttributes
 from test_stage1_ntt_production import edwards_stage1, ntt_executions, saved_points
-from stage1_checkpoint_decode import ntt_inflight
+from stage1_checkpoint_decode import checkpoint_cursor, ntt_inflight
+from stage1_worker import pausable_process, read_log
 
 
 EXPONENT = 4423  # Prime modulus with a valid CUDA Stage2 handoff.
@@ -33,10 +26,6 @@ BOUND = 1024
 STAGE2_BOUND = 4096
 CURVES = 1000
 CHECKPOINT = f".e_s1_m{EXPONENT}_{BOUND}.ckpt"
-
-
-def read_log(path):
-    return path.read_text(encoding="utf-8", errors="replace")
 
 
 def log_records(log, label):
@@ -106,64 +95,6 @@ def assert_schedule(launches, requested, expect_pad, require_split=True):
     else:
         assert offset == requested, launches
     return offset
-
-
-@contextmanager
-def pausable_process(command, work, env, log_path):
-    with log_path.open("wb") as output:
-        if os.name != "nt":
-            process = subprocess.Popen(command, cwd=work, env=env, stdout=output,
-                                       stderr=output, start_new_session=True)
-            stop = lambda: process.send_signal(signal.SIGINT)
-            cleanup = lambda: None
-        else:
-            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel.CreateEventW.argtypes = [ctypes.POINTER(SecurityAttributes), wintypes.BOOL,
-                                            wintypes.BOOL, wintypes.LPCWSTR]
-            kernel.CreateEventW.restype = wintypes.HANDLE
-            kernel.SetEvent.argtypes = [wintypes.HANDLE]
-            kernel.SetEvent.restype = wintypes.BOOL
-            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-            attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), None, True)
-            event = kernel.CreateEventW(ctypes.byref(attributes), True, False, None)
-            if not event:
-                raise ctypes.WinError(ctypes.get_last_error())
-            try:
-                process = subprocess.Popen([*command, "--stage1-stop-handle", str(event)],
-                                           cwd=work, env=env, stdout=output, stderr=output,
-                                           close_fds=False, creationflags=subprocess.CREATE_NO_WINDOW)
-            except BaseException:
-                kernel.CloseHandle(event)
-                raise
-
-            def stop():
-                if not kernel.SetEvent(event):
-                    raise ctypes.WinError(ctypes.get_last_error())
-
-            def cleanup():
-                kernel.CloseHandle(event)
-
-        try:
-            yield process, stop
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-            cleanup()
-
-
-def checkpoint_cursor(path):
-    # The task checkpoint embeds the production Edwards NAF payload unchanged.
-    try:
-        _, data = ntt_inflight(path)
-    except (OSError, AssertionError, ValueError, struct.error):
-        return 0
-    marker = b"ECMNTTE1"
-    start = data.find(marker)
-    if start < 0 or len(data) < start + len(marker) + 12:
-        return 0
-    length, window, cursor = struct.unpack_from("<III", data, start + len(marker))
-    return cursor if window == 6 and 0 < cursor < length else 0
 
 
 def stop_inside_later_batch(work, command, env, timeout, *, extended_tail=False):

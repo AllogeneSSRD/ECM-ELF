@@ -29,6 +29,17 @@ enum {BC_NCAT=RequestPhaseCount};
 struct S4Reduce;
 struct {Word grows=0;}g_chunk_output;
 
+// This fixture tracks synchronous device allocations only. Unexpected host
+// allocation or a non-empty optional workspace must fail the case.
+static constexpr bool g_s4_async = false;
+enum { cudaSuccess = 0, cudaHostAllocDefault = 0 };
+static int cudaHostAlloc(Word **, size_t, int) { throw std::runtime_error("unexpected pinned allocation"); }
+static void cudaGetLastError() { throw std::runtime_error("unexpected CUDA error"); }
+namespace stage2_two_axis {
+    struct FoldWorkspace;
+    static void release(FoldWorkspace*) { throw std::runtime_error("unexpected workspace"); }
+}
+// @NATIVE_METADATA_CTX@
 // @NATIVE_CTX@
 
 static void output_reserve(S4Ctx &C,Word words) {
@@ -87,7 +98,10 @@ static void one(Word w,bool compact) {
                 Word parents=0;for(Word i=pad/2;pad>1 && i<pad;++i)if(deg[(size_t)i])parents+=(deg[(size_t)i]+1)*w;
                 C.raw_reserve((size_t)(2*n*w),(size_t)(compact?parents:2*n*w));
                 {
-                // @NATIVE_METADATA_CTX@
+                // The transient, uncached lease is scoped to one tree.
+                GrootMetadata metadata;
+                const bool keep_metadata = false;
+                const size_t frontier = pad, live = n;
                 if(pad>1) {
                     // @NATIVE_METADATA_ALLOC@
                 }
@@ -117,7 +131,10 @@ static void one(Word w,bool compact) {
 int main() {
     try {
         for(Word w:{1ull,7ull,126ull,256ull})for(bool compact:{false,true})one(w,compact);
-        S4MemoryState s;check(!s.init(0));S4MemoryState t;check(!t.init(257));
+        S4MemoryState s;check(!s.init(0));
+        S4MemoryState wide;check(wide.init(257));
+        S4MemoryState limit;check(limit.init(1024));
+        S4MemoryState too_wide;check(!too_wide.init(1025));
         S4MemoryState o;check(o.init(1));check(!o.raw_reserve(~Word(0),1));
         S4MemoryState b;check(b.init(1));check(!b.shape(129,5,25));
         check(!b.shape(0,1,1));check(!b.tree_begin(0,true));

@@ -15,7 +15,7 @@ python test/run.py --failed
 | 集合 | 检查范围 | 额外要求 |
 |---|---|---|
 | `quick` | 调度器自测、主流程依赖、配置元数据、旧配置迁移、配置和 GUI v2 状态及本地化生成物检查 | 默认集合，无需编译 |
-| `standard` | 包含 quick，增加 CLI 基础查询、TOML 编译与往返、PrimeNet 离线模拟、GUI v2 预构建、构建目录保护及打包单测 | Windows、PowerShell、Git、CMake、MSVC 和包含 ecm.exe、gmp-10.dll、gwnum.dll 的运行目录 |
+| `standard` | 包含 quick，增加 CUDA 模块与探针依赖检查、CLI 基础查询、TOML 编译与往返、PrimeNet 离线模拟、GUI v2 预构建、构建目录保护及打包单测 | Windows、PowerShell、Git、CMake、MSVC 和包含 ecm.exe、gmp-10.dll、gwnum.dll 的运行目录 |
 | `release` | 包含 standard，增加当前版本正式包的目录、ZIP、成员和摘要检查 | 用 `--release-dir` 和 `--manifest` 提供发布目录及配套清单 |
 | `manual` | 手动选择的 Windows 原生测试、GUI 模拟、桌面测试和 Linux 构建标识检查 | 按任务准备原生测试程序或 Linux 编译环境 |
 
@@ -75,13 +75,61 @@ cmake --build build_local/test-system --config Release --target worktodo_section
 
 `build/native/build_io_contract.ps1` 用 `-Target` 选择 `file_lock_delete_pending`、`resource_leases`、`shared_writer_contract`、`publication_contract`、`result_batch_contract` 或 `storage_concurrency`。用 `-Build` 传入独立构建目录。后四项要求 `-WorkerBuild` 指向含 `stage1_local_manifest.json` 的工作程序构建目录。`resource_leases` 与 `result_batch_contract` 还要传入 `-Evidence`。
 
+## 专项测试
+
+先按表选择入口和场景，再用 `--help` 或 PowerShell 的 `Get-Command <脚本路径> -Syntax` 查看参数。除 `architecture.cuda` 外，下表各项都需要显式调用。每个原生场景使用单独的新输出目录。
+
+| 用途 | 入口和选择方式 | 运行条件 |
+|---|---|---|
+| CUDA 模块与依赖 | `python -B test/run.py architecture.cuda`，可加 `--match test_consumer_isolation` | CMake，无需设备或旧 Git 提交 |
+| Stage1 队列与任务 | `test/stage1/test_stage1_contract.py --contract queue` 或 `--contract task`，均传 `--exe` 和 `--output` | 各自的主机夹具，构建见[构建说明](../docs/usage/BUILD.md) |
+| Stage2 内存 | `test/stage2/test_stage2_memory.py --case initial`，也可选 `owner` 或 `workspace`，均传 `--output` | MSVC，可用 `--vcvars` 指定环境脚本 |
+| Stage2 日志回放 | `test/stage2/test_stage2_reduce_runner.ps1 -Scenario device_gleaf`，传 `-BaselineLog` 和 `-CandidateLog`。选择 `fold_device`、`root_fold` 或 `resident_checks` 时传 `-Results <CSV>` | 读取现有日志或表格 |
+| GUI v2 宿主 | `test/gui/v2/test_host.py --case` 选择 `dx11`、`vulkan`、`viewport` 或 `failure-shutdown` | 桌面。后两项需 `--layers`，关闭失败场景还需 `--worker` |
+| 宠物窗口 | `test/gui/v2/test_pet_runtime.py --case` 选择 `anchor`、`idle` 或 `edge-float` | 桌面，窗口测试均传 `--exe` 和 `--out` |
+| 浏览器素材 | `node test/gui/v2/test_web_assets.cjs --case` 选择 `icons`、`skin-preview`、`pet-atlas` 或 `skin-assets` | Playwright 和 Edge。传 `--out`，后两项还需用 `--input` 指定图集 HTML 或皮肤目录 |
+
+### Stage1 与 Stage2 专项入口
+
+下表每次只运行一个场景。用 `python -B test/<目录>/<脚本> --help` 查看参数，运行时用 `--output` 指向独立的新目录。设备测试需显式调用，`quick` 和 `standard` 不会启动这些 GPU 任务。保留 Python 断言，避免使用 `-O`。
+
+| 目录与入口 | 场景 | 输入与限制 |
+|---|---|---|
+| [stage1/test_ntt_probe.py](stage1/test_ntt_probe.py) | `--case` 选 `coop-outer`、`small-roots`、`tensor-goldilocks` | 传 `--exe` 指向对应探针。前两项支持 `--short-reduce 0` 或 `1`，后两项读取同目录的 `manifest.json` |
+| [stage1/test_edwards_gpu_checks.py](stage1/test_edwards_gpu_checks.py) | `--case` 选 `boundaries`、`metadata`、`small-primes` | 传 `--stage1` 和 `--stage2`。仅 `metadata` 还需 `--probe` |
+| [stage2/test_stage2_host_fixtures.py](stage2/test_stage2_host_fixtures.py) | `--fixture` 选 `runtime`（默认）、`point-backends`、`bounds`、`phase-model`、`d-search`、`probability`、`tune-format` | MSVC 主机夹具，可指定 `--vcvars`。仅 `phase-model` 可传 `--profile` |
+| [stage2/test_stage2_allocation_events.py](stage2/test_stage2_allocation_events.py) | `--case` 选 `ntt`、`s4`、`giant` | MSVC，CPU 分配事件检查。仅 `giant` 可传 `--ledger-matrix` 和 `--regression-source` |
+| [stage2/test_stage2_device_checks.py](stage2/test_stage2_device_checks.py) | `--case` 选 `device_seed`、`mersenne` | 传 `--exe` |
+| [stage2/test_stage2_batch_checks.py](stage2/test_stage2_batch_checks.py) | `--case` 选 `fold_flat`、`gfinv_batch` | 可用 `--exe` 指定程序 |
+| [stage2/test_stage2_leaf_checks.py](stage2/test_stage2_leaf_checks.py) | `--case` 选 `device_gleaf`、`small_prime` | 传 `--exe` |
+| [stage2/test_stage2_tree_checks.py](stage2/test_stage2_tree_checks.py) | `--case` 选 `groot_device`、`scaled_gpu` | 可指定 `--exe`。仅 `groot_device` 支持 `--carry-only`。省略输出路径时在 `data/experiments/tests/` 下创建独立目录 |
+| [stage2/test_stage2_fold_checks.py](stage2/test_stage2_fold_checks.py) | `--case` 选 `fold_device`、`root_fold`、`resident_checks` | 传 `--exe`，运行设备测试。回放已有 CSV 见上表的 PowerShell 入口 |
+| [stage2/test_stage2_fallbacks.py](stage2/test_stage2_fallbacks.py) | `--case` 选 `chunk_budget`、`phase_trim` | 传 `--exe`、`--reference-check`。先校验已有报告、输入和日志摘要，再在新目录重放 |
+| [stage2/test_stage2_tune_profiles.py](stage2/test_stage2_tune_profiles.py) | `--case` 选 `prediction`、`wide` | 传 `--exe`、`--save`、`--profile`、`--device`。前者还需 `--rejected-profile`，后者可传 `--target-bits` 和 `--expect-carrier` |
+| [stage2/test_stage2_auto_gpu.py](stage2/test_stage2_auto_gpu.py) | `--case` 选 `seed`、`reduce` | 传 `--exe` 和 `--study`，后者指向完成的矩阵目录。仅 `seed` 支持 `--reduce-backend` |
+
+定位失败时，先看进程退出码和报错中的子项名，再查该次输出目录下的同名日志及 `summary.json`、`checks.json` 或 `result.json`。部分脚本只在完成后生成报告。故障注入会检查预期的非零退出码和具体错误内容。重试请另选目录，保留首次失败的证据。
+
+### 构建探针
+
+以下脚本位于 `test/build/native/`。每次用 `-Target` 选择一个目标。编译参数只对相应目标有效，使用 `-Build` 指定独立的构建目录。
+
+| 构建入口 | 可选目标 |
+|---|---|
+| `build_stage2_experiment.ps1` | `baby_device`、`baby_wheel`、`point_coop`、`point_coop_chain`、`point_coop_ladder`、`point_coop_seed`、`point_mersenne`、`point_square`、`s4_warp` |
+| `build_ntt_probe.ps1` | `ntt_carry_production`、`pm1_crt_square`、`pm1_exact_ntt`、`stage1_ntt_auto`、`stage2_giant_point`、`stage2_ntt_twist`、`stage2_pack_zero`、`stage2_two_axis`、`stage1_mersenne_ntt` |
+
 ## 测试目录
 
-- `architecture/` 检查当前依赖、公开接口与模块职责。保留的历史路径辅助文件仅供少数专项脚本读取。
+- `architecture/` 检查当前依赖、公开接口与模块职责。CUDA 专项边界检查在 `backend/cuda/`，C++ 源码读取辅助函数在 `support/cpp_source.py`。
 - `application/`、`io/`、`sync/` 和 `primenet/` 按用户流程、格式、数据交接和通信归组。
 - `stage1/`、`stage2/` 和 `backend/` 保留阶段及后端专项回归。`gui/legacy/` 和 `gui/v2/` 分别维护两个界面的测试。
 - `fixtures/` 存放固定输入。`support/` 提供测试基础设施。`build/` 验证构建系统，`packaging/` 负责发布包。`diagnostics/` 和 `tools/` 分别验证诊断与开发工具。
 
 ## 新增测试
+
+跨阶段的目录、子进程环境、日志和 JSON 写入复用 [support/stage_cli.py](support/stage_cli.py)。`run_logged` 保留原始返回码，超时也会保存已捕获的输出。各场景自行判断预期退出码、必需日志和断言。
+
+[stage1/stage1_worker.py](stage1/stage1_worker.py) 处理可暂停的工作进程、停止信号和逐项记录。[stage2/stage2_probe.py](stage2/stage2_probe.py) 处理设备探针、运行文件复制和进程核对。需要实时日志的测试直接写入 `console.log`。采集脚本引入新的辅助文件时，同步核对源码包和证据中的来源清单。
 
 优先在对应领域扩展已有用例，使用独立工作区和模拟数据。需要统一调度的任务在 `CASES` 登记稳定名称、参数、集合和运行条件。保留原断言和独立失败定位。不要把依赖真实账号、用户文件或桌面交互的脚本放入默认集合。

@@ -1976,7 +1976,7 @@ M900001 的合并访存 PFA 从 8 条增至 16 条，4070 Ti 的聚合吞吐提�
 
 三个实际 PARAM0 代表指数也选中混合长度。58631、115201 和 225287 位的每步耗时分别由 20.14、43.02、93.05 降至 17.65、31.58、67.61 µs/iter/曲线，节省 12.39%、26.60%、27.33%。其余 32 个条件的两路中位数差在 0.24% 以内。
 
-原始日志、逐位宽 tune 和样本在 `data/experiments/stage1_ntt_auto_matrix_0602/verified/`，统计表在 `data/benchmarks/stage1_ntt_auto_matrix_0602/by-width.csv`。复现入口见 [边界探针构建](../../test/build/native/build_stage1_ntt_auto_probe.ps1)、[采集脚本](../../tools/bench/bench_stage1_ntt_auto_matrix.py)和 [绘图脚本](../../tools/bench/plot_stage1_ntt_auto_matrix.py)。
+原始日志、逐位宽 tune 和样本在 `data/experiments/stage1_ntt_auto_matrix_0602/verified/`，统计表在 `data/benchmarks/stage1_ntt_auto_matrix_0602/by-width.csv`。复现入口见 [边界探针构建](../../test/build/native/build_ntt_probe.ps1)（`-Target stage1_ntt_auto`）、[采集脚本](../../tools/bench/bench_stage1_ntt_auto_matrix.py)和 [绘图脚本](../../tools/bench/plot_stage1_ntt_auto_matrix.py)。
 
 ### 二次幂内核形状
 
@@ -2144,14 +2144,14 @@ NTT event 包含驻留点乘、打包、变换、进位、折叠及 Graph 窗口
 ## 复现
 
 ```powershell
-pwsh -NoProfile -File test/build/native/build_stage1_mersenne_ntt.ps1
+pwsh -NoProfile -File test/build/native/build_ntt_probe.ps1 -Target stage1_mersenne_ntt
 build_dev/stage1_mersenne_ntt/stage1_mersenne_ntt.exe 1 32749 5000 11 1 3 8 16 print-x
 python tools/bench/bench_stage1_mersenne_ntt.py --probe build_dev/stage1_mersenne_ntt/stage1_mersenne_ntt.exe --output data/experiments/stage1_mersenne_ntt_check
 ```
 
 参数依次为设备、指数、B1、首 sigma、曲线数、样本数、tile、Graph 窗口；窗口 0 为直接提交，`print-x` 可省略。采集器 `--mode bench --cgbn <worker.exe>` 可复测矩阵。证据目录 `data/experiments/stage1_mersenne_ntt_20261109/`，主矩阵为 `matrix_final/summary.json`，长标量对照为 `long_compare/summary.json`；正确性见 `qualify_final/`，设备遥测见 `gpu1_telemetry_final.csv`。[开发草稿](../development/STAGE1_MERSENNE_NTT_DRAFT.md)保留本轮实现与验证记录。
 
-完整模平方可用 `test/build/native/build_stage1_ntt_auto_probe.ps1` 构建诊断程序。固定 weighted、10240 点、tile 11、外层宽度 4 和 Graph16 的单路命令如下。输出 `wall_ms` 除以迭代数给出模平方时间，批量测量再除以并行数。可用同一输入运行 `stage1_mersenne_ntt --weighted --length 10240 --dataflow 487 --check-squares 1 225287` 做 GMP 对拍。
+完整模平方可用 `test/build/native/build_ntt_probe.ps1 -Target stage1_ntt_auto` 构建诊断程序。固定 weighted、10240 点、tile 11、外层宽度 4 和 Graph16 的单路命令如下。输出 `wall_ms` 除以迭代数给出模平方时间，批量测量再除以并行数。可用同一输入运行 `stage1_mersenne_ntt --weighted --length 10240 --dataflow 487 --check-squares 1 225287` 做 GMP 对拍。
 
 ```powershell
 build_dev/stage1_ntt_auto_probe/stage1_ntt_auto_probe.exe 1 225287 1 2000 data/experiments/unused.toml 1 10240 0 11 4 16 1 --square

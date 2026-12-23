@@ -3,10 +3,11 @@ for planning, executes no curve arithmetic and changes no GPU power settings.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
+
+from stage2_probe import clean_env, write_json
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/bench'))
@@ -50,7 +51,7 @@ def main():
                   tool_sha256=tool_sha,verifier_sha256=verifier_sha,curves_executed=0,rows=rows)
     try:
         for name,d,b2,overrides in cases:
-            env = {k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+            env = clean_env('NTT_')
             env.update(NTT_D_MODEL='0',NTT_GIANT_POINT_BUDGET_KB='262144',NTT_GIANT_CHUNK_FLOOR='0',
                        NTT_GIANT_CHAIN_BLOCK='64',NTT_GIANT_CHAIN_MIN='32768',NTT_SMALL_PRIME_REUSE='1')
             env.update(overrides)
@@ -110,7 +111,7 @@ def main():
         result['error']=str(exc)
         raise
     finally:
-        (out/'checks.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+        write_json(out/'checks.json', result)
 
 
 if __name__=='__main__':

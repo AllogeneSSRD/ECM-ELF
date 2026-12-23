@@ -15,8 +15,8 @@ import tomllib
 
 from analyze_stage2_d_catalog import prime95_table
 from calibrate_stage2_d import phi, shape
+from stage2_d_catalog import HEADER, ROOT
 
-ROOT = Path(__file__).resolve().parents[2]
 WIDTHS = sorted(set([128, 256, 318, 383, 503, 512, 1009, 1939, 2003,
                      2726, 3001, 3600, 4001, 4667, 5003, 5872, 6011,
                      6797, 7001, 7995, 8011] + list(range(1024, 16385, 512))))
@@ -28,7 +28,7 @@ def sha(path):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--input-header', type=Path, default=ROOT / 'src/core/ecm_stage2_d_catalog.h')
+    p.add_argument('--input-header', type=Path, default=HEADER)
     p.add_argument('--prime95-source', type=Path, default=ROOT / '.refactor/p95v3106b01.source/ecm.cpp')
     p.add_argument('--protect-profile', type=Path, action='append', default=[])
     p.add_argument('--protect-analysis', type=Path, action='append', default=[])
@@ -59,7 +59,8 @@ def main():
     protected = set()
     sources = [a.input_header, a.prime95_source, *a.protect_profile, *a.protect_analysis,
                Path(__file__), Path(__file__).with_name('calibrate_stage2_d.py'),
-               Path(__file__).with_name('analyze_stage2_d_catalog.py')]
+               Path(__file__).with_name('analyze_stage2_d_catalog.py'),
+               Path(__file__).with_name('stage2_d_catalog.py')]
 
     def include(d, reason, protect=False):
         if d not in flags:

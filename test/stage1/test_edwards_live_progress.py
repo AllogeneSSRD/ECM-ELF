@@ -9,6 +9,8 @@ import struct
 import subprocess
 import time
 
+from stage1_worker import pausable_process, read_log
+
 PROGRESS = re.compile(
     r"GPU: \[[=> ]{40}\] ([\d.]+)%  (\d+), \+(\d+) (bits|columns) "
     r"\(~([\d.]+) s/curve\)  elapsed ([\d.]+)s  remaining ([\d.]+)s"
@@ -40,16 +42,7 @@ def assert_single_snapshot(text):
 
 
 def resume_check(exe, out, device, exponent, mode, env, reference, check_snapshots):
-    import ctypes
-    from ctypes import wintypes
     from stage1_checkpoint_decode import batch
-    class Attributes(ctypes.Structure):
-        _fields_ = [("length", wintypes.DWORD), ("descriptor", wintypes.LPVOID), ("inherit", wintypes.BOOL)]
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateEventW.argtypes = [ctypes.POINTER(Attributes), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel.CreateEventW.restype = wintypes.HANDLE
-    kernel.SetEvent.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     work = out / (mode + "_resume")
     work.mkdir()
     queue, ini = work / "worktodo.txt", work / "ecm.toml"
@@ -61,34 +54,23 @@ def resume_check(exe, out, device, exponent, mode, env, reference, check_snapsho
                    "finished = " + json.dumps(str(work / 'finished.txt')) +
                    "\ntmp_dir = " + json.dumps(str(work)) + '\nlog_file = ""\n', encoding="utf-8")
     env = env | {"ECM_EDWARDS_STAGE1_ALGO": mode}
-    event = kernel.CreateEventW(ctypes.byref(Attributes(ctypes.sizeof(Attributes), None, True)), True, False, None)
-    assert event
     log = work / "stopped.log"
-    with log.open("wb") as stream:
-        child = subprocess.Popen([str(exe), "--config", str(ini), "--stage1-stop-handle", str(event)],
-                                 cwd=work, env=env, stdout=stream, stderr=subprocess.STDOUT,
-                                 close_fds=False, creationflags=subprocess.CREATE_NO_WINDOW)
-        try:
-            deadline = time.monotonic() + 120
-            ready = False
-            while time.monotonic() < deadline:
-                text = log.read_text(encoding="utf-8", errors="replace")
-                if len(list(PROGRESS.finditer(text))) >= 2:
-                    assert kernel.SetEvent(event)
-                    ready = True
-                    break
-                assert child.poll() is None, text[-4000:]
-                time.sleep(.01)
-            assert ready, "progress did not reach the stop boundary"
-            assert child.wait(timeout=120) != 0, "stopped task reported completion"
-        finally:
-            if child.poll() is None:
-                child.kill()
-                child.wait()
-            kernel.CloseHandle(event)
+    with pausable_process([exe, '--config', ini], work, env, log) as (child, stop):
+        deadline = time.monotonic() + 120
+        ready = False
+        while time.monotonic() < deadline:
+            text = read_log(log)
+            if len(list(PROGRESS.finditer(text))) >= 2:
+                stop()
+                ready = True
+                break
+            assert child.poll() is None, text[-4000:]
+            time.sleep(.01)
+        assert ready, "progress did not reach the stop boundary"
+        assert child.wait(timeout=120) != 0, "stopped task reported completion"
     assert queue.read_text() == task and not (work / "finished.txt").exists()
     if check_snapshots and mode == "naf":
-        assert_single_snapshot(log.read_text(encoding="utf-8", errors="replace"))
+        assert_single_snapshot(read_log(log))
     ckpt = next(path for path in work.glob(".e_s1_*.ckpt") if ".bak" not in path.name)
     raw = ckpt.read_bytes()
     (work / "frozen_stopped.ckpt").write_bytes(raw)

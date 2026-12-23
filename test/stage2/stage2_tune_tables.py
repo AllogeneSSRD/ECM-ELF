@@ -1,4 +1,5 @@
-"""Read portable tune matrices for assertions and analysis."""
+"""Read portable tune matrices and write test profiles."""
+import json
 from pathlib import Path
 import sys
 
@@ -40,3 +41,32 @@ def summaries(document, kind='sample'):
                 row['program_version']=document['condition'][str(row['condition'])]['program_version']
             result.append(row)
     return result
+
+
+def _literal(value):
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, list):
+        return '['+', '.join(map(_literal, value))+']'
+    return repr(value)
+
+
+def write_profile(path, data, samples, *, summary=None):
+    """Keep fixture fields and their order, including intentionally invalid values."""
+    tables = [
+        ('profile', data['profile']),
+        ('device', data['device']),
+        ('policy', {k: v for k, v in data['policy'].items() if k != 'environment'}),
+        ('policy.environment', data['policy']['environment']),
+    ]
+    tables.extend((f'ecm.sample_{i}', row) for i, row in enumerate(samples))
+    if summary is None:
+        summary = dict(data['summary'], measured=len(samples))
+    tables.append(('summary', summary))
+    lines = []
+    for name, fields in tables:
+        lines.append(f'\n[{name}]\n')
+        lines.extend(f'{key} = {_literal(value)}\n' for key, value in fields.items())
+    path.write_text(''.join(lines), encoding='utf-8')

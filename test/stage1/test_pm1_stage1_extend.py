@@ -9,7 +9,7 @@ import time
 import zlib
 from pathlib import Path
 
-from test_stage1_ntt_task_batches import pausable_process
+from stage1_worker import pausable_process
 
 
 def lcm(bound):

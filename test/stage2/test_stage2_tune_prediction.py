@@ -2,21 +2,14 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
 import tomllib
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'tools/bench'))
+
+from stage2_probe import ROOT, fresh_dir, run_logged, write_json
+
+sys.path.insert(0, str(ROOT / 'tools/bench'))
 from stage2_tune_route_cost import MODEL, annotate
-
-
-def literal(value):
-    if isinstance(value, str):
-        return json.dumps(value)
-    if isinstance(value, bool):
-        return str(value).lower()
-    if isinstance(value, list):
-        return '['+', '.join(map(literal, value))+']'
-    return repr(value)
+from stage2_tune_tables import write_profile
 
 
 def main():
@@ -25,8 +18,7 @@ def main():
     parser.add_argument('--valid', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(args.output)
     template = tomllib.loads(args.valid.read_text(encoding='utf-8'))
     counts = {'accepted': 0, 'ineligible': 0, 'invalid_profiles': 0}
 
@@ -51,17 +43,10 @@ def main():
         data['summary']['measured'] = len(samples)
         if mutate:
             mutate(data, samples)
-        tables = [('profile', data['profile']), ('device', data['device']),
-                  ('policy', {k:v for k,v in data['policy'].items() if k!='environment'}),
-                  ('policy.environment', data['policy']['environment'])]
-        tables += [('ecm.sample_'+str(i), s) for i,s in enumerate(samples)]
-        tables += [('summary', data['summary'])]
-        path = out/(name+'.toml')
-        path.write_text(''.join('\n['+section+']\n'+''.join(k+' = '+literal(v)+'\n' for k,v in fields.items())
-                                for section,fields in tables), encoding='utf-8')
-        proc = subprocess.run([str(args.fixture.resolve()), '--predict', str(path), str(query)],
-                              capture_output=True, text=True, errors='replace', timeout=30)
-        (out/(name+'.log')).write_text(proc.stdout+proc.stderr, encoding='utf-8')
+        path = out / (name + '.toml')
+        write_profile(path, data, samples, summary=data['summary'])
+        proc = run_logged([str(args.fixture.resolve()), '--predict', str(path), str(query)], out/(name+'.log'),
+            text=True, errors='replace', timeout=30)
         if expected is None:
             assert proc.returncode != 0, name
             counts['invalid_profiles'] += 1
@@ -116,7 +101,7 @@ def main():
     invoke('different_chunk_policy',bounds,query,mutate=lambda d,s:s.__setitem__(1,annotate(s[1],345600000)),expected=False)
     report = dict(counts, model=MODEL, leave_one_out=True, unseen_routes_refused=True,
                   endpoint_extrapolation_refused=True, negative_costs_refused=True)
-    (out/'result.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+    write_json(out/'result.json', report)
     print(json.dumps(report))
 
 

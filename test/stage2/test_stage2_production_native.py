@@ -8,11 +8,11 @@ import argparse
 import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
 import re
-import subprocess
 import sys
+
+from stage2_probe import clean_env, run_logged, write_json
 
 ROOT=Path(__file__).resolve().parents[2]
 if hasattr(sys,'set_int_max_str_digits'):sys.set_int_max_str_digits(0)
@@ -50,7 +50,7 @@ def main():
         if identity['binary_sha256'].upper()!=build['sha256']:raise ValueError('build binary mismatch')
         for name,want in build['source_hashes'].items():
             if sha(ROOT/name).upper()!=want:raise ValueError('compiled source changed: '+name)
-    clean={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+    clean=clean_env('NTT_')
     clean['CUDA_LAUNCH_BLOCKING']='0'
     if a.gscale_check:clean['NTT_GSCALE_DEVICE_CHECK']='1'
     if a.root_check:clean.update(NTT_SCALED_ROOT_CHECK='1',NTT_SCALED_CHECK='1')
@@ -58,11 +58,10 @@ def main():
     ini=out/'manual.ini';ini.write_text('[gpu]\ndevice='+str(a.device)+'\n',encoding='utf-8')
     report=dict(identity=identity,runs=[],protocols=[],rejections=[],complete=False,formal_performance_samples=0)
     def persist():
-        (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+        write_json(out/'summary.json', report)
     def call(name,args,env=None,code=0):
         verify();cmd=[str(exe),'--ini',str(ini),*args]
-        proc=subprocess.run(cmd,env=clean|(env or {}),capture_output=True,timeout=300)
-        (out/(name+'_driver.log')).write_bytes(proc.stdout+proc.stderr)
+        proc=run_logged(cmd, out/(name+'_driver.log'), env=clean|(env or {}), timeout=300)
         verify()
         if proc.returncode!=code:raise ValueError(f'{name}: exit {proc.returncode}, expected {code}')
         return dict(name=name,command=cmd,environment=env or {},exit=proc.returncode,

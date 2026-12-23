@@ -3,7 +3,8 @@ import argparse
 import json
 import os
 from pathlib import Path
-import subprocess
+
+from stage2_probe import run_logged, write_json
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -34,9 +35,8 @@ def main():
                  '--device',str(a.device),'--b2',str(b2),'--d',str(d),'--curves','1',
                  '--arena-mb',str(cap),'--batch-mb','256','--owner-budget-mb',
                  '0' if name=='owner_budget' else '640','--plan-only']
-        proc=subprocess.run(command,env=dict(os.environ,**env),capture_output=True,text=True,
-                            encoding='utf-8',errors='replace',timeout=90)
-        (out/(name+'.log')).write_text(proc.stdout+proc.stderr,encoding='utf-8')
+        proc=run_logged(command, out/(name+'.log'),
+            env=dict(os.environ,**env), text=True, encoding='utf-8', errors='replace', timeout=90)
         if proc.returncode:raise RuntimeError(proc.stderr+proc.stdout)
         plan=[json.loads(s) for s in proc.stdout.splitlines() if s.startswith('{')][-1]
         joint=plan['workspace_memory']
@@ -95,7 +95,7 @@ def main():
                 curve['baby_headroom_bytes'],curve['fold_headroom_bytes'],curve['frontier_headroom_bytes'])
             assert curve['initial_free_snapshot_fits']==(curve['required_free_bytes']<=plan['free_bytes'])
         rows.append(dict(name=name,command=command,environment=env,plan=plan))
-    (out/'results.json').write_text(json.dumps(dict(complete=True,cases=rows),indent=2)+'\n',encoding='utf-8')
+    write_json(out/'results.json', dict(complete=True,cases=rows))
     print('PASS: 16 real native workspace plans, joint initial/giant/owner lifetimes, budgets, diagnostics, unsupported G1')
 
 if __name__=='__main__':main()

@@ -5,11 +5,11 @@ their times are never performance samples. The input study remains untouched.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
+
+from stage2_probe import clean_env, run_logged, write_json
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/bench'))
@@ -26,8 +26,8 @@ def main():
     shutil.copy2(__file__,out/'collector_snapshot.py')
     report=dict(complete=False,study_sha256=sha(a.study/'plan.json'),test_sha256=sha(__file__),
                 binaries={k:v['sha256'] for k,v in study['binaries'].items()},runs=[],performance_samples=0)
-    def persist():(out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+    def persist():write_json(out/'summary.json', report)
+    env=clean_env('NTT_')
     env.update(NTT_NO_PROGRESS='1',NTT_TARGET_LEAF_HASH='1',NTT_GFINV_SEG_CHECK='1',
                NTT_GSCALE_DEVICE_CHECK='1',NTT_DEVICE_GLEAF_CHECK='1',NTT_GIANT_CHAIN_CHECK='1')
     ini=out/'bench.ini';ini.write_text('user=\ncomputer=\n')
@@ -62,10 +62,9 @@ def main():
                     '--debug-log-file',folder/'debug.log']
                 command=list(map(str,command))
                 recorded={k:v for k,v in env.items() if k.startswith('NTT_')}
-                (folder/'command.json').write_text(json.dumps(dict(command=command,environment=recorded),indent=2)+'\n')
+                write_json(folder/'command.json', dict(command=command,environment=recorded))
                 print('RUN',tag,flush=True)
-                proc=subprocess.run(command,cwd=out,env=env,capture_output=True,timeout=1800)
-                (folder/'driver.log').write_bytes(proc.stdout+proc.stderr)
+                proc=run_logged(command, folder/'driver.log', cwd=out, env=env, timeout=1800)
                 if proc.returncode:raise ValueError('native failure: '+tag)
                 result=json.loads((folder/'internal.jsonl').read_text())
                 expected_identity=dict(N_hex=case['N_hex'],B1=case['b1'],B2=cell['b2'],sigma=case['sigma'],

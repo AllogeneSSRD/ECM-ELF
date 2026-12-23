@@ -24,8 +24,22 @@ ROOT=Path(__file__).resolve().parents[2]
 
 from test_edwards_stage2_relocation import save,fields
 from test_edwards_gpu_pipeline import stage1
+from bench_edwards_gpu_stage1 import EDWARDS_STAGE1_TOOLS
 from bench_edwards_stage2_optimization import freeze_binary
 from bench_stage2_n_scaling import Monitor
+
+EDWARDS_RELOCATION_HELPERS = (
+    *EDWARDS_STAGE1_TOOLS,
+    'test/stage2/test_edwards_stage2_relocation.py',
+    'test/stage2/test_stage2_relocation_baby_zero.py',
+    'test/stage2/stage2_probe.py',
+    'tools/bench/bench_edwards_stage2_optimization.py',
+    'tools/bench/bench_stage2_n_scaling.py',
+    'tools/bench/bench_stage2_production.py',
+    'tools/bench/bench_stage2_version.py',
+    'tools/bench/stage2_log.py',
+    'tools/ecm_report/result_format.py',
+)
 
 
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -120,11 +134,7 @@ def prepare(a):
     monitor=Monitor(a.device)
     try:device=monitor.identity
     finally:monitor.close()
-    helpers={name:sha(ROOT/name) for name in (
-        'test/stage2/test_edwards_stage2_relocation.py','test/stage2/test_stage2_relocation_baby_zero.py',
-        'test/stage1/test_edwards_gpu_pipeline.py',
-        'tools/stat/suyama_mont_ref.py','tools/bench/bench_edwards_stage2_optimization.py',
-        'tools/bench/bench_stage2_n_scaling.py')}
+    helpers={name:sha(ROOT/name) for name in EDWARDS_RELOCATION_HELPERS}
     for name in helpers:
         target=out/'helpers'/name;target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(ROOT/name,target)

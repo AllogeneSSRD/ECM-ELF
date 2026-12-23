@@ -4,10 +4,10 @@ Uses current device settings. No power writes; these are not performance samples
 """
 import argparse
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
+
+from stage2_probe import clean_env, run_logged, write_json
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/bench'))
@@ -33,9 +33,8 @@ def main():
     result=dict(complete=False,identity=freeze(exe),tool_sha256=sha(__file__),helper_sha256=sha(helper),
         verifier_sha256=sha(verifier),fixture_sha256=sha(a.fixtures),rows=[],curves_executed=0)
     def call(command,log):
-        env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
-        proc=subprocess.run(command,env=env,capture_output=True,timeout=1200)
-        log.write_bytes(proc.stdout+proc.stderr)
+        env=clean_env('NTT_')
+        proc=run_logged(command, log, env=env, timeout=1200)
         if proc.returncode:raise ValueError('gate failed: '+str(log))
     try:
         cases=[('m37',37,inputs[37]['D'],inputs[37]['B2'],False,True),
@@ -90,7 +89,7 @@ def main():
     except Exception as exc:
         result['error']=str(exc);raise
     finally:
-        (out/'checks.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+        write_json(out/'checks.json', result)
 
 
 if __name__=='__main__':main()

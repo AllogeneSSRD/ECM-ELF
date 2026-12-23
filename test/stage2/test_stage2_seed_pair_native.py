@@ -8,11 +8,11 @@ import hashlib
 import importlib.util
 import json
 import math
-import os
 from pathlib import Path
 import re
-import subprocess
 import sys
+
+from stage2_probe import clean_env, run_logged
 
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / 'tools/bench'))
@@ -110,7 +110,7 @@ def main():
 
     ini = out / 'manual.ini'
     ini.write_text('[gpu]\ndevice=1\n', encoding='utf-8')
-    env = {k: v for k, v in os.environ.items() if not k.startswith('NTT_')}
+    env = clean_env('NTT_')
     env.update(NTT_NO_PROGRESS='1', NTT_D_MODEL='0', NTT_GIANT_CHAIN_MIN='0',
         NTT_GIANT_SEED_CHECK='1', NTT_GFINV_SEG_CHECK='1', NTT_FOLD_DEVICE_MAX_MB='0',
         NTT_POINT_MERSENNE='1', NTT_GIANT_BASE_CPU=str(a.cpu_base), CUDA_LAUNCH_BLOCKING='0')
@@ -126,10 +126,9 @@ def main():
             cmd = [str(exe), '--ini', str(ini), '--save', case['save'], '--b2', str(case['B2']), '--d', str(case['D']),
                 '--device', '1', '--factor-only', '--log', str(log), '--results', str(result)]
             unit = 'known_factors' not in case and not case.get('expected_base_nonunit')
-            proc = subprocess.run(cmd, env=env | dict(NTT_GIANT_SEED_PAIR=str(mode),
-                NTT_GIANT_CHAIN_BLOCK=str(case['block']), NTT_GIANT_CHAIN_CHECK='1' if unit else '0'),
-                capture_output=True, timeout=300)
-            (out / (name + '_driver.log')).write_bytes(proc.stdout + proc.stderr)
+            proc = run_logged(cmd, out / (name + '_driver.log'),
+                env=env | dict(NTT_GIANT_SEED_PAIR=str(mode),
+                NTT_GIANT_CHAIN_BLOCK=str(case['block']), NTT_GIANT_CHAIN_CHECK='1' if unit else '0'), timeout=300)
             if proc.returncode:
                 raise ValueError('Actual curve failed: ' + name)
             r = json.loads(result.read_text(encoding='utf-8').splitlines()[-1])

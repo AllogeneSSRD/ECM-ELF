@@ -5,10 +5,10 @@ fixtures come from test_stage2_wide_native.py and retain GMP Stage1 evidence.
 """
 import argparse
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
+
+from stage2_probe import clean_env, run_logged, write_json
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/bench'))
@@ -26,7 +26,7 @@ def main():
     exes=dict(baseline=a.baseline.resolve(),candidate=a.candidate.resolve())
     report=dict(complete=False,identities={k:freeze(v) for k,v in exes.items()},
                 fixtures_sha256=sha(a.fixtures),collector_sha256=sha(__file__),runs=[])
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+    env=clean_env('NTT_')
     env.update(NTT_NO_PROGRESS='1',NTT_GFINV_SEG_CHECK='1',CUDA_LAUNCH_BLOCKING='0')
     ini=out/'bench.ini';ini.write_text('user=\ncomputer=\n')
     cases=(('generic8193',8191),('generic8193',8192),('generic16384',8192),
@@ -44,8 +44,7 @@ def main():
                      '--submission',folder/'results.json.txt','--log',folder/'engine.log',
                      '--debug-log-file',folder/'debug.log']
             use=env|dict(NTT_GIANT_CHAIN_CHECK='1' if case['unit'] else '0')
-            proc=subprocess.run(list(map(str,command)),cwd=out,env=use,capture_output=True,timeout=1200)
-            (folder/'driver.log').write_bytes(proc.stdout+proc.stderr)
+            proc=run_logged(list(map(str,command)), folder/'driver.log', cwd=out, env=use, timeout=1200)
             assert proc.returncode==0,tag
             text=(folder/'engine.log').read_text()+'\n'+(folder/'debug.log').read_text()
             result=json.loads((folder/'internal.jsonl').read_text())
@@ -85,11 +84,11 @@ def main():
             report['runs'].append(dict(case=name,points=count,arm=arm,expected_chain_points=expected_chain,
                 leaf=signature[0],factors=signature[1],coverage=coverage,projective=projective,
                 log=str(folder/'engine.log'),log_sha256=sha(folder/'engine.log')))
-            (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+            write_json(out/'summary.json', report)
             print('PASS',tag,flush=True)
         assert pair['baseline'][1]==pair['candidate'][1],name+' factor mismatch'
         assert pair['baseline'][0]==pair['candidate'][0],name+' complete canonical/fallback leaf mismatch'
-    report['complete']=True;(out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+    report['complete']=True;write_json(out/'summary.json', report)
     print('COMPLETE',len(report['runs']),'wide-tail checks; no performance samples')
 
 

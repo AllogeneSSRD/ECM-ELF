@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 
-from bench_edwards_gpu_stage1 import sha, validate
+from bench_edwards_gpu_stage1 import EDWARDS_STAGE1_TOOLS, sha, validate
 from diagnose_stage1_host_wait import gpu_sample
 
 
@@ -49,10 +49,8 @@ def main():
     snapshots = out/'tools'
     snapshots.mkdir()
     script = Path(__file__).resolve()
-    for path in [script, script.with_name('bench_edwards_gpu_stage1.py'),
-                 script.with_name('diagnose_stage1_host_wait.py'),
-                 script.parents[2]/'test/stage1/test_edwards_gpu_pipeline.py',
-                 script.parents[1]/'stat/suyama_mont_ref.py']:
+    for path in [script, script.with_name('diagnose_stage1_host_wait.py'),
+                 *(script.parents[2]/name for name in EDWARDS_STAGE1_TOOLS)]:
         shutil.copy2(path, snapshots/path.name)
     report = dict(complete=False, device=1, exponent=args.exponent, b1=args.b1,
                   curves=args.curves, sigma_start=17, binaries={}, runs=[],

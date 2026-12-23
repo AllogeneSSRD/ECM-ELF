@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run
+from support import stage_cli
 
 
 class RunnerTests(unittest.TestCase):
@@ -100,6 +101,67 @@ class RunnerTests(unittest.TestCase):
         with patch.object(run, 'invoke', side_effect=subprocess.TimeoutExpired('test', 1)):
             self.assertEqual(self.run_cli('architecture.boundaries')[0], 1)
         self.assertEqual(self.report()['results'][0]['status'], 'TIMEOUT')
+
+
+class StageCliTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.out = Path(temp.name).resolve()
+
+    def test_workspace_preserves_evidence(self):
+        folder = stage_cli.fresh_dir(self.out / 'run')
+        with self.assertRaises(FileExistsError):
+            stage_cli.fresh_dir(folder)
+        self.assertEqual(stage_cli.fresh_dir(folder, allow_empty=True), folder)
+        report = folder / 'result.json'
+        stage_cli.write_json(report, {'complete': False})
+        with self.assertRaises(ValueError):
+            stage_cli.fresh_dir(folder, allow_empty=True)
+        self.assertEqual(report.read_text(encoding='utf-8'), '{\n  "complete": false\n}\n')
+
+    def test_child_environment_and_binary_logs(self):
+        with patch.dict(stage_cli.os.environ, {'A_DROP': 'a', 'B_DROP': 'b', 'ONLY': 'c', 'KEEP': 'd'}):
+            env = stage_cli.clean_env('A_', 'B_', drop=('ONLY',))
+            self.assertFalse({'A_DROP', 'B_DROP', 'ONLY'}.intersection(env))
+            self.assertEqual(stage_cli.os.environ['ONLY'], 'c')
+        log = self.out / 'expected-error.log'
+        script = ("import os, pathlib, sys\n"
+                  "assert os.environ['KEEP'] == 'd' and 'ONLY' not in os.environ\n"
+                  "assert pathlib.Path.cwd() == pathlib.Path(sys.argv[1])\n"
+                  "sys.stdout.buffer.write(sys.stdin.buffer.read())\n"
+                  "sys.stderr.buffer.write(b'failure')\n"
+                  "sys.exit(7)")
+        proc = stage_cli.run_logged([*run.PYTHON, '-c', script, self.out], log, cwd=self.out,
+                                    env=env, input=b'\xff', timeout=15)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (7, b'\xff', b'failure'))
+        self.assertEqual(log.read_bytes(), b'\xfffailure')
+        self.assertEqual(stage_cli.read_log(log), '\ufffdfailure')
+        with self.assertRaises(UnicodeDecodeError):
+            stage_cli.read_log(log, errors='strict')
+
+    def test_interleaved_text(self):
+        log = self.out / 'combined.log'
+        script = "import sys; print('error', file=sys.stderr, flush=True); print('output')"
+        proc = stage_cli.run_logged([*run.PYTHON, '-c', script], log, cwd=self.out, text=True,
+                                    merge=True, timeout=15)
+        self.assertEqual((proc.returncode, proc.stderr), (0, None))
+        self.assertEqual(proc.stdout, 'error\noutput\n')
+        self.assertEqual(stage_cli.read_log(log), proc.stdout)
+
+    def test_timeout_keeps_partial_output(self):
+        for name, stdout, stderr, expected in [
+            ('bytes', b'partial', b'error', b'partialerror'),
+            ('text', '进度', 'error', '进度error'.encode('utf-8')),
+            ('merged', 'partial', None, b'partial'),
+            ('silent', None, None, b''),
+        ]:
+            with self.subTest(name=name):
+                log = self.out / (name + '.log')
+                error = subprocess.TimeoutExpired(['worker'], 1, output=stdout, stderr=stderr)
+                with patch.object(subprocess, 'run', side_effect=error), self.assertRaises(subprocess.TimeoutExpired):
+                    stage_cli.run_logged(['worker'], log, timeout=1, text=True, merge=name == 'merged')
+                self.assertEqual(log.read_bytes(), expected)
 
 
 if __name__ == '__main__':

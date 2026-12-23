@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from stage2_probe import clean_env, run_logged, write_json
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/bench'))
 from bench_stage2_production import freeze,sha,fields
@@ -50,8 +52,7 @@ def main():
                      '--trim-phase-raw','--output',str(out/name)]
             if oracle:command+=['--fixtures',str(fixture)]
             if fallback:command+=['--frontier-alloc-fail']
-            proc=subprocess.run(command,capture_output=True,timeout=600)
-            (out/(name+'_driver.log')).write_bytes(proc.stdout+proc.stderr)
+            proc=run_logged(command, out/(name+'_driver.log'), timeout=600)
             if proc.returncode:raise ValueError(name+' failed; raw evidence retained')
             m=json.loads((out/name/'measurements.json').read_text(encoding='utf-8'))
             if not m['complete'] or len(m['runs'])!=2 or m['identity']!=identity:raise ValueError('invalid gate matrix')
@@ -62,13 +63,12 @@ def main():
             print(name,'OK',flush=True)
         # Inject only a host-side wrong fixture answer. The device is untouched;
         # an expected arithmetic failure proves the GMP gate actually rejects it.
-        env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+        env=clean_env('NTT_')
         env.update(NTT_D_MODEL='0',NTT_S3_PRODUCTS_TEST='1',NTT_S3_PRODUCTS_TEST_BAD='1')
         command=[str(exe),'--ini',str(out/'P65/manual.ini'),'--save',inputs[37]['save'],
                  '--carrier-exponent','37','--device',str(args.device),'--d','262','--b2','37990',
                  '--curves','1','--factor-only']
-        bad=subprocess.run(command,env=env,capture_output=True,timeout=60)
-        (out/'oracle_rejection.log').write_bytes(bad.stdout+bad.stderr)
+        bad=run_logged(command, out/'oracle_rejection.log', env=env, timeout=60)
         if not bad.returncode or b'product fixture GMP mismatch' not in bad.stderr:
             raise ValueError('GMP product fixture accepted wrong host answer')
         result['oracle_rejection']=dict(command=command,environment={k:v for k,v in env.items() if k.startswith('NTT_')},
@@ -99,7 +99,7 @@ def main():
     except Exception as exc:
         result['error']=str(exc);raise
     finally:
-        (out/'checks.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+        write_json(out/'checks.json', result)
 
 
 if __name__=='__main__':main()

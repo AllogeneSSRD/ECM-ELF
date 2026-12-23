@@ -11,7 +11,7 @@
  * 3. TIMING: what the startup cost was and is, for B1 = 1e6 / 1e7 / 1.1e8
  *    (the user's queue task used 1e7; their GPU runs use 1.1e8).
  *
- * build: tools\build_tool.bat test\stage1\stage1_exp_check.cpp src\core\ecm_stage1_exp.cpp
+ * build: tools\build_tool.bat test\stage1\stage1_exp_check.cpp src\common\stage1\scalar.cpp
  * run:   build_vs18\tools\stage1_exp_check.exe
  * ------------------------------------------------------------------------- */
 #include <gmp.h>

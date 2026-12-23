@@ -288,7 +288,7 @@ D180180 规划耗时约 9.5–9.6 ms，产生 662 段、1321 个 seed 和 20027 
 
 RTX 4070 Ti 复测同一个 7995 位保存点和 D180180，普通环 1585.880 → 848.237 ms，配对缩短 46.49%。梅森承载 916.012 → 615.801 ms，配对缩短 32.82%。两格三对，均逐点一致且无重放。活跃采样 2610 MHz、44.92–126.19 W（30 点）。证据在 `data/experiments/stage2_baby_wheel_06322/gpu0_heldout/`。
 
-GPU1 另对照 11 个小模数样本和一个冻结的已知 Stage2 因子输入，共 2664 个点。检查覆盖全表和分段重放、目标环上的非单位及零分母，以及承载余因子上的非单位。两个只在未输出的孔洞遇到非单位的段也按原 ladder 重放。Compute Sanitizer 分别检查了标量重放和 16319 位梅森承载的协作递推，均为零错误。 [构建入口](../../test/build/native/build_stage2_baby_wheel_probe.ps1) · [测量和复核入口](../../test/stage2/test_stage2_baby_wheel_probe.py)
+GPU1 另对照 11 个小模数样本和一个冻结的已知 Stage2 因子输入，共 2664 个点。检查覆盖全表和分段重放、目标环上的非单位及零分母，以及承载余因子上的非单位。两个只在未输出的孔洞遇到非单位的段也按原 ladder 重放。Compute Sanitizer 分别检查了标量重放和 16319 位梅森承载的协作递推，均为零错误。 [构建入口](../../test/build/native/build_stage2_experiment.ps1)（`-Target baby_wheel`） · [测量和复核入口](../../test/stage2/test_stage2_baby_wheel_probe.py)
 
 ### 固定 D/P 完整曲线与启用范围
 
@@ -670,7 +670,7 @@ CPU容量／所有权夹具覆盖复用、视图重排、OOM精确／分离回�
 
 最终源码的独立Systems诊断固定最高位普通输入，`Frontier.upload_siblings`累计0.39550s／24次，CPU打包范围0.35004s，槽等待0.00040s，提交范围0.00493s，最后等待0.03959s；31次关联H2D设备事件累计0.05085s，传输仍为683216400 bytes。设备事件与CPU等待可重叠，不能相加。该样本表明打包范围墙钟占主导，但不能证明先前2s级波动全来自CPU指令，也不能将范围墙钟当成CPU周期；还需检查调度／缺页和缓冲访问。新增标记默认关闭，不增加正常日志。
 
-原始证据、全部首样本、负结果、源码及构建清单位于`data/experiments/stage2_carry_prepare_20261102/`。`matrix02`为十格组合持出，`holdout03`为单检查器三遍，`pool_holdout04`为独立pool持出，`pool_screen01`为分配筛查，`ncu_compact01`及`nsys_descent0/1`为独立诊断。正式共享入口为[生产carry探针](../../test/build/native/build_ntt_carry_production_probe.ps1)及[主机所有权夹具](../../test/build/native/build_stage2_pinned_reserve_fixture.ps1)。
+原始证据、全部首样本、负结果、源码及构建清单位于`data/experiments/stage2_carry_prepare_20261102/`。`matrix02`为十格组合持出，`holdout03`为单检查器三遍，`pool_holdout04`为独立pool持出，`pool_screen01`为分配筛查，`ncu_compact01`及`nsys_descent0/1`为独立诊断。正式共享入口为[生产carry探针](../../test/build/native/build_ntt_probe.ps1)（`-Target ntt_carry_production`）及[主机所有权夹具](../../test/build/native/build_stage2_pinned_reserve_fixture.ps1)。
 
 ### 代码入口与待办
 

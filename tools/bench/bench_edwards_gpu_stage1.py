@@ -27,6 +27,16 @@ ROOT = Path(__file__).resolve().parents[2]
 
 from test_edwards_gpu_pipeline import curve, checksum, mont
 
+# Keep the collector and its test imports together in new evidence snapshots.
+EDWARDS_STAGE1_TOOLS = (
+    'tools/bench/bench_edwards_gpu_stage1.py',
+    'test/stage1/test_edwards_gpu_pipeline.py',
+    'test/stage1/stage1_worker.py',
+    'test/stage1/stage1_checkpoint_decode.py',
+    'test/support/stage_cli.py',
+    'tools/stat/suyama_mont_ref.py',
+)
+
 
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -113,8 +123,8 @@ def main():
     for dll in exe.parent.glob('*.dll'): shutil.copy2(dll, frozen/dll.name)
     exe = frozen/exe.name
     with zipfile.ZipFile(out/'tools.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
-        for path in [Path(__file__).resolve(), ROOT/'test/stage1/test_edwards_gpu_pipeline.py', ROOT/'tools/stat/suyama_mont_ref.py']:
-            archive.write(path, path.relative_to(ROOT).as_posix())
+        for name in EDWARDS_STAGE1_TOOLS:
+            archive.write(ROOT/name, name)
     tracked = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard', 'src', 'kernels', 'include', 'config', 'CMakeLists.txt', 'tools/build'], cwd=ROOT).decode().splitlines()
     tracked += [str(path.relative_to(ROOT)).replace('\\', '/') for base in ['third_party/cgbn/include', 'third_party/gmp-zen3/dist/include'] for path in (ROOT/base).rglob('*') if path.is_file()]
     tracked = sorted(set(tracked))

@@ -36,7 +36,10 @@ static void ntt_gl_reduce_configure(){}
 static int fuse_outer_max(int,int,bool &coop){coop=false;return 1;}
 static int fuse_selected_tile(int k,int requested){return std::min(k,requested);}
 static void ntt_tile_attributes(bool,int){}
+// This CPU double models a fixed policy throughout a single allocation trace.
+static bool half_inverse_requested(int){return false;}
 struct FuseCtx {
+    bool half_inverse_requested=false;
     Word n=0;int t=0,m_max=1;
     bool tables_cached=false,compact_scratch=true,coop_outer=false,warp_tail=false,arena_borrowed=false;
     Word *passF[1]{},*radF[1]{},*passI[1]{},*radI[1]{},*base=nullptr;

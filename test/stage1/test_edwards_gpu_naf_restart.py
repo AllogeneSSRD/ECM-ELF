@@ -1,13 +1,12 @@
 """Real stopped workers: saved binary/NAF modes and random sigma restore."""
 import argparse
-import ctypes
-from ctypes import wintypes
-import hashlib
-import json
-import os
 from pathlib import Path
-import subprocess
+import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'support'))
+from stage_cli import clean_env, fresh_dir, sha256 as sha
+from stage1_worker import pausable_process, worker_calls
 from test_edwards_gpu_pipeline import checkpoint, records
 
 
@@ -19,27 +18,14 @@ def main():
     p.add_argument('--toml-baseline', action='store_true', help='Use v4 TOML for the supplied baseline workers')
     p.add_argument('--device', type=int, default=1)
     p.add_argument('--output', type=Path, required=True)
-    a = p.parse_args(); old = a.baseline.resolve(); new = a.stage1.resolve(); out = a.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    sha = lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    a = p.parse_args()
+    old, new = a.baseline.resolve(), a.stage1.resolve()
+    out = fresh_dir(a.output)
     report = dict(baseline_sha256=sha(old), stage1_sha256=sha(new), tool_sha256=sha(__file__),
         oracle_sha256=sha(Path(__file__).with_name('test_edwards_gpu_pipeline.py')),
         device=a.device, checks=[], complete=False)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('ECM_', 'NTT_'))}
-    class Attributes(ctypes.Structure):
-        _fields_ = [('length', wintypes.DWORD), ('descriptor', wintypes.LPVOID), ('inherit', wintypes.BOOL)]
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.CreateEventW.argtypes = [ctypes.POINTER(Attributes), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel.CreateEventW.restype = wintypes.HANDLE
-    kernel.SetEvent.argtypes = [wintypes.HANDLE]; kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    def persist(): (out/'summary.json').write_text(json.dumps(report, indent=2)+'\n')
-    def call(name, cmd, input=None, good=True, extra=None):
-        r = subprocess.run(list(map(str, cmd)), input=input, capture_output=True,
-            env=env | (extra or {}), cwd=out, timeout=600)
-        raw = r.stdout+r.stderr; log = out/(name+'.log'); log.write_bytes(raw)
-        assert (r.returncode == 0) == good, (name, r.returncode, raw[-2000:])
-        report['checks'].append(dict(name=name, exit=r.returncode, log_sha256=sha(log))); persist()
-        print('PASS', name, flush=True); return raw.decode('utf-8', 'replace')
+    env = clean_env('ECM_', 'NTT_')
+    call, persist = worker_calls(out, env, report)
     cases=[
         ('binary_saved_mode', old, 347, 4, True, 0, 0),
         ('naf_v2', new, 347, 4, True, 8, 5),
@@ -65,33 +51,24 @@ def main():
             legacy = folder/'legacy.ini'
             legacy.write_text(base_ini + f'naf_w={window}\n')
             starter = [str(source), '-ini', str(legacy)]
-        sa = Attributes(ctypes.sizeof(Attributes), None, True)
-        event = kernel.CreateEventW(ctypes.byref(sa), True, False, None); assert event
-        with (out/(name+'_stopped.log')).open('wb') as log:
-            child_env = env | ({'ECM_EDWARDS_DBL_ALGO': str(doubling)} if doubling else {})
-            if not window:child_env['ECM_EDWARDS_STAGE1_ALGO']='binary'
-            proc = subprocess.Popen([*starter, '--stage1-stop-handle', str(event)],
-                stdout=log, stderr=subprocess.STDOUT, close_fds=False, creationflags=subprocess.CREATE_NO_WINDOW,
-                env=child_env, cwd=out)
-            try:
-                deadline = time.monotonic()+120
-                ready=False
-                while not ready and time.monotonic() < deadline:
-                    assert proc.poll() is None, ('worker finished before checkpoint', name)
-                    candidates=[v for v in list(folder.glob('*.gpu.ckpt'))+list(folder.glob('.e_s1_*.ckpt')) if '.bak' not in v.name]
-                    for candidate in candidates:
-                        try:ready=checkpoint(candidate)['done']>0
-                        except (AssertionError,ValueError,PermissionError,FileNotFoundError):continue
-                        if ready:break
-                    time.sleep(0.01)
-                assert ready
-                stop_started=time.monotonic()
-                assert kernel.SetEvent(event)
-                assert proc.wait(timeout=120) != 0
-                stop_latency=time.monotonic()-stop_started
-            finally:
-                if proc.poll() is None: proc.kill(); proc.wait()
-                kernel.CloseHandle(event)
+        child_env = env | ({'ECM_EDWARDS_DBL_ALGO': str(doubling)} if doubling else {})
+        if not window:child_env['ECM_EDWARDS_STAGE1_ALGO']='binary'
+        with pausable_process(starter, out, child_env, out / (name + '_stopped.log')) as (proc, stop):
+            deadline = time.monotonic()+120
+            ready=False
+            while not ready and time.monotonic() < deadline:
+                assert proc.poll() is None, ('worker finished before checkpoint', name)
+                candidates=[v for v in list(folder.glob('*.gpu.ckpt'))+list(folder.glob('.e_s1_*.ckpt')) if '.bak' not in v.name]
+                for candidate in candidates:
+                    try:ready=checkpoint(candidate)['done']>0
+                    except (AssertionError,ValueError,PermissionError,FileNotFoundError):continue
+                    if ready:break
+                time.sleep(0.01)
+            assert ready
+            stop_started=time.monotonic()
+            stop()
+            assert proc.wait(timeout=120) != 0
+            stop_latency=time.monotonic()-stop_started
         assert queue.read_text() == task and not finished.exists()
         primary = next(v for v in list(folder.glob('*.gpu.ckpt'))+list(folder.glob('.e_s1_*.ckpt')) if '.bak' not in v.name); frozen = out/(name+'_checkpoint.txt'); frozen.write_bytes(primary.read_bytes())
         data = checkpoint(primary)

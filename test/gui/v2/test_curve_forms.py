@@ -54,7 +54,18 @@ def main():
                 label=list(map(float,entry['label'].split(',')));inp=list(map(float,entry['input'].split(',')));action=list(map(float,entry['action'].split(',')))
                 assert label[2]<=inp[0] and inp[2]>inp[0] and inp[2]<=float(entry['right'])+1,entry
                 if action[2]:assert action[0]>=inp[2]-1 and action[2]<=float(entry['right'])+1,entry
-            pairs=[('worker','curves'),('b1','b2')] if page==2 else [('size','curves'),('b1','b2'),('divisor','target')]
+            if page==2:
+                # Bound inputs share their own row and wrap independently of the Worker form.
+                b1,b2,modes,aid=[list(map(float,f[key]['input'].split(','))) for key in ('b1','b2','b2-mode','aid')]
+                assert abs((b1[2]-b1[0])-(b2[2]-b2[0]))<=1,(b1,b2)
+                for before,after in [(b1,b2),(b2,modes)]:
+                    if after[1]<before[3]:
+                        assert abs(before[1]-after[1])<=1 and before[2]<=after[0],(before,after)
+                    else:
+                        assert columns==1,(before,after)
+                assert modes[3]<=aid[1],(modes,aid)
+                f={key:f[key] for key in ('worker','curves')}
+            pairs=[('worker','curves')] if page==2 else [('size','curves'),('b1','b2'),('divisor','target')]
             for first,second in pairs:
                 one=list(map(float,f[first]['input'].split(',')));two=list(map(float,f[second]['input'].split(',')))
                 assert (abs(one[1]-two[1])<1) if columns==2 else (two[1]>one[1]),(one,two)

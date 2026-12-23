@@ -5,10 +5,11 @@ commands, inputs, frozen build identity and every native JSON response.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
+
+from stage2_probe import clean_env, run_logged, write_json
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'tools/bench'))
@@ -199,7 +200,7 @@ def main():
         for b in sorted(coefficients):
             h = b-1
             d = 6 if h==1 else 4*h
-            env = {k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+            env = clean_env('NTT_')
             env['NTT_D_MODEL'] = '0'
             command = [str(exe),'--ini',str(ini),'--save',str(save),
                 '--carrier-exponent',str(a.carrier_exponent),'--device',str(a.device),
@@ -219,15 +220,14 @@ def main():
         for d in a.d:
             for pool,reuse,physical in ((pool,reuse,physical) for pool,reuse in ((1,0),(1,1),(0,0),(0,1)) for physical in (0,1)):
                 name = f'd{d}_pool{pool}_reuse{reuse}_physical{physical}'
-                env = {k: v for k, v in os.environ.items() if not k.startswith('NTT_')}
+                env = clean_env('NTT_')
                 env.update(NTT_D_MODEL='0', NTT_ARENA_WORKSPACE_POOL=str(pool),
                            NTT_WORKSPACE_REUSE_BQ=str(reuse),NTT_S4_WORKSPACE_BUDGET=str(physical),NTT_S4_BATCH_MB=str(a.batch_mb))
                 command = [str(exe), '--ini', str(ini), '--save', str(save),
                     '--carrier-exponent', str(a.carrier_exponent), '--device', str(a.device),
                     '--b2', '2600000000000', '--d', str(d), '--curves', '1',
                     '--arena-mb', '6300', '--owner-budget-mb', '1024','--batch-mb',str(a.batch_mb), '--plan-only']
-                proc = subprocess.run(command, env=env, capture_output=True, timeout=60)
-                (out/(name+'.log')).write_bytes(proc.stdout+proc.stderr)
+                proc = run_logged(command, out/(name+'.log'), env=env, timeout=60)
                 if proc.returncode:
                     raise ValueError(name+' failed; raw output retained')
                 candidates = [json.loads(line) for line in proc.stdout.decode('utf-8').splitlines()
@@ -315,7 +315,7 @@ def main():
         data['error'] = str(exc)
         raise
     finally:
-        (out/'checks.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
+        write_json(out/'checks.json', data)
 
 
 if __name__ == '__main__':

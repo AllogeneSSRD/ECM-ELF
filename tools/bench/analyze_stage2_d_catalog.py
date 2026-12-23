@@ -16,7 +16,7 @@ import subprocess
 import tomllib
 
 from calibrate_stage2_d import phi, shape
-from stage2_d_catalog import candidates, reference_candidates, HEADER
+from stage2_d_catalog import candidates, cuda_reference_files, reference_candidates, HEADER
 
 
 def product(text):
@@ -144,7 +144,7 @@ def main():
     generated += ['};','']
     (a.output/'catalogue_proposal.h').write_text('\n'.join(generated),encoding='utf-8')
     sources = [a.prime95_source, header, a.profile, Path(__file__),
-               Path('src/cuda/ecm_cuda_stage2.cu'),Path('src/cuda/stage2/ntt_runtime.cuh'),
+               *map(Path, cuda_reference_files()),
                Path('tools/bench/calibrate_stage2_d.py'),Path('tools/bench/stage2_d_catalog.py')]
     report=dict(semantics='offline catalogue/shape study; no GPU timings or process admission proof',
                 git_head=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),

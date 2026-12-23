@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+
+from stage2_probe import clean_env, write_json
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/bench'))
 from stage2_log import read_stage2_log
 
@@ -56,7 +58,7 @@ def main():
     report = dict(identity=identity, phase=args.phase, runs=[], complete=False,
                   formal_performance_samples=0)
     (out / 'collector.py').write_bytes(Path(__file__).read_bytes())
-    env = {k: v for k, v in os.environ.items() if not k.startswith('NTT_')}
+    env = clean_env('NTT_')
     env.update(NTT_D_MODEL='0', CUDA_LAUNCH_BLOCKING='0')
     ini = out / 'manual.ini'
     ini.write_text('device=1\n', encoding='utf-8')
@@ -71,7 +73,7 @@ def main():
                 raise ValueError('build changed')
 
     def persist():
-        (out / 'summary.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+        write_json(out / 'summary.json', report)
 
     def call(name, command, code=0, token=None):
         verify()

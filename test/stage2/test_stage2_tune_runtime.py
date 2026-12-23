@@ -2,9 +2,10 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
 import tomllib
 import sys
+
+from stage2_probe import fresh_dir, run_logged, write_json
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/bench'))
 from stage2_log import read_stage2_log
 
@@ -18,8 +19,7 @@ def main():
     p.add_argument('--device', type=int, required=True)
     p.add_argument('--output', type=Path, required=True)
     a = p.parse_args()
-    out = a.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(a.output)
     exe = a.exe.resolve()
     ini = out/'bench.ini'
     ini.write_text('verbose=false\nstage2_debug_log=false\n', encoding='utf-8')
@@ -27,8 +27,7 @@ def main():
             '--batch-mb','256','--arena-mb','6300','--owner-budget-mb','640']
 
     def run(name, args, ok=True):
-        proc = subprocess.run(base+args, cwd=ROOT, capture_output=True, text=True, errors='replace', timeout=600)
-        (out/(name+'.log')).write_text(proc.stdout+proc.stderr, encoding='utf-8')
+        proc = run_logged(base+args, out/(name+'.log'), cwd=ROOT, text=True, errors='replace', timeout=600)
         if ok and proc.returncode:
             raise RuntimeError(proc.stdout+proc.stderr)
         if not ok and not proc.returncode:
@@ -129,7 +128,7 @@ def main():
                   production_selection_verified=True, failed_publication_retains_existing=True,
                   high_width_prime_bits=11213, prime_catalogue_curves=26, effort_budget_rejection=True,
                   prime_evidence=str(evidence), paired_evidence=pair_text.split(' evidence=')[-1].strip())
-    (out/'result.json').write_text(json.dumps(result,indent=2)+'\n', encoding='utf-8')
+    write_json(out/'result.json', result)
     print(json.dumps(result))
 
 

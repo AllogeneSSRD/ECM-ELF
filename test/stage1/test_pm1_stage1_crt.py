@@ -12,7 +12,7 @@ from pathlib import Path
 
 from test_pm1_stage1_extend import prime_file
 from test_pm1_stage1_queue import prime95_name, saved_residue
-from test_stage1_ntt_task_batches import pausable_process
+from stage1_worker import pausable_process
 
 
 def setup(root, name, device, p, b1, backend, length=0, graph=4, interval=600):

@@ -1,9 +1,4 @@
 """Exercise NTT Stage1 handoff and CPU Stage2 range ownership."""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
-
-
 import argparse
 from contextlib import contextmanager
 import csv
@@ -11,10 +6,13 @@ import ctypes
 import json
 import os
 import subprocess
+import sys
 import time
-from stage2_journal import decode
+from pathlib import Path
 
-from test_stage1_ntt_task_batches import pausable_process
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
+from stage1_worker import pausable_process
+from stage2_journal import decode
 
 
 @contextmanager

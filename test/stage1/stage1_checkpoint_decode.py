@@ -128,3 +128,18 @@ def ntt_inflight(path):
     indices = range(completed, completed + curves)
     sigmas = [random_sigma(first, i) if magic == b"NTT-TASK-3" else first + i for i in indices]
     return sigmas, payload[start:start + size]
+
+
+def checkpoint_cursor(path):
+    import struct
+    # The task checkpoint embeds the production Edwards NAF payload unchanged.
+    try:
+        _, data = ntt_inflight(path)
+    except (OSError, AssertionError, ValueError, struct.error):
+        return 0
+    marker = b"ECMNTTE1"
+    start = data.find(marker)
+    if start < 0 or len(data) < start + len(marker) + 12:
+        return 0
+    length, window, cursor = struct.unpack_from("<III", data, start + len(marker))
+    return cursor if window == 6 and 0 < cursor < length else 0

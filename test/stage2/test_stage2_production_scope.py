@@ -6,6 +6,8 @@ workers create no child process; no save, ini or work queue is changed.
 import argparse,hashlib,json,os,re,subprocess,time
 from pathlib import Path
 
+from stage2_probe import clean_env, read_log
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -27,7 +29,7 @@ def main():
     save_bytes=save.read_bytes();save_sha=hashlib.sha256(save_bytes).hexdigest()
     line=save_bytes.split(b'\n',1)[0];fingerprint=14695981039346656037
     for byte in line:fingerprint=((fingerprint^byte)*1099511628211)&((1<<64)-1)
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+    env=clean_env('NTT_')
     env.update(NTT_ARENA_CAP_KB='6451200',NTT_NO_PROGRESS='1',NTT_BABY_DEVICE=str(a.baby_device))
     env['NTT_POINT_MERSENNE']='1' if a.point_fold_model else '0'
     if a.shift_scale is not None:env['NTT_GL_SHIFT_SCALE']=str(a.shift_scale)
@@ -62,14 +64,14 @@ def main():
                 child=subprocess.Popen(cmd,env=ee,stdout=output,stderr=subprocess.STDOUT)
                 try:
                     while time.monotonic()-started<30:
-                        text=log.read_text(encoding='utf-8',errors='replace')
+                        text=read_log(log)
                         observed=re.search(r'd_model: requested=(\d+) enabled=(\d+) version=(\S+).*gl_short=(\d+)',text)
                         if observed or child.poll() is not None:break
                         time.sleep(.05)
                 finally:
                     if child.poll() is None:child.terminate()
                     child.wait(timeout=10)
-            text=log.read_text(encoding='utf-8',errors='replace')
+            text=read_log(log)
             checks={'decision':bool(observed) and observed.group(1,2,3)==('1',str(enabled),version),
                     'reducer':bool(observed) and observed[4]==str(flag),
                     'no_completed_curve':'stage2_full_wall:' not in text,

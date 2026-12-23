@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tomllib
 
+from stage2_probe import fresh_dir, run_logged, write_json
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'tools/bench'))
 from stage2_d_catalog import candidates
@@ -19,8 +21,7 @@ def main():
     p.add_argument('--vcvars', type=Path, default=Path(
         r'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat'))
     a = p.parse_args()
-    out = a.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(a.output)
     gmp = ROOT/'third_party/gmp-zen3/dist'
     exe = out/'fixture.exe'
     cmd = out/'compile.cmd'
@@ -28,8 +29,7 @@ def main():
         'cl /nologo /std:c++17 /EHsc /O2 /utf-8 /I"'+str(gmp/'include')+'" "'+
         str(ROOT/'test/stage2/stage2_tune_ecm_fixture.cpp')+'" /Fe:"'+str(exe)+'" /Fo:"'+
         str(out/'fixture.obj')+'" /link /LIBPATH:"'+str(gmp/'lib')+'" gmp.lib\n', encoding='utf-8')
-    proc = subprocess.run(['cmd', '/c', str(cmd)], capture_output=True, text=True, errors='replace', timeout=60)
-    (out/'compile.log').write_text(proc.stdout+proc.stderr, encoding='utf-8')
+    proc = run_logged(['cmd', '/c', str(cmd)], out/'compile.log', text=True, errors='replace', timeout=60)
     if proc.returncode:
         raise RuntimeError(proc.stdout+proc.stderr)
     for dll in (gmp/'bin').glob('*.dll'):
@@ -163,7 +163,7 @@ failed = 0
     assert subprocess.check_output([str(exe),'--load',str(legacy)], text=True).strip() == '1'
     result = dict(prime_point_oracles=len(primes), prime_certificates=len(primes), effort_levels=10, rejected_profiles=len(mutations)+2,
                   device_policy_mismatch_checks=3, native_toml_roundtrip=True)
-    (out/'result.json').write_text(json.dumps(result,indent=2)+'\n', encoding='utf-8')
+    write_json(out/'result.json', result)
     print(json.dumps(result))
 
 

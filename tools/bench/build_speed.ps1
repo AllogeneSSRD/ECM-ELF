@@ -15,7 +15,7 @@ $vcvars = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Bu
 $gmp = "D:\code\vcpkg\installed\x64-windows"
 $exe = Join-Path $root "tools\bench\_speed_$Tag.exe"
 
-$cline = "cl /nologo $Flags /EHsc /utf-8 /I `"$gmp\include`" /I `"$root\src\cpu`" `"$root\tools\bench\ecm_edwards_speed.cpp`" `"$root\src\cpu\ecm_edwards_cpu.cpp`" /Fe:`"$exe`" /link `"$gmp\lib\gmp.lib`""
+$cline = "cl /nologo $Flags /EHsc /utf-8 /I `"$gmp\include`" /I `"$root\src\cpu`" `"$root\tools\bench\ecm_edwards_speed.cpp`" `"$root\src\cpu\stage1\edwards\ecm_edwards_cpu.cpp`" /Fe:`"$exe`" /link `"$gmp\lib\gmp.lib`""
 
 $build = @"
 @echo off

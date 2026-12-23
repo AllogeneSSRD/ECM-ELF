@@ -5,17 +5,17 @@ Stage2 is compared with direct ordinary-integer products at every monic leaf.
 These are correctness runs; process elapsed times are not performance samples.
 """
 import argparse
-import ctypes
-from ctypes import wintypes
-import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import re
 import struct
-import subprocess
+import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'support'))
+from stage_cli import clean_env, fresh_dir, sha256 as sha
+from stage1_worker import pausable_process, worker_calls
 from test_edwards_gpu_pipeline import ROOT, checksum, curve, values, checkpoint
 
 
@@ -67,10 +67,9 @@ def main():
     p.add_argument('--stage2', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--device', type=int, default=1)
-    a = p.parse_args(); out = a.output.resolve(); s1 = a.stage1.resolve(); s2 = a.stage2.resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    if any(out.iterdir()): raise ValueError('use a fresh evidence directory')
-    sha = lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    a = p.parse_args()
+    s1, s2 = a.stage1.resolve(), a.stage2.resolve()
+    out = fresh_dir(a.output, allow_empty=True)
     frozen_source = ROOT/'tools/p95feeder/ecm_edwards_save_test.cpp'
     fixture_source = frozen_source.read_text(encoding='utf-8-sig')
     historical = {name: int(re.search(r'mpz_set_str\('+name+r', "(\d+)"', fixture_source)[1]) for name in ('Qx', 'Qz')}
@@ -79,20 +78,12 @@ def main():
                   device=a.device, checks=[], arithmetic=[], complete=False, formal_performance_samples=0)
     (out/'collector.py').write_bytes(Path(__file__).read_bytes())
     (out/'prime95_frozen_source.cpp').write_bytes(frozen_source.read_bytes())
-    env = {k: v for k, v in os.environ.items() if not k.startswith('NTT_')}
+    env = clean_env('NTT_')
     env.update(NTT_NO_PROGRESS='1', NTT_S4_DESCENT_CHECK='1', NTT_GIANT_SEED_CHECK='1', NTT_GFINV_SEG_CHECK='1')
-    def persist(): (out/'summary.json').write_text(json.dumps(report, indent=2)+'\n')
     def verify():
         assert sha(s1) == report['identity']['stage1'] and sha(s2) == report['identity']['stage2']
         assert sha(__file__) == report['identity']['test']
-    def call(name, command, input=None):
-        verify()
-        r = subprocess.run([str(x) for x in command], input=input, env=env, capture_output=True, cwd=out, timeout=1200)
-        raw = r.stdout+r.stderr; log = out/(name+'.log'); log.write_bytes(raw)
-        assert r.returncode == 0, (name, r.returncode, raw[-2000:])
-        verify(); report['checks'].append(dict(name=name, exit=r.returncode, log_sha256=sha(log)))
-        persist(); print('PASS', name, flush=True)
-        return raw.decode('utf-8', 'replace')
+    call, persist = worker_calls(out, env, report, timeout=1200, verify=verify)
     def gpu(name, bits, b1, sigma=20260922):
         save = out/(name+'.save')
         call(name, [s1, '--curve', 'ed', '--target', 'gpu', '-d', a.device, '-sigma', sigma,
@@ -145,31 +136,18 @@ def main():
         if bits == 347: stage2('stage2_'+name, save, got)
     # An unfixed task generates fresh random sigmas on startup; disk restore must
     # adopt the original sigmas before any further curve arithmetic.
-    class SecurityAttributes(ctypes.Structure):
-        _fields_ = [('length', wintypes.DWORD), ('descriptor', wintypes.LPVOID), ('inherit', wintypes.BOOL)]
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.CreateEventW.argtypes = [ctypes.POINTER(SecurityAttributes), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel.CreateEventW.restype = wintypes.HANDLE
-    kernel.SetEvent.argtypes = [wintypes.HANDLE]; kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    sa = SecurityAttributes(ctypes.sizeof(SecurityAttributes), None, True)
-    event = kernel.CreateEventW(ctypes.byref(sa), True, False, None); assert event
     restart = out/'random_restart'; restart.mkdir()
     queue = restart/'worktodo.txt'; finished = restart/'finished.txt'; ini = restart/'ecm.toml'
     task = 'ECM2=1,2,521,-1,1000000,0,2\n'; queue.write_text(task)
     ini.write_text(f'curve=ed\ntarget=gpu\ndevice={a.device}\nckpt_seconds=0.05\nworktodo={queue}\nfinished={finished}\ntmp_dir={restart}\nlog_file=\n')
-    with (out/'random_stopped.log').open('wb') as log:
-        proc = subprocess.Popen([str(s1), '-ini', str(ini), '--stage1-stop-handle', str(event)], env=env, cwd=out,
-                                stdout=log, stderr=subprocess.STDOUT, close_fds=False, creationflags=subprocess.CREATE_NO_WINDOW)
-        try:
-            deadline = time.monotonic()+120
-            while not list(restart.glob('*.gpu.ckpt')) and time.monotonic() < deadline:
-                assert proc.poll() is None, 'random worker exited before checkpoint'
-                time.sleep(0.01)
-            assert list(restart.glob('*.gpu.ckpt')) and kernel.SetEvent(event)
-            assert proc.wait(timeout=120) != 0
-        finally:
-            if proc.poll() is None: proc.kill(); proc.wait()
-            kernel.CloseHandle(event)
+    with pausable_process([s1, '-ini', ini], out, env, out / 'random_stopped.log') as (proc, stop):
+        deadline = time.monotonic()+120
+        while not list(restart.glob('*.gpu.ckpt')) and time.monotonic() < deadline:
+            assert proc.poll() is None, 'random worker exited before checkpoint'
+            time.sleep(0.01)
+        assert list(restart.glob('*.gpu.ckpt'))
+        stop()
+        assert proc.wait(timeout=120) != 0
     assert queue.read_text() == task and not finished.exists()
     raw = next(restart.glob('*.gpu.ckpt')).read_bytes(); (out/'random_frozen_checkpoint.txt').write_bytes(raw)
     body, tail = raw.rsplit(b'CHECKSUM ', 1); h = 14695981039346656037

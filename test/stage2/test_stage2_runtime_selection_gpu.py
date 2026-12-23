@@ -9,10 +9,11 @@ import json
 import os
 from pathlib import Path
 import sys
+
+from stage2_probe import run_logged, write_json
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"tools/ecm_report"))
 from result_format import normalize_result
 import re
-import subprocess
 import sys
 import tomllib
 
@@ -51,8 +52,7 @@ def main():
     identities={str(exe):sha(exe),str(a.save.resolve()):sha(a.save)}
     def call(name,args):
         command=common+args;(out/(name+'.command.json')).write_text(json.dumps(command,indent=2),encoding='utf-8')
-        r=subprocess.run(command,cwd=out,env=env,capture_output=True,text=True,errors='replace',timeout=600)
-        (out/(name+'.log')).write_text(r.stdout+r.stderr,encoding='utf-8')
+        r=run_logged(command, out/(name+'.log'), cwd=out, env=env, text=True, errors='replace', timeout=600)
         assert not r.returncode,(name,r.stdout,r.stderr)
         return r.stdout
     results=out/'internal.jsonl'
@@ -67,7 +67,7 @@ def main():
     assert sorted(counts.values())==[2,a.sample_limit],counts
     assert len(runtime)==2 and sum(s['repeats'] for s in runtime)==a.sample_limit+2
     assert all(s['verified']==1 and s['stddev_seconds']>0 for s in runtime)
-    version=re.search(r'inline constexpr char version\[\] = "([^"]+)"', (ROOT/'src/core/ecm_program_version.h').read_text())[1]
+    version=re.search(r'inline constexpr char version\[\] = "([^"]+)"', (ROOT/'include/ecm/platform/program_version.h').read_text())[1]
     assert all(s.get('program_version')==version and s.get('updated_at') for s in runtime)
     assert all('program_version' not in c for c in tomllib.loads(profile.read_text(encoding='utf-8'))['condition'].values())
     assert all(not r['tune_plan']['runtime_probe'] for r in rows[4:])
@@ -107,5 +107,5 @@ def main():
         profile_unchanged_when_disabled=True,read_only_statistics=True,auto_b2_plan=bool(a.mont_save),
         explicit_locks=True,factor_excluded=bool(a.factor_save),
         timing_scope='functional integration only; no performance claim')
-    (out/'result.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8');print(json.dumps(report))
+    write_json(out/'result.json', report);print(json.dumps(report))
 if __name__=='__main__':main()

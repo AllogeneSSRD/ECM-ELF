@@ -16,7 +16,7 @@ import tempfile
 import time
 import zlib
 
-from test_stage1_ntt_task_batches import pausable_process
+from stage1_worker import pausable_process
 
 
 ECM_PROGRESS = re.compile(rb"pm1_stage1_progress: iter=(\d+)/(\d+) .*iter_per_s=([\d.]+)")

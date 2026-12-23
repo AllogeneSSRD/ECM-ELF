@@ -5,21 +5,24 @@ the full 48*lcm scalar with an x-only ladder. Stage2 checks every monic leaf
 against direct integer products, independently of the CUDA polynomial trees.
 """
 import argparse
-import ctypes
-from ctypes import wintypes
-import hashlib
 import importlib.util
 import json
 import math
-import os
 from pathlib import Path
 import re
-import subprocess
 import struct
+import sys
 import time
-from stage1_checkpoint_decode import batch as checkpoint_batch
 
 ROOT = Path(__file__).resolve().parents[2]
+# Benchmarks can load the oracle directly using spec_from_file_location.
+if str(ROOT / 'test/stage1') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'test/stage1'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'support'))
+from stage_cli import clean_env, fresh_dir, sha256 as sha
+from stage1_worker import pausable_process, worker_calls
+from stage1_checkpoint_decode import batch as checkpoint_batch
+
 spec = importlib.util.spec_from_file_location('mont_reference', ROOT/'tools/stat/suyama_mont_ref.py')
 mont = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mont)
@@ -193,25 +196,15 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--device', type=int, default=1)
     args = p.parse_args()
-    s1, s2, out = args.stage1.resolve(), args.stage2.resolve(), args.output.resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    if any(out.iterdir()): raise ValueError('use a fresh evidence directory')
-    env = {k: v for k, v in os.environ.items() if not k.startswith('NTT_')}
+    s1, s2 = args.stage1.resolve(), args.stage2.resolve()
+    out = fresh_dir(args.output, allow_empty=True)
+    env = clean_env('NTT_')
     env.update(NTT_NO_PROGRESS='1', NTT_S4_DESCENT_CHECK='1', NTT_GIANT_SEED_CHECK='1',
                NTT_GFINV_SEG_CHECK='1', NTT_SCALED_ROOT_CHECK='1', NTT_SCALED_CHECK='1',
                NTT_TARGET_LEAF_HASH='1')
-    sha = lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
     report = dict(identity={'stage1': sha(s1), 'stage2': sha(s2), 'test': sha(__file__)},
                   device=args.device, checks=[], complete=False, formal_performance_samples=0)
-    def persist(): (out/'summary.json').write_text(json.dumps(report, indent=2)+'\n')
-    def call(name, command, input=None, good=True, extra_env=None):
-        proc = subprocess.run([str(v) for v in command], input=input, capture_output=True,
-                              env=env | (extra_env or {}), timeout=600, cwd=out)
-        raw = proc.stdout+proc.stderr; (out/(name+'.log')).write_bytes(raw)
-        assert (proc.returncode == 0) == good, (name, proc.returncode, raw[-2000:])
-        report['checks'].append(dict(name=name, exit=proc.returncode, log_sha256=sha(out/(name+'.log'))))
-        persist(); print('PASS', name, flush=True)
-        return raw.decode('utf-8', 'replace')
+    call, persist = worker_calls(out, env, report)
     def worker(name, n, b1=1000, count=4, sigma=20260922, tmp=None, extra=None):
         save = out/(name+'.save'); scratch = tmp or out/(name+'_scratch')
         text = call(name, [s1, '--curve', 'ed', '--target', 'gpu', '-d', args.device,
@@ -292,37 +285,22 @@ def main():
         bad = out/('bad_'+name+'.save'); bad.write_text(original.replace(old, new, 1))
         call('reject_'+name, [s2, '--ini', ini, '--save', bad, '--b2', 13230, '--dry-run'], good=False)
     # Real process stop + disk restoration, including a corrupt-primary fallback.
-    class SecurityAttributes(ctypes.Structure):
-        _fields_ = [('length', wintypes.DWORD), ('descriptor', wintypes.LPVOID), ('inherit', wintypes.BOOL)]
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.CreateEventW.argtypes = [ctypes.POINTER(SecurityAttributes), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel.CreateEventW.restype = wintypes.HANDLE
-    kernel.SetEvent.argtypes = [wintypes.HANDLE]; kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    sa = SecurityAttributes(ctypes.sizeof(SecurityAttributes), None, True)
-    event = kernel.CreateEventW(ctypes.byref(sa), True, False, None); assert event
     restart = out/'restart'; restart.mkdir()
     queue = restart/'worktodo.txt'; finished = restart/'finished.txt'
     task = 'ECM2=1,2,347,-1,100000,0,4,20260922\n'
     queue.write_text(task); ini1 = restart/'ecm.toml'
     ini1.write_text(f'curve=ed\ntarget=gpu\ndevice={args.device}\nckpt_seconds=0.001\nckpt_backups=2\nworktodo={queue}\nfinished={finished}\ntmp_dir={restart}\nlog_file=\n')
-    with (out/'stopped_worker.log').open('wb') as log:
-        proc = subprocess.Popen([str(s1), '-ini', str(ini1), '--stage1-stop-handle', str(event)],
-                                stdout=log, stderr=subprocess.STDOUT, close_fds=False,
-                                creationflags=subprocess.CREATE_NO_WINDOW, env=env, cwd=out)
-        try:
-            deadline = time.monotonic()+90
-            while time.monotonic() < deadline:
-                assert proc.poll() is None, 'worker exited before checkpoint'
-                primary=[v for v in restart.glob('.e_s1_*.ckpt') if '.bak' not in v.name]
-                try:
-                    if primary and checkpoint_batch(primary[0])[1][0][1]:break
-                except (PermissionError,FileNotFoundError):pass
-                time.sleep(0.05)
-            assert kernel.SetEvent(event)
-            assert proc.wait(timeout=120) != 0
-        finally:
-            if proc.poll() is None: proc.kill(); proc.wait()
-            kernel.CloseHandle(event)
+    with pausable_process([s1, '-ini', ini1], out, env, out / 'stopped_worker.log') as (proc, stop):
+        deadline = time.monotonic()+90
+        while time.monotonic() < deadline:
+            assert proc.poll() is None, 'worker exited before checkpoint'
+            primary=[v for v in restart.glob('.e_s1_*.ckpt') if '.bak' not in v.name]
+            try:
+                if primary and checkpoint_batch(primary[0])[1][0][1]:break
+            except (PermissionError,FileNotFoundError):pass
+            time.sleep(0.05)
+        stop()
+        assert proc.wait(timeout=120) != 0
     assert queue.read_text() == task and (not finished.exists() or not finished.read_text().strip())
     checkpoints = [v for v in restart.glob('.e_s1_*.ckpt') if '.bak' not in v.name]; assert len(checkpoints) == 1
     primary = checkpoints[0]; backup = primary.with_name(primary.stem+'.bak'+primary.suffix)

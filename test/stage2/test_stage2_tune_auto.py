@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import tomllib
 import sys
+
+from stage2_probe import run_logged, write_json
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/bench'))
 from stage2_tune_route_cost import MODEL, annotate
 
@@ -46,9 +48,8 @@ def main():
         return path
     base=write('linear')
     def invoke(name,path=base,t1=3,lo=0,hi=0,ratio=1,success=True):
-        proc=subprocess.run([str(args.fixture.resolve()),'--auto',str(path),str(t1),str(lo),str(hi),str(ratio)],
-                            capture_output=True,text=True,errors='replace',timeout=30)
-        (out/(name+'.log')).write_text(proc.stdout+proc.stderr,encoding='utf-8')
+        proc=run_logged([str(args.fixture.resolve()),'--auto',str(path),str(t1),str(lo),str(hi),str(ratio)], out/(name+'.log'),
+            text=True, errors='replace', timeout=30)
         assert (proc.returncode==0)==success,(name,proc.stdout,proc.stderr)
         counts['accepted' if success else 'rejected']+=1
         return json.loads(proc.stdout) if success else None
@@ -106,7 +107,7 @@ def main():
     report=dict(counts,independent_benefit=True,dense_reference_score_ratio=middle['score']/best_dense,
                 stage1_and_ratio_change_selection=True,no_extrapolation=True,old_profile_exact_only=True,
                 unseen_midpoint_keeps_eligible_grid=True)
-    (out/'result.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+    write_json(out/'result.json', report)
     print(json.dumps(report))
 
 

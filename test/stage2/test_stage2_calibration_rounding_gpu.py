@@ -4,18 +4,17 @@ All runs use a frozen save and fresh profiles; plan-only never consumes a queue.
 --expect-bug retains a before-fix reproduction, including passing controls.
 """
 import argparse
-import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/bench'))
-from bench_stage2_version import check_gpu_processes,write
+from stage2_probe import (allowed_processes, copy_worker, fresh_dir, read_log, run_monitored,
+                          sha256 as sha, worker_environment)
+from bench_stage2_version import write
 from bench_stage2_runtime_matrix import completed_records
 from gpu_telemetry import TelemetryRecorder
 from result_format import normalize_result
@@ -37,22 +36,13 @@ def main():
         if not source.is_file():raise FileNotFoundError(source)
     b1=re.search(r'\bB1\s*=\s*(\d+)',a.save.read_text(encoding='utf-8-sig'))
     if not b1 or int(b1[1])!=20:p.error('--save must be a no-factor cost probe with B1=20')
-    out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
-    binary=out/'bin';binary.mkdir();(binary/'.gitignore').write_text('*\n')
-    for name in (a.stage2.name,'gmp-10.dll'):
-        source=a.stage2.resolve().parent/name
-        if source.exists():shutil.copy2(source,binary/name)
-    exe=binary/a.stage2.name;saved=out/'point.save';shutil.copy2(a.save,saved)
-    sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
+    out=fresh_dir(a.output)
+    exe = copy_worker(a.stage2, out/'bin', required=('gmp-10.dll',))
+    saved=out/'point.save';shutil.copy2(a.save,saved)
     original_save=sha(a.save);identity=sha(exe)
-    env={k:v for k,v in os.environ.items() if not k.startswith(('NTT_','ECM_')) and k not in ('CUDA_VISIBLE_DEVICES','CUDA_LAUNCH_BLOCKING')}
+    env=worker_environment()
     env['NTT_NO_PROGRESS']='1'
-    processes=subprocess.check_output(['nvidia-smi','--query-compute-apps=gpu_uuid,pid,process_name','--format=csv,noheader'],text=True)
-    allowed=[]
-    for pid in a.allow_gpu_pid:
-        names={line.split(',',2)[2].strip() for line in processes.splitlines() if line.split(',')[1].strip()==str(pid)}
-        if len(names)!=1 or not Path(next(iter(names))).is_absolute():raise ValueError('Cannot bind allowed process')
-        allowed.append(dict(pid=pid,process_name=next(iter(names))))
+    allowed = allowed_processes(a.allow_gpu_pid)
     report=dict(complete=False,expect_bug=a.expect_bug,exe_sha256=identity,save_sha256=original_save,cases=[],failures=[])
     write(out/'summary.json',report);shutil.copy2(__file__,out/'test_snapshot.py')
     telemetry=TelemetryRecorder(a.device,out/'telemetry.jsonl',interval=.2)
@@ -81,11 +71,9 @@ def main():
                     '--submission',str(directory/'result.txt'),'--log',str(directory/'engine.log')]
             if name.startswith('relocation_'):command+=['--relocation','1']
             write(directory/'command.json',command)
-            check_gpu_processes(telemetry.monitor,out,directory/'before.json',allowed=allowed)
-            with (directory/'console.log').open('wb') as log:
-                result=subprocess.run(command,cwd=directory,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=120)
-            check_gpu_processes(telemetry.monitor,out,directory/'after.json',allowed=allowed)
-            console=(directory/'console.log').read_text(encoding='utf-8')
+            result = run_monitored(command, directory, env=env, timeout=120,
+                                   monitor=telemetry.monitor, allowed=allowed)
+            console = read_log(directory / 'console.log', errors='strict')
             rejected=name in ('formal_rejected','relocation_conflict')
             fails=a.expect_bug and rounding and calibration and not formal
             assert (result.returncode!=0)==(fails or rejected),console
@@ -110,7 +98,7 @@ def main():
                     normal=normalize_result(records[0])
                     assert records[0]['status']=='NF' and not normal['factors'] and not normal['bad_factors']
                     assert normal['B2']==int(bounds[-1][1]) and normal['B1']==20
-                    trace=(directory/'engine.log').read_text(encoding='utf-8')
+                    trace = read_log(directory / 'engine.log', errors='strict')
                     assert 'gmp_check_bad=0' in trace and 'gmp_selftest_bad=0' in trace
             receipts=[]
             for path in directory.glob('data/experiments/**/measure*_[0-9].jsonl'):

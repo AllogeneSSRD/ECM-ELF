@@ -50,7 +50,7 @@
 
 ## NTT 组件事件
 
-- `test_stage2_ntt_memory.py`：CPU allocator/密集请求回归，legacy 总量接口。
+- `test_stage2_allocation_events.py --case ntt --output <新目录>` 在 CPU 上核对分配器、密集请求回归和旧版总量接口。
 - `test_stage2_ntt_events.py --output <new-dir>`：从生产 fuse/arena 提取分配语句，CUDA 分配替换为 CPU opaque ledger，核对逐项 site/顺序/字节/live；需要 MSVC C++17，不调用 GPU。
 - `verify_stage2_ntt_events.py`：独立整数事件程序核对原生 plan JSON，供 workspace runner 使用。
 
@@ -92,7 +92,8 @@ NTT JSON version2 提供 exact_allocation_events、fuse_layouts、物理分配/�
 
 ## S4 与 giant
 
-- `test_stage2_s4_memory.py`：raw/output/pack/reducer/selftest/tree metadata CPU事件核对；错误自检窗口模型应拒绝。
+- `test_stage2_allocation_events.py --case s4 --output <新目录>` 在 CPU 上核对 raw、output、pack、reducer、selftest 和 tree metadata 的分配事件，要求拒绝错误的自检窗口模型。
+- `test_stage2_allocation_events.py --case giant --output <新目录>` 在 CPU 上核对分配和释放事件。仅此场景支持重复指定 `--ledger-matrix <已完成的台账矩阵>` 及使用 `--regression-source <修复前的源码>` 验证旧计数错误。
 - `test_stage2_s4_program.py`：真实 descriptor、请求路由和树租约；可选 `--exe`、`--fixtures`、`--large-save`、`--large-reference` 执行原生门禁。
 - giant 模型通过原生 `giant_memory` 输出核对保留 seed、满/尾 chunk、单位/驻留路线和 compact products；相关 runner 以实际参数帮助为准。
 

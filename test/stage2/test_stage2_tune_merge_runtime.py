@@ -3,9 +3,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import subprocess
 import tomllib
 import sys
+
+from stage2_probe import fresh_dir, run_logged, write_json
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/bench'))
@@ -20,8 +21,7 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--ntt-profile',type=Path,action='append',default=[])
     a = p.parse_args()
-    out = a.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(a.output)
     sources = [a.exe.resolve(), a.profile_a.resolve(), a.profile_b.resolve(),*[p.resolve() for p in a.ntt_profile]]
     sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     identities = {str(path): sha(path) for path in sources}
@@ -32,9 +32,7 @@ def main():
     common = [str(a.exe.resolve()), '--ini', str(ini), '--device', '9999']
 
     def run(name, options, success=True):
-        result = subprocess.run(common+options, capture_output=True, text=True,
-                                errors='replace', timeout=60)
-        (out/(name+'.log')).write_text(result.stdout+result.stderr, encoding='utf-8')
+        result = run_logged(common+options, out/(name+'.log'), text=True, errors='replace', timeout=60)
         assert (result.returncode == 0) == success, (name, result.stdout, result.stderr)
 
     command = ['--tune', 'ecm', '--tune-merge', str(a.profile_a.resolve()),
@@ -103,7 +101,7 @@ def main():
               'source_files_unchanged': True, 'no_cuda_device_required': True,
               'ini_configured_profile_can_be_refreshed': True, 'rejected_invocations': 7}
     report.update(component_checks=component_checks,embedded_ntt_shapes=ntt_shapes)
-    (out/'result.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
+    write_json(out/'result.json', report)
     print(json.dumps(report))
 
 

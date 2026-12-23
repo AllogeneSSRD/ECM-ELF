@@ -60,7 +60,7 @@ B2凑整可与运行时D、baby／giant后端及有限链长搜索共同使用�
 
 功能回归使用RTX4060 Laptop／GPU1顺序执行。8440-bit输入的8条曲线在请求B2=26000000、D6006、实际B2=51879828下，依次完成两次baby标量参考、两次coop32及两次32链对照，并继续复用；关闭学习后性能文件保持不变。M127的两个worker各10条曲线分别读写独立相对路径，第二个worker不改写第一个文件；D180180／实际B2=28021233240和D219450／实际B2=28440281100均得到真实观察，全部覆盖请求27015978990，结果NF、GMP零错。此为联动和文件路由验证，不是双GPU性能比较或全位宽矩阵。
 
-纯CPU重放冻结的生产条件，确认请求B2=550000000000可匹配D746130／实际B2=567296069340并恢复已有6次观察；跨GPU只规划对照不把另一设备的记录冒充本卡均值。关闭凑整的新旧完整曲线对照具有相同NTT分布、归约数量和G根摘要。证据根`data/experiments/stage2_rounded_runtime_20261101/`，复现入口为`test/stage2/test_stage2_rounded_runtime_gpu.py`及`test_stage2_runtime_tune.py --fixture bounds`；代码入口为`planning/runtime_bounds.h`和`planning.cpp::portable_runtime_candidate_admit/portable_runtime_select`。
+纯CPU重放冻结的生产条件，确认请求B2=550000000000可匹配D746130／实际B2=567296069340并恢复已有6次观察；跨GPU只规划对照不把另一设备的记录冒充本卡均值。关闭凑整的新旧完整曲线对照具有相同NTT分布、归约数量和G根摘要。证据根`data/experiments/stage2_rounded_runtime_20261101/`，复现入口为`test/stage2/test_stage2_rounded_runtime_gpu.py`及`test_stage2_host_fixtures.py --fixture bounds`；代码入口为`planning/runtime_bounds.h`和`planning.cpp::portable_runtime_candidate_admit/portable_runtime_select`。
 
 ## 协作点后端选型
 
@@ -318,7 +318,7 @@ M₂ = (n−1)s₁² + (m−1)s₂² + (μ₂−μ₁)²·nm/(n+m)，s = √[M�
 
 生产 JSONL 的 `tune_observation` 可由[导入工具](../../tools/bench/import_stage2_benchmark_tune.py)的 `--runtime-results FILE --runtime-samples 10` 恢复，再经原生 `--tune-merge` 汇集。重复导入同一观察不增加计数，导入保留上限内的独立较慢样本。原始曲线、日志和失败证据放在忽略目录，TOML 保存合并统计、显存要求及必要组件均值。
 
-实现入口为[planning.cpp](../../src/application/stage2/gpu_planning.cpp)的`portable_runtime_select/prepare_runtime_tune/complete_runtime_tune/publish_runtime_tune`，统计在[portable_model.h](../../src/common/stage2/planning/portable_model.h)的`runtime_statistics`，切换规则在[runtime_tune.h](../../src/common/stage2/planning/runtime_tune.h)的`runtime_choice`。CPU门禁、GPU生产流程及离线恢复脚本为`test/stage2/test_stage2_runtime_tune.py`、`test_stage2_runtime_selection_gpu.py`、`test_stage2_runtime_task.py`和`test_stage2_runtime_import.py`；各脚本要求新的`--output data/experiments/<目录>`。
+实现入口为[planning.cpp](../../src/application/stage2/gpu_planning.cpp)的`portable_runtime_select/prepare_runtime_tune/complete_runtime_tune/publish_runtime_tune`，统计在[portable_model.h](../../src/common/stage2/planning/portable_model.h)的`runtime_statistics`，切换规则在[runtime_tune.h](../../src/common/stage2/planning/runtime_tune.h)的`runtime_choice`。CPU门禁、GPU生产流程及离线恢复脚本为`test/stage2/test_stage2_host_fixtures.py`、`test_stage2_runtime_selection_gpu.py`、`test_stage2_runtime_task.py`和`test_stage2_runtime_import.py`；各脚本要求新的`--output data/experiments/<目录>`。
 
 固定配置的独立基准扫描应设置`tune_runtime_enabled=false`并冻结性能文件。此时仍可使用该文件已有的合格实测组；若需要完全固定D/算术，应同时显式锁定它们。检验正常运行时选型的矩阵则保留该开关，单独记录学习和候选试跑；稳定性能须核对无新试跑、文件未变化，并对相同D/P/算术重复测量。若直接报告性能文件的最佳合格均值，则须注明实际样本数和波动，明确这些观察也参与了选型，不冒充独立的选型后验证。两种口径不混合，复现方法见[运行时矩阵](../../tools/bench/README_STAGE2_VERSION.md#正常运行时选型矩阵)。
 

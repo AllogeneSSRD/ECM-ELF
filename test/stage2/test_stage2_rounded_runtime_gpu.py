@@ -4,17 +4,15 @@ The workers test uses one idle test GPU for both workers sequentially; it tests
 file routing and learning, not two-GPU performance. No production queue is used.
 """
 import argparse
-import hashlib
-import json
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tomllib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/bench'))
-from bench_stage2_version import check_gpu_processes,write
+from stage2_probe import (allowed_processes, copy_worker, fresh_dir, read_log, run_monitored,
+                          sha256 as sha, worker_environment)
+from bench_stage2_version import write
 from bench_stage2_runtime_matrix import completed_records
 from bench_stage2_n_scaling import fields
 from gpu_telemetry import TelemetryRecorder
@@ -31,22 +29,13 @@ def main():
     p.add_argument('--allow-gpu-pid',type=int,action='append',default=[])
     a=p.parse_args()
     if a.case=='default' and not a.baseline:p.error('--baseline is required for the default control')
-    out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
-    binary=out/'bin';binary.mkdir();(binary/'.gitignore').write_text('*\n')
-    for name in (a.stage2.name,'gmp-10.dll','build_manifest.json'):
-        f=a.stage2.resolve().parent/name
-        if f.exists():shutil.copy2(f,binary/name)
-    exe=binary/a.stage2.name;saved=out/'points.save';saved.write_bytes(a.save.read_bytes()*10)
-    sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
+    out=fresh_dir(a.output)
+    exe = copy_worker(a.stage2.resolve(), out/'bin', required=(), optional=('gmp-10.dll', 'build_manifest.json'))
+    saved=out/'points.save';saved.write_bytes(a.save.read_bytes()*10)
     identity=sha(exe);source_hash=sha(a.save);shutil.copy2(__file__,out/'test_snapshot.py')
-    env={k:v for k,v in os.environ.items() if not k.startswith(('NTT_','ECM_')) and k not in ('CUDA_VISIBLE_DEVICES','CUDA_LAUNCH_BLOCKING')}
+    env=worker_environment()
     env['NTT_NO_PROGRESS']='1'
-    processes=subprocess.check_output(['nvidia-smi','--query-compute-apps=gpu_uuid,pid,process_name','--format=csv,noheader'],text=True)
-    allowed=[]
-    for pid in a.allow_gpu_pid:
-        names={s.split(',',2)[2].strip() for s in processes.splitlines() if s.split(',')[1].strip()==str(pid)}
-        if len(names)!=1 or not Path(next(iter(names))).is_absolute():raise ValueError('Cannot bind allowed process')
-        allowed.append(dict(pid=pid,process_name=next(iter(names))))
+    allowed = allowed_processes(a.allow_gpu_pid)
     profile1=out/'profiles/gpu0.toml';profile2=out/'profiles/gpu1.toml';global_file=out/'profiles/global.toml'
     config=out/'ecm.toml'
     config.write_text('[stage2]\nstage2_short_calibration=false\nstage2_tune_runtime=true\n'
@@ -67,11 +56,10 @@ def main():
             '--results',str(directory/'result.jsonl'),'--submission',str(directory/'result.txt'),
             '--log',str(directory/'engine.log'),'--debug-log-file',str(directory/'debug.log'),*extra]
         write(directory/'command.json',command)
-        check_gpu_processes(telemetry.monitor,out,directory/'before.json',allowed=allowed)
-        with (directory/'console.log').open('wb') as log:
-            result=subprocess.run(command,cwd=directory,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=240)
-        check_gpu_processes(telemetry.monitor,out,directory/'after.json',allowed=allowed)
-        console=(directory/'console.log').read_text(encoding='utf-8');assert result.returncode==0,console
+        result = run_monitored(command, directory, env=env, timeout=240,
+                               monitor=telemetry.monitor, allowed=allowed)
+        console = read_log(directory / 'console.log', errors='strict')
+        assert result.returncode==0,console
         records=completed_records(directory/'result.jsonl');assert len(records)==curves
         for row in records:
             normal=normalize_result(row);engine=row['stage2-engine'];plan=engine['tune_plan']
@@ -81,7 +69,7 @@ def main():
                 assert plan['B2']==normal['B2'] and plan['requested_B2']==b2
                 assert plan['runtime_candidates'] and all(c['B2']>=b2 for c in plan['runtime_candidates'])
             else:assert normal['B2']==b2
-        trace=(directory/'engine.log').read_text(encoding='utf-8')
+        trace = read_log(directory / 'engine.log', errors='strict')
         assert 'runtime tune sample skipped' not in console and 'gmp_check_bad=0' in trace and 'gmp_selftest_bad=0' in trace
         assert not global_file.exists() and sha(a.save)==source_hash and sha(exe)==identity
         modes=[(r['stage2-engine']['baby_coop'],r['stage2-engine']['giant_chain_block']) for r in records]
@@ -111,14 +99,14 @@ def main():
                 assert any(r['stage2-engine']['tune_plan']['runtime_probe'] for r in records[2:])
                 assert any(r['stage2-engine']['tune_plan']['runtime_search'] for r in records[2:]),'D search never resumed'
         else:
-            control=out/'baseline_bin';control.mkdir();(control/'.gitignore').write_text('*\n')
-            for name in (a.baseline.name,'gmp-10.dll'):shutil.copy2(a.baseline.resolve().parent/name,control/name)
+            control = out / 'baseline_bin'
+            copy_worker(a.baseline.resolve(), control, required=('gmp-10.dll',))
             candidate_exe,candidate_identity=exe,identity
             signatures=[]
             for name in ('baseline','candidate'):
                 exe=control/a.baseline.name if name=='baseline' else candidate_exe;identity=sha(exe)
                 run(name,1,1,6006,26000000,('--tune-runtime','0','--b2-round-chain','0','--giant-chain','64'))
-                trace=(out/name/'engine.log').read_text(encoding='utf-8')
+                trace = read_log(out / name / 'engine.log', errors='strict')
                 digest=fields(trace,'real_batched_rootfold');stats=fields(trace,'s4_multiply_stats')
                 counts=[line for line in trace.splitlines() if line.startswith('ntt_length_counts:')]
                 signatures.append(([digest[k] for k in ('digest_words','digest_sum','digest_xor')],stats['coeffs_reduced'],counts))

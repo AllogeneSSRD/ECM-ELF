@@ -1,24 +1,19 @@
 """Compare sampling diagnostics with native scoped predictions, without a GPU."""
-import argparse,copy,json,math,subprocess,sys,tomllib
+import argparse
+import copy
+import json
+import math
+import subprocess
+import sys
+import tomllib
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'tools/bench'))
+
+from stage2_probe import ROOT, fresh_dir, run_logged, write_json
+
+sys.path.insert(0, str(ROOT / 'tools/bench'))
 from analyze_stage2_tune_sampling import SCOPE
+from stage2_tune_tables import write_profile
 
-def literal(value):
-    if isinstance(value,str):return json.dumps(value)
-    if isinstance(value,bool):return str(value).lower()
-    if isinstance(value,list):return '['+', '.join(map(literal,value))+']'
-    return repr(value)
-
-def write(path,data,samples):
-    tables=[('profile',data['profile']),('device',data['device']),
-        ('policy',{k:v for k,v in data['policy'].items() if k!='environment'}),
-        ('policy.environment',data['policy']['environment'])]
-    tables += [('ecm.sample_'+str(i),s) for i,s in enumerate(samples)]
-    summary=dict(data['summary'],measured=len(samples));tables += [('summary',summary)]
-    path.write_text(''.join('\n['+name+']\n'+''.join(k+' = '+literal(v)+'\n' for k,v in fields.items())
-        for name,fields in tables),encoding='utf-8')
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -26,12 +21,12 @@ def main():
     p.add_argument('--profile',type=Path,nargs='+',required=True)
     p.add_argument('--b2',type=int,nargs='+',required=True)
     p.add_argument('--output',type=Path,required=True)
-    a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
+    a = p.parse_args()
+    out = fresh_dir(a.output)
     tool=ROOT/'tools/bench/analyze_stage2_tune_sampling.py';fixture=a.fixture.resolve()
     command=[sys.executable,str(tool),'--profile',*[str(path.resolve()) for path in a.profile],
         '--b2',*map(str,a.b2),'--output',str(out/'diagnosis')]
-    proc=subprocess.run(command,capture_output=True,text=True,timeout=60)
-    (out/'diagnosis.console.log').write_text(proc.stdout+proc.stderr,encoding='utf-8')
+    proc=run_logged(command, out/'diagnosis.console.log', text=True, timeout=60)
     assert proc.returncode==0,proc.stderr
     report=json.loads((out/'diagnosis/result.json').read_text(encoding='utf-8'))
     assert report['complete'] and 'not independent' in report['scope']
@@ -40,7 +35,7 @@ def main():
         data=tomllib.loads(path.read_text(encoding='utf-8-sig'));groups={}
         for sample in data['ecm'].values():groups.setdefault(tuple(sample[k] for k in SCOPE),[]).append(sample)
         for key,samples in groups.items():
-            dest=out/f'scope_{checked}.toml';write(dest,data,samples)
+            dest=out/f'scope_{checked}.toml';write_profile(dest, data, samples)
             if first is None:first=(data,samples)
             diagnostic=next(g for g in report['groups'] if tuple(g['scope'][k] for k in SCOPE)==key
                 and g['profile_sha256']==next(x['sha256'] for x in report['profiles'] if x['path']==str(path.resolve())))
@@ -61,13 +56,12 @@ def main():
         elif name=='nonpositive_time':samples[0]['median_seconds']=0
         elif name=='duplicate_I':samples.append(copy.deepcopy(samples[0]))
         else:data['profile']['unit']='field_convolution'
-        write(dest,data,samples)
-        proc=subprocess.run([sys.executable,str(tool),'--profile',str(dest),'--output',str(out/name)],
-            capture_output=True,text=True,timeout=60)
-        (out/(name+'.console.log')).write_text(proc.stdout+proc.stderr,encoding='utf-8')
+        write_profile(dest, data, samples)
+        proc=run_logged([sys.executable,str(tool),'--profile',str(dest),'--output',str(out/name)], out/(name+'.console.log'),
+            text=True, timeout=60)
         assert proc.returncode and not (out/name/'result.json').exists(),name
         rejected+=1
     result=dict(complete=True,native_queries=checked,eligible=eligible,ineligible=checked-eligible,
         bad_profiles_rejected=rejected,exploratory_model_not_used_in_production=True)
-    (out/'result.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8');print(json.dumps(result))
+    write_json(out/'result.json', result);print(json.dumps(result))
 if __name__=='__main__':main()

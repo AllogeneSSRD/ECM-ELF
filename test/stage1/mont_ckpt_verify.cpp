@@ -20,9 +20,9 @@
  * "uninterrupted" have to agree bit for bit.
  *
  * build: tools\build_tool.bat test\stage1\mont_ckpt_verify.cpp ^
- *            src\cpu\ecm_mont_cpu.cpp src\cpu\simd_mont_curve.cpp ^
- *            src\cpu\simd_mont_ifma.cpp src\core\ecm_mont_ckpt.cpp ^
- *            src\core\ecm_stage1_exp.cpp
+ *            src\cpu\stage1\montgomery\ecm_mont_cpu.cpp src\cpu\stage1\montgomery\simd_mont_curve.cpp ^
+ *            src\cpu\arithmetic\ifma\modular_ifma.cpp src\cpu\stage1\montgomery\checkpoint.cpp ^
+ *            src\common\stage1\scalar.cpp
  * run:   build_vs18\tools\mont_ckpt_verify.exe [B1] [chunk_bits]
  * ------------------------------------------------------------------------- */
 #include <gmp.h>

@@ -1,6 +1,8 @@
 """Compare actual Stage2 queue completion and failure boundaries in isolated folders."""
 import sys
 from pathlib import Path
+
+from stage2_probe import clean_env, write_json
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/io'))
 
 import argparse,hashlib,json,os,re,subprocess
@@ -11,7 +13,7 @@ def main():
     for name in ['baseline','exe','save','output']:p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--device',type=int,default=1);a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     lines=[v for v in a.save.read_text(encoding='utf-8-sig').splitlines() if v.startswith('METHOD=')][:2];assert len(lines)==2
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')};snapshots={};checks=[]
+    env=clean_env('NTT_');snapshots={};checks=[]
     for label,exe in {'before':a.baseline.resolve(),'after':a.exe.resolve()}.items():
         snapshots[label]={}
         for case in ['complete','dry','bad_input','invalid_carrier','changed_save','publication_failure']:
@@ -28,7 +30,7 @@ def main():
             if case=='invalid_carrier':args+=['--carrier-exponent','128']
             if case=='changed_save':args+=['--curve-worker','--save',saved,'--record-index','1','--record-offset','0','--record-hash','0','--b2','40000']
             if case=='publication_failure':internal.mkdir()
-            command=list(map(str,args));(work/'command.json').write_text(json.dumps(command,indent=2)+'\n')
+            command=list(map(str,args));write_json(work/'command.json', command)
             r=subprocess.run(command,cwd=work,env=env,capture_output=True,text=True,errors='replace',timeout=120)
             log=r.stdout+r.stderr;(work/'console.log').write_text(log,encoding='utf8')
             if case=='complete':
@@ -61,5 +63,5 @@ def main():
     assert snapshots['before']==snapshots['after']
     report=dict(complete=True,checks=checks,semantic_snapshots=snapshots,performance_samples=0,
         binaries={label:hashlib.sha256(exe.read_bytes()).hexdigest() for label,exe in {'before':a.baseline,'after':a.exe}.items()})
-    (out/'result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))
+    write_json(out/'result.json', report);print(json.dumps(report))
 if __name__=='__main__':main()

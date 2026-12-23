@@ -10,7 +10,8 @@ import tempfile
 import time
 
 from test_stage1_ntt_production import edwards_checksum, ntt_executions, saved_points
-from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process, read_log
+from stage1_worker import pausable_process, read_log
+from stage1_checkpoint_decode import checkpoint_cursor
 
 
 SIGMA = 26

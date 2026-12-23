@@ -118,12 +118,125 @@ static void test_pm1_queue(const fs::path& dir) {
           get(add) == prefix+send+"\n" && get(queue) == "[Worker #2]\n",
           "replay newly published Pminus1 receipt after queue interruption");
 }
+static void test_pm1_edits(const fs::path& dir) {
+    fs::create_directories(dir);
+    const auto queue=dir/"queue", receipt=dir/"receipt", add=dir/"worktodo.add";
+    const auto finished=dir/"finished", save=dir/"save";
+    const std::string old="Pminus1=N/A,1,2,37,-1,500,1000";
+    const std::string id="0123456789abcdef0123456789abcdef";
+    const std::string other="Pminus1=1,2,41,-1,500,1000\n";
+    const std::string base="[Worker #1]\n"+other+"[Worker #2]\n";
+    put(save,"immutable fixture");
+    CompletedWorktodo intent{old,old+" # P-1 Stage1 no factor","",finished.string(),""};
+    intent.pm1_add_file=add.string();
+    intent.pm1_line=old;
+    intent.pm1_save_path=save.string();
+    intent.pm1_save_hash=ecm_io::fingerprint(get(save));
+    std::string error;
+    CompletedWorktodo actual;
+    const auto reset=[&](const std::string& data){
+        fs::remove(receipt);
+        fs::remove(finished);
+        fs::remove(add);
+        put(queue,data);
+        check(ecm_worktodo_store_completion(receipt.string(),intent,error),"store edited fixture");
+    };
+    const auto commit=[&] {
+        return ecm_worktodo_commit_completion(receipt.string(),queue.string(),1,actual,error,false,5);
+    };
+    const auto deliver=[&](const std::string& edited, const std::string& handoff, bool move=false){
+        const auto before=move ? base+edited+"\n" : "[Worker #1]\n"+edited+"\n"+other+"[Worker #2]\n";
+        reset(before);
+        check(commit(),"edited Pminus1 delivery");
+        check(get(queue)==base && get(add)==handoff+"\n" && get(finished)==intent.record+"\n" &&
+              !actual.pm1_notice.empty(),"wrong edited ticket, handoff or audit");
+        const auto advanced=get(receipt);
+        // Resume a crash after publication, before queue write, and after queue write.
+        put(receipt,advanced.substr(0,advanced.find("\nECM-ADVANCE\n")));
+        put(queue,before);
+        fs::remove(add); // receiver consumed it
+        check(commit() && get(queue)==base && !fs::exists(add),"edited receipt republished after consumption");
+        put(receipt,advanced);
+        put(queue,before);
+        check(commit() && get(queue)==base && !fs::exists(add),"edited queue replay did not remove exact ticket");
+        check(commit() && !fs::exists(add) && get(finished)==intent.record+"\n","edited replay duplicated output");
+    };
+    for (const std::string b2 : {"600","2000"}) {
+        auto row="Pminus1=N/A,1,2,37,-1,500,"+b2;
+        deliver(row,row);
+    }
+    deliver(old,old,true);
+    deliver("Pminus1=1,2,37,-1,500,0","Pminus1=1,2,37,-1,500,2500");
+    const auto changed="Pminus1="+id+",FFT2=64K,1,2,37,-1,500,800,65,600,\"223\"";
+    deliver(changed,changed,true);
+    const auto with_id="Pminus1="+id+",1,2,37,-1,500,1000";
+    deliver(with_id,with_id);
+    intent.ticket=changed;
+    intent.record=changed+" # P-1 Stage1 no factor";
+    intent.pm1_line=changed;
+    deliver(old,old,true); // Remove the AID, FFT hint and old known factor together.
+    intent.ticket=old;
+    intent.record=old+" # P-1 Stage1 no factor";
+    intent.pm1_line=old;
+    reset(base+changed+"\n");
+    std::string windows;
+    for (char ch : get(receipt)) {
+        if (ch=='\n') windows+='\r';
+        windows+=ch;
+    }
+    put(receipt,windows);
+    check(commit() && get(add)==changed+"\n" && get(queue)==base,
+          "Windows receipt line endings changed delivery");
+    reset(base+old+"\n");
+    put(receipt,get(receipt)+"\nPM1-PUBLISHED\n");
+    put(queue,base+changed+"\n");
+    check(!commit() && error.find("already published")!=error.npos &&
+          !fs::exists(add) && get(queue)==base+changed+"\n","changed a published handoff");
+    reset(base+changed+"\n");
+    check(ecm_worktodo_commit_completion(receipt.string(),queue.string(),1,actual,error,true) &&
+          get(queue)==base+changed+"\n" && !fs::exists(add) && get(finished)==intent.record+"\n",
+          "record-only recovery advanced an edited ticket");
+    check(commit() && get(queue)==base && get(add)==changed+"\n" &&
+          get(finished)==intent.record+"\n","record-only replay lost or duplicated the completion");
+    const auto invalid=[&](const std::string& rows, const char* reason){
+        reset(base+rows);
+        const auto frozen=get(receipt);
+        check(!commit() && error.find(reason)!=error.npos && error.find("M37")!=error.npos &&
+              error.find("Worker #2")!=error.npos && error.find("line ")!=error.npos &&
+              get(receipt)==frozen && get(queue)==base+rows && !fs::exists(add) && !fs::exists(finished),
+              "unsafe edit was consumed or diagnostic incomplete");
+    };
+    invalid(old+",\"7\"\n","invalid known factors");
+    invalid(old+",\"223,223\"\n","invalid known factors");
+    invalid(old+",\"223,616318177\"\n","leave no cofactor");
+    invalid(old+",\"1\"\n","invalid Pminus1 known factor");
+    invalid("Pminus1=1,2,37,-1,500,499\n","expected B2");
+    invalid("Pminus1=1,2,37,-1,400,900\n","B1 decreased");
+    invalid("Pminus1=1,2,37,-1,500,18446744073709551616\n","B2");
+    invalid("Pminus1=1,2,37,-1,500,700\nPminus1=1,2,37,-1,500,900\n","ambiguous");
+    reset(base);
+    check(commit() && actual.pm1_removed && get(queue)==base && !fs::exists(add) &&
+          get(finished)==intent.record+"\n" && get(save)=="immutable fixture","deleted row was republished");
+    put(queue,base+old+"\n");
+    check(commit() && actual.pm1_removed && !fs::exists(add) && get(queue)==base+old+"\n",
+          "replay consumed a new assignment after deletion");
+    reset(base+"Pminus1=1,2,37,-1,600,1200\n");
+    check(commit() && actual.pm1_superseded && !fs::exists(add) && !fs::exists(finished),
+          "extension must keep new task pending");
+    reset(base+changed+"\n");
+    put(save,"changed");
+    check(!commit() && error.find("missing or changed")!=error.npos && !fs::exists(add) &&
+          get(queue)==base+changed+"\n","edited delivery bypassed save verification");
+    std::cout<<"pm1_edits=passed\n";
+}
+
 int main(int argc,char **argv)try {
     const bool pm1_only = argc == 3 && std::string(argv[2]) == "--pm1-only";
     check(argc==2 || pm1_only,"supply a fresh evidence directory [--pm1-only]");const auto root=fs::absolute(fs::u8path(argv[1]));
     check(!fs::exists(root),"evidence directory must be fresh");fs::create_directories(root);
     test_prp_queue(root/"prp-queue");
     test_pm1_queue(root/"pm1-queue");
+    test_pm1_edits(root/"pm1-edits");
     if (pm1_only) { std::cout << "pm1_queue_contract=passed\n"; return 0; }
     std::string error,line;Ecm2Task ecm;EcmStage2Task task;
     check(!ecm_parse_ecm2_line("ECM=1,2,7,-1,100,wrong,3",ecm,error) && error.find("B2")!=error.npos,"B2 diagnostic");

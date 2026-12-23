@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Force -Path "$ab\base", "$ab\zen3" | Out-Null
 
 $vcvars = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
 $src = "$root\tools\bench\ecm_edwards_speed.cpp"
-$cpu = "$root\src\cpu\ecm_edwards_cpu.cpp"
+$cpu = "$root\src\cpu\stage1\edwards\ecm_edwards_cpu.cpp"
 
 function Build($inc, $lib, $exe) {
     $line = "cl /nologo /O2 /EHsc /utf-8 /I `"$inc`" /I `"$root\src\cpu`" `"$src`" `"$cpu`" /Fe:`"$exe`" /link `"$lib`""

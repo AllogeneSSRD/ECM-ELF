@@ -3,7 +3,11 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tomllib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/support'))
+from stage_cli import fresh_dir, run_logged, write_json
 
 
 def main():
@@ -12,8 +16,7 @@ def main():
     parser.add_argument('--valid', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(args.output)
     text = args.valid.read_text(encoding='utf-8')
     original = tomllib.loads(text)
     base = out/'base.toml'
@@ -25,9 +28,8 @@ def main():
             path = out/(name+str(index)+'.toml')
             path.write_text(value, encoding='utf-8')
             paths.append(path)
-        proc = subprocess.run([str(args.fixture.resolve()), '--merge', *map(str, paths)],
-                              capture_output=True, text=True, errors='replace', timeout=30)
-        (out/(name+'.log')).write_text(proc.stdout+proc.stderr, encoding='utf-8')
+        proc = run_logged([args.fixture.resolve(), '--merge', *paths], out / (name + '.log'),
+                          text=True, errors='replace', timeout=30)
         assert (proc.returncode == 0) == success, name
         if not success:
             return None
@@ -78,7 +80,7 @@ def main():
     report = {'valid_merges': 7, 'rejected_merges': 5, 'native_reader_roundtrips': 7,
               'duplicate_scope_last_wins': True, 'format2_to_named_format3': True,
               'prediction_optin_preserved': True, 'untagged_remains_exact_only': True}
-    (out/'result.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
+    write_json(out / 'result.json', report)
     print(json.dumps(report))
 
 

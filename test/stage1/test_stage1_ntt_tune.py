@@ -3,6 +3,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/bench'))
 
 import argparse
 import re

@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tomllib
 
+from stage2_probe import run_logged, write_json
+
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/bench'))
 from stage2_tune_route_cost import route_work
 
@@ -37,8 +39,7 @@ def main():
         (['--tune-tail-samples','0'],'tune options require'),
         (['--tune','ecm','--tune-merge',str(out/'missing.toml'),'--tune-tail-samples','0'],'independent of benchmark grid')]
     for index,(args,error) in enumerate(refusals):
-        proc=subprocess.run(common+args,cwd=ROOT,capture_output=True,text=True,errors='replace',timeout=60)
-        (out/f'cli_{index}.log').write_text(proc.stdout+proc.stderr,encoding='utf-8')
+        proc=run_logged(common+args, out/f'cli_{index}.log', cwd=ROOT, text=True, errors='replace', timeout=60)
         assert proc.returncode and error in proc.stderr,(index,proc.stderr)
     profile=out/'profile.toml'
     args=common+['--tune','ecm','--tune-save',str(save),'--tune-level',str(a.level),
@@ -48,7 +49,7 @@ def main():
     if a.tail_samples is not None:args+=['--tune-tail-samples',str(a.tail_samples)]
     if a.max_batches is not None:args+=['--tune-max-batches',str(a.max_batches)]
     state=dict(complete=False,command=args,identities=identities)
-    publish=lambda:(out/'state.json').write_text(json.dumps(state,indent=2)+'\n',encoding='utf-8')
+    publish=lambda:write_json(out/'state.json', state)
     publish();rows=[]
     try:
         with (out/'tune.console.log').open('w',encoding='utf-8') as log:

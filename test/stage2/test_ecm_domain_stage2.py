@@ -1,6 +1,8 @@
 """Compare real PARAM0/Edwards continuation across frozen and current layouts."""
 import sys
 from pathlib import Path
+
+from stage2_probe import fresh_dir, run_logged, write_json
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/io'))
 
 import argparse
@@ -8,7 +10,6 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 from test_result_output_consistency import crc_valid
 
 
@@ -19,8 +20,7 @@ def main():
     p.add_argument('--isolated', type=Path, help='Also verify an independently built isolated target')
     p.add_argument('--device', type=int, default=0)
     a = p.parse_args()
-    out = a.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(a.output)
     identity = Path(__file__).resolve().parents[2]/'include/ecm/platform/program_version.h'
     version = re.search(r'\bversion\[\]\s*=\s*"([^"]+)"', identity.read_text()).group(1)
     report = dict(complete=False, device=a.device, b2=4000, curves=2, expected_version=version, cases=[])
@@ -38,8 +38,7 @@ def main():
                        '--curves', '2', '--device', str(a.device), '--d', '90',
                        '--short-calibration', '0', '--tune-runtime', '0', '--auto-carrier', '0',
                        '--results', str(work/'internal.jsonl'), '--submission', str(work/'results.txt')]
-            run = subprocess.run(command, cwd=work, capture_output=True, timeout=180)
-            (work/'run.log').write_bytes(run.stdout+run.stderr)
+            run = run_logged(command, work/'run.log', cwd=work, timeout=180)
             assert run.returncode == 0, (model, label, run.returncode, (run.stdout+run.stderr)[-2500:])
             rows = [json.loads(line) for line in (work/'internal.jsonl').read_text().splitlines()]
             assert len(rows) == 2 and all(crc_valid(row) for row in rows)
@@ -57,9 +56,9 @@ def main():
             report['cases'].append(dict(model=model, layout=label, records=2,
                                         binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest()))
             print('PASS', model, label, flush=True)
-            (out/'summary.json').write_text(json.dumps(report, indent=2)+'\n')
+            write_json(out/'summary.json', report)
     report['complete'] = True
-    (out/'summary.json').write_text(json.dumps(report, indent=2)+'\n')
+    write_json(out/'summary.json', report)
 
 
 if __name__ == '__main__':

@@ -254,7 +254,7 @@ GPU1 RTX 4060 Laptop 使用上表的 M5167 和 M8387 梅森承载存档及固定
 
 表中变化以两侧中位数计算，负值表示省时。短变换的 Graph 收益受批量影响，直接提交的短样本波动也明显。2¹²、batch=1 将双方 tile 都限制为 11 后，Graph 仍省 18.64%。2¹⁸–2²¹ 各格中位耗时差约在 2% 以内。2²²–2²⁴ 两路外层趟数相同，加权耗时增加约 8%–10%。2²⁵ 全长外层为 `4,4,1,4`，半长为 `4,4,4`，省下一趟外层 kernel，两种提交方式均省时约 7%。这些差异随长度、批量和外层计划变化，适用于该探针的卷积计时。
 
-复现入口为 [构建脚本](../../test/build/native/build_stage2_ntt_twist_probe.ps1) 和 [探针](../../test/stage2/stage2_ntt_twist_probe.cu)。例如运行 `stage2_ntt_twist_probe.exe 1 16319 8192 1 15 graph`，再以 `direct` 复测。原始日志和 GPU 遥测在 `data/experiments/stage2_ntt_twist_0602/final/`，汇总为 `data/benchmarks/stage2_ntt_twist_0602/summary.csv`。
+复现入口为 [构建脚本](../../test/build/native/build_ntt_probe.ps1)（`-Target stage2_ntt_twist`） 和 [探针](../../test/stage2/stage2_ntt_twist_probe.cu)。例如运行 `stage2_ntt_twist_probe.exe 1 16319 8192 1 15 graph`，再以 `direct` 复测。原始日志和 GPU 遥测在 `data/experiments/stage2_ntt_twist_0602/final/`，汇总为 `data/benchmarks/stage2_ntt_twist_0602/summary.csv`。
 
 ## 证据与代码
 

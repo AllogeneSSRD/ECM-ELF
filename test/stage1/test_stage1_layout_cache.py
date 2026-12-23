@@ -8,9 +8,9 @@ import sys
 import tempfile
 import unittest
 
-from tools.test.test_cuda_p5_release import profile_hash
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'test/backend/cuda'))
+from test_cuda_p5_release import profile_hash
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows Stage1 entry')

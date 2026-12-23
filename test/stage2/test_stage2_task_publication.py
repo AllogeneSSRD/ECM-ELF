@@ -1,6 +1,8 @@
 """GPU1: interrupted NF stays private; completing the task seals one batch."""
 import sys
 from pathlib import Path
+
+from stage2_probe import read_log, run_logged
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/io'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
 
@@ -49,7 +51,7 @@ def main():
             deadline=time.monotonic()+60
             while time.monotonic()<deadline:
                 assert proc.poll() is None,'task finished before stop probe'
-                if 'Generate and normalize baby points' in (out/'stop.log').read_text(encoding='utf-8',errors='replace'):
+                if 'Generate and normalize baby points' in read_log(out/'stop.log'):
                     break
                 time.sleep(.005)
             else:raise AssertionError('no baby phase observed')
@@ -62,8 +64,7 @@ def main():
     assert 0<len(rows)<4 and queue.read_text()==task
     assert not public.exists(),'unfinished NF task was exported'
     count=len(rows)
-    r=subprocess.run(command,cwd=out,capture_output=True,timeout=180)
-    (out/'resume.log').write_bytes(r.stdout+r.stderr);assert not r.returncode
+    r=run_logged(command, out/'resume.log', cwd=out, timeout=180);assert not r.returncode
     rows=[json.loads(s) for s in inside.read_text(encoding='utf-8').splitlines()]
     submitted=[json.loads(s) for s in public.read_text(encoding='utf-8').splitlines()]
     assert len(rows)==4 and not queue.read_text().strip()

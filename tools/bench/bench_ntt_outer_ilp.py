@@ -66,7 +66,7 @@ def main():
 
     for width in builds:
         exe=verify(width);gate=out/('gate_u'+str(width))
-        command=[sys.executable,str(repo/'test/stage1/test_ntt_coop_outer.py'),'--exe',str(exe),
+        command=[sys.executable,str(repo/'test/stage1/test_ntt_probe.py'),'--case','coop-outer','--exe',str(exe),
             '--device',str(args.device),'--short-reduce','1','--output',str(gate)]
         with (out/('gate_u'+str(width)+'_driver.log')).open('wb') as log:
             run=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,timeout=900)

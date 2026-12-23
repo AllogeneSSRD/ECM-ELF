@@ -1,18 +1,18 @@
 """Bind production resident descent to frozen development and larger 16k inputs."""
 import argparse
-import importlib.util
 import json
-import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
+from stage2_probe import clean_env, run_logged, write_json
+
 ROOT=Path(__file__).resolve().parents[2]
-if hasattr(sys,'set_int_max_str_digits'):sys.set_int_max_str_digits(0)
-HELPER=ROOT/'tools/bench/bench_stage2_production.py'
-spec=importlib.util.spec_from_file_location('bench',HELPER);helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(helper)
-read,sha,fields=helper.read,helper.sha,helper.fields
+sys.path.insert(0, str(ROOT / 'tools/bench'))
+import bench_stage2_production as helper
+
+HELPER = Path(helper.__file__).resolve()
+sha, fields, read = helper.sha, helper.fields, helper.read
 
 
 def main():
@@ -29,7 +29,7 @@ def main():
     if len(expected)!=13 or len({r['case'] for r in expected})!=13:raise ValueError('full development cases required')
     report=dict(complete=False,identity=identity,reference_sha256=sha(a.reference),tool_sha256=sha(__file__),helper_sha256=sha(HELPER),runs=[],formal_performance_samples=0)
     (out/'collector.py').write_bytes(Path(__file__).read_bytes());ini=out/'manual.ini';ini.write_text('device=1\n')
-    def persist():(out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+    def persist():write_json(out/'summary.json', report)
     def verify():
         if sha(__file__)!=report['tool_sha256'] or sha(HELPER)!=report['helper_sha256'] or sha(a.reference)!=report['reference_sha256'] or helper.freeze(exe)!=identity:raise ValueError('frozen comparison changed')
         for name,digest in identity['sources'].items():
@@ -39,9 +39,9 @@ def main():
         verify();case=next(c for c in reference['cases'] if c['name']==old['case']);name=case['name']
         if sha(case['save'])!=case['save_sha256']:raise ValueError('saved input changed')
         log=out/(name+'.log');result=out/(name+'.jsonl');driver=out/(name+'_driver.log')
-        env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')};env.update(old['environment'])
+        env=clean_env('NTT_');env.update(old['environment'])
         cmd=[str(exe),'--ini',str(ini),'--save',case['save'],'--device','1','--b2',str(case['B2']),'--d',str(case['D']),'--arena-mb','6300','--log-level','debug','--factor-only','--log',str(log),'--results',str(result)]
-        proc=subprocess.run(cmd,env=env,capture_output=True,timeout=900);driver.write_bytes(proc.stdout+proc.stderr)
+        proc=run_logged(cmd, driver, env=env, timeout=900)
         if proc.returncode:raise ValueError(name+' failed '+str(proc.returncode))
         records=[json.loads(s) for s in result.read_text().splitlines()];text=log.read_text()
         if len(records)!=1 or 'stage2_complete: curves=1' not in driver.read_text():raise ValueError('incomplete production curve')

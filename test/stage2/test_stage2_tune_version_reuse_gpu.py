@@ -65,7 +65,7 @@ def main():
     updated=next(s for s in after if s['benchmark_kind']=='runtime_save' and not s['carrier_exponent'])
     assert updated['repeats']==count+1
     version=re.search(r'inline constexpr char version\[\] = "([^"]+)"',
-        (ROOT/'src/core/ecm_program_version.h').read_text(encoding='utf-8'))[1]
+        (ROOT/'include/ecm/platform/program_version.h').read_text(encoding='utf-8'))[1]
     assert ordinary['program_version']!=version and updated['program_version']==version
     assert updated['updated_at']==utc_updated_at(sample['runtime_completed_ns'])
     delta=sample['mean_seconds']-ordinary['mean_seconds']

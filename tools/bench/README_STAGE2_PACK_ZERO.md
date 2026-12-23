@@ -4,7 +4,7 @@
 
 ## 独立探针
 
-- 构建：`test/build/native/build_stage2_pack_zero_probe.ps1 -Build <独立目录> -Arch sm_89`。
+- 构建：`test/build/native/build_ntt_probe.ps1 -Target stage2_pack_zero -Build <独立目录> -Arch sm_89`。
 - `<exe> <device> --check`：GMP位提取oracle检查全部输出及guard，正常663项、38,030,604 words、bad0；另检查1,048,576个快速商余数。原pack与新pack均验证。
 - `<exe> <device> --fault`：仅翻转融合结果的一个尾部digit，必须bad1、退出3。
 - `<exe> <device> --bench <bits> <P> <batch> <path> <repeats> <iterations>`：path0/1/2为contiguous/gather/reverse；交错两路径，以设备事件计每操作数准备时间，完整数组结果须一致。

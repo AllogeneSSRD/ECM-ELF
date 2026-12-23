@@ -3,9 +3,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import subprocess
 import sys
 import tomllib
+
+from stage2_probe import run_logged, write_json
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/bench'))
 from stage2_tune_route_cost import annotate
 
@@ -43,8 +44,8 @@ def main():
             for name,f in sections),encoding='utf-8')
         for automatic in [False,True]:
             extra=['--auto-b2','--stage1-seconds-per-curve','1','--auto-min-b2',str(b2),'--auto-max-b2',str(b2)] if automatic else ['--b2',str(b2)]
-            proc=subprocess.run(common+['--tune-profile',str(profile),*extra],capture_output=True,text=True,errors='replace',timeout=120)
-            (out/(mode+('_auto' if automatic else '_fixed')+'.log')).write_text(proc.stdout+proc.stderr,encoding='utf-8')
+            proc=run_logged(common+['--tune-profile',str(profile),*extra], out/(mode+('_auto' if automatic else '_fixed')+'.log'),
+                text=True, errors='replace', timeout=120)
             calls+=1
             if mode=='valid':
                 assert proc.returncode==0,(mode,automatic,proc.stderr)
@@ -59,7 +60,7 @@ def main():
                 assert not choice['selected'] and choice['reason']=='no_candidate_matches_current_giant_policy',choice
     assert all(sha(Path(k))==v for k,v in identities.items())
     result=dict(complete=True,calls=calls,full_curves=0,identities=identities,synthetic_policy_refusals=6)
-    (out/'result.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8');print(json.dumps(result))
+    write_json(out/'result.json', result);print(json.dumps(result))
 
 
 if __name__=='__main__':main()

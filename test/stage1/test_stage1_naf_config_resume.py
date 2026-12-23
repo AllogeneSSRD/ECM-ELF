@@ -10,7 +10,7 @@ import time
 
 from stage1_checkpoint_decode import batch
 from test_edwards_gpu_pipeline import records
-from test_stage1_ntt_task_batches import pausable_process
+from stage1_worker import pausable_process, read_log
 
 
 def saved_progress(path, backend):
@@ -101,7 +101,7 @@ def main():
                 break
             time.sleep(0.002)
         else:
-            raise AssertionError((path / 'stopped.log').read_text(encoding='utf-8', errors='replace'))
+            raise AssertionError(read_log(path / 'stopped.log'))
     assert queue.read_text().strip() == task and saved_progress(checkpoint, args.backend)
     (path / 'frozen.ckpt').write_bytes(checkpoint.read_bytes())
 

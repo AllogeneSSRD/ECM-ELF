@@ -9,11 +9,12 @@ import hashlib
 import importlib.util
 import json
 import math
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+
+from stage2_probe import clean_env, run_logged
 
 if hasattr(sys, 'set_int_max_str_digits'):
     sys.set_int_max_str_digits(0)  # Bounded native inputs can have 4933 decimal digits.
@@ -59,8 +60,7 @@ def prepare(out, gmp):
         saved = out / (name + '.save')
         gmp_save = out / (name + '_gmp.save')
         cmd = [str(gmp.resolve()), '-param', '0', '-sigma', '26', '-c', '1', '-save', str(gmp_save), str(b1), str(b1)]
-        proc = subprocess.run(cmd, input=(expr + '\n').encode(), capture_output=True, timeout=120)
-        (out / (name + '_gmp.log')).write_bytes(proc.stdout + proc.stderr)
+        proc = run_logged(cmd, out / (name + '_gmp.log'), input=(expr + '\n').encode(), timeout=120)
         match = re.search(r'\bX=(0x[0-9a-fA-F]+)', gmp_save.read_text())
         if proc.returncode or not match or int(match[1], 16) != point['x'] or sha(gmp) != identity['gmp_sha256']:
             raise ValueError('Independent GMP-ECM Stage1 mismatch: ' + name)
@@ -140,7 +140,7 @@ def main():
         for name, want in manifest['sources'].items():
             if sha(exe.parent / 'sources' / name) != want or sha(ROOT / name) != want:
                 raise ValueError('Compiled source mismatch: ' + name)
-    clean = {k: v for k, v in os.environ.items() if not k.startswith('NTT_')}
+    clean = clean_env('NTT_')
     clean.update(NTT_NO_PROGRESS='1', NTT_D_MODEL='0', NTT_GIANT_CHAIN_MIN='0',
         NTT_GIANT_CHAIN_BLOCK='64', NTT_GFINV_SEG_CHECK='1', NTT_GIANT_SEED_CHECK='1',
         NTT_FOLD_DEVICE_MAX_MB='64', CUDA_LAUNCH_BLOCKING='0')
@@ -166,8 +166,7 @@ def main():
         b2 = 210 * (count - 2) if count > 2 else case['B1'] + 1
         cmd = [str(exe), '--ini', str(ini), '--save', case['save'], '--b2', str(b2), '--d', '210',
                '--device', '1', '--arena-mb', '512', '--factor-only', '--log', str(log), '--results', str(result)]
-        proc = subprocess.run(cmd, env=env, capture_output=True, timeout=600)
-        (out / (name + '_driver.log')).write_bytes(proc.stdout + proc.stderr)
+        proc = run_logged(cmd, out / (name + '_driver.log'), env=env, timeout=600)
         if proc.returncode:
             raise ValueError('Actual wide curve failed: ' + name)
         record = json.loads(result.read_text(encoding='utf-8').splitlines()[-1])
@@ -253,8 +252,7 @@ def main():
     command = [str(exe), '--ini', str(ini), '--save', full['save'], '--b2', '13230', '--d', '210',
                '--device', '1', '--arena-mb', '512', '--plan-only']
     verify()
-    proc = subprocess.run(command, env=clean, capture_output=True, timeout=120)
-    (out / 'plan_only.log').write_bytes(proc.stdout + proc.stderr)
+    proc = run_logged(command, out / 'plan_only.log', env=clean, timeout=120)
     plans = [json.loads(line) for line in proc.stdout.decode('utf-8').splitlines() if line.startswith('{')]
     if proc.returncode or len(plans) != 1 or plans[0]['bits'] != 16384 or plans[0]['words'] != 256 or plans[0]['curves_executed'] != 0:
         raise ValueError('Wide actual NTT geometry query failed')
@@ -271,8 +269,7 @@ def main():
                          '[gpu]\ndevice=1\n[stage2]\nstage2_d=210\nstage2_arena_mb=512\n', encoding='utf-8')
     result, log = queue_dir / 'result.jsonl', queue_dir / 'engine.log'
     command = [str(exe), '--ini', str(queue_ini), '--once', '--factor-only', '--results', str(result), '--log', str(log)]
-    proc = subprocess.run(command, env=clean, capture_output=True, timeout=600)
-    (queue_dir / 'driver.log').write_bytes(proc.stdout + proc.stderr)
+    proc = run_logged(command, queue_dir / 'driver.log', env=clean, timeout=600)
     records = [json.loads(s) for s in result.read_text(encoding='utf-8').splitlines()] if result.exists() else []
     text = log.read_text(encoding='utf-8') if log.exists() else ''
     if (proc.returncode or len(records) != 1 or records[0]['record'] != 2 or records[0]['B2'] != 13230 or

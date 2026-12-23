@@ -3,15 +3,13 @@
 Only the host control seam is extracted; no arithmetic implementation is copied.
 The full worker A/B separately verifies device execution and oracle coverage.
 """
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/backend/cuda'))
 
 import argparse
 import json
-import subprocess
-from stage2_native_source import units
-from test_cuda_p2_structure import balanced, mask
+
+from stage2_probe import fresh_dir, run_logged
+from stage2_native_source import balanced, mask, units
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGE2 = ROOT/'src/cuda/stage2'
@@ -22,8 +20,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--build', type=Path, default=ROOT/'build_local/stage2')
     a = parser.parse_args()
-    out = a.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(a.output)
     manifest = json.loads((a.build/'build_manifest.json').read_text(encoding='utf-8-sig'))
     header = (STAGE2/'s4.h').read_text(encoding='utf-8')
     start = header.index('struct Shape {')
@@ -113,12 +110,10 @@ int main(){try{
     cmd.write_text('@echo off\n'+manifest['compile_setup']+'\nif errorlevel 1 exit /b 1\n"'+
         manifest['host_compiler']+'" /nologo /std:c++17 /EHsc /O2 /utf-8 "'+str(cpp)+
         '" /Fe:"'+str(exe)+'" /Fo:"'+str(out/'fixture.obj')+'"\n', encoding='utf-8')
-    built = subprocess.run(['cmd', '/d', '/c', str(cmd)], capture_output=True, timeout=60)
-    (out/'compile.log').write_bytes(built.stdout+built.stderr)
+    built = run_logged(['cmd', '/d', '/c', str(cmd)], out/'compile.log', timeout=60)
     if built.returncode:
         raise RuntimeError('Compile failed; see compile.log')
-    run = subprocess.run([str(exe)], capture_output=True, timeout=10)
-    (out/'runtime.log').write_bytes(run.stdout+run.stderr)
+    run = run_logged([str(exe)], out/'runtime.log', timeout=10)
     print((run.stdout+run.stderr).decode(errors='replace'))
     if run.returncode:
         raise SystemExit(run.returncode)
@@ -128,12 +123,10 @@ int main(){try{
         manifest['host_compiler']+'" /nologo /std:c++17 /EHsc /O2 /utf-8 "'+
         str(ROOT/'test/stage2/stage2_host_wait_policy_test.cpp')+'" /Fe:"'+str(policy_exe)+
         '" /Fo:"'+str(out/'policy.obj')+'"\n', encoding='utf-8')
-    built = subprocess.run(['cmd', '/d', '/c', str(policy_cmd)], capture_output=True, timeout=60)
-    (out/'policy_compile.log').write_bytes(built.stdout+built.stderr)
+    built = run_logged(['cmd', '/d', '/c', str(policy_cmd)], out/'policy_compile.log', timeout=60)
     if built.returncode:
         raise RuntimeError('Policy compile failed')
-    run = subprocess.run([str(policy_exe)], capture_output=True, timeout=10)
-    (out/'policy_runtime.log').write_bytes(run.stdout+run.stderr)
+    run = run_logged([str(policy_exe)], out/'policy_runtime.log', timeout=10)
     print((run.stdout+run.stderr).decode(errors='replace'))
     raise SystemExit(run.returncode)
 

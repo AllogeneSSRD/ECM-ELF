@@ -4,18 +4,16 @@ Uses a verified wide Stage1 save, a fresh profile and useful no-factor curves.
 These calls validate behavior; they are not the fixed-D performance A/B.
 """
 import argparse
-import hashlib
-import json
-import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/bench'))
-from bench_stage2_version import check_gpu_processes,write
+from stage2_probe import (allowed_processes, copy_worker, fresh_dir, read_log, run_monitored,
+                          sha256 as sha, worker_environment)
+from bench_stage2_version import write
 from bench_stage2_runtime_matrix import completed_records
 from bench_stage2_n_scaling import fields
 from gpu_telemetry import TelemetryRecorder
@@ -30,19 +28,14 @@ def main():
     for name in ('exe','save','output'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--scope',choices=('configuration','formal','giant','giant-auto','giant-small','giant-formal','unpaired','fallback'),default='configuration')
     p.add_argument('--allow-gpu-pid',type=int,action='append',default=[])
-    a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
-    binary=out/'bin';binary.mkdir();(binary/'.gitignore').write_text('*\n')
-    for name in (a.exe.name,'gmp-10.dll','build_manifest.json'):shutil.copy2(a.exe.resolve().parent/name,binary/name)
-    exe=binary/a.exe.name;saved=out/'point.save';shutil.copy2(a.save,saved)
-    sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest();identity=sha(exe)
+    a=p.parse_args();out=fresh_dir(a.output)
+    exe = copy_worker(a.exe.resolve(), out/'bin')
+    saved=out/'point.save';shutil.copy2(a.save,saved)
+    identity=sha(exe)
     shutil.copy2(__file__,out/'test_snapshot.py')
-    env={k:v for k,v in os.environ.items() if not k.startswith(('NTT_','ECM_')) and k not in ('CUDA_VISIBLE_DEVICES','CUDA_LAUNCH_BLOCKING')}
-    env['NTT_NO_PROGRESS']='1';allowed=[]
-    text=subprocess.check_output(['nvidia-smi','--query-compute-apps=gpu_uuid,pid,process_name','--format=csv,noheader'],text=True)
-    for pid in a.allow_gpu_pid:
-        names={s.split(',',2)[2].strip() for s in text.splitlines() if s.split(',')[1].strip()==str(pid)}
-        if len(names)!=1 or not Path(next(iter(names))).is_absolute():raise ValueError('Cannot bind allowed process')
-        allowed.append(dict(pid=pid,process_name=next(iter(names))))
+    env=worker_environment()
+    env['NTT_NO_PROGRESS']='1'
+    allowed = allowed_processes(a.allow_gpu_pid)
     report=dict(complete=False,diagnostic=True,exe_sha256=identity,save_sha256=sha(saved),cases=[],failures=[])
     write(out/'summary.json',report);telemetry=TelemetryRecorder(1,out/'telemetry.jsonl',interval=.2)
     signatures={}
@@ -57,11 +50,10 @@ def main():
                  '--results',str(directory/'result.jsonl'),'--submission',str(directory/'submission.txt'),
                  '--log',str(directory/'engine.log'),'--debug-log-file',str(directory/'debug.log'),*extra]
         runenv=env|(overrides or {});write(directory/'command.json',dict(argv=command,overrides={k:v for k,v in runenv.items() if k.startswith('NTT_')}))
-        check_gpu_processes(telemetry.monitor,out,directory/'before.json',allowed=allowed)
-        with (directory/'console.log').open('wb') as log:
-            result=subprocess.run(command,cwd=directory,env=runenv,stdout=log,stderr=subprocess.STDOUT,timeout=180)
-        check_gpu_processes(telemetry.monitor,out,directory/'after.json',allowed=allowed)
-        console=(directory/'console.log').read_text(encoding='utf-8');assert sha(exe)==identity
+        result = run_monitored(command, directory, env=runenv, timeout=180,
+                               monitor=telemetry.monitor, allowed=allowed)
+        console = read_log(directory / 'console.log', errors='strict')
+        assert sha(exe)==identity
         if expected is None:
             assert result.returncode and ('backend' in console),console
             row=dict(name=name,rejected=True,returncode=result.returncode)
@@ -74,7 +66,7 @@ def main():
                 normal=normalize_result(raw);engine=raw['stage2-engine']
                 assert raw['status']=='NF' and raw['source-build'].lower()==identity and not normal['factors'] and not normal['bad_factors']
                 assert engine['baby_coop']==mode and (giant is None or engine['giant_coop']==giant),engine
-            trace=read_stage2_log(directory/'engine.log')+(directory/'debug.log').read_text(encoding='utf-8')
+            trace = read_stage2_log(directory / 'engine.log') + read_log(directory / 'debug.log', errors='strict')
             check=fields(trace,'s4_multiply_stats');assert not int(check['gmp_check_bad']) and not int(check['gmp_selftest_bad'])
             digest=fields(trace,'real_batched_rootfold');counts=re.findall(r'^ntt_length_counts: log2_length:num_of_ntt (.*)$',trace,re.M)
             assert len(counts)==len(records) and len(set(counts))==1
@@ -150,11 +142,10 @@ def main():
                     '--tune-file',str(profile),'--tune-budget-seconds','90','--baby-backend','auto',
                     '--giant-backend',('auto' if giant_auto else 'scalar'),'--groot-layout','0','--auto-carrier','0','--tune-arithmetic','generic']
                 write(directory/'command.json',command)
-                check_gpu_processes(telemetry.monitor,out,directory/'before.json',allowed=allowed)
-                with (directory/'console.log').open('wb') as log:
-                    result=subprocess.run(command,cwd=directory,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=180)
-                check_gpu_processes(telemetry.monitor,out,directory/'after.json',allowed=allowed)
-                console=(directory/'console.log').read_text(encoding='utf-8');assert result.returncode==0,console
+                result = run_monitored(command, directory, env=env, timeout=180,
+                                       monitor=telemetry.monitor, allowed=allowed)
+                console = read_log(directory / 'console.log', errors='strict')
+                assert result.returncode==0,console
                 assert not any(s in console for s in ('real_baby:','s4_multiply_stats:','stage2_phase:','batched_progress:'))
                 rows=summaries(tomllib.loads(profile.read_text(encoding='utf-8')))
                 measured=[r for r in rows if r['source']=='measured']

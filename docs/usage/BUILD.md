@@ -316,21 +316,25 @@ CPU-only 身份检查入口为 `test_cuda_build_profile.ps1`、`test_cuda_build_
 
 CMake 同时导出 `cuda_target_graph.json`，收集目标及其链接的项目对象库/静态库；条件目标按保守全集收集，导入库由工具链与依赖清单另行记录。对象枚举和 CUDA 完全重编按该目标闭包执行。`cuda_build_state.ps1` 扫描本地递归包含，包括 `.inc/.inl/.def`，并用 NVCC 依赖文件补齐宏包含及 SDK 头。每个对象的 `.ecm-state.json` 记录命令、依赖内容指纹与对象摘要；摘要编码在 Windows PowerShell 5.1 和 PowerShell 7 间一致。
 
-源身份验证入口为 `test/build/native/build_cuda_p0.ps1`，用 `-Stage stage1/stage2/development` 选择构建；CPU 故障注入为 `test/build/test_cuda_build_identity.ps1`，短曲线双版本对照为 `test/backend/cuda/test_cuda_p0_runtime.py`。`test/build/native/build_cuda_p1.ps1 -Stage tiers` 编译清单的16种筛选/几何配置，`-Stage stage1/stage2` 构建迁移后的程序。结构与冻结算术正文校验使用 `test_cuda_p1_structure.py`；实际注册、跨组曲线与可选运行时分别使用 `test_cuda_p1_registry.py`、`test_cuda_p1_curves.py`、`test_cuda_p1_prac.py`。这些入口不替代完整位宽、多架构或性能验收，证据写入 `data/experiments/`。
+用 `python -B test/run.py architecture.cuda` 检查 CUDA 的模块清单、主机与设备依赖方向、实验代码隔离和探针接口。检查在临时目录通过 CMake 生成模块清单，无需 CUDA 设备或历史 Git 提交。用 `--match test_stage1_modules` 可单独检查生成的实例。
+
+`test/build/native/build_cuda_p0.ps1` 用 `-Stage stage1/stage2/development` 选择构建。CPU 故障注入由 `test/build/test_cuda_build_identity.ps1` 验证，双版本运行对照使用 `test/backend/cuda/test_cuda_p0_runtime.py`。`test/build/native/build_cuda_p1.ps1 -Stage tiers` 编译 16 种筛选与几何配置，选择 `-Stage stage1` 或 `-Stage stage2` 则构建指定程序。实际注册、跨组曲线与可选运行时分别用 `test_cuda_p1_registry.py`、`test_cuda_p1_curves.py`、`test_cuda_p1_prac.py` 验证。完整位宽、多架构及性能需要另行验收。
 
 GUI 只有一个 BAT 入口：`tools/build/build_gui.bat`，不分 dev/local/release，默认输出 `build_local/gui/ecm_gui.exe`。参数原样传给现有 `tools/build/internal/build_gui.ps1`；例如 `tools\build\build_gui.bat -Selftest` 构建并自检。无参数调用结束暂停，有参数调用返回实际退出码。
 
 `tools/build/dev/` 保留本机开发与性能实验入口，正式构建不依赖此目录。受版本控制的共享诊断、GUI 和 OpenCL 构建依赖位于 `tools/build/internal/`。测试专用脚本位于 `test/build/native/`。参阅[构建工具](../../tools/build/README.md)与[配置维护](../architecture/CONFIGURATION.md)。
 
-P2 结构验证使用 `test_cuda_p2_structure.py` 对照冻结 Git 基线的设备算术正文并检查模块依赖方向。`build_cuda_p2_arithmetic_probe.ps1 -WorkerBuild <生产目录>` 将独立 GMP 检查器链接到经过身份验证的生产算术对象；`build_ntt_graph_probe.ps1 -WorkerBuild <生产目录>` 同样复用真实 NTT 对象。其他使用生产 NTT 的探针通过 `internal/cuda_ntt_probe.ps1` 消费同一源清单，所有单元保持探针指定的 legacy/per-thread 默认流设置；不再通过实现头或截取生产源码构建。
+`build_cuda_p2_arithmetic_probe.ps1 -WorkerBuild <生产目录>` 将独立 GMP 检查器链接到经过身份验证的生产对象。`build_ntt_graph_probe.ps1 -WorkerBuild <生产目录>` 同样复用真实 NTT 对象。需要选择目标的探针使用 `test/build/native/build_ntt_probe.ps1 -Target <名称>` 或 `test/build/native/build_stage2_experiment.ps1 -Target <名称>`。各目标保留指定的编译选项和默认流设置，详见[测试入口](../../test/README.md#专项测试)。
 
-当前主机清理门禁为 `test_cuda_p4_cleanup.py`，对照 P3 基线核对32个生产模块，只允许有调用点、恒值和作用域证明的有限删除。`test_cuda_p4_isolation.py` 核对实验迁移正文、入口默认值及包含边界，`test_cuda_p4_probe_contracts.py` 核对有限探针接口及独立 oracle。P3 的完整搬迁等价脚本是该阶段的冻结门禁；当前删除后的代码使用 P4 门禁。
+Stage2 的 CPU 分配测试使用 `test/stage2/test_stage2_memory.py --case <initial|owner|workspace> --output <新目录>`。三个场景独立编译，分别检查启动分配、所有权和工作区。日志、报告和测试构建都保存在所选目录。
+
+需要核对分配事件时，用 `test/stage2/test_stage2_allocation_events.py --case <ntt|s4|giant> --output <新目录>`。其他 Stage2 主机夹具用 `test/stage2/test_stage2_host_fixtures.py --fixture <场景> --output <新目录>`。两个入口均支持 `--vcvars` 指定 MSVC 环境。Stage1 和 Stage2 的场景、程序与输入要求见[阶段专项入口](../../test/README.md#stage1-与-stage2-专项入口)。
 
 `test_cuda_p3_runtime.py` 继续消费冻结旧程序、独立验证的存档和新程序，比较完整叶指纹、稳定结果字段、计划查询、分配/预算回退及各日志级别的损坏拒绝。资源测试通过 `stage2_native_source.py` 读取实际模块的声明和方法，不使用另一份手写资源实现。依赖关系收缩后，构建可能因旧编译依赖记录拒绝收缩后的依赖；保留该记录，使用新构建目录完整编译，再验证复用。
 
 实验完整模块由 `internal/cuda_experiment_probe.ps1` 构建，记录递归源码闭包、命令、对象和程序摘要；入口不再截取 `.cu` 正文。GMP/测试夹具仍位于 `test/`。pack 探针以原 per-thread ABI 独立编译同一生产模块；常规生产对象为 legacy，复用时会拒绝该差异。giant 可通过 `-WorkerBuild` 链接验证过的生产算术对象，其旋转及未注册容量单独编译。host-wait 探针通过显式适配编译真实 Edwards 运行时和设备模块。`build_stage2_d_model_probe.ps1` 默认保留旧实验表，`-Profiles frozen-production` 显式测试冻结的生产候选表。`build_cufft_probe.ps1` 从实验源组构建完整 cuFFT 候选并记录源码、命令、库和对象身份。冻结源码审计由 `internal/cuda_frozen_ntt_probe.ps1` 保留旧快照身份及其完整实现，不能用历史实验脚本的路径推断当前生产闭包。
 
-单任务合同验证入口为 `test/build/native/build_stage1_task_contract.ps1 -WorkerBuild <Stage1生产目录>`，然后由 `test/stage1/test_stage1_task_contract.py --help` 查看运行参数。它以生产清单中的实际任务、checkpoint、日志和运行配置模块构建，读取正式 MSVC/GMP 身份，使用普通 CXX，不调用 nvcc、不添加 CUDA SDK include；编译器依赖记录同时确认未使用 CUDA SDK 头。测试仅替换计算回调，覆盖 22 种拥有权、停止、错误、发布与锁释放场景，不代替 GPU 运算资格或性能验收，也不表示整个生产程序无需 CUDA。
+Stage1 主机合同测试使用 `test/build/native/build_stage1_task_contract.ps1 -WorkerBuild <Stage1生产目录> -Build <新目录>` 构建单任务夹具。队列夹具在另一新目录构建，并增加 `-QueueWorkflow`。构建读取正式 MSVC/GMP 身份，使用普通 CXX，检查编译器依赖记录未使用 CUDA SDK 头。用 `python -B test/stage1/test_stage1_contract.py --contract task --exe <夹具> --output <新目录>` 运行单任务场景，队列夹具选择 `--contract queue`。两个夹具都替换计算回调，分别验证 24 个单任务场景和 15 个队列场景，每个场景有独立日志。
 
 `test/build/test_cuda_target_graph.ps1 -WorkerBuild <Stage1生产目录> -Output <证据目录>` 使用真实 CMake 目标收集器做五项 configure 检查，覆盖源目录与目标同名、显式对象库、直接/条件静态链接及 imported 排除。只有链接属性中的目标引用参与依赖图；普通源码路径的目录名不视为目标。
 

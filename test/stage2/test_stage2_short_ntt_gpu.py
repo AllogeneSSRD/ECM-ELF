@@ -3,8 +3,9 @@ import argparse
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
+
+from stage2_probe import run_logged
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/bench'))
@@ -40,15 +41,13 @@ def main():
                 command[i+1] = str(out / (name + ('.result.jsonl' if option == '--results' else '.driver.log')))
             command += ['--debug-log-file', str(out / (name + '.debug.log'))]
             plan_command = command + ['--plan-only']
-            run = subprocess.run(plan_command, env=env, cwd=ROOT, capture_output=True, timeout=60)
-            (out / (name + '.plan.log')).write_bytes(run.stdout + run.stderr)
+            run = run_logged(plan_command, out / (name + '.plan.log'), env=env, cwd=ROOT, timeout=60)
             assert run.returncode == 0, name
             plans = [json.loads(line) for line in run.stdout.decode('utf-8').splitlines() if line.startswith('{')]
             plan = next(row for row in plans if row.get('type') == 'stage2_plan')
             request = verify_topology(plan)
             assert plan['s4_memory']['valid'], plan['s4_memory']
-            run = subprocess.run(command, env=env, cwd=ROOT, capture_output=True, timeout=600)
-            (out / (name + '.stdout.log')).write_bytes(run.stdout + run.stderr)
+            run = run_logged(command, out / (name + '.stdout.log'), env=env, cwd=ROOT, timeout=600)
             assert run.returncode == 0, name
             log = out / (name + '.driver.log')
             row = parse(log, out / (name + '.result.jsonl'), leaf_fixture=True)

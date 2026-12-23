@@ -2338,7 +2338,8 @@ int main(int argc,char** argv){
     assert(!app.apply_generator());
     assert(app.preview_generator());
     assert(app.gen_preview.segments.front().lines[0].find("ECMSTAGE1=N/A,1,2,127,-1,")==0);
-    assert(app.gen_preview.segments.front().lines[1]==kept_aid[1]);
+    assert(kept_aid[1].find("ECMSTAGE1=1,2,137,-1,")==0);
+    assert(app.gen_preview.segments.front().lines[1]=="ECMSTAGE1=N/A,"+kept_aid[1].substr(10));
     app.gen_options.aid=ecmgui::AidMode::Remove;
     assert(!app.apply_generator());
     assert(app.preview_generator());
@@ -2900,22 +2901,56 @@ int main(int argc,char** argv){
             const auto& form=generator->generator_form;
             assert(form.columns==(wide ? 2 : 1));
             for(const auto& [name,field]:form.fields) {
+                std::printf("generator width=%.0f %s (%.1f, %.1f)-(%.1f, %.1f) right=%.1f\n",width,name.c_str(),
+                            field.input_min.x,field.input_min.y,field.input_max.x,field.input_max.y,field.right);
                 assert(field.label_max.x<=field.input_min.x && field.input_max.x<=field.right+1);
+                assert(field.input_min.x<field.input_max.x);
                 if (field.action_max.x>0)
                     assert(field.input_max.x<=field.action_min.x+1 && field.action_max.x<=field.right+1);
             }
+            const auto follows = [&](const char* first, const char* second) {
+                const auto& a = form.fields.at(first);
+                const auto& b = form.fields.at(second);
+                if (b.input_min.y >= a.input_max.y) return false;
+                assert(b.input_min.x >= a.input_max.x);
+                assert(std::abs((a.input_min.y+a.input_max.y)-(b.input_min.y+b.input_max.y))<3);
+                return true;
+            };
+            const bool paired = follows("b1","b2");
+            const bool inline_modes = follows("b2","b2-mode");
+            if (width >= 1100) assert(paired && inline_modes);
+            if (form.fields.count("pfactor")) {
+                const bool conversion = follows("aid","pfactor");
+                const bool depth = follows("pfactor","drop-depth");
+                if (width >= 1100) assert(conversion && depth);
+            } else if (form.fields.count("drop-depth")) {
+                const bool depth = follows("aid","drop-depth");
+                if (width >= 1100) assert(depth);
+            }
         };
         generator->gen_input.set_text("Pfactor=FFT2=256K,1,2,127,-1,65,1.5");
-        check_form(true);
+        check_form(false); // Worker spans the form. Pfactor shares the AID row.
         assert(generator->gen_input_tasks==1 && generator->generator_form.fields.count("pfactor"));
-        generator->gen_pm1.b2.mode=ecmgui::B2Mode::Ratio;
-        check_form(true);
+        const float mode_x = generator->generator_form.fields.at("b2-mode").input_min.x;
+        for (auto mode : {ecmgui::B2Mode::Zero, ecmgui::B2Mode::Absolute, ecmgui::B2Mode::Ratio}) {
+            generator->gen_pm1.b2.mode=mode;
+            check_form(false);
+            assert(std::abs(mode_x-generator->generator_form.fields.at("b2-mode").input_min.x)<=1);
+        }
         auto split=generator->generator_form.fields.at("worker");
         io.AddMousePosEvent(split.action_min.x+4, (split.action_min.y+split.action_max.y)*.5f);frame();
         io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();
         assert(generator->gen_split);
         width=460;
         check_form(false);
+        generator->gen_input.set_text("Pminus1=1,2,127,-1,50000,0");
+        fonts.reload(true,false,stdout);
+        for (float w : {320.f,460.f,640.f,1100.f}) {
+            width=w;
+            check_form(false);
+            assert(!generator->generator_form.fields.count("pfactor"));
+        }
+        width=460;
         generator->gen_input.set_text("ECM2=1,2,127,-1,100,0,1");
         check_form(false);
         width=1100;

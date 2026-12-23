@@ -1,9 +1,10 @@
 """GPU failure/publication gates, replaying a successful event-wait benchmark row."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
+
+from stage2_probe import clean_env, read_log
 
 
 def main():
@@ -18,7 +19,7 @@ def main():
     command = data['runs'][0]['command']
     if a.exe:
         command[0] = str(a.exe.resolve())
-    env = {k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+    env = clean_env('NTT_')
     env.update(NTT_HOST_EVENT_WAIT='1', NTT_HOST_READBACK_WAIT='1', NTT_S4_TIMING_FIFO='1', NTT_NO_PROGRESS='1')
     cases = [('invalid_wait', {'NTT_HOST_EVENT_WAIT':'2'}, 'NTT_HOST_EVENT_WAIT must be 0 or 1'),
              ('invalid_fifo', {'NTT_S4_TIMING_FIFO':'-1'}, 'NTT_S4_TIMING_FIFO must be 0 or 1'),
@@ -33,7 +34,7 @@ def main():
         cmd[cmd.index('--debug-log-file')+1] = str(debug)
         with log.open('wb') as stream:
             run = subprocess.run(cmd, cwd=out, env=env|changes, stdout=stream, stderr=subprocess.STDOUT, timeout=180)
-        text = log.read_text(encoding='utf-8', errors='replace')
+        text = read_log(log)
         if debug.exists():
             text += debug.read_text(encoding='utf-8', errors='replace')
         if not run.returncode or expected not in text or (result.exists() and result.stat().st_size):

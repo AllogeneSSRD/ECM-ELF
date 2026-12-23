@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/bench'))
 from bench_stage2_production import sha
 from stage2_memory_ledger import parse
-from test_stage2_giant_memory import workspace_sites
+from test_stage2_allocation_events import workspace_sites
 
 
 def main():

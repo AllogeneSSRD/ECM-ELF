@@ -8,11 +8,10 @@ import shutil
 import struct
 import subprocess
 
-from stage1_checkpoint_decode import batch
+from stage1_checkpoint_decode import batch, checkpoint_cursor
 from test_stage1_ntt_task_batches import (
     EXPONENT, SIGMA, BOUND, STAGE2_BOUND, CHECKPOINT,
     assert_finished, batch_launches, stop_inside_later_batch,
-    checkpoint_cursor,
 )
 from test_stage1_ntt_production import edwards_stage1, ntt_executions, saved_points
 

@@ -5,6 +5,8 @@ or completed-curve test, and writes only fresh logs with a frozen Stage1 save.
 """
 import argparse,hashlib,json,os,re,subprocess,sys,time
 from pathlib import Path
+
+from stage2_probe import clean_env, read_log
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools/bench'))
 from calibrate_stage2_d import features,load_fixed_ptx_weights
 from fit_stage2_d import predict
@@ -30,7 +32,7 @@ def main():
     if profile in (5,6):
         assert len(deps)==(19 if profile==6 else 18) and manifest['gl_fixed_mode']==3
         load_fixed_ptx_weights(fit['ntt_weights'])
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+    env=clean_env('NTT_')
     env.update(NTT_ARENA_CAP_KB='6451200',NTT_NO_PROGRESS='1',NTT_BABY_DEVICE='1')
     env['NTT_POINT_MERSENNE']='1' if profile==6 else '0'
     rows=[]
@@ -51,13 +53,13 @@ def main():
             child=subprocess.Popen(cmd,env=env|overrides,stdout=output,stderr=subprocess.STDOUT)
             try:
                 while time.monotonic()-start<60:
-                    text=log.read_text(encoding='utf-8',errors='replace')
+                    text=read_log(log)
                     if 'd_scan_wall:' in text or child.poll() is not None:break
                     time.sleep(.01)
             finally:
                 if child.poll() is None:child.terminate()
                 child.wait(timeout=10)
-        verify();text=log.read_text(encoding='utf-8',errors='replace')
+        verify();text=read_log(log)
         version='resident_point_fold_v1' if profile==6 else 'resident_fixed_ptx_v1' if profile==5 else 'resident_baby_v1'
         assert f'd_model: requested=1 enabled=1 version={version}' in text,(name,text[-1500:])
         assert 'stage2_full_wall:' not in text and not result.exists(),(name,'worker completed unexpectedly')

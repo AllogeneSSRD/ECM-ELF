@@ -35,7 +35,7 @@ def main():
         if sha(src) != want:
             raise ValueError('frozen dependency changed: ' + name)
         dest = out/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(src,dest)
-    helper = ROOT/'tools/bench/stage2_ntt_profile_range.cuh'
+    helper = ROOT/'tools/experiments/cuda/stage2_tree/stage2_ntt_profile_range.cuh'
     shutil.copyfile(helper,out/'src/cuda/stage2/ntt_profile_range.cuh')
     runtime = out/'src/cuda/stage2/ntt_runtime.cuh'
     raw = runtime.read_bytes()

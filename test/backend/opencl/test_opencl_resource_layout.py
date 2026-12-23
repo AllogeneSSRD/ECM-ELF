@@ -1,15 +1,16 @@
 """Verify the production OpenCL payload and unchanged actual Stage1 results."""
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'test/architecture'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'test/io'))
 
 import argparse
 import hashlib
 import json
 import re
-from source_layout import ROOT, LAYOUT, current_source
 from test_result_output_consistency import crc_valid
+
+
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def sha(path):
@@ -49,13 +50,11 @@ def main():
     manifest=json.loads((a.build/'build_manifest.json').read_text(encoding='utf-8-sig'))
     assert manifest['complete'] and not manifest['cuda_compiler_enabled']
     assert manifest['executable_sha256'].lower()==sha(a.build/'ecm.exe')
-    resources={prior.split('/resources/',1)[1]:current_source(old)
-               for old,prior in LAYOUT['moved'].items() if prior.startswith('src/ecm/opencl/resources/')}
-    # Preserve the original relocation set and also verify every later addition.
-    assert len(resources)==172
     root=ROOT/'src/opencl/resources'
     production={path.relative_to(root).as_posix():path for path in root.rglob('*') if path.is_file()}
-    assert resources.items() <= production.items()
+    required = set((ROOT/'test/fixtures/opencl_resources.txt').read_text(encoding='utf8').splitlines())
+    assert len(required) == 172
+    assert required <= production.keys(), sorted(required - production.keys())
     assert len(production)==195 and set(manifest['resources'])==set(production)
     resources=production
     for name,source in resources.items():
@@ -76,8 +75,7 @@ def main():
         assert {p.name:sha(p) for p in (folder/'.opencl_cache').glob('*.bin')}==baseline_cache
     hits=(a.cache_hit/'run.log').read_text(encoding='utf8')
     assert hits.count('OpenCL cache hit: ')==2 and 'OpenCL cache miss' not in hits
-    # The loader retains Android's logical asset root. Source/registry/cache
-    # assembly is covered by the exhaustive relocation-body gate separately.
+    # Android keeps its own logical asset root.
     gradle=(ROOT/'Android/ECM/app/build.gradle.kts').read_text(encoding='utf8')
     assert 'from(mpaRoot.resolve("src/opencl/resources"))' in gradle
     assert 'src/main/assets/kernels/opencl' in gradle and 'include("bench/**")' in gradle

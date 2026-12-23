@@ -2,11 +2,12 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+
+from stage2_probe import clean_env, fresh_dir, write_json
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/bench'))
 from stage2_log import read_stage2_log
 
@@ -22,7 +23,7 @@ def main():
     p.add_argument('--device', type=int, required=True)
     p.add_argument('--output', type=Path, required=True)
     a = p.parse_args()
-    out = a.output.resolve(); out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(a.output)
     exe = a.exe.resolve(); save = out/'input.save'; save.write_bytes(a.save.read_bytes())
     root = Path(__file__).resolve().parents[2]
     build=json.loads((exe.parent/'build_manifest.json').read_text(encoding='utf-8-sig'))
@@ -58,7 +59,7 @@ def main():
         config = out/(name+'.toml')
         config.write_text('config_version=4\n[stage2]\ndevice="gpu"\nshort_calibration=false\ntune_runtime_enabled=false\n'+text)
         log, result = out/(name+'.engine.log'), out/(name+'.jsonl')
-        env = {k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+        env = clean_env('NTT_')
         env.update(changes)
         cmd = [str(exe), '--config',str(config),'--save',str(save),'--device',str(a.device),
                '--curves','1','--b2','260000000','--d','30030','--short-calibration','0',
@@ -91,10 +92,10 @@ def main():
                 raise ValueError(name+': missing or invalid completion receipt')
         report['runs'].append(dict(name=name, expected=expected, returncode=run.returncode,
                                    command=cmd, environment=changes))
-        (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+        write_json(out/'summary.json', report)
         print(name+': PASS',flush=True)
     report['complete']=True
-    (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+    write_json(out/'summary.json', report)
 
 
 if __name__=='__main__':

@@ -7,11 +7,12 @@ These extra diagnostic invocations are never performance samples.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+
+from stage2_probe import clean_env, write_json
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/bench'))
@@ -64,7 +65,7 @@ def main():
             if sha(case['save']) != case['save_sha256']: raise ValueError('save changed')
 
     def persist():
-        (out / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
+        write_json(out / 'summary.json', report)
 
     persist()
     for case, expected in cases:
@@ -75,7 +76,7 @@ def main():
         command = list(expected['command'])
         for flag, path in (('--log', log), ('--results', result)):
             command[command.index(flag) + 1] = str(path)
-        env = {k: v for k, v in os.environ.items() if not k.startswith('NTT_')}
+        env = clean_env('NTT_')
         env.update(expected['environment'], NTT_SCALED_ROOT_CHECK='1')
         proc = subprocess.run(command, env=env, capture_output=True, timeout=600)
         driver = out / (name + '_driver.log'); driver.write_bytes(proc.stdout + proc.stderr)

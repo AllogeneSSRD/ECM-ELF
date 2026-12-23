@@ -10,15 +10,16 @@ import json
 from pathlib import Path
 
 from calibrate_stage2_d import phi, shape
+from stage2_d_catalog import cuda_reference_files
 
 MIB = 1 << 20
 DEFAULT_DS = (510510, 690690, 810810, 1021020, 1141140, 1381380, 1531530)
 SOURCES = (
-    'src/core/ecm_stage2_geometry.h', 'src/core/ecm_stage2_cost_profile.h',
-    'src/core/ecm_cuda_stage2.h', 'src/core/ecm_cuda_stage2_main.cpp',
-    'src/cuda/ecm_cuda_stage2.cu', 'src/cuda/stage2/ntt_runtime.cuh',
-    'src/cuda/stage2/stage2_d_model.cuh',
-    'src/cuda/stage2/stage2_point_mersenne.cuh',
+    'src/common/stage2/geometry.h', 'src/common/stage2/planning/cost_profile.h',
+    'src/common/stage2/gpu_engine.h', 'src/application/stage2/gpu_driver.cpp',
+    'src/application/stage2/gpu_planning.cpp',
+    'tools/experiments/cuda/stage2_tree/d_model_profiles.h',
+    'tools/bench/stage2_d_catalog.py',
     'tools/bench/calibrate_stage2_d.py',
     'tools/bench/analyze_stage2_carrier_plan.py',
 )
@@ -150,7 +151,8 @@ def main():
                   arena_mib=a.arena_mib, fold_mib=a.fold_mib,
                   workspace_buffers=a.workspace_buffers,baby_budget_mib=a.baby_mib,
                   note='Offline integer geometry. Lower bound is NOT full VRAM peak; passing does not establish feasibility.',
-                  source_sha256={s: hashlib.sha256((root/s).read_bytes()).hexdigest() for s in SOURCES},
+                  source_sha256={s: hashlib.sha256((root/s).read_bytes()).hexdigest()
+                                 for s in (*SOURCES, *cuda_reference_files())},
                   gpu_analysis_source=str(reference) if reference else None,
                   gpu_analysis_sha256=hashlib.sha256(reference.read_bytes()).hexdigest() if reference else None,
                   fold_boundaries={str(b): {str(k): largest_p(b,k) for k in (26,27,28)}

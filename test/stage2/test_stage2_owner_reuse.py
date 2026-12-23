@@ -6,22 +6,20 @@ Each invocation requires a fresh output directory and retains every raw sample.
 """
 import argparse
 import glob
-import importlib.util
 import json
-import os
 from pathlib import Path
 import random
 import statistics
 import subprocess
 import sys
 
+from stage2_probe import clean_env, run_logged, write_json
+
 ROOT = Path(__file__).resolve().parents[2]
-if hasattr(sys, 'set_int_max_str_digits'):
-    sys.set_int_max_str_digits(0)
-HELPER = ROOT / 'tools/bench/bench_stage2_production.py'
-spec = importlib.util.spec_from_file_location('stage2_frozen', HELPER)
-helper = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(helper)
+sys.path.insert(0, str(ROOT / 'tools/bench'))
+import bench_stage2_production as helper
+
+HELPER = Path(helper.__file__).resolve()
 sha, fields, read = helper.sha, helper.fields, helper.read
 
 
@@ -39,8 +37,9 @@ def layout(p, w, mode):
 
 
 def cpu_gate(out):
+    (out / '.gitignore').write_text('*\n', encoding='ascii')
     src = out / 'layout.cpp'
-    src.write_text('#include "ecm_stage2_geometry.h"\n#include <iostream>\n'
+    src.write_text('#include "geometry.h"\n#include <iostream>\n'
         'int main(){ecm_stage2::Word p,w;unsigned m;while(std::cin>>p>>w>>m){'
         'ecm_stage2::FoldOwnerLayout l;bool ok=ecm_stage2::fold_owner_layout(p,w,m,l);'
         'std::cout<<ok<<" "<<ecm_stage2::owner_bytes(p,w,m);'
@@ -52,10 +51,9 @@ def cpu_gate(out):
         raise ValueError('vcvars64.bat not found')
     batch = out / 'compile.cmd'
     batch.write_text(f'@echo off\ncall "{vc[0]}" >nul\n'
-        f'cl /nologo /std:c++17 /EHsc /O2 /I"{ROOT / "src/core"}" "{src}" '
+        f'cl /nologo /std:c++17 /EHsc /O2 /I"{ROOT / "src/common/stage2"}" "{src}" '
         f'/Fe:"{out / "layout.exe"}" /Fo:"{out / "layout.obj"}"\n')
-    proc = subprocess.run(['cmd.exe', '/c', str(batch)], capture_output=True)
-    (out / 'compile.log').write_bytes(proc.stdout + proc.stderr)
+    proc = run_logged(['cmd.exe', '/c', str(batch)], out / 'compile.log', timeout=None)
     if proc.returncode:
         raise ValueError('layout compilation failed')
     maximum = (1 << 64) - 1
@@ -91,9 +89,9 @@ def cpu_gate(out):
                 if want[key] + count * w > want['result_words']:
                     raise ValueError('result bounds')
     report = dict(complete=True, passed=len(cases), failed=0, formal_performance_samples=0,
-                  header_sha256=sha(ROOT / 'src/core/ecm_stage2_geometry.h'),
+                  header_sha256=sha(ROOT / 'src/common/stage2/geometry.h'),
                   tool_sha256=sha(__file__), probe_sha256=sha(src), binary_sha256=sha(out / 'layout.exe'))
-    (out / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
+    write_json(out / 'summary.json', report)
     print(json.dumps(report), flush=True)
 
 
@@ -106,7 +104,7 @@ def native(a, out):
     if not prepared['complete'] or prepared['identity']['reference_sha256'] != sha(ROOT / 'tools/stat/suyama_mont_ref.py'):
         raise ValueError('fixture identity changed')
     fixture_sha = sha(a.fixtures)
-    env = {k: v for k, v in os.environ.items() if not k.startswith('NTT_')}
+    env = clean_env('NTT_')
     env.update(NTT_D_MODEL='0', NTT_GIANT_SEED_PAIR='1', NTT_GIANT_BASE_CPU='0',
                NTT_GIANT_CHAIN_BLOCK='64', NTT_GIANT_CHAIN_MIN='32768',
                NTT_NO_PROGRESS='1', CUDA_LAUNCH_BLOCKING='0')
@@ -128,7 +126,7 @@ def native(a, out):
             initial_tool_sha256=previous['tool_sha256'], reason='No owner exists for I<=P; backend rejection precedes layout. Preserve successful rows and rejected short-tail raw output.')
 
     def persist():
-        (out / 'measurements.json').write_text(json.dumps(report, indent=2) + '\n')
+        write_json(out / 'measurements.json', report)
 
     def verify():
         if sha(exe) != ident['binary_sha256'] or sha(__file__) != tool or sha(HELPER) != hs or sha(a.fixtures) != fixture_sha:

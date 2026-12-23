@@ -53,6 +53,8 @@ CASES = (
          ('windows', 'powershell', 'msvc')),
     Case('primenet.simulation', 'standard', PYTHON + (
         '{root}/test/primenet/test_primenet.py', '--exe', '{exe}'), ('bin',), True),
+    Case('architecture.cuda', 'standard', PYTHON + (
+        '{root}/test/backend/cuda/test_cuda_boundaries.py',), ('cmake',), True),
     Case('build.directories', 'standard', PS + (
         '{root}/test/build/test_build_directory.ps1', '-Output', '{out}'),
          ('windows', 'powershell', 'git')),

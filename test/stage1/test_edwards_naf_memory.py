@@ -1,8 +1,6 @@
 """Edwards Stage1 memory admission, worker cache reuse, and endpoint checks."""
 
 import argparse
-import ctypes
-from ctypes import wintypes
 from functools import lru_cache
 import json
 import os
@@ -12,6 +10,7 @@ import struct
 import subprocess
 import time
 
+from stage1_worker import pausable_process
 from stage1_checkpoint_decode import batch
 import test_edwards_gpu_pipeline as oracle
 
@@ -105,40 +104,20 @@ def stop_and_resume(exe, folder, device):
     queue.write_text(work, encoding='utf-8')
     command = [str(exe), '--config', str(config)]
 
-    class SecurityAttributes(ctypes.Structure):
-        _fields_ = [('length', wintypes.DWORD), ('descriptor', wintypes.LPVOID), ('inherit', wintypes.BOOL)]
-
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.CreateEventW.argtypes = [ctypes.POINTER(SecurityAttributes), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel.CreateEventW.restype = wintypes.HANDLE
-    kernel.SetEvent.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    security = SecurityAttributes(ctypes.sizeof(SecurityAttributes), None, True)
-    event = kernel.CreateEventW(ctypes.byref(security), True, False, None)
-    assert event
     path = folder / f'.e_s1_m8191_{b1}.ckpt'
-    with (folder / 'stopped.log').open('wb') as log:
-        process = subprocess.Popen(command + ['--stage1-stop-handle', str(event)], cwd=folder,
-                                   env=memory_env(device, 8 if device is None else 1), close_fds=False,
-                                   stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
-        try:
-            deadline = time.monotonic() + 30
-            while process.poll() is None and time.monotonic() < deadline:
-                try:
-                    if path.exists() and checkpoint_window(path, device):
-                        break
-                except (PermissionError, FileNotFoundError):
-                    pass
-                time.sleep(0.005)
-            else:
-                raise AssertionError(f'{folder}: no partial checkpoint before exit or timeout')
-            assert kernel.SetEvent(event)
-            assert process.wait(timeout=60) != 0
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-            kernel.CloseHandle(event)
+    with pausable_process(command, folder, memory_env(device, 8 if device is None else 1), folder / 'stopped.log') as (process, stop):
+        deadline = time.monotonic() + 30
+        while process.poll() is None and time.monotonic() < deadline:
+            try:
+                if path.exists() and checkpoint_window(path, device):
+                    break
+            except (PermissionError, FileNotFoundError):
+                pass
+            time.sleep(0.005)
+        else:
+            raise AssertionError(f'{folder}: no partial checkpoint before exit or timeout')
+        stop()
+        assert process.wait(timeout=60) != 0
 
     assert queue.read_text() == work and not (save.exists() and save.stat().st_size)
     window, done, bits = checkpoint_window(path, device)

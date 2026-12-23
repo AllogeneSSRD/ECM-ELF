@@ -2,11 +2,11 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
-import subprocess
 import sys
+
+from stage2_probe import clean_env, run_logged
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/bench'))
 from stage2_log import read_stage2_log
 
@@ -42,9 +42,8 @@ def main():
         cmd = [str(exe), '--config', str(config), '--save', str(a.save.resolve()), '--device', str(a.device),
                '--curves', '1', '--b2', '260000000', '--d', '30030', '--factor-only',
                '--log', str(log), '--debug-log-file', str(debug), '--results', str(result), *extra]
-        env = {k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
-        run = subprocess.run(cmd, cwd=out, env=env|changes, capture_output=True, timeout=180)
-        (out/(name+'.stdout.log')).write_bytes(run.stdout+run.stderr)
+        env = clean_env('NTT_')
+        run = run_logged(cmd, out/(name+'.stdout.log'), cwd=out, env=env|changes, timeout=180)
         if expected is None:
             if not run.returncode or (result.exists() and result.stat().st_size):
                 raise AssertionError(name+': invalid value accepted/published')

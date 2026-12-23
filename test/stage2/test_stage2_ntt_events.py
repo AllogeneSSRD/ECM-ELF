@@ -4,19 +4,16 @@ Native FuseCtx, fuse planning/allocation and arena code run on opaque CPU handle
 Only GPU launches/queries are stubbed. This proves normal successful owned NTT
 payload events and cap-refusal prefixes, not NTT arithmetic or full admission.
 """
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage1'))
 
 import argparse
 import hashlib
 import json
-import os
 import re
-import subprocess
 import time
-from test_stage2_s4_memory import block
-from ntt_native_fixture import FILES, arena_source, fuse_source, remove_table_launches
+
+from stage2_probe import clean_env, run_logged, write_json
+from stage2_native_source import NTT_FILES, block, arena_source, fuse_source, remove_table_launches
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -68,20 +65,21 @@ def main():
     args=ap.parse_args();out=args.output.resolve()
     if out.exists() and any(out.iterdir()):raise ValueError('use a fresh output directory')
     out.mkdir(parents=True, exist_ok=True)
-    header=ROOT/'src/core/ecm_stage2_ntt_memory.h'
+    (out/'.gitignore').write_text('*\n', encoding='ascii')
+    header=ROOT/'src/common/stage2/planning/ntt_memory.h'
     template=Path(__file__).with_name('stage2_ntt_events_fixture.cpp')
-    files=[*FILES, ROOT/'test/stage1/ntt_native_fixture.py', header, template, Path(__file__).resolve(), ROOT/'test/stage2/test_stage2_s4_memory.py',
-           ROOT/'src/core/ecm_stage2_requests.h',ROOT/'src/core/ecm_stage2_geometry.h']
+    files=[*NTT_FILES, ROOT/'test/support/cpp_source.py', ROOT/'test/stage2/stage2_native_source.py', header, template, Path(__file__).resolve(),
+           ROOT/'src/common/stage2/planning/requests.h',ROOT/'src/common/stage2/geometry.h']
     identities={str(p.relative_to(ROOT)):sha(p) for p in files}
     result=dict(complete=False, sources=identities, gpu_calls=0)
     try:
         start=time.monotonic();fuse,arena,removed=extract()
         text=template.read_text(encoding='utf-8').replace('// @NATIVE_FUSE@',fuse).replace('// @NATIVE_ARENA@',arena)
         cpp=out/'fixture.cpp'
-        include='"../../src/core/ecm_stage2_ntt_memory.h"'
+        include='"../../src/common/stage2/planning/ntt_memory.h"'
         cpp.write_text(text.replace(include,'"'+header.as_posix()+'"'),encoding='utf-8')
         mutated=out/'wrong_release_order.h'
-        bad=header.read_text(encoding='utf-8').replace('"ecm_stage2_requests.h"','"'+(ROOT/'src/core/ecm_stage2_requests.h').as_posix()+'"')
+        bad=header.read_text(encoding='utf-8').replace('"requests.h"','"'+(ROOT/'src/common/stage2/planning/requests.h').as_posix()+'"')
         bad=replace_one(bad,'std::make_pair(a.index,a.site)<std::make_pair(b.index,b.site)',
                             'std::make_pair(a.index,a.site)>std::make_pair(b.index,b.site)')
         mutated.write_text(bad,encoding='utf-8')
@@ -91,17 +89,14 @@ def main():
         for src,exe in [(cpp,out/'fixture.exe'),(bad_cpp,out/'wrong_fixture.exe')]:
             lines+=['cl /nologo /std:c++17 /EHsc /O2 /utf-8 "'+str(src)+'" /Fe:"'+str(exe)+'" /Fo:"'+str(src.with_suffix('.obj'))+'"','if errorlevel 1 exit /b 1']
         command.write_text('\n'.join(lines)+'\n',encoding='utf-8')
-        env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
-        compiled=subprocess.run(['cmd.exe','/d','/c',str(command)],capture_output=True,timeout=180,env=env)
-        (out/'compile.log').write_bytes(compiled.stdout+compiled.stderr)
+        env=clean_env('NTT_')
+        compiled=run_logged(['cmd.exe','/d','/c',str(command)], out/'compile.log', timeout=180, env=env)
         if compiled.returncode:raise ValueError('CPU compilation failed; see compile.log')
-        run=subprocess.run([str(out/'fixture.exe')],capture_output=True,timeout=120,env=env)
-        (out/'fixture.log').write_bytes(run.stdout+run.stderr)
+        run=run_logged([str(out/'fixture.exe')], out/'fixture.log', timeout=120, env=env)
         if run.returncode:raise ValueError('CPU event proof failed; see fixture.log')
         result['fixture']=json.loads(run.stdout)
         if result['fixture']['bad'] or result['fixture']['gpu_calls']:raise ValueError('invalid CPU-only result')
-        wrong=subprocess.run([str(out/'wrong_fixture.exe')],capture_output=True,timeout=120,env=env)
-        (out/'wrong_fixture.log').write_bytes(wrong.stdout+wrong.stderr)
+        wrong=run_logged([str(out/'wrong_fixture.exe')], out/'wrong_fixture.log', timeout=120, env=env)
         if wrong.returncode!=1 or b'event_order_or_payload' not in wrong.stderr:raise ValueError('wrong free order was not rejected')
         if identities!={str(p.relative_to(ROOT)):sha(p) for p in files}:raise ValueError('source changed during proof')
         result.update(complete=True,elapsed_seconds=time.monotonic()-start,removed_gpu_launches=removed,
@@ -113,7 +108,7 @@ def main():
     except Exception as exc:
         result['error']=str(exc);raise
     finally:
-        (out/'checks.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+        write_json(out/'checks.json', result)
     print(json.dumps(result['fixture']))
 
 

@@ -22,6 +22,7 @@ ROOT=Path(__file__).resolve().parents[2]
 
 from test_edwards_stage2_relocation import fields
 from bench_edwards_stage2_optimization import freeze_binary
+from bench_edwards_stage2_relocation import EDWARDS_RELOCATION_HELPERS
 from bench_stage2_n_scaling import Monitor
 if hasattr(sys,'set_int_max_str_digits'):sys.set_int_max_str_digits(0)
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -59,7 +60,8 @@ def prepare(a):
     monitor=Monitor(a.device)
     try:device=monitor.identity
     finally:monitor.close()
-    helpers={n:sha(ROOT/n) for n in ['tools/bench/bench_edwards_stage2_optimization.py','tools/bench/bench_stage2_production.py','tools/bench/bench_stage2_n_scaling.py','test/stage2/test_edwards_stage2_relocation.py']}
+    helpers={n:sha(ROOT/n) for n in (
+        'tools/bench/bench_edwards_stage2_relocation.py', *EDWARDS_RELOCATION_HELPERS)}
     for name in helpers:
         dest=out/'helpers'/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,dest)
     shutil.copy2(__file__,out/'collector_snapshot.py')

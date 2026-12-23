@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tomllib
 
+from stage2_probe import fresh_dir, run_logged, write_json
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'tools/bench'))
 from analyze_stage2_tune_workload import ntt_batch_samples
@@ -19,8 +21,7 @@ def main():
     p.add_argument('--device', type=int, required=True)
     p.add_argument('--carrier', type=int, required=True)
     a = p.parse_args()
-    out = a.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(a.output)
     exe, save = a.exe.resolve(), a.save.resolve()
     sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     manifest_path = exe.parent/'build_manifest.json'
@@ -46,7 +47,7 @@ def main():
         frozen.parent.mkdir(parents=True, exist_ok=True)
         frozen.write_bytes(path.read_bytes())
     state = dict(complete=False, identities=sources, cases=[])
-    publish = lambda: (out/'state.json').write_text(json.dumps(state, indent=2)+'\n', encoding='utf-8')
+    publish = lambda: write_json(out/'state.json', state)
     ini = out/'ecm.toml'
     ini.write_text('verbose=false\nstage2_debug_log=false\n', encoding='utf-8')
     common = [str(exe), '--ini', str(ini), '--device', str(a.device),
@@ -56,9 +57,7 @@ def main():
         command = common+args
         state['current'] = dict(name=name, command=command)
         publish()
-        proc = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
-                              encoding='utf-8', errors='replace', timeout=1800)
-        (out/(name+'.log')).write_text(proc.stdout+proc.stderr, encoding='utf-8')
+        proc = run_logged(command, out/(name+'.log'), cwd=ROOT, text=True, encoding='utf-8', errors='replace', timeout=1800)
         assert (proc.returncode == 0) == success, (name, proc.returncode, proc.stderr[-1500:])
         state['cases'].append(dict(name=name, returncode=proc.returncode))
         print('ntt_batch_gate:', name, proc.returncode, flush=True)
@@ -129,9 +128,8 @@ def main():
             '--output',str(out/'production_ecm')]
         state['current'] = dict(name='production_ecm', command=command)
         publish()
-        proc = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
-                              encoding='utf-8', errors='replace', timeout=1800)
-        (out/'production_ecm.log').write_text(proc.stdout+proc.stderr, encoding='utf-8')
+        proc = run_logged(command, out/'production_ecm.log',
+            cwd=ROOT, text=True, encoding='utf-8', errors='replace', timeout=1800)
         assert proc.returncode == 0, proc.stderr[-2000:]
         receipt = json.loads((out/'production_ecm/state.json').read_text(encoding='utf-8'))
         assert receipt['complete'] and receipt['counts']['formal'] == 2 and receipt['counts']['warmup'] == 2

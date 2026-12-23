@@ -90,7 +90,7 @@ def plan(exe, out):
                                '--probe', probe, '--out', out / 'ownership'], [probe]))
     python('startup-dispatch', 'test_startup_dispatch.py', uses_worker=True)
     python('ntt-progress', 'test_ntt_progress.py', uses_worker=True)
-    python('dx11-host', 'test_dx11_host.py')
+    python('dx11-host', 'test_host.py', extra=['--case', 'dx11'])
     python('pages', 'test_pages.py', uses_layers=True)
     python('interaction', 'test_interaction.py', uses_worker=True, uses_layers=True)
     python('usability', 'test_usability.py', uses_layers=True)
@@ -99,7 +99,7 @@ def plan(exe, out):
         for theme in ('dark', 'light'):
             python(f'presentation-{language}-{theme}', 'test_presentation.py', uses_worker=True,
                    extra=['--language', language] + (['--light'] if theme == 'light' else []))
-    python('pet-runtime', 'test_pet_runtime.py', uses_layers=True)
+    python('pet-runtime', 'test_pet_runtime.py', uses_layers=True, extra=['--case', 'anchor'])
     python('pet-skins', 'test_pet_skins.py')
     for mode in ('single', 'multi'):
         python(f'chart-{mode}-viewport', 'test_chart_layout.py', uses_layers=True,

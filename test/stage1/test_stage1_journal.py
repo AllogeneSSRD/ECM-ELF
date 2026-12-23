@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from stage1_checkpoint_decode import batch, random_sigma
-from test_stage1_ntt_task_batches import pausable_process
+from stage1_worker import pausable_process
 
 
 def run_case(root, writer, reader, model, source, target, random=False, legacy=False):

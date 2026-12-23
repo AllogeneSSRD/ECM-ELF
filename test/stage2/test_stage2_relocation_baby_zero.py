@@ -3,9 +3,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import os
 import re
 import subprocess
+
+from stage2_probe import clean_env, write_json
 
 
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -27,7 +28,7 @@ def main():
     leaves=[]
     for device_baby in (0,1):
         for relocation in (0,1):
-            env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+            env=clean_env('NTT_')
             env.update(NTT_BABY_DEVICE='1',NTT_BABY_DEVICE_ALLOC_FAIL=str(1-device_baby),
                        NTT_BABY_DEVICE_CHECK='1',NTT_TARGET_LEAF_HASH='1')
             cmd=list(map(str,[a.probe.resolve(),f'{n:x}',f'{x:x}',f'{pow(2,-1,n):x}',20,6486480,180180,a.device,relocation,0]))
@@ -45,7 +46,7 @@ def main():
             report['runs'].append(dict(device_baby=device_baby,relocation=relocation,result=result,log=name,sha256=sha(out/name)))
             print('REPRODUCED' if a.expect_old_miss else 'PASS',name,flush=True)
     if not a.expect_old_miss:assert len(set(leaves))==1
-    report['complete']=True;(out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+    report['complete']=True;write_json(out/'summary.json', report)
 
 
 if __name__=='__main__':main()

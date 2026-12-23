@@ -10,9 +10,11 @@ from pathlib import Path
 import platform
 import statistics
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT/'test/stage1'))
 spec = importlib.util.spec_from_file_location('gates', ROOT/'test/stage1/test_edwards_cpu_pipeline.py')
 gates = importlib.util.module_from_spec(spec);spec.loader.exec_module(gates)
 

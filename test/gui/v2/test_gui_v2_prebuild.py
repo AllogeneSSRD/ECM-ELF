@@ -1,4 +1,5 @@
 """Exercise GUI v2 config synchronization through the actual PowerShell entry."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +10,22 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 GENERATORS = ('generate_ecm_config', 'generate_gui_v2_state', 'generate_gui_v2_localization')
+
+
+class GuiSchemaTests(unittest.TestCase):
+    def test_preferences_and_gui_only_defaults(self):
+        schema = json.loads((ROOT / 'config/ecm_options.json').read_text(encoding='utf-8'))
+        self.assertTrue(schema['gui_preferences']['fields'])
+        for key in ('gpu_clock_ranges', 'group_order_gp'):
+            with self.subTest(key=key):
+                matches = [option for option in schema['options']
+                           if option['owner'] == 'gui' and option['key'] == key]
+                self.assertEqual(len(matches), 1)
+                option = matches[0]
+                self.assertEqual(option['field'], key)
+                self.assertEqual(option['type'], 'string')
+                self.assertEqual(option['default'], '')
+                self.assertEqual(option['parser'], 'gui')
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows GUI build entry')

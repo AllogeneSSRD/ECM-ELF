@@ -5,8 +5,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
 
 import argparse
-import ctypes
-from ctypes import wintypes
 import json
 import math
 import os
@@ -17,6 +15,7 @@ import time
 import tomllib
 
 from stage2_tune_tables import ntt_matrix_lengths
+from stage1_worker import pausable_process
 from stage1_checkpoint_decode import ntt_inflight
 from test_edwards_gpu_pipeline import checksum as edwards_checksum, stage1 as edwards_stage1
 
@@ -979,15 +978,6 @@ def main():
             assert not (work / "out.save").exists()
             print(f"PASS Edwards CRT {kind} rejects M{p}, max_exp={limit}", flush=True)
 
-        class Security(ctypes.Structure):
-            _fields_ = [("length", wintypes.DWORD), ("descriptor", wintypes.LPVOID), ("inherit", wintypes.BOOL)]
-
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateEventW.argtypes = [ctypes.POINTER(Security), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-        kernel.CreateEventW.restype = wintypes.HANDLE
-        kernel.SetEvent.argtypes = [wintypes.HANDLE]
-        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-
         p, b1, sigma = 9689, 4096, 26
         n = (1 << p) - 1
         _, x, z = edwards_stage1(n, sigma, b1)
@@ -1002,21 +992,10 @@ def main():
             checkpoint = work / f".e_s1_m{p}_{b1}.ckpt"
             row = f'ECMSTAGE1=1,2,{p},-1,"{save.as_posix()}",{10*b1},0,1\n'
             todo.write_text(row, encoding="ascii")
-            attributes = Security(ctypes.sizeof(Security), None, True)
-            event = kernel.CreateEventW(ctypes.byref(attributes), True, False, None)
-            assert event
-            with (work / "stop.log").open("wb") as log:
-                process = subprocess.Popen(cmd + ["--stage1-stop-handle", str(event)], cwd=work,
-                                           stdout=log, stderr=log, close_fds=False, env=env,
-                                           creationflags=subprocess.CREATE_NO_WINDOW)
-                try:
-                    wait_for_ntt_snapshot(process, checkpoint, b"ECMNTTE1", 16)
-                    assert kernel.SetEvent(event) and process.wait(timeout=30) != 0
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-                        process.wait()
-                    kernel.CloseHandle(event)
+            with pausable_process(cmd, work, env, work / 'stop.log') as (process, stop):
+                wait_for_ntt_snapshot(process, checkpoint, b"ECMNTTE1", 16)
+                stop()
+                assert process.wait(timeout=30) != 0
             assert todo.read_text() == row and (not save.exists() or not save.stat().st_size)
             sigmas, payload = ntt_inflight(checkpoint)
             count, saved_window, cursor = struct.unpack_from("<III", payload, 8)
@@ -1427,16 +1406,6 @@ def main():
         assert not budget_save.exists() or budget_save.stat().st_size == 0
         print("PASS Edwards NTT table reuse and independent small-window fallback", flush=True)
 
-        class Security(ctypes.Structure):
-            _fields_ = [("length", wintypes.DWORD), ("descriptor", wintypes.LPVOID),
-                        ("inherit", wintypes.BOOL)]
-
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateEventW.argtypes = [ctypes.POINTER(Security), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-        kernel.CreateEventW.restype = wintypes.HANDLE
-        kernel.SetEvent.argtypes = [wintypes.HANDLE]
-        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-
         p, b1, sigma, curves = 63487, 4096, 26, 1
         ref, ref_cmd = fixture("edwards_naf_resume_reference", model="ed")
         call, data = direct(ref, ref_cmd, p, b1, sigma, curves)
@@ -1454,21 +1423,10 @@ def main():
             todo.write_text(row, encoding="ascii")
             checkpoint = work / f".e_s1_m{p}_{b1}.ckpt"
             magic, cursor_offset = (b"ECMNTTE1", 16) if old else (b"ECMNTTS1", 12)
-            attributes = Security(ctypes.sizeof(Security), None, True)
-            event = kernel.CreateEventW(ctypes.byref(attributes), True, False, None)
-            assert event
-            with (work / "stop.log").open("wb") as log:
-                process = subprocess.Popen(cmd + ["--stage1-stop-handle", str(event)], cwd=work,
-                                           stdout=log, stderr=log, close_fds=False, env=env,
-                                           creationflags=subprocess.CREATE_NO_WINDOW)
-                try:
-                    wait_for_ntt_snapshot(process, checkpoint, magic, cursor_offset)
-                    assert kernel.SetEvent(event) and process.wait(timeout=30) != 0
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-                        process.wait()
-                    kernel.CloseHandle(event)
+            with pausable_process(cmd, work, env, work / 'stop.log') as (process, stop):
+                wait_for_ntt_snapshot(process, checkpoint, magic, cursor_offset)
+                stop()
+                assert process.wait(timeout=30) != 0
             assert todo.read_text() == row and (not save.exists() or not save.stat().st_size)
             saved_sigmas, payload = ntt_inflight(checkpoint)
             assert saved_sigmas == [sigma] and payload.startswith(magic)
@@ -1757,30 +1715,10 @@ def main():
         config.write_text(config.read_text() + f"sigma = {sigma}\n", encoding="utf-8")
         checkpoint = work / f".{prefix}_s1_m{p}_{b1}.ckpt"
 
-        class Security(ctypes.Structure):
-            _fields_ = [("length", wintypes.DWORD), ("descriptor", wintypes.LPVOID),
-                        ("inherit", wintypes.BOOL)]
-
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateEventW.argtypes = [ctypes.POINTER(Security), wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-        kernel.CreateEventW.restype = wintypes.HANDLE
-        kernel.SetEvent.argtypes = [wintypes.HANDLE]
-        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-        sa = Security(ctypes.sizeof(Security), None, True)
-        event = kernel.CreateEventW(ctypes.byref(sa), True, False, None)
-        assert event
-        with (work / "stop.log").open("wb") as log:
-            process = subprocess.Popen(cmd + ["--stage1-stop-handle", str(event)], cwd=work,
-                                       stdout=log, stderr=log, close_fds=False,
-                                       creationflags=subprocess.CREATE_NO_WINDOW)
-            try:
-                wait_for_ntt_snapshot(process, checkpoint, b"ECMNTTS", 12)
-                assert kernel.SetEvent(event) and process.wait(timeout=30) != 0
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                    process.wait()
-                kernel.CloseHandle(event)
+        with pausable_process(cmd, work, None, work / 'stop.log') as (process, stop):
+            wait_for_ntt_snapshot(process, checkpoint, b"ECMNTTS", 12)
+            stop()
+            assert process.wait(timeout=30) != 0
         assert todo.read_text() == row and (not save.exists() or not save.stat().st_size)
         saved_sigmas, payload = ntt_inflight(checkpoint)
         width = len(saved_sigmas)

@@ -2,6 +2,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test/stage2'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/bench'))
 
 import argparse
 import json
@@ -14,7 +15,8 @@ import tomllib
 from stage2_tune_tables import ntt_matrix_lengths
 from stage2_tune_matrix import NTT_COLUMN_ORDER
 from test_stage1_ntt_production import edwards_stage1, ntt_executions, saved_points
-from test_stage1_ntt_task_batches import checkpoint_cursor, pausable_process
+from stage1_worker import pausable_process, read_log
+from stage1_checkpoint_decode import checkpoint_cursor
 
 
 TABLE_HEADER = (r" *(length) +(max_exp) +(ntt_shape) +(batch) +(iter/s) +(graph_steps) +"
@@ -848,7 +850,7 @@ def main():
     with pausable_process([str(exe), "--config", str(resume / "ecm.toml")], resume, os.environ.copy(), stop_log) as (proc, stop):
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and proc.poll() is None:
-            log = stop_log.read_text(encoding="utf-8", errors="replace")
+            log = read_log(stop_log)
             if "stage1_ntt_batch: offset=3 total=5 curves=2" in log and checkpoint_cursor(resume / checkpoint):
                 stop()
                 assert proc.wait(timeout=30) != 0, log

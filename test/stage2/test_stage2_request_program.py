@@ -6,11 +6,11 @@ ordering signatures. No-eviction NTT retention is not a process peak/admission.
 """
 import argparse
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
 from functools import lru_cache
+
+from stage2_probe import clean_env, run_logged, write_json
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'tools/bench'))
@@ -287,11 +287,10 @@ def main():
                 for option in ('--ini','--save','--b2','--d','--device','--carrier-exponent','--arena-mb','--owner-budget-mb','--batch-mb'):
                     if option in original:
                         command.extend(original[original.index(option):original.index(option)+2])
-                env = {k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+                env = clean_env('NTT_')
                 env.update(run['environment'])
                 log = out/f'{m}_{i}_plan.log'
-                proc = subprocess.run(command,env=env,capture_output=True,timeout=60)
-                log.write_bytes(proc.stdout+proc.stderr)
+                proc = run_logged(command, log, env=env, timeout=60)
                 if proc.returncode:
                     raise ValueError('native plan query failed')
                 plans = [json.loads(line) for line in proc.stdout.decode('utf-8').splitlines() if line.startswith('{')]
@@ -337,7 +336,7 @@ def main():
         data['error'] = str(exc)
         raise
     finally:
-        (out/'checks.json').write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
+        write_json(out/'checks.json', data)
 
 
 if __name__=='__main__':

@@ -2,11 +2,12 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 import tomllib
+
+from stage2_probe import clean_env, fresh_dir, write_json
 from stage2_tune_tables import summaries
 
 
@@ -14,13 +15,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ['baseline','exe','save','output']:p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--device',type=int,default=1);a=p.parse_args()
-    out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
+    out = fresh_dir(a.output)
     binaries={'before':a.baseline.resolve(),'after':a.exe.resolve()}
     point=next(v for v in a.save.read_text(encoding='utf-8-sig').splitlines() if v.startswith('METHOD='))
     text=re.search(r'\bN=([^;]+);',point)[1].strip()
     n=(1<<127)-1 if text in ['(2^127-1)','2^127-1'] else int(text,0)
     assert n==(1<<127)-1 and 'B1=20;' in point
-    env={k:v for k,v in os.environ.items() if not k.startswith('NTT_')}
+    env=clean_env('NTT_')
     snapshots={};checks=[]
     for label,exe in binaries.items():
         work=out/label;work.mkdir();saved=work/'points.save';saved.write_text(point+'\n')
@@ -29,7 +30,7 @@ def main():
             'stage2_b2=40000\nstage2_tune_warmup=false\nstage2_relocation=false\n',encoding='utf8')
         common=[exe,'--config',ini,'--device',a.device,'--batch-mb','16','--arena-mb','128','--owner-budget-mb','32','--relocation','0']
         def run(name,options,success=True):
-            command=list(map(str,common+options));(work/(name+'.command.json')).write_text(json.dumps(command,indent=2)+'\n')
+            command=list(map(str,common+options));write_json(work/(name+'.command.json'), command)
             r=subprocess.run(command,cwd=work,env=env,capture_output=True,text=True,errors='replace',timeout=180)
             log=r.stdout+r.stderr;(work/(name+'.log')).write_text(log,encoding='utf8')
             assert (r.returncode==0)==success,(label,name,r.returncode,log[-4000:])
@@ -70,7 +71,7 @@ def main():
     assert snapshots['before']==snapshots['after']
     report=dict(complete=True,checks=checks,semantic_snapshots=snapshots,binaries={k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in binaries.items()},
                 save_sha256=hashlib.sha256(a.save.read_bytes()).hexdigest(),device=a.device,performance_samples=0)
-    (out/'result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))
+    write_json(out/'result.json', report);print(json.dumps(report))
 
 
 if __name__=='__main__':main()

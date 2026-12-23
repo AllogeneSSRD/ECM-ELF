@@ -14,6 +14,8 @@ import subprocess
 import sys
 import tomllib
 
+from stage2_probe import fresh_dir, run_logged, write_json
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'tools/bench'))
 import analyze_stage2_tune_components as ref
@@ -31,8 +33,7 @@ def main():
     p.add_argument('--vcvars', type=Path, default=Path(
         r'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat'))
     a = p.parse_args()
-    out = a.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out = fresh_dir(a.output)
     identities = {}
 
     def freeze(path):
@@ -99,8 +100,7 @@ def main():
         'cl /nologo /std:c++17 /EHsc /O2 /utf-8 /I"'+str(gmp/'include')+'" "'+str(fixture)+
         '" /Fe:"'+str(exe)+'" /Fo:"'+str(out/'fixture.obj')+
         '" /link /LIBPATH:"'+str(gmp/'lib')+'" gmp.lib\n', encoding='utf-8')
-    proc = subprocess.run(['cmd','/c',str(cmd)],capture_output=True,text=True,errors='replace',timeout=60)
-    (out/'compile.log').write_text(proc.stdout+proc.stderr,encoding='utf-8')
+    proc = run_logged(['cmd','/c',str(cmd)], out/'compile.log', text=True, errors='replace', timeout=60)
     if proc.returncode:
         raise RuntimeError(proc.stdout+proc.stderr)
     shutil.copy2(gmp/'bin/gmp-10.dll',out/'gmp-10.dll')
@@ -326,7 +326,7 @@ def main():
         rejected_group_or_reader_cases=rejected_groups,noisy_group_ineligible=True,
         native_ntt_import=True,format4_roundtrip=True,embedded_predictions_match=True,format_rejections=format_rejections,
         source_identities_match=True,production_ranking_changed=False,identities=identities)
-    (out/'result.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+    write_json(out/'result.json', result)
     print(json.dumps({k:v for k,v in result.items() if k!='identities'}))
 
 
