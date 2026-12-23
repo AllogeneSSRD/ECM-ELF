@@ -187,6 +187,8 @@ struct CompletedWorktodo {
     bool pm1_superseded = false; // Transient result of rechecking the live queue.
     bool queue_advance_started = false; // Keep queue edits serialized until this receipt is acknowledged.
     std::string prp_submission, prp_json; // One immutable JSON line, including the original timestamp.
+    bool pm1_removed = false;
+    std::string pm1_notice; // Reconciliation details for the worker log.
 };
 
 // Durable completion responsibility. Leave the receipt until checkpoint cleanup
@@ -196,7 +198,7 @@ bool ecm_worktodo_store_completion(const std::string& receipt, const CompletedWo
                                    std::string& err);
 bool ecm_worktodo_commit_completion(const std::string& receipt, const std::string& queue,
                                     int worker, CompletedWorktodo& completed, std::string& err,
-                                    bool record_only = false);
+                                    bool record_only = false, uint64_t pm1_ratio = 0);
 bool ecm_worktodo_receipt_has_advance(const std::string& receipt);
 
 // Atomically add one Stage2 assignment to a worker section. The queue edit is

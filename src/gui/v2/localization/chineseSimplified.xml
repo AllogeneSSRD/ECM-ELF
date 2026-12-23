@@ -458,7 +458,7 @@
       <Item id="generator.fixed_hint" name="填 -1 保留输入的曲线数。" />
       <Item id="generator.cpu" name="勾选的 Worker 中有 CPU，无法使用 GPU 推荐。" />
       <Item id="generator.mixed" name="请将 ECM、PRP 和 P−1 分批导入。" />
-      <Item id="generator.convert" name="转换为 Pminus1" />
+      <Item id="generator.convert" name="Pfactor 转为 Pminus1" />
       <Item id="generator.required" name="Pfactor 必填" />
       <Item id="generator.keep" name="保留原值" />
       <Item id="generator.absolute" name="数值" />
@@ -474,8 +474,8 @@
       <Item id="workflow.current" name="已核对配置，运行中的 Worker 保持不变。" />
       <Item id="workflow.stop_reload" name="工作流设置已变化，请先停止 Worker 再重载配置。" />
       <Item id="generator.zero" name="置零" />
-      <Item id="generator.drop_depth" name="覆盖 B2 时移除 how_far_factored" />
-      <Item id="generator.depth_hint" name="适用于数值、比例和置零。选择保留原值时保留试除深度。" />
+      <Item id="generator.drop_depth" name="覆盖 B2 时移除试除深度" />
+      <Item id="generator.depth_hint" name="数值、比例和置零模式可移除 how_far_factored。保留原值时保留试除深度。" />
       <Item id="generator.pfactor_hint" name="转换 Pfactor 须填写 B1。选择保留原值时，Pfactor 使用 0，Pminus1 保留原 B2。" />
       <Item id="generator.copy_only" name="本批包含未转换的 Pfactor，仅可预览和复制，不能写入本机队列。" />
       <Item id="generator.unsupported" name="本批超出本机 P−1 支持范围，仅可预览和复制。" />
@@ -487,7 +487,7 @@
       <Item id="generator.aid_keep" name="保留" />
       <Item id="generator.aid_remove" name="移除" />
       <Item id="generator.aid_na" name="替换为 N/A" />
-      <Item id="generator.aid_hint" name="仅处理已有的 AID 或 N/A 字段。无 AID 的任务不添加占位符。未转换的 Pfactor 保留原文。" />
+      <Item id="generator.aid_hint" name="替换为 N/A 也会给缺少或留空的 AID 补上 N/A。移除会删除该字段。未转换的 Pfactor 保留原文。" />
       <Item id="generate_preview" name="生成预览" />
       <Item id="append_to_queue" name="追加到队列" />
       <Item id="generator.preview_summary" name="%s  ·  读取 %d  ·  输出 %d  ·  重复 %d" />

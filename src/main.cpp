@@ -17,6 +17,10 @@
 #include <stdexcept>
 #include <string_view>
 
+#ifndef ECM_HAS_CUDA_STAGE1
+#define ECM_HAS_CUDA_STAGE1 0
+#endif
+
 using ecm_stage1_app::get_exe_dir_local;
 
 #if defined(_WIN32) && !defined(ECM_STAGE1_MODULE_WORKER)
@@ -54,7 +58,8 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    if (stage == "stage1") {
+    const bool explicit_stage1 = stage == "stage1";
+    if (explicit_stage1) {
         argv[1] = argv[0];
         ++argv;
         --argc;
@@ -131,6 +136,6 @@ int main(int argc, char** argv) {
 #if defined(ECM_STAGE1_MODULE_WORKER)
     return ecm_stage1_app::run(argc, argv, request);
 #else
-    return ecm_stage1_app::run(argc, argv);
+    return ecm_stage1_app::run(argc, argv, explicit_stage1);
 #endif
 }

@@ -7,9 +7,30 @@
 #include <filesystem>
 #include <algorithm>
 #include <cstdio>
+#include <string_view>
 namespace ecmgui_v2 {
 namespace {
-bool edit(const char*id,std::string&value,size_t limit=4097,const char*hint=nullptr){std::vector<char> data(std::max(limit,value.size()+1));std::copy(value.begin(),value.end(),data.begin());if(!ImGui::InputTextWithHint(id,hint?hint:"",data.data(),data.size()))return false;value=data.data();return true;}
+std::string_view number_text(std::string_view text){
+    // Clipboard text may include non-breaking or ideographic spaces.
+    constexpr std::string_view blanks[]={" ","\t","\r","\n","\v","\f","\xC2\xA0","\xE3\x80\x80"};
+    while(!text.empty()){
+        const auto before=text.size();
+        for(const auto blank:blanks){
+            if(text.substr(0,blank.size())==blank)text.remove_prefix(blank.size());
+            if(text.size()>=blank.size()&&text.substr(text.size()-blank.size())==blank)
+                text.remove_suffix(blank.size());
+        }
+        if(text.size()==before)break;
+    }
+    return text;
+}
+void edit_number(const char* id,std::string& value,const char* hint=""){
+    // Leave room for padding. The existing validator limits the trimmed digit count.
+    std::vector<char> data(std::max(size_t(4097),value.size()+1));
+    std::copy(value.begin(),value.end(),data.begin());
+    if(ImGui::InputTextWithHint(id,hint,data.data(),data.size()))value=data.data();
+    if(ImGui::IsItemDeactivatedAfterEdit())value=number_text(value);
+}
 std::string browse(bool executable){
     wchar_t name[32768]{};OPENFILENAMEW dialog{sizeof(dialog)};dialog.hwndOwner=GetActiveWindow();dialog.lpstrFile=name;dialog.nMaxFile=32768;
     dialog.lpstrFilter=executable?L"PARI/GP\0*.exe\0All files\0*.*\0":L"ECM results\0*.txt;*.json;*.jsonl\0All files\0*.*\0";
@@ -41,6 +62,8 @@ void App::draw_group_order(bool zh){
     };
     if(!group_order_loaded){group_order_input.gp=ready?config.get("gui","group_order_gp"):"";if(group_order_input.gp.empty())group_order_input.gp=find_order_gp();group_order_loaded=true;group_order_base=base;group_order_records.clear();group_order_file=-1;refresh();}
     const auto calculate=[&](){
+        group_order_input.factor=number_text(group_order_input.factor);
+        group_order_input.sigma=number_text(group_order_input.sigma);
         auto request=group_order_input;
         if(!request.gp.empty()&&fs::u8path(request.gp).is_relative()){
             const auto path=fs::u8path(base)/fs::u8path(request.gp);if(request.gp.find_first_of("/\\")!=std::string::npos||fs::exists(path))request.gp=path.lexically_normal().u8string();}
@@ -61,8 +84,8 @@ void App::draw_group_order(bool zh){
     ImGui::TextUnformatted(ui::text("go.title",zh));ui::secondary_text(ui::text("go.description",zh));
     ui::curve_buttons("go-curves",group_order_input.profile,false,zh,group_order_curve_controls,true);
     {ui::CompactForm form("go-fields",group_order_form);
-        form.field("factor",ui::text("go.factor",zh),[&]{edit("##factor",group_order_input.factor,1235);});
-        form.field("sigma","sigma",[&]{edit("##sigma",group_order_input.sigma,21,ui::text(group_order_input.profile==0?"go.sigma.suyama_range":"go.sigma.range",zh));if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",ui::text("go.sigma.hint",zh));});}
+        form.field("factor",ui::text("go.factor",zh),[&]{edit_number("##factor",group_order_input.factor);});
+        form.field("sigma","sigma",[&]{edit_number("##sigma",group_order_input.sigma,ui::text(group_order_input.profile==0?"go.sigma.suyama_range":"go.sigma.range",zh));if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",ui::text("go.sigma.hint",zh));});}
     const char*backends[]{ui::text("go.auto",zh),"PARI/GP",ui::text("go.native",zh),"Elkies"};
     const float available=ImGui::GetContentRegionAvail().x,row_height=24*scale;
     float combo_width=0;for(auto name:backends)combo_width=std::max(combo_width,ImGui::CalcTextSize(name).x);
@@ -102,7 +125,7 @@ void App::draw_group_order(bool zh){
         const std::string size=std::string(ui::text("go.digits",zh))+": "+digits+" | "+ui::text("go.bits",zh)+": "+bits;
         ui::secondary_text(size.c_str());
         // Path resolution belongs to the snapshot; compare the editable mathematical identity.
-        if(snapshot.factor!=group_order_input.factor||snapshot.sigma!=group_order_input.sigma||snapshot.profile!=group_order_input.profile)ui::secondary_text(ui::text("go.stale",zh));
+        if(snapshot.factor!=number_text(group_order_input.factor)||snapshot.sigma!=number_text(group_order_input.sigma)||snapshot.profile!=group_order_input.profile)ui::secondary_text(ui::text("go.stale",zh));
         const std::string result_status=ui::text(("go.status."+r.get("status").text()).c_str(),zh);
         const std::string summary=result_status+" | "+r.get("backend").text()+" | "+ui::text(r.get("all_proven").scalar=="true"?"go.proven":r.get("status").text()=="complete"?"go.conditional":"go.incomplete",zh);
         ImGui::TextWrapped("%s",summary.c_str());

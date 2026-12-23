@@ -38,6 +38,40 @@ void inline_if_fits(float width) {
         ImGui::SameLine();
 }
 
+void record_control(ui::CompactFormAudit& form, const char* name) {
+    auto& field = form.fields[name];
+    field.input_min = ImGui::GetItemRectMin();
+    field.input_max = ImGui::GetItemRectMax();
+    field.right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+}
+
+// Use the same spacing in the width calculation and the button group.
+template<size_t N>
+float choices_width(const char* const (&labels)[N]) {
+    float total = float(N - 1);
+    for (auto label : labels) total += ImGui::CalcTextSize(label).x + 2 * ImGui::GetStyle().FramePadding.x;
+    return total;
+}
+
+template<class Mode, size_t N>
+void choices(const char* const (&labels)[N], Mode& mode) {
+    if (choices_width(labels) > ImGui::GetContentRegionAvail().x) {
+        int selected = static_cast<int>(mode);
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::Combo("##mode", &selected, labels, int(N))) mode = static_cast<Mode>(selected);
+        return;
+    }
+    ImGui::BeginGroup();
+    for (size_t i = 0; i < N; ++i) {
+        if (i) ImGui::SameLine(0, 1);
+        const bool active = static_cast<Mode>(i) == mode;
+        if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+        if (ImGui::Button(labels[i])) mode = static_cast<Mode>(i);
+        if (active) ImGui::PopStyleColor();
+    }
+    ImGui::EndGroup();
+}
+
 void bound(const char* hint, std::string& value) {
     char buffer[64];
     std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
@@ -208,56 +242,62 @@ void App::draw_generator_bounds(bool pm1, bool zh, ecmgui::B2Override& b2) {
     const float gap = style.ItemSpacing.x;
     const auto width = [](const char* s) { return ImGui::CalcTextSize(s).x; };
     const char* modes[]{tr("generator.keep"),tr("generator.absolute"),tr("generator.ratio"),tr("generator.zero")};
-    float buttons = width("B2") + gap;
-    for (auto label : modes) buttons += width(label) + 2 * style.FramePadding.x + 1;
-    const float value_width = (b2.mode == Mode::Ratio ? 6.f : 10.f) * unit;
-    const float ratio_width = width("B1 ×") + gap + value_width + gap +
-                              width(tr("generator.read_ratio")) + 2 * style.FramePadding.x;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("B1");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth((std::min)(11*unit, ImGui::GetContentRegionAvail().x));
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float labels = width("B1") + width("B2") + 3 * gap;
+    const float buttons = choices_width(modes);
+    // Both fields retain their positions when switching modes, including Keep and Zero.
+    const float space = available - labels - buttons - gap;
+    const float field = space >= 16 * unit ? (std::min)(10 * unit, space / 2)
+                                          : std::clamp((available - labels) / 2, 8 * unit, 10 * unit);
+    auto begin_field = [&](const char* id, const char* label) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        auto& rect = generator_form.fields[id];
+        rect.label_min = ImGui::GetItemRectMin();
+        rect.label_max = ImGui::GetItemRectMax();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth((std::min)(field, ImGui::GetContentRegionAvail().x));
+    };
+    begin_field("b1", "B1");
     if (pm1) bound(tr(gen_info.pfactor && gen_pm1.convert ? "generator.required" : "generator.b1_hint"),gen_pm1.b1);
     else ImGui::InputTextWithHint("##b1",tr("generator.b1_hint"),gen_b1,sizeof(gen_b1));
-    inline_if_fits(buttons + (b2.mode == Mode::Ratio ? gap + ratio_width :
-                             b2.mode == Mode::Absolute ? gap + value_width : 0));
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("B2");
-    ImGui::SameLine();
-    if (buttons - width("B2") - gap > ImGui::GetContentRegionAvail().x) {
-        int mode = static_cast<int>(b2.mode);
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##mode",&mode,modes,4)) b2.mode = static_cast<Mode>(mode);
-    } else {
-        for (int i=0; i<4; ++i) {
-            if (i) ImGui::SameLine(0,1);
-            const bool active = static_cast<int>(b2.mode)==i;
-            if (active) ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-            if (ImGui::Button(modes[i])) b2.mode = static_cast<Mode>(i);
-            if (active) ImGui::PopStyleColor();
-        }
-    }
-    if (b2.mode == Mode::Absolute || b2.mode == Mode::Ratio) {
-        const bool ratio = b2.mode == Mode::Ratio;
-        inline_if_fits(ratio ? ratio_width : value_width);
-        if (ratio) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("B1 ×");
-            ImGui::SameLine();
-        }
-        ImGui::PushID(ratio ? "ratio" : "absolute");
-        ImGui::SetNextItemWidth((std::min)(value_width,ImGui::GetContentRegionAvail().x));
-        bound(ratio ? "B2/B1" : "B2",ratio ? b2.ratio : b2.absolute);
+    record_control(generator_form, "b1");
+
+    const float second = width("B2") + gap + field;
+    const float group = second + gap + buttons;
+    inline_if_fits(group <= available ? group : second);
+    begin_field("b2", "B2");
+    if (b2.mode == Mode::Absolute) {
+        ImGui::PushID("absolute");
+        bound("B2", b2.absolute);
         ImGui::PopID();
-        if (ratio) {
-            inline_if_fits(width(tr("generator.read_ratio"))+2*style.FramePadding.x);
-            ImGui::BeginDisabled(!ready);
-            if (ImGui::Button(tr("generator.read_ratio")) && !read_generator_ratio(b2)) toast(status,true);
-            ImGui::EndDisabled();
-        }
-    } else if (b2.mode == Mode::Zero) {
-        inline_if_fits(width(tr("generator.zero_hint")));
-        ImGui::TextWrapped("%s",tr("generator.zero_hint"));
+    } else if (b2.mode == Mode::Ratio) {
+        const float slot = ImGui::CalcItemWidth();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("B1 ×");
+        ImGui::SameLine();
+        ImGui::PushID("ratio");
+        ImGui::SetNextItemWidth((std::max)(1.f, slot - width("B1 ×") - gap));
+        bound("B2/B1", b2.ratio);
+        ImGui::PopID();
+    } else {
+        const bool zero = b2.mode == Mode::Zero;
+        char empty[1]{};
+        ImGui::BeginDisabled();
+        ImGui::InputTextWithHint("##fixed", zero ? "0" : modes[0], empty, sizeof(empty), ImGuiInputTextFlags_ReadOnly);
+        ImGui::EndDisabled();
+        if (zero && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s",tr("generator.zero_hint"));
+    }
+    record_control(generator_form, "b2");
+    inline_if_fits(buttons);
+    choices(modes, b2.mode);
+    record_control(generator_form, "b2-mode");
+    if (b2.mode == Mode::Ratio) {
+        inline_if_fits(width(tr("generator.read_ratio")) + 2 * style.FramePadding.x);
+        ImGui::BeginDisabled(!ready);
+        if (ImGui::Button(tr("generator.read_ratio")) && !read_generator_ratio(b2)) toast(status,true);
+        ImGui::EndDisabled();
     }
     ImGui::PopID();
 }
@@ -377,7 +417,7 @@ void App::draw_generator(const ui::Fonts& fonts) {
         if (has_cpu()) gen_options.use_recommended = false;
     } else generator_curve_controls.clear();
     {
-        ui::CompactForm form("generator-fields", generator_form);
+        ui::CompactForm form("generator-fields", generator_form, ecm);
         form.field("worker", tr("target_worker"), choose_workers, tr("generator.split"), [&] {
             ui::checkbox(tr("generator.split"), &gen_split);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",tr("generator.split_hint"));
@@ -399,26 +439,10 @@ void App::draw_generator(const ui::Fonts& fonts) {
                 if (cpu && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip("%s",tr("generator.cpu"));
             });
-        } else if (pm1) {
-            form.field("pfactor", "Pfactor", [&] { ui::checkbox(tr("generator.convert"), &gen_pm1.convert); });
         }
     }
     auto& b2 = pm1 ? gen_pm1.b2 : gen_options.b2;
     if (ecm || pm1) draw_generator_bounds(pm1,zh,b2);
-    if (pm1) {
-        ImGui::BeginDisabled(!b2.active());
-        ui::checkbox(tr("generator.drop_depth"), &gen_pm1.drop_depth);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",tr("generator.depth_hint"));
-        if (gen_info.pfactor) {
-            const auto hint = tr(gen_pm1.convert ? "generator.pfactor_hint" : "generator.copy_only");
-            inline_if_fits(ImGui::CalcTextSize(hint).x);
-            ImGui::TextWrapped("%s",hint);
-        }
-        if (std::any_of(list.begin(),list.end(),[&](const auto& w) {
-                return selected(w) && w.stage1_target != "gpu";
-            })) ImGui::TextWrapped("%s", tr("generator.pm1_gpu"));
-    }
     if (ecm) {
         const auto label = tr("save_pattern");
         ImGui::AlignTextToFramePadding();
@@ -428,29 +452,38 @@ void App::draw_generator(const ui::Fonts& fonts) {
         ImGui::InputText("##save-pattern",gen_pattern,sizeof(gen_pattern));
     }
     if (ecm || pm1) {
-        using ecmgui::AidMode;
         auto& mode = pm1 ? gen_pm1.aid : gen_options.aid;
         const char* labels[]{tr("generator.aid_keep"), tr("generator.aid_remove"), tr("generator.aid_na")};
-        float width = ImGui::CalcTextSize("AID").x + style.ItemSpacing.x;
-        for (auto label : labels) width += ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x + 1;
-        inline_if_fits(width);
+        const float width = ImGui::CalcTextSize("AID").x + style.ItemSpacing.x + choices_width(labels);
+        if (ecm) inline_if_fits(width);
         ImGui::PushID("generator-aid");
         ImGui::BeginGroup();
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("AID");
-        for (int i = 0; i < 3; ++i) {
-            const auto choice = static_cast<AidMode>(i);
-            const auto size = ImGui::CalcTextSize(labels[i]).x + 2 * style.FramePadding.x;
-            if (i == 0) ImGui::SameLine();
-            else inline_if_fits(size);
-            const bool active = mode == choice;
-            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-            if (ImGui::Button(labels[i])) mode = choice;
-            if (active) ImGui::PopStyleColor();
-        }
+        ImGui::SameLine();
+        choices(labels, mode);
         ImGui::EndGroup();
+        record_control(generator_form, "aid");
         ImGui::SetItemTooltip("%s", tr("generator.aid_hint"));
         ImGui::PopID();
+    }
+    if (pm1) {
+        const auto option = [&](const char* id, const char* key, bool& value) {
+            inline_if_fits(ui::checkbox_width(tr(key)));
+            ImGui::AlignTextToFramePadding();
+            ui::checkbox(tr(key), &value);
+            record_control(generator_form, id);
+        };
+        if (gen_info.pfactor) option("pfactor", "generator.convert", gen_pm1.convert);
+        ImGui::BeginDisabled(!b2.active());
+        option("drop-depth", "generator.drop_depth", gen_pm1.drop_depth);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",tr("generator.depth_hint"));
+        if (gen_info.pfactor)
+            ImGui::TextWrapped("%s",tr(gen_pm1.convert ? "generator.pfactor_hint" : "generator.copy_only"));
+        if (std::any_of(list.begin(),list.end(),[&](const auto& w) {
+                return selected(w) && w.stage1_target != "gpu";
+            })) ImGui::TextWrapped("%s", tr("generator.pm1_gpu"));
     }
     if (ecm) {
         if (ImGui::CollapsingHeader(tr("filters_and_ordering"))) {

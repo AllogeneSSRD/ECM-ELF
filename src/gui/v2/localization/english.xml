@@ -458,7 +458,7 @@
       <Item id="generator.fixed_hint" name="Use -1 to keep the original curve count." />
       <Item id="generator.cpu" name="GPU recommendations require GPU workers only." />
       <Item id="generator.mixed" name="Import ECM, PRP and P−1 in separate batches." />
-      <Item id="generator.convert" name="Convert to Pminus1" />
+      <Item id="generator.convert" name="Convert Pfactor to Pminus1" />
       <Item id="generator.required" name="Required for Pfactor" />
       <Item id="generator.keep" name="Keep" />
       <Item id="generator.absolute" name="Value" />
@@ -474,8 +474,8 @@
       <Item id="workflow.current" name="Workflow is current. Running workers were left unchanged." />
       <Item id="workflow.stop_reload" name="Stop workers before reloading changed workflow settings." />
       <Item id="generator.zero" name="Set to 0" />
-      <Item id="generator.drop_depth" name="Remove how_far_factored when overriding B2" />
-      <Item id="generator.depth_hint" name="Applies to value, ratio and zero. Keep retains the trial depth." />
+      <Item id="generator.drop_depth" name="Drop trial depth on B2 override" />
+      <Item id="generator.depth_hint" name="Value, ratio and zero can remove how_far_factored. Keep retains the trial depth." />
       <Item id="generator.pfactor_hint" name="Pfactor requires B1. Keep writes 0 for Pfactor and retains the original Pminus1 B2." />
       <Item id="generator.copy_only" name="This batch contains unconverted Pfactor rows. Preview and copy only." />
       <Item id="generator.unsupported" name="Preview and copy only. This batch exceeds local P−1 support." />
@@ -487,7 +487,7 @@
       <Item id="generator.aid_keep" name="Keep" />
       <Item id="generator.aid_remove" name="Remove" />
       <Item id="generator.aid_na" name="Replace with N/A" />
-      <Item id="generator.aid_hint" name="Only existing AID or N/A fields are affected. Missing IDs stay blank. Unconverted Pfactor lines are preserved." />
+      <Item id="generator.aid_hint" name="Replace with N/A also fills missing or blank IDs. Remove deletes the field. Unconverted Pfactor lines stay unchanged." />
       <Item id="generate_preview" name="Generate preview" />
       <Item id="append_to_queue" name="Append to queue" />
       <Item id="generator.preview_summary" name="%s  ·  Read %d  ·  Output %d  ·  Duplicates %d" />

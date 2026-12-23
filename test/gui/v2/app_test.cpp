@@ -1386,6 +1386,46 @@ static void result_table_contract(const fs::path& root){
     assert(std::abs(app.group_order_job.input_digits-64*std::log10(2.0))<1e-9);
     assert(std::abs(app.group_order_job.input_bits-64.0)<1e-9);
     assert(app.group_order_job.snapshot.sigma=="27"&&app.group_order_job.snapshot.profile==5);
+    // Paste through ImGui, using the missing GP fixture so no real job runs.
+    const auto order_frame=[&]{draw_frame(app,7);};
+    const auto order_click=[&](ImVec2 pos){
+        io.AddMousePosEvent(pos.x,pos.y);order_frame();
+        io.AddMouseButtonEvent(0,true);order_frame();
+        io.AddMouseButtonEvent(0,false);order_frame();order_frame();
+    };
+    const auto paste=[&](const char* field,const std::string& text){
+        const auto box=app.group_order_form.fields.at(field);
+        order_click({box.input_min.x+5,(box.input_min.y+box.input_max.y)*.5f});
+        clipboard=text;
+        io.AddKeyEvent(ImGuiMod_Ctrl,true);
+        for(const auto key:{ImGuiKey_A,ImGuiKey_V}){
+            io.AddKeyEvent(key,true);order_frame();
+            io.AddKeyEvent(key,false);order_frame();
+        }
+        io.AddKeyEvent(ImGuiMod_Ctrl,false);order_frame();
+    };
+    const std::string max_sigma="18446744073709551615";
+    const std::string padded_factor=std::string(1230,'0')+"1009";
+    paste("factor","  "+padded_factor+" ");
+    paste("sigma"," "+max_sigma+"  ");
+    order_click(app.group_order_calculate);
+    assert(app.group_order_input.factor==padded_factor&&app.group_order_input.sigma==max_sigma);
+    assert(app.group_order_job.snapshot.factor==padded_factor&&app.group_order_job.snapshot.sigma==max_sigma);
+    assert(app.group_order_input.gp=="./missing-order-fixture.exe");
+    for(const auto& invalid:{"   "," 10 09 "," +1009 "}){
+        paste("factor",invalid);
+        order_click(app.group_order_calculate);
+        assert(!app.group_order_job.error.empty()&&!app.group_order_job.busy());
+    }
+    paste("factor",u8" \u3000\u00a01009\u3000 ");
+    for(const auto& invalid:{" 2 6 "," 18446744073709551616 ","   "}){
+        paste("sigma",invalid);
+        order_click(app.group_order_calculate);
+        assert(!app.group_order_job.error.empty()&&!app.group_order_job.busy());
+    }
+    paste("sigma",u8"\u00a0 26 \u3000");
+    order_click(app.group_order_calculate);
+    assert(app.group_order_job.snapshot.factor=="1009"&&app.group_order_job.snapshot.sigma=="26");
     ImGui::DestroyContext(context);
     std::cout<<"{\"result_sort_cycle\":true,\"sort_survives_refresh\":true,\"factored_row_both_themes\":true,\"copy_selected_then_new\":true,\"copy_history_restored\":true,\"result_group_order_link\":true}\n";
 }
@@ -1709,6 +1749,15 @@ static void probability_page_ui(const fs::path& root) {
 }
 
 int main(int argc,char** argv){
+    if(argc==3&&std::string_view(argv[1])=="--results-ui"){
+        const auto root=fs::absolute(fs::u8path(argv[2]));
+        assert(!fs::exists(root));
+        fs::create_directories(root);
+        std::string error;
+        assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",error));
+        result_table_contract(root);
+        return 0;
+    }
     if(argc==3&&std::string_view(argv[1])=="--probability-ui"){
         probability_page_ui(fs::absolute(fs::u8path(argv[2])));
         return 0;

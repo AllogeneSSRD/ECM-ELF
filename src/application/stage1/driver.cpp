@@ -296,7 +296,7 @@ static void print_group_order_factor(const ecm_stage1::TaskResult &result,uint32
 #if defined(ECM_STAGE1_MODULE_WORKER)
 int ecm_stage1_app::run(int argc, char** argv, const ecm_stage1_module_request& request) {
 #else
-int ecm_stage1_app::run(int argc, char** argv) {
+int ecm_stage1_app::run(int argc, char** argv, [[maybe_unused]] bool explicit_stage1) {
 #endif
     // Timestamped-stream install is deferred until after argv parsing / config fill,
     // so --no-log-timestamp takes effect.
@@ -436,12 +436,12 @@ int ecm_stage1_app::run(int argc, char** argv) {
             auto backend = input.gpu_backend.empty() ? settings.config.gpu_backend : input.gpu_backend;
             if (requires_opencl) backend = "opencl";
 #ifndef _WIN32
-            if (stage == "stage1")
+            if (explicit_stage1)
                 ecm_cli::route_stage1(ECM_HAS_CUDA_STAGE1 != 0, backend, argc, argv);
 #endif
             std::wstring command;
 #ifdef _WIN32
-            if (stage == "stage1")
+            if (explicit_stage1)
                 command = ecm_cli::command_without_stage();
 #endif
             const auto routed = ecm_gpu::route(exe, false, ECM_HAS_CUDA_STAGE1 != 0, backend,

@@ -19,7 +19,7 @@ struct InputPaths;
 #if defined(ECM_STAGE1_MODULE_WORKER)
 int run(int argc, char** argv, const ecm_stage1_module_request& request);
 #else
-int run(int argc, char** argv);
+int run(int argc, char** argv, bool explicit_stage1);
 #endif
 
 ecm_stage1::TaskDependencies stage1_tasks(const ecm_stage1::Stage1Options& options);

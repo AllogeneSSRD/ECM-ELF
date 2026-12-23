@@ -68,6 +68,7 @@ struct QueuePaths {
     bool prp_cf_auto = false;
     std::filesystem::path prp_cache, prp_output;
     bool prp_keep_points = false;
+    uint64_t pm1_ratio = 0;
 };
 
 struct QueueItem : WorktodoStage1Task {
@@ -104,21 +105,23 @@ static std::string completion_receipt(const QueuePaths& paths) {
 }
 
 static bool finish_record(const QueuePaths& paths, const std::string& receipt,
-                          bool* superseded, bool& queue_uncertain) {
+                          bool* superseded, bool& queue_uncertain, bool* removed = nullptr) {
     if (!std::filesystem::exists(receipt))
         return true;
     CompletedWorktodo completed;
     std::string error;
     const bool record_only = queue_uncertain;
     if (!ecm_worktodo_commit_completion(receipt, paths.worktodo, paths.worker, completed, error,
-                                        record_only)) {
+                                        record_only, paths.pm1_ratio)) {
         queue_uncertain |= completed.queue_advance_started;
         ecm_ts_fprintf(stderr, "FATAL: %s\n", error.c_str());
         return false;
     }
+    if (!completed.pm1_notice.empty() && !record_only)
+        ecm_ts_fprintf(stdout, "%s\n", completed.pm1_notice.c_str());
+    if (removed) *removed = completed.pm1_removed;
     if (completed.pm1_superseded) {
         if (superseded) *superseded = true;
-        ecm_ts_fprintf(stdout, "P-1 Stage1 B1 increased in worktodo; saved endpoint ready for extension\n");
     } else if (record_only) {
         return true;
     }
@@ -766,8 +769,9 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
     auto opt = settings.options;
     opt.persistence.retain_completed_checkpoint = true;
     opt.identity.sigma_worker = static_cast<uint32_t>(worker);
-    const bool after_factored = ecm_config::read_stage2(ecm_config::selected_entries(
-        parsed_config.lines, worker, {"stage2_after_factored"}, ini)).after_factored;
+    const auto handoff_settings = ecm_config::read_stage2(ecm_config::selected_entries(
+        parsed_config.lines, worker, {"stage2_after_factored", "b2_ratio"}, ini));
+    const bool after_factored = handoff_settings.after_factored;
     // Validate semantic combinations per task, after applying any save prefix.
     /* ---- [handoff] ----------------------------------------------------------- */
     if (!cfg.p95_dir.empty()) {
@@ -826,7 +830,7 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
     const auto receipt_paths = QueuePaths{worktodo_path, finished_path, exe_dir, sync1, sync2,
         worker, cfg.sync_mode == "full", cfg.prp_cf_auto,
         cfg.config_keys.count("prp_cf_cache") ? prp_root(cfg.prp_cf_cache) : prp_output,
-        prp_output, cfg.prp_cf_keep_points};
+        prp_output, cfg.prp_cf_keep_points, handoff_settings.b2_ratio};
     if (!recover_completion_receipts(receipt_paths))
         return 1;
 
@@ -1105,12 +1109,8 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             tasks.resize(plan.batch);
             options.execution.ntt = plan.ntt;
             options.execution.ntt.max_batch = plan.batch;
-            std::optional<uint64_t> ratio;
             const auto effective_b2 = [&](const Pm1Task& lane) {
-                if (!lane.b2 && !ratio)
-                    ratio=ecm_config::read_stage2(ecm_config::selected_entries(
-                        parsed_config.lines, worker, {"b2_ratio"}, ini)).b2_ratio;
-                return pm1_effective_b2(lane,ratio.value_or(0));
+                return pm1_effective_b2(lane, paths.pm1_ratio);
             };
             const auto target = plan.ntt.batch_policy.mode == ecm_stage1::NttBatchPolicy::Target
                 ? " target=" + std::to_string(plan.ntt.batch_target_percent) + "%" : std::string{};
@@ -1202,8 +1202,8 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                                       tasks[lane].factors,{prp_hits[lane]},error))
                     throw std::runtime_error("PRP-CF queue: "+error);
                 if (!ecm_worktodo_store_completion(receipt, *done, error)) throw std::runtime_error(error);
-                bool superseded = false;
-                if (!finish_record(paths, receipt, &superseded, queue_uncertain)) {
+                bool superseded = false, removed = false;
+                if (!finish_record(paths, receipt, &superseded, queue_uncertain, &removed)) {
                     failed = true;
                     return;
                 }
@@ -1211,8 +1211,9 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                     refill_blocked = true;
                     return;
                 }
-                ecm_ts_fprintf(stdout,"P-1 Stage1 handoff M%u B1=%llu %s\n",tasks[lane].p,
-                               (unsigned long long)tasks[lane].b1,done->pm1_line.empty() ? "save only" : "published to Prime95");
+                if (!removed)
+                    ecm_ts_fprintf(stdout,"P-1 Stage1 handoff M%u B1=%llu %s\n",tasks[lane].p,
+                                   (unsigned long long)tasks[lane].b1,done->pm1_line.empty() ? "save only" : "published to Prime95");
                 ecm_ts_fprintf(stdout,"stage1_task_done: processed=%d\n",++processed);
             };
             using Clock = std::chrono::steady_clock;

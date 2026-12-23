@@ -1294,46 +1294,169 @@ static void publish_pm1_completion(const CompletedWorktodo& c, const std::string
     if (!legacy.empty()) std::filesystem::remove(legacy);
 }
 
-// An edit in the worker's section can supersede a running Stage1. Validate the
-// whole assignment and compare every field apart from B1 before retiring its receipt.
-static bool pm1_bound_increased(const std::string& queue, int worker, const std::string& ticket) {
-    const auto fields_without_b1 = [](const std::string& line) {
-        auto fields = split_csv(line.substr(8));
-        fields.erase(fields.begin() + ecm_pm1::parse(line).b1_field);
-        return fields;
-    };
-    Pm1Task old;
-    std::string error;
-    if (!ecm_parse_pm1_line(ticket, old, error)) return false;
-    const auto identity = fields_without_b1(old.raw_line);
-    std::istringstream input(ecm_io::read_file(std::filesystem::u8path(queue)));
-    std::string raw;
-    int section = 1;
-    size_t matches = 0;
-    while (std::getline(input, raw)) {
-        if (classify_line(raw, &section, nullptr) != LineKind::Task || !worker_matches(section, worker)) continue;
-        const auto line = ecm_queue::task_text(raw);
-        if (line == old.raw_line) return false;
-        Pm1Task candidate;
-        if (ecm_is_pm1_line(line) && ecm_parse_pm1_line(line, candidate, error) &&
-            candidate.b1 > old.b1 && fields_without_b1(line) == identity) ++matches;
+// An unchanged ticket in its original section still consumes exactly one row.
+// For edits, search the shared queue under the same lock used for advancement.
+struct Pm1Match {
+    int worker = 0;
+    size_t line = 0;
+    Pm1Task task;
+    std::string location() const {
+        return "Worker #" + std::to_string(worker) + " line " + std::to_string(line);
     }
-    if (matches != 1)
-        throw std::runtime_error("cannot identify edited Pminus1 assignment; completion retained: " + queue);
-    return true;
+};
+
+static Pm1Match find_pm1_ticket(const std::string& queue, int worker, const Pm1Task& old) {
+    std::istringstream input(ecm_io::read_file(std::filesystem::u8path(queue)));
+    const auto exponent = std::to_string(old.p);
+    std::string raw, conflict;
+    int section = 1, best = 0;
+    size_t number = 0;
+    Pm1Match match;
+    while (std::getline(input, raw)) {
+        ++number;
+        if (classify_line(raw, &section, nullptr) != LineKind::Task ||
+            raw.find(exponent) == raw.npos || !ecm_is_pm1_line(raw)) continue;
+        const auto line = ecm_queue::task_text(raw);
+        if (line == old.raw_line && worker_matches(section, worker)) return {section, number, old};
+        Pm1Match candidate{section, number, {}};
+        std::string error;
+        if (!ecm_parse_pm1_line(line, candidate.task, error)) {
+            // A malformed edit of this exponent is not a deletion. Ignore unrelated bad rows.
+            const auto fields = split_csv(line.substr(8));
+            for (size_t i = 0; i <= 2 && i + 2 < fields.size(); ++i) {
+                const auto& n = fields[i+2];
+                const auto first = n.find_first_not_of('0');
+                if (fields[i] == "1" && fields[i+1] == "2" && first != n.npos &&
+                    n.compare(first, n.npos, exponent) == 0) {
+                    if (best < 3) conflict = candidate.location() + ": " + error;
+                    break;
+                }
+            }
+            continue;
+        }
+        const auto& task = candidate.task;
+        if (task.p != old.p) continue;
+        const int rank = line == old.raw_line ? 3 :
+            !old.aid.empty() && ecm_config::lower(task.aid) == ecm_config::lower(old.aid) ? 2 : 1;
+        if (rank < best) continue;
+        if (rank == best) {
+            conflict = "ambiguous assignments at " + match.location() + " and " + candidate.location() +
+                       "; keep one matching row";
+            continue;
+        }
+        if (rank > 1) conflict.clear();
+        best = rank;
+        match = std::move(candidate);
+    }
+    if (input.bad()) throw std::runtime_error("cannot read worktodo: " + queue);
+    if (!conflict.empty()) throw std::runtime_error(conflict);
+    return match;
+}
+
+static constexpr std::string_view pm1_binding = "\nPM1-QUEUE\n";
+static constexpr std::string_view pm1_removed = "\nPM1-REMOVED\n";
+
+// Preserve the original finished record and save destination. Only the live
+// ticket and unpublished handoff follow an edit. Freeze both with the receipt
+// so a retry after publication can never send a second variant.
+static void reconcile_pm1(CompletedWorktodo& c, Pm1Task& old, const std::string& queue, int& worker,
+                          uint64_t ratio, bool published, bool advancing, std::string& payload) {
+    std::string error;
+    const auto binding = payload.rfind(pm1_binding);
+    if (binding != payload.npos) {
+        const auto exponent = old.p;
+        const auto b1 = old.b1;
+        std::istringstream saved(payload.substr(binding + pm1_binding.size()));
+        if ((!published && !advancing) ||
+            !(saved >> worker >> std::quoted(c.ticket) >> std::quoted(c.pm1_line)) || worker <= 0 ||
+            !ecm_parse_pm1_line(c.ticket, old, error) || old.p != exponent || old.b1 != b1)
+            throw std::runtime_error("invalid Pminus1 queue binding");
+    }
+    if (advancing) return; // The before/after fingerprints already selected the exact edit.
+    const auto prefix = "P-1 M" + std::to_string(old.p) + " Worker #" + std::to_string(worker);
+    if (payload.find(pm1_removed) != payload.npos) {
+        c.pm1_removed = true;
+        return;
+    }
+    const auto match = find_pm1_ticket(queue, worker, old);
+    if (!match.worker) {
+        c.pm1_removed = true;
+        c.pm1_notice = prefix + ": removed from worktodo; finished record and save retained, " +
+                       (published ? "already delivered" : "no handoff");
+        return;
+    }
+    const auto& task = match.task;
+    if (task.raw_line == c.ticket && match.worker == worker) return;
+    auto notice = match.location();
+    if (old.b2 != task.b2)
+        notice += " B2=" + std::to_string(old.b2) + " -> " + std::to_string(task.b2);
+    if (old.aid != task.aid) notice += " AID changed";
+    if (published && task.raw_line != c.ticket)
+        throw std::runtime_error(notice + ": handoff already published; restore the delivered row before retrying");
+    if (old.factors != task.factors) {
+        mpz_t target;
+        mpz_init(target);
+        const bool valid = ecm_compute_pm1_target(task, target, error);
+        mpz_clear(target);
+        if (!valid) throw std::runtime_error(notice + ": invalid known factors: " + error);
+        notice += " known factors verified";
+    }
+    if (task.b1 != old.b1) {
+        if (task.b1 < old.b1)
+            throw std::runtime_error(notice + ": B1 decreased from " + std::to_string(old.b1) + " to " +
+                                     std::to_string(task.b1) + "; saved endpoint cannot be shortened");
+        c.pm1_superseded = true;
+        c.pm1_notice = prefix + " -> " + notice + ": B1 increased in worktodo; saved endpoint ready for extension";
+        return;
+    }
+    if (task.b2 != old.b2 && task.b2 && task.b2 <= task.b1)
+        throw std::runtime_error(notice + ": expected B2=0 or B2 greater than B1=" + std::to_string(task.b1));
+    if (!c.pm1_line.empty() && !published) {
+        uint64_t bound = pm1_effective_b2(task, ratio);
+        if (!old.b2 && !task.b2) {
+            Pm1Task delivery;
+            if (!ecm_parse_pm1_line(c.pm1_line, delivery, error))
+                throw std::runtime_error(notice + ": invalid stored handoff: " + error);
+            bound = delivery.b2;
+        }
+        c.pm1_line = pm1_handoff_line(task, bound);
+    }
+    worker = match.worker;
+    c.ticket = task.raw_line;
+    c.pm1_notice = prefix + " -> " + notice + ": matched edited assignment";
+    std::ostringstream binding_data;
+    binding_data << pm1_binding << worker << ' ' << std::quoted(c.ticket) << ' ' << std::quoted(c.pm1_line) << '\n';
+    payload += binding_data.str();
 }
 
 static constexpr std::string_view advance_marker = "\nECM-ADVANCE\n";
 
+// Receipt markers and the header must use the same newline convention, even
+// after a Windows text editor has saved a receipt with CRLF line endings.
+static std::string read_completion(const std::string& receipt) {
+    auto bytes = ecm_io::read_file(std::filesystem::u8path(receipt));
+    if (bytes.find("\r\n") != bytes.npos) {
+        size_t dst = 0;
+        for (size_t i = 0; i < bytes.size(); ++i) {
+            if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i+1] == '\n') continue;
+            bytes[dst++] = bytes[i];
+        }
+        bytes.resize(dst);
+    }
+    return bytes;
+}
+
 bool ecm_worktodo_receipt_has_advance(const std::string& receipt) {
-    return ecm_io::read_file(std::filesystem::u8path(receipt)).find(advance_marker) != std::string::npos;
+    return read_completion(receipt).find(advance_marker) != std::string::npos;
 }
 
 bool ecm_worktodo_commit_completion(const std::string& receipt, const std::string& queue,
                                     int worker, CompletedWorktodo& c, std::string& err,
-                                    bool record_only) {
+                                    bool record_only, uint64_t pm1_ratio) {
+    std::string context;
     try {
-        const auto bytes = ecm_io::read_file(std::filesystem::u8path(receipt));
+        err.clear();
+        const auto bytes = read_completion(receipt);
         std::istringstream in(bytes);
         std::string magic;
         std::getline(in, magic);
@@ -1358,6 +1481,14 @@ bool ecm_worktodo_commit_completion(const std::string& receipt, const std::strin
                     c.pm1_line.find_first_of("\r\n") != std::string::npos ||
                     ecm_io::same_file_resource(std::filesystem::u8path(queue), std::filesystem::u8path(c.pm1_add_file))))
             throw std::runtime_error("invalid Pminus1 worktodo destination in receipt: " + receipt);
+        Pm1Task original;
+        if (pm1 || ecm_is_pm1_line(c.ticket)) {
+            std::string reason;
+            context = "Worker #" + std::to_string(worker) + " Pminus1: ";
+            if (!ecm_parse_pm1_line(c.ticket, original, reason))
+                throw std::runtime_error("invalid completion ticket: " + reason);
+            context += "M" + std::to_string(original.p) + " ";
+        }
         QueueEditLock lock(queue);
         if (!lock.valid()) throw std::runtime_error(lock.error);
         const auto evidence = bytes.find(advance_marker);
@@ -1384,8 +1515,9 @@ bool ecm_worktodo_commit_completion(const std::string& receipt, const std::strin
             ? pm1_legacy_staging_path(c, receipt) : std::filesystem::path{};
         const bool published = pm1 && (bytes.find(pm1_published) != bytes.npos ||
             (!legacy.empty() && !std::filesystem::exists(legacy)));
-        if (cancelled || (evidence == bytes.npos && ecm_is_pm1_line(c.ticket) &&
-            !published && pm1_bound_increased(queue, worker, c.ticket))) {
+        if (!cancelled && original.p)
+            reconcile_pm1(c, original, queue, worker, pm1_ratio, published, evidence != bytes.npos, payload);
+        if (cancelled || c.pm1_superseded) {
             if (!legacy.empty()) {
                 // Preserve the cancellation before removing the old staging file.
                 if (!cancelled)
@@ -1407,6 +1539,14 @@ bool ecm_worktodo_commit_completion(const std::string& receipt, const std::strin
             throw std::runtime_error("cannot publish finished record: " + c.finished);
         if (record_only)
             return true;
+        if (c.pm1_removed) {
+            if (payload.find(pm1_removed) == payload.npos) {
+                payload += pm1_removed;
+                ecm_io::write_atomic(std::filesystem::u8path(receipt), payload);
+            }
+            if (!legacy.empty()) std::filesystem::remove(legacy);
+            return true;
+        }
         if (pm1)
             publish_pm1_completion(c, receipt, payload, legacy);
         const auto action = c.replacement.empty() ? WorktodoAction::Remove :
@@ -1418,7 +1558,8 @@ bool ecm_worktodo_commit_completion(const std::string& receipt, const std::strin
                 queue);
         return true;
     } catch (const std::exception& e) {
-        err = e.what();
+        err = context.empty() ? e.what() : context + e.what() +
+            "; completion retained: " + receipt + "; check " + queue;
         return false;
     }
 }
