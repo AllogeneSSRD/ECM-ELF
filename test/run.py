@@ -58,6 +58,8 @@ CASES = (
     Case('build.directories', 'standard', PS + (
         '{root}/test/build/test_build_directory.ps1', '-Output', '{out}'),
          ('windows', 'powershell', 'git')),
+    Case('build.local.reuse', 'standard', PYTHON + (
+        '{root}/test/build/test_local_build_output.py',), ('windows', 'powershell'), True),
     Case('build.defaults', 'manual', PS + (
         '{root}/test/build/test_build_output_defaults.ps1',), ('windows', 'powershell')),
     Case('build.cuda.identity', 'manual', PS + (

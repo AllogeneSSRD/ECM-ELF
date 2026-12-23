@@ -23,8 +23,14 @@ function Get-EcmLocalVc([string]$VcVars) {
 
 function Get-EcmLocalNinja([string]$ExplicitPath, $Vc) {
     if ($ExplicitPath) { return (Resolve-Path -LiteralPath $ExplicitPath).Path }
-    $command = Get-Command ninja.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($command) { return $command.Source }
+    # Avoid PowerShell's module discovery when Ninja is absent from PATH.
+    foreach ($entry in $env:PATH.Split(';')) {
+        $folder = $entry.Trim('"')
+        if (-not $folder) { continue }
+        if (-not [IO.Path]::IsPathRooted($folder)) { $folder = "$PWD\$folder" }
+        $candidate = "$folder\ninja.exe"
+        if ([IO.File]::Exists($candidate)) { return [IO.Path]::GetFullPath($candidate) }
+    }
     $install = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Vc.VcVars)))
     $bundled = Join-Path $install 'Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe'
     if (Test-Path -LiteralPath $bundled -PathType Leaf) { return $bundled }
@@ -73,11 +79,19 @@ function Get-EcmLocalCache([string]$Name, $Fields) {
     $hash = Get-EcmProfileHash $Fields
     $directory = Join-Path $root "$Name/objects/$($hash.Substring(0,16))"
     Assert-EcmBuildProfile $directory ([pscustomobject]@{ Hash=$hash; Fields=$Fields })
-    Write-Host "   Cache: $directory"
+    if ($Fields.role -eq 'release') { Write-Host "   Cache: $directory" }
+    else { Write-Verbose "Cache: $directory" }
     return $directory
 }
 
-function Invoke-EcmLocalBatch([string]$Directory, [string]$Name, [string[]]$Commands) {
+function Invoke-EcmLocalBatch([string]$Directory, [string]$Name, [string[]]$Commands,
+        [Collections.Generic.List[object]]$Pending = $null) {
+    # Local deployment resolves every toolchain before deciding whether the
+    # installed runtime can be reused. Release builds still run immediately.
+    if ($null -ne $Pending) {
+        $Pending.Add(@{ Directory=$Directory; Name=$Name; Commands=$Commands })
+        return
+    }
     $batch = Join-Path $Directory "$Name.cmd"
     [IO.File]::WriteAllText($batch, ((@('@echo off', 'chcp 65001 >nul') + $Commands) -join "`r`n") + "`r`n",
         [Text.UTF8Encoding]::new($false))
@@ -99,8 +113,9 @@ function Invoke-EcmLocalBatch([string]$Directory, [string]$Name, [string[]]$Comm
 }
 
 function Build-EcmLocalBackend([ValidateSet('cpu','cuda','opencl')][string]$Backend,
-        $ReleaseToolchain = $null, [ValidateSet('local','release')][string]$Role = 'local', [switch]$SkipBuild) {
-    Write-Host "== $Role $Backend =="
+        $ReleaseToolchain = $null, [ValidateSet('local','release')][string]$Role = 'local', [switch]$SkipBuild,
+        [Collections.Generic.List[object]]$Pending = $null) {
+    if ($null -eq $Pending) { Write-Host "== $Role $Backend ==" }
     $vc = $hostVc
     $cuda = $null
     if ($Backend -eq 'cuda') {
@@ -163,18 +178,19 @@ function Build-EcmLocalBackend([ValidateSet('cpu','cuda','opencl')][string]$Back
     Invoke-EcmLocalBatch $build $Backend @($vc.Setup,'if errorlevel 1 exit /b 1',
         ('"{0}" -S "{1}" -B "{2}" -G "{3}" {4}' -f $cmake,$repo,$build,$generator,$definitions),
         'if errorlevel 1 exit /b 1',
-        ('"{0}" --build "{1}" --target {2}{3}' -f $cmake,$build,$target,$parallel))
+        ('"{0}" --build "{1}" --target {2}{3}' -f $cmake,$build,$target,$parallel)) -Pending $Pending
     return $build
 }
 
-function Build-EcmLocalGwnum([ValidateSet('local','release')][string]$Role = 'local', [switch]$SkipBuild) {
-    Write-Host "== $Role GWNUM =="
+function Build-EcmLocalGwnum([ValidateSet('local','release')][string]$Role = 'local', [switch]$SkipBuild,
+        [Collections.Generic.List[object]]$Pending = $null) {
+    if ($null -eq $Pending) { Write-Host "== $Role GWNUM ==" }
     $fields = Get-EcmLocalBuildProfile $hostVc 'NMake Makefiles' '' $Role
     $build = Get-EcmLocalCache 'gwnum' $fields
     if ($SkipBuild) { return $build }
     $script = Join-Path $repo 'tools/build/build_gwnum_local.ps1'
     Invoke-EcmLocalBatch $build 'gwnum' @($hostVc.Setup,'if errorlevel 1 exit /b 1',
         ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -BuildDir "{1}" -GmpRoot "{2}" -Stage2' -f
-            $script,$build,$gmpDependency.Root))
+            $script,$build,$gmpDependency.Root)) -Pending $Pending
     return $build
 }

@@ -3,15 +3,18 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 
 
 def sha256(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        for chunk in iter(lambda: stream.read(128 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -44,6 +47,50 @@ def inspect_images(dumpbin, root, files):
         raise ValueError("gwnum.dll lacks one of its Stage1/Stage2 APIs")
 
 
+def check_payload(root, files, jobs, interval, expected=None, install_from=None, quiet=False):
+    root = root.resolve(strict=True)
+    if len(set(files)) != len(files):
+        raise ValueError("Duplicate payload path")
+    if expected is not None and set(expected) != set(files):
+        raise ValueError("The installed payload set differs from the manifest")
+    if install_from:
+        install_from = install_from.resolve(strict=True)
+
+    def check(name):
+        path = (root / name).resolve()
+        if not path.is_relative_to(root) or path != root / name or Path(name).anchor:
+            raise ValueError(f"Payload path escapes {root}: {name}")
+        digest = sha256(path) if path.is_file() else None
+        if install_from and digest != expected[name]:
+            source = (install_from / name).resolve(strict=True)
+            if not source.is_relative_to(install_from):
+                raise ValueError(f"Staged path escapes {install_from}: {name}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+            try:
+                shutil.copyfile(source, temporary)
+                if sha256(temporary) != expected[name]:
+                    raise ValueError(f"Staged payload changed: {name}")
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
+            digest = sha256(path)
+        if digest is None or (expected is not None and expected[name] != digest):
+            raise ValueError(f"Installed payload hash mismatch: {name}")
+        return name, digest
+
+    if not quiet:
+        print(f"== Verify {len(files)} local files with {jobs} workers ==", flush=True)
+    hashes = {}
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for index, (name, digest) in enumerate(pool.map(check, files), 1):
+            hashes[name] = digest
+            if not quiet and (index == 1 or index % interval == 0 or index == len(files)):
+                print(f"   Checked {index}/{len(files)}", flush=True)
+    return hashes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("root", "plan", "hashes"):
@@ -52,33 +99,20 @@ def main():
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--interval", type=int, default=10)
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--install-from", type=Path)
+    parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
     if args.jobs < 1 or args.interval < 1:
         parser.error("jobs and interval must be positive")
     root = args.root.resolve(strict=True)
     files = json.loads(args.plan.read_text(encoding="utf-8"))["files"]
     expected = json.loads(args.hashes.read_text(encoding="utf-8")) if args.verify else None
-    if expected is not None and set(expected) != set(files):
-        raise ValueError("The installed payload set differs from the manifest")
+    if args.install_from and not args.verify:
+        parser.error("--install-from requires --verify")
     if args.dumpbin:
         inspect_images(args.dumpbin, root, files)
 
-    def check(name):
-        path = (root / name).resolve(strict=True)
-        if not path.is_relative_to(root):
-            raise ValueError(f"Payload path escapes {root}: {name}")
-        digest = sha256(path)
-        if expected is not None and expected[name] != digest:
-            raise ValueError(f"Installed payload hash mismatch: {name}")
-        return name, digest
-
-    print(f"== Verify {len(files)} local files with {args.jobs} workers ==")
-    hashes = {}
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        for index, (name, digest) in enumerate(pool.map(check, files), 1):
-            hashes[name] = digest
-            if index == 1 or index % args.interval == 0 or index == len(files):
-                print(f"   Checked {index}/{len(files)}")
+    hashes = check_payload(root, files, args.jobs, args.interval, expected, args.install_from, args.quiet)
     if not args.verify:
         args.hashes.write_text(json.dumps(hashes, indent=2) + "\n", encoding="utf-8")
 

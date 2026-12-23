@@ -15,7 +15,7 @@ python test/run.py --failed
 | 集合 | 检查范围 | 额外要求 |
 |---|---|---|
 | `quick` | 调度器自测、主流程依赖、配置元数据、旧配置迁移、配置和 GUI v2 状态及本地化生成物检查 | 默认集合，无需编译 |
-| `standard` | 包含 quick，增加 CUDA 模块与探针依赖检查、CLI 基础查询、TOML 编译与往返、PrimeNet 离线模拟、GUI v2 预构建、构建目录保护及打包单测 | Windows、PowerShell、Git、CMake、MSVC 和包含 ecm.exe、gmp-10.dll、gwnum.dll 的运行目录 |
+| `standard` | 包含 quick，增加 CUDA 模块与探针依赖检查、CLI 基础查询、TOML 编译与往返、PrimeNet 离线模拟、GUI v2 预构建、构建目录保护、本地构建复用与部署校验及打包单测 | Windows、PowerShell、Git、CMake、MSVC 和包含 ecm.exe、gmp-10.dll、gwnum.dll 的运行目录 |
 | `release` | 包含 standard，增加当前版本正式包的目录、ZIP、成员和摘要检查 | 用 `--release-dir` 和 `--manifest` 提供发布目录及配套清单 |
 | `manual` | 手动选择的 Windows 原生测试、GUI 模拟、桌面测试和 Linux 构建标识检查 | 按任务准备原生测试程序或 Linux 编译环境 |
 

@@ -18,7 +18,11 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 
 直接调用 PowerShell 时，使用 `tools/build/build_local.ps1 -Component All|Cpu|OpenCl|Cuda|GuiV2` 选择同样的组合。CUDA 使用 `-CudaRoot`，OpenCL 使用 `-OpenClRoot`，GUI v2 使用 `-OpenSslRoot`。宿主构建需要 MSVC x64、GMP-ECM 源码、OpenMP 和本地 GMP。GWNUM 使用 `.refactor/p95v3106b01.source/gwnum` 中的厂家头文件与库，本地完整诊断需要 PARI 运行时。 [GWNUM 构建](#cpu-stage1-本地-gwnum-316) · [PARI 依赖](#共享-pari-诊断依赖)
 
-组件对象保存在 `build_local/<组件>/objects/<profile>/`。profile 由工具链、GMP 和该后端的编译参数决定。Ninja 可用时主机及 GPU 模块使用 Ninja，其他情况使用 NMake。完整入口和子入口使用相同 profile，改变 `-Jobs`、`-VerifyJobs` 或 `-OutputInterval` 时复用对象。默认使用 8 个载荷检查线程，每检查 10 个文件输出进度。本机构建按 UTF-8 读取编译器输出，组件日志位于 `build_local/logs/`。部署的文件摘要记录于各输出目录内的 `build-manifest.json`。完整构建另写 `build_local/local-build.json`。
+重复运行同一 local 入口时，若 Git 版本、源码、资源、生成脚本、依赖与工具链配置的摘要均未变，脚本会检查上次成功构建的记录、组件输出及每个已安装文件。全部匹配时只输出一条校验汇总，跳过 CMake 配置、编译和部署。修改已有的 `ecm.toml` 或 `worktodo.txt` 不影响复用。需要重新执行常规增量构建和部署检查时使用 `-NoReuse`，已有对象仍可复用。
+
+各 local 入口在 `build_local/runtime-staging/<组合>/reuse.json` 分别记录成功构建。首次运行、记录缺失或校验失败时执行常规流程。构建期间输入发生变化时，本轮不保存复用记录。部署时先静默检查暂存文件，再并行核对安装目录，只替换缺失或内容变化的文件。默认使用 8 个检查线程，每检查 10 个文件输出一次进度。各输出目录的 `build-manifest.json` 记录部署摘要，完整构建另写 `build_local/local-build.json`。
+
+组件对象保存在 `build_local/<组件>/objects/<profile>/`。profile 由工具链、GMP 和该后端的编译参数决定。Ninja 可用时主机及 GPU 模块使用 Ninja，其他情况使用 NMake。完整入口和子入口共用组件对象。调整 `-Jobs`、`-VerifyJobs` 或 `-OutputInterval` 不影响复用。使用 `-Verbose` 可查看对象目录。本机构建按 UTF-8 读取编译器输出，组件日志位于 `build_local/logs/`。
 
 [PRP-CF](PRP_CF.md) 随 Stage1 构建。各 local 入口部署前都用暂存的 `ecm.exe prpcf --check` 预检固定的 Type 5 任务。开发验证直接使用同一目录下的宿主、后端模块和运行时资源。
 

@@ -15,13 +15,15 @@ param(
     [string]$VcVars = '',
     [string]$OpenSslRoot = '',
     [string]$OpenClRoot = '',
-    [Alias('Ninja')][string]$NinjaPath = ''
+    [Alias('Ninja')][string]$NinjaPath = '',
+    [switch]$NoReuse
 )
 $ErrorActionPreference = 'Stop'
-$standardModules = Join-Path $PSHOME 'Modules'
+$standardModules = "$PSHOME\Modules"
 $otherModules = @($env:PSModulePath -split ';' | Where-Object { $_ -and $_ -ine $standardModules })
 $env:PSModulePath = (@($standardModules) + $otherModules) -join ';'
-Import-Module (Join-Path $standardModules 'Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
+Import-Module "$standardModules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1"
+Import-Module "$standardModules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $root = Join-Path $repo 'build_local'
 $logs = Join-Path $root 'logs'
@@ -60,8 +62,7 @@ function Copy-LocalTree([string]$Leaf, [string]$Name, [string]$Destination) {
     }
 }
 
-function Build-EcmLocalGui {
-    Write-Host '== Local GUI v2 =='
+function Build-EcmLocalGui([Collections.Generic.List[object]]$Pending) {
     $fields = Get-EcmLocalBuildProfile $hostVc 'NMake Makefiles' ''
     $fields.source_directory = (Resolve-Path -LiteralPath (Join-Path $repo "src/gui/v2")).Path
     $fields.openssl_root = $OpenSslRoot
@@ -72,8 +73,15 @@ function Build-EcmLocalGui {
     $script = Join-Path $PSScriptRoot 'internal/build_gui_v2.ps1'
     Invoke-EcmLocalBatch $build 'gui-v2' @(
         ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -BuildDir "{1}" -VcVars "{2}" -OpenSslRoot "{3}"' -f
-            $script,$build,$hostVc.VcVars,$OpenSslRoot))
+            $script,$build,$hostVc.VcVars,$OpenSslRoot)) -Pending $Pending
     return $build
+}
+
+function Show-LocalRuntime {
+    Write-Host "Local $profile runtime: $bin"
+    foreach ($name in @('opencl','cuda')) {
+        if ($components.Contains($name)) { Write-Host "   Backend DLL: $(Join-Path $bin "ecm_$name.dll")" }
+    }
 }
 
 function Assert-LocalVersion([string]$Directory, [string]$Name, [string[]]$Options) {
@@ -114,18 +122,34 @@ try {
     if ($OpenClRoot) { $OpenClRoot = [IO.Path]::GetFullPath($OpenClRoot) }
     if (-not $OpenSslRoot) { $OpenSslRoot = 'D:/code/vcpkg/installed/x64-windows' }
     $OpenSslRoot = [IO.Path]::GetFullPath($OpenSslRoot)
+    Write-Host "== Check local $Component build inputs =="
     $cmake = (Get-Command cmake.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $hostVc = Get-EcmLocalVc $VcVars
     $gmpDependency = Resolve-EcmGmp $repo ''
-    $components = [ordered]@{ cpu=(Build-EcmLocalBackend 'cpu'); gwnum=(Build-EcmLocalGwnum) }
-    if ($Component -in @('All','OpenCl')) { $components.opencl = Build-EcmLocalBackend 'opencl' }
-    if ($Component -in @('All','Cuda')) { $components.cuda = Build-EcmLocalBackend 'cuda' }
-    if ($Component -in @('All','GuiV2')) { $components.gui_v2 = Build-EcmLocalGui }
+    $pending = [Collections.Generic.List[object]]::new()
+    $components = [ordered]@{ cpu=(Build-EcmLocalBackend 'cpu' -Pending $pending); gwnum=(Build-EcmLocalGwnum -Pending $pending) }
+    if ($Component -in @('All','OpenCl')) { $components.opencl = Build-EcmLocalBackend 'opencl' -Pending $pending }
+    if ($Component -in @('All','Cuda')) { $components.cuda = Build-EcmLocalBackend 'cuda' -Pending $pending }
+    if ($Component -in @('All','GuiV2')) { $components.gui_v2 = Build-EcmLocalGui -Pending $pending }
 
     $profile = switch ($Component) { 'GuiV2' { 'gui-v2' } default { $Component.ToLowerInvariant() } }
     $staging = Join-Path $root "runtime-staging/$profile"
     $bin = Join-Path $root $(if ($Component -eq 'All') { 'bin' } else { "$profile/bin" })
     Initialize-EcmBuildDirectory $staging
+    $reuse = Join-Path $PSScriptRoot 'internal/local_reuse.py'
+    $reuseArgs = @($staging,$bin,'--jobs',$VerifyJobs)
+    foreach ($entry in $components.GetEnumerator()) { $reuseArgs += @('--component',$entry.Key,$entry.Value) }
+    if ($NoReuse) { $reuseArgs += '--force' }
+    & python -B $reuse probe @reuseArgs
+    if ($LASTEXITCODE -eq 0) {
+        Show-LocalRuntime
+        return
+    }
+    if ($LASTEXITCODE -ne 3) { throw "Local reuse probe failed ($LASTEXITCODE)" }
+    foreach ($batch in $pending) {
+        Write-Host "== Build $($batch.Name) =="
+        Invoke-EcmLocalBatch @batch
+    }
     Copy-LocalFile (Join-Path $components.cpu 'ecm.exe') (Join-Path $staging 'ecm.exe')
     Copy-LocalFile (Join-Path $components.cpu 'gmp-10.dll') (Join-Path $staging 'gmp-10.dll') $gmpDependency.Hashes['bin/gmp-10.dll']
     Copy-LocalFile (Join-Path $components.gwnum 'gwnum.dll') (Join-Path $staging 'gwnum.dll')
@@ -137,14 +161,12 @@ try {
             (Get-FileHash -LiteralPath (Join-Path $repo "src/xdna/$file")).Hash
         $assemblyFiles += $name
     }
-    $backendFiles = @()
     foreach ($backend in @('opencl','cuda')) {
         if (-not $components.Contains($backend)) { continue }
         $name = "ecm_$backend.dll"
         Copy-LocalFile (Join-Path $components[$backend] $name) (Join-Path $staging $name)
-        $backendFiles += $name
+        $assemblyFiles += $name
     }
-    $assemblyFiles += $backendFiles
     if ($components.Contains('cuda')) {
         $runtime = Get-Content -LiteralPath (Join-Path $components.cuda 'cuda-module-runtime.txt')
         foreach ($name in $runtime) {
@@ -191,7 +213,7 @@ try {
     Write-LocalJson $plan @{ files=$assemblyFiles }
     $verifier = Join-Path $PSScriptRoot 'internal/verify_local_payload.py'
     $dumpbin = Join-Path (Split-Path -Parent $hostVc.Compiler) 'dumpbin.exe'
-    & python $verifier $staging $plan $hashFile --dumpbin $dumpbin --jobs $VerifyJobs --interval $OutputInterval
+    & python $verifier $staging $plan $hashFile --dumpbin $dumpbin --jobs $VerifyJobs --quiet
     if ($LASTEXITCODE) { throw 'Staged local runtime verification failed' }
     $hashes = Get-Content -LiteralPath $hashFile -Raw -Encoding UTF8 | ConvertFrom-Json
 
@@ -201,7 +223,12 @@ try {
         elseif ($Component -eq 'All') { Join-Path $root 'local-build.json' }
     $retired = [ordered]@{}
     if ($previousReceiptPath -and [IO.File]::Exists($previousReceiptPath)) {
-        $previous = Get-Content -LiteralPath $previousReceiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        try {
+            $previous = Get-Content -LiteralPath $previousReceiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        } catch {
+            Write-Warning "Cannot read previous manifest. Leaving retired files in place: $previousReceiptPath"
+            $previous = $null
+        }
         foreach ($set in @($previous.retired_payload_sha256, $previous.payload_sha256)) {
             foreach ($entry in $set.PSObject.Properties) {
                 $name = $entry.Name.Replace('\','/')
@@ -215,12 +242,9 @@ try {
         components=$components; payload_sha256=$hashes; retired_payload_sha256=$retired
     }
     Write-LocalJson $receiptPath $receipt
-    foreach ($entry in $hashes.PSObject.Properties) {
-        Copy-LocalFile (Join-Path $staging $entry.Name) (Get-LocalPath $bin $entry.Name) $entry.Value
-    }
-    Remove-RetiredLocalFiles $bin $retired
-    & python $verifier $bin $plan $hashFile --verify --jobs $VerifyJobs --interval $OutputInterval
+    & python $verifier $bin $plan $hashFile --verify --install-from $staging --jobs $VerifyJobs --interval $OutputInterval
     if ($LASTEXITCODE) { throw 'Installed local runtime verification failed' }
+    Remove-RetiredLocalFiles $bin $retired
 
     $example = Join-Path $repo 'config/ecm.toml.example'
     $exampleText = [IO.File]::ReadAllText($example)
@@ -238,8 +262,9 @@ try {
     $receipt.Remove('retired_payload_sha256')
     Write-LocalJson $receiptPath $receipt
     if ($Component -eq 'All') { Write-LocalJson (Join-Path $root 'local-build.json') $receipt }
-    Write-Host "Local $profile runtime: $bin"
-    foreach ($name in $backendFiles) { Write-Host "   Backend DLL: $(Join-Path $bin $name)" }
+    & python -B $reuse record @reuseArgs
+    if ($LASTEXITCODE) { throw "Local reuse recording failed ($LASTEXITCODE)" }
+    Show-LocalRuntime
 } finally {
     Pop-Location
     $env:TMP = $previousTmp
