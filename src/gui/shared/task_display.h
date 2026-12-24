@@ -115,6 +115,7 @@ inline TaskDisplay task_display(const std::string &line) {
     else out.number=values[offset]+"*"+values[offset+1]+"^"+values[offset+2]+
         (values[offset+3].front()=='-' || values[offset+3].front()=='+'?"":"+")+values[offset+3];
     const bool saved=keyword=="ECMSTAGE2"||(keyword=="ECMSTAGE1"&&!numeric(values[offset+4]));
+    if(!saved && !quoted[offset+4] && numeric(values[offset+4]))out.b1=values[offset+4];
     const size_t curve_column=offset+(saved?7:keyword=="ECMSTAGE1"?5:6);
     out.has_factors=values.size()>offset+5 && quoted.back() && !values.back().empty();
     out.curves=values.size()-out.has_factors>curve_column?count(values[curve_column]):saved?0:100;

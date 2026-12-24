@@ -973,7 +973,81 @@ static void stage1_ntt_progress(const fs::path& root,const fs::path& fixture) {
     expect_route("Stage2 → ECM-ELF (Worker3)");
     std::cout<<"{\"stage1_ntt_total\":true,\"resumed_batch\":true,\"speed_eta\":true,\"handoff_refresh\":true}\n";
 }
+static void stage1_cpu_details(const fs::path& root,const fs::path& fixture) {
+    const auto dir=root/"stage1-cpu";fs::create_directories(dir);
+    write(dir/"worktodo.txt","[Worker #1]\nECM2=1,2,18049,-1,44000000,0,128\n");
+    const auto cfg=dir/"ecm.toml";
+    write(cfg,"config_version=4\n[shared]\nworker_count=1\nworktodo_file='worktodo.txt'\n[gui]\nstage1_exe='"+
+        fixture.generic_u8string()+"'\n[stage1]\ntarget='cpu'\n[worker.1]\nautostart=false\nextra_args='--scenario v2-cpu-details'\n");
+    ecmgui_v2::UiState state;ecmgui_v2::App app(state,stdout);
+    app.initialize(cfg.u8string(),true);assert(app.start(1));
+    const auto& worker=app.controller.workers()[0];
+    const auto deadline=GetTickCount64()+5000;
+    while(!worker.progress.valid&&GetTickCount64()<deadline){app.tick();Sleep(10);}
+    assert(worker.stage1_execution.backend=="cpu");
+    const auto batch=ecmgui_v2::ui::worker_stage1_batch(worker);
+    assert(batch.visible && batch.label=="curve 1–8  62.5%  ETA 9 s" && batch.fraction==.625f);
+    assert(worker.progress.pct==25 && worker.progress.eta_s==192);
+    assert(ecmgui_v2::ui::worker_cpu_threads(worker).smt_active);
+    auto* context=ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;
+    io.DisplaySize={1270,850};io.DeltaTime=1.f/60;
+    ecmgui_v2::ui::Settings style;ecmgui_v2::ui::Fonts fonts;
+    fonts.body=fonts.mono=io.Fonts->AddFontDefault();io.Fonts->Build();
+    for(int i=0;i<2;++i){
+        ImGui::NewFrame();ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("cpu-details");app.draw_page(style,fonts,0);ImGui::End();ImGui::Render();
+    }
+    const auto& summary=app.worker_summary_texts.at(1);
+    assert(summary.find(" | P/E=[4,2] SMT=[1,0]\nStage1")!=summary.npos);
+    assert(summary.find("threads=")==summary.npos && summary.find("lanes=")==summary.npos);
+    assert(summary.find("\nStage1 Edwards | CPU/IBDWT 18049 bits | B1=44,000,000")!=summary.npos);
+    assert(summary.find("iter=")==summary.npos&&summary.find("NTT")==summary.npos);
+    ImGui::DestroyContext(context);
+    app.stop_worker(1);
+    const auto stop_deadline=GetTickCount64()+5000;
+    while(app.controller.busy()&&GetTickCount64()<stop_deadline){app.tick();Sleep(10);}
+    assert(!app.controller.busy());
+}
 static void stage1_details(const fs::path& root) {
+    {
+        using namespace ecmgui_v2::ui;
+        const auto cpu=ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=cpu "
+            "cpu_impl=simd_ibdwt chain=naf modulus_bits=18049 B1=44000000 iter_total=63477241 "
+            "threads=6 curves=128 ckpt_ms=10000 ibdwt_isa=AVX-512 ibdwt_lanes=8 ibdwt_p=18049 "
+            "naf=12 naf_encoding=packed").stage1;
+        const auto compact=stage1_execution(cpu,false);
+        assert(compact=="Stage1 Edwards | CPU/IBDWT 18049 bits | B1=44,000,000 | iter=63477241 | AVX-512 | NAF=12");
+        const auto full=stage1_log_execution(cpu,true);
+        assert(full.find("线程=6")!=full.npos && full.find("SIMD 路数=8")!=full.npos);
+        assert(full.find("CPU/IBDWT")!=full.npos && full.find("naf_encoding=packed")!=full.npos);
+        assert(full.find("NTT")==full.npos && full.find("modulus_bits=")==full.npos);
+        const auto mont=ecmgui::parse_line("Stage1 execution: curve=mont param=m0 backend=cpu "
+            "cpu_impl=ifma chain=prac modulus_bits=127 B1=50000 prac_entries=5133 threads=2 simd_lanes=8 prac=3").stage1;
+        const auto prac=stage1_execution(mont,false);
+        assert(prac.find("PARAM0 | CPU/IFMA 127 bits | B1=50,000 | PRAC entries=5133")!=prac.npos);
+        assert(prac.find("iter=")==prac.npos && prac.find(" | PRAC=3")!=prac.npos);
+        assert(stage1_execution(mont,false,true).find("threads=2 | lanes=8 | PRAC=3")!=std::string::npos);
+        const auto scalar=ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=cpu cpu_impl=scalar chain=binary").stage1;
+        assert(stage1_execution(scalar,false)=="Stage1 Edwards | CPU/GMP | Binary");
+        const auto gw=ecmgui::parse_line("Stage1 execution: curve=mont param=m0 backend=cpu cpu_impl=gwnum chain=ladder threads=1").stage1;
+        assert(stage1_execution(gw,false).find("CPU/GWNUM | ladder")!=std::string::npos);
+        ecmgui::WorkerView worker;
+        worker.stage1_execution=cpu;
+        const auto sample=[&](const std::string& tail){
+            worker.progress=ecmgui::parse_line("stage1: [bar] 90.0%  9/10 (~1 s/curve) elapsed 9s ETA 1s"+tail).progress;
+            assert(worker.progress.valid && worker.progress.eta_s==1);
+            return worker_stage1_batch(worker);
+        };
+        assert(sample(" batch_curves=9,10 batch_pct=25").label=="curve 9–10  25.0%");
+        assert(sample(" batch_curves=2,4,5 batch_pct=90 batch_eta=3").label=="curve 2,4–5  90.0%  ETA 3 s");
+        assert(sample(" batch_curves=10 batch_pct=50").label=="curve 10  50.0%");
+        for(const auto* tail:{""," batch_curves=3,3 batch_pct=25"," batch_curves=0 batch_pct=10",
+                " batch_curves=11 batch_pct=80"," batch_curves=1 batch_pct=101"," batch_curves=1 batch_pct=4 batch_eta=nan"})
+            assert(!sample(tail).visible);
+        assert(!ecmgui::parse_line("CPU Stage1: P/E threads=[2,0] SMT extra=[0,1]").cpu_layout);
+        assert(ecmgui::task_display("ECMSTAGE1=1,2,127,-1,100,4").b1=="100");
+        assert(ecmgui::task_display("ECMSTAGE1=1,2,127,-1,\"123.save\",0,0,4").b1.empty());
+    }
     {
         const auto dir=root/fs::u8path(u8"自动名称");fs::create_directories(dir);
         const auto cfg=dir/"ecm.toml";
@@ -1115,10 +1189,10 @@ static void stage1_details(const fs::path& root) {
         ecmgui::WorkerView worker;
         worker.stage2=true;
         worker.execution_target="cpu";
-        worker.stage2_cpu_layout=ecmgui::parse_line("CPU Stage2: P/E threads=[4,6] SMT extra=[1,2]").stage2_cpu_layout;
+        worker.cpu_layout=ecmgui::parse_line("CPU Stage2: P/E threads=[4,6] SMT extra=[1,2]").cpu_layout;
         const auto threads=ecmgui_v2::ui::worker_cpu_threads(worker);
         assert(threads.pe==" | P/E=[4,6]"&&threads.smt=="SMT=[1,2]"&&threads.smt_active);
-        worker.stage2_cpu_layout=ecmgui::parse_line("CPU Stage2: P/E threads=[4,0] SMT extra=[0,0]").stage2_cpu_layout;
+        worker.cpu_layout=ecmgui::parse_line("CPU Stage2: P/E threads=[4,0] SMT extra=[0,0]").cpu_layout;
         assert(!ecmgui_v2::ui::worker_cpu_threads(worker).smt_active);
         worker.execution_target="gpu";
         assert(ecmgui_v2::ui::worker_cpu_threads(worker).pe.empty());
@@ -1780,13 +1854,17 @@ static void probability_page_ui(const fs::path& root) {
 }
 
 int main(int argc,char** argv){
-    if(argc==3&&std::string_view(argv[1])=="--results-ui"){
+    if(argc==3&&(std::string_view(argv[1])=="--results-ui" || std::string_view(argv[1])=="--stage1-details")){
         const auto root=fs::absolute(fs::u8path(argv[2]));
         assert(!fs::exists(root));
         fs::create_directories(root);
         std::string error;
         assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",error));
-        result_table_contract(root);
+        if(std::string_view(argv[1])=="--stage1-details"){
+            stage1_details(root);
+            stage1_cpu_details(root,fs::u8path(ecmgui::exe_dir())/"ecm_gui_v2_fake_worker.exe");
+        }
+        else result_table_contract(root);
         return 0;
     }
     if(argc==3&&std::string_view(argv[1])=="--probability-ui"){
@@ -2323,6 +2401,7 @@ int main(int argc,char** argv){
         pm1_batch_progress(root,fixture);
         worker_web_contract(root,fixture);
         generator_while_running(root,fixture);
+        stage1_cpu_details(root,fixture);
         stage1_ntt_progress(root,fixture);
     }
     {using namespace ecmgui_v2::ui;

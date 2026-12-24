@@ -41,17 +41,20 @@ inline std::string eta_text(double seconds,bool detail=false) {
     }
     return result;
 }
-inline Stage2Batch stage1_ntt_batch(const ecmgui::Stage1NttStatus& s) {
+inline Stage2Batch stage1_curve_batch(const std::string& curves,double fraction,double eta) {
     Stage2Batch out;
-    if(!s.valid||!s.curves)return out;
     out.visible=true;
-    out.fraction=static_cast<float>(s.batch_fraction());
-    char label[128];
-    std::snprintf(label,sizeof(label),"curve %llu–%llu  %.1f%%",s.first+1,s.first+s.curves,100.*out.fraction);
-    out.label=label;
-    if(std::isfinite(s.batch_eta_s)&&s.batch_eta_s>=0)
-        out.label+="  ETA "+eta_text(s.batch_eta_s);
+    out.fraction=static_cast<float>(fraction);
+    char pct[32];
+    std::snprintf(pct,sizeof(pct),"  %.1f%%",100.*fraction);
+    out.label="curve "+curves+pct;
+    if(std::isfinite(eta)&&eta>=0)out.label+="  ETA "+eta_text(eta);
     return out;
+}
+inline Stage2Batch stage1_ntt_batch(const ecmgui::Stage1NttStatus& s) {
+    if(!s.valid||!s.curves)return {};
+    return stage1_curve_batch(std::to_string(s.first+1)+"–"+std::to_string(s.first+s.curves),
+                              s.batch_fraction(),s.batch_eta_s);
 }
 inline const char* proof_phase_name(const std::string& phase, bool zh) {
     if (phase=="prepare") return text("prp.prepare",zh);
@@ -92,7 +95,19 @@ inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker,bool zh=false) {
     return out;
 }
 inline Stage2Batch worker_stage1_batch(const ecmgui::WorkerView& worker, bool zh=false) {
-    return (worker.progress.pm1 || worker.progress.prp)?pm1_batch(worker,zh):stage1_ntt_batch(worker.stage1_ntt);
+    const auto& progress=worker.progress;
+    if(progress.pm1 || progress.prp)return pm1_batch(worker,zh);
+    const auto& ids=progress.cpu_batch_curves;
+    if(worker.stage1_execution.backend!="cpu" || ids.empty())return stage1_ntt_batch(worker.stage1_ntt);
+    std::string ranges;
+    for(size_t i=0;i<ids.size();++i){
+        if(i)ranges+=",";
+        const auto first=ids[i];
+        ranges+=std::to_string(first);
+        while(i+1<ids.size() && ids[i+1]-ids[i]==1)++i;
+        if(ids[i]!=first)ranges+="–"+std::to_string(ids[i]);
+    }
+    return stage1_curve_batch(ranges,progress.cpu_batch_pct/100.,progress.cpu_batch_eta_s);
 }
 inline std::string task_eta(const ecmgui::ProgressInfo& p, bool detail=false, bool zh=false) {
     if (p.proof_phase=="fold" && p.eta_s<0 && p.fold_eta>0)
@@ -192,8 +207,9 @@ struct WorkerCpuThreads {
 };
 
 inline WorkerCpuThreads worker_cpu_threads(const ecmgui::WorkerView& worker) {
-    if(!worker.stage2 || worker.execution_target=="gpu" || !worker.stage2_cpu_layout)return {};
-    const auto& layout=*worker.stage2_cpu_layout;
+    if(!worker.cpu_layout || worker.cpu_layout->stage2!=worker.stage2 ||
+       (worker.stage2 ? worker.execution_target=="gpu" : worker.stage1_execution.backend!="cpu"))return {};
+    const auto& layout=*worker.cpu_layout;
     const auto pair=[](unsigned p,unsigned e){return "["+std::to_string(p)+","+std::to_string(e)+"]";};
     return {" | P/E="+pair(layout.p,layout.e),"SMT="+pair(layout.smt_p,layout.smt_e),layout.smt_p||layout.smt_e};
 }
@@ -237,7 +253,8 @@ inline const char* ntt_platform(const ecmgui::Stage1Execution& execution) {
 }
 
 inline std::string stage1_execution_title(const ecmgui::Stage1Execution& execution, bool zh, bool details) {
-    std::string line = std::string(!details && execution.backend=="ntt" ? "Stage1" : text("worker.stage1_execution", zh)) + " ";
+    const bool compact = !details && (execution.backend=="ntt" || execution.backend=="cpu");
+    std::string line = std::string(compact ? "Stage1" : text("worker.stage1_execution", zh)) + " ";
     if (execution.curve.empty() && execution.backend=="ntt") return line+ntt_platform(execution);
     line += text(execution.curve == "ed" ? "worker.curve_edwards" : "worker.curve_montgomery", zh);
     if (execution.curve == "mont")
@@ -276,6 +293,36 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
         if (const auto value = field(key); !value.empty())
             append(std::string(label) + "=" + value);
     };
+    if (backend=="cpu") {
+        const auto impl=field("cpu_impl");
+        if (impl=="simd_ibdwt") line+="/IBDWT";
+        else if (impl=="ifma") line+="/IFMA";
+        else if (impl=="scalar") line+="/GMP";
+        else if (impl=="gwnum") line+="/GWNUM";
+        else if (!impl.empty()) line+="/"+impl;
+        if (const auto bits=field("modulus_bits"); !bits.empty()) line+=" "+bits+" bits";
+        if (const auto b1=field("B1"); !b1.empty()) append("B1="+ecmgui::format_bound(b1));
+        append_field("iter_total","iter");
+        append_field("prac_entries",text("worker.stage1_prac_entries",zh));
+        if(details)append_field("threads",text("worker.stage1_threads",zh));
+        if (const auto isa=field("ibdwt_isa"); !isa.empty()) append(isa);
+        if(details)append_field(impl=="simd_ibdwt"?"ibdwt_lanes":"simd_lanes",text("worker.stage1_lanes",zh));
+        const auto chain=field("chain");
+        if (!field("naf").empty()) append_field("naf","NAF");
+        else if (!field("prac").empty()) append_field("prac","PRAC");
+        else if (chain=="binary") append(text("worker.stage1_binary",zh));
+        else if (!chain.empty()) append(chain);
+        if (details) {
+            static constexpr std::string_view displayed[]={
+                "cpu_impl","modulus_bits","B1","iter_total","prac_entries","threads",
+                "ibdwt_isa","ibdwt_lanes","simd_lanes","chain","naf","prac"
+            };
+            for (const auto& [key,value]:execution.details)
+                if (std::find(std::begin(displayed),std::end(displayed),key)==std::end(displayed))
+                    append(key+"="+(key=="B2"?ecmgui::format_bound(value):value));
+        }
+        return line;
+    }
     if(!details && backend=="ntt"){
         if(const auto bits=field("ntt_bits");!bits.empty())line+=" "+bits+" bits";
         if(const auto b1=field("B1");!b1.empty())append("B1="+ecmgui::format_bound(b1));
@@ -312,10 +359,6 @@ inline std::string stage1_execution(const ecmgui::Stage1Execution& execution, bo
         else
             append_field("ntt_type", text("worker.stage1_ntt_type", zh));
         append_field("ntt_graph_bits", "Graph");
-    } else if (backend == "cpu") {
-        if (const auto impl = field("cpu_impl"); !impl.empty())
-            append(impl == "ifma" ? "IFMA SIMD" : impl == "scalar" ? "GMP scalar" :
-                   impl == "gwnum" ? "GWNUM" : impl);
     }
     const auto naf = field("naf"), algorithm = field("algorithm"), chain = field("chain");
     const auto prac = field("prac");

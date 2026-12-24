@@ -858,6 +858,9 @@
       <Item id="worker.curve_montgomery" name="Montgomery" />
       <Item id="worker.curve_edwards" name="Edwards" />
       <Item id="worker.stage1_execution" name="Stage1 执行" />
+      <Item id="worker.stage1_threads" name="线程" />
+      <Item id="worker.stage1_lanes" name="SIMD 路数" />
+      <Item id="worker.stage1_prac_entries" name="PRAC 条目" />
       <Item id="worker.stage1_kernel_bits" name="内核位宽" />
       <Item id="worker.batch_policy" name="选批策略=" />
       <Item id="worker.batch_selected" name="推荐批量=" />

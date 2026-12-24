@@ -1108,6 +1108,8 @@ std::string App::worker_summary(const ecmgui::WorkerView& worker,bool zh)const {
     } else {
         const auto handoff=ui::worker_handoff(worker,zh);
         if (!handoff.empty()) summary += "  |  " + handoff;
+        const auto threads=ui::worker_cpu_threads(worker);
+        if(!threads.pe.empty())summary+=threads.pe+" "+threads.smt;
         const auto execution = ui::stage1_execution(worker.stage1_execution, zh, false, &worker.progress);
         if (!execution.empty())
             summary += "\n" + execution;
@@ -1657,8 +1659,8 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
                                                              &active_worker->progress);
             if (!execution.empty())
                 ImGui::TextWrapped("%s", execution.c_str());
-            if (pm1 && !parallel) {
-                const auto batch=ui::pm1_batch(*active_worker,zh);
+            if (!parallel && (pm1 || active_worker->stage1_execution.backend=="cpu")) {
+                const auto batch=ui::worker_stage1_batch(*active_worker,zh);
                 if (batch.visible) ImGui::ProgressBar(batch.fraction,{-1,0},batch.label.c_str());
             }
             const auto handoff=ui::worker_handoff(*active_worker,zh,true);

@@ -748,6 +748,30 @@ std::optional<Stage2Device> parse_stage2_device(const std::string& line) {
     return result;
 }
 
+// Optional tail on CPU progress lines. A malformed tail must not discard task progress.
+static void parse_cpu_batch(std::string_view tail, ProgressInfo& progress) {
+    ecm_log::Row row(tail);
+    auto ids=row.value("batch_curves");
+    double pct=0,eta=-1;
+    if (ids.empty() || !row.read("batch_pct",pct) || pct<0 || pct>100) return;
+    if (!row.empty() && (!row.read("batch_eta",eta) || eta<0 || !row.empty())) return;
+    std::vector<unsigned> curves;
+    for (;;) {
+        unsigned id=0;
+        const auto comma=ids.find(',');
+        if (curves.size()>=64 || !ecm_log::number(ids.substr(0,comma),id) ||
+            !id || id>progress.curves_total) return;
+        curves.push_back(id);
+        if (comma==ids.npos) break;
+        ids.remove_prefix(comma+1);
+    }
+    std::sort(curves.begin(),curves.end());
+    if (std::adjacent_find(curves.begin(),curves.end())!=curves.end()) return;
+    progress.cpu_batch_curves=std::move(curves);
+    progress.cpu_batch_pct=pct;
+    progress.cpu_batch_eta_s=eta;
+}
+
 ParsedLine parse_line(const std::string &line) {
     ParsedLine out;
     out.text = strip_ansi(line);
@@ -947,16 +971,18 @@ ParsedLine parse_line(const std::string &line) {
         out.kind = LogKind::Event;
         return out;
     }
-    if(starts_with(p,"CPU Stage2: P/E threads=")) {
-        Stage2CpuLayout layout;
+    if(starts_with(p,"CPU Stage1: P/E threads=") || starts_with(p,"CPU Stage2: P/E threads=")) {
+        CpuThreadLayout layout;
+        layout.stage2=starts_with(p,"CPU Stage2:");
         const auto list = [](std::string_view text, unsigned& a, unsigned& b) {
             return text.size() >= 5 && text.front() == '[' && text.back() == ']' &&
                    ecm_log::pair(text.substr(1, text.size() - 2), a, b, ',');
         };
         ecm_log::Row row(std::string_view(p).substr(sizeof("CPU Stage2: P/E ") - 1));
         if (list(row.value("threads"), layout.p, layout.e) && row.take() == "SMT" &&
-            list(row.value("extra"), layout.smt_p, layout.smt_e) && row.empty()) {
-            out.stage2_cpu_layout=layout;
+            list(row.value("extra"), layout.smt_p, layout.smt_e) && row.empty() &&
+            layout.smt_p<=layout.p && layout.smt_e<=layout.e) {
+            out.cpu_layout=layout;
             out.kind=LogKind::Event;
             return out;
         }
@@ -1130,6 +1156,10 @@ ParsedLine parse_line(const std::string &line) {
         read_after(p, "elapsed", pr.elapsed_s);
         if (!read_after(p, "ETA", pr.eta_s)) {
             read_after(p, "remaining", pr.eta_s);
+        }
+        if (cpu_progress && pr.curves_total) {
+            const auto pos=p.find(" batch_curves=");
+            if (pos!=p.npos) parse_cpu_batch(std::string_view(p).substr(pos+1),pr);
         }
         out.progress = pr;
         out.kind = LogKind::Progress;

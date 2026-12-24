@@ -393,7 +393,7 @@ void WorkerProc::drain(DrainedOutput &out) {
             }
         }
         if(!pl.application_version.empty())out.application_version=pl.application_version;
-        if(spawn_.stage2 && pl.stage2_cpu_layout)out.stage2_cpu_layout=pl.stage2_cpu_layout;
+        if(pl.cpu_layout && pl.cpu_layout->stage2==spawn_.stage2)out.cpu_layout=pl.cpu_layout;
         if (!spawn_.stage2) {
             if (!pl.start_line.empty()) {
                 out.stage1 = {};

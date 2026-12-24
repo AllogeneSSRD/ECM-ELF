@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <iostream>
 #include <map>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -15,6 +17,50 @@
 #endif
 
 namespace ecm_platform {
+
+struct CpuPoolLayout {
+    unsigned threads[2]{}, smt_extra[2]{};
+};
+
+// Describe the already bound pool, without selecting or rebinding any CPUs.
+// Use the highest system-wide efficiency class as P, as in CPU Stage2.
+inline std::optional<CpuPoolLayout> cpu_pool_layout(const std::vector<unsigned>& ids) {
+#if defined(_WIN32)
+    if (ids.empty()) return std::nullopt;
+    ULONG bytes = 0;
+    GetSystemCpuSetInformation(nullptr, 0, &bytes, GetCurrentProcess(), 0);
+    std::vector<unsigned char> storage(bytes);
+    if (!bytes || !GetSystemCpuSetInformation(reinterpret_cast<PSYSTEM_CPU_SET_INFORMATION>(storage.data()),
+            bytes, &bytes, GetCurrentProcess(), 0)) return std::nullopt;
+    std::set<unsigned> remaining(ids.begin(), ids.end());
+    std::vector<std::pair<unsigned,unsigned>> selected;
+    unsigned highest = 0;
+    for (ULONG at = 0; at < bytes;) {
+        if (bytes-at < sizeof(ULONG)*2) return std::nullopt;
+        const auto& item = *reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(storage.data()+at);
+        if (item.Size < sizeof(ULONG)*2 || item.Size > bytes-at) return std::nullopt;
+        at += item.Size;
+        if (item.Type != CpuSetInformation) continue;
+        if (item.Size < sizeof(item)) return std::nullopt;
+        const auto& cpu = item.CpuSet;
+        highest = (std::max)(highest, unsigned(cpu.EfficiencyClass));
+        if (remaining.erase(unsigned(cpu.Group)*64+cpu.LogicalProcessorIndex))
+            selected.emplace_back(unsigned(cpu.Group)*256+cpu.CoreIndex, cpu.EfficiencyClass);
+    }
+    if (!remaining.empty()) return std::nullopt;
+    CpuPoolLayout layout;
+    std::set<unsigned> cores;
+    for (const auto& [core, efficiency] : selected) {
+        const unsigned slot = efficiency == highest ? 0 : 1;
+        ++layout.threads[slot];
+        if (!cores.insert(core).second) ++layout.smt_extra[slot];
+    }
+    return layout;
+#else
+    (void)ids;
+    return std::nullopt;
+#endif
+}
 
 // Apply the worker's CPU pool before creating computation threads. Legacy
 // Stage1 per-thread affinity uses its own ordering and is resolved separately.

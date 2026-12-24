@@ -125,6 +125,49 @@ static const char* progress_bar_ascii(double pct) {
     return bar;
 }
 
+namespace {
+struct VisibleBatch {
+    std::string curves;
+    double fraction = 0, eta = -1;
+};
+VisibleBatch visible_batch;
+}
+
+BatchProgress::~BatchProgress() {
+    if (selected_) {
+        std::lock_guard<std::mutex> lock(g_stage1_out_mutex);
+        visible_batch.curves.clear();
+    }
+}
+
+void BatchProgress::sample(double fraction, uint32_t first, uint32_t count,
+                           const bool* inactive, const uint32_t* indices) {
+    if (!(fraction >= 0 && fraction <= 1)) return;
+    const double now = double(stage1_now_ms()) / 1000.;
+    // The first observation can already include work restored from a checkpoint.
+    if (first_fraction_ < 0 || fraction < first_fraction_) {
+        first_fraction_ = fraction;
+        first_time_ = now;
+    }
+    if (!selected_) {
+        if (!visible_batch.curves.empty() || fraction == 1) return;
+        std::string ids;
+        for (uint32_t lane = 0; lane < count; ++lane) {
+            if (inactive && inactive[lane]) continue;
+            if (!ids.empty()) ids += ',';
+            ids += std::to_string((indices ? indices[lane] : first + lane) + 1);
+        }
+        if (ids.empty()) return;
+        visible_batch.curves = std::move(ids);
+        selected_ = true;
+    }
+    visible_batch.fraction = fraction;
+    const double elapsed = now - first_time_;
+    const double delta = fraction - first_fraction_;
+    visible_batch.eta = fraction == 1 ? 0 : elapsed >= 0.05 && delta > 0
+        ? elapsed * (1 - fraction) / delta : -1;
+}
+
 void stage1_progress_set(double done, uint32_t total) {
     if (total == 0)
         return;
@@ -167,11 +210,18 @@ void stage1_progress_set(double done, uint32_t total) {
         if (done >= (double)total || by_time || emit_progress_line(++lines)) {
             last_emitted.store(done_i, std::memory_order_relaxed);
             last_line_s = now;
+            std::string batch;
+            if (!visible_batch.curves.empty() && done < total) {
+                batch = " batch_curves=" + visible_batch.curves +
+                    " batch_pct=" + std::to_string(100 * visible_batch.fraction);
+                if (visible_batch.eta >= 0)
+                    batch += " batch_eta=" + std::to_string(visible_batch.eta);
+            }
             ecm_ts_fprintf(stdout,
                            "stage1: [%s] %.1f%%  %.1f/%u (~%.2f s/curve)  "
-                           "elapsed %.1fs  ETA %.1fs\n",
+                           "elapsed %.1fs  ETA %.1fs%s\n",
                            progress_bar_ascii(pct), pct, done, total, per_curve_s, elapsed_s,
-                           remaining_s);
+                           remaining_s, batch.c_str());
         }
         return;
     }

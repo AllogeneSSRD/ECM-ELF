@@ -44,6 +44,8 @@ struct ProgressInfo {
     double eta_s = 0.0;                  // "ETA 69.0s" or "remaining 69.0s"
     unsigned long long curves_done = 0;  // 42.3 -> 42, 123456 -> 123456
     unsigned long long curves_total = 0; // only in the stage1: form
+    std::vector<unsigned> cpu_batch_curves; // One-based indices, possibly sparse on resume.
+    double cpu_batch_pct = 0, cpu_batch_eta_s = -1;
     unsigned long long bits = 0;         // "+789 bits"
     unsigned long long columns = 0;      // "+256 columns" (GPU Edwards NAF)
     unsigned long long pm1_done = 0, pm1_total = 0; // Verified iterations of this task or proof phase.
@@ -111,8 +113,9 @@ struct Stage2Memory {
     std::optional<unsigned long long> used_bytes,budget_bytes;
 };
 
-struct Stage2CpuLayout {
+struct CpuThreadLayout {
     unsigned p=0,e=0,smt_p=0,smt_e=0;
+    bool stage2=false;
 };
 
 struct Stage2Event {
@@ -210,7 +213,7 @@ struct ParsedLine {
     Stage1HandoffStatus handoff;
     Stage1NttEvent stage1_ntt;
     Stage2Event stage2;
-    std::optional<Stage2CpuLayout> stage2_cpu_layout;
+    std::optional<CpuThreadLayout> cpu_layout;
     bool is_hit = false;
     std::string factor;      // decimal factor of a hit ("factor[i]=<dec>")
     HitInfo hit;             // full D3 hit details (factor + friends)

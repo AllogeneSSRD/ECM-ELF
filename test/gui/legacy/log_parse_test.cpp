@@ -110,8 +110,8 @@ int main() {
                   "curve_done: 1/1 record=-1", "curve_done: 1/1 completed=2", "batched_progress: batch=1/0",
                   "[curve 1x] batched_progress: batch=1/2", "[curve 3/2] batched_progress: batch=1/2"})
             check(parse_line(bad).stage2.kind == Stage2Event::Kind::None, "malformed Stage2 counters", bad);
-        check(!parse_line("CPU Stage2: P/E threads=[4,6] SMT extra=[1,2").stage2_cpu_layout &&
-              !parse_line("CPU Stage2: P/E threads=[4,-1] SMT extra=[1,2]").stage2_cpu_layout,
+        check(!parse_line("CPU Stage2: P/E threads=[4,6] SMT extra=[1,2").cpu_layout &&
+              !parse_line("CPU Stage2: P/E threads=[4,-1] SMT extra=[1,2]").cpu_layout,
               "CPU layout requires both full pairs");
         const auto plan = parse_stage2_device("stage2_plan: save=path device=5 requested=all device=-1 worker=1");
         const auto gpu = parse_stage2_device("stage2_algorithm: bits=29 selected=cuda device=0");

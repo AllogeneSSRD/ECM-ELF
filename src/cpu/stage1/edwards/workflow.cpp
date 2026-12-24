@@ -95,6 +95,8 @@ static bool classify_edwards_outcome(CurveOutcome& out, mpz_srcptr n, uint64_t s
 
 // 自我 checkpoint 上下文 + 进度回调 (写 STAGE1 存档)
 struct EdwardsCheckpointCtx {
+    BatchProgress batch;
+    uint32_t curve = 0;
     ecm_stage1_checkpoint::Context* checkpoint;
     const ExecutionOptions* opt;
     uint64_t sigma;
@@ -281,6 +283,7 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
             seed.prepare(N, sigma, gwnum);
         });
         EdwardsCheckpointCtx ck;
+        ck.curve = idx;
         ck.opt = &opt;
         ck.checkpoint = &checkpoint;
         ck.sigma = sigma;
@@ -395,6 +398,7 @@ struct EdwardsWorkerCtx {
  * ------------------------------------------------------------------------- */
 
 struct EdSimdProg {
+    BatchProgress batch;
     ecm_stage1_checkpoint::Context* checkpoint;
     const ecm_edwards::CurveSeed* seeds;
     std::atomic<uint32_t>* done_ctr;
@@ -476,6 +480,7 @@ static int edwards_simd_progress(void* p, size_t bits_done, size_t bits_total, c
         const double frac = (bits_total > 0) ? (double)bits_done / (double)bits_total : 0.0;
         const double done_f = (double)base + frac * (double)pr->batch_count;
         std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+        if (bits_total) pr->batch.sample(frac, pr->batch_first, pr->batch_count, pr->inactive.data());
         stage1_progress_set(done_f, pr->curves);
     }
 
@@ -538,6 +543,7 @@ static int edwards_ibdwt_progress(void* p, size_t bits_done, size_t bits_total, 
         const double frac = (bits_total > 0) ? (double)bits_done / (double)bits_total : 0.0;
         const double done_f = (double)base + frac * (double)pr->batch_count;
         std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+        if (bits_total) pr->batch.sample(frac, pr->batch_first, pr->batch_count, pr->inactive.data());
         stage1_progress_set(done_f, pr->curves);
     }
 
@@ -559,6 +565,7 @@ static int edwards_checkpoint_progress_bar(void* ctx, const edwards_checkpoint_t
                     frac = 1.0;
                 const double done_f = (double)base + frac;
                 std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+                ck->batch.sample(frac, ck->curve);
                 stage1_progress_set(done_f, ck->opt->stage1_curves);
             }
         }
@@ -1585,9 +1592,13 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         (use_ibdwt ? "simd_ibdwt" : use_simd ? "ifma" : use_gwnum ? "gwnum" : "scalar") +
         " chain=" + (naf ? "naf" : "binary") +
         " modulus_bits=" + std::to_string(modulus_bits) +
+        " B1=" + std::to_string(scalar_key) +
+        " iter_total=" + std::to_string(naf ? naf->size() : scalar_bits) +
         " threads=" + std::to_string(nthreads) +
         " curves=" + std::to_string(curves) +
         " ckpt_ms=" + std::to_string(use_ckpt ? opt.persistence.ckpt_ms : 0);
+    if (use_simd)
+        execution_details += " simd_lanes=" + std::to_string(IFMA_LANES);
     if (use_ibdwt) {
         execution_details += " ibdwt_isa=" + std::string(ibdwt_edwards_isa_name()) +
             " ibdwt_lanes=" + std::to_string(ibdwt_lanes) +

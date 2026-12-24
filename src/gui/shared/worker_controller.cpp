@@ -301,7 +301,7 @@ bool WorkerController::start(int index,bool detailed_trace,WorkerStart origin) {
         refresh_stage1_handoffs();
         if(w.proc && w.proc->start(err,origin)) {
             w.stage1_execution = {};
-            w.stage2_cpu_layout.reset();
+            w.cpu_layout.reset();
             w.stage1_handoff.use_reported_worker=true;
             update_local_handoff(w);
             w.stage1_ntt={};w.progress={};w.iteration_lanes.clear();w.resume_pct=-1;w.last_traced_pct=-1;
@@ -508,7 +508,7 @@ void WorkerController::tick() {
             w.version_pid=w.proc->pid();
             w.application_version.clear();
             w.stage1_execution = {};
-            w.stage2_cpu_layout.reset();
+            w.cpu_layout.reset();
             update_local_handoff(w);
             w.stage1_ntt={};w.progress={};w.iteration_lanes.clear();w.resume_pct=-1;w.last_traced_pct=-1;
         }
@@ -518,7 +518,7 @@ void WorkerController::tick() {
             if (task_log_.size() == 4000) task_log_.pop_front();
             task_log_.push_back(std::move(entry));
         }
-        if(d.stage2_cpu_layout)w.stage2_cpu_layout=d.stage2_cpu_layout;
+        if(d.cpu_layout)w.cpu_layout=d.cpu_layout;
         if(w.stage2) for(const auto& line:d.raw) {
             const auto target = parse_stage2_device(line);
             if (!target || (target->backend.empty() && w.execution_target != "auto")) continue;
@@ -594,6 +594,12 @@ void WorkerController::tick() {
         if (!w.stage2) {
             if (d.stage1_replace) {
                 w.stage1_execution = std::move(d.stage1);
+                // Older CPU workers report the implementation but omit the bound.
+                auto& execution=w.stage1_execution;
+                if (execution.backend=="cpu" && !execution.details.count("B1")) {
+                    const auto task=task_display(w.task);
+                    if (!task.iterations() && !task.b1.empty()) execution.details.emplace("B1",task.b1);
+                }
             } else if (d.stage1.valid()) {
                 w.stage1_execution.backend = std::move(d.stage1.backend);
                 for (const auto& [key,value]:d.stage1.details)

@@ -110,6 +110,7 @@ static size_t mont_ckpt_chunk_bits(size_t nbits) {
 
 /* Progress and pause decision for one task, in ladder bits or PRAC descriptors. */
 struct MontProgCtx {
+    BatchProgress batch;
     std::atomic<uint64_t>* lane_bits;
     const uint32_t* lane_curve;       /* [lanes] : curve index of each lane */
     uint32_t lanes;
@@ -131,6 +132,8 @@ static int mont_progress_cb(void* p, size_t bitnum) {
     const double done_f = pc->work_total ? (double)sum / (double)pc->work_total : 0.0;
     {
         std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+        if (pc->work_total)
+            pc->batch.sample(double(bitnum) / pc->work_total, 0, pc->lanes, nullptr, pc->lane_curve);
         stage1_progress_set(done_f, pc->total_curves);
     }
 
@@ -408,10 +411,14 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
     std::string execution_details = std::string("cpu_impl=") + (use_simd ? "ifma" : use_gwnum ? "gwnum" : "scalar") +
         " chain=" + (use_prac ? "prac" : "ladder") +
         " modulus_bits=" + std::to_string(modulus_bits) +
+        " B1=" + std::to_string(static_cast<uint64_t>(B1)) +
+        (use_prac ? " prac_entries=" : " iter_total=") + std::to_string(work_total) +
         " threads=" + std::to_string(nthreads) +
         " curves=" + std::to_string(curves) +
         " lcm_multiplier=" + std::to_string(torsion) +
         " ckpt_ms=" + std::to_string(use_ckpt && ckpt_interval_ms > 0 ? ckpt_interval_ms : 0);
+    if (use_simd)
+        execution_details += " simd_lanes=" + std::to_string(IFMA_LANES);
     if (use_prac)
         execution_details += " prac=" + std::to_string(prac_search);
     ecm_stage1::log_execution_details(ecm_stage1::CurveModel::Montgomery, 0, "cpu", execution_details);

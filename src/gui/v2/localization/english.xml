@@ -858,6 +858,9 @@
       <Item id="worker.curve_montgomery" name="Montgomery" />
       <Item id="worker.curve_edwards" name="Edwards" />
       <Item id="worker.stage1_execution" name="Stage1 execution" />
+      <Item id="worker.stage1_threads" name="threads" />
+      <Item id="worker.stage1_lanes" name="lanes" />
+      <Item id="worker.stage1_prac_entries" name="PRAC entries" />
       <Item id="worker.stage1_kernel_bits" name="Kernel bits" />
       <Item id="worker.batch_policy" name="policy=" />
       <Item id="worker.batch_selected" name="selected=" />

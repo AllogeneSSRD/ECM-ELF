@@ -114,6 +114,17 @@ int main(int argc, char** argv) {
             HANDLE stop=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(std::strtoull(arg_value("--stage1-stop-handle").c_str(),nullptr,10)));
             return stop&&WaitForSingleObject(stop,10000)==WAIT_OBJECT_0?1:5;
         }
+        if(arg_value("--scenario")=="v2-cpu-details"){
+            out("CPU Stage1: P/E threads=[4,2] SMT extra=[1,0]\n");
+            out("START: ECM2=1,2,18049,-1,44000000,0,128\n");
+            // Older CPU execution records rely on START for B1.
+            out("Stage1 execution: curve=ed param=e backend=cpu cpu_impl=simd_ibdwt chain=naf "
+                "modulus_bits=18049 threads=6 curves=128 ibdwt_isa=AVX-512 ibdwt_lanes=8 naf=12\n");
+            out("stage1: [====> ] 25.0%%  32.0/128 (~2.00 s/curve) elapsed 64.0s ETA 192.0s "
+                "batch_curves=1,2,3,4,5,6,7,8 batch_pct=62.5 batch_eta=9.2\n");
+            HANDLE stop=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(std::strtoull(arg_value("--stage1-stop-handle").c_str(),nullptr,10)));
+            return stop&&WaitForSingleObject(stop,15000)==WAIT_OBJECT_0?1:5;
+        }
         if(arg_value("--scenario")=="v2-ntt-progress"){
             out("ECM-ELF 0.64.5 (Stage1 fixture)\n");
             out("START: ECM2=1,2,15919,-1,44000000,4400000000,1000,\"1782929\"\n");
