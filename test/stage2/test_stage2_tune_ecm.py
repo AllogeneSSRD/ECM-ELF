@@ -22,7 +22,7 @@ def main():
         r'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat'))
     a = p.parse_args()
     out = fresh_dir(a.output)
-    gmp = ROOT/'third_party/gmp-zen3/dist'
+    gmp = ROOT/'third_party/gmp-fat/dist'
     exe = out/'fixture.exe'
     cmd = out/'compile.cmd'
     cmd.write_text('@echo off\ncall "'+str(a.vcvars)+'" >nul 2>&1\nif errorlevel 1 exit /b 1\n'

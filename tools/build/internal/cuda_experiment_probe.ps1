@@ -7,7 +7,7 @@ function Invoke-EcmExperimentBuild {
     $cuda=Resolve-EcmCudaToolkit -Archs $Arch
     $vc=Resolve-EcmVcEnvironment $cuda
     $Build=Resolve-EcmSourcePath $Repo $Build
-    $gmp=Resolve-EcmSourcePath $Repo 'third_party/gmp-zen3/dist'
+    $gmp=Resolve-EcmSourcePath $Repo 'third_party/gmp-fat/dist'
     $dirs=@('include','third_party/cgbn/include','third_party/cgbn/include/cgbn',(Join-Path $gmp 'include'))
     $deps=@(Get-EcmSourceClosure $Repo $Sources $dirs)+@(
         'tools/build/internal/cuda_experiment_probe.ps1','tools/build/internal/cuda_build_state.ps1',

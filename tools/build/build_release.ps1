@@ -13,6 +13,9 @@ param(
     [Parameter(DontShow=$true)][switch]$LogWorker
 )
 $ErrorActionPreference='Stop'
+# A .bat launched from PowerShell 7 can pass its module path to Windows PowerShell.
+$standardModules = "$PSHOME\Modules"
+$env:PSModulePath = (@($standardModules) + @($env:PSModulePath -split ';' | Where-Object { $_ -and $_ -ine $standardModules })) -join ';'
 $repo=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if(-not $LogWorker){
     . (Join-Path $PSScriptRoot 'internal/release_logging.ps1')
@@ -42,7 +45,8 @@ foreach($generator in @('generate_ecm_config.py','generate_gui_v2_state.py','gen
     if($LASTEXITCODE){throw "Release configuration $action failed: $generator"}
 }
 Write-Host '== Release: resolve GMP and CUDA toolchains =='
-$gmpDependency=Resolve-EcmGmp $repo $Gmp -Release
+if($SkipBuild -and -not $Gmp){$Gmp='third_party/gmp-fat/dist'}
+$gmpDependency=Resolve-EcmGmp $repo $Gmp
 $names=@('cu11.8','cu12.6')
 if($Profile -ne 'all'){$names=@($Profile)}
 $toolchains=[ordered]@{}
@@ -51,7 +55,7 @@ foreach($name in $names) {
     $cudaRoot=if($name -eq 'cu11.8'){$Cuda118Root}else{$Cuda126Root}
     $toolchains[$name]=Resolve-EcmReleaseToolchain $target $cudaRoot $VcVars
 }
-if(-not $OpenSslRoot){$OpenSslRoot=$gmpDependency.Root}
+if(-not $OpenSslRoot){$OpenSslRoot=Get-EcmOpenSslRoot $repo}
 $OpenSslRoot=[IO.Path]::GetFullPath($OpenSslRoot)
 $cmake=(Get-Command cmake.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $hostVc=Get-EcmLocalVc $VcVars

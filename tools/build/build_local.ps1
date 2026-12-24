@@ -11,6 +11,7 @@ param(
     [ValidateRange(1,64)][int]$VerifyJobs = 8,
     [ValidateRange(1,10000)][int]$OutputInterval = 10,
     [ValidateRange(1,64)][int]$SplitCompile = 8,
+    [string]$BuildRoot = 'build_local',
     [string]$CudaRoot = '',
     [string]$VcVars = '',
     [string]$OpenSslRoot = '',
@@ -25,7 +26,8 @@ $env:PSModulePath = (@($standardModules) + $otherModules) -join ';'
 Import-Module "$standardModules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1"
 Import-Module "$standardModules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$root = Join-Path $repo 'build_local'
+if (-not [IO.Path]::IsPathRooted($BuildRoot)) { $BuildRoot = Join-Path $repo $BuildRoot }
+$root = [IO.Path]::GetFullPath($BuildRoot)
 $logs = Join-Path $root 'logs'
 . (Join-Path $PSScriptRoot 'internal/cuda_build_profile.ps1')
 . (Join-Path $PSScriptRoot 'internal/cuda_toolchain.ps1')
@@ -73,8 +75,8 @@ function Build-EcmLocalGui([Collections.Generic.List[object]]$Pending) {
     $build = Get-EcmLocalCache 'gui-v2' $fields
     $script = Join-Path $PSScriptRoot 'internal/build_gui_v2.ps1'
     Invoke-EcmLocalBatch $build 'gui-v2' @(
-        ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -BuildDir "{1}" -VcVars "{2}" -OpenSslRoot "{3}"' -f
-            $script,$build,$hostVc.VcVars,$OpenSslRoot)) -Pending $Pending
+        ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -BuildDir "{1}" -VcVars "{2}" -OpenSslRoot "{3}" -GmpRoot "{4}"' -f
+            $script,$build,$hostVc.VcVars,$OpenSslRoot,$gmpDependency.Root)) -Pending $Pending
     return $build
 }
 
@@ -108,6 +110,7 @@ function Remove-RetiredLocalFiles([string]$Install, [Collections.IDictionary]$Re
     }
 }
 
+Initialize-EcmBuildDirectory $root
 Initialize-EcmBuildDirectory $logs
 $lock = [IO.File]::Open((Join-Path $root '.complete-build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 $previousTmp, $previousTemp = $env:TMP, $env:TEMP
@@ -121,7 +124,7 @@ try {
     $version = $Matches[1]
     if ($CudaRoot) { $CudaRoot = [IO.Path]::GetFullPath($CudaRoot) }
     if ($OpenClRoot) { $OpenClRoot = [IO.Path]::GetFullPath($OpenClRoot) }
-    if (-not $OpenSslRoot) { $OpenSslRoot = 'D:/code/vcpkg/installed/x64-windows' }
+    if (-not $OpenSslRoot) { $OpenSslRoot = Get-EcmOpenSslRoot $repo }
     $OpenSslRoot = [IO.Path]::GetFullPath($OpenSslRoot)
     Write-Host "== Check local $Component build inputs =="
     $cmake = (Get-Command cmake.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source

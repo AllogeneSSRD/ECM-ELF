@@ -154,6 +154,18 @@ foreach ($component in 'All','Cpu','GuiV2','OpenCl','Cuda') {
                     if "=" in line and not line.startswith("config_version"):
                         self.assertRegex(line, r"  # .+: .+ \| default=.+", line)
 
+    def test_parallel_first_install(self):
+        names = [f"resource/opencl/kernels/{i}.clh" for i in range(24)]
+        for name in names:
+            path = self.stage / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name, encoding="ascii")
+        hashes = check_payload(self.stage, names, 5, 1, quiet=True)
+        self.assertEqual(check_payload(self.install, names, 5, 1, hashes, self.stage, quiet=True), hashes)
+        with self.assertRaisesRegex(ValueError, "Payload path escapes"):
+            check_payload(self.install, ["../escape/file"], 5, 1, {"../escape/file": "x"}, self.stage, quiet=True)
+        self.assertFalse((self.install.parent / "escape").exists())
+
     def test_working_data_and_corrupt_output(self):
         self.seed()
         for name in ("ecm.toml", "worktodo.txt"):

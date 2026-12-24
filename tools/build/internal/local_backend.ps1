@@ -37,6 +37,16 @@ function Get-EcmLocalNinja([string]$ExplicitPath, $Vc) {
     return ''
 }
 
+function Get-EcmOpenSslRoot([string]$Repo) {
+    foreach ($base in @($env:VCPKG_ROOT,$env:VCPKG_INSTALLATION_ROOT,
+                        (Join-Path (Split-Path -Parent $Repo) 'vcpkg'),'D:/code/vcpkg','C:/code/vcpkg')) {
+        if (-not $base) { continue }
+        $prefix = Join-Path $base 'installed/x64-windows'
+        if (Test-Path -LiteralPath (Join-Path $prefix 'bin/libssl-3-x64.dll')) { return $prefix }
+    }
+    throw 'OpenSSL not found. Set VCPKG_ROOT or pass -OpenSslRoot.'
+}
+
 function Get-EcmLocalOpenCl([string]$RequestedRoot, [string]$DependencyRoot) {
     $candidates = if ($RequestedRoot) { @($RequestedRoot) } else {
         @($env:CUDA_PATH, $DependencyRoot) +

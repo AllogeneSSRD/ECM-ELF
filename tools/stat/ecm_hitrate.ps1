@@ -80,7 +80,7 @@ function Resolve-Exe([string]$p, [string]$def) {
 }
 $ecmExe  = Resolve-Exe $EcmExe  "build_vs18\Release\ecm.exe"
 $cudaExe = Resolve-Exe $CudaExe "build_cuda_cmake\ecm_cuda.exe"
-$env:PATH = (Join-Path $repo "third_party\gmp-zen3\dist\bin") + ";" + $env:PATH
+$env:PATH = (Join-Path $repo "third_party\gmp-fat\dist\bin") + ";" + $env:PATH
 
 if ($Bits -gt 0) { $BitsFrom = $Bits }
 if ($BitsTo -le 0) { $BitsTo = $BitsFrom }

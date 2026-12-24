@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Force -Path $Build | Out-Null
 [IO.File]::WriteAllText((Join-Path $Build ".gitignore"),"*`n")
 $exe=Join-Path $Build 'stage2_transfer_test.exe'
 $script=Join-Path $Build 'build.cmd'
-$gmp=Join-Path $repo 'third_party/gmp-zen3/dist'
+$gmp=Join-Path $repo 'third_party/gmp-fat/dist'
 $line="@echo off`r`ncall `"$vc`" >nul 2>&1`r`nif errorlevel 1 exit /b 1`r`n"+
     "cl /nologo /std:c++17 /EHsc /MD /utf-8 /D NOMINMAX /I include /I src /I `"$gmp/include`" test/sync/stage2_transfer_test.cpp src/sync/stage2.cpp src/io/worktodo.cpp src/io/files.cpp /Fe:`"$exe`" /Fo:`"$Build/`" /link /LIBPATH:`"$gmp/lib`" gmp.lib`r`nexit /b %errorlevel%`r`n"
 [IO.File]::WriteAllText($script,$line,[Text.UTF8Encoding]::new($false))

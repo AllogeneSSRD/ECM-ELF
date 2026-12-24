@@ -12,7 +12,8 @@ $Build=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($
 . (Join-Path $PSScriptRoot 'build_directory.ps1')
 Initialize-EcmBuildDirectory $Build
 $project=Join-Path $Build 'project';New-Item -ItemType Directory -Force $project | Out-Null
-$gmpRoot=(Join-Path $repo 'third_party/gmp-zen3/dist').Replace('\','/')
+. (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
+$gmpRoot=(Resolve-EcmGmp $repo '').Root.Replace('\','/')
 $repoUnix=$repo.Replace('\','/')
 $cmake=@"
 cmake_minimum_required(VERSION 3.20)

@@ -96,6 +96,23 @@ def main():
             assert not any(name.startswith('test/') and any(part.startswith('_') for part in Path(name).parts[1:-1]) for name in sources.namelist()),'Private test output inside source archive'
             assert 'tools/build/build_release.ps1' in sources.namelist()
             assert '.gitignore' in sources.namelist()
+            if 'gmp_identity_sha256' in manifest:
+                raw = sources.read('build-dependencies/gmp/fat.json')
+                assert hashlib.sha256(raw).hexdigest() == manifest['gmp_identity_sha256']
+                fat = json.loads(raw)
+                assert fat['profile'] == 'windows-x64-fat-msvc-clang'
+                assert fat['files']['bin/gmp-10.dll'] == manifest['gmp_sha256']
+                archive_name = f"third_party/gmp/gmp-{fat['version']}.tar.xz"
+                assert hashlib.sha512(sources.read(archive_name)).hexdigest() == fat['source_sha512']
+                required = {'build.py','configure.sh','windows.patch','exports.def','VCPKG-LICENSE.txt'}
+                assert required == fat['recipe'].keys()
+                for name,digest in fat['recipe'].items():
+                    member = 'tools/build/gmp/' + name
+                    assert sources.namelist().count(member) == 1
+                    assert hashlib.sha256(sources.read(member)).hexdigest() == digest
+                for name,notice in [('GMP-LGPL-3.0.txt','COPYING.LESSERv3'),('GMP-GPL-3.0.txt','COPYINGv3')]:
+                    assert files['licenses/'+name] == fat['notices'][notice]
+                assert files['licenses/GMP-vcpkg-MIT.txt'] == fat['recipe']['VCPKG-LICENSE.txt']
             if unified:
                 for original, packaged in (('third_party/prpll/LICENSE','licenses/PRPLL-GPL-3.0.txt'),
                                            ('.refactor/p95v3106b01.source/license.txt','licenses/GWNUM-GIMPS.txt')):

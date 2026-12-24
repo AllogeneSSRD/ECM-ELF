@@ -13,7 +13,7 @@ $Build = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath
 Initialize-EcmBuildDirectory $Build
 $scratch = Join-Path $Build 'nvtmp'
 Initialize-EcmBuildDirectory $scratch
-$gmp = Join-Path $repo 'third_party/gmp-zen3/dist'
+$gmp = Join-Path $repo 'third_party/gmp-fat/dist'
 $source = 'test/stage1/weighted_crt_probe.cu'
 $scalar = 'src/common/stage1/scalar.cpp'
 $exe = Join-Path $Build 'weighted_crt_probe.exe'

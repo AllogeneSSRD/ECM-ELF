@@ -3,7 +3,7 @@
 function Invoke-EcmNttProbeBuild {
     param([string]$Repo,[string]$Build,[string]$Arch,[string]$Source,[string]$Name,
           [ValidateSet('legacy','per-thread')][string]$DefaultStream='legacy',
-          [string]$WorkerBuild='',[string]$ModuleBuild='',[string]$Gmp='third_party/gmp-zen3/dist',
+          [string]$WorkerBuild='',[string]$ModuleBuild='',[string]$Gmp='third_party/gmp-fat/dist',
           [ValidateSet('STAGE2_NTT','STAGE2_ARITHMETIC')][string]$ModuleGroup='STAGE2_NTT',
           [string[]]$AdditionalProductionSources=@(),[string[]]$ExtraSources=@(),[string[]]$Defines=@(),
           [string[]]$LocalDefines=@(),[switch]$LocalConformingPreprocessor,[ValidateRange(1,64)][int]$SplitCompile=1)

@@ -53,19 +53,26 @@ def check_payload(root, files, jobs, interval, expected=None, install_from=None,
         raise ValueError("Duplicate payload path")
     if expected is not None and set(expected) != set(files):
         raise ValueError("The installed payload set differs from the manifest")
-    if install_from:
-        install_from = install_from.resolve(strict=True)
 
-    def check(name):
+    def checked_path(name):
         path = (root / name).resolve()
         if not path.is_relative_to(root) or path != root / name or Path(name).anchor:
             raise ValueError(f"Payload path escapes {root}: {name}")
+        return path
+
+    if install_from:
+        install_from = install_from.resolve(strict=True)
+        # On Windows resolve() can see a partially created parent during a fresh install.
+        for parent in {Path(name).parent for name in files}:
+            checked_path(parent).mkdir(parents=True, exist_ok=True)
+
+    def check(name):
+        path = checked_path(name)
         digest = sha256(path) if path.is_file() else None
         if install_from and digest != expected[name]:
             source = (install_from / name).resolve(strict=True)
             if not source.is_relative_to(install_from):
                 raise ValueError(f"Staged path escapes {install_from}: {name}")
-            path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
                 temporary = Path(stream.name)
             try:

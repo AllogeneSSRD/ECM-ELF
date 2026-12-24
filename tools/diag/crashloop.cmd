@@ -5,7 +5,7 @@
 setlocal enabledelayedexpansion
 set EXE=D:\code\MPA-OpenCl\build_vs18\Release\ecm.exe
 set LOG=D:\code\MPA-OpenCl\.bench_tmp\crashloop.log
-set PATH=D:\code\MPA-OpenCl\third_party\gmp-zen3\dist\bin;%PATH%
+set PATH=D:\code\MPA-OpenCl\third_party\gmp-fat\dist\bin;%PATH%
 echo === crashloop start %DATE% %TIME% === > "%LOG%"
 for %%T in (1 8) do (
   for /L %%I in (1,1,6) do (

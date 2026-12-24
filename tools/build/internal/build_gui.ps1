@@ -38,7 +38,7 @@
     "NMake Makefiles" (the configuration the documentation and tests use).
 
 .PARAMETER Gmp / OpenSslRoot / ImGuiDir
-    Dependency overrides. Defaults: third_party\gmp-zen3\dist, D:/code/vcpkg/installed/x64-windows,
+    Dependency overrides. Defaults: third_party\gmp-fat\dist, D:/code/vcpkg/installed/x64-windows,
     third_party/imgui.
 
 .PARAMETER Selftest
@@ -75,13 +75,11 @@ $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot
 if (-not [System.IO.Path]::IsPathRooted($BuildDir)) { $BuildDir = Join-Path $repo $BuildDir }
 
 # ------------------------------------------------------------------ dependencies --------
-if (-not $Gmp) { $Gmp = Join-Path $repo "third_party\gmp-zen3\dist" }
+. (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
+$Gmp = (Resolve-EcmGmp $repo $Gmp).Root
 if (-not $OpenSslRoot) {
-    foreach ($cand in @("D:/code/vcpkg/installed/x64-windows",
-                        "C:/code/vcpkg/installed/x64-windows",
-                        (Join-Path $repo "third_party\vcpkg\installed\x64-windows"))) {
-        if (Test-Path (Join-Path $cand 'include\openssl\ssl.h')) { $OpenSslRoot = $cand; break }
-    }
+    . (Join-Path $PSScriptRoot 'local_backend.ps1')
+    $OpenSslRoot = Get-EcmOpenSslRoot $repo
 }
 if (-not $ImGuiDir) { $ImGuiDir = Join-Path $repo "third_party\imgui" }
 
@@ -163,8 +161,7 @@ if ($needConfig) {
         "-DECM_BUILD_GUI=ON",
         "-DECM_BUILD_TOOLS=OFF",              # the GUI does not need the bench/test tools
         "-DECM_IMGUI_DIR=`"$($ImGuiDir -replace '\\','/')`"",
-        "-DGMP_INCLUDE_DIR=`"$($Gmp -replace '\\','/')/include`"",
-        "-DGMP_LIBRARY=`"$($Gmp -replace '\\','/')/lib/gmp.lib`"",
+        "-DECM_WINDOWS_GMP_ROOT=`"$($Gmp.Replace('\','/'))`"",
         "-DOPENSSL_ROOT_DIR=`"$($OpenSslRoot -replace '\\','/')`""
     ) -join ' '
     $r = Invoke-DevCmd "cmake $defs"

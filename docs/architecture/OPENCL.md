@@ -310,6 +310,6 @@ Windows 本机入口生成 `build_local/opencl/bin/`，程序和模块位于根�
 
 Stage1 DLL 默认以安装目录的 `resource/opencl` 为资源根，显式 `--kernel-root` 可覆盖。Stage2 DLL 从安装目录的 `resource/opencl/ntt` 和 `resource/opencl/stage2` 读取资源。生产自检源在 diagnostics/mont.cl；旧逻辑名称 bench/mont.cl 先按旧方式查找，缺失时再加载 diagnostics/mont.cl，因此已有自定义根仍可使用原布局。实际算术、源拼装次序和设备/驱动/完整源/编译选项的缓存身份保持。
 
-完整发布入口使用独立release用途构建并分发 `ecm.exe`、`ecm_opencl_stage2.exe`、生产资源及OpenSSL运行库，GMP固定使用与GUI/CUDA worker相同的vcpkg通用版本。该构建启用 `ECM_OPENCL_PORTABLE_RESOURCES`，默认资源根由EXE所在目录派生，显式 `--kernel-root` 仍优先。分发与身份验证以[构建与发布](../usage/BUILD.md#完整发布与按需加载)为准。OpenCL内核由设备驱动统一JIT，两套CUDA包不改变其编译策略。
+完整发布入口使用独立release用途构建并分发 `ecm.exe`、`ecm_opencl_stage2.exe`、生产资源及OpenSSL运行库，GMP 固定使用与 GUI 和 CUDA 模块相同的 Windows x64 Fat GMP。该构建启用 `ECM_OPENCL_PORTABLE_RESOURCES`，默认资源根由EXE所在目录派生，显式 `--kernel-root` 仍优先。分发与身份验证以[构建与发布](../usage/BUILD.md#完整发布与按需加载)为准。OpenCL内核由设备驱动统一JIT，两套CUDA包不改变其编译策略。
 
 Android CMake 消费同一主机源码，Gradle 从新生产根和原纯 bench 根组合资源，保留 assets/kernels/opencl 逻辑根。本轮只核对其路径合同，未进行 Android 实体构建或设备验收。

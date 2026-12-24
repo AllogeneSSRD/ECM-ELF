@@ -37,7 +37,7 @@ function Invoke-EcmFrozenNttProbeBuild {
     $local=Get-EcmSourceHashes $Repo $own
     $src=Join-Path $snapshot $Source;New-Item -ItemType Directory -Force (Split-Path -Parent $src)|Out-Null
     Copy-Item (Join-Path $Repo $Source) $src;$generated['sources/'+$Source]=(Get-FileHash $src).Hash
-    $exe=Join-Path $Build ($Name+'.exe');$gmp=Join-Path $Repo 'third_party/gmp-zen3/dist'
+    $exe=Join-Path $Build ($Name+'.exe');$gmp=Join-Path $Repo 'third_party/gmp-fat/dist'
     $command='"'+$cuda.Nvcc+'" -ccbin "'+$vc.Compiler+'" -std=c++17 -O3 -arch='+$Arch+' '+
         (($Defines|ForEach-Object {'-D'+$_}) -join ' ')+' -Xcompiler /utf-8 -Xcompiler /wd4819 '+
         '-I "'+$snapshot+'/include" -I "'+$gmp+'/include" "'+$src+'" -L "'+$gmp+'/lib" -lgmp -o "'+$exe+'"'

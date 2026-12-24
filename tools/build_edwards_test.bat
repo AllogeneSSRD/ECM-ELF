@@ -5,8 +5,8 @@ setlocal
 
 set "VCVARS=C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
 set "GMP_ROOT=D:\code\vcpkg\installed\x64-windows"
-if exist "D:\code\MPA-OpenCl\third_party\gmp-zen3\dist\lib\gmp.lib" (
-    set "GMP_ROOT=D:\code\MPA-OpenCl\third_party\gmp-zen3\dist"
+if exist "D:\code\MPA-OpenCl\third_party\gmp-fat\dist\lib\gmp.lib" (
+    set "GMP_ROOT=D:\code\MPA-OpenCl\third_party\gmp-fat\dist"
 )
 set "SRC=D:\code\MPA-OpenCl\src\cpu\ecm_edwards_cpu.cpp"
 set "OUT=D:\code\MPA-OpenCl\src\cpu\ecm_edwards_cpu.exe"

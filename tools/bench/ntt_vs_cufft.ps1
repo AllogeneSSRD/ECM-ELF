@@ -41,7 +41,7 @@ foreach ($e in @($NttExe, $CufftExe)) {
     if (-not (Test-Path $e)) { throw "missing exe: $e" }
     $dll = Join-Path (Split-Path -Parent $e) 'gmp-10.dll'
     if (-not (Test-Path $dll)) {
-        Copy-Item (Join-Path $repo 'third_party\gmp-zen3\dist\bin\gmp-10.dll') (Split-Path -Parent $e) -Force
+        Copy-Item (Join-Path $repo 'third_party\gmp-fat\dist\bin\gmp-10.dll') (Split-Path -Parent $e) -Force
     }
 }
 

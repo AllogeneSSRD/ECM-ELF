@@ -61,8 +61,8 @@ def main():
     if not raw.endswith(old):
         raise ValueError('unexpected cooperative launch ending')
     raw=raw[:-len(old)]+b'    }\n    s2_ncu_range_end(ncu_range);\n}\n';outer.write_bytes(raw)
-    support = ['third_party/gmp-zen3/dist/include/gmp.h','third_party/gmp-zen3/dist/lib/gmp.lib',
-               'third_party/gmp-zen3/dist/lib/gmp.dll.lib','third_party/gmp-zen3/dist/bin/gmp-10.dll']
+    support = ['third_party/gmp-fat/dist/include/gmp.h','third_party/gmp-fat/dist/lib/gmp.lib',
+               'third_party/gmp-fat/dist/bin/gmp-10.dll']
     for name in support:
         dest=out/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest)
     generated = {name:sha(out/name) for name in frozen['sources']}

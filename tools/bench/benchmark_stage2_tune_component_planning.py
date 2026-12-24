@@ -68,7 +68,7 @@ def main():
         freeze(old, out/'baseline'/relative)
         if not a.baseline_only:
             freeze(source, out/'current'/relative)
-    gmp = ROOT/'third_party/gmp-zen3/dist'
+    gmp = ROOT/'third_party/gmp-fat/dist'
     for name, expected in manifest['gmp_hashes'].items():
         assert sha(gmp/name) == expected.lower()
         freeze(gmp/name, out/'gmp'/name)

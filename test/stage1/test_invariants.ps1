@@ -4,7 +4,7 @@ $root = $repo
 $scratch = Join-Path (Join-Path $PSScriptRoot '../../data/experiments/tests/legacy') "_run"
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 $exe  = Join-Path $root "build_vs18\Release\ecm.exe"
-$env:PATH = (Join-Path $root "third_party\gmp-zen3\dist\bin") + ";" + $env:PATH
+$env:PATH = (Join-Path $root "third_party\gmp-fat\dist\bin") + ";" + $env:PATH
 
 $cases = @(
     @("M677",  "677",  "6581585141005897",  "1943118631"),

@@ -9,7 +9,7 @@ $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 $target=Get-EcmReleaseTarget $Profile
 $tools=Resolve-EcmReleaseToolchain $target $CudaRoot $VcVars -Stage2Only:($Stage -eq 'stage2')
 . (Join-Path $PSScriptRoot '../../../tools/build/internal/gmp_dependency.ps1')
-$dependency=Resolve-EcmGmp $repo $Gmp -Release
+$dependency=Resolve-EcmGmp $repo $Gmp
 if(-not [IO.Path]::IsPathRooted($BuildRoot)){$BuildRoot=Join-Path $repo $BuildRoot}
 $records=Join-Path $BuildRoot 'components'
 . (Join-Path $PSScriptRoot '../../../tools/build/internal/build_directory.ps1')

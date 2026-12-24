@@ -70,7 +70,7 @@ foreach($source in $sources){
     } elseif(-not ($reuse -and $previous.objects.$source -and (Test-Path $obj) -and
         $previous.objects.$source -eq (Get-FileHash -LiteralPath $obj).Hash)) {
         $command='"'+$cuda.Nvcc+'" -ccbin "'+$vc.Compiler+'" -std=c++17 -O2 -arch='+$Arch+
-            ' --pre-include=stdint.h -Xcompiler /MD -Xcompiler /utf-8 -Xcompiler /wd4819 -I include -I third_party/cgbn/include -I third_party/gmp-zen3/dist/include -I include -I src -I src -I src/cuda/stage1/edwards -c "'+$source+'" -o "'+$obj+'"'
+            ' --pre-include=stdint.h -Xcompiler /MD -Xcompiler /utf-8 -Xcompiler /wd4819 -I include -I third_party/cgbn/include -I third_party/gmp-fat/dist/include -I include -I src -I src -I src/cuda/stage1/edwards -c "'+$source+'" -o "'+$obj+'"'
         if($Tiers){
             $definitions=' -DECM_TIERS_RESTRICTED'
             foreach($tier in $Tiers.Split(',')){
@@ -91,14 +91,14 @@ if($commands.Count){
 }
 $objArgs=($objects|ForEach-Object{'"'+$_+'"'}) -join ' '
 $exe=Join-Path $Build 'edwards_gpu_stage1_probe.exe'
-$command='"'+$cuda.Nvcc+'" -ccbin "'+$vc.Compiler+'" -arch='+$Arch+' -Xcompiler /MD '+$objArgs+' -L third_party/gmp-zen3/dist/lib -lgmp -o "'+$exe+'"'
+$command='"'+$cuda.Nvcc+'" -ccbin "'+$vc.Compiler+'" -arch='+$Arch+' -Xcompiler /MD '+$objArgs+' -L third_party/gmp-fat/dist/lib -lgmp -o "'+$exe+'"'
 $cmdFile=Join-Path $Build 'link.cmd'
 [IO.File]::WriteAllText($cmdFile,"@echo off`r`n$($vc.Setup)`r`nif errorlevel 1 exit /b 1`r`n$command`r`n",[Text.UTF8Encoding]::new($false))
 . (Join-Path $PSScriptRoot '../../../tools/build/internal/cuda_timing.ps1')
 Enable-EcmNvccBatchTiming $cmdFile $Build
 & cmd.exe /d /c $cmdFile 2>&1 | Out-File (Join-Path $Build 'link.log') -Encoding utf8
 if($LASTEXITCODE -ne 0){Get-Content (Join-Path $Build 'link.log') -Tail 30;throw 'link failed'}
-Copy-Item third_party/gmp-zen3/dist/bin/gmp-10.dll $Build -Force
+Copy-Item third_party/gmp-fat/dist/bin/gmp-10.dll $Build -Force
 foreach($key in $hashes.Keys){if($hashes[$key] -ne (Get-FileHash -LiteralPath $key).Hash){throw "source changed during probe build: $key"}}
 $objectHashes=[ordered]@{}
 foreach($source in $sources){$objectHashes[$source]=(Get-FileHash -LiteralPath $objectMap[$source]).Hash}

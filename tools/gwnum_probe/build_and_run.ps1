@@ -38,7 +38,7 @@ if (-not $Prime95Source) {
 $gwnum = Join-Path $Prime95Source 'gwnum'
 if (-not (Test-Path (Join-Path $gwnum 'gwnum64.lib'))) { throw "no gwnum64.lib under $gwnum" }
 
-$gmpRoot = Join-Path $repoRoot 'third_party\gmp-zen3\dist'
+$gmpRoot = Join-Path $repoRoot 'third_party\gmp-fat\dist'
 if (-not (Test-Path (Join-Path $gmpRoot 'include\gmp.h'))) { throw "no gmp.h under $gmpRoot" }
 
 if (-not $VcVars) {
@@ -81,7 +81,7 @@ if (-not (Test-Path $exePath) -or $linkErrors.Count -gt 0) {
 # gmp-10.dll must sit next to the exe.
 Copy-Item (Join-Path $gmpRoot 'bin\gmp-10.dll') $outDir -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path (Join-Path $outDir 'gmp-10.dll'))) {
-    $dll = Get-ChildItem (Join-Path $repoRoot 'third_party\gmp-zen3') -Recurse -Filter 'gmp-10.dll' |
+    $dll = Get-ChildItem (Join-Path $repoRoot 'third_party\gmp-fat') -Recurse -Filter 'gmp-10.dll' |
         Select-Object -First 1
     if ($dll) { Copy-Item $dll.FullName $outDir -Force }
 }

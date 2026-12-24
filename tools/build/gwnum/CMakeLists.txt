@@ -38,7 +38,7 @@ target_link_libraries(ecm_gwnum PRIVATE "${ECM_GWNUM_ROOT}/gwnum64.lib" advapi32
 option(ECM_GW_STAGE2 "Include the Edwards Stage2 polynomial engine" OFF)
 if(ECM_GW_STAGE2)
     set(_cpu "${ECM_ROOT}/src/cpu/stage2")
-    set(ECM_GW_GMP_ROOT "${ECM_ROOT}/third_party/gmp-zen3/dist"
+    set(ECM_GW_GMP_ROOT "${ECM_ROOT}/third_party/gmp-fat/dist"
         CACHE PATH "GMP installation for the Stage2 plugin")
     target_sources(ecm_gwnum PRIVATE "${_cpu}/gwpoly.cpp" "${_cpu}/gwpoly_plugin.cpp")
     target_include_directories(ecm_gwnum PRIVATE "${ECM_GW_GMP_ROOT}/include")

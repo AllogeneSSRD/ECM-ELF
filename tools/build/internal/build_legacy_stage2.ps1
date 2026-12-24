@@ -44,7 +44,7 @@ $repo = Split-Path -Parent (Split-Path -Parent $buildRootScriptDir)
 Set-Location $repo
 $buildTimer = [Diagnostics.Stopwatch]::StartNew()
 . (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
-$gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp -Release:($BuildRole -eq 'release')
+$gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp
 $Gmp = $gmpDependency.Root
 . (Join-Path $PSScriptRoot 'cuda_toolchain.ps1')
 $cuda = Resolve-EcmCudaToolkit -Archs $Arch -CudaRoot $CudaRoot

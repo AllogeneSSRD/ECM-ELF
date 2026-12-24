@@ -209,8 +209,8 @@ Check "emitters reference the same save name as the ECMSTAGE2= output" `
       ([bool]((First $ps1) -match 'm5153_[^ ]+\.save')) (First $ps1)
 
 Write-Host "=== 13. cross-implementation acceptance: our C++ parser must accept the output ==="
-$gmpInc = Join-Path $repo 'third_party\gmp-zen3\dist\include'
-$gmpLib = Join-Path $repo 'third_party\gmp-zen3\dist\lib\gmp.lib'
+$gmpInc = Join-Path $repo 'third_party\gmp-fat\dist\include'
+$gmpLib = Join-Path $repo 'third_party\gmp-fat\dist\lib\gmp.lib'
 $vsCandidates = @(
     'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat',
     'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat'
@@ -259,7 +259,7 @@ if ($vs -and (Test-Path $gmpInc) -and (Test-Path $gmpLib)) {
     $bo = cmd /c $build 2>&1 | Out-String
     if (Test-Path $exe) {
         # gmp-10.dll must be reachable at run time (the harness is not in the build dir).
-        $gmpBin = Join-Path $repo 'third_party\gmp-zen3\dist\bin'
+        $gmpBin = Join-Path $repo 'third_party\gmp-fat\dist\bin'
         $oldPath = $env:PATH
         $env:PATH = "$gmpBin;$env:PATH"
         $ro = cmd /c "`"$exe`" `"$ecmLines`" `"$s2Lines`"" 2>&1 | Out-String
@@ -273,7 +273,7 @@ if ($vs -and (Test-Path $gmpInc) -and (Test-Path $gmpLib)) {
             Select-Object -First 2) -join ' / '))
     }
 } else {
-    Skip "C++ cross-parser acceptance" "MSVC (vcvars64.bat) or third_party/gmp-zen3 not available"
+    Skip "C++ cross-parser acceptance" "MSVC (vcvars64.bat) or third_party/gmp-fat not available"
 }
 
 Write-Host ""

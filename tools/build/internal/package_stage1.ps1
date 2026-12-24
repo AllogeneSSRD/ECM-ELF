@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 . (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
-$gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp -Release
+$gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp
 $Gmp = $gmpDependency.Root
 . (Join-Path $PSScriptRoot 'release_payload.ps1')
 . (Join-Path $PSScriptRoot 'diagnostics_payload.ps1')
@@ -47,7 +47,7 @@ foreach ($arch in $Archs.Split(',')) {
     Copy-Item -LiteralPath (Join-Path $repo 'config/ecm.gpu.default') -Destination (Join-Path $package 'ecm.toml.example') -Force
     $references = @(Copy-EcmReleaseConfigReferences $repo $package)
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $package -Force
-    Copy-Item -LiteralPath $gmpDependency.Copyright -Destination (Join-Path $package 'GMP-COPYRIGHT.txt') -Force
+    Write-EcmGmpNotice $gmpDependency.Root $package
     $queue = Join-Path $package 'worktodo.txt'
     if (-not (Test-Path -LiteralPath $queue)) {
         [IO.File]::WriteAllText($queue, '# Add Stage1 ECM worktodo assignments here.' + [Environment]::NewLine, (New-Object Text.UTF8Encoding $false))

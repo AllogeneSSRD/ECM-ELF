@@ -6,7 +6,7 @@
     Uses ordinary CXX, the existing /MD optimized local policy, and native
     dependency tracking. Does not enable CUDA, GUI, tools or CPU Stage2.
     No release packaging is performed. The complete release orchestrator uses
-    BuildRole=release for a separate portable worker with generic vcpkg GMP.
+    BuildRole=release for a separate portable worker with Windows x64 Fat GMP.
     Local builds default to build_local/opencl/<profile>. BuildDir, when supplied,
     is a final leaf. Use PortableResources to find kernels beside the executable.
 #>
@@ -19,9 +19,12 @@ $repo=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 . (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
 . (Join-Path $PSScriptRoot 'cuda_build_profile.ps1')
 Write-Host "== OpenCL ${BuildRole}: resolve dependencies and host compiler =="
-$gmpDependency=Resolve-EcmGmp $repo $Gmp -Release:($BuildRole -eq 'release')
+$gmpDependency=Resolve-EcmGmp $repo $Gmp
 $Gmp=$gmpDependency.Root
-if(-not $OpenSslRoot){$OpenSslRoot=if($BuildRole -eq 'release'){$Gmp}else{'D:/code/vcpkg/installed/x64-windows'}}
+if (-not $OpenSslRoot) {
+    . (Join-Path $PSScriptRoot 'local_backend.ps1')
+    $OpenSslRoot = Get-EcmOpenSslRoot $repo
+}
 if(-not $OpenClRoot){
     $candidates=@($env:CUDA_PATH,$OpenSslRoot)
     $candidates+=@(Get-ChildItem 'C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)

@@ -8,9 +8,9 @@ GUI v2 独立 BAT、`internal/build_gui_v2.ps1` 包装和测试构建共用 `too
 
 旧 NMake 构建目录首次切换到 UTF-8 输出时，入口让 CMake 重新探测 MSVC，并重建已有依赖列表为空的对象。业务与 GUI 配置生成头文件及公共版本头另有显式依赖。构建入口在产出后执行不打开窗口的 `--version`，核对公共版本并将横幅和版本写入构建清单。
 
-完整 CUDA 发布由 `tools/build/build_release.ps1/.bat` 构建，使用独立 `gui-v2-release` 目录、统一 vcpkg 通用 GMP，并只启用基础 Classic ELY 注册项和资源。两个 CUDA 包各自包含完整 GUI v2、群阶/诊断助手和相邻计算 worker。发布不会直接拾取已有 local GUI 候选；入口核对 GMP头/库/DLL、源码和程序身份。下面的独立 local/GUI-only 入口保留完整皮肤候选及其本地依赖条件，完整发布的目录、工具链和载荷以[构建与发布](BUILD.md)为准。
+完整 CUDA 发布由 `tools/build/build_release.ps1/.bat` 构建，使用独立 GUI 对象目录、统一 Windows x64 Fat GMP，并只启用基础 Classic ELY 注册项和资源。两个 CUDA 包各自包含完整 GUI v2、群阶/诊断助手和相邻计算 worker。发布不会直接拾取已有 local GUI 候选；入口核对 GMP头/库/DLL、源码和程序身份。下面的独立 local/GUI-only 入口保留完整皮肤候选及其本地依赖条件，完整发布的目录、工具链和载荷以[构建与发布](BUILD.md)为准。
 
-运行 `tools\build\build_gui_v2_local.bat`，在 `build_local/gui-v2/bin/` 生成 GUI v2、统一计算宿主和相邻运行库。准备本地PARI依赖时，运行 `python tools/build/internal/prepare_gui_v2_pari.py --installed <PARI-2.17.3安装目录> --archive <原始源码tar.gz>`，脚本验证固定源码摘要、复制Win64库/已配置头文件/SEA数据并记录身份；默认位置 `third_party/pari-2.17.3` 由Git忽略。测试入口 `tools/build/internal/build_gui_v2.ps1 -BuildDir <独立目录> -TestHelpers`；测试夹具不进入默认交付目标。根开关 `ECM_BUILD_GUI_V2` 默认 OFF，与旧 GUI 独立。需要 MSVC/CMake、GMP 及仓库固定源码，构建无需开发 Vulkan SDK、CUDA 或浏览器运行时。本地数学运行时默认复用 `third_party/gmp-zen3/dist`；本机候选的 Zen3/BMI2 DLL 不能据此声明适用于所有 x64 CPU，依赖和源码交付见 [说明](../../src/gui/v2/GROUP_ORDER_DEPENDENCY.md)。
+运行 `tools\build\build_gui_v2_local.bat`，在 `build_local/gui-v2/bin/` 生成 GUI v2、统一计算宿主和相邻运行库。准备本地PARI依赖时，运行 `python tools/build/internal/prepare_gui_v2_pari.py --installed <PARI-2.17.3安装目录> --archive <原始源码tar.gz>`，脚本验证固定源码摘要、复制Win64库/已配置头文件/SEA数据并记录身份；默认位置 `third_party/pari-2.17.3` 由Git忽略。测试入口 `tools/build/internal/build_gui_v2.ps1 -BuildDir <独立目录> -TestHelpers`；测试夹具不进入默认交付目标。根开关 `ECM_BUILD_GUI_V2` 默认 OFF，与旧 GUI 独立。需要 MSVC/CMake、GMP 及仓库固定源码，构建无需开发 Vulkan SDK、CUDA 或浏览器运行时。本地和发布包共用 `third_party/gmp-fat/dist`，依赖和源码交付见 [说明](../../src/gui/v2/GROUP_ORDER_DEPENDENCY.md)。
 
 运行要求Windows 10 1903+ / Windows 11 x64、匹配的Microsoft Visual C++ x64 runtime和DX11驱动；硬件不支持时尝试系统WARP。默认启动不初始化Vulkan、不加载Vulkan loader，也不需要Vulkan SDK。构建仍携带可选后端的固定头文件与Volk。
 
@@ -465,7 +465,7 @@ ELY行为专项可运行`test/build/native/build_pet_behavior.ps1 -Build <新的
 
 ## 独立候选包
 
-先用独立构建入口生成程序，再运行 `tools/build/package_gui_v2.ps1 -BuildDir <GUI v2 对象缓存叶目录> -Output <新的目录>`；可用 `-Python` 指定解释器。包包含GUI、群阶分析助手及匹配GMP DLL、本地PARI库和SEA数据、宠物资产、配置和使用说明、许可、逐文件SHA256、构建源目录快照及ZIP校验，不覆盖旧版。源码包包含助手所用的本地GMP源码、构建配置及安装文件，也包含原始PARI源码归档、配置头文件和SEA数据；DLL可替换；本机Zen3/BMI2依赖的跨CPU兼容性尚未验证。不包含计算worker、外部gp.exe、系统字体、Vulkan loader、开发层或Microsoft runtime；更新worker另行安装，1024-bit专用验收worker不能作为完整发布替代。
+先用独立构建入口生成程序，再运行 `tools/build/package_gui_v2.ps1 -BuildDir <GUI v2 对象缓存叶目录> -Output <新的目录>`；可用 `-Python` 指定解释器。包包含GUI、群阶分析助手及匹配GMP DLL、本地PARI库和SEA数据、宠物资产、配置和使用说明、许可、逐文件SHA256、构建源目录快照及ZIP校验，不覆盖旧版。源码包包含助手所用的GMP 原始归档、构建配方与身份清单，也包含原始PARI源码归档、配置头文件和SEA数据；DLL 可替换，CPU 分派和验证范围见 [GMP 与打包](BUILD.md#gmp-与打包)。不包含计算worker、外部gp.exe、系统字体、Vulkan loader、开发层或Microsoft runtime；更新worker另行安装，1024-bit专用验收worker不能作为完整发布替代。
 
 v2 自带 UTF-8 进程 manifest，使复用的窄字符文件接口在支持的 Windows 版本上处理中文路径；不改变系统代码页或旧 GUI。依据：[Microsoft 进程 UTF-8 文档](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)。计算 worker 的非 ASCII 路径兼容性须按其自身构建单独确认。
 

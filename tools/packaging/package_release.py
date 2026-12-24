@@ -93,7 +93,8 @@ def write_release_sources(output, gmp_sources, additional_sources=()):
             rel = f'docs/{filename}'
             archive.write(ROOT / rel, rel)
         for path, rel in gmp_sources:
-            archive.write(path, rel)
+            if rel not in archive.NameToInfo:
+                archive.write(path, rel)
         for path in additional_sources:
             archive.write(path, path.relative_to(ROOT).as_posix())
         for path in libecm_files:
@@ -330,7 +331,7 @@ def gui_identity(gui,gmp):
         if sha(gui/name)!=identity[key]:raise ValueError(f'GUI component changed: {name}')
     for name in GUI_TLS_FILES:
         if sha(gui/name)!=identity['worker_tls_files_sha256'][name]:raise ValueError(f'GUI TLS payload changed: {name}')
-    if sha(gui/'gmp-10.dll')!=sha(gmp/'bin/gmp-10.dll'):raise ValueError('GUI runtime DLL differs from vcpkg')
+    if sha(gui/'gmp-10.dll')!=sha(gmp/'bin/gmp-10.dll'):raise ValueError('GUI runtime DLL differs from Fat GMP')
     cache=(gui/'CMakeCache.txt').read_text(encoding='utf-8-sig')
     for key,path in [('ECM_GROUP_ORDER_GMP_INCLUDE',gmp/'include'),('ECM_GROUP_ORDER_GMP_LIBRARY',gmp/'lib/gmp.lib')]:
         match=re.search(r'^'+key+r':[^=]+=(.+)$',cache,re.M)
@@ -381,7 +382,7 @@ def main(plan):
                 if layout not in ('grouped','isolated') or manifest.get('kernel_layout')!=layout or bool(manifest.get('module_directory'))!=(layout=='isolated'):
                     raise ValueError('Stage2 kernel layout differs from release plan')
             verify_inputs(manifest['source_hashes'])
-            if sha(leaf/'gmp-10.dll')!=sha(gmp/'bin/gmp-10.dll'):raise ValueError(f'{stage} runtime differs from vcpkg')
+            if sha(leaf/'gmp-10.dll')!=sha(gmp/'bin/gmp-10.dll'):raise ValueError(f'{stage} runtime differs from Fat GMP')
             binary=Path(record['exe']);expected=manifest.get('executable_sha256',manifest.get('sha256'))
             if sha(binary).lower()!=expected.lower():raise ValueError(f'Worker changed: {binary}')
             banner=subprocess.check_output([str(binary),'--version'],stderr=subprocess.STDOUT).decode(errors='replace')

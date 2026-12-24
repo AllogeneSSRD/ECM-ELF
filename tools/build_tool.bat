@@ -45,13 +45,13 @@ if not exist "%ROOT%\build_vs18\tools" mkdir "%ROOT%\build_vs18\tools"
 cl /nologo /O2 /utf-8 /arch:AVX512 /EHsc %DEFS% ^
    /I "%ROOT%\include" /I "%ROOT%\src" /I "%ROOT%\src\core" /I "%ROOT%\src\cpu" ^
    /I "%ROOT%\tools\diag" /I "%ROOT%\tools\bench" ^
-   /I "%ROOT%\third_party\gmp-zen3\dist\include" ^
+   /I "%ROOT%\third_party\gmp-fat\dist\include" ^
    "%ROOT%\%TOOL%" %2 %3 %4 %5 %6 %7 %8 %9 ^
    /Fe:"%ROOT%\build_vs18\tools\%NAME%.exe" ^
-   /link /LIBPATH:"%ROOT%\third_party\gmp-zen3\dist\lib" gmp.lib
+   /link /LIBPATH:"%ROOT%\third_party\gmp-fat\dist\lib" gmp.lib
 set RC=%errorlevel%
 if %RC%==0 echo built build_vs18\tools\%NAME%.exe
 rem keep the GMP runtime next to the tool so it runs without PATH tweaks
-if exist "%ROOT%\third_party\gmp-zen3\dist\bin\gmp-10.dll" copy /y "%ROOT%\third_party\gmp-zen3\dist\bin\gmp-10.dll" "%ROOT%\build_vs18\tools\" >nul
+if exist "%ROOT%\third_party\gmp-fat\dist\bin\gmp-10.dll" copy /y "%ROOT%\third_party\gmp-fat\dist\bin\gmp-10.dll" "%ROOT%\build_vs18\tools\" >nul
 popd
 exit /b %RC%

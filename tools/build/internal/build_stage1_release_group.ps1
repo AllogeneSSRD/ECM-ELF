@@ -44,13 +44,16 @@ if (@($archList | Select-Object -Unique).Count -ne $archList.Count) {
 }
 if (-not [System.IO.Path]::IsPathRooted($OutDir)) { $OutDir = Join-Path $repo $OutDir }
 . (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
-$gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp -Release
+$gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp
 $Gmp = $gmpDependency.Root
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 if (-not [IO.Path]::IsPathRooted($Gmp)) { $Gmp = Join-Path $repo $Gmp }
 $Gmp = [IO.Path]::GetFullPath($Gmp)
 Write-Host "Release GMP: $Gmp (matching header/import library/runtime)"
-if (-not $OpenSslRoot) { $OpenSslRoot = "D:/code/vcpkg/installed/x64-windows" }
+if (-not $OpenSslRoot) {
+    . (Join-Path $PSScriptRoot 'local_backend.ps1')
+    $OpenSslRoot = Get-EcmOpenSslRoot $repo
+}
 . (Join-Path $PSScriptRoot 'stage1_release_sources.ps1')
 $sourceHashes = Get-Stage1ReleaseSources $repo -EnablePrac:$EnablePrac
 $toolkit = $cuda.VersionText

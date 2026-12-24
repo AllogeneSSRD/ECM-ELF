@@ -20,7 +20,7 @@ $targets = @{
         name = 'file_lock_delete_pending'
         sources = @('test/io/file_lock_delete_pending.cpp','src/io/files.cpp')
         standalone = $true
-        extra = ' /I third_party/gmp-zen3/dist/include'
+        extra = ' /I third_party/gmp-fat/dist/include'
     }
     resource_leases = @{
         name = 'resource_lease_probe'

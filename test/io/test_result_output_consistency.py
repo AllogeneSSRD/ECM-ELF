@@ -17,7 +17,7 @@ def crc_valid(row):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True)
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
-    gmp=ROOT/'third_party/gmp-zen3/dist';exe=out/'fixture.exe'
+    gmp=ROOT/'third_party/gmp-fat/dist';exe=out/'fixture.exe'
     script=out/'compile.cmd';vc=r'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat'
     script.write_text('@echo off\ncall "'+vc+'" >nul 2>&1\nif errorlevel 1 exit /b 1\n'
         'cl /nologo /std:c++17 /EHsc /O2 /utf-8 /I"'+str(ROOT/'src')+'" /I"'+str(ROOT/'include')+'" /I"'+str(gmp/'include')+'" "'+str(ROOT/'test/io/result_output_fixture.cpp')+

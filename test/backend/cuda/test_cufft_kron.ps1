@@ -43,7 +43,7 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScript
 if (-not $Exe) { $Exe = Join-Path $repoRoot 'build_cuda_cmake\cufft_kron_probe.exe' }
 if (-not (Test-Path $Exe)) { Write-Host "FAIL: cufft_kron_probe.exe not found (pass -Exe <path>)" -ForegroundColor Red; exit 2 }
 
-$gmpDll = Join-Path $repoRoot 'third_party\gmp-zen3\dist\bin\gmp-10.dll'
+$gmpDll = Join-Path $repoRoot 'third_party\gmp-fat\dist\bin\gmp-10.dll'
 $dir = Split-Path -Parent $Exe
 if ((Test-Path $gmpDll) -and -not (Test-Path (Join-Path $dir 'gmp-10.dll'))) { Copy-Item $gmpDll $dir -Force }
 

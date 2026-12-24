@@ -4,7 +4,7 @@ $root = $repo
 $scratch = Join-Path $PSScriptRoot "_run"
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 $exe  = Join-Path $root "build_vs18\Release\ecm.exe"
-$env:PATH = (Join-Path $root "third_party\gmp-zen3\dist\bin") + ";" + $env:PATH
+$env:PATH = (Join-Path $root "third_party\gmp-fat\dist\bin") + ";" + $env:PATH
 $N = "(2^3001-1)"
 
 function Run-One([string]$field, [string]$tmpdir, [int]$curves, [string]$B1, [string]$sigma) {

@@ -13,7 +13,7 @@
 param(
     [string]$GwNumRoot = '.refactor/p95v3106b01.source/gwnum',
     [string]$BuildDir = 'build_local/gwnum',
-    [string]$GmpRoot = 'third_party/gmp-zen3/dist',
+    [string]$GmpRoot = '',
     [switch]$Stage2
 )
 
@@ -22,7 +22,10 @@ $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 if (-not [IO.Path]::IsPathRooted($GwNumRoot)) { $GwNumRoot = Join-Path $repo $GwNumRoot }
 if (-not [IO.Path]::IsPathRooted($BuildDir)) { $BuildDir = Join-Path $repo $BuildDir }
-if (-not [IO.Path]::IsPathRooted($GmpRoot)) { $GmpRoot = Join-Path $repo $GmpRoot }
+if ($Stage2) {
+    . (Join-Path $PSScriptRoot 'internal/gmp_dependency.ps1')
+    $GmpRoot = (Resolve-EcmGmp $repo $GmpRoot).Root
+}
 $GwNumRoot = [IO.Path]::GetFullPath($GwNumRoot)
 $BuildDir = [IO.Path]::GetFullPath($BuildDir)
 

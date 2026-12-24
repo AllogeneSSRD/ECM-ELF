@@ -83,7 +83,7 @@ python -B test/run.py standard --bin build_local/bin
 | [`primenet.simulation`](primenet/test_primenet.py) | 用本机宿主和模拟响应验证工作分配、队列、离线状态、回执、重复提交、恢复和积压控制 | 离线模式仍尝试通信，恢复后重复领任务，未完成的曲线计作完成，提交归属冲突，积压保护不能正常解除 | 支持 |
 | [`architecture.cuda`](backend/cuda/test_cuda_boundaries.py) | 通过 CMake 生成模块清单，检查 Stage1 实例、主机分派、Stage2 依赖、设备头、使用方隔离和探针接口 | 模块漏注册或重复，主机代码包含设备私有实现，生产目标混入实验代码，探针绕开约定的模块接口 | 支持 |
 | [`build.directories`](build/test_build_directory.ps1) | 在独立 Git 仓库创建、复用和修复构建目录，检查忽略行为、源码保护及构建身份校验 | 编译产物出现在 Git 状态中，补写 `.gitignore` 破坏已有文件，脚本允许忽略源码根目录，仅凭忽略文件就接受错误的构建配置 | — |
-| [`build.local.reuse`](build/test_local_build_output.py) | 变更输入内容、成员、环境和组件，模拟构建途中变化、记录损坏、部署验证失败，检查五种 local 入口的精简配置、示例模板、示例队列隔离、升级保留、Ninja 查找和诊断输出 | 文件增删后错误复用，损坏产物被视为有效，校验未完成就替换安装文件，工作数据被覆盖，错误流中的中文诊断丢失 | 支持 |
+| [`build.local.reuse`](build/test_local_build_output.py) | 变更输入内容、成员、环境和组件，模拟构建途中变化、记录损坏、部署验证失败，检查空目录并行安装、路径越界拦截、五种 local 入口的精简配置、示例模板、示例队列隔离、升级保留、Ninja 查找和诊断输出 | 首次安装误报路径越界，文件增删后错误复用，损坏产物被视为有效，校验未完成就替换安装文件，工作数据被覆盖，错误流中的中文诊断丢失 | 支持 |
 | [`packaging.contracts`](packaging/) | 通过 unittest 发现 `test/packaging/test_*.py` 中的用例，使用测试输入验证构建约定、资源、包结构与生成顺序 | 遗漏 DLL、许可证或模块，`resource/` 与 `localization/` 放错位置，混用运行库，源码包误收私有测试输出 | 支持 |
 
 `application.cli` 运行 `--smoke` 的 9 组查询和隔离的 CPU 工作流。版本检查只看产品标识，不能据此证明运行的是刚编译的版本。`architecture.cuda` 无需 GPU，不能验证设备计算结果。`primenet.simulation` 不连接真实服务，HTTP 适配器要用[专用夹具](#primenet-离线验证)。
@@ -103,12 +103,12 @@ python -B test/run.py standard --bin build_local/bin
 
 #### 打包规则子项
 
-当前 `packaging.contracts` 的 33 个用例来自下列四组。目录中其他脚本即使文件名以 `test_` 开头，也可能需要显式传入产物并独立运行。
+当前 `packaging.contracts` 的 34 个用例来自下列四组。目录中其他脚本即使文件名以 `test_` 开头，也可能需要显式传入产物并独立运行。
 
 | 用例来源 | 检查内容与可发现的问题 |
 |---|---|
 | [OpenCL 载荷](packaging/test_opencl_release_payload.py)（4 项） | 核对冻结前后的源码、头文件、对象、资源和程序，发现输入在构建中变化、资源缺失或身份不一致 |
-| [构建契约](packaging/test_release_build_contracts.py)（7 项） | 检查模块生成、编译参数与失败传递、构建配置和源码归档边界，发现生成不稳定、编译失败被吞掉或私有数据进入源码包 |
+| [构建契约](packaging/test_release_build_contracts.py)（8 项） | 检查模块生成、编译参数与失败传递、构建配置和源码归档边界，核对 Fat GMP 头文件、导入库、运行库、源码和配方，发现生成不稳定、编译失败被吞掉或私有数据进入源码包 |
 | [包布局](packaging/test_release_package_layout.py)（16 项） | 核对模块清单、统一资源、共享依赖、档位和发布保护，发现重复模块、缺成员、错误的解包根目录或覆盖已有交付物 |
 | [打包前置步骤](packaging/test_release_prebuild.py)（6 项） | 验证生成顺序、跳过构建时的检查、自定义目录与日志，发现失败后继续打包、未改内容被重写或原始退出码丢失 |
 
@@ -116,7 +116,7 @@ python -B test/run.py standard --bin build_local/bin
 
 | 任务 | 具体检查 | 能发现的问题举例 | `--match` |
 |---|---|---|---|
-| [`packaging.bundle`](packaging/test_release_bundle.py) | 用 `--static-only` 对清单列出的每个包逐项检查目录、源码归档、必需成员、ZIP 及校验文件 | 初始配置与所选硬件模板不同，示例任务混入工作队列，实际包缺成员或多出文件，目录与 ZIP 内容不同，归档根目录错误，摘要不符，统一包仍带旧工作程序 | — |
+| [`packaging.bundle`](packaging/test_release_bundle.py) | 用 `--static-only` 对清单列出的每个包逐项检查目录、源码归档、Fat GMP 对应源码与许可摘要、必需成员、ZIP 及校验文件 | 初始配置与所选硬件模板不同，示例任务混入工作队列，实际包缺成员或多出文件，目录与 ZIP 内容不同，归档根目录错误，摘要不符，统一包仍带旧工作程序 | — |
 
 调度器先检查清单版本、非空 `profiles` 和输入路径，再交给脚本核对文件。`packaging.contracts` 通过而此项失败时，先核对实际交付物和清单是否来自同一次构建。若清单只列出一种构建配置，本项不会证明其他配置已通过。详见[发布包验证](#发布包验证)。
 

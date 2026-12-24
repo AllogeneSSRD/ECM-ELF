@@ -15,6 +15,10 @@ Ubuntu WSL 2 入口为 `build_stage1_wsl_local.sh` 和 `build_stage2_wsl_local.s
 - `build_cpu_local.bat`、`build_opencl_local.bat`、`build_cuda_local.bat`、`build_gui_v2_local.bat` 各自生成 `build_local/<组件>/bin/`。每个包都含 CPU 两阶段宿主和 GWNUM，并按入口加入对应模块或 GUI。
 - BAT 共用 `build_local.ps1`。对象按工具链和编译参数保存在 `build_local/<组件>/objects/<profile>/`，完整构建和子入口复用同一缓存。`-Jobs` 默认 8，`-VerifyJobs` 默认 8，`-OutputInterval` 默认每 10 个检查文件。部署前后核对载荷，保留已有配置和队列。 [本地构建用法](../../docs/usage/BUILD.md#构建入口)
 
+## Windows x64 Fat GMP
+
+Local 和 Release 共用 `third_party/gmp-fat/dist`。默认前缀缺失时自动构建。首次准备、显式重建和发布材料见 [GMP 与打包](../../docs/usage/BUILD.md#gmp-与打包)。单独校验可运行 `python -B tools/build/gmp/build.py --verify`。
+
 ## 独立开发与发布
 
 开发入口为 `build_stage1_dev.ps1/.bat` 与 `build_stage2_dev.ps1/.bat`，使用 `build_cuda_dev/`。独立 worker 编译实现位于 `internal/build_legacy_*.ps1`，供开发和专项诊断使用。Windows 发布复用本机构建的统一宿主及 DLL 目标，默认缓存位于 `build_dev/unified-release/`。

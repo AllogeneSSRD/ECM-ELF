@@ -24,6 +24,48 @@ class Contracts(unittest.TestCase):
         self.temporary=tempfile.TemporaryDirectory(dir=root);self.out=Path(self.temporary.name)
     def tearDown(self):self.temporary.cleanup()
 
+    def test_fat_gmp_identity_and_payload(self):
+        import hashlib
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT/'tools/packaging'))
+        self.addCleanup(sys.path.pop, 0)
+        from gmp_payload import distribution
+        from gmp import build
+
+        prefix = self.out / 'test prefix'
+        share = prefix / 'share/gmp'
+        share.mkdir(parents=True)
+        for name in build.PRODUCTS:
+            path = prefix / name
+            path.parent.mkdir()
+            path.write_bytes(name.encode())
+        for name in (*build.NOTICES, build.ARCHIVE):
+            (share / name).write_bytes(name.encode())
+        manifest = prefix / build.MANIFEST
+        with self.assertRaises(FileNotFoundError):
+            distribution(prefix)
+        checksum = hashlib.sha512((share/build.ARCHIVE).read_bytes()).hexdigest()
+        with patch.object(build, 'SHA512', checksum):
+            manifest.write_text(json.dumps(build.identity(prefix)), encoding='utf-8')
+            files, licenses = distribution(prefix)
+            self.assertEqual({name for _,name in files}, {
+                'third_party/gmp/' + build.ARCHIVE, 'build-dependencies/gmp/fat.json',
+                *('tools/build/gmp/' + name for name in build.RECIPE)})
+            self.assertTrue(all(p.is_file() for p,_ in licenses))
+            for target in [*(prefix / name for name in build.PRODUCTS),
+                           share / build.ARCHIVE, share / 'COPYING.LESSERv3', manifest]:
+                with self.subTest(file=target.name):
+                    original = target.read_bytes()
+                    target.write_bytes(original + b'changed')
+                    with self.assertRaises(ValueError):
+                        distribution(prefix)
+                    target.write_bytes(original)
+            with patch.object(build, 'HERE', self.out):
+                with self.assertRaises(FileNotFoundError):
+                    distribution(prefix)
+        with self.assertRaisesRegex(ValueError, 'archive'):
+            distribution(prefix)
+
     def test_definition_template_boundary(self):
         generator=module('generate_cuda_modules')
         text='template<int N>\nvoid first() {}\n\nvoid second() {}\n'

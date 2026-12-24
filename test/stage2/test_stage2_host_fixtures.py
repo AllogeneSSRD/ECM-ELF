@@ -27,7 +27,7 @@ FIXTURES = {
 
 def compile_fixture(args, source, out):
     uses_gmp = args.fixture not in ('probability', 'tune-format')
-    gmp = ROOT / 'third_party/gmp-zen3/dist'
+    gmp = ROOT / 'third_party/gmp-fat/dist'
     target = 'probability' if args.fixture == 'probability' else 'fixture'
     exe = out / (target + '.exe')
     obj = out / (target + '.obj')

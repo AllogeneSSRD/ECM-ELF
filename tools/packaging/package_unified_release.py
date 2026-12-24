@@ -191,7 +191,8 @@ def verify_and_package(plan, input_hash):
         assert_outputs_available(final)
     shared, expected = shared_payload(plan) if plan['components'] else ({}, {})
     gwnum_link_inputs = {path.name: sha(path) for path in GWNUM_LIBS} if shared else {}
-    manifest = dict(schema=5, resource_layout=LAYOUT, layout='backend-dll-v1', version=ver, profiles={}, gmp_sha256=sha(gmp/'bin/gmp-10.dll'))
+    manifest = dict(schema=5, resource_layout=LAYOUT, layout='backend-dll-v1', version=ver, profiles={}, gmp_sha256=sha(gmp/'bin/gmp-10.dll'),
+                    gmp_identity_sha256=sha(gmp/'share/gmp/fat.json'))
     with tempfile.TemporaryDirectory(prefix='unified-release-', dir=records) as scratch:
         staging = Path(scratch)
         (staging / '.gitignore').write_text('*\n', encoding='ascii')

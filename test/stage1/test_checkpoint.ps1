@@ -25,7 +25,7 @@ $ref   = Join-Path $run "ref"
 Remove-Item $run -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $saves, $ref | Out-Null
 
-$env:PATH = "$repo\third_party\gmp-zen3\dist\bin;$env:PATH"
+$env:PATH = "$repo\third_party\gmp-fat\dist\bin;$env:PATH"
 $N = "(2^3001-1)"
 
 function Write-Worktodo {

@@ -67,7 +67,7 @@ if (-not (Test-Path $Exe)) {
     Write-Host "passed: 0   failed: 0"
     exit 0
 }
-$gmpDll = Join-Path $repoRoot 'third_party\gmp-zen3\dist\bin\gmp-10.dll'
+$gmpDll = Join-Path $repoRoot 'third_party\gmp-fat\dist\bin\gmp-10.dll'
 $dir = Split-Path -Parent $Exe
 if ((Test-Path $gmpDll) -and -not (Test-Path (Join-Path $dir 'gmp-10.dll'))) { Copy-Item $gmpDll $dir -Force }
 

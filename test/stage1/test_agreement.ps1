@@ -30,7 +30,7 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)      # test -> repo
 if (-not $Exe) { $Exe = Join-Path $repo "build_vs18\Release\ecm.exe" }
 if (-not (Test-Path $Exe)) { Write-Host "FAIL: ecm.exe not found: $Exe"; exit 2 }
-$env:PATH = "$repo\third_party\gmp-zen3\dist\bin;$env:PATH"
+$env:PATH = "$repo\third_party\gmp-fat\dist\bin;$env:PATH"
 
 $work = Join-Path (Join-Path $PSScriptRoot '../../data/experiments/tests/legacy') "_agree_run"
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue

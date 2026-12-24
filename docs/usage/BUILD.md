@@ -153,7 +153,7 @@ bash tools/build/build_release_linux.sh --backends all --arch 89 --ptx-arch 89
 
 ## 默认策略
 
-GUI v2 使用独立入口`tools/build/build_gui_v2.bat`，默认生成`build_local/gui-v2`。常规目标包含群阶分析助手及匹配的GMP DLL，无需CUDA；本机候选继续使用本地Zen3/BMI2依赖，未声明通用x64发布资格。`tools/build/package_gui_v2.ps1`是独立GUI候选打包入口，会附带对应GMP源码/许可；与下文计算worker的release策略分开，详见[GUI v2](GUI_V2.md#构建与启动)。
+GUI v2 使用独立入口`tools/build/build_gui_v2.bat`，默认生成`build_local/gui-v2`。常规目标包含群阶分析助手及匹配的GMP DLL，无需CUDA；依赖准备方式见 [GMP 与打包](#gmp-与打包)。`tools/build/package_gui_v2.ps1`是独立GUI候选打包入口，会附带对应GMP源码/许可；与下文计算worker的release策略分开，详见[GUI v2](GUI_V2.md#构建与启动)。
 
 Worker HTTPS 服务链接 vcpkg 的 x64-windows OpenSSL 3。通过 `-OpenSslRoot` 指定安装前缀，本机构建默认使用 `D:/code/vcpkg/installed/x64-windows`。输出和独立 GUI 包带有两个 OpenSSL DLL 及许可。完整发布包的 GUI 和 OpenCL 组件共用同一套 OpenSSL 运行库，打包时核对摘要。各工作流的证书和私钥由部署者配置。 [Worker 网页服务](GUI_V2.md#worker-网页服务)
 
@@ -291,15 +291,51 @@ Windows 本机入口自动构建带两阶段接口的 `gwnum.dll`，并放在统
 
 ## GMP 与打包
 
-本机/开发默认使用本地 Zen3 GMP；发布默认使用 vcpkg 通用 x64 GMP，缺失时明确报错，不自动回退到 Zen3。自定义 `-Gmp <prefix>` 必须提供匹配的头文件、导入库、DLL 和许可证。Zen3 库使用 BMI2/ADX 等指令，其 CPU 兼容范围由实际构建决定。
+Windows x64 的 Local、Release、GUI、诊断程序和 GWNUM 共用 `third_party/gmp-fat/dist`。使用 GMP 6.3.0、MSVC `/O2 /MD`、Clang 汇编和 GMP Fat 运行时分派。默认构建只准备一次 SDK。Linux 和 Android 继续使用原平台的依赖方式。
 
-完整包的载荷见上节。GMP 发布依赖要求可验证的 vcpkg `share/gmp/vcpkg.spdx.json`、匹配的头文件/导入库/DLL、配方与上游源码；缺少对应材料会在构建前失败。Zen3 不作为发布回退。ZIP 从干净暂存目录生成，不收录 save、日志和运行数据。
+### 准备 Fat GMP
 
-对应源码快照从当前Git检出根枚举源码，包含未提交的新源码，排除被忽略的测试输出；固定第三方源码和许可另按明确目录纳入。解压源码重建完整包时，先在解压根执行`git init`，并准备上述工具链、vcpkg GMP和PARI材料；打包拒绝借用解压目录父层的另一个仓库。
+首次构建需要 Python 3.12+、Git、Visual Studio 的 x64 C++ 工具和 LLVM、MSYS2 的 Bash、Make、M4、Autoconf 2.71、Automake 1.16 与 Libtool。构建使用本地归档，默认不联网。
+
+1. 准备 [GMP 6.3.0 原始归档](https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz)。构建器按顺序检查源码包中的 `third_party/gmp/gmp-6.3.0.tar.xz`、已安装前缀保存的归档和 vcpkg 的 `downloads`。脚本在解压前检查固定 SHA-512。
+2. 可通过 `VCPKG_ROOT`、`VCPKG_INSTALLATION_ROOT` 或与仓库同级的 `vcpkg` 目录提供下载缓存。支持从 `downloads/tools/msys2` 发现工具，也可设置 `MSYS_ROOT`。OpenSSL 单独解析，必要时传入 `-OpenSslRoot`。
+3. 默认前缀不存在时，正常 Local 和 Release 构建会准备 SDK。首次从根 CMake 独立构建时，先在 x64 Native Tools 终端运行下列第一条命令。
+
+```powershell
+python -B tools/build/gmp/build.py
+python -B tools/build/gmp/build.py --verify
+python -B tools/build/gmp/build.py --rebuild --archive D:/deps/gmp-6.3.0.tar.xz --msys D:/msys64
+```
+
+第三条用于显式重建，请替换示例路径。构建在新的私有目录完成，成功后切换前缀，旧 SDK 留在该工作目录的 `previous` 中。切勿在其他构建正在使用 SDK 时重建。发布的 `-SkipBuild` 模式只检查已有依赖。
+
+### 使用与分发
+
+- `share/gmp/fat.json` 记录源码、构建配方、许可证、`include/gmp.h`、`lib/gmp.lib` 和 `bin/gmp-10.dll` 的摘要。输入缺失、文件混用或配方变化时停止构建。Release 的 `-Gmp` 可指向按同一配方准备的完整前缀。直接运行 CMake 时，`-DECM_WINDOWS_GMP_ROOT` 可显式指定单独的三件套前缀。
+- 运行时根据 CPUID 和特性位选择库内实现。Haswell 级处理器可在有 BMI2、无 ADX 时使用相应路径。Zen 5 复用库内已有的 Zen 3 实现。特性屏蔽时进行保守回退。应用配置中的 ISA 开关不控制 GMP 内部的选择。无 ADX 的检查使用 Intel SDE，尚无该类物理机的测量。
+- 源码包包含原始归档、`tools/build/gmp/` 下的构建器、补丁、汇编导出表和许可材料，以及 `build-dependencies/gmp/fat.json`。Windows 构建适配包含来自 Microsoft vcpkg GMP 端口的修改，许可见 `VCPKG-LICENSE.txt`。运行包使用独立可替换的 DLL。ZIP 从干净暂存目录生成，不收录用户队列内容、日志和运行数据。
+- 完整包的源码快照来自当前 Git 检出根，包含未提交的新源码，排除忽略的测试输出。解压后在源码根执行 `git init`，并准备工具链、OpenSSL 和 PARI 材料。打包拒绝借用父层仓库。用 `tools/build/build_local.ps1 -BuildRoot build_local_check` 可独立验证本机构建，默认输出保持在 `build_local`。
 
 发布统一输出到 `release/ecm-elf-<版本>-cu<CUDA版本>/`；分阶段入口只生成构建组件记录。`components/package-manifest.json` 保存本次所选包的目录名、ZIP 名、包内文件、EXE、ZIP及模块报告摘要；它只证明构建和静态镜像/载荷检查，不自动获得运行时资格。`test/packaging/test_release_bundle.py --release release --manifest <构建目录>/components/package-manifest.json --output <新证据目录>` 验证当前布局，也保留对已有 schema 1 冻结包的检查能力。
 
 打包首先通过真实生成器读取Stage2只读入口清单，接口检查在耗时的CUDA镜像提取之前完成；只读模式不生成隔离源码。后续输出当前profile、阶段及PTX模块检查进度，区分组件身份验证与cuobjdump镜像检查。
+
+### Local 验证范围
+
+在 Ryzen AI 9 HX 370 上，Fat GMP 的单线程整数乘法相对 vcpkg 通用版耗时降低 2.01%–8.42%。相对 Zen 3 专用版，六组中有五组稍慢，最大增幅 3.66%。这些数据只适用于下表的 `mpz_mul` 热循环。
+
+| 逻辑处理器 | 位数 | Fat GMP 用时（ns/次） | 相对 Zen 3 专用版 | 相对 vcpkg 通用版 | 相对 stock 试构建 |
+|---|---:|---:|---:|---:|---:|
+| 7 | 1,024 | 111.44 | +2.62% | −2.01% | −0.23% |
+| 7 | 8,192 | 3,429.36 | −0.19% | −7.66% | −1.50% |
+| 7 | 65,536 | 69,505.25 | +0.29% | −8.42% | −0.37% |
+| 15 | 1,024 | 177.81 | +2.26% | −4.91% | +2.28% |
+| 15 | 8,192 | 5,762.04 | +3.66% | −5.36% | +0.36% |
+| 15 | 65,536 | 113,862.75 | +2.41% | −5.21% | +0.73% |
+
+使用 0.103.2 Local 的 DLL（SHA-256 前缀 `2c5c1640fbbe1afb`），同一探针分别绑定逻辑处理器 7 和 15，使用固定种子生成等长操作数。每组交替顺序测 16 轮，每轮预热后取 5 次样本的中位数，三档每次分别调用 120,000、6,000 和 200 次。表中用时取轮次中位数，百分比取同轮「新版耗时 ÷ 对照耗时 − 1」的中位数，负值表示更快。测试期间暂停 CPU 生产任务，GPU 负载保留，未锁频或记录功耗。小幅差异有波动，不能外推为整项任务收益。
+
+本机通过 384 个算术与转换用例、19 项上游测试和 2,560 个底层接口对照。19 组 CPU 模拟覆盖无 ADX、特性屏蔽和未知型号回退。未做无 ADX 实机测速。原始证据在 `data/experiments/tests/gmp-integration/`，其中 `quiet-local/` 保存样本和各版本摘要，`verified/`、`cpu/` 和 `build_fat_local-audit.json` 保存正确性、分派与导入检查。
 
 ## 复用构建
 

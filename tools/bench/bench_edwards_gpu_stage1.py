@@ -126,7 +126,7 @@ def main():
         for name in EDWARDS_STAGE1_TOOLS:
             archive.write(ROOT/name, name)
     tracked = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard', 'src', 'kernels', 'include', 'config', 'CMakeLists.txt', 'tools/build'], cwd=ROOT).decode().splitlines()
-    tracked += [str(path.relative_to(ROOT)).replace('\\', '/') for base in ['third_party/cgbn/include', 'third_party/gmp-zen3/dist/include'] for path in (ROOT/base).rglob('*') if path.is_file()]
+    tracked += [str(path.relative_to(ROOT)).replace('\\', '/') for base in ['third_party/cgbn/include', 'third_party/gmp-fat/dist/include'] for path in (ROOT/base).rglob('*') if path.is_file()]
     tracked = sorted(set(tracked))
     if a.source_archive:
         shutil.copy2(a.source_archive, out/'sources.zip')

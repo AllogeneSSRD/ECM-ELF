@@ -35,7 +35,7 @@ def snapshot(args):
         if path.is_file():
             paths.add(path)
         elif path.is_dir():
-            paths.update(child for child in path.rglob("*") if child.is_file())
+            paths.update(child for child in path.rglob("*") if child.is_file() and "__pycache__" not in child.parts)
         else:
             raise FileNotFoundError(path)
     if args.base_pet_only:

@@ -9,9 +9,9 @@ $vc=Resolve-EcmVcEnvironment $cuda
 $Build=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Build)
 . (Join-Path $PSScriptRoot '../../../tools/build/internal/build_directory.ps1')
 Initialize-EcmBuildDirectory $Build
-$command='"'+$vc.Compiler+'" /nologo /O2 /std:c++17 /EHsc /utf-8 /I include /I src /I third_party/gmp-zen3/dist/include test/stage1/edwards_save_ladder_check.cpp /Fo"'+$Build+'/check.obj" /Fe"'+$Build+'/edwards_save_ladder_check.exe" /link /LIBPATH:third_party/gmp-zen3/dist/lib gmp.lib'
+$command='"'+$vc.Compiler+'" /nologo /O2 /std:c++17 /EHsc /utf-8 /I include /I src /I third_party/gmp-fat/dist/include test/stage1/edwards_save_ladder_check.cpp /Fo"'+$Build+'/check.obj" /Fe"'+$Build+'/edwards_save_ladder_check.exe" /link /LIBPATH:third_party/gmp-fat/dist/lib gmp.lib'
 $file=Join-Path $Build 'build.cmd'
 [IO.File]::WriteAllText($file,"@echo off`r`n$($vc.Setup)`r`nif errorlevel 1 exit /b 1`r`n$command`r`n",[Text.UTF8Encoding]::new($false))
 & cmd.exe /d /c $file 2>&1 | Out-File (Join-Path $Build 'build.log') -Encoding utf8
 if($LASTEXITCODE -ne 0){Get-Content (Join-Path $Build 'build.log') -Tail 30;throw 'independent ladder build failed'}
-Copy-Item third_party/gmp-zen3/dist/bin/gmp-10.dll $Build -Force
+Copy-Item third_party/gmp-fat/dist/bin/gmp-10.dll $Build -Force

@@ -48,54 +48,22 @@ if(NOT ECM_STAGE1_DLL_PILOT OR ECM_BUILD_TESTS)
     find_package(OpenSSL REQUIRED)
 endif()
 
-# Desktop GMP (vcpkg x64-windows). Android uses ECM_ANDROID_GMP_ROOT in app/CMakeLists.txt.
-#
-# A locally rebuilt GMP with x86_64/zen3 (BMI2 + ADX) mpn kernels is preferred when
-# present: it is 1.17-1.26x faster on stage-1 for >=1000-bit operands (see
-# docs/architecture/STAGE1.md 搂10.2). Build it with third_party/build_gmp_zen3.sh
-# (requires BMI2/ADX: Intel Haswell 2013+, AMD Excavator/Zen+).
-# Override with -DECM_WINDOWS_GMP_ROOT=<prefix> to use a different GMP.
-set(ECM_WINDOWS_GMP_ROOT "" CACHE PATH
-    "Prefix with include/gmp.h and lib/gmp.lib (e.g. vcpkg installed/x64-windows)")
-if(WIN32 AND NOT ECM_WINDOWS_GMP_ROOT)
-    set(_ecm_gmp_zen3 "${CMAKE_CURRENT_SOURCE_DIR}/third_party/gmp-zen3/dist")
-    if(EXISTS "${_ecm_gmp_zen3}/include/gmp.h" AND EXISTS "${_ecm_gmp_zen3}/lib/gmp.lib")
-        set(ECM_WINDOWS_GMP_ROOT "${_ecm_gmp_zen3}")
-        message(STATUS "GMP: using local zen3/BMI2 build at ${_ecm_gmp_zen3}")
-    elseif(DEFINED ENV{VCPKG_ROOT})
-        set(ECM_WINDOWS_GMP_ROOT "$ENV{VCPKG_ROOT}/installed/x64-windows")
-    elseif(EXISTS "D:/code/vcpkg/installed/x64-windows/include/gmp.h")
-        set(ECM_WINDOWS_GMP_ROOT "D:/code/vcpkg/installed/x64-windows")
+# Pin header, import library and runtime together, including on cache reuse.
+if(WIN32)
+    set(ECM_WINDOWS_GMP_ROOT "" CACHE PATH "Windows x64 GMP prefix")
+    if(NOT ECM_WINDOWS_GMP_ROOT)
+        set(ECM_WINDOWS_GMP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/gmp-fat/dist")
     endif()
-endif()
-if(WIN32 AND ECM_WINDOWS_GMP_ROOT)
-    set(_ecm_gmp_include_hint "${ECM_WINDOWS_GMP_ROOT}/include")
-    set(_ecm_gmp_library_hint "${ECM_WINDOWS_GMP_ROOT}/lib")
-endif()
-find_path(GMP_INCLUDE_DIR NAMES gmp.h HINTS ${_ecm_gmp_include_hint})
-find_library(GMP_LIBRARY NAMES gmp libgmp HINTS ${_ecm_gmp_library_hint})
-# The vcpkg toolchain sets CMAKE_FIND_ROOT_PATH to its own installed/ triplet, so
-# HINTS outside that root are ignored and find_path/find_library would silently
-# return the vcpkg GMP even when ECM_WINDOWS_GMP_ROOT points elsewhere. Pin both
-# to the configured prefix explicitly (an explicit -DGMP_INCLUDE_DIR/-DGMP_LIBRARY
-# on the command line still wins for its own cache entry only if it is inside the
-# prefix; use ECM_WINDOWS_GMP_ROOT to switch GMP builds).
-if(WIN32 AND ECM_WINDOWS_GMP_ROOT)
-    if(EXISTS "${ECM_WINDOWS_GMP_ROOT}/include/gmp.h")
-        set(GMP_INCLUDE_DIR "${ECM_WINDOWS_GMP_ROOT}/include" CACHE PATH "GMP include directory" FORCE)
-    endif()
-    if(EXISTS "${ECM_WINDOWS_GMP_ROOT}/lib/gmp.lib")
-        set(GMP_LIBRARY "${ECM_WINDOWS_GMP_ROOT}/lib/gmp.lib" CACHE FILEPATH "GMP import library" FORCE)
-    endif()
-endif()
-if(NOT GMP_INCLUDE_DIR OR NOT GMP_LIBRARY)
-    if(WIN32)
-        set(_ecm_gmp_help "Install gmp:x64-windows with vcpkg or pass -DECM_WINDOWS_GMP_ROOT=<prefix>")
-    else()
-        set(_ecm_gmp_help "Install the system GMP development package or set GMP_INCLUDE_DIR and GMP_LIBRARY")
-    endif()
-    message(FATAL_ERROR
-        "GMP not found (include=${GMP_INCLUDE_DIR}, lib=${GMP_LIBRARY}). ${_ecm_gmp_help}")
+    foreach(_part IN ITEMS include/gmp.h lib/gmp.lib bin/gmp-10.dll)
+        if(NOT EXISTS "${ECM_WINDOWS_GMP_ROOT}/${_part}")
+            message(FATAL_ERROR "Missing ${ECM_WINDOWS_GMP_ROOT}/${_part}. Run python -B tools/build/gmp/build.py in x64 Native Tools or set ECM_WINDOWS_GMP_ROOT.")
+        endif()
+    endforeach()
+    set(GMP_INCLUDE_DIR "${ECM_WINDOWS_GMP_ROOT}/include" CACHE PATH "GMP headers" FORCE)
+    set(GMP_LIBRARY "${ECM_WINDOWS_GMP_ROOT}/lib/gmp.lib" CACHE FILEPATH "GMP import library" FORCE)
+else()
+    find_path(GMP_INCLUDE_DIR NAMES gmp.h REQUIRED)
+    find_library(GMP_LIBRARY NAMES gmp libgmp REQUIRED)
 endif()
 message(STATUS "GMP: include=${GMP_INCLUDE_DIR} lib=${GMP_LIBRARY}")
 
@@ -418,34 +386,14 @@ if(MSVC)
     target_compile_options(ecm PRIVATE /utf-8)
 endif()
 
-# Copy GMP runtime DLL next to the output binary. The configured GMP prefix
-# (ECM_WINDOWS_GMP_ROOT) wins over the vcpkg default so a custom GMP build --
-# e.g. the x86_64/zen3 (BMI2) rebuild under third_party/gmp-zen3 -- is picked up
-# automatically instead of the generic-kernel vcpkg DLL.
-foreach(_gmp_dll_cand "${ECM_WINDOWS_GMP_ROOT}/bin/gmp-10.dll"
-                      "${OPENSSL_ROOT_DIR}/bin/gmp-10.dll")
-    if(MSVC AND EXISTS "${_gmp_dll_cand}")
-        foreach(_consumer IN ITEMS ecm ecm_primenet_fixture)
-            add_custom_command(TARGET ${_consumer} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${_gmp_dll_cand}"
-                    "$<TARGET_FILE_DIR:${_consumer}>"
-                COMMENT "Copying GMP DLL (${_gmp_dll_cand}) to output dir")
-        endforeach()
-        break()
-    endif()
-endforeach()
-
-# Copy OpenSSL + GMP runtime DLLs from vcpkg to output dir
-if(MSVC AND EXISTS "${OPENSSL_ROOT_DIR}/bin")
-    set(_vcpkg_bin "${OPENSSL_ROOT_DIR}/bin")
-    # add_custom_command(TARGET ecm POST_BUILD
-    #     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    #         "${_vcpkg_bin}/libcrypto-3-x64.dll"
-    #         "${_vcpkg_bin}/libssl-3-x64.dll"
-    #         "$<TARGET_FILE_DIR:ecm>"
-    #     COMMENT "Copying OpenSSL DLLs to output dir")
+if(MSVC)
+    foreach(_consumer IN ITEMS ecm ecm_primenet_fixture)
+        add_custom_command(TARGET ${_consumer} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${ECM_WINDOWS_GMP_ROOT}/bin/gmp-10.dll" "$<TARGET_FILE_DIR:${_consumer}>")
+    endforeach()
 endif()
+
 #
 #  ecm_cuda native CUDA/CGBN backend (mirror of the OpenCL `ecm` executable)
 #

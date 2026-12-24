@@ -41,14 +41,9 @@ def inputs(root, components):
                  "docs/ECM_TOML_REFERENCE.en.md", "docs/ECM_TOML_REFERENCE.zh-CN.md"):
         yield root / name
     for name in ("src", "include", "config", "kernels", "tools/build/internal", "tools/build/gwnum",
-                 "tools/packaging", "tools/gen", "third_party/prpll", "third_party/gmp-zen3/dist",
-                 "third_party/gmp-zen3/src", ".refactor/gmp-ecm"):
+                 "tools/packaging", "tools/gen", "third_party/prpll", "tools/build/gmp", ".refactor/gmp-ecm"):
         yield from tree(root / name)
     yield from (root / "tools/build").glob("*.ps1")
-    for name in ("config.status", "config.h", "config.m4"):
-        file = root / "third_party/gmp-zen3/build" / name
-        if file.is_file():
-            yield file
     pari = root / "third_party/pari-2.17.3"
     yield pari / "provenance.json"
     for name in read_json(pari / "provenance.json")["sha256"]:
@@ -57,10 +52,15 @@ def inputs(root, components):
     yield from gw.glob("*.h")
     yield gw / "gwnum64.lib"
     yield gw / "polymult64.lib"
+    prefixes = set()
     for name, folder in components.items():
         profile = folder / "profile.json"
         yield profile
         fields = read_json(profile)["fields"]
+        prefix = Path(fields["gmp_root"])
+        if prefix not in prefixes:
+            prefixes.add(prefix)
+            yield from tree(prefix)
         yield Path(fields["vcvars"])
         tools = Path(fields["compiler"]).parent
         for binary in ("link.exe", "nmake.exe", "c1xx.dll", "c2.dll", "dumpbin.exe"):

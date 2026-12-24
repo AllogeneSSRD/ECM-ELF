@@ -7,8 +7,8 @@
 | 变量 | 读取入口与取值 | 未设置时 |
 | --- | --- | --- |
 | `CUDA_PATH_V<主版本>_<次版本>` | 通用 CUDA 工具链解析器读取对应版本的 Toolkit 根目录，例如 `CUDA_PATH_V13_3`、`CUDA_PATH_V12_6`、`CUDA_PATH_V11_8`。显式 CUDA 根目录参数优先。 | 在 `ProgramFiles/NVIDIA GPU Computing Toolkit/CUDA/v<版本>` 查找；通用解析器在调用者未指定版本时根据目标架构选 12.6 或 13.3，发布入口使用各自指定的版本。 |
-| `VCPKG_ROOT` | 设为 vcpkg 根目录，脚本和根 CMake 会在其下拼接 `installed/x64-windows`。发布构建优先使用显式 `-Gmp`。根 CMake 优先使用 `-DECM_WINDOWS_GMP_ROOT=...`，其次尝试本机 Zen3 GMP，再读取该变量。 | 发布脚本接着尝试 `VCPKG_INSTALLATION_ROOT` 和约定安装路径。本机构建脚本默认使用仓库内 `third_party/gmp-zen3/dist`。 |
-| `VCPKG_INSTALLATION_ROOT` | 发布脚本的第二个 vcpkg 根目录候选，路径规则与 `VCPKG_ROOT` 相同。 | 继续查找仓库相邻的 `vcpkg`、`D:/code/vcpkg` 和 `C:/code/vcpkg`。 |
+| `VCPKG_ROOT` / `VCPKG_INSTALLATION_ROOT` | 依次查找 GMP 原始归档及 MSYS2 工具缓存，同时独立查找 OpenSSL 的 `installed/x64-windows`。 | 也查找仓库相邻的 vcpkg。Local 和 Release 均使用 [Fat GMP](BUILD.md#gmp-与打包)。 |
+| `MSYS_ROOT` | 指向具备 Autoconf 2.71 和 Automake 1.16 的 MSYS2 根目录。 | 仅构建 GMP 时需要，显式 `--msys` 优先。 |
 | `CUDA_PATH` | OpenCL 构建可在该 SDK 根目录寻找 `include/CL/cl.h` 和 OpenCL 导入库。显式 `-OpenClRoot` 优先。 | 桌面 OpenCL 入口查找 OpenSSL 前缀和已安装 NVIDIA Toolkit；独立探针入口查找 vcpkg 前缀和已安装 NVIDIA Toolkit。 |
 | `OPENCL_ROOT` | 独立 OpenCL Stage2 构建脚本在 `-OpenClRoot` 省略时优先检查此 SDK 根目录；本机 OpenCL Stage2 包装器也调用此脚本。 | 继续查找 `CUDA_PATH` 和其他 SDK 候选。 |
 | `ProgramData` | Windows 提供的共享应用数据路径。NVIDIA GPU 选择诊断脚本从中定位 NVIDIA 安装数据。 | 使用系统提供的值。 [NVIDIA GPU 选择诊断](../../tools/diag/repair_npcf_gpu_selection.ps1) |

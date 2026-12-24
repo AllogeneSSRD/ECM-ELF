@@ -63,7 +63,10 @@ $repo = Split-Path -Parent (Split-Path -Parent $buildRoot)
 . (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
 $gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp
 $Gmp = $gmpDependency.Root
-if (-not $OpenSslRoot) { $OpenSslRoot = "D:/code/vcpkg/installed/x64-windows" }
+if (-not $OpenSslRoot) {
+    . (Join-Path $PSScriptRoot 'local_backend.ps1')
+    $OpenSslRoot = Get-EcmOpenSslRoot $repo
+}
 . (Join-Path $PSScriptRoot 'cuda_toolchain.ps1')
 . (Join-Path $PSScriptRoot 'cuda_build_state.ps1')
 . (Join-Path $PSScriptRoot 'cuda_build_profile.ps1')

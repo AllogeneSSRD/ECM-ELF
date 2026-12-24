@@ -13,6 +13,9 @@
 tools/build/**/*.ps1 text eol=lf
 tools/build/*.ps1 text eol=lf
 tools/build/*.sh text eol=lf
+tools/build/gmp/* text eol=lf
+# Unified diff context starts with a literal space, including empty and tabbed lines.
+tools/build/gmp/windows.patch whitespace=-blank-at-eol,-space-before-tab
 tools/build/**/*.bat text eol=crlf
 tools/build/*.bat text eol=crlf
 

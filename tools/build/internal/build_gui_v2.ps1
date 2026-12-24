@@ -20,8 +20,10 @@ foreach ($generator in @('generate_ecm_config.py','generate_gui_v2_state.py','ge
 }
 if (-not [IO.Path]::IsPathRooted($BuildDir)) { $BuildDir = Join-Path $repo $BuildDir }
 $BuildDir = [IO.Path]::GetFullPath($BuildDir)
-if ($GmpRoot) { $GmpRoot = [IO.Path]::GetFullPath($GmpRoot) }
-if (-not $OpenSslRoot) { $OpenSslRoot = 'D:/code/vcpkg/installed/x64-windows' }
+if (-not $OpenSslRoot) {
+    . (Join-Path $PSScriptRoot 'local_backend.ps1')
+    $OpenSslRoot = Get-EcmOpenSslRoot $repo
+}
 $OpenSslRoot = [IO.Path]::GetFullPath($OpenSslRoot)
 $tlsFiles = [ordered]@{
     'libssl-3-x64.dll' = 'bin/libssl-3-x64.dll'
@@ -32,15 +34,13 @@ $tlsHashes = [ordered]@{}
 foreach ($name in $tlsFiles.Keys) {
     $tlsHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $OpenSslRoot $tlsFiles[$name])).Hash.ToLowerInvariant()
 }
-$gmpIdentity = $null
-if ($GmpRoot) {
-    . (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
-    $gmpIdentity = Resolve-EcmGmp $repo $GmpRoot -Release
-}
+. (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
+$gmpIdentity = Resolve-EcmGmp $repo $GmpRoot
+$GmpRoot = $gmpIdentity.Root
 if ($WithoutLocalPari -and (Test-Path -LiteralPath (Join-Path $BuildDir 'resource/pari/libpari.dll'))) { throw 'WithoutLocalPari requires a fresh build directory without a retained PARI runtime' }
 $catalog = @('config/resource_layout.json','tools/build/internal/resource_layout.cmake','src/gui/v2','src/gui/shared','src/gui/legacy',
     'src/platform/generated','src/io','src/sync/stage2_worker_policy.h','src/common/group_order','src/common/curve','src/diagnostics','include/ecm','third_party/imgui','third_party/imgui_vulkan','third_party/gui_v2_vulkan','assets/gui_v2','tools/packaging/diagnostics_runtime.py','tools/packaging/gmp_payload.py','tools/build/internal/build_diagnostics.ps1')
-if (-not $GmpRoot) { $catalog += 'third_party/gmp-zen3/dist' }
+$catalog += 'tools/build/gmp'
 $catalog += @('tools/build/internal/build_gui_v2.ps1','tools/build/internal/check_gui_v2_config.cmake',
     'tools/build/internal/gui_v2_build_io.py','tools/gen/generate_ecm_config.py','tools/gen/generate_gui_v2_state.py',
     'tools/gen/generate_gui_v2_localization.py',
@@ -59,7 +59,7 @@ if (-not $VcVars) {
 Initialize-EcmBuildDirectory $BuildDir
 $defs = @('-DCMAKE_BUILD_TYPE=Release','-DCMAKE_TRY_COMPILE_CONFIGURATION=Release')
 $defs += "-DOPENSSL_ROOT_DIR=`"$OpenSslRoot`""
-if ($GmpRoot) { $defs += "-DECM_GROUP_ORDER_GMP_ROOT=`"$GmpRoot`"" }
+$defs += "-DECM_GROUP_ORDER_GMP_ROOT=`"$GmpRoot`""
 if ($BasePetOnly) { $defs += '-DECM_GUI_V2_BASE_PET_ONLY=ON' } else { $defs += '-DECM_GUI_V2_BASE_PET_ONLY=OFF' }
 if ($WithoutLocalPari) { $defs += '-DECM_GUI_V2_LOCAL_PARI=OFF' } else { $defs += '-DECM_GUI_V2_LOCAL_PARI=ON' }
 if ($VulkanRoot) { $defs += "-DECM_GUI_V2_VULKAN=`"$VulkanRoot`"" }
@@ -117,10 +117,8 @@ foreach ($name in $tlsFiles.Keys) {
         throw "GUI OpenSSL payload mismatch: $name"
     }
 }
-if ($gmpIdentity) {
-    foreach ($name in $gmpIdentity.Hashes.Keys) {
-        if ((Get-FileHash -LiteralPath (Join-Path $GmpRoot $name)).Hash -ne $gmpIdentity.Hashes[$name]) { throw "GUI GMP dependency changed during build: $name" }
-    }
+foreach ($name in $gmpIdentity.Hashes.Keys) {
+    if ((Get-FileHash -LiteralPath (Join-Path $GmpRoot $name)).Hash -ne $gmpIdentity.Hashes[$name]) { throw "GUI GMP dependency changed during build: $name" }
 }
 $sourceCommit = 'source archive without git metadata'
 if (Test-Path -LiteralPath (Join-Path $repo '.git')) { $sourceCommit = & git -C $repo rev-parse HEAD }
@@ -133,7 +131,7 @@ elseif (Test-Path -LiteralPath (Join-Path $repo 'SOURCE_IDENTITY.json')) {
     worker_tls_files_sha256=$tlsHashes;
     group_order_runtime_sha256=(Get-FileHash -LiteralPath (Join-Path $BuildDir 'gmp-10.dll')).Hash.ToLowerInvariant();
     native_pari_enabled=(-not $WithoutLocalPari);
-    gmp_root=$GmpRoot;gmp_hashes=$(if($gmpIdentity){$gmpIdentity.Hashes}else{$null});base_pet_only=[bool]$BasePetOnly;
+    gmp_root=$GmpRoot;gmp_hashes=$gmpIdentity.Hashes;base_pet_only=[bool]$BasePetOnly;
     native_pari_sha256=$(if (-not $WithoutLocalPari) { (Get-FileHash -LiteralPath (Join-Path $BuildDir 'resource/pari/libpari.dll')).Hash.ToLowerInvariant() } else { $null });
     source_commit=$sourceCommit;source_catalog_sha256=$inputHashes;
     boundary='Conservative repository source catalog frozen before configure and checked after build; not a claim that every catalog file is linked';

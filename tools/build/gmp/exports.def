@@ -1,0 +1,87 @@
+EXPORTS
+__gmp_asprintf_funs DATA
+__gmp_fac2cnt_table DATA
+__gmp_fprintf_funs DATA
+__gmp_fscanf_funs DATA
+__gmp_limbroots_table DATA
+__gmp_mt_recalc_buffer
+__gmp_odd2fac_table DATA
+__gmp_oddfac_table DATA
+__gmp_randclear_mt
+__gmp_randget_mt
+__gmp_randiset_mt
+__gmp_snprintf_funs DATA
+__gmp_sprintf_funs DATA
+__gmp_sscanf_funs DATA
+__gmpn_add_n
+__gmpn_add_nc=__gmpn_add_nc_x86_64
+__gmpn_addlsh1_n
+__gmpn_addlsh2_n
+__gmpn_addlsh_n
+__gmpn_addmul_1
+__gmpn_addmul_2
+__gmpn_and_n
+__gmpn_andn_n
+__gmpn_bdiv_dbm1c
+__gmpn_bdiv_q_1
+__gmpn_cnd_add_n
+__gmpn_cnd_sub_n
+__gmpn_com
+__gmpn_copyd
+__gmpn_copyi
+__gmpn_div_qr_2n_pi1
+__gmpn_divexact_1
+__gmpn_divexact_by3
+__gmpn_divmod_1
+__gmpn_divrem_1
+__gmpn_divrem_2
+__gmpn_gcd_11
+__gmpn_gcdext_hook
+__gmpn_hamdist
+__gmpn_invert_limb
+__gmpn_invert_limb_table DATA
+__gmpn_ior_n
+__gmpn_iorn_n
+__gmpn_lshift
+__gmpn_lshiftc
+__gmpn_mod_1
+__gmpn_mod_1_1p
+__gmpn_mod_1_1p_cps
+__gmpn_mod_1s_2p
+__gmpn_mod_1s_2p_cps
+__gmpn_mod_1s_4p
+__gmpn_mod_1s_4p_cps
+__gmpn_mod_34lsub1
+__gmpn_modexact_1_odd=__gmpn_modexact_1_odd_x86_64
+__gmpn_modexact_1c_odd
+__gmpn_mul_1
+__gmpn_mul_1c=__gmpn_mul_1c_x86_64
+__gmpn_mul_2
+__gmpn_mul_basecase
+__gmpn_mullo_basecase
+__gmpn_nand_n
+__gmpn_nior_n
+__gmpn_pi1_bdiv_q_1
+__gmpn_popcount
+__gmpn_preinv_divrem_1
+__gmpn_preinv_mod_1
+__gmpn_redc_1
+__gmpn_redc_2
+__gmpn_rsblsh1_n
+__gmpn_rsblsh2_n
+__gmpn_rsblsh_n
+__gmpn_rsh1add_n
+__gmpn_rsh1add_nc
+__gmpn_rsh1sub_n
+__gmpn_rsh1sub_nc
+__gmpn_rshift
+__gmpn_sec_tabselect
+__gmpn_sqr_basecase
+__gmpn_sqr_diag_addlsh1
+__gmpn_sub_n
+__gmpn_sub_nc=__gmpn_sub_nc_x86_64
+__gmpn_sublsh1_n
+__gmpn_submul_1
+__gmpn_xnor_n
+__gmpn_xor_n
+__gmpz_legendre

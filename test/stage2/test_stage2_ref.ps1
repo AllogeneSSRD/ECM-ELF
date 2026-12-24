@@ -58,7 +58,7 @@ if (-not $Sandbox) { $Sandbox = Join-Path $repoRoot ('data\experiments\tests\leg
 New-Item -ItemType Directory -Force -Path $Sandbox | Out-Null
 
 # GMP DLL next to the tools
-$gmpDll = Join-Path $repoRoot 'third_party\gmp-zen3\dist\bin\gmp-10.dll'
+$gmpDll = Join-Path $repoRoot 'third_party\gmp-fat\dist\bin\gmp-10.dll'
 foreach ($dir in @((Split-Path -Parent $Exe), (Split-Path -Parent $Driver))) {
     if ((Test-Path $gmpDll) -and -not (Test-Path (Join-Path $dir 'gmp-10.dll'))) {
         Copy-Item $gmpDll $dir -Force

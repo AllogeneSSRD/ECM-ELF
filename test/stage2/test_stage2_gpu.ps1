@@ -77,7 +77,7 @@ if (-not (Test-Path $Exe)) {
     Write-Host "FAIL: stage2_gpu_probe.exe not found (build it with tools\\build\\dev\\build_stage2_probe.ps1)" -ForegroundColor Red
     exit 2
 }
-$gmpDll = Join-Path $repoRoot 'third_party\gmp-zen3\dist\bin\gmp-10.dll'
+$gmpDll = Join-Path $repoRoot 'third_party\gmp-fat\dist\bin\gmp-10.dll'
 $exeDir = Split-Path -Parent $Exe
 if ((Test-Path $gmpDll) -and -not (Test-Path (Join-Path $exeDir 'gmp-10.dll'))) {
     Copy-Item $gmpDll $exeDir -Force

@@ -1,6 +1,7 @@
 """Produce an independent GUI-only candidate; never overwrite an output directory."""
 import argparse,hashlib,json,re,shutil,subprocess,zipfile
 from pathlib import Path
+from gmp_payload import distribution
 ROOT=Path(__file__).resolve().parents[2]
 LAYOUT=json.loads((ROOT/'config/resource_layout.json').read_text(encoding='utf-8'))
 CONFIG_REFERENCES=('ECM_TOML_REFERENCE.en.md','ECM_TOML_REFERENCE.zh-CN.md')
@@ -59,9 +60,6 @@ def main():
         'Ely-Pet-NOTICE.md':'third_party/gui_v2_pet/README.md','Ely-Design-NOTICE.md':'src/gui/v2/ui/NOTICE.md',
         'Vulkan-provenance.json':'third_party/gui_v2_vulkan/provenance.json','Vulkan-NOTICE.md':'third_party/gui_v2_vulkan/README.md',
         'acquire-before-use.patch':'third_party/imgui_vulkan/acquire-before-use.patch',
-        'GMP-LGPL-3.0.txt':'third_party/gmp-zen3/src/COPYING.LESSERv3',
-        'GMP-GPL-3.0.txt':'third_party/gmp-zen3/src/COPYINGv3',
-        'GMP-README.txt':'third_party/gmp-zen3/src/README',
         'GMP-NOTICE.md':'src/gui/v2/GROUP_ORDER_DEPENDENCY.md'}
     for name,source in sources.items():shutil.copy2(ROOT/source,licenses/name)
     if local_pari:
@@ -96,10 +94,10 @@ def main():
     # This is a local working-tree snapshot, not an export of HEAD. Include the
     # exact frozen build inputs even when optional art is deliberately ignored.
     selected.update(identity['source_catalog_sha256'])
-    # Corresponding local GMP source and build configuration for the replaceable
-    # DLL. No compiler outputs or private workflows are added.
-    selected.update(path.relative_to(ROOT).as_posix() for path in (ROOT/'third_party/gmp-zen3/src').rglob('*') if path.is_file())
-    selected.update('third_party/gmp-zen3/build/'+name for name in ['config.status','config.h','config.m4'])
+    gmp_sources,gmp_licenses=distribution(identity['gmp_root'])
+    if hashlib.sha256((Path(identity['gmp_root'])/'bin/gmp-10.dll').read_bytes()).hexdigest()!=identity['group_order_runtime_sha256']:
+        raise ValueError('GUI Fat GMP runtime differs from its source prefix')
+    for path,name in gmp_licenses:shutil.copy2(path,licenses/name)
     for name,digest in identity['source_catalog_sha256'].items():
         assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest,f'Build input changed after compilation: {name}'
     # The original pinned core is intentionally an ignored local dependency in
@@ -130,6 +128,8 @@ def main():
     source_dir=package/'source';source_dir.mkdir();source_archive=source_dir/f'ECM-ELF-GUI-v2-{version}-source.zip'
     with zipfile.ZipFile(source_archive,'w',zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(selected):archive.write(ROOT/name,'ECM-ELF-GUI-v2-source/'+name)
+        for path,name in gmp_sources:
+            if name not in selected:archive.write(path,'ECM-ELF-GUI-v2-source/'+name)
         archive.writestr('ECM-ELF-GUI-v2-source/SOURCE_IDENTITY.json',json.dumps(identity,indent=2))
     readme=f'''ECM-ELF GUI v2 {version} - independent Windows x64 candidate
 
@@ -153,7 +153,7 @@ and preserves atomic checkpoints on timeout. PARI source archive, configured
 headers and matching data are in source/; license and identity are in licenses/
 and resource/pari/provenance.json. The external GP executable is optional and installed
 separately. This local
-GMP build uses Zen3/BMI2 kernels; arbitrary x64 CPU compatibility is not qualified.
+Fat GMP selects the implementation at runtime on Windows x64.
 Its corresponding source and build configuration are in source/, and licenses
 and dependency identity are in licenses/ and build-manifest.json.
 Install updated Stage1/Stage2 workers separately, with their original dependencies
@@ -180,7 +180,7 @@ System fonts, Vulkan loader/driver and Microsoft runtime are not redistributed.
 Licenses and exact dependency provenance are included under licenses/.
 The source/ archive contains the standalone GUI target, matching dependencies,
 asset source and build scripts. Extract it and run tools/build/build_gui_v2.bat
-inside ECM-ELF-GUI-v2-source to rebuild (MSVC/CMake required; no compute SDK).
+inside ECM-ELF-GUI-v2-source to rebuild. Fat GMP requires MSVC, Clang, Git, Python and MSYS2 autotools.
 This local snapshot includes uncommitted work and deliberately untracked art;
 the source_head field identifies only the base Git commit. Nothing is uploaded.
 See docs/GUI_V2.md for controls and boundaries. Candidate qualification is local;
@@ -196,7 +196,7 @@ Clean Vulkan validation and CPU timings do not qualify actual desktop refresh.
 '''
     (package/'README.txt').write_text(readme,encoding='utf-8')
     files={p.relative_to(package).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(package.rglob('*')) if p.is_file()}
-    manifest=dict(kind='independent-gui-only-candidate',resource_layout=LAYOUT,version=version,source_head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),source_has_uncommitted_changes=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT)),includes_local_untracked_assets=True,files_sha256=files,worker_protocol_required=1,development_sdk_required=False,default_renderer='dx11',optional_renderer='vulkan',pet_skins=['classic']+[skin['id'] for skin in skin_catalog['skins']],system_requirements=['Windows x64','Direct3D 11 driver or system WARP','MSVC x64 runtime','Group Order GMP DLL: local Zen3/BMI2 candidate'],optional_vulkan_requirement='Vulkan 1.1 loader/graphics/present/swapchain; desktop freeze unresolved',contains_compute_workers=False,group_order_embedded=True,pari_gp_redistributed=False,native_pari_library=local_pari,native_modulus_bits=192 if local_pari else None,native_deadline_ms=5000)
+    manifest=dict(kind='independent-gui-only-candidate',resource_layout=LAYOUT,version=version,source_head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),source_has_uncommitted_changes=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT)),includes_local_untracked_assets=True,files_sha256=files,worker_protocol_required=1,development_sdk_required=False,default_renderer='dx11',optional_renderer='vulkan',pet_skins=['classic']+[skin['id'] for skin in skin_catalog['skins']],system_requirements=['Windows x64','Direct3D 11 driver or system WARP','MSVC x64 runtime','Windows x64 Fat GMP 6.3.0'],optional_vulkan_requirement='Vulkan 1.1 loader/graphics/present/swapchain; desktop freeze unresolved',contains_compute_workers=False,group_order_embedded=True,pari_gp_redistributed=False,native_pari_library=local_pari,native_modulus_bits=192 if local_pari else None,native_deadline_ms=5000)
     (package/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8');archive=out/(package.name+'.zip')
     with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
         for path in sorted(package.rglob('*')):

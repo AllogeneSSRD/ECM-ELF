@@ -26,7 +26,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 . (Join-Path $PSScriptRoot 'gmp_dependency.ps1')
-$gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp -Release
+$gmpDependency = Resolve-EcmGmp -Repo $repo -Gmp $Gmp
 $Gmp = $gmpDependency.Root
 . (Join-Path $PSScriptRoot 'cuda_toolchain.ps1')
 $cuda = Resolve-EcmCudaToolkit -Archs $Arch -CudaRoot $CudaRoot
@@ -90,7 +90,7 @@ if (-not (Test-Path -LiteralPath $queue)) {
 }
 $references = @(Copy-EcmReleaseConfigReferences $repo $OutDir)
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $OutDir -Force
-Copy-Item -LiteralPath $gmpDependency.Copyright -Destination (Join-Path $OutDir 'GMP-COPYRIGHT.txt') -Force
+Write-EcmGmpNotice $gmpDependency.Root $OutDir
 $source = 'source/release-source.zip'
 & python (Join-Path $repo 'tools/packaging/package_release.py') --source-only (Join-Path $OutDir $source) --gmp-root $Gmp
 if ($LASTEXITCODE) { throw 'Stage2 corresponding source packaging failed' }

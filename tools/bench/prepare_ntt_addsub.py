@@ -52,8 +52,8 @@ def main():
         if restored!=before:raise ValueError('nonreversible edit')
         dest=out/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
         if changes:edits[name]=[[x.decode(),y.decode()] for x,y in changes]
-    support=['third_party/gmp-zen3/dist/include/gmp.h','third_party/gmp-zen3/dist/lib/gmp.lib',
-             'third_party/gmp-zen3/dist/lib/gmp.dll.lib','third_party/gmp-zen3/dist/bin/gmp-10.dll']
+    support=['third_party/gmp-fat/dist/include/gmp.h','third_party/gmp-fat/dist/lib/gmp.lib',
+             'third_party/gmp-fat/dist/bin/gmp-10.dll']
     for name in support:
         dest=out/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest)
     receipt=dict(complete=True,mask=a.mask,original_sources=original,generated_sources={n:sha(out/n) for n in files},

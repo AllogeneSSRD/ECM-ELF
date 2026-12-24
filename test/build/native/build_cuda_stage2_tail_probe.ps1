@@ -17,7 +17,7 @@ $paths=@('test/backend/cuda/cuda_stage2_tail_probe.cu','test/backend/opencl/open
     'src/cuda/stage2/device/baby_giant.cuh','src/cuda/stage2/launch.h',
     'src/cuda/runtime/launch.h','src/cuda/dispatch/tiers.def','test/build/native/build_cuda_stage2_tail_probe.ps1')
 $hashes=[ordered]@{};foreach($p in $paths){$hashes[$p]=(Get-FileHash -LiteralPath (Join-Path $repo $p)).Hash}
-$gmp=Join-Path $repo 'third_party/gmp-zen3/dist';$nvcc=Join-Path $Cuda 'bin/nvcc.exe';$exe=Join-Path $Build 'cuda_stage2_tail_probe.exe'
+$gmp=Join-Path $repo 'third_party/gmp-fat/dist';$nvcc=Join-Path $Cuda 'bin/nvcc.exe';$exe=Join-Path $Build 'cuda_stage2_tail_probe.exe'
 $commands=@('@echo off',('call "{0}" >nul 2>&1' -f $VcVars),'if errorlevel 1 exit /b 1',
     ('"{0}" -O3 --std=c++17 --allow-unsupported-compiler -arch=sm_89 -Xcompiler=/MD,/utf-8 -I"{1}/src" -I"{2}/include" "{1}/test/backend/cuda/cuda_stage2_tail_probe.cu" "{2}/lib/gmp.lib" -o "{3}"' -f $nvcc,$repo.Replace('\','/'),$gmp.Replace('\','/'),$exe),'exit /b %errorlevel%')
 $cmd=Join-Path $Build 'build.cmd';[IO.File]::WriteAllText($cmd,($commands -join "`r`n")+"`r`n")

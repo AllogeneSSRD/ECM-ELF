@@ -28,8 +28,8 @@
           -Xcompiler /wd4819 -o build_cuda_cmake/stage2_gpu_probe.exe
           tools/bench/stage2_gpu_probe.cu kernels/cuda/cgbn_stage2.cu
           kernels/cuda/cgbn_stage2_kernels_tpi4.cu kernels/cuda/cgbn_stage2_kernels_tpi8.cu
-          -L third_party/gmp-zen3/dist/lib -lgmp
-   (and copy third_party/gmp-zen3/dist/bin/gmp-10.dll next to the exe).
+          -L third_party/gmp-fat/dist/lib -lgmp
+   (and copy third_party/gmp-fat/dist/bin/gmp-10.dll next to the exe).
 */
 
 #include "../experiments/cuda/stage2_bsgs/cgbn_stage2_cuda.h"
