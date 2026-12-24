@@ -63,7 +63,8 @@ public:
     void remove(const std::string& path);
     void set_path(const std::string& path);
     const std::string& path();
-    void begin(const std::string& identity, uint32_t curves, bool fixed, uint64_t first_sigma,
+    // Returns the effective count, including any retained CPU lane records.
+    uint32_t begin(const std::string& identity, uint32_t curves, bool fixed, uint64_t first_sigma,
                bool defer_payload_validation = false,
                const std::vector<std::string>& compatible_identities = {},
                bool extend_curves = false);

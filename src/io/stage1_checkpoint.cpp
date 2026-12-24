@@ -74,13 +74,18 @@ Decode decode_batch(const std::string& bytes, const std::string& identity, uint3
         } catch (const std::runtime_error&) { return Decode::Corrupt; }
         if (!identity_matches(decoded.identity)) return Decode::Incompatible;
         if (decoded.records.size() != curves) {
-            if (!extend_curves || !decoded.generator || decoded.records.size() > curves ||
-                (decoded.generator == 1 && decoded.seed > UINT64_MAX - (curves - 1)))
+            if (!extend_curves || !curves || !decoded.generator)
                 return Decode::Incompatible;
-            // Keep the original sigma prefix. The caller materializes and
-            // persists the new suffix in one snapshot before executing it.
-            decoded.records.resize(curves);
-            decoded.sigmas.resize(curves);
+            // CPU lanes are seeded up front and may finish out of order. Only
+            // the empty suffix after the last native record is unstarted work.
+            size_t retained = decoded.records.size();
+            while (retained > curves && decoded.records[retained - 1].empty())
+                --retained;
+            const auto effective = std::max<size_t>(curves, retained);
+            if (decoded.generator == 1 && decoded.seed > UINT64_MAX - (effective - 1))
+                return Decode::Incompatible;
+            decoded.records.resize(effective);
+            decoded.sigmas.resize(effective);
         }
         return Decode::Valid;
     }
@@ -448,6 +453,10 @@ void Context::State::begin(const std::string& identity, uint32_t curves, bool fi
             throw Error(RestoreState::Incompatible,
                         "batch checkpoint belongs to different target/parameters/curve count/CPU "
                         "algorithm; select another checkpoint directory");
+        if (extend_curves && decoded->records.size() > curves) {
+            batch_records.resize(decoded->records.size());
+            batch_sigmas.resize(decoded->records.size());
+        }
         if ((fixed && decoded->generator && (decoded->generator != 1 || decoded->seed != first_sigma)) ||
             !sigma_matches(decoded->sigmas))
             throw Error(RestoreState::Incompatible,
@@ -813,10 +822,11 @@ const std::string& Context::path() {
     return state_->path();
 }
 
-void Context::begin(const std::string& identity, uint32_t curves, bool fixed, uint64_t first_sigma,
+uint32_t Context::begin(const std::string& identity, uint32_t curves, bool fixed, uint64_t first_sigma,
                     bool defer_payload_validation, const std::vector<std::string>& compatible_identities,
                     bool extend_curves) {
     state_->begin(identity, curves, fixed, first_sigma, defer_payload_validation, compatible_identities, extend_curves);
+    return static_cast<uint32_t>(state_->batch_records.size());
 }
 
 void Context::begin_nested(const std::string& parent_path, std::vector<uint64_t> sigmas,

@@ -281,7 +281,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
             : -1;
 
     /* per-curve results: the normalised x for misses, the factor for hits */
-    ecm_edwards::Array xs(curves);
+    result.curves.resize(curves);
     std::vector<int> hits(curves, 0);
     auto* hit = hits.data();
 
@@ -327,10 +327,10 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                     if (ck.hit) {
                         mpz_set(factors[i], ck.factor);
                         array_found[i] = ECM_FACTOR_FOUND_STEP1;
-                        mpz_set(xs[i], ck.factor);
+                        mpz_set(result.curves[i].value, ck.factor);
                         hit[i] = 1;
                     } else {
-                        mpz_set(xs[i], ck.xout);
+                        mpz_set(result.curves[i].value, ck.xout);
                     }
                 } else if (ck.bitnum > 0 && ck.bitnum < work_total && compatible_chain(ck.field)) {
                     bit_off[i] = ck.bitnum;
@@ -447,6 +447,25 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
     }
     fflush(stdout);
 
+    std::atomic<bool> publication_failed{false};
+    const auto complete = [&](uint32_t first, uint32_t count) {
+        for (uint32_t j = 0; j < count; ++j) {
+            const auto i = first + j;
+            auto& curve = result.curves[i];
+            curve.sigma = sigmas[i];
+            curve.kind = hit[i] ? CurveKind::Factor : CurveKind::Stage2Point;
+        }
+        if (opt.batch_completed && !opt.batch_completed(result.curves.data(), first, count))
+            publication_failed.store(true);
+    };
+    for (uint32_t i = 0; i < curves;) {
+        if (!ckpt_done[i]) { ++i; continue; }
+        const auto first = i;
+        while (i < curves && ckpt_done[i]) ++i;
+        complete(first, i - first);
+        if (publication_failed.load()) return result;
+    }
+
     std::atomic<uint32_t> next_task(0);
     std::atomic<uint32_t> found_atomic(0);
     std::atomic<int> init_failed(0);
@@ -458,6 +477,18 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
     for (uint32_t i = 0; i < curves; i++)
         lane_bits[i].store(ckpt_done[i] ? (uint64_t)work_total : (uint64_t)bit_off[i],
                            std::memory_order_relaxed);
+
+    // Short batches may finish without reaching a progress callback.
+    auto claim_task = [&]() -> uint32_t {
+        if (publication_failed.load() || checkpoint_failed.load() || paused_flag.load())
+            return tasks;
+        const uint32_t t = next_task.fetch_add(1);
+        if (t < tasks && ecm_stage1_stop_requested()) {
+            paused_flag.store(1);
+            return tasks;
+        }
+        return t;
+    };
 
     auto worker = [&]() {
         if (use_simd) {
@@ -482,7 +513,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                 mpz_inits(bx[k], bg[k], NULL);
             }
             for (;;) {
-                const uint32_t t = next_task.fetch_add(1);
+                const uint32_t t = claim_task();
                 if (t >= tasks)
                     break;
                 const MontTask& tk = task_list[t];
@@ -629,13 +660,13 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                     if (mpz_cmp_ui(bg[k], 1) > 0 && mpz_cmp(bg[k], N) < 0) {
                         mpz_set(factors[c], bg[k]);
                         array_found[c] = ECM_FACTOR_FOUND_STEP1;
-                        mpz_set(xs[c], bg[k]);
+                        mpz_set(result.curves[c].value, bg[k]);
                         hit[c] = 1;
                         local++;
                         if (!validate_stage1_factor(N, factors[c]))
                             checkpoint_failed.store(1);
                     } else {
-                        mpz_set(xs[c], bx[k]);
+                        mpz_set(result.curves[c].value, bx[k]);
                     }
                     if (use_ckpt) {
                         /* DONE record: if the process dies before the shared .save
@@ -650,7 +681,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                         if (ck.hit)
                             mpz_set(ck.factor, factors[c]);
                         else
-                            mpz_set(ck.xout, xs[c]);
+                            mpz_set(ck.xout, result.curves[c].value);
                         if (mont_ckpt_write(checkpoint, mont_ckpt_path(checkpoint, ckpt_stem, c), N,
                                             &ck) != 0)
                             checkpoint_failed.store(1);
@@ -659,6 +690,14 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                 }
                 if (local)
                     found_atomic.fetch_add(local);
+                if (checkpoint_failed.load()) break;
+                // Recovery groups lanes by cursor, not necessarily by original index.
+                for (uint32_t k = 0; k < tk.count;) {
+                    const auto first = k++;
+                    while (k < tk.count && cur[k] == cur[k - 1] + 1) ++k;
+                    complete(cur[first], k - first);
+                }
+                if (publication_failed.load()) break;
             }
             for (unsigned k = 0; k < IFMA_LANES; k++) {
                 mpz_clears(bx[k], bg[k], NULL);
@@ -666,7 +705,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
             mont_soa_clear(&ctx);
         } else {
             for (;;) {
-                const uint32_t t = next_task.fetch_add(1);
+                const uint32_t t = claim_task();
                 if (t >= tasks)
                     break;
                 const MontTask& tk = task_list[t];
@@ -758,13 +797,13 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                 if (mpz_cmp_ui(g, 1) > 0 && mpz_cmp(g, N) < 0) {
                     mpz_set(factors[c], g);
                     array_found[c] = ECM_FACTOR_FOUND_STEP1;
-                    mpz_set(xs[c], g);
+                    mpz_set(result.curves[c].value, g);
                     hit[c] = 1;
                     found_atomic.fetch_add(1);
                     if (!validate_stage1_factor(N, factors[c]))
                         checkpoint_failed.store(1);
                 } else {
-                    mpz_set(xs[c], x);
+                    mpz_set(result.curves[c].value, x);
                 }
                 if (use_ckpt) {
                     mont_ckpt_t ck;
@@ -776,7 +815,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                     if (ck.hit)
                         mpz_set(ck.factor, factors[c]);
                     else
-                        mpz_set(ck.xout, xs[c]);
+                        mpz_set(ck.xout, result.curves[c].value);
                     if (mont_ckpt_write(checkpoint, mont_ckpt_path(checkpoint, ckpt_stem, c), N,
                                         &ck) != 0)
                         checkpoint_failed.store(1);
@@ -784,6 +823,9 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                 }
                 mpz_clears(g, x, Qx, Qz, inv, NULL);
                 mont_ladder_state_clear(&st);
+                if (checkpoint_failed.load()) break;
+                complete(c, 1);
+                if (publication_failed.load()) break;
             }
         }
     };
@@ -812,6 +854,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     progress.finish();
 
+    if (publication_failed.load()) return result;
     if (init_failed.load() || checkpoint_failed.load()) {
         ecm_ts_fprintf(stderr, "ERROR: mont stage-1 %s\n",
                        checkpoint_failed.load() ? "checkpoint write failed"
@@ -842,15 +885,6 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
         if (hit[i])
             ecm_ts_fprintf(stdout, "  curve %u sigma=%llu -> factor found\n", i,
                            (unsigned long long)sigmas[i]);
-    }
-
-    // Move normalized points/factors out before releasing CPU worker storage.
-    result.curves.resize(curves);
-    for (uint32_t i = 0; i < curves; ++i) {
-        auto& curve = result.curves[i];
-        curve.sigma = sigmas[i];
-        curve.kind = hit[i] ? CurveKind::Factor : CurveKind::Stage2Point;
-        mpz_swap(curve.value, xs[i]);
     }
 
     if (n_done_ck || n_inflight_ck) {

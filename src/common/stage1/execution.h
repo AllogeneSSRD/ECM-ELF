@@ -2,6 +2,7 @@
 #include "ecm/stage1/task.h"
 #include "ecm/io/save.h"
 #include "libecm_compat.h"
+#include <functional>
 #include <vector>
 
 // Host computation interface and private compatibility storage for old kernels.
@@ -13,7 +14,10 @@ namespace ecm_opencl::ntt { class Runtime; }
 namespace ecm_stage1 {
 
 // Private mutable execution state. The caller's resolved options remain immutable.
+struct CurveOutcome;
 struct ExecutionOptions : Stage1Options {
+    // Workers report immutable, checkpointed intervals in original curve order.
+    std::function<bool(CurveOutcome*, uint32_t, uint32_t)> batch_completed;
     explicit ExecutionOptions(const Stage1Options& options);
     ecm_cuda_stage1::CurvePrefetch* curve_prefetch = nullptr;
     ecm_cuda_stage1::BatchPlanCache* ntt_plan_cache = nullptr;
@@ -98,6 +102,7 @@ struct CurveOutcome {
 
     CurveOutcome(const CurveOutcome&) = delete;
     CurveOutcome& operator=(const CurveOutcome&) = delete;
+    void validate(mpz_srcptr modulus) const;
     void save_factor_endpoint(mpz_srcptr modulus, mpz_srcptr x, mpz_srcptr z);
 };
 

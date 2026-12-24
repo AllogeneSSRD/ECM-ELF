@@ -1121,9 +1121,7 @@ static void edwards_worker(EdwardsWorkerCtx* ctx) {
                 ctx->aborted->fetch_or(2, std::memory_order_relaxed);
                 break;
             }
-            continue;
-        }
-        if (use_simd && (n >= 2 || ctx->wide_ifma || ctx->curves == 1)) {
+        } else if (use_simd && (n >= 2 || ctx->wide_ifma || ctx->curves == 1)) {
             // A narrow singleton tail can use scalar. Wide batches and a
             // single explicitly selected SIMD curve stay on IFMA.
             const int rc = edwards_run_batch_simd_impl(
@@ -1144,9 +1142,7 @@ static void edwards_worker(EdwardsWorkerCtx* ctx) {
                 ctx->aborted->fetch_or(2, std::memory_order_relaxed);
                 break;
             }
-            continue;
-        }
-        {
+        } else {
             const uint64_t sigma = ctx->sigmas[i];
             const int rc = edwards_run_one_curve(checkpoint, ctx->N, ctx->s, *ctx->opt, ctx->B1,
                                                  ctx->B2, i, sigma, ctx->curves, ctx->factors[i],
@@ -1181,6 +1177,10 @@ static void edwards_worker(EdwardsWorkerCtx* ctx) {
                 std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
                 stage1_progress_set(done, ctx->opt->stage1_curves);
             }
+        }
+        if (ctx->opt->batch_completed && !ctx->opt->batch_completed(ctx->outcomes, i, n)) {
+            ctx->aborted->fetch_or(2, std::memory_order_relaxed);
+            break;
         }
     }
 }

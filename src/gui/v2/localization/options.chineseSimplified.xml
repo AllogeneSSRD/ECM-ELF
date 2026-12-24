@@ -51,7 +51,7 @@
       <Item id="option_stage1_prp_cf_cache" name="完整余数、证明数据和存档。默认跟随程序旁的 PRP 输出根目录，自定义相对路径以 TOML 所在目录为准。" />
       <Item id="option_stage1_prp_cf_output" name="PRP 结果和证明根目录，默认在程序旁的 prpcf，每个指数使用一个 M&lt;p&gt;-3 目录。自定义相对路径以 TOML 所在目录为准。" />
       <Item id="option_stage1_handoff_mode_pm1" name="Pminus1 任务优先使用此设置。prime95 向接收端发布符合条件的 Stage2 任务。off 只保留 Prime95 Stage1 存档，即使开启 stage2_after_factored 也不发布。" />
-      <Item id="option_stage1_handoff_partial" name="交接给 ECM-ELF Stage2 时，将每个已完成的非末批 Stage1 NTT 曲线以内部队列格式 ECMSTAGE2PART 投递。设为 false 时，等整个 Stage1 任务完成后再投递一条 ECMSTAGE2。" />
+      <Item id="option_stage1_handoff_partial" name="CPU 和 GPU NTT 拆批任务可在 Stage1 完成前，将连续保存的记录以 ECMSTAGE2PART 交给 ECM-ELF Stage2。设为 false 时等整项完成后再投递 ECMSTAGE2。" />
       <Item id="option_stage1_handoff_rebalance" name="允许空闲 Worker 从同一交接范围内至少有两条 Stage2 任务的 Worker 转入一条等待任务。来源范围不明确时不移动。" />
       <Item id="option_stage1_handoff_unsupported" name="Prime95 协议不支持该存档时使用的后备方式。" />
       <Item id="option_shared_worktodo" name="共用队列。ECM、ECM2 和 ECMSTAGE1 交给 Stage1，Pminus1 交给 CUDA P-1 Stage1，ECMSTAGE2、ECMSTAGE2N 和 ECMSTAGE2PART 交给 Stage2。同一 worker 同时由一个进程消费队列。" />

@@ -209,22 +209,23 @@ void ComputationResult::validate(mpz_srcptr n) const {
         throw std::logic_error("Stage1 computation is incomplete");
     if (curves.empty())
         throw std::runtime_error("Stage1 completed without per-curve results");
-    for (const auto& curve : curves) {
-        using Kind = CurveOutcome::Kind;
-        if (curve.kind == Kind::Factor) {
-            if (mpz_cmp_ui(curve.value, 1) <= 0 || mpz_cmp(curve.value, n) >= 0 ||
-                !mpz_divisible_p(n, curve.value))
-                throw std::runtime_error("invalid Stage1 factor outcome");
-        } else if (curve.kind == Kind::Degenerate) {
-            if (!curve.sigma || mpz_sgn(curve.value))
-                throw std::runtime_error("invalid Stage1 degenerate curve outcome");
-        } else if (curve.kind == Kind::Stage2Point || curve.kind == Kind::CompletedWithoutPoint) {
-            if (mpz_sgn(curve.value) < 0 || mpz_cmp(curve.value, n) >= 0 ||
-                (curve.kind == Kind::CompletedWithoutPoint && mpz_sgn(curve.value)))
-                throw std::runtime_error("invalid Stage1 point outcome");
-        } else
-            throw std::runtime_error("Stage1 completed with an invalid curve outcome");
-    }
+    for (const auto& curve : curves) curve.validate(n);
+}
+
+void CurveOutcome::validate(mpz_srcptr n) const {
+    if (kind == Kind::Factor) {
+        if (mpz_cmp_ui(value, 1) <= 0 || mpz_cmp(value, n) >= 0 ||
+            !mpz_divisible_p(n, value))
+            throw std::runtime_error("invalid Stage1 factor outcome");
+    } else if (kind == Kind::Degenerate) {
+        if (!sigma || mpz_sgn(value))
+            throw std::runtime_error("invalid Stage1 degenerate curve outcome");
+    } else if (kind == Kind::Stage2Point || kind == Kind::CompletedWithoutPoint) {
+        if (mpz_sgn(value) < 0 || mpz_cmp(value, n) >= 0 ||
+            (kind == Kind::CompletedWithoutPoint && mpz_sgn(value)))
+            throw std::runtime_error("invalid Stage1 point outcome");
+    } else
+        throw std::runtime_error("Stage1 completed with an invalid curve outcome");
 }
 
 bool validate_stage1_factor(mpz_srcptr n, mpz_srcptr factor) noexcept {

@@ -355,7 +355,19 @@ Stage1 与 Stage2 共用 `ecm.toml` 和 `worktodo.txt`。新版 TOML 在首个�
 
 `finished_file`、`log_file` 和 `worktodo_file` 在 `[shared]` 设置，以 TOML 所在目录解析。`stage1_save_dir` 仍相对程序目录解析。
 
-`ECM=`、`ECM2=` 和 `ECMSTAGE1=` 交给 Stage1，`ECMSTAGE2=` 和 `ECMSTAGE2N=` 交给 Stage2。队列的 Stage1 默认 Edwards，`curve` 或 `param` 可覆盖，`ECMSTAGE1` 的存档类型前缀优先。GUI 根据下一个可运行任务启动对应程序，CLI 只领取本阶段任务。不同 worker 可以共用队列文件，每个 worker 同时由一个程序处理。
+`ECM=`、`ECM2=` 和 `ECMSTAGE1=` 交给 Stage1，`ECMSTAGE2=`、`ECMSTAGE2PART=` 和 `ECMSTAGE2N=` 交给 Stage2。队列的 Stage1 默认 Edwards，`curve` 或 `param` 可覆盖，`ECMSTAGE1` 的存档类型前缀优先。GUI 根据下一个可运行任务启动对应程序，CLI 只领取本阶段任务。不同 worker 可以共用队列文件，每个 worker 同时由一个程序处理。
+
+### 暂停后修改曲线数量
+
+先停止 Worker，等待它保存进度并退出。只修改原任务的曲线总数，保留原来的模数、B1、曲线构造、sigma 和存档路径。重新启动原 Worker。此操作不保证在运行中实时生效。
+
+| 恢复路径 | 增加数量 | 减少数量 |
+|---|---|---|
+| CPU，带生成器信息的 V3 检查点 | 保留原记录，新增部分沿用原种子 | 只移除尾部没有计算记录的槽位。保留到最后一条有效记录，包含中途保存的曲线 |
+| GPU NTT 拆批任务 | 保留已完成部分和已预留批次 | 已预留批次按原宽度完成，后续批次受新请求约束 |
+| 旧格式或缺少必要恢复信息 | 保留原有兼容检查 | 不支持改数量时保留检查点，恢复原数量再试 |
+
+例如已完成 4 条后把请求改为 2 条，程序保留 4 条。日志 `stage1_curve_limit` 同时显示请求数量与实际完成数量。退化曲线可能没有保存点，Stage2 的范围以实际保存记录为准。已投递的 PART 不因修改请求而撤回。不同后端的原生计算断点仍有各自的兼容条件。
 
 ### 队列优先级
 
@@ -389,7 +401,9 @@ queue_order = ["stage2", "prp"]
 
 `handoff_workers` 留空时保留当前 worker。同一队列内移除已完成的 Stage1 行并追加到该 worker 最后一段末尾。指定外部队列时写入其中的同编号 worker。填写 `"2"`、`"1,3"` 或 `"2-4"` 可选择接收 worker，编号范围为 1…1000000；在候选中选择任务行较少者，并列时取较小编号，同时考虑本 worker 尚未投递的记录。目标缺少分区时创建标签，文件头未标号部分视为 worker 1。同队列的 `"auto"` 使用 `[shared] worker_count` 确定候选范围。候选必须读取此队列并允许 Stage2。未设数量时从队列分区选取，没有分区时默认从 worker 1 开始。外部队列优先采用已有分区，缺少分区时按配置数量生成候选。
 
-`[stage1] handoff_partial = true` 默认启用 NTT 分批交接。目标为 ECM-ELF 时，Stage1 验证并追加每个非末批的记录，再交接 `ECMSTAGE2PART`。末批完成后投递普通 `ECMSTAGE2`。不同批次可以交给不同 worker。同一队列需要不同 worker 才能让两阶段同时运行。单个 Stage1 任务的各批需在同一存档内连续追加。设置为 `false` 时，整条 Stage1 完成后集中交接。Prime95 交接使用整项完成的方式。 [Stage2 分批消费](STAGE2.md#分批交接)
+`[stage1] handoff_partial = true` 默认允许 CPU 和 GPU NTT 拆批任务提前交接给 ECM-ELF。CPU 多线程可能乱序完成，只有从开头连续完成且已验证的保存记录才能生成 `ECMSTAGE2PART`。若所有曲线一起完成，可能只有最终行。普通 `ECMSTAGE2` 最终行覆盖本任务完整保存范围，Stage2 跳过已经处理的记录。CPU Stage2 只支持 Edwards，Montgomery 存档需要兼容的 GPU 接收端。
+
+不同批次可以交给不同 worker。同一队列需要不同 worker 才能让两阶段同时运行。单个 Stage1 任务的各批需在同一存档内连续追加。设置为 `false` 时，整条 Stage1 完成后集中交接。Prime95 交接使用整项完成的方式。 [Stage2 分批消费](STAGE2.md#分批交接)
 
 `handoff_worktodo_file` 留空时使用当前 worker 生效的 `[shared] worktodo_file`。可填写绝对路径或相对 TOML 所在目录的路径。接收端去重使用 `[shared] finished_file`。在 `[worker.N]` 中使用同名键可覆盖交接设置。
 

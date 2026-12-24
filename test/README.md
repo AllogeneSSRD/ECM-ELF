@@ -354,6 +354,8 @@ python -B test/run.py --failed --bin build_local/bin --timeout 900
 
 ### 任务与队列夹具
 
+用 `python -B test/stage1/test_stage1_handoff_modes.py --build build_local/cpu/bin --out <新目录>` 运行 [CPU 交接测试](stage1/test_stage1_handoff_modes.py)。Edwards 与 Montgomery 分别检查分批开关、并发完成、投递失败后增加或减少数量，以及结果发布失败后缩减到已完成数以下。双线程场景在至少两个 PART 发布后发送暂停请求，把目标从 96 改为 1，核对断点保留范围和已发布内容。覆盖固定 sigma 拒绝错配、随机序列保留、连续修改请求和再次启动。逐项核对保存顺序、PART 范围和最终行。Edwards 还运行 CPU Stage2，逐条核对记录编号并再次启动检查重复领取。指定 `--stage2` 另测宽位接收端。GPU NTT 的批次上限和原生快照用[专用测试](stage1/test_stage1_ntt_curve_limit.py)验证。
+
 [Stage1 构建脚本](build/native/build_stage1_task_contract.ps1) 通过 `-WorkerBuild` 读取工作程序的 `stage1_local_manifest.json`，用其中的主机工具链和 GMP 构建。任务和队列夹具替换计算回调，检查编译依赖没有引入 CUDA SDK 头。用 `-Build` 传入各自的新目录。
 
 | 场景 | 构建选项与程序 | [运行脚本](stage1/test_stage1_contract.py)参数 |

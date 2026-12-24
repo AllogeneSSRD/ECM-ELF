@@ -821,8 +821,8 @@
       "domain": "[false|true|0|1]",
       "parser": "strict",
       "description": [
-        "When handing off to ECM-ELF Stage2, publish each completed non-final Stage1 NTT batch as an internal ECMSTAGE2PART queue entry. Set false to publish a single ECMSTAGE2 entry after the full Stage1 task completes.",
-        "交接给 ECM-ELF Stage2 时，将每个已完成的非末批 Stage1 NTT 曲线以内部队列格式 ECMSTAGE2PART 投递。设为 false 时，等整个 Stage1 任务完成后再投递一条 ECMSTAGE2。"
+        "For CPU and batched GPU NTT tasks, hand off contiguous saved records to ECM-ELF Stage2 as ECMSTAGE2PART before Stage1 finishes. Set false to wait for the final ECMSTAGE2 entry.",
+        "CPU 和 GPU NTT 拆批任务可在 Stage1 完成前，将连续保存的记录以 ECMSTAGE2PART 交给 ECM-ELF Stage2。设为 false 时等整项完成后再投递 ECMSTAGE2。"
       ]
     },
     {

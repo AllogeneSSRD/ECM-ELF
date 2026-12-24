@@ -412,7 +412,7 @@ handoff_partial = true
 
 Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] handoff_partial` · Level `advanced`.
 
-When handing off to ECM-ELF Stage2, publish each completed non-final Stage1 NTT batch as an internal ECMSTAGE2PART queue entry. Set false to publish a single ECMSTAGE2 entry after the full Stage1 task completes.
+For CPU and batched GPU NTT tasks, hand off contiguous saved records to ECM-ELF Stage2 as ECMSTAGE2PART before Stage1 finishes. Set false to wait for the final ECMSTAGE2 entry.
 
 ### handoff_rebalance
 

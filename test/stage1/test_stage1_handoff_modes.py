@@ -1,8 +1,15 @@
 """Exercise v4 handoff modes with real CPU Stage1 and offline receiver queues."""
 import argparse
-from pathlib import Path
+import csv
+import os
+import re
 import shutil
 import subprocess
+import time
+from pathlib import Path
+
+from stage1_checkpoint_decode import batch
+from stage1_worker import pausable_process
 
 
 def verify(build, root, stage2):
@@ -11,11 +18,14 @@ def verify(build, root, stage2):
     if not worker.is_file():
         worker = build / "ecm_cuda.exe"
 
+    tested = []
+
     def scenario(name, mode, curve="m0", fallback="ecm-elf", external=False,
                  prime95_paths=True, blocked=False, expected="off", error=None,
                  local_queue="receiver.txt", log_file="", shared_extra="", stage1_extra="",
                  overrides="", extra_queue="", local_receiver=None, exponent=127, factors=None,
-                 repair_slice=False, receiver_exists=True):
+                 repair_slice=False, receiver_exists=True, curves=1, resume_count=None, partial=True, threads=1,
+                 late_failure=False, random=False, pause=False):
         case = root / name
         bin_dir, config_dir, p95 = case / "bin", case / "config", case / "prime95"
         for directory in (bin_dir, config_dir):
@@ -30,7 +40,7 @@ def verify(build, root, stage2):
             p95.mkdir()
             (p95 / "worktodo.txt").write_text("", encoding="ascii")
         save_name = f"{curve}_m{exponent}_100.save"
-        task = f'ECMSTAGE1=1,2,{exponent},-1,"{save_name}",2000,0,1'
+        task = f'ECMSTAGE1=1,2,{exponent},-1,"{save_name}",2000,0,{curves}'
         if factors is not None:
             task += f',"{factors}"'
         save_dir = p95 / "saves" if receiver_exists else case / "separate-saves"
@@ -50,6 +60,8 @@ sigma = 26
 exponent_cache_dir = "off"
 handoff_unsupported = "{fallback}"
 """
+        if random:
+            settings = settings.replace("sigma = 26", "random_sigma = true")
         if mode is not None:
             settings += f'handoff_mode = "{mode}"\n'
         if external:
@@ -57,11 +69,13 @@ handoff_unsupported = "{fallback}"
         if prime95_paths:
             settings += (f'prime95_worktodo_file = "{(p95 / "worktodo.txt").as_posix()}"\n'
                          f'prime95_save_dir = "{save_dir.as_posix()}"\n')
+        if curves > 1:
+            settings += f"stage1_cpu_threads = {threads}\nhandoff_partial = {str(partial).lower()}\n"
         config.write_text(settings + stage1_extra + overrides, encoding="ascii")
         queue.write_text(task + "\n" + extra_queue, encoding="ascii")
 
-        def run(label, error=None):
-            process = subprocess.run([str(exe), "--config", str(config), "--worker", "1"],
+        def run(label, error=None, *args):
+            process = subprocess.run([str(exe), *args, "--config", str(config), "--worker", "1"],
                                      cwd=case, capture_output=True, timeout=40)
             log = (process.stdout + process.stderr).decode("utf-8", "replace")
             (case / f"{label}.log").write_text(log, encoding="utf-8")
@@ -71,6 +85,7 @@ handoff_unsupported = "{fallback}"
                 assert process.returncode == 0, (process.returncode, log)
             return log
 
+        tested.append(name)
         if error:
             run("rejected", error)
             assert queue.read_text(encoding="ascii") == task + "\n" + extra_queue
@@ -82,7 +97,71 @@ handoff_unsupported = "{fallback}"
             assert queue.read_text(encoding="ascii") == task + "\n" + extra_queue
             assert (bin_dir / save_name).read_text().count("METHOD=") == 1
             config.write_text(config.read_text().replace('"2[:127]"', '"2[]"'), encoding="ascii")
-        run("first")
+        old_sigmas = []
+        retained = None
+        if pause:
+            command = [exe, "--config", config, "--worker", "1"]
+            with pausable_process(command, case, os.environ.copy(), case / "pause.log") as (proc, stop):
+                deadline = time.monotonic() + 30
+                while proc.poll() is None and time.monotonic() < deadline:
+                    try:
+                        published = queue.read_bytes().count(b"ECMSTAGE2PART=")
+                    except (PermissionError, FileNotFoundError):
+                        # The worker is replacing the queue under a write lock.
+                        published = 0
+                    if published >= 2:
+                        stop()
+                        break
+                    time.sleep(0.005)
+                else:
+                    raise AssertionError(f"{name} did not publish two parts before stopping")
+                assert proc.wait(timeout=20) != 0
+            _, rows = batch(bin_dir / f".{curve}_s1_m{exponent}_100.ckpt")
+            retained = max(i + 1 for i, (_, record) in enumerate(rows) if record)
+            assert 1 < retained < curves, retained
+            prefix = (bin_dir / save_name).read_bytes()
+            old = queue.read_text()
+            assert old.count(task) == 1, old
+            queue.write_text(old.replace(task, task.rsplit(",", 1)[0] + f",{resume_count}"))
+        elif late_failure:
+            # Simulate an unavailable result destination after all records have
+            # been saved. A smaller request must keep the full durable prefix.
+            blocked_output = case / "blocked-results"
+            blocked_output.mkdir()
+            config.write_text(config.read_text() + f'stage1_results_file = "{blocked_output.as_posix()}"\n')
+            run("late-failure", "Stage1 save/result publication failed")
+            blocked_output.rename(case / "unblocked")
+            assert (bin_dir / save_name).read_text().count("METHOD=") == curves
+            old = queue.read_text()
+            assert old.count(task) == 1
+            queue.write_text(old.replace(task, task.rsplit(",", 1)[0] + f",{resume_count}"))
+        elif resume_count is not None:
+            # Fail delivery after the first durable record, then edit only the
+            # requested count and repair the receiver. No timing/signal race.
+            run("blocked", "handoff_workers found no Stage2 receiver for 127 bits")
+            assert (bin_dir / save_name).read_text().count("METHOD=") == 1
+            assert queue.read_text().strip() == task
+            checkpoint = bin_dir / f".{curve}_s1_m{exponent}_100.ckpt"
+            original = checkpoint.read_bytes()
+            _, rows = batch(checkpoint)
+            old_sigmas = [sigma for sigma, _ in rows]
+            assert len(rows) == curves and rows[0][1] and not any(row[1] for row in rows[1:])
+            if not random:
+                config.write_text(config.read_text().replace("sigma = 26", "sigma = 27"))
+                run("wrong-sigma", "checkpoint sigma differs")
+                assert checkpoint.read_bytes() == original
+                # Claim repairs skip to match the one record already saved.
+                assert queue.read_text().strip() == task.replace(",2000,0,", ",2000,1,")
+                config.write_text(config.read_text().replace("sigma = 27", "sigma = 26"))
+            if resume_count < curves:
+                queue.write_text(task.rsplit(",", 1)[0] + f",{curves + 2}\n", encoding="ascii")
+                run("blocked-again", "handoff_workers found no Stage2 receiver for 127 bits")
+                assert (bin_dir / save_name).read_text().count("METHOD=") == 1
+            queue.write_text(queue.read_text().rsplit(",", 1)[0] + f",{resume_count}\n", encoding="ascii")
+            config.write_text(config.read_text().replace('"2[:127]"', '"1"'), encoding="ascii")
+        log = run("first")
+        if resume_count is not None:
+            assert "Stage1 batch resume:" in log, log
         remaining = queue.read_text(encoding="utf-8")
         receiver = config_dir / local_queue
         assert "ECMSTAGE1=" not in remaining, remaining
@@ -91,6 +170,46 @@ handoff_unsupported = "{fallback}"
         if repair_slice:
             assert (bin_dir / save_name).read_text().count("METHOD=") == 1
         assert (("ECMSTAGE2=" in remaining) == (expected == "in-place" or local_receiver is not None)), remaining
+        if curves > 1:
+            count = curves if late_failure else retained or resume_count or curves
+            if pause:
+                assert (bin_dir / save_name).read_bytes().startswith(prefix)
+            if late_failure or pause:
+                assert f"requested={resume_count} completed={count}" in log, log
+            saved = (bin_dir / save_name).read_text()
+            sigmas = [int(s) for s in re.findall(r"SIGMA\s*=\s*(\d+)", saved)]
+            assert len(set(sigmas)) == len(sigmas) == count, saved
+            if random:
+                assert sigmas[:len(old_sigmas)] == old_sigmas, saved
+            else:
+                assert sigmas == list(range(26, 26 + count)), saved
+
+            def ranges(tag):
+                for line in remaining.splitlines():
+                    if line.startswith(tag + "="):
+                        fields = next(csv.reader([line.split("=", 1)[1]]))
+                        yield tuple(map(int, fields[6:8]))
+            assert list(ranges("ECMSTAGE2")) == [(0, count)], remaining
+            parts = list(ranges("ECMSTAGE2PART"))
+            if not partial:
+                assert not parts, remaining
+            elif threads == 1:
+                assert parts == [(i, 1) for i in range(count - 1)], remaining
+            stop = 0
+            for start, length in parts:
+                assert start == stop and length > 0 and start + length <= count, remaining
+                assert pause or start + length < count, remaining
+                stop += length
+            run("replay")
+            assert queue.read_text(encoding="utf-8") == remaining
+            assert (bin_dir / save_name).read_text() == saved
+            if curve == "e" and name == "e_grow":
+                consumed = run("stage2", None, "stage2")
+                records = re.findall(r"stage2_result: record=(\d+)", consumed)
+                assert sorted(map(int, records)) == list(range(1, count + 1)), consumed
+                assert "invalid_tasks=0" in consumed and "ECMSTAGE2" not in queue.read_text()
+                replay = run("stage2-replay", None, "stage2")
+                assert "stage2_result:" not in replay and "invalid_tasks=0" in replay, replay
         if local_receiver is not None:
             assert f"[Worker #{local_receiver}]\nECMSTAGE2=" in remaining, remaining
         if stage2 is not None and name == "local_wide_to_worker_2":
@@ -137,6 +256,19 @@ handoff_unsupported = "{fallback}"
             assert add.read_text(encoding="utf-8").count("ECMSTAGE2=") == 1
             assert not any((bin_dir / "p95_add_pending.txt.handoff").glob("*.intent"))
 
+    for curve in ("e", "m0"):
+        for label, count in (("grow", 6), ("shrink", 2)):
+            scenario(f"{curve}_{label}", "ecm-elf", curve, expected="in-place", curves=4,
+                     resume_count=count, stage1_extra='handoff_workers = "2[:127]"\n')
+        scenario(f"{curve}_random", "ecm-elf", curve, expected="in-place", curves=4,
+                 resume_count=6, random=True, stage1_extra='handoff_workers = "2[:127]"\n')
+        scenario(f"{curve}_below_completed", "ecm-elf", curve, expected="in-place", curves=4,
+                 resume_count=2, late_failure=True)
+        scenario(f"{curve}_pause", "ecm-elf", curve, expected="in-place", curves=96,
+                 resume_count=1, threads=2, pause=True)
+        scenario(f"{curve}_whole", "ecm-elf", curve, expected="in-place", curves=4, partial=False)
+        scenario(f"{curve}_parallel", "ecm-elf", curve, expected="in-place", curves=9, threads=3)
+
     scenario("prime95_new_receiver_directory", "prime95", expected="p95", receiver_exists=False)
     scenario("default_local", None, expected="in-place")
     scenario("explicit_off", "off")
@@ -176,7 +308,7 @@ handoff_unsupported = "{fallback}"
              shared_extra='worker_count = 1\nqueue_skip = "stage2"',
              stage1_extra='handoff_workers = "auto"\n',
              error="automatic Stage2 handoff found no eligible worker")
-    print("Stage1 handoff modes: 20 queue scenarios passed")
+    print(f"Stage1 handoff modes: {len(tested)} queue scenarios passed")
 
 
 if __name__ == "__main__":
