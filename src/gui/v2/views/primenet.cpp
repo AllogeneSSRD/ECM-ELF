@@ -940,8 +940,6 @@ void App::draw_primenet(bool zh) {
                     ImGui::TextWrapped("#%s  M%s  •  %s  •  %s   %.4f%%", v("worker").c_str(),
                                        v("exponent").c_str(), v("prp").c_str(), job_label,
                                        std::atof(v("percent").c_str()));
-                    if (row.has("queue_worker"))
-                        ImGui::TextWrapped("%s  #%s", tr("pn.move_pending"), v("queue_worker").c_str());
                     const auto eta = std::atoll(v("eta").c_str());
                     if (row.has("proof_phase")) {
                         const auto phase = v("proof_phase");
@@ -981,6 +979,8 @@ void App::draw_primenet(bool zh) {
                                        v("worker").c_str(), v("exponent").c_str(), v("b1").c_str(),
                                        v("stage1").c_str(), v("curves").c_str(), v("stage2").c_str(),
                                        v("curves").c_str(), job_label);
+                if (row.has("queue_worker"))
+                    ImGui::TextWrapped("%s  #%s", tr("pn.move_pending"), v("queue_worker").c_str());
                 ImGui::TextDisabled("%s", v("aid").c_str());
                 if (row.has("received_type"))
                     ImGui::TextWrapped("%s   %s    %s   %s", tr("pn.work_preference"),

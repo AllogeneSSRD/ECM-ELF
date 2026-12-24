@@ -522,9 +522,9 @@ class Cycle {
     }
     void progress(const std::string &aid, Json &job, const TaskProgress &p, bool force = false, int transfer = 0) {
         const int index = transfer ? transfer : int(count(job, "worker"));
-        const auto &w = c.worker(index);
         const auto phase = job.get("phase").text();
-        if (phase == "blocked" || phase == "accepted" || phase == "factored" || missing_local(job, p))
+        if (phase == "blocked" || phase == "accepted" || phase == "factored" || missing_local(job, p) ||
+            index < 1 || size_t(index) > c.workers.size())
             return;
         if (p.blocked && phase != "queued") {
             job.set("phase", str("blocked"));
@@ -536,9 +536,17 @@ class Cycle {
         // assignment, including periodic ECM updates from the former owner.
         if (phase == "queued" && (p.blocked || (p.queue_worker && p.queue_worker != index)))
             return;
-        const auto &source = c.worker(int(count(job, "worker")));
-        require(source.queue == job.get("queue").text() && source.finished == job.get("finished").text(),
-                "queue path changed for open assignment " + aid);
+        const auto &w = c.worker(index);
+        if (!transfer && (w.queue != job.get("queue").text() || w.finished != job.get("finished").text())) {
+            // Only rebind paths for an existing, validated local assignment. Never
+            // append an undelivered assignment into a different queue by accident.
+            if (phase != "queued" || !p.active || (!p.source_present && p.assigned.empty()) || !p.error.empty()) {
+                add("skipped");
+                return;
+            }
+            job.set("queue", str(w.queue));
+            job.set("finished", str(w.finished));
+        }
         uint64_t interval = 3600ull * w.options.checkin_hours;
         const bool prp = is_prp(job);
         if (prp && !p.error.empty()) {
@@ -599,18 +607,19 @@ class Cycle {
     }
     // A queue edit changes the reporting worker, never the AID or test type.
     // ap may succeed without moving the assignment. Check the target's indexed
-    // and source lists before changing the durable owner. Share reads by worker.
-    std::set<std::string> transfer_prp(int selected, bool force) {
+    // list and, while still configured, the source list before changing the owner.
+    std::set<std::string> transfer_assignments(int selected, bool force) {
         std::set<std::string> moved;
-        if (std::none_of(jobs().members.begin(), jobs().members.end(), [](const auto &entry) {
-                return is_prp(entry.second) && entry.second.get("phase").text() == "queued";
+        if (std::none_of(jobs().members.begin(), jobs().members.end(), [&](const auto &entry) {
+                return entry.second.get("phase").text() == "queued" &&
+                       (c.workers.size() > 1 || count(entry.second, "worker") != 1);
             }))
             return moved;
         Schedule schedule(c, state, now);
         const auto pending = pending_aids(false);
         std::map<int, std::vector<std::string>> targets;
         for (auto &[aid, job] : jobs().members) {
-            if (!is_prp(job) || job.get("phase").text() != "queued")
+            if (job.get("phase").text() != "queued")
                 continue;
             const auto &p = schedule.progress[aid];
             const int dest = p.queue_worker;
@@ -643,12 +652,16 @@ class Cycle {
             const auto &list = remote(dest);
             for (const auto &aid : aids) {
                 auto &job = field(jobs(), aid);
+                const auto type = is_prp(job) ? "150" : "5";
                 const bool confirmed = std::any_of(list.items.begin(), list.items.end(), [&](const Json &item) {
-                    return item.get("aid").text() == aid && item.get("worktype").text() == "150" &&
+                    return item.get("aid").text() == aid && item.get("worktype").text() == type &&
                            count(item, "exponent") == count(job, "exponent");
                 });
                 const auto still_on_source = [&] {
-                    const auto &old = remote(int(count(job, "worker")));
+                    const auto source = count(job, "worker");
+                    if (!source || source > c.workers.size())
+                        return false;
+                    const auto &old = remote(int(source));
                     return std::any_of(old.items.begin(), old.items.end(), [&](const Json &item) {
                         return item.get("aid").text() == aid;
                     });
@@ -1090,6 +1103,9 @@ class Cycle {
                 if (v.has("received_type"))
                     info.set("received_type", v.get("received_type"));
             }
+            if (!p.queue_worker && count(v, "worker") > c.workers.size() && !p.finished &&
+                v.get("phase").text() != "factored" && !v.has("error"))
+                info.set("error", str("Original worker removed. No unique local source for progress reporting."));
             if (missing_local(v, p))
                 info.set("reason", str("missing_local"));
             if (p.blocked) {
@@ -1243,8 +1259,8 @@ class Cycle {
                        operation == Operation::adopt_prp) {
                 if (recover && !c.live())
                     recover_receipts();
-                const auto moved = transfer_prp(routine || recover || actions.progress ? 0 : worker,
-                                                !background);
+                const auto moved = transfer_assignments(routine || recover || actions.progress ? 0 : worker,
+                                                        !background);
                 if (routine || recover) {
                     for (auto &w : c.workers)
                         if (recover || count(state.get("scheduler").get(std::to_string(w.number)), "pending"))
@@ -1269,7 +1285,8 @@ class Cycle {
                             continue;
                     }
                     auto &current = schedule.progress[aid];
-                    if (unknown.count(aid) ||
+                    const auto owner = count(job, "worker");
+                    if (!owner || owner > c.workers.size() || unknown.count(aid) ||
                         (actions.progress && (phase == "blocked" || !current.error.empty() ||
                                               current.blocked || missing_local(job, current)))) {
                         if (actions.progress)

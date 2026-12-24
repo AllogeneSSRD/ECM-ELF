@@ -283,6 +283,26 @@ class WireTest(unittest.TestCase):
         self.run_cli([])
         self.assertEqual(len(self.calls("ap")), 4)
 
+    def test_ecm_move_after_worker_removal_requires_destination_receipt(self):
+        updates = self.multi_worker([8, 8])
+        self.config.write_text(self.config.read_text().replace("auto_fetch=false", "auto_fetch=true"))
+        self.run_cli([register()[0]] + updates + [assignment(), reply("ap")], "fetch", "--worker", "2")
+        row = next(line for line in self.queue.read_text().splitlines() if line.startswith("ECM2="))
+        updates = self.multi_worker([8])
+        self.queue.write_text(f"[Worker #1]\n{row}\n")
+        before = len(self.calls())
+        pending = self.run_cli(updates + [reply("ap"), reply("ga", a=1), assignment(n=131)])
+        self.assertEqual(pending["jobs"][0]["worker"], 2)
+        self.assertEqual(pending["jobs"][0]["queue_worker"], 1)
+        self.assertEqual(pending["summary"]["unconfirmed_moves"], 1)
+        state = self.run_cli([reply("ap"), reply("ga", a=1), assignment(k=AID.upper())])
+        self.assertEqual(state["summary"]["moved"], 1)
+        self.assertEqual(state["jobs"][0]["worker"], 1)
+        self.assertNotIn("queue_worker", state["jobs"][0])
+        self.run_cli([])
+        self.assertTrue(all(call["c"] == "0" for call in self.calls()[before:]))
+        self.assertEqual(self.queue.read_text(), f"[Worker #1]\n{row}\n")
+
     def test_worker_preferences_partial_receipts_and_retry(self):
         self.configure("auto_fetch=false\nwork_preference=160\n[worker.2]\nwork_preference=161")
         self.config.write_text(self.config.read_text().replace("[shared]", "[shared]\nworker_count=2"))

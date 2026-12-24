@@ -253,7 +253,7 @@ struct Ranges {
                                 : std::distance(completed.lower_bound(lo), completed.lower_bound(hi));
             p.first += hi - lo;
             p.second += done;
-            if (!best->cancelled)
+            if (!best->cancelled && hi - lo > done)
                 p.assigned[best->worker] += hi - lo - done;
         }
     }
@@ -315,9 +315,25 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                 worker = index;
                 continue;
             }
-            if (bracket || (!done && (worker < 1 || size_t(worker) > c.workers.size() ||
-                                      c.worker(worker).queue != path)))
+            if (bracket)
                 continue;
+            if (!done && (worker < 1 || size_t(worker) > c.workers.size() || c.worker(worker).queue != path)) {
+                // A leftover copy in an obsolete section is not a successful move.
+                // It must not contribute load or be mistaken for a second free assignment.
+                Ecm2Task ecm;
+                EcmStage2Task stage1;
+                ecm_prpcf::Assignment prp;
+                std::string error, aid;
+                if (ecm_parse_ecm2_line(line, ecm, error))
+                    aid = ecm.aid;
+                else if (ecm_parse_stage1_line(line, stage1, error))
+                    aid = stage1.aid;
+                else if (ecm_prpcf::is_assignment(line) && ecm_prpcf::parse_assignment(line, prp, error))
+                    aid = prp.aid;
+                if (const auto *entry = assignments.find(jobs, aid))
+                    progress[entry->first].blocked = true;
+                continue;
+            }
             const auto &w = done ? owner : c.worker(worker);
             if (!done)
                 ++positions[worker];
@@ -415,17 +431,31 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                     const bool wrong_target = initial
                         ? e.k != "1" || e.b != "2" || e.c != "-1" || e.n != count(job, "exponent")
                         : s.k != "1" || s.b != "2" || s.c != "-1" || s.n != count(job, "exponent");
-                    if (is_prp(job) || wrong_target ||
-                        (initial && (e.B1 != count(job, "b1") || e.curves_to_run != count(job, "curves"))) ||
-                        (!done && (worker != count(job, "worker") || (initial && p.source_present)))) {
+                    // A live Stage1 source identifies the local owner. PART and final
+                    // Stage2 rows may legitimately be distributed across other workers.
+                    bool conflict = is_prp(job) || wrong_target ||
+                        (initial && (e.B1 != count(job, "b1") || e.curves_to_run != count(job, "curves")));
+                    if (!done && (worker != count(job, "worker") || w.queue != job.get("queue").text() ||
+                                  w.finished != job.get("finished").text())) {
+                        Ecm2Task planned;
+                        double b1 = 0;
+                        conflict |= !ecm_parse_ecm2_line(job.get("line").text(), planned, err) ||
+                                    planned.factors != (initial ? e.factors : s.factors) ||
+                                    (!initial && (!ecm_extract_b1_from_save_name(s.save_name, &b1, err) ||
+                                                  b1 != count(job, "b1") || s.curves_to_run > count(job, "curves")));
+                    }
+                    if (conflict || (!done && p.source_present)) {
                         p.blocked = true;
                         if (!done)
                             load[worker].blocked = true;
+                        if (p.queue_worker)
+                            load[p.queue_worker].blocked = true;
                     }
                     if (done) {
                         p.source_done = true;
                         p.first = count(job, "curves");
                     } else {
+                        p.queue_worker = worker;
                         p.active = true;
                         p.source_present = true;
                         sources[entry->first] = {positions[worker], bits};
@@ -475,22 +505,30 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         if (job.get("phase").text() == "accepted")
             continue;
         auto &p = progress[key];
-        int n = int(count(job, "worker"));
-        auto &x = load[n];
+        const int owner = int(count(job, "worker"));
         if (job.get("phase").text() == "factored") {
             if (!p.active)
                 continue;
             job.set("phase", str("queued"));
         }
-        if (is_prp(job) && p.queue_worker && p.queue_worker != n) {
+        if (p.queue_worker && p.queue_worker != owner) {
             // Until PrimeNet confirms the transfer, neither queue may refill
             // on the assumption that the other worker owns this assignment.
-            x.blocked = load[p.queue_worker].blocked = true;
-            if (job.get("phase").text() != "queued" || p.finished)
+            if (auto old = load.find(owner); old != load.end())
+                old->second.blocked = true;
+            load[p.queue_worker].blocked = true;
+            if (job.get("phase").text() != "queued" || p.finished || p.source_done)
                 p.blocked = true;
         }
-        ++x.open;
+        // Never create a scheduling lane for a deleted worker. A surviving
+        // receiver still owns its actual Stage2 ranges, not the missing Stage1.
+        const int n = p.queue_worker ? p.queue_worker : owner;
+        const auto lane = load.find(n);
+        if (lane != load.end())
+            ++lane->second.open;
         if (is_prp(job)) {
+            if (lane == load.end())
+                continue;
             if (!p.active && !p.finished && job.get("phase").text() == "new") {
                 const auto type = job.get("prp").text();
                 const auto rank = c.worker(n).s1.worktodo_priority.rank(
@@ -499,26 +537,29 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
                 prps[n].push_back({key, unsigned(count(job, "exponent")), int(rank), positions[n] + 2});
             }
             if (p.blocked || (!p.active && !p.finished))
-                x.blocked = true;
+                lane->second.blocked = true;
             continue;
         }
         const auto total = count(job, "curves");
-        if (!total || job.get("phase").text() != "queued" || p.blocked)
-            x.blocked = true;
         p.first = std::min(total, p.first);
         p.second = std::min(total, p.second);
         if (total && p.second == total)
             p.finished = true;
-        x.pending_result |= p.finished;
-        x.first += total - p.first;
         // Only actual remaining ranges count after a final receipt. A
         // cofactor handoff can have fewer usable endpoints than the request.
         uint64_t left = total - p.second;
         for (auto &[k, v] : p.assigned) {
             auto part = std::min(left, v);
-            load[k].second += part;
+            load.at(k).second += part;
             left -= part;
         }
+        if (lane == load.end())
+            continue;
+        auto &x = lane->second;
+        if (!total || job.get("phase").text() != "queued" || p.blocked)
+            x.blocked = true;
+        x.pending_result |= p.finished;
+        x.first += total - p.first;
         if (left && !p.finished && !(p.source_done && (p.cofactor || p.cancelled_prefix) && !p.handoff_pending)) {
             const auto [position, bits] = sources[key];
             incoming.push_back({n, position, bits, left});
@@ -548,7 +589,8 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         int source = int(count(job, "worker"));
         auto &p = progress[aid];
         uint64_t total = count(job, "curves");
-        if (!total || p.blocked || load[source].open != 1 || routes[source].size() != 1)
+        if (!total || p.blocked || (p.queue_worker && p.queue_worker != source) ||
+            !routes.count(source) || load.at(source).open != 1 || routes.at(source).size() != 1)
             continue;
         auto record = [&](int worker, const char *stage, uint64_t since) {
             if (!since || now <= since || now - since > total * 86400)
@@ -581,7 +623,9 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
         const auto *entry = assignments.find(jobs, key);
         if (!entry || is_prp(entry->second) || entry->second.get("phase").text() == "factored")
             continue;
-        int n = int(count(entry->second, "worker"));
+        const int n = p.queue_worker ? p.queue_worker : int(count(entry->second, "worker"));
+        if (!routes.count(n))
+            continue;
         p.eta = deadline(n);
         uint64_t downstream = 0;
         for (int k : routes[n])
@@ -592,8 +636,11 @@ Schedule::Schedule(const Config &c, Json &state, uint64_t now) {
     for (auto &[key, v] : state.get("outbox").members) {
         if (v.get("state").text() == "accepted")
             continue;
-        if (const auto *entry = assignments.find(jobs, v.get("aid").text()))
-            load[int(count(entry->second, "worker"))].blocked = true;
+        if (const auto *entry = assignments.find(jobs, v.get("aid").text())) {
+            const auto owner = load.find(int(count(entry->second, "worker")));
+            if (owner != load.end())
+                owner->second.blocked = true;
+        }
     }
     for (auto &w : c.workers) {
         auto &x = load[w.number];

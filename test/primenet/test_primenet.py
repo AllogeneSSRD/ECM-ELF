@@ -720,6 +720,111 @@ queue_skip="stage1"
         self.assertEqual(len(self.trace("ar")), 1)
         self.assertEqual(path.read_bytes(), data)
 
+    def test_ecm_move_then_remove_workers(self):
+        self.configure("max_assignments=2", "worker_count=5\n")
+        self.mock(assignments=[task(), task(OTHER, 131)])
+        self.execute("fetch", "--worker", "4")
+        self.execute("fetch", "--worker", "5")
+        row = next(line for line in self.queue.read_text().splitlines() if AID in line)
+        resumed = f'ECMSTAGE1={OTHER},1,2,131,-1,"e_m131_50000.save",0,0,4'
+        part = f'ECMSTAGE2PART={OTHER},1,2,131,-1,"e_m131_50000.save",0,0,2'
+        moved = f"[Worker #1]\n{part}\n\n[Worker #2]\n{row}\n\n[Worker #3]\n{resumed}\n"
+        self.queue.write_text(moved)
+        self.configure("auto_fetch=false", "worker_count=3\n")
+        state = self.execute("sync")
+        self.assertEqual(state["summary"]["moved"], 2)
+        self.assertEqual([j["worker"] for j in state["jobs"]], [2, 3])
+        self.assertEqual([w["stage1"] for w in state["workers"]], [0, 4, 2])
+        self.assertEqual([w["stage2"] for w in state["workers"]], [2, 0, 0])
+        self.assertEqual([r["c"] for r in self.trace("ap")], ["3", "4", "1", "2"])
+        self.assertEqual([r["nw"] for r in self.trace("po")[-3:]], ["3"] * 3)
+        self.execute("recover")
+        self.execute("sync")
+        self.assertEqual(len(self.trace("ap")), 4)
+        self.assertEqual(self.queue.read_text(), moved)
+
+    def test_ecm_move_conflicts_do_not_transfer_or_duplicate(self):
+        self.configure("max_assignments=1", "worker_count=3\n")
+        self.mock(assignments=[task()])
+        self.execute("fetch", "--worker", "3")
+        row = next(line for line in self.queue.read_text().splitlines() if AID in line)
+        self.configure("auto_fetch=false", "worker_count=2\n")
+        for invalid in (row + "\n[Worker #2]\n" + row, row + "\n[Worker #3]\n" + row,
+                        row.replace(",127,", ",131,"), row + ',"233"',
+                        f'ECMSTAGE1={AID},1,2,127,-1,"e_m127_100000.save",0,0,4'):
+            with self.subTest(invalid=invalid):
+                before = f"[Worker #1]\n{invalid}\n"
+                self.queue.write_text(before)
+                state = self.execute("sync")
+                self.assertEqual(state["jobs"][0]["reason"], "queue_conflict")
+                self.assertEqual(state["jobs"][0]["worker"], 3)
+                self.assertEqual(self.queue.read_text(), before)
+                self.assertEqual(len(self.trace("ap")), 1)
+        self.queue.write_text(f"[Worker #1]\n{row}\n")
+        self.assertEqual(self.execute("sync")["summary"]["moved"], 1)
+
+    def test_removed_worker_without_source_keeps_stage2_and_other_sync(self):
+        self.configure("max_assignments=2", "worker_count=3\n")
+        self.mock(assignments=[task(), task(OTHER, 131)])
+        self.execute("fetch", "--worker", "3")
+        self.execute("fetch", "--worker", "1")
+        row = next(line for line in self.queue.read_text().splitlines() if OTHER in line)
+        part = f'ECMSTAGE2PART={AID},1,2,127,-1,"e_m127_50000.save",0,0,2'
+        self.configure("auto_fetch=false", "worker_count=2\n")
+        for downstream in ("", part):
+            self.queue.write_text(f"[Worker #1]\n{row}\n[Worker #2]\n{downstream}\n")
+            state = self.execute("communicate", "--actions", "progress")
+            self.assertEqual(state["summary"]["skipped"], 1)
+            self.assertEqual(state["summary"]["progress"], 1)
+            self.assertEqual(state["jobs"][0]["worker"], 3)
+            self.assertEqual(state["workers"][1]["stage2"], 2 if downstream else 0)
+        self.assertEqual([r["c"] for r in self.trace("ap")], ["2", "0", "0", "0"])
+        self.assertNotIn("ECM2=" + AID, self.queue.read_text())
+        self.queue.write_text(f"[Worker #1]\n{row}\n")
+        (self.base / "worktodo.finished.txt").write_text(
+            f'[Worker #3]\nECMSTAGE2={AID},1,2,127,-1,"e_m127_50000.save",0,0,4\n')
+        self.add(result(aid=AID))
+        self.assertEqual(self.execute("sync")["outbox"], {"accepted": 1})
+        self.execute("sync")
+        self.assertEqual([(r["k"], r["d"]) for r in self.trace("ar")], [(AID, "1")])
+
+    def test_ecm_queue_renamed_with_active_stage2_part(self):
+        self.configure("max_assignments=1", "worker_count=2\n")
+        self.mock(assignments=[task()])
+        self.execute("fetch", "--worker", "1")
+        self.configure("auto_fetch=false", 'worker_count=2\nworktodo_file="current.txt"\n')
+        self.queue.unlink()
+        queue = self.base / "current.txt"
+        part = f'ECMSTAGE2PART={AID},1,2,127,-1,"e_m127_50000.save",0,0,2'
+        queue.write_text(f"[Worker #2]\n{part}\n")
+        state = self.execute("communicate", "--actions", "progress")
+        self.assertEqual(state["jobs"][0]["worker"], 1)
+        self.assertEqual(self.trace("ap")[-1]["c"], "0")
+        self.assertEqual(len(self.trace("ap")), 2)
+        self.assertEqual(Path(json.loads((self.data / "state.json").read_text())["jobs"][AID]["queue"]), queue)
+        self.assertFalse(self.queue.exists())
+        self.assertEqual(queue.read_text(), f"[Worker #2]\n{part}\n")
+
+    def test_prpcf_move_from_deleted_worker_to_different_file(self):
+        self.configure("work_preference=160\nmax_assignments=1",
+                       'worker_count=2\n[stage1]\nhandoff_mode="off"\n')
+        row = f'PRP={AID.upper()},1,2,29,-1,99,0,3,5,"233"'
+        self.mock(assignments=[row])
+        self.execute("fetch", "--worker", "2")
+        self.configure("auto_fetch=false\nwork_preference=161",
+                       'worker_count=1\nworktodo_file="current.txt"\n[stage1]\nhandoff_mode="off"\n')
+        queue = self.base / "current.txt"
+        self.queue.unlink()
+        queue.write_text(row + "\n")
+        state = self.execute("communicate", "--actions", "reconcile")
+        self.assertEqual(state["summary"]["moved"], 1)
+        self.assertEqual(state["jobs"][0]["worker"], 1)
+        self.assertEqual(state["jobs"][0]["prp"], "PRPCF")
+        self.execute("sync")
+        self.assertEqual([r["c"] for r in self.trace("ap")], ["1", "0"])
+        self.assertEqual(queue.read_text(), row + "\n")
+        self.assertFalse(self.queue.exists())
+
     def test_prpcf_duplicate_then_two_moves(self):
         self.configure("work_preference=160\nmax_assignments=3\n[worker.2]\nwork_preference=161",
                        'worker_count=2\n[stage1]\nhandoff_mode="off"\n')

@@ -489,7 +489,7 @@ AutoPrimeNet 的 `results_sent.txt` 只能用于判断该客户端已处理过�
 
 真实模式多 worker 的偏好同步按写入回执核对服务器返回的字段。兼容旧账本已有的偏好摘要，并单独记录已核验的设置。离线五 worker 测试覆盖总数从 1 恢复到 5、Worker 2 偏好不匹配及持续不一致。参照 Prime95 的 `commonc.c`，用队列实际 worker 发出进度。重复 AID 和唯一移动分别处理，旧分区与目标分区的服务器清单都通过后更新归属。测试覆盖两个重复 AID 去重后一起转移、目标缺失及双重列出。
 
-[PrimeNet v5 §5.2 与 §5.6](https://v5.mersenne.org/v5design/v5webAPI_0.97.html) 说明选项读取与进度更新。协议明确说明同账号不同 GUID 的转移，用户已确认同 GUID 下任务归属更新成功。网页上的 Worker 数量和偏好单独验收，见下节。参见[操作说明](../usage/PRIMENET.md#在本机转移-prpcf-任务)。
+[PrimeNet v5 §5.2 与 §5.6](https://v5.mersenne.org/v5design/v5webAPI_0.97.html) 说明选项读取与进度更新。协议明确说明同账号不同 GUID 的转移，用户已确认同 GUID 下任务归属更新成功。网页上的 Worker 数量和偏好单独验收，见下节。参见[操作说明](../usage/PRIMENET.md#在本机转移-ecm-和-prp-任务)。
 
 ### 服务器只返回选项计数
 
