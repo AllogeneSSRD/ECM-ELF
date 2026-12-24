@@ -498,6 +498,78 @@ void App::tick_primenet(unsigned long long now) {
     }
 }
 
+void PrimeNetPanel::draw_worker_table(bool zh) const {
+    const auto tr = [zh](const char *key) { return ui::text(key, zh); };
+    const auto &workers = status.get("workers").items;
+    // Keep fitting headers and live rows after the initial, often empty, status snapshot.
+    constexpr auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                           ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings |
+                           ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY;
+    const float height = ImGui::GetTextLineHeightWithSpacing() * std::min(10, int(workers.size() + 2));
+    if (ImGui::BeginTable("##pn.workers", 7, flags, {0, height})) {
+        ImGui::TableSetupScrollFreeze(1, 1);
+        for (auto col : {"pn.worker", "pn.local_pref", "pn.last_pref", "pn.pref_status",
+                         "pn.worktodo_tasks", "pn.duration", "pn.state"})
+            ImGui::TableSetupColumn(tr(col));
+        ImGui::TableHeadersRow();
+        for (const auto &w : workers) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(w.get("worker").text().c_str());
+            for (auto key : {"work_preference", "last_preference"}) {
+                ImGui::TableNextColumn();
+                const auto pref = w.get(key).text();
+                ImGui::TextUnformatted(pref.empty() ? "—" : tr(("pn.pref" + pref).c_str()));
+                if (std::string_view(key) == "work_preference" && w.has("assignment_guard"))
+                    ImGui::SetItemTooltip("%s   %s", tr("pn.assignment_guard"),
+                        tr(("pn.guard_" + w.get("assignment_guard").text()).c_str()));
+            }
+            ImGui::TableNextColumn();
+            const auto pref_status = w.get("preference_status").text();
+            ImGui::TextUnformatted(pref_status.empty() ? "—" : tr(("pn.pref_" + pref_status).c_str()));
+            ImGui::SetItemTooltip("%s", tr("pn.pref_status_hint"));
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(w.get("worktodo_tasks").text("—").c_str());
+            ImGui::SetItemTooltip("%s", tr("pn.worktodo_tasks_hint"));
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(PrimeNetPanel::worker_eta(w).c_str());
+            if (w.has("timing_wait"))
+                ImGui::SetItemTooltip("%s\n%s", tr("pn.duration_hint"),
+                                      tr(("pn.wait_" + w.get("timing_wait").text()).c_str()));
+            else
+                ImGui::SetItemTooltip("%s", tr("pn.duration_hint"));
+            ImGui::TableNextColumn();
+            auto reason = w.get("status").text();
+            if (reason == "unknown_duration" && w.has("timing_wait"))
+                reason = "wait_" + w.get("timing_wait").text();
+            ImGui::TextUnformatted(
+                tr(("pn." + (reason == "review" ? std::string("review_job") : reason)).c_str()));
+            if (w.has("stage2_backlog_guard") && ImGui::BeginItemTooltip()) {
+                ImGui::Text("%s  %s", tr("pn.stage2_backlog_guard"),
+                            tr(("pn.backlog_" + w.get("stage2_backlog_guard").text()).c_str()));
+                for (const auto &r : w.get("backlog_receivers").items) {
+                    auto duration = [&](const char *key) {
+                        uint64_t seconds = 0;
+                        return ecm_log::number(r.get(key).text(), seconds)
+                            ? PrimeNetPanel::compact_time(seconds) : std::string("—");
+                    };
+                    ImGui::Separator();
+                    ImGui::Text("Worker %s  %s", r.get("worker").text().c_str(),
+                                tr(("pn." + r.get("reason").text()).c_str()));
+                    ImGui::Text("%s  %s   %s  %s", tr("pn.backlog_actual"), duration("queued").c_str(),
+                                tr("pn.backlog_incoming"), duration("incoming").c_str());
+                    if (w.get("stage2_backlog_guard").text() == "strict")
+                        ImGui::Text("%s  %s", tr("pn.backlog_peak"), duration("peak").c_str());
+                    ImGui::Text("%s  %s / %s", tr("pn.backlog_limits"), duration("limit").c_str(),
+                                duration("resume").c_str());
+                }
+                ImGui::EndTooltip();
+            }
+        }
+        ImGui::EndTable();
+    }
+}
+
 void App::draw_primenet(bool zh) {
     auto &p = primenet;
     auto tr = [&](const char *name) { return ui::text(name, zh); };
@@ -852,71 +924,7 @@ void App::draw_primenet(bool zh) {
             ImGui::EndPopup();
         }
         ImGui::SeparatorText(tr("pn.workers"));
-        if (ImGui::BeginTable("##pn.workers", 7,
-                              ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX,
-                              ImVec2(0, ImGui::GetTextLineHeightWithSpacing() *
-                                            std::min(10, int(p.status.get("workers").items.size() + 2))))) {
-            ImGui::TableSetupScrollFreeze(1, 1);
-            for (auto col : {"pn.worker", "pn.local_pref", "pn.last_pref", "pn.pref_status",
-                             "pn.worktodo_tasks", "pn.duration", "pn.state"})
-                ImGui::TableSetupColumn(tr(col));
-            ImGui::TableHeadersRow();
-            for (auto &w : p.status.get("workers").items) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(w.get("worker").text().c_str());
-                for (auto key : {"work_preference", "last_preference"}) {
-                    ImGui::TableNextColumn();
-                    const auto pref = w.get(key).text();
-                    ImGui::TextUnformatted(pref.empty() ? "—" : tr(("pn.pref" + pref).c_str()));
-                    if (std::string_view(key) == "work_preference" && w.has("assignment_guard"))
-                        ImGui::SetItemTooltip("%s   %s", tr("pn.assignment_guard"),
-                            tr(("pn.guard_" + w.get("assignment_guard").text()).c_str()));
-                }
-                ImGui::TableNextColumn();
-                const auto pref_status = w.get("preference_status").text();
-                ImGui::TextUnformatted(pref_status.empty() ? "—" : tr(("pn.pref_" + pref_status).c_str()));
-                ImGui::SetItemTooltip("%s", tr("pn.pref_status_hint"));
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(w.get("worktodo_tasks").text("—").c_str());
-                ImGui::SetItemTooltip("%s", tr("pn.worktodo_tasks_hint"));
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(PrimeNetPanel::worker_eta(w).c_str());
-                if (w.has("timing_wait"))
-                    ImGui::SetItemTooltip("%s\n%s", tr("pn.duration_hint"),
-                                          tr(("pn.wait_" + w.get("timing_wait").text()).c_str()));
-                else
-                    ImGui::SetItemTooltip("%s", tr("pn.duration_hint"));
-                ImGui::TableNextColumn();
-                auto reason = w.get("status").text();
-                if (reason == "unknown_duration" && w.has("timing_wait"))
-                    reason = "wait_" + w.get("timing_wait").text();
-                ImGui::TextUnformatted(
-                    tr(("pn." + (reason == "review" ? std::string("review_job") : reason)).c_str()));
-                if (w.has("stage2_backlog_guard") && ImGui::BeginItemTooltip()) {
-                    ImGui::Text("%s  %s", tr("pn.stage2_backlog_guard"),
-                                tr(("pn.backlog_" + w.get("stage2_backlog_guard").text()).c_str()));
-                    for (const auto &r : w.get("backlog_receivers").items) {
-                        auto duration = [&](const char *key) {
-                            uint64_t seconds = 0;
-                            return ecm_log::number(r.get(key).text(), seconds)
-                                ? PrimeNetPanel::compact_time(seconds) : std::string("—");
-                        };
-                        ImGui::Separator();
-                        ImGui::Text("Worker %s  %s", r.get("worker").text().c_str(),
-                                    tr(("pn." + r.get("reason").text()).c_str()));
-                        ImGui::Text("%s  %s   %s  %s", tr("pn.backlog_actual"), duration("queued").c_str(),
-                                    tr("pn.backlog_incoming"), duration("incoming").c_str());
-                        if (w.get("stage2_backlog_guard").text() == "strict")
-                            ImGui::Text("%s  %s", tr("pn.backlog_peak"), duration("peak").c_str());
-                        ImGui::Text("%s  %s / %s", tr("pn.backlog_limits"), duration("limit").c_str(),
-                                    duration("resume").c_str());
-                    }
-                    ImGui::EndTooltip();
-                }
-            }
-            ImGui::EndTable();
-        }
+        p.draw_worker_table(zh);
         if (!p.status.get("jobs").items.empty() &&
             ImGui::CollapsingHeader(tr("pn.jobs"), ImGuiTreeNodeFlags_DefaultOpen)) {
             for (auto &row : p.status.get("jobs").items) {

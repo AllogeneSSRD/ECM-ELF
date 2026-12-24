@@ -1853,6 +1853,65 @@ static void probability_page_ui(const fs::path& root) {
     std::cout<<"PASS: probability page UI, mock snapshots, queue preview and history isolation\n";
 }
 
+static void primenet_schedule_widths() {
+    using namespace ecmgui_v2;
+    auto *context = ImGui::CreateContext();
+    auto &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {2400, 900};
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ui::Fonts fonts;
+    fonts.reload(true, false, stdout);
+    PrimeNetPanel panel;
+    const auto layout = [&](float width, bool zh) {
+        ImGuiID id = 0;
+        // Let ImGui measure the rows, apply the widths and update the scroll range.
+        for (int i = 0; i < 4; ++i) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos({0, 0});
+            ImGui::SetNextWindowSize({width, 600});
+            ImGui::Begin("schedule", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            id = ImGui::GetID("##pn.workers");
+            panel.draw_worker_table(zh);
+            ImGui::End();
+            ImGui::Render();
+        }
+        const auto *table = ImGui::TableFindByID(id);
+        assert(table && table->ColumnsCount == 7);
+        return table;
+    };
+    panel.status = ecm_results::json::parse(R"({"workers":[{"worker":1,"status":"ready"}]})");
+    const auto short_width = layout(2200, false)->Columns[6].WidthGiven;
+    panel.status = ecm_results::json::parse(R"({"workers":[
+        {"worker":1,"status":"ready"},
+        {"worker":2,"work_preference":161,"last_preference":161,"preference_status":"sent",
+         "worktodo_tasks":12345,"seconds":86399,"duration_state":"partial",
+         "status":"unknown_duration","timing_wait":"stage1_rate"}]})");
+    for (const bool zh : {false, true}) {
+        ImGui::GetStyle().FontScaleMain = zh ? 1.5f : 1.0f;
+        const auto *wide = layout(2200, zh);
+        assert(wide->InnerWindow->ScrollMax.x == 0);
+        if (!zh) assert(wide->Columns[6].WidthGiven > short_width);
+        for (const auto &col : wide->Columns) {
+            const auto right = std::max(col.ContentMaxXHeadersIdeal,
+                                        std::max(col.ContentMaxXFrozen, col.ContentMaxXUnfrozen));
+            assert(right <= col.WorkMaxX + 1.0f);
+        }
+        const auto *narrow = layout(340, zh);
+        assert(narrow->InnerWindow->ScrollMax.x > 0 && narrow->FreezeColumnsRequest == 1);
+    }
+    auto rows = panel.status.get("workers");
+    const auto short_row = rows.items.front();
+    rows.items.assign(12, short_row);
+    panel.status.set("workers", std::move(rows));
+    ImGui::GetStyle().FontScaleMain = 1.0f;
+    const auto *many = layout(2200, false);
+    assert(many->InnerWindow->ScrollMax.y > 0 && many->FreezeRowsRequest == 1);
+    assert(many->Columns[6].WidthGiven == short_width);
+    ImGui::DestroyContext(context);
+    std::cout << "{\"primenet_schedule_widths\":true,\"horizontal_scroll\":true,\"vertical_scroll\":true}\n";
+}
+
 int main(int argc,char** argv){
     if(argc==3&&(std::string_view(argv[1])=="--results-ui" || std::string_view(argv[1])=="--stage1-details")){
         const auto root=fs::absolute(fs::u8path(argv[2]));
@@ -1877,6 +1936,10 @@ int main(int argc,char** argv){
     }
     pause_schedule_rules();
     std::string localization_error;assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",localization_error));
+    if (argc == 2 && std::string_view(argv[1]) == "--primenet-schedule") {
+        primenet_schedule_widths();
+        return 0;
+    }
     {
         ecmgui::WorkerView worker;
         worker.stage1_execution = ecmgui::parse_line("Stage1 execution: curve=mont param=m3 backend=opencl "
@@ -2116,6 +2179,7 @@ int main(int argc,char** argv){
          frame(false,true);assert(metrics.mixed);
      }ImGui::DestroyContext(context);}
     assert(argc==2||argc==3);const auto root=fs::absolute(argv[1]);assert(!fs::exists(root));fs::create_directories(root);
+    primenet_schedule_widths();
     probability_page_ui(root/"page-ui");
     {
         const auto path=root/"primenet.toml";

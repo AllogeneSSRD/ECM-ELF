@@ -37,6 +37,7 @@ struct PrimeNetShutdown {
 };
 
 struct PrimeNetPanel {
+    void draw_worker_table(bool zh) const;
     static std::string worker_eta(const ecm_results::json::Value &row) {
         const auto state = row.get("duration_state").text();
         uint64_t seconds = 0;
