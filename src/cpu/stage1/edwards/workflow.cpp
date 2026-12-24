@@ -20,6 +20,8 @@
 #include "../../../io/files.h"
 #include "../../../io/prime95_save.h"
 #include "ecm/io/save.h"
+#include "common/tune/cpu_stage1_runtime.h"
+#include "cpu_info.h"
 
 #include <algorithm>
 #include <array>
@@ -1547,6 +1549,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     // Assign and persist sigmas before starting the construction threads.
     std::vector<uint64_t> sigmas(curves);
     CurveSigmas selection(opt.identity, ecm_stage1::CurveModel::Edwards);
+    bool any_resumed = false;
     for (uint32_t i = 0; i < curves; i++) {
         uint64_t saved = 0;
         checkpoint.saved_sigma(i, saved);
@@ -1561,6 +1564,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
                                         rx, ry, rz) &&
                 rbn > 0 && rcm.sigma != 0 && rcm.B1 == (uint64_t)B1) {
                 saved = (uint64_t)rcm.sigma;
+                any_resumed = true;
                 std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
                 ecm_ts_fprintf(stdout,
                                "  curve %u: found .ckpt -> adopting sigma=%llu (bitnum=%u)\n",
@@ -1568,6 +1572,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
             }
             mpz_clears(dx, dy, rx, ry, rz, NULL);
         }
+        if (saved) any_resumed = true;
         sigmas[i] = selection.next(checkpoint, saved, i);
     }
     const uint64_t firstsigma = sigmas[0];
@@ -1758,6 +1763,34 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     result.failure = ecm_stage1::FailureSource::None;
     result.legacy_code = ECM_NO_FACTOR_FOUND;
     result.validate(N);
+
+    if (!any_resumed && curves > 0 && B1 >= 2 && !opt.execution.ntt.tune_file.empty()) {
+        const bool all_clean = std::all_of(statuses.begin(), statuses.end(),
+                                           [](int st) { return st == ECM_NO_FACTOR_FOUND; }) &&
+                               std::all_of(result.curves.begin(), result.curves.end(),
+                                           [](const CurveOutcome& c) { return c.kind == CurveKind::Stage2Point; });
+        const double elapsed_s = double(stage1_now_ms() - opt.stage1_t0_ms) / 1000.0;
+        if (all_clean && elapsed_s >= 0.05) {
+            ecm_cpu_stage1_runtime::Row row;
+            row.cpu = get_cpu_name();
+            row.impl = use_ibdwt ? "simd_ibdwt" : use_simd ? "ifma" : use_gwnum ? "gwnum" : "scalar";
+            row.curve = "edwards";
+            row.reference_bits = modulus_bits;
+            row.arithmetic_bits = use_ibdwt ? (ibdwt_exponent ? uint64_t(ibdwt_exponent) : modulus_bits)
+                                : use_gwnum ? (target.exponent ? uint64_t(target.exponent) : modulus_bits)
+                                            : modulus_bits;
+            row.b1 = uint64_t(B1);
+            row.threads = nthreads;
+            row.lanes = use_ibdwt ? ibdwt_lanes : use_simd ? uint32_t(IFMA_LANES) : 1u;
+            row.seconds_per_curve = elapsed_s / double(curves);
+            row.curves = curves;
+            try {
+                ecm_cpu_stage1_runtime::record(std::filesystem::u8path(opt.execution.ntt.tune_file), row);
+            } catch (const std::exception& e) {
+                ecm_ts_fprintf(stderr, "WARNING: failed to record cpu_stage1_runtime tune: %s\n", e.what());
+            }
+        }
+    }
     return result;
 }
 

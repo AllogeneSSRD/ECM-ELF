@@ -1353,7 +1353,9 @@ private:
             const auto trimmed=stage1_cost::trim(line);
             if(!rows && (is_cpu_tune_section(trimmed) || has_tune_header(trimmed,gwnum_fft_section) ||
                          has_tune_header(trimmed,polymult_section) ||
-                         has_tune_header(trimmed,cpu_stage1_section) || has_tune_header(trimmed,opencl_stage1_section) ||
+                         has_tune_header(trimmed,cpu_stage1_section) ||
+                         has_tune_header(trimmed,cpu_stage1_runtime_section) ||
+                         has_tune_header(trimmed,opencl_stage1_section) ||
                          has_tune_header(trimmed,opencl_param3_section))) {
                 finish();
                 table=nullptr;
