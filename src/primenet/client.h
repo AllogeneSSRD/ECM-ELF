@@ -12,6 +12,8 @@
 #include <set>
 #include <sstream>
 
+namespace ecm_platform { struct CpuInventory; }
+
 namespace primenet {
 namespace fs = std::filesystem;
 using Json = ecm_results::json::Value;
@@ -193,6 +195,7 @@ void queue_proof(const Config &, const Json &jobs, Json &receipt, const Result &
 bool upload_proofs(const Config &, Json &state, uint64_t now, bool retry, const std::function<void()> &check,
                    const std::function<void()> &persist);
 Json proof_status(const Json &state);
+Fields computer_fields(const ecm_platform::CpuInventory &);
 Fields registration(const Config &, Json &state);
 
 class Server {

@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 import struct
@@ -11,7 +12,7 @@ import tempfile
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
-from test_primenet import AID, OTHER, BASE, FROM, TO, result
+from test_primenet import AID, OTHER, BASE, FROM, TO, ROOT, result
 
 FIXTURE = None
 WORKER_EXE = None
@@ -349,6 +350,90 @@ class WireTest(unittest.TestCase):
         self.assertEqual(state["summary"]["progress"], 1)
         self.assertEqual(state["summary"]["computer"], 1)
         self.run_cli([])
+
+    def test_computer_topology_samples(self):
+        captured = subprocess.check_output([FIXTURE, "--cpu-samples"], cwd=self.root, encoding="utf8", timeout=5)
+        samples = {row["sample"]: row for row in map(json.loads, captured.splitlines())}
+        avx2 = "Prefetch,SSE,SSE2,SSE4,AVX,AVX2,FMA"
+        avx512 = avx2 + ",AVX512F"
+        # PrimeNet fields np, hp, mean L1, mean L2, total L3 (KiB), features.
+        expected = {
+            "unknown": (1, 1, 0, 0, None, ""),
+            "basic": (4, 1, 0, 0, None, "Prefetch,SSE,SSE2"),
+            "single-reading": (8, 2, 32, 512, 8192, avx2),
+            "i5-1235U": (10, 2, 35, 1664, 12288, avx2),
+            "HX370": (12, 2, 48, 1024, 24576, avx512),
+            "9950X3D": (16, 2, 48, 1024, 131072, avx512),
+            "dual-socket": (64, 2, 32, 512, 262144, avx2),
+            "155H": (16, 2, 38, 2048, 24576, avx2),
+            "155U": (12, 2, 34, 2048, 12288, avx2),
+            "225H": (14, 1, 36, 3218, 18432, avx2),
+            "255H": (16, 1, 38, 3185, 24576, avx2),
+            "258V": (8, 1, 40, 2867, 12288, avx2),
+            "388H": (16, 1, 36, 3510, 18432, avx2),
+            "355": (8, 1, 40, 3276, 12288, avx2),
+        }
+        self.assertEqual(samples.keys(), expected.keys())
+        for name, values in expected.items():
+            with self.subTest(cpu=name):
+                row = samples[name]
+                actual = tuple(row.get(key) for key in ("np", "hp", "L1", "L2", "L3", "f"))
+                self.assertEqual(actual, tuple(None if v is None else str(v) for v in values))
+
+    def test_shared_cache_instances_are_counted_once(self):
+        def cache(cpu, index, level, kind, shared, kib):
+            path = self.root / "cpu" / f"cpu{cpu}" / "cache" / f"index{index}"
+            path.mkdir(parents=True)
+            for key, value in (("level", level), ("type", kind), ("shared_cpu_list", shared), ("size", f"{kib}K")):
+                (path / key).write_text(str(value) + "\n", encoding="ascii")
+
+        # Two sockets with equal L3 sizes. Repeat each shared entry under every logical CPU.
+        for cpu in range(8):
+            pair = f"{cpu & ~1}-{cpu | 1}"
+            socket = "0-3" if cpu < 4 else "4-7"
+            cache(cpu, 0, 1, "Data", pair, 48)
+            cache(cpu, 1, 1, "Instruction", pair, 64)
+            cache(cpu, 2, 2, "Unified", pair, 1024)
+            cache(cpu, 3, 3, "Unified", socket, 16384)
+        # Four additional LP E cores share one L2 and have no L3.
+        for cpu in range(8, 12):
+            cache(cpu, 0, 1, "Data", str(cpu), 32)
+            cache(cpu, 1, 2, "Unified", "8-11", 4096)
+        result = json.loads(subprocess.check_output([FIXTURE, "--sysfs-caches"], cwd=self.root, timeout=5))
+        self.assertEqual((result["L1"], result["L2"], result["L3"]), ("40", "1638", "32768"))
+
+    def test_computer_refresh_reports_host_and_keeps_identifiers(self):
+        self.run_cli(register(), "register")
+        self.run_cli([register()[0]], "communicate", "--actions", "computer")
+        first, second = self.calls("uc")
+        header = (ROOT / "include/ecm/platform/program_version.h").read_text(encoding="utf8")
+        version = re.search(r'version\[\]\s*=\s*"([0-9.]+)"', header)[1]
+        self.assertEqual(first["a"].split(",")[1:3], ["ECM-ELF", "v" + version])
+        self.assertEqual(second["g"], GUID)
+        for key in ("a", "hg", "wg", "c", "f", "np", "hp", "L1", "L2", "L3"):
+            self.assertEqual(first.get(key), second.get(key), key)
+        self.assertGreaterEqual(int(first["np"]), 1)
+        self.assertGreaterEqual(int(first["hp"]), 1)
+        self.assertLessEqual(len(first["f"]), 64)
+        flags = first["f"].split(",") if first["f"] else []
+        ordered = ["Prefetch", "SSE", "SSE2", "SSE4", "AVX", "AVX2", "FMA", "AVX512F"]
+        self.assertEqual(flags, [name for name in ordered if name in flags])
+        if "SSE2" in flags:
+            self.assertEqual(flags[:3], ["Prefetch", "SSE", "SSE2"])
+        if any(name in flags for name in ("AVX2", "FMA", "AVX512F")):
+            self.assertIn("AVX", flags)
+        self.run_cli([])
+        # An old hardware profile should cause one automatic uc with the existing GUID.
+        journal = self.data / "state.json"
+        saved = json.loads(journal.read_text())
+        saved["registration_profile"] = "previous-profile"
+        journal.write_text(json.dumps(saved))
+        self.run_cli([register()[0]])
+        self.run_cli([])
+        self.assertEqual([row["t"] for row in self.calls()], ["uc", "po", "uc", "uc"])
+        refreshed = self.calls("uc")[-1]
+        for key in ("g", "hg", "wg", "f", "np", "hp", "L1", "L2", "L3"):
+            self.assertEqual(refreshed.get(key), second.get(key), key)
 
     def test_manual_actions_are_scoped_and_keep_identity(self):
         self.configure("max_assignments=2")

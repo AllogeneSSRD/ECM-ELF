@@ -1,6 +1,10 @@
 // The fixture deliberately has no implementation of network I/O.
 #include "primenet/client.h"
+#include "ecm/platform/cpu_isa.h"
+#include "platform/cpu_inventory.h"
+#include <initializer_list>
 #include <iostream>
+#include <utility>
 
 namespace primenet {
 static Json scripted_reply(const HttpRequest &request) {
@@ -74,6 +78,58 @@ HttpReply https_request(const HttpRequest &request) {
 } // namespace primenet
 int ecm_primenet_main(int, char **, const std::string &);
 int main(int argc, char **argv) {
+    if (argc == 2 && std::string(argv[1]) == "--sysfs-caches") {
+        ecm_platform::CpuInventory cpu;
+        ecm_platform::read_sysfs_cpu_caches(cpu, "cpu");
+        auto result = primenet::object();
+        for (const auto &[key, value] : primenet::computer_fields(cpu))
+            result.set(key, primenet::str(value));
+        std::cout << result.dump() << '\n';
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--cpu-samples") {
+        using namespace ecm_platform;
+        using Groups = std::initializer_list<std::pair<unsigned, unsigned>>; // instances, KiB each
+        const auto show = [](const char *name, unsigned cores, unsigned threads, uint32_t isa,
+                             Groups l1, Groups l2, Groups l3) {
+            CpuInventory cpu;
+            cpu.cores = cores;
+            cpu.threads = threads;
+            cpu.isa = isa;
+            cpu.sse = (isa & kCpuIsaSse2) != 0;
+            cpu.sse41 = (isa & kCpuIsaAvx) != 0;
+            size_t level = 0;
+            for (const auto groups : {l1, l2, l3}) {
+                for (const auto &[count, kib] : groups)
+                    for (unsigned i = 0; i < count; ++i)
+                        cpu.caches[level].add(kib);
+                ++level;
+            }
+            auto result = primenet::object();
+            result.set("sample", primenet::str(name));
+            for (const auto &[key, value] : primenet::computer_fields(cpu))
+                result.set(key, primenet::str(value));
+            std::cout << result.dump() << '\n';
+        };
+        constexpr uint32_t avx2 = kCpuIsaSse2 | kCpuIsaAvx | kCpuIsaAvx2 | kCpuIsaFma;
+        constexpr uint32_t avx512 = avx2 | kCpuIsaAvx512F;
+        show("unknown", 0, 0, 0, {}, {}, {});
+        show("basic", 4, 4, kCpuIsaSse2, {}, {}, {{1, 0}});
+        show("single-reading", 8, 16, avx2, {{1, 32}}, {{1, 512}}, {{1, 8192}});
+        show("i5-1235U", 10, 12, avx2, {{2, 48}, {8, 32}}, {{2, 1280}, {2, 2048}}, {{1, 12288}});
+        show("HX370", 12, 24, avx512, {{12, 48}}, {{12, 1024}}, {{1, 16384}, {1, 8192}});
+        show("9950X3D", 16, 32, avx512, {{16, 48}}, {{16, 1024}}, {{1, 98304}, {1, 32768}});
+        show("dual-socket", 64, 128, avx2, {{64, 32}}, {{64, 512}}, {{8, 32768}});
+        // P, E and LP E groups. A shared L2 contributes one reading per cluster, not per core.
+        show("155H", 16, 22, avx2, {{6, 48}, {8, 32}, {2, 32}}, {{6, 2048}, {2, 2048}, {1, 2048}}, {{1, 24576}});
+        show("155U", 12, 14, avx2, {{2, 48}, {8, 32}, {2, 32}}, {{2, 2048}, {2, 2048}, {1, 2048}}, {{1, 12288}});
+        show("225H", 14, 14, avx2, {{4, 48}, {8, 32}, {2, 32}}, {{4, 3072}, {2, 4096}, {1, 2048}}, {{1, 18432}});
+        show("255H", 16, 16, avx2, {{6, 48}, {8, 32}, {2, 32}}, {{6, 3072}, {2, 4096}, {1, 2048}}, {{1, 24576}});
+        show("258V", 8, 8, avx2, {{4, 48}, {4, 32}}, {{4, 2560}, {1, 4096}}, {{1, 12288}});
+        show("388H", 16, 16, avx2, {{4, 48}, {8, 32}, {4, 32}}, {{4, 3072}, {2, 4096}, {1, 4096}}, {{1, 18432}});
+        show("355", 8, 8, avx2, {{4, 48}, {4, 32}}, {{4, 3072}, {1, 4096}}, {{1, 12288}});
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "--fixture-id") {
         std::cout << "ECM-ELF PrimeNet no-network fixture v1\n";
         return 0;

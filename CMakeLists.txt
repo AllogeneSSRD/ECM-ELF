@@ -15,8 +15,9 @@ add_custom_target(ecm_config_check ALL
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/build/internal/check_ecm_config.cmake"
     COMMENT "Checking generated ECM configuration")
 
-# Stage1's banner, results and tune identity share the public version.
+# The banner, results, tuning and PrimeNet identities share the public version.
 set_property(SOURCE src/main.cpp src/application/stage1/driver.cpp src/application/stage1/queue.cpp src/io/results.cpp src/cuda/stage1/ntt/tune.cpp src/opencl/stage1/ntt/tune.cpp
+    src/primenet/machine.cpp src/primenet/protocol.cpp src/primenet/sync.cpp src/primenet/https.cpp
     APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/ecm/platform/program_version.h")
 
 # MSVC Debug CRT (MDd) has an incompatibility with GMP's custom allocator
@@ -276,7 +277,10 @@ set(ECM_PRIMENET_SOURCES
     src/primenet/sync.cpp src/primenet/schedule.cpp src/primenet/machine.cpp
     src/primenet/prp_timing.cpp src/primenet/ecm_timing.cpp src/primenet/proof_upload.cpp
     src/io/toml_file.cpp src/platform/fingerprint.cpp)
-target_sources(ecm PRIVATE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp)
+target_sources(ecm PRIVATE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp src/platform/cpu_inventory.cpp)
+set_property(SOURCE src/platform/cpu_inventory.cpp src/primenet/machine.cpp test/primenet/primenet_http_fixture.cpp
+    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/platform/cpu_inventory.h"
+        "${CMAKE_SOURCE_DIR}/include/ecm/platform/cpu_isa.h")
 set_property(SOURCE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp
     test/primenet/primenet_http_fixture.cpp test/primenet/primenet_winhttp_fixture.cpp
     APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/primenet/client.h"
@@ -297,7 +301,7 @@ endif()
 # functions. Other builds replace https_request. Never link a network transport.
 add_executable(ecm_primenet_fixture EXCLUDE_FROM_ALL
     test/primenet/primenet_http_fixture.cpp ${ECM_PRIMENET_SOURCES} third_party/prpll/src/md5.cpp
-    src/io/files.cpp src/io/results.cpp src/io/worktodo.cpp src/sync/stage2.cpp)
+    src/io/files.cpp src/io/results.cpp src/io/worktodo.cpp src/sync/stage2.cpp src/platform/cpu_inventory.cpp)
 target_include_directories(ecm_primenet_fixture PRIVATE src include)
 ecm_target_link_gmp(ecm_primenet_fixture)
 if(WIN32)
